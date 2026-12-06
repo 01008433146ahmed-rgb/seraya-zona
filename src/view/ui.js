@@ -5960,7 +5960,7 @@ export class UIManager {
           ob.blur();
           this.noteSquadHudActivity();
           this.handlers.onUiClick?.();
-          this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 2));
+          this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 4));
         });
       }
       return ob;

@@ -11339,14 +11339,9 @@ export class GameLoop {
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
         if (this.uiState.graphicsMode === '3d' && e.buttons === 2) {
-          // Right-drag in SquadCam snaps cleanly in 90° cardinal sectors (0°/90°/180°/270°); free orbit in overview!
+          // Smooth continuous 360° free orbit + safe vertical pitch tilt via RMB drag in both SquadCam & overview!
           if (this.isSquadCamActive()) {
-            this._squadRmbDragAccumX = (this._squadRmbDragAccumX || 0) + dx;
-            if (Math.abs(this._squadRmbDragAccumX) >= 78) {
-              const stepDir = this._squadRmbDragAccumX > 0 ? -1 : 1;
-              this._squadRmbDragAccumX = 0;
-              this.renderer.orbit3D(stepDir * (Math.PI * 0.5), 0);
-            }
+            this.renderer.orbit3D(-dx * 0.0068, dy * 0.0038);
           } else {
             this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
           }
@@ -11773,7 +11768,8 @@ export class GameLoop {
       if (this.uiState.graphicsMode === '3d') {
         e.preventDefault();
         if (this.isSquadCamActive()) {
-          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 2, 0);
+          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 4, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(-1);
         } else {
           this.renderer?.orbit3D(-0.22, 0);
         }
@@ -11781,7 +11777,8 @@ export class GameLoop {
     } else if (e.code === 'KeyE' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
       e.preventDefault();
       if (this.isSquadCamActive()) {
-        if (!e.repeat) this.renderer?.orbit3D(Math.PI / 2, 0);
+        if (!e.repeat) this.renderer?.orbit3D(Math.PI / 4, 0);
+        else this.renderer?.setSquadCamOrbitHold?.(1);
       } else {
         this.renderer?.orbit3D(0.22, 0);
       }
