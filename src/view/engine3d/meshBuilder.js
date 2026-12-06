@@ -1072,8 +1072,8 @@ export class UnitRig3D {
       if (isSoldierNode) {
         const alignK = typeof anim.squadAimAlign === 'number' ? anim.squadAimAlign : 0;
         if (alignK > 0.001) {
-          // Converge static baseRot splay smoothly toward 0 so ALL soldiers point barrels squarely down the target sector!
-          ry *= (1.0 - 0.88 * alignK);
+          // Converge static baseRot splay smoothly toward 0 so 100% of soldiers point barrels squarely down the target sector!
+          ry *= (1.0 - 0.95 * alignK);
         }
         if (anim.squadAimDelta) {
           ry += anim.squadAimDelta;
@@ -1384,7 +1384,7 @@ export class UnitRig3D {
         if (Math.abs(turnRate) > 0.01) {
           // Natural smooth flanker pivot step during squad hull turn (0 GC, 0 anchor drift!)
           tx += Math.max(-0.055, Math.min(0.055, -tz * turnRate * 0.12));
-          ry += Math.max(-0.16, Math.min(0.16, turnRate * 0.18));
+          ry += Math.max(-0.10, Math.min(0.10, turnRate * 0.12));
         }
         if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
           // Heavy grounded tactical advance stride (minimal vertical hop, planted weight transfer)
@@ -1402,9 +1402,14 @@ export class UnitRig3D {
         }
       } else if (n.animRole === 'shield_wedge') {
         const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
+        const turnRate = anim.turnRate || 0;
         if (coverK > 0.005) {
           scY *= (1.0 - 0.08 * coverK);
           rz += 0.05 * coverK;
+        }
+        if (Math.abs(turnRate) > 0.01) {
+          // Synchronize shield pointman turn lead identically with squad_soldier flankers!
+          ry += Math.max(-0.10, Math.min(0.10, turnRate * 0.12));
         }
         if (anim.marchMode === 'shield_advance') {
           const ph = (anim.marchPhase || 0) * 6.2;

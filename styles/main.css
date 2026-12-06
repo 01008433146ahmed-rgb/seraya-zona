@@ -13447,3 +13447,78 @@ button, select {
   color: #4b3d2c;
   letter-spacing: 0.02em;
 }
+
+/* SquadCam peripheral off-screen threat pulse (left / right / rear, strictly pointer-events: none, 0 HUD overlap) */
+.squad-edge-threats {
+  position: absolute;
+  inset: 0;
+  pointer-events: none !important;
+  z-index: 21;
+  overflow: hidden;
+  opacity: 0;
+  transition: opacity 0.14s ease-out;
+}
+.squad-edge-threats.is-active {
+  opacity: 1;
+}
+.squad-edge-threat {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(248, 113, 113, 0.92);
+  pointer-events: none !important;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s ease-out, visibility 0.16s ease-out;
+}
+.squad-edge-threat.is-active {
+  opacity: 1;
+  visibility: visible;
+  animation: squadEdgeThreatPulse 1.35s ease-in-out infinite;
+}
+.squad-edge-threat.is-left {
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 24px;
+  height: 220px;
+  border-radius: 0 999px 999px 0;
+  background: linear-gradient(90deg, rgba(220, 38, 38, 0.56) 0%, rgba(185, 28, 28, 0.24) 55%, rgba(153, 27, 27, 0) 100%);
+  box-shadow: inset 3px 0 0 rgba(248, 113, 113, 0.85), 6px 0 26px rgba(220, 38, 38, 0.34);
+}
+.squad-edge-threat.is-right {
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 10px;
+  height: 220px;
+  border-radius: 999px 0 0 999px;
+  background: linear-gradient(270deg, rgba(220, 38, 38, 0.64) 0%, rgba(185, 28, 28, 0.26) 70%, rgba(153, 27, 27, 0) 100%);
+  box-shadow: inset -3px 0 0 rgba(248, 113, 113, 0.88), -8px 0 26px rgba(220, 38, 38, 0.36);
+}
+.squad-edge-threat.is-bottom {
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 220px;
+  height: 9px;
+  border-radius: 999px 999px 0 0;
+  background: linear-gradient(0deg, rgba(220, 38, 38, 0.64) 0%, rgba(185, 28, 28, 0.28) 68%, rgba(153, 27, 27, 0) 100%);
+  box-shadow: inset 0 -3px 0 rgba(248, 113, 113, 0.88), 0 -8px 26px rgba(220, 38, 38, 0.38);
+}
+.squad-edge-threat.is-bottom svg {
+  height: 8px;
+  width: 16px;
+}
+.squad-edge-threat svg {
+  filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.85));
+}
+@keyframes squadEdgeThreatPulse {
+  0%, 100% {
+    opacity: 0.42;
+  }
+  50% {
+    opacity: 0.96;
+  }
+}
