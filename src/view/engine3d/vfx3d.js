@@ -316,6 +316,13 @@ export class VfxSystem3D {
     if (slot) this._frameRibbons.push(slot);
   }
 
+  /**
+   * Zero-allocation per-frame ribbon submission for pre-allocated atmospheric light shafts.
+   */
+  pushPooledRibbon(slot) {
+    if (slot) this._frameRibbons.push(slot);
+  }
+
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
@@ -1579,10 +1586,37 @@ export class VfxSystem3D {
           QUAD_UV[qIdx], fr.r, fr.g, fr.b, frAlpha
         );
       } else {
+        let frAlpha = fr.a;
+        if (fr.nearFadeShaft) {
+          const sx = fr.x1 - fr.x0;
+          const sy = fr.y1 - fr.y0;
+          const sz = fr.z1 - fr.z0;
+          const sLenSq = sx * sx + sy * sy + sz * sz || 1;
+          const proj = Math.max(
+            0,
+            Math.min(1, ((eye[0] - fr.x0) * sx + (eye[1] - fr.y0) * sy + (eye[2] - fr.z0) * sz) / sLenSq)
+          );
+          const cx = fr.x0 + sx * proj;
+          const cy = fr.y0 + sy * proj;
+          const cz = fr.z0 + sz * proj;
+          const dCam = Math.hypot(cx - eye[0], cy - eye[1], cz - eye[2]);
+          if (dCam <= 2.25) {
+            fr._nearFaded = true;
+            continue;
+          }
+          if (dCam < 5.15) {
+            const nf = (dCam - 2.25) / 2.90;
+            frAlpha *= nf * nf;
+            fr._nearFaded = true;
+          } else {
+            fr._nearFaded = false;
+          }
+        }
+        if (frAlpha <= 0.004) continue;
         this._writeRibbon(
           targetBuf, targetRef,
           fr.x0, fr.y0, fr.z0, fr.x1, fr.y1, fr.z1,
-          fr.width, eye, QUAD_UV[3], fr.r, fr.g, fr.b, fr.a
+          fr.width, eye, QUAD_UV[fr.quadIdx ?? 3], fr.r, fr.g, fr.b, frAlpha
         );
       }
     }

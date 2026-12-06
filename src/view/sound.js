@@ -737,10 +737,12 @@ export class SoundEngine {
     if (this.muted) {
       this.stopCamAudio();
       this.stopDiveSfx();
+      this._stopTacticalBreathing(true);
       if (this._labyrinthAmbientActive) {
         this._labyrinthAmbientActive = false;
         this._stopBucket(this._labyrinthNodes);
         this._labyrinthGain = null;
+        this._canyonWindLpf = null;
       }
     } else {
       if (this._ambientActive && this._ambientNodes.size === 0) {
@@ -748,6 +750,14 @@ export class SoundEngine {
       }
       if (this._labyrinthAmbientWanted && !this._labyrinthAmbientActive) {
         this.setLabyrinthAmbient(true, false);
+      }
+      if (this._canyonAudioActive && !this._breathingActive) {
+        this.setCanyonAtmosphereAudio(
+          true,
+          this._canyonFactorAudio || 0,
+          this._canyonStressLevel || 0,
+          false
+        );
       }
     }
     return this.audioMode;
@@ -980,6 +990,7 @@ export class SoundEngine {
     }
     this._stopBucket(this._ambientNodes);
     this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true);
   }
 
   /**
@@ -1170,8 +1181,15 @@ export class SoundEngine {
         osc2.connect(g2).connect(droneLpf);
         osc2.start(now);
 
-        // Muffled wind whistling through broken concrete openings (LFO-modulated bandpass noise)
+        // Muffled wind whistling through broken concrete openings (routed through _canyonWindLpf for viscous canyon silence!)
         if (this.noiseBuffer) {
+          const canyonWindLpf = ctx.createBiquadFilter();
+          canyonWindLpf.type = 'lowpass';
+          canyonWindLpf.frequency.setValueAtTime(this._canyonWindCutoffHz || 1600, now);
+          canyonWindLpf.Q.setValueAtTime(0.72, now);
+          canyonWindLpf.connect(bus);
+          this._canyonWindLpf = canyonWindLpf;
+
           const wSrc = this._track(ctx.createBufferSource(), this._labyrinthNodes);
           wSrc.buffer = this.noiseBuffer;
           wSrc.loop = true;
@@ -1198,7 +1216,7 @@ export class SoundEngine {
           breathLfo.connect(breathDepth).connect(wGain.gain);
           breathLfo.start(now);
 
-          wSrc.connect(wBp).connect(wGain).connect(bus);
+          wSrc.connect(wBp).connect(wGain).connect(canyonWindLpf);
           wSrc.start(now);
 
           // Soft high-muffled ash breeze texture (zero external audio files)
@@ -1211,7 +1229,7 @@ export class SoundEngine {
           ashBp.Q.setValueAtTime(1.4, now);
           const ashGain = ctx.createGain();
           ashGain.gain.setValueAtTime(0.075, now);
-          ashSrc.connect(ashBp).connect(ashGain).connect(bus);
+          ashSrc.connect(ashBp).connect(ashGain).connect(canyonWindLpf);
           ashSrc.start(now);
         }
       }
@@ -1686,6 +1704,200 @@ export class SoundEngine {
       lastFootstepKind: this._lastFootstepKind || null,
       contactFocusTickCount: this._contactFocusTickCount || 0,
       sectorTickCount: this._sectorTickCount || 0,
+      canyonSilenceActive: Boolean(this._canyonSilenceActive),
+      canyonWindCutoffHz: this._canyonWindCutoffHz || 1600,
+      breathingActive: Boolean(this._breathingActive && !this.muted && this.audioMode !== 'off'),
+      breathBpm: this._canyonAudioActive ? (this._breathBpm || 15.0) : 0,
+      breathStressLevel: this._canyonStressLevel || 0,
+      breathCycleCount: this._breathCycleCount || 0,
+      breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
+      muted: Boolean(this.muted || this.audioMode === 'off')
+    };
+  }
+
+  /**
+   * Acoustic contrast in narrow stone canyons ("viscous silence" wind LPF)
+   * + procedural quiet tactical soldier breathing (100% Web Audio API, cdnHits=0).
+   * Calm silence: ~15 breaths/min; combat stress (recent fire / low HP / enemy within 1-2 tiles behind wall): ~24-28 breaths/min.
+   * Strictly bound to mute, exitSquadCam(), stopAll(), and resetMatch().
+   */
+  setCanyonAtmosphereAudio(active, canyonFactor = 0, stressLevel = 0, immediate = false) {
+    const on = Boolean(active);
+    const cf = Math.max(0, Math.min(1, Number(canyonFactor) || 0));
+    const stress = Math.max(0, Math.min(1, Number(stressLevel) || 0));
+    const silenceOn = on && cf > 0.45;
+    const canyonNorm = silenceOn ? Math.min(1, (cf - 0.45) / 0.55) : 0;
+    const targetWindHz = silenceOn ? Math.round(620 - 280 * canyonNorm) : 1600;
+    const targetBpm = on ? +(15.0 + 13.0 * stress).toFixed(1) : 0;
+
+    this._canyonAudioActive = on;
+    this._canyonFactorAudio = +cf.toFixed(3);
+    this._canyonStressLevel = +stress.toFixed(3);
+    this._canyonSilenceActive = silenceOn;
+    this._canyonWindCutoffHz = targetWindHz;
+    this._breathBpm = targetBpm;
+
+    if (!this._breathNodes) this._breathNodes = new Set();
+
+    // Smoothly muffle canyon wind into acoustic "vacuum" before ambush without altering setSquadCamFilter's 780 Hz bus!
+    if (this.ctx) {
+      const now = this.ctx.currentTime || 0;
+      const tau = immediate ? 0.008 : 0.22;
+      try {
+        if (this._canyonWindLpf?.frequency) {
+          this._canyonWindLpf.frequency.cancelScheduledValues?.(now);
+          if (immediate) this._canyonWindLpf.frequency.setValueAtTime(targetWindHz, now);
+          else this._canyonWindLpf.frequency.setTargetAtTime(targetWindHz, now, tau);
+        }
+        if (this._labyrinthGain?.gain && this._labyrinthAmbientActive) {
+          const targetLabGain = silenceOn ? (0.16 * (1.0 - 0.24 * canyonNorm)) : 0.16;
+          this._labyrinthGain.gain.cancelScheduledValues?.(now);
+          if (immediate) this._labyrinthGain.gain.setValueAtTime(targetLabGain, now);
+          else this._labyrinthGain.gain.setTargetAtTime(targetLabGain, now, tau);
+        }
+      } catch {
+        // ignore headless WebAudio scheduling edge cases
+      }
+    }
+
+    if (!on) {
+      this._stopTacticalBreathing(immediate);
+      return this.getCanyonAudioState();
+    }
+
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathBlockedByMuteCount = (this._breathBlockedByMuteCount || 0) + 1;
+      this._stopTacticalBreathing(true);
+      return this.getCanyonAudioState();
+    }
+
+    const wasBreathing = Boolean(this._breathingActive);
+    this._breathingActive = true;
+    if (!wasBreathing || !this._breathTimer) {
+      this._scheduleNextBreathCycle(140);
+    }
+    return this.getCanyonAudioState();
+  }
+
+  _stopTacticalBreathing(_immediate = false) {
+    this._breathingActive = false;
+    if (this._breathTimer) {
+      clearTimeout(this._breathTimer);
+      this._breathTimer = null;
+    }
+    if (this._breathNodes) {
+      this._stopBucket(this._breathNodes);
+    }
+  }
+
+  _scheduleNextBreathCycle(delayMs = null) {
+    if (this._breathTimer) {
+      clearTimeout(this._breathTimer);
+      this._breathTimer = null;
+    }
+    if (!this._canyonAudioActive || !this._breathingActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathingActive = false;
+      return;
+    }
+    const bpm = Math.max(12, Math.min(32, this._breathBpm || 15.0));
+    const cycleMs = Math.round(60000 / bpm);
+    const waitMs = delayMs != null ? Math.max(25, Math.round(delayMs)) : cycleMs;
+    this._breathTimer = setTimeout(() => {
+      this._breathTimer = null;
+      if (!this._canyonAudioActive || !this._breathingActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+        this._breathingActive = false;
+        return;
+      }
+      this._playProceduralBreathCycle();
+      this._scheduleNextBreathCycle();
+    }, waitMs);
+  }
+
+  _playProceduralBreathCycle() {
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathBlockedByMuteCount = (this._breathBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._breathCycleCount = (this._breathCycleCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const stress = Math.max(0, Math.min(1, this._canyonStressLevel || 0));
+      const bpm = Math.max(12, Math.min(32, this._breathBpm || 15.0));
+      const cycleSec = 60.0 / bpm;
+      const inhaleDur = Math.min(1.15, Math.max(0.42, cycleSec * 0.34));
+      const pauseDur = Math.min(0.28, Math.max(0.08, cycleSec * 0.08));
+      const exhaleDur = Math.min(1.45, Math.max(0.48, cycleSec * 0.42));
+      const baseGain = 0.024 + stress * 0.026;
+      const out = this.masterGain || ctx.destination;
+
+      // Soft organic inhale (bandpass-filtered air noise)
+      const inSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+      inSrc.buffer = this.noiseBuffer;
+      const inBp = ctx.createBiquadFilter();
+      inBp.type = 'bandpass';
+      inBp.frequency.setValueAtTime(560 + stress * 240, now);
+      inBp.Q.setValueAtTime(2.4 + stress * 0.5, now);
+      const inGain = ctx.createGain();
+      inGain.gain.setValueAtTime(0.0001, now);
+      inGain.gain.linearRampToValueAtTime(baseGain * 0.85, now + inhaleDur * 0.48);
+      inGain.gain.exponentialRampToValueAtTime(0.0001, now + inhaleDur);
+      inSrc.connect(inBp).connect(inGain).connect(out);
+      inSrc.start(now);
+      inSrc.stop(now + inhaleDur + 0.03);
+
+      // Warm quiet exhale (slightly lower formant)
+      const exStart = now + inhaleDur + pauseDur;
+      const exSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+      exSrc.buffer = this.noiseBuffer;
+      const exBp = ctx.createBiquadFilter();
+      exBp.type = 'bandpass';
+      exBp.frequency.setValueAtTime(430 + stress * 190, exStart);
+      exBp.frequency.exponentialRampToValueAtTime(320 + stress * 120, exStart + exhaleDur);
+      exBp.Q.setValueAtTime(2.1, exStart);
+      const exGain = ctx.createGain();
+      exGain.gain.setValueAtTime(0.0001, exStart);
+      exGain.gain.linearRampToValueAtTime(baseGain, exStart + exhaleDur * 0.24);
+      exGain.gain.exponentialRampToValueAtTime(0.0001, exStart + exhaleDur);
+      exSrc.connect(exBp).connect(exGain).connect(out);
+      exSrc.start(exStart);
+      exSrc.stop(exStart + exhaleDur + 0.04);
+
+      // Rare subtle tactical fabric/rig creak every 4th breath cycle (0 external files!)
+      if ((this._breathCycleCount % 4) === 0) {
+        const rustleAt = now + inhaleDur * 0.35;
+        const rSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+        rSrc.buffer = this.noiseBuffer;
+        const rBp = ctx.createBiquadFilter();
+        rBp.type = 'bandpass';
+        rBp.frequency.setValueAtTime(1380, rustleAt);
+        rBp.Q.setValueAtTime(3.2, rustleAt);
+        const rGain = ctx.createGain();
+        rGain.gain.setValueAtTime(0.0001, rustleAt);
+        rGain.gain.linearRampToValueAtTime(0.011 + stress * 0.006, rustleAt + 0.025);
+        rGain.gain.exponentialRampToValueAtTime(0.0001, rustleAt + 0.095);
+        rSrc.connect(rBp).connect(rGain).connect(out);
+        rSrc.start(rustleAt);
+        rSrc.stop(rustleAt + 0.11);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  getCanyonAudioState() {
+    return {
+      active: Boolean(this._canyonAudioActive),
+      canyonFactor: this._canyonFactorAudio || 0,
+      silenceFilterActive: Boolean(this._canyonSilenceActive),
+      windCutoffHz: this._canyonWindCutoffHz || 1600,
+      breathingActive: Boolean(this._breathingActive && !this.muted && this.audioMode !== 'off'),
+      stressLevel: this._canyonStressLevel || 0,
+      breathBpm: this._canyonAudioActive ? (this._breathBpm || 15.0) : 0,
+      breathCycleCount: this._breathCycleCount || 0,
+      breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
       muted: Boolean(this.muted || this.audioMode === 'off')
     };
   }
@@ -1701,6 +1913,8 @@ export class SoundEngine {
     this.stopDiveSfx();
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true);
+    this._breathCycleCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
   }
@@ -1718,6 +1932,8 @@ export class SoundEngine {
     this._stopBucket(this._sfxNodes);
     this.setSquadCamFilter(false, true);
     this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true);
+    this._breathCycleCount = 0;
     this._horizonRumbleCount = 0;
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
