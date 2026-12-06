@@ -10972,14 +10972,32 @@ export class GameLoop {
         // Pre-click blueprint telemetry: Full Incoming Fire Fan, path-synced Overwatch danger, AP deduction preview & Armor Shielding link!
         this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
         this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
-        const curApNow = Math.max(0, Math.floor(su.ap || 0));
-        const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
-        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
-          ? { cur: curApNow, next: nextApNow, cost: reach.cost || 0, isSprint: Boolean(reach.isSprintNoFire) }
-          : null;
         const fullMovePath = Array.isArray(pathRes?.path) && pathRes.path.length >= 2
           ? pathRes.path
           : [{ x: su.x, y: su.y }, { x, y }];
+        let crossesObstacle = false;
+        let climbCost = 0;
+        for (let pi = 1; pi < fullMovePath.length; pi++) {
+          const pTile = getTile(s, fullMovePath[pi].x, fullMovePath[pi].y);
+          const pTerr = pTile ? TERRAIN[pTile.type] : null;
+          if (pTerr?.isHeavyObstacle || pTile?.hasWreck) {
+            crossesObstacle = true;
+            climbCost = Math.max(climbCost, Number(pTerr?.footMoveCost ?? pTerr?.moveCost ?? 2));
+          }
+        }
+        const curApNow = Math.max(0, Math.floor(su.ap || 0));
+        const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
+        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
+          ? {
+            cur: curApNow,
+            next: nextApNow,
+            cost: reach.cost || 0,
+            isSprint: Boolean(reach.isSprintNoFire),
+            crossesObstacle,
+            climbCost,
+            consumesFullTurn: nextApNow <= 0
+          }
+          : null;
         const owThreats = MapEngine.getOverwatchThreatsForPath(s, su, fullMovePath, { visibleOnly: true }) || [];
         this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
         const owWatcherIds = new Set(owThreats.map((w) => w.watcherId));
@@ -11251,17 +11269,46 @@ export class GameLoop {
         (s.highlights?.attack || []).some((a) => a.x === x && a.y === y) &&
         CombatSystem.isTargetJammedByEw(s, su, x, y)?.jammed
       );
+      const apPrev = this.uiState.hoverApPreview;
+      const routeApCost = Number(apPrev?.cost) || 0;
+      const showCursorAp = Boolean(
+        this.uiState.hoverReachableMove &&
+        apPrev &&
+        routeApCost > 0 &&
+        (apPrev.crossesObstacle || routeApCost >= 2)
+      );
+      this.uiState._cursorApPillActive = false;
       if (radioAttackJammed) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew');
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
       } else if (this.uiState.beginnerMode && hs && !hs.safe) {
-        // RC4.9: Compact non-blocking danger icon badge instead of bulky red text plaque covering the tile!
-        this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
+        // RC4.9 / v1.1: Compact danger icon badge; when crossing an obstacle or multi-AP route, append compact numeric AP cost ("⚠ 3 ОД")!
+        if (showCursorAp) {
+          const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
+          const pillText = `⚠ ${t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost })}`;
+          this.ui.updateHoverWarning(sx, sy, pillText, 'danger');
+          this.uiState._cursorApPillActive = true;
+          this.uiState._cursorApPillText = pillText;
+          this.uiState._cursorApPillTone = 'danger';
+        } else {
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
+        }
+      } else if (showCursorAp) {
+        const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
+        const pillText = t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost });
+        const pillTone = apPrev.crossesObstacle ? 'climb' : 'ap';
+        this.ui.updateHoverWarning(sx, sy, pillText, pillTone);
+        this.uiState._cursorApPillActive = true;
+        this.uiState._cursorApPillText = pillText;
+        this.uiState._cursorApPillTone = pillTone;
       } else {
+        this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');
       }
     } else {
+      this.uiState._cursorApPillActive = false;
       this.ui.updateHoverWarning(0, 0, '');
     }
   }
@@ -11334,6 +11381,8 @@ export class GameLoop {
         setHoverTile(this.state, tile);
         this._updateHoverContext();
         this.ui.updateHud(this.state, this.uiState);
+      } else if (this.uiState._cursorApPillActive && this.uiState._cursorApPillText) {
+        this.ui.updateHoverWarning(sx, sy, this.uiState._cursorApPillText, this.uiState._cursorApPillTone || 'ap');
       } else if (this.uiState.hoverSafety && (!this.uiState.hoverSafety.safe || this.uiState.hoverSafety.ewDanger)) {
         this._updateHoverContext();
       }

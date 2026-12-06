@@ -7678,40 +7678,40 @@ export class Renderer {
         }
         // RC4.2: Removed redundant green "Сектор чист" (`telemetry.sector_clear`) plaque on safe tiles!
 
-        // RC4.0: Removed confusing orange "Без выстрела" / "No shot" badge.
-        // Instead, show crisp numeric AP move-cost hint on hover when stepping onto elevated-cost terrain (ruins/obstacles) or multi-AP route!
+        // RC4.0 / v1.1: Compact numeric AP move-cost badge on hover when traversing barricades/ruins or multi-AP route (zero verbose text!)
         const apPrev = uiState.hoverApPreview;
         const hovTileObj = getTile(state, hovTelemetry.x, hovTelemetry.y);
         const hovTerrDef = hovTileObj ? TERRAIN[hovTileObj.type] : null;
-        const terrStepCost = Number(hovTerrDef?.moveCost) || 1;
+        const terrStepCost = Number(hovTerrDef?.footMoveCost ?? hovTerrDef?.moveCost) || 1;
         const routeApCost = Number(apPrev?.cost) || 0;
-        if (uiState.hoverReachableMove && !isHqTargetModeHud && (terrStepCost > 1 || routeApCost >= 2)) {
+        const isObstacleClimb = Boolean(apPrev?.crossesObstacle || hovTerrDef?.isHeavyObstacle || hovTileObj?.hasWreck);
+        if (uiState.hoverReachableMove && !isHqTargetModeHud && routeApCost > 0 && (isObstacleClimb || terrStepCost > 1 || routeApCost >= 2)) {
           const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
-          const costTxt = terrStepCost > 1 && hovTerrDef?.nameKey
-            ? t(lang, 'telemetry.move_cost_terrain_hint', { terrain: t(lang, hovTerrDef.nameKey), cost: displayCost })
-            : t(lang, 'telemetry.move_cost_hint', { cost: displayCost });
+          const costTxt = t(lang, 'telemetry.move_cost_hint', { cost: displayCost });
           this._lastSprintTooltip = '';
           this._lastApPreviewText = costTxt;
-          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(costTxt).width + 18));
-          const th = 21;
-          pushTextPlate({
-            id: 'ap_preview_cost',
-            kind: 'ap_preview',
-            priority: 88,
-            zOrder: 26,
-            x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
-            y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
-            w: tw,
-            h: th,
-            radius: 5,
-            lineWidth: 1.4,
-            text: costTxt,
-            bg: 'rgba(10, 32, 24, 0.94)',
-            border: '#34d399',
-            fg: '#d1fae5',
-            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
-          });
+          if (!uiState._cursorApPillActive) {
+            ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+            const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(costTxt).width + 16));
+            const th = 20;
+            pushTextPlate({
+              id: 'ap_preview_cost',
+              kind: 'ap_preview',
+              priority: 88,
+              zOrder: 26,
+              x: clamp(hSp.x - tw * 0.5, 8, this.viewW - tw - 8),
+              y: clamp(hSp.y + 18, 56, this.viewH - th - 12),
+              w: tw,
+              h: th,
+              radius: 5,
+              lineWidth: 1.4,
+              text: costTxt,
+              bg: isObstacleClimb ? 'rgba(46, 22, 6, 0.94)' : 'rgba(10, 32, 24, 0.94)',
+              border: isObstacleClimb ? '#f59e0b' : '#34d399',
+              fg: isObstacleClimb ? '#fef3c7' : '#d1fae5',
+              font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+            });
+          }
         } else {
           this._lastSprintTooltip = '';
           this._lastApPreviewText = '';

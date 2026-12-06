@@ -4106,6 +4106,22 @@ button, select {
   color: #f3e8ff;
 }
 
+#hover-warn-pill.tone-climb {
+  background: rgba(46, 22, 6, 0.94);
+  border: 1.5px solid #f59e0b;
+  color: #fef3c7;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+#hover-warn-pill.tone-ap {
+  background: rgba(10, 32, 24, 0.92);
+  border: 1.5px solid #34d399;
+  color: #d1fae5;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
 .guard-box {
   max-width: 470px;
   width: 92vw;

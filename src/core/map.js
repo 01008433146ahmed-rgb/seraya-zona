@@ -1179,7 +1179,7 @@ function buildOccupancyGrid(state, unitTeam, selfUid = null, targetBuf = null) {
   return occ;
 }
 
-export function getMoveCost(state, unit, x, y, occGrid = null) {
+export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = null) {
   if (!unit || !isInBounds(state, x, y)) return Infinity;
 
   const uType = getUnitType(unit.typeId);
@@ -1222,14 +1222,18 @@ export function getMoveCost(state, unit, x, y, occGrid = null) {
   }
 
   if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
-  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'water' || tile.type === 'urban_block')) {
+  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker')) {
     return Infinity;
   }
   if (chassisId === 'wheeled' && terrain.wheeledPassable === false) return Infinity;
   if (!chassis.isVehicle && !terrain.footPassable) return Infinity;
 
   if (terrain.isRoad) {
-    return chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
+    const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
+    if (tile.hasWreck) {
+      return roadBase + (chassis.isVehicle ? 2 : 1);
+    }
+    return roadBase;
   }
 
   let baseCost = chassis.isVehicle
@@ -1240,17 +1244,30 @@ export function getMoveCost(state, unit, x, y, occGrid = null) {
   if (chassis.isVehicle && terrain.vehicleMovePenalty) {
     baseCost += terrain.vehicleMovePenalty;
   }
+  if (tile.hasWreck) {
+    baseCost += chassis.isVehicle ? 2 : 1;
+  }
 
   let mult = 1.0;
   if (chassisId === 'wheeled') mult = weather.wheeledOffroadMult ?? 1.0;
   else if (chassisId === 'tracked') mult = weather.trackedOffroadMult ?? 1.0;
   else mult = weather.footOffroadMult ?? 1.0;
 
-  return Math.round(baseCost * mult * 100) / 100;
+  let finalCost = Math.round(baseCost * mult * 100) / 100;
+  // Heavy barricade / breached wall climb (`urban_block`): foot squads can scramble over using >= 2 AP
+  // (burns 3 AP normally, or full remaining AP when 2 <= remAp < 3; vehicles remain strictly blocked).
+  if (!chassis.isVehicle && terrain.heavyClimb) {
+    const minClimb = terrain.footClimbMinAp || 2;
+    const remAp = remApOverride != null ? remApOverride : (unit.ap || 0);
+    if (remAp >= minClimb - 1e-4 && remAp < finalCost) {
+      finalCost = Math.round(remAp * 100) / 100;
+    }
+  }
+  return finalCost;
 }
 
-export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null) {
-  const base = getMoveCost(state, unit, toX, toY, occGrid);
+export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null, remApOverride = null) {
+  const base = getMoveCost(state, unit, toX, toY, occGrid, remApOverride);
   if (!Number.isFinite(base)) return Infinity;
 
   const uType = getUnitType(unit.typeId);
@@ -1258,7 +1275,7 @@ export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null)
   const tile = getTile(state, toX, toY);
   const terrain = tile ? TERRAIN[tile.type] : null;
 
-  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building') {
+  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building' || tile?.type === 'urban_block') {
     return base;
   }
 
@@ -1355,7 +1372,8 @@ export function findPath(state, unit, tx, ty) {
       const nKey = ny * width + nx;
       if (closed[nKey]) continue;
 
-      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny, occGrid);
+      const remAtStep = Math.max(0, (unit.ap || 0) - cur.g);
+      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny, occGrid, remAtStep);
       if (!Number.isFinite(stepCost)) continue;
 
       const tentativeG = Math.round((cur.g + stepCost) * 100) / 100;
@@ -1479,22 +1497,29 @@ export function getReachableTiles(state, unit, opts = null) {
           if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
           stepCost = terrain.iceMoveCost || 2;
         } else if (isVehicle) {
-          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'urban_block') continue;
+          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'urban_block' || tile.type === 'bunker') continue;
           if (isWheeled && terrain.wheeledPassable === false) continue;
           if (terrain.isRoad) {
-            stepCost = vehRoadCost;
+            stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
           } else {
-            const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0)) * offroadMult;
+            const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0) + (tile.hasWreck ? 2 : 0)) * offroadMult;
             const eDiff = (elevGrid[ny][nx] ?? 0) - curElev;
             stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
           }
         } else {
           if (!terrain.footPassable) continue;
           if (terrain.isRoad) {
-            stepCost = footRoadCost;
+            stepCost = footRoadCost + (tile.hasWreck ? 1 : 0);
           } else {
-            const base = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) * offroadMult;
-            const eDiff = tile.type === 'building' ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
+            const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) + (tile.hasWreck ? 1 : 0);
+            let base = Math.round(rawBase * offroadMult * 100) / 100;
+            if (terrain.heavyClimb) {
+              const remAp = unit.ap - curCost;
+              const minClimb = terrain.footClimbMinAp || 2;
+              if (remAp < minClimb - 1e-4) continue;
+              if (remAp < base) base = Math.round(remAp * 100) / 100;
+            }
+            const eDiff = (tile.type === 'building' || tile.type === 'urban_block') ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
             stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
           }
         }
