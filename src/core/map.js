@@ -1222,7 +1222,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
   }
 
   if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
-  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker')) {
+  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker')) {
     return Infinity;
   }
   if (chassisId === 'wheeled' && terrain.wheeledPassable === false) return Infinity;
@@ -1230,6 +1230,9 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
 
   if (terrain.isRoad) {
     const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
+    if (tile.hasBarricade) {
+      return chassis.isVehicle ? Infinity : Math.max(2, roadBase + 1);
+    }
     if (tile.hasWreck) {
       return roadBase + (chassis.isVehicle ? 2 : 1);
     }
@@ -1497,7 +1500,7 @@ export function getReachableTiles(state, unit, opts = null) {
           if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
           stepCost = terrain.iceMoveCost || 2;
         } else if (isVehicle) {
-          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'urban_block' || tile.type === 'bunker') continue;
+          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'urban_block' || tile.type === 'bunker') continue;
           if (isWheeled && terrain.wheeledPassable === false) continue;
           if (terrain.isRoad) {
             stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
@@ -1509,7 +1512,7 @@ export function getReachableTiles(state, unit, opts = null) {
         } else {
           if (!terrain.footPassable) continue;
           if (terrain.isRoad) {
-            stepCost = footRoadCost + (tile.hasWreck ? 1 : 0);
+            stepCost = tile.hasBarricade ? Math.max(2, footRoadCost + 1) : (footRoadCost + (tile.hasWreck ? 1 : 0));
           } else {
             const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) + (tile.hasWreck ? 1 : 0);
             let base = Math.round(rawBase * offroadMult * 100) / 100;
