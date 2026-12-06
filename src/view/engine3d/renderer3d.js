@@ -36,7 +36,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE, buildCrowMeshes3D } from './meshBuilder.js';
+import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -324,8 +324,8 @@ export class Renderer3D {
     }));
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
-    // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade marks + 12 firing casings = 48 max, 0 GC!)
-    this._facadeScars = Array.from({ length: 12 }, () => ({ active: false, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
+    // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade breaches + 12 firing casings = 48 max, 0 GC!)
+    this._facadeScars = Array.from({ length: 12 }, () => ({ active: false, bx: -1, by: -1, bRec: null, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
     this._facadeScarCursor = 0;
     this._casingScars = Array.from({ length: 12 }, () => ({ active: false, wx: 0, wy: 0, wz: 0, yaw: 0, seed: 0 }));
     this._casingScarCursor = 0;
@@ -749,6 +749,8 @@ export class Renderer3D {
     this.cache.upload('crow:body', crowMeshes.body);
     this.cache.upload('crow:wing_l', crowMeshes.wingL);
     this.cache.upload('crow:wing_r', crowMeshes.wingR);
+    this.cache.upload('prim:crater_rim', buildCraterRimMesh3D());
+    this.cache.upload('prim:facade_breach', buildFacadeBreachMesh3D());
 
     // Block 3: 4 Distinct Sculpted 3D Tactical Caches + Pry-Open Crate Lid & Crowbar!
     // 1. 📦 Ammo & Battery Pallet (Blue Mana Well)
@@ -950,7 +952,10 @@ export class Renderer3D {
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
     if (Array.isArray(this._facadeScars)) {
-      for (let fi = 0; fi < this._facadeScars.length; fi++) this._facadeScars[fi].active = false;
+      for (let fi = 0; fi < this._facadeScars.length; fi++) {
+        this._facadeScars[fi].active = false;
+        this._facadeScars[fi].bRec = null;
+      }
     }
     this._facadeScarCursor = 0;
     if (Array.isArray(this._casingScars)) {
@@ -1875,7 +1880,9 @@ export class Renderer3D {
     const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0) + yLift;
     this.notifyStreetDisturbance(wx, wz, 11.0 * Math.min(1.5, sc), 'explosion');
     if (this._lastState && yLift < 0.6) {
-      this.recordFacadeBlastScar(this._lastState, gx, gy, gx, gy + 1, sc);
+      const fX = Number.isFinite(opts?.fromX) ? opts.fromX : gx;
+      const fY = Number.isFinite(opts?.fromY) ? opts.fromY : (gy + 1);
+      this.recordFacadeBlastScar(this._lastState, gx, gy, fX, fY, sc);
     }
     this._waterSplash = { x: wx, z: wz, elapsed: -dMs, duration: 1450 };
 
@@ -5331,7 +5338,10 @@ export class Renderer3D {
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
     if (Array.isArray(this._facadeScars)) {
-      for (let fi = 0; fi < this._facadeScars.length; fi++) this._facadeScars[fi].active = false;
+      for (let fi = 0; fi < this._facadeScars.length; fi++) {
+        this._facadeScars[fi].active = false;
+        this._facadeScars[fi].bRec = null;
+      }
     }
     this._facadeScarCursor = 0;
     if (Array.isArray(this._casingScars)) {
@@ -5778,7 +5788,7 @@ export class Renderer3D {
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(toX, toY, 1.26, false, impactDelayMs);
+      this.spawnExplosion3D(toX, toY, 1.26, false, impactDelayMs, { fromX, fromY });
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: impactDelayMs,
@@ -5884,7 +5894,7 @@ export class Renderer3D {
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(toX, toY, isManpads ? 1.48 : 1.64, false, impactDelayMs, isManpads ? { yLift: airLift } : null);
+      this.spawnExplosion3D(toX, toY, isManpads ? 1.48 : 1.64, false, impactDelayMs, isManpads ? { yLift: airLift, fromX, fromY } : { fromX, fromY });
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: impactDelayMs,
@@ -6003,24 +6013,30 @@ export class Renderer3D {
     const [bwx, bwy0, bwz] = tileToWorld3D(bx, by, getElevation(state, bx, by));
     const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy0;
     const seed = ((bx * 31 + by * 17 + this._totalBattleScarsRecorded * 13) & 255) / 255;
-    // Place charred blast/shrapnel spall flush on the exterior facade / window sill height
+    // Seat shell-breach hole flush against exterior facade wall (matching building half-width 0.78 / half-depth 0.65)
+    // at realistic 1st-2nd floor strike height, and blast dust & falling brick crumbs outward!
     const perpX = -faceDz;
     const perpZ = faceDx;
-    const lateral = (seed - 0.5) * 0.72;
-    const wx = bwx + faceDx * 0.76 + perpX * lateral;
-    const wz = bwz + faceDz * 0.76 + perpZ * lateral;
-    const wy = groundY + 0.52 + (seed * 0.58);
+    const lateral = (seed - 0.5) * 0.68;
+    const faceDist = faceDx !== 0 ? 0.78 : 0.65;
+    const wx = bwx + faceDx * faceDist + perpX * lateral;
+    const wz = bwz + faceDz * faceDist + perpZ * lateral;
+    const wy = groundY + 0.88 + (seed * 1.12);
     const yaw = Math.atan2(-faceDz, faceDx);
 
     const slot = this._facadeScars[this._facadeScarCursor % this._facadeScars.length];
     this._facadeScarCursor = (this._facadeScarCursor + 1) % this._facadeScars.length;
     slot.active = true;
+    slot.bx = bx;
+    slot.by = by;
+    slot.bRec = this._buildingCutMap?.get?.(`${bx},${by}`) || null;
     slot.wx = wx;
     slot.wy = wy;
     slot.wz = wz;
     slot.yaw = yaw;
-    slot.scale = clamp(Number(scale) || 1.0, 0.78, 1.42);
+    slot.scale = clamp(Number(scale) || 1.0, 0.82, 1.45);
     this._totalBattleScarsRecorded++;
+    this.vfx?.spawnFacadeRubbleBurst?.(wx, wy, wz, faceDx, faceDz, slot.scale);
     return true;
   }
 
@@ -6053,7 +6069,8 @@ export class Renderer3D {
   _renderBattleScars3D(state, P) {
     if (!state || !this.available) return;
     const gl = this.gl;
-    const brickBuf = this.cache._map.get('prim:roof_brick');
+    const craterBuf = this.cache._map.get('prim:crater_rim');
+    const breachBuf = this.cache._map.get('prim:facade_breach') || this.cache._map.get('prim:roof_brick');
     const casingBuf = this.cache._map.get('prim:shell_casing');
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
@@ -6063,27 +6080,51 @@ export class Renderer3D {
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform1f(P.u.uAlpha, 1.0);
 
-    // 1. Charred shrapnel & soot marks on hit building facades (0 GC, 0 new shaders!)
-    if (brickBuf && Array.isArray(this._facadeScars)) {
-      let boundBrick = false;
-      for (let i = 0; i < this._facadeScars.length; i++) {
-        const fs = this._facadeScars[i];
-        if (!fs.active) continue;
-        if (!boundBrick) {
-          this._bindPbrAttribs(P, brickBuf);
-          gl.uniform3f(P.u.uTint, 0.11, 0.10, 0.105);
-          boundBrick = true;
+    // 1. Sculpted 3D ragged ground crater rims over every blast crater in fixed 24-slot ring pool (0 GC, 0 terrain rebuild!)
+    const scArr = this.vfx?._scorchMarks;
+    if (craterBuf && Array.isArray(scArr) && scArr.length > 0) {
+      let boundCrater = false;
+      for (let i = 0; i < scArr.length; i++) {
+        const sc = scArr[i];
+        if (!sc || !sc.crater) continue;
+        if (!boundCrater) {
+          this._bindPbrAttribs(P, craterBuf);
+          gl.uniform3f(P.u.uTint, 1, 1, 1);
+          boundCrater = true;
         }
-        const sc = fs.scale;
-        mat4TRS(fs.wx, fs.wy, fs.wz, 0, fs.yaw, 0, 0.34, 3.6 * sc, 3.4 * sc, this._scarMat);
+        const rSc = clamp((sc.radius || 0.9) * 0.86, 0.56, 1.38);
+        const hSc = sc.heavy ? 1.15 : 0.88;
+        const baseY = Number.isFinite(sc.baseY) ? sc.baseY : (sc.y - (sc.yOffset || 0.118));
+        mat4TRS(sc.x, baseY + 0.036, sc.z, 0, sc.rot || 0, 0, rSc, hSc, rSc, this._scarMat);
         mat4Mul(this.camera.vpMat, this._scarMat, this._scarMvp);
         gl.uniformMatrix4fv(P.u.uModel, false, this._scarMat);
         gl.uniformMatrix4fv(P.u.uMvp, false, this._scarMvp);
-        gl.drawArrays(gl.TRIANGLES, 0, brickBuf.count);
+        gl.drawArrays(gl.TRIANGLES, 0, craterBuf.count);
       }
     }
 
-    // 2. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast!)
+    // 2. Sculpted 3D shell-breach holes & shattered brick/concrete spall on hit building facades (0 GC, hides cleanly when building is cut away!)
+    if (breachBuf && Array.isArray(this._facadeScars)) {
+      let boundBreach = false;
+      for (let i = 0; i < this._facadeScars.length; i++) {
+        const fs = this._facadeScars[i];
+        if (!fs.active) continue;
+        if (fs.bRec && fs.bRec.currentCut >= 0.35) continue;
+        if (!boundBreach) {
+          this._bindPbrAttribs(P, breachBuf);
+          gl.uniform3f(P.u.uTint, 1, 1, 1);
+          boundBreach = true;
+        }
+        const sc = fs.scale;
+        mat4TRS(fs.wx, fs.wy, fs.wz, 0, fs.yaw, 0, 1.0, sc, sc, this._scarMat);
+        mat4Mul(this.camera.vpMat, this._scarMat, this._scarMvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, this._scarMat);
+        gl.uniformMatrix4fv(P.u.uMvp, false, this._scarMvp);
+        gl.drawArrays(gl.TRIANGLES, 0, breachBuf.count);
+      }
+    }
+
+    // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast!)
     if (casingBuf && Array.isArray(this._casingScars)) {
       let boundCasing = false;
       for (let i = 0; i < this._casingScars.length; i++) {
@@ -6131,6 +6172,8 @@ export class Renderer3D {
       freshEmberCraters,
       facadeScars,
       casingScars,
+      craterRimMeshReady: Boolean(this.cache?._map?.has?.('prim:crater_rim')),
+      facadeBreachMeshReady: Boolean(this.cache?._map?.has?.('prim:facade_breach')),
       totalRecorded: this._totalBattleScarsRecorded + (this.vfx?._totalGroundScorchesRecorded || 0)
     };
   }

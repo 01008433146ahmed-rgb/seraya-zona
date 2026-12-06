@@ -578,6 +578,84 @@ export class VfxSystem3D {
     }
   }
 
+  /**
+   * Eject outward concrete dust cloud & falling brick/mortar crumbs from a freshly breached building facade!
+   * Strictly respects MAX_SMOKE_PARTICLES cap (0 GC allocations).
+   */
+  spawnFacadeRubbleBurst(wx, wy, wz, nx = 0, nz = 1, scale = 1.0) {
+    const s = Math.max(0.75, Math.min(1.45, scale || 1.0));
+    const nLen = Math.hypot(nx, nz) || 1;
+    const dx = nx / nLen;
+    const dz = nz / nLen;
+    const px = -dz;
+    const pz = dx;
+
+    // Count active smoke puffs so rubble dust NEVER breaches MAX_SMOKE_PARTICLES (96)
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const ep = this._particles[i];
+      if (ep && ep.quad === 0 && !ep.additive) curSmoke++;
+    }
+    const dustCount = Math.min(3, Math.max(0, MAX_SMOKE_PARTICLES - 10 - curSmoke));
+    for (let i = 0; i < dustCount; i++) {
+      const lat = (this._rnd() - 0.5) * 0.52;
+      const outSpd = (0.75 + this._rnd() * 0.85) * s;
+      this._pushParticle({
+        x: wx + dx * 0.08 + px * lat,
+        y: wy + (this._rnd() - 0.5) * 0.34,
+        z: wz + dz * 0.08 + pz * lat,
+        vx: dx * outSpd + px * (this._rnd() - 0.5) * 0.55,
+        vy: 0.25 + this._rnd() * 0.45,
+        vz: dz * outSpd + pz * (this._rnd() - 0.5) * 0.55,
+        drag: 2.4,
+        grav: 0.38,
+        age: 0,
+        life: 0.85 + this._rnd() * 0.45,
+        size0: 0.26 * s,
+        size1: 0.96 * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.62, g0: 0.58, b0: 0.53,
+        r1: 0.32, g1: 0.30, b1: 0.29,
+        a0: 0.52, a1: 0.0
+      });
+    }
+
+    // 9 falling brick & concrete rubble crumbs cascading down the wall under gravity (non-smoke quad=1)
+    for (let i = 0; i < 9; i++) {
+      const lat = (this._rnd() - 0.5) * 0.48;
+      const outSpd = (0.95 + this._rnd() * 1.65) * s;
+      const isBrick = i % 2 === 0;
+      this._pushParticle({
+        x: wx + dx * 0.06 + px * lat,
+        y: wy + (this._rnd() - 0.5) * 0.36,
+        z: wz + dz * 0.06 + pz * lat,
+        vx: dx * outSpd + px * (this._rnd() - 0.5) * 1.35,
+        vy: (0.65 + this._rnd() * 1.75) * s,
+        vz: dz * outSpd + pz * (this._rnd() - 0.5) * 1.35,
+        drag: 0.45,
+        grav: 7.4,
+        age: 0,
+        life: 0.62 + this._rnd() * 0.42,
+        size0: (0.065 + this._rnd() * 0.045) * s,
+        size1: 0.042 * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 8.5,
+        quad: 1,
+        additive: false,
+        ribbon: false,
+        r0: isBrick ? 0.42 : 0.38,
+        g0: isBrick ? 0.24 : 0.37,
+        b0: isBrick ? 0.18 : 0.35,
+        r1: 0.18, g1: 0.16, b1: 0.15,
+        a0: 0.94, a1: 0.0
+      });
+    }
+  }
+
   spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false, opts = null) {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
     if (typeof this.onLoudEvent === 'function') {
