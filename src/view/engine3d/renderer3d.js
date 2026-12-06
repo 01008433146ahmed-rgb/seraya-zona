@@ -321,6 +321,11 @@ export class Renderer3D {
     this._canyonRawFactor = 0.0;
     this._lightShaftActiveCount = 0;
     this._lightShaftNearFadedCount = 0;
+    this._flashlightActive = false;
+    this._flashlightRadius = 0;
+    this._flashlightSlotIdx = -1;
+    this._flashlightPos = [0, 0, 0];
+    this._scratchFlashlightUnitPos = [0, 0, 0];
     this._squadCamDiveCount = 0;
     this._lastDivePulseQuant = -1;
     // Pre-allocated 5-slot oblique roof-gap light shafts (ZERO hot-loop GC, camera near-fade protected!)
@@ -2148,19 +2153,25 @@ export class Renderer3D {
     return false;
   }
 
-  _isSquadCamBlockedPadded(state, wx, wy, wz, unitGx, unitGy, pad = 0.26) {
+  _isSquadCamBlockedPadded(state, wx, wy, wz, unitGx, unitGy, pad = 0.28) {
+    const d = pad * 0.76;
     return (
       this._isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy) ||
       this._isSquadCamBlockedAt(state, wx + pad, wy, wz, unitGx, unitGy) ||
       this._isSquadCamBlockedAt(state, wx - pad, wy, wz, unitGx, unitGy) ||
       this._isSquadCamBlockedAt(state, wx, wy, wz + pad, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx, wy, wz - pad, unitGx, unitGy)
+      this._isSquadCamBlockedAt(state, wx, wy, wz - pad, unitGx, unitGy) ||
+      this._isSquadCamBlockedAt(state, wx + d, wy, wz + d, unitGx, unitGy) ||
+      this._isSquadCamBlockedAt(state, wx + d, wy, wz - d, unitGx, unitGy) ||
+      this._isSquadCamBlockedAt(state, wx - d, wy, wz + d, unitGx, unitGy) ||
+      this._isSquadCamBlockedAt(state, wx - d, wy, wz - d, unitGx, unitGy)
     );
   }
 
   _resolveSquadCamWallCollision(state, anchorX, anchorY, anchorZ, wantX, wantY, wantZ, unitGx, unitGy, out) {
     const steps = 24;
     const margin = 0.48;
+    const diagMargin = margin * 0.74;
     const startY = anchorY + 0.92;
     let hitFrac = 1.0;
     let hit = false;
@@ -2174,7 +2185,11 @@ export class Renderer3D {
         this._isSquadCamBlockedAt(state, sx + margin, sy, sz, unitGx, unitGy) ||
         this._isSquadCamBlockedAt(state, sx - margin, sy, sz, unitGx, unitGy) ||
         this._isSquadCamBlockedAt(state, sx, sy, sz + margin, unitGx, unitGy) ||
-        this._isSquadCamBlockedAt(state, sx, sy, sz - margin, unitGx, unitGy)
+        this._isSquadCamBlockedAt(state, sx, sy, sz - margin, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx + diagMargin, sy, sz + diagMargin, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx + diagMargin, sy, sz - diagMargin, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx - diagMargin, sy, sz + diagMargin, unitGx, unitGy) ||
+        this._isSquadCamBlockedAt(state, sx - diagMargin, sy, sz - diagMargin, unitGx, unitGy)
       ) {
         hitFrac = t;
         hit = true;
@@ -2194,15 +2209,9 @@ export class Renderer3D {
     let rz = anchorZ + (wantZ - anchorZ) * safeFrac;
     // Keep wall-pull strictly at shoulder/doorway elevation (tiny +0.14m max lift instead of skyward roof snap!)
     let ry = wantY + (1.0 - safeFrac) * 0.14;
-    // Guarantee final eye point NEVER lies inside any foreign building/obstacle tile footprint
+    // Guarantee final eye point NEVER lies inside or grazes any foreign building corner footprint
     for (let guard = 0; guard < 16; guard++) {
-      if (
-        !this._isSquadCamBlockedAt(state, rx, ry, rz, unitGx, unitGy) &&
-        !this._isSquadCamBlockedAt(state, rx + 0.35, ry, rz, unitGx, unitGy) &&
-        !this._isSquadCamBlockedAt(state, rx - 0.35, ry, rz, unitGx, unitGy) &&
-        !this._isSquadCamBlockedAt(state, rx, ry, rz + 0.35, unitGx, unitGy) &&
-        !this._isSquadCamBlockedAt(state, rx, ry, rz - 0.35, unitGx, unitGy)
-      ) {
+      if (!this._isSquadCamBlockedPadded(state, rx, ry, rz, unitGx, unitGy, 0.35)) {
         break;
       }
       safeFrac = Math.max(0.0, safeFrac - 0.06);
@@ -3338,8 +3347,13 @@ export class Renderer3D {
         lightScale,
         canyonFactor: +(this._canyonFactor || 0).toFixed(3),
         canyonRawFactor: +(this._canyonRawFactor || 0).toFixed(3),
+        duskShadowStrength: 0,
         lightShaftActiveCount: 0,
-        lightShaftNearFadedCount: 0
+        lightShaftNearFadedCount: 0,
+        flashlightActive: false,
+        flashlightRadius: 0,
+        flashlightSlotIdx: -1,
+        flashlightPos: [0, 0, 0]
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -3425,8 +3439,17 @@ export class Renderer3D {
       shFlashPulse: +(this._shFlashPulse || 0).toFixed(3),
       canyonFactor: +(this._canyonFactor || 0).toFixed(3),
       canyonRawFactor: +(this._canyonRawFactor || 0).toFixed(3),
+      duskShadowStrength: +(clamp((this._canyonFactor || 0) * dimF, 0, 1)).toFixed(3),
       lightShaftActiveCount: this._lightShaftActiveCount || 0,
-      lightShaftNearFadedCount: this._lightShaftNearFadedCount || 0
+      lightShaftNearFadedCount: this._lightShaftNearFadedCount || 0,
+      flashlightActive: Boolean(this._flashlightActive),
+      flashlightRadius: +(this._flashlightRadius || 0).toFixed(2),
+      flashlightSlotIdx: this._flashlightSlotIdx ?? -1,
+      flashlightPos: [
+        +(this._flashlightPos?.[0] || 0).toFixed(2),
+        +(this._flashlightPos?.[1] || 0).toFixed(2),
+        +(this._flashlightPos?.[2] || 0).toFixed(2)
+      ]
     };
   }
 
@@ -3637,37 +3660,37 @@ export class Renderer3D {
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s._kind === 0) {
-        // Fine grey ash flakes blown cross-street by wind; attenuated in central aiming corridor (0 sightline clutter!)
-        s._ox += s._spd * dtSec;
-        s._oz += (s._spd * 0.35 + Math.sin(timeSec * 1.4 + s._phase) * 0.25) * dtSec;
-        s._oy -= 0.13 * dtSec;
+        // Silent Hill slow-drifting ashen flakes blown cross-street; attenuated in central aiming corridor (0 GC, 0 clutter!)
+        s._ox += s._spd * 0.88 * dtSec;
+        s._oz += (s._spd * 0.34 + Math.sin(timeSec * 1.25 + s._phase) * 0.24) * dtSec;
+        s._oy -= 0.105 * dtSec;
         if (s._ox > 7.0) s._ox -= 14.0;
         if (s._oz > 7.0) s._oz -= 14.0;
         if (s._oy < 0.35) s._oy += 4.1;
         s.x = ax + s._ox;
         s.y = ay + s._oy;
         s.z = az + s._oz;
-        s.rot += 0.85 * dtSec;
+        s.rot += 0.72 * dtSec;
         const rx = s.x - ex;
         const rz = s.z - ez;
         const camDist = Math.hypot(rx, s.y - ey, rz);
         const along = rx * vfx + rz * vfz;
         const perp = Math.abs(rx * vfz - rz * vfx);
-        const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.22 : 1.0;
+        const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.20 : 1.0;
         // Subtle dust-mote catchlight when drifting through an active oblique light shaft
         let beamLift = 1.0;
         for (let si = 0; si < shaftCount; si++) {
           const sh = shaftSlots[si];
           const dShaft = Math.hypot(s.x - (sh.x0 + sh.x1) * 0.5, s.z - (sh.z0 + sh.z1) * 0.5);
           if (dShaft < 2.1) {
-            beamLift = 1.42;
+            beamLift = 1.46;
             break;
           }
         }
-        s.r = beamLift > 1.1 ? 0.90 : 0.74;
-        s.g = beamLift > 1.1 ? 0.87 : 0.73;
-        s.b = beamLift > 1.1 ? 0.78 : 0.72;
-        s.a = 0.28 * sightFade * beamLift * dimF;
+        s.r = beamLift > 1.1 ? 0.90 : 0.76;
+        s.g = beamLift > 1.1 ? 0.87 : 0.76;
+        s.b = beamLift > 1.1 ? 0.78 : 0.78;
+        s.a = 0.38 * sightFade * beamLift * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       } else if (s._kind === 1) {
@@ -8005,11 +8028,12 @@ export class Renderer3D {
     if (this._squadCamDimFactor > 0.001) {
       const fl = this._scratchFrameLight;
       const dimF = this._squadCamDimFactor;
+      const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Sculpted lower-world key-to-ambient contrast: crisp oblique sun carves brick facades & silhouettes over deeper crevice shadows
-      const sunMult = 1.0 - (isPolygon ? 0.11 : 0.16) * dimF;
-      const ambMult = 1.0 - (isPolygon ? 0.21 : 0.19) * dimF;
-      const groundMult = 1.0 - (isPolygon ? 0.28 : 0.19) * dimF;
+      // Heavy Silent Hill lower-world twilight: oppressive dusk gloom between buildings contrasting with flashlight & roof shafts!
+      const sunMult = 1.0 - (isPolygon ? (0.34 + 0.22 * cf) : (0.26 + 0.18 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.36 + 0.18 * cf) : (0.28 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.46 + 0.20 * cf) : (0.34 + 0.16 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -8024,8 +8048,8 @@ export class Renderer3D {
         this._shFlashPulse = Math.max(0, this._shFlashPulse - dimDtSec * 1.85);
       }
       const fp = this._shFlashPulse;
-      const fogPull = dimF * (isPolygon ? 1.0 : 0.82);
-      const mistMix = (isPolygon ? 0.52 : 0.40) * fogPull;
+      const fogPull = dimF * (isPolygon ? 1.0 : 0.84);
+      const mistMix = (isPolygon ? 0.64 : 0.48) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
       fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.14 * fp;
@@ -8035,16 +8059,15 @@ export class Renderer3D {
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.46 : 0.44, mistMix) + 0.16 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.465 : 0.46, mistMix) + 0.11 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.485 : 0.50, mistMix) + 0.06 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.38 : 0.36, mistMix) + 0.14 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.39 : 0.38, mistMix) + 0.10 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.415 : 0.42, mistMix) + 0.06 * fp;
-      // 1-3 tiles ahead stay crystal-clear, far street edge dissolves viscously into ashy mist (pulled gently closer in narrow canyons)
-      const cf = clamp(this._canyonFactor || 0, 0, 1);
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (8.6 - 1.15 * cf) : (7.8 - 1.05 * cf), fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (21.8 - 3.2 * cf) : (25.0 - 3.8 * cf), fogPull);
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.33 : 0.34, mistMix) + 0.16 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.35 : 0.36, mistMix) + 0.11 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.39 : 0.41, mistMix) + 0.06 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.24 : 0.25, mistMix) + 0.14 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.26 : 0.27, mistMix) + 0.10 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.30 : 0.32, mistMix) + 0.06 * fp;
+      // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -10736,6 +10759,45 @@ export class Renderer3D {
         const [wx, wy, wz] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
         const fade = (1 - p) * 1.9;
         pushLight(wx, wy + 0.9, wz, 6.8, 1.4 * fade, 0.85 * fade, 0.25 * fade);
+      }
+    }
+    // Priority 1.5: Squad Tactical Flashlight in SquadCam (cool directed beam pool 2-3 tiles ahead, 0 new shaders, 0 GC!)
+    this._flashlightActive = false;
+    this._flashlightSlotIdx = -1;
+    this._flashlightRadius = 0;
+    const scCam = this._squadCam;
+    const dimF = this._squadCamDimFactor || 0;
+    if (count < 4 && scCam && !scCam.exiting && dimF > 0.08) {
+      let scUnit = null;
+      const unitsArr = state?.units;
+      if (Array.isArray(unitsArr)) {
+        for (let ui = 0; ui < unitsArr.length; ui++) {
+          const u = unitsArr[ui];
+          if (u && u.alive && u.uid === scCam.unitId) {
+            scUnit = u;
+            break;
+          }
+        }
+      }
+      if (scUnit) {
+        const upos = this._scratchFlashlightUnitPos;
+        this._getSquadCamUnitWorldPos(state, scUnit, upos);
+        const aimYaw = Number.isFinite(scCam.curForwardYaw) ? scCam.curForwardYaw : 0;
+        const fx = Math.cos(aimYaw);
+        const fz = -Math.sin(aimYaw);
+        const flX = upos[0] + fx * 2.85;
+        const flY = upos[1] + 1.12;
+        const flZ = upos[2] + fz * 2.85;
+        const flRad = 7.6;
+        const cf = clamp(this._canyonFactor || 0, 0, 1);
+        const flInten = (0.76 + 0.28 * cf) * dimF;
+        this._flashlightActive = true;
+        this._flashlightSlotIdx = count;
+        this._flashlightRadius = flRad;
+        this._flashlightPos[0] = flX;
+        this._flashlightPos[1] = flY;
+        this._flashlightPos[2] = flZ;
+        pushLight(flX, flY, flZ, flRad, 0.78 * flInten, 0.90 * flInten, 1.08 * flInten);
       }
     }
     // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!

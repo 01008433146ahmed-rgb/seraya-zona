@@ -4644,7 +4644,7 @@ export class GameLoop {
 
   _syncCanyonAtmosphereAudio(immediate = false) {
     if (!this.inGame || !this.state || !this.isSquadCamActive()) {
-      return soundEngine.setCanyonAtmosphereAudio(false, 0, 0, Boolean(immediate));
+      return soundEngine.setCanyonAtmosphereAudio(false, 0, 0, Boolean(immediate), 0, null);
     }
     const s = this.state;
     const camUid = this.renderer?.renderer3d?._squadCam?.unitId ?? this.uiState.squadCamUnitId ?? s.selectedUnitId;
@@ -4653,7 +4653,20 @@ export class GameLoop {
       ?? this.renderer?.renderer3d?._computeSquadCanyonFactor?.(s, uRef)
       ?? 0;
     const stress = this._computeSquadBreathStress(s, uRef);
-    return soundEngine.setCanyonAtmosphereAudio(true, cf, stress, Boolean(immediate));
+    // Silent Hill proximity radio static (purely audio tension within 1-2 tiles; ZERO fog reveal & ZERO X-ray!)
+    let minEnemyDist = 99;
+    const units = s.units;
+    if (uRef && uRef.alive && Array.isArray(units)) {
+      for (let i = 0; i < units.length; i++) {
+        const e = units[i];
+        if (!e || !e.alive || e.team === uRef.team) continue;
+        const cheb = Math.max(Math.abs(e.x - uRef.x), Math.abs(e.y - uRef.y));
+        if (cheb < minEnemyDist) minEnemyDist = cheb;
+      }
+    }
+    const proximityThreat = minEnemyDist <= 1 ? 1.0 : (minEnemyDist === 2 ? 0.55 : 0.0);
+    const enemyDistOut = minEnemyDist <= 2 ? minEnemyDist : null;
+    return soundEngine.setCanyonAtmosphereAudio(true, cf, stress, Boolean(immediate), proximityThreat, enemyDistOut);
   }
 
   _recordMoveOverwatchEvents(overwatchEvents, movingUnit = null) {
