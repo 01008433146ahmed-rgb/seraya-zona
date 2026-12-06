@@ -12574,17 +12574,30 @@ export class Renderer {
     const pillH = isNarrowViewport ? 18 : 19;
     const pillX = rx - textW;
 
-    // Guarantee ZERO bounding-box overlap with #victory-progress-pill on 1280x720 and wider!
+    // Guarantee ZERO bounding-box overlap with #victory-progress-pill AND #map-corner-cam across 720p/900p/1080p!
     if (typeof document !== 'undefined' && this.canvas) {
-      const vpEl = document.getElementById('victory-progress-pill');
-      if (vpEl && !vpEl.classList.contains('hidden')) {
-        const cvRect = this.canvas.getBoundingClientRect();
-        const vpRect = vpEl.getBoundingClientRect();
-        if (vpRect.width > 0 && vpRect.height > 0 && cvRect.width > 0) {
-          const vpRelRight = vpRect.right - cvRect.left;
-          const vpRelBottom = vpRect.bottom - cvRect.top;
-          if (pillX < vpRelRight + 10) {
-            ry = Math.max(ry, Math.ceil(vpRelBottom) + 8);
+      const cvRect = this.canvas.getBoundingClientRect();
+      if (cvRect.width > 0) {
+        const vpEl = document.getElementById('victory-progress-pill');
+        if (vpEl && !vpEl.classList.contains('hidden')) {
+          const vpRect = vpEl.getBoundingClientRect();
+          if (vpRect.width > 0 && vpRect.height > 0) {
+            const vpRelRight = vpRect.right - cvRect.left;
+            const vpRelBottom = vpRect.bottom - cvRect.top;
+            if (pillX < vpRelRight + 10) {
+              ry = Math.max(ry, Math.ceil(vpRelBottom) + 8);
+            }
+          }
+        }
+        const camEl = document.getElementById('map-corner-cam');
+        if (camEl && !camEl.classList.contains('hidden')) {
+          const camRect = camEl.getBoundingClientRect();
+          if (camRect.width > 0 && camRect.height > 0) {
+            const camRelLeft = camRect.left - cvRect.left;
+            const camRelBottom = camRect.bottom - cvRect.top;
+            if (pillX + textW + 8 > camRelLeft - 8 && ry < camRelBottom + 6) {
+              ry = Math.max(ry, Math.ceil(camRelBottom) + 8);
+            }
           }
         }
       }

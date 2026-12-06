@@ -74,6 +74,18 @@ export class VfxSystem3D {
     }));
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
+    // Step 2/8: Pre-allocated 96-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
+    this._trackDecals = Array.from({ length: 96 }, () => ({
+      active: false, x: 0, y: 0, z: 0, cosY: 1, sinY: 0, halfLen: 0.28, gauge: 0.34, halfW: 0.085,
+      r: 0.10, g: 0.09, b: 0.08, alpha: 0.58, ageSec: 0, maxAgeSec: 120
+    }));
+    this._trackDecalCursor = 0;
+    this._activeTrackDecalCount = 0;
+    // Step 5/8: Pre-allocated 24-slot pool for wind-swaying snapped street cables (0 GC in render()!)
+    this._swayCables = Array.from({ length: 24 }, () => ({
+      x: 0, y: 0, z: 0, len: 1.2, phase: 0, sx: 1, sz: 0, spark: false
+    }));
+    this._swayCableCount = 0;
     this._lastScorchQuads = 0;
     this._seed = 13371;
   }
@@ -89,6 +101,12 @@ export class VfxSystem3D {
     this._frameRibbons.length = 0;
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
+    for (let i = 0; i < this._trackDecals.length; i++) {
+      this._trackDecals[i].active = false;
+    }
+    this._trackDecalCursor = 0;
+    this._activeTrackDecalCount = 0;
+    this._swayCableCount = 0;
     this._lastScorchQuads = 0;
     this._totalGroundScorchesRecorded = 0;
   }
@@ -346,6 +364,47 @@ export class VfxSystem3D {
   }
 
   /**
+   * Zero-allocation live vehicle track/tire trail decal stamp (96-slot ring buffer, batched in _alphaData).
+   */
+  stampVehicleTrackDecal(x, y, z, yaw, isTracked = true, onRoad = false) {
+    const pool = this._trackDecals;
+    if (!pool || !pool.length) return;
+    const slot = pool[this._trackDecalCursor];
+    this._trackDecalCursor = (this._trackDecalCursor + 1) % pool.length;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y + (onRoad ? 0.099 : 0.038);
+    slot.z = z;
+    slot.cosY = Math.cos(yaw || 0);
+    slot.sinY = Math.sin(yaw || 0);
+    slot.halfLen = isTracked ? 0.30 : 0.26;
+    slot.gauge = isTracked ? 0.34 : 0.28;
+    slot.halfW = isTracked ? 0.095 : 0.068;
+    slot.r = onRoad ? 0.090 : 0.105;
+    slot.g = onRoad ? 0.094 : 0.092;
+    slot.b = onRoad ? 0.100 : 0.078;
+    slot.alpha = onRoad ? 0.44 : 0.62;
+    slot.ageSec = 0;
+    slot.maxAgeSec = 120;
+  }
+
+  /**
+   * Zero-allocation wind-swaying snapped overhead street cable submission (batched into existing VFX draw calls!).
+   */
+  pushSwayingCable(x, y, z, len, phase, sx, sz, spark = false) {
+    if (this._swayCableCount >= this._swayCables.length) return;
+    const slot = this._swayCables[this._swayCableCount++];
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.len = len;
+    slot.phase = phase;
+    slot.sx = sx;
+    slot.sz = sz;
+    slot.spark = Boolean(spark);
+  }
+
+  /**
    * Zero-allocation Division-style diegetic POI marker: animated ground ring + slim vertical light beam
    * (batched into existing additive VFX draw call: 0 new shaders, 0 extra draw calls, 0 GC!).
    */
@@ -435,6 +494,49 @@ export class VfxSystem3D {
       r1: 0.22, g1: 0.23, b1: 0.25,
       a0: 0.36, a1: 0.0
     });
+    this.spawnGunsmokeWisp(x, y, z, nx, ny, nz, false);
+  }
+
+  /**
+   * Short, fast-dissipating cordite/gunpowder smoke wisp trailing from rifle, MG barrel or RPG tube
+   * (uses existing pooled particle ring buffer — strictly respects MAX_SMOKE_PARTICLES, 0 GC!).
+   */
+  spawnGunsmokeWisp(x, y, z, dirX, dirY, dirZ, isRpg = false) {
+    const len = Math.hypot(dirX, dirY, dirZ) || 1;
+    const nx = dirX / len;
+    const ny = dirY / len;
+    const nz = dirZ / len;
+    const count = isRpg ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const lead = (isRpg ? 0.14 : 0.08) + i * (isRpg ? 0.12 : 0.07);
+      this._pushParticle({
+        x: x + nx * lead + (this._rnd() - 0.5) * 0.05,
+        y: y + ny * lead + 0.02 + i * 0.02,
+        z: z + nz * lead + (this._rnd() - 0.5) * 0.05,
+        vx: nx * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
+        vy: (isRpg ? 0.34 : 0.24) + this._rnd() * 0.16,
+        vz: nz * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
+        drag: 2.8,
+        grav: -0.14,
+        age: 0,
+        life: (isRpg ? 0.62 : 0.44) + this._rnd() * (isRpg ? 0.30 : 0.22),
+        size0: isRpg ? 0.13 : 0.085,
+        size1: isRpg ? 0.52 : 0.32,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.8,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: isRpg ? 0.68 : 0.64,
+        g0: isRpg ? 0.68 : 0.66,
+        b0: isRpg ? 0.70 : 0.72,
+        r1: 0.36,
+        g1: 0.38,
+        b1: 0.42,
+        a0: isRpg ? 0.40 : 0.30,
+        a1: 0.0
+      });
+    }
   }
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
@@ -490,6 +592,7 @@ export class VfxSystem3D {
         a0: heavy ? 0.64 : 0.50, a1: 0.0
       });
     }
+    this.spawnGunsmokeWisp(x, y, z, dirX, dirY, dirZ, false);
     // 4. Hot gunpowder sparks shooting forward
     for (let i = 0; i < (heavy ? 8 : 3); i++) {
       const sp = 4.2 + this._rnd() * 4.8;
@@ -1865,6 +1968,52 @@ export class VfxSystem3D {
     }
     this._lastScorchQuads = alphaRef.val - scorchQuadStart;
 
+    // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, distance-culled, batched in _alphaData, 0 GC!)
+    let activeTracks = 0;
+    const tDecals = this._trackDecals;
+    const uvTrack = QUAD_UV[3];
+    const eyeT = camera?.eyePos;
+    for (let ti = 0; ti < tDecals.length; ti++) {
+      const td = tDecals[ti];
+      if (!td.active) continue;
+      td.ageSec += dtSec;
+      if (td.ageSec >= td.maxAgeSec) {
+        td.active = false;
+        continue;
+      }
+      if (eyeT) {
+        const dxT = td.x - eyeT[0];
+        const dzT = td.z - eyeT[2];
+        if (dxT * dxT + dzT * dzT > 900) continue; // cull live track decals > 30m from eye
+      }
+      const fade = td.ageSec > td.maxAgeSec * 0.72
+        ? Math.max(0, 1.0 - (td.ageSec - td.maxAgeSec * 0.72) / (td.maxAgeSec * 0.28))
+        : 1.0;
+      const a = td.alpha * fade;
+      if (a <= 0.02) continue;
+      activeTracks++;
+      // Forward vector along yaw = (cosY, -sinY); right perpendicular = (sinY, cosY)
+      const fx = td.cosY * td.halfLen;
+      const fz = -td.sinY * td.halfLen;
+      const rxT = td.sinY;
+      const rzT = td.cosY;
+      const wx = rxT * td.halfW;
+      const wz = rzT * td.halfW;
+      for (let side = -1; side <= 1; side += 2) {
+        const cx = td.x + rxT * (td.gauge * side);
+        const cz = td.z + rzT * (td.gauge * side);
+        this._writeQuadFlat(
+          this._alphaData, alphaRef,
+          cx - fx - wx, td.y, cz - fz - wz,
+          cx + fx - wx, td.y, cz + fz - wz,
+          cx + fx + wx, td.y, cz + fz + wz,
+          cx - fx + wx, td.y, cz - fz + wz,
+          uvTrack, td.r, td.g, td.b, a
+        );
+      }
+    }
+    this._activeTrackDecalCount = activeTracks;
+
     // 2. Step & Emit All Live Physics Particles (in-place compaction — ZERO per-frame array alloc!)
     let writeIdx = 0;
     const pArr = this._particles;
@@ -2097,12 +2246,77 @@ export class VfxSystem3D {
       this._poiBeaconCount = 0;
     }
 
-    // 4. Thin Dark Broken-Window/Ruin Smoldering Wisps + Rare Embers + Combat Destruction Smoke Columns (0 GC!)
+    // 3c. Step 5/8: Wind-Swaying Snapped Street Cables & Rare Tip Short-Circuit Sparks (0 GC, 0 extra draw calls!)
+    if (this._swayCableCount > 0) {
+      const uvLine = QUAD_UV[3];
+      const uvSpark = QUAD_UV[2];
+      const SEGS = 4;
+      for (let ci = 0; ci < this._swayCableCount; ci++) {
+        const cb = this._swayCables[ci];
+        const gust = Math.sin(timeSec * 1.85 + cb.phase) * 0.22 + Math.sin(timeSec * 3.65 + cb.phase * 1.7) * 0.08;
+        const drift = Math.cos(timeSec * 1.15 + cb.phase * 0.9) * 0.07;
+        let px0 = cb.x;
+        let py0 = cb.y;
+        let pz0 = cb.z;
+        for (let s = 1; s <= SEGS; s++) {
+          const u = s / SEGS;
+          const bend = u * u;
+          const px1 = cb.x + (cb.sx * gust - cb.sz * drift) * bend;
+          const py1 = cb.y - cb.len * u + Math.abs(gust) * 0.06 * bend;
+          const pz1 = cb.z + (cb.sz * gust + cb.sx * drift) * bend;
+          this._writeRibbon(
+            this._alphaData, alphaRef,
+            px0, py0, pz0, px1, py1, pz1,
+            0.017, eye, uvLine, 0.065, 0.072, 0.082, 0.88
+          );
+          px0 = px1; py0 = py1; pz0 = pz1;
+        }
+        // Occasional subtle electrical short-circuit spark flick at dangling pole-wire tip
+        if (cb.spark) {
+          const spCycle = (timeSec * 0.34 + cb.phase * 0.41) % 1.0;
+          if (spCycle < 0.045) {
+            const flash = Math.sin((spCycle / 0.045) * Math.PI);
+            this._writeBillboard(
+              this._addData, addRef,
+              px0, py0, pz0, 0.15 * flash + 0.05, timeSec * 7.0,
+              rx, ry, rz, ux, uy, uz,
+              uvSpark, 0.72, 0.88, 1.0, 0.78 * flash
+            );
+          }
+        }
+      }
+      this._swayCableCount = 0;
+    }
+
+    // 4. Thin Dark Broken-Window/Ruin/Crater/Burnt-Car Smoldering Wisps + Rare Embers + Combat Smoke Columns (0 GC!)
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
-      const maxCols = Math.min(fireAnchors.length, 10);
+      const maxCols = Math.min(fireAnchors.length, 18);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
         if (!fa || !fa.smoke) continue;
+        if (fa.isCraterCarWisp) {
+          // Thin lazy dark smoke tendrils rising gently from old craters & burnt civilian car wrecks
+          for (let k = 0; k < 2; k++) {
+            const ph = (timeSec * 0.11 + k * 0.5 + i * 0.27) % 1.0;
+            const sy = fa.y + ph * 1.45;
+            const wx = fa.x + ph * 0.52 + Math.sin(timeSec * 0.72 + k * 2.1 + i) * 0.10;
+            const wz = fa.z + ph * 0.24 + Math.cos(timeSec * 0.60 + k * 1.5 + i) * 0.09;
+            const dCam = Math.hypot(wx - eye[0], sy - eye[1], wz - eye[2]);
+            if (dCam <= 1.30) continue;
+            const nearFade = dCam < 3.20 ? Math.pow((dCam - 1.30) / 1.90, 2) : 1.0;
+            const sz = 0.20 + ph * 0.44;
+            const a = (ph < 0.20 ? ph / 0.20 : (1.0 - ph)) * 0.21 * nearFade;
+            const shade = 0.11 + ph * 0.07;
+            this._writeBillboard(
+              this._alphaData, alphaRef,
+              wx, sy, wz,
+              sz, ph * 1.15 + k * 1.4 + i,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[0], shade, shade * 1.02, shade * 1.05, a
+            );
+          }
+          continue;
+        }
         if (fa.isWindowSmolder || fa.isAmbientRuinWisp) {
           // Thin curling dark-ash smoke wisps & occasional dying embers drifting out of shattered windows/ruins
           for (let k = 0; k < 3; k++) {

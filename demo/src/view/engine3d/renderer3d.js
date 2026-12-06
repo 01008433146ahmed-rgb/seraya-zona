@@ -212,6 +212,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._crowMaxRoofY = 5.4;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
@@ -246,6 +256,8 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
+    this._unitPrevTurretYaw = new Map(); // uid -> last frame turret yaw (for springy whip antenna slew sway!)
+    this._unitAntennaImpulse = new Map(); // uid -> decaying brake/recoil whip antenna sway amplitude (0..1.4)
     this._unitHitFeedback = new Map(); // uid -> { age, durationMs, flashMs, dirX, dirZ, strength }
     this._unitSelectPulse = new Map(); // uid -> { age, durationMs, kind } elastic select/order pulse
     this._unitActionAnims = new Map(); // uid -> { kind, elapsed, duration, activeIdx, upAim } crisp soldier action poses (0 anchor drift)
@@ -253,6 +265,10 @@ export class Renderer3D {
     this._hitFlinchTmp = { k: 0, idx: -1 }; // Reusable scratch for per-soldier hit recoil flinch (0 render() GC)
     this._hitTintPool = Array.from({ length: 32 }, () => new Float32Array(3)); // Reusable tint pool (0 render() GC)
     this._hitTintCursor = 0;
+    this._unitScarsPool = Array.from({ length: 64 }, () => [
+      new Float32Array(4), new Float32Array(4), new Float32Array(4), new Float32Array(4)
+    ]); // Reusable per-unit 4-sector scar uniforms (0 render() GC)
+    this._unitScarsCursor = 0;
     this._lastOccludedEnemySilhouetteDraws = 0;
     this._lastPoiBeaconCount = 0;
     this._poiMarkerScreenPool = Array.from({ length: 16 }, () => ({
@@ -930,6 +946,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -4711,11 +4737,30 @@ export class Renderer3D {
         }
         if (beamLift < 1.2 && this._flashlightActive && this._flashlightPos) {
           const dFl = Math.hypot(s.x - this._flashlightPos[0], s.z - this._flashlightPos[2]);
-          if (dFl < 4.2) beamLift = 1.40;
+          if (dFl < 4.2) beamLift = 1.45;
         }
-        s.r = beamLift > 1.1 ? 0.90 : 0.74;
-        s.g = beamLift > 1.1 ? 0.89 : 0.75;
-        s.b = beamLift > 1.1 ? 0.84 : 0.78;
+        let lampWarm = 0;
+        const sLamps = this._streetLamps;
+        if (Array.isArray(sLamps) && sLamps.length > 0) {
+          for (let li = 0; li < sLamps.length; li++) {
+            const lp = sLamps[li];
+            const dLp = Math.hypot(s.x - lp.x, s.z - lp.z);
+            if (dLp < 3.4 && s.y <= lp.y + 0.35) {
+              beamLift = Math.max(beamLift, 1.65);
+              lampWarm = lp.kind === 'emergency' ? 2 : 1;
+              break;
+            }
+          }
+        }
+        if (lampWarm === 2) {
+          s.r = 0.96; s.g = 0.46; s.b = 0.28;
+        } else if (lampWarm === 1) {
+          s.r = 0.98; s.g = 0.83; s.b = 0.54;
+        } else {
+          s.r = beamLift > 1.1 ? 0.90 : 0.74;
+          s.g = beamLift > 1.1 ? 0.89 : 0.75;
+          s.b = beamLift > 1.1 ? 0.84 : 0.78;
+        }
         s.a = (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
@@ -4764,6 +4809,54 @@ export class Renderer3D {
     }
     this._shAtmoActiveCount = activeCount;
     this._shAtmoAshCount = ashCount;
+
+    // Step 5/8: Fine swirling dust motes & rare tiny sparks strictly inside lit streetlamp cones & squad flashlight beam (0 GC!)
+    const motePool = this._lampMoteSlots;
+    if (Array.isArray(motePool) && motePool.length > 0 && dimF > 0.05) {
+      let mCursor = 0;
+      const lamps = this._streetLamps;
+      if (Array.isArray(lamps)) {
+        for (let li = 0; li < lamps.length && mCursor <= motePool.length - 3; li++) {
+          const lp = lamps[li];
+          const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
+          if (dSq > 196) continue; // within 14m of SquadCam
+          const isEmerg = lp.kind === 'emergency';
+          for (let k = 0; k < 3 && mCursor < motePool.length - 4; k++) {
+            const ms = motePool[mCursor++];
+            const ph = timeSec * (0.65 + k * 0.22) + li * 1.9 + k * 2.1;
+            const rad = 0.26 + ((k * 0.37 + Math.sin(ph * 0.7) * 0.14) % 0.85);
+            const drop = ((timeSec * 0.18 + k * 0.33 + li * 0.19) % 1.0);
+            ms.x = lp.x + Math.cos(ph) * rad;
+            ms.y = Math.max(ay + 0.24, lp.y - 0.12 - drop * 1.85);
+            ms.z = lp.z + Math.sin(ph) * rad;
+            ms.rot = ph;
+            ms.r = isEmerg ? 1.0 : 1.0;
+            ms.g = isEmerg ? 0.44 : 0.82;
+            ms.b = isEmerg ? 0.22 : 0.46;
+            const env = Math.sin(drop * Math.PI);
+            ms.a = (ms.additive ? 0.56 : 0.34) * env * dimF;
+            this.vfx.pushPooledBillboard(ms);
+          }
+        }
+      }
+      // Remaining 4 pooled slots dance softly inside the squad's tactical flashlight cone!
+      if (this._flashlightActive && this._flashlightPos) {
+        const flx = this._flashlightPos[0];
+        const fly = this._flashlightPos[1];
+        const flz = this._flashlightPos[2];
+        for (let fk = 0; fk < 4 && mCursor < motePool.length; fk++) {
+          const ms = motePool[mCursor++];
+          const ph = timeSec * (0.95 + fk * 0.28) + fk * 1.7;
+          ms.x = flx + Math.cos(ph) * (0.55 + fk * 0.26);
+          ms.y = Math.max(ay + 0.35, fly + 0.45 + Math.sin(ph * 0.8) * 0.55);
+          ms.z = flz + Math.sin(ph * 1.1) * (0.55 + fk * 0.26);
+          ms.rot = ph;
+          ms.r = 0.94; ms.g = 0.92; ms.b = 0.84;
+          ms.a = (ms.additive ? 0.42 : 0.28) * dimF;
+          this.vfx.pushPooledBillboard(ms);
+        }
+      }
+    }
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -5325,6 +5418,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -5727,6 +5830,7 @@ export class Renderer3D {
       const muzY = syGround + 0.62;
       const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
       this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, true);
+      this.vfx?.spawnGunsmokeWisp?.(muzX, muzY, muzZ, nx, 0.06, nz, false);
       pushFlashLight(muzX + nx * 1.25, muzY + 0.14, muzZ + nz * 1.25, 3.4, 0.42, 72, true);
       for (let m = 1; m < mgPulses; m++) {
         this._pushPendingMuzzleBurst({
@@ -5882,6 +5986,7 @@ export class Renderer3D {
       const backY = shY - 0.04;
       const backZ = sz0 - nz * 0.42 + rightZ * 0.12;
       this.vfx?.spawnMuzzleFlash?.(shX + nx * 0.12, shY, shZ + nz * 0.12, nx, isManpads ? 0.32 : -0.02, nz, true);
+      this.vfx?.spawnGunsmokeWisp?.(shX + nx * 0.18, shY + 0.02, shZ + nz * 0.18, nx, isManpads ? 0.34 : 0.04, nz, true);
       this.vfx?.spawnBackblastCone?.(backX, backY, backZ, -nx, -nz, isManpads ? 1.18 : 1.12);
       this.vfx?.spawnDieselExhaust?.(backX - nx * 0.12, backY, backZ - nz * 0.12, -nx * 1.35, -nz * 1.35);
       this.vfx?.spawnStreetRicochetDust?.(backX - nx * 0.26, syGround + 0.12, backZ - nz * 0.26);
@@ -7622,9 +7727,10 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
+    this._danglingCables = Array.isArray(danglingCables) ? danglingCables : [];
     this._fireAnchors = fireAnchors || [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
@@ -10347,6 +10453,25 @@ export class Renderer3D {
               }
             }
             if (march.isVeh) {
+              // Step 2/8: Stamp live pooled track/tire decal behind moving tanks, IFVs, APCs & trucks (0 GC!)
+              if (this.vfx) {
+                const ltx = march.lastTrackX;
+                const ltz = march.lastTrackZ;
+                const distSqTr = (ltx == null) ? 999 : ((wx - ltx) * (wx - ltx) + (wz - ltz) * (wz - ltz));
+                if (distSqTr >= 0.176) {
+                  march.lastTrackX = wx;
+                  march.lastTrackZ = wz;
+                  const tGx = Math.floor(wx / TILE_WORLD_SIZE);
+                  const tGy = Math.floor(wz / TILE_WORLD_SIZE);
+                  const tCur = state.grid?.[tGy]?.[tGx];
+                  const isOnRoadNow = Boolean(tCur && (tCur.type === 'road' || tCur.type === 'bridge'));
+                  const isTrackedVeh = def?.chassis === 'tracked';
+                  const rearX = wx - Math.cos(marchYaw) * 0.28;
+                  const rearZ = wz + Math.sin(marchYaw) * 0.28;
+                  const rearY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(rearX, rearZ) : wy;
+                  this.vfx.stampVehicleTrackDecal(rearX, rearY, rearZ, marchYaw, isTrackedVeh, isOnRoadNow);
+                }
+              }
               march.exhaustAccum += dtMs;
               const exhInterval = mType === 'supply_truck' ? 78 : mType === 'tnk' ? 86 : 112;
               if (march.exhaustAccum >= exhInterval) {
@@ -10363,6 +10488,10 @@ export class Renderer3D {
               const lastCp = march.storyPlan.controlPoints[march.storyPlan.controlPoints.length - 1];
               if (march.storyPlan.blindSpotPark && lastCp) {
                 this._unitParkOffsets.set(u.uid, { x: u.x, y: u.y, ox: lastCp.ox, oz: lastCp.oz });
+              }
+              if (march.isVeh) {
+                // Trigger elastic whip-antenna forward/back spring oscillation on armor braking stop!
+                this._unitAntennaImpulse.set(u.uid, 1.05);
               }
               this._unitMarches.delete(u.uid);
             }
@@ -10410,6 +10539,21 @@ export class Renderer3D {
             marchPitch = 0.16;
             marchRoll = Math.sin(timeSec * 13.5 + (u.uid || 1)) * 0.05;
             this._unitFacingYaw.set(u.uid, marchYaw);
+            if (march.isVeh && this.vfx) {
+              const ltx = march.lastTrackX;
+              const ltz = march.lastTrackZ;
+              const distSqTr = (ltx == null) ? 999 : ((wx - ltx) * (wx - ltx) + (wz - ltz) * (wz - ltz));
+              if (distSqTr >= 0.176) {
+                march.lastTrackX = wx;
+                march.lastTrackZ = wz;
+                const tGx = Math.floor(wx / TILE_WORLD_SIZE);
+                const tGy = Math.floor(wz / TILE_WORLD_SIZE);
+                const tCur = state.grid?.[tGy]?.[tGx];
+                const isOnRoadNow = Boolean(tCur && (tCur.type === 'road' || tCur.type === 'bridge'));
+                const rearY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy;
+                this.vfx.stampVehicleTrackDecal(wx, rearY, wz, marchYaw, def?.chassis === 'tracked', isOnRoadNow);
+              }
+            }
           }
         }
       }
@@ -10666,7 +10810,7 @@ export class Renderer3D {
         tile?.type === 'bridge' || tile?.type === 'pontoon'
       );
       const isInCover = Boolean(
-        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.hasWreck)
+        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.type === 'urban_block' || tile?.hasWreck)
       );
 
       // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!
@@ -10867,11 +11011,18 @@ export class Renderer3D {
           this._lastFloatingObjectsCount++;
         }
       }
+      // Subtle diesel engine idle chassis micro-pulse on armored vehicles & trucks (0 floating objects, 0 GC!)
+      const isIdleArmor = Boolean(
+        !march && !stagedPose && !panPose &&
+        (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')
+      );
+      const idleEngineY = isIdleArmor ? Math.sin(timeSec * 24.0 + (u.uid || 1) * 1.7) * 0.0042 : 0;
+      const idleEngineRoll = isIdleArmor ? Math.sin(timeSec * 18.0 + (u.uid || 1) * 1.1) * 0.0036 : 0;
       const rootMat = mat4TRS(
         wx + hitDx + recoilDx,
-        finalUnitY,
+        finalUnitY + idleEngineY,
         wz + hitDz + recoilDz,
-        marchRoll + mrlRockPitch * 0.35 + hitRoll + turnBankRoll,
+        marchRoll + mrlRockPitch * 0.35 + hitRoll + turnBankRoll + idleEngineRoll,
         baseYaw,
         marchPitch + recoilKickPitch + mrlRockPitch + hitPitch + stanceForwardPitch + turnBankPitch,
         stanceScaleXZ,
@@ -11007,8 +11158,29 @@ export class Renderer3D {
         this._hitFlinchTmp.idx = Number.isInteger(hitFb.struckIdx) ? hitFb.struckIdx : 0;
         hitFlinchArg = this._hitFlinchTmp;
       }
+      const liveTurretYaw = turretYaw + marchTurretSweep;
+      let turretAngularVel = 0;
+      let antennaImpulse = 0;
+      if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') {
+        const prevTY = this._unitPrevTurretYaw.has(u.uid) ? this._unitPrevTurretYaw.get(u.uid) : liveTurretYaw;
+        let dTY = liveTurretYaw - prevTY;
+        while (dTY > Math.PI) dTY -= Math.PI * 2;
+        while (dTY < -Math.PI) dTY += Math.PI * 2;
+        turretAngularVel = clamp(dTY / Math.max(0.012, frameDtSec), -3.5, 3.5);
+        this._unitPrevTurretYaw.set(u.uid, liveTurretYaw);
+        let imp = this._unitAntennaImpulse.get(u.uid) || 0;
+        if (recoil > 0.04) imp = Math.max(imp, 0.95);
+        if (imp > 0.004) {
+          antennaImpulse = imp;
+          const nextImp = imp * Math.exp(-frameDtSec * 3.1);
+          if (nextImp < 0.005) this._unitAntennaImpulse.delete(u.uid);
+          else this._unitAntennaImpulse.set(u.uid, nextImp);
+        }
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
-        turretYaw: turretYaw + marchTurretSweep,
+        turretYaw: liveTurretYaw,
+        turretAngularVel,
+        antennaImpulse,
         barrelPitch: marchBarrelPitch,
         recoil,
         marchMode,
@@ -11039,23 +11211,25 @@ export class Renderer3D {
       });
 
       // Subtle bluish-grey diesel engine exhaust haze idling behind armored vehicles & trucks!
-      if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
-        if (((Math.floor(timeSec * 4) + (u.uid || 0) * 3) % 7) === 0 && (dtMs > 0) && Math.sin(timeSec * 25 + u.uid) > 0.85) {
+      if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
+        if (((Math.floor(timeSec * 3) + (u.uid || 0) * 3) % 9) === 0 && (dtMs > 0) && Math.sin(timeSec * 19 + u.uid) > 0.88) {
           this.vfx.spawnDieselExhaust(wx - Math.cos(baseYaw) * 0.76, wy + 0.36, wz + Math.sin(baseYaw) * 0.76, Math.cos(baseYaw), -Math.sin(baseYaw));
         }
       }
 
-      // Local scar uniforms for damaged/destroyed sectors
-      const scars = [
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0],
-        [0, 0, 0, 0]
-      ];
+      // Local scar uniforms for damaged/destroyed sectors (reusable pool — 0 GC in render()!)
+      const scars = this._unitScarsPool[this._unitScarsCursor & 63];
+      this._unitScarsCursor = (this._unitScarsCursor + 1) & 63;
       for (let sIdx = 0; sIdx < 4; sIdx++) {
+        const sArr = scars[sIdx];
         if (sectors[sIdx] >= NODE_DAMAGED) {
-          const sc = rig.sectorCenters[sIdx] || [0, 0.4, 0];
-          scars[sIdx] = [sc[0], sc[1], sc[2], sectors[sIdx] >= NODE_DESTROYED ? 0.44 : 0.26];
+          const sc = rig.sectorCenters[sIdx];
+          sArr[0] = sc ? sc[0] : 0;
+          sArr[1] = sc ? sc[1] : 0.4;
+          sArr[2] = sc ? sc[2] : 0;
+          sArr[3] = sectors[sIdx] >= NODE_DESTROYED ? 0.44 : 0.26;
+        } else {
+          sArr[0] = 0; sArr[1] = 0; sArr[2] = 0; sArr[3] = 0;
         }
       }
       const isPanoramaAirborneUav = Boolean(
@@ -12241,6 +12415,19 @@ export class Renderer3D {
       );
     }
 
+    // 6a-ter. Step 5/8: Emit wind-swaying dangling snapped cables near camera into pooled VFX batch (0 GC!)
+    if (this.vfx && Array.isArray(this._danglingCables) && this._danglingCables.length > 0 && !isFlir) {
+      const eyeC = this.camera?.eyePos;
+      for (let ci = 0; ci < this._danglingCables.length; ci++) {
+        const cb = this._danglingCables[ci];
+        if (eyeC) {
+          const dSq = (cb.x - eyeC[0]) * (cb.x - eyeC[0]) + (cb.z - eyeC[2]) * (cb.z - eyeC[2]);
+          if (dSq > 400) continue; // within 20m of camera
+        }
+        this.vfx.pushSwayingCable(cb.x, cb.y, cb.z, cb.len, cb.phase, cb.sx, cb.sz, cb.spark);
+      }
+    }
+
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
     if (this.vfx) {
       this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, this._fireAnchors, flirModeVal);
@@ -12549,7 +12736,9 @@ export class Renderer3D {
         if (cw4 > 0.25 && cz >= -cw4 && cz <= cw4) {
           const sx = (cx / cw4 * 0.5 + 0.5) * cw;
           const sy = (0.5 - cy / cw4 * 0.5) * ch;
-          if (sx >= 28 && sx <= cw - 28 && sy >= 36 && sy <= ch - 76) {
+          const inBottomRightHud = isSq && sx > cw - 252 && sy > ch - 392;
+          const inBottomLeftHud = isSq && sx < 248 && sy > ch - 196;
+          if (sx >= 28 && sx <= cw - 28 && sy >= 46 && sy <= ch - 76 && !inBottomRightHud && !inBottomLeftHud) {
             const slot = this._poiMarkerScreenPool[this._poiMarkerScreenCount++];
             slot.active = true;
             slot.kind = kind;
@@ -13741,9 +13930,9 @@ export class Renderer3D {
         const my = (y0 + y1) * 0.5 + 0.068;
         const mz = (z0 + z1) * 0.5;
         if (!frustumIntersectsSphere(this.camera.frustum, mx, my, mz, 1.8)) continue;
-        const rMod = mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0);
-        mat4Mul(this.camera.vpMat, rMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, rMod);
+        mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0, this._fxModelMat);
+        mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
         gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
         gl.drawArrays(gl.TRIANGLES, 0, rutMesh.count);
       }
