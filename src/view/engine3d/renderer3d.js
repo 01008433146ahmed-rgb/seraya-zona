@@ -250,6 +250,9 @@ export class Renderer3D {
     this._unitSelectPulse = new Map(); // uid -> { age, durationMs, kind } elastic select/order pulse
     this._unitActionAnims = new Map(); // uid -> { kind, elapsed, duration, activeIdx, upAim } crisp soldier action poses (0 anchor drift)
     this._soldierActionTmp = { kind: '', p: 0, activeIdx: 0, upAim: false }; // Reusable scratch (0 render() GC)
+    this._hitFlinchTmp = { k: 0, idx: -1 }; // Reusable scratch for per-soldier hit recoil flinch (0 render() GC)
+    this._hitTintPool = Array.from({ length: 32 }, () => new Float32Array(3)); // Reusable tint pool (0 render() GC)
+    this._hitTintCursor = 0;
     // Pre-allocated 7-slot garrison parapet crouch pose buffer (0 GC in render())
     this._scratchRoofCoverPoses = Array.from({ length: 7 }, () => ({
       wx: 0, wy: 0, wz: 0, yaw: 0, pitch: 0, roll: 0, scale: 0, scaleY: 0, hidden: true, isSprinting: false
@@ -2048,15 +2051,16 @@ export class Renderer3D {
     }
     const heavy = rec.damage >= 30 || rec.killed;
     const strength = clamp(0.85 + rec.damage / 48, 0.92, 1.65);
+    this._hitFeedbackCount = (this._hitFeedbackCount || 0) + 1;
     this._unitHitFeedback.set(rec.uid, {
       age: 0,
       durationMs: heavy ? 290 : 250,
       flashMs: heavy ? 175 : 145,
       dirX,
       dirZ,
-      strength
+      strength,
+      struckIdx: (this._hitFeedbackCount + (rec.uid || 0)) % 5
     });
-    this._hitFeedbackCount = (this._hitFeedbackCount || 0) + 1;
     let hitWx = NaN;
     let hitWy = NaN;
     let hitWz = NaN;
@@ -10202,23 +10206,54 @@ export class Renderer3D {
                 const rampDown = clamp((1.0 - fullU) / 0.22, 0, 1);
                 const strideEnv = Math.min(rampUp, rampDown);
                 const arriveSettle = fullU > 0.78 ? Math.sin(clamp((fullU - 0.78) / 0.22, 0, 1) * Math.PI) : 0;
+                const woundMarchK = (u.hp / Math.max(1, u.maxHp || 100)) < 0.50
+                  ? clamp((0.50 - (u.hp / Math.max(1, u.maxHp || 100))) / 0.35, 0.45, 1.0)
+                  : 0;
+                const vaultEndFade = clamp((1.0 - fullU) / 0.24, 0, 1);
+                const strideSpd = woundMarchK > 0.01 ? (13.8 * (1.0 - 0.34 * woundMarchK)) : 13.8;
+                let anyVaultedNow = false;
                 for (let pi = 0; pi < sq.poses.length; pi++) {
                   const sp = sq.poses[pi];
                   if (!sp || sp.hidden) continue;
-                  const sPhase = timeSec * 13.8 + pi * 1.37 + (u.uid || 1) * 0.5;
+                  const sPhase = timeSec * strideSpd + pi * 1.37 + (u.uid || 1) * 0.5;
                   sp.strideEnv = strideEnv;
-                  if (sp.isSprinting) {
+                  sp.vaultK = 0;
+                  // Smooth barricade / ruins / wreck vaulting arc when climbing across obstacles (0 teleport, 0 floating at rest!)
+                  const sgx = Math.floor(sp.wx / TILE_WORLD_SIZE);
+                  const sgy = Math.floor(sp.wz / TILE_WORLD_SIZE);
+                  const sTile = state.grid?.[sgy]?.[sgx];
+                  if (sTile && (sTile.type === 'urban_block' || sTile.type === 'ruins' || sTile.hasWreck) && vaultEndFade > 0.02) {
+                    const tcx = (sgx + 0.5) * TILE_WORLD_SIZE;
+                    const tcz = (sgy + 0.5) * TILE_WORLD_SIZE;
+                    const dCenter = Math.hypot(sp.wx - tcx, sp.wz - tcz);
+                    const bell = clamp(1.0 - dCenter / 0.94, 0, 1);
+                    if (bell > 0.01) {
+                      const vArch = Math.pow(Math.sin(bell * Math.PI * 0.5), 1.35) * vaultEndFade;
+                      const vPeak = sTile.type === 'urban_block' ? 0.52 : 0.34;
+                      sp.wy += vPeak * vArch;
+                      sp.vaultK = vArch;
+                      sp.pitch = (sp.pitch || 0) + 0.24 * vArch;
+                      sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * 0.16 * vArch;
+                      sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.08 * vArch);
+                      anyVaultedNow = true;
+                    }
+                  }
+                  if (sp.isSprinting && sp.vaultK <= 0.05) {
                     const stepAbs = Math.abs(Math.sin(sPhase));
                     const stepSin = Math.sin(sPhase);
-                    sp.pitch = (sp.pitch || 0) + (0.20 + stepAbs * 0.048) * strideEnv + arriveSettle * 0.09;
-                    sp.roll = (sp.roll || 0) + stepSin * 0.070 * strideEnv;
+                    sp.pitch = (sp.pitch || 0) + (0.20 + stepAbs * 0.048) * strideEnv + arriveSettle * 0.09 + 0.12 * woundMarchK;
+                    sp.roll = (sp.roll || 0) + stepSin * (0.070 + 0.075 * woundMarchK) * strideEnv + 0.065 * woundMarchK;
                     sp.yaw = (sp.yaw || 0) + stepSin * 0.085 * strideEnv;
-                    sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.028 * stepAbs * strideEnv - 0.075 * arriveSettle);
-                  } else {
+                    sp.scaleY = (sp.scale ?? 1.0) * (1.0 - (0.028 + 0.032 * woundMarchK) * stepAbs * strideEnv - 0.075 * arriveSettle - 0.09 * woundMarchK);
+                  } else if (!sp.isSprinting && sp.vaultK <= 0.05) {
                     // Overwatch / covering teammate kneels in low braced combat crouch while squadmates bound
-                    sp.pitch = (sp.pitch || 0) + 0.15;
-                    sp.scaleY = (sp.scale ?? 1.0) * 0.83;
+                    sp.pitch = (sp.pitch || 0) + 0.15 + 0.08 * woundMarchK;
+                    sp.scaleY = (sp.scale ?? 1.0) * (0.83 - 0.05 * woundMarchK);
                   }
+                }
+                if (anyVaultedNow && !march.vaultDustFired && fullU > 0.45 && this.vfx) {
+                  march.vaultDustFired = true;
+                  this.vfx.spawnTrenchJumpDust(wx, wy, wz);
                 }
                 worldSoldierPoses = sq.poses;
                 hideSquadStaticGear = true;
@@ -10950,6 +10985,17 @@ export class Renderer3D {
         }
       }
       const isBldgNow = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
+      const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+      const woundedRatio = (def?.chassis === 'foot' && hpRatio < 0.50)
+        ? clamp((0.50 - hpRatio) / 0.35, 0.45, 1.0)
+        : 0;
+      let hitFlinchArg = null;
+      if (hitFb && hitFb.age < hitFb.durationMs && def?.chassis === 'foot') {
+        const hpFrac = hitFb.age / Math.max(1, hitFb.durationMs);
+        this._hitFlinchTmp.k = Math.sin(hpFrac * Math.PI) * (1 - hpFrac) * clamp(hitFb.strength || 1.0, 0.8, 1.5);
+        this._hitFlinchTmp.idx = Number.isInteger(hitFb.struckIdx) ? hitFb.struckIdx : 0;
+        hitFlinchArg = this._hitFlinchTmp;
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -10963,6 +11009,8 @@ export class Renderer3D {
         mortarLoadPhase: this._mortarLoadAnims.has(u.uid) ? this._mortarLoadAnims.get(u.uid) : -1,
         worldSoldierPoses,
         soldierAction,
+        woundedRatio,
+        hitFlinch: hitFlinchArg,
         onBridge: isOnBridge,
         inCover: isInCover,
         inBuilding: isBldgNow,
@@ -10999,8 +11047,6 @@ export class Renderer3D {
           scars[sIdx] = [sc[0], sc[1], sc[2], sectors[sIdx] >= NODE_DESTROYED ? 0.44 : 0.26];
         }
       }
-
-      const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
       const isPanoramaAirborneUav = Boolean(
         uiState.isPanorama &&
         panPose &&
@@ -11076,21 +11122,30 @@ export class Renderer3D {
             : isRoofGarrisonFoot
               ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
               : this._defaultUnitTint;
-        // In SquadCam, NEVER wash soldier models with blazing yellow hitFlashK tint/emissive (keep crisp recoil/jolt only!)
+        // In SquadCam, apply crisp neutral-silver Division impact glint specifically on the struck soldier (0 yellow bias!)
         const allowYellowHitFlash = !isSquadCamCutActive;
-        const unitTint = hitFlashK > 0.01
-          ? (allowYellowHitFlash
-              ? [
-                  baseTint[0] + hitFlashK * 0.68,
-                  baseTint[1] + hitFlashK * 0.48,
-                  baseTint[2] + hitFlashK * 0.28
-                ]
-              : [
-                  baseTint[0] + hitFlashK * 0.10,
-                  baseTint[1] + hitFlashK * 0.10,
-                  baseTint[2] + hitFlashK * 0.10
-                ])
-          : baseTint;
+        const isStruckSoldierNode = Boolean(
+          hitFb &&
+          def?.chassis === 'foot' &&
+          node.soldierIdx >= 0 &&
+          node.soldierIdx === hitFb.struckIdx
+        );
+        const sqHitGlint = isStruckSoldierNode ? (hitFlashK * 0.44) : (hitFlashK * 0.10);
+        let unitTint = baseTint;
+        if (hitFlashK > 0.01) {
+          const slot = this._hitTintPool[this._hitTintCursor & 31];
+          this._hitTintCursor = (this._hitTintCursor + 1) & 31;
+          if (allowYellowHitFlash) {
+            slot[0] = baseTint[0] + hitFlashK * 0.68;
+            slot[1] = baseTint[1] + hitFlashK * 0.48;
+            slot[2] = baseTint[2] + hitFlashK * 0.28;
+          } else {
+            slot[0] = baseTint[0] + sqHitGlint;
+            slot[1] = baseTint[1] + sqHitGlint;
+            slot[2] = baseTint[2] + sqHitGlint * 1.06;
+          }
+          unitTint = slot;
+        }
         if (isSquadCamCutActive && u.team === 'player') {
           const yellowBias = Math.max(0, unitTint[0] - unitTint[2]);
           if (yellowBias > this._lastSquadFiringYellowTintMax) {
@@ -11103,7 +11158,9 @@ export class Renderer3D {
             ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.34)
             : (isRoofGarrisonFoot ? 0.24 : 0.0);
         const unitEmissive = hitFlashK > 0.01
-          ? (allowYellowHitFlash ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : Math.min(0.14, baseEmissive + hitFlashK * 0.08))
+          ? (allowYellowHitFlash
+              ? Math.min(1.0, baseEmissive + hitFlashK * 0.92)
+              : Math.min(0.42, baseEmissive + hitFlashK * (isStruckSoldierNode ? 0.34 : 0.08)))
           : baseEmissive;
         const isOccludedFriendly = Boolean(
           !uiState.cinemaDemoActive &&
