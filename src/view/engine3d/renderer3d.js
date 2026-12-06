@@ -253,6 +253,13 @@ export class Renderer3D {
     this._hitFlinchTmp = { k: 0, idx: -1 }; // Reusable scratch for per-soldier hit recoil flinch (0 render() GC)
     this._hitTintPool = Array.from({ length: 32 }, () => new Float32Array(3)); // Reusable tint pool (0 render() GC)
     this._hitTintCursor = 0;
+    this._lastOccludedEnemySilhouetteDraws = 0;
+    this._lastPoiBeaconCount = 0;
+    this._poiMarkerScreenPool = Array.from({ length: 16 }, () => ({
+      active: false, kind: '', x: 0, y: 0, alpha: 0, color: '#fbbf24'
+    }));
+    this._poiMarkerScreenCount = 0;
+    this._poiTileKeySet = new Set();
     // Pre-allocated 7-slot garrison parapet crouch pose buffer (0 GC in render())
     this._scratchRoofCoverPoses = Array.from({ length: 7 }, () => ({
       wx: 0, wy: 0, wz: 0, yaw: 0, pitch: 0, roll: 0, scale: 0, scaleY: 0, hidden: true, isSprinting: false
@@ -4201,6 +4208,8 @@ export class Renderer3D {
         flashlightSlotIdx: -1,
         flashlightPos: [0, 0, 0],
         occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0,
+        occludedEnemySilhouetteDraws: this._lastOccludedEnemySilhouetteDraws || 0,
+        poiBeaconCount: this._lastPoiBeaconCount || 0,
         orbitCutawayCount: 0,
         squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
         floatingObjectsCount: this._lastFloatingObjectsCount || 0,
@@ -4426,6 +4435,8 @@ export class Renderer3D {
         +(this._flashlightPos?.[2] || 0).toFixed(2)
       ],
       occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0,
+      occludedEnemySilhouetteDraws: this._lastOccludedEnemySilhouetteDraws || 0,
+      poiBeaconCount: this._lastPoiBeaconCount || 0,
       orbitCutawayCount: this._squadOrbitActiveCutCount || 0,
       squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
       floatingObjectsCount: this._lastFloatingObjectsCount || 0,
@@ -11172,6 +11183,20 @@ export class Renderer3D {
           !isBldgTile &&
           this.isUnitOccludedByBuilding(state, march ? (wx / TILE_WORLD_SIZE - 0.5) : u.x, march ? (wz / TILE_WORLD_SIZE - 0.5) : u.y)
         );
+        // Step 7/8: Strictly spotted enemy tactical silhouette behind walls/cars/cover (0 X-ray for hidden/unspotted enemies!)
+        const isSpottedEnemyForSilhouette = Boolean(
+          !uiState.cinemaDemoActive &&
+          !uiState.isPanorama &&
+          u.team === 'enemy' &&
+          !def?.staticObj &&
+          (u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
+        );
+        const isHoveredSpottedEnemy = Boolean(
+          isSpottedEnemyForSilhouette && (
+            uiState.hoveredEnemy?.uid === u.uid ||
+            (state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y)
+          )
+        );
         unitDrawCalls.push({
           buf,
           model,
@@ -11180,7 +11205,9 @@ export class Renderer3D {
           alpha: unitSatAlpha,
           emissive: unitEmissive,
           occludedAlly: isOccludedFriendly,
-          occludedSelected: Boolean(isOccludedFriendly && state.selectedUnitId === u.uid)
+          occludedSelected: Boolean(isOccludedFriendly && state.selectedUnitId === u.uid),
+          occludedEnemy: isSpottedEnemyForSilhouette,
+          occludedEnemyTargeted: isHoveredSpottedEnemy
         });
         shadowDrawList.push({ buf, model });
         renderedNodesForUnit++;
@@ -12050,6 +12077,57 @@ export class Renderer3D {
     }
     this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
 
+    // 5c-ter. Step 7/8: Crisp Muted Crimson/Orange Tactical Silhouette for STRICTLY SPOTTED Enemies Behind Cover/Walls/Cars
+    // Hardware depth-tested (`gl.GREATER`): ONLY occluded pixels behind walls/cover glow through; 0 X-ray of hidden enemies, 0 new shaders!
+    let occludedEnemySilhouetteDraws = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
+      let anySpottedEnemy = false;
+      for (let i = 0; i < unitDrawCalls.length; i++) {
+        if (unitDrawCalls[i].occludedEnemy) {
+          anySpottedEnemy = true;
+          break;
+        }
+      }
+      if (anySpottedEnemy) {
+        const silPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.1);
+        const sqBoost = suppressSquadCamXray ? 0.06 : 0.0;
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.GREATER);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+        for (let i = 0; i < unitDrawCalls.length; i++) {
+          const dc = unitDrawCalls[i];
+          if (!dc.occludedEnemy) continue;
+          mat4Mul(this.camera.vpMat, dc.model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          if (dc.occludedEnemyTargeted) {
+            gl.uniform3f(P.u.uTint, 0.98, 0.36, 0.14);
+            gl.uniform1f(P.u.uAlpha, 0.64 + 0.06 * silPulse);
+            gl.uniform1f(P.u.uEmissive, 0.94);
+          } else {
+            gl.uniform3f(P.u.uTint, 0.90, 0.24, 0.13);
+            gl.uniform1f(P.u.uAlpha, 0.46 + sqBoost + 0.07 * silPulse);
+            gl.uniform1f(P.u.uEmissive, 0.84);
+          }
+          this._bindPbrAttribs(P, dc.buf);
+          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+          occludedEnemySilhouetteDraws++;
+        }
+        gl.uniform1f(P.u.uAlpha, 1.0);
+        gl.uniform1f(P.u.uEmissive, 0.0);
+        gl.depthFunc(gl.LEQUAL);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
+    }
+    this._lastOccludedEnemySilhouetteDraws = occludedEnemySilhouetteDraws;
+
     gl.uniform1f(P.u.uEmissive, 0.0);
     if (hasTex) {
       gl.activeTexture(gl.TEXTURE1);
@@ -12142,6 +12220,25 @@ export class Renderer3D {
     // Panorama Low-Cloud Wisps, Moving Truck Headlights, Distant Horizon Flashes & Night Searchlights!
     if (this.vfx) {
       this._renderAtmosphericLayers3D(state, uiState, effDtMs, timeSec, isFlir, light);
+    }
+
+    // 6a-bis. Step 7/8: Division-Style Diegetic POI Markers (animated ground ring + vertical beam + screen icon anchors, 0 GC!)
+    if (this.vfx) {
+      this._emitPoiBeacons3D(
+        state,
+        uiState,
+        timeSec,
+        fog,
+        revealAll,
+        Boolean(
+          uiState.isPanorama ||
+          uiState.cinemaDemoActive ||
+          fpvStep.hideTacticalOverlay ||
+          flyStep.hideTacticalOverlay ||
+          duelStep.hideTacticalOverlay ||
+          storyStep.hideTacticalOverlay
+        )
+      );
     }
 
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
@@ -12390,6 +12487,141 @@ export class Renderer3D {
         menuPanoramaActive: true
       };
     }
+  }
+
+  /**
+   * Step 7/8: Zero-allocation Division-style diegetic POI beacons (animated ground ring + slim vertical light beam
+   * + projected screen anchors for compact SVG type icons in ui.js).
+   * Strictly respects Fog of War for enemy mission objectives (0 X-ray of unspotted enemy HQs).
+   */
+  _emitPoiBeacons3D(state, uiState, timeSec, fog, revealAll, hideAll) {
+    this._poiMarkerScreenCount = 0;
+    this._lastPoiBeaconCount = 0;
+    if (hideAll || !this.vfx || !state?.grid) return;
+
+    const seen = this._poiTileKeySet;
+    seen.clear();
+    const isSq = this.isSquadCamActive();
+    const eye = this.camera?.eyePos;
+    const vp = this.camera?.vpMat;
+    const cw = this.canvas?.clientWidth || this.width || 1280;
+    const ch = this.canvas?.clientHeight || this.height || 720;
+    let emitted = 0;
+    const MAX_BEACONS = 12;
+
+    const addBeacon = (gx, gy, kind, r, g, b, hexCol, height, radius, phase) => {
+      if (emitted >= MAX_BEACONS) return;
+      if (!isInBounds(state, gx, gy)) return;
+      const key = (gy << 8) | gx;
+      if (seen.has(key)) return;
+      const tile = getTile(state, gx, gy);
+      const elev = getElevation(state, gx, gy);
+      const [wx, baseWy, wz] = tileToWorld3D(gx, gy, elev);
+      const wy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : baseWy;
+      if (eye) {
+        const distCam = Math.hypot(wx - eye[0], wy - eye[1], wz - eye[2]);
+        if (isSq && distCam > 22.0) return;
+        if (isSq && distCam < 1.15) return;
+      }
+      seen.add(key);
+
+      // For solid uncut buildings, extend beam gracefully above roofline so it remains cleanly legible
+      let effH = height;
+      const isBldg = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
+      if (isBldg) {
+        const cut = this.getBuildingCutawayFactor(gx, gy);
+        if (cut < 0.45) {
+          const roofH = getBuildingGarrisonAnchor3D(tile, gx, gy).y;
+          effH = Math.max(height, roofH + 1.35);
+        }
+      }
+      const alpha = isSq ? 0.54 : 0.62;
+      this.vfx.pushPoiBeacon(wx, wy, wz, effH, r, g, b, alpha, phase, radius);
+      emitted++;
+
+      // Project compact icon tip anchor directly via VP matrix (0 GC!)
+      if (vp && this._poiMarkerScreenCount < this._poiMarkerScreenPool.length) {
+        const iy = wy + Math.min(effH * 0.86, isSq ? effH * 0.78 : effH * 0.90);
+        const cx = vp[0] * wx + vp[4] * iy + vp[8] * wz + vp[12];
+        const cy = vp[1] * wx + vp[5] * iy + vp[9] * wz + vp[13];
+        const cz = vp[2] * wx + vp[6] * iy + vp[10] * wz + vp[14];
+        const cw4 = vp[3] * wx + vp[7] * iy + vp[11] * wz + vp[15];
+        if (cw4 > 0.25 && cz >= -cw4 && cz <= cw4) {
+          const sx = (cx / cw4 * 0.5 + 0.5) * cw;
+          const sy = (0.5 - cy / cw4 * 0.5) * ch;
+          if (sx >= 28 && sx <= cw - 28 && sy >= 36 && sy <= ch - 76) {
+            const slot = this._poiMarkerScreenPool[this._poiMarkerScreenCount++];
+            slot.active = true;
+            slot.kind = kind;
+            slot.x = sx;
+            slot.y = sy;
+            slot.alpha = isSq ? 0.86 : 0.92;
+            slot.color = hexCol;
+          }
+        }
+      }
+    };
+
+    // 1. Unsearched scenario POIs (Ammo caches, Med caches, Intel KNP, SIGINT posts)
+    const pois = uiState?.pois;
+    if (Array.isArray(pois)) {
+      for (let i = 0; i < pois.length; i++) {
+        const p = pois[i];
+        if (!p || p.searched) continue;
+        if (p.kind === 'medkit') {
+          addBeacon(p.x, p.y, 'medkit', 0.22, 0.92, 0.56, '#34d399', 2.45, 0.50, i * 1.13);
+        } else if (p.kind === 'intel') {
+          addBeacon(p.x, p.y, 'intel', 0.26, 0.82, 1.0, '#38bdf8', 2.65, 0.52, i * 1.13);
+        } else if (p.kind === 'sigint') {
+          addBeacon(p.x, p.y, 'sigint', 0.58, 0.56, 1.0, '#a78bfa', 2.65, 0.50, i * 1.13);
+        } else {
+          // trophy / ammo cache
+          addBeacon(p.x, p.y, 'ammo', 1.0, 0.68, 0.16, '#f59e0b', 2.55, 0.52, i * 1.13);
+        }
+      }
+    }
+
+    // 2. Active Tactical Pickups / Ammo Crates on the street
+    const pickups = uiState?.tacticalPickups;
+    if (Array.isArray(pickups)) {
+      for (let i = 0; i < pickups.length; i++) {
+        const pk = pickups[i];
+        if (!pk || pk.collected) continue;
+        const pkKind = pk.typeId === 'medkit' || pk.kind === 'medkit' ? 'medkit' : 'ammo';
+        if (pkKind === 'medkit') {
+          addBeacon(pk.x, pk.y, 'medkit', 0.22, 0.92, 0.56, '#34d399', 2.30, 0.46, 0.7 + i * 0.91);
+        } else {
+          addBeacon(pk.x, pk.y, 'ammo', 1.0, 0.72, 0.20, '#fbbf24', 2.35, 0.48, 0.7 + i * 0.91);
+        }
+      }
+    }
+
+    // 3. Friendly Supply Depots / Supply Nodes
+    const supplyNodes = state.supplyNodes;
+    if (Array.isArray(supplyNodes)) {
+      for (let i = 0; i < supplyNodes.length; i++) {
+        const sn = supplyNodes[i];
+        if (!sn || sn.team !== 'player') continue;
+        addBeacon(sn.x, sn.y, 'supply', 0.22, 0.86, 0.76, '#2dd4bf', 2.70, 0.56, 1.4 + i * 0.83);
+      }
+    }
+
+    // 4. Key Mission Objectives (Spotted Enemy HQ Bunker / Strongpoint — strictly gated by valid spotting, 0 X-ray!)
+    const units = state.units || [];
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || u.team !== 'enemy') continue;
+      if (u.typeId !== 'hq_bunker' && u.typeId !== 'for') continue;
+      const isSpottedObj = Boolean(
+        revealAll ||
+        u.spotted ||
+        (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
+      );
+      if (!isSpottedObj) continue;
+      addBeacon(u.x, u.y, 'objective', 0.98, 0.34, 0.16, '#fb7185', 3.35, 0.62, 2.2 + i * 0.77);
+    }
+
+    this._lastPoiBeaconCount = emitted;
   }
 
   _blendLighting(target, dtMs) {
