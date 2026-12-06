@@ -59,19 +59,27 @@ function buildInfantryRig(pal) {
     return legMb;
   };
 
-  // 5 distinct volumetric equipped soldiers in a clear staggered tactical diamond/wedge (every pair >= 0.54m apart,
-  // zero torso/barrel overlap in SquadCam, each soldier holding an assigned fire sector!)
+  // 5 distinct volumetric equipped soldiers in a clear staggered tactical diamond/wedge (distinct roles:
+  // 2x heavy LMG with ammo box, 1x MANPADS tube, 1x RPG-7V2 tube, riflemen with visible belt grenades!)
   const specs = [
-    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.34,  0.44] },
-    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.10, -0.34] },
-    { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02] },
-    { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.14, pose: 'stand', w: 'rifle', hp: 0.60, col: [-0.22, -0.48] },
-    { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.13, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44] }
+    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.34,  0.44], beltGrenades: false },
+    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.10, -0.34], beltGrenades: true },
+    { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02], slungManpads: true, beltGrenades: true },
+    { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.14, pose: 'stand', w: 'lmg',   hp: 0.60, col: [-0.22, -0.48], beltGrenades: false },
+    { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.13, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44], slungRpg: true, beltGrenades: true }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: 0.99, pose: sp.pose, weapon: sp.w, skipLegs: true });
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, {
+      scale: 0.99,
+      pose: sp.pose,
+      weapon: sp.w,
+      skipLegs: true,
+      slungRpg: Boolean(sp.slungRpg),
+      slungManpads: Boolean(sp.slungManpads),
+      beltGrenades: Boolean(sp.beltGrenades)
+    });
     soldierNodes.push(new RigNode3D(sp.name, mb, {
       parent: 'hull',
       pivot: [sp.x, 0.0, sp.z],
@@ -158,7 +166,7 @@ function buildAssaultRig(pal) {
   // Cohesive matte dark-armor assault pointman #0 WITH authentic Vant-VM / Fort-style ballistic assault shield!
   // Physically indivisible from the stormtrooper torso, with articulated running legs underneath (0 floating / 0 sliding!)
   const wedge = new MeshBuilder3D();
-  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle', skipLegs: true });
+  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle', skipLegs: true, beltGrenades: true });
   const shieldSteel = [0.075, 0.082, 0.090];
   const shieldFrame = [0.115, 0.122, 0.132];
   const shieldChip = [0.24, 0.25, 0.27];
@@ -194,13 +202,13 @@ function buildAssaultRig(pal) {
   wedge.addBox(0.177, 0.312,  0.11, 0.010, 0.016, 0.044, shieldChip, { spec: 0.52 });
   wedge.addBox(0.177, 0.165, -0.09, 0.010, 0.014, 0.056, shieldChip, { spec: 0.52 });
 
-  // Staggered tactical assault wedge/echelon: front-left shieldman + front-right LMG breacher,
-  // left/right flank security kneeling with clear firing & throwing lanes, rear-left security with slung RPG-7V2!
+  // Staggered tactical assault wedge/echelon with distinct individual silhouettes:
+  // #0 shieldman w/ belt grenades, #1 & #3 heavy LMG breachers w/ ammo boxes, #2 grenadier w/ slung MANPADS tube, #4 rifleman w/ slung RPG-7V2!
   const stormSpecs = [
-    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44], slungRpg: false },
-    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52], slungRpg: false },
-    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46], slungRpg: false },
-    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10], slungRpg: true }
+    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44], slungRpg: false, slungManpads: false, beltGrenades: false },
+    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52], slungRpg: false, slungManpads: true,  beltGrenades: true },
+    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'lmg',   hp: 0.60, col: [-0.18, -0.46], slungRpg: false, slungManpads: false, beltGrenades: true },
+    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10], slungRpg: true,  slungManpads: false, beltGrenades: true }
   ];
   const stormNodes = [];
   // Articulated legs for pointman #0 (`assault_wedge`)
@@ -222,7 +230,15 @@ function buildAssaultRig(pal) {
     const sIdx = idx + 1;
     const legHipY = sp.pose === 'kneel' ? 0.23 : 0.30;
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w, skipLegs: true, slungRpg: sp.slungRpg });
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, {
+      scale: 1.00,
+      pose: sp.pose,
+      weapon: sp.w,
+      skipLegs: true,
+      slungRpg: Boolean(sp.slungRpg),
+      slungManpads: Boolean(sp.slungManpads),
+      beltGrenades: Boolean(sp.beltGrenades)
+    });
     stormNodes.push(new RigNode3D(sp.name, mb, {
       parent: 'hull',
       pivot: [sp.x, 0.0, sp.z],
