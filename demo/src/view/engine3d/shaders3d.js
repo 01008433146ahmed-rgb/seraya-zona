@@ -367,11 +367,11 @@ void main() {
   // "Stone Canyon" deep Silent Hill dusk occlusion on lower facades, plinths, doorways & street floor (uMatHint < 0.5),
   // cutting flat daylight off canyon bottoms while keeping fighters (uMatHint > 0.5), flashlight & flashes crisp (0 extra samplers!)
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
-    float canyonLow = smoothstep(4.6, 0.0, vWorldPos.y) * uCanyonShadow;
-    float canyonWall = 0.72 + 0.28 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.84, 0.0, 0.86);
-    ambient *= mix(vec3(1.0), vec3(0.30, 0.36, 0.48), canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * 0.58, 0.0, 0.62));
+    float canyonLow = smoothstep(4.8, 0.0, vWorldPos.y) * uCanyonShadow;
+    float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.88, 0.0, 0.90);
+    ambient *= mix(vec3(1.0), vec3(0.20, 0.25, 0.36), canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * 0.72, 0.0, 0.76));
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
@@ -410,19 +410,19 @@ void main() {
   if (uEmissive > 0.01) {
     col = mix(col, albedo * (1.28 + uEmissive * 0.45), clamp(uEmissive, 0.0, 1.0));
   }
-  // Natural backlit Fresnel silhouette separation + subtle lower-world doorway warm/cool depth bounce (0 extra samplers!)
+  // Natural backlit Fresnel silhouette separation + subtle lower-world doorway depth bounce (0 extra samplers!)
   float streetFogMode = smoothstep(32.0, 24.0, uFogEnd);
   if (streetFogMode > 0.01 && uMatHint < 0.5) {
     float wallVert = smoothstep(0.35, 0.92, 1.0 - abs(N.y));
     float doorwayPocket = smoothstep(2.4, 0.15, vWorldPos.y) * wallVert;
     float pocketTone = 0.5 + 0.5 * sin(vWorldPos.x * 0.72 + vWorldPos.z * 0.58);
-    vec3 underBounce = mix(vec3(0.05, 0.09, 0.14), vec3(0.16, 0.09, 0.04), pocketTone * 0.65);
-    col += underBounce * (doorwayPocket * (0.32 + fresnel * 0.45) * streetFogMode);
+    vec3 underBounce = mix(vec3(0.025, 0.042, 0.068), vec3(0.068, 0.038, 0.018), pocketTone * 0.65);
+    col += underBounce * (doorwayPocket * (0.18 + fresnel * 0.24) * streetFogMode);
   }
   if (uMatHint > 0.5 && streetFogMode > 0.01) {
     float unitEdge = pow(1.0 - max(dot(N, V), 0.0), 2.5);
-    vec3 baseRimTone = mix(uSkyCol * 1.22, vec3(0.84, 0.90, 0.98), 0.48);
-    col += baseRimTone * (unitEdge * (0.14 + 0.10 * uCanyonShadow) * streetFogMode);
+    vec3 baseRimTone = mix(uSkyCol * 1.35, vec3(0.76, 0.84, 0.94), 0.42);
+    col += baseRimTone * (unitEdge * (0.16 + 0.10 * uCanyonShadow) * streetFogMode);
     if (uEmissive > 0.16) {
       vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
       col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * streetFogMode);
@@ -498,11 +498,11 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else {
-    // Subtle street depth haze without milky grey washout over open city blocks
-    vec3 streetMistCol = mix(uFogCol, vec3(0.42, 0.46, 0.50), 0.25);
-    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.10));
+    // True dark-twilight street mist (tracks uFogCol instead of pale afternoon grey washout!)
+    vec3 streetMistCol = mix(uFogCol, uFogCol * 1.10 + vec3(0.01, 0.015, 0.025), 0.35);
+    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.14));
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
-    vec3 hazeCol = mix(uFogCol, uLightCol * 0.44, sunAlign * 0.28);
+    vec3 hazeCol = mix(uFogCol, uLightCol * 0.32, sunAlign * 0.22);
     col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
   }
 

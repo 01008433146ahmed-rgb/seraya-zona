@@ -5714,8 +5714,11 @@ export class Renderer {
       occludedUnitIds: []
     };
 
+    const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+
     // Step 7.1 Unmistakable Selection UX: pulsing tactical amber (#E2A028) ground ring under active unit!
-    if (hasSelectedAlly) {
+    // Suppressed in SquadCam so wet dark asphalt & soldier boots never get a neon-yellow boardgame ring/diamond!
+    if (hasSelectedAlly && !isSquadCamNow) {
       const selLive = this.renderer3d.getUnitLiveTilePos?.(sel.uid);
       const sxTile = selLive ? selLive.x : sel.x;
       const syTile = selLive ? selLive.y : sel.y;
@@ -5834,7 +5837,6 @@ export class Renderer {
       }
     }
 
-    const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
     const squadCamUid = isSquadCamNow ? (this.renderer3d?.getSquadCamTelemetry?.()?.unitId ?? null) : null;
     const squadObserver = (sel && sel.alive && sel.team === 'player')
       ? sel
@@ -6000,11 +6002,12 @@ export class Renderer {
         }
       }
 
-      // Subtle muted garrison cell border (reduced line width & opacity by ~45% so building geometry stays crisp!)
+      // Subtle muted garrison cell border (suppressed in SquadCam so dark facades stay clean!)
       const drawGarrisonOutline = Boolean(
         isBldg &&
         u.typeId !== 'hq_bunker' &&
         !uiState.cinemaDemoActive &&
+        !isSquadCamNow &&
         (isEnemy || isSel || isHoveredUnit || !unitExhausted)
       );
       if (drawGarrisonOutline) {
@@ -6089,7 +6092,7 @@ export class Renderer {
       const isAirUnit = def?.chassis === 'air_low' || def?.chassis === 'air_high';
       const isInsideSolidBldg = Boolean(!isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block'));
       const isHoveredNow = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
-      if (!uiState.cinemaDemoActive && !isAirUnit && !isInsideSolidBldg && this.renderer3d.isUnitOccludedByBuilding?.(state, projX, projY)) {
+      if (!uiState.cinemaDemoActive && !isSquadCamNow && !isAirUnit && !isInsideSolidBldg && this.renderer3d.isUnitOccludedByBuilding?.(state, projX, projY)) {
         const halfTile = 0.44;
         const c0 = this.renderer3d.projectTileToScreen(state, projX - halfTile, projY - halfTile, 0.08);
         const c1 = this.renderer3d.projectTileToScreen(state, projX + halfTile, projY - halfTile, 0.08);
@@ -8636,6 +8639,9 @@ export class Renderer {
     }
 
     // 3b. Step 6.1: Brief directional ambush-fire vector & intercept ring accent over 3D
+    // Suppressed in SquadCam so NO crude "ЗАСАДА!" arrow/beam sticks out of walls (clean HUD status text only!)
+    const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+    let ambushArrowDrawnInSquadCam = 0;
     if (Array.isArray(this._ambushCues) && this._ambushCues.length > 0) {
       const aliveCues = [];
       for (let i = 0; i < this._ambushCues.length; i++) {
@@ -8643,6 +8649,7 @@ export class Renderer {
         cue.elapsed += dtMs;
         if (cue.elapsed >= cue.duration) continue;
         aliveCues.push(cue);
+        if (isSquadCamOverlay) continue;
         const p = clamp(cue.elapsed / Math.max(1, cue.duration), 0, 1);
         const alpha = p < 0.72 ? 1.0 : clamp((1 - p) / 0.28, 0, 1);
         const spFrom = this.renderer3d.projectTileToScreen(state, cue.fromX, cue.fromY, 0.72);
@@ -8729,9 +8736,9 @@ export class Renderer {
       }
       this._ambushCues = aliveCues;
     }
+    this._lastAmbushArrowDrawnInSquadCam = ambushArrowDrawnInSquadCam;
 
     // 4. Projected Floating Damage & Breach Texts (zero-GC 2D AABB anti-overlap + SquadCam aim-center guard!)
-    const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.());
     const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
     const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
     const pX = this._ftPlacedX;

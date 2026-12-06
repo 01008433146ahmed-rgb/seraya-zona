@@ -12593,6 +12593,137 @@ button, select {
   transition: opacity 0.09s ease-out;
 }
 
+/* Clickable "Fire Support" ready beacon inside #cv-wrap top-left during SquadCam (zero overlap with dock/minimap) */
+.squad-hq-beacon-wrap {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 27;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 5px;
+  pointer-events: auto;
+}
+.squad-hq-beacon-wrap.hidden,
+#game-screen.flyover-active .squad-hq-beacon-wrap,
+#game-screen.cinema-demo-mode .squad-hq-beacon-wrap,
+#game-screen.fpv3d-active .squad-hq-beacon-wrap {
+  display: none !important;
+}
+@keyframes squadHqBeaconGlow {
+  0%, 100% {
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(251, 146, 60, 0.55), 0 0 12px rgba(251, 146, 60, 0.28);
+  }
+  50% {
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.58), 0 0 0 1.5px rgba(250, 204, 21, 0.92), 0 0 18px rgba(251, 146, 60, 0.52);
+  }
+}
+.squad-hq-beacon-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 10px 6px 8px;
+  border-radius: 9px;
+  border: 1.5px solid rgba(251, 146, 60, 0.85);
+  background: linear-gradient(180deg, rgba(42, 22, 12, 0.92), rgba(18, 12, 14, 0.96));
+  color: #ffedd5;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  animation: squadHqBeaconGlow 2.4s ease-in-out infinite;
+  transition: transform 0.12s ease, border-color 0.16s ease, background 0.16s ease;
+}
+.squad-hq-beacon-btn:hover,
+.squad-hq-beacon-btn.is-open {
+  border-color: #fde047;
+  background: linear-gradient(180deg, rgba(64, 32, 14, 0.96), rgba(26, 15, 16, 0.98));
+  color: #ffffff;
+  transform: translateY(-1px);
+}
+.squad-hq-beacon-btn:active {
+  transform: scale(0.96);
+}
+.squad-hq-ico {
+  width: 18px;
+  height: 18px;
+  color: #fb923c;
+  flex-shrink: 0;
+}
+.squad-hq-lbl {
+  white-space: nowrap;
+  line-height: 1.1;
+}
+.squad-hq-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #fb923c, #ea580c);
+  color: #0f172a;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 900;
+  line-height: 1;
+  box-shadow: 0 0 8px rgba(251, 146, 60, 0.65);
+}
+.squad-hq-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 9px;
+  background: linear-gradient(180deg, rgba(16, 21, 31, 0.95), rgba(8, 12, 20, 0.98));
+  border: 1.5px solid rgba(251, 146, 60, 0.55);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.65);
+}
+.squad-hq-picker-hdr {
+  font-size: 9.5px;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: #fdba74;
+  padding: 1px 4px 3px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.22);
+}
+.squad-hq-pick-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  background: rgba(24, 33, 49, 0.92);
+  color: #f1f5f9;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.squad-hq-pick-btn:hover {
+  background: rgba(234, 88, 12, 0.28);
+  border-color: #fb923c;
+  color: #ffffff;
+}
+.squad-hq-pick-meta {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde68a;
+}
+#hq-strip.hq-strip-attention {
+  box-shadow: 0 0 0 2px rgba(251, 146, 60, 0.92), 0 0 20px rgba(251, 146, 60, 0.45) !important;
+  border-color: #fb923c !important;
+}
+
 /* Dota / Lineage sculpted tactical right-edge combat weapon panel inside #cv-wrap (74x74px tactile skill-slots, zero overlap) */
 .assault-weapon-dock {
   position: absolute;
