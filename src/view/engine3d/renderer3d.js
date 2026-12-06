@@ -207,6 +207,7 @@ export class Renderer3D {
     this._unitLastMoveYaw = new Map(); // uid -> last march travel direction yaw (for smart SquadCam orientation!)
     this._unitEntrenchBlend = new Map(); // uid -> smooth 0..1 persistent defensive crouch blend
     this._edgeThreats = { active: false, left: 0, right: 0, bottom: 0, count: 0, leftCount: 0, rightCount: 0, bottomCount: 0 };
+    this._fxModelMat = new Float32Array(16);
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
@@ -5415,10 +5416,10 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Weighted 3-phase grenadier throw (420ms: step/coil -> overhand drive -> recovery; squadmates duck & hold sector!)
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
-      durationMs = 240;
-      impactDelayMs = 240;
+      // Expressive 3-phase grenadier throw (520ms on visible front-right stormtrooper #1: shoulder wind-up -> overhand release -> cover drop!)
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 520, { activeIdx: 1 });
+      durationMs = 285;
+      impactDelayMs = 285;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
@@ -5426,12 +5427,15 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.26 + rightX * 0.18,
-        startOffY: 0.74,
-        startOffZ: nz * 0.26 + rightZ * 0.18,
+        startOffX: nx * 0.24 + rightX * 0.44,
+        startOffY: 0.78,
+        startOffZ: nz * 0.24 + rightZ * 0.44,
+        handBackX: -nx * 0.18 + rightX * 0.52,
+        handBackZ: -nz * 0.18 + rightZ * 0.52,
+        releaseLeadFrac: 0.22,
         endOffY: 0.16,
         salvoIdx: 1,
-        customArcH: 1.68,
+        customArcH: 1.92,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
@@ -5458,10 +5462,10 @@ export class Renderer3D {
         heavy: false
       });
     } else if (mode === 'smoke') {
-      // Weighted 3-phase smoke canister throw (420ms) while squadmates crouch and cover firing lanes!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
-      durationMs = 240;
-      impactDelayMs = 240;
+      // Expressive 3-phase smoke canister throw (520ms on visible front-right stormtrooper #1) while squadmates cover firing lanes!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 520, { activeIdx: 1 });
+      durationMs = 285;
+      impactDelayMs = 285;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'smoke_lob',
@@ -5469,12 +5473,15 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.26 + rightX * 0.18,
-        startOffY: 0.74,
-        startOffZ: nz * 0.26 + rightZ * 0.18,
+        startOffX: nx * 0.24 + rightX * 0.44,
+        startOffY: 0.78,
+        startOffZ: nz * 0.24 + rightZ * 0.44,
+        handBackX: -nx * 0.18 + rightX * 0.52,
+        handBackZ: -nz * 0.18 + rightZ * 0.52,
+        releaseLeadFrac: 0.22,
         endOffY: 0.14,
         salvoIdx: 1,
-        customArcH: 1.54,
+        customArcH: 1.74,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
@@ -9472,18 +9479,28 @@ export class Renderer3D {
               this._unitLastMoveYaw.set(u.uid, marchYaw);
 
               if (mType === 'inf' || mType === 'ass') {
-                // Add natural tactical sprint forward lean & stride weight-shift roll readable from behind in SquadCam
+                // Grounded tactical stride envelope: ramps up on launch, pumps torso/shoulders & absorbs footfall without hopping,
+                // then smoothly decelerates & plants weight into cover on arrival (0 sliding mannequins, 0 GC!)
+                const rampUp = clamp(fullU / 0.12, 0, 1);
+                const rampDown = clamp((1.0 - fullU) / 0.22, 0, 1);
+                const strideEnv = Math.min(rampUp, rampDown);
+                const arriveSettle = fullU > 0.78 ? Math.sin(clamp((fullU - 0.78) / 0.22, 0, 1) * Math.PI) : 0;
                 for (let pi = 0; pi < sq.poses.length; pi++) {
                   const sp = sq.poses[pi];
                   if (!sp || sp.hidden) continue;
-                  const sPhase = timeSec * 14.5 + pi * 1.37 + (u.uid || 1) * 0.5;
+                  const sPhase = timeSec * 13.8 + pi * 1.37 + (u.uid || 1) * 0.5;
+                  sp.strideEnv = strideEnv;
                   if (sp.isSprinting) {
-                    sp.pitch = (sp.pitch || 0) + 0.17 + Math.abs(Math.sin(sPhase)) * 0.045;
-                    sp.roll = (sp.roll || 0) + Math.sin(sPhase) * 0.055;
+                    const stepAbs = Math.abs(Math.sin(sPhase));
+                    const stepSin = Math.sin(sPhase);
+                    sp.pitch = (sp.pitch || 0) + (0.20 + stepAbs * 0.048) * strideEnv + arriveSettle * 0.09;
+                    sp.roll = (sp.roll || 0) + stepSin * 0.070 * strideEnv;
+                    sp.yaw = (sp.yaw || 0) + stepSin * 0.085 * strideEnv;
+                    sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.028 * stepAbs * strideEnv - 0.075 * arriveSettle);
                   } else {
-                    // Overwatch / covering teammate kneels in low combat crouch while squadmates bound
-                    sp.pitch = (sp.pitch || 0) + 0.14;
-                    sp.scaleY = (sp.scale ?? 1.0) * 0.84;
+                    // Overwatch / covering teammate kneels in low braced combat crouch while squadmates bound
+                    sp.pitch = (sp.pitch || 0) + 0.15;
+                    sp.scaleY = (sp.scale ?? 1.0) * 0.83;
                   }
                 }
                 worldSoldierPoses = sq.poses;
@@ -9520,6 +9537,7 @@ export class Renderer3D {
             if (fullU >= 1.0) {
               const postYaw = march.postArrivalYaw;
               this._unitMarches.delete(u.uid);
+              this.triggerUnitActionAnim(u.uid, 'settle', null, null, null, null, 260, { activeIdx: -1 });
               if (Number.isFinite(postYaw)) {
                 this._startHullSlewTo(u.uid, postYaw, 310);
               }
@@ -12230,39 +12248,72 @@ export class Renderer3D {
             this.vfx.emitFrameBillboard(sxB, py + 0.03, szB, 0.34, 2, 0.92, 0.98, 1.0, 0.95 * fade, timeSec * 24, true);
           }
         } else if (fx.assaultSubMode === 'grenade_lob' || fx.assaultSubMode === 'smoke_lob') {
-          // Unbroken solid 3D tumbling grenade / smoke canister flying directly from soldier's hand along parabola!
+          // Expressive 2-stage hand wind-up -> overhand release -> crisp high parabolic arc (0 GC in render()!)
           const isSmokeCan = fx.assaultSubMode === 'smoke_lob';
+          const relLead = fx.releaseLeadFrac || 0;
+          let gx = px, gy = py, gz = pz;
+          let flightP = pHead;
+          if (relLead > 0.001 && pHead < relLead) {
+            // Stage 1: Grenade/canister visibly pulled back in coiled right hand, then whipped up over shoulder to release!
+            const wu = clamp(pHead / relLead, 0, 1);
+            const ws = wu * wu * (3 - 2 * wu);
+            const bx0 = x0 - (fx.startOffX || 0) + (fx.handBackX ?? (fx.startOffX || 0));
+            const bz0 = z0 - (fx.startOffZ || 0) + (fx.handBackZ ?? (fx.startOffZ || 0));
+            const by0 = y0 - 0.10;
+            gx = bx0 + (x0 - bx0) * ws;
+            gz = bz0 + (z0 - bz0) * ws;
+            gy = by0 + (y0 + 0.16 - by0) * ws + Math.sin(wu * Math.PI) * 0.14;
+            flightP = 0;
+          } else if (relLead > 0.001) {
+            flightP = clamp((pHead - relLead) / Math.max(0.05, 1.0 - relLead), 0, 1);
+            const [fxp, fyp, fzp] = ptAt(flightP);
+            gx = fxp;
+            gy = fyp + (1 - flightP) * 0.16;
+            gz = fzp;
+          }
           if (casingMesh) {
             this._bindPbrAttribs(P, casingMesh);
-            const spinA = pHead * 11.5;
-            const spinB = pHead * 7.8;
-            const sx = isSmokeCan ? 1.16 : 0.86;
-            const syz = isSmokeCan ? 1.18 : 1.14;
-            const mod = mat4TRS(px, py, pz, spinA, spinB, spinA * 0.5, sx, syz, syz);
-            mat4Mul(this.camera.vpMat, mod, mvp);
-            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            const spinA = flightP * 14.5;
+            const spinB = flightP * 9.2;
+            const sx = isSmokeCan ? 1.24 : 0.96;
+            const syz = isSmokeCan ? 1.26 : 1.24;
+            mat4TRS(gx, gy, gz, spinA, spinB, spinA * 0.5, sx, syz, syz, this._fxModelMat);
+            mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
             gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-            gl.uniform1f(P.u.uEmissive, isSmokeCan ? 0.18 : 0.14);
+            gl.uniform1f(P.u.uEmissive, isSmokeCan ? 0.20 : 0.18);
             if (isSmokeCan) {
-              gl.uniform3f(P.u.uTint, 0.82, 0.86, 0.90);
+              gl.uniform3f(P.u.uTint, 0.78, 0.82, 0.86);
             } else {
-              gl.uniform3f(P.u.uTint, 0.34, 0.46, 0.28);
+              gl.uniform3f(P.u.uTint, 0.28, 0.40, 0.22);
             }
             gl.drawArrays(gl.TRIANGLES, 0, casingMesh.count);
           }
           if (this.vfx) {
-            const [arcTx, arcTy, arcTz] = ptAt(Math.max(0, pHead - 0.22));
-            if (isSmokeCan) {
-              this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.078, 0.88, 0.91, 0.95, 0.74, false);
-              this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 0.92, 0.95, 0.98, 0.78, timeSec * 16, true);
+            if (flightP <= 0.001) {
+              // Subtle pin/fuse spark in hand during wind-up so throw reads unmistakably without audio!
+              this.vfx.emitFrameBillboard(gx, gy + 0.03, gz, isSmokeCan ? 0.22 : 0.20, 2, isSmokeCan ? 0.88 : 1.0, isSmokeCan ? 0.92 : 0.84, isSmokeCan ? 0.96 : 0.42, 0.76, timeSec * 14, true);
             } else {
-              this.vfx.emitFrameRibbon(arcTx, arcTy, arcTz, px, py, pz, 0.062, 0.88, 0.92, 0.84, 0.68, false);
-              this.vfx.emitFrameBillboard(px, py, pz, 0.24, 2, 1.0, 0.92, 0.56, 0.92, timeSec * 18, true);
-            }
-            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= (isSmokeCan ? 16 : 20)) {
-              fx.trailAccum = 0;
-              this.vfx.spawnContrailPuff(px, py, pz, false);
+              const pMid = Math.max(0, flightP - 0.16);
+              const pTail = Math.max(0, flightP - 0.34);
+              const [mTx, mTy, mTz] = ptAt(pMid);
+              const [eTx, eTy, eTz] = ptAt(pTail);
+              const mLift = (1 - pMid) * 0.16;
+              const eLift = (1 - pTail) * 0.16;
+              if (isSmokeCan) {
+                this.vfx.emitFrameRibbon(eTx, eTy + eLift, eTz, mTx, mTy + mLift, mTz, 0.068, 0.84, 0.88, 0.92, 0.46, false);
+                this.vfx.emitFrameRibbon(mTx, mTy + mLift, mTz, gx, gy, gz, 0.095, 0.90, 0.93, 0.97, 0.82, false);
+                this.vfx.emitFrameBillboard(gx, gy, gz, 0.28, 2, 0.92, 0.95, 0.98, 0.84, timeSec * 16, true);
+              } else {
+                this.vfx.emitFrameRibbon(eTx, eTy + eLift, eTz, mTx, mTy + mLift, mTz, 0.052, 0.76, 0.78, 0.72, 0.44, false);
+                this.vfx.emitFrameRibbon(mTx, mTy + mLift, mTz, gx, gy, gz, 0.076, 0.94, 0.92, 0.78, 0.78, false);
+                this.vfx.emitFrameBillboard(gx, gy, gz, 0.28, 2, 1.0, 0.90, 0.50, 0.94, timeSec * 18, true);
+              }
+              fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+              if (fx.trailAccum >= (isSmokeCan ? 14 : 18)) {
+                fx.trailAccum = 0;
+                this.vfx.spawnContrailPuff(gx, gy, gz, false);
+              }
             }
           }
         } else {

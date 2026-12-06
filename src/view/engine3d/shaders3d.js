@@ -251,6 +251,9 @@ void main() {
 
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
+  // Differentiate matte tactical cloth/vest/helmet (vMat.x <= 0.14) vs blued dark gunmetal (0.34..0.58) on units — 0 extra samplers!
+  float isMatteGear = step(0.5, uMatHint) * (1.0 - smoothstep(0.11, 0.23, vMat.x));
+  float isGunMetal = step(0.5, uMatHint) * smoothstep(0.32, 0.48, vMat.x) * (1.0 - smoothstep(0.24, 0.40, dot(vCol, vec3(0.333))));
   // Distant anti-shimmer filter for far building windows/roofs & road stripes (ZERO extra samplers!)
   float camDist = length(uEyePos - vWorldPos);
   float distAntiShimmer = smoothstep(20.0, 58.0, camDist);
@@ -264,15 +267,21 @@ void main() {
     if (uMatHint > 0.5) {
       // uTex0/uNorm0 = Rolled Military Armor Steel in object-space (weld seams, bolts, chips, oil streaks!)
       sampleTriplanarPBR(uTex0, uNorm0, vLocalPos, N, 0.95, texC, bumpN, texR);
-      albedo *= mix(vec3(1.0), texC * 1.10, 0.88);
-      N = normalize(mix(N, bumpN, 0.52));
-      rough = mix(rough, texR, 0.74);
+      // Matte Cordura/Ripstop fabric weave micro-grain for infantry uniforms & vests (eliminates glossy plastic steel-texture sheen!)
+      float clothWeave = 0.94 + 0.06 * sin(vLocalPos.x * 58.0 + vLocalPos.z * 52.0) * cos(vLocalPos.y * 64.0 - vLocalPos.x * 34.0);
+      vec3 steelMod = mix(vec3(1.0), texC * 1.10, 0.88);
+      vec3 matteMod = vec3(clothWeave) * mix(vec3(1.0), texC * 0.96, 0.28);
+      albedo *= mix(steelMod, matteMod, isMatteGear);
+      N = normalize(mix(N, bumpN, mix(0.52, 0.20, isMatteGear)));
+      float steelRough = mix(rough, texR, 0.74);
+      float matteRough = max(0.91, mix(0.90, texR, 0.16));
+      rough = mix(steelRough, matteRough, isMatteGear);
 
       // Realistic frontline dried mud & road splash caked onto lower hull & roadwheels (vLocalPos.y < 0.36)
       float mudNoise = sin(vLocalPos.x * 13.0 + vLocalPos.z * 11.0) * 0.5 + 0.5;
       float mudMask = smoothstep(0.36, 0.04, vLocalPos.y) * (0.42 + mudNoise * 0.46) * (1.0 - step(0.85, uEmissive));
-      albedo = mix(albedo, vec3(0.18, 0.15, 0.11), clamp(mudMask * 0.70, 0.0, 0.70));
-      rough = mix(rough, 0.94, clamp(mudMask * 0.65, 0.0, 0.65));
+      albedo = mix(albedo, vec3(0.16, 0.14, 0.11), clamp(mudMask * mix(0.70, 0.44, isMatteGear), 0.0, 0.70));
+      rough = mix(rough, 0.95, clamp(mudMask * 0.65, 0.0, 0.65));
     } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
       // Vertical walls, concrete curbs, bridge piers, FBS blocks -> high-contrast tactile relief in near 2-3 tiles, smooth anti-shimmer at distance!
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.56, texC, bumpN, texR);
@@ -380,13 +389,14 @@ void main() {
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
-  float smoothVal = clamp(1.0 - rough, 0.05, 0.95);
+  float smoothVal = clamp(1.0 - rough, 0.04, 0.95);
   float specPow = mix(10.0, 68.0, smoothVal * smoothVal);
-  float specStrength = mix(0.045, 0.56, smoothVal);
+  float specStrength = mix(0.045, 0.56, smoothVal) * mix(1.0, 0.10, isMatteGear);
   float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * smoothstep(0.0, 0.14, ndl);
+  vec3 specTint = mix(uLightCol, uLightCol * (albedo * 2.5 + vec3(0.24)), isGunMetal * 0.74);
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
   float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
-  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34);
+  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34) * mix(1.0, 0.28, isMatteGear);
 
   // Reflective rainwater puddles (both explicit vMat.x > 0.86 AND textured asphalt puddles where rough < 0.26!)
   float texWetPuddle = smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint));
@@ -404,13 +414,13 @@ void main() {
 
   // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
   vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));
-  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + uLightCol * spec + uSkyCol * rim + moonContour;
+  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + specTint * spec + uSkyCol * rim + moonContour;
 
   // Add 4 dynamic frontline point lights (explosions, flashlight & muzzle flashes casting wet glints on puddles!)
   // In SquadCam twilight, dampen warm yellow-orange point-light wash on soldier meshes (uMatHint > 0.5) so firing
   // muzzle flashes & nearby craters NEVER paint troops' bodies/legs cartoon yellow (0 extra samplers!)
   float streetUnitWarmGuard = step(0.5, uMatHint) * smoothstep(32.0, 24.0, uFogEnd);
-  float ptGloss = max(vMat.x * 0.65, clamp(1.0 - rough, 0.05, 0.96));
+  float ptGloss = max(vMat.x * 0.65, clamp(1.0 - rough, 0.05, 0.96)) * mix(1.0, 0.16, isMatteGear);
   vec3 ptSum = vec3(0.0);
   ptSum += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, ptGloss);
   ptSum += addPointLight(uDynPos1, uDynCol1, vWorldPos, N, V, albedo, ptGloss);
@@ -440,10 +450,10 @@ void main() {
   if (uMatHint > 0.5 && streetFogMode > 0.01) {
     float unitEdge = pow(1.0 - max(dot(N, V), 0.0), 2.5);
     vec3 baseRimTone = mix(uSkyCol * 1.35, vec3(0.76, 0.84, 0.94), 0.42);
-    col += baseRimTone * (unitEdge * (0.16 + 0.10 * uCanyonShadow) * streetFogMode);
+    col += baseRimTone * (unitEdge * (0.16 + 0.10 * uCanyonShadow) * mix(1.0, 0.44, isMatteGear) * streetFogMode);
     if (uEmissive > 0.16) {
       vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
-      col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * streetFogMode);
+      col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * mix(1.0, 0.58, isMatteGear) * streetFogMode);
     }
   }
   // Auto-bloom hot burning building window interiors / coals (thermalHeat > 0.90 + warm orange hue)
