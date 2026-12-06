@@ -256,6 +256,8 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = []; // Live telemetry for anti-floating-soldier verification
     this._unitMarches = new Map(); // uid -> active multi-tile march animation
     this._unitRecoil = new Map(); // uid -> { amt, age }
+    this._unitPrevTurretYaw = new Map(); // uid -> last frame turret yaw (for springy whip antenna slew sway!)
+    this._unitAntennaImpulse = new Map(); // uid -> decaying brake/recoil whip antenna sway amplitude (0..1.4)
     this._unitHitFeedback = new Map(); // uid -> { age, durationMs, flashMs, dirX, dirZ, strength }
     this._unitSelectPulse = new Map(); // uid -> { age, durationMs, kind } elastic select/order pulse
     this._unitActionAnims = new Map(); // uid -> { kind, elapsed, duration, activeIdx, upAim } crisp soldier action poses (0 anchor drift)
@@ -5824,6 +5826,7 @@ export class Renderer3D {
       const muzY = syGround + 0.62;
       const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
       this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, true);
+      this.vfx?.spawnGunsmokeWisp?.(muzX, muzY, muzZ, nx, 0.06, nz, false);
       pushFlashLight(muzX + nx * 1.25, muzY + 0.14, muzZ + nz * 1.25, 3.4, 0.42, 72, true);
       for (let m = 1; m < mgPulses; m++) {
         this._pushPendingMuzzleBurst({
@@ -5979,6 +5982,7 @@ export class Renderer3D {
       const backY = shY - 0.04;
       const backZ = sz0 - nz * 0.42 + rightZ * 0.12;
       this.vfx?.spawnMuzzleFlash?.(shX + nx * 0.12, shY, shZ + nz * 0.12, nx, isManpads ? 0.32 : -0.02, nz, true);
+      this.vfx?.spawnGunsmokeWisp?.(shX + nx * 0.18, shY + 0.02, shZ + nz * 0.18, nx, isManpads ? 0.34 : 0.04, nz, true);
       this.vfx?.spawnBackblastCone?.(backX, backY, backZ, -nx, -nz, isManpads ? 1.18 : 1.12);
       this.vfx?.spawnDieselExhaust?.(backX - nx * 0.12, backY, backZ - nz * 0.12, -nx * 1.35, -nz * 1.35);
       this.vfx?.spawnStreetRicochetDust?.(backX - nx * 0.26, syGround + 0.12, backZ - nz * 0.26);
@@ -10481,6 +10485,10 @@ export class Renderer3D {
               if (march.storyPlan.blindSpotPark && lastCp) {
                 this._unitParkOffsets.set(u.uid, { x: u.x, y: u.y, ox: lastCp.ox, oz: lastCp.oz });
               }
+              if (march.isVeh) {
+                // Trigger elastic whip-antenna forward/back spring oscillation on armor braking stop!
+                this._unitAntennaImpulse.set(u.uid, 1.05);
+              }
               this._unitMarches.delete(u.uid);
             }
           }
@@ -10798,7 +10806,7 @@ export class Renderer3D {
         tile?.type === 'bridge' || tile?.type === 'pontoon'
       );
       const isInCover = Boolean(
-        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.hasWreck)
+        !march && (u.entrenched || tile?.type === 'trench' || tile?.type === 'bunker' || tile?.type === 'forest' || tile?.type === 'ruins' || tile?.type === 'urban_block' || tile?.hasWreck)
       );
 
       // Block 3: If squad is prying open a tactical weapon cache, surround the crate on one knee!
@@ -10999,11 +11007,18 @@ export class Renderer3D {
           this._lastFloatingObjectsCount++;
         }
       }
+      // Subtle diesel engine idle chassis micro-pulse on armored vehicles & trucks (0 floating objects, 0 GC!)
+      const isIdleArmor = Boolean(
+        !march && !stagedPose && !panPose &&
+        (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')
+      );
+      const idleEngineY = isIdleArmor ? Math.sin(timeSec * 24.0 + (u.uid || 1) * 1.7) * 0.0042 : 0;
+      const idleEngineRoll = isIdleArmor ? Math.sin(timeSec * 18.0 + (u.uid || 1) * 1.1) * 0.0036 : 0;
       const rootMat = mat4TRS(
         wx + hitDx + recoilDx,
-        finalUnitY,
+        finalUnitY + idleEngineY,
         wz + hitDz + recoilDz,
-        marchRoll + mrlRockPitch * 0.35 + hitRoll + turnBankRoll,
+        marchRoll + mrlRockPitch * 0.35 + hitRoll + turnBankRoll + idleEngineRoll,
         baseYaw,
         marchPitch + recoilKickPitch + mrlRockPitch + hitPitch + stanceForwardPitch + turnBankPitch,
         stanceScaleXZ,
@@ -11139,8 +11154,29 @@ export class Renderer3D {
         this._hitFlinchTmp.idx = Number.isInteger(hitFb.struckIdx) ? hitFb.struckIdx : 0;
         hitFlinchArg = this._hitFlinchTmp;
       }
+      const liveTurretYaw = turretYaw + marchTurretSweep;
+      let turretAngularVel = 0;
+      let antennaImpulse = 0;
+      if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') {
+        const prevTY = this._unitPrevTurretYaw.has(u.uid) ? this._unitPrevTurretYaw.get(u.uid) : liveTurretYaw;
+        let dTY = liveTurretYaw - prevTY;
+        while (dTY > Math.PI) dTY -= Math.PI * 2;
+        while (dTY < -Math.PI) dTY += Math.PI * 2;
+        turretAngularVel = clamp(dTY / Math.max(0.012, frameDtSec), -3.5, 3.5);
+        this._unitPrevTurretYaw.set(u.uid, liveTurretYaw);
+        let imp = this._unitAntennaImpulse.get(u.uid) || 0;
+        if (recoil > 0.04) imp = Math.max(imp, 0.95);
+        if (imp > 0.004) {
+          antennaImpulse = imp;
+          const nextImp = imp * Math.exp(-frameDtSec * 3.1);
+          if (nextImp < 0.005) this._unitAntennaImpulse.delete(u.uid);
+          else this._unitAntennaImpulse.set(u.uid, nextImp);
+        }
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
-        turretYaw: turretYaw + marchTurretSweep,
+        turretYaw: liveTurretYaw,
+        turretAngularVel,
+        antennaImpulse,
         barrelPitch: marchBarrelPitch,
         recoil,
         marchMode,
@@ -11171,8 +11207,8 @@ export class Renderer3D {
       });
 
       // Subtle bluish-grey diesel engine exhaust haze idling behind armored vehicles & trucks!
-      if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
-        if (((Math.floor(timeSec * 4) + (u.uid || 0) * 3) % 7) === 0 && (dtMs > 0) && Math.sin(timeSec * 25 + u.uid) > 0.85) {
+      if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
+        if (((Math.floor(timeSec * 5) + (u.uid || 0) * 3) % 6) === 0 && (dtMs > 0) && Math.sin(timeSec * 23 + u.uid) > 0.78) {
           this.vfx.spawnDieselExhaust(wx - Math.cos(baseYaw) * 0.76, wy + 0.36, wz + Math.sin(baseYaw) * 0.76, Math.cos(baseYaw), -Math.sin(baseYaw));
         }
       }
