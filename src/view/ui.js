@@ -115,7 +115,10 @@ const ASSAULT_SVG = Object.freeze({
   nextSquad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/><polyline points="15 6 21 12 15 18"/><line x1="3" y1="12" x2="14" y2="12"/></svg>',
   orbitReset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>',
-  fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>'
+  fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>',
+  hpIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.3 2.5h3.4v3.8h3.8v3.4H9.7v3.8H6.3V9.7H2.5V6.3h3.8V2.5z" fill="#4ade80" fill-opacity="0.34" stroke="#4ade80" stroke-width="1.25" stroke-linejoin="round"/></svg>',
+  apIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><polygon points="9.2,1.5 3.6,8.8 7.8,8.8 6.8,14.5 12.4,7.2 8.2,7.2" fill="#fbbf24" fill-opacity="0.38" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  allyArrow: '<svg class="sq-ally-arrow" viewBox="0 0 14 14" width="11" height="11" fill="none" aria-hidden="true"><polygon points="7,1.4 11.4,11.6 7,9.2 2.6,11.6" fill="currentColor"/></svg>'
 });
 
 const POI_BEAM_SVG = Object.freeze({
@@ -671,6 +674,7 @@ export class UIManager {
     }
     if (screenId !== 'game-screen') {
       this.syncPoiBeamIcons(null, 0, false);
+      this._hideSquadAllyList();
     }
     if (screenId === 'title-screen') {
       this._startTitleBgAnim();
@@ -5406,6 +5410,7 @@ export class UIManager {
         bl.classList.add('hidden');
         bl.innerHTML = '';
       }
+      this._hideSquadAllyList();
       return;
     }
 
@@ -5456,6 +5461,7 @@ export class UIManager {
       (this._dockDeltaUntil && nowMsCheck < this._dockDeltaUntil) ? this._dockDeltaCls : ''
     ].join('|');
     if (dockSig === this._lastDockRenderKey && !dock.classList.contains('hidden') && dock.childNodes.length > 0) {
+      this._renderSquadAllyList(state, uiState, u, dock);
       return;
     }
     this._lastDockRenderKey = dockSig;
@@ -5976,13 +5982,13 @@ export class UIManager {
           (isAlreadyDefending ? `<span class="sq-bl-tag">${t(lang, 'squad_dock.defend_active')}</span>` : '') +
         `</div>` +
         `<div class="sq-bl-bar-row">` +
-          `<span class="sq-bl-bar-lbl">${t(lang, 'squad_hud.hp_short')}</span>` +
+          `${ASSAULT_SVG.hpIco}` +
           `<div id="squad-corner-hp-bar" class="sq-bl-track"><div id="squad-corner-hp-fill" class="sq-bl-fill sq-bl-fill-hp${hpTone}" style="width:${hpPct}%"></div></div>` +
           `<span class="sq-bl-bar-val">${curHpVal}/${curMaxHpVal}</span>` +
         `</div>` +
         `<div class="sq-bl-ap-block${curApVal <= 0 ? ' is-empty' : ''}">` +
           `<div class="sq-bl-ap-head">` +
-            `<span class="sq-bl-ap-lbl">${apShortLbl}</span>` +
+            `${ASSAULT_SVG.apIco}` +
             `<strong id="squad-corner-ap-count" class="sq-bl-ap-count${curApVal <= 0 ? ' is-empty' : ''}">${curApVal} / ${curMaxApVal} ${apShortLbl}</strong>` +
           `</div>` +
           `<div id="squad-corner-ap-bar" class="sq-bl-ap-segs" data-ap="${curApVal}" data-ap-max="${curMaxApVal}" aria-label="${curApVal} / ${curMaxApVal} ${apShortLbl}">${apSegHtml}</div>` +
@@ -6084,6 +6090,141 @@ export class UIManager {
     });
     cmdCol.appendChild(endBtn);
     dock.appendChild(cmdCol);
+    this._renderSquadAllyList(state, uiState, u, dock);
+  }
+
+  _hideSquadAllyList() {
+    const el = this._el('squad-ally-list');
+    if (el) {
+      el.classList.add('hidden');
+      el.innerHTML = '';
+    }
+    this._lastSquadAllySig = '';
+    this._squadAllyArrowRefs = [];
+  }
+
+  /**
+   * Step 8/8: Compact Division-style nearby allied squads panel in the bottom-right corner
+   * cleanly anchored above #assault-weapon-dock (callsign, mini HP bar, AP badge, live camera-relative arrow,
+   * click to switch squad, 0 overlap across 720p..1080p in RU/EN).
+   */
+  _renderSquadAllyList(state, uiState, activeUnit, dockEl) {
+    const wrap = this._el('squad-ally-list');
+    if (!wrap) return;
+    if (!state || !activeUnit || !uiState?.squadCamActive || uiState?.cinemaDemoActive || state.over) {
+      this._hideSquadAllyList();
+      return;
+    }
+    const lang = state.lang || this.lang || 'ru';
+    const allies = [];
+    const units = state.units || [];
+    for (let i = 0; i < units.length; i++) {
+      const a = units[i];
+      if (!a || !a.alive || a.team !== 'player' || a.uid === activeUnit.uid || a.embarkedInId != null) continue;
+      const aDef = getUnitType(a.typeId);
+      if (aDef?.staticObj) continue;
+      const dist = Math.hypot(a.x - activeUnit.x, a.y - activeUnit.y);
+      if (dist > 16.5) continue;
+      allies.push({ u: a, def: aDef, dist });
+    }
+    if (allies.length === 0) {
+      this._hideSquadAllyList();
+      return;
+    }
+    allies.sort((a, b) => (a.dist - b.dist) || (a.u.uid - b.u.uid));
+    const shown = allies.slice(0, 4);
+    const dockH = Math.max(158, dockEl?.offsetHeight || 208);
+    const bottomPx = dockH + 20;
+    const sig = `${lang}|${activeUnit.uid}|${bottomPx}|` + shown.map(({ u: a, dist }) =>
+      `${a.uid}:${a.hp}/${a.maxHp}:${a.ap || 0}:${a.entrenched ? 1 : 0}:${Math.round(dist * 10)}:${a.x},${a.y}`
+    ).join(',');
+    if (sig === this._lastSquadAllySig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
+      return;
+    }
+    this._lastSquadAllySig = sig;
+    wrap.classList.remove('hidden');
+    wrap.style.bottom = `${bottomPx}px`;
+    wrap.innerHTML = '';
+    this._squadAllyArrowRefs = [];
+
+    const unitM = lang === 'ru' ? 'м' : 'm';
+    for (let i = 0; i < shown.length; i++) {
+      const { u: ally, def: aDef, dist } = shown[i];
+      const maxHp = Math.max(1, ally.maxHp || aDef?.hp || 100);
+      const hpPct = Math.max(0, Math.min(100, Math.round(((ally.hp || 0) / maxHp) * 100)));
+      const hpCls = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
+      const apVal = ally.ap || 0;
+      const isDef = Boolean(ally.entrenched);
+      const label = ally.callsign || (aDef?.nameKey ? t(lang, aDef.nameKey) : ally.typeId);
+      const distMeters = Math.max(5, Math.round(dist * 15));
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `sq-ally-row${apVal <= 0 ? ' is-spent' : ''}${hpPct <= 45 ? ' is-low-hp' : ''}`;
+      btn.dataset.allyUid = String(ally.uid);
+      btn.style.animationDelay = `${i * 28}ms`;
+      btn.setAttribute('title', `${label} · ${ally.hp}/${maxHp} · ${apVal} ${t(lang, 'squad_hud.ap_short')}`);
+      btn.innerHTML =
+        `<span class="sq-ally-dir" aria-hidden="true">${ASSAULT_SVG.allyArrow}</span>` +
+        `<span class="sq-ally-mid">` +
+          `<span class="sq-ally-top">` +
+            `<span class="sq-ally-name">${label}</span>` +
+            `<span class="sq-ally-dist">${distMeters}${unitM}</span>` +
+          `</span>` +
+          `<span class="sq-ally-hp-track"><span class="sq-ally-hp-fill${hpCls}" style="width:${hpPct}%"></span></span>` +
+        `</span>` +
+        `<span class="sq-ally-ap${isDef ? ' is-def' : apVal <= 0 ? ' is-empty' : ''}">${apVal}</span>`;
+      btn.addEventListener('click', () => {
+        btn.blur();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onSelectUnit?.(ally.uid, { forceCenter: true });
+      });
+      wrap.appendChild(btn);
+      const arrowEl = btn.querySelector('.sq-ally-arrow');
+      if (arrowEl) {
+        this._squadAllyArrowRefs.push({ el: arrowEl, uid: ally.uid, x: ally.x, y: ally.y, deg: null });
+      }
+    }
+  }
+
+  /**
+   * Step 8/8: Fast per-frame rotation of nearby allied squad bearing arrows relative to live SquadCam 360° orbit
+   * (3° deadzone -> zero DOM churn when camera is still).
+   */
+  syncSquadAllyDirections(renderer3d, state, active = false) {
+    const refs = this._squadAllyArrowRefs;
+    if (!active || !renderer3d || !state || !Array.isArray(refs) || refs.length === 0) return;
+    const vm = renderer3d.camera?.viewMat;
+    if (!vm || vm.length < 16) return;
+    // Column-major view matrix: right = (vm[0], vm[8]), forward = (-vm[2], -vm[10])
+    const fLen = Math.hypot(-vm[2], -vm[10]);
+    if (fLen < 0.001) return;
+    const fwdX = -vm[2] / fLen;
+    const fwdZ = -vm[10] / fLen;
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    const sel = getSelectedUnit(state);
+    if (!sel || !sel.alive) return;
+    const ux = sel.x;
+    const uy = sel.y;
+
+    for (let i = 0; i < refs.length; i++) {
+      const r = refs[i];
+      const dx = r.x - ux;
+      const dz = r.y - uy;
+      if (dx === 0 && dz === 0) continue;
+      const dotFwd = dx * fwdX + dz * fwdZ;
+      const dotRight = dx * rightX + dz * rightZ;
+      const deg = Math.round(Math.atan2(dotRight, dotFwd) * 57.2957795);
+      let diff = r.deg === null ? 999 : Math.abs(deg - r.deg);
+      if (diff > 180 && r.deg !== null) diff = 360 - diff;
+      if (diff >= 3) {
+        r.deg = deg;
+        r.el.style.transform = `rotate(${deg}deg)`;
+      }
+    }
   }
 
   /**

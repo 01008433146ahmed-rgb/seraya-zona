@@ -14201,6 +14201,11 @@ export class GameLoop {
             this.renderer?.renderer3d?._poiMarkerScreenCount || 0,
             Boolean(!this.uiState?.isPanorama && !this.uiState?.cinemaDemoActive && !this.state?.over)
           );
+          this.ui?.syncSquadAllyDirections?.(
+            this.renderer?.renderer3d,
+            this.state,
+            Boolean(this.uiState?.squadCamActive && !this.uiState?.cinemaDemoActive && !this.state?.over)
+          );
           if (this.uiState.squadCamActive && nowTs - (this._lastHudDimSyncMs || 0) >= 180) {
             this._lastHudDimSyncMs = nowTs;
             this.ui?.syncSquadHudAutoDim?.(this.state, this.uiState, true);
