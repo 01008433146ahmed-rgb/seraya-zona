@@ -12595,10 +12595,7 @@ button, select {
 
 /* Clickable "Fire Support" ready beacon inside #cv-wrap top-left during SquadCam (zero overlap with dock/minimap) */
 .squad-hq-beacon-wrap {
-  position: absolute;
-  top: 12px;
-  left: 12px;
-  z-index: 27;
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -12623,17 +12620,18 @@ button, select {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 10px 6px 8px;
-  border-radius: 9px;
-  border: 1.5px solid rgba(251, 146, 60, 0.85);
-  background: linear-gradient(180deg, rgba(42, 22, 12, 0.92), rgba(18, 12, 14, 0.96));
-  color: #ffedd5;
+  height: 32px;
+  padding: 5px 10px 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 179, 118, 0.58);
+  background: linear-gradient(180deg, rgba(24, 19, 15, 0.88), rgba(11, 13, 18, 0.94));
+  color: #f3e6cc;
   font-size: 11px;
   font-weight: 800;
   letter-spacing: 0.02em;
   cursor: pointer;
-  animation: squadHqBeaconGlow 2.4s ease-in-out infinite;
-  transition: transform 0.12s ease, border-color 0.16s ease, background 0.16s ease;
+  animation: squadHqBeaconGlow 2.6s ease-in-out infinite;
+  transition: transform 0.12s ease, border-color 0.16s ease, background 0.16s ease, opacity 0.32s ease;
 }
 .squad-hq-beacon-btn:hover,
 .squad-hq-beacon-btn.is-open {
@@ -12724,36 +12722,39 @@ button, select {
   border-color: #fb923c !important;
 }
 
-/* Dota / Lineage sculpted tactical right-edge combat weapon panel inside #cv-wrap (74x74px tactile skill-slots, zero overlap) */
+/* TLoU2 / SH2 Corner-Minimalist Bottom-Right Weapon, Ammo & Orbit Card inside #cv-wrap (74x74px tactile slots, 0 overlap) */
 .assault-weapon-dock {
   position: absolute;
   right: 12px;
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 12px;
+  top: auto;
+  transform: none;
   z-index: 26;
-  width: 90px;
+  width: auto;
+  min-width: 244px;
+  min-height: 158px;
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  padding: 6px 5px;
-  border-radius: 11px;
-  background: linear-gradient(180deg, rgba(16, 21, 31, 0.92) 0%, rgba(9, 13, 21, 0.96) 52%, rgba(6, 9, 15, 0.98) 100%);
-  border: 1.5px solid rgba(148, 163, 184, 0.34);
+  align-items: stretch;
+  gap: 6px;
+  padding: 8px 8px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  border: 1px solid rgba(214, 179, 118, 0.28);
   box-shadow:
-    0 12px 30px rgba(0, 0, 0, 0.62),
-    inset 0 1px 0 rgba(255, 255, 255, 0.14),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.72),
-    0 0 0 1px rgba(15, 23, 42, 0.9);
+    0 12px 28px rgba(0, 0, 0, 0.64),
+    inset 0 1px 0 rgba(243, 230, 204, 0.09);
   pointer-events: auto;
+  transition: opacity 0.38s ease, border-color 0.18s ease;
 }
 .assault-weapon-dock.hidden {
   display: none !important;
 }
 .ass-dock-weapons {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
+  justify-content: center;
   gap: 6px;
   width: 100%;
 }
@@ -13008,23 +13009,26 @@ button, select {
 }
 .ass-dock-tactics {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   align-items: center;
-  gap: 4px;
+  justify-content: center;
+  gap: 6px;
   width: 100%;
 }
 .ass-dock-tbtn {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  width: 74px;
-  padding: 5px 4px;
-  border-radius: 5px;
-  border: 1px solid rgba(148, 163, 184, 0.30);
-  background: rgba(16, 25, 38, 0.92);
-  color: #cbd5e1;
-  font-size: 9px;
+  flex: 1 1 0;
+  min-width: 72px;
+  height: 28px;
+  gap: 5px;
+  padding: 4px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 179, 118, 0.24);
+  background: rgba(15, 18, 24, 0.88);
+  color: #d6cfc0;
+  font-size: 9.5px;
   font-weight: 700;
   line-height: 1.1;
   cursor: pointer;
@@ -13071,26 +13075,26 @@ button, select {
 .ass-dock-cmd {
   display: flex;
   flex-direction: column;
-  align-items: center;
-  gap: 4px;
+  align-items: stretch;
+  gap: 5px;
   width: 100%;
 }
 .ass-dock-orbit-row {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 3px;
-  width: 74px;
+  gap: 5px;
+  width: 100%;
 }
 .ass-orbit-btn {
   display: flex;
   align-items: center;
   justify-content: center;
-  height: 22px;
+  height: 26px;
   padding: 0;
-  border-radius: 5px;
-  border: 1px solid rgba(148, 163, 184, 0.36);
-  background: linear-gradient(180deg, rgba(22, 33, 49, 0.92), rgba(12, 19, 30, 0.96));
-  color: #cbd5e1;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(20, 23, 30, 0.90), rgba(11, 13, 18, 0.95));
+  color: #dcd4c4;
   font-size: 12px;
   font-weight: 800;
   line-height: 1;
@@ -13103,36 +13107,36 @@ button, select {
   height: 11px;
 }
 .ass-orbit-btn:hover {
-  border-color: rgba(56, 189, 248, 0.78);
-  background: linear-gradient(180deg, rgba(14, 74, 110, 0.72), rgba(10, 44, 68, 0.88));
-  color: #ffffff;
+  border-color: rgba(232, 188, 108, 0.78);
+  background: linear-gradient(180deg, rgba(46, 36, 22, 0.85), rgba(22, 18, 13, 0.94));
+  color: #fff8eb;
 }
 .ass-orbit-btn:active {
   transform: scale(0.94);
 }
 .ass-orbit-btn.ass-orbit-reset {
-  border-color: rgba(148, 163, 184, 0.30);
-  color: #93c5fd;
+  border-color: rgba(214, 179, 118, 0.24);
+  color: #d6b376;
 }
 .ass-dock-cmd-btn {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  width: 74px;
-  min-height: 25px;
-  padding: 4px 3px;
-  border-radius: 7px;
-  border: 1.5px solid rgba(148, 163, 184, 0.36);
-  background: linear-gradient(180deg, rgba(22, 33, 49, 0.94), rgba(13, 21, 33, 0.96));
-  color: #e2e8f0;
-  font-size: 8.8px;
+  gap: 5px;
+  width: 100%;
+  min-height: 28px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(21, 24, 31, 0.92), rgba(11, 13, 18, 0.96));
+  color: #e6dfd1;
+  font-size: 10px;
   font-weight: 800;
   letter-spacing: 0.015em;
-  line-height: 1.08;
+  line-height: 1.1;
   text-align: center;
-  white-space: normal;
+  white-space: nowrap;
   cursor: pointer;
   box-sizing: border-box;
   transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease, box-shadow 0.16s ease, transform 0.1s ease;
@@ -13482,7 +13486,7 @@ button, select {
   top: 50%;
   transform: translateY(-50%);
   width: 24px;
-  height: 220px;
+  height: 180px;
   border-radius: 0 999px 999px 0;
   background: linear-gradient(90deg, rgba(220, 38, 38, 0.56) 0%, rgba(185, 28, 28, 0.24) 55%, rgba(153, 27, 27, 0) 100%);
   box-shadow: inset 3px 0 0 rgba(248, 113, 113, 0.85), 6px 0 26px rgba(220, 38, 38, 0.34);
@@ -13492,7 +13496,7 @@ button, select {
   top: 50%;
   transform: translateY(-50%);
   width: 10px;
-  height: 220px;
+  height: 180px;
   border-radius: 999px 0 0 999px;
   background: linear-gradient(270deg, rgba(220, 38, 38, 0.64) 0%, rgba(185, 28, 28, 0.26) 70%, rgba(153, 27, 27, 0) 100%);
   box-shadow: inset -3px 0 0 rgba(248, 113, 113, 0.88), -8px 0 26px rgba(220, 38, 38, 0.36);
@@ -13521,4 +13525,221 @@ button, select {
   50% {
     opacity: 0.96;
   }
+}
+
+/* ═══ TLoU2 / SH2 CORNER-MINIMALIST SQUADCAM HUD (~85% viewport open, 0 sidebars, muted amber/sand accents) ═══ */
+#game-screen.squad-cam-mode #hq-strip,
+#game-screen.squad-cam-mode #center-ability-bar,
+#game-screen.squad-cam-mode #initiative-strip {
+  display: none !important;
+}
+#game-screen.squad-cam-mode:not(.squad-roster-open) #sidebar {
+  display: none !important;
+}
+#game-screen.squad-cam-mode.squad-roster-open #sidebar {
+  display: flex !important;
+  position: fixed;
+  top: 54px;
+  right: 12px;
+  width: 256px;
+  max-height: calc(100vh - 280px);
+  z-index: 42;
+  border-radius: 10px;
+  background: rgba(10, 12, 17, 0.94);
+  border: 1px solid rgba(214, 179, 118, 0.36);
+  box-shadow: 0 16px 38px rgba(0, 0, 0, 0.78);
+  overflow-y: auto;
+}
+#game-screen.squad-cam-mode #map-corner-cam {
+  top: 10px;
+  right: 12px;
+  left: auto;
+  bottom: auto;
+  background: rgba(11, 13, 18, 0.84);
+  border: 1px solid rgba(214, 179, 118, 0.24);
+  transition: opacity 0.38s ease;
+}
+
+/* Top-Left Corner: compact Tab roster toggle + Fire Support beacon */
+.squad-corner-tl {
+  position: absolute;
+  top: 10px;
+  left: 12px;
+  z-index: 28;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  pointer-events: none;
+  transition: opacity 0.38s ease;
+}
+.squad-corner-tl.hidden,
+#game-screen.flyover-active .squad-corner-tl,
+#game-screen.cinema-demo-mode .squad-corner-tl,
+#game-screen.fpv3d-active .squad-corner-tl {
+  display: none !important;
+}
+.squad-roster-btn-wrap {
+  pointer-events: auto;
+}
+.squad-roster-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 5px 10px 5px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(214, 179, 118, 0.32);
+  background: linear-gradient(180deg, rgba(16, 18, 24, 0.88), rgba(9, 11, 16, 0.94));
+  color: #e6dfd1;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52);
+  transition: background 0.14s ease, border-color 0.16s ease, color 0.14s ease, transform 0.1s ease;
+}
+.squad-roster-toggle-btn:hover,
+.squad-roster-toggle-btn.is-open {
+  border-color: rgba(232, 188, 108, 0.85);
+  background: linear-gradient(180deg, rgba(44, 34, 21, 0.92), rgba(18, 15, 12, 0.96));
+  color: #fff8eb;
+}
+.squad-roster-toggle-btn:active {
+  transform: scale(0.96);
+}
+.sq-roster-ico {
+  color: #d6b376;
+  flex-shrink: 0;
+}
+.sq-roster-hk {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(214, 179, 118, 0.16);
+  border: 1px solid rgba(214, 179, 118, 0.36);
+  color: #e9cfa0;
+}
+
+/* Bottom-Left Corner: thin HP/AP bars + Defend + Next Squad */
+.squad-corner-bl {
+  position: absolute;
+  left: 12px;
+  bottom: 12px;
+  z-index: 26;
+  width: 244px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(243, 230, 204, 0.08);
+  pointer-events: auto;
+  transition: opacity 0.38s ease, border-color 0.18s ease;
+}
+.squad-corner-bl.hidden,
+#game-screen.flyover-active .squad-corner-bl,
+#game-screen.cinema-demo-mode .squad-corner-bl,
+#game-screen.fpv3d-active .squad-corner-bl {
+  display: none !important;
+}
+.sq-bl-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.sq-bl-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.sq-bl-name {
+  font-size: 11px;
+  font-weight: 800;
+  color: #ebe4d5;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sq-bl-tag {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(214, 179, 118, 0.18);
+  border: 1px solid rgba(214, 179, 118, 0.44);
+  color: #ebd09e;
+  white-space: nowrap;
+}
+.sq-bl-bar-row {
+  display: grid;
+  grid-template-columns: 28px 1fr 44px;
+  align-items: center;
+  gap: 6px;
+}
+.sq-bl-bar-lbl {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #a99f8d;
+  letter-spacing: 0.04em;
+}
+.sq-bl-track {
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+.sq-bl-fill {
+  height: 100%;
+  border-radius: 999px;
+  transition: width 0.22s ease;
+}
+.sq-bl-fill-hp {
+  background: linear-gradient(90deg, #86a77c, #c5b37c);
+}
+.sq-bl-fill-hp.is-warn {
+  background: linear-gradient(90deg, #ca8a34, #eab354);
+}
+.sq-bl-fill-hp.is-crit {
+  background: linear-gradient(90deg, #b91c1c, #ef4444);
+}
+.sq-bl-fill-ap {
+  background: linear-gradient(90deg, #b88746, #e6be78);
+}
+.sq-bl-bar-val {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  color: #dfd6c5;
+  text-align: right;
+}
+.sq-bl-actions {
+  display: grid;
+  grid-template-columns: 1fr 1.18fr;
+  gap: 6px;
+  width: 100%;
+}
+.squad-intel-map-wrap {
+  top: 52px !important;
+  left: 12px !important;
+}
+
+/* Soft Auto-Dimming in Calm SquadCam Idle (instant restore to 100% on enemy hover, weapon action, or corner hover!) */
+#cv-wrap.is-squad-hud-dim #squad-corner-tl,
+#cv-wrap.is-squad-hud-dim #squad-corner-bl,
+#cv-wrap.is-squad-hud-dim #assault-weapon-dock,
+#cv-wrap.is-squad-hud-dim #map-corner-cam {
+  opacity: 0.56;
+}
+#cv-wrap #squad-corner-tl:hover,
+#cv-wrap #squad-corner-bl:hover,
+#cv-wrap #assault-weapon-dock:hover,
+#cv-wrap #map-corner-cam:hover {
+  opacity: 1 !important;
 }

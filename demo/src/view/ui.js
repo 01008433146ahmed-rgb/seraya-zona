@@ -3263,10 +3263,21 @@ export class UIManager {
       uiState.squadCamActive &&
       (state.scenarioId === BAKHMUT_POLYGON_ID || uiState.inLabyrinthQuarter)
     );
+    const gsSquadEl = this._el('game-screen');
+    const squadHudOn = Boolean(uiState.squadCamActive && !uiState.cinemaDemoActive && !state.over);
+    if (!squadHudOn && uiState) {
+      uiState.squadRosterOpen = false;
+    }
+    if (gsSquadEl) {
+      gsSquadEl.classList.toggle('squad-cam-mode', squadHudOn);
+      gsSquadEl.classList.toggle('squad-roster-open', Boolean(squadHudOn && uiState.squadRosterOpen));
+    }
     this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinth);
+    this._renderSquadTopLeftCorner(state, uiState);
     this._renderAssaultWeaponDock(state, uiState);
     this._renderSquadHqBeacon(state, uiState);
     this._renderSquadIntelMapButton(state, uiState);
+    this.syncSquadHudAutoDim(state, uiState, squadHudOn);
     if (this.isIntelMapOpen?.() && this._intelMapData) {
       this._populateIntelMapModal(this._intelMapData, state);
     }
@@ -5291,6 +5302,11 @@ export class UIManager {
       dock.classList.add('hidden');
       dock.innerHTML = '';
       this._lastDockRenderKey = '';
+      const bl = this._el('squad-corner-bl');
+      if (bl) {
+        bl.classList.add('hidden');
+        bl.innerHTML = '';
+      }
       return;
     }
 
@@ -5319,8 +5335,11 @@ export class UIManager {
     const recSlotId = (uiState.recommendedWeaponSlotId && nowMsCheck < (uiState.recommendedWeaponUntilMs || 0))
       ? uiState.recommendedWeaponSlotId
       : '';
+    const curHpVal = Math.max(0, Math.round(u.hp ?? 0));
+    const curMaxHpVal = Math.max(1, Math.round(u.maxHp || getUnitType(u.typeId)?.hp || 100));
+    const curMaxApVal = Math.max(1, Math.round(u.maxAp || getUnitType(u.typeId)?.ap || 5));
     const dockSig = [
-      lang, u.uid, u.typeId, u.x, u.y, curApVal, curAmmoVal,
+      lang, u.uid, u.typeId, u.x, u.y, curHpVal, curMaxHpVal, curApVal, curMaxApVal, curAmmoVal,
       isAlreadyDefending ? 1 : 0, hasTrophy ? 1 : 0,
       adjFpv ? adjFpv.uid : 0,
       activePoiHere ? (activePoiHere.id || `${activePoiHere.x},${activePoiHere.y}`) : 0,
@@ -5831,7 +5850,74 @@ export class UIManager {
       dock.appendChild(tCol);
     }
 
-    // Prominent compact SquadCam command mini-block: «Оборона» + «След. отряд (Tab)» + «Конец хода»
+    // Bottom-Left Corner Module (#squad-corner-bl): thin HP & AP bars + «Оборона» + «След. отряд (Tab)»
+    const curDef = getUnitType(u.typeId);
+    const bl = this._el('squad-corner-bl');
+    if (bl) {
+      bl.classList.remove('hidden');
+      bl.innerHTML = '';
+      const hpPct = Math.max(0, Math.min(100, Math.round((curHpVal / curMaxHpVal) * 100)));
+      const apPct = Math.max(0, Math.min(100, Math.round((curApVal / curMaxApVal) * 100)));
+      const hpTone = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
+      const unitTitle = curDef?.nameKey ? t(lang, curDef.nameKey) : u.typeId;
+
+      const meta = document.createElement('div');
+      meta.className = 'sq-bl-meta';
+      meta.innerHTML =
+        `<div class="sq-bl-head">` +
+          `<span class="sq-bl-name">${unitTitle}</span>` +
+          (isAlreadyDefending ? `<span class="sq-bl-tag">${t(lang, 'squad_dock.defend_active')}</span>` : '') +
+        `</div>` +
+        `<div class="sq-bl-bar-row">` +
+          `<span class="sq-bl-bar-lbl">${t(lang, 'squad_hud.hp_short')}</span>` +
+          `<div id="squad-corner-hp-bar" class="sq-bl-track"><div id="squad-corner-hp-fill" class="sq-bl-fill sq-bl-fill-hp${hpTone}" style="width:${hpPct}%"></div></div>` +
+          `<span class="sq-bl-bar-val">${curHpVal}/${curMaxHpVal}</span>` +
+        `</div>` +
+        `<div class="sq-bl-bar-row">` +
+          `<span class="sq-bl-bar-lbl">${t(lang, 'squad_hud.ap_short')}</span>` +
+          `<div id="squad-corner-ap-bar" class="sq-bl-track"><div id="squad-corner-ap-fill" class="sq-bl-fill sq-bl-fill-ap" style="width:${apPct}%"></div></div>` +
+          `<span class="sq-bl-bar-val">${curApVal}/${curMaxApVal}</span>` +
+        `</div>`;
+      bl.appendChild(meta);
+
+      const blActions = document.createElement('div');
+      blActions.className = 'sq-bl-actions';
+
+      const canDefendNow = Boolean(!curDef?.staticObj && (isAlreadyDefending || curApVal > 0));
+      const defBtn = document.createElement('button');
+      defBtn.type = 'button';
+      defBtn.id = 'btn-squad-dock-defend';
+      defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
+      defBtn.disabled = !canDefendNow;
+      defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
+      defBtn.setAttribute('title', t(lang, isAlreadyDefending ? 'squad_dock.defend_cancel_tip' : 'squad_dock.defend_tip'));
+      defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
+      defBtn.addEventListener('click', () => {
+        defBtn.blur();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onSquadDockDefend?.();
+      });
+      blActions.appendChild(defBtn);
+
+      const nextBtn = document.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.id = 'btn-squad-dock-next';
+      nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad ? ' is-ready-next' : ''}`;
+      nextBtn.disabled = Boolean(!hasOtherAliveSquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
+      nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
+      nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
+      nextBtn.addEventListener('click', () => {
+        nextBtn.blur();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onSquadDockNextSquad?.();
+      });
+      blActions.appendChild(nextBtn);
+      bl.appendChild(blActions);
+    }
+
+    // Bottom-Right Corner Utility Footer inside #assault-weapon-dock: discrete 90° orbit (⟲/◎/⟳) + «Конец хода»
     if (dock.childNodes.length > 0) {
       const cmdDiv = document.createElement('div');
       cmdDiv.className = 'ass-dock-div';
@@ -5841,8 +5927,6 @@ export class UIManager {
     cmdCol.id = 'squad-dock-cmd';
     cmdCol.className = 'ass-dock-cmd';
 
-    // Discrete 4-way 90° horizontal orbit row: ⟲ (-90° Q) · behind-back reset (0°) · ⟳ (+90° E)
-    // Hold-spin removed so every click cleanly locks onto the exact 90° cardinal direction!
     const orbitRow = document.createElement('div');
     orbitRow.id = 'squad-dock-orbit';
     orbitRow.className = 'ass-dock-orbit-row';
@@ -5857,12 +5941,14 @@ export class UIManager {
       if (dir === 0) {
         ob.addEventListener('click', () => {
           ob.blur();
+          this.noteSquadHudActivity();
           this.handlers.onUiClick?.();
           this.handlers.onSquadOrbitReset?.();
         });
       } else {
         ob.addEventListener('click', () => {
           ob.blur();
+          this.noteSquadHudActivity();
           this.handlers.onUiClick?.();
           this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 2));
         });
@@ -5874,37 +5960,6 @@ export class UIManager {
     orbitRow.appendChild(makeOrbitBtn('btn-squad-orbit-right', '⟳', 'squad_dock.orbit_right_tip', 1));
     cmdCol.appendChild(orbitRow);
 
-    const curDef = getUnitType(u.typeId);
-    const canDefendNow = Boolean(!curDef?.staticObj && (isAlreadyDefending || curApVal > 0));
-    const defBtn = document.createElement('button');
-    defBtn.type = 'button';
-    defBtn.id = 'btn-squad-dock-defend';
-    defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
-    defBtn.disabled = !canDefendNow;
-    defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
-    defBtn.setAttribute('title', t(lang, isAlreadyDefending ? 'squad_dock.defend_cancel_tip' : 'squad_dock.defend_tip'));
-    defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
-    defBtn.addEventListener('click', () => {
-      defBtn.blur();
-      this.handlers.onUiClick?.();
-      this.handlers.onSquadDockDefend?.();
-    });
-    cmdCol.appendChild(defBtn);
-
-    const nextBtn = document.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.id = 'btn-squad-dock-next';
-    nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad ? ' is-ready-next' : ''}`;
-    nextBtn.disabled = Boolean(!hasOtherAliveSquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
-    nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
-    nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
-    nextBtn.addEventListener('click', () => {
-      nextBtn.blur();
-      this.handlers.onUiClick?.();
-      this.handlers.onSquadDockNextSquad?.();
-    });
-    cmdCol.appendChild(nextBtn);
-
     const endBtn = document.createElement('button');
     endBtn.type = 'button';
     endBtn.id = 'btn-squad-dock-endturn';
@@ -5914,11 +5969,134 @@ export class UIManager {
     endBtn.innerHTML = `${ASSAULT_SVG.endTurn}<span>${t(lang, 'squad_dock.end_turn')}</span>`;
     endBtn.addEventListener('click', () => {
       endBtn.blur();
+      this.noteSquadHudActivity();
       this.handlers.onUiClick?.();
       this.handlers.onSquadDockEndTurn?.();
     });
     cmdCol.appendChild(endBtn);
     dock.appendChild(cmdCol);
+  }
+
+  /**
+   * Top-Left Corner (#squad-corner-tl): compact Tab toggle for on-demand full roster/tactical summary
+   * paired cleanly beside #btn-squad-hq-beacon (Fire Support). Zero side-panel clutter in SquadCam!
+   */
+  _renderSquadTopLeftCorner(state, uiState) {
+    const tl = this._el('squad-corner-tl');
+    const rWrap = this._el('squad-roster-btn-wrap');
+    if (!tl || !rWrap) return;
+    const showTl = Boolean(
+      state &&
+      !state.over &&
+      !uiState?.cinemaDemoActive &&
+      uiState?.squadCamActive
+    );
+    if (!showTl) {
+      tl.classList.add('hidden');
+      rWrap.innerHTML = '';
+      this._lastRosterBtnSig = '';
+      return;
+    }
+    tl.classList.remove('hidden');
+    const lang = state.lang || this.lang || 'ru';
+    const isOpen = Boolean(uiState?.squadRosterOpen);
+    const sig = `${lang}|${isOpen ? 1 : 0}`;
+    if (sig === this._lastRosterBtnSig && rWrap.childNodes.length > 0) return;
+    this._lastRosterBtnSig = sig;
+    rWrap.innerHTML = '';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-squad-roster-toggle';
+    btn.className = `squad-roster-toggle-btn${isOpen ? ' is-open' : ''}`;
+    btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    btn.setAttribute('title', t(lang, 'squad_hud.roster_tip'));
+    btn.innerHTML =
+      `<svg class="sq-roster-ico" viewBox="0 0 18 18" width="14" height="14" aria-hidden="true">` +
+        `<path d="M3 4.5h12M3 9h12M3 13.5h8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>` +
+      `</svg>` +
+      `<span class="sq-roster-lbl">${t(lang, 'squad_hud.roster_btn')}</span>` +
+      `<span class="sq-roster-hk">Tab</span>`;
+    btn.addEventListener('click', () => {
+      btn.blur();
+      this.noteSquadHudActivity();
+      this.handlers.onUiClick?.();
+      if (uiState) uiState.squadRosterOpen = !uiState.squadRosterOpen;
+      const gs = this._el('game-screen');
+      if (gs) gs.classList.toggle('squad-roster-open', Boolean(uiState?.squadRosterOpen));
+      this._lastRosterBtnSig = '';
+      this._renderSquadTopLeftCorner(state, uiState);
+      this.syncSquadHudAutoDim(state, uiState, true);
+    });
+    rWrap.appendChild(btn);
+  }
+
+  _bindSquadHudCornerHoverOnce() {
+    if (this._squadHudHoverBound || typeof document === 'undefined') return;
+    this._squadHudHoverBound = true;
+    this._squadHudHoverCount = 0;
+    const ids = ['squad-corner-tl', 'squad-corner-bl', 'assault-weapon-dock', 'map-corner-cam'];
+    for (let i = 0; i < ids.length; i++) {
+      const el = document.getElementById(ids[i]);
+      if (!el) continue;
+      el.addEventListener('mouseenter', () => {
+        this._squadHudHoverCount = Math.max(1, (this._squadHudHoverCount || 0) + 1);
+        this.noteSquadHudActivity();
+      });
+      el.addEventListener('mouseleave', () => {
+        this._squadHudHoverCount = Math.max(0, (this._squadHudHoverCount || 0) - 1);
+      });
+    }
+  }
+
+  noteSquadHudActivity() {
+    this._squadHudLastActivityMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this._lastSquadHudDimState) {
+      this._lastSquadHudDimState = false;
+      this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
+    }
+  }
+
+  /**
+   * Gentle corner-HUD auto-dimming in calm SquadCam idle (~2.8s); immediately wakes to 100%
+   * on enemy hover, weapon selection/action, picker/roster open, or corner hover (0 GC!).
+   */
+  syncSquadHudAutoDim(state, uiState, active = false) {
+    const cvWrap = this._el('cv-wrap');
+    if (!cvWrap) return false;
+    this._bindSquadHudCornerHoverOnce();
+    if (!active) {
+      if (this._lastSquadHudDimState) {
+        this._lastSquadHudDimState = false;
+        cvWrap.classList.remove('is-squad-hud-dim');
+      }
+      return false;
+    }
+    const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (!this._squadHudLastActivityMs) this._squadHudLastActivityMs = now;
+    const hoverEnemy = Boolean(uiState?.hoveredEnemy && uiState.hoveredEnemy.alive);
+    const hasOpenOverlay = Boolean(uiState?.squadHqPickerOpen || uiState?.squadRosterOpen);
+    const activeSpecialMode = Boolean(
+      state?.activeActionMode &&
+      state.activeActionMode !== 'normal' &&
+      state.activeActionMode !== 'fire_mode'
+    );
+    const recentWeaponTs = uiState?.lastWeaponSelectTs ? (Date.now() - uiState.lastWeaponSelectTs < 2800) : false;
+    const recentActivity = (now - this._squadHudLastActivityMs) < 2800;
+    const shouldStayBright = Boolean(
+      (this._squadHudHoverCount || 0) > 0 ||
+      hoverEnemy ||
+      hasOpenOverlay ||
+      activeSpecialMode ||
+      recentWeaponTs ||
+      recentActivity
+    );
+    const wantDim = !shouldStayBright;
+    if (wantDim !== this._lastSquadHudDimState) {
+      this._lastSquadHudDimState = wantDim;
+      cvWrap.classList.toggle('is-squad-hud-dim', wantDim);
+    }
+    return wantDim;
   }
 
   /**

@@ -2951,12 +2951,16 @@ export class GameLoop {
       soundEngine.playSquadCamDiveSfx?.();
     }
     this.ui?.setSquadCamVignette?.(true, isLabyrinthIn);
+    this.ui?.noteSquadHudActivity?.();
     this._recomputeHighlights();
     this._updateHoverContext();
     if (!opts?.silent) {
       soundEngine.playRadioClick();
     }
     this.ui.updateHud(this.state, this.uiState);
+    if (!wasAlreadyInSquadCam) {
+      this.renderer?.resize?.();
+    }
     this._evaluateSquadCamRadioDispatch();
     return true;
   }
@@ -2969,6 +2973,7 @@ export class GameLoop {
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.spotterAimMode = false;
     this.uiState.squadHqPickerOpen = false;
+    this.uiState.squadRosterOpen = false;
     this._clearRecommendedWeaponSlot();
     this._lastSquadIncomingFireMs = 0;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
@@ -2991,6 +2996,9 @@ export class GameLoop {
     }
     if (this.state) {
       this.ui.updateHud(this.state, this.uiState);
+      if (wasActive) {
+        this.renderer?.resize?.();
+      }
     }
     return wasActive;
   }
@@ -14115,6 +14123,10 @@ export class GameLoop {
           }
           this.renderer.render(this.state, this.uiState);
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
+          if (this.uiState.squadCamActive && nowTs - (this._lastHudDimSyncMs || 0) >= 180) {
+            this._lastHudDimSyncMs = nowTs;
+            this.ui?.syncSquadHudAutoDim?.(this.state, this.uiState, true);
+          }
           if (this.uiState.squadCamActive && nowTs - (this._lastCanyonAudioSyncMs || 0) >= 250) {
             this._lastCanyonAudioSyncMs = nowTs;
             this._syncCanyonAtmosphereAudio(false);
