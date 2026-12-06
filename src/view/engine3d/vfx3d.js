@@ -1009,6 +1009,7 @@ export class VfxSystem3D {
    * Uses strictly pooled particles capped by MAX_SMOKE_PARTICLES (96) so FPS stays <= 17 ms.
    */
   spawnSmokeCanisterCloud(x, y, z, scale = 1.0) {
+    this._smokeCanisterSpawns = (this._smokeCanisterSpawns || 0) + 1;
     const s = Math.max(0.75, Math.min(1.6, Number(scale) || 1.0));
     // Brief bright white-gold ignition hiss at canister nozzle
     this._pushParticle({
@@ -1038,38 +1039,39 @@ export class VfxSystem3D {
       a0: 0.82,
       a1: 0.0
     });
-    // Dense layered pale-grey tactical smoke cloud expanding outward & gently rising
-    const puffCount = 9;
+    // Localized ground-hugging ash-grey tactical smoke veil at canister impact (zero white-milk washout!)
+    const puffCount = 8;
     for (let i = 0; i < puffCount; i++) {
       const ang = (i / puffCount) * Math.PI * 2 + this._rnd() * 0.45;
-      const rad = (0.12 + this._rnd() * 0.46) * s;
-      const spd = (0.48 + this._rnd() * 0.68) * s;
-      const shade = 0.74 + this._rnd() * 0.14;
+      const rad = (0.08 + this._rnd() * 0.30) * s;
+      const spd = (0.28 + this._rnd() * 0.42) * s;
+      const shade = 0.46 + this._rnd() * 0.11;
       this._pushParticle({
         x: x + Math.cos(ang) * rad,
-        y: y + 0.14 + (i % 3) * 0.16,
+        y: y + 0.08 + (i % 3) * 0.09,
         z: z + Math.sin(ang) * rad,
         vx: Math.cos(ang) * spd,
-        vy: 0.56 + this._rnd() * 0.44,
+        vy: 0.22 + this._rnd() * 0.24,
         vz: Math.sin(ang) * spd,
-        drag: 1.65,
-        grav: -0.06,
+        drag: 2.15,
+        grav: 0.04,
+        floorY: y + 0.08,
         age: 0,
-        life: 2.25 + this._rnd() * 0.95,
-        size0: (0.46 + this._rnd() * 0.18) * s,
-        size1: (1.88 + this._rnd() * 0.48) * s,
+        life: 2.15 + this._rnd() * 0.85,
+        size0: (0.34 + this._rnd() * 0.14) * s,
+        size1: (1.02 + this._rnd() * 0.32) * s,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 0.75,
+        vrot: (this._rnd() - 0.5) * 0.62,
         quad: 0,
         additive: false,
         ribbon: false,
         r0: shade,
-        g0: shade + 0.02,
-        b0: Math.min(0.96, shade + 0.05),
-        r1: shade * 0.88,
-        g1: shade * 0.90,
-        b1: Math.min(0.92, shade * 0.94),
-        a0: 0.58,
+        g0: shade + 0.015,
+        b0: shade + 0.03,
+        r1: shade * 0.86,
+        g1: shade * 0.88,
+        b1: shade * 0.91,
+        a0: 0.44,
         a1: 0.0
       });
     }
@@ -1516,7 +1518,16 @@ export class VfxSystem3D {
       const sz = p.size0 + (p.size1 - p.size0) * t;
       const fadeIn = t < 0.12 ? t / 0.12 : 1.0;
       const fadeOut = 1.0 - t;
-      const a = (p.a0 * fadeOut + p.a1 * t) * fadeIn;
+      let a = (p.a0 * fadeOut + p.a1 * t) * fadeIn;
+      // Camera near-plane fade for non-additive smoke puffs so smoke NEVER washes out SquadCam into white milk (0 GC!)
+      if (!p.additive && p.quad === 0) {
+        const dCam = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
+        if (dCam <= 1.15) continue;
+        if (dCam < 3.25) {
+          const nf = (dCam - 1.15) / 2.10;
+          a *= nf * nf;
+        }
+      }
       if (a <= 0.01) continue;
       const r = p.r0 + (p.r1 - p.r0) * t;
       const g = p.g0 + (p.g1 - p.g0) * t;
@@ -1550,11 +1561,22 @@ export class VfxSystem3D {
       const targetBuf = fr.additive ? this._addData : this._alphaData;
       const targetRef = fr.additive ? addRef : alphaRef;
       if (fr.billboard) {
+        let frAlpha = fr.a;
+        const qIdx = fr.quadIdx ?? 2;
+        if (!fr.additive && qIdx === 0) {
+          const dCam = Math.hypot(fr.x - eye[0], fr.y - eye[1], fr.z - eye[2]);
+          if (dCam <= 1.15) continue;
+          if (dCam < 3.25) {
+            const nf = (dCam - 1.15) / 2.10;
+            frAlpha *= nf * nf;
+          }
+        }
+        if (frAlpha <= 0.01) continue;
         this._writeBillboard(
           targetBuf, targetRef,
           fr.x, fr.y, fr.z, fr.size, fr.rot || 0,
           rx, ry, rz, ux, uy, uz,
-          QUAD_UV[fr.quadIdx ?? 2], fr.r, fr.g, fr.b, fr.a
+          QUAD_UV[qIdx], fr.r, fr.g, fr.b, frAlpha
         );
       } else {
         this._writeRibbon(
