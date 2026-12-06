@@ -196,6 +196,61 @@ function addRoadSign3D(mb, x, baseY, z, yaw = 0, kind = 0, tilt = 0.06) {
   }
 }
 
+// ── Baked Paired Armored Track Ruts & Heavy Tire Grooves (Zero Z-Fighting) ─
+function addArmorTrackPair3D(mb, x0, z0, x1, z1, sampleY, offY, gauge = 0.34, width = 0.088, isTracked = true, onAsphalt = false) {
+  const dx = x1 - x0;
+  const dz = z1 - z0;
+  const len = Math.hypot(dx, dz);
+  if (len < 0.08) return;
+  const ux = dx / len;
+  const uz = dz / len;
+  const px = -uz;
+  const pz = ux;
+  const col = onAsphalt ? [0.108, 0.112, 0.118] : [0.105, 0.094, 0.082];
+  const cleatCol = onAsphalt ? [0.082, 0.086, 0.092] : [0.078, 0.068, 0.058];
+  const specVal = onAsphalt ? 0.24 : 0.16;
+  const hw = width * 0.5;
+
+  for (const side of [-1, 1]) {
+    const ox = px * (gauge * side);
+    const oz = pz * (gauge * side);
+    const sx0 = x0 + ox, sz0 = z0 + oz;
+    const sx1 = x1 + ox, sz1 = z1 + oz;
+    const y0 = sampleY(sx0, sz0) + offY;
+    const y1 = sampleY(sx1, sz1) + offY;
+    mb.addQuad(
+      [sx0 - px * hw, y0, sz0 - pz * hw],
+      [sx1 - px * hw, y1, sz1 - pz * hw],
+      [sx1 + px * hw, y1, sz1 + pz * hw],
+      [sx0 + px * hw, y0, sz0 + pz * hw],
+      col,
+      specVal,
+      0.04
+    );
+    // Subtle cross-cleat grouser marks for heavy tracked armor (tanks / IFVs)
+    if (isTracked) {
+      const steps = Math.max(2, Math.min(7, Math.floor(len / 0.24)));
+      const cw = hw * 0.92;
+      const cl = 0.022;
+      for (let si = 1; si < steps; si++) {
+        const u = si / steps;
+        const cx = sx0 + dx * u;
+        const cz = sz0 + dz * u;
+        const cy = sampleY(cx, cz) + offY + 0.003;
+        mb.addQuad(
+          [cx - px * cw - ux * cl, cy, cz - pz * cw - uz * cl],
+          [cx - px * cw + ux * cl, cy, cz - pz * cw + uz * cl],
+          [cx + px * cw + ux * cl, cy, cz + pz * cw + uz * cl],
+          [cx + px * cw - ux * cl, cy, cz + pz * cw - uz * cl],
+          cleatCol,
+          0.12,
+          0.03
+        );
+      }
+    }
+  }
+}
+
 // ── Asphalt Mortar Shell Scar & Spalled Gravel Pit on Roadways ────────────
 
 function addAsphaltShellScar3D(mb, cx, baseY, cz, rng) {
@@ -1885,7 +1940,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               addConformingRoadQuad(solid, cx, cz - hs * 0.88, cx, cz + hs * 0.88, 0.095, sampleGroundY, vY + 0.018, centerGrassCol, 0.05);
             }
           }
-          // Subtle field dirt-road puddle or wooden trail marker post (zero urban asphalt props)
+          // Subtle field dirt-road puddle, flanking armor track ruts, or wooden trail marker post (zero urban asphalt props)
+          if ((gx * 7 + gy * 11) % 3 === 0) {
+            if (horiz || !vert) {
+              addArmorTrackPair3D(solid, cx - hs * 0.88, cz + 0.44, cx + hs * 0.88, cz + 0.36, sampleGroundY, 0.048, 0.30, 0.082, true, false);
+            } else {
+              addArmorTrackPair3D(solid, cx + 0.42, cz - hs * 0.88, cx + 0.34, cz + hs * 0.88, sampleGroundY, 0.048, 0.30, 0.082, true, false);
+            }
+          }
           if ((gx * 5 + gy * 7) % 6 === 0) {
             const px = cx + (rng() - 0.5) * 0.36;
             const pz = cz + (rng() - 0.5) * 0.36;
@@ -1998,6 +2060,40 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const crackHash = (gx * 19 + gy * 31 + rngBase) >>> 0;
         if (crackHash % 3 !== 0) {
           solid.addGroundCracks3D(cx, cz, sampleGroundY, 0.081, crackHash, 0.72, false);
+        }
+
+        // Baked tank & heavy BTR turning tracks across intersections & off-road shoulder turnouts (0 Z-fighting!)
+        if (isIntersection) {
+          const turnDir = (crackHash & 1) === 0 ? 1 : -1;
+          addArmorTrackPair3D(
+            solid,
+            cx - hs * 0.78, cz + turnDir * 0.14,
+            cx + turnDir * 0.14, cz + turnDir * hs * 0.78,
+            sampleGroundY, 0.083, 0.32, 0.084, true, true
+          );
+          if ((crackHash % 3) === 0) {
+            addArmorTrackPair3D(
+              solid,
+              cx + hs * 0.74, cz - turnDir * 0.16,
+              cx - turnDir * 0.16, cz - turnDir * hs * 0.74,
+              sampleGroundY, 0.083, 0.27, 0.072, false, true
+            );
+          }
+        } else {
+          // Off-asphalt shoulder & courtyard turnout tracks where road meets open ground/ruins
+          if (horiz && !vert) {
+            if (isType(gx, gy - 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
+              addArmorTrackPair3D(solid, cx - 0.56, cz - 0.22, cx + 0.32, cz - hs * 0.96, sampleGroundY, 0.083, 0.31, 0.084, true, false);
+            } else if (isType(gx, gy + 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
+              addArmorTrackPair3D(solid, cx - 0.42, cz + 0.22, cx + 0.44, cz + hs * 0.96, sampleGroundY, 0.083, 0.28, 0.076, false, false);
+            }
+          } else if (vert && !horiz) {
+            if (isType(gx - 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
+              addArmorTrackPair3D(solid, cx - 0.22, cz - 0.54, cx - hs * 0.96, cz + 0.34, sampleGroundY, 0.083, 0.31, 0.084, true, false);
+            } else if (isType(gx + 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
+              addArmorTrackPair3D(solid, cx + 0.22, cz - 0.44, cx + hs * 0.96, cz + 0.44, sampleGroundY, 0.083, 0.28, 0.076, false, false);
+            }
+          }
         }
 
         // Curbside crushed gravel, chipped concrete & broken brick scatter along walls, curbs & ruins
@@ -2235,8 +2331,20 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const adjWallU = isType(gx, gy - 1, ['building', 'urban_block', 'ruins']);
           const adjWallD = isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
           const isUrbanYard = adjWallL || adjWallR || adjWallU || adjWallD;
+          const yardSeed = (gx * 23 + gy * 37 + rngBase) >>> 0;
+          // Muddy armor/BTR turnout ruts extending from adjacent roadways onto dirt shoulders & courtyards
+          if ((yardSeed % 3) === 0) {
+            if (isType(gx - 1, gy, ['road'])) {
+              addArmorTrackPair3D(solid, cx - S * 0.48, cz - 0.14, cx + 0.38, cz + 0.22, sampleGroundY, 0.025, 0.32, 0.086, true, false);
+            } else if (isType(gx + 1, gy, ['road'])) {
+              addArmorTrackPair3D(solid, cx + S * 0.48, cz + 0.12, cx - 0.36, cz - 0.20, sampleGroundY, 0.025, 0.32, 0.086, true, false);
+            } else if (isType(gx, gy - 1, ['road'])) {
+              addArmorTrackPair3D(solid, cx - 0.12, cz - S * 0.48, cx + 0.22, cz + 0.36, sampleGroundY, 0.025, 0.29, 0.078, false, false);
+            } else if (isType(gx, gy + 1, ['road'])) {
+              addArmorTrackPair3D(solid, cx + 0.14, cz + S * 0.48, cx - 0.20, cz - 0.36, sampleGroundY, 0.025, 0.29, 0.078, false, false);
+            }
+          }
           if (isUrbanYard) {
-            const yardSeed = (gx * 23 + gy * 37 + rngBase) >>> 0;
             // Cracked Soviet courtyard concrete slab seams + wall-edge rubble/brick grit
             solid.addGroundCracks3D(cx, cz, sampleGroundY, 0.022, yardSeed, 0.76, true);
             if (adjWallL) solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, yardSeed ^ 0x13, 5, -1, 0, 0.74, 0.46);

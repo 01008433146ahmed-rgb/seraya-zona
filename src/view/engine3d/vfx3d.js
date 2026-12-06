@@ -74,6 +74,13 @@ export class VfxSystem3D {
     }));
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
+    // Step 2/8: Pre-allocated 96-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
+    this._trackDecals = Array.from({ length: 96 }, () => ({
+      active: false, x: 0, y: 0, z: 0, cosY: 1, sinY: 0, halfLen: 0.28, gauge: 0.34, halfW: 0.085,
+      r: 0.10, g: 0.09, b: 0.08, alpha: 0.58, ageSec: 0, maxAgeSec: 120
+    }));
+    this._trackDecalCursor = 0;
+    this._activeTrackDecalCount = 0;
     this._lastScorchQuads = 0;
     this._seed = 13371;
   }
@@ -89,6 +96,11 @@ export class VfxSystem3D {
     this._frameRibbons.length = 0;
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
+    for (let i = 0; i < this._trackDecals.length; i++) {
+      this._trackDecals[i].active = false;
+    }
+    this._trackDecalCursor = 0;
+    this._activeTrackDecalCount = 0;
     this._lastScorchQuads = 0;
     this._totalGroundScorchesRecorded = 0;
   }
@@ -343,6 +355,31 @@ export class VfxSystem3D {
    */
   pushPooledRibbon(slot) {
     if (slot) this._frameRibbons.push(slot);
+  }
+
+  /**
+   * Zero-allocation live vehicle track/tire trail decal stamp (96-slot ring buffer, batched in _alphaData).
+   */
+  stampVehicleTrackDecal(x, y, z, yaw, isTracked = true, onRoad = false) {
+    const pool = this._trackDecals;
+    if (!pool || !pool.length) return;
+    const slot = pool[this._trackDecalCursor];
+    this._trackDecalCursor = (this._trackDecalCursor + 1) % pool.length;
+    slot.active = true;
+    slot.x = x;
+    slot.y = y + (onRoad ? 0.093 : 0.038);
+    slot.z = z;
+    slot.cosY = Math.cos(yaw || 0);
+    slot.sinY = Math.sin(yaw || 0);
+    slot.halfLen = isTracked ? 0.30 : 0.26;
+    slot.gauge = isTracked ? 0.34 : 0.28;
+    slot.halfW = isTracked ? 0.095 : 0.068;
+    slot.r = onRoad ? 0.090 : 0.105;
+    slot.g = onRoad ? 0.094 : 0.092;
+    slot.b = onRoad ? 0.100 : 0.078;
+    slot.alpha = onRoad ? 0.44 : 0.62;
+    slot.ageSec = 0;
+    slot.maxAgeSec = 120;
   }
 
   /**
@@ -1864,6 +1901,46 @@ export class VfxSystem3D {
       }
     }
     this._lastScorchQuads = alphaRef.val - scorchQuadStart;
+
+    // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, batched in _alphaData, 0 GC!)
+    let activeTracks = 0;
+    const tDecals = this._trackDecals;
+    const uvTrack = QUAD_UV[3];
+    for (let ti = 0; ti < tDecals.length; ti++) {
+      const td = tDecals[ti];
+      if (!td.active) continue;
+      td.ageSec += dtSec;
+      if (td.ageSec >= td.maxAgeSec) {
+        td.active = false;
+        continue;
+      }
+      const fade = td.ageSec > td.maxAgeSec * 0.72
+        ? Math.max(0, 1.0 - (td.ageSec - td.maxAgeSec * 0.72) / (td.maxAgeSec * 0.28))
+        : 1.0;
+      const a = td.alpha * fade;
+      if (a <= 0.02) continue;
+      activeTracks++;
+      // Forward vector along yaw = (cosY, -sinY); right perpendicular = (sinY, cosY)
+      const fx = td.cosY * td.halfLen;
+      const fz = -td.sinY * td.halfLen;
+      const rxT = td.sinY;
+      const rzT = td.cosY;
+      const wx = rxT * td.halfW;
+      const wz = rzT * td.halfW;
+      for (let side = -1; side <= 1; side += 2) {
+        const cx = td.x + rxT * (td.gauge * side);
+        const cz = td.z + rzT * (td.gauge * side);
+        this._writeQuadFlat(
+          this._alphaData, alphaRef,
+          cx - fx - wx, td.y, cz - fz - wz,
+          cx + fx - wx, td.y, cz + fz - wz,
+          cx + fx + wx, td.y, cz + fz + wz,
+          cx - fx + wx, td.y, cz - fz + wz,
+          uvTrack, td.r, td.g, td.b, a
+        );
+      }
+    }
+    this._activeTrackDecalCount = activeTracks;
 
     // 2. Step & Emit All Live Physics Particles (in-place compaction — ZERO per-frame array alloc!)
     let writeIdx = 0;

@@ -10347,6 +10347,25 @@ export class Renderer3D {
               }
             }
             if (march.isVeh) {
+              // Step 2/8: Stamp live pooled track/tire decal behind moving tanks, IFVs, APCs & trucks (0 GC!)
+              if (this.vfx) {
+                const ltx = march.lastTrackX;
+                const ltz = march.lastTrackZ;
+                const distSqTr = (ltx == null) ? 999 : ((wx - ltx) * (wx - ltx) + (wz - ltz) * (wz - ltz));
+                if (distSqTr >= 0.176) {
+                  march.lastTrackX = wx;
+                  march.lastTrackZ = wz;
+                  const tGx = Math.floor(wx / TILE_WORLD_SIZE);
+                  const tGy = Math.floor(wz / TILE_WORLD_SIZE);
+                  const tCur = state.grid?.[tGy]?.[tGx];
+                  const isOnRoadNow = Boolean(tCur && (tCur.type === 'road' || tCur.type === 'bridge'));
+                  const isTrackedVeh = def?.chassis === 'tracked';
+                  const rearX = wx - Math.cos(marchYaw) * 0.28;
+                  const rearZ = wz + Math.sin(marchYaw) * 0.28;
+                  const rearY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(rearX, rearZ) : wy;
+                  this.vfx.stampVehicleTrackDecal(rearX, rearY, rearZ, marchYaw, isTrackedVeh, isOnRoadNow);
+                }
+              }
               march.exhaustAccum += dtMs;
               const exhInterval = mType === 'supply_truck' ? 78 : mType === 'tnk' ? 86 : 112;
               if (march.exhaustAccum >= exhInterval) {
@@ -10410,6 +10429,21 @@ export class Renderer3D {
             marchPitch = 0.16;
             marchRoll = Math.sin(timeSec * 13.5 + (u.uid || 1)) * 0.05;
             this._unitFacingYaw.set(u.uid, marchYaw);
+            if (march.isVeh && this.vfx) {
+              const ltx = march.lastTrackX;
+              const ltz = march.lastTrackZ;
+              const distSqTr = (ltx == null) ? 999 : ((wx - ltx) * (wx - ltx) + (wz - ltz) * (wz - ltz));
+              if (distSqTr >= 0.176) {
+                march.lastTrackX = wx;
+                march.lastTrackZ = wz;
+                const tGx = Math.floor(wx / TILE_WORLD_SIZE);
+                const tGy = Math.floor(wz / TILE_WORLD_SIZE);
+                const tCur = state.grid?.[tGy]?.[tGx];
+                const isOnRoadNow = Boolean(tCur && (tCur.type === 'road' || tCur.type === 'bridge'));
+                const rearY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy;
+                this.vfx.stampVehicleTrackDecal(wx, rearY, wz, marchYaw, def?.chassis === 'tracked', isOnRoadNow);
+              }
+            }
           }
         }
       }
@@ -13741,9 +13775,9 @@ export class Renderer3D {
         const my = (y0 + y1) * 0.5 + 0.068;
         const mz = (z0 + z1) * 0.5;
         if (!frustumIntersectsSphere(this.camera.frustum, mx, my, mz, 1.8)) continue;
-        const rMod = mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0);
-        mat4Mul(this.camera.vpMat, rMod, mvp);
-        gl.uniformMatrix4fv(P.u.uModel, false, rMod);
+        mat4TRS(mx, my, mz, 0, r.yaw, 0, 1.0, 1.0, r.wide || 1.0, this._fxModelMat);
+        mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
         gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
         gl.drawArrays(gl.TRIANGLES, 0, rutMesh.count);
       }
