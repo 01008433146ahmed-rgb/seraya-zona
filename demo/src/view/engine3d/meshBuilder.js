@@ -991,7 +991,8 @@ export class UnitRig3D {
       ) {
         const sp = anim.worldSoldierPoses[n.soldierIdx];
         const sVal = sp.scale ?? 1.0;
-        const wMat = mat4TRS(sp.wx, sp.wy, sp.wz, sp.roll || 0, sp.yaw || 0, sp.pitch || 0, sVal, sVal, sVal);
+        const sValY = sp.scaleY ?? sVal;
+        const wMat = mat4TRS(sp.wx, sp.wy, sp.wz, sp.roll || 0, sp.yaw || 0, sp.pitch || 0, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
       }
@@ -1068,9 +1069,15 @@ export class UnitRig3D {
           }
         } else if (sa.kind === 'burst') {
           if (isActor || n.soldierIdx === 0 || n.soldierIdx === 1) {
-            const cadence = Math.abs(Math.sin(p * Math.PI * 5.0)) * (1 - p * 0.45);
-            tx -= 0.052 * cadence;
-            rz -= 0.068 * cadence;
+            // Crisp 5-pulse staccato LMG recoil (synced to 60ms burst cadence) with subtle muzzle climb
+            const pulsePhase = (p * 5.0) % 1.0;
+            const pulseKick = pulsePhase < 0.28
+              ? (pulsePhase / 0.28)
+              : Math.max(0, 1.0 - (pulsePhase - 0.28) / 0.72);
+            const env = (1 - p * 0.28) * (isActor ? 1.0 : 0.62);
+            const climb = Math.sin(p * Math.PI) * 0.032 * (isActor ? 1.0 : 0.5);
+            tx -= 0.056 * pulseKick * env;
+            rz -= (0.072 * pulseKick * env + climb);
           }
         }
       }

@@ -474,6 +474,7 @@ export class GameLoop {
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
       onSearchPoi: () => this.searchCurrentPoi(),
       onSquadDockDefend: () => this.holdCurrentUnitPosition(),
+      onSquadDockNextSquad: () => this.cycleActiveUnit(),
       onSquadDockEndTurn: () => this.endPlayerTurn(),
       onResetCam3D: () => {
         this.exitSquadCam(true, { manual: true });
@@ -1779,6 +1780,7 @@ export class GameLoop {
     this._clearDemo3dBurstTimer?.();
     this._demo3dCtrl?.stop?.();
     this.uiState.squadCamActive = false;
+    this.uiState.squadCamUnitId = null;
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this._resetStreetTacticalState();
@@ -2860,6 +2862,7 @@ export class GameLoop {
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
+    this.uiState.squadCamUnitId = targetUnit.uid;
     const isLabyrinthIn = Boolean(
       isBakhmutPolygonScenario(this.state) ||
       this.isUnitInUrbanZone?.(this.state, targetUnit)
@@ -2885,6 +2888,7 @@ export class GameLoop {
   exitSquadCam(immediate = false, opts = {}) {
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
+    this.uiState.squadCamUnitId = null;
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.spotterAimMode = false;
@@ -2956,6 +2960,10 @@ export class GameLoop {
       if (slotNum === 3) { this.setAssaultWeaponMode('rpg'); return true; }
       if (slotNum === 4) { this.executeAssaultKnifeCut(); return true; }
       return false;
+    }
+    if (su.typeId === 'inf' && slotNum === 4 && this.findAdjacentEnemyFpvFiber(s, su)) {
+      this.executeAssaultKnifeCut();
+      return true;
     }
     let actionId = explicitActionId;
     let slotId = explicitSlotId;
@@ -3201,9 +3209,9 @@ export class GameLoop {
    * Silently neutralizes the drone at point-blank range (1 AP, +100 XP).
    */
   findAdjacentEnemyFpvFiber(s, u) {
-    if (!s || !u || !u.alive || u.team !== 'player' || u.typeId !== 'ass') return null;
+    if (!s || !u || !u.alive || u.team !== 'player' || (u.typeId !== 'ass' && u.typeId !== 'inf')) return null;
     return (s.units || []).find(
-      (eu) => eu && eu.alive && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
+      (eu) => eu && eu.alive && eu.embarkedInId == null && eu.team === 'enemy' && eu.typeId === 'fpv_fiber' &&
         Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y)) <= 1
     ) || null;
   }
@@ -3212,7 +3220,7 @@ export class GameLoop {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
     const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
-    if (!u || !u.alive || u.team !== 'player' || u.typeId !== 'ass') return { ok: false };
+    if (!u || !u.alive || u.team !== 'player' || (u.typeId !== 'ass' && u.typeId !== 'inf')) return { ok: false };
     if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
     const tgt = this.findAdjacentEnemyFpvFiber(s, u);
     if (!tgt) return { ok: false, reason: 'no_fpv_fiber' };
@@ -5724,12 +5732,32 @@ export class GameLoop {
     }
 
     // In Bakhmut Polygon demo, when inside SquadCam with 2+ assault squads inside the quarter,
-    // Tab cycles directly between those squads without jarring exit to overview!
+    // Tab prefers another ready (ap > 0) inside-quarter squad; if all inside squads spent AP,
+    // fall through so Tab reaches ready outer-edge squads instead of bouncing between 0-AP squads!
     if (isBakhmutPolygonScenario(this.state) && this.isSquadCamActive()) {
-      const inQuarter = getAliveUnits(this.state, 'player').filter(
-        (u) => !getUnitType(u.typeId)?.staticObj && isInsidePolygonQuarter(this.state, u.x, u.y)
+      const allPolyAlive = getAliveUnits(this.state, 'player').filter((u) => !getUnitType(u.typeId)?.staticObj);
+      const inQuarter = allPolyAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
+      const inQuarterOtherReady = inQuarter.filter((u) => u.uid !== this.state.selectedUnitId && (u.ap || 0) > 0);
+      const anyOuterReady = allPolyAlive.some(
+        (u) => u.uid !== this.state.selectedUnitId && (u.ap || 0) > 0 && !isInsidePolygonQuarter(this.state, u.x, u.y)
       );
-      if (inQuarter.length > 1) {
+      if (inQuarterOtherReady.length > 0) {
+        const curIdx = inQuarter.findIndex((u) => u.uid === this.state.selectedUnitId);
+        let next = null;
+        for (let k = 1; k < inQuarter.length; k++) {
+          const cand = inQuarter[(curIdx + k + inQuarter.length) % inQuarter.length];
+          if (cand && cand.uid !== this.state.selectedUnitId && (cand.ap || 0) > 0) {
+            next = cand;
+            break;
+          }
+        }
+        if (next) {
+          this._tabVisitedThisTurn.add(next.uid);
+          this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
+          this.ui.updateHud(this.state, this.uiState);
+          return;
+        }
+      } else if (inQuarter.length > 1 && !anyOuterReady) {
         const curIdx = inQuarter.findIndex((u) => u.uid === this.state.selectedUnitId);
         const next = inQuarter[(curIdx + 1 + inQuarter.length) % inQuarter.length];
         if (next && next.uid !== this.state.selectedUnitId) {
@@ -10966,6 +10994,10 @@ export class GameLoop {
       }
       if (this.state.activeActionMode !== 'normal' || this.uiState.guideOnDemand) {
         this.dismissGuide();
+        return;
+      }
+      // In SquadCam, RMB is reserved for camera orbit/look-around: never deselect active squad & hide dock/Knife slot!
+      if (this.isSquadCamActive()) {
         return;
       }
       this._clearSelectionAndPreviews();
