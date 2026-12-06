@@ -28,6 +28,11 @@ export const GAME_CONSTANTS = Object.freeze({
   SMOKE_AP_COST: 1,
   SMOKE_COOLDOWN: 2,
   SMOKE_RADIUS: 1,
+  SMOKE_DURATION_TURNS: 2,
+  FLARE_AP_COST: 1,
+  FLARE_COOLDOWN: 1,
+  FLARE_RADIUS: 2,
+  FLARE_DURATION_TURNS: 2,
 
   // Tactical Close-Combat & Mobility Rules (Step 1 / 1.5 / 2 Core)
   OVERWATCH_RANGE: 4,

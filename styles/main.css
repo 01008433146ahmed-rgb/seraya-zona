@@ -13032,8 +13032,68 @@ button, select {
   flex-direction: row;
   align-items: center;
   justify-content: center;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
+}
+/* Step 11/12: Pure icon-only clickable Flare & Smoke buttons in weapon dock with tiny AP badge (0 text walls) */
+.ass-dock-ico-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 38px;
+  height: 28px;
+  padding: 0;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: linear-gradient(180deg, rgba(20, 25, 34, 0.90), rgba(10, 13, 19, 0.94));
+  color: #dbe7f3;
+  cursor: pointer;
+  flex-shrink: 0;
+  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: border-color 0.16s ease, background 0.16s ease, transform 0.10s ease, box-shadow 0.16s ease, opacity 0.16s ease;
+}
+.ass-dock-ico-btn:hover:not(:disabled) {
+  border-color: rgba(245, 198, 103, 0.78);
+  background: linear-gradient(180deg, rgba(36, 40, 48, 0.94), rgba(16, 19, 26, 0.96));
+  transform: translateY(-1px);
+}
+.ass-dock-ico-btn:active:not(:disabled) {
+  transform: scale(0.95);
+}
+.ass-dock-ico-btn.is-disabled,
+.ass-dock-ico-btn:disabled {
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+.ass-dock-ico-btn.ass-ico-flare.is-active {
+  border-color: rgba(251, 191, 36, 0.94);
+  background: linear-gradient(180deg, rgba(72, 46, 16, 0.94), rgba(32, 21, 9, 0.96));
+  box-shadow: 0 0 14px rgba(251, 191, 36, 0.42), inset 0 1px 0 rgba(255, 241, 200, 0.28);
+}
+.ass-dock-ico-btn.ass-ico-smoke.is-active {
+  border-color: rgba(125, 211, 252, 0.92);
+  background: linear-gradient(180deg, rgba(24, 48, 66, 0.94), rgba(12, 24, 34, 0.96));
+  box-shadow: 0 0 14px rgba(56, 189, 248, 0.38), inset 0 1px 0 rgba(224, 242, 254, 0.24);
+}
+.ass-dock-ico-btn .ass-ico-svg {
+  display: block;
+  transform: translate(-3px, -2px);
+}
+.ass-dock-ico-btn .ass-ico-ap {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  padding: 0 2.5px;
+  border-radius: 3px;
+  background: rgba(8, 10, 15, 0.86);
+  color: #fde68a;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  font-weight: 900;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  pointer-events: none;
 }
 .ass-dock-tbtn {
   display: flex;

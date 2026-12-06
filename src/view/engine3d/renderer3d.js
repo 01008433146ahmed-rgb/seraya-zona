@@ -366,6 +366,16 @@ export class Renderer3D {
     }));
     this._hiddenAcousticRingTotal = 0;
     this._lastHiddenEnemySilhouetteDraws = 0;
+    // Step 11/12: Pre-allocated 4-slot ascending illumination flare trail pool (0 new shaders, 0 GC!)
+    this._flareLaunches = Array.from({ length: 4 }, () => ({
+      active: false,
+      sx: 0, sy: 0, sz: 0,
+      tx: 0, ty: 0, tz: 0,
+      elapsed: 0,
+      duration: 650
+    }));
+    this._flareLaunchTotal = 0;
+    this._activeFlareLightCount = 0;
     // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade breaches + 12 firing casings = 48 max, 0 GC!)
     this._facadeScars = Array.from({ length: 18 }, () => ({ active: false, bx: -1, by: -1, bRec: null, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
     this._facadeScarCursor = 0;
@@ -1034,6 +1044,13 @@ export class Renderer3D {
     }
     this._hiddenAcousticRingTotal = 0;
     this._lastHiddenEnemySilhouetteDraws = 0;
+    if (Array.isArray(this._flareLaunches)) {
+      for (let fi = 0; fi < this._flareLaunches.length; fi++) {
+        this._flareLaunches[fi].active = false;
+      }
+    }
+    this._flareLaunchTotal = 0;
+    this._activeFlareLightCount = 0;
     if (Array.isArray(this._facadeScars)) {
       for (let fi = 0; fi < this._facadeScars.length; fi++) {
         this._facadeScars[fi].active = false;
@@ -4343,7 +4360,9 @@ export class Renderer3D {
         coverSpallCount: this._coverSpallCount || 0,
         ashStormVisual: +(this._ashStormVisual || 0).toFixed(3),
         hiddenAcousticRingTotal: this._hiddenAcousticRingTotal || 0,
-        hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0
+        hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0,
+        flareLaunchTotal: this._flareLaunchTotal || 0,
+        activeFlareLightCount: this._activeFlareLightCount || 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -4577,7 +4596,9 @@ export class Renderer3D {
       coverSpallCount: this._coverSpallCount || 0,
       ashStormVisual: +(this._ashStormVisual || 0).toFixed(3),
       hiddenAcousticRingTotal: this._hiddenAcousticRingTotal || 0,
-      hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0
+      hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0,
+      flareLaunchTotal: this._flareLaunchTotal || 0,
+      activeFlareLightCount: this._activeFlareLightCount || 0
     };
   }
 
@@ -5603,6 +5624,13 @@ export class Renderer3D {
     }
     this._hiddenAcousticRingTotal = 0;
     this._lastHiddenEnemySilhouetteDraws = 0;
+    if (Array.isArray(this._flareLaunches)) {
+      for (let fi = 0; fi < this._flareLaunches.length; fi++) {
+        this._flareLaunches[fi].active = false;
+      }
+    }
+    this._flareLaunchTotal = 0;
+    this._activeFlareLightCount = 0;
     if (Array.isArray(this._facadeScars)) {
       for (let fi = 0; fi < this._facadeScars.length; fi++) {
         this._facadeScars[fi].active = false;
@@ -7134,6 +7162,87 @@ export class Renderer3D {
     }
   }
 
+  /**
+   * Step 11/12: Launch ascending warm-amber illumination flare streak from (fromX, fromY) to (toX, toY).
+   * Zero new shaders, zero GC (reuses fixed 4-slot _flareLaunches pool).
+   */
+  spawnFlareLaunch3D(state, fromX, fromY, toX, toY) {
+    if (!state || !this.available || !Array.isArray(this._flareLaunches)) return null;
+    const [sx, sy, sz] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
+    const [tx, ty, tz] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
+    let slot = this._flareLaunches[0];
+    for (let i = 0; i < this._flareLaunches.length; i++) {
+      if (!this._flareLaunches[i].active) {
+        slot = this._flareLaunches[i];
+        break;
+      }
+      if (this._flareLaunches[i].elapsed > slot.elapsed) {
+        slot = this._flareLaunches[i];
+      }
+    }
+    slot.active = true;
+    slot.sx = sx;
+    slot.sy = sy + 0.95;
+    slot.sz = sz;
+    slot.tx = tx;
+    slot.ty = ty + 3.55;
+    slot.tz = tz;
+    slot.elapsed = 0;
+    slot.duration = 650;
+    this._flareLaunchTotal = (this._flareLaunchTotal || 0) + 1;
+    return { ok: true, durationMs: slot.duration };
+  }
+
+  _updateAndRenderFlares3D(state, dtMs, timeSec) {
+    if (!this.vfx) return;
+    // 1. Active ascending flare launches (bright warm-amber rocket head + glowing smoke/spark trail)
+    if (Array.isArray(this._flareLaunches)) {
+      for (let i = 0; i < this._flareLaunches.length; i++) {
+        const fl = this._flareLaunches[i];
+        if (!fl.active) continue;
+        fl.elapsed += dtMs;
+        if (fl.elapsed >= fl.duration) {
+          fl.active = false;
+          continue;
+        }
+        const p = clamp(fl.elapsed / Math.max(1, fl.duration), 0, 1);
+        const pPrev = Math.max(0, p - 0.16);
+        const ease = 1 - (1 - p) * (1 - p);
+        const easePrev = 1 - (1 - pPrev) * (1 - pPrev);
+        const x1 = lerp(fl.sx, fl.tx, ease);
+        const z1 = lerp(fl.sz, fl.tz, ease);
+        const y1 = lerp(fl.sy, fl.ty, ease) + Math.sin(p * Math.PI) * 1.15;
+        const x0 = lerp(fl.sx, fl.tx, easePrev);
+        const z0 = lerp(fl.sz, fl.tz, easePrev);
+        const y0 = lerp(fl.sy, fl.ty, easePrev) + Math.sin(pPrev * Math.PI) * 1.15;
+        this.vfx.emitFrameRibbon(x0, y0, z0, x1, y1, z1, 0.085, 1.0, 0.80, 0.36, 0.84, true);
+        this.vfx.emitFrameRibbon(x0, y0, z0, x1, y1, z1, 0.14, 0.78, 0.76, 0.72, 0.36, false);
+        this.vfx.emitFrameBillboard(x1, y1, z1, 0.42, 2, 1.0, 0.90, 0.56, 0.94, timeSec * 6, true);
+      }
+    }
+    // 2. Suspended burning parachute flares over active state.flareTiles (2-turn warm illumination!)
+    const fList = state?.flareTiles;
+    if (!Array.isArray(fList) || fList.length === 0) return;
+    const curTurn = state.turn || 1;
+    for (let i = 0; i < fList.length; i++) {
+      const f = fList[i];
+      if (!f || (f.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+      const [wx, wy, wz] = tileToWorld3D(f.x, f.y, getElevation(state, f.x, f.y));
+      const swayX = Math.sin(timeSec * 1.35 + i * 2.1) * 0.14;
+      const swayZ = Math.cos(timeSec * 1.15 + i * 1.7) * 0.14;
+      const fy = wy + 3.45 + Math.sin(timeSec * 0.9 + i) * 0.12;
+      const flick = 0.84 + 0.16 * Math.sin(timeSec * 14.5 + i * 3.1);
+      // Warm glowing flare star + soft amber halo + subtle drifting smoke tail
+      this.vfx.emitFrameBillboard(wx + swayX, fy, wz + swayZ, 0.38 * flick, 2, 1.0, 0.92, 0.62, 0.95, timeSec * 2.2, true);
+      this.vfx.emitFrameBillboard(wx + swayX, fy, wz + swayZ, 1.08 * flick, 1, 1.0, 0.68, 0.24, 0.42, -timeSec * 0.8, true);
+      this.vfx.emitFrameRibbon(
+        wx + swayX, fy + 0.08, wz + swayZ,
+        wx + swayX * 1.8 + 0.18, fy + 1.15, wz + swayZ * 1.8 - 0.12,
+        0.16, 0.72, 0.70, 0.66, 0.28, false
+      );
+    }
+  }
+
   getExplosionCount() {
     return this._explosionCount || 0;
   }
@@ -8421,7 +8530,10 @@ export class Renderer3D {
     const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
     const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
     const smHov = Array.isArray(uiState.hoverSmokeTiles) ? uiState.hoverSmokeTiles : [];
-    const smHlSig = `${smHl.length}:${smHov.map((p) => `${p.x},${p.y}`).join('|')}`;
+    const flHl = Array.isArray(state.highlights?.flare) ? state.highlights.flare : [];
+    const flHov = Array.isArray(uiState.hoverFlareTiles) ? uiState.hoverFlareTiles : [];
+    const flActiveTiles = Array.isArray(state.flareTiles) ? state.flareTiles : [];
+    const smHlSig = `${smHl.length}:${smHov.map((p) => `${p.x},${p.y}`).join('|')}:F${flHl.length}:${flHov.length}:${flActiveTiles.map((p) => `${p.x},${p.y}`).join('|')}`;
     const cbSigs = Array.isArray(state.cbSignatures) ? state.cbSignatures : [];
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
     const hBlk = uiState.hoverBlockedTile || null;
@@ -9102,11 +9214,25 @@ export class Renderer3D {
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.028, wz, S * 0.98, [0.86, 0.93, 1.0], 0, 0.34, 0.98));
       }
     }
+    if (flHl.length > 0 && actMode === 'flare') {
+      for (let i = 0; i < flHl.length; i++) {
+        const pt = flHl[i];
+        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.98, 0.78, 0.32], 1, 0.14, 0.78));
+      }
+    }
+    if (flHov.length > 0 && actMode === 'flare') {
+      for (let i = 0; i < flHov.length; i++) {
+        const pt = flHov[i];
+        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.028, wz, S * 0.98, [1.0, 0.86, 0.44], 0, 0.28, 0.92));
+      }
+    }
     if (smTiles.length > 0) {
       const curTurnSm = state.turn || 1;
       for (let i = 0; i < smTiles.length; i++) {
         const st = smTiles[i];
-        if (!st || (st.expiresTurn ?? curTurnSm) < curTurnSm) continue;
+        if (!st || (st.expiresTurn ?? (curTurnSm + 1)) <= curTurnSm) continue;
         const [wx, wy, wz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
         // RC3.6: Subtle translucent ground mist footprint ONLY (opaque white cubes replaced by layered VFX clouds in frame pass!)
         groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.020, wz, S * 0.96, [0.80, 0.86, 0.92], 0, 0.14, 0.34));
@@ -11970,7 +12096,7 @@ export class Renderer3D {
       let slotIdx = 0;
       for (let si = 0; si < state.smokeTiles.length && slotIdx < slotPool.length; si++) {
         const st = state.smokeTiles[si];
-        if (!st || (st.expiresTurn ?? curTurnSmoke) < curTurnSmoke) continue;
+        if (!st || (st.expiresTurn ?? (curTurnSmoke + 1)) <= curTurnSmoke) continue;
         const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
         const tileSeed = st.x * 1.37 + st.y * 2.13;
         for (let k = 0; k < puffLayout.length && slotIdx < slotPool.length; k++) {
@@ -11987,9 +12113,9 @@ export class Renderer3D {
           slot.z = swz + pl.oz + driftZ;
           slot.size = pl.sz;
           slot.quadIdx = 0;
-          slot.r = shade;
-          slot.g = shade + 0.012;
-          slot.b = shade + 0.026;
+          slot.r = shade * 0.94;
+          slot.g = shade + 0.018;
+          slot.b = shade + 0.044;
           slot.a = pl.a;
           slot.rot = rot;
           slot.additive = false;
@@ -12600,9 +12726,10 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
-    // 5d-echo. «Эхо переулка» + Step 10/12 Hidden-Enemy Acoustic Ground Rings (0 new shaders, 0 GC, zero X-ray)
+    // 5d-echo. «Эхо переулка» + Step 10/12 Hidden-Enemy Acoustic Ground Rings + Step 11/12 Illumination Flares (0 new shaders, 0 GC!)
     this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
     this._updateAndRenderHiddenAcousticRings(effDtMs);
+    this._updateAndRenderFlares3D(state, effDtMs, timeSec);
     // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
     // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
@@ -13436,6 +13563,20 @@ export class Renderer3D {
         this._flashlightPos[1] = flY;
         this._flashlightPos[2] = flZ;
         pushLight(flX, flY, flZ, flRad, 1.08 * flInten, 1.20 * flInten, 1.42 * flInten);
+      }
+    }
+    // Priority 1.75 (Step 11/12): Active burning illumination flares — warm-amber light inside existing 4-slot PBR_FRAG limit (0 new shaders!)
+    this._activeFlareLightCount = 0;
+    const flareList = state?.flareTiles;
+    if (Array.isArray(flareList) && flareList.length > 0 && count < 4) {
+      const curTurnFl = state.turn || 1;
+      for (let fi = 0; fi < flareList.length && count < 4; fi++) {
+        const fl = flareList[fi];
+        if (!fl || (fl.expiresTurn ?? (curTurnFl + 1)) <= curTurnFl) continue;
+        const [fxW, fyW, fzW] = tileToWorld3D(fl.x, fl.y, getElevation(state, fl.x, fl.y));
+        const flick = 0.86 + 0.14 * Math.sin(timeSec * 14.2 + fi * 2.9);
+        pushLight(fxW, fyW + 2.85, fzW, 7.8, 1.48 * flick, 0.88 * flick, 0.30 * flick);
+        this._activeFlareLightCount++;
       }
     }
     // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
