@@ -81,6 +81,11 @@ export class VfxSystem3D {
     }));
     this._trackDecalCursor = 0;
     this._activeTrackDecalCount = 0;
+    // Step 5/8: Pre-allocated 24-slot pool for wind-swaying snapped street cables (0 GC in render()!)
+    this._swayCables = Array.from({ length: 24 }, () => ({
+      x: 0, y: 0, z: 0, len: 1.2, phase: 0, sx: 1, sz: 0, spark: false
+    }));
+    this._swayCableCount = 0;
     this._lastScorchQuads = 0;
     this._seed = 13371;
   }
@@ -101,6 +106,7 @@ export class VfxSystem3D {
     }
     this._trackDecalCursor = 0;
     this._activeTrackDecalCount = 0;
+    this._swayCableCount = 0;
     this._lastScorchQuads = 0;
     this._totalGroundScorchesRecorded = 0;
   }
@@ -380,6 +386,22 @@ export class VfxSystem3D {
     slot.alpha = onRoad ? 0.44 : 0.62;
     slot.ageSec = 0;
     slot.maxAgeSec = 120;
+  }
+
+  /**
+   * Zero-allocation wind-swaying snapped overhead street cable submission (batched into existing VFX draw calls!).
+   */
+  pushSwayingCable(x, y, z, len, phase, sx, sz, spark = false) {
+    if (this._swayCableCount >= this._swayCables.length) return;
+    const slot = this._swayCables[this._swayCableCount++];
+    slot.x = x;
+    slot.y = y;
+    slot.z = z;
+    slot.len = len;
+    slot.phase = phase;
+    slot.sx = sx;
+    slot.sz = sz;
+    slot.spark = Boolean(spark);
   }
 
   /**
@@ -2174,12 +2196,77 @@ export class VfxSystem3D {
       this._poiBeaconCount = 0;
     }
 
-    // 4. Thin Dark Broken-Window/Ruin Smoldering Wisps + Rare Embers + Combat Destruction Smoke Columns (0 GC!)
+    // 3c. Step 5/8: Wind-Swaying Snapped Street Cables & Rare Tip Short-Circuit Sparks (0 GC, 0 extra draw calls!)
+    if (this._swayCableCount > 0) {
+      const uvLine = QUAD_UV[3];
+      const uvSpark = QUAD_UV[2];
+      const SEGS = 4;
+      for (let ci = 0; ci < this._swayCableCount; ci++) {
+        const cb = this._swayCables[ci];
+        const gust = Math.sin(timeSec * 1.85 + cb.phase) * 0.22 + Math.sin(timeSec * 3.65 + cb.phase * 1.7) * 0.08;
+        const drift = Math.cos(timeSec * 1.15 + cb.phase * 0.9) * 0.07;
+        let px0 = cb.x;
+        let py0 = cb.y;
+        let pz0 = cb.z;
+        for (let s = 1; s <= SEGS; s++) {
+          const u = s / SEGS;
+          const bend = u * u;
+          const px1 = cb.x + (cb.sx * gust - cb.sz * drift) * bend;
+          const py1 = cb.y - cb.len * u + Math.abs(gust) * 0.06 * bend;
+          const pz1 = cb.z + (cb.sz * gust + cb.sx * drift) * bend;
+          this._writeRibbon(
+            this._alphaData, alphaRef,
+            px0, py0, pz0, px1, py1, pz1,
+            0.017, eye, uvLine, 0.065, 0.072, 0.082, 0.88
+          );
+          px0 = px1; py0 = py1; pz0 = pz1;
+        }
+        // Occasional subtle electrical short-circuit spark flick at dangling pole-wire tip
+        if (cb.spark) {
+          const spCycle = (timeSec * 0.34 + cb.phase * 0.41) % 1.0;
+          if (spCycle < 0.045) {
+            const flash = Math.sin((spCycle / 0.045) * Math.PI);
+            this._writeBillboard(
+              this._addData, addRef,
+              px0, py0, pz0, 0.15 * flash + 0.05, timeSec * 7.0,
+              rx, ry, rz, ux, uy, uz,
+              uvSpark, 0.72, 0.88, 1.0, 0.78 * flash
+            );
+          }
+        }
+      }
+      this._swayCableCount = 0;
+    }
+
+    // 4. Thin Dark Broken-Window/Ruin/Crater/Burnt-Car Smoldering Wisps + Rare Embers + Combat Smoke Columns (0 GC!)
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
-      const maxCols = Math.min(fireAnchors.length, 10);
+      const maxCols = Math.min(fireAnchors.length, 18);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
         if (!fa || !fa.smoke) continue;
+        if (fa.isCraterCarWisp) {
+          // Thin lazy dark smoke tendrils rising gently from old craters & burnt civilian car wrecks
+          for (let k = 0; k < 2; k++) {
+            const ph = (timeSec * 0.11 + k * 0.5 + i * 0.27) % 1.0;
+            const sy = fa.y + ph * 1.45;
+            const wx = fa.x + ph * 0.52 + Math.sin(timeSec * 0.72 + k * 2.1 + i) * 0.10;
+            const wz = fa.z + ph * 0.24 + Math.cos(timeSec * 0.60 + k * 1.5 + i) * 0.09;
+            const dCam = Math.hypot(wx - eye[0], sy - eye[1], wz - eye[2]);
+            if (dCam <= 1.30) continue;
+            const nearFade = dCam < 3.20 ? Math.pow((dCam - 1.30) / 1.90, 2) : 1.0;
+            const sz = 0.20 + ph * 0.44;
+            const a = (ph < 0.20 ? ph / 0.20 : (1.0 - ph)) * 0.21 * nearFade;
+            const shade = 0.11 + ph * 0.07;
+            this._writeBillboard(
+              this._alphaData, alphaRef,
+              wx, sy, wz,
+              sz, ph * 1.15 + k * 1.4 + i,
+              rx, ry, rz, ux, uy, uz,
+              QUAD_UV[0], shade, shade * 1.02, shade * 1.05, a
+            );
+          }
+          continue;
+        }
         if (fa.isWindowSmolder || fa.isAmbientRuinWisp) {
           // Thin curling dark-ash smoke wisps & occasional dying embers drifting out of shattered windows/ruins
           for (let k = 0; k < 3; k++) {

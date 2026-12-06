@@ -212,6 +212,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._crowMaxRoofY = 5.4;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
@@ -930,6 +940,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -4711,11 +4731,30 @@ export class Renderer3D {
         }
         if (beamLift < 1.2 && this._flashlightActive && this._flashlightPos) {
           const dFl = Math.hypot(s.x - this._flashlightPos[0], s.z - this._flashlightPos[2]);
-          if (dFl < 4.2) beamLift = 1.40;
+          if (dFl < 4.2) beamLift = 1.45;
         }
-        s.r = beamLift > 1.1 ? 0.90 : 0.74;
-        s.g = beamLift > 1.1 ? 0.89 : 0.75;
-        s.b = beamLift > 1.1 ? 0.84 : 0.78;
+        let lampWarm = 0;
+        const sLamps = this._streetLamps;
+        if (Array.isArray(sLamps) && sLamps.length > 0) {
+          for (let li = 0; li < sLamps.length; li++) {
+            const lp = sLamps[li];
+            const dLp = Math.hypot(s.x - lp.x, s.z - lp.z);
+            if (dLp < 3.4 && s.y <= lp.y + 0.35) {
+              beamLift = Math.max(beamLift, 1.65);
+              lampWarm = lp.kind === 'emergency' ? 2 : 1;
+              break;
+            }
+          }
+        }
+        if (lampWarm === 2) {
+          s.r = 0.96; s.g = 0.46; s.b = 0.28;
+        } else if (lampWarm === 1) {
+          s.r = 0.98; s.g = 0.83; s.b = 0.54;
+        } else {
+          s.r = beamLift > 1.1 ? 0.90 : 0.74;
+          s.g = beamLift > 1.1 ? 0.89 : 0.75;
+          s.b = beamLift > 1.1 ? 0.84 : 0.78;
+        }
         s.a = (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
@@ -4764,6 +4803,54 @@ export class Renderer3D {
     }
     this._shAtmoActiveCount = activeCount;
     this._shAtmoAshCount = ashCount;
+
+    // Step 5/8: Fine swirling dust motes & rare tiny sparks strictly inside lit streetlamp cones & squad flashlight beam (0 GC!)
+    const motePool = this._lampMoteSlots;
+    if (Array.isArray(motePool) && motePool.length > 0 && dimF > 0.05) {
+      let mCursor = 0;
+      const lamps = this._streetLamps;
+      if (Array.isArray(lamps)) {
+        for (let li = 0; li < lamps.length && mCursor <= motePool.length - 3; li++) {
+          const lp = lamps[li];
+          const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
+          if (dSq > 196) continue; // within 14m of SquadCam
+          const isEmerg = lp.kind === 'emergency';
+          for (let k = 0; k < 3 && mCursor < motePool.length - 4; k++) {
+            const ms = motePool[mCursor++];
+            const ph = timeSec * (0.65 + k * 0.22) + li * 1.9 + k * 2.1;
+            const rad = 0.26 + ((k * 0.37 + Math.sin(ph * 0.7) * 0.14) % 0.85);
+            const drop = ((timeSec * 0.18 + k * 0.33 + li * 0.19) % 1.0);
+            ms.x = lp.x + Math.cos(ph) * rad;
+            ms.y = Math.max(ay + 0.24, lp.y - 0.12 - drop * 1.85);
+            ms.z = lp.z + Math.sin(ph) * rad;
+            ms.rot = ph;
+            ms.r = isEmerg ? 1.0 : 1.0;
+            ms.g = isEmerg ? 0.44 : 0.82;
+            ms.b = isEmerg ? 0.22 : 0.46;
+            const env = Math.sin(drop * Math.PI);
+            ms.a = (ms.additive ? 0.56 : 0.34) * env * dimF;
+            this.vfx.pushPooledBillboard(ms);
+          }
+        }
+      }
+      // Remaining 4 pooled slots dance softly inside the squad's tactical flashlight cone!
+      if (this._flashlightActive && this._flashlightPos) {
+        const flx = this._flashlightPos[0];
+        const fly = this._flashlightPos[1];
+        const flz = this._flashlightPos[2];
+        for (let fk = 0; fk < 4 && mCursor < motePool.length; fk++) {
+          const ms = motePool[mCursor++];
+          const ph = timeSec * (0.95 + fk * 0.28) + fk * 1.7;
+          ms.x = flx + Math.cos(ph) * (0.55 + fk * 0.26);
+          ms.y = Math.max(ay + 0.35, fly + 0.45 + Math.sin(ph * 0.8) * 0.55);
+          ms.z = flz + Math.sin(ph * 1.1) * (0.55 + fk * 0.26);
+          ms.rot = ph;
+          ms.r = 0.94; ms.g = 0.92; ms.b = 0.84;
+          ms.a = (ms.additive ? 0.42 : 0.28) * dimF;
+          this.vfx.pushPooledBillboard(ms);
+        }
+      }
+    }
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -5325,6 +5412,16 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._danglingCables = [];
+    this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: (idx % 4 === 0) ? 0.052 : 0.036,
+      quadIdx: (idx % 4 === 0) ? 2 : 0,
+      r: 0.96, g: 0.80, b: 0.48, a: 0,
+      rot: idx * 0.8,
+      additive: (idx % 4 === 0)
+    }));
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
     this._enemyWindowGlowCount = 0;
@@ -7622,9 +7719,10 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
+    this._danglingCables = Array.isArray(danglingCables) ? danglingCables : [];
     this._fireAnchors = fireAnchors || [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
@@ -12273,6 +12371,19 @@ export class Renderer3D {
           storyStep.hideTacticalOverlay
         )
       );
+    }
+
+    // 6a-ter. Step 5/8: Emit wind-swaying dangling snapped cables near camera into pooled VFX batch (0 GC!)
+    if (this.vfx && Array.isArray(this._danglingCables) && this._danglingCables.length > 0 && !isFlir) {
+      const eyeC = this.camera?.eyePos;
+      for (let ci = 0; ci < this._danglingCables.length; ci++) {
+        const cb = this._danglingCables[ci];
+        if (eyeC) {
+          const dSq = (cb.x - eyeC[0]) * (cb.x - eyeC[0]) + (cb.z - eyeC[2]) * (cb.z - eyeC[2]);
+          if (dSq > 676) continue; // within 26m of camera
+        }
+        this.vfx.pushSwayingCable(cb.x, cb.y, cb.z, cb.len, cb.phase, cb.sx, cb.sz, cb.spark);
+      }
     }
 
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
