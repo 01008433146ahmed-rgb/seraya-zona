@@ -187,6 +187,7 @@ export class GameLoop {
     this.rafId = null;
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
+    this._defendSavedAp = new Map();
     this._pointerOverAbilityBar = false;
     this._autoBattle = {
       active: false,
@@ -638,6 +639,7 @@ export class GameLoop {
     this._resetTurnStepTracker();
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
+    this._defendSavedAp = new Map();
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     this._initMatchTactConveyor(launchConfig);
     this._selectTurnStartSquad(this.state);
@@ -1261,16 +1263,57 @@ export class GameLoop {
     const u = unitId != null ? getUnitById(s, unitId) : getSelectedUnit(s);
     if (!u || !u.alive || u.team !== 'player') return false;
     const def = getUnitType(u.typeId);
-    if (!def || def.staticObj || (u.ap || 0) <= 0) return false;
+    if (!def || def.staticObj) return false;
+
+    const isAlreadyDefending = Boolean(u.entrenched || this._heldUnitIdsThisTurn?.has(u.uid));
+    const inSquadCamForUnit = Boolean(this.isSquadCamActive() && this.uiState.squadCamUnitId === u.uid);
+
+    // 1-click toggle OFF «Оборона»: cancels defense cleanly without sticking, locking input, or burning AP!
+    if (isAlreadyDefending) {
+      this._cancelAutoCycleTimer();
+      u.entrenched = false;
+      this._heldUnitIdsThisTurn?.delete?.(u.uid);
+      this._autoClosedDeadEndIds?.delete?.(u.uid);
+      const savedAp = this._defendSavedAp?.get?.(u.uid);
+      if ((u.ap || 0) <= 0 && Number.isFinite(savedAp) && savedAp > 0) {
+        u.ap = savedAp;
+      }
+      this._defendSavedAp?.delete?.(u.uid);
+      const r3dCancel = this.renderer?.renderer3d;
+      if (r3dCancel) {
+        if (r3dCancel._unitActionAnims?.get?.(u.uid)?.kind === 'defend') {
+          r3dCancel._unitActionAnims.delete(u.uid);
+        }
+        r3dCancel._unitAimYaw?.delete?.(u.uid);
+        r3dCancel.alignSquadCamToRealFacing?.(u.uid, s);
+      }
+      UnitManager.syncUnitTacticalStatuses?.(s);
+      this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+      setActionMode(s, 'normal');
+      soundEngine.playUiClick();
+      this.renderer?.spawnFloatingText?.(
+        u.x,
+        u.y,
+        t(s.lang || 'ru', 'hud.defend_cancelled_float'),
+        '#cbd5e1',
+        0
+      );
+      this._recomputeHighlights();
+      this.ui.updateHud(s, this.uiState);
+      return true;
+    }
+
+    if ((u.ap || 0) <= 0) return false;
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
 
     this._cancelAutoCycleTimer();
-    const inSquadCamForUnit = Boolean(this.isSquadCamActive() && this.uiState.squadCamUnitId === u.uid);
     if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
-    // RC4.0/RC4.2/RC4.7: Unified Defend [G] — grants defense bonus, readies reactive overwatch, burns AP to 0,
+    if (!this._defendSavedAp) this._defendSavedAp = new Map();
+    this._defendSavedAp.set(u.uid, u.ap);
+    // RC4.0/RC4.2/RC4.7: Unified Defend [G] — grants defense bonus, readies reactive overwatch, saves AP for 1-click cancel,
     // faces ALL soldiers synchronously toward threat sector, and plays grounded defensive crouch (0 SquadCam anchor drift!).
     u.entrenched = true;
     u.ap = 0;
@@ -2934,6 +2977,7 @@ export class GameLoop {
     if (immediate) soundEngine.stopDiveSfx?.();
     this.ui?.clearSquadCamHitVignette?.();
     this.ui?.clearSquadCamFocusPulse?.();
+    this.ui?.syncSquadEdgeThreats?.(null, false);
     this.ui?.setSquadCamVignette?.(false, false);
     this.clearHqRadioDispatch();
     if (opts?.manual && this.state?.selectedUnitId != null) {
@@ -6962,6 +7006,7 @@ export class GameLoop {
       this._resetTurnStepTracker();
       this._tabVisitedThisTurn = new Set();
       this._heldUnitIdsThisTurn = new Set();
+      this._defendSavedAp = new Map();
       this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
       this.uiState.streetOverwatchIds?.clear?.();
       this.uiState.spotterAimMode = false;
@@ -14069,6 +14114,7 @@ export class GameLoop {
             this._tickCinemaDemo();
           }
           this.renderer.render(this.state, this.uiState);
+          this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
           if (this.uiState.squadCamActive && nowTs - (this._lastCanyonAudioSyncMs || 0) >= 250) {
             this._lastCanyonAudioSyncMs = nowTs;
             this._syncCanyonAtmosphereAudio(false);
