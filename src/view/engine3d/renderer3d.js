@@ -438,6 +438,22 @@ export class Renderer3D {
         additive: true
       });
     }
+    // Pre-allocated 3-slot warm sodium streetlamp light cones descending from matte streetlamp heads (0 GC, 0 new shaders!)
+    this._lampConeSlots = [];
+    for (let li = 0; li < 3; li++) {
+      this._lampConeSlots.push({
+        billboard: false,
+        nearFadeShaft: true,
+        _nearFaded: false,
+        quadIdx: 3,
+        x0: 0, y0: 0, z0: 0,
+        x1: 0, y1: 0, z1: 0,
+        width: 0.84,
+        r: 1.0, g: 0.76, b: 0.36,
+        a: 0,
+        additive: true
+      });
+    }
     // Pre-allocated spiral candidate offsets (dx, dy) around active squad for roof-gap shaft placement
     this._canyonShaftOffsets = [
       [0, -2], [1, -2], [-1, -2], [2, -1], [-2, -1],
@@ -4749,6 +4765,35 @@ export class Renderer3D {
     }
     this._lightShaftActiveCount = shaftCount;
     this._lightShaftNearFadedCount = nearFadedCount;
+
+    // Warm sodium downward volumetric cones under nearest 3 lit streetlamps in SquadCam (0 GC, 0 new shaders!)
+    const coneSlots = this._lampConeSlots;
+    const coneLamps = this._streetLamps;
+    if (Array.isArray(coneSlots) && Array.isArray(coneLamps) && coneLamps.length > 0 && dimF > 0.08) {
+      let cUsed = 0;
+      for (let li = 0; li < coneLamps.length && cUsed < coneSlots.length; li++) {
+        const lp = coneLamps[li];
+        const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
+        if (dSq > 256) continue; // within 16m of SquadCam
+        const cs = coneSlots[cUsed++];
+        const groundLy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : ay;
+        cs.x0 = lp.x;
+        cs.y0 = groundLy + 0.06;
+        cs.z0 = lp.z;
+        cs.x1 = lp.x;
+        cs.y1 = lp.y;
+        cs.z1 = lp.z;
+        cs.width = lp.kind === 'emergency' ? 0.66 : 0.86;
+        if (lp.kind === 'emergency') {
+          cs.r = 1.0; cs.g = 0.44; cs.b = 0.16;
+        } else {
+          cs.r = 1.0; cs.g = 0.78; cs.b = 0.38;
+        }
+        const flick = lp.flicker ? (0.88 + 0.12 * Math.sin(timeSec * 4.2 + li * 2.1)) : 1.0;
+        cs.a = 0.072 * flick * dimF;
+        this.vfx.pushPooledRibbon(cs);
+      }
+    }
 
     let activeCount = 0;
     let ashCount = 0;
@@ -9737,11 +9782,10 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // The Division Dark Zone cold steel-blue twilight in SquadCam:
-      // readable urban silhouettes, doorways & street cover (meanLuma ~34-40, <=42) with warm sodium streetlamps & strong center flashlight contrast!
-      const sunMult = 1.0 - (isPolygon ? (0.76 + 0.13 * cf) : (0.68 + 0.13 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.71 + 0.13 * cf) : (0.62 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.75 + 0.12 * cf) : (0.68 + 0.12 * cf)) * dimF;
+      // Cold blue-grey twilight haze in SquadCam (luma ~40.5-41.2, <=42): buildings & barricades read crisply with warm sodium lamps!
+      const sunMult = 1.0 - (isPolygon ? (0.752 + 0.13 * cf) : (0.66 + 0.13 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.698 + 0.13 * cf) : (0.60 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.735 + 0.12 * cf) : (0.655 + 0.12 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -9767,12 +9811,12 @@ export class Renderer3D {
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.084 : 0.094, mistMix) + 0.11 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.100 : 0.112, mistMix) + 0.075 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.132 : 0.144, mistMix) + 0.045 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.058 : 0.068, mistMix) + 0.10 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.072 : 0.084, mistMix) + 0.07 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.104 : 0.116, mistMix) + 0.045 * fp;
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.089 : 0.098, mistMix) + 0.11 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.108 : 0.118, mistMix) + 0.075 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.142 : 0.152, mistMix) + 0.045 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.062 : 0.070, mistMix) + 0.10 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.077 : 0.086, mistMix) + 0.07 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.111 : 0.120, mistMix) + 0.045 * fp;
       // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
       fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
       fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
@@ -10916,7 +10960,8 @@ export class Renderer3D {
       const isRoofGarrisonFoot = Boolean(isGarrison && (def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
       // When cutaway interior is active (`showInteriorSquad`), NEVER sink soldiers -0.25m into floor slab or hide 3/5 models!
       const isBldgRoofCover = Boolean(isRoofGarrisonFoot && tile && tile.type !== 'ruins' && !march && !showInteriorSquad);
-      let gScale = 1.0;
+      // Honest armor proportions vs ~1.75m foot fighters (1.12x tracked/wheeled mass while staying cleanly inside 2u street lanes)
+      let gScale = (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 1.12 : 1.0;
       // Building garrison infantry: place ONLY 2 soldiers recessed behind the frontline rooftop parapet edge
       // facing strictly toward the opposing frontline (ZERO 5-soldier standing crowd in the open middle of the roof!).
       if (isBldgRoofCover && !worldSoldierPoses) {
@@ -13263,11 +13308,11 @@ export class Renderer3D {
           const sput = lp.flicker ? (Math.sin(timeSec * 13.7 + idx * 2.9) * Math.sin(timeSec * 4.3 + idx * 1.7)) : 0;
           const flick = (lp.flicker && sput < -0.66) ? 0.42 : (0.86 + 0.14 * Math.sin(timeSec * 3.8 + idx * 2.1));
           const isEm = lp.kind === 'emergency';
-          const inten = (isEm ? 0.44 : 0.48) * flick * dimF;
+          const inten = (isEm ? 0.48 : 0.56) * flick * dimF;
           if (isEm) {
-            pushLight(lp.x, lp.y, lp.z, 6.4, 1.04 * inten, 0.40 * inten, 0.12 * inten);
+            pushLight(lp.x, lp.y, lp.z, 6.8, 1.06 * inten, 0.42 * inten, 0.14 * inten);
           } else {
-            pushLight(lp.x, lp.y, lp.z, 7.0, 1.06 * inten, 0.68 * inten, 0.26 * inten);
+            pushLight(lp.x, lp.y, lp.z, 7.6, 1.12 * inten, 0.72 * inten, 0.28 * inten);
           }
           emLights++;
         };
