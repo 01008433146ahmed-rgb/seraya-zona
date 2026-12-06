@@ -114,7 +114,8 @@ const ASSAULT_SVG = Object.freeze({
   defend: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l8 3v6c0 4.6-3.4 7.8-8 9-4.6-1.2-8-4.4-8-9V6l8-3z"/><path d="M9 12l2 2 4-4"/></svg>',
   nextSquad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/><polyline points="15 6 21 12 15 18"/><line x1="3" y1="12" x2="14" y2="12"/></svg>',
   orbitReset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
-  endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>'
+  endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>',
+  fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>'
 });
 import {
   GLOSSARY_TERM_IDS,
@@ -3264,6 +3265,7 @@ export class UIManager {
     );
     this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinth);
     this._renderAssaultWeaponDock(state, uiState);
+    this._renderSquadHqBeacon(state, uiState);
     const immBtn = this._el('btn-immersion-cam');
     if (immBtn) {
       const immLbl = this._el('btn-immersion-cam-lbl');
@@ -5789,7 +5791,8 @@ export class UIManager {
     cmdCol.id = 'squad-dock-cmd';
     cmdCol.className = 'ass-dock-cmd';
 
-    // Compact 360° horizontal orbit row: ⟲ (Q) · behind-back reset · ⟳ (E)
+    // Discrete 4-way 90° horizontal orbit row: ⟲ (-90° Q) · behind-back reset (0°) · ⟳ (+90° E)
+    // Hold-spin removed so every click cleanly locks onto the exact 90° cardinal direction!
     const orbitRow = document.createElement('div');
     orbitRow.id = 'squad-dock-orbit';
     orbitRow.className = 'ass-dock-orbit-row';
@@ -5808,30 +5811,10 @@ export class UIManager {
           this.handlers.onSquadOrbitReset?.();
         });
       } else {
-        let holdTimer = null;
-        let held = false;
-        const stopHold = () => {
-          if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-          if (held) {
-            this.handlers.onSquadOrbitHold?.(0);
-          }
-        };
-        ob.addEventListener('pointerdown', (ev) => {
-          if (ev.button !== 0) return;
-          held = false;
-          holdTimer = setTimeout(() => {
-            held = true;
-            this.handlers.onSquadOrbitHold?.(dir);
-          }, 220);
-        });
-        ob.addEventListener('pointerup', stopHold);
-        ob.addEventListener('pointerleave', stopHold);
-        ob.addEventListener('pointercancel', stopHold);
         ob.addEventListener('click', () => {
           ob.blur();
-          if (held) { held = false; return; }
           this.handlers.onUiClick?.();
-          this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 4));
+          this.handlers.onSquadOrbitStep?.(dir * (Math.PI / 2));
         });
       }
       return ob;
@@ -5886,6 +5869,123 @@ export class UIManager {
     });
     cmdCol.appendChild(endBtn);
     dock.appendChild(cmdCol);
+  }
+
+  /**
+   * Compact clickable "Fire Support" beacon in top-left corner of #cv-wrap during SquadCam
+   * whenever >= 1 HQ fire-support asset (cruise missile / artillery / satellite) is ready.
+   * Zero overlap with #assault-weapon-dock, #map-corner-cam, #minimap, or #hq-strip across 1280x720..1920x1080.
+   */
+  _renderSquadHqBeacon(state, uiState) {
+    const wrap = this._el('squad-hq-beacon-wrap');
+    if (!wrap) return;
+    const canShowCtx = Boolean(
+      state &&
+      !state.over &&
+      state.activeTeam === 'player' &&
+      !uiState?.aiRunning &&
+      !uiState?.cinemaDemoActive &&
+      uiState?.squadCamActive
+    );
+    if (!canShowCtx) {
+      wrap.classList.add('hidden');
+      wrap.innerHTML = '';
+      this._lastHqBeaconSig = '';
+      if (uiState) uiState.squadHqPickerOpen = false;
+      return;
+    }
+
+    const lang = state.lang || this.lang || 'ru';
+    const playerHq = (state.units || []).find((u) => u && u.team === 'player' && u.typeId === 'hq_bunker');
+    const commsOnline =
+      !playerHq ||
+      (playerHq.alive && playerHq.hp >= Math.ceil((playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * (GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5)));
+    const hommHq = getHommHqState(state);
+
+    const readyDefs = [];
+    if (commsOnline && hommHq.ordersLeft >= 1) {
+      for (const def of Object.values(HQ_SUPPORT)) {
+        const slot = state.hqSupport?.player?.[def.id] || { charges: 0, cooldownLeft: 0 };
+        const cost = getHqOrderCost(def.id);
+        const canUse =
+          hommHq.supplyPoints >= cost &&
+          slot.charges > 0 &&
+          (slot.cooldownLeft || 0) === 0 &&
+          (typeof uiState.canUseHq === 'function' ? uiState.canUseHq(def.id) : true);
+        if (canUse) {
+          readyDefs.push({ def, charges: slot.charges, cost });
+        }
+      }
+    }
+
+    if (readyDefs.length === 0) {
+      wrap.classList.add('hidden');
+      wrap.innerHTML = '';
+      this._lastHqBeaconSig = '';
+      if (uiState) uiState.squadHqPickerOpen = false;
+      return;
+    }
+
+    const pickerOpen = Boolean(uiState.squadHqPickerOpen);
+    const sig = `${lang}|${readyDefs.map((r) => `${r.def.id}:${r.charges}:${r.cost}`).join(',')}|${pickerOpen ? 1 : 0}`;
+    if (sig === this._lastHqBeaconSig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
+      return;
+    }
+    this._lastHqBeaconSig = sig;
+    wrap.classList.remove('hidden');
+    wrap.innerHTML = '';
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btn-squad-hq-beacon';
+    btn.className = `squad-hq-beacon-btn${pickerOpen ? ' is-open' : ''}`;
+    btn.setAttribute('aria-expanded', pickerOpen ? 'true' : 'false');
+    btn.setAttribute('title', t(lang, 'squad_hq.beacon_tip', { n: readyDefs.length }));
+    btn.innerHTML = `${ASSAULT_SVG.fireSupport}<span class="squad-hq-lbl">${t(lang, 'squad_hq.beacon_label')}</span><span class="squad-hq-count">${readyDefs.length}</span>`;
+    btn.addEventListener('click', () => {
+      btn.blur();
+      this.handlers.onUiClick?.();
+      uiState.squadHqPickerOpen = !uiState.squadHqPickerOpen;
+      const strip = this._el('hq-strip');
+      if (strip) {
+        strip.classList.remove('hq-strip-attention');
+        void strip.offsetWidth;
+        strip.classList.add('hq-strip-attention');
+        if (this._hqStripAttnTimer) clearTimeout(this._hqStripAttnTimer);
+        this._hqStripAttnTimer = setTimeout(() => strip.classList.remove('hq-strip-attention'), 1600);
+      }
+      this._lastHqBeaconSig = '';
+      this._renderSquadHqBeacon(state, uiState);
+    });
+    wrap.appendChild(btn);
+
+    if (pickerOpen) {
+      const picker = document.createElement('div');
+      picker.id = 'squad-hq-picker';
+      picker.className = 'squad-hq-picker';
+      picker.setAttribute('role', 'menu');
+      const hdr = document.createElement('div');
+      hdr.className = 'squad-hq-picker-hdr';
+      hdr.textContent = t(lang, 'squad_hq.picker_title');
+      picker.appendChild(hdr);
+      for (const item of readyDefs) {
+        const ib = document.createElement('button');
+        ib.type = 'button';
+        ib.id = `btn-squad-hq-pick-${item.def.id}`;
+        ib.className = 'squad-hq-pick-btn';
+        ib.setAttribute('role', 'menuitem');
+        ib.setAttribute('title', t(lang, `hq.${item.def.id}.tooltip`));
+        ib.innerHTML = `<span class="squad-hq-pick-name">${t(lang, item.def.nameKey)}</span><span class="squad-hq-pick-meta">×${item.charges}</span>`;
+        ib.addEventListener('click', () => {
+          ib.blur();
+          uiState.squadHqPickerOpen = false;
+          this.handlers.onUiClick?.();
+          this.handlers.onActivateHq?.(item.def.id);
+        });
+        picker.appendChild(ib);
+      }
+      wrap.appendChild(picker);
+    }
   }
 
   hideCombatPreview() {

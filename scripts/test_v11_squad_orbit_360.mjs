@@ -113,23 +113,43 @@ async function main() {
         return Boolean((etType === 'building' || etType === 'urban_block') && !(et.x === u.x && et.y === u.y));
       };
 
-      // ── 1. Dock Buttons ⟲ / ⟳: full 8×45° = 360° circle across ±π on street (2,8) & garrison (1,6) ──
+      // ── 1. Dock Buttons ⟲ / ⟳: strict 4×90° = 360° locked sectors (90° -> 180° -> 270° -> 0°) without bounce! ──
       let btnClipCount = 0;
       const btnAngles = [];
+      const btnViewYaws = [];
+      let bounceDetected = false;
       const rightBtn = document.getElementById('btn-squad-orbit-right');
       const leftBtn = document.getElementById('btn-squad-orbit-left');
       const resetBtn = document.getElementById('btn-squad-orbit-reset');
-      for (let i = 0; i < 8; i++) {
+      const angDiff = (a, b) => {
+        let d = (a - b) % 360;
+        if (d > 180) d -= 360;
+        if (d < -180) d += 360;
+        return Math.abs(d);
+      };
+      const baseViewYaw = r3d.getSquadCamTelemetry().actualViewYawDeg;
+      for (let i = 0; i < 4; i++) {
         rightBtn.click();
-        stepCam(24, 40);
+        stepCam(28, 40);
         if (isClipping(ass)) btnClipCount++;
-        btnAngles.push(r3d.getSquadCamTelemetry().orbitDeg);
+        const tNow = r3d.getSquadCamTelemetry();
+        btnAngles.push(tNow.orbitDeg);
+        btnViewYaws.push(tNow.actualViewYawDeg);
+        // Verify camera stays locked in this sector over 12 extra frames (ZERO bounce back to 0°!)
+        stepCam(12, 40);
+        const tAfterHold = r3d.getSquadCamTelemetry();
+        if (tAfterHold.orbitDeg !== tNow.orbitDeg || angDiff(tAfterHold.actualViewYawDeg, tNow.actualViewYawDeg) > 2) {
+          bounceDetected = true;
+        }
+        // For 90°, 180°, and 270°, actual camera view direction MUST deviate >= 60° from base 0° view (no 86° wall bounce-back!)
+        if (tNow.orbitDeg !== 0 && angDiff(tNow.actualViewYawDeg, baseViewYaw) < 60) {
+          bounceDetected = true;
+        }
       }
       const btnBlurOk = document.activeElement?.id !== 'btn-squad-orbit-right';
       const afterFull360Deg = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Test ⟲ left 2 steps (-90°), then Reset behind back
-      leftBtn.click();
+      // Test ⟲ left 1 step (270°), then Reset ◎ behind back (0°)
       leftBtn.click();
       stepCam(24, 40);
       const degBeforeReset = r3d.getSquadCamTelemetry().orbitDeg;
@@ -137,51 +157,53 @@ async function main() {
       stepCam(28, 40);
       const degAfterReset = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Also test full 8×45° circle inside garrison building (1,6) -> strictly 0 clipping!
+      // Also test full 4×90° sectors inside garrison building (1,6) -> strictly 0 clipping & 0 bounce!
       ass.x = 1; ass.y = 6;
       stepCam(24, 40);
       let garClipCount = 0;
-      for (let i = 0; i < 8; i++) {
+      const garAngles = [];
+      for (let i = 0; i < 4; i++) {
         rightBtn.click();
-        stepCam(20, 40);
+        stepCam(24, 40);
         if (isClipping(ass)) garClipCount++;
+        garAngles.push(r3d.getSquadCamTelemetry().orbitDeg);
       }
       resetBtn.click();
       stepCam(24, 40);
       ass.x = 2; ass.y = 8;
       stepCam(28, 40);
 
-      // ── 2. Hotkeys Q / E: short 45° tap + hold spin + keyup stop ──
+      // ── 2. Hotkeys Q / E: discrete 90° step only, repeat hold-spin strictly disabled! ──
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', repeat: false, bubbles: true, cancelable: true }));
-      stepCam(18, 40);
+      stepCam(22, 40);
       const degAfterKeyE = r3d.getSquadCamTelemetry().orbitDeg;
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyQ', key: 'q', repeat: false, bubbles: true, cancelable: true }));
-      stepCam(18, 40);
+      stepCam(22, 40);
       const degAfterKeyQ = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Hold spin via repeat keydown -> advances continuously, stops cleanly on keyup
+      // Repeat keydown MUST NOT spin or drift camera!
       window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyE', key: 'e', repeat: true, bubbles: true, cancelable: true }));
       stepCam(15, 40);
-      const degDuringHold = r3d.getSquadCamTelemetry().orbitDeg;
+      const degDuringRepeat = r3d.getSquadCamTelemetry().orbitDeg;
       window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyE', key: 'e', bubbles: true }));
-      stepCam(24, 40);
+      stepCam(12, 40);
       const holdStoppedOff = r3d._squadCam?.orbitHoldDir || 0;
       const eHoldSettled = r3d.getSquadCamTelemetry().eye.slice();
       stepCam(8, 40);
       const eHoldCheck = r3d.getSquadCamTelemetry().eye;
       const postHoldDrift = +Math.hypot(eHoldCheck[0] - eHoldSettled[0], eHoldCheck[1] - eHoldSettled[1], eHoldCheck[2] - eHoldSettled[2]).toFixed(5);
 
-      // ── 3. RMB Drag full 360° + zero zoom change + zero hover drift after mouseup ──
+      // ── 3. RMB Drag full 360° (4×90° snaps) + zero zoom change + zero hover drift after mouseup ──
       const cv = document.getElementById('game-canvas') || document.querySelector('#cv-wrap canvas');
       resetBtn.click();
       stepCam(24, 40);
       let rmbClipCount = 0;
       cv.dispatchEvent(new MouseEvent('mousedown', { clientX: 640, clientY: 360, button: 2, buttons: 2, bubbles: true, cancelable: true }));
       let curX = 640;
-      for (let sIdx = 0; sIdx < 16; sIdx++) {
-        curX -= 46; // ~736px total drag -> > 360° orbit!
+      for (let sIdx = 0; sIdx < 8; sIdx++) {
+        curX -= 42; // ~336px total drag -> full 4×90° snaps
         cv.dispatchEvent(new MouseEvent('mousemove', { clientX: curX, clientY: 360 + (sIdx % 2 === 0 ? 18 : -18), button: 2, buttons: 2, bubbles: true, cancelable: true }));
-        stepCam(6, 40);
+        stepCam(8, 40);
         if (isClipping(ass)) rmbClipCount++;
       }
       window.dispatchEvent(new MouseEvent('mouseup', { clientX: curX, clientY: 360, button: 2, buttons: 0, bubbles: true }));
@@ -221,11 +243,11 @@ async function main() {
       loop.cycleActiveUnit();
       const offAfterTab = r3d.getSquadCamTelemetry().orbitDeg;
 
-      // Re-select ass, orbit -135°, start march -> yawOffset resets immediately to 0!
+      // Re-select ass, orbit -90° (270°), start march -> orbitSector resets immediately to 0!
       loop.selectUnitById(ass.uid, { noCamera: true, silent: true });
       loop.enterSquadCam(ass.uid, { silent: true });
       if (r3d._squadCam) { r3d._squadCam.phase = 'active'; r3d._squadCam.elapsedMs = 450; }
-      loop.renderer.orbit3D(-Math.PI * 0.75, 0);
+      loop.renderer.orbit3D(-Math.PI * 0.5, 0);
       stepCam(12, 40);
       const offBeforeMove = r3d.getSquadCamTelemetry().orbitDeg;
       r3d.startUnitMarch3D(ass, [{ x: 2, y: 8 }, { x: 2, y: 7 }], 'foot', s, {});
@@ -308,9 +330,9 @@ async function main() {
         loop.renderer.resetSquadCamOrbit();
         // Snap camera smoothly to new tile and refresh cutaway
         stepCam(24, 40);
-        for (let sec = 0; sec < 8; sec++) {
+        for (let sec = 0; sec < 4; sec++) {
           if (sec > 0) {
-            loop.renderer.orbit3D(Math.PI / 4, 0);
+            loop.renderer.orbit3D(Math.PI / 2, 0);
             // Audit intermediate transition frames (not just final settled angle!)
             for (let sub = 0; sub < 6; sub++) {
               stepCam(3, 40);
@@ -325,7 +347,7 @@ async function main() {
                   clipFindings.push({
                     tile: `${at.x},${at.y}`,
                     kind: at.kind,
-                    secDeg: sec * 45,
+                    secDeg: sec * 90,
                     phase: `mid_${sub}`,
                     eyeTile: `${midChk.etx},${midChk.ety}`,
                     eye: midTel.eye.map((v) => +v.toFixed(2)),
@@ -338,7 +360,7 @@ async function main() {
                   edgeFindings.push({
                     tile: `${at.x},${at.y}`,
                     kind: at.kind,
-                    secDeg: sec * 45,
+                    secDeg: sec * 90,
                     phase: `mid_${sub}`,
                     bldg: `${midChk.edgeGraze.bx},${midChk.edgeGraze.by}`,
                     distToWall: midChk.edgeGraze.distToWall,
@@ -359,7 +381,7 @@ async function main() {
               clipFindings.push({
                 tile: `${at.x},${at.y}`,
                 kind: at.kind,
-                secDeg: sec * 45,
+                secDeg: sec * 90,
                 phase: 'settled',
                 eyeTile: `${chk.etx},${chk.ety}`,
                 eye: tel.eye.map((v) => +v.toFixed(2)),
@@ -373,7 +395,7 @@ async function main() {
               edgeFindings.push({
                 tile: `${at.x},${at.y}`,
                 kind: at.kind,
-                secDeg: sec * 45,
+                secDeg: sec * 90,
                 phase: 'settled',
                 bldg: `${chk.edgeGraze.bx},${chk.edgeGraze.by}`,
                 distToWall: chk.edgeGraze.distToWall,
@@ -423,17 +445,53 @@ async function main() {
       loop.renderer.resetSquadCamOrbit();
       stepCam(18, 40);
 
+      // ── 4D. Clickable "Fire Support" Beacon in SquadCam (hidden when 0 ready, visible + clickable when ready) ──
+      if (!s.hqSupport) s.hqSupport = {};
+      if (!s.hqSupport.player) s.hqSupport.player = {};
+      for (const k of ['hq_satellite', 'hq_artillery', 'hq_missile']) {
+        s.hqSupport.player[k] = { charges: 0, cooldownLeft: 0 };
+      }
+      loop.ui.updateHud(s, loop.uiState);
+      const beaconHiddenWhenEmpty = Boolean(document.getElementById('squad-hq-beacon-wrap')?.classList.contains('hidden'));
+
+      s.hqSupport.player.hq_artillery = { charges: 2, cooldownLeft: 0 };
+      s.hqSupport.player.hq_missile = { charges: 1, cooldownLeft: 0 };
+      if (s.hommHq) {
+        s.hommHq.ordersLeft = 1;
+        s.hommHq.supplyPoints = Math.max(s.hommHq.supplyPoints || 0, 120);
+      }
+      loop.ui.updateHud(s, loop.uiState);
+      const bBtn = document.getElementById('btn-squad-hq-beacon');
+      const beaconVisibleWhenReady = Boolean(bBtn && !document.getElementById('squad-hq-beacon-wrap')?.classList.contains('hidden'));
+      const beaconHasSvg = Boolean(bBtn?.querySelector('svg'));
+      const beaconCountText = bBtn?.querySelector('.squad-hq-count')?.textContent?.trim() || '';
+      bBtn?.click();
+      const beaconBlurOk = document.activeElement !== bBtn;
+      const pickerVisibleAfterClick = Boolean(document.getElementById('squad-hq-picker'));
+      const pickerItemCount = document.querySelectorAll('#squad-hq-picker .squad-hq-pick-btn').length;
+      const hqStripAttentionActive = Boolean(document.getElementById('hq-strip')?.classList.contains('hq-strip-attention'));
+      document.getElementById('btn-squad-hq-pick-hq_missile')?.click();
+      const armedModeAfterPick = s.activeActionMode;
+      s.activeActionMode = 'normal';
+      loop.enterSquadCam(ass.uid, { silent: true, noDiveSfx: true });
+      if (r3d._squadCam) { r3d._squadCam.phase = 'active'; r3d._squadCam.elapsedMs = 450; }
+      loop.uiState.squadHqPickerOpen = false;
+      loop.ui.updateHud(s, loop.uiState);
+
       return {
         btnClipCount,
         btnAngles,
+        btnViewYaws,
+        bounceDetected,
         btnBlurOk,
         afterFull360Deg,
         degBeforeReset,
         degAfterReset,
         garClipCount,
+        garAngles,
         degAfterKeyE,
         degAfterKeyQ,
-        degDuringHold,
+        degDuringRepeat,
         holdStoppedOff,
         postHoldDrift,
         rmbClipCount,
@@ -457,21 +515,33 @@ async function main() {
         edgeFindings,
         cornerPickOkCount,
         cornerPickMisses,
-        combatFxClipCount
+        combatFxClipCount,
+        beaconHiddenWhenEmpty,
+        beaconVisibleWhenReady,
+        beaconHasSvg,
+        beaconCountText,
+        beaconBlurOk,
+        pickerVisibleAfterClick,
+        pickerItemCount,
+        hqStripAttentionActive,
+        armedModeAfterPick
       };
     });
 
     console.log('[ORBIT 360 REPORT]', JSON.stringify(orbitReport));
     if (
       orbitReport.btnClipCount !== 0 ||
+      JSON.stringify(orbitReport.btnAngles) !== '[90,180,270,0]' ||
+      orbitReport.bounceDetected ||
       !orbitReport.btnBlurOk ||
-      Math.abs(orbitReport.afterFull360Deg) > 1 ||
-      Math.abs(orbitReport.degBeforeReset + 90) > 2 ||
+      orbitReport.afterFull360Deg !== 0 ||
+      orbitReport.degBeforeReset !== 270 ||
       orbitReport.degAfterReset !== 0 ||
       orbitReport.garClipCount !== 0 ||
-      Math.abs(orbitReport.degAfterKeyE - 45) > 2 ||
-      Math.abs(orbitReport.degAfterKeyQ) > 2 ||
-      Math.abs(orbitReport.degDuringHold) < 20 ||
+      JSON.stringify(orbitReport.garAngles) !== '[90,180,270,0]' ||
+      orbitReport.degAfterKeyE !== 90 ||
+      orbitReport.degAfterKeyQ !== 0 ||
+      orbitReport.degDuringRepeat !== 0 ||
       orbitReport.holdStoppedOff !== 0 ||
       orbitReport.postHoldDrift > 0.005 ||
       orbitReport.rmbClipCount !== 0 ||
@@ -480,17 +550,26 @@ async function main() {
       orbitReport.maxHoverDrift > 0.001 ||
       orbitReport.maxYawOsc > 0.001 ||
       orbitReport.maxPitchOsc > 0.01 ||
-      Math.abs(orbitReport.offBeforeTab - 90) > 2 ||
+      orbitReport.offBeforeTab !== 90 ||
       orbitReport.offAfterTab !== 0 ||
-      Math.abs(orbitReport.offBeforeMove + 135) > 2 ||
+      orbitReport.offBeforeMove !== 270 ||
       orbitReport.offAfterMove !== 0 ||
       orbitReport.totalClipCount !== 0 ||
       orbitReport.totalForeignBldgCount !== 0 ||
       orbitReport.totalEdgeGrazeCount !== 0 ||
       orbitReport.cornerPickMisses.length > 0 ||
-      orbitReport.combatFxClipCount !== 0
+      orbitReport.combatFxClipCount !== 0 ||
+      !orbitReport.beaconHiddenWhenEmpty ||
+      !orbitReport.beaconVisibleWhenReady ||
+      !orbitReport.beaconHasSvg ||
+      Number(orbitReport.beaconCountText) < 2 ||
+      !orbitReport.beaconBlurOk ||
+      !orbitReport.pickerVisibleAfterClick ||
+      orbitReport.pickerItemCount < 2 ||
+      !orbitReport.hqStripAttentionActive ||
+      orbitReport.armedModeAfterPick !== 'hq_missile'
     ) {
-      throw new Error(`360° orbit verification failed: ${JSON.stringify(orbitReport)}`);
+      throw new Error(`90° orbit / HQ beacon verification failed: ${JSON.stringify(orbitReport)}`);
     }
 
     // ── 5. HUD Layout & RU/EN Tooltip Parity across 1280×720, 1440×900, 1920×1080 ──
@@ -521,20 +600,28 @@ async function main() {
           loop.ui.lang = lang;
           loop.ui.updateHud(s, loop.uiState);
           const dock = document.getElementById('assault-weapon-dock');
+          const beacon = document.getElementById('btn-squad-hq-beacon');
           const bL = document.getElementById('btn-squad-orbit-left');
           const bR = document.getElementById('btn-squad-orbit-right');
           const bC = document.getElementById('btn-squad-orbit-reset');
           const dr = dock?.getBoundingClientRect();
-          const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'side-panel'];
+          const br = beacon?.getBoundingClientRect();
+          const obstacles = ['top-bar', 'bottom-bar', 'center-ability-bar', 'selected-unit-card', 'minimap', 'hq-bar', 'hq-strip', 'side-panel', 'map-corner-cam'];
           const overlaps = [];
+          const beaconOverlaps = [];
           for (const oid of obstacles) {
             const el = document.getElementById(oid);
             if (!el || el.classList.contains('hidden')) continue;
             const cs = getComputedStyle(el);
             if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity) < 0.05) continue;
-            if (rectsOverlap(dr, el.getBoundingClientRect())) overlaps.push(oid);
+            const er = el.getBoundingClientRect();
+            if (rectsOverlap(dr, er)) overlaps.push(oid);
+            if (br && rectsOverlap(br, er)) beaconOverlaps.push(oid);
           }
+          if (br && rectsOverlap(dr, br)) beaconOverlaps.push('assault-weapon-dock');
           const clipped = !dr || dr.top < 0 || dr.left < 0 || dr.right > window.innerWidth + 1 || dr.bottom > window.innerHeight + 1;
+          const beaconClipped = !br || br.width < 40 || br.top < 0 || br.left < 0 || br.right > window.innerWidth + 1 || br.bottom > window.innerHeight + 1;
+          const beaconLabel = beacon?.querySelector('.squad-hq-lbl')?.textContent?.trim() || '';
           return {
             lang,
             dockHeight: dr ? Math.round(dr.height) : 0,
@@ -542,6 +629,9 @@ async function main() {
             leftTip: bL?.getAttribute('title') || '',
             resetTip: bC?.getAttribute('title') || '',
             rightTip: bR?.getAttribute('title') || '',
+            beaconLabel,
+            beaconOverlaps,
+            beaconClipped,
             overlaps,
             clipped
           };
@@ -558,10 +648,13 @@ async function main() {
           !c.allBtnsVisible ||
           !c.leftTip || !c.resetTip || !c.rightTip ||
           c.leftTip.includes('squad_dock.') ||
+          !c.beaconLabel || c.beaconLabel.includes('squad_hq.') ||
           c.overlaps.length > 0 ||
-          c.clipped
+          c.clipped ||
+          c.beaconOverlaps.length > 0 ||
+          c.beaconClipped
         ) {
-          throw new Error(`Orbit dock layout/i18n failed at ${lc.vp.width}x${lc.vp.height} ${lng}: ${JSON.stringify(c)}`);
+          throw new Error(`Orbit dock / HQ beacon layout/i18n failed at ${lc.vp.width}x${lc.vp.height} ${lng}: ${JSON.stringify(c)}`);
         }
       }
     }
