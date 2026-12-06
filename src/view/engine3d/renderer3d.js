@@ -202,6 +202,13 @@ export class Renderer3D {
     this._overlaySig = '';
     this._destroyedBridges = new Set();
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
+    this._unitSquadBodyYaw = new Map(); // uid -> visual full-squad body yaw (decoupled from SquadCam anchor!)
+    this._unitEntrenchBlend = new Map(); // uid -> smooth 0..1 persistent defensive crouch blend
+    this._defendAnimCount = 0;
+    this._emergencyLightActiveCount = 0;
+    this._shAtmoAshCount = 0;
+    this._activeSmokeTileBillboards = 0;
+    this._squadSoldierDiag = Array.from({ length: 7 }, () => ({ active: false, worldYaw: 0, scY: 1 }));
     this._unitTurretSlew = new Map(); // uid -> { fromYaw, toYaw, elapsed, duration } pre-fire turret rotation
     this._unitHullSlew = new Map(); // uid -> { fromYaw, toYaw, curYaw, elapsed, duration } pre-fire hull/squad rotation
     this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
@@ -221,16 +228,40 @@ export class Renderer3D {
     this._scratchRoofCoverPoses = Array.from({ length: 7 }, () => ({
       wx: 0, wy: 0, wz: 0, yaw: 0, pitch: 0, roll: 0, scale: 0, scaleY: 0, hidden: true, isSprinting: false
     }));
-    // Localized ground-hugging ash-grey smoke tile puff layout (frozen, 0 GC in render())
+    // Multi-layered asymmetric volumetric smoke screen layout (18 puffs from asphalt y=0.14m up to ~2.68m crown, ~3.0m peak; 0 GC!)
     this._smokeTilePuffLayout = Object.freeze([
-      Object.freeze({ ox: -0.26, oy: 0.22, oz: -0.22, sz: 1.08, a: 0.42, spd: 0.26, ph: 0.2 }),
-      Object.freeze({ ox:  0.26, oy: 0.26, oz:  0.22, sz: 1.14, a: 0.40, spd: -0.22, ph: 1.1 }),
-      Object.freeze({ ox: -0.22, oy: 0.34, oz:  0.24, sz: 1.18, a: 0.38, spd: 0.20, ph: 2.0 }),
-      Object.freeze({ ox:  0.24, oy: 0.38, oz: -0.22, sz: 1.16, a: 0.38, spd: -0.21, ph: 2.9 }),
-      Object.freeze({ ox:  0.00, oy: 0.42, oz:  0.00, sz: 1.38, a: 0.44, spd: 0.14, ph: 3.7 }),
-      Object.freeze({ ox: -0.14, oy: 0.64, oz:  0.14, sz: 1.24, a: 0.36, spd: -0.18, ph: 4.5 }),
-      Object.freeze({ ox:  0.14, oy: 0.80, oz: -0.12, sz: 1.18, a: 0.32, spd: 0.16, ph: 5.4 })
+      // Tier 0: Ground-hugging dense dark-charcoal blanket (y = 0.14..0.52m, wide asymmetric street coverage)
+      Object.freeze({ ox: -0.74, oy: 0.16, oz: -0.48, sz: 1.78, a: 0.74, sh: 0.19, spd:  0.19, ph: 0.15, dw: 0.08 }),
+      Object.freeze({ ox:  0.68, oy: 0.18, oz:  0.54, sz: 1.94, a: 0.76, sh: 0.21, spd: -0.17, ph: 0.85, dw: 0.08 }),
+      Object.freeze({ ox: -0.42, oy: 0.24, oz:  0.66, sz: 2.18, a: 0.72, sh: 0.22, spd:  0.15, ph: 1.55, dw: 0.09 }),
+      Object.freeze({ ox:  0.56, oy: 0.28, oz: -0.62, sz: 1.88, a: 0.70, sh: 0.20, spd: -0.16, ph: 2.20, dw: 0.09 }),
+      Object.freeze({ ox:  0.04, oy: 0.34, oz: -0.06, sz: 2.36, a: 0.78, sh: 0.18, spd:  0.11, ph: 2.85, dw: 0.07 }),
+      Object.freeze({ ox: -0.82, oy: 0.46, oz:  0.12, sz: 1.62, a: 0.68, sh: 0.24, spd: -0.18, ph: 3.45, dw: 0.10 }),
+      // Tier 1: Thick mid-level asymmetric street-blocking smoke wall (y = 0.74..1.58m)
+      Object.freeze({ ox:  0.78, oy: 0.74, oz: -0.18, sz: 2.04, a: 0.70, sh: 0.24, spd:  0.14, ph: 4.05, dw: 0.13 }),
+      Object.freeze({ ox: -0.52, oy: 0.88, oz: -0.56, sz: 2.42, a: 0.72, sh: 0.26, spd: -0.13, ph: 4.65, dw: 0.14 }),
+      Object.freeze({ ox:  0.22, oy: 1.02, oz:  0.48, sz: 2.58, a: 0.70, sh: 0.25, spd:  0.12, ph: 5.20, dw: 0.15 }),
+      Object.freeze({ ox: -0.14, oy: 1.18, oz: -0.10, sz: 2.68, a: 0.74, sh: 0.23, spd: -0.10, ph: 5.75, dw: 0.14 }),
+      Object.freeze({ ox:  0.64, oy: 1.32, oz:  0.34, sz: 2.12, a: 0.64, sh: 0.28, spd:  0.15, ph: 0.48, dw: 0.16 }),
+      Object.freeze({ ox: -0.68, oy: 1.44, oz:  0.38, sz: 2.26, a: 0.62, sh: 0.27, spd: -0.14, ph: 1.18, dw: 0.16 }),
+      Object.freeze({ ox:  0.18, oy: 1.56, oz: -0.54, sz: 1.92, a: 0.60, sh: 0.30, spd:  0.13, ph: 1.92, dw: 0.17 }),
+      // Tier 2: Tall ragged drifting upper plumes (~1.86..2.68m center -> ~3.0m volumetric crown)
+      Object.freeze({ ox: -0.34, oy: 1.88, oz: -0.22, sz: 2.48, a: 0.56, sh: 0.29, spd: -0.11, ph: 2.58, dw: 0.22 }),
+      Object.freeze({ ox:  0.46, oy: 2.04, oz:  0.16, sz: 2.72, a: 0.52, sh: 0.31, spd:  0.10, ph: 3.22, dw: 0.24 }),
+      Object.freeze({ ox: -0.06, oy: 2.26, oz:  0.34, sz: 2.94, a: 0.48, sh: 0.33, spd: -0.09, ph: 3.92, dw: 0.26 }),
+      Object.freeze({ ox:  0.32, oy: 2.48, oz: -0.28, sz: 2.38, a: 0.44, sh: 0.35, spd:  0.11, ph: 4.58, dw: 0.28 }),
+      Object.freeze({ ox: -0.44, oy: 2.66, oz:  0.04, sz: 2.18, a: 0.40, sh: 0.37, spd: -0.10, ph: 5.38, dw: 0.30 })
     ]);
+    // Pre-allocated 162-slot smoke-tile billboard pool (9 simultaneous smoke tiles * 18 layers, ZERO hot-loop GC!)
+    this._smokeTileSlots = Array.from({ length: 162 }, () => ({
+      billboard: true,
+      x: 0, y: 0, z: 0,
+      size: 2.0,
+      quadIdx: 0,
+      r: 0.24, g: 0.25, b: 0.27, a: 0.65,
+      rot: 0,
+      additive: false
+    }));
     this._frameCounter = 0;
     this._actionTimingTelemetry = {
       lastActionKind: null,
@@ -363,29 +394,31 @@ export class Renderer3D {
       [0, -4], [2, -3], [-2, -3], [3, -1], [-3, -1],
       [1, -1], [-1, -1], [0, -1], [1, 1], [-1, 1]
     ];
-    // Pre-allocated 36-slot Silent Hill street atmosphere pool (22 ash + 4 embers + 10 low street smoke wisps — ZERO hot-loop GC!)
+    // Pre-allocated 54-slot Silent Hill street atmosphere pool (36 ash/dust + 6 embers + 12 low street mist wisps — ZERO GC!)
     this._shAtmoSlots = [];
-    for (let si = 0; si < 36; si++) {
-      const kind = si < 22 ? 0 : (si < 26 ? 1 : 2); // 0=ash, 1=ember, 2=low street smoke
+    for (let si = 0; si < 54; si++) {
+      const kind = si < 36 ? 0 : (si < 42 ? 1 : 2); // 0=ash/fine dust, 1=ember, 2=low street smoke/mist
       const h1 = ((si * 2654435761) >>> 0) / 4294967296;
       const h2 = (((si + 17) * 1597334677) >>> 0) / 4294967296;
       const h3 = (((si + 53) * 2246822519) >>> 0) / 4294967296;
+      const isFineDust = kind === 0 && (si % 3 === 0);
       this._shAtmoSlots.push({
         billboard: true,
         _kind: kind,
-        _ox: (h1 - 0.5) * 14.0,
-        _oy: kind === 2 ? (0.18 + h2 * 0.42) : (0.55 + h2 * 4.1),
-        _oz: (h3 - 0.5) * 14.0,
+        _fineDust: isFineDust,
+        _ox: (h1 - 0.5) * 13.5,
+        _oy: kind === 2 ? (0.16 + h2 * 0.46) : (0.40 + h2 * 4.2),
+        _oz: (h3 - 0.5) * 13.5,
         _phase: h1 * Math.PI * 2,
-        _spd: kind === 0 ? (0.78 + h2 * 0.55) : (kind === 1 ? (1.35 + h2 * 0.70) : (0.20 + h2 * 0.18)),
+        _spd: kind === 0 ? (isFineDust ? (0.42 + h2 * 0.36) : (0.68 + h2 * 0.52)) : (kind === 1 ? (1.15 + h2 * 0.68) : (0.18 + h2 * 0.18)),
         x: 0,
         y: 0,
         z: 0,
-        size: kind === 0 ? (0.045 + h3 * 0.045) : (kind === 1 ? (0.07 + h3 * 0.04) : (1.85 + h3 * 0.85)),
+        size: kind === 0 ? (isFineDust ? (0.026 + h3 * 0.020) : (0.048 + h3 * 0.046)) : (kind === 1 ? (0.062 + h3 * 0.036) : (1.95 + h3 * 0.90)),
         quadIdx: kind === 1 ? 3 : 0,
-        r: kind === 0 ? 0.74 : (kind === 1 ? 1.0 : 0.62),
-        g: kind === 0 ? 0.73 : (kind === 1 ? 0.46 : 0.63),
-        b: kind === 0 ? 0.72 : (kind === 1 ? 0.12 : 0.66),
+        r: kind === 0 ? 0.74 : (kind === 1 ? 1.0 : 0.48),
+        g: kind === 0 ? 0.74 : (kind === 1 ? 0.46 : 0.50),
+        b: kind === 0 ? 0.76 : (kind === 1 ? 0.12 : 0.54),
         a: 0,
         rot: h2 * Math.PI * 2,
         additive: kind === 1
@@ -845,6 +878,12 @@ export class Renderer3D {
     this.cache?.deleteKey?.('ov:attackTargets');
     this._destroyedBridges.clear();
     this._unitAimYaw.clear();
+    this._unitSquadBodyYaw?.clear?.();
+    this._unitEntrenchBlend?.clear?.();
+    this._defendAnimCount = 0;
+    this._emergencyLightActiveCount = 0;
+    this._shAtmoAshCount = 0;
+    this._activeSmokeTileBillboards = 0;
     this._unitTurretSlew.clear();
     this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
@@ -3574,9 +3613,42 @@ export class Renderer3D {
       if (isSupRef) {
         squadStance = 'suppressed';
         stanceCrouchLevel = 1.0;
+      } else if (uRef.entrenched) {
+        squadStance = 'defending';
+        stanceCrouchLevel = 0.82;
       } else if (uHpRatioRef <= 0.45) {
         squadStance = 'low_hp';
         stanceCrouchLevel = 0.65;
+      }
+    }
+    let diagCount = 0;
+    let diagMinScY = Infinity;
+    let diagSumScY = 0;
+    let diagSinSum = 0;
+    let diagCosSum = 0;
+    const diagArr = this._squadSoldierDiag;
+    if (Array.isArray(diagArr)) {
+      for (let di = 0; di < diagArr.length; di++) {
+        const d = diagArr[di];
+        if (!d || !d.active) continue;
+        diagCount++;
+        if (d.scY < diagMinScY) diagMinScY = d.scY;
+        diagSumScY += d.scY;
+        diagSinSum += Math.sin(d.worldYaw);
+        diagCosSum += Math.cos(d.worldYaw);
+      }
+    }
+    const diagMeanYaw = diagCount > 0 ? Math.atan2(diagSinSum, diagCosSum) : 0;
+    let diagMaxYawSpread = 0;
+    if (diagCount > 0 && Array.isArray(diagArr)) {
+      for (let di = 0; di < diagArr.length; di++) {
+        const d = diagArr[di];
+        if (!d || !d.active) continue;
+        let diff = d.worldYaw - diagMeanYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const ad = Math.abs(diff);
+        if (ad > diagMaxYawSpread) diagMaxYawSpread = ad;
       }
     }
     return {
@@ -3628,6 +3700,28 @@ export class Renderer3D {
       fogStart: +(this._shLastFogStart || 0).toFixed(2),
       fogEnd: +(this._shLastFogEnd || 0).toFixed(2),
       shAtmoActiveCount: this._shAtmoActiveCount || 0,
+      shAtmoAshCount: this._shAtmoAshCount || 0,
+      overheadWireCount: this._lastTerrainVisualMeta?.overheadWireCount || 0,
+      windowSmolderCount: this._lastTerrainVisualMeta?.windowSmolderCount || 0,
+      emergencyLightActiveCount: this._emergencyLightActiveCount || 0,
+      defendAnimCount: this._defendAnimCount || 0,
+      defendAnimActive: Boolean(this._unitActionAnims?.get?.(sc.unitId)?.kind === 'defend'),
+      entrenchBlend: +(this._unitEntrenchBlend?.get?.(sc.unitId) || 0).toFixed(3),
+      squadSoldiersFacing: {
+        count: diagCount,
+        meanYawRad: +diagMeanYaw.toFixed(4),
+        maxYawSpreadRad: +diagMaxYawSpread.toFixed(4),
+        minScY: diagMinScY < Infinity ? +diagMinScY.toFixed(4) : 1,
+        meanScY: diagCount > 0 ? +(diagSumScY / diagCount).toFixed(4) : 1
+      },
+      smokeScreenMeta: {
+        tileLayoutLayers: this._smokeTilePuffLayout?.length || 0,
+        maxLayoutHeightM: 2.66,
+        minLayoutSizeM: 1.62,
+        maxLayoutSizeM: 2.94,
+        activeTileBillboards: this._activeSmokeTileBillboards || 0,
+        lastCanisterMeta: this.vfx?._lastSmokeCanisterMeta || null
+      },
       shFlashCount: this._shFlashCount || 0,
       shFlashPulse: +(this._shFlashPulse || 0).toFixed(3),
       canyonFactor: +(this._canyonFactor || 0).toFixed(3),
@@ -3877,69 +3971,79 @@ export class Renderer3D {
     this._lightShaftNearFadedCount = nearFadedCount;
 
     let activeCount = 0;
+    let ashCount = 0;
     const slots = this._shAtmoSlots;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s._kind === 0) {
-        // Silent Hill slow-drifting ashen flakes blown cross-street; attenuated in central aiming corridor (0 GC, 0 clutter!)
-        s._ox += s._spd * 0.88 * dtSec;
-        s._oz += (s._spd * 0.34 + Math.sin(timeSec * 1.25 + s._phase) * 0.24) * dtSec;
-        s._oy -= 0.105 * dtSec;
-        if (s._ox > 7.0) s._ox -= 14.0;
-        if (s._oz > 7.0) s._oz -= 14.0;
-        if (s._oy < 0.35) s._oy += 4.1;
+        // Silent Hill slow-drifting ashen flakes & fine airborne dust motes inside SquadCam corridor (0 GC!)
+        s._ox += s._spd * 0.82 * dtSec;
+        s._oz += (s._spd * 0.30 + Math.sin(timeSec * 1.15 + s._phase) * 0.22) * dtSec;
+        s._oy -= (s._fineDust ? 0.068 : 0.102) * dtSec;
+        if (s._ox > 6.75) s._ox -= 13.5;
+        if (s._oz > 6.75) s._oz -= 13.5;
+        if (s._oy < 0.28) s._oy += 4.2;
         s.x = ax + s._ox;
         s.y = ay + s._oy;
         s.z = az + s._oz;
-        s.rot += 0.72 * dtSec;
+        s.rot += (s._fineDust ? 0.45 : 0.72) * dtSec;
         const rx = s.x - ex;
         const rz = s.z - ez;
         const camDist = Math.hypot(rx, s.y - ey, rz);
         const along = rx * vfx + rz * vfz;
         const perp = Math.abs(rx * vfz - rz * vfx);
-        const sightFade = (camDist < 2.8 || (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)) ? 0.20 : 1.0;
-        // Subtle dust-mote catchlight when drifting through an active oblique light shaft
+        const sightFade = camDist < 2.2
+          ? 0.12
+          : (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)
+            ? 0.48
+            : 1.0;
+        // Subtle dust-mote catchlight when drifting through an active oblique light shaft or tactical flashlight beam
         let beamLift = 1.0;
         for (let si = 0; si < shaftCount; si++) {
           const sh = shaftSlots[si];
           const dShaft = Math.hypot(s.x - (sh.x0 + sh.x1) * 0.5, s.z - (sh.z0 + sh.z1) * 0.5);
-          if (dShaft < 2.1) {
-            beamLift = 1.46;
+          if (dShaft < 2.2) {
+            beamLift = 1.52;
             break;
           }
         }
-        s.r = beamLift > 1.1 ? 0.90 : 0.76;
-        s.g = beamLift > 1.1 ? 0.87 : 0.76;
-        s.b = beamLift > 1.1 ? 0.78 : 0.78;
-        s.a = 0.38 * sightFade * beamLift * dimF;
+        if (beamLift < 1.2 && this._flashlightActive && this._flashlightPos) {
+          const dFl = Math.hypot(s.x - this._flashlightPos[0], s.z - this._flashlightPos[2]);
+          if (dFl < 4.2) beamLift = 1.40;
+        }
+        s.r = beamLift > 1.1 ? 0.90 : 0.74;
+        s.g = beamLift > 1.1 ? 0.89 : 0.75;
+        s.b = beamLift > 1.1 ? 0.84 : 0.78;
+        s.a = (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
+        ashCount++;
       } else if (s._kind === 1) {
-        // Rare dull-orange embers drifting across street every ~2.2 seconds
-        const cycle = (timeSec * 0.45 + s._phase) % 1.0;
-        if (cycle < 0.48) {
-          s._ox += s._spd * dtSec * 1.35;
-          s._oz += Math.cos(timeSec * 2.1 + s._phase) * 0.45 * dtSec;
+        // Rare dull-orange embers drifting lazily across dark street
+        const cycle = (timeSec * 0.42 + s._phase) % 1.0;
+        if (cycle < 0.54) {
+          s._ox += s._spd * dtSec * 1.25;
+          s._oz += Math.cos(timeSec * 1.9 + s._phase) * 0.42 * dtSec;
           if (s._ox > 6.5) s._ox -= 13.0;
           if (s._oz > 6.5) s._oz -= 13.0;
           if (s._oz < -6.5) s._oz += 13.0;
           s.x = ax + s._ox;
-          s.y = ay + 0.65 + Math.sin(cycle * Math.PI * 2.08) * 1.45;
+          s.y = ay + 0.58 + Math.sin((cycle / 0.54) * Math.PI) * 1.55;
           s.z = az + s._oz;
-          s.rot += 2.1 * dtSec;
-          const env = Math.sin((cycle / 0.48) * Math.PI);
+          s.rot += 1.9 * dtSec;
+          const env = Math.sin((cycle / 0.54) * Math.PI);
           const camDist = Math.hypot(s.x - ex, s.y - ey, s.z - ez);
           const rxE = s.x - ex;
           const rzE = s.z - ez;
           const alongE = rxE * vfx + rzE * vfz;
           const perpE = Math.abs(rxE * vfz - rzE * vfx);
-          const emberSight = (camDist < 2.6 || (alongE > 0 && alongE < 7.0 && perpE < 0.95)) ? 0.24 : 0.82;
+          const emberSight = (camDist < 2.4 || (alongE > 0 && alongE < 7.0 && perpE < 0.95)) ? 0.28 : 0.86;
           s.a = emberSight * env * dimF;
           this.vfx.pushPooledBillboard(s);
           activeCount++;
         }
       } else {
-        // Low ground-hugging street smoke wisps: subtle in near foreground (1-3 tiles), richer down-alley mist
+        // Low ground-hugging dark-slate street mist wisps: subtle in near foreground, richer down-alley haze
         s._ox += s._spd * dtSec;
         if (s._ox > 7.5) s._ox -= 15.0;
         s.x = ax + s._ox;
@@ -3950,13 +4054,14 @@ export class Renderer3D {
         const rz = s.z - ez;
         const along = rx * vfx + rz * vfz;
         const perp = Math.abs(rx * vfz - rz * vfx);
-        const nearClear = (along > 0 && along < 9.2 && perp < 1.65) ? 0.38 : (along >= 10.0 ? 1.25 : 0.85);
-        s.a = (0.085 + 0.024 * Math.sin(timeSec * 0.8 + s._phase)) * nearClear * dimF;
+        const nearClear = (along > 0 && along < 9.2 && perp < 1.65) ? 0.36 : (along >= 10.0 ? 1.25 : 0.85);
+        s.a = (0.095 + 0.026 * Math.sin(timeSec * 0.8 + s._phase)) * nearClear * dimF;
         this.vfx.pushPooledBillboard(s);
         activeCount++;
       }
     }
     this._shAtmoActiveCount = activeCount;
+    this._shAtmoAshCount = ashCount;
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -4508,6 +4613,12 @@ export class Renderer3D {
     this._explosionCount = 0;
     this._lastVisibleGarrisonIds = new Set();
     this._unitAimYaw.clear();
+    this._unitSquadBodyYaw?.clear?.();
+    this._unitEntrenchBlend?.clear?.();
+    this._defendAnimCount = 0;
+    this._emergencyLightActiveCount = 0;
+    this._shAtmoAshCount = 0;
+    this._activeSmokeTileBillboards = 0;
     this._unitTurretSlew.clear();
     this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
@@ -4759,6 +4870,11 @@ export class Renderer3D {
     return { ok: true, directLos: true, rounds, shakeApplied };
   }
 
+  setSquadVisualFacing(uid, targetYaw) {
+    if (uid == null || !Number.isFinite(targetYaw)) return;
+    this._unitSquadBodyYaw.set(uid, targetYaw);
+  }
+
   triggerUnitActionAnim(uid, kind, fromX, fromY, toX, toY, durationMs = 260, opts = null) {
     if (uid == null || !kind) return false;
     if (fromX != null && toX != null && (toX !== fromX || toY !== fromY)) {
@@ -4766,6 +4882,10 @@ export class Renderer3D {
       this._unitHullSlew.delete(uid);
       this._unitFacingYaw.set(uid, targetYaw);
       this._unitAimYaw.set(uid, targetYaw);
+      this._unitSquadBodyYaw.set(uid, targetYaw);
+    }
+    if (kind === 'defend') {
+      this._defendAnimCount = (this._defendAnimCount || 0) + 1;
     }
     const activeIdx = Number.isFinite(opts?.activeIdx) ? opts.activeIdx : 0;
     this._unitActionAnims.set(uid, {
@@ -4788,13 +4908,21 @@ export class Renderer3D {
         activeProjectiles++;
       }
     }
+    const denseStats = this.vfx?.getDenseCombatStats?.();
     return {
       ...t,
       frameCounter: this._frameCounter,
       activeProjectiles,
       activeActionAnims: this._unitActionAnims.size,
-      smokeCount: this.vfx?.getDenseCombatStats?.()?.smokeCount ?? 0,
-      maxSmoke: this.vfx?.getDenseCombatStats?.()?.maxSmoke ?? 96
+      smokeCount: denseStats?.smokeCount ?? 0,
+      maxSmoke: denseStats?.maxSmoke ?? 96,
+      smokeMaxY: denseStats?.smokeMaxY ?? 0,
+      smokeMinSize: denseStats?.smokeMinSize ?? 0,
+      smokeMaxSize: denseStats?.smokeMaxSize ?? 0,
+      lastCanisterMeta: denseStats?.lastCanisterMeta || null,
+      smokeTileLayoutLayers: this._smokeTilePuffLayout?.length || 0,
+      activeSmokeTileBillboards: this._activeSmokeTileBillboards || 0,
+      defendAnimCount: this._defendAnimCount || 0
     };
   }
 
@@ -8306,11 +8434,11 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Genuine dark twilight in SquadCam: deep dark-blue/graphite sky & fog (~0.07-0.14 RGB)
-      // and strongly attenuated sun/ambient/ground bounce so dark walls contrast sharply with the squad flashlight!
-      const sunMult = 1.0 - (isPolygon ? (0.72 + 0.16 * cf) : (0.64 + 0.16 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.68 + 0.16 * cf) : (0.60 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.76 + 0.14 * cf) : (0.66 + 0.14 * cf)) * dimF;
+      // Deeper heavy Silent Hill twilight in SquadCam: dark charcoal-slate sky & fog (~0.048-0.112 RGB)
+      // targeting narrow-alley meanLuma ~28-36 (<=42) with strong center-vs-edge tactical flashlight contrast!
+      const sunMult = 1.0 - (isPolygon ? (0.78 + 0.14 * cf) : (0.70 + 0.14 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.74 + 0.15 * cf) : (0.66 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.80 + 0.12 * cf) : (0.72 + 0.12 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -8326,7 +8454,7 @@ export class Renderer3D {
       }
       const fp = this._shFlashPulse;
       const fogPull = dimF * (isPolygon ? 1.0 : 0.86);
-      const mistMix = (isPolygon ? 0.86 : 0.78) * fogPull;
+      const mistMix = (isPolygon ? 0.88 : 0.80) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
       fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.10 * fp;
@@ -8336,12 +8464,12 @@ export class Renderer3D {
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.095 : 0.105, mistMix) + 0.11 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.110 : 0.120, mistMix) + 0.075 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.140 : 0.150, mistMix) + 0.045 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.068 : 0.078, mistMix) + 0.10 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.082 : 0.092, mistMix) + 0.07 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.112 : 0.122, mistMix) + 0.045 * fp;
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.072 : 0.082, mistMix) + 0.11 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.084 : 0.094, mistMix) + 0.075 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.110 : 0.120, mistMix) + 0.045 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.048 : 0.056, mistMix) + 0.10 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.060 : 0.068, mistMix) + 0.07 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.086 : 0.094, mistMix) + 0.045 * fp;
       // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
       fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
       fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
@@ -9524,11 +9652,73 @@ export class Renderer3D {
           soldierAction = this._soldierActionTmp;
         }
       }
-      // Smooth cover-formation blend & turn-pivot rate for grounded tactical reforming (0 GC!)
+      // Smooth cover-formation blend, persistent defensive crouch blend & full-squad synchronous facing (0 GC!)
+      const frameDtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
       const prevCovBlend = this._unitCoverBlend.get(u.uid) ?? (isInCover ? 1.0 : 0.0);
       const covBlendTarget = isInCover ? 1.0 : 0.0;
-      const coverBlend = damp(prevCovBlend, covBlendTarget, 7.5, clamp((dtMs || 16) * 0.001, 0.001, 0.08));
+      const coverBlend = damp(prevCovBlend, covBlendTarget, 7.5, frameDtSec);
       this._unitCoverBlend.set(u.uid, Math.abs(coverBlend - covBlendTarget) < 0.005 ? covBlendTarget : coverBlend);
+
+      const prevEntBlend = this._unitEntrenchBlend.get(u.uid) ?? (u.entrenched ? 1.0 : 0.0);
+      const entTarget = u.entrenched ? 1.0 : 0.0;
+      const entrenchBlend = damp(prevEntBlend, entTarget, 8.5, frameDtSec);
+      this._unitEntrenchBlend.set(u.uid, Math.abs(entrenchBlend - entTarget) < 0.004 ? entTarget : entrenchBlend);
+
+      let squadAimDelta = 0;
+      let squadAimAlign = 0;
+      const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
+      if (isFootSquad && !stagedPose && !panPose) {
+        const isHoverTargeting = Boolean(
+          !march &&
+          !u.entrenched &&
+          !uiState.pointerOverAbilityBar &&
+          sel &&
+          sel.uid === u.uid &&
+          state.hoverTile &&
+          (state.hoverTile.x !== u.x || state.hoverTile.y !== u.y)
+        );
+        const isActivelyEngaging = Boolean(
+          this._unitAimLock.has(u.uid) ||
+          (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge'))
+        );
+        let desiredBodyYaw = cleanBaseYaw;
+        if (marchYaw !== null) {
+          desiredBodyYaw = marchYaw;
+          squadAimAlign = 0.92;
+        } else if (isActivelyEngaging) {
+          desiredBodyYaw = this._unitAimLock.has(u.uid)
+            ? this._unitAimLock.get(u.uid)
+            : (this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : cleanBaseYaw);
+          squadAimAlign = 1.0;
+        } else if (isHoverTargeting) {
+          desiredBodyYaw = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
+          squadAimAlign = 0.96;
+        } else if (u.entrenched || (soldierAction && soldierAction.kind === 'defend')) {
+          desiredBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw;
+          squadAimAlign = 1.0;
+        } else {
+          desiredBodyYaw = cleanBaseYaw;
+          squadAimAlign = 0.35;
+        }
+        const prevBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : desiredBodyYaw;
+        let bDiff = desiredBodyYaw - prevBodyYaw;
+        while (bDiff > Math.PI) bDiff -= Math.PI * 2;
+        while (bDiff < -Math.PI) bDiff += Math.PI * 2;
+        const maxTurnStep = Math.max(0.10, frameDtSec * 13.5);
+        const nextBodyYaw = Math.abs(bDiff) <= maxTurnStep ? desiredBodyYaw : (prevBodyYaw + Math.sign(bDiff) * maxTurnStep);
+        this._unitSquadBodyYaw.set(u.uid, nextBodyYaw);
+        squadAimDelta = nextBodyYaw - baseYaw;
+        while (squadAimDelta > Math.PI) squadAimDelta -= Math.PI * 2;
+        while (squadAimDelta < -Math.PI) squadAimDelta += Math.PI * 2;
+      }
+
+      const isActiveSquadCamUnit = Boolean(this._squadCam && this._squadCam.unitId === u.uid && isFootSquad);
+      if (isActiveSquadCamUnit && Array.isArray(this._squadSoldierDiag)) {
+        for (let di = 0; di < this._squadSoldierDiag.length; di++) {
+          this._squadSoldierDiag[di].active = false;
+        }
+      }
+
       let hullTurnRate = 0;
       if (activeHullSlew && Number.isFinite(activeHullSlew.targetYaw) && Number.isFinite(activeHullSlew.curYaw)) {
         let dTr = activeHullSlew.targetYaw - activeHullSlew.curYaw;
@@ -9552,6 +9742,12 @@ export class Renderer3D {
         onBridge: isOnBridge,
         inCover: isInCover,
         coverBlend,
+        entrenchBlend,
+        squadAimDelta,
+        squadAimAlign,
+        soldierDiagOut: isActiveSquadCamUnit ? this._squadSoldierDiag : null,
+        rootBaseYaw: baseYaw,
+        rootScaleY: stanceScaleY,
         turnRate: hullTurnRate,
         timeSec,
         seed: u.uid || 1
@@ -10013,37 +10209,42 @@ export class Renderer3D {
 
     // RC4.5: 3D Weapon Caches & pickup crates removed from all maps.
 
-    // Localized ground-hugging ash-grey tactical smoke veil (near-faded in vfx3d, zero white-milk camera washout, 0 GC!)
-    if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
+    // Dense multi-layered asymmetric volumetric tactical smoke screen (0.14..2.68m height -> ~3.0m crown, 0 GC pooled!)
+    this._activeSmokeTileBillboards = 0;
+    if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && Array.isArray(this._smokeTileSlots)) {
       const curTurnSmoke = state.turn || 1;
       const puffLayout = this._smokeTilePuffLayout;
-      for (let si = 0; si < state.smokeTiles.length; si++) {
+      const slotPool = this._smokeTileSlots;
+      let slotIdx = 0;
+      for (let si = 0; si < state.smokeTiles.length && slotIdx < slotPool.length; si++) {
         const st = state.smokeTiles[si];
         if (!st || (st.expiresTurn ?? curTurnSmoke) < curTurnSmoke) continue;
         const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
         const tileSeed = st.x * 1.37 + st.y * 2.13;
-        for (let k = 0; k < puffLayout.length; k++) {
+        for (let k = 0; k < puffLayout.length && slotIdx < slotPool.length; k++) {
           const pl = puffLayout[k];
-          const driftX = Math.sin(timeSec * 0.48 + tileSeed + pl.ph) * 0.10;
-          const driftZ = Math.cos(timeSec * 0.42 + tileSeed + pl.ph * 1.2) * 0.10;
-          const bobY = Math.sin(timeSec * 0.65 + tileSeed + pl.ph) * 0.045;
+          const dw = pl.dw || 0.14;
+          const driftX = Math.sin(timeSec * 0.36 + tileSeed + pl.ph) * dw + Math.sin(timeSec * 0.18 + pl.ph) * (dw * 0.55);
+          const driftZ = Math.cos(timeSec * 0.32 + tileSeed + pl.ph * 1.25) * dw;
+          const bobY = Math.sin(timeSec * 0.52 + tileSeed + pl.ph) * 0.065;
           const rot = timeSec * pl.spd + tileSeed + pl.ph;
-          const shade = 0.48 + (k % 3) * 0.032;
-          this.vfx.emitFrameBillboard(
-            swx + pl.ox + driftX,
-            swy + pl.oy + bobY,
-            swz + pl.oz + driftZ,
-            pl.sz,
-            0, // QUAD_UV[0]: soft billowing ash-grey smoke puff (camera near-faded in vfx3d)
-            shade,
-            shade + 0.015,
-            shade + 0.03,
-            pl.a,
-            rot,
-            false // alpha-blended translucent pass
-          );
+          const shade = pl.sh ?? (0.24 + (k % 4) * 0.03);
+          const slot = slotPool[slotIdx++];
+          slot.x = swx + pl.ox + driftX;
+          slot.y = swy + pl.oy + bobY;
+          slot.z = swz + pl.oz + driftZ;
+          slot.size = pl.sz;
+          slot.quadIdx = 0;
+          slot.r = shade;
+          slot.g = shade + 0.012;
+          slot.b = shade + 0.026;
+          slot.a = pl.a;
+          slot.rot = rot;
+          slot.additive = false;
+          this.vfx.pushPooledBillboard(slot);
         }
       }
+      this._activeSmokeTileBillboards = slotIdx;
     }
 
     if (this._pickupScenes.length > 0) {
@@ -11174,7 +11375,7 @@ export class Renderer3D {
         const flZ = upos[2] + fz * 3.15;
         const flRad = 9.2;
         const cf = clamp(this._canyonFactor || 0, 0, 1);
-        const flInten = (1.58 + 0.36 * cf) * dimF;
+        const flInten = (1.74 + 0.38 * cf) * dimF;
         this._flashlightActive = true;
         this._flashlightSlotIdx = count;
         this._flashlightRadius = flRad;
@@ -11193,6 +11394,42 @@ export class Renderer3D {
       const inten = fa.intensity * flick;
       pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
     }
+    // Priority 2.5: Occasional dim flickering emergency lights / warm window glints in dark SquadCam alleys (existing 4-slot budget!)
+    let emLights = 0;
+    if (inSqLights && count < 4) {
+      const ex = this.camera?.eyePos?.[0] ?? 0;
+      const ez = this.camera?.eyePos?.[2] ?? 0;
+      // First check dim window/emergency anchors from _fireAnchors
+      for (let i = 0; i < this._fireAnchors.length && count < 4 && emLights < 2; i++) {
+        const fa = this._fireAnchors[i];
+        if (!fa || fa.intensity >= 0.4) continue;
+        if (Math.hypot(fa.x - ex, fa.z - ez) > 15.0) continue;
+        if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y, fa.z, 5.2)) continue;
+        // Realistic failing-bulb / smoldering emergency sputter without strobing
+        const sputter = Math.sin(timeSec * 14.3 + i * 3.1) * Math.sin(timeSec * 4.7 + i * 1.9);
+        const flick = sputter < -0.58 ? 0.34 : (0.74 + 0.26 * Math.sin(timeSec * 5.2 + i * 2.3));
+        const inten = (0.34 + 0.08 * (i % 2)) * flick * dimF;
+        pushLight(fa.x, fa.y, fa.z, 5.2, 0.92 * inten, 0.44 * inten, 0.15 * inten);
+        emLights++;
+      }
+      // Fallback: if no low-intensity anchor is in range, pick 1 nearby alley building facade window at 2nd-floor height
+      if (emLights === 0 && count < 4 && Array.isArray(this._buildings)) {
+        for (let bi = 0; bi < this._buildings.length && count < 4 && emLights < 1; bi++) {
+          const b = this._buildings[bi];
+          if (!b || ((b.gx * 5 + b.gy * 7) % 3 !== 0)) continue;
+          const dist = Math.hypot(b.wx - ex, b.wz - ez);
+          if (dist < 2.2 || dist > 13.5) continue;
+          const ly = b.wy + Math.min(1.45, (b.fullHeight || 1.6) * 0.62);
+          if (!frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 4.8)) continue;
+          const sputter = Math.sin(timeSec * 13.1 + bi * 2.7) * Math.sin(timeSec * 3.9 + bi);
+          const flick = sputter < -0.62 ? 0.30 : (0.76 + 0.24 * Math.sin(timeSec * 4.8 + bi * 1.7));
+          const inten = 0.34 * flick * dimF;
+          pushLight(b.wx, ly, b.wz, 5.0, 0.88 * inten, 0.46 * inten, 0.16 * inten);
+          emLights++;
+        }
+      }
+    }
+    this._emergencyLightActiveCount = emLights;
     // Priority 3: Smoldering battlefield craters casting warm orange bounce glow onto nearby dark canyon plinths (0 GC!)
     const scorches = this.vfx?._scorchMarks;
     if (Array.isArray(scorches) && count < 4) {

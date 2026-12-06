@@ -127,11 +127,22 @@ export class VfxSystem3D {
   getDenseCombatStats() {
     let smokeCount = 0;
     let hotCount = 0;
+    let smokeMaxY = 0;
+    let smokeMinSize = Infinity;
+    let smokeMaxSize = 0;
     for (let i = 0; i < this._particles.length; i++) {
       const p = this._particles[i];
       if (!p) continue;
-      if (p.quad === 0 && !p.additive) smokeCount++;
-      else if (p.additive) hotCount++;
+      if (p.quad === 0 && !p.additive) {
+        smokeCount++;
+        if (p.y > smokeMaxY) smokeMaxY = p.y;
+        const t = p.life > 0 ? Math.min(1, p.age / p.life) : 0;
+        const sz = p.size0 + (p.size1 - p.size0) * t;
+        if (sz < smokeMinSize) smokeMinSize = sz;
+        if (sz > smokeMaxSize) smokeMaxSize = sz;
+      } else if (p.additive) {
+        hotCount++;
+      }
     }
     return {
       particleCount: this._particles.length,
@@ -139,7 +150,11 @@ export class VfxSystem3D {
       hotCount,
       scorchCount: this._scorchMarks.length,
       maxParticles: MAX_PARTICLES,
-      maxSmoke: MAX_SMOKE_PARTICLES
+      maxSmoke: MAX_SMOKE_PARTICLES,
+      smokeMaxY: +smokeMaxY.toFixed(2),
+      smokeMinSize: smokeMinSize < Infinity ? +smokeMinSize.toFixed(2) : 0,
+      smokeMaxSize: +smokeMaxSize.toFixed(2),
+      lastCanisterMeta: this._lastSmokeCanisterMeta || null
     };
   }
 
@@ -1012,76 +1027,185 @@ export class VfxSystem3D {
   }
 
   /**
-   * Fast-blooming dense tactical smoke screen for Smoke Grenade canister landing.
-   * Uses strictly pooled particles capped by MAX_SMOKE_PARTICLES (96) so FPS stays <= 17 ms.
+   * Dense, asymmetric multi-layered volumetric military smoke screen for Smoke Grenade canister landing.
+   * Layered from asphalt (y+0.06m) up to ~2.7-3.0m with varied dark-ash/charcoal radii & slow drift so it
+   * visually walls off the street corridor. Strictly pooled & capped by MAX_SMOKE_PARTICLES (96), 0 new shaders!
    */
   spawnSmokeCanisterCloud(x, y, z, scale = 1.0) {
     this._smokeCanisterSpawns = (this._smokeCanisterSpawns || 0) + 1;
-    const s = Math.max(0.75, Math.min(1.6, Number(scale) || 1.0));
-    // Brief bright white-gold ignition hiss at canister nozzle
+    const s = Math.max(0.85, Math.min(1.6, Number(scale) || 1.0));
+    // Brief bright white-amber ignition hiss at canister nozzle
     this._pushParticle({
       x,
-      y: y + 0.16,
+      y: y + 0.14,
       z,
       vx: 0,
-      vy: 0.45,
+      vy: 0.42,
       vz: 0,
       drag: 2.2,
       grav: 0,
       age: 0,
-      life: 0.18,
-      size0: 0.34 * s,
-      size1: 0.88 * s,
+      life: 0.19,
+      size0: 0.36 * s,
+      size1: 0.96 * s,
       rot: this._rnd() * 6.28,
-      vrot: 2.4,
+      vrot: 2.2,
       quad: 2,
       additive: true,
       ribbon: false,
       r0: 0.96,
-      g0: 0.98,
-      b0: 1.0,
-      r1: 0.72,
-      g1: 0.78,
-      b1: 0.84,
-      a0: 0.82,
+      g0: 0.94,
+      b0: 0.88,
+      r1: 0.68,
+      g1: 0.72,
+      b1: 0.78,
+      a0: 0.78,
       a1: 0.0
     });
-    // Localized ground-hugging ash-grey tactical smoke veil at canister impact (zero white-milk washout!)
-    const puffCount = 8;
-    for (let i = 0; i < puffCount; i++) {
-      const ang = (i / puffCount) * Math.PI * 2 + this._rnd() * 0.45;
-      const rad = (0.08 + this._rnd() * 0.30) * s;
-      const spd = (0.28 + this._rnd() * 0.42) * s;
-      const shade = 0.46 + this._rnd() * 0.11;
+
+    // Asymmetric 3-tier volumetric wall (22 pooled puffs: 8 ground base + 8 dense mid-wall + 6 tall ragged crown)
+    let minSz = Infinity;
+    let maxSz = 0;
+    let peakHeightM = 0;
+    const baseWindX = 0.16;
+    const baseWindZ = 0.07;
+
+    // Tier 0: Ground-hugging dark-charcoal blanket (y+0.06..0.42m, wide asymmetric street sprawl)
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + (this._rnd() - 0.5) * 0.62;
+      const asym = (i % 2 === 0 ? 1.24 : 0.78);
+      const rad = (0.14 + this._rnd() * 0.68) * s * asym;
+      const spd = (0.38 + this._rnd() * 0.56) * s;
+      const shade = 0.17 + this._rnd() * 0.11;
+      const sz0 = (0.58 + this._rnd() * 0.34) * s;
+      const sz1 = (1.68 + this._rnd() * 0.76) * s;
+      if (sz0 < minSz) minSz = sz0;
+      if (sz1 > maxSz) maxSz = sz1;
+      const oy = 0.06 + (i % 4) * 0.10 + this._rnd() * 0.08;
       this._pushParticle({
         x: x + Math.cos(ang) * rad,
-        y: y + 0.08 + (i % 3) * 0.09,
+        y: y + oy,
         z: z + Math.sin(ang) * rad,
-        vx: Math.cos(ang) * spd,
-        vy: 0.22 + this._rnd() * 0.24,
-        vz: Math.sin(ang) * spd,
-        drag: 2.15,
-        grav: 0.04,
-        floorY: y + 0.08,
+        vx: Math.cos(ang) * spd + baseWindX * 0.5,
+        vy: 0.16 + this._rnd() * 0.22,
+        vz: Math.sin(ang) * spd + baseWindZ * 0.5,
+        drag: 1.85,
+        grav: 0.03,
+        floorY: y + 0.06,
         age: 0,
-        life: 2.15 + this._rnd() * 0.85,
-        size0: (0.34 + this._rnd() * 0.14) * s,
-        size1: (1.02 + this._rnd() * 0.32) * s,
+        life: 3.25 + this._rnd() * 1.25,
+        size0: sz0,
+        size1: sz1,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 0.62,
+        vrot: (this._rnd() - 0.5) * 0.44,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: shade,
+        g0: shade + 0.012,
+        b0: shade + 0.024,
+        r1: shade * 1.18,
+        g1: shade * 1.20,
+        b1: shade * 1.24,
+        a0: 0.74 + this._rnd() * 0.10,
+        a1: 0.0
+      });
+    }
+
+    // Tier 1: Dense mid-wall blocking infantry & vehicle firing corridor (y+0.68..1.52m)
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + 0.38 + (this._rnd() - 0.5) * 0.58;
+      const rad = (0.18 + this._rnd() * 0.76) * s;
+      const spd = (0.28 + this._rnd() * 0.44) * s;
+      const shade = 0.22 + this._rnd() * 0.13;
+      const sz0 = (0.68 + this._rnd() * 0.46) * s;
+      const sz1 = (1.92 + this._rnd() * 0.88) * s;
+      if (sz0 < minSz) minSz = sz0;
+      if (sz1 > maxSz) maxSz = sz1;
+      const oy = 0.68 + (i % 4) * 0.24 + this._rnd() * 0.16;
+      const estTop = oy + 0.55 + sz1 * 0.42;
+      if (estTop > peakHeightM) peakHeightM = estTop;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + oy,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * spd + baseWindX,
+        vy: 0.30 + this._rnd() * 0.28,
+        vz: Math.sin(ang) * spd + baseWindZ,
+        drag: 1.55,
+        grav: -0.02,
+        floorY: y + 0.35,
+        age: 0,
+        life: 3.55 + this._rnd() * 1.35,
+        size0: sz0,
+        size1: sz1,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 0.36,
         quad: 0,
         additive: false,
         ribbon: false,
         r0: shade,
         g0: shade + 0.015,
-        b0: shade + 0.03,
-        r1: shade * 0.86,
-        g1: shade * 0.88,
-        b1: shade * 0.91,
-        a0: 0.44,
+        b0: shade + 0.030,
+        r1: shade * 1.14,
+        g1: shade * 1.16,
+        b1: shade * 1.20,
+        a0: 0.66 + this._rnd() * 0.12,
         a1: 0.0
       });
     }
+
+    // Tier 2: Tall ragged billowing upper plumes drifting up to ~2.7-3.1m above asphalt
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + 0.22 + (this._rnd() - 0.5) * 0.65;
+      const rad = (0.14 + this._rnd() * 0.64) * s;
+      const spd = (0.20 + this._rnd() * 0.34) * s;
+      const shade = 0.27 + this._rnd() * 0.12;
+      const sz0 = (0.78 + this._rnd() * 0.48) * s;
+      const sz1 = (2.15 + this._rnd() * 0.95) * s;
+      if (sz0 < minSz) minSz = sz0;
+      if (sz1 > maxSz) maxSz = sz1;
+      const oy = 1.55 + (i % 3) * 0.36 + this._rnd() * 0.22;
+      const estTop = oy + 0.72 + sz1 * 0.40;
+      if (estTop > peakHeightM) peakHeightM = estTop;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + oy,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * spd + baseWindX * 1.45,
+        vy: 0.36 + this._rnd() * 0.26,
+        vz: Math.sin(ang) * spd + baseWindZ * 1.35,
+        drag: 1.32,
+        grav: -0.04,
+        floorY: y + 0.95,
+        age: 0,
+        life: 3.85 + this._rnd() * 1.35,
+        size0: sz0,
+        size1: sz1,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 0.28,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: shade,
+        g0: shade + 0.016,
+        b0: shade + 0.032,
+        r1: shade * 1.08,
+        g1: shade * 1.10,
+        b1: shade * 1.15,
+        a0: 0.50 + this._rnd() * 0.12,
+        a1: 0.0
+      });
+    }
+
+    if (!this._lastSmokeCanisterMeta) {
+      this._lastSmokeCanisterMeta = { puffCount: 22, tiers: 3, minSizeM: 0, maxSizeM: 0, peakHeightM: 0 };
+    }
+    this._lastSmokeCanisterMeta.puffCount = 22;
+    this._lastSmokeCanisterMeta.tiers = 3;
+    this._lastSmokeCanisterMeta.minSizeM = +minSz.toFixed(2);
+    this._lastSmokeCanisterMeta.maxSizeM = +maxSz.toFixed(2);
+    this._lastSmokeCanisterMeta.peakHeightM = +peakHeightM.toFixed(2);
   }
 
   /**
@@ -1692,28 +1816,49 @@ export class VfxSystem3D {
     }
     this._frameRibbons.length = 0;
 
-    // 4. Subtle Pale Grey Wisps on Ruins (<=2) + Dense Black Smoke ONLY on Real Combat Destruction Anchors!
+    // 4. Thin Dark Broken-Window/Ruin Smoldering Wisps + Rare Embers + Combat Destruction Smoke Columns (0 GC!)
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
-      const maxCols = Math.min(fireAnchors.length, 8);
+      const maxCols = Math.min(fireAnchors.length, 10);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
         if (!fa || !fa.smoke) continue;
-        if (fa.isAmbientRuinWisp) {
-          // Subtle thin light-grey ruin haze (zero tall black smoke fence at match start!)
+        if (fa.isWindowSmolder || fa.isAmbientRuinWisp) {
+          // Thin curling dark-ash smoke wisps & occasional dying embers drifting out of shattered windows/ruins
           for (let k = 0; k < 3; k++) {
-            const ph = (timeSec * 0.16 + k * 0.33 + i * 0.27) % 1.0;
-            const sy = fa.y + ph * 1.95;
-            const windX = ph * 0.85 + Math.sin(timeSec * 0.9 + k * 1.5 + i) * 0.14;
-            const windZ = ph * 0.35 + Math.cos(timeSec * 0.7 + k * 1.2) * 0.12;
-            const sz = 0.26 + ph * 0.62;
-            const a = (ph < 0.18 ? ph / 0.18 : (1.0 - ph)) * 0.22;
-            const shade = 0.48 + ph * 0.14;
+            const ph = (timeSec * 0.15 + k * 0.333 + i * 0.23) % 1.0;
+            const sy = fa.y + ph * 1.85;
+            const wx = fa.x + ph * 0.72 + Math.sin(timeSec * 0.85 + k * 1.7 + i) * 0.12;
+            const wz = fa.z + ph * 0.32 + Math.cos(timeSec * 0.68 + k * 1.3 + i) * 0.11;
+            const dCam = Math.hypot(wx - eye[0], sy - eye[1], wz - eye[2]);
+            if (dCam <= 1.25) continue;
+            const nearFade = dCam < 3.15 ? Math.pow((dCam - 1.25) / 1.90, 2) : 1.0;
+            const sz = 0.20 + ph * 0.54;
+            const a = (ph < 0.18 ? ph / 0.18 : (1.0 - ph)) * 0.25 * nearFade;
+            const shade = 0.12 + ph * 0.09;
             this._writeBillboard(
               this._alphaData, alphaRef,
-              fa.x + windX, sy, fa.z + windZ,
-              sz, ph * 1.6 + k * 1.1 + i,
+              wx, sy, wz,
+              sz, ph * 1.45 + k * 1.1 + i,
               rx, ry, rz, ux, uy, uz,
-              QUAD_UV[0], shade, shade * 1.01, shade * 1.03, a
+              QUAD_UV[0], shade, shade * 1.02, shade * 1.06, a
+            );
+          }
+          // Rare lazy smoldering sparks/embers drifting out of the broken window (pulsed, zero fireworks!)
+          for (let sp = 0; sp < 2; sp++) {
+            const ep = (timeSec * 0.28 + sp * 0.47 + i * 0.31) % 1.0;
+            if (ep > 0.62) continue;
+            const u = ep / 0.62;
+            const ey = fa.y + 0.06 + u * 1.55;
+            const swirl = u * 3.4 + sp * 2.1 + i * 1.3;
+            const ex = fa.x + u * 0.62 + Math.cos(swirl) * 0.14;
+            const ez = fa.z + u * 0.26 + Math.sin(swirl) * 0.14;
+            const ea = Math.sin(u * Math.PI) * 0.66;
+            this._writeRibbon(
+              this._addData, addRef,
+              ex - 0.024, ey - 0.065, ez - 0.015,
+              ex + 0.018, ey + 0.032, ez + 0.012,
+              0.022, eye, QUAD_UV[3],
+              1.0, 0.56 - u * 0.30, 0.10, ea
             );
           }
           continue;
