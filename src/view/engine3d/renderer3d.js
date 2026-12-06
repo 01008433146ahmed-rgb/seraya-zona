@@ -3427,6 +3427,9 @@ export class Renderer3D {
       shakeOffsetMag: +shakeOffsetMag.toFixed(4),
       lastAssaultFxMode: this._lastAssaultFxMeta?.mode || null,
       lastAssaultFxCount: this._lastAssaultFxMeta?.count || 0,
+      weaponSwapAnimCount: this._lastWeaponSwapAnim?.count || 0,
+      lastWeaponSwapKind: this._lastWeaponSwapAnim?.weaponKind || null,
+      weaponSwapActive: Boolean(this._unitActionAnims?.get?.(sc.unitId)?.kind === 'swap'),
       incomingFireFxCount: this._lastIncomingFireMeta?.count || 0,
       lastIncomingFireHasLos: Boolean(this._lastIncomingFireMeta?.directLos),
       losBoostedEnemyCount: this._losBoostedEnemyCount || 0,
@@ -3496,6 +3499,26 @@ export class Renderer3D {
       score += 0.14;
     }
     return clamp(score, 0, 1);
+  }
+
+  triggerWeaponSwapAnim3D(uid, weaponKind = 'mg') {
+    if (uid == null) return false;
+    const duration = 220;
+    const upAim = weaponKind === 'rpg' || weaponKind === 'manpads';
+    this._unitActionAnims.set(uid, {
+      kind: 'swap',
+      elapsed: 0,
+      duration,
+      activeIdx: 0,
+      upAim
+    });
+    this._lastWeaponSwapAnim = {
+      uid,
+      weaponKind: String(weaponKind || 'mg'),
+      durationMs: duration,
+      count: (this._lastWeaponSwapAnim?.count || 0) + 1
+    };
+    return true;
   }
 
   triggerHorizonFlashNow() {

@@ -94,16 +94,20 @@ function resolveScenarioById(id) {
 }
 
 const ASSAULT_SVG = Object.freeze({
-  mg: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13h8l3-4h16l2 2h11v2H33l-2 2H17l-2 4h-3l1-4H4z"/><path d="M22 15v5h5v-5"/><path d="M35 13l3 6"/><path d="M26 9V6h4"/></svg>',
-  grenade: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="19" y="7" width="10" height="12" rx="4.5"/><path d="M22 7V4h4v3"/><path d="M26 5h4c1.5 0 2.5 1 2.5 2.5V10"/><circle cx="17" cy="5.5" r="1.8"/><path d="M19.5 11h9M19.5 15h9M24 7v12"/></svg>',
-  rpg: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 10h28v4H5z"/><path d="M33 9l9 3-9 3z"/><path d="M2 8l3 2v4l-3 2z"/><path d="M15 14v5M24 14l-1.5 5M18 10V7h4"/></svg>',
-  knife: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 14h10v-3H8a1.5 1.5 0 0 0 0 3z"/><path d="M18 10v5"/><path d="M18 10h16c4 0 7 2 8 3-2 1.5-5 2-9 2H18z"/><path d="M32 4l4 14" stroke-dasharray="2 2"/></svg>',
-  cannon: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="13" width="24" height="6" rx="3"/><path d="M10 13l3-5h11l3 5"/><path d="M25 10h19v2.5H25"/><path d="M9 16h14"/></svg>',
-  autocannon: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 14h24l3 3H7z"/><circle cx="10" cy="18" r="2.2"/><circle cx="18" cy="18" r="2.2"/><circle cx="26" cy="18" r="2.2"/><path d="M12 14l2-5h8l2 5"/><path d="M22 10h21"/><path d="M39 8l4 2-4 2"/></svg>',
-  disembark: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="7" width="16" height="10" rx="2"/><path d="M21 12h18"/><path d="M34 8l5 4-5 4"/><circle cx="10" cy="18.5" r="1.8"/><circle cx="17" cy="18.5" r="1.8"/></svg>',
-  fpv_strike: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="19" y="8" width="10" height="6" rx="2"/><path d="M12 6l7 4M36 6l-7 4M12 16l7-4M36 16l-7-4"/><ellipse cx="11" cy="5.5" rx="4.5" ry="1.4"/><ellipse cx="37" cy="5.5" rx="4.5" ry="1.4"/><ellipse cx="11" cy="16.5" rx="4.5" ry="1.4"/><ellipse cx="37" cy="16.5" rx="4.5" ry="1.4"/></svg>',
-  shield: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 3l10 3.5V12c0 4.8-4.2 7.5-10 8.5-5.8-1-10-3.7-10-8.5V6.5L24 3z"/><path d="M24 7v9M19.5 11.5h9"/></svg>',
-  entrench: '<svg class="ass-pubg-ico" viewBox="0 0 48 22" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 17h38"/><path d="M11 17l4-8h18l4 8"/><path d="M19 13h10"/><path d="M24 4v5"/></svg>',
+  // Multi-layered Dota/Lineage-style inline tactical weapon SVGs (0 external assets, cdnHits = 0)
+  mg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M4 14.5l6-2.5h4.5l2.5-3h15.5l2.2 1.8h12.8l2 1.2-2 1.5H36.5l-2 2.2H20l-2.5 5.2h-4.2l1.8-5.2H6.5L4 17z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><rect x="22" y="15.7" width="7.2" height="6.8" rx="1.1" fill="#f59e0b" fill-opacity="0.34" stroke="currentColor" stroke-width="1.35"/><path d="M23.8 17.6h3.6M23.8 19.8h3.6" stroke="#fde68a" stroke-width="1.1" stroke-linecap="round"/><path d="M25.5 9V6.2h5.2V9M36.5 13.5l3.6 7.8M38.5 13.5l-2.6 7.8M49.5 11.4v3.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M18 11.2h12.5" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1" stroke-linecap="round"/></svg>',
+  grenade: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="21" y="8" width="14" height="15" rx="6.2" fill="#10b981" fill-opacity="0.26" stroke="currentColor" stroke-width="1.55"/><path d="M25 8V4.2h6V8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.4"/><path d="M31 5h4.5c2 0 3.5 1.5 3.5 3.6v4.6l-2.2 1.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.5" cy="5.8" r="2.3" stroke="#fde68a" stroke-width="1.4"/><path d="M21.8 12.2h12.4M21.8 16.5h12.4M25.5 8.5v14M30.5 8.5v14" stroke="currentColor" stroke-opacity="0.72" stroke-width="1.15"/><path d="M24.2 10.6v8.5" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  smoke: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="19" y="10" width="11" height="13.5" rx="2" fill="#94a3b8" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5"/><path d="M19.5 14h10M19.5 19h10" stroke="#e2e8f0" stroke-width="1.25"/><path d="M22.2 10V7.2h4.6V10" stroke="currentColor" stroke-width="1.35"/><circle cx="17.2" cy="8.4" r="1.8" stroke="#fde68a" stroke-width="1.3"/><path d="M28 7.5c2-3.2 6-3.8 8.8-1.8 2.8-1.2 6.4.4 6.8 3.2 2.4.8 3.2 3.6 1.2 5.4-1.6 1.5-4.8 1.2-6.4-.4-1.8 1.2-4.6.8-6-1" fill="#cbd5e1" fill-opacity="0.22" stroke="#e2e8f0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  rpg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M2.5 8.5l4.2 3v3l-4.2 3z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><rect x="6.7" y="11" width="30.3" height="4" rx="0.8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><rect x="15.5" y="10.2" width="11" height="5.6" rx="1.2" fill="#d97706" fill-opacity="0.34" stroke="currentColor" stroke-width="1.25"/><path d="M37 11.4l5.2-2.6 11.3 4.2-11.3 4.2-5.2-2.6z" fill="#fb923c" fill-opacity="0.38" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16.5 15.8l-1.4 6.2M26.5 15.8l-1.8 6.2M21 10.2V6.8h4.5v3.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M41.5 11.6l7.5 1.4" stroke="#ffedd5" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  knife: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="6" y="11.2" width="12.5" height="4.4" rx="1.6" fill="#7f1d1d" fill-opacity="0.46" stroke="currentColor" stroke-width="1.45"/><path d="M9.5 11.5v3.8M13 11.5v3.8M18.8 9v8.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><path d="M19.2 10.8h18.5c5.2 0 9.6 2 11.8 3.6-2.8 2-7.2 2.8-13.2 2.8H19.2z" fill="#e2e8f0" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M22 13h16.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round"/><path d="M34 3.5l6.5 19" stroke="#f87171" stroke-width="1.6" stroke-dasharray="2.6 2.2" stroke-linecap="round"/><path d="M36.5 9.2l4.8-2.4M38.5 15.5l4.4 2.2" stroke="#fde68a" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  manpads: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="5" y="10.2" width="38" height="5.6" rx="1.4" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M43 9.4h4.5c2.2 0 4 1.6 4 3.6s-1.8 3.6-4 3.6H43z" fill="#38bdf8" fill-opacity="0.38" stroke="currentColor" stroke-width="1.45"/><path d="M14 15.8v5.4h5v-5.4M27.5 15.8l2 5.4M24 10.2V6.4h6.5v3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47.2" cy="13" r="1.4" fill="#bae6fd"/><path d="M11 12.6h27" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1" stroke-linecap="round"/></svg>',
+  cannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="4.5" y="15.2" width="28" height="7" rx="3.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 15.2l3.8-6.4h12.8l3.2 6.4z" fill="#f59e0b" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M27.5 10.6h24v2.6h-24" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.45"/><rect x="37" y="9.8" width="5.5" height="4.2" rx="1" fill="currentColor" fill-opacity="0.38" stroke="currentColor" stroke-width="1.2"/><circle cx="10" cy="18.7" r="1.6" fill="currentColor"/><circle cx="15.8" cy="18.7" r="1.6" fill="currentColor"/><circle cx="21.6" cy="18.7" r="1.6" fill="currentColor"/><circle cx="27.4" cy="18.7" r="1.6" fill="currentColor"/></svg>',
+  autocannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M5 15.5h26.5l3.5 4H8.5z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="11.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="19.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="27.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><path d="M13 15.5l2.6-6.2h9.4l2.4 6.2z" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.45"/><path d="M25 11.4h23.5M25 13.4h14.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><path d="M47 9.4l5.5 2-5.5 2" stroke="#fde68a" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  disembark: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="5" y="7.5" width="19" height="11.5" rx="2.2" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M24 13.2h22M40 8.5l6.5 4.7-6.5 4.7" stroke="#34d399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.5" cy="20.8" r="2" stroke="currentColor" stroke-width="1.35"/><circle cx="19" cy="20.8" r="2" stroke="currentColor" stroke-width="1.35"/><path d="M9.5 11h9v4.5h-9z" fill="#ffffff" fill-opacity="0.16"/></svg>',
+  fpv_strike: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M14 7.5l10 4.5M42 7.5l-10 4.5M14 18.5l10-4.5M42 18.5l-10-4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="22" y="9.2" width="12" height="7.6" rx="2.2" fill="#f97316" fill-opacity="0.34" stroke="currentColor" stroke-width="1.5"/><circle cx="28" cy="13" r="1.8" fill="#fef08a"/><ellipse cx="13" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="13" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/></svg>',
+  fpv_fiber: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M15 6.8l9.5 4.2M41 6.8l-9.5 4.2M15 16.5l9.5-3.8M41 16.5l-9.5-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="22.5" y="8.2" width="11" height="6.8" rx="2" fill="#38bdf8" fill-opacity="0.32" stroke="currentColor" stroke-width="1.5"/><rect x="24.5" y="15.2" width="7" height="4.2" rx="1.2" fill="#f59e0b" fill-opacity="0.40" stroke="currentColor" stroke-width="1.25"/><path d="M28 19.4c0 3.2 6.5 4 12.5 2.4 4.2-1.1 7.2-1.4 10.5 0.4" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/><ellipse cx="14" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="14" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/></svg>',
+  shield: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M28 3.2l11 3.8v6.2c0 5.4-4.5 8.6-11 9.8-6.5-1.2-11-4.4-11-9.8V7l11-3.8z" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M28 5.6l8.2 2.8v4.6c0 4-3.3 6.5-8.2 7.5-4.9-1-8.2-3.5-8.2-7.5V8.4L28 5.6z" stroke="#ffffff" stroke-opacity="0.34" stroke-width="1"/><path d="M28 8v9.5M23.2 12.8h9.6" stroke="#bae6fd" stroke-width="1.75" stroke-linecap="round"/></svg>',
+  entrench: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M6 20.5h44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12 20.5l4.8-9.5h22.4l4.8 9.5z" fill="#d97706" fill-opacity="0.26" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M21 15.5h14M28 4.2v6.6" stroke="#fde68a" stroke-width="1.6" stroke-linecap="round"/></svg>',
   overwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2.5"/></svg>',
   spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
@@ -5225,6 +5229,9 @@ export class UIManager {
         u.typeId === 'apc' ||
         u.typeId === 'ifv' ||
         u.typeId === 'tec' ||
+        u.typeId === 'aa' ||
+        u.typeId === 'sam' ||
+        u.typeId === 'aid' ||
         u.typeId === 'fpv' ||
         u.typeId === 'fpv_fiber')
     );
@@ -5257,6 +5264,9 @@ export class UIManager {
     const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
     const nowMsCheck = Date.now();
     const recentSelCheck = (nowMsCheck - (uiState.lastWeaponSelectTs || 0) < 260) ? (uiState.lastWeaponSelectId || '') : '';
+    const recSlotId = (uiState.recommendedWeaponSlotId && nowMsCheck < (uiState.recommendedWeaponUntilMs || 0))
+      ? uiState.recommendedWeaponSlotId
+      : '';
     const dockSig = [
       lang, u.uid, u.typeId, u.x, u.y, curApVal, curAmmoVal,
       isAlreadyDefending ? 1 : 0, hasTrophy ? 1 : 0,
@@ -5272,6 +5282,7 @@ export class UIManager {
       highlightNextSquad ? 1 : 0,
       highlightEndTurn ? 1 : 0,
       recentSelCheck,
+      recSlotId,
       (this._dockDeltaUntil && nowMsCheck < this._dockDeltaUntil) ? this._dockDeltaCls : ''
     ].join('|');
     if (dockSig === this._lastDockRenderKey && !dock.classList.contains('hidden') && dock.childNodes.length > 0) {
@@ -5362,18 +5373,24 @@ export class UIManager {
         { id: 'grenade', hk: '2', lblKey: 'ass_weapon.grenade', tipKey: 'ass_weapon.grenade_tip', svg: ASSAULT_SVG.grenade },
         { id: 'rpg', hk: '3', lblKey: 'ass_weapon.rpg', tipKey: 'ass_weapon.rpg_tip', svg: ASSAULT_SVG.rpg }
       ];
+      const outOfAmmoAss = u.ammo != null && u.ammo <= 0;
+      const ammoTextAss = u.ammo != null ? String(Math.max(0, u.ammo)) : '∞';
       for (let wi = 0; wi < wModes.length; wi++) {
         const wm = wModes[wi];
         const isSelW = activeWeapon === wm.id;
         const avail = computeWeaponAvail(wm.id);
         const stateCls = avail === 'no_ap' ? ' is-no-ap' : avail === 'out_of_range' ? ' is-out-of-range' : ' is-ready';
+        const emptyAmmoCls = outOfAmmoAss ? ' is-empty-ammo' : '';
         const pulseCls = recentSelId === wm.id ? ' is-just-selected' : '';
+        const slotDomId = `btn-ass-weapon-${wm.id}`;
+        const recCls = recSlotId === slotDomId ? ' is-recommended' : '';
         const wb = document.createElement('button');
         wb.type = 'button';
-        wb.id = `btn-ass-weapon-${wm.id}`;
-        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ` is-active${deltaCls}` : ''}${stateCls}${pulseCls}`;
+        wb.id = slotDomId;
+        wb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${wm.id}${isSelW ? ` is-active${deltaCls}` : ''}${stateCls}${emptyAmmoCls}${pulseCls}${recCls}`;
         wb.dataset.slotNum = wm.hk;
         wb.dataset.avail = avail;
+        wb.dataset.ammo = ammoTextAss;
         wb.setAttribute('aria-pressed', isSelW ? 'true' : 'false');
         const availTip = avail === 'no_ap'
           ? t(lang, 'ass_weapon.no_ap_tip')
@@ -5389,7 +5406,8 @@ export class UIManager {
         const trophyDot = (hasTrophy && (wm.id === 'grenade' || wm.id === 'rpg'))
           ? '<span class="ass-pubg-trophy-dot"></span>'
           : '';
-        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${trophyDot}`;
+        const ammoBadge = `<span class="ass-pubg-ammo${outOfAmmoAss ? ' is-zero' : ''}">${ammoTextAss}</span>`;
+        wb.innerHTML = `<span class="ass-pubg-hk">${wm.hk}</span>${trophyDot}<span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${wm.svg}</span><span class="ass-pubg-lbl">${t(lang, wm.lblKey)}</span>${ammoBadge}`;
         wb.addEventListener('click', () => {
           wb.blur();
           this.handlers.onUiClick?.();
@@ -5404,13 +5422,15 @@ export class UIManager {
         const kb = document.createElement('button');
         kb.type = 'button';
         kb.id = 'btn-ass-weapon-knife';
-        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}`;
+        const kRecCls = recSlotId === 'btn-ass-weapon-knife' ? ' is-recommended' : '';
+        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}${kRecCls}`;
         kb.dataset.slotNum = '4';
         kb.dataset.avail = knifeAvail;
+        kb.dataset.ammo = '∞';
         kb.disabled = uAp <= 0;
         const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'ass_weapon.ready_tip');
         kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
-        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
+        kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span><span class="ass-pubg-ammo">∞</span>`;
         kb.addEventListener('click', () => {
           kb.blur();
           this.handlers.onAssaultKnifeCut?.();
@@ -5536,8 +5556,9 @@ export class UIManager {
             actionId: hasSmoke ? 'smoke' : 'hold_position', tone: 'grenade',
             lblKey: hasSmoke ? 'pubg_slot.tnk_smoke' : 'pubg_slot.tnk_defend',
             tipKey: hasSmoke ? 'pubg_slot.tnk_smoke_tip' : 'pubg_slot.tnk_defend_tip',
-            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
-            active: hasSmoke && state.activeActionMode === 'smoke'
+            svg: hasSmoke ? ASSAULT_SVG.smoke : ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: hasSmoke && state.activeActionMode === 'smoke',
+            ammoBadge: hasSmoke ? String(u.smokeCharges ?? 2) : null
           },
           {
             id: 'tnk_entrench', hk: '4', actionId: 'drill_entrench', tone: 'knife',
@@ -5582,6 +5603,28 @@ export class UIManager {
             active: Boolean(u.entrenched)
           }
         );
+      } else if (u.typeId === 'aa' || u.typeId === 'sam' || u.typeId === 'aid') {
+        slots.push(
+          {
+            id: 'manpads_fire', hk: '1', actionId: 'fire_mode', tone: 'rpg',
+            lblKey: 'pubg_slot.manpads', tipKey: 'pubg_slot.manpads_tip',
+            svg: ASSAULT_SVG.manpads, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fire_mode' || state.activeActionMode === 'normal',
+            ammoBadge: u.ammo != null ? String(Math.max(0, u.ammo)) : '∞'
+          },
+          {
+            id: 'manpads_hold', hk: '2', actionId: 'hold_position', tone: 'grenade',
+            lblKey: 'pubg_slot.manpads_hold', tipKey: 'pubg_slot.manpads_hold_tip',
+            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
+            active: false
+          },
+          {
+            id: 'manpads_entrench', hk: '3', actionId: 'drill_entrench', tone: 'mg',
+            lblKey: 'pubg_slot.inf_entrench', tipKey: 'pubg_slot.inf_entrench_tip',
+            svg: ASSAULT_SVG.entrench, avail: computeApAvail(1),
+            active: Boolean(u.entrenched)
+          }
+        );
       } else if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
         const isFiber = u.typeId === 'fpv_fiber';
         const hasRecon = uAbilities.includes('recon_drone') || uAbilities.includes('global_recon');
@@ -5590,8 +5633,9 @@ export class UIManager {
             id: isFiber ? 'fpv_fiber_strike' : 'fpv_strike', hk: '1', actionId: 'fpv_launch', tone: 'rpg',
             lblKey: isFiber ? 'pubg_slot.fpv_fiber_strike' : 'pubg_slot.fpv_strike',
             tipKey: isFiber ? 'pubg_slot.fpv_fiber_strike_tip' : 'pubg_slot.fpv_strike_tip',
-            svg: ASSAULT_SVG.fpv_strike, avail: computeFireAvail(maxRange),
-            active: state.activeActionMode === 'fpv_launch' || state.activeActionMode === 'normal'
+            svg: isFiber ? ASSAULT_SVG.fpv_fiber : ASSAULT_SVG.fpv_strike, avail: computeFireAvail(maxRange),
+            active: state.activeActionMode === 'fpv_launch' || state.activeActionMode === 'normal',
+            ammoBadge: '1'
           },
           {
             id: hasRecon ? 'fpv_recon' : 'fpv_ambush', hk: '2',
@@ -5635,16 +5679,25 @@ export class UIManager {
       for (let si = 0; si < slots.length; si++) {
         const sl = slots[si];
         const avail = sl.avail;
+        const isFireSlot = sl.actionId === 'fire_mode' || sl.actionId === 'fpv_launch';
+        const ammoValStr = sl.ammoBadge != null
+          ? sl.ammoBadge
+          : (isFireSlot ? (u.ammo != null ? String(Math.max(0, u.ammo)) : '∞') : '');
+        const isZeroAmmo = isFireSlot && outOfAmmo;
         const stateCls = avail === 'no_ap' ? ' is-no-ap' : avail === 'out_of_range' ? ' is-out-of-range' : ' is-ready';
+        const emptyCls = isZeroAmmo ? ' is-empty-ammo' : '';
         const pulseCls = recentSelId === sl.id ? ' is-just-selected' : '';
+        const slotDomId = `btn-class-slot-${sl.id}`;
+        const recCls = recSlotId === slotDomId ? ' is-recommended' : '';
         const sb = document.createElement('button');
         sb.type = 'button';
-        sb.id = `btn-class-slot-${sl.id}`;
-        sb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${sl.tone}${sl.active ? ` is-active${deltaCls}` : ''}${stateCls}${pulseCls}`;
+        sb.id = slotDomId;
+        sb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-${sl.tone}${sl.active ? ` is-active${deltaCls}` : ''}${stateCls}${emptyCls}${pulseCls}${recCls}`;
         sb.dataset.slotNum = sl.hk;
         sb.dataset.avail = avail;
         sb.dataset.actionId = sl.actionId;
         sb.dataset.slotId = sl.id;
+        if (ammoValStr) sb.dataset.ammo = ammoValStr;
         sb.setAttribute('aria-pressed', sl.active ? 'true' : 'false');
         const availTip = avail === 'no_ap'
           ? t(lang, 'ass_weapon.no_ap_tip')
@@ -5657,7 +5710,8 @@ export class UIManager {
           : avail === 'out_of_range'
             ? 'ass_weapon.state_oor'
             : 'ass_weapon.state_ready';
-        sb.innerHTML = `<span class="ass-pubg-hk">${sl.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${sl.svg}</span><span class="ass-pubg-lbl">${t(lang, sl.lblKey)}</span>`;
+        const ammoHtml = ammoValStr ? `<span class="ass-pubg-ammo${isZeroAmmo ? ' is-zero' : ''}">${ammoValStr}</span>` : '';
+        sb.innerHTML = `<span class="ass-pubg-hk">${sl.hk}</span><span class="ass-pubg-state ass-pubg-state-${avail}">${t(lang, stateKey)}</span><span class="ass-pubg-ico-wrap">${sl.svg}</span><span class="ass-pubg-lbl">${t(lang, sl.lblKey)}</span>${ammoHtml}`;
         sb.addEventListener('click', () => {
           sb.blur();
           this.handlers.onUiClick?.();
@@ -5700,6 +5754,7 @@ export class UIManager {
         searchBtn.setAttribute('title', `${t(lang, activePoiHere.nameKey)} — ${t(lang, 'ass_tact.search_tip')}`);
         searchBtn.innerHTML = `${ASSAULT_SVG.search}<span>${t(lang, 'ass_tact.search_short')}</span>`;
         searchBtn.addEventListener('click', () => {
+          searchBtn.blur();
           this.handlers.onSearchPoi?.();
         });
         tCol.appendChild(searchBtn);

@@ -1795,6 +1795,7 @@ export class GameLoop {
     this.uiState.squadCamUnitId = null;
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
+    this._clearRecommendedWeaponSlot();
     this._resetStreetTacticalState();
     this._lastMoveAck = null;
     this._lastSquadIncomingFireMs = 0;
@@ -2907,6 +2908,7 @@ export class GameLoop {
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.spotterAimMode = false;
+    this._clearRecommendedWeaponSlot();
     this._lastSquadIncomingFireMs = 0;
     soundEngine.setSquadCamFilter(false, Boolean(immediate));
     soundEngine.setLabyrinthAmbient(false, Boolean(immediate));
@@ -2947,17 +2949,55 @@ export class GameLoop {
     return soundEngine.getCanyonAudioState();
   }
 
+  _clearRecommendedWeaponSlot() {
+    if (this._recWeaponTimer) {
+      clearTimeout(this._recWeaponTimer);
+      this._recWeaponTimer = null;
+    }
+    if (this.uiState) {
+      this.uiState.recommendedWeaponSlotId = null;
+      this.uiState.recommendedWeaponUntilMs = 0;
+    }
+  }
+
+  /**
+   * Gently highlight a recommended available weapon slot on #assault-weapon-dock for 1.5s
+   * after an incompatible-target click (zero selection loss, auto-clears cleanly).
+   */
+  _recommendWeaponSlot(slotDomId, durationMs = 1500) {
+    this._clearRecommendedWeaponSlot();
+    if (!slotDomId || !this.uiState) return;
+    this.uiState.recommendedWeaponSlotId = slotDomId;
+    this.uiState.recommendedWeaponUntilMs = Date.now() + durationMs;
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    this._recWeaponTimer = setTimeout(() => {
+      this._recWeaponTimer = null;
+      if (this.uiState && this.uiState.recommendedWeaponSlotId === slotDomId) {
+        this.uiState.recommendedWeaponSlotId = null;
+        this.uiState.recommendedWeaponUntilMs = 0;
+        if (this.state) this.ui.updateHud(this.state, this.uiState);
+      }
+    }, durationMs + 40);
+  }
+
   /**
    * Switch Assault (`ass`) street-combat weapon tool inside Squad Cam ('mg' | 'grenade' | 'rpg').
+   * Triggers ~220ms 3D equipment-swap animation & procedural weapon-swap SFX (0 GC, 0 anchor drift).
    * Strictly presentation/controller layer (zero edits to src/core/).
    */
   setAssaultWeaponMode(mode, opts = {}) {
     const valid = mode === 'grenade' || mode === 'rpg' ? mode : 'mg';
     this.uiState.assaultWeaponMode = valid;
+    this._clearRecommendedWeaponSlot();
     if (!opts?.silent) {
       this.uiState.lastWeaponSelectId = valid;
       this.uiState.lastWeaponSelectTs = Date.now();
-      soundEngine.playUiClick();
+      const su = this.state ? getSelectedUnit(this.state) : null;
+      const camUid = this.uiState.squadCamUnitId ?? su?.uid ?? null;
+      if (camUid != null && this.isSquadCamActive()) {
+        this.renderer?.triggerWeaponSwapAnim3D?.(camUid, valid);
+      }
+      soundEngine.playWeaponSwap?.(valid);
     }
     if (this.state) {
       this._recomputeHighlights();
@@ -2968,7 +3008,7 @@ export class GameLoop {
   }
 
   /**
-   * Execute a context-aware PUBG 74×74 slot (1-4) for Infantry, Tank, APC/IFV, or FPV in SquadCam.
+   * Execute a context-aware Dota/Lineage 74×74 slot (1-4) for Infantry, Tank, APC/IFV, MANPADS, or FPV in SquadCam.
    */
   triggerSquadClassSlot(slotNum, explicitActionId = null, explicitSlotId = null) {
     const s = this.state;
@@ -2979,11 +3019,46 @@ export class GameLoop {
       if (slotNum === 1) { this.setAssaultWeaponMode('mg'); return true; }
       if (slotNum === 2) { this.setAssaultWeaponMode('grenade'); return true; }
       if (slotNum === 3) { this.setAssaultWeaponMode('rpg'); return true; }
-      if (slotNum === 4) { this.executeAssaultKnifeCut(); return true; }
+      if (slotNum === 4) {
+        const res = this.executeAssaultKnifeCut();
+        if (!res?.ok && res?.reason === 'no_fpv_fiber') {
+          const lang = s.lang || this.ui?.lang || 'ru';
+          soundEngine.playWeaponSwap?.('knife');
+          if (this.isSquadCamActive()) this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, 'knife');
+          const hasNearArmor = (s.units || []).some(
+            (eu) => eu && eu.alive && eu.team !== su.team &&
+              Math.max(Math.abs(eu.x - su.x), Math.abs(eu.y - su.y)) <= 3 &&
+              (eu.typeId === 'tnk' || eu.typeId === 'apc' || eu.typeId === 'ifv' || (getUnitType(eu.typeId)?.armor || 0) >= 20)
+          );
+          this.ui.showClickFeedback(
+            null,
+            null,
+            t(lang, 'weapon_hint.knife_only_fpv_t'),
+            t(lang, 'weapon_hint.knife_only_fpv_a'),
+            'info'
+          );
+          this._recommendWeaponSlot(hasNearArmor ? 'btn-ass-weapon-rpg' : 'btn-ass-weapon-mg', 1500);
+        }
+        return true;
+      }
       return false;
     }
-    if (su.typeId === 'inf' && slotNum === 4 && this.findAdjacentEnemyFpvFiber(s, su)) {
-      this.executeAssaultKnifeCut();
+    if (su.typeId === 'inf' && slotNum === 4) {
+      if (this.findAdjacentEnemyFpvFiber(s, su)) {
+        this.executeAssaultKnifeCut();
+        return true;
+      }
+      const lang = s.lang || this.ui?.lang || 'ru';
+      soundEngine.playWeaponSwap?.('knife');
+      if (this.isSquadCamActive()) this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, 'knife');
+      this.ui.showClickFeedback(
+        null,
+        null,
+        t(lang, 'weapon_hint.knife_only_fpv_t'),
+        t(lang, 'weapon_hint.knife_only_fpv_a'),
+        'info'
+      );
+      this._recommendWeaponSlot('btn-class-slot-inf_fire', 1500);
       return true;
     }
     let actionId = explicitActionId;
@@ -2996,6 +3071,14 @@ export class GameLoop {
       }
     }
     if (!actionId) return false;
+    const swapKind = slotId === 'tnk_smoke' || actionId === 'smoke'
+      ? 'smoke'
+      : (slotId === 'manpads_fire' ? 'manpads' : (slotId === 'tnk_main' ? 'cannon' : (slotId === 'apc_cannon' ? 'autocannon' : 'mg')));
+    if (this.isSquadCamActive()) {
+      this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, swapKind);
+    }
+    soundEngine.playWeaponSwap?.(swapKind);
+    this._clearRecommendedWeaponSlot();
     this.uiState.lastWeaponSelectId = slotId || actionId;
     this.uiState.lastWeaponSelectTs = Date.now();
     this.uiState.classSubMode = slotId || null;
@@ -8894,6 +8977,33 @@ export class GameLoop {
           }
         }
         if (targetEnemy && targetVisible && validHit) {
+          // Unobtrusive weapon-target compatibility check in SquadCam:
+          // Hard-impossible shots (e.g. grenade > 2 tiles) abort cleanly with a single-banner hint + 1.5s slot pulse;
+          // low-penetration small arms vs heavy armor fires suppressively AND recommends RPG right after impact!
+          let postShotRecommendArmorRpg = false;
+          if (this.isSquadCamActive() && su.typeId === 'ass') {
+            const curWpn = this.uiState.assaultWeaponMode || 'mg';
+            const chebTgt = Math.max(Math.abs(su.x - x), Math.abs(su.y - y));
+            const tDefChk = getUnitType(targetEnemy.typeId);
+            const isHeavyArmorTgt = Boolean(
+              targetEnemy.typeId === 'tnk' || (tDefChk?.armor || 0) >= 35
+            );
+            if (curWpn === 'grenade' && chebTgt > 2) {
+              soundEngine.playAlert('warn');
+              this.ui.showClickFeedback(
+                screenX,
+                screenY,
+                t(lang, 'weapon_hint.grenade_oor_t'),
+                t(lang, 'weapon_hint.grenade_oor_a'),
+                'info'
+              );
+              this._recommendWeaponSlot(isHeavyArmorTgt ? 'btn-ass-weapon-rpg' : 'btn-ass-weapon-mg', 1500);
+              return;
+            }
+            if (curWpn === 'mg' && isHeavyArmorTgt) {
+              postShotRecommendArmorRpg = true;
+            }
+          }
           // Instant 1-click combat execution — NO blocking "Combat Preview" modal!
           s.pendingCombat = {
             attackerId: su.uid,
@@ -8909,6 +9019,16 @@ export class GameLoop {
             this.ui.hideClickFeedback?.();
           }
           this.confirmCombat();
+          if (postShotRecommendArmorRpg) {
+            this.ui.showClickFeedback(
+              screenX,
+              screenY,
+              t(lang, 'weapon_hint.mg_vs_armor_t'),
+              t(lang, 'weapon_hint.mg_vs_armor_a'),
+              'info'
+            );
+            this._recommendWeaponSlot('btn-ass-weapon-rpg', 1500);
+          }
           return;
         }
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
@@ -9494,6 +9614,21 @@ export class GameLoop {
     const denial = getAttackDenialReason(s, su, x, y, preview);
     let title = t(lang, denial.titleKey, denial.reasonParams || {});
     let advice = t(lang, denial.adviceKey, denial.reasonParams || {});
+    if (this.isSquadCamActive() && su.ammo != null && su.ammo <= 0) {
+      title = t(lang, 'weapon_hint.no_ammo_t');
+      advice = t(lang, 'weapon_hint.no_ammo_a');
+      const hasAdjFpv = (su.typeId === 'ass' || su.typeId === 'inf') && this.findAdjacentEnemyFpvFiber(s, su);
+      this._recommendWeaponSlot(hasAdjFpv ? 'btn-ass-weapon-knife' : 'btn-squad-defend', 1500);
+      this.ui.showClickFeedback(screenX, screenY, title, advice, 'info');
+      return;
+    }
+    if (this.isSquadCamActive() && denial.reason === 'out_of_range' && su.typeId === 'ass' && (this.uiState.assaultWeaponMode || 'mg') === 'grenade') {
+      const tDefOor = targetEnemy ? getUnitType(targetEnemy.typeId) : null;
+      const isArmorOor = Boolean(targetEnemy && (targetEnemy.typeId === 'tnk' || targetEnemy.typeId === 'apc' || (tDefOor?.armor || 0) >= 20));
+      this._recommendWeaponSlot(isArmorOor ? 'btn-ass-weapon-rpg' : 'btn-ass-weapon-mg', 1500);
+      this.ui.showClickFeedback(screenX, screenY, t(lang, 'weapon_hint.grenade_oor_t'), t(lang, 'weapon_hint.grenade_oor_a'), 'info');
+      return;
+    }
     if (denial.reason === 'no_los' && targetEnemy?.typeId === 'hq_bunker' && preview?.reasonKey !== 'fail.no_los') {
       title = t(lang, 'click.hq_capture_t');
       advice = t(lang, 'click.hq_capture_a');
