@@ -6812,7 +6812,7 @@ export class Renderer {
       const seenEnterable = this._scratchEnterable;
       seenEnterable.clear();
       const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
-      const isPolySquadCam = Boolean(state?.scenarioId === 'bakhmut_polygon' && this.renderer3d?.isSquadCamActive?.());
+      const isPolySquadCam = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
       const hovBldg = state.hoverTile;
       for (let mi = 0; mi < moveTiles.length; mi++) {
         const mt = moveTiles[mi];
