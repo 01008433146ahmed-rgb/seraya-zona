@@ -206,9 +206,9 @@ function addArmorTrackPair3D(mb, x0, z0, x1, z1, sampleY, offY, gauge = 0.34, wi
   const uz = dz / len;
   const px = -uz;
   const pz = ux;
-  const col = onAsphalt ? [0.108, 0.112, 0.118] : [0.105, 0.094, 0.082];
-  const cleatCol = onAsphalt ? [0.082, 0.086, 0.092] : [0.078, 0.068, 0.058];
-  const specVal = onAsphalt ? 0.24 : 0.16;
+  const col = onAsphalt ? [0.088, 0.092, 0.098] : [0.085, 0.075, 0.064];
+  const cleatCol = onAsphalt ? [0.064, 0.068, 0.074] : [0.060, 0.052, 0.044];
+  const specVal = onAsphalt ? 0.22 : 0.14;
   const hw = width * 0.5;
 
   for (const side of [-1, 1]) {
@@ -2103,7 +2103,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               addArmorTrackPair3D(solid, cx - 0.22, cz - 0.54, cx - hs * 0.96, cz + 0.34, sampleGroundY, 0.076, 0.31, 0.084, true, false);
             } else if (isType(gx + 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
               addArmorTrackPair3D(solid, cx + 0.22, cz - 0.44, cx + hs * 0.96, cz + 0.44, sampleGroundY, 0.076, 0.28, 0.076, false, false);
+            } else if (crackHash % 4 === 2) {
+              addArmorTrackPair3D(solid, cx + 0.04, cz - hs * 0.88, cx - 0.04, cz + hs * 0.88, sampleGroundY, 0.076, 0.32, 0.084, true, true);
             }
+          }
+          if (horiz && !vert && crackHash % 4 === 2) {
+            addArmorTrackPair3D(solid, cx - hs * 0.88, cz + 0.04, cx + hs * 0.88, cz - 0.04, sampleGroundY, 0.076, 0.32, 0.084, true, true);
           }
         }
 
@@ -2233,19 +2238,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             const hx = horiz && !vert ? cx - 0.36 : cx + safeCurbSide * 0.80;
             const hz = horiz && !vert ? cz + safeCurbSide * 0.80 : cz + 0.36;
             addCzechHedgehog(solid, hx, sampleGroundY(hx, hz), hz, (rng() - 0.5) * 0.6);
-          } else if ((dressHash === 4 || dressHash === 14) && safeAltSide !== 0) {
+          } else if ((dressHash === 4 || dressHash === 13 || dressHash === 14) && safeAltSide !== 0) {
             // Row of 3 concrete dragon's teeth pyramids flanking non-building tank-approach curb edge
             if (horiz && !vert) {
               solid.addDragonToothRow3D(cx - 0.56, cz + safeAltSide * 0.84, cx + 0.56, cz + safeAltSide * 0.84, sampleGroundY, 3);
             } else {
               solid.addDragonToothRow3D(cx + safeAltSide * 0.84, cz - 0.56, cx + safeAltSide * 0.84, cz + 0.56, sampleGroundY, 3);
             }
-          } else if ((dressHash === 5 || dressHash === 16) && safeCurbSide !== 0) {
-            // Concertina barbed wire on steel stakes along curb bordering ruins/urban_block/open ground (never blocks building doors!)
+          } else if ((dressHash === 5 || dressHash === 7 || dressHash === 16) && safeCurbSide !== 0) {
+            // Sagging concertina barbed wire on steel stakes (+ flanking rusted hedgehog on dressHash 7) along non-building curb
             if (horiz && !vert) {
               solid.addConcertinaWire3D(cx - 0.52, cz + safeCurbSide * 0.84, cx + 0.52, cz + safeCurbSide * 0.84, sampleGroundY, 5);
+              if (dressHash === 7) addCzechHedgehog(solid, cx + 0.72, sampleGroundY(cx + 0.72, cz + safeCurbSide * 0.80), cz + safeCurbSide * 0.80, 0.35);
             } else {
               solid.addConcertinaWire3D(cx + safeCurbSide * 0.84, cz - 0.52, cx + safeCurbSide * 0.84, cz + 0.52, sampleGroundY, 5);
+              if (dressHash === 7) addCzechHedgehog(solid, cx + safeCurbSide * 0.80, sampleGroundY(cx + safeCurbSide * 0.80, cz + 0.72), cz + 0.72, -0.35);
             }
           } else if ((dressHash === 8 || dressHash === 17) && safeAltSide !== 0) {
             // Compact reinforced sandbag + FBS concrete curb barricade + spent ammo crate + crushed rubble apron tucked strictly on outer curb
@@ -2446,7 +2453,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           const isUrbanYard = adjWallL || adjWallR || adjWallU || adjWallD;
           const yardSeed = (gx * 23 + gy * 37 + rngBase) >>> 0;
           // Muddy armor/BTR turnout ruts extending from adjacent roadways onto dirt shoulders & courtyards
-          if ((yardSeed % 3) === 0) {
+          if ((yardSeed % 2) === 0) {
             if (isType(gx - 1, gy, ['road'])) {
               addArmorTrackPair3D(solid, cx - S * 0.48, cz - 0.14, cx + 0.38, cz + 0.22, sampleGroundY, 0.025, 0.32, 0.086, true, false);
             } else if (isType(gx + 1, gy, ['road'])) {
