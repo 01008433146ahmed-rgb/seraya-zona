@@ -340,6 +340,77 @@ export class VfxSystem3D {
 
   // ── High-Impact Frontline Combat Emitters ────────────────────────────────
 
+  /**
+   * High-contrast enemy muzzle flash optimized for dark SquadCam visibility:
+   * blazing white-gold star core + directional orange-crimson jet + incandescent spark fan (0 GC, 0 new shaders!).
+   */
+  spawnEnemyMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = false) {
+    const sc = heavy ? 1.38 : 1.08;
+    const len = Math.hypot(dirX, dirY, dirZ) || 1;
+    const nx = dirX / len;
+    const ny = dirY / len;
+    const nz = dirZ / len;
+    // 1. Blazing white-gold star core immediately readable across a dark street/window
+    this._pushParticle({
+      x, y, z,
+      vx: nx * 0.55, vy: ny * 0.25 + 0.08, vz: nz * 0.55,
+      drag: 3.4, grav: 0,
+      age: 0, life: heavy ? 0.19 : 0.16,
+      size0: 0.44 * sc, size1: 1.48 * sc,
+      rot: this._rnd() * 6.28, vrot: 3.6,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.97, b0: 0.78,
+      r1: 1.0, g1: 0.46, b1: 0.08,
+      a0: 1.0, a1: 0.0
+    });
+    // 2. Hot directional orange-crimson muzzle blast cone projecting toward the street
+    this._pushParticle({
+      x: x + nx * 0.22, y: y + ny * 0.10, z: z + nz * 0.22,
+      vx: nx * 2.2, vy: ny * 0.6 + 0.12, vz: nz * 2.2,
+      drag: 4.0, grav: 0,
+      age: 0, life: heavy ? 0.16 : 0.135,
+      size0: 0.52 * sc, size1: 1.56 * sc,
+      rot: this._rnd() * 6.28, vrot: -4.2,
+      quad: 1, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.62, b0: 0.14,
+      r1: 0.96, g1: 0.20, b1: 0.04,
+      a0: 0.96, a1: 0.0
+    });
+    // 3. Sharp forward incandescent spark streaks from enemy muzzle brake
+    const sparkN = heavy ? 13 : 9;
+    for (let i = 0; i < sparkN; i++) {
+      const sp = (4.2 + this._rnd() * 4.8) * sc;
+      const spreadX = (this._rnd() - 0.5) * 2.1;
+      const spreadY = (this._rnd() - 0.3) * 1.4;
+      const spreadZ = (this._rnd() - 0.5) * 2.1;
+      this._pushParticle({
+        x: x + nx * 0.14, y, z: z + nz * 0.14,
+        vx: nx * sp + spreadX, vy: ny * sp + spreadY, vz: nz * sp + spreadZ,
+        drag: 2.2, grav: 4.5,
+        age: 0, life: 0.18 + this._rnd() * 0.14,
+        size0: 0.048 * sc, size1: 0.020 * sc,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.045,
+        r0: 1.0, g0: 0.88, b0: 0.42,
+        r1: 1.0, g1: 0.30, b1: 0.05,
+        a0: 0.98, a1: 0.0
+      });
+    }
+    // 4. Compact powder-gas puff backlit by flash (zero smoke-cap bloat)
+    this._pushParticle({
+      x: x + nx * 0.26, y: y + 0.04, z: z + nz * 0.26,
+      vx: nx * 0.95 + (this._rnd() - 0.5) * 0.35, vy: 0.24, vz: nz * 0.95 + (this._rnd() - 0.5) * 0.35,
+      drag: 2.5, grav: -0.05,
+      age: 0, life: 0.52,
+      size0: 0.28 * sc, size1: 0.88 * sc,
+      rot: this._rnd() * 6.28, vrot: 0.8,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.44, g0: 0.42, b0: 0.40,
+      r1: 0.22, g1: 0.23, b1: 0.25,
+      a0: 0.36, a1: 0.0
+    });
+  }
+
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
     const sc = heavy ? 1.24 : 0.72;
     // 1. Sharp blinding cross-star flash readable from overview camera height (0.115s)

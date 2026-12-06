@@ -5964,6 +5964,9 @@ export class GameLoop {
     } else if (this.uiState.immersionCamMode) {
       this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
     } else if (this.isSquadCamActive()) {
+      if (u && u.alive && u.team === 'player' && u.uid !== prevSelId) {
+        this.renderer?.enterSquadCam?.(this.state, u.uid, this.uiState);
+      }
       this._evaluateSquadCamRadioDispatch();
     }
   }
@@ -7757,13 +7760,13 @@ export class GameLoop {
         if (fxMode === 'grenade') {
           handledWeaponAudio = true;
           soundEngine.playUiClick?.();
-          // Restrained 175ms damped micro-shake synchronized strictly with fragmentation detonation (0 anchor drift)
-          this.renderer?.triggerCameraShake?.(0.36, 175, dedicatedImpactMs);
+          // Grounded 165ms damped micro-shake synchronized strictly with fragmentation detonation (0 anchor drift, 0 wall/floor clip)
+          this.renderer?.triggerCameraShake?.(0.28, 165, dedicatedImpactMs);
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan }));
         } else if (fxMode === 'rpg' || fxMode === 'manpads') {
           handledWeaponAudio = true;
-          // Restrained 215ms damped micro-shake synchronized strictly with RPG/MANPADS rocket impact (0 anchor drift)
-          this.renderer?.triggerCameraShake?.(0.52, 215, dedicatedImpactMs);
+          // Grounded 195ms damped micro-shake synchronized strictly with RPG/MANPADS rocket impact (0 anchor drift, 0 wall/floor clip)
+          this.renderer?.triggerCameraShake?.(0.38, 195, dedicatedImpactMs);
           soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan }));
         } else if (fxMode === 'mg') {
