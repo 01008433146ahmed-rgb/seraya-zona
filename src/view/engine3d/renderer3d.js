@@ -351,7 +351,7 @@ export class Renderer3D {
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
     // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade breaches + 12 firing casings = 48 max, 0 GC!)
-    this._facadeScars = Array.from({ length: 12 }, () => ({ active: false, bx: -1, by: -1, bRec: null, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
+    this._facadeScars = Array.from({ length: 18 }, () => ({ active: false, bx: -1, by: -1, bRec: null, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
     this._facadeScarCursor = 0;
     this._casingScars = Array.from({ length: 12 }, () => ({ active: false, wx: 0, wy: 0, wz: 0, yaw: 0, seed: 0 }));
     this._casingScarCursor = 0;
@@ -6230,12 +6230,12 @@ export class Renderer3D {
     const [bwx, bwy0, bwz] = tileToWorld3D(bx, by, getElevation(state, bx, by));
     const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy0;
     const seed = ((bx * 31 + by * 17 + this._totalBattleScarsRecorded * 13) & 255) / 255;
-    // Seat shell-breach hole flush against exterior facade wall (matching building half-width 0.78 / half-depth 0.65)
+    // Seat shell-breach hole flush against exterior facade wall (synced to wider Soviet building half-width 0.80 / half-depth 0.66)
     // at realistic 1st-2nd floor strike height, and blast dust & falling brick crumbs outward!
     const perpX = -faceDz;
     const perpZ = faceDx;
     const lateral = (seed - 0.5) * 0.68;
-    const faceDist = faceDx !== 0 ? 0.78 : 0.65;
+    const faceDist = faceDx !== 0 ? 0.815 : 0.675;
     const wx = bwx + faceDx * faceDist + perpX * lateral;
     const wz = bwz + faceDz * faceDist + perpZ * lateral;
     const wy = groundY + 0.88 + (seed * 1.12);

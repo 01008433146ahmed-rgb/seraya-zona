@@ -317,9 +317,10 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     const fx2 = cx + 0.78, fz2 = cz + 0.74;
     addFbsBlock3D(mb, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
     addFbsBlock3D(mb, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
-    mb.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.58, cx - 0.58, cz + 0.92, 4, 2, [0.36, 0.34, 0.27], 0.038);
+    mb.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.58, cx - 0.58, cz + 0.92, 5, 2, [0.49, 0.43, 0.32], 0.040);
     mb.addConcertinaWire3D(cx - 0.88, cz - 0.90, cx - 0.46, cz - 0.86, sampleGroundY, 4);
     mb.addSpentAmmoPos3D(cx - 0.80, cz + 0.68, sampleGroundY, 0.42, Math.floor(cx * 31 + cz * 17));
+    mb.addOldMortarPit3D(cx + 0.34, cz - 0.38, sampleGroundY, Math.floor(cx * 29 + cz * 41) ^ 0x51, true);
     // Upright boom-gate steel stanchion on right curb with canted broken striped barrier arm (never blocks road!)
     const gx0 = cx + 0.80, gz0 = cz - 0.78;
     const gy0 = sampleGroundY(gx0, gz0);
@@ -336,6 +337,7 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     mb.addBox(bx, by + 0.12, bz, 0.28, 0.22, 0.22, [0.28, 0.22, 0.15], { rotY: 0.38, spec: 0.10 });
     mb.addBox(bx + 0.20, by + 0.09, bz + 0.16, 0.22, 0.16, 0.18, [0.24, 0.27, 0.20], { rotY: -0.52, spec: 0.10 });
     addRoadSign3D(mb, cx - 0.82, sampleGroundY(cx - 0.82, cz + 0.76), cz + 0.76, alongX ? Math.PI * 0.5 : 0, 1, -0.14);
+    mb.addOldMortarPit3D(cx - 0.26, cz + 0.36, sampleGroundY, Math.floor(cx * 37 + cz * 19) ^ 0x67, true);
   } else if (style === 2) {
     // Style 2: Anti-Armor Hedgehog Choke — twin welded hedgehogs + dragon's teeth + concertina wire + FBS block
     addCzechHedgehog(mb, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.56), cz - 0.56);
@@ -347,6 +349,7 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     mb.addBox(cx - 0.76, sampleGroundY(cx - 0.76, cz - 0.62) + 0.18, cz - 0.62, 0.54, 0.34, 0.14, [0.33, 0.33, 0.31], { rotY: 0.42, spec: 0.14 });
     addRoadSign3D(mb, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.84), cz - 0.84, alongX ? Math.PI * 0.5 : 0, 2, 0.06);
     mb.addSpentAmmoPos3D(cx + 0.80, cz + 0.72, sampleGroundY, -0.55, Math.floor(cx * 19 + cz * 23));
+    mb.addOldMortarPit3D(cx - 0.32, cz - 0.26, sampleGroundY, Math.floor(cx * 43 + cz * 29) ^ 0x83, true);
   } else {
     // Style 3: Weathered Soviet Roadside Bus-Stop Canopy on curb edge (unmistakable open-sided street landmark!)
     const px = alongX ? cx : cx + 0.80;
