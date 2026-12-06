@@ -1967,7 +1967,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           validOverride = false;
           break;
         }
-        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y);
+        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y, null, Math.max(0, (unit.ap || 0) - totalOverrideCost));
         if (!Number.isFinite(sc)) {
           validOverride = false;
           break;
@@ -2091,7 +2091,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       break;
     }
 
-    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y);
+    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y, null, apLeft);
     const curSharedWithAlly = isTileOccupiedByOther(unit.x, unit.y);
     if (!curSharedWithAlly && apLeft + 1e-6 < stepCost) {
       if (overwatchTriggered && !haltReason) {

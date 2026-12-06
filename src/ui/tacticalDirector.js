@@ -1683,8 +1683,8 @@ export function diagnoseBuildingClick(state, unit, x, y) {
     };
   }
 
-  // Foot / UAV crew clicking a real enterable `building` (src/core/ permits entry, cost = 2 AP + elev)
-  if (tile.type === 'building' && terrain?.footPassable && !chassis?.isVehicle) {
+  // Foot / UAV crew clicking a passable `building` or climbable `urban_block` barricade (src/core/ permits entry at 2-3 AP)
+  if ((tile.type === 'building' || tile.type === 'urban_block') && terrain?.footPassable && !chassis?.isVehicle) {
     const occ = getUnitAt(state, x, y);
     if (occ && occ.uid !== unit.uid) {
       if (occ.team !== unit.team) {
