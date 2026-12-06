@@ -4459,6 +4459,81 @@ export class SoundEngine {
     }
     this.playSupply(pan);
   }
+
+  /**
+   * Procedural heavy folded-paper map rustle SFX (Silent Hill 2 handheld document inspection).
+   * Strictly Web Audio API (cdnHits = 0), strictly respects mute / audioMode === 'off'.
+   */
+  playPaperMapRustleSfx(action = 'open') {
+    const isClose = action === 'close';
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._paperRustleBlockedByMuteCount = (this._paperRustleBlockedByMuteCount || 0) + 1;
+      return { played: false, muted: true, action };
+    }
+    this._paperRustleCount = (this._paperRustleCount || 0) + 1;
+    this._lastPaperRustleAction = action;
+    const ctx = this._ensureReady();
+    if (!ctx) return { played: true, muted: false, action, unlocked: false };
+    const now = ctx.currentTime || 0;
+    const out = this.sfxBus || this.masterGain || ctx.destination;
+    try {
+      if (this.noiseBuffer) {
+        // 3 staggered crinkling bandpass noise sweeps mimicking thick unfolded/folded map parchment
+        const layers = isClose
+          ? [
+              { delay: 0.00, dur: 0.11, f0: 1950, f1: 1120, q: 2.2, peak: 0.13 },
+              { delay: 0.06, dur: 0.12, f0: 1450, f1: 780,  q: 1.9, peak: 0.10 }
+            ]
+          : [
+              { delay: 0.00, dur: 0.12, f0: 1180, f1: 2350, q: 2.1, peak: 0.14 },
+              { delay: 0.075, dur: 0.14, f0: 2100, f1: 1420, q: 2.4, peak: 0.16 },
+              { delay: 0.155, dur: 0.13, f0: 1620, f1: 2680, q: 2.0, peak: 0.11 }
+            ];
+        for (let i = 0; i < layers.length; i++) {
+          const L = layers[i];
+          const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+          src.buffer = this.noiseBuffer;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(520, now + L.delay);
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(L.f0, now + L.delay);
+          bp.frequency.exponentialRampToValueAtTime(L.f1, now + L.delay + L.dur);
+          bp.Q.setValueAtTime(L.q, now + L.delay);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now + L.delay);
+          g.gain.linearRampToValueAtTime(L.peak, now + L.delay + 0.022);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + L.delay + L.dur);
+          src.connect(hp).connect(bp).connect(g).connect(out);
+          src.start(now + L.delay, (i * 0.37) % 1.2, L.dur + 0.02);
+        }
+      }
+      // Subtle muffled crease-fold tap (low body snap of stiff paper stock)
+      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+      osc.type = 'triangle';
+      const tapT = now + (isClose ? 0.04 : 0.09);
+      osc.frequency.setValueAtTime(isClose ? 215 : 265, tapT);
+      osc.frequency.exponentialRampToValueAtTime(98, tapT + 0.055);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0001, tapT);
+      og.gain.linearRampToValueAtTime(0.045, tapT + 0.009);
+      og.gain.exponentialRampToValueAtTime(0.0008, tapT + 0.062);
+      osc.connect(og).connect(out);
+      osc.start(tapT);
+      osc.stop(tapT + 0.07);
+    } catch {}
+    return { played: true, muted: false, action };
+  }
+
+  getPaperMapAudioState() {
+    return {
+      muted: Boolean(this.muted || this.audioMode === 'off'),
+      playCount: this._paperRustleCount || 0,
+      blockedByMuteCount: this._paperRustleBlockedByMuteCount || 0,
+      lastAction: this._lastPaperRustleAction || null
+    };
+  }
 }
 
 export const soundEngine = new SoundEngine();
