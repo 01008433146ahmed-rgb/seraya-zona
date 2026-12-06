@@ -59,12 +59,13 @@ function buildInfantryRig(pal) {
     return legMb;
   };
 
-  // 5 distinct volumetric equipped soldiers in a clear staggered tactical diamond/wedge (distinct roles:
-  // 2x heavy LMG with ammo box, 1x MANPADS tube, 1x RPG-7V2 tube, riflemen with visible belt grenades!)
+  // 5 distinct volumetric equipped soldiers by role:
+  // #1 slung MANPADS tube on back, #2 heavy LMG w/ ammo box & brass belt, #3 rifleman w/ belt grenades & pouches,
+  // #4 heavy LMG gunner, #5 grenadier w/ slung RPG-7V2 tube & belt grenades!
   const specs = [
-    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'lmg',   hp: 0.00, col: [ 0.34,  0.44], beltGrenades: false },
-    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'rifle', hp: 0.20, col: [ 0.10, -0.34], beltGrenades: true },
-    { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02], slungManpads: true, beltGrenades: true },
+    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'rifle', hp: 0.00, col: [ 0.34,  0.44], slungManpads: true, beltGrenades: true },
+    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.10, -0.34], beltGrenades: false },
+    { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02], beltGrenades: true },
     { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.14, pose: 'stand', w: 'lmg',   hp: 0.60, col: [-0.22, -0.48], beltGrenades: false },
     { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.13, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44], slungRpg: true, beltGrenades: true }
   ];
@@ -203,11 +204,12 @@ function buildAssaultRig(pal) {
   wedge.addBox(0.177, 0.165, -0.09, 0.010, 0.014, 0.056, shieldChip, { spec: 0.52 });
 
   // Staggered tactical assault wedge/echelon with distinct individual silhouettes:
-  // #0 shieldman w/ belt grenades, #1 & #3 heavy LMG breachers w/ ammo boxes, #2 grenadier w/ slung MANPADS tube, #4 rifleman w/ slung RPG-7V2!
+  // #0 shieldman w/ belt grenades, #1 heavy LMG breacher w/ box & brass belt, #2 slung MANPADS tube,
+  // #3 rifleman w/ visible belt grenades & pouches, #4 slung RPG-7V2 tube!
   const stormSpecs = [
     { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44], slungRpg: false, slungManpads: false, beltGrenades: false },
     { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52], slungRpg: false, slungManpads: true,  beltGrenades: true },
-    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'lmg',   hp: 0.60, col: [-0.18, -0.46], slungRpg: false, slungManpads: false, beltGrenades: true },
+    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46], slungRpg: false, slungManpads: false, beltGrenades: true },
     { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10], slungRpg: true,  slungManpads: false, beltGrenades: true }
   ];
   const stormNodes = [];

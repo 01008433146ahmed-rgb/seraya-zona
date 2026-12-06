@@ -74,8 +74,8 @@ export class VfxSystem3D {
     }));
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
-    // Step 2/8: Pre-allocated 96-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
-    this._trackDecals = Array.from({ length: 96 }, () => ({
+    // Pre-allocated 128-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
+    this._trackDecals = Array.from({ length: 128 }, () => ({
       active: false, x: 0, y: 0, z: 0, cosY: 1, sinY: 0, halfLen: 0.28, gauge: 0.34, halfW: 0.085,
       r: 0.10, g: 0.09, b: 0.08, alpha: 0.58, ageSec: 0, maxAgeSec: 120
     }));
@@ -380,10 +380,10 @@ export class VfxSystem3D {
     slot.halfLen = isTracked ? 0.30 : 0.26;
     slot.gauge = isTracked ? 0.34 : 0.28;
     slot.halfW = isTracked ? 0.095 : 0.068;
-    slot.r = onRoad ? 0.090 : 0.105;
-    slot.g = onRoad ? 0.094 : 0.092;
-    slot.b = onRoad ? 0.100 : 0.078;
-    slot.alpha = onRoad ? 0.44 : 0.62;
+    slot.r = onRoad ? 0.075 : 0.088;
+    slot.g = onRoad ? 0.078 : 0.076;
+    slot.b = onRoad ? 0.084 : 0.064;
+    slot.alpha = onRoad ? 0.50 : 0.68;
     slot.ageSec = 0;
     slot.maxAgeSec = 120;
   }
@@ -792,7 +792,7 @@ export class VfxSystem3D {
     }
     if (!opts?.skipScorch) {
       this.addGroundScorch(x, y, z, 1.18 * s, {
-        crater: Boolean(opts?.crater || turretCookoff || s >= 0.85),
+        crater: Boolean(opts?.crater || turretCookoff || s >= 0.65),
         heavy: Boolean(opts?.heavy || turretCookoff || s >= 1.22),
         onRoad: Boolean(opts?.onRoad),
         yOffset: opts?.yOffset
@@ -1917,7 +1917,7 @@ export class VfxSystem3D {
             a0: 0.85,
             a1: 0.0
           });
-          if (curSmokeCount < MAX_SMOKE_PARTICLES - 14 && this._rnd() < 0.55) {
+          if (curSmokeCount < MAX_SMOKE_PARTICLES - 12 && this._rnd() < 0.72) {
             curSmokeCount++;
             this._pushParticle({
               x: sc.x + Math.cos(ang) * rr * 0.6,
@@ -2224,12 +2224,18 @@ export class VfxSystem3D {
           0.135, eye, uvLine, br, bg, bb, aBase * 0.22 * pulse
         );
 
-        // 3) Subtle glowing base anchor flare + rising light bead gliding up the vertical shaft
+        // 3) Subtle glowing base anchor flare, crown anchor & rising light bead gliding up the vertical shaft
         this._writeBillboard(
           this._addData, addRef,
           bx, by + 0.14, bz, 0.28, 0,
           rx, ry, rz, ux, uy, uz,
           uvSpark, br, bg, bb, aBase * 0.52 * pulse
+        );
+        this._writeBillboard(
+          this._addData, addRef,
+          bx, topY - 0.05, bz, 0.22, 0,
+          rx, ry, rz, ux, uy, uz,
+          uvSpark, Math.min(1, br + 0.18), Math.min(1, bg + 0.18), Math.min(1, bb + 0.18), aBase * 0.44 * pulse
         );
         const beadU = (timeSec * 0.62 + ph * 0.53) % 1.0;
         const beadY = by + 0.16 + beadU * (bh - 0.30);

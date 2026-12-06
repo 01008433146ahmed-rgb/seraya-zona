@@ -683,9 +683,9 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Stacked interlocking row of naturally rounded sandbags (smooth ellipsoids, ZERO blocky bricks!).
+   * Stacked interlocking row of tightly packed sandy-earth sandbags (smooth ellipsoids seated flush on y0, ZERO gaps!).
    */
-  addSandbagRow(x0, y0, z0, x1, z1, count, layers, col = [0.40, 0.36, 0.28], bagR = 0.068) {
+  addSandbagRow(x0, y0, z0, x1, z1, count, layers, col = [0.49, 0.43, 0.32], bagR = 0.068) {
     const dx = x1 - x0;
     const dz = z1 - z0;
     const yaw = Math.atan2(-dz, dx);
@@ -697,14 +697,15 @@ export class MeshBuilder3D {
         const u = (i + 0.5 + stagger) / Math.max(1, count);
         const px = x0 + dx * u;
         const pz = z0 + dz * u;
-        const py = y0 + bagR * 0.62 + l * (bagR * 1.16);
-        const tint = shadeCol(col, 0.88 + ((i * 7 + l * 13) % 5) * 0.05);
-        this.addSmoothEllipsoid(px, py, pz, segLen * 0.50, bagR * 0.68, bagR * 1.05, tint, {
+        // Seat bottom tier firmly into ground (0 floating gap) and interlock upper tiers tightly
+        const py = y0 + bagR * 0.54 + l * (bagR * 1.08);
+        const tint = shadeCol(col, 0.86 + ((i * 7 + l * 13) % 5) * 0.055);
+        this.addSmoothEllipsoid(px, py, pz, segLen * 0.56, bagR * 0.66, bagR * 1.08, tint, {
           rings: 5,
           segs: 8,
-          rotY: yaw + ((i + l) % 2 === 0 ? 0.04 : -0.04),
-          foldAmp: 0.04,
-          spec: 0.07,
+          rotY: yaw + ((i + l) % 2 === 0 ? 0.035 : -0.035),
+          foldAmp: 0.045,
+          spec: 0.06,
           heat: 0.08
         });
       }
@@ -805,9 +806,13 @@ export class MeshBuilder3D {
       this.addBeveledBox(...L(bx + 0.125, by + (isLmg ? 0.044 : 0.036), bz), 0.068 * scale, 0.032 * scale, 0.026 * scale, gunMetal, 0.004 * scale, { rotY: yaw, spec: 0.48 });
       // 7. Magazine: 100-rd ammo drum/box + folded bipod for LMG, OR 2-segment curved 30-rd AK/M4 mag for rifle!
       if (isLmg) {
-        // Distinct 100-rd heavy ammo box + brass-tipped feed belt strip + folded forward bipod legs!
+        // Distinct 100-rd heavy ammo box + 3-link curved brass cartridge feed belt + folded forward bipod legs!
+        const brassBeltCol = [0.68, 0.56, 0.24];
         this.addBeveledBox(...L(bx + 0.165, by - 0.058, bz + 0.010), 0.098 * scale, 0.086 * scale, 0.072 * scale, rpgOlive, 0.007 * scale, { rotY: yaw, spec: 0.18 });
-        this.addBox(...L(bx + 0.155, by - 0.014, bz + 0.036), 0.054 * scale, 0.022 * scale, 0.016 * scale, [0.64, 0.52, 0.22], { rotY: yaw, rotX: 0.28, spec: 0.44 });
+        // Segmented gleaming brass ammo feed belt curving up from box into receiver feed tray
+        this.addBox(...L(bx + 0.162, by - 0.036, bz + 0.046), 0.044 * scale, 0.016 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: 0.55, spec: 0.52 });
+        this.addBox(...L(bx + 0.156, by - 0.016, bz + 0.044), 0.048 * scale, 0.016 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: 0.18, spec: 0.52 });
+        this.addBox(...L(bx + 0.150, by + 0.002, bz + 0.034), 0.046 * scale, 0.014 * scale, 0.014 * scale, brassBeltCol, { rotY: yaw, rotX: -0.24, spec: 0.52 });
         // Spare hip ammo box pouch on right belt
         this.addBeveledBox(...L(bx - 0.06, by - 0.145, bz + 0.088), 0.072 * scale, 0.068 * scale, 0.052 * scale, rpgOlive, 0.006 * scale, { rotY: yaw, spec: 0.12 });
         // Folded forward bipod legs tucked beneath barrel
@@ -992,7 +997,7 @@ export class MeshBuilder3D {
         // Rear protective cap
         this.addSmoothCapsule(L(leanX - 0.165, hipY - 0.06, 0.108), L(leanX - 0.152, hipY + 0.0, 0.084), 0.034 * scale, 0.030 * scale, 7, gunPoly, { spec: 0.14 });
       }
-      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister) for grenadier / rifleman readability!
+      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister + side MOLLE magazine pouches) for rifleman readability!
       if (opts.beltGrenades) {
         const grenCol = [0.22, 0.29, 0.17];
         const spoonCol = [0.56, 0.58, 0.60];
@@ -1004,6 +1009,9 @@ export class MeshBuilder3D {
         // Cylindrical dark-grey smoke grenade on right rear belt
         this.addCylinder(...L(leanX - 0.02, hipY + 0.055, 0.108), 0.018 * scale, 0.018 * scale, 0.074 * scale, 'y', 6, [0.28, 0.31, 0.32], { rotY: yaw, spec: 0.22 });
         this.addCylinder(...L(leanX - 0.02, hipY + 0.095, 0.108), 0.019 * scale, 0.019 * scale, 0.012 * scale, 'y', 6, [0.68, 0.56, 0.20], { rotY: yaw, spec: 0.32 });
+        // Twin tactical MOLLE waist magazine/utility pouches on left & rear belt
+        this.addBeveledBox(...L(leanX - 0.01, hipY + 0.045, -0.104), 0.052 * scale, 0.072 * scale, 0.032 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
+        this.addBeveledBox(...L(leanX - 0.075, hipY + 0.042, 0.055), 0.038 * scale, 0.068 * scale, 0.056 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
       }
     } else {
       // Unarmed crewman (loader / gunner hands forward on weapon/console)
@@ -1104,8 +1112,48 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Muted low-profile crushed gravel, broken terracotta brick & chipped concrete debris along curbs, walls & ruins.
-   * Built once into the static terrain VBO (0 GC in render(), low relief <= 0.045m, zero visual noise!).
+   * Spilled dark-earth & gritty silt apron creeping off curbs/shoulders onto outer asphalt (0 Z-fighting, baked static!).
+   */
+  addCurbDirtSpill3D(cx, cz, sampleY, offY, seed, edgeDx = 0, edgeDz = 0) {
+    let s = (seed ^ 0x6b43a9b5) >>> 0;
+    const rnd = () => {
+      s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+      return s / 4294967296;
+    };
+    const dirtCols = [
+      [0.135, 0.120, 0.102],
+      [0.155, 0.138, 0.116]
+    ];
+    const alongX = Math.abs(edgeDz) >= Math.abs(edgeDx);
+    for (let i = 0; i < 2; i++) {
+      const tAlong = (rnd() - 0.5) * 1.15;
+      const px = alongX ? (cx + tAlong) : (cx + edgeDx * (0.76 - rnd() * 0.16));
+      const pz = alongX ? (cz + edgeDz * (0.76 - rnd() * 0.16)) : (cz + tAlong);
+      const rA = 0.16 + rnd() * 0.14;
+      const rB = 0.09 + rnd() * 0.08;
+      const ang = rnd() * Math.PI;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const pts = [
+        [px + (-rA * ca - rB * sa), pz + (-rA * sa + rB * ca)],
+        [px + ( rA * ca - rB * sa), pz + ( rA * sa + rB * ca)],
+        [px + ( rA * ca + rB * sa), pz + ( rA * sa - rB * ca)],
+        [px + (-rA * ca + rB * sa), pz + (-rA * sa - rB * ca)]
+      ];
+      this.addQuad(
+        [pts[0][0], sampleY(pts[0][0], pts[0][1]) + offY, pts[0][1]],
+        [pts[1][0], sampleY(pts[1][0], pts[1][1]) + offY, pts[1][1]],
+        [pts[2][0], sampleY(pts[2][0], pts[2][1]) + offY, pts[2][1]],
+        [pts[3][0], sampleY(pts[3][0], pts[3][1]) + offY, pts[3][1]],
+        dirtCols[i & 1],
+        0.06,
+        0.04
+      );
+    }
+  }
+
+  /**
+   * Muted low-profile crushed gravel, broken terracotta brick & chipped concrete shards along curbs, barricades & ruins.
+   * Built once into the static terrain VBO (0 GC in render(), low relief <= 0.042m, dark muted palette!).
    */
   addEdgeRubbleScatter3D(cx, cz, sampleY, seed, count = 6, edgeDx = 0, edgeDz = 0, spread = 0.72, brickBias = 0.38) {
     let s = (seed ^ 0x517cc1b7) >>> 0;
@@ -1114,18 +1162,22 @@ export class MeshBuilder3D {
       return s / 4294967296;
     };
     const gravelCols = [
-      [0.21, 0.21, 0.20],
-      [0.25, 0.24, 0.22],
-      [0.17, 0.175, 0.17]
+      [0.19, 0.195, 0.19],
+      [0.23, 0.225, 0.21],
+      [0.16, 0.165, 0.16]
     ];
     const brickCols = [
-      [0.28, 0.175, 0.145],
-      [0.24, 0.160, 0.135]
+      [0.27, 0.165, 0.135],
+      [0.23, 0.150, 0.125]
+    ];
+    const shardCols = [
+      [0.26, 0.265, 0.255],
+      [0.21, 0.215, 0.21]
     ];
     const alongX = Math.abs(edgeDz) >= Math.abs(edgeDx);
     for (let i = 0; i < count; i++) {
       const tAlong = (rnd() - 0.5) * 2.0 * spread;
-      const tInward = 0.04 + rnd() * 0.26;
+      const tInward = 0.04 + rnd() * 0.28;
       const px = alongX
         ? (cx + tAlong)
         : (cx + edgeDx * (0.94 - tInward));
@@ -1133,13 +1185,17 @@ export class MeshBuilder3D {
         ? (cz + edgeDz * (0.94 - tInward))
         : (cz + tAlong);
       const py = sampleY(px, pz);
-      const isBrick = rnd() < brickBias;
+      const roll = rnd();
+      const isBrick = roll < brickBias;
+      const isShard = !isBrick && roll < (brickBias + 0.28);
       const col = isBrick
         ? brickCols[(i + (s & 1)) % brickCols.length]
-        : gravelCols[i % gravelCols.length];
-      const sx = isBrick ? (0.042 + rnd() * 0.042) : (0.032 + rnd() * 0.048);
-      const sy = 0.016 + rnd() * 0.024;
-      const sz = isBrick ? (0.028 + rnd() * 0.024) : (0.028 + rnd() * 0.042);
+        : isShard
+          ? shardCols[i % shardCols.length]
+          : gravelCols[i % gravelCols.length];
+      const sx = isBrick ? (0.042 + rnd() * 0.042) : isShard ? (0.056 + rnd() * 0.048) : (0.030 + rnd() * 0.044);
+      const sy = isShard ? (0.011 + rnd() * 0.012) : (0.015 + rnd() * 0.022);
+      const sz = isBrick ? (0.028 + rnd() * 0.024) : isShard ? (0.036 + rnd() * 0.034) : (0.026 + rnd() * 0.038);
       this.addBox(px, py + sy * 0.5 + 0.018, pz, sx, sy, sz, col, {
         rotY: rnd() * Math.PI,
         rotX: (rnd() - 0.5) * 0.22,
@@ -1150,20 +1206,20 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Welded steel anti-tank Czech hedgehog (3 orthogonal rusty I-beam rails + central gusset + ground feet).
+   * Welded dark rusted steel anti-tank Czech hedgehog (3 orthogonal I-beam rails + central gusset + grounded feet).
    * Strictly seated at y (0 floating objects, 0 GC in render() — static terrain batch).
    */
   addAntiTankHedgehog3D(x, y, z, yaw = 0, scale = 1.0) {
-    const steel = [0.21, 0.165, 0.145];
-    const rust = [0.29, 0.175, 0.125];
+    const steel = [0.16, 0.135, 0.120];
+    const rust = [0.24, 0.145, 0.105];
     const cy = y + 0.19 * scale;
-    const len = 0.48 * scale;
-    const thick = 0.052 * scale;
+    const len = 0.50 * scale;
+    const thick = 0.056 * scale;
     this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 0.18, spec: 0.24 });
     this.addBox(x, cy, z, len, thick, thick, rust,  { rotZ: -0.74, rotY: yaw + 1.23, spec: 0.20 });
     this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 2.28, spec: 0.24 });
     // Central welded steel gusset collar
-    this.addBeveledBox(x, cy, z, 0.10 * scale, 0.10 * scale, 0.10 * scale, rust, 0.012 * scale, { rotY: yaw, spec: 0.22 });
+    this.addBeveledBox(x, cy, z, 0.11 * scale, 0.11 * scale, 0.11 * scale, rust, 0.012 * scale, { rotY: yaw, spec: 0.22 });
   }
 
   /**
@@ -1214,7 +1270,28 @@ export class MeshBuilder3D {
       const sy = sampleY(sx, sz);
       this.addCylinder(sx, sy + 0.15, sz, 0.013, 0.015, 0.30, 'y', 5, stakeCol, { spec: 0.24 });
     }
-    // Spiral concertina hoops approximated by crisp 5-segment closed loops tilted alternately
+    // Sagging top & mid horizontal tension strands connecting the 3 driven stakes
+    for (const hOff of [0.13, 0.24]) {
+      for (let seg = 0; seg < 2; seg++) {
+        const u0 = seg * 0.5;
+        const u1 = (seg + 1) * 0.5;
+        const uM = (u0 + u1) * 0.5;
+        const sx0 = x0 + dx * u0, sz0 = z0 + dz * u0;
+        const sxM = x0 + dx * uM, szM = z0 + dz * uM;
+        const sx1 = x0 + dx * u1, sz1 = z0 + dz * u1;
+        this.addSmoothCapsule(
+          [sx0, sampleY(sx0, sz0) + hOff, sz0],
+          [sxM, sampleY(sxM, szM) + hOff - 0.028, szM],
+          0.006, 0.006, 3, wireCol, { spec: 0.34 }
+        );
+        this.addSmoothCapsule(
+          [sxM, sampleY(sxM, szM) + hOff - 0.028, szM],
+          [sx1, sampleY(sx1, sz1) + hOff, sz1],
+          0.006, 0.006, 3, wireCol, { spec: 0.34 }
+        );
+      }
+    }
+    // Spiral concertina hoops with natural mid-span sag approximated by crisp 5-segment closed loops
     const n = Math.max(3, Math.min(8, coils | 0));
     const r = 0.115;
     const segs = 5;
@@ -1222,7 +1299,8 @@ export class MeshBuilder3D {
       const u = (ci + 0.5) / n;
       const cx = x0 + dx * u;
       const cz = z0 + dz * u;
-      const cy = sampleY(cx, cz) + r + 0.03;
+      const sag = Math.sin(u * Math.PI) * 0.028;
+      const cy = sampleY(cx, cz) + r + 0.032 - sag;
       const tilt = (ci % 2 === 0 ? 0.32 : -0.32);
       for (let s = 0; s < segs; s++) {
         const a0 = (s / segs) * Math.PI * 2;
@@ -1243,25 +1321,29 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Compact reinforced curb barricade (FBS concrete block + 2-tier stacked sandbags + rear brace).
-   * Low height (<= 0.42m) so SquadCam never clips and doorways remain 100% unobstructed!
+   * Compact reinforced curb barricade (weathered FBS concrete block + tightly packed 3-tier sandy-earth sandbag berm + rear brace).
+   * Chest-high crouch profile (~0.44m) so soldiers brace shoulders cleanly behind crest with 0 camera clip and 0 doorway block!
    */
   addReinforcedBarricade3D(cx, cz, sampleY, yaw = 0) {
     const conc = [0.36, 0.365, 0.35];
-    const bagCol = [0.34, 0.31, 0.25];
+    const bagCol = [0.49, 0.43, 0.32];
     const wood = [0.24, 0.19, 0.14];
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const pt = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
     const py = sampleY(cx, cz);
 
-    // Base FBS concrete block seated flush on ground
-    this.addBeveledBox(cx, py + 0.11, cz, 0.48, 0.21, 0.18, conc, 0.016, { rotY: yaw, spec: 0.15 });
-    // Stacked sandbags crowning and flanking the concrete block
-    const [b0x, b0z] = pt(-0.24, 0.05);
-    const [b1x, b1z] = pt( 0.24, 0.05);
-    this.addSandbagRow(b0x, py + 0.19, b0z, b1x, b1z, 4, 2, bagCol, 0.036);
+    // Base FBS concrete block seated flush into ground
+    this.addBeveledBox(cx, py + 0.105, cz, 0.54, 0.21, 0.20, conc, 0.016, { rotY: yaw, spec: 0.15 });
+    // Tightly packed sandy-earth 3-tier sandbag breastwork crowning & wrapping the concrete barrier
+    const [b0x, b0z] = pt(-0.30, 0.05);
+    const [b1x, b1z] = pt( 0.30, 0.05);
+    this.addSandbagRow(b0x, py + 0.18, b0z, b1x, b1z, 5, 3, bagCol, 0.040);
+    // Low front base sandbag apron seated flush to ground (0 floating gap!)
+    const [f0x, f0z] = pt(-0.28, 0.14);
+    const [f1x, f1z] = pt( 0.28, 0.14);
+    this.addSandbagRow(f0x, py, f0z, f1x, f1z, 4, 2, shadeCol(bagCol, 0.90), 0.038);
     // Angled rear timber/steel support props
-    for (const lx of [-0.14, 0.14]) {
+    for (const lx of [-0.16, 0.16]) {
       const [rx, rz] = pt(lx, -0.14);
       this.addBox(rx, py + 0.14, rz, 0.04, 0.28, 0.04, wood, { rotY: yaw, rotX: 0.42, spec: 0.10 });
     }
@@ -1572,9 +1654,9 @@ export class UnitRig3D {
           : 0;
         if (coverKWorld > 0.01) {
           const sIdxCov = Math.max(0, n.soldierIdx || 0);
-          sValY *= 1.0 - 0.105 * coverKWorld;
-          pitchLive += 0.125 * coverKWorld;
-          rollLive += (sIdxCov % 2 === 0 ? 0.042 : -0.042) * coverKWorld;
+          sValY *= 1.0 - 0.145 * coverKWorld;
+          pitchLive += (0.155 + (sIdxCov % 2) * 0.04) * coverKWorld;
+          rollLive += (sIdxCov % 2 === 0 ? 0.055 : -0.055) * coverKWorld;
         }
         // Division-style wounded <50% HP hunched silhouette & injured-side cant in world-space poses!
         const woundKWorld = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
@@ -1847,15 +1929,17 @@ export class UnitRig3D {
         const woundK = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         const vaultK = typeof sp?.vaultK === 'number' ? sp.vaultK : 0;
         if (vaultK > 0.05) {
-          // High-knee hurdle/climb leg tuck when vaulting over a barricade or ruins obstacle!
+          // 3-phase barricade hurdle leg articulation: lead leg mounts cover -> scissor transfer across crest -> drop landing!
+          const vPh = typeof sp?.vaultPhase === 'number' ? sp.vaultPhase : 0.5;
+          const scissor = Math.sin(vPh * Math.PI * 2.0);
           if (sign > 0) {
-            rz -= 0.72 * vaultK;
-            tx += 0.075 * vaultK;
-            ty += 0.070 * vaultK;
+            rz -= (0.68 + 0.18 * Math.max(0, scissor)) * vaultK;
+            tx += (0.072 + 0.018 * Math.max(0, scissor)) * vaultK;
+            ty += 0.068 * vaultK;
           } else {
-            rz += 0.56 * vaultK;
-            tx -= 0.055 * vaultK;
-            ty += 0.032 * vaultK;
+            rz += (0.48 - 0.22 * Math.max(0, -scissor)) * vaultK;
+            tx -= (0.050 - 0.022 * Math.max(0, -scissor)) * vaultK;
+            ty += (0.034 + 0.024 * Math.max(0, -scissor)) * vaultK;
           }
         } else if (running) {
           const speedMul = woundK > 0.01 ? (1.0 - 0.34 * woundK) : 1.0;
@@ -1878,9 +1962,24 @@ export class UnitRig3D {
             rz += 0.56;
           }
         } else {
-          // Grounded staggered combat foot stance (front left foot slightly forward, rear right foot braced)
-          tx += sign * 0.026;
-          rz -= sign * 0.10;
+          // Grounded staggered combat foot stance; flex knees lower into braced crouch when behind cover/barricade!
+          const legCoverK = Math.max(
+            typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0),
+            typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0
+          );
+          if (legCoverK > 0.04) {
+            if (sign > 0) {
+              tx += 0.026 + 0.036 * legCoverK;
+              rz -= 0.10 + 0.18 * legCoverK;
+            } else {
+              tx -= 0.026 + 0.032 * legCoverK;
+              ty -= 0.026 * legCoverK;
+              rz += 0.10 + 0.38 * legCoverK;
+            }
+          } else {
+            tx += sign * 0.026;
+            rz -= sign * 0.10;
+          }
         }
       } else if (n.animRole === 'turret') {
         ry += anim.turretYaw || 0;
@@ -1997,13 +2096,16 @@ export class UnitRig3D {
           tx += n.colShift[0];
           tz += n.colShift[1];
         } else if (coverK > 0.005) {
-          // Tighter natural braced cover crouch leaning slightly forward onto cover/barricade (barrels aligned downrange!)
-          tz *= (1.0 - 0.18 * coverK);
-          tx *= (1.0 - 0.09 * coverK);
-          scY *= (1.0 - 0.135 * coverK);
-          rz += 0.115 * coverK;
-          rx += (sIdx % 2 === 0 ? 0.038 : -0.038) * coverK;
-          ry += (tz < -0.10 ? 0.08 : tz > 0.10 ? -0.08 : 0) * coverK * (1.0 - 0.85 * alignK);
+          // Tighter natural braced cover crouch + staggered "лесенкой" echelon leaning forward into sectors (shoulders below cover crest!)
+          const echelonDepth = ((sIdx % 3) - 1) * 0.055;
+          tz *= (1.0 - 0.22 * coverK);
+          tx = tx * (1.0 - 0.10 * coverK) + echelonDepth * coverK;
+          scY *= (1.0 - 0.165 * coverK);
+          rz += (0.145 + (sIdx % 2) * 0.045) * coverK;
+          rx += (sIdx % 2 === 0 ? 0.052 : -0.052) * coverK;
+          // Staggered sector-watch yaw (<= 0.096 rad total spread, converging cleanly to 0 when aim-aligned!)
+          const sectorYaw = sIdx === 0 ? 0 : (sIdx % 2 === 1 ? 0.048 : -0.046);
+          ry += sectorYaw * coverK * (1.0 - 0.90 * alignK);
         }
         if (Math.abs(turnRate) > 0.01) {
           // Natural smooth flanker pivot step during squad hull turn (0 GC, 0 anchor drift!)
@@ -2046,9 +2148,10 @@ export class UnitRig3D {
         const turnRate = anim.turnRate || 0;
         const woundKShield = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         if (coverK > 0.005) {
-          scY *= (1.0 - 0.105 * coverK);
-          rz += 0.095 * coverK;
-          tx += 0.025 * coverK;
+          // Ballistic shield pointman braces forward into echelon lead with shoulders tucked behind barrier crest
+          scY *= (1.0 - 0.125 * coverK);
+          rz += 0.13 * coverK;
+          tx += 0.045 * coverK;
         }
         if (Math.abs(turnRate) > 0.01) {
           // Synchronize shield pointman turn lead identically with squad_soldier flankers!
@@ -2195,14 +2298,14 @@ export function buildCrowMeshes3D() {
  */
 export function buildCraterRimMesh3D() {
   const mb = new MeshBuilder3D();
-  const charCore = [0.032, 0.030, 0.032];
-  const ashRing = [0.16, 0.15, 0.14];
-  const chunkDark = [0.13, 0.135, 0.145];
-  const chunkStone = [0.27, 0.26, 0.24];
+  const charCore = [0.022, 0.020, 0.024];
+  const ashRing = [0.145, 0.138, 0.132];
+  const chunkDark = [0.12, 0.125, 0.135];
+  const chunkStone = [0.26, 0.25, 0.23];
 
-  // Low charred central depression ring & crushed gravel lip
-  mb.addCylinder(0, 0.012, 0, 0.44, 0.50, 0.016, 'y', 10, charCore, { spec: 0.08 });
-  mb.addCylinder(0, 0.020, 0, 0.58, 0.66, 0.014, 'y', 10, ashRing, { spec: 0.10 });
+  // Deep charred central blast pit & crushed gravel/soot lip
+  mb.addCylinder(0, 0.012, 0, 0.46, 0.52, 0.016, 'y', 10, charCore, { spec: 0.06 });
+  mb.addCylinder(0, 0.020, 0, 0.60, 0.68, 0.014, 'y', 10, ashRing, { spec: 0.10 });
 
   // 8 irregular upturned broken asphalt/earth rim slabs around crater perimeter
   for (let i = 0; i < 8; i++) {
@@ -2213,6 +2316,15 @@ export function buildCraterRimMesh3D() {
     const d = 0.17 + ((i + 1) % 2) * 0.05;
     mb.addBox(Math.cos(a) * r, 0.038 + h * 0.32, Math.sin(a) * r, w, h, d, i % 2 === 0 ? chunkDark : chunkStone, {
       rotY: -a + 0.35, rotZ: 0.26 + (i % 3) * 0.08, spec: 0.16
+    });
+  }
+  // 6 outer thrown rubble & shattered concrete clods fanning outward from the blast lip
+  for (let j = 0; j < 6; j++) {
+    const a = (j / 6) * Math.PI * 2 + 0.31;
+    const r = 0.74 + (j % 3) * 0.08;
+    const sh = 0.026 + (j % 2) * 0.018;
+    mb.addBox(Math.cos(a) * r, sh * 0.5 + 0.010, Math.sin(a) * r, 0.10 + (j % 2) * 0.05, sh, 0.08 + (j % 3) * 0.03, j % 2 === 0 ? chunkStone : chunkDark, {
+      rotY: a * 1.4, rotZ: (j % 2 === 0 ? 0.18 : -0.20), spec: 0.12
     });
   }
   return mb.build();
@@ -2253,10 +2365,24 @@ export function buildFacadeBreachMesh3D() {
     mb.addBox(rx, ry, rz, 0.056, rh, rd, isBrick ? brickCol : concCol, { rotX: rot, spec: 0.14 });
   }
 
-  // 3 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
-  mb.addCylinder(0.072,  0.19, -0.14, 0.008, 0.009, 0.19, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.22 });
-  mb.addCylinder(0.068, -0.16,  0.16, 0.008, 0.009, 0.18, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.22 });
-  mb.addCylinder(0.070,  0.06,  0.22, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.22 });
+  // 4 radial facade fracture cracks fanning out from the shattered shell hole
+  const cracks = [
+    [0.022,  0.34, -0.30, 0.26,  0.72],
+    [0.022,  0.32,  0.32, 0.24, -0.68],
+    [0.022, -0.32, -0.28, 0.22, -0.78],
+    [0.022, -0.34,  0.28, 0.24,  0.74]
+  ];
+  for (let ci = 0; ci < cracks.length; ci++) {
+    const [cx0, cy0, cz0, clen, crot] = cracks[ci];
+    mb.addBox(cx0, cy0, cz0, 0.010, clen, 0.022, sootCol, { rotX: crot, spec: 0.05 });
+  }
+
+  // 5 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
+  mb.addCylinder(0.074,  0.19, -0.14, 0.008, 0.009, 0.21, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.24 });
+  mb.addCylinder(0.070, -0.16,  0.16, 0.008, 0.009, 0.20, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.24 });
+  mb.addCylinder(0.072,  0.06,  0.22, 0.007, 0.008, 0.18, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.24 });
+  mb.addCylinder(0.068, -0.20, -0.12, 0.007, 0.008, 0.17, 'x', 4, rebarCol, { rotY: 0.36, rotZ: 0.26, spec: 0.24 });
+  mb.addCylinder(0.066,  0.23,  0.10, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.30, rotZ: -0.24, spec: 0.24 });
 
   return mb.build();
 }
