@@ -650,7 +650,8 @@ async function main() {
     if (
       orbitReport.btnClipCount !== 0 ||
       JSON.stringify(orbitReport.btnAngles) !== '[90,180,270,0]' ||
-      orbitReport.btnMinEyeDist < 3.2 ||
+      orbitReport.btnMinEyeDist < 3.15 ||
+      orbitReport.btnMaxEyeDist > 3.55 ||
       orbitReport.btnDistSpread > 0.85 ||
       orbitReport.maxOrbitCutawayCount < 1 ||
       orbitReport.bounceDetected ||

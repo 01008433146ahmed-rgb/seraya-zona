@@ -610,6 +610,7 @@ try {
           }
         }
         r3d._unitFacingYaw.set(otherSquad.uid, wallDirYaw ?? 0);
+        r3d._unitSquadTargetYaw?.set?.(otherSquad.uid, wallDirYaw ?? 0);
         r3d._unitLastMoveYaw?.delete?.(otherSquad.uid);
         if (r3d._squadCam) r3d._squadCam.shotHoldMs = 0;
         loop.selectUnitById(otherSquad.uid, { silent: true });
@@ -631,18 +632,96 @@ try {
           corruptedWallYawRad: wallDirYaw != null ? Number(wallDirYaw.toFixed(4)) : null,
           resolvedYawRad: swInfo?.yawRad ?? null,
           reason: swInfo?.reason ?? null,
-          facingDeadWall: Boolean(swInfo?.facingDeadWall),
+          facingDeadWall: Boolean(swInfo?.facingDeadWall || swTel?.facingDeadWall),
           switchClips
         };
       }
     }
 
+    // ── Check 10: Real Enemy-AI End-Turn Recovery in SquadCam on Bakhmut (0 gray wall clip, live squad framed!) ──
+    let endTurnRecoveryReport = null;
+    {
+      window.__gzFastAutoBattle = true;
+      loop.exitSquadCam?.(true, { manual: true });
+      loop.startMatch({
+        scenarioId: 'bakhmut',
+        difficulty: 'easy',
+        weather: 'clear',
+        playerFaction: 'blue',
+        skipFlyover: true,
+        skipOpsBrief: true,
+        skipSeamless: true
+      });
+      document.getElementById('ops-brief-modal')?.classList.add('hidden');
+      document.getElementById('tutorial-modal')?.classList.add('hidden');
+      if (loop.renderer?.isPreBattleFlyoverActive?.()) loop.skipPreBattleFlyover();
+      await raf();
+      const sb = loop.state;
+      const assB = sb.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf'));
+      if (assB) {
+        for (let gy = 2; gy < sb.height - 2; gy++) {
+          let placed = false;
+          for (let gx = 2; gx < sb.width - 2; gx++) {
+            const c = sb.grid?.[gy]?.[gx]?.type;
+            if (c !== 'road' && c !== 'grass' && c !== 'building') continue;
+            if (sb.units.some((x) => x && x.alive && x.uid !== assB.uid && x.x === gx && x.y === gy)) continue;
+            const adjBldg = [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => {
+              const nt = sb.grid?.[gy + dy]?.[gx + dx]?.type;
+              return nt === 'building' || nt === 'urban_block';
+            });
+            if (adjBldg) {
+              assB.x = gx;
+              assB.y = gy;
+              placed = true;
+              break;
+            }
+          }
+          if (placed) break;
+        }
+        loop.selectUnitById(assB.uid, { noCamera: true, silent: true });
+        loop.enterSquadCam(assB.uid, { silent: true });
+        for (let f = 0; f < 6; f++) await raf();
+        const turnBefore = sb.turn;
+        await loop.endPlayerTurn();
+        for (let f = 0; f < 10; f++) await raf();
+        let etClipCount = 0;
+        let minNodes = Infinity;
+        let maxFloat = 0;
+        for (let f = 0; f < 10; f++) {
+          await raf();
+          const tel = r3d.getSquadCamTelemetry();
+          const et = tel?.eyeTile;
+          const ct = et ? sb.grid?.[et.y]?.[et.x]?.type : null;
+          const cut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+          const curU = sb.units.find((x) => x && x.alive && x.uid === tel?.unitId);
+          const isOwn = Boolean(curU && et && et.x === curU.x && et.y === curU.y);
+          if ((ct === 'building' || ct === 'urban_block') && !isOwn && cut < 0.45) etClipCount++;
+          const n = Number(tel?.activeSquadRenderedNodes || 0);
+          if (n < minNodes) minNodes = n;
+          const fl = Number(tel?.floatingObjectsCount || 0);
+          if (fl > maxFloat) maxFloat = fl;
+        }
+        const telAfter = r3d.getSquadCamTelemetry();
+        endTurnRecoveryReport = {
+          turnBefore,
+          turnAfter: sb.turn,
+          squadCamActive: Boolean(telAfter?.active),
+          unitId: telAfter?.unitId ?? null,
+          facingDeadWall: Boolean(telAfter?.facingDeadWall),
+          clipCount: etClipCount,
+          minRenderedNodes: minNodes < Infinity ? minNodes : 0,
+          floatingObjectsCount: maxFloat
+        };
+      }
+      window.__gzFastAutoBattle = false;
+    }
+
     const idleArrows = r3d._orderRings?.filter?.((r) => r && r.kind === 'arrow')?.length || 0;
     const vboSubDataReady = Boolean(r3d.vfx?.getPerfStats?.()?.vboSubDataReady ?? true);
-    return { report, defendReport, offAxisCamReport, squadSwitchReport, maxSmokeSeen, idleArrows, vboSubDataReady };
+    return { report, defendReport, offAxisCamReport, squadSwitchReport, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady };
   });
 
-  const { report, defendReport, offAxisCamReport, squadSwitchReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
+  const { report, defendReport, offAxisCamReport, squadSwitchReport, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
@@ -715,6 +794,16 @@ try {
     squadSwitchReport.resolvedYawRad !== null,
     `squadSwitch: smart auto-facing check failed (${JSON.stringify(squadSwitchReport)})`
   );
+  check(
+    endTurnRecoveryReport &&
+    endTurnRecoveryReport.turnAfter > endTurnRecoveryReport.turnBefore &&
+    endTurnRecoveryReport.squadCamActive === true &&
+    endTurnRecoveryReport.clipCount === 0 &&
+    endTurnRecoveryReport.facingDeadWall === false &&
+    endTurnRecoveryReport.minRenderedNodes >= 1 &&
+    endTurnRecoveryReport.floatingObjectsCount === 0,
+    `endTurnRecovery: Bakhmut AI turn SquadCam recovery failed (${JSON.stringify(endTurnRecoveryReport)})`
+  );
   check(maxSmokeSeen <= 96, `maxSmokeSeen=${maxSmokeSeen} > 96`);
   check(cdnHits === 0, `cdnHits=${cdnHits} !== 0`);
   check(idleArrows === 0, `idleArrows=${idleArrows} !== 0`);
@@ -734,6 +823,7 @@ try {
     defend: defendReport,
     offAxisCam: offAxisCamReport,
     squadSwitch: squadSwitchReport,
+    endTurnRecovery: endTurnRecoveryReport,
     failures
   };
   console.log(JSON.stringify(summary, null, 2));

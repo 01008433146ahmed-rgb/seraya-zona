@@ -46,7 +46,7 @@ async function main() {
   const { server, url } = await startServer();
   const browser = await chromium.launch({
     headless: true,
-    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist']
+    args: ['--use-gl=angle', '--use-angle=d3d11', '--enable-webgl', '--ignore-gpu-blocklist']
   });
 
   const pageErrors = [];
@@ -96,9 +96,11 @@ async function main() {
         if (loop.renderer?.isPreBattleFlyoverActive?.()) loop.skipPreBattleFlyover();
       };
 
-      const pump = (n = 16, dt = 45) => {
-        loop.renderer._lastFrameMs = performance.now() - dt;
-        loop.renderer.render(loop.state, loop.uiState);
+      const pump = (n = 16, dt = 45, skipInitialRender = false) => {
+        if (!skipInitialRender) {
+          loop.renderer._lastFrameMs = performance.now() - dt;
+          loop.renderer.render(loop.state, loop.uiState);
+        }
         for (let i = 0; i < n; i++) {
           loop.renderer.renderer3d._updateSquadCam(loop.state, loop.uiState, dt);
         }
@@ -150,7 +152,7 @@ async function main() {
           const hx = Math.max(0, Math.min(s.width - 1, u.x + dx));
           const hy = Math.max(0, Math.min(s.height - 1, u.y + dy));
           s.hoverTile = { x: hx, y: hy };
-          pump(3, 40);
+          for (let hi = 0; hi < 3; hi++) r3d._updateSquadCam(s, loop.uiState, 40);
           const tc = r3d.getSquadCamTelemetry();
           const drift = Math.hypot(tc.eye[0] - e0[0], tc.eye[1] - e0[1], tc.eye[2] - e0[2]);
           const yawOsc = Math.abs(tc.yaw - y0);
@@ -168,6 +170,7 @@ async function main() {
           pitchDeg: +t0.pitchDeg.toFixed(2),
           eyeDist: +t0.eyeToUnitDist.toFixed(2),
           wallMode: t0.wallMode,
+          facingDeadWall: Boolean(t0.facingDeadWall),
           isEyeInsideForeignBuilding,
           maxHoverDrift: +maxHoverDrift.toFixed(5),
           maxYawOsc: +maxYawOsc.toFixed(5)
@@ -233,12 +236,17 @@ async function main() {
         blockedEnemy.spotted = true;
         s.units.push(losEnemy, blockedEnemy);
 
+        const losAimYaw = Math.atan2(-(losPos.y - obsPos.y), losPos.x - obsPos.x);
         loop.selectUnitById(obs.uid, { noCamera: true, silent: true });
         loop.enterSquadCam(obs.uid, { silent: true });
+        r3d._unitFacingYaw?.set?.(obs.uid, losAimYaw);
+        r3d._unitSquadTargetYaw?.set?.(obs.uid, losAimYaw);
         if (r3d._squadCam) {
           r3d._squadCam.phase = 'active';
           r3d._squadCam.elapsedMs = r3d._squadCam.transitionMs || 410;
-          r3d._squadCam.yaw = Math.atan2(-(losPos.y - obsPos.y), losPos.x - obsPos.x);
+          r3d._squadCam.orbitSector = 0;
+          r3d._squadCam.yawOffset = 0;
+          r3d._squadCam.curForwardYaw = losAimYaw;
         }
         pump(16, 45);
         const stSquad = loop.renderer._lastUnitMarkerStats || {};
@@ -367,17 +375,16 @@ async function main() {
     for (const key of ['polyOpenAss', 'bakhmutOpenInf']) {
       const p = camAndBadgeReport.cam[key];
       if (
-        !(p.eyeH >= 1.60 && p.eyeH <= 1.74) ||
+        !(p.eyeH >= 1.66 && p.eyeH <= 1.74) ||
+        !(p.eyeDist >= 3.15 && p.eyeDist <= 3.45) ||
         !(p.pitchDeg > 0 && p.pitchDeg <= 12.0) ||
+        p.facingDeadWall ||
         p.isEyeInsideForeignBuilding ||
         p.maxHoverDrift > 0.01 ||
         p.maxYawOsc > 0.003
       ) {
         throw new Error(`Open action cam failed for ${key}: ${JSON.stringify(p)}`);
       }
-    }
-    if (!(camAndBadgeReport.cam.bakhmutOpenInf.eyeDist >= 3.85)) {
-      throw new Error(`Open action cam not spaced behind whole squad: ${JSON.stringify(camAndBadgeReport.cam.bakhmutOpenInf)}`);
     }
     for (const key of ['polyGarrisonAss', 'polyInnerGarrison', 'bakhmutGarAss']) {
       const p = camAndBadgeReport.cam[key];
@@ -415,12 +422,16 @@ async function main() {
     }
 
     // ── CHECK 3: Prominent «Оборона» & «Конец хода» in SquadCam dock, RU/EN, 0 Overlap on 3 Viewports ──
-    // Pause software SwiftShader WebGL draw calls during pure DOM layout viewport checks (prevents 1920x1080 CPU-GL starvation)
+    // Pause software SwiftShader WebGL draw/FBO-resize calls during pure DOM layout viewport checks (prevents 1920x1080 CPU-GL starvation)
     await page.evaluate(() => {
       const r = window.__gzLoop?.renderer;
       if (r && !r.__origRender) {
         r.__origRender = r.render.bind(r);
         r.render = () => {};
+      }
+      if (r && !r.__origResize) {
+        r.__origResize = r.resize.bind(r);
+        r.resize = () => {};
       }
     });
     const viewports = [
@@ -471,6 +482,8 @@ async function main() {
           const rosterBtn = document.getElementById('btn-squad-roster-toggle');
           const hpBar = document.getElementById('squad-corner-hp-bar');
           const apBar = document.getElementById('squad-corner-ap-bar');
+          const apCountEl = document.getElementById('squad-corner-ap-count');
+          const apSegEls = Array.from(document.querySelectorAll('#squad-corner-ap-bar .sq-bl-ap-seg'));
           const defBtn = document.getElementById('btn-squad-dock-defend');
           const nextBtn = document.getElementById('btn-squad-dock-next');
           const endBtn = document.getElementById('btn-squad-dock-endturn');
@@ -525,6 +538,9 @@ async function main() {
             sidebarHiddenByDefault,
             rosterBtnVisible: Boolean(rosterBtn && rosterBtn.getBoundingClientRect().width >= 50),
             hpApBarsVisible: Boolean(hpBar && apBar && hpBar.getBoundingClientRect().width >= 60 && apBar.getBoundingClientRect().width >= 60),
+            apCountText: apCountEl?.textContent?.trim() || '',
+            apSegCount: apSegEls.length,
+            apSegHeight: apSegEls[0] ? Math.round(apSegEls[0].getBoundingClientRect().height) : 0,
             openViewportPct,
             defVisible: Boolean(defBtn && defRect && defRect.width >= 60 && defRect.height >= 22),
             nextVisible: Boolean(nextBtn && nextRect && nextRect.width >= 60 && nextRect.height >= 24),
@@ -558,12 +574,16 @@ async function main() {
         const expectedDef = c.lang === 'ru' ? 'Оборона' : 'Defend';
         const expectedNext = c.lang === 'ru' ? 'След. отряд' : 'Next Squad';
         const expectedEnd = c.lang === 'ru' ? 'Конец хода' : 'End Turn';
+        const apRegex = c.lang === 'ru' ? /^\d+\s*\/\s*\d+\s*ОД$/ : /^\d+\s*\/\s*\d+\s*AP$/;
         if (
           !c.dockVisible ||
           !c.hqHiddenInSquadCam ||
           !c.sidebarHiddenByDefault ||
           !c.rosterBtnVisible ||
           !c.hpApBarsVisible ||
+          !apRegex.test(c.apCountText) ||
+          c.apSegCount < 2 ||
+          c.apSegHeight < 7 ||
           c.openViewportPct < 0.78 ||
           !c.defVisible ||
           !c.nextVisible ||
@@ -602,8 +622,13 @@ async function main() {
       loop.uiState.lastWeaponSelectTs = 0;
       loop.ui._squadHudHoverCount = 0;
       loop.ui._squadHudLastActivityMs = performance.now() - 5000;
+      const blEl = document.getElementById('squad-corner-bl');
+      if (blEl) blEl.style.transition = 'none';
       const dimmed = loop.ui.syncSquadHudAutoDim(s, loop.uiState, true);
       const hasDimClass = Boolean(cvWrap?.classList.contains('is-squad-hud-dim'));
+      if (blEl) void blEl.offsetHeight;
+      const blDimOpacity = blEl ? +parseFloat(getComputedStyle(blEl).opacity).toFixed(2) : 0;
+      if (blEl) blEl.style.transition = '';
 
       // Wake on enemy hover
       const anyEnemy = s.units.find((u) => u && u.alive && u.team === 'enemy');
@@ -625,6 +650,7 @@ async function main() {
         hiddenAfterClose,
         dimmed,
         hasDimClass,
+        blDimOpacity,
         dimDuringHover,
         hasDimDuringHover,
         hasDimAfterWake
@@ -638,6 +664,7 @@ async function main() {
       !cornerUxCheck.hiddenAfterClose ||
       !cornerUxCheck.dimmed ||
       !cornerUxCheck.hasDimClass ||
+      !(cornerUxCheck.blDimOpacity >= 0.65 && cornerUxCheck.blDimOpacity <= 0.85) ||
       cornerUxCheck.dimDuringHover ||
       cornerUxCheck.hasDimDuringHover ||
       cornerUxCheck.hasDimAfterWake
@@ -647,13 +674,18 @@ async function main() {
 
     // ── CHECK 4: Smart Next Squad vs End Turn Pulse, Real Clicks & Stable Slot 4 Knife on Rotation ──
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.evaluate(() => {
+    await page.evaluate(async () => {
       const loop = window.__gzLoop;
       if (loop.renderer?.__origRender) {
         loop.renderer.render = loop.renderer.__origRender;
         delete loop.renderer.__origRender;
-        loop.renderer.resize();
       }
+      if (loop.renderer?.__origResize) {
+        loop.renderer.resize = loop.renderer.__origResize;
+        delete loop.renderer.__origResize;
+      }
+      await new Promise((r) => requestAnimationFrame(r));
+      loop.renderer?.resize?.();
       const s = loop.state;
       s.lang = 'ru';
       loop.ui.lang = 'ru';
@@ -877,13 +909,53 @@ async function main() {
       turnBefore,
       { timeout: 15000 }
     );
-    const turnAfter = await page.evaluate(() => ({
-      turn: window.__gzLoop.state.turn,
-      activeElementId: document.activeElement?.id || ''
-    }));
+    const turnAfter = await page.evaluate(async () => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const raf = () => new Promise((r) => requestAnimationFrame(r));
+      let clipCount = 0;
+      let minRenderedNodes = Infinity;
+      let maxFloating = 0;
+      for (let f = 0; f < 10; f++) {
+        await raf();
+        const tel = r3d.getSquadCamTelemetry();
+        const et = tel?.eyeTile;
+        const ct = et ? s.grid?.[et.y]?.[et.x]?.type : null;
+        const cut = et ? (r3d.getBuildingCutawayFactor?.(et.x, et.y) || 0) : 0;
+        const activeU = s.units.find((x) => x && x.alive && x.uid === tel?.unitId);
+        const isOwn = Boolean(activeU && et && et.x === activeU.x && et.y === activeU.y);
+        if ((ct === 'building' || ct === 'urban_block') && !isOwn && cut < 0.45) clipCount++;
+        const nodes = Number(tel?.activeSquadRenderedNodes || 0);
+        if (nodes < minRenderedNodes) minRenderedNodes = nodes;
+        const flt = Number(tel?.floatingObjectsCount || 0);
+        if (flt > maxFloating) maxFloating = flt;
+      }
+      const telEnd = r3d.getSquadCamTelemetry();
+      return {
+        turn: s.turn,
+        activeElementId: document.activeElement?.id || '',
+        squadCamActive: Boolean(telEnd?.active),
+        unitId: telEnd?.unitId ?? null,
+        eyeDist: +Number(telEnd?.eyeToUnitDist || 0).toFixed(2),
+        eyeH: +Number(telEnd?.eyeHeightAboveGround || 0).toFixed(2),
+        facingDeadWall: Boolean(telEnd?.facingDeadWall),
+        clipCount,
+        minRenderedNodes: minRenderedNodes < Infinity ? minRenderedNodes : 0,
+        floatingObjectsCount: maxFloating
+      };
+    });
     console.log('[SHOULDER CHECK 4E END_TURN]', JSON.stringify({ turnBefore, ...turnAfter }));
-    if (turnAfter.turn <= turnBefore || turnAfter.activeElementId === 'btn-squad-dock-endturn') {
-      throw new Error(`End Turn button click failed: ${JSON.stringify({ turnBefore, ...turnAfter })}`);
+    if (
+      turnAfter.turn <= turnBefore ||
+      turnAfter.activeElementId === 'btn-squad-dock-endturn' ||
+      !turnAfter.squadCamActive ||
+      turnAfter.clipCount !== 0 ||
+      turnAfter.facingDeadWall ||
+      turnAfter.minRenderedNodes < 5 ||
+      turnAfter.floatingObjectsCount !== 0
+    ) {
+      throw new Error(`End Turn SquadCam recovery failed: ${JSON.stringify({ turnBefore, ...turnAfter })}`);
     }
 
     if (pageErrors.length > 0 || consoleErrors.length > 0 || cdnHits.length > 0) {
