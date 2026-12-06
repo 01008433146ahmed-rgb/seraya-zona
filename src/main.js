@@ -476,6 +476,9 @@ export class GameLoop {
       onSquadDockDefend: () => this.holdCurrentUnitPosition(),
       onSquadDockNextSquad: () => this.cycleActiveUnit(),
       onSquadDockEndTurn: () => this.endPlayerTurn(),
+      onSquadOrbitStep: (deltaRad) => this.renderer?.orbit3D(deltaRad, 0),
+      onSquadOrbitHold: (dir) => this.renderer?.setSquadCamOrbitHold?.(dir),
+      onSquadOrbitReset: () => this.renderer?.resetSquadCamOrbit?.(),
       onResetCam3D: () => {
         this.exitSquadCam(true, { manual: true });
         this.uiState.tilt3dPreset = 'std';
@@ -518,8 +521,12 @@ export class GameLoop {
         this.uiState.altHeld = false;
         if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
       }
+      if (e.code === 'KeyQ' || e.code === 'KeyE') {
+        this.renderer?.setSquadCamOrbitHold?.(0);
+      }
     });
     window.addEventListener('blur', () => {
+      this.renderer?.setSquadCamOrbitHold?.(0);
       if (this.uiState.altHeld) {
         this.uiState.altHeld = false;
         if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
@@ -1252,6 +1259,7 @@ export class GameLoop {
     if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
 
     this._cancelAutoCycleTimer();
+    if (this.isSquadCamActive()) this.renderer?.resetSquadCamOrbit?.();
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
@@ -3226,6 +3234,7 @@ export class GameLoop {
     if (!tgt) return { ok: false, reason: 'no_fpv_fiber' };
 
     const lang = s.lang || this.ui?.lang || 'ru';
+    if (this.isSquadCamActive()) this.renderer?.resetSquadCamOrbit?.();
     u.ap = Math.max(0, (u.ap || 0) - 1);
     const dealt = tgt.hp || tgt.maxHp || 35;
     tgt.hp = 0;
@@ -5726,6 +5735,7 @@ export class GameLoop {
   cycleActiveUnit() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
     this._cancelAutoCycleTimer();
+    this.renderer?.resetSquadCamOrbit?.();
     if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
     if (this.state.selectedUnitId != null) {
       this._tabVisitedThisTurn.add(this.state.selectedUnitId);
@@ -10880,8 +10890,12 @@ export class GameLoop {
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
         if (this.uiState.graphicsMode === '3d' && e.buttons === 2) {
-          // Right-drag smoothly orbits & tilts the 3D camera!
-          this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+          // Right-drag smoothly orbits the 3D camera (pure 360° horizontal yaw in SquadCam, yaw+pitch in overview!)
+          if (this.isSquadCamActive()) {
+            this.renderer.orbit3D(-dx * 0.0085, 0);
+          } else {
+            this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+          }
         } else {
           this.renderer.panBy(-dx, -dy, this.state);
         }
@@ -11294,11 +11308,21 @@ export class GameLoop {
     } else if (e.code === 'KeyQ' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       if (this.uiState.graphicsMode === '3d') {
         e.preventDefault();
-        this.renderer?.orbit3D(-0.22, 0);
+        if (this.isSquadCamActive()) {
+          if (e.repeat) this.renderer?.setSquadCamOrbitHold?.(-1);
+          else this.renderer?.orbit3D(-Math.PI / 4, 0);
+        } else {
+          this.renderer?.orbit3D(-0.22, 0);
+        }
       }
-    } else if (e.code === 'KeyE' && this.uiState.graphicsMode === '3d') {
+    } else if (e.code === 'KeyE' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
       e.preventDefault();
-      this.renderer?.orbit3D(0.22, 0);
+      if (this.isSquadCamActive()) {
+        if (e.repeat) this.renderer?.setSquadCamOrbitHold?.(1);
+        else this.renderer?.orbit3D(Math.PI / 4, 0);
+      } else {
+        this.renderer?.orbit3D(0.22, 0);
+      }
     } else if (e.code === 'KeyC' && !e.ctrlKey && !e.metaKey) {
       if (this.uiState.graphicsMode === '3d') {
         this.exitSquadCam(true);

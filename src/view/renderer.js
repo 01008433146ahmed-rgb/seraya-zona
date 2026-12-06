@@ -3203,6 +3203,14 @@ export class Renderer {
     this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch);
   }
 
+  setSquadCamOrbitHold(dir = 0) {
+    return Boolean(this.renderer3d?.setSquadCamOrbitHold?.(dir));
+  }
+
+  resetSquadCamOrbit() {
+    return Boolean(this.renderer3d?.resetSquadCamOrbit?.());
+  }
+
   cycleTilt3D() {
     const order = ['std', 'low', 'high'];
     this._tiltPreset = order[(order.indexOf(this._tiltPreset) + 1) % order.length];
