@@ -2289,14 +2289,14 @@ export function buildCrowMeshes3D() {
  */
 export function buildCraterRimMesh3D() {
   const mb = new MeshBuilder3D();
-  const charCore = [0.032, 0.030, 0.032];
-  const ashRing = [0.16, 0.15, 0.14];
-  const chunkDark = [0.13, 0.135, 0.145];
-  const chunkStone = [0.27, 0.26, 0.24];
+  const charCore = [0.022, 0.020, 0.024];
+  const ashRing = [0.145, 0.138, 0.132];
+  const chunkDark = [0.12, 0.125, 0.135];
+  const chunkStone = [0.26, 0.25, 0.23];
 
-  // Low charred central depression ring & crushed gravel lip
-  mb.addCylinder(0, 0.012, 0, 0.44, 0.50, 0.016, 'y', 10, charCore, { spec: 0.08 });
-  mb.addCylinder(0, 0.020, 0, 0.58, 0.66, 0.014, 'y', 10, ashRing, { spec: 0.10 });
+  // Deep charred central blast pit & crushed gravel/soot lip
+  mb.addCylinder(0, 0.012, 0, 0.46, 0.52, 0.016, 'y', 10, charCore, { spec: 0.06 });
+  mb.addCylinder(0, 0.020, 0, 0.60, 0.68, 0.014, 'y', 10, ashRing, { spec: 0.10 });
 
   // 8 irregular upturned broken asphalt/earth rim slabs around crater perimeter
   for (let i = 0; i < 8; i++) {
@@ -2307,6 +2307,15 @@ export function buildCraterRimMesh3D() {
     const d = 0.17 + ((i + 1) % 2) * 0.05;
     mb.addBox(Math.cos(a) * r, 0.038 + h * 0.32, Math.sin(a) * r, w, h, d, i % 2 === 0 ? chunkDark : chunkStone, {
       rotY: -a + 0.35, rotZ: 0.26 + (i % 3) * 0.08, spec: 0.16
+    });
+  }
+  // 6 outer thrown rubble & shattered concrete clods fanning outward from the blast lip
+  for (let j = 0; j < 6; j++) {
+    const a = (j / 6) * Math.PI * 2 + 0.31;
+    const r = 0.74 + (j % 3) * 0.08;
+    const sh = 0.026 + (j % 2) * 0.018;
+    mb.addBox(Math.cos(a) * r, sh * 0.5 + 0.010, Math.sin(a) * r, 0.10 + (j % 2) * 0.05, sh, 0.08 + (j % 3) * 0.03, j % 2 === 0 ? chunkStone : chunkDark, {
+      rotY: a * 1.4, rotZ: (j % 2 === 0 ? 0.18 : -0.20), spec: 0.12
     });
   }
   return mb.build();
@@ -2347,10 +2356,24 @@ export function buildFacadeBreachMesh3D() {
     mb.addBox(rx, ry, rz, 0.056, rh, rd, isBrick ? brickCol : concCol, { rotX: rot, spec: 0.14 });
   }
 
-  // 3 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
-  mb.addCylinder(0.072,  0.19, -0.14, 0.008, 0.009, 0.19, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.22 });
-  mb.addCylinder(0.068, -0.16,  0.16, 0.008, 0.009, 0.18, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.22 });
-  mb.addCylinder(0.070,  0.06,  0.22, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.22 });
+  // 4 radial facade fracture cracks fanning out from the shattered shell hole
+  const cracks = [
+    [0.022,  0.34, -0.30, 0.26,  0.72],
+    [0.022,  0.32,  0.32, 0.24, -0.68],
+    [0.022, -0.32, -0.28, 0.22, -0.78],
+    [0.022, -0.34,  0.28, 0.24,  0.74]
+  ];
+  for (let ci = 0; ci < cracks.length; ci++) {
+    const [cx0, cy0, cz0, clen, crot] = cracks[ci];
+    mb.addBox(cx0, cy0, cz0, 0.010, clen, 0.022, sootCol, { rotX: crot, spec: 0.05 });
+  }
+
+  // 5 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
+  mb.addCylinder(0.074,  0.19, -0.14, 0.008, 0.009, 0.21, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.24 });
+  mb.addCylinder(0.070, -0.16,  0.16, 0.008, 0.009, 0.20, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.24 });
+  mb.addCylinder(0.072,  0.06,  0.22, 0.007, 0.008, 0.18, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.24 });
+  mb.addCylinder(0.068, -0.20, -0.12, 0.007, 0.008, 0.17, 'x', 4, rebarCol, { rotY: 0.36, rotZ: 0.26, spec: 0.24 });
+  mb.addCylinder(0.066,  0.23,  0.10, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.30, rotZ: -0.24, spec: 0.24 });
 
   return mb.build();
 }

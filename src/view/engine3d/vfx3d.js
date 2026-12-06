@@ -792,7 +792,7 @@ export class VfxSystem3D {
     }
     if (!opts?.skipScorch) {
       this.addGroundScorch(x, y, z, 1.18 * s, {
-        crater: Boolean(opts?.crater || turretCookoff || s >= 0.85),
+        crater: Boolean(opts?.crater || turretCookoff || s >= 0.65),
         heavy: Boolean(opts?.heavy || turretCookoff || s >= 1.22),
         onRoad: Boolean(opts?.onRoad),
         yOffset: opts?.yOffset
@@ -1917,7 +1917,7 @@ export class VfxSystem3D {
             a0: 0.85,
             a1: 0.0
           });
-          if (curSmokeCount < MAX_SMOKE_PARTICLES - 14 && this._rnd() < 0.55) {
+          if (curSmokeCount < MAX_SMOKE_PARTICLES - 12 && this._rnd() < 0.72) {
             curSmokeCount++;
             this._pushParticle({
               x: sc.x + Math.cos(ang) * rr * 0.6,
