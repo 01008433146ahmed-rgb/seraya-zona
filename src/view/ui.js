@@ -6134,10 +6134,14 @@ export class UIManager {
     allies.sort((a, b) => (a.dist - b.dist) || (a.u.uid - b.u.uid));
     const shown = allies.slice(0, 4);
     const dockH = Math.max(158, dockEl?.offsetHeight || 208);
-    const bottomPx = dockH + 20;
+    const winH = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;
+    const estListH = shown.length * 34 + Math.max(0, shown.length - 1) * 4;
+    const maxSafeBottom = Math.max(170, winH - estListH - 58);
+    const bottomPx = Math.min(dockH + 20, maxSafeBottom);
     const sig = `${lang}|${activeUnit.uid}|${bottomPx}|` + shown.map(({ u: a, dist }) =>
       `${a.uid}:${a.hp}/${a.maxHp}:${a.ap || 0}:${a.entrenched ? 1 : 0}:${Math.round(dist * 10)}:${a.x},${a.y}`
     ).join(',');
+    this._squadAllyUnitId = activeUnit.uid;
     if (sig === this._lastSquadAllySig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
       return;
     }
@@ -6148,10 +6152,12 @@ export class UIManager {
     this._squadAllyArrowRefs = [];
 
     const unitM = lang === 'ru' ? 'м' : 'm';
+    const apShort = t(lang, 'squad_hud.ap_short');
     for (let i = 0; i < shown.length; i++) {
       const { u: ally, def: aDef, dist } = shown[i];
       const maxHp = Math.max(1, ally.maxHp || aDef?.hp || 100);
-      const hpPct = Math.max(0, Math.min(100, Math.round(((ally.hp || 0) / maxHp) * 100)));
+      const hpVal = Math.max(0, Math.round(ally.hp || 0));
+      const hpPct = Math.max(0, Math.min(100, Math.round((hpVal / maxHp) * 100)));
       const hpCls = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
       const apVal = ally.ap || 0;
       const isDef = Boolean(ally.entrenched);
@@ -6163,7 +6169,7 @@ export class UIManager {
       btn.className = `sq-ally-row${apVal <= 0 ? ' is-spent' : ''}${hpPct <= 45 ? ' is-low-hp' : ''}`;
       btn.dataset.allyUid = String(ally.uid);
       btn.style.animationDelay = `${i * 28}ms`;
-      btn.setAttribute('title', `${label} · ${ally.hp}/${maxHp} · ${apVal} ${t(lang, 'squad_hud.ap_short')}`);
+      btn.setAttribute('title', `${label} · ${hpVal}/${maxHp} · ${apVal} ${apShort}`);
       btn.innerHTML =
         `<span class="sq-ally-dir" aria-hidden="true">${ASSAULT_SVG.allyArrow}</span>` +
         `<span class="sq-ally-mid">` +
@@ -6171,7 +6177,10 @@ export class UIManager {
             `<span class="sq-ally-name">${label}</span>` +
             `<span class="sq-ally-dist">${distMeters}${unitM}</span>` +
           `</span>` +
-          `<span class="sq-ally-hp-track"><span class="sq-ally-hp-fill${hpCls}" style="width:${hpPct}%"></span></span>` +
+          `<span class="sq-ally-hp-row">` +
+            `<span class="sq-ally-hp-track"><span class="sq-ally-hp-fill${hpCls}" style="width:${hpPct}%"></span></span>` +
+            `<span class="sq-ally-hp-num">${hpVal}</span>` +
+          `</span>` +
         `</span>` +
         `<span class="sq-ally-ap${isDef ? ' is-def' : apVal <= 0 ? ' is-empty' : ''}">${apVal}</span>`;
       btn.addEventListener('click', () => {
@@ -6205,7 +6214,10 @@ export class UIManager {
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const sel = getSelectedUnit(state);
+    let sel = getSelectedUnit(state);
+    if ((!sel || !sel.alive) && this._squadAllyUnitId != null && Array.isArray(state.units)) {
+      sel = state.units.find((u) => u && u.alive && u.uid === this._squadAllyUnitId) || null;
+    }
     if (!sel || !sel.alive) return;
     const ux = sel.x;
     const uy = sel.y;
@@ -6220,7 +6232,7 @@ export class UIManager {
       const deg = Math.round(Math.atan2(dotRight, dotFwd) * 57.2957795);
       let diff = r.deg === null ? 999 : Math.abs(deg - r.deg);
       if (diff > 180 && r.deg !== null) diff = 360 - diff;
-      if (diff >= 3) {
+      if (diff >= 2) {
         r.deg = deg;
         r.el.style.transform = `rotate(${deg}deg)`;
       }
@@ -6285,7 +6297,7 @@ export class UIManager {
     if (this._squadHudHoverBound || typeof document === 'undefined') return;
     this._squadHudHoverBound = true;
     this._squadHudHoverCount = 0;
-    const ids = ['squad-corner-tl', 'squad-corner-bl', 'assault-weapon-dock', 'map-corner-cam'];
+    const ids = ['squad-corner-tl', 'squad-corner-bl', 'squad-ally-list', 'assault-weapon-dock', 'map-corner-cam'];
     for (let i = 0; i < ids.length; i++) {
       const el = document.getElementById(ids[i]);
       if (!el) continue;

@@ -547,6 +547,13 @@ export class Renderer3D {
     this._scratchShadowDrawList = [];
     this._scratchUnitDrawCalls = [];
     this._scratchGarrisonDrawCalls = [];
+    this._zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    this._tintWhite = [1, 1, 1];
+    this._tintWreck = [0.38, 0.35, 0.32];
+    this._tintCrate = [1.18, 1.18, 1.18];
+    this._tintDrone = [0.95, 0.96, 0.98];
+    this._tintRocket = [0.85, 0.88, 0.84];
+    this._tintMortar = [0.58, 0.64, 0.60];
     this._lastVisibleGarrisonIds = new Set();
     this._lastRenderedUnitMeta = new Map();
     this._lastRenderInfantryPositions = [];
@@ -6297,13 +6304,22 @@ export class Renderer3D {
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform1f(P.u.uAlpha, 1.0);
 
-    // 1. Sculpted 3D ragged ground crater rims over every blast crater in fixed 24-slot ring pool (0 GC, 0 terrain rebuild!)
+    // 1. Sculpted 3D ragged ground crater rims over every blast crater in fixed 24-slot ring pool (0 GC, frustum + 28m LOD!)
+    const eye = this.camera?.eyePos;
+    const frustum = this.camera?.frustum;
     const scArr = this.vfx?._scorchMarks;
     if (craterBuf && Array.isArray(scArr) && scArr.length > 0) {
       let boundCrater = false;
       for (let i = 0; i < scArr.length; i++) {
         const sc = scArr[i];
         if (!sc || !sc.crater) continue;
+        if (eye) {
+          const dx = sc.x - eye[0];
+          const dz = sc.z - eye[2];
+          if (dx * dx + dz * dz > 784) continue; // >28m far LOD cull
+        }
+        const baseY = Number.isFinite(sc.baseY) ? sc.baseY : (sc.y - (sc.yOffset || 0.118));
+        if (frustum && !frustumIntersectsSphere(frustum, sc.x, baseY + 0.1, sc.z, 1.45)) continue;
         if (!boundCrater) {
           this._bindPbrAttribs(P, craterBuf);
           gl.uniform3f(P.u.uTint, 1, 1, 1);
@@ -6311,7 +6327,6 @@ export class Renderer3D {
         }
         const rSc = clamp((sc.radius || 0.9) * 0.86, 0.56, 1.38);
         const hSc = sc.heavy ? 1.15 : 0.88;
-        const baseY = Number.isFinite(sc.baseY) ? sc.baseY : (sc.y - (sc.yOffset || 0.118));
         mat4TRS(sc.x, baseY + 0.036, sc.z, 0, sc.rot || 0, 0, rSc, hSc, rSc, this._scarMat);
         mat4Mul(this.camera.vpMat, this._scarMat, this._scarMvp);
         gl.uniformMatrix4fv(P.u.uModel, false, this._scarMat);
@@ -6320,13 +6335,19 @@ export class Renderer3D {
       }
     }
 
-    // 2. Sculpted 3D shell-breach holes & shattered brick/concrete spall on hit building facades (0 GC, hides cleanly when building is cut away!)
+    // 2. Sculpted 3D shell-breach holes & shattered brick/concrete spall on hit building facades (0 GC, frustum + 28m LOD!)
     if (breachBuf && Array.isArray(this._facadeScars)) {
       let boundBreach = false;
       for (let i = 0; i < this._facadeScars.length; i++) {
         const fs = this._facadeScars[i];
         if (!fs.active) continue;
         if (fs.bRec && fs.bRec.currentCut >= 0.35) continue;
+        if (eye) {
+          const dx = fs.wx - eye[0];
+          const dz = fs.wz - eye[2];
+          if (dx * dx + dz * dz > 784) continue; // >28m far LOD cull
+        }
+        if (frustum && !frustumIntersectsSphere(frustum, fs.wx, fs.wy, fs.wz, 1.2)) continue;
         if (!boundBreach) {
           this._bindPbrAttribs(P, breachBuf);
           gl.uniform3f(P.u.uTint, 1, 1, 1);
@@ -6341,12 +6362,18 @@ export class Renderer3D {
       }
     }
 
-    // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast!)
+    // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast, strict 12m close-LOD!)
     if (casingBuf && Array.isArray(this._casingScars)) {
       let boundCasing = false;
       for (let i = 0; i < this._casingScars.length; i++) {
         const cs = this._casingScars[i];
         if (!cs.active) continue;
+        if (eye) {
+          const dx = cs.wx - eye[0];
+          const dz = cs.wz - eye[2];
+          if (dx * dx + dz * dz > 144) continue; // >12m micro-decor LOD cull
+        }
+        if (frustum && !frustumIntersectsSphere(frustum, cs.wx, cs.wy, cs.wz, 0.45)) continue;
         if (!boundCasing) {
           this._bindPbrAttribs(P, casingBuf);
           gl.uniform3f(P.u.uTint, 0.90, 0.72, 0.28);
@@ -6776,7 +6803,14 @@ export class Renderer3D {
       const meshBuf = it.species === 'dog' ? dogBuf : it.species === 'cat' ? catBuf : civBuf;
       if (!meshBuf) continue;
 
+      const eyeSl = this.camera?.eyePos;
+      if (eyeSl) {
+        const slDx = it.x - eyeSl[0];
+        const slDz = it.z - eyeSl[2];
+        if (slDx * slDx + slDz * slDz > 625) continue; // >25m distant street-life LOD cull
+      }
       const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y;
+      if (this.camera?.frustum && !frustumIntersectsSphere(this.camera.frustum, it.x, gy + 0.45, it.z, 1.15)) continue;
       const sc = it.scale * it.visScale;
       const crouchY = isCiv && it.state === 'idle_shade' ? sc * 0.86 : sc;
       mat4TRS(it.x, gy + bobY, it.z, 0, it.yaw, pitch, sc, crouchY, sc, this._streetLifeMat);
@@ -8137,6 +8171,14 @@ export class Renderer3D {
       gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
       this._bindPbrAttribs(P, bodyBuf);
       gl.drawArrays(gl.TRIANGLES, 0, bodyBuf.count);
+
+      // Far-LOD (>28m): keep silhouette body without separate left/right articulated wing draws
+      const crowEye = this.camera?.eyePos;
+      if (crowEye) {
+        const cdx = c.x - crowEye[0];
+        const cdz = c.z - crowEye[2];
+        if (cdx * cdx + cdz * cdz > 784) continue;
+      }
 
       // Left wing (hinged along X axis around shoulder at -Z)
       mat4TRS(0, 0.01, -0.025, wingAngle, 0, 0, 1, 1, 1, wingLoc);
@@ -11526,8 +11568,8 @@ export class Renderer3D {
         unitDrawCalls.push({
           buf: parapetBuf,
           model: parapetMat,
-          scars: [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
-          tint: [1, 1, 1]
+          scars: this._zeroScars,
+          tint: this._tintWhite
         });
         shadowDrawList.push({ buf: parapetBuf, model: parapetMat });
       }
@@ -11536,7 +11578,7 @@ export class Renderer3D {
     // Force-draw all Pre-Strike Live Enemy Ghosts (even on fog edge, RER contact, or rooftop garrison!)
     // so NO strike ever hits empty space before exact detonation!
     if (!flyStep.hideEnemies && this._preStrikeGhosts.length > 0) {
-      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const zeroScars = this._zeroScars;
       for (let gi = 0; gi < this._preStrikeGhosts.length; gi++) {
         const g = this._preStrikeGhosts[gi];
         const gTile = getTile(state, g.x, g.y);
@@ -11559,7 +11601,7 @@ export class Renderer3D {
           const bufKey = `rig:${g.typeId}:${g.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
           const model = gNodeMats.get(node.name) || gRoot;
-          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: this._tintWhite });
           shadowDrawList.push({ buf, model });
         }
       }
@@ -11571,7 +11613,7 @@ export class Renderer3D {
     const persistentWrecks = Array.isArray(state.wrecks) ? state.wrecks : [];
     const persistentWreckTiles = this._scratchWreckTiles;
     persistentWreckTiles.clear();
-    const coldZeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+    const coldZeroScars = this._zeroScars;
     this._wreckClockMs = (this._wreckClockMs || 0) + effDtMs;
     this._wreckSmokeAccum += effDtMs;
     const emitWreckSmoke = this._wreckSmokeAccum >= 240;
@@ -11628,7 +11670,7 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: wreckScars, tint: [0.38, 0.35, 0.32] });
+          unitDrawCalls.push({ buf, model, scars: wreckScars, tint: this._tintWreck });
           shadowDrawList.push({ buf, model });
         }
         // Persistent slow smoldering smoke column + crater scorch mark under destroyed vehicle husk
@@ -11675,7 +11717,7 @@ export class Renderer3D {
     // RC3.4: Panorama armored patrols (tanks & APCs — zero cartoonish white supply vans!) driving inside road grid
     const panoConvoys = uiState?.panoramaConvoys;
     if (Array.isArray(panoConvoys) && panoConvoys.length > 0) {
-      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const zeroScars = this._zeroScars;
       for (let ci = 0; ci < panoConvoys.length; ci++) {
         const cv = panoConvoys[ci];
         const vType = cv.typeId || 'apc';
@@ -11689,22 +11731,22 @@ export class Renderer3D {
           if (!node.vertices || !node.vertices.length) continue;
           const buf = this.cache.getOrUpload(`rig:${vType}:${vFac}:${node.name}`, node.vertices);
           const model = nm.get(node.name) || root;
-          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+          unitDrawCalls.push({ buf, model, scars: zeroScars, tint: this._tintWhite });
           shadowDrawList.push({ buf, model });
         }
       }
     }
 
-    // Draw fallback charred 3D vehicle wrecks (only when not already covered by state.wrecks; 1.2s flash cutoff!)
+    // Draw fallback charred 3D vehicle wrecks (only when not already covered by state.wrecks; in-place compaction, 0 GC!)
     if (this._burntWrecks.length > 0) {
-      const nextWrecks = [];
+      let wreckWrite = 0;
       for (let wi = 0; wi < this._burntWrecks.length; wi++) {
         const w = this._burntWrecks[wi];
         w.elapsed += effDtMs;
         if (!w.persistent && w.elapsed >= w.duration) continue;
         // Deduplicate against state.wrecks so no tile ever gets double-drawn or double-lit
         if (persistentWreckTiles.has(`${w.x},${w.y}`)) continue;
-        nextWrecks.push(w);
+        this._burntWrecks[wreckWrite++] = w;
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
         const flashFade = (w.elapsed || 0) < 1200 ? Math.max(0, 1 - (w.elapsed || 0) / 1200) : 0;
         const burntScars = flashFade > 0.01
@@ -11723,7 +11765,7 @@ export class Renderer3D {
           }
           const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          unitDrawCalls.push({ buf, model, scars: burntScars, tint: [0.38, 0.35, 0.32] });
+          unitDrawCalls.push({ buf, model, scars: burntScars, tint: this._tintWreck });
           shadowDrawList.push({ buf, model });
         }
         if (this.vfx) {
@@ -11739,7 +11781,7 @@ export class Renderer3D {
           this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
         }
       }
-      this._burntWrecks = nextWrecks;
+      this._burntWrecks.length = wreckWrite;
     }
 
     // Stage 3: If target unit was already killed in state.units, keep its real 3D articulated rig
@@ -11761,14 +11803,14 @@ export class Renderer3D {
         timeSec,
         seed: 77
       });
-      const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+      const zeroScars = this._zeroScars;
       for (let ni = 0; ni < gRig.nodes.length; ni++) {
         const node = gRig.nodes[ni];
         if (!node.vertices || !node.vertices.length) continue;
         const bufKey = `rig:${cam.targetType}:${cam.targetFaction || 'red'}:${node.name}`;
         const buf = this.cache.getOrUpload(bufKey, node.vertices);
         const model = gNodeMats.get(node.name) || gRoot;
-        unitDrawCalls.push({ buf, model, scars: zeroScars, tint: [1, 1, 1] });
+        unitDrawCalls.push({ buf, model, scars: zeroScars, tint: this._tintWhite });
         shadowDrawList.push({ buf, model });
       }
     }
@@ -11779,8 +11821,7 @@ export class Renderer3D {
       if (fpvBuf) {
         const dp = this._fpvCam.droneWorldPos;
         const dMod = mat4TRS(dp[0], dp[1], dp[2], this._fpvCam.droneWorldBank || 0, this._fpvCam.droneWorldYaw || 0, (this._fpvCam.droneWorldPitch || 0) - 0.16, 0.82, 0.82, 0.82);
-        const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-        unitDrawCalls.push({ buf: fpvBuf, model: dMod, scars: zeroScars, tint: [0.95, 0.96, 0.98] });
+        unitDrawCalls.push({ buf: fpvBuf, model: dMod, scars: this._zeroScars, tint: this._tintDrone });
       }
     }
 
@@ -11792,8 +11833,7 @@ export class Renderer3D {
       if (pBuf) {
         const sProj = isRocket ? 0.62 : 0.45;
         const pMod = mat4TRS(tp.pos[0], tp.pos[1], tp.pos[2], tp.roll || 0, tp.yaw || 0, tp.pitch || 0, sProj, sProj, sProj);
-        const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
-        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: zeroScars, tint: isRocket ? [0.85, 0.88, 0.84] : [0.58, 0.64, 0.60] });
+        unitDrawCalls.push({ buf: pBuf, model: pMod, scars: this._zeroScars, tint: isRocket ? this._tintRocket : this._tintMortar });
       }
       if (this.vfx && tp.prevPos) {
         if (isRocket) {
@@ -12530,15 +12570,17 @@ export class Renderer3D {
       );
     }
 
-    // 6a-ter. Step 5/8: Emit wind-swaying dangling snapped cables near camera into pooled VFX batch (0 GC!)
+    // 6a-ter. Step 9/9: Emit wind-swaying dangling snapped cables near camera into pooled VFX batch (frustum + 18m LOD, 0 GC!)
     if (this.vfx && Array.isArray(this._danglingCables) && this._danglingCables.length > 0 && !isFlir) {
       const eyeC = this.camera?.eyePos;
+      const frC = this.camera?.frustum;
       for (let ci = 0; ci < this._danglingCables.length; ci++) {
         const cb = this._danglingCables[ci];
         if (eyeC) {
           const dSq = (cb.x - eyeC[0]) * (cb.x - eyeC[0]) + (cb.z - eyeC[2]) * (cb.z - eyeC[2]);
-          if (dSq > 400) continue; // within 20m of camera
+          if (dSq > 324) continue; // within 18m of camera
         }
+        if (frC && !frustumIntersectsSphere(frC, cb.x, cb.y - cb.len * 0.5, cb.z, cb.len + 0.5)) continue;
         this.vfx.pushSwayingCable(cb.x, cb.y, cb.z, cb.len, cb.phase, cb.sx, cb.sz, cb.spark);
       }
     }
