@@ -6,6 +6,7 @@
 import {
   GAME_CONSTANTS,
   IDLE_DRESSING_TYPES,
+  ASH_STORM_CONFIG,
   HQ_SUPPORT,
   PHASES,
   WEATHER,
@@ -236,6 +237,7 @@ export function createInitialState(options = {}) {
     width,
     height,
     weather: weatherId,
+    ashStorm: computeAshStormForTurn(1),
     timeOfDay: TIME_OF_DAY[options.timeOfDay]
       ? options.timeOfDay
       : (scenario?.defaultTimeOfDay && TIME_OF_DAY[scenario.defaultTimeOfDay]
@@ -740,6 +742,50 @@ export function evaluateSecondaryObjective(state) {
   return sec;
 }
 
+export function computeAshStormForTurn(turn = 1) {
+  const t = Math.max(1, Math.floor(Number(turn) || 1));
+  const cycle = ASH_STORM_CONFIG.CYCLE_TURNS || 5;
+  const activeStart = ASH_STORM_CONFIG.ACTIVE_START ?? 3;
+  const warnOffset = ASH_STORM_CONFIG.WARNING_OFFSET ?? 2;
+  const pos = (t - 1) % cycle;
+  if (pos >= activeStart) {
+    return {
+      cycleTurns: cycle,
+      phase: 'active',
+      turnsUntil: 0,
+      turnsRemaining: Math.max(1, cycle - pos),
+      visionPenalty: ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2,
+      intensity: 1.0
+    };
+  }
+  if (pos === warnOffset) {
+    return {
+      cycleTurns: cycle,
+      phase: 'warning',
+      turnsUntil: 1,
+      turnsRemaining: 0,
+      visionPenalty: 0,
+      intensity: 0.35
+    };
+  }
+  return {
+    cycleTurns: cycle,
+    phase: 'calm',
+    turnsUntil: Math.max(1, activeStart - pos),
+    turnsRemaining: 0,
+    visionPenalty: 0,
+    intensity: 0.0
+  };
+}
+
+export function syncAshStormState(state) {
+  if (!state) return { changed: false, prevPhase: 'calm', next: computeAshStormForTurn(1) };
+  const prevPhase = state.ashStorm?.phase || 'calm';
+  const next = computeAshStormForTurn(state.turn || 1);
+  state.ashStorm = next;
+  return { changed: prevPhase !== next.phase, prevPhase, next };
+}
+
 export const GameState = Object.freeze({
   ACTION_MODES,
   createInitialState,
@@ -763,6 +809,8 @@ export const GameState = Object.freeze({
   addSummaryEvent,
   clearTurnSummary,
   syncTimeOfDay,
+  computeAshStormForTurn,
+  syncAshStormState,
   initSecondaryObjective,
   evaluateSecondaryObjective
 });

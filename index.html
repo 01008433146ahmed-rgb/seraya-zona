@@ -449,8 +449,11 @@
           <canvas id="game-canvas"></canvas>
           <div id="squad-cam-vignette" class="squad-cam-vignette" aria-hidden="true"></div>
           <div id="squad-corner-tl" class="squad-corner-tl hidden" role="toolbar" aria-label="Squad Tactical Controls">
-            <div id="squad-roster-btn-wrap" class="squad-roster-btn-wrap"></div>
-            <div id="squad-hq-beacon-wrap" class="squad-hq-beacon-wrap hidden"></div>
+            <div class="squad-corner-tl-row">
+              <div id="squad-roster-btn-wrap" class="squad-roster-btn-wrap"></div>
+              <div id="squad-hq-beacon-wrap" class="squad-hq-beacon-wrap hidden"></div>
+            </div>
+            <div id="squad-storm-pill" class="squad-storm-pill hidden" role="status" aria-live="polite"></div>
           </div>
           <aside id="squad-corner-bl" class="squad-corner-bl hidden" role="region" aria-label="Active Squad Status"></aside>
           <aside id="squad-ally-list" class="squad-ally-list hidden" role="navigation" aria-label="Nearby Allied Squads"></aside>

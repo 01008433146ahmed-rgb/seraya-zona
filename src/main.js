@@ -6958,6 +6958,7 @@ export class GameLoop {
             });
             if (cStep.unit?.team === 'enemy' && cStep.toX != null && cStep.toY != null) {
               this._tryTriggerAlleyEchoForEnemyMove(cStep.unit, cStep.toX, cStep.toY);
+              this._tryTriggerHiddenAcousticPing(cStep.unit, cStep.toX, cStep.toY, false);
             }
             for (const ev of cStep.collected || []) {
               this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
@@ -7365,6 +7366,26 @@ export class GameLoop {
     return echo;
   }
 
+  /**
+   * Step 10/12: Short dull-red acoustic ground ring when a HIDDEN/UNSPOTTED enemy moves or acts
+   * in fog/smoke (strictly without showing the enemy model or silhouette!).
+   */
+  _tryTriggerHiddenAcousticPing(enemyUnit, gx, gy, loud = false) {
+    const s = this.state;
+    if (!s || !enemyUnit || !enemyUnit.alive || enemyUnit.team !== 'enemy') return null;
+    if (gx == null || gy == null) return null;
+    const fogCell = s.fog?.player?.[gy]?.[gx];
+    const isSmoked = Array.isArray(s.smokeTiles) && s.smokeTiles.some(
+      (st) => st && (st.expiresTurn ?? (s.turn || 1)) >= (s.turn || 1) && st.x === gx && st.y === gy
+    );
+    const isVisibleToPlayer = Boolean(
+      enemyUnit.spotted ||
+      (fogCell === 0 && enemyUnit.concealedFor?.player !== true && !isSmoked)
+    );
+    if (isVisibleToPlayer) return null;
+    return this.renderer?.renderer3d?.triggerHiddenAcousticRing?.(s, gx, gy, { loud }) || null;
+  }
+
   _playStepEffects(act) {
     if (!act) return;
     if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
@@ -7380,6 +7401,7 @@ export class GameLoop {
         });
         if (mvUnit.team === 'enemy') {
           this._tryTriggerAlleyEchoForEnemyMove(mvUnit, act.toX, act.toY);
+          this._tryTriggerHiddenAcousticPing(mvUnit, act.toX, act.toY, false);
         }
         // Clarify AI / rear supply truck maneuvers with an explicit tactical badge above the vehicle
         if (mvUnit.typeId === 'supply_truck') {
@@ -7429,6 +7451,9 @@ export class GameLoop {
     let playedExplosionSfx = false;
     if (events.length) {
       const att = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+      if (att && att.alive && att.team === 'enemy') {
+        this._tryTriggerHiddenAcousticPing(att, att.x, att.y, true);
+      }
       const tgt = act.toX != null && act.toY != null ? getUnitAt(this.state, act.toX, act.toY) : null;
       const meta =
         act.type === 'hq'

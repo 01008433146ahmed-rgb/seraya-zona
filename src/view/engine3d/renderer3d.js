@@ -350,6 +350,22 @@ export class Renderer3D {
     }));
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    // Step 10/12: Cyclic Ash/Fog Squall visual intensity & pre-allocated hidden-enemy acoustic ring pool (0 new shaders, 0 GC!)
+    this._ashStormVisual = 0;
+    this._scratchStormFogCol = new Float32Array(3);
+    this._hiddenAcousticRings = Array.from({ length: 6 }, () => ({
+      active: false,
+      wx: 0,
+      wy: 0,
+      wz: 0,
+      gx: -1,
+      gy: -1,
+      elapsed: 0,
+      duration: 920,
+      radius: 1.25
+    }));
+    this._hiddenAcousticRingTotal = 0;
+    this._lastHiddenEnemySilhouetteDraws = 0;
     // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade breaches + 12 firing casings = 48 max, 0 GC!)
     this._facadeScars = Array.from({ length: 18 }, () => ({ active: false, bx: -1, by: -1, bRec: null, wx: 0, wy: 0, wz: 0, yaw: 0, scale: 1 }));
     this._facadeScarCursor = 0;
@@ -1010,6 +1026,14 @@ export class Renderer3D {
     }
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    this._ashStormVisual = 0;
+    if (Array.isArray(this._hiddenAcousticRings)) {
+      for (let hi = 0; hi < this._hiddenAcousticRings.length; hi++) {
+        this._hiddenAcousticRings[hi].active = false;
+      }
+    }
+    this._hiddenAcousticRingTotal = 0;
+    this._lastHiddenEnemySilhouetteDraws = 0;
     if (Array.isArray(this._facadeScars)) {
       for (let fi = 0; fi < this._facadeScars.length; fi++) {
         this._facadeScars[fi].active = false;
@@ -4316,7 +4340,10 @@ export class Renderer3D {
         strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
         selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
         flinchAnimCount: this._flinchAnimCount || 0,
-        coverSpallCount: this._coverSpallCount || 0
+        coverSpallCount: this._coverSpallCount || 0,
+        ashStormVisual: +(this._ashStormVisual || 0).toFixed(3),
+        hiddenAcousticRingTotal: this._hiddenAcousticRingTotal || 0,
+        hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -4547,7 +4574,10 @@ export class Renderer3D {
       squadCamOrangeGridDraws: this._lastSquadCamOrangeGridDraws || 0,
       squadCamAsphaltHoverCount: this._lastSquadCamAsphaltHoverCount || 0,
       flinchAnimCount: this._flinchAnimCount || 0,
-      coverSpallCount: this._coverSpallCount || 0
+      coverSpallCount: this._coverSpallCount || 0,
+      ashStormVisual: +(this._ashStormVisual || 0).toFixed(3),
+      hiddenAcousticRingTotal: this._hiddenAcousticRingTotal || 0,
+      hiddenEnemySilhouetteDraws: this._lastHiddenEnemySilhouetteDraws || 0
     };
   }
 
@@ -4804,14 +4834,17 @@ export class Renderer3D {
 
     let activeCount = 0;
     let ashCount = 0;
+    const stormV = clamp(this._ashStormVisual || 0, 0, 1);
+    const stormAshSpd = 1.0 + 0.95 * stormV;
+    const stormAshAlpha = 1.0 + 0.48 * stormV;
     const slots = this._shAtmoSlots;
     for (let i = 0; i < slots.length; i++) {
       const s = slots[i];
       if (s._kind === 0) {
         // Silent Hill slow-drifting ashen flakes & fine airborne dust motes inside SquadCam corridor (0 GC!)
-        s._ox += s._spd * 0.82 * dtSec;
-        s._oz += (s._spd * 0.30 + Math.sin(timeSec * 1.15 + s._phase) * 0.22) * dtSec;
-        s._oy -= (s._fineDust ? 0.068 : 0.102) * dtSec;
+        s._ox += s._spd * 0.82 * stormAshSpd * dtSec;
+        s._oz += (s._spd * 0.30 * stormAshSpd + Math.sin(timeSec * (1.15 + 0.55 * stormV) + s._phase) * (0.22 + 0.16 * stormV)) * dtSec;
+        s._oy -= (s._fineDust ? 0.068 : 0.102) * (1.0 + 0.35 * stormV) * dtSec;
         if (s._ox > 6.75) s._ox -= 13.5;
         if (s._oz > 6.75) s._oz -= 13.5;
         if (s._oy < 0.28) s._oy += 4.2;
@@ -4865,7 +4898,7 @@ export class Renderer3D {
           s.g = beamLift > 1.1 ? 0.89 : 0.75;
           s.b = beamLift > 1.1 ? 0.84 : 0.78;
         }
-        s.a = (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * dimF;
+        s.a = Math.min(0.84, (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * stormAshAlpha * dimF);
         this.vfx.pushPooledBillboard(s);
         activeCount++;
         ashCount++;
@@ -4914,11 +4947,14 @@ export class Renderer3D {
     this._shAtmoActiveCount = activeCount;
     this._shAtmoAshCount = ashCount;
 
-    // Step 5/8: Fine swirling dust motes & rare tiny sparks strictly inside lit streetlamp cones & squad flashlight beam (0 GC!)
+    // Step 10/12: Fine swirling dust/ash motes strictly inside lit streetlamp cones & squad flashlight beam (boosted smoothly during Ash Squall, 0 GC!)
     const motePool = this._lampMoteSlots;
-    if (Array.isArray(motePool) && motePool.length > 0 && dimF > 0.05) {
+    const moteDim = Math.max(dimF, stormV * 0.85);
+    if (Array.isArray(motePool) && motePool.length > 0 && moteDim > 0.05) {
       let mCursor = 0;
       const lamps = this._streetLamps;
+      const moteWind = 1.0 + 0.85 * stormV;
+      const moteAlphaBoost = 1.0 + 0.58 * stormV;
       if (Array.isArray(lamps)) {
         for (let li = 0; li < lamps.length && mCursor <= motePool.length - 3; li++) {
           const lp = lamps[li];
@@ -4927,10 +4963,10 @@ export class Renderer3D {
           const isEmerg = lp.kind === 'emergency';
           for (let k = 0; k < 3 && mCursor < motePool.length - 4; k++) {
             const ms = motePool[mCursor++];
-            const ph = timeSec * (0.65 + k * 0.22) + li * 1.9 + k * 2.1;
+            const ph = timeSec * (0.65 + k * 0.22) * moteWind + li * 1.9 + k * 2.1;
             const rad = 0.26 + ((k * 0.37 + Math.sin(ph * 0.7) * 0.14) % 0.85);
-            const drop = ((timeSec * 0.18 + k * 0.33 + li * 0.19) % 1.0);
-            ms.x = lp.x + Math.cos(ph) * rad;
+            const drop = ((timeSec * 0.18 * moteWind + k * 0.33 + li * 0.19) % 1.0);
+            ms.x = lp.x + Math.cos(ph) * rad + stormV * Math.sin(timeSec * 1.6 + k) * 0.16;
             ms.y = Math.max(ay + 0.24, lp.y - 0.12 - drop * 1.85);
             ms.z = lp.z + Math.sin(ph) * rad;
             ms.rot = ph;
@@ -4938,7 +4974,7 @@ export class Renderer3D {
             ms.g = isEmerg ? 0.44 : 0.82;
             ms.b = isEmerg ? 0.22 : 0.46;
             const env = Math.sin(drop * Math.PI);
-            ms.a = (ms.additive ? 0.56 : 0.34) * env * dimF;
+            ms.a = Math.min(0.82, (ms.additive ? 0.56 : 0.34) * moteAlphaBoost * env * moteDim);
             this.vfx.pushPooledBillboard(ms);
           }
         }
@@ -5559,6 +5595,14 @@ export class Renderer3D {
     }
     this._alleyEchoTotal = 0;
     this._lastAlleyEcho = null;
+    this._ashStormVisual = 0;
+    if (Array.isArray(this._hiddenAcousticRings)) {
+      for (let hi = 0; hi < this._hiddenAcousticRings.length; hi++) {
+        this._hiddenAcousticRings[hi].active = false;
+      }
+    }
+    this._hiddenAcousticRingTotal = 0;
+    this._lastHiddenEnemySilhouetteDraws = 0;
     if (Array.isArray(this._facadeScars)) {
       for (let fi = 0; fi < this._facadeScars.length; fi++) {
         this._facadeScars[fi].active = false;
@@ -7019,6 +7063,75 @@ export class Renderer3D {
       totalTriggered: this._alleyEchoTotal,
       lastEcho: this._lastAlleyEcho
     };
+  }
+
+  /**
+   * Step 10/12: Short expanding dull-red ground acoustic ring when an UNSPOTTED/HIDDEN enemy moves
+   * or acts in fog/smoke (strictly 0 enemy model draw, hiddenEnemySilhouetteDraws = 0, 0 GC!).
+   */
+  triggerHiddenAcousticRing(state, gx, gy, opts = {}) {
+    if (!state || !this.available || !Array.isArray(this._hiddenAcousticRings)) return null;
+    if (gx == null || gy == null || !isInBounds(state, gx, gy)) return null;
+    const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+    let slot = this._hiddenAcousticRings[0];
+    for (let i = 0; i < this._hiddenAcousticRings.length; i++) {
+      if (!this._hiddenAcousticRings[i].active) {
+        slot = this._hiddenAcousticRings[i];
+        break;
+      }
+      if (this._hiddenAcousticRings[i].elapsed > slot.elapsed) {
+        slot = this._hiddenAcousticRings[i];
+      }
+    }
+    const durationMs = Math.round(clamp(Number(opts?.durationMs) || 920, 650, 1200));
+    slot.active = true;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.gx = gx;
+    slot.gy = gy;
+    slot.elapsed = 0;
+    slot.duration = durationMs;
+    slot.radius = opts?.loud ? 1.55 : 1.18;
+    this._hiddenAcousticRingTotal = (this._hiddenAcousticRingTotal || 0) + 1;
+    return { ok: true, gx, gy, durationMs };
+  }
+
+  _updateAndRenderHiddenAcousticRings(dtMs) {
+    if (!this.vfx || !Array.isArray(this._hiddenAcousticRings)) return;
+    const segs = 14;
+    const twoPi = Math.PI * 2;
+    for (let i = 0; i < this._hiddenAcousticRings.length; i++) {
+      const r = this._hiddenAcousticRings[i];
+      if (!r.active) continue;
+      r.elapsed += dtMs;
+      if (r.elapsed >= r.duration) {
+        r.active = false;
+        continue;
+      }
+      const p = clamp(r.elapsed / Math.max(1, r.duration), 0, 1);
+      // Two short concentric expanding dull-crimson ground acoustic rings (zero enemy reveal!)
+      for (let w = 0; w < 2; w++) {
+        const wp = clamp((p - w * 0.22) / 0.78, 0, 1);
+        if (wp <= 0 || wp >= 1) continue;
+        const alpha = Math.sin(wp * Math.PI) * (1 - wp * 0.45) * (w === 0 ? 0.48 : 0.30);
+        const rad = 0.24 + wp * r.radius * (w === 0 ? 1.0 : 0.76);
+        const width = w === 0 ? 0.056 : 0.036;
+        const yRing = r.wy + 0.075 + w * 0.015;
+        for (let s = 0; s < segs; s++) {
+          const a0 = (s / segs) * twoPi;
+          const a1 = ((s + 1) / segs) * twoPi;
+          this.vfx.emitFrameRibbon(
+            r.wx + Math.cos(a0) * rad, yRing, r.wz + Math.sin(a0) * rad,
+            r.wx + Math.cos(a1) * rad, yRing, r.wz + Math.sin(a1) * rad,
+            width,
+            0.78, 0.18, 0.14,
+            alpha,
+            false
+          );
+        }
+      }
+    }
   }
 
   getExplosionCount() {
@@ -12056,13 +12169,31 @@ export class Renderer3D {
     gl.uniform3fv(P.u.uLightCol, light.lightCol);
     gl.uniform3fv(P.u.uSkyCol, light.skyCol);
     gl.uniform3fv(P.u.uGroundCol, light.groundCol);
-    gl.uniform3fv(P.u.uFogCol, light.fogCol);
+    // Step 10/12: Smoothly densify existing fog during Cyclic Ash/Fog Squall (0 new shaders, 0 GC!)
+    const stormTarget = state?.ashStorm?.phase === 'active'
+      ? 1.0
+      : state?.ashStorm?.phase === 'warning'
+        ? 0.28
+        : 0.0;
+    this._ashStormVisual = damp(this._ashStormVisual || 0, stormTarget, 1.35, Math.min(0.08, effDtMs * 0.001));
+    const stormV = clamp(this._ashStormVisual || 0, 0, 1);
+    let fogColActive = light.fogCol;
+    if (stormV > 0.005 && this._scratchStormFogCol) {
+      const blend = stormV * 0.32;
+      this._scratchStormFogCol[0] = light.fogCol[0] + (0.24 - light.fogCol[0]) * blend;
+      this._scratchStormFogCol[1] = light.fogCol[1] + (0.27 - light.fogCol[1]) * blend;
+      this._scratchStormFogCol[2] = light.fogCol[2] + (0.31 - light.fogCol[2]) * blend;
+      fogColActive = this._scratchStormFogCol;
+    }
+    gl.uniform3fv(P.u.uFogCol, fogColActive);
     // Compensate atmospheric fog range smoothly at high strategic zoom-out (distance > 38) so Bakhmut stays crisp
     const zoomFogPad = (!flyStep.staged && !fpvStep.active)
       ? Math.max(0, ((this.camera?.distance || 24) - 38.0) * 1.15)
       : 0;
-    const effFogStart = (flyStep.staged ? light.fogStart * 0.58 : light.fogStart) + zoomFogPad;
-    const effFogEnd = (flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd) + zoomFogPad * 1.35;
+    const stormFogStartScale = 1.0 - 0.36 * stormV;
+    const stormFogEndScale = 1.0 - 0.38 * stormV;
+    const effFogStart = ((flyStep.staged ? light.fogStart * 0.58 : light.fogStart) + zoomFogPad) * stormFogStartScale;
+    const effFogEnd = ((flyStep.staged ? light.fogEnd * 0.62 : light.fogEnd) + zoomFogPad * 1.35) * stormFogEndScale;
     gl.uniform1f(P.u.uFogStart, effFogStart);
     gl.uniform1f(P.u.uFogEnd, effFogEnd);
     if (P.u.uMapBounds) {
@@ -12469,8 +12600,9 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
-    // 5d-echo. «Эхо переулка»: subtle translucent corner sound-arc bearings (0 new shaders, 0 GC, zero X-ray)
+    // 5d-echo. «Эхо переулка» + Step 10/12 Hidden-Enemy Acoustic Ground Rings (0 new shaders, 0 GC, zero X-ray)
     this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
+    this._updateAndRenderHiddenAcousticRings(effDtMs);
     // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
     // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
@@ -12495,7 +12627,7 @@ export class Renderer3D {
       gl.uniform3fv(Fp.u.uLightCol, light.lightCol);
       gl.uniform3fv(Fp.u.uSkyCol, light.skyCol);
       gl.uniform3fv(Fp.u.uGroundCol, light.groundCol);
-      gl.uniform3fv(Fp.u.uFogCol, light.fogCol);
+      gl.uniform3fv(Fp.u.uFogCol, fogColActive);
       gl.uniform1f(Fp.u.uFogStart, effFogStart);
       gl.uniform1f(Fp.u.uFogEnd, effFogEnd);
       gl.uniform1f(Fp.u.uFlir, flirModeVal);
@@ -12520,7 +12652,7 @@ export class Renderer3D {
       gl.uniform3fv(Wp.u.uLightDir, light.lightDir);
       gl.uniform3fv(Wp.u.uLightCol, light.lightCol);
       gl.uniform3fv(Wp.u.uSkyCol, light.skyCol);
-      gl.uniform3fv(Wp.u.uFogCol, light.fogCol);
+      gl.uniform3fv(Wp.u.uFogCol, fogColActive);
       gl.uniform1f(Wp.u.uFogStart, effFogStart);
       gl.uniform1f(Wp.u.uFogEnd, effFogEnd);
       gl.uniform1f(Wp.u.uTime, timeSec);
