@@ -3207,6 +3207,10 @@ export class Renderer {
     return Boolean(this.renderer3d?.setSquadCamOrbitHold?.(dir));
   }
 
+  setSquadCamEdgePointer(nx = 0.5, ny = 0.5, active = false) {
+    return Boolean(this.renderer3d?.setSquadCamEdgePointer?.(nx, ny, active));
+  }
+
   resetSquadCamOrbit() {
     return Boolean(this.renderer3d?.resetSquadCamOrbit?.());
   }

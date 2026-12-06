@@ -11328,6 +11328,7 @@ export class GameLoop {
         dragged = false;
         lastX = e.clientX;
         lastY = e.clientY;
+        this.renderer?.setSquadCamEdgePointer?.(0.5, 0.5, false);
         e.preventDefault();
       }
     });
@@ -11338,10 +11339,10 @@ export class GameLoop {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
-        if (this.uiState.graphicsMode === '3d' && e.buttons === 2) {
-          // Smooth continuous 360° free orbit + safe vertical pitch tilt via RMB drag in both SquadCam & overview!
+        if (this.uiState.graphicsMode === '3d' && ((e.buttons & 2) !== 0 || (this.isSquadCamActive() && (e.buttons & 4) !== 0))) {
+          // Smooth continuous 360° free orbit + safe vertical pitch tilt via RMB or MMB drag in SquadCam (RMB in overview)!
           if (this.isSquadCamActive()) {
-            this.renderer.orbit3D(-dx * 0.0068, dy * 0.0038);
+            this.renderer.orbit3D(-dx * 0.0072, dy * 0.0042);
           } else {
             this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
           }
@@ -11356,6 +11357,15 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
+      if (this.isSquadCamActive()) {
+        this.renderer.setSquadCamEdgePointer?.(
+          sx / Math.max(1, rect.width),
+          sy / Math.max(1, rect.height),
+          true
+        );
+      } else {
+        this.renderer.setSquadCamEdgePointer?.(0.5, 0.5, false);
+      }
       this._compositeRecorder?.setCursorPosition(
         sx / Math.max(1, rect.width),
         sy / Math.max(1, rect.height),
@@ -11389,6 +11399,7 @@ export class GameLoop {
 
     canvas.addEventListener('mouseleave', () => {
       dragging = false;
+      this.renderer?.setSquadCamEdgePointer?.(0.5, 0.5, false);
       this.ui.updateHoverWarning?.(0, 0, '');
       if (this.state) {
         this._lastHoverKey = '';
