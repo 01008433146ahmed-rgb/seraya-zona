@@ -140,8 +140,10 @@ function buildTankRig(pal) {
     turret.addCylinder(0.21, 0.12, side * 0.42, 0.019, 0.019, 0.14, 'x', 5, GUN_STEEL, { rotZ: 0.48, rotY: side * 0.34 });
     turret.addBox(-0.30, 0.12, side * 0.38, 0.16, 0.042, 0.016, shadeCol(pal.iff, 0.78), { spec: 0.16, heat: 0.22 });
   }
-  // Thin whip radio antenna
-  turret.addCylinder(-0.38, 0.48, 0.22, 0.006, 0.009, 0.68, 'y', 5, [0.46, 0.48, 0.50]);
+  // Elastic whip radio antenna mounted as articulated child node on turret (sways on stop & turret slew!)
+  const whipAntenna = new MeshBuilder3D();
+  whipAntenna.addCylinder(0, 0.34, 0, 0.0055, 0.009, 0.68, 'y', 5, [0.46, 0.48, 0.50], { spec: 0.44 });
+  whipAntenna.addBox(0, 0.02, 0, 0.032, 0.04, 0.032, DARK_METAL, { spec: 0.38 });
 
   // Sector 2 (Contrasting Terracotta-Olive Arrowhead Relikt ERA Cheeks + Lightweight Slatted Cope Cage!)
   const turretEra = new MeshBuilder3D();
@@ -176,6 +178,7 @@ function buildTankRig(pal) {
       new RigNode3D('rear_drums', rearDrums, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true }),
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [0.04, 0.33, 0], animRole: 'turret', sectorIdx: 2 }),
       new RigNode3D('turret_era', turretEra, { parent: 'turret', sectorIdx: 2, hideWhenDestroyed: true }),
+      new RigNode3D('whip_antenna', whipAntenna, { parent: 'turret', pivot: [-0.38, 0.14, 0.22], animRole: 'whip_antenna' }),
       new RigNode3D('barrel', barrel, { parent: 'turret', pivot: [0.38, 0.105, 0], animRole: 'barrel' })
     ],
     {
@@ -253,7 +256,9 @@ function buildApcRig(pal) {
     heat: 0.40
   });
   turret.addBox(0.09, 0.185, 0.10, 0.095, 0.065, 0.085, DARK_METAL, { spec: 0.65, heat: 0.50 });
-  turret.addCylinder(-0.14, 0.40, -0.10, 0.006, 0.008, 0.58, 'y', 5, [0.48, 0.50, 0.52]);
+  const apcWhipAntenna = new MeshBuilder3D();
+  apcWhipAntenna.addCylinder(0, 0.29, 0, 0.0055, 0.008, 0.58, 'y', 5, [0.48, 0.50, 0.52], { spec: 0.44 });
+  apcWhipAntenna.addBox(0, 0.018, 0, 0.028, 0.035, 0.028, DARK_METAL, { spec: 0.38 });
 
   // Long slim 30mm 2A72 Autocannon + muzzle brake + coaxial PKTM barrel
   const barrel = new MeshBuilder3D();
@@ -267,6 +272,7 @@ function buildApcRig(pal) {
       new RigNode3D('hull', hull),
       new RigNode3D('flank_armor', flank, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [0.20, 0.48, 0], animRole: 'turret', sectorIdx: 2 }),
+      new RigNode3D('whip_antenna', apcWhipAntenna, { parent: 'turret', pivot: [-0.14, 0.11, -0.10], animRole: 'whip_antenna' }),
       new RigNode3D('barrel', barrel, { parent: 'turret', pivot: [0.18, 0.09, 0], animRole: 'barrel' })
     ],
     {

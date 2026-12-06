@@ -1566,6 +1566,16 @@ export class UnitRig3D {
             pitchLive += breath * 0.007 * swayDamp;
           }
         }
+        // Natural tighter braced cover posture when taking cover behind barricades, ruins, trenches or wrecks (world-space!)
+        const coverKWorld = !sp.isSprinting
+          ? (typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0))
+          : 0;
+        if (coverKWorld > 0.01) {
+          const sIdxCov = Math.max(0, n.soldierIdx || 0);
+          sValY *= 1.0 - 0.105 * coverKWorld;
+          pitchLive += 0.125 * coverKWorld;
+          rollLive += (sIdxCov % 2 === 0 ? 0.042 : -0.042) * coverKWorld;
+        }
         // Division-style wounded <50% HP hunched silhouette & injured-side cant in world-space poses!
         const woundKWorld = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         if (woundKWorld > 0.01) {
@@ -1967,6 +1977,16 @@ export class UnitRig3D {
         ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
       } else if (n.animRole === 'flag') {
         ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
+      } else if (n.animRole === 'whip_antenna') {
+        // Springy elastic whip-antenna sway driven by turret slew velocity, brake/recoil impulse & engine idle hum
+        const tS = anim.timeSec || 0;
+        const sd = anim.seed || 1;
+        const slewVel = Math.max(-1.6, Math.min(1.6, anim.turretAngularVel || 0));
+        const imp = Math.max(0, Math.min(1.5, anim.antennaImpulse || 0));
+        const idleFlutter = Math.sin(tS * 5.6 + sd * 1.9) * 0.032 + Math.sin(tS * 12.8 + sd) * 0.012;
+        const dampOsc = imp > 0.005 ? (Math.sin(tS * 14.5 + sd * 0.7) * 0.28 * imp) : 0;
+        rx += idleFlutter + slewVel * 0.19 + dampOsc * 0.45;
+        rz += Math.cos(tS * 4.4 + sd * 1.3) * 0.026 - dampOsc;
       } else if (n.animRole === 'squad_soldier') {
         const sIdx = Math.max(0, n.soldierIdx || 0);
         const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
@@ -1977,11 +1997,12 @@ export class UnitRig3D {
           tx += n.colShift[0];
           tz += n.colShift[1];
         } else if (coverK > 0.005) {
-          // Smoothly tighten formation & lower into braced cover stance (keep barrels aligned when targeting/defending!)
-          tz *= (1.0 - 0.14 * coverK);
-          tx *= (1.0 - 0.06 * coverK);
-          scY *= (1.0 - 0.11 * coverK);
-          rz += 0.075 * coverK;
+          // Tighter natural braced cover crouch leaning slightly forward onto cover/barricade (barrels aligned downrange!)
+          tz *= (1.0 - 0.18 * coverK);
+          tx *= (1.0 - 0.09 * coverK);
+          scY *= (1.0 - 0.135 * coverK);
+          rz += 0.115 * coverK;
+          rx += (sIdx % 2 === 0 ? 0.038 : -0.038) * coverK;
           ry += (tz < -0.10 ? 0.08 : tz > 0.10 ? -0.08 : 0) * coverK * (1.0 - 0.85 * alignK);
         }
         if (Math.abs(turnRate) > 0.01) {
@@ -2025,8 +2046,9 @@ export class UnitRig3D {
         const turnRate = anim.turnRate || 0;
         const woundKShield = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         if (coverK > 0.005) {
-          scY *= (1.0 - 0.08 * coverK);
-          rz += 0.05 * coverK;
+          scY *= (1.0 - 0.105 * coverK);
+          rz += 0.095 * coverK;
+          tx += 0.025 * coverK;
         }
         if (Math.abs(turnRate) > 0.01) {
           // Synchronize shield pointman turn lead identically with squad_soldier flankers!

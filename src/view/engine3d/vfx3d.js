@@ -494,6 +494,49 @@ export class VfxSystem3D {
       r1: 0.22, g1: 0.23, b1: 0.25,
       a0: 0.36, a1: 0.0
     });
+    this.spawnGunsmokeWisp(x, y, z, nx, ny, nz, false);
+  }
+
+  /**
+   * Short, fast-dissipating cordite/gunpowder smoke wisp trailing from rifle, MG barrel or RPG tube
+   * (uses existing pooled particle ring buffer — strictly respects MAX_SMOKE_PARTICLES, 0 GC!).
+   */
+  spawnGunsmokeWisp(x, y, z, dirX, dirY, dirZ, isRpg = false) {
+    const len = Math.hypot(dirX, dirY, dirZ) || 1;
+    const nx = dirX / len;
+    const ny = dirY / len;
+    const nz = dirZ / len;
+    const count = isRpg ? 3 : 2;
+    for (let i = 0; i < count; i++) {
+      const lead = (isRpg ? 0.14 : 0.08) + i * (isRpg ? 0.12 : 0.07);
+      this._pushParticle({
+        x: x + nx * lead + (this._rnd() - 0.5) * 0.05,
+        y: y + ny * lead + 0.02 + i * 0.02,
+        z: z + nz * lead + (this._rnd() - 0.5) * 0.05,
+        vx: nx * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
+        vy: (isRpg ? 0.34 : 0.24) + this._rnd() * 0.16,
+        vz: nz * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
+        drag: 2.8,
+        grav: -0.14,
+        age: 0,
+        life: (isRpg ? 0.62 : 0.44) + this._rnd() * (isRpg ? 0.30 : 0.22),
+        size0: isRpg ? 0.13 : 0.085,
+        size1: isRpg ? 0.52 : 0.32,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.8,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: isRpg ? 0.68 : 0.64,
+        g0: isRpg ? 0.68 : 0.66,
+        b0: isRpg ? 0.70 : 0.72,
+        r1: 0.36,
+        g1: 0.38,
+        b1: 0.42,
+        a0: isRpg ? 0.40 : 0.30,
+        a1: 0.0
+      });
+    }
   }
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
@@ -549,6 +592,7 @@ export class VfxSystem3D {
         a0: heavy ? 0.64 : 0.50, a1: 0.0
       });
     }
+    this.spawnGunsmokeWisp(x, y, z, dirX, dirY, dirZ, false);
     // 4. Hot gunpowder sparks shooting forward
     for (let i = 0; i < (heavy ? 8 : 3); i++) {
       const sp = 4.2 + this._rnd() * 4.8;
