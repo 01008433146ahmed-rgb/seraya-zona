@@ -49,12 +49,12 @@ function buildInfantryRig(pal) {
   const buildRunningLeg = (palIn, scaleIn = 0.99) => {
     const legMb = new MeshBuilder3D();
     const uni = palIn.uniform || palIn.hull;
-    const pants = shadeCol([uni[0] * 0.96, Math.min(1, uni[1] * 1.05), uni[2] * 0.90], 0.82);
-    const kneeCol = [0.14, 0.15, 0.13];
-    const bootCol = [0.10, 0.09, 0.08];
-    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.044 * scaleIn, 0.035 * scaleIn, 6, pants, { spec: 0.05, heat: 0.66 });
-    legMb.addSmoothEllipsoid(0.035 * scaleIn, -0.14 * scaleIn, 0.0, 0.032 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.08 });
-    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.034 * scaleIn, 0.026 * scaleIn, 6, pants, { spec: 0.05, heat: 0.62 });
+    const pants = shadeCol([uni[0] * 0.92, Math.min(1, uni[1] * 0.96), uni[2] * 0.88], 0.80);
+    const kneeCol = [0.10, 0.105, 0.095];
+    const bootCol = [0.075, 0.070, 0.065];
+    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.044 * scaleIn, 0.035 * scaleIn, 6, pants, { spec: 0.03, heat: 0.66 });
+    legMb.addSmoothEllipsoid(0.035 * scaleIn, -0.14 * scaleIn, 0.0, 0.032 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.07 });
+    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.034 * scaleIn, 0.026 * scaleIn, 6, pants, { spec: 0.03, heat: 0.62 });
     legMb.addSmoothEllipsoid(0.022 * scaleIn, -0.285 * scaleIn, 0.0, 0.052 * scaleIn, 0.026 * scaleIn, 0.030 * scaleIn, bootCol, { rings: 4, segs: 6, spec: 0.08 });
     return legMb;
   };
@@ -137,56 +137,130 @@ function buildInfantryRig(pal) {
 
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
+  // Muted tactical dark-slate / dusty-olive assault uniform & matte composite helmet (contrasts cleanly with coyote-drab Cordura rig!)
   const darkPal = {
     ...pal,
-    uniform: [0.13, 0.145, 0.165],
-    helmet: [0.10, 0.11, 0.13]
+    uniform: [0.135, 0.148, 0.142],
+    helmet: [0.095, 0.102, 0.105]
+  };
+  const buildStormLeg = (scaleIn = 1.0) => {
+    const legMb = new MeshBuilder3D();
+    const pants = shadeCol([darkPal.uniform[0] * 0.92, darkPal.uniform[1] * 0.96, darkPal.uniform[2] * 0.88], 0.80);
+    const kneeCol = [0.085, 0.09, 0.085];
+    const bootCol = [0.068, 0.065, 0.062];
+    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.045 * scaleIn, 0.036 * scaleIn, 6, pants, { spec: 0.03, heat: 0.66 });
+    legMb.addSmoothEllipsoid(0.036 * scaleIn, -0.14 * scaleIn, 0.0, 0.033 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.07 });
+    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.035 * scaleIn, 0.027 * scaleIn, 6, pants, { spec: 0.03, heat: 0.62 });
+    legMb.addSmoothEllipsoid(0.024 * scaleIn, -0.285 * scaleIn, 0.0, 0.053 * scaleIn, 0.026 * scaleIn, 0.031 * scaleIn, bootCol, { rings: 4, segs: 6, spec: 0.08 });
+    return legMb;
   };
 
-  // Cohesive dark-graphite assault pointman #0 WITH ballistic assault shield rigidly fused to his forearm/chest!
-  // Physically indivisible from the stormtrooper model so the shield NEVER detaches or floats away in any scene!
+  // Cohesive matte dark-armor assault pointman #0 WITH authentic Vant-VM / Fort-style ballistic assault shield!
+  // Physically indivisible from the stormtrooper torso, with articulated running legs underneath (0 floating / 0 sliding!)
   const wedge = new MeshBuilder3D();
-  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle' });
-  // Forearm grip brace connecting torso to shield backplate
-  wedge.addBox(0.08, 0.37, -0.05, 0.11, 0.055, 0.06, darkPal.uniform, { spec: 0.22 });
-  // Matte-black Rectangular Ballistic Assault Shield held tight against pointman #0!
-  wedge.addBeveledBox(0.145, 0.38, 0.0, 0.048, 0.60, 0.38, [0.09, 0.10, 0.12], 0.012, { spec: 0.46, heat: 0.24 });
-  wedge.addBox(0.175, 0.52, 0.0, 0.020, 0.072, 0.20, [0.22, 0.56, 0.72], { spec: 0.85, heat: 0.34 });
-  wedge.addBox(0.175, 0.38, 0.0, 0.020, 0.052, 0.26, pal.accent, { spec: 0.60, heat: 0.55 });
-  wedge.addBox(0.175, 0.25, 0.0, 0.020, 0.034, 0.16, [0.84, 0.86, 0.88], { spec: 0.40 });
+  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle', skipLegs: true });
+  const shieldSteel = [0.075, 0.082, 0.090];
+  const shieldFrame = [0.115, 0.122, 0.132];
+  const shieldChip = [0.24, 0.25, 0.27];
+  const shieldGlass = [0.045, 0.095, 0.115];
+  // Rear forearm harness & tubular steel grip bar connecting left arm to shield backplate
+  wedge.addBeveledBox(0.088, 0.38, -0.055, 0.10, 0.055, 0.068, [0.10, 0.105, 0.10], 0.008, { spec: 0.06 });
+  wedge.addCylinder(0.128, 0.38, -0.03, 0.010, 0.010, 0.18, 'y', 6, shieldFrame, { spec: 0.44 });
+  // Main ballistic shield core plate (tapered upper shoulder profile + heavy matte armor steel)
+  wedge.addBeveledBox(0.155, 0.37, 0.0, 0.042, 0.56, 0.36, shieldSteel, 0.010, { spec: 0.34, heat: 0.22 });
+  // Angled reinforced side wing flanges (wrap-around ballistic protection!)
+  wedge.addBeveledBox(0.140, 0.36, -0.188, 0.030, 0.50, 0.052, shieldSteel, 0.006, { rotY: 0.42, spec: 0.36 });
+  wedge.addBeveledBox(0.140, 0.36,  0.188, 0.030, 0.50, 0.052, shieldSteel, 0.006, { rotY: -0.42, spec: 0.36 });
+  // Hinged lower ballistic groin apron plate
+  wedge.addBeveledBox(0.160, 0.075, 0.0, 0.024, 0.11, 0.29, [0.085, 0.088, 0.090], 0.005, { rotZ: -0.08, spec: 0.16 });
+  // Recessed armored viewport bezel + dark laminated ballistic glass slit (ZERO toy cyan stripe!)
+  wedge.addBeveledBox(0.178, 0.515, 0.0, 0.022, 0.096, 0.215, shieldFrame, 0.004, { spec: 0.44 });
+  wedge.addBox(0.186, 0.515, 0.0, 0.010, 0.056, 0.165, shieldGlass, { spec: 0.78, heat: 0.28 });
+  // Twin tactical LED strobe pods flanking viewport + welded structural reinforcement ribs
+  for (const sz of [-0.138, 0.138]) {
+    wedge.addBeveledBox(0.178, 0.515, sz, 0.024, 0.032, 0.030, shieldFrame, 0.004, { spec: 0.48 });
+    wedge.addBox(0.191, 0.515, sz, 0.006, 0.018, 0.016, [0.58, 0.62, 0.66], { spec: 0.80, heat: 0.55 });
+  }
+  wedge.addBox(0.179, 0.425, 0.0, 0.012, 0.022, 0.33, shieldFrame, { spec: 0.42 });
+  wedge.addBox(0.179, 0.235, 0.0, 0.012, 0.022, 0.33, shieldFrame, { spec: 0.42 });
+  // Muted low-visibility faction stencil bar (weathered matte, never neon!)
+  wedge.addBox(0.178, 0.340, 0.0, 0.008, 0.030, 0.21, shadeCol(pal.accent, 0.52), { spec: 0.14 });
+  // Heavy armor bolt heads + realistic scuffed bare-steel impact chips along upper/lower edges
+  for (const [ry, rz] of [[0.605, -0.145], [0.605, 0.145], [0.145, -0.145], [0.145, 0.145]]) {
+    wedge.addCylinder(0.178, ry, rz, 0.009, 0.009, 0.010, 'x', 6, shieldChip, { spec: 0.54 });
+  }
+  wedge.addBox(0.177, 0.638, -0.06, 0.012, 0.012, 0.075, shieldChip, { spec: 0.52 });
+  wedge.addBox(0.177, 0.312,  0.11, 0.010, 0.016, 0.044, shieldChip, { spec: 0.52 });
+  wedge.addBox(0.177, 0.165, -0.09, 0.010, 0.014, 0.056, shieldChip, { spec: 0.52 });
 
   // Staggered tactical assault wedge/echelon: front-left shieldman + front-right LMG breacher,
-  // left/right flank security kneeling with clear firing & throwing lanes, rear-left security RPG
-  // (every pair >= 0.52m apart inside tile — zero silhouette pileup or barrel clipping in SquadCam!)
+  // left/right flank security kneeling with clear firing & throwing lanes, rear-left security with slung RPG-7V2!
   const stormSpecs = [
-    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44] },
-    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52] },
-    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46] },
-    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10] }
+    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44], slungRpg: false },
+    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52], slungRpg: false },
+    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46], slungRpg: false },
+    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10], slungRpg: true }
   ];
-  const stormNodes = stormSpecs.map((sp, idx) => {
+  const stormNodes = [];
+  // Articulated legs for pointman #0 (`assault_wedge`)
+  stormNodes.push(new RigNode3D('assault_wedge_leg_l', buildStormLeg(1.04), {
+    parent: 'assault_wedge',
+    pivot: [0.0, 0.31, -0.058],
+    animRole: 'soldier_leg_l',
+    soldierIdx: 0,
+    basePose: 'stand'
+  }));
+  stormNodes.push(new RigNode3D('assault_wedge_leg_r', buildStormLeg(1.04), {
+    parent: 'assault_wedge',
+    pivot: [0.0, 0.31, 0.058],
+    animRole: 'soldier_leg_r',
+    soldierIdx: 0,
+    basePose: 'stand'
+  }));
+  stormSpecs.forEach((sp, idx) => {
+    const sIdx = idx + 1;
+    const legHipY = sp.pose === 'kneel' ? 0.23 : 0.30;
     const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w });
-    return new RigNode3D(sp.name, mb, {
+    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.00, pose: sp.pose, weapon: sp.w, skipLegs: true, slungRpg: sp.slungRpg });
+    stormNodes.push(new RigNode3D(sp.name, mb, {
       parent: 'hull',
       pivot: [sp.x, 0.0, sp.z],
       baseRot: [0, sp.rot, 0],
       animRole: 'squad_soldier',
       minHpRatio: sp.hp,
-      soldierIdx: idx + 1,
+      soldierIdx: sIdx,
       colShift: sp.col
-    });
+    }));
+    stormNodes.push(new RigNode3D(`${sp.name}_leg_l`, buildStormLeg(1.00), {
+      parent: sp.name,
+      pivot: [0.0, legHipY, -0.056],
+      animRole: 'soldier_leg_l',
+      minHpRatio: sp.hp,
+      soldierIdx: sIdx,
+      basePose: sp.pose
+    }));
+    stormNodes.push(new RigNode3D(`${sp.name}_leg_r`, buildStormLeg(1.00), {
+      parent: sp.name,
+      pivot: [0.0, legHipY, 0.056],
+      animRole: 'soldier_leg_r',
+      minHpRatio: sp.hp,
+      soldierIdx: sIdx,
+      basePose: sp.pose
+    }));
   });
 
   const breachKit = new MeshBuilder3D();
-  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.58, 0.20, 0.17], { spec: 0.22, heat: 0.35 });
+  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.46, 0.17, 0.15], { spec: 0.10, heat: 0.35 });
   for (const oz of [0.08, 0.15]) {
-    breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.64, 0.66, 0.68], { spec: 0.42 });
+    breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.48, 0.50, 0.52], { spec: 0.36 });
   }
 
-  // Seat spare RPG tube flush on ground (y = 0.030 = tube radius, rotZ = 0 — ZERO floating tube in midair!)
+  // Detailed ground spare RPG-7V2 tube (flared venturi + wood heat shield + conical warhead, flush on ground y = 0.032!)
   const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.40, 0.032, 0.18, 0.030, 0.030, 0.50, 'x', 7, [0.22, 0.28, 0.18], { rotY: 0.35, rotZ: 0.0 });
+  rearKit.addCylinder(-0.40, 0.032, 0.18, 0.024, 0.024, 0.44, 'x', 7, DARK_METAL, { rotY: 0.35, spec: 0.44 });
+  rearKit.addCylinder(-0.59, 0.036, 0.25, 0.038, 0.024, 0.10, 'x', 7, GUN_STEEL, { rotY: 0.35, spec: 0.48 });
+  rearKit.addCylinder(-0.38, 0.034, 0.17, 0.030, 0.030, 0.16, 'x', 7, LOG_WOOD, { rotY: 0.35, spec: 0.14 });
+  rearKit.addCylinder(-0.17, 0.034, 0.10, 0.012, 0.038, 0.14, 'x', 7, [0.18, 0.23, 0.14], { rotY: 0.35, spec: 0.24 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
