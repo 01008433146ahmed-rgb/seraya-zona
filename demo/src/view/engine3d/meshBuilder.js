@@ -805,7 +805,11 @@ export class MeshBuilder3D {
       this.addBeveledBox(...L(bx + 0.125, by + (isLmg ? 0.044 : 0.036), bz), 0.068 * scale, 0.032 * scale, 0.026 * scale, gunMetal, 0.004 * scale, { rotY: yaw, spec: 0.48 });
       // 7. Magazine: 100-rd ammo drum/box + folded bipod for LMG, OR 2-segment curved 30-rd AK/M4 mag for rifle!
       if (isLmg) {
-        this.addBeveledBox(...L(bx + 0.165, by - 0.056, bz + 0.008), 0.088 * scale, 0.078 * scale, 0.064 * scale, rpgOlive, 0.007 * scale, { rotY: yaw, spec: 0.18 });
+        // Distinct 100-rd heavy ammo box + brass-tipped feed belt strip + folded forward bipod legs!
+        this.addBeveledBox(...L(bx + 0.165, by - 0.058, bz + 0.010), 0.098 * scale, 0.086 * scale, 0.072 * scale, rpgOlive, 0.007 * scale, { rotY: yaw, spec: 0.18 });
+        this.addBox(...L(bx + 0.155, by - 0.014, bz + 0.036), 0.054 * scale, 0.022 * scale, 0.016 * scale, [0.64, 0.52, 0.22], { rotY: yaw, rotX: 0.28, spec: 0.44 });
+        // Spare hip ammo box pouch on right belt
+        this.addBeveledBox(...L(bx - 0.06, by - 0.145, bz + 0.088), 0.072 * scale, 0.068 * scale, 0.052 * scale, rpgOlive, 0.006 * scale, { rotY: yaw, spec: 0.12 });
         // Folded forward bipod legs tucked beneath barrel
         this.addSmoothCapsule(L(bx + 0.42, by + 0.002, bz - 0.005), L(bx + 0.30, by - 0.014, bz - 0.024), 0.006 * scale, 0.006 * scale, 4, gunMetal, { spec: 0.46 });
         this.addSmoothCapsule(L(bx + 0.42, by + 0.002, bz - 0.005), L(bx + 0.30, by - 0.014, bz + 0.014), 0.006 * scale, 0.006 * scale, 4, gunMetal, { spec: 0.46 });
@@ -975,9 +979,31 @@ export class MeshBuilder3D {
       }
       // Optional slung RPG-7V2 tube strapped diagonally across rear pack!
       if (opts.slungRpg) {
-        this.addSmoothCapsule(L(leanX - 0.15, hipY + 0.04, -0.075), L(leanX - 0.11, shY + 0.24, 0.075), 0.022 * scale, 0.022 * scale, 7, gunMetal, { spec: 0.44 });
-        this.addSmoothCapsule(L(leanX - 0.11, shY + 0.23, 0.072), L(leanX - 0.095, shY + 0.34, 0.112), 0.036 * scale, 0.009 * scale, 7, rpgOlive, { spec: 0.24 });
-        this.addSmoothCapsule(L(leanX - 0.16, hipY - 0.01, -0.095), L(leanX - 0.15, hipY + 0.05, -0.072), 0.034 * scale, 0.022 * scale, 7, gunSteel, { spec: 0.48 });
+        this.addSmoothCapsule(L(leanX - 0.15, hipY + 0.04, -0.075), L(leanX - 0.11, shY + 0.24, 0.075), 0.024 * scale, 0.024 * scale, 7, gunMetal, { spec: 0.44 });
+        this.addSmoothCapsule(L(leanX - 0.11, shY + 0.23, 0.072), L(leanX - 0.095, shY + 0.35, 0.115), 0.038 * scale, 0.010 * scale, 7, rpgOlive, { spec: 0.24 });
+        this.addSmoothCapsule(L(leanX - 0.16, hipY - 0.01, -0.095), L(leanX - 0.15, hipY + 0.05, -0.072), 0.036 * scale, 0.024 * scale, 7, gunSteel, { spec: 0.48 });
+      }
+      // Optional slung MANPADS / Igla launch tube with bulbous IR seeker head & coolant ball strapped across back!
+      if (opts.slungManpads) {
+        this.addSmoothCapsule(L(leanX - 0.155, hipY - 0.02, 0.088), L(leanX - 0.105, shY + 0.29, -0.082), 0.028 * scale, 0.028 * scale, 8, rpgOlive, { spec: 0.20 });
+        // Forward seeker shroud + spherical thermal battery unit
+        this.addSmoothCapsule(L(leanX - 0.108, shY + 0.27, -0.076), L(leanX - 0.092, shY + 0.37, -0.115), 0.038 * scale, 0.032 * scale, 7, gunMetal, { spec: 0.36 });
+        this.addSmoothEllipsoid(...L(leanX - 0.085, shY + 0.22, -0.105), 0.026 * scale, 0.026 * scale, 0.026 * scale, [0.24, 0.30, 0.18], { rings: 4, segs: 6, spec: 0.24 });
+        // Rear protective cap
+        this.addSmoothCapsule(L(leanX - 0.165, hipY - 0.06, 0.108), L(leanX - 0.152, hipY + 0.0, 0.084), 0.034 * scale, 0.030 * scale, 7, gunPoly, { spec: 0.14 });
+      }
+      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister) for grenadier / rifleman readability!
+      if (opts.beltGrenades) {
+        const grenCol = [0.22, 0.29, 0.17];
+        const spoonCol = [0.56, 0.58, 0.60];
+        // Pair of frag grenades clipped to left chest/hip rig
+        for (const gz of [-0.092, -0.044]) {
+          this.addSmoothEllipsoid(...L(leanX + 0.072, hipY + 0.062, gz), 0.022 * scale, 0.030 * scale, 0.022 * scale, grenCol, { rings: 4, segs: 6, spec: 0.16 });
+          this.addBox(...L(leanX + 0.076, hipY + 0.092, gz), 0.012 * scale, 0.018 * scale, 0.012 * scale, spoonCol, { rotY: yaw, spec: 0.48 });
+        }
+        // Cylindrical dark-grey smoke grenade on right rear belt
+        this.addCylinder(...L(leanX - 0.02, hipY + 0.055, 0.108), 0.018 * scale, 0.018 * scale, 0.074 * scale, 'y', 6, [0.28, 0.31, 0.32], { rotY: yaw, spec: 0.22 });
+        this.addCylinder(...L(leanX - 0.02, hipY + 0.095, 0.108), 0.019 * scale, 0.019 * scale, 0.012 * scale, 'y', 6, [0.68, 0.56, 0.20], { rotY: yaw, spec: 0.32 });
       }
     } else {
       // Unarmed crewman (loader / gunner hands forward on weapon/console)
@@ -1161,6 +1187,26 @@ export class UnitRig3D {
             pitchLive += breath * 0.007 * swayDamp;
           }
         }
+        // Division-style wounded <50% HP hunched silhouette & injured-side cant in world-space poses!
+        const woundKWorld = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
+        if (woundKWorld > 0.01) {
+          const sIdxW = Math.max(0, n.soldierIdx || 0);
+          const wBreath = Math.sin((anim.timeSec || 0) * 3.1 + sIdxW * 1.4);
+          sValY *= 1.0 - (0.10 + 0.018 * wBreath) * woundKWorld;
+          pitchLive += 0.145 * woundKWorld;
+          rollLive += (sIdxW % 2 === 0 ? 0.085 : -0.085) * woundKWorld;
+        }
+        // Crisp Division-style per-soldier hit flinch jolt back when struck (world-space pose!)
+        let flinchBackX = 0;
+        let flinchBackZ = 0;
+        if (anim.hitFlinch && anim.hitFlinch.k > 0.01 && (anim.hitFlinch.idx === (n.soldierIdx || 0) || anim.hitFlinch.idx < 0)) {
+          const fk = anim.hitFlinch.k;
+          const sIdxF = Math.max(0, n.soldierIdx || 0);
+          pitchLive -= 0.24 * fk;
+          rollLive += (sIdxF % 2 === 0 ? 0.13 : -0.13) * fk;
+          flinchBackX = -Math.cos(yawLive) * 0.085 * fk;
+          flinchBackZ = Math.sin(yawLive) * 0.085 * fk;
+        }
         const latX = idleLeanLat !== 0 ? Math.sin(yawLive) * idleLeanLat : 0;
         const latZ = idleLeanLat !== 0 ? Math.cos(yawLive) * idleLeanLat : 0;
         if (anim.soldierDiagOut && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierDiagOut.length) {
@@ -1171,7 +1217,7 @@ export class UnitRig3D {
           d.leanLat = idleLeanLat;
           d.pitchZ = pitchLive;
         }
-        const wMat = mat4TRS(sp.wx + latX, wyLive, sp.wz + latZ, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
+        const wMat = mat4TRS(sp.wx + latX + flinchBackX, wyLive, sp.wz + latZ + flinchBackZ, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
       }
@@ -1404,15 +1450,30 @@ export class UnitRig3D {
         }
       }
 
-      // Articulated running legs & grounded stance transfer (anti-phase stride while moving, planted stance/kneel at rest!)
+      // Articulated running legs & grounded stance transfer (anti-phase stride while moving, wounded limp <50% HP, barricade vault tuck!)
       if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {
         const sp = Array.isArray(anim.worldSoldierPoses) && n.soldierIdx >= 0 ? anim.worldSoldierPoses[n.soldierIdx] : null;
         const running = Boolean(sp?.isSprinting || (anim.isMoving && !sp));
         const sign = n.animRole === 'soldier_leg_l' ? 1 : -1;
-        if (running) {
-          const phase = (anim.timeSec || 0) * 13.8 + (n.soldierIdx || 0) * 1.37 + (anim.seed || 1) * 0.5;
-          const stride = Math.sin(phase) * sign;
-          const lift = Math.max(0, Math.cos(phase * 1.0 + (sign > 0 ? 0 : Math.PI)));
+        const woundK = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
+        const vaultK = typeof sp?.vaultK === 'number' ? sp.vaultK : 0;
+        if (vaultK > 0.05) {
+          // High-knee hurdle/climb leg tuck when vaulting over a barricade or ruins obstacle!
+          if (sign > 0) {
+            rz -= 0.72 * vaultK;
+            tx += 0.075 * vaultK;
+            ty += 0.070 * vaultK;
+          } else {
+            rz += 0.56 * vaultK;
+            tx -= 0.055 * vaultK;
+            ty += 0.032 * vaultK;
+          }
+        } else if (running) {
+          const speedMul = woundK > 0.01 ? (1.0 - 0.34 * woundK) : 1.0;
+          const phase = (anim.timeSec || 0) * (13.8 * speedMul) + (n.soldierIdx || 0) * 1.37 + (anim.seed || 1) * 0.5;
+          const asymMul = (woundK > 0.01 && sign < 0) ? (1.0 - 0.54 * woundK) : 1.0;
+          const stride = Math.sin(phase) * sign * asymMul;
+          const lift = Math.max(0, Math.cos(phase + (sign > 0 ? 0 : Math.PI))) * asymMul;
           const strideGain = typeof sp?.strideEnv === 'number' ? sp.strideEnv : 1.0;
           rz += stride * 0.76 * strideGain;
           tx += stride * 0.036 * strideGain;
@@ -1549,12 +1610,28 @@ export class UnitRig3D {
           tx += Math.max(-0.055, Math.min(0.055, -tz * turnRate * 0.12));
           ry += Math.max(-0.10, Math.min(0.10, turnRate * 0.12));
         }
+        // Division-style wounded <50% HP hunched silhouette & injured-side cant (readable without UI text!)
+        const woundKNode = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
+        if (woundKNode > 0.01) {
+          const wBreath = Math.sin((anim.timeSec || 0) * 3.1 + sIdx * 1.4);
+          scY *= 1.0 - (0.10 + 0.018 * wBreath) * woundKNode;
+          rz += 0.145 * woundKNode;
+          rx += (sIdx % 2 === 0 ? 0.085 : -0.085) * woundKNode;
+        }
+        // Crisp Division-style per-soldier hit flinch jolt back when struck!
+        if (anim.hitFlinch && anim.hitFlinch.k > 0.01 && (anim.hitFlinch.idx === sIdx || anim.hitFlinch.idx < 0)) {
+          const fk = anim.hitFlinch.k;
+          tx -= 0.092 * fk;
+          rz -= 0.24 * fk;
+          rx += (sIdx % 2 === 0 ? 0.13 : -0.13) * fk;
+        }
         if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
-          // Grounded tactical advance stride (torso roll, counter-shoulder twist, knee absorption — zero cartoon hop!)
-          const ph = (anim.marchPhase || 0) * 7.2 + sIdx * 1.15;
-          scY *= 1.0 - Math.abs(Math.sin(ph)) * 0.026;
+          // Grounded tactical advance stride (torso roll, counter-shoulder twist, knee absorption — slowed asymmetric limp if <50% HP!)
+          const spdK = woundKNode > 0.01 ? (1.0 - 0.34 * woundKNode) : 1.0;
+          const ph = (anim.marchPhase || 0) * (7.2 * spdK) + sIdx * 1.15;
+          scY *= 1.0 - Math.abs(Math.sin(ph)) * (0.026 + 0.032 * woundKNode);
           rz += 0.145 + Math.abs(Math.sin(ph)) * 0.035;
-          rx += Math.sin(ph) * 0.058;
+          rx += Math.sin(ph) * (0.058 + 0.072 * woundKNode) + 0.055 * woundKNode;
           ry += Math.sin(ph) * 0.068;
         }
       } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
@@ -1567,6 +1644,7 @@ export class UnitRig3D {
       } else if (n.animRole === 'shield_wedge') {
         const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
         const turnRate = anim.turnRate || 0;
+        const woundKShield = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         if (coverK > 0.005) {
           scY *= (1.0 - 0.08 * coverK);
           rz += 0.05 * coverK;
@@ -1575,11 +1653,24 @@ export class UnitRig3D {
           // Synchronize shield pointman turn lead identically with squad_soldier flankers!
           ry += Math.max(-0.10, Math.min(0.10, turnRate * 0.12));
         }
+        if (woundKShield > 0.01) {
+          const wBreath = Math.sin((anim.timeSec || 0) * 3.1);
+          scY *= 1.0 - (0.09 + 0.015 * wBreath) * woundKShield;
+          rz += 0.125 * woundKShield;
+          rx += 0.075 * woundKShield;
+        }
+        if (anim.hitFlinch && anim.hitFlinch.k > 0.01 && (anim.hitFlinch.idx === 0 || anim.hitFlinch.idx < 0)) {
+          const fk = anim.hitFlinch.k;
+          tx -= 0.085 * fk;
+          rz -= 0.22 * fk;
+          rx += 0.11 * fk;
+        }
         if (anim.marchMode === 'shield_advance') {
-          const ph = (anim.marchPhase || 0) * 7.2;
-          scY *= 1.0 - Math.abs(Math.sin(ph)) * 0.022;
+          const spdK = woundKShield > 0.01 ? (1.0 - 0.34 * woundKShield) : 1.0;
+          const ph = (anim.marchPhase || 0) * (7.2 * spdK);
+          scY *= 1.0 - Math.abs(Math.sin(ph)) * (0.022 + 0.028 * woundKShield);
           rz += 0.125;
-          rx += Math.sin(ph) * 0.044;
+          rx += Math.sin(ph) * (0.044 + 0.062 * woundKShield) + 0.045 * woundKShield;
           ry += Math.sin(ph) * 0.042;
         }
       }
@@ -1694,4 +1785,77 @@ export function buildCrowMeshes3D() {
     wingL: buildWing(-1),
     wingR: buildWing(1)
   };
+}
+
+/**
+ * Persistent 3D sculpted ground crater rim overlay mesh (baked once at WebGL init as 'prim:crater_rim'):
+ * Deep charred pit floor + 8 upturned ragged asphalt/concrete rim chunks & spalled gravel blocks.
+ * Reuses existing PBR shader pass (0 new shaders, 0 new samplers, 0 GC in render()!).
+ */
+export function buildCraterRimMesh3D() {
+  const mb = new MeshBuilder3D();
+  const charCore = [0.032, 0.030, 0.032];
+  const ashRing = [0.16, 0.15, 0.14];
+  const chunkDark = [0.13, 0.135, 0.145];
+  const chunkStone = [0.27, 0.26, 0.24];
+
+  // Low charred central depression ring & crushed gravel lip
+  mb.addCylinder(0, 0.012, 0, 0.44, 0.50, 0.016, 'y', 10, charCore, { spec: 0.08 });
+  mb.addCylinder(0, 0.020, 0, 0.58, 0.66, 0.014, 'y', 10, ashRing, { spec: 0.10 });
+
+  // 8 irregular upturned broken asphalt/earth rim slabs around crater perimeter
+  for (let i = 0; i < 8; i++) {
+    const a = (i / 8) * Math.PI * 2 + (i % 2 === 0 ? 0.12 : -0.09);
+    const r = 0.52 + (i % 3) * 0.045;
+    const w = 0.24 + (i % 2) * 0.07;
+    const h = 0.068 + (i % 3) * 0.026;
+    const d = 0.17 + ((i + 1) % 2) * 0.05;
+    mb.addBox(Math.cos(a) * r, 0.038 + h * 0.32, Math.sin(a) * r, w, h, d, i % 2 === 0 ? chunkDark : chunkStone, {
+      rotY: -a + 0.35, rotZ: 0.26 + (i % 3) * 0.08, spec: 0.16
+    });
+  }
+  return mb.build();
+}
+
+/**
+ * Persistent 3D building facade shell-breach overlay mesh (baked once at WebGL init as 'prim:facade_breach'):
+ * Centered at local origin facing +X outward wall normal so mat4TRS(..., rotY = atan2(-nz, nx)) seats flush on any facade!
+ * Deep pitch-black interior hole + shattered red-brick & broken concrete spall rim + 3 bent rebar rods + blast soot plume.
+ */
+export function buildFacadeBreachMesh3D() {
+  const mb = new MeshBuilder3D();
+  const voidCol = [0.018, 0.020, 0.026];
+  const sootCol = [0.045, 0.042, 0.046];
+  const brickCol = [0.35, 0.21, 0.17];
+  const concCol = [0.29, 0.30, 0.31];
+  const rebarCol = [0.26, 0.15, 0.11];
+
+  // Irregular jagged dark breach cavity (two overlapping angled plates flush on exterior wall)
+  mb.addBox(0.024, 0.0, 0.0, 0.034, 0.52, 0.56, voidCol, { spec: 0.03 });
+  mb.addBox(0.028, 0.03, -0.04, 0.030, 0.42, 0.46, voidCol, { rotX: 0.42, spec: 0.03 });
+  // Upward charred blast soot plume licking above top edge of shell hole
+  mb.addBox(0.018, 0.40, 0.0, 0.016, 0.38, 0.48, sootCol, { taperTopZ: 0.42, spec: 0.04 });
+
+  // 8 jagged broken brick & concrete spall chunks ringing the blown-out opening
+  const rimPts = [
+    [0.042,  0.26, -0.24, 0.12, 0.16, 0.32, true],
+    [0.046,  0.29,  0.04, 0.11, 0.18, -0.24, false],
+    [0.044,  0.22,  0.26, 0.13, 0.15, 0.45, true],
+    [0.048, -0.02,  0.30, 0.15, 0.12, -0.18, false],
+    [0.045, -0.24,  0.24, 0.12, 0.17, 0.28, true],
+    [0.042, -0.28, -0.02, 0.11, 0.20, -0.15, false],
+    [0.046, -0.22, -0.26, 0.13, 0.16, 0.38, true],
+    [0.044,  0.02, -0.30, 0.16, 0.12, -0.30, false]
+  ];
+  for (let i = 0; i < rimPts.length; i++) {
+    const [rx, ry, rz, rh, rd, rot, isBrick] = rimPts[i];
+    mb.addBox(rx, ry, rz, 0.056, rh, rd, isBrick ? brickCol : concCol, { rotX: rot, spec: 0.14 });
+  }
+
+  // 3 bent rusted steel rebar rods protruding diagonally out of the shattered concrete rim
+  mb.addCylinder(0.072,  0.19, -0.14, 0.008, 0.009, 0.19, 'x', 4, rebarCol, { rotY: 0.28, rotZ: -0.36, spec: 0.22 });
+  mb.addCylinder(0.068, -0.16,  0.16, 0.008, 0.009, 0.18, 'x', 4, rebarCol, { rotY: -0.34, rotZ: 0.32, spec: 0.22 });
+  mb.addCylinder(0.070,  0.06,  0.22, 0.007, 0.008, 0.16, 'x', 4, rebarCol, { rotY: -0.22, rotZ: -0.18, spec: 0.22 });
+
+  return mb.build();
 }

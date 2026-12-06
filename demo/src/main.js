@@ -10972,14 +10972,32 @@ export class GameLoop {
         // Pre-click blueprint telemetry: Full Incoming Fire Fan, path-synced Overwatch danger, AP deduction preview & Armor Shielding link!
         this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
         this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
-        const curApNow = Math.max(0, Math.floor(su.ap || 0));
-        const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
-        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
-          ? { cur: curApNow, next: nextApNow, cost: reach.cost || 0, isSprint: Boolean(reach.isSprintNoFire) }
-          : null;
         const fullMovePath = Array.isArray(pathRes?.path) && pathRes.path.length >= 2
           ? pathRes.path
           : [{ x: su.x, y: su.y }, { x, y }];
+        let crossesObstacle = false;
+        let climbCost = 0;
+        for (let pi = 1; pi < fullMovePath.length; pi++) {
+          const pTile = getTile(s, fullMovePath[pi].x, fullMovePath[pi].y);
+          const pTerr = pTile ? TERRAIN[pTile.type] : null;
+          if (pTerr?.isHeavyObstacle || pTile?.hasWreck) {
+            crossesObstacle = true;
+            climbCost = Math.max(climbCost, Number(pTerr?.footMoveCost ?? pTerr?.moveCost ?? 2));
+          }
+        }
+        const curApNow = Math.max(0, Math.floor(su.ap || 0));
+        const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
+        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
+          ? {
+            cur: curApNow,
+            next: nextApNow,
+            cost: reach.cost || 0,
+            isSprint: Boolean(reach.isSprintNoFire),
+            crossesObstacle,
+            climbCost,
+            consumesFullTurn: nextApNow <= 0
+          }
+          : null;
         const owThreats = MapEngine.getOverwatchThreatsForPath(s, su, fullMovePath, { visibleOnly: true }) || [];
         this.uiState.hoverOverwatchThreats = owThreats.length > 0 ? owThreats : null;
         const owWatcherIds = new Set(owThreats.map((w) => w.watcherId));
@@ -11251,17 +11269,46 @@ export class GameLoop {
         (s.highlights?.attack || []).some((a) => a.x === x && a.y === y) &&
         CombatSystem.isTargetJammedByEw(s, su, x, y)?.jammed
       );
+      const apPrev = this.uiState.hoverApPreview;
+      const routeApCost = Number(apPrev?.cost) || 0;
+      const showCursorAp = Boolean(
+        this.uiState.hoverReachableMove &&
+        apPrev &&
+        routeApCost > 0 &&
+        (apPrev.crossesObstacle || routeApCost >= 2)
+      );
+      this.uiState._cursorApPillActive = false;
       if (radioAttackJammed) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew');
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
         this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
       } else if (this.uiState.beginnerMode && hs && !hs.safe) {
-        // RC4.9: Compact non-blocking danger icon badge instead of bulky red text plaque covering the tile!
-        this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
+        // RC4.9 / v1.1: Compact danger icon badge; when crossing an obstacle or multi-AP route, append compact numeric AP cost ("⚠ 3 ОД")!
+        if (showCursorAp) {
+          const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
+          const pillText = `⚠ ${t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost })}`;
+          this.ui.updateHoverWarning(sx, sy, pillText, 'danger');
+          this.uiState._cursorApPillActive = true;
+          this.uiState._cursorApPillText = pillText;
+          this.uiState._cursorApPillTone = 'danger';
+        } else {
+          this.uiState._cursorApPillText = '';
+          this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
+        }
+      } else if (showCursorAp) {
+        const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
+        const pillText = t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost });
+        const pillTone = apPrev.crossesObstacle ? 'climb' : 'ap';
+        this.ui.updateHoverWarning(sx, sy, pillText, pillTone);
+        this.uiState._cursorApPillActive = true;
+        this.uiState._cursorApPillText = pillText;
+        this.uiState._cursorApPillTone = pillTone;
       } else {
+        this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');
       }
     } else {
+      this.uiState._cursorApPillActive = false;
       this.ui.updateHoverWarning(0, 0, '');
     }
   }
@@ -11292,14 +11339,9 @@ export class GameLoop {
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
         if (this.uiState.graphicsMode === '3d' && e.buttons === 2) {
-          // Right-drag in SquadCam snaps cleanly in 90° cardinal sectors (0°/90°/180°/270°); free orbit in overview!
+          // Smooth continuous 360° free orbit + safe vertical pitch tilt via RMB drag in both SquadCam & overview!
           if (this.isSquadCamActive()) {
-            this._squadRmbDragAccumX = (this._squadRmbDragAccumX || 0) + dx;
-            if (Math.abs(this._squadRmbDragAccumX) >= 78) {
-              const stepDir = this._squadRmbDragAccumX > 0 ? -1 : 1;
-              this._squadRmbDragAccumX = 0;
-              this.renderer.orbit3D(stepDir * (Math.PI * 0.5), 0);
-            }
+            this.renderer.orbit3D(-dx * 0.0068, dy * 0.0038);
           } else {
             this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
           }
@@ -11334,6 +11376,8 @@ export class GameLoop {
         setHoverTile(this.state, tile);
         this._updateHoverContext();
         this.ui.updateHud(this.state, this.uiState);
+      } else if (this.uiState._cursorApPillActive && this.uiState._cursorApPillText) {
+        this.ui.updateHoverWarning(sx, sy, this.uiState._cursorApPillText, this.uiState._cursorApPillTone || 'ap');
       } else if (this.uiState.hoverSafety && (!this.uiState.hoverSafety.safe || this.uiState.hoverSafety.ewDanger)) {
         this._updateHoverContext();
       }
@@ -11724,7 +11768,8 @@ export class GameLoop {
       if (this.uiState.graphicsMode === '3d') {
         e.preventDefault();
         if (this.isSquadCamActive()) {
-          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 2, 0);
+          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 4, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(-1);
         } else {
           this.renderer?.orbit3D(-0.22, 0);
         }
@@ -11732,7 +11777,8 @@ export class GameLoop {
     } else if (e.code === 'KeyE' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
       e.preventDefault();
       if (this.isSquadCamActive()) {
-        if (!e.repeat) this.renderer?.orbit3D(Math.PI / 2, 0);
+        if (!e.repeat) this.renderer?.orbit3D(Math.PI / 4, 0);
+        else this.renderer?.setSquadCamOrbitHold?.(1);
       } else {
         this.renderer?.orbit3D(0.22, 0);
       }
@@ -14150,6 +14196,16 @@ export class GameLoop {
           }
           this.renderer.render(this.state, this.uiState);
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
+          this.ui?.syncPoiBeamIcons?.(
+            this.renderer?.renderer3d?._poiMarkerScreenPool,
+            this.renderer?.renderer3d?._poiMarkerScreenCount || 0,
+            Boolean(!this.uiState?.isPanorama && !this.uiState?.cinemaDemoActive && !this.state?.over)
+          );
+          this.ui?.syncSquadAllyDirections?.(
+            this.renderer?.renderer3d,
+            this.state,
+            Boolean(this.uiState?.squadCamActive && !this.uiState?.cinemaDemoActive && !this.state?.over)
+          );
           if (this.uiState.squadCamActive && nowTs - (this._lastHudDimSyncMs || 0) >= 180) {
             this._lastHudDimSyncMs = nowTs;
             this.ui?.syncSquadHudAutoDim?.(this.state, this.uiState, true);
