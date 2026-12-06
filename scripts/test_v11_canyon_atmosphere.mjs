@@ -212,6 +212,8 @@ try {
 
     // Verify ZERO yellow-leg X-ray draws, ZERO 2D "ЗАСАДА!" arrows, ZERO stronghold/pulse-ring markers,
     // ZERO yellow soldier flash during firing, and ZERO floating objects in SquadCam!
+    const savedFacingYaw = r3d._unitFacingYaw?.get?.(squad.uid);
+    const savedAimYaw = r3d._unitAimYaw?.get?.(squad.uid);
     r.spawnAmbushInterceptCue?.({
       fromX: Math.min(w - 1, alleyTile.x + 1),
       fromY: alleyTile.y,
@@ -249,8 +251,13 @@ try {
     const selectPulseRingDrawnInSquadCam = firingTel?.selectPulseRingDrawnInSquadCam ?? -1;
     r._ambushCues = [];
     r3d._unitHitFeedback?.clear?.();
+    r3d._unitActionAnims?.delete?.(squad.uid);
+    r3d.camera?.clearShake?.();
+    if (savedFacingYaw !== undefined) r3d._unitFacingYaw?.set?.(squad.uid, savedFacingYaw);
+    if (savedAimYaw !== undefined) r3d._unitAimYaw?.set?.(squad.uid, savedAimYaw);
     r3d._pendingMuzzleBursts && (r3d._pendingMuzzleBursts.length = 0);
     r3d._blastFlashes && (r3d._blastFlashes.length = 0);
+    stepFrames(6);
 
     // Verify tactical flashlight rotates smoothly when orbiting 90° in SquadCam
     const flPosBeforeOrbit = (alleyTel.flashlightPos || [0, 0, 0]).slice();
@@ -263,7 +270,7 @@ try {
       flPosAfterOrbit[2] - flPosBeforeOrbit[2]
     );
     loop.renderer.resetSquadCamOrbit();
-    stepFrames(18);
+    stepFrames(36);
 
     // Verify light shaft camera near-fade protection deterministically
     const eye = r3d.camera.eyePos;

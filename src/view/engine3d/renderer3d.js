@@ -334,6 +334,9 @@ export class Renderer3D {
     this._lastFloatingObjectsCount = 0;
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
     this._lastSelectPulseRingDrawnInSquadCam = 0;
+    this._unitCoverBlend = new Map(); // uid -> smooth 0..1 cover formation blend (0 GC!)
+    this._flinchAnimCount = 0;
+    this._coverSpallCount = 0;
     this._squadCamDiveCount = 0;
     this._lastDivePulseQuant = -1;
     // Pre-allocated 5-slot oblique roof-gap light shafts (ZERO hot-loop GC, camera near-fade protected!)
@@ -853,6 +856,7 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
+    this._unitCoverBlend?.clear?.();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
@@ -3535,7 +3539,9 @@ export class Renderer3D {
         squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
         floatingObjectsCount: this._lastFloatingObjectsCount || 0,
         strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
-        selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0
+        selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
+        flinchAnimCount: this._flinchAnimCount || 0,
+        coverSpallCount: this._coverSpallCount || 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -3642,7 +3648,9 @@ export class Renderer3D {
       squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
       floatingObjectsCount: this._lastFloatingObjectsCount || 0,
       strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
-      selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0
+      selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
+      flinchAnimCount: this._flinchAnimCount || 0,
+      coverSpallCount: this._coverSpallCount || 0
     };
   }
 
@@ -4507,6 +4515,7 @@ export class Renderer3D {
     this._tileLastHullYaw.clear();
     this._wreckInheritedYaw.clear();
     this._unitRecoil.clear();
+    this._unitCoverBlend?.clear?.();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
@@ -4707,6 +4716,34 @@ export class Renderer3D {
       flashStrength: 1.15
     });
 
+    // 2b. Tactical incoming-fire flinch/duck reaction on targeted squad (ZERO yaw/anchor drift!)
+    //     + concrete spall chips, stone dust & ricochet sparks off cover/wall at impact point (0 GC!)
+    const targetSquad = (state.units || []).find((u) => u && u.alive && u.x === Math.round(toX) && u.y === Math.round(toY));
+    if (targetSquad) {
+      this.triggerUnitActionAnim(targetSquad.uid, 'flinch', null, null, null, null, heavy ? 420 : 360, { activeIdx: -1 });
+      this._flinchAnimCount = (this._flinchAnimCount || 0) + 1;
+    }
+    this._pushPendingMuzzleBurst({
+      kind: 'cover_spall',
+      delayMs: 92,
+      x: tx0 - nx * 0.42,
+      y: ty + 0.06,
+      z: tz0 - nz * 0.42,
+      nx: -nx,
+      nz: -nz,
+      heavy
+    });
+    this._pushPendingMuzzleBurst({
+      kind: 'cover_spall',
+      delayMs: 162,
+      x: tx0 - nx * 0.36 + nz * 0.24,
+      y: ty + 0.14,
+      z: tz0 - nz * 0.36 - nx * 0.24,
+      nx: -nx,
+      nz: -nz,
+      heavy: false
+    });
+
     // 3. Subtle strictly-additive micro-shake (80-120ms, 0 anchor drift) when active in SquadCam
     let shakeApplied = false;
     if (this.isSquadCamActive()) {
@@ -4852,8 +4889,8 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Immediate grenadier wind-up/throw pose + unbroken 3D frag grenade parabola directly from soldier's hand
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      // Weighted 3-phase grenadier throw (420ms: step/coil -> overhand drive -> recovery; squadmates duck & hold sector!)
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
       durationMs = 240;
       impactDelayMs = 240;
       this._pushFx3d({
@@ -4895,8 +4932,8 @@ export class Renderer3D {
         heavy: false
       });
     } else if (mode === 'smoke') {
-      // Immediate soldier throw pose + unbroken 3D smoke canister parabola directly from hand -> rapid dense smoke bloom
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      // Weighted 3-phase smoke canister throw (420ms) while squadmates crouch and cover firing lanes!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
       durationMs = 240;
       impactDelayMs = 240;
       this._pushFx3d({
@@ -8407,6 +8444,9 @@ export class Renderer3D {
             if (pb.flashRadius > 0) {
               this._pushBlastFlash(pb.x, pb.y + 0.45, pb.z, pb.flashRadius, pb.flashStrength || 1.85, 125);
             }
+          } else if (pb.kind === 'cover_spall') {
+            this.vfx?.spawnCoverConcreteSpall?.(pb.x, pb.y, pb.z, pb.nx || 0, pb.nz || 0, Boolean(pb.heavy));
+            this._coverSpallCount = (this._coverSpallCount || 0) + 1;
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
@@ -9409,17 +9449,20 @@ export class Renderer3D {
           }
           const p = hitFb.age / hitFb.durationMs;
           const env = (1 - p) * (1 - p);
-          const jolt = Math.sin(p * Math.PI) * env * 0.30 * hitFb.strength;
-          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.085 * hitFb.strength;
+          const isFootHit = def?.chassis === 'foot';
+          const joltScale = isFootHit ? 0.40 : 1.0;
+          const tiltScale = isFootHit ? 0.34 : 1.0;
+          const jolt = Math.sin(p * Math.PI) * env * 0.30 * hitFb.strength * joltScale;
+          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.085 * hitFb.strength * joltScale;
           const perpX = -hitFb.dirZ;
           const perpZ = hitFb.dirX;
           hitDx = hitFb.dirX * jolt + perpX * jitter;
           hitDz = hitFb.dirZ * jolt + perpZ * jitter;
-          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.15 * hitFb.strength;
-          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.12 * hitFb.strength;
+          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.15 * hitFb.strength * tiltScale;
+          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.12 * hitFb.strength * tiltScale;
         }
       }
-      // Tactile elastic selection / order acknowledgment pulse (returns strictly to 0 lift / 1.0 scale)
+      // Grounded selection acknowledgment (ZERO toy spring-bounce on foot squads in SquadCam!)
       let selPulseLift = 0;
       let selPulseScale = 1.0;
       const selPulse = this._unitSelectPulse.get(u.uid);
@@ -9429,11 +9472,14 @@ export class Renderer3D {
           this._unitSelectPulse.delete(u.uid);
         } else {
           const sp = clamp(selPulse.age / Math.max(1, selPulse.durationMs), 0, 1);
-          const damp = Math.exp(-sp * 3.1);
+          const damp = Math.exp(-sp * 3.4);
           const env = Math.sin(sp * Math.PI);
-          const amp = selPulse.kind === 'select' ? 0.062 : 0.048;
+          const isFootSel = def?.chassis === 'foot';
+          const amp = isFootSel ? 0.0 : (selPulse.kind === 'select' ? 0.062 : 0.048);
           selPulseLift = env * (1 - sp * 0.45) * amp;
-          selPulseScale = 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (selPulse.kind === 'select' ? 0.068 : 0.052);
+          selPulseScale = (isFootSel && squadStep.active && !squadStep.exiting)
+            ? 1.0
+            : 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (isFootSel ? 0.016 : (selPulse.kind === 'select' ? 0.068 : 0.052));
         }
       }
       const effScale = gScale * selPulseScale;
@@ -9478,6 +9524,18 @@ export class Renderer3D {
           soldierAction = this._soldierActionTmp;
         }
       }
+      // Smooth cover-formation blend & turn-pivot rate for grounded tactical reforming (0 GC!)
+      const prevCovBlend = this._unitCoverBlend.get(u.uid) ?? (isInCover ? 1.0 : 0.0);
+      const covBlendTarget = isInCover ? 1.0 : 0.0;
+      const coverBlend = damp(prevCovBlend, covBlendTarget, 7.5, clamp((dtMs || 16) * 0.001, 0.001, 0.08));
+      this._unitCoverBlend.set(u.uid, Math.abs(coverBlend - covBlendTarget) < 0.005 ? covBlendTarget : coverBlend);
+      let hullTurnRate = 0;
+      if (activeHullSlew && Number.isFinite(activeHullSlew.targetYaw) && Number.isFinite(activeHullSlew.curYaw)) {
+        let dTr = activeHullSlew.targetYaw - activeHullSlew.curYaw;
+        while (dTr > Math.PI) dTr -= Math.PI * 2;
+        while (dTr < -Math.PI) dTr += Math.PI * 2;
+        hullTurnRate = clamp(dTr * 1.6, -1, 1);
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -9493,6 +9551,8 @@ export class Renderer3D {
         soldierAction,
         onBridge: isOnBridge,
         inCover: isInCover,
+        coverBlend,
+        turnRate: hullTurnRate,
         timeSec,
         seed: u.uid || 1
       });
