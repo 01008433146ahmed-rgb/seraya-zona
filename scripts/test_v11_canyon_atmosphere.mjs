@@ -552,6 +552,135 @@ try {
   });
   pickMisses.push(...pickCheck.misses);
 
+  // ── CHECK 3B: Step 2 — Spotted Enemy Building Window Illumination (0 X-ray), Living Enemy Idle & Crow Flock Scare ──
+  const step2Report = await page.evaluate(async () => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r3d = loop.renderer.renderer3d;
+    const raf = () => new Promise((r) => requestAnimationFrame(r));
+
+    // 1) Enemy building window illumination (ON for spotted enemy building, OFF for empty or hidden enemy building!)
+    const enterableBldgs = (r3d._buildings || []).filter((b) => b && b.isEnterable && b.winGlowKey);
+    const bWithEnemy = enterableBldgs.find((b) => s.units.some((u) => u && u.alive && u.team === 'enemy' && u.x === b.gx && u.y === b.gy));
+    const bEmpty = enterableBldgs.find((b) => b !== bWithEnemy && !s.units.some((u) => u && u.alive && u.x === b.gx && u.y === b.gy));
+    let glowHiddenOff = false;
+    let glowSpottedOn = false;
+    let glowEmptyOff = false;
+    if (bWithEnemy && bEmpty) {
+      const enU = s.units.find((u) => u && u.alive && u.team === 'enemy' && u.x === bWithEnemy.gx && u.y === bWithEnemy.gy);
+      const savedSpotted = enU.spotted;
+      const savedFog = s.fog?.player?.[bWithEnemy.gy]?.[bWithEnemy.gx];
+      const savedConc = enU.concealedFor?.player;
+
+      // Case A: Hidden/unspotted enemy -> MUST stay dark (0 X-ray!)
+      enU.spotted = false;
+      if (!enU.concealedFor) enU.concealedFor = {};
+      enU.concealedFor.player = true;
+      if (s.fog?.player?.[bWithEnemy.gy]) s.fog.player[bWithEnemy.gy][bWithEnemy.gx] = 1;
+      for (let f = 0; f < 3; f++) await raf();
+      const telHidden = r3d.getSquadCamTelemetry();
+      const hiddenTiles = telHidden.enemyWindowGlowTiles || [];
+      glowHiddenOff = !hiddenTiles.some((t) => t.x === bWithEnemy.gx && t.y === bWithEnemy.gy);
+
+      // Case B: Validly spotted enemy -> windows MUST illuminate, empty building MUST stay dark!
+      enU.spotted = true;
+      enU.concealedFor.player = false;
+      if (s.fog?.player?.[bWithEnemy.gy]) s.fog.player[bWithEnemy.gy][bWithEnemy.gx] = 0;
+      for (let f = 0; f < 3; f++) await raf();
+      const telSpotted = r3d.getSquadCamTelemetry();
+      const spottedTiles = telSpotted.enemyWindowGlowTiles || [];
+      glowSpottedOn = spottedTiles.some((t) => t.x === bWithEnemy.gx && t.y === bWithEnemy.gy);
+      glowEmptyOff = !spottedTiles.some((t) => t.x === bEmpty.gx && t.y === bEmpty.gy);
+
+      // Restore enemy state
+      enU.spotted = savedSpotted;
+      if (s.fog?.player?.[bWithEnemy.gy] && savedFog !== undefined) s.fog.player[bWithEnemy.gy][bWithEnemy.gx] = savedFog;
+      enU.concealedFor.player = savedConc;
+    }
+
+    // 2) Living enemy idle animations (measure pose/yaw/lean delta across ~620ms + distinct per-soldier phase spread)
+    const sqU = s.units.find((u) => u && u.alive && u.uid === loop.uiState.squadCamUnitId);
+    const visEnemyFoot = s.units.find((u) => u && u.alive && u.team === 'enemy' && (u.typeId === 'inf' || u.typeId === 'ass'));
+    let enemyIdleCount = 0;
+    let enemyIdleMaxYawDelta = 0;
+    let enemyIdleMaxPoseDelta = 0;
+    let enemyIdlePhaseSpread = 0;
+    if (visEnemyFoot && sqU) {
+      const svX = visEnemyFoot.x, svY = visEnemyFoot.y;
+      const svSp = visEnemyFoot.spotted;
+      const svFg = s.fog?.player?.[visEnemyFoot.y]?.[visEnemyFoot.x];
+      const svCn = visEnemyFoot.concealedFor?.player;
+      // Place on nearest open street tile next to active squad so all 4-5 soldiers render visibly in SquadCam!
+      for (let d = 1; d <= 3; d++) {
+        const cand = [
+          [sqU.x, sqU.y - d], [sqU.x + d, sqU.y], [sqU.x - d, sqU.y], [sqU.x, sqU.y + d]
+        ].find(([gx, gy]) =>
+          gx >= 1 && gy >= 1 && gx < s.width - 1 && gy < s.height - 1 &&
+          (s.grid[gy]?.[gx]?.type === 'road' || s.grid[gy]?.[gx]?.type === 'grass') &&
+          !s.units.some((x) => x && x.alive && x.uid !== visEnemyFoot.uid && x.x === gx && x.y === gy)
+        );
+        if (cand) { visEnemyFoot.x = cand[0]; visEnemyFoot.y = cand[1]; break; }
+      }
+      visEnemyFoot.spotted = true;
+      if (!visEnemyFoot.concealedFor) visEnemyFoot.concealedFor = {};
+      visEnemyFoot.concealedFor.player = false;
+      if (s.fog?.player?.[visEnemyFoot.y]) s.fog.player[visEnemyFoot.y][visEnemyFoot.x] = 0;
+      for (let f = 0; f < 3; f++) await raf();
+      const d0 = r3d.getSquadCamTelemetry().enemyIdleDiag || { count: 0, soldiers: [] };
+      const tStart = performance.now();
+      let dLast = d0;
+      while (performance.now() - tStart < 620) {
+        await raf();
+        dLast = r3d.getSquadCamTelemetry().enemyIdleDiag || { count: 0, soldiers: [] };
+        if (dLast.soldiers.length >= 2) {
+          let minY = Infinity, maxY = -Infinity;
+          for (const sl of dLast.soldiers) {
+            if (sl.worldYaw < minY) minY = sl.worldYaw;
+            if (sl.worldYaw > maxY) maxY = sl.worldYaw;
+          }
+          if (maxY - minY > enemyIdlePhaseSpread) enemyIdlePhaseSpread = maxY - minY;
+        }
+      }
+      const d1 = dLast;
+      enemyIdleCount = Math.min(d0.count || 0, d1.count || 0);
+      for (let i = 0; i < Math.min(d0.soldiers.length, d1.soldiers.length); i++) {
+        const a = d0.soldiers[i];
+        const b = d1.soldiers[i];
+        const dy = Math.abs(b.worldYaw - a.worldYaw);
+        const dp = dy + Math.abs(b.scY - a.scY) + Math.abs(b.leanLat - a.leanLat) + Math.abs(b.pitchZ - a.pitchZ);
+        if (dy > enemyIdleMaxYawDelta) enemyIdleMaxYawDelta = dy;
+        if (dp > enemyIdleMaxPoseDelta) enemyIdleMaxPoseDelta = dp;
+      }
+      visEnemyFoot.x = svX; visEnemyFoot.y = svY;
+      visEnemyFoot.spotted = svSp;
+      if (s.fog?.player?.[svY] && svFg !== undefined) s.fog.player[svY][svX] = svFg;
+      visEnemyFoot.concealedFor.player = svCn;
+    }
+
+    // 3) Rooftop/wire crow flock & skyward scare reaction on gunshot/explosion
+    // Re-seed calm perched/circling baseline (earlier CHECK 2B burst already scared the initial flock!)
+    r3d._initCrowFlock(s, []);
+    for (let f = 0; f < 2; f++) await raf();
+    const crowsBefore = r3d.getSquadCamTelemetry().crows;
+    const fxX = sqU ? (sqU.x + 0.5) * 2.0 : 12.0;
+    const fxZ = sqU ? (sqU.y + 0.5) * 2.0 : 12.0;
+    r3d.vfx?.spawnMuzzleFlash?.(fxX, 1.2, fxZ, 0, 0, -1, true);
+    for (let f = 0; f < 14; f++) await raf();
+    const crowsAfter = r3d.getSquadCamTelemetry().crows;
+
+    return {
+      enemyWindowGlow: { glowHiddenOff, glowSpottedOn, glowEmptyOff },
+      enemyIdle: {
+        count: enemyIdleCount,
+        maxYawDeltaRad: +enemyIdleMaxYawDelta.toFixed(4),
+        maxPoseDelta: +enemyIdleMaxPoseDelta.toFixed(4),
+        phaseSpreadRad: +enemyIdlePhaseSpread.toFixed(4)
+      },
+      crowsBefore,
+      crowsAfter
+    };
+  });
+
   // ── CHECK 4: Stress breathing acceleration, mute guard, exitSquadCam & resetMatch cleanup ──
   const stressRes = await page.evaluate(() => {
     const loop = window.__gzLoop;
@@ -644,6 +773,23 @@ try {
     zeroBoardgameMarkersInSquadCam:
       setup.strongholdMarkersDrawnInSquadCam === 0 &&
       setup.selectPulseRingDrawnInSquadCam === 0,
+    enemyBuildingWindowIlluminationValid:
+      step2Report.enemyWindowGlow.glowHiddenOff === true &&
+      step2Report.enemyWindowGlow.glowSpottedOn === true &&
+      step2Report.enemyWindowGlow.glowEmptyOff === true,
+    livingEnemyIdleAnimated:
+      step2Report.enemyIdle.count >= 3 &&
+      step2Report.enemyIdle.maxYawDeltaRad >= 0.025 &&
+      step2Report.enemyIdle.maxPoseDelta >= 0.035 &&
+      step2Report.enemyIdle.phaseSpreadRad >= 0.02,
+    crowFlockAloftAndScaresOnFire:
+      step2Report.crowsBefore.count >= 6 &&
+      step2Report.crowsBefore.perchedCount >= 2 &&
+      step2Report.crowsBefore.circlingCount >= 2 &&
+      step2Report.crowsBefore.minAltitudeY >= 1.4 &&
+      step2Report.crowsAfter.scareEventCount > step2Report.crowsBefore.scareEventCount &&
+      step2Report.crowsAfter.fleeingCount >= 3 &&
+      step2Report.crowsAfter.maxAltitudeY > step2Report.crowsBefore.maxAltitudeY + 0.35,
     lightShaftsActive3to5: setup.alleyTel.lightShaftActiveCount >= 3 && setup.alleyTel.lightShaftActiveCount <= 5,
     lightShaftNearFadeWorks: setup.nearFadeTriggered === true,
     calmNoRadioStatic: afterCalmWait.radioStaticActive === false && afterCalmWait.radioStaticLevel === 0,
@@ -726,6 +872,7 @@ try {
     floatingObjectsCount: setup.floatingObjectsCount,
     strongholdMarkersDrawnInSquadCam: setup.strongholdMarkersDrawnInSquadCam,
     selectPulseRingDrawnInSquadCam: setup.selectPulseRingDrawnInSquadCam,
+    step2Atmosphere: step2Report,
     lightShaftActiveCount: setup.alleyTel.lightShaftActiveCount,
     nearFadeTriggered: setup.nearFadeTriggered,
     openWindCutoffHz: setup.openAudio.windCutoffHz,

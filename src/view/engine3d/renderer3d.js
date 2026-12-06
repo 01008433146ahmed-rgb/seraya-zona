@@ -36,7 +36,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE } from './meshBuilder.js';
+import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE, buildCrowMeshes3D } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -213,7 +213,26 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
-    this._squadSoldierDiag = Array.from({ length: 7 }, () => ({ active: false, worldYaw: 0, scY: 1 }));
+    this._squadSoldierDiag = Array.from({ length: 7 }, () => ({ active: false, worldYaw: 0, scY: 1, leanLat: 0, pitchZ: 0 }));
+    this._enemyIdleDiagUnitId = null;
+    this._enemyIdleDiag = Array.from({ length: 7 }, () => ({ active: false, worldYaw: 0, scY: 1, leanLat: 0, pitchZ: 0 }));
+    this._enemyWindowGlowCount = 0;
+    this._enemyWindowGlowSlots = Array.from({ length: 16 }, () => ({ gx: -1, gy: -1 }));
+    this._crows = Array.from({ length: 8 }, () => ({
+      active: false, mode: 'circle', homeMode: 'circle',
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      yaw: 0, pitch: 0, roll: 0,
+      homeX: 0, homeY: 0, homeZ: 0,
+      orbitR: 3.4, orbitAng: 0, orbitSpd: 0.42, orbitDir: 1,
+      flapPhase: 0, flapFreq: 5.0, scareTimer: 0, returnTimer: 0, scale: 1.0
+    }));
+    this._crowCount = 0;
+    this._crowScareCount = 0;
+    this._crowLastScareSec = -999;
+    this._crowTimeSec = 0;
+    this._crowBodyMat = new Float32Array(16);
+    this._crowWingLocal = new Float32Array(16);
+    this._crowWingWorld = new Float32Array(16);
     this._unitTurretSlew = new Map(); // uid -> { fromYaw, toYaw, elapsed, duration } pre-fire turret rotation
     this._unitHullSlew = new Map(); // uid -> { fromYaw, toYaw, curYaw, elapsed, duration } pre-fire hull/squad rotation
     this._unitAimLock = new Map(); // uid -> hard-locked world turret aim yaw (e.g. Demo Scene 3 avenue lock)
@@ -589,6 +608,7 @@ export class Renderer3D {
       this.shaders = new ShaderSuite3D(gl);
       this.textures = new TextureSuite3D(gl);
       this.vfx = new VfxSystem3D(gl);
+      this.vfx.onLoudEvent = (wx, wz, radius, intensity) => this.scareCrows(wx, wz, radius, intensity);
       this.cache = new MeshGpuCache(gl);
       this.contextLost = false;
       this.available = true;
@@ -723,6 +743,10 @@ export class Renderer3D {
     this.cache.upload('gar:beacon:ally', buildStrongholdRoofBeacon3D('ally'));
     this.cache.upload('gar:beacon:enemy', buildStrongholdRoofBeacon3D('enemy'));
     this.cache.upload('gar:beacon:neutral', buildStrongholdRoofBeacon3D('neutral'));
+    const crowMeshes = buildCrowMeshes3D();
+    this.cache.upload('crow:body', crowMeshes.body);
+    this.cache.upload('crow:wing_l', crowMeshes.wingL);
+    this.cache.upload('crow:wing_r', crowMeshes.wingR);
 
     // Block 3: 4 Distinct Sculpted 3D Tactical Caches + Pry-Open Crate Lid & Crowbar!
     // 1. 📦 Ammo & Battery Pallet (Blue Mana Well)
@@ -893,6 +917,10 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
+    this._enemyWindowGlowCount = 0;
+    this._crowScareCount = 0;
+    this._crowLastScareSec = -999;
+    this._enemyIdleDiagUnitId = null;
     this._unitTurretSlew.clear();
     this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
@@ -4253,6 +4281,48 @@ export class Renderer3D {
       overheadWireCount: this._lastTerrainVisualMeta?.overheadWireCount || 0,
       windowSmolderCount: this._lastTerrainVisualMeta?.windowSmolderCount || 0,
       emergencyLightActiveCount: this._emergencyLightActiveCount || 0,
+      enemyWindowGlowCount: this._enemyWindowGlowCount || 0,
+      enemyWindowGlowTiles: this._enemyWindowGlowSlots.slice(0, this._enemyWindowGlowCount).map((sl) => ({ x: sl.gx, y: sl.gy })),
+      enemyIdleDiag: (() => {
+        const list = [];
+        for (let ei = 0; ei < (this._enemyIdleDiag?.length || 0); ei++) {
+          const d = this._enemyIdleDiag[ei];
+          if (!d || !d.active) continue;
+          list.push({
+            idx: ei,
+            worldYaw: +Number(d.worldYaw || 0).toFixed(4),
+            scY: +Number(d.scY || 1).toFixed(4),
+            leanLat: +Number(d.leanLat || 0).toFixed(4),
+            pitchZ: +Number(d.pitchZ || 0).toFixed(4)
+          });
+        }
+        return { unitId: this._enemyIdleDiagUnitId, count: list.length, soldiers: list };
+      })(),
+      crows: (() => {
+        let perchedCount = 0, circlingCount = 0, fleeingCount = 0, returningCount = 0;
+        let minAlt = Infinity, maxAlt = -Infinity;
+        for (let ci = 0; ci < (this._crowCount || 0); ci++) {
+          const c = this._crows[ci];
+          if (!c || !c.active) continue;
+          if (c.mode === 'perch') perchedCount++;
+          else if (c.mode === 'circle') circlingCount++;
+          else if (c.mode === 'flee') fleeingCount++;
+          else if (c.mode === 'return') returningCount++;
+          if (c.y < minAlt) minAlt = c.y;
+          if (c.y > maxAlt) maxAlt = c.y;
+        }
+        return {
+          count: this._crowCount || 0,
+          perchedCount,
+          circlingCount,
+          fleeingCount,
+          returningCount,
+          minAltitudeY: minAlt < Infinity ? +minAlt.toFixed(2) : 0,
+          maxAltitudeY: maxAlt > -Infinity ? +maxAlt.toFixed(2) : 0,
+          scareEventCount: this._crowScareCount || 0,
+          lastScareAgeSec: this._crowLastScareSec > -100 ? +Math.max(0, (this._crowTimeSec || 0) - this._crowLastScareSec).toFixed(2) : -1
+        };
+      })(),
       defendAnimCount: this._defendAnimCount || 0,
       defendAnimActive: Boolean(this._unitActionAnims?.get?.(sc.unitId)?.kind === 'defend'),
       entrenchBlend: +(this._unitEntrenchBlend?.get?.(sc.unitId) || 0).toFixed(3),
@@ -5188,6 +5258,10 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._shAtmoAshCount = 0;
     this._activeSmokeTileBillboards = 0;
+    this._enemyWindowGlowCount = 0;
+    this._crowScareCount = 0;
+    this._crowLastScareSec = -999;
+    this._enemyIdleDiagUnitId = null;
     this._unitTurretSlew.clear();
     this._unitHullSlew.clear();
     this._unitLastHullYaw.clear();
@@ -7438,11 +7512,12 @@ export class Renderer3D {
     for (let i = 0; i < this._buildings.length; i++) {
       this.cache.deleteKey(this._buildings[i].key);
       if (this._buildings[i].cutKey) this.cache.deleteKey(this._buildings[i].cutKey);
+      if (this._buildings[i].winGlowKey) this.cache.deleteKey(this._buildings[i].winGlowKey);
     }
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, fireAnchors, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._fireAnchors = fireAnchors || [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
@@ -7462,9 +7537,14 @@ export class Renderer3D {
         if (b.cutawayData && b.cutawayData.length > 0) {
           this.cache.upload(cutKey, b.cutawayData);
         }
+        const winGlowKey = b.winGlowKey && b.winGlowData && b.winGlowData.length > 0 ? b.winGlowKey : null;
+        if (winGlowKey) {
+          this.cache.upload(winGlowKey, b.winGlowData);
+        }
         const rec = {
           key: b.key,
           cutKey,
+          winGlowKey,
           tileType: b.tileType || (b.isEnterable ? 'building' : 'urban_block'),
           gx: b.gx,
           gy: b.gy,
@@ -7476,6 +7556,7 @@ export class Renderer3D {
           hasDoorway: Boolean(b.hasDoorway),
           hasInteriorPartitions: Boolean(b.hasInteriorPartitions),
           isBlockedCourtyard: Boolean(b.isBlockedCourtyard),
+          enemyWindowGlow: false,
           currentCut: 0,
           wantCut: false,
           currentHeight: b.fullHeight,
@@ -7485,10 +7566,285 @@ export class Renderer3D {
         this._buildingCutMap.set(`${b.gx},${b.gy}`, rec);
       }
     }
+    this._initCrowFlock(state, wirePerchAnchors);
     this._fpvObstacles = [
       ...this._buildings,
       ...(Array.isArray(canopyObstacles) ? canopyObstacles : [])
     ];
+  }
+
+  /**
+   * Deterministic high-altitude crow flock perched on roof cornices / overhead wires or circling above rooftops.
+   * ZERO ground animals, ZERO per-frame allocations.
+   */
+  _initCrowFlock(state, wirePerchAnchors = []) {
+    const crows = this._crows;
+    if (!Array.isArray(crows)) return;
+    for (let i = 0; i < crows.length; i++) crows[i].active = false;
+    this._crowCount = 0;
+    const bldgs = this._buildings;
+    if (!Array.isArray(bldgs) || bldgs.length === 0) return;
+
+    const mapCx = ((state?.width || 14) * TILE_WORLD_SIZE) * 0.5;
+    const mapCz = ((state?.height || 12) * TILE_WORLD_SIZE) * 0.5;
+    let sumX = 0, sumZ = 0, maxRoofY = 1.8;
+    for (let i = 0; i < bldgs.length; i++) {
+      const b = bldgs[i];
+      sumX += b.wx;
+      sumZ += b.wz;
+      const ry = (b.wy || 0) + (b.fullHeight || 1.6);
+      if (ry > maxRoofY) maxRoofY = ry;
+    }
+    const urbanCx = bldgs.length > 0 ? sumX / bldgs.length : mapCx;
+    const urbanCz = bldgs.length > 0 ? sumZ / bldgs.length : mapCz;
+    const wires = Array.isArray(wirePerchAnchors) ? wirePerchAnchors : [];
+    const total = Math.min(crows.length, bldgs.length >= 6 ? 8 : 6);
+    const perchTotal = Math.min(4, Math.floor(total * 0.5));
+
+    for (let i = 0; i < total; i++) {
+      const c = crows[i];
+      c.active = true;
+      c.scareTimer = 0;
+      c.returnTimer = 0;
+      c.vx = 0;
+      c.vy = 0;
+      c.vz = 0;
+      c.pitch = 0;
+      c.roll = 0;
+      c.scale = 0.88 + (i % 3) * 0.10;
+      c.flapPhase = i * 1.47;
+
+      if (i < perchTotal) {
+        c.homeMode = 'perch';
+        c.mode = 'perch';
+        if (i < 2 && wires.length > 0) {
+          const w = wires[(i * 5 + 1) % wires.length];
+          c.homeX = w.x;
+          c.homeY = Math.max(1.55, w.y);
+          c.homeZ = w.z;
+          c.yaw = w.yaw || (i * 1.5);
+        } else {
+          const b = bldgs[(i * 7 + 3) % bldgs.length];
+          const edgeSignX = (i % 2 === 0) ? 1 : -1;
+          const edgeSignZ = ((i >> 1) % 2 === 0) ? 1 : -1;
+          c.homeX = b.wx + edgeSignX * 0.48;
+          c.homeY = (b.wy || 0) + Math.max(1.48, b.fullHeight || 1.6) + 0.05;
+          c.homeZ = b.wz + edgeSignZ * 0.36;
+          c.yaw = Math.atan2(-(urbanCz - c.homeZ), urbanCx - c.homeX);
+        }
+        c.x = c.homeX;
+        c.y = c.homeY;
+        c.z = c.homeZ;
+        c.orbitR = 3.2 + (i % 3) * 1.1;
+        c.orbitAng = i * 1.57;
+        c.orbitSpd = 0.38 + (i % 3) * 0.07;
+        c.orbitDir = (i % 2 === 0) ? 1 : -1;
+        c.flapFreq = 4.6;
+      } else {
+        const ci = i - perchTotal;
+        const bRef = bldgs[(ci * 9 + 2) % bldgs.length];
+        c.homeMode = 'circle';
+        c.mode = 'circle';
+        c.homeX = lerp(urbanCx, bRef.wx, 0.45);
+        c.homeZ = lerp(urbanCz, bRef.wz, 0.45);
+        c.homeY = maxRoofY + 2.15 + ci * 0.65;
+        c.orbitR = 3.4 + ci * 1.35;
+        c.orbitAng = ci * 1.62 + 0.4;
+        c.orbitSpd = 0.36 + (ci % 3) * 0.08;
+        c.orbitDir = (ci % 2 === 0) ? 1 : -1;
+        c.x = c.homeX + Math.cos(c.orbitAng) * c.orbitR;
+        c.y = c.homeY;
+        c.z = c.homeZ + Math.sin(c.orbitAng) * c.orbitR;
+        c.yaw = Math.atan2(-(Math.cos(c.orbitAng) * c.orbitDir), -Math.sin(c.orbitAng) * c.orbitDir);
+        c.flapFreq = 4.8 + (ci % 3) * 0.4;
+      }
+    }
+    this._crowCount = total;
+  }
+
+  /**
+   * Startle nearby perched & circling crows skyward into the mist on gunfire, RPG launch, or explosion!
+   */
+  scareCrows(wx, wz, radius = 15.0, intensity = 1.0) {
+    if (!this._crowCount || !Array.isArray(this._crows)) return 0;
+    const rad = Math.max(8.0, radius || 15.0);
+    const inten = clamp(intensity || 1.0, 0.6, 1.5);
+    let scared = 0;
+
+    const triggerCrow = (c, idx, dist) => {
+      const dx = c.x - wx;
+      const dz = c.z - wz;
+      const d = dist > 0.1 ? dist : 1.0;
+      const angJitter = ((idx * 1.37) % 1.0 - 0.5) * 0.72;
+      const baseAng = dist > 0.1 ? Math.atan2(dz, dx) : (idx * 0.92);
+      const outAng = baseAng + angJitter;
+      const horizSpd = (4.0 + (idx % 3) * 0.75) * inten;
+      c.mode = 'flee';
+      c.vx = Math.cos(outAng) * horizSpd;
+      c.vz = Math.sin(outAng) * horizSpd;
+      c.vy = (2.8 + (idx % 4) * 0.45) * inten;
+      c.scareTimer = 4.8 + (idx % 4) * 0.85;
+      c.returnTimer = 0;
+      c.flapFreq = 11.8 + (idx % 3) * 1.1;
+      c.yaw = Math.atan2(-c.vz, c.vx);
+      scared++;
+    };
+
+    for (let i = 0; i < this._crowCount; i++) {
+      const c = this._crows[i];
+      if (!c || !c.active) continue;
+      const dist = Math.hypot(c.x - wx, c.z - wz);
+      if (dist <= rad) {
+        triggerCrow(c, i, dist);
+      }
+    }
+    // Guarantee at least the 3 nearest crows visibly burst upward even on wide maps!
+    if (scared < Math.min(3, this._crowCount)) {
+      for (let pass = 0; pass < 3 && scared < Math.min(3, this._crowCount); pass++) {
+        let bestIdx = -1;
+        let bestD = Infinity;
+        for (let i = 0; i < this._crowCount; i++) {
+          const c = this._crows[i];
+          if (!c || !c.active || c.mode === 'flee') continue;
+          const d = Math.hypot(c.x - wx, c.z - wz);
+          if (d < bestD) { bestD = d; bestIdx = i; }
+        }
+        if (bestIdx >= 0) triggerCrow(this._crows[bestIdx], bestIdx, bestD);
+      }
+    }
+    if (scared > 0) {
+      this._crowScareCount = (this._crowScareCount || 0) + 1;
+      this._crowLastScareSec = this._crowTimeSec || 0;
+    }
+    return scared;
+  }
+
+  _updateAndRenderCrows(state, dtMs, timeSec, P, mvp) {
+    if (!this._crowCount || !this.cache || !P) return;
+    const bodyBuf = this.cache._map.get('crow:body');
+    const wingLBuf = this.cache._map.get('crow:wing_l');
+    const wingRBuf = this.cache._map.get('crow:wing_r');
+    if (!bodyBuf || !wingLBuf || !wingRBuf) return;
+
+    const dtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
+    this._crowTimeSec = timeSec || 0;
+    const gl = this.gl;
+    const bodyMat = this._crowBodyMat;
+    const wingLoc = this._crowWingLocal;
+    const wingWld = this._crowWingWorld;
+    gl.uniform1f(P.u.uEmissive, 0.0);
+
+    for (let i = 0; i < this._crowCount; i++) {
+      const c = this._crows[i];
+      if (!c || !c.active) continue;
+
+      let wingAngle = 0;
+      if (c.mode === 'perch') {
+        c.x = c.homeX;
+        c.y = c.homeY;
+        c.z = c.homeZ;
+        // Subtle twitchy raven head/body look-around on roof ledge or wire
+        const twitch = Math.sin(timeSec * 1.7 + i * 2.3) * Math.sin(timeSec * 0.55 + i);
+        c.yaw = Math.atan2(-(c.homeZ - 10), c.homeX - 10) + twitch * 0.55;
+        c.pitch = 0.08 + Math.max(0, Math.sin(timeSec * 2.4 + i * 1.9) - 0.72) * 0.45;
+        c.roll = 0;
+        // Folded wings with rare brief wing-shuffle
+        const shuf = Math.sin(timeSec * 0.7 + i * 2.9);
+        wingAngle = -0.82 + (shuf > 0.94 ? (shuf - 0.94) * 5.0 : 0);
+      } else if (c.mode === 'circle') {
+        c.orbitAng += c.orbitSpd * c.orbitDir * dtSec;
+        const nx = c.homeX + Math.cos(c.orbitAng) * c.orbitR;
+        const nz = c.homeZ + Math.sin(c.orbitAng) * c.orbitR;
+        const ny = c.homeY + Math.sin(timeSec * 0.75 + i * 1.8) * 0.42;
+        const dx = nx - c.x;
+        const dz = nz - c.z;
+        c.x = nx;
+        c.y = ny;
+        c.z = nz;
+        if (Math.hypot(dx, dz) > 0.0005) {
+          c.yaw = Math.atan2(-dz, dx);
+        }
+        c.pitch = Math.cos(timeSec * 0.75 + i * 1.8) * 0.08;
+        c.roll = c.orbitDir * 0.22;
+        // Natural glide-and-flap cycle (3 slow flaps followed by calm thermal glide!)
+        const glideCycle = ((timeSec * 0.32 + i * 0.27) % 1 + 1) % 1;
+        if (glideCycle < 0.46) {
+          c.flapPhase += dtSec * c.flapFreq * Math.PI * 2;
+          wingAngle = Math.sin(c.flapPhase) * 0.62;
+        } else {
+          wingAngle = damp(wingAngle, 0.14, 6.0, dtSec);
+        }
+      } else if (c.mode === 'flee') {
+        c.scareTimer -= dtSec;
+        // Burst steeply upward into misty canopy, then bank outward in panic
+        const climbTargetY = c.homeY + 6.8 + (i % 3) * 1.1;
+        c.vy = c.y < climbTargetY ? Math.max(1.2, c.vy * Math.exp(-0.55 * dtSec)) : damp(c.vy, 0.25, 2.2, dtSec);
+        c.x += c.vx * dtSec;
+        c.y += c.vy * dtSec;
+        c.z += c.vz * dtSec;
+        c.yaw = Math.atan2(-c.vz, c.vx);
+        c.pitch = clamp(Math.atan2(c.vy, Math.max(0.5, Math.hypot(c.vx, c.vz))), -0.35, 0.58);
+        c.roll = Math.sin(timeSec * 7.5 + i * 1.7) * 0.28;
+        c.flapPhase += dtSec * c.flapFreq * Math.PI * 2;
+        wingAngle = Math.sin(c.flapPhase) * 0.88;
+        if (c.scareTimer <= 0) {
+          c.mode = 'return';
+          c.returnTimer = 5.2 + (i % 3) * 0.9;
+          c.flapFreq = 5.6;
+        }
+      } else {
+        // 'return': smoothly descend from upper mist back to circling orbit or roof/wire perch
+        c.returnTimer -= dtSec;
+        const tx = c.homeMode === 'circle' ? (c.homeX + Math.cos(c.orbitAng) * c.orbitR) : c.homeX;
+        const tz = c.homeMode === 'circle' ? (c.homeZ + Math.sin(c.orbitAng) * c.orbitR) : c.homeZ;
+        const ty = c.homeY;
+        const dx = tx - c.x;
+        const dy = ty - c.y;
+        const dz = tz - c.z;
+        const dH = Math.hypot(dx, dz);
+        const spd = clamp(dH * 0.65, 1.4, 3.8);
+        if (dH > 0.15) {
+          c.x += (dx / dH) * Math.min(dH, spd * dtSec);
+          c.z += (dz / dH) * Math.min(dH, spd * dtSec);
+          c.yaw = Math.atan2(-dz, dx);
+        }
+        c.y = damp(c.y, ty, 0.85, dtSec);
+        c.pitch = clamp(dy * 0.12, -0.32, 0.25);
+        c.roll = 0.12 * c.orbitDir;
+        c.flapPhase += dtSec * c.flapFreq * Math.PI * 2;
+        wingAngle = Math.sin(c.flapPhase) * 0.52;
+        if (dH < 0.45 && Math.abs(c.y - ty) < 0.35 || c.returnTimer <= 0) {
+          c.mode = c.homeMode;
+          c.flapFreq = 4.8;
+        }
+      }
+
+      if (!frustumIntersectsSphere(this.camera.frustum, c.x, c.y, c.z, 0.9)) continue;
+      mat4TRS(c.x, c.y, c.z, c.roll, c.yaw, c.pitch, c.scale, c.scale, c.scale, bodyMat);
+      mat4Mul(this.camera.vpMat, bodyMat, mvp);
+      gl.uniformMatrix4fv(P.u.uModel, false, bodyMat);
+      gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+      this._bindPbrAttribs(P, bodyBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, bodyBuf.count);
+
+      // Left wing (hinged along X axis around shoulder at -Z)
+      mat4TRS(0, 0.01, -0.025, wingAngle, 0, 0, 1, 1, 1, wingLoc);
+      mat4Mul(bodyMat, wingLoc, wingWld);
+      mat4Mul(this.camera.vpMat, wingWld, mvp);
+      gl.uniformMatrix4fv(P.u.uModel, false, wingWld);
+      gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+      this._bindPbrAttribs(P, wingLBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, wingLBuf.count);
+
+      // Right wing (mirrored flap along +Z)
+      mat4TRS(0, 0.01, 0.025, -wingAngle, 0, 0, 1, 1, 1, wingLoc);
+      mat4Mul(bodyMat, wingLoc, wingWld);
+      mat4Mul(this.camera.vpMat, wingWld, mvp);
+      gl.uniformMatrix4fv(P.u.uModel, false, wingWld);
+      gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+      this._bindPbrAttribs(P, wingRBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, wingRBuf.count);
+    }
   }
 
   _ensureOverlayBuffer(state, uiState) {
@@ -8654,7 +9010,26 @@ export class Renderer3D {
       this._lastHoverFeedback = { x: hov.x, y: hov.y, kind: hoverKind };
       this._lastSquadCamAsphaltHoverCount = inSqCamOv ? 1 : 0;
 
-      if (hoverKind === 'hq') {
+      const isTallObstacleHov = Boolean(
+        inSqCamOv &&
+        hoverKind !== 'hq' &&
+        hovTileObj &&
+        (hovTileObj.type === 'building' || hovTileObj.type === 'urban_block' || hovTileObj.type === 'bunker' || hovTileObj.type === 'ruins')
+      );
+      if (isTallObstacleHov) {
+        // Restrained outer architectural sector contour strictly outside facade walls (fillAlpha=0 -> ZERO clipping triangles poking out of gray walls!)
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.022;
+        const isSolidBldg = hovTileObj.type === 'building' || hovTileObj.type === 'urban_block';
+        const outSz = isSolidBldg ? S * 1.035 : S * 0.96;
+        if (hoverKind === 'attack') {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, [0.80, 0.32, 0.22], 0, 0.0, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.040));
+        } else if (hoverKind === 'cover' || hoverKind === 'move' || hoverKind === 'swap') {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, [0.32, 0.64, 0.66], 0, 0.0, 0.56, isSteppeMap ? sampleOverlayYHigh : null, 0.038));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, [0.48, 0.54, 0.62], 1, 0.0, 0.42, isSteppeMap ? sampleOverlayYHigh : null, 0.034));
+          if (hoverKind === 'blocked') blockedHoverOutlineDrawn = true;
+        }
+      } else if (hoverKind === 'hq') {
         const hy = getAboveFogY(hov.x, hov.y, 0.16);
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.96, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
       } else if (hoverKind === 'swap') {
@@ -9589,6 +9964,11 @@ export class Renderer3D {
     this._losBoostedEnemyCount = 0;
     this._lastSquadFiringYellowTintMax = 0;
     this._lastFloatingObjectsCount = 0;
+    this._enemyIdleDiagUnitId = null;
+    let bestEnemyIdleDistSq = Infinity;
+    for (let ei = 0; ei < (this._enemyIdleDiag?.length || 0); ei++) {
+      this._enemyIdleDiag[ei].active = false;
+    }
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -10454,6 +10834,29 @@ export class Renderer3D {
         while (dTr < -Math.PI) dTr += Math.PI * 2;
         hullTurnRate = clamp(dTr * 1.6, -1, 1);
       }
+      const isEnemyIdleFoot = Boolean(
+        u.team === 'enemy' &&
+        isFootSquad &&
+        !march &&
+        !stagedPose &&
+        !panPose &&
+        !(soldierAction && soldierAction.kind)
+      );
+      let trackEnemyIdleDiag = false;
+      if (isEnemyIdleFoot && Array.isArray(this._enemyIdleDiag)) {
+        const exC = this.camera?.eyePos?.[0] ?? wx;
+        const ezC = this.camera?.eyePos?.[2] ?? wz;
+        const dSq = (wx - exC) * (wx - exC) + (wz - ezC) * (wz - ezC);
+        if (dSq < bestEnemyIdleDistSq) {
+          bestEnemyIdleDistSq = dSq;
+          this._enemyIdleDiagUnitId = u.uid;
+          trackEnemyIdleDiag = true;
+          for (let ei = 0; ei < this._enemyIdleDiag.length; ei++) {
+            this._enemyIdleDiag[ei].active = false;
+          }
+        }
+      }
+      const isBldgNow = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -10469,11 +10872,13 @@ export class Renderer3D {
         soldierAction,
         onBridge: isOnBridge,
         inCover: isInCover,
+        inBuilding: isBldgNow,
+        isEnemyIdle: isEnemyIdleFoot,
         coverBlend,
         entrenchBlend,
         squadAimDelta,
         squadAimAlign,
-        soldierDiagOut: isActiveSquadCamUnit ? this._squadSoldierDiag : null,
+        soldierDiagOut: isActiveSquadCamUnit ? this._squadSoldierDiag : (trackEnemyIdleDiag ? this._enemyIdleDiag : null),
         rootBaseYaw: baseYaw,
         rootScaleY: stanceScaleY,
         turnRate: hullTurnRate,
@@ -11234,7 +11639,18 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
 
-    // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal & Furnished Cutaway Interior (0 GC, 0 pop!)
+    // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal, Furnished Cutaway Interior & Spotted-Enemy Window Illumination (0 GC, 0 new shaders!)
+    const squadObsForWin = (isSquadCamCutActive && this._squadCam?.unitId != null)
+      ? (units.find((x) => x && x.alive && x.uid === this._squadCam.unitId) || sel)
+      : sel;
+    const strictWinLos = Boolean(
+      (isSquadCamCutActive || uiState?.inLabyrinthQuarter) &&
+      squadObsForWin &&
+      squadObsForWin.alive &&
+      squadObsForWin.team === 'player' &&
+      !revealAll
+    );
+    this._enemyWindowGlowCount = 0;
     gl.enable(gl.POLYGON_OFFSET_FILL);
     gl.polygonOffset(1.0, 1.5);
     for (let i = 0; i < this._buildings.length; i++) {
@@ -11242,6 +11658,25 @@ export class Renderer3D {
       const cutBuf = b.cutKey ? this.cache._map.get(b.cutKey) : null;
       const fullBuf = this.cache._map.get(b.key);
       if (!fullBuf && !cutBuf) continue;
+      // Strict valid detection check for enemy-occupied window illumination (ZERO X-ray of fogged/concealed enemies!)
+      let enemyGlowActive = false;
+      if (b.isEnterable && b.winGlowKey && !uiState.isPanorama) {
+        const occ = getUnitAt(state, b.gx, b.gy);
+        if (occ && occ.alive && occ.team === 'enemy' && occ.embarkedInId == null && !activeGhostUids.has(occ.uid)) {
+          const validDet = revealAll || Boolean(occ.spotted) || (fog?.[b.gy]?.[b.gx] === 0 && occ.concealedFor?.player !== true);
+          if (validDet) {
+            if (!strictWinLos || occ.spotted || this._hasDirectSquadLos(state, squadObsForWin, occ)) {
+              enemyGlowActive = true;
+            }
+          }
+        }
+      }
+      b.enemyWindowGlow = enemyGlowActive;
+      if (enemyGlowActive && this._enemyWindowGlowCount < this._enemyWindowGlowSlots.length) {
+        const sl = this._enemyWindowGlowSlots[this._enemyWindowGlowCount++];
+        sl.gx = b.gx;
+        sl.gy = b.gy;
+      }
       if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.wy + 1.2, b.wz, 2.8)) continue;
       mat4Mul(this.camera.vpMat, b.model, mvp);
       gl.uniformMatrix4fv(P.u.uModel, false, b.model);
@@ -11264,6 +11699,20 @@ export class Renderer3D {
         this._bindPbrAttribs(P, fullBuf);
         gl.drawArrays(gl.TRIANGLES, 0, fullBuf.count);
       }
+      // Atmospheric flickering amber/reddish interior window glow when a spotted enemy holds this building!
+      if (enemyGlowActive && b.currentCut < 0.72) {
+        const glowBuf = this.cache._map.get(b.winGlowKey);
+        if (glowBuf && glowBuf.count > 0) {
+          const sput = Math.sin(timeSec * 12.7 + b.gx * 2.3 + b.gy * 3.1) * Math.sin(timeSec * 4.1 + b.gx * 1.7);
+          const flick = sput < -0.62 ? 0.36 : (0.74 + 0.26 * Math.sin(timeSec * 5.4 + b.gx * 1.9 + b.gy));
+          const emLvl = (0.58 + 0.30 * flick) * (1.0 - b.currentCut);
+          gl.uniform1f(P.u.uEmissive, emLvl);
+          gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
+          this._bindPbrAttribs(P, glowBuf);
+          gl.drawArrays(gl.TRIANGLES, 0, glowBuf.count);
+          gl.uniform1f(P.u.uEmissive, 0.0);
+        }
+      }
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
@@ -11282,7 +11731,7 @@ export class Renderer3D {
 
     this._lastNeutralBeaconsDrawn = 0;
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
-    if (!flyStep.staged && !uiState.isPanorama && !isSquadCamCutActive && Array.isArray(state.grid)) {
+    if (!flyStep.staged && !uiState.isPanorama && !isSquadCamCutActive && !this.isSquadCamActive() && Array.isArray(state.grid)) {
       const drawnStrongholdKeys = this._scratchStrongholdKeys;
       drawnStrongholdKeys.clear();
       const resolveOccInfo = (gx, gy) => {
@@ -11471,6 +11920,8 @@ export class Renderer3D {
     this._updateAndRenderStreetLife(state, effDtMs, timeSec, P, mvp);
     // 5d+++. Persistent Battlefield Scars (facade blast marks & firing-position brass casings, <=48 ring cap, 0 GC!)
     this._renderBattleScars3D(state, P);
+    // 5d++++. Rooftop & Overhead-Wire Crow Flock with Gunshot/Explosion Scare Reaction (0 new shaders, 0 GC!)
+    this._updateAndRenderCrows(state, effDtMs, timeSec, P, mvp);
 
     // 5f. Draw Alpha-Cutout Crossed Branch-Card Frontline Trees & Riverbank Reeds (ZERO green cones!)
     if (foliageTerrain && foliageTerrain.count > 0 && this.textures?.foliageAtlas && sh.foliage) {
@@ -12136,11 +12587,36 @@ export class Renderer3D {
       const inten = fa.intensity * flick;
       pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
     }
-    // Priority 2.5: Occasional dim flickering emergency lights / warm window glints in dark SquadCam alleys (existing 4-slot budget!)
+    // Priority 2.5: Spotted-enemy building warm amber/reddish window glow + dim emergency lights in dark SquadCam alleys (existing 4-slot budget!)
     let emLights = 0;
     if (inSqLights && count < 4) {
       const ex = this.camera?.eyePos?.[0] ?? 0;
       const ez = this.camera?.eyePos?.[2] ?? 0;
+      // 2.5a. Prioritize 1 subtle warm amber-reddish facade bounce light on the nearest illuminated enemy-occupied building!
+      if (Array.isArray(this._buildings)) {
+        let bestEnemyB = null;
+        let bestEnemyDist = 15.5;
+        for (let bi = 0; bi < this._buildings.length; bi++) {
+          const b = this._buildings[bi];
+          if (!b || !b.enemyWindowGlow || b.currentCut >= 0.72) continue;
+          const dist = Math.hypot(b.wx - ex, b.wz - ez);
+          if (dist < bestEnemyDist) {
+            const ly = b.wy + Math.min(1.42, (b.fullHeight || 1.6) * 0.58);
+            if (frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 4.8)) {
+              bestEnemyDist = dist;
+              bestEnemyB = b;
+            }
+          }
+        }
+        if (bestEnemyB) {
+          const ly = bestEnemyB.wy + Math.min(1.42, (bestEnemyB.fullHeight || 1.6) * 0.58);
+          const sputter = Math.sin(timeSec * 12.7 + bestEnemyB.gx * 2.3 + bestEnemyB.gy * 3.1) * Math.sin(timeSec * 4.1 + bestEnemyB.gx * 1.7);
+          const flick = sputter < -0.62 ? 0.36 : (0.74 + 0.26 * Math.sin(timeSec * 5.4 + bestEnemyB.gx * 1.9));
+          const inten = 0.42 * flick * dimF;
+          pushLight(bestEnemyB.wx, ly, bestEnemyB.wz, 4.8, 0.96 * inten, 0.36 * inten, 0.12 * inten);
+          emLights++;
+        }
+      }
       // First check dim window/emergency anchors from _fireAnchors
       for (let i = 0; i < this._fireAnchors.length && count < 4 && emLights < 2; i++) {
         const fa = this._fireAnchors[i];

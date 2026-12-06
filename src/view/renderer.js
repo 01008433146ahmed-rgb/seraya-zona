@@ -6526,7 +6526,7 @@ export class Renderer {
               c.restore();
             }
 
-            if (isSel && !isEnemy) {
+            if (isSel && !isEnemy && !isSquadCamNow) {
               const bob = Math.sin(timeSec * 5.8) * 3.0;
               const cyCh = statusStackTopY - 11 + bob;
               c.beginPath();

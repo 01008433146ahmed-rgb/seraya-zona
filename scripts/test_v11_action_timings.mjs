@@ -638,6 +638,9 @@ try {
       }
     }
 
+    // Capture crow flock scare state right after live MG/Grenade/Smoke/RPG fire on Bakhmut Polygon!
+    const crowFireReaction = r3d.getSquadCamTelemetry().crows;
+
     // ── Check 10: Real Enemy-AI End-Turn Recovery in SquadCam on Bakhmut (0 gray wall clip, live squad framed!) ──
     let endTurnRecoveryReport = null;
     {
@@ -718,10 +721,10 @@ try {
 
     const idleArrows = r3d._orderRings?.filter?.((r) => r && r.kind === 'arrow')?.length || 0;
     const vboSubDataReady = Boolean(r3d.vfx?.getPerfStats?.()?.vboSubDataReady ?? true);
-    return { report, defendReport, offAxisCamReport, squadSwitchReport, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady };
+    return { report, defendReport, offAxisCamReport, squadSwitchReport, crowFireReaction, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady };
   });
 
-  const { report, defendReport, offAxisCamReport, squadSwitchReport, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
+  const { report, defendReport, offAxisCamReport, squadSwitchReport, crowFireReaction, endTurnRecoveryReport, maxSmokeSeen, idleArrows, vboSubDataReady } = results;
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
@@ -795,6 +798,14 @@ try {
     `squadSwitch: smart auto-facing check failed (${JSON.stringify(squadSwitchReport)})`
   );
   check(
+    crowFireReaction &&
+    crowFireReaction.count >= 6 &&
+    crowFireReaction.scareEventCount >= 1 &&
+    crowFireReaction.fleeingCount >= 3 &&
+    crowFireReaction.minAltitudeY >= 1.4,
+    `crows: gunshot/explosion takeoff check failed (${JSON.stringify(crowFireReaction)})`
+  );
+  check(
     endTurnRecoveryReport &&
     endTurnRecoveryReport.turnAfter > endTurnRecoveryReport.turnBefore &&
     endTurnRecoveryReport.squadCamActive === true &&
@@ -823,6 +834,7 @@ try {
     defend: defendReport,
     offAxisCam: offAxisCamReport,
     squadSwitch: squadSwitchReport,
+    crowFireReaction,
     endTurnRecovery: endTurnRecoveryReport,
     failures
   };

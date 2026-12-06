@@ -412,6 +412,9 @@ export class VfxSystem3D {
   }
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(x, z, heavy ? 16.0 : 12.0, heavy ? 1.0 : 0.78);
+    }
     const sc = heavy ? 1.24 : 0.72;
     // 1. Sharp blinding cross-star flash readable from overview camera height (0.115s)
     this._pushParticle({
@@ -577,6 +580,9 @@ export class VfxSystem3D {
 
   spawnExplosion(x, y, z, scale = 1.0, turretCookoff = false, opts = null) {
     const s = Math.max(0.6, scale) * (turretCookoff ? 1.25 : 1.0);
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(x, z, 18.0 + s * 4.0, Math.min(1.5, 0.95 * s));
+    }
     if (!opts?.skipScorch) {
       this.addGroundScorch(x, y, z, 1.18 * s, {
         crater: Boolean(opts?.crater || turretCookoff || s >= 0.85),

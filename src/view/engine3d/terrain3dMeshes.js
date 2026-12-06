@@ -335,12 +335,14 @@ function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint,
 
 // ── Detailed Soviet/Frontline Multi-Story Buildings (Deep Recessed Windows, Concrete Panels & Soot) ──
 
-function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors) {
+function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null) {
   const snow = weather === 'winter_frost';
   const deepDarkRoom = [0.025, 0.030, 0.038];
   const coldGlass = [0.06, 0.085, 0.11];
   const warmFire = [1.0, 0.50, 0.12];
   const warmRoom = [0.84, 0.46, 0.15];
+  const enemyGlowAmber = [0.98, 0.44, 0.13];
+  const enemyGlowRed = [0.92, 0.27, 0.09];
   const roofCol = snow ? [0.64, 0.67, 0.71] : [0.20, 0.21, 0.23];
   const frameCol = [0.24, 0.25, 0.26];
   const lintelCol = [0.30, 0.31, 0.32];
@@ -361,12 +363,17 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         const heat = isFireRoom ? 0.96 : 0.10;
         const ww = stepX * 0.58;
         const wh = stepY * 0.50;
+        const isEnemyGlowBay = Boolean(winGlowMb && fl <= 2 && ((fl * 3 + c + fireSeed) % 3 !== 2));
 
         for (const side of [1, -1]) {
           // Strict >= 0.036 m Z-separation from base wall plane to eliminate facade Z-fighting at all camera distances!
           const fz = z + side * (d * 0.5 + 0.036);
           // Deep dark interior void / cold dusk glass (0.016 thick -> back face stays >= 0.028 m clear of wall)
           mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isFireRoom ? 0.10 : isBroken ? 0.04 : 0.58, heat });
+          if (isEnemyGlowBay) {
+            const gCol = ((fl + c) % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
+            winGlowMb.addBox(x + ox, wy, fz + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.92 });
+          }
           // Protruding beveled concrete lintel & bottom sill casting clean soft depth around the opening!
           mb.addBeveledBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.065, 0.038, 0.058, lintelCol, 0.010, { spec: 0.14 });
           mb.addBeveledBox(x + ox, wy - wh * 0.54, fz + side * 0.034, ww + 0.075, 0.038, 0.066, frameCol, 0.010, { spec: 0.14 });
@@ -423,6 +430,10 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         for (const xSide of [1, -1]) {
           const fx = x + xSide * (w * 0.5 + 0.036);
           mb.addBox(fx, wy, z + oz, 0.016, sWh, sWw, deepDarkRoom, { spec: 0.06, heat: 0.10 });
+          if (winGlowMb && fl <= 2 && ((fl + c) % 2 === 0)) {
+            const gCol = (fl % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
+            winGlowMb.addBox(fx + xSide * 0.012, wy, z + oz, 0.008, sWh * 0.88, sWw * 0.88, gCol, { spec: 0.08, heat: 0.92 });
+          }
           // Complete 4-sided beveled window surround on side facades so street-corner SquadCam angles never show floating openings!
           mb.addBeveledBox(fx + xSide * 0.028, wy - sWh * 0.53, z + oz, 0.056, 0.036, sWw + 0.056, frameCol, 0.009, { spec: 0.14 });
           mb.addBeveledBox(fx + xSide * 0.026, wy + sWh * 0.53, z + oz, 0.052, 0.036, sWw + 0.056, lintelCol, 0.009, { spec: 0.14 });
@@ -503,6 +514,14 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     mb.addBox(cx, baseY + h + 0.09, cz, 0.62, 0.18, 0.96, shadeCol(wall, 0.88), { topCol: roofCol, spec: 0.17 });
     mb.addBox(cx - 0.22, baseY + 0.36, cz + d * 0.5 + 0.042, 0.54, 0.68, 0.032, deepDarkRoom, { spec: 0.06 });
     mb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.042, 0.48, 0.26, 0.032, coldGlass, { spec: 0.52 });
+    if (winGlowMb) {
+      winGlowMb.addBox(cx + 0.38, baseY + 0.74, cz + d * 0.5 + 0.062, 0.44, 0.22, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
+      winGlowMb.addBox(cx - 0.22, baseY + 0.46, cz + d * 0.5 + 0.062, 0.46, 0.34, 0.010, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+      winGlowMb.addBox(cx + 0.12, baseY + 0.74, cz - d * 0.5 - 0.048, 0.56, 0.24, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
+      for (const xSide of [1, -1]) {
+        winGlowMb.addBox(cx + xSide * (w * 0.5 + 0.046), baseY + 0.74, cz, 0.010, 0.24, 0.52, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+      }
+    }
     mb.addCylinder(cx + 0.58, baseY + h + 0.78, cz - 0.42, 0.11, 0.18, 1.68, 'y', 9, rust, { spec: 0.17, heat: 0.42 });
     mb.addCylinder(cx + 0.58, baseY + h + 1.38, cz - 0.42, 0.122, 0.128, 0.22, 'y', 9, [0.58, 0.20, 0.16], { spec: 0.16 });
     // No ambient smokestack black column on intact factories at match start
@@ -555,10 +574,12 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
  * used strictly for `scenarioId === 'free_battle'` (Open Sector steppe, ZERO extra samplers!).
  * Bakhmut urban multi-story apartment blocks remain untouched.
  */
-function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors) {
+function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null) {
   const snow = weather === 'winter_frost';
   const deepDarkRoom = [0.03, 0.035, 0.04];
   const coldGlass = [0.09, 0.12, 0.14];
+  const enemyGlowAmber = [0.98, 0.44, 0.13];
+  const enemyGlowRed = [0.92, 0.27, 0.09];
   const slateRoof = snow ? [0.66, 0.69, 0.72] : [0.27, 0.25, 0.23];
   const tileRoof = snow ? [0.66, 0.69, 0.72] : [0.38, 0.24, 0.18];
   const plaster = [0.56, 0.54, 0.47];
@@ -581,6 +602,10 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
         for (const side of [1, -1]) {
           const fz = z + side * (d * 0.5 + 0.036);
           mb.addBox(x + ox, wy, fz, ww, wh, 0.016, broken ? deepDarkRoom : coldGlass, { spec: broken ? 0.04 : 0.44 });
+          if (winGlowMb) {
+            const gCol = ((fl + c) % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
+            winGlowMb.addBox(x + ox, wy, fz + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.92 });
+          }
           // Wooden shutters & sill
           mb.addBox(x + ox, wy - wh * 0.56, fz + side * 0.024, ww + 0.05, 0.028, 0.045, wood, { spec: 0.10 });
           mb.addBox(x + ox - ww * 0.58, wy, fz + side * 0.020, 0.036, wh, 0.028, shadeCol(wood, 0.90), { spec: 0.10 });
@@ -628,6 +653,10 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
     });
     // Timber barn gate & side storage logs
     mb.addBox(cx + 0.32, baseY + 0.28, cz + d * 0.5 + 0.038, 0.42, 0.50, 0.025, wood, { spec: 0.10 });
+    if (winGlowMb) {
+      winGlowMb.addBox(cx - 0.32, baseY + 0.44, cz + d * 0.5 + 0.046, 0.32, 0.18, 0.008, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
+      winGlowMb.addBox(cx - 0.10, baseY + 0.44, cz - d * 0.5 - 0.046, 0.36, 0.18, 0.008, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+    }
     mb.addSandbagRow(cx - 0.66, baseY, cz + d * 0.5 + 0.12, cx - 0.16, cz + d * 0.5 + 0.12, 4, 2, sandbagCol, 0.034);
   } else {
     // 1-story L-shaped fortified farmstead with shed & wooden yard fence
@@ -1838,15 +1867,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
         const isEnterable = tType === 'building';
         const bMb = new MeshBuilder3D();
+        const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
         const bFires = [];
         if (isEnterable) {
           if (isOpenSector) {
-            const stInfo = addSteppeBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+            const stInfo = addSteppeBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb);
             if ((stInfo?.floors || 1) > maxBuildingFloorsObserved) {
               maxBuildingFloorsObserved = stInfo.floors || 1;
             }
           } else {
-            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires);
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb);
             const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
             if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
           }
@@ -1876,6 +1906,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
+          winGlowKey: winGlowMb ? `bldg_glow:${gx},${gy}` : null,
           tileType: tType,
           gx,
           gy,
@@ -1888,7 +1919,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           hasInteriorPartitions: isEnterable,
           isBlockedCourtyard: !isEnterable,
           data: bMb.build(),
-          cutawayData
+          cutawayData,
+          winGlowData: winGlowMb ? winGlowMb.build() : null
         });
       } else if (tType === 'ruins') {
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
@@ -2045,6 +2077,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Static overhead sagging dark cables/guy-wires between neighboring urban facades at 2nd-3rd floor height
   // (baked directly into `solid` terrain batch: 0 new shaders, 0 extra draw calls, 0 GC in render()!)
   let overheadWireCount = 0;
+  const wirePerchAnchors = [];
   if (!isOpenSector && buildings.length > 0) {
     const bldgByCoord = new Map();
     for (let bi = 0; bi < buildings.length; bi++) {
@@ -2074,6 +2107,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const pitch = Math.atan2(y1 - y0, Math.hypot(x1 - x0, z1 - z0));
         const wYaw = Math.atan2(-(z1 - z0), x1 - x0);
         solid.addCylinder(mx, my, mz, rad, rad, segLen + 0.015, 'x', 4, col, { rotY: wYaw, rotZ: pitch, spec: 0.14 });
+      }
+      if (wirePerchAnchors.length < 18 && Math.min(ay, by) - sag >= 1.25) {
+        wirePerchAnchors.push({
+          x: (ax + bx) * 0.5,
+          y: (ay + by) * 0.5 - sag + 0.04,
+          z: (az + bz) * 0.5,
+          yaw: Math.atan2(-(bz - az), bx - ax) + Math.PI * 0.5
+        });
       }
       overheadWireCount++;
     };
@@ -2145,6 +2186,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     sampleGroundY,
     buildings,
     canopyObstacles,
+    wirePerchAnchors,
     fireAnchors: [...ambientWisps, ...ambientGlows],
     terrainVisualMeta: {
       scenarioId: state.scenarioId || '',

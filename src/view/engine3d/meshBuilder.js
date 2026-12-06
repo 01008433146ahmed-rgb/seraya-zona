@@ -1125,25 +1125,53 @@ export class UnitRig3D {
           pitchLive += 0.20 * env;
         }
         // Grounded living-frame idle breathing (chest compression only, ZERO vertical boot bounce, 0 GC!)
+        // For enemy infantry (`anim.isEnemyIdle`), add expressive phase-staggered look-around, weapon-check & cover-peek cycles!
+        let idleLeanLat = 0;
         if (!sp.isSprinting && !(anim.soldierAction && anim.soldierAction.kind)) {
           const tSec = anim.timeSec || 0;
-          const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
-          const swayDamp = entrenchKWorld > 0.2 ? 0.25 : 1.0;
-          const breath = Math.sin(tSec * 1.85 + ph);
-          const shift = Math.sin(tSec * 0.68 + ph * 1.4);
-          const scan = Math.sin(tSec * 0.48 + ph * 0.9);
-          sValY *= 1.0 + breath * 0.008 * swayDamp;
-          rollLive += shift * 0.009 * swayDamp;
-          yawLive += scan * 0.026 * swayDamp;
-          pitchLive += breath * 0.007 * swayDamp;
+          const sIdx = n.soldierIdx || 0;
+          if (anim.isEnemyIdle) {
+            const ph = sIdx * 2.17 + (anim.seed || 1) * 1.37;
+            const cad = 0.86 + ((sIdx * 37 + (anim.seed || 1) * 13) % 7) * 0.045;
+            const swayDamp = entrenchKWorld > 0.2 ? 0.55 : 1.0;
+            const breath = Math.sin(tSec * 2.05 * cad + ph);
+            const shift = Math.sin(tSec * 0.82 * cad + ph * 1.3);
+            const rawScan = Math.sin(tSec * 0.62 * cad + ph * 0.91);
+            const scan = rawScan * (0.65 + 0.35 * rawScan * rawScan);
+            const chkU = (((tSec * cad * 0.135 + ph * 0.19) % 1) + 1) % 1;
+            const chkEnv = chkU < 0.18 ? Math.sin((chkU / 0.18) * Math.PI) : 0;
+            const peekU = (((tSec * cad * 0.165 + ph * 0.31) % 1) + 1) % 1;
+            const peekEnv = peekU < 0.28 ? Math.sin((peekU / 0.28) * Math.PI) : 0;
+            const peekSide = (sIdx % 2 === 0) ? 1 : -1;
+            const peekMul = (anim.inCover || anim.inBuilding) ? 1.0 : 0.48;
+            sValY *= 1.0 + (breath * 0.016 + peekEnv * 0.030 * peekMul) * swayDamp;
+            rollLive += (shift * 0.026 - chkEnv * 0.052 + peekSide * peekEnv * 0.046 * peekMul) * swayDamp;
+            yawLive += (scan * 0.24 - chkEnv * 0.085 + peekSide * peekEnv * 0.14 * peekMul) * swayDamp;
+            pitchLive += (breath * 0.012 + chkEnv * 0.082) * swayDamp;
+            idleLeanLat = (shift * 0.014 + peekSide * peekEnv * 0.062 * peekMul) * swayDamp;
+          } else {
+            const ph = sIdx * 1.63 + (anim.seed || 1) * 0.71;
+            const swayDamp = entrenchKWorld > 0.2 ? 0.25 : 1.0;
+            const breath = Math.sin(tSec * 1.85 + ph);
+            const shift = Math.sin(tSec * 0.68 + ph * 1.4);
+            const scan = Math.sin(tSec * 0.48 + ph * 0.9);
+            sValY *= 1.0 + breath * 0.008 * swayDamp;
+            rollLive += shift * 0.009 * swayDamp;
+            yawLive += scan * 0.026 * swayDamp;
+            pitchLive += breath * 0.007 * swayDamp;
+          }
         }
+        const latX = idleLeanLat !== 0 ? Math.sin(yawLive) * idleLeanLat : 0;
+        const latZ = idleLeanLat !== 0 ? Math.cos(yawLive) * idleLeanLat : 0;
         if (anim.soldierDiagOut && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierDiagOut.length) {
           const d = anim.soldierDiagOut[n.soldierIdx];
           d.active = !sp.hidden;
           d.worldYaw = yawLive;
           d.scY = sValY;
+          d.leanLat = idleLeanLat;
+          d.pitchZ = pitchLive;
         }
-        const wMat = mat4TRS(sp.wx, wyLive, sp.wz, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
+        const wMat = mat4TRS(sp.wx + latX, wyLive, sp.wz + latZ, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
       }
@@ -1170,21 +1198,46 @@ export class UnitRig3D {
       }
 
       // Grounded living-frame idle breathing & subtle sector scan for local-space foot soldiers (ZERO boot hop, 0 GC!)
+      // Enemy infantry (`anim.isEnemyIdle`) run a richer phase-staggered scan + weapon-check + cover/window-peek loop!
+      let localIdleLeanZ = 0;
       if (
         isSoldierNode &&
         !anim.isMoving &&
         !(anim.soldierAction && anim.soldierAction.kind)
       ) {
         const tSec = anim.timeSec || 0;
-        const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
-        const swayDamp = (entrenchK > 0.2 || (anim.squadAimAlign || 0) > 0.4) ? 0.22 : 1.0;
-        const breath = Math.sin(tSec * 1.85 + ph);
-        const shift = Math.sin(tSec * 0.68 + ph * 1.4);
-        const scan = Math.sin(tSec * 0.48 + ph * 0.9);
-        scY *= 1.0 + breath * 0.008 * swayDamp;
-        rx += shift * 0.009 * swayDamp;
-        ry += scan * 0.026 * swayDamp;
-        rz += breath * 0.007 * swayDamp;
+        const sIdx = n.soldierIdx || 0;
+        if (anim.isEnemyIdle) {
+          const ph = sIdx * 2.17 + (anim.seed || 1) * 1.37;
+          const cad = 0.86 + ((sIdx * 37 + (anim.seed || 1) * 13) % 7) * 0.045;
+          const swayDamp = entrenchK > 0.2 ? 0.55 : 1.0;
+          const breath = Math.sin(tSec * 2.05 * cad + ph);
+          const shift = Math.sin(tSec * 0.82 * cad + ph * 1.3);
+          const rawScan = Math.sin(tSec * 0.62 * cad + ph * 0.91);
+          const scan = rawScan * (0.65 + 0.35 * rawScan * rawScan);
+          const chkU = (((tSec * cad * 0.135 + ph * 0.19) % 1) + 1) % 1;
+          const chkEnv = chkU < 0.18 ? Math.sin((chkU / 0.18) * Math.PI) : 0;
+          const peekU = (((tSec * cad * 0.165 + ph * 0.31) % 1) + 1) % 1;
+          const peekEnv = peekU < 0.28 ? Math.sin((peekU / 0.28) * Math.PI) : 0;
+          const peekSide = (sIdx % 2 === 0) ? 1 : -1;
+          const peekMul = (anim.inCover || anim.inBuilding) ? 1.0 : 0.48;
+          scY *= 1.0 + (breath * 0.016 + peekEnv * 0.030 * peekMul) * swayDamp;
+          rx += (shift * 0.026 - chkEnv * 0.052 + peekSide * peekEnv * 0.046 * peekMul) * swayDamp;
+          ry += (scan * 0.24 - chkEnv * 0.085 + peekSide * peekEnv * 0.14 * peekMul) * swayDamp;
+          rz += (breath * 0.012 + chkEnv * 0.082) * swayDamp;
+          localIdleLeanZ = (shift * 0.014 + peekSide * peekEnv * 0.062 * peekMul) * swayDamp;
+          tz += localIdleLeanZ;
+        } else {
+          const ph = sIdx * 1.63 + (anim.seed || 1) * 0.71;
+          const swayDamp = (entrenchK > 0.2 || (anim.squadAimAlign || 0) > 0.4) ? 0.22 : 1.0;
+          const breath = Math.sin(tSec * 1.85 + ph);
+          const shift = Math.sin(tSec * 0.68 + ph * 1.4);
+          const scan = Math.sin(tSec * 0.48 + ph * 0.9);
+          scY *= 1.0 + breath * 0.008 * swayDamp;
+          rx += shift * 0.009 * swayDamp;
+          ry += scan * 0.026 * swayDamp;
+          rz += breath * 0.007 * swayDamp;
+        }
       }
 
       // Grounded, weighted tactical combat animations (throw / flinch / burst / launch / lunge / swap)
@@ -1536,6 +1589,8 @@ export class UnitRig3D {
         d.active = true;
         d.worldYaw = (anim.rootBaseYaw || 0) + ry;
         d.scY = (anim.rootScaleY || 1.0) * sc * scY;
+        d.leanLat = localIdleLeanZ;
+        d.pitchZ = rz;
       }
 
       mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc * scY, sc, tmpLocal);
@@ -1605,4 +1660,38 @@ export class MeshGpuCache {
     }
     this._map.clear();
   }
+}
+
+/**
+ * Lightweight procedural crow silhouette meshes (matte charcoal body + hinged L/R wing blades).
+ * Baked once at WebGL init; reuses existing PBR shader pass (0 new shaders, 0 new samplers, 0 GC in render()!).
+ */
+export function buildCrowMeshes3D() {
+  const featherDark = [0.048, 0.050, 0.060];
+  const featherTip = [0.072, 0.074, 0.086];
+  const beakCol = [0.115, 0.105, 0.095];
+
+  const bodyMb = new MeshBuilder3D();
+  // Streamlined torso (+X forward)
+  bodyMb.addBox(0.0, 0.0, 0.0, 0.22, 0.085, 0.088, featherDark, { taperTopX: 0.72, taperTopZ: 0.78, spec: 0.08 });
+  // Head & pointed beak (+X)
+  bodyMb.addBox(0.13, 0.028, 0.0, 0.082, 0.068, 0.064, featherDark, { taperTopX: 0.80, spec: 0.09 });
+  bodyMb.addBox(0.20, 0.022, 0.0, 0.078, 0.028, 0.024, beakCol, { taperTopX: 0.25, taperTopZ: 0.30, spec: 0.14 });
+  // Fanned wedge tail (-X)
+  bodyMb.addBox(-0.17, -0.008, 0.0, 0.14, 0.016, 0.11, featherTip, { taperTopX: 0.85, spec: 0.07 });
+
+  const buildWing = (sideSign) => {
+    const wMb = new MeshBuilder3D();
+    // Inner arm extending from shoulder hinge (0,0,0) along ±Z
+    wMb.addBox(0.01, 0.0, sideSign * 0.11, 0.135, 0.016, 0.22, featherDark, { spec: 0.07 });
+    // Swept outer primary feather tip
+    wMb.addBox(-0.025, -0.004, sideSign * 0.28, 0.095, 0.012, 0.18, featherTip, { taperTopZ: 0.45, spec: 0.06 });
+    return wMb.build();
+  };
+
+  return {
+    body: bodyMb.build(),
+    wingL: buildWing(-1),
+    wingR: buildWing(1)
+  };
 }
