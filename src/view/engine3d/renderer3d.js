@@ -2314,17 +2314,19 @@ export class Renderer3D {
     const wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
 
     // Tier 1: Direct rear over-the-shoulder ray
+    const isUserOrbitSector = Boolean(this._squadCam && (this._squadCam.orbitSector || 0) !== 0);
     const direct = this._resolveSquadCamWallCollision(
       state, ux, baseRefY, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
     );
-    direct.mode = direct.hit ? 'pull_mild' : 'clear';
+    direct.mode = direct.hit ? (isUserOrbitSector ? 'orbit_pull' : 'pull_mild') : 'clear';
     direct.azDeg = 0;
 
     let chosen = direct;
 
-    // Tier 2: When direct rear ray hits a building too close (< 0.45), sweep side-street & doorway
-    // azimuths (±35°..±86°) and pick the open corridor with the greatest clear space at shoulder height.
-    if (direct.frac < 0.45) {
+    // Tier 2: When NOT in an explicit 90° user-locked orbit sector and direct rear ray hits a building too close (< 0.45),
+    // sweep side-street & doorway azimuths (±35°..±86°). In explicit 90° orbit sectors, pull strictly along radial ray
+    // so anti-clipping NEVER deflects or bounces the camera back into the original street angle!
+    if (!isUserOrbitSector && direct.frac < 0.45) {
       const best = this._scratchWallBest;
       best.x = direct.x;
       best.y = direct.y;
@@ -2466,10 +2468,10 @@ export class Renderer3D {
       ? Math.min(maxSafeLookFwd, 1.45)
       : maxSafeLookFwd;
     // Align look axis with actual camera-to-unit sightline during side_street/pull wall avoidance
-    // so the selected squad NEVER drifts toward the bottom HUD bar when sweeping around corners/garrisons!
+    // ONLY when not in an explicit user-locked 90° orbit sector (in 90° orbit, lock aim strictly to requested direction!)
     let aimDirX = fwdX;
     let aimDirZ = fwdZ;
-    if (eyeHorizDist > 0.45 && (chosen.mode === 'side_street' || chosen.mode === 'pull_mild' || chosen.mode === 'roof_overlook')) {
+    if (!isUserOrbitSector && eyeHorizDist > 0.45 && (chosen.mode === 'side_street' || chosen.mode === 'pull_mild' || chosen.mode === 'roof_overlook')) {
       const toUnitX = (ux - chosen.x) / eyeHorizDist;
       const toUnitZ = (uz - chosen.z) / eyeHorizDist;
       const blendW = chosen.mode === 'side_street' ? 0.78 : 0.55;
@@ -2624,6 +2626,7 @@ export class Renderer3D {
         this._squadCam.switchElapsedMs = 0;
         this._squadCam.switchDurationMs = swDurMs;
         this._squadCam.curForwardYaw = initYaw;
+        this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
         this._squadCam.orbitHoldDir = 0;
         this._squadCam.lastSideSign = colSw.sideSign || 0;
@@ -2643,6 +2646,7 @@ export class Renderer3D {
         }
       } else if (switchedUnit) {
         this._squadCam._unitSwitchJump = true;
+        this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
       }
       if (this._squadCam.phase === 'exiting') {
@@ -2667,6 +2671,7 @@ export class Renderer3D {
         this._squadCam.curLookY = this._scratchSquadLook[1];
         this._squadCam.curLookZ = this._scratchSquadLook[2];
         this._squadCam.curForwardYaw = initYaw;
+        this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
         this._squadCam._unitSwitchJump = false;
         this._squadCam.wallPullFrac = colRe.frac;
@@ -2724,6 +2729,7 @@ export class Renderer3D {
       curLookY: this._scratchSquadLook[1],
       curLookZ: this._scratchSquadLook[2],
       curForwardYaw: initYaw,
+      orbitSector: 0,
       yawOffset: 0,
       orbitHoldDir: 0,
       zoomOffset: 0,
@@ -2756,8 +2762,8 @@ export class Renderer3D {
   }
 
   /**
-   * 360-degree manual horizontal orbit around the selected squad while in Squad Cam / Immersion Mode.
-   * Normalizes yawOffset smoothly into (-π, π] so full 360° sweeps across ±π never jump or clip.
+   * Discrete 4-way 90° horizontal orbit around the selected squad in Squad Cam (0° / 90° / 180° / 270°).
+   * Locks cleanly to exact cardinal 90° sectors without hold-spin drift or wall-bounce snaps.
    * Leaves saved tactical camera untouched so exiting always restores with maxDrift === 0.
    */
   adjustSquadCamOrbit(deltaYaw, deltaPitch = 0) {
@@ -2766,10 +2772,18 @@ export class Renderer3D {
     const dy = Number(deltaYaw) || 0;
     const dp = Number(deltaPitch) || 0;
     if (dy !== 0) {
-      let nextOff = (sc.yawOffset || 0) + dy;
-      while (nextOff > Math.PI) nextOff -= Math.PI * 2;
-      while (nextOff <= -Math.PI) nextOff += Math.PI * 2;
-      sc.yawOffset = nextOff;
+      const magSteps = Math.max(1, Math.round(Math.abs(dy) / (Math.PI * 0.5)));
+      const dir = dy > 0 ? 1 : -1;
+      const nextSector = (((sc.orbitSector || 0) + dir * magSteps) % 4 + 4) % 4;
+      sc.orbitSector = nextSector;
+      sc.yawOffset = nextSector === 0
+        ? 0
+        : nextSector === 1
+          ? Math.PI * 0.5
+          : nextSector === 2
+            ? Math.PI
+            : -Math.PI * 0.5;
+      sc.orbitHoldDir = 0;
       sc.switchDurationMs = 0;
     }
     if (dp !== 0) {
@@ -2779,26 +2793,26 @@ export class Renderer3D {
   }
 
   /**
-   * Continuous smooth 360° yaw rotation while holding Q/E or dock orbit buttons (-1 left, +1 right, 0 stop).
+   * Hold-spin intentionally disabled in favor of crisp locked 90° cardinal steps (zero jitter/overshoot).
    */
-  setSquadCamOrbitHold(dir = 0) {
+  setSquadCamOrbitHold(_dir = 0) {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
-    const d = dir > 0 ? 1 : dir < 0 ? -1 : 0;
-    sc.orbitHoldDir = d;
-    if (d !== 0) sc.switchDurationMs = 0;
+    sc.orbitHoldDir = 0;
     return true;
   }
 
   /**
-   * Smoothly return Squad Cam orbit offset back behind the squad's shoulders (yawOffset -> 0).
+   * Smoothly return Squad Cam orbit offset back behind the squad's shoulders (sector 0 / 0°).
    */
   resetSquadCamOrbit() {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
+    sc.orbitSector = 0;
     sc.yawOffset = 0;
     sc.orbitHoldDir = 0;
     sc.zoomOffset = 0;
+    sc.lastSideSign = 0;
     return true;
   }
 
@@ -2972,6 +2986,7 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     if ((sc.shotHoldMs || 0) <= 0 && sel && sel.alive && sel.team === 'player' && sel.uid !== sc.unitId) {
       sc.unitId = sel.uid;
+      sc.orbitSector = 0;
       sc.yawOffset = 0;
       sc._unitSwitchJump = true;
     }
@@ -2985,12 +3000,7 @@ export class Renderer3D {
       return this._updateSquadCam(state, uiState, 0);
     }
 
-    if (sc.orbitHoldDir) {
-      let nextOff = (sc.yawOffset || 0) + sc.orbitHoldDir * 1.85 * dtSec;
-      while (nextOff > Math.PI) nextOff -= Math.PI * 2;
-      while (nextOff <= -Math.PI) nextOff += Math.PI * 2;
-      sc.yawOffset = nextOff;
-    }
+    sc.orbitHoldDir = 0;
     const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState) + (sc.yawOffset || 0);
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
@@ -3408,8 +3418,10 @@ export class Renderer3D {
       wallPullFrac: sc.wallPullFrac,
       wallMode: sc.wallMode || 'clear',
       zoomOffset: sc.zoomOffset || 0,
+      orbitSector: sc.orbitSector || 0,
       squadOrbitYawOffset: +(sc.yawOffset || 0).toFixed(4),
-      orbitDeg: Math.round(((sc.yawOffset || 0) * 180) / Math.PI),
+      orbitDeg: ((sc.orbitSector || 0) * 90) % 360,
+      actualViewYawDeg: Math.round((Math.atan2(-(sc.curLookZ - ez), sc.curLookX - ex) * 180) / Math.PI),
       roofCeilingY: sc.roofCeilingY || 7.2,
       cutawayCount: squadCamCutawayCount,
       wallAzimuthDeg: sc.wallAzimuthDeg || 0,
@@ -3807,6 +3819,7 @@ export class Renderer3D {
   startUnitMarch3D(unit, path, chassis = 'foot', state = null, opts = {}) {
     if (!unit || !Array.isArray(path) || path.length < 2) return null;
     if (this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
+      this._squadCam.orbitSector = 0;
       this._squadCam.yawOffset = 0;
       this._squadCam.orbitHoldDir = 0;
     }
