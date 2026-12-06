@@ -1994,11 +1994,42 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addAsphaltShellScar3D(solid, sx, sampleGroundY(sx, sz) + 0.042, sz, rng);
         }
 
-        // Reflective rainwater puddle on wet asphalt
+        // Deterministic underfoot asphalt cracks & concrete thermal seams (below markings/craters, 0 visual noise!)
+        const crackHash = (gx * 19 + gy * 31 + rngBase) >>> 0;
+        if (crackHash % 3 !== 0) {
+          solid.addGroundCracks3D(cx, cz, sampleGroundY, 0.081, crackHash, 0.72, false);
+        }
+
+        // Curbside crushed gravel, chipped concrete & broken brick scatter along walls, curbs & ruins
+        if (nearUrban) {
+          if (isType(gx - 1, gy, ['building', 'urban_block', 'ruins'])) {
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x11, 5, -1, 0, 0.76, 0.42);
+          }
+          if (isType(gx + 1, gy, ['building', 'urban_block', 'ruins'])) {
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x23, 5, 1, 0, 0.76, 0.42);
+          }
+          if (isType(gx, gy - 1, ['building', 'urban_block', 'ruins'])) {
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x37, 5, 0, -1, 0.76, 0.42);
+          }
+          if (isType(gx, gy + 1, ['building', 'urban_block', 'ruins'])) {
+            solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x4b, 5, 0, 1, 0.76, 0.42);
+          }
+        }
+
+        // Rare dark reflective rainwater puddles on wet asphalt (organic 2-lobe pool catching muted streetlamp reflections!)
         if ((gx * 3 + gy * 5) % 4 === 0) {
-          const px = cx + (rng() - 0.5) * 0.55;
-          const pz = cz + (rng() - 0.5) * 0.45;
-          solid.addCylinder(px, sampleGroundY(px, pz) + 0.088, pz, 0.25 + rng() * 0.14, 0.27 + rng() * 0.14, 0.010, 'y', 10, [0.12, 0.16, 0.20], { spec: 0.96, heat: 0.05 });
+          const px = cx + (rng() - 0.5) * 0.52;
+          const pz = cz + (rng() - 0.5) * 0.44;
+          const pyP = sampleGroundY(px, pz) + 0.084;
+          const rMain = 0.24 + rng() * 0.14;
+          const puddleDark = [0.082, 0.102, 0.126];
+          solid.addCylinder(px, pyP, pz, rMain, rMain + 0.02, 0.008, 'y', 10, puddleDark, { spec: 0.96, heat: 0.04 });
+          // Secondary offset lobe for natural irregular puddle contour
+          const lAng = rng() * Math.PI * 2;
+          const lx = px + Math.cos(lAng) * (rMain * 0.62);
+          const lz = pz + Math.sin(lAng) * (rMain * 0.62);
+          const rSub = rMain * (0.58 + rng() * 0.20);
+          solid.addCylinder(lx, sampleGroundY(lx, lz) + 0.083, lz, rSub, rSub + 0.015, 0.008, 'y', 8, puddleDark, { spec: 0.96, heat: 0.04 });
         }
 
         // Unique Frontline Checkpoints & Quarter Landmarks at intersections, bridgeheads & urban street entrances
@@ -2125,6 +2156,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         // RC4.5 Obstacle Clarity (all maps incl. Bakhmut): concrete slab rubble barricade & anti-tank FBS block
         solid.addBox(cx + 0.36, groundY + 0.24, cz - 0.32, 0.72, 0.44, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
         addFbsBlock3D(solid, cx - 0.42, groundY, cz + 0.44, 0.22);
+        // Perimeter crushed concrete & broken brick apron grounding ruins into neighboring streets/courtyards
+        const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 6, 1, 0, 0.80, 0.55);
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed ^ 0x5d, 6, 0, 1, 0.80, 0.55);
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
         addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
@@ -2194,6 +2229,28 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
       } else if (tType === 'grass') {
+        if (!isOpenSector) {
+          const adjWallL = isType(gx - 1, gy, ['building', 'urban_block', 'ruins']);
+          const adjWallR = isType(gx + 1, gy, ['building', 'urban_block', 'ruins']);
+          const adjWallU = isType(gx, gy - 1, ['building', 'urban_block', 'ruins']);
+          const adjWallD = isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
+          const isUrbanYard = adjWallL || adjWallR || adjWallU || adjWallD;
+          if (isUrbanYard) {
+            const yardSeed = (gx * 23 + gy * 37 + rngBase) >>> 0;
+            // Cracked Soviet courtyard concrete slab seams + wall-edge rubble/brick grit
+            solid.addGroundCracks3D(cx, cz, sampleGroundY, 0.022, yardSeed, 0.76, true);
+            if (adjWallL) solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, yardSeed ^ 0x13, 5, -1, 0, 0.74, 0.46);
+            if (adjWallR) solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, yardSeed ^ 0x29, 5, 1, 0, 0.74, 0.46);
+            if (adjWallU) solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, yardSeed ^ 0x3b, 5, 0, -1, 0.74, 0.46);
+            if (adjWallD) solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, yardSeed ^ 0x4f, 5, 0, 1, 0.74, 0.46);
+            if ((yardSeed % 7) === 0) {
+              const px = cx + (rng() - 0.5) * 0.48;
+              const pz = cz + (rng() - 0.5) * 0.48;
+              const rYard = 0.20 + rng() * 0.11;
+              solid.addCylinder(px, sampleGroundY(px, pz) + 0.024, pz, rYard, rYard + 0.02, 0.008, 'y', 8, [0.080, 0.100, 0.122], { spec: 0.95, heat: 0.04 });
+            }
+          }
+        }
         if (isOpenSector && elev >= 2 && (gx + gy) % 2 === 0) {
           // Subtle limestone ridge outcrop on elevated steppe crests so elevation folds read cleanly
           const rx = cx + (rng() - 0.5) * 0.70;
