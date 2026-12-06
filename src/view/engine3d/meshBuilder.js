@@ -1150,6 +1150,124 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Welded steel anti-tank Czech hedgehog (3 orthogonal rusty I-beam rails + central gusset + ground feet).
+   * Strictly seated at y (0 floating objects, 0 GC in render() — static terrain batch).
+   */
+  addAntiTankHedgehog3D(x, y, z, yaw = 0, scale = 1.0) {
+    const steel = [0.21, 0.165, 0.145];
+    const rust = [0.29, 0.175, 0.125];
+    const cy = y + 0.19 * scale;
+    const len = 0.48 * scale;
+    const thick = 0.052 * scale;
+    this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 0.18, spec: 0.24 });
+    this.addBox(x, cy, z, len, thick, thick, rust,  { rotZ: -0.74, rotY: yaw + 1.23, spec: 0.20 });
+    this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 2.28, spec: 0.24 });
+    // Central welded steel gusset collar
+    this.addBeveledBox(x, cy, z, 0.10 * scale, 0.10 * scale, 0.10 * scale, rust, 0.012 * scale, { rotY: yaw, spec: 0.22 });
+  }
+
+  /**
+   * Row of reinforced concrete anti-tank pyramids ("зубы дракона") with rebar lifting loops & ground skirt.
+   */
+  addDragonToothRow3D(x0, z0, x1, z1, sampleY, count = 3) {
+    const conc = [0.35, 0.355, 0.34];
+    const concDark = [0.26, 0.265, 0.255];
+    const iron = [0.20, 0.16, 0.14];
+    const n = Math.max(2, Math.min(5, count | 0));
+    const yaw = Math.atan2(-(z1 - z0), x1 - x0);
+    for (let i = 0; i < n; i++) {
+      const u = n === 1 ? 0.5 : i / (n - 1);
+      const px = x0 + (x1 - x0) * u;
+      const pz = z0 + (z1 - z0) * u;
+      const py = sampleY(px, pz);
+      // Tapered concrete pyramid firmly embedded in ground
+      this.addBox(px, py + 0.135, pz, 0.23, 0.27, 0.23, (i & 1) ? conc : concDark, {
+        taperTopX: 0.26,
+        taperTopZ: 0.26,
+        rotY: yaw + ((i & 1) ? 0.06 : -0.06),
+        spec: 0.14
+      });
+      // Top steel rebar lifting eye
+      this.addBox(px, py + 0.275, pz, 0.036, 0.026, 0.014, iron, { rotY: yaw, spec: 0.28 });
+    }
+  }
+
+  /**
+   * Coiled steel concertina barbed wire on driven steel stakes (slim dark metal, zero doorway/camera clip).
+   */
+  addConcertinaWire3D(x0, z0, x1, z1, sampleY, coils = 5) {
+    const dx = x1 - x0;
+    const dz = z1 - z0;
+    const len = Math.hypot(dx, dz);
+    if (len < 0.18) return;
+    const ux = dx / len;
+    const uz = dz / len;
+    const px = -uz;
+    const pz = ux;
+    const stakeCol = [0.18, 0.16, 0.14];
+    const wireCol = [0.16, 0.175, 0.195];
+
+    // 3 driven steel fence stakes
+    for (const u of [0.0, 0.5, 1.0]) {
+      const sx = x0 + dx * u;
+      const sz = z0 + dz * u;
+      const sy = sampleY(sx, sz);
+      this.addCylinder(sx, sy + 0.15, sz, 0.013, 0.015, 0.30, 'y', 5, stakeCol, { spec: 0.24 });
+    }
+    // Spiral concertina hoops approximated by crisp 5-segment closed loops tilted alternately
+    const n = Math.max(3, Math.min(8, coils | 0));
+    const r = 0.115;
+    const segs = 5;
+    for (let ci = 0; ci < n; ci++) {
+      const u = (ci + 0.5) / n;
+      const cx = x0 + dx * u;
+      const cz = z0 + dz * u;
+      const cy = sampleY(cx, cz) + r + 0.03;
+      const tilt = (ci % 2 === 0 ? 0.32 : -0.32);
+      for (let s = 0; s < segs; s++) {
+        const a0 = (s / segs) * Math.PI * 2;
+        const a1 = ((s + 1) / segs) * Math.PI * 2;
+        const p0 = [
+          cx + px * Math.cos(a0) * r + ux * Math.sin(a0) * r * tilt,
+          cy + Math.sin(a0) * r,
+          cz + pz * Math.cos(a0) * r + uz * Math.sin(a0) * r * tilt
+        ];
+        const p1 = [
+          cx + px * Math.cos(a1) * r + ux * Math.sin(a1) * r * tilt,
+          cy + Math.sin(a1) * r,
+          cz + pz * Math.cos(a1) * r + uz * Math.sin(a1) * r * tilt
+        ];
+        this.addSmoothCapsule(p0, p1, 0.0075, 0.0075, 4, wireCol, { spec: 0.38 });
+      }
+    }
+  }
+
+  /**
+   * Compact reinforced curb barricade (FBS concrete block + 2-tier stacked sandbags + rear brace).
+   * Low height (<= 0.42m) so SquadCam never clips and doorways remain 100% unobstructed!
+   */
+  addReinforcedBarricade3D(cx, cz, sampleY, yaw = 0) {
+    const conc = [0.36, 0.365, 0.35];
+    const bagCol = [0.34, 0.31, 0.25];
+    const wood = [0.24, 0.19, 0.14];
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const pt = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
+    const py = sampleY(cx, cz);
+
+    // Base FBS concrete block seated flush on ground
+    this.addBeveledBox(cx, py + 0.11, cz, 0.48, 0.21, 0.18, conc, 0.016, { rotY: yaw, spec: 0.15 });
+    // Stacked sandbags crowning and flanking the concrete block
+    const [b0x, b0z] = pt(-0.24, 0.05);
+    const [b1x, b1z] = pt( 0.24, 0.05);
+    this.addSandbagRow(b0x, py + 0.19, b0z, b1x, b1z, 4, 2, bagCol, 0.036);
+    // Angled rear timber/steel support props
+    for (const lx of [-0.14, 0.14]) {
+      const [rx, rz] = pt(lx, -0.14);
+      this.addBox(rx, py + 0.14, rz, 0.04, 0.28, 0.04, wood, { rotY: yaw, rotX: 0.42, spec: 0.10 });
+    }
+  }
+
+  /**
    * Append another MeshBuilder3D's raw vertices (optional offset) for static batching.
    */
   appendBuilder(other, ox = 0, oy = 0, oz = 0) {

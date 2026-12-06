@@ -318,6 +318,7 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     addFbsBlock3D(mb, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
     addFbsBlock3D(mb, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
     mb.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.58, cx - 0.58, cz + 0.92, 4, 2, [0.36, 0.34, 0.27], 0.038);
+    mb.addConcertinaWire3D(cx - 0.88, cz - 0.90, cx - 0.46, cz - 0.86, sampleGroundY, 4);
     // Upright boom-gate steel stanchion on right curb with canted broken striped barrier arm (never blocks road!)
     const gx0 = cx + 0.80, gz0 = cz - 0.78;
     const gy0 = sampleGroundY(gx0, gz0);
@@ -335,9 +336,11 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     mb.addBox(bx + 0.20, by + 0.09, bz + 0.16, 0.22, 0.16, 0.18, [0.24, 0.27, 0.20], { rotY: -0.52, spec: 0.10 });
     addRoadSign3D(mb, cx - 0.82, sampleGroundY(cx - 0.82, cz + 0.76), cz + 0.76, alongX ? Math.PI * 0.5 : 0, 1, -0.14);
   } else if (style === 2) {
-    // Style 2: Anti-Armor Hedgehog Choke — twin steel hedgehogs + angled concrete slab + sandbag fire-point
+    // Style 2: Anti-Armor Hedgehog Choke — twin welded hedgehogs + dragon's teeth + concertina wire + FBS block
     addCzechHedgehog(mb, cx + 0.76, sampleGroundY(cx + 0.76, cz - 0.56), cz - 0.56);
     addCzechHedgehog(mb, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.56), cz + 0.56);
+    mb.addDragonToothRow3D(cx + 0.74, cz + 0.34, cx + 0.86, cz + 0.84, sampleGroundY, 3);
+    mb.addConcertinaWire3D(cx - 0.88, cz - 0.76, cx - 0.50, cz - 0.84, sampleGroundY, 4);
     const sx = cx + 0.78, sz = cz + 0.68;
     addFbsBlock3D(mb, sx, sampleGroundY(sx, sz), sz, -0.45);
     mb.addBox(cx - 0.76, sampleGroundY(cx - 0.76, cz - 0.62) + 0.18, cz - 0.62, 0.54, 0.34, 0.14, [0.33, 0.33, 0.31], { rotY: 0.42, spec: 0.14 });
@@ -1151,11 +1154,8 @@ function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
   }
 }
 
-function addCzechHedgehog(mb, x, y, z) {
-  const steel = [0.24, 0.20, 0.18];
-  mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: 0.72, rotY: 0.2, spec: 0.18 });
-  mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: -0.72, rotY: 1.25, spec: 0.18 });
-  mb.addBox(x, y + 0.18, z, 0.44, 0.055, 0.055, steel, { rotZ: 0.72, rotY: 2.3, spec: 0.18 });
+function addCzechHedgehog(mb, x, y, z, yaw = 0) {
+  mb.addAntiTankHedgehog3D(x, y, z, yaw, 1.0);
 }
 
 function addPontoonBridge3D(mb, cx, baseY, cz, alongX, rng) {
@@ -2167,7 +2167,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addAntiDroneNetFrame3D(solid, cx, sampleGroundY, cz, vert || !horiz);
         }
 
-        // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Burnt Civilian & Military Wrecks!
+        // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Dragon's Teeth, Concertina Wire & Curb Barricades!
+        // Strictly positioned along outer curbs/corners (|off| >= 0.76m) so squad poses, doorways & SquadCam stay 100% clear!
         if (!nearBridge && !isIntersection) {
           const dressHash = (gx * 13 + gy * 17 + rngBase) % 19;
           if (dressHash === 1 || dressHash === 9) {
@@ -2176,7 +2177,32 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           } else if (dressHash === 3 || dressHash === 12) {
             const bx = cx - 0.82, bz = cz + 0.78;
             addFbsBlock3D(solid, bx, sampleGroundY(bx, bz), bz, (rng() - 0.5) * 0.4);
-            addCzechHedgehog(solid, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.42), cz + 0.42);
+            addCzechHedgehog(solid, cx - 0.78, sampleGroundY(cx - 0.78, cz + 0.42), cz + 0.42, (rng() - 0.5) * 0.6);
+          } else if (dressHash === 4 || dressHash === 14) {
+            // Row of 3 concrete dragon's teeth pyramids flanking tank-approach curb edge
+            if (horiz && !vert) {
+              solid.addDragonToothRow3D(cx - 0.56, cz - 0.84, cx + 0.56, cz - 0.84, sampleGroundY, 3);
+            } else {
+              solid.addDragonToothRow3D(cx + 0.84, cz - 0.56, cx + 0.84, cz + 0.56, sampleGroundY, 3);
+            }
+          } else if (dressHash === 5 || dressHash === 16) {
+            // Concertina barbed wire on steel stakes along curb bordering ruins/urban_block/open ground (never blocks building doors!)
+            const safeWireSide = horiz && !vert
+              ? (!isType(gx, gy + 1, ['building']) ? 1 : !isType(gx, gy - 1, ['building']) ? -1 : 0)
+              : (!isType(gx - 1, gy, ['building']) ? -1 : !isType(gx + 1, gy, ['building']) ? 1 : 0);
+            if (safeWireSide !== 0) {
+              if (horiz && !vert) {
+                solid.addConcertinaWire3D(cx - 0.52, cz + safeWireSide * 0.84, cx + 0.52, cz + safeWireSide * 0.84, sampleGroundY, 5);
+              } else {
+                solid.addConcertinaWire3D(cx + safeWireSide * 0.84, cz - 0.52, cx + safeWireSide * 0.84, cz + 0.52, sampleGroundY, 5);
+              }
+            }
+          } else if (dressHash === 8 || dressHash === 17) {
+            // Compact reinforced sandbag + FBS concrete curb barricade tucked neatly at street corner
+            const cYaw = (horiz && !vert ? 0 : Math.PI * 0.5) + (rng() - 0.5) * 0.25;
+            const bcx = cx + (horiz && !vert ? 0.52 : -0.82);
+            const bcz = cz + (horiz && !vert ? -0.82 : 0.52);
+            solid.addReinforcedBarricade3D(bcx, bcz, sampleGroundY, cYaw);
           } else if (dressHash === 6) {
             const wx = cx + 0.78, wz = cz + 0.62;
             addBurntCar3D(solid, wx, sampleGroundY(wx, wz) + 0.02, wz, 0.42 + rng() * 0.5);
@@ -2256,6 +2282,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
         solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 6, 1, 0, 0.80, 0.55);
         solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed ^ 0x5d, 6, 0, 1, 0.80, 0.55);
+        if ((ruinSeed % 3) === 0) {
+          solid.addConcertinaWire3D(cx - 0.76, cz + 0.78, cx + 0.18, cz + 0.84, sampleGroundY, 4);
+        }
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
         addForestCluster(solid, foliage, cx, sampleGroundY, cz, weather, scorched, rng, Boolean(tile.felledTrees));
