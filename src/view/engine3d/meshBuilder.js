@@ -1199,20 +1199,20 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Welded steel anti-tank Czech hedgehog (3 orthogonal rusty I-beam rails + central gusset + ground feet).
+   * Welded dark rusted steel anti-tank Czech hedgehog (3 orthogonal I-beam rails + central gusset + grounded feet).
    * Strictly seated at y (0 floating objects, 0 GC in render() — static terrain batch).
    */
   addAntiTankHedgehog3D(x, y, z, yaw = 0, scale = 1.0) {
-    const steel = [0.21, 0.165, 0.145];
-    const rust = [0.29, 0.175, 0.125];
+    const steel = [0.16, 0.135, 0.120];
+    const rust = [0.24, 0.145, 0.105];
     const cy = y + 0.19 * scale;
-    const len = 0.48 * scale;
-    const thick = 0.052 * scale;
+    const len = 0.50 * scale;
+    const thick = 0.056 * scale;
     this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 0.18, spec: 0.24 });
     this.addBox(x, cy, z, len, thick, thick, rust,  { rotZ: -0.74, rotY: yaw + 1.23, spec: 0.20 });
     this.addBox(x, cy, z, len, thick, thick, steel, { rotZ: 0.74, rotY: yaw + 2.28, spec: 0.24 });
     // Central welded steel gusset collar
-    this.addBeveledBox(x, cy, z, 0.10 * scale, 0.10 * scale, 0.10 * scale, rust, 0.012 * scale, { rotY: yaw, spec: 0.22 });
+    this.addBeveledBox(x, cy, z, 0.11 * scale, 0.11 * scale, 0.11 * scale, rust, 0.012 * scale, { rotY: yaw, spec: 0.22 });
   }
 
   /**
@@ -1263,7 +1263,28 @@ export class MeshBuilder3D {
       const sy = sampleY(sx, sz);
       this.addCylinder(sx, sy + 0.15, sz, 0.013, 0.015, 0.30, 'y', 5, stakeCol, { spec: 0.24 });
     }
-    // Spiral concertina hoops approximated by crisp 5-segment closed loops tilted alternately
+    // Sagging top & mid horizontal tension strands connecting the 3 driven stakes
+    for (const hOff of [0.13, 0.24]) {
+      for (let seg = 0; seg < 2; seg++) {
+        const u0 = seg * 0.5;
+        const u1 = (seg + 1) * 0.5;
+        const uM = (u0 + u1) * 0.5;
+        const sx0 = x0 + dx * u0, sz0 = z0 + dz * u0;
+        const sxM = x0 + dx * uM, szM = z0 + dz * uM;
+        const sx1 = x0 + dx * u1, sz1 = z0 + dz * u1;
+        this.addSmoothCapsule(
+          [sx0, sampleY(sx0, sz0) + hOff, sz0],
+          [sxM, sampleY(sxM, szM) + hOff - 0.028, szM],
+          0.006, 0.006, 3, wireCol, { spec: 0.34 }
+        );
+        this.addSmoothCapsule(
+          [sxM, sampleY(sxM, szM) + hOff - 0.028, szM],
+          [sx1, sampleY(sx1, sz1) + hOff, sz1],
+          0.006, 0.006, 3, wireCol, { spec: 0.34 }
+        );
+      }
+    }
+    // Spiral concertina hoops with natural mid-span sag approximated by crisp 5-segment closed loops
     const n = Math.max(3, Math.min(8, coils | 0));
     const r = 0.115;
     const segs = 5;
@@ -1271,7 +1292,8 @@ export class MeshBuilder3D {
       const u = (ci + 0.5) / n;
       const cx = x0 + dx * u;
       const cz = z0 + dz * u;
-      const cy = sampleY(cx, cz) + r + 0.03;
+      const sag = Math.sin(u * Math.PI) * 0.028;
+      const cy = sampleY(cx, cz) + r + 0.032 - sag;
       const tilt = (ci % 2 === 0 ? 0.32 : -0.32);
       for (let s = 0; s < segs; s++) {
         const a0 = (s / segs) * Math.PI * 2;

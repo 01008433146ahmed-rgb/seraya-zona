@@ -74,8 +74,8 @@ export class VfxSystem3D {
     }));
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
-    // Step 2/8: Pre-allocated 96-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
-    this._trackDecals = Array.from({ length: 96 }, () => ({
+    // Pre-allocated 128-slot ring pool for live armored vehicle track & heavy tire trail decals (0 GC in render()!)
+    this._trackDecals = Array.from({ length: 128 }, () => ({
       active: false, x: 0, y: 0, z: 0, cosY: 1, sinY: 0, halfLen: 0.28, gauge: 0.34, halfW: 0.085,
       r: 0.10, g: 0.09, b: 0.08, alpha: 0.58, ageSec: 0, maxAgeSec: 120
     }));
@@ -380,10 +380,10 @@ export class VfxSystem3D {
     slot.halfLen = isTracked ? 0.30 : 0.26;
     slot.gauge = isTracked ? 0.34 : 0.28;
     slot.halfW = isTracked ? 0.095 : 0.068;
-    slot.r = onRoad ? 0.090 : 0.105;
-    slot.g = onRoad ? 0.094 : 0.092;
-    slot.b = onRoad ? 0.100 : 0.078;
-    slot.alpha = onRoad ? 0.44 : 0.62;
+    slot.r = onRoad ? 0.075 : 0.088;
+    slot.g = onRoad ? 0.078 : 0.076;
+    slot.b = onRoad ? 0.084 : 0.064;
+    slot.alpha = onRoad ? 0.50 : 0.68;
     slot.ageSec = 0;
     slot.maxAgeSec = 120;
   }
