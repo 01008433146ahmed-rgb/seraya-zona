@@ -2150,7 +2150,8 @@ export class Renderer3D {
     let safeFrac = clamp(hitFrac - 0.14, 0.08, 0.95);
     let rx = anchorX + (wantX - anchorX) * safeFrac;
     let rz = anchorZ + (wantZ - anchorZ) * safeFrac;
-    let ry = wantY + (1.0 - safeFrac) * 1.42;
+    // Keep wall-pull strictly at shoulder/doorway elevation (tiny +0.14m max lift instead of skyward roof snap!)
+    let ry = wantY + (1.0 - safeFrac) * 0.14;
     // Guarantee final eye point NEVER lies inside any foreign building/obstacle tile footprint
     for (let guard = 0; guard < 16; guard++) {
       if (
@@ -2165,13 +2166,13 @@ export class Renderer3D {
       safeFrac = Math.max(0.0, safeFrac - 0.06);
       rx = anchorX + (wantX - anchorX) * safeFrac;
       rz = anchorZ + (wantZ - anchorZ) * safeFrac;
-      ry = Math.max(ry, anchorY + 2.45 + (1.0 - safeFrac) * 1.15);
+      ry = Math.max(ry, wantY + (1.0 - safeFrac) * 0.16);
     }
     if (this._isSquadCamBlockedPadded(state, rx, ry, rz, unitGx, unitGy, 0.28)) {
       safeFrac = 0.0;
       rx = anchorX;
       rz = anchorZ;
-      ry = anchorY + 3.15;
+      ry = wantY + 0.12;
       if (this._isSquadCamBlockedPadded(state, rx, ry, rz, unitGx, unitGy, 0.28)) {
         // March anchor is still hugging a doorway edge: nudge minimally toward unit's tile center to clear foreign wall pad
         const tileCx = (unitGx + 0.5) * TILE_WORLD_SIZE;
@@ -2242,35 +2243,36 @@ export class Renderer3D {
     const uTile = getTile(state, u.x, u.y);
     const isGarrisonTile = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
     const groundTy = getElevation(state, u.x, u.y) * ELEV_WORLD_STEP;
-    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
+    const baseRefY = isInfantryClass ? groundTy : uy;
+    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, baseRefY);
     const roofCeilingY = isPolygonMap
-      ? (uy + 2.35)
+      ? (groundTy + 1.72)
       : (isHeavyArmor || isLightArmor)
         ? Math.min(uy + 5.8, Math.max(uy + 4.0, maxAdjRoofY + 0.65))
-        : Math.min(uy + 4.8, Math.max(uy + 3.4, maxAdjRoofY + 0.55));
-    // Eye-level over-the-shoulder street framing (~2.05–2.12m for infantry/assault, tight behind backs)
-    // so 1-story & multi-story buildings genuinely occlude sightlines and create a real labyrinth!
-    const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? (isPolygonMap ? 3.80 : 3.96) : 3.85));
-    const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 2.14 : 2.10));
-    const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.65 : 2.4);
-    const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.62 : 0.68));
-    const camHeight = Math.min(roofCeilingY - uy, baseCamHeight + zoomOff * (isPolygonMap ? 0.25 : 2.2));
+        : Math.min(groundTy + 3.4, Math.max(groundTy + 2.2, maxAdjRoofY + 0.40));
+    // Shoulder-level over-the-back framing (~1.58–1.62m above ground for infantry/assault, tight behind backs,
+    // low horizon pitch) so multi-story facades genuinely loom overhead with zero roof-overview look!
+    const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? (isPolygonMap ? 3.35 : 3.50) : 3.85));
+    const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 1.58 : 2.10));
+    const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.55 : 2.0);
+    const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.56 : 0.68));
+    const camHeight = Math.min(roofCeilingY - baseRefY, baseCamHeight + zoomOff * (isPolygonMap ? 0.08 : 1.55));
 
     const wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
-    const wantEyeY = uy + camHeight;
+    const wantEyeY = baseRefY + camHeight;
     const wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
 
     // Tier 1: Direct rear over-the-shoulder ray
     const direct = this._resolveSquadCamWallCollision(
-      state, ux, uy, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
+      state, ux, baseRefY, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
     );
     direct.mode = direct.hit ? 'pull_mild' : 'clear';
     direct.azDeg = 0;
 
     let chosen = direct;
 
-    // Tier 2: When direct rear ray hits a building too close (< 0.45), sweep side-street azimuths (±35°..±68°)
-    // and pick the open corridor with the greatest clear space so camera never stares into a grey facade!
+    // Tier 2: When direct rear ray hits a building too close (< 0.45), sweep side-street & doorway
+    // azimuths (±35°..±86°) and pick the open corridor with the greatest clear space at shoulder height.
     if (direct.frac < 0.45) {
       const best = this._scratchWallBest;
       best.x = direct.x;
@@ -2282,11 +2284,14 @@ export class Renderer3D {
       best.azDeg = 0;
       let bestScore = direct.frac;
 
-      // Fixed zero-alloc azimuth candidate sweep: +35°, -35°, +52°, -52°, +68°, -68°
+      // Fixed zero-alloc azimuth candidate sweep: ±35°, ±52°, ±68°, ±86° (doorway/wall-hug)
       const prevSideSign = this._squadCam?.lastSideSign || 0;
-      const c0 = 0.610865, c1 = -0.610865, c2 = 0.907571, c3 = -0.907571, c4 = 1.186824, c5 = -1.186824;
-      for (let ci = 0; ci < 6; ci++) {
-        const ang = ci === 0 ? c0 : ci === 1 ? c1 : ci === 2 ? c2 : ci === 3 ? c3 : ci === 4 ? c4 : c5;
+      const c0 = 0.610865, c1 = -0.610865, c2 = 0.907571, c3 = -0.907571;
+      const c4 = 1.186824, c5 = -1.186824, c6 = 1.500983, c7 = -1.500983;
+      const candCount = (isInfantryClass || isGarrisonTile) ? 8 : 6;
+      for (let ci = 0; ci < candCount; ci++) {
+        const ang = ci === 0 ? c0 : ci === 1 ? c1 : ci === 2 ? c2 : ci === 3 ? c3
+          : ci === 4 ? c4 : ci === 5 ? c5 : ci === 6 ? c6 : c7;
         const cYaw = yaw + ang;
         const cFwdX = Math.cos(cYaw);
         const cFwdZ = -Math.sin(cYaw);
@@ -2294,10 +2299,10 @@ export class Renderer3D {
         const cRightZ = cFwdX;
         const sideSign = ang > 0 ? 1 : -1;
         const candWantX = ux - cFwdX * backDist + cRightX * (shoulderRight * 0.65 * sideSign);
-        const candWantY = uy + camHeight + 0.06;
+        const candWantY = baseRefY + camHeight + 0.02;
         const candWantZ = uz - cFwdZ * backDist + cRightZ * (shoulderRight * 0.65 * sideSign);
         const cand = this._resolveSquadCamWallCollision(
-          state, ux, uy, uz, candWantX, candWantY, candWantZ, u.x, u.y, this._scratchWallCand
+          state, ux, baseRefY, uz, candWantX, candWantY, candWantZ, u.x, u.y, this._scratchWallCand
         );
         // Hysteresis bonus prevents instant corridor ping-pong when sweeping yaw across ±180°
         const hystBonus = (prevSideSign !== 0 && sideSign === prevSideSign && cand.frac >= 0.40) ? 0.12 : 0;
@@ -2318,27 +2323,46 @@ export class Renderer3D {
       if (best.frac >= 0.45 || (best.mode === 'side_street' && best.frac >= direct.frac + 0.18 && best.frac >= 0.34)) {
         chosen = best;
         if (this._squadCam && best.sideSign) this._squadCam.lastSideSign = best.sideSign;
-      } else if (isPolygonMap) {
-        // Inside polygon labyrinth: NEVER bounce above rooftops — stay strictly at street eye-level inside corridor!
-        // Keep map-edge garrison camera centered near unit anchor so exiting the doorway never triggers a wall jump.
+      } else if (isPolygonMap || isInfantryClass || isGarrisonTile) {
+        // Inside garrisons / tight urban walls: NEVER bounce into a vertical top-down view onto helmets!
+        // Keep a crisp wall-hugging / doorway shoulder framing strictly outside foreign building walls.
+        const wallHugY = baseRefY + Math.min(isInfantryClass ? 1.64 : (camHeight + 0.06), camHeight + 0.06);
+        let hugX = best.x;
+        let hugZ = best.z;
         if (isGarrisonTile && (u.x === 0 || u.x === state.width - 1 || u.y === 0) && best.frac < 0.20) {
-          best.x = ux;
-          best.z = uz;
+          hugX = ux;
+          hugZ = uz;
+        } else {
+          const dxBest = best.x - ux;
+          const dzBest = best.z - uz;
+          const hDist = Math.hypot(dxBest, dzBest);
+          const dirBackX = hDist > 0.12 ? (dxBest / hDist) : -fwdX;
+          const dirBackZ = hDist > 0.12 ? (dzBest / hDist) : -fwdZ;
+          const candX = ux + dirBackX * Math.max(hDist, 0.52);
+          const candZ = uz + dirBackZ * Math.max(hDist, 0.52);
+          if (!this._isSquadCamBlockedAt(state, candX, wallHugY, candZ, u.x, u.y)) {
+            hugX = candX;
+            hugZ = candZ;
+          } else if (this._isSquadCamBlockedAt(state, hugX, wallHugY, hugZ, u.x, u.y)) {
+            hugX = ux;
+            hugZ = uz;
+          }
         }
-        best.y = uy + Math.min(2.14, camHeight + 0.12);
+        best.x = hugX;
+        best.y = wallHugY;
+        best.z = hugZ;
         best.hit = true;
         best.mode = 'side_street';
         chosen = best;
       } else {
-        // Tier 3: Unit is boxed in on rear & sides (tight courtyard / garrison) ->
-        // gently elevate without snapping to satellite altitude while staying outside foreign building walls.
-        const maxRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, uy);
-        const roofOverY = Math.max(uy + 3.15, Math.min(uy + 4.6, maxRoofY + 0.75));
+        // Tier 3 (armor only in tight boxed courtyard): mild elevation without satellite snap.
+        const maxRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, baseRefY);
+        const roofOverY = Math.max(baseRefY + 2.65, Math.min(baseRefY + 3.45, maxRoofY + 0.55));
         const dxBest = best.x - ux;
         const dzBest = best.z - uz;
         const hDist = Math.hypot(dxBest, dzBest);
-        let dirBackX = hDist > 0.12 ? (dxBest / hDist) : -fwdX;
-        let dirBackZ = hDist > 0.12 ? (dzBest / hDist) : -fwdZ;
+        const dirBackX = hDist > 0.12 ? (dxBest / hDist) : -fwdX;
+        const dirBackZ = hDist > 0.12 ? (dzBest / hDist) : -fwdZ;
         let offX = ux + dirBackX * Math.max(hDist, 0.55);
         let offZ = uz + dirBackZ * Math.max(hDist, 0.55);
         if (this._isSquadCamBlockedAt(state, offX, roofOverY, offZ, u.x, u.y)) {
@@ -2364,25 +2388,29 @@ export class Renderer3D {
       const gMid = this._sampleGroundY(ux + (chosen.x - ux) * 0.5, uz + (chosen.z - uz) * 0.5);
       const gEye = this._sampleGroundY(chosen.x, chosen.z);
       const peakRidge = Math.max(gMid, gEye);
-      if (peakRidge > uy + 0.18) {
-        terrainClearY = Math.max(terrainClearY, peakRidge + 2.55);
+      if (peakRidge > baseRefY + 0.18) {
+        terrainClearY = Math.max(terrainClearY, peakRidge + (isInfantryClass ? 1.62 : 2.35));
       }
     }
 
     const finalEyeY = isPolygonMap
-      ? Math.min(terrainClearY, uy + 2.20)
-      : (zoomOff > 0 || uiState?.immersionCamMode)
-        ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.35 : 0))
-        : Math.min(terrainClearY, roofCeilingY + 0.55);
+      ? Math.min(terrainClearY, groundTy + 1.66)
+      : (isInfantryClass && zoomOff === 0 && chosen.mode !== 'roof_overlook')
+        ? Math.min(terrainClearY, groundTy + 1.66)
+        : (zoomOff > 0 || uiState?.immersionCamMode)
+          ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.35 : 0))
+          : Math.min(terrainClearY, roofCeilingY + 0.55);
     outEye[0] = chosen.x;
     outEye[1] = finalEyeY;
     outEye[2] = chosen.z;
     chosen.roofCeilingY = roofCeilingY;
 
     const eyeHorizDist = Math.hypot(chosen.x - ux, chosen.z - uz);
-    const baseLookFwd = isGarrisonTile ? (isPolygonMap ? 1.55 : 1.15) : lerp(1.92, 1.52, zoomOff);
-    const minLookFwd = (isPolygonMap && isGarrisonTile) ? 1.35 : 0.55;
-    const maxSafeLookFwd = clamp(eyeHorizDist * (isGarrisonTile ? 0.36 : 0.60), minLookFwd, baseLookFwd);
+    const baseLookFwd = isGarrisonTile
+      ? (isPolygonMap ? 2.10 : 1.95)
+      : lerp(isInfantryClass ? 2.15 : 1.92, 1.58, zoomOff);
+    const minLookFwd = isGarrisonTile ? 1.65 : 0.75;
+    const maxSafeLookFwd = clamp(eyeHorizDist * (isGarrisonTile ? 0.65 : 0.66), minLookFwd, baseLookFwd);
     const lookFwd = chosen.mode === 'roof_overlook'
       ? Math.min(maxSafeLookFwd, 1.45)
       : maxSafeLookFwd;
@@ -2402,8 +2430,8 @@ export class Renderer3D {
     }
     let lookX = ux + aimDirX * lookFwd + rightX * (0.12 * (1 - zoomOff * 0.5));
     let lookY = isGarrisonTile
-      ? (groundTy + (isPolygonMap ? 0.92 : 0.62))
-      : (uy + (chosen.mode === 'roof_overlook' ? 0.55 : lerp(isInfantryClass ? 0.82 : (isArmor ? 0.96 : 0.82), 0.55, zoomOff)));
+      ? (groundTy + (isPolygonMap ? 1.18 : 1.16))
+      : (baseRefY + (chosen.mode === 'roof_overlook' ? 0.62 : lerp(isInfantryClass ? 1.10 : (isArmor ? 0.96 : 0.86), 0.68, zoomOff)));
     let lookZ = uz + aimDirZ * lookFwd + rightZ * (0.12 * (1 - zoomOff * 0.5));
 
     const scHold = this._squadCam;
