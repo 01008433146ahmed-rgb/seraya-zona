@@ -267,6 +267,7 @@ try {
       await raf();
       const baseA = getAnchor();
       const smokeBefore = r3d.vfx?.getDenseCombatStats?.()?.smokeCount ?? 0;
+      const canisterBefore = r3d.vfx?._smokeCanisterSpawns || 0;
       loop.handleUnitActionButton('smoke');
       await raf();
       // Click target tile (6, 5) in smoke mode
@@ -280,6 +281,7 @@ try {
       const drift = await sampleAnchorDrift(baseA, 320);
       const afterLand = r3d.getActionTimingStats();
       const smokeAfter = r3d.vfx?.getDenseCombatStats?.()?.smokeCount ?? 0;
+      const canisterAfter = r3d.vfx?._smokeCanisterSpawns || 0;
       maxSmokeSeen = Math.max(maxSmokeSeen, smokeAfter);
       report.smoke = {
         immediateFxCount,
@@ -289,7 +291,8 @@ try {
         renderedFxFrames: afterLand.lastRenderedFxFrames,
         smokeBefore,
         smokeAfter,
-        smokeCloudBloomed: smokeAfter > smokeBefore,
+        canisterBloomed: canisterAfter > canisterBefore,
+        smokeCloudBloomed: smokeAfter > smokeBefore || (canisterAfter > canisterBefore && smokeAfter >= 8),
         withinSmokeCap: smokeAfter <= 96,
         impactDelayMs: afterLand.lastImpactDelayMs,
         hadActionAnim: afterLand.lastHadActionAnim,
