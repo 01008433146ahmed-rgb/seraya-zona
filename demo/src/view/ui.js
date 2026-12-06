@@ -5850,16 +5850,24 @@ export class UIManager {
       dock.appendChild(tCol);
     }
 
-    // Bottom-Left Corner Module (#squad-corner-bl): thin HP & AP bars + «Оборона» + «След. отряд (Tab)»
+    // Bottom-Left Corner Module (#squad-corner-bl): thin HP bar + high-contrast segmented AP counter + «Оборона» + «След. отряд (Tab)»
     const curDef = getUnitType(u.typeId);
     const bl = this._el('squad-corner-bl');
     if (bl) {
       bl.classList.remove('hidden');
       bl.innerHTML = '';
       const hpPct = Math.max(0, Math.min(100, Math.round((curHpVal / curMaxHpVal) * 100)));
-      const apPct = Math.max(0, Math.min(100, Math.round((curApVal / curMaxApVal) * 100)));
       const hpTone = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
       const unitTitle = curDef?.nameKey ? t(lang, curDef.nameKey) : u.typeId;
+      const apShortLbl = t(lang, 'squad_hud.ap_short');
+      const apSegTotal = Math.max(1, curMaxApVal <= 8 ? curMaxApVal : 8);
+      const apSegFilled = curMaxApVal <= 8
+        ? Math.max(0, Math.min(apSegTotal, curApVal))
+        : Math.max(0, Math.min(apSegTotal, Math.round((curApVal / Math.max(1, curMaxApVal)) * apSegTotal)));
+      let apSegHtml = '';
+      for (let si = 0; si < apSegTotal; si++) {
+        apSegHtml += `<span class="sq-bl-ap-seg${si < apSegFilled ? ' is-filled' : ' is-empty'}"></span>`;
+      }
 
       const meta = document.createElement('div');
       meta.className = 'sq-bl-meta';
@@ -5873,10 +5881,12 @@ export class UIManager {
           `<div id="squad-corner-hp-bar" class="sq-bl-track"><div id="squad-corner-hp-fill" class="sq-bl-fill sq-bl-fill-hp${hpTone}" style="width:${hpPct}%"></div></div>` +
           `<span class="sq-bl-bar-val">${curHpVal}/${curMaxHpVal}</span>` +
         `</div>` +
-        `<div class="sq-bl-bar-row">` +
-          `<span class="sq-bl-bar-lbl">${t(lang, 'squad_hud.ap_short')}</span>` +
-          `<div id="squad-corner-ap-bar" class="sq-bl-track"><div id="squad-corner-ap-fill" class="sq-bl-fill sq-bl-fill-ap" style="width:${apPct}%"></div></div>` +
-          `<span class="sq-bl-bar-val">${curApVal}/${curMaxApVal}</span>` +
+        `<div class="sq-bl-ap-block${curApVal <= 0 ? ' is-empty' : ''}">` +
+          `<div class="sq-bl-ap-head">` +
+            `<span class="sq-bl-ap-lbl">${apShortLbl}</span>` +
+            `<strong id="squad-corner-ap-count" class="sq-bl-ap-count${curApVal <= 0 ? ' is-empty' : ''}">${curApVal} / ${curMaxApVal} ${apShortLbl}</strong>` +
+          `</div>` +
+          `<div id="squad-corner-ap-bar" class="sq-bl-ap-segs" data-ap="${curApVal}" data-ap-max="${curMaxApVal}" aria-label="${curApVal} / ${curMaxApVal} ${apShortLbl}">${apSegHtml}</div>` +
         `</div>`;
       bl.appendChild(meta);
 

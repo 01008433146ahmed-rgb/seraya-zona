@@ -3713,6 +3713,10 @@ export class Renderer {
     return this.renderer3d?.enterSquadCam?.(state, unitId, uiState) || false;
   }
 
+  recoverSquadCamAfterTurn(state, unitId = null, uiState = null) {
+    return this.renderer3d?.recoverSquadCamAfterTurn?.(state, unitId, uiState) || false;
+  }
+
   exitSquadCam(immediate = false) {
     return this.renderer3d?.exitSquadCam?.(immediate) || false;
   }
