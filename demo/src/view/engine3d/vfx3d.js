@@ -1160,6 +1160,76 @@ export class VfxSystem3D {
   }
 
   /**
+   * Concrete/brick spall chips, fine stone dust & ricochet sparks bursting off cover/wall under incoming fire!
+   * Runs strictly on the existing pre-allocated particle ring buffer (0 new shaders, 0 GC!).
+   */
+  spawnCoverConcreteSpall(x, y, z, dirX = 0, dirZ = 0, heavy = false) {
+    const dLen = Math.hypot(dirX, dirZ);
+    const nx = dLen > 0.01 ? (dirX / dLen) : 0;
+    const nz = dLen > 0.01 ? (dirZ / dLen) : 0;
+    const chipCount = heavy ? 9 : 6;
+    for (let i = 0; i < chipCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (1.4 + this._rnd() * 2.4) * (heavy ? 1.2 : 1.0);
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.22,
+        y: y + 0.06 + this._rnd() * 0.28,
+        z: z + (this._rnd() - 0.5) * 0.22,
+        vx: nx * (1.2 + this._rnd() * 1.4) + Math.cos(ang) * spd * 0.65,
+        vy: 1.4 + this._rnd() * 2.2,
+        vz: nz * (1.2 + this._rnd() * 1.4) + Math.sin(ang) * spd * 0.65,
+        drag: 0.9, grav: 9.8, floorY: Math.max(0.02, y - 0.35), bounce: 0.36,
+        age: 0, life: 0.38 + this._rnd() * 0.26,
+        size0: 0.065 + this._rnd() * 0.045, size1: 0.045,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 14.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.44, g0: 0.42, b0: 0.39,
+        r1: 0.28, g1: 0.27, b1: 0.26,
+        a0: 0.92, a1: 0.0
+      });
+    }
+    const dustCount = heavy ? 5 : 4;
+    for (let d = 0; d < dustCount; d++) {
+      const ang = this._rnd() * Math.PI * 2;
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.18,
+        y: y + 0.08 + this._rnd() * 0.16,
+        z: z + (this._rnd() - 0.5) * 0.18,
+        vx: nx * (0.65 + this._rnd() * 0.6) + Math.cos(ang) * 0.55,
+        vy: 0.55 + this._rnd() * 0.75,
+        vz: nz * (0.65 + this._rnd() * 0.6) + Math.sin(ang) * 0.55,
+        drag: 2.3, grav: 0.9,
+        age: 0, life: 0.48 + this._rnd() * 0.26,
+        size0: 0.16, size1: 0.58,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.54, g0: 0.50, b0: 0.46,
+        r1: 0.34, g1: 0.33, b1: 0.32,
+        a0: 0.62, a1: 0.0
+      });
+    }
+    const sparkCount = heavy ? 7 : 5;
+    for (let s = 0; s < sparkCount; s++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 2.4 + this._rnd() * 3.4;
+      this._pushParticle({
+        x, y: y + 0.12 + this._rnd() * 0.20, z,
+        vx: nx * 1.4 + Math.cos(ang) * spd * 0.72,
+        vy: 1.5 + this._rnd() * 2.4,
+        vz: nz * 1.4 + Math.sin(ang) * spd * 0.72,
+        drag: 1.3, grav: 9.4, floorY: Math.max(0.02, y - 0.35), bounce: 0.42,
+        age: 0, life: 0.26 + this._rnd() * 0.18,
+        size0: 0.038, size1: 0.015,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.055,
+        r0: 1.0, g0: 0.90, b0: 0.52,
+        r1: 1.0, g1: 0.38, b1: 0.10,
+        a0: 0.96, a1: 0.0
+      });
+    }
+  }
+
+  /**
    * Brick dust & hot ricochet sparks when an atmospheric stray bullet hits behind a sprinting soldier's heel!
    */
   spawnStreetRicochetDust(x, y, z) {

@@ -326,6 +326,17 @@ export class Renderer3D {
     this._flashlightSlotIdx = -1;
     this._flashlightPos = [0, 0, 0];
     this._scratchFlashlightUnitPos = [0, 0, 0];
+    this._squadOrbitCutKeys = new Set(); // Pre-allocated integer keys (gx*1024+gy) for ray-blocking buildings in SquadCam (0 GC!)
+    this._squadOrbitActiveCutCount = 0;
+    this._scratchOcclStart = [0, 0, 0, 0];
+    this._scratchOcclEnd = [0, 0, 0, 1.35];
+    this._lastSquadFiringYellowTintMax = 0;
+    this._lastFloatingObjectsCount = 0;
+    this._lastStrongholdMarkersDrawnInSquadCam = 0;
+    this._lastSelectPulseRingDrawnInSquadCam = 0;
+    this._unitCoverBlend = new Map(); // uid -> smooth 0..1 cover formation blend (0 GC!)
+    this._flinchAnimCount = 0;
+    this._coverSpallCount = 0;
     this._squadCamDiveCount = 0;
     this._lastDivePulseQuant = -1;
     // Pre-allocated 5-slot oblique roof-gap light shafts (ZERO hot-loop GC, camera near-fade protected!)
@@ -845,6 +856,7 @@ export class Renderer3D {
     this._lastRenderInfantryPositions = [];
     this._unitMarches.clear();
     this._unitRecoil.clear();
+    this._unitCoverBlend?.clear?.();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
@@ -2135,7 +2147,7 @@ export class Renderer3D {
     return hasLos(state, viewer.x, viewer.y, enemy.x, enemy.y);
   }
 
-  _isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy) {
+  _isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy, allowOrbitCut = false) {
     const S = TILE_WORLD_SIZE;
     const gx = Math.floor(wx / S);
     const gy = Math.floor(wz / S);
@@ -2145,6 +2157,14 @@ export class Renderer3D {
     if (!tile) return false;
     const groundY = getElevation(state, gx, gy) * ELEV_WORLD_STEP;
     if (tile.type === 'building' || tile.type === 'urban_block') {
+      if (allowOrbitCut) {
+        const bKey = gx * 1024 + gy;
+        const bRec = this._buildingCutMap?.get?.(`${gx},${gy}`);
+        if ((bRec && (bRec.currentCut || 0) >= 0.45) || this._squadOrbitCutKeys?.has?.(bKey)) {
+          // Cut down to 0.45m architectural floorplan: camera eye at ~1.66m floats >1.1m above slab in open air!
+          return wy < groundY + BUILDING_CUTAWAY_HEIGHT + 0.18;
+        }
+      }
       return true;
     }
     if (tile.type === 'bunker' || tile.type === 'ruins') {
@@ -2153,19 +2173,102 @@ export class Renderer3D {
     return false;
   }
 
-  _isSquadCamBlockedPadded(state, wx, wy, wz, unitGx, unitGy, pad = 0.28) {
+  _isSquadCamBlockedPadded(state, wx, wy, wz, unitGx, unitGy, pad = 0.28, allowOrbitCut = false) {
     const d = pad * 0.76;
     return (
-      this._isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx + pad, wy, wz, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx - pad, wy, wz, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx, wy, wz + pad, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx, wy, wz - pad, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx + d, wy, wz + d, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx + d, wy, wz - d, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx - d, wy, wz + d, unitGx, unitGy) ||
-      this._isSquadCamBlockedAt(state, wx - d, wy, wz - d, unitGx, unitGy)
+      this._isSquadCamBlockedAt(state, wx, wy, wz, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx + pad, wy, wz, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx - pad, wy, wz, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx, wy, wz + pad, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx, wy, wz - pad, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx + d, wy, wz + d, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx + d, wy, wz - d, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx - d, wy, wz + d, unitGx, unitGy, allowOrbitCut) ||
+      this._isSquadCamBlockedAt(state, wx - d, wy, wz - d, unitGx, unitGy, allowOrbitCut)
     );
+  }
+
+  _markSquadOrbitBlockingBuildings(state, u, eyeX, eyeZ, ax, az) {
+    if (!state || !u || !this._squadOrbitCutKeys) return;
+    const S = TILE_WORLD_SIZE;
+    const w = state.width || 0;
+    const h = state.height || 0;
+    const grid = state.grid;
+    if (!grid) return;
+    const addIfForeignBldg = (wx, wz) => {
+      const gx = Math.floor(wx / S);
+      const gy = Math.floor(wz / S);
+      if (gx < 0 || gx >= w || gy < 0 || gy >= h) return;
+      if (gx === u.x && gy === u.y) return;
+      const t = grid[gy]?.[gx]?.type;
+      if (t === 'building' || t === 'urban_block') {
+        this._squadOrbitCutKeys.add(gx * 1024 + gy);
+      }
+    };
+    // 1. Sample strictly along the camera -> active squad sightline ray (0 GC!)
+    const padRay = 0.36;
+    for (let si = 1; si <= 10; si++) {
+      const f = si / 10;
+      const sx = ax + (eyeX - ax) * f;
+      const sz = az + (eyeZ - az) * f;
+      addIfForeignBldg(sx, sz);
+      if (si >= 7) {
+        addIfForeignBldg(sx + padRay, sz);
+        addIfForeignBldg(sx - padRay, sz);
+        addIfForeignBldg(sx, sz + padRay);
+        addIfForeignBldg(sx, sz - padRay);
+      }
+    }
+    // 2. Also include 0.44m padded footprint around camera eye so corner edges NEVER graze uncut walls!
+    const ep = 0.44;
+    const ed = ep * 0.74;
+    addIfForeignBldg(eyeX + ep, eyeZ);
+    addIfForeignBldg(eyeX - ep, eyeZ);
+    addIfForeignBldg(eyeX, eyeZ + ep);
+    addIfForeignBldg(eyeX, eyeZ - ep);
+    addIfForeignBldg(eyeX + ed, eyeZ + ed);
+    addIfForeignBldg(eyeX + ed, eyeZ - ed);
+    addIfForeignBldg(eyeX - ed, eyeZ + ed);
+    addIfForeignBldg(eyeX - ed, eyeZ - ed);
+  }
+
+  _syncSquadOrbitBuildingCutaway(state, u, eyeX, eyeZ, dtSec, instantGuard = true) {
+    if (!this._buildings || this._buildings.length === 0) {
+      this._squadOrbitActiveCutCount = 0;
+      return;
+    }
+    const S = TILE_WORLD_SIZE;
+    const cutKeys = this._squadOrbitCutKeys;
+    let activeCutCount = 0;
+    const isPoly = state?.scenarioId === 'bakhmut_polygon';
+    for (let bi = 0; bi < this._buildings.length; bi++) {
+      const b = this._buildings[bi];
+      if (!b) continue;
+      const bKey = b.gx * 1024 + b.gy;
+      const isOwnGarrison = Boolean(u && b.gx === u.x && b.gy === u.y);
+      const isOrbitBlocked = Boolean(cutKeys && cutKeys.has(bKey));
+      if (isOrbitBlocked || isOwnGarrison) {
+        b.wantCut = true;
+        if (instantGuard) {
+          // Immediately clear any building whose footprint is within 0.48m of the camera eye so frame-1 never clips!
+          const dxBox = Math.max(b.gx * S - eyeX, 0, eyeX - (b.gx + 1) * S);
+          const dzBox = Math.max(b.gy * S - eyeZ, 0, eyeZ - (b.gy + 1) * S);
+          if (Math.hypot(dxBox, dzBox) < 0.48) {
+            if (b.currentCut < 0.88) b.currentCut = 0.88;
+          }
+        }
+        b.currentCut = damp(b.currentCut, 1.0, 18.0, dtSec);
+        if (b.currentCut > 0.995) b.currentCut = 1.0;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+        if (isOrbitBlocked && b.currentCut >= 0.45) activeCutCount++;
+      } else if (isPoly) {
+        b.wantCut = false;
+        b.currentCut = damp(b.currentCut, 0, 12.5, dtSec);
+        if (b.currentCut < 0.003) b.currentCut = 0;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+      }
+    }
+    this._squadOrbitActiveCutCount = activeCutCount;
   }
 
   _resolveSquadCamWallCollision(state, anchorX, anchorY, anchorZ, wantX, wantY, wantZ, unitGx, unitGy, out) {
@@ -2313,20 +2416,70 @@ export class Renderer3D {
     const wantEyeY = baseRefY + camHeight;
     const wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
 
-    // Tier 1: Direct rear over-the-shoulder ray
+    // Tier 1: Stable 90° orbit action distance with transparent/height cutaway for ray-blocking buildings!
+    // In any explicit 90° user-locked orbit sector (90°/180°/270°), NEVER cram into soldiers' necks or swerve sideways:
+    // keep stable backDist clamped strictly to playable map bounds and cut away ONLY the building(s) on the eye->squad ray!
     const isUserOrbitSector = Boolean(this._squadCam && (this._squadCam.orbitSector || 0) !== 0);
-    const direct = this._resolveSquadCamWallCollision(
-      state, ux, baseRefY, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
-    );
-    direct.mode = direct.hit ? (isUserOrbitSector ? 'orbit_pull' : 'pull_mild') : 'clear';
-    direct.azDeg = 0;
+    const S_MAP = TILE_WORLD_SIZE;
+    const mapMinX = 0.36;
+    const mapMaxX = Math.max(mapMinX + 0.5, (state.width || 14) * S_MAP - 0.36);
+    const mapMinZ = 0.36;
+    const mapMaxZ = Math.max(mapMinZ + 0.5, (state.height || 12) * S_MAP - 0.36);
+    const clampRayToMap = (ax0, az0, wx0, wz0) => {
+      let tMax = 1.0;
+      const dx = wx0 - ax0;
+      const dz = wz0 - az0;
+      if (wx0 < mapMinX && dx < -1e-4) tMax = Math.min(tMax, (mapMinX - ax0) / dx);
+      if (wx0 > mapMaxX && dx > 1e-4) tMax = Math.min(tMax, (mapMaxX - ax0) / dx);
+      if (wz0 < mapMinZ && dz < -1e-4) tMax = Math.min(tMax, (mapMinZ - az0) / dz);
+      if (wz0 > mapMaxZ && dz > 1e-4) tMax = Math.min(tMax, (mapMaxZ - az0) / dz);
+      return clamp(tMax, 0.12, 1.0);
+    };
 
-    let chosen = direct;
+    let chosen;
+    if (isUserOrbitSector) {
+      const mapFrac = clampRayToMap(ux, uz, wantEyeX, wantEyeZ);
+      const orbX = ux + (wantEyeX - ux) * mapFrac;
+      const orbZ = uz + (wantEyeZ - uz) * mapFrac;
+      const directProbe = this._resolveSquadCamWallCollision(
+        state, ux, baseRefY, uz, orbX, wantEyeY, orbZ, u.x, u.y, this._scratchWallOut
+      );
+      chosen = this._scratchWallOut;
+      chosen.x = orbX;
+      chosen.y = wantEyeY;
+      chosen.z = orbZ;
+      chosen.frac = mapFrac;
+      chosen.hit = Boolean(directProbe.hit);
+      chosen.mode = directProbe.hit ? 'orbit_cutaway' : 'clear';
+      chosen.azDeg = 0;
+    } else {
+      const direct = this._resolveSquadCamWallCollision(
+        state, ux, baseRefY, uz, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, this._scratchWallOut
+      );
+      // Even at 0°, if an intermediate building blocks the ray while the desired eye itself sits on an open tile,
+      // keep full stable action distance and cleanly cut away ONLY the intermediate ray-blocking building!
+      const wantEyeOpen =
+        wantEyeX >= mapMinX && wantEyeX <= mapMaxX &&
+        wantEyeZ >= mapMinZ && wantEyeZ <= mapMaxZ &&
+        !this._isSquadCamBlockedPadded(state, wantEyeX, wantEyeY, wantEyeZ, u.x, u.y, 0.30, false);
+      if (direct.hit && wantEyeOpen) {
+        direct.x = wantEyeX;
+        direct.y = wantEyeY;
+        direct.z = wantEyeZ;
+        direct.frac = 1.0;
+        direct.mode = 'orbit_cutaway';
+        direct.azDeg = 0;
+      } else {
+        direct.mode = direct.hit ? 'pull_mild' : 'clear';
+        direct.azDeg = 0;
+      }
+      chosen = direct;
+    }
 
     // Tier 2: When NOT in an explicit 90° user-locked orbit sector and direct rear ray hits a building too close (< 0.45),
-    // sweep side-street & doorway azimuths (±35°..±86°). In explicit 90° orbit sectors, pull strictly along radial ray
-    // so anti-clipping NEVER deflects or bounces the camera back into the original street angle!
-    if (!isUserOrbitSector && direct.frac < 0.45) {
+    // sweep side-street & doorway azimuths (±35°..±86°). In explicit 90° orbit sectors, NEVER deflect or bounce sideways!
+    if (!isUserOrbitSector && chosen.frac < 0.45) {
+      const direct = chosen;
       const best = this._scratchWallBest;
       best.x = direct.x;
       best.y = direct.y;
@@ -2908,6 +3061,8 @@ export class Renderer3D {
     const sc = this._squadCam;
     this._syncDiveVignettePulse(0);
     this.camera?.clearShake?.();
+    this._squadOrbitCutKeys?.clear?.();
+    this._squadOrbitActiveCutCount = 0;
     if (!sc) return false;
     sc.divePulseElapsedMs = sc.divePulseDurationMs || 520;
     if (immediate) {
@@ -2945,6 +3100,8 @@ export class Renderer3D {
       if (p >= 1) {
         const saved = sc.savedCam;
         this._squadCam = null;
+        this._squadOrbitCutKeys?.clear?.();
+        this._squadOrbitActiveCutCount = 0;
         this._restoreSavedTacticalCamera(saved);
         return { active: false, exiting: false, hideTacticalOverlay: false };
       }
@@ -3076,15 +3233,24 @@ export class Renderer3D {
       nextEyeZ = targetEyeZ;
     }
 
+    // Mark and cut away ONLY buildings strictly intersecting the camera->squad ray or camera eye during 90° orbit / orbit_cutaway!
+    const useOrbitCutGuard = Boolean((sc.orbitSector || 0) !== 0 || col.mode === 'orbit_cutaway');
+    this._squadOrbitCutKeys.clear();
+    if (useOrbitCutGuard) {
+      this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
+      this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
+    }
+    this._syncSquadOrbitBuildingCutaway(state, u, nextEyeX, nextEyeZ, dtSec, useOrbitCutGuard);
+
     // Trap-free radial wall-corner glide around unit anchor (ax, az): NEVER gets stuck behind walls & NEVER clips!
-    if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.26)) {
-      const prevBlocked = this._isSquadCamBlockedPadded(state, prevEyeX, prevEyeY, prevEyeZ, u.x, u.y, 0.26);
+    if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.26, useOrbitCutGuard)) {
+      const prevBlocked = this._isSquadCamBlockedPadded(state, prevEyeX, prevEyeY, prevEyeZ, u.x, u.y, 0.26, useOrbitCutGuard);
       // 1. Pull candidate radially inward along unit-to-eye ray (always progresses toward target angle, never traps!)
       const pulled = this._resolveSquadCamWallCollision(
         state, ax, ay, az, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, this._scratchWallCand
       );
       if (
-        !this._isSquadCamBlockedPadded(state, pulled.x, nextEyeY, pulled.z, u.x, u.y, 0.26) &&
+        !this._isSquadCamBlockedPadded(state, pulled.x, nextEyeY, pulled.z, u.x, u.y, 0.26, useOrbitCutGuard) &&
         (prevBlocked || Math.hypot(pulled.x - prevEyeX, pulled.z - prevEyeZ) <= maxEyeStep * 1.35)
       ) {
         sc._wallHoldFrames = 0;
@@ -3096,7 +3262,7 @@ export class Renderer3D {
             const mid = (lo + hi) * 0.5;
             const mx = prevEyeX + (pulled.x - prevEyeX) * mid;
             const mz = prevEyeZ + (pulled.z - prevEyeZ) * mid;
-            if (!this._isSquadCamBlockedPadded(state, mx, nextEyeY, mz, u.x, u.y, 0.26)) hi = mid;
+            if (!this._isSquadCamBlockedPadded(state, mx, nextEyeY, mz, u.x, u.y, 0.26, useOrbitCutGuard)) hi = mid;
             else lo = mid;
           }
           nextEyeX = prevEyeX + (pulled.x - prevEyeX) * hi;
@@ -3122,7 +3288,7 @@ export class Renderer3D {
           state, ax, ay, az, orbWantX, nextEyeY, orbWantZ, u.x, u.y, this._scratchWallCand
         );
         if (
-          !this._isSquadCamBlockedPadded(state, orbPulled.x, nextEyeY, orbPulled.z, u.x, u.y, 0.26) &&
+          !this._isSquadCamBlockedPadded(state, orbPulled.x, nextEyeY, orbPulled.z, u.x, u.y, 0.26, useOrbitCutGuard) &&
           (prevBlocked || Math.hypot(orbPulled.x - prevEyeX, orbPulled.z - prevEyeZ) <= maxEyeStep * 1.35)
         ) {
           sc._wallHoldFrames = 0;
@@ -3136,11 +3302,11 @@ export class Renderer3D {
           const stepF = clamp(maxEyeStep / aLen, 0.25, 1.0);
           const inX = prevEyeX + adx * stepF;
           const inZ = prevEyeZ + adz * stepF;
-          if (!this._isSquadCamBlockedPadded(state, inX, nextEyeY, inZ, u.x, u.y, 0.26)) {
+          if (!this._isSquadCamBlockedPadded(state, inX, nextEyeY, inZ, u.x, u.y, 0.26, useOrbitCutGuard)) {
             sc._wallHoldFrames = 0;
             nextEyeX = inX;
             nextEyeZ = inZ;
-          } else if (!this._isSquadCamBlockedPadded(state, ax, nextEyeY, az, u.x, u.y, 0.26) && (prevBlocked || aLen <= maxEyeStep * 1.35)) {
+          } else if (!this._isSquadCamBlockedPadded(state, ax, nextEyeY, az, u.x, u.y, 0.26, useOrbitCutGuard) && (prevBlocked || aLen <= maxEyeStep * 1.35)) {
             sc._wallHoldFrames = 0;
             nextEyeX = ax;
             nextEyeZ = az;
@@ -3162,19 +3328,23 @@ export class Renderer3D {
     }
 
     // Final doorway-edge micro-nudge safety net: guarantees 0 wall clipping even during mid-doorway reversals
-    if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.24)) {
+    if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.24, useOrbitCutGuard)) {
       const tileCx = (u.x + 0.5) * TILE_WORLD_SIZE;
       const tileCz = (u.y + 0.5) * TILE_WORLD_SIZE;
       for (let ni = 1; ni <= 8; ni++) {
         const nf = ni / 8;
         const nx = nextEyeX + (tileCx - nextEyeX) * nf;
         const nz = nextEyeZ + (tileCz - nextEyeZ) * nf;
-        if (!this._isSquadCamBlockedPadded(state, nx, nextEyeY, nz, u.x, u.y, 0.24)) {
+        if (!this._isSquadCamBlockedPadded(state, nx, nextEyeY, nz, u.x, u.y, 0.24, useOrbitCutGuard)) {
           nextEyeX = nx;
           nextEyeZ = nz;
           break;
         }
       }
+    }
+    if (useOrbitCutGuard) {
+      this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
+      this._syncSquadOrbitBuildingCutaway(state, u, nextEyeX, nextEyeZ, dtSec, true);
     }
 
     sc.curEyeX = nextEyeX;
@@ -3364,7 +3534,14 @@ export class Renderer3D {
         flashlightRadius: 0,
         flashlightSlotIdx: -1,
         flashlightPos: [0, 0, 0],
-        occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0
+        occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0,
+        orbitCutawayCount: 0,
+        squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
+        floatingObjectsCount: this._lastFloatingObjectsCount || 0,
+        strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
+        selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
+        flinchAnimCount: this._flinchAnimCount || 0,
+        coverSpallCount: this._coverSpallCount || 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -3466,7 +3643,14 @@ export class Renderer3D {
         +(this._flashlightPos?.[1] || 0).toFixed(2),
         +(this._flashlightPos?.[2] || 0).toFixed(2)
       ],
-      occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0
+      occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0,
+      orbitCutawayCount: this._squadOrbitActiveCutCount || 0,
+      squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
+      floatingObjectsCount: this._lastFloatingObjectsCount || 0,
+      strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
+      selectPulseRingDrawnInSquadCam: this._lastSelectPulseRingDrawnInSquadCam || 0,
+      flinchAnimCount: this._flinchAnimCount || 0,
+      coverSpallCount: this._coverSpallCount || 0
     };
   }
 
@@ -4331,6 +4515,7 @@ export class Renderer3D {
     this._tileLastHullYaw.clear();
     this._wreckInheritedYaw.clear();
     this._unitRecoil.clear();
+    this._unitCoverBlend?.clear?.();
     this._unitHitFeedback.clear();
     this._unitSelectPulse.clear();
     this._unitActionAnims.clear();
@@ -4407,7 +4592,7 @@ export class Renderer3D {
    *  - 'grenade': crisp parabolic throw arc (only after throw!) + dense fragmentation blast, smoke/dust & sparks
    *  - 'rpg': launcher backblast + fast 3D rocket with dense smoke trail + amplified shaped-charge explosion
    */
-  _pushBlastFlash(wx, wy, wz, radius, strength, durationMs, delayMs = 0) {
+  _pushBlastFlash(wx, wy, wz, radius, strength, durationMs, delayMs = 0, isMuzzle = false) {
     this._blastFlashCount = (this._blastFlashCount || 0) + 1;
     // Merge overlapping point flashes within 0.75m so rapid multi-shots don't stack blinding white glare!
     if (delayMs <= 0) {
@@ -4418,11 +4603,12 @@ export class Renderer3D {
           bf.durationMs = Math.max(bf.durationMs, durationMs);
           bf.radius = Math.max(bf.radius, radius);
           bf.strength = Math.min(2.6, Math.max(bf.strength, strength));
+          bf.isMuzzle = Boolean(bf.isMuzzle && isMuzzle);
           return;
         }
       }
     }
-    this._blastFlashes.push({ wx, wy, wz, elapsed: -delayMs, durationMs, radius, strength });
+    this._blastFlashes.push({ wx, wy, wz, elapsed: -delayMs, durationMs, radius, strength, isMuzzle: Boolean(isMuzzle) });
     if (this._blastFlashes.length > 6) this._blastFlashes.shift();
   }
 
@@ -4485,9 +4671,9 @@ export class Renderer3D {
     const nz = dz / len;
     const heavy = Boolean(opts.heavy);
 
-    // 1. Crisp enemy barrel muzzle flash + warm flash light + follow-up burst
+    // 1. Crisp enemy barrel muzzle flash + restrained forward flash light + follow-up burst
     this.vfx?.spawnMuzzleFlash?.(sx0 + nx * 0.44, sy, sz0 + nz * 0.44, nx, -0.02, nz, true);
-    this._pushBlastFlash(sx0 + nx * 0.46, sy + 0.12, sz0 + nz * 0.46, heavy ? 5.6 : 4.8, heavy ? 1.55 : 1.32, 115);
+    this._pushBlastFlash(sx0 + nx * 1.35, sy + 0.12, sz0 + nz * 1.35, heavy ? 4.4 : 3.6, heavy ? 0.95 : 0.75, 105, 0, true);
     this._pushPendingMuzzleBurst({
       kind: 'muzzle',
       delayMs: 72,
@@ -4528,6 +4714,34 @@ export class Renderer3D {
       heavy: false,
       flashRadius: 4.2,
       flashStrength: 1.15
+    });
+
+    // 2b. Tactical incoming-fire flinch/duck reaction on targeted squad (ZERO yaw/anchor drift!)
+    //     + concrete spall chips, stone dust & ricochet sparks off cover/wall at impact point (0 GC!)
+    const targetSquad = (state.units || []).find((u) => u && u.alive && u.x === Math.round(toX) && u.y === Math.round(toY));
+    if (targetSquad) {
+      this.triggerUnitActionAnim(targetSquad.uid, 'flinch', null, null, null, null, heavy ? 420 : 360, { activeIdx: -1 });
+      this._flinchAnimCount = (this._flinchAnimCount || 0) + 1;
+    }
+    this._pushPendingMuzzleBurst({
+      kind: 'cover_spall',
+      delayMs: 92,
+      x: tx0 - nx * 0.42,
+      y: ty + 0.06,
+      z: tz0 - nz * 0.42,
+      nx: -nx,
+      nz: -nz,
+      heavy
+    });
+    this._pushPendingMuzzleBurst({
+      kind: 'cover_spall',
+      delayMs: 162,
+      x: tx0 - nx * 0.36 + nz * 0.24,
+      y: ty + 0.14,
+      z: tz0 - nz * 0.36 - nx * 0.24,
+      nx: -nx,
+      nz: -nz,
+      heavy: false
     });
 
     // 3. Subtle strictly-additive micro-shake (80-120ms, 0 anchor drift) when active in SquadCam
@@ -4605,8 +4819,8 @@ export class Renderer3D {
     const prevCount = this._lastAssaultFxMeta?.count || 0;
     this._lastAssaultFxMeta = { mode, fromX, fromY, toX, toY, count: prevCount + 1 };
 
-    const pushFlashLight = (wx, wy, wz, radius, strength, durationMs) => {
-      this._pushBlastFlash(wx, wy, wz, radius, strength, durationMs);
+    const pushFlashLight = (wx, wy, wz, radius, strength, durationMs, isMuzzle = false) => {
+      this._pushBlastFlash(wx, wy, wz, radius, strength, durationMs, 0, isMuzzle);
     };
 
     let impactDelayMs = 115;
@@ -4623,7 +4837,7 @@ export class Renderer3D {
       const muzY = syGround + 0.62;
       const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
       this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, true);
-      pushFlashLight(muzX + nx * 0.08, muzY + 0.14, muzZ + nz * 0.08, 4.9, 1.45, 78);
+      pushFlashLight(muzX + nx * 1.25, muzY + 0.14, muzZ + nz * 1.25, 3.4, 0.42, 72, true);
       for (let m = 1; m < mgPulses; m++) {
         this._pushPendingMuzzleBurst({
           kind: 'muzzle',
@@ -4675,8 +4889,8 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Immediate grenadier wind-up/throw pose + unbroken 3D frag grenade parabola directly from soldier's hand
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      // Weighted 3-phase grenadier throw (420ms: step/coil -> overhand drive -> recovery; squadmates duck & hold sector!)
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
       durationMs = 240;
       impactDelayMs = 240;
       this._pushFx3d({
@@ -4718,8 +4932,8 @@ export class Renderer3D {
         heavy: false
       });
     } else if (mode === 'smoke') {
-      // Immediate soldier throw pose + unbroken 3D smoke canister parabola directly from hand -> rapid dense smoke bloom
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 270, { activeIdx: 2 });
+      // Weighted 3-phase smoke canister throw (420ms) while squadmates crouch and cover firing lanes!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 420, { activeIdx: 3 });
       durationMs = 240;
       impactDelayMs = 240;
       this._pushFx3d({
@@ -4775,7 +4989,7 @@ export class Renderer3D {
       this.vfx?.spawnBackblastCone?.(backX, backY, backZ, -nx, -nz, isManpads ? 1.18 : 1.12);
       this.vfx?.spawnDieselExhaust?.(backX - nx * 0.12, backY, backZ - nz * 0.12, -nx * 1.35, -nz * 1.35);
       this.vfx?.spawnStreetRicochetDust?.(backX - nx * 0.26, syGround + 0.12, backZ - nz * 0.26);
-      pushFlashLight(shX + nx * 0.14, shY + 0.14, shZ + nz * 0.14, 7.2, 2.2, 135);
+      pushFlashLight(shX + nx * 1.45, shY + 0.14, shZ + nz * 1.45, 4.2, 0.55, 115, true);
       durationMs = isManpads ? 255 : 205;
       impactDelayMs = durationMs;
       const airLift = isManpads
@@ -6932,60 +7146,59 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // In SquadCam: barely perceptible dark contour on non-hovered tiles (eliminates tabletop grid),
-            // crisp clear tactical highlight strictly on the hovered destination tile!
+            // In SquadCam: ZERO boardgame grid on non-hovered tiles — crisp tactical contour strictly under hovered tile!
             const inSqSoft = this.isSquadCamActive();
-            const covCol = isHovThis
-              ? [0.42, 0.95, 0.72]
-              : inSqSoft
-                ? [0.16, 0.34, 0.28]
+            if (!inSqSoft || isHovThis) {
+              const covCol = isHovThis
+                ? [0.42, 0.95, 0.72]
                 : isSteppeMap
                   ? [0.22, 0.88, 0.56]
                   : [0.24, 0.78, 0.58];
-            groundBatch.appendBuilder(
-              buildTileOverlayQuad(
-                wx,
-                wy + (isHovThis ? 0.011 : 0.006),
-                wz,
-                tileSpan,
-                covCol,
-                0,
-                isHovThis ? 0.16 : (inSqSoft ? 0.012 : 0.088),
-                isHovThis ? 0.84 : (inSqSoft ? 0.085 : 0.38),
-                sampleOverlayYHigh,
-                isHovThis ? 0.078 : (inSqSoft ? 0.036 : 0.056)
-              )
-            );
-            if (isHovThis && inSqSoft && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
-              // Soft elevated threshold accent so hovered garrison doorway breathes naturally at 2.14m eye level
               groundBatch.appendBuilder(
-                buildTileOverlayQuad(wx, wy + 0.032, wz, S * 0.80, [0.54, 0.96, 0.76], 0, 0.065, 0.76, sampleOverlayYHigh, 0.060)
+                buildTileOverlayQuad(
+                  wx,
+                  wy + (isHovThis ? 0.011 : 0.006),
+                  wz,
+                  tileSpan,
+                  covCol,
+                  0,
+                  isHovThis ? (inSqSoft ? 0.11 : 0.16) : 0.088,
+                  isHovThis ? (inSqSoft ? 0.72 : 0.84) : 0.38,
+                  sampleOverlayYHigh,
+                  isHovThis ? (inSqSoft ? 0.058 : 0.078) : 0.056
+                )
               );
+              if (isHovThis && inSqSoft && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
+                // Soft elevated threshold accent so hovered garrison doorway breathes naturally at 1.66m eye level
+                groundBatch.appendBuilder(
+                  buildTileOverlayQuad(wx, wy + 0.032, wz, S * 0.80, [0.54, 0.96, 0.76], 0, 0.050, 0.64, sampleOverlayYHigh, 0.050)
+                );
+              }
             }
           } else {
-            // In SquadCam: whisper-quiet contour on non-hovered street tiles, crisp highlight strictly on hovered tile!
+            // In SquadCam: ZERO boardgame grid on non-hovered street tiles — delicate highlight strictly under hovered tile!
             const inSqSoft = this.isSquadCamActive();
-            const openCol = isHovThis
-              ? [0.38, 0.92, 0.82]
-              : inSqSoft
-                ? [0.15, 0.29, 0.31]
+            if (!inSqSoft || isHovThis) {
+              const openCol = isHovThis
+                ? [0.38, 0.92, 0.82]
                 : isSteppeMap
                   ? [0.16, 0.82, 0.70]
                   : [0.20, 0.76, 0.64];
-            groundBatch.appendBuilder(
-              buildTileOverlayQuad(
-                wx,
-                wy + (isHovThis ? 0.010 : 0.005),
-                wz,
-                tileSpan,
-                openCol,
-                0,
-                isHovThis ? 0.15 : (inSqSoft ? 0.010 : 0.070),
-                isHovThis ? 0.80 : (inSqSoft ? 0.065 : 0.32),
-                sampleOverlayYHigh,
-                isHovThis ? 0.074 : (inSqSoft ? 0.032 : 0.052)
-              )
-            );
+              groundBatch.appendBuilder(
+                buildTileOverlayQuad(
+                  wx,
+                  wy + (isHovThis ? 0.010 : 0.005),
+                  wz,
+                  tileSpan,
+                  openCol,
+                  0,
+                  isHovThis ? (inSqSoft ? 0.10 : 0.15) : 0.070,
+                  isHovThis ? (inSqSoft ? 0.68 : 0.80) : 0.32,
+                  sampleOverlayYHigh,
+                  isHovThis ? (inSqSoft ? 0.054 : 0.074) : 0.052
+                )
+              );
+            }
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
@@ -7062,7 +7275,16 @@ export class Renderer3D {
         // Dense pulsing crimson-red highlight strictly on live attackable enemy tiles (0 new shaders / 0 GC!)
         const ringY = this._surfaceY(state, wx, wz, 0.050);
         const innerRingY = Math.max(roofY + 0.02, ringY + 0.012);
-        if (isIndirectSelected) {
+        const inSqAtk = this.isSquadCamActive();
+        const isHovAtk = Boolean(hov && hov.x === a.x && hov.y === a.y);
+        if (inSqAtk) {
+          if (isIndirectSelected) indirectTargetRingsCount++;
+          else directTargetRingsCount++;
+          // In SquadCam: ZERO harsh orange/red squares under idle buildings/units — delicate target contour ONLY on hovered target!
+          if (isHovAtk) {
+            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.94, [0.92, 0.22, 0.18], 0, 0.10, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
+          }
+        } else if (isIndirectSelected) {
           indirectTargetRingsCount++;
           attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.07, [0.18, 0.02, 0.01], 0, 0.24, 0.95, isSteppeMap ? sampleOverlayY : null, 0.18));
           attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.04, [1.0, 0.14, 0.10], 0, 0.58, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.145));
@@ -7241,7 +7463,7 @@ export class Renderer3D {
     const incomingFan = isHqMode ? [] : (Array.isArray(uiState.hoverIncomingFireFan) ? uiState.hoverIncomingFireFan : []);
     const owListPre = isHqMode ? [] : (Array.isArray(uiState.hoverOverwatchThreats) ? uiState.hoverOverwatchThreats : []);
     const allowThreatLinesHere = Boolean(uiState.hoverReachableMove || uiState.hoveredEnemy);
-    if (allowThreatLinesHere && hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
+    if (!this.isSquadCamActive() && allowThreatLinesHere && hov && isInBounds(state, hov.x, hov.y) && (incomingFan.length > 0 || owListPre.length > 0)) {
       const [hx, hy, hz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
       const hasOw = owListPre.length > 0 || incomingFan.some((f) => f.isOverwatch);
       const hasHeavy = incomingFan.some((f) => f.isHeavy);
@@ -7278,9 +7500,8 @@ export class Renderer3D {
       groundBatch.appendBuilder(buildTileOverlayQuad(hx, hy + 0.022, hz, S * 0.96, [0.18, 0.92, 1.0], 1, 0.18, 0.84, sampleOverlayY));
     }
 
-    // 2c-bis. RC4.12 LOS Blocker Highlight: when hovering an enemy in range whose direct-fire LOS is blocked by a building/obstacle,
-    // softly outline the blocking tile (rooftop-aligned for buildings) without cluttering the scene!
-    if (fireLine && fireLine.status === 'blocked' && fireLine.blockerTile && isInBounds(state, fireLine.blockerTile.x, fireLine.blockerTile.y)) {
+    // 2c-bis. RC4.12 LOS Blocker Highlight: suppressed in SquadCam so dark buildings never get harsh orange squares!
+    if (!this.isSquadCamActive() && fireLine && fireLine.status === 'blocked' && fireLine.blockerTile && isInBounds(state, fireLine.blockerTile.x, fireLine.blockerTile.y)) {
       const bt = fireLine.blockerTile;
       const [bwx, bwy, bwz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
       const bRec = this._buildingCutMap?.get?.(`${bt.x},${bt.y}`) || null;
@@ -7392,28 +7613,13 @@ export class Renderer3D {
       }
     }
 
-    // Step 7.1 Selected Allied Unit Ground Ring (heavily muted in SquadCam so wet asphalt never looks like a neon boardgame!)
+    // Step 7.1 Selected Allied Unit Ground Ring (completely removed in SquadCam so asphalt stays clean!)
     const inSqGround = this.isSquadCamActive();
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
       const selHolding = (sel.ap || 0) <= 0;
       if (selHolding) holdingGroundRingsCount++;
-      if (inSqGround) {
-        groundBatch.appendBuilder(
-          buildTileOverlayQuad(
-            sx,
-            sy + 0.014,
-            sz,
-            S * 0.86,
-            selHolding ? [0.28, 0.36, 0.42] : [0.38, 0.35, 0.28],
-            0,
-            0.010,
-            0.13,
-            isSteppeMap ? sampleOverlayYHigh : null,
-            0.030
-          )
-        );
-      } else {
+      if (!inSqGround) {
         const amberCol = selHolding
           ? [0.42, 0.54, 0.62]
           : (isSteppeMap ? [0.96, 0.76, 0.22] : [0.94, 0.74, 0.26]);
@@ -7464,8 +7670,8 @@ export class Renderer3D {
       }
     }
 
-    // Шаг 2: Spotter Target Designation («Целеуказание») amber-crimson target reticle ring on ground (0 new shaders)
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && spotTgt) {
+    // Шаг 2: Spotter Target Designation («Целеуказание») amber-crimson target reticle ring (suppressed in SquadCam!)
+    if (!inSqGround && !uiState.cinemaDemoActive && !uiState.isPanorama && spotTgt) {
       const stUnit = spotTgt.unitId != null ? (state.units || []).find((u) => u && u.alive && u.uid === spotTgt.unitId) : null;
       const sxTile = stUnit ? stUnit.x : spotTgt.x;
       const syTile = stUnit ? stUnit.y : spotTgt.y;
@@ -7477,32 +7683,21 @@ export class Renderer3D {
       }
     }
 
-    // Шаг 2: Points of Interest (POI) subtle non-blocking corner marker on unsearched buildings/ruins (muted in SquadCam, 0 new shaders, 0 arrows)
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
+    // Шаг 2: Points of Interest (POI) gold corner marker on unsearched buildings (suppressed in SquadCam!)
+    if (!inSqGround && !uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
       for (let pi = 0; pi < poiList.length; pi++) {
         const p = poiList[pi];
         if (!p || p.searched || !isInBounds(state, p.x, p.y)) continue;
         const [px3, py3, pz3] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
         groundBatch.appendBuilder(
-          buildTileOverlayQuad(
-            px3,
-            py3 + 0.020,
-            pz3,
-            S * 0.88,
-            inSqGround ? [0.56, 0.48, 0.24] : [0.96, 0.80, 0.24],
-            inSqGround ? 0 : 4.0,
-            inSqGround ? 0.014 : 0.07,
-            inSqGround ? 0.16 : 0.72,
-            isSteppeMap ? sampleOverlayYHigh : null,
-            inSqGround ? 0.034 : 0.046
-          )
+          buildTileOverlayQuad(px3, py3 + 0.020, pz3, S * 0.88, [0.96, 0.80, 0.24], 4.0, 0.07, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.046)
         );
         poiGroundMarkersCount++;
       }
     }
 
-    // Шаг 3: Muted gold/amber ground ring accent for Veteran (rank 2) & Guard (rank 3) squads (0 new shaders)
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && vetMap && vetMap.size > 0 && Array.isArray(state.units)) {
+    // Шаг 3: Gold/amber ground ring accent for Veteran & Guard squads (suppressed in SquadCam!)
+    if (!inSqGround && !uiState.cinemaDemoActive && !uiState.isPanorama && vetMap && vetMap.size > 0 && Array.isArray(state.units)) {
       for (let ui = 0; ui < state.units.length; ui++) {
         const vu = state.units[ui];
         if (!vu || !vu.alive || vu.team !== 'player' || vu.embarkedInId != null) continue;
@@ -7534,9 +7729,11 @@ export class Renderer3D {
         const eTile = getTile(state, eu.x, eu.y);
         if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block')) continue;
         const [ex, ey, ez] = tileToWorld3D(eu.x, eu.y, getElevation(state, eu.x, eu.y));
+        const isHovEnemy = Boolean(hovTile && hovTile.x === eu.x && hovTile.y === eu.y);
+        if (inSqGround && !isHovEnemy) continue;
         const isTarget = Boolean(
           (pendDefId != null && pendDefId === eu.uid) ||
-          (hovTile && hovTile.x === eu.x && hovTile.y === eu.y) ||
+          isHovEnemy ||
           (Array.isArray(this._fx3d) && this._fx3d.some((f) => f && f.toX === eu.x && f.toY === eu.y && f.elapsed < f.duration))
         );
         const redCol = isTarget ? [1.0, 0.20, 0.20] : [0.92, 0.22, 0.22];
@@ -8222,7 +8419,17 @@ export class Renderer3D {
           if (pb.kind === 'muzzle') {
             this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
             if (pb.flashRadius > 0) {
-              this._pushBlastFlash(pb.x, pb.y + 0.14, pb.z, pb.flashRadius, pb.flashStrength || 1.25, 90);
+              const fwdShift = 1.25;
+              this._pushBlastFlash(
+                pb.x + (pb.nx || 0) * fwdShift,
+                pb.y + 0.14,
+                pb.z + (pb.nz || 0) * fwdShift,
+                Math.min(pb.flashRadius, 3.4),
+                Math.min(pb.flashStrength || 0.45, 0.45),
+                75,
+                0,
+                true
+              );
             }
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
@@ -8237,6 +8444,9 @@ export class Renderer3D {
             if (pb.flashRadius > 0) {
               this._pushBlastFlash(pb.x, pb.y + 0.45, pb.z, pb.flashRadius, pb.flashStrength || 1.85, 125);
             }
+          } else if (pb.kind === 'cover_spall') {
+            this.vfx?.spawnCoverConcreteSpall?.(pb.x, pb.y, pb.z, pb.nx || 0, pb.nz || 0, Boolean(pb.heavy));
+            this._coverSpallCount = (this._coverSpallCount || 0) + 1;
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
@@ -8332,6 +8542,24 @@ export class Renderer3D {
       const stopFrac = Math.max(0.25, (rLen - 2.4) / rLen);
       occlStart = [eye[0], eye[1], eye[2], 0.86];
       occlEnd = [eye[0] + rx * stopFrac, eye[1] + ry * stopFrac, eye[2] + rz * stopFrac, 2.05];
+    } else if (squadStep.active && !squadStep.exiting && this._squadOrbitCutKeys && this._squadOrbitCutKeys.size > 0 && this.camera?.eyePos && this._squadCam) {
+      // Smooth camera-ray occlusion fade through any building currently transitioning into 90° orbit cutaway (0 new shaders, 0 GC!)
+      const eye = this.camera.eyePos;
+      const scU = (state.units || []).find((u) => u && u.alive && u.uid === this._squadCam.unitId);
+      if (scU) {
+        const upos = this._scratchFlashlightUnitPos;
+        this._getSquadCamUnitWorldPos(state, scU, upos);
+        this._scratchOcclStart[0] = eye[0];
+        this._scratchOcclStart[1] = eye[1];
+        this._scratchOcclStart[2] = eye[2];
+        this._scratchOcclStart[3] = 0.88;
+        this._scratchOcclEnd[0] = upos[0];
+        this._scratchOcclEnd[1] = upos[1] + 0.65;
+        this._scratchOcclEnd[2] = upos[2];
+        this._scratchOcclEnd[3] = 1.35;
+        occlStart = this._scratchOcclStart;
+        occlEnd = this._scratchOcclEnd;
+      }
     } else if (!uiState.isPanorama && !fpvStep.active && this.camera?.eyePos) {
       // Tactical Battle uses crisp physical XCOM-style building cutaway (0.45m foundation walls)
       // instead of hazy full-height transparency! Keep occlStart disabled for normal battle.
@@ -8400,12 +8628,17 @@ export class Renderer3D {
         b.wantCut = false;
         b.currentCut = 0;
         b.currentHeight = b.fullHeight;
-      } else if (isPolygonLabyrinthWalls && !(selForCut && b.gx === selForCut.x && b.gy === selForCut.y)) {
-        // Keep flanking street buildings 100% full-height inside the Bakhmut polygon labyrinth
-        // so apartment blocks form a genuine enclosed corridor (cut away ONLY if squad is garrisoned inside).
+      } else if (isPolygonLabyrinthWalls && !(selForCut && b.gx === selForCut.x && b.gy === selForCut.y) && !this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
+        // Keep flanking street buildings 100% full-height inside the Bakhmut polygon labyrinth,
+        // cutting away ONLY own garrison OR a building strictly blocking the 90° camera->squad ray!
         b.wantCut = false;
         b.currentCut = damp(b.currentCut, 0, 12.5, cutDtSec);
         if (b.currentCut < 0.003) b.currentCut = 0;
+        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+      } else if (isSquadCamCutActive && this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
+        b.wantCut = true;
+        b.currentCut = damp(b.currentCut, 1.0, 18.0, cutDtSec);
+        if (b.currentCut > 0.995) b.currentCut = 1.0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else {
         const tgt = computeBuildingCutawayTarget(b, {
@@ -8527,6 +8760,8 @@ export class Renderer3D {
       ? getSelectedUnit(state)
       : null;
     this._losBoostedEnemyCount = 0;
+    this._lastSquadFiringYellowTintMax = 0;
+    this._lastFloatingObjectsCount = 0;
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -8560,6 +8795,9 @@ export class Renderer3D {
         : panPose
           ? [panPose.wx, panPose.wy, panPose.wz]
           : tileToWorld3D(u.x, u.y, elev);
+      if (!stagedPose && !panPose && typeof this._sampleGroundY === 'function') {
+        wy = this._sampleGroundY(wx, wz);
+      }
 
       // Stage 5: Distinct Per-Class Physical 3D March Plastics!
       //   - Tank (tnk): rear squat on launch, heavy nose/barrel dive on brake, neutral-steer turn kicking mud
@@ -8845,24 +9083,24 @@ export class Renderer3D {
           }
         }
         if (showInteriorSquad) {
-          // Seat 3D garrison squad figures directly inside cutaway building rooms on the 0.45 m floor slab!
+          // Seat 3D garrison squad figures flush on the 0.45 m cutaway floor slab!
           wx = bwx;
-          wy = bwy + BUILDING_CUTAWAY_HEIGHT + 0.02;
+          wy = bwy + BUILDING_CUTAWAY_HEIGHT;
           wz = bwz;
           this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
           const uDefGar = UNIT_TYPES[u.typeId];
           if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
-            // RC4.7: Keep full 3D squad model cleanly visible on the rooftop firing deck / ruins floor
-            // (never buried inside opaque walls where only a blue shield strip peeks out!).
+            // Seat full 3D squad flush on the rooftop deck / ruins ground, continuously tracking bCutFactor (0 floating!)
             const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
             if (tile.type === 'ruins') {
               wx = bwx;
-              wy = bwy + Math.max(0.14, anchor.y || 0.16);
+              wy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy;
               wz = bwz;
             } else {
               wx = bwx + (anchor.ox || 0) * 0.45;
-              wy = bwy + Math.max(0.85, anchor.y || 1.65) + 0.02;
+              const roofDeckY = Math.max(0.85, anchor.y || 1.65);
+              wy = bwy + lerp(roofDeckY, BUILDING_CUTAWAY_HEIGHT, bCutFactor);
               wz = bwz + (anchor.oz || 0) * 0.45;
             }
             hideSquadStaticGear = true;
@@ -9211,17 +9449,20 @@ export class Renderer3D {
           }
           const p = hitFb.age / hitFb.durationMs;
           const env = (1 - p) * (1 - p);
-          const jolt = Math.sin(p * Math.PI) * env * 0.30 * hitFb.strength;
-          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.085 * hitFb.strength;
+          const isFootHit = def?.chassis === 'foot';
+          const joltScale = isFootHit ? 0.40 : 1.0;
+          const tiltScale = isFootHit ? 0.34 : 1.0;
+          const jolt = Math.sin(p * Math.PI) * env * 0.30 * hitFb.strength * joltScale;
+          const jitter = Math.sin(p * Math.PI * 5.0) * env * 0.085 * hitFb.strength * joltScale;
           const perpX = -hitFb.dirZ;
           const perpZ = hitFb.dirX;
           hitDx = hitFb.dirX * jolt + perpX * jitter;
           hitDz = hitFb.dirZ * jolt + perpZ * jitter;
-          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.15 * hitFb.strength;
-          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.12 * hitFb.strength;
+          hitPitch = Math.sin(p * Math.PI * 2.0) * env * 0.15 * hitFb.strength * tiltScale;
+          hitRoll = Math.sin(p * Math.PI * 4.0) * env * 0.12 * hitFb.strength * tiltScale;
         }
       }
-      // Tactile elastic selection / order acknowledgment pulse (returns strictly to 0 lift / 1.0 scale)
+      // Grounded selection acknowledgment (ZERO toy spring-bounce on foot squads in SquadCam!)
       let selPulseLift = 0;
       let selPulseScale = 1.0;
       const selPulse = this._unitSelectPulse.get(u.uid);
@@ -9231,21 +9472,35 @@ export class Renderer3D {
           this._unitSelectPulse.delete(u.uid);
         } else {
           const sp = clamp(selPulse.age / Math.max(1, selPulse.durationMs), 0, 1);
-          const damp = Math.exp(-sp * 3.1);
+          const damp = Math.exp(-sp * 3.4);
           const env = Math.sin(sp * Math.PI);
-          const amp = selPulse.kind === 'select' ? 0.062 : 0.048;
+          const isFootSel = def?.chassis === 'foot';
+          const amp = isFootSel ? 0.0 : (selPulse.kind === 'select' ? 0.062 : 0.048);
           selPulseLift = env * (1 - sp * 0.45) * amp;
-          selPulseScale = 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (selPulse.kind === 'select' ? 0.068 : 0.052);
+          selPulseScale = (isFootSel && squadStep.active && !squadStep.exiting)
+            ? 1.0
+            : 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (isFootSel ? 0.016 : (selPulse.kind === 'select' ? 0.068 : 0.052));
         }
       }
       const effScale = gScale * selPulseScale;
-      const stanceDropY = -0.105 * stanceCrouch;
+      const inSqGroundLock = Boolean(squadStep.active && !squadStep.exiting);
+      const effSelLift = inSqGroundLock ? 0 : selPulseLift;
+      // scaleY scales about local y = 0 (boots), so zero vertical offset keeps boots 100% glued to groundY!
+      const stanceDropY = def?.chassis === 'foot' ? 0 : (-0.105 * stanceCrouch);
       const stanceForwardPitch = 0.16 * stanceCrouch;
       const stanceScaleXZ = effScale * (1.0 + 0.045 * stanceCrouch);
       const stanceScaleY = effScale * (1.0 - 0.145 * stanceCrouch);
+      const finalUnitY = wy + airLift + effSelLift + stanceDropY;
+      // Track floating-object audit for grounded units (0 floating soldiers above asphalt or roof slab!)
+      if (!stagedPose && !panPose && !march && airLift === 0 && !isBldgTile && typeof this._sampleGroundY === 'function') {
+        const expectedGy = this._sampleGroundY(wx, wz);
+        if (Math.abs(finalUnitY - expectedGy) > 0.045) {
+          this._lastFloatingObjectsCount++;
+        }
+      }
       const rootMat = mat4TRS(
         wx + hitDx + recoilDx,
-        wy + airLift + selPulseLift + stanceDropY,
+        finalUnitY,
         wz + hitDz + recoilDz,
         marchRoll + mrlRockPitch * 0.35 + hitRoll + turnBankRoll,
         baseYaw,
@@ -9269,6 +9524,18 @@ export class Renderer3D {
           soldierAction = this._soldierActionTmp;
         }
       }
+      // Smooth cover-formation blend & turn-pivot rate for grounded tactical reforming (0 GC!)
+      const prevCovBlend = this._unitCoverBlend.get(u.uid) ?? (isInCover ? 1.0 : 0.0);
+      const covBlendTarget = isInCover ? 1.0 : 0.0;
+      const coverBlend = damp(prevCovBlend, covBlendTarget, 7.5, clamp((dtMs || 16) * 0.001, 0.001, 0.08));
+      this._unitCoverBlend.set(u.uid, Math.abs(coverBlend - covBlendTarget) < 0.005 ? covBlendTarget : coverBlend);
+      let hullTurnRate = 0;
+      if (activeHullSlew && Number.isFinite(activeHullSlew.targetYaw) && Number.isFinite(activeHullSlew.curYaw)) {
+        let dTr = activeHullSlew.targetYaw - activeHullSlew.curYaw;
+        while (dTr > Math.PI) dTr -= Math.PI * 2;
+        while (dTr < -Math.PI) dTr += Math.PI * 2;
+        hullTurnRate = clamp(dTr * 1.6, -1, 1);
+      }
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: turretYaw + marchTurretSweep,
         barrelPitch: marchBarrelPitch,
@@ -9284,6 +9551,8 @@ export class Renderer3D {
         soldierAction,
         onBridge: isOnBridge,
         inCover: isInCover,
+        coverBlend,
+        turnRate: hullTurnRate,
         timeSec,
         seed: u.uid || 1
       });
@@ -9385,19 +9654,35 @@ export class Renderer3D {
             : isRoofGarrisonFoot
               ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
               : this._defaultUnitTint;
+        // In SquadCam, NEVER wash soldier models with blazing yellow hitFlashK tint/emissive (keep crisp recoil/jolt only!)
+        const allowYellowHitFlash = !isSquadCamCutActive;
         const unitTint = hitFlashK > 0.01
-          ? [
-              baseTint[0] + hitFlashK * 0.68,
-              baseTint[1] + hitFlashK * 0.48,
-              baseTint[2] + hitFlashK * 0.28
-            ]
+          ? (allowYellowHitFlash
+              ? [
+                  baseTint[0] + hitFlashK * 0.68,
+                  baseTint[1] + hitFlashK * 0.48,
+                  baseTint[2] + hitFlashK * 0.28
+                ]
+              : [
+                  baseTint[0] + hitFlashK * 0.10,
+                  baseTint[1] + hitFlashK * 0.10,
+                  baseTint[2] + hitFlashK * 0.10
+                ])
           : baseTint;
+        if (isSquadCamCutActive && u.team === 'player') {
+          const yellowBias = Math.max(0, unitTint[0] - unitTint[2]);
+          if (yellowBias > this._lastSquadFiringYellowTintMax) {
+            this._lastSquadFiringYellowTintMax = yellowBias;
+          }
+        }
         const baseEmissive = charred
           ? 0.0
           : enemyInDirectPolygonContact
             ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.34)
             : (isRoofGarrisonFoot ? 0.24 : 0.0);
-        const unitEmissive = hitFlashK > 0.01 ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : baseEmissive;
+        const unitEmissive = hitFlashK > 0.01
+          ? (allowYellowHitFlash ? Math.min(1.0, baseEmissive + hitFlashK * 0.92) : Math.min(0.14, baseEmissive + hitFlashK * 0.08))
+          : baseEmissive;
         const isOccludedFriendly = Boolean(
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
@@ -9442,7 +9727,7 @@ export class Renderer3D {
           this._entrenchParapetVerts = buildEntrenchedParapet3D();
         }
         const parapetBuf = this.cache.getOrUpload('entrench:parapet', this._entrenchParapetVerts);
-        const parapetMat = mat4TRS(wx, wy + 0.01, wz, 0, baseYaw, 0, 1, 1, 1);
+        const parapetMat = mat4TRS(wx, wy, wz, 0, baseYaw, 0, 1, 1, 1);
         unitDrawCalls.push({
           buf: parapetBuf,
           model: parapetMat,
@@ -10056,7 +10341,8 @@ export class Renderer3D {
     }
 
     this._lastNeutralBeaconsDrawn = 0;
-    if (!flyStep.staged && !uiState.isPanorama && Array.isArray(state.grid)) {
+    this._lastStrongholdMarkersDrawnInSquadCam = 0;
+    if (!flyStep.staged && !uiState.isPanorama && !isSquadCamCutActive && Array.isArray(state.grid)) {
       const drawnStrongholdKeys = this._scratchStrongholdKeys;
       drawnStrongholdKeys.clear();
       const resolveOccInfo = (gx, gy) => {
@@ -10400,7 +10686,8 @@ export class Renderer3D {
         gl.drawArrays(gl.TRIANGLES, 0, rBuf.count);
       };
       const isHqSelMode = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
-      const selPulseUnit = !isHqSelMode ? getSelectedUnit(state) : null;
+      const selPulseUnit = (!isHqSelMode && !isSquadCamCutActive) ? getSelectedUnit(state) : null;
+      this._lastSelectPulseRingDrawnInSquadCam = 0;
       if (selPulseUnit && selPulseUnit.alive && selPulseUnit.team === 'player') {
         const wave = 0.5 + 0.5 * Math.sin(timeSec * 4.4);
         const sRing = 0.94 + 0.065 * wave;
@@ -10818,14 +11105,22 @@ export class Renderer3D {
       slot.x = x; slot.y = y; slot.z = z; slot.r = r;
       slot.cr = cr; slot.cg = cg; slot.cb = cb;
     };
+    const dimF = this._squadCamDimFactor || 0;
+    const inSqLights = dimF > 0.08;
     // Priority 0 (Block 5): Crisp ~220ms dynamic explosion light flashes illuminating ground & nearby units
+    // Muzzle flashes in SquadCam use restrained neutral-warm illumination strictly ahead of the barrel (ZERO yellow wash on shooters!)
     for (let i = 0; i < (this._blastFlashes?.length || 0) && count < 4; i++) {
       const bf = this._blastFlashes[i];
       if (!bf || bf.elapsed < 0 || bf.elapsed >= bf.durationMs) continue;
       const u = 1.0 - bf.elapsed / Math.max(1, bf.durationMs);
       const decay = u * u;
       const s = bf.strength * decay;
-      pushLight(bf.wx, bf.wy, bf.wz, bf.radius * (0.65 + 0.35 * u), 1.75 * s, 0.72 * s, 0.22 * s);
+      if (bf.isMuzzle && inSqLights) {
+        const ms = Math.min(0.42, s);
+        pushLight(bf.wx, bf.wy, bf.wz, Math.min(3.2, bf.radius), 0.78 * ms, 0.68 * ms, 0.56 * ms);
+      } else {
+        pushLight(bf.wx, bf.wy, bf.wz, bf.radius * (0.65 + 0.35 * u), 1.75 * s, 0.72 * s, 0.22 * s);
+      }
     }
     // Priority 1: Live battlefield explosions & cannon muzzle flashes (blazing dynamic light!)
     for (let i = 0; i < this._fx3d.length && count < 4; i++) {
@@ -10838,8 +11133,17 @@ export class Renderer3D {
         pushLight(wx, wy + 1.15, wz, 9.5, 1.55 * fade, 0.42 * fade, 0.10 * fade);
       } else if (fx.kind === 'muzzle_flash') {
         const [wx, wy, wz] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
-        const fade = (1 - p) * 1.9;
-        pushLight(wx, wy + 0.9, wz, 6.8, 1.4 * fade, 0.85 * fade, 0.25 * fade);
+        if (inSqLights) {
+          const [tx, , tz] = tileToWorld3D(fx.toX ?? fx.fromX, fx.toY ?? fx.fromY, 0);
+          const dx = tx - wx;
+          const dz = tz - wz;
+          const dLen = Math.hypot(dx, dz) || 1;
+          const fade = (1 - p) * 0.45;
+          pushLight(wx + (dx / dLen) * 1.45, wy + 0.85, wz + (dz / dLen) * 1.45, 3.0, 0.74 * fade, 0.64 * fade, 0.52 * fade);
+        } else {
+          const fade = (1 - p) * 1.9;
+          pushLight(wx, wy + 0.9, wz, 6.8, 1.4 * fade, 0.85 * fade, 0.25 * fade);
+        }
       }
     }
     // Priority 1.5: Squad Tactical Flashlight in SquadCam (cool directed beam pool 2-3 tiles ahead, 0 new shaders, 0 GC!)
@@ -10847,7 +11151,6 @@ export class Renderer3D {
     this._flashlightSlotIdx = -1;
     this._flashlightRadius = 0;
     const scCam = this._squadCam;
-    const dimF = this._squadCamDimFactor || 0;
     if (count < 4 && scCam && !scCam.exiting && dimF > 0.08) {
       let scUnit = null;
       const unitsArr = state?.units;

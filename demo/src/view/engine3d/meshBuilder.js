@@ -981,6 +981,7 @@ export class UnitRig3D {
       let tx = n.pivot[0], ty = n.pivot[1], tz = n.pivot[2];
       let rx = n.baseRot[0], ry = n.baseRot[1], rz = n.baseRot[2];
       let sc = 1.0;
+      let scY = 1.0;
 
       // Direct world-space soldier choreography override (Cover-Hugging Spline + Bounding Overwatch + Doorway Breach!)
       if (
@@ -996,45 +997,54 @@ export class UnitRig3D {
         let rollLive = sp.roll || 0;
         let yawLive = sp.yaw || 0;
         let pitchLive = sp.pitch || 0;
-        // Crisp ~220ms weapon/equipment swap animation (lower & raise torso/gear into ready stance, 0 GC, 0 anchor drift!)
+        // Grounded ~220ms weapon/equipment swap & incoming-fire flinch/duck for world-space poses (0 GC, 0 anchor drift!)
         if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'swap') {
           const sa = anim.soldierAction;
           const p = sa.p;
           const isLead = n.soldierIdx === (sa.activeIdx || 0);
-          const scaleK = isLead ? 1.0 : 0.62;
-          if (p < 0.46) {
-            const u = p / 0.46;
-            const dip = Math.sin(u * Math.PI * 0.5);
-            wyLive -= 0.085 * dip * scaleK;
-            pitchLive += 0.22 * dip * scaleK;
-            yawLive -= 0.19 * dip * scaleK;
+          const scaleK = isLead ? 1.0 : 0.55;
+          if (p < 0.48) {
+            const u = p / 0.48;
+            const dip = u * u * (3 - 2 * u);
+            sValY *= 1.0 - 0.075 * dip * scaleK;
+            pitchLive += 0.15 * dip * scaleK;
+            yawLive -= 0.14 * dip * scaleK;
           } else {
-            const u = (p - 0.46) / 0.54;
-            const lift = Math.sin(u * Math.PI);
-            wyLive += 0.024 * lift * scaleK;
-            pitchLive += (sa.upAim ? -0.18 : -0.09) * lift * scaleK;
-            yawLive += 0.08 * lift * scaleK;
+            const u = (p - 0.48) / 0.52;
+            const rec = (1 - u) * (1 - u);
+            sValY *= 1.0 - 0.075 * rec * scaleK;
+            pitchLive += (sa.upAim ? -0.10 : -0.05) * Math.sin(u * Math.PI) * scaleK;
+            yawLive -= 0.14 * rec * scaleK;
           }
+        } else if (!sp.isSprinting && anim.soldierAction && anim.soldierAction.kind === 'flinch') {
+          // Sharp incoming-fire duck into cover without lifting boots or shifting SquadCam anchor
+          const p = anim.soldierAction.p;
+          const env = p < 0.18
+            ? Math.sin((p / 0.18) * Math.PI * 0.5)
+            : p < 0.58
+              ? 1.0 - ((p - 0.18) / 0.40) * 0.12
+              : Math.pow(Math.max(0, 1.0 - (p - 0.58) / 0.42), 1.6) * 0.88;
+          sValY *= 1.0 - 0.24 * env;
+          pitchLive += 0.20 * env;
         }
-        // Delicate living-frame idle breathing, micro weight-shift & subtle weapon readiness sway (0 GC, 0 anchor drift!)
+        // Grounded living-frame idle breathing (chest compression only, ZERO vertical boot bounce, 0 GC!)
         if (!sp.isSprinting && !(anim.soldierAction && anim.soldierAction.kind)) {
           const tSec = anim.timeSec || 0;
           const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
-          const breath = Math.sin(tSec * 2.05 + ph);
-          const shift = Math.sin(tSec * 0.78 + ph * 1.4);
-          const scan = Math.sin(tSec * 0.56 + ph * 0.9);
-          wyLive += breath * 0.0085;
-          sValY *= 1.0 + breath * 0.012;
-          rollLive += shift * 0.018;
-          yawLive += scan * 0.034;
-          pitchLive += breath * 0.011;
+          const breath = Math.sin(tSec * 1.85 + ph);
+          const shift = Math.sin(tSec * 0.68 + ph * 1.4);
+          const scan = Math.sin(tSec * 0.48 + ph * 0.9);
+          sValY *= 1.0 + breath * 0.008;
+          rollLive += shift * 0.009;
+          yawLive += scan * 0.026;
+          pitchLive += breath * 0.007;
         }
         const wMat = mat4TRS(sp.wx, wyLive, sp.wz, rollLive, yawLive, pitchLive, sVal, sValY, sVal);
         out.set(n.name, wMat);
         continue;
       }
 
-      // Delicate living-frame idle breathing & subtle readiness sway for local-space foot soldiers (0 GC, 0 anchor drift!)
+      // Grounded living-frame idle breathing & subtle sector scan for local-space foot soldiers (ZERO boot hop, 0 GC!)
       if (
         (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
         !anim.isMoving &&
@@ -1042,17 +1052,17 @@ export class UnitRig3D {
       ) {
         const tSec = anim.timeSec || 0;
         const ph = (n.soldierIdx || 0) * 1.63 + (anim.seed || 1) * 0.71;
-        const breath = Math.sin(tSec * 2.05 + ph);
-        const shift = Math.sin(tSec * 0.78 + ph * 1.4);
-        const scan = Math.sin(tSec * 0.56 + ph * 0.9);
-        ty += breath * 0.0085;
-        rx += shift * 0.018;
-        ry += scan * 0.034;
-        rz += breath * 0.011;
+        const breath = Math.sin(tSec * 1.85 + ph);
+        const shift = Math.sin(tSec * 0.68 + ph * 1.4);
+        const scan = Math.sin(tSec * 0.48 + ph * 0.9);
+        scY *= 1.0 + breath * 0.008;
+        rx += shift * 0.009;
+        ry += scan * 0.026;
+        rz += breath * 0.007;
       }
 
-      // Crisp articulated per-soldier combat action poses (throw / knife lunge / shoulder RPG-MANPADS launch / MG burst)
-      // Strictly local node offsets -> ZERO SquadCam anchor drift and ZERO GC allocations!
+      // Grounded, weighted tactical combat animations (throw / flinch / burst / launch / lunge / swap)
+      // Boots stay 100% planted (ty = 0), strictly local offsets -> ZERO SquadCam anchor drift & ZERO GC!
       if (
         (n.animRole === 'squad_soldier' || n.animRole === 'shield_wedge') &&
         anim.soldierAction &&
@@ -1062,92 +1072,130 @@ export class UnitRig3D {
         const p = sa.p;
         const isActor = n.soldierIdx === sa.activeIdx;
         if (sa.kind === 'throw') {
+          // 3-phase weighted grenade/smoke throw: designated grenadier plants, coils shoulder, drives forward & recovers;
+          // squadmates duck low and hold their fire sectors on sights (ZERO hopping or twitchy overshoot!)
           if (isActor) {
-            if (p < 0.26) {
-              const u = p / 0.26;
-              const s = Math.sin(u * Math.PI * 0.5);
-              tx -= 0.07 * s;
-              ty += 0.04 * s;
-              ry -= 0.34 * s;
-              rz -= 0.28 * s;
+            if (p < 0.28) {
+              const u = p / 0.28;
+              const s = u * u * (3 - 2 * u);
+              tx -= 0.042 * s;
+              scY *= 1.0 - 0.05 * s;
+              rx -= 0.075 * s;
+              ry -= 0.38 * s;
+              rz -= 0.14 * s;
+            } else if (p < 0.56) {
+              const u = (p - 0.28) / 0.28;
+              const d = u * u * (3 - 2 * u);
+              tx += -0.042 * (1 - d) + 0.105 * d;
+              scY *= 1.0 - 0.05 * (1 - d) - 0.04 * d;
+              rx += -0.075 * (1 - d) + 0.068 * d;
+              ry += -0.38 * (1 - d) + 0.34 * d;
+              rz += -0.14 * (1 - d) + 0.17 * d;
             } else {
-              const u = (p - 0.26) / 0.74;
-              const env = Math.sin(Math.min(1, u * 1.35) * Math.PI) * (1 - u * 0.55);
-              tx += 0.16 * env;
-              ty += 0.03 * env;
-              ry += 0.28 * env;
-              rz += 0.38 * env;
+              const u = (p - 0.56) / 0.44;
+              const rec = Math.pow(Math.max(0, 1 - u), 2.1);
+              tx += 0.105 * rec;
+              scY *= 1.0 - 0.04 * rec;
+              rx += 0.068 * rec;
+              ry += 0.34 * rec;
+              rz += 0.17 * rec;
             }
           } else {
-            // Squadmates duck/brace slightly as grenade leaves hand
-            const brace = Math.sin(p * Math.PI) * 0.06;
-            ty -= brace * 0.65;
-            rz += brace;
+            // Squadmates smoothly drop into low braced overwatch crouch holding sector sights (boots glued to ground!)
+            const brace = p < 0.22
+              ? (p / 0.22) * (p / 0.22) * (3 - 2 * (p / 0.22))
+              : p < 0.72
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (p - 0.72) / 0.28), 1.8);
+            scY *= 1.0 - 0.14 * brace;
+            rz += 0.095 * brace;
           }
+        } else if (sa.kind === 'flinch') {
+          // Sharp incoming-fire reaction: squad snaps low into cover/brace and steadily returns onto sights (0 boot sink!)
+          const env = p < 0.18
+            ? Math.sin((p / 0.18) * Math.PI * 0.5)
+            : p < 0.58
+              ? 1.0 - ((p - 0.18) / 0.40) * 0.12
+              : Math.pow(Math.max(0, 1.0 - (p - 0.58) / 0.42), 1.6) * 0.88;
+          const idxBias = 0.88 + ((n.soldierIdx || 0) % 3) * 0.08;
+          tx -= 0.036 * env * idxBias;
+          scY *= 1.0 - 0.24 * env * idxBias;
+          rz += 0.18 * env * idxBias;
+          rx += (((n.soldierIdx || 0) % 2 === 0 ? -1 : 1) * 0.045) * env;
         } else if (sa.kind === 'lunge') {
+          // Grounded close-quarters strike: forward drive without cartoon vertical hop
           if (isActor) {
             if (p < 0.42) {
               const u = p / 0.42;
-              const s = Math.sin(u * Math.PI * 0.5);
-              tx += 0.44 * s;
-              ty += Math.sin(u * Math.PI) * 0.11;
-              ry += 0.56 * s;
-              rz += 0.32 * s;
+              const s = u * u * (3 - 2 * u);
+              tx += 0.36 * s;
+              scY *= 1.0 - 0.07 * s;
+              ry += 0.42 * s;
+              rz += 0.18 * s;
             } else {
               const u = (p - 0.42) / 0.58;
               const rec = (1 - u) * (1 - u);
-              tx += 0.44 * rec;
-              ry += 0.56 * rec;
-              rz += 0.32 * rec;
+              tx += 0.36 * rec;
+              scY *= 1.0 - 0.07 * rec;
+              ry += 0.42 * rec;
+              rz += 0.18 * rec;
             }
+          } else {
+            const brace = Math.sin(p * Math.PI);
+            scY *= 1.0 - 0.08 * brace;
+            rz += 0.06 * brace;
           }
         } else if (sa.kind === 'launch') {
+          // Heavy RPG / MANPADS launch: firm shoulder lock + short axial recoil, rapid settle (no bobblehead sway!)
           if (isActor) {
-            const upBias = sa.upAim ? -0.34 : -0.14;
-            if (p < 0.18) {
-              const u = p / 0.18;
-              tx += 0.05 * u;
-              ty += 0.03 * u;
-              rz += upBias * u;
+            const upBias = sa.upAim ? -0.26 : -0.10;
+            if (p < 0.20) {
+              const u = p / 0.20;
+              const s = u * u * (3 - 2 * u);
+              tx += 0.026 * s;
+              scY *= 1.0 - 0.04 * s;
+              rz += upBias * s;
             } else {
-              const u = (p - 0.18) / 0.82;
-              const kick = Math.sin(Math.min(1, u * 1.6) * Math.PI) * (1 - u * 0.6);
-              tx -= 0.15 * kick;
-              rz += upBias * (1 - u) + 0.22 * kick;
+              const u = (p - 0.20) / 0.80;
+              const kick = Math.sin(Math.min(1, u * 2.2) * Math.PI) * Math.exp(-u * 2.8);
+              const hold = Math.max(0, 1 - u * 1.4);
+              tx -= 0.064 * kick;
+              scY *= 1.0 - 0.06 * kick;
+              rz += upBias * hold + 0.062 * kick;
             }
           } else {
-            // Nearby teammates flinch slightly away from RPG/MANPADS backblast
-            const duck = Math.sin(p * Math.PI) * 0.09;
-            ty -= duck * 0.8;
-            rz += duck * 1.1;
+            // Squadmates crouch-brace against backblast with boots planted
+            const duck = Math.sin(p * Math.PI);
+            scY *= 1.0 - 0.13 * duck;
+            rz += 0.085 * duck;
           }
         } else if (sa.kind === 'burst') {
+          // Tight staccato shoulder-pocket recoil (5-round MG/rifle cadence) with rapid barrel stabilization
           if (isActor || n.soldierIdx === 0 || n.soldierIdx === 1) {
-            // Crisp 5-pulse staccato LMG recoil (synced to 60ms burst cadence) with subtle muzzle climb
             const pulsePhase = (p * 5.0) % 1.0;
-            const pulseKick = pulsePhase < 0.28
-              ? (pulsePhase / 0.28)
-              : Math.max(0, 1.0 - (pulsePhase - 0.28) / 0.72);
-            const env = (1 - p * 0.28) * (isActor ? 1.0 : 0.62);
-            const climb = Math.sin(p * Math.PI) * 0.032 * (isActor ? 1.0 : 0.5);
-            tx -= 0.056 * pulseKick * env;
-            rz -= (0.072 * pulseKick * env + climb);
+            const pulseKick = pulsePhase < 0.24
+              ? (pulsePhase / 0.24)
+              : Math.exp(-((pulsePhase - 0.24) / 0.76) * 3.6);
+            const env = (1 - p * 0.22) * (isActor ? 1.0 : 0.55);
+            const climb = Math.sin(p * Math.PI) * 0.014 * (isActor ? 1.0 : 0.45);
+            tx -= 0.026 * pulseKick * env;
+            rz -= (0.030 * pulseKick * env + climb);
           }
         } else if (sa.kind === 'swap') {
-          // Crisp ~220ms weapon/equipment swap arc (lower old gear & raise new weapon cleanly, 0 GC, 0 anchor drift!)
-          const scaleK = isActor ? 1.0 : 0.62;
-          if (p < 0.46) {
-            const u = p / 0.46;
-            const dip = Math.sin(u * Math.PI * 0.5);
-            ty -= 0.085 * dip * scaleK;
-            rz += 0.22 * dip * scaleK;
-            ry -= 0.19 * dip * scaleK;
+          // Grounded ~220ms weapon swap (compact crouch-dip, zero floating/sinking!)
+          const scaleK = isActor ? 1.0 : 0.55;
+          if (p < 0.48) {
+            const u = p / 0.48;
+            const dip = u * u * (3 - 2 * u);
+            scY *= 1.0 - 0.075 * dip * scaleK;
+            rz += 0.14 * dip * scaleK;
+            ry -= 0.14 * dip * scaleK;
           } else {
-            const u = (p - 0.46) / 0.54;
-            const lift = Math.sin(u * Math.PI);
-            ty += 0.024 * lift * scaleK;
-            rz += (sa.upAim ? -0.18 : -0.09) * lift * scaleK;
-            ry += 0.08 * lift * scaleK;
+            const u = (p - 0.48) / 0.52;
+            const rec = (1 - u) * (1 - u);
+            scY *= 1.0 - 0.075 * rec * scaleK;
+            rz += (sa.upAim ? -0.10 : -0.05) * Math.sin(u * Math.PI) * scaleK;
+            ry -= 0.14 * rec * scaleK;
           }
         }
       }
@@ -1261,41 +1309,54 @@ export class UnitRig3D {
         ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
       } else if (n.animRole === 'squad_soldier') {
         const sIdx = Math.max(0, n.soldierIdx || 0);
+        const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
+        const turnRate = anim.turnRate || 0;
         if (anim.onBridge && n.colShift) {
           // Single-file tactical bridge/pontoon crossing column!
           tx += n.colShift[0];
           tz += n.colShift[1];
+        } else if (coverK > 0.005) {
+          // Smoothly tighten formation & lower into braced cover stance while fanning outer fire sectors (boots glued!)
+          tz *= (1.0 - 0.14 * coverK);
+          tx *= (1.0 - 0.06 * coverK);
+          scY *= (1.0 - 0.11 * coverK);
+          rz += 0.075 * coverK;
+          ry += (tz < -0.10 ? 0.10 : tz > 0.10 ? -0.10 : 0) * coverK;
+        }
+        if (Math.abs(turnRate) > 0.01) {
+          // Natural smooth flanker pivot step during squad hull turn (0 GC, 0 anchor drift!)
+          tx += Math.max(-0.055, Math.min(0.055, -tz * turnRate * 0.12));
+          ry += Math.max(-0.16, Math.min(0.16, turnRate * 0.18));
         }
         if (anim.marchMode === 'bound_pairs' || anim.marchMode === 'shield_advance') {
-          // RC3.6: Synchronized smooth infantry/assault march stride (ZERO alternating pair leapfrog lurches!)
+          // Heavy grounded tactical advance stride (minimal vertical hop, planted weight transfer)
           const ph = (anim.marchPhase || 0) * 6.2 + sIdx * 0.55;
-          ty += Math.abs(Math.sin(ph)) * 0.032;
-          rz -= 0.07;
-          rx += Math.sin(ph * 0.5) * 0.018;
-        } else if (anim.inCover) {
-          // Crouching behind trenches, sandbags, or armored wrecks!
-          ty -= 0.075;
-          rz -= 0.06;
+          ty += Math.abs(Math.sin(ph)) * 0.008;
+          rz += 0.08;
+          rx += Math.sin(ph * 0.5) * 0.012;
         }
       } else if (n.animRole === 'squad_pair_a' || n.animRole === 'squad_pair_b') {
-        // RC3.6: Cohesive synchronized squad advance (no alternating pair stops/sprints)
         if (anim.marchMode === 'bound_pairs') {
           const ph = (anim.marchPhase || 0) * 6.2 + (n.animRole === 'squad_pair_b' ? 0.65 : 0);
-          ty += Math.abs(Math.sin(ph)) * 0.030;
-          rz -= 0.065;
-          rx += Math.sin(ph * 0.5) * 0.016;
+          ty += Math.abs(Math.sin(ph)) * 0.008;
+          rz += 0.075;
+          rx += Math.sin(ph * 0.5) * 0.011;
         }
       } else if (n.animRole === 'shield_wedge') {
-        // Stormtroopers tight cohesive advance locked right behind ballistic shield
+        const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
+        if (coverK > 0.005) {
+          scY *= (1.0 - 0.08 * coverK);
+          rz += 0.05 * coverK;
+        }
         if (anim.marchMode === 'shield_advance') {
           const ph = (anim.marchPhase || 0) * 6.2;
-          ty += Math.abs(Math.sin(ph)) * 0.030;
-          rz -= 0.065;
-          rx += Math.sin(ph * 0.5) * 0.016;
+          ty += Math.abs(Math.sin(ph)) * 0.008;
+          rz += 0.07;
+          rx += Math.sin(ph * 0.5) * 0.010;
         }
       }
 
-      mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc, sc, tmpLocal);
+      mat4TRS(tx, ty, tz, rx, ry, rz, sc, sc * scY, sc, tmpLocal);
       const worldMat = mat4Mul(pMat, tmpLocal);
       out.set(n.name, worldMat);
     }
