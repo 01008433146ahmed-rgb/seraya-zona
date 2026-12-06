@@ -10431,23 +10431,41 @@ export class Renderer3D {
                   const sPhase = timeSec * strideSpd + pi * 1.37 + (u.uid || 1) * 0.5;
                   sp.strideEnv = strideEnv;
                   sp.vaultK = 0;
-                  // Smooth barricade / ruins / wreck vaulting arc when climbing across obstacles (0 teleport, 0 floating at rest!)
+                  // Honest 3-phase barricade/ruins/wreck vaulting sequence: mount -> weight transfer over crest -> drop & knee-absorb landing (0 floating at rest!)
                   const sgx = Math.floor(sp.wx / TILE_WORLD_SIZE);
                   const sgy = Math.floor(sp.wz / TILE_WORLD_SIZE);
                   const sTile = state.grid?.[sgy]?.[sgx];
+                  sp.vaultPhase = 0;
                   if (sTile && (sTile.type === 'urban_block' || sTile.type === 'ruins' || sTile.type === 'barricade' || sTile.hasBarricade || sTile.hasWreck) && vaultEndFade > 0.02) {
                     const tcx = (sgx + 0.5) * TILE_WORLD_SIZE;
                     const tcz = (sgy + 0.5) * TILE_WORLD_SIZE;
                     const dCenter = Math.hypot(sp.wx - tcx, sp.wz - tcz);
-                    const bell = clamp(1.0 - dCenter / 0.94, 0, 1);
+                    const bell = clamp(1.0 - dCenter / 0.96, 0, 1);
                     if (bell > 0.01) {
-                      const vArch = Math.pow(Math.sin(bell * Math.PI * 0.5), 1.35) * vaultEndFade;
-                      const vPeak = sTile.type === 'urban_block' ? 0.52 : 0.34;
+                      const mvX = Math.cos(sp.yaw || marchYaw || 0);
+                      const mvZ = -Math.sin(sp.yaw || marchYaw || 0);
+                      const alongProj = (sp.wx - tcx) * mvX + (sp.wz - tcz) * mvZ;
+                      const vProg = clamp(alongProj / 1.44 + 0.5, 0, 1);
+                      sp.vaultPhase = vProg;
+                      // Asymmetric mount-hold-drop arch: climbs smoothly onto barrier, shifts weight across crest, drops cleanly to groundY
+                      let archH;
+                      if (vProg < 0.32) {
+                        const tM = vProg / 0.32;
+                        archH = tM * tM * (3 - 2 * tM);
+                      } else if (vProg <= 0.68) {
+                        archH = 1.0 - Math.abs(vProg - 0.5) * 0.25;
+                      } else {
+                        const tD = (1.0 - vProg) / 0.32;
+                        archH = tD * tD * (3 - 2 * tD);
+                      }
+                      const vArch = archH * Math.min(1, bell * 1.45) * vaultEndFade;
+                      const vPeak = sTile.type === 'urban_block' ? 0.52 : (sTile.type === 'barricade' || sTile.hasBarricade ? 0.38 : 0.34);
+                      const landComp = vProg > 0.72 ? Math.sin(((vProg - 0.72) / 0.28) * Math.PI) * vaultEndFade : 0;
                       sp.wy += vPeak * vArch;
                       sp.vaultK = vArch;
-                      sp.pitch = (sp.pitch || 0) + 0.24 * vArch;
-                      sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * 0.16 * vArch;
-                      sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.08 * vArch);
+                      sp.pitch = (sp.pitch || 0) + (0.28 * vArch + 0.14 * landComp);
+                      sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * (0.20 * vArch);
+                      sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.08 * vArch - 0.11 * landComp);
                       anyVaultedNow = true;
                     }
                   }
