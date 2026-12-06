@@ -267,7 +267,7 @@ function buildAssaultRig(pal) {
   });
 
   const breachKit = new MeshBuilder3D();
-  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.46, 0.17, 0.15], { spec: 0.10, heat: 0.35 });
+  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.22, 0.21, 0.15], { spec: 0.09, heat: 0.22 });
   for (const oz of [0.08, 0.15]) {
     breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.48, 0.50, 0.52], { spec: 0.36 });
   }

@@ -1277,16 +1277,16 @@ export class MeshBuilder3D {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    const offY = onAsphalt ? 0.080 : 0.023;
+    const offY = onAsphalt ? 0.071 : 0.023;
     const py = sampleY(cx, cz) + offY;
     const sootCol = [0.068, 0.066, 0.064];
     const coreCol = onAsphalt ? [0.115, 0.110, 0.104] : [0.098, 0.086, 0.074];
     const rimCol = onAsphalt ? [0.19, 0.185, 0.18] : [0.17, 0.145, 0.115];
 
-    // Outer charred blast ring + recessed gravel/earth core
+    // Outer charred blast ring + recessed gravel/earth core (strictly below asphalt puddles 0.082 & markings 0.086!)
     const rOut = 0.28 + rnd() * 0.10;
-    this.addCylinder(cx, py, cz, rOut, rOut + 0.03, 0.008, 'y', 8, sootCol, { spec: 0.06, heat: 0.04 });
-    this.addCylinder(cx, py + 0.004, cz, rOut * 0.56, rOut * 0.62, 0.009, 'y', 7, coreCol, { spec: 0.08, heat: 0.04 });
+    this.addCylinder(cx, py, cz, rOut, rOut + 0.03, 0.006, 'y', 8, sootCol, { spec: 0.06, heat: 0.04 });
+    this.addCylinder(cx, py + 0.003, cz, rOut * 0.56, rOut * 0.62, 0.006, 'y', 7, coreCol, { spec: 0.08, heat: 0.04 });
     // 4 short radial scorch blast streaks fanning outward
     for (let ri = 0; ri < 4; ri++) {
       const ang = ri * (Math.PI * 0.5) + (rnd() - 0.5) * 0.65;

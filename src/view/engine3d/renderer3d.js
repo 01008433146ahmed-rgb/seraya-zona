@@ -11208,7 +11208,7 @@ export class Renderer3D {
 
       // Subtle bluish-grey diesel engine exhaust haze idling behind armored vehicles & trucks!
       if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
-        if (((Math.floor(timeSec * 5) + (u.uid || 0) * 3) % 6) === 0 && (dtMs > 0) && Math.sin(timeSec * 23 + u.uid) > 0.78) {
+        if (((Math.floor(timeSec * 3) + (u.uid || 0) * 3) % 9) === 0 && (dtMs > 0) && Math.sin(timeSec * 19 + u.uid) > 0.88) {
           this.vfx.spawnDieselExhaust(wx - Math.cos(baseYaw) * 0.76, wy + 0.36, wz + Math.sin(baseYaw) * 0.76, Math.cos(baseYaw), -Math.sin(baseYaw));
         }
       }
@@ -12416,7 +12416,7 @@ export class Renderer3D {
         const cb = this._danglingCables[ci];
         if (eyeC) {
           const dSq = (cb.x - eyeC[0]) * (cb.x - eyeC[0]) + (cb.z - eyeC[2]) * (cb.z - eyeC[2]);
-          if (dSq > 676) continue; // within 26m of camera
+          if (dSq > 400) continue; // within 20m of camera
         }
         this.vfx.pushSwayingCable(cb.x, cb.y, cb.z, cb.len, cb.phase, cb.sx, cb.sz, cb.spark);
       }
@@ -12730,7 +12730,9 @@ export class Renderer3D {
         if (cw4 > 0.25 && cz >= -cw4 && cz <= cw4) {
           const sx = (cx / cw4 * 0.5 + 0.5) * cw;
           const sy = (0.5 - cy / cw4 * 0.5) * ch;
-          if (sx >= 28 && sx <= cw - 28 && sy >= 36 && sy <= ch - 76) {
+          const inBottomRightHud = isSq && sx > cw - 252 && sy > ch - 392;
+          const inBottomLeftHud = isSq && sx < 248 && sy > ch - 196;
+          if (sx >= 28 && sx <= cw - 28 && sy >= 46 && sy <= ch - 76 && !inBottomRightHud && !inBottomLeftHud) {
             const slot = this._poiMarkerScreenPool[this._poiMarkerScreenCount++];
             slot.active = true;
             slot.kind = kind;
