@@ -169,6 +169,61 @@ try {
     const alleyCalmAudio = loop.getCanyonAudioState();
     const alleySquadAudio = loop.getSquadCamAudioState();
 
+    // Direct WebGL pixel luminance audit inside the narrow dark-twilight canyon (0..255 Rec.709 luma)
+    // Ensures true dark twilight (meanLuma <= 68) and high-contrast flashlight pool in center (centerLuma > edgeLuma)!
+    r3d._shFlashPulse = 0;
+    r._lastFrameMs = performance.now() - 16;
+    r.render(s, loop.uiState);
+    const gl = r3d.gl;
+    const cw = r3d.canvas.width;
+    const ch = r3d.canvas.height;
+    const px = new Uint8Array(cw * ch * 4);
+    gl.readPixels(0, 0, cw, ch, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let sumAll = 0;
+    let cntAll = 0;
+    let sumCenter = 0;
+    let cntCenter = 0;
+    let sumEdge = 0;
+    let cntEdge = 0;
+    const stride = 2;
+    for (let py = 0; py < ch; py += stride) {
+      const ny = py / ch; // WebGL y=0 is bottom (asphalt foreground), y=1 is top (twilight sky)
+      for (let pxX = 0; pxX < cw; pxX += stride) {
+        const nx = pxX / cw;
+        const idx = (py * cw + pxX) * 4;
+        const lum = 0.2126 * px[idx] + 0.7152 * px[idx + 1] + 0.0722 * px[idx + 2];
+        sumAll += lum;
+        cntAll++;
+        if (nx >= 0.30 && nx <= 0.70 && ny >= 0.22 && ny <= 0.62) {
+          sumCenter += lum;
+          cntCenter++;
+        } else if (nx <= 0.16 || nx >= 0.84 || ny >= 0.82) {
+          sumEdge += lum;
+          cntEdge++;
+        }
+      }
+    }
+    const pixelLuma = {
+      meanLuma: +(sumAll / Math.max(1, cntAll)).toFixed(2),
+      centerLuma: +(sumCenter / Math.max(1, cntCenter)).toFixed(2),
+      edgeLuma: +(sumEdge / Math.max(1, cntEdge)).toFixed(2),
+      canvasSize: [cw, ch]
+    };
+
+    // Verify ZERO yellow-leg X-ray draws and ZERO 2D "ЗАСАДА!" arrows drawn in SquadCam
+    r.spawnAmbushInterceptCue?.({
+      fromX: Math.min(w - 1, alleyTile.x + 1),
+      fromY: alleyTile.y,
+      toX: alleyTile.x,
+      toY: alleyTile.y,
+      unitId: squad.uid
+    });
+    r._lastFrameMs = performance.now() - 16;
+    r.render(s, loop.uiState);
+    const ambushArrowDrawnInSquadCam = r._lastAmbushArrowDrawnInSquadCam ?? -1;
+    const occludedAllyXrayDrawsInSquadCam = r3d.getSquadCamTelemetry()?.occludedAllyXrayDraws ?? -1;
+    r._ambushCues = [];
+
     // Verify tactical flashlight rotates smoothly when orbiting 90° in SquadCam
     const flPosBeforeOrbit = (alleyTel.flashlightPos || [0, 0, 0]).slice();
     loop.renderer.orbit3D(Math.PI * 0.5, 0);
@@ -212,6 +267,9 @@ try {
       alleyTel,
       alleyCalmAudio,
       alleySquadAudio,
+      pixelLuma,
+      ambushArrowDrawnInSquadCam,
+      occludedAllyXrayDrawsInSquadCam,
       flashlightTurnShift: +flashlightTurnShift.toFixed(3),
       nearFadeTriggered,
       vboSubDataReady,
@@ -440,6 +498,12 @@ try {
       setup.alleyTel.flashlightSlotIdx >= 0 && setup.alleyTel.flashlightSlotIdx < 4 &&
       setup.alleyTel.flashlightRadius >= 6.5 &&
       setup.flashlightTurnShift >= 1.5,
+    trueDarkTwilightLuma:
+      setup.pixelLuma.meanLuma > 8 &&
+      setup.pixelLuma.meanLuma <= 68 &&
+      setup.pixelLuma.centerLuma > setup.pixelLuma.edgeLuma,
+    zeroYellowXrayInSquadCam: setup.occludedAllyXrayDrawsInSquadCam === 0,
+    zeroAmbushArrowInSquadCam: setup.ambushArrowDrawnInSquadCam === 0,
     lightShaftsActive3to5: setup.alleyTel.lightShaftActiveCount >= 3 && setup.alleyTel.lightShaftActiveCount <= 5,
     lightShaftNearFadeWorks: setup.nearFadeTriggered === true,
     calmNoRadioStatic: afterCalmWait.radioStaticActive === false && afterCalmWait.radioStaticLevel === 0,
@@ -503,6 +567,9 @@ try {
     flashlightSlotIdx: setup.alleyTel.flashlightSlotIdx,
     flashlightRadius: setup.alleyTel.flashlightRadius,
     flashlightTurnShift: setup.flashlightTurnShift,
+    pixelLuma: setup.pixelLuma,
+    occludedAllyXrayDrawsInSquadCam: setup.occludedAllyXrayDrawsInSquadCam,
+    ambushArrowDrawnInSquadCam: setup.ambushArrowDrawnInSquadCam,
     lightShaftActiveCount: setup.alleyTel.lightShaftActiveCount,
     nearFadeTriggered: setup.nearFadeTriggered,
     openWindCutoffHz: setup.openAudio.windCutoffHz,

@@ -3363,7 +3363,8 @@ export class Renderer3D {
         flashlightActive: false,
         flashlightRadius: 0,
         flashlightSlotIdx: -1,
-        flashlightPos: [0, 0, 0]
+        flashlightPos: [0, 0, 0],
+        occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0
       };
     }
     const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX;
@@ -3464,7 +3465,8 @@ export class Renderer3D {
         +(this._flashlightPos?.[0] || 0).toFixed(2),
         +(this._flashlightPos?.[1] || 0).toFixed(2),
         +(this._flashlightPos?.[2] || 0).toFixed(2)
-      ]
+      ],
+      occludedAllyXrayDraws: this._lastOccludedAllyXrayDraws || 0
     };
   }
 
@@ -6930,13 +6932,16 @@ export class Renderer3D {
               groundBatch.addBox(wx, syMid, wz, S * 0.80, 0.010, 0.062, [0.98, 0.24, 0.26], { rotY: -Math.PI * 0.25, heat: 0.72 });
             }
           } else if (m.smartTier === 'emerald_cover' || isEnterableCover) {
-            // Soft, organic tactical contour for enterable garrison doorways & cover tiles (never harsh/neon, instant readability)
+            // In SquadCam: barely perceptible dark contour on non-hovered tiles (eliminates tabletop grid),
+            // crisp clear tactical highlight strictly on the hovered destination tile!
             const inSqSoft = this.isSquadCamActive();
             const covCol = isHovThis
-              ? [0.42, 0.95, 0.70]
-              : isSteppeMap
-                ? [0.22, 0.88, 0.56]
-                : [0.24, 0.78, 0.58];
+              ? [0.42, 0.95, 0.72]
+              : inSqSoft
+                ? [0.16, 0.34, 0.28]
+                : isSteppeMap
+                  ? [0.22, 0.88, 0.56]
+                  : [0.24, 0.78, 0.58];
             groundBatch.appendBuilder(
               buildTileOverlayQuad(
                 wx,
@@ -6945,10 +6950,10 @@ export class Renderer3D {
                 tileSpan,
                 covCol,
                 0,
-                isHovThis ? 0.18 : (inSqSoft ? 0.068 : 0.088),
-                isHovThis ? 0.82 : (inSqSoft ? 0.30 : 0.38),
+                isHovThis ? 0.16 : (inSqSoft ? 0.012 : 0.088),
+                isHovThis ? 0.84 : (inSqSoft ? 0.085 : 0.38),
                 sampleOverlayYHigh,
-                isHovThis ? 0.078 : 0.056
+                isHovThis ? 0.078 : (inSqSoft ? 0.036 : 0.056)
               )
             );
             if (isHovThis && inSqSoft && mTile && (mTile.type === 'building' || mTile.type === 'urban_block')) {
@@ -6958,13 +6963,15 @@ export class Renderer3D {
               );
             }
           } else {
-            // Soft tactical contour for open street step tiles (organic integration with wet asphalt, 0 arrows, 0 drift)
+            // In SquadCam: whisper-quiet contour on non-hovered street tiles, crisp highlight strictly on hovered tile!
             const inSqSoft = this.isSquadCamActive();
             const openCol = isHovThis
               ? [0.38, 0.92, 0.82]
-              : isSteppeMap
-                ? [0.16, 0.82, 0.70]
-                : [0.20, 0.76, 0.64];
+              : inSqSoft
+                ? [0.15, 0.29, 0.31]
+                : isSteppeMap
+                  ? [0.16, 0.82, 0.70]
+                  : [0.20, 0.76, 0.64];
             groundBatch.appendBuilder(
               buildTileOverlayQuad(
                 wx,
@@ -6973,10 +6980,10 @@ export class Renderer3D {
                 tileSpan,
                 openCol,
                 0,
-                isHovThis ? 0.15 : (inSqSoft ? 0.054 : 0.070),
-                isHovThis ? 0.78 : (inSqSoft ? 0.24 : 0.32),
+                isHovThis ? 0.15 : (inSqSoft ? 0.010 : 0.070),
+                isHovThis ? 0.80 : (inSqSoft ? 0.065 : 0.32),
                 sampleOverlayYHigh,
-                isHovThis ? 0.074 : 0.052
+                isHovThis ? 0.074 : (inSqSoft ? 0.032 : 0.052)
               )
             );
           }
@@ -7385,26 +7392,44 @@ export class Renderer3D {
       }
     }
 
-    // Step 7.1 Selected Allied Unit Ground Ring (amber when ready, muted slate-teal "Holding" when 0 AP!)
+    // Step 7.1 Selected Allied Unit Ground Ring (heavily muted in SquadCam so wet asphalt never looks like a neon boardgame!)
+    const inSqGround = this.isSquadCamActive();
     if (!isHqMode && sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive) {
       const [sx, sy, sz] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
       const selHolding = (sel.ap || 0) <= 0;
       if (selHolding) holdingGroundRingsCount++;
-      const amberCol = selHolding
-        ? [0.42, 0.54, 0.62]
-        : (isSteppeMap ? [0.96, 0.76, 0.22] : [0.94, 0.74, 0.26]);
-      const amberBright = selHolding
-        ? [0.58, 0.70, 0.78]
-        : (isSteppeMap ? [0.98, 0.88, 0.50] : [0.96, 0.84, 0.48]);
-      const selBorderA = selHolding ? 0.46 : 0.66;
-      const selInnerA = selHolding ? 0.38 : 0.56;
-      if (isSteppeMap) {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.93, [0.10, 0.07, 0.02], 0, 0.08, selHolding ? 0.34 : 0.48, sampleOverlayY, 0.072));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.91, amberCol, 0, selHolding ? 0.06 : 0.11, selBorderA, sampleOverlayYHigh, 0.052));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.68, amberBright, 1, 0.03, selInnerA, sampleOverlayYHigh, 0.036));
+      if (inSqGround) {
+        groundBatch.appendBuilder(
+          buildTileOverlayQuad(
+            sx,
+            sy + 0.014,
+            sz,
+            S * 0.86,
+            selHolding ? [0.28, 0.36, 0.42] : [0.38, 0.35, 0.28],
+            0,
+            0.010,
+            0.13,
+            isSteppeMap ? sampleOverlayYHigh : null,
+            0.030
+          )
+        );
       } else {
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.91, amberCol, 4.0, selHolding ? 0.05 : 0.07, selBorderA, null, 0.044));
-        groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, amberBright, 1, 0.02, selInnerA, null, 0.032));
+        const amberCol = selHolding
+          ? [0.42, 0.54, 0.62]
+          : (isSteppeMap ? [0.96, 0.76, 0.22] : [0.94, 0.74, 0.26]);
+        const amberBright = selHolding
+          ? [0.58, 0.70, 0.78]
+          : (isSteppeMap ? [0.98, 0.88, 0.50] : [0.96, 0.84, 0.48]);
+        const selBorderA = selHolding ? 0.46 : 0.66;
+        const selInnerA = selHolding ? 0.38 : 0.56;
+        if (isSteppeMap) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.014, sz, S * 0.93, [0.10, 0.07, 0.02], 0, 0.08, selHolding ? 0.34 : 0.48, sampleOverlayY, 0.072));
+          groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.020, sz, S * 0.91, amberCol, 0, selHolding ? 0.06 : 0.11, selBorderA, sampleOverlayYHigh, 0.052));
+          groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.024, sz, S * 0.68, amberBright, 1, 0.03, selInnerA, sampleOverlayYHigh, 0.036));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.018, sz, S * 0.91, amberCol, 4.0, selHolding ? 0.05 : 0.07, selBorderA, null, 0.044));
+          groundBatch.appendBuilder(buildTileOverlayQuad(sx, sy + 0.022, sz, S * 0.68, amberBright, 1, 0.02, selInnerA, null, 0.032));
+        }
       }
     }
 
@@ -7423,14 +7448,18 @@ export class Renderer3D {
       }
     }
 
-    // Шаг 2: Street Overwatch («Крою сектор») crisp cyan-teal sector ground ring (0 new shaders)
+    // Шаг 2: Street Overwatch («Крою сектор») sector ground ring (restrained in SquadCam, 0 new shaders)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && owStreetSet && owStreetSet.size > 0 && Array.isArray(state.units)) {
       for (let ui = 0; ui < state.units.length; ui++) {
         const ou = state.units[ui];
         if (!ou || !ou.alive || ou.team !== 'player' || !owStreetSet.has(ou.uid)) continue;
         const [ox, oy, oz] = tileToWorld3D(ou.x, ou.y, getElevation(state, ou.x, ou.y));
-        groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.020, oz, S * 0.93, [0.16, 0.88, 0.80], 4.0, 0.08, 0.84, isSteppeMap ? sampleOverlayYHigh : null, 0.048));
-        groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.024, oz, S * 0.66, [0.45, 0.96, 0.90], 1, 0.03, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.032));
+        if (inSqGround) {
+          groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.018, oz, S * 0.90, [0.18, 0.56, 0.54], 0, 0.016, 0.24, isSteppeMap ? sampleOverlayYHigh : null, 0.034));
+        } else {
+          groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.020, oz, S * 0.93, [0.16, 0.88, 0.80], 4.0, 0.08, 0.84, isSteppeMap ? sampleOverlayYHigh : null, 0.048));
+          groundBatch.appendBuilder(buildTileOverlayQuad(ox, oy + 0.024, oz, S * 0.66, [0.45, 0.96, 0.90], 1, 0.03, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.032));
+        }
         overwatchGroundRingsCount++;
       }
     }
@@ -7448,13 +7477,26 @@ export class Renderer3D {
       }
     }
 
-    // Шаг 2: Points of Interest (POI) subtle non-blocking gold corner marker on unsearched buildings/ruins (0 new shaders, 0 arrows)
+    // Шаг 2: Points of Interest (POI) subtle non-blocking corner marker on unsearched buildings/ruins (muted in SquadCam, 0 new shaders, 0 arrows)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
       for (let pi = 0; pi < poiList.length; pi++) {
         const p = poiList[pi];
         if (!p || p.searched || !isInBounds(state, p.x, p.y)) continue;
         const [px3, py3, pz3] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
-        groundBatch.appendBuilder(buildTileOverlayQuad(px3, py3 + 0.020, pz3, S * 0.88, [0.96, 0.80, 0.24], 4.0, 0.07, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.046));
+        groundBatch.appendBuilder(
+          buildTileOverlayQuad(
+            px3,
+            py3 + 0.020,
+            pz3,
+            S * 0.88,
+            inSqGround ? [0.56, 0.48, 0.24] : [0.96, 0.80, 0.24],
+            inSqGround ? 0 : 4.0,
+            inSqGround ? 0.014 : 0.07,
+            inSqGround ? 0.16 : 0.72,
+            isSteppeMap ? sampleOverlayYHigh : null,
+            inSqGround ? 0.034 : 0.046
+          )
+        );
         poiGroundMarkersCount++;
       }
     }
@@ -7815,15 +7857,16 @@ export class Renderer3D {
 
     // Supply-cut red HQ laser lines removed to keep battlefield clean (supply status lives in right-side Unit Card!)
 
-    // 8a. Pulsing Golden Ground Ring strictly under Advisor's recommended unit (step.unitId) when NOT selected yet!
-    if (step1Unit && isInBounds(state, step1Unit.x, step1Unit.y)) {
+    // 8a. Pulsing Golden Ground Ring strictly under Advisor's recommended unit (step.unitId) when NOT selected yet! (Suppressed in SquadCam!)
+    if (!inSqGround && step1Unit && isInBounds(state, step1Unit.x, step1Unit.y)) {
       const [s1x, s1y, s1z] = tileToWorld3D(step1Unit.x, step1Unit.y, getElevation(state, step1Unit.x, step1Unit.y));
       batch.appendBuilder(buildTileOverlayQuad(s1x, s1y + 0.025, s1z, S * 1.02, [0.98, 0.78, 0.18], 4.0, 0.28, 1.0));
     }
 
-    // 8. Clean Target Ground Ring ONLY for active selected-unit guide target (giant airborne guide arrow removed!)
+    // 8. Clean Target Ground Ring ONLY for active selected-unit guide target (muted in SquadCam to avoid acid-yellow boardgame look!)
     let guideArrows3dCount = 0;
     if (
+      !inSqGround &&
       guide &&
       sel &&
       sel.alive &&
@@ -8066,10 +8109,11 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Heavy Silent Hill lower-world twilight: oppressive dusk gloom between buildings contrasting with flashlight & roof shafts!
-      const sunMult = 1.0 - (isPolygon ? (0.34 + 0.22 * cf) : (0.26 + 0.18 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.36 + 0.18 * cf) : (0.28 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.46 + 0.20 * cf) : (0.34 + 0.16 * cf)) * dimF;
+      // Genuine dark twilight in SquadCam: deep dark-blue/graphite sky & fog (~0.07-0.14 RGB)
+      // and strongly attenuated sun/ambient/ground bounce so dark walls contrast sharply with the squad flashlight!
+      const sunMult = 1.0 - (isPolygon ? (0.72 + 0.16 * cf) : (0.64 + 0.16 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.68 + 0.16 * cf) : (0.60 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.76 + 0.14 * cf) : (0.66 + 0.14 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -8084,23 +8128,23 @@ export class Renderer3D {
         this._shFlashPulse = Math.max(0, this._shFlashPulse - dimDtSec * 1.85);
       }
       const fp = this._shFlashPulse;
-      const fogPull = dimF * (isPolygon ? 1.0 : 0.84);
-      const mistMix = (isPolygon ? 0.64 : 0.48) * fogPull;
+      const fogPull = dimF * (isPolygon ? 1.0 : 0.86);
+      const mistMix = (isPolygon ? 0.86 : 0.78) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
       fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
-      fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.14 * fp;
-      fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.09 * fp;
-      fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.05 * fp;
+      fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.10 * fp;
+      fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.065 * fp;
+      fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.04 * fp;
       fl.groundCol[0] = baseLight.groundCol[0] * groundMult; fl.groundCol[1] = baseLight.groundCol[1] * groundMult; fl.groundCol[2] = baseLight.groundCol[2] * groundMult;
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.33 : 0.34, mistMix) + 0.16 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.35 : 0.36, mistMix) + 0.11 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.39 : 0.41, mistMix) + 0.06 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.24 : 0.25, mistMix) + 0.14 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.26 : 0.27, mistMix) + 0.10 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.30 : 0.32, mistMix) + 0.06 * fp;
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.095 : 0.105, mistMix) + 0.11 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.110 : 0.120, mistMix) + 0.075 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.140 : 0.150, mistMix) + 0.045 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.068 : 0.078, mistMix) + 0.10 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.082 : 0.092, mistMix) + 0.07 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.112 : 0.122, mistMix) + 0.045 * fp;
       // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
       fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
       fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
@@ -10133,9 +10177,10 @@ export class Renderer3D {
     }
 
     // 5c-bis. RC4.12 X-Ray Silhouette Pass for Friendly Ground Units Occluded Behind 3D Buildings
-    // (0 new shader samplers, 0 building cutaway changes: uses depthFunc(GREATER) on existing PBR shader!)
+    // Disabled strictly inside SquadCam so curbs/parapets NEVER paint glowing yellow X-ray over soldiers' legs/pants!
     let occludedAllyXrayDraws = 0;
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
+    const suppressSquadCamXray = Boolean(squadStep.active && !squadStep.exiting);
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && !suppressSquadCamXray) {
       let anyOccludedAlly = false;
       for (let i = 0; i < unitDrawCalls.length; i++) {
         if (unitDrawCalls[i].occludedAlly) {
@@ -10821,19 +10866,19 @@ export class Renderer3D {
         const aimYaw = Number.isFinite(scCam.curForwardYaw) ? scCam.curForwardYaw : 0;
         const fx = Math.cos(aimYaw);
         const fz = -Math.sin(aimYaw);
-        const flX = upos[0] + fx * 2.85;
-        const flY = upos[1] + 1.12;
-        const flZ = upos[2] + fz * 2.85;
-        const flRad = 7.6;
+        const flX = upos[0] + fx * 3.15;
+        const flY = upos[1] + 1.05;
+        const flZ = upos[2] + fz * 3.15;
+        const flRad = 9.2;
         const cf = clamp(this._canyonFactor || 0, 0, 1);
-        const flInten = (0.76 + 0.28 * cf) * dimF;
+        const flInten = (1.58 + 0.36 * cf) * dimF;
         this._flashlightActive = true;
         this._flashlightSlotIdx = count;
         this._flashlightRadius = flRad;
         this._flashlightPos[0] = flX;
         this._flashlightPos[1] = flY;
         this._flashlightPos[2] = flZ;
-        pushLight(flX, flY, flZ, flRad, 0.78 * flInten, 0.90 * flInten, 1.08 * flInten);
+        pushLight(flX, flY, flZ, flRad, 1.08 * flInten, 1.20 * flInten, 1.42 * flInten);
       }
     }
     // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
