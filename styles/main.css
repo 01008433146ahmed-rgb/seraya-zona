@@ -13045,12 +13045,12 @@ button, select {
   height: 28px;
   padding: 0;
   border-radius: 7px;
-  border: 1px solid rgba(148, 163, 184, 0.34);
-  background: linear-gradient(180deg, rgba(20, 25, 34, 0.90), rgba(10, 13, 19, 0.94));
-  color: #dbe7f3;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(16, 18, 24, 0.88), rgba(9, 11, 16, 0.94));
+  color: #e6dfd1;
   cursor: pointer;
   flex-shrink: 0;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.46), inset 0 1px 0 rgba(243, 230, 204, 0.08);
   transition: border-color 0.16s ease, background 0.16s ease, transform 0.10s ease, box-shadow 0.16s ease, opacity 0.16s ease;
 }
 .ass-dock-ico-btn:hover:not(:disabled) {
@@ -13631,19 +13631,20 @@ button, select {
   overflow-y: auto;
 }
 #game-screen.squad-cam-mode #map-corner-cam {
-  top: 10px;
+  top: 12px;
   right: 12px;
   left: auto;
   bottom: auto;
-  background: rgba(11, 13, 18, 0.84);
-  border: 1px solid rgba(214, 179, 118, 0.24);
-  transition: opacity 0.38s ease;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.56), inset 0 1px 0 rgba(243, 230, 204, 0.08);
+  transition: opacity 0.38s ease, border-color 0.18s ease;
 }
 
 /* Top-Left Corner: compact Tab roster toggle + Fire Support beacon + slim cyclic Ash Squall pill */
 .squad-corner-tl {
   position: absolute;
-  top: 10px;
+  top: 12px;
   left: 12px;
   z-index: 28;
   display: flex;
@@ -13664,10 +13665,10 @@ button, select {
   gap: 5px;
   height: 22px;
   padding: 2px 8px 2px 6px;
-  border-radius: 6px;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: linear-gradient(180deg, rgba(13, 16, 22, 0.80), rgba(8, 10, 15, 0.88));
-  color: #cbd5e1;
+  border-radius: 7px;
+  border: 1px solid rgba(214, 179, 118, 0.28);
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.86) 0%, rgba(8, 10, 14, 0.93) 100%);
+  color: #dcd4c4;
   font-family: var(--font-mono);
   font-size: 10px;
   font-weight: 700;
@@ -13676,7 +13677,7 @@ button, select {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(243, 230, 204, 0.08);
   transition: border-color 0.22s ease, background 0.22s ease, color 0.22s ease, box-shadow 0.22s ease;
 }
 .squad-storm-pill.hidden {
@@ -13956,14 +13957,14 @@ button, select {
   width: 100%;
   min-height: 30px;
   padding: 3px 7px 3px 6px;
-  border-radius: 7px;
-  border: 1px solid rgba(130, 174, 214, 0.24);
+  border-radius: 8px;
+  border: 1px solid rgba(214, 179, 118, 0.24);
   border-left: 2.5px solid rgba(74, 222, 128, 0.72);
-  background: linear-gradient(90deg, rgba(10, 14, 20, 0.78) 0%, rgba(14, 19, 27, 0.66) 100%);
-  color: #dbe7f3;
+  background: linear-gradient(180deg, rgba(13, 15, 20, 0.84) 0%, rgba(8, 10, 14, 0.91) 100%);
+  color: #e6dfd1;
   cursor: pointer;
   text-align: left;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.50), inset 0 1px 0 rgba(243, 230, 204, 0.08);
   transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease, opacity 0.2s ease;
   animation: sqAllySlideIn 0.22s ease both;
 }
