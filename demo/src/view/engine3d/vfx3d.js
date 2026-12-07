@@ -971,6 +971,291 @@ export class VfxSystem3D {
   }
 
   /**
+   * Step 4: Crisp bullet penetration VFX at intermediate/cover vehicle wreck or barricade:
+   *  - Metal (`wreck`/`vehicle`): hot white-orange ricochet sparks + 2 deflected streak ribbons (0 smoke, 0 GC!)
+   *  - Light cover (`barricade`): flying wood/concrete splinters + tiny dust puff strictly inside MAX_SMOKE_PARTICLES = 96!
+   */
+  spawnPenetrationSparks(x, y, z, dirX = 0, dirZ = 1, isMetal = true) {
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / dLen;
+    const nz = dirZ / dLen;
+    const px = -nz;
+    const pz = nx;
+    const hitY = y + (isMetal ? 0.52 : 0.44);
+
+    if (isMetal) {
+      // 7 crisp hot steel penetration/ricochet sparks spraying off hull + 2 deflected streaks
+      for (let i = 0; i < 7; i++) {
+        const backBias = i < 4 ? -1 : 0.75;
+        const spread = (this._rnd() - 0.5) * 1.45;
+        const spd = 3.2 + this._rnd() * 3.8;
+        this._pushParticle({
+          x: x + (this._rnd() - 0.5) * 0.14,
+          y: hitY + (this._rnd() - 0.5) * 0.14,
+          z: z + (this._rnd() - 0.5) * 0.14,
+          vx: (nx * backBias + px * spread) * spd,
+          vy: 1.2 + this._rnd() * 2.4,
+          vz: (nz * backBias + pz * spread) * spd,
+          drag: 1.4,
+          grav: 9.8,
+          floorY: y + 0.02,
+          age: 0,
+          life: 0.16 + this._rnd() * 0.14,
+          size0: 0.065 + this._rnd() * 0.035,
+          size1: 0.018,
+          rot: 0,
+          vrot: 0,
+          quad: 3,
+          additive: true,
+          ribbon: true,
+          ribbonLen: 0.085,
+          r0: 1.0, g0: 0.96, b0: 0.72,
+          r1: 1.0, g1: 0.46, b1: 0.08,
+          a0: 0.96,
+          a1: 0.0
+        });
+      }
+      // 2 long high-velocity glancing ricochet tracers bouncing upward off sheet metal
+      for (let r = 0; r < 2; r++) {
+        const side = r === 0 ? 1 : -1;
+        this._pushParticle({
+          x,
+          y: hitY + 0.05,
+          z,
+          vx: (nx * 0.45 + px * side * (0.65 + this._rnd() * 0.4)) * 7.8,
+          vy: 2.8 + this._rnd() * 1.9,
+          vz: (nz * 0.45 + pz * side * (0.65 + this._rnd() * 0.4)) * 7.8,
+          drag: 0.85,
+          grav: 7.4,
+          floorY: y + 0.02,
+          age: 0,
+          life: 0.15 + this._rnd() * 0.07,
+          size0: 0.048,
+          size1: 0.016,
+          rot: 0,
+          vrot: 0,
+          quad: 3,
+          additive: true,
+          ribbon: true,
+          ribbonLen: 0.13,
+          r0: 1.0, g0: 0.92, b0: 0.56,
+          r1: 1.0, g1: 0.38, b1: 0.04,
+          a0: 0.94,
+          a1: 0.0
+        });
+      }
+      return;
+    }
+
+    // Light barricade / sandbag / timber splinters & chips
+    for (let i = 0; i < 6; i++) {
+      const side = (this._rnd() - 0.5) * 1.5;
+      const fwd = i < 3 ? 0.8 : -0.65;
+      const spd = 2.0 + this._rnd() * 2.6;
+      const isWood = (i % 2) === 0;
+      this._pushParticle({
+        x: x + (this._rnd() - 0.5) * 0.16,
+        y: hitY + (this._rnd() - 0.5) * 0.12,
+        z: z + (this._rnd() - 0.5) * 0.16,
+        vx: (nx * fwd + px * side) * spd,
+        vy: 1.1 + this._rnd() * 2.0,
+        vz: (nz * fwd + pz * side) * spd,
+        drag: 1.2,
+        grav: 11.4,
+        floorY: y + 0.02,
+        age: 0,
+        life: 0.34 + this._rnd() * 0.22,
+        size0: 0.068 + this._rnd() * 0.042,
+        size1: 0.048,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 11.0,
+        quad: 2,
+        additive: false,
+        ribbon: false,
+        r0: isWood ? 0.54 : 0.44, g0: isWood ? 0.40 : 0.42, b0: isWood ? 0.26 : 0.38,
+        r1: isWood ? 0.34 : 0.28, g1: isWood ? 0.24 : 0.27, b1: isWood ? 0.16 : 0.24,
+        a0: 0.92,
+        a1: 0.0
+      });
+    }
+    for (let s = 0; s < 3; s++) {
+      const spread = (this._rnd() - 0.5) * 1.3;
+      this._pushParticle({
+        x,
+        y: hitY,
+        z,
+        vx: (nx * 0.55 + px * spread) * 4.4,
+        vy: 1.1 + this._rnd() * 1.5,
+        vz: (nz * 0.55 + pz * spread) * 4.4,
+        drag: 1.6,
+        grav: 9.0,
+        floorY: y + 0.02,
+        age: 0,
+        life: 0.13 + this._rnd() * 0.08,
+        size0: 0.048,
+        size1: 0.014,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.07,
+        r0: 1.0, g0: 0.86, b0: 0.52,
+        r1: 1.0, g1: 0.44, b1: 0.08,
+        a0: 0.88,
+        a1: 0.0
+      });
+    }
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const pt = this._particles[i];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
+    }
+    if (curSmoke < MAX_SMOKE_PARTICLES - 12) {
+      this._pushParticle({
+        x,
+        y: hitY,
+        z,
+        vx: nx * 0.65,
+        vy: 0.55,
+        vz: nz * 0.65,
+        drag: 2.5,
+        grav: 0.18,
+        floorY: y + 0.05,
+        age: 0,
+        life: 0.48,
+        size0: 0.22,
+        size1: 0.58,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.2,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.58, g0: 0.54, b0: 0.47,
+        r1: 0.34, g1: 0.32, b1: 0.29,
+        a0: 0.42,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Step 4: Dense RPG Wall / Locked Gate Breach blast — concrete/brick chunks flying cleanly along
+   * the blast axis + bright shaped-charge sparks + capped concrete dust plume (<= MAX_SMOKE_PARTICLES = 96, 0 GC).
+   */
+  spawnWallBreachBurst(x, y, z, dirX = 0, dirZ = 1) {
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / dLen;
+    const nz = dirZ / dLen;
+    const px = -nz;
+    const pz = nx;
+
+    // 1. Concrete, brick & blown-gate debris chunks settling cleanly to groundY
+    for (let i = 0; i < 14; i++) {
+      const forwardPush = i < 9 ? (0.45 + this._rnd() * 0.95) : (-0.35 - this._rnd() * 0.55);
+      const lat = (this._rnd() - 0.5) * 1.35;
+      const spd = 2.6 + this._rnd() * 3.8;
+      const isBrick = (i % 3) === 0;
+      const isSteel = (i % 5) === 0;
+      this._pushParticle({
+        x: x + px * (this._rnd() - 0.5) * 0.62,
+        y: y + 0.26 + this._rnd() * 0.72,
+        z: z + pz * (this._rnd() - 0.5) * 0.62,
+        vx: (nx * forwardPush + px * lat) * spd,
+        vy: 1.6 + this._rnd() * 3.4,
+        vz: (nz * forwardPush + pz * lat) * spd,
+        drag: 0.95,
+        grav: 12.6,
+        floorY: y + 0.03,
+        age: 0,
+        life: 0.68 + this._rnd() * 0.48,
+        size0: 0.12 + this._rnd() * 0.11,
+        size1: 0.09 + this._rnd() * 0.07,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 10.5,
+        quad: 2,
+        additive: false,
+        ribbon: false,
+        r0: isSteel ? 0.22 : (isBrick ? 0.46 : 0.40),
+        g0: isSteel ? 0.24 : (isBrick ? 0.24 : 0.39),
+        b0: isSteel ? 0.27 : (isBrick ? 0.18 : 0.36),
+        r1: isSteel ? 0.14 : (isBrick ? 0.30 : 0.26),
+        g1: isSteel ? 0.15 : (isBrick ? 0.17 : 0.25),
+        b1: isSteel ? 0.17 : (isBrick ? 0.14 : 0.24),
+        a0: 0.98,
+        a1: 0.0
+      });
+    }
+
+    // 2. Shaped-charge blast flash & hot orange rebar sparks
+    for (let i = 0; i < 10; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 4.2 + this._rnd() * 4.4;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.14,
+        y: y + 0.38 + this._rnd() * 0.38,
+        z: z + Math.sin(ang) * 0.14,
+        vx: Math.cos(ang) * spd + nx * 1.4,
+        vy: 1.4 + this._rnd() * 3.0,
+        vz: Math.sin(ang) * spd + nz * 1.4,
+        drag: 1.5,
+        grav: 9.4,
+        floorY: y + 0.02,
+        age: 0,
+        life: 0.22 + this._rnd() * 0.18,
+        size0: 0.09 + this._rnd() * 0.05,
+        size1: 0.024,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.095,
+        r0: 1.0, g0: 0.94, b0: 0.64,
+        r1: 1.0, g1: 0.38, b1: 0.05,
+        a0: 0.98,
+        a1: 0.0
+      });
+    }
+
+    // 3. Dense grey-tan concrete breach dust plume strictly capped inside MAX_SMOKE_PARTICLES = 96
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const pt = this._particles[i];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
+    }
+    const dustCount = Math.min(5, Math.max(0, MAX_SMOKE_PARTICLES - 10 - curSmoke));
+    for (let i = 0; i < dustCount; i++) {
+      const side = (i - (dustCount - 1) * 0.5) * 0.38;
+      const fwd = (i % 2 === 0 ? 1 : -0.45) * (0.9 + this._rnd() * 0.8);
+      this._pushParticle({
+        x: x + px * side,
+        y: y + 0.32 + this._rnd() * 0.30,
+        z: z + pz * side,
+        vx: nx * fwd + px * side * 0.85,
+        vy: 0.85 + this._rnd() * 0.75,
+        vz: nz * fwd + pz * side * 0.85,
+        drag: 1.9,
+        grav: 0.22,
+        floorY: y + 0.06,
+        age: 0,
+        life: 1.10 + this._rnd() * 0.55,
+        size0: 0.42,
+        size1: 1.48,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.62, g0: 0.58, b0: 0.52,
+        r1: 0.34, g1: 0.32, b1: 0.30,
+        a0: 0.62,
+        a1: 0.0
+      });
+    }
+  }
+
+  /**
    * Eject outward concrete dust cloud & falling brick/mortar crumbs from a freshly breached building facade!
    * Strictly respects MAX_SMOKE_PARTICLES cap (0 GC allocations).
    */

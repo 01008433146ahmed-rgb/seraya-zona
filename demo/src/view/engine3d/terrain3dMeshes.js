@@ -946,6 +946,22 @@ function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
     mb.addBox(cx + ox, baseY + h * 0.58, cz + d * 0.5 + 0.038, 0.34, 0.24, 0.020, [0.27, 0.21, 0.19], { spec: 0.12 });
   }
 
+  // Interactive locked industrial steel double-gate on ground floor (visually readable RPG breach target, rooted strictly at baseY!)
+  const gateFrameCol = [0.16, 0.17, 0.20];
+  const gateLeafCol = [0.22, 0.25, 0.29];
+  const gateBarCol = [0.36, 0.34, 0.26];
+  const gateZ = cz + d * 0.5 + 0.038;
+  // Steel gate header & side jambs grounded into baseY
+  mb.addBox(cx, baseY + 1.16, gateZ, 0.96, 0.10, 0.06, gateFrameCol, { spec: 0.22 });
+  mb.addBox(cx - 0.45, baseY + 0.56, gateZ, 0.08, 1.14, 0.06, gateFrameCol, { spec: 0.22 });
+  mb.addBox(cx + 0.45, baseY + 0.56, gateZ, 0.08, 1.14, 0.06, gateFrameCol, { spec: 0.22 });
+  // Twin ribbed steel gate leaves + heavy horizontal locking crossbar
+  mb.addBox(cx - 0.20, baseY + 0.55, gateZ - 0.008, 0.38, 1.08, 0.034, gateLeafCol, { spec: 0.28 });
+  mb.addBox(cx + 0.20, baseY + 0.55, gateZ - 0.008, 0.38, 1.08, 0.034, shadeCol(gateLeafCol, 0.94), { spec: 0.28 });
+  mb.addBox(cx, baseY + 0.58, gateZ + 0.018, 0.72, 0.065, 0.032, gateBarCol, { spec: 0.32 });
+  // Muted weathered ochre-charcoal base hazard strip along gate sill (strictly grounded)
+  mb.addBox(cx, baseY + 0.08, gateZ + 0.014, 0.76, 0.12, 0.024, [0.42, 0.32, 0.12], { spec: 0.18 });
+
   // Sealed front barricade: heavy concrete barrier + piled brick & rubble choking the front apron
   mb.addBox(cx, baseY + 0.16, cz + d * 0.5 + 0.08, 0.88, 0.30, 0.14, concreteSlab, { taperTopZ: 0.52, spec: 0.14 });
   for (let r = 0; r < 5; r++) {
@@ -1001,6 +1017,72 @@ function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
   }
   if (weather === 'winter_frost') {
     mb.addBox(cx - 0.14, baseY + 0.115, cz + 0.34, 0.48, 0.03, 0.32, [0.66, 0.69, 0.72], { rotY: 0.18, spec: 0.10 });
+  }
+}
+
+/**
+ * Step 4: RPG-Breached Wall / Blown-Open Compound Gate Opening (`ruins` with `tile.breachedWall = true`).
+ * Opens a clear central passable breach corridor flanked by two jagged blown-out concrete wall piers,
+ * twisted fallen steel gate leaf resting on groundY, protruding bent rebar, and strictly grounded rubble heap (0 floating!).
+ */
+function addBreachedOpening3D(mb, cx, baseY, cz, weather, rng, fireAnchors) {
+  const conc = [0.30, 0.30, 0.29];
+  const scorchedConc = [0.16, 0.155, 0.15];
+  const brickCol = [0.36, 0.20, 0.15];
+  const gateSteel = [0.20, 0.23, 0.26];
+
+  // Left & right jagged blown-out concrete wall piers framing a clear ~1.10m central breach corridor!
+  mb.addBox(cx - 0.72, baseY + 0.72, cz, 0.34, 1.56, 0.62, conc, { rotY: 0.05, spec: 0.14 });
+  mb.addBox(cx - 0.62, baseY + 0.42, cz + 0.14, 0.28, 0.96, 0.44, scorchedConc, { rotY: -0.08, spec: 0.12 });
+  mb.addBox(cx + 0.72, baseY + 0.64, cz, 0.34, 1.40, 0.58, shadeCol(conc, 0.92), { rotY: -0.06, spec: 0.14 });
+  mb.addBox(cx + 0.60, baseY + 0.34, cz - 0.12, 0.28, 0.80, 0.40, scorchedConc, { rotY: 0.09, spec: 0.12 });
+
+  // Soot-blackened breach threshold apron seated flush at groundY
+  mb.addBox(cx, baseY + 0.03, cz, 1.16, 0.06, 0.84, scorchedConc, { spec: 0.10 });
+
+  // Blown-off twisted steel gate leaf resting flat/slightly tilted on the ground beside the breach (0 floating!)
+  mb.addBox(cx + 0.26, baseY + 0.055, cz + 0.44, 0.54, 0.055, 0.72, gateSteel, { rotY: 0.46, rotZ: 0.06, spec: 0.26 });
+
+  // Grounded low concrete & brick rubble heap across the threshold & pier bases (all y = baseY + rh * 0.36, 0 floating!)
+  const rubbleSpots = [
+    [-0.44, 0.28, 0.24, 0.11, 0.20],
+    [-0.18, -0.32, 0.22, 0.09, 0.18],
+    [0.06, 0.18, 0.20, 0.08, 0.17],
+    [0.42, -0.26, 0.26, 0.12, 0.22],
+    [-0.36, -0.36, 0.20, 0.10, 0.18],
+    [0.34, 0.32, 0.21, 0.09, 0.16]
+  ];
+  for (let i = 0; i < rubbleSpots.length; i++) {
+    const [ox, oz, rw, rh, rd] = rubbleSpots[i];
+    const col = (i % 3 === 0) ? brickCol : shadeCol(conc, 0.72 + (i % 2) * 0.16);
+    mb.addBox(cx + ox, baseY + rh * 0.36, cz + oz, rw, rh, rd, col, {
+      rotY: rng() * 3.14, spec: 0.13
+    });
+  }
+
+  // Exposed bent rebar stubs rooted firmly inside the jagged inner pier edges
+  for (let r = 0; r < 3; r++) {
+    mb.addCylinder(cx - 0.50, baseY + 0.54 + r * 0.26, cz + (r - 1) * 0.14, 0.011, 0.011, 0.32, 'x', 4, [0.28, 0.17, 0.12], {
+      rotZ: (rng() - 0.5) * 0.36, spec: 0.18
+    });
+    mb.addCylinder(cx + 0.50, baseY + 0.48 + r * 0.24, cz + (1 - r) * 0.14, 0.011, 0.011, 0.30, 'x', 4, [0.28, 0.17, 0.12], {
+      rotZ: (rng() - 0.5) * 0.36, spec: 0.18
+    });
+  }
+
+  if (fireAnchors) {
+    fireAnchors.push({
+      x: cx,
+      y: baseY + 0.26,
+      z: cz,
+      intensity: 0.0,
+      smoke: true,
+      isAmbientRuinWisp: true,
+      isWindowSmolder: true
+    });
+  }
+  if (weather === 'winter_frost') {
+    mb.addBox(cx, baseY + 0.068, cz, 0.88, 0.025, 0.56, [0.64, 0.68, 0.72], { spec: 0.10 });
   }
 }
 
@@ -2368,13 +2450,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
       } else if (tType === 'ruins') {
-        // Clean, decluttered grounded ruins: L-wall cluster + single perimeter sandbag breastwork + light rubble scatter (ZERO overlapping junk piles!)
-        addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
-        solid.addSandbagRow(cx - 0.52, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 5, 2, [0.49, 0.43, 0.32], 0.040);
-        const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
-        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 3, 1, 0, 0.72, 0.48);
-        if ((ruinSeed % 4) === 0) {
-          solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
+        if (tile.breachedWall) {
+          // Step 4: RPG-breached wall/gate opening with clear passable center & grounded rubble apron (0 floating!)
+          addBreachedOpening3D(solid, cx, groundY, cz, weather, rng, fireAnchors);
+        } else {
+          // Clean, decluttered grounded ruins: L-wall cluster + single perimeter sandbag breastwork + light rubble scatter (ZERO overlapping junk piles!)
+          addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
+          solid.addSandbagRow(cx - 0.52, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 5, 2, [0.49, 0.43, 0.32], 0.040);
+          const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
+          solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 3, 1, 0, 0.72, 0.48);
+          if ((ruinSeed % 4) === 0) {
+            solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
+          }
         }
       } else if (tType === 'barricade') {
         // Dedicated traversable heavy obstacle tile: grounded waist-high sandbag berm + FBS blocks + outer hedgehogs (no tall rubble tower!)
