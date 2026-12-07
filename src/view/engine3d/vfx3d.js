@@ -638,6 +638,43 @@ export class VfxSystem3D {
   }
 
   /**
+   * Subtle wrist-release fuse spark + air-whip snap right at the grenadier's raised hand tip (0 GC, 0 new shaders).
+   */
+  spawnThrowReleaseSnap(x, y, z, dirX = 0, dirZ = -1, isSmoke = false) {
+    this._pushParticle({
+      x, y, z,
+      vx: dirX * 1.1, vy: 0.45, vz: dirZ * 1.1,
+      drag: 3.4, grav: 0.2,
+      age: 0, life: 0.14,
+      size0: 0.12, size1: 0.34,
+      rot: this._rnd() * 6.28, vrot: 3.2,
+      quad: 0, additive: false, ribbon: false,
+      r0: isSmoke ? 0.84 : 0.78, g0: isSmoke ? 0.88 : 0.74, b0: isSmoke ? 0.92 : 0.64,
+      r1: 0.36, g1: 0.38, b1: 0.40,
+      a0: 0.48, a1: 0.0
+    });
+    for (let i = 0; i < 2; i++) {
+      const ang = (i === 0 ? 0.45 : -0.45);
+      const sx = dirX * Math.cos(ang) - dirZ * Math.sin(ang);
+      const sz = dirX * Math.sin(ang) + dirZ * Math.cos(ang);
+      this._pushParticle({
+        x, y, z,
+        vx: sx * (1.8 + this._rnd() * 1.1),
+        vy: 0.65 + this._rnd() * 0.55,
+        vz: sz * (1.8 + this._rnd() * 1.1),
+        drag: 2.8, grav: 4.5,
+        age: 0, life: 0.13 + this._rnd() * 0.06,
+        size0: 0.042, size1: 0.014,
+        rot: 0, vrot: 0,
+        quad: 2, additive: true, ribbon: false,
+        r0: isSmoke ? 0.88 : 1.0, g0: isSmoke ? 0.94 : 0.88, b0: isSmoke ? 0.98 : 0.46,
+        r1: isSmoke ? 0.55 : 0.96, g1: isSmoke ? 0.62 : 0.38, b1: isSmoke ? 0.70 : 0.08,
+        a0: 0.92, a1: 0.0
+      });
+    }
+  }
+
+  /**
    * Crisp zero-allocation hit impact feedback (reuses existing particle pool -> ZERO GPU leaks):
    *  - High-contrast incandescent impact flash readable from overview camera height (0.14s)
    *  - Velocity-stretched spark spray fan

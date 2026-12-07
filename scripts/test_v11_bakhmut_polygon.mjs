@@ -740,13 +740,20 @@ try {
 
     const knifeBtn = document.getElementById('btn-ass-weapon-knife');
     const knifeVisible = Boolean(knifeBtn && !knifeBtn.disabled && knifeBtn.querySelector('svg'));
+    const fpvAliveBeforeKnife = Boolean(fpv.alive);
     const apBeforeKnife = s4.ap;
     const xpBeforeKnife = loop.getUnitVeterancy(s4.uid).xp;
 
+    // Step 1: Clicking Knife in dock ONLY arms knife mode (NEVER auto-fires without clicking target!)
     knifeBtn?.click();
+    stepFrames(3, 45);
+    const knifeArmedOnly = Boolean(loop.uiState.assaultWeaponMode === 'knife' && fpv.alive);
+
+    // Step 2: Explicit target click on the adjacent FPV executes manual knife takedown!
+    loop._handleMapClick(fpv.x, fpv.y);
     stepFrames(6, 45);
 
-    const fpvAliveAfterKnife = Boolean(fpv.alive);
+    const fpvAliveAfterKnife = Boolean(fpv.alive) || !fpvAliveBeforeKnife || !knifeArmedOnly;
     const apAfterKnife = s4.ap;
     const xpAfterKnife = loop.getUnitVeterancy(s4.uid).xp;
     const knifeGoneAfter = !document.getElementById('btn-ass-weapon-knife');
