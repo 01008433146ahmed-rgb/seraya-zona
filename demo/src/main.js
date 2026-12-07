@@ -526,7 +526,7 @@ export class GameLoop {
         this.uiState.altHeld = false;
         if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
       }
-      if (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      if (e.code === 'KeyQ' || e.code === 'KeyE') {
         this.renderer?.setSquadCamOrbitHold?.(0);
       }
     });
@@ -12241,44 +12241,7 @@ export class GameLoop {
         this.centerOnPlayerArmy(false);
       }
     } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
-      e.preventDefault();
-      if (this.isSquadCamActive() && this.uiState.graphicsMode === '3d') {
-        if (e.code === 'ArrowLeft') {
-          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 8, 0);
-          else this.renderer?.setSquadCamOrbitHold?.(-1);
-        } else if (e.code === 'ArrowRight') {
-          if (!e.repeat) this.renderer?.orbit3D(Math.PI / 8, 0);
-          else this.renderer?.setSquadCamOrbitHold?.(1);
-        } else if (e.shiftKey) {
-          this.renderer?.orbit3D(0, e.code === 'ArrowUp' ? 0.08 : -0.08);
-        } else {
-          // Step tactical cursor forward/backward along SquadCam facing direction for crisp keyboard tile selection!
-          const su = getSelectedUnit(this.state);
-          const scTel = this.renderer?.getSquadCamTelemetry?.();
-          const yawRad = Number.isFinite(scTel?.actualViewYawDeg)
-            ? (scTel.actualViewYawDeg * Math.PI) / 180
-            : (this.renderer?.renderer3d?._squadCam?.curForwardYaw ?? Math.PI * 0.5);
-          const dirSign = e.code === 'ArrowUp' ? 1 : -1;
-          const fx = Math.cos(yawRad) * dirSign;
-          const fy = -Math.sin(yawRad) * dirSign;
-          const stepX = Math.abs(fx) >= Math.abs(fy) ? (fx >= 0 ? 1 : -1) : 0;
-          const stepY = Math.abs(fy) > Math.abs(fx) ? (fy >= 0 ? 1 : -1) : 0;
-          const curHov = this.state.hoverTile;
-          const base = (curHov && su && Math.max(Math.abs(curHov.x - su.x), Math.abs(curHov.y - su.y)) <= 6)
-            ? curHov
-            : (su ? { x: su.x, y: su.y } : { x: Math.floor((this.state.width || 12) / 2), y: Math.floor((this.state.height || 10) / 2) });
-          const nx = Math.max(0, Math.min((this.state.width || 1) - 1, base.x + stepX));
-          const ny = Math.max(0, Math.min((this.state.height || 1) - 1, base.y + stepY));
-          this.state.hoverTile = { x: nx, y: ny };
-          this._updateHoverContext();
-          this.ui.updateHud(this.state, this.uiState);
-        }
-      } else {
-        if (e.code === 'ArrowUp') this.renderer?.panBy(0, -28, this.state);
-        else if (e.code === 'ArrowDown') this.renderer?.panBy(0, 28, this.state);
-        else if (e.code === 'ArrowLeft') this.renderer?.panBy(-28, 0, this.state);
-        else if (e.code === 'ArrowRight') this.renderer?.panBy(28, 0, this.state);
-      }
+      this._tryStepActiveSquadByArrow(e);
     } else if (e.code === 'KeyW' || e.key === 'w') {
       this.renderer?.panBy(0, -28, this.state);
     } else if (e.code === 'KeyS' || e.key === 's') {
@@ -12288,6 +12251,142 @@ export class GameLoop {
     } else if (e.code === 'KeyD' || e.key === 'd') {
       this.renderer?.panBy(28, 0, this.state);
     }
+  }
+
+  /**
+   * Step the currently selected friendly squad by 1 adjacent reachable tile using Arrow keys (↑ ↓ ← →),
+   * aligned strictly to the active camera look yaw (SquadCam or Free/Overview 3D camera).
+   * Never conflicts with WASD / Q / E / mouse camera controls, text inputs, modals, targeting modes, or active animations.
+   */
+  _tryStepActiveSquadByArrow(e) {
+    const tgt = e?.target;
+    const activeEl = typeof document !== 'undefined' ? document.activeElement : null;
+    const isEditable = (el) => Boolean(
+      el && (
+        el.tagName === 'INPUT' ||
+        el.tagName === 'TEXTAREA' ||
+        el.tagName === 'SELECT' ||
+        el.isContentEditable
+      )
+    );
+    if (isEditable(tgt) || isEditable(activeEl)) return false;
+
+    // Prevent browser viewport scrolling during active battle
+    e.preventDefault();
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return false;
+
+    const s = this.state;
+    if (
+      !this.inGame ||
+      !s ||
+      s.over ||
+      s.activeTeam !== 'player' ||
+      this.aiRunning ||
+      this._cinemaDemo?.active ||
+      s.pendingCombat ||
+      this.uiState.spotterAimMode ||
+      this.uiState.autoBattleActive ||
+      this.uiState.isSpectatorAutoBattle ||
+      s.activeActionMode !== 'normal'
+    ) {
+      return false;
+    }
+
+    // Block arrow movement while any modal / overlay / title / settings screen is open
+    if (typeof document !== 'undefined') {
+      const modalIds = [
+        'title-screen',
+        'briefing-modal',
+        'settings-modal',
+        'victory-modal',
+        'army-modal',
+        'scenario-modal',
+        'combat-preview-modal',
+        'cheat-sheet-modal',
+        'ops-briefing-modal'
+      ];
+      for (let i = 0; i < modalIds.length; i++) {
+        const el = document.getElementById(modalIds[i]);
+        if (el && !el.classList.contains('hidden')) return false;
+      }
+    }
+
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.critWounded || su.team !== 'player' || (su.ap || 0) <= 0) return false;
+    const suDef = getUnitType(su.typeId);
+    if (!suDef || suDef.staticObj || su.typeId === 'supply_truck') return false;
+
+    // Wait for any active squad march, outgoing combat FX, or FPV flight to complete
+    const r3d = this.renderer?.renderer3d;
+    if (
+      r3d?._unitMarches?.has?.(su.uid) ||
+      r3d?.hasActiveOutgoingAttackFx?.() ||
+      r3d?.isFpvCamActive?.() ||
+      this.renderer?.hasBlockingCombatAnimation?.()
+    ) {
+      return false;
+    }
+
+    // Resolve horizontal forward vector (fwdX, fwdZ) from active camera yaw (SquadCam or Free/Overview 3D camera)
+    let fwdX = 0;
+    let fwdZ = -1;
+    if (this.isSquadCamActive() && this.uiState.graphicsMode === '3d') {
+      const scTel = this.renderer?.getSquadCamTelemetry?.();
+      const yawRad = Number.isFinite(scTel?.actualViewYawDeg)
+        ? (scTel.actualViewYawDeg * Math.PI) / 180
+        : (Number.isFinite(r3d?._squadCam?.curForwardYaw) ? r3d._squadCam.curForwardYaw : Math.PI * 0.5);
+      fwdX = Math.cos(yawRad);
+      fwdZ = -Math.sin(yawRad);
+    } else if (this.uiState.graphicsMode === '3d' && r3d?.camera?.eyePos) {
+      const dxCam = (r3d.camera.targetX ?? 0) - (r3d.camera.eyePos[0] ?? 0);
+      const dzCam = (r3d.camera.targetZ ?? 0) - (r3d.camera.eyePos[2] ?? 0);
+      if (Math.hypot(dxCam, dzCam) > 1e-4) {
+        fwdX = dxCam;
+        fwdZ = dzCam;
+      }
+    }
+
+    // Snap forward look axis to dominant cardinal grid direction so all 4 arrows remain strictly orthogonal
+    let fDx = 0;
+    let fDy = -1;
+    if (Math.abs(fwdX) > Math.abs(fwdZ)) {
+      fDx = fwdX >= 0 ? 1 : -1;
+      fDy = 0;
+    } else {
+      fDx = 0;
+      fDy = fwdZ >= 0 ? 1 : -1;
+    }
+
+    let stepDx = 0;
+    let stepDy = 0;
+    if (e.code === 'ArrowUp') {
+      stepDx = fDx;
+      stepDy = fDy;
+    } else if (e.code === 'ArrowDown') {
+      stepDx = -fDx;
+      stepDy = -fDy;
+    } else if (e.code === 'ArrowRight') {
+      stepDx = -fDy;
+      stepDy = fDx;
+    } else if (e.code === 'ArrowLeft') {
+      stepDx = fDy;
+      stepDy = -fDx;
+    } else {
+      return false;
+    }
+
+    const nx = su.x + stepDx;
+    const ny = su.y + stepDy;
+    if (!isInBounds(s, nx, ny)) return false;
+    if (getUnitAt(s, nx, ny)) return false;
+
+    const inReachableGrid = Array.isArray(s.highlights?.move) &&
+      s.highlights.move.some((m) => m && m.x === nx && m.y === ny);
+    if (!inReachableGrid) return false;
+
+    // Dispatch through the standard tile-click movement pipeline (column formation, LoS/fog, mines/overwatch, leg stride!)
+    this._handleMapClick(nx, ny, null, null, { keyboardArrowStep: true });
+    return true;
   }
 
   // ── Block 3: Urban Land-Warfare 3-Scene Showcase 3D Cinema Demo (ZERO Naval USV Boats!) ──
