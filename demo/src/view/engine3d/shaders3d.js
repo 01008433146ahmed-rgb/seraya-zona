@@ -401,14 +401,15 @@ void main() {
   float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
   vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
-  // preserves readable cold steel-blue urban silhouettes (meanLuma ~34-40) instead of pitch-black horror gloom (0 extra samplers!)
+  // preserves readable cold steel-blue urban silhouettes (meanLuma ~34-40) with a hard non-black ambient floor (0 extra samplers!)
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.72, 0.0, 0.72);
-    ambient *= mix(vec3(1.0), vec3(0.40, 0.50, 0.68), canyonDark);
+    float canyonDark = clamp(canyonLow * canyonWall * 0.68, 0.0, 0.68);
+    ambient *= mix(vec3(1.0), vec3(0.44, 0.53, 0.70), canyonDark);
     sunVis *= (1.0 - clamp(canyonLow * 0.62, 0.0, 0.66));
   }
+  ambient = max(ambient, vec3(0.032, 0.039, 0.052));
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
   float smoothVal = clamp(1.0 - rough, 0.04, 0.95);
@@ -468,8 +469,10 @@ void main() {
     float wallVert = smoothstep(0.35, 0.92, 1.0 - abs(N.y));
     float doorwayPocket = smoothstep(2.4, 0.15, vWorldPos.y) * wallVert;
     float pocketTone = 0.5 + 0.5 * sin(vWorldPos.x * 0.72 + vWorldPos.z * 0.58);
-    vec3 underBounce = mix(vec3(0.025, 0.042, 0.068), vec3(0.068, 0.038, 0.018), pocketTone * 0.65);
-    col += underBounce * (doorwayPocket * (0.18 + fresnel * 0.24) * streetFogMode);
+    vec3 underBounce = mix(vec3(0.028, 0.046, 0.074), vec3(0.068, 0.042, 0.022), pocketTone * 0.65);
+    col += underBounce * (doorwayPocket * (0.20 + fresnel * 0.26) * streetFogMode);
+    // Subtle cold architectural rim contour on shadowed walls so urban geometry always reads cleanly without flare
+    col += vec3(0.004, 0.006, 0.010) * (wallVert * (0.28 + fresnel * 0.72) * streetFogMode);
   }
   if (uMatHint > 0.5 && streetFogMode > 0.01) {
     float unitEdge = pow(1.0 - max(dot(N, V), 0.0), 2.5);
@@ -569,12 +572,12 @@ void main() {
     vec3 horizonSteel = uFogCol * vec3(1.20, 1.28, 1.42) + vec3(0.032, 0.052, 0.084);
     vec3 hazeCol = mix(mix(uFogCol, horizonSteel, horizonLift * 0.58), uLightCol * 0.30, sunAlign * 0.20);
     col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
-    // Soft rear base-zone darkening gradient (visually recedes rear staging edge, keeps frontline street in focus; 0 extra samplers!)
+    // Soft rear base-zone darkening gradient (strictly preserves readable dark-slate floor, never pitch black; 0 extra samplers!)
     if (uRearZoneDim.z > 0.001) {
       float rearT = smoothstep(uRearZoneDim.x, uRearZoneDim.y, vWorldPos.z);
       float rearK = rearT * uRearZoneDim.z * mix(1.0, 0.22, step(0.5, uMatHint));
-      col = mix(col, uFogCol * 0.24, rearK * 0.58);
-      col *= (1.0 - rearK * 0.42);
+      col = mix(col, max(uFogCol * 0.44, vec3(0.040, 0.048, 0.062)), rearK * 0.44);
+      col *= (1.0 - rearK * 0.22);
     }
   }
 

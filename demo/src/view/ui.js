@@ -6270,14 +6270,14 @@ export class UIManager {
       const aDef = getUnitType(a.typeId);
       if (aDef?.staticObj) continue;
       const dist = Math.hypot(a.x - activeUnit.x, a.y - activeUnit.y);
-      if (dist > 16.5) continue;
-      allies.push({ u: a, def: aDef, dist });
+      allies.push({ u: a, def: aDef, dist, ready: (a.ap || 0) > 0 && !a.critWounded ? 1 : 0 });
     }
     if (allies.length === 0) {
       this._hideSquadAllyList();
       return;
     }
-    allies.sort((a, b) => (a.dist - b.dist) || (a.u.uid - b.u.uid));
+    // Prioritize ready allies with AP > 0 first, then nearest distance, so distant ready squads NEVER vanish from the list!
+    allies.sort((a, b) => (b.ready - a.ready) || (a.dist - b.dist) || (a.u.uid - b.u.uid));
     const shown = allies.slice(0, 4);
     const dockH = Math.max(158, dockEl?.offsetHeight || 208);
     const winH = typeof window !== 'undefined' ? (window.innerHeight || 720) : 720;

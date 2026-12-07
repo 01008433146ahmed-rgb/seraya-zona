@@ -3454,6 +3454,8 @@ export class Renderer3D {
         this._squadCam.switchFromLookZ = sLz;
         this._squadCam.switchElapsedMs = 0;
         this._squadCam.switchDurationMs = swDurMs;
+        this._squadCam.shotHoldMs = 0;
+        this._squadCam.hasShotHoldTarget = false;
         this._squadCam.curForwardYaw = initYaw;
         this._squadCam.lastSideSign = colSw.sideSign || 0;
         this._squadCam._unitSwitchJump = false;
@@ -3472,6 +3474,8 @@ export class Renderer3D {
         }
       } else if (switchedUnit) {
         this._squadCam._unitSwitchJump = true;
+        this._squadCam.shotHoldMs = 0;
+        this._squadCam.hasShotHoldTarget = false;
         this._squadCam.orbitSector = 0;
         this._squadCam.yawOffset = 0;
         this._squadCam.pitchOffset = 0;
@@ -10731,10 +10735,10 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Cold blue-grey twilight haze in SquadCam (luma ~40.5-41.2, <=42): buildings & barricades read crisply with warm sodium lamps!
+      // Cold blue-grey twilight haze in SquadCam (meanLuma ~39-41.2, <=42): buildings, walls & soldiers stay crisply readable (ZERO blackout!)
       const sunMult = 1.0 - (isPolygon ? (0.752 + 0.13 * cf) : (0.66 + 0.13 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.698 + 0.13 * cf) : (0.60 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.735 + 0.12 * cf) : (0.655 + 0.12 * cf)) * dimF;
+      const ambMult = 1.0 - (isPolygon ? (0.696 + 0.13 * cf) : (0.60 + 0.14 * cf)) * dimF;
+      const groundMult = 1.0 - (isPolygon ? (0.728 + 0.12 * cf) : (0.655 + 0.12 * cf)) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -10752,11 +10756,16 @@ export class Renderer3D {
       const fogPull = dimF * (isPolygon ? 1.0 : 0.86);
       const mistMix = (isPolygon ? 0.88 : 0.80) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
-      fl.lightCol[0] = baseLight.lightCol[0] * sunMult; fl.lightCol[1] = baseLight.lightCol[1] * sunMult; fl.lightCol[2] = baseLight.lightCol[2] * sunMult;
-      fl.skyCol[0] = baseLight.skyCol[0] * ambMult + 0.10 * fp;
-      fl.skyCol[1] = baseLight.skyCol[1] * ambMult + 0.065 * fp;
-      fl.skyCol[2] = baseLight.skyCol[2] * ambMult + 0.04 * fp;
-      fl.groundCol[0] = baseLight.groundCol[0] * groundMult; fl.groundCol[1] = baseLight.groundCol[1] * groundMult; fl.groundCol[2] = baseLight.groundCol[2] * groundMult;
+      // Hard twilight/night readability floor so dusk/night + canyonFactor NEVER collapse into a black screen
+      fl.lightCol[0] = Math.max(0.132, baseLight.lightCol[0] * sunMult);
+      fl.lightCol[1] = Math.max(0.126, baseLight.lightCol[1] * sunMult);
+      fl.lightCol[2] = Math.max(0.120, baseLight.lightCol[2] * sunMult);
+      fl.skyCol[0] = Math.max(0.064, baseLight.skyCol[0] * ambMult) + 0.10 * fp;
+      fl.skyCol[1] = Math.max(0.076, baseLight.skyCol[1] * ambMult) + 0.065 * fp;
+      fl.skyCol[2] = Math.max(0.092, baseLight.skyCol[2] * ambMult) + 0.04 * fp;
+      fl.groundCol[0] = Math.max(0.026, baseLight.groundCol[0] * groundMult);
+      fl.groundCol[1] = Math.max(0.028, baseLight.groundCol[1] * groundMult);
+      fl.groundCol[2] = Math.max(0.032, baseLight.groundCol[2] * groundMult);
       const baseFogR = baseLight.fogCol[0] * ambMult;
       const baseFogG = baseLight.fogCol[1] * ambMult;
       const baseFogB = baseLight.fogCol[2] * ambMult;
@@ -13085,9 +13094,10 @@ export class Renderer3D {
     if (P.u.uRearZoneDim) {
       const mapH = Math.max(8, state.height || 14);
       const isPolyRear = state.scenarioId === 'bakhmut_polygon';
-      const rearStartZ = (isPolyRear ? 8.4 : Math.max(0, mapH - 3.6)) * TILE_WORLD_SIZE;
-      const rearEndZ = (isPolyRear ? 11.4 : mapH) * TILE_WORLD_SIZE;
-      const rearStrength = flirModeVal > 0.5 ? 0.0 : (isPolyRear ? 0.72 : 0.58);
+      // Keep rear base dimming strictly in Overview behind the combat quarter (y >= 9.6) — NEVER darken active SquadCam streets!
+      const rearStartZ = (isPolyRear ? 9.6 : Math.max(0, mapH - 3.2)) * TILE_WORLD_SIZE;
+      const rearEndZ = (isPolyRear ? 11.8 : mapH) * TILE_WORLD_SIZE;
+      const rearStrength = (flirModeVal > 0.5 || this.isSquadCamActive()) ? 0.0 : (isPolyRear ? 0.48 : 0.42);
       gl.uniform3f(P.u.uRearZoneDim, rearStartZ, rearEndZ, rearStrength);
       if (!this._rearZoneDimInfo) {
         this._rearZoneDimInfo = { active: false, rearStartZ: 0, rearEndZ: 0, strength: 0 };
