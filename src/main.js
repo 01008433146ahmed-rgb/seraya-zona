@@ -3471,6 +3471,94 @@ export class GameLoop {
   }
 
   /**
+   * Step 4: Execute RPG Wall / Locked Compound Gate Breach at `(targetX, targetY)`.
+   * Converts `urban_block` / `building` / `barricade` into a passable breached opening (`ruins`),
+   * plays 3D rocket launch + dense concrete breach burst + instant terrain mesh rebuild & LoS/nav refresh!
+   */
+  executeRpgWallBreach(uid = null, targetX = null, targetY = null) {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
+    const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
+    if (!u || !u.alive || u.team !== 'player') return { ok: false };
+    if (!CombatSystem.canRpgBreachTile(s, u, targetX, targetY)) return { ok: false, reason: 'not_breachable' };
+
+    const lang = s.lang || this.ui?.lang || 'ru';
+    if (u.typeId === 'ass') {
+      if (!this.uiState.assaultSpecialAmmo) this.uiState.assaultSpecialAmmo = new Map();
+      let pool = this.uiState.assaultSpecialAmmo.get(u.uid);
+      if (!pool) {
+        pool = { grenade: 2, rpg: 2 };
+        this.uiState.assaultSpecialAmmo.set(u.uid, pool);
+      }
+      if ((pool.rpg || 0) <= 0) {
+        soundEngine.playAlert('warn');
+        this.renderer?.spawnFloatingText?.(u.x, u.y, t(lang, 'combat.rpg_no_ammo'), '#f59e0b', 0, 1600);
+        return { ok: false, reason: 'no_rpg_ammo' };
+      }
+      pool.rpg = Math.max(0, (pool.rpg || 0) - 1);
+      if (pool.rpg === 1) {
+        const atkCs = this._formatUnitCallsign(u, lang);
+        this._emitStreetTacticalRadio('radio.last_rpg', { callsign: atkCs }, 2300, { pan: this._tilePan(u.x, u.y) });
+      }
+    }
+
+    const tileBefore = getTile(s, targetX, targetY);
+    const wasGate = Boolean(tileBefore && (tileBefore.type === 'urban_block' || tileBefore.type === 'barricade'));
+    const breachRes = CombatSystem.resolveRpgWallBreach(s, u, targetX, targetY);
+    if (!breachRes?.ok) return { ok: false };
+
+    this._clearUndo('undo.blocked_intel');
+    this.ui.hideClickFeedback?.();
+    this._clearAimLinesForShot(760);
+    if (this.isSquadCamActive()) {
+      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(460, targetX, targetY);
+    }
+
+    const atkPan = this._tilePan(u.x, u.y);
+    const hitPan = this._tilePan(targetX, targetY);
+    const rpgFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(
+      s,
+      'rpg',
+      u.x,
+      u.y,
+      targetX,
+      targetY,
+      { attackerUid: u.uid, isWallBreach: true }
+    );
+    const impactMs = rpgFx?.impactDelayMs ?? 240;
+    soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
+    this.renderer?.renderer3d?.spawnWallBreach3D?.(targetX, targetY, u.x, u.y, impactMs);
+    this.renderer?.triggerCameraShake?.(0.38, 195, impactMs);
+    this.renderer?.scheduleMatchAudio?.(impactMs, () => {
+      soundEngine.playExplosion(1.18, { pan: hitPan });
+      soundEngine.playStructureCollapse(false, hitPan);
+    });
+    this.renderer?.spawnSquadCallout?.(u.x, u.y, t(lang, 'callout.breach'), 'amber', 1500);
+    this.renderer?.spawnFloatingText?.(
+      targetX,
+      targetY,
+      t(lang, wasGate ? 'combat.gate_breached_float' : 'combat.wall_breached_float'),
+      '#fb923c',
+      impactMs,
+      2100
+    );
+    this._pushCombatLog({
+      x: targetX,
+      y: targetY,
+      kind: 'collapse',
+      key: wasGate ? 'log.ev.gate_breach' : 'log.ev.wall_breach',
+      params: { x: targetX, y: targetY },
+      isTurningPoint: true
+    });
+    this.awardUnitXp(u.uid, 35, 'wall_breach');
+    this._lastWallBreachResult = { ok: true, shooterId: u.uid, x: targetX, y: targetY, oldType: breachRes.oldType, newType: breachRes.newType };
+    this._recomputeHighlights();
+    this._updateHoverContext();
+    this.ui.updateHud(s, this.uiState);
+    return this._lastWallBreachResult;
+  }
+
+  /**
    * Шаг 3 Node 1 — 4-rank Veterancy & Perks (strictly controller/presentation layer, zero edits to src/core/).
    * Ranks: 0 recruit (0 XP), 1 seasoned (100 XP), 2 veteran (220 XP), 3 guard (360 XP).
    */
@@ -6041,6 +6129,7 @@ export class GameLoop {
       this.uiState.hoverOverwatchThreats = null;
       this.uiState.coverMagnetTile = null;
       this.uiState.hoverBlockedTile = null;
+      this.uiState.hoverRpgBreach = null;
       this.uiState.hoverSwapTarget = null;
       this.uiState.hoverSwapRefusal = null;
     }
@@ -7941,7 +8030,8 @@ export class GameLoop {
           {
             attackerUid: attacker.uid,
             targetIsAir: isAirTarget,
-            targetTypeId: defenderBefore?.typeId || null
+            targetTypeId: defenderBefore?.typeId || null,
+            penetration: res?.penetration || null
           }
         );
         dedicatedImpactMs = assFxMeta?.impactDelayMs ?? (
@@ -8032,6 +8122,21 @@ export class GameLoop {
           defTile && (defTile.type === 'building' || defTile.type === 'urban_block' || defTile.type === 'ruins' || defTile.type === 'bunker')
         );
         const langNow = this.state.lang || this.ui?.lang || 'ru';
+        if (res?.penetration) {
+          const pen = res.penetration;
+          const penLogKey = pen.kind === 'vehicle'
+            ? 'log.ev.penetration_vehicle'
+            : pen.kind === 'wreck'
+              ? 'log.ev.penetration_wreck'
+              : 'log.ev.penetration_barricade';
+          this._pushCombatLog({
+            x: pen.x,
+            y: pen.y,
+            kind: 'breach',
+            key: penLogKey,
+            params: { pct: pen.penaltyPct, x: pen.x, y: pen.y }
+          });
+        }
         const atkCs = this._formatUnitCallsign(attacker, langNow);
         let specialRadioFired = false;
         // Contextual Radio #1: last RPG or last Grenade remaining
@@ -9277,6 +9382,16 @@ export class GameLoop {
         );
         this._recommendWeaponSlot(su.typeId === 'inf' ? 'btn-class-slot-inf_fire' : 'btn-ass-weapon-mg', 1500);
       }
+      return;
+    }
+
+    // 3.96. Step 4: Explicit RPG Wall / Locked Compound Gate Breach (when RPG is armed on `ass` or using `atg`!)
+    const rpgBreachArmed = Boolean(
+      !targetEnemy &&
+      ((su.typeId === 'ass' && this.uiState.assaultWeaponMode === 'rpg') || su.typeId === 'atg')
+    );
+    if (rpgBreachArmed && CombatSystem.canRpgBreachTile(s, su, x, y)) {
+      this.executeRpgWallBreach(su.uid, x, y);
       return;
     }
 
@@ -10940,6 +11055,7 @@ export class GameLoop {
       this.uiState.hoverFlareTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
+      this.uiState.hoverRpgBreach = null;
       this.uiState.hoverSwapTarget = null;
       this.uiState.hoverSwapRefusal = null;
       this.uiState.relationships = null;
@@ -11076,11 +11192,33 @@ export class GameLoop {
               allowGroundTile: isValidIndirectTile,
               assaultWeaponMode: assWeaponMode,
               weaponOutOfRange: false,
-              blockerTile: null
+              blockerTile: null,
+              penetration: pv?.penetration || null
             };
           }
         }
       }
+    }
+
+    // Step 4: Tactical hover marker «[РПГ] ПРОЛОМ» / «[RPG] BREACH» when aiming RPG at destructible wall/gate
+    if (
+      !aimLinesSuppressedNow &&
+      !isVisibleEnemy &&
+      s.activeTeam === 'player' &&
+      su &&
+      su.alive &&
+      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode') &&
+      ((su.typeId === 'ass' && this.uiState.assaultWeaponMode === 'rpg') || su.typeId === 'atg') &&
+      CombatSystem.canRpgBreachTile(s, su, x, y)
+    ) {
+      const hovTileB = getTile(s, x, y);
+      this.uiState.hoverRpgBreach = {
+        x,
+        y,
+        tileType: hovTileB?.type || 'urban_block',
+        isGate: Boolean(hovTileB && (hovTileB.type === 'urban_block' || hovTileB.type === 'barricade'))
+      };
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = 'crosshair';
     }
 
     // Show crosshair cursor in HQ support targeting modes (Satellite / Artillery / Missile) or Spotter Aim mode

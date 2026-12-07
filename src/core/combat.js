@@ -929,14 +929,73 @@ export function previewAttack(state, attacker, tx, ty) {
 
   const counterMult = computeCounterMultiplier(unitType, warhead, targetType, tile, attacker);
 
+  // Small-arms bullet penetration through vehicle wrecks, live vehicles/trucks & light barricades (-35%..-45% damage)
+  let penetration = null;
+  if (
+    target &&
+    warhead.id === 'small_arms' &&
+    !unitBypassesLos(unitType) &&
+    dist >= 2 &&
+    typeof MapEngine?.findFirePenetrationObstacle === 'function'
+  ) {
+    const penHit = MapEngine.findFirePenetrationObstacle(
+      state,
+      attacker.x,
+      attacker.y,
+      tx,
+      ty,
+      attackerUid,
+      getUid(target)
+    );
+    if (penHit) {
+      const isHeavySmallArms = Boolean(
+        unitType.id === 'ass' ||
+        unitType.id === 'apc' ||
+        unitType.id === 'ifv' ||
+        unitType.id === 'tec'
+      );
+      let penaltyPct = 35;
+      let noteKey = 'combat.pen_barricade';
+      if (penHit.kind === 'vehicle') {
+        penaltyPct = isHeavySmallArms ? 38 : 45;
+        noteKey = 'combat.pen_vehicle';
+      } else if (penHit.kind === 'wreck') {
+        penaltyPct = isHeavySmallArms ? 36 : 42;
+        noteKey = 'combat.pen_wreck';
+      } else {
+        penaltyPct = isHeavySmallArms ? 35 : 38;
+        noteKey = 'combat.pen_barricade';
+      }
+      penetration = {
+        x: penHit.x,
+        y: penHit.y,
+        kind: penHit.kind,
+        isIntermediate: Boolean(penHit.isIntermediate),
+        penaltyPct,
+        mult: Number((1 - penaltyPct / 100).toFixed(2)),
+        noteKey
+      };
+    }
+  }
+
   let rawCover = terrain ? terrain.cover : 0;
   // Blasted/felled trees lose half of their forest cover protection
   if (tile?.felledTrees && tile.type === 'forest') {
     rawCover = Math.min(rawCover, 0.14);
   }
-  // Charred armored wrecks grant real +15% field cover to dismounted infantry standing on that tile!
-  if (tile?.hasWreck && target && (targetType?.chassis === 'foot' || targetType?.chassis === 'uav_crew')) {
+  // Charred armored wrecks grant real +15% field cover to dismounted infantry standing on that tile
+  // (skipped when direct small-arms penetration already models firing through that wreck so it doesn't double-penalize!)
+  if (
+    tile?.hasWreck &&
+    target &&
+    (targetType?.chassis === 'foot' || targetType?.chassis === 'uav_crew') &&
+    !(penetration && !penetration.isIntermediate && penetration.kind === 'wreck')
+  ) {
     rawCover = Math.min(0.65, rawCover + 0.15);
+  }
+  if (penetration && !penetration.isIntermediate && penetration.kind === 'barricade') {
+    // Avoid double-stacking full barricade tile cover on top of bullet penetration attenuation
+    rawCover = Math.min(rawCover, 0.15);
   }
   if (target && hasTrait(target, 'urban_stalker') && (tile?.type === 'building' || tile?.type === 'ruins')) {
     rawCover = Math.min(0.85, rawCover + (VETERAN_TRAITS.urban_stalker.urbanCoverBonus || 0.15));
@@ -1122,10 +1181,13 @@ export function previewAttack(state, attacker, tx, ty) {
   const veteranAttMult = isAttackerVeteran ? (GAME_CONSTANTS.VETERAN_DAMAGE_MULT || 1.10) : 1.0;
   const veteranDefMult = (isTargetVeteran && targetHasCover) ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
 
+  const penetrationMult = penetration ? penetration.mult : 1.0;
+
   const rawDamage =
     unitType.damage *
     counterMult *
     coverMult *
+    penetrationMult *
     heightMult *
     weatherMult *
     timeOfDayMult *
@@ -1249,7 +1311,8 @@ export function previewAttack(state, attacker, tx, ty) {
     armorBypass,
     suppressChance,
     aoeCoords,
-    destroysCover
+    destroysCover,
+    penetration
   };
 }
 
@@ -1647,6 +1710,19 @@ export function resolveAttack(state, attacker, tx, ty) {
         dogCallsignKey: target.dogCallsignKey || 'attachment.k9_dog.callsign_patron'
       });
     }
+    if (preview.penetration) {
+      events.push({
+        type: 'penetration_hit',
+        x: preview.penetration.x,
+        y: preview.penetration.y,
+        fromX: attacker.x,
+        fromY: attacker.y,
+        toX: tx,
+        toY: ty,
+        kind: preview.penetration.kind,
+        penaltyPct: preview.penetration.penaltyPct
+      });
+    }
     const res = applyDamageToUnit(
       state,
       attacker,
@@ -1885,11 +1961,102 @@ export function resolveAttack(state, attacker, tx, ty) {
     reasonKey: null,
     jammed: false,
     urbanBreached,
+    penetration: preview.penetration || null,
     damageDealt: totalDamage,
     killedIds,
     suppressedIds,
     events,
     terrainChanges
+  };
+}
+
+/**
+ * Check whether an RPG-capable squad (`ass` or `atg`) can breach a destructible blind wall,
+ * locked compound gate (`urban_block`), empty `building` wall, or `barricade` at `(tx, ty)`.
+ */
+export function canRpgBreachTile(state, attacker, tx, ty) {
+  if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null) return false;
+  if (attacker.acted || attacker.attacked || (attacker.ap || 0) <= 0) return false;
+  if (attacker.typeId !== 'ass' && attacker.typeId !== 'atg') return false;
+  if (!isInBounds(state, tx, ty)) return false;
+  const tile = getTile(state, tx, ty);
+  if (!tile) return false;
+  const isBreachable = Boolean(
+    tile.type === 'urban_block' ||
+    tile.type === 'building' ||
+    tile.type === 'barricade' ||
+    tile.hasBarricade
+  );
+  if (!isBreachable) return false;
+  // Occupied enemy/friendly tiles use normal combat/interaction rather than empty wall breach
+  if (getUnitAt(state, tx, ty)) return false;
+  const dist = manhattanDist(attacker.x, attacker.y, tx, ty);
+  const { maxRange } = getEffectiveAttackRange(state, attacker);
+  const breachMaxRange = Math.max(3, maxRange || 2);
+  if (dist < 1 || dist > breachMaxRange) return false;
+  if (typeof MapEngine?.hasLos === 'function' && !MapEngine.hasLos(state, attacker.x, attacker.y, tx, ty)) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Pure deterministic RPG wall/gate breach: blasts open `urban_block` / `building` / `barricade`
+ * into a passable breached rubble opening (`ruins` + `breachedWall = true`), refreshing LoS,
+ * supply lines, and Fog of War cleanly.
+ */
+export function resolveRpgWallBreach(state, attacker, tx, ty) {
+  const empty = { ok: false, reasonKey: 'hud.ready', terrainChanges: [], events: [] };
+  if (!canRpgBreachTile(state, attacker, tx, ty)) return empty;
+  const tile = getTile(state, tx, ty);
+  const oldType = tile.type;
+
+  attacker.ap = Math.max(0, (attacker.ap || 1) - 1);
+  attacker.acted = true;
+  attacker.attacked = true;
+  if (typeof attacker.ammo === 'number' && attacker.ammo > 0) {
+    attacker.ammo = Math.max(0, attacker.ammo - 1);
+  }
+
+  tile.type = 'ruins';
+  tile.breachedWall = true;
+  tile.breachedFrom = oldType;
+  tile.hasBarricade = false;
+  tile.damaged = true;
+  tile.scorched = true;
+  tile.hp = 0;
+  tile.maxHp = 0;
+
+  const terrainChanges = [{
+    x: tx,
+    y: ty,
+    damaged: true,
+    degraded: true,
+    oldType,
+    newType: 'ruins',
+    breachedWall: true
+  }];
+  const events = [
+    { type: 'explosion', x: tx, y: ty, scale: 1.15, warhead: 'top_attack', isWallBreach: true }
+  ];
+
+  addSummaryEvent(state, 'summary.wall_breached', { x: tx, y: ty });
+  MapEngine.updateSupplyLines?.(state);
+  UnitManager.updateRerBearings?.(state);
+  UnitManager.syncUnitTacticalStatuses?.(state);
+  MapEngine.updateFog?.(state, null);
+  checkVictory(state);
+
+  return {
+    ok: true,
+    reasonKey: null,
+    x: tx,
+    y: ty,
+    oldType,
+    newType: 'ruins',
+    breachedWall: true,
+    terrainChanges,
+    events
   };
 }
 
@@ -3465,6 +3632,8 @@ export const CombatSystem = Object.freeze({
   computeIndirectArmorDamageRange,
   previewAttack,
   canExecutePlayerAttack,
+  canRpgBreachTile,
+  resolveRpgWallBreach,
   getValidAttackTargets,
   getPriorityTarget,
   resolveAttack,

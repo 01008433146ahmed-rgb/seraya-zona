@@ -3963,6 +3963,9 @@ export class Renderer {
             duration: isHeavy ? 210 : 140
           });
         }
+      } else if (ev.type === 'penetration_hit') {
+        const penDelayMs = hasFixedImpact ? Math.round(fixedImpactMs * 0.55) : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.45) : 35);
+        this.renderer3d?.spawnPenetrationSparks3D?.(ev.x, ev.y, ev.fromX, ev.fromY, ev.kind, penDelayMs);
       } else if (ev.type === 'explosion') {
         if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
@@ -7589,6 +7592,9 @@ export class Renderer {
           } else if (isArmorPiercing) {
             keyEffect = t(lang, 'target.eff_ap');
             accentBorder = '#fb923c';
+          } else if (hovAvail.penetration && (hovAvail.penetration.penaltyPct || 0) > 0) {
+            keyEffect = t(lang, 'target.eff_penetration', { pct: hovAvail.penetration.penaltyPct });
+            accentBorder = '#f59e0b';
           } else if (isSuppressing) {
             keyEffect = t(lang, 'target.eff_suppress');
             accentBorder = '#f59e0b';
@@ -7604,6 +7610,7 @@ export class Renderer {
             expectedDamage: hovAvail.expectedDamage,
             hitChance: hovAvail.hitChance,
             coverPct: hovAvail.coverPct,
+            penetration: hovAvail.penetration || null,
             weaponMode: hovAvail.weaponMode || null,
             trophyBoosted: Boolean(hovAvail.trophyBoosted),
             spotterDesignated: Boolean(hovAvail.spotterDesignated),
@@ -7630,6 +7637,25 @@ export class Renderer {
       }
       this._lastBlockedTooltip = blockedTargetTooltipRendered;
       this._lastHoverFireCard = hoverFireCardSnapshot;
+      // Step 4: Tactical hover marker «[РПГ] ПРОЛОМ» / «[RPG] BREACH» when aiming RPG at destructible wall/gate
+      if (!hoverFireCardSpec && uiState.hoverRpgBreach) {
+        const rb = uiState.hoverRpgBreach;
+        const spB = this.renderer3d.projectTileToScreen(state, rb.x, rb.y, rb.tileType === 'barricade' ? 0.85 : 1.55);
+        if (spB && spB.visible) {
+          const line1 = t(lang, rb.isGate ? 'target.rpg_breach_gate_badge' : 'target.rpg_breach_badge');
+          ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
+          const w1 = ctx.measureText(line1).width;
+          const cw = Math.min(this.viewW - 24, Math.ceil(w1 + 24));
+          hoverFireCardSpec = {
+            sp: spB,
+            line1,
+            accentBorder: '#f97316',
+            cw,
+            ch: 26,
+            targetUid: null
+          };
+        }
+      }
     } else if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && actModeHud === 'hq_artillery' && uiState.targetCallouts?.available) {
       this._lastBlockedTooltip = '';
       let hqCardSnap = null;
