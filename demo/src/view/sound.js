@@ -991,6 +991,10 @@ export class SoundEngine {
       clearTimeout(this._rumbleTimer);
       this._rumbleTimer = null;
     }
+    if (this._crackleTimer) {
+      clearTimeout(this._crackleTimer);
+      this._crackleTimer = null;
+    }
     this._stopBucket(this._ambientNodes);
     this.setLabyrinthAmbient(false, true);
     this.setCanyonAtmosphereAudio(false, 0, 0, true);
@@ -2293,6 +2297,10 @@ export class SoundEngine {
       clearTimeout(this._rumbleTimer);
       this._rumbleTimer = null;
     }
+    if (this._crackleTimer) {
+      clearTimeout(this._crackleTimer);
+      this._crackleTimer = null;
+    }
 
     const now = ctx.currentTime;
     const isWindy = weather === 'fog_wind' || weather === 'winter_frost' || weather === 'mud_thaw';
@@ -2360,6 +2368,68 @@ export class SoundEngine {
       }, nextMs);
     };
     scheduleRumble();
+
+    // Layer D: Barely-audible night streetlamp electrical ballast hum (100 Hz + 200 Hz soft LPF, cdnHits=0!)
+    const humOsc1 = this._track(ctx.createOscillator(), this._ambientNodes);
+    const humOsc2 = this._track(ctx.createOscillator(), this._ambientNodes);
+    const humLp = ctx.createBiquadFilter();
+    const humGain = ctx.createGain();
+    humOsc1.type = 'sine';
+    humOsc1.frequency.value = 100;
+    humOsc2.type = 'triangle';
+    humOsc2.frequency.value = 200;
+    humLp.type = 'lowpass';
+    humLp.frequency.value = 260;
+    humGain.gain.setValueAtTime(0.0001, now);
+    humGain.gain.linearRampToValueAtTime(0.0075, now + 1.2);
+    humOsc1.connect(humLp);
+    humOsc2.connect(humLp);
+    humLp.connect(humGain);
+    humGain.connect(this.ambientBus);
+    humOsc1.start(now);
+    humOsc2.start(now);
+
+    // Layer E: Rare subtle ember/barrel fire crackle pops in night city (strictly respects Mute!)
+    const scheduleCrackle = () => {
+      if (!this._ambientActive) return;
+      const nextMs = 2800 + Math.random() * 3800;
+      this._crackleTimer = setTimeout(() => {
+        this._crackleTimer = null;
+        if (!this._ambientActive) return;
+        if (!this.muted && this.audioMode !== 'off' && !this._bgSuspended) {
+          this._playSoftFireCrackle((Math.random() * 1.2) - 0.6);
+        }
+        scheduleCrackle();
+      }, nextMs);
+    };
+    scheduleCrackle();
+  }
+
+  /** @private Subtle short procedural wood/barrel ember crackle pop (zero external assets). */
+  _playSoftFireCrackle(pan = 0) {
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer || this.muted || this.audioMode === 'off' || this._bgSuspended) return;
+    const now = ctx.currentTime;
+    const pops = 1 + (Math.random() < 0.45 ? 1 : 0);
+    for (let i = 0; i < pops; i++) {
+      const t0 = now + i * (0.045 + Math.random() * 0.07);
+      const dur = 0.018 + Math.random() * 0.016;
+      const src = this._track(ctx.createBufferSource(), this._ambientNodes);
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1900 + Math.random() * 1600;
+      bp.Q.value = 3.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.014, t0 + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0004, t0 + dur);
+      const out = this._panned(this.ambientBus, pan, t0);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(t0, Math.random() * Math.max(0.1, (this.noiseBuffer.duration || 1.0) - 0.05), dur + 0.01);
+    }
   }
 
   /** @private */
