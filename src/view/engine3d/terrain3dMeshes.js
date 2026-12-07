@@ -310,7 +310,7 @@ function addTramwayRails3D(mb, cx, cz, hs, alongX, sampleGroundY, baseOffY) {
 
 // ── Memorable Non-Blocking Curbside Checkpoint, Barricade & Quarter Landmarks ─
 
-function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) {
+function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng, vehicleObstacles = null, gx = -1, gy = -1) {
   if (style === 0) {
     // Style 0: Military Roadblock — FBS concrete blocks + sandbag nest + angled broken red-white boom-gate post
     const fx1 = cx - 0.78, fz1 = cz - 0.72;
@@ -328,14 +328,18 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng) 
     mb.addCylinder(gx0 - 0.22, gy0 + 0.72, gz0, 0.020, 0.022, 0.92, 'x', 6, [0.76, 0.20, 0.16], { rotZ: -0.78, rotY: alongX ? 0 : Math.PI * 0.5, spec: 0.24 });
     addRoadSign3D(mb, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.42), cz - 0.42, alongX ? Math.PI * 0.5 : 0, 0, 0.08);
   } else if (style === 1) {
-    // Style 1: Wrecked Evacuation Ambush — canted burnt sedan on curb apron + scattered crates & bent priority sign
-    const wx = cx + (alongX ? 0.32 : 0.72);
-    const wz = cz + (alongX ? 0.72 : 0.28);
-    addBurntCar3D(mb, wx, sampleGroundY(wx, wz) + 0.02, wz, alongX ? 0.26 : 1.72);
-    const bx = cx - 0.78, bz = cz - 0.72;
+    // Style 1: Wrecked Evacuation Curb — burnt sedan tucked flush & parallel on outer shoulder (zero lane clipping!)
+    const wx = cx + (alongX ? 0.12 : 0.88);
+    const wz = cz + (alongX ? 0.88 : 0.12);
+    const carYaw = alongX ? 0.06 : Math.PI * 0.5 + 0.06;
+    addBurntCar3D(mb, wx, sampleGroundY(wx, wz), wz, carYaw);
+    if (Array.isArray(vehicleObstacles)) {
+      vehicleObstacles.push({ gx, gy, wx, wz, radius: 0.58, halfL: 0.54, halfW: 0.26, yaw: carYaw });
+    }
+    const bx = cx - 0.80, bz = cz - 0.76;
     const by = sampleGroundY(bx, bz);
-    mb.addBox(bx, by + 0.12, bz, 0.28, 0.22, 0.22, [0.28, 0.22, 0.15], { rotY: 0.38, spec: 0.10 });
-    mb.addBox(bx + 0.20, by + 0.09, bz + 0.16, 0.22, 0.16, 0.18, [0.24, 0.27, 0.20], { rotY: -0.52, spec: 0.10 });
+    mb.addBox(bx, by + 0.11, bz, 0.28, 0.22, 0.22, [0.28, 0.22, 0.15], { rotY: 0.38, spec: 0.10 });
+    mb.addBox(bx + 0.20, by + 0.08, bz + 0.16, 0.22, 0.16, 0.18, [0.24, 0.27, 0.20], { rotY: -0.52, spec: 0.10 });
     addRoadSign3D(mb, cx - 0.82, sampleGroundY(cx - 0.82, cz + 0.76), cz + 0.76, alongX ? Math.PI * 0.5 : 0, 1, -0.14);
     mb.addOldMortarPit3D(cx - 0.26, cz + 0.36, sampleGroundY, Math.floor(cx * 37 + cz * 19) ^ 0x67, true);
   } else if (style === 2) {
@@ -546,16 +550,15 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         ? [1.05, 0.94, 0.90]
         : [0.94, 0.95, 0.96];
   const tintQ = (c) => [Math.min(1, c[0] * qTint[0]), Math.min(1, c[1] * qTint[1]), Math.min(1, c[2] * qTint[2])];
-  const warmFire = [1.0, 0.50, 0.12];
-  const warmRoom = [0.84, 0.46, 0.15];
-  const enemyGlowAmber = [0.98, 0.44, 0.13];
-  const enemyGlowRed = [0.92, 0.27, 0.09];
+  const enemyGlowAmber = [0.86, 0.20, 0.14];
+  const enemyGlowRed = [0.72, 0.13, 0.10];
   const roofCol = snow ? [0.64, 0.67, 0.71] : [0.20, 0.21, 0.23];
   const frameCol = [0.24, 0.25, 0.26];
   const lintelCol = [0.30, 0.31, 0.32];
   let spawnedFire = false;
 
   // Deep recessed window niche helper: concrete lintel + sill + side jambs + dark room cavity + soot
+  // Strictly ZERO flat acid-yellow lit windows on empty static buildings!
   const addWindowRows = (x, yStart, z, w, h, d, floors, cols, fireSeed) => {
     const stepY = h / Math.max(1, floors);
     const stepX = (w * 0.80) / Math.max(1, cols);
@@ -564,10 +567,9 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       for (let c = 0; c < cols; c++) {
         const ox = -w * 0.40 + stepX * (c + 0.5);
         const hash = fl * 7 + c * 13 + fireSeed;
-        const isFireRoom = (isDamaged && hash % 7 === 0) || (!isDamaged && hash % 23 === 0);
         const isBroken = isDamaged ? (hash % 3 === 0) : (hash % 5 === 0);
-        const wCol = isFireRoom ? (isDamaged ? warmFire : warmRoom) : (isBroken ? deepDarkRoom : coldGlass);
-        const heat = isFireRoom ? 0.96 : 0.10;
+        const wCol = isBroken ? deepDarkRoom : coldGlass;
+        const heat = 0.08;
         const ww = stepX * 0.58;
         const wh = stepY * 0.50;
         const isEnemyGlowBay = Boolean(winGlowMb && fl <= 2 && ((fl * 3 + c + fireSeed) % 3 !== 2));
@@ -576,10 +578,10 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           // Strict >= 0.036 m Z-separation from base wall plane to eliminate facade Z-fighting at all camera distances!
           const fz = z + side * (d * 0.5 + 0.036);
           // Deep dark interior void / cold dusk glass (0.016 thick -> back face stays >= 0.028 m clear of wall)
-          mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isFireRoom ? 0.10 : isBroken ? 0.04 : 0.58, heat });
+          mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isBroken ? 0.04 : 0.54, heat });
           if (isEnemyGlowBay) {
             const gCol = ((fl + c) % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
-            winGlowMb.addBox(x + ox, wy, fz + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.92 });
+            winGlowMb.addBox(x + ox, wy, fz + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.78 });
           }
           // Protruding beveled concrete lintel & bottom sill casting clean soft depth around the opening!
           mb.addBeveledBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.065, 0.038, 0.058, lintelCol, 0.010, { spec: 0.14 });
@@ -594,33 +596,16 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
             mb.addBox(x + ox, wy + wh * 0.78, fz + side * 0.016, ww * 0.94, wh * 0.74, 0.012, [0.045, 0.042, 0.044], {
               taperTopX: 0.55, spec: 0.05
             });
-            if (isFireRoom) {
-              mb.addBox(x + ox, wy + wh * 1.18, fz + side * 0.022, ww * 0.62, wh * 0.58, 0.012, [0.06, 0.055, 0.055], {
-                taperTopX: 0.38, spec: 0.05
-              });
-            }
           }
         }
-        if (isFireRoom && !spawnedFire && fireAnchors) {
+        if (isBroken && !spawnedFire && fl >= 1 && (hash % 11 === 0) && fireAnchors) {
           spawnedFire = true;
-          // Subtle dim emergency/warm interior window glow + thin dark wisp & occasional ember if broken
-          fireAnchors.push({
-            x: x + ox,
-            y: wy + 0.14,
-            z: z + d * 0.5 + 0.22,
-            intensity: isDamaged ? 0.52 : 0.28,
-            smoke: Boolean(isBroken),
-            isWindowSmolder: Boolean(isBroken),
-            isEmergencyWindow: true
-          });
-        } else if (isBroken && !spawnedFire && fl >= 1 && (hash % 11 === 0) && fireAnchors) {
-          spawnedFire = true;
-          // Thin curling dark window smoke wisp & rare dying embers from shattered upper-floor openings
+          // Thin curling dark window smoke wisp from shattered upper-floor openings (zero acid-yellow glow!)
           fireAnchors.push({
             x: x + ox,
             y: wy + 0.08,
             z: z + d * 0.5 + 0.16,
-            intensity: 0.24,
+            intensity: 0.16,
             smoke: true,
             isWindowSmolder: true,
             isEmergencyWindow: (hash % 22 === 0)
@@ -807,8 +792,8 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
   const snow = weather === 'winter_frost';
   const deepDarkRoom = [0.03, 0.035, 0.04];
   const coldGlass = [0.09, 0.12, 0.14];
-  const enemyGlowAmber = [0.98, 0.44, 0.13];
-  const enemyGlowRed = [0.92, 0.27, 0.09];
+  const enemyGlowAmber = [0.86, 0.20, 0.14];
+  const enemyGlowRed = [0.72, 0.13, 0.10];
   const slateRoof = snow ? [0.66, 0.69, 0.72] : [0.27, 0.25, 0.23];
   const tileRoof = snow ? [0.66, 0.69, 0.72] : [0.38, 0.24, 0.18];
   const plaster = [0.56, 0.54, 0.47];
@@ -983,39 +968,42 @@ function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
 }
 
 function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
-  const conc = [0.33, 0.33, 0.32];
-  const dark = [0.13, 0.12, 0.12];
-  mb.addBox(cx - 0.42, baseY + 0.66, cz - 0.36, 0.78, 1.36, 0.17, conc, { rotY: 0.08, spec: 0.16 });
-  mb.addBox(cx - 0.72, baseY + 0.52, cz - 0.04, 0.17, 1.08, 0.70, shadeCol(conc, 0.92), { spec: 0.16 });
-  mb.addBox(cx + 0.16, baseY + 0.22, cz + 0.14, 0.90, 0.12, 0.74, shadeCol(conc, 0.84), { rotZ: -0.32, rotY: 0.25, spec: 0.16 });
-  mb.addBox(cx - 0.10, baseY + 0.10, cz + 0.36, 0.66, 0.14, 0.52, dark, { rotX: 0.22, spec: 0.14 });
-  mb.addBox(cx - 0.12, baseY + 0.07, cz - 0.06, 0.46, 0.08, 0.42, [0.96, 0.44, 0.08], { spec: 0.08, heat: 0.98 });
+  const conc = [0.32, 0.32, 0.31];
+  const dark = [0.16, 0.155, 0.155];
+  // Grounded L-shaped shattered concrete corner walls extending slightly below baseY (ZERO floating slabs!)
+  mb.addBox(cx - 0.44, baseY + 0.58, cz - 0.42, 0.78, 1.24, 0.17, conc, { rotY: 0.06, spec: 0.15 });
+  mb.addBox(cx - 0.74, baseY + 0.46, cz - 0.06, 0.17, 1.00, 0.68, shadeCol(conc, 0.90), { spec: 0.15 });
+  // Low grounded collapsed wall heel & broken mortar mound seated flush on terrain (ZERO glowing orange slab!)
+  mb.addBox(cx - 0.14, baseY + 0.055, cz + 0.34, 0.56, 0.11, 0.38, dark, { rotY: 0.18, spec: 0.12 });
   if (fireAnchors) {
-    // Thin dark smoldering ruin smoke wisps & rare dying embers (thick black smoke reserved for combat wrecks!)
+    // Subtle dark smoldering ruin smoke wisp (zero artificial bright floor block!)
     fireAnchors.push({
-      x: cx - 0.12,
-      y: baseY + 0.38,
-      z: cz - 0.06,
-      intensity: 0.28,
+      x: cx - 0.20,
+      y: baseY + 0.32,
+      z: cz - 0.12,
+      intensity: 0.0,
       smoke: true,
       isAmbientRuinWisp: true,
       isWindowSmolder: true
     });
   }
-  for (let i = 0; i < 6; i++) {
-    const rx = cx + (rng() - 0.5) * 1.3;
-    const rz = cz + (rng() - 0.5) * 1.2;
-    mb.addBox(rx, baseY + 0.07 + rng() * 0.12, rz, 0.24 + rng() * 0.2, 0.14 + rng() * 0.14, 0.22 + rng() * 0.18, shadeCol(conc, 0.7 + rng() * 0.28), {
-      rotY: rng() * 3.1, rotZ: (rng() - 0.5) * 0.4, spec: 0.15
+  // 3 strictly grounded rubble chunks seated flush at baseY + rh * 0.36 (zero mid-air floating blocks!)
+  for (let i = 0; i < 3; i++) {
+    const rx = cx + (i === 0 ? -0.22 : i === 1 ? 0.34 : -0.48) + (rng() - 0.5) * 0.16;
+    const rz = cz + (i === 0 ? -0.18 : i === 1 ? 0.24 : 0.42) + (rng() - 0.5) * 0.16;
+    const rh = 0.08 + rng() * 0.06;
+    mb.addBox(rx, baseY + rh * 0.36, rz, 0.20 + rng() * 0.14, rh, 0.18 + rng() * 0.12, shadeCol(conc, 0.72 + rng() * 0.22), {
+      rotY: rng() * 3.1, spec: 0.13
     });
   }
-  for (let r = 0; r < 5; r++) {
-    mb.addCylinder(cx - 0.36 + r * 0.20, baseY + 0.62, cz - 0.34, 0.012, 0.012, 0.46, 'y', 4, [0.28, 0.18, 0.13], {
-      rotZ: (rng() - 0.5) * 0.5, spec: 0.16
+  // 4 bent rebar stubs rooted firmly inside the standing wall top
+  for (let r = 0; r < 4; r++) {
+    mb.addCylinder(cx - 0.66 + r * 0.20, baseY + 1.18, cz - 0.42, 0.011, 0.011, 0.34, 'y', 4, [0.28, 0.17, 0.12], {
+      rotZ: (rng() - 0.5) * 0.38, spec: 0.16
     });
   }
   if (weather === 'winter_frost') {
-    mb.addBox(cx + 0.16, baseY + 0.30, cz + 0.14, 0.52, 0.05, 0.48, [0.66, 0.69, 0.72], { rotZ: -0.32, rotY: 0.25, spec: 0.10 });
+    mb.addBox(cx - 0.14, baseY + 0.115, cz + 0.34, 0.48, 0.03, 0.32, [0.66, 0.69, 0.72], { rotY: 0.18, spec: 0.10 });
   }
 }
 
@@ -1623,23 +1611,27 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Covers full zoom 46..90 & 4-corner pan with ZERO black void drop-off (0 extra draw calls / 0 new samplers).
   const mapW = W * S;
   const mapH = H * S;
-  const isBakhmutLike = state.scenarioId === 'bakhmut' || state.scenarioId === 'avdiivka' || state.scenarioId === 'mariupol';
+  const isBakhmutLike =
+    state.scenarioId === 'bakhmut' ||
+    state.scenarioId === 'bakhmut_polygon' ||
+    state.scenarioId === 'avdiivka' ||
+    state.scenarioId === 'mariupol';
   const nearPad = isOpenSector ? 32 : 30;
   const midPad = isOpenSector ? 140 : 130;
   const pad = isOpenSector ? 540 : 520;
   const hCol = isOpenSector
     ? shadeCol(pal.grass, 0.95)
     : isBakhmutLike
-      ? [0.195, 0.210, 0.228]
+      ? [0.150, 0.166, 0.186]
       : shadeCol(pal.grass, 0.84);
   const midCol = isOpenSector
     ? shadeCol(pal.grass, 0.88)
     : isBakhmutLike
-      ? [0.180, 0.198, 0.220]
+      ? [0.138, 0.156, 0.180]
       : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
     ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
-    : [0.178, 0.202, 0.228]; // Matches Bakhmut urban atmospheric haze fogCol seamlessly!
+    : [0.132, 0.154, 0.182]; // Matches dark twilight urban atmospheric fogCol seamlessly!
   const nearY = isOpenSector ? 0.02 : -0.02;
   const skirtY = isOpenSector ? -0.10 : -0.14;
   // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
@@ -1714,12 +1706,52 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const isUrbanHorizon =
     urbanTileCount >= 7 ||
     state.scenarioId === 'bakhmut' ||
+    state.scenarioId === 'bakhmut_polygon' ||
     state.scenarioId === 'avdiivka' ||
     state.scenarioId === 'mariupol';
 
-  // RC3.6: Clean continuous horizon apron — ZERO protruding road-strip rectangles and ZERO jagged dark horizon boxes!
-  // Atmospheric distance fog in renderer3d.js smoothly blends the extended outer apron without adding any shader samplers.
+  // Step 1/2: 360° Perimeter Twilight Backdrop & Fog-Shrouded Skyline Ring (0 new draw calls, 0 new shaders, 0 GC!)
+  // Conceals bare map edges when orbiting 360° in ANY direction (including looking south behind starting squads).
   const horizonRng = makeRng3D(rngBase + 9187);
+  if (isUrbanHorizon) {
+    const wallSilA = [0.135, 0.150, 0.174];
+    const wallSilB = [0.155, 0.168, 0.190];
+    const bermSil = [0.145, 0.158, 0.176];
+    const baseSilY = -0.24;
+    // Continuous low perimeter earthen/concrete haze berm wrapping all 4 edges (~3.8m outside playable map)
+    const bermOff = 3.8;
+    solid.addBox(mapW * 0.5, baseSilY + 0.44, -bermOff, mapW + bermOff * 2.4, 0.92, 2.2, bermSil, { taperTopZ: 0.42, spec: 0.06 });
+    solid.addBox(mapW * 0.5, baseSilY + 0.44, mapH + bermOff, mapW + bermOff * 2.4, 0.92, 2.2, bermSil, { taperTopZ: 0.42, spec: 0.06 });
+    solid.addBox(-bermOff, baseSilY + 0.44, mapH * 0.5, 2.2, 0.92, mapH + bermOff * 2.4, bermSil, { taperTopX: 0.42, spec: 0.06 });
+    solid.addBox(mapW + bermOff, baseSilY + 0.44, mapH * 0.5, 2.2, 0.92, mapH + bermOff * 2.4, bermSil, { taperTopX: 0.42, spec: 0.06 });
+    // Staggered distant Soviet block silhouettes around all 4 sides (fades softly into twilight fog;
+    // south side kept lower & farther so the overview camera NEVER clips foreground roofs!)
+    const emitSideSilhouettes = (count, isHoriz, fixedCoord, spanLen, dirOut) => {
+      const isSouth = isHoriz && dirOut > 0;
+      for (let i = 0; i < count; i++) {
+        const frac = (i + 0.5) / count;
+        const along = -6.0 + frac * (spanLen + 12.0) + (horizonRng() - 0.5) * 1.6;
+        const depthOut = isSouth
+          ? (11.5 + (i % 3) * 2.4 + horizonRng() * 1.8)
+          : (8.4 + (i % 3) * 3.1 + horizonRng() * 2.2);
+        const bw = 3.2 + horizonRng() * 2.8;
+        const bd = 2.6 + horizonRng() * 2.0;
+        const bh = isSouth
+          ? (1.9 + (i % 3) * 0.65 + horizonRng() * 0.65)
+          : (3.4 + (i % 4) * 1.45 + horizonRng() * 1.6);
+        const bx = isHoriz ? along : fixedCoord + dirOut * depthOut;
+        const bz = isHoriz ? fixedCoord + dirOut * depthOut : along;
+        const col = (i % 2 === 0) ? wallSilA : wallSilB;
+        solid.addBox(bx, baseSilY + bh * 0.5, bz, isHoriz ? bw : bd, bh, isHoriz ? bd : bw, col, { spec: 0.07, heat: 0.05 });
+      }
+    };
+    const countX = Math.max(8, Math.round(W * 0.72));
+    const countZ = Math.max(7, Math.round(H * 0.72));
+    emitSideSilhouettes(countX, true, 0, mapW, -1);
+    emitSideSilhouettes(countX, true, mapH, mapW, 1);
+    emitSideSilhouettes(countZ, false, 0, mapH, -1);
+    emitSideSilhouettes(countZ, false, mapW, mapH, 1);
+  }
 
   // Open-steppe agricultural patchwork for MAX_TACTICAL_DIST=90.0 full-horizon richness (flat quads only, 0 dark boxes!)
   if (!isUrbanHorizon) {
@@ -1779,6 +1811,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   let checkpointLandmarks = 0;
   const streetLamps = [];
   const danglingCables = [];
+  const vehicleObstacles = [];
 
   for (let gy = 0; gy < H; gy++) {
     for (let gx = 0; gx < W; gx++) {
@@ -2156,7 +2189,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         // Unique Frontline Checkpoints & Quarter Landmarks at intersections, bridgeheads & urban street entrances
         if (nearBridge || isIntersection || (nearUrban && !isTramVert && !isTramHoriz && ((gx * 5 + gy * 3) % 7 === 0))) {
           const cpStyle = nearBridge ? 0 : (((gx * 13 + gy * 17 + rngBase) >>> 0) % 4);
-          addCheckpointLandmark3D(solid, cx, cz, horiz && !vert, cpStyle, sampleGroundY, rng);
+          addCheckpointLandmark3D(solid, cx, cz, horiz && !vert, cpStyle, sampleGroundY, rng, vehicleObstacles, gx, gy);
           checkpointLandmarks++;
         }
 
@@ -2278,14 +2311,22 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               const rz = horiz && !vert ? cz + safeAltSide * 0.80 : cz - 0.72;
               solid.addBentRebarSlab3D(rx, rz, sampleGroundY, (rng() - 0.5) * 1.4, crackHash ^ 0x91);
             }
-          } else if (dressHash === 6) {
-            const wx = cx + 0.78, wz = cz + 0.62;
-            const wyCar = sampleGroundY(wx, wz) + 0.02;
-            addBurntCar3D(solid, wx, wyCar, wz, 0.42 + rng() * 0.5);
+          } else if (dressHash === 6 && safeCurbSide !== 0) {
+            // Burnt sedan strictly tucked flush & parallel along outer non-building curb (NEVER protruding across road lane!)
+            const carYaw = (horiz && !vert ? 0.06 : Math.PI * 0.5 + 0.06);
+            const wx = horiz && !vert ? cx + 0.10 : cx + safeCurbSide * 0.88;
+            const wz = horiz && !vert ? cz + safeCurbSide * 0.88 : cz + 0.10;
+            const wyCar = sampleGroundY(wx, wz);
+            addBurntCar3D(solid, wx, wyCar, wz, carYaw);
+            vehicleObstacles.push({ gx, gy, wx, wz, radius: 0.56, halfL: 0.52, halfW: 0.25, yaw: carYaw });
             fireAnchors.push({ x: wx, y: wyCar + 0.34, z: wz, intensity: 0, smoke: true, isAmbientRuinWisp: true, isCraterCarWisp: true });
-          } else if (dressHash === 15) {
-            const mx = cx - 0.76, mz = cz - 0.60;
-            addBurntMilitaryWreck3D(solid, mx, sampleGroundY(mx, mz) + 0.02, mz, -0.35 + rng() * 0.5, null);
+          } else if (dressHash === 15 && safeCurbSide !== 0) {
+            // Burnt APC wreck tucked parallel along outer non-building shoulder (ZERO lane blocking or squad clipping!)
+            const apcYaw = (horiz && !vert ? -0.08 : Math.PI * 0.5 - 0.08);
+            const mx = horiz && !vert ? cx - 0.08 : cx + safeCurbSide * 0.90;
+            const mz = horiz && !vert ? cz + safeCurbSide * 0.90 : cz - 0.08;
+            addBurntMilitaryWreck3D(solid, mx, sampleGroundY(mx, mz), mz, apcYaw, null);
+            vehicleObstacles.push({ gx, gy, wx: mx, wz: mz, radius: 0.64, halfL: 0.60, halfW: 0.30, yaw: apcYaw });
           }
         }
       } else if (tType === 'building' || tType === 'urban_block') {
@@ -2351,17 +2392,13 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
       } else if (tType === 'ruins') {
+        // Clean, decluttered grounded ruins: L-wall cluster + single perimeter sandbag breastwork + light rubble scatter (ZERO overlapping junk piles!)
         addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
-        // Perimeter concrete rubble block, FBS barrier & sandy-earth sandbag breastwork (kept >= 0.62m from center so soldiers brace flush behind cover without stepping on blocks!)
-        solid.addBox(cx + 0.62, groundY + 0.22, cz - 0.60, 0.68, 0.42, 0.22, [0.34, 0.33, 0.31], { rotY: -0.35, spec: 0.14 });
-        addFbsBlock3D(solid, cx - 0.64, groundY, cz + 0.64, 0.22);
-        solid.addSandbagRow(cx - 0.54, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 6, 3, [0.49, 0.43, 0.32], 0.042);
-        // Perimeter crushed concrete & broken brick apron grounding ruins into neighboring streets/courtyards
+        solid.addSandbagRow(cx - 0.52, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 5, 2, [0.49, 0.43, 0.32], 0.040);
         const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
-        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 6, 1, 0, 0.80, 0.55);
-        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed ^ 0x5d, 6, 0, 1, 0.80, 0.55);
-        if ((ruinSeed % 3) === 0) {
-          solid.addConcertinaWire3D(cx - 0.76, cz + 0.78, cx + 0.18, cz + 0.84, sampleGroundY, 4);
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 3, 1, 0, 0.72, 0.48);
+        if ((ruinSeed % 4) === 0) {
+          solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
         }
       } else if (tType === 'barricade') {
         // Dedicated traversable heavy obstacle tile: tightly packed sandy-earth sandbag berm + FBS concrete barriers + welded Czech hedgehogs on outer rim (0 soldier overlap!)
@@ -2372,11 +2409,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         addFbsBlock3D(solid, cx + 0.66, sampleGroundY(cx + 0.66, cz + 0.62), cz + 0.62, -0.24);
         addCzechHedgehog(solid, cx - 0.74, sampleGroundY(cx - 0.74, cz - 0.22), cz - 0.22, 0.35);
         addCzechHedgehog(solid, cx + 0.74, sampleGroundY(cx + 0.74, cz - 0.22), cz - 0.22, -0.40);
-        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, barSeed, 5, 0, -1, 0.78, 0.40);
-        // Protruding bent rebar concrete slab + spent firing position debris inside ruins
-        solid.addBentRebarSlab3D(cx + 0.58, cz + 0.54, sampleGroundY, -0.55 + (ruinSeed % 7) * 0.28, ruinSeed ^ 0x33);
-        if ((ruinSeed % 2) === 0) {
-          solid.addSpentAmmoPos3D(cx - 0.52, cz - 0.52, sampleGroundY, 0.35, ruinSeed ^ 0x77);
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, barSeed, 4, 0, -1, 0.74, 0.36);
+        solid.addBentRebarSlab3D(cx + 0.58, cz + 0.54, sampleGroundY, -0.55 + (barSeed % 7) * 0.28, barSeed ^ 0x33);
+        if ((barSeed % 2) === 0) {
+          solid.addSpentAmmoPos3D(cx - 0.52, cz - 0.52, sampleGroundY, 0.35, barSeed ^ 0x77);
         }
       } else if (tType === 'forest') {
         const scorched = Boolean(tile.scorched || tile.damaged);
@@ -2723,6 +2759,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     sampleGroundY,
     buildings,
     canopyObstacles,
+    vehicleObstacles,
     wirePerchAnchors,
     streetLamps,
     danglingCables,
