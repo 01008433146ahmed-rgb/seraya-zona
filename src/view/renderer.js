@@ -3966,6 +3966,12 @@ export class Renderer {
       } else if (ev.type === 'penetration_hit') {
         const penDelayMs = hasFixedImpact ? Math.round(fixedImpactMs * 0.55) : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.45) : 35);
         this.renderer3d?.spawnPenetrationSparks3D?.(ev.x, ev.y, ev.fromX, ev.fromY, ev.kind, penDelayMs);
+      } else if (ev.type === 'crit_wounded') {
+        const cwDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.94) : 40);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.crit_wounded_float', { n: ev.turns || 2 }), '#f87171', cwDelay, 2400);
+      } else if (ev.type === 'bleeding_inflicted') {
+        const blDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.96) : 60);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.bleeding_float'), '#fb7185', blDelay + 60, 1900);
       } else if (ev.type === 'explosion') {
         if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
@@ -6331,6 +6337,21 @@ export class Renderer {
         spotT &&
         ((spotT.unitId != null && spotT.unitId === u.uid) || (spotT.x === u.x && spotT.y === u.y))
       );
+      if (u.critWounded && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.crit_wounded', { n: u.critWoundTurns || 1 }),
+          bg: 'rgba(127, 29, 29, 0.96)',
+          border: '#f87171',
+          fg: '#fee2e2'
+        });
+      } else if (u.bleeding && !uiState.cinemaDemoActive) {
+        statusChips.push({
+          text: t(lang, 'pill.bleeding'),
+          bg: 'rgba(105, 18, 28, 0.94)',
+          border: '#fb7185',
+          fg: '#ffe4e6'
+        });
+      }
       if (isStreetOverwatchUnit && !uiState.cinemaDemoActive) {
         statusChips.push({
           text: t(lang, 'pill.street_overwatch'),
@@ -7592,6 +7613,9 @@ export class Renderer {
           } else if (isArmorPiercing) {
             keyEffect = t(lang, 'target.eff_ap');
             accentBorder = '#fb923c';
+          } else if (hovAvail.crossfire && (hovAvail.crossfire.bonusPct || 0) > 0) {
+            keyEffect = t(lang, hovAvail.crossfire.isFlankOnly ? 'target.eff_flank' : 'target.eff_crossfire', { pct: hovAvail.crossfire.bonusPct });
+            accentBorder = '#facc15';
           } else if (hovAvail.penetration && (hovAvail.penetration.penaltyPct || 0) > 0) {
             keyEffect = t(lang, 'target.eff_penetration', { pct: hovAvail.penetration.penaltyPct });
             accentBorder = '#f59e0b';

@@ -287,12 +287,62 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
   }
 
   let killed = false;
+  let critWoundedNow = false;
   if (target.hp <= 0) {
-    target.hp = 0;
-    target.alive = false;
-    killed = true;
-    killedIds.push(targetUid);
-    removeOwnedEwZones(state, targetUid);
+    const isMassiveOverkill = Boolean(
+      (warheadDef?.id === 'he_area' || warheadDef?.id === 'top_attack') &&
+      Math.abs(target.hp) >= Math.round((target.maxHp || 100) * 0.35)
+    );
+    const canEnterCritWound = Boolean(
+      target.team === 'player' &&
+      targetType?.chassis === 'foot' &&
+      !targetType?.staticObj &&
+      !targetType?.oneShot &&
+      !target.critWounded &&
+      !isMassiveOverkill
+    );
+    if (canEnterCritWound) {
+      target.hp = 1;
+      target.alive = true;
+      target.critWounded = true;
+      target.critWoundTurns = 2;
+      target.bleeding = false;
+      target.bleedDamage = 0;
+      target.ap = 0;
+      target.acted = true;
+      target.moved = true;
+      target.status = 'immobilized';
+      target.suppressed = true;
+      critWoundedNow = true;
+      UnitManager.adjustUnitMorale?.(state, target, -25);
+      for (const ally of state.units || []) {
+        if (!ally || !ally.alive || ally.uid === targetUid || ally.team !== target.team) continue;
+        if (manhattanDist(ally.x, ally.y, target.x, target.y) <= 3) {
+          UnitManager.adjustUnitMorale?.(state, ally, -15);
+        }
+      }
+      events.push({ type: 'crit_wounded', unitId: targetUid, x: target.x, y: target.y, turns: 2 });
+      addSummaryEvent(state, 'summary.crit_wounded', { unit: targetType?.nameKey || target.typeId, unitKey: targetType?.nameKey || target.typeId }, target.team);
+    } else {
+      target.hp = 0;
+      target.alive = false;
+      target.critWounded = false;
+      target.bleeding = false;
+      killed = true;
+      killedIds.push(targetUid);
+      removeOwnedEwZones(state, targetUid);
+      if (attacker && typeof attacker === 'object' && attacker.alive) {
+        UnitManager.adjustUnitMorale?.(state, attacker, 10);
+      }
+      for (const ally of state.units || []) {
+        if (!ally || !ally.alive || ally.uid === targetUid || ally.team !== target.team) continue;
+        if (manhattanDist(ally.x, ally.y, target.x, target.y) <= 3) {
+          UnitManager.adjustUnitMorale?.(state, ally, -15);
+        }
+      }
+    }
+  }
+  if (killed) {
 
     // Permanent Battlefield Memory: destroyed armored/wheeled vehicles leave charred persistent wrecks
     // until match end, smoking continuously & providing +15% cover bonus to infantry on this tile!
@@ -466,12 +516,31 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
         }
       }
     }
-  } else {
+  } else if (!critWoundedNow) {
     // EU4-style Drill Dilution on casualties: losing squad members erodes cohesion & drill!
     if ((target.drill || 0) > 0 && amount > 0 && target.maxHp > 0) {
       const lossRatio = amount / target.maxHp;
       const drillLoss = Math.max(4, Math.round(lossRatio * (DRILL_CONFIG.CASUALTY_DILUTION_MULT || 75)));
       target.drill = Math.max(0, Math.round((target.drill || 0) - drillLoss));
+    }
+    // Step 5: Heavy hit morale drop & Bleeding infliction on surviving foot squads
+    if (amount >= Math.max(15, Math.round((target.maxHp || 100) * 0.22))) {
+      UnitManager.adjustUnitMorale?.(state, target, -10);
+    }
+    if (
+      targetType?.chassis === 'foot' &&
+      !targetType?.staticObj &&
+      !target.bleeding &&
+      !target.critWounded &&
+      (amount >= Math.max(15, Math.round((target.maxHp || 100) * 0.25)) ||
+        (target.hp <= Math.round((target.maxHp || 100) * 0.55) && amount >= 12))
+    ) {
+      const guaranteedBleed = amount >= Math.round((target.maxHp || 100) * 0.35);
+      if (guaranteedBleed || nextRand(state) < 0.65) {
+        target.bleeding = true;
+        target.bleedDamage = Math.max(6, Math.round((target.maxHp || 100) * 0.10));
+        events.push({ type: 'bleeding_inflicted', unitId: targetUid, x: target.x, y: target.y, bleedDamage: target.bleedDamage });
+      }
     }
     if (attacker && typeof attacker === 'object' && attacker.alive !== undefined) {
       UnitManager.awardXp?.(state, attacker, Math.round(amount * 0.35), false);
@@ -487,6 +556,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
       effectiveSuppressChance > 0 &&
       target.status !== 'immobilized';
     if (canSuppress && nextRand(state) < effectiveSuppressChance) {
+      UnitManager.adjustUnitMorale?.(state, target, -12);
       const isConcussiveHit =
         targetType?.category === 'infantry' &&
         (warheadDef?.id === 'he_area' || warheadDef?.id === 'top_attack' || amount >= 25);
@@ -807,7 +877,7 @@ export function previewAttack(state, attacker, tx, ty) {
     destroysCover: false
   };
 
-  if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null || !unitType) {
+  if (!state || !attacker || !attacker.alive || attacker.critWounded || attacker.embarkedInId != null || !unitType) {
     return invalidBase;
   }
   if (unitType.damage <= 0 || unitType.range <= 0) {
@@ -982,6 +1052,10 @@ export function previewAttack(state, attacker, tx, ty) {
   // Blasted/felled trees lose half of their forest cover protection
   if (tile?.felledTrees && tile.type === 'forest') {
     rawCover = Math.min(rawCover, 0.14);
+  }
+  // Step 5: Field-engineered sandbags grant real +30% tactical cover!
+  if (tile?.hasSandbags && target && !targetType?.staticObj) {
+    rawCover = Math.min(0.65, rawCover + 0.30);
   }
   // Charred armored wrecks grant real +15% field cover to dismounted infantry standing on that tile
   // (skipped when direct small-arms penetration already models firing through that wreck so it doesn't double-penalize!)
@@ -1181,6 +1255,10 @@ export function previewAttack(state, attacker, tx, ty) {
   const veteranAttMult = isAttackerVeteran ? (GAME_CONSTANTS.VETERAN_DAMAGE_MULT || 1.10) : 1.0;
   const veteranDefMult = (isTargetVeteran && targetHasCover) ? (GAME_CONSTANTS.VETERAN_COVER_DAMAGE_MULT || 0.85) : 1.0;
 
+  // Step 5: Crossfire / Flanking bonus (+25% multi-vector angle >= 60 deg, or +20% flanking cover)
+  const crossfire = target ? computeCrossfireBonus(state, attacker, target, tx, ty) : null;
+  const crossfireMult = crossfire ? crossfire.mult : 1.0;
+
   const penetrationMult = penetration ? penetration.mult : 1.0;
 
   const rawDamage =
@@ -1188,6 +1266,7 @@ export function previewAttack(state, attacker, tx, ty) {
     counterMult *
     coverMult *
     penetrationMult *
+    crossfireMult *
     heightMult *
     weatherMult *
     timeOfDayMult *
@@ -1217,15 +1296,22 @@ export function previewAttack(state, attacker, tx, ty) {
         : attacker.status === 'suppressed'
           ? 0.85
           : 1;
+  const moraleHitMult =
+    attacker.moraleState === 'broken'
+      ? 0.82
+      : attacker.moraleState === 'shaken'
+        ? 0.92
+        : 1.0;
   const hitChance = Number(
     Math.max(
-      0.5,
+      0.42,
       Math.min(
         0.99,
         0.95 *
           weatherMult *
           (1 - effectiveCover * 0.25) *
           hitStatusMult *
+          moraleHitMult *
           (1 - trenchEwJamChance * 0.35)
       )
     ).toFixed(2)
@@ -1241,6 +1327,9 @@ export function previewAttack(state, attacker, tx, ty) {
     }
     if (unitType.abilities?.includes('suppressing_fire')) {
       suppressChance = Math.min(0.9, suppressChance + 0.25);
+    }
+    if (crossfire && crossfire.suppressBonus > 0) {
+      suppressChance = Math.min(0.95, suppressChance + crossfire.suppressBonus);
     }
     if (target.status === 'exhausted') {
       suppressChance = Math.min(0.95, suppressChance + (GAME_CONSTANTS.EXHAUSTED_SUPPRESS_BONUS || 0.2));
@@ -1312,7 +1401,8 @@ export function previewAttack(state, attacker, tx, ty) {
     suppressChance,
     aoeCoords,
     destroysCover,
-    penetration
+    penetration,
+    crossfire
   };
 }
 
@@ -1710,6 +1800,20 @@ export function resolveAttack(state, attacker, tx, ty) {
         dogCallsignKey: target.dogCallsignKey || 'attachment.k9_dog.callsign_patron'
       });
     }
+    // Step 5: Record incoming fire vector on target for subsequent Crossfire angle (>= 60 deg) detection this turn
+    if (target) {
+      if (!Array.isArray(target.fireVectorsThisTurn)) target.fireVectorsThisTurn = [];
+      const vx = tx - attacker.x;
+      const vy = ty - attacker.y;
+      const vLen = Math.hypot(vx, vy);
+      if (vLen > 0.01) {
+        target.fireVectorsThisTurn.push({ dx: vx / vLen, dy: vy / vLen, turn: state.turn || 1 });
+      }
+      if (preview.crossfire) {
+        UnitManager.adjustUnitMorale?.(state, attacker, 8);
+        UnitManager.adjustUnitMorale?.(state, target, -14);
+      }
+    }
     if (preview.penetration) {
       events.push({
         type: 'penetration_hit',
@@ -1962,6 +2066,7 @@ export function resolveAttack(state, attacker, tx, ty) {
     jammed: false,
     urbanBreached,
     penetration: preview.penetration || null,
+    crossfire: preview.crossfire || null,
     damageDealt: totalDamage,
     killedIds,
     suppressedIds,
@@ -3623,6 +3728,107 @@ export function canExecutePlayerAttack(state, attacker, tx, ty, opts = {}) {
   return { valid: true, preview, reasonKey: null, reasonParams: {} };
 }
 
+/**
+ * Step 5: Pure deterministic Crossfire / Flanking calculator.
+ *  - Multi-vector Crossfire (+25% dmg, +25% suppression): target was engaged this turn from another vector >= 60 deg
+ *    OR is suppressed/under threat from a second allied squad in direct LoS & range at angle >= 60 deg.
+ *  - Cover Flank / Rear (+20% dmg, +20% suppression): target is in directional cover / sandbags and attacker fires
+ *    at >= 75 deg off target's front facing.
+ */
+export function computeCrossfireBonus(state, attacker, target, tx, ty) {
+  if (!state || !attacker || !target || !attacker.alive || !target.alive) return null;
+  const attType = getTypeDef(attacker);
+  if (!attType || unitBypassesLos(attType)) return null;
+  const vx = tx - attacker.x;
+  const vy = ty - attacker.y;
+  const vLen = Math.hypot(vx, vy);
+  if (vLen < 0.01) return null;
+  const nvx = vx / vLen;
+  const nvy = vy / vLen;
+
+  // Condition A1: Already fired upon this turn from another direction >= 60 deg (cos(60) = 0.5)
+  const curTurn = state.turn || 1;
+  if (Array.isArray(target.fireVectorsThisTurn)) {
+    for (let i = 0; i < target.fireVectorsThisTurn.length; i++) {
+      const fv = target.fireVectorsThisTurn[i];
+      if (!fv || fv.turn !== curTurn) continue;
+      const dot = nvx * fv.dx + nvy * fv.dy;
+      if (dot <= 0.501) {
+        const angleDeg = Math.round(Math.acos(Math.max(-1, Math.min(1, dot))) * (180 / Math.PI));
+        return {
+          bonusPct: 25,
+          mult: 1.25,
+          suppressBonus: 0.25,
+          angleDeg,
+          isFlankOnly: false,
+          noteKey: 'combat.crossfire_bonus'
+        };
+      }
+    }
+  }
+
+  // Condition A2: Target is suppressed/pinned and another ally has direct LoS & range at angle >= 60 deg
+  const isPinnedOrThreatened = Boolean(
+    target.suppressed || target.status === 'suppressed' || target.status === 'concussed'
+  );
+  if (isPinnedOrThreatened && Array.isArray(state.units)) {
+    const attUid = getUid(attacker);
+    for (let i = 0; i < state.units.length; i++) {
+      const ally = state.units[i];
+      if (!ally || !ally.alive || ally.critWounded || ally.team !== attacker.team || getUid(ally) === attUid) continue;
+      const aDef = getTypeDef(ally);
+      if (!aDef || aDef.damage <= 0 || unitBypassesLos(aDef)) continue;
+      const dAlly = manhattanDist(ally.x, ally.y, tx, ty);
+      if (dAlly < 1 || dAlly > (aDef.range || 3) + 1) continue;
+      if (typeof MapEngine?.hasLos === 'function' && !MapEngine.hasLos(state, ally.x, ally.y, tx, ty)) continue;
+      const ax = tx - ally.x;
+      const ay = ty - ally.y;
+      const aLen = Math.hypot(ax, ay);
+      if (aLen < 0.01) continue;
+      const dot = nvx * (ax / aLen) + nvy * (ay / aLen);
+      if (dot <= 0.501) {
+        const angleDeg = Math.round(Math.acos(Math.max(-1, Math.min(1, dot))) * (180 / Math.PI));
+        return {
+          bonusPct: 25,
+          mult: 1.25,
+          suppressBonus: 0.25,
+          angleDeg,
+          isFlankOnly: false,
+          noteKey: 'combat.crossfire_bonus'
+        };
+      }
+    }
+  }
+
+  // Condition B: Flanking a covered/sandbagged target >= 75 deg off its facing direction
+  const tile = getTile(state, tx, ty);
+  const inCover = Boolean(
+    target.entrenched ||
+    tile?.hasSandbags ||
+    (tile && ['trench', 'barricade', 'ruins', 'building'].includes(tile.type))
+  );
+  if (inCover && Number.isFinite(target.facingYaw)) {
+    // Target faces (cos(yaw), -sin(yaw)); incoming shot vector from target toward attacker is (-nvx, -nvy)
+    const fx = Math.cos(target.facingYaw);
+    const fy = -Math.sin(target.facingYaw);
+    const dotFace = fx * (-nvx) + fy * (-nvy);
+    // cos(75 deg) ~= 0.2588: if attacker is at flank or rear (dotFace <= 0.26)
+    if (dotFace <= 0.26) {
+      const angleDeg = Math.round(Math.acos(Math.max(-1, Math.min(1, dotFace))) * (180 / Math.PI));
+      return {
+        bonusPct: 20,
+        mult: 1.20,
+        suppressBonus: 0.20,
+        angleDeg,
+        isFlankOnly: true,
+        noteKey: 'combat.flank_bonus'
+      };
+    }
+  }
+
+  return null;
+}
+
 export const CombatSystem = Object.freeze({
   unitBypassesLos,
   isTargetJammedByEw,
@@ -3630,6 +3836,7 @@ export const CombatSystem = Object.freeze({
   hasCbSignatureAt,
   getEffectiveAttackRange,
   computeIndirectArmorDamageRange,
+  computeCrossfireBonus,
   previewAttack,
   canExecutePlayerAttack,
   canRpgBreachTile,

@@ -6130,6 +6130,7 @@ export class GameLoop {
       this.uiState.coverMagnetTile = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverRpgBreach = null;
+      this.uiState.hoverEngPreview = null;
       this.uiState.hoverSwapTarget = null;
       this.uiState.hoverSwapRefusal = null;
     }
@@ -6545,7 +6546,44 @@ export class GameLoop {
       return;
     }
 
-    // Target-click modes: paradrop, resupply, engineer_mine, engineer_disarm, repair
+    // Step 5: Immediate Field Bandage & 1-click/target Field Stabilize
+    if (actionId === 'field_bandage') {
+      const bRes = UnitManager.executeFieldBandage(this.state, su);
+      if (bRes?.ok) {
+        const langB = this.state.lang || this.ui?.lang || 'ru';
+        this._clearUndo('undo.blocked_intel');
+        soundEngine.playSupply(this._tilePan(su.x, su.y));
+        this.renderer?.spawnSquadCallout?.(su.x, su.y, t(langB, 'callout.bandaged'), 'green', 1500);
+        this._pushCombatLog({ x: su.x, y: su.y, kind: 'heal', key: 'log.ev.bandaged', params: { unit: t(langB, getUnitType(su.typeId)?.nameKey || su.typeId) } });
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(this.state, this.uiState);
+      } else {
+        soundEngine.playAlert('warn');
+      }
+      return;
+    }
+    if (actionId === 'field_stabilize') {
+      const adjCrit = (this.state.units || []).filter(
+        (a) => a && a.alive && a.critWounded && a.team === su.team && a.uid !== su.uid && Math.abs(a.x - su.x) + Math.abs(a.y - su.y) === 1
+      );
+      if (adjCrit.length === 1) {
+        const stRes = UnitManager.executeFieldStabilize(this.state, su, adjCrit[0].x, adjCrit[0].y);
+        if (stRes?.ok) {
+          const langSt = this.state.lang || this.ui?.lang || 'ru';
+          this._clearUndo('undo.blocked_intel');
+          soundEngine.playSupply(this._tilePan(adjCrit[0].x, adjCrit[0].y));
+          this.renderer?.spawnSquadCallout?.(adjCrit[0].x, adjCrit[0].y, t(langSt, 'callout.stabilized'), 'green', 1600);
+          this._pushCombatLog({ x: adjCrit[0].x, y: adjCrit[0].y, kind: 'heal', key: 'log.ev.stabilized', params: { unit: t(langSt, getUnitType(adjCrit[0].typeId)?.nameKey || adjCrit[0].typeId) } });
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui.updateHud(this.state, this.uiState);
+          return;
+        }
+      }
+    }
+
+    // Target-click modes: paradrop, resupply, engineer_mine, engineer_sandbag, engineer_ap_mine, engineer_disarm, repair, field_stabilize
     if (this.state.activeActionMode === actionId) {
       this.cancelActionMode();
     } else {
@@ -8137,6 +8175,16 @@ export class GameLoop {
             params: { pct: pen.penaltyPct, x: pen.x, y: pen.y }
           });
         }
+        if (res?.crossfire) {
+          const cf = res.crossfire;
+          this._pushCombatLog({
+            x: pending.tx,
+            y: pending.ty,
+            kind: 'breach',
+            key: cf.isFlankOnly ? 'log.ev.flank_hit' : 'log.ev.crossfire_hit',
+            params: { pct: cf.bonusPct, x: pending.tx, y: pending.ty }
+          });
+        }
         const atkCs = this._formatUnitCallsign(attacker, langNow);
         let specialRadioFired = false;
         // Contextual Radio #1: last RPG or last Grenade remaining
@@ -9074,15 +9122,43 @@ export class GameLoop {
         }
         return;
       }
+      if (mode === 'field_stabilize') {
+        const stRes = UnitManager.executeFieldStabilize(s, su, x, y);
+        if (stRes?.ok) {
+          this._clearUndo('undo.blocked_intel');
+          this.ui.hideClickFeedback?.();
+          soundEngine.playSupply(this._tilePan(x, y));
+          this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.stabilized'), 'green', 1600);
+          this._pushCombatLog({ x, y, kind: 'heal', key: 'log.ev.stabilized', params: { unit: t(lang, getUnitType(getUnitAt(s, x, y)?.typeId)?.nameKey || 'unit.inf.name') } });
+          setActionMode(s, 'normal');
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui.updateHud(s, this.uiState);
+        } else {
+          soundEngine.playAlert('warn');
+          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+        }
+        return;
+      }
       if (mode.startsWith('engineer_') || mode === 'repair') {
         const res = UnitManager.executeEngineerAction(s, su, x, y, mode);
         if (res?.ok) {
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
           const engPan = this._tilePan(x, y);
-          if (mode === 'engineer_mine' || mode === 'engineer_disarm') {
+          if (mode === 'engineer_mine' || mode === 'engineer_ap_mine' || mode === 'engineer_disarm') {
             soundEngine.playMineArm(engPan);
             if (mode === 'engineer_mine') this.playTacticalRadio('tact3_sapper_mine');
+            if (mode === 'engineer_ap_mine') {
+              if (this.renderer?.renderer3d) this.renderer.renderer3d._terrainSig = '';
+              this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.ap_mine'), 'amber', 1500);
+              this._pushCombatLog({ x, y, kind: 'breach', key: 'log.ev.ap_mine_laid', params: { x, y } });
+            }
+          } else if (mode === 'engineer_sandbag') {
+            soundEngine.playTrenchDig(engPan);
+            if (this.renderer?.renderer3d) this.renderer.renderer3d._terrainSig = '';
+            this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.sandbags'), 'green', 1500);
+            this._pushCombatLog({ x, y, kind: 'breach', key: 'log.ev.sandbags_built', params: { x, y } });
           } else if (mode === 'engineer_trench' || mode === 'engineer_bunker' || mode === 'engineer_fort') {
             soundEngine.playTrenchDig(engPan);
           } else {
@@ -9090,6 +9166,7 @@ export class GameLoop {
           }
           setActionMode(s, 'normal');
           this._recomputeHighlights();
+          this._updateHoverContext();
           this.ui.updateHud(s, this.uiState);
           this._showPraise('praise.supply_good', '🛠');
           this._autoFrameSimpleCamera(false);
@@ -11056,6 +11133,7 @@ export class GameLoop {
       this.uiState.hoverInaccessibleBuilding = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverRpgBreach = null;
+      this.uiState.hoverEngPreview = null;
       this.uiState.hoverSwapTarget = null;
       this.uiState.hoverSwapRefusal = null;
       this.uiState.relationships = null;
@@ -11198,6 +11276,23 @@ export class GameLoop {
           }
         }
       }
+    }
+
+    // Step 5: 3D Green/Red Field Engineering Placement Preview (`engineer_sandbag` | `engineer_ap_mine`)
+    if (
+      s.activeTeam === 'player' &&
+      su &&
+      su.alive &&
+      (s.activeActionMode === 'engineer_sandbag' || s.activeActionMode === 'engineer_ap_mine')
+    ) {
+      const engChk = UnitManager.canPlaceFieldEngineering(s, su, x, y, s.activeActionMode);
+      this.uiState.hoverEngPreview = {
+        x,
+        y,
+        valid: Boolean(engChk?.ok),
+        mode: s.activeActionMode
+      };
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = engChk?.ok ? 'crosshair' : 'not-allowed';
     }
 
     // Step 4: Tactical hover marker «[РПГ] ПРОЛОМ» / «[RPG] BREACH» when aiming RPG at destructible wall/gate
@@ -11972,6 +12067,36 @@ export class GameLoop {
         this.holdCurrentUnitPosition(selG.uid);
       }
       return;
+    }
+    if ((e.code === 'KeyB' || e.code === 'KeyM' || e.code === 'KeyH') && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      const selE = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
+        ? getSelectedUnit(this.state)
+        : null;
+      if (selE && selE.alive && selE.team === 'player' && !selE.critWounded) {
+        if (e.code === 'KeyB' && (selE.sandbagCharges || 0) > 0) {
+          e.preventDefault();
+          this.handleUnitActionButton('engineer_sandbag');
+          return;
+        }
+        if (e.code === 'KeyM' && (selE.apMineCharges || 0) > 0) {
+          e.preventDefault();
+          this.handleUnitActionButton('engineer_ap_mine');
+          return;
+        }
+        if (e.code === 'KeyH') {
+          if (selE.bleeding) {
+            e.preventDefault();
+            this.handleUnitActionButton('field_bandage');
+            return;
+          }
+          const hasAdjC = (this.state.units || []).some((a) => a && a.alive && a.critWounded && a.team === selE.team && a.uid !== selE.uid && Math.abs(a.x - selE.x) + Math.abs(a.y - selE.y) === 1);
+          if (hasAdjC) {
+            e.preventDefault();
+            this.handleUnitActionButton('field_stabilize');
+            return;
+          }
+        }
+      }
     }
     if (e.code === 'KeyV' && !e.ctrlKey && !e.altKey && !e.metaKey) {
       e.preventDefault();

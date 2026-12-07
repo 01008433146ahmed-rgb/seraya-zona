@@ -8529,7 +8529,9 @@ export class Renderer3D {
           (tl.antiDroneNet ? 257 : 0) +
           (tl.destroyedBridge ? 521 : 0) +
           (tl.hasWreck ? 1031 : 0) +
-          (tl.breachedWall ? 2053 : 0);
+          (tl.breachedWall ? 2053 : 0) +
+          (tl.hasSandbags ? 4099 : 0) +
+          (tl.apMineOwner ? 8191 : 0);
         acc = Math.imul(acc ^ code, 16777619);
       }
     }
@@ -13587,6 +13589,36 @@ export class Renderer3D {
           // Thin crimson enemy ambush/overwatch laser line
           this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.024, 1.0, 0.18, 0.16, 0.54, true);
         }
+      }
+    }
+
+    // 6a-septies. Step 5: Field Engineering 3D Green/Red Placement Preview Contour via existing emitFrameRibbon (0 new shaders, 0 GC!)
+    const engPrev = uiState?.hoverEngPreview;
+    if (this.vfx && engPrev && isInBounds(state, engPrev.x, engPrev.y)) {
+      const [ex0, ey0, ez0] = tileToWorld3D(engPrev.x, engPrev.y, getElevation(state, engPrev.x, engPrev.y));
+      const eGy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ex0, ez0) : ey0) + 0.085;
+      const hsE = TILE_WORLD_SIZE * 0.44;
+      const pulseE = 0.72 + 0.22 * Math.sin(timeSec * 6.5);
+      const rE = engPrev.valid ? 0.16 : 0.98;
+      const gE = engPrev.valid ? 0.96 : 0.22;
+      const bE = engPrev.valid ? 0.44 : 0.22;
+      const wE = 0.052;
+      this.vfx.emitFrameRibbon(ex0 - hsE, eGy, ez0 - hsE, ex0 + hsE, eGy, ez0 - hsE, wE, rE, gE, bE, pulseE, true);
+      this.vfx.emitFrameRibbon(ex0 + hsE, eGy, ez0 - hsE, ex0 + hsE, eGy, ez0 + hsE, wE, rE, gE, bE, pulseE, true);
+      this.vfx.emitFrameRibbon(ex0 + hsE, eGy, ez0 + hsE, ex0 - hsE, eGy, ez0 + hsE, wE, rE, gE, bE, pulseE, true);
+      this.vfx.emitFrameRibbon(ex0 - hsE, eGy, ez0 + hsE, ex0 - hsE, eGy, ez0 - hsE, wE, rE, gE, bE, pulseE, true);
+      if (engPrev.valid) {
+        // Subtle green inner sandbag/mine placement guide bar
+        const inSpan = engPrev.mode === 'engineer_ap_mine' ? hsE * 0.38 : hsE * 0.64;
+        this.vfx.emitFrameRibbon(ex0 - inSpan, eGy + 0.02, ez0, ex0 + inSpan, eGy + 0.02, ez0, 0.042, rE, gE, bE, pulseE * 0.85, true);
+        if (engPrev.mode === 'engineer_ap_mine') {
+          this.vfx.emitFrameRibbon(ex0, eGy + 0.02, ez0 - inSpan, ex0, eGy + 0.02, ez0 + inSpan, 0.042, rE, gE, bE, pulseE * 0.85, true);
+        }
+      } else {
+        // Crisp red invalid-placement diagonal cross
+        const xSpan = hsE * 0.68;
+        this.vfx.emitFrameRibbon(ex0 - xSpan, eGy + 0.02, ez0 - xSpan, ex0 + xSpan, eGy + 0.02, ez0 + xSpan, 0.044, rE, gE, bE, pulseE * 0.90, true);
+        this.vfx.emitFrameRibbon(ex0 - xSpan, eGy + 0.02, ez0 + xSpan, ex0 + xSpan, eGy + 0.02, ez0 - xSpan, 0.044, rE, gE, bE, pulseE * 0.90, true);
       }
     }
 

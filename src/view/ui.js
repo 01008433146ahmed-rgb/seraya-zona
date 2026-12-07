@@ -4349,6 +4349,14 @@ export class UIManager {
     if (u.team === 'player' && !def.staticObj) {
       miniParts.push(t(lang, 'squad.kills_short', { count: killsCount }));
       if (vetXp > 0) miniParts.push(t(lang, 'vet.xp_short', { xp: vetXp }));
+      const moraleVal = Number.isFinite(u.morale) ? u.morale : 100;
+      const moraleKey = u.moraleState === 'broken' ? 'morale.broken' : u.moraleState === 'shaken' ? 'morale.shaken' : 'morale.steady';
+      miniParts.push(`${t(lang, 'morale.short', { val: moraleVal })} (${t(lang, moraleKey)})`);
+      if (u.critWounded) {
+        miniParts.push(t(lang, 'pill.crit_wounded', { n: u.critWoundTurns || 1 }));
+      } else if (u.bleeding) {
+        miniParts.push(t(lang, 'pill.bleeding'));
+      }
     }
     const csRaw = u.callsignKey
       ? ((u.callsignForceNum || u.callsignKey === 'callsign.diamond' || u.callsignNum >= 2)
@@ -4428,6 +4436,7 @@ export class UIManager {
             <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
             ${extraCell}
             <div class="ttx-cell"><span>${t(lang, 'squad.kills_label')}</span><strong>${killsCount}</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'morale.label')}</span><strong style="color:${u.moraleState === 'broken' ? '#f87171' : u.moraleState === 'shaken' ? '#fbbf24' : '#4ade80'}">${Number.isFinite(u.morale) ? u.morale : 100}%</strong></div>
           </div>
         `;
         drawer.classList.remove('hidden');
@@ -4751,6 +4760,26 @@ export class UIManager {
               stealthSpan.className = 'cbar-stat-pill cbar-stat-stealth';
               stealthSpan.textContent = t(lang, 'cbar.forest_stealth');
               promptEl.append(document.createTextNode(' '), stealthSpan);
+            }
+            if (u.critWounded) {
+              const cwSpan = document.createElement('span');
+              cwSpan.id = 'cbar-crit-wound-pill';
+              cwSpan.className = 'cbar-stat-pill is-low';
+              cwSpan.textContent = t(lang, 'pill.crit_wounded', { n: u.critWoundTurns || 1 });
+              promptEl.append(document.createTextNode(' '), cwSpan);
+            } else if (u.bleeding) {
+              const blSpan = document.createElement('span');
+              blSpan.id = 'cbar-bleed-pill';
+              blSpan.className = 'cbar-stat-pill is-low';
+              blSpan.textContent = t(lang, 'pill.bleeding');
+              promptEl.append(document.createTextNode(' '), blSpan);
+            }
+            if (u.moraleState === 'broken' || u.moraleState === 'shaken') {
+              const mSpan = document.createElement('span');
+              mSpan.id = 'cbar-morale-pill';
+              mSpan.className = `cbar-stat-pill${u.moraleState === 'broken' ? ' is-low' : ''}`;
+              mSpan.textContent = t(lang, 'morale.short', { val: Number.isFinite(u.morale) ? u.morale : 100 });
+              promptEl.append(document.createTextNode(' '), mSpan);
             }
             if (isTraining) {
               const sepSpan = document.createElement('span');
@@ -5080,6 +5109,9 @@ export class UIManager {
     }
     if (preview.penetration) {
       rows.push(`<div style="color:var(--amber)">${t(lang, preview.penetration.noteKey || 'combat.pen_barricade', { pct: preview.penetration.penaltyPct })}</div>`);
+    }
+    if (preview.crossfire) {
+      rows.push(`<div style="color:#facc15">${t(lang, preview.crossfire.noteKey || 'combat.crossfire_bonus', { pct: preview.crossfire.bonusPct })}</div>`);
     }
     const incomingVec = damageTracker.previewIncomingSector(attacker, defender);
     const finishHint = damageTracker.getFinishHint(defender, lang);
