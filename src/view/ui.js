@@ -3441,7 +3441,9 @@ export class UIManager {
     const modeBanner = this._el('mode-banner');
     if (state.activeActionMode && state.activeActionMode !== 'normal') {
       modeBanner.classList.remove('hidden');
-      this._el('mode-banner-text').textContent = t(lang, `hud.mode_${state.activeActionMode}`);
+      const modeKey = `hud.mode_${state.activeActionMode}`;
+      const modeTxt = t(lang, modeKey);
+      this._el('mode-banner-text').textContent = (modeTxt && modeTxt !== modeKey) ? modeTxt : t(lang, 'hud.mode_normal');
       this._el('btn-cancel-mode').textContent = t(lang, 'action.cancel_mode');
     } else {
       modeBanner.classList.add('hidden');

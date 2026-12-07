@@ -1891,14 +1891,8 @@ export function resolveAttack(state, attacker, tx, ty) {
     }
 
     // Urban Breach: Assault squad (`ass`) attacking adjacent (dist === 1) building/ruins/trench
-    // neutralizes 100% cover and occupies the cleared cover tile on kill in the same action!
-    if (preview.isUrbanBreach && res.killed && attacker.alive && !getUnitAt(state, tx, ty)) {
-      const fromBx = attacker.x;
-      const fromBy = attacker.y;
-      attacker.x = tx;
-      attacker.y = ty;
-      attacker.moved = true;
-      attacker.entrenched = false;
+    // neutralizes 100% cover on hit/kill while keeping the squad strictly on its own tile (NO sudden teleport/camera jump!).
+    if (preview.isUrbanBreach && res.killed && attacker.alive) {
       urbanBreached = true;
       if (state.stats) {
         state.stats.urbanBreaches = (state.stats.urbanBreaches || 0) + 1;
@@ -1906,8 +1900,8 @@ export function resolveAttack(state, attacker, tx, ty) {
       events.push({
         type: 'urban_breach',
         unitId: attackerUid,
-        fromX: fromBx,
-        fromY: fromBy,
+        fromX: attacker.x,
+        fromY: attacker.y,
         toX: tx,
         toY: ty
       });
