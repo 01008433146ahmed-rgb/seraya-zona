@@ -6088,6 +6088,10 @@ export class UIManager {
     orbitRow.appendChild(makeOrbitBtn('btn-squad-orbit-right', '⟳', 'squad_dock.orbit_right_tip', 1));
     cmdCol.appendChild(orbitRow);
 
+    const endTurnSep = document.createElement('div');
+    endTurnSep.className = 'ass-dock-cmd-sep';
+    cmdCol.appendChild(endTurnSep);
+
     const endBtn = document.createElement('button');
     endBtn.type = 'button';
     endBtn.id = 'btn-squad-dock-endturn';

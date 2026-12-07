@@ -4843,6 +4843,8 @@ export class GameLoop {
     if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(tx) || !Number.isFinite(ty)) {
       return { ok: false, reason: 'bad_coords' };
     }
+    // Pin persistent ambush marker on enemy firing tile/window (stays in 3D + minimap until inspected/cleared!)
+    this.renderer?.markAmbushTile?.(s, fx, fy);
     const directLos = Math.max(Math.abs(fx - tx), Math.abs(fy - ty)) <= 1 || MapEngine.hasLos(s, fx, fy, tx, ty);
     if (!directLos) {
       return { ok: false, reason: 'no_los' };
