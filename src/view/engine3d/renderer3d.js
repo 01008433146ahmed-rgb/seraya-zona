@@ -6238,10 +6238,11 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Expressive 3-phase grenadier throw (520ms on visible front-right stormtrooper #1: shoulder wind-up -> overhand release -> cover drop!)
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 520, { activeIdx: 1 });
-      durationMs = 285;
-      impactDelayMs = 285;
+      // Expressive 3-phase grenadier throw (440ms on visible front-right stormtrooper #1):
+      // crouch & step out onto cover edge -> overhand arm wind-up -> wrist-tip release -> cover drop!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 1 });
+      durationMs = 300;
+      impactDelayMs = 300;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
@@ -6249,12 +6250,15 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.24 + rightX * 0.44,
-        startOffY: 0.78,
-        startOffZ: nz * 0.24 + rightZ * 0.44,
-        handBackX: -nx * 0.18 + rightX * 0.52,
-        handBackZ: -nz * 0.18 + rightZ * 0.52,
-        releaseLeadFrac: 0.22,
+        startOffX: nx * 0.44 + rightX * 0.60,
+        startOffY: 0.94,
+        startOffZ: nz * 0.44 + rightZ * 0.60,
+        handBackX: -nx * 0.16 + rightX * 0.66,
+        handBackZ: -nz * 0.16 + rightZ * 0.66,
+        shoulderOffX: nx * 0.14 + rightX * 0.56,
+        shoulderOffZ: nz * 0.14 + rightZ * 0.56,
+        releaseLeadFrac: 0.34,
+        releaseSnapFired: false,
         endOffY: 0.16,
         salvoIdx: 1,
         customArcH: 1.92,
@@ -6284,10 +6288,10 @@ export class Renderer3D {
         heavy: false
       });
     } else if (mode === 'smoke') {
-      // Expressive 3-phase smoke canister throw (520ms on visible front-right stormtrooper #1) while squadmates cover firing lanes!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 520, { activeIdx: 1 });
-      durationMs = 285;
-      impactDelayMs = 285;
+      // Expressive 3-phase smoke canister throw (440ms on front-right stormtrooper #1) releasing strictly from raised throwing wrist!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 1 });
+      durationMs = 300;
+      impactDelayMs = 300;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'smoke_lob',
@@ -6295,12 +6299,15 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.24 + rightX * 0.44,
-        startOffY: 0.78,
-        startOffZ: nz * 0.24 + rightZ * 0.44,
-        handBackX: -nx * 0.18 + rightX * 0.52,
-        handBackZ: -nz * 0.18 + rightZ * 0.52,
-        releaseLeadFrac: 0.22,
+        startOffX: nx * 0.44 + rightX * 0.60,
+        startOffY: 0.94,
+        startOffZ: nz * 0.44 + rightZ * 0.60,
+        handBackX: -nx * 0.16 + rightX * 0.66,
+        handBackZ: -nz * 0.16 + rightZ * 0.66,
+        shoulderOffX: nx * 0.14 + rightX * 0.56,
+        shoulderOffZ: nz * 0.14 + rightZ * 0.56,
+        releaseLeadFrac: 0.34,
+        releaseSnapFired: false,
         endOffY: 0.14,
         salvoIdx: 1,
         customArcH: 1.74,
@@ -14374,27 +14381,39 @@ export class Renderer3D {
             this.vfx.emitFrameBillboard(sxB, py + 0.03, szB, 0.34, 2, 0.92, 0.98, 1.0, 0.95 * fade, timeSec * 24, true);
           }
         } else if (fx.assaultSubMode === 'grenade_lob' || fx.assaultSubMode === 'smoke_lob') {
-          // Expressive 2-stage hand wind-up -> overhand release -> crisp high parabolic arc (0 GC in render()!)
+          // Expressive 2-stage crouch-lean hand wind-up -> overhand arm swing -> raised wrist-tip release -> parabolic arc (0 GC in render()!)
           const isSmokeCan = fx.assaultSubMode === 'smoke_lob';
           const relLead = fx.releaseLeadFrac || 0;
           let gx = px, gy = py, gz = pz;
           let flightP = pHead;
+          const shX = x0 - (fx.startOffX || 0) + (fx.shoulderOffX ?? (fx.startOffX || 0) * 0.65);
+          const shZ = z0 - (fx.startOffZ || 0) + (fx.shoulderOffZ ?? (fx.startOffZ || 0) * 0.65);
+          const shY = y0 - 0.28;
           if (relLead > 0.001 && pHead < relLead) {
-            // Stage 1: Grenade/canister visibly pulled back in coiled right hand, then whipped up over shoulder to release!
+            // Stage 1: Grenade/canister held in coiled rear-right hand at cover edge, then whipped up over shoulder to extended wrist tip!
             const wu = clamp(pHead / relLead, 0, 1);
             const ws = wu * wu * (3 - 2 * wu);
             const bx0 = x0 - (fx.startOffX || 0) + (fx.handBackX ?? (fx.startOffX || 0));
             const bz0 = z0 - (fx.startOffZ || 0) + (fx.handBackZ ?? (fx.startOffZ || 0));
-            const by0 = y0 - 0.10;
+            const by0 = y0 - 0.22;
             gx = bx0 + (x0 - bx0) * ws;
             gz = bz0 + (z0 - bz0) * ws;
-            gy = by0 + (y0 + 0.16 - by0) * ws + Math.sin(wu * Math.PI) * 0.14;
+            gy = by0 + (y0 + 0.04 - by0) * ws + Math.sin(wu * Math.PI) * 0.22;
             flightP = 0;
+            // Visible throwing forearm sleeve connecting shoulder -> moving wrist during wind-up & overhand whip!
+            if (this.vfx) {
+              this.vfx.emitFrameRibbon(shX, shY, shZ, gx, gy, gz, 0.056, 0.16, 0.18, 0.17, 0.92, false);
+            }
           } else if (relLead > 0.001) {
             flightP = clamp((pHead - relLead) / Math.max(0.05, 1.0 - relLead), 0, 1);
+            if (!fx.releaseSnapFired && this.vfx) {
+              fx.releaseSnapFired = true;
+              const dLen = Math.hypot(x1 - x0, z1 - z0) || 1;
+              this.vfx.spawnThrowReleaseSnap?.(x0, y0 + 0.04, z0, (x1 - x0) / dLen, (z1 - z0) / dLen, isSmokeCan);
+            }
             const [fxp, fyp, fzp] = ptAt(flightP);
             gx = fxp;
-            gy = fyp + (1 - flightP) * 0.16;
+            gy = fyp + (1 - flightP) * 0.04;
             gz = fzp;
           }
           if (casingMesh) {

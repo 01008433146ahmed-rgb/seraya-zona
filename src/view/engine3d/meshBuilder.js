@@ -1768,37 +1768,39 @@ export class UnitRig3D {
         const p = sa.p;
         const isActor = n.soldierIdx === sa.activeIdx;
         if (sa.kind === 'throw') {
-          // Expressive 3-phase grenade/smoke throw (520ms): unmistakable wind-up & shoulder coil -> explosive overhand release -> grounded cover drop;
-          // squadmates crouch low & hold fire sectors (boots planted, ZERO SquadCam anchor drift, 0 GC!)
+          // Expressive 3-phase grenade/smoke throw (440ms):
+          // Phase 1: crouch & lean laterally out onto cover edge while coiling throwing shoulder back;
+          // Phase 2: drive forward & whip overhand arm through raised wrist release;
+          // Phase 3: weighted recoil duck smoothly back behind cover (boots planted, 0 anchor drift, 0 GC!)
           if (isActor) {
-            if (p < 0.24) {
-              // Phase 1: Plant rear boot, coil right shoulder deeply back & open torso for clear wind-up silhouette!
-              const u = p / 0.24;
+            if (p < 0.28) {
+              const u = p / 0.28;
               const s = u * u * (3 - 2 * u);
-              tx -= 0.082 * s;
-              scY *= 1.0 - 0.08 * s;
-              rx -= 0.135 * s;
-              ry -= 0.68 * s;
-              rz -= 0.22 * s;
-            } else if (p < 0.52) {
-              // Phase 2: Whip torso & throwing shoulder forward through overhand release!
-              const u = (p - 0.24) / 0.28;
+              tx -= 0.095 * s;
+              tz += 0.165 * s;
+              scY *= 1.0 - 0.17 * s;
+              rx -= 0.18 * s;
+              ry -= 0.78 * s;
+              rz -= 0.26 * s;
+            } else if (p < 0.56) {
+              const u = (p - 0.28) / 0.28;
               const d = u * u * (3 - 2 * u);
-              tx += -0.082 * (1 - d) + 0.160 * d;
-              scY *= 1.0 - 0.08 * (1 - d) - 0.05 * d;
-              rx += -0.135 * (1 - d) + 0.125 * d;
-              ry += -0.68 * (1 - d) + 0.54 * d;
-              rz += -0.22 * (1 - d) + 0.26 * d;
+              tx += -0.095 * (1 - d) + 0.210 * d;
+              tz += 0.165 + 0.025 * Math.sin(u * Math.PI);
+              scY *= 1.0 - 0.17 * (1 - d) - 0.03 * d;
+              rx += -0.18 * (1 - d) + 0.16 * d;
+              ry += -0.78 * (1 - d) + 0.60 * d;
+              rz += -0.26 * (1 - d) + 0.30 * d;
             } else {
-              // Phase 3: Weighted follow-through & settle smoothly back onto sights in cover
-              const u = (p - 0.52) / 0.48;
-              const rec = Math.pow(Math.max(0, 1 - u), 2.0);
-              const duckSettle = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.06;
-              tx += 0.160 * rec;
-              scY *= 1.0 - 0.05 * rec - duckSettle;
-              rx += 0.125 * rec;
-              ry += 0.54 * rec;
-              rz += 0.26 * rec + duckSettle * 0.7;
+              const u = (p - 0.56) / 0.44;
+              const rec = Math.pow(Math.max(0, 1 - u), 1.9);
+              const duckSettle = Math.sin(Math.min(1, u * 1.45) * Math.PI) * 0.09;
+              tx += 0.210 * rec;
+              tz += 0.165 * rec;
+              scY *= 1.0 - 0.03 * rec - duckSettle;
+              rx += 0.16 * rec;
+              ry += 0.60 * rec;
+              rz += 0.30 * rec + duckSettle * 0.75;
             }
           } else {
             // Squadmates smoothly drop into low braced covering stance holding barrels downrange (boots glued to ground!)
