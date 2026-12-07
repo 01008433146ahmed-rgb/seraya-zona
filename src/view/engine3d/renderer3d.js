@@ -242,6 +242,8 @@ export class Renderer3D {
       active: false, gx: -1, gy: -1, wx: 0, wy: 0, wz: 0, fromWindow: false, ageMs: 0
     }));
     this._activeAmbushMarkerCount = 0;
+    this._signalSmokeAccumMs = 0;
+    this._fpvStaticTimer = null;
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
     this._crows = Array.from({ length: 8 }, () => ({
@@ -390,6 +392,8 @@ export class Renderer3D {
         this._ambushMarkers[ai].active = false;
       }
       this._activeAmbushMarkerCount = 0;
+    this._signalSmokeAccumMs = 0;
+    this._fpvStaticTimer = null;
     }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
@@ -1082,6 +1086,8 @@ export class Renderer3D {
         this._ambushMarkers[ai].active = false;
       }
       this._activeAmbushMarkerCount = 0;
+    this._signalSmokeAccumMs = 0;
+    this._fpvStaticTimer = null;
     }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
@@ -5794,6 +5800,8 @@ export class Renderer3D {
         this._ambushMarkers[ai].active = false;
       }
       this._activeAmbushMarkerCount = 0;
+    this._signalSmokeAccumMs = 0;
+    this._fpvStaticTimer = null;
     }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
@@ -7678,6 +7686,11 @@ export class Renderer3D {
     this._analogGlitch = 0;
     if (typeof document !== 'undefined') {
       document.getElementById('fpv3d-controls')?.classList.add('hidden');
+      const osd = document.getElementById('fpv-osd-overlay');
+      if (osd) {
+        osd.classList.add('hidden');
+        osd.classList.remove('is-static-hit');
+      }
     }
     if (typeof fin === 'function') {
       try { fin(); } catch (_) {}
@@ -7706,6 +7719,11 @@ export class Renderer3D {
       this._analogGlitch = 0;
       if (typeof document !== 'undefined') {
         document.getElementById('fpv3d-controls')?.classList.add('hidden');
+        const osd = document.getElementById('fpv-osd-overlay');
+        if (osd) {
+          osd.classList.add('hidden');
+          osd.classList.remove('is-static-hit');
+        }
       }
       this.camera?.restoreUserCameraDistance?.();
       if (typeof fin === 'function') {
@@ -7932,6 +7950,27 @@ export class Renderer3D {
         }
       }
 
+      // Sync minimalist FPV Drone OSD overlay (crosshair, signal/voltage, ARMED / LOW VOLTAGE, 0 external assets!)
+      if (typeof document !== 'undefined' && !cam.isDemo) {
+        const osd = document.getElementById('fpv-osd-overlay');
+        if (osd) {
+          osd.classList.remove('hidden');
+          osd.classList.remove('is-static-hit');
+          const volt = Math.max(13.2, 15.8 - flightP * 2.4).toFixed(1);
+          const lowV = Number(volt) <= 14.1;
+          const rssi = cam.jammed ? Math.round(-62 - flightP * 32) : Math.round(-52 - flightP * 14);
+          const vEl = document.getElementById('fpv-osd-volt');
+          const sEl = document.getElementById('fpv-osd-rssi');
+          const stEl = document.getElementById('fpv-osd-status');
+          if (vEl) vEl.textContent = `${volt}V`;
+          if (sEl) sEl.textContent = `RSSI ${rssi}dB`;
+          if (stEl) {
+            stEl.textContent = lowV ? 'LOW VOLTAGE' : 'ARMED';
+            stEl.classList.toggle('is-warn', lowV);
+          }
+        }
+      }
+
       // Analog RF break-up as FPV dives below rooftops into EW / concrete shadow
       if (cam.jammed && flightP > 0.62) {
         this._analogGlitch = clamp(0.35 + (flightP - 0.62) * 1.85, 0.35, 0.96);
@@ -7949,6 +7988,17 @@ export class Renderer3D {
         cam.droneWorldPos = null;
         if (typeof document !== 'undefined') {
           document.getElementById('fpv3d-controls')?.classList.add('hidden');
+          const osd = document.getElementById('fpv-osd-overlay');
+          if (osd && !cam.isDemo) {
+            osd.classList.remove('hidden');
+            osd.classList.add('is-static-hit');
+            if (this._fpvStaticTimer) clearTimeout(this._fpvStaticTimer);
+            this._fpvStaticTimer = setTimeout(() => {
+              this._fpvStaticTimer = null;
+              osd.classList.remove('is-static-hit');
+              if (!this._fpvCam) osd.classList.add('hidden');
+            }, 180);
+          }
         }
         if (cam.onContactCut) {
           try { cam.onContactCut(); } catch (_) {}
@@ -13240,8 +13290,15 @@ export class Renderer3D {
       this._renderAtmosphericLayers3D(state, uiState, effDtMs, timeSec, isFlir, light);
     }
 
-    // 6a-bis. Step 7/8: Division-Style Diegetic POI Markers (animated ground ring + vertical beam + screen icon anchors, 0 GC!)
+    // 6a-bis. Step 7/8: Division-Style Diegetic POI Markers + Colored Signal Smoke (0 GC!)
     if (this.vfx) {
+      this._signalSmokeAccumMs = (this._signalSmokeAccumMs || 0) + effDtMs;
+      if (this._signalSmokeAccumMs >= 260) {
+        this._signalSmokeAccumMs = 0;
+        this._signalSmokeReady = true;
+      } else {
+        this._signalSmokeReady = false;
+      }
       this._emitPoiBeacons3D(
         state,
         uiState,
@@ -13313,6 +13370,8 @@ export class Renderer3D {
 
     // 6a-quinquies. Persistent 3D Ambush Diamond + Chevron Markers (0 GC, 0 new shaders; stays until tile inspected/cleared!)
     this._activeAmbushMarkerCount = 0;
+    this._signalSmokeAccumMs = 0;
+    this._fpvStaticTimer = null;
     if (this.vfx && Array.isArray(this._ambushMarkers) && !uiState.isPanorama && !uiState.cinemaDemoActive) {
       const fogP = state.fog?.player;
       for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
@@ -13362,6 +13421,98 @@ export class Renderer3D {
         const chY = cy - dH - 0.16;
         this.vfx.emitFrameRibbon(am.wx - rx * 0.72, chY + 0.11, am.wz - rz * 0.72, am.wx, chY - 0.05, am.wz, 0.048, 1.0, 0.46, 0.34, 0.82 * pulse, true);
         this.vfx.emitFrameRibbon(am.wx + rx * 0.72, chY + 0.11, am.wz + rz * 0.72, am.wx, chY - 0.05, am.wz, 0.048, 1.0, 0.46, 0.34, 0.82 * pulse, true);
+      }
+    }
+
+    // 6a-sexies. Live Overwatch / Defend Sector Beams:
+    // - Allied squads in Defend / Street Overwatch: thin muted green tactical laser + soft translucent flashlight cone
+    // - Validly detected enemies in ambush/overwatch/fortified posture: thin crimson enemy laser (ZERO fog X-ray, 0 new shaders, 0 GC!)
+    if (
+      this.vfx &&
+      !uiState.isPanorama &&
+      !uiState.cinemaDemoActive &&
+      !fpvStep.hideTacticalOverlay &&
+      !flyStep.hideTacticalOverlay &&
+      Array.isArray(units)
+    ) {
+      const fogP = state.fog?.player;
+      const castLaserLen = (sx, sz, dirX, dirZ, maxLen) => {
+        let lenOut = maxLen;
+        for (let step = 0.65; step <= maxLen; step += 0.55) {
+          const gxS = Math.floor((sx + dirX * step) / TILE_WORLD_SIZE);
+          const gyS = Math.floor((sz + dirZ * step) / TILE_WORLD_SIZE);
+          if (!isInBounds(state, gxS, gyS)) { lenOut = step; break; }
+          const tS = getTile(state, gxS, gyS);
+          if (tS && (tS.type === 'building' || tS.type === 'urban_block')) {
+            lenOut = Math.max(0.55, step - 0.25);
+            break;
+          }
+        }
+        return lenOut;
+      };
+      for (let ui = 0; ui < units.length; ui++) {
+        const u = units[ui];
+        if (!u || !u.alive || u.embarkedInId != null) continue;
+        const uDef = UNIT_TYPES[u.typeId];
+        if (!uDef || uDef.staticObj || uDef.chassis !== 'foot') continue;
+        const isAlly = u.team === 'player';
+        if (isAlly) {
+          const isOverwatching = Boolean(
+            u.entrenched ||
+            uiState.heldUnitIds?.has?.(u.uid) ||
+            uiState.streetOverwatchIds?.has?.(u.uid)
+          );
+          if (!isOverwatching) continue;
+          const [ux0, uy0, uz0] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+          const ugY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux0, uz0) : uy0;
+          const uTile = getTile(state, u.x, u.y);
+          const inBldg = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
+          const yaw = this._unitFacingYaw.get(u.uid) ?? this._unitLastHullYaw.get(u.uid) ?? 0;
+          const dirX = Math.cos(yaw);
+          const dirZ = -Math.sin(yaw);
+          const ox = ux0 + dirX * (inBldg ? 0.72 : 0.36);
+          const oz = uz0 + dirZ * (inBldg ? 0.72 : 0.36);
+          const oy = ugY + (inBldg ? 1.48 : 0.64);
+          const beamLen = castLaserLen(ox, oz, dirX, dirZ, 5.2);
+          const ex = ox + dirX * beamLen;
+          const ez = oz + dirZ * beamLen;
+          const ey = Math.max(ugY + 0.16, oy - 0.18);
+          // Thin muted green PEQ-15 laser beam
+          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.022, 0.18, 0.94, 0.42, 0.44, true);
+          // Soft translucent tactical flashlight cone along observation sector
+          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.78), ey - 0.06, oz + dirZ * (beamLen * 0.78), 0.36, 0.74, 0.88, 1.0, 0.075, true);
+          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.56), ey - 0.04, oz + dirZ * (beamLen * 0.56), 0.17, 0.86, 0.94, 1.0, 0.10, true);
+        } else {
+          // Strict anti-X-ray: ONLY validly detected enemies in ambush/overwatch/entrenched/building posture!
+          const isValidDet = Boolean(
+            revealAll ||
+            u.spotted ||
+            (fogP?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
+          );
+          if (!isValidDet) continue;
+          const uTile = getTile(state, u.x, u.y);
+          const inBldg = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
+          const isEnemyOverwatch = Boolean(u.entrenched || u.ambushMode || u.overwatch || inBldg);
+          if (!isEnemyOverwatch) continue;
+          if (this.isSquadCamActive() && !u.spotted) {
+            const obsU = this._squadCam?.unitId != null ? getUnitById(state, this._squadCam.unitId) : sel;
+            if (obsU && !this._hasDirectSquadLos(state, obsU, u)) continue;
+          }
+          const [ux0, uy0, uz0] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+          const ugY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux0, uz0) : uy0;
+          const yaw = this._unitFacingYaw.get(u.uid) ?? this._unitLastHullYaw.get(u.uid) ?? Math.PI;
+          const dirX = Math.cos(yaw);
+          const dirZ = -Math.sin(yaw);
+          const ox = ux0 + dirX * (inBldg ? 0.76 : 0.36);
+          const oz = uz0 + dirZ * (inBldg ? 0.76 : 0.36);
+          const oy = ugY + (inBldg ? 1.52 : 0.64);
+          const beamLen = castLaserLen(ox, oz, dirX, dirZ, 4.8);
+          const ex = ox + dirX * beamLen;
+          const ez = oz + dirZ * beamLen;
+          const ey = Math.max(ugY + 0.18, oy - 0.22);
+          // Thin crimson enemy ambush/overwatch laser line
+          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.024, 1.0, 0.18, 0.16, 0.54, true);
+        }
       }
     }
 
@@ -13661,6 +13812,18 @@ export class Renderer3D {
       }
       const alpha = isSq ? 0.54 : 0.62;
       this.vfx.pushPoiBeacon(wx, wy, wz, effH, r, g, b, alpha, phase, radius);
+      // Thin vertical colored signal smoke column on key objectives & drop/supply points (strictly within MAX_SMOKE_PARTICLES = 96!)
+      if (
+        (kind === 'objective' || kind === 'supply' || kind === 'ammo') &&
+        this._signalSmokeReady &&
+        emitted < 4
+      ) {
+        if (kind === 'objective') {
+          this.vfx.spawnSignalSmokePuff(wx, wy, wz, 0.92, 0.20, 0.16);
+        } else {
+          this.vfx.spawnSignalSmokePuff(wx, wy, wz, 0.96, 0.64, 0.18);
+        }
+      }
       emitted++;
 
       // Project compact icon tip anchor directly via VP matrix (0 GC!)
@@ -14726,15 +14889,16 @@ export class Renderer3D {
                 }
               }
               if (isMgBurst) {
-                // Short, punchy staccato tracer bolt (never clumps into a long overlapping streak!)
-                const [mgTx, mgTy, mgTz] = ptAt(Math.max(0, p - 0.14));
-                this.vfx.emitFrameRibbon(mgTx, mgTy, mgTz, px, py, pz, w, 1.0, 0.84, 0.30, 0.96, true);
-                this.vfx.emitFrameRibbon(mgTx * 0.38 + px * 0.62, mgTy * 0.38 + py * 0.62, mgTz * 0.38 + pz * 0.62, px, py, pz, w * 0.48, 1.0, 0.99, 0.90, 1.0, true);
-                this.vfx.emitFrameBillboard(px, py, pz, 0.19, 2, 1.0, 0.96, 0.78, 0.95, 0, true);
+                // Razor-sharp thin bright-orange tracer streak cutting cleanly across blue-steel night!
+                const [mgTx, mgTy, mgTz] = ptAt(Math.max(0, p - 0.18));
+                this.vfx.emitFrameRibbon(mgTx, mgTy, mgTz, px, py, pz, 0.056, 1.0, 0.44, 0.06, 0.98, true);
+                this.vfx.emitFrameRibbon(mgTx * 0.36 + px * 0.64, mgTy * 0.36 + py * 0.64, mgTz * 0.36 + pz * 0.64, px, py, pz, 0.026, 1.0, 0.90, 0.58, 1.0, true);
+                this.vfx.emitFrameBillboard(px, py, pz, 0.17, 2, 1.0, 0.68, 0.22, 0.96, 0, true);
               } else {
-                this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, w, 1.0, 0.76, 0.22, 0.98, true);
-                this.vfx.emitFrameRibbon(tx * 0.40 + px * 0.60, ty * 0.40 + py * 0.60, tz * 0.40 + pz * 0.60, px, py, pz, w * 0.50, 1.0, 0.98, 0.88, 1.0, true);
-                this.vfx.emitFrameBillboard(px, py, pz, fx.isTankCannon ? 0.48 : fx.heavy ? 0.38 : 0.24, 2, 1.0, 0.96, 0.76, 0.98, 0, true);
+                const sharpW = isCannonShell ? w : 0.068;
+                this.vfx.emitFrameRibbon(tx, ty, tz, px, py, pz, sharpW, 1.0, 0.46, 0.07, 0.98, true);
+                this.vfx.emitFrameRibbon(tx * 0.38 + px * 0.62, ty * 0.38 + py * 0.62, tz * 0.38 + pz * 0.62, px, py, pz, sharpW * 0.44, 1.0, 0.92, 0.62, 1.0, true);
+                this.vfx.emitFrameBillboard(px, py, pz, fx.isTankCannon ? 0.48 : fx.heavy ? 0.38 : 0.22, 2, 1.0, 0.76, 0.28, 0.98, 0, true);
               }
             }
           }

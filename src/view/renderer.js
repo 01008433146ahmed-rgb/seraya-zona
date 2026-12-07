@@ -2916,6 +2916,16 @@ export class Renderer {
       killed: false,
       weaponMode: 'mg'
     }));
+    // Pre-allocated 8-slot 0-GC diegetic micro-callout pool above squads (~1.2-1.6s, zero HUD overlap!)
+    this._calloutPool = Array.from({ length: 8 }, () => ({
+      active: false,
+      gx: 0,
+      gy: 0,
+      text: '',
+      tone: 'info',
+      elapsed: 0,
+      duration: 1400
+    }));
     this._hitMarkerTotalSpawned = 0;
     this._lastHitMarkerMeta = null;
     // Pre-allocated flat 12-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
@@ -3003,6 +3013,11 @@ export class Renderer {
     if (Array.isArray(this._hitMarkers)) {
       for (let hi = 0; hi < this._hitMarkers.length; hi++) {
         this._hitMarkers[hi].active = false;
+      }
+    }
+    if (Array.isArray(this._calloutPool)) {
+      for (let ci = 0; ci < this._calloutPool.length; ci++) {
+        this._calloutPool[ci].active = false;
       }
     }
     this._hitMarkerTotalSpawned = 0;
@@ -4536,6 +4551,37 @@ export class Renderer {
       duration: Math.max(800, durationMs || 1400),
       large: (durationMs || 0) >= 2000
     });
+  }
+
+  /**
+   * Zero-GC diegetic tactical micro-callout above a squad (~1.2-1.6s, compact font, HUD-safe!).
+   * @param {number} gx
+   * @param {number} gy
+   * @param {string} text
+   * @param {'info'|'warn'|'overwatch'|'contact'} [tone='info']
+   * @param {number} [durationMs=1400]
+   */
+  spawnSquadCallout(gx, gy, text, tone = 'info', durationMs = 1400) {
+    if (!text || !Array.isArray(this._calloutPool)) return;
+    const rx = Math.round(gx);
+    const ry = Math.round(gy);
+    let slot = null;
+    let oldestIdx = 0;
+    let maxAge = -1;
+    for (let i = 0; i < this._calloutPool.length; i++) {
+      const c = this._calloutPool[i];
+      if (c.active && c.gx === rx && c.gy === ry) { slot = c; break; }
+      if (!c.active && !slot) slot = c;
+      if (c.elapsed > maxAge) { maxAge = c.elapsed; oldestIdx = i; }
+    }
+    if (!slot) slot = this._calloutPool[oldestIdx];
+    slot.active = true;
+    slot.gx = rx;
+    slot.gy = ry;
+    slot.text = String(text);
+    slot.tone = tone || 'info';
+    slot.elapsed = 0;
+    slot.duration = clamp(durationMs || 1400, 1200, 1600);
   }
 
   /**
@@ -8983,6 +9029,60 @@ export class Renderer {
     }
     this._lastFloatingOverlapCount = overlapCountFrame;
     this.floatingTexts = nextTexts;
+
+    // 4a-bis. Diegetic 0-GC Micro-Callouts above squads (1.2-1.6s, compact HUD-safe pill!)
+    if (Array.isArray(this._calloutPool) && !uiState.cinemaDemoActive && !uiState.isPanorama) {
+      const isSq = Boolean(this.renderer3d?.isSquadCamActive?.());
+      for (let ci = 0; ci < this._calloutPool.length; ci++) {
+        const co = this._calloutPool[ci];
+        if (!co || !co.active) continue;
+        co.elapsed += dtMs;
+        if (co.elapsed >= co.duration) {
+          co.active = false;
+          continue;
+        }
+        const sp = this.renderer3d.projectTileToScreen(state, co.gx, co.gy, 1.38);
+        if (!sp || !sp.visible) continue;
+        const p = clamp(co.elapsed / Math.max(1, co.duration), 0, 1);
+        const alpha = p < 0.14 ? (p / 0.14) : (p > 0.72 ? Math.max(0, (1 - p) / 0.28) : 1.0);
+        const driftY = p * 18;
+        ctx.save();
+        ctx.globalAlpha = alpha * 0.94;
+        ctx.font = '700 10px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(co.text).width + 12);
+        const th = 17;
+        // Clamp cleanly inside safe center band so callouts NEVER overlap top bar, BL status card, or BR weapon dock
+        const minX = isSq ? 268 : 16;
+        const maxX = Math.max(minX + 10, this.viewW - (isSq ? 268 : 16) - tw);
+        const drawX = clamp(Math.round(sp.x - tw * 0.5), minX, maxX);
+        const drawY = clamp(Math.round(sp.y - 24 - driftY), 54, this.viewH - (isSq ? 210 : 72));
+        const borderCol = co.tone === 'contact'
+          ? 'rgba(251, 113, 133, 0.85)'
+          : co.tone === 'overwatch'
+            ? 'rgba(52, 211, 153, 0.85)'
+            : co.tone === 'warn'
+              ? 'rgba(251, 191, 36, 0.88)'
+              : 'rgba(125, 211, 252, 0.82)';
+        const textCol = co.tone === 'contact'
+          ? '#fecdd3'
+          : co.tone === 'overwatch'
+            ? '#d1fae5'
+            : co.tone === 'warn'
+              ? '#fef08a'
+              : '#e0f2fe';
+        roundRectPath(ctx, drawX, drawY, tw, th, 4);
+        ctx.fillStyle = 'rgba(8, 12, 18, 0.84)';
+        ctx.fill();
+        ctx.strokeStyle = borderCol;
+        ctx.lineWidth = 1.1;
+        ctx.stroke();
+        ctx.fillStyle = textCol;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(co.text, drawX + tw * 0.5, drawY + th * 0.5 + 0.5);
+        ctx.restore();
+      }
+    }
 
     // 4b. Concise SquadCam Tactical Hit-Marker Cross (~180-240ms, zero hot-loop GC)
     if (Array.isArray(this._hitMarkers)) {

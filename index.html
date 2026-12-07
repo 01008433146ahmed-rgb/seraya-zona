@@ -598,6 +598,25 @@
               <div class="demo3d-pip-progress-fill" id="demo3d-pip-progress-fill"></div>
             </div>
           </div>
+          <div class="fpv-osd-overlay hidden" id="fpv-osd-overlay" aria-hidden="true">
+            <div class="fpv-osd-static" aria-hidden="true"></div>
+            <svg class="fpv-osd-reticle" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+              <line x1="60" y1="22" x2="60" y2="48" stroke="currentColor" stroke-width="1.4" />
+              <line x1="60" y1="72" x2="60" y2="98" stroke="currentColor" stroke-width="1.4" />
+              <line x1="22" y1="60" x2="48" y2="60" stroke="currentColor" stroke-width="1.4" />
+              <line x1="72" y1="60" x2="98" y2="60" stroke="currentColor" stroke-width="1.4" />
+              <circle cx="60" cy="60" r="2.2" fill="currentColor" />
+              <path d="M36 44 L36 36 L44 36 M76 36 L84 36 L84 44 M36 76 L36 84 L44 84 M76 84 L84 84 L84 76" stroke="currentColor" stroke-width="1.2" opacity="0.72" />
+            </svg>
+            <div class="fpv-osd-top">
+              <span class="fpv-osd-pill" id="fpv-osd-rssi">RSSI -54dB</span>
+              <span class="fpv-osd-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+            </div>
+            <div class="fpv-osd-bot">
+              <span class="fpv-osd-pill" id="fpv-osd-volt">15.4V</span>
+              <span class="fpv-osd-status" id="fpv-osd-status">ARMED</span>
+            </div>
+          </div>
           <div class="fpv3d-controls hidden" id="fpv3d-controls">
             <button class="btn-skip-fpv3d" id="btn-skip-fpv3d" type="button">Пропустить [Пробел]</button>
           </div>
