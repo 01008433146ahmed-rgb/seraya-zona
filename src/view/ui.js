@@ -5673,7 +5673,7 @@ export class UIManager {
         kb.dataset.avail = knifeAvail;
         kb.dataset.ammo = '∞';
         kb.disabled = uAp <= 0;
-        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'ass_weapon.ready_tip');
+        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'weapon_hint.knife_fiber_only_short');
         kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
         kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span><span class="ass-pubg-ammo">∞</span>`;
         kb.addEventListener('click', () => {
@@ -5976,7 +5976,7 @@ export class UIManager {
         kb.dataset.slotNum = '4';
         kb.dataset.avail = knifeAvail;
         kb.disabled = uAp <= 0;
-        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'ass_weapon.ready_tip');
+        const knifeAvailTip = knifeAvail === 'no_ap' ? t(lang, 'ass_weapon.no_ap_tip') : t(lang, 'weapon_hint.knife_fiber_only_short');
         kb.setAttribute('title', `${t(lang, 'ass_weapon.knife_tip')} · ${knifeAvailTip}`);
         kb.innerHTML = `<span class="ass-pubg-hk">4</span><span class="ass-pubg-state ass-pubg-state-${knifeAvail}">${t(lang, knifeAvail === 'no_ap' ? 'ass_weapon.state_no_ap' : 'ass_weapon.state_ready')}</span><span class="ass-pubg-ico-wrap">${ASSAULT_SVG.knife}</span><span class="ass-pubg-lbl">${t(lang, 'ass_weapon.knife_short')}</span>`;
         kb.addEventListener('click', () => {
