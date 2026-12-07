@@ -498,45 +498,119 @@ export class VfxSystem3D {
   }
 
   /**
-   * Short, fast-dissipating cordite/gunpowder smoke wisp trailing from rifle, MG barrel or RPG tube
-   * (uses existing pooled particle ring buffer — strictly respects MAX_SMOKE_PARTICLES, 0 GC!).
+   * Short, dense light-colored cordite/gunpowder smoke cloud right at muzzle:
+   * warm flash-illuminated in first 150-250ms then rapidly dissipates into pale grey.
+   * Strictly uses pre-allocated particle pool respecting MAX_SMOKE_PARTICLES = 96 (0 GC!).
    */
   spawnGunsmokeWisp(x, y, z, dirX, dirY, dirZ, isRpg = false) {
     const len = Math.hypot(dirX, dirY, dirZ) || 1;
     const nx = dirX / len;
     const ny = dirY / len;
     const nz = dirZ / len;
-    const count = isRpg ? 3 : 2;
+    // Count current opaque smoke puffs so muzzle powder cloud NEVER breaches MAX_SMOKE_PARTICLES (96)
+    let curSmoke = 0;
+    for (let k = 0; k < this._particles.length; k++) {
+      const pt = this._particles[k];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
+    }
+    const maxAllowed = Math.max(0, MAX_SMOKE_PARTICLES - 6 - curSmoke);
+    const count = Math.min(isRpg ? 4 : 3, maxAllowed);
+    // Warm flash-illuminated powder bloom right at barrel muzzle (180-240ms additive, does not consume smoke cap!)
+    this._pushParticle({
+      x: x + nx * 0.10,
+      y: y + ny * 0.10 + 0.02,
+      z: z + nz * 0.10,
+      vx: nx * 0.36,
+      vy: 0.16,
+      vz: nz * 0.36,
+      drag: 3.8,
+      grav: -0.05,
+      age: 0,
+      life: isRpg ? 0.24 : 0.19,
+      size0: isRpg ? 0.22 : 0.16,
+      size1: isRpg ? 0.56 : 0.40,
+      rot: this._rnd() * 6.28,
+      vrot: (this._rnd() - 0.5) * 1.4,
+      quad: 1,
+      additive: true,
+      ribbon: false,
+      r0: 0.98, g0: 0.78, b0: 0.48,
+      r1: 0.45, g1: 0.38, b1: 0.32,
+      a0: isRpg ? 0.38 : 0.30,
+      a1: 0.0
+    });
     for (let i = 0; i < count; i++) {
-      const lead = (isRpg ? 0.14 : 0.08) + i * (isRpg ? 0.12 : 0.07);
+      const lead = (isRpg ? 0.12 : 0.07) + i * (isRpg ? 0.11 : 0.065);
       this._pushParticle({
-        x: x + nx * lead + (this._rnd() - 0.5) * 0.05,
-        y: y + ny * lead + 0.02 + i * 0.02,
-        z: z + nz * lead + (this._rnd() - 0.5) * 0.05,
-        vx: nx * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
-        vy: (isRpg ? 0.34 : 0.24) + this._rnd() * 0.16,
-        vz: nz * (isRpg ? 0.65 : 0.42) + (this._rnd() - 0.5) * 0.18,
-        drag: 2.8,
-        grav: -0.14,
+        x: x + nx * lead + (this._rnd() - 0.5) * 0.045,
+        y: y + ny * lead + 0.02 + i * 0.018,
+        z: z + nz * lead + (this._rnd() - 0.5) * 0.045,
+        vx: nx * (isRpg ? 0.62 : 0.48) + (this._rnd() - 0.5) * 0.16,
+        vy: (isRpg ? 0.32 : 0.26) + this._rnd() * 0.14,
+        vz: nz * (isRpg ? 0.62 : 0.48) + (this._rnd() - 0.5) * 0.16,
+        drag: 3.1,
+        grav: -0.15,
         age: 0,
-        life: (isRpg ? 0.62 : 0.44) + this._rnd() * (isRpg ? 0.30 : 0.22),
-        size0: isRpg ? 0.13 : 0.085,
-        size1: isRpg ? 0.52 : 0.32,
+        life: (isRpg ? 0.58 : 0.42) + this._rnd() * (isRpg ? 0.26 : 0.18),
+        size0: isRpg ? 0.15 : 0.105,
+        size1: isRpg ? 0.56 : 0.38,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 1.8,
+        vrot: (this._rnd() - 0.5) * 1.9,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: isRpg ? 0.68 : 0.64,
-        g0: isRpg ? 0.68 : 0.66,
-        b0: isRpg ? 0.70 : 0.72,
-        r1: 0.36,
-        g1: 0.38,
-        b1: 0.42,
-        a0: isRpg ? 0.40 : 0.30,
+        // Bright flash-lit light powder grey-ivory at birth -> cools rapidly to pale cordite mist
+        r0: 0.88,
+        g0: 0.84,
+        b0: 0.76,
+        r1: 0.44,
+        g1: 0.47,
+        b1: 0.52,
+        a0: isRpg ? 0.50 : 0.44,
         a1: 0.0
       });
     }
+  }
+
+  /**
+   * Thin rising colored tactical signal smoke column (crimson / amber) for key mission objectives/drops.
+   * Strictly respects MAX_SMOKE_PARTICLES = 96 cap (0 GC allocations!).
+   */
+  spawnSignalSmokePuff(x, y, z, r = 0.92, g = 0.22, b = 0.18) {
+    let curSmoke = 0;
+    for (let k = 0; k < this._particles.length; k++) {
+      const pt = this._particles[k];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
+    }
+    if (curSmoke >= MAX_SMOKE_PARTICLES - 12) return false;
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.08,
+      y: y + 0.14,
+      z: z + (this._rnd() - 0.5) * 0.08,
+      vx: 0.12 + (this._rnd() - 0.5) * 0.08,
+      vy: 1.18 + this._rnd() * 0.26,
+      vz: 0.06 + (this._rnd() - 0.5) * 0.08,
+      drag: 0.42,
+      grav: -0.06,
+      age: 0,
+      life: 2.35 + this._rnd() * 0.65,
+      size0: 0.16,
+      size1: 0.62,
+      rot: this._rnd() * 6.28,
+      vrot: (this._rnd() - 0.5) * 1.1,
+      quad: 0,
+      additive: false,
+      ribbon: false,
+      r0: r,
+      g0: g,
+      b0: b,
+      r1: r * 0.62 + 0.14,
+      g1: g * 0.62 + 0.14,
+      b1: b * 0.62 + 0.16,
+      a0: 0.52,
+      a1: 0.0
+    });
+    return true;
   }
 
   spawnMuzzleFlash(x, y, z, dirX, dirY, dirZ, heavy = true, hullX = NaN, hullY = NaN, hullZ = NaN) {
