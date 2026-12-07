@@ -4757,7 +4757,24 @@ export class Renderer {
    * @returns {boolean}
    */
   hasActiveAnimations() {
-    return this.animations.some((a) => a && a.blocking && (a.elapsed || 0) < (a.duration || 0));
+    const list = this.animations;
+    if (!Array.isArray(list) || list.length === 0) return false;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let anyBlocking = false;
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a || !a.blocking) continue;
+      const dur = Math.max(0, Number(a.duration) || 0);
+      const elapsed = Number(a.elapsed) || 0;
+      if (a._watchStartMs == null) a._watchStartMs = nowMs;
+      // Hard 2.2s wall-clock watchdog so no lingering blocking VFX can ever freeze player input
+      if (elapsed >= dur || (nowMs - a._watchStartMs) > 2200) {
+        a.blocking = false;
+        continue;
+      }
+      anyBlocking = true;
+    }
+    return anyBlocking;
   }
 
   /**
