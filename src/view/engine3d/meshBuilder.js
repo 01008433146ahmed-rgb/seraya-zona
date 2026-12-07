@@ -1196,7 +1196,7 @@ export class MeshBuilder3D {
       const sx = isBrick ? (0.042 + rnd() * 0.042) : isShard ? (0.056 + rnd() * 0.048) : (0.030 + rnd() * 0.044);
       const sy = isShard ? (0.011 + rnd() * 0.012) : (0.015 + rnd() * 0.022);
       const sz = isBrick ? (0.028 + rnd() * 0.024) : isShard ? (0.036 + rnd() * 0.034) : (0.026 + rnd() * 0.038);
-      this.addBox(px, py + sy * 0.5 + 0.018, pz, sx, sy, sz, col, {
+      this.addBox(px, py + sy * 0.42, pz, sx, sy, sz, col, {
         rotY: rnd() * Math.PI,
         rotX: (rnd() - 0.5) * 0.22,
         rotZ: (rnd() - 0.5) * 0.22,
