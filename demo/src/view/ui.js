@@ -2992,7 +2992,7 @@ export class UIManager {
     if (endBtn) {
       endBtn.textContent = t(lang, begOn ? 'simple.end_turn' : 'hud.end_turn');
       endBtn.disabled = !isPlayerTurn;
-      endBtn.classList.toggle('hidden', conveyor5Active);
+      endBtn.classList.toggle('hidden', conveyor5Active && state.scenarioId !== 'bakhmut_polygon');
       endBtn.classList.toggle('end-turn-ready', pulseEndTurn);
       endBtn.classList.toggle('end-turn-ready-pulse', pulseEndTurn);
       const allDonePulse = isPlayerTurn && !conveyor5Active && allDoneReady;
@@ -4883,9 +4883,9 @@ export class UIManager {
             const pDef = getUnitType(pu.typeId);
             return pDef && !pDef.staticObj && !pu.critWounded && pu.embarkedInId == null && (pu.ap || 0) > 0;
           }).length;
-          const effReadyCount = liveMobileReady === 0 ? 0 : readySquadCount;
+          const effReadyCount = liveMobileReady === 0 ? 0 : Math.max(readySquadCount, liveMobileReady);
           const isCleanupMode = effReadyCount <= 0 && cleanupSquadCount > 0 && liveMobileReady > 0;
-          const canCycle = liveMobileReady > 0 && (effReadyCount > 0 || cleanupSquadCount > 0);
+          const canCycle = liveMobileReady > 0;
           nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled is-disabled' : ''}`;
           nextBtn.disabled = !canCycle;
           const nextLbl = isCleanupMode
@@ -5458,6 +5458,7 @@ export class UIManager {
       dock.classList.add('hidden');
       dock.innerHTML = '';
       this._lastDockRenderKey = '';
+      this._lastBlSig = '';
       const bl = this._el('squad-corner-bl');
       if (bl) {
         bl.classList.add('hidden');
@@ -6030,81 +6031,86 @@ export class UIManager {
     }
 
     // Bottom-Left Corner Module (#squad-corner-bl): thin HP bar + high-contrast segmented AP counter + «Оборона» + «След. отряд (Tab)»
+    // Decoupled signature (`_lastBlSig`) so hover/delta churn in #assault-weapon-dock NEVER destroys #btn-squad-dock-next mid-click!
     const curDef = getUnitType(u.typeId);
     const bl = this._el('squad-corner-bl');
     if (bl) {
-      bl.classList.remove('hidden');
-      bl.innerHTML = '';
-      const hpPct = Math.max(0, Math.min(100, Math.round((curHpVal / curMaxHpVal) * 100)));
-      const hpTone = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
-      const unitTitle = curDef?.nameKey ? t(lang, curDef.nameKey) : u.typeId;
-      const apShortLbl = t(lang, 'squad_hud.ap_short');
-      const apSegTotal = Math.max(1, curMaxApVal <= 8 ? curMaxApVal : 8);
-      const apSegFilled = curMaxApVal <= 8
-        ? Math.max(0, Math.min(apSegTotal, curApVal))
-        : Math.max(0, Math.min(apSegTotal, Math.round((curApVal / Math.max(1, curMaxApVal)) * apSegTotal)));
-      let apSegHtml = '';
-      for (let si = 0; si < apSegTotal; si++) {
-        apSegHtml += `<span class="sq-bl-ap-seg${si < apSegFilled ? ' is-filled' : ' is-empty'}"></span>`;
-      }
-
-      const meta = document.createElement('div');
-      meta.className = 'sq-bl-meta';
-      meta.innerHTML =
-        `<div class="sq-bl-head">` +
-          `<span class="sq-bl-name">${unitTitle}</span>` +
-          (isAlreadyDefending ? `<span class="sq-bl-tag">${t(lang, 'squad_dock.defend_active')}</span>` : '') +
-        `</div>` +
-        `<div class="sq-bl-bar-row">` +
-          `${ASSAULT_SVG.hpIco}` +
-          `<div id="squad-corner-hp-bar" class="sq-bl-track"><div id="squad-corner-hp-fill" class="sq-bl-fill sq-bl-fill-hp${hpTone}" style="width:${hpPct}%"></div></div>` +
-          `<span class="sq-bl-bar-val">${curHpVal}/${curMaxHpVal}</span>` +
-        `</div>` +
-        `<div class="sq-bl-ap-block${curApVal <= 0 ? ' is-empty' : ''}">` +
-          `<div class="sq-bl-ap-head">` +
-            `${ASSAULT_SVG.apIco}` +
-            `<strong id="squad-corner-ap-count" class="sq-bl-ap-count${curApVal <= 0 ? ' is-empty' : ''}">${curApVal} / ${curMaxApVal} ${apShortLbl}</strong>` +
-          `</div>` +
-          `<div id="squad-corner-ap-bar" class="sq-bl-ap-segs" data-ap="${curApVal}" data-ap-max="${curMaxApVal}" aria-label="${curApVal} / ${curMaxApVal} ${apShortLbl}">${apSegHtml}</div>` +
-        `</div>`;
-      bl.appendChild(meta);
-
-      const blActions = document.createElement('div');
-      blActions.className = 'sq-bl-actions';
-
-      const canDefendNow = Boolean(!curDef?.staticObj && (isAlreadyDefending || curApVal > 0));
-      const defBtn = document.createElement('button');
-      defBtn.type = 'button';
-      defBtn.id = 'btn-squad-dock-defend';
-      defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
-      defBtn.disabled = !canDefendNow;
-      defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
-      defBtn.setAttribute('title', t(lang, isAlreadyDefending ? 'squad_dock.defend_cancel_tip' : 'squad_dock.defend_tip'));
-      defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
-      defBtn.addEventListener('click', () => {
-        defBtn.blur();
-        this.noteSquadHudActivity();
-        this.handlers.onUiClick?.();
-        this.handlers.onSquadDockDefend?.();
-      });
-      blActions.appendChild(defBtn);
-
       const nextDisabled = Boolean(allSquadsSpent || !hasOtherReadySquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
-      const nextBtn = document.createElement('button');
-      nextBtn.type = 'button';
-      nextBtn.id = 'btn-squad-dock-next';
-      nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad && !nextDisabled ? ' is-ready-next' : ''}${nextDisabled ? ' is-disabled' : ''}`;
-      nextBtn.disabled = nextDisabled;
-      nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
-      nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
-      nextBtn.addEventListener('click', () => {
-        nextBtn.blur();
-        this.noteSquadHudActivity();
-        this.handlers.onUiClick?.();
-        this.handlers.onSquadDockNextSquad?.();
-      });
-      blActions.appendChild(nextBtn);
-      bl.appendChild(blActions);
+      const canDefendNow = Boolean(!curDef?.staticObj && (isAlreadyDefending || curApVal > 0));
+      const blSig = `${lang}|${u.uid}|${u.typeId}|${curHpVal}/${curMaxHpVal}|${curApVal}/${curMaxApVal}|${isAlreadyDefending ? 1 : 0}|${canDefendNow ? 1 : 0}|${nextDisabled ? 1 : 0}|${highlightNextSquad ? 1 : 0}`;
+      bl.classList.remove('hidden');
+      if (blSig !== this._lastBlSig || bl.childNodes.length === 0) {
+        this._lastBlSig = blSig;
+        bl.innerHTML = '';
+        const hpPct = Math.max(0, Math.min(100, Math.round((curHpVal / curMaxHpVal) * 100)));
+        const hpTone = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
+        const unitTitle = curDef?.nameKey ? t(lang, curDef.nameKey) : u.typeId;
+        const apShortLbl = t(lang, 'squad_hud.ap_short');
+        const apSegTotal = Math.max(1, curMaxApVal <= 8 ? curMaxApVal : 8);
+        const apSegFilled = curMaxApVal <= 8
+          ? Math.max(0, Math.min(apSegTotal, curApVal))
+          : Math.max(0, Math.min(apSegTotal, Math.round((curApVal / Math.max(1, curMaxApVal)) * apSegTotal)));
+        let apSegHtml = '';
+        for (let si = 0; si < apSegTotal; si++) {
+          apSegHtml += `<span class="sq-bl-ap-seg${si < apSegFilled ? ' is-filled' : ' is-empty'}"></span>`;
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'sq-bl-meta';
+        meta.innerHTML =
+          `<div class="sq-bl-head">` +
+            `<span class="sq-bl-name">${unitTitle}</span>` +
+            (isAlreadyDefending ? `<span class="sq-bl-tag">${t(lang, 'squad_dock.defend_active')}</span>` : '') +
+          `</div>` +
+          `<div class="sq-bl-bar-row">` +
+            `${ASSAULT_SVG.hpIco}` +
+            `<div id="squad-corner-hp-bar" class="sq-bl-track"><div id="squad-corner-hp-fill" class="sq-bl-fill sq-bl-fill-hp${hpTone}" style="width:${hpPct}%"></div></div>` +
+            `<span class="sq-bl-bar-val">${curHpVal}/${curMaxHpVal}</span>` +
+          `</div>` +
+          `<div class="sq-bl-ap-block${curApVal <= 0 ? ' is-empty' : ''}">` +
+            `<div class="sq-bl-ap-head">` +
+              `${ASSAULT_SVG.apIco}` +
+              `<strong id="squad-corner-ap-count" class="sq-bl-ap-count${curApVal <= 0 ? ' is-empty' : ''}">${curApVal} / ${curMaxApVal} ${apShortLbl}</strong>` +
+            `</div>` +
+            `<div id="squad-corner-ap-bar" class="sq-bl-ap-segs" data-ap="${curApVal}" data-ap-max="${curMaxApVal}" aria-label="${curApVal} / ${curMaxApVal} ${apShortLbl}">${apSegHtml}</div>` +
+          `</div>`;
+        bl.appendChild(meta);
+
+        const blActions = document.createElement('div');
+        blActions.className = 'sq-bl-actions';
+
+        const defBtn = document.createElement('button');
+        defBtn.type = 'button';
+        defBtn.id = 'btn-squad-dock-defend';
+        defBtn.className = `ass-dock-cmd-btn ass-cmd-defend${isAlreadyDefending ? ' is-active' : ''}`;
+        defBtn.disabled = !canDefendNow;
+        defBtn.setAttribute('aria-pressed', isAlreadyDefending ? 'true' : 'false');
+        defBtn.setAttribute('title', t(lang, isAlreadyDefending ? 'squad_dock.defend_cancel_tip' : 'squad_dock.defend_tip'));
+        defBtn.innerHTML = `${ASSAULT_SVG.defend}<span>${t(lang, isAlreadyDefending ? 'squad_dock.defend_active' : 'squad_dock.defend')}</span>`;
+        defBtn.addEventListener('click', () => {
+          defBtn.blur();
+          this.noteSquadHudActivity();
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadDockDefend?.();
+        });
+        blActions.appendChild(defBtn);
+
+        const nextBtn = document.createElement('button');
+        nextBtn.type = 'button';
+        nextBtn.id = 'btn-squad-dock-next';
+        nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad && !nextDisabled ? ' is-ready-next' : ''}${nextDisabled ? ' is-disabled' : ''}`;
+        nextBtn.disabled = nextDisabled;
+        nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
+        nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
+        nextBtn.addEventListener('click', () => {
+          nextBtn.blur();
+          this.noteSquadHudActivity();
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadDockNextSquad?.();
+        });
+        blActions.appendChild(nextBtn);
+        bl.appendChild(blActions);
+      }
     }
 
     // Bottom-Right Corner Utility Footer inside #assault-weapon-dock: discrete 90° orbit (⟲/◎/⟳) + «Конец хода»
@@ -6276,17 +6282,32 @@ export class UIManager {
     const estListH = shown.length * 34 + Math.max(0, shown.length - 1) * 4;
     const maxSafeBottom = Math.max(170, winH - estListH - 58);
     const bottomPx = Math.min(dockH + 20, maxSafeBottom);
-    const sig = `${lang}|${activeUnit.uid}|${bottomPx}|` + shown.map(({ u: a, dist }) => {
+    // Attach single persistent delegated click handler on #squad-ally-list so DOM refreshes NEVER swallow a click!
+    if (!wrap._allyDelegatedBound) {
+      wrap._allyDelegatedBound = true;
+      wrap.addEventListener('click', (ev) => {
+        const row = ev.target?.closest?.('.sq-ally-row');
+        if (!row) return;
+        const uidVal = Number(row.dataset.allyUid);
+        if (!Number.isFinite(uidVal)) return;
+        row.blur?.();
+        this.noteSquadHudActivity();
+        this.handlers.onUiClick?.();
+        this.handlers.onSelectUnit?.(uidVal, { forceCenter: true });
+      });
+    }
+    // Exclude bottomPx jitter from innerHTML rebuild signature — adjust style.bottom directly in-place!
+    const sig = `${lang}|${activeUnit.uid}|` + shown.map(({ u: a, dist }) => {
       const aDefFlag = Boolean(uiState.heldUnitIds?.has?.(a.uid) || (a.entrenched && (a.ap || 0) <= 0));
       return `${a.uid}:${a.hp}/${a.maxHp}:${a.ap || 0}:${aDefFlag ? 1 : 0}:${a.bleeding ? 1 : 0}:${Math.round(dist * 10)}:${a.x},${a.y}`;
     }).join(',');
     this._squadAllyUnitId = activeUnit.uid;
+    wrap.style.bottom = `${bottomPx}px`;
     if (sig === this._lastSquadAllySig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
       return;
     }
     this._lastSquadAllySig = sig;
     wrap.classList.remove('hidden');
-    wrap.style.bottom = `${bottomPx}px`;
     wrap.innerHTML = '';
     this._squadAllyArrowRefs = [];
 
@@ -6322,12 +6343,6 @@ export class UIManager {
           `</span>` +
         `</span>` +
         `<span class="sq-ally-ap${isDef ? ' is-def' : apVal <= 0 ? ' is-empty' : ''}">${apVal}</span>`;
-      btn.addEventListener('click', () => {
-        btn.blur();
-        this.noteSquadHudActivity();
-        this.handlers.onUiClick?.();
-        this.handlers.onSelectUnit?.(ally.uid, { forceCenter: true });
-      });
       wrap.appendChild(btn);
       const arrowEl = btn.querySelector('.sq-ally-arrow');
       if (arrowEl) {
