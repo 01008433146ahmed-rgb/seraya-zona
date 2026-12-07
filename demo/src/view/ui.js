@@ -5605,7 +5605,8 @@ export class UIManager {
         kb.type = 'button';
         kb.id = 'btn-ass-weapon-knife';
         const kRecCls = recSlotId === 'btn-ass-weapon-knife' ? ' is-recommended' : '';
-        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}${kRecCls}`;
+        const kActCls = uiState.assaultWeaponMode === 'knife' ? ' is-active' : '';
+        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}${kActCls}${kRecCls}`;
         kb.dataset.slotNum = '4';
         kb.dataset.avail = knifeAvail;
         kb.dataset.ammo = '∞';
@@ -5908,7 +5909,8 @@ export class UIManager {
         const kb = document.createElement('button');
         kb.type = 'button';
         kb.id = 'btn-ass-weapon-knife';
-        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}`;
+        const kActClsInf = uiState.assaultWeaponMode === 'knife' ? ' is-active' : '';
+        kb.className = `ass-pubg-card ass-pubg-slot ass-wbtn-knife${knifeAvail === 'no_ap' ? ' is-no-ap' : ' is-ready'}${kActClsInf}`;
         kb.dataset.slotNum = '4';
         kb.dataset.avail = knifeAvail;
         kb.disabled = uAp <= 0;

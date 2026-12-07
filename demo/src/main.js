@@ -470,7 +470,7 @@ export class GameLoop {
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
       onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
-      onAssaultKnifeCut: () => this.executeAssaultKnifeCut(),
+      onAssaultKnifeCut: () => this.armAssaultKnifeMode(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
       onToggleAssaultSpotter: () => this.toggleAssaultSpotter(),
       onToggleDockFlare: () => this.toggleDockUtilityMode('flare'),
@@ -526,7 +526,7 @@ export class GameLoop {
         this.uiState.altHeld = false;
         if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
       }
-      if (e.code === 'KeyQ' || e.code === 'KeyE') {
+      if (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         this.renderer?.setSquadCamOrbitHold?.(0);
       }
     });
@@ -3058,7 +3058,7 @@ export class GameLoop {
    * Strictly presentation/controller layer (zero edits to src/core/).
    */
   setAssaultWeaponMode(mode, opts = {}) {
-    const valid = mode === 'grenade' || mode === 'rpg' ? mode : 'mg';
+    const valid = mode === 'grenade' || mode === 'rpg' || mode === 'knife' ? mode : 'mg';
     this.uiState.assaultWeaponMode = valid;
     this._clearRecommendedWeaponSlot();
     if (!opts?.silent) {
@@ -3080,6 +3080,42 @@ export class GameLoop {
   }
 
   /**
+   * Explicitly arm close-quarters Knife mode from the weapon dock or hotkey [4].
+   * NEVER auto-triggers on movement or proximity — player must arm Knife AND click the target!
+   */
+  armAssaultKnifeMode() {
+    const s = this.state;
+    if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return false;
+    const su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player' || (su.typeId !== 'ass' && su.typeId !== 'inf')) return false;
+    const lang = s.lang || this.ui?.lang || 'ru';
+    const adjFpv = this.findAdjacentEnemyFpvFiber(s, su);
+    if (!adjFpv || (su.ap || 0) <= 0) {
+      soundEngine.playWeaponSwap?.('knife');
+      if (this.isSquadCamActive()) this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, 'knife');
+      const hasNearArmor = (s.units || []).some(
+        (eu) => eu && eu.alive && eu.team !== su.team &&
+          Math.max(Math.abs(eu.x - su.x), Math.abs(eu.y - su.y)) <= 3 &&
+          (eu.typeId === 'tnk' || eu.typeId === 'apc' || eu.typeId === 'ifv' || (getUnitType(eu.typeId)?.armor || 0) >= 20)
+      );
+      this.ui.showClickFeedback(
+        null,
+        null,
+        t(lang, 'weapon_hint.knife_only_fpv_t'),
+        t(lang, 'weapon_hint.knife_only_fpv_a'),
+        'info'
+      );
+      this._recommendWeaponSlot(
+        su.typeId === 'inf' ? 'btn-class-slot-inf_fire' : (hasNearArmor ? 'btn-ass-weapon-rpg' : 'btn-ass-weapon-mg'),
+        1500
+      );
+      return false;
+    }
+    this.setAssaultWeaponMode('knife');
+    return true;
+  }
+
+  /**
    * Execute a context-aware Dota/Lineage 74×74 slot (1-4) for Infantry, Tank, APC/IFV, MANPADS, or FPV in SquadCam.
    */
   triggerSquadClassSlot(slotNum, explicitActionId = null, explicitSlotId = null) {
@@ -3092,45 +3128,13 @@ export class GameLoop {
       if (slotNum === 2) { this.setAssaultWeaponMode('grenade'); return true; }
       if (slotNum === 3) { this.setAssaultWeaponMode('rpg'); return true; }
       if (slotNum === 4) {
-        const res = this.executeAssaultKnifeCut();
-        if (!res?.ok && res?.reason === 'no_fpv_fiber') {
-          const lang = s.lang || this.ui?.lang || 'ru';
-          soundEngine.playWeaponSwap?.('knife');
-          if (this.isSquadCamActive()) this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, 'knife');
-          const hasNearArmor = (s.units || []).some(
-            (eu) => eu && eu.alive && eu.team !== su.team &&
-              Math.max(Math.abs(eu.x - su.x), Math.abs(eu.y - su.y)) <= 3 &&
-              (eu.typeId === 'tnk' || eu.typeId === 'apc' || eu.typeId === 'ifv' || (getUnitType(eu.typeId)?.armor || 0) >= 20)
-          );
-          this.ui.showClickFeedback(
-            null,
-            null,
-            t(lang, 'weapon_hint.knife_only_fpv_t'),
-            t(lang, 'weapon_hint.knife_only_fpv_a'),
-            'info'
-          );
-          this._recommendWeaponSlot(hasNearArmor ? 'btn-ass-weapon-rpg' : 'btn-ass-weapon-mg', 1500);
-        }
+        this.armAssaultKnifeMode();
         return true;
       }
       return false;
     }
     if (su.typeId === 'inf' && slotNum === 4) {
-      if (this.findAdjacentEnemyFpvFiber(s, su)) {
-        this.executeAssaultKnifeCut();
-        return true;
-      }
-      const lang = s.lang || this.ui?.lang || 'ru';
-      soundEngine.playWeaponSwap?.('knife');
-      if (this.isSquadCamActive()) this.renderer?.triggerWeaponSwapAnim3D?.(su.uid, 'knife');
-      this.ui.showClickFeedback(
-        null,
-        null,
-        t(lang, 'weapon_hint.knife_only_fpv_t'),
-        t(lang, 'weapon_hint.knife_only_fpv_a'),
-        'info'
-      );
-      this._recommendWeaponSlot('btn-class-slot-inf_fire', 1500);
+      this.armAssaultKnifeMode();
       return true;
     }
     let actionId = explicitActionId;
@@ -3373,6 +3377,7 @@ export class GameLoop {
     if (hasAlivePlayerSel) {
       this.uiState.inLabyrinthQuarter = false;
       if (this.isSquadCamActive()) {
+        this.renderer?.renderer3d?.retargetSavedOverviewOnTile?.(s, su.x, su.y);
         this.exitSquadCam(false, { silent: Boolean(opts.silent) });
       } else {
         soundEngine.setLabyrinthAmbient(false, false);
@@ -3394,14 +3399,30 @@ export class GameLoop {
     ) || null;
   }
 
-  executeAssaultKnifeCut(uid = null) {
+  executeAssaultKnifeCut(uid = null, targetX = null, targetY = null) {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
     const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
     if (!u || !u.alive || u.team !== 'player' || (u.typeId !== 'ass' && u.typeId !== 'inf')) return { ok: false };
     if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
-    const tgt = this.findAdjacentEnemyFpvFiber(s, u);
+    let tgt = null;
+    if (targetX != null && targetY != null) {
+      const clicked = getUnitAt(s, targetX, targetY);
+      if (
+        clicked &&
+        clicked.alive &&
+        clicked.embarkedInId == null &&
+        clicked.team === 'enemy' &&
+        clicked.typeId === 'fpv_fiber' &&
+        Math.max(Math.abs(clicked.x - u.x), Math.abs(clicked.y - u.y)) <= 1
+      ) {
+        tgt = clicked;
+      }
+    } else {
+      tgt = this.findAdjacentEnemyFpvFiber(s, u);
+    }
     if (!tgt) return { ok: false, reason: 'no_fpv_fiber' };
+    this.uiState.assaultWeaponMode = 'mg';
 
     const lang = s.lang || this.ui?.lang || 'ru';
     if (this.isSquadCamActive()) this.renderer?.resetSquadCamOrbit?.();
@@ -5701,8 +5722,17 @@ export class GameLoop {
       this._applyUnitCameraDistance(unit);
       return;
     }
-    const moves = MapEngine.getReachableTiles(this.state, unit) || [];
-    this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+    const directExactCenter = Boolean(
+      opts?.forceCenter &&
+      !opts?.softFocus &&
+      (!Array.isArray(extraTiles) || extraTiles.length === 0)
+    );
+    if (directExactCenter) {
+      this.renderer?.centerOn?.(this.state, unit.x, unit.y, immediate);
+    } else {
+      const moves = MapEngine.getReachableTiles(this.state, unit) || [];
+      this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+    }
     // Strictly preserve commander camera height/zoom in manual 3D (never zoom in tightly on step or Tab!)
     if (cam3d && !immediate && !opts?.allowZoom) {
       if (Number.isFinite(lockedDist)) {
@@ -6039,7 +6069,6 @@ export class GameLoop {
     this._recomputeHighlights();
     if (u && !opts?.noCamera && !this.isSquadCamActive()) {
       if (opts?.forceCenter) {
-        this.renderer?.centerOn?.(this.state, u.x, u.y, false);
         this.panToUnitWithRadius(u, [], false, { forceCenter: true });
       } else {
         this.panToUnitWithRadius(u, [], false);
@@ -9152,15 +9181,18 @@ export class GameLoop {
       const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
       soundEngine.playUiClick({ softUav: isUavSelect });
       this._recomputeHighlights();
-      if (!isStrictOutOfTact) {
-        this.panToUnitWithRadius(clickedUnit, [], false);
+      if (!isStrictOutOfTact && !this.isSquadCamActive()) {
+        this.panToUnitWithRadius(clickedUnit, [], false, { forceCenter: true });
         this._applyUnitCameraDistance(clickedUnit);
       }
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
-      if (this.uiState.immersionCamMode) {
+      if (isBakhmutPolygonScenario(s)) {
+        this._syncPolygonLabyrinthCamera();
+      } else if (this.uiState.immersionCamMode) {
         this._syncImmersionCameraForContext();
       } else if (this.isSquadCamActive()) {
+        this.renderer?.enterSquadCam?.(s, clickedUnit.uid, this.uiState);
         this._evaluateSquadCamRadioDispatch();
       }
       if (!isStrictOutOfTact) {
@@ -9215,6 +9247,23 @@ export class GameLoop {
     // 3.9. Unarmed Recon Drone (`rec` / `uav`) clicking a visible enemy: NEVER show combat range error!
     if (targetEnemy && targetVisible && isUnarmedReconScout(su)) {
       if (this._handleReconDroneEnemyClick(su, targetEnemy, screenX, screenY)) return;
+    }
+
+    // 3.95. Explicit manual Knife / Fiber-Optic Cut (armed via dock button [4] + explicit click on adjacent target, works even at 0 ammo!)
+    if (targetEnemy && this.uiState.assaultWeaponMode === 'knife' && (su.typeId === 'ass' || su.typeId === 'inf')) {
+      const knifeRes = this.executeAssaultKnifeCut(su.uid, x, y);
+      if (!knifeRes?.ok) {
+        soundEngine.playAlert('warn');
+        this.ui.showClickFeedback(
+          screenX,
+          screenY,
+          t(lang, 'weapon_hint.knife_only_fpv_t'),
+          t(lang, 'weapon_hint.knife_only_fpv_a'),
+          'info'
+        );
+        this._recommendWeaponSlot(su.typeId === 'inf' ? 'btn-class-slot-inf_fire' : 'btn-ass-weapon-mg', 1500);
+      }
+      return;
     }
 
     // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)
@@ -11914,13 +11963,52 @@ export class GameLoop {
       } else {
         this.centerOnPlayerArmy(false);
       }
-    } else if (e.code === 'KeyW' || e.key === 'w' || e.key === 'ArrowUp') {
+    } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault();
+      if (this.isSquadCamActive() && this.uiState.graphicsMode === '3d') {
+        if (e.code === 'ArrowLeft') {
+          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 8, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(-1);
+        } else if (e.code === 'ArrowRight') {
+          if (!e.repeat) this.renderer?.orbit3D(Math.PI / 8, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(1);
+        } else if (e.shiftKey) {
+          this.renderer?.orbit3D(0, e.code === 'ArrowUp' ? 0.08 : -0.08);
+        } else {
+          // Step tactical cursor forward/backward along SquadCam facing direction for crisp keyboard tile selection!
+          const su = getSelectedUnit(this.state);
+          const scTel = this.renderer?.getSquadCamTelemetry?.();
+          const yawRad = Number.isFinite(scTel?.actualViewYawDeg)
+            ? (scTel.actualViewYawDeg * Math.PI) / 180
+            : (this.renderer?.renderer3d?._squadCam?.curForwardYaw ?? Math.PI * 0.5);
+          const dirSign = e.code === 'ArrowUp' ? 1 : -1;
+          const fx = Math.cos(yawRad) * dirSign;
+          const fy = -Math.sin(yawRad) * dirSign;
+          const stepX = Math.abs(fx) >= Math.abs(fy) ? (fx >= 0 ? 1 : -1) : 0;
+          const stepY = Math.abs(fy) > Math.abs(fx) ? (fy >= 0 ? 1 : -1) : 0;
+          const curHov = this.state.hoverTile;
+          const base = (curHov && su && Math.max(Math.abs(curHov.x - su.x), Math.abs(curHov.y - su.y)) <= 6)
+            ? curHov
+            : (su ? { x: su.x, y: su.y } : { x: Math.floor((this.state.width || 12) / 2), y: Math.floor((this.state.height || 10) / 2) });
+          const nx = Math.max(0, Math.min((this.state.width || 1) - 1, base.x + stepX));
+          const ny = Math.max(0, Math.min((this.state.height || 1) - 1, base.y + stepY));
+          this.state.hoverTile = { x: nx, y: ny };
+          this._updateHoverContext();
+          this.ui.updateHud(this.state, this.uiState);
+        }
+      } else {
+        if (e.code === 'ArrowUp') this.renderer?.panBy(0, -28, this.state);
+        else if (e.code === 'ArrowDown') this.renderer?.panBy(0, 28, this.state);
+        else if (e.code === 'ArrowLeft') this.renderer?.panBy(-28, 0, this.state);
+        else if (e.code === 'ArrowRight') this.renderer?.panBy(28, 0, this.state);
+      }
+    } else if (e.code === 'KeyW' || e.key === 'w') {
       this.renderer?.panBy(0, -28, this.state);
-    } else if (e.code === 'KeyS' || e.key === 's' || e.key === 'ArrowDown') {
+    } else if (e.code === 'KeyS' || e.key === 's') {
       this.renderer?.panBy(0, 28, this.state);
-    } else if (e.code === 'KeyA' || e.key === 'a' || e.key === 'ArrowLeft') {
+    } else if (e.code === 'KeyA' || e.key === 'a') {
       this.renderer?.panBy(-28, 0, this.state);
-    } else if (e.code === 'KeyD' || e.key === 'd' || e.key === 'ArrowRight') {
+    } else if (e.code === 'KeyD' || e.key === 'd') {
       this.renderer?.panBy(28, 0, this.state);
     }
   }
