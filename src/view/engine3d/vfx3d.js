@@ -742,6 +742,158 @@ export class VfxSystem3D {
         a0: 0.56, a1: 0.0
       });
     }
+
+    // 4. Multi-layer impact splash: parabolic dark mud/gravel clods + slow-settling concrete dust + hot shrapnel!
+    this.spawnImpactDebrisSplash(x, y, z, s, heavy);
+  }
+
+  /**
+   * Eject gleaming brass spent shell casings out to the right-rear of a firing MG/rifle receiver (0 GC, 0 new shaders).
+   */
+  spawnEjectedCasing(x, y, z, rightX = 1, rightZ = 0, dirX = 0, dirZ = -1, count = 2) {
+    const rLen = Math.hypot(rightX, rightZ) || 1;
+    const rx = rightX / rLen;
+    const rz = rightZ / rLen;
+    for (let i = 0; i < count; i++) {
+      const sideSpd = 1.25 + this._rnd() * 0.95;
+      const backSpd = 0.22 + this._rnd() * 0.42;
+      this._pushParticle({
+        x: x + rx * 0.08,
+        y: y + 0.02,
+        z: z + rz * 0.08,
+        vx: rx * sideSpd - dirX * backSpd,
+        vy: 1.45 + this._rnd() * 0.75,
+        vz: rz * sideSpd - dirZ * backSpd,
+        drag: 0.45,
+        grav: 9.8,
+        floorY: Math.max(0.02, y - 0.56),
+        age: 0,
+        life: 0.48 + this._rnd() * 0.22,
+        size0: 0.044,
+        size1: 0.036,
+        rot: this._rnd() * 6.28,
+        vrot: (i % 2 === 0 ? 1 : -1) * (11.0 + this._rnd() * 6.0),
+        quad: 3,
+        additive: false,
+        ribbon: false,
+        r0: 0.96, g0: 0.80, b0: 0.32,
+        r1: 0.68, g1: 0.54, b1: 0.22,
+        a0: 0.95, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Multi-layer ballistic impact debris splash strictly from the pre-allocated particle pool (0 GC, 0 new shaders):
+   *  - Parabolic dark mud/soil & asphalt gravel clods arcing under gravity (`quad: 1`)
+   *  - Slow-settling concrete/earth dust cloud strictly respecting MAX_SMOKE_PARTICLES cap (`quad: 0`)
+   *  - High-velocity glowing shrapnel slivers & sharp sparks across the blast zone (`quad: 3`, additive)
+   */
+  spawnImpactDebrisSplash(x, y, z, scale = 1.0, heavy = false) {
+    const s = Math.max(0.65, Math.min(1.85, Number(scale) || 1.0));
+    // 1. Parabolic dark mud/soil & asphalt gravel clods (non-smoke quad=1 -> 0 impact on smoke cap!)
+    const clodCount = heavy ? 11 : 6;
+    for (let i = 0; i < clodCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (1.4 + this._rnd() * (heavy ? 3.4 : 2.1)) * s;
+      const isGravel = (i % 3) === 0;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.14 * s,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.14 * s,
+        vx: Math.cos(ang) * spd,
+        vy: (2.6 + this._rnd() * (heavy ? 3.4 : 2.2)) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 0.62,
+        grav: 11.2,
+        floorY: y + 0.02,
+        age: 0,
+        life: 0.52 + this._rnd() * 0.38,
+        size0: (isGravel ? 0.085 : 0.115) * s,
+        size1: (isGravel ? 0.065 : 0.095) * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 12.0,
+        quad: 1,
+        additive: false,
+        ribbon: false,
+        r0: isGravel ? 0.25 : 0.16,
+        g0: isGravel ? 0.24 : 0.13,
+        b0: isGravel ? 0.23 : 0.10,
+        r1: isGravel ? 0.18 : 0.11,
+        g1: isGravel ? 0.17 : 0.09,
+        b1: isGravel ? 0.16 : 0.07,
+        a0: 0.94,
+        a1: 0.0
+      });
+    }
+
+    // 2. Dense slow-settling concrete/earth dust cloud (strictly capped below MAX_SMOKE_PARTICLES!)
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const ep = this._particles[i];
+      if (ep && ep.quad === 0 && !ep.additive) curSmoke++;
+    }
+    const dustSlots = Math.min(heavy ? 4 : 2, Math.max(0, MAX_SMOKE_PARTICLES - 12 - curSmoke));
+    for (let i = 0; i < dustSlots; i++) {
+      const ang = (i / Math.max(1, dustSlots)) * Math.PI * 2 + this._rnd() * 0.6;
+      const spd = (0.7 + this._rnd() * 1.1) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.20 * s,
+        y: y + 0.14,
+        z: z + Math.sin(ang) * 0.20 * s,
+        vx: Math.cos(ang) * spd,
+        vy: (0.75 + this._rnd() * 0.65) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 2.2,
+        grav: 0.34, // gently settles downward onto the street/soil
+        floorY: y + 0.06,
+        age: 0,
+        life: 0.85 + this._rnd() * 0.45,
+        size0: 0.34 * s,
+        size1: (heavy ? 1.24 : 0.86) * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.58, g0: 0.54, b0: 0.48,
+        r1: 0.32, g1: 0.30, b1: 0.28,
+        a0: heavy ? 0.56 : 0.44,
+        a1: 0.0
+      });
+    }
+
+    // 3. Bright sharp flying shrapnel & short blast sparks
+    const shrapCount = heavy ? 12 : 5;
+    for (let i = 0; i < shrapCount; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = (4.4 + this._rnd() * (heavy ? 4.2 : 2.6)) * s;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.10 * s,
+        y: y + 0.16 + this._rnd() * 0.22 * s,
+        z: z + Math.sin(ang) * 0.10 * s,
+        vx: Math.cos(ang) * spd,
+        vy: (1.5 + this._rnd() * 2.8) * s,
+        vz: Math.sin(ang) * spd,
+        drag: 1.55,
+        grav: 9.2,
+        floorY: y + 0.02,
+        age: 0,
+        life: 0.18 + this._rnd() * 0.16,
+        size0: (0.095 + this._rnd() * 0.055) * s,
+        size1: 0.026 * s,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.075,
+        r0: 1.0, g0: 0.95, b0: 0.68,
+        r1: 1.0, g1: 0.40, b1: 0.06,
+        a0: 0.98,
+        a1: 0.0
+      });
+    }
   }
 
   /**
@@ -899,7 +1051,8 @@ export class VfxSystem3D {
       });
     }
 
-    // 4. Ejected dark soil/mud dirt fountain clods arcing up & slamming down
+    // 4. Multi-layer ejected dark soil/mud dirt fountain clods, settling concrete dust & flying shrapnel!
+    this.spawnImpactDebrisSplash(x, y, z, s, true);
     const dirtCount = turretCookoff ? 10 : 7;
     for (let i = 0; i < dirtCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
@@ -1599,6 +1752,64 @@ export class VfxSystem3D {
         g1: 0.52,
         b1: 0.50,
         a0: 0.50,
+        a1: 0.0
+      });
+    }
+    // Incandescent high-velocity rear backblast sparks & kicked-up gravel behind the launcher tube (0 smoke-cap hit!)
+    for (let k = 0; k < 10; k++) {
+      const coneSpread = (this._rnd() - 0.5) * 0.56;
+      const spd = (4.2 + this._rnd() * 3.6) * s;
+      this._pushParticle({
+        x: x + bnx * (0.12 + this._rnd() * 0.14),
+        y: y + (this._rnd() - 0.5) * 0.10,
+        z: z + bnz * (0.12 + this._rnd() * 0.14),
+        vx: (bnx + rx * coneSpread) * spd,
+        vy: (this._rnd() - 0.35) * 1.6,
+        vz: (bnz + rz * coneSpread) * spd,
+        drag: 1.9,
+        grav: 6.5,
+        floorY: Math.max(0.02, y - 0.72),
+        age: 0,
+        life: 0.18 + this._rnd() * 0.16,
+        size0: 0.085 * s,
+        size1: 0.024 * s,
+        rot: 0,
+        vrot: 0,
+        quad: 3,
+        additive: true,
+        ribbon: true,
+        ribbonLen: 0.08,
+        r0: 1.0, g0: 0.92, b0: 0.56,
+        r1: 1.0, g1: 0.36, b1: 0.05,
+        a0: 0.98,
+        a1: 0.0
+      });
+    }
+    for (let d = 0; d < 4; d++) {
+      const spread = (this._rnd() - 0.5) * 0.85;
+      const spd = (1.6 + this._rnd() * 2.0) * s;
+      this._pushParticle({
+        x: x + bnx * 0.28,
+        y: Math.max(0.05, y - 0.42),
+        z: z + bnz * 0.28,
+        vx: (bnx + rx * spread) * spd,
+        vy: 1.4 + this._rnd() * 1.4,
+        vz: (bnz + rz * spread) * spd,
+        drag: 0.85,
+        grav: 10.5,
+        floorY: Math.max(0.02, y - 0.72),
+        age: 0,
+        life: 0.38 + this._rnd() * 0.24,
+        size0: 0.075 * s,
+        size1: 0.055 * s,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 10.0,
+        quad: 1,
+        additive: false,
+        ribbon: false,
+        r0: 0.22, g0: 0.20, b0: 0.18,
+        r1: 0.15, g1: 0.14, b1: 0.13,
+        a0: 0.88,
         a1: 0.0
       });
     }

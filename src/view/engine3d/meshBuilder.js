@@ -1856,40 +1856,80 @@ export class UnitRig3D {
             rz += 0.06 * brace;
           }
         } else if (sa.kind === 'launch') {
-          // Heavy RPG / MANPADS launch: firm shoulder lock + short axial recoil, rapid settle (no bobblehead sway!)
+          // 3-phase RPG / MANPADS kneeling deployment (520-560ms):
+          // Phase 1 (0..0.34): drop onto one knee & swing tube from back onto right shoulder;
+          // Phase 2 (0.34..0.66): ignition axial kickback & shoulder torque;
+          // Phase 3 (0.66..1.00): weighted recovery back to ready stance (boots planted, 0 anchor drift!)
           if (isActor) {
-            const upBias = sa.upAim ? -0.26 : -0.10;
-            if (p < 0.20) {
-              const u = p / 0.20;
+            const upBias = sa.upAim ? -0.30 : -0.11;
+            if (p < 0.34) {
+              const u = p / 0.34;
               const s = u * u * (3 - 2 * u);
-              tx += 0.026 * s;
-              scY *= 1.0 - 0.04 * s;
+              const slingTwist = Math.sin(u * Math.PI) * -0.38;
+              tx -= 0.038 * s;
+              scY *= 1.0 - 0.21 * s;
+              ry += slingTwist + 0.05 * s;
+              rx -= 0.08 * Math.sin(u * Math.PI);
               rz += upBias * s;
+            } else if (p < 0.66) {
+              const u = (p - 0.34) / 0.32;
+              const kick = Math.sin(Math.min(1, u * 1.85) * Math.PI) * Math.exp(-u * 2.2);
+              const kneelHold = 1.0 - 0.28 * u;
+              tx -= 0.038 * kneelHold + 0.105 * kick;
+              scY *= 1.0 - 0.21 * kneelHold - 0.065 * kick;
+              rx -= 0.095 * kick;
+              ry -= 0.08 * kick;
+              rz += upBias * kneelHold + 0.115 * kick;
             } else {
-              const u = (p - 0.20) / 0.80;
-              const kick = Math.sin(Math.min(1, u * 2.2) * Math.PI) * Math.exp(-u * 2.8);
-              const hold = Math.max(0, 1 - u * 1.4);
-              tx -= 0.064 * kick;
-              scY *= 1.0 - 0.06 * kick;
-              rz += upBias * hold + 0.062 * kick;
+              const u = (p - 0.66) / 0.34;
+              const rec = (1 - u) * (1 - u);
+              tx -= 0.028 * rec;
+              scY *= 1.0 - 0.15 * rec;
+              rz += upBias * 0.72 * rec;
             }
           } else {
-            // Squadmates crouch-brace against backblast with boots planted
+            // Squadmates crouch-brace low & angle away from rear backblast cone (boots planted)
             const duck = Math.sin(p * Math.PI);
-            scY *= 1.0 - 0.13 * duck;
-            rz += 0.085 * duck;
+            const flkSign = ((n.soldierIdx || 0) % 2 === 0) ? -1 : 1;
+            scY *= 1.0 - 0.16 * duck;
+            rz += 0.11 * duck;
+            ry += flkSign * 0.22 * duck;
           }
         } else if (sa.kind === 'burst') {
-          // Tight staccato shoulder-pocket recoil (5-round MG/rifle cadence) with rapid barrel stabilization
-          if (isActor || n.soldierIdx === 0 || n.soldierIdx === 1) {
+          // Alive firing dynamics:
+          // - MG gunner (`sa.isMg && isActor`): drops low onto bipod/cover edge + rapid cyclic barrel/shoulder micro-vibration;
+          // - Riflemen: pronounced shoulder-pocket recoil, rearward torso rock & muzzle climb stabilization!
+          if (sa.isMg && isActor) {
+            const bipodIn = p < 0.16
+              ? (p / 0.16) * (p / 0.16) * (3 - 2 * (p / 0.16))
+              : p < 0.86
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (p - 0.86) / 0.14), 1.8);
+            const fireEnv = p >= 0.12 && p <= 0.90 ? 1.0 : 0.0;
+            const vib = Math.sin(p * Math.PI * 16.0) * fireEnv;
             const pulsePhase = (p * 5.0) % 1.0;
+            const pulseKick = pulsePhase < 0.26
+              ? (pulsePhase / 0.26)
+              : Math.exp(-((pulsePhase - 0.26) / 0.74) * 3.8);
+            tx += 0.062 * bipodIn - (0.030 * pulseKick + 0.014 * Math.abs(vib)) * fireEnv;
+            scY *= 1.0 - 0.155 * bipodIn - 0.016 * Math.abs(vib);
+            rz += 0.145 * bipodIn - (0.028 * pulseKick + 0.018 * vib) * fireEnv;
+            rx += 0.024 * vib * fireEnv;
+            ry -= (0.032 * pulseKick + 0.016 * vib) * fireEnv;
+          } else if (isActor || n.soldierIdx === 0 || n.soldierIdx === 1 || n.soldierIdx === 2) {
+            const stagger = (n.soldierIdx || 0) * 0.08;
+            const pulsePhase = ((p + stagger) * 5.0) % 1.0;
             const pulseKick = pulsePhase < 0.24
               ? (pulsePhase / 0.24)
-              : Math.exp(-((pulsePhase - 0.24) / 0.76) * 3.6);
-            const env = (1 - p * 0.22) * (isActor ? 1.0 : 0.55);
-            const climb = Math.sin(p * Math.PI) * 0.014 * (isActor ? 1.0 : 0.45);
-            tx -= 0.026 * pulseKick * env;
-            rz -= (0.030 * pulseKick * env + climb);
+              : Math.exp(-((pulsePhase - 0.24) / 0.76) * 3.5);
+            const env = (1 - p * 0.18) * (isActor ? 1.0 : 0.72);
+            const rockBack = Math.sin(p * Math.PI) * (isActor ? 0.026 : 0.016);
+            const climb = Math.sin(p * Math.PI) * 0.022 * (isActor ? 1.0 : 0.60);
+            tx -= (0.042 * pulseKick * env + rockBack);
+            scY *= 1.0 - 0.045 * pulseKick * env;
+            rx -= 0.048 * pulseKick * env;
+            ry -= 0.058 * pulseKick * env;
+            rz -= (0.044 * pulseKick * env + climb);
           }
         } else if (sa.kind === 'defend') {
           // Expressive grounded ~460ms «Оборона» drop-into-cover animation: ALL soldiers smoothly drop into
@@ -1964,12 +2004,56 @@ export class UnitRig3D {
             rz += 0.56;
           }
         } else {
-          // Grounded staggered combat foot stance; flex knees lower into braced crouch when behind cover/barricade!
+          // Grounded staggered combat foot stance; dynamically kneels for RPG/MANPADS, braces & shifts weight during fire/throw/turning!
+          const saLeg = anim.soldierAction && anim.soldierAction.kind ? anim.soldierAction : null;
+          const isLegActor = Boolean(saLeg && n.soldierIdx === saLeg.activeIdx);
+          const turnAmt = typeof anim.squadAimDelta === 'number' ? Math.min(1, Math.abs(anim.squadAimDelta) * 1.35) : 0;
           const legCoverK = Math.max(
             typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0),
             typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0
           );
-          if (legCoverK > 0.04) {
+          if (saLeg && saLeg.kind === 'launch' && isLegActor) {
+            // Kneel cleanly onto right knee & plant left boot forward for RPG/MANPADS shoulder fire!
+            const pL = saLeg.p;
+            const kneelK = pL < 0.30
+              ? (pL / 0.30) * (pL / 0.30) * (3 - 2 * (pL / 0.30))
+              : pL < 0.72
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (pL - 0.72) / 0.28), 1.8);
+            if (sign > 0) {
+              tx += 0.026 + 0.048 * kneelK;
+              rz -= 0.10 + 0.22 * kneelK;
+            } else {
+              tx -= 0.026 + 0.042 * kneelK;
+              ty -= 0.052 * kneelK;
+              rz += 0.10 + 0.56 * kneelK;
+            }
+          } else if (saLeg && saLeg.kind === 'throw' && isLegActor) {
+            // Cover-edge step-out & hip-drive pivot during grenade throw
+            const pT = saLeg.p;
+            const driveK = Math.sin(Math.min(1, pT * 1.25) * Math.PI);
+            if (sign > 0) {
+              tx += 0.026 + 0.052 * driveK;
+              rz -= 0.10 + 0.20 * driveK;
+            } else {
+              tx -= 0.026 + 0.040 * driveK;
+              ty -= 0.020 * driveK;
+              rz += 0.10 + 0.24 * driveK;
+            }
+          } else if (saLeg && saLeg.kind === 'burst') {
+            // Recoil foot-brace & subtle weight transfer during MG/rifle firing
+            const pB = saLeg.p;
+            const braceK = Math.sin(pB * Math.PI);
+            const shiftStep = Math.sin(pB * Math.PI * 2.0) * 0.022 * sign;
+            if (sign > 0) {
+              tx += 0.026 + 0.030 * braceK + shiftStep;
+              rz -= 0.10 + 0.14 * braceK;
+            } else {
+              tx -= 0.026 + 0.034 * braceK - shiftStep;
+              ty -= (saLeg.isMg && isLegActor ? 0.032 : 0.016) * braceK;
+              rz += 0.10 + (saLeg.isMg && isLegActor ? 0.26 : 0.16) * braceK;
+            }
+          } else if (legCoverK > 0.04) {
             if (sign > 0) {
               tx += 0.026 + 0.036 * legCoverK;
               rz -= 0.10 + 0.18 * legCoverK;
@@ -1981,6 +2065,14 @@ export class UnitRig3D {
           } else {
             tx += sign * 0.026;
             rz -= sign * 0.10;
+          }
+          // Subtle grounded foot-shuffle pivot whenever squad turns onto a new threat/hover direction!
+          if (turnAmt > 0.08) {
+            const turnPh = (anim.timeSec || 0) * 14.5 + (n.soldierIdx || 0) * 1.4;
+            const stepW = Math.sin(turnPh) * sign * turnAmt;
+            tx += stepW * 0.026;
+            rz += stepW * 0.22;
+            ty += Math.max(0, Math.cos(turnPh + (sign > 0 ? 0 : Math.PI))) * 0.016 * turnAmt;
           }
         }
       } else if (n.animRole === 'turret') {

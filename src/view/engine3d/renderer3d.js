@@ -6113,7 +6113,8 @@ export class Renderer3D {
       elapsed: 0,
       duration: Math.max(90, Math.round(Number(durationMs) || 260)),
       activeIdx,
-      upAim: Boolean(opts?.upAim)
+      upAim: Boolean(opts?.upAim),
+      isMg: Boolean(opts?.isMg)
     });
     return true;
   }
@@ -6177,15 +6178,17 @@ export class Renderer3D {
     let hadActionAnim = false;
 
     if (mode === 'mg') {
-      // Crisp rhythmic 5-round LMG burst (60 ms micro-pause between pulses) with synced muzzle flashes & shoulder recoil
+      // Crisp rhythmic 5-round LMG burst (60 ms cadence) with bipod/cover-edge plant, cyclic barrel vibration,
+      // synced muzzle flashes & lateral brass casing ejection!
       const mgPulses = 5;
       const mgCadenceMs = 60;
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 320, { activeIdx: 1 });
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 380, { activeIdx: 1, isMg: true });
       const muzX = sx0 + nx * 0.42 - rightX * 0.14;
       const muzY = syGround + 0.62;
       const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
       this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, true);
       this.vfx?.spawnGunsmokeWisp?.(muzX, muzY, muzZ, nx, 0.06, nz, false);
+      this.vfx?.spawnEjectedCasing?.(muzX - nx * 0.18, muzY - 0.04, muzZ - nz * 0.18, rightX, rightZ, nx, nz, 2);
       pushFlashLight(muzX + nx * 1.25, muzY + 0.14, muzZ + nz * 1.25, 3.4, 0.42, 72, true);
       for (let m = 1; m < mgPulses; m++) {
         this._pushPendingMuzzleBurst({
@@ -6198,6 +6201,7 @@ export class Renderer3D {
           ny: -0.02,
           nz,
           heavy: m % 2 === 0,
+          ejectCasings: true,
           flashRadius: m % 2 === 0 ? 4.6 : 4.0,
           flashStrength: m % 2 === 0 ? 1.32 : 1.12
         });
@@ -6334,26 +6338,21 @@ export class Renderer3D {
         scale: 1.02
       });
     } else if (mode === 'rpg' || mode === 'manpads') {
-      // Crisp shoulder-origin launch + bright launch flash + pronounced rear backblast exhaust + continuous rocket smoke trail
+      // 3-phase kneeling launcher deployment: tube swings from back onto shoulder -> ignition flash,
+      // directional rear backblast flame/sparks/smoke cone -> rocket flight & heavy debris impact!
       const isManpads = mode === 'manpads' || Boolean(opts?.targetIsAir);
       ascending = isManpads;
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, isManpads ? 280 : 250, {
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, isManpads ? 560 : 520, {
         activeIdx: 2,
         upAim: isManpads
       });
       const shX = sx0 + nx * 0.34 + rightX * 0.16;
-      const shY = syGround + (isManpads ? 0.84 : 0.78);
+      const shY = syGround + (isManpads ? 0.80 : 0.72);
       const shZ = sz0 + nz * 0.34 + rightZ * 0.16;
-      const backX = sx0 - nx * 0.42 + rightX * 0.12;
+      const backX = sx0 - nx * 0.44 + rightX * 0.12;
       const backY = shY - 0.04;
-      const backZ = sz0 - nz * 0.42 + rightZ * 0.12;
-      this.vfx?.spawnMuzzleFlash?.(shX + nx * 0.12, shY, shZ + nz * 0.12, nx, isManpads ? 0.32 : -0.02, nz, true);
-      this.vfx?.spawnGunsmokeWisp?.(shX + nx * 0.18, shY + 0.02, shZ + nz * 0.18, nx, isManpads ? 0.34 : 0.04, nz, true);
-      this.vfx?.spawnBackblastCone?.(backX, backY, backZ, -nx, -nz, isManpads ? 1.18 : 1.12);
-      this.vfx?.spawnDieselExhaust?.(backX - nx * 0.12, backY, backZ - nz * 0.12, -nx * 1.35, -nz * 1.35);
-      this.vfx?.spawnStreetRicochetDust?.(backX - nx * 0.26, syGround + 0.12, backZ - nz * 0.26);
-      pushFlashLight(shX + nx * 1.45, shY + 0.14, shZ + nz * 1.45, 4.2, 0.55, 115, true);
-      durationMs = isManpads ? 255 : 205;
+      const backZ = sz0 - nz * 0.44 + rightZ * 0.12;
+      durationMs = isManpads ? 315 : 280;
       impactDelayMs = durationMs;
       const airLift = isManpads
         ? (opts?.targetTypeId === 'hel' ? 1.55 : opts?.targetTypeId === 'crm' || opts?.targetTypeId === 'bal' ? 2.15 : 1.35)
@@ -6366,8 +6365,19 @@ export class Renderer3D {
         toX,
         toY,
         startOffX: nx * 0.34 + rightX * 0.16,
-        startOffY: isManpads ? 0.84 : 0.78,
+        startOffY: isManpads ? 0.80 : 0.72,
         startOffZ: nz * 0.34 + rightZ * 0.16,
+        launchPrepFrac: 0.34,
+        backblastFired: false,
+        launchShX: shX,
+        launchShY: shY,
+        launchShZ: shZ,
+        launchBackX: backX,
+        launchBackY: backY,
+        launchBackZ: backZ,
+        launchNx: nx,
+        launchNz: nz,
+        launchGroundY: syGround,
         endOffY: airLift,
         ascending: isManpads,
         salvoIdx: 1,
@@ -10407,6 +10417,18 @@ export class Renderer3D {
             }
           } else if (pb.kind === 'muzzle') {
             this.vfx?.spawnMuzzleFlash?.(pb.x, pb.y, pb.z, pb.nx, pb.ny, pb.nz, pb.heavy);
+            if (pb.ejectCasings) {
+              this.vfx?.spawnEjectedCasing?.(
+                pb.x - (pb.nx || 0) * 0.18,
+                pb.y - 0.04,
+                pb.z - (pb.nz || 0) * 0.18,
+                -(pb.nz || 0),
+                pb.nx || 0,
+                pb.nx || 0,
+                pb.nz || 0,
+                pb.heavy ? 2 : 1
+              );
+            }
             if (pb.flashRadius > 0) {
               const fwdShift = 1.25;
               this._pushBlastFlash(
@@ -11694,6 +11716,7 @@ export class Renderer3D {
           this._soldierActionTmp.p = clamp(actAnim.elapsed / Math.max(1, actAnim.duration), 0, 1);
           this._soldierActionTmp.activeIdx = actAnim.activeIdx || 0;
           this._soldierActionTmp.upAim = Boolean(actAnim.upAim);
+          this._soldierActionTmp.isMg = Boolean(actAnim.isMg);
           soldierAction = this._soldierActionTmp;
         }
       }
@@ -14322,30 +14345,73 @@ export class Renderer3D {
             progress: p
           });
         } else if (fx.kind === 'atgm_missile') {
-          // Low flat Kornet ATGM missile body + bright rocket flare + dense white-grey smoke cord straight down the street!
-          if (rocketMesh) {
-            const yaw = Math.atan2(-(pz - tz), px - tx);
-            const pitch = Math.atan2(py - ty, Math.max(0.05, Math.hypot(px - tx, pz - tz)));
-            this._bindPbrAttribs(P, rocketMesh);
-            const mod = mat4TRS(px, py, pz, p * 4.5, yaw, pitch, 0.64, 0.64, 0.64);
-            mat4Mul(this.camera.vpMat, mod, mvp);
-            gl.uniformMatrix4fv(P.u.uModel, false, mod);
-            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-            gl.uniform1f(P.u.uEmissive, 0.14);
-            gl.uniform3f(P.u.uTint, 0.84, 0.88, 0.82);
-            gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
-          }
-          if (this.vfx) {
-            const isRpg = fx.assaultSubMode === 'rpg_rocket';
-            const isManpads = fx.assaultSubMode === 'manpads_missile';
-            const [smX, smY, smZ] = ptAt(Math.max(0, pHead - (isManpads ? 0.42 : 0.32)));
-            this.vfx.emitFrameRibbon(smX, smY, smZ, px, py, pz, isManpads ? 0.12 : isRpg ? 0.11 : 0.085, 0.94, 0.96, 0.98, isManpads ? 0.90 : isRpg ? 0.86 : 0.74, false);
-            this.vfx.emitFrameRibbon(tx * 0.35 + px * 0.65, ty * 0.35 + py * 0.65, tz * 0.35 + pz * 0.65, px, py, pz, isManpads ? 0.088 : isRpg ? 0.082 : 0.06, 1.0, isManpads ? 0.82 : 0.72, isManpads ? 0.34 : 0.22, 0.98, true);
-            this.vfx.emitFrameBillboard(px, py, pz, isManpads ? 0.40 : isRpg ? 0.36 : 0.28, 2, 1.0, 0.88, 0.44, 0.98, timeSec * 14, true);
-            fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= (isRpg || isManpads ? 10 : 18)) {
-              fx.trailAccum = 0;
-              this.vfx.spawnRocketTrailPuff(px, py, pz, true);
+          const isRpg = fx.assaultSubMode === 'rpg_rocket';
+          const isManpads = fx.assaultSubMode === 'manpads_missile';
+          const prepFrac = fx.launchPrepFrac || 0;
+          if (prepFrac > 0.001 && pHead < prepFrac) {
+            // Stage 1 (Kneeling tube-to-shoulder deployment): visibly swing RPG/MANPADS tube from back sling onto shoulder!
+            const pu = clamp(pHead / prepFrac, 0, 1);
+            const ps = pu * pu * (3 - 2 * pu);
+            const lnx = fx.launchNx ?? 0;
+            const lnz = fx.launchNz ?? -1;
+            const sx = fx.launchShX ?? x0;
+            const sy = fx.launchShY ?? y0;
+            const sz = fx.launchShZ ?? z0;
+            const pitchUp = isManpads ? 0.28 : 0.04;
+            const tubeRearX = lerp(sx - lnx * 0.22, sx - lnx * 0.44, ps);
+            const tubeRearY = lerp(sy - 0.34, sy - 0.04 - pitchUp * 0.35, ps);
+            const tubeRearZ = lerp(sz - lnz * 0.22, sz - lnz * 0.44, ps);
+            const tubeFwdX = lerp(sx - lnx * 0.02, sx + lnx * 0.38, ps);
+            const tubeFwdY = lerp(sy + 0.16, sy + 0.02 + pitchUp * 0.55, ps);
+            const tubeFwdZ = lerp(sz - lnz * 0.02, sz + lnz * 0.38, ps);
+            if (this.vfx) {
+              this.vfx.emitFrameRibbon(tubeRearX, tubeRearY, tubeRearZ, tubeFwdX, tubeFwdY, tubeFwdZ, 0.072, 0.24, 0.28, 0.20, 0.96, false);
+            }
+          } else {
+            // Stage 2 (Ignition & Flight): trigger directional rear backblast flame/sparks/smoke strictly at launch moment!
+            if (prepFrac > 0.001 && !fx.backblastFired) {
+              fx.backblastFired = true;
+              const lnx = fx.launchNx ?? 0;
+              const lnz = fx.launchNz ?? -1;
+              const sx = fx.launchShX ?? x0;
+              const sy = fx.launchShY ?? y0;
+              const sz = fx.launchShZ ?? z0;
+              const bx = fx.launchBackX ?? (sx - lnx * 0.44);
+              const by = fx.launchBackY ?? (sy - 0.04);
+              const bz = fx.launchBackZ ?? (sz - lnz * 0.44);
+              const gY = fx.launchGroundY ?? (sy - 0.72);
+              this.vfx?.spawnMuzzleFlash?.(sx + lnx * 0.14, sy, sz + lnz * 0.14, lnx, isManpads ? 0.32 : -0.02, lnz, true);
+              this.vfx?.spawnGunsmokeWisp?.(sx + lnx * 0.20, sy + 0.02, sz + lnz * 0.20, lnx, isManpads ? 0.34 : 0.04, lnz, true);
+              this.vfx?.spawnBackblastCone?.(bx, by, bz, -lnx, -lnz, isManpads ? 1.24 : 1.18);
+              this.vfx?.spawnDieselExhaust?.(bx - lnx * 0.12, by, bz - lnz * 0.12, -lnx * 1.35, -lnz * 1.35);
+              this.vfx?.spawnStreetRicochetDust?.(bx - lnx * 0.26, gY + 0.12, bz - lnz * 0.26);
+              this._pushBlastFlash(sx + lnx * 1.45, sy + 0.14, sz + lnz * 1.45, 4.2, 0.55, 115, 0, true);
+            }
+            const mFlightP = prepFrac > 0.001 ? clamp((pHead - prepFrac) / Math.max(0.05, 1.0 - prepFrac), 0, 1) : pHead;
+            const [mpx, mpy, mpz] = prepFrac > 0.001 ? ptAt(mFlightP) : [px, py, pz];
+            const [mtx, mty, mtz] = prepFrac > 0.001 ? ptAt(Math.max(0, mFlightP - tailSpan)) : [tx, ty, tz];
+            if (rocketMesh) {
+              const yaw = Math.atan2(-(mpz - mtz), mpx - mtx);
+              const pitch = Math.atan2(mpy - mty, Math.max(0.05, Math.hypot(mpx - mtx, mpz - mtz)));
+              this._bindPbrAttribs(P, rocketMesh);
+              const mod = mat4TRS(mpx, mpy, mpz, mFlightP * 4.5, yaw, pitch, 0.64, 0.64, 0.64);
+              mat4Mul(this.camera.vpMat, mod, mvp);
+              gl.uniformMatrix4fv(P.u.uModel, false, mod);
+              gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+              gl.uniform1f(P.u.uEmissive, 0.14);
+              gl.uniform3f(P.u.uTint, 0.84, 0.88, 0.82);
+              gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
+            }
+            if (this.vfx) {
+              const [smX, smY, smZ] = ptAt(Math.max(0, mFlightP - (isManpads ? 0.42 : 0.32)));
+              this.vfx.emitFrameRibbon(smX, smY, smZ, mpx, mpy, mpz, isManpads ? 0.12 : isRpg ? 0.11 : 0.085, 0.94, 0.96, 0.98, isManpads ? 0.90 : isRpg ? 0.86 : 0.74, false);
+              this.vfx.emitFrameRibbon(mtx * 0.35 + mpx * 0.65, mty * 0.35 + mpy * 0.65, mtz * 0.35 + mpz * 0.65, mpx, mpy, mpz, isManpads ? 0.088 : isRpg ? 0.082 : 0.06, 1.0, isManpads ? 0.82 : 0.72, isManpads ? 0.34 : 0.22, 0.98, true);
+              this.vfx.emitFrameBillboard(mpx, mpy, mpz, isManpads ? 0.40 : isRpg ? 0.36 : 0.28, 2, 1.0, 0.88, 0.44, 0.98, timeSec * 14, true);
+              fx.trailAccum = (fx.trailAccum || 0) + dtMs;
+              if (fx.trailAccum >= (isRpg || isManpads ? 10 : 18)) {
+                fx.trailAccum = 0;
+                this.vfx.spawnRocketTrailPuff(mpx, mpy, mpz, true);
+              }
             }
           }
         } else if (fx.kind === 'arc_shell') {
