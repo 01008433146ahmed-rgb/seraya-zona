@@ -13290,16 +13290,24 @@ button, select {
   box-shadow: 0 0 11px rgba(52, 211, 153, 0.36);
 }
 .ass-dock-cmd-btn.ass-cmd-next.is-ready-next {
-  border-color: #fde047;
-  background: linear-gradient(180deg, rgba(217, 119, 6, 0.92), rgba(146, 64, 14, 0.96));
+  border-color: #34d399;
+  background: linear-gradient(180deg, rgba(16, 138, 102, 0.90), rgba(10, 84, 62, 0.96));
   color: #ffffff;
-  box-shadow: 0 0 16px rgba(250, 204, 21, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.25);
-  animation: squadDockEndTurnPulse 1.45s ease-in-out infinite;
+  box-shadow: 0 0 14px rgba(52, 211, 153, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.22);
+  animation: squadDockNextPulse 1.45s ease-in-out infinite;
 }
 .ass-dock-cmd-btn.ass-cmd-next.is-ready-next .ass-cmd-hk {
-  background: rgba(120, 53, 15, 0.78);
-  border-color: rgba(254, 240, 138, 0.72);
-  color: #fef08a;
+  background: rgba(6, 78, 59, 0.82);
+  border-color: rgba(167, 243, 208, 0.72);
+  color: #d1fae5;
+}
+@keyframes squadDockNextPulse {
+  0%, 100% {
+    box-shadow: 0 0 9px rgba(52, 211, 153, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  }
+  50% {
+    box-shadow: 0 0 18px rgba(52, 211, 153, 0.78), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  }
 }
 .ass-dock-cmd-sep {
   width: 100%;
@@ -13323,19 +13331,19 @@ button, select {
   box-shadow: 0 0 12px rgba(239, 68, 68, 0.42);
 }
 .ass-dock-cmd-btn.ass-cmd-endturn.is-ready-endturn {
-  border-color: #fde047;
-  border-left-color: #fde047;
-  background: linear-gradient(180deg, rgba(217, 119, 6, 0.92), rgba(146, 64, 14, 0.96));
+  border-color: #fca5a5;
+  border-left-color: #ef4444;
+  background: linear-gradient(180deg, rgba(185, 28, 28, 0.95), rgba(127, 29, 29, 0.98));
   color: #ffffff;
-  box-shadow: 0 0 16px rgba(250, 204, 21, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 16px rgba(239, 68, 68, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.22);
   animation: squadDockEndTurnPulse 1.45s ease-in-out infinite;
 }
 @keyframes squadDockEndTurnPulse {
   0%, 100% {
-    box-shadow: 0 0 10px rgba(250, 204, 21, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    box-shadow: 0 0 10px rgba(239, 68, 68, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.18);
   }
   50% {
-    box-shadow: 0 0 20px rgba(250, 204, 21, 0.84), inset 0 1px 0 rgba(255, 255, 255, 0.34);
+    box-shadow: 0 0 20px rgba(248, 113, 113, 0.84), inset 0 1px 0 rgba(255, 255, 255, 0.30);
   }
 }
 

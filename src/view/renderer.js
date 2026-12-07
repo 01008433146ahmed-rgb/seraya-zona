@@ -7707,7 +7707,61 @@ export class Renderer {
             font: '800 10.5px system-ui, -apple-system, sans-serif'
           });
         }
-        // RC4.2: Removed redundant green "Сектор чист" (`telemetry.sector_clear`) plaque on safe tiles!
+        // Live Hover Cover-Shield Indicator on reachable move tiles adjacent to walls/cars/barricades/ruins (0 GC, 0 flicker!)
+        if (!isHqTargetModeHud && (uiState.hoverReachableMove || (state.highlights?.move || []).some((m) => m && m.x === hovTelemetry.x && m.y === hovTelemetry.y))) {
+          const covInfo = this.renderer3d.getHoverCoverInfo?.(state, hovTelemetry.x, hovTelemetry.y);
+          if (covInfo && covInfo.level !== 'none') {
+            const covSp = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 0.64);
+            if (covSp && covSp.visible) {
+              const isFullCov = covInfo.level === 'full';
+              const sx = Math.round(covSp.x);
+              const sy = Math.round(covSp.y);
+              const sr = 10.5;
+              ctx.save();
+              // Soft dark tactical pill backdrop behind shield icon
+              ctx.beginPath();
+              ctx.arc(sx, sy, sr + 3.2, 0, Math.PI * 2);
+              ctx.fillStyle = 'rgba(7, 11, 18, 0.84)';
+              ctx.fill();
+              ctx.strokeStyle = isFullCov ? 'rgba(56, 189, 248, 0.85)' : 'rgba(251, 191, 36, 0.85)';
+              ctx.lineWidth = 1.4;
+              ctx.stroke();
+
+              // Crisp vector tactical shield silhouette (solid cyan = full cover; half-filled amber = partial cover!)
+              const traceShield = (halfOnly) => {
+                ctx.beginPath();
+                ctx.moveTo(sx, sy - 7.5);
+                if (halfOnly) {
+                  ctx.lineTo(sx, sy + 7.8);
+                  ctx.quadraticCurveTo(sx - 6.6, sy + 4.2, sx - 6.8, sy - 4.2);
+                  ctx.closePath();
+                } else {
+                  ctx.lineTo(sx + 6.8, sy - 4.2);
+                  ctx.quadraticCurveTo(sx + 6.6, sy + 4.2, sx, sy + 7.8);
+                  ctx.quadraticCurveTo(sx - 6.6, sy + 4.2, sx - 6.8, sy - 4.2);
+                  ctx.closePath();
+                }
+              };
+              if (isFullCov) {
+                traceShield(false);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fill();
+                ctx.strokeStyle = '#e0f2fe';
+                ctx.lineWidth = 1.15;
+                ctx.stroke();
+              } else {
+                traceShield(true);
+                ctx.fillStyle = '#fbbf24';
+                ctx.fill();
+                traceShield(false);
+                ctx.strokeStyle = '#fde68a';
+                ctx.lineWidth = 1.25;
+                ctx.stroke();
+              }
+              ctx.restore();
+            }
+          }
+        }
 
         // RC4.0 / v1.1: Compact numeric AP move-cost badge on hover when traversing barricades/ruins or multi-AP route (zero verbose text!)
         const apPrev = uiState.hoverApPreview;

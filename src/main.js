@@ -7081,6 +7081,7 @@ export class GameLoop {
       this.uiState.spotterTarget = null;
       this._applyVeterancyTurnStartBonuses(this.state);
       this._resetRoundTactConveyor();
+      setActionMode(this.state, 'normal');
       const prevSqUnit = prevSquadCamUid != null
         ? getUnitById(this.state, prevSquadCamUid)
         : null;
@@ -7088,6 +7089,7 @@ export class GameLoop {
         prevSqUnit &&
         prevSqUnit.alive &&
         prevSqUnit.team === 'player' &&
+        (prevSqUnit.ap || 0) > 0 &&
         (!isBakhmutPolygonScenario(this.state) || isInsidePolygonQuarter(this.state, prevSqUnit.x, prevSqUnit.y))
       );
       if (canRestorePrevSquad) {
@@ -7103,8 +7105,9 @@ export class GameLoop {
       handedBackToPlayer = true;
 
       let leadSquad = getSelectedUnit(this.state);
-      if (wasSquadCamBeforeTurn && (!leadSquad || !leadSquad.alive || leadSquad.team !== 'player')) {
-        leadSquad = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
+      if (!leadSquad || !leadSquad.alive || leadSquad.team !== 'player' || (leadSquad.ap || 0) <= 0) {
+        leadSquad = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0)
+          || (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
           || (this.state.units || []).find((u) => u && u.alive && u.team === 'player')
           || null;
         if (leadSquad) setSelectedUnit(this.state, leadSquad.uid);
@@ -7113,7 +7116,11 @@ export class GameLoop {
         if (!this._autoBattle?.active && !this._isConveyor5Active(this.state)) {
           this.ui.showTurnSummary(this.state);
         }
+        setActionMode(this.state, 'normal');
         this._recomputeHighlights();
+        if (this.renderer?.renderer3d) {
+          this.renderer.renderer3d._overlaySig = '';
+        }
         if ((wasSquadCamBeforeTurn || this.isSquadCamActive()) && leadSquad && this.uiState.graphicsMode === '3d') {
           const isPoly = isBakhmutPolygonScenario(this.state);
           const stayInSquadCam = !isPoly || isInsidePolygonQuarter(this.state, leadSquad.x, leadSquad.y);

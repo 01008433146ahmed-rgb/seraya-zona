@@ -404,9 +404,9 @@ void main() {
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.78, 0.0, 0.78);
-    ambient *= mix(vec3(1.0), vec3(0.32, 0.39, 0.54), canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * 0.68, 0.0, 0.72));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.72, 0.0, 0.72);
+    ambient *= mix(vec3(1.0), vec3(0.40, 0.50, 0.68), canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * 0.62, 0.0, 0.66));
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
@@ -560,11 +560,13 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else {
-    // True dark-twilight layered street mist (cold blue-slate depth without pale afternoon washout!)
-    vec3 streetMistCol = mix(uFogCol, uFogCol * 1.12 + vec3(0.008, 0.014, 0.024), 0.40);
+    // True blue-steel twilight layered street mist with soft lightened horizon gradient (readable silhouettes, 0 extra samplers!)
+    vec3 streetMistCol = mix(uFogCol, uFogCol * 1.15 + vec3(0.014, 0.024, 0.040), 0.44);
     col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.24));
     float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
-    vec3 hazeCol = mix(uFogCol, uLightCol * 0.28, sunAlign * 0.20);
+    float horizonLift = smoothstep(-0.08, 0.34, -V.y);
+    vec3 horizonSteel = uFogCol * vec3(1.20, 1.28, 1.42) + vec3(0.032, 0.052, 0.084);
+    vec3 hazeCol = mix(mix(uFogCol, horizonSteel, horizonLift * 0.58), uLightCol * 0.30, sunAlign * 0.20);
     col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
   }
 
