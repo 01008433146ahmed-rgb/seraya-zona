@@ -1310,6 +1310,7 @@ export class GameLoop {
 
     this._cancelAutoCycleTimer();
     if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
+    this.renderer?.spawnSquadCallout?.(u.x, u.y, t(s.lang || 'ru', 'callout.overwatch'), 'overwatch', 1450);
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
@@ -4856,6 +4857,7 @@ export class GameLoop {
     if (fxRes?.ok) {
       this._lastSquadIncomingFireMs = performance.now();
       this.ui?.triggerSquadCamHitVignette?.(260);
+      this.renderer?.spawnSquadCallout?.(tx, ty, t(s.lang || 'ru', 'callout.take_cover'), 'warn', 1450);
       this._syncCanyonAtmosphereAudio(false);
     }
     return { ok: Boolean(fxRes?.ok), directLos: true, fxRes };
@@ -8073,6 +8075,9 @@ export class GameLoop {
 
     if (attacker && attacker.team === 'player') {
       this.renderer?.triggerUnitFeedback?.(attacker.uid, 'attack', { x: pending.tx, y: pending.ty });
+      const callKey = (attacker.ammo != null && attacker.ammo <= 1) ? 'callout.reload' : 'callout.contact';
+      const callTone = callKey === 'callout.reload' ? 'warn' : 'contact';
+      this.renderer?.spawnSquadCallout?.(attacker.x, attacker.y, t(this.state?.lang || 'ru', callKey), callTone, 1400);
     }
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore, {
       onFire: use3dPip1
