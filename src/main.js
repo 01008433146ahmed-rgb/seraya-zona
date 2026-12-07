@@ -6230,9 +6230,15 @@ export class GameLoop {
       this.uiState.hoverSwapTarget = null;
       this.uiState.hoverSwapRefusal = null;
     }
-    if (u && (u.uid !== prevSelId || u.typeId !== 'ass')) {
+    if (u && (u.uid !== prevSelId || u.typeId !== 'ass' || (u.ap || 0) <= 0)) {
       this.uiState.assaultWeaponMode = 'mg';
       if (u.uid !== prevSelId) this.uiState.classSubMode = null;
+    }
+    // Release any lingering post-shot camera hold immediately when switching to another squad
+    const scHold = this.renderer?.renderer3d?._squadCam;
+    if (scHold && u && u.uid !== prevSelId) {
+      scHold.shotHoldMs = 0;
+      scHold.hasShotHoldTarget = false;
     }
     if (u && this._immersionManualOverrideUid !== u.uid) {
       this._immersionManualOverrideUid = null;
@@ -6275,6 +6281,7 @@ export class GameLoop {
       this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
     } else if (this.isSquadCamActive()) {
       if (u && u.alive && u.team === 'player' && u.uid !== prevSelId) {
+        this.uiState.squadCamUnitId = u.uid;
         this.renderer?.enterSquadCam?.(this.state, u.uid, this.uiState);
       }
       this._evaluateSquadCamRadioDispatch();
