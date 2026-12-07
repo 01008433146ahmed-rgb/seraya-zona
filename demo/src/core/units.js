@@ -418,6 +418,19 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     hasWounded: false,
     woundedTimer: 0,
     woundedEvacuatedCount: 0,
+    bleeding: false,
+    bleedDamage: 0,
+    critWounded: false,
+    critWoundTurns: 0,
+    morale: 100,
+    moraleState: 'steady',
+    fireVectorsThisTurn: [],
+    sandbagCharges: uType.id === 'eng' ? 3 : (uType.chassis === 'foot' && !uType.staticObj ? 2 : 0),
+    maxSandbagCharges: uType.id === 'eng' ? 3 : (uType.chassis === 'foot' && !uType.staticObj ? 2 : 0),
+    apMineCharges: uType.id === 'eng' ? 3 : (['inf', 'ass', 'par'].includes(uType.id) ? 1 : 0),
+    maxApMineCharges: uType.id === 'eng' ? 3 : (['inf', 'ass', 'par'].includes(uType.id) ? 1 : 0),
+    bandageCharges: (uType.chassis === 'foot' && !uType.staticObj) ? 2 : 0,
+    maxBandageCharges: (uType.chassis === 'foot' && !uType.staticObj) ? 2 : 0,
     attachments: [],
     callsignKey: options.callsignKey || null,
     callsignNum: Number.isFinite(options.callsignNum) ? options.callsignNum : 0,
@@ -2155,6 +2168,52 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
         unit.alive = false;
         killed = true;
         handleCarrierDestroyedCargo(state, unit);
+      }
+      break;
+    }
+
+    // Step 5: Anti-Personnel Field Mine trigger (hidden from enemy until stepped on: deals damage + suppression + morale shock!)
+    if (
+      !chassis?.isAir &&
+      tile &&
+      tile.apMineOwner &&
+      tile.apMineOwner !== unit.team
+    ) {
+      const apDmg = Math.max(12, Math.round(tile.apMineDamage || 32));
+      unit.hp = Math.max(0, unit.hp - apDmg);
+      tile.apMineOwner = null;
+      tile.apMineDetectedBy = [];
+      tile.scorched = true;
+      state.stats.minesTriggered = (state.stats.minesTriggered || 0) + 1;
+      mineTriggered = true;
+      mineDamage += apDmg;
+      haltReason = 'mine_hit';
+      unit.status = 'suppressed';
+      unit.suppressed = true;
+      unit._recoverTurn = (state.turn || 1) + 1;
+      adjustUnitMorale(state, unit, -15);
+      addSummaryEvent(
+        state,
+        'summary.ap_mine_hit',
+        { unit: uType.nameKey, unitKey: uType.nameKey, damage: apDmg },
+        unit.team
+      );
+      if (unit.hp <= 0) {
+        if (unit.team === 'player' && uType?.chassis === 'foot' && !uType?.staticObj && !unit.critWounded) {
+          unit.hp = 1;
+          unit.alive = true;
+          unit.critWounded = true;
+          unit.critWoundTurns = 2;
+          unit.bleeding = false;
+          unit.ap = 0;
+          unit.acted = true;
+          unit.status = 'immobilized';
+          addSummaryEvent(state, 'summary.crit_wounded', { unit: uType.nameKey, unitKey: uType.nameKey }, unit.team);
+        } else {
+          unit.alive = false;
+          killed = true;
+          handleCarrierDestroyedCargo(state, unit);
+        }
       }
       break;
     }
@@ -4089,6 +4148,91 @@ export function startTeamTurn(state, team) {
       }
     }
 
+    // Clear per-turn crossfire incoming fire vectors at start of team turn
+    unit.fireVectorsThisTurn = [];
+
+    // Step 5: Critical Wound 2-turn stabilization countdown (player infantry incapacitated until stabilized by adjacent ally!)
+    if (unit.critWounded) {
+      unit.critWoundTurns = Math.max(0, (unit.critWoundTurns ?? 2) - 1);
+      if (unit.critWoundTurns <= 0) {
+        unit.hp = 0;
+        unit.alive = false;
+        unit.critWounded = false;
+        state.lastTurnDamageEvents.push({
+          type: 'damage',
+          x: unit.x,
+          y: unit.y,
+          amount: 1,
+          killed: true,
+          targetId: unit.uid,
+          reason: 'crit_wound_expired'
+        });
+        addSummaryEvent(
+          state,
+          'summary.crit_wound_lost',
+          { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId },
+          unit.team
+        );
+        // Nearby allies suffer morale shock on losing a critically wounded squadmate
+        for (const ally of state.units) {
+          if (!ally || !ally.alive || ally.uid === unit.uid || ally.team !== unit.team) continue;
+          if (Math.abs(ally.x - unit.x) + Math.abs(ally.y - unit.y) <= 3) {
+            adjustUnitMorale(state, ally, -18);
+          }
+        }
+        handleCarrierDestroyedCargo(state, unit);
+        continue;
+      }
+      unit.ap = 0;
+      unit.acted = true;
+      unit.moved = true;
+      unit.status = 'immobilized';
+      unit.suppressed = true;
+      continue;
+    }
+
+    // Step 5: Active Bleeding tick at turn start (stopped by Bandage action for 1 AP)
+    if (unit.bleeding && !uType?.staticObj) {
+      const bTick = Math.max(6, Math.round(unit.bleedDamage || Math.round(unit.maxHp * 0.10)));
+      unit.hp = Math.max(0, unit.hp - bTick);
+      state.lastTurnDamageEvents.push({
+        type: 'damage',
+        x: unit.x,
+        y: unit.y,
+        amount: bTick,
+        killed: unit.hp <= 0,
+        targetId: unit.uid,
+        reason: 'bleeding_tick'
+      });
+      addSummaryEvent(
+        state,
+        'summary.bleed_tick',
+        { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, damage: bTick },
+        unit.team
+      );
+      adjustUnitMorale(state, unit, -5);
+      if (unit.hp <= 0) {
+        if (unit.team === 'player' && uType?.chassis === 'foot' && !unit.critWounded) {
+          unit.hp = 1;
+          unit.critWounded = true;
+          unit.critWoundTurns = 2;
+          unit.bleeding = false;
+          unit.bleedDamage = 0;
+          unit.ap = 0;
+          unit.acted = true;
+          unit.moved = true;
+          unit.status = 'immobilized';
+          unit.suppressed = true;
+          addSummaryEvent(state, 'summary.crit_wounded', { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId }, unit.team);
+          continue;
+        }
+        unit.alive = false;
+        unit.bleeding = false;
+        handleCarrierDestroyedCargo(state, unit);
+        continue;
+      }
+    }
+
     // Golden Hour ("300-e") evacuation check & timer countdown
     if (unit.hasWounded) {
       const evacRes = tryAutoEvacuateWounded(state, unit);
@@ -4199,6 +4343,30 @@ export function startTeamTurn(state, team) {
     if (unit.status === 'immobilized') {
       // Immobilized units cannot move (0 move tiles) but keep limited turret/fire AP if applicable
       nextAp = Math.min(nextAp, unit.maxAp);
+    }
+
+    // Step 5: Squad Morale turn-start recovery (cover + allied proximity) & broken-morale AP penalty
+    if (!uType?.staticObj && !uType?.oneShot && uType?.chassis !== 'air_low' && uType?.chassis !== 'air_high') {
+      const mTile = getTile(state, unit.x, unit.y);
+      const inCoverHere = Boolean(
+        unit.entrenched ||
+        mTile?.hasSandbags ||
+        (mTile && ['building', 'ruins', 'trench', 'bunker', 'barricade'].includes(mTile.type))
+      );
+      let nearAllies = 0;
+      for (const ally of state.units) {
+        if (!ally || !ally.alive || ally.critWounded || ally.uid === unit.uid || ally.team !== unit.team) continue;
+        if (Math.abs(ally.x - unit.x) + Math.abs(ally.y - unit.y) <= 2) nearAllies++;
+      }
+      let moraleDelta = 0;
+      if (inCoverHere) moraleDelta += 8;
+      if (nearAllies > 0) moraleDelta += Math.min(12, nearAllies * 6);
+      if (!unit.suppressed && unit.status !== 'suppressed' && unit.status !== 'concussed') moraleDelta += 4;
+      if (moraleDelta > 0) adjustUnitMorale(state, unit, moraleDelta);
+      else adjustUnitMorale(state, unit, 0);
+      if (unit.moraleState === 'broken' && nextAp > 1) {
+        nextAp = Math.max(1, nextAp - 1);
+      }
     }
 
     unit.ap = nextAp;
@@ -4511,7 +4679,143 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     return { ok: true, reasonKey: null, mode, tx, ty, repairedUnitId: target.uid };
   }
 
+  // Step 5: Hell Let Loose Field Engineering — Sandbag Cover & Anti-Personnel Mine (1 AP, limited charges)
+  if (mode === 'engineer_sandbag' || mode === 'engineer_ap_mine') {
+    const chk = canPlaceFieldEngineering(state, unit, tx, ty, mode);
+    if (!chk.ok) return { ok: false, reasonKey: chk.reasonKey || 'hud.mode_normal' };
+    if (mode === 'engineer_sandbag') {
+      tile.hasSandbags = true;
+      tile.sandbagOwner = unit.team;
+      tile.sandbagHp = 45;
+      tile.sandbagYaw = (tx === unit.x && ty === unit.y)
+        ? (unit.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5)
+        : Math.atan2(-(ty - unit.y), tx - unit.x);
+      unit.sandbagCharges = Math.max(0, (unit.sandbagCharges || 1) - 1);
+      unit.ap = Math.max(0, unit.ap - 1);
+      unit.acted = true;
+      unit.didActionThisTurn = true;
+      adjustUnitMorale(state, unit, 4);
+      addSummaryEvent(state, 'summary.sandbags_built', { x: tx, y: ty }, unit.team);
+      return { ok: true, reasonKey: null, mode, tx, ty, placed: 'sandbags' };
+    }
+    tile.apMineOwner = unit.team;
+    tile.apMineDetectedBy = [unit.team];
+    tile.apMineDamage = 32;
+    unit.apMineCharges = Math.max(0, (unit.apMineCharges || 1) - 1);
+    unit.ap = Math.max(0, unit.ap - 1);
+    unit.acted = true;
+    unit.didActionThisTurn = true;
+    state.stats.minesLaid = (state.stats.minesLaid || 0) + 1;
+    addSummaryEvent(state, 'summary.ap_mine_laid', { x: tx, y: ty }, unit.team);
+    return { ok: true, reasonKey: null, mode, tx, ty, placed: 'ap_mine' };
+  }
+
   return { ok: false, reasonKey: 'hud.mode_normal' };
+}
+
+/**
+ * Pure deterministic morale clamp & state sync (`steady` >= 70 | `shaken` 40..69 | `broken` < 40).
+ */
+export function adjustUnitMorale(state, unit, delta = 0) {
+  if (!unit) return 100;
+  const cur = Number.isFinite(unit.morale) ? unit.morale : 100;
+  const next = Math.max(0, Math.min(100, Math.round(cur + (delta || 0))));
+  unit.morale = next;
+  unit.moraleState = next >= 70 ? 'steady' : next >= 40 ? 'shaken' : 'broken';
+  return next;
+}
+
+/**
+ * Pure deterministic validator for Field Engineering placement (`engineer_sandbag` | `engineer_ap_mine`).
+ * Drives both 3D green/red preview ribbon and actual execution (1 AP, own or adjacent passable tile).
+ */
+export function canPlaceFieldEngineering(state, unit, tx, ty, mode) {
+  if (!state || !unit || !unit.alive || unit.critWounded || unit.embarkedInId != null) {
+    return { ok: false, reasonKey: 'hud.select_unit' };
+  }
+  if ((unit.ap || 0) < 1 || unit.acted) {
+    return { ok: false, reasonKey: 'hud.no_ap' };
+  }
+  if (!isInBounds(state, tx, ty)) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const dist = Math.abs(unit.x - tx) + Math.abs(unit.y - ty);
+  if (dist > 1) return { ok: false, reasonKey: 'fail.too_far' };
+  const tile = getTile(state, tx, ty);
+  if (!tile) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const validGround = ['grass', 'road', 'crater', 'ruins', 'trench', 'forest'].includes(tile.type);
+  if (!validGround) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const occ = getUnitAt(state, tx, ty);
+  if (occ && occ.uid !== unit.uid) return { ok: false, reasonKey: 'hud.mode_normal' };
+
+  if (mode === 'engineer_sandbag') {
+    if ((unit.sandbagCharges || 0) <= 0) return { ok: false, reasonKey: 'combat.no_sandbags' };
+    if (tile.hasSandbags || tile.type === 'barricade' || tile.type === 'minefield') {
+      return { ok: false, reasonKey: 'hud.mode_normal' };
+    }
+    return { ok: true, reasonKey: null };
+  }
+  if (mode === 'engineer_ap_mine') {
+    if ((unit.apMineCharges || 0) <= 0) return { ok: false, reasonKey: 'combat.no_ap_mines' };
+    if (tile.apMineOwner || tile.type === 'minefield') {
+      return { ok: false, reasonKey: 'hud.mode_normal' };
+    }
+    return { ok: true, reasonKey: null };
+  }
+  return { ok: false, reasonKey: 'hud.mode_normal' };
+}
+
+/**
+ * Step 5: Stop active bleeding via Field Bandage (1 AP, restores +6 HP and +6 morale).
+ */
+export function executeFieldBandage(state, unit) {
+  if (!state || !unit || !unit.alive || unit.critWounded) return { ok: false, reasonKey: 'hud.select_unit' };
+  if (!unit.bleeding) return { ok: false, reasonKey: 'hud.ready' };
+  if ((unit.ap || 0) < 1) return { ok: false, reasonKey: 'hud.no_ap' };
+  if (typeof unit.bandageCharges === 'number' && unit.bandageCharges <= 0) {
+    return { ok: false, reasonKey: 'combat.no_bandages' };
+  }
+  unit.bleeding = false;
+  unit.bleedDamage = 0;
+  if (typeof unit.bandageCharges === 'number') {
+    unit.bandageCharges = Math.max(0, unit.bandageCharges - 1);
+  }
+  const heal = Math.min(6, Math.max(0, (unit.maxHp || 100) - (unit.hp || 0)));
+  unit.hp = Math.min(unit.maxHp || 100, (unit.hp || 1) + heal);
+  unit.ap = Math.max(0, unit.ap - 1);
+  unit.didActionThisTurn = true;
+  adjustUnitMorale(state, unit, 6);
+  addSummaryEvent(state, 'summary.bandaged', { unit: getUnitType(unit.typeId)?.nameKey || unit.typeId }, unit.team);
+  return { ok: true, reasonKey: null, healed: heal, unitId: unit.uid };
+}
+
+/**
+ * Step 5: Stabilize an adjacent critically wounded allied squad before its 2-turn timer expires (1 AP).
+ */
+export function executeFieldStabilize(state, medic, tx, ty) {
+  if (!state || !medic || !medic.alive || medic.critWounded) return { ok: false, reasonKey: 'hud.select_unit' };
+  if ((medic.ap || 0) < 1) return { ok: false, reasonKey: 'hud.no_ap' };
+  if (!isInBounds(state, tx, ty)) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const dist = Math.abs(medic.x - tx) + Math.abs(medic.y - ty);
+  if (dist !== 1) return { ok: false, reasonKey: 'fail.too_far' };
+  const target = getUnitAt(state, tx, ty);
+  if (!target || !target.alive || target.team !== medic.team || !target.critWounded) {
+    return { ok: false, reasonKey: 'hud.mode_normal' };
+  }
+  target.critWounded = false;
+  target.critWoundTurns = 0;
+  target.bleeding = false;
+  target.bleedDamage = 0;
+  const restoredHp = Math.max(15, Math.round((target.maxHp || 100) * 0.25));
+  target.hp = Math.min(target.maxHp || 100, restoredHp);
+  target.status = 'suppressed';
+  target.suppressed = true;
+  target._recoverTurn = (state.turn || 1) + 1;
+  medic.ap = Math.max(0, medic.ap - 1);
+  medic.acted = true;
+  medic.didActionThisTurn = true;
+  adjustUnitMorale(state, medic, 12);
+  adjustUnitMorale(state, target, 18);
+  addSummaryEvent(state, 'summary.stabilized', { unit: getUnitType(target.typeId)?.nameKey || target.typeId }, medic.team);
+  return { ok: true, reasonKey: null, targetId: target.uid, restoredHp };
 }
 
 export function executeDrill(state, unit) {
@@ -5047,6 +5351,10 @@ export const UnitManager = Object.freeze({
   endTeamTurn,
   startTeamTurn,
   executeEngineerAction,
+  canPlaceFieldEngineering,
+  executeFieldBandage,
+  executeFieldStabilize,
+  adjustUnitMorale,
   detectNearbyMines,
   generateCommanderPool,
   rerollCommanderPool,
