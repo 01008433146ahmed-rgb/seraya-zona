@@ -2608,6 +2608,35 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addFoliageCard(foliage, bx, by - 0.02, bz, 0.38, 0.26, yaw + 1.3, -0.04, 0.51, 0.51, 0.99, 0.99, shadeCol(col, 0.92));
         }
       }
+
+      // Step 5: Field-Engineered Sandbag Cover (`tile.hasSandbags`) — grounded U-shaped breastwork at groundY (0 floating!)
+      if (tile.hasSandbags) {
+        const sbY = sampleGroundY(cx, cz);
+        const sbYaw = Number.isFinite(tile.sandbagYaw) ? tile.sandbagYaw : Math.PI * 0.5;
+        const cY = Math.cos(sbYaw);
+        const sY = Math.sin(sbYaw);
+        const toW = (lx, lz) => [cx + lx * cY + lz * sY, cz - lx * sY + lz * cY];
+        const [fLx, fLz] = toW(0.56, -0.52);
+        const [fRx, fRz] = toW(0.56, 0.52);
+        solid.addSandbagRow(fLx, sampleGroundY(fLx, fLz), fLz, fRx, fRz, 5, 2, [0.52, 0.45, 0.33], 0.042);
+        const [wLx, wLz] = toW(0.14, -0.62);
+        const [wRx, wRz] = toW(0.14, 0.62);
+        solid.addSandbagRow(wLx, sampleGroundY(wLx, wLz), wLz, fLx, fLz, 3, 2, [0.48, 0.42, 0.31], 0.038);
+        solid.addSandbagRow(fRx, sampleGroundY(fRx, fRz), fRz, wRx, wRz, 3, 2, [0.48, 0.42, 0.31], 0.038);
+        // Grounded timber bracing stakes seated into soil
+        for (const [sx, sz] of [[fLx, fLz], [fRx, fRz]]) {
+          const stY = sampleGroundY(sx, sz);
+          solid.addCylinder(sx, stY + 0.16, sz, 0.024, 0.028, 0.34, 'y', 5, [0.28, 0.21, 0.14], { spec: 0.10 });
+        }
+      }
+
+      // Step 5: Friendly Anti-Personnel Field Mine (`tile.apMineOwner === 'player'` ONLY — strictly hidden from enemy!)
+      if (tile.apMineOwner === 'player') {
+        const mY = sampleGroundY(cx, cz);
+        solid.addCylinder(cx, mY + 0.032, cz, 0.14, 0.16, 0.055, 'y', 8, [0.22, 0.29, 0.19], { spec: 0.22 });
+        solid.addCylinder(cx, mY + 0.068, cz, 0.042, 0.048, 0.024, 'y', 6, [0.22, 0.92, 0.54], { spec: 0.35, heat: 0.85 });
+        solid.addCylinder(cx + 0.20, mY + 0.10, cz - 0.16, 0.014, 0.016, 0.22, 'y', 5, [0.24, 0.88, 0.56], { spec: 0.30, heat: 0.78 });
+      }
     }
   }
 

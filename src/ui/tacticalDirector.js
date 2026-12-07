@@ -2012,6 +2012,73 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
 
   const isInfantryOrSapper = ['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId);
 
+  // Step 5: Contextual Bandage (ONLY when bleeding) & Stabilize (ONLY when adjacent ally is critically wounded) — 0 idle HUD clutter!
+  if (unit.bleeding && !unit.critWounded) {
+    const hasApB = rawAp >= 1 - 1e-6;
+    const hasChargesB = unit.bandageCharges == null || unit.bandageCharges > 0;
+    specs.push({
+      id: 'field_bandage',
+      labelKey: 'cbar.field_bandage',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'H',
+      disabled: !hasApB || !hasChargesB,
+      shortfall: !hasApB ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-bandage',
+      active: false
+    });
+  }
+  const hasAdjCritAlly = Boolean(
+    isInfantryOrSapper &&
+    !unit.critWounded &&
+    (state.units || []).some((a) => a && a.alive && a.critWounded && a.team === unit.team && a.uid !== unit.uid && Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) === 1)
+  );
+  if (hasAdjCritAlly) {
+    const hasApSt = rawAp >= 1 - 1e-6;
+    specs.push({
+      id: 'field_stabilize',
+      labelKey: 'cbar.field_stabilize',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'H',
+      disabled: !hasApSt,
+      shortfall: !hasApSt ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-stabilize',
+      active: state.activeActionMode === 'field_stabilize'
+    });
+  }
+
+  // Step 5: Field Engineering (Sandbags & AP Mines — shown in tactical overview bar or on sapper `eng`; also accessible via [B]/[M] hotkeys!)
+  const showFieldEngBtns = Boolean(!uiState?.squadCamActive || unit.typeId === 'eng');
+  if (showFieldEngBtns && isInfantryOrSapper && (unit.sandbagCharges || 0) > 0 && !unit.critWounded) {
+    const hasApSb = rawAp >= 1 - 1e-6 && !unit.acted;
+    specs.push({
+      id: 'engineer_sandbag',
+      labelKey: 'cbar.field_sandbag',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'B',
+      disabled: !hasApSb,
+      shortfall: !hasApSb ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-sandbag',
+      active: state.activeActionMode === 'engineer_sandbag'
+    });
+  }
+  if (showFieldEngBtns && isInfantryOrSapper && (unit.apMineCharges || 0) > 0 && !unit.critWounded) {
+    const hasApAm = rawAp >= 1 - 1e-6 && !unit.acted;
+    specs.push({
+      id: 'engineer_ap_mine',
+      labelKey: 'cbar.field_ap_mine',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'M',
+      disabled: !hasApAm,
+      shortfall: !hasApAm ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-ap-mine',
+      active: state.activeActionMode === 'engineer_ap_mine'
+    });
+  }
+
   // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
   if (ab.includes('lay_mine')) {
     const cost = engCost(GAME_CONSTANTS.LAY_MINE_AP_COST || 2);
@@ -2811,6 +2878,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         ewJamChance: preview.ewJamChance || (ewStatus === 'jam_risk' ? 0.85 : 0),
         ewStatus,
         penetration: preview.penetration || null,
+        crossfire: preview.crossfire || null,
         reason: null,
         reasonParams: {}
       });
