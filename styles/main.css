@@ -13406,6 +13406,15 @@ button, select {
   border-color: rgba(167, 243, 208, 0.72);
   color: #d1fae5;
 }
+.ass-dock-cmd-btn.ass-cmd-next.is-disabled,
+.ass-dock-cmd-btn.ass-cmd-next:disabled {
+  opacity: 0.42;
+  filter: grayscale(0.55);
+  cursor: not-allowed;
+  animation: none;
+  box-shadow: none;
+  pointer-events: none;
+}
 @keyframes squadDockNextPulse {
   0%, 100% {
     box-shadow: 0 0 9px rgba(52, 211, 153, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.18);
