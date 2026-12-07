@@ -6119,6 +6119,10 @@ export class GameLoop {
       !canUnitActInTact(this.state, cand, this._tactState)
     );
     const prevSelId = this.state?.selectedUnitId ?? null;
+    if (this.state.pendingCombat) {
+      this.state.pendingCombat = null;
+      this.ui.hideCombatPreview?.();
+    }
     const u = setSelectedUnit(this.state, uid);
     setActionMode(this.state, 'normal');
     // Clear transient hover/range/threat overlays on unit switch so no parasitic orange highlight lingers!
@@ -6183,10 +6187,21 @@ export class GameLoop {
       }
       this._evaluateSquadCamRadioDispatch();
     }
+    // Always invalidate 3D tactical overlay sig & keep green move grid freshly computed after camera sync!
+    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+    if (u && u.alive && u.team === 'player' && (u.ap || 0) > 0 && (!this.state.highlights?.move || !this.state.highlights.move.length)) {
+      this._recomputeHighlights();
+    }
   }
 
   cycleActiveUnit() {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) return;
+    if (this.state.pendingCombat) {
+      this.state.pendingCombat = null;
+      this.ui.hideCombatPreview?.();
+    }
+    this.uiState.spotterAimMode = false;
+    setActionMode(this.state, 'normal');
     this._cancelAutoCycleTimer();
     this.renderer?.resetSquadCamOrbit?.();
     if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
@@ -6194,24 +6209,47 @@ export class GameLoop {
       this._tabVisitedThisTurn.add(this.state.selectedUnitId);
     }
 
-    // Build complete deterministic list of ALL alive non-static squads with available AP > 0
+    // Build complete deterministic list of ALL alive non-static non-critWounded squads with available AP > 0
     // so NO ready squad (fresh OR partially moved, inside OR outside quarter) is ever skipped!
     const allMobileAlive = getAliveUnits(this.state, 'player').filter(
-      (u) => u && u.alive && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
+      (u) => u && u.alive && !u.critWounded && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
     );
     const allReadyWithAp = allMobileAlive.filter((u) => (u.ap || 0) > 0);
     const combatReadyWithAp = allReadyWithAp.filter((u) => u.typeId !== 'supply_truck');
     const readyMasterPool = combatReadyWithAp.length > 0 ? combatReadyWithAp : allReadyWithAp;
 
-    // In Bakhmut Polygon demo, when inside SquadCam, visit ALL ready squads (prioritizing inside-quarter first,
-    // then remaining ready squads so NONE are skipped; if all spent AP, cycle alive quarter squads cleanly).
+    // If ALL friendly squads have spent their AP, do NOT get stuck cycling dead 0-AP units —
+    // refresh HUD so «След. отряд (Tab)» stays disabled and «Конец хода» pulses clearly!
+    if (readyMasterPool.length === 0) {
+      this._recomputeHighlights();
+      if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+      this._updateHoverContext();
+      this.ui.updateHud(this.state, this.uiState);
+      return;
+    }
+
+    const commitSwitch = (nextUnit) => {
+      if (!nextUnit) return;
+      this._tabVisitedThisTurn.add(nextUnit.uid);
+      this.selectUnitById(nextUnit.uid, { noCamera: true, fromTactSync: true });
+      if (!this.isSquadCamActive()) {
+        this.panToUnitWithRadius(nextUnit, [], false, { forceCenter: true });
+        this._applyUnitCameraDistance(nextUnit);
+      }
+      setActionMode(this.state, 'normal');
+      this._recomputeHighlights();
+      if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+      this._updateHoverContext();
+      this.ui.updateHud(this.state, this.uiState);
+    };
+
+    // In Bakhmut Polygon demo, visit ALL ready squads with AP > 0 (prioritizing inside-quarter first, then outer)
     if (isBakhmutPolygonScenario(this.state)) {
-      const inQuarter = allMobileAlive.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
-      const inQuarterReady = inQuarter.filter((u) => (u.ap || 0) > 0);
+      const inQuarterReady = readyMasterPool.filter((u) => isInsidePolygonQuarter(this.state, u.x, u.y));
       const outerReady = readyMasterPool.filter((u) => !isInsidePolygonQuarter(this.state, u.x, u.y));
-      const orderedPolyPool = readyMasterPool.length > 0
-        ? (this.isSquadCamActive() ? [...inQuarterReady, ...outerReady] : [...readyMasterPool])
-        : (this.isSquadCamActive() && inQuarter.length > 1 ? inQuarter : allMobileAlive);
+      const orderedPolyPool = this.isSquadCamActive()
+        ? [...inQuarterReady, ...outerReady]
+        : [...readyMasterPool];
       if (orderedPolyPool.length > 0) {
         const curUid = this.state.selectedUnitId;
         let next = orderedPolyPool.find((u) => u.uid !== curUid && !this._tabVisitedThisTurn.has(u.uid));
@@ -6225,16 +6263,8 @@ export class GameLoop {
             next = orderedPolyPool.find((u) => u.uid !== curUid) || orderedPolyPool[0];
           }
         }
-        if (next) {
-          this._tabVisitedThisTurn.add(next.uid);
-          this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-          if (!this.isSquadCamActive()) {
-            this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-            this._applyUnitCameraDistance(next);
-          }
-          this.ui.updateHud(this.state, this.uiState);
-          return;
-        }
+        commitSwitch(next);
+        return;
       }
     }
 
@@ -6278,13 +6308,7 @@ export class GameLoop {
       if (nextTact >= 1 && nextTact <= 4) {
         this._tactState.currentTact = nextTact;
       }
-      this._tabVisitedThisTurn.add(next.uid);
-      this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-      if (!this.isSquadCamActive()) {
-        this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-        this._applyUnitCameraDistance(next);
-      }
-      this.ui.updateHud(this.state, this.uiState);
+      commitSwitch(next);
       return;
     }
 
@@ -6297,7 +6321,7 @@ export class GameLoop {
     for (const grp of [primary, cleanup, readyMasterPool]) {
       for (let i = 0; i < grp.length; i++) {
         const u = grp[i];
-        if (u && u.alive && !seenStd.has(u.uid)) {
+        if (u && u.alive && !u.critWounded && (u.ap || 0) > 0 && !seenStd.has(u.uid)) {
           seenStd.add(u.uid);
           ready.push(u);
         }
@@ -6309,18 +6333,14 @@ export class GameLoop {
     if (!next) {
       this._tabVisitedThisTurn.clear();
       if (curUid != null) this._tabVisitedThisTurn.add(curUid);
-      next = pickNextPrioritySquad(this.state, ready, curUid, this._tabVisitedThisTurn)
-        || ready.find((u) => u.uid !== curUid)
-        || ready[0];
+      const curIdx = ready.findIndex((u) => u.uid === curUid);
+      next = (curIdx >= 0 && ready.length > 1)
+        ? ready[(curIdx + 1) % ready.length]
+        : (pickNextPrioritySquad(this.state, ready, curUid, this._tabVisitedThisTurn)
+          || ready.find((u) => u.uid !== curUid)
+          || ready[0]);
     }
-    if (!next) return;
-    this._tabVisitedThisTurn.add(next.uid);
-    this.selectUnitById(next.uid, { noCamera: true, fromTactSync: true });
-    if (!this.isSquadCamActive()) {
-      this.panToUnitWithRadius(next, [], false, { forceCenter: true });
-      this._applyUnitCameraDistance(next);
-    }
-    this.ui.updateHud(this.state, this.uiState);
+    commitSwitch(next);
   }
 
   _clearSelectionAndPreviews() {
@@ -12114,6 +12134,9 @@ export class GameLoop {
     }
     if (e.code === 'Tab') {
       e.preventDefault();
+      if (typeof document !== 'undefined' && document.activeElement?.blur) {
+        document.activeElement.blur();
+      }
       if (this.state.pendingCombat) {
         this.cancelCombat();
       }
@@ -12292,7 +12315,7 @@ export class GameLoop {
       return false;
     }
 
-    // Block arrow movement while any modal / overlay / title / settings screen is open
+    // Block arrow movement while any modal / overlay / title / settings screen is visibly open
     if (typeof document !== 'undefined') {
       const modalIds = [
         'title-screen',
@@ -12303,27 +12326,40 @@ export class GameLoop {
         'scenario-modal',
         'combat-preview-modal',
         'cheat-sheet-modal',
-        'ops-briefing-modal'
+        'ops-brief-modal'
       ];
       for (let i = 0; i < modalIds.length; i++) {
         const el = document.getElementById(modalIds[i]);
-        if (el && !el.classList.contains('hidden')) return false;
+        if (el && !el.classList.contains('hidden') && getComputedStyle(el).display !== 'none') {
+          return false;
+        }
       }
     }
 
-    const su = getSelectedUnit(s);
+    let su = getSelectedUnit(s);
+    if (!su || !su.alive || su.team !== 'player') {
+      // Auto-select first ready squad if none is selected so arrows never silently dead-end
+      const firstReady = getAliveUnits(s, 'player').find(
+        (u) => u && u.alive && !u.critWounded && u.embarkedInId == null && (u.ap || 0) > 0 && !getUnitType(u.typeId)?.staticObj && u.typeId !== 'supply_truck'
+      );
+      if (firstReady) {
+        this.selectUnitById(firstReady.uid, { noCamera: false, forceCenter: true, silent: true });
+        su = firstReady;
+      }
+    }
     if (!su || !su.alive || su.critWounded || su.team !== 'player' || (su.ap || 0) <= 0) return false;
     const suDef = getUnitType(su.typeId);
     if (!suDef || suDef.staticObj || su.typeId === 'supply_truck') return false;
 
-    // Wait for any active squad march, outgoing combat FX, or FPV flight to complete
+    // Wait only for active march on this squad, active outgoing combat FX, or active FPV flight (never stall on completed march!)
     const r3d = this.renderer?.renderer3d;
-    if (
-      r3d?._unitMarches?.has?.(su.uid) ||
-      r3d?.hasActiveOutgoingAttackFx?.() ||
-      r3d?.isFpvCamActive?.() ||
-      this.renderer?.hasBlockingCombatAnimation?.()
-    ) {
+    const activeMarch = r3d?._unitMarches?.get?.(su.uid);
+    if (activeMarch) {
+      const mDur = Math.max(1, activeMarch.durationMs || 900);
+      if ((activeMarch.elapsed || 0) < mDur * 0.92) return false;
+      r3d._unitMarches.delete(su.uid);
+    }
+    if (r3d?.hasActiveOutgoingAttackFx?.() || r3d?.isFpvCamActive?.()) {
       return false;
     }
 
@@ -12380,12 +12416,34 @@ export class GameLoop {
     if (!isInBounds(s, nx, ny)) return false;
     if (getUnitAt(s, nx, ny)) return false;
 
-    const inReachableGrid = Array.isArray(s.highlights?.move) &&
+    // Refresh stale/empty reachable move grid on demand so first arrow press after switch/turn start ALWAYS works!
+    let inReachableGrid = Array.isArray(s.highlights?.move) &&
       s.highlights.move.some((m) => m && m.x === nx && m.y === ny);
-    if (!inReachableGrid) return false;
+    if (!inReachableGrid && (su.ap || 0) > 0) {
+      this._recomputeHighlights();
+      inReachableGrid = Array.isArray(s.highlights?.move) &&
+        s.highlights.move.some((m) => m && m.x === nx && m.y === ny);
+    }
+    if (!inReachableGrid) {
+      const stepCost = MapEngine.getMoveCost?.(s, su, nx, ny);
+      if (!(Number.isFinite(stepCost) && stepCost <= (su.ap || 0) + 1e-6)) {
+        return false;
+      }
+    }
+
+    // Clear any stale blocking 2D animation flag left over from non-blocking visual fx before dispatching step
+    if (Array.isArray(this.renderer?.animations)) {
+      for (let ai = this.renderer.animations.length - 1; ai >= 0; ai--) {
+        const an = this.renderer.animations[ai];
+        if (an && an.blocking && (an.elapsed || 0) >= (an.duration || 0) + (an.delay || 0)) {
+          this.renderer.animations.splice(ai, 1);
+        }
+      }
+    }
 
     // Dispatch through the standard tile-click movement pipeline (column formation, LoS/fog, mines/overwatch, leg stride!)
     this._handleMapClick(nx, ny, null, null, { keyboardArrowStep: true });
+    if (r3d) r3d._overlaySig = '';
     return true;
   }
 
