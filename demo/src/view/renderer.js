@@ -6052,44 +6052,32 @@ export class Renderer {
         (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
       );
 
-      // Distinct crimson tactical base ring under hostile vehicles (amplified on attack target so ally vs enemy is 100% instant!)
+      // Clean static 4-point target corner ticks strictly on actively targeted/hovered hostile vehicles
+      // (ZERO pulsing flat red ovals/ellipses cluttering the street or building bases!)
       if (isEnemy && !isBldg && def?.chassis !== 'foot' && !uiState.cinemaDemoActive) {
-        const enFeet = this.renderer3d.projectTileToScreen(state, projX, projY, 0.05);
-        if (enFeet && enFeet.visible) {
-          const isAtkTarget = Boolean(
-            isHoveredUnit ||
-            (state.pendingCombat && state.pendingCombat.defenderId === u.uid) ||
-            (this.renderer3d?._fx3d || []).some((fx) => fx && fx.toX === u.x && fx.toY === u.y && fx.elapsed < fx.duration)
-          );
-          const ePulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + (u.uid || 1));
-          const erX = isAtkTarget ? (27 + ePulse * 4.0) : 23;
-          const erY = isAtkTarget ? (13.5 + ePulse * 2.0) : 11.5;
-          ctx.save();
-          ctx.globalAlpha = satRevealAlpha;
-          ctx.fillStyle = isAtkTarget ? 'rgba(220, 38, 38, 0.16)' : 'rgba(220, 38, 38, 0.09)';
-          ctx.beginPath();
-          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = isAtkTarget
-            ? `rgba(255, 68, 68, ${(0.82 + 0.16 * ePulse).toFixed(2)})`
-            : 'rgba(239, 68, 68, 0.64)';
-          ctx.lineWidth = isAtkTarget ? 2.4 : 1.7;
-          ctx.beginPath();
-          ctx.ellipse(enFeet.x, enFeet.y, erX, erY, 0, 0, Math.PI * 2);
-          ctx.stroke();
-          if (isAtkTarget) {
-            // Crisp 4-point red target lock ticks around active attack target base
-            ctx.strokeStyle = 'rgba(254, 202, 202, 0.88)';
-            ctx.lineWidth = 1.6;
-            const tLen = 6.5;
+        const isAtkTarget = Boolean(
+          isHoveredUnit ||
+          (state.pendingCombat && state.pendingCombat.defenderId === u.uid) ||
+          (this.renderer3d?._fx3d || []).some((fx) => fx && fx.toX === u.x && fx.toY === u.y && fx.elapsed < fx.duration)
+        );
+        if (isAtkTarget) {
+          const enFeet = this.renderer3d.projectTileToScreen(state, projX, projY, 0.05);
+          if (enFeet && enFeet.visible) {
+            const erX = 24;
+            const erY = 12;
+            const tLen = 6;
+            ctx.save();
+            ctx.globalAlpha = satRevealAlpha;
+            ctx.strokeStyle = 'rgba(252, 165, 165, 0.84)';
+            ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.moveTo(enFeet.x - erX - tLen, enFeet.y); ctx.lineTo(enFeet.x - erX + 2, enFeet.y);
             ctx.moveTo(enFeet.x + erX - 2, enFeet.y);    ctx.lineTo(enFeet.x + erX + tLen, enFeet.y);
-            ctx.moveTo(enFeet.x, enFeet.y - erY - 4);    ctx.lineTo(enFeet.x, enFeet.y - erY + 2);
-            ctx.moveTo(enFeet.x, enFeet.y + erY - 2);    ctx.lineTo(enFeet.x, enFeet.y + erY + 4);
+            ctx.moveTo(enFeet.x, enFeet.y - erY - 3);    ctx.lineTo(enFeet.x, enFeet.y - erY + 2);
+            ctx.moveTo(enFeet.x, enFeet.y + erY - 2);    ctx.lineTo(enFeet.x, enFeet.y + erY + 3);
             ctx.stroke();
+            ctx.restore();
           }
-          ctx.restore();
         }
       }
 
@@ -6132,15 +6120,6 @@ export class Renderer {
           ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.56)' : (isSel ? 'rgba(234, 179, 8, 0.52)' : 'rgba(203, 213, 225, 0.36)');
           ctx.lineWidth = isEnemy ? 1.4 : 1.1;
           ctx.stroke();
-          if (isEnemy && gc?.visible) {
-            const grad = ctx.createRadialGradient(gc.x, gc.y, 2, gc.x, gc.y, 15);
-            grad.addColorStop(0, 'rgba(220, 38, 38, 0.14)');
-            grad.addColorStop(1, 'rgba(15, 23, 42, 0.0)');
-            ctx.fillStyle = grad;
-            ctx.beginPath();
-            ctx.arc(gc.x, gc.y, 15, 0, Math.PI * 2);
-            ctx.fill();
-          }
           ctx.restore();
         }
 
@@ -6277,9 +6256,9 @@ export class Renderer {
 
       const isFocusUnit = isSel || isHoveredUnit;
       const isCompactOverviewEnemy = Boolean(!isSquadCamNow && isEnemy && !isFocusUnit && !isHqUnit);
-      const bw = isHqUnit ? 64 : (isSel ? 54 : (isCompactOverviewEnemy ? 28 : 42));
+      const bw = isHqUnit ? 64 : (isSel ? 54 : (isCompactOverviewEnemy ? 22 : 42));
       const bx = Math.round(sp.x - bw * 0.5);
-      const by = Math.round(sp.y - 6);
+      const by = Math.round(sp.y - 4);
       if (dimOtherAlly) {
         markerStats.dimmedAllyBadges++;
         markerStats.dimmedAllyAlpha = unitExhausted ? 0.44 : 0.84;
@@ -6318,8 +6297,10 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(drawLabel).width) + (isFocusUnit ? 14 : (isCompactOverviewEnemy ? 8 : 11)));
-      const tagH = isFocusUnit ? 16 : (isCompactOverviewEnemy ? 12 : 15);
+      const tagW = isCompactOverviewEnemy
+        ? 18
+        : Math.max(bw, Math.ceil(ctx.measureText(drawLabel).width) + (isFocusUnit ? 14 : 11));
+      const tagH = isCompactOverviewEnemy ? 16 : (isFocusUnit ? 16 : 15);
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
       if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
@@ -6565,46 +6546,92 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            c.font = isFocusUnit
-              ? '800 10.5px system-ui, -apple-system, sans-serif'
-              : (isCompactOverviewEnemy
-                ? '800 8.5px system-ui, -apple-system, sans-serif'
-                : '800 10px system-ui, -apple-system, sans-serif');
-            if (isEnemy) {
-              if (!isCompactOverviewEnemy) {
+            if (isCompactOverviewEnemy) {
+              // Clean compact role medallion (combat helmet / armor hull / quad-drone / mortar) — ZERO bulky text plates!
+              const icx = sp.x;
+              const icy = tagY + tagH * 0.5;
+              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
+              c.fillStyle = 'rgba(98, 16, 24, 0.88)';
+              c.strokeStyle = 'rgba(248, 113, 113, 0.78)';
+              c.lineWidth = 1.1;
+              c.fill();
+              c.stroke();
+
+              c.fillStyle = '#fee2e2';
+              c.strokeStyle = '#fee2e2';
+              c.lineWidth = 1.2;
+              const tidE = u.typeId;
+              if (tidE === 'fpv' || tidE === 'fpv_fiber' || tidE === 'rec' || tidE === 'uav' || tidE === 'bmb' || tidE === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high') {
+                // Mini quad/drone cross + center dot
+                c.beginPath();
+                c.moveTo(icx - 4.2, icy - 3.2); c.lineTo(icx + 4.2, icy + 3.2);
+                c.moveTo(icx + 4.2, icy - 3.2); c.lineTo(icx - 4.2, icy + 3.2);
+                c.stroke();
+                c.beginPath();
+                c.arc(icx, icy, 1.8, 0, Math.PI * 2);
+                c.fill();
+              } else if (tidE === 'tnk' || tidE === 'apc' || tidE === 'ifv' || tidE === 'tec' || tidE === 'art' || tidE === 'mrl' || def?.chassis === 'tracked' || def?.chassis === 'wheeled') {
+                // Mini armored hull + turret silhouette
+                c.fillRect(icx - 5.2, icy - 0.6, 10.4, 3.6);
+                c.fillRect(icx - 2.6, icy - 3.2, 5.2, 2.8);
+                c.beginPath();
+                c.moveTo(icx + 2.2, icy - 2.0);
+                c.lineTo(icx + 5.8, icy - 2.0);
+                c.stroke();
+              } else if (tidE === 'mor' || tidE === 'for' || tidE === 'ew' || tidE === 'rer_station') {
+                // Mini tactical diamond / emplacement
+                c.beginPath();
+                c.moveTo(icx, icy - 4.4);
+                c.lineTo(icx + 4.4, icy);
+                c.lineTo(icx, icy + 4.4);
+                c.lineTo(icx - 4.4, icy);
+                c.closePath();
+                c.fill();
+              } else {
+                // Clean combat helmet silhouette (infantry / assault / sniper / ATGM / sapper)
+                c.beginPath();
+                c.arc(icx, icy + 0.8, 4.4, Math.PI, 0, false);
+                c.lineTo(icx + 5.2, icy + 2.2);
+                c.lineTo(icx - 5.2, icy + 2.2);
+                c.closePath();
+                c.fill();
+              }
+            } else {
+              c.font = isFocusUnit
+                ? '800 10.5px system-ui, -apple-system, sans-serif'
+                : '800 10px system-ui, -apple-system, sans-serif';
+              if (isEnemy) {
                 roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
                 c.fillStyle = isFocusUnit ? 'rgba(8, 4, 8, 0.90)' : 'rgba(8, 4, 8, 0.72)';
                 c.fill();
+                roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
+                c.fillStyle = isFocusUnit ? 'rgba(190, 24, 34, 0.98)' : 'rgba(148, 22, 32, 0.94)';
+                c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(254, 165, 165, 0.94)');
+                c.lineWidth = isFocusUnit ? 1.65 : 1.3;
+              } else {
+                if (isFocusUnit) {
+                  roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
+                  c.fillStyle = isSel ? 'rgba(250, 204, 21, 0.42)' : 'rgba(2, 6, 12, 0.86)';
+                  c.fill();
+                }
+                roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
+                const hasGoldVetBorder = vetRank >= 2;
+                c.fillStyle = isSel
+                  ? 'rgba(24, 20, 8, 0.99)'
+                  : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : (hasGoldVetBorder ? 'rgba(22, 34, 44, 0.95)' : 'rgba(6, 52, 64, 0.92)'));
+                c.strokeStyle = isSel
+                  ? '#facc15'
+                  : (hasGoldVetBorder ? (vetRank >= 3 ? '#facc15' : '#f59e0b') : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)'));
+                c.lineWidth = isSel ? 2.5 : (hasGoldVetBorder ? 1.75 : (isHoveredUnit ? 1.7 : 1.15));
               }
-              roundRectPath(c, tagX, tagY, tagW, tagH, isCompactOverviewEnemy ? 2.5 : 3.5);
-              c.fillStyle = isFocusUnit
-                ? 'rgba(190, 24, 34, 0.98)'
-                : (isCompactOverviewEnemy ? 'rgba(132, 22, 32, 0.84)' : 'rgba(148, 22, 32, 0.94)');
-              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : (isCompactOverviewEnemy ? 'rgba(252, 165, 165, 0.72)' : 'rgba(254, 165, 165, 0.94)'));
-              c.lineWidth = isFocusUnit ? 1.65 : (isCompactOverviewEnemy ? 1.0 : 1.3);
-            } else {
-              if (isFocusUnit) {
-                roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
-                c.fillStyle = isSel ? 'rgba(250, 204, 21, 0.42)' : 'rgba(2, 6, 12, 0.86)';
-                c.fill();
-              }
-              roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-              const hasGoldVetBorder = vetRank >= 2;
-              c.fillStyle = isSel
-                ? 'rgba(24, 20, 8, 0.99)'
-                : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : (hasGoldVetBorder ? 'rgba(22, 34, 44, 0.95)' : 'rgba(6, 52, 64, 0.92)'));
-              c.strokeStyle = isSel
-                ? '#facc15'
-                : (hasGoldVetBorder ? (vetRank >= 3 ? '#facc15' : '#f59e0b') : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)'));
-              c.lineWidth = isSel ? 2.5 : (hasGoldVetBorder ? 1.75 : (isHoveredUnit ? 1.7 : 1.15));
-            }
-            c.fill();
-            c.stroke();
+              c.fill();
+              c.stroke();
 
-            c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
-            c.textAlign = 'center';
-            c.textBaseline = 'middle';
-            c.fillText(drawLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+              c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
+              c.textAlign = 'center';
+              c.textBaseline = 'middle';
+              c.fillText(drawLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+            }
 
             // Compact high-contrast red tactical diamond marker above enemies in SquadCam or on focus (clean uncluttered overview!)
             if (isEnemy && !isHqUnit && !isCompactOverviewEnemy) {
@@ -6702,20 +6729,28 @@ export class Renderer {
           }
 
           c.save();
-          c.fillStyle = isEnemy ? 'rgba(6, 8, 14, 0.98)' : 'rgba(7, 12, 18, 0.92)';
-          c.fillRect(bx - 1, by - 1, bw + 2, 8);
           const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
           const hpW = Math.round(bw * hpFrac);
-          c.fillStyle = isEnemy ? '#ff333b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
-          c.fillRect(bx, by, hpW, 6);
-          if (isEnemy) {
-            if (hpW > 1) {
-              c.fillStyle = 'rgba(255, 168, 174, 0.62)';
-              c.fillRect(bx, by, hpW, 1.5);
+          if (isCompactOverviewEnemy) {
+            // Ultra-slim 3px HP micro-bar under compact enemy role medallion (clean uncluttered overview!)
+            c.fillStyle = 'rgba(6, 8, 14, 0.86)';
+            c.fillRect(bx - 1, by, bw + 2, 5);
+            c.fillStyle = '#ef4444';
+            c.fillRect(bx, by + 1, hpW, 3);
+          } else {
+            c.fillStyle = isEnemy ? 'rgba(6, 8, 14, 0.98)' : 'rgba(7, 12, 18, 0.92)';
+            c.fillRect(bx - 1, by - 1, bw + 2, 8);
+            c.fillStyle = isEnemy ? '#ff333b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
+            c.fillRect(bx, by, hpW, 6);
+            if (isEnemy) {
+              if (hpW > 1) {
+                c.fillStyle = 'rgba(255, 168, 174, 0.62)';
+                c.fillRect(bx, by, hpW, 1.5);
+              }
+              c.strokeStyle = 'rgba(254, 202, 202, 0.85)';
+              c.lineWidth = 1.1;
+              c.strokeRect(bx - 1.5, by - 1.5, bw + 3, 9);
             }
-            c.strokeStyle = 'rgba(254, 202, 202, 0.85)';
-            c.lineWidth = 1.1;
-            c.strokeRect(bx - 1.5, by - 1.5, bw + 3, 9);
           }
           c.restore();
 

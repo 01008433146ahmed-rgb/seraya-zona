@@ -6141,6 +6141,21 @@ export class GameLoop {
         if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
       }
     }
+    // Never leave a 0-AP or dead squad trapped in flare/smoke/fire/engineering targeting mode!
+    if (s.activeActionMode && s.activeActionMode !== 'normal') {
+      const isHqActMode = s.activeActionMode === 'hq_satellite' || s.activeActionMode === 'hq_artillery' || s.activeActionMode === 'hq_missile';
+      if (!isHqActMode) {
+        const suModeChk = getSelectedUnit(s);
+        if (!suModeChk || !suModeChk.alive || suModeChk.team !== 'player' || (suModeChk.ap || 0) <= 0) {
+          setActionMode(s, 'normal');
+          this.uiState.hoverFlareTiles = null;
+          this.uiState.hoverSmokeTiles = null;
+          this.uiState.hoverEngPreview = null;
+          this.uiState.hoverRpgBreach = null;
+          if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+        }
+      }
+    }
     if (allowInterruptVfx) {
       this.renderer?.clearBlockingAnimations?.();
       if (this.renderer?.isStoryMoveCamActive?.()) this.renderer.skipStoryMoveCam();
@@ -8042,11 +8057,17 @@ export class GameLoop {
     const areaSnaps = (def?.aoe || 0) > 0 ? this._capturePreStrikeArea(pending.tx, pending.ty, def.aoe) : [];
     const targetTypeId = defenderBefore?.typeId || 'inf';
 
+    const isGrenadeAttack = Boolean(
+      attacker.typeId === 'ass' && this.uiState.assaultWeaponMode === 'grenade'
+    );
     const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
     if (res?.ok) {
       this._advanceOnboarding('attack_or_hq');
       this._processCombatAchievements(attacker, res);
-      this._focusImpactZoneAfterAttack(pending.tx, pending.ty);
+      // Keep squad & camera anchored in place after grenade throw (no camera jump to target tile!)
+      if (!isGrenadeAttack) {
+        this._focusImpactZoneAfterAttack(pending.tx, pending.ty);
+      }
       this._markTurnStep('strike');
       if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(attacker) === 2)) {
         this._recordTact2Suppression(pending.tx, pending.ty, def?.aoe || 0);
@@ -8418,6 +8439,14 @@ export class GameLoop {
     }
     this._purgeDeadUnitSelectionAndHover();
     setActionMode(this.state, 'normal');
+    // Always cleanly disarm grenade/rpg/knife sub-modes after throwing/firing or when AP reaches 0
+    if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0)) {
+      this.uiState.assaultWeaponMode = 'mg';
+    }
+    this.uiState.hoverFlareTiles = null;
+    this.uiState.hoverSmokeTiles = null;
+    this.uiState.hoverEngPreview = null;
+    this.uiState.hoverRpgBreach = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
@@ -8435,7 +8464,7 @@ export class GameLoop {
       } else {
         this._finishMatch();
       }
-    } else {
+    } else if (!isGrenadeAttack) {
       const nextDelayMs = inSquadCamShot ? Math.max(460, lastImpactDelayMs + 420) : 350;
       this._scheduleAutoNextSquad(attacker.uid, nextDelayMs, { afterAttack: true });
     }
@@ -9051,80 +9080,103 @@ export class GameLoop {
         }
       }
       if (mode === 'smoke') {
-        const res = CombatSystem.executeSmoke(s, su, x, y);
-        if (res?.ok) {
-          this._clearUndo('undo.blocked_intel');
-          this.ui.hideClickFeedback?.();
-          const suDef = getUnitType(su.typeId);
-          const smokeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'smoke', su.x, su.y, x, y, { attackerUid: su.uid });
-          const smokeImpactMs = smokeFx?.impactDelayMs ?? 240;
-          const smokePan = this._tilePan(x, y);
-          soundEngine.playUiClick?.();
-          this.renderer?.scheduleMatchAudio?.(smokeImpactMs, () => soundEngine.playExplosion(0.55, { pan: smokePan }));
-          this.renderer?.spawnFloatingText(
-            x,
-            y,
-            t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }),
-            '#cbd5e1',
-            smokeImpactMs
-          );
-          this._pushCombatLog({
-            kind: 'smoke',
-            text: t(lang, 'log.smoke_deployed', {
-              unit: t(lang, suDef?.nameKey || su.typeId),
-              x,
-              y
-            })
-          });
+        if ((su.ap || 0) <= 0 || (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && clickedUnit.uid !== su.uid)) {
           setActionMode(s, 'normal');
           this.uiState.hoverSmokeTiles = null;
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
-          this._recomputeHighlights();
-          this._updateHoverContext();
-          this.ui.updateHud(s, this.uiState);
-          this._scheduleAutoNextSquad(su.uid, 350);
+          // Fall through cleanly to Step 3 (Select Friendly Unit) or normal click!
         } else {
-          soundEngine.playAlert('warn');
-          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+          const res = CombatSystem.executeSmoke(s, su, x, y);
+          if (res?.ok) {
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
+            const suDef = getUnitType(su.typeId);
+            const smokeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'smoke', su.x, su.y, x, y, { attackerUid: su.uid });
+            const smokeImpactMs = smokeFx?.impactDelayMs ?? 240;
+            const smokePan = this._tilePan(x, y);
+            soundEngine.playUiClick?.();
+            this.renderer?.scheduleMatchAudio?.(smokeImpactMs, () => soundEngine.playExplosion(0.55, { pan: smokePan }));
+            this.renderer?.spawnFloatingText(
+              x,
+              y,
+              t(lang, 'summary.smoke_deployed', { unit: t(lang, suDef?.nameKey || su.typeId) }),
+              '#cbd5e1',
+              smokeImpactMs
+            );
+            this._pushCombatLog({
+              kind: 'smoke',
+              text: t(lang, 'log.smoke_deployed', {
+                unit: t(lang, suDef?.nameKey || su.typeId),
+                x,
+                y
+              })
+            });
+            setActionMode(s, 'normal');
+            this.uiState.hoverSmokeTiles = null;
+            if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui.updateHud(s, this.uiState);
+          } else {
+            setActionMode(s, 'normal');
+            this.uiState.hoverSmokeTiles = null;
+            if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+            soundEngine.playAlert('warn');
+            this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+            this._recomputeHighlights();
+            this.ui.updateHud(s, this.uiState);
+          }
+          return;
         }
-        return;
       }
       if (mode === 'flare') {
-        const res = CombatSystem.executeFlare(s, su, x, y);
-        if (res?.ok) {
-          this._clearUndo('undo.blocked_intel');
-          this.ui.hideClickFeedback?.();
-          const suDef = getUnitType(su.typeId);
-          this.renderer?.renderer3d?.spawnFlareLaunch3D?.(s, su.x, su.y, x, y);
-          const flarePan = this._tilePan(x, y);
-          soundEngine.playUiClick?.();
-          soundEngine.playShot?.('he_area', 'mrl', { pan: flarePan });
-          this.renderer?.spawnFloatingText(
-            x,
-            y,
-            t(lang, 'summary.flare_launched', { unit: t(lang, suDef?.nameKey || su.typeId) }),
-            '#fde68a',
-            220
-          );
-          this._pushCombatLog({
-            kind: 'recon',
-            text: t(lang, 'log.flare_launched', {
-              unit: t(lang, suDef?.nameKey || su.typeId),
-              x,
-              y
-            })
-          });
+        if ((su.ap || 0) <= 0 || (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && clickedUnit.uid !== su.uid)) {
           setActionMode(s, 'normal');
           this.uiState.hoverFlareTiles = null;
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
-          this._recomputeHighlights();
-          this._updateHoverContext();
-          this.ui.updateHud(s, this.uiState);
+          // Fall through cleanly to Step 3 (Select Friendly Unit) or normal click!
         } else {
-          soundEngine.playAlert('warn');
-          this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+          const res = CombatSystem.executeFlare(s, su, x, y);
+          if (res?.ok) {
+            this._clearUndo('undo.blocked_intel');
+            this.ui.hideClickFeedback?.();
+            const suDef = getUnitType(su.typeId);
+            this.renderer?.renderer3d?.spawnFlareLaunch3D?.(s, su.x, su.y, x, y);
+            const flarePan = this._tilePan(x, y);
+            soundEngine.playUiClick?.();
+            soundEngine.playShot?.('he_area', 'mrl', { pan: flarePan });
+            this.renderer?.spawnFloatingText(
+              x,
+              y,
+              t(lang, 'summary.flare_launched', { unit: t(lang, suDef?.nameKey || su.typeId) }),
+              '#fde68a',
+              220
+            );
+            this._pushCombatLog({
+              kind: 'recon',
+              text: t(lang, 'log.flare_launched', {
+                unit: t(lang, suDef?.nameKey || su.typeId),
+                x,
+                y
+              })
+            });
+            setActionMode(s, 'normal');
+            this.uiState.hoverFlareTiles = null;
+            if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui.updateHud(s, this.uiState);
+          } else {
+            setActionMode(s, 'normal');
+            this.uiState.hoverFlareTiles = null;
+            if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+            soundEngine.playAlert('warn');
+            this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.mode_invalid_t'), t(lang, 'click.mode_invalid_a'), 'warn');
+            this._recomputeHighlights();
+            this.ui.updateHud(s, this.uiState);
+          }
+          return;
         }
-        return;
       }
       if (mode === 'recon_scan') {
         const castRange = getReconCastRange(s, su);
@@ -9862,6 +9914,24 @@ export class GameLoop {
         this._explainInvalidAttack(su, suDef, targetEnemy, preview, x, y, screenX, screenY);
         return;
       }
+    }
+
+    // 4.5. Guard: When Assault Grenade is armed and player clicks an empty/non-enemy tile,
+    // NEVER march/teleport the squad onto that tile — disarm grenade back to MG cleanly!
+    if (
+      !opts?.keyboardArrowStep &&
+      !targetEnemy &&
+      !validHit &&
+      su.typeId === 'ass' &&
+      this.uiState.assaultWeaponMode === 'grenade'
+    ) {
+      this.uiState.assaultWeaponMode = 'mg';
+      setActionMode(s, 'normal');
+      soundEngine.playUiClick();
+      this._recomputeHighlights();
+      this._updateHoverContext();
+      this.ui.updateHud(s, this.uiState);
+      return;
     }
 
     // 5. FREE TURN — Movement on any reachable tile (with Smart HQ 2nd-echelon click guard + safe Undo snapshot!)

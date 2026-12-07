@@ -9581,9 +9581,8 @@ export class Renderer3D {
         if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
         validLiveTargetCount++;
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
-        const hqRingY = this._surfaceY(state, wx, wz, 0.048);
-        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY - 0.004, wz, S * 1.07, [0.18, 0.02, 0.01], 0, 0.24, 0.94, isSteppeMap ? sampleOverlayY : null, 0.17));
-        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 1.03, [1.0, 0.14, 0.10], 0, 0.56, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
+        const hqRingY = this._surfaceY(state, wx, wz, 0.046);
+        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 0.96, [0.88, 0.24, 0.20], 0, 0.08, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
@@ -9628,28 +9627,31 @@ export class Renderer3D {
         const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
           ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
           : wy + 0.024;
-        // Dense pulsing crimson-red highlight strictly on live attackable enemy tiles (0 new shaders / 0 GC!)
-        const ringY = this._surfaceY(state, wx, wz, 0.050);
-        const innerRingY = Math.max(roofY + 0.02, ringY + 0.012);
+        // Calm, understated static contour along tile/wall edge for live attackable enemy tiles
+        // (ZERO pulsing crimson ovals/circles under buildings, 0 new shaders / 0 GC!)
+        const ringY = this._surfaceY(state, wx, wz, 0.046);
+        const isBldgAtk = Boolean(aTile && (aTile.type === 'building' || aTile.type === 'urban_block'));
         const inSqAtk = this.isSquadCamActive();
         const isHovAtk = Boolean(hov && hov.x === a.x && hov.y === a.y);
         if (inSqAtk) {
           if (isIndirectSelected) indirectTargetRingsCount++;
           else directTargetRingsCount++;
-          // In SquadCam: ZERO harsh orange/red squares under idle buildings/units — delicate target contour ONLY on hovered target!
+          // In SquadCam: delicate static wall/tile contour ONLY on hovered target!
           if (isHovAtk) {
-            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.94, [0.92, 0.22, 0.18], 0, 0.10, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
+            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.94, [0.88, 0.26, 0.22], 0, 0.06, 0.68, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
           }
         } else if (isIndirectSelected) {
           indirectTargetRingsCount++;
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.07, [0.18, 0.02, 0.01], 0, 0.24, 0.95, isSteppeMap ? sampleOverlayY : null, 0.18));
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 1.04, [1.0, 0.14, 0.10], 0, 0.58, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.145));
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.78, [1.0, 0.36, 0.18], 4.0, 0.22, 1.0, null, 0.085));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.96, [0.88, 0.26, 0.22], 0, 0.07, 0.74, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
+          if (isBldgAtk) {
+            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, roofY + 0.015, wz, S * 0.90, [0.90, 0.30, 0.24], 0, 0.04, 0.60, null, 0.046));
+          }
         } else {
           directTargetRingsCount++;
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY - 0.004, wz, S * 1.00, [0.18, 0.02, 0.02], 0, 0.24, 0.92, isSteppeMap ? sampleOverlayY : null, 0.125));
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.98, [1.0, 0.14, 0.10], 0, 0.56, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.115));
-          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, innerRingY, wz, S * 0.76, [1.0, 0.34, 0.18], 4.0, 0.22, 1.0, null, 0.068));
+          attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.95, [0.86, 0.24, 0.22], 0, 0.06, 0.70, isSteppeMap ? sampleOverlayYHigh : null, 0.054));
+          if (isBldgAtk) {
+            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, roofY + 0.015, wz, S * 0.88, [0.88, 0.28, 0.24], 0, 0.03, 0.54, null, 0.042));
+          }
         }
       }
     }
@@ -10118,31 +10120,19 @@ export class Renderer3D {
           isHovEnemy ||
           (Array.isArray(this._fx3d) && this._fx3d.some((f) => f && f.toX === eu.x && f.toY === eu.y && f.elapsed < f.duration))
         );
-        const redCol = isTarget ? [1.0, 0.20, 0.20] : [0.92, 0.22, 0.22];
-        const fillA = (isTarget ? 0.22 : 0.12) * eSatVis;
-        const bordA = (isTarget ? 0.90 : 0.66) * eSatVis;
+        const redCol = isTarget ? [0.92, 0.26, 0.22] : [0.84, 0.24, 0.22];
+        const fillA = (isTarget ? 0.08 : 0.04) * eSatVis;
+        const bordA = (isTarget ? 0.74 : 0.48) * eSatVis;
         groundBatch.appendBuilder(buildTileOverlayQuad(
           ex, ey + 0.017, ez,
-          S * (isTarget ? 0.95 : 0.90),
+          S * (isTarget ? 0.94 : 0.88),
           redCol,
           1,
           fillA,
           bordA,
           isSteppeMap ? sampleOverlayYHigh : null,
-          isTarget ? 0.082 : 0.056
+          isTarget ? 0.056 : 0.040
         ));
-        if (isTarget) {
-          groundBatch.appendBuilder(buildTileOverlayQuad(
-            ex, ey + 0.022, ez,
-            S * 0.68,
-            [1.0, 0.42, 0.36],
-            4.0,
-            0.05 * eSatVis,
-            0.82 * eSatVis,
-            isSteppeMap ? sampleOverlayYHigh : null,
-            0.048
-          ));
-        }
       }
     }
 
@@ -13911,14 +13901,14 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Pulsing dense crimson-red highlight under all valid attackable enemy tiles (0 new shaders / 0 GC!)
+    // Calm static perimeter contour under valid attackable enemy tiles (ZERO harsh strobe pulse, 0 new shaders / 0 GC!)
     const ovAttack = this.cache._map.get('ov:attackTargets');
     if (ovAttack && ovAttack.count > 0 && !hideOverlay) {
-      const attackPulse = 0.54 + 0.46 * (0.5 + 0.5 * Math.sin(timeSec * 5.2));
-      this._lastAttackPulseAlpha = attackPulse;
+      const attackAlpha = 0.74;
+      this._lastAttackPulseAlpha = attackAlpha;
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-1.6, -2.0);
-      gl.uniform1f(Ov.u.uAlpha, attackPulse);
+      gl.uniform1f(Ov.u.uAlpha, attackAlpha);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovAttack);
