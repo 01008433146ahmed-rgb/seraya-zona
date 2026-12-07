@@ -2746,6 +2746,9 @@ export class Renderer3D {
       const isOrbitBlocked = Boolean(cutKeys && cutKeys.has(bKey));
       if (isOrbitBlocked || isOwnGarrison || isDepartingBldg || isEnteringBldg) {
         b.wantCut = true;
+        if (isOwnGarrison && b.currentCut < 0.78) {
+          b.currentCut = 0.78;
+        }
         if (instantGuard) {
           // Immediately clear any building whose footprint is within 0.48m of the camera eye so frame-1 never clips!
           const dxBox = Math.max(b.gx * S - eyeX, 0, eyeX - (b.gx + 1) * S);
@@ -2754,7 +2757,7 @@ export class Renderer3D {
             if (b.currentCut < 0.88) b.currentCut = 0.88;
           }
         }
-        const openLambda = (isEnteringBldg && !isOrbitBlocked) ? 9.5 : 18.0;
+        const openLambda = (isEnteringBldg && !isOrbitBlocked && !isOwnGarrison) ? 10.5 : 18.0;
         b.currentCut = damp(b.currentCut, 1.0, openLambda, dtSec);
         if (b.currentCut > 0.995) b.currentCut = 1.0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
@@ -2908,7 +2911,8 @@ export class Renderer3D {
     const pitchCamBoost = pitchOff > 0 ? pitchOff * 1.45 : pitchOff * 0.78;
     const effectiveRoofCap = Math.min(2.35, (roofCeilingY - baseRefY) + Math.max(0, pitchOff) * 1.55);
     const baseBackDist = isHeavyArmor ? 4.65 : (isLightArmor ? 4.35 : (isInfantryClass ? (isPolygonMap ? 2.82 : 2.88) : 3.85));
-    const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? 1.70 : 2.10));
+    // Smooth automatic lift (+0.04m within shoulder cap 1.75m) when active squad is inside a building so interior floorplan stays unobstructed!
+    const baseCamHeight = isHeavyArmor ? 2.55 : (isLightArmor ? 2.35 : (isInfantryClass ? (isGarrisonTile ? 1.74 : 1.70) : 2.10));
     const backDist = baseBackDist + zoomOff * (isPolygonMap ? 0.55 : 2.0);
     const shoulderRight = isHeavyArmor ? 1.05 : (isLightArmor ? 0.90 : (isInfantryClass ? 0.44 : 0.68));
     const camHeight = clamp(baseCamHeight + zoomOff * (isPolygonMap ? 0.08 : 1.55) + pitchCamBoost, 1.32, Math.max(baseCamHeight, effectiveRoofCap));
@@ -3036,7 +3040,7 @@ export class Renderer3D {
       } else if (isPolygonMap || isInfantryClass || isGarrisonTile) {
         // Inside garrisons / tight urban walls: NEVER bounce into a vertical top-down view onto helmets!
         // Keep a crisp wall-hugging / doorway shoulder framing strictly outside foreign building walls.
-        const wallHugY = baseRefY + Math.min(isInfantryClass ? 1.70 : (camHeight + 0.06), camHeight + 0.06);
+        const wallHugY = baseRefY + Math.min(isInfantryClass ? (isGarrisonTile ? 1.74 : 1.70) : (camHeight + 0.06), camHeight + 0.06);
         let hugX = best.x;
         let hugZ = best.z;
         if (isGarrisonTile && (u.x === 0 || u.x === state.width - 1 || u.y === 0) && best.frac < 0.20) {
@@ -3103,10 +3107,11 @@ export class Renderer3D {
       }
     }
 
+    const infEyeCap = isGarrisonTile ? 1.745 : 1.72;
     const finalEyeY = isPolygonMap
-      ? Math.min(terrainClearY, groundTy + 1.72)
+      ? Math.min(terrainClearY, groundTy + infEyeCap)
       : (isInfantryClass && zoomOff === 0 && chosen.mode !== 'roof_overlook')
-        ? Math.min(terrainClearY, groundTy + 1.72)
+        ? Math.min(terrainClearY, groundTy + infEyeCap)
         : (zoomOff > 0 || uiState?.immersionCamMode)
           ? Math.min(terrainClearY, roofCeilingY + (chosen.mode === 'roof_overlook' ? 0.35 : 0))
           : Math.min(terrainClearY, roofCeilingY + 0.55);
@@ -3140,7 +3145,7 @@ export class Renderer3D {
     }
     let lookX = ux + aimDirX * lookFwd + rightX * (0.12 * (1 - zoomOff * 0.5));
     const baseLookY = isGarrisonTile
-      ? (groundTy + (isPolygonMap ? 1.18 : 1.16))
+      ? (groundTy + (isPolygonMap ? 1.16 : 1.08))
       : (baseRefY + (chosen.mode === 'roof_overlook' ? 0.62 : lerp(isInfantryClass ? 1.14 : (isArmor ? 0.96 : 0.86), 0.68, zoomOff)));
     const pitchLookDelta = pitchOff > 0 ? -pitchOff * 1.35 : -pitchOff * 1.95;
     let lookY = clamp(baseLookY + pitchLookDelta, baseRefY + 0.32, baseRefY + 2.45);
@@ -3196,13 +3201,18 @@ export class Renderer3D {
     const cam = this.camera;
     const isNewOrSwitchedUnit = !this._squadCam || this._squadCam.unitId !== u.uid || this._squadCam.phase === 'exiting';
     let initYaw = this._getSquadCamUnitYaw(state, u, uiState);
+    const hasExistingValidYaw = Boolean(
+      this._unitFacingYaw.has(u.uid) &&
+      Number.isFinite(this._unitFacingYaw.get(u.uid)) &&
+      !this._isSquadCamYawFacingDeadWall(state, u, this._unitFacingYaw.get(u.uid))
+    );
     const curFacingDeadWall = Boolean(
       this._squadCam &&
       !isNewOrSwitchedUnit &&
       Math.abs(this._squadCam.yawOffset || 0) < 1e-4 &&
       this._isSquadCamYawFacingDeadWall(state, u, this._squadCam.curForwardYaw)
     );
-    if (isNewOrSwitchedUnit || curFacingDeadWall) {
+    if ((isNewOrSwitchedUnit && !hasExistingValidYaw) || curFacingDeadWall) {
       const smart = this._computeSmartSquadCameraYaw(state, u);
       if (smart && Number.isFinite(smart.yaw)) {
         initYaw = smart.yaw;
@@ -3219,6 +3229,15 @@ export class Renderer3D {
           facingDeadWall: Boolean(smart.facingDeadWall)
         };
       }
+    } else if (isNewOrSwitchedUnit && hasExistingValidYaw) {
+      initYaw = this._unitFacingYaw.get(u.uid);
+      this._unitSquadTargetYaw.set(u.uid, initYaw);
+      this._lastSwitchYawInfo = {
+        uid: u.uid,
+        reason: 'preserved_facing',
+        yawRad: +initYaw.toFixed(4),
+        facingDeadWall: false
+      };
     }
 
     if (this._squadCam) {
@@ -3233,6 +3252,24 @@ export class Renderer3D {
         const prevLookX = this._squadCam.curLookX;
         const prevLookY = this._squadCam.curLookY;
         const prevLookZ = this._squadCam.curLookZ;
+        const prevForwardYaw = this._squadCam.curForwardYaw;
+
+        // CRITICAL: Clear ALL stale orbit, edge-pan, zoom & shot-hold offsets from previous squad BEFORE computing target pose!
+        // Otherwise hovering/clicking #squad-ally-list on the right edge or orbiting squad A drifts squad B sideways!
+        this._squadCam.phase = 'active';
+        this._squadCam.orbitSector = 0;
+        this._squadCam.yawOffset = 0;
+        this._squadCam.pitchOffset = 0;
+        this._squadCam.curPitchOffset = 0;
+        this._squadCam.orbitHoldDir = 0;
+        this._squadCam.orbitEdgeDir = 0;
+        this._squadCam.orbitEdgeDwellMs = 0;
+        this._squadCam.orbitEdgeStrength = 0;
+        this._squadCam.orbitEdgeActive = false;
+        this._squadCam.zoomOffset = 0;
+        this._squadCam.shotHoldMs = 0;
+        this._squadCam.hasShotHoldTarget = false;
+        this._squadCam.lastSideSign = 0;
 
         const colSw = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
         const tEx = this._scratchSquadEye[0];
@@ -3253,7 +3290,7 @@ export class Renderer3D {
         // Immediately clear any building intersecting the new eye or eye->squad ray on frame 0 of squad switch!
         if (this._squadOrbitCutKeys) {
           this._squadOrbitCutKeys.clear();
-          const swEyeNearWall = colSw.mode === 'orbit_cutaway' || this._isSquadCamBlockedPadded(state, tEx, tEy, tEz, u.x, u.y, 0.36, false);
+          const swEyeNearWall = colSw.mode === 'orbit_cutaway' || Boolean(uCurTile && (uCurTile.type === 'building' || uCurTile.type === 'urban_block')) || this._isSquadCamBlockedPadded(state, tEx, tEy, tEz, u.x, u.y, 0.36, false);
           if (swEyeNearWall) {
             this._markSquadOrbitBlockingBuildings(state, u, tEx, tEz, ax, az);
           }
@@ -3261,10 +3298,13 @@ export class Renderer3D {
         }
 
         // Smooth short wall-safe glide on squad switch:
-        // 1) If straight path from previous eye to target eye is short (<= 14m) & obstacle-free, glide directly (230ms).
-        // 2) Otherwise (wall between squads), soft-glide over 185ms from a validated obstacle-free pull-in behind new squad!
+        // 1) If straight path is close (<= 9.5m), aligned (< 75 deg turn) & obstacle-free, glide directly (210ms).
+        // 2) Otherwise, soft-glide over 175ms from a validated pull-in behind the NEW squad already centered on it (ZERO swing into void!).
         const swDist = Math.hypot(tEx - prevEyeX, tEy - prevEyeY, tEz - prevEyeZ);
-        let canDirectGlide = Number.isFinite(swDist) && swDist > 0.15 && swDist <= 14.0;
+        let swYawDiff = initYaw - (Number.isFinite(prevForwardYaw) ? prevForwardYaw : initYaw);
+        while (swYawDiff > Math.PI) swYawDiff -= Math.PI * 2;
+        while (swYawDiff < -Math.PI) swYawDiff += Math.PI * 2;
+        let canDirectGlide = Number.isFinite(swDist) && swDist > 0.15 && swDist <= 9.5 && Math.abs(swYawDiff) < 1.32;
         if (canDirectGlide) {
           for (let si = 1; si <= 7; si++) {
             const sf = si / 8;
@@ -3292,13 +3332,13 @@ export class Renderer3D {
           sLx = prevLookX;
           sLy = prevLookY;
           sLz = prevLookZ;
-          swDurMs = 230;
+          swDurMs = 210;
         } else {
           const rdx = tEx - ax;
           const rdz = tEz - az;
           const rLen = Math.hypot(rdx, rdz);
           if (rLen > 0.25) {
-            const d0 = 0.78, d1 = 0.44, d2 = 0.22;
+            const d0 = 0.72, d1 = 0.42, d2 = 0.20;
             for (let di = 0; di < 3; di++) {
               const stepBack = di === 0 ? d0 : di === 1 ? d1 : d2;
               const candX = tEx + (rdx / rLen) * stepBack;
@@ -3316,8 +3356,8 @@ export class Renderer3D {
               if (segOk) {
                 sEx = candX;
                 sEz = candZ;
-                sLy = tLy + 0.06;
-                swDurMs = 185;
+                sLy = tLy + 0.05;
+                swDurMs = 175;
                 break;
               }
             }
@@ -3338,11 +3378,6 @@ export class Renderer3D {
         this._squadCam.switchElapsedMs = 0;
         this._squadCam.switchDurationMs = swDurMs;
         this._squadCam.curForwardYaw = initYaw;
-        this._squadCam.orbitSector = 0;
-        this._squadCam.yawOffset = 0;
-        this._squadCam.pitchOffset = 0;
-        this._squadCam.curPitchOffset = 0;
-        this._squadCam.orbitHoldDir = 0;
         this._squadCam.lastSideSign = colSw.sideSign || 0;
         this._squadCam._unitSwitchJump = false;
         this._squadCam.wallPullFrac = colSw.frac;
@@ -3364,6 +3399,11 @@ export class Renderer3D {
         this._squadCam.yawOffset = 0;
         this._squadCam.pitchOffset = 0;
         this._squadCam.curPitchOffset = 0;
+        this._squadCam.orbitHoldDir = 0;
+        this._squadCam.orbitEdgeDir = 0;
+        this._squadCam.orbitEdgeDwellMs = 0;
+        this._squadCam.orbitEdgeStrength = 0;
+        this._squadCam.orbitEdgeActive = false;
       }
       if (this._squadCam.phase === 'exiting') {
         const colRe = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
@@ -3570,7 +3610,25 @@ export class Renderer3D {
   }
 
   /**
-   * Smooth continuous horizontal orbit hold (Q / E hold) at steady angular rate, halting cleanly on keyup/blur.
+   * Re-center saved overview camera onto tile (gx, gy) preserving viewing angle & distance
+   * so exiting SquadCam onto a newly selected squad glides straight onto it instead of old empty space.
+   */
+  retargetSavedOverviewOnTile(state, gx, gy) {
+    const saved = this._squadCam?.savedCam;
+    if (!saved || !state || gx == null || gy == null) return false;
+    const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+    const dx = wx - saved.targetX;
+    const dz = wz - saved.targetZ;
+    saved.targetX = wx;
+    saved.targetY = wy;
+    saved.targetZ = wz;
+    saved.eyeX += dx;
+    saved.eyeZ += dz;
+    return true;
+  }
+
+  /**
+   * Smooth continuous horizontal orbit hold (Q / E / Arrow hold) at steady angular rate, halting cleanly on keyup/blur.
    */
   setSquadCamOrbitHold(dir = 0) {
     const sc = this._squadCam;
@@ -4042,7 +4100,9 @@ export class Renderer3D {
       nextEyeZ = targetEyeZ;
     }
 
-    // Mark and cut away ONLY buildings strictly intersecting the camera->squad ray or camera eye during free 360° orbit / orbit_cutaway / wall proximity!
+    // Mark and cut away ONLY buildings strictly intersecting the camera->squad ray, camera eye, or the squad's own garrison building!
+    const uTileNow = state.grid?.[u.y]?.[u.x];
+    const isSquadInsideBldg = Boolean(uTileNow && (uTileNow.type === 'building' || uTileNow.type === 'urban_block'));
     const eyeNearForeignWall = this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.36, false);
     const isUserOrbitActive = Boolean(
       Math.abs(sc.yawOffset || 0) > 1e-4 ||
@@ -4051,7 +4111,7 @@ export class Renderer3D {
       Math.abs(sc.curPitchOffset || 0) > 1e-4 ||
       sc.orbitEdgeActive
     );
-    const useOrbitCutGuard = Boolean(isUserOrbitActive || col.mode === 'orbit_cutaway' || eyeNearForeignWall);
+    const useOrbitCutGuard = Boolean(isUserOrbitActive || col.mode === 'orbit_cutaway' || eyeNearForeignWall || isSquadInsideBldg);
     this._squadOrbitCutKeys.clear();
     if (useOrbitCutGuard) {
       this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
@@ -10559,13 +10619,17 @@ export class Renderer3D {
         (selDepartTile && b.gx === selDepartTile.x && b.gy === selDepartTile.y) ||
         (selDestTile && b.gx === selDestTile.x && b.gy === selDestTile.y)
       );
+      const isOwnGarrisonBldg = Boolean(
+        selForCut && selForCut.alive && !selMarchForCut && b.gx === selForCut.x && b.gy === selForCut.y
+      );
       if (uiState.cinemaDemoActive || flyStep.active) {
         b.wantCut = false;
         b.currentCut = 0;
         b.currentHeight = b.fullHeight;
-      } else if (isSquadCamCutActive && isActiveTransitionBldg) {
+      } else if (isSquadCamCutActive && (isActiveTransitionBldg || isOwnGarrisonBldg)) {
         b.wantCut = true;
-        b.currentCut = damp(b.currentCut, 1.0, 9.5, cutDtSec);
+        if (isOwnGarrisonBldg && b.currentCut < 0.78) b.currentCut = 0.78;
+        b.currentCut = damp(b.currentCut, 1.0, isOwnGarrisonBldg ? 18.0 : 10.5, cutDtSec);
         if (b.currentCut > 0.995) b.currentCut = 1.0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else if (isPolygonLabyrinthWalls && !(selForCut && !selMarchForCut && b.gx === selForCut.x && b.gy === selForCut.y) && !this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {

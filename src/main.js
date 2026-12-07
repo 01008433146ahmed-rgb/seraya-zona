@@ -526,7 +526,7 @@ export class GameLoop {
         this.uiState.altHeld = false;
         if (this.inGame && this.state) this.ui._renderTileTelemetry?.(this.state, this.uiState);
       }
-      if (e.code === 'KeyQ' || e.code === 'KeyE') {
+      if (e.code === 'KeyQ' || e.code === 'KeyE' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
         this.renderer?.setSquadCamOrbitHold?.(0);
       }
     });
@@ -3373,6 +3373,7 @@ export class GameLoop {
     if (hasAlivePlayerSel) {
       this.uiState.inLabyrinthQuarter = false;
       if (this.isSquadCamActive()) {
+        this.renderer?.renderer3d?.retargetSavedOverviewOnTile?.(s, su.x, su.y);
         this.exitSquadCam(false, { silent: Boolean(opts.silent) });
       } else {
         soundEngine.setLabyrinthAmbient(false, false);
@@ -5701,8 +5702,17 @@ export class GameLoop {
       this._applyUnitCameraDistance(unit);
       return;
     }
-    const moves = MapEngine.getReachableTiles(this.state, unit) || [];
-    this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+    const directExactCenter = Boolean(
+      opts?.forceCenter &&
+      !opts?.softFocus &&
+      (!Array.isArray(extraTiles) || extraTiles.length === 0)
+    );
+    if (directExactCenter) {
+      this.renderer?.centerOn?.(this.state, unit.x, unit.y, immediate);
+    } else {
+      const moves = MapEngine.getReachableTiles(this.state, unit) || [];
+      this.renderer?.frameUnitEnvelope3D(this.state, unit, moves, extraTiles, immediate);
+    }
     // Strictly preserve commander camera height/zoom in manual 3D (never zoom in tightly on step or Tab!)
     if (cam3d && !immediate && !opts?.allowZoom) {
       if (Number.isFinite(lockedDist)) {
@@ -6039,7 +6049,6 @@ export class GameLoop {
     this._recomputeHighlights();
     if (u && !opts?.noCamera && !this.isSquadCamActive()) {
       if (opts?.forceCenter) {
-        this.renderer?.centerOn?.(this.state, u.x, u.y, false);
         this.panToUnitWithRadius(u, [], false, { forceCenter: true });
       } else {
         this.panToUnitWithRadius(u, [], false);
@@ -9152,15 +9161,18 @@ export class GameLoop {
       const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
       soundEngine.playUiClick({ softUav: isUavSelect });
       this._recomputeHighlights();
-      if (!isStrictOutOfTact) {
-        this.panToUnitWithRadius(clickedUnit, [], false);
+      if (!isStrictOutOfTact && !this.isSquadCamActive()) {
+        this.panToUnitWithRadius(clickedUnit, [], false, { forceCenter: true });
         this._applyUnitCameraDistance(clickedUnit);
       }
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
-      if (this.uiState.immersionCamMode) {
+      if (isBakhmutPolygonScenario(s)) {
+        this._syncPolygonLabyrinthCamera();
+      } else if (this.uiState.immersionCamMode) {
         this._syncImmersionCameraForContext();
       } else if (this.isSquadCamActive()) {
+        this.renderer?.enterSquadCam?.(s, clickedUnit.uid, this.uiState);
         this._evaluateSquadCamRadioDispatch();
       }
       if (!isStrictOutOfTact) {
@@ -11914,13 +11926,52 @@ export class GameLoop {
       } else {
         this.centerOnPlayerArmy(false);
       }
-    } else if (e.code === 'KeyW' || e.key === 'w' || e.key === 'ArrowUp') {
+    } else if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'ArrowLeft' || e.code === 'ArrowRight') {
+      e.preventDefault();
+      if (this.isSquadCamActive() && this.uiState.graphicsMode === '3d') {
+        if (e.code === 'ArrowLeft') {
+          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 8, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(-1);
+        } else if (e.code === 'ArrowRight') {
+          if (!e.repeat) this.renderer?.orbit3D(Math.PI / 8, 0);
+          else this.renderer?.setSquadCamOrbitHold?.(1);
+        } else if (e.shiftKey) {
+          this.renderer?.orbit3D(0, e.code === 'ArrowUp' ? 0.08 : -0.08);
+        } else {
+          // Step tactical cursor forward/backward along SquadCam facing direction for crisp keyboard tile selection!
+          const su = getSelectedUnit(this.state);
+          const scTel = this.renderer?.getSquadCamTelemetry?.();
+          const yawRad = Number.isFinite(scTel?.actualViewYawDeg)
+            ? (scTel.actualViewYawDeg * Math.PI) / 180
+            : (this.renderer?.renderer3d?._squadCam?.curForwardYaw ?? Math.PI * 0.5);
+          const dirSign = e.code === 'ArrowUp' ? 1 : -1;
+          const fx = Math.cos(yawRad) * dirSign;
+          const fy = -Math.sin(yawRad) * dirSign;
+          const stepX = Math.abs(fx) >= Math.abs(fy) ? (fx >= 0 ? 1 : -1) : 0;
+          const stepY = Math.abs(fy) > Math.abs(fx) ? (fy >= 0 ? 1 : -1) : 0;
+          const curHov = this.state.hoverTile;
+          const base = (curHov && su && Math.max(Math.abs(curHov.x - su.x), Math.abs(curHov.y - su.y)) <= 6)
+            ? curHov
+            : (su ? { x: su.x, y: su.y } : { x: Math.floor((this.state.width || 12) / 2), y: Math.floor((this.state.height || 10) / 2) });
+          const nx = Math.max(0, Math.min((this.state.width || 1) - 1, base.x + stepX));
+          const ny = Math.max(0, Math.min((this.state.height || 1) - 1, base.y + stepY));
+          this.state.hoverTile = { x: nx, y: ny };
+          this._updateHoverContext();
+          this.ui.updateHud(this.state, this.uiState);
+        }
+      } else {
+        if (e.code === 'ArrowUp') this.renderer?.panBy(0, -28, this.state);
+        else if (e.code === 'ArrowDown') this.renderer?.panBy(0, 28, this.state);
+        else if (e.code === 'ArrowLeft') this.renderer?.panBy(-28, 0, this.state);
+        else if (e.code === 'ArrowRight') this.renderer?.panBy(28, 0, this.state);
+      }
+    } else if (e.code === 'KeyW' || e.key === 'w') {
       this.renderer?.panBy(0, -28, this.state);
-    } else if (e.code === 'KeyS' || e.key === 's' || e.key === 'ArrowDown') {
+    } else if (e.code === 'KeyS' || e.key === 's') {
       this.renderer?.panBy(0, 28, this.state);
-    } else if (e.code === 'KeyA' || e.key === 'a' || e.key === 'ArrowLeft') {
+    } else if (e.code === 'KeyA' || e.key === 'a') {
       this.renderer?.panBy(-28, 0, this.state);
-    } else if (e.code === 'KeyD' || e.key === 'd' || e.key === 'ArrowRight') {
+    } else if (e.code === 'KeyD' || e.key === 'd') {
       this.renderer?.panBy(28, 0, this.state);
     }
   }
