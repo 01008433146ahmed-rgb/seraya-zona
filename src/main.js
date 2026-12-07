@@ -6473,7 +6473,22 @@ export class GameLoop {
     if (!this.state || this.aiRunning || this.state.activeTeam !== 'player') return;
     const su = getSelectedUnit(this.state);
     if (!su || !su.alive) return;
-    if (this._isConveyor5Active(this.state) && !canUnitActInTact(this.state, su, this._tactState)) return;
+    if (this._isConveyor5Active(this.state) && !canUnitActInTact(this.state, su, this._tactState)) {
+      if (
+        actionId === 'engineer_sandbag' ||
+        actionId === 'engineer_ap_mine' ||
+        actionId === 'field_bandage' ||
+        actionId === 'field_stabilize'
+      ) {
+        const targetTact = getEffectiveUnitTact(su, this._tactState?.ambushWaitIds);
+        if (targetTact >= 1 && targetTact <= 4) {
+          if (this._tactState.currentTact === 1 && targetTact !== 1) this._tactState.tact1Exited = true;
+          this._tactState.currentTact = targetTact;
+        }
+      } else {
+        return;
+      }
+    }
 
     if (actionId === 'hold_position') {
       this.holdCurrentUnitPosition(su.uid);
@@ -12118,6 +12133,24 @@ export class GameLoop {
       return;
     }
     if (e.code === 'KeyH' && !e.ctrlKey && !e.altKey && !e.metaKey) {
+      if (this.inGame && this.state && !this.state.over && this.state.activeTeam === 'player' && !this.aiRunning && !this._cinemaDemo?.active) {
+        const selH = getSelectedUnit(this.state);
+        if (selH && selH.alive && selH.team === 'player' && !selH.critWounded) {
+          if (selH.bleeding) {
+            e.preventDefault();
+            this.handleUnitActionButton('field_bandage');
+            return;
+          }
+          const hasAdjCritH = (this.state.units || []).some(
+            (a) => a && a.alive && a.critWounded && a.team === selH.team && a.uid !== selH.uid && Math.abs(a.x - selH.x) + Math.abs(a.y - selH.y) === 1
+          );
+          if (hasAdjCritH) {
+            e.preventDefault();
+            this.handleUnitActionButton('field_stabilize');
+            return;
+          }
+        }
+      }
       e.preventDefault();
       soundEngine.playUiClick();
       this.ui.showCheatSheet();
