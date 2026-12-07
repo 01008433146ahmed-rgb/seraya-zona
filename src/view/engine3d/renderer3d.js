@@ -2016,6 +2016,7 @@ export class Renderer3D {
     const jx = Number.isFinite(opts?.jitterX) ? opts.jitterX : 0;
     const jz = Number.isFinite(opts?.jitterZ) ? opts.jitterZ : 0;
     const yLift = Number.isFinite(opts?.yLift) ? opts.yLift : 0;
+    const isWallBreach = Boolean(opts?.isWallBreach);
     this._pushFx3d({
       kind: 'explosion',
       gx,
@@ -2025,6 +2026,7 @@ export class Renderer3D {
       yLift,
       scale: sc,
       turretCookoff,
+      isWallBreach,
       elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
     });
@@ -2034,7 +2036,7 @@ export class Renderer3D {
     const wz = wz0 + jz;
     const wy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0) + yLift;
     this.notifyStreetDisturbance(wx, wz, 11.0 * Math.min(1.5, sc), 'explosion');
-    if (this._lastState && yLift < 0.6) {
+    if (this._lastState && yLift < 0.6 && !isWallBreach) {
       const fX = Number.isFinite(opts?.fromX) ? opts.fromX : gx;
       const fY = Number.isFinite(opts?.fromY) ? opts.fromY : (gy + 1);
       this.recordFacadeBlastScar(this._lastState, gx, gy, fX, fY, sc);
@@ -2400,10 +2402,11 @@ export class Renderer3D {
     return isWallTile(u.x + dx, u.y + dy);
   }
 
-  _computeSmartSquadCameraYaw(state, u) {
+  _computeSmartSquadCameraYaw(state, u, opts = null) {
     const grid = state?.grid;
     const W = state?.width || (grid?.[0]?.length || 0);
     const H = state?.height || (grid?.length || 0);
+    const ignoreCurrentFacing = Boolean(opts?.ignoreCurrentFacing);
     const isWallTile = (tx, ty) => {
       if (tx < 0 || ty < 0 || tx >= W || ty >= H) return true;
       const cell = grid?.[ty]?.[tx];
@@ -2420,29 +2423,31 @@ export class Renderer3D {
       return open;
     };
 
-    // 1. Active march direction if it does not point straight into a dead wall
-    const march = this._unitMarches?.get?.(u.uid);
-    if (march && Number.isFinite(march.curYaw) && !isAheadWall(march.curYaw)) {
-      return { yaw: march.curYaw, reason: 'move_dir', facingDeadWall: false };
-    }
+    if (!ignoreCurrentFacing) {
+      // 1. Active march direction if it does not point straight into a dead wall
+      const march = this._unitMarches?.get?.(u.uid);
+      if (march && Number.isFinite(march.curYaw) && !isAheadWall(march.curYaw)) {
+        return { yaw: march.curYaw, reason: 'move_dir', facingDeadWall: false };
+      }
 
-    // 1b. Prioritize the squad's ACTUAL committed facing (_unitSquadTargetYaw — updated on march/fire/defend/facing,
-    // NEVER polluted by temporary mouse hover!) ONLY when it does NOT stare into a dead building wall 1 tile ahead!
-    const realSquadYaw = this._unitSquadTargetYaw?.has?.(u.uid) ? this._unitSquadTargetYaw.get(u.uid) : null;
-    if (Number.isFinite(realSquadYaw) && !isAheadWall(realSquadYaw)) {
-      return { yaw: realSquadYaw, reason: 'squad_real_facing', facingDeadWall: false };
-    }
+      // 1b. Prioritize the squad's ACTUAL committed facing (_unitSquadTargetYaw — updated on march/fire/defend/facing,
+      // NEVER polluted by temporary mouse hover!) ONLY when it does NOT stare into a dead building wall 1 tile ahead!
+      const realSquadYaw = this._unitSquadTargetYaw?.has?.(u.uid) ? this._unitSquadTargetYaw.get(u.uid) : null;
+      if (Number.isFinite(realSquadYaw) && !isAheadWall(realSquadYaw)) {
+        return { yaw: realSquadYaw, reason: 'squad_real_facing', facingDeadWall: false };
+      }
 
-    // 1c. Recent travel direction if clear of dead walls
-    const moveYaw = this._unitLastMoveYaw?.has?.(u.uid) ? this._unitLastMoveYaw.get(u.uid) : null;
-    if (Number.isFinite(moveYaw) && !isAheadWall(moveYaw)) {
-      return { yaw: moveYaw, reason: 'move_dir', facingDeadWall: false };
-    }
+      // 1c. Recent travel direction if clear of dead walls
+      const moveYaw = this._unitLastMoveYaw?.has?.(u.uid) ? this._unitLastMoveYaw.get(u.uid) : null;
+      if (Number.isFinite(moveYaw) && !isAheadWall(moveYaw)) {
+        return { yaw: moveYaw, reason: 'move_dir', facingDeadWall: false };
+      }
 
-    // 1d. Preserve existing clear street-aligned facing if already valid (never override a clean heading with an oblique corner!)
-    const existingYaw = this._unitFacingYaw?.has?.(u.uid) ? this._unitFacingYaw.get(u.uid) : null;
-    if (Number.isFinite(existingYaw) && !isAheadWall(existingYaw)) {
-      return { yaw: existingYaw, reason: 'existing_clear', facingDeadWall: false };
+      // 1d. Preserve existing clear street-aligned facing if already valid (never override a clean heading with an oblique corner!)
+      const existingYaw = this._unitFacingYaw?.has?.(u.uid) ? this._unitFacingYaw.get(u.uid) : null;
+      if (Number.isFinite(existingYaw) && !isAheadWall(existingYaw)) {
+        return { yaw: existingYaw, reason: 'existing_clear', facingDeadWall: false };
+      }
     }
 
     // 2. Nearest opposing unit with direct LOS along an unobstructed sightline (zero building-corner pinch!)
@@ -2459,7 +2464,7 @@ export class Renderer3D {
       if (dSq < 0.01 || dSq >= bestLosDistSq) continue;
       if (Math.max(Math.abs(dx), Math.abs(dy)) <= 1 || hasLos(state, u.x, u.y, ou.x, ou.y)) {
         const yw = Math.atan2(-dy, dx);
-        const backBlocked = isWallTile(Math.floor(u.x + 0.5 - Math.cos(yw) * 1.1), Math.floor(u.y + 0.5 + Math.sin(yw) * 1.1));
+        const backBlocked = !ignoreCurrentFacing && isWallTile(Math.floor(u.x + 0.5 - Math.cos(yw) * 1.1), Math.floor(u.y + 0.5 + Math.sin(yw) * 1.1));
         if (!isAheadWall(yw) && !backBlocked) {
           bestLosDistSq = dSq;
           bestLosYaw = yw;
@@ -4098,6 +4103,11 @@ export class Renderer3D {
     }
     const isDirectOrbit = (sc._directOrbitFrames || 0) > 0;
     if (isDirectOrbit) sc._directOrbitFrames--;
+    if ((sc._exitBldgGlideMs || 0) > 0) {
+      sc._exitBldgGlideMs = Math.max(0, sc._exitBldgGlideMs - dtMs);
+    }
+    const isExitingBldg = (sc._exitBldgGlideMs || 0) > 0;
+    const isTurningSquad = Boolean(this._unitHullSlew?.has?.(u.uid));
     const isOrbSpinning = Boolean(isDirectOrbit || sc.orbitHoldDir || sc.orbitEdgeActive || Math.abs(sc.yawOffset || 0) > 1e-4);
     const targetPitchOff = clamp(sc.pitchOffset || 0, -0.26, 0.38);
     const pitchDampRate = isDirectOrbit ? 30.0 : (isOrbSpinning ? 22.0 : 11.8);
@@ -4110,7 +4120,9 @@ export class Renderer3D {
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    const yawRate = isDirectOrbit ? 30.0 : (sc.orbitHoldDir ? 21.0 : (isOrbSpinning ? 16.5 : 12.2));
+    const yawRate = isDirectOrbit
+      ? 30.0
+      : (sc.orbitHoldDir ? 21.0 : (isOrbSpinning ? 16.5 : ((isExitingBldg || isTurningSquad) ? 7.6 : 11.0)));
     if (Math.abs(dyaw) < 0.0005) {
       sc.curForwardYaw = desiredYaw;
     } else {
@@ -4165,7 +4177,9 @@ export class Renderer3D {
     const distToTarget = Math.hypot(targetEyeX - prevEyeX, targetEyeY - prevEyeY, targetEyeZ - prevEyeZ);
     const isCrossMapJump = Boolean(sc._unitSwitchJump) || distToTarget > 12.5;
     if (sc._unitSwitchJump && distToTarget <= 0.15) sc._unitSwitchJump = false;
-    const eyeDampRate = isDirectOrbit ? 28.0 : (isOrbSpinning && !isCrossMapJump ? 22.0 : 10.8);
+    const eyeDampRate = isDirectOrbit
+      ? 28.0
+      : (isOrbSpinning && !isCrossMapJump ? 22.0 : ((isExitingBldg || isTurningSquad) && !isCrossMapJump ? 8.6 : 10.8));
     let nextEyeX = damp(prevEyeX, targetEyeX, eyeDampRate, dtSec);
     let nextEyeY = damp(prevEyeY, targetEyeY, eyeDampRate, dtSec);
     let nextEyeZ = damp(prevEyeZ, targetEyeZ, eyeDampRate, dtSec);
@@ -4194,8 +4208,11 @@ export class Renderer3D {
       Math.abs(sc.curPitchOffset || 0) > 1e-4 ||
       sc.orbitEdgeActive
     );
-    const useOrbitCutGuard = Boolean(isUserOrbitActive || col.mode === 'orbit_cutaway' || eyeNearForeignWall || isSquadInsideBldg);
+    const useOrbitCutGuard = Boolean(isUserOrbitActive || isExitingBldg || col.mode === 'orbit_cutaway' || eyeNearForeignWall || isSquadInsideBldg);
     this._squadOrbitCutKeys.clear();
+    if (isExitingBldg && Number.isFinite(sc._exitBldgGx) && Number.isFinite(sc._exitBldgGy)) {
+      this._squadOrbitCutKeys.add(sc._exitBldgGx * 1024 + sc._exitBldgGy);
+    }
     if (useOrbitCutGuard) {
       this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
       this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
@@ -4270,11 +4287,22 @@ export class Renderer3D {
             sc._wallHoldFrames = 0;
             nextEyeX = ax;
             nextEyeZ = az;
-          } else if (isCrossMapJump || prevBlocked || aLen > 5.4 || (sc._wallHoldFrames || 0) >= 3) {
+          } else if (isCrossMapJump || aLen > 5.4 || (sc._wallHoldFrames || 0) >= 3) {
             sc._wallHoldFrames = 0;
             nextEyeX = targetEyeX;
             nextEyeY = targetEyeY;
             nextEyeZ = targetEyeZ;
+          } else if (prevBlocked) {
+            // Smooth doorway-exit glide toward targetEye without single-frame camera snap/teleport!
+            sc._wallHoldFrames = 0;
+            const gDx = targetEyeX - prevEyeX;
+            const gDy = targetEyeY - prevEyeY;
+            const gDz = targetEyeZ - prevEyeZ;
+            const gLen = Math.hypot(gDx, gDy, gDz) || 1;
+            const gStep = Math.min(1.0, Math.max(0.28, maxEyeStep) / gLen);
+            nextEyeX = prevEyeX + gDx * gStep;
+            nextEyeY = prevEyeY + gDy * gStep;
+            nextEyeZ = prevEyeZ + gDz * gStep;
           } else {
             // Brief corner hold (<= 3 frames) while yaw swings past wall corner without teleporting
             sc._wallHoldFrames = (sc._wallHoldFrames || 0) + 1;
@@ -4314,7 +4342,9 @@ export class Renderer3D {
     const prevLookX = sc.curLookX;
     const prevLookY = sc.curLookY;
     const prevLookZ = sc.curLookZ;
-    const lookDampRate = isDirectOrbit ? 28.0 : (isOrbSpinning && !isCrossMapJump ? 22.0 : 11.2);
+    const lookDampRate = isDirectOrbit
+      ? 28.0
+      : (isOrbSpinning && !isCrossMapJump ? 22.0 : ((isExitingBldg || isTurningSquad) && !isCrossMapJump ? 9.2 : 11.2));
     let nextLookX = damp(prevLookX, targetLookX, lookDampRate, dtSec);
     let nextLookY = damp(prevLookY, targetLookY, lookDampRate, dtSec);
     let nextLookZ = damp(prevLookZ, targetLookZ, lookDampRate, dtSec);
@@ -5467,6 +5497,24 @@ export class Renderer3D {
     const alignedStartYaw = (startSp && (tid === 'supply_truck' || opts?.cinemaDemoActive))
       ? startSp.yaw
       : initYaw;
+    const startPtM = pts[0];
+    const endPtM = pts[pts.length - 1];
+    const startTileM = state?.grid?.[startPtM.y]?.[startPtM.x];
+    const endTileM = state?.grid?.[endPtM.y]?.[endPtM.x];
+    const startIsBldgM = Boolean(startTileM && (startTileM.type === 'building' || startTileM.type === 'urban_block'));
+    const endIsBldgM = Boolean(endTileM && (endTileM.type === 'building' || endTileM.type === 'urban_block'));
+    const enteringBuildingM = Boolean(chassis === 'foot' && endIsBldgM);
+    const exitingBuildingM = Boolean(chassis === 'foot' && startIsBldgM && !endIsBldgM);
+    if (exitingBuildingM && this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
+      this._squadCam._exitBldgGx = startPtM.x;
+      this._squadCam._exitBldgGy = startPtM.y;
+      this._squadCam._exitBldgGlideMs = 760;
+      const bRecExit = this._buildingCutMap?.get?.(`${startPtM.x},${startPtM.y}`);
+      if (bRecExit) {
+        bRecExit.wantCut = true;
+        bRecExit.currentCut = Math.max(bRecExit.currentCut || 0, 0.85);
+      }
+    }
     this._unitMarches.set(unit.uid, {
       path: pts,
       typeId: tid,
@@ -5477,6 +5525,8 @@ export class Renderer3D {
       speed,
       isVeh,
       chassis,
+      enteringBuilding: enteringBuildingM,
+      exitingBuilding: exitingBuildingM,
       curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
@@ -6625,7 +6675,16 @@ export class Renderer3D {
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(toX, toY, isManpads ? 1.48 : 1.64, false, impactDelayMs, isManpads ? { yLift: airLift, fromX, fromY } : { fromX, fromY });
+      this.spawnExplosion3D(
+        toX,
+        toY,
+        isManpads ? 1.48 : (opts?.isWallBreach ? 1.18 : 1.64),
+        false,
+        impactDelayMs,
+        isManpads
+          ? { yLift: airLift, fromX, fromY }
+          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach) }
+      );
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: impactDelayMs,
@@ -6695,7 +6754,7 @@ export class Renderer3D {
     }
     if (mode === 'mg') {
       this.recordFiringPositionCasings(state, fromX, fromY, toX, toY);
-    } else if (mode === 'grenade' || mode === 'rpg') {
+    } else if ((mode === 'grenade' || mode === 'rpg') && !opts?.isWallBreach) {
       this.recordFacadeBlastScar(state, toX, toY, fromX, fromY, mode === 'rpg' ? 1.25 : 0.96);
     }
 
@@ -6712,8 +6771,10 @@ export class Renderer3D {
   recordFacadeBlastScar(state, gx, gy, fromX = null, fromY = null, scale = 1.0) {
     if (!state || !state.grid || !Array.isArray(this._facadeScars)) return false;
     const isBldg = (tx, ty) => {
-      const tt = state.grid?.[ty]?.[tx]?.type;
-      return tt === 'building' || tt === 'urban_block' || tt === 'ruins';
+      const cell = state.grid?.[ty]?.[tx];
+      if (!cell || cell.breachedWall) return false;
+      const tt = cell.type;
+      return tt === 'building' || tt === 'urban_block';
     };
     let bx = null;
     let by = null;
@@ -6853,6 +6914,12 @@ export class Renderer3D {
       for (let i = 0; i < this._facadeScars.length; i++) {
         const fs = this._facadeScars[i];
         if (!fs.active) continue;
+        const scarTile = state.grid?.[fs.by]?.[fs.bx];
+        if (!scarTile || (scarTile.type !== 'building' && scarTile.type !== 'urban_block') || scarTile.breachedWall) {
+          fs.active = false;
+          fs.bRec = null;
+          continue;
+        }
         if (fs.bRec && fs.bRec.currentCut >= 0.35) continue;
         if (eye) {
           const dx = fs.wx - eye[0];
@@ -11473,10 +11540,18 @@ export class Renderer3D {
             }
             if (fullU >= 1.0) {
               const postYaw = march.postArrivalYaw;
+              const enteredBldgNow = Boolean(march.enteringBuilding);
               this._unitMarches.delete(u.uid);
               this.triggerUnitActionAnim(u.uid, 'settle', null, null, null, null, 260, { activeIdx: -1 });
               if (Number.isFinite(postYaw)) {
                 this._startHullSlewTo(u.uid, postYaw, 310);
+              } else if (enteredBldgNow) {
+                const smartOut = this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true });
+                if (smartOut && Number.isFinite(smartOut.yaw)) {
+                  this._unitFacingYaw.set(u.uid, smartOut.yaw);
+                  this.setSquadVisualFacing(u.uid, smartOut.yaw);
+                  this._startHullSlewTo(u.uid, smartOut.yaw, 380);
+                }
               }
             }
           } else {
@@ -15180,7 +15255,9 @@ export class Renderer3D {
             const fxScale = fx.scale || 1.0;
             this.vfx.spawnExplosion(cx, groundY, cz, fxScale, Boolean(fx.turretCookoff), {
               onRoad,
-              heavy: fxScale >= 1.22 || Boolean(fx.turretCookoff)
+              heavy: !fx.isWallBreach && (fxScale >= 1.22 || Boolean(fx.turretCookoff)),
+              isWallBreach: Boolean(fx.isWallBreach),
+              skipScorch: (fx.yLift || 0) > 0.25
             });
           } else {
             this.vfx.spawnCollapse(cx, groundY, cz, Boolean(fx.isBridge), { onRoad });
@@ -15217,6 +15294,15 @@ export class Renderer3D {
         if (!fx.spawnedVfx) {
           fx.spawnedVfx = true;
           this._terrainSig = ''; // Immediately rebuild terrain mesh with the newly opened 3D breach corridor!
+          if (Array.isArray(this._facadeScars)) {
+            for (let fi = 0; fi < this._facadeScars.length; fi++) {
+              const fs = this._facadeScars[fi];
+              if (fs && fs.active && fs.bx === fx.gx && fs.by === fx.gy) {
+                fs.active = false;
+                fs.bRec = null;
+              }
+            }
+          }
           if (this.vfx) {
             const [cx0, cy, cz0] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
             const [fx0, , fz0] = tileToWorld3D(fx.fromX ?? fx.gx, fx.fromY ?? fx.gy, 0);

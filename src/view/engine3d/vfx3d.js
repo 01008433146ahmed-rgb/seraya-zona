@@ -184,17 +184,17 @@ export class VfxSystem3D {
   }
 
   addGroundScorch(x, y, z, radius = 1.1, opts = null) {
-    const isHeavy = Boolean(opts?.heavy || radius >= 1.35);
-    const isCrater = Boolean(opts?.crater || isHeavy || radius >= 0.95);
+    const isHeavy = Boolean(opts?.heavy || (!opts?.soft && radius >= 1.35));
+    const isCrater = Boolean(opts?.crater === false ? false : (opts?.crater || isHeavy || radius >= 0.95));
     const onRoad = Boolean(opts?.onRoad);
     const yOffset = Number.isFinite(opts?.yOffset)
       ? opts.yOffset
       : (onRoad ? CRATER_Y_OFFSET_ROAD : CRATER_Y_OFFSET_GROUND);
     const targetRad = isHeavy
-      ? Math.min(1.56, Math.max(0.92, radius * 0.84))
+      ? Math.min(1.42, Math.max(0.86, radius * 0.78))
       : isCrater
-        ? Math.min(1.36, Math.max(0.72, radius * 0.76))
-        : Math.min(0.98, Math.max(0.48, radius * 0.64));
+        ? Math.min(1.18, Math.max(0.68, radius * 0.70))
+        : Math.min(0.86, Math.max(0.46, radius * 0.60));
     const baseAlpha = isHeavy ? 0.88 : isCrater ? 0.78 : 0.48;
     const maxAlpha = isHeavy ? 0.94 : isCrater ? 0.88 : 0.58;
     // Deduplicate overlapping scorch/crater marks on the same blast tile so repeated hits never stack into a hard black blotch
@@ -1339,9 +1339,10 @@ export class VfxSystem3D {
       this.onLoudEvent(x, z, 18.0 + s * 4.0, Math.min(1.5, 0.95 * s));
     }
     if (!opts?.skipScorch) {
-      this.addGroundScorch(x, y, z, 1.18 * s, {
-        crater: Boolean(opts?.crater || turretCookoff || s >= 0.65),
-        heavy: Boolean(opts?.heavy || turretCookoff || s >= 1.22),
+      this.addGroundScorch(x, y, z, opts?.isWallBreach ? 0.82 : (1.18 * s), {
+        crater: opts?.isWallBreach ? false : Boolean(opts?.crater || turretCookoff || s >= 0.65),
+        heavy: opts?.isWallBreach ? false : Boolean(opts?.heavy || turretCookoff || s >= 1.22),
+        soft: Boolean(opts?.isWallBreach),
         onRoad: Boolean(opts?.onRoad),
         yOffset: opts?.yOffset
       });
