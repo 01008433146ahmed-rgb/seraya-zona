@@ -13234,20 +13234,23 @@ button, select {
   cursor: default;
 }
 .ass-dock-cmd-btn.ass-cmd-defend {
-  border-color: rgba(56, 189, 248, 0.56);
-  background: linear-gradient(180deg, rgba(14, 52, 74, 0.88), rgba(10, 32, 48, 0.94));
+  border-color: rgba(56, 189, 248, 0.64);
+  border-left: 3px solid #38bdf8;
+  background: linear-gradient(180deg, rgba(12, 54, 78, 0.90), rgba(8, 32, 48, 0.96));
   color: #bae6fd;
 }
 .ass-dock-cmd-btn.ass-cmd-defend:hover:not(:disabled) {
   border-color: #7dd3fc;
-  background: linear-gradient(180deg, rgba(14, 116, 144, 0.58), rgba(12, 74, 110, 0.78));
+  border-left-color: #7dd3fc;
+  background: linear-gradient(180deg, rgba(14, 116, 144, 0.62), rgba(12, 74, 110, 0.82));
   color: #ffffff;
-  box-shadow: 0 0 10px rgba(56, 189, 248, 0.32);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.34);
 }
 .ass-dock-cmd-btn.ass-cmd-defend.is-active {
-  opacity: 0.92;
+  opacity: 0.96;
   border-color: #fbbf24;
-  background: linear-gradient(180deg, rgba(120, 76, 14, 0.62), rgba(78, 46, 10, 0.82));
+  border-left-color: #fbbf24;
+  background: linear-gradient(180deg, rgba(120, 76, 14, 0.66), rgba(78, 46, 10, 0.86));
   color: #fef08a;
 }
 .ass-dock-cmd-btn.ass-cmd-next {
@@ -13298,21 +13301,30 @@ button, select {
   border-color: rgba(254, 240, 138, 0.72);
   color: #fef08a;
 }
+.ass-dock-cmd-sep {
+  width: 100%;
+  height: 1px;
+  margin: 2px 0;
+  background: linear-gradient(90deg, transparent, rgba(248, 113, 113, 0.34), transparent);
+}
 .ass-dock-cmd-btn.ass-cmd-endturn {
-  min-height: 28px;
-  border-color: rgba(148, 163, 184, 0.38);
-  background: linear-gradient(180deg, rgba(30, 41, 59, 0.86), rgba(15, 23, 42, 0.92));
-  color: #cbd5e1;
-  box-shadow: none;
+  min-height: 29px;
+  border-color: rgba(248, 113, 113, 0.58);
+  border-left: 3px solid #ef4444;
+  background: linear-gradient(180deg, rgba(84, 22, 26, 0.90), rgba(46, 12, 16, 0.95));
+  color: #fecaca;
+  box-shadow: inset 0 1px 0 rgba(254, 202, 202, 0.12);
 }
 .ass-dock-cmd-btn.ass-cmd-endturn:hover:not(:disabled) {
-  border-color: rgba(245, 158, 11, 0.85);
-  background: linear-gradient(180deg, rgba(146, 64, 14, 0.80), rgba(92, 42, 10, 0.92));
+  border-color: rgba(252, 165, 165, 0.92);
+  border-left-color: #f87171;
+  background: linear-gradient(180deg, rgba(153, 27, 27, 0.88), rgba(99, 20, 22, 0.95));
   color: #ffffff;
-  box-shadow: 0 0 12px rgba(251, 191, 36, 0.36);
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.42);
 }
 .ass-dock-cmd-btn.ass-cmd-endturn.is-ready-endturn {
   border-color: #fde047;
+  border-left-color: #fde047;
   background: linear-gradient(180deg, rgba(217, 119, 6, 0.92), rgba(146, 64, 14, 0.96));
   color: #ffffff;
   box-shadow: 0 0 16px rgba(250, 204, 21, 0.60), inset 0 1px 0 rgba(255, 255, 255, 0.25);

@@ -1334,14 +1334,14 @@ export class MeshBuilder3D {
 
     // Base FBS concrete block seated flush into ground
     this.addBeveledBox(cx, py + 0.105, cz, 0.54, 0.21, 0.20, conc, 0.016, { rotY: yaw, spec: 0.15 });
-    // Tightly packed sandy-earth 3-tier sandbag breastwork crowning & wrapping the concrete barrier
+    // Tightly packed sandy-earth 2-tier sandbag breastwork crowning the concrete barrier (clean low cover, never a narrow tower!)
     const [b0x, b0z] = pt(-0.30, 0.05);
     const [b1x, b1z] = pt( 0.30, 0.05);
-    this.addSandbagRow(b0x, py + 0.18, b0z, b1x, b1z, 5, 3, bagCol, 0.040);
+    this.addSandbagRow(b0x, py + 0.17, b0z, b1x, b1z, 5, 2, bagCol, 0.038);
     // Low front base sandbag apron seated flush to ground (0 floating gap!)
     const [f0x, f0z] = pt(-0.28, 0.14);
     const [f1x, f1z] = pt( 0.28, 0.14);
-    this.addSandbagRow(f0x, py, f0z, f1x, f1z, 4, 2, shadeCol(bagCol, 0.90), 0.038);
+    this.addSandbagRow(f0x, py, f0z, f1x, f1z, 4, 1, shadeCol(bagCol, 0.90), 0.036);
     // Angled rear timber/steel support props
     for (const lx of [-0.16, 0.16]) {
       const [rx, rz] = pt(lx, -0.14);
