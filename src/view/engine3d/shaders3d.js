@@ -94,6 +94,7 @@ uniform float uShadowTexel;
 uniform float uAlpha;
 uniform float uTime;
 uniform float uCanyonShadow;
+uniform vec3 uRearZoneDim; // x = rearStartZ, y = rearEndZ, z = dimStrength (0..1)
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
 uniform vec4 uOcclStart; // xyz = camera eye, w = fade strength (0..1)
 uniform vec4 uOcclEnd;   // xyz = focus target, w = corridor radius in world units
@@ -568,6 +569,13 @@ void main() {
     vec3 horizonSteel = uFogCol * vec3(1.20, 1.28, 1.42) + vec3(0.032, 0.052, 0.084);
     vec3 hazeCol = mix(mix(uFogCol, horizonSteel, horizonLift * 0.58), uLightCol * 0.30, sunAlign * 0.20);
     col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
+    // Soft rear base-zone darkening gradient (visually recedes rear staging edge, keeps frontline street in focus; 0 extra samplers!)
+    if (uRearZoneDim.z > 0.001) {
+      float rearT = smoothstep(uRearZoneDim.x, uRearZoneDim.y, vWorldPos.z);
+      float rearK = rearT * uRearZoneDim.z * mix(1.0, 0.22, step(0.5, uMatHint));
+      col = mix(col, uFogCol * 0.24, rearK * 0.58);
+      col *= (1.0 - rearK * 0.42);
+    }
   }
 
   // XCOM-style crisp dark graphite concrete cutaway slab cap (#343942 — never a pale white square!)
@@ -1174,7 +1182,7 @@ export class ShaderSuite3D {
         'uSkyCol', 'uGroundCol', 'uFogCol', 'uFogStart', 'uFogEnd', 'uMapBounds',
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
-        'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uOcclStart', 'uOcclEnd', 'uCutaway',
+        'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

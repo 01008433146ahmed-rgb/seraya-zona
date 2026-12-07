@@ -3431,21 +3431,29 @@ export class GameLoop {
     if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
     let tgt = null;
     if (targetX != null && targetY != null) {
-      const clicked = getUnitAt(s, targetX, targetY);
-      if (
-        clicked &&
-        clicked.alive &&
-        clicked.embarkedInId == null &&
-        clicked.team === 'enemy' &&
-        clicked.typeId === 'fpv_fiber' &&
-        Math.max(Math.abs(clicked.x - u.x), Math.abs(clicked.y - u.y)) <= 1
-      ) {
-        tgt = clicked;
+      const chk = CombatSystem.canKnifeCutFiber(s, u, targetX, targetY);
+      if (!chk.ok) {
+        return { ok: false, reason: 'fiber_only', reasonKey: chk.reasonKey || 'weapon_hint.knife_fiber_only_short' };
       }
+      if (chk.kind === 'tile_fiber') {
+        const ft = getTile(s, targetX, targetY);
+        if (ft) ft.hasFiberCable = false;
+        this.uiState.assaultWeaponMode = 'mg';
+        u.ap = Math.max(0, (u.ap || 0) - 1);
+        const langT = s.lang || this.ui?.lang || 'ru';
+        soundEngine.playKnifeCut(this._tilePan(targetX, targetY));
+        this.renderer?.spawnFloatingText?.(targetX, targetY, t(langT, 'combat.fiber_cut_float'), '#fca5a5', 30, 1900);
+        this._lastKnifeCutResult = { ok: true, shooterId: u.uid, targetId: null, x: targetX, y: targetY, kind: 'tile_fiber' };
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        return this._lastKnifeCutResult;
+      }
+      tgt = chk.target;
     } else {
       tgt = this.findAdjacentEnemyFpvFiber(s, u);
     }
-    if (!tgt) return { ok: false, reason: 'no_fpv_fiber' };
+    if (!tgt) return { ok: false, reason: 'fiber_only', reasonKey: 'weapon_hint.knife_fiber_only_short' };
     this.uiState.assaultWeaponMode = 'mg';
 
     const lang = s.lang || this.ui?.lang || 'ru';
@@ -9502,15 +9510,17 @@ export class GameLoop {
       if (this._handleReconDroneEnemyClick(su, targetEnemy, screenX, screenY)) return;
     }
 
-    // 3.95. Explicit manual Knife / Fiber-Optic Cut (armed via dock button [4] + explicit click on adjacent target, works even at 0 ammo!)
-    if (targetEnemy && this.uiState.assaultWeaponMode === 'knife' && (su.typeId === 'ass' || su.typeId === 'inf')) {
+    // 3.95. Explicit manual Knife / Fiber-Optic Cut (strictly ONLY fiber-optic cables / fiber FPV <= 1 tile;
+    // useless against enemy infantry, vehicles, and obstacles!)
+    if (this.uiState.assaultWeaponMode === 'knife' && (su.typeId === 'ass' || su.typeId === 'inf')) {
       const knifeRes = this.executeAssaultKnifeCut(su.uid, x, y);
       if (!knifeRes?.ok) {
         soundEngine.playAlert('warn');
+        this.renderer?.spawnFloatingText?.(x, y, t(lang, 'weapon_hint.knife_fiber_only_short'), '#fbbf24', 0, 1500);
         this.ui.showClickFeedback(
           screenX,
           screenY,
-          t(lang, 'weapon_hint.knife_only_fpv_t'),
+          t(lang, 'weapon_hint.knife_fiber_only_short'),
           t(lang, 'weapon_hint.knife_only_fpv_a'),
           'info'
         );
@@ -11309,10 +11319,36 @@ export class GameLoop {
         if (isVisibleEnemy || inMaxRange) {
           const losBlocker = (!losOk && inMaxRange) ? (MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null) : null;
           this.uiState.hoverLosBlocker = losBlocker;
-          const assWeaponMode = (this.isSquadCamActive() && su.typeId === 'ass')
+          const assWeaponMode = (this.isSquadCamActive() && (su.typeId === 'ass' || su.typeId === 'inf'))
             ? (this.uiState.assaultWeaponMode || 'mg')
             : null;
-          const assProfHover = assWeaponMode
+          if (assWeaponMode === 'knife') {
+            const knifeChkHov = CombatSystem.canKnifeCutFiber(s, su, x, y);
+            const langH = s.lang || this.ui?.lang || 'ru';
+            this.uiState.hoverFireLine = {
+              fromX: su.x,
+              fromY: su.y,
+              toX: x,
+              toY: y,
+              status: knifeChkHov.ok ? 'clear' : 'blocked',
+              expectedDamage: knifeChkHov.ok ? (this.uiState.hoveredEnemy?.hp || 35) : 0,
+              spotterDesignated: false,
+              spotterBonusDmg: 0,
+              guardBoosted: false,
+              guardBonusDmg: 0,
+              isUrbanBreach: false,
+              isIndirect: false,
+              aoeRadius: 0,
+              allowGroundTile: false,
+              assaultWeaponMode: 'knife',
+              weaponOutOfRange: !knifeChkHov.ok,
+              knifeFiberOnlyBlocked: !knifeChkHov.ok,
+              blockReasonText: knifeChkHov.ok ? null : t(langH, 'weapon_hint.knife_fiber_only_short'),
+              blockerTile: null,
+              penetration: null
+            };
+          } else {
+          const assProfHover = (assWeaponMode && su.typeId === 'ass')
             ? this._computeAssaultWeaponProfile(s, su, x, y, pv?.expectedDamage || 0, eCover, assWeaponMode)
             : null;
           const inAttackHighlights = Array.isArray(s.highlights?.attack) && s.highlights.attack.some((a) => a && a.x === x && a.y === y);
@@ -11355,6 +11391,7 @@ export class GameLoop {
               blockerTile: null,
               penetration: pv?.penetration || null
             };
+          }
           }
         }
       }
@@ -11974,6 +12011,17 @@ export class GameLoop {
       (e) => {
         if (!this.renderer || !this.inGame) return;
         e.preventDefault();
+        // In SquadCam: smooth mouse-wheel camera orbit around the active squad's look direction!
+        // (Shift+Wheel or Overview mode preserves strategic zoom.)
+        if (this.isSquadCamActive() && !e.shiftKey) {
+          const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+          if (Math.abs(rawDelta) > 0.01) {
+            const clamped = Math.max(-180, Math.min(180, rawDelta));
+            const deltaYaw = (clamped / 100) * 0.24;
+            this.renderer.orbit3D(deltaYaw, 0);
+          }
+          return;
+        }
         const rect = canvas.getBoundingClientRect();
         const factor = e.deltaY < 0 ? 1.1 : 0.91;
         this.renderer.zoomBy(factor, e.clientX - rect.left, e.clientY - rect.top);

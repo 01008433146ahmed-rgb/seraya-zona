@@ -848,7 +848,7 @@ function computeCounterMultiplier(unitType, warhead, targetType, tile, attacker)
  * @param {number} ty
  * @returns {object}
  */
-export function previewAttack(state, attacker, tx, ty) {
+export function previewAttack(state, attacker, tx, ty, opts = null) {
   const attackerUid = getUid(attacker);
   const unitType = getTypeDef(attacker);
   const invalidBase = {
@@ -876,6 +876,13 @@ export function previewAttack(state, attacker, tx, ty) {
     aoeCoords: [],
     destroysCover: false
   };
+
+  if (opts?.weaponMode === 'knife') {
+    const knifeChk = canKnifeCutFiber(state, attacker, tx, ty);
+    if (!knifeChk.ok) {
+      return { ...invalidBase, reasonKey: knifeChk.reasonKey || 'weapon_hint.knife_fiber_only_short' };
+    }
+  }
 
   if (!state || !attacker || !attacker.alive || attacker.critWounded || attacker.embarkedInId != null || !unitType) {
     return invalidBase;
@@ -3829,6 +3836,46 @@ export function computeCrossfireBonus(state, attacker, target, tx, ty) {
   return null;
 }
 
+/**
+ * Pure deterministic check: Knife is STRICTLY restricted to severing adjacent fiber-optic cables / fiber-optic FPV links
+ * (Chebyshev distance <= 1). Useless against infantry, vehicles, radio drones, and obstacles.
+ */
+export function canKnifeCutFiber(state, attacker, tx, ty) {
+  if (!state || !attacker || !attacker.alive || attacker.critWounded || attacker.embarkedInId != null) {
+    return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
+  }
+  if (attacker.typeId !== 'ass' && attacker.typeId !== 'inf') {
+    return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
+  }
+  if ((attacker.ap || 0) <= 0) {
+    return { ok: false, reasonKey: 'fail.no_ap', target: null };
+  }
+  if (!isInBounds(state, tx, ty)) {
+    return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
+  }
+  const cheb = Math.max(Math.abs(tx - attacker.x), Math.abs(ty - attacker.y));
+  if (cheb > 1) {
+    return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
+  }
+  const target = getUnitAt(state, tx, ty);
+  const targetDef = target ? getTypeDef(target) : null;
+  const isEnemyFiberUnit = Boolean(
+    target &&
+    target.alive &&
+    target.embarkedInId == null &&
+    target.team !== attacker.team &&
+    (target.typeId === 'fpv_fiber' || targetDef?.controlLink === 'fiber_optic')
+  );
+  if (isEnemyFiberUnit) {
+    return { ok: true, reasonKey: null, target, kind: 'fpv_fiber' };
+  }
+  const tile = getTile(state, tx, ty);
+  if (tile && tile.hasFiberCable && !target) {
+    return { ok: true, reasonKey: null, target: null, kind: 'tile_fiber' };
+  }
+  return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
+}
+
 export const CombatSystem = Object.freeze({
   unitBypassesLos,
   isTargetJammedByEw,
@@ -3839,6 +3886,7 @@ export const CombatSystem = Object.freeze({
   computeCrossfireBonus,
   previewAttack,
   canExecutePlayerAttack,
+  canKnifeCutFiber,
   canRpgBreachTile,
   resolveRpgWallBreach,
   getValidAttackTargets,

@@ -3652,8 +3652,8 @@ export class Renderer3D {
       sc.yawOffset = nextYaw;
       sc.orbitSector = Math.round(((((nextYaw * 180) / Math.PI) % 360 + 360) % 360) / 90) % 4;
       sc.switchDurationMs = 0;
-      // Continuous RMB drag micro-deltas get direct lag-free tracking; cancel competing screen-edge auto-orbit!
-      if (Math.abs(dy) < 0.25) sc._directOrbitFrames = 4;
+      // Continuous RMB drag & mouse-wheel orbit deltas get direct lag-free tracking; cancel competing screen-edge auto-orbit!
+      if (Math.abs(dy) < 0.45) sc._directOrbitFrames = 5;
       sc.orbitEdgeDir = 0;
       sc.orbitEdgeActive = false;
     }
@@ -4516,6 +4516,13 @@ export class Renderer3D {
       this._scratchSquadLook[2]
     );
     return { active: true, exiting: false, hideTacticalOverlay: false };
+  }
+
+  getRearZoneDimTelemetry() {
+    const info = this._rearZoneDimInfo;
+    return info
+      ? { active: info.active, rearStartZ: +info.rearStartZ.toFixed(2), rearEndZ: +info.rearEndZ.toFixed(2), strength: +info.strength.toFixed(2) }
+      : { active: false, rearStartZ: 0, rearEndZ: 0, strength: 0 };
   }
 
   getSquadCamTelemetry() {
@@ -13084,6 +13091,21 @@ export class Renderer3D {
     if (P.u.uCanyonShadow) {
       const canyonShadowVal = clamp((this._canyonFactor || 0) * (this._squadCamDimFactor || 0), 0, 1);
       gl.uniform1f(P.u.uCanyonShadow, canyonShadowVal);
+    }
+    if (P.u.uRearZoneDim) {
+      const mapH = Math.max(8, state.height || 14);
+      const isPolyRear = state.scenarioId === 'bakhmut_polygon';
+      const rearStartZ = (isPolyRear ? 8.4 : Math.max(0, mapH - 3.6)) * TILE_WORLD_SIZE;
+      const rearEndZ = (isPolyRear ? 11.4 : mapH) * TILE_WORLD_SIZE;
+      const rearStrength = flirModeVal > 0.5 ? 0.0 : (isPolyRear ? 0.72 : 0.58);
+      gl.uniform3f(P.u.uRearZoneDim, rearStartZ, rearEndZ, rearStrength);
+      if (!this._rearZoneDimInfo) {
+        this._rearZoneDimInfo = { active: false, rearStartZ: 0, rearEndZ: 0, strength: 0 };
+      }
+      this._rearZoneDimInfo.active = rearStrength > 0.001;
+      this._rearZoneDimInfo.rearStartZ = rearStartZ;
+      this._rearZoneDimInfo.rearEndZ = rearEndZ;
+      this._rearZoneDimInfo.strength = rearStrength;
     }
     gl.uniform4fv(P.u.uOcclStart, occlStart);
     gl.uniform4fv(P.u.uOcclEnd, occlEnd);
