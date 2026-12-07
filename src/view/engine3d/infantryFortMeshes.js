@@ -45,17 +45,10 @@ function buildInfantryRig(pal) {
   hull.addCylinder(-0.52, 0.18, -0.38, 0.011, 0.011, 0.38, 'y', 5, LOG_WOOD);
   hull.addBox(-0.45, 0.32, -0.38, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
 
-  // Helper: articulated running leg mesh rooted at hip [0,0,0] so legs swing in anti-phase during sprint!
+  // Helper: articulated tapered tactical operator leg rooted at hip [0,0,0] with molded Crye kneepad & grounded combat boot!
   const buildRunningLeg = (palIn, scaleIn = 0.99) => {
     const legMb = new MeshBuilder3D();
-    const uni = palIn.uniform || palIn.hull;
-    const pants = shadeCol([uni[0] * 0.92, Math.min(1, uni[1] * 0.96), uni[2] * 0.88], 0.80);
-    const kneeCol = [0.10, 0.105, 0.095];
-    const bootCol = [0.075, 0.070, 0.065];
-    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.044 * scaleIn, 0.035 * scaleIn, 6, pants, { spec: 0.03, heat: 0.66 });
-    legMb.addSmoothEllipsoid(0.035 * scaleIn, -0.14 * scaleIn, 0.0, 0.032 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.07 });
-    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.034 * scaleIn, 0.026 * scaleIn, 6, pants, { spec: 0.03, heat: 0.62 });
-    legMb.addSmoothEllipsoid(0.022 * scaleIn, -0.285 * scaleIn, 0.0, 0.052 * scaleIn, 0.026 * scaleIn, 0.030 * scaleIn, bootCol, { rings: 4, segs: 6, spec: 0.08 });
+    legMb.addSoldierLeg3D(0.0, 0.0, 0.0, 0.0, palIn, { scale: scaleIn });
     return legMb;
   };
 
@@ -154,13 +147,7 @@ function buildAssaultRig(pal) {
   };
   const buildStormLeg = (scaleIn = 1.0) => {
     const legMb = new MeshBuilder3D();
-    const pants = shadeCol([darkPal.uniform[0] * 0.92, darkPal.uniform[1] * 0.96, darkPal.uniform[2] * 0.88], 0.80);
-    const kneeCol = [0.085, 0.09, 0.085];
-    const bootCol = [0.068, 0.065, 0.062];
-    legMb.addSmoothCapsule([0.0, 0.0, 0.0], [0.03 * scaleIn, -0.14 * scaleIn, 0.0], 0.045 * scaleIn, 0.036 * scaleIn, 6, pants, { spec: 0.03, heat: 0.66 });
-    legMb.addSmoothEllipsoid(0.036 * scaleIn, -0.14 * scaleIn, 0.0, 0.033 * scaleIn, 0.032 * scaleIn, 0.032 * scaleIn, kneeCol, { rings: 4, segs: 6, spec: 0.07 });
-    legMb.addSmoothCapsule([0.03 * scaleIn, -0.14 * scaleIn, 0.0], [-0.01 * scaleIn, -0.275 * scaleIn, 0.0], 0.035 * scaleIn, 0.027 * scaleIn, 6, pants, { spec: 0.03, heat: 0.62 });
-    legMb.addSmoothEllipsoid(0.024 * scaleIn, -0.285 * scaleIn, 0.0, 0.053 * scaleIn, 0.026 * scaleIn, 0.031 * scaleIn, bootCol, { rings: 4, segs: 6, spec: 0.08 });
+    legMb.addSoldierLeg3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: scaleIn });
     return legMb;
   };
 
