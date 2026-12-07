@@ -235,6 +235,11 @@ export class Renderer3D {
     this._enemyShotBeacons = Array.from({ length: 4 }, () => ({
       active: false, gx: -1, gy: -1, wx: 0, wy: 0, wz: 0, elapsed: 0, duration: 1300, fromWindow: false
     }));
+    // Persistent 0-GC Ambush Markers: stays pinned on enemy firing tile/window until player inspects/clears it!
+    this._ambushMarkers = Array.from({ length: 8 }, () => ({
+      active: false, gx: -1, gy: -1, wx: 0, wy: 0, wz: 0, fromWindow: false, ageMs: 0
+    }));
+    this._activeAmbushMarkerCount = 0;
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
     this._crows = Array.from({ length: 8 }, () => ({
@@ -378,6 +383,12 @@ export class Renderer3D {
         this._enemyShotBeacons[bi].active = false;
       }
     }
+    if (Array.isArray(this._ambushMarkers)) {
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        this._ambushMarkers[ai].active = false;
+      }
+      this._activeAmbushMarkerCount = 0;
+    }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
     // Step 11/12: Pre-allocated 4-slot ascending illumination flare trail pool (0 new shaders, 0 GC!)
@@ -411,7 +422,8 @@ export class Renderer3D {
     this._pendingMuzzleBursts = []; // Delayed muzzle flash & local impact sparks synced to assault weapon FX (zero hot-loop GC)
     this._lastAssaultFxMeta = null;
     this._losBoostedEnemyCount = 0;
-    this._contactLosEnemyTint = [1.26, 1.12, 1.06];
+    this._contactLosEnemyTint = [1.08, 1.06, 1.06];
+    this._contactLosEnemyArmorTint = [0.92, 0.95, 0.98];
     this._defaultUnitTint = [1, 1, 1];
     this._charredUnitTint = [0.46, 0.40, 0.36];
     this._roofEnemyTint = [1.14, 0.98, 0.98];
@@ -1062,6 +1074,12 @@ export class Renderer3D {
       for (let bi = 0; bi < this._enemyShotBeacons.length; bi++) {
         this._enemyShotBeacons[bi].active = false;
       }
+    }
+    if (Array.isArray(this._ambushMarkers)) {
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        this._ambushMarkers[ai].active = false;
+      }
+      this._activeAmbushMarkerCount = 0;
     }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
@@ -2599,6 +2617,52 @@ export class Renderer3D {
         if (weight > et.right) et.right = weight;
       }
       et.count++;
+    }
+
+    // Also project active incoming-fire shot beacons & persistent ambush markers (even if shooter is in fog!)
+    const pushDirectionalAlert = (awx, awy, awz, minWeight) => {
+      const cx = vp[0] * awx + vp[4] * awy + vp[8] * awz + vp[12];
+      const cy = vp[1] * awx + vp[5] * awy + vp[9] * awz + vp[13];
+      const cw = vp[3] * awx + vp[7] * awy + vp[11] * awz + vp[15];
+      if (cw > 0.05) {
+        const ndcX = cx / cw;
+        const ndcY = cy / cw;
+        if (Math.abs(ndcX) <= 0.88 && Math.abs(ndcY) <= 0.90) return;
+      }
+      const dx = awx - ux;
+      const dz = awz - uz;
+      const dLen = Math.hypot(dx, dz);
+      if (dLen < 0.01) return;
+      const nx = dx / dLen;
+      const nz = dz / dLen;
+      const dotFwd = nx * fwdX + nz * fwdZ;
+      const dotRight = nx * rightX + nz * rightZ;
+      const w = Math.max(minWeight, clamp(1.25 - dLen / 34.0, 0.55, 1.0));
+      if (dotFwd < -0.52) {
+        et.bottomCount++;
+        if (w > et.bottom) et.bottom = w;
+      } else if (dotRight < 0) {
+        et.leftCount++;
+        if (w > et.left) et.left = w;
+      } else {
+        et.rightCount++;
+        if (w > et.right) et.right = w;
+      }
+      et.count++;
+    };
+    if (Array.isArray(this._enemyShotBeacons)) {
+      for (let bi = 0; bi < this._enemyShotBeacons.length; bi++) {
+        const sb = this._enemyShotBeacons[bi];
+        if (!sb || !sb.active) continue;
+        pushDirectionalAlert(sb.wx, sb.wy, sb.wz, 0.96);
+      }
+    }
+    if (Array.isArray(this._ambushMarkers)) {
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        const am = this._ambushMarkers[ai];
+        if (!am || !am.active) continue;
+        pushDirectionalAlert(am.wx, am.wy, am.wz, 0.72);
+      }
     }
   }
 
@@ -4584,6 +4648,8 @@ export class Renderer3D {
       emergencyLightActiveCount: this._emergencyLightActiveCount || 0,
       enemyWindowGlowCount: this._enemyWindowGlowCount || 0,
       enemyWindowGlowTiles: this._enemyWindowGlowSlots.slice(0, this._enemyWindowGlowCount).map((sl) => ({ x: sl.gx, y: sl.gy })),
+      activeAmbushMarkersCount: this._activeAmbushMarkerCount || 0,
+      occludedEnemySilhouetteDraws: this._lastOccludedEnemySilhouetteDraws || 0,
       enemyIdleDiag: (() => {
         const list = [];
         for (let ei = 0; ei < (this._enemyIdleDiag?.length || 0); ei++) {
@@ -5721,6 +5787,12 @@ export class Renderer3D {
         this._enemyShotBeacons[bi].active = false;
       }
     }
+    if (Array.isArray(this._ambushMarkers)) {
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        this._ambushMarkers[ai].active = false;
+      }
+      this._activeAmbushMarkerCount = 0;
+    }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
     if (Array.isArray(this._flareLaunches)) {
@@ -5893,6 +5965,53 @@ export class Renderer3D {
     slot.duration = dur;
     slot.fromWindow = fromWindow;
     this._enemyShotBeaconTotal = (this._enemyShotBeaconTotal || 0) + 1;
+    this.markAmbushTile(state, rx, ry, fromWindow);
+  }
+
+  /**
+   * Place or refresh a persistent 0-GC ambush marker on an enemy firing tile/building.
+   * Persists in 3D and on the minimap until the player clears/inspects that tile or neutralizes the ambusher.
+   */
+  markAmbushTile(state, gx, gy, forceWindow = null) {
+    if (!state || gx == null || gy == null || !Array.isArray(this._ambushMarkers)) return false;
+    const rx = Math.round(gx);
+    const ry = Math.round(gy);
+    const [wx, wy0, wz] = tileToWorld3D(rx, ry, getElevation(state, rx, ry));
+    const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0;
+    const tile = getTile(state, rx, ry);
+    const fromWindow = forceWindow != null
+      ? Boolean(forceWindow)
+      : Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
+    const bRec = fromWindow ? this._buildingCutMap?.get?.(`${rx},${ry}`) : null;
+    const wy = fromWindow
+      ? groundY + Math.min(3.35, Math.max(1.75, (bRec?.fullHeight || 2.5) * 0.72))
+      : groundY + 1.38;
+    let slot = null;
+    let oldestIdx = 0;
+    let maxAge = -1;
+    for (let i = 0; i < this._ambushMarkers.length; i++) {
+      const m = this._ambushMarkers[i];
+      if (m.active && m.gx === rx && m.gy === ry) { slot = m; break; }
+      if (!m.active && !slot) { slot = m; }
+      if (m.ageMs > maxAge) { maxAge = m.ageMs; oldestIdx = i; }
+    }
+    if (!slot) slot = this._ambushMarkers[oldestIdx];
+    slot.active = true;
+    slot.gx = rx;
+    slot.gy = ry;
+    slot.wx = wx;
+    slot.wy = wy;
+    slot.wz = wz;
+    slot.fromWindow = fromWindow;
+    slot.ageMs = 0;
+    return true;
+  }
+
+  /**
+   * Return live pooled ambush marker slots (read-only view for minimap & 2D HUD markers; 0 GC).
+   */
+  getAmbushMarkers() {
+    return this._ambushMarkers || [];
   }
 
   /**
@@ -11976,10 +12095,11 @@ export class Renderer3D {
           ? nodeMats.get('assault_wedge')
           : (nodeMats.get(node.name) || rootMat);
         const charred = node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
+        const isArmoredVehicleChassis = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
         const baseTint = charred
           ? this._charredUnitTint
           : enemyInDirectPolygonContact
-            ? this._contactLosEnemyTint
+            ? (isArmoredVehicleChassis ? this._contactLosEnemyArmorTint : this._contactLosEnemyTint)
             : isRoofGarrisonFoot
               ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
               : this._defaultUnitTint;
@@ -12016,8 +12136,8 @@ export class Renderer3D {
         const baseEmissive = charred
           ? 0.0
           : enemyInDirectPolygonContact
-            ? Math.max(isRoofGarrisonFoot ? 0.24 : 0.0, 0.34)
-            : (isRoofGarrisonFoot ? 0.24 : 0.0);
+            ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
+            : (isRoofGarrisonFoot ? 0.16 : 0.0);
         const unitEmissive = hitFlashK > 0.01
           ? (allowYellowHitFlash
               ? Math.min(1.0, baseEmissive + hitFlashK * 0.92)
@@ -12033,20 +12153,9 @@ export class Renderer3D {
           !isBldgTile &&
           this.isUnitOccludedByBuilding(state, march ? (wx / TILE_WORLD_SIZE - 0.5) : u.x, march ? (wz / TILE_WORLD_SIZE - 0.5) : u.y)
         );
-        // Step 7/8: Strictly spotted enemy tactical silhouette behind walls/cars/cover (0 X-ray for hidden/unspotted enemies!)
-        const isSpottedEnemyForSilhouette = Boolean(
-          !uiState.cinemaDemoActive &&
-          !uiState.isPanorama &&
-          u.team === 'enemy' &&
-          !def?.staticObj &&
-          (u.spotted || (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true))
-        );
-        const isHoveredSpottedEnemy = Boolean(
-          isSpottedEnemyForSilhouette && (
-            uiState.hoveredEnemy?.uid === u.uid ||
-            (state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y)
-          )
-        );
+        // Through-wall enemy ghost bleed-through disabled: units behind building walls stay strictly depth-occluded (LEQUAL)!
+        const isSpottedEnemyForSilhouette = false;
+        const isHoveredSpottedEnemy = false;
         unitDrawCalls.push({
           buf,
           model,
@@ -12742,32 +12851,8 @@ export class Renderer3D {
         this._bindPbrAttribs(P, fullBuf);
         gl.drawArrays(gl.TRIANGLES, 0, fullBuf.count);
       }
-      // Atmospheric muted warm crimson interior window glow when a spotted enemy holds this building
-      // OR a brief 1.3s flash when an enemy fires from this building (empty buildings NEVER glow!).
-      let shotFlashPulse = 0;
-      if (b.winGlowKey && Array.isArray(this._enemyShotBeacons)) {
-        for (let sbi = 0; sbi < this._enemyShotBeacons.length; sbi++) {
-          const sb = this._enemyShotBeacons[sbi];
-          if (sb && sb.active && sb.gx === b.gx && sb.gy === b.gy) {
-            const sp = clamp(sb.elapsed / Math.max(1, sb.duration), 0, 1);
-            shotFlashPulse = Math.max(shotFlashPulse, (1.0 - sp) * (0.72 + 0.28 * Math.sin(sp * Math.PI * 6.0)));
-          }
-        }
-      }
-      if ((enemyGlowActive || shotFlashPulse > 0.02) && b.currentCut < 0.72) {
-        const glowBuf = this.cache._map.get(b.winGlowKey);
-        if (glowBuf && glowBuf.count > 0) {
-          const sput = Math.sin(timeSec * 12.7 + b.gx * 2.3 + b.gy * 3.1) * Math.sin(timeSec * 4.1 + b.gx * 1.7);
-          const flick = sput < -0.62 ? 0.36 : (0.74 + 0.26 * Math.sin(timeSec * 5.4 + b.gx * 1.9 + b.gy));
-          const baseEm = enemyGlowActive ? (0.48 + 0.26 * flick) : 0.0;
-          const emLvl = Math.min(1.15, Math.max(baseEm, shotFlashPulse * 1.05)) * (1.0 - b.currentCut);
-          gl.uniform1f(P.u.uEmissive, emLvl);
-          gl.uniform2f(P.u.uCutaway, b.currentHeight, b.currentCut > 0.005 ? 1.0 : 0.0);
-          this._bindPbrAttribs(P, glowBuf);
-          gl.drawArrays(gl.TRIANGLES, 0, glowBuf.count);
-          gl.uniform1f(P.u.uEmissive, 0.0);
-        }
-      }
+      // Neutral dark twilight glass ONLY: unnatural glowing red/yellow window slabs removed;
+      // enemy detection & ambushes use crisp tactical markers instead!
     }
     gl.disable(gl.POLYGON_OFFSET_FILL);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
@@ -12955,55 +13040,8 @@ export class Renderer3D {
     }
     this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
 
-    // 5c-ter. Step 7/8: Crisp Muted Crimson/Orange Tactical Silhouette for STRICTLY SPOTTED Enemies Behind Cover/Walls/Cars
-    // Hardware depth-tested (`gl.GREATER`): ONLY occluded pixels behind walls/cover glow through; 0 X-ray of hidden enemies, 0 new shaders!
-    let occludedEnemySilhouetteDraws = 0;
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
-      let anySpottedEnemy = false;
-      for (let i = 0; i < unitDrawCalls.length; i++) {
-        if (unitDrawCalls[i].occludedEnemy) {
-          anySpottedEnemy = true;
-          break;
-        }
-      }
-      if (anySpottedEnemy) {
-        const silPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.1);
-        const sqBoost = suppressSquadCamXray ? 0.06 : 0.0;
-        gl.enable(gl.DEPTH_TEST);
-        gl.depthFunc(gl.GREATER);
-        gl.depthMask(false);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
-        for (let i = 0; i < unitDrawCalls.length; i++) {
-          const dc = unitDrawCalls[i];
-          if (!dc.occludedEnemy) continue;
-          mat4Mul(this.camera.vpMat, dc.model, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          if (dc.occludedEnemyTargeted) {
-            gl.uniform3f(P.u.uTint, 1.0, 0.38, 0.14);
-            gl.uniform1f(P.u.uAlpha, 0.56 + 0.06 * silPulse);
-            gl.uniform1f(P.u.uEmissive, 0.92);
-          } else {
-            gl.uniform3f(P.u.uTint, 0.96, 0.30, 0.14);
-            gl.uniform1f(P.u.uAlpha, 0.38 + sqBoost * 0.6 + 0.05 * silPulse);
-            gl.uniform1f(P.u.uEmissive, 0.86);
-          }
-          this._bindPbrAttribs(P, dc.buf);
-          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
-          occludedEnemySilhouetteDraws++;
-        }
-        gl.uniform1f(P.u.uAlpha, 1.0);
-        gl.uniform1f(P.u.uEmissive, 0.0);
-        gl.depthFunc(gl.LEQUAL);
-        gl.depthMask(true);
-        gl.disable(gl.BLEND);
-      }
-    }
+    // 5c-ter. Disabled through-wall gl.GREATER ghost silhouette pass: vehicles, artillery & fortifications behind walls stay strictly occluded!
+    const occludedEnemySilhouetteDraws = 0;
     this._lastOccludedEnemySilhouetteDraws = occludedEnemySilhouetteDraws;
 
     gl.uniform1f(P.u.uEmissive, 0.0);
@@ -13170,6 +13208,60 @@ export class Renderer3D {
           0.48 * alpha,
           true
         );
+      }
+    }
+
+    // 6a-quinquies. Persistent 3D Ambush Diamond + Chevron Markers (0 GC, 0 new shaders; stays until tile inspected/cleared!)
+    this._activeAmbushMarkerCount = 0;
+    if (this.vfx && Array.isArray(this._ambushMarkers) && !uiState.isPanorama && !uiState.cinemaDemoActive) {
+      const fogP = state.fog?.player;
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        const am = this._ambushMarkers[ai];
+        if (!am || !am.active) continue;
+        am.ageMs += effDtMs;
+        // Clear ambush marker once tile is inspected/revealed with no alive enemy remaining
+        const occ = getUnitAt(state, am.gx, am.gy);
+        const hasAliveEnemyHere = Boolean(occ && occ.alive && occ.team === 'enemy');
+        let inspectedByPlayer = false;
+        if (!hasAliveEnemyHere) {
+          if (fogP?.[am.gy]?.[am.gx] === 0) {
+            inspectedByPlayer = true;
+          } else {
+            for (let ui = 0; ui < units.length; ui++) {
+              const pu = units[ui];
+              if (!pu || !pu.alive || pu.team !== 'player') continue;
+              if (Math.max(Math.abs(pu.x - am.gx), Math.abs(pu.y - am.gy)) <= 1) {
+                inspectedByPlayer = true;
+                break;
+              }
+            }
+          }
+        }
+        if (inspectedByPlayer) {
+          am.active = false;
+          continue;
+        }
+        this._activeAmbushMarkerCount++;
+        const bob = Math.sin(timeSec * 3.4 + ai * 1.7) * 0.06;
+        const pulse = 0.78 + 0.22 * Math.sin(timeSec * 4.2 + ai * 1.3);
+        const dH = 0.28;
+        const dW = 0.20;
+        const cy = am.wy + 0.45 + bob;
+        // Orient diamond face perpendicular to camera XZ view vector (0 GC)
+        const camDx = (this.camera?.eyePos?.[0] ?? 0) - am.wx;
+        const camDz = (this.camera?.eyePos?.[2] ?? 0) - am.wz;
+        const camLen = Math.hypot(camDx, camDz) || 1;
+        const rx = (-camDz / camLen) * dW;
+        const rz = (camDx / camLen) * dW;
+        // 4 crisp crimson diamond edges
+        this.vfx.emitFrameRibbon(am.wx, cy + dH, am.wz, am.wx + rx, cy, am.wz + rz, 0.055, 0.98, 0.22, 0.22, 0.88 * pulse, true);
+        this.vfx.emitFrameRibbon(am.wx + rx, cy, am.wz + rz, am.wx, cy - dH, am.wz, 0.055, 0.98, 0.22, 0.22, 0.88 * pulse, true);
+        this.vfx.emitFrameRibbon(am.wx, cy - dH, am.wz, am.wx - rx, cy, am.wz - rz, 0.055, 0.98, 0.22, 0.22, 0.88 * pulse, true);
+        this.vfx.emitFrameRibbon(am.wx - rx, cy, am.wz - rz, am.wx, cy + dH, am.wz, 0.055, 0.98, 0.22, 0.22, 0.88 * pulse, true);
+        // Downward chevron directly below diamond pointing to ambush window/position
+        const chY = cy - dH - 0.16;
+        this.vfx.emitFrameRibbon(am.wx - rx * 0.72, chY + 0.11, am.wz - rz * 0.72, am.wx, chY - 0.05, am.wz, 0.048, 1.0, 0.46, 0.34, 0.82 * pulse, true);
+        this.vfx.emitFrameRibbon(am.wx + rx * 0.72, chY + 0.11, am.wz + rz * 0.72, am.wx, chY - 0.05, am.wz, 0.048, 1.0, 0.46, 0.34, 0.82 * pulse, true);
       }
     }
 
@@ -13966,36 +14058,11 @@ export class Renderer3D {
       const inten = fa.intensity * flick;
       pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
     }
-    // Priority 2.5: Spotted-enemy building warm amber/reddish window glow + dim emergency lights in dark SquadCam alleys (existing 4-slot budget!)
+    // Priority 2.5: Active enemy shooter flash + sodium streetlamps in dark SquadCam alleys (ZERO red/yellow window bounce!)
     let emLights = 0;
     if (inSqLights && count < 4) {
       const ex = this.camera?.eyePos?.[0] ?? 0;
       const ez = this.camera?.eyePos?.[2] ?? 0;
-      // 2.5a. Prioritize 1 subtle warm amber-reddish facade bounce light on the nearest illuminated enemy-occupied building!
-      if (Array.isArray(this._buildings)) {
-        let bestEnemyB = null;
-        let bestEnemyDist = 15.5;
-        for (let bi = 0; bi < this._buildings.length; bi++) {
-          const b = this._buildings[bi];
-          if (!b || !b.enemyWindowGlow || b.currentCut >= 0.72) continue;
-          const dist = Math.hypot(b.wx - ex, b.wz - ez);
-          if (dist < bestEnemyDist) {
-            const ly = b.wy + Math.min(2.65, (b.fullHeight || 3.4) * 0.46);
-            if (frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 5.2)) {
-              bestEnemyDist = dist;
-              bestEnemyB = b;
-            }
-          }
-        }
-        if (bestEnemyB) {
-          const ly = bestEnemyB.wy + Math.min(2.65, (bestEnemyB.fullHeight || 3.4) * 0.46);
-          const sputter = Math.sin(timeSec * 12.7 + bestEnemyB.gx * 2.3 + bestEnemyB.gy * 3.1) * Math.sin(timeSec * 4.1 + bestEnemyB.gx * 1.7);
-          const flick = sputter < -0.62 ? 0.36 : (0.74 + 0.26 * Math.sin(timeSec * 5.4 + bestEnemyB.gx * 1.9));
-          const inten = 0.38 * flick * dimF;
-          pushLight(bestEnemyB.wx, ly, bestEnemyB.wz, 5.2, 0.94 * inten, 0.22 * inten, 0.14 * inten);
-          emLights++;
-        }
-      }
       // 2.5a-bis. Active 1.0-1.5s enemy shooter flash bounce light inside existing 4-slot budget!
       if (Array.isArray(this._enemyShotBeacons) && count < 4) {
         for (let sbi = 0; sbi < this._enemyShotBeacons.length && count < 4; sbi++) {

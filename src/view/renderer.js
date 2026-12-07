@@ -3745,6 +3745,14 @@ export class Renderer {
     return this.renderer3d?.spawnIncomingFireFx3D?.(state, fromX, fromY, toX, toY, opts) || { ok: false, reason: 'no_3d' };
   }
 
+  markAmbushTile(state, gx, gy, forceWindow = null) {
+    return this.renderer3d?.markAmbushTile?.(state, gx, gy, forceWindow) || false;
+  }
+
+  getAmbushMarkers() {
+    return this.renderer3d?.getAmbushMarkers?.() || [];
+  }
+
   /**
    * Schedule a match-scoped audio callback synchronized to render frame time.
    * Cleared instantaneously in resetMatchVisuals() on scenario switch / restart.
@@ -3823,6 +3831,9 @@ export class Renderer {
         if (isHqArtySalvo) continue;
         if (ev.fromX !== undefined && ev.fromY !== undefined) {
           lastProjFrom = { x: ev.fromX, y: ev.fromY };
+          if (ev.team === 'enemy' && this.renderer3d?._lastState) {
+            this.renderer3d.markAmbushTile?.(this.renderer3d._lastState, ev.fromX, ev.fromY);
+          }
         }
         if (skipGenericProjectile) {
           // Dedicated assault/MANPADS 3D projectile already launched on frame 0; only sync facing/recoil!
@@ -6463,15 +6474,14 @@ export class Renderer {
               ? '800 10.5px system-ui, -apple-system, sans-serif'
               : '800 10px system-ui, -apple-system, sans-serif';
             if (isEnemy) {
-              if (isFocusUnit) {
-                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
-                c.fillStyle = 'rgba(8, 4, 8, 0.86)';
-                c.fill();
-              }
+              // Crisp dark halo + high-contrast crimson pill so detected enemies are unmistakable in night light
+              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
+              c.fillStyle = isFocusUnit ? 'rgba(8, 4, 8, 0.90)' : 'rgba(8, 4, 8, 0.72)';
+              c.fill();
               roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-              c.fillStyle = isFocusUnit ? 'rgba(185, 22, 32, 0.98)' : 'rgba(136, 18, 28, 0.92)';
-              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(251, 113, 133, 0.85)');
-              c.lineWidth = isFocusUnit ? 1.6 : 1.15;
+              c.fillStyle = isFocusUnit ? 'rgba(190, 24, 34, 0.98)' : 'rgba(148, 22, 32, 0.94)';
+              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(254, 165, 165, 0.94)');
+              c.lineWidth = isFocusUnit ? 1.65 : 1.3;
             } else {
               if (isFocusUnit) {
                 roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
@@ -6495,6 +6505,23 @@ export class Renderer {
             c.textAlign = 'center';
             c.textBaseline = 'middle';
             c.fillText(plateLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+
+            // Compact high-contrast red tactical diamond marker directly above detected enemies (instant night readability!)
+            if (isEnemy && !isHqUnit) {
+              const dmY = tagY - 5.5;
+              const dmR = isFocusUnit ? 4.2 : 3.4;
+              c.beginPath();
+              c.moveTo(sp.x, dmY - dmR);
+              c.lineTo(sp.x + dmR, dmY);
+              c.lineTo(sp.x, dmY + dmR);
+              c.lineTo(sp.x - dmR, dmY);
+              c.closePath();
+              c.fillStyle = isFocusUnit ? '#ff4d4d' : '#ef4444';
+              c.strokeStyle = '#18080a';
+              c.lineWidth = 1.25;
+              c.fill();
+              c.stroke();
+            }
 
             // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
             // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
@@ -12205,6 +12232,32 @@ export class Renderer {
           ? `rgba(251, 146, 60, ${0.65 + pulse * 0.35})`
           : `rgba(56, 189, 248, ${0.6 + pulse * 0.4})`;
         mctx.fillText('?', cx, cy);
+      }
+    }
+
+    // Persistent Ambush Markers (enemy fired from fog or building — red diamond pinned until cleared!)
+    const ambushSlots = this.renderer3d?.getAmbushMarkers?.();
+    if (Array.isArray(ambushSlots) && ambushSlots.length > 0) {
+      const aPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
+      for (let ai = 0; ai < ambushSlots.length; ai++) {
+        const am = ambushSlots[ai];
+        if (!am || !am.active) continue;
+        const ax = (am.gx + 0.5) * sx;
+        const ay = (am.gy + 0.5) * sy;
+        const ar = 3.2 + aPulse * 0.9;
+        mctx.save();
+        mctx.beginPath();
+        mctx.moveTo(ax, ay - ar);
+        mctx.lineTo(ax + ar, ay);
+        mctx.lineTo(ax, ay + ar);
+        mctx.lineTo(ax - ar, ay);
+        mctx.closePath();
+        mctx.fillStyle = `rgba(239, 68, 68, ${(0.78 + 0.22 * aPulse).toFixed(2)})`;
+        mctx.strokeStyle = '#fef2f2';
+        mctx.lineWidth = 0.95;
+        mctx.fill();
+        mctx.stroke();
+        mctx.restore();
       }
     }
 

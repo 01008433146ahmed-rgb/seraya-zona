@@ -592,8 +592,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           if (!isBroken) {
             mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
           } else {
-            // Heavy charred blast soot tongues licking upward over blown window frames (Bakhmut signature!)
-            mb.addBox(x + ox, wy + wh * 0.78, fz + side * 0.016, ww * 0.94, wh * 0.74, 0.012, [0.045, 0.042, 0.044], {
+            // Flush weathered blast soot stain right against concrete wall (zero protruding black chunk!)
+            mb.addBox(x + ox, wy + wh * 0.64, z + side * (d * 0.5 + 0.014), ww * 0.82, wh * 0.34, 0.004, [0.12, 0.115, 0.115], {
               taperTopX: 0.55, spec: 0.05
             });
           }
@@ -1103,8 +1103,15 @@ function addTrench3D(mb, cx, baseY, cz, pal) {
   }
   mb.addBox(cx, baseY + 0.12, cz - 0.52, 1.56, 0.26, 0.32, berm, { taperTopZ: 0.46, rotY: 0.26, spec: 0.06 });
   mb.addBox(cx, baseY + 0.12, cz + 0.52, 1.56, 0.26, 0.32, berm, { taperTopZ: 0.46, rotY: 0.26, spec: 0.06 });
-  mb.addSandbagRow(cx - 0.64, baseY + 0.16, cz - 0.46, cx + 0.64, cz - 0.16, 6, 3, [0.49, 0.43, 0.32], 0.044);
-  mb.addBox(cx - 0.42, baseY + 0.42, cz + 0.18, 0.56, 0.03, 0.52, [0.22, 0.27, 0.17], { rotZ: -0.14, spec: 0.06 });
+  mb.addSandbagRow(cx - 0.64, baseY + 0.16, cz - 0.46, cx + 0.64, cz - 0.16, 6, 2, [0.49, 0.43, 0.32], 0.042);
+  // Grounded dugout roof canopy anchored by 4 solid timber support posts into trench floor (zero floating slab!)
+  mb.addBox(cx - 0.42, baseY + 0.36, cz + 0.18, 0.56, 0.03, 0.52, [0.22, 0.27, 0.17], { rotZ: -0.10, spec: 0.06 });
+  for (const px of [-0.66, -0.18]) {
+    for (const pz of [-0.04, 0.40]) {
+      const postH = px < -0.40 ? 0.44 : 0.39;
+      mb.addCylinder(cx + px, baseY + postH * 0.5 - 0.04, cz + pz, 0.024, 0.028, postH, 'y', 5, shadeCol(log, 0.85), { spec: 0.08 });
+    }
+  }
 }
 
 function addCrater3D(mb, cx, baseY, cz, pal, fireAnchors) {
@@ -2401,16 +2408,15 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
         }
       } else if (tType === 'barricade') {
-        // Dedicated traversable heavy obstacle tile: tightly packed sandy-earth sandbag berm + FBS concrete barriers + welded Czech hedgehogs on outer rim (0 soldier overlap!)
+        // Dedicated traversable heavy obstacle tile: grounded waist-high sandbag berm + FBS blocks + outer hedgehogs (no tall rubble tower!)
         const barSeed = (gx * 17 + gy * 29 + rngBase) >>> 0;
-        solid.addSandbagRow(cx - 0.68, groundY, cz - 0.66, cx + 0.68, cz - 0.66, 7, 3, [0.49, 0.43, 0.32], 0.045);
-        solid.addSandbagRow(cx - 0.66, groundY, cz - 0.54, cx + 0.66, cz - 0.54, 6, 2, [0.44, 0.38, 0.28], 0.040);
+        solid.addSandbagRow(cx - 0.68, groundY, cz - 0.66, cx + 0.68, cz - 0.66, 7, 2, [0.49, 0.43, 0.32], 0.042);
+        solid.addSandbagRow(cx - 0.64, groundY, cz - 0.52, cx + 0.64, cz - 0.52, 6, 1, [0.44, 0.38, 0.28], 0.038);
         addFbsBlock3D(solid, cx - 0.66, sampleGroundY(cx - 0.66, cz + 0.62), cz + 0.62, 0.24);
         addFbsBlock3D(solid, cx + 0.66, sampleGroundY(cx + 0.66, cz + 0.62), cz + 0.62, -0.24);
         addCzechHedgehog(solid, cx - 0.74, sampleGroundY(cx - 0.74, cz - 0.22), cz - 0.22, 0.35);
         addCzechHedgehog(solid, cx + 0.74, sampleGroundY(cx + 0.74, cz - 0.22), cz - 0.22, -0.40);
-        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, barSeed, 4, 0, -1, 0.74, 0.36);
-        solid.addBentRebarSlab3D(cx + 0.58, cz + 0.54, sampleGroundY, -0.55 + (barSeed % 7) * 0.28, barSeed ^ 0x33);
+        solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, barSeed, 3, 0, -1, 0.74, 0.36);
         if ((barSeed % 2) === 0) {
           solid.addSpentAmmoPos3D(cx - 0.52, cz - 0.52, sampleGroundY, 0.35, barSeed ^ 0x77);
         }
