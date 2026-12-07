@@ -3647,10 +3647,15 @@ export class Renderer3D {
       sc.yawOffset = nextYaw;
       sc.orbitSector = Math.round(((((nextYaw * 180) / Math.PI) % 360 + 360) % 360) / 90) % 4;
       sc.switchDurationMs = 0;
+      // Continuous RMB drag micro-deltas get direct lag-free tracking; cancel competing screen-edge auto-orbit!
+      if (Math.abs(dy) < 0.25) sc._directOrbitFrames = 4;
+      sc.orbitEdgeDir = 0;
+      sc.orbitEdgeActive = false;
     }
     if (dp !== 0) {
       sc.pitchOffset = clamp((sc.pitchOffset || 0) + dp, -0.26, 0.38);
       sc.switchDurationMs = 0;
+      sc._directOrbitFrames = 4;
     }
     return true;
   }
@@ -4091,23 +4096,27 @@ export class Renderer3D {
       sc.yawOffset = heldYaw;
       sc.orbitSector = Math.round(((((heldYaw * 180) / Math.PI) % 360 + 360) % 360) / 90) % 4;
     }
+    const isDirectOrbit = (sc._directOrbitFrames || 0) > 0;
+    if (isDirectOrbit) sc._directOrbitFrames--;
+    const isOrbSpinning = Boolean(isDirectOrbit || sc.orbitHoldDir || sc.orbitEdgeActive || Math.abs(sc.yawOffset || 0) > 1e-4);
     const targetPitchOff = clamp(sc.pitchOffset || 0, -0.26, 0.38);
+    const pitchDampRate = isDirectOrbit ? 30.0 : (isOrbSpinning ? 22.0 : 11.8);
     if (Math.abs(targetPitchOff - (sc.curPitchOffset || 0)) < 0.0005) {
       sc.curPitchOffset = targetPitchOff;
     } else {
-      sc.curPitchOffset = damp(sc.curPitchOffset || 0, targetPitchOff, 11.8, dtSec);
+      sc.curPitchOffset = damp(sc.curPitchOffset || 0, targetPitchOff, pitchDampRate, dtSec);
     }
     const desiredYaw = this._getSquadCamUnitYaw(state, u, uiState) + (sc.yawOffset || 0);
     let dyaw = desiredYaw - sc.curForwardYaw;
     while (dyaw > Math.PI) dyaw -= Math.PI * 2;
     while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    const yawRate = (Math.abs(sc.yawOffset || 0) > 1e-4 || sc.orbitEdgeActive) ? 13.5 : 12.2;
+    const yawRate = isDirectOrbit ? 30.0 : (sc.orbitHoldDir ? 21.0 : (isOrbSpinning ? 16.5 : 12.2));
     if (Math.abs(dyaw) < 0.0005) {
       sc.curForwardYaw = desiredYaw;
     } else {
       const rawStep = dyaw * (1 - Math.exp(-yawRate * dtSec));
       // Cap angular velocity on rapid 180° reversals so camera wraps smoothly along shortest arc (0 whip-flips!)
-      const maxYawStep = Math.max(0.18, 9.8 * dtSec);
+      const maxYawStep = isDirectOrbit ? Math.max(0.35, 16.0 * dtSec) : Math.max(0.18, 10.5 * dtSec);
       sc.curForwardYaw += clamp(rawStep, -maxYawStep, maxYawStep);
     }
     while (sc.curForwardYaw > Math.PI) sc.curForwardYaw -= Math.PI * 2;
@@ -4152,13 +4161,15 @@ export class Renderer3D {
     }
 
     // Smooth, steady damping with velocity cap & sub-millimeter static deadband (0.000m drift & 0 teleports!)
+    // During active orbit, track the circular arc tightly (eliminates Cartesian chord rubber-banding & radial bounce!)
     const distToTarget = Math.hypot(targetEyeX - prevEyeX, targetEyeY - prevEyeY, targetEyeZ - prevEyeZ);
     const isCrossMapJump = Boolean(sc._unitSwitchJump) || distToTarget > 12.5;
     if (sc._unitSwitchJump && distToTarget <= 0.15) sc._unitSwitchJump = false;
-    let nextEyeX = damp(prevEyeX, targetEyeX, 10.8, dtSec);
-    let nextEyeY = damp(prevEyeY, targetEyeY, 10.8, dtSec);
-    let nextEyeZ = damp(prevEyeZ, targetEyeZ, 10.8, dtSec);
-    const maxEyeStep = isCrossMapJump ? 999 : Math.max(0.42, 19.5 * dtSec); // cap local moves, allow fast cross-map squad jumps
+    const eyeDampRate = isDirectOrbit ? 28.0 : (isOrbSpinning && !isCrossMapJump ? 22.0 : 10.8);
+    let nextEyeX = damp(prevEyeX, targetEyeX, eyeDampRate, dtSec);
+    let nextEyeY = damp(prevEyeY, targetEyeY, eyeDampRate, dtSec);
+    let nextEyeZ = damp(prevEyeZ, targetEyeZ, eyeDampRate, dtSec);
+    const maxEyeStep = isCrossMapJump ? 999 : Math.max(isOrbSpinning ? 0.85 : 0.42, (isOrbSpinning ? 28.0 : 19.5) * dtSec);
     const rawStepDist = Math.hypot(nextEyeX - prevEyeX, nextEyeY - prevEyeY, nextEyeZ - prevEyeZ);
     if (rawStepDist > maxEyeStep) {
       const scF = maxEyeStep / rawStepDist;
@@ -4303,10 +4314,11 @@ export class Renderer3D {
     const prevLookX = sc.curLookX;
     const prevLookY = sc.curLookY;
     const prevLookZ = sc.curLookZ;
-    let nextLookX = damp(prevLookX, targetLookX, 11.2, dtSec);
-    let nextLookY = damp(prevLookY, targetLookY, 11.2, dtSec);
-    let nextLookZ = damp(prevLookZ, targetLookZ, 11.2, dtSec);
-    const maxLookStep = isCrossMapJump ? 999 : Math.max(0.55, 25.0 * dtSec);
+    const lookDampRate = isDirectOrbit ? 28.0 : (isOrbSpinning && !isCrossMapJump ? 22.0 : 11.2);
+    let nextLookX = damp(prevLookX, targetLookX, lookDampRate, dtSec);
+    let nextLookY = damp(prevLookY, targetLookY, lookDampRate, dtSec);
+    let nextLookZ = damp(prevLookZ, targetLookZ, lookDampRate, dtSec);
+    const maxLookStep = isCrossMapJump ? 999 : Math.max(isOrbSpinning ? 0.90 : 0.55, (isOrbSpinning ? 32.0 : 25.0) * dtSec);
     const lookDist = Math.hypot(nextLookX - prevLookX, nextLookY - prevLookY, nextLookZ - prevLookZ);
     if (lookDist > maxLookStep) {
       const lSc = maxLookStep / lookDist;
@@ -4328,7 +4340,9 @@ export class Renderer3D {
         let dViewYaw = curViewYaw - prevViewYaw;
         while (dViewYaw > Math.PI) dViewYaw -= Math.PI * 2;
         while (dViewYaw < -Math.PI) dViewYaw += Math.PI * 2;
-        const maxViewYawStep = Math.max(0.20, 12.0 * dtSec); // ~0.43 rad per 36ms frame
+        const maxViewYawStep = isDirectOrbit
+          ? Math.max(0.45, 18.0 * dtSec)
+          : (isOrbSpinning ? Math.max(0.32, 15.0 * dtSec) : Math.max(0.20, 12.0 * dtSec));
         if (Math.abs(dViewYaw) > maxViewYawStep || curViewH < 0.75) {
           const clampedYaw = prevViewYaw + clamp(dViewYaw, -maxViewYawStep, maxViewYawStep);
           const safeR = Math.max(0.85, curViewH);
@@ -4355,7 +4369,7 @@ export class Renderer3D {
     } else {
       sc._lastPitchRad = clamp(Math.atan2(nextEyeY - nextLookY, curHoriz), -0.35, 1.22);
     }
-    if (Math.hypot(targetLookX - nextLookX, targetLookY - nextLookY, targetLookZ - nextLookZ) < 0.0035) {
+    if (Math.hypot(targetLookX - nextLookX, targetLookY - nextLookY, targetLookZ - nextLookZ) < 0.006) {
       nextLookX = targetLookX;
       nextLookY = targetLookY;
       nextLookZ = targetLookZ;
@@ -8508,6 +8522,51 @@ export class Renderer3D {
   }
 
   // ── Terrain & Tactical Overlay Static Batch Sync ────────────────────────
+
+  /**
+   * Zero-GC fine-stepped 3D laser raycast clipping strictly against solid building/urban_block/bunker walls & corners!
+   * Guarantees neither allied green PEQ-15 nor enemy crimson laser beams ever pierce through facades or corners.
+   */
+  _castLaserRayLen(state, sx, sz, dirX, dirZ, maxLen, ownGx, ownGy) {
+    if (!state || !state.grid || maxLen <= 0) return 0;
+    const S = TILE_WORLD_SIZE;
+    const W = state.width || 0;
+    const H = state.height || 0;
+    const grid = state.grid;
+    const padHalf = S * 0.47; // Strict padded wall half-width (~0.94m) so beams stop cleanly ON outer facade!
+
+    for (let step = 0.08; step <= maxLen; step += 0.08) {
+      const px = sx + dirX * step;
+      const pz = sz + dirZ * step;
+      const gx = Math.floor(px / S);
+      const gy = Math.floor(pz / S);
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) {
+        return Math.max(0, step - 0.08);
+      }
+      // Check tile itself + immediate corner neighbors within padded wall AABB (prevents diagonal corner bleed!)
+      for (let oy = -1; oy <= 1; oy++) {
+        const ny = gy + oy;
+        if (ny < 0 || ny >= H) continue;
+        const row = grid[ny];
+        if (!row) continue;
+        for (let ox = -1; ox <= 1; ox++) {
+          const nx = gx + ox;
+          if (nx < 0 || nx >= W) continue;
+          if (nx === ownGx && ny === ownGy) continue;
+          const tN = row[nx];
+          if (!tN) continue;
+          const tt = tN.type;
+          if (tt !== 'building' && tt !== 'urban_block' && tt !== 'bunker') continue;
+          const bCx = (nx + 0.5) * S;
+          const bCz = (ny + 0.5) * S;
+          if (Math.abs(px - bCx) <= padHalf && Math.abs(pz - bCz) <= padHalf) {
+            return Math.max(0, step - 0.08);
+          }
+        }
+      }
+    }
+    return maxLen;
+  }
 
   _computeTerrainSig(state) {
     if (!state || !state.grid) return '';
@@ -13502,7 +13561,7 @@ export class Renderer3D {
 
     // 6a-sexies. Live Overwatch / Defend Sector Beams:
     // - Allied squads in Defend / Street Overwatch: thin muted green tactical laser + soft translucent flashlight cone
-    // - Validly detected enemies in ambush/overwatch/fortified posture: thin crimson enemy laser (ZERO fog X-ray, 0 new shaders, 0 GC!)
+    // - Validly detected enemies in ambush/overwatch/fortified posture: thin crimson enemy laser (strictly wall/corner-clipped, 0 GC!)
     if (
       this.vfx &&
       !uiState.isPanorama &&
@@ -13512,20 +13571,6 @@ export class Renderer3D {
       Array.isArray(units)
     ) {
       const fogP = state.fog?.player;
-      const castLaserLen = (sx, sz, dirX, dirZ, maxLen) => {
-        let lenOut = maxLen;
-        for (let step = 0.65; step <= maxLen; step += 0.55) {
-          const gxS = Math.floor((sx + dirX * step) / TILE_WORLD_SIZE);
-          const gyS = Math.floor((sz + dirZ * step) / TILE_WORLD_SIZE);
-          if (!isInBounds(state, gxS, gyS)) { lenOut = step; break; }
-          const tS = getTile(state, gxS, gyS);
-          if (tS && (tS.type === 'building' || tS.type === 'urban_block')) {
-            lenOut = Math.max(0.55, step - 0.25);
-            break;
-          }
-        }
-        return lenOut;
-      };
       for (let ui = 0; ui < units.length; ui++) {
         const u = units[ui];
         if (!u || !u.alive || u.embarkedInId != null) continue;
@@ -13549,15 +13594,16 @@ export class Renderer3D {
           const ox = ux0 + dirX * (inBldg ? 0.72 : 0.36);
           const oz = uz0 + dirZ * (inBldg ? 0.72 : 0.36);
           const oy = ugY + (inBldg ? 1.48 : 0.64);
-          const beamLen = castLaserLen(ox, oz, dirX, dirZ, 5.2);
+          const beamLen = this._castLaserRayLen(state, ox, oz, dirX, dirZ, 3.2, u.x, u.y);
+          if (beamLen < 0.35) continue;
           const ex = ox + dirX * beamLen;
           const ez = oz + dirZ * beamLen;
-          const ey = Math.max(ugY + 0.16, oy - 0.18);
+          const ey = Math.max(ugY + 0.16, oy - 0.16);
           // Thin muted green PEQ-15 laser beam
-          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.022, 0.18, 0.94, 0.42, 0.44, true);
+          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.020, 0.18, 0.94, 0.42, 0.44, true);
           // Soft translucent tactical flashlight cone along observation sector
-          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.78), ey - 0.06, oz + dirZ * (beamLen * 0.78), 0.36, 0.74, 0.88, 1.0, 0.075, true);
-          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.56), ey - 0.04, oz + dirZ * (beamLen * 0.56), 0.17, 0.86, 0.94, 1.0, 0.10, true);
+          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.78), ey - 0.05, oz + dirZ * (beamLen * 0.78), 0.34, 0.74, 0.88, 1.0, 0.075, true);
+          this.vfx.emitFrameRibbon(ox, oy - 0.02, oz, ox + dirX * (beamLen * 0.56), ey - 0.03, oz + dirZ * (beamLen * 0.56), 0.16, 0.86, 0.94, 1.0, 0.10, true);
         } else {
           // Strict anti-X-ray: ONLY validly detected enemies in ambush/overwatch/entrenched/building posture!
           const isValidDet = Boolean(
@@ -13582,12 +13628,13 @@ export class Renderer3D {
           const ox = ux0 + dirX * (inBldg ? 0.76 : 0.36);
           const oz = uz0 + dirZ * (inBldg ? 0.76 : 0.36);
           const oy = ugY + (inBldg ? 1.52 : 0.64);
-          const beamLen = castLaserLen(ox, oz, dirX, dirZ, 4.8);
+          const beamLen = this._castLaserRayLen(state, ox, oz, dirX, dirZ, 2.8, u.x, u.y);
+          if (beamLen < 0.35) continue;
           const ex = ox + dirX * beamLen;
           const ez = oz + dirZ * beamLen;
-          const ey = Math.max(ugY + 0.18, oy - 0.22);
-          // Thin crimson enemy ambush/overwatch laser line
-          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.024, 1.0, 0.18, 0.16, 0.54, true);
+          const ey = Math.max(ugY + 0.18, oy - 0.18);
+          // Thin crimson enemy ambush/overwatch laser line (strictly clipped at walls & corners!)
+          this.vfx.emitFrameRibbon(ox, oy, oz, ex, ey, ez, 0.022, 1.0, 0.18, 0.16, 0.54, true);
         }
       }
     }

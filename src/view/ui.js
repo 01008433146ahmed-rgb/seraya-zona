@@ -2868,6 +2868,15 @@ export class UIManager {
     return Boolean(state?.scenario?.isTutorial || state?.scenarioId === 'training_ground');
   }
 
+  _resolveVisualTimeOfDay(state) {
+    if (!state) return 'day';
+    const scId = state.scenarioId || '';
+    if (state.timeOfDay === 'night' || scId === 'bakhmut_polygon' || scId === 'bakhmut' || scId === 'avdiivka') {
+      return 'night';
+    }
+    return state.timeOfDay || 'day';
+  }
+
   updateHud(state, uiState = {}) {
     if (!state) return;
     this.lastState = state;
@@ -2879,7 +2888,8 @@ export class UIManager {
     // Top Command Bar
     this._el('hud-brand').textContent = t(lang, 'app.title');
     this._el('hud-turn').textContent = t(lang, 'hud.turn', { turn: state.turn });
-    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    const visualTod = this._resolveVisualTimeOfDay(state);
+    const tDef = TIME_OF_DAY[visualTod] || TIME_OF_DAY.day;
     const timeEl = this._el('hud-time');
     if (timeEl) {
       timeEl.textContent = `${tDef.code} ${t(lang, tDef.nameKey)}`;
@@ -2892,11 +2902,12 @@ export class UIManager {
     // Free Turn Active Squads Counter & Field HQ (КП) Integrity Badge
     const playerMobile = getAliveUnits(state, 'player').filter((u) => {
       const def = getUnitType(u.typeId);
-      return def && !def.staticObj && u.embarkedInId == null;
+      return def && !def.staticObj && !u.critWounded && u.embarkedInId == null;
     });
-    const readySquads = typeof uiState.readySquadCount === 'number'
-      ? uiState.readySquadCount
-      : playerMobile.filter((u) => (u.ap || 0) >= 1 && (!u.acted || (u.ap || 0) >= 1)).length;
+    const liveReadyCount = playerMobile.filter((u) => (u.ap || 0) > 0).length;
+    const readySquads = liveReadyCount === 0
+      ? 0
+      : (typeof uiState.readySquadCount === 'number' ? Math.min(uiState.readySquadCount, liveReadyCount) : liveReadyCount);
     const activeBtn = this._el('hud-active-units');
     if (activeBtn) {
       activeBtn.textContent = readySquads > 0
@@ -4869,13 +4880,18 @@ export class UIManager {
           const nextBtn = document.createElement('button');
           nextBtn.type = 'button';
           nextBtn.id = 'cbar-next-squad';
-          const isCleanupMode = readySquadCount <= 0 && cleanupSquadCount > 0;
-          const canCycle = readySquadCount > 0 || cleanupSquadCount > 0;
-          nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled' : ''}`;
+          const liveMobileReady = getAliveUnits(state, 'player').filter((pu) => {
+            const pDef = getUnitType(pu.typeId);
+            return pDef && !pDef.staticObj && !pu.critWounded && pu.embarkedInId == null && (pu.ap || 0) > 0;
+          }).length;
+          const effReadyCount = liveMobileReady === 0 ? 0 : readySquadCount;
+          const isCleanupMode = effReadyCount <= 0 && cleanupSquadCount > 0 && liveMobileReady > 0;
+          const canCycle = liveMobileReady > 0 && (effReadyCount > 0 || cleanupSquadCount > 0);
+          nextBtn.className = `cbar-btn cbar-btn-next-squad${isCleanupMode ? ' cbar-btn-cleanup' : ''}${!canCycle ? ' cbar-disabled is-disabled' : ''}`;
           nextBtn.disabled = !canCycle;
           const nextLbl = isCleanupMode
             ? t(lang, 'cbar.cleanup_squad', { n: cleanupSquadCount })
-            : t(lang, 'cbar.next_squad', { n: readySquadCount });
+            : t(lang, 'cbar.next_squad', { n: effReadyCount });
           nextBtn.innerHTML = `<span class="cbar-main"><span class="cbar-lbl">${nextLbl}</span></span>`;
           nextBtn.addEventListener('click', () => {
             if (nextBtn.disabled || state.activeTeam !== 'player' || state.over || uiState?.aiRunning) return;
@@ -5059,7 +5075,8 @@ export class UIManager {
       return;
     }
     const lang = state.lang || this.lang;
-    const tDef = TIME_OF_DAY[state.timeOfDay] || TIME_OF_DAY.day;
+    const visualTod = this._resolveVisualTimeOfDay(state);
+    const tDef = TIME_OF_DAY[visualTod] || TIME_OF_DAY.day;
     this._el('pa-title').textContent = `${t(lang, 'hud.turn', { turn: state.turn })} • ${t(lang, tDef.nameKey).toUpperCase()}`;
     const subEl = this._el('pa-sub');
     if (subEl) subEl.textContent = '';
@@ -5460,11 +5477,11 @@ export class UIManager {
         ) || null)
       : null;
     const alivePlayerUnits = (state.units || []).filter(
-      (pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj
+      (pu) => pu && pu.alive && !pu.critWounded && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj
     );
     const hasOtherAliveSquads = alivePlayerUnits.some((pu) => pu.uid !== u.uid);
     const hasOtherReadySquads = alivePlayerUnits.some((pu) => pu.uid !== u.uid && (pu.ap || 0) > 0);
-    const allSquadsSpent = alivePlayerUnits.length > 0 && alivePlayerUnits.every((pu) => (pu.ap || 0) <= 0);
+    const allSquadsSpent = alivePlayerUnits.length === 0 || alivePlayerUnits.every((pu) => (pu.ap || 0) <= 0);
     const curApVal = u.ap || 0;
     const curAmmoVal = u.ammo != null ? u.ammo : -1;
     const highlightNextSquad = Boolean(curApVal <= 0 && hasOtherReadySquads);
@@ -5495,6 +5512,8 @@ export class UIManager {
       uiState.hoveredEnemy ? `${uiState.hoveredEnemy.uid}:${uiState.hoveredEnemy.x},${uiState.hoveredEnemy.y}` : '',
       (state.highlights?.attack?.length || 0),
       hasOtherAliveSquads ? 1 : 0,
+      hasOtherReadySquads ? 1 : 0,
+      allSquadsSpent ? 1 : 0,
       highlightNextSquad ? 1 : 0,
       highlightEndTurn ? 1 : 0,
       recentSelCheck,
@@ -6063,11 +6082,12 @@ export class UIManager {
       });
       blActions.appendChild(defBtn);
 
+      const nextDisabled = Boolean(allSquadsSpent || !hasOtherReadySquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
       const nextBtn = document.createElement('button');
       nextBtn.type = 'button';
       nextBtn.id = 'btn-squad-dock-next';
-      nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad ? ' is-ready-next' : ''}`;
-      nextBtn.disabled = Boolean(!hasOtherAliveSquads || uiState.aiRunning || state.activeTeam !== 'player' || state.over);
+      nextBtn.className = `ass-dock-cmd-btn ass-cmd-next${highlightNextSquad && !nextDisabled ? ' is-ready-next' : ''}${nextDisabled ? ' is-disabled' : ''}`;
+      nextBtn.disabled = nextDisabled;
       nextBtn.setAttribute('title', t(lang, 'squad_dock.next_squad_tip'));
       nextBtn.innerHTML = `${ASSAULT_SVG.nextSquad}<span class="ass-cmd-txt">${t(lang, 'squad_dock.next_squad')}</span><span class="ass-cmd-hk">Tab</span>`;
       nextBtn.addEventListener('click', () => {
@@ -7534,6 +7554,18 @@ export class UIManager {
     this._el('btn-cancel-mode')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onCancelMode?.();
+    });
+    // Global HUD focus release: clicking ANY battle HUD button immediately blurs it so arrows/Tab/WASD never get trapped!
+    this._el('game-screen')?.addEventListener('click', (ev) => {
+      const btn = ev.target?.closest?.('button');
+      if (!btn) return;
+      if (btn.closest('.modal-backdrop, #settings-modal, #ops-brief-modal, #title-screen')) return;
+      btn.blur();
+      const cv = this._el('game-canvas');
+      if (cv && typeof cv.focus === 'function') {
+        if (!cv.hasAttribute('tabindex')) cv.setAttribute('tabindex', '-1');
+        cv.focus({ preventScroll: true });
+      }
     });
     this._el('btn-zoom-in')?.addEventListener('click', () => this.handlers.onZoom?.(1.15));
     this._el('btn-zoom-out')?.addEventListener('click', () => this.handlers.onZoom?.(0.87));
