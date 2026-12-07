@@ -469,6 +469,102 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Lean 6-8 sided elliptical tapered prism/frustum between two Y-levels (ideal for athletic V-taper
+   * operator torsos, sloping trapezius shoulders, sculpted war-belts & anatomical thighs/calves!).
+   */
+  addEllipticalFrustum(cx0, y0, cz0, rx0, rz0, cx1, y1, cz1, rx1, rz1, yaw = 0, segs = 8, col = [0.3, 0.3, 0.3], opts = {}) {
+    const spec = opts.spec ?? 0.05;
+    const heat = opts.heat ?? 0.65;
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const rot = (lx, lz) => [lx * c + lz * s, -lx * s + lz * c];
+    const colBot = shadeCol(col, 0.92);
+    const colTop = shadeCol(col, 1.05);
+    const dy = Math.max(0.001, y1 - y0);
+    const slopeX = (rx0 - rx1) / dy;
+    const slopeZ = (rz0 - rz1) / dy;
+    const rA = [];
+    const rB = [];
+    for (let i = 0; i < segs; i++) {
+      const a = (i / segs) * Math.PI * 2;
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const [ox0, oz0] = rot(ca * rx0, sa * rz0);
+      const [ox1, oz1] = rot(ca * rx1, sa * rz1);
+      const [nx0, nz0] = rot(ca, sa);
+      const ny0 = ca * slopeX * 0.5 + sa * slopeZ * 0.5;
+      const nl = Math.hypot(nx0, ny0, nz0) || 1;
+      const nrm = [nx0 / nl, ny0 / nl, nz0 / nl];
+      rA.push({ p: [cx0 + ox0, y0, cz0 + oz0], n: nrm });
+      rB.push({ p: [cx1 + ox1, y1, cz1 + oz1], n: nrm });
+    }
+    for (let i = 0; i < segs; i++) {
+      const j = (i + 1) % segs;
+      const a0 = rA[i], a1 = rA[j], b0 = rB[i], b1 = rB[j];
+      this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], colBot, spec, heat);
+      this.pushVertex(b0.p[0], b0.p[1], b0.p[2], b0.n[0], b0.n[1], b0.n[2], colTop, spec, heat);
+      this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], colTop, spec, heat);
+      this.pushVertex(a0.p[0], a0.p[1], a0.p[2], a0.n[0], a0.n[1], a0.n[2], colBot, spec, heat);
+      this.pushVertex(b1.p[0], b1.p[1], b1.p[2], b1.n[0], b1.n[1], b1.n[2], colTop, spec, heat);
+      this.pushVertex(a1.p[0], a1.p[1], a1.p[2], a1.n[0], a1.n[1], a1.n[2], colBot, spec, heat);
+      if (!opts.noCaps) {
+        this.pushVertex(cx0, y0, cz0, 0, -1, 0, shadeCol(col, 0.78), spec, heat);
+        this.pushVertex(a1.p[0], a1.p[1], a1.p[2], 0, -1, 0, shadeCol(col, 0.78), spec, heat);
+        this.pushVertex(a0.p[0], a0.p[1], a0.p[2], 0, -1, 0, shadeCol(col, 0.78), spec, heat);
+        this.pushVertex(cx1, y1, cz1, 0, 1, 0, colTop, spec, heat);
+        this.pushVertex(b0.p[0], b0.p[1], b0.p[2], 0, 1, 0, colTop, spec, heat);
+        this.pushVertex(b1.p[0], b1.p[1], b1.p[2], 0, 1, 0, colTop, spec, heat);
+      }
+    }
+  }
+
+  /**
+   * Heavy sculpted tactical combat boot (laced ankle collar + sloped vamp + distinct grounded rubber sole welt).
+   * Strictly seated so sole bottom rests flush on `soleY` (0 floating gap!).
+   */
+  addCombatBoot3D(cx, soleY, cz, yaw, scale, bootCol, soleCol) {
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const L = (lx, ly, lz) => [cx + (lx * c + lz * s) * scale, soleY + ly * scale, cz + (-lx * s + lz * c) * scale];
+    // 1. Thick dark-rubber lugged outsole welt (flush bottom strictly at soleY!)
+    this.addBox(...L(0.018, 0.008, 0.0), 0.114 * scale, 0.016 * scale, 0.062 * scale, soleCol, {
+      rotY: yaw, taperTopX: 0.94, taperTopZ: 0.92, spec: 0.06, heat: 0.25
+    });
+    // 2. Sculpted tapered boot upper / toe box
+    this.addBox(...L(0.014, 0.028, 0.0), 0.102 * scale, 0.028 * scale, 0.054 * scale, bootCol, {
+      rotY: yaw, taperTopX: 0.72, taperTopZ: 0.80, shiftTopX: -0.010 * scale, spec: 0.09, heat: 0.34
+    });
+    // 3. High laced tactical ankle cuff (6-sided tapered collar)
+    this.addCylinder(...L(-0.012, 0.052, 0.0), 0.027 * scale, 0.031 * scale, 0.044 * scale, 'y', 6, shadeCol(bootCol, 1.08), {
+      rotY: yaw, spec: 0.07, heat: 0.42
+    });
+  }
+
+  /**
+   * Shared articulated tactical operator leg rooted at hip `[x, y, z]` with bent athletic knee,
+   * Crye-style molded hard-shell kneepad & grounded heavy combat boot (`soleBottom = y - 0.30 * scale`).
+   */
+  addSoldierLeg3D(x, y, z, yaw, pal, opts = {}) {
+    const scale = opts.scale ?? 1.0;
+    const rawUni = pal.uniform || pal.hull || [0.22, 0.27, 0.19];
+    const uniform = [rawUni[0] * 0.92, Math.min(1, rawUni[1] * 0.96), rawUni[2] * 0.88];
+    const pants = shadeCol(uniform, 0.80);
+    const kneeCol = [0.095, 0.10, 0.092];
+    const bootCol = [0.075, 0.070, 0.065];
+    const soleCol = [0.045, 0.044, 0.044];
+    const c = Math.cos(yaw), s = Math.sin(yaw);
+    const L = (lx, ly, lz) => [x + (lx * c + lz * s) * scale, y + ly * scale, z + (-lx * s + lz * c) * scale];
+    // Tapered 6-sided thigh angled slightly forward into athletic knee flex
+    this.addSmoothCapsule(L(0.0, 0.0, 0.0), L(0.042, -0.145, 0.0), 0.048 * scale, 0.036 * scale, 6, pants, { spec: 0.03, heat: 0.66 });
+    // Sculpted hard-shell tactical kneepad (chamfered protective cap + rear elastic strap)
+    this.addBox(...L(0.064, -0.144, 0.0), 0.026 * scale, 0.054 * scale, 0.046 * scale, kneeCol, {
+      rotY: yaw, rotZ: -0.18, taperTopX: 0.68, taperTopZ: 0.78, taperBotX: 0.72, taperBotZ: 0.80, spec: 0.12
+    });
+    // Tapered 6-sided calf angling down into boot collar
+    this.addSmoothCapsule(L(0.042, -0.145, 0.0), L(-0.008, -0.256, 0.0), 0.036 * scale, 0.026 * scale, 6, pants, { spec: 0.03, heat: 0.62 });
+    // Heavy combat boot strictly grounded at y - 0.300 * scale (world groundY = 0.0!)
+    const bPos = L(0.004, -0.300, 0.0);
+    this.addCombatBoot3D(bPos[0], bPos[1], bPos[2], yaw, scale, bootCol, soleCol);
+  }
+
+  /**
    * Smooth surface of revolution (Lathe) along 'x' or 'y' axis with tangent-continuous smooth normals.
    * profile: array of [axisOffset, radius, optionalColor]
    * Ideal for aerodynamic Orlan-10 / Lancet fuselages, PG-7V warheads, 82mm mortar shells & helmets!
@@ -854,164 +950,290 @@ export class MeshBuilder3D {
     }
 
     const isKneel = pose === 'kneel' || pose === 'fpv_op' || pose === 'atgm';
-    const hipY = isKneel ? 0.22 : 0.31;
-    const leanX = pose === 'fpv_op' ? 0.08 : pose === 'atgm' ? 0.04 : isKneel ? 0.05 : 0.03;
-    const shY = hipY + (pose === 'fpv_op' ? 0.22 : 0.25);
+    const isRedFaction = Boolean(pal?.iff && (pal.iff[0] > pal.iff[2] + 0.14));
+    const hipY = isKneel ? 0.22 : 0.30;
+    // Athletic forward-leaning tactical combat posture (eliminates stiff toy standing pose!)
+    const leanX = pose === 'fpv_op' ? 0.095 : pose === 'atgm' ? 0.068 : isKneel ? 0.075 : 0.058;
+    const shY = hipY + (pose === 'fpv_op' ? 0.22 : 0.255);
+    const soleCol = [0.045, 0.044, 0.044];
+    const antennaCol = [0.11, 0.12, 0.13];
 
-    // 1. Articulated Smooth Legs + Kneepads + Matte Combat Boots (skippable when separate running leg nodes are attached!)
+    // 1. Articulated Tapered Anatomical Legs + Hard-Shell Kneepads + Heavy Combat Boots (0 floating gap!)
     if (!opts.skipLegs) {
       if (isKneel) {
-        // Left leg forward foot planted, right knee resting on ground
-        this.addSmoothCapsule(L(-0.01, hipY, -0.058), L(0.08, 0.17, -0.072), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.72 });
-        this.addSmoothEllipsoid(...L(0.09, 0.17, -0.072), 0.034 * scale, 0.032 * scale, 0.032 * scale, kneeCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.07 });
-        this.addSmoothCapsule(L(0.08, 0.17, -0.072), L(0.10, 0.04, -0.072), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
-        this.addSmoothCapsule(L(-0.02, hipY,  0.058), L(-0.01, 0.05,  0.068), 0.046 * scale, 0.038 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.72 });
-        this.addSmoothEllipsoid(...L(0.00, 0.055,  0.068), 0.034 * scale, 0.032 * scale, 0.032 * scale, kneeCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.07 });
-        this.addSmoothCapsule(L(-0.01, 0.05,  0.068), L(-0.16, 0.05,  0.068), 0.035 * scale, 0.028 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
-        this.addSmoothEllipsoid(...L(0.12, 0.032, -0.072), 0.052 * scale, 0.030 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
-        this.addSmoothEllipsoid(...L(-0.18, 0.042,  0.068), 0.042 * scale, 0.034 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        // Left leg forward foot firmly planted, right knee resting on ground with molded kneepad
+        this.addSmoothCapsule(L(-0.01, hipY, -0.058), L(0.092, 0.165, -0.070), 0.048 * scale, 0.037 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.72 });
+        this.addBox(...L(0.114, 0.166, -0.070), 0.026 * scale, 0.052 * scale, 0.046 * scale, kneeCol, {
+          rotY: yaw, rotZ: -0.22, taperTopX: 0.68, taperTopZ: 0.78, taperBotX: 0.72, taperBotZ: 0.80, spec: 0.12
+        });
+        this.addSmoothCapsule(L(0.092, 0.165, -0.070), L(0.088, 0.042, -0.070), 0.036 * scale, 0.026 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
+        const fBoot = L(0.098, 0.0, -0.070);
+        this.addCombatBoot3D(fBoot[0], fBoot[1], fBoot[2], yaw + 0.08, scale, bootCol, soleCol);
+
+        // Right kneeling leg grounded on knee pad & rear boot toe
+        this.addSmoothCapsule(L(-0.02, hipY, 0.058), L(-0.005, 0.046, 0.068), 0.048 * scale, 0.037 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.72 });
+        this.addBox(...L(0.018, 0.032, 0.068), 0.030 * scale, 0.046 * scale, 0.046 * scale, kneeCol, {
+          rotY: yaw, rotZ: -0.62, taperTopX: 0.70, taperTopZ: 0.80, spec: 0.12
+        });
+        this.addSmoothCapsule(L(-0.005, 0.046, 0.068), L(-0.155, 0.048, 0.068), 0.035 * scale, 0.026 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
+        const rBoot = L(-0.172, 0.0, 0.068);
+        this.addCombatBoot3D(rBoot[0], rBoot[1], rBoot[2], yaw - 0.06, scale * 0.94, bootCol, soleCol);
       } else {
-        // Natural tactical combat stance (front foot forward, slightly bent knees!)
-        this.addSmoothCapsule(L(0.0, hipY, -0.056), L(0.06, 0.17, -0.064), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.74 });
-        this.addSmoothEllipsoid(...L(0.068, 0.17, -0.066), 0.033 * scale, 0.031 * scale, 0.031 * scale, kneeCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.07 });
-        this.addSmoothCapsule(L(0.06, 0.17, -0.064), L(0.08, 0.035, -0.068), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
-        this.addSmoothCapsule(L(-0.01, hipY, 0.056), L(-0.05, 0.17,  0.066), 0.046 * scale, 0.037 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.74 });
-        this.addSmoothEllipsoid(...L(-0.042, 0.17,  0.068), 0.033 * scale, 0.031 * scale, 0.031 * scale, kneeCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.07 });
-        this.addSmoothCapsule(L(-0.05, 0.17, 0.066), L(-0.08, 0.035,  0.070), 0.036 * scale, 0.028 * scale, 7, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
-        this.addSmoothEllipsoid(...L(0.10, 0.030, -0.068), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
-        this.addSmoothEllipsoid(...L(-0.06, 0.030,  0.070), 0.052 * scale, 0.028 * scale, 0.032 * scale, bootCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+        // Athletic staggered combat stance: lead left boot braced forward, rear right foot offset back, both knees flexed!
+        this.addSmoothCapsule(L(0.010, hipY, -0.056), L(0.088, 0.158, -0.066), 0.048 * scale, 0.037 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.74 });
+        this.addBox(...L(0.110, 0.158, -0.066), 0.026 * scale, 0.052 * scale, 0.046 * scale, kneeCol, {
+          rotY: yaw, rotZ: -0.22, taperTopX: 0.68, taperTopZ: 0.78, taperBotX: 0.72, taperBotZ: 0.80, spec: 0.12
+        });
+        this.addSmoothCapsule(L(0.088, 0.158, -0.066), L(0.058, 0.042, -0.068), 0.036 * scale, 0.026 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
+        const lfBoot = L(0.072, 0.0, -0.068);
+        this.addCombatBoot3D(lfBoot[0], lfBoot[1], lfBoot[2], yaw + 0.10, scale, bootCol, soleCol);
+
+        this.addSmoothCapsule(L(-0.018, hipY, 0.056), L(-0.022, 0.158, 0.072), 0.048 * scale, 0.037 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.74 });
+        this.addBox(...L(0.002, 0.158, 0.072), 0.026 * scale, 0.052 * scale, 0.046 * scale, kneeCol, {
+          rotY: yaw, rotZ: -0.14, taperTopX: 0.68, taperTopZ: 0.78, taperBotX: 0.72, taperBotZ: 0.80, spec: 0.12
+        });
+        this.addSmoothCapsule(L(-0.022, 0.158, 0.072), L(-0.082, 0.042, 0.076), 0.036 * scale, 0.026 * scale, 6, pants, { spec: 0.03, heat: bodyHeat * 0.70 });
+        const rrBoot = L(-0.070, 0.0, 0.076);
+        this.addCombatBoot3D(rrBoot[0], rrBoot[1], rrBoot[2], yaw - 0.28, scale, bootCol, soleCol);
       }
     }
 
-    // 2. Sculpted Pelvis, Tactical War-Belt, Torso, Matte Cordura Plate-Carrier, MOLLE Pouches & Assault Pack
-    this.addSmoothEllipsoid(...L(0, hipY + 0.01, 0), 0.074 * scale, 0.062 * scale, 0.094 * scale, pants, { rings: 5, segs: 8, rotY: yaw, spec: 0.03 });
-    // Tactical battle belt + dump pouch
-    this.addBeveledBox(...L(0, hipY + 0.038, 0), 0.148 * scale, 0.034 * scale, 0.194 * scale, strapCol, 0.008 * scale, { rotY: yaw, spec: 0.06 });
-    // Tapered organic torso capsule
-    this.addSmoothCapsule(L(0, hipY + 0.03, 0), L(leanX, shY, 0), 0.076 * scale, 0.092 * scale, 9, uniform, { spec: 0.03, heat: bodyHeat * 0.80 });
-    // Contoured Plate Carrier (front/back ballistic SAPI panels + shoulder straps + cummerbund — strong tone separation!)
-    this.addBeveledBox(...L(leanX * 0.72 + 0.062, hipY + 0.150, 0), 0.044 * scale, 0.175 * scale, 0.146 * scale, vest, 0.011 * scale, { rotY: yaw, rotZ: -leanX * 1.3, spec: 0.04, heat: bodyHeat * 0.80 });
-    this.addBeveledBox(...L(leanX * 0.55 - 0.058, hipY + 0.155, 0), 0.042 * scale, 0.180 * scale, 0.144 * scale, vest, 0.011 * scale, { rotY: yaw, rotZ: -leanX * 1.1, spec: 0.04, heat: bodyHeat * 0.78 });
-    this.addBeveledBox(...L(leanX * 0.62, hipY + 0.102, 0), 0.150 * scale, 0.068 * scale, 0.176 * scale, shadeCol(vest, 0.84), 0.010 * scale, { rotY: yaw, spec: 0.04 });
-    // Shoulder harness straps over uniform
-    for (const sz of [-0.062, 0.062]) {
-      this.addBeveledBox(...L(leanX * 0.88, shY + 0.006, sz), 0.095 * scale, 0.024 * scale, 0.032 * scale, strapCol, 0.005 * scale, { rotY: yaw, spec: 0.05 });
+    // 2. Sculpted Anatomical V-Taper Torso, Narrow Battle Belt, Shooter-Cut Plate Carrier, 3 Chest Pouches & Compact Assault Pack + Radio Whip
+    const bladeYaw = yaw - 0.14; // Subtle bladed fighting stance (left shoulder slightly forward, right shoulder pocketed!)
+    const pPelvisBot = L(-0.004, hipY - 0.015, 0);
+    const pPelvisTop = L(leanX * 0.22, hipY + 0.056, 0);
+    // Tapered 8-sided pelvis -> trim athletic waist
+    this.addEllipticalFrustum(
+      pPelvisBot[0], pPelvisBot[1], pPelvisBot[2], 0.068 * scale, 0.090 * scale,
+      pPelvisTop[0], pPelvisTop[1], pPelvisTop[2], 0.060 * scale, 0.078 * scale,
+      bladeYaw, 8, pants, { spec: 0.03, heat: bodyHeat * 0.74 }
+    );
+    // Contoured 8-sided tactical battle belt (NO blocky square belt!) + rear dump pouch
+    const pBeltBot = L(leanX * 0.16, hipY + 0.030, 0);
+    const pBeltTop = L(leanX * 0.26, hipY + 0.066, 0);
+    this.addEllipticalFrustum(
+      pBeltBot[0], pBeltBot[1], pBeltBot[2], 0.069 * scale, 0.088 * scale,
+      pBeltTop[0], pBeltTop[1], pBeltTop[2], 0.067 * scale, 0.086 * scale,
+      bladeYaw, 8, strapCol, { spec: 0.07, heat: bodyHeat * 0.68 }
+    );
+    this.addBox(...L(leanX * 0.18 - 0.074, hipY + 0.044, 0.015), 0.036 * scale, 0.058 * scale, 0.068 * scale, pouchCol, {
+      rotY: bladeYaw, taperTopX: 0.82, taperTopZ: 0.84, spec: 0.06
+    });
+    // Athletic V-taper 8-sided torso expanding from trim waist to broad muscular chest
+    const pTorsoBot = L(leanX * 0.24, hipY + 0.056, 0);
+    const pTorsoTop = L(leanX * 0.92, shY - 0.022, 0);
+    this.addEllipticalFrustum(
+      pTorsoBot[0], pTorsoBot[1], pTorsoBot[2], 0.062 * scale, 0.079 * scale,
+      pTorsoTop[0], pTorsoTop[1], pTorsoTop[2], 0.078 * scale, 0.114 * scale,
+      bladeYaw, 8, uniform, { spec: 0.03, heat: bodyHeat * 0.80 }
+    );
+    // Sloping trapezius / upper-shoulder yoke tapering cleanly into neck (eliminates flat Lego shoulder shelf!)
+    const pYokeTop = L(leanX * 0.98, shY + 0.028, 0);
+    this.addEllipticalFrustum(
+      pTorsoTop[0], pTorsoTop[1], pTorsoTop[2], 0.076 * scale, 0.112 * scale,
+      pYokeTop[0], pYokeTop[1], pYokeTop[2], 0.048 * scale, 0.058 * scale,
+      bladeYaw, 8, uniform, { spec: 0.03, heat: bodyHeat * 0.80 }
+    );
+    // Shooter-cut contoured SAPI front & rear ballistic plate carrier (angled beveled upper corners, zero brick slab!)
+    const torsoTilt = -leanX * 2.15;
+    this.addBox(...L(leanX * 0.72 + 0.064, hipY + 0.158, 0.004), 0.036 * scale, 0.172 * scale, 0.144 * scale, vest, {
+      rotY: bladeYaw, rotZ: torsoTilt, taperTopZ: 0.70, taperTopX: 0.76, taperBotZ: 0.92, spec: 0.05, heat: bodyHeat * 0.78
+    });
+    this.addBox(...L(leanX * 0.56 - 0.060, hipY + 0.160, -0.004), 0.034 * scale, 0.176 * scale, 0.142 * scale, vest, {
+      rotY: bladeYaw, rotZ: torsoTilt * 0.88, taperTopZ: 0.72, taperTopX: 0.78, taperBotZ: 0.92, spec: 0.05, heat: bodyHeat * 0.76
+    });
+    // Slim skeletal cummerbund side bands (preserves athletic tapered waist contour!)
+    for (const cyOff of [0.092, 0.128]) {
+      this.addBox(...L(leanX * 0.54, hipY + cyOff, 0), 0.132 * scale, 0.022 * scale, 0.168 * scale, shadeCol(vest, 0.82), {
+        rotY: bladeYaw, taperTopZ: 0.96, spec: 0.05
+      });
     }
-    // 3 chest MOLLE magazine pouches + flank radio/IFAK pouch
-    for (const pz of [-0.048, 0, 0.048]) {
-      this.addBeveledBox(...L(leanX * 0.72 + 0.092, hipY + 0.108, pz), 0.034 * scale, 0.072 * scale, 0.038 * scale, pouchCol, 0.006 * scale, { rotY: yaw, spec: 0.05 });
+    // Sloping padded shoulder harness straps hugging the trapezius
+    for (const sz of [-0.060, 0.060]) {
+      this.addBox(...L(leanX * 0.88, shY + 0.004, sz), 0.088 * scale, 0.020 * scale, 0.030 * scale, strapCol, {
+        rotY: bladeYaw, rotZ: torsoTilt * 0.5, rotX: sz < 0 ? 0.24 : -0.24, taperTopX: 0.82, spec: 0.06
+      });
     }
-    this.addBeveledBox(...L(leanX * 0.60 + 0.012, hipY + 0.115, -0.102), 0.052 * scale, 0.066 * scale, 0.032 * scale, strapCol, 0.006 * scale, { rotY: yaw, spec: 0.06 });
-    // Rear compact tactical assault pack with horizontal compression straps
-    this.addBeveledBox(...L(leanX * 0.4 - 0.102, hipY + 0.155, 0), 0.078 * scale, 0.175 * scale, 0.136 * scale, shadeCol(vest, 0.80), 0.014 * scale, { rotY: yaw, spec: 0.04 });
-    this.addBox(...L(leanX * 0.4 - 0.140, hipY + 0.190, 0), 0.010 * scale, 0.016 * scale, 0.138 * scale, strapCol, { rotY: yaw, spec: 0.06 });
-    this.addBox(...L(leanX * 0.4 - 0.140, hipY + 0.125, 0), 0.010 * scale, 0.016 * scale, 0.138 * scale, strapCol, { rotY: yaw, spec: 0.06 });
-    // Subtle matte IFF tactical tape band on shoulder sleeve
-    this.addSmoothEllipsoid(...L(leanX * 0.9, shY - 0.032, 0.112), 0.028 * scale, 0.019 * scale, 0.024 * scale, shadeCol(pal.iff, 0.78), { rings: 4, segs: 6, rotY: yaw, spec: 0.06 });
+    // 3 contoured chest MOLLE magazine pouches + flank PRC-152 tactical radio pouch
+    for (const pz of [-0.046, 0, 0.046]) {
+      this.addBox(...L(leanX * 0.76 + 0.088, hipY + 0.114, pz + 0.004), 0.030 * scale, 0.072 * scale, 0.036 * scale, pouchCol, {
+        rotY: bladeYaw, rotZ: torsoTilt, taperTopX: 0.78, taperTopZ: 0.86, spec: 0.06
+      });
+    }
+    this.addBox(...L(leanX * 0.58 + 0.006, hipY + 0.122, -0.094), 0.044 * scale, 0.066 * scale, 0.028 * scale, strapCol, {
+      rotY: bladeYaw, taperTopX: 0.84, spec: 0.08
+    });
+    // Compact contoured tapered assault pack (sloped profile hugging rear plate, distinct enemy field-pack volume!)
+    const packW = isRedFaction ? 0.084 : 0.072;
+    const packH = isRedFaction ? 0.184 : 0.168;
+    const packD = isRedFaction ? 0.144 : 0.132;
+    this.addBox(...L(leanX * 0.44 - 0.096, hipY + 0.156, -0.006), packW * scale, packH * scale, packD * scale, shadeCol(vest, 0.78), {
+      rotY: bladeYaw, rotZ: torsoTilt * 0.75, taperTopX: 0.64, taperTopZ: 0.78, shiftTopX: 0.014 * scale, spec: 0.05
+    });
+    // Pack compression straps + compact rolled top pouch
+    this.addBox(...L(leanX * 0.40 - 0.130, hipY + 0.175, -0.006), 0.010 * scale, 0.014 * scale, packD * 0.90 * scale, strapCol, { rotY: bladeYaw, spec: 0.07 });
+    this.addBox(...L(leanX * 0.40 - 0.130, hipY + 0.122, -0.006), 0.010 * scale, 0.014 * scale, packD * 0.96 * scale, strapCol, { rotY: bladeYaw, spec: 0.07 });
+    // Slender tactical radio whip antenna rising cleanly from rear-left radio pouch (iconic operator silhouette in SquadCam!)
+    this.addSmoothCapsule(
+      L(leanX * 0.52 - 0.088, hipY + 0.215, -0.062),
+      L(leanX * 0.34 - 0.142, shY + 0.255, -0.076),
+      0.0046 * scale, 0.0024 * scale, 5, antennaCol, { spec: 0.36, noCaps: true }
+    );
+    // Subtle matte IFF tactical tape band on right upper sleeve
+    this.addBox(...L(leanX * 0.86 - 0.016, shY - 0.044, 0.108), 0.036 * scale, 0.022 * scale, 0.016 * scale, shadeCol(pal.iff, 0.78), {
+      rotY: bladeYaw, spec: 0.06
+    });
 
-    // 3. Sculpted Head, Matte Balaclava & Ops-Core FAST / 6B47 Helmet (matte cover + NVG shroud + rails + Peltor headset!)
-    const hCenter = L(leanX + 0.015, shY + 0.085, 0);
-    this.addSmoothEllipsoid(hCenter[0], hCenter[1], hCenter[2], 0.054 * scale, 0.064 * scale, 0.050 * scale, skin, {
-      rings: 6, segs: 9, rotY: yaw, spec: 0.04, heat: 0.95
+    // 3. Sculpted Head, Matte Balaclava, Wrap-Around Goggles & Ops-Core FAST (Blue) / 6B47 (Red) Tactical Helmet + Peltor Earpro + NVG Shroud!
+    // Neck collar connecting yoke cleanly to head
+    const pNeckBot = L(leanX + 0.004, shY + 0.022, 0);
+    const pNeckTop = L(leanX + 0.014, shY + 0.058, 0);
+    this.addEllipticalFrustum(
+      pNeckBot[0], pNeckBot[1], pNeckBot[2], 0.036 * scale, 0.036 * scale,
+      pNeckTop[0], pNeckTop[1], pNeckTop[2], 0.033 * scale, 0.033 * scale,
+      yaw, 6, balaclava, { spec: 0.04, heat: 0.88 }
+    );
+    // Anatomical head wrapped in muted dark balaclava (subtle eye-bridge skin tone, zero bright cartoon head!)
+    const hCenter = L(leanX + 0.022, shY + 0.084, 0.004);
+    this.addSmoothEllipsoid(hCenter[0], hCenter[1], hCenter[2], 0.052 * scale, 0.060 * scale, 0.047 * scale, balaclava, {
+      rings: 5, segs: 8, rotY: yaw, spec: 0.04, heat: 0.90
     });
-    // Lower face tactical balaclava / neck gaiter (matte)
-    this.addSmoothEllipsoid(...L(leanX + 0.018, shY + 0.062, 0), 0.056 * scale, 0.038 * scale, 0.052 * scale, balaclava, {
-      rings: 5, segs: 8, rotY: yaw, spec: 0.04, heat: 0.85
+    // Subtle face/cheek bridge under ballistic eyewear
+    this.addSmoothEllipsoid(...L(leanX + 0.046, shY + 0.088, 0.004), 0.030 * scale, 0.016 * scale, 0.036 * scale, skin, {
+      rings: 3, segs: 6, rotY: yaw, spec: 0.04, heat: 0.95
     });
-    // Matte dark ballistic goggles across brow/eyes
-    this.addBeveledBox(...L(leanX + 0.056, shY + 0.094, 0), 0.026 * scale, 0.024 * scale, 0.088 * scale, [0.06, 0.075, 0.085], 0.006 * scale, { rotY: yaw, spec: 0.46 });
-    // Matte composite ballistic helmet dome + camo fabric cover (spec 0.08 — zero plastic dome glare!)
-    this.addSmoothEllipsoid(...L(leanX + 0.004, shY + 0.116, 0), 0.074 * scale, 0.062 * scale, 0.070 * scale, helmet, {
-      rings: 6, segs: 10, rotY: yaw, foldAmp: 0.035, spec: 0.08, heat: 0.62
+    // Contoured two-angle wrap-around dark tactical goggles seated flush over eyes (ZERO blocky visor bar!)
+    const goggleCol = isRedFaction ? [0.10, 0.075, 0.065] : [0.055, 0.072, 0.085];
+    this.addBox(...L(leanX + 0.062, shY + 0.092, -0.018), 0.016 * scale, 0.022 * scale, 0.038 * scale, goggleCol, {
+      rotY: yaw + 0.28, taperTopX: 0.80, spec: 0.52
     });
-    // NVG aluminum front mount shroud + rear counterweight pouch + ARC side rails
-    this.addBeveledBox(...L(leanX + 0.072, shY + 0.128, 0), 0.016 * scale, 0.030 * scale, 0.032 * scale, gunMetal, 0.003 * scale, { rotY: yaw, spec: 0.44 });
-    this.addBeveledBox(...L(leanX - 0.064, shY + 0.104, 0), 0.024 * scale, 0.036 * scale, 0.062 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.05 });
-    for (const side of [-0.066, 0.066]) {
-      this.addSmoothEllipsoid(...L(leanX + 0.004, shY + 0.086, side), 0.022 * scale, 0.028 * scale, 0.016 * scale, strapCol, { rings: 4, segs: 6, rotY: yaw, spec: 0.08 });
+    this.addBox(...L(leanX + 0.062, shY + 0.092,  0.024), 0.016 * scale, 0.022 * scale, 0.038 * scale, goggleCol, {
+      rotY: yaw - 0.28, taperTopX: 0.80, spec: 0.52
+    });
+    // Sleek Ops-Core FAST high-cut tactical helmet dome (or slightly deeper 6B47 shell for red faction!)
+    this.addSmoothEllipsoid(...L(leanX + 0.010, shY + 0.114, 0.004), 0.073 * scale, (isRedFaction ? 0.060 : 0.055) * scale, 0.064 * scale, helmet, {
+      rings: 5, segs: 9, rotY: yaw, foldAmp: 0.025, spec: 0.08, heat: 0.60
+    });
+    // Angled rear nape protective shell & low front brow lip (gives crisp military helmet silhouette!)
+    this.addBox(...L(leanX - 0.036, shY + 0.090, 0.004), 0.046 * scale, 0.048 * scale, 0.094 * scale, shadeCol(helmet, 0.92), {
+      rotY: yaw, rotZ: 0.22, taperTopX: 0.78, taperBotZ: 0.82, spec: 0.08
+    });
+    this.addBox(...L(leanX + 0.068, shY + 0.111, 0.004), 0.022 * scale, 0.012 * scale, 0.086 * scale, shadeCol(helmet, 0.88), {
+      rotY: yaw, taperTopZ: 0.78, spec: 0.09
+    });
+    // Wilcox-style aluminum forehead NVG mount shroud + rear helmet battery counterweight pouch
+    this.addBox(...L(leanX + 0.078, shY + 0.126, 0.004), 0.016 * scale, 0.028 * scale, 0.026 * scale, gunMetal, {
+      rotY: yaw, rotZ: -0.24, taperTopZ: 0.74, spec: 0.46
+    });
+    this.addBox(...L(leanX - 0.062, shY + 0.104, 0.004), 0.022 * scale, 0.032 * scale, 0.056 * scale, pouchCol, {
+      rotY: yaw, taperTopX: 0.76, spec: 0.06
+    });
+    // Active tactical headset (Peltor ComTac earcups + ARC side rail mounts) OR 6B47 ear flaps for enemy distinction
+    const earCol = isRedFaction ? shadeCol(helmet, 0.86) : [0.13, 0.14, 0.12];
+    for (const side of [-0.062, 0.062]) {
+      const sgn = side < 0 ? -1 : 1;
+      // Molded active headset cup tucked into high-cut cutout
+      this.addBox(...L(leanX + 0.012, shY + 0.082, side + 0.004), 0.034 * scale, 0.040 * scale, 0.020 * scale, earCol, {
+        rotY: yaw, taperTopX: 0.76, taperBotX: 0.80, spec: isRedFaction ? 0.08 : 0.16
+      });
+      // ARC side helmet rail strip above earcup
+      this.addBox(...L(leanX + 0.018, shY + 0.108, side * 1.02 + 0.004), 0.072 * scale, 0.012 * scale, 0.010 * scale, strapCol, {
+        rotY: yaw, rotX: sgn * 0.18, spec: 0.22
+      });
+    }
+    // Thin comms boom microphone sweeping from left headset toward balaclava (player Ops-Core detail!)
+    if (!isRedFaction) {
+      this.addSmoothCapsule(
+        L(leanX + 0.020, shY + 0.072, -0.058),
+        L(leanX + 0.060, shY + 0.066, -0.012),
+        0.0038 * scale, 0.0045 * scale, 4, strapCol, { spec: 0.24, noCaps: true }
+      );
     }
 
-    // 4. Articulated Smooth Shoulders, Elbows, Gloved Hands & Detailed Weapons
-    const lSh = L(leanX, shY - 0.015, -0.105);
-    const rSh = L(leanX, shY - 0.015,  0.105);
+    // 4. Sculpted Deltoid Shoulders, Tapered 6-Sided Arms, Tight Shoulder Weapon Weld & Gloved Hands
+    const lSh = L(leanX + 0.020, shY - 0.014, -0.104); // Lead support shoulder forward
+    const rSh = L(leanX - 0.018, shY - 0.016,  0.104); // Firing shoulder tucked back in bladed stance
+    // Rounded anatomical deltoid caps blending sloped yoke seamlessly into upper arms
+    this.addSmoothEllipsoid(...lSh, 0.038 * scale, 0.038 * scale, 0.034 * scale, uniform, { rings: 3, segs: 6, rotY: bladeYaw, spec: 0.03, heat: bodyHeat * 0.78 });
+    this.addSmoothEllipsoid(...rSh, 0.038 * scale, 0.038 * scale, 0.034 * scale, uniform, { rings: 3, segs: 6, rotY: bladeYaw, spec: 0.03, heat: bodyHeat * 0.78 });
     if (pose === 'fpv_op') {
       // FPV operator leaning forward over rugged RC transmitter / tablet with black FPV goggles & stub antennas!
-      this.addSmoothEllipsoid(...L(leanX + 0.062, shY + 0.086, 0), 0.034 * scale, 0.028 * scale, 0.058 * scale, [0.08, 0.09, 0.11], { rings: 4, segs: 8, rotY: yaw, spec: 0.40, heat: 0.58 });
-      this.addSmoothCapsule(L(leanX + 0.07, shY + 0.105, -0.03), L(leanX + 0.08, shY + 0.165, -0.04), 0.005 * scale, 0.005 * scale, 4, gunMetal, { spec: 0.44 });
-      this.addSmoothCapsule(L(leanX + 0.07, shY + 0.105,  0.03), L(leanX + 0.08, shY + 0.155,  0.04), 0.005 * scale, 0.008 * scale, 4, gunMetal, { spec: 0.44 });
-      const lElb = L(leanX + 0.05, shY - 0.11, -0.11);
-      const rElb = L(leanX + 0.05, shY - 0.11,  0.11);
-      const lHnd = L(leanX + 0.16, shY - 0.09, -0.055);
-      const rHnd = L(leanX + 0.16, shY - 0.09,  0.055);
-      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addBeveledBox(...L(leanX + 0.175, shY - 0.09, 0), 0.075 * scale, 0.038 * scale, 0.135 * scale, [0.12, 0.14, 0.17], 0.008 * scale, { rotY: yaw, rotZ: 0.35, spec: 0.38, heat: 0.55 });
+      this.addSmoothEllipsoid(...L(leanX + 0.068, shY + 0.088, 0.004), 0.034 * scale, 0.026 * scale, 0.056 * scale, [0.08, 0.09, 0.11], { rings: 4, segs: 7, rotY: yaw, spec: 0.40, heat: 0.58 });
+      this.addSmoothCapsule(L(leanX + 0.075, shY + 0.105, -0.028), L(leanX + 0.085, shY + 0.165, -0.038), 0.005 * scale, 0.004 * scale, 4, gunMetal, { spec: 0.44 });
+      this.addSmoothCapsule(L(leanX + 0.075, shY + 0.105,  0.034), L(leanX + 0.085, shY + 0.155,  0.044), 0.005 * scale, 0.007 * scale, 4, gunMetal, { spec: 0.44 });
+      const lElb = L(leanX + 0.06, shY - 0.11, -0.105);
+      const rElb = L(leanX + 0.05, shY - 0.11,  0.105);
+      const lHnd = L(leanX + 0.17, shY - 0.09, -0.052);
+      const rHnd = L(leanX + 0.17, shY - 0.09,  0.054);
+      this.addSmoothCapsule(lSh, lElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lElb, lHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rSh, rElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rElb, rHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addBeveledBox(...L(leanX + 0.185, shY - 0.09, 0), 0.075 * scale, 0.038 * scale, 0.135 * scale, [0.12, 0.14, 0.17], 0.008 * scale, { rotY: yaw, rotZ: 0.35, spec: 0.38, heat: 0.55 });
     } else if (pose === 'atgm' || opts.weapon === 'rpg') {
-      // Shoulder-fired ATGM / RPG-7V2 aiming stance
-      const rElb = L(leanX + 0.06, shY - 0.05, 0.14);
-      const rHnd = L(leanX + 0.16, shY + 0.03, 0.085);
-      const lElb = L(leanX + 0.10, shY - 0.06, -0.08);
-      const lHnd = L(leanX + 0.24, shY + 0.04, 0.05);
-      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03 });
-      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03 });
-      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03 });
-      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03 });
-      this.addSmoothEllipsoid(...rHnd, 0.022 * scale, 0.020 * scale, 0.020 * scale, gloveCol, { rings: 4, segs: 6, spec: 0.05 });
-      this.addSmoothEllipsoid(...lHnd, 0.022 * scale, 0.020 * scale, 0.020 * scale, gloveCol, { rings: 4, segs: 6, spec: 0.05 });
+      // Shoulder-fired ATGM / RPG-7V2 braced aiming stance
+      const rElb = L(leanX + 0.04, shY - 0.065, 0.132);
+      const rHnd = L(leanX + 0.15, shY + 0.022, 0.084);
+      const lElb = L(leanX + 0.11, shY - 0.068, -0.068);
+      const lHnd = L(leanX + 0.24, shY + 0.034, 0.056);
+      this.addSmoothCapsule(rSh, rElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03 });
+      this.addSmoothCapsule(rElb, rHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03 });
+      this.addSmoothCapsule(lSh, lElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03 });
+      this.addSmoothCapsule(lElb, lHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03 });
+      this.addBox(...rHnd, 0.036 * scale, 0.030 * scale, 0.028 * scale, gloveCol, { rotY: yaw, taperTopX: 0.80, spec: 0.06 });
+      this.addBox(...lHnd, 0.036 * scale, 0.030 * scale, 0.028 * scale, gloveCol, { rotY: yaw, taperTopX: 0.80, spec: 0.06 });
       if (opts.weapon !== 'none') {
         addDetailedWeapon('rpg', leanX + 0.06, shY + 0.01, 0.085);
       }
     } else if (opts.weapon !== 'none') {
-      // Natural two-handed rifle / LMG / mine-detector grip
+      // Authentic C-clamp tactical rifle / LMG grip: elbows tucked low, buttstock welded tightly into right shoulder pocket!
       const isDet = opts.weapon === 'detector';
-      const rElb = L(leanX + 0.02, shY - 0.10, 0.12);
-      const rHnd = L(leanX + 0.14, shY - 0.05, 0.05);
-      const lElb = L(leanX + 0.08, shY - 0.09, -0.08);
-      const lHnd = L(leanX + 0.25, shY - 0.04, 0.02);
-      this.addSmoothCapsule(rSh, rElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(rElb, rHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(lSh, lElb, 0.034 * scale, 0.028 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothCapsule(lElb, lHnd, 0.027 * scale, 0.022 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
-      this.addSmoothEllipsoid(...rHnd, 0.022 * scale, 0.020 * scale, 0.020 * scale, gloveCol, { rings: 4, segs: 6, spec: 0.05 });
-      this.addSmoothEllipsoid(...lHnd, 0.022 * scale, 0.020 * scale, 0.020 * scale, gloveCol, { rings: 4, segs: 6, spec: 0.05 });
+      const rElb = L(leanX + 0.008, shY - 0.116, 0.106);
+      const rHnd = L(leanX + 0.102, shY - 0.060, 0.054);
+      const lElb = L(leanX + 0.102, shY - 0.104, -0.056);
+      const lHnd = L(leanX + 0.252, shY - 0.028, 0.028);
+      this.addSmoothCapsule(rSh, rElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(rElb, rHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lSh, lElb, 0.033 * scale, 0.026 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addSmoothCapsule(lElb, lHnd, 0.026 * scale, 0.020 * scale, 6, uniform, { spec: 0.03, heat: bodyHeat * 0.76 });
+      this.addBox(...rHnd, 0.036 * scale, 0.030 * scale, 0.028 * scale, gloveCol, { rotY: yaw, taperTopX: 0.80, spec: 0.06 });
+      this.addBox(...lHnd, 0.036 * scale, 0.030 * scale, 0.028 * scale, gloveCol, { rotY: yaw, taperTopX: 0.80, spec: 0.06 });
       if (isDet) {
-        this.addSmoothCapsule(L(leanX + 0.12, shY - 0.06, 0.05), L(leanX + 0.48, 0.07, 0.05), 0.011 * scale, 0.009 * scale, 5, gunMetal, { spec: 0.46 });
+        this.addSmoothCapsule(L(leanX + 0.10, shY - 0.06, 0.05), L(leanX + 0.48, 0.07, 0.05), 0.011 * scale, 0.009 * scale, 5, gunMetal, { spec: 0.46 });
         this.addCylinder(...L(leanX + 0.50, 0.05, 0.05), 0.085 * scale, 0.085 * scale, 0.018 * scale, 'y', 10, [0.56, 0.46, 0.16], { spec: 0.28 });
       } else {
-        addDetailedWeapon(opts.weapon === 'lmg' ? 'lmg' : 'rifle', leanX + 0.07, shY - 0.035, 0.044);
+        // Buttstock seated tightly into right pectoral/collarbone pocket for natural SquadCam aiming silhouette!
+        addDetailedWeapon(opts.weapon === 'lmg' ? 'lmg' : 'rifle', leanX + 0.044, shY - 0.024, 0.048);
       }
-      // Optional slung RPG-7V2 tube strapped diagonally across rear pack!
+      // Optional slung RPG-7V2 tube strapped diagonally across rear assault pack (flush clearance, 0 pack clip!)
       if (opts.slungRpg) {
-        this.addSmoothCapsule(L(leanX - 0.15, hipY + 0.04, -0.075), L(leanX - 0.11, shY + 0.24, 0.075), 0.024 * scale, 0.024 * scale, 7, gunMetal, { spec: 0.44 });
-        this.addSmoothCapsule(L(leanX - 0.11, shY + 0.23, 0.072), L(leanX - 0.095, shY + 0.35, 0.115), 0.038 * scale, 0.010 * scale, 7, rpgOlive, { spec: 0.24 });
-        this.addSmoothCapsule(L(leanX - 0.16, hipY - 0.01, -0.095), L(leanX - 0.15, hipY + 0.05, -0.072), 0.036 * scale, 0.024 * scale, 7, gunSteel, { spec: 0.48 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.155, hipY + 0.04, -0.078), L(leanX * 0.40 - 0.115, shY + 0.24, 0.076), 0.024 * scale, 0.024 * scale, 7, gunMetal, { spec: 0.44 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.115, shY + 0.23, 0.072), L(leanX * 0.40 - 0.098, shY + 0.35, 0.116), 0.038 * scale, 0.010 * scale, 7, rpgOlive, { spec: 0.24 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.165, hipY - 0.01, -0.098), L(leanX * 0.40 - 0.155, hipY + 0.05, -0.074), 0.036 * scale, 0.024 * scale, 7, gunSteel, { spec: 0.48 });
       }
-      // Optional slung MANPADS / Igla launch tube with bulbous IR seeker head & coolant ball strapped across back!
+      // Optional slung MANPADS / Igla launch tube with bulbous IR seeker head & coolant ball strapped cleanly over rear pack!
       if (opts.slungManpads) {
-        this.addSmoothCapsule(L(leanX - 0.155, hipY - 0.02, 0.088), L(leanX - 0.105, shY + 0.29, -0.082), 0.028 * scale, 0.028 * scale, 8, rpgOlive, { spec: 0.20 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.160, hipY - 0.01, 0.088), L(leanX * 0.40 - 0.112, shY + 0.29, -0.082), 0.028 * scale, 0.028 * scale, 7, rpgOlive, { spec: 0.20 });
         // Forward seeker shroud + spherical thermal battery unit
-        this.addSmoothCapsule(L(leanX - 0.108, shY + 0.27, -0.076), L(leanX - 0.092, shY + 0.37, -0.115), 0.038 * scale, 0.032 * scale, 7, gunMetal, { spec: 0.36 });
-        this.addSmoothEllipsoid(...L(leanX - 0.085, shY + 0.22, -0.105), 0.026 * scale, 0.026 * scale, 0.026 * scale, [0.24, 0.30, 0.18], { rings: 4, segs: 6, spec: 0.24 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.114, shY + 0.27, -0.076), L(leanX * 0.40 - 0.098, shY + 0.37, -0.115), 0.038 * scale, 0.032 * scale, 7, gunMetal, { spec: 0.36 });
+        this.addSmoothEllipsoid(...L(leanX * 0.40 - 0.092, shY + 0.22, -0.105), 0.025 * scale, 0.025 * scale, 0.025 * scale, [0.24, 0.30, 0.18], { rings: 3, segs: 6, spec: 0.24 });
         // Rear protective cap
-        this.addSmoothCapsule(L(leanX - 0.165, hipY - 0.06, 0.108), L(leanX - 0.152, hipY + 0.0, 0.084), 0.034 * scale, 0.030 * scale, 7, gunPoly, { spec: 0.14 });
+        this.addSmoothCapsule(L(leanX * 0.40 - 0.170, hipY - 0.05, 0.108), L(leanX * 0.40 - 0.158, hipY + 0.01, 0.084), 0.034 * scale, 0.030 * scale, 7, gunPoly, { spec: 0.14 });
       }
-      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister + side MOLLE magazine pouches) for rifleman readability!
+      // Visible belt/rig hand grenades (F-1 / RGD-5 + smoke canister + contoured waist pouches seated snug on war-belt!)
       if (opts.beltGrenades) {
         const grenCol = [0.22, 0.29, 0.17];
         const spoonCol = [0.56, 0.58, 0.60];
-        // Pair of frag grenades clipped to left chest/hip rig
-        for (const gz of [-0.092, -0.044]) {
-          this.addSmoothEllipsoid(...L(leanX + 0.072, hipY + 0.062, gz), 0.022 * scale, 0.030 * scale, 0.022 * scale, grenCol, { rings: 4, segs: 6, spec: 0.16 });
-          this.addBox(...L(leanX + 0.076, hipY + 0.092, gz), 0.012 * scale, 0.018 * scale, 0.012 * scale, spoonCol, { rotY: yaw, spec: 0.48 });
+        // Pair of frag grenades clipped to left front war-belt
+        for (const gz of [-0.078, -0.038]) {
+          this.addSmoothEllipsoid(...L(leanX * 0.62 + 0.068, hipY + 0.058, gz), 0.021 * scale, 0.028 * scale, 0.021 * scale, grenCol, { rings: 3, segs: 6, spec: 0.16 });
+          this.addBox(...L(leanX * 0.62 + 0.072, hipY + 0.086, gz), 0.011 * scale, 0.016 * scale, 0.011 * scale, spoonCol, { rotY: bladeYaw, spec: 0.48 });
         }
-        // Cylindrical dark-grey smoke grenade on right rear belt
-        this.addCylinder(...L(leanX - 0.02, hipY + 0.055, 0.108), 0.018 * scale, 0.018 * scale, 0.074 * scale, 'y', 6, [0.28, 0.31, 0.32], { rotY: yaw, spec: 0.22 });
-        this.addCylinder(...L(leanX - 0.02, hipY + 0.095, 0.108), 0.019 * scale, 0.019 * scale, 0.012 * scale, 'y', 6, [0.68, 0.56, 0.20], { rotY: yaw, spec: 0.32 });
-        // Twin tactical MOLLE waist magazine/utility pouches on left & rear belt
-        this.addBeveledBox(...L(leanX - 0.01, hipY + 0.045, -0.104), 0.052 * scale, 0.072 * scale, 0.032 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
-        this.addBeveledBox(...L(leanX - 0.075, hipY + 0.042, 0.055), 0.038 * scale, 0.068 * scale, 0.056 * scale, pouchCol, 0.005 * scale, { rotY: yaw, spec: 0.08 });
+        // Cylindrical dark-grey smoke grenade on right war-belt
+        this.addCylinder(...L(leanX * 0.32 - 0.016, hipY + 0.052, 0.092), 0.017 * scale, 0.017 * scale, 0.072 * scale, 'y', 6, [0.28, 0.31, 0.32], { rotY: bladeYaw, spec: 0.22 });
+        this.addCylinder(...L(leanX * 0.32 - 0.016, hipY + 0.090, 0.092), 0.018 * scale, 0.018 * scale, 0.012 * scale, 'y', 6, [0.68, 0.56, 0.20], { rotY: bladeYaw, spec: 0.32 });
+        // Contoured waist utility pouches seated flush against battle belt
+        this.addBox(...L(leanX * 0.30 - 0.008, hipY + 0.044, -0.092), 0.046 * scale, 0.064 * scale, 0.028 * scale, pouchCol, { rotY: bladeYaw, taperTopX: 0.84, spec: 0.08 });
       }
     } else {
       // Unarmed crewman (loader / gunner hands forward on weapon/console)
@@ -2063,8 +2285,9 @@ export class UnitRig3D {
               rz += 0.10 + 0.38 * legCoverK;
             }
           } else {
-            tx += sign * 0.026;
-            rz -= sign * 0.10;
+            // Athletic bladed ready stance: front lead boot braced slightly forward, rear boot offset back
+            tx += sign * 0.034;
+            rz -= sign * 0.13;
           }
           // Subtle grounded foot-shuffle pivot whenever squad turns onto a new threat/hover direction!
           if (turnAmt > 0.08) {
