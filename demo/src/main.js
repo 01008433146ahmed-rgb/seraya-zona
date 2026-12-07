@@ -1267,7 +1267,10 @@ export class GameLoop {
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
 
-    const isAlreadyDefending = Boolean(u.entrenched || this._heldUnitIdsThisTurn?.has(u.uid));
+    const isAlreadyDefending = Boolean(
+      this._heldUnitIdsThisTurn?.has?.(u.uid) ||
+      (u.entrenched && (u.ap || 0) <= 0)
+    );
     const inSquadCamForUnit = Boolean(this.isSquadCamActive() && this.uiState.squadCamUnitId === u.uid);
 
     // 1-click toggle OFF «Оборона»: cancels defense cleanly without sticking, locking input, or burning AP!
@@ -1306,7 +1309,18 @@ export class GameLoop {
     }
 
     if ((u.ap || 0) <= 0) return false;
-    if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) return false;
+    if (s.pendingCombat) {
+      s.pendingCombat = null;
+      this.ui.hideCombatPreview?.();
+    }
+    this.uiState.spotterAimMode = false;
+    if (this._isConveyor5Active(s) && !canUnitActInTact(s, u, this._tactState)) {
+      const targetTact = getEffectiveUnitTact(u, this._tactState?.ambushWaitIds);
+      if (targetTact >= 1 && targetTact <= 4) {
+        if (this._tactState.currentTact === 1 && targetTact !== 1) this._tactState.tact1Exited = true;
+        this._tactState.currentTact = targetTact;
+      }
+    }
 
     this._cancelAutoCycleTimer();
     if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
@@ -1327,6 +1341,8 @@ export class GameLoop {
         (e) => e && e.alive && e.embarkedInId == null && (e.spotted || (fogP?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
       );
       let defendYaw = r3dDef._unitFacingYaw?.has?.(u.uid) ? r3dDef._unitFacingYaw.get(u.uid) : (Math.PI * 0.5);
+      const uTileDef = getTile(s, u.x, u.y);
+      const isInBldgDef = Boolean(uTileDef && (uTileDef.type === 'building' || uTileDef.type === 'urban_block'));
       if (visibleEnemies.length > 0) {
         let nearestEnemy = visibleEnemies[0];
         let bestDist = Math.hypot(nearestEnemy.x - u.x, nearestEnemy.y - u.y);
@@ -1342,11 +1358,18 @@ export class GameLoop {
           defendYaw = Math.atan2(-(nearestEnemy.y - u.y), nearestEnemy.x - u.x);
         }
       }
-      if (!inSquadCamForUnit) {
+      if (isInBldgDef || r3dDef._isSquadCamYawFacingDeadWall?.(s, u, defendYaw)) {
+        const smartOut = r3dDef._computeSmartSquadCameraYaw?.(s, u, { ignoreCurrentFacing: true });
+        if (smartOut && Number.isFinite(smartOut.yaw)) {
+          defendYaw = smartOut.yaw;
+        }
+      }
+      if (!inSquadCamForUnit || isInBldgDef) {
         r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
       }
       r3dDef.setSquadVisualFacing?.(u.uid, defendYaw);
       r3dDef._unitAimYaw?.delete?.(u.uid);
+      r3dDef._overlaySig = '';
       // Grounded 460ms defensive crouch-in animation (fromX=null -> ZERO SquadCam anchor drift or angle jerk!)
       r3dDef.triggerUnitActionAnim?.(u.uid, 'defend', null, null, null, null, 460, { activeIdx: -1 });
     }
@@ -3550,6 +3573,20 @@ export class GameLoop {
       params: { x: targetX, y: targetY },
       isTurningPoint: true
     });
+    this._lastWallBreachLock = { uid: u.uid, x: targetX, y: targetY, untilMs: Date.now() + 950 };
+    if (s.pendingCombat) {
+      s.pendingCombat = null;
+      this.ui.hideCombatPreview?.();
+    }
+    this.uiState.spotterAimMode = false;
+    this.uiState.hoverRpgBreach = null;
+    if (u.typeId === 'ass') {
+      this.uiState.assaultWeaponMode = 'mg';
+    }
+    setActionMode(s, 'normal');
+    if (this.renderer?.renderer3d) {
+      this.renderer.renderer3d._overlaySig = '';
+    }
     this.awardUnitXp(u.uid, 35, 'wall_breach');
     this._lastWallBreachResult = { ok: true, shooterId: u.uid, x: targetX, y: targetY, oldType: breachRes.oldType, newType: breachRes.newType };
     this._recomputeHighlights();
@@ -9483,13 +9520,38 @@ export class GameLoop {
     }
 
     // 3.96. Step 4: Explicit RPG Wall / Locked Compound Gate Breach (when RPG is armed on `ass` or using `atg`!)
+    // Guard against duplicate/double-click auto-entry into a freshly breached tile during RPG rocket flight!
+    if (
+      this._lastWallBreachLock &&
+      this._lastWallBreachLock.uid === su.uid &&
+      this._lastWallBreachLock.x === x &&
+      this._lastWallBreachLock.y === y &&
+      Date.now() < this._lastWallBreachLock.untilMs
+    ) {
+      return;
+    }
     const rpgBreachArmed = Boolean(
       !targetEnemy &&
       ((su.typeId === 'ass' && this.uiState.assaultWeaponMode === 'rpg') || su.typeId === 'atg')
     );
-    if (rpgBreachArmed && CombatSystem.canRpgBreachTile(s, su, x, y)) {
-      this.executeRpgWallBreach(su.uid, x, y);
-      return;
+    if (rpgBreachArmed) {
+      if (CombatSystem.canRpgBreachTile(s, su, x, y)) {
+        this.executeRpgWallBreach(su.uid, x, y);
+        return;
+      }
+      const clickTileChk = getTile(s, x, y);
+      const isStructTile = Boolean(
+        clickTileChk &&
+        (clickTileChk.type === 'urban_block' || clickTileChk.type === 'building' || clickTileChk.type === 'barricade' || clickTileChk.hasBarricade)
+      );
+      if (isStructTile && su.typeId === 'ass' && this.uiState.assaultWeaponMode === 'rpg') {
+        soundEngine.playAlert('warn');
+        this.uiState.assaultWeaponMode = 'mg';
+        this._recomputeHighlights();
+        this._updateHoverContext();
+        this.ui.updateHud(s, this.uiState);
+        return;
+      }
     }
 
     // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)

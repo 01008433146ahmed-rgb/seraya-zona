@@ -5486,7 +5486,10 @@ export class UIManager {
     const curAmmoVal = u.ammo != null ? u.ammo : -1;
     const highlightNextSquad = Boolean(curApVal <= 0 && hasOtherReadySquads);
     const highlightEndTurn = Boolean(allSquadsSpent);
-    const isAlreadyDefending = Boolean(u.entrenched || uiState.heldUnitIds?.has?.(u.uid));
+    const isAlreadyDefending = Boolean(
+      uiState.heldUnitIds?.has?.(u.uid) ||
+      (u.entrenched && curApVal <= 0)
+    );
     const hasTrophy = Boolean(uiState.trophyChargeUnitIds?.has?.(u.uid));
     const nowMsCheck = Date.now();
     const recentSelCheck = (nowMsCheck - (uiState.lastWeaponSelectTs || 0) < 260) ? (uiState.lastWeaponSelectId || '') : '';
@@ -5516,11 +5519,16 @@ export class UIManager {
       allSquadsSpent ? 1 : 0,
       highlightNextSquad ? 1 : 0,
       highlightEndTurn ? 1 : 0,
+      uiState.aiRunning ? 1 : 0,
+      state.activeTeam || 'player',
+      state.over ? 1 : 0,
       recentSelCheck,
       recSlotId,
       (this._dockDeltaUntil && nowMsCheck < this._dockDeltaUntil) ? this._dockDeltaCls : ''
     ].join('|');
-    if (dockSig === this._lastDockRenderKey && !dock.classList.contains('hidden') && dock.childNodes.length > 0) {
+    const blChk = this._el('squad-corner-bl');
+    const blReady = !blChk || (!blChk.classList.contains('hidden') && blChk.childNodes.length > 0);
+    if (dockSig === this._lastDockRenderKey && !dock.classList.contains('hidden') && dock.childNodes.length > 0 && blReady) {
       this._renderSquadAllyList(state, uiState, u, dock);
       return;
     }

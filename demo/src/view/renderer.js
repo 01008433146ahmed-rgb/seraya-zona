@@ -4757,7 +4757,7 @@ export class Renderer {
    * @returns {boolean}
    */
   hasActiveAnimations() {
-    return this.animations.some((a) => a.blocking);
+    return this.animations.some((a) => a && a.blocking && (a.elapsed || 0) < (a.duration || 0));
   }
 
   /**
@@ -6076,13 +6076,14 @@ export class Renderer {
         }
       }
 
-      // Subtle muted garrison cell border (suppressed in SquadCam so dark facades stay clean!)
+      // Subtle muted garrison cell border ONLY for focused (selected/hovered) units in overview —
+      // eliminates cluttered red squares piled over every enemy building!
       const drawGarrisonOutline = Boolean(
         isBldg &&
         u.typeId !== 'hq_bunker' &&
         !uiState.cinemaDemoActive &&
         !isSquadCamNow &&
-        (isEnemy || isSel || isHoveredUnit || !unitExhausted)
+        (isSel || isHoveredUnit)
       );
       if (drawGarrisonOutline) {
         const halfG = 0.47;
@@ -6258,7 +6259,8 @@ export class Renderer {
       }
 
       const isFocusUnit = isSel || isHoveredUnit;
-      const bw = isHqUnit ? 64 : (isSel ? 54 : 42);
+      const isCompactOverviewEnemy = Boolean(!isSquadCamNow && isEnemy && !isFocusUnit && !isHqUnit);
+      const bw = isHqUnit ? 64 : (isSel ? 54 : (isCompactOverviewEnemy ? 28 : 42));
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 6);
       if (dimOtherAlly) {
@@ -6290,11 +6292,17 @@ export class Renderer {
             : classTag;
       if (vetRank >= 1 && !uiState.cinemaDemoActive) markerStats.veteranRankPlatesCount++;
       if (!isEnemy && vetRank >= 2 && !uiState.cinemaDemoActive) markerStats.goldBorderPlatesCount++;
+      const compactEnemyTag = isCompactOverviewEnemy && plateLabel.length > 4
+        ? plateLabel.slice(0, 3).toUpperCase()
+        : plateLabel;
+      const drawLabel = isCompactOverviewEnemy ? compactEnemyTag : plateLabel;
       ctx.font = isFocusUnit
         ? '800 10.5px system-ui, -apple-system, sans-serif'
-        : '800 10px system-ui, -apple-system, sans-serif';
-      const tagW = Math.max(bw, Math.ceil(ctx.measureText(plateLabel).width) + (isFocusUnit ? 14 : 11));
-      const tagH = isFocusUnit ? 16 : 15;
+        : (isCompactOverviewEnemy
+          ? '800 8.5px system-ui, -apple-system, sans-serif'
+          : '800 10px system-ui, -apple-system, sans-serif');
+      const tagW = Math.max(bw, Math.ceil(ctx.measureText(drawLabel).width) + (isFocusUnit ? 14 : (isCompactOverviewEnemy ? 8 : 11)));
+      const tagH = isFocusUnit ? 16 : (isCompactOverviewEnemy ? 12 : 15);
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
       if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
@@ -6514,7 +6522,7 @@ export class Renderer {
         priority: isHoveredUnit ? 96 : (isSel ? 95 : (isHqUnit ? 92 : (isEnemy ? 88 : (unitExhausted ? 76 : 84)))),
         zOrder: isSel || isHoveredUnit ? 14 : (isHqUnit ? 12 : 10),
         canHide: !isSel && !isHoveredUnit && !isEnemy && !isHqUnit,
-        maxShift: 52,
+        maxShift: isCompactOverviewEnemy ? 76 : 52,
         x: plateLeft,
         y: plateTop,
         w: plateW,
@@ -6542,16 +6550,21 @@ export class Renderer {
             c.save();
             c.font = isFocusUnit
               ? '800 10.5px system-ui, -apple-system, sans-serif'
-              : '800 10px system-ui, -apple-system, sans-serif';
+              : (isCompactOverviewEnemy
+                ? '800 8.5px system-ui, -apple-system, sans-serif'
+                : '800 10px system-ui, -apple-system, sans-serif');
             if (isEnemy) {
-              // Crisp dark halo + high-contrast crimson pill so detected enemies are unmistakable in night light
-              roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
-              c.fillStyle = isFocusUnit ? 'rgba(8, 4, 8, 0.90)' : 'rgba(8, 4, 8, 0.72)';
-              c.fill();
-              roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-              c.fillStyle = isFocusUnit ? 'rgba(190, 24, 34, 0.98)' : 'rgba(148, 22, 32, 0.94)';
-              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(254, 165, 165, 0.94)');
-              c.lineWidth = isFocusUnit ? 1.65 : 1.3;
+              if (!isCompactOverviewEnemy) {
+                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
+                c.fillStyle = isFocusUnit ? 'rgba(8, 4, 8, 0.90)' : 'rgba(8, 4, 8, 0.72)';
+                c.fill();
+              }
+              roundRectPath(c, tagX, tagY, tagW, tagH, isCompactOverviewEnemy ? 2.5 : 3.5);
+              c.fillStyle = isFocusUnit
+                ? 'rgba(190, 24, 34, 0.98)'
+                : (isCompactOverviewEnemy ? 'rgba(132, 22, 32, 0.84)' : 'rgba(148, 22, 32, 0.94)');
+              c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : (isCompactOverviewEnemy ? 'rgba(252, 165, 165, 0.72)' : 'rgba(254, 165, 165, 0.94)'));
+              c.lineWidth = isFocusUnit ? 1.65 : (isCompactOverviewEnemy ? 1.0 : 1.3);
             } else {
               if (isFocusUnit) {
                 roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
@@ -6574,10 +6587,10 @@ export class Renderer {
             c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
             c.textAlign = 'center';
             c.textBaseline = 'middle';
-            c.fillText(plateLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+            c.fillText(drawLabel, sp.x, tagY + tagH * 0.5 + 0.5);
 
-            // Compact high-contrast red tactical diamond marker directly above detected enemies (instant night readability!)
-            if (isEnemy && !isHqUnit) {
+            // Compact high-contrast red tactical diamond marker above enemies in SquadCam or on focus (clean uncluttered overview!)
+            if (isEnemy && !isHqUnit && !isCompactOverviewEnemy) {
               const dmY = tagY - 5.5;
               const dmR = isFocusUnit ? 4.2 : 3.4;
               c.beginPath();
