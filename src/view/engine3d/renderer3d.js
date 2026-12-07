@@ -99,14 +99,14 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = ''
     };
   }
   if (timeOfDay === 'night') {
-    // Crisp cold silver-blue moonlight with strong roof/trench/road contour readability (ZERO pitch-black void!)
+    // Crisp blue-steel night hemisphere & moonlight with soft horizon readability (ZERO pitch-black void!)
     return {
-      skyClear: [0.06, 0.09, 0.15],
+      skyClear: [0.075, 0.115, 0.195],
       lightDir: [-0.52, 0.72, -0.45],
-      lightCol: [0.68, 0.80, 1.06],
-      skyCol: [0.24, 0.34, 0.54],
-      groundCol: [0.11, 0.15, 0.22],
-      fogCol: [0.08, 0.12, 0.19],
+      lightCol: [0.74, 0.86, 1.12],
+      skyCol: [0.28, 0.40, 0.62],
+      groundCol: [0.13, 0.18, 0.27],
+      fogCol: [0.10, 0.15, 0.23],
       fogStart: 22,
       fogEnd: 68
     };
@@ -232,6 +232,8 @@ export class Renderer3D {
     this._enemyWindowGlowSlots = Array.from({ length: 16 }, () => ({ gx: -1, gy: -1 }));
     this._vehicleObstacles = [];
     this._scratchVehPush = [0, 0];
+    // Zero-GC reusable hover cover-shield analysis result (N/S/E/W protection bits + level)
+    this._scratchHoverCover = { level: 'none', mask: 0, fullMask: 0, halfMask: 0, inTile: false };
     this._enemyShotBeacons = Array.from({ length: 4 }, () => ({
       active: false, gx: -1, gy: -1, wx: 0, wy: 0, wz: 0, elapsed: 0, duration: 1300, fromWindow: false
     }));
@@ -6008,6 +6010,69 @@ export class Renderer3D {
   }
 
   /**
+   * Zero-GC directional cover evaluation for any reachable hover tile:
+   * Checks tile cover + adjacent walls/buildings/barricades/ruins/cars so player immediately sees
+   * Full vs Partial cover shield and exact protected side(s) before committing a move!
+   * Bitmask: 1 = North (-Y), 2 = East (+X), 4 = South (+Y), 8 = West (-X).
+   */
+  getHoverCoverInfo(state, gx, gy) {
+    const out = this._scratchHoverCover;
+    out.level = 'none';
+    out.mask = 0;
+    out.fullMask = 0;
+    out.halfMask = 0;
+    out.inTile = false;
+    if (!state || !isInBounds(state, gx, gy)) return out;
+    const t = getTile(state, gx, gy);
+    if (!t) return out;
+    const isFullTile = t.type === 'building' || t.type === 'bunker' || t.type === 'trench';
+    const isHalfTile = t.type === 'ruins' || t.type === 'barricade' || t.type === 'forest' || t.type === 'crater' || Boolean(t.hasBarricade || t.hasWreck);
+    if (isFullTile) {
+      out.level = 'full';
+      out.inTile = true;
+    } else if (isHalfTile) {
+      out.level = 'half';
+      out.inTile = true;
+    }
+    // Check 4 cardinal neighbors for adjacent wall / corner / barricade / ruins / cover
+    const checkDir = (nx, ny, bit) => {
+      if (!isInBounds(state, nx, ny)) return;
+      const nt = getTile(state, nx, ny);
+      if (!nt) return;
+      if (nt.type === 'building' || nt.type === 'urban_block' || nt.type === 'bunker') {
+        out.fullMask |= bit;
+        out.mask |= bit;
+      } else if (nt.type === 'ruins' || nt.type === 'barricade' || nt.type === 'trench' || nt.type === 'forest' || nt.hasBarricade || nt.hasWreck) {
+        out.halfMask |= bit;
+        out.mask |= bit;
+      }
+    };
+    checkDir(gx, gy - 1, 1); // North (-Z)
+    checkDir(gx + 1, gy, 2); // East (+X)
+    checkDir(gx, gy + 1, 4); // South (+Z)
+    checkDir(gx - 1, gy, 8); // West (-X)
+    // Also detect nearby burnt car / APC wreck obstacle on same or adjacent curb!
+    const obs = this._vehicleObstacles;
+    if (Array.isArray(obs) && obs.length > 0) {
+      const twx = (gx + 0.5) * TILE_WORLD_SIZE;
+      const twz = (gy + 0.5) * TILE_WORLD_SIZE;
+      for (let i = 0; i < obs.length; i++) {
+        const ob = obs[i];
+        const dx = ob.wx - twx;
+        const dz = ob.wz - twz;
+        const dist2 = dx * dx + dz * dz;
+        if (dist2 > 2.35) continue;
+        const bit = Math.abs(dx) >= Math.abs(dz) ? (dx >= 0 ? 2 : 8) : (dz >= 0 ? 4 : 1);
+        out.halfMask |= bit;
+        out.mask |= bit;
+      }
+    }
+    if (out.fullMask !== 0) out.level = 'full';
+    else if (out.halfMask !== 0 && out.level === 'none') out.level = 'half';
+    return out;
+  }
+
+  /**
    * Return live pooled ambush marker slots (read-only view for minimap & 2D HUD markers; 0 GC).
    */
   getAmbushMarkers() {
@@ -9157,6 +9222,24 @@ export class Renderer3D {
               isHovThis ? 0.068 : 0.044
             )
           );
+          // Live hover directional cover-side brackets on wall/barricade/car edges (0 GC, 0 camera drift!)
+          if (isHovThis) {
+            const covInfo = this.getHoverCoverInfo(state, m.x, m.y);
+            if (covInfo.mask !== 0) {
+              const halfSpan = tileSpan * 0.49;
+              const edgeY = this._surfaceY(state, mwx, mwz, 0.075);
+              const drawEdgeBar = (bit, ox, oz, sx, sz) => {
+                if ((covInfo.mask & bit) === 0) return;
+                const isFullSide = (covInfo.fullMask & bit) !== 0;
+                const eCol = isFullSide ? [0.22, 0.86, 1.0] : [0.98, 0.76, 0.24];
+                groundBatch.addBox(mwx + ox, edgeY, mwz + oz, sx, 0.036, sz, eCol, { heat: 0.78 });
+              };
+              drawEdgeBar(1, 0, -halfSpan, tileSpan * 0.86, 0.085); // North (-Z)
+              drawEdgeBar(4, 0,  halfSpan, tileSpan * 0.86, 0.085); // South (+Z)
+              drawEdgeBar(2,  halfSpan, 0, 0.085, tileSpan * 0.86); // East (+X)
+              drawEdgeBar(8, -halfSpan, 0, 0.085, tileSpan * 0.86); // West (-X)
+            }
+          }
         }
         if (reachPts.length > 0) {
           if (sel && sel.alive) reachPts.push({ x: sel.x, y: sel.y });
@@ -9229,6 +9312,23 @@ export class Renderer3D {
                 isHovThis ? 0.074 : 0.052
               )
             );
+          }
+          if (isHovThis && m.smartTier !== 'forbidden') {
+            const covInfo = this.getHoverCoverInfo(state, m.x, m.y);
+            if (covInfo.mask !== 0) {
+              const halfSpan = tileSpan * 0.49;
+              const edgeY = this._surfaceY(state, wx, wz, 0.075);
+              const drawEdgeBar = (bit, ox, oz, sx, sz) => {
+                if ((covInfo.mask & bit) === 0) return;
+                const isFullSide = (covInfo.fullMask & bit) !== 0;
+                const eCol = isFullSide ? [0.22, 0.86, 1.0] : [0.98, 0.76, 0.24];
+                groundBatch.addBox(wx + ox, edgeY, wz + oz, sx, 0.036, sz, eCol, { heat: 0.78 });
+              };
+              drawEdgeBar(1, 0, -halfSpan, tileSpan * 0.86, 0.085);
+              drawEdgeBar(4, 0,  halfSpan, tileSpan * 0.86, 0.085);
+              drawEdgeBar(2,  halfSpan, 0, 0.085, tileSpan * 0.86);
+              drawEdgeBar(8, -halfSpan, 0, 0.085, tileSpan * 0.86);
+            }
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
@@ -14098,8 +14198,11 @@ export class Renderer3D {
           const sput = lp.flicker ? (Math.sin(timeSec * 13.7 + idx * 2.9) * Math.sin(timeSec * 4.3 + idx * 1.7)) : 0;
           const flick = (lp.flicker && sput < -0.66) ? 0.42 : (0.86 + 0.14 * Math.sin(timeSec * 3.8 + idx * 2.1));
           const isEm = lp.kind === 'emergency';
-          const inten = (isEm ? 0.48 : 0.56) * flick * dimF;
-          if (isEm) {
+          const isBarrel = lp.kind === 'barrel';
+          const inten = (isBarrel ? 0.62 : (isEm ? 0.48 : 0.56)) * flick * dimF;
+          if (isBarrel) {
+            pushLight(lp.x, lp.y, lp.z, 6.4, 1.18 * inten, 0.54 * inten, 0.16 * inten);
+          } else if (isEm) {
             pushLight(lp.x, lp.y, lp.z, 6.8, 1.06 * inten, 0.42 * inten, 0.14 * inten);
           } else {
             pushLight(lp.x, lp.y, lp.z, 7.6, 1.12 * inten, 0.72 * inten, 0.28 * inten);

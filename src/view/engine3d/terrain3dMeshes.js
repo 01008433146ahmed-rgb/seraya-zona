@@ -321,11 +321,11 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng, 
     mb.addConcertinaWire3D(cx - 0.88, cz - 0.90, cx - 0.46, cz - 0.86, sampleGroundY, 4);
     mb.addSpentAmmoPos3D(cx - 0.80, cz + 0.68, sampleGroundY, 0.42, Math.floor(cx * 31 + cz * 17));
     mb.addOldMortarPit3D(cx + 0.34, cz - 0.38, sampleGroundY, Math.floor(cx * 29 + cz * 41) ^ 0x51, true);
-    // Upright boom-gate steel stanchion on right curb with canted broken striped barrier arm (never blocks road!)
+    // Upright boom-gate steel stanchion on right curb with broken barrier bar grounded diagonally onto curb (0 floating bar!)
     const gx0 = cx + 0.80, gz0 = cz - 0.78;
     const gy0 = sampleGroundY(gx0, gz0);
-    mb.addBox(gx0, gy0 + 0.28, gz0, 0.10, 0.56, 0.10, [0.24, 0.26, 0.28], { spec: 0.24 });
-    mb.addCylinder(gx0 - 0.22, gy0 + 0.72, gz0, 0.020, 0.022, 0.92, 'x', 6, [0.76, 0.20, 0.16], { rotZ: -0.78, rotY: alongX ? 0 : Math.PI * 0.5, spec: 0.24 });
+    mb.addBox(gx0, gy0 + 0.24, gz0, 0.10, 0.48, 0.10, [0.24, 0.26, 0.28], { spec: 0.24 });
+    mb.addCylinder(gx0 - 0.22, gy0 + 0.18, gz0, 0.020, 0.022, 0.76, 'x', 6, [0.76, 0.20, 0.16], { rotZ: -0.26, rotY: alongX ? 0 : Math.PI * 0.5, spec: 0.24 });
     addRoadSign3D(mb, cx + 0.84, sampleGroundY(cx + 0.84, cz - 0.42), cz - 0.42, alongX ? Math.PI * 0.5 : 0, 0, 0.08);
   } else if (style === 1) {
     // Style 1: Wrecked Evacuation Curb — burnt sedan tucked flush & parallel on outer shoulder (zero lane clipping!)
@@ -355,23 +355,20 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng, 
     mb.addSpentAmmoPos3D(cx + 0.80, cz + 0.72, sampleGroundY, -0.55, Math.floor(cx * 19 + cz * 23));
     mb.addOldMortarPit3D(cx - 0.32, cz - 0.26, sampleGroundY, Math.floor(cx * 43 + cz * 29) ^ 0x83, true);
   } else {
-    // Style 3: Weathered Soviet Roadside Bus-Stop Canopy on curb edge (unmistakable open-sided street landmark!)
+    // Style 3: Grounded Roadside Jersey Barrier + Sandbag Curb Checkpoint (zero floating canopy roof over intersections!)
     const px = alongX ? cx : cx + 0.80;
     const pz = alongX ? cz + 0.80 : cz;
     const py = sampleGroundY(px, pz);
-    const steel = [0.22, 0.25, 0.28];
-    const fascia = [0.18, 0.34, 0.46];
-    const wX = alongX ? 0.86 : 0.28;
-    const wZ = alongX ? 0.28 : 0.86;
-    // Slim rear steel stanchions & weathered flat cantilever roof canopy (~1.16u tall, open toward street)
-    mb.addBox(px, py + 1.12, pz, wX, 0.08, wZ, fascia, { topCol: [0.24, 0.26, 0.28], spec: 0.20 });
-    for (const off of [-0.34, 0.34]) {
-      const sx = alongX ? px + off : px + 0.10;
-      const sz = alongX ? pz + 0.10 : pz + off;
-      mb.addCylinder(sx, py + 0.56, sz, 0.022, 0.024, 1.12, 'y', 5, steel, { spec: 0.24 });
-    }
-    // Weathered timber/concrete waiting bench tucked beneath canopy + opposing curb FBS block
-    mb.addBox(px, py + 0.22, pz, alongX ? 0.64 : 0.16, 0.07, alongX ? 0.16 : 0.64, [0.30, 0.24, 0.18], { spec: 0.10 });
+    addFbsBlock3D(mb, px, py, pz, alongX ? 0.04 : Math.PI * 0.5 + 0.04);
+    mb.addSandbagRow(
+      alongX ? px - 0.44 : px - 0.06,
+      py,
+      alongX ? pz - 0.06 : pz - 0.44,
+      alongX ? px + 0.44 : px - 0.06,
+      alongX ? pz - 0.06 : pz + 0.44,
+      5, 2, [0.49, 0.43, 0.32], 0.038
+    );
+    addRoadSign3D(mb, alongX ? px + 0.52 : px, sampleGroundY(alongX ? px + 0.52 : px, alongX ? pz : pz + 0.52), alongX ? pz : pz + 0.52, alongX ? Math.PI * 0.5 : 0, 1, 0.06);
     addFbsBlock3D(mb, cx - 0.78, sampleGroundY(cx - 0.78, cz - 0.74), cz - 0.74, 0.22 + (rng() - 0.5) * 0.2);
   }
 }
@@ -2210,20 +2207,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             const fallYaw = (horiz && !vert ? -0.45 : 1.15) + (rng() - 0.5) * 0.35;
             const pyFall = sampleGroundY(px, pz);
             addFallenPowerPole3D(solid, px, pyFall, pz, fallYaw, rng);
-            if (danglingCables.length < 22) {
-              const fallAnchorY = pyFall + 1.12;
-              const clampedFallLen = Math.min(0.92 + (rng() * 0.22), Math.max(0.45, (fallAnchorY - pyFall) - 0.30));
-              danglingCables.push({
-                x: px + Math.cos(fallYaw) * 0.36,
-                y: fallAnchorY,
-                z: pz - Math.sin(fallYaw) * 0.36,
-                len: clampedFallLen,
-                phase: (gx * 1.7 + gy * 2.3),
-                sx: Math.cos(fallYaw + 1.2),
-                sz: Math.sin(fallYaw + 1.2),
-                spark: true
-              });
-            }
           } else {
             const hasPrev = horiz && !vert
               ? isType(gx - 2, gy, ['road', 'bridge'])
@@ -2240,20 +2223,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               : null;
             const pyPole = sampleGroundY(px, pz);
             addPowerlinePole3D(solid, px, pyPole, pz, horiz && !vert, hasPrev, sampleGroundY, urbanLamp);
-            if (!isOpenSector && nearUrban && (lampHash % 3 === 0) && danglingCables.length < 22) {
-              const poleAnchorY = pyPole + 2.58;
-              const clampedPoleLen = Math.min(1.42 + (lampHash % 5) * 0.08, Math.max(0.55, (poleAnchorY - pyPole) - 0.35));
-              danglingCables.push({
-                x: px + (horiz && !vert ? 0.16 : 0.24),
-                y: poleAnchorY,
-                z: pz + (horiz && !vert ? 0.24 : 0.16),
-                len: clampedPoleLen,
-                phase: (gx * 2.1 + gy * 1.3),
-                sx: horiz && !vert ? 0.35 : 0.92,
-                sz: horiz && !vert ? 0.92 : 0.35,
-                spark: (lampHash % 6 === 0)
-              });
-            }
           }
         }
 
@@ -2658,17 +2627,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       return t === 'road' || t === 'grass' || t === 'ruins' || t === 'barricade' || t === 'crater';
     };
     const addAlleyWallSconce = (bx, by, bz, dirX, dirZ, isEmerg, isFlick) => {
-      const mountY = by + 2.54;
-      const wallX = bx + dirX * 0.81;
-      const wallZ = bz + dirZ * 0.81;
-      const lampX = wallX + dirX * 0.24;
-      const lampZ = wallZ + dirZ * 0.24;
-      solid.addBox(wallX, mountY, wallZ, 0.08, 0.14, 0.08, [0.18, 0.19, 0.21], { spec: 0.24 });
-      solid.addCylinder((wallX + lampX) * 0.5, mountY + 0.02, (wallZ + lampZ) * 0.5, 0.015, 0.015, 0.26, dirX !== 0 ? 'x' : 'z', 5, [0.20, 0.21, 0.23], { spec: 0.26 });
+      const mountY = by + 2.42;
+      // Building footprint is 1.60m (X) x 1.30m (Z) -> seat wall bracket flush into concrete facade (0 floating gap!)
+      const wallX = bx + dirX * 0.79;
+      const wallZ = bz + dirZ * 0.64;
+      const lampX = wallX + dirX * 0.22;
+      const lampZ = wallZ + dirZ * 0.22;
+      solid.addBox(wallX, mountY, wallZ, 0.09, 0.14, 0.09, [0.18, 0.19, 0.21], { spec: 0.24 });
+      solid.addCylinder((wallX + lampX) * 0.5, mountY + 0.02, (wallZ + lampZ) * 0.5, 0.015, 0.015, 0.24, dirX !== 0 ? 'x' : 'z', 5, [0.20, 0.21, 0.23], { spec: 0.26 });
       solid.addBeveledBox(lampX, mountY + 0.04, lampZ, 0.15, 0.05, 0.15, [0.15, 0.16, 0.18], 0.01, { spec: 0.28 });
-      const bCol = isEmerg ? [1.0, 0.36, 0.12] : [1.0, 0.74, 0.32];
+      const bCol = isEmerg ? [1.0, 0.36, 0.12] : [1.0, 0.76, 0.36];
       solid.addSmoothEllipsoid(lampX, mountY - 0.01, lampZ, 0.068, 0.044, 0.068, bCol, { rings: 4, segs: 8, spec: 0.94, heat: 0.995 });
-      if (streetLamps.length < 28) {
+      if (streetLamps.length < 32) {
         streetLamps.push({
           x: lampX,
           y: mountY - 0.06,
@@ -2678,6 +2648,28 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         });
       }
     };
+    const addBurningBarrel3D = (bx, by, bz) => {
+      const drumCol = [0.16, 0.14, 0.13];
+      const rustCol = [0.28, 0.16, 0.11];
+      // Grounded 200L oil drum seated firmly into ground (bottom at by - 0.02 -> 0 floating!)
+      solid.addCylinder(bx, by + 0.21, bz, 0.145, 0.150, 0.44, 'y', 8, drumCol, { spec: 0.24, heat: 0.52 });
+      solid.addCylinder(bx, by + 0.14, bz, 0.154, 0.154, 0.024, 'y', 8, rustCol, { spec: 0.20 });
+      solid.addCylinder(bx, by + 0.29, bz, 0.154, 0.154, 0.024, 'y', 8, rustCol, { spec: 0.20 });
+      // Glowing incandescent coals inside barrel rim (auto-blooms via PBR_FRAG isHotFire!)
+      solid.addCylinder(bx, by + 0.415, bz, 0.125, 0.115, 0.04, 'y', 7, [0.96, 0.42, 0.10], { spec: 0.18, heat: 0.94 });
+      fireAnchors.push({ x: bx, y: by + 0.48, z: bz, intensity: 0.46, smoke: true, isBurnBarrel: true, isCraterCarWisp: true });
+      if (streetLamps.length < 34) {
+        streetLamps.push({ x: bx, y: by + 0.56, z: bz, kind: 'barrel', flicker: true });
+      }
+    };
+    const addChemLight3D = (cxL, cyL, czL, yawL, isAmber = false) => {
+      const col = isAmber ? [0.92, 0.54, 0.16] : [0.22, 0.88, 0.52];
+      // Tiny grounded tactical glowstick (ХИС) resting flush on asphalt/curb (self-emissive via lampGlow, 0 extra lights!)
+      solid.addCylinder(cxL, cyL + 0.011, czL, 0.009, 0.009, 0.095, 'x', 5, col, { rotY: yawL, spec: 0.93, heat: 0.992 });
+    };
+    let burnBarrelsPlaced = 0;
+    let chemLightsPlaced = 0;
+    let roofSmoldersPlaced = 0;
     for (let gy = 0; gy < H; gy++) {
       for (let gx = 0; gx < W; gx++) {
         if (!isStreetClear(gx, gy)) continue;
@@ -2686,14 +2678,29 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const northB = bldgByCoord.get(`${gx},${gy - 1}`);
         const southB = bldgByCoord.get(`${gx},${gy + 1}`);
         const hash = (gx * 19 + gy * 31 + rngBase) >>> 0;
-        // Dark Zone glowing wall-mounted sodium streetlamps & amber emergency beacons along narrow urban alleys!
-        if ((gx + gy) % 3 === 1 && streetLamps.length < 26) {
-          const isEmerg = (hash % 5 === 0);
+        // Compact wall-mounted sodium streetlamps & emergency sconces along dark urban facades & alleys
+        if ((gx + gy) % 2 === 1 && streetLamps.length < 28) {
+          const isEmerg = (hash % 6 === 0);
           const isFlick = (hash % 2 === 0);
           if (leftB) addAlleyWallSconce(leftB.wx, leftB.wy, leftB.wz, 1, 0, isEmerg, isFlick);
           else if (rightB) addAlleyWallSconce(rightB.wx, rightB.wy, rightB.wz, -1, 0, isEmerg, isFlick);
           else if (northB) addAlleyWallSconce(northB.wx, northB.wy, northB.wz, 0, 1, isEmerg, isFlick);
           else if (southB) addAlleyWallSconce(southB.wx, southB.wy, southB.wz, 0, -1, isEmerg, isFlick);
+        }
+        // 2-3 grounded burning oil drums tucked into side courtyards / alley curbs (0 unit overlap!)
+        const tileCur = state.grid[gy]?.[gx];
+        if (burnBarrelsPlaced < 3 && (leftB || rightB || northB || southB) && (tileCur?.type === 'ruins' || tileCur?.type === 'grass' || (tileCur?.type === 'road' && (hash % 13 === 2)))) {
+          const bx = (gx + 0.5) * TILE_WORLD_SIZE + (leftB ? -0.78 : rightB ? 0.78 : 0.76);
+          const bz = (gy + 0.5) * TILE_WORLD_SIZE + (northB ? -0.76 : southB ? 0.76 : -0.74);
+          addBurningBarrel3D(bx, sampleGroundY(bx, bz), bz);
+          burnBarrelsPlaced++;
+        }
+        // Rare muted tactical chem-lights (ХИС) marking key alley entrances & side passages
+        if (chemLightsPlaced < 6 && (leftB || rightB) && (hash % 11 === 3)) {
+          const kx = (gx + 0.5) * TILE_WORLD_SIZE + (leftB ? -0.72 : 0.72);
+          const kz = (gy + 0.5) * TILE_WORLD_SIZE + ((hash % 3) - 1) * 0.22;
+          addChemLight3D(kx, sampleGroundY(kx, kz) + (tileCur?.type === 'road' ? 0.068 : 0.008), kz, (hash % 7) * 0.45, (chemLightsPlaced % 3) === 2);
+          chemLightsPlaced++;
         }
         // Across-alley East-West facade span (2nd-3rd floor anchor height synced to massive Soviet buildings)
         if (leftB && rightB && (hash % 3 !== 0)) {
@@ -2708,20 +2715,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             const y1 = rightB.wy + baseAnchorY - (strands - 1 - st) * 0.12;
             const sag = 0.28 + st * 0.08 + ((hash + st) % 3) * 0.04;
             addFacadeCatenary(x0, y0, leftB.wz + zOff, x1, y1, rightB.wz - zOff * 0.45, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
-          }
-          if ((hash % 4 === 1) && danglingCables.length < 22) {
-            const facAnchorY = leftB.wy + baseAnchorY - 0.12;
-            const clampedFacLen = Math.min(1.25 + (hash % 4) * 0.10, Math.max(0.55, (facAnchorY - leftB.wy) - 0.35));
-            danglingCables.push({
-              x: x0 + 0.06,
-              y: facAnchorY,
-              z: leftB.wz + 0.34,
-              len: clampedFacLen,
-              phase: (gx * 1.9 + gy * 2.7),
-              sx: 0.75,
-              sz: 0.65,
-              spark: (hash % 8 === 1)
-            });
           }
         }
         // Across-alley North-South facade span (2nd-3rd floor anchor height synced to massive Soviet buildings)
@@ -2751,11 +2744,51 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
       }
     }
+    // Smoldering ember/smoke wisps on 2-3 damaged urban rooftops (reuses existing MAX_SMOKE_PARTICLES = 96 pool!)
+    for (let bi = 0; bi < buildings.length && roofSmoldersPlaced < 3; bi++) {
+      const b = buildings[bi];
+      const bTile = state.grid[b.gy]?.[b.gx];
+      if (!b || !bTile || (!bTile.damaged && (b.gx * 7 + b.gy * 11) % 5 !== 0)) continue;
+      fireAnchors.push({
+        x: b.wx + 0.24,
+        y: b.wy + (b.fullHeight || 3.4) + 0.12,
+        z: b.wz - 0.18,
+        intensity: 0.20,
+        smoke: true,
+        isWindowSmolder: true
+      });
+      roofSmoldersPlaced++;
+    }
   }
 
-  // Keep subtle broken-window & ruin smolder wisps (up to 7) + crater/burnt-car wisps (up to 5) + facade window glow anchors (up to 8)
+  // Charred leafless dead tree trunks on map outskirts (strictly rooted below groundY, zero foliage cards!)
+  let charredTreesPlaced = 0;
+  const charCol = [0.11, 0.10, 0.095];
+  for (let gy = 0; gy < H && charredTreesPlaced < 8; gy++) {
+    for (let gx = 0; gx < W && charredTreesPlaced < 8; gx++) {
+      if (gx > 1 && gx < W - 2 && gy > 1 && gy < H - 2) continue;
+      const tCur = state.grid[gy]?.[gx]?.type;
+      if (tCur !== 'grass' && tCur !== 'ruins' && tCur !== 'crater') continue;
+      const th = (gx * 23 + gy * 37 + rngBase) >>> 0;
+      if ((th % 4) !== 0) continue;
+      const tx = (gx + 0.5) * TILE_WORLD_SIZE + ((th % 5) - 2) * 0.22;
+      const tz = (gy + 0.5) * TILE_WORLD_SIZE + (((th >> 3) % 5) - 2) * 0.22;
+      const ty = sampleGroundY(tx, tz);
+      const hT = 1.45 + (th % 5) * 0.18;
+      // Grounded gnarled burnt trunk rooted -0.08 below groundY
+      solid.addCylinder(tx, ty + hT * 0.48 - 0.08, tz, 0.032, 0.072, hT, 'y', 6, charCol, { rotZ: ((th % 3) - 1) * 0.09, spec: 0.06 });
+      // 2-3 snapped skeletal bare branches (zero leaves!)
+      solid.addCylinder(tx + 0.14, ty + hT * 0.62, tz + 0.04, 0.012, 0.026, 0.52, 'y', 5, charCol, { rotZ: -0.78, rotY: 0.4, spec: 0.06 });
+      solid.addCylinder(tx - 0.13, ty + hT * 0.74, tz - 0.05, 0.010, 0.022, 0.44, 'y', 5, charCol, { rotZ: 0.84, rotY: -0.6, spec: 0.06 });
+      solid.addCylinder(tx + 0.03, ty + hT * 0.86, tz - 0.11, 0.008, 0.018, 0.34, 'y', 4, charCol, { rotX: -0.72, spec: 0.06 });
+      charredTreesPlaced++;
+    }
+  }
+
+  // Keep burn barrels (up to 3) + broken-window/roof smolders (up to 7) + crater/burnt-car wisps (up to 5) + glow anchors (up to 8)
+  const burnBarrelWisps = fireAnchors.filter((f) => f && f.isBurnBarrel).slice(0, 3);
   const ambientWisps = fireAnchors.filter((f) => f && f.isWindowSmolder).slice(0, 7);
-  const ambientGroundWisps = fireAnchors.filter((f) => f && f.isCraterCarWisp).slice(0, 5);
+  const ambientGroundWisps = fireAnchors.filter((f) => f && f.isCraterCarWisp && !f.isBurnBarrel).slice(0, 4);
   const ambientGlows = fireAnchors.filter((f) => f && !f.smoke && (f.isEmergencyWindow || !f.isWindowSmolder)).slice(0, 8);
   return {
     solid: solid.build(),
@@ -2769,7 +2802,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     wirePerchAnchors,
     streetLamps,
     danglingCables,
-    fireAnchors: [...ambientWisps, ...ambientGroundWisps, ...ambientGlows],
+    fireAnchors: [...burnBarrelWisps, ...ambientWisps, ...ambientGroundWisps, ...ambientGlows],
     terrainVisualMeta: {
       scenarioId: state.scenarioId || '',
       isOpenSector,
