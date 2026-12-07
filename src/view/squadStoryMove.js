@@ -16,6 +16,7 @@
 
 import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js';
 import { UNIT_TYPES } from '../core/config.js';
+import { computePassageTightness } from '../core/map.js';
 import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js';
 import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js';
 
@@ -400,6 +401,10 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       if (cornerPieYaw !== null) cornerPieCount++;
     }
 
+    const narrowFactor = isFoot
+      ? computePassageTightness(state, cur.x, cur.y, tanX, tanZ)
+      : 0;
+
     controlPoints.push({
       gx: cur.x,
       gy: cur.y,
@@ -414,6 +419,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       yaw: segYaw,
       coverKind,
       coverScore,
+      narrowFactor,
       inDanger: danger.inDanger,
       nearFog: danger.nearFog,
       isOpenStreet,
@@ -547,6 +553,9 @@ export function sampleSplinePoint(plan, uT) {
   }
 
   const pieYaw = p2.cornerPieYaw !== null ? p2.cornerPieYaw : p1.cornerPieYaw;
+  const nf1 = typeof p1.narrowFactor === 'number' ? p1.narrowFactor : 0;
+  const nf2 = typeof p2.narrowFactor === 'number' ? p2.narrowFactor : 0;
+  const narrowFactor = nf1 + (nf2 - nf1) * localT;
 
   return {
     wx,
@@ -555,6 +564,7 @@ export function sampleSplinePoint(plan, uT) {
     yaw,
     segIdx: idx,
     localT,
+    narrowFactor,
     inDanger: Boolean(p1.inDanger || p2.inDanger),
     isOpenStreet: Boolean(p1.isOpenStreet || p2.isOpenStreet),
     cornerPieYaw: pieYaw
@@ -603,29 +613,48 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   }
   if (hasTrench && trenchU >= 0.45) trenchDustDue = true;
 
-  // Tighter lateral formation slots so flanking soldiers stay cleanly inside street/courtyard tiles (zero building wall clipping!)
-  const lateralSlots = isAss
+  // Open-ground combat formation slots vs Door Kickers 2 single-file narrow-passage column slots
+  const openLatSlots = isAss
     ? [0.00, -0.13, 0.13, -0.20, 0.19] // Tight shield stack: #2 & #3 right behind #1's shoulders!
     : [-0.18, 0.16, -0.05, -0.24, 0.22];
 
-  const backOffsets = isAss
+  const openBackOffsets = isAss
     ? [0.22, -0.04, -0.06, -0.32, -0.36] // #0 shield lead, #1/#2 hand-at-shoulder behind him!
     : [0.24, 0.14, -0.06, -0.22, -0.34];
+
+  const colLatSlots = [0.00, -0.032, 0.032, -0.028, 0.028];
+  const colBackOffsets = [0.46, 0.23, 0.00, -0.23, -0.46];
+
+  const centerSp = sampleSplinePoint(plan, marchU);
+  const lastCp = plan.controlPoints[plan.controlPoints.length - 1];
+  const destNarrow = typeof lastCp?.narrowFactor === 'number' ? lastCp.narrowFactor : 0;
+  const rawNarrow = typeof centerSp?.narrowFactor === 'number' ? centerSp.narrowFactor : 0;
+  // Smoothly tighten into single-file column through alleys/breaches & fan back into combat spread on open/cover arrival!
+  const startRampCol = smoothstep01(clamp(marchU / 0.12, 0, 1));
+  const arriveUnfold = marchU > 0.78 ? smoothstep01(clamp((marchU - 0.78) / 0.22, 0, 1)) : 0;
+  const colBlend = clamp(
+    (rawNarrow * (1 - arriveUnfold) + (destNarrow * 0.35) * arriveUnfold) * (0.35 + 0.65 * startRampCol),
+    0,
+    1
+  );
 
   // Threat / street watch angle when kneeling on overwatch
   let watchYawOffset = 0;
   if (plan.primaryEnemyPos) {
-    const midPt = sampleSplinePoint(plan, marchU);
     const [ex, , ez] = tileToWorld3D(plan.primaryEnemyPos.x, plan.primaryEnemyPos.y, 0);
-    const enemyYaw = Math.atan2(-(ez - midPt.wz), ex - midPt.wx);
-    watchYawOffset = clamp(shortestAngleDiff(enemyYaw, midPt.yaw), -0.85, 0.85);
+    const enemyYaw = Math.atan2(-(ez - centerSp.wz), ex - centerSp.wx);
+    watchYawOffset = clamp(shortestAngleDiff(enemyYaw, centerSp.yaw), -0.85, 0.85);
   }
 
   for (let idx = 0; idx < soldierCount; idx++) {
     const isPairA = idx < 2;
 
-    // RC3.6: Smooth, cohesive synchronized squad advance along spline (ZERO alternating pair leapfrogging!)
-    const soldierMarchU = marchU;
+    // Follow spline sequentially in single-file column around tight alley corners / breaches without cutting into walls!
+    const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.80;
+    const arcTrailU = (colBlend > 0.05 && plan.totalWorldLen >= 0.6)
+      ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.34)
+      : 0;
+    const soldierMarchU = clamp(marchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
     const isSprinting = marchU < 0.995;
 
     const sp = sampleSplinePoint(plan, soldierMarchU);
@@ -634,8 +663,10 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const along = backOffsets[idx] || 0;
-    const lat = lateralSlots[idx] || 0;
+    const alongOpen = openBackOffsets[idx] || 0;
+    const alongCol = (colBackOffsets[idx] || 0) * (arcTrailU > 0.001 ? 0.22 : 1.0);
+    const along = alongOpen * (1 - colBlend) + alongCol * colBlend;
+    const lat = (openLatSlots[idx] || 0) * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend;
 
     let wx = sp.wx + fwdX * along + rightX * lat;
     let wy = sp.wy;
@@ -755,6 +786,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       scale,
       isPairA,
       isSprinting,
+      columnFactor: colBlend,
       stateTag
     });
   }
@@ -769,6 +801,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     centerWy: Math.max(leadRef.wy, centerRef.wy),
     centerWz: (leadRef.wz * 0.45 + centerRef.wz * 0.55),
     headingYaw: centerRef.yaw,
+    columnFactor: colBlend,
     grenadeFlashDue,
     trenchDustDue,
     showWindowBarrels,

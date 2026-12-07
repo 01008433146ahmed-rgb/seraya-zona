@@ -5200,6 +5200,39 @@ export class Renderer3D {
   }
 
   /**
+   * Step 4: Spawn bullet penetration sparks/splinters at an intermediate vehicle wreck or light barricade (0 GC!).
+   */
+  spawnPenetrationSparks3D(gx, gy, fromGx, fromGy, kind = 'wreck', delayMs = 0) {
+    if (gx == null || gy == null) return;
+    this._pushFx3d({
+      kind: 'penetration_sparks',
+      gx,
+      gy,
+      fromX: fromGx ?? gx,
+      fromY: fromGy ?? gy,
+      isMetal: kind === 'wreck' || kind === 'vehicle',
+      elapsed: -Math.max(0, Math.round(delayMs || 0)),
+      duration: 420
+    });
+  }
+
+  /**
+   * Step 4: Trigger RPG wall/gate breach visual collapse + dense rubble/dust burst + instant terrain rebuild!
+   */
+  spawnWallBreach3D(gx, gy, fromGx, fromGy, delayMs = 0) {
+    if (gx == null || gy == null) return;
+    this._pushFx3d({
+      kind: 'wall_breach',
+      gx,
+      gy,
+      fromX: fromGx ?? gx,
+      fromY: fromGy ?? gy,
+      elapsed: -Math.max(0, Math.round(delayMs || 0)),
+      duration: 950
+    });
+  }
+
+  /**
    * Block 3: Trigger 0.8s Crowbar Crate-Opening Micro-Scene when a squad claims a tactical cache!
    * Soldiers drop to one knee around the crate, pry off the wooden lid with a steel crowbar,
    * and an artifact flare bursts upward!
@@ -6650,6 +6683,11 @@ export class Renderer3D {
       this.recordFiringPositionCasings(state, fromX, fromY, toX, toY);
     } else if (mode === 'grenade' || mode === 'rpg') {
       this.recordFacadeBlastScar(state, toX, toY, fromX, fromY, mode === 'rpg' ? 1.25 : 0.96);
+    }
+
+    if (opts?.penetration && (mode === 'mg' || !mode)) {
+      const pen = opts.penetration;
+      this.spawnPenetrationSparks3D(pen.x, pen.y, fromX, fromY, pen.kind, 65);
     }
 
     return { ok: true, mode, impactDelayMs, durationMs, ascending };
@@ -8490,7 +8528,8 @@ export class Renderer3D {
           (tl.felledTrees ? 131 : 0) +
           (tl.antiDroneNet ? 257 : 0) +
           (tl.destroyedBridge ? 521 : 0) +
-          (tl.hasWreck ? 1031 : 0);
+          (tl.hasWreck ? 1031 : 0) +
+          (tl.breachedWall ? 2053 : 0);
         acc = Math.imul(acc ^ code, 16777619);
       }
     }
@@ -8969,6 +9008,8 @@ export class Renderer3D {
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
     const hBlk = uiState.hoverBlockedTile || null;
     const hBlkSig = hBlk ? `${hBlk.x},${hBlk.y}:${hBlk.reasonKey || ''}` : '';
+    const hRpgBreach = uiState.hoverRpgBreach || null;
+    const hRpgBreachSig = hRpgBreach ? `${hRpgBreach.x},${hRpgBreach.y}:${hRpgBreach.isGate ? 1 : 0}` : '';
     const hSwap = uiState.hoverSwapTarget || null;
     const hSwapSig = hSwap ? `${hSwap.x},${hSwap.y}:${hSwap.unitId}` : '';
     const hSwapRef = uiState.hoverSwapRefusal || null;
@@ -9027,7 +9068,7 @@ export class Renderer3D {
       }
     }
     const inSqCamOv = this.isSquadCamActive();
-    const sig = `${state.scenarioId || ''}:${inSqCamOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${inSqCamOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -9636,6 +9677,15 @@ export class Renderer3D {
           }
         }
       }
+    }
+
+    // 2b-bis. Step 4: Glowing orange-amber breach reticle bracket when aiming RPG at destructible wall / locked gate (0 new shaders!)
+    if (hRpgBreach && isInBounds(state, hRpgBreach.x, hRpgBreach.y)) {
+      const [bwx, , bwz] = tileToWorld3D(hRpgBreach.x, hRpgBreach.y, getElevation(state, hRpgBreach.x, hRpgBreach.y));
+      const bwy = this._surfaceY(state, bwx, bwz, 0.055);
+      groundBatch.appendBuilder(buildTileOverlayQuad(bwx, bwy, bwz, S * 0.96, [1.0, 0.44, 0.08], 0, 0.30, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.115));
+      groundBatch.addBox(bwx, bwy + 0.02, bwz, S * 0.72, 0.012, 0.070, [1.0, 0.62, 0.14], { rotY: Math.PI * 0.25, heat: 0.85 });
+      groundBatch.addBox(bwx, bwy + 0.02, bwz, S * 0.72, 0.012, 0.070, [1.0, 0.62, 0.14], { rotY: -Math.PI * 0.25, heat: 0.85 });
     }
 
     // 2c. Clean Threat Telemetry: highlight hovered tile + crisp red ground rings under each threatening enemy
@@ -11297,6 +11347,30 @@ export class Renderer3D {
                         if (typeof this._sampleGroundY === 'function') {
                           sp.wy = this._sampleGroundY(sp.wx, sp.wz);
                         }
+                      }
+                    }
+                    // Wall-clearance clamp for column-marching soldiers: NEVER clip into adjacent solid building/urban_block walls (0 GC!)
+                    const pGx = Math.floor(sp.wx / TILE_WORLD_SIZE);
+                    const pGy = Math.floor(sp.wz / TILE_WORLD_SIZE);
+                    const pTile = state.grid?.[pGy]?.[pGx];
+                    const isEntryDest = Boolean(march.storyPlan.isAssaultEntry && lastPtM && pGx === lastPtM.x && pGy === lastPtM.y);
+                    if (pTile && (pTile.type === 'building' || pTile.type === 'urban_block') && !isEntryDest) {
+                      // Pull soldier smoothly back toward the spline center tile (`wx`, `wz`) outside the solid facade AABB
+                      const bMinX = pGx * TILE_WORLD_SIZE - 0.14;
+                      const bMaxX = (pGx + 1) * TILE_WORLD_SIZE + 0.14;
+                      const bMinZ = pGy * TILE_WORLD_SIZE - 0.14;
+                      const bMaxZ = (pGy + 1) * TILE_WORLD_SIZE + 0.14;
+                      const dL = Math.abs(sp.wx - bMinX);
+                      const dR = Math.abs(bMaxX - sp.wx);
+                      const dT = Math.abs(sp.wz - bMinZ);
+                      const dB = Math.abs(bMaxZ - sp.wz);
+                      const minD = Math.min(dL, dR, dT, dB);
+                      if (minD === dL) sp.wx = bMinX;
+                      else if (minD === dR) sp.wx = bMaxX;
+                      else if (minD === dT) sp.wz = bMinZ;
+                      else sp.wz = bMaxZ;
+                      if (typeof this._sampleGroundY === 'function') {
+                        sp.wy = this._sampleGroundY(sp.wx, sp.wz);
                       }
                     }
                   }
@@ -15050,6 +15124,26 @@ export class Renderer3D {
           if (this.vfx && fx.trailAccum >= 48 && p < 0.78) {
             fx.trailAccum = 0;
             this.vfx.spawnRocketTrailPuff(tx, ty, tz, p < 0.45);
+          }
+        }
+      } else if (fx.kind === 'penetration_sparks') {
+        if (!fx.spawnedVfx && this.vfx) {
+          fx.spawnedVfx = true;
+          const [cx0, cy, cz0] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+          const [fx0, , fz0] = tileToWorld3D(fx.fromX ?? fx.gx, fx.fromY ?? fx.gy, 0);
+          const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx0, cz0) : cy;
+          this.vfx.spawnPenetrationSparks(cx0, gY, cz0, cx0 - fx0, cz0 - fz0, Boolean(fx.isMetal));
+        }
+      } else if (fx.kind === 'wall_breach') {
+        if (!fx.spawnedVfx) {
+          fx.spawnedVfx = true;
+          this._terrainSig = ''; // Immediately rebuild terrain mesh with the newly opened 3D breach corridor!
+          if (this.vfx) {
+            const [cx0, cy, cz0] = tileToWorld3D(fx.gx, fx.gy, getElevation(state, fx.gx, fx.gy));
+            const [fx0, , fz0] = tileToWorld3D(fx.fromX ?? fx.gx, fx.fromY ?? fx.gy, 0);
+            const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx0, cz0) : cy;
+            this.vfx.spawnWallBreachBurst(cx0, gY, cz0, cx0 - fx0, cz0 - fz0);
+            this._addDynamicBlastFlash(cx0, gY + 0.55, cz0, 5.8, 1.35, 220);
           }
         }
       }

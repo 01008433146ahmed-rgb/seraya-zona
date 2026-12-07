@@ -2810,6 +2810,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         ewPierce: Boolean(preview.ewPierce || ewStatus === 'pierce'),
         ewJamChance: preview.ewJamChance || (ewStatus === 'jam_risk' ? 0.85 : 0),
         ewStatus,
+        penetration: preview.penetration || null,
         reason: null,
         reasonParams: {}
       });

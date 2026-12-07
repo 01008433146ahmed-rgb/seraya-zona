@@ -2074,6 +2074,159 @@ export function findLosBlocker(state, x1, y1, x2, y2) {
 }
 
 /**
+ * Pure deterministic passage tightness classifier (`0..1`) for Door Kickers 2 dynamic squad column formation.
+ * Returns `1.0` in narrow wall-flanked alleys, breached walls, barricades & bridges, `0.52..0.78` hugging a wall/wreck,
+ * and `0.0` on open streets/courtyards so squads smoothly tighten into single-file columns and fan back out.
+ */
+export function computePassageTightness(state, gx, gy, dirX = 1, dirZ = 0) {
+  if (!state || !state.grid || !isInBounds(state, gx, gy)) return 0;
+  const tile = state.grid[gy]?.[gx];
+  if (!tile) return 0;
+
+  // Moving through a blown-out wall breach, barricade, bridge, or trench always demands tight single-file column!
+  if (tile.breachedWall || tile.type === 'bridge' || tile.type === 'pontoon' || tile.type === 'barricade' || tile.hasBarricade) {
+    return 1.0;
+  }
+
+  // Orthogonal lateral neighbors relative to travel direction
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const perpX = Math.round(-dirZ / len);
+  const perpY = Math.round(dirX / len);
+
+  const classifyFlank = (fx, fy) => {
+    if (!isInBounds(state, fx, fy)) return 2;
+    const nt = state.grid[fy]?.[fx];
+    if (!nt) return 2;
+    if (nt.type === 'building' || nt.type === 'urban_block' || nt.type === 'bunker' || nt.type === 'water') return 2;
+    if (nt.type === 'ruins' || nt.type === 'barricade' || nt.hasBarricade || nt.hasWreck) return 1;
+    return 0;
+  };
+
+  let sideA = classifyFlank(gx + perpX, gy + perpY);
+  let sideB = classifyFlank(gx - perpX, gy - perpY);
+
+  // Also check cardinal squeeze (N/S or E/W walls pinching a narrow gap)
+  const nsWall = (classifyFlank(gx, gy - 1) >= 2 && classifyFlank(gx, gy + 1) >= 2);
+  const ewWall = (classifyFlank(gx - 1, gy) >= 2 && classifyFlank(gx + 1, gy) >= 2);
+  if (nsWall || ewWall) return 1.0;
+
+  // Current tile has rubble/wreck/trench tightening usable lane width
+  const selfTight = (tile.type === 'ruins' || tile.type === 'trench' || tile.hasWreck) ? 0.68 : 0;
+
+  if (sideA >= 2 && sideB >= 2) return 1.0;
+  if ((sideA >= 2 && sideB >= 1) || (sideB >= 2 && sideA >= 1)) return Math.max(selfTight, 0.84);
+  if (sideA >= 2 || sideB >= 2) return Math.max(selfTight, 0.56);
+  if (sideA >= 1 && sideB >= 1) return Math.max(selfTight, 0.62);
+  return selfTight;
+}
+
+/**
+ * Pure deterministic ray-check for penetrable obstacles (vehicle wrecks, live vehicles/trucks, light barricades)
+ * along a direct-fire line from (x1, y1) to (x2, y2). Mirrors `hasLos` DDA traversal.
+ * Returns `null` if line is completely unobstructed, or `{ x, y, kind: 'wreck' | 'vehicle' | 'barricade', isIntermediate }`.
+ */
+export function findFirePenetrationObstacle(state, x1, y1, x2, y2, attackerUid = null, targetUid = null) {
+  if (!state || !state.grid || !isInBounds(state, x1, y1) || !isInBounds(state, x2, y2)) return null;
+  const dx = Math.abs(x2 - x1);
+  const dy = Math.abs(y2 - y1);
+  if (dx + dy < 2) return null;
+
+  const grid = state.grid;
+  const wrecks = Array.isArray(state.wrecks) ? state.wrecks : null;
+  const units = Array.isArray(state.units) ? state.units : null;
+
+  const hasWreckAt = (gx, gy) => {
+    const t = grid[gy]?.[gx];
+    if (t?.hasWreck) return true;
+    if (wrecks) {
+      for (let i = 0; i < wrecks.length; i++) {
+        const w = wrecks[i];
+        if (w && w.x === gx && w.y === gy) return true;
+      }
+    }
+    return false;
+  };
+
+  const hasVehicleAt = (gx, gy) => {
+    if (!units) return false;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.x !== gx || u.y !== gy) continue;
+      if (attackerUid != null && u.uid === attackerUid) continue;
+      if (targetUid != null && u.uid === targetUid) continue;
+      const ut = getUnitType(u.typeId);
+      if (ut && (ut.chassis === 'wheeled' || ut.chassis === 'tracked')) return true;
+    }
+    return false;
+  };
+
+  const inspectIntermediate = (gx, gy) => {
+    if ((gx === x1 && gy === y1) || (gx === x2 && gy === y2)) return null;
+    if (hasWreckAt(gx, gy)) return { x: gx, y: gy, kind: 'wreck', isIntermediate: true };
+    if (hasVehicleAt(gx, gy)) return { x: gx, y: gy, kind: 'vehicle', isIntermediate: true };
+    const t = grid[gy]?.[gx];
+    if (t && (t.type === 'barricade' || t.hasBarricade || t.type === 'ruins')) {
+      return { x: gx, y: gy, kind: 'barricade', isIntermediate: true };
+    }
+    return null;
+  };
+
+  const sx = x2 > x1 ? 1 : (x2 < x1 ? -1 : 0);
+  const sy = y2 > y1 ? 1 : (y2 < y1 ? -1 : 0);
+  let cx = x1;
+  let cy = y1;
+  const tDeltaX = dx > 0 ? 1 / dx : Infinity;
+  const tDeltaY = dy > 0 ? 1 / dy : Infinity;
+  let tMaxX = dx > 0 ? 0.5 / dx : Infinity;
+  let tMaxY = dy > 0 ? 0.5 / dy : Infinity;
+  const EPS = 1e-6;
+  const maxIter = (dx + dy) * 2 + 4;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    if (cx === x2 && cy === y2) break;
+    if (Math.abs(tMaxX - tMaxY) < EPS) {
+      const nx = cx + sx;
+      const ny = cy + sy;
+      const hitA = inspectIntermediate(nx, cy);
+      if (hitA) return hitA;
+      const hitB = inspectIntermediate(cx, ny);
+      if (hitB) return hitB;
+      cx = nx;
+      cy = ny;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const hitC = inspectIntermediate(cx, cy);
+      if (hitC) return hitC;
+    } else if (tMaxX < tMaxY) {
+      cx += sx;
+      tMaxX += tDeltaX;
+      if (cx === x2 && cy === y2) break;
+      const hit = inspectIntermediate(cx, cy);
+      if (hit) return hit;
+    } else {
+      cy += sy;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const hit = inspectIntermediate(cx, cy);
+      if (hit) return hit;
+    }
+  }
+
+  // If no intermediate blocker, check if target tile itself has a vehicle wreck or barricade cover being penetrated
+  if (hasWreckAt(x2, y2)) {
+    return { x: x2, y: y2, kind: 'wreck', isIntermediate: false };
+  }
+  const destTile = grid[y2]?.[x2];
+  if (destTile && (destTile.type === 'barricade' || destTile.hasBarricade)) {
+    return { x: x2, y: y2, kind: 'barricade', isIntermediate: false };
+  }
+
+  return null;
+}
+
+/**
  * Apply structural/cover damage to terrain tile (tx, ty) and degrade per TERRAIN[t].degradesTo.
  * @param {object} state
  * @param {number} tx
@@ -3129,6 +3282,8 @@ export const MapEngine = Object.freeze({
   getOverwatchThreatsForPath,
   hasLos,
   findLosBlocker,
+  computePassageTightness,
+  findFirePenetrationObstacle,
   applyTerrainDamage,
   getSupplyParams,
   getTruckHqDistance,

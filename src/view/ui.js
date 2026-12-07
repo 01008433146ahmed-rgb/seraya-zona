@@ -5078,6 +5078,9 @@ export class UIManager {
     if (preview.k9Warning) {
       rows.push(`<div style="color:var(--amber)">${t(lang, 'combat.k9_warning')}</div>`);
     }
+    if (preview.penetration) {
+      rows.push(`<div style="color:var(--amber)">${t(lang, preview.penetration.noteKey || 'combat.pen_barricade', { pct: preview.penetration.penaltyPct })}</div>`);
+    }
     const incomingVec = damageTracker.previewIncomingSector(attacker, defender);
     const finishHint = damageTracker.getFinishHint(defender, lang);
     rows.push(`
