@@ -4073,6 +4073,13 @@ export function startTeamTurn(state, team) {
     if (u.team === team) {
       u.ewActive = false;
       u.swappedThisTurn = false;
+      if ((state.turn || 1) >= 2 && !getUnitType(u.typeId)?.staticObj) {
+        // Cleanly clear previous-turn «Оборона» / active overwatch stance at the start of the team's new turn
+        u.entrenched = false;
+        u.overwatchReady = false;
+        u.overwatch = false;
+        u.ambushMode = false;
+      }
       if ((state.turn || 1) > 1 && (u.smokeCooldown || 0) > 0) {
         u.smokeCooldown = Math.max(0, u.smokeCooldown - 1);
       }
@@ -4391,7 +4398,6 @@ export function startTeamTurn(state, team) {
       const prevDrill = unit.drill || 0;
       const prevPips = getUnitDrillPips(unit).totalPips;
       unit.drill = Math.min(100, prevDrill + DRILL_CONFIG.SKIP_TURN_GAIN);
-      unit.entrenched = true;
       const newPips = getUnitDrillPips(unit).totalPips;
       if (newPips > prevPips) {
         addSummaryEvent(

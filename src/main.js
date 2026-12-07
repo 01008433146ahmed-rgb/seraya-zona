@@ -6140,14 +6140,14 @@ export class GameLoop {
       this._tactState.tact1Exited = false;
     }
     // Manually selecting ANY ready friendly combat squad (including FPV drones & Mortar!)
-    // ALWAYS aligns the conveyor tact to that squad so it is NEVER locked out of move/attack!
+    // ALWAYS aligns the conveyor tact to that squad during human play so it is NEVER locked out of move/attack!
     if (
       cand &&
       cand.alive &&
       cand.team === 'player' &&
       cand.typeId !== 'supply_truck' &&
       !getUnitType(cand.typeId)?.staticObj &&
-      !opts?.fromTactSync &&
+      (!opts?.fromTactSync || !this._autoBattle?.active) &&
       this._tactState?.enabled
     ) {
       const targetTact = getEffectiveUnitTact(cand, this._tactState.ambushWaitIds);
@@ -6276,7 +6276,7 @@ export class GameLoop {
     const commitSwitch = (nextUnit) => {
       if (!nextUnit) return;
       this._tabVisitedThisTurn.add(nextUnit.uid);
-      this.selectUnitById(nextUnit.uid, { noCamera: true, fromTactSync: true });
+      this.selectUnitById(nextUnit.uid, { noCamera: true });
       if (!this.isSquadCamActive()) {
         this.panToUnitWithRadius(nextUnit, [], false, { forceCenter: true });
         this._applyUnitCameraDistance(nextUnit);
@@ -7288,6 +7288,17 @@ export class GameLoop {
       this.uiState.streetOverwatchIds?.clear?.();
       this.uiState.spotterAimMode = false;
       this.uiState.spotterTarget = null;
+      this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.hoverEngPreview = null;
+      this.uiState.hoverRpgBreach = null;
+      if (this.state.pendingCombat) {
+        this.state.pendingCombat = null;
+        this.ui.hideCombatPreview?.();
+      }
+      this._forceCloseAiStepAnims();
+      if (Array.isArray(this.renderer?.animations)) {
+        this.renderer.animations.length = 0;
+      }
       this._applyVeterancyTurnStartBonuses(this.state);
       this._resetRoundTactConveyor();
       setActionMode(this.state, 'normal');
@@ -7297,6 +7308,7 @@ export class GameLoop {
       const canRestorePrevSquad = Boolean(
         prevSqUnit &&
         prevSqUnit.alive &&
+        !prevSqUnit.critWounded &&
         prevSqUnit.team === 'player' &&
         (prevSqUnit.ap || 0) > 0 &&
         (!isBakhmutPolygonScenario(this.state) || isInsidePolygonQuarter(this.state, prevSqUnit.x, prevSqUnit.y))
@@ -7314,12 +7326,20 @@ export class GameLoop {
       handedBackToPlayer = true;
 
       let leadSquad = getSelectedUnit(this.state);
-      if (!leadSquad || !leadSquad.alive || leadSquad.team !== 'player' || (leadSquad.ap || 0) <= 0) {
-        leadSquad = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0)
+      if (!leadSquad || !leadSquad.alive || leadSquad.critWounded || leadSquad.team !== 'player' || (leadSquad.ap || 0) <= 0) {
+        leadSquad = (this.state.units || []).find((u) => u && u.alive && !u.critWounded && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0)
           || (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
           || (this.state.units || []).find((u) => u && u.alive && u.team === 'player')
           || null;
         if (leadSquad) setSelectedUnit(this.state, leadSquad.uid);
+      }
+      // Always align conveyor tact to the turn-start lead squad during human play so Turn 2+ NEVER locks out Assault/Infantry in Tact 1!
+      if (leadSquad && !this._autoBattle?.active && this._tactState?.enabled && !getUnitType(leadSquad.typeId)?.staticObj && leadSquad.typeId !== 'supply_truck') {
+        const leadTact = getEffectiveUnitTact(leadSquad, this._tactState.ambushWaitIds);
+        if (leadTact >= 1 && leadTact <= 4) {
+          this._tactState.currentTact = leadTact;
+          if (leadTact !== 1) this._tactState.tact1Exited = true;
+        }
       }
       try {
         if (!this._autoBattle?.active && !this._isConveyor5Active(this.state)) {

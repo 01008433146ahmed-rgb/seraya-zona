@@ -4874,9 +4874,8 @@ export class UIManager {
           btnRow.appendChild(btn);
         }
 
-        // Step 6.1: Omit duplicate Next Squad [Tab] row over #initiative-strip in 5-tact conveyor mode;
-        // keep a single compact non-duplicate Next Squad / Cleanup button in Free mode (no conveyor strip).
-        if (!conveyor5Active) {
+        // Step 6.1: Keep a visible, clickable Next Squad [Tab] button in Free mode and Bakhmut Polygon Overview!
+        if (!conveyor5Active || state.scenarioId === 'bakhmut_polygon') {
           const nextBtn = document.createElement('button');
           nextBtn.type = 'button';
           nextBtn.id = 'cbar-next-squad';
@@ -6277,9 +6276,10 @@ export class UIManager {
     const estListH = shown.length * 34 + Math.max(0, shown.length - 1) * 4;
     const maxSafeBottom = Math.max(170, winH - estListH - 58);
     const bottomPx = Math.min(dockH + 20, maxSafeBottom);
-    const sig = `${lang}|${activeUnit.uid}|${bottomPx}|` + shown.map(({ u: a, dist }) =>
-      `${a.uid}:${a.hp}/${a.maxHp}:${a.ap || 0}:${a.entrenched ? 1 : 0}:${Math.round(dist * 10)}:${a.x},${a.y}`
-    ).join(',');
+    const sig = `${lang}|${activeUnit.uid}|${bottomPx}|` + shown.map(({ u: a, dist }) => {
+      const aDefFlag = Boolean(uiState.heldUnitIds?.has?.(a.uid) || (a.entrenched && (a.ap || 0) <= 0));
+      return `${a.uid}:${a.hp}/${a.maxHp}:${a.ap || 0}:${aDefFlag ? 1 : 0}:${a.bleeding ? 1 : 0}:${Math.round(dist * 10)}:${a.x},${a.y}`;
+    }).join(',');
     this._squadAllyUnitId = activeUnit.uid;
     if (sig === this._lastSquadAllySig && !wrap.classList.contains('hidden') && wrap.childNodes.length > 0) {
       return;
@@ -6299,7 +6299,7 @@ export class UIManager {
       const hpPct = Math.max(0, Math.min(100, Math.round((hpVal / maxHp) * 100)));
       const hpCls = hpPct <= 35 ? ' is-crit' : hpPct <= 65 ? ' is-warn' : '';
       const apVal = ally.ap || 0;
-      const isDef = Boolean(ally.entrenched);
+      const isDef = Boolean(uiState.heldUnitIds?.has?.(ally.uid) || (ally.entrenched && apVal <= 0));
       const label = ally.callsign || (aDef?.nameKey ? t(lang, aDef.nameKey) : ally.typeId);
       const distMeters = Math.max(5, Math.round(dist * 15));
 
