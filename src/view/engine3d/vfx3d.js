@@ -41,22 +41,23 @@ const QUAD_UV = [
   [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
 ];
 
-// Vertical decal offsets strictly above urban road markings / crosswalks / puddles (max road detail = +0.098)
-export const CRATER_Y_OFFSET_GROUND = 0.118;
-export const CRATER_Y_OFFSET_ROAD = 0.132;
+// Stage 3: Low flush ground scorch offsets above compressed road stack (max road detail = +0.037)
+// Eliminates levitation on shallow SquadCam horizon while polygonOffset(-1.5, -1.5) prevents any Z-fighting!
+export const CRATER_Y_OFFSET_GROUND = 0.040;
+export const CRATER_Y_OFFSET_ROAD = 0.046;
 
 // Frozen pre-allocated crater/scorch layer descriptors (ZERO per-frame object allocations)
 // Outer dusty spalled-concrete halo contrasts cleanly on grey urban asphalt, framing a deep charred pit.
 const SCORCH_LAYERS_CRATER = Object.freeze([
-  Object.freeze({ scale: 1.92, rotOff: 0.0,  yOff: 0.000, r: 0.40,  g: 0.37,  b: 0.32,  aMul: 0.58 }),
-  Object.freeze({ scale: 1.48, rotOff: 0.60, yOff: 0.004, r: 0.06,  g: 0.055, b: 0.05,  aMul: 0.84 }),
-  Object.freeze({ scale: 1.06, rotOff: 1.32, yOff: 0.008, r: 0.028, g: 0.025, b: 0.024, aMul: 0.94 }),
-  Object.freeze({ scale: 0.62, rotOff: 2.08, yOff: 0.012, r: 0.012, g: 0.011, b: 0.012, aMul: 1.00 })
+  Object.freeze({ scale: 1.92, rotOff: 0.0,  yOff: 0.0000, r: 0.40,  g: 0.37,  b: 0.32,  aMul: 0.58 }),
+  Object.freeze({ scale: 1.48, rotOff: 0.60, yOff: 0.0015, r: 0.06,  g: 0.055, b: 0.05,  aMul: 0.84 }),
+  Object.freeze({ scale: 1.06, rotOff: 1.32, yOff: 0.0030, r: 0.028, g: 0.025, b: 0.024, aMul: 0.94 }),
+  Object.freeze({ scale: 0.62, rotOff: 2.08, yOff: 0.0045, r: 0.012, g: 0.011, b: 0.012, aMul: 1.00 })
 ]);
 const SCORCH_LAYERS_SOFT = Object.freeze([
-  Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
-  Object.freeze({ scale: 1.02, rotOff: 0.85, yOff: 0.004, r: 0.07,  g: 0.065, b: 0.06,  aMul: 0.64 }),
-  Object.freeze({ scale: 0.56, rotOff: 1.72, yOff: 0.008, r: 0.035, g: 0.032, b: 0.030, aMul: 0.80 })
+  Object.freeze({ scale: 1.56, rotOff: 0.0,  yOff: 0.0000, r: 0.12,  g: 0.11,  b: 0.10,  aMul: 0.44 }),
+  Object.freeze({ scale: 1.02, rotOff: 0.85, yOff: 0.0015, r: 0.07,  g: 0.065, b: 0.06,  aMul: 0.64 }),
+  Object.freeze({ scale: 0.56, rotOff: 1.72, yOff: 0.0030, r: 0.035, g: 0.032, b: 0.030, aMul: 0.80 })
 ]);
 const DEFAULT_EYE_POS = Object.freeze([0, 12, 12]);
 
@@ -189,6 +190,13 @@ export class VfxSystem3D {
       scorchCap: 28,
       lastScorchQuads: 0
     };
+    // Stage 3: Pre-allocated 16-slot per-frame flat tumbling wind leaf / paper scrap pool (0 GC, 0 smoke-cap cost!)
+    this._frameLeafPool = Array.from({ length: 16 }, () => ({
+      x: 0, y: 0, z: 0, halfL: 0.028, halfW: 0.018, yaw: 0, pitch: 0, r: 0.42, g: 0.34, b: 0.22, a: 0.85
+    }));
+    this._frameLeafCount = 0;
+    this._lastRenderedLeavesCount = 0;
+    this._lampSparkBurstsCount = 0;
     this._seed = 13371;
   }
 
@@ -235,6 +243,9 @@ export class VfxSystem3D {
     this._landedConcreteChipsCount = 0;
     this._airborneConcreteChipsCount = 0;
     this._floatingConcreteChipsCount = 0;
+    this._frameLeafCount = 0;
+    this._lastRenderedLeavesCount = 0;
+    this._lampSparkBurstsCount = 0;
   }
 
   dispose() {
@@ -397,6 +408,7 @@ export class VfxSystem3D {
         return;
       }
     }
+    const isStaticPreBattle = Boolean(opts?.staticPreBattle);
     this._scorchMarks.push({
       x,
       y: y + yOffset,
@@ -409,7 +421,8 @@ export class VfxSystem3D {
       crater: isCrater,
       heavy: isHeavy,
       onRoad,
-      emberLifeSec: isCrater ? (isHeavy ? 15.0 : 12.0) : 0,
+      staticPreBattle: isStaticPreBattle,
+      emberLifeSec: isStaticPreBattle ? 0 : (isCrater ? (isHeavy ? 15.0 : 12.0) : 0),
       emberAccum: 0.45 + this._rnd() * 0.65
     });
     this._totalGroundScorchesRecorded = (this._totalGroundScorchesRecorded || 0) + 1;
@@ -475,7 +488,7 @@ export class VfxSystem3D {
     const slot = this._groundDustRings[this._groundDustRingCursor++ % this._groundDustRings.length];
     slot.active = true;
     slot.x = x;
-    slot.y = y + 0.058;
+    slot.y = y + 0.044;
     slot.z = z;
     slot.age = 0;
     slot.life = 0.44;
@@ -541,6 +554,116 @@ export class VfxSystem3D {
     out.scorchCap = 28;
     out.lastScorchQuads = this._lastScorchQuads || 0;
     return out;
+  }
+
+  /**
+   * Stage 3: Short irregular ballast sputter sparks from the designated flickering streetlamp (pooled _lpSparks, 0 smoke cost, 0 GC!).
+   */
+  spawnLampFlickerSparks(x, y, z, groundY = 0) {
+    const n = 2 + (this._rnd() > 0.5 ? 1 : 0);
+    for (let i = 0; i < n; i++) {
+      const sp = this._lpSparks[this._lpSparkCursor++ % this._lpSparks.length];
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 0.65 + this._rnd() * 0.95;
+      sp.active = true;
+      sp.x = x + (this._rnd() - 0.5) * 0.06;
+      sp.y = y - 0.02;
+      sp.z = z + (this._rnd() - 0.5) * 0.06;
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = -0.35 - this._rnd() * 0.85;
+      sp.vz = Math.sin(ang) * spd;
+      sp.drag = 1.6;
+      sp.grav = 7.4;
+      sp.floorY = groundY + 0.03;
+      sp.age = 0;
+      sp.life = 0.16 + this._rnd() * 0.12;
+      sp.w0 = 0.026;
+      sp.w1 = 0.008;
+      sp.lenSec = 0.036;
+      sp.r0 = 1.0; sp.g0 = 0.92; sp.b0 = 0.58;
+      sp.r1 = 1.0; sp.g1 = 0.48; sp.b1 = 0.10;
+      sp.a0 = 0.95;
+      sp.tag = 3;
+    }
+    this._lampSparkBurstsCount++;
+  }
+
+  /**
+   * Stage 3: Crisp electrical/glass spark shower when a streetlamp is knocked out by a nearby grenade or RPG blast (0 smoke cost, 0 GC!).
+   */
+  spawnLampKnockoutSparks(x, y, z, groundY = 0) {
+    for (let i = 0; i < 11; i++) {
+      const sp = this._lpSparks[this._lpSparkCursor++ % this._lpSparks.length];
+      const ang = (i / 11) * Math.PI * 2 + (this._rnd() - 0.5) * 0.4;
+      const spd = 1.15 + this._rnd() * 2.15;
+      sp.active = true;
+      sp.x = x + (this._rnd() - 0.5) * 0.08;
+      sp.y = y - 0.02;
+      sp.z = z + (this._rnd() - 0.5) * 0.08;
+      sp.vx = Math.cos(ang) * spd;
+      sp.vy = 0.45 + this._rnd() * 1.35;
+      sp.vz = Math.sin(ang) * spd;
+      sp.drag = 1.4;
+      sp.grav = 8.8;
+      sp.floorY = groundY + 0.03;
+      sp.age = 0;
+      sp.life = 0.24 + this._rnd() * 0.18;
+      sp.w0 = 0.034;
+      sp.w1 = 0.010;
+      sp.lenSec = 0.048;
+      sp.r0 = 1.0; sp.g0 = 0.96; sp.b0 = 0.72;
+      sp.r1 = 1.0; sp.g1 = 0.42; sp.b1 = 0.08;
+      sp.a0 = 1.0;
+      sp.tag = 4;
+    }
+    this._lampSparkBurstsCount++;
+  }
+
+  /**
+   * Stage 3: Queue a small flat wind-blown dry leaf / paper scrap for this frame (0 GC, 0 smoke-cap cost!).
+   */
+  queueFlatWindLeaf(x, y, z, halfL, halfW, yaw, pitch, r, g, b, a) {
+    if (this._frameLeafCount >= this._frameLeafPool.length) return;
+    const lf = this._frameLeafPool[this._frameLeafCount++];
+    lf.x = x; lf.y = y; lf.z = z;
+    lf.halfL = halfL; lf.halfW = halfW;
+    lf.yaw = yaw; lf.pitch = pitch;
+    lf.r = r; lf.g = g; lf.b = b; lf.a = a;
+  }
+
+  /**
+   * Stage 3: Throttled wind-driven smoke/flame puff for burning car & roadside red flare,
+   * strictly respecting MAX_SMOKE_PARTICLES = 96 cap (0 GC!).
+   */
+  spawnWindAnchorPuff(x, y, z, vx, vy, vz, size0, size1, life, r0, g0, b0, r1, g1, b1, a0, additive = false, quad = 0) {
+    if (!additive && quad === 0) {
+      let curSmoke = 0;
+      for (let i = 0; i < this._particles.length; i++) {
+        const ep = this._particles[i];
+        if (ep && ep.quad === 0 && !ep.additive) curSmoke++;
+      }
+      if (curSmoke >= MAX_SMOKE_PARTICLES - 18) return false;
+    }
+    this._pushParticle({
+      x, y, z,
+      vx, vy, vz,
+      drag: additive ? 1.8 : 0.65,
+      grav: additive ? -0.8 : -0.15,
+      age: 0,
+      life,
+      size0,
+      size1,
+      rot: this._rnd() * 6.283,
+      vrot: (this._rnd() - 0.5) * 1.2,
+      quad,
+      additive,
+      ribbon: false,
+      r0, g0, b0,
+      r1, g1, b1,
+      a0,
+      a1: 0.0
+    });
+    return true;
   }
 
   /**
@@ -3115,7 +3238,7 @@ export class VfxSystem3D {
     );
   }
 
-  _writeRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, width, eye, uv, r, g, b, a) {
+  _writeRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, width, eye, uv, r, g, b, a, width1 = width) {
     const dx = x1 - x0;
     const dy = y1 - y0;
     const dz = z1 - z0;
@@ -3132,15 +3255,17 @@ export class VfxSystem3D {
     let sy = dz * vx - dx * vz;
     let sz = dx * vy - dy * vx;
     const sl = Math.hypot(sx, sy, sz) || 1;
-    const hw = (width * 0.5) / sl;
-    sx *= hw; sy *= hw; sz *= hw;
+    const hw0 = (width * 0.5) / sl;
+    const hw1 = (width1 * 0.5) / sl;
+    const sx0 = sx * hw0, sy0 = sy * hw0, sz0 = sz * hw0;
+    const sx1 = sx * hw1, sy1 = sy * hw1, sz1 = sz * hw1;
 
     this._writeQuadFlat(
       buf, countRef,
-      x0 - sx, y0 - sy, z0 - sz,
-      x1 - sx, y1 - sy, z1 - sz,
-      x1 + sx, y1 + sy, z1 + sz,
-      x0 + sx, y0 + sy, z0 + sz,
+      x0 - sx0, y0 - sy0, z0 - sz0,
+      x1 - sx1, y1 - sy1, z1 - sz1,
+      x1 + sx1, y1 + sy1, z1 + sz1,
+      x0 + sx0, y0 + sy0, z0 + sz0,
       uv, r, g, b, a
     );
   }
@@ -3367,6 +3492,29 @@ export class VfxSystem3D {
     this._airborneConcreteChipsCount = airborneChips;
     this._floatingConcreteChipsCount = floatingChips;
 
+    // 1a-quater. Stage 3: Small flat wind-blown dry leaves / paper scraps skittering along asphalt (0 GC, 0 smoke-cap cost!)
+    const nLeaves = this._frameLeafCount;
+    this._lastRenderedLeavesCount = nLeaves;
+    if (nLeaves > 0) {
+      const solidUv = [SOLID_UV_U, SOLID_UV_V, SOLID_UV_U, SOLID_UV_V];
+      for (let li = 0; li < nLeaves; li++) {
+        const lf = this._frameLeafPool[li];
+        const cy = Math.cos(lf.yaw), sy = Math.sin(lf.yaw);
+        const cp = Math.cos(lf.pitch), sp = Math.sin(lf.pitch);
+        const fx = cy * lf.halfL, fz = -sy * lf.halfL, fy = sp * lf.halfL * 0.65;
+        const rxL = sy * lf.halfW * cp, rzL = cy * lf.halfW * cp, ryL = sp * lf.halfW * 0.45;
+        this._writeQuadFlat(
+          this._alphaData, alphaRef,
+          lf.x - fx - rxL, lf.y - fy - ryL, lf.z - fz - rzL,
+          lf.x + fx - rxL, lf.y + fy - ryL, lf.z + fz - rzL,
+          lf.x + fx + rxL, lf.y + fy + ryL, lf.z + fz + rzL,
+          lf.x - fx + rxL, lf.y - fy + ryL, lf.z - fz + rzL,
+          solidUv, lf.r, lf.g, lf.b, lf.a
+        );
+      }
+      this._frameLeafCount = 0;
+    }
+
     // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, distance-culled, batched in _alphaData, 0 GC!)
     let activeTracks = 0;
     const tDecals = this._trackDecals;
@@ -3539,7 +3687,8 @@ export class VfxSystem3D {
         this._writeRibbon(
           targetBuf, targetRef,
           fr.x0, fr.y0, fr.z0, fr.x1, fr.y1, fr.z1,
-          fr.width, eye, QUAD_UV[fr.quadIdx ?? 3], fr.r, fr.g, fr.b, frAlpha
+          fr.width, eye, QUAD_UV[fr.quadIdx ?? 3], fr.r, fr.g, fr.b, frAlpha,
+          Number.isFinite(fr.width1) ? fr.width1 : fr.width
         );
       }
     }
@@ -4050,8 +4199,11 @@ export class VfxSystem3D {
         gl.enableVertexAttribArray(aCol);
         gl.vertexAttribPointer(aCol, 4, gl.FLOAT, false, STRIDE_BYTES, 20);
       }
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.5, -1.5);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, this._alphaData.subarray(0, verts * FLOATS_PER_VERT));
       gl.drawArrays(gl.TRIANGLES, 0, verts);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
     // Pass 2: Additive Incandescent Flashes, Flames, Tracer Ribbons & Sparks (zero-realloc bufferSubData)

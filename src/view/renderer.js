@@ -12985,4 +12985,20 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.fillText('CAM-02 WIDE 1080P60', 8, 15);
   }
+
+  getStage3Weather() {
+    return this.renderer3d?.getStage3Weather?.() || 'snow';
+  }
+
+  setStage3Weather(preset = 'snow') {
+    return this.renderer3d?.setStage3Weather?.(preset) || 'snow';
+  }
+
+  cycleStage3Weather() {
+    return this.renderer3d?.cycleStage3Weather?.() || 'snow';
+  }
+
+  getStage3Telemetry() {
+    return this.renderer3d?.getStage3Telemetry?.() || null;
+  }
 }

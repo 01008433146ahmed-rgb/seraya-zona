@@ -69,7 +69,7 @@ const HQ_ARTY_BURST_OFFSETS = Object.freeze([
   Object.freeze({ dx: -1, dy:  0, jx: -0.22, jz: -0.30, delay: 600, scale: 1.36, shake: 0.46, shakeDur: 250, ring: false })
 ]);
 
-function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '', isPanorama = false) {
+function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = '', isPanorama = false, stage3Weather = null) {
   const isOpenSector = scenarioId === 'free_battle';
   if (isPanorama) {
     // Step 6.2: Expressive late-afternoon golden-amber low directional sun vs cold slate-blue sky fill
@@ -83,6 +83,43 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = ''
       fogCol: [0.145, 0.175, 0.23],
       fogStart: 15,
       fogEnd: 40
+    };
+  }
+  if (!isOpenSector && stage3Weather) {
+    if (stage3Weather === 'moonlit') {
+      return {
+        skyClear: [0.058, 0.096, 0.180],
+        lightDir: [-0.54, 0.74, -0.40],
+        lightCol: [0.80, 0.92, 1.18],
+        skyCol: [0.28, 0.40, 0.62],
+        groundCol: [0.13, 0.18, 0.27],
+        fogCol: [0.088, 0.142, 0.225],
+        fogStart: 24,
+        fogEnd: 74
+      };
+    }
+    if (stage3Weather === 'ash') {
+      return {
+        skyClear: [0.086, 0.078, 0.088],
+        lightDir: [0.46, 0.66, 0.48],
+        lightCol: [0.68, 0.64, 0.66],
+        skyCol: [0.26, 0.25, 0.29],
+        groundCol: [0.12, 0.11, 0.13],
+        fogCol: [0.118, 0.108, 0.122],
+        fogStart: 18,
+        fogEnd: 60
+      };
+    }
+    // Default 'snow': crisp blue-slate winter night contrasting warm amber streetlamp cones & matte snow curbs
+    return {
+      skyClear: [0.072, 0.105, 0.165],
+      lightDir: [-0.48, 0.72, -0.50],
+      lightCol: [0.70, 0.82, 1.02],
+      skyCol: [0.27, 0.37, 0.54],
+      groundCol: [0.13, 0.16, 0.23],
+      fogCol: [0.098, 0.140, 0.205],
+      fogStart: 22,
+      fogEnd: 68
     };
   }
   if (timeOfDay === 'dawn') {
@@ -534,9 +571,11 @@ export class Renderer3D {
         additive: true
       });
     }
-    // Pre-allocated 3-slot warm sodium streetlamp light cones descending from matte streetlamp heads (0 GC, 0 new shaders!)
+    // Stage 3: Pre-allocated 12-slot tapered warm amber streetlamp cones + bulb halos + ground pools (0 GC, 0 new shaders!)
     this._lampConeSlots = [];
-    for (let li = 0; li < 3; li++) {
+    this._lampBulbSlots = [];
+    this._lampPoolSlots = [];
+    for (let li = 0; li < 12; li++) {
       this._lampConeSlots.push({
         billboard: false,
         nearFadeShaft: true,
@@ -544,12 +583,135 @@ export class Renderer3D {
         quadIdx: 3,
         x0: 0, y0: 0, z0: 0,
         x1: 0, y1: 0, z1: 0,
-        width: 0.84,
-        r: 1.0, g: 0.76, b: 0.36,
+        width: 1.72,
+        width1: 0.24,
+        r: 1.0, g: 0.74, b: 0.32,
+        a: 0,
+        additive: true
+      });
+      this._lampBulbSlots.push({
+        billboard: true,
+        nearFadeShaft: false,
+        quadIdx: 2,
+        x: 0, y: 0, z: 0,
+        size: 0.34,
+        rot: 0,
+        r: 1.0, g: 0.80, b: 0.40,
+        a: 0,
+        additive: true
+      });
+      this._lampPoolSlots.push({
+        billboard: true,
+        nearFadeShaft: false,
+        quadIdx: 1,
+        x: 0, y: 0, z: 0,
+        size: 1.65,
+        rot: 0,
+        r: 1.0, g: 0.70, b: 0.28,
         a: 0,
         additive: true
       });
     }
+    // Stage 3: Weather presets ('snow' default | 'moonlit' | 'ash'), lamp knockout persistence, color anchors & unified wind
+    this._stage3Weather = 'snow';
+    this._knockedOutLampIds = new Set();
+    this._designatedFlickerLampId = -1;
+    this._flickerSparkCooldownSec = 0;
+    this._flickerMinObserved = 1.0;
+    this._flickerMaxObserved = 1.0;
+    this._flickerSparksTriggered = 0;
+    this._activeLampConeCount = 0;
+    this._distantLampStarsCount = 0;
+    this._stage3Anchors = null;
+    this._staticCratersSeededSig = '';
+    this._carSmokeAccumSec = 0;
+    this._flareSmokeAccumSec = 0;
+    this._windVec = { vx: 1.35, vz: 0.52, gust: 1.0 };
+    this._stage3AnchorBillboards = Array.from({ length: 14 }, (_, ai) => ({
+      billboard: true,
+      nearFadeShaft: false,
+      quadIdx: ai < 3 ? 1 : (ai === 3 ? 2 : 0),
+      x: 0, y: 0, z: 0,
+      size: 0.5,
+      rot: 0,
+      r: 1, g: 1, b: 1, a: 0,
+      additive: ai < 4,
+      _phase: ai * 1.17,
+      _ox: ((ai * 37) % 10) * 0.1
+    }));
+    this._stage3PrecipPool = Array.from({ length: 24 }, (_, pi) => {
+      const h1 = ((pi * 2654435761) >>> 0) / 4294967296;
+      const h2 = (((pi + 19) * 1597334677) >>> 0) / 4294967296;
+      const h3 = (((pi + 61) * 2246822519) >>> 0) / 4294967296;
+      return {
+        billboard: true,
+        nearFadeShaft: false,
+        quadIdx: 0,
+        _ox: (h1 - 0.5) * 18.0,
+        _oy: 0.25 + h2 * 4.2,
+        _oz: (h3 - 0.5) * 18.0,
+        _phase: h1 * Math.PI * 2,
+        _spd: 0.78 + h2 * 0.48,
+        _isEmber: pi >= 15,
+        x: 0, y: 0, z: 0,
+        size: 0.055,
+        rot: h3 * Math.PI * 2,
+        r: 0.9, g: 0.92, b: 0.98, a: 0,
+        additive: false
+      };
+    });
+    this._stage3ActivePrecipCount = 0;
+    this._stage3LitSnowInConesCount = 0;
+    this._stage3LeafPool = Array.from({ length: 10 }, (_, li) => {
+      const h1 = ((li * 1103515245 + 12345) >>> 0) / 4294967296;
+      const h2 = (((li + 7) * 1597334677) >>> 0) / 4294967296;
+      const h3 = (((li + 23) * 2246822519) >>> 0) / 4294967296;
+      const isPaper = (li % 4 === 3);
+      return {
+        _ox: (h1 - 0.5) * 16.0,
+        _oz: (h2 - 0.5) * 16.0,
+        _phase: h3 * Math.PI * 2,
+        _spdMul: 0.85 + h1 * 0.45,
+        halfL: isPaper ? (0.028 + h2 * 0.008) : (0.024 + h2 * 0.011),
+        halfW: isPaper ? (0.020 + h3 * 0.006) : (0.015 + h3 * 0.007),
+        yaw: h1 * 6.283,
+        pitch: h2 * 1.2,
+        isPaper,
+        baseR: isPaper ? 0.58 : (0.38 + h3 * 0.12),
+        baseG: isPaper ? 0.56 : (0.29 + h2 * 0.09),
+        baseB: isPaper ? 0.52 : (0.16 + h1 * 0.06),
+        lastX: 0,
+        lastZ: 0,
+        movedDist: 0
+      };
+    });
+    this._stage3ActiveLeafCount = 0;
+    this._stage3TelemetryOut = {
+      weather: 'snow',
+      snowRimDrawn: false,
+      totalStreetLamps: 0,
+      workingLamps: 0,
+      knockedOutLamps: 0,
+      activeLampCones: 0,
+      distantLampStarsCount: 0,
+      roofAviationRedBeacons: 0,
+      designatedFlickerLampId: -1,
+      flickerRange: 0,
+      flickerSparksTriggered: 0,
+      warmUpperWindowsCount: 0,
+      hasBurningCar: false,
+      hasRedFlare: false,
+      staticCraterCount: 0,
+      scorchCount: 0,
+      maxScorchYOffset: 0,
+      activePrecipCount: 0,
+      litSnowInConesCount: 0,
+      windVx: 0,
+      windVz: 0,
+      windGust: 1,
+      activeLeavesCount: 0,
+      totalLeafDriftM: 0
+    };
     // Pre-allocated spiral candidate offsets (dx, dy) around active squad for roof-gap shaft placement
     this._canyonShaftOffsets = [
       [0, -2], [1, -2], [-1, -2], [2, -1], [-2, -1],
@@ -667,6 +829,24 @@ export class Renderer3D {
     };
     this._lastDangerConeCount = 0;
     this._lastDangerConeMode = 'idle';
+    if (this._knockedOutLampIds) this._knockedOutLampIds.clear();
+    if (Array.isArray(this._streetLamps)) {
+      for (let li = 0; li < this._streetLamps.length; li++) {
+        this._streetLamps[li].broken = false;
+      }
+    }
+    this._stage3Weather = 'snow';
+    this._smoothedLight = null;
+    this._staticCratersSeededSig = '';
+    this._flickerMinObserved = 1.0;
+    this._flickerMaxObserved = 1.0;
+    this._flickerSparksTriggered = 0;
+    this._activeLampConeCount = 0;
+    this._distantLampStarsCount = 0;
+    this._snowRimDrawnThisFrame = false;
+    for (let li = 0; li < (this._stage3LeafPool?.length || 0); li++) {
+      this._stage3LeafPool[li].movedDist = 0;
+    }
     this._dangerConeTelemetryOut = {
       activeDangerCones: 0,
       mode: 'idle',
@@ -1294,6 +1474,24 @@ export class Renderer3D {
     }
     this._lastDangerConeCount = 0;
     this._lastDangerConeMode = 'idle';
+    if (this._knockedOutLampIds) this._knockedOutLampIds.clear();
+    if (Array.isArray(this._streetLamps)) {
+      for (let li = 0; li < this._streetLamps.length; li++) {
+        this._streetLamps[li].broken = false;
+      }
+    }
+    this._stage3Weather = 'snow';
+    this._smoothedLight = null;
+    this._staticCratersSeededSig = '';
+    this._flickerMinObserved = 1.0;
+    this._flickerMaxObserved = 1.0;
+    this._flickerSparksTriggered = 0;
+    this._activeLampConeCount = 0;
+    this._distantLampStarsCount = 0;
+    this._snowRimDrawnThisFrame = false;
+    for (let li = 0; li < (this._stage3LeafPool?.length || 0); li++) {
+      this._stage3LeafPool[li].movedDist = 0;
+    }
     this._lastHqSalvoMeta = null;
     soundEngine.stopTransientSfx?.();
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
@@ -3489,6 +3687,95 @@ export class Renderer3D {
     return out;
   }
 
+  getStage3Weather() {
+    return this._stage3Weather || 'snow';
+  }
+
+  setStage3Weather(preset = 'snow') {
+    const valid = (preset === 'moonlit' || preset === 'ash' || preset === 'snow') ? preset : 'snow';
+    this._stage3Weather = valid;
+    this._smoothedLight = null;
+    return valid;
+  }
+
+  cycleStage3Weather() {
+    const cur = this.getStage3Weather();
+    const next = cur === 'snow' ? 'moonlit' : (cur === 'moonlit' ? 'ash' : 'snow');
+    return this.setStage3Weather(next);
+  }
+
+  knockoutNearestStreetLamp(wx, wz, maxRadiusM = 5.2, groundY = 0) {
+    const lamps = this._streetLamps;
+    if (!Array.isArray(lamps) || lamps.length === 0) return null;
+    let best = null;
+    let bestD = maxRadiusM;
+    for (let i = 0; i < lamps.length; i++) {
+      const lp = lamps[i];
+      if (!lp || lp.broken) continue;
+      const d = Math.hypot(lp.x - wx, lp.z - wz);
+      if (d <= bestD) {
+        bestD = d;
+        best = lp;
+      }
+    }
+    if (!best) return null;
+    best.broken = true;
+    best._curFlicker = 0;
+    this._knockedOutLampIds.add(best.id);
+    const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(best.x, best.z) : groundY;
+    this.vfx?.spawnLampKnockoutSparks?.(best.x, best.bulbY ?? best.y, best.z, gy);
+    return best;
+  }
+
+  getStage3Telemetry() {
+    const out = this._stage3TelemetryOut;
+    const lamps = Array.isArray(this._streetLamps) ? this._streetLamps : [];
+    let working = 0;
+    let knocked = 0;
+    for (let i = 0; i < lamps.length; i++) {
+      if (lamps[i]?.broken) knocked++;
+      else working++;
+    }
+    const scorches = this.vfx?._scorchMarks || [];
+    let staticCraters = 0;
+    let maxYOff = 0;
+    for (let i = 0; i < scorches.length; i++) {
+      const sc = scorches[i];
+      if (!sc) continue;
+      if (sc.staticPreBattle) staticCraters++;
+      if ((sc.yOffset || 0) > maxYOff) maxYOff = sc.yOffset;
+    }
+    let leafDrift = 0;
+    for (let i = 0; i < (this._stage3LeafPool?.length || 0); i++) {
+      leafDrift += this._stage3LeafPool[i].movedDist || 0;
+    }
+    out.weather = this._stage3Weather || 'snow';
+    out.snowRimDrawn = Boolean(this._snowRimDrawnThisFrame);
+    out.totalStreetLamps = lamps.length;
+    out.workingLamps = working;
+    out.knockedOutLamps = Math.max(knocked, this._knockedOutLampIds?.size || 0);
+    out.activeLampCones = this._activeLampConeCount || 0;
+    out.distantLampStarsCount = this._distantLampStarsCount || 0;
+    out.roofAviationRedBeacons = Number(this._lastRoofBeaconDraws || 0);
+    out.designatedFlickerLampId = this._designatedFlickerLampId;
+    out.flickerRange = +(Math.max(0, (this._flickerMaxObserved || 1) - (this._flickerMinObserved || 1))).toFixed(3);
+    out.flickerSparksTriggered = this._flickerSparksTriggered || 0;
+    out.warmUpperWindowsCount = this._stage3Anchors?.warmUpperWindows?.length || 0;
+    out.hasBurningCar = Boolean(this._stage3Anchors?.burningCar);
+    out.hasRedFlare = Boolean(this._stage3Anchors?.redFlare);
+    out.staticCraterCount = staticCraters;
+    out.scorchCount = scorches.length;
+    out.maxScorchYOffset = +maxYOff.toFixed(4);
+    out.activePrecipCount = this._stage3ActivePrecipCount || 0;
+    out.litSnowInConesCount = this._stage3LitSnowInConesCount || 0;
+    out.windVx = +(this._windVec?.vx || 0).toFixed(3);
+    out.windVz = +(this._windVec?.vz || 0).toFixed(3);
+    out.windGust = +(this._windVec?.gust || 1).toFixed(3);
+    out.activeLeavesCount = this._stage3ActiveLeafCount || 0;
+    out.totalLeafDriftM = +leafDrift.toFixed(3);
+    return out;
+  }
+
   enterSquadCam(state, unitId = null, uiState = null) {
     if (!state || !this.camera) return false;
     this.clearTransientCameraLocks();
@@ -5116,8 +5403,10 @@ export class Renderer3D {
   }
 
   _updateSilentHillStreetAtmo(state, timeSec, dtSec, lightDir = null) {
+    // Stage 3 unified street lighting, weather ('snow' | 'moonlit' | 'ash'), color anchors & wind controller
+    this._updateStage3StreetWorld(state, timeSec, dtSec);
     const dimF = this._squadCamDimFactor || 0;
-    if (dimF <= 0.04 || !this.vfx || !this._squadCam || !Array.isArray(this._shAtmoSlots)) {
+    if (dimF <= 0.04 || !this.vfx || !this._squadCam) {
       this._shAtmoActiveCount = 0;
       this._lightShaftActiveCount = 0;
       this._lightShaftNearFadedCount = 0;
@@ -5134,287 +5423,403 @@ export class Renderer3D {
       anchor[2] = sc.curLookZ || 0;
     }
     const ax = anchor[0];
-    const ay = anchor[1];
     const az = anchor[2];
     anchor[0] = 0; anchor[1] = 1; anchor[2] = 0;
 
-    const ex = this.camera?.eyePos?.[0] ?? sc.curEyeX ?? ax;
-    const ey = this.camera?.eyePos?.[1] ?? sc.curEyeY ?? (ay + 2.1);
-    const ez = this.camera?.eyePos?.[2] ?? sc.curEyeZ ?? az;
-    const vdx = (sc.curLookX ?? ax) - ex;
-    const vdz = (sc.curLookZ ?? az) - ez;
-    const vLen = Math.hypot(vdx, vdz) || 1;
-    const vfx = vdx / vLen;
-    const vfz = vdz / vLen;
-
-    // Pre-allocated oblique light shafts descending from roof gaps / intersections (3-5 beams, 0 GC, camera near-fade!)
     const shaftSlots = this._lightShaftSlots;
     const shaftOffsets = this._canyonShaftOffsets;
     let shaftCount = 0;
     let nearFadedCount = 0;
-    if (Array.isArray(shaftSlots) && Array.isArray(shaftOffsets) && state?.grid) {
+    if (this._stage3Weather !== 'ash' && Array.isArray(shaftSlots) && Array.isArray(shaftOffsets) && state?.grid) {
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const grid = state.grid;
       const gh = state.height || grid.length || 0;
       const gw = state.width || (grid[0]?.length || 0);
       const ux = uRef ? Math.round(uRef.x) : Math.floor(ax / TILE_WORLD_SIZE);
       const uy = uRef ? Math.round(uRef.y) : Math.floor(az / TILE_WORLD_SIZE);
-      const ldx = lightDir ? lightDir[0] : 0.42;
+      const ldx = lightDir ? lightDir[0] : -0.48;
       const ldy = Math.max(0.45, lightDir ? lightDir[1] : 0.72);
-      const ldz = lightDir ? lightDir[2] : 0.36;
+      const ldz = lightDir ? lightDir[2] : -0.45;
       const lNorm = Math.hypot(ldx, ldy, ldz) || 1;
       const sxDir = (ldx / lNorm) * 6.4;
       const syDir = (ldy / lNorm) * 6.4;
       const szDir = (ldz / lNorm) * 6.4;
-
       const isWallAt = (tx, ty) => {
         if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) return false;
         const cell = grid[ty]?.[tx];
         const t = typeof cell === 'string' ? cell : cell?.type;
         return t === 'building' || t === 'urban_block';
       };
-
-      // Two passes: prefer open street tiles beside a building roof gap, then fallback to open street intersections
-      for (let pass = 0; pass < 2 && shaftCount < 4; pass++) {
-        for (let oi = 0; oi < shaftOffsets.length && shaftCount < 4; oi++) {
-          const tx = ux + shaftOffsets[oi][0];
-          const ty = uy + shaftOffsets[oi][1];
-          if (tx < 0 || ty < 0 || tx >= gw || ty >= gh) continue;
-          if (isWallAt(tx, ty)) continue;
-          const adjRoof = isWallAt(tx + 1, ty) || isWallAt(tx - 1, ty) || isWallAt(tx, ty + 1) || isWallAt(tx, ty - 1);
-          if (pass === 0 && !adjRoof) continue;
-          if (pass === 1 && adjRoof) continue;
-          // Ensure decent spacing between shafts so they don't stack on top of each other (ZERO GC scalar coords!)
-          const wx = (tx + 0.5) * TILE_WORLD_SIZE;
-          const wy = getElevation(state, tx, ty) * ELEV_WORLD_STEP;
-          const wz = (ty + 0.5) * TILE_WORLD_SIZE;
-          let tooClose = false;
-          for (let k = 0; k < shaftCount; k++) {
-            const prev = shaftSlots[k];
-            if (Math.hypot(prev.x0 - wx, prev.z0 - wz) < 3.6) {
-              tooClose = true;
-              break;
-            }
-          }
-          if (tooClose) continue;
-
-          const slot = shaftSlots[shaftCount];
-          const sway = Math.sin(timeSec * 0.35 + shaftCount * 1.9) * 0.12;
-          slot.x0 = wx + sway;
-          slot.y0 = wy + 0.04;
-          slot.z0 = wz - sway * 0.6;
-          slot.x1 = slot.x0 + sxDir;
-          slot.y1 = slot.y0 + syDir;
-          slot.z1 = slot.z0 + szDir;
-          slot.width = 0.92 + (shaftCount % 2) * 0.24 + cf * 0.14;
-          slot.r = 0.95;
-          slot.g = 0.91;
-          slot.b = 0.78;
-          const pulse = 0.86 + 0.14 * Math.sin(timeSec * 0.68 + shaftCount * 2.1);
-          slot.a = (0.056 + 0.032 * cf) * pulse * dimF;
-          this.vfx.pushPooledRibbon(slot);
-          if (slot._nearFaded) nearFadedCount++;
-          shaftCount++;
+      for (let oi = 0; oi < shaftOffsets.length && shaftCount < 3; oi++) {
+        const tx = ux + shaftOffsets[oi][0];
+        const ty = uy + shaftOffsets[oi][1];
+        if (tx < 0 || ty < 0 || tx >= gw || ty >= gh || isWallAt(tx, ty)) continue;
+        const adjRoof = isWallAt(tx + 1, ty) || isWallAt(tx - 1, ty) || isWallAt(tx, ty + 1) || isWallAt(tx, ty - 1);
+        if (!adjRoof) continue;
+        const wx = (tx + 0.5) * TILE_WORLD_SIZE;
+        const wy = getElevation(state, tx, ty) * ELEV_WORLD_STEP;
+        const wz = (ty + 0.5) * TILE_WORLD_SIZE;
+        let tooClose = false;
+        for (let k = 0; k < shaftCount; k++) {
+          if (Math.hypot(shaftSlots[k].x0 - wx, shaftSlots[k].z0 - wz) < 3.8) { tooClose = true; break; }
         }
+        if (tooClose) continue;
+        const slot = shaftSlots[shaftCount];
+        slot.x0 = wx; slot.y0 = wy + 0.04; slot.z0 = wz;
+        slot.x1 = wx + sxDir; slot.y1 = slot.y0 + syDir; slot.z1 = wz + szDir;
+        slot.width = 0.92 + cf * 0.14;
+        slot.r = 0.76; slot.g = 0.86; slot.b = 1.0;
+        slot.a = (0.042 + 0.022 * cf) * dimF;
+        this.vfx.pushPooledRibbon(slot);
+        if (slot._nearFaded) nearFadedCount++;
+        shaftCount++;
       }
     }
     this._lightShaftActiveCount = shaftCount;
     this._lightShaftNearFadedCount = nearFadedCount;
+    this._shAtmoActiveCount = this._stage3ActivePrecipCount || 0;
+    this._shAtmoAshCount = this._stage3Weather === 'ash' ? (this._stage3ActivePrecipCount || 0) : 0;
+  }
 
-    // Warm sodium downward volumetric cones under nearest 3 lit streetlamps in SquadCam (0 GC, 0 new shaders!)
+  _updateStage3StreetWorld(state, timeSec, dtSec) {
+    if (!this.vfx || !state || state.scenarioId === 'free_battle') {
+      this._activeLampConeCount = 0;
+      this._stage3ActivePrecipCount = 0;
+      this._stage3LitSnowInConesCount = 0;
+      this._stage3ActiveLeafCount = 0;
+      return;
+    }
+    const dt = clamp(dtSec || 0.016, 0.001, 0.08);
+    const gust = 1.0 + 0.36 * Math.sin(timeSec * 0.74) * Math.cos(timeSec * 0.31) + 0.16 * Math.sin(timeSec * 1.62);
+    const windVx = 1.38 * gust;
+    const windVz = 0.54 * gust;
+    this._windVec.vx = windVx;
+    this._windVec.vz = windVz;
+    this._windVec.gust = gust;
+
+    const inSq = this.isSquadCamActive();
+    const eye = this.camera?.eyePos;
+    const refX = inSq ? (eye?.[0] ?? this._squadCam?.curEyeX ?? 14) : (this.camera?.targetX ?? 14);
+    const refY = inSq ? 0 : (this.camera?.targetY ?? 0);
+    const refZ = inSq ? (eye?.[2] ?? this._squadCam?.curEyeZ ?? 12) : (this.camera?.targetZ ?? 12);
+    const fwdYaw = inSq ? (this._squadCam?.curForwardYaw ?? 0) : 0;
+    const vfxDirX = Math.cos(fwdYaw);
+    const vfxDirZ = -Math.sin(fwdYaw);
+
+    const lamps = this._streetLamps;
     const coneSlots = this._lampConeSlots;
-    const coneLamps = this._streetLamps;
-    if (Array.isArray(coneSlots) && Array.isArray(coneLamps) && coneLamps.length > 0 && dimF > 0.08) {
-      let cUsed = 0;
-      for (let li = 0; li < coneLamps.length && cUsed < coneSlots.length; li++) {
-        const lp = coneLamps[li];
-        const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
-        if (dSq > 256) continue; // within 16m of SquadCam
-        const cs = coneSlots[cUsed++];
-        const groundLy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : ay;
+    const bulbSlots = this._lampBulbSlots;
+    const poolSlots = this._lampPoolSlots;
+    const maxCutoffDist = inSq ? 11.4 : 26.5;
+    const fadeStartDist = inSq ? 7.8 : 19.0;
+    let conesUsed = 0;
+    let distantStars = 0;
+    if (this._flickerSparkCooldownSec > 0) {
+      this._flickerSparkCooldownSec = Math.max(0, this._flickerSparkCooldownSec - dt);
+    }
+
+    if (Array.isArray(lamps) && lamps.length > 0) {
+      for (let li = 0; li < lamps.length; li++) {
+        const lp = lamps[li];
+        if (!lp || lp.broken) {
+          if (lp) lp._curFlicker = 0;
+          continue;
+        }
+        const dx = lp.x - refX;
+        const dz = lp.z - refZ;
+        const dist = Math.hypot(dx, dz);
+        if (dist > maxCutoffDist) {
+          lp._curFlicker = 0;
+          continue;
+        }
+        if (inSq) {
+          const alongCorridor = dx * vfxDirX + dz * vfxDirZ;
+          if (alongCorridor > 10.6) {
+            lp._curFlicker = 0;
+            continue;
+          }
+        }
+        const distFade = dist <= fadeStartDist
+          ? 1.0
+          : clamp((maxCutoffDist - dist) / Math.max(0.5, maxCutoffDist - fadeStartDist), 0, 1);
+        if (distFade <= 0.01 || conesUsed >= coneSlots.length) {
+          lp._curFlicker = 0;
+          continue;
+        }
+        if (dist > maxCutoffDist) distantStars++;
+
+        let flick = 1.0;
+        if (lp.id === this._designatedFlickerLampId) {
+          const w = Math.sin(timeSec * 13.7) * Math.sin(timeSec * 5.3 + 0.8) * Math.cos(timeSec * 2.9 + 0.4);
+          if (w < -0.28) {
+            flick = clamp(0.18 + (w + 1.0) * 0.25, 0.14, 0.45);
+            if (this._flickerSparkCooldownSec <= 0) {
+              this._flickerSparkCooldownSec = 1.65;
+              const gySp = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : 0;
+              this.vfx.spawnLampFlickerSparks(lp.x, lp.bulbY ?? lp.y, lp.z, gySp);
+              this._flickerSparksTriggered++;
+            }
+          } else {
+            flick = 0.90 + 0.10 * Math.sin(timeSec * 6.2);
+          }
+          if (flick < this._flickerMinObserved) this._flickerMinObserved = flick;
+          if (flick > this._flickerMaxObserved) this._flickerMaxObserved = flick;
+        } else {
+          flick = 0.95 + 0.05 * Math.sin(timeSec * 2.4 + li * 1.7);
+        }
+        lp._curFlicker = flick * distFade;
+
+        const groundLy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : refY;
+        const cs = coneSlots[conesUsed];
         cs.x0 = lp.x;
-        cs.y0 = groundLy + 0.06;
+        cs.y0 = groundLy + 0.05;
         cs.z0 = lp.z;
         cs.x1 = lp.x;
         cs.y1 = lp.y;
         cs.z1 = lp.z;
-        cs.width = lp.kind === 'emergency' ? 0.66 : 0.86;
-        if (lp.kind === 'emergency') {
-          cs.r = 1.0; cs.g = 0.44; cs.b = 0.16;
-        } else {
-          cs.r = 1.0; cs.g = 0.78; cs.b = 0.38;
-        }
-        const flick = lp.flicker ? (0.88 + 0.12 * Math.sin(timeSec * 4.2 + li * 2.1)) : 1.0;
-        cs.a = 0.072 * flick * dimF;
+        cs.width = 1.84;
+        cs.width1 = 0.24;
+        cs.r = 1.0; cs.g = 0.74; cs.b = 0.32;
+        cs.a = (inSq ? 0.132 : 0.095) * flick * distFade;
         this.vfx.pushPooledRibbon(cs);
+
+        const bs = bulbSlots[conesUsed];
+        bs.x = lp.x;
+        bs.y = lp.bulbY ?? lp.y;
+        bs.z = lp.z;
+        bs.size = 0.22;
+        bs.r = 1.0; bs.g = 0.82; bs.b = 0.42;
+        bs.a = 0.44 * flick * distFade;
+        this.vfx.pushPooledBillboard(bs);
+
+        const ps = poolSlots[conesUsed];
+        ps.x = lp.x;
+        ps.y = groundLy + 0.10;
+        ps.z = lp.z;
+        ps.size = 1.72;
+        ps.r = 1.0; ps.g = 0.70; ps.b = 0.28;
+        ps.a = 0.18 * flick * distFade;
+        this.vfx.pushPooledBillboard(ps);
+
+        conesUsed++;
+      }
+    }
+    this._activeLampConeCount = conesUsed;
+    this._distantLampStarsCount = distantStars;
+
+    const anchors = this._stage3Anchors;
+    const ab = this._stage3AnchorBillboards;
+    if (anchors?.burningCar) {
+      const bc = anchors.burningCar;
+      const carFl = 0.82 + 0.18 * Math.sin(timeSec * 10.4) * Math.cos(timeSec * 6.3 + 0.5);
+      for (let fi = 0; fi < 2; fi++) {
+        const slot = ab[fi];
+        slot.x = bc.x + (fi === 0 ? -0.10 : 0.12) + windVx * 0.035;
+        slot.y = bc.y + 0.30 + fi * 0.08 + Math.sin(timeSec * 12.0 + fi * 2.1) * 0.03;
+        slot.z = bc.z + (fi === 0 ? 0.04 : -0.05) + windVz * 0.035;
+        slot.size = (0.46 - fi * 0.08) * (0.92 + 0.12 * carFl);
+        slot.rot = timeSec * (fi === 0 ? 0.8 : -0.9);
+        slot.r = 1.0; slot.g = 0.48 + fi * 0.12; slot.b = 0.10;
+        slot.a = 0.76 * carFl;
+        this.vfx.pushPooledBillboard(slot);
+      }
+      for (let si = 0; si < 4; si++) {
+        const slot = ab[4 + si];
+        const cyc = (timeSec * 0.34 + si * 0.25) % 1.0;
+        slot.x = bc.x + windVx * cyc * 1.45 + Math.sin(timeSec * 1.2 + si) * 0.14;
+        slot.y = bc.y + 0.13 + cyc * 0.11;
+        slot.z = bc.z + windVz * cyc * 1.45 + Math.cos(timeSec * 1.1 + si) * 0.14;
+        slot.size = 0.42 + cyc * 0.62;
+        slot.rot = si * 1.3 + cyc * 0.8;
+        slot.r = 0.82; slot.g = 0.85; slot.b = 0.90;
+        slot.a = 0.19 * Math.sin(cyc * Math.PI);
+        this.vfx.pushPooledBillboard(slot);
+      }
+      this._carSmokeAccumSec += dt;
+      if (this._carSmokeAccumSec >= 0.48) {
+        this._carSmokeAccumSec = 0;
+        this.vfx.spawnWindAnchorPuff(
+          bc.x, bc.y + 0.38, bc.z,
+          windVx * 0.78, 0.88, windVz * 0.78,
+          0.32, 1.05, 1.45,
+          0.18, 0.17, 0.16, 0.12, 0.12, 0.13,
+          0.46, false, 0
+        );
+      }
+    }
+    if (anchors?.redFlare) {
+      const rf = anchors.redFlare;
+      const flPulse = 0.84 + 0.16 * Math.sin(timeSec * 13.5 + 1.1);
+      const core = ab[3];
+      core.x = rf.x; core.y = rf.y + 0.08; core.z = rf.z;
+      core.size = 0.34 * (0.9 + 0.15 * flPulse);
+      core.rot = timeSec * 1.5;
+      core.r = 1.0; core.g = 0.16; core.b = 0.14;
+      core.a = 0.92 * flPulse;
+      this.vfx.pushPooledBillboard(core);
+
+      const halo = ab[2];
+      halo.x = rf.x; halo.y = rf.y + 0.07; halo.z = rf.z;
+      halo.size = 0.88;
+      halo.rot = 0;
+      halo.r = 1.0; halo.g = 0.12; halo.b = 0.12;
+      halo.a = 0.28 * flPulse;
+      this.vfx.pushPooledBillboard(halo);
+
+      for (let wi = 0; wi < 3; wi++) {
+        const slot = ab[8 + wi];
+        const cyc = (timeSec * 0.48 + wi * 0.33) % 1.0;
+        slot.x = rf.x + windVx * cyc * 1.35;
+        slot.y = rf.y + 0.10 + cyc * 0.42;
+        slot.z = rf.z + windVz * cyc * 1.35;
+        slot.size = 0.18 + cyc * 0.38;
+        slot.rot = wi * 1.7 + cyc;
+        slot.r = 0.72; slot.g = 0.36; slot.b = 0.38;
+        slot.a = 0.24 * Math.sin(cyc * Math.PI);
+        this.vfx.pushPooledBillboard(slot);
+      }
+      this._flareSmokeAccumSec += dt;
+      if (this._flareSmokeAccumSec >= 0.64) {
+        this._flareSmokeAccumSec = 0;
+        this.vfx.spawnWindAnchorPuff(
+          rf.x, rf.y + 0.09, rf.z,
+          windVx * 0.92, 0.52, windVz * 0.92,
+          0.14, 0.48, 1.10,
+          0.62, 0.28, 0.30, 0.34, 0.26, 0.28,
+          0.32, false, 0
+        );
       }
     }
 
-    let activeCount = 0;
-    let ashCount = 0;
-    const stormV = clamp(this._ashStormVisual || 0, 0, 1);
-    const stormAshSpd = 1.0 + 0.95 * stormV;
-    const stormAshAlpha = 1.0 + 0.48 * stormV;
-    const slots = this._shAtmoSlots;
-    for (let i = 0; i < slots.length; i++) {
-      const s = slots[i];
-      if (s._kind === 0) {
-        // Silent Hill slow-drifting ashen flakes & fine airborne dust motes inside SquadCam corridor (0 GC!)
-        s._ox += s._spd * 0.82 * stormAshSpd * dtSec;
-        s._oz += (s._spd * 0.30 * stormAshSpd + Math.sin(timeSec * (1.15 + 0.55 * stormV) + s._phase) * (0.22 + 0.16 * stormV)) * dtSec;
-        s._oy -= (s._fineDust ? 0.068 : 0.102) * (1.0 + 0.35 * stormV) * dtSec;
-        if (s._ox > 6.75) s._ox -= 13.5;
-        if (s._oz > 6.75) s._oz -= 13.5;
-        if (s._oy < 0.28) s._oy += 4.2;
-        s.x = ax + s._ox;
-        s.y = ay + s._oy;
-        s.z = az + s._oz;
-        s.rot += (s._fineDust ? 0.45 : 0.72) * dtSec;
-        const rx = s.x - ex;
-        const rz = s.z - ez;
-        const camDist = Math.hypot(rx, s.y - ey, rz);
-        const along = rx * vfx + rz * vfz;
-        const perp = Math.abs(rx * vfz - rz * vfx);
-        const sightFade = camDist < 2.2
-          ? 0.12
-          : (along > 0 && along < 9.5 && perp < 1.25 && s.y > ay + 0.85 && s.y < ay + 2.65)
-            ? 0.48
-            : 1.0;
-        // Subtle dust-mote catchlight when drifting through an active oblique light shaft or tactical flashlight beam
-        let beamLift = 1.0;
-        for (let si = 0; si < shaftCount; si++) {
-          const sh = shaftSlots[si];
-          const dShaft = Math.hypot(s.x - (sh.x0 + sh.x1) * 0.5, s.z - (sh.z0 + sh.z1) * 0.5);
-          if (dShaft < 2.2) {
-            beamLift = 1.52;
-            break;
-          }
-        }
-        if (beamLift < 1.2 && this._flashlightActive && this._flashlightPos) {
-          const dFl = Math.hypot(s.x - this._flashlightPos[0], s.z - this._flashlightPos[2]);
-          if (dFl < 4.2) beamLift = 1.45;
-        }
-        let lampWarm = 0;
-        const sLamps = this._streetLamps;
-        if (Array.isArray(sLamps) && sLamps.length > 0) {
-          for (let li = 0; li < sLamps.length; li++) {
-            const lp = sLamps[li];
-            const dLp = Math.hypot(s.x - lp.x, s.z - lp.z);
-            if (dLp < 3.4 && s.y <= lp.y + 0.35) {
-              beamLift = Math.max(beamLift, 1.65);
-              lampWarm = lp.kind === 'emergency' ? 2 : 1;
-              break;
+    const wxPreset = this._stage3Weather || 'snow';
+    const pPool = this._stage3PrecipPool;
+    let activePrecip = 0;
+    let litSnowInCones = 0;
+    if (wxPreset === 'snow') {
+      const snowCount = 18;
+      for (let pi = 0; pi < snowCount; pi++) {
+        const p = pPool[pi];
+        p._ox += windVx * 0.58 * p._spd * dt;
+        p._oz += (windVz * 0.58 * p._spd + Math.sin(timeSec * 1.3 + p._phase) * 0.18) * dt;
+        p._oy -= (0.78 + (pi % 4) * 0.14) * dt;
+        if (p._ox > 9.0) p._ox -= 18.0;
+        if (p._ox < -9.0) p._ox += 18.0;
+        if (p._oz > 9.0) p._oz -= 18.0;
+        if (p._oz < -9.0) p._oz += 18.0;
+        if (p._oy < 0.18) p._oy += 4.1;
+        p.x = refX + p._ox;
+        p.y = refY + p._oy;
+        p.z = refZ + p._oz;
+        p.rot += 0.65 * dt;
+        p.size = 0.052 + (pi % 3) * 0.014;
+        p.quadIdx = 0;
+        p.additive = true;
+
+        let coneBoost = 0;
+        if (Array.isArray(lamps)) {
+          for (let li = 0; li < lamps.length; li++) {
+            const lp = lamps[li];
+            if (!lp || lp.broken || (lp._curFlicker || 0) <= 0.02) continue;
+            const dLp = Math.hypot(p.x - lp.x, p.z - lp.z);
+            if (dLp < 2.45 && p.y <= lp.y + 0.15) {
+              const cf = (1 - dLp / 2.45) * lp._curFlicker;
+              if (cf > coneBoost) coneBoost = cf;
             }
           }
         }
-        if (lampWarm === 2) {
-          s.r = 0.96; s.g = 0.46; s.b = 0.28;
-        } else if (lampWarm === 1) {
-          s.r = 0.98; s.g = 0.83; s.b = 0.54;
+        if (coneBoost > 0.08) {
+          litSnowInCones++;
+          p.r = 1.0; p.g = 0.92; p.b = 0.76;
+          p.a = clamp(0.24 + 0.66 * coneBoost, 0.24, 0.88);
         } else {
-          s.r = beamLift > 1.1 ? 0.90 : 0.74;
-          s.g = beamLift > 1.1 ? 0.89 : 0.75;
-          s.b = beamLift > 1.1 ? 0.84 : 0.78;
+          p.r = 0.74; p.g = 0.82; p.b = 0.94;
+          p.a = 0.095;
         }
-        s.a = Math.min(0.84, (s._fineDust ? 0.40 : 0.46) * sightFade * beamLift * stormAshAlpha * dimF);
-        this.vfx.pushPooledBillboard(s);
-        activeCount++;
-        ashCount++;
-      } else if (s._kind === 1) {
-        // Rare dull-orange embers drifting lazily across dark street
-        const cycle = (timeSec * 0.42 + s._phase) % 1.0;
-        if (cycle < 0.54) {
-          s._ox += s._spd * dtSec * 1.25;
-          s._oz += Math.cos(timeSec * 1.9 + s._phase) * 0.42 * dtSec;
-          if (s._ox > 6.5) s._ox -= 13.0;
-          if (s._oz > 6.5) s._oz -= 13.0;
-          if (s._oz < -6.5) s._oz += 13.0;
-          s.x = ax + s._ox;
-          s.y = ay + 0.58 + Math.sin((cycle / 0.54) * Math.PI) * 1.55;
-          s.z = az + s._oz;
-          s.rot += 1.9 * dtSec;
-          const env = Math.sin((cycle / 0.54) * Math.PI);
-          const camDist = Math.hypot(s.x - ex, s.y - ey, s.z - ez);
-          const rxE = s.x - ex;
-          const rzE = s.z - ez;
-          const alongE = rxE * vfx + rzE * vfz;
-          const perpE = Math.abs(rxE * vfz - rzE * vfx);
-          const emberSight = (camDist < 2.4 || (alongE > 0 && alongE < 7.0 && perpE < 0.95)) ? 0.28 : 0.86;
-          s.a = emberSight * env * dimF;
-          this.vfx.pushPooledBillboard(s);
-          activeCount++;
+        this.vfx.pushPooledBillboard(p);
+        activePrecip++;
+      }
+    } else if (wxPreset === 'ash') {
+      const ashTotal = 18;
+      for (let pi = 0; pi < ashTotal; pi++) {
+        const p = pPool[pi];
+        const isEmber = pi >= 15;
+        p._ox += windVx * (isEmber ? 0.72 : 0.48) * p._spd * dt;
+        p._oz += (windVz * (isEmber ? 0.72 : 0.48) * p._spd + Math.cos(timeSec * 1.1 + p._phase) * 0.22) * dt;
+        p._oy += (isEmber ? 0.24 : -0.22) * dt;
+        if (p._ox > 9.0) p._ox -= 18.0;
+        if (p._ox < -9.0) p._ox += 18.0;
+        if (p._oz > 9.0) p._oz -= 18.0;
+        if (p._oz < -9.0) p._oz += 18.0;
+        if (p._oy < 0.20) p._oy += 3.8;
+        if (p._oy > 4.0) p._oy -= 3.8;
+        p.x = refX + p._ox;
+        p.y = refY + p._oy;
+        p.z = refZ + p._oz;
+        p.rot += (isEmber ? 1.6 : 0.55) * dt;
+        if (isEmber) {
+          p.quadIdx = 3;
+          p.additive = true;
+          p.size = 0.058;
+          p.r = 1.0; p.g = 0.46; p.b = 0.12;
+          p.a = 0.74 * (0.65 + 0.35 * Math.sin(timeSec * 5.2 + p._phase));
+        } else {
+          p.quadIdx = 0;
+          p.additive = false;
+          p.size = 0.056 + (pi % 3) * 0.014;
+          p.r = 0.46; p.g = 0.45; p.b = 0.44;
+          p.a = 0.46;
         }
-      } else {
-        // Low ground-hugging dark-slate street mist wisps: subtle in near foreground, richer down-alley haze
-        s._ox += s._spd * dtSec;
-        if (s._ox > 7.5) s._ox -= 15.0;
-        s.x = ax + s._ox;
-        s.y = ay + s._oy + Math.sin(timeSec * 0.55 + s._phase) * 0.08;
-        s.z = az + s._oz;
-        s.rot += 0.12 * dtSec;
-        const rx = s.x - ex;
-        const rz = s.z - ez;
-        const along = rx * vfx + rz * vfz;
-        const perp = Math.abs(rx * vfz - rz * vfx);
-        const nearClear = (along > 0 && along < 9.2 && perp < 1.65) ? 0.36 : (along >= 10.0 ? 1.25 : 0.85);
-        s.a = (0.095 + 0.026 * Math.sin(timeSec * 0.8 + s._phase)) * nearClear * dimF;
-        this.vfx.pushPooledBillboard(s);
-        activeCount++;
+        this.vfx.pushPooledBillboard(p);
+        activePrecip++;
       }
     }
-    this._shAtmoActiveCount = activeCount;
-    this._shAtmoAshCount = ashCount;
+    this._stage3ActivePrecipCount = activePrecip;
+    this._stage3LitSnowInConesCount = litSnowInCones;
 
-    // Step 10/12: Fine swirling dust/ash motes strictly inside lit streetlamp cones & squad flashlight beam (boosted smoothly during Ash Squall, 0 GC!)
-    const motePool = this._lampMoteSlots;
-    const moteDim = Math.max(dimF, stormV * 0.85);
-    if (Array.isArray(motePool) && motePool.length > 0 && moteDim > 0.05) {
-      let mCursor = 0;
-      const lamps = this._streetLamps;
-      const moteWind = 1.0 + 0.85 * stormV;
-      const moteAlphaBoost = 1.0 + 0.58 * stormV;
+    const leafPool = this._stage3LeafPool;
+    let activeLeaves = 0;
+    for (let li = 0; li < leafPool.length; li++) {
+      const lf = leafPool[li];
+      const dOx = windVx * lf._spdMul * dt;
+      const dOz = (windVz * lf._spdMul + Math.sin(timeSec * 1.9 + lf._phase) * 0.25) * dt;
+      lf._ox += dOx;
+      lf._oz += dOz;
+      lf.movedDist += Math.hypot(dOx, dOz);
+      if (lf._ox > 8.0) lf._ox -= 16.0;
+      if (lf._ox < -8.0) lf._ox += 16.0;
+      if (lf._oz > 8.0) lf._oz -= 16.0;
+      if (lf._oz < -8.0) lf._oz += 16.0;
+      const wx = refX + lf._ox;
+      const wz = refZ + lf._oz;
+      const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : refY;
+      const hop = Math.abs(Math.sin(timeSec * 2.8 + lf._phase)) * 0.16;
+      const wy = gY + 0.036 + hop;
+      lf.yaw += (2.4 + (li % 3) * 0.7) * gust * dt;
+      lf.pitch = Math.sin(timeSec * 4.2 + lf._phase) * 0.55;
+
+      let lampLift = 1.0;
       if (Array.isArray(lamps)) {
-        for (let li = 0; li < lamps.length && mCursor <= motePool.length - 3; li++) {
-          const lp = lamps[li];
-          const dSq = (lp.x - ax) * (lp.x - ax) + (lp.z - az) * (lp.z - az);
-          if (dSq > 256) continue; // within 16m of SquadCam
-          const isEmerg = lp.kind === 'emergency';
-          for (let k = 0; k < 3 && mCursor < motePool.length - 4; k++) {
-            const ms = motePool[mCursor++];
-            const ph = timeSec * (0.65 + k * 0.22) * moteWind + li * 1.9 + k * 2.1;
-            const rad = 0.26 + ((k * 0.37 + Math.sin(ph * 0.7) * 0.14) % 0.85);
-            const drop = ((timeSec * 0.18 * moteWind + k * 0.33 + li * 0.19) % 1.0);
-            ms.x = lp.x + Math.cos(ph) * rad + stormV * Math.sin(timeSec * 1.6 + k) * 0.16;
-            ms.y = Math.max(ay + 0.24, lp.y - 0.12 - drop * 1.85);
-            ms.z = lp.z + Math.sin(ph) * rad;
-            ms.rot = ph;
-            ms.r = isEmerg ? 1.0 : 1.0;
-            ms.g = isEmerg ? 0.44 : 0.82;
-            ms.b = isEmerg ? 0.22 : 0.46;
-            const env = Math.sin(drop * Math.PI);
-            ms.a = Math.min(0.82, (ms.additive ? 0.56 : 0.34) * moteAlphaBoost * env * moteDim);
-            this.vfx.pushPooledBillboard(ms);
+        for (let k = 0; k < lamps.length; k++) {
+          const lp = lamps[k];
+          if (!lp || lp.broken || (lp._curFlicker || 0) <= 0.02) continue;
+          if (Math.hypot(wx - lp.x, wz - lp.z) < 2.2) {
+            lampLift = 1.0 + 0.65 * lp._curFlicker;
+            break;
           }
         }
       }
-      // Remaining 4 pooled slots dance softly inside the squad's tactical flashlight cone!
-      if (this._flashlightActive && this._flashlightPos) {
-        const flx = this._flashlightPos[0];
-        const fly = this._flashlightPos[1];
-        const flz = this._flashlightPos[2];
-        for (let fk = 0; fk < 4 && mCursor < motePool.length; fk++) {
-          const ms = motePool[mCursor++];
-          const ph = timeSec * (0.95 + fk * 0.28) + fk * 1.7;
-          ms.x = flx + Math.cos(ph) * (0.55 + fk * 0.26);
-          ms.y = Math.max(ay + 0.35, fly + 0.45 + Math.sin(ph * 0.8) * 0.55);
-          ms.z = flz + Math.sin(ph * 1.1) * (0.55 + fk * 0.26);
-          ms.rot = ph;
-          ms.r = 0.94; ms.g = 0.92; ms.b = 0.84;
-          ms.a = (ms.additive ? 0.42 : 0.28) * dimF;
-          this.vfx.pushPooledBillboard(ms);
-        }
-      }
+      this.vfx.queueFlatWindLeaf(
+        wx, wy, wz,
+        lf.halfL, lf.halfW,
+        lf.yaw, lf.pitch,
+        Math.min(1, lf.baseR * lampLift),
+        Math.min(1, lf.baseG * lampLift),
+        Math.min(1, lf.baseB * (lampLift > 1.05 ? lampLift * 0.85 : 1.0)),
+        0.88
+      );
+      activeLeaves++;
     }
+    this._stage3ActiveLeafCount = activeLeaves;
   }
 
   spawnStructureCollapse3D(gx, gy, isBridge = false) {
@@ -6039,6 +6444,24 @@ export class Renderer3D {
     }
     this._lastDangerConeCount = 0;
     this._lastDangerConeMode = 'idle';
+    if (this._knockedOutLampIds) this._knockedOutLampIds.clear();
+    if (Array.isArray(this._streetLamps)) {
+      for (let li = 0; li < this._streetLamps.length; li++) {
+        this._streetLamps[li].broken = false;
+      }
+    }
+    this._stage3Weather = 'snow';
+    this._smoothedLight = null;
+    this._staticCratersSeededSig = '';
+    this._flickerMinObserved = 1.0;
+    this._flickerMaxObserved = 1.0;
+    this._flickerSparksTriggered = 0;
+    this._activeLampConeCount = 0;
+    this._distantLampStarsCount = 0;
+    this._snowRimDrawnThisFrame = false;
+    for (let li = 0; li < (this._stage3LeafPool?.length || 0); li++) {
+      this._stage3LeafPool[li].movedDist = 0;
+    }
     this._lastHqSalvoMeta = null;
     soundEngine.stopTransientSfx?.();
     if (this._wreckSeenAtMs) this._wreckSeenAtMs.clear();
@@ -8987,14 +9410,61 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
+    this._stage3Anchors = stage3Anchors || null;
+    if (this._streetLamps.length > 0) {
+      const mapCx = (state.width || 14) * TILE_WORLD_SIZE * 0.5;
+      const mapCz = (state.height || 12) * TILE_WORLD_SIZE * 0.58;
+      let bestFlicker = null;
+      let bestDist = Infinity;
+      for (let li = 0; li < this._streetLamps.length; li++) {
+        const lp = this._streetLamps[li];
+        lp.broken = Boolean(this._knockedOutLampIds?.has?.(lp.id));
+        lp.designatedFlicker = false;
+        if (!lp.broken) {
+          const d = Math.hypot(lp.x - mapCx, lp.z - mapCz);
+          if (d < bestDist) {
+            bestDist = d;
+            bestFlicker = lp;
+          }
+        }
+      }
+      if (bestFlicker) {
+        bestFlicker.designatedFlicker = true;
+        this._designatedFlickerLampId = bestFlicker.id;
+      } else {
+        this._designatedFlickerLampId = -1;
+      }
+    } else {
+      this._designatedFlickerLampId = -1;
+    }
+    if (
+      this.vfx &&
+      this._staticCratersSeededSig !== sig &&
+      state.scenarioId !== 'free_battle' &&
+      Array.isArray(stage3Anchors?.staticCraters) &&
+      stage3Anchors.staticCraters.length > 0
+    ) {
+      this._staticCratersSeededSig = sig;
+      for (let ci = 0; ci < stage3Anchors.staticCraters.length; ci++) {
+        const sc = stage3Anchors.staticCraters[ci];
+        this.vfx.addGroundScorch(sc.x, sc.y, sc.z, 1.18, {
+          crater: true,
+          heavy: false,
+          onRoad: Boolean(sc.onRoad),
+          staticPreBattle: true
+        });
+      }
+    }
     this._danglingCables = Array.isArray(danglingCables) ? danglingCables : [];
     this._fireAnchors = fireAnchors || [];
     this._vehicleObstacles = Array.isArray(vehicleObstacles) ? vehicleObstacles : [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
+    if (snowRim && snowRim.length > 0) this.cache.upload('terrain:snowRim', snowRim);
+    else this.cache.deleteKey('terrain:snowRim');
     if (water.length > 0) this.cache.upload('terrain:water', water);
     else this.cache.deleteKey('terrain:water');
     if (foliage && foliage.length > 0) this.cache.upload('terrain:foliage', foliage);
@@ -11054,7 +11524,8 @@ export class Renderer3D {
       state.timeOfDay || 'day',
       state.weather || 'clear',
       state.scenarioId || '',
-      Boolean(uiState?.isPanorama)
+      Boolean(uiState?.isPanorama),
+      this._stage3Weather || 'snow'
     );
     // Smooth continuous Time-of-Day lighting blend across turns (dawn -> day -> dusk -> night)
     const baseLight = this._blendLighting(targetLight, dtMs);
@@ -13714,6 +14185,16 @@ export class Renderer3D {
       this._bindPbrAttribs(P, solidTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
     }
+    const snowRimTerrain = this.cache._map.get('terrain:snowRim');
+    if ((this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, snowRimTerrain);
+      gl.drawArrays(gl.TRIANGLES, 0, snowRimTerrain.count);
+      this._snowRimDrawnThisFrame = true;
+    } else {
+      this._snowRimDrawnThisFrame = false;
+    }
 
     // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal, Furnished Cutaway Interior & Spotted-Enemy Window Illumination (0 GC, 0 new shaders!)
     const squadObsForWin = (isSquadCamCutActive && this._squadCam?.unitId != null)
@@ -14905,7 +15386,7 @@ export class Renderer3D {
       if (lastBlastDur > 0) this._lastDynLightMeta.lastBlastLightDurationMs = lastBlastDur;
       if (activeBlastLights > 0) this._lastDynLightMeta.totalBlastFrames++;
     }
-    // Priority 1: Live battlefield explosions & cannon muzzle flashes (blazing dynamic light!)
+    // Priority 1: Live battlefield explosions & cannon muzzle flashes (Tier 1 combat priority!)
     for (let i = 0; i < this._fx3d.length && count < 4; i++) {
       const fx = this._fx3d[i];
       if (fx.elapsed < 0) continue;
@@ -14929,7 +15410,48 @@ export class Renderer3D {
         }
       }
     }
-    // Priority 1.5: Squad Tactical Flashlight in SquadCam (cool directed beam pool 2-3 tiles ahead, 0 new shaders, 0 GC!)
+
+    // Priority 2 (Stage 3 Ambient Color Anchors): Burning Car, Red Roadside Flare & Nearest Working Streetlamp!
+    // Automatically yield slots during Tier 1 0.155s combat blast flashes and smoothly resume once flash decays!
+    const anchors = this._stage3Anchors;
+    if (count < 4 && anchors?.burningCar) {
+      const bc = anchors.burningCar;
+      const carFl = 0.82 + 0.18 * Math.sin(timeSec * 8.6) * Math.cos(timeSec * 5.1 + 0.6);
+      pushLight(bc.x, bc.y + 0.62, bc.z, 7.2, 1.34 * carFl, 0.56 * carFl, 0.14 * carFl);
+    }
+    if (count < 4 && anchors?.redFlare) {
+      const rf = anchors.redFlare;
+      const flPulse = 0.85 + 0.15 * Math.sin(timeSec * 12.4 + 1.1);
+      pushLight(rf.x, rf.y + 0.36, rf.z, 5.8, 1.38 * flPulse, 0.16 * flPulse, 0.14 * flPulse);
+    }
+    const lamps = this._streetLamps;
+    let emLights = 0;
+    if (count < 4 && Array.isArray(lamps) && lamps.length > 0) {
+      const refLx = inSqLights ? (this.camera?.eyePos?.[0] ?? 0) : (this.camera?.targetX ?? 14);
+      const refLz = inSqLights ? (this.camera?.eyePos?.[2] ?? 0) : (this.camera?.targetZ ?? 12);
+      const maxLpDist = inSqLights ? 14.5 : 28.0;
+      let bestIdx = -1;
+      let bestD = maxLpDist;
+      for (let li = 0; li < lamps.length; li++) {
+        const lp = lamps[li];
+        if (!lp || lp.broken) continue;
+        const d = Math.hypot(lp.x - refLx, lp.z - refLz);
+        if (d < bestD) {
+          bestD = d;
+          bestIdx = li;
+        }
+      }
+      if (bestIdx >= 0) {
+        const lp = lamps[bestIdx];
+        const flk = Number.isFinite(lp._curFlicker) ? lp._curFlicker : 0.92;
+        if (flk > 0.02) {
+          pushLight(lp.x, lp.y - 0.12, lp.z, 7.4, 1.12 * flk, 0.75 * flk, 0.30 * flk);
+          emLights++;
+        }
+      }
+    }
+
+    // Priority 2.5 (Remaining free slot if no combat flash is active): Squad Tactical Flashlight in SquadCam
     this._flashlightActive = false;
     this._flashlightSlotIdx = -1;
     this._flashlightRadius = 0;
@@ -14955,126 +15477,22 @@ export class Renderer3D {
         const flX = upos[0] + fx * 3.15;
         const flY = upos[1] + 1.05;
         const flZ = upos[2] + fz * 3.15;
-        const flRad = 8.4;
+        const flRad = 7.8;
         const cf = clamp(this._canyonFactor || 0, 0, 1);
-        const flInten = (1.28 + 0.22 * cf) * dimF;
+        const flInten = (1.08 + 0.18 * cf) * dimF;
         this._flashlightActive = true;
         this._flashlightSlotIdx = count;
         this._flashlightRadius = flRad;
         this._flashlightPos[0] = flX;
         this._flashlightPos[1] = flY;
         this._flashlightPos[2] = flZ;
-        pushLight(flX, flY, flZ, flRad, 1.08 * flInten, 1.20 * flInten, 1.42 * flInten);
+        pushLight(flX, flY, flZ, flRad, 0.98 * flInten, 1.12 * flInten, 1.34 * flInten);
       }
     }
-    // Illumination flare lights removed from /demo/
-    this._activeFlareLightCount = 0;
-    // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
-    for (let i = 0; i < this._fireAnchors.length && count < 4; i++) {
-      const fa = this._fireAnchors[i];
-      if (fa.intensity < 0.4) continue;
-      if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y, fa.z, 6.0)) continue;
-      const flick = 0.78 + 0.22 * Math.sin(timeSec * 9.5 + i * 2.7) * Math.cos(timeSec * 6.1 + i);
-      const inten = fa.intensity * flick;
-      pushLight(fa.x, fa.y, fa.z, 6.2, 1.15 * inten, 0.48 * inten, 0.12 * inten);
-    }
-    // Priority 2.5: Active enemy shooter flash + sodium streetlamps in dark SquadCam alleys (ZERO red/yellow window bounce!)
-    let emLights = 0;
-    if (inSqLights && count < 4) {
-      const ex = this.camera?.eyePos?.[0] ?? 0;
-      const ez = this.camera?.eyePos?.[2] ?? 0;
-      // 2.5a-bis. Active 1.0-1.5s enemy shooter flash bounce light inside existing 4-slot budget!
-      if (Array.isArray(this._enemyShotBeacons) && count < 4) {
-        for (let sbi = 0; sbi < this._enemyShotBeacons.length && count < 4; sbi++) {
-          const sb = this._enemyShotBeacons[sbi];
-          if (!sb || !sb.active) continue;
-          const sp = clamp(sb.elapsed / Math.max(1, sb.duration), 0, 1);
-          const inten = (1.0 - sp) * 0.95;
-          if (inten > 0.05) {
-            pushLight(sb.wx, sb.wy, sb.wz, 6.2, 1.15 * inten, 0.28 * inten, 0.14 * inten);
-          }
-        }
-      }
-      // 2.5b. Dark Zone glowing sodium streetlamps & amber emergency street fixtures (nearest 1-2 in frustum within 4-slot budget, 0 GC!)
-      const lamps = this._streetLamps;
-      if (Array.isArray(lamps) && lamps.length > 0 && count < 4) {
-        let bestL0 = -1, bestD0 = 16.5;
-        let bestL1 = -1, bestD1 = 16.5;
-        for (let li = 0; li < lamps.length; li++) {
-          const lp = lamps[li];
-          const d = Math.hypot(lp.x - ex, lp.z - ez);
-          if (d >= bestD1) continue;
-          if (!frustumIntersectsSphere(this.camera.frustum, lp.x, lp.y, lp.z, 6.8)) continue;
-          if (d < bestD0) {
-            bestD1 = bestD0; bestL1 = bestL0;
-            bestD0 = d; bestL0 = li;
-          } else {
-            bestD1 = d; bestL1 = li;
-          }
-        }
-        const pickLamp = (idx) => {
-          if (idx < 0 || count >= 4 || emLights >= 2) return;
-          const lp = lamps[idx];
-          const sput = lp.flicker ? (Math.sin(timeSec * 13.7 + idx * 2.9) * Math.sin(timeSec * 4.3 + idx * 1.7)) : 0;
-          const flick = (lp.flicker && sput < -0.66) ? 0.42 : (0.86 + 0.14 * Math.sin(timeSec * 3.8 + idx * 2.1));
-          const isEm = lp.kind === 'emergency';
-          const isBarrel = lp.kind === 'barrel';
-          const inten = (isBarrel ? 0.62 : (isEm ? 0.48 : 0.56)) * flick * dimF;
-          if (isBarrel) {
-            pushLight(lp.x, lp.y, lp.z, 6.4, 1.18 * inten, 0.54 * inten, 0.16 * inten);
-          } else if (isEm) {
-            pushLight(lp.x, lp.y, lp.z, 6.8, 1.06 * inten, 0.42 * inten, 0.14 * inten);
-          } else {
-            pushLight(lp.x, lp.y, lp.z, 7.6, 1.12 * inten, 0.72 * inten, 0.28 * inten);
-          }
-          emLights++;
-        };
-        pickLamp(bestL0);
-        pickLamp(bestL1);
-      }
-      // First check dim window/emergency anchors from _fireAnchors
-      for (let i = 0; i < this._fireAnchors.length && count < 4 && emLights < 2; i++) {
-        const fa = this._fireAnchors[i];
-        if (!fa || fa.intensity >= 0.4) continue;
-        if (Math.hypot(fa.x - ex, fa.z - ez) > 15.0) continue;
-        if (!frustumIntersectsSphere(this.camera.frustum, fa.x, fa.y, fa.z, 5.2)) continue;
-        // Realistic failing-bulb / smoldering emergency sputter without strobing
-        const sputter = Math.sin(timeSec * 14.3 + i * 3.1) * Math.sin(timeSec * 4.7 + i * 1.9);
-        const flick = sputter < -0.58 ? 0.34 : (0.74 + 0.26 * Math.sin(timeSec * 5.2 + i * 2.3));
-        const inten = (0.34 + 0.08 * (i % 2)) * flick * dimF;
-        pushLight(fa.x, fa.y, fa.z, 5.2, 0.92 * inten, 0.44 * inten, 0.15 * inten);
-        emLights++;
-      }
-      // Fallback: if no low-intensity anchor is in range, pick 1 nearby alley building facade window at 2nd-floor height
-      if (emLights === 0 && count < 4 && Array.isArray(this._buildings)) {
-        for (let bi = 0; bi < this._buildings.length && count < 4 && emLights < 1; bi++) {
-          const b = this._buildings[bi];
-          if (!b || ((b.gx * 5 + b.gy * 7) % 3 !== 0)) continue;
-          const dist = Math.hypot(b.wx - ex, b.wz - ez);
-          if (dist < 2.2 || dist > 13.5) continue;
-          const ly = b.wy + Math.min(2.65, (b.fullHeight || 3.4) * 0.48);
-          if (!frustumIntersectsSphere(this.camera.frustum, b.wx, ly, b.wz, 4.8)) continue;
-          const sputter = Math.sin(timeSec * 13.1 + bi * 2.7) * Math.sin(timeSec * 3.9 + bi);
-          const flick = sputter < -0.62 ? 0.30 : (0.76 + 0.24 * Math.sin(timeSec * 4.8 + bi * 1.7));
-          const inten = 0.34 * flick * dimF;
-          pushLight(b.wx, ly, b.wz, 5.0, 0.88 * inten, 0.46 * inten, 0.16 * inten);
-          emLights++;
-        }
-      }
-    }
+    this._activeFlareLightCount = anchors?.redFlare ? 1 : 0;
     this._emergencyLightActiveCount = emLights;
-    // Priority 3: Smoldering battlefield craters casting warm orange bounce glow onto nearby dark canyon plinths (0 GC!)
-    const scorches = this.vfx?._scorchMarks;
-    if (Array.isArray(scorches) && count < 4) {
-      for (let i = scorches.length - 1; i >= 0 && count < 4; i--) {
-        const sc = scorches[i];
-        if (!sc || (sc.emberLifeSec || 0) <= 0.05) continue;
-        if (!frustumIntersectsSphere(this.camera.frustum, sc.x, sc.y + 0.35, sc.z, 5.5)) continue;
-        const lifeFrac = clamp((sc.emberLifeSec || 0) / Math.max(1, sc.emberMaxLifeSec || 35), 0.18, 1.0);
-        const flick = 0.76 + 0.24 * Math.sin(timeSec * 7.8 + i * 2.3) * Math.cos(timeSec * 4.9 + i * 1.4);
-        const inten = 0.78 * lifeFrac * flick;
-        pushLight(sc.x, sc.y + 0.35, sc.z, 5.2, 1.25 * inten, 0.44 * inten, 0.10 * inten);
-      }
+    if (this._lastDynLightMeta) {
+      this._lastDynLightMeta.activeLightCount = count;
     }
     while (count < 4) {
       pushLight(0, 0, 0, 0, 0, 0, 0);
@@ -15796,6 +16214,9 @@ export class Renderer3D {
             });
             if (fx.shotImpulseKind) {
               this.triggerShotCameraImpulse(fx.shotImpulseKind);
+            }
+            if ((fx.yLift || 0) < 0.8 && fxScale >= 1.0) {
+              this.knockoutNearestStreetLamp(cx, cz, 5.2, groundY);
             }
           } else {
             this.vfx.spawnCollapse(cx, groundY, cz, Boolean(fx.isBridge), { onRoad });

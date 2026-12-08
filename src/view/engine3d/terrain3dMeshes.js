@@ -403,22 +403,25 @@ function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY, lampOpts 
     });
     // Angled cobra-head luminaire hood
     mb.addBeveledBox(lx, armY + 0.04, lz, alongX ? 0.12 : 0.22, 0.055, alongX ? 0.22 : 0.12, [0.16, 0.17, 0.19], 0.012, { spec: 0.28 });
-    const isEmergency = Boolean(lampOpts.emergency);
-    const bulbCol = isEmergency ? [1.0, 0.36, 0.12] : [1.0, 0.74, 0.32];
-    if (lampOpts.lit) {
-      // Self-emissive sodium/amber globe picked up by PBR_FRAG lampGlow (spec >= 0.92, heat >= 0.995)
-      mb.addSmoothEllipsoid(lx, armY - 0.01, lz, 0.072, 0.046, 0.072, bulbCol, { rings: 4, segs: 8, spec: 0.94, heat: 0.995 });
-      if (Array.isArray(lampOpts.streetLamps)) {
-        lampOpts.streetLamps.push({
-          x: lx,
-          y: armY - 0.06,
-          z: lz,
-          kind: isEmergency ? 'emergency' : 'sodium',
-          flicker: Boolean(lampOpts.flicker)
-        });
-      }
-    } else {
-      mb.addSmoothEllipsoid(lx, armY - 0.01, lz, 0.065, 0.040, 0.065, [0.18, 0.19, 0.20], { rings: 4, segs: 6, spec: 0.34, heat: 0.06 });
+    // Stage 3: Bake physical lens as matte dark glass (heat=0.06 -> ZERO distant baked "star" dots piercing corridor mist!);
+    // dynamic distance-culled bulb halo & downward amber cone are rendered in renderer3d for non-broken lamps only!
+    mb.addSmoothEllipsoid(lx, armY - 0.01, lz, 0.068, 0.042, 0.068, [0.24, 0.23, 0.22], { rings: 4, segs: 6, spec: 0.32, heat: 0.06 });
+    if (lampOpts.lit && Array.isArray(lampOpts.streetLamps)) {
+      lampOpts.streetLamps.push({
+        id: lampOpts.streetLamps.length,
+        gx: Number.isFinite(lampOpts.gx) ? lampOpts.gx : Math.floor(px / TILE_WORLD_SIZE),
+        gy: Number.isFinite(lampOpts.gy) ? lampOpts.gy : Math.floor(pz / TILE_WORLD_SIZE),
+        x: lx,
+        y: armY - 0.06,
+        bulbY: armY - 0.015,
+        z: lz,
+        poleX: px,
+        poleZ: pz,
+        kind: 'sodium',
+        flicker: Boolean(lampOpts.flicker),
+        designatedFlicker: false,
+        broken: false
+      });
     }
   }
 
@@ -533,7 +536,7 @@ function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint,
 
 // ── Detailed Soviet/Frontline Multi-Story Buildings (Deep Recessed Windows, Concrete Panels & Soot) ──
 
-function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0) {
+function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0, warmWindowCtx = null) {
   const snow = weather === 'winter_frost';
   const deepDarkRoom = [0.025, 0.030, 0.038];
   const coldGlass = [0.06, 0.085, 0.11];
@@ -565,11 +568,31 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         const ox = -w * 0.40 + stepX * (c + 0.5);
         const hash = fl * 7 + c * 13 + fireSeed;
         const isBroken = isDamaged ? (hash % 3 === 0) : (hash % 5 === 0);
-        const wCol = isBroken ? deepDarkRoom : coldGlass;
-        const heat = 0.08;
+        // Stage 3: 2–3 dim muted warm-amber upper-floor apartment windows (no bright neon, heat=0.38 below bloom threshold!)
+        const wantDimWarmWin = Boolean(
+          warmWindowCtx &&
+          !isBroken &&
+          fl >= 2 &&
+          warmWindowCtx.list.length < warmWindowCtx.max &&
+          !warmWindowCtx.usedOnThisBldg &&
+          ((warmWindowCtx.gx * 5 + warmWindowCtx.gy * 11 + fl * 3 + c) % 7 === 0)
+        );
+        const wCol = wantDimWarmWin ? [0.46, 0.32, 0.16] : (isBroken ? deepDarkRoom : coldGlass);
+        const heat = wantDimWarmWin ? 0.36 : 0.08;
         const ww = stepX * 0.58;
         const wh = stepY * 0.50;
         const isEnemyGlowBay = Boolean(winGlowMb && fl <= 2 && ((fl * 3 + c + fireSeed) % 3 !== 2));
+        if (wantDimWarmWin) {
+          warmWindowCtx.usedOnThisBldg = true;
+          warmWindowCtx.list.push({
+            gx: warmWindowCtx.gx,
+            gy: warmWindowCtx.gy,
+            x: warmWindowCtx.worldCx + ox,
+            y: warmWindowCtx.worldBaseY + wy,
+            z: warmWindowCtx.worldCz + (d * 0.5 + 0.036),
+            floor: fl
+          });
+        }
 
         for (const side of [1, -1]) {
           // Strict >= 0.036 m Z-separation from base wall plane to eliminate facade Z-fighting at all camera distances!
@@ -1898,6 +1921,15 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const streetLamps = [];
   const danglingCables = [];
   const vehicleObstacles = [];
+  const snowRim = new MeshBuilder3D();
+  const warmUpperWindows = [];
+  const stage3RoadCandidates = [];
+  let stage3BurningCar = null;
+  const occupiedSpawnKeys = new Set(
+    (Array.isArray(state.units) ? state.units : [])
+      .filter((u) => u && u.alive)
+      .map((u) => `${u.x},${u.y}`)
+  );
 
   for (let gy = 0; gy < H; gy++) {
     for (let gx = 0; gx < W; gx++) {
@@ -2093,28 +2125,35 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isType(gx + 1, gy, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy - 1, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
-        const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.23, 0.21, 0.17];
-        const edgeMarkCol = [0.56, 0.58, 0.56];
+        const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17];
+        // Stage 3: Calmed central asphalt & weathered road markings/zebra contrast + compressed road Y-stack (0.008..0.037)
+        // so green movement cells & dark soldier silhouettes read cleanly and scorches at yOffset <= 0.048m never float!
+        const calmAsphaltCol = [pal.road[0] * 0.90, pal.road[1] * 0.92, pal.road[2] * 0.94];
+        const edgeMarkCol = [0.31, 0.33, 0.34];
+        const frostRimCol = [0.51, 0.55, 0.60];
+        const frostJitter = (((gx * 19 + gy * 31) % 5) - 2) * 0.012;
+        const frostHalfW = 0.072 + ((gx * 7 + gy * 13) % 3) * 0.012;
 
         if (horiz || !vert) {
-          // Crushed gravel & mud transition shoulder beneath asphalt (delta Y >= 0.036 between base -> asphalt -> markings!)
-          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.014, shoulderCol, 0.09);
-          // Two conforming asphalt halves meeting smoothly across tile edges & gentle hills!
-          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.050, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.050, pal.road, 0.30);
-          // Worn white shoulder edge stripes (+0.036 above asphalt to eliminate distant Z-fighting!)
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.026, sampleGroundY, 0.086, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.026, sampleGroundY, 0.086, edgeMarkCol, 0.25);
-          // Deep muddy wheel ruts with glossy rainwater reflection streak inside each track!
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.105, sampleGroundY, 0.088, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.105, sampleGroundY, 0.088, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.042, sampleGroundY, 0.092, [0.10, 0.13, 0.16], 0.68);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.042, sampleGroundY, 0.092, [0.10, 0.13, 0.16], 0.68);
-          // Weathered centerline dash
+          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.008, shoulderCol, 0.08);
+          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx - 0.38, cz, cx + 0.38, cz, 0.036, sampleGroundY, 0.090, [0.58, 0.52, 0.30], 0.26);
+            addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.032, sampleGroundY, 0.035, [0.34, 0.32, 0.22], 0.15);
+            // Matte snow/frost rim along outer sidewalks/curbs ONLY (central roadway stays dark!)
+            if (!isType(gx, gy - 1, ['road', 'bridge'])) {
+              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz - (0.91 + frostJitter), cx + hs * 0.95, cz - (0.91 - frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
+            }
+            if (!isType(gx, gy + 1, ['road', 'bridge'])) {
+              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz + (0.91 - frostJitter), cx + hs * 0.95, cz + (0.91 + frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
+            }
           }
-          // Metal highway guardrails along open/bridge-approach straightaways
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 0))) {
             addRoadGuardrail3D(solid, cx - 0.86, cz - 0.78, cx + 0.86, cz - 0.78, sampleGroundY);
             if (nearBridge) {
@@ -2123,18 +2162,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
         if (vert) {
-          const vertAsphY = isIntersection ? 0.056 : 0.050;
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.018, shoulderCol, 0.09);
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, pal.road, 0.30);
-          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.026, sampleGroundY, vertAsphY + 0.036, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.026, sampleGroundY, vertAsphY + 0.036, edgeMarkCol, 0.25);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.105, sampleGroundY, vertAsphY + 0.038, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.105, sampleGroundY, vertAsphY + 0.038, [0.11, 0.095, 0.08], 0.38);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.042, sampleGroundY, vertAsphY + 0.042, [0.10, 0.13, 0.16], 0.68);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.042, sampleGroundY, vertAsphY + 0.042, [0.10, 0.13, 0.16], 0.68);
+          const vertAsphY = isIntersection ? 0.021 : 0.018;
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.010, shoulderCol, 0.08);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx, cz - 0.38, cx, cz + 0.38, 0.036, sampleGroundY, vertAsphY + 0.040, [0.58, 0.52, 0.30], 0.26);
+            addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.032, sampleGroundY, vertAsphY + 0.017, [0.34, 0.32, 0.22], 0.15);
+            if (!isType(gx - 1, gy, ['road', 'bridge'])) {
+              addConformingRoadQuad(snowRim, cx - (0.91 + frostJitter), cz - hs * 0.95, cx - (0.91 - frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
+            }
+            if (!isType(gx + 1, gy, ['road', 'bridge'])) {
+              addConformingRoadQuad(snowRim, cx + (0.91 - frostJitter), cz - hs * 0.95, cx + (0.91 + frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
+            }
           }
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 1))) {
             addRoadGuardrail3D(solid, cx + 0.78, cz - 0.86, cx + 0.78, cz + 0.86, sampleGroundY);
@@ -2150,20 +2195,20 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const isShelledLane = !isTramVert && !isTramHoriz && ((vert && (gx % 6 === 5)) || (horiz && (gy % 6 === 2)));
 
         if (isTramVert) {
-          addTramwayRails3D(solid, cx, cz, hs, false, sampleGroundY, 0.050);
+          addTramwayRails3D(solid, cx, cz, hs, false, sampleGroundY, 0.022);
           tramRailTiles++;
         } else if (isTramHoriz) {
-          addTramwayRails3D(solid, cx, cz, hs, true, sampleGroundY, 0.050);
+          addTramwayRails3D(solid, cx, cz, hs, true, sampleGroundY, 0.022);
           tramRailTiles++;
         }
 
-        // Urban crosswalk zebra stripes cleanly elevated (>= +0.038 above asphalt!) at intersections / city blocks
+        // Muted weathered urban crosswalk zebra stripes (subdued contrast so green move tiles & dark soldier silhouettes read cleanly!)
         if (nearUrban && (isIntersection || (gx + gy) % 4 === 0)) {
           for (let s = -0.36; s <= 0.37; s += 0.18) {
             if (vert) {
-              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.045, sampleGroundY, 0.096, [0.58, 0.59, 0.57], 0.24);
+              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.042, sampleGroundY, 0.037, [0.30, 0.31, 0.32], 0.14);
             } else {
-              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.045, sampleGroundY, 0.096, [0.58, 0.59, 0.57], 0.24);
+              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.042, sampleGroundY, 0.037, [0.30, 0.31, 0.32], 0.14);
             }
           }
         }
@@ -2192,7 +2237,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         // asphalt 0.050/0.056 < cracks 0.064/0.068 < oldMortarPit 0.071 < armorTracks 0.076 < puddles 0.082(top 0.085) < markings/ruts 0.086..0.096
         const crackHash = (gx * 19 + gy * 31 + rngBase) >>> 0;
         if (crackHash % 3 !== 0) {
-          solid.addGroundCracks3D(cx, cz, sampleGroundY, isIntersection ? 0.068 : 0.064, crackHash, 0.72, false);
+          solid.addGroundCracks3D(cx, cz, sampleGroundY, isIntersection ? 0.026 : 0.024, crackHash, 0.72, false);
         }
 
         // Baked tank & heavy BTR turning tracks across intersections & off-road shoulder turnouts (0 Z-fighting!)
@@ -2202,41 +2247,41 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             solid,
             cx - hs * 0.78, cz + turnDir * 0.14,
             cx + turnDir * 0.14, cz + turnDir * hs * 0.78,
-            sampleGroundY, 0.076, 0.32, 0.084, true, true
+            sampleGroundY, 0.028, 0.32, 0.084, true, true
           );
           if ((crackHash % 3) === 0) {
             addArmorTrackPair3D(
               solid,
               cx + hs * 0.74, cz - turnDir * 0.16,
               cx - turnDir * 0.16, cz - turnDir * hs * 0.74,
-              sampleGroundY, 0.076, 0.27, 0.072, false, true
+              sampleGroundY, 0.028, 0.27, 0.072, false, true
             );
           }
         } else {
           // Off-asphalt shoulder & courtyard turnout tracks where road meets open ground/ruins
           if (horiz && !vert) {
             if (isType(gx, gy - 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
-              addArmorTrackPair3D(solid, cx - 0.56, cz - 0.22, cx + 0.32, cz - hs * 0.96, sampleGroundY, 0.076, 0.31, 0.084, true, false);
+              addArmorTrackPair3D(solid, cx - 0.56, cz - 0.22, cx + 0.32, cz - hs * 0.96, sampleGroundY, 0.028, 0.31, 0.084, true, false);
             } else if (isType(gx, gy + 1, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
-              addArmorTrackPair3D(solid, cx - 0.42, cz + 0.22, cx + 0.44, cz + hs * 0.96, sampleGroundY, 0.076, 0.28, 0.076, false, false);
+              addArmorTrackPair3D(solid, cx - 0.42, cz + 0.22, cx + 0.44, cz + hs * 0.96, sampleGroundY, 0.028, 0.28, 0.076, false, false);
             }
           } else if (vert && !horiz) {
             if (isType(gx - 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 0)) {
-              addArmorTrackPair3D(solid, cx - 0.22, cz - 0.54, cx - hs * 0.96, cz + 0.34, sampleGroundY, 0.076, 0.31, 0.084, true, false);
+              addArmorTrackPair3D(solid, cx - 0.22, cz - 0.54, cx - hs * 0.96, cz + 0.34, sampleGroundY, 0.028, 0.31, 0.084, true, false);
             } else if (isType(gx + 1, gy, ['grass', 'ruins', 'trench']) && (crackHash % 3 === 1)) {
-              addArmorTrackPair3D(solid, cx + 0.22, cz - 0.44, cx + hs * 0.96, cz + 0.44, sampleGroundY, 0.076, 0.28, 0.076, false, false);
+              addArmorTrackPair3D(solid, cx + 0.22, cz - 0.44, cx + hs * 0.96, cz + 0.44, sampleGroundY, 0.028, 0.28, 0.076, false, false);
             } else if (crackHash % 4 === 2) {
-              addArmorTrackPair3D(solid, cx + 0.04, cz - hs * 0.88, cx - 0.04, cz + hs * 0.88, sampleGroundY, 0.076, 0.32, 0.084, true, true);
+              addArmorTrackPair3D(solid, cx + 0.04, cz - hs * 0.88, cx - 0.04, cz + hs * 0.88, sampleGroundY, 0.028, 0.32, 0.084, true, true);
             }
           }
           if (horiz && !vert && crackHash % 4 === 2) {
-            addArmorTrackPair3D(solid, cx - hs * 0.88, cz + 0.04, cx + hs * 0.88, cz - 0.04, sampleGroundY, 0.076, 0.32, 0.084, true, true);
+            addArmorTrackPair3D(solid, cx - hs * 0.88, cz + 0.04, cx + hs * 0.88, cz - 0.04, sampleGroundY, 0.028, 0.32, 0.084, true, true);
           }
         }
 
         // Curbside spilled soil aprons + crushed gravel, chipped concrete & broken brick scatter along walls, curbs & ruins
         if (nearUrban) {
-          const spillY = isIntersection ? 0.062 : 0.059;
+          const spillY = isIntersection ? 0.025 : 0.023;
           if (isType(gx - 1, gy, ['building', 'urban_block', 'ruins'])) {
             solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, crackHash ^ 0x11, 5, -1, 0, 0.76, 0.42);
             if ((crackHash & 3) === 0) solid.addCurbDirtSpill3D(cx, cz, sampleGroundY, spillY, crackHash ^ 0x15, -1, 0);
@@ -2255,21 +2300,26 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
         }
 
-        // Rare dark reflective rainwater puddles on wet asphalt (spec 0.92 triggers muted 4-lamp PBR_FRAG reflections, zero Z-fighting!)
+        // Rare dark reflective rainwater puddles on wet asphalt (lowered to +0.030 inside compressed road stack!)
         const dressHash = (gx * 13 + gy * 17 + rngBase) % 19;
         if ((gx * 3 + gy * 5) % 4 === 0 && !hasRoadCrater && dressHash !== 11) {
           const px = cx + (rng() - 0.5) * 0.52;
           const pz = cz + (rng() - 0.5) * 0.44;
-          const pyP = sampleGroundY(px, pz) + 0.082;
+          const pyP = sampleGroundY(px, pz) + 0.030;
           const rMain = 0.24 + rng() * 0.14;
-          const puddleDark = [0.062, 0.076, 0.094];
-          solid.addCylinder(px, pyP, pz, rMain, rMain + 0.02, 0.006, 'y', 10, puddleDark, { spec: 0.92, heat: 0.04 });
-          // Secondary offset lobe for natural irregular puddle contour
+          const puddleDark = [0.068, 0.082, 0.100];
+          solid.addCylinder(px, pyP, pz, rMain, rMain + 0.02, 0.004, 'y', 10, puddleDark, { spec: 0.78, heat: 0.04 });
           const lAng = rng() * Math.PI * 2;
           const lx = px + Math.cos(lAng) * (rMain * 0.62);
           const lz = pz + Math.sin(lAng) * (rMain * 0.62);
           const rSub = rMain * (0.58 + rng() * 0.20);
-          solid.addCylinder(lx, sampleGroundY(lx, lz) + 0.0815, lz, rSub, rSub + 0.015, 0.006, 'y', 8, puddleDark, { spec: 0.92, heat: 0.04 });
+          solid.addCylinder(lx, sampleGroundY(lx, lz) + 0.0295, lz, rSub, rSub + 0.015, 0.004, 'y', 8, puddleDark, { spec: 0.78, heat: 0.04 });
+        }
+
+        if (!isOpenSector && !nearBridge && !occupiedSpawnKeys.has(`${gx},${gy}`)) {
+          stage3RoadCandidates.push({
+            gx, gy, cx, cz, horiz: Boolean(horiz && !vert), vert: Boolean(vert && !horiz), isIntersection, nearUrban
+          });
         }
 
         // Unique Frontline Checkpoints & Quarter Landmarks at intersections, bridgeheads & urban street entrances
@@ -2297,9 +2347,11 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             const urbanLamp = !isOpenSector && (nearUrban || state.scenarioId === 'bakhmut_polygon')
               ? {
                 enabled: true,
+                gx,
+                gy,
                 lit: (lampHash % 3 !== 2),
-                emergency: (lampHash % 7 === 0),
-                flicker: (lampHash % 2 === 0),
+                emergency: false,
+                flicker: (lampHash % 4 === 0),
                 streetLamps
               }
               : null;
@@ -2378,6 +2430,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             addBurntCar3D(solid, wx, wyCar, wz, carYaw);
             vehicleObstacles.push({ gx, gy, wx, wz, radius: 0.56, halfL: 0.52, halfW: 0.25, yaw: carYaw });
             fireAnchors.push({ x: wx, y: wyCar + 0.34, z: wz, intensity: 0, smoke: true, isAmbientRuinWisp: true, isCraterCarWisp: true });
+            if (!stage3BurningCar) {
+              stage3BurningCar = { gx, gy, x: wx, y: wyCar, z: wz, yaw: carYaw };
+            }
           } else if (dressHash === 15 && safeCurbSide !== 0) {
             // Burnt APC wreck tucked parallel along outer non-building shoulder (ZERO lane blocking or squad clipping!)
             const apcYaw = (horiz && !vert ? -0.08 : Math.PI * 0.5 - 0.08);
@@ -2403,7 +2458,17 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             }
           } else {
             const quarterSeed = ((gx >> 1) * 7 + (gy >> 1) * 13 + rngBase) >>> 0;
-            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed);
+            const warmWindowCtx = {
+              list: warmUpperWindows,
+              max: 3,
+              gx,
+              gy,
+              worldCx: cx,
+              worldBaseY: topY,
+              worldCz: cz,
+              usedOnThisBldg: false
+            };
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed, warmWindowCtx);
             const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
             if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
           }
@@ -2430,6 +2495,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           ? (isOpenSector ? Math.max(1.35, (anchor?.y || 1.48) + 0.18) : Math.max(2.65, (anchor?.y || 3.8) + 0.35))
           : blockFullH;
         const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
+        // Stage 3: Matte grey-white frost/snow rim along building foundation curbs & low street ledges (strictly below cutaway plane -> 0 floating!)
+        if (!isOpenSector) {
+          const plinthRimY = topY + 0.034;
+          const ledgeRimY = topY + 0.62;
+          const rimCol = [0.54, 0.58, 0.63];
+          snowRim.addBox(cx, plinthRimY, cz - 0.72, 1.66, 0.026, 0.12, rimCol, { spec: 0.08, heat: 0.02 });
+          snowRim.addBox(cx, plinthRimY, cz + 0.72, 1.66, 0.026, 0.12, rimCol, { spec: 0.08, heat: 0.02 });
+          snowRim.addBox(cx - 0.84, plinthRimY, cz, 0.12, 0.026, 1.34, rimCol, { spec: 0.08, heat: 0.02 });
+          snowRim.addBox(cx + 0.84, plinthRimY, cz, 0.12, 0.026, 1.34, rimCol, { spec: 0.08, heat: 0.02 });
+          snowRim.addBox(cx, ledgeRimY, cz - 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
+          snowRim.addBox(cx, ledgeRimY, cz + 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
+        }
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
@@ -2752,15 +2829,20 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       solid.addBox(wallX, mountY, wallZ, 0.09, 0.14, 0.09, [0.18, 0.19, 0.21], { spec: 0.24 });
       solid.addCylinder((wallX + lampX) * 0.5, mountY + 0.02, (wallZ + lampZ) * 0.5, 0.015, 0.015, 0.24, dirX !== 0 ? 'x' : 'z', 5, [0.20, 0.21, 0.23], { spec: 0.26 });
       solid.addBeveledBox(lampX, mountY + 0.04, lampZ, 0.15, 0.05, 0.15, [0.15, 0.16, 0.18], 0.01, { spec: 0.28 });
-      const bCol = isEmerg ? [1.0, 0.36, 0.12] : [1.0, 0.76, 0.36];
-      solid.addSmoothEllipsoid(lampX, mountY - 0.01, lampZ, 0.068, 0.044, 0.068, bCol, { rings: 4, segs: 8, spec: 0.94, heat: 0.995 });
+      // Bake matte dark glass bulb globe so distant street corridors have 0 baked floating "star" dots;
+      // active glow & downward cone are rendered dynamically within strict distance cutoff for intact lamps only!
+      solid.addSmoothEllipsoid(lampX, mountY - 0.01, lampZ, 0.068, 0.044, 0.068, [0.24, 0.23, 0.22], { rings: 4, segs: 8, spec: 0.32, heat: 0.06 });
       if (streetLamps.length < 32) {
         streetLamps.push({
+          id: streetLamps.length,
           x: lampX,
           y: mountY - 0.06,
+          bulbY: mountY - 0.01,
           z: lampZ,
           kind: isEmerg ? 'emergency' : 'sodium',
-          flicker: isFlick
+          flicker: isFlick,
+          designatedFlicker: false,
+          broken: false
         });
       }
     };
@@ -2774,9 +2856,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       // Glowing incandescent coals inside barrel rim (auto-blooms via PBR_FRAG isHotFire!)
       solid.addCylinder(bx, by + 0.415, bz, 0.125, 0.115, 0.04, 'y', 7, [0.96, 0.42, 0.10], { spec: 0.18, heat: 0.94 });
       fireAnchors.push({ x: bx, y: by + 0.48, z: bz, intensity: 0.46, smoke: true, isBurnBarrel: true, isCraterCarWisp: true });
-      if (streetLamps.length < 34) {
-        streetLamps.push({ x: bx, y: by + 0.56, z: bz, kind: 'barrel', flicker: true });
-      }
     };
     const addChemLight3D = (cxL, cyL, czL, yawL, isAmber = false) => {
       const col = isAmber ? [0.92, 0.54, 0.16] : [0.22, 0.88, 0.52];
@@ -2860,21 +2939,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
       }
     }
-    // Smoldering ember/smoke wisps on 2-3 damaged urban rooftops (reuses existing MAX_SMOKE_PARTICLES = 96 pool!)
-    for (let bi = 0; bi < buildings.length && roofSmoldersPlaced < 3; bi++) {
-      const b = buildings[bi];
-      const bTile = state.grid[b.gy]?.[b.gx];
-      if (!b || !bTile || (!bTile.damaged && (b.gx * 7 + b.gy * 11) % 5 !== 0)) continue;
-      fireAnchors.push({
-        x: b.wx + 0.24,
-        y: b.wy + (b.fullHeight || 3.4) + 0.12,
-        z: b.wz - 0.18,
-        intensity: 0.20,
-        smoke: true,
-        isWindowSmolder: true
-      });
-      roofSmoldersPlaced++;
-    }
+    // Keep rooftops free of high-altitude ember dots so distant building silhouettes stay clean against the night sky
   }
 
   // Charred leafless dead tree trunks on map outskirts (strictly rooted below groundY, zero foliage cards!)
@@ -2906,8 +2971,64 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const ambientWisps = fireAnchors.filter((f) => f && f.isWindowSmolder).slice(0, 7);
   const ambientGroundWisps = fireAnchors.filter((f) => f && f.isCraterCarWisp && !f.isBurnBarrel).slice(0, 4);
   const ambientGlows = fireAnchors.filter((f) => f && !f.smoke && (f.isEmergencyWindow || !f.isWindowSmolder)).slice(0, 8);
-  return {
+    // Stage 3: Deterministically ensure 1 curb-tucked burning car, 1 roadside red flare, and 3 static artillery craters with grounded rim debris!
+    let stage3RedFlare = null;
+    const stage3StaticCraters = [];
+    if (!isOpenSector && stage3RoadCandidates.length > 0) {
+      const centerX = W * 0.5;
+      const centerY = H * 0.5;
+      stage3RoadCandidates.sort((a, b) =>
+        Math.hypot(a.gx - centerX, a.gy - centerY) - Math.hypot(b.gx - centerX, b.gy - centerY)
+      );
+      if (!stage3BurningCar) {
+        const bcCand = stage3RoadCandidates.find((c) => !c.isIntersection) || stage3RoadCandidates[0];
+        const carYaw = bcCand.horiz ? 0.06 : Math.PI * 0.5 + 0.06;
+        const wx = bcCand.horiz ? bcCand.cx + 0.08 : bcCand.cx + 0.84;
+        const wz = bcCand.horiz ? bcCand.cz + 0.84 : bcCand.cz + 0.08;
+        const wy = sampleGroundY(wx, wz);
+        addBurntCar3D(solid, wx, wy, wz, carYaw);
+        vehicleObstacles.push({ gx: bcCand.gx, gy: bcCand.gy, wx, wz, radius: 0.56, halfL: 0.52, halfW: 0.25, yaw: carYaw });
+        stage3BurningCar = { gx: bcCand.gx, gy: bcCand.gy, x: wx, y: wy, z: wz, yaw: carYaw };
+      }
+      const flareCand = stage3RoadCandidates.find(
+        (c) => Math.hypot(c.gx - stage3BurningCar.gx, c.gy - stage3BurningCar.gy) >= 3.2
+      ) || stage3RoadCandidates[Math.min(2, stage3RoadCandidates.length - 1)];
+      if (flareCand) {
+        const fx = flareCand.horiz ? flareCand.cx - 0.16 : flareCand.cx - 0.78;
+        const fz = flareCand.horiz ? flareCand.cz - 0.78 : flareCand.cz - 0.16;
+        const fy = sampleGroundY(fx, fz);
+        // Small metallic signal flare tube resting angled on the roadside curb (0 floating!)
+        solid.addCylinder(fx, fy + 0.032, fz, 0.022, 0.022, 0.16, 'x', 6, [0.58, 0.16, 0.14], { rotZ: 0.18, rotY: 0.42, spec: 0.35, heat: 0.45 });
+        stage3RedFlare = { gx: flareCand.gx, gy: flareCand.gy, x: fx, y: fy, z: fz };
+      }
+      for (let ci = 0; ci < stage3RoadCandidates.length && stage3StaticCraters.length < 3; ci++) {
+        const cc = stage3RoadCandidates[ci];
+        if (stage3BurningCar && cc.gx === stage3BurningCar.gx && cc.gy === stage3BurningCar.gy) continue;
+        if (stage3RedFlare && cc.gx === stage3RedFlare.gx && cc.gy === stage3RedFlare.gy) continue;
+        if (stage3StaticCraters.some((prev) => Math.hypot(prev.gx - cc.gx, prev.gy - cc.gy) < 2.8)) continue;
+        const ox = cc.horiz ? 0.12 : -0.26;
+        const oz = cc.horiz ? -0.26 : 0.12;
+        const sx = cc.cx + ox;
+        const sz = cc.cz + oz;
+        const sy = sampleGroundY(sx, sz);
+        // 3 small grounded angular concrete/asphalt chunks resting flush around the static crater rim (floatingObjectsCount = 0!)
+        for (let di = 0; di < 3; di++) {
+          const ang = di * 2.094 + ((cc.gx * 7 + cc.gy * 11) % 5) * 0.31;
+          const rr = 0.44 + (di % 2) * 0.10;
+          const dx = sx + Math.cos(ang) * rr;
+          const dz = sz + Math.sin(ang) * rr;
+          const dy = sampleGroundY(dx, dz);
+          solid.addBox(dx, dy + 0.034, dz, 0.11, 0.048, 0.085, [0.26, 0.26, 0.25], {
+            taperTopX: 0.65, taperTopZ: 0.58, rotY: ang * 0.7, spec: 0.12
+          });
+        }
+        stage3StaticCraters.push({ gx: cc.gx, gy: cc.gy, x: sx, y: sy, z: sz, onRoad: true });
+      }
+    }
+
+    return {
     solid: solid.build(),
+    snowRim: snowRim.build(),
     water: water.build(),
     foliage: foliage.build(),
     steppeGrid: steppeGrid.build(),
@@ -2918,6 +3039,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     wirePerchAnchors,
     streetLamps,
     danglingCables,
+    stage3Anchors: {
+      burningCar: stage3BurningCar,
+      redFlare: stage3RedFlare,
+      staticCraters: stage3StaticCraters,
+      warmUpperWindows
+    },
     fireAnchors: [...burnBarrelWisps, ...ambientWisps, ...ambientGroundWisps, ...ambientGlows],
     terrainVisualMeta: {
       scenarioId: state.scenarioId || '',

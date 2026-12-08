@@ -474,7 +474,7 @@ try {
     a.tlFormatOk === true &&
     a.squadCardCount === 4 &&
     a.weaponCardCount === 3 &&
-    a.topRightBtnCount === 3 &&
+    a.topRightBtnCount === 4 &&
     a.tacticsFrameless === true &&
     a.tacticsLeftOfWeapon1SameLine === true &&
     a.endHas1pxWhiteBorder === true
