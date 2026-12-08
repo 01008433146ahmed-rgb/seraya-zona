@@ -14486,7 +14486,7 @@ button, select {
   color: #7c8591;
 }
 
-/* ── BOTTOM-LEFT: 3 Thin Corner-Tucked Clickable Squad Cards ── */
+/* ── BOTTOM-LEFT: All 4 Thin Corner-Tucked Clickable Squad Cards ── */
 .hud6a-bl {
   position: absolute;
   left: 16px;
@@ -14654,6 +14654,10 @@ button, select {
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
+}
+.hud6a-key-mini.is-tab {
+  min-width: 28px;
+  padding: 0 4px;
 }
 .hud6a-tact-item:hover .hud6a-key-mini {
   border-color: rgba(255, 255, 255, 0.65);

@@ -154,7 +154,7 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    // Check top-left format, frameless Q/B placement left of Rifle on same bottom line, and 3 squad + 3 weapon counts
+    // Check top-left format, frameless F/Tab placement left of Rifle on same bottom line, and 4 squad + 3 weapon counts
     const tlText = (document.getElementById('hud6a-tl')?.textContent || '').replace(/\s+/g, ' ').trim();
     if (rawKeyRe.test(tlText)) rawI18nKeys.push(`hud6a-tl:${tlText}`);
     const tlFormatOk = expectedLang === 'en'
@@ -165,27 +165,28 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
     const weaponCards = Array.from(document.querySelectorAll('#hud6a-weapons .hud6a-wcard'));
     const topRightBtns = Array.from(document.querySelectorAll('#hud6a-tr .hud6a-ico-btn'));
 
-    const qBtn = document.getElementById('hud6a-tact-defend');
-    const bBtn = document.getElementById('hud6a-tact-sandbag');
+    const fBtn = document.getElementById('hud6a-tact-defend');
+    const nextBtn = document.getElementById('hud6a-next-squad');
+    const sandbagRemoved = !document.getElementById('hud6a-tact-sandbag');
     const w1Btn = document.getElementById('hud6a-w-mg');
-    const qCs = qBtn ? getComputedStyle(qBtn) : null;
-    const bCs = bBtn ? getComputedStyle(bBtn) : null;
-    const qR = qBtn?.getBoundingClientRect();
-    const bR = bBtn?.getBoundingClientRect();
+    const fCs = fBtn ? getComputedStyle(fBtn) : null;
+    const nextCs = nextBtn ? getComputedStyle(nextBtn) : null;
+    const fR = fBtn?.getBoundingClientRect();
+    const nextR = nextBtn?.getBoundingClientRect();
     const w1R = w1Btn?.getBoundingClientRect();
 
     const tacticsFrameless = Boolean(
-      qCs && bCs &&
-      qCs.borderTopStyle === 'none' && qCs.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-      bCs.borderTopStyle === 'none' && bCs.backgroundColor === 'rgba(0, 0, 0, 0)'
+      fCs && nextCs && sandbagRemoved &&
+      fCs.borderTopStyle === 'none' && fCs.backgroundColor === 'rgba(0, 0, 0, 0)' &&
+      nextCs.borderTopStyle === 'none' && nextCs.backgroundColor === 'rgba(0, 0, 0, 0)'
     );
     const tacticsLeftOfWeapon1SameLine = Boolean(
-      qR && bR && w1R &&
-      qR.right < bR.left &&
-      bR.right < w1R.left &&
-      Math.abs(qR.bottom - bR.bottom) <= 2 &&
-      bR.bottom <= w1R.bottom + 2 &&
-      bR.top >= w1R.top - 4
+      fR && nextR && w1R &&
+      fR.right < nextR.left &&
+      nextR.right < w1R.left &&
+      Math.abs(fR.bottom - nextR.bottom) <= 2 &&
+      nextR.bottom <= w1R.bottom + 2 &&
+      nextR.top >= w1R.top - 4
     );
 
     const endBtn = document.getElementById('hud6a-end-turn');
@@ -311,7 +312,7 @@ try {
     slot1Ok: wMode1.mode === 'mg' && wMode1.activeCls
   };
 
-  // 2c. Test Q Defend by CLICK (ON -> OFF) and by KEYBOARD KeyQ (ON -> OFF) on Squad #1 in SquadCam
+  // 2c. Test F Defend by CLICK (ON -> OFF) and by KEYBOARD KeyF (ON -> OFF) on Squad #1 in SquadCam (and verify KeyQ does NOT defend)
   await page.evaluate((uid1) => {
     const loop = window.__gzLoop;
     const u1 = loop.state.units.find((u) => u.uid === uid1);
@@ -325,6 +326,13 @@ try {
   }, squadUids[0]);
   await page.waitForTimeout(150);
 
+  await page.keyboard.press('KeyQ');
+  await page.waitForTimeout(120);
+  const qDoesNotDefend = await page.evaluate((uid1) => {
+    const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
+    return Boolean(!u1?.entrenched);
+  }, squadUids[0]);
+
   await page.click('#hud6a-tact-defend');
   await page.waitForTimeout(150);
   const defAfterClickOn = await page.evaluate((uid1) => {
@@ -337,57 +345,50 @@ try {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
     return Boolean(!u1?.entrenched && !document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
   }, squadUids[0]);
-  await page.keyboard.press('KeyQ');
+  await page.keyboard.press('KeyF');
   await page.waitForTimeout(150);
   const defAfterKeyOn = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
     return Boolean(u1?.entrenched && document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
   }, squadUids[0]);
-  await page.keyboard.press('KeyQ');
+  await page.keyboard.press('KeyF');
   await page.waitForTimeout(150);
   const defAfterKeyOff = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
     return Boolean(!u1?.entrenched && !document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
   }, squadUids[0]);
 
-  interactionReport.defendQ = {
+  interactionReport.defendF = {
+    qDoesNotDefend,
     clickOn: defAfterClickOn === true,
     clickOff: defAfterClickOff === true,
-    keyQOn: defAfterKeyOn === true,
-    keyQOff: defAfterKeyOff === true
+    keyFOn: defAfterKeyOn === true,
+    keyFOff: defAfterKeyOff === true
   };
 
-  // 2d. Test B Sandbags by CLICK (ON -> OFF) and by KEYBOARD KeyB (ON -> OFF)
-  await page.click('#hud6a-tact-sandbag');
+  // 2d. Test Next Squad button & Tab key cycling across all 4 squads (and verify Sandbag/Flare are absent)
+  await page.click('#hud6a-squad-1');
+  await page.waitForTimeout(120);
+  await page.click('#hud6a-next-squad');
   await page.waitForTimeout(150);
-  const sbAfterClickOn = await page.evaluate(() => ({
-    mode: window.__gzLoop.state.activeActionMode,
-    activeCls: document.getElementById('hud6a-tact-sandbag')?.classList.contains('is-active')
-  }));
-  await page.click('#hud6a-tact-sandbag');
+  const selAfterNextBtn = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
+  await page.keyboard.press('Tab');
   await page.waitForTimeout(150);
-  const sbAfterClickOff = await page.evaluate(() => ({
-    mode: window.__gzLoop.state.activeActionMode,
-    activeCls: document.getElementById('hud6a-tact-sandbag')?.classList.contains('is-active')
-  }));
-  await page.keyboard.press('KeyB');
+  const selAfterTab = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
+  await page.click('#hud6a-squad-4');
   await page.waitForTimeout(150);
-  const sbAfterKeyOn = await page.evaluate(() => ({
-    mode: window.__gzLoop.state.activeActionMode,
-    activeCls: document.getElementById('hud6a-tact-sandbag')?.classList.contains('is-active')
-  }));
-  await page.keyboard.press('KeyB');
-  await page.waitForTimeout(150);
-  const sbAfterKeyOff = await page.evaluate(() => ({
-    mode: window.__gzLoop.state.activeActionMode,
-    activeCls: document.getElementById('hud6a-tact-sandbag')?.classList.contains('is-active')
+  const selAfterSq4 = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
+  const removedOldControls = await page.evaluate(() => ({
+    noSandbagBtn: !document.getElementById('hud6a-tact-sandbag'),
+    noFlareBtn: !document.getElementById('btn-dock-flare')
   }));
 
-  interactionReport.sandbagsB = {
-    clickOn: sbAfterClickOn.mode === 'engineer_sandbag' && sbAfterClickOn.activeCls,
-    clickOff: sbAfterClickOff.mode === 'normal' && !sbAfterClickOff.activeCls,
-    keyBOn: sbAfterKeyOn.mode === 'engineer_sandbag' && sbAfterKeyOn.activeCls,
-    keyBOff: sbAfterKeyOff.mode === 'normal' && !sbAfterKeyOff.activeCls
+  interactionReport.nextSquadAndCleanup = {
+    nextBtnSelectedSq2: selAfterNextBtn === squadUids[1],
+    tabSelectedSq3: selAfterTab === squadUids[2],
+    squad4Selected: selAfterSq4 === squadUids[3],
+    noSandbagBtn: removedOldControls.noSandbagBtn,
+    noFlareBtn: removedOldControls.noFlareBtn
   };
 
   // 2e. Test Top-Right 3 buttons: Sound mute toggle, Camera toggle, Menu modal + RU->EN switch!
@@ -469,7 +470,7 @@ try {
     a.clippedTexts.length === 0 &&
     a.rawI18nKeys.length === 0 &&
     a.tlFormatOk === true &&
-    a.squadCardCount === 3 &&
+    a.squadCardCount === 4 &&
     a.weaponCardCount === 3 &&
     a.topRightBtnCount === 3 &&
     a.tacticsFrameless === true &&
@@ -482,24 +483,26 @@ try {
     layout1920EnClean: layoutClean(audit1920En),
     layout1280RuClean: layoutClean(audit1280Ru),
     layout1280EnClean: layoutClean(audit1280En),
-    all3SquadsClickableInclZeroAp:
+    all4SquadsClickableInclZeroAp:
       interactionReport.squadClicks.zeroApSquad2Selected &&
       interactionReport.squadClicks.squad3Selected &&
-      interactionReport.squadClicks.squad1Selected,
+      interactionReport.squadClicks.squad1Selected &&
+      interactionReport.nextSquadAndCleanup.squad4Selected,
     all3WeaponsClickable:
       interactionReport.weapons.slot1Ok &&
       interactionReport.weapons.slot2Ok &&
       interactionReport.weapons.slot3Ok,
-    defendQClickAndKeyOk:
-      interactionReport.defendQ.clickOn &&
-      interactionReport.defendQ.clickOff &&
-      interactionReport.defendQ.keyQOn &&
-      interactionReport.defendQ.keyQOff,
-    sandbagsBClickAndKeyOk:
-      interactionReport.sandbagsB.clickOn &&
-      interactionReport.sandbagsB.clickOff &&
-      interactionReport.sandbagsB.keyBOn &&
-      interactionReport.sandbagsB.keyBOff,
+    defendFClickAndKeyOk:
+      interactionReport.defendF.qDoesNotDefend &&
+      interactionReport.defendF.clickOn &&
+      interactionReport.defendF.clickOff &&
+      interactionReport.defendF.keyFOn &&
+      interactionReport.defendF.keyFOff,
+    nextSquadAndCleanupOk:
+      interactionReport.nextSquadAndCleanup.nextBtnSelectedSq2 &&
+      interactionReport.nextSquadAndCleanup.tabSelectedSq3 &&
+      interactionReport.nextSquadAndCleanup.noSandbagBtn &&
+      interactionReport.nextSquadAndCleanup.noFlareBtn,
     topRightControlsOk:
       interactionReport.topRight.soundToggleOk &&
       interactionReport.topRight.cameraToggleOk &&
