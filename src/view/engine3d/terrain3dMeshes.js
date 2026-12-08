@@ -2507,6 +2507,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           snowRim.addBox(cx, ledgeRimY, cz - 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
           snowRim.addBox(cx, ledgeRimY, cz + 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
         }
+        // Stage 3.6: Exact static facade bounds & window bay layout matching addBuildingVariant (0 runtime GC!)
+        const facadeSpec = !isEnterable
+          ? { cxOff: 0, czOff: 0, w: 1.66, d: 1.46, h: Math.max(2.2, blockFullH || 2.95), yStart: 0.40, winH: 1.90, floors: 2, cols: 3 }
+          : variant === 0
+            ? { cxOff: 0, czOff: 0, w: 1.60, d: 1.30, h: isDamaged ? 4.95 : 6.10, yStart: 0.34, winH: (isDamaged ? 4.95 : 6.10) - 0.52, floors: isDamaged ? 4 : 5, cols: 4 }
+            : variant === 1
+              ? { cxOff: 0, czOff: 0, w: 1.60, d: 1.32, h: isDamaged ? 3.55 : 4.10, yStart: 0.36, winH: (isDamaged ? 3.55 : 4.10) - 0.54, floors: 3, cols: 4 }
+              : variant === 2
+                ? { cxOff: 0, czOff: 0, w: 1.68, d: 1.40, h: 3.25, yStart: 1.65, winH: 1.05, floors: 1, cols: 2 }
+                : { cxOff: -0.12, czOff: -0.22, w: 1.42, d: 0.80, h: isDamaged ? 4.10 : 4.95, yStart: 0.34, winH: (isDamaged ? 4.10 : 4.95) - 0.52, floors: 4, cols: 3 };
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
@@ -2518,6 +2528,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           wy: topY,
           wz: cz,
           fullHeight,
+          variant,
+          isDamaged,
+          facadeSpec,
           isEnterable,
           hasDoorway: isEnterable,
           hasInteriorPartitions: isEnterable,
