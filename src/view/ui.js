@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { canUseSmoke, getSmokeRange, canUseFlare, getFlareRange, getVictoryProgress } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -119,7 +119,6 @@ const ASSAULT_SVG = Object.freeze({
   hpIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.3 2.5h3.4v3.8h3.8v3.4H9.7v3.8H6.3V9.7H2.5V6.3h3.8V2.5z" fill="#4ade80" fill-opacity="0.34" stroke="#4ade80" stroke-width="1.25" stroke-linejoin="round"/></svg>',
   apIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><polygon points="9.2,1.5 3.6,8.8 7.8,8.8 6.8,14.5 12.4,7.2 8.2,7.2" fill="#fbbf24" fill-opacity="0.38" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/></svg>',
   allyArrow: '<svg class="sq-ally-arrow" viewBox="0 0 14 14" width="11" height="11" fill="none" aria-hidden="true"><polygon points="7,1.4 11.4,11.6 7,9.2 2.6,11.6" fill="currentColor"/></svg>',
-  dockFlare: '<svg class="ass-ico-svg" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><path d="M10 2.4v2.8M10 10.6v1.6M5.2 7.2H2.8M17.2 7.2h-2.4M6.4 4.1l1.5 1.5M13.6 4.1l-1.5 1.5" stroke="#fbbf24" stroke-width="1.45" stroke-linecap="round"/><circle cx="10" cy="7.2" r="2.2" fill="#fde68a" stroke="#f59e0b" stroke-width="1.1"/><path d="M10 10.2c-.9 2.4-2.4 4.6-4.4 6.6" stroke="#fbbf24" stroke-opacity="0.72" stroke-width="1.4" stroke-dasharray="2 1.8" stroke-linecap="round"/></svg>',
   dockSmoke: '<svg class="ass-ico-svg" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="3.5" y="9.5" width="5.2" height="7.4" rx="1.2" fill="#94a3b8" fill-opacity="0.30" stroke="currentColor" stroke-width="1.35"/><path d="M5 9.5V7.5h2.2v2" stroke="currentColor" stroke-width="1.25"/><path d="M8.6 8.2c.9-2.2 3.2-3 5.2-1.8 1.6-.6 3.5.5 3.6 2.2 1.2.6 1.4 2.4.1 3.4-1.1.9-3.1.8-4.2-.2-1.2.8-3 .5-3.9-.6" fill="#cbd5e1" fill-opacity="0.28" stroke="#e2e8f0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 });
 
@@ -3438,7 +3437,7 @@ export class UIManager {
     // HQ Support Strip
     this._renderHqStrip(state, uiState);
 
-    // Active Mode Banner (defensive guard: never expose raw dotted i18n keys like hud.mode_flare)
+    // Active Mode Banner (defensive guard: never expose raw dotted i18n keys)
     const modeBanner = this._el('mode-banner');
     if (state.activeActionMode && state.activeActionMode !== 'normal') {
       modeBanner.classList.remove('hidden');
@@ -3499,6 +3498,28 @@ export class UIManager {
     const lang = state.lang || this.lang || 'ru';
     const apShort = t(lang, 'hud6a.ap_short');
 
+    // Deterministically guarantee combat HUD & bottom bar stay visible on player turn (zero stuck hidden/dim classes!)
+    const isPlayerActive = Boolean(state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive);
+    if (isPlayerActive) {
+      root.classList.remove('hidden');
+      root.style.display = '';
+      root.style.opacity = '';
+      const gs = this._el('game-screen');
+      if (gs) {
+        gs.classList.remove('enemy-turn-active');
+      }
+      this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
+      for (const id of ['hud6a-tl', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br']) {
+        const part = this._el(id);
+        if (part) {
+          part.classList.remove('hidden');
+          part.style.display = '';
+          part.style.opacity = '';
+          part.style.visibility = '';
+        }
+      }
+    }
+
     // 1. Top-Left: "02 ХОД | ЦЕЛЕЙ: 7" / "02 TURN | TARGETS: 7"
     const turnStr = String(Math.max(1, state.turn || 1)).padStart(2, '0');
     let aliveEnemies = 0;
@@ -3536,7 +3557,7 @@ export class UIManager {
       sel = allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) || null;
     }
 
-    // 3. Bottom-Left: strictly 3 thin corner-tucked clickable squad cards (ALWAYS clickable even at 0 AP!)
+    // 3. Bottom-Left: display ALL alive mobile squads simultaneously (all 4 cards ШТУРМ-1..ШТУРМ-4, ALWAYS clickable even at 0 AP!)
     const blWrap = this._el('hud6a-bl');
     if (blWrap) {
       const mobileSquads = [];
@@ -3547,11 +3568,7 @@ export class UIManager {
         if (pDef?.staticObj) continue;
         mobileSquads.push({ u: pu, def: pDef, idx1: mobileSquads.length + 1 });
       }
-      let shown = mobileSquads.slice(0, 3);
-      if (sel && mobileSquads.length > 3 && !shown.some((item) => item.u.uid === sel.uid)) {
-        const selEntry = mobileSquads.find((item) => item.u.uid === sel.uid);
-        if (selEntry) shown = [mobileSquads[0], mobileSquads[1], selEntry];
-      }
+      const shown = mobileSquads;
       const selUid = sel ? sel.uid : -1;
       const blSig = `${lang}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
@@ -3604,7 +3621,7 @@ export class UIManager {
       }
     }
 
-    // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: Q Defend & B Sandbags
+    // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: F Defend & Tab Next Squad
     const defBtn = this._el('hud6a-tact-defend');
     const defLbl = this._el('hud6a-tact-defend-lbl');
     if (defBtn && defLbl) {
@@ -3614,20 +3631,16 @@ export class UIManager {
       defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
       const dTip = t(lang, 'hud6a.defend_tip');
       defBtn.setAttribute('title', dTip);
-      defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [Q]`);
+      defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [F]`);
     }
-    const sbBtn = this._el('hud6a-tact-sandbag');
-    const sbLbl = this._el('hud6a-tact-sandbag-lbl');
-    if (sbBtn && sbLbl) {
-      const isSbOn = state.activeActionMode === 'engineer_sandbag';
-      const sbCharges = sel?.sandbagCharges != null ? sel.sandbagCharges : 1;
-      sbLbl.textContent = t(lang, 'hud6a.sandbags');
-      sbBtn.classList.toggle('is-active', isSbOn);
-      sbBtn.classList.toggle('is-empty', !isSbOn && sbCharges <= 0);
-      sbBtn.setAttribute('aria-pressed', isSbOn ? 'true' : 'false');
-      const sTip = t(lang, 'hud6a.sandbags_tip');
-      sbBtn.setAttribute('title', sTip);
-      sbBtn.setAttribute('aria-label', `${t(lang, 'hud6a.sandbags')} [B]`);
+    const nextBtn = this._el('hud6a-next-squad');
+    const nextLbl = this._el('hud6a-next-squad-lbl');
+    if (nextBtn && nextLbl) {
+      nextLbl.textContent = t(lang, 'hud6a.next_squad');
+      nextBtn.disabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
+      const nTip = t(lang, 'hud6a.next_squad_tip');
+      nextBtn.setAttribute('title', nTip);
+      nextBtn.setAttribute('aria-label', `${t(lang, 'hud6a.next_squad')} [Tab]`);
     }
 
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
@@ -6189,7 +6202,7 @@ export class UIManager {
       }
       dock.appendChild(wCol);
 
-      const hasUtilRow = Boolean(activePoiHere || getFlareRange(state, u) || getSmokeRange(state, u));
+      const hasUtilRow = Boolean(activePoiHere || getSmokeRange(state, u));
       if (hasUtilRow) {
         const div = document.createElement('div');
         div.className = 'ass-dock-div';
@@ -6389,30 +6402,6 @@ export class UIManager {
     if (!container || !state || !u) return;
     const apShort = t(lang, 'squad_hud.ap_short');
     const actMode = state.activeActionMode || 'normal';
-
-    if (getFlareRange(state, u)) {
-      const flareReady = canUseFlare(state, u);
-      const flareActive = actMode === 'flare';
-      const fb = document.createElement('button');
-      fb.type = 'button';
-      fb.id = 'btn-dock-flare';
-      fb.className = `ass-dock-ico-btn ass-ico-flare${flareActive ? ' is-active' : ''}${!flareReady && !flareActive ? ' is-disabled' : ''}`;
-      fb.disabled = !flareReady && !flareActive;
-      fb.setAttribute('aria-pressed', flareActive ? 'true' : 'false');
-      const flareTip = (u.flareCooldown || 0) > 0
-        ? t(lang, 'dock.flare_cd_tip', { turns: u.flareCooldown })
-        : t(lang, 'dock.flare_tip');
-      fb.setAttribute('title', flareTip);
-      fb.setAttribute('aria-label', flareTip);
-      fb.innerHTML = `${ASSAULT_SVG.dockFlare}<span class="ass-ico-ap">1 ${apShort}</span>`;
-      fb.addEventListener('click', () => {
-        fb.blur();
-        this.noteSquadHudActivity();
-        this.handlers.onUiClick?.();
-        this.handlers.onToggleDockFlare?.();
-      });
-      container.appendChild(fb);
-    }
 
     if (getSmokeRange(state, u)) {
       const smokeReady = canUseSmoke(state, u);
@@ -8365,18 +8354,18 @@ export class UIManager {
       this.handlers.onSelectUnit?.(uid, { forceCenter: true });
     });
 
-    // Bottom-Center frameless tactics: Q Defend & B Sandbags
+    // Bottom-Center frameless tactics: F Defend & Tab Next Squad
     this._el('hud6a-tact-defend')?.addEventListener('click', (e) => {
       e.stopPropagation();
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onSquadDockDefend?.();
     });
-    this._el('hud6a-tact-sandbag')?.addEventListener('click', (e) => {
+    this._el('hud6a-next-squad')?.addEventListener('click', (e) => {
       e.stopPropagation();
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
-      this.handlers.onUnitAction?.('engineer_sandbag');
+      this.handlers.onSquadDockNextSquad?.();
     });
 
     // Bottom-Center 3 weapon slots: 1 Rifle, 2 Grenade, 3 RPG
@@ -8401,26 +8390,33 @@ export class UIManager {
       }
     });
 
-    // Keyboard capture for Q (Defend) & B (Sandbags) in 6A-final battle HUD
+    // Keyboard capture for F (Defend) & Tab (Next Squad) in 6A-final battle HUD
+    // Q & E remain 100% dedicated to camera rotation!
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', (e) => {
-        if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
-        if (e.code !== 'KeyQ' && e.code !== 'KeyB') return;
+        if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.code !== 'KeyF' && e.code !== 'Tab') return;
         const tag = e.target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
         const gs = this._el('game-screen');
         if (!gs || gs.classList.contains('hidden')) return;
         if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
-        if (e.code === 'KeyQ') {
+        if (e.code === 'Tab') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          if (document.activeElement?.blur) document.activeElement.blur();
+          if (!e.repeat) {
+            this.handlers.onUiClick?.();
+            this.handlers.onSquadDockNextSquad?.();
+          }
+          return;
+        }
+        if (e.repeat) return;
+        if (e.code === 'KeyF') {
           e.preventDefault();
           e.stopImmediatePropagation();
           this.handlers.onUiClick?.();
           this.handlers.onSquadDockDefend?.();
-        } else if (e.code === 'KeyB') {
-          e.preventDefault();
-          e.stopImmediatePropagation();
-          this.handlers.onUiClick?.();
-          this.handlers.onUnitAction?.('engineer_sandbag');
         }
       }, { capture: true });
     }
