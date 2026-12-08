@@ -36,7 +36,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, MeshGpuCache, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -476,6 +476,44 @@ export class Renderer3D {
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
     this._lastSelectPulseRingDrawnInSquadCam = 0;
     this._unitCoverBlend = new Map(); // uid -> smooth 0..1 cover formation blend (0 GC!)
+    this._unitStrideTrack = new Map(); // uid -> { lastWx, lastWz, strideDist, speed } for speed-synced move stride (0 GC!)
+    this._prevAliveFootMap = new Map(); // uid -> { x, y, wx, wy, wz, yaw, typeId, faction } for automatic in-cell `down` collapse
+    this._scratchWallPush = new Float32Array(3); // [outWx, outWz, minClearanceM]
+    this._scratchRootMat = new Float32Array(16);
+    this._scratchDownMat = new Float32Array(16);
+    // Pre-allocated 12-slot pool for compact in-cell `down` collapse animations on foot squad death (0 GC!)
+    this._footDownPool = [];
+    for (let di = 0; di < 12; di++) {
+      this._footDownPool.push({
+        active: false,
+        uid: -1,
+        x: 0,
+        y: 0,
+        wx: 0,
+        wy: 0,
+        wz: 0,
+        yaw: 0,
+        typeId: 'inf',
+        faction: 'red',
+        elapsed: 0,
+        durationMs: 640,
+        holdMs: 2600
+      });
+    }
+    this._infantrySkeletonTelemetry = {
+      soldierHeight: COMPACT_SOLDIER_METRICS.helmetCrownY,
+      doorwayHeight: COMPACT_SOLDIER_METRICS.doorwayHeightRef,
+      heightToDoorwayRatio: +(COMPACT_SOLDIER_METRICS.helmetCrownY / COMPACT_SOLDIER_METRICS.doorwayHeightRef).toFixed(3),
+      minWallStandoffTargetM: COMPACT_SOLDIER_METRICS.minWallStandoffM,
+      minWallStandoffObservedM: 9.99,
+      wallClipCount: 0,
+      floorClipCount: 0,
+      floatingCount: 0,
+      checkedSoldiers: 0,
+      downAnimsActive: 0,
+      lastStateTag: 'idle',
+      seenStates: { idle: 0, crouch: 0, move: 0, aim_fire: 0, throw: 0, flinch: 0, down: 0 }
+    };
     this._flinchAnimCount = 0;
     this._coverSpallCount = 0;
     this._squadCamDiveCount = 0;
@@ -1174,6 +1212,17 @@ export class Renderer3D {
     this._hitStopRemainingMs = 0;
     this._mortarLoadAnims.clear();
     this._mrlRockAnims.clear();
+    this._unitStrideTrack.clear();
+    this._prevAliveFootMap.clear();
+    for (let di = 0; di < this._footDownPool.length; di++) {
+      this._footDownPool[di].active = false;
+    }
+    this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
+    this._infantrySkeletonTelemetry.wallClipCount = 0;
+    this._infantrySkeletonTelemetry.floorClipCount = 0;
+    this._infantrySkeletonTelemetry.floatingCount = 0;
+    this._infantrySkeletonTelemetry.checkedSoldiers = 0;
+    this._infantrySkeletonTelemetry.downAnimsActive = 0;
     if (this.storyMoveCam) this.storyMoveCam.reset();
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
@@ -5829,6 +5878,17 @@ export class Renderer3D {
     this._pickupScenes = [];
     this._mortarLoadAnims.clear();
     this._mrlRockAnims.clear();
+    this._unitStrideTrack.clear();
+    this._prevAliveFootMap.clear();
+    for (let di = 0; di < this._footDownPool.length; di++) {
+      this._footDownPool[di].active = false;
+    }
+    this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
+    this._infantrySkeletonTelemetry.wallClipCount = 0;
+    this._infantrySkeletonTelemetry.floorClipCount = 0;
+    this._infantrySkeletonTelemetry.floatingCount = 0;
+    this._infantrySkeletonTelemetry.checkedSoldiers = 0;
+    this._infantrySkeletonTelemetry.downAnimsActive = 0;
     this._activeGarrisonFire = [];
     this._preStrikeGhosts = [];
     this._burntWrecks = [];
@@ -6382,6 +6442,163 @@ export class Renderer3D {
     return { ok: true, directLos: true, rounds, fromWindow, flashStrength: enemyFlashStr, shakeApplied };
   }
 
+  /**
+   * Zero-GC wall, corner & barricade stand-off solver for compact low-poly infantry.
+   * Guarantees >= COMPACT_SOLDIER_METRICS.minWallStandoffM (0.42 m >= 0.40 m) clearance
+   * from every adjacent solid building/wall/barricade face & corner (and cutaway interior walls!).
+   * Writes `[clampedWx, clampedWz, minClearanceM]` into `outArr` (0 GC!).
+   */
+  _enforceInfantryWallStandoff(state, wx, wz, cellGx, cellGy, isInterior, outArr, formationRadius = 0) {
+    let x = wx;
+    let z = wz;
+    const minOff = COMPACT_SOLDIER_METRICS.minWallStandoffM + formationRadius; // >= 0.42 m from outer soldier to wall
+    let minClear = 9.99;
+
+    const cellCx = (cellGx + 0.5) * TILE_WORLD_SIZE;
+    const cellCz = (cellGy + 0.5) * TILE_WORLD_SIZE;
+
+    if (isInterior) {
+      // Interior cutaway room walls sit at ±0.80 in X and ±0.66 in Z -> keep outer soldier >= 0.42 m off walls!
+      const maxX = Math.max(0.0, 0.80 - minOff);
+      const maxZ = Math.max(0.0, 0.66 - minOff);
+      x = clamp(x, cellCx - maxX, cellCx + maxX);
+      z = clamp(z, cellCz - maxZ, cellCz + maxZ);
+      const cxClear = Math.min((cellCx + 0.80) - x, x - (cellCx - 0.80)) - formationRadius;
+      const czClear = Math.min((cellCz + 0.66) - z, z - (cellCz - 0.66)) - formationRadius;
+      minClear = Math.min(cxClear, czClear);
+      outArr[0] = x;
+      outArr[1] = z;
+      outArr[2] = minClear;
+      return outArr;
+    }
+
+    const grid = state?.grid;
+    if (grid) {
+      // Check 3x3 neighborhood for solid building/urban_block/barricade walls & corners
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = cellGy + dy;
+        const row = grid[ny];
+        if (!row) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cellGx + dx;
+          const nt = row[nx];
+          if (!nt) continue;
+          const isWallTile = nt.type === 'building' || nt.type === 'urban_block';
+          const isBarricadeTile = nt.type === 'barricade' || Boolean(nt.hasBarricade);
+          if (!isWallTile && !isBarricadeTile) continue;
+
+          // Conservative facade AABB enclosing 1.60x1.32 buildings, urban pilasters & barricade faces
+          const pad = isWallTile ? 0.14 : 0.28;
+          const aMinX = nx * TILE_WORLD_SIZE + pad;
+          const aMaxX = (nx + 1) * TILE_WORLD_SIZE - pad;
+          const aMinZ = ny * TILE_WORLD_SIZE + pad;
+          const aMaxZ = (ny + 1) * TILE_WORLD_SIZE - pad;
+
+          const nearX = clamp(x, aMinX, aMaxX);
+          const nearZ = clamp(z, aMinZ, aMaxZ);
+          const vx = x - nearX;
+          const vz = z - nearZ;
+          const dSq = vx * vx + vz * vz;
+          if (dSq < minOff * minOff) {
+            if (dSq > 1e-6) {
+              const d = Math.sqrt(dSq);
+              const push = minOff - d;
+              x += (vx / d) * push;
+              z += (vz / d) * push;
+            } else {
+              const cx = cellCx - x;
+              const cz = cellCz - z;
+              const cl = Math.hypot(cx, cz) || 1;
+              x = cellCx + (cx / cl) * 0.01;
+              z = cellCz + (cz / cl) * 0.01;
+            }
+          }
+        }
+      }
+      // Second pass: measure exact worst-case outer-soldier clearance after clamping
+      for (let dy = -1; dy <= 1; dy++) {
+        const ny = cellGy + dy;
+        const row = grid[ny];
+        if (!row) continue;
+        for (let dx = -1; dx <= 1; dx++) {
+          if (dx === 0 && dy === 0) continue;
+          const nx = cellGx + dx;
+          const nt = row[nx];
+          if (!nt) continue;
+          const isWallTile = nt.type === 'building' || nt.type === 'urban_block';
+          const isBarricadeTile = nt.type === 'barricade' || Boolean(nt.hasBarricade);
+          if (!isWallTile && !isBarricadeTile) continue;
+          const pad = isWallTile ? 0.14 : 0.28;
+          const nearX = clamp(x, nx * TILE_WORLD_SIZE + pad, (nx + 1) * TILE_WORLD_SIZE - pad);
+          const nearZ = clamp(z, ny * TILE_WORLD_SIZE + pad, (ny + 1) * TILE_WORLD_SIZE - pad);
+          const d = Math.hypot(x - nearX, z - nearZ) - formationRadius;
+          if (d < minClear) minClear = d;
+        }
+      }
+    }
+
+    outArr[0] = x;
+    outArr[1] = z;
+    outArr[2] = minClear;
+    return outArr;
+  }
+
+  /**
+   * Trigger a compact in-cell `down` collapse animation when a foot unit is killed (0 GC pooled).
+   */
+  triggerFootDownAnim(uid, info = null) {
+    const src = info || this._prevAliveFootMap.get(uid);
+    if (!src) return false;
+    // Reuse existing slot for uid or grab first inactive / oldest slot
+    let slot = null;
+    let oldest = this._footDownPool[0];
+    for (let i = 0; i < this._footDownPool.length; i++) {
+      const s = this._footDownPool[i];
+      if (s.active && s.uid === uid) {
+        slot = s;
+        break;
+      }
+      if (!s.active && !slot) slot = s;
+      if (s.elapsed > oldest.elapsed) oldest = s;
+    }
+    if (!slot) slot = oldest;
+    slot.active = true;
+    slot.uid = uid;
+    slot.x = src.x;
+    slot.y = src.y;
+    // Collapse strictly toward the center of its own cell (zero wall clipping!)
+    const [cx, cy, cz] = tileToWorld3D(src.x, src.y, src.elev || 0);
+    slot.wx = cx;
+    slot.wy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : (src.wy ?? cy);
+    slot.wz = cz;
+    slot.yaw = Number.isFinite(src.yaw) ? src.yaw : 0;
+    slot.typeId = src.typeId || 'inf';
+    slot.faction = src.faction || 'red';
+    slot.elapsed = 0;
+    slot.durationMs = 640;
+    slot.holdMs = 2600;
+    return true;
+  }
+
+  getInfantrySkeletonTelemetry() {
+    const t = this._infantrySkeletonTelemetry;
+    return {
+      soldierHeight: t.soldierHeight,
+      doorwayHeight: t.doorwayHeight,
+      heightToDoorwayRatio: t.heightToDoorwayRatio,
+      minWallStandoffTargetM: t.minWallStandoffTargetM,
+      minWallStandoffObservedM: Number((t.minWallStandoffObservedM < 9 ? t.minWallStandoffObservedM : 1.0).toFixed(3)),
+      wallClipCount: t.wallClipCount,
+      floorClipCount: t.floorClipCount,
+      floatingCount: t.floatingCount,
+      checkedSoldiers: t.checkedSoldiers,
+      downAnimsActive: t.downAnimsActive,
+      lastStateTag: t.lastStateTag,
+      seenStates: { ...t.seenStates }
+    };
+  }
+
   setSquadVisualFacing(uid, targetYaw, immediate = false) {
     if (uid == null || !Number.isFinite(targetYaw)) return;
     this._unitSquadTargetYaw.set(uid, targetYaw);
@@ -6478,32 +6695,31 @@ export class Renderer3D {
     let hadActionAnim = false;
 
     if (mode === 'mg') {
-      // Crisp rhythmic 5-round LMG burst (60 ms cadence) with bipod/cover-edge plant, cyclic barrel vibration,
-      // synced muzzle flashes & lateral brass casing ejection!
+      // Crisp rhythmic 5-round LMG burst (60 ms cadence) with compact muzzle flash at compact shoulder height!
       const mgPulses = 5;
       const mgCadenceMs = 60;
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 380, { activeIdx: 1, isMg: true });
-      const muzX = sx0 + nx * 0.42 - rightX * 0.14;
-      const muzY = syGround + 0.62;
-      const muzZ = sz0 + nz * 0.42 - rightZ * 0.14;
-      this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, true);
-      this.vfx?.spawnGunsmokeWisp?.(muzX, muzY, muzZ, nx, 0.06, nz, false);
-      this.vfx?.spawnEjectedCasing?.(muzX - nx * 0.18, muzY - 0.04, muzZ - nz * 0.18, rightX, rightZ, nx, nz, 2);
-      pushFlashLight(muzX + nx * 1.25, muzY + 0.14, muzZ + nz * 1.25, 3.4, 0.42, 72, true);
+      const muzX = sx0 + nx * 0.28 - rightX * 0.08;
+      const muzY = syGround + 0.36;
+      const muzZ = sz0 + nz * 0.28 - rightZ * 0.08;
+      this.vfx?.spawnMuzzleFlash?.(muzX, muzY, muzZ, nx, -0.02, nz, false);
+      this.vfx?.spawnGunsmokeWisp?.(muzX, muzY, muzZ, nx, 0.04, nz, false);
+      this.vfx?.spawnEjectedCasing?.(muzX - nx * 0.14, muzY - 0.02, muzZ - nz * 0.14, rightX, rightZ, nx, nz, 2);
+      pushFlashLight(muzX + nx * 1.10, muzY + 0.12, muzZ + nz * 1.10, 3.0, 0.38, 68, true);
       for (let m = 1; m < mgPulses; m++) {
         this._pushPendingMuzzleBurst({
           kind: 'muzzle',
           delayMs: m * mgCadenceMs,
-          x: muzX + rightX * (m % 2 === 0 ? 0.02 : -0.02),
-          y: muzY + (m % 2 === 0 ? 0.015 : -0.01),
-          z: muzZ + rightZ * (m % 2 === 0 ? 0.02 : -0.02),
+          x: muzX + rightX * (m % 2 === 0 ? 0.016 : -0.016),
+          y: muzY + (m % 2 === 0 ? 0.010 : -0.008),
+          z: muzZ + rightZ * (m % 2 === 0 ? 0.016 : -0.016),
           nx,
           ny: -0.02,
           nz,
-          heavy: m % 2 === 0,
+          heavy: false,
           ejectCasings: true,
-          flashRadius: m % 2 === 0 ? 4.6 : 4.0,
-          flashStrength: m % 2 === 0 ? 1.32 : 1.12
+          flashRadius: 3.6,
+          flashStrength: 0.96
         });
       }
       durationMs = 96;
@@ -6516,11 +6732,11 @@ export class Renderer3D {
           fromY,
           toX,
           toY,
-          startOffX: nx * 0.40 - rightX * 0.14,
-          startOffY: 0.62,
-          startOffZ: nz * 0.40 - rightZ * 0.14,
-          endOffY: 0.42,
-          salvoIdx: 1 + (i % 2 === 0 ? -0.18 : 0.18) + (i - 2) * 0.10,
+          startOffX: nx * 0.28 - rightX * 0.08,
+          startOffY: 0.36,
+          startOffZ: nz * 0.28 - rightZ * 0.08,
+          endOffY: 0.32,
+          salvoIdx: 1 + (i % 2 === 0 ? -0.14 : 0.14) + (i - 2) * 0.08,
           customArcH: 0.04,
           spawnFrame: this._frameCounter,
           elapsed: -i * mgCadenceMs,
@@ -6542,8 +6758,7 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Expressive 3-phase grenadier throw (440ms on visible front-right stormtrooper #1):
-      // crouch & step out onto cover edge -> overhand arm wind-up -> wrist-tip release -> cover drop!
+      // Compact overhand grenade throw strictly inside cell cylinder, synced to wrist release frame!
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 1 });
       durationMs = 300;
       impactDelayMs = 300;
@@ -6554,18 +6769,18 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.44 + rightX * 0.60,
-        startOffY: 0.94,
-        startOffZ: nz * 0.44 + rightZ * 0.60,
-        handBackX: -nx * 0.16 + rightX * 0.66,
-        handBackZ: -nz * 0.16 + rightZ * 0.66,
-        shoulderOffX: nx * 0.14 + rightX * 0.56,
-        shoulderOffZ: nz * 0.14 + rightZ * 0.56,
+        startOffX: nx * 0.24 + rightX * 0.24,
+        startOffY: 0.52,
+        startOffZ: nz * 0.24 + rightZ * 0.24,
+        handBackX: -nx * 0.08 + rightX * 0.26,
+        handBackZ: -nz * 0.08 + rightZ * 0.26,
+        shoulderOffX: nx * 0.08 + rightX * 0.22,
+        shoulderOffZ: nz * 0.08 + rightZ * 0.22,
         releaseLeadFrac: 0.34,
         releaseSnapFired: false,
-        endOffY: 0.16,
+        endOffY: 0.14,
         salvoIdx: 1,
-        customArcH: 1.92,
+        customArcH: 1.72,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
@@ -6592,7 +6807,7 @@ export class Renderer3D {
         heavy: false
       });
     } else if (mode === 'smoke') {
-      // Expressive 3-phase smoke canister throw (440ms on front-right stormtrooper #1) releasing strictly from raised throwing wrist!
+      // Compact overhand smoke canister throw strictly inside cell cylinder, synced to wrist release frame!
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 1 });
       durationMs = 300;
       impactDelayMs = 300;
@@ -6603,18 +6818,18 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.44 + rightX * 0.60,
-        startOffY: 0.94,
-        startOffZ: nz * 0.44 + rightZ * 0.60,
-        handBackX: -nx * 0.16 + rightX * 0.66,
-        handBackZ: -nz * 0.16 + rightZ * 0.66,
-        shoulderOffX: nx * 0.14 + rightX * 0.56,
-        shoulderOffZ: nz * 0.14 + rightZ * 0.56,
+        startOffX: nx * 0.24 + rightX * 0.24,
+        startOffY: 0.52,
+        startOffZ: nz * 0.24 + rightZ * 0.24,
+        handBackX: -nx * 0.08 + rightX * 0.26,
+        handBackZ: -nz * 0.08 + rightZ * 0.26,
+        shoulderOffX: nx * 0.08 + rightX * 0.22,
+        shoulderOffZ: nz * 0.08 + rightZ * 0.22,
         releaseLeadFrac: 0.34,
         releaseSnapFired: false,
         endOffY: 0.14,
         salvoIdx: 1,
-        customArcH: 1.74,
+        customArcH: 1.60,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
@@ -6638,25 +6853,24 @@ export class Renderer3D {
         scale: 1.02
       });
     } else if (mode === 'rpg' || mode === 'manpads') {
-      // 3-phase kneeling launcher deployment: tube swings from back onto shoulder -> ignition flash,
-      // directional rear backblast flame/sparks/smoke cone -> rocket flight & heavy debris impact!
+      // Kneeling compact launcher deployment at compact shoulder height (0.40..0.46u!)
       const isManpads = mode === 'manpads' || Boolean(opts?.targetIsAir);
       ascending = isManpads;
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, isManpads ? 560 : 520, {
         activeIdx: 2,
         upAim: isManpads
       });
-      const shX = sx0 + nx * 0.34 + rightX * 0.16;
-      const shY = syGround + (isManpads ? 0.80 : 0.72);
-      const shZ = sz0 + nz * 0.34 + rightZ * 0.16;
-      const backX = sx0 - nx * 0.44 + rightX * 0.12;
-      const backY = shY - 0.04;
-      const backZ = sz0 - nz * 0.44 + rightZ * 0.12;
+      const shX = sx0 + nx * 0.22 + rightX * 0.12;
+      const shY = syGround + (isManpads ? 0.46 : 0.40);
+      const shZ = sz0 + nz * 0.22 + rightZ * 0.12;
+      const backX = sx0 - nx * 0.28 + rightX * 0.10;
+      const backY = shY - 0.03;
+      const backZ = sz0 - nz * 0.28 + rightZ * 0.10;
       durationMs = isManpads ? 315 : 280;
       impactDelayMs = durationMs;
       const airLift = isManpads
         ? (opts?.targetTypeId === 'hel' ? 1.55 : opts?.targetTypeId === 'crm' || opts?.targetTypeId === 'bal' ? 2.15 : 1.35)
-        : 0.44;
+        : 0.36;
       this._pushFx3d({
         kind: 'atgm_missile',
         assaultSubMode: isManpads ? 'manpads_missile' : 'rpg_rocket',
@@ -6664,9 +6878,9 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.34 + rightX * 0.16,
-        startOffY: isManpads ? 0.80 : 0.72,
-        startOffZ: nz * 0.34 + rightZ * 0.16,
+        startOffX: nx * 0.22 + rightX * 0.12,
+        startOffY: isManpads ? 0.46 : 0.40,
+        startOffZ: nz * 0.22 + rightZ * 0.12,
         launchPrepFrac: 0.34,
         backblastFired: false,
         launchShX: shX,
@@ -11248,10 +11462,27 @@ export class Renderer3D {
     this._losBoostedEnemyCount = 0;
     this._lastSquadFiringYellowTintMax = 0;
     this._lastFloatingObjectsCount = 0;
+    this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
+    this._infantrySkeletonTelemetry.wallClipCount = 0;
+    this._infantrySkeletonTelemetry.floorClipCount = 0;
+    this._infantrySkeletonTelemetry.floatingCount = 0;
+    this._infantrySkeletonTelemetry.checkedSoldiers = 0;
+    this._infantrySkeletonTelemetry.downAnimsActive = 0;
     this._enemyIdleDiagUnitId = null;
     let bestEnemyIdleDistSq = Infinity;
     for (let ei = 0; ei < (this._enemyIdleDiag?.length || 0); ei++) {
       this._enemyIdleDiag[ei].active = false;
+    }
+    // Detect newly fallen foot units (`alive: true -> false`) and trigger compact in-cell `down` collapse (0 GC!)
+    if (!uiState.isPanorama && !flyStep.staged) {
+      for (let di = 0; di < units.length; di++) {
+        const du = units[di];
+        if (!du || du.alive) continue;
+        if (this._prevAliveFootMap.has(du.uid)) {
+          this.triggerFootDownAnim(du.uid);
+          this._prevAliveFootMap.delete(du.uid);
+        }
+      }
     }
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -11483,30 +11714,23 @@ export class Renderer3D {
                         }
                       }
                     }
-                    // Wall-clearance clamp for column-marching soldiers: NEVER clip into adjacent solid building/urban_block walls (0 GC!)
+                    // Strict >= 0.42 m wall, corner & barricade stand-off clamp for moving soldiers (0 GC!)
                     const pGx = Math.floor(sp.wx / TILE_WORLD_SIZE);
                     const pGy = Math.floor(sp.wz / TILE_WORLD_SIZE);
-                    const pTile = state.grid?.[pGy]?.[pGx];
                     const isEntryDest = Boolean(march.storyPlan.isAssaultEntry && lastPtM && pGx === lastPtM.x && pGy === lastPtM.y);
-                    if (pTile && (pTile.type === 'building' || pTile.type === 'urban_block') && !isEntryDest) {
-                      // Pull soldier smoothly back toward the spline center tile (`wx`, `wz`) outside the solid facade AABB
-                      const bMinX = pGx * TILE_WORLD_SIZE - 0.14;
-                      const bMaxX = (pGx + 1) * TILE_WORLD_SIZE + 0.14;
-                      const bMinZ = pGy * TILE_WORLD_SIZE - 0.14;
-                      const bMaxZ = (pGy + 1) * TILE_WORLD_SIZE + 0.14;
-                      const dL = Math.abs(sp.wx - bMinX);
-                      const dR = Math.abs(bMaxX - sp.wx);
-                      const dT = Math.abs(sp.wz - bMinZ);
-                      const dB = Math.abs(bMaxZ - sp.wz);
-                      const minD = Math.min(dL, dR, dT, dB);
-                      if (minD === dL) sp.wx = bMinX;
-                      else if (minD === dR) sp.wx = bMaxX;
-                      else if (minD === dT) sp.wz = bMinZ;
-                      else sp.wz = bMaxZ;
-                      if (typeof this._sampleGroundY === 'function') {
-                        sp.wy = this._sampleGroundY(sp.wx, sp.wz);
-                      }
+                    this._enforceInfantryWallStandoff(state, sp.wx, sp.wz, pGx, pGy, isEntryDest && useCutawayEntry, this._scratchWallPush);
+                    sp.wx = this._scratchWallPush[0];
+                    sp.wz = this._scratchWallPush[1];
+                    if (typeof this._sampleGroundY === 'function' && !(isEntryDest && useCutawayEntry)) {
+                      sp.wy = this._sampleGroundY(sp.wx, sp.wz);
                     }
+                    if (this._scratchWallPush[2] < this._infantrySkeletonTelemetry.minWallStandoffObservedM) {
+                      this._infantrySkeletonTelemetry.minWallStandoffObservedM = this._scratchWallPush[2];
+                    }
+                    if (this._scratchWallPush[2] < 0.395) {
+                      this._infantrySkeletonTelemetry.wallClipCount++;
+                    }
+                    this._infantrySkeletonTelemetry.checkedSoldiers++;
                   }
                 }
                 if (anyVaultedNow && !march.vaultDustFired && fullU > 0.45 && this.vfx) {
@@ -11779,14 +12003,28 @@ export class Renderer3D {
       const rig = getUnitRig3D(u.typeId, u.faction || (u.team === 'player' ? 'blue' : 'red'));
 
       const def = UNIT_TYPES[u.typeId];
-      // Prevent standing foot squads from clipping into roadside burnt cars / APC wrecks (keep soldiers cleanly braced outside vehicle hulls!)
-      if (!stagedPose && !panPose && !march && !isBldgTile && def?.chassis === 'foot' && !def?.staticObj) {
-        if (this._resolveVehicleObstaclePush(wx, wz, 0.44, this._scratchVehPush)) {
+      // Prevent standing foot squads from clipping into roadside burnt cars / APC wrecks AND enforce >= 0.42 m wall/barricade stand-off!
+      if (!stagedPose && !panPose && !march && def?.chassis === 'foot' && !def?.staticObj) {
+        if (!isBldgTile && this._resolveVehicleObstaclePush(wx, wz, 0.44, this._scratchVehPush)) {
           wx = this._scratchVehPush[0];
           wz = this._scratchVehPush[1];
-          if (typeof this._sampleGroundY === 'function') {
-            wy = this._sampleGroundY(wx, wz);
+        }
+        if (!isBldgTile || showInteriorSquad) {
+          this._enforceInfantryWallStandoff(state, wx, wz, u.x, u.y, showInteriorSquad, this._scratchWallPush, showInteriorSquad ? 0.22 : 0.26);
+          wx = this._scratchWallPush[0];
+          wz = this._scratchWallPush[1];
+          // Check outer squad cylinder radius (0.26u) against nearest wall face so NO individual soldier breaches >= 0.40 m!
+          const worstSoldierClear = this._scratchWallPush[2];
+          if (worstSoldierClear < this._infantrySkeletonTelemetry.minWallStandoffObservedM) {
+            this._infantrySkeletonTelemetry.minWallStandoffObservedM = worstSoldierClear;
           }
+          if (worstSoldierClear < 0.395) {
+            this._infantrySkeletonTelemetry.wallClipCount++;
+          }
+          this._infantrySkeletonTelemetry.checkedSoldiers++;
+        }
+        if (!isBldgTile && typeof this._sampleGroundY === 'function') {
+          wy = this._sampleGroundY(wx, wz);
         }
       }
       // Visual combat stance for suppressed, low-HP, entrenched, cover or garrison foot squads (0 anchor shift, 0 facing drift!)
@@ -11961,7 +12199,8 @@ export class Renderer3D {
       const airLift =
         def?.chassis === 'air_high' ? 2.15 :
         def?.chassis === 'air_low' ? 1.25 :
-        def?.chassis === 'naval' ? -0.14 : 0.02;
+        def?.chassis === 'naval' ? -0.14 :
+        def?.chassis === 'foot' ? 0.0 : 0.02;
 
       const isOnBridge = Boolean(
         (march && (getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'bridge' ||
@@ -12054,12 +12293,12 @@ export class Renderer3D {
           const rightX = -fwdZ;
           const rightZ = fwdX;
           const coverCrouch = Math.max(0.72, stanceCrouch);
-          const parapetDist = 0.50;
-          // Recessed crouched kneeling stance behind parapet edge aiming directly at threat (0 GC scratch pool!)
-          const parapetY = wy - 0.25 - 0.06 * coverCrouch;
+          const parapetDist = 0.42;
+          // Recessed crouched kneeling stance behind parapet edge flush on roof deck (ZERO floor sink!)
+          const parapetY = wy - 0.02;
           const coverPoses = this._scratchRoofCoverPoses;
-          const sXZ = 0.88;
-          const sY = 0.72 * (1.0 - 0.06 * coverCrouch);
+          const sXZ = 0.92;
+          const sY = 0.92;
           for (let si = 0; si < 7; si++) {
             const p = coverPoses[si];
             if (si < 2) {
@@ -12158,17 +12397,23 @@ export class Renderer3D {
       const effScale = gScale * selPulseScale;
       const inSqGroundLock = Boolean(squadStep.active && !squadStep.exiting);
       const effSelLift = inSqGroundLock ? 0 : selPulseLift;
-      // scaleY scales about local y = 0 (boots), so zero vertical offset keeps boots 100% glued to groundY!
-      const stanceDropY = def?.chassis === 'foot' ? 0 : (-0.105 * stanceCrouch);
-      const stanceForwardPitch = 0.16 * stanceCrouch;
-      const stanceScaleXZ = effScale * (1.0 + 0.045 * stanceCrouch);
-      const stanceScaleY = effScale * (1.0 - 0.145 * stanceCrouch);
+      const isFootUnit = def?.chassis === 'foot';
+      // Compact articulated foot skeletons handle crouch strictly via two-segment leg IK (ZERO root tilt or root squash -> boots locked at y = 0.000!)
+      const stanceDropY = isFootUnit ? 0 : (-0.105 * stanceCrouch);
+      const stanceForwardPitch = isFootUnit ? 0 : (0.16 * stanceCrouch);
+      const stanceScaleXZ = isFootUnit ? effScale : (effScale * (1.0 + 0.045 * stanceCrouch));
+      const stanceScaleY = isFootUnit ? effScale : (effScale * (1.0 - 0.145 * stanceCrouch));
       const finalUnitY = wy + airLift + effSelLift + stanceDropY;
       // Track floating-object audit for grounded units (0 floating soldiers above asphalt or roof slab!)
       if (!stagedPose && !panPose && !march && airLift === 0 && !isBldgTile && typeof this._sampleGroundY === 'function') {
         const expectedGy = this._sampleGroundY(wx, wz);
-        if (Math.abs(finalUnitY - expectedGy) > 0.045) {
+        const dyGround = finalUnitY - expectedGy;
+        if (Math.abs(dyGround) > 0.045) {
           this._lastFloatingObjectsCount++;
+          if (isFootUnit) this._infantrySkeletonTelemetry.floatingCount++;
+        }
+        if (isFootUnit && dyGround < -0.02) {
+          this._infantrySkeletonTelemetry.floorClipCount++;
         }
       }
       // Subtle diesel engine idle chassis micro-pulse on armored vehicles & trucks (0 floating objects, 0 GC!)
@@ -12187,7 +12432,8 @@ export class Renderer3D {
         marchPitch + recoilKickPitch + mrlRockPitch + hitPitch + stanceForwardPitch + turnBankPitch,
         stanceScaleXZ,
         stanceScaleY,
-        stanceScaleXZ
+        stanceScaleXZ,
+        this._scratchRootMat
       );
       // Step per-unit combat action animation (throw / lunge / launch / burst) without mutating SquadCam anchor!
       let soldierAction = null;
@@ -12338,6 +12584,45 @@ export class Renderer3D {
           else this._unitAntennaImpulse.set(u.uid, nextImp);
         }
       }
+      // Distance-integrated stride tracking for speed-synced foot movement (zero foot sliding, 0 GC!)
+      let unitStrideDist = -1;
+      let unitMoveBlend = 0;
+      if (isFootSquad) {
+        let sTrack = this._unitStrideTrack.get(u.uid);
+        if (!sTrack) {
+          sTrack = { lastWx: wx, lastWz: wz, strideDist: 0, speed: 0 };
+          this._unitStrideTrack.set(u.uid, sTrack);
+        }
+        const stepD = Math.hypot(wx - sTrack.lastWx, wz - sTrack.lastWz);
+        sTrack.lastWx = wx;
+        sTrack.lastWz = wz;
+        if (stepD > 1e-4 && stepD < 0.75) {
+          sTrack.strideDist += stepD;
+          sTrack.speed = damp(sTrack.speed, stepD / Math.max(0.008, frameDtSec), 12.0, frameDtSec);
+        } else {
+          sTrack.speed = damp(sTrack.speed, 0, 14.0, frameDtSec);
+        }
+        unitStrideDist = sTrack.strideDist;
+        unitMoveBlend = march ? clamp(sTrack.speed / 1.4, 0.35, 1.0) : 0;
+
+        // Track live foot units for automatic compact in-cell `down` collapse on death (0 GC in-place update!)
+        if (!stagedPose && !panPose) {
+          let prevRec = this._prevAliveFootMap.get(u.uid);
+          if (!prevRec) {
+            prevRec = { x: u.x, y: u.y, elev, wx, wy, wz, yaw: cleanBaseYaw, typeId: u.typeId, faction: u.faction || (u.team === 'player' ? 'blue' : 'red') };
+            this._prevAliveFootMap.set(u.uid, prevRec);
+          } else {
+            prevRec.x = u.x;
+            prevRec.y = u.y;
+            prevRec.elev = elev;
+            prevRec.wx = wx;
+            prevRec.wy = wy;
+            prevRec.wz = wz;
+            prevRec.yaw = cleanBaseYaw;
+          }
+        }
+      }
+
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: liveTurretYaw,
         turretAngularVel,
@@ -12346,6 +12631,8 @@ export class Renderer3D {
         recoil,
         marchMode,
         marchPhase,
+        strideDist: unitStrideDist,
+        moveBlend: unitMoveBlend,
         isMoving: Boolean(march && marchDeployProgress === 0),
         deployProgress: marchDeployProgress,
         jacksDeployed: !march && isSecondEchelonUnit(u.typeId),
@@ -12370,6 +12657,16 @@ export class Renderer3D {
         timeSec,
         seed: u.uid || 1
       });
+      if (isFootSquad && rig._soldierScratch) {
+        const scCnt = Math.min(5, rig._soldierScratch.length);
+        for (let si = 0; si < scCnt; si++) {
+          const tag = rig._soldierScratch[si]?.stateTag || 'idle';
+          if (sel && sel.uid === u.uid && si === 0) this._infantrySkeletonTelemetry.lastStateTag = tag;
+          if (this._infantrySkeletonTelemetry.seenStates[tag] !== undefined) {
+            this._infantrySkeletonTelemetry.seenStates[tag]++;
+          }
+        }
+      }
 
       // Subtle bluish-grey diesel engine exhaust haze idling behind armored vehicles & trucks!
       if (!march && this.vfx && (u.typeId === 'tnk' || u.typeId === 'ifv' || u.typeId === 'apc' || u.typeId === 'supply_truck')) {
@@ -12568,6 +12865,38 @@ export class Renderer3D {
         shadowDrawList.push({ buf: parapetBuf, model: parapetMat });
       }
     }
+
+    // Compact in-cell `down` collapse animations for fallen foot squads (0 GC, zero floor/wall clip!)
+    let activeDownCount = 0;
+    for (let di = 0; di < this._footDownPool.length; di++) {
+      const ds = this._footDownPool[di];
+      if (!ds.active) continue;
+      ds.elapsed += effDtMs;
+      const totalMs = ds.durationMs + ds.holdMs;
+      if (ds.elapsed >= totalMs) {
+        ds.active = false;
+        continue;
+      }
+      activeDownCount++;
+      const downP = clamp(ds.elapsed / Math.max(1, ds.durationMs), 0, 1);
+      const fadeAlpha = ds.elapsed > (totalMs - 650) ? clamp((totalMs - ds.elapsed) / 650, 0.05, 1.0) : 1.0;
+      const dRig = getUnitRig3D(ds.typeId, ds.faction);
+      if (!dRig) continue;
+      const dRoot = mat4TRS(ds.wx, ds.wy, ds.wz, 0, ds.yaw, 0, 1, 1, 1, this._scratchDownMat);
+      const dNodeMats = dRig.computeNodeMatrices(dRoot, { downProgress: downP, timeSec, seed: ds.uid || 1 });
+      this._infantrySkeletonTelemetry.seenStates.down++;
+      for (let ni = 0; ni < dRig.nodes.length; ni++) {
+        const node = dRig.nodes[ni];
+        if (!node.vertices || !node.vertices.length) continue;
+        if (node.sectorIdx >= 0 || node.name === 'hull') continue;
+        const bufKey = `rig:${ds.typeId}:${ds.faction}:${node.name}`;
+        const buf = this.cache.getOrUpload(bufKey, node.vertices);
+        const model = dNodeMats.get(node.name) || dRoot;
+        unitDrawCalls.push({ buf, model, scars: this._zeroScars, tint: this._tintWhite, alpha: fadeAlpha });
+        shadowDrawList.push({ buf, model });
+      }
+    }
+    this._infantrySkeletonTelemetry.downAnimsActive = activeDownCount;
 
     // Force-draw all Pre-Strike Live Enemy Ghosts (even on fog edge, RER contact, or rooftop garrison!)
     // so NO strike ever hits empty space before exact detonation!
