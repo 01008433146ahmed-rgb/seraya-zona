@@ -1989,6 +1989,7 @@ export class UnitRig3D {
 
         const throwP = (downP <= 0.001 && !isRunning && sa && sa.kind === 'throw' && isActor) ? sa.p : -1;
         const launchP = (downP <= 0.001 && !isRunning && sa && sa.kind === 'launch' && isActor) ? sa.p : -1;
+        const lungeP = (downP <= 0.001 && !isRunning && sa && sa.kind === 'lunge' && isActor) ? sa.p : -1;
 
         // Subtle vertical breathing & enemy idle sector scan (ZERO lateral wall lean!)
         const breath = Math.sin(tSec * 1.95 + ph);
@@ -2033,6 +2034,7 @@ export class UnitRig3D {
         st.rifleWeldK = rifleWeldK;
         st.throwP = throwP;
         st.launchP = launchP;
+        st.lungeP = lungeP;
         st.flinchK = flinchK;
         st.downP = downP;
         st.isActor = isActor;
@@ -2210,6 +2212,26 @@ export class UnitRig3D {
             ry += st.sideSign * 0.18 * st.flinchK;
             rx += st.sideSign * 0.08 * st.flinchK;
           }
+          // Lunge (Stage 4B Knife Fiber Cut): crisp forward torso lean & slash twist strictly inside cell cylinder!
+          if (st.lungeP >= 0) {
+            const p = st.lungeP;
+            if (p < 0.26) {
+              const u = p / 0.26;
+              const s = u * u * (3 - 2 * u);
+              ry -= 0.28 * s;
+              rz -= 0.08 * s;
+            } else if (p < 0.56) {
+              const u = (p - 0.26) / 0.30;
+              const d = u * u * (3 - 2 * u);
+              ry += -0.28 * (1 - d) + 0.36 * d;
+              rz -= 0.08 + 0.10 * Math.sin(u * Math.PI);
+            } else {
+              const u = Math.min(1, (p - 0.56) / 0.44);
+              const rec = (1 - u) * (1 - u);
+              ry += 0.36 * rec;
+              rz -= 0.08 * rec;
+            }
+          }
         }
       } else if (n.animRole === 'soldier_arm_r' || n.animRole === 'soldier_arm_l') {
         // ── 3. Two-Segment Arms & Tucked Weapon / Ballistic Shield ──
@@ -2278,6 +2300,35 @@ export class UnitRig3D {
           if (st.flinchK > 0.005) {
             tx -= 0.016 * st.flinchK;
             rz += (isRight ? 0.18 : 0.14) * st.flinchK;
+          }
+          // Lunge (Stage 4B Knife Fiber Cut): sharp tactical knife arm slash across the taut optical fiber!
+          if (st.lungeP >= 0) {
+            const p = st.lungeP;
+            if (isRight) {
+              if (p < 0.26) {
+                const u = p / 0.26;
+                const s = u * u * (3 - 2 * u);
+                rz += 0.68 * s;
+                ry -= 0.32 * s;
+                rx -= 0.16 * s;
+              } else if (p < 0.56) {
+                const u = (p - 0.26) / 0.30;
+                const d = u * u * (3 - 2 * u);
+                rz += 0.68 * (1 - d) - 0.28 * d;
+                ry += -0.32 * (1 - d) + 0.42 * d;
+                rx += -0.16 * (1 - d) + 0.18 * d;
+                tx += 0.028 * Math.sin(u * Math.PI);
+              } else {
+                const u = Math.min(1, (p - 0.56) / 0.44);
+                const rec = (1 - u) * (1 - u);
+                rz -= 0.28 * rec;
+                ry += 0.42 * rec;
+                rx += 0.18 * rec;
+              }
+            } else {
+              const brace = p < 0.60 ? Math.sin((p / 0.60) * Math.PI) : 0;
+              rz -= 0.14 * brace;
+            }
           }
         }
       } else if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {

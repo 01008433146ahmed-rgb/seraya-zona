@@ -3180,6 +3180,284 @@ export class VfxSystem3D {
     );
   }
 
+  /**
+   * Stage 4B Node 1A: Crisp ground bounce dust/pebble puff when a thrown grenade skips on asphalt/earth.
+   * Uses existing particle pool (0 new shaders, 0 low-poly ribbons, respects MAX_SMOKE_PARTICLES <= 96).
+   */
+  spawnGrenadeBounceDust(x, y, z) {
+    const floor = Number.isFinite(y) ? y + 0.02 : 0.02;
+    for (let i = 0; i < 3; i++) {
+      const ang = (i / 3) * Math.PI * 2 + this._rnd() * 0.8;
+      const spd = 0.55 + this._rnd() * 0.45;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.04,
+        y: floor + 0.04,
+        z: z + Math.sin(ang) * 0.04,
+        vx: Math.cos(ang) * spd,
+        vy: 0.35 + this._rnd() * 0.25,
+        vz: Math.sin(ang) * spd,
+        drag: 3.2,
+        grav: 1.4,
+        age: 0,
+        life: 0.24 + this._rnd() * 0.12,
+        size0: 0.09,
+        size1: 0.24,
+        rot: this._rnd() * 6.28,
+        vrot: 1.4,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.56, g0: 0.52, b0: 0.46,
+        r1: 0.38, g1: 0.36, b1: 0.34,
+        a0: 0.42, a1: 0.0
+      });
+    }
+    this.spawnLowPolySpark(
+      x, floor + 0.03, z,
+      (this._rnd() - 0.5) * 1.4, 0.9 + this._rnd() * 0.6, (this._rnd() - 0.5) * 1.4,
+      0.14, 0.032, 0.010, 0.05,
+      1.0, 0.86, 0.42,
+      0.95, 0.42, 0.08,
+      0.85, 2.2, 5.2, floor, 2
+    );
+  }
+
+  /**
+   * Stage 4B Node 1A: Compact ground-level fragmentation fan + wind-drifted dust & dark smoke for grenade blast.
+   */
+  spawnGrenadeFragFan(x, y, z, windVx = 0, windVz = 0) {
+    const floor = Number.isFinite(y) ? y + 0.02 : 0.02;
+    // Fast low-angle shrapnel spark fan
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + (this._rnd() - 0.5) * 0.24;
+      const spd = 4.6 + this._rnd() * 4.2;
+      const vy = 0.65 + this._rnd() * 2.4;
+      this.spawnLowPolySpark(
+        x + Math.cos(ang) * 0.06,
+        floor + 0.08,
+        z + Math.sin(ang) * 0.06,
+        Math.cos(ang) * spd, vy, Math.sin(ang) * spd,
+        0.18 + this._rnd() * 0.14,
+        0.044, 0.012, 0.088,
+        1.0, 0.92, 0.58,
+        1.0, 0.38, 0.06,
+        0.98, 2.0, 6.4, floor, 2
+      );
+    }
+    // Wind-drifted dust & dark fragmentation smoke puffs (strictly capped by MAX_SMOKE_PARTICLES <= 96)
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.4;
+      const rad = 0.14 + this._rnd() * 0.22;
+      const isDark = p % 2 === 0;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: floor + 0.12 + p * 0.04,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * 0.72 + windVx * 0.65,
+        vy: 0.62 + this._rnd() * 0.48,
+        vz: Math.sin(ang) * 0.72 + windVz * 0.65,
+        drag: 1.75,
+        grav: -0.14,
+        age: 0,
+        life: 0.78 + this._rnd() * 0.34,
+        size0: 0.24,
+        size1: 0.92 + this._rnd() * 0.28,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: isDark ? 0.20 : 0.48, g0: isDark ? 0.20 : 0.44, b0: isDark ? 0.22 : 0.38,
+        r1: isDark ? 0.14 : 0.32, g1: isDark ? 0.14 : 0.30, b1: isDark ? 0.16 : 0.28,
+        a0: isDark ? 0.62 : 0.54, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 4B Node 1B: Focused RPG-7 shaped-charge / ricochet spark fan + dark soot clap + shock dust on armor or facade.
+   */
+  spawnRpgImpactFan(x, y, z, dirX = 1, dirZ = 0, isArmor = false, windVx = 0, windVz = 0) {
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const bnx = -dirX / dLen;
+    const bnz = -dirZ / dLen;
+    const rx = -bnz;
+    const rz = bnx;
+    const floor = Math.max(0.02, y - 0.28);
+    // Focused bright spark cone rebounding from armor/facade
+    const sparkCount = isArmor ? 20 : 14;
+    for (let i = 0; i < sparkCount; i++) {
+      const spread = (this._rnd() - 0.5) * (isArmor ? 1.45 : 1.75);
+      const sx = bnx * Math.cos(spread) + rx * Math.sin(spread);
+      const sz = bnz * Math.cos(spread) + rz * Math.sin(spread);
+      const spd = (isArmor ? 4.8 : 3.6) + this._rnd() * 4.4;
+      const vy = 0.8 + this._rnd() * 2.8;
+      this.spawnLowPolySpark(
+        x + bnx * 0.05, y + (this._rnd() - 0.5) * 0.08, z + bnz * 0.05,
+        sx * spd, vy, sz * spd,
+        0.22 + this._rnd() * 0.16,
+        0.048, 0.012, 0.105,
+        1.0, isArmor ? 0.96 : 0.90, isArmor ? 0.72 : 0.48,
+        1.0, 0.36, 0.04,
+        1.0, 1.8, 6.2, floor, 4
+      );
+    }
+    // Dark soot clap + shock dust cloud at contact point (capped by MAX_SMOKE_PARTICLES <= 96)
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.35;
+      const soot = p < 3;
+      this._pushParticle({
+        x: x + bnx * 0.10 + Math.cos(ang) * 0.14,
+        y: y + (this._rnd() - 0.3) * 0.18,
+        z: z + bnz * 0.10 + Math.sin(ang) * 0.14,
+        vx: bnx * 0.95 + Math.cos(ang) * 0.65 + windVx * 0.55,
+        vy: 0.45 + this._rnd() * 0.55,
+        vz: bnz * 0.95 + Math.sin(ang) * 0.65 + windVz * 0.55,
+        drag: 1.9,
+        grav: soot ? -0.18 : 0.25,
+        age: 0,
+        life: 0.74 + this._rnd() * 0.32,
+        size0: soot ? 0.24 : 0.30,
+        size1: soot ? 0.96 : 1.12,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.6,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: soot ? 0.14 : 0.46, g0: soot ? 0.14 : 0.42, b0: soot ? 0.16 : 0.37,
+        r1: soot ? 0.10 : 0.32, g1: soot ? 0.10 : 0.30, b1: soot ? 0.12 : 0.28,
+        a0: soot ? 0.68 : 0.52, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 4B Node 2: Sharp directional contact detonation for fiber-optic FPV dive impact.
+   */
+  spawnFpvContactDetonation(x, y, z, dirX = 1, dirZ = 0, windVx = 0, windVz = 0) {
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const nx = dirX / dLen;
+    const nz = dirZ / dLen;
+    const floor = Math.max(0.02, y - 0.22);
+    // Compact contact core flash
+    this._pushParticle({
+      x, y: y + 0.08, z,
+      vx: nx * 0.4, vy: 0.35, vz: nz * 0.4,
+      drag: 3.0, grav: 0, age: 0, life: 0.14,
+      size0: 0.38, size1: 0.95,
+      rot: this._rnd() * 6.28, vrot: 2.2,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.88, b0: 0.52,
+      r1: 1.0, g1: 0.34, b1: 0.06,
+      a0: 0.96, a1: 0.0
+    });
+    // Directional warhead spark fan
+    for (let i = 0; i < 14; i++) {
+      const ang = (i / 14) * Math.PI * 2 + this._rnd() * 0.3;
+      const spd = 3.4 + this._rnd() * 3.8;
+      this.spawnLowPolySpark(
+        x, y + 0.06, z,
+        Math.cos(ang) * spd + nx * 1.2, 1.1 + this._rnd() * 2.5, Math.sin(ang) * spd + nz * 1.2,
+        0.20 + this._rnd() * 0.14,
+        0.042, 0.012, 0.086,
+        1.0, 0.90, 0.50,
+        1.0, 0.34, 0.05,
+        0.96, 1.9, 6.0, floor, 4
+      );
+    }
+    // Wind-drifted dust & carbon smoke burst
+    for (let p = 0; p < 5; p++) {
+      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.4;
+      const dark = p % 2 === 0;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.14,
+        y: y + 0.10,
+        z: z + Math.sin(ang) * 0.14,
+        vx: Math.cos(ang) * 0.85 + windVx * 0.65,
+        vy: 0.55 + this._rnd() * 0.55,
+        vz: Math.sin(ang) * 0.85 + windVz * 0.65,
+        drag: 1.85, grav: -0.14, age: 0,
+        life: 0.72 + this._rnd() * 0.30,
+        size0: 0.22, size1: 0.88,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: dark ? 0.18 : 0.44, g0: dark ? 0.18 : 0.41, b0: dark ? 0.20 : 0.36,
+        r1: dark ? 0.12 : 0.30, g1: dark ? 0.12 : 0.28, b1: dark ? 0.14 : 0.26,
+        a0: dark ? 0.64 : 0.50, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 4B Node 3: Crisp cold metallic steel glint + optical-fiber sever spark burst at blade contact.
+   */
+  spawnKnifeFiberCutSparks(x, y, z) {
+    const floor = Math.max(0.02, y - 0.45);
+    this._pushParticle({
+      x, y, z,
+      vx: 0, vy: 0.06, vz: 0,
+      drag: 2.4, grav: 0, age: 0, life: 0.11,
+      size0: 0.28, size1: 0.58,
+      rot: this._rnd() * 6.28, vrot: 4.0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 0.86, g0: 0.96, b0: 1.0,
+      r1: 0.42, g1: 0.82, b1: 1.0,
+      a0: 0.98, a1: 0.0
+    });
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + this._rnd() * 0.4;
+      const spd = 1.6 + this._rnd() * 2.1;
+      this.spawnLowPolySpark(
+        x, y, z,
+        Math.cos(ang) * spd, 0.7 + this._rnd() * 1.4, Math.sin(ang) * spd,
+        0.16 + this._rnd() * 0.10,
+        0.032, 0.010, 0.065,
+        0.88, 0.97, 1.0,
+        0.38, 0.78, 1.0,
+        0.96, 2.2, 5.8, floor, 4
+      );
+    }
+  }
+
+  /**
+   * Stage 4B Node 3: Small ground-impact dust puff & battery/frame spark when severed FPV drone crashes (NO combat blast!).
+   */
+  spawnDroneCrashThud(x, y, z) {
+    const floor = Number.isFinite(y) ? y + 0.02 : 0.02;
+    for (let p = 0; p < 3; p++) {
+      const ang = (p / 3) * Math.PI * 2 + this._rnd() * 0.6;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.08,
+        y: floor + 0.05,
+        z: z + Math.sin(ang) * 0.08,
+        vx: Math.cos(ang) * 0.65,
+        vy: 0.38 + this._rnd() * 0.26,
+        vz: Math.sin(ang) * 0.65,
+        drag: 2.5, grav: 0.6, age: 0,
+        life: 0.42 + this._rnd() * 0.16,
+        size0: 0.14, size1: 0.42,
+        rot: this._rnd() * 6.28, vrot: 1.6,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.44, g0: 0.42, b0: 0.38,
+        r1: 0.28, g1: 0.27, b1: 0.26,
+        a0: 0.50, a1: 0.0
+      });
+    }
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + this._rnd() * 0.5;
+      const spd = 1.4 + this._rnd() * 1.6;
+      this.spawnLowPolySpark(
+        x, floor + 0.05, z,
+        Math.cos(ang) * spd, 0.9 + this._rnd() * 1.1, Math.sin(ang) * spd,
+        0.16 + this._rnd() * 0.10,
+        0.030, 0.010, 0.056,
+        0.92, 0.96, 1.0,
+        1.0, 0.58, 0.16,
+        0.92, 2.2, 6.2, floor, 4
+      );
+    }
+  }
+
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
 
   _writeFacetedOctahedron(buf, countRef, x, y, z, radius, yaw, pitch, sx, sy, sz, cr, cg, cb, alpha) {
