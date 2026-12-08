@@ -5,7 +5,7 @@
 // sandbags, Hesco gabions, weapon rigs, ammo crates & 4-sector destruction.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerUnitRigBuilder } from './unitCatalog3d.js';
 
 const DARK_METAL = [0.12, 0.13, 0.15];
@@ -34,90 +34,135 @@ function addAmmoCrate(b, cx, cy, cz, rotY = 0, col = CRATE_GREEN) {
   b.addBox(cx, cy + 0.08, cz, 0.03, 0.155, 0.195, DARK_METAL, { rotY, spec: 0.45 });
 }
 
+/**
+ * Build a complete 8-node compact low-poly articulated soldier hierarchy:
+ *   pelvis (root at y=0) -> torso+plate+helmet -> arm_r (+tucked weapon) / arm_l (+optional compact shield)
+ *   pelvis -> leg_l (thigh) -> shin_l (kneepad+shin+boot at y=0)
+ *   pelvis -> leg_r (thigh) -> shin_r (kneepad+shin+boot at y=0)
+ */
+function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
+  const s = spec.scale ?? 1.0;
+  const hipY = COMPACT_SOLDIER_METRICS.hipY * s;
+  const shRelY = COMPACT_SOLDIER_METRICS.shRelY * s;
+  const thighLen = COMPACT_SOLDIER_METRICS.thighLen * s;
+  const shZ = COMPACT_SOLDIER_METRICS.shoulderHalfZ * s;
+  const hipZ = 0.038 * s;
+
+  const pelvisMb = new MeshBuilder3D();
+  pelvisMb.addSoldierPelvis3D(pal, { scale: s });
+
+  const torsoMb = new MeshBuilder3D();
+  torsoMb.addSoldierTorso3D(pal, { scale: s });
+
+  const armRMb = new MeshBuilder3D();
+  armRMb.addSoldierArm3D('right', pal, { scale: s, weapon: spec.w || 'rifle' });
+
+  const armLMb = new MeshBuilder3D();
+  armLMb.addSoldierArm3D('left', pal, { scale: s, weapon: spec.w || 'rifle', ballisticShield: Boolean(spec.ballisticShield) });
+
+  const thighLMb = new MeshBuilder3D();
+  thighLMb.addSoldierThigh3D(pal, { scale: s });
+  const shinLMb = new MeshBuilder3D();
+  shinLMb.addSoldierShinBoot3D(pal, { scale: s });
+
+  const thighRMb = new MeshBuilder3D();
+  thighRMb.addSoldierThigh3D(pal, { scale: s });
+  const shinRMb = new MeshBuilder3D();
+  shinRMb.addSoldierShinBoot3D(pal, { scale: s });
+
+  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: spec.pose || 'stand' };
+  nodesOut.push(new RigNode3D(name, pelvisMb, {
+    parent: 'hull',
+    pivot: [spec.x, 0.0, spec.z],
+    baseRot: [0, spec.rot || 0, 0],
+    animRole: spec.isShield ? 'shield_wedge' : 'squad_soldier',
+    colShift: spec.col || null,
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_torso`, torsoMb, {
+    parent: name,
+    pivot: [0, hipY, 0],
+    animRole: 'soldier_torso',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_arm_r`, armRMb, {
+    parent: `${name}_torso`,
+    pivot: [-0.008 * s, shRelY - 0.006 * s, shZ],
+    animRole: 'soldier_arm_r',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_arm_l`, armLMb, {
+    parent: `${name}_torso`,
+    pivot: [0.008 * s, shRelY - 0.006 * s, -shZ],
+    animRole: 'soldier_arm_l',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_leg_l`, thighLMb, {
+    parent: name,
+    pivot: [0, hipY, -hipZ],
+    animRole: 'soldier_leg_l',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_shin_l`, shinLMb, {
+    parent: `${name}_leg_l`,
+    pivot: [0.010 * s, -thighLen, 0],
+    animRole: 'soldier_shin_l',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_leg_r`, thighRMb, {
+    parent: name,
+    pivot: [0, hipY, hipZ],
+    animRole: 'soldier_leg_r',
+    ...common
+  }));
+  nodesOut.push(new RigNode3D(`${name}_shin_r`, shinRMb, {
+    parent: `${name}_leg_r`,
+    pivot: [0.010 * s, -thighLen, 0],
+    animRole: 'soldier_shin_r',
+    ...common
+  }));
+}
+
 // ── 1. Motorized / Line Infantry Squad (`inf`) ────────────────────────────
-// Wide semicircular defensive arc behind light sandbags; splits soldiers into
-// two animated overwatch pairs (`squad_pair_a`, `squad_pair_b`) for crouched bounding!
+// Compact 5-soldier low-poly articulated squad inside cell cylinder (radius <= 0.28u).
 
 function buildInfantryRig(pal) {
   const hull = new MeshBuilder3D();
-  const lightBag = [0.54, 0.48, 0.36];
-  // Low tactical stake marker on rear flank (ZERO heavy square plinth!)
-  hull.addCylinder(-0.52, 0.18, -0.38, 0.011, 0.011, 0.38, 'y', 5, LOG_WOOD);
-  hull.addBox(-0.45, 0.32, -0.38, 0.14, 0.08, 0.020, pal.iff, { heat: 0.22 });
+  const lightBag = [0.44, 0.40, 0.31];
+  // Compact low tactical stake marker tucked inside cell
+  hull.addCylinder(-0.38, 0.14, -0.28, 0.009, 0.009, 0.28, 'y', 5, LOG_WOOD);
+  hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
-  // Helper: articulated tapered tactical operator leg rooted at hip [0,0,0] with molded Crye kneepad & grounded combat boot!
-  const buildRunningLeg = (palIn, scaleIn = 0.99) => {
-    const legMb = new MeshBuilder3D();
-    legMb.addSoldierLeg3D(0.0, 0.0, 0.0, 0.0, palIn, { scale: scaleIn });
-    return legMb;
-  };
-
-  // 5 distinct volumetric equipped soldiers by role:
-  // #1 slung MANPADS tube on back, #2 heavy LMG w/ ammo box & brass belt, #3 rifleman w/ belt grenades & pouches,
-  // #4 heavy LMG gunner, #5 grenadier w/ slung RPG-7V2 tube & belt grenades!
   const specs = [
-    { name: 'soldier_1', x:  0.34, z: -0.44, rot:  0.10, pose: 'stand', w: 'rifle', hp: 0.00, col: [ 0.34,  0.44], slungManpads: true, beltGrenades: true },
-    { name: 'soldier_2', x:  0.36, z:  0.34, rot: -0.09, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.10, -0.34], beltGrenades: false },
-    { name: 'soldier_3', x: -0.08, z: -0.02, rot:  0.00, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.02], beltGrenades: true },
-    { name: 'soldier_4', x: -0.44, z:  0.48, rot: -0.14, pose: 'stand', w: 'lmg',   hp: 0.60, col: [-0.22, -0.48], beltGrenades: false },
-    { name: 'soldier_5', x: -0.48, z: -0.44, rot:  0.13, pose: 'stand', w: 'rifle', hp: 0.80, col: [-0.26,  0.44], slungRpg: true, beltGrenades: true }
+    { name: 'soldier_1', x:  0.24, z: -0.08, rot:  0.06, pose: 'stand', w: 'rifle', hp: 0.00, col: [ 0.20,  0.08] },
+    { name: 'soldier_2', x:  0.16, z:  0.20, rot: -0.06, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.06, -0.20] },
+    { name: 'soldier_3', x: -0.04, z: -0.22, rot:  0.04, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.22] },
+    { name: 'soldier_4', x: -0.22, z:  0.18, rot: -0.08, pose: 'kneel', w: 'lmg',   hp: 0.60, col: [-0.12, -0.18] },
+    { name: 'soldier_5', x: -0.26, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.18,  0.10] }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
-    const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, {
-      scale: 0.99,
-      pose: sp.pose,
-      weapon: sp.w,
-      skipLegs: true,
-      slungRpg: Boolean(sp.slungRpg),
-      slungManpads: Boolean(sp.slungManpads),
-      beltGrenades: Boolean(sp.beltGrenades)
-    });
-    soldierNodes.push(new RigNode3D(sp.name, mb, {
-      parent: 'hull',
-      pivot: [sp.x, 0.0, sp.z],
-      baseRot: [0, sp.rot, 0],
-      animRole: 'squad_soldier',
-      minHpRatio: sp.hp,
-      soldierIdx: idx,
-      colShift: sp.col
-    }));
-    soldierNodes.push(new RigNode3D(`${sp.name}_leg_l`, buildRunningLeg(pal, 0.99), {
-      parent: sp.name,
-      pivot: [0.0, 0.30, -0.056],
-      animRole: 'soldier_leg_l',
-      minHpRatio: sp.hp,
-      soldierIdx: idx
-    }));
-    soldierNodes.push(new RigNode3D(`${sp.name}_leg_r`, buildRunningLeg(pal, 0.99), {
-      parent: sp.name,
-      pivot: [0.0, 0.30, 0.056],
-      animRole: 'soldier_leg_r',
-      minHpRatio: sp.hp,
-      soldierIdx: idx
-    }));
+    appendArticulatedSoldierNodes(soldierNodes, sp.name, pal, sp, idx);
   });
 
-  // Sector 0: Wide unmistakable semicircular light-sandbag arc curving across the entire front!
+  // Sector 0: Compact semicircular low sandbag arc tucked cleanly inside cell (radius <= 0.46u)
   const frontBags = new MeshBuilder3D();
-  frontBags.addSandbagRow(0.32, 0.0, -0.64, 0.58, -0.22, 4, 2, lightBag, 0.056);
-  frontBags.addSandbagRow(0.58, 0.0, -0.22, 0.58,  0.22, 4, 2, lightBag, 0.056);
-  frontBags.addSandbagRow(0.58, 0.0,  0.22, 0.32,  0.64, 4, 2, lightBag, 0.056);
+  frontBags.addSandbagRow(0.28, 0.0, -0.42, 0.44, -0.14, 3, 2, lightBag, 0.044);
+  frontBags.addSandbagRow(0.44, 0.0, -0.14, 0.44,  0.14, 3, 2, lightBag, 0.044);
+  frontBags.addSandbagRow(0.44, 0.0,  0.14, 0.28,  0.42, 3, 2, lightBag, 0.044);
 
-  // Sector 1: Compact stacked ammo crates tucked behind arc
+  // Sector 1: Compact stacked ammo crates inside cell
   const flankCover = new MeshBuilder3D();
-  addAmmoCrate(flankCover, -0.16, 0.0, -0.44, 0.25);
-  addAmmoCrate(flankCover, -0.24, 0.0,  0.34, -0.30);
+  addAmmoCrate(flankCover, -0.14, 0.0, -0.34, 0.22);
+  addAmmoCrate(flankCover, -0.18, 0.0,  0.30, -0.26);
 
-  // Sector 2: Compact radio whip & field pack
+  // Sector 2: Compact field comms post
   const overhead = new MeshBuilder3D();
-  overhead.addCylinder(-0.28, 0.54, -0.10, 0.007, 0.009, 0.58, 'y', 5, [0.48, 0.50, 0.52]);
+  overhead.addCylinder(-0.24, 0.24, -0.06, 0.006, 0.007, 0.44, 'y', 5, [0.36, 0.38, 0.40]);
 
-  // Sector 3: Rear spare rucksacks & water jerrycans
+  // Sector 3: Compact rear water jerrycan
   const rearGear = new MeshBuilder3D();
-  rearGear.addBeveledBox(-0.44, 0.11, -0.14, 0.14, 0.20, 0.10, [0.20, 0.30, 0.36], 0.015);
-  rearGear.addSmoothEllipsoid(-0.36, 0.09, 0.16, 0.11, 0.08, 0.09, shadeCol(pal.uniform, 0.78), { rings: 5, segs: 8, foldAmp: 0.06 });
+  rearGear.addBeveledBox(-0.34, 0.08, -0.08, 0.11, 0.16, 0.08, [0.18, 0.24, 0.28], 0.012);
 
   return new UnitRig3D('inf', [
     new RigNode3D('hull', hull),
@@ -127,156 +172,52 @@ function buildInfantryRig(pal) {
     new RigNode3D('camo_comms', overhead, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_supply', rearGear, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.56, 0.18, 0.0], [-0.18, 0.14, -0.40], [-0.28, 0.54, -0.10], [-0.42, 0.14, 0.0]],
-    boundsRadius: 1.05,
+    sectorCenters: [[0.42, 0.14, 0.0], [-0.16, 0.12, -0.32], [-0.24, 0.32, -0.06], [-0.34, 0.12, 0.0]],
+    boundsRadius: 0.72,
     camDist: 3.4,
     camHeight: 1.5
   });
 }
 
 // ── 2. Storm / Assault Infantry Squad (`ass`) ─────────────────────────────
-// 5 individual volumetric stormtroopers behind ballistic assault shield!
+// 5 compact low-poly articulated stormtroopers behind compact ballistic assault shield!
 
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
-  // Muted tactical dark-slate / dusty-olive assault uniform & matte composite helmet (contrasts cleanly with coyote-drab Cordura rig!)
+  // Dark graphite / night-urban assault palette (contrasts cleanly with matte olive-drab plate carrier!)
   const darkPal = {
     ...pal,
-    uniform: [0.135, 0.148, 0.142],
-    helmet: [0.095, 0.102, 0.105]
-  };
-  const buildStormLeg = (scaleIn = 1.0) => {
-    const legMb = new MeshBuilder3D();
-    legMb.addSoldierLeg3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: scaleIn });
-    return legMb;
+    uniform: [0.125, 0.138, 0.142],
+    helmet: [0.084, 0.092, 0.098]
   };
 
-  // Cohesive matte dark-armor assault pointman #0 WITH authentic Vant-VM / Fort-style ballistic assault shield!
-  // Physically indivisible from the stormtrooper torso, with articulated running legs underneath (0 floating / 0 sliding!)
-  const wedge = new MeshBuilder3D();
-  wedge.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, { scale: 1.04, pose: 'stand', weapon: 'rifle', skipLegs: true, beltGrenades: true });
-  const shieldSteel = [0.075, 0.082, 0.090];
-  const shieldFrame = [0.115, 0.122, 0.132];
-  const shieldChip = [0.24, 0.25, 0.27];
-  const shieldGlass = [0.045, 0.095, 0.115];
-  // Rear forearm harness & tubular steel grip bar connecting left arm to shield backplate
-  wedge.addBeveledBox(0.088, 0.38, -0.055, 0.10, 0.055, 0.068, [0.10, 0.105, 0.10], 0.008, { spec: 0.06 });
-  wedge.addCylinder(0.128, 0.38, -0.03, 0.010, 0.010, 0.18, 'y', 6, shieldFrame, { spec: 0.44 });
-  // Main ballistic shield core plate (tapered upper shoulder profile + heavy matte armor steel)
-  wedge.addBeveledBox(0.155, 0.37, 0.0, 0.042, 0.56, 0.36, shieldSteel, 0.010, { spec: 0.34, heat: 0.22 });
-  // Angled reinforced side wing flanges (wrap-around ballistic protection!)
-  wedge.addBeveledBox(0.140, 0.36, -0.188, 0.030, 0.50, 0.052, shieldSteel, 0.006, { rotY: 0.42, spec: 0.36 });
-  wedge.addBeveledBox(0.140, 0.36,  0.188, 0.030, 0.50, 0.052, shieldSteel, 0.006, { rotY: -0.42, spec: 0.36 });
-  // Hinged lower ballistic groin apron plate
-  wedge.addBeveledBox(0.160, 0.075, 0.0, 0.024, 0.11, 0.29, [0.085, 0.088, 0.090], 0.005, { rotZ: -0.08, spec: 0.16 });
-  // Recessed armored viewport bezel + dark laminated ballistic glass slit + right-edge weapon notch guard (ZERO toy cyan stripe!)
-  wedge.addBeveledBox(0.178, 0.515, 0.0, 0.022, 0.096, 0.215, shieldFrame, 0.004, { spec: 0.44 });
-  wedge.addBox(0.186, 0.515, 0.0, 0.010, 0.056, 0.165, shieldGlass, { spec: 0.78, heat: 0.28 });
-  wedge.addBox(0.176, 0.365, 0.172, 0.024, 0.11, 0.022, shieldFrame, { spec: 0.44 });
-  // Twin tactical LED strobe pods flanking viewport + welded structural reinforcement ribs
-  for (const sz of [-0.138, 0.138]) {
-    wedge.addBeveledBox(0.178, 0.515, sz, 0.024, 0.032, 0.030, shieldFrame, 0.004, { spec: 0.48 });
-    wedge.addBox(0.191, 0.515, sz, 0.006, 0.018, 0.016, [0.58, 0.62, 0.66], { spec: 0.80, heat: 0.55 });
-  }
-  wedge.addBox(0.179, 0.425, 0.0, 0.012, 0.022, 0.33, shieldFrame, { spec: 0.42 });
-  wedge.addBox(0.179, 0.235, 0.0, 0.012, 0.022, 0.33, shieldFrame, { spec: 0.42 });
-  // Muted low-visibility faction stencil bar (weathered matte, never neon!)
-  wedge.addBox(0.178, 0.340, 0.0, 0.008, 0.030, 0.21, shadeCol(pal.accent, 0.52), { spec: 0.14 });
-  // Heavy armor bolt heads + realistic scuffed bare-steel impact chips along upper/lower edges
-  for (const [ry, rz] of [[0.605, -0.145], [0.605, 0.145], [0.145, -0.145], [0.145, 0.145]]) {
-    wedge.addCylinder(0.178, ry, rz, 0.009, 0.009, 0.010, 'x', 6, shieldChip, { spec: 0.54 });
-  }
-  wedge.addBox(0.177, 0.638, -0.06, 0.012, 0.012, 0.075, shieldChip, { spec: 0.52 });
-  wedge.addBox(0.177, 0.312,  0.11, 0.010, 0.016, 0.044, shieldChip, { spec: 0.52 });
-  wedge.addBox(0.177, 0.165, -0.09, 0.010, 0.014, 0.056, shieldChip, { spec: 0.52 });
-
-  // Staggered tactical assault wedge/echelon with distinct individual silhouettes:
-  // #0 shieldman w/ belt grenades, #1 heavy LMG breacher w/ box & brass belt, #2 slung MANPADS tube,
-  // #3 rifleman w/ visible belt grenades & pouches, #4 slung RPG-7V2 tube!
   const stormSpecs = [
-    { name: 'storm_2', x:  0.24, z:  0.44, rot: -0.10, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.12, -0.44], slungRpg: false, slungManpads: false, beltGrenades: false },
-    { name: 'storm_3', x: -0.14, z: -0.52, rot:  0.12, pose: 'kneel', w: 'rifle', hp: 0.40, col: [-0.04,  0.52], slungRpg: false, slungManpads: true,  beltGrenades: true },
-    { name: 'storm_4', x: -0.28, z:  0.46, rot: -0.11, pose: 'kneel', w: 'rifle', hp: 0.60, col: [-0.18, -0.46], slungRpg: false, slungManpads: false, beltGrenades: true },
-    { name: 'storm_5', x: -0.58, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.30,  0.10], slungRpg: true,  slungManpads: false, beltGrenades: true }
+    { name: 'assault_wedge', x:  0.24, z: -0.06, rot:  0.03, pose: 'stand', w: 'rifle', scale: 1.02, hp: -1,   isShield: true, ballisticShield: true, col: [ 0.22,  0.06] },
+    { name: 'storm_2',       x:  0.14, z:  0.20, rot: -0.06, pose: 'stand', w: 'lmg',   scale: 1.00, hp: 0.20, col: [ 0.08, -0.20] },
+    { name: 'storm_3',       x: -0.06, z: -0.22, rot:  0.06, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.40, col: [-0.02,  0.22] },
+    { name: 'storm_4',       x: -0.22, z:  0.18, rot: -0.06, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.60, col: [-0.14, -0.18] },
+    { name: 'storm_5',       x: -0.26, z: -0.08, rot:  0.05, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.80, col: [-0.22,  0.08] }
   ];
   const stormNodes = [];
-  // Articulated legs for pointman #0 (`assault_wedge`)
-  stormNodes.push(new RigNode3D('assault_wedge_leg_l', buildStormLeg(1.04), {
-    parent: 'assault_wedge',
-    pivot: [0.0, 0.31, -0.058],
-    animRole: 'soldier_leg_l',
-    soldierIdx: 0,
-    basePose: 'stand'
-  }));
-  stormNodes.push(new RigNode3D('assault_wedge_leg_r', buildStormLeg(1.04), {
-    parent: 'assault_wedge',
-    pivot: [0.0, 0.31, 0.058],
-    animRole: 'soldier_leg_r',
-    soldierIdx: 0,
-    basePose: 'stand'
-  }));
   stormSpecs.forEach((sp, idx) => {
-    const sIdx = idx + 1;
-    const legHipY = sp.pose === 'kneel' ? 0.23 : 0.30;
-    const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, darkPal, {
-      scale: 1.00,
-      pose: sp.pose,
-      weapon: sp.w,
-      skipLegs: true,
-      slungRpg: Boolean(sp.slungRpg),
-      slungManpads: Boolean(sp.slungManpads),
-      beltGrenades: Boolean(sp.beltGrenades)
-    });
-    stormNodes.push(new RigNode3D(sp.name, mb, {
-      parent: 'hull',
-      pivot: [sp.x, 0.0, sp.z],
-      baseRot: [0, sp.rot, 0],
-      animRole: 'squad_soldier',
-      minHpRatio: sp.hp,
-      soldierIdx: sIdx,
-      colShift: sp.col
-    }));
-    stormNodes.push(new RigNode3D(`${sp.name}_leg_l`, buildStormLeg(1.00), {
-      parent: sp.name,
-      pivot: [0.0, legHipY, -0.056],
-      animRole: 'soldier_leg_l',
-      minHpRatio: sp.hp,
-      soldierIdx: sIdx,
-      basePose: sp.pose
-    }));
-    stormNodes.push(new RigNode3D(`${sp.name}_leg_r`, buildStormLeg(1.00), {
-      parent: sp.name,
-      pivot: [0.0, legHipY, 0.056],
-      animRole: 'soldier_leg_r',
-      minHpRatio: sp.hp,
-      soldierIdx: sIdx,
-      basePose: sp.pose
-    }));
+    appendArticulatedSoldierNodes(stormNodes, sp.name, darkPal, sp, idx);
   });
 
   const breachKit = new MeshBuilder3D();
-  breachKit.addBox(-0.16, 0.06, -0.08, 0.18, 0.12, 0.14, [0.22, 0.21, 0.15], { spec: 0.09, heat: 0.22 });
-  for (const oz of [0.08, 0.15]) {
-    breachKit.addCylinder(-0.20, 0.07, oz, 0.028, 0.028, 0.14, 'y', 7, [0.48, 0.50, 0.52], { spec: 0.36 });
-  }
+  breachKit.addBox(-0.14, 0.05, -0.06, 0.14, 0.10, 0.12, [0.20, 0.19, 0.15], { spec: 0.08, heat: 0.20 });
 
-  // Detailed ground spare RPG-7V2 tube (flared venturi + wood heat shield + conical warhead, flush on ground y = 0.032!)
+  // Compact ground spare tube tucked inside rear of cell (flush at y = 0.026!)
   const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.40, 0.032, 0.18, 0.024, 0.024, 0.44, 'x', 7, DARK_METAL, { rotY: 0.35, spec: 0.44 });
-  rearKit.addCylinder(-0.59, 0.036, 0.25, 0.038, 0.024, 0.10, 'x', 7, GUN_STEEL, { rotY: 0.35, spec: 0.48 });
-  rearKit.addCylinder(-0.38, 0.034, 0.17, 0.030, 0.030, 0.16, 'x', 7, LOG_WOOD, { rotY: 0.35, spec: 0.14 });
-  rearKit.addCylinder(-0.17, 0.034, 0.10, 0.012, 0.038, 0.14, 'x', 7, [0.18, 0.23, 0.14], { rotY: 0.35, spec: 0.24 });
+  rearKit.addCylinder(-0.30, 0.026, 0.12, 0.018, 0.018, 0.34, 'x', 6, DARK_METAL, { rotY: 0.32, spec: 0.44 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
-    new RigNode3D('assault_wedge', wedge, { parent: 'hull', pivot: [0.42, 0.0, -0.12], baseRot: [0, 0.04, 0], animRole: 'shield_wedge', soldierIdx: 0 }),
     ...stormNodes,
     new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_rpg', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.48, 0.38, 0.0], [0.0, 0.28, -0.25], [-0.16, 0.12, 0.0], [-0.40, 0.16, 0.14]],
-    boundsRadius: 1.04,
+    sectorCenters: [[0.34, 0.28, 0.0], [0.0, 0.22, -0.20], [-0.14, 0.10, 0.0], [-0.30, 0.12, 0.12]],
+    boundsRadius: 0.72,
     camDist: 3.3,
     camHeight: 1.45
   });
@@ -286,52 +227,37 @@ function buildAssaultRig(pal) {
 
 function buildParatrooperRig(pal) {
   const hull = new MeshBuilder3D();
-  // Low hasty foxhole earth ring (ZERO flat cylinder disc!)
-  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.48, 0.84, 0.10, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
+  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.34, 0.56, 0.08, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
-  // 4 alert paratroopers as individual articulated squad_soldier nodes (>= 0.56m apart) so ALL turn & crouch synchronously!
   const parSpecs = [
-    { name: 'par_1', x:  0.36, z: -0.34, rot:  0.10, pose: 'kneel', w: 'rifle', scale: 0.98, hp: 0.00 },
-    { name: 'par_2', x:  0.32, z:  0.38, rot: -0.10, pose: 'prone', w: 'lmg',   scale: 0.98, hp: 0.25 },
-    { name: 'par_3', x: -0.34, z:  0.44, rot: -0.14, pose: 'stand', w: 'rifle', scale: 0.96, hp: 0.50 },
-    { name: 'par_4', x: -0.32, z: -0.44, rot:  0.14, pose: 'kneel', w: 'rifle', scale: 0.96, hp: 0.75 }
+    { name: 'par_1', x:  0.22, z: -0.16, rot:  0.06, pose: 'kneel', w: 'rifle', scale: 0.99, hp: 0.00 },
+    { name: 'par_2', x:  0.18, z:  0.18, rot: -0.06, pose: 'kneel', w: 'lmg',   scale: 0.99, hp: 0.25 },
+    { name: 'par_3', x: -0.20, z:  0.18, rot: -0.08, pose: 'stand', w: 'rifle', scale: 0.98, hp: 0.50 },
+    { name: 'par_4', x: -0.22, z: -0.16, rot:  0.08, pose: 'kneel', w: 'rifle', scale: 0.98, hp: 0.75 }
   ];
-  const parNodes = parSpecs.map((sp, idx) => {
-    const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: sp.scale, pose: sp.pose, weapon: sp.w });
-    return new RigNode3D(sp.name, mb, {
-      parent: 'hull',
-      pivot: [sp.x, 0.0, sp.z],
-      baseRot: [0, sp.rot, 0],
-      animRole: 'squad_soldier',
-      minHpRatio: sp.hp,
-      soldierIdx: idx
-    });
+  const parNodes = [];
+  parSpecs.forEach((sp, idx) => {
+    appendArticulatedSoldierNodes(parNodes, sp.name, pal, sp, idx);
   });
 
-  // Sector 0: Hasty front rounded sandbag cover
+  // Sector 0: Compact front sandbag cover
   const frontCover = new MeshBuilder3D();
-  frontCover.addSandbagRow(0.54, 0.0, -0.40, 0.56, 0.40, 4, 2, SANDBAG, 0.054);
+  frontCover.addSandbagRow(0.40, 0.0, -0.32, 0.42, 0.32, 4, 2, SANDBAG, 0.044);
 
-  // Sector 1: Aluminum Airdrop Supply Pallet with muted recovery straps
+  // Sector 1: Compact Airdrop Supply Crate
   const dropPallet = new MeshBuilder3D();
-  dropPallet.addBox(-0.08, 0.03, 0.0, 0.48, 0.05, 0.44, [0.50, 0.52, 0.54], { spec: 0.48 });
-  dropPallet.addBeveledBox(-0.08, 0.18, 0.0, 0.40, 0.25, 0.36, [0.24, 0.30, 0.21], 0.02);
-  dropPallet.addBox(-0.08, 0.19, 0.0, 0.42, 0.26, 0.045, [0.76, 0.40, 0.14], { spec: 0.2 });
-  dropPallet.addBox(-0.08, 0.19, 0.0, 0.045, 0.26, 0.38, [0.76, 0.40, 0.14], { spec: 0.2 });
-  dropPallet.addCylinder(-0.08, 0.34, 0.0, 0.036, 0.040, 0.05, 'y', 8, pal.iff, { spec: 0.6, heat: 0.72 });
+  dropPallet.addBox(-0.04, 0.025, 0.0, 0.34, 0.04, 0.32, [0.46, 0.48, 0.50], { spec: 0.44 });
+  dropPallet.addBeveledBox(-0.04, 0.14, 0.0, 0.28, 0.18, 0.26, [0.22, 0.27, 0.19], 0.015);
+  dropPallet.addCylinder(-0.04, 0.25, 0.0, 0.026, 0.030, 0.04, 'y', 6, pal.iff, { spec: 0.5, heat: 0.64 });
 
-  // Sector 2: Naturally draped collapsed silk parachute canopy cloth (ZERO stiff hemispheres!)
+  // Sector 2: Collapsed parachute silk
   const chute = new MeshBuilder3D();
-  chute.addDrapedCloth(-0.52, 0.18, 0.02, 0.62, 0.72, 6, 6, -0.14, 0.08, [0.62, 0.60, 0.53]);
-  for (const lz of [-0.14, 0.0, 0.14]) {
-    chute.addCylinder(-0.30, 0.16, lz, 0.005, 0.005, 0.44, 'x', 4, [0.68, 0.68, 0.64], { rotZ: -0.18 });
-  }
+  chute.addDrapedCloth(-0.36, 0.12, 0.02, 0.42, 0.48, 5, 5, -0.10, 0.06, [0.56, 0.54, 0.48]);
 
-  // Sector 3: Disposable AT tube & portable satcom radio case
+  // Sector 3: Compact AT tube & satcom case
   const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.42, 0.10, -0.36, 0.034, 0.034, 0.54, 'x', 7, [0.26, 0.31, 0.20], { rotY: 0.4 });
-  rearKit.addBeveledBox(-0.36, 0.07, 0.44, 0.22, 0.14, 0.18, DARK_METAL, 0.015, { heat: 0.48 });
+  rearKit.addCylinder(-0.32, 0.07, -0.26, 0.024, 0.024, 0.38, 'x', 6, [0.24, 0.28, 0.19], { rotY: 0.35 });
+  rearKit.addBeveledBox(-0.28, 0.05, 0.30, 0.16, 0.10, 0.14, DARK_METAL, 0.012, { heat: 0.44 });
 
   return new UnitRig3D('par', [
     new RigNode3D('hull', hull),
@@ -341,8 +267,8 @@ function buildParatrooperRig(pal) {
     new RigNode3D('parachute_canopy', chute, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('airborne_at', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.55, 0.16, 0.0], [-0.08, 0.22, 0.0], [-0.50, 0.20, 0.04], [-0.40, 0.12, -0.35]],
-    boundsRadius: 1.08,
+    sectorCenters: [[0.42, 0.14, 0.0], [-0.04, 0.18, 0.0], [-0.36, 0.14, 0.02], [-0.30, 0.10, -0.24]],
+    boundsRadius: 0.74,
     camDist: 3.5,
     camHeight: 1.5
   });
@@ -352,60 +278,47 @@ function buildParatrooperRig(pal) {
 
 function buildEngineerRig(pal) {
   const hull = new MeshBuilder3D();
-  // Subtle dug earth mound on flank (ZERO flat round podium!)
-  hull.addSlopedEarthBerm(-0.22, 0.0, -0.12, 0.36, 0.72, 0.11, Math.PI * 0.65, Math.PI * 1.45, 9, EARTH_DARK);
+  hull.addSlopedEarthBerm(-0.16, 0.0, -0.08, 0.28, 0.52, 0.08, Math.PI * 0.65, Math.PI * 1.45, 8, EARTH_DARK);
 
-  // 3 Combat Sappers as individual articulated squad_soldier nodes (>= 0.54m apart) so ALL turn & crouch synchronously!
   const engSpecs = [
-    { name: 'eng_1', x:  0.28, z:  0.02, rot:  0.04, pose: 'stand', w: 'detector', scale: 1.00, hp: 0.00 },
-    { name: 'eng_2', x: -0.22, z:  0.36, rot: -0.12, pose: 'kneel', w: 'none',     scale: 0.96, hp: 0.35 },
-    { name: 'eng_3', x: -0.34, z: -0.32, rot:  0.12, pose: 'kneel', w: 'rifle',    scale: 0.98, hp: 0.65 }
+    { name: 'eng_1', x:  0.20, z:  0.00, rot:  0.04, pose: 'stand', w: 'detector', scale: 1.00, hp: 0.00 },
+    { name: 'eng_2', x: -0.16, z:  0.20, rot: -0.08, pose: 'kneel', w: 'none',     scale: 0.98, hp: 0.35 },
+    { name: 'eng_3', x: -0.20, z: -0.18, rot:  0.08, pose: 'kneel', w: 'rifle',    scale: 0.98, hp: 0.65 }
   ];
-  const engNodes = engSpecs.map((sp, idx) => {
-    const mb = new MeshBuilder3D();
-    mb.addSoldier3D(0.0, 0.0, 0.0, 0.0, pal, { scale: sp.scale, pose: sp.pose, weapon: sp.w });
-    return new RigNode3D(sp.name, mb, {
-      parent: 'hull',
-      pivot: [sp.x, 0.0, sp.z],
-      baseRot: [0, sp.rot, 0],
-      animRole: 'squad_soldier',
-      minHpRatio: sp.hp,
-      soldierIdx: idx
-    });
+  const engNodes = [];
+  engSpecs.forEach((sp, idx) => {
+    appendArticulatedSoldierNodes(engNodes, sp.name, pal, sp, idx);
   });
 
   // Low faction warning pennant
-  hull.addCylinder(-0.56, 0.22, 0.42, 0.011, 0.011, 0.44, 'y', 5, LOG_WOOD);
-  hull.addBox(-0.49, 0.38, 0.42, 0.14, 0.09, 0.020, pal.iff, { heat: 0.22 });
+  hull.addCylinder(-0.38, 0.16, 0.30, 0.009, 0.009, 0.32, 'y', 5, LOG_WOOD);
+  hull.addBox(-0.33, 0.28, 0.30, 0.10, 0.07, 0.016, pal.iff, { heat: 0.20 });
 
-  // Sector 0: Metallic Concertina Barbed-Wire Coils along the front edge
+  // Sector 0: Concertina Barbed-Wire Coils tucked cleanly inside cell
   const wire = new MeshBuilder3D();
-  for (let i = -0.44; i <= 0.44; i += 0.18) {
-    wire.addCylinder(0.60, 0.15, i, 0.14, 0.14, 0.036, 'z', 10, [0.46, 0.48, 0.50], { spec: 0.62, noCaps: true });
+  for (let i = -0.32; i <= 0.32; i += 0.16) {
+    wire.addCylinder(0.44, 0.12, i, 0.11, 0.11, 0.030, 'z', 8, [0.44, 0.46, 0.48], { spec: 0.58, noCaps: true });
   }
-  for (const wz of [-0.48, 0.0, 0.48]) {
-    wire.addCylinder(0.60, 0.16, wz, 0.016, 0.018, 0.34, 'y', 5, LOG_WOOD);
+  for (const wz of [-0.34, 0.0, 0.34]) {
+    wire.addCylinder(0.44, 0.13, wz, 0.013, 0.015, 0.26, 'y', 5, LOG_WOOD);
   }
 
-  // Sector 1: Stacked round TM-62 Anti-Tank Mines + MINE WARNING sign
+  // Sector 1: Stacked round TM-62 Anti-Tank Mines
   const mines = new MeshBuilder3D();
-  for (const [mx, my, mz] of [[0.14, 0.03, 0.44], [0.14, 0.09, 0.44], [0.34, 0.03, 0.40], [0.02, 0.03, -0.46]]) {
-    mines.addCylinder(mx, my, mz, 0.095, 0.10, 0.05, 'y', 10, [0.22, 0.27, 0.19], { spec: 0.30 });
-    mines.addCylinder(mx, my + 0.030, mz, 0.034, 0.034, 0.014, 'y', 8, [0.64, 0.20, 0.17], { spec: 0.40 });
+  for (const [mx, my, mz] of [[0.10, 0.025, 0.32], [0.10, 0.075, 0.32], [0.24, 0.025, 0.30], [0.02, 0.025, -0.34]]) {
+    mines.addCylinder(mx, my, mz, 0.075, 0.080, 0.04, 'y', 8, [0.20, 0.25, 0.18], { spec: 0.28 });
+    mines.addCylinder(mx, my + 0.024, mz, 0.026, 0.026, 0.012, 'y', 6, [0.60, 0.19, 0.16], { spec: 0.36 });
   }
-  mines.addCylinder(0.46, 0.20, -0.44, 0.011, 0.011, 0.40, 'y', 5, DARK_METAL);
-  mines.addBox(0.46, 0.37, -0.44, 0.026, 0.15, 0.15, [0.78, 0.20, 0.17], { rotX: 0.785, spec: 0.26 });
 
-  // Sector 2: Dual Hesco Earth-Filled Gabions
+  // Sector 2: Dual compact Hesco Gabions
   const gabions = new MeshBuilder3D();
-  addHescoGabion(gabions, -0.46, 0.0, -0.36, 0.36, 0.34, 0.34, 0.18);
-  addHescoGabion(gabions, -0.52, 0.0,  0.04, 0.36, 0.34, 0.34, -0.05);
+  addHescoGabion(gabions, -0.34, 0.0, -0.26, 0.26, 0.26, 0.26, 0.16);
+  addHescoGabion(gabions, -0.38, 0.0,  0.04, 0.26, 0.26, 0.26, -0.05);
 
   // Sector 3: Detonation Cable Spool Drum + Explosives Crate
   const spool = new MeshBuilder3D();
-  addAmmoCrate(spool, -0.22, 0.0, 0.54, -0.15, [0.38, 0.30, 0.16]);
-  spool.addCylinder(-0.46, 0.15, 0.36, 0.105, 0.105, 0.15, 'x', 10, [0.76, 0.62, 0.18], { spec: 0.40 });
-  spool.addBox(-0.46, 0.05, 0.36, 0.20, 0.07, 0.17, DARK_METAL);
+  addAmmoCrate(spool, -0.18, 0.0, 0.36, -0.15, [0.34, 0.27, 0.15]);
+  spool.addCylinder(-0.34, 0.11, 0.26, 0.082, 0.082, 0.12, 'x', 8, [0.70, 0.56, 0.18], { spec: 0.36 });
 
   return new UnitRig3D('eng', [
     new RigNode3D('hull', hull),
@@ -415,8 +328,8 @@ function buildEngineerRig(pal) {
     new RigNode3D('hesco_wall', gabions, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('demo_spool', spool, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.60, 0.16, 0.0], [0.22, 0.12, 0.42], [-0.48, 0.22, -0.16], [-0.42, 0.16, 0.40]],
-    boundsRadius: 1.08,
+    sectorCenters: [[0.44, 0.14, 0.0], [0.16, 0.10, 0.32], [-0.36, 0.18, -0.12], [-0.32, 0.12, 0.28]],
+    boundsRadius: 0.74,
     camDist: 3.5,
     camHeight: 1.5
   });
@@ -569,8 +482,8 @@ function buildMortarRig(pal) {
     new RigNode3D('hull', hull),
     new RigNode3D('mortar_baseplate', baseplateMb, { parent: 'hull', pivot: [0.02, 0.03, 0], animRole: 'mortar_baseplate' }),
     new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.18, 0.0, 0.30], baseRot: [0, -0.55, 0], animRole: 'mortar_loader' }),
-    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.04, 0.42, 0.0], animRole: 'mortar_arms' }),
-    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.22, 0.56, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
+    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.03, 0.34, 0.0], animRole: 'mortar_arms' }),
+    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.18, 0.44, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
     new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.06, 0], animRole: 'turret' }),
     new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, 0.96], animRole: 'barrel' }),
     new RigNode3D('front_revetment', revetment, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
