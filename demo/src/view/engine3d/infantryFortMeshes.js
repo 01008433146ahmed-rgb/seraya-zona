@@ -52,7 +52,7 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   pelvisMb.addSoldierPelvis3D(pal, { scale: s });
 
   const torsoMb = new MeshBuilder3D();
-  torsoMb.addSoldierTorso3D(pal, { scale: s });
+  torsoMb.addSoldierTorso3D(pal, { scale: s, assaultBackpack: Boolean(spec.assaultBackpack) });
 
   const armRMb = new MeshBuilder3D();
   armRMb.addSoldierArm3D('right', pal, { scale: s, weapon: spec.w || 'rifle' });
@@ -180,46 +180,57 @@ function buildInfantryRig(pal) {
 }
 
 // ── 2. Storm / Assault Infantry Squad (`ass`) ─────────────────────────────
-// 5 compact low-poly articulated stormtroopers behind compact ballistic assault shield!
+// Stage 4A: 4-soldier staggered wedge strictly inside its tile (2 kneeling front + 2 semi-crouched standing rear).
 
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
-  // Dark graphite / night-urban assault palette (contrasts cleanly with matte olive-drab plate carrier!)
+  // Dark graphite / matte tactical olive assault palette (isMatteGear = 1.0, unitYellowTintCount = 0!)
   const darkPal = {
     ...pal,
     uniform: [0.125, 0.138, 0.142],
     helmet: [0.084, 0.092, 0.098]
   };
 
+  // Staggered 2+2 checkerboard wedge strictly inside [-0.95, +0.95] tile bounds (0 out-of-tile, 0 wall clip, 0 overlap):
+  //   Front pair (kneeling, low silhouette, weapons aimed forward +X):
+  //     0) Front-left vanguard: AK rifleman
+  //     1) Front-right: LMG gunner with ammo box & bipod
+  //   Rear pair (combat semi-crouched standing, staggered Z lanes so weapons NEVER poke front backs):
+  //     2) Rear-left: RPG-7 grenadier (flared venturi + PG-7V warhead)
+  //     3) Rear-right: AK rifleman with compact assault backpack
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.24, z: -0.06, rot:  0.03, pose: 'stand', w: 'rifle', scale: 1.02, hp: -1,   isShield: true, ballisticShield: true, col: [ 0.22,  0.06] },
-    { name: 'storm_2',       x:  0.14, z:  0.20, rot: -0.06, pose: 'stand', w: 'lmg',   scale: 1.00, hp: 0.20, col: [ 0.08, -0.20] },
-    { name: 'storm_3',       x: -0.06, z: -0.22, rot:  0.06, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.40, col: [-0.02,  0.22] },
-    { name: 'storm_4',       x: -0.22, z:  0.18, rot: -0.06, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.60, col: [-0.14, -0.18] },
-    { name: 'storm_5',       x: -0.26, z: -0.08, rot:  0.05, pose: 'kneel', w: 'rifle', scale: 1.00, hp: 0.80, col: [-0.22,  0.08] }
+    { name: 'assault_wedge', x:  0.30, z: -0.18, rot:  0.00, pose: 'kneel',        w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak' },
+    { name: 'storm_2',       x:  0.18, z:  0.28, rot:  0.00, pose: 'kneel',        w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner' },
+    { name: 'storm_3',       x: -0.18, z: -0.34, rot:  0.00, pose: 'combat_stand', w: 'rpg',   scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rpg_grenadier' },
+    { name: 'storm_4',       x: -0.28, z:  0.10, rot:  0.00, pose: 'combat_stand', w: 'rifle', scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rifleman_pack', assaultBackpack: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
     appendArticulatedSoldierNodes(stormNodes, sp.name, darkPal, sp, idx);
   });
 
+  // Compact low tactical pouch tucked cleanly inside center-rear of cell (flush at y = 0.0, 0 floating!)
   const breachKit = new MeshBuilder3D();
-  breachKit.addBox(-0.14, 0.05, -0.06, 0.14, 0.10, 0.12, [0.20, 0.19, 0.15], { spec: 0.08, heat: 0.20 });
-
-  // Compact ground spare tube tucked inside rear of cell (flush at y = 0.026!)
-  const rearKit = new MeshBuilder3D();
-  rearKit.addCylinder(-0.30, 0.026, 0.12, 0.018, 0.018, 0.34, 'x', 6, DARK_METAL, { rotY: 0.32, spec: 0.44 });
+  breachKit.addBox(-0.02, 0.038, 0.02, 0.12, 0.076, 0.10, [0.18, 0.17, 0.14], { spec: 0.06, heat: 0.16 });
 
   return new UnitRig3D('ass', [
     new RigNode3D('hull', hull),
     ...stormNodes,
-    new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
-    new RigNode3D('rear_rpg', rearKit, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
+    new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.34, 0.28, 0.0], [0.0, 0.22, -0.20], [-0.14, 0.10, 0.0], [-0.30, 0.12, 0.12]],
-    boundsRadius: 0.72,
+    sectorCenters: [[0.30, 0.24, -0.18], [0.18, 0.24, 0.28], [-0.18, 0.28, -0.34], [-0.28, 0.28, 0.10]],
+    boundsRadius: 0.68,
     camDist: 3.3,
-    camHeight: 1.45
+    camHeight: 1.45,
+    squadFormation: stormSpecs.map((sp) => ({
+      name: sp.name,
+      role: sp.role,
+      x: sp.x,
+      z: sp.z,
+      pose: sp.pose,
+      weapon: sp.w,
+      assaultBackpack: Boolean(sp.assaultBackpack)
+    }))
   });
 }
 
@@ -399,102 +410,116 @@ function buildAtgmRig(pal) {
 }
 
 // ── 6. 82mm / 120mm Mortar Pit (`mor`) ────────────────────────────────────
+// Stage 4A: Grounded low-poly enemy mortar crew — forward sandbag semicircle,
+// 65° elevated mortar tube on baseplate + bipod, wooden/olive mortar shell crate & 2 working crewmen.
 
 function buildMortarRig(pal) {
   const hull = new MeshBuilder3D();
-  // Natural sloped circular earthen mortar pit berm feathered cleanly into soil!
-  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.50, 0.90, 0.19, 0, Math.PI * 2, 16, EARTH_DARK);
+  // Low feathered earthen firing depression grounded flush at y = 0.0 (0 floating!)
+  hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.44, 0.76, 0.11, -Math.PI * 0.55, Math.PI * 0.55, 10, EARTH_DARK);
 
-  // Articulated stamped-steel mortar baseplate (`animRole: 'mortar_baseplate'` slams into mud on firing!)
+  // Articulated stamped-steel mortar baseplate seated strictly flush at y = 0.0 (bottom = 0.000!)
   const baseplateMb = new MeshBuilder3D();
-  baseplateMb.addCylinder(0.0, 0.0, 0, 0.24, 0.26, 0.05, 'y', 10, GUN_STEEL, { spec: 0.45, heat: 0.25 });
+  baseplateMb.addCylinder(0.0, 0.0, 0, 0.21, 0.24, 0.044, 'y', 8, GUN_STEEL, { spec: 0.34, heat: 0.24 });
+  baseplateMb.addBox(0.0, 0.026, 0.0, 0.12, 0.024, 0.12, DARK_METAL, { spec: 0.38 });
 
-  // 2-man mortar crew in authentic matte tactical olive camouflage & helmets (ZERO grey mannequins!)
+  // 2-man mortar crew in muted matte tactical olive camouflage (gunner kneeling at sight + loader ready at muzzle)
   const mortarCrewPal = {
     ...pal,
-    uniform: [0.22, 0.29, 0.17],
-    helmet: [0.16, 0.21, 0.13]
+    uniform: [0.19, 0.23, 0.15],
+    helmet: [0.14, 0.17, 0.11]
   };
-  const gloveCol = [0.12, 0.12, 0.11];
+  const gloveCol = [0.10, 0.10, 0.10];
   const loaderMb = new MeshBuilder3D();
   loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, mortarCrewPal, { scale: 0.98, pose: 'stand', weapon: 'none' });
   const loaderArmsMb = new MeshBuilder3D();
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.11], [0.18, 0.11, -0.055], 0.032, 0.025, 6, mortarCrewPal.uniform, { spec: 0.05, heat: 0.72 });
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.11], [0.18, 0.11,  0.055], 0.032, 0.025, 6, mortarCrewPal.uniform, { spec: 0.05, heat: 0.72 });
-  loaderArmsMb.addSmoothEllipsoid(0.20, 0.12, -0.05, 0.024, 0.022, 0.022, gloveCol, { rings: 4, segs: 6, spec: 0.08 });
-  loaderArmsMb.addSmoothEllipsoid(0.20, 0.12,  0.05, 0.024, 0.022, 0.022, gloveCol, { rings: 4, segs: 6, spec: 0.08 });
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.075], [0.14, 0.08, -0.036], 0.022, 0.017, 5, mortarCrewPal.uniform, { spec: 0.04, heat: 0.72 });
+  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.075], [0.14, 0.08,  0.036], 0.022, 0.017, 5, mortarCrewPal.uniform, { spec: 0.04, heat: 0.72 });
+  loaderArmsMb.addBox(0.15, 0.084, -0.034, 0.026, 0.024, 0.024, gloveCol, { spec: 0.06 });
+  loaderArmsMb.addBox(0.15, 0.084,  0.034, 0.026, 0.024, 0.024, gloveCol, { spec: 0.06 });
 
   const handShellMb = new MeshBuilder3D();
   const handShellProf = [
-    [-0.13, 0.014], [-0.08, 0.017], [-0.02, 0.034], [0.06, 0.032], [0.11, 0.015], [0.14, 0.005, [0.78, 0.64, 0.22]]
+    [-0.12, 0.013], [-0.07, 0.016], [-0.01, 0.032], [0.06, 0.030], [0.10, 0.014], [0.13, 0.005, [0.68, 0.56, 0.20]]
   ];
-  handShellMb.addLathe(0.0, 0.0, 0.0, handShellProf, 'y', 8, [0.28, 0.32, 0.28], { spec: 0.48, heat: 0.55 });
-  // 4 tail stabilizer fins on mortar bomb!
+  handShellMb.addLathe(0.0, 0.0, 0.0, handShellProf, 'y', 7, [0.24, 0.28, 0.22], { spec: 0.36, heat: 0.45 });
   for (let f = 0; f < 4; f++) {
     const fa = (f / 4) * Math.PI * 2;
-    handShellMb.addBox(Math.cos(fa) * 0.022, -0.11, Math.sin(fa) * 0.022, 0.026, 0.045, 0.006, DARK_METAL, { rotY: -fa });
+    handShellMb.addBox(Math.cos(fa) * 0.020, -0.10, Math.sin(fa) * 0.020, 0.024, 0.042, 0.006, DARK_METAL, { rotY: -fa });
   }
 
-  hull.addSoldier3D(-0.28, 0.0, -0.24,  0.42, mortarCrewPal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
-  hull.addBox(-0.56, 0.20, -0.32, 0.036, 0.10, 0.20, pal.iff, { heat: 0.22 });
+  // Kneeling gunner (наводчик) beside the sight/bipod, flush at y = 0.0
+  hull.addSoldier3D(-0.24, 0.0, -0.28, 0.52, mortarCrewPal, { scale: 0.96, pose: 'kneel', weapon: 'none' });
+  hull.addBox(-0.48, 0.14, -0.34, 0.032, 0.08, 0.16, pal.iff, { heat: 0.20 });
 
-  // Turret node: bipod & sight cradle
+  // Turret node: grounded steel bipod legs planted strictly at y = 0.0 meeting the 65° tube cradle!
   const bipod = new MeshBuilder3D();
-  bipod.addCylinder(0.18, 0.24,  0.14, 0.017, 0.019, 0.56, 'y', 6, DARK_METAL, { rotX: -0.24, rotZ: -0.22, spec: 0.55 });
-  bipod.addCylinder(0.18, 0.24, -0.14, 0.017, 0.019, 0.56, 'y', 6, DARK_METAL, { rotX:  0.24, rotZ: -0.22, spec: 0.55 });
-  bipod.addBox(0.24, 0.46, 0.0, 0.10, 0.08, 0.26, GUN_STEEL, { spec: 0.5 });
+  // Tube elevated at 65° (1.1345 rad): at L=0.52 from [0, 0.03, 0] -> (x=0.22, y=0.50)
+  bipod.addSmoothCapsule([0.34, 0.0,  0.19], [0.22, 0.50,  0.03], 0.015, 0.013, 5, DARK_METAL, { spec: 0.44 });
+  bipod.addSmoothCapsule([0.34, 0.0, -0.19], [0.22, 0.50, -0.03], 0.015, 0.013, 5, DARK_METAL, { spec: 0.44 });
+  // Bipod ground spades seated strictly at y = 0.0
+  bipod.addBox(0.34, 0.012,  0.19, 0.06, 0.024, 0.06, GUN_STEEL, { spec: 0.38 });
+  bipod.addBox(0.34, 0.012, -0.19, 0.06, 0.024, 0.06, GUN_STEEL, { spec: 0.38 });
+  // Cross-brace, elevating screw & optical collimator sight
+  bipod.addSmoothCapsule([0.31, 0.16, -0.14], [0.31, 0.16, 0.14], 0.009, 0.009, 4, GUN_STEEL, { spec: 0.44 });
+  bipod.addBox(0.22, 0.50, 0.0, 0.085, 0.075, 0.16, GUN_STEEL, { spec: 0.44 });
+  bipod.addBox(0.20, 0.54, -0.10, 0.055, 0.055, 0.055, DARK_METAL, { spec: 0.48 });
 
-  // Barrel node: High-angle 82mm mortar tube with muzzle ring
+  // Barrel node: High-angle 82mm mortar tube elevated at ~65° (1.1345 rad) with muzzle collar & breech ball!
+  const MORTAR_ELEV_RAD = 1.1345; // 65.0 degrees
   const tube = new MeshBuilder3D();
-  tube.addCylinder(0.38, 0.0, 0, 0.050, 0.058, 0.94, 'x', 10, [0.20, 0.23, 0.22], { spec: 0.58, heat: 0.86 });
-  tube.addCylinder(0.84, 0.0, 0, 0.066, 0.062, 0.08, 'x', 10, DARK_METAL, { spec: 0.65, heat: 0.94 });
-  tube.addCylinder(-0.06, 0.0, 0, 0.070, 0.056, 0.12, 'x', 10, GUN_STEEL, { heat: 0.72 });
+  tube.addCylinder(0.42, 0.0, 0, 0.048, 0.056, 0.92, 'x', 8, [0.18, 0.21, 0.19], { spec: 0.44, heat: 0.84 });
+  tube.addCylinder(0.88, 0.0, 0, 0.064, 0.060, 0.075, 'x', 8, DARK_METAL, { spec: 0.52, heat: 0.92 });
+  tube.addCylinder(-0.04, 0.0, 0, 0.066, 0.054, 0.10, 'x', 8, GUN_STEEL, { heat: 0.72 });
 
-  // Sector 0: Circular protective rounded sandbag revetment wall
+  // Sector 0: Forward semicircle sandbag revetment seated strictly flush at y = 0.0 (0 floating!)
   const revetment = new MeshBuilder3D();
-  revetment.addSandbagRow(0.56, 0.06, -0.48, 0.64, 0.0, 4, 2, SANDBAG, 0.056);
-  revetment.addSandbagRow(0.64, 0.06,  0.0, 0.56, 0.48, 4, 2, SANDBAG, 0.056);
+  revetment.addSandbagRow(0.18, 0.0, -0.60, 0.54, -0.34, 3, 2, SANDBAG, 0.056);
+  revetment.addSandbagRow(0.54, 0.0, -0.34, 0.62,  0.00, 3, 2, SANDBAG, 0.056);
+  revetment.addSandbagRow(0.62, 0.0,  0.00, 0.54,  0.34, 3, 2, SANDBAG, 0.056);
+  revetment.addSandbagRow(0.54, 0.0,  0.34, 0.18,  0.60, 3, 2, SANDBAG, 0.056);
 
-  // Sector 1: Aiming stakes + flank bags
+  // Sector 1: Aiming stakes seated strictly at y = 0.0
   const stakes = new MeshBuilder3D();
-  for (const [sx, sz] of [[0.46, -0.58], [0.46, 0.58]]) {
-    stakes.addCylinder(sx, 0.34, sz, 0.011, 0.011, 0.64, 'y', 5, [0.76, 0.22, 0.18]);
-    stakes.addCylinder(sx, 0.44, sz, 0.013, 0.013, 0.15, 'y', 5, [0.84, 0.84, 0.82]);
+  for (const [sx, sz] of [[0.42, -0.56], [0.42, 0.56]]) {
+    stakes.addCylinder(sx, 0.28, sz, 0.011, 0.011, 0.56, 'y', 5, [0.70, 0.22, 0.18]);
+    stakes.addCylinder(sx, 0.38, sz, 0.013, 0.013, 0.13, 'y', 5, [0.78, 0.78, 0.76]);
   }
-  stakes.addSandbagRow(-0.56, 0.06, -0.48, 0.42, -0.58, 5, 2, SANDBAG, 0.054);
 
-  // Sector 2: Open mortar-shell trays with smooth Lathe 82mm finned bombs!
+  // Sector 2: Wooden/olive mortar-ammo crate flush on ground (y = 0.0) + finned 82mm mortar rounds!
   const shells = new MeshBuilder3D();
-  addAmmoCrate(shells, -0.44, 0.02, 0.40, 0.25);
-  addAmmoCrate(shells, -0.50, 0.02, 0.06, -0.10);
+  addAmmoCrate(shells, -0.36, 0.0, 0.42, 0.24, [0.27, 0.24, 0.15]);
+  addAmmoCrate(shells, -0.46, 0.0, 0.10, -0.14, CRATE_GREEN);
   const mortarShellProf = [
-    [-0.12, 0.014], [-0.07, 0.016], [-0.02, 0.032], [0.05, 0.030], [0.10, 0.014], [0.125, 0.004, [0.76, 0.62, 0.22]]
+    [-0.10, 0.013], [-0.06, 0.015], [-0.01, 0.030], [0.05, 0.028], [0.09, 0.013], [0.115, 0.004, [0.70, 0.58, 0.20]]
   ];
-  for (let i = 0; i < 4; i++) {
-    shells.addLathe(-0.34, 0.16, -0.06 + i * 0.07, mortarShellProf, 'y', 8, [0.30, 0.33, 0.30], { spec: 0.44 });
+  for (let i = 0; i < 3; i++) {
+    shells.addLathe(-0.34, 0.15, 0.02 + i * 0.075, mortarShellProf, 'y', 7, [0.26, 0.30, 0.24], { spec: 0.38 });
   }
 
-  // Sector 3: Rear sandbag blast wall
+  // Sector 3: Low rear sandbag flank flush at y = 0.0
   const rearWall = new MeshBuilder3D();
-  rearWall.addSandbagRow(-0.62, 0.06, -0.42, -0.60, 0.44, 5, 2, SANDBAG, 0.056);
+  rearWall.addSandbagRow(-0.56, 0.0, -0.34, -0.56, 0.32, 4, 1, SANDBAG, 0.052);
 
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
-    new RigNode3D('mortar_baseplate', baseplateMb, { parent: 'hull', pivot: [0.02, 0.03, 0], animRole: 'mortar_baseplate' }),
-    new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.18, 0.0, 0.30], baseRot: [0, -0.55, 0], animRole: 'mortar_loader' }),
-    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.03, 0.34, 0.0], animRole: 'mortar_arms' }),
-    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.18, 0.44, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
-    new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.06, 0], animRole: 'turret' }),
-    new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, 0.96], animRole: 'barrel' }),
+    new RigNode3D('mortar_baseplate', baseplateMb, { parent: 'hull', pivot: [0.02, 0.022, 0], animRole: 'mortar_baseplate' }),
+    new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.16, 0.0, 0.28], baseRot: [0, -0.52, 0], animRole: 'mortar_loader' }),
+    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.02, 0.34, 0.0], animRole: 'mortar_arms' }),
+    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.16, 0.42, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
+    new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.0, 0], animRole: 'turret' }),
+    new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, MORTAR_ELEV_RAD], animRole: 'barrel' }),
     new RigNode3D('front_revetment', revetment, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
     new RigNode3D('aiming_stakes', stakes, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
     new RigNode3D('mortar_shells', shells, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_revetment', rearWall, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.58, 0.22, 0.0], [0.46, 0.36, -0.54], [-0.42, 0.18, 0.24], [-0.60, 0.18, 0.0]],
-    boundsRadius: 1.12,
-    camDist: 3.6,
-    camHeight: 1.7
+    sectorCenters: [[0.56, 0.16, 0.0], [0.42, 0.28, -0.54], [-0.38, 0.14, 0.28], [-0.56, 0.10, 0.0]],
+    boundsRadius: 0.92,
+    camDist: 3.5,
+    camHeight: 1.6,
+    mortarMeshReady: true,
+    mortarTubeAngleDeg: 65.0
   });
 }
 

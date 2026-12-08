@@ -107,11 +107,115 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   ];
 }
 
-// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter (Contoured Tapered Carbon Frame,
-//           Smooth Nose Camera, Sculpted Lathe PG-7V Warhead & Motion-Blur Rotor Discs!) ──
+// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter & Stage 4A Fiber-Optic FPV Crew ──
+
+function buildFiberFpvCrewRig(pal) {
+  const hull = new MeshBuilder3D();
+  const concreteCol = [0.34, 0.34, 0.33];
+  const crateCol = [0.21, 0.25, 0.17];
+  const crewPal = {
+    ...pal,
+    uniform: [0.19, 0.22, 0.15],
+    helmet: [0.14, 0.17, 0.12]
+  };
+
+  // 1. Two crouched operators strictly grounded at y = 0.0 (zero floating!):
+  //    - Pilot (rear-right, crouching in FPV goggles with RC controller in hands)
+  //    - Assistant (front-left, crouching beside launch pad & fiber-optic spool)
+  hull.addSoldier3D(-0.18, 0.0,  0.22, -0.32, crewPal, { scale: 0.96, pose: 'fpv_op' });
+  // Distinct chunky FPV goggles box + twin stub receiver antennas on pilot's brow!
+  hull.addBox(-0.12, 0.382, 0.20, 0.042, 0.032, 0.072, [0.10, 0.12, 0.15], { rotY: -0.32, spec: 0.32, heat: 0.42 });
+  hull.addCylinder(-0.10, 0.415, 0.175, 0.004, 0.004, 0.042, 'y', 4, [0.58, 0.56, 0.44]);
+  hull.addCylinder(-0.10, 0.415, 0.225, 0.004, 0.004, 0.042, 'y', 4, [0.58, 0.56, 0.44]);
+
+  // Launch assistant kneeling near launch point & fiber spool
+  hull.addSoldier3D( 0.08, 0.0, -0.26,  0.46, crewPal, { scale: 0.94, pose: 'kneel', weapon: 'none' });
+
+  // Compact rugged field launch pad / case seated flush at y = 0.0
+  hull.addBeveledBox(0.06, 0.045, -0.02, 0.28, 0.09, 0.24, [0.17, 0.19, 0.17], 0.012, { spec: 0.16, heat: 0.28 });
+  hull.addBox(-0.46, 0.11, 0.28, 0.032, 0.08, 0.16, pal.iff, { heat: 0.20 });
+
+  // 2. Sector 0: Low tactical cover in front of position (concrete blocks + sandbags + ammo crate, flush at y = 0.0!)
+  const frontCover = new MeshBuilder3D();
+  frontCover.addBeveledBox(0.46, 0.12, -0.24, 0.18, 0.24, 0.36, concreteCol, 0.015, { rotY: 0.18, spec: 0.10 });
+  frontCover.addSandbagRow(0.46, 0.0, -0.04, 0.48, 0.42, 3, 2, SANDBAG, 0.052);
+  frontCover.addBeveledBox(0.28, 0.085, 0.42, 0.26, 0.17, 0.18, crateCol, 0.012, { rotY: -0.24, spec: 0.14 });
+
+  // 3. Sector 1: Compact tactical fiber-optic spool seated strictly flush on ground at [0.28, 0.0, 0.08]
+  //    (live taut translucent fiber thread runs from [0.28, 0.16, 0.08] to hovering drone via pushPooledRibbon!)
+  const spool = new MeshBuilder3D();
+  // Low tactical base cradle flush at y = 0.0
+  spool.addBox(0.28, 0.035, 0.08, 0.22, 0.07, 0.20, [0.16, 0.19, 0.18], { spec: 0.16 });
+  spool.addBox(0.28, 0.105, 0.17, 0.04, 0.12, 0.024, DARK_METAL, { spec: 0.32 });
+  spool.addBox(0.28, 0.105, -0.01, 0.04, 0.12, 0.024, DARK_METAL, { spec: 0.32 });
+  // Wound tactical fiber-optic bobbin drum (flanges + pale cyan-silver wound fiber spool!)
+  const spoolProf = [
+    [-0.085, 0.095, [0.36, 0.34, 0.24]],
+    [-0.068, 0.078, [0.46, 0.72, 0.82]],
+    [ 0.068, 0.078, [0.46, 0.72, 0.82]],
+    [ 0.085, 0.095, [0.36, 0.34, 0.24]]
+  ];
+  spool.addLathe(0.28, 0.135, 0.08, spoolProf, 'x', 10, [0.46, 0.72, 0.82], { rotY: Math.PI * 0.5, spec: 0.38, heat: 0.30 });
+
+  // 4. Sector 3: Compact battery / spare fiber canister crate flush at y = 0.0
+  const crates = new MeshBuilder3D();
+  crates.addBeveledBox(-0.38, 0.075, -0.22, 0.24, 0.15, 0.18, [0.20, 0.23, 0.18], 0.014, { rotY: 0.22, heat: 0.44 });
+  crates.addBox(-0.38, 0.16, -0.22, 0.16, 0.016, 0.12, DARK_METAL, { rotY: 0.22, heat: 0.62 });
+
+  // 5. Hovering / taking-off compact FPV quadcopter with distinct X-frame, fiber canister & propeller cross!
+  const drone = new MeshBuilder3D();
+  const armTips = [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]];
+  for (const [mx, mz] of armTips) {
+    drone.addSmoothCapsule([mx * 0.20, 0.0, mz * 0.20], [mx, 0.008, mz], 0.013, 0.009, 5, CARBON, { spec: 0.36, heat: 0.46 });
+    drone.addCylinder(mx, 0.022, mz, 0.021, 0.023, 0.030, 'y', 8, DARK_METAL, { spec: 0.48, heat: 0.92 });
+  }
+  drone.addBeveledBox(0, 0.010, 0, 0.20, 0.012, 0.088, CARBON, 0.004, { spec: 0.34 });
+  drone.addBeveledBox(-0.01, 0.042, 0, 0.17, 0.010, 0.078, CARBON, 0.004, { spec: 0.34 });
+  // Top LiPo battery + nose FPV camera
+  drone.addBox(-0.02, 0.068, 0, 0.13, 0.038, 0.062, [0.13, 0.14, 0.16], { spec: 0.24, heat: 0.80 });
+  drone.addBox(0.105, 0.030, 0, 0.036, 0.032, 0.034, DARK_METAL, { spec: 0.56, heat: 0.62 });
+  // Aft cylindrical fiber-optic payout canister (ribbon attaches directly to [-0.14, 0.03, 0.0]!)
+  drone.addCylinder(-0.13, 0.030, 0, 0.030, 0.032, 0.13, 'x', 8, [0.22, 0.46, 0.56], { spec: 0.42, heat: 0.40 });
+  // Underslung PG-7V warhead
+  const pg7Prof = [
+    [-0.15, 0.011, [0.18, 0.20, 0.16]],
+    [-0.07, 0.014, [0.21, 0.25, 0.16]],
+    [-0.01, 0.034, [0.23, 0.27, 0.17]],
+    [ 0.05, 0.034, [0.23, 0.27, 0.17]],
+    [ 0.13, 0.013, [0.50, 0.32, 0.16]],
+    [ 0.17, 0.004, [0.60, 0.40, 0.20]]
+  ];
+  drone.addLathe(0.01, -0.044, 0, pg7Prof, 'x', 8, [0.22, 0.26, 0.17], { spec: 0.36, heat: 0.52 });
+
+  // Crisp propeller crosses on all 4 rotors + subtle spinning rotor blur discs (`animRole: 'rotor'`)
+  const rotors = new MeshBuilder3D();
+  for (const [mx, mz] of armTips) {
+    rotors.addCylinder(mx, 0, mz, 0.115, 0.115, 0.003, 'y', 12, ROTOR_BLUR, { spec: 0.42 });
+    rotors.addBox(mx, 0.003, mz, 0.215, 0.003, 0.016, [0.34, 0.37, 0.40], { spec: 0.48 });
+    rotors.addBox(mx, 0.003, mz, 0.016, 0.003, 0.215, [0.34, 0.37, 0.40], { spec: 0.48 });
+  }
+
+  return new UnitRig3D('fpv_fiber', [
+    new RigNode3D('hull', hull),
+    new RigNode3D('front_cover', frontCover, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('fiber_spool', spool, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('battery_crates', crates, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true }),
+    new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.06, 0.96, -0.02], animRole: 'hover', sectorIdx: 2 }),
+    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.040, 0], animRole: 'rotor' })
+  ], {
+    sectorCenters: [[0.46, 0.14, 0.05], [0.28, 0.14, 0.08], [0.06, 0.96, -0.02], [-0.38, 0.10, -0.22]],
+    boundsRadius: 0.94,
+    camDist: 3.5,
+    camHeight: 1.5,
+    fpvCrewReady: true,
+    spoolFeedLocal: [0.28, 0.16, 0.08],
+    droneFiberAnchorLocal: [-0.14, 0.03, 0.0]
+  });
+}
 
 function buildFpvRig(pal, isFiber = false) {
-  const nodes = buildUavCrewBaseNodes(pal, isFiber ? 'fpv_fiber' : 'fpv');
+  if (isFiber) return buildFiberFpvCrewRig(pal);
+  const nodes = buildUavCrewBaseNodes(pal, 'fpv');
 
   const drone = new MeshBuilder3D();
   // Contoured tapered carbon X-frame arms (smooth capsules radiating from central fuselage deck)

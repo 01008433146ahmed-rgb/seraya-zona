@@ -529,18 +529,46 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushHexPulseAlpha = 1.0;
+    this._ambushHexRebuildCount = 0;
     this._lastUnitYellowTintCount = 0;
     this._ambushVfxCount = 0;
     this._ambushHexTelemetryOut = {
       ambushHexBuildingsCount: 0,
       ambushHexSegmentsCount: 0,
+      ambushHexPulseAlpha: 1.0,
+      ambushHexRebuildCount: 0,
       unitYellowTintActive: false,
       unitYellowTintCount: 0,
       ambushVfxCount: 0
     };
+    // Stage 4A: Pre-allocated zero-GC pooled fiber-optic tether ribbons (spool -> hovering FPV drone via pushPooledRibbon!)
+    this._fpvFiberRibbonPool = Array.from({ length: 16 }, () => ({
+      billboard: false,
+      x0: 0, y0: 0, z0: 0,
+      x1: 0, y1: 0, z1: 0,
+      width: 0.020,
+      width1: 0.015,
+      quadIdx: 3,
+      r: 0.80, g: 0.93, b: 1.0, a: 0.72,
+      additive: false,
+      nearFadeShaft: false,
+      _nearFaded: false
+    }));
+    this._fpvFiberRibbonActiveCount = 0;
+    this._stage4ATelemetryOut = {
+      fpvFiberRibbonActive: false,
+      fpvFiberRibbonCount: 0,
+      mortarMuzzleBurstsCount: 0,
+      windVx: 0,
+      windVz: 0,
+      ambushHexPulseAlpha: 1.0,
+      ambushHexRebuildCount: 0
+    };
     this._lastSquadFiringYellowTintMax = 0;
     this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
+    let fpvFiberRibbonCursor = 0;
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
     this._lastSelectPulseRingDrawnInSquadCam = 0;
     this._unitCoverBlend = new Map(); // uid -> smooth 0..1 cover formation blend (0 GC!)
@@ -1480,6 +1508,9 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushHexPulseAlpha = 1.0;
+    this._ambushHexRebuildCount = 0;
+    this._fpvFiberRibbonActiveCount = 0;
     this._lastUnitYellowTintCount = 0;
     this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
@@ -1870,7 +1901,12 @@ export class Renderer3D {
       d.shotFired = true;
       this._unitRecoil.set(d.attackerUid, { amt: d.isArmor || d.isArty ? 0.38 : 0.24, age: 0 });
       if (d.isMortar) {
-        if (this.vfx) this.vfx.spawnMortarBaseplateBlast(d.ax, d.ay, d.az, dirX, dirZ);
+        if (this.vfx) {
+          this.vfx.spawnMortarBaseplateBlast(
+            d.ax, d.ay, d.az, dirX, dirZ,
+            this._windVec?.vx || 0, this._windVec?.vz || 0
+          );
+        }
       } else if (d.isArmor || d.isArty) {
         if (this.vfx) this.vfx.spawnMuzzleFlash(d.ax + dirX * 1.15, d.ay + 0.72, d.az + dirZ * 1.15, dirX, 0.05, dirZ, true);
         // Eject spinning smoking brass 125mm stub casing from turret breech hatch!
@@ -2321,6 +2357,17 @@ export class Renderer3D {
         this.triggerUnitActionAnim(uid, 'burst', fromX, fromY, toX, toY, 220, { activeIdx: 0 });
       } else if ((isAtgm || isManpadsShot) && uid != null) {
         this.triggerUnitActionAnim(uid, 'launch', fromX, fromY, toX, toY, 260, { activeIdx: 0, upAim: isManpadsShot });
+      }
+      if (meta.spriteType === 'mor' && this.vfx) {
+        const [mwx, , mwz] = tileToWorld3D(fromX, fromY, 0);
+        const mwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(mwx, mwz) : 0;
+        const mDx = toX - fromX;
+        const mDz = toY - fromY;
+        const mLen = Math.hypot(mDx, mDz) || 1;
+        this.vfx.spawnMortarMuzzleBurst(
+          mwx, mwy, mwz, mDx / mLen, mDz / mLen,
+          this._windVec?.vx || 0, this._windVec?.vz || 0
+        );
       }
       if (kind !== 'fpv_dive') {
         const flashCount = isSmallArms ? 3 : isAutocannon ? 2 : 1;
@@ -3796,10 +3843,40 @@ export class Renderer3D {
     const out = this._ambushHexTelemetryOut;
     out.ambushHexBuildingsCount = this._ambushHexBuildingsCount || 0;
     out.ambushHexSegmentsCount = this._ambushHexSegmentsCount || 0;
+    out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
+    out.ambushHexRebuildCount = this._ambushHexRebuildCount || 0;
     out.unitYellowTintActive = (this._lastUnitYellowTintCount || 0) > 0;
     out.unitYellowTintCount = this._lastUnitYellowTintCount || 0;
     out.ambushVfxCount = this._ambushVfxCount || 0;
     return out;
+  }
+
+  getStage4ATelemetry() {
+    const out = this._stage4ATelemetryOut;
+    out.fpvFiberRibbonActive = (this._fpvFiberRibbonActiveCount || 0) > 0;
+    out.fpvFiberRibbonCount = this._fpvFiberRibbonActiveCount || 0;
+    out.mortarMuzzleBurstsCount = this.vfx?._mortarMuzzleBurstsCount || 0;
+    out.windVx = +(this._windVec?.vx || 0).toFixed(3);
+    out.windVz = +(this._windVec?.vz || 0).toFixed(3);
+    out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
+    out.ambushHexRebuildCount = this._ambushHexRebuildCount || 0;
+    return out;
+  }
+
+  spawnMortarFireFx3D(state, fromX, fromY, toX, toY) {
+    if (!this.vfx || fromX == null || fromY == null) return false;
+    const [mwx, , mwz] = tileToWorld3D(fromX, fromY, 0);
+    const mwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(mwx, mwz) : 0;
+    const tx = toX ?? fromX;
+    const ty = toY ?? (fromY + 2);
+    const dx = tx - fromX;
+    const dz = ty - fromY;
+    const len = Math.hypot(dx, dz) || 1;
+    this.vfx.spawnMortarBaseplateBlast(
+      mwx, mwy, mwz, dx / len, dz / len,
+      this._windVec?.vx || 0, this._windVec?.vz || 0
+    );
+    return true;
   }
 
   getStage3Weather() {
@@ -6645,6 +6722,9 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushHexPulseAlpha = 1.0;
+    this._ambushHexRebuildCount = 0;
+    this._fpvFiberRibbonActiveCount = 0;
     this._lastUnitYellowTintCount = 0;
     this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
@@ -9810,6 +9890,7 @@ export class Renderer3D {
     const built = mb.build();
     this._ambushHexSegmentsCount = segCount;
     if (built.length > 0) {
+      this._ambushHexRebuildCount = (this._ambushHexRebuildCount || 0) + 1;
       this.cache.upload('ov:ambushHex', built);
       this._ambushHexEmpty = false;
     } else {
@@ -12586,6 +12667,7 @@ export class Renderer3D {
     this._lastSquadFiringYellowTintMax = 0;
     this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
+    let fpvFiberRibbonCursor = 0;
     this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
     this._infantrySkeletonTelemetry.wallClipCount = 0;
     this._infantrySkeletonTelemetry.floorClipCount = 0;
@@ -13965,6 +14047,28 @@ export class Renderer3D {
         renderedNodesForUnit++;
       }
 
+      // Stage 4A: Taut translucent fiber-optic thread from ground spool to hovering FPV drone via pushPooledRibbon (0 GC, 0 new shaders!)
+      if (
+        u.typeId === 'fpv_fiber' &&
+        !isPanoramaAirborneUav &&
+        renderedNodesForUnit > 0 &&
+        this.vfx &&
+        fpvFiberRibbonCursor < this._fpvFiberRibbonPool.length
+      ) {
+        const spoolPt = rig.meta?.spoolFeedLocal || [0.28, 0.16, 0.08];
+        const dronePt = rig.meta?.droneFiberAnchorLocal || [-0.14, 0.03, 0.0];
+        const dMat = nodeMats.get('drone_body') || rootMat;
+        const slot = this._fpvFiberRibbonPool[fpvFiberRibbonCursor++];
+        slot.x0 = rootMat[0] * spoolPt[0] + rootMat[4] * spoolPt[1] + rootMat[8] * spoolPt[2] + rootMat[12];
+        slot.y0 = rootMat[1] * spoolPt[0] + rootMat[5] * spoolPt[1] + rootMat[9] * spoolPt[2] + rootMat[13];
+        slot.z0 = rootMat[2] * spoolPt[0] + rootMat[6] * spoolPt[1] + rootMat[10] * spoolPt[2] + rootMat[14];
+        slot.x1 = dMat[0] * dronePt[0] + dMat[4] * dronePt[1] + dMat[8] * dronePt[2] + dMat[12];
+        slot.y1 = dMat[1] * dronePt[0] + dMat[5] * dronePt[1] + dMat[9] * dronePt[2] + dMat[13];
+        slot.z1 = dMat[2] * dronePt[0] + dMat[6] * dronePt[1] + dMat[10] * dronePt[2] + dMat[14];
+        slot.a = 0.72 * unitSatAlpha;
+        this.vfx.pushPooledRibbon(slot);
+      }
+
       this._lastRenderedUnitMeta.set(u.uid, {
         uid: u.uid,
         typeId: u.typeId,
@@ -13995,6 +14099,7 @@ export class Renderer3D {
         shadowDrawList.push({ buf: parapetBuf, model: parapetMat });
       }
     }
+    this._fpvFiberRibbonActiveCount = fpvFiberRibbonCursor;
 
     // Compact in-cell `down` collapse animations for fallen foot squads (0 GC, zero floor/wall clip!)
     let activeDownCount = 0;
@@ -15137,15 +15242,19 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Stage 3.6: Persistent translucent red facade hex-grid & window corner brackets on live ambush buildings in /demo/ (0 new shaders/samplers, 0 GC!)
+    // Stage 3.6 + 4A: Persistent translucent red facade hex-grid & window corner brackets on live ambush buildings
+    // with smooth ~3.0s sinusoidal tactical breathing via existing sh.overlay uAlpha (0 VBO rebuilds, 0 new shaders/samplers, 0 GC!)
     const ovAmbushHex = this.cache._map.get('ov:ambushHex');
     if (ovAmbushHex && ovAmbushHex.count > 0 && !hideOverlay) {
+      const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
+      const hexPulseAlpha = 0.55 + 0.60 * hexPulseWave; // smooth breathing 0.55 .. 1.15
+      this._ambushHexPulseAlpha = hexPulseAlpha;
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-1.2, -1.6);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
-      gl.uniform1f(Ov.u.uAlpha, 1.0);
+      gl.uniform1f(Ov.u.uAlpha, hexPulseAlpha);
       this._bindPbrAttribs(Ov, ovAmbushHex);
       gl.drawArrays(gl.TRIANGLES, 0, ovAmbushHex.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);

@@ -671,27 +671,50 @@ export class MeshBuilder3D {
       return;
     }
     if (kind === 'rpg' || kind === 'atgm') {
-      // Compact shoulder-tucked launcher tube + warhead cone
-      this.addCylinder(...L(0.04, 0.028, 0.0), 0.017 * scale, 0.017 * scale, 0.34 * scale, 'x', 6, p.gunMetal, { rotY: yaw, spec: 0.44, heat: 0.42 });
-      this.addCylinder(...L(-0.14, 0.028, 0.0), 0.024 * scale, 0.017 * scale, 0.055 * scale, 'x', 6, p.gunSteel, { rotY: yaw, spec: 0.48 });
-      this.addCylinder(...L(0.24, 0.028, 0.0), 0.026 * scale, 0.008 * scale, 0.085 * scale, 'x', 6, [0.16, 0.20, 0.13], { rotY: yaw, spec: 0.22 });
+      // Shoulder-mounted RPG-7 launcher tube with heat-shield wrap, flared rear venturi cone, PGO-7 sight & PG-7V warhead in nose
+      const tubeCol = p.gunMetal;
+      const heatWrap = [0.24, 0.17, 0.10];
+      const warheadCol = [0.18, 0.23, 0.14];
+      const fuseCol = [0.42, 0.44, 0.46];
+      // Main launcher barrel tube resting cleanly on right shoulder (y = +0.048, z = +0.022)
+      this.addCylinder(...L(0.01, 0.048, 0.022), 0.016 * scale, 0.016 * scale, 0.34 * scale, 'x', 6, tubeCol, { rotY: yaw, spec: 0.42, heat: 0.42 });
+      // Distinct wooden/olive thermal handguard wrap around center of tube
+      this.addCylinder(...L(0.01, 0.048, 0.022), 0.021 * scale, 0.021 * scale, 0.11 * scale, 'x', 6, heatWrap, { rotY: yaw, spec: 0.08 });
+      // Flared rear venturi blast cone ("раструб") at tail
+      this.addCylinder(...L(-0.185, 0.048, 0.022), 0.016 * scale, 0.032 * scale, 0.072 * scale, 'x', 6, p.gunSteel, { rotY: yaw, spec: 0.46 });
+      // Compact pistol grip & PGO-7 side optical sight
+      this.addBox(...L(0.06, 0.016, 0.022), 0.022 * scale, 0.038 * scale, 0.016 * scale, heatWrap, { rotY: yaw, rotZ: 0.20, spec: 0.08 });
+      this.addBox(...L(0.05, 0.074, 0.002), 0.044 * scale, 0.024 * scale, 0.016 * scale, p.gunMetal, { rotY: yaw, spec: 0.44 });
+      // Iconic oversized PG-7V HEAT warhead protruding from muzzle (stem -> wide bulge -> pointed nose + piezo tip)
+      this.addCylinder(...L(0.195, 0.048, 0.022), 0.029 * scale, 0.014 * scale, 0.036 * scale, 'x', 6, warheadCol, { rotY: yaw, spec: 0.16 });
+      this.addCylinder(...L(0.242, 0.048, 0.022), 0.009 * scale, 0.032 * scale, 0.066 * scale, 'x', 6, warheadCol, { rotY: yaw, spec: 0.16 });
+      this.addCylinder(...L(0.282, 0.048, 0.022), 0.005 * scale, 0.009 * scale, 0.020 * scale, 'x', 5, fuseCol, { rotY: yaw, spec: 0.50 });
       return;
     }
     const isLmg = kind === 'lmg';
     // 1. Short stock seated tightly into shoulder pocket
     this.addBox(...L(-0.028, -0.004, 0.004), 0.072 * scale, 0.028 * scale, 0.018 * scale, p.gunPoly, { rotY: yaw, spec: 0.12 });
-    // 2. Milled blued-steel receiver + compact collimator optic
-    this.addBox(...L(0.052, 0.002, 0.0), (isLmg ? 0.118 : 0.098) * scale, (isLmg ? 0.032 : 0.026) * scale, (isLmg ? 0.026 : 0.020) * scale, p.gunMetal, { rotY: yaw, spec: 0.46, heat: 0.46 });
-    this.addBox(...L(0.050, 0.022, 0.0), 0.042 * scale, 0.018 * scale, 0.016 * scale, p.gunSteel, { rotY: yaw, spec: 0.50 });
-    // 3. Handguard + compact tucked barrel (tip <= +0.205 rifle / +0.245 LMG from hand grip -> <= 0.285 from torso!)
-    this.addBox(...L(0.128, 0.004, -0.002), 0.068 * scale, 0.022 * scale, 0.018 * scale, p.gunPoly, { rotY: yaw, spec: 0.14 });
-    const bLen = isLmg ? 0.118 : 0.082;
-    this.addCylinder(...L(0.158 + bLen * 0.42, 0.007, -0.003), (isLmg ? 0.009 : 0.007) * scale, (isLmg ? 0.008 : 0.006) * scale, bLen * scale, 'x', 5, p.gunSteel, { rotY: yaw, spec: 0.52, heat: 0.56 });
-    // 4. Compact magazine / LMG ammo box tucked under receiver
+    // 2. Milled blued-steel receiver + compact optic / feed cover
+    this.addBox(...L(0.052, 0.002, 0.0), (isLmg ? 0.122 : 0.098) * scale, (isLmg ? 0.034 : 0.026) * scale, (isLmg ? 0.028 : 0.020) * scale, p.gunMetal, { rotY: yaw, spec: 0.46, heat: 0.46 });
+    this.addBox(...L(0.050, 0.022, 0.0), (isLmg ? 0.054 : 0.042) * scale, 0.018 * scale, 0.016 * scale, p.gunSteel, { rotY: yaw, spec: 0.50 });
+    // 3. Handguard + gas tube + barrel (heavy barrel + bipod for LMG, crisp AK barrel + muzzle for rifle)
+    this.addBox(...L(0.128, 0.004, -0.002), (isLmg ? 0.074 : 0.068) * scale, 0.022 * scale, 0.018 * scale, p.gunPoly, { rotY: yaw, spec: 0.14 });
+    const bLen = isLmg ? 0.132 : 0.088;
+    const bRad = isLmg ? 0.010 : 0.007;
+    this.addCylinder(...L(0.158 + bLen * 0.42, 0.007, -0.003), bRad * scale, (bRad * 0.88) * scale, bLen * scale, 'x', 5, p.gunSteel, { rotY: yaw, spec: 0.52, heat: 0.56 });
+    // Muzzle brake / flash hider collar
+    this.addCylinder(...L(0.158 + bLen * 0.90, 0.007, -0.003), (bRad * 1.32) * scale, (bRad * 1.15) * scale, 0.022 * scale, 'x', 5, p.gunMetal, { rotY: yaw, spec: 0.50 });
+    // 4. Magazine / LMG rectangular ammo box + folded/deployed bipod legs
     if (isLmg) {
-      this.addBox(...L(0.078, -0.034, 0.006), 0.056 * scale, 0.048 * scale, 0.044 * scale, [0.16, 0.20, 0.14], { rotY: yaw, spec: 0.18 });
+      // Distinct matte-olive rectangular PKM/RPK ammo box slung under receiver + metallic feed clasp
+      this.addBox(...L(0.072, -0.040, 0.010), 0.068 * scale, 0.056 * scale, 0.056 * scale, [0.24, 0.31, 0.18], { rotY: yaw, spec: 0.09 });
+      this.addBox(...L(0.072, -0.012, 0.012), 0.060 * scale, 0.010 * scale, 0.052 * scale, p.gunSteel, { rotY: yaw, spec: 0.42 });
+      // Twin bipod legs angled forward/down beneath heavy barrel gas block
+      this.addCylinder(...L(0.205, -0.030, -0.022), 0.0045 * scale, 0.0045 * scale, 0.074 * scale, 'y', 4, p.gunMetal, { rotY: yaw, rotX: 0.34, rotZ: -0.26, spec: 0.44 });
+      this.addCylinder(...L(0.205, -0.030,  0.018), 0.0045 * scale, 0.0045 * scale, 0.074 * scale, 'y', 4, p.gunMetal, { rotY: yaw, rotX: -0.34, rotZ: -0.26, spec: 0.44 });
     } else {
-      this.addBox(...L(0.082, -0.032, 0.0), 0.022 * scale, 0.050 * scale, 0.014 * scale, p.gunPoly, { rotY: yaw, rotZ: 0.24, spec: 0.12 });
+      // Iconic AK curved banana magazine below receiver
+      this.addBox(...L(0.084, -0.034, 0.0), 0.023 * scale, 0.054 * scale, 0.015 * scale, p.gunPoly, { rotY: yaw, rotZ: 0.28, spec: 0.12 });
     }
   }
 
@@ -746,6 +769,23 @@ export class MeshBuilder3D {
     this.addBox(-0.040 * s, 0.102 * s, 0.0, 0.022 * s, 0.110 * s, 0.092 * s, shadeCol(p.plate, 0.92), {
       rotZ: -0.05, taperTopZ: 0.74, taperTopX: 0.80, taperBotZ: 0.92, spec: 0.05, heat: bodyHeat * 0.72
     });
+    // Optional compact tactical assault pack flush against backplate (Stage 4A rear-right rifleman, matte Cordura spec <= 0.06!)
+    if (opts.assaultBackpack) {
+      const packCol = shadeCol(p.plate, 0.86);
+      const strapCol = p.belt;
+      this.addBox(-0.074 * s, 0.106 * s, 0.0, 0.050 * s, 0.116 * s, 0.092 * s, packCol, {
+        rotZ: -0.04, taperTopX: 0.80, taperTopZ: 0.84, spec: 0.05, heat: bodyHeat * 0.52
+      });
+      this.addBox(-0.078 * s, 0.156 * s, 0.0, 0.044 * s, 0.024 * s, 0.086 * s, shadeCol(packCol, 1.08), {
+        rotZ: -0.04, taperTopX: 0.78, spec: 0.05
+      });
+      this.addBox(-0.098 * s, 0.082 * s, 0.0, 0.016 * s, 0.052 * s, 0.072 * s, p.pouch, {
+        rotZ: -0.04, spec: 0.05
+      });
+      for (const pz of [-0.028, 0.028]) {
+        this.addBox(-0.098 * s, 0.112 * s, pz * s, 0.008 * s, 0.104 * s, 0.012 * s, strapCol, { spec: 0.06 });
+      }
+    }
     // Slim side cummerbund + 3 compact chest mag pouches
     this.addBox(0.002 * s, 0.078 * s, 0.0, 0.086 * s, 0.030 * s, 0.108 * s, shadeCol(p.plate, 0.84), { spec: 0.05 });
     for (const pz of [-0.030, 0.0, 0.030]) {
@@ -1733,6 +1773,12 @@ export class UnitRig3D {
   constructor(id, nodes = [], meta = {}) {
     this.id = id;
     this.nodes = nodes;
+    this.meta = meta;
+    let totalVerts = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      if (nodes[i]?.vertices) totalVerts += nodes[i].vertices.length / VERTEX_FLOATS;
+    }
+    this.totalTriangles = Math.round(totalVerts / 3);
     this.sectorCenters = meta.sectorCenters || [
       [0.65, 0.35, 0],
       [0.0, 0.28, 0.55],
@@ -1776,6 +1822,7 @@ export class UnitRig3D {
     for (let k = 0; k < 8; k++) {
       this._soldierScratch.push({
         crouchK: 0,
+        kneelK: 0,
         moveK: 0,
         stridePhase: 0,
         recoilK: 0,
@@ -1859,7 +1906,7 @@ export class UnitRig3D {
           ? (strideDist * 8.6 * spdMul + sIdx * 1.37 + seed * 0.5)
           : (tSec * 10.6 * spdMul + sIdx * 1.37 + seed * 0.5);
 
-        let crouchK = n.basePose === 'kneel' ? 0.85 : 0.0;
+        let crouchK = n.basePose === 'kneel' ? 0.85 : (n.basePose === 'combat_stand' ? 0.20 : 0.0);
         crouchK = Math.max(crouchK, coverK * 0.72, entrenchK * 0.92, woundK * 0.42);
         if (sp && !sp.isSprinting && sp.stateTag === 'ready') crouchK = Math.max(crouchK, 0.65);
         if (sa && sa.kind === 'defend') {
@@ -1963,13 +2010,23 @@ export class UnitRig3D {
           }
         }
 
-        // Exact grounded two-segment leg IK vertical drop for crouch (boot soles remain pinned at y = 0.000!)
-        const thC = (0.58 + 0.16 * entrenchK) * crouchK;
-        const shC = -(1.10 + 0.30 * entrenchK) * crouchK;
-        const footRelY = -(L1 * Math.cos(thC) + L2 * Math.cos(thC + shC));
-        const crouchHipDrop = Math.max(0, hipY0 + footRelY);
+        // Exact grounded two-segment leg IK vertical drop for crouch & true one-knee kneeling (boot soles pinned at y = 0.000!)
+        const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
+        let crouchHipDrop;
+        if (kneelK > 0.01) {
+          const thL = 1.28 * kneelK + (0.58 + 0.16 * entrenchK) * crouchK * (1 - kneelK);
+          const shL = -1.28 * kneelK - (1.10 + 0.30 * entrenchK) * crouchK * (1 - kneelK);
+          const footRelY = -(L1 * Math.cos(thL) + L2 * Math.cos(thL + shL));
+          crouchHipDrop = Math.max(0, hipY0 + footRelY);
+        } else {
+          const thC = (0.58 + 0.16 * entrenchK) * crouchK;
+          const shC = -(1.10 + 0.30 * entrenchK) * crouchK;
+          const footRelY = -(L1 * Math.cos(thC) + L2 * Math.cos(thC + shC));
+          crouchHipDrop = Math.max(0, hipY0 + footRelY);
+        }
 
         st.crouchK = crouchK;
+        st.kneelK = kneelK;
         st.moveK = moveK;
         st.stridePhase = stridePhase;
         st.recoilK = recoilK;
@@ -2240,8 +2297,16 @@ export class UnitRig3D {
           const swing = Math.sin(st.stridePhase) * sign * asymMul;
           rz += swing * 0.44 * st.moveK;
         } else {
-          // Exact grounded crouch knee flex (positive rz swings thigh forward) + subtle staggered stance
-          rz += 0.58 * st.crouchK + sign * 0.08 * (1 - st.crouchK * 0.5);
+          if (st.kneelK > 0.01) {
+            // True grounded asymmetric combat kneel: left thigh forward (+1.28 rad), right thigh down onto asphalt (-0.20 rad -> knee planted at ground!)
+            const k = st.kneelK;
+            const stdRz = 0.58 * st.crouchK + sign * 0.08 * (1 - st.crouchK * 0.5);
+            const kneelRz = sign > 0 ? 1.28 : -0.20;
+            rz += kneelRz * k + stdRz * (1 - k);
+          } else {
+            // Exact grounded crouch knee flex (positive rz swings thigh forward) + subtle staggered stance
+            rz += 0.58 * st.crouchK + sign * 0.08 * (1 - st.crouchK * 0.5);
+          }
           if (st.turnAmt > 0.08) {
             const turnPh = (anim.timeSec || 0) * 13.0 + sIdx * 1.4;
             rz += Math.sin(turnPh) * sign * 0.16 * st.turnAmt;
@@ -2262,8 +2327,16 @@ export class UnitRig3D {
           const lift = Math.max(0, Math.cos(st.stridePhase + (sign > 0 ? 0 : Math.PI)));
           rz -= (0.14 + Math.max(0, -swing) * 0.54 + lift * 0.24) * st.moveK;
         } else {
-          // Exact inverse knee counter-angle for grounded vertical crouch
-          rz -= 1.10 * st.crouchK + (sign < 0 ? 0.10 : 0.04) * (1 - st.crouchK * 0.5);
+          if (st.kneelK > 0.01) {
+            // Left shin vertical (-1.28 rad -> front boot flat at y = 0.000), right shin flat back (-1.24 rad -> rear knee & boot grounded on asphalt!)
+            const k = st.kneelK;
+            const stdRz = -(1.10 * st.crouchK + (sign < 0 ? 0.10 : 0.04) * (1 - st.crouchK * 0.5));
+            const kneelRz = sign > 0 ? -1.28 : -1.24;
+            rz += kneelRz * k + stdRz * (1 - k);
+          } else {
+            // Exact inverse knee counter-angle for grounded vertical crouch
+            rz -= 1.10 * st.crouchK + (sign < 0 ? 0.10 : 0.04) * (1 - st.crouchK * 0.5);
+          }
         }
       } else if (n.animRole === 'turret') {
         ry += anim.turretYaw || 0;
