@@ -11995,14 +11995,10 @@ export class GameLoop {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
-        if (this.uiState.graphicsMode === '3d' && ((e.buttons & 2) !== 0 || (this.isSquadCamActive() && (e.buttons & 4) !== 0))) {
-          // Smooth continuous 360° free orbit + safe vertical pitch tilt via RMB or MMB drag in SquadCam (RMB in overview)!
-          if (this.isSquadCamActive()) {
-            this.renderer.orbit3D(-dx * 0.0072, dy * 0.0042);
-          } else {
-            this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
-          }
-        } else {
+        if (this.uiState.graphicsMode === '3d' && !this.isSquadCamActive() && (e.buttons & 2) !== 0) {
+          // Overview mode RMB drag orbit only (SquadCam stays strictly locked to 4 discrete Q/E cardinal angles!)
+          this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+        } else if (!this.isSquadCamActive()) {
           this.renderer.panBy(-dx, -dy, this.state);
         }
         lastX = e.clientX;
@@ -12013,15 +12009,7 @@ export class GameLoop {
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
-      if (this.isSquadCamActive()) {
-        this.renderer.setSquadCamEdgePointer?.(
-          sx / Math.max(1, rect.width),
-          sy / Math.max(1, rect.height),
-          true
-        );
-      } else {
-        this.renderer.setSquadCamEdgePointer?.(0.5, 0.5, false);
-      }
+      // Mouse cursor & screen-edge movement NEVER drifts SquadCam yaw!
       this._compositeRecorder?.setCursorPosition(
         sx / Math.max(1, rect.width),
         sy / Math.max(1, rect.height),
@@ -12158,15 +12146,8 @@ export class GameLoop {
       (e) => {
         if (!this.renderer || !this.inGame) return;
         e.preventDefault();
-        // In SquadCam: smooth mouse-wheel camera orbit around the active squad's look direction!
-        // (Shift+Wheel or Overview mode preserves strategic zoom.)
+        // In SquadCam, mouse wheel never drifts discrete 4-direction yaw!
         if (this.isSquadCamActive() && !e.shiftKey) {
-          const rawDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-          if (Math.abs(rawDelta) > 0.01) {
-            const clamped = Math.max(-180, Math.min(180, rawDelta));
-            const deltaYaw = (clamped / 100) * 0.24;
-            this.renderer.orbit3D(deltaYaw, 0);
-          }
           return;
         }
         const rect = canvas.getBoundingClientRect();
@@ -12505,8 +12486,7 @@ export class GameLoop {
       if (this.uiState.graphicsMode === '3d') {
         e.preventDefault();
         if (this.isSquadCamActive()) {
-          if (!e.repeat) this.renderer?.orbit3D(-Math.PI / 4, 0);
-          else this.renderer?.setSquadCamOrbitHold?.(-1);
+          if (!e.repeat) this.renderer?.stepSquadCamCardinal?.(-1);
         } else {
           this.renderer?.orbit3D(-0.22, 0);
         }
@@ -12514,8 +12494,7 @@ export class GameLoop {
     } else if (e.code === 'KeyE' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {
       e.preventDefault();
       if (this.isSquadCamActive()) {
-        if (!e.repeat) this.renderer?.orbit3D(Math.PI / 4, 0);
-        else this.renderer?.setSquadCamOrbitHold?.(1);
+        if (!e.repeat) this.renderer?.stepSquadCamCardinal?.(1);
       } else {
         this.renderer?.orbit3D(0.22, 0);
       }
