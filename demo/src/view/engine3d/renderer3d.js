@@ -510,6 +510,12 @@ export class Renderer3D {
     this._squadObstacleRayHitCount = 0;
     this._squadCamOcclActive = false;
     this._squadCamWallClipFrames = 0;
+    this._ambushHexHash = -1;
+    this._ambushHexEmpty = true;
+    this._ambushHexBuildingsCount = 0;
+    this._ambushHexSegmentsCount = 0;
+    this._lastUnitYellowTintCount = 0;
+    this._ambushVfxCount = 0;
     this._scratchOcclStart = [0, 0, 0, 0];
     this._scratchOcclEnd = [0, 0, 0, 0.92];
     this._lastDangerConeMeta = {
@@ -519,7 +525,21 @@ export class Renderer3D {
       singleConePeakAlpha: 0,
       effectiveMaxStackedAlpha: 0
     };
+    this._ambushHexHash = -1;
+    this._ambushHexEmpty = true;
+    this._ambushHexBuildingsCount = 0;
+    this._ambushHexSegmentsCount = 0;
+    this._lastUnitYellowTintCount = 0;
+    this._ambushVfxCount = 0;
+    this._ambushHexTelemetryOut = {
+      ambushHexBuildingsCount: 0,
+      ambushHexSegmentsCount: 0,
+      unitYellowTintActive: false,
+      unitYellowTintCount: 0,
+      ambushVfxCount: 0
+    };
     this._lastSquadFiringYellowTintMax = 0;
+    this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
     this._lastSelectPulseRingDrawnInSquadCam = 0;
@@ -1456,6 +1476,12 @@ export class Renderer3D {
     this._squadObstacleRayHitCount = 0;
     this._squadCamOcclActive = false;
     this._squadCamWallClipFrames = 0;
+    this._ambushHexHash = -1;
+    this._ambushHexEmpty = true;
+    this._ambushHexBuildingsCount = 0;
+    this._ambushHexSegmentsCount = 0;
+    this._lastUnitYellowTintCount = 0;
+    this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
     this._shFlashPulse = 0.0;
     this._shFlashCount = 0;
@@ -2588,11 +2614,24 @@ export class Renderer3D {
       hitWz = (rec.toY + 0.5) * TILE_WORLD_SIZE;
       hitWy = this._sampleGroundY ? this._sampleGroundY(hitWx, hitWz) : 0.2;
     }
+    const uHitRef = this._lastState?.units?.find((x) => x && x.uid === rec.uid);
+    const isFootHit = Boolean(uHitRef && UNIT_TYPES[uHitRef.typeId]?.chassis === 'foot');
     if (this.vfx && Number.isFinite(hitWx) && Number.isFinite(hitWz)) {
-      this.vfx.spawnHitImpact(hitWx, hitWy, hitWz, heavy ? 1.35 : 0.98, heavy);
+      if (isFootHit) {
+        // Stage 3.6: Clean directional dust & small sparks offset beside foot squad (ZERO 1.88m yellow flash ball covering uniforms!)
+        const impX = hitWx - dirX * 0.44;
+        const impZ = hitWz - dirZ * 0.44;
+        if (typeof this.vfx.spawnCoverSpall === 'function') {
+          this.vfx.spawnCoverSpall(impX, hitWy + 0.12, impZ, -dirX, -dirZ, false);
+        } else if (typeof this.vfx.spawnDustPuff === 'function') {
+          this.vfx.spawnDustPuff(impX, hitWy + 0.10, impZ, 0.55);
+        }
+      } else {
+        this.vfx.spawnHitImpact(hitWx, hitWy, hitWz, heavy ? 1.35 : 0.98, heavy);
+      }
     }
-    // Overview-readable dynamic impact flash light on target hull/ground (0 new shaders)
-    if (Number.isFinite(hitWx) && Number.isFinite(hitWz) && (heavy || rec.damage >= 20)) {
+    // Overview-readable dynamic impact flash light strictly on vehicles/heavy hits — NEVER wash foot soldiers yellow!
+    if (!isFootHit && Number.isFinite(hitWx) && Number.isFinite(hitWz) && (heavy || rec.damage >= 20)) {
       this._pushBlastFlash(
         hitWx,
         hitWy + 0.95,
@@ -3750,6 +3789,16 @@ export class Renderer3D {
     out.wallBleedCount = m ? m.wallBleedCount : 0;
     out.singleConePeakAlpha = m ? m.singleConePeakAlpha : 0;
     out.effectiveMaxStackedAlpha = m ? m.effectiveMaxStackedAlpha : 0;
+    return out;
+  }
+
+  getAmbushHexTelemetry() {
+    const out = this._ambushHexTelemetryOut;
+    out.ambushHexBuildingsCount = this._ambushHexBuildingsCount || 0;
+    out.ambushHexSegmentsCount = this._ambushHexSegmentsCount || 0;
+    out.unitYellowTintActive = (this._lastUnitYellowTintCount || 0) > 0;
+    out.unitYellowTintCount = this._lastUnitYellowTintCount || 0;
+    out.ambushVfxCount = this._ambushVfxCount || 0;
     return out;
   }
 
@@ -5263,6 +5312,11 @@ export class Renderer3D {
       wallClipFrames: this._squadCamWallClipFrames || 0,
       cardinalIdx: Number.isInteger(sc.cardinalIdx) ? sc.cardinalIdx : 0,
       curForwardYawRad: +(sc.curForwardYaw || 0).toFixed(5),
+      ambushHexBuildingsCount: this._ambushHexBuildingsCount || 0,
+      ambushHexSegmentsCount: this._ambushHexSegmentsCount || 0,
+      unitYellowTintActive: (this._lastUnitYellowTintCount || 0) > 0,
+      unitYellowTintCount: this._lastUnitYellowTintCount || 0,
+      ambushVfxCount: this._ambushVfxCount || 0,
       squadFiringYellowTintMax: +(this._lastSquadFiringYellowTintMax || 0).toFixed(3),
       floatingObjectsCount: this._lastFloatingObjectsCount || 0,
       strongholdMarkersDrawnInSquadCam: this._lastStrongholdMarkersDrawnInSquadCam || 0,
@@ -6587,6 +6641,12 @@ export class Renderer3D {
     this._squadObstacleRayHitCount = 0;
     this._squadCamOcclActive = false;
     this._squadCamWallClipFrames = 0;
+    this._ambushHexHash = -1;
+    this._ambushHexEmpty = true;
+    this._ambushHexBuildingsCount = 0;
+    this._ambushHexSegmentsCount = 0;
+    this._lastUnitYellowTintCount = 0;
+    this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
     this._shFlashPulse = 0.0;
     this._shFlashCount = 0;
@@ -6989,16 +7049,16 @@ export class Renderer3D {
         duration: heavy ? 255 : 220
       });
     }
+    // Stage 3.6: Clean impact dust & small sparks offset beside struck squad (ZERO yellow flash ball covering soldiers!)
     this._pushPendingMuzzleBurst({
-      kind: 'impact_sparks',
+      kind: 'cover_spall',
       delayMs: 118,
-      x: tx0,
-      y: ty,
-      z: tz0,
-      scale: heavy ? 1.05 : 0.86,
-      heavy: false,
-      flashRadius: 4.2,
-      flashStrength: 1.15
+      x: tx0 - nx * 0.50,
+      y: ty + 0.08,
+      z: tz0 - nz * 0.50,
+      nx: -nx,
+      nz: -nz,
+      heavy: false
     });
 
     // 2b. Tactical incoming-fire flinch/duck reaction on targeted squad (ZERO yaw/anchor drift!)
@@ -7039,6 +7099,7 @@ export class Renderer3D {
     }
 
     const prevCount = this._lastIncomingFireMeta?.count || 0;
+    this._ambushVfxCount = (this._ambushVfxCount || 0) + 1;
     this._lastIncomingFireMeta = {
       fromX, fromY, toX, toY,
       directLos: true,
@@ -9498,6 +9559,9 @@ export class Renderer3D {
           wy: b.wy,
           wz: b.wz,
           fullHeight: b.fullHeight,
+          variant: b.variant ?? 0,
+          isDamaged: Boolean(b.isDamaged),
+          facadeSpec: b.facadeSpec || null,
           isEnterable: Boolean(b.isEnterable),
           hasDoorway: Boolean(b.hasDoorway),
           hasInteriorPartitions: Boolean(b.hasInteriorPartitions),
@@ -9517,6 +9581,241 @@ export class Renderer3D {
       ...this._buildings,
       ...(Array.isArray(canopyObstacles) ? canopyObstacles : [])
     ];
+    this._ambushHexHash = -1;
+  }
+
+  /**
+   * Stage 3.6 (/demo/ presentation layer ONLY, 0 edits to src/core/, 0 new shaders/samplers, 0 steady-state GC):
+   * Builds and caches translucent tactical red facade honeycomb hex-grid (alpha 0.14..0.22) + thin window corner
+   * L-brackets (alpha 0.42) on every building currently occupied by a live enemy ambush garrison in /demo/.
+   * Automatically clears from neutralized buildings and resets cleanly on match restart!
+   */
+  _ensureAmbushHexBuffer(state, uiState) {
+    const isDemoPolygon = Boolean(state && (state.scenarioId === 'bakhmut_polygon' || state.isPolygonDemo));
+    const activeEnabled = Boolean(
+      isDemoPolygon &&
+      !uiState?.isPanorama &&
+      !uiState?.cinemaDemoActive &&
+      Array.isArray(this._buildings) &&
+      this._buildings.length > 0 &&
+      Array.isArray(state.units)
+    );
+    if (!activeEnabled) {
+      if (!this._ambushHexEmpty || this._ambushHexBuildingsCount !== 0) {
+        this._ambushHexHash = 0;
+        this._ambushHexEmpty = true;
+        this._ambushHexBuildingsCount = 0;
+        this._ambushHexSegmentsCount = 0;
+        this.cache.deleteKey('ov:ambushHex');
+      }
+      return;
+    }
+
+    // Zero-GC integer hash of all currently active enemy-occupied ambush buildings + cutaway state
+    const units = state.units;
+    const uLen = units.length;
+    const bldgs = this._buildings;
+    const bLen = bldgs.length;
+    let sigHash = 17;
+    let activeBldgs = 0;
+    for (let bi = 0; bi < bLen; bi++) {
+      const b = bldgs[bi];
+      if (!b) continue;
+      let hasAliveEnemy = false;
+      for (let ui = 0; ui < uLen; ui++) {
+        const eu = units[ui];
+        if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+          hasAliveEnemy = true;
+          break;
+        }
+      }
+      if (!hasAliveEnemy) continue;
+      const isCutOpen = (b.currentCut || 0) >= 0.45 ? 1 : 0;
+      sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + isCutOpen) | 0;
+      if (!isCutOpen) activeBldgs++;
+    }
+
+    if (
+      sigHash === this._ambushHexHash &&
+      activeBldgs === this._ambushHexBuildingsCount &&
+      (this._ambushHexEmpty || this.cache._map.has('ov:ambushHex'))
+    ) {
+      return;
+    }
+
+    this._ambushHexHash = sigHash;
+    this._ambushHexBuildingsCount = activeBldgs;
+
+    if (activeBldgs === 0) {
+      this._ambushHexEmpty = true;
+      this._ambushHexSegmentsCount = 0;
+      this.cache.deleteKey('ov:ambushHex');
+      return;
+    }
+
+    const mb = new MeshBuilder3D();
+    const grid = state.grid;
+    const W = state.width || 0;
+    const H = state.height || 0;
+    const isSolidNeighbor = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
+      const tt = grid?.[gy]?.[gx]?.type;
+      return tt === 'building' || tt === 'urban_block';
+    };
+
+    const hexCol = [0.92, 0.18, 0.16];
+    const brkCol = [0.98, 0.24, 0.20];
+    let segCount = 0;
+
+    // Flat thin line quad strictly embedded in a vertical facade plane (rightVec = horizontal tangent, up = +Y)
+    const emitFacadeSeg = (p0x, p0y, p0z, p1x, p1y, p1z, rx, rz, halfW, col, a0, a1) => {
+      const dx = p1x - p0x;
+      const dy = p1y - p0y;
+      const dz = p1z - p0z;
+      const du = dx * rx + dz * rz;
+      const dv = dy;
+      const len = Math.hypot(du, dv);
+      if (len < 1e-4) return;
+      const pu = (-dv / len) * halfW;
+      const pv = (du / len) * halfW;
+      const px = rx * pu;
+      const py = pv;
+      const pz = rz * pu;
+      mb.addQuadAlpha(
+        [p0x - px, p0y - py, p0z - pz],
+        [p1x - px, p1y - py, p1z - pz],
+        [p1x + px, p1y + py, p1z + pz],
+        [p0x + px, p0y + py, p0z + pz],
+        col,
+        a0,
+        a1,
+        a1,
+        a0,
+        0
+      );
+      segCount++;
+    };
+
+    // Precomputed unit hex vertices (flat-top honeycomb)
+    const HEX_COS = [1, 0.5, -0.5, -1, -0.5, 0.5];
+    const HEX_SIN = [0, 0.8660254, 0.8660254, 0, -0.8660254, -0.8660254];
+    const HEX_R = 0.205;
+    const HEX_STEP_U = HEX_R * 1.5;
+    const HEX_STEP_V = HEX_R * 1.7320508;
+
+    const faces = [
+      { dx: 0, dz: 1, isZ: true, sign: 1, rx: 1, rz: 0 },
+      { dx: 0, dz: -1, isZ: true, sign: -1, rx: -1, rz: 0 },
+      { dx: 1, dz: 0, isZ: false, sign: 1, rx: 0, rz: -1 },
+      { dx: -1, dz: 0, isZ: false, sign: -1, rx: 0, rz: 1 }
+    ];
+
+    for (let bi = 0; bi < bLen; bi++) {
+      const b = bldgs[bi];
+      if (!b || (b.currentCut || 0) >= 0.45) continue;
+      let hasAliveEnemy = false;
+      for (let ui = 0; ui < uLen; ui++) {
+        const eu = units[ui];
+        if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+          hasAliveEnemy = true;
+          break;
+        }
+      }
+      if (!hasAliveEnemy) continue;
+
+      const fs = b.facadeSpec || { cxOff: 0, czOff: 0, w: 1.60, d: 1.32, h: Math.min(4.2, b.fullHeight || 3.8), yStart: 0.35, winH: 3.1, floors: 3, cols: 4 };
+      const bcx = b.wx + (fs.cxOff || 0);
+      const bcz = b.wz + (fs.czOff || 0);
+      const by0 = b.wy;
+      const faceMaxY = Math.min(fs.h || 3.8, b.currentHeight || b.fullHeight || 3.8) - 0.14;
+      if (faceMaxY <= 0.65) continue;
+      const hexTopY = Math.min(faceMaxY, 3.65);
+
+      for (let fi = 0; fi < faces.length; fi++) {
+        const f = faces[fi];
+        if (isSolidNeighbor(b.gx + f.dx, b.gy + f.dz)) continue;
+
+        const spanW = f.isZ ? fs.w : fs.d;
+        const planeHalf = (f.isZ ? fs.d : fs.w) * 0.5;
+        const hexDist = planeHalf + 0.068;
+        const brkDist = planeHalf + 0.074;
+        const uHalf = spanW * 0.5 - 0.07;
+
+        const toWorld = (u, v, distOut) => (
+          f.isZ
+            ? [bcx + f.rx * u, by0 + v, bcz + f.sign * distOut]
+            : [bcx + f.sign * distOut, by0 + v, bcz + f.rz * u]
+        );
+
+        // 1. Soft red honeycomb hex-grid flush on visible facade (alpha 0.14..0.22, zero neon, zero floating!)
+        const minCol = Math.ceil((-uHalf + HEX_R * 0.92) / HEX_STEP_U);
+        const maxCol = Math.floor((uHalf - HEX_R * 0.92) / HEX_STEP_U);
+        for (let colIdx = minCol; colIdx <= maxCol; colIdx++) {
+          const cu = colIdx * HEX_STEP_U;
+          const vOffset = (colIdx & 1) ? HEX_STEP_V * 0.5 : 0;
+          for (let cv = 0.42 + vOffset; cv <= hexTopY - HEX_R * 0.92; cv += HEX_STEP_V) {
+            const vNorm = clamp((cv - 0.35) / Math.max(0.5, hexTopY - 0.35), 0, 1);
+            const fadeEdge = 1.0 - Math.abs(vNorm * 2 - 1) * 0.28;
+            const hexAlpha = clamp(0.21 * fadeEdge, 0.14, 0.22);
+            for (let ei = 0; ei < 6; ei++) {
+              const ej = (ei + 1) % 6;
+              const u0 = cu + HEX_COS[ei] * HEX_R;
+              const v0 = cv + HEX_SIN[ei] * HEX_R;
+              const u1 = cu + HEX_COS[ej] * HEX_R;
+              const v1 = cv + HEX_SIN[ej] * HEX_R;
+              if (Math.abs(u0) > uHalf || Math.abs(u1) > uHalf || v0 < 0.18 || v1 < 0.18 || v0 > hexTopY || v1 > hexTopY) continue;
+              const w0 = toWorld(u0, v0, hexDist);
+              const w1 = toWorld(u1, v1, hexDist);
+              emitFacadeSeg(w0[0], w0[1], w0[2], w1[0], w1[1], w1[2], f.rx, f.rz, 0.0075, hexCol, hexAlpha, hexAlpha);
+            }
+          }
+        }
+
+        // 2. Thin tactical red window corner L-brackets (alpha 0.42, aligned to exact addWindowRows bays!)
+        const totalFloors = Math.max(1, fs.floors || 3);
+        const visFloors = Math.min(totalFloors, 3);
+        const stepY = (fs.winH || 2.8) / totalFloors;
+        const winCols = f.isZ ? Math.max(2, fs.cols || 4) : Math.max(2, Math.floor((fs.cols || 4) * 0.65));
+        const winSpan = spanW * (f.isZ ? 0.80 : 0.74);
+        const stepU = winSpan / winCols;
+        const winW = stepU * (f.isZ ? 0.58 : 0.54);
+        const winH = stepY * (f.isZ ? 0.50 : 0.48);
+        const armLen = Math.min(0.085, winW * 0.32, winH * 0.32);
+        const brkAlpha = 0.42;
+
+        for (let fl = 0; fl < visFloors; fl++) {
+          const wy = (fs.yStart || 0.34) + stepY * (fl + 0.52);
+          if (wy + winH * 0.52 > faceMaxY || wy - winH * 0.52 < 0.18) continue;
+          for (let wc = 0; wc < winCols; wc++) {
+            const wu = -winSpan * 0.5 + stepU * (wc + 0.5);
+            const hw = winW * 0.5 + 0.016;
+            const hh = winH * 0.5 + 0.016;
+            if (Math.abs(wu) + hw > uHalf + 0.03) continue;
+            for (const su of [-1, 1]) {
+              for (const sv of [-1, 1]) {
+                const cu = wu + su * hw;
+                const cv = wy + sv * hh;
+                const pC = toWorld(cu, cv, brkDist);
+                const pH = toWorld(cu - su * armLen, cv, brkDist);
+                const pV = toWorld(cu, cv - sv * armLen, brkDist);
+                emitFacadeSeg(pC[0], pC[1], pC[2], pH[0], pH[1], pH[2], f.rx, f.rz, 0.009, brkCol, brkAlpha, brkAlpha * 0.85);
+                emitFacadeSeg(pC[0], pC[1], pC[2], pV[0], pV[1], pV[2], f.rx, f.rz, 0.009, brkCol, brkAlpha, brkAlpha * 0.85);
+              }
+            }
+          }
+        }
+      }
+    }
+
+    const built = mb.build();
+    this._ambushHexSegmentsCount = segCount;
+    if (built.length > 0) {
+      this.cache.upload('ov:ambushHex', built);
+      this._ambushHexEmpty = false;
+    } else {
+      this.cache.deleteKey('ov:ambushHex');
+      this._ambushHexEmpty = true;
+    }
   }
 
   /**
@@ -12071,6 +12370,7 @@ export class Renderer3D {
     this._ensureTerrainBuffers(state);
     try {
       this._ensureOverlayBuffer(state, uiState);
+      this._ensureAmbushHexBuffer(state, uiState);
     } catch (ovErr) {
       if (!this._lastOvErrTs || performance.now() - this._lastOvErrTs > 2000) {
         this._lastOvErrTs = performance.now();
@@ -12284,6 +12584,7 @@ export class Renderer3D {
       : null;
     this._losBoostedEnemyCount = 0;
     this._lastSquadFiringYellowTintMax = 0;
+    this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
     this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
     this._infantrySkeletonTelemetry.wallClipCount = 0;
@@ -12981,26 +13282,7 @@ export class Renderer3D {
         turretYaw = lockedYaw - baseYaw;
         marchTurretSweep = 0;
       } else {
-        if (
-          !stagedPose &&
-          !u.entrenched &&
-          (u.ap || 0) > 0 &&
-          !uiState.heldUnitIds?.has?.(u.uid) &&
-          !uiState.pointerOverAbilityBar &&
-          sel &&
-          sel.uid === u.uid &&
-          state.hoverTile &&
-          (uiState.hoveredEnemy || state.activeActionMode === 'fire_mode' || state.activeActionMode === 'fpv_launch')
-        ) {
-          const aimWorld = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
-          const prevAim = this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : baseYaw;
-          let aimDiff = aimWorld - prevAim;
-          while (aimDiff > Math.PI) aimDiff -= Math.PI * 2;
-          while (aimDiff < -Math.PI) aimDiff += Math.PI * 2;
-          const maxStep = Math.max(0.08, (dtMs / 1000) * 14.5);
-          const nextAim = Math.abs(aimDiff) <= maxStep ? aimWorld : (prevAim + Math.sign(aimDiff) * maxStep);
-          this._unitAimYaw.set(u.uid, nextAim);
-        }
+        // Stage 3.6: Disable passive mouse-hover turret slew — 3D unit models rotate strictly on real actions!
         if (!stagedPose && this._unitAimYaw.has(u.uid)) {
           turretYaw = this._unitAimYaw.get(u.uid) - baseYaw;
         }
@@ -13313,17 +13595,9 @@ export class Renderer3D {
       let yawLockedIdle = false;
       const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
       if (isFootSquad && !stagedPose && !panPose) {
-        const isHoverTargeting = Boolean(
-          !march &&
-          !u.entrenched &&
-          (u.ap || 0) > 0 &&
-          !uiState.heldUnitIds?.has?.(u.uid) &&
-          !uiState.pointerOverAbilityBar &&
-          sel &&
-          sel.uid === u.uid &&
-          state.hoverTile &&
-          (state.hoverTile.x !== u.x || state.hoverTile.y !== u.y)
-        );
+        // Stage 3.6: Complete soldier model staticity — NEVER rotate 3D soldiers toward mouse cursor in ANY mode!
+        // Soldiers rotate strictly on real actions: movement, firing/grenade/RPG/knife, or Defend (F)!
+        const isHoverTargeting = false;
         const isActivelyEngaging = Boolean(
           this._unitAimLock.has(u.uid) ||
           (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge'))
@@ -13631,34 +13905,26 @@ export class Renderer3D {
             : isRoofGarrisonFoot
               ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
               : this._defaultUnitTint;
-        // In SquadCam, apply crisp neutral-silver Division impact glint specifically on the struck soldier (0 yellow bias!)
-        const allowYellowHitFlash = !isSquadCamCutActive;
-        const isStruckSoldierNode = Boolean(
-          hitFb &&
-          def?.chassis === 'foot' &&
-          node.soldierIdx >= 0 &&
-          node.soldierIdx === hitFb.struckIdx
-        );
-        const sqHitGlint = isStruckSoldierNode ? (hitFlashK * 0.44) : (hitFlashK * 0.10);
+        // Stage 3.6: ZERO yellow tint / color override on 3D soldier models during ambush hits, suppression or firing!
+        // Infantry ALWAYS preserve their natural tactical camouflage colors; ambush feedback uses clean VFX instead.
+        const isFootChassisNode = def?.chassis === 'foot';
         let unitTint = baseTint;
-        if (hitFlashK > 0.01) {
+        if (!isFootChassisNode && hitFlashK > 0.01) {
           const slot = this._hitTintPool[this._hitTintCursor & 31];
           this._hitTintCursor = (this._hitTintCursor + 1) & 31;
-          if (allowYellowHitFlash) {
-            slot[0] = baseTint[0] + hitFlashK * 0.68;
-            slot[1] = baseTint[1] + hitFlashK * 0.48;
-            slot[2] = baseTint[2] + hitFlashK * 0.28;
-          } else {
-            slot[0] = baseTint[0] + sqHitGlint;
-            slot[1] = baseTint[1] + sqHitGlint;
-            slot[2] = baseTint[2] + sqHitGlint * 1.06;
-          }
+          const vehGlint = hitFlashK * 0.18;
+          slot[0] = baseTint[0] + vehGlint;
+          slot[1] = baseTint[1] + vehGlint;
+          slot[2] = baseTint[2] + vehGlint * 1.05;
           unitTint = slot;
         }
+        const yellowBiasNow = Math.max(0, Math.min(unitTint[0] - unitTint[2], unitTint[1] - unitTint[2]));
+        if (isFootChassisNode && yellowBiasNow > 0.04) {
+          this._lastUnitYellowTintCount = (this._lastUnitYellowTintCount || 0) + 1;
+        }
         if (isSquadCamCutActive && u.team === 'player') {
-          const yellowBias = Math.max(0, unitTint[0] - unitTint[2]);
-          if (yellowBias > this._lastSquadFiringYellowTintMax) {
-            this._lastSquadFiringYellowTintMax = yellowBias;
+          if (yellowBiasNow > this._lastSquadFiringYellowTintMax) {
+            this._lastSquadFiringYellowTintMax = yellowBiasNow;
           }
         }
         const baseEmissive = charred
@@ -13666,10 +13932,8 @@ export class Renderer3D {
           : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
             : (isRoofGarrisonFoot ? 0.16 : 0.0);
-        const unitEmissive = hitFlashK > 0.01
-          ? (allowYellowHitFlash
-              ? Math.min(1.0, baseEmissive + hitFlashK * 0.92)
-              : Math.min(0.42, baseEmissive + hitFlashK * (isStruckSoldierNode ? 0.34 : 0.08)))
+        const unitEmissive = (!isFootChassisNode && hitFlashK > 0.01)
+          ? Math.min(0.24, baseEmissive + hitFlashK * 0.18)
           : baseEmissive;
         // Stage 1: Blue tactical silhouette second pass strictly for player infantry soldier meshes (only 4 player squads, never ground gear/vehicles/enemies).
         // Per-pixel hardware depthFunc(GREATER) reveals ONLY pixels genuinely occluded behind walls/buildings/columns!
@@ -14870,6 +15134,20 @@ export class Renderer3D {
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(Ov, ovGround);
       gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+    }
+
+    // Stage 3.6: Persistent translucent red facade hex-grid & window corner brackets on live ambush buildings in /demo/ (0 new shaders/samplers, 0 GC!)
+    const ovAmbushHex = this.cache._map.get('ov:ambushHex');
+    if (ovAmbushHex && ovAmbushHex.count > 0 && !hideOverlay) {
+      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.2, -1.6);
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      gl.uniform1f(Ov.u.uAlpha, 1.0);
+      this._bindPbrAttribs(Ov, ovAmbushHex);
+      gl.drawArrays(gl.TRIANGLES, 0, ovAmbushHex.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 

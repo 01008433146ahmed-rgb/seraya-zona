@@ -1343,38 +1343,28 @@ export class GameLoop {
     u.ap = 0;
     const r3dDef = this.renderer?.renderer3d;
     if (r3dDef) {
-      const fogP = s.fog?.player;
-      const visibleEnemies = getAliveUnits(s, 'enemy').filter(
-        (e) => e && e.alive && e.embarkedInId == null && (e.spotted || (fogP?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
-      );
+      // Stage 3.6: Orient Defend (F) STRICTLY along current SquadCam gaze direction (CARDINAL_YAWS[cardinalIdx & 3])!
+      // Note: src/core/ `u.entrenched` is omnidirectional without a facing argument (src/core/ untouched);
+      // visual squad orientation, sandbag parapet & UI defend-facing vector sync strictly to camera gaze.
+      const CARDINAL_YAWS_DEF = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
       let defendYaw = r3dDef._unitFacingYaw?.has?.(u.uid) ? r3dDef._unitFacingYaw.get(u.uid) : (Math.PI * 0.5);
-      const uTileDef = getTile(s, u.x, u.y);
-      const isInBldgDef = Boolean(uTileDef && (uTileDef.type === 'building' || uTileDef.type === 'urban_block'));
-      if (visibleEnemies.length > 0) {
-        let nearestEnemy = visibleEnemies[0];
-        let bestDist = Math.hypot(nearestEnemy.x - u.x, nearestEnemy.y - u.y);
-        for (let ei = 1; ei < visibleEnemies.length; ei++) {
-          const cand = visibleEnemies[ei];
-          const d = Math.hypot(cand.x - u.x, cand.y - u.y);
-          if (d < bestDist) {
-            bestDist = d;
-            nearestEnemy = cand;
-          }
-        }
-        if (bestDist > 0.001) {
-          defendYaw = Math.atan2(-(nearestEnemy.y - u.y), nearestEnemy.x - u.x);
-        }
+      if (this.isSquadCamActive() && r3dDef._squadCam && r3dDef._squadCam.phase !== 'exiting') {
+        const scDef = r3dDef._squadCam;
+        const cIdx = Number.isInteger(scDef.cardinalIdx)
+          ? ((scDef.cardinalIdx % 4) + 4) % 4
+          : (((Math.round((Number(scDef.curForwardYaw) || (Math.PI * 0.5)) / (Math.PI * 0.5)) % 4) + 4) % 4);
+        defendYaw = CARDINAL_YAWS_DEF[cIdx];
+      } else if (r3dDef.camera && Number.isFinite(r3dDef.camera.yaw)) {
+        // Overview mode: align facing with camera forward horizontal vector (-sin(camYaw), -cos(camYaw))
+        const cy = r3dDef.camera.yaw;
+        defendYaw = Math.atan2(Math.cos(cy), -Math.sin(cy));
       }
-      if (isInBldgDef || r3dDef._isSquadCamYawFacingDeadWall?.(s, u, defendYaw)) {
-        const smartOut = r3dDef._computeSmartSquadCameraYaw?.(s, u, { ignoreCurrentFacing: true });
-        if (smartOut && Number.isFinite(smartOut.yaw)) {
-          defendYaw = smartOut.yaw;
-        }
-      }
-      if (!inSquadCamForUnit || isInBldgDef) {
-        r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
-      }
-      r3dDef.setSquadVisualFacing?.(u.uid, defendYaw);
+      r3dDef._unitFacingYaw?.set?.(u.uid, defendYaw);
+      r3dDef._unitPostMoveYawLock?.set?.(u.uid, defendYaw);
+      r3dDef.setSquadVisualFacing?.(u.uid, defendYaw, true);
+      r3dDef._lastDefendFacingYaw = defendYaw;
+      this.uiState.lastDefendFacingYaw = defendYaw;
+      this.uiState.lastDefendUnitId = u.uid;
       r3dDef._unitAimYaw?.delete?.(u.uid);
       r3dDef._overlaySig = '';
       // Grounded 460ms defensive crouch-in animation (fromX=null -> ZERO SquadCam anchor drift or angle jerk!)
@@ -5023,12 +5013,15 @@ export class GameLoop {
    */
   _triggerSquadCamIncomingFireFeedback(attacker, target, fromX, fromY, toX, toY, opts = {}) {
     const s = this.state;
-    if (!s || !this.isSquadCamActive()) return { ok: false, reason: 'not_squadcam' };
+    if (!s) return { ok: false, reason: 'no_state' };
     if (!target || target.team !== 'player') return { ok: false, reason: 'not_player_target' };
     if (attacker && attacker.team === 'player') return { ok: false, reason: 'friendly_attacker' };
-    const camUid = this.renderer?.getSquadCamTelemetry?.()?.unitId;
-    if (camUid != null && camUid !== target.uid && s.selectedUnitId !== target.uid) {
-      return { ok: false, reason: 'different_squad' };
+    const inSqCamNow = this.isSquadCamActive();
+    if (inSqCamNow) {
+      const camUid = this.renderer?.getSquadCamTelemetry?.()?.unitId;
+      if (camUid != null && camUid !== target.uid && s.selectedUnitId !== target.uid) {
+        return { ok: false, reason: 'different_squad' };
+      }
     }
     const fx = Number.isFinite(fromX) ? fromX : attacker?.x;
     const fy = Number.isFinite(fromY) ? fromY : attacker?.y;
@@ -5049,9 +5042,11 @@ export class GameLoop {
     });
     if (fxRes?.ok) {
       this._lastSquadIncomingFireMs = performance.now();
-      this.ui?.triggerSquadCamHitVignette?.(260);
-      this.renderer?.spawnSquadCallout?.(tx, ty, t(s.lang || 'ru', 'callout.take_cover'), 'warn', 1450);
-      this._syncCanyonAtmosphereAudio(false);
+      if (inSqCamNow) {
+        this.ui?.triggerSquadCamHitVignette?.(260);
+        this.renderer?.spawnSquadCallout?.(tx, ty, t(s.lang || 'ru', 'callout.take_cover'), 'warn', 1450);
+        this._syncCanyonAtmosphereAudio(false);
+      }
     }
     return { ok: Boolean(fxRes?.ok), directLos: true, fxRes };
   }
