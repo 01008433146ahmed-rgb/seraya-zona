@@ -204,6 +204,9 @@ export class Renderer3D {
     this._unitAimYaw = new Map(); // uid -> smoothed turret world yaw
     this._unitSquadBodyYaw = new Map(); // uid -> smoothed visual full-squad body yaw (decoupled from SquadCam anchor!)
     this._unitSquadTargetYaw = new Map(); // uid -> target visual full-squad body yaw (smooth non-teleporting turns!)
+    this._unitPostMoveYawLock = new Map(); // uid -> hard-locked tactical cover/threat yaw after completing a move
+    this._unitSettledBodyYaw = new Map(); // uid -> last settled frame yaw for zero-fidget telemetry
+    this._lastSilhouettePassMeta = { draws: 0, squadCam: false, depthFuncRestored: 'LESS', depthMaskRestored: true, glError: 0 };
     this._unitLastMoveYaw = new Map(); // uid -> last march travel direction yaw (for smart SquadCam orientation!)
     this._unitEntrenchBlend = new Map(); // uid -> smooth 0..1 persistent defensive crouch blend
     this._edgeThreats = { active: false, left: 0, right: 0, bottom: 0, count: 0, leftCount: 0, rightCount: 0, bottomCount: 0 };
@@ -1080,6 +1083,8 @@ export class Renderer3D {
     this._unitAimYaw.clear();
     this._unitSquadBodyYaw?.clear?.();
     this._unitSquadTargetYaw?.clear?.();
+    this._unitPostMoveYawLock?.clear?.();
+    this._unitSettledBodyYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
     this._resetEdgeThreats();
@@ -2471,6 +2476,89 @@ export class Renderer3D {
       if (isWallTile(u.x + dx, u.y) || isWallTile(u.x, u.y + dy) || isWallTile(u.x + dx, u.y + dy)) return true;
     }
     return isWallTile(u.x + dx, u.y + dy);
+  }
+
+  _computePostMoveTacticalYaw(state, u) {
+    // 1. Check adjacent cover walls/barricades/buildings around (u.x, u.y) for an outward cover normal
+    //    facing away from cover toward the open street / nearest threat sector.
+    const isCoverWall = (gx, gy) => {
+      if (!state || gx < 0 || gx >= state.width || gy < 0 || gy >= state.height) return false;
+      const t = state.grid?.[gy]?.[gx];
+      if (!t) return false;
+      return (
+        t.type === 'building' ||
+        t.type === 'urban_block' ||
+        t.type === 'bunker' ||
+        t.type === 'ruins' ||
+        t.type === 'barricade' ||
+        Boolean(t.hasBarricade)
+      );
+    };
+    const isHardBlock = (gx, gy) => {
+      if (!state || gx < 0 || gx >= state.width || gy < 0 || gy >= state.height) return true;
+      const t = state.grid?.[gy]?.[gx];
+      return Boolean(t && (t.type === 'building' || t.type === 'urban_block'));
+    };
+
+    // Nearest enemy threat sector bearing (visible or known alive enemy)
+    const oppTeam = u?.team === 'player' ? 'enemy' : 'player';
+    let threatYaw = null;
+    let bestThreatDistSq = Infinity;
+    const allUnits = Array.isArray(state?.units) ? state.units : [];
+    for (let i = 0; i < allUnits.length; i++) {
+      const eu = allUnits[i];
+      if (!eu || !eu.alive || eu.team !== oppTeam || eu.embarkedInId != null) continue;
+      const dx = eu.x - u.x;
+      const dy = eu.y - u.y;
+      const dSq = dx * dx + dy * dy;
+      if (dSq < 0.01) continue;
+      const direct = hasLos(state, u.x, u.y, eu.x, eu.y);
+      const effDistSq = direct ? dSq * 0.45 : dSq;
+      if (effDistSq < bestThreatDistSq) {
+        bestThreatDistSq = effDistSq;
+        threatYaw = Math.atan2(-dy, dx);
+      }
+    }
+
+    // Collect outward normals from adjacent cover tiles pointing into non-building tiles
+    const dirs = [
+      [1, 0],
+      [-1, 0],
+      [0, 1],
+      [0, -1]
+    ];
+    let bestCoverNormalYaw = null;
+    let bestCoverScore = -Infinity;
+    for (let di = 0; di < dirs.length; di++) {
+      const cx = u.x + dirs[di][0];
+      const cy = u.y + dirs[di][1];
+      if (!isCoverWall(cx, cy)) continue;
+      // Outward normal points away from cover wall (-dx, -dy)
+      const ox = -dirs[di][0];
+      const oy = -dirs[di][1];
+      if (isHardBlock(u.x + ox, u.y + oy)) continue;
+      const nYaw = Math.atan2(-oy, ox);
+      let score = 1.0;
+      if (Number.isFinite(threatYaw)) {
+        let diff = nYaw - threatYaw;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        score += Math.cos(diff) * 1.4;
+      }
+      if (score > bestCoverScore) {
+        bestCoverScore = score;
+        bestCoverNormalYaw = nYaw;
+      }
+    }
+    if (Number.isFinite(bestCoverNormalYaw)) return bestCoverNormalYaw;
+    if (Number.isFinite(threatYaw)) {
+      const smart = this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true });
+      if (smart && Number.isFinite(smart.yaw) && !smart.facingDeadWall) return smart.yaw;
+      return threatYaw;
+    }
+    const smartFallback = this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true });
+    if (smartFallback && Number.isFinite(smartFallback.yaw)) return smartFallback.yaw;
+    return this._unitLastMoveYaw?.get?.(u.uid) ?? this._unitFacingYaw?.get?.(u.uid) ?? (Math.PI * 0.5);
   }
 
   _computeSmartSquadCameraYaw(state, u, opts = null) {
@@ -6044,6 +6132,8 @@ export class Renderer3D {
     this._unitAimYaw.clear();
     this._unitSquadBodyYaw?.clear?.();
     this._unitSquadTargetYaw?.clear?.();
+    this._unitPostMoveYawLock?.clear?.();
+    this._unitSettledBodyYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
     this._resetEdgeThreats();
@@ -6779,6 +6869,9 @@ export class Renderer3D {
   setSquadVisualFacing(uid, targetYaw, immediate = false) {
     if (uid == null || !Number.isFinite(targetYaw)) return;
     this._unitSquadTargetYaw.set(uid, targetYaw);
+    if (this._unitPostMoveYawLock?.has(uid)) {
+      this._unitPostMoveYawLock.set(uid, targetYaw);
+    }
     if (immediate || !this._unitSquadBodyYaw.has(uid)) {
       this._unitSquadBodyYaw.set(uid, targetYaw);
     }
@@ -11679,6 +11772,17 @@ export class Renderer3D {
           }
           if (fullU >= 1.0) {
             this._unitMarches.delete(u.uid);
+            marchYaw = null;
+            if (march.chassis === 'foot') {
+              const lockedYaw = this._computePostMoveTacticalYaw(state, u);
+              if (Number.isFinite(lockedYaw)) {
+                this._unitFacingYaw.set(u.uid, lockedYaw);
+                this._unitSquadTargetYaw.set(u.uid, lockedYaw);
+                this._unitSquadBodyYaw.set(u.uid, lockedYaw);
+                this._unitPostMoveYawLock.set(u.uid, lockedYaw);
+                this._unitSettledBodyYaw.set(u.uid, lockedYaw);
+              }
+            }
           }
         } else if (march.storyPlan && march.storyPlan.valid) {
           // ── Block 1: Cover-Hugging Spline + Bounding Overwatch + Breach / Corner-Pieing ──
@@ -11861,16 +11965,21 @@ export class Renderer3D {
               const postYaw = march.postArrivalYaw;
               const enteredBldgNow = Boolean(march.enteringBuilding);
               this._unitMarches.delete(u.uid);
+              marchYaw = null;
               this.triggerUnitActionAnim(u.uid, 'settle', null, null, null, null, 260, { activeIdx: -1 });
-              if (Number.isFinite(postYaw)) {
-                this._startHullSlewTo(u.uid, postYaw, 310);
-              } else if (enteredBldgNow) {
-                const smartOut = this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true });
-                if (smartOut && Number.isFinite(smartOut.yaw)) {
-                  this._unitFacingYaw.set(u.uid, smartOut.yaw);
-                  this.setSquadVisualFacing(u.uid, smartOut.yaw);
-                  this._startHullSlewTo(u.uid, smartOut.yaw, 380);
-                }
+              // Hard-lock post-move tactical facing (nearest cover outward normal or nearest threat sector)
+              const lockedYaw = Number.isFinite(postYaw)
+                ? postYaw
+                : (enteredBldgNow
+                    ? (this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true })?.yaw ?? this._computePostMoveTacticalYaw(state, u))
+                    : this._computePostMoveTacticalYaw(state, u));
+              if (Number.isFinite(lockedYaw)) {
+                this._unitFacingYaw.set(u.uid, lockedYaw);
+                this._unitSquadTargetYaw.set(u.uid, lockedYaw);
+                this._unitSquadBodyYaw.set(u.uid, lockedYaw);
+                this._unitPostMoveYawLock.set(u.uid, lockedYaw);
+                this._unitSettledBodyYaw.set(u.uid, lockedYaw);
+                this._unitHullSlew.delete(u.uid);
               }
             }
           } else {
@@ -11980,9 +12089,19 @@ export class Renderer3D {
           }
           if (march.segIdx >= march.path.length - 2 && march.segT >= 1.0) {
             const postYaw = march.postArrivalYaw;
-            this._unitFacingYaw.set(u.uid, targetYaw);
             this._unitMarches.delete(u.uid);
-            if (Number.isFinite(postYaw)) {
+            marchYaw = null;
+            const lockedYaw = Number.isFinite(postYaw)
+              ? postYaw
+              : (march.chassis === 'foot' ? this._computePostMoveTacticalYaw(state, u) : targetYaw);
+            this._unitFacingYaw.set(u.uid, lockedYaw);
+            if (march.chassis === 'foot' && Number.isFinite(lockedYaw)) {
+              this._unitSquadTargetYaw.set(u.uid, lockedYaw);
+              this._unitSquadBodyYaw.set(u.uid, lockedYaw);
+              this._unitPostMoveYawLock.set(u.uid, lockedYaw);
+              this._unitSettledBodyYaw.set(u.uid, lockedYaw);
+              this._unitHullSlew.delete(u.uid);
+            } else if (Number.isFinite(postYaw)) {
               this._startHullSlewTo(u.uid, postYaw, 310);
             }
           } else {
@@ -12554,6 +12673,7 @@ export class Renderer3D {
 
       let squadAimDelta = 0;
       let squadAimAlign = 0;
+      let yawLockedIdle = false;
       const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
       if (isFootSquad && !stagedPose && !panPose) {
         const isHoverTargeting = Boolean(
@@ -12569,10 +12689,14 @@ export class Renderer3D {
           this._unitAimLock.has(u.uid) ||
           (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge'))
         );
-        let desiredBodyYaw = this._unitSquadTargetYaw.has(u.uid)
-          ? this._unitSquadTargetYaw.get(u.uid)
-          : cleanBaseYaw;
-        if (marchYaw !== null) {
+        const IDLE_YAW_DEADZONE = 0.08; // ~4.6 deg deadzone in idle stance — prevents jitter/spinning after move
+        let desiredBodyYaw = this._unitPostMoveYawLock.has(u.uid)
+          ? this._unitPostMoveYawLock.get(u.uid)
+          : (this._unitSquadTargetYaw.has(u.uid)
+              ? this._unitSquadTargetYaw.get(u.uid)
+              : cleanBaseYaw);
+        if (marchYaw !== null && this._unitMarches.has(u.uid)) {
+          this._unitPostMoveYawLock.delete(u.uid);
           desiredBodyYaw = marchYaw;
           this._unitSquadTargetYaw.set(u.uid, marchYaw);
           squadAimAlign = 0.98;
@@ -12581,26 +12705,38 @@ export class Renderer3D {
             ? this._unitAimLock.get(u.uid)
             : (this._unitAimYaw.has(u.uid) ? this._unitAimYaw.get(u.uid) : desiredBodyYaw);
           this._unitSquadTargetYaw.set(u.uid, desiredBodyYaw);
+          this._unitPostMoveYawLock.set(u.uid, desiredBodyYaw);
           squadAimAlign = 1.0;
         } else if (isHoverTargeting) {
           desiredBodyYaw = Math.atan2(-(state.hoverTile.y - u.y), state.hoverTile.x - u.x);
           squadAimAlign = 0.98;
         } else if (u.entrenched || (soldierAction && soldierAction.kind === 'defend')) {
-          desiredBodyYaw = this._unitSquadTargetYaw.has(u.uid)
-            ? this._unitSquadTargetYaw.get(u.uid)
-            : (this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw);
+          desiredBodyYaw = this._unitPostMoveYawLock.has(u.uid)
+            ? this._unitPostMoveYawLock.get(u.uid)
+            : (this._unitSquadTargetYaw.has(u.uid)
+                ? this._unitSquadTargetYaw.get(u.uid)
+                : (this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : cleanBaseYaw));
           squadAimAlign = 1.0;
+          yawLockedIdle = true;
         } else {
-          // Keep 100% of soldiers synchronously aligned to the squad's actual heading even when not hovering!
-          squadAimAlign = 0.92;
+          // Idle stance: lock squad solidly along post-move cover/threat heading with angular deadzone
+          squadAimAlign = 1.0;
+          yawLockedIdle = u.team === 'player';
         }
         const prevBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : desiredBodyYaw;
         let bDiff = desiredBodyYaw - prevBodyYaw;
         while (bDiff > Math.PI) bDiff -= Math.PI * 2;
         while (bDiff < -Math.PI) bDiff += Math.PI * 2;
-        const maxTurnStep = Math.max(0.06, frameDtSec * 10.2);
-        const nextBodyYaw = Math.abs(bDiff) <= maxTurnStep ? desiredBodyYaw : (prevBodyYaw + Math.sign(bDiff) * maxTurnStep);
+        let nextBodyYaw;
+        if (yawLockedIdle && Math.abs(bDiff) <= IDLE_YAW_DEADZONE) {
+          // Angular deadzone: hold exact settled yaw with zero micro-oscillation between frames
+          nextBodyYaw = prevBodyYaw;
+        } else {
+          const maxTurnStep = Math.max(0.06, frameDtSec * 10.2);
+          nextBodyYaw = Math.abs(bDiff) <= maxTurnStep ? desiredBodyYaw : (prevBodyYaw + Math.sign(bDiff) * maxTurnStep);
+        }
         this._unitSquadBodyYaw.set(u.uid, nextBodyYaw);
+        this._unitSettledBodyYaw.set(u.uid, nextBodyYaw);
         squadAimDelta = nextBodyYaw - baseYaw;
         while (squadAimDelta > Math.PI) squadAimDelta -= Math.PI * 2;
         while (squadAimDelta < -Math.PI) squadAimDelta += Math.PI * 2;
@@ -12739,6 +12875,7 @@ export class Renderer3D {
         entrenchBlend,
         squadAimDelta,
         squadAimAlign,
+        yawLockedIdle,
         soldierDiagOut: isActiveSquadCamUnit ? this._squadSoldierDiag : (trackEnemyIdleDiag ? this._enemyIdleDiag : null),
         rootBaseYaw: baseYaw,
         rootScaleY: stanceScaleY,
@@ -12895,17 +13032,18 @@ export class Renderer3D {
               ? Math.min(1.0, baseEmissive + hitFlashK * 0.92)
               : Math.min(0.42, baseEmissive + hitFlashK * (isStruckSoldierNode ? 0.34 : 0.08)))
           : baseEmissive;
-        const isOccludedFriendly = Boolean(
+        // Stage 1: Blue tactical silhouette second pass strictly for player infantry soldier meshes (only 4 player squads, never ground gear/vehicles/enemies).
+        // Per-pixel hardware depthFunc(GREATER) reveals ONLY pixels genuinely occluded behind walls/buildings/columns!
+        const isAlliedInfantrySilhouetteNode = Boolean(
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
           u.team === 'player' &&
+          def?.chassis === 'foot' &&
           !def?.staticObj &&
-          def?.chassis !== 'air_low' &&
-          def?.chassis !== 'air_high' &&
-          !isBldgTile &&
-          this.isUnitOccludedByBuilding(state, march ? (wx / TILE_WORLD_SIZE - 0.5) : u.x, march ? (wz / TILE_WORLD_SIZE - 0.5) : u.y)
+          node.sectorIdx < 0 &&
+          node.name !== 'hull'
         );
-        // Through-wall enemy ghost bleed-through disabled: units behind building walls stay strictly depth-occluded (LEQUAL)!
+        // Through-wall enemy ghost bleed-through disabled: enemies behind walls stay strictly occluded!
         const isSpottedEnemyForSilhouette = false;
         const isHoveredSpottedEnemy = false;
         unitDrawCalls.push({
@@ -12915,8 +13053,8 @@ export class Renderer3D {
           tint: unitTint,
           alpha: unitSatAlpha,
           emissive: unitEmissive,
-          occludedAlly: isOccludedFriendly,
-          occludedSelected: Boolean(isOccludedFriendly && state.selectedUnitId === u.uid),
+          occludedAlly: isAlliedInfantrySilhouetteNode,
+          occludedSelected: Boolean(isAlliedInfantrySilhouetteNode && state.selectedUnitId === u.uid),
           occludedEnemy: isSpottedEnemyForSilhouette,
           occludedEnemyTargeted: isHoveredSpottedEnemy
         });
@@ -13756,6 +13894,66 @@ export class Renderer3D {
       gl.uniform1f(P.u.uEmissive, 0.0);
     }
 
+    // 5c-pre. Stage 1 Tactical Blue Silhouette Pass for Player Infantry Occluded Behind Walls/Buildings/Columns
+    // Runs AFTER terrain/buildings/walls/columns and BEFORE opaque units so open-street soldiers NEVER self-occlude blue!
+    // Reuses existing PBR shader `P` (0 new shader programs, 0 new samplers, 0 GC):
+    // gl.depthFunc(gl.GREATER) + gl.depthMask(false) paints flat translucent tactical blue strictly where a wall/column blocks the soldier,
+    // then immediately restores gl.depthFunc(gl.LESS) and gl.depthMask(true) before drawing visible opaque units.
+    let occludedAllyXrayDraws = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
+      let anyOccludedAlly = false;
+      for (let i = 0; i < unitDrawCalls.length; i++) {
+        if (unitDrawCalls[i].occludedAlly) {
+          anyOccludedAlly = true;
+          break;
+        }
+      }
+      if (anyOccludedAlly) {
+        gl.enable(gl.DEPTH_TEST);
+        gl.depthFunc(gl.GREATER);
+        gl.depthMask(false);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        gl.uniform1f(P.u.uMatHint, 1.0);
+        gl.uniform1f(P.u.uHasTextures, 0.0);
+        gl.uniform1f(P.u.uUseShadow, 0.0);
+        gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
+        gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
+        gl.uniform1f(P.u.uEmissive, 1.0);
+        for (let i = 0; i < unitDrawCalls.length; i++) {
+          const dc = unitDrawCalls[i];
+          if (!dc.occludedAlly) continue;
+          mat4Mul(this.camera.vpMat, dc.model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          if (dc.occludedSelected) {
+            gl.uniform3f(P.u.uTint, 0.24, 0.64, 1.0);
+            gl.uniform1f(P.u.uAlpha, 0.48);
+          } else {
+            gl.uniform3f(P.u.uTint, 0.18, 0.54, 0.98);
+            gl.uniform1f(P.u.uAlpha, 0.40);
+          }
+          this._bindPbrAttribs(P, dc.buf);
+          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+          occludedAllyXrayDraws++;
+        }
+        gl.uniform1f(P.u.uAlpha, 1.0);
+        gl.uniform1f(P.u.uEmissive, 0.0);
+        gl.uniform1f(P.u.uHasTextures, hasTex ? 1.0 : 0.0);
+        gl.uniform1f(P.u.uUseShadow, useShadow ? 1.0 : 0.0);
+        gl.depthFunc(gl.LESS);
+        gl.depthMask(true);
+        gl.disable(gl.BLEND);
+      }
+    }
+    this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
+    this._lastSilhouettePassMeta.draws = occludedAllyXrayDraws;
+    this._lastSilhouettePassMeta.squadCam = Boolean(squadStep.active && !squadStep.exiting);
+    this._lastSilhouettePassMeta.depthFuncRestored = 'LESS';
+    this._lastSilhouettePassMeta.depthMaskRestored = true;
+
     // 5c. Draw All Articulated 3D Units (swap UNIT 1/2 -> Rolled Armor Steel + Weld Seams + Lower Hull Mud!)
     if (hasTex && this.textures.armorTex && this.textures.armorNorm) {
       gl.activeTexture(gl.TEXTURE1);
@@ -13790,55 +13988,6 @@ export class Renderer3D {
         gl.disable(gl.BLEND);
       }
     }
-
-    // 5c-bis. RC4.12 X-Ray Silhouette Pass for Friendly Ground Units Occluded Behind 3D Buildings
-    // Disabled strictly inside SquadCam so curbs/parapets NEVER paint glowing yellow X-ray over soldiers' legs/pants!
-    let occludedAllyXrayDraws = 0;
-    const suppressSquadCamXray = Boolean(squadStep.active && !squadStep.exiting);
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && !suppressSquadCamXray) {
-      let anyOccludedAlly = false;
-      for (let i = 0; i < unitDrawCalls.length; i++) {
-        if (unitDrawCalls[i].occludedAlly) {
-          anyOccludedAlly = true;
-          break;
-        }
-      }
-      if (anyOccludedAlly) {
-        gl.enable(gl.DEPTH_TEST);
-        gl.depthFunc(gl.GREATER);
-        gl.depthMask(false);
-        gl.enable(gl.BLEND);
-        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-        gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
-        gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
-        for (let i = 0; i < unitDrawCalls.length; i++) {
-          const dc = unitDrawCalls[i];
-          if (!dc.occludedAlly) continue;
-          mat4Mul(this.camera.vpMat, dc.model, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          if (dc.occludedSelected) {
-            gl.uniform3f(P.u.uTint, 1.0, 0.86, 0.26);
-            gl.uniform1f(P.u.uAlpha, 0.62);
-          } else {
-            gl.uniform3f(P.u.uTint, 0.30, 0.88, 1.0);
-            gl.uniform1f(P.u.uAlpha, 0.52);
-          }
-          gl.uniform1f(P.u.uEmissive, 0.92);
-          this._bindPbrAttribs(P, dc.buf);
-          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
-          occludedAllyXrayDraws++;
-        }
-        gl.uniform1f(P.u.uAlpha, 1.0);
-        gl.uniform1f(P.u.uEmissive, 0.0);
-        gl.depthFunc(gl.LEQUAL);
-        gl.depthMask(true);
-        gl.disable(gl.BLEND);
-      }
-    }
-    this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
 
     // 5c-ter. Disabled through-wall gl.GREATER ghost silhouette pass: vehicles, artillery & fortifications behind walls stay strictly occluded!
     const occludedEnemySilhouetteDraws = 0;

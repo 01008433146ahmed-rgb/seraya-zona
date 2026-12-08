@@ -89,7 +89,7 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    const zoneIds = ['hud6a-tl', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br'];
+    const zoneIds = ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br'];
     const rects = {};
     const overflows = [];
     const overlaps = [];
@@ -154,12 +154,14 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    // Check top-left format, frameless F/Tab placement left of Rifle on same bottom line, and 4 squad + 3 weapon counts
-    const tlText = (document.getElementById('hud6a-tl')?.textContent || '').replace(/\s+/g, ' ').trim();
-    if (rawKeyRe.test(tlText)) rawI18nKeys.push(`hud6a-tl:${tlText}`);
-    const tlFormatOk = expectedLang === 'en'
-      ? /^\d{2}\s+TURN\s*\|\s*TARGETS:\s*\d+$/.test(tlText)
-      : /^\d{2}\s+ХОД\s*\|\s*ЦЕЛЕЙ:\s*\d+$/.test(tlText);
+    // Check unified top-center format (and no duplicate top-left counter), frameless F/Tab placement left of Rifle on same bottom line, and 4 squad + 3 weapon counts
+    const noDuplicateTl = !document.getElementById('hud6a-tl');
+    const tcEl = document.getElementById('hud6a-tc');
+    const tlText = (tcEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    if (rawKeyRe.test(tlText)) rawI18nKeys.push(`hud6a-tc:${tlText}`);
+    const tlFormatOk = noDuplicateTl && (expectedLang === 'en'
+      ? /^\d+\s*\|\s*\d{2}\s+TURN\s*\|\s*\d+$/.test(tlText)
+      : /^\d+\s*\|\s*\d{2}\s+ХОД\s*\|\s*\d+$/.test(tlText));
 
     const squadCards = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card'));
     const weaponCards = Array.from(document.querySelectorAll('#hud6a-weapons .hud6a-wcard'));
@@ -451,7 +453,7 @@ try {
   await page.waitForTimeout(250);
   const turnAfterEnd = await page.evaluate(() => ({
     turn: window.__gzLoop.state.turn,
-    tlText: (document.getElementById('hud6a-tl')?.textContent || '').replace(/\s+/g, ' ').trim()
+    tlText: (document.getElementById('hud6a-turn-txt')?.textContent || '').replace(/\s+/g, ' ').trim()
   }));
 
   const expectedNextPrefix = `${String(turnBeforeEnd + 1).padStart(2, '0')} ХОД`;

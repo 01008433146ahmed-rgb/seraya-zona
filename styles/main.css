@@ -14387,23 +14387,65 @@ button, select {
   user-select: none;
 }
 
-/* ── TOP-LEFT: Compact Turn & Targets Counter in 1px Amber Corner Brackets ── */
-.hud6a-tl {
+/* ── TOP-CENTER: Unified Defilade Allies vs Enemies + Turn Bar ── */
+.hud6a-tc {
   position: absolute;
-  top: 14px;
-  left: 16px;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
   pointer-events: auto;
   display: inline-flex;
   align-items: center;
-  gap: 9px;
-  padding: 6px 12px;
-  background: rgba(16, 18, 22, 0.48);
-  font-size: 12px;
+  gap: 10px;
+  padding: 6px 14px;
+  background: rgba(14, 16, 20, 0.76);
+  border: 1px solid rgba(214, 220, 228, 0.16);
+  font-size: 11.5px;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.08em;
   text-transform: uppercase;
   line-height: 1;
   white-space: nowrap;
+}
+.hud6a-tc-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hud6a-tc-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.hud6a-tc-pip {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  flex-shrink: 0;
+}
+.hud6a-tc-pip.is-ally {
+  background: #4e9bf5;
+  border: 1px solid rgba(190, 224, 255, 0.72);
+  clip-path: polygon(50% 0%, 100% 35%, 84% 100%, 16% 100%, 0% 35%);
+}
+.hud6a-tc-pip.is-enemy {
+  background: #cf4c45;
+  border: 1px solid rgba(255, 188, 184, 0.65);
+  transform: rotate(45deg);
+  width: 6px;
+  height: 6px;
+}
+.hud6a-tc-cnt {
+  font-size: 11.5px;
+  font-weight: 800;
+  min-width: 12px;
+  text-align: center;
+}
+.hud6a-tc-side.is-allies .hud6a-tc-cnt {
+  color: #8bc2ff;
+}
+.hud6a-tc-side.is-enemies .hud6a-tc-cnt {
+  color: #f08a84;
 }
 
 .hud6a-brk {
@@ -14486,7 +14528,7 @@ button, select {
   color: #7c8591;
 }
 
-/* ── BOTTOM-LEFT: All 4 Thin Corner-Tucked Clickable Squad Cards ── */
+/* ── BOTTOM-LEFT: All 4 Thin Corner-Tucked Clickable Squad Cards + (i) Dossier Button ── */
 .hud6a-bl {
   position: absolute;
   left: 16px;
@@ -14495,11 +14537,46 @@ button, select {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  width: 174px;
+  width: 202px;
+}
+.hud6a-sq-item {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  width: 100%;
+}
+.hud6a-sq-info-btn {
+  width: 24px;
+  flex-shrink: 0;
+  padding: 0;
+  border-radius: 0;
+  border: 1px solid var(--hud6a-line);
+  background: var(--hud6a-bg);
+  color: #9fb0c4;
+  font-family: Georgia, 'Times New Roman', serif;
+  font-style: italic;
+  font-size: 11.5px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.hud6a-sq-info-btn:hover {
+  border-color: var(--hud6a-line-hi);
+  background: var(--hud6a-bg-hover);
+  color: #ffffff;
+}
+.hud6a-sq-info-btn.is-open {
+  border-color: var(--hud6a-amber);
+  background: rgba(217, 155, 56, 0.18);
+  color: var(--hud6a-amber);
 }
 
 .hud6a-squad-card {
-  width: 100%;
+  flex: 1 1 auto;
+  min-width: 0;
   padding: 5px 8px 5px 9px;
   border-radius: 0;
   border: 1px solid var(--hud6a-line);
@@ -14786,9 +14863,220 @@ button, select {
   cursor: default;
 }
 
+/* ── TOP-RIGHT 2D CANVAS MINIMAP (Overview only, auto-hidden in SquadCam) ── */
+.hud6a-minimap {
+  position: absolute;
+  top: 64px;
+  right: 16px;
+  pointer-events: auto;
+  background: rgba(13, 15, 19, 0.84);
+  border: 1px solid var(--hud6a-line);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+}
+.hud6a-minimap.hidden {
+  display: none !important;
+}
+.hud6a-minimap-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px;
+}
+.hud6a-minimap-lbl {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #9ba6b4;
+  line-height: 1;
+}
+.hud6a-minimap-cv {
+  display: block;
+  width: 168px;
+  height: 124px;
+  background: #10141a;
+  border: 1px solid rgba(214, 220, 228, 0.14);
+  cursor: crosshair;
+}
+
+/* ── COLLAPSIBLE SQUAD DOSSIER DRAWER (Defilade Tactical Reference) ── */
+.hud6a-dossier {
+  position: absolute;
+  left: 16px;
+  bottom: 168px;
+  z-index: 46;
+  width: 294px;
+  max-height: calc(100vh - 230px);
+  overflow-y: auto;
+  pointer-events: auto;
+  background: rgba(14, 16, 21, 0.93);
+  border: 1px solid rgba(217, 155, 56, 0.48);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.58);
+  color: var(--hud6a-txt);
+  font-family: var(--hud6a-font);
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+}
+.hud6a-dossier.hidden {
+  display: none !important;
+}
+.hud6a-dos-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  background: rgba(24, 28, 35, 0.92);
+  border-bottom: 1px solid rgba(214, 220, 228, 0.16);
+}
+.hud6a-dos-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hud6a-dos-name {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--hud6a-amber);
+}
+.hud6a-dos-role {
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: #a9b4c2;
+}
+.hud6a-dos-close {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid rgba(214, 220, 228, 0.24);
+  background: rgba(18, 20, 25, 0.8);
+  color: #cfd6df;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.hud6a-dos-close:hover {
+  border-color: var(--hud6a-amber);
+  color: #ffffff;
+}
+.hud6a-dos-body {
+  padding: 9px 10px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.hud6a-dos-kpis {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 5px;
+}
+.hud6a-dos-kpi {
+  background: rgba(25, 29, 36, 0.72);
+  border: 1px solid rgba(214, 220, 228, 0.12);
+  padding: 5px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hud6a-dos-kpi-lbl {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #8f9ba9;
+  text-transform: uppercase;
+}
+.hud6a-dos-kpi-val {
+  font-size: 11px;
+  font-weight: 700;
+  color: #eef2f7;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud6a-dos-kpi-val.is-warn {
+  color: #e2a243;
+}
+.hud6a-dos-kpi-val.is-bad {
+  color: #e06a62;
+}
+.hud6a-dos-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hud6a-dos-sec-title {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #9ba7b5;
+  border-bottom: 1px solid rgba(214, 220, 228, 0.12);
+  padding-bottom: 3px;
+}
+.hud6a-dos-tbl {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 10.5px;
+}
+.hud6a-dos-tbl th {
+  text-align: left;
+  font-size: 9.5px;
+  font-weight: 600;
+  color: #8894a3;
+  padding: 2px 3px;
+}
+.hud6a-dos-tbl td {
+  padding: 3px 3px;
+  border-top: 1px solid rgba(214, 220, 228, 0.08);
+  color: #dce2ea;
+}
+.hud6a-dos-tbl .num {
+  text-align: right;
+  white-space: nowrap;
+}
+.hud6a-dos-tbl tr.is-no-ap td {
+  color: #7c8591;
+}
+.hud6a-dos-mod-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 10.5px;
+  padding: 2px 0;
+  color: #c8d0db;
+}
+.hud6a-dos-mod-val {
+  font-weight: 700;
+  color: #e7ecf2;
+}
+.hud6a-dos-mod-val.is-pos {
+  color: #79b88b;
+}
+.hud6a-dos-mod-val.is-neg {
+  color: #e07168;
+}
+
 @media (max-width: 1320px) {
   .hud6a-bl {
-    width: 164px;
+    width: 190px;
+  }
+  .hud6a-minimap-cv {
+    width: 148px;
+    height: 108px;
+  }
+  .hud6a-dossier {
+    width: 276px;
   }
   .hud6a-wcard {
     width: 108px;

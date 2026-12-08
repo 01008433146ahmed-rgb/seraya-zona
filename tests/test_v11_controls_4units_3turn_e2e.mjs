@@ -93,7 +93,7 @@ async function isCanvasNotBlack(page) {
 async function verifyBottomHudVisible(page, tag, expectedAliveSquads = 4) {
   const hud = await page.evaluate(() => {
     const gs = document.getElementById('game-screen');
-    const ids = ['hud-6a', 'hud6a-tl', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-next-squad', 'hud6a-tact-defend'];
+    const ids = ['hud-6a', 'hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-next-squad', 'hud6a-tact-defend'];
     const info = {};
     for (const id of ids) {
       const el = document.getElementById(id);
