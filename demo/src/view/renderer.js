@@ -3222,8 +3222,12 @@ export class Renderer {
     return Boolean(this.renderer3d?.setSquadCamOrbitHold?.(dir));
   }
 
-  setSquadCamEdgePointer(nx = 0.5, ny = 0.5, active = false) {
-    return Boolean(this.renderer3d?.setSquadCamEdgePointer?.(nx, ny, active));
+  stepSquadCamCardinal(stepDir = 1) {
+    return Boolean(this.renderer3d?.stepSquadCamCardinal?.(stepDir));
+  }
+
+  setSquadCamEdgePointer(_nx = 0.5, _ny = 0.5, _active = false) {
+    return false;
   }
 
   resetSquadCamOrbit() {
@@ -6092,65 +6096,10 @@ export class Renderer {
         }
       }
 
-      // Subtle muted garrison cell border ONLY for focused (selected/hovered) units in overview —
-      // eliminates cluttered red squares piled over every enemy building!
-      const drawGarrisonOutline = Boolean(
-        isBldg &&
-        u.typeId !== 'hq_bunker' &&
-        !uiState.cinemaDemoActive &&
-        !isSquadCamNow &&
-        (isSel || isHoveredUnit)
-      );
-      if (drawGarrisonOutline) {
-        const halfG = 0.47;
-        const bRec = this.renderer3d._buildingCutMap?.get?.(`${u.x},${u.y}`);
-        const garLift = tile.type === 'ruins'
-          ? 0.14
-          : bRec
-            ? Math.max(0.46, bRec.currentHeight + 0.03)
-            : 1.52;
-        const g0 = this.renderer3d.projectTileToScreen(state, projX - halfG, projY - halfG, garLift);
-        const g1 = this.renderer3d.projectTileToScreen(state, projX + halfG, projY - halfG, garLift);
-        const g2 = this.renderer3d.projectTileToScreen(state, projX + halfG, projY + halfG, garLift);
-        const g3 = this.renderer3d.projectTileToScreen(state, projX - halfG, projY + halfG, garLift);
-        const gc = this.renderer3d.projectTileToScreen(state, projX, projY, garLift);
-        if (g0?.visible && g1?.visible && g2?.visible && g3?.visible) {
-          ctx.save();
-          ctx.globalAlpha = satRevealAlpha;
-          ctx.beginPath();
-          ctx.moveTo(g0.x, g0.y);
-          ctx.lineTo(g1.x, g1.y);
-          ctx.lineTo(g2.x, g2.y);
-          ctx.lineTo(g3.x, g3.y);
-          ctx.closePath();
-          ctx.fillStyle = isEnemy ? 'rgba(220, 38, 38, 0.07)' : (isSel ? 'rgba(226, 160, 40, 0.06)' : 'rgba(148, 163, 184, 0.04)');
-          ctx.fill();
-          ctx.strokeStyle = isEnemy ? 'rgba(15, 18, 22, 0.42)' : 'rgba(15, 18, 22, 0.34)';
-          ctx.lineWidth = isEnemy ? 2.4 : 1.8;
-          ctx.stroke();
-          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.56)' : (isSel ? 'rgba(234, 179, 8, 0.52)' : 'rgba(203, 213, 225, 0.36)');
-          ctx.lineWidth = isEnemy ? 1.4 : 1.1;
-          ctx.stroke();
-          ctx.restore();
-        }
-
-        const baseAnchor = this.renderer3d.projectTileToScreen(state, projX, projY, tile.type === 'ruins' ? 0.38 : Math.max(1.10, garLift));
-        if (baseAnchor && baseAnchor.visible) {
-          ctx.save();
-          ctx.globalAlpha = satRevealAlpha;
-          ctx.strokeStyle = isEnemy ? 'rgba(239, 68, 68, 0.52)' : (isSel ? 'rgba(234, 179, 8, 0.48)' : 'rgba(203, 213, 225, 0.32)');
-          ctx.lineWidth = isEnemy ? 1.2 : 1.0;
-          ctx.beginPath();
-          ctx.moveTo(sp.x, sp.y + 8);
-          ctx.lineTo(baseAnchor.x, baseAnchor.y);
-          ctx.stroke();
-          ctx.fillStyle = isEnemy ? 'rgba(239, 68, 68, 0.65)' : (isSel ? 'rgba(234, 179, 8, 0.60)' : 'rgba(203, 213, 225, 0.45)');
-          ctx.beginPath();
-          ctx.arc(baseAnchor.x, baseAnchor.y, isEnemy ? 2.6 : 2.0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        }
-      }
+      // Rooftop garrison cell rectangles (`drawGarrisonOutline`) & Step 6.3 occluded-enemy red rooftop diamonds removed
+      // for clean architectural facades & roofs!
+      this._lastRoofRectFramesDrawn = 0;
+      this._lastFacadeRedOverlayDraws = 0;
 
       // Unified Defense-Shield ground arc for ANY actively defending unit (infantry, mortar, APC/BTR, tank)
       // when hovered or selected — warm amber dashed ring, ZERO confusing blue glow!
@@ -6166,102 +6115,6 @@ export class Renderer {
           ctx.stroke();
           ctx.setLineDash([]);
           ctx.restore();
-        }
-      }
-
-      // Step 6.3 Clean Rooftop Projection Outline for any ground unit occluded behind a monolithic building
-      // (ZERO building x-ray, ZERO shader samplers — crisp team-colored dashed tile diamond + callout stem!)
-      const isAirUnit = def?.chassis === 'air_low' || def?.chassis === 'air_high';
-      const isInsideSolidBldg = Boolean(!isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block'));
-      const isHoveredNow = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
-      if (!uiState.cinemaDemoActive && !isSquadCamNow && !isAirUnit && !isInsideSolidBldg && this.renderer3d.isUnitOccludedByBuilding?.(state, projX, projY)) {
-        const halfTile = 0.44;
-        const c0 = this.renderer3d.projectTileToScreen(state, projX - halfTile, projY - halfTile, 0.08);
-        const c1 = this.renderer3d.projectTileToScreen(state, projX + halfTile, projY - halfTile, 0.08);
-        const c2 = this.renderer3d.projectTileToScreen(state, projX + halfTile, projY + halfTile, 0.08);
-        const c3 = this.renderer3d.projectTileToScreen(state, projX - halfTile, projY + halfTile, 0.08);
-        const cc = this.renderer3d.projectTileToScreen(state, projX, projY, 0.14);
-        if (c0?.visible && c1?.visible && c2?.visible && c3?.visible && cc?.visible) {
-          const emph = Boolean(isSel || isHoveredNow);
-          const occPulse = 0.65 + 0.35 * Math.sin(timeSec * 5.0);
-          const strokeCol = isEnemy
-            ? (emph ? '#fda4af' : 'rgba(248, 113, 113, 0.92)')
-            : (isSel ? '#facc15' : (isHoveredNow ? '#7dd3fc' : 'rgba(56, 189, 248, 0.88)'));
-          const fillCol = isEnemy
-            ? (emph ? 'rgba(239, 68, 68, 0.24)' : 'rgba(239, 68, 68, 0.14)')
-            : (isSel ? 'rgba(250, 204, 21, 0.20)' : 'rgba(56, 189, 248, 0.14)');
-          ctx.save();
-          // Outer projected real-tile dashed diamond
-          ctx.beginPath();
-          ctx.moveTo(c0.x, c0.y);
-          ctx.lineTo(c1.x, c1.y);
-          ctx.lineTo(c2.x, c2.y);
-          ctx.lineTo(c3.x, c3.y);
-          ctx.closePath();
-          ctx.fillStyle = fillCol;
-          ctx.fill();
-          ctx.setLineDash([6, 4]);
-          ctx.strokeStyle = strokeCol;
-          ctx.lineWidth = emph ? 2.4 : 1.7;
-          ctx.stroke();
-
-          // Enhanced inner silhouette contour for selected or hovered occluded squad
-          if (emph) {
-            const inner = 0.26;
-            const i0 = this.renderer3d.projectTileToScreen(state, projX - inner, projY - inner, 0.12);
-            const i1 = this.renderer3d.projectTileToScreen(state, projX + inner, projY - inner, 0.12);
-            const i2 = this.renderer3d.projectTileToScreen(state, projX + inner, projY + inner, 0.12);
-            const i3 = this.renderer3d.projectTileToScreen(state, projX - inner, projY + inner, 0.12);
-            if (i0?.visible && i1?.visible && i2?.visible && i3?.visible) {
-              ctx.setLineDash([]);
-              ctx.beginPath();
-              ctx.moveTo(i0.x, i0.y);
-              ctx.lineTo(i1.x, i1.y);
-              ctx.lineTo(i2.x, i2.y);
-              ctx.lineTo(i3.x, i3.y);
-              ctx.closePath();
-              ctx.strokeStyle = isEnemy
-                ? `rgba(254, 202, 202, ${(0.72 + 0.28 * occPulse).toFixed(2)})`
-                : `rgba(254, 240, 138, ${(0.75 + 0.25 * occPulse).toFixed(2)})`;
-              ctx.lineWidth = 1.6;
-              ctx.stroke();
-            }
-          }
-
-          // RC4.12: Crisp high-contrast silhouette marker for friendly units behind tall buildings
-          if (!isEnemy) {
-            ctx.setLineDash([]);
-            const silR = emph ? 7.5 : 6.0;
-            ctx.fillStyle = isSel ? 'rgba(250, 204, 21, 0.92)' : 'rgba(56, 189, 248, 0.92)';
-            ctx.strokeStyle = 'rgba(8, 15, 28, 0.95)';
-            ctx.lineWidth = 2.0;
-            ctx.beginPath();
-            ctx.moveTo(cc.x, cc.y - silR);
-            ctx.lineTo(cc.x + silR, cc.y);
-            ctx.lineTo(cc.x, cc.y + silR);
-            ctx.lineTo(cc.x - silR, cc.y);
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-
-          // Thin short callout stem connecting projected tile center to the unit badge
-          ctx.setLineDash([3, 3]);
-          ctx.strokeStyle = strokeCol;
-          ctx.lineWidth = emph ? 1.5 : 1.15;
-          ctx.beginPath();
-          ctx.moveTo(cc.x, cc.y);
-          ctx.lineTo(sp.x, sp.y + 8);
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.fillStyle = strokeCol;
-          ctx.beginPath();
-          ctx.arc(cc.x, cc.y, emph ? 3.6 : 2.6, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-
-          markerStats.occludedTileOutlinesDrawn++;
-          markerStats.occludedUnitIds.push(u.uid);
         }
       }
 
@@ -6782,29 +6635,9 @@ export class Renderer {
         if (isPolySquadCam && (!hovBldg || hovBldg.x !== mt.x || hovBldg.y !== mt.y)) continue;
         const bRec = this.renderer3d._buildingCutMap?.get?.(bKey);
         const roofLift = isPolySquadCam ? 1.15 : (bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72);
-        const hG = 0.44;
-        const c0 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y - hG, roofLift);
-        const c1 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y - hG, roofLift);
-        const c2 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x + hG, mt.y + hG, roofLift);
-        const c3 = isPolySquadCam ? null : this.renderer3d.projectTileToScreen(state, mt.x - hG, mt.y + hG, roofLift);
+        // Clean frameless vector Shield cover icon ONLY above enterable building roof (ZERO rectangular backdrop/frame!)
         const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, isPolySquadCam ? 1.15 : (roofLift + 0.25));
-        if (c0?.visible && c1?.visible && c2?.visible && c3?.visible) {
-          ctx.save();
-          ctx.beginPath();
-          ctx.moveTo(c0.x, c0.y);
-          ctx.lineTo(c1.x, c1.y);
-          ctx.lineTo(c2.x, c2.y);
-          ctx.lineTo(c3.x, c3.y);
-          ctx.closePath();
-          ctx.fillStyle = `rgba(52, 211, 153, ${(0.12 + 0.06 * bldgPulse).toFixed(3)})`;
-          ctx.fill();
-          ctx.strokeStyle = `rgba(52, 211, 153, ${(0.58 + 0.18 * bldgPulse).toFixed(3)})`;
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
-          ctx.restore();
-        }
         if (cc && cc.visible) {
-          // Crisp vector Shield cover icon centered above enterable building roof
           const sx = cc.x;
           const sy = cc.y;
           ctx.save();
@@ -6835,49 +6668,7 @@ export class Renderer {
           ctx.restore();
         }
       }
-      // Also mark friendly-occupied buildings within infantry move radius with a clean "ЗАНЯТО" / "OCCUPIED" status pill
-      const scanR = Math.min(6, Math.ceil(sel.ap || 3) + 1);
-      for (let dy = -scanR; dy <= scanR; dy++) {
-        for (let dx = -scanR; dx <= scanR; dx++) {
-          if (Math.abs(dx) + Math.abs(dy) > scanR) continue;
-          const gx = sel.x + dx;
-          const gy = sel.y + dy;
-          if (!isInBounds(state, gx, gy)) continue;
-          const tl = getTile(state, gx, gy);
-          if (!tl || tl.type !== 'building') continue;
-          const occ = getUnitAt(state, gx, gy);
-          if (!occ || !occ.alive || occ.uid === sel.uid || occ.team !== 'player') continue;
-          const bRec = this.renderer3d._buildingCutMap?.get?.(`${gx},${gy}`);
-          const roofLift = bRec ? Math.max(0.65, bRec.currentHeight + 0.35) : 1.95;
-          const ocSp = this.renderer3d.projectTileToScreen(state, gx, gy, roofLift);
-          if (ocSp && ocSp.visible) {
-            const occTxt = t(lang, 'cover.building_occupied');
-            ctx.font = '700 10px system-ui, -apple-system, sans-serif';
-            const pw = Math.ceil(ctx.measureText(occTxt).width + 12);
-            const ph = 16;
-            pushTextPlate({
-              id: `bldg_occ_${gx}_${gy}`,
-              kind: 'building_occupied',
-              priority: 52,
-              zOrder: 16,
-              canHide: true,
-              x: clamp(Math.round(ocSp.x - pw * 0.5), 10, this.viewW - pw - 10),
-              y: Math.round(ocSp.y - ph * 0.5),
-              w: pw,
-              h: ph,
-              alpha: 0.88,
-              radius: 3,
-              lineWidth: 1.1,
-              text: occTxt,
-              bg: 'rgba(24, 30, 40, 0.90)',
-              border: 'rgba(148, 163, 184, 0.72)',
-              fg: '#cbd5e1',
-              font: '700 10px system-ui, -apple-system, sans-serif',
-              stemTo: null
-            });
-          }
-        }
-      }
+      // Dark "ЗАНЯТО" / "OCCUPIED" rooftop text rectangles removed for clean minimal roofs!
     }
 
     // 1a-fpv-range. RC3.8: Isolated crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
