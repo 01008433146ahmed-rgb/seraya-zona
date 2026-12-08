@@ -3492,6 +3492,10 @@ export class UIManager {
   /**
    * Minimalist 6A-Final Combat HUD updater (1px technical line-art, RU/EN 100%, zero raw keys).
    */
+  invalidateHud6aCache() {
+    this._lastHud6aBlSig = '';
+  }
+
   _updateHud6a(state, uiState = {}) {
     const root = this._el('hud-6a');
     if (!root || !state) return;
@@ -3574,8 +3578,12 @@ export class UIManager {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
         const cHp = Math.max(0, Math.round(u.hp ?? 0));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
-        const cAp = Math.max(0, Math.round(u.ap || 0));
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}`;
+        const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
+        const actF = (u.acted || u.attacked) ? 1 : 0;
+        const stF = u.status || '';
+        const supF = u.suppressed ? 1 : 0;
+        const entF = u.entrenched ? 1 : 0;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${actF}:${stF}:${supF}:${entF}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -3588,7 +3596,7 @@ export class UIManager {
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
           const hpCls = hpPct <= 30 ? ' is-low' : hpPct <= 60 ? ' is-mid' : '';
           const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
-          const cAp = Math.max(0, Math.round(u.ap || 0));
+          const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
           const nameKey = u.typeId === 'ass'
             ? 'hud6a.squad_assault'
@@ -3644,19 +3652,29 @@ export class UIManager {
     }
 
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
+    // Display and availability strictly match core combat ATTACK_AP_COST & actual selected unit AP/acted state!
     const activeW = uiState?.assaultWeaponMode === 'grenade'
       ? 'grenade'
       : uiState?.assaultWeaponMode === 'rpg'
         ? 'rpg'
         : 'mg';
-    const hasAp = Boolean(sel && (sel.ap || 0) > 0);
+    const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+    const selRealAp = sel ? Math.max(0, Number(sel.ap) || 0) : 0;
+    const selCanFire = Boolean(
+      sel &&
+      sel.alive &&
+      !sel.acted &&
+      !sel.attacked &&
+      selRealAp >= fireApCost - 1e-6 &&
+      (sel.ammo == null || sel.ammo > 0)
+    );
     const ammoStr = sel && sel.ammo != null
       ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
       : '∞';
     const weaponDefs = [
-      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', apCost: 1 },
-      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', apCost: 1 },
-      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', apCost: 1 }
+      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', apCost: fireApCost },
+      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', apCost: fireApCost },
+      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', apCost: fireApCost }
     ];
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
@@ -3664,7 +3682,7 @@ export class UIManager {
       if (!card) continue;
       const isAct = activeW === wd.id;
       card.classList.toggle('is-active', isAct);
-      card.classList.toggle('is-no-ap', !hasAp);
+      card.classList.toggle('is-no-ap', !selCanFire);
       card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
       card.setAttribute('title', t(lang, wd.tip));
       const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);

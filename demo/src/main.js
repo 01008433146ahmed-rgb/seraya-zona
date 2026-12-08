@@ -188,6 +188,7 @@ export class GameLoop {
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
     this._defendSavedAp = new Map();
+    this._lastExplicitSelectedUid = null;
     this._pointerOverAbilityBar = false;
     this._autoBattle = {
       active: false,
@@ -641,6 +642,7 @@ export class GameLoop {
     this._tabVisitedThisTurn = new Set();
     this._heldUnitIdsThisTurn = new Set();
     this._defendSavedAp = new Map();
+    this._lastExplicitSelectedUid = null;
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
     this._initMatchTactConveyor(launchConfig);
     this._selectTurnStartSquad(this.state);
@@ -1759,8 +1761,8 @@ export class GameLoop {
     if (this._autoBattle?.active) return;
     if (this.uiState.autoCycleUnit === false || !this.inGame || !this.state || this.aiRunning) return;
     const s = this.state;
-    // Inside Bakhmut Polygon SquadCam, never auto-switch to an outside squad and snap back to overview!
-    if (isBakhmutPolygonScenario(s) && this.isSquadCamActive()) return;
+    // Inside Bakhmut Polygon (Overview or SquadCam), never auto-hijack focus away from the player's chosen squad!
+    if (isBakhmutPolygonScenario(s)) return;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const session = this._matchSession;
     const settleMs = Math.max(280, Math.min(360, delayMs || 350));
@@ -3378,8 +3380,9 @@ export class GameLoop {
     const su = getSelectedUnit(s);
     const hasAlivePlayerSel = Boolean(su && su.alive && su.team === 'player');
     const inside = Boolean(hasAlivePlayerSel && isInsidePolygonQuarter(s, su.x, su.y));
-    if (inside) {
-      this.uiState.inLabyrinthQuarter = true;
+    const keepSquadCam = Boolean(opts?.preserveActiveSquadCam && this.isSquadCamActive());
+    if (inside || (hasAlivePlayerSel && keepSquadCam)) {
+      this.uiState.inLabyrinthQuarter = inside;
       if (!this.isSquadCamActive()) {
         this.enterSquadCam(su.uid, { silent: Boolean(opts.silent) });
         this._recomputeHighlights();
@@ -3389,18 +3392,18 @@ export class GameLoop {
         this.uiState.squadCamActive = true;
         this.uiState.squadCamUnitId = su.uid;
         this.renderer.enterSquadCam(s, su.uid, this.uiState);
-        soundEngine.setLabyrinthAmbient(true, false);
+        soundEngine.setLabyrinthAmbient(inside, false);
         if (!opts?.silent) {
           soundEngine.playContactFocusTick(this._tilePan(su.x, su.y), 'sector');
         }
-        this.ui?.setSquadCamVignette?.(true, true);
+        this.ui?.setSquadCamVignette?.(true, inside);
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
       }
       return true;
     }
-    // Selecting a squad OUTSIDE the quarter: immediately transfer camera focus onto su cleanly (no exiting limbo!)
+    // Selecting a squad OUTSIDE the quarter (when NOT preserving an active SquadCam session): transfer Overview cleanly!
     if (hasAlivePlayerSel) {
       this.uiState.inLabyrinthQuarter = false;
       if (this.isSquadCamActive() || this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
@@ -5199,6 +5202,11 @@ export class GameLoop {
         pan: this._tilePan(ow.fromX ?? watcher?.x, ow.fromY ?? watcher?.y)
       });
     }
+    // Immediately synchronize DOM AP counters & status after Ambush Intercept / suppression / concussion!
+    if (this.state) {
+      this.ui?.invalidateHud6aCache?.();
+      this.ui.updateHud(this.state, this.uiState);
+    }
   }
 
   _pushCombatLog(entry) {
@@ -6134,14 +6142,7 @@ export class GameLoop {
     }
     this.renderer?.hidePipCam?.();
     this._cleanupFlyoverUi?.();
-    const sc = this.renderer?.renderer3d?._squadCam;
-    if (sc) {
-      sc.shotHoldMs = 0;
-      sc.hasShotHoldTarget = false;
-      sc.orbitHoldDir = 0;
-      sc.orbitEdgeDir = 0;
-      sc.orbitEdgeActive = false;
-    }
+    this.renderer?.renderer3d?.clearTransientCameraLocks?.();
     if (typeof document !== 'undefined') {
       const gs = document.getElementById('game-screen');
       if (gs && this.inGame && this.state && !this.state.over && this.state.activeTeam === 'player') {
@@ -6224,20 +6225,15 @@ export class GameLoop {
       if (this.renderer?.isStoryMoveCamActive?.()) this.renderer.skipStoryMoveCam();
       if (this.renderer?.isDuelCamActive?.()) this.renderer.skipDuelCam();
       if (this.renderer?.renderer3d?.isFpvCamActive?.()) this.renderer.hidePipCam?.();
-      const scClr = this.renderer?.renderer3d?._squadCam;
-      if (scClr) {
-        scClr.shotHoldMs = 0;
-        scClr.hasShotHoldTarget = false;
-        scClr.orbitHoldDir = 0;
-        scClr.orbitEdgeDir = 0;
-        scClr.orbitEdgeActive = false;
-      }
+      this.renderer?.renderer3d?.clearTransientCameraLocks?.();
     }
   }
 
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
+    const wasInSquadCam = this.isSquadCamActive();
     this._sanitizePlayerInputLocks({ allowInterruptVfx: true });
+    this.renderer?.renderer3d?.clearTransientCameraLocks?.();
     this.uiState.spotterAimMode = false;
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer();
@@ -6288,6 +6284,9 @@ export class GameLoop {
       this.ui.hideCombatPreview?.();
     }
     const u = setSelectedUnit(this.state, uid);
+    if (u && u.team === 'player' && u.alive && !opts?.fromTactSync && !opts?.fromAutoSwitch) {
+      this._lastExplicitSelectedUid = u.uid;
+    }
     setActionMode(this.state, 'normal');
     // Clear transient hover/range/threat overlays on unit switch so no parasitic orange highlight lingers!
     if (u && u.uid !== prevSelId) {
@@ -6348,28 +6347,32 @@ export class GameLoop {
       this.ui.updateHud(this.state, this.uiState);
     }
     if (isBakhmutPolygonScenario(this.state)) {
-      const stayedInQuarter = this._syncPolygonLabyrinthCamera({ silent: Boolean(opts?.silent) });
-      // Guarantee camera & focus ALWAYS move onto u when switching in Overview or exiting SquadCam from 4th unit!
-      if (!stayedInQuarter && u && !opts?.noCamera) {
+      const stayedInSquadCam = this._syncPolygonLabyrinthCamera({
+        silent: Boolean(opts?.silent),
+        preserveActiveSquadCam: wasInSquadCam && !opts?.allowExitSquadCam
+      });
+      // Guarantee camera & focus ALWAYS move onto u when switching in Overview or SquadCam!
+      if (!stayedInSquadCam && u && !opts?.noCamera) {
         this.panToUnitWithRadius(u, [], false, { forceCenter: true });
         this._applyUnitCameraDistance(u);
       }
     } else if (this.uiState.immersionCamMode) {
       this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
-    } else if (this.isSquadCamActive()) {
-      if (u && u.alive && u.team === 'player' && (u.uid !== prevSelId || this.renderer?.getSquadCamTelemetry?.()?.unitId !== u.uid)) {
+    } else if (wasInSquadCam || this.isSquadCamActive()) {
+      if (u && u.alive && u.team === 'player') {
         this.uiState.squadCamActive = true;
         this.uiState.squadCamUnitId = u.uid;
         this.renderer?.enterSquadCam?.(this.state, u.uid, this.uiState);
       }
       this._evaluateSquadCamRadioDispatch();
     }
-    // Always invalidate 3D tactical overlay sig & keep green move grid freshly computed after camera sync!
+    // Always invalidate 3D tactical overlay sig, HUD AP cache & keep green move grid freshly computed after camera sync!
     if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
     if (u && u.alive && u.team === 'player' && (u.ap || 0) > 0 && (!this.state.highlights?.move || !this.state.highlights.move.length)) {
       this._recomputeHighlights();
     }
     if (!opts?.skipHud) {
+      this.ui?.invalidateHud6aCache?.();
       this.ui.updateHud(this.state, this.uiState);
     }
   }
@@ -6434,6 +6437,7 @@ export class GameLoop {
     this.uiState.reconHoverTiles = null;
     this._recomputeHighlights();
     this._updateHoverContext();
+    this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -6445,6 +6449,7 @@ export class GameLoop {
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
+    this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -6793,6 +6798,7 @@ export class GameLoop {
     this._purgeDeadUnitSelectionAndHover();
     this._recomputeHighlights();
     this._updateHoverContext();
+    this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
     this.ui.showClickFeedback(null, null, t(lang, 'undo.done'), '', 'ok');
   }
@@ -7058,8 +7064,12 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     const wasSquadCamBeforeTurn = this.isSquadCamActive();
+    const prevSelectedUidBeforeTurn =
+      this.state.selectedUnitId ??
+      this._lastExplicitSelectedUid ??
+      (wasSquadCamBeforeTurn ? (this.renderer?.getSquadCamTelemetry?.()?.unitId ?? this.uiState.squadCamUnitId ?? null) : null);
     const prevSquadCamUid = wasSquadCamBeforeTurn
-      ? (this.state.selectedUnitId ?? this.renderer?.getSquadCamTelemetry?.()?.unitId ?? this.uiState.squadCamUnitId ?? null)
+      ? (prevSelectedUidBeforeTurn ?? this.renderer?.getSquadCamTelemetry?.()?.unitId ?? this.uiState.squadCamUnitId ?? null)
       : null;
     this.state.activeTeam = 'enemy';
     // RC3.5: Strictly silence friendly radio commands during Enemy Turn (weapons & explosions only!)
@@ -7328,17 +7338,18 @@ export class GameLoop {
       }
       this._applyVeterancyTurnStartBonuses(this.state);
       this._resetRoundTactConveyor();
+      this.renderer?.renderer3d?.clearTransientCameraLocks?.();
       setActionMode(this.state, 'normal');
-      const prevSqUnit = prevSquadCamUid != null
-        ? getUnitById(this.state, prevSquadCamUid)
+      const preferredStartUid = prevSelectedUidBeforeTurn ?? prevSquadCamUid;
+      const prevSqUnit = preferredStartUid != null
+        ? getUnitById(this.state, preferredStartUid)
         : null;
       const canRestorePrevSquad = Boolean(
         prevSqUnit &&
         prevSqUnit.alive &&
         !prevSqUnit.critWounded &&
         prevSqUnit.team === 'player' &&
-        (prevSqUnit.ap || 0) > 0 &&
-        (!isBakhmutPolygonScenario(this.state) || isInsidePolygonQuarter(this.state, prevSqUnit.x, prevSqUnit.y))
+        (prevSqUnit.ap || 0) > 0
       );
       if (canRestorePrevSquad) {
         setSelectedUnit(this.state, prevSqUnit.uid);
@@ -7379,23 +7390,17 @@ export class GameLoop {
         }
         if ((wasSquadCamBeforeTurn || this.isSquadCamActive()) && leadSquad && this.uiState.graphicsMode === '3d') {
           const isPoly = isBakhmutPolygonScenario(this.state);
-          const stayInSquadCam = !isPoly || isInsidePolygonQuarter(this.state, leadSquad.x, leadSquad.y);
-          if (stayInSquadCam) {
-            this.uiState.squadCamActive = true;
-            this.uiState.squadCamUnitId = leadSquad.uid;
-            this.renderer?.recoverSquadCamAfterTurn?.(this.state, leadSquad.uid, this.uiState);
-            if (isPoly) {
-              this._syncPolygonLabyrinthCamera({ silent: true });
-            }
-            this.ui?.setSquadCamVignette?.(true, isPoly);
-            this.ui?.noteSquadHudActivity?.();
-          } else {
-            this._syncPolygonLabyrinthCamera({ silent: true });
-          }
+          const insideQuarterNow = !isPoly || isInsidePolygonQuarter(this.state, leadSquad.x, leadSquad.y);
+          this.uiState.squadCamActive = true;
+          this.uiState.squadCamUnitId = leadSquad.uid;
+          this.uiState.inLabyrinthQuarter = insideQuarterNow;
+          this.renderer?.recoverSquadCamAfterTurn?.(this.state, leadSquad.uid, this.uiState);
+          this.ui?.setSquadCamVignette?.(true, insideQuarterNow);
+          this.ui?.noteSquadHudActivity?.();
         } else if (isBakhmutPolygonScenario(this.state) && this.isSquadCamActive()) {
-          this._syncPolygonLabyrinthCamera({ silent: true });
+          this._syncPolygonLabyrinthCamera({ silent: true, preserveActiveSquadCam: true });
         } else if (leadSquad) {
-          this.panToUnitWithRadius(leadSquad, [], false);
+          this.panToUnitWithRadius(leadSquad, [], false, { forceCenter: true });
         } else {
           this.centerOnPlayerArmy(false);
         }
@@ -7408,6 +7413,7 @@ export class GameLoop {
           }
         }
         this._restorePlayerTurnHudAndInputs();
+        this.ui?.invalidateHud6aCache?.();
         this.ui.updateHud(this.state, this.uiState);
         if (!this._autoBattle?.active) {
           this.ui.announcePhase(this.state);
@@ -8076,7 +8082,7 @@ export class GameLoop {
     const matchSessionAtShot = this._matchSession;
     const isFpvStrike = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber';
     const inSquadCamShot = Boolean(this.isSquadCamActive() && attacker.team === 'player');
-    const activeAssaultWeapon = (inSquadCamShot && attacker.typeId === 'ass')
+    const activeAssaultWeapon = (attacker.team === 'player' && attacker.typeId === 'ass')
       ? (this.uiState.assaultWeaponMode || 'mg')
       : null;
     const assaultProfile = activeAssaultWeapon
@@ -8439,6 +8445,7 @@ export class GameLoop {
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
+    this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
 
     const vic = this._checkVictoryWithSectorCollapse(this.state);
@@ -9496,29 +9503,9 @@ export class GameLoop {
         this.uiState.guideArc3D = null;
         this.uiState.trainingBeamTile = null;
       }
-      setSelectedUnit(s, clickedUnit.uid);
-      if (this._immersionManualOverrideUid !== clickedUnit.uid) {
-        this._immersionManualOverrideUid = null;
-      }
-      this._advanceOnboarding('select_or_recon');
-      this._cancelHqReturnTimer();
       const isUavSelect = clickedUnit.typeId === 'fpv_fiber' || clickedUnit.typeId === 'fpv' || clickedUnit.typeId === 'rec' || clickedUnit.typeId === 'uav';
       soundEngine.playUiClick({ softUav: isUavSelect });
-      this._recomputeHighlights();
-      if (!isStrictOutOfTact && !this.isSquadCamActive()) {
-        this.panToUnitWithRadius(clickedUnit, [], false, { forceCenter: true });
-        this._applyUnitCameraDistance(clickedUnit);
-      }
-      this._updateHoverContext();
-      this.ui.updateHud(s, this.uiState);
-      if (isBakhmutPolygonScenario(s)) {
-        this._syncPolygonLabyrinthCamera();
-      } else if (this.uiState.immersionCamMode) {
-        this._syncImmersionCameraForContext();
-      } else if (this.isSquadCamActive()) {
-        this.renderer?.enterSquadCam?.(s, clickedUnit.uid, this.uiState);
-        this._evaluateSquadCamRadioDispatch();
-      }
+      this.selectUnitById(clickedUnit.uid, { forceCenter: true, fromGuide: matchesGuideUnit });
       if (!isStrictOutOfTact) {
         const cDef = getUnitType(clickedUnit.typeId);
         if (this.uiState.beginnerMode && cDef?.staticObj) {
@@ -10116,9 +10103,10 @@ export class GameLoop {
           this._sanitizePlayerInputLocks();
           this._recomputeHighlights();
           this._updateHoverContext();
+          this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(s, this.uiState);
           if (isBakhmutPolygonScenario(s)) {
-            this._syncPolygonLabyrinthCamera({ silent: false });
+            this._syncPolygonLabyrinthCamera({ silent: false, preserveActiveSquadCam: true });
           } else if (this.uiState.immersionCamMode) {
             this._syncImmersionCameraForContext({ silent: true });
           } else if (this.isSquadCamActive()) {
