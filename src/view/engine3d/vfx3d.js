@@ -10,9 +10,24 @@
 
 const FLOATS_PER_VERT = 9; // aPos(3), aUv(2), aCol(4)
 const STRIDE_BYTES = FLOATS_PER_VERT * 4;
-const MAX_QUADS_PER_PASS = 1600;
+const MAX_QUADS_PER_PASS = 2048;
 const MAX_PARTICLES = 760;
 const MAX_SMOKE_PARTICLES = 96; // Cap billowing opaque smoke puffs so dense street firefights stay crisp & legible!
+const MAX_LOWPOLY_SPARKS = 192;
+const MAX_LOWPOLY_PUFFS = 64;
+const MAX_LOWPOLY_RIBBONS = 96;
+const MAX_FRAME_RIBBON_SLOTS = 256;
+
+// Solid white texel at center of Q2 (x=128, y=384 in 512x512 vfxAtlas -> rgba=(255,255,255,255))
+// Enables flat-shaded 3D faceted low-poly puffs & ragged angular ribbons with 0 new shaders & 0 new samplers!
+const SOLID_UV_U = 0.25;
+const SOLID_UV_V = 0.75;
+
+// 8 faces of a unit low-poly octahedron (CCW indices into 6-vertex array: 0:+Y, 1:-Y, 2:+X, 3:-X, 4:+Z, 5:-Z)
+const OCTA_FACES = Object.freeze([
+  0, 4, 2,  0, 2, 5,  0, 5, 3,  0, 3, 4,
+  1, 2, 4,  1, 5, 2,  1, 3, 5,  1, 4, 3
+]);
 
 // 2x2 Quadrant UVs inside 512x512 vfxAtlas:
 //   Q0 (0,0): Billowing ragged oily smoke puff
@@ -69,6 +84,62 @@ export class VfxSystem3D {
     this._particles = [];
     this._scorchMarks = []; // Persistent dark ground char marks under craters/explosions
     this._frameRibbons = []; // Instant per-frame velocity ribbons (tracers, fiber wire, flares)
+    // Shared pre-allocated zero-GC frame-ribbon/billboard scratch pool (0 object allocs in render()!)
+    this._frameRibbonPool = Array.from({ length: MAX_FRAME_RIBBON_SLOTS }, () => ({
+      billboard: false,
+      x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0, width: 0.05,
+      x: 0, y: 0, z: 0, size: 0.2, quadIdx: 2, rot: 0,
+      r: 1, g: 1, b: 1, a: 1, additive: true, nearFadeShaft: false, _nearFaded: false
+    }));
+    this._frameRibbonPoolCursor = 0;
+
+    // ── Shared Zero-GC Low-Poly Weapon VFX Pools (sparks, faceted 3D smoke puffs, ragged smoke ribbons) ──
+    this._lpSparks = Array.from({ length: MAX_LOWPOLY_SPARKS }, () => ({
+      active: false,
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      drag: 2.0, grav: 6.5, floorY: 0.02,
+      age: 0, life: 0.14,
+      w0: 0.032, w1: 0.010, lenSec: 0.042,
+      r0: 1.0, g0: 0.92, b0: 0.62,
+      r1: 1.0, g1: 0.36, b1: 0.05,
+      a0: 1.0, tag: 0
+    }));
+    this._lpSparkCursor = 0;
+    this._lpSparkActiveCount = 0;
+
+    this._lpSmokePuffs = Array.from({ length: MAX_LOWPOLY_PUFFS }, () => ({
+      active: false,
+      x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0,
+      drag: 2.4, grav: -0.10, floorY: 0.04,
+      age: 0, life: 0.50,
+      size0: 0.08, size1: 0.24,
+      yaw: 0, pitch: 0, roll: 0, vyaw: 1.2, vpitch: 0.7,
+      sx: 1.0, sy: 0.88, sz: 1.08,
+      r0: 0.30, g0: 0.31, b0: 0.33,
+      r1: 0.20, g1: 0.21, b1: 0.23,
+      a0: 0.46, tag: 0
+    }));
+    this._lpSmokeCursor = 0;
+    this._lpSmokeActiveCount = 0;
+
+    this._lpRibbons = Array.from({ length: MAX_LOWPOLY_RIBBONS }, () => ({
+      active: false,
+      x0: 0, y0: 0, z0: 0, x1: 0, y1: 0, z1: 0,
+      vx: 0, vy: 0.12, vz: 0,
+      age: 0, life: 0.38,
+      w0: 0.04, w1: 0.10,
+      jag0: 0, jag1: 0,
+      r0: 0.76, g0: 0.78, b0: 0.80,
+      r1: 0.48, g1: 0.50, b1: 0.52,
+      a0: 0.58, tag: 0
+    }));
+    this._lpRibbonCursor = 0;
+    this._lpRibbonActiveCount = 0;
+
+    // Pre-allocated scratch buffers for faceted low-poly octahedron rendering (0 GC in render()!)
+    this._octVerts = new Float32Array(18);
+    this._lpLifetimeSpawns = { sparks: 0, puffs: 0, ribbons: 0 };
+
     this._poiBeacons = Array.from({ length: 24 }, () => ({
       x: 0, y: 0, z: 0, height: 2.6, r: 1, g: 0.72, b: 0.18, alpha: 0.6, phase: 0, radius: 0.50
     }));
@@ -99,6 +170,19 @@ export class VfxSystem3D {
     this._particles.length = 0;
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
+    this._frameRibbonPoolCursor = 0;
+    for (let i = 0; i < this._lpSparks.length; i++) this._lpSparks[i].active = false;
+    for (let i = 0; i < this._lpSmokePuffs.length; i++) this._lpSmokePuffs[i].active = false;
+    for (let i = 0; i < this._lpRibbons.length; i++) this._lpRibbons[i].active = false;
+    this._lpSparkCursor = 0;
+    this._lpSparkActiveCount = 0;
+    this._lpSmokeCursor = 0;
+    this._lpSmokeActiveCount = 0;
+    this._lpRibbonCursor = 0;
+    this._lpRibbonActiveCount = 0;
+    this._lpLifetimeSpawns.sparks = 0;
+    this._lpLifetimeSpawns.puffs = 0;
+    this._lpLifetimeSpawns.ribbons = 0;
     this._poiBeaconCount = 0;
     this._lastPoiBeaconCount = 0;
     for (let i = 0; i < this._trackDecals.length; i++) {
@@ -126,6 +210,18 @@ export class VfxSystem3D {
     this.reset();
   }
 
+  _countAllSmokePuffs() {
+    let smokeN = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const ep = this._particles[i];
+      if (ep && ep.quad === 0 && !ep.additive) smokeN++;
+    }
+    for (let i = 0; i < this._lpSmokePuffs.length; i++) {
+      if (this._lpSmokePuffs[i].active) smokeN++;
+    }
+    return smokeN;
+  }
+
   _pushParticle(p) {
     // Cap opaque smoke clouds independently so back-to-back grenades/RPGs never turn street corridors into grey soup
     if (p && p.quad === 0 && !p.additive) {
@@ -137,6 +233,9 @@ export class VfxSystem3D {
           smokeN++;
           if (oldestSmokeIdx === -1) oldestSmokeIdx = i;
         }
+      }
+      for (let i = 0; i < this._lpSmokePuffs.length; i++) {
+        if (this._lpSmokePuffs[i].active) smokeN++;
       }
       if (smokeN >= MAX_SMOKE_PARTICLES && oldestSmokeIdx >= 0) {
         this._particles.splice(oldestSmokeIdx, 1);
@@ -169,8 +268,21 @@ export class VfxSystem3D {
         hotCount++;
       }
     }
+    for (let i = 0; i < this._lpSmokePuffs.length; i++) {
+      const lp = this._lpSmokePuffs[i];
+      if (!lp.active) continue;
+      smokeCount++;
+      if (lp.y > smokeMaxY) smokeMaxY = lp.y;
+      const t = lp.life > 0 ? Math.min(1, lp.age / lp.life) : 0;
+      const sz = lp.size0 + (lp.size1 - lp.size0) * t;
+      if (sz < smokeMinSize) smokeMinSize = sz;
+      if (sz > smokeMaxSize) smokeMaxSize = sz;
+    }
+    for (let i = 0; i < this._lpSparks.length; i++) {
+      if (this._lpSparks[i].active) hotCount++;
+    }
     return {
-      particleCount: this._particles.length,
+      particleCount: this._particles.length + this._lpSparkActiveCount + this._lpSmokeActiveCount + this._lpRibbonActiveCount,
       smokeCount,
       hotCount,
       scorchCount: this._scorchMarks.length,
@@ -179,7 +291,38 @@ export class VfxSystem3D {
       smokeMaxY: +smokeMaxY.toFixed(2),
       smokeMinSize: smokeMinSize < Infinity ? +smokeMinSize.toFixed(2) : 0,
       smokeMaxSize: +smokeMaxSize.toFixed(2),
-      lastCanisterMeta: this._lastSmokeCanisterMeta || null
+      lastCanisterMeta: this._lastSmokeCanisterMeta || null,
+      lowPolySparksActive: this._lpSparkActiveCount,
+      lowPolyPuffsActive: this._lpSmokeActiveCount,
+      lowPolyRibbonsActive: this._lpRibbonActiveCount
+    };
+  }
+
+  getLowPolyPoolTelemetry() {
+    let activeSparks = 0;
+    let activePuffs = 0;
+    let activeRibbons = 0;
+    for (let i = 0; i < this._lpSparks.length; i++) {
+      if (this._lpSparks[i].active) activeSparks++;
+    }
+    for (let i = 0; i < this._lpSmokePuffs.length; i++) {
+      if (this._lpSmokePuffs[i].active) activePuffs++;
+    }
+    for (let i = 0; i < this._lpRibbons.length; i++) {
+      if (this._lpRibbons[i].active) activeRibbons++;
+    }
+    return {
+      vboSubDataReady: Boolean(this._vboAlpha && this._vboAdd),
+      maxSparks: MAX_LOWPOLY_SPARKS,
+      maxPuffs: MAX_LOWPOLY_PUFFS,
+      maxRibbons: MAX_LOWPOLY_RIBBONS,
+      maxSmoke: MAX_SMOKE_PARTICLES,
+      activeSparks,
+      activePuffs,
+      activeRibbons,
+      activeLegacyParticles: this._particles.length,
+      totalSmokeCount: this._countAllSmokePuffs(),
+      lifetimeSpawns: { ...this._lpLifetimeSpawns }
     };
   }
 
@@ -334,18 +477,37 @@ export class VfxSystem3D {
   }
 
   /**
-   * Queue an immediate world-space camera-facing ribbon (thin glowing tracer, optical fiber, or rocket flare)
-   * rendered during the next render() pass without persistent particle overhead.
+   * Queue an immediate world-space camera-facing ribbon (zero-GC pooled slot!).
    */
   emitFrameRibbon(x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive = true) {
-    this._frameRibbons.push({ x0, y0, z0, x1, y1, z1, width, r, g, b, a, additive });
+    if (this._frameRibbonPoolCursor >= MAX_FRAME_RIBBON_SLOTS) return;
+    const slot = this._frameRibbonPool[this._frameRibbonPoolCursor++];
+    slot.billboard = false;
+    slot.x0 = x0; slot.y0 = y0; slot.z0 = z0;
+    slot.x1 = x1; slot.y1 = y1; slot.z1 = z1;
+    slot.width = width;
+    slot.quadIdx = 3;
+    slot.r = r; slot.g = g; slot.b = b; slot.a = a;
+    slot.additive = additive;
+    slot.nearFadeShaft = false;
+    this._frameRibbons.push(slot);
   }
 
   /**
-   * Queue a single immediate camera-facing sprite billboard for the current frame (e.g., rocket nozzle glare).
+   * Queue a single immediate camera-facing sprite billboard for the current frame (zero-GC pooled slot!).
    */
   emitFrameBillboard(x, y, z, size, quadIdx, r, g, b, a, rot = 0, additive = true) {
-    this._frameRibbons.push({ billboard: true, x, y, z, size, quadIdx, r, g, b, a, rot, additive });
+    if (this._frameRibbonPoolCursor >= MAX_FRAME_RIBBON_SLOTS) return;
+    const slot = this._frameRibbonPool[this._frameRibbonPoolCursor++];
+    slot.billboard = true;
+    slot.x = x; slot.y = y; slot.z = z;
+    slot.size = size;
+    slot.quadIdx = quadIdx;
+    slot.r = r; slot.g = g; slot.b = b; slot.a = a;
+    slot.rot = rot;
+    slot.additive = additive;
+    slot.nearFadeShaft = false;
+    this._frameRibbons.push(slot);
   }
 
   /**
@@ -2395,7 +2557,406 @@ export class VfxSystem3D {
     }
   }
 
+  // ── Shared Zero-GC Low-Poly First-Second Weapon VFX Pool (Slots 1–3) ──────
+
+  spawnLowPolySpark(x, y, z, vx, vy, vz, life, w0, w1, lenSec, r0, g0, b0, r1, g1, b1, a0 = 0.98, drag = 1.9, grav = 6.2, floorY = 0.02, tag = 0) {
+    const pool = this._lpSparks;
+    const len = pool.length;
+    let slot = null;
+    for (let k = 0; k < len; k++) {
+      const idx = (this._lpSparkCursor + k) % len;
+      if (!pool[idx].active) {
+        slot = pool[idx];
+        this._lpSparkCursor = (idx + 1) % len;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = pool[this._lpSparkCursor];
+      this._lpSparkCursor = (this._lpSparkCursor + 1) % len;
+    }
+    slot.active = true;
+    slot.x = x; slot.y = y; slot.z = z;
+    slot.vx = vx; slot.vy = vy; slot.vz = vz;
+    slot.drag = drag; slot.grav = grav; slot.floorY = floorY;
+    slot.age = 0; slot.life = life;
+    slot.w0 = w0; slot.w1 = w1; slot.lenSec = lenSec;
+    slot.r0 = r0; slot.g0 = g0; slot.b0 = b0;
+    slot.r1 = r1; slot.g1 = g1; slot.b1 = b1;
+    slot.a0 = a0; slot.tag = tag;
+    this._lpLifetimeSpawns.sparks++;
+    return slot;
+  }
+
+  spawnLowPolySmokePuff(x, y, z, vx, vy, vz, life, size0, size1, r0, g0, b0, r1, g1, b1, a0 = 0.46, drag = 2.4, grav = -0.10, floorY = 0.04, tag = 0) {
+    // Strictly respect global MAX_SMOKE_PARTICLES = 96 cap (evict oldest low-poly puff if full, never exceed 96!)
+    const pool = this._lpSmokePuffs;
+    const len = pool.length;
+    const totalSmoke = this._countAllSmokePuffs();
+    let slot = null;
+    if (totalSmoke >= MAX_SMOKE_PARTICLES) {
+      let oldestAge = -1;
+      for (let i = 0; i < len; i++) {
+        if (pool[i].active && pool[i].age > oldestAge) {
+          oldestAge = pool[i].age;
+          slot = pool[i];
+        }
+      }
+      if (!slot) return null;
+    } else {
+      for (let k = 0; k < len; k++) {
+        const idx = (this._lpSmokeCursor + k) % len;
+        if (!pool[idx].active) {
+          slot = pool[idx];
+          this._lpSmokeCursor = (idx + 1) % len;
+          break;
+        }
+      }
+      if (!slot) {
+        slot = pool[this._lpSmokeCursor];
+        this._lpSmokeCursor = (this._lpSmokeCursor + 1) % len;
+      }
+    }
+    slot.active = true;
+    slot.x = x; slot.y = y; slot.z = z;
+    slot.vx = vx; slot.vy = vy; slot.vz = vz;
+    slot.drag = drag; slot.grav = grav; slot.floorY = floorY;
+    slot.age = 0; slot.life = life;
+    slot.size0 = size0; slot.size1 = size1;
+    slot.yaw = this._rnd() * 6.283;
+    slot.pitch = this._rnd() * 6.283;
+    slot.roll = this._rnd() * 6.283;
+    slot.vyaw = (this._rnd() - 0.5) * 2.2;
+    slot.vpitch = (this._rnd() - 0.5) * 1.8;
+    slot.sx = 0.88 + this._rnd() * 0.34;
+    slot.sy = 0.74 + this._rnd() * 0.28;
+    slot.sz = 0.88 + this._rnd() * 0.34;
+    slot.r0 = r0; slot.g0 = g0; slot.b0 = b0;
+    slot.r1 = r1; slot.g1 = g1; slot.b1 = b1;
+    slot.a0 = a0; slot.tag = tag;
+    this._lpLifetimeSpawns.puffs++;
+    return slot;
+  }
+
+  spawnLowPolyRibbonSeg(x0, y0, z0, x1, y1, z1, life, w0, w1, r0, g0, b0, r1, g1, b1, a0 = 0.56, tag = 0) {
+    const pool = this._lpRibbons;
+    const len = pool.length;
+    let slot = null;
+    for (let k = 0; k < len; k++) {
+      const idx = (this._lpRibbonCursor + k) % len;
+      if (!pool[idx].active) {
+        slot = pool[idx];
+        this._lpRibbonCursor = (idx + 1) % len;
+        break;
+      }
+    }
+    if (!slot) {
+      slot = pool[this._lpRibbonCursor];
+      this._lpRibbonCursor = (this._lpRibbonCursor + 1) % len;
+    }
+    slot.active = true;
+    slot.x0 = x0; slot.y0 = y0; slot.z0 = z0;
+    slot.x1 = x1; slot.y1 = y1; slot.z1 = z1;
+    slot.vx = (this._rnd() - 0.5) * 0.14;
+    slot.vy = 0.08 + this._rnd() * 0.10;
+    slot.vz = (this._rnd() - 0.5) * 0.14;
+    slot.age = 0; slot.life = life;
+    slot.w0 = w0; slot.w1 = w1;
+    slot.jag0 = (this._rnd() - 0.5) * 0.55;
+    slot.jag1 = (this._rnd() - 0.5) * 0.55;
+    slot.r0 = r0; slot.g0 = g0; slot.b0 = b0;
+    slot.r1 = r1; slot.g1 = g1; slot.b1 = b1;
+    slot.a0 = a0; slot.tag = tag;
+    this._lpLifetimeSpawns.ribbons++;
+    return slot;
+  }
+
+  /**
+   * Slot 1 — Автомат (Эталон А3): one crisp impulse of a 3-round short burst (0 GC!).
+   * - Dense forward cone of 14 sharp additive orange-white muzzle-brake sparks (ZERO laser beam!)
+   * - 2 small semi-transparent dark-gray faceted low-poly smoke puffs (ZERO big white blob!)
+   */
+  spawnRifleImpulseLowPoly(x, y, z, dirX, dirY, dirZ, groundY = 0) {
+    const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+    const nx = dirX / dLen;
+    const ny = dirY / dLen;
+    const nz = dirZ / dLen;
+    const rx = -nz;
+    const rz = nx;
+    const floor = Number.isFinite(groundY) ? (groundY + 0.02) : 0.02;
+
+    // 1. Tight forward cone of 14 sharp additive orange-white sparks from the muzzle brake
+    for (let i = 0; i < 14; i++) {
+      const coneAng = (this._rnd() - 0.5) * 0.52;
+      const pitchOff = (this._rnd() - 0.42) * 0.34;
+      const isCore = i < 6;
+      const spd = isCore ? (4.6 + this._rnd() * 2.8) : (2.8 + this._rnd() * 3.2);
+      const sx = nx * Math.cos(coneAng) + rx * Math.sin(coneAng);
+      const sz = nz * Math.cos(coneAng) + rz * Math.sin(coneAng);
+      const sy = ny + pitchOff;
+      this.spawnLowPolySpark(
+        x + nx * (0.04 + this._rnd() * 0.05),
+        y + (this._rnd() - 0.5) * 0.025,
+        z + nz * (0.04 + this._rnd() * 0.05),
+        sx * spd, sy * spd + 0.18, sz * spd,
+        isCore ? (0.125 + this._rnd() * 0.055) : (0.145 + this._rnd() * 0.065),
+        isCore ? 0.050 : 0.036,
+        0.012,
+        isCore ? 0.074 : 0.058,
+        1.0, isCore ? 0.96 : 0.86, isCore ? 0.78 : 0.44,
+        1.0, 0.40, 0.06,
+        1.0, 2.5, isCore ? 2.4 : 5.4, floor, 1
+      );
+    }
+
+    // 2. Strictly 2 small semi-transparent dark-gray faceted low-poly smoke puffs (NO big white blobs!)
+    for (let p = 0; p < 2; p++) {
+      const side = (p === 0 ? -1 : 1) * (0.12 + this._rnd() * 0.12);
+      const fwd = 0.52 + this._rnd() * 0.34;
+      this.spawnLowPolySmokePuff(
+        x + nx * (0.08 + p * 0.06) + rx * side * 0.16,
+        y + 0.018 + p * 0.018,
+        z + nz * (0.08 + p * 0.06) + rz * side * 0.16,
+        nx * fwd + rx * side,
+        0.22 + this._rnd() * 0.14,
+        nz * fwd + rz * side,
+        0.44 + this._rnd() * 0.08,
+        0.058, 0.162 + this._rnd() * 0.030,
+        0.30, 0.31, 0.33,
+        0.16, 0.17, 0.19,
+        0.48, 2.7, -0.09, floor, 1
+      );
+    }
+  }
+
+  /**
+   * Slot 2 — Граната (Эталон Г3): crisp orange-yellow fuse sparks flaking immediately behind flying low-poly grenade (0 GC!).
+   */
+  spawnGrenadeFuseSparksLowPoly(x, y, z, vx, vy, vz, count = 2, groundY = 0) {
+    const vLen = Math.hypot(vx, vy, vz) || 1;
+    const bnx = -vx / vLen;
+    const bny = -vy / vLen;
+    const bnz = -vz / vLen;
+    const rx = -bnz;
+    const rz = bnx;
+    const floor = Number.isFinite(groundY) ? (groundY + 0.02) : 0.02;
+    for (let i = 0; i < count; i++) {
+      const sp = 1.65 + this._rnd() * 1.45;
+      const lat = (this._rnd() - 0.5) * 0.90;
+      const up = (this._rnd() - 0.35) * 0.85;
+      this.spawnLowPolySpark(
+        x + bnx * 0.04 + (this._rnd() - 0.5) * 0.02,
+        y + bny * 0.04 + (this._rnd() - 0.5) * 0.02,
+        z + bnz * 0.04 + (this._rnd() - 0.5) * 0.02,
+        bnx * sp + rx * lat,
+        bny * sp + up,
+        bnz * sp + rz * lat,
+        0.155 + this._rnd() * 0.055,
+        0.046, 0.014, 0.105,
+        1.0, 0.95, 0.44,
+        1.0, 0.44, 0.05,
+        1.0, 2.0, 3.8, floor, 2
+      );
+    }
+  }
+
+  /**
+   * Slot 3 — РПГ (Утверждённый эталон): front orange-white motor exit + rear conical backblast of sharp orange sparks
+   * & 5 faceted light-gray low-poly dust/smoke puffs (strictly 4–6 puffs, 0 GC!).
+   */
+  spawnRpgLaunchLowPoly(frontX, frontY, frontZ, backX, backY, backZ, dirX, dirY, dirZ, groundY = 0) {
+    const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
+    const nx = dirX / dLen;
+    const ny = dirY / dLen;
+    const nz = dirZ / dLen;
+    const bnx = -nx;
+    const bnz = -nz;
+    const rx = -nz;
+    const rz = nx;
+    const floor = Number.isFinite(groundY) ? (groundY + 0.03) : 0.03;
+
+    // 1. Front motor ignition orange-white spark burst at rocket exit
+    for (let i = 0; i < 10; i++) {
+      const ang = (this._rnd() - 0.5) * 0.44;
+      const spd = 3.2 + this._rnd() * 3.0;
+      const sx = nx * Math.cos(ang) + rx * Math.sin(ang);
+      const sz = nz * Math.cos(ang) + rz * Math.sin(ang);
+      this.spawnLowPolySpark(
+        frontX + nx * 0.04,
+        frontY + (this._rnd() - 0.5) * 0.03,
+        frontZ + nz * 0.04,
+        sx * spd, ny * spd + (this._rnd() - 0.4) * 0.9, sz * spd,
+        0.14 + this._rnd() * 0.08,
+        0.046, 0.014, 0.058,
+        1.0, 0.96, 0.78,
+        1.0, 0.44, 0.06,
+        1.0, 2.5, 3.2, floor, 3
+      );
+    }
+
+    // 2. Rear conical backblast exhaust: 16 sharp additive orange sparks shooting backward
+    for (let i = 0; i < 16; i++) {
+      const cone = (this._rnd() - 0.5) * 0.72;
+      const elev = (this._rnd() - 0.50) * 0.42;
+      const spd = 2.6 + this._rnd() * 3.2;
+      const sx = bnx * Math.cos(cone) + rx * Math.sin(cone);
+      const sz = bnz * Math.cos(cone) + rz * Math.sin(cone);
+      this.spawnLowPolySpark(
+        backX + bnx * (0.04 + this._rnd() * 0.08),
+        backY + (this._rnd() - 0.5) * 0.05,
+        backZ + bnz * (0.04 + this._rnd() * 0.08),
+        sx * spd, elev * spd + 0.26, sz * spd,
+        0.18 + this._rnd() * 0.12,
+        0.048, 0.014, 0.064,
+        1.0, 0.90, 0.48,
+        1.0, 0.34, 0.04,
+        1.0, 2.2, 5.6, floor, 3
+      );
+    }
+
+    // 3. Rear conical backblast exhaust: 5 compact faceted light-gray low-poly dust/smoke puffs (4–6 puffs, clean alpha fade in 0.45–1.00s!)
+    for (let p = 0; p < 5; p++) {
+      const u = (p - 2) * 0.24 + (this._rnd() - 0.5) * 0.10;
+      const spd = 0.72 + this._rnd() * 0.62;
+      this.spawnLowPolySmokePuff(
+        backX + bnx * (0.08 + p * 0.06) + rx * u * 0.15,
+        Math.max(floor + 0.08, backY - 0.03 + (this._rnd() - 0.5) * 0.06),
+        backZ + bnz * (0.08 + p * 0.06) + rz * u * 0.15,
+        (bnx + rx * u) * spd,
+        0.16 + this._rnd() * 0.20,
+        (bnz + rz * u) * spd,
+        0.48 + this._rnd() * 0.14,
+        0.068, 0.185 + this._rnd() * 0.045,
+        0.74, 0.75, 0.76,
+        0.46, 0.48, 0.50,
+        0.44, 2.6, -0.06, floor, 3
+      );
+    }
+  }
+
+  /**
+   * Slot 3 — РПГ: narrow ragged light-gray low-poly smoke ribbon segment + crisp motor core spark behind rocket (0 GC!).
+   */
+  spawnRpgSmokeRibbonStep(x0, y0, z0, x1, y1, z1, groundY = 0) {
+    this.spawnLowPolyRibbonSeg(
+      x0, y0, z0, x1, y1, z1,
+      0.32, 0.036, 0.082,
+      0.78, 0.80, 0.82,
+      0.50, 0.52, 0.54,
+      0.56, 3
+    );
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    const dLen = Math.hypot(dx, dy, dz) || 1;
+    const floor = Number.isFinite(groundY) ? (groundY + 0.02) : 0.02;
+    this.spawnLowPolySpark(
+      x1 - (dx / dLen) * 0.05,
+      y1 - (dy / dLen) * 0.05,
+      z1 - (dz / dLen) * 0.05,
+      -(dx / dLen) * 2.2 + (this._rnd() - 0.5) * 0.55,
+      -(dy / dLen) * 2.2 + (this._rnd() - 0.5) * 0.45,
+      -(dz / dLen) * 2.2 + (this._rnd() - 0.5) * 0.55,
+      0.085, 0.028, 0.008, 0.044,
+      1.0, 0.94, 0.66,
+      1.0, 0.40, 0.05,
+      0.95, 2.6, 2.2, floor, 3
+    );
+  }
+
   // ── Quad Writing Helpers ──────────────────────────────────────────────────
+
+  _writeFacetedOctahedron(buf, countRef, x, y, z, radius, yaw, pitch, sx, sy, sz, cr, cg, cb, alpha) {
+    // 8 triangular faces = 24 vertices = 4 quad slots (0 new shaders, 0 GC!)
+    if (countRef.val + 4 > MAX_QUADS_PER_PASS) return;
+    const cy = Math.cos(yaw), syaw = Math.sin(yaw);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const rx = radius * sx;
+    const ry = radius * sy;
+    const rz = radius * sz;
+    const v = this._octVerts;
+    // Transform 6 cardinal vertices: +Y, -Y, +X, -X, +Z, -Z (Rx(pitch) then Ry(yaw))
+    // Vertex 0 (+Y: 0, +ry, 0) & 1 (-Y: 0, -ry, 0)
+    const y0y = ry * cp;
+    const y0z = ry * sp;
+    v[0] = x + y0z * syaw;  v[1] = y + y0y;  v[2] = z + y0z * cy;
+    v[3] = x - y0z * syaw;  v[4] = y - y0y;  v[5] = z - y0z * cy;
+    // Vertex 2 (+X: +rx, 0, 0) & 3 (-X: -rx, 0, 0)
+    v[6] = x + rx * cy;     v[7] = y;        v[8] = z - rx * syaw;
+    v[9] = x - rx * cy;     v[10] = y;       v[11] = z + rx * syaw;
+    // Vertex 4 (+Z: 0, 0, +rz) & 5 (-Z: 0, 0, -rz)
+    const z4y = -rz * sp;
+    const z4z = rz * cp;
+    v[12] = x + z4z * syaw; v[13] = y + z4y; v[14] = z + z4z * cy;
+    v[15] = x - z4z * syaw; v[16] = y - z4y; v[17] = z - z4z * cy;
+
+    let o = countRef.val * 6 * FLOATS_PER_VERT;
+    const faces = OCTA_FACES;
+    // Key light direction (normalized top-front-right) for crisp flat low-poly facet shading
+    const lx = 0.44, ly = 0.80, lz = 0.40;
+    for (let f = 0; f < 24; f += 3) {
+      const i0 = faces[f] * 3;
+      const i1 = faces[f + 1] * 3;
+      const i2 = faces[f + 2] * 3;
+      const ax = v[i0], ay = v[i0 + 1], az = v[i0 + 2];
+      const bx = v[i1], by = v[i1 + 1], bz = v[i1 + 2];
+      const cx = v[i2], cy2 = v[i2 + 1], cz = v[i2 + 2];
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx - ax, e2y = cy2 - ay, e2z = cz - az;
+      let fnx = e1y * e2z - e1z * e2y;
+      let fny = e1z * e2x - e1x * e2z;
+      let fnz = e1x * e2y - e1y * e2x;
+      const nLen = Math.hypot(fnx, fny, fnz) || 1;
+      const ndl = (fnx * lx + fny * ly + fnz * lz) / nLen;
+      const shade = 0.62 + 0.38 * (ndl > 0 ? ndl : ndl * 0.25);
+      const fr = cr * shade;
+      const fg = cg * shade;
+      const fb = cb * shade;
+      buf[o++] = ax;  buf[o++] = ay;  buf[o++] = az;  buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = fr; buf[o++] = fg; buf[o++] = fb; buf[o++] = alpha;
+      buf[o++] = bx;  buf[o++] = by;  buf[o++] = bz;  buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = fr; buf[o++] = fg; buf[o++] = fb; buf[o++] = alpha;
+      buf[o++] = cx;  buf[o++] = cy2; buf[o++] = cz;  buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = fr; buf[o++] = fg; buf[o++] = fb; buf[o++] = alpha;
+    }
+    countRef.val += 4;
+  }
+
+  _writeRaggedRibbon(buf, countRef, x0, y0, z0, x1, y1, z1, w0, w1, jag0, jag1, eye, r, g, b, a) {
+    if (countRef.val >= MAX_QUADS_PER_PASS) return;
+    const dx = x1 - x0;
+    const dy = y1 - y0;
+    const dz = z1 - z0;
+    if (dx * dx + dy * dy + dz * dz < 1e-6) return;
+    const mx = (x0 + x1) * 0.5;
+    const my = (y0 + y1) * 0.5;
+    const mz = (z0 + z1) * 0.5;
+    const vx = eye[0] - mx;
+    const vy = eye[1] - my;
+    const vz = eye[2] - mz;
+    let sx = dy * vz - dz * vy;
+    let sy = dz * vx - dx * vz;
+    let sz = dx * vy - dy * vx;
+    const sl = Math.hypot(sx, sy, sz) || 1;
+    sx /= sl; sy /= sl; sz /= sl;
+    const hw0L = w0 * (0.5 + jag0 * 0.32);
+    const hw0R = w0 * (0.5 - jag0 * 0.28);
+    const hw1L = w1 * (0.5 + jag1 * 0.32);
+    const hw1R = w1 * (0.5 - jag1 * 0.28);
+    let o = countRef.val * 6 * FLOATS_PER_VERT;
+    const p0x = x0 - sx * hw0L, p0y = y0 - sy * hw0L, p0z = z0 - sz * hw0L;
+    const p1x = x1 - sx * hw1L, p1y = y1 - sy * hw1L, p1z = z1 - sz * hw1L;
+    const p2x = x1 + sx * hw1R, p2y = y1 + sy * hw1R, p2z = z1 + sz * hw1R;
+    const p3x = x0 + sx * hw0R, p3y = y0 + sy * hw0R, p3z = z0 + sz * hw0R;
+    const rLit = r * 1.06, gLit = g * 1.06, bLit = b * 1.06;
+    const rShd = r * 0.84, gShd = g * 0.84, bShd = b * 0.84;
+    // Tri 1 (upper sunlit facet)
+    buf[o++] = p0x; buf[o++] = p0y; buf[o++] = p0z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rLit; buf[o++] = gLit; buf[o++] = bLit; buf[o++] = a;
+    buf[o++] = p1x; buf[o++] = p1y; buf[o++] = p1z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rLit; buf[o++] = gLit; buf[o++] = bLit; buf[o++] = a;
+    buf[o++] = p2x; buf[o++] = p2y; buf[o++] = p2z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rShd; buf[o++] = gShd; buf[o++] = bShd; buf[o++] = a;
+    // Tri 2 (lower shaded facet)
+    buf[o++] = p0x; buf[o++] = p0y; buf[o++] = p0z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rLit; buf[o++] = gLit; buf[o++] = bLit; buf[o++] = a;
+    buf[o++] = p2x; buf[o++] = p2y; buf[o++] = p2z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rShd; buf[o++] = gShd; buf[o++] = bShd; buf[o++] = a;
+    buf[o++] = p3x; buf[o++] = p3y; buf[o++] = p3z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rShd; buf[o++] = gShd; buf[o++] = bShd; buf[o++] = a;
+    countRef.val++;
+  }
 
   _writeQuadFlat(buf, countRef, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, uv, r, g, b, a) {
     if (countRef.val >= MAX_QUADS_PER_PASS) return;
@@ -2753,6 +3314,123 @@ export class VfxSystem3D {
       }
     }
     this._frameRibbons.length = 0;
+    this._frameRibbonPoolCursor = 0;
+
+    // 3a. Step & Render Shared Zero-GC Low-Poly Weapon VFX Pools (sparks, faceted 3D smoke puffs, ragged smoke ribbons!)
+    let activeLpSparks = 0;
+    const spPool = this._lpSparks;
+    for (let i = 0; i < spPool.length; i++) {
+      const sp = spPool[i];
+      if (!sp.active) continue;
+      sp.age += dtSec;
+      if (sp.age >= sp.life) {
+        sp.active = false;
+        continue;
+      }
+      activeLpSparks++;
+      const t = sp.age / sp.life;
+      const damp = Math.max(0, 1 - sp.drag * dtSec);
+      sp.vx *= damp;
+      sp.vy = (sp.vy - sp.grav * dtSec) * Math.max(0, 1 - sp.drag * 0.35 * dtSec);
+      sp.vz *= damp;
+      sp.x += sp.vx * dtSec;
+      sp.y += sp.vy * dtSec;
+      sp.z += sp.vz * dtSec;
+      if (sp.y < sp.floorY) {
+        sp.y = sp.floorY;
+        sp.vy = Math.abs(sp.vy) * 0.34;
+        sp.vx *= 0.65;
+        sp.vz *= 0.65;
+      }
+      const w = sp.w0 + (sp.w1 - sp.w0) * t;
+      const fade = (1.0 - t) * (1.0 - t * 0.45);
+      const a = sp.a0 * fade;
+      if (a <= 0.015) continue;
+      const r = sp.r0 + (sp.r1 - sp.r0) * t;
+      const g = sp.g0 + (sp.g1 - sp.g0) * t;
+      const b = sp.b0 + (sp.b1 - sp.b0) * t;
+      const dtTail = sp.lenSec * (1.0 - t * 0.35);
+      this._writeRibbon(
+        this._addData, addRef,
+        sp.x - sp.vx * dtTail, sp.y - sp.vy * dtTail, sp.z - sp.vz * dtTail,
+        sp.x + sp.vx * (dtTail * 0.22), sp.y + sp.vy * (dtTail * 0.22), sp.z + sp.vz * (dtTail * 0.22),
+        w, eye, QUAD_UV[3], r, g, b, a
+      );
+    }
+    this._lpSparkActiveCount = activeLpSparks;
+
+    let activeLpPuffs = 0;
+    const pfPool = this._lpSmokePuffs;
+    for (let i = 0; i < pfPool.length; i++) {
+      const pf = pfPool[i];
+      if (!pf.active) continue;
+      pf.age += dtSec;
+      if (pf.age >= pf.life) {
+        pf.active = false;
+        continue;
+      }
+      activeLpPuffs++;
+      const t = pf.age / pf.life;
+      const damp = Math.max(0, 1 - pf.drag * dtSec);
+      pf.vx *= damp;
+      pf.vy = (pf.vy - pf.grav * dtSec) * damp;
+      pf.vz *= damp;
+      pf.x += pf.vx * dtSec;
+      pf.y += pf.vy * dtSec;
+      pf.z += pf.vz * dtSec;
+      if (pf.y < pf.floorY) pf.y = pf.floorY;
+      pf.yaw += pf.vyaw * dtSec;
+      pf.pitch += pf.vpitch * dtSec;
+      const dCam = Math.hypot(pf.x - eye[0], pf.y - eye[1], pf.z - eye[2]);
+      if (dCam <= 1.30) continue;
+      const nearFade = dCam < 2.35 ? Math.pow((dCam - 1.30) / 1.05, 2) : 1.0;
+      const fadeIn = t < 0.14 ? (t / 0.14) : 1.0;
+      const fadeOut = Math.pow(1.0 - t, 1.35);
+      const a = pf.a0 * fadeIn * fadeOut * nearFade;
+      if (a <= 0.012) continue;
+      const sz = pf.size0 + (pf.size1 - pf.size0) * (1.0 - (1.0 - t) * (1.0 - t));
+      const r = pf.r0 + (pf.r1 - pf.r0) * t;
+      const g = pf.g0 + (pf.g1 - pf.g0) * t;
+      const b = pf.b0 + (pf.b1 - pf.b0) * t;
+      this._writeFacetedOctahedron(
+        this._alphaData, alphaRef,
+        pf.x, pf.y, pf.z, sz,
+        pf.yaw, pf.pitch,
+        pf.sx, pf.sy, pf.sz,
+        r, g, b, a
+      );
+    }
+    this._lpSmokeActiveCount = activeLpPuffs;
+
+    let activeLpRibbons = 0;
+    const rbPool = this._lpRibbons;
+    for (let i = 0; i < rbPool.length; i++) {
+      const rb = rbPool[i];
+      if (!rb.active) continue;
+      rb.age += dtSec;
+      if (rb.age >= rb.life) {
+        rb.active = false;
+        continue;
+      }
+      activeLpRibbons++;
+      const t = rb.age / rb.life;
+      rb.x0 += rb.vx * dtSec; rb.y0 += rb.vy * dtSec; rb.z0 += rb.vz * dtSec;
+      rb.x1 += rb.vx * dtSec; rb.y1 += rb.vy * dtSec; rb.z1 += rb.vz * dtSec;
+      const fadeOut = Math.pow(1.0 - t, 1.3);
+      const a = rb.a0 * fadeOut;
+      if (a <= 0.012) continue;
+      const wA = rb.w0 + (rb.w1 - rb.w0) * t;
+      const wB = wA * 1.18;
+      const r = rb.r0 + (rb.r1 - rb.r0) * t;
+      const g = rb.g0 + (rb.g1 - rb.g0) * t;
+      const b = rb.b0 + (rb.b1 - rb.b0) * t;
+      this._writeRaggedRibbon(
+        this._alphaData, alphaRef,
+        rb.x0, rb.y0, rb.z0, rb.x1, rb.y1, rb.z1,
+        wA, wB, rb.jag0, rb.jag1, eye, r, g, b, a
+      );
+    }
+    this._lpRibbonActiveCount = activeLpRibbons;
 
     // 3b. Division-style Diegetic POI Markers (animated luminous ground ring + slim vertical light beam, 0 GC!)
     const poiCount = this._poiBeaconCount;

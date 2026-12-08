@@ -1767,6 +1767,7 @@ export class UnitRig3D {
         moveK: 0,
         stridePhase: 0,
         recoilK: 0,
+        rifleWeldK: 0,
         throwP: -1,
         launchP: -1,
         flinchK: 0,
@@ -1856,30 +1857,55 @@ export class UnitRig3D {
         } else if (sa && sa.kind === 'settle') {
           crouchK = Math.max(crouchK, 0.52 * Math.sin(sa.p * Math.PI));
         } else if (sa && sa.kind === 'launch' && isActor) {
+          // Slot 3 (RPG, 0.00-1.00s): 0.00-0.25s compact crouch brace -> 0.25-0.55s hold -> 0.55-1.00s smooth recovery
           const lp = sa.p;
-          const kL = lp < 0.32 ? (lp / 0.32) : lp < 0.72 ? 1.0 : Math.max(0, 1 - (lp - 0.72) / 0.28);
-          crouchK = Math.max(crouchK, 0.95 * kL);
+          const kL = lp < 0.25
+            ? Math.sin((lp / 0.25) * Math.PI * 0.5)
+            : lp < 0.55
+              ? 1.0
+              : Math.max(0, 1 - (lp - 0.55) / 0.45);
+          crouchK = Math.max(crouchK, 0.88 * kL);
         } else if (sa && sa.kind === 'burst' && sa.isMg && isActor) {
+          // Slot 1 (Rifle А3, 0.00-1.00s): 0.00-0.12s shoulder weld brace -> 0.12-0.55s hold -> 0.55-1.00s smooth settle
           const bp = sa.p;
-          const kM = bp < 0.16 ? (bp / 0.16) : bp < 0.86 ? 1.0 : Math.max(0, 1 - (bp - 0.86) / 0.14);
-          crouchK = Math.max(crouchK, 0.78 * kM);
+          const kM = bp < 0.12
+            ? Math.sin((bp / 0.12) * Math.PI * 0.5)
+            : bp < 0.58
+              ? 1.0
+              : Math.max(0, 1 - (bp - 0.58) / 0.42);
+          crouchK = Math.max(crouchK, 0.62 * kM);
         } else if (sa && (sa.kind === 'throw' || sa.kind === 'launch') && !isActor) {
-          crouchK = Math.max(crouchK, 0.74 * Math.sin(sa.p * Math.PI));
+          crouchK = Math.max(crouchK, 0.68 * Math.sin(sa.p * Math.PI));
         }
         crouchK *= (1.0 - moveK);
 
         // Recoil impulse (strictly axial backward into shoulder on aim/fire!)
         let recoilK = 0;
+        let rifleWeldK = 0;
         if (downP <= 0.001 && !isRunning) {
           if (sa && sa.kind === 'burst') {
-            const stagger = sIdx * 0.07;
-            const pulsePh = ((sa.p + stagger) * 5.0) % 1.0;
-            const pulse = pulsePh < 0.24 ? (pulsePh / 0.24) : Math.exp(-((pulsePh - 0.24) / 0.76) * 3.8);
-            const activeMask = (isActor || sIdx <= 2) ? (isActor ? 1.0 : 0.65) : 0.25;
-            recoilK = pulse * (1 - sa.p * 0.18) * activeMask;
-          } else if (sa && sa.kind === 'launch' && isActor && sa.p >= 0.34 && sa.p <= 0.68) {
-            const u = (sa.p - 0.34) / 0.34;
-            recoilK = Math.sin(Math.min(1, u * 1.8) * Math.PI) * Math.exp(-u * 2.1) * 1.25;
+            const bp = sa.p;
+            // 0.00-0.12s shoulder weld; 0.12-0.55s 3 crisp impulses (0.120, 0.265, 0.410); 0.55-1.00s recovery
+            rifleWeldK = bp < 0.12
+              ? Math.sin((bp / 0.12) * Math.PI * 0.5)
+              : bp < 0.56
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (bp - 0.56) / 0.44), 1.4);
+            if (bp >= 0.12 && bp <= 0.60) {
+              const localT = bp - 0.12;
+              const slotLen = 0.145; // 3 crisp impulses at 0.12, 0.265, 0.41
+              const impulseIdx = Math.floor(localT / slotLen);
+              if (impulseIdx >= 0 && impulseIdx < 3) {
+                const phI = (localT - impulseIdx * slotLen) / slotLen;
+                const pulse = phI < 0.20 ? (phI / 0.20) : Math.exp(-((phI - 0.20) / 0.80) * 4.4);
+                const activeMask = isActor ? 1.0 : (sIdx <= 2 ? 0.55 : 0.20);
+                recoilK = pulse * activeMask;
+              }
+            }
+          } else if (sa && sa.kind === 'launch' && isActor && sa.p >= 0.25 && sa.p <= 0.52) {
+            // Slot 3 (RPG): crisp launch ignition recoil at 0.25-0.45s
+            const u = (sa.p - 0.25) / 0.27;
+            recoilK = Math.sin(Math.min(1, u * 2.2) * Math.PI) * Math.exp(-u * 2.4) * 1.15;
           } else if (anim.recoil > 0.01) {
             recoilK = Math.min(1.2, anim.recoil * 2.2);
           }
@@ -1932,6 +1958,7 @@ export class UnitRig3D {
         st.moveK = moveK;
         st.stridePhase = stridePhase;
         st.recoilK = recoilK;
+        st.rifleWeldK = rifleWeldK;
         st.throwP = throwP;
         st.launchP = launchP;
         st.flinchK = flinchK;
@@ -1949,7 +1976,7 @@ export class UnitRig3D {
         st.stateTag = downP > 0.01 ? 'down'
           : flinchK > 0.05 ? 'flinch'
           : throwP >= 0 ? 'throw'
-          : recoilK > 0.04 || launchP >= 0 ? 'aim_fire'
+          : recoilK > 0.04 || rifleWeldK > 0.04 || launchP >= 0 ? 'aim_fire'
           : moveK > 0.05 ? 'move'
           : crouchK > 0.25 ? 'crouch' : 'idle';
 
@@ -2039,9 +2066,10 @@ export class UnitRig3D {
           if (recoilK > 0.01) tx -= 0.016 * recoilK;
           if (flinchK > 0.01) tx -= 0.020 * flinchK;
           if (throwP >= 0) {
-            const tCoil = throwP < 0.34 ? (throwP / 0.34) : throwP < 0.56 ? (1 - (throwP - 0.34) / 0.22) : 0;
-            const tFwd = throwP >= 0.34 && throwP < 0.58 ? Math.sin(((throwP - 0.34) / 0.24) * Math.PI) : 0;
-            tx += (-0.018 * tCoil + 0.030 * tFwd);
+            // Slot 2 (Grenade Г3, 0.00-1.00s): compact wind-up 0.00-0.28s strictly inside cylinder, smooth settle 0.28-1.00s
+            const tCoil = throwP < 0.17 ? (throwP / 0.17) : throwP < 0.28 ? (1 - (throwP - 0.17) / 0.11) : 0;
+            const tFwd = throwP >= 0.17 && throwP < 0.40 ? Math.sin(((throwP - 0.17) / 0.23) * Math.PI) : 0;
+            tx += (-0.014 * tCoil + 0.022 * tFwd);
           }
         }
 
@@ -2075,29 +2103,33 @@ export class UnitRig3D {
             rz -= 0.095 * st.moveK;
             ry -= Math.sin(st.stridePhase) * 0.062 * st.moveK;
           }
-          // Aim / Fire: crisp rearward shoulder recoil impulse (positive rz tilts torso back!)
-          if (st.recoilK > 0.005) {
-            rz += 0.090 * st.recoilK;
-            ry -= 0.048 * st.recoilK;
+          // Aim / Fire (Slot 1 А3): crisp shoulder-weld turn (0.00-0.12s) + axial rearward recoil into shoulder!
+          if (st.rifleWeldK > 0.005) {
+            ry -= 0.14 * st.rifleWeldK;
+            rz -= 0.055 * st.rifleWeldK;
           }
-          // Throw: compact shoulder coil -> overhand whip synced to release frame!
+          if (st.recoilK > 0.005) {
+            rz += 0.092 * st.recoilK;
+            ry -= 0.052 * st.recoilK;
+          }
+          // Throw (Slot 2 Г3, 0.00-1.00s): compact shoulder coil (0.00-0.17s) -> release whip (0.17-0.28s) -> smooth tucked return (0.28-1.00s)!
           if (st.throwP >= 0) {
             const p = st.throwP;
-            if (p < 0.34) {
-              const u = p / 0.34;
+            if (p < 0.17) {
+              const u = p / 0.17;
               const s = u * u * (3 - 2 * u);
-              ry -= 0.44 * s;
-              rz += 0.10 * s;
-            } else if (p < 0.56) {
-              const u = (p - 0.34) / 0.22;
+              ry -= 0.34 * s;
+              rz += 0.08 * s;
+            } else if (p < 0.34) {
+              const u = (p - 0.17) / 0.17;
               const d = u * u * (3 - 2 * u);
-              ry += -0.44 * (1 - d) + 0.26 * d;
-              rz += 0.10 * (1 - d) - 0.14 * d;
+              ry += -0.34 * (1 - d) + 0.20 * d;
+              rz += 0.08 * (1 - d) - 0.11 * d;
             } else {
-              const u = (p - 0.56) / 0.44;
+              const u = Math.min(1, (p - 0.34) / 0.52);
               const rec = (1 - u) * (1 - u);
-              ry += 0.26 * rec;
-              rz -= 0.14 * rec;
+              ry += 0.20 * rec;
+              rz -= 0.11 * rec;
             }
           }
           // Flinch: crisp upper-body shoulder recoil jolt on hit!
@@ -2122,43 +2154,52 @@ export class UnitRig3D {
             const armBob = Math.sin(st.stridePhase) * (isRight ? 1 : -1);
             rz += armBob * 0.055 * st.moveK - 0.04 * st.moveK;
           }
-          // Aim / Fire: strict backward axial recoil into right shoulder + compact muzzle rise!
-          if (st.recoilK > 0.005) {
-            tx -= (isRight ? 0.030 : 0.022) * st.recoilK;
-            rz += (isRight ? 0.115 : 0.075) * st.recoilK;
+          // Aim / Fire (Slot 1 А3): crisp shoulder-weld lift (0.00-0.12s) + strict axial backward recoil into shoulder!
+          if (st.rifleWeldK > 0.005) {
+            tx -= (isRight ? 0.014 : 0.008) * st.rifleWeldK;
+            rz += (isRight ? 0.075 : 0.055) * st.rifleWeldK;
           }
-          // Launch (RPG / MANPADS): steady shoulder brace
+          if (st.recoilK > 0.005) {
+            tx -= (isRight ? 0.030 : 0.020) * st.recoilK;
+            rz += (isRight ? 0.118 : 0.074) * st.recoilK;
+          }
+          // Launch (Slot 3 RPG, 0.00-1.00s): 0.00-0.25s mount RPG-7 on right shoulder -> 0.25-0.45s fire brace -> 0.45-1.00s lower smoothly
           if (st.launchP >= 0) {
             const p = st.launchP;
-            const up = p < 0.34 ? (p / 0.34) : p < 0.70 ? 1.0 : Math.max(0, 1 - (p - 0.70) / 0.30);
-            rz += (isRight ? 0.26 : 0.18) * up;
+            const up = p < 0.25
+              ? Math.sin((p / 0.25) * Math.PI * 0.5)
+              : p < 0.45
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (p - 0.45) / 0.55), 1.3);
+            rz += (isRight ? 0.34 : 0.22) * up;
+            if (isRight) tx -= 0.012 * up;
           }
-          // Throw: compact overhand grenade whip strictly inside cylinder (release synced at p ~ 0.36..0.44!)
+          // Throw (Slot 2 Г3, 0.00-1.00s): compact elbow-tucked overhand release at p = 0.28 strictly inside cell cylinder -> smooth return!
           if (st.throwP >= 0) {
             const p = st.throwP;
             if (isRight) {
-              if (p < 0.34) {
-                const u = p / 0.34;
+              if (p < 0.17) {
+                const u = p / 0.17;
                 const s = u * u * (3 - 2 * u);
-                rz += 1.42 * s;
-                ry -= 0.28 * s;
-                rx -= 0.22 * s;
-              } else if (p < 0.56) {
-                const u = (p - 0.34) / 0.22;
+                rz += 1.08 * s;
+                ry -= 0.18 * s;
+                rx -= 0.14 * s;
+              } else if (p < 0.30) {
+                const u = (p - 0.17) / 0.13;
                 const d = u * u * (3 - 2 * u);
-                rz += 1.42 * (1 - d) - 0.24 * d;
-                ry += -0.28 * (1 - d) + 0.14 * d;
-                rx -= 0.22 * (1 - d);
+                rz += 1.08 * (1 - d) - 0.20 * d;
+                ry += -0.18 * (1 - d) + 0.10 * d;
+                rx -= 0.14 * (1 - d);
               } else {
-                const u = (p - 0.56) / 0.44;
+                const u = Math.min(1, (p - 0.30) / 0.54);
                 const rec = (1 - u) * (1 - u);
-                rz -= 0.24 * rec;
-                ry += 0.14 * rec;
+                rz -= 0.20 * rec;
+                ry += 0.10 * rec;
               }
             } else {
-              // Support arm stays braced close to chest
-              const brace = Math.sin(p * Math.PI);
-              rz -= 0.12 * brace;
+              // Support arm stays tucked close to chest (zero wall poke!)
+              const brace = p < 0.45 ? Math.sin((p / 0.45) * Math.PI) : 0;
+              rz -= 0.10 * brace;
             }
           }
           // Flinch: shoulder-jolt arm reaction
