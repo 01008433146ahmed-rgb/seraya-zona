@@ -197,6 +197,7 @@ export class VfxSystem3D {
     this._frameLeafCount = 0;
     this._lastRenderedLeavesCount = 0;
     this._lampSparkBurstsCount = 0;
+    this._mortarMuzzleBurstsCount = 0;
     this._seed = 13371;
   }
 
@@ -246,6 +247,7 @@ export class VfxSystem3D {
     this._frameLeafCount = 0;
     this._lastRenderedLeavesCount = 0;
     this._lampSparkBurstsCount = 0;
+    this._mortarMuzzleBurstsCount = 0;
   }
 
   dispose() {
@@ -2693,49 +2695,119 @@ export class VfxSystem3D {
   }
 
   /**
-   * Block 4: Mortar baseplate mud slam ring + vertical fiery muzzle blast cone!
+   * Stage 4A: Zero-GC mortar muzzle flash + wind-drifted smoke burst along 65° tube axis,
+   * strictly respecting MAX_SMOKE_PARTICLES <= 96 (0 allocations!).
    */
-  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7) {
-    // Mud & clods kicked outward around the jumping baseplate
-    for (let i = 0; i < 12; i++) {
-      const ang = (i / 12) * Math.PI * 2 + this._rnd() * 0.3;
-      const spd = 1.6 + this._rnd() * 2.2;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.22,
-        y: y + 0.06,
-        z: z + Math.sin(ang) * 0.22,
-        vx: Math.cos(ang) * spd,
-        vy: 1.1 + this._rnd() * 1.6,
-        vz: Math.sin(ang) * spd,
-        drag: 1.4, grav: 8.6, floorY: y + 0.02, bounce: 0.2,
-        age: 0, life: 0.55 + this._rnd() * 0.25,
-        size0: 0.16, size1: 0.48,
-        rot: this._rnd() * 6.28, vrot: 3.0,
-        quad: 0, additive: false, ribbon: false,
-        r0: 0.28, g0: 0.22, b0: 0.16,
-        r1: 0.20, g1: 0.17, b1: 0.13,
-        a0: 0.88, a1: 0.0
-      });
+  spawnMortarMuzzleBurst(x, y, z, dirX = 0.7, dirZ = -0.7, windVx = 0, windVz = 0) {
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const dx = dirX / dLen;
+    const dz = dirZ / dLen;
+    // 65° tube muzzle mouth coordinates (matches mortar_tube baseRot = 1.1345 rad)
+    const mx = x + dx * 0.42;
+    const my = y + 0.90;
+    const mz = z + dz * 0.42;
+
+    // 1. Crisp short additive muzzle flash sparks (~0.14–0.20s, pooled _lpSparks, 0 GC!)
+    for (let i = 0; i < 6; i++) {
+      const sp = this._lpSparks[this._lpSparkCursor++ % this._lpSparks.length];
+      const spr = (this._rnd() - 0.5) * 0.95;
+      const spd = 2.0 + this._rnd() * 2.2;
+      sp.active = true;
+      sp.x = mx + (this._rnd() - 0.5) * 0.06;
+      sp.y = my + (this._rnd() - 0.5) * 0.05;
+      sp.z = mz + (this._rnd() - 0.5) * 0.06;
+      sp.vx = dx * spd * 0.46 + (this._rnd() - 0.5) * 0.75 + windVx * 0.15;
+      sp.vy = spd * 0.90 + 0.9 + spr * 0.4;
+      sp.vz = dz * spd * 0.46 + (this._rnd() - 0.5) * 0.75 + windVz * 0.15;
+      sp.drag = 2.8;
+      sp.grav = 3.2;
+      sp.floorY = y + 0.04;
+      sp.age = 0;
+      sp.life = 0.14 + this._rnd() * 0.07;
+      sp.w0 = 0.075;
+      sp.w1 = 0.018;
+      sp.lenSec = 0.048;
+      sp.r0 = 1.0; sp.g0 = 0.92; sp.b0 = 0.52;
+      sp.r1 = 1.0; sp.g1 = 0.36; sp.b1 = 0.06;
+      sp.a0 = 0.98;
+      sp.tag = 5;
+      this._lpLifetimeSpawns.sparks++;
     }
-    // Fiery high-angle muzzle flash & smoke cone erupting from mortar tube!
-    const mx = x + dirX * 0.34;
-    const my = y + 0.78;
-    const mz = z + dirZ * 0.34;
-    for (let f = 0; f < 6; f++) {
-      this._pushParticle({
-        x: mx, y: my, z: mz,
-        vx: dirX * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
-        vy: 3.4 + f * 0.85,
-        vz: dirZ * (2.2 + f * 0.6) + (this._rnd() - 0.5) * 0.8,
-        drag: 3.2, grav: -0.5,
-        age: 0, life: 0.22 + this._rnd() * 0.12,
-        size0: 0.38, size1: 0.92,
-        rot: this._rnd() * 6.28, vrot: 4.5,
-        quad: 2, additive: true, ribbon: false,
-        r0: 1.0, g0: 0.88, b0: 0.42,
-        r1: 1.0, g1: 0.34, b1: 0.06,
-        a0: 0.96, a1: 0.0
-      });
+
+    // 2. Wind-drifted propellant smoke stream erupting from mortar muzzle (pooled _lpSmokePuffs, strictly <= MAX_SMOKE_PARTICLES!)
+    const curSmoke = this._countAllSmokePuffs();
+    const budget = Math.max(0, Math.min(6, MAX_SMOKE_PARTICLES - curSmoke));
+    for (let p = 0; p < budget; p++) {
+      const pf = this._lpSmokePuffs[this._lpSmokeCursor++ % this._lpSmokePuffs.length];
+      const frac = p / Math.max(1, budget);
+      pf.active = true;
+      pf.x = mx + dx * (0.04 + frac * 0.12) + (this._rnd() - 0.5) * 0.08;
+      pf.y = my + frac * 0.18;
+      pf.z = mz + dz * (0.04 + frac * 0.12) + (this._rnd() - 0.5) * 0.08;
+      pf.vx = dx * (0.55 + frac * 0.45) + windVx * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.25;
+      pf.vy = 1.35 + (1 - frac) * 1.15 + this._rnd() * 0.35;
+      pf.vz = dz * (0.55 + frac * 0.45) + windVz * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.25;
+      pf.drag = 1.15;
+      pf.grav = -0.18;
+      pf.floorY = y + 0.06;
+      pf.age = 0;
+      pf.life = 0.65 + this._rnd() * 0.32;
+      pf.size0 = 0.065 + frac * 0.025;
+      pf.size1 = 0.20 + frac * 0.09;
+      pf.yaw = this._rnd() * 6.283;
+      pf.pitch = this._rnd() * 6.283;
+      pf.roll = this._rnd() * 6.283;
+      pf.vyaw = (this._rnd() - 0.5) * 2.4;
+      pf.vpitch = (this._rnd() - 0.5) * 2.0;
+      pf.sx = 1.12;
+      pf.sy = 0.88;
+      pf.sz = 1.04;
+      pf.r0 = 0.66; pf.g0 = 0.67; pf.b0 = 0.65;
+      pf.r1 = 0.32; pf.g1 = 0.34; pf.b1 = 0.36;
+      pf.a0 = 0.42;
+      pf.tag = 5;
+      this._lpLifetimeSpawns.puffs++;
+    }
+    this._mortarMuzzleBurstsCount++;
+  }
+
+  /**
+   * Block 4 / Stage 4A: Mortar baseplate mud slam + 65° wind-drifted muzzle blast (0 GC!).
+   */
+  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7, windVx = 0, windVz = 0) {
+    this.spawnMortarMuzzleBurst(x, y, z, dirX, dirZ, windVx, windVz);
+    // Low baseplate dust/clod kick using pre-allocated _lpSmokePuffs respecting MAX_SMOKE_PARTICLES
+    const curSmoke = this._countAllSmokePuffs();
+    const dustBudget = Math.max(0, Math.min(4, MAX_SMOKE_PARTICLES - curSmoke));
+    for (let i = 0; i < dustBudget; i++) {
+      const pf = this._lpSmokePuffs[this._lpSmokeCursor++ % this._lpSmokePuffs.length];
+      const ang = (i / Math.max(1, dustBudget)) * Math.PI * 2 + this._rnd() * 0.4;
+      const spd = 1.0 + this._rnd() * 1.1;
+      pf.active = true;
+      pf.x = x + Math.cos(ang) * 0.24;
+      pf.y = y + 0.08;
+      pf.z = z + Math.sin(ang) * 0.24;
+      pf.vx = Math.cos(ang) * spd + windVx * 0.45;
+      pf.vy = 0.55 + this._rnd() * 0.45;
+      pf.vz = Math.sin(ang) * spd + windVz * 0.45;
+      pf.drag = 2.0;
+      pf.grav = 1.2;
+      pf.floorY = y + 0.04;
+      pf.age = 0;
+      pf.life = 0.46 + this._rnd() * 0.22;
+      pf.size0 = 0.12;
+      pf.size1 = 0.28;
+      pf.yaw = this._rnd() * 6.283;
+      pf.pitch = this._rnd() * 6.283;
+      pf.roll = 0;
+      pf.vyaw = 1.6;
+      pf.vpitch = 1.2;
+      pf.sx = 1.1; pf.sy = 0.72; pf.sz = 1.1;
+      pf.r0 = 0.30; pf.g0 = 0.26; pf.b0 = 0.21;
+      pf.r1 = 0.22; pf.g1 = 0.20; pf.b1 = 0.17;
+      pf.a0 = 0.48;
+      pf.tag = 5;
+      this._lpLifetimeSpawns.puffs++;
     }
   }
 

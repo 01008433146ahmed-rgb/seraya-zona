@@ -27,147 +27,190 @@ function addGroundShadowAo(mb, rx, rz) {
   }
 }
 
-// ── 1. Main Battle Tank (ОБТ Т-72Б3 / Т-90М: тёмная антрацитовая броня,
-//       терракотово-оливковые клинья ДЗ «Реликт», длинная 125-мм пушка 2А46М) ──
+// ── 1. Main Battle Tank (Stage 4A: ~315-tri low-poly MBT T-72B3/T-90M:
+//       muted dark-olive / weathered steel, sloped glacis, relief tracks, side skirts,
+//       hull & turret ERA blocks, 125mm gun w/ fume extractor & light open-frame cope cage) ──
 
 function buildTankRig(pal) {
   const hull = new MeshBuilder3D();
-  const mudRim = [0.18, 0.15, 0.11];
-  // Signature dark anthracite armor + contrasting terracotta-olive Relikt ERA wedges for instant top-down readability!
-  const tankSteel = [
-    pal.hull[0] * 0.56 + 0.02,
-    pal.hull[1] * 0.56 + 0.025,
-    pal.hull[2] * 0.62 + 0.03
-  ];
-  const tankSteelLight = [
-    tankSteel[0] + 0.055,
-    tankSteel[1] + 0.058,
-    tankSteel[2] + 0.062
-  ];
-  const eraTerracotta = [0.36, 0.26, 0.17];
-  addGroundShadowAo(hull, 0.82, 0.58);
-  // Wide, low-slung armored track runs + 6 large rubber-rimmed road wheels + idler + drive sprocket + sagging upper track
+  // Muted dark-olive / dirty weathered steel armor (ZERO neon, ZERO glossy plastic!)
+  const armorBase = [0.175, 0.195, 0.145];
+  const armorTop = [0.215, 0.235, 0.178];
+  const armorDark = [0.125, 0.138, 0.112];
+  const eraOlive = [0.245, 0.255, 0.185];
+  const trackMud = [0.110, 0.105, 0.095];
+  const wheelDark = [0.075, 0.078, 0.074];
+  const skirtRubber = [0.095, 0.100, 0.096];
+  const cageSteel = [0.135, 0.142, 0.132];
+  const barrelSteel = [0.165, 0.178, 0.158];
+  const evacDark = [0.125, 0.132, 0.124];
+
+  // Helper for crisp double-sided slender slat bars (4 tris each)
+  const addSlatBar = (mb, x0, x1, y, z0, z1, col) => {
+    mb.addQuad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], col, 0.18, 0.16);
+    mb.addQuad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], shadeCol(col, 0.78), 0.14, 0.16);
+  };
+
+  // 1. Sloped armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating!)
   for (const side of [-1, 1]) {
     const z = side * 0.47;
-    // Lower track belt + muddy track shoes
-    hull.addBox(0, 0.035, z, 1.54, 0.042, 0.22, [0.11, 0.10, 0.09], { spec: 0.14, heat: 0.40 });
-    // Upper sagging track run + slanted front/rear track slopes
-    hull.addBox(0, 0.235, z, 1.56, 0.036, 0.22, [0.12, 0.11, 0.10], { spec: 0.18, heat: 0.42 });
-    hull.addBox( 0.77, 0.14, z, 0.18, 0.036, 0.22, [0.11, 0.10, 0.09], { rotZ: -0.78 });
-    hull.addBox(-0.77, 0.14, z, 0.18, 0.036, 0.22, [0.11, 0.10, 0.09], { rotZ:  0.78 });
-    // Low flat track fenders + front rubber mudflaps
-    hull.addBox(0.02, 0.275, z, 1.66, 0.032, 0.26, tankSteel, { spec: 0.28, heat: 0.18 });
-    hull.addBox(0.87, 0.21, z, 0.06, 0.14, 0.24, RUBBER, { rotZ: -0.28, spec: 0.14 });
-    // 6 muddy road wheels (iconic T-72/T-90 6-wheel spacing)
-    for (let i = 0; i < 6; i++) {
-      const wx = -0.60 + i * 0.24;
-      hull.addWheel(wx, 0.115, z, 0.108, 0.20, mudRim, { segs: 12, heat: 0.46 });
+    // Trapezoidal track housing (bottom flush at y = 0.000, angled front/rear sprocket slopes)
+    hull.addBox(0.0, 0.125, z, 1.66, 0.250, 0.23, trackMud, {
+      taperBotX: 0.82,
+      topCol: shadeCol(trackMud, 1.12),
+      spec: 0.10,
+      heat: 0.42
+    });
+    // Track top fender / mudguard
+    hull.addBox(0.02, 0.268, z, 1.72, 0.036, 0.27, armorBase, {
+      noBottom: true,
+      topCol: armorTop,
+      spec: 0.14,
+      heat: 0.20
+    });
+    // 4 sculpted recessed roadwheel / suspension relief patches along outer lower track face (2 tris each)
+    const wzOut = z + side * 0.118;
+    for (let wi = 0; wi < 4; wi++) {
+      const wx = -0.52 + wi * 0.345;
+      const hw = 0.088;
+      const y0 = 0.028;
+      const y1 = 0.148;
+      if (side > 0) {
+        hull.addQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], wheelDark, 0.12, 0.46);
+      } else {
+        hull.addQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], wheelDark, 0.12, 0.46);
+      }
     }
-    // Raised front idler & rear toothed drive sprocket
-    hull.addWheel( 0.78, 0.185, z, 0.088, 0.19, DARK_METAL, { segs: 12, heat: 0.52 });
-    hull.addWheel(-0.78, 0.185, z, 0.094, 0.19, DARK_METAL, { segs: 12, heat: 0.64 });
   }
 
-  // Predator-low, wide, elongated anthracite MBT hull (+X = front glacis, -X = rear engine deck)
-  hull.addBeveledBox(-0.02, 0.23, 0, 1.58, 0.19, 0.84, tankSteel, 0.024, {
-    topCol: tankSteelLight,
-    spec: 0.36,
-    heat: 0.32
+  // 2. Main low-slung MBT hull + sloped upper & lower front glacis + hot rear engine deck
+  hull.addBox(-0.04, 0.225, 0, 1.56, 0.21, 0.84, armorBase, {
+    noBottom: true,
+    taperTopZ: 0.94,
+    topCol: armorTop,
+    spec: 0.16,
+    heat: 0.34
   });
-  // Sharp low-angle sloped upper & lower glacis beak (+X)
-  hull.addBox(0.80, 0.21, 0, 0.36, 0.12, 0.80, tankSteelLight, { rotZ: -0.52, spec: 0.38, heat: 0.24 });
-  hull.addBox(0.84, 0.10, 0, 0.24, 0.09, 0.78, shadeCol(tankSteel, 0.76), { rotZ: 0.46, spec: 0.26, heat: 0.22 });
-  // Tow hooks + recessed driver periscope + smoked armored blackout headlights (zero bright white boxes!)
-  hull.addBox(0.58, 0.34, 0, 0.13, 0.045, 0.18, DARK_METAL, { spec: 0.34, heat: 0.28 });
-  hull.addBox(0.88, 0.26,  0.37, 0.05, 0.045, 0.055, [0.28, 0.31, 0.27], { spec: 0.32, heat: 0.42 });
-  hull.addBox(0.88, 0.26, -0.37, 0.05, 0.045, 0.055, [0.28, 0.31, 0.27], { spec: 0.32, heat: 0.42 });
+  // Sloped upper front glacis (+X)
+  hull.addBox(0.76, 0.215, 0, 0.38, 0.115, 0.80, armorTop, {
+    noBottom: true,
+    rotZ: -0.48,
+    spec: 0.16,
+    heat: 0.24
+  });
+  // Sloped lower front glacis chin
+  hull.addBox(0.84, 0.105, 0, 0.24, 0.095, 0.78, armorDark, {
+    noBottom: true,
+    rotZ: 0.44,
+    spec: 0.12,
+    heat: 0.22
+  });
+  // Rear engine deck radiator grille (blazing hot in FLIR!)
+  hull.addBox(-0.56, 0.340, 0, 0.46, 0.028, 0.64, armorDark, {
+    noBottom: true,
+    spec: 0.18,
+    heat: 0.96
+  });
 
-  // Hot rear engine deck radiator louvres & side exhaust port (-X, blazing white in FLIR!)
-  hull.addBox(-0.54, 0.335, 0, 0.48, 0.032, 0.64, DARK_METAL, { spec: 0.46, heat: 0.96 });
-  hull.addRivetLine(-0.74, 0.355, -0.26, -0.34, 0.355, -0.26, 5, GUN_STEEL, 0.010);
-  hull.addRivetLine(-0.74, 0.355,  0.26, -0.34, 0.355,  0.26, 5, GUN_STEEL, 0.010);
-  hull.addBox(-0.52, 0.25, -0.50, 0.28, 0.07, 0.07, DARK_METAL, { spec: 0.48, heat: 0.98 });
-
-  // Sector 0 (Front VLD Relikt/Kontakt-5 Terracotta-Olive ERA Wedges — blow off on frontal hit!)
+  // 3. Sector 0: Readable relief ERA (ДЗ) bricks across sloped front glacis (3 distinct separated bricks!)
   const eraFront = new MeshBuilder3D();
-  eraFront.addEraGrid(0.76, 0.28, 0, 2, 5, 0.13, 0.052, 0.135, 0.020, eraTerracotta, { rotZ: -0.52, heat: 0.22 });
-  eraFront.addBox(0.92, 0.19,  0.47, 0.12, 0.065, 0.24, eraTerracotta, { rotZ: -0.24 });
-  eraFront.addBox(0.92, 0.19, -0.47, 0.12, 0.065, 0.24, eraTerracotta, { rotZ: -0.24 });
+  for (const ez of [-0.26, 0.0, 0.26]) {
+    eraFront.addBox(0.77, 0.275, ez, 0.22, 0.062, 0.22, eraOlive, {
+      noBottom: true,
+      rotZ: -0.48,
+      topCol: shadeCol(eraOlive, 1.12),
+      spec: 0.16,
+      heat: 0.20
+    });
+  }
 
-  // Sector 1 (Heavy Side Rubber-Fabric Skirts + Relikt Terracotta-Olive Side ERA + Rear Engine Slat Cages!)
+  // 4. Sector 1: Armored anti-HEAT side skirts + forward side ERA blocks along tracks
   const skirts = new MeshBuilder3D();
   for (const side of [-1, 1]) {
-    const sz = side * 0.60;
-    skirts.addBox(0.02, 0.19, sz, 1.56, 0.15, 0.034, RUBBER, { spec: 0.16, heat: 0.20 });
-    // Angled side Relikt ERA blocks covering forward 2/3 of flank
-    skirts.addEraGrid(0.24, 0.21, side * 0.625, 5, 1, 0.18, 0.115, 0.042, 0.022, eraTerracotta, { heat: 0.18 });
-    // Rear engine slat-armor bars protecting exhaust/engine flank
-    for (let s = 0; s < 3; s++) {
-      skirts.addBox(-0.56, 0.15 + s * 0.048, side * 0.63, 0.44, 0.014, 0.018, GUN_STEEL, { spec: 0.45 });
-    }
-    // Subtle weathered tactical IFF stripe
-    skirts.addBox(-0.46, 0.21, side * 0.622, 0.20, 0.055, 0.016, pal.iff, { spec: 0.22, heat: 0.25 });
+    const sz = side * 0.605;
+    skirts.addBox(0.02, 0.195, sz, 1.60, 0.155, 0.036, skirtRubber, {
+      noBottom: true,
+      spec: 0.08,
+      heat: 0.18
+    });
+    // Forward relief side ERA armor panel mounted over front 60% of skirt
+    skirts.addBox(0.24, 0.210, side * 0.632, 0.92, 0.108, 0.038, eraOlive, {
+      noBottom: true,
+      topCol: shadeCol(eraOlive, 1.10),
+      spec: 0.15,
+      heat: 0.18
+    });
   }
 
-  // Sector 3 (Twin External Rear Fuel Drums + Unditching Log + Rear Slat Cage)
-  const rearDrums = new MeshBuilder3D();
-  rearDrums.addCylinder(-0.88, 0.28, -0.24, 0.080, 0.080, 0.30, 'z', 8, eraTerracotta, { heat: 0.45 });
-  rearDrums.addCylinder(-0.88, 0.28,  0.24, 0.080, 0.080, 0.30, 'z', 8, eraTerracotta, { heat: 0.45 });
-  rearDrums.addCylinder(-0.86, 0.16, 0, 0.042, 0.042, 0.78, 'z', 6, [0.30, 0.22, 0.14], { heat: 0.12 });
-
-  // Articulated Low Flat Predatory Anthracite Wedge Turret (T-90M / T-72B3 silhouette!)
+  // 5. Articulated low predatory wedge turret (rotates cleanly on attack, 0 passive mouse twitch!)
   const turret = new MeshBuilder3D();
-  turret.addBox(0.02, 0.105, 0, 0.84, 0.19, 0.76, tankSteel, {
+  turret.addBox(0.02, 0.105, 0, 0.86, 0.20, 0.78, armorBase, {
+    noBottom: true,
     taperTopX: 0.72,
     taperTopZ: 0.72,
-    topCol: tankSteelLight,
-    spec: 0.40,
+    topCol: armorTop,
+    spec: 0.16,
     heat: 0.36
   });
-  // Angled turret cheek armor wedges integrated into base turret
-  turret.addBox(0.32, 0.10,  0.22, 0.30, 0.16, 0.26, tankSteel, { rotY:  0.46, taperTopZ: 0.72, spec: 0.40 });
-  turret.addBox(0.32, 0.10, -0.22, 0.30, 0.16, 0.26, tankSteel, { rotY: -0.46, taperTopZ: 0.72, spec: 0.40 });
-  // Rear turret bustle ammo stowage box
-  turret.addBeveledBox(-0.48, 0.11, 0, 0.24, 0.145, 0.54, shadeCol(tankSteel, 0.88), 0.02, { spec: 0.34, heat: 0.28 });
-  // Low commander cupola + 12.7mm Kord heavy MG + matte olive-armored Sosna-U thermal gunner housing
-  turret.addCylinder(-0.08, 0.225, -0.18, 0.115, 0.125, 0.065, 'y', 8, DARK_METAL, { spec: 0.32, heat: 0.38 });
-  turret.addBox(-0.08, 0.28, -0.18, 0.05, 0.055, 0.05, GUN_STEEL, { spec: 0.28 });
-  turret.addCylinder(0.08, 0.31, -0.18, 0.012, 0.014, 0.38, 'x', 6, DARK_METAL, { heat: 0.55 });
-  turret.addBox(0.22, 0.225, 0.17, 0.12, 0.072, 0.11, shadeCol(tankSteel, 0.82), { spec: 0.24, heat: 0.44 });
-  // Twin banks of 81mm Tucha smoke grenade launchers
-  for (const side of [-1, 1]) {
-    turret.addCylinder(0.28, 0.12, side * 0.40, 0.019, 0.019, 0.14, 'x', 5, GUN_STEEL, { rotZ: 0.48, rotY: side * 0.34 });
-    turret.addCylinder(0.21, 0.12, side * 0.42, 0.019, 0.019, 0.14, 'x', 5, GUN_STEEL, { rotZ: 0.48, rotY: side * 0.34 });
-    turret.addBox(-0.30, 0.12, side * 0.38, 0.16, 0.042, 0.016, shadeCol(pal.iff, 0.78), { spec: 0.16, heat: 0.22 });
-  }
-  // Elastic whip radio antenna mounted as articulated child node on turret (sways on stop & turret slew!)
-  const whipAntenna = new MeshBuilder3D();
-  whipAntenna.addCylinder(0, 0.34, 0, 0.0055, 0.009, 0.68, 'y', 5, [0.46, 0.48, 0.50], { spec: 0.44 });
-  whipAntenna.addBox(0, 0.02, 0, 0.032, 0.04, 0.032, DARK_METAL, { spec: 0.38 });
+  // Rear turret bustle stowage box
+  turret.addBox(-0.47, 0.108, 0, 0.22, 0.145, 0.54, armorDark, {
+    noBottom: true,
+    spec: 0.14,
+    heat: 0.28
+  });
+  // Low commander cupola + gunner Sosna-U thermal sight housing
+  turret.addBox(-0.08, 0.232, -0.17, 0.18, 0.068, 0.18, armorDark, {
+    noBottom: true,
+    taperTopX: 0.80,
+    taperTopZ: 0.80,
+    spec: 0.18,
+    heat: 0.38
+  });
+  turret.addBox(0.20, 0.232, 0.16, 0.13, 0.072, 0.11, armorDark, {
+    noBottom: true,
+    spec: 0.18,
+    heat: 0.44
+  });
 
-  // Sector 2 (Contrasting Terracotta-Olive Arrowhead Relikt ERA Cheeks + Lightweight Slatted Cope Cage!)
+  // 6. Sector 2: Relief ERA blocks on turret cheeks/front + light airy open-frame cope cage ("мангал") on thin struts!
   const turretEra = new MeshBuilder3D();
-  turretEra.addBeveledBox(0.43, 0.105,  0.24, 0.25, 0.14, 0.16, eraTerracotta, 0.016, { rotY:  0.48, heat: 0.22 });
-  turretEra.addBeveledBox(0.43, 0.105, -0.24, 0.25, 0.14, 0.16, eraTerracotta, 0.016, { rotY: -0.48, heat: 0.22 });
-  // Slender open steel slat canopy ("мангал") — thin corner posts + cross slats, NOT a chunky solid roof!
-  for (const [cx, cz] of [[-0.30, -0.28], [0.24, -0.28], [-0.30, 0.28], [0.24, 0.28]]) {
-    turretEra.addCylinder(cx, 0.30, cz, 0.009, 0.009, 0.26, 'y', 4, DARK_METAL);
+  // Angled Kontakt-5/Relikt ERA cheek blocks on front-left & front-right of turret
+  turretEra.addBox(0.39, 0.105,  0.24, 0.26, 0.135, 0.14, eraOlive, {
+    noBottom: true,
+    rotY: 0.46,
+    topCol: shadeCol(eraOlive, 1.12),
+    spec: 0.16,
+    heat: 0.22
+  });
+  turretEra.addBox(0.39, 0.105, -0.24, 0.26, 0.135, 0.14, eraOlive, {
+    noBottom: true,
+    rotY: -0.46,
+    topCol: shadeCol(eraOlive, 1.12),
+    spec: 0.16,
+    heat: 0.22
+  });
+  // 4 thin vertical steel corner struts supporting the open-frame "мангал" canopy (does NOT block turret silhouette!)
+  for (const [cx, cz] of [[-0.30, -0.28], [0.22, -0.28], [-0.30, 0.28], [0.22, 0.28]]) {
+    turretEra.addCylinder(cx, 0.31, cz, 0.010, 0.010, 0.28, 'y', 3, cageSteel, { noCaps: true, spec: 0.22 });
   }
-  // Outer steel frame + 4 slender slat ribs
-  turretEra.addBox(-0.03, 0.43, -0.28, 0.58, 0.014, 0.014, DARK_METAL);
-  turretEra.addBox(-0.03, 0.43,  0.28, 0.58, 0.014, 0.014, DARK_METAL);
-  for (const sx of [-0.30, -0.12, 0.06, 0.24]) {
-    turretEra.addBox(sx, 0.43, 0, 0.014, 0.014, 0.58, DARK_METAL);
+  // Open slatted steel canopy frame: 2 longitudinal rails + 4 slender transverse slats (zero bulky solid roof!)
+  addSlatBar(turretEra, -0.32, 0.24, 0.45, -0.295, -0.265, cageSteel);
+  addSlatBar(turretEra, -0.32, 0.24, 0.45,  0.265,  0.295, cageSteel);
+  for (const sx of [-0.30, -0.12, 0.06, 0.22]) {
+    addSlatBar(turretEra, sx - 0.012, sx + 0.012, 0.452, -0.295, 0.295, cageSteel);
   }
 
-  // Articulated Extra-Long Slim 125mm 2A46M Smoothbore Cannon (unmistakable forward gun silhouette!)
+  // 7. Articulated 125mm smoothbore cannon with prominent mid-barrel fume extractor (эжектор) & crisp muzzle rim!
   const barrel = new MeshBuilder3D();
-  barrel.addBox(0.06, 0, 0, 0.16, 0.10, 0.18, tankSteel, { spec: 0.42, heat: 0.45 });
-  barrel.addCylinder(0.80, 0, 0, 0.025, 0.034, 1.54, 'x', 10, [0.30, 0.32, 0.35], { spec: 0.62, heat: 0.84 });
-  // Thermal shroud sleeve collar + bore evacuator + crisp muzzle tip
-  barrel.addCylinder(0.32, 0, 0, 0.040, 0.044, 0.38, 'x', 10, eraTerracotta, { spec: 0.42, heat: 0.76 });
-  barrel.addCylinder(0.76, 0, 0, 0.046, 0.046, 0.26, 'x', 10, DARK_METAL, { spec: 0.54, heat: 0.88 });
-  barrel.addBox(1.56, 0.036, 0, 0.040, 0.026, 0.018, DARK_METAL);
+  // Armored gun mantlet
+  barrel.addBox(0.05, 0, 0, 0.16, 0.105, 0.19, armorBase, { noBottom: true, spec: 0.18, heat: 0.45 });
+  // Main 125mm gun tube
+  barrel.addCylinder(0.80, 0, 0, 0.027, 0.035, 1.54, 'x', 6, barrelSteel, { noCaps: true, spec: 0.26, heat: 0.84 });
+  // Prominent mid-barrel bore evacuator / fume extractor ("эжектор") with solid stepped ends
+  barrel.addCylinder(0.76, 0, 0, 0.052, 0.052, 0.28, 'x', 6, evacDark, { spec: 0.22, heat: 0.88 });
+  // Crisp muzzle collar & recessed dark muzzle bore face
+  barrel.addCylinder(1.54, 0, 0, 0.036, 0.034, 0.07, 'x', 5, evacDark, { noCaps: true, spec: 0.28, heat: 0.90 });
+  barrel.addQuad([1.576, -0.024, -0.024], [1.576, 0.024, -0.024], [1.576, 0.024, 0.024], [1.576, -0.024, 0.024], [0.02, 0.02, 0.02], 0.04, 0.92);
 
   return new UnitRig3D(
     'tnk',
@@ -175,10 +218,8 @@ function buildTankRig(pal) {
       new RigNode3D('hull', hull),
       new RigNode3D('era_front', eraFront, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
       new RigNode3D('skirts_flank', skirts, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
-      new RigNode3D('rear_drums', rearDrums, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true }),
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [0.04, 0.33, 0], animRole: 'turret', sectorIdx: 2 }),
       new RigNode3D('turret_era', turretEra, { parent: 'turret', sectorIdx: 2, hideWhenDestroyed: true }),
-      new RigNode3D('whip_antenna', whipAntenna, { parent: 'turret', pivot: [-0.38, 0.14, 0.22], animRole: 'whip_antenna' }),
       new RigNode3D('barrel', barrel, { parent: 'turret', pivot: [0.38, 0.105, 0], animRole: 'barrel' })
     ],
     {
@@ -190,7 +231,11 @@ function buildTankRig(pal) {
       ],
       boundsRadius: 1.32,
       camDist: 3.9,
-      camHeight: 1.40
+      camHeight: 1.40,
+      tankHasEra: true,
+      tankHasCopeCage: true,
+      tankHasSkirts: true,
+      tankHasBoreEvacuator: true
     }
   );
 }
