@@ -7718,11 +7718,19 @@ export class Renderer {
 
     // 2d/2e. RC4.5: Ground hover cover/ruins plates ("ЗАНЯТЬ РУИНЫ: -45% ДАЛЬНИЙ ОГОНЬ", "ЗАНЯТЬ ЗДАНИЕ")
     //        and all pickup hover/scene labels are removed for clean map readability.
+    // Stage 3.5: Also strictly suppress blocked/inaccessible plates when active squad has 0 AP or is Defending!
     const isAutoOrDemo = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive || uiState.isSpectatorAutoBattle);
-    const inaccBldgCheck = !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+    const selForHoverGuard = getSelectedUnit(state);
+    const selNoActionHoverOff = Boolean(
+      selForHoverGuard &&
+      selForHoverGuard.alive &&
+      selForHoverGuard.team === 'player' &&
+      ((selForHoverGuard.ap || 0) <= 0 || Boolean(selForHoverGuard.entrenched) || uiState.heldUnitIds?.has?.(selForHoverGuard.uid))
+    );
+    const inaccBldgCheck = !isAutoOrDemo && !uiState.isPanorama && !selNoActionHoverOff && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverInaccessibleBuilding
       : null;
-    const blkTileCheck = !uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over
+    const blkTileCheck = !uiState.cinemaDemoActive && !selNoActionHoverOff && state.activeTeam === 'player' && !state.over
       ? uiState.hoverBlockedTile
       : null;
     void blkTileCheck;
@@ -9398,8 +9406,15 @@ export class Renderer {
 
     // Instant 4-state hovered tile reticle (reachable move / cover / attack zone / blocked-unreachable)
     const hov = state.hoverTile;
-    const hBlk2d = uiState.hoverBlockedTile;
-    if (hov && isInBounds(state, hov.x, hov.y)) {
+    const sel2dPre = getSelectedUnit(state);
+    const sel2dNoAction = Boolean(
+      sel2dPre &&
+      sel2dPre.alive &&
+      sel2dPre.team === 'player' &&
+      ((sel2dPre.ap || 0) <= 0 || Boolean(sel2dPre.entrenched) || uiState.heldUnitIds?.has?.(sel2dPre.uid))
+    );
+    const hBlk2d = sel2dNoAction ? null : uiState.hoverBlockedTile;
+    if (hov && !sel2dNoAction && isInBounds(state, hov.x, hov.y)) {
       const sel2d = getSelectedUnit(state);
       const hasSelPlayer2d = Boolean(sel2d && sel2d.alive && sel2d.team === 'player');
       const isSelf2d = Boolean(hasSelPlayer2d && sel2d.x === hov.x && sel2d.y === hov.y);

@@ -356,7 +356,7 @@ export class VfxSystem3D {
     let activePuffs = 0;
     let activeRibbons = 0;
     for (let i = 0; i < this._lpSparks.length; i++) {
-      if (this._lpSparks[i].active) activeSparks++;
+      if (this._lpSparks[i].active && this._lpSparks[i].tag !== 3) activeSparks++;
     }
     for (let i = 0; i < this._lpSmokePuffs.length; i++) {
       if (this._lpSmokePuffs[i].active) activePuffs++;
