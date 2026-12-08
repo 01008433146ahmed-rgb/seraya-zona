@@ -3484,8 +3484,13 @@ export class GameLoop {
         this.uiState.assaultWeaponMode = 'mg';
         u.ap = Math.max(0, (u.ap || 0) - 1);
         const langT = s.lang || this.ui?.lang || 'ru';
-        soundEngine.playKnifeCut(this._tilePan(targetX, targetY));
-        this.renderer?.spawnFloatingText?.(targetX, targetY, t(langT, 'combat.fiber_cut_float'), '#fca5a5', 30, 1900);
+        const tileKnifeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, targetX, targetY, {
+          attackerUid: u.uid,
+          kind: 'tile_fiber'
+        });
+        const tileCutMs = tileKnifeFx?.impactDelayMs ?? 110;
+        this.renderer?.scheduleMatchAudio?.(tileCutMs, () => soundEngine.playKnifeCut(this._tilePan(targetX, targetY)));
+        this.renderer?.spawnFloatingText?.(targetX, targetY, t(langT, 'combat.fiber_cut_float'), '#fca5a5', tileCutMs + 10, 1900);
         this._lastKnifeCutResult = { ok: true, shooterId: u.uid, targetId: null, x: targetX, y: targetY, kind: 'tile_fiber' };
         this._recomputeHighlights();
         this._updateHoverContext();
@@ -3507,12 +3512,17 @@ export class GameLoop {
     tgt.alive = false;
     u.kills = (u.kills || 0) + 1;
 
-    const knifeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y, { attackerUid: u.uid });
-    const knifeImpactMs = knifeFx?.impactDelayMs ?? 55;
+    const knifeFx = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(s, 'knife', u.x, u.y, tgt.x, tgt.y, {
+      attackerUid: u.uid,
+      targetUid: tgt.uid,
+      kind: 'fpv_fiber'
+    });
+    const knifeImpactMs = knifeFx?.impactDelayMs ?? 110;
     this.renderer?.scheduleMatchAudio?.(knifeImpactMs, () => soundEngine.playKnifeCut(this._tilePan(tgt.x, tgt.y)));
     this.renderer?.spawnCombatEvents?.([{ type: 'damage', x: tgt.x, y: tgt.y, damage: dealt, killed: true }], lang, {
       fixedImpactMs: knifeImpactMs,
-      immediate: true
+      immediate: true,
+      skipGenericProjectile: true
     });
     if (this.isSquadCamActive()) {
       this.renderer?.spawnHitMarker?.(tgt.x, tgt.y, { killed: true, weaponMode: 'knife', delayMs: knifeImpactMs, durationMs: 220 });

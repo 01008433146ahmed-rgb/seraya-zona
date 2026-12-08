@@ -542,8 +542,8 @@ export class Renderer3D {
       unitYellowTintCount: 0,
       ambushVfxCount: 0
     };
-    // Stage 4A: Pre-allocated zero-GC pooled fiber-optic tether ribbons (spool -> hovering FPV drone via pushPooledRibbon!)
-    this._fpvFiberRibbonPool = Array.from({ length: 16 }, () => ({
+    // Stage 4A + 4B: Pre-allocated zero-GC pooled fiber-optic tether ribbons (idle hover tether, active FPV flight thread, post-impact settle & 2 knife-severed ends via pushPooledRibbon!)
+    this._fpvFiberRibbonPool = Array.from({ length: 48 }, () => ({
       billboard: false,
       x0: 0, y0: 0, z0: 0,
       x1: 0, y1: 0, z1: 0,
@@ -555,7 +555,69 @@ export class Renderer3D {
       nearFadeShaft: false,
       _nearFaded: false
     }));
+    this._fpvFiberRibbonCursor = 0;
     this._fpvFiberRibbonActiveCount = 0;
+    // Stage 4B Node 1B: Pre-allocated zero-GC pooled smoke core ribbons for flying PG-7V RPG-7 warhead
+    this._rpgTrailRibbonPool = Array.from({ length: 4 }, () => ({
+      billboard: false,
+      x0: 0, y0: 0, z0: 0,
+      x1: 0, y1: 0, z1: 0,
+      width: 0.068,
+      width1: 0.036,
+      quadIdx: 3,
+      r: 0.82, g: 0.84, b: 0.86, a: 0.66,
+      additive: false,
+      nearFadeShaft: false,
+      _nearFaded: false
+    }));
+    // Stage 4B Node 2: Pre-allocated zero-GC settling fiber-optic thread pool after FPV contact detonation (0 idle cost!)
+    this._fpvFiberSettlePool = Array.from({ length: 4 }, () => ({
+      active: false,
+      elapsed: 0,
+      duration: 620,
+      groundY: 0,
+      ptsX: new Float32Array(9),
+      ptsY: new Float32Array(9),
+      ptsZ: new Float32Array(9)
+    }));
+    this._activeFiberSettleCount = 0;
+    // Stage 4B Node 3: Pre-allocated zero-GC knife fiber-cut + 2 severed ends + tumbling FPV crash pool (0 idle cost!)
+    this._knifeCutPool = Array.from({ length: 4 }, () => ({
+      active: false,
+      elapsed: 0,
+      duration: 920,
+      cutAtMs: 110,
+      crashAtMs: 620,
+      cutFired: false,
+      crashed: false,
+      targetUid: null,
+      sx: 0, sy: 0, sz: 0,
+      nx: 1, nz: 0,
+      rightX: 0, rightZ: 1,
+      cutX: 0, cutY: 0, cutZ: 0,
+      spoolX: 0, spoolY: 0, spoolZ: 0,
+      droneX0: 0, droneY0: 0, droneZ0: 0,
+      crashX: 0, crashGroundY: 0, crashZ: 0,
+      groundY: 0
+    }));
+    this._activeKnifeCutCount = 0;
+    this._activeLaunchingFpvUids = new Set();
+    this._stage4BTelemetry = {
+      grenadeArcActive: false,
+      grenadeBounceCount: 0,
+      grenadeDetonated: false,
+      rpgBackblastTriggered: false,
+      rpgTrailActive: false,
+      rpgImpactTriggered: false,
+      fpvFlightActive: false,
+      fpvFiberRibbonLinked: false,
+      fpvImpactTriggered: false,
+      knifeCutTriggered: false,
+      fiberSeveredEndsCount: 0,
+      lastFiberSeveredEndsCount: 0,
+      fpvDroneCrashed: false,
+      idleActiveProjectiles: 0
+    };
     this._stage4ATelemetryOut = {
       fpvFiberRibbonActive: false,
       fpvFiberRibbonCount: 0,
@@ -568,7 +630,6 @@ export class Renderer3D {
     this._lastSquadFiringYellowTintMax = 0;
     this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
-    let fpvFiberRibbonCursor = 0;
     this._lastStrongholdMarkersDrawnInSquadCam = 0;
     this._lastSelectPulseRingDrawnInSquadCam = 0;
     this._unitCoverBlend = new Map(); // uid -> smooth 0..1 cover formation blend (0 GC!)
@@ -1288,6 +1349,48 @@ export class Renderer3D {
     lpGren.addBox(0.022, 0.042, 0, 0.024, 0.034, 0.010, [0.36, 0.38, 0.36], { rotZ: -0.35, spec: 0.55 });
     this.cache.upload('prim:lowpoly_grenade', lpGren.build());
 
+    // Stage 4B Node 1B: Compact low-poly PG-7V RPG-7 warhead (bulbous olive HEAT cone + copper nose probe + tail fins, 0 new shaders!)
+    const pg7v = new MeshBuilder3D();
+    const pg7vProf = [
+      [-0.24, 0.014, [0.22, 0.24, 0.20]],
+      [-0.12, 0.017, [0.24, 0.28, 0.20]],
+      [-0.02, 0.044, [0.26, 0.31, 0.20]],
+      [ 0.07, 0.044, [0.28, 0.33, 0.21]],
+      [ 0.19, 0.016, [0.58, 0.36, 0.16]],
+      [ 0.26, 0.005, [0.76, 0.50, 0.22]]
+    ];
+    pg7v.addLathe(0, 0, 0, pg7vProf, 'x', 8, [0.26, 0.31, 0.20], { spec: 0.44, heat: 0.85 });
+    for (let f = 0; f < 4; f++) {
+      const fa = (f / 4) * Math.PI * 2 + 0.39;
+      pg7v.addBox(-0.21, Math.cos(fa) * 0.036, Math.sin(fa) * 0.036, 0.078, 0.044, 0.006, [0.18, 0.20, 0.22], { rotX: fa, spec: 0.56 });
+    }
+    this.cache.upload('prim:pg7v_rocket', pg7v.build());
+
+    // Stage 4B Node 2: Flying Fiber-Optic FPV Quadcopter (X-frame + LiPo + aft teal fiber canister + slung PG-7V + 4 prop crosses, 0 new shaders!)
+    const fpvFib = new MeshBuilder3D();
+    fpvFib.addBox(0, 0, 0, 0.42, 0.015, 0.022, [0.10, 0.11, 0.12], { rotY: 0.785, spec: 0.34 });
+    fpvFib.addBox(0, 0, 0, 0.42, 0.015, 0.022, [0.10, 0.11, 0.12], { rotY: -0.785, spec: 0.34 });
+    fpvFib.addBox(0, 0.032, 0, 0.15, 0.044, 0.078, [0.13, 0.14, 0.16], { heat: 0.88, spec: 0.28 });
+    fpvFib.addBox(0.10, 0.022, 0, 0.038, 0.032, 0.034, [0.18, 0.20, 0.22], { spec: 0.52 });
+    // Distinct aft cylindrical fiber-optic payout canister
+    fpvFib.addCylinder(-0.14, 0.024, 0, 0.030, 0.032, 0.14, 'x', 8, [0.24, 0.52, 0.64], { spec: 0.46, heat: 0.42 });
+    // Underslung PG-7V warhead
+    fpvFib.addCylinder(0.02, -0.042, 0, 0.010, 0.034, 0.22, 'x', 7, [0.26, 0.30, 0.20], { spec: 0.38 });
+    for (const [mx, mz] of [[0.15, 0.15], [0.15, -0.15], [-0.15, 0.15], [-0.15, -0.15]]) {
+      fpvFib.addCylinder(mx, 0.030, mz, 0.105, 0.105, 0.004, 'y', 10, [0.30, 0.33, 0.36], { spec: 0.44 });
+      fpvFib.addBox(mx, 0.033, mz, 0.20, 0.003, 0.014, [0.42, 0.45, 0.48], { spec: 0.50 });
+      fpvFib.addBox(mx, 0.033, mz, 0.014, 0.003, 0.20, [0.42, 0.45, 0.48], { spec: 0.50 });
+    }
+    this.cache.upload('prim:fpv_fiber_flight', fpvFib.build());
+
+    // Stage 4B Node 3: Low-poly tactical combat knife (dark grip + steel crossguard + bright cold-steel blade, 0 new shaders!)
+    const tKnife = new MeshBuilder3D();
+    tKnife.addBox(-0.08, 0, 0, 0.13, 0.026, 0.020, [0.14, 0.15, 0.16], { spec: 0.18 });
+    tKnife.addBox(-0.01, 0, 0, 0.016, 0.068, 0.024, [0.34, 0.36, 0.40], { spec: 0.65 });
+    tKnife.addBox(0.09, 0.004, 0, 0.19, 0.030, 0.008, [0.80, 0.86, 0.92], { spec: 0.92 });
+    tKnife.addBox(0.205, 0.009, 0, 0.065, 0.016, 0.006, [0.88, 0.93, 0.98], { rotZ: -0.22, spec: 0.95 });
+    this.cache.upload('prim:tactical_knife', tKnife.build());
+
     const rBrick = new MeshBuilder3D();
     rBrick.addBeveledBox(0, 0, 0, 0.22, 0.09, 0.12, [0.68, 0.30, 0.22], 0.012, { spec: 0.18, heat: 0.55 });
     this.cache.upload('prim:roof_brick', rBrick.build());
@@ -1510,7 +1613,18 @@ export class Renderer3D {
     this._ambushHexSegmentsCount = 0;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
+    this._fpvFiberRibbonCursor = 0;
     this._fpvFiberRibbonActiveCount = 0;
+    for (let si = 0; si < (this._fpvFiberSettlePool?.length || 0); si++) {
+      this._fpvFiberSettlePool[si].active = false;
+    }
+    this._activeFiberSettleCount = 0;
+    for (let ki = 0; ki < (this._knifeCutPool?.length || 0); ki++) {
+      this._knifeCutPool[ki].active = false;
+    }
+    this._activeKnifeCutCount = 0;
+    this._activeLaunchingFpvUids?.clear?.();
+    this.resetStage4BTelemetry();
     this._lastUnitYellowTintCount = 0;
     this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
@@ -2388,22 +2502,45 @@ export class Renderer3D {
       }
       const salvoCount = isMrl ? 4 : isAutocannon ? 5 : isSmallArms ? 4 : 1;
       const salvoDelay = isMrl ? 115 : isAutocannon ? 46 : isSmallArms ? 44 : 75;
+      const isFpvFiberFire = kind === 'fpv_dive' && meta.spriteType === 'fpv_fiber';
+      let fpvSpoolX = 0, fpvSpoolY = 0, fpvSpoolZ = 0, fpvStartOffX = 0, fpvStartOffZ = 0;
+      if (isFpvFiberFire) {
+        const [fsx, fsy0, fsz] = tileToWorld3D(fromX, fromY, this._lastState ? getElevation(this._lastState, fromX, fromY) : 0);
+        const fsyG = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(fsx, fsz) : fsy0;
+        const fMeta = uid != null ? this._lastRenderedUnitMeta?.get?.(uid) : null;
+        const crewYaw = Number.isFinite(fMeta?.baseYaw) ? fMeta.baseYaw : Math.atan2(-(toY - fromY), toX - fromX);
+        const cy = Math.cos(crewYaw);
+        const syYaw = Math.sin(crewYaw);
+        fpvSpoolX = fsx + cy * 0.28 + syYaw * 0.08;
+        fpvSpoolY = fsyG + 0.16;
+        fpvSpoolZ = fsz - syYaw * 0.28 + cy * 0.08;
+        fpvStartOffX = cy * 0.06 - syYaw * 0.02;
+        fpvStartOffZ = -syYaw * 0.06 - cy * 0.02;
+      }
       for (let s = 0; s < salvoCount; s++) {
         this._pushFx3d({
           kind,
           assaultSubMode: isManpadsShot ? 'manpads_missile' : (isAtgm ? 'rpg_rocket' : undefined),
+          attackerUid: uid,
           fromX,
           fromY,
           toX,
           toY,
           isFiber: meta.spriteType === 'fpv_fiber',
+          spoolX: isFpvFiberFire ? fpvSpoolX : undefined,
+          spoolY: isFpvFiberFire ? fpvSpoolY : undefined,
+          spoolZ: isFpvFiberFire ? fpvSpoolZ : undefined,
+          startOffX: isFpvFiberFire ? fpvStartOffX : undefined,
+          startOffY: isFpvFiberFire ? 0.96 : undefined,
+          startOffZ: isFpvFiberFire ? fpvStartOffZ : undefined,
+          impactTriggered: false,
           syncedWithPip: Boolean(meta.syncedWithPip),
           heavy: isHeavy,
           isTankCannon,
           isCannon: isHeavy || isAutocannon,
           salvoIdx: s,
           customArcH: isManpadsShot ? 0.65 : undefined,
-          endOffY: isManpadsShot ? 1.55 : (meta.targetIsAir ? 1.25 : 0),
+          endOffY: isManpadsShot ? 1.55 : (isFpvFiberFire ? 0.34 : (meta.targetIsAir ? 1.25 : 0)),
           ascending: isManpadsShot,
           spawnFrame: this._frameCounter,
           trailAccum: 0,
@@ -3861,6 +3998,85 @@ export class Renderer3D {
     out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
     out.ambushHexRebuildCount = this._ambushHexRebuildCount || 0;
     return out;
+  }
+
+  getStage4BTelemetry() {
+    const t = this._stage4BTelemetry;
+    let activeProj = 0;
+    for (let i = 0; i < (this._fx3d?.length || 0); i++) {
+      const f = this._fx3d[i];
+      if (!f) continue;
+      if (f.kind === 'tracer' || f.kind === 'atgm_missile' || f.kind === 'arc_shell' || f.kind === 'fpv_dive') {
+        activeProj++;
+      }
+    }
+    t.idleActiveProjectiles = activeProj + (this._activeFiberSettleCount || 0) + (this._activeKnifeCutCount || 0);
+    return t;
+  }
+
+  resetStage4BTelemetry() {
+    const t = this._stage4BTelemetry;
+    t.grenadeArcActive = false;
+    t.grenadeBounceCount = 0;
+    t.grenadeDetonated = false;
+    t.rpgBackblastTriggered = false;
+    t.rpgTrailActive = false;
+    t.rpgImpactTriggered = false;
+    t.fpvFlightActive = false;
+    t.fpvFiberRibbonLinked = false;
+    t.fpvImpactTriggered = false;
+    t.knifeCutTriggered = false;
+    t.fiberSeveredEndsCount = 0;
+    t.lastFiberSeveredEndsCount = 0;
+    t.fpvDroneCrashed = false;
+    t.idleActiveProjectiles = 0;
+    return t;
+  }
+
+  /**
+   * Stage 4B Node 2: Launch a full fiber-optic FPV flight cycle from crew spool to target cell
+   * (takeoff -> banked tactical trajectory with continuous pushPooledRibbon thread -> terminal dive -> contact detonation & fiber settle).
+   */
+  spawnFpvFiberFlight3D(state, fromX, fromY, toX, toY, opts = null) {
+    if (!state || !this.available) return null;
+    const [sx0, sy0, sz0] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
+    const syGround = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx0, sz0) : sy0;
+    const attackerUid = opts?.attackerUid ??
+      ((state.units || []).find((u) => u && u.alive && u.typeId === 'fpv_fiber' && u.x === Math.round(fromX) && u.y === Math.round(fromY))?.uid ?? null);
+    const meta = attackerUid != null ? this._lastRenderedUnitMeta?.get?.(attackerUid) : null;
+    const crewYaw = Number.isFinite(meta?.baseYaw)
+      ? meta.baseYaw
+      : Math.atan2(-(toY - fromY), toX - fromX);
+    const cy = Math.cos(crewYaw);
+    const syYaw = Math.sin(crewYaw);
+    // Exact Stage 4A crew spool local feed [0.28, 0.16, 0.08] transformed to world
+    const spoolX = sx0 + cy * 0.28 + syYaw * 0.08;
+    const spoolY = syGround + 0.16;
+    const spoolZ = sz0 - syYaw * 0.28 + cy * 0.08;
+    const durationMs = Math.max(700, Math.round(Number(opts?.durationMs) || 1480));
+    this._pushFx3d({
+      kind: 'fpv_dive',
+      isFiber: true,
+      attackerUid,
+      fromX,
+      fromY,
+      toX,
+      toY,
+      spoolX,
+      spoolY,
+      spoolZ,
+      startOffX: cy * 0.06 - syYaw * 0.02,
+      startOffY: 0.96,
+      startOffZ: -syYaw * 0.06 - cy * 0.02,
+      endOffY: 0.34,
+      salvoIdx: 1,
+      impactTriggered: false,
+      spawnFrame: this._frameCounter,
+      trailAccum: 0,
+      elapsed: 0,
+      duration: durationMs
+    });
+    return { ok: true, durationMs, attackerUid };
   }
 
   spawnMortarFireFx3D(state, fromX, fromY, toX, toY) {
@@ -6724,7 +6940,18 @@ export class Renderer3D {
     this._ambushHexSegmentsCount = 0;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
+    this._fpvFiberRibbonCursor = 0;
     this._fpvFiberRibbonActiveCount = 0;
+    for (let si = 0; si < (this._fpvFiberSettlePool?.length || 0); si++) {
+      this._fpvFiberSettlePool[si].active = false;
+    }
+    this._activeFiberSettleCount = 0;
+    for (let ki = 0; ki < (this._knifeCutPool?.length || 0); ki++) {
+      this._knifeCutPool[ki].active = false;
+    }
+    this._activeKnifeCutCount = 0;
+    this._activeLaunchingFpvUids?.clear?.();
+    this.resetStage4BTelemetry();
     this._lastUnitYellowTintCount = 0;
     this._ambushVfxCount = 0;
     this._shFlashCooldownSec = 11.4;
@@ -7508,10 +7735,10 @@ export class Renderer3D {
         });
       }
     } else if (mode === 'grenade') {
-      // Slot 2 — Граната (Эталон Г3, 0.00–1.00s):
-      // 0.00–0.28s compact wind-up & release inside cell cylinder (zero elbow wall clip);
-      // 0.28–1.00s small dark low-poly grenade on parabolic arc + 5–6 sharp orange-yellow fuse sparks trailing behind;
-      // ZERO dotted aiming arc remaining during flight; smooth return to tucked stance!
+      // Slot 2 — Граната (Эталон Г3 + Stage 4B Node 1A, 0.00–1.00s):
+      // 0.00–0.26s compact wind-up & release inside cell cylinder (zero elbow wall clip);
+      // 0.26–0.79s readable low-poly grenade on parabolic arc with spin & fuse sparks;
+      // 0.79–1.00s crisp physical ground bounce/skip on target cell -> ground-level fragmentation blast (unitYellowTintCount = 0)!
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 1000, { activeIdx: 1 });
       durationMs = 1000;
       impactDelayMs = 1000;
@@ -7529,17 +7756,26 @@ export class Renderer3D {
         handBackZ: -nz * 0.06 + rightZ * 0.17,
         shoulderOffX: nx * 0.06 + rightX * 0.15,
         shoulderOffZ: nz * 0.06 + rightZ * 0.15,
-        releaseLeadFrac: 0.28,
+        releaseLeadFrac: 0.26,
         releaseSnapFired: false,
+        bounced1: false,
+        bounceCount: 0,
         fuseSparkAccum: 0,
-        endOffY: 0.14,
+        endOffY: 0.06,
         salvoIdx: 1,
-        customArcH: 1.52,
+        customArcH: 1.48,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
       });
       this.spawnExplosion3D(toX, toY, 1.24, false, impactDelayMs, { fromX, fromY, shotImpulseKind: 'grenade_detonate' });
+      this._pushPendingMuzzleBurst({
+        kind: 'grenade_frag_fan',
+        delayMs: impactDelayMs,
+        x: tx0,
+        y: tyGround + 0.06,
+        z: tz0
+      });
       this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: impactDelayMs,
@@ -7607,28 +7843,33 @@ export class Renderer3D {
         scale: 1.02
       });
     } else if (mode === 'rpg' || mode === 'manpads') {
-      // Slot 3 — РПГ (Утверждённый эталон, 0.00–1.00s):
-      // 0.00–0.25s swing low-poly RPG-7 tube onto right shoulder + compact crouched brace inside cell cylinder;
-      // 0.25–0.45s launch moment (bright orange-white front core, rocket exit with narrow ragged light-gray low-poly smoke ribbon,
-      //            rear conical backblast of sharp orange sparks + 5 faceted light-gray dust puffs + bright amber asphalt/wall flash);
-      // 0.45–1.00s straight rocket flight to target, rear cloud fades cleanly by alpha, tube lowers smoothly!
+      // Slot 3 — РПГ (Утверждённый эталон + Stage 4B Node 1B, 0.00–1.00s):
+      // Anchored directly to rear-left RPG-7 grenadier (storm_3, local x=-0.18, z=-0.34 in our 2+2 wedge):
+      // 0.00–0.25s mount RPG-7 on right shoulder -> 0.25s vivid backblast behind gunner + fast PG-7V warhead with dense smoke trail -> 1.00s sharp armor/facade spark fan!
       const isManpads = mode === 'manpads' || Boolean(opts?.targetIsAir);
       ascending = isManpads;
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, 1000, {
         activeIdx: 2,
         upAim: isManpads
       });
-      const shX = sx0 + nx * 0.16 + rightX * 0.12;
-      const shY = syGround + (isManpads ? 0.45 : 0.38);
-      const shZ = sz0 + nz * 0.16 + rightZ * 0.12;
-      const backX = shX - nx * 0.34;
+      // Rear-left grenadier shoulder anchor in squad local frame (x: -0.18 + 0.16 fwd, z: -0.34 left + 0.08 right shoulder)
+      const gunnerOffX = -nx * 0.04 - rightX * 0.26;
+      const gunnerOffZ = -nz * 0.04 - rightZ * 0.26;
+      const shX = sx0 + gunnerOffX;
+      const shY = syGround + (isManpads ? 0.50 : 0.44);
+      const shZ = sz0 + gunnerOffZ;
+      const backX = shX - nx * 0.36;
       const backY = shY - 0.02;
-      const backZ = shZ - nz * 0.34;
+      const backZ = shZ - nz * 0.36;
       durationMs = 1000;
       impactDelayMs = 1000;
       const airLift = isManpads
         ? (opts?.targetTypeId === 'hel' ? 1.55 : opts?.targetTypeId === 'crm' || opts?.targetTypeId === 'bal' ? 2.15 : 1.35)
-        : 0.36;
+        : 0.42;
+      const isArmorTarget = Boolean(
+        opts?.targetTypeId === 'tnk' || opts?.targetTypeId === 'apc' || opts?.targetTypeId === 'ifv' ||
+        opts?.targetTypeId === 'art' || opts?.targetTypeId === 'mrl' || opts?.targetTypeId === 'aa'
+      );
       this._pushFx3d({
         kind: 'atgm_missile',
         assaultSubMode: isManpads ? 'manpads_missile' : 'rpg_rocket',
@@ -7636,9 +7877,9 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * 0.32 + rightX * 0.12,
-        startOffY: isManpads ? 0.46 : 0.38,
-        startOffZ: nz * 0.32 + rightZ * 0.12,
+        startOffX: gunnerOffX + nx * 0.24,
+        startOffY: isManpads ? 0.50 : 0.44,
+        startOffZ: gunnerOffZ + nz * 0.24,
         launchPrepFrac: 0.25,
         backblastFired: false,
         launchShX: shX,
@@ -7673,6 +7914,16 @@ export class Renderer3D {
           : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach) }
       );
       this._pushPendingMuzzleBurst({
+        kind: 'rpg_impact_fan',
+        delayMs: impactDelayMs,
+        x: tx0 - nx * 0.14,
+        y: tyGround + airLift,
+        z: tz0 - nz * 0.14,
+        nx,
+        nz,
+        isArmor: isArmorTarget
+      });
+      this._pushPendingMuzzleBurst({
         kind: 'impact_sparks',
         delayMs: impactDelayMs,
         x: tx0,
@@ -7693,10 +7944,11 @@ export class Renderer3D {
         heavy: true
       });
     } else if (mode === 'knife') {
-      // Fast directional pointman lunge + gleaming steel crescent slash + electric fiber-optic sever sparks strictly at contact!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'lunge', fromX, fromY, toX, toY, 175, { activeIdx: 0 });
-      durationMs = 135;
-      impactDelayMs = 55;
+      // Stage 4B Node 3: Tactical knife lunge & arm slash toward taut optical fiber -> cold steel cut glint ->
+      // instant snap into 2 separate falling severed ends (via _fpvFiberRibbonPool) + out-of-control tumbling FPV crash!
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'lunge', fromX, fromY, toX, toY, 420, { activeIdx: 0 });
+      durationMs = 180;
+      impactDelayMs = 110;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'knife_slash',
@@ -7714,14 +7966,57 @@ export class Renderer3D {
         elapsed: 0,
         duration: durationMs
       });
+      // Activate a pre-allocated zero-GC slot in _knifeCutPool for the 3D knife blade, 2 falling fiber ends & tumbling FPV crash!
+      const kPool = this._knifeCutPool;
+      if (kPool && kPool.length > 0) {
+        let kSlot = kPool[0];
+        for (let ki = 0; ki < kPool.length; ki++) {
+          if (!kPool[ki].active) { kSlot = kPool[ki]; break; }
+        }
+        kSlot.active = true;
+        kSlot.elapsed = 0;
+        kSlot.duration = 920;
+        kSlot.cutAtMs = impactDelayMs;
+        kSlot.crashAtMs = 620;
+        kSlot.cutFired = false;
+        kSlot.crashed = false;
+        kSlot.targetUid = opts?.targetUid ?? null;
+        kSlot.sx = sx0 + nx * 0.24 + rightX * 0.12;
+        kSlot.sy = syGround + 0.54;
+        kSlot.sz = sz0 + nz * 0.24 + rightZ * 0.12;
+        kSlot.nx = nx;
+        kSlot.nz = nz;
+        kSlot.rightX = rightX;
+        kSlot.rightZ = rightZ;
+        // Cut plane right at blade reach between lunging pointman and enemy fiber line
+        kSlot.cutX = sx0 + (tx0 - sx0) * 0.44;
+        kSlot.cutY = Math.max(syGround, tyGround) + 0.56;
+        kSlot.cutZ = sz0 + (tz0 - sz0) * 0.44;
+        // Spool anchor on enemy fpv_fiber crew side
+        kSlot.spoolX = tx0 + nx * 0.22 + rightX * 0.20;
+        kSlot.spoolY = tyGround + 0.18;
+        kSlot.spoolZ = tz0 + nz * 0.22 + rightZ * 0.20;
+        // Hovering FPV drone initially linked across the taut fiber line
+        kSlot.droneX0 = tx0 - nx * 0.10 - rightX * 0.12;
+        kSlot.droneY0 = tyGround + 1.06;
+        kSlot.droneZ0 = tz0 - nz * 0.10 - rightZ * 0.12;
+        // Tumbling crash landing point on asphalt/ground
+        kSlot.crashX = tx0 + nx * 0.34 - rightX * 0.38;
+        kSlot.crashZ = tz0 + nz * 0.34 - rightZ * 0.38;
+        kSlot.crashGroundY = typeof this._sampleGroundY === 'function'
+          ? this._sampleGroundY(kSlot.crashX, kSlot.crashZ)
+          : tyGround;
+        kSlot.groundY = tyGround;
+        this._activeKnifeCutCount = (this._activeKnifeCutCount || 0) + 1;
+      }
       this._pushPendingMuzzleBurst({
         kind: 'drone_cut_sparks',
         delayMs: impactDelayMs,
-        x: tx0,
-        y: tyGround + 0.30,
-        z: tz0,
-        flashRadius: 4.8,
-        flashStrength: 1.85
+        x: sx0 + (tx0 - sx0) * 0.44,
+        y: Math.max(syGround, tyGround) + 0.16,
+        z: sz0 + (tz0 - sz0) * 0.44,
+        flashRadius: 4.2,
+        flashStrength: 1.55
       });
     }
 
@@ -12291,6 +12586,15 @@ export class Renderer3D {
                 true
               );
             }
+          } else if (pb.kind === 'grenade_frag_fan') {
+            this.vfx?.spawnGrenadeFragFan?.(pb.x, pb.y, pb.z, this._windVec?.vx || 0, this._windVec?.vz || 0);
+            this._stage4BTelemetry.grenadeDetonated = true;
+          } else if (pb.kind === 'rpg_impact_fan') {
+            this.vfx?.spawnRpgImpactFan?.(
+              pb.x, pb.y, pb.z, pb.nx || 1, pb.nz || 0, Boolean(pb.isArmor),
+              this._windVec?.vx || 0, this._windVec?.vz || 0
+            );
+            this._stage4BTelemetry.rpgImpactTriggered = true;
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
           } else if (pb.kind === 'smoke_cloud') {
@@ -12667,7 +12971,16 @@ export class Renderer3D {
     this._lastSquadFiringYellowTintMax = 0;
     this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
-    let fpvFiberRibbonCursor = 0;
+    this._fpvFiberRibbonCursor = 0;
+    this._activeLaunchingFpvUids.clear();
+    if (this._fx3d.length > 0) {
+      for (let fi = 0; fi < this._fx3d.length; fi++) {
+        const fx = this._fx3d[fi];
+        if (fx && fx.kind === 'fpv_dive' && fx.isFiber && fx.attackerUid != null && fx.elapsed >= 0) {
+          this._activeLaunchingFpvUids.add(fx.attackerUid);
+        }
+      }
+    }
     this._infantrySkeletonTelemetry.minWallStandoffObservedM = 9.99;
     this._infantrySkeletonTelemetry.wallClipCount = 0;
     this._infantrySkeletonTelemetry.floorClipCount = 0;
@@ -13973,6 +14286,15 @@ export class Renderer3D {
         if (node.name !== 'ballistic_shield' && node.hideWhenDestroyed && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED) {
           continue;
         }
+        // Stage 4B Node 2: Hide stationary hovering drone while this fpv_fiber crew's drone is actively launched in flight!
+        if (
+          u.typeId === 'fpv_fiber' &&
+          this._activeLaunchingFpvUids.size > 0 &&
+          this._activeLaunchingFpvUids.has(u.uid) &&
+          (node.name === 'drone_body' || node.name === 'drone_rotors')
+        ) {
+          continue;
+        }
         const bufKey = `rig:${u.typeId}:${u.faction || 'blue'}:${node.name}`;
         const buf = this.cache.getOrUpload(bufKey, node.vertices);
         const model = (node.name === 'ballistic_shield' && nodeMats.get('assault_wedge'))
@@ -14052,19 +14374,25 @@ export class Renderer3D {
         u.typeId === 'fpv_fiber' &&
         !isPanoramaAirborneUav &&
         renderedNodesForUnit > 0 &&
+        !(this._activeLaunchingFpvUids.size > 0 && this._activeLaunchingFpvUids.has(u.uid)) &&
         this.vfx &&
-        fpvFiberRibbonCursor < this._fpvFiberRibbonPool.length
+        this._fpvFiberRibbonCursor < this._fpvFiberRibbonPool.length
       ) {
         const spoolPt = rig.meta?.spoolFeedLocal || [0.28, 0.16, 0.08];
         const dronePt = rig.meta?.droneFiberAnchorLocal || [-0.14, 0.03, 0.0];
         const dMat = nodeMats.get('drone_body') || rootMat;
-        const slot = this._fpvFiberRibbonPool[fpvFiberRibbonCursor++];
+        const slot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
         slot.x0 = rootMat[0] * spoolPt[0] + rootMat[4] * spoolPt[1] + rootMat[8] * spoolPt[2] + rootMat[12];
         slot.y0 = rootMat[1] * spoolPt[0] + rootMat[5] * spoolPt[1] + rootMat[9] * spoolPt[2] + rootMat[13];
         slot.z0 = rootMat[2] * spoolPt[0] + rootMat[6] * spoolPt[1] + rootMat[10] * spoolPt[2] + rootMat[14];
         slot.x1 = dMat[0] * dronePt[0] + dMat[4] * dronePt[1] + dMat[8] * dronePt[2] + dMat[12];
         slot.y1 = dMat[1] * dronePt[0] + dMat[5] * dronePt[1] + dMat[9] * dronePt[2] + dMat[13];
         slot.z1 = dMat[2] * dronePt[0] + dMat[6] * dronePt[1] + dMat[10] * dronePt[2] + dMat[14];
+        slot.width = 0.020;
+        slot.width1 = 0.015;
+        slot.r = 0.80;
+        slot.g = 0.93;
+        slot.b = 1.0;
         slot.a = 0.72 * unitSatAlpha;
         this.vfx.pushPooledRibbon(slot);
       }
@@ -14099,7 +14427,7 @@ export class Renderer3D {
         shadowDrawList.push({ buf: parapetBuf, model: parapetMat });
       }
     }
-    this._fpvFiberRibbonActiveCount = fpvFiberRibbonCursor;
+    this._fpvFiberRibbonActiveCount = this._fpvFiberRibbonCursor;
 
     // Compact in-cell `down` collapse animations for fallen foot squads (0 GC, zero floor/wall clip!)
     let activeDownCount = 0;
@@ -16160,14 +16488,27 @@ export class Renderer3D {
 
   _renderFx3D(state, dtMs, timeSec, P, mvp) {
     this._activeFpvFlights.length = 0;
-    if (!this._fx3d.length) return;
+    const s4b = this._stage4BTelemetry;
+    s4b.grenadeArcActive = false;
+    s4b.rpgTrailActive = false;
+    s4b.fpvFlightActive = false;
+    s4b.fpvFiberRibbonLinked = false;
+    s4b.fiberSeveredEndsCount = 0;
+    if (!this._fx3d.length && !this._activeFiberSettleCount && !this._activeKnifeCutCount) {
+      this._fpvFiberRibbonActiveCount = this._fpvFiberRibbonCursor;
+      return;
+    }
     const gl = this.gl;
     const fpvMesh = this.cache._map.get('prim:fpv_mini');
+    const fpvFiberMesh = this.cache._map.get('prim:fpv_fiber_flight') || fpvMesh;
     const rocketMesh = this.cache._map.get('prim:finned_rocket');
+    const pg7vMesh = this.cache._map.get('prim:pg7v_rocket') || rocketMesh;
     const casingMesh = this.cache._map.get('prim:shell_casing');
     const rpgTubeMesh = this.cache._map.get('prim:rpg7_tube');
     const lpGrenadeMesh = this.cache._map.get('prim:lowpoly_grenade');
+    const knifeMesh = this.cache._map.get('prim:tactical_knife');
     const turretDebris = this.cache._map.get('prim:turret_debris');
+    let rpgRibbonCursor = 0;
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
@@ -16178,7 +16519,46 @@ export class Renderer3D {
     for (let i = 0; i < this._fx3d.length; i++) {
       const fx = this._fx3d[i];
       fx.elapsed += dtMs;
-      if (fx.elapsed >= fx.duration) continue;
+      if (fx.elapsed >= fx.duration) {
+        // Stage 4B Node 2: Guarantee fiber-optic FPV contact detonation & fiber settling even on frame-step completion!
+        if (fx.kind === 'fpv_dive' && fx.isFiber && !fx.impactTriggered) {
+          fx.impactTriggered = true;
+          s4b.fpvImpactTriggered = true;
+          const [ix0, iy0Raw, iz0] = tileToWorld3D(fx.fromX, fx.fromY, getElevation(state, fx.fromX, fx.fromY));
+          const [ix1, iy1Raw, iz1] = tileToWorld3D(fx.toX, fx.toY, getElevation(state, fx.toX, fx.toY));
+          const iy1G = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ix1, iz1) : iy1Raw;
+          const iy0G = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ix0, iz0) : iy0Raw;
+          if (this.vfx) {
+            this.vfx.spawnFpvContactDetonation?.(ix1, iy1G + 0.28, iz1, ix1 - ix0, iz1 - iz0, this._windVec?.vx || 0, this._windVec?.vz || 0);
+            this.vfx.addGroundScorch?.(ix1, iy1G, iz1, 0.92, { soft: false, crater: true });
+          }
+          this._pushBlastFlash(ix1, iy1G + 0.48, iz1, 6.8, 2.25, 145, 0);
+          // Hand off spent optical fiber into zero-GC settling pool so it softly drops onto ground & fades out!
+          const spPool = this._fpvFiberSettlePool;
+          if (spPool && spPool.length > 0) {
+            let stSlot = spPool[0];
+            for (let si = 0; si < spPool.length; si++) {
+              if (!spPool[si].active) { stSlot = spPool[si]; break; }
+            }
+            const spX = Number.isFinite(fx.spoolX) ? fx.spoolX : ix0;
+            const spY = Number.isFinite(fx.spoolY) ? fx.spoolY : (iy0G + 0.16);
+            const spZ = Number.isFinite(fx.spoolZ) ? fx.spoolZ : iz0;
+            stSlot.active = true;
+            stSlot.elapsed = 0;
+            stSlot.duration = 620;
+            stSlot.groundY = Math.min(iy0G, iy1G);
+            for (let k = 0; k <= 8; k++) {
+              const u = k / 8;
+              const lift = Math.sin(u * Math.PI) * 1.15;
+              stSlot.ptsX[k] = spX + (ix1 - spX) * u;
+              stSlot.ptsY[k] = spY + (iy1G + 0.28 - spY) * u + lift;
+              stSlot.ptsZ[k] = spZ + (iz1 - spZ) * u;
+            }
+            this._activeFiberSettleCount = (this._activeFiberSettleCount || 0) + 1;
+          }
+        }
+        continue;
+      }
       this._fx3d[fxWriteIdx++] = fx;
       if (fx.elapsed < 0) continue; // Staggered burst / MLRS salvo wait
       const p = clamp(fx.elapsed / fx.duration, 0, 1);
@@ -16281,41 +16661,129 @@ export class Renderer3D {
         const [tx, ty, tz] = ptAt(Math.max(0, pHead - tailSpan));
 
         if (fx.kind === 'fpv_dive') {
-          // Clean realistic 3D FPV quadcopter flying toward target synchronously with 3D PiP (zero neon HUD arc!)
-          if (fpvMesh) {
-            const yaw = Math.atan2(-(pz - tz), px - tx);
-            const pitch = Math.atan2(py - ty, Math.max(0.05, Math.hypot(px - tx, pz - tz)));
-            this._bindPbrAttribs(P, fpvMesh);
-            const mod = mat4TRS(px, py, pz, 0, yaw, pitch, 1.56, 1.56, 1.56);
-            mat4Mul(this.camera.vpMat, mod, mvp);
-            gl.uniformMatrix4fv(P.u.uModel, false, mod);
-            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-            gl.uniform1f(P.u.uEmissive, 0.24);
-            gl.uniform3f(P.u.uTint, 0.96, 0.98, 1.0);
-            gl.drawArrays(gl.TRIANGLES, 0, fpvMesh.count);
-          }
-          // Subtle realistic slipstream filament + micro-contrail puffs (no loud cyan arc)
-          if (this.vfx) {
-            const [sx0, sy0, sz0] = ptAt(Math.max(0, p - 0.14));
-            this.vfx.emitFrameRibbon(sx0, sy0, sz0, px, py, pz, 0.036, 0.82, 0.88, 0.92, 0.48, false);
-            if (fx.isFiber) {
-              const segs = 8;
-              for (let k = 0; k < segs; k++) {
-                const a = ptAt((p * k) / segs);
-                const b = ptAt((p * (k + 1)) / segs);
-                this.vfx.emitFrameRibbon(a[0], a[1], a[2], b[0], b[1], b[2], 0.016, 0.72, 0.84, 0.92, 0.28, false);
+          // Stage 4B Node 2: Full tactical fiber-optic FPV flight (takeoff -> banked low-mid cruise -> terminal dive -> contact detonation & settling fiber)
+          const activeFpvMesh = fx.isFiber ? fpvFiberMesh : fpvMesh;
+          let fpx = px, fpy = py, fpz = pz;
+          let ftx = tx, fty = ty, ftz = tz;
+          let bankRad = 0;
+          if (fx.isFiber) {
+            const fDist = Math.hypot(x1 - x0, z1 - z0) || 1;
+            const fDirX = (x1 - x0) / fDist;
+            const fDirZ = (z1 - z0) / fDist;
+            const fPerpX = -fDirZ;
+            const fPerpZ = fDirX;
+            const cruiseAlt = 1.95;
+            const fiberPtAt = (u) => {
+              const uc = clamp(u, 0, 1);
+              // Gentle tactical S-weave peaking mid-flight and locking dead-center during terminal dive (u >= 0.78)
+              const weaveEnv = uc < 0.78 ? Math.sin((uc / 0.78) * Math.PI) : 0;
+              const lat = Math.sin(uc * Math.PI * 1.85) * 0.48 * weaveEnv;
+              const wx = x0 + (x1 - x0) * uc + fPerpX * lat;
+              const wz = z0 + (z1 - z0) * uc + fPerpZ * lat;
+              let wy;
+              if (uc < 0.14) {
+                // Smooth takeoff climb from crew position
+                const tu = uc / 0.14;
+                const ts = tu * tu * (3 - 2 * tu);
+                wy = lerp(y0, Math.max(y0 + 0.85, y0Ground + cruiseAlt * 0.86), ts);
+              } else if (uc < 0.78) {
+                // Level tactical approach corridor
+                const cu = (uc - 0.14) / 0.64;
+                wy = Math.max(y0 + 0.85, y0Ground + cruiseAlt * 0.86) + Math.sin(cu * Math.PI) * (cruiseAlt * 0.28);
+              } else {
+                // Sharp terminal dive directly onto target
+                const du = (uc - 0.78) / 0.22;
+                const ds = du * du;
+                const diveStartY = Math.max(y0 + 0.85, y0Ground + cruiseAlt * 0.86);
+                wy = lerp(diveStartY, y1, ds);
               }
+              if (fpvObsForFx && fpvObsForFx.length > 0 && uc > 0.04 && uc < 0.90) {
+                const excl = uc > 0.80 ? fxTargetTile : null;
+                const localRoofY = computeFpvRoofEnvelopeY(fpvObsForFx, wx, wz, excl, 0.55);
+                if (Number.isFinite(localRoofY)) {
+                  const margin = uc <= 0.78 ? 1.15 : lerp(1.15, 0.45, (uc - 0.78) / 0.12);
+                  if (wy < localRoofY + margin) wy = localRoofY + margin;
+                }
+              }
+              return [wx, wy, wz];
+            };
+            const pCur = fiberPtAt(pHead);
+            const pPrev = fiberPtAt(Math.max(0, pHead - 0.035));
+            const pPrev2 = fiberPtAt(Math.max(0, pHead - 0.070));
+            fpx = pCur[0]; fpy = pCur[1]; fpz = pCur[2];
+            ftx = pPrev[0]; fty = pPrev[1]; ftz = pPrev[2];
+            const v1x = fpx - ftx, v1z = fpz - ftz;
+            const v0x = ftx - pPrev2[0], v0z = ftz - pPrev2[2];
+            const crossLat = v0x * v1z - v0z * v1x;
+            bankRad = clamp(crossLat * 42.0, -0.52, 0.52);
+
+            // Continuous 8-segment taut translucent optical-fiber thread from crew spool to flying drone aft canister via _fpvFiberRibbonPool / pushPooledRibbon!
+            if (this.vfx && this._fpvFiberRibbonPool) {
+              const spX = Number.isFinite(fx.spoolX) ? fx.spoolX : x0;
+              const spY = Number.isFinite(fx.spoolY) ? fx.spoolY : (y0Ground + 0.16);
+              const spZ = Number.isFinite(fx.spoolZ) ? fx.spoolZ : z0;
+              const vLen = Math.hypot(v1x, fpy - fty, v1z) || 1;
+              const tailX = fpx - (v1x / vLen) * 0.24;
+              const tailY = fpy - ((fpy - fty) / vLen) * 0.24 + 0.03;
+              const tailZ = fpz - (v1z / vLen) * 0.24;
+              const segs = 8;
+              let linkedSegs = 0;
+              let prevFX = spX, prevFY = spY, prevFZ = spZ;
+              for (let k = 1; k <= segs; k++) {
+                if (this._fpvFiberRibbonCursor >= this._fpvFiberRibbonPool.length) break;
+                const u = k / segs;
+                const fp = fiberPtAt(pHead * u);
+                // Smoothly anchor k=0 strictly at spool and k=segs strictly at drone aft canister with natural slight catenary
+                const endBlend = Math.pow(u, 2.2);
+                const startBlend = Math.pow(1 - u, 2.8);
+                const sag = Math.sin(u * Math.PI) * 0.28 * pHead;
+                const curFX = k === segs ? tailX : (fp[0] * (1 - startBlend) + spX * startBlend);
+                const curFZ = k === segs ? tailZ : (fp[2] * (1 - startBlend) + spZ * startBlend);
+                const rawFY = k === segs ? tailY : (fp[1] * (1 - startBlend) + spY * startBlend - sag * (1 - endBlend * 0.6));
+                const gLocal = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(curFX, curFZ) : y0Ground;
+                const curFY = k === segs ? tailY : Math.max(gLocal + 0.06, rawFY);
+                const slot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+                slot.x0 = prevFX; slot.y0 = prevFY; slot.z0 = prevFZ;
+                slot.x1 = curFX; slot.y1 = curFY; slot.z1 = curFZ;
+                slot.width = 0.028;
+                slot.width1 = 0.022;
+                slot.r = 0.86; slot.g = 0.96; slot.b = 1.0;
+                slot.a = 0.84;
+                this.vfx.pushPooledRibbon(slot);
+                prevFX = curFX; prevFY = curFY; prevFZ = curFZ;
+                linkedSegs++;
+              }
+              s4b.fpvFlightActive = true;
+              if (linkedSegs >= segs) s4b.fpvFiberRibbonLinked = true;
+            }
+          }
+          if (activeFpvMesh) {
+            const yaw = Math.atan2(-(fpz - ftz), fpx - ftx);
+            const pitch = Math.atan2(fpy - fty, Math.max(0.05, Math.hypot(fpx - ftx, fpz - ftz)));
+            this._bindPbrAttribs(P, activeFpvMesh);
+            mat4TRS(fpx, fpy, fpz, bankRad, yaw, pitch, 1.56, 1.56, 1.56, this._fxModelMat);
+            mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, 0.22);
+            gl.uniform3f(P.u.uTint, 0.96, 0.98, 1.0);
+            gl.drawArrays(gl.TRIANGLES, 0, activeFpvMesh.count);
+          }
+          if (this.vfx) {
+            if (!fx.isFiber) {
+              const [sx0, sy0, sz0] = ptAt(Math.max(0, p - 0.14));
+              this.vfx.emitFrameRibbon(sx0, sy0, sz0, fpx, fpy, fpz, 0.036, 0.82, 0.88, 0.92, 0.48, false);
             }
             fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-            if (fx.trailAccum >= 28) {
+            if (fx.trailAccum >= 32) {
               fx.trailAccum = 0;
-              this.vfx.spawnContrailPuff(px, py, pz, false);
+              this.vfx.spawnContrailPuff(fpx, fpy, fpz, false);
             }
           }
           this._activeFpvFlights.push({
-            wx: px,
-            wy: py,
-            wz: pz,
+            wx: fpx,
+            wy: fpy,
+            wz: fpz,
             fromX: fx.fromX,
             fromY: fx.fromY,
             toX: fx.toX,
@@ -16370,25 +16838,28 @@ export class Renderer3D {
             gl.uniform3f(P.u.uTint, 0.92, 0.94, 0.90);
             gl.drawArrays(gl.TRIANGLES, 0, rpgTubeMesh.count);
 
-            // While loading/shouldering (0.00–0.25s), show PG-7 warhead seated cleanly in front of the RPG-7 tube
-            if (pHead < prepFrac && rocketMesh) {
+            // While loading/shouldering (0.00–0.25s), show PG-7V warhead seated cleanly in front of the RPG-7 tube
+            const activeRpgProj = isRpg ? pg7vMesh : rocketMesh;
+            if (pHead < prepFrac && activeRpgProj) {
               const noseDist = 0.26 * Math.cos(tubePitch);
               const noseY = 0.26 * Math.sin(tubePitch);
-              this._bindPbrAttribs(P, rocketMesh);
-              mat4TRS(tPosX + lnx * noseDist, tPosY + noseY, tPosZ + lnz * noseDist, 0, aimYaw, tubePitch, 0.48, 0.48, 0.48, this._fxModelMat);
+              this._bindPbrAttribs(P, activeRpgProj);
+              const scSeat = isRpg ? 0.82 : 0.48;
+              mat4TRS(tPosX + lnx * noseDist, tPosY + noseY, tPosZ + lnz * noseDist, 0, aimYaw, tubePitch, scSeat, scSeat, scSeat, this._fxModelMat);
               mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
               gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
               gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
               gl.uniform1f(P.u.uEmissive, 0.04);
-              gl.uniform3f(P.u.uTint, 0.78, 0.84, 0.74);
-              gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
+              gl.uniform3f(P.u.uTint, 0.82, 0.88, 0.78);
+              gl.drawArrays(gl.TRIANGLES, 0, activeRpgProj.count);
             }
           }
 
           if (prepFrac > 0.001 && pHead >= prepFrac) {
-            // Stage 2 (0.25–0.45s launch ignition & 0.45–1.00s straight flight):
+            // Stage 2 + 4B Node 1B (0.25–0.45s backblast ignition & 0.25–1.00s fast PG-7V flight with dense smoke trail):
             if (!fx.backblastFired) {
               fx.backblastFired = true;
+              if (isRpg) s4b.rpgBackblastTriggered = true;
               const bx = fx.launchBackX ?? (sx - lnx * 0.34);
               const by = fx.launchBackY ?? (sy - 0.02);
               const bz = fx.launchBackZ ?? (sz - lnz * 0.34);
@@ -16405,28 +16876,56 @@ export class Renderer3D {
                 this.triggerShotCameraImpulse('rpg_launch');
               }
             }
+            // Brief bright backblast flame cone exiting rear venturi behind rear-left RPG gunner (0.25..0.43s)
+            if (isRpg && pHead < 0.43 && this.vfx) {
+              const bbFade = 1.0 - (pHead - prepFrac) / 0.18;
+              const bx = fx.launchBackX ?? (sx - lnx * 0.36);
+              const by = fx.launchBackY ?? (sy - 0.02);
+              const bz = fx.launchBackZ ?? (sz - lnz * 0.36);
+              this.vfx.emitFrameRibbon(
+                bx, by, bz,
+                bx - lnx * (0.68 + 0.38 * (1 - bbFade)), by - 0.04, bz - lnz * (0.68 + 0.38 * (1 - bbFade)),
+                0.20 * bbFade, 1.0, 0.74, 0.24, 0.96 * bbFade, true
+              );
+              this.vfx.emitFrameBillboard(bx - lnx * 0.16, by, bz - lnz * 0.16, 0.46 * bbFade, 2, 1.0, 0.88, 0.48, 0.96 * bbFade, timeSec * 18, true);
+            }
             const mFlightP = clamp((pHead - prepFrac) / Math.max(0.05, 1.0 - prepFrac), 0, 1);
             const [mpx, mpy, mpz] = ptAt(mFlightP);
             const [mtx, mty, mtz] = ptAt(Math.max(0, mFlightP - tailSpan));
-            if (rocketMesh) {
+            const flyProjMesh = isRpg ? pg7vMesh : rocketMesh;
+            if (flyProjMesh) {
               const yaw = Math.atan2(-(mpz - mtz), mpx - mtx);
               const pitch = Math.atan2(mpy - mty, Math.max(0.05, Math.hypot(mpx - mtx, mpz - mtz)));
-              this._bindPbrAttribs(P, rocketMesh);
-              mat4TRS(mpx, mpy, mpz, mFlightP * 4.5, yaw, pitch, 0.54, 0.54, 0.54, this._fxModelMat);
+              this._bindPbrAttribs(P, flyProjMesh);
+              const scFly = isRpg ? 0.92 : 0.54;
+              mat4TRS(mpx, mpy, mpz, mFlightP * 4.5, yaw, pitch, scFly, scFly, scFly, this._fxModelMat);
               mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
               gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
               gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
               gl.uniform1f(P.u.uEmissive, 0.16);
-              gl.uniform3f(P.u.uTint, 0.84, 0.88, 0.80);
-              gl.drawArrays(gl.TRIANGLES, 0, rocketMesh.count);
+              gl.uniform3f(P.u.uTint, 0.88, 0.92, 0.84);
+              gl.drawArrays(gl.TRIANGLES, 0, flyProjMesh.count);
             }
             if (this.vfx) {
-              // Bright orange-white motor core at rocket tail + narrow ragged light-gray low-poly smoke ribbon!
-              const coreBoost = mFlightP < 0.28 ? 1.25 : 0.92;
+              if (isRpg) s4b.rpgTrailActive = true;
+              // Continuous dense smoke core via pre-allocated _rpgTrailRibbonPool + pushPooledRibbon (0 GC!)
+              if (isRpg && rpgRibbonCursor < this._rpgTrailRibbonPool.length) {
+                const [smX, smY, smZ] = ptAt(Math.max(0, mFlightP - 0.38));
+                const rSlot = this._rpgTrailRibbonPool[rpgRibbonCursor++];
+                rSlot.x0 = smX; rSlot.y0 = smY; rSlot.z0 = smZ;
+                rSlot.x1 = mpx; rSlot.y1 = mpy; rSlot.z1 = mpz;
+                rSlot.width = 0.082;
+                rSlot.width1 = 0.036;
+                rSlot.r = 0.80; rSlot.g = 0.82; rSlot.b = 0.84;
+                rSlot.a = 0.68;
+                this.vfx.pushPooledRibbon(rSlot);
+              }
+              // Bright orange-white sustainer motor core at rocket tail + narrow ragged light-gray low-poly smoke ribbon!
+              const coreBoost = mFlightP < 0.28 ? 1.25 : 0.95;
               this.vfx.emitFrameBillboard(mpx, mpy, mpz, 0.28 * coreBoost, 2, 1.0, 0.90, 0.54, 0.98, timeSec * 14, true);
               this.vfx.emitFrameRibbon(
                 mtx * 0.28 + mpx * 0.72, mty * 0.28 + mpy * 0.72, mtz * 0.28 + mpz * 0.72,
-                mpx, mpy, mpz, 0.052, 1.0, 0.78, 0.34, 0.96, true
+                mpx, mpy, mpz, 0.056, 1.0, 0.78, 0.34, 0.96, true
               );
               fx.trailAccum = (fx.trailAccum || 0) + dtMs;
               if (fx.trailAccum >= 18) {
@@ -16518,21 +17017,71 @@ export class Renderer3D {
             flightP = 0;
           } else if (relLead > 0.001) {
             flightP = clamp((pHead - relLead) / Math.max(0.05, 1.0 - relLead), 0, 1);
-            const [fxp, fyp, fzp] = ptAt(flightP);
-            const [pxPrev, pyPrev, pzPrev] = ptAt(Math.max(0, flightP - 0.04));
-            gx = fxp;
-            gy = fyp + (1 - flightP) * 0.03;
-            gz = fzp;
-            gvx = (fxp - pxPrev) * 22.0;
-            gvy = (fyp - pyPrev) * 22.0;
-            gvz = (fzp - pzPrev) * 22.0;
+            if (!isSmokeCan) {
+              s4b.grenadeArcActive = true;
+              // Stage 4B Node 1A: Ballistic parabolic arc (0.00..0.72) -> physical ground bounce (0.72..0.90) -> short skip/roll (0.90..1.00) -> blast!
+              const floorY = y1Ground + 0.052;
+              if (flightP < 0.72) {
+                const uA = flightP / 0.72;
+                const uPrev = Math.max(0, (flightP - 0.03) / 0.72);
+                const hDist = 0.82;
+                gx = x0 + (x1 - x0) * (uA * hDist);
+                gz = z0 + (z1 - z0) * (uA * hDist);
+                gy = Math.max(floorY, y0 + (floorY - y0) * uA + Math.sin(uA * Math.PI) * arcH);
+                const pxPrev = x0 + (x1 - x0) * (uPrev * hDist);
+                const pzPrev = z0 + (z1 - z0) * (uPrev * hDist);
+                const pyPrev = Math.max(floorY, y0 + (floorY - y0) * uPrev + Math.sin(uPrev * Math.PI) * arcH);
+                gvx = (gx - pxPrev) * 22.0;
+                gvy = (gy - pyPrev) * 22.0;
+                gvz = (gz - pzPrev) * 22.0;
+              } else {
+                if (!fx.bounced1) {
+                  fx.bounced1 = true;
+                  fx.bounceCount = (fx.bounceCount || 0) + 1;
+                  s4b.grenadeBounceCount = (s4b.grenadeBounceCount || 0) + 1;
+                  const bx1 = x0 + (x1 - x0) * 0.82;
+                  const bz1 = z0 + (z1 - z0) * 0.82;
+                  this.vfx?.spawnGrenadeBounceDust?.(bx1, y1Ground, bz1);
+                }
+                if (flightP < 0.90) {
+                  // Primary damped ground bounce hop (0.82 -> 0.96, peak height 0.34m)
+                  const b1 = (flightP - 0.72) / 0.18;
+                  const hFrac = 0.82 + 0.14 * b1;
+                  gx = x0 + (x1 - x0) * hFrac;
+                  gz = z0 + (z1 - z0) * hFrac;
+                  gy = floorY + Math.sin(b1 * Math.PI) * 0.34;
+                  gvx = (x1 - x0) * 0.9;
+                  gvy = Math.cos(b1 * Math.PI) * 2.2;
+                  gvz = (z1 - z0) * 0.9;
+                } else {
+                  // Short secondary skip/roll settling onto target center (0.96 -> 1.00)
+                  const b2 = (flightP - 0.90) / 0.10;
+                  const hFrac = 0.96 + 0.04 * b2;
+                  gx = x0 + (x1 - x0) * hFrac;
+                  gz = z0 + (z1 - z0) * hFrac;
+                  gy = floorY + Math.sin(b2 * Math.PI) * 0.09;
+                  gvx = (x1 - x0) * 0.35;
+                  gvy = 0.25;
+                  gvz = (z1 - z0) * 0.35;
+                }
+              }
+            } else {
+              const [fxp, fyp, fzp] = ptAt(flightP);
+              const [pxPrev, pyPrev, pzPrev] = ptAt(Math.max(0, flightP - 0.04));
+              gx = fxp;
+              gy = fyp + (1 - flightP) * 0.03;
+              gz = fzp;
+              gvx = (fxp - pxPrev) * 22.0;
+              gvy = (fyp - pyPrev) * 22.0;
+              gvz = (fzp - pzPrev) * 22.0;
+            }
             if (!fx.releaseSnapFired && this.vfx) {
               fx.releaseSnapFired = true;
               if (isSmokeCan) {
                 const dLen = Math.hypot(x1 - x0, z1 - z0) || 1;
                 this.vfx.spawnThrowReleaseSnap?.(x0, y0 + 0.03, z0, (x1 - x0) / dLen, (z1 - z0) / dLen, true);
               } else {
-                // Initial burst of 4 crisp orange-yellow fuse sparks right at grenade release (t = 0.28s)
+                // Initial burst of 4 crisp orange-yellow fuse sparks right at grenade release (t = 0.26s)
                 this.vfx.spawnGrenadeFuseSparksLowPoly?.(gx, gy, gz, gvx, gvy, gvz, 4, y0Ground);
               }
             }
@@ -16540,9 +17089,10 @@ export class Renderer3D {
           const projMesh = (!isSmokeCan && lpGrenadeMesh) ? lpGrenadeMesh : casingMesh;
           if (projMesh) {
             this._bindPbrAttribs(P, projMesh);
-            const spinA = flightP * 13.5;
-            const spinB = flightP * 8.6;
-            const sc = isSmokeCan ? 1.18 : 1.38;
+            const spinMul = (!isSmokeCan && flightP >= 0.72) ? 0.55 : 1.0;
+            const spinA = flightP * 13.5 * spinMul;
+            const spinB = flightP * 8.6 * spinMul;
+            const sc = isSmokeCan ? 1.18 : 1.56;
             mat4TRS(gx, gy, gz, spinA, spinB, spinA * 0.45, sc, sc, sc, this._fxModelMat);
             mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
             gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
@@ -16842,6 +17392,225 @@ export class Renderer3D {
       }
     }
     this._fx3d.length = fxWriteIdx;
+
+    // Stage 4B Node 2: Post-detonation fiber-optic thread gracefully settling onto ground & fading out (0 GC, 0 idle cost!)
+    if (this._activeFiberSettleCount > 0 && this.vfx && this._fpvFiberSettlePool) {
+      let aliveSettle = 0;
+      for (let si = 0; si < this._fpvFiberSettlePool.length; si++) {
+        const st = this._fpvFiberSettlePool[si];
+        if (!st || !st.active) continue;
+        st.elapsed += dtMs;
+        if (st.elapsed >= st.duration) {
+          st.active = false;
+          continue;
+        }
+        aliveSettle++;
+        const u = st.elapsed / st.duration;
+        const dropK = Math.min(1, u * 1.45);
+        const dropEase = dropK * dropK;
+        const alpha = 0.62 * (1 - u);
+        for (let k = 0; k < 8; k++) {
+          if (this._fpvFiberRibbonCursor >= this._fpvFiberRibbonPool.length) break;
+          const x0 = st.ptsX[k], z0 = st.ptsZ[k];
+          const x1 = st.ptsX[k + 1], z1 = st.ptsZ[k + 1];
+          const y0 = lerp(st.ptsY[k], st.groundY + 0.03, dropEase);
+          const y1 = lerp(st.ptsY[k + 1], st.groundY + 0.03, dropEase);
+          const rSlot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+          rSlot.x0 = x0; rSlot.y0 = y0; rSlot.z0 = z0;
+          rSlot.x1 = x1; rSlot.y1 = y1; rSlot.z1 = z1;
+          rSlot.width = 0.018;
+          rSlot.width1 = 0.014;
+          rSlot.r = 0.74; rSlot.g = 0.86; rSlot.b = 0.94;
+          rSlot.a = alpha;
+          this.vfx.pushPooledRibbon(rSlot);
+        }
+      }
+      this._activeFiberSettleCount = aliveSettle;
+    }
+
+    // Stage 4B Node 3: Tactical knife lunge/slash -> cold metallic cut glint -> 2 separate falling severed fiber ends (via _fpvFiberRibbonPool) + tumbling FPV drone crash!
+    if (this._activeKnifeCutCount > 0 && this._knifeCutPool) {
+      let aliveCuts = 0;
+      for (let ki = 0; ki < this._knifeCutPool.length; ki++) {
+        const ks = this._knifeCutPool[ki];
+        if (!ks || !ks.active) continue;
+        ks.elapsed += dtMs;
+        if (ks.elapsed >= ks.duration) {
+          ks.active = false;
+          continue;
+        }
+        aliveCuts++;
+        const el = ks.elapsed;
+        const cutAt = ks.cutAtMs || 110;
+        const crashAt = ks.crashAtMs || 620;
+        const aimYaw = Math.atan2(-ks.nz, ks.nx);
+
+        // 1. Render readable low-poly tactical knife in sweeping lunge arc (0..360ms)
+        if (knifeMesh && el <= 360) {
+          let kPosX, kPosY, kPosZ, kYaw, kPitch, kRoll;
+          if (el < cutAt) {
+            const u = clamp(el / cutAt, 0, 1);
+            const s = u * u * (3 - 2 * u);
+            const sweepSide = lerp(-0.34, 0.02, s);
+            kPosX = lerp(ks.sx, ks.cutX, s) + ks.rightX * sweepSide;
+            kPosY = lerp(ks.sy + 0.14, ks.cutY, s);
+            kPosZ = lerp(ks.sz, ks.cutZ, s) + ks.rightZ * sweepSide;
+            kYaw = aimYaw + lerp(-0.65, 0.18, s);
+            kPitch = lerp(0.28, -0.10, s);
+            kRoll = lerp(-0.45, 0.15, s);
+          } else {
+            const u = clamp((el - cutAt) / 250, 0, 1);
+            const s = 1 - (1 - u) * (1 - u);
+            const sweepSide = lerp(0.02, 0.36, s);
+            kPosX = lerp(ks.cutX, ks.sx + ks.nx * 0.16, u * 0.65) + ks.rightX * sweepSide;
+            kPosY = lerp(ks.cutY, ks.sy - 0.04, s);
+            kPosZ = lerp(ks.cutZ, ks.sz + ks.nz * 0.16, u * 0.65) + ks.rightZ * sweepSide;
+            kYaw = aimYaw + lerp(0.18, 0.92, s);
+            kPitch = lerp(-0.10, -0.32, s);
+            kRoll = lerp(0.15, 0.42, s);
+          }
+          this._bindPbrAttribs(P, knifeMesh);
+          mat4TRS(kPosX, kPosY, kPosZ, kRoll, kYaw, kPitch, 1.05, 1.05, 1.05, this._fxModelMat);
+          mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, Math.abs(el - cutAt) < 55 ? 0.52 : 0.14);
+          gl.uniform3f(P.u.uTint, 0.92, 0.96, 1.0);
+          gl.drawArrays(gl.TRIANGLES, 0, knifeMesh.count);
+        }
+
+        // 2. Trigger blade sever flash & sparks at contact timestamp
+        if (el >= cutAt && !ks.cutFired) {
+          ks.cutFired = true;
+          s4b.knifeCutTriggered = true;
+          s4b.lastFiberSeveredEndsCount = 2;
+          this.vfx?.spawnKnifeFiberCutSparks?.(ks.cutX, ks.cutY, ks.cutZ);
+          this._pushBlastFlash(ks.cutX, ks.cutY, ks.cutZ, 3.6, 1.35, 105, 0);
+        }
+
+        // 3. Compute FPV drone pose (hovering before cut -> uncontrolled tumbling crash after cut!)
+        let drX = ks.droneX0, drY = ks.droneY0, drZ = ks.droneZ0;
+        let drRoll = 0, drPitch = 0, drYaw = aimYaw + Math.PI;
+        let drScale = 1.56;
+        if (el >= cutAt) {
+          if (el < crashAt) {
+            const fu = clamp((el - cutAt) / Math.max(1, crashAt - cutAt), 0, 1);
+            drX = lerp(ks.droneX0, ks.crashX, fu);
+            drZ = lerp(ks.droneZ0, ks.crashZ, fu);
+            drY = Math.max(ks.crashGroundY + 0.06, ks.droneY0 + 0.14 * fu - (ks.droneY0 - ks.crashGroundY + 0.08) * fu * fu);
+            drRoll = fu * 9.8;
+            drPitch = -0.25 - fu * 7.4;
+            drYaw = aimYaw + Math.PI + fu * 5.6;
+          } else {
+            if (!ks.crashed) {
+              ks.crashed = true;
+              s4b.fpvDroneCrashed = true;
+              this.vfx?.spawnDroneCrashThud?.(ks.crashX, ks.crashGroundY, ks.crashZ);
+            }
+            const su = clamp((el - crashAt) / Math.max(1, ks.duration - crashAt), 0, 1);
+            const bounce = Math.abs(Math.sin(su * Math.PI * 1.6)) * Math.exp(-su * 4.2) * 0.09;
+            drX = ks.crashX;
+            drZ = ks.crashZ;
+            drY = ks.crashGroundY + 0.055 + bounce;
+            drRoll = 2.65;
+            drPitch = -0.32;
+            drYaw = aimYaw + Math.PI + 5.6;
+            if (su > 0.78) drScale = Math.max(0.05, 1.56 * (1.0 - (su - 0.78) / 0.22));
+          }
+        }
+        if (fpvFiberMesh) {
+          this._bindPbrAttribs(P, fpvFiberMesh);
+          mat4TRS(drX, drY, drZ, drRoll, drYaw, drPitch, drScale, drScale, drScale, this._fxModelMat);
+          mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          gl.uniform1f(P.u.uEmissive, el < cutAt ? 0.20 : 0.06);
+          gl.uniform3f(P.u.uTint, el < crashAt ? 0.94 : 0.62, el < crashAt ? 0.96 : 0.62, el < crashAt ? 0.98 : 0.64);
+          gl.drawArrays(gl.TRIANGLES, 0, fpvFiberMesh.count);
+        }
+
+        // 4. Fiber-optic line rendering via _fpvFiberRibbonPool / pushPooledRibbon (intact before cut -> EXACTLY 2 severed falling ends after cut!)
+        if (this.vfx && this._fpvFiberRibbonPool) {
+          if (el < cutAt) {
+            // Intact taut line: spool -> cutPt -> drone
+            if (this._fpvFiberRibbonCursor + 2 <= this._fpvFiberRibbonPool.length) {
+              const rA = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+              rA.x0 = ks.spoolX; rA.y0 = ks.spoolY; rA.z0 = ks.spoolZ;
+              rA.x1 = ks.cutX; rA.y1 = ks.cutY; rA.z1 = ks.cutZ;
+              rA.width = 0.022; rA.width1 = 0.018;
+              rA.r = 0.82; rA.g = 0.95; rA.b = 1.0; rA.a = 0.80;
+              this.vfx.pushPooledRibbon(rA);
+              const rB = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+              rB.x0 = ks.cutX; rB.y0 = ks.cutY; rB.z0 = ks.cutZ;
+              rB.x1 = drX; rB.y1 = drY; rB.z1 = drZ;
+              rB.width = 0.022; rB.width1 = 0.018;
+              rB.r = 0.82; rB.g = 0.95; rB.b = 1.0; rB.a = 0.80;
+              this.vfx.pushPooledRibbon(rB);
+            }
+          } else {
+            // Severed into 2 separate falling ends (spool-side end + drone-side end) with clear growing gap at the cut point!
+            const postU = clamp((el - cutAt) / Math.max(1, ks.duration - cutAt), 0, 1);
+            const fallT = Math.min(1, postU * 1.55);
+            const drop = fallT * fallT;
+            const whip = Math.min(1, postU * 3.2);
+            const alpha = postU > 0.74 ? 0.88 * (1 - (postU - 0.74) / 0.26) : 0.88;
+            let endsRendered = 0;
+
+            // End 1: Spool-side severed fiber whipping toward spool & dropping onto asphalt (3 connected segments)
+            const tip1X = ks.cutX + (ks.spoolX - ks.cutX) * 0.24 * whip + ks.rightX * 0.14 * whip;
+            const tip1Z = ks.cutZ + (ks.spoolZ - ks.cutZ) * 0.24 * whip + ks.rightZ * 0.14 * whip;
+            const tip1Y = Math.max(ks.groundY + 0.03, lerp(ks.cutY, ks.groundY + 0.03, drop));
+            if (this._fpvFiberRibbonCursor + 3 <= this._fpvFiberRibbonPool.length) {
+              let px0 = ks.spoolX, py0 = ks.spoolY, pz0 = ks.spoolZ;
+              for (let s = 1; s <= 3; s++) {
+                const u = s / 3;
+                const sag = Math.sin(u * Math.PI) * 0.16 * (1 - drop * 0.7);
+                const nxP = lerp(ks.spoolX, tip1X, u);
+                const nzP = lerp(ks.spoolZ, tip1Z, u);
+                const nyP = Math.max(ks.groundY + 0.03, lerp(ks.spoolY, tip1Y, u) - sag);
+                const slot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+                slot.x0 = px0; slot.y0 = py0; slot.z0 = pz0;
+                slot.x1 = nxP; slot.y1 = nyP; slot.z1 = nzP;
+                slot.width = 0.028; slot.width1 = 0.022;
+                slot.r = 0.86; slot.g = 0.96; slot.b = 1.0; slot.a = alpha;
+                this.vfx.pushPooledRibbon(slot);
+                px0 = nxP; py0 = nyP; pz0 = nzP;
+              }
+              endsRendered++;
+            }
+
+            // End 2: Drone-side severed fiber trailing from tumbling drone & dropping onto asphalt (3 connected segments)
+            const tip2X = ks.cutX + (drX - ks.cutX) * 0.20 * whip - ks.rightX * 0.18 * whip;
+            const tip2Z = ks.cutZ + (drZ - ks.cutZ) * 0.20 * whip - ks.rightZ * 0.18 * whip;
+            const tip2Y = Math.max(ks.crashGroundY + 0.03, lerp(ks.cutY, ks.crashGroundY + 0.03, drop));
+            if (this._fpvFiberRibbonCursor + 3 <= this._fpvFiberRibbonPool.length) {
+              let px0 = drX, py0 = drY, pz0 = drZ;
+              for (let s = 1; s <= 3; s++) {
+                const u = s / 3;
+                const sag = Math.sin(u * Math.PI) * 0.18 * (1 - drop * 0.65);
+                const nxP = lerp(drX, tip2X, u);
+                const nzP = lerp(drZ, tip2Z, u);
+                const nyP = Math.max(ks.crashGroundY + 0.03, lerp(drY, tip2Y, u) - sag);
+                const slot = this._fpvFiberRibbonPool[this._fpvFiberRibbonCursor++];
+                slot.x0 = px0; slot.y0 = py0; slot.z0 = pz0;
+                slot.x1 = nxP; slot.y1 = nyP; slot.z1 = nzP;
+                slot.width = 0.028; slot.width1 = 0.022;
+                slot.r = 0.86; slot.g = 0.96; slot.b = 1.0; slot.a = alpha;
+                this.vfx.pushPooledRibbon(slot);
+                px0 = nxP; py0 = nyP; pz0 = nzP;
+              }
+              endsRendered++;
+            }
+            if (endsRendered > s4b.fiberSeveredEndsCount) {
+              s4b.fiberSeveredEndsCount = endsRendered;
+            }
+          }
+        }
+      }
+      this._activeKnifeCutCount = aliveCuts;
+    }
+
+    this._fpvFiberRibbonActiveCount = this._fpvFiberRibbonCursor;
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }
