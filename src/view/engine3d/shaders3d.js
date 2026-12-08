@@ -445,9 +445,9 @@ void main() {
   vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + specTint * spec + uSkyCol * rim + moonContour;
 
   // Add 4 dynamic frontline point lights (explosions, flashlight & muzzle flashes casting wet glints on puddles!)
-  // In SquadCam twilight, dampen warm yellow-orange point-light wash on soldier meshes (uMatHint > 0.5) so firing
-  // muzzle flashes & nearby craters NEVER paint troops' bodies/legs cartoon yellow (0 extra samplers!)
-  float streetUnitWarmGuard = step(0.5, uMatHint) * smoothstep(32.0, 24.0, uFogEnd);
+  // Stage 3.6: Suppress warm yellow-orange point-light wash on matte soldier meshes (isMatteGear > 0.5) in ALL views
+  // (SquadCam AND Overview) so ambush muzzle/impact flashes NEVER paint troops' uniforms yellow (0 extra samplers!)
+  float streetUnitWarmGuard = max(step(0.5, uMatHint) * smoothstep(32.0, 24.0, uFogEnd), isMatteGear);
   float ptGloss = max(vMat.x * 0.65, clamp(1.0 - rough, 0.05, 0.96)) * mix(1.0, 0.16, isMatteGear);
   vec3 ptSum = vec3(0.0);
   ptSum += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, ptGloss);
@@ -457,7 +457,7 @@ void main() {
   if (streetUnitWarmGuard > 0.01) {
     float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
     float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
-    vec3 mutedPt = mix(ptSum, vec3(neutralPt * 0.45, neutralPt * 0.42, neutralPt * 0.40), warmBias * 0.85);
+    vec3 mutedPt = mix(ptSum, vec3(neutralPt * 0.42, neutralPt * 0.42, neutralPt * 0.44), warmBias * 0.92);
     ptSum = mix(ptSum, mutedPt, streetUnitWarmGuard);
   }
   col += ptSum;
