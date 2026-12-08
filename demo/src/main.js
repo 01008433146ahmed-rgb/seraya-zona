@@ -1382,6 +1382,19 @@ export class GameLoop {
     }
     UnitManager.syncUnitTacticalStatuses?.(s);
     this.uiState.heldUnitIds = this._heldUnitIdsThisTurn;
+    // Stage 3.5: Immediately clear stale hover badges/crosshair/aim lines on entering Defend!
+    this.uiState.hoverBlockedTile = null;
+    this.uiState.hoverInaccessibleBuilding = null;
+    this.uiState.hoverFireLine = null;
+    this.uiState.hoverIncomingFireFan = null;
+    this.uiState.hoverOverwatchThreats = null;
+    this.uiState.hoverRpgBreach = null;
+    this.uiState.hoverReachableMove = false;
+    this.uiState.hoveredEnemy = null;
+    this.uiState._cursorApPillActive = false;
+    this.uiState._cursorApPillText = '';
+    this.ui.updateHoverWarning?.(0, 0, '');
+    if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
     setActionMode(s, 'normal');
     soundEngine.playUiClick();
     if (recPreviewBeforeHold?.reason === 'no_truck') {
@@ -11411,6 +11424,37 @@ export class GameLoop {
     this.uiState.hoverBlockedTile = null;
     this.uiState.hoverSwapTarget = null;
     this.uiState.hoverSwapRefusal = null;
+
+    // Stage 3.5: When active player squad has 0 AP or is in Defend (F) with no available actions (outside HQ strike modes),
+    // completely suppress sticky red "✕ ПРЕГРАДА (Сквозь стену)" plates, aim hover highlights, danger cones & hover tooltips!
+    const isHqTargetModeEarly = Boolean(
+      this.uiState.spotterAimMode ||
+      s.activeActionMode === 'hq_satellite' ||
+      s.activeActionMode === 'hq_artillery' ||
+      s.activeActionMode === 'hq_missile'
+    );
+    const isSuNoActionMode = Boolean(
+      s.activeTeam === 'player' &&
+      su &&
+      su.alive &&
+      !isHqTargetModeEarly &&
+      ((su.ap || 0) <= 0 || Boolean(su.entrenched) || this._heldUnitIdsThisTurn?.has?.(su.uid))
+    );
+    if (isSuNoActionMode) {
+      this.uiState.hoverPath = null;
+      this.uiState.hommStepTrail = null;
+      this.uiState.hoverSafety = null;
+      this.uiState.hoverAttackRangeGrid = null;
+      this.uiState.hoverRpgBreach = null;
+      this.uiState.hoverEngPreview = null;
+      this.uiState.hoveredEnemy = null;
+      this.uiState.relationships = null;
+      this.uiState._cursorApPillActive = false;
+      this.uiState._cursorApPillText = '';
+      this.ui.updateHoverWarning?.(0, 0, '');
+      if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
+      return;
+    }
 
     // Smoke target radius-1 preview when in 'smoke' action mode (impassable buildings clipped/skipped!)
     if (s.activeTeam === 'player' && su && su.alive && s.activeActionMode === 'smoke') {

@@ -90,6 +90,18 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Flat ground-overlay quad with independent per-vertex alpha in aMat.y (for smooth gradient danger wedges, 0 new shaders).
+   */
+  addQuadAlpha(p0, p1, p2, p3, col, a0, a1, a2, a3, mode = 0) {
+    this.pushVertex(p0[0], p0[1], p0[2], 0, 1, 0, col, mode, a0);
+    this.pushVertex(p1[0], p1[1], p1[2], 0, 1, 0, col, mode, a1);
+    this.pushVertex(p2[0], p2[1], p2[2], 0, 1, 0, col, mode, a2);
+    this.pushVertex(p0[0], p0[1], p0[2], 0, 1, 0, col, mode, a0);
+    this.pushVertex(p2[0], p2[1], p2[2], 0, 1, 0, col, mode, a2);
+    this.pushVertex(p3[0], p3[1], p3[2], 0, 1, 0, col, mode, a3);
+  }
+
+  /**
    * Sloped / tapered box with full 3-axis Euler rotation (ideal for tank glacis, hulls, turrets, roofs).
    */
   addBox(cx, cy, cz, sx, sy, sz, col, opts = {}) {
