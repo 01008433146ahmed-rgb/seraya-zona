@@ -14263,3 +14263,540 @@ button, select {
 #cv-wrap #map-corner-cam:hover {
   opacity: 1 !important;
 }
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   6A-FINAL MINIMALIST COMBAT HUD (/demo/)
+   Pure 1px technical line-art, calm dark-gray palette, amber active accent,
+   brick-red End Turn with 1px white border, zero heavy clutter over 3D scene.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+#game-screen.hud-6a {
+  --hud6a-bg: rgba(18, 20, 24, 0.74);
+  --hud6a-bg-hover: rgba(28, 31, 37, 0.86);
+  --hud6a-line: rgba(214, 220, 228, 0.24);
+  --hud6a-line-hi: rgba(214, 220, 228, 0.52);
+  --hud6a-amber: #d99b38;
+  --hud6a-amber-dim: rgba(217, 155, 56, 0.36);
+  --hud6a-txt: #e6eaef;
+  --hud6a-muted: #98a2ae;
+  --hud6a-brick: #8c3832;
+  --hud6a-brick-hover: #a3433b;
+  --hud6a-font: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+/* Hide legacy multi-tier header, sidebars, duplicate end-turn, background boxes & visual noise */
+#game-screen.hud-6a #cmd-bar,
+#game-screen.hud-6a #hq-strip,
+#game-screen.hud-6a #sidebar,
+#game-screen.hud-6a #map-corner-cam,
+#game-screen.hud-6a #squad-corner-tl,
+#game-screen.hud-6a #squad-corner-bl,
+#game-screen.hud-6a #squad-ally-list,
+#game-screen.hud-6a #assault-weapon-dock,
+#game-screen.hud-6a #center-ability-bar,
+#game-screen.hud-6a #initiative-strip,
+#game-screen.hud-6a #victory-progress-pill,
+#game-screen.hud-6a #hud-secobj-strip,
+#game-screen.hud-6a #hint-bar,
+#game-screen.hud-6a #turn1-onboarding,
+#game-screen.hud-6a #op-stage-pill,
+#game-screen.hud-6a #turn-rhythm-bar,
+#game-screen.hud-6a #tile-telemetry,
+#game-screen.hud-6a #hq-radio-dispatch,
+#game-screen.hud-6a #guide-banner,
+#game-screen.hud-6a #phase-announce {
+  display: none !important;
+}
+
+#game-screen.hud-6a #game-body {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  display: flex;
+}
+
+#game-screen.hud-6a #cv-wrap {
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+
+#game-screen.hud-6a.flyover-active #hud-6a,
+#game-screen.hud-6a.cinema-demo-mode #hud-6a,
+#game-screen.hud-6a.fpv3d-active #hud-6a {
+  display: none !important;
+}
+
+/* Clean minimal top-center mode/enemy banners (never collide with corners or bottom bar) */
+#game-screen.hud-6a #mode-banner,
+#game-screen.hud-6a #enemy-turn-banner {
+  position: absolute;
+  top: 14px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 44;
+  max-width: min(460px, calc(100vw - 440px));
+  padding: 5px 12px;
+  border-radius: 0;
+  border: 1px solid rgba(217, 155, 56, 0.62);
+  background: rgba(18, 20, 24, 0.82);
+  color: #e6eaef;
+  font-family: var(--hud6a-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  box-shadow: none;
+}
+
+#game-screen.hud-6a #mode-banner.hidden,
+#game-screen.hud-6a #enemy-turn-banner.hidden {
+  display: none !important;
+}
+
+#game-screen.hud-6a #mode-banner #btn-cancel-mode {
+  padding: 2px 8px;
+  font-size: 10.5px;
+  border-radius: 0;
+  border: 1px solid rgba(214, 220, 228, 0.42);
+  background: transparent;
+  color: #e6eaef;
+}
+
+/* Overlay container — zero pointer blocking over 3D viewport */
+.hud6a-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 40;
+  pointer-events: none;
+  font-family: var(--hud6a-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--hud6a-txt);
+  user-select: none;
+}
+
+/* ── TOP-LEFT: Compact Turn & Targets Counter in 1px Amber Corner Brackets ── */
+.hud6a-tl {
+  position: absolute;
+  top: 14px;
+  left: 16px;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  padding: 6px 12px;
+  background: rgba(16, 18, 22, 0.48);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.hud6a-brk {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  pointer-events: none;
+}
+.hud6a-brk-tl {
+  top: 0;
+  left: 0;
+  border-top: 1px solid var(--hud6a-amber);
+  border-left: 1px solid var(--hud6a-amber);
+}
+.hud6a-brk-tr {
+  top: 0;
+  right: 0;
+  border-top: 1px solid var(--hud6a-amber);
+  border-right: 1px solid var(--hud6a-amber);
+}
+.hud6a-brk-bl {
+  bottom: 0;
+  left: 0;
+  border-bottom: 1px solid var(--hud6a-amber);
+  border-left: 1px solid var(--hud6a-amber);
+}
+.hud6a-brk-br {
+  bottom: 0;
+  right: 0;
+  border-bottom: 1px solid var(--hud6a-amber);
+  border-right: 1px solid var(--hud6a-amber);
+}
+
+.hud6a-turn-txt {
+  color: var(--hud6a-txt);
+}
+.hud6a-sep {
+  color: rgba(217, 155, 56, 0.55);
+  font-weight: 400;
+}
+.hud6a-targets-txt {
+  color: #cfd6df;
+}
+
+/* ── TOP-RIGHT: 3 Small Square 1px Monochrome Icon Buttons ── */
+.hud6a-tr {
+  position: absolute;
+  top: 24px;
+  right: 16px;
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hud6a-ico-btn {
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border-radius: 0;
+  border: 1px solid var(--hud6a-line);
+  background: var(--hud6a-bg);
+  color: #cfd6df;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 0.14s ease, color 0.14s ease, background 0.14s ease;
+}
+.hud6a-ico-btn:hover {
+  border-color: var(--hud6a-line-hi);
+  background: var(--hud6a-bg-hover);
+  color: #ffffff;
+}
+.hud6a-ico-btn.is-active {
+  border-color: var(--hud6a-amber);
+  color: var(--hud6a-amber);
+}
+.hud6a-ico-btn.is-muted {
+  color: #7c8591;
+}
+
+/* ── BOTTOM-LEFT: 3 Thin Corner-Tucked Clickable Squad Cards ── */
+.hud6a-bl {
+  position: absolute;
+  left: 16px;
+  bottom: 14px;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 174px;
+}
+
+.hud6a-squad-card {
+  width: 100%;
+  padding: 5px 8px 5px 9px;
+  border-radius: 0;
+  border: 1px solid var(--hud6a-line);
+  border-left: 2px solid #6b8eb5;
+  background: var(--hud6a-bg);
+  color: var(--hud6a-txt);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.hud6a-squad-card:hover {
+  border-color: var(--hud6a-line-hi);
+  border-left-color: #93b4d8;
+  background: var(--hud6a-bg-hover);
+}
+.hud6a-squad-card.is-selected {
+  border-color: rgba(217, 155, 56, 0.72);
+  border-left: 2px solid var(--hud6a-amber);
+  background: rgba(26, 28, 34, 0.86);
+}
+.hud6a-squad-card.is-zero-ap:not(.is-selected) {
+  border-left-color: #5b636e;
+  opacity: 0.86;
+}
+.hud6a-squad-card.is-zero-ap:hover {
+  opacity: 1;
+}
+.hud6a-sq-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+}
+.hud6a-sq-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.hud6a-sq-ico {
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  color: #b5bec9;
+}
+.hud6a-squad-card.is-selected .hud6a-sq-ico {
+  color: var(--hud6a-amber);
+}
+.hud6a-sq-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--hud6a-txt);
+}
+.hud6a-sq-ap {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #cfd6df;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.hud6a-squad-card.is-zero-ap .hud6a-sq-ap {
+  color: #7c8591;
+}
+.hud6a-sq-hp-track {
+  width: 100%;
+  height: 2px;
+  background: rgba(214, 220, 228, 0.14);
+  overflow: hidden;
+}
+.hud6a-sq-hp-fill {
+  height: 100%;
+  background: #6c9a79;
+  transition: width 0.2s ease;
+}
+.hud6a-sq-hp-fill.is-mid {
+  background: #c7953c;
+}
+.hud6a-sq-hp-fill.is-low {
+  background: #a84840;
+}
+
+/* ── BOTTOM-CENTER: Frameless Tactics (Q / B) + 3 1px Weapon Cards on Same Line ── */
+.hud6a-bc {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 14px;
+  max-width: calc(100vw - 380px);
+}
+
+/* Strictly FRAMELESS clickable tactics directly left of Weapon Slot 1 */
+.hud6a-tactics {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  padding-bottom: 10px;
+}
+
+.hud6a-tact-item {
+  appearance: none;
+  border: none;
+  background: transparent;
+  box-shadow: none;
+  padding: 4px 2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #cfd6df;
+  font-family: var(--hud6a-font);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.14s ease, opacity 0.14s ease;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.85);
+}
+.hud6a-tact-item:hover {
+  color: #ffffff;
+}
+.hud6a-tact-item.is-active {
+  color: var(--hud6a-amber);
+}
+.hud6a-tact-item.is-empty {
+  color: #7c8591;
+}
+
+.hud6a-key-mini {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 3px;
+  border: 1px solid rgba(214, 220, 228, 0.36);
+  background: rgba(16, 18, 22, 0.42);
+  color: #d7dee7;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+}
+.hud6a-tact-item:hover .hud6a-key-mini {
+  border-color: rgba(255, 255, 255, 0.65);
+  color: #ffffff;
+}
+.hud6a-tact-item.is-active .hud6a-key-mini {
+  border-color: var(--hud6a-amber);
+  color: var(--hud6a-amber);
+  background: rgba(217, 155, 56, 0.12);
+}
+
+/* Strictly 3 Compact 1px Weapon Cards */
+.hud6a-weapons {
+  display: inline-flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.hud6a-wcard {
+  width: 118px;
+  min-height: 54px;
+  padding: 5px 8px 6px;
+  border-radius: 0;
+  border: 1px solid var(--hud6a-line);
+  background: var(--hud6a-bg);
+  color: var(--hud6a-txt);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.hud6a-wcard:hover {
+  border-color: var(--hud6a-line-hi);
+  background: var(--hud6a-bg-hover);
+}
+.hud6a-wcard.is-active {
+  border: 1px solid var(--hud6a-amber);
+  background: rgba(26, 28, 33, 0.88);
+}
+.hud6a-wcard.is-no-ap:not(.is-active) {
+  opacity: 0.68;
+}
+
+.hud6a-wcard-top,
+.hud6a-wcard-bot {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  line-height: 1;
+}
+.hud6a-wkey {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--hud6a-muted);
+}
+.hud6a-wcard.is-active .hud6a-wkey {
+  color: var(--hud6a-amber);
+}
+.hud6a-wap {
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--hud6a-muted);
+  white-space: nowrap;
+}
+.hud6a-wsvg {
+  align-self: center;
+  color: #cfd6df;
+  flex-shrink: 0;
+}
+.hud6a-wcard.is-active .hud6a-wsvg {
+  color: #f4f6f9;
+}
+.hud6a-wlbl {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--hud6a-txt);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hud6a-wammo {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #b7c0cc;
+  white-space: nowrap;
+}
+.hud6a-wcard.is-active .hud6a-wammo {
+  color: var(--hud6a-amber);
+}
+
+/* ── BOTTOM-RIGHT: Single Muted Brick-Red End Turn Button with Crisp 1px White Border ── */
+.hud6a-br {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  pointer-events: auto;
+}
+
+.hud6a-end-turn {
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 0;
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  background: var(--hud6a-brick);
+  color: #f8fafc;
+  font-family: var(--hud6a-font);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.hud6a-end-turn:hover:not(:disabled) {
+  background: var(--hud6a-brick-hover);
+  border-color: #ffffff;
+}
+.hud6a-end-turn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+@media (max-width: 1320px) {
+  .hud6a-bl {
+    width: 164px;
+  }
+  .hud6a-wcard {
+    width: 108px;
+    padding: 5px 7px;
+  }
+  .hud6a-bc {
+    gap: 10px;
+  }
+  .hud6a-tactics {
+    gap: 9px;
+  }
+  .hud6a-end-turn {
+    padding: 0 14px;
+  }
+}
