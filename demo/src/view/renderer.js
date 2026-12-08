@@ -7730,95 +7730,9 @@ export class Renderer {
     const reserveFlankMarkerVisible = false;
     const reserveFlankMarkerLabel = '';
 
-    // Off-screen visible enemy / reachable target edge markers (clickable to pan without zoom change!)
+    // Duplicate top red pill (`▲ ВРАГИ (N)`) & side red ovals (`◀/▶ ВРАГИ (N)`) completely removed:
+    // unified top-center bar `#hud6a-tc` is the single clean force counter!
     this._edgeEnemyMarkers = [];
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && !state.over) {
-      const edgeGroups = { top: [], bottom: [], left: [], right: [] };
-      const fogP = state.fog?.player;
-      const visEnemiesEdge = getAliveUnits(state, 'enemy').filter((e) => {
-        if (!e || !e.alive || e.embarkedInId != null) return false;
-        const inFog = fogP?.[e.y]?.[e.x] === 1;
-        if (!(e.spotted || (!inFog && e.concealedFor?.player !== true))) return false;
-        if (strictSquadLos && !hasDirectSquadLos(e)) return false;
-        return true;
-      });
-      const padL = 26;
-      const padR = this.viewW - 26;
-      const padT = 58;
-      const padB = this.viewH - 28;
-      for (let ei = 0; ei < visEnemiesEdge.length; ei++) {
-        const e = visEnemiesEdge[ei];
-        const sp = this.renderer3d.projectTileToScreen(state, e.x, e.y, 0.9);
-        const sx = sp ? sp.x : -999;
-        const sy = sp ? sp.y : -999;
-        const onScreen = Boolean(sp && sp.visible && sx >= padL && sx <= padR && sy >= padT && sy <= padB);
-        if (onScreen) continue;
-        // Pick dominant viewport edge
-        const cx = this.viewW * 0.5;
-        const cy = this.viewH * 0.5;
-        const dx = (sp && Number.isFinite(sx) ? (sp.visible ? sx - cx : cx - sx) : 0);
-        const dy = (sp && Number.isFinite(sy) ? (sp.visible ? sy - cy : cy - sy) : -1);
-        let edge = 'top';
-        if (Math.abs(dx) / Math.max(1, this.viewW * 0.5) > Math.abs(dy) / Math.max(1, this.viewH * 0.5)) {
-          edge = dx < 0 ? 'left' : 'right';
-        } else {
-          edge = dy < 0 ? 'top' : 'bottom';
-        }
-        edgeGroups[edge].push({ x: e.x, y: e.y, sx, sy });
-      }
-
-      const drawEdgePill = (edge, list) => {
-        if (!list.length) return;
-        const avgX = Math.round(list.reduce((s0, it) => s0 + it.x, 0) / list.length);
-        const avgY = Math.round(list.reduce((s0, it) => s0 + it.y, 0) / list.length);
-        const arrow = edge === 'top' ? '▲' : edge === 'bottom' ? '▼' : edge === 'left' ? '◀' : '▶';
-        const lbl = `${arrow} ${t(lang, 'edge.enemies_count', { n: list.length })}`;
-        ctx.save();
-        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const pw = Math.ceil(ctx.measureText(lbl).width) + 18;
-        const ph = 24;
-        let px = this.viewW * 0.5 - pw * 0.5;
-        let py = 54;
-        if (edge === 'top') {
-          px = clamp(this.viewW * 0.5 - pw * 0.5, 16, this.viewW - pw - 16);
-          py = 54;
-        } else if (edge === 'bottom') {
-          px = clamp(this.viewW * 0.5 - pw * 0.5, 16, this.viewW - pw - 16);
-          py = this.viewH - ph - 16;
-        } else if (edge === 'left') {
-          px = 14;
-          py = clamp(this.viewH * 0.48 - ph * 0.5, 68, this.viewH - ph - 90);
-        } else {
-          px = this.viewW - pw - 14;
-          py = clamp(this.viewH * 0.48 - ph * 0.5, 68, this.viewH - ph - 90);
-        }
-        roundRectPath(ctx, px, py, pw, ph, 12);
-        ctx.fillStyle = 'rgba(127, 29, 29, 0.94)';
-        ctx.fill();
-        ctx.strokeStyle = '#f87171';
-        ctx.lineWidth = 1.6;
-        ctx.stroke();
-        ctx.fillStyle = '#fef2f2';
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(lbl, px + pw * 0.5, py + ph * 0.5 + 0.5);
-        ctx.restore();
-        this._edgeEnemyMarkers.push({
-          edge,
-          x: px,
-          y: py,
-          w: pw,
-          h: ph,
-          count: list.length,
-          targetX: avgX,
-          targetY: avgY
-        });
-      };
-      drawEdgePill('top', edgeGroups.top);
-      drawEdgePill('bottom', edgeGroups.bottom);
-      drawEdgePill('left', edgeGroups.left);
-      drawEdgePill('right', edgeGroups.right);
-    }
 
     // (Step 3.1: unified AABB layout, Z-top hoverFireCard & telemetry snapshot run right after contactReveals below!)
 
@@ -12791,6 +12705,10 @@ export class Renderer {
           .replace(/\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/g, '')
           .trim();
     if (!clean) return;
+    // Suppress noisy legacy "squad already completed task this turn" top banner in clean Defilade HUD
+    if (/выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)|нет\s+од|no\s+ap\s+left/i.test(clean)) {
+      return;
+    }
     // Strict deduplication: never stack or spam identical red banners
     if (this._tacticalAlert && this._tacticalAlert.text === clean && this._tacticalAlert.elapsed < 1400) {
       this._tacticalAlert.elapsed = Math.min(this._tacticalAlert.elapsed, 300);
