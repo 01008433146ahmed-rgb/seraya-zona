@@ -397,14 +397,8 @@ export class Renderer3D {
     }
     this._enemyShotBeaconTotal = 0;
     this._activeEnemyShotBeaconCount = 0;
-    // Step 11/12: Pre-allocated 4-slot ascending illumination flare trail pool (0 new shaders, 0 GC!)
-    this._flareLaunches = Array.from({ length: 4 }, () => ({
-      active: false,
-      sx: 0, sy: 0, sz: 0,
-      tx: 0, ty: 0, tz: 0,
-      elapsed: 0,
-      duration: 650
-    }));
+    // Illumination flares removed from /demo/ (keep zero-cost counters at 0)
+    this._flareLaunches = [];
     this._flareLaunchTotal = 0;
     this._activeFlareLightCount = 0;
     // Persistent Battlefield Scars ring pools (24 ground craters in vfx3d + 12 facade breaches + 12 firing casings = 48 max, 0 GC!)
@@ -3440,6 +3434,13 @@ export class Renderer3D {
         aBuf[0] = 0; aBuf[1] = 1; aBuf[2] = 0;
         this._squadCam._prevAnchorX = ax;
         this._squadCam._prevAnchorZ = az;
+        // Sync 3D camera target coords immediately onto newly selected squad so telemetry & fallback never linger on old unit!
+        if (this.camera) {
+          this.camera.targetX = ax;
+          this.camera.targetZ = az;
+          this.camera.goalX = ax;
+          this.camera.goalZ = az;
+        }
 
         // Immediately clear any building intersecting the new eye or eye->squad ray on frame 0 of squad switch!
         if (this._squadOrbitCutKeys) {
@@ -3565,9 +3566,27 @@ export class Renderer3D {
       }
       if (this._squadCam.phase === 'exiting') {
         const colRe = this._computeSquadCamTargetPose(state, u, initYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
+        const aReBuf = this._scratchSquadUp;
+        this._getSquadCamUnitWorldPos(state, u, aReBuf);
+        const reAx = aReBuf[0];
+        const reAz = aReBuf[2];
+        aReBuf[0] = 0; aReBuf[1] = 1; aReBuf[2] = 0;
+        this._squadCam._prevAnchorX = reAx;
+        this._squadCam._prevAnchorZ = reAz;
+        if (this.camera) {
+          this.camera.targetX = reAx;
+          this.camera.targetZ = reAz;
+          this.camera.goalX = reAx;
+          this.camera.goalZ = reAz;
+        }
         this._squadCam.phase = 'entering';
         this._squadCam.elapsedMs = 0;
         this._squadCam.transitionMs = 410;
+        this._squadCam.shotHoldMs = 0;
+        this._squadCam.hasShotHoldTarget = false;
+        this._squadCam.orbitHoldDir = 0;
+        this._squadCam.orbitEdgeDir = 0;
+        this._squadCam.orbitEdgeActive = false;
         this._squadCam.diveLandingShakeFired = false;
         this._squadCam.divePulseElapsedMs = 0;
         this._squadCam.divePulseDurationMs = 520;
@@ -3777,16 +3796,24 @@ export class Renderer3D {
    * so exiting SquadCam onto a newly selected squad glides straight onto it instead of old empty space.
    */
   retargetSavedOverviewOnTile(state, gx, gy) {
-    const saved = this._squadCam?.savedCam;
-    if (!saved || !state || gx == null || gy == null) return false;
+    if (!state || gx == null || gy == null) return false;
     const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
-    const dx = wx - saved.targetX;
-    const dz = wz - saved.targetZ;
-    saved.targetX = wx;
-    saved.targetY = wy;
-    saved.targetZ = wz;
-    saved.eyeX += dx;
-    saved.eyeZ += dz;
+    const saved = this._squadCam?.savedCam;
+    if (saved) {
+      const dx = wx - saved.targetX;
+      const dz = wz - saved.targetZ;
+      saved.targetX = wx;
+      saved.targetY = wy;
+      saved.targetZ = wz;
+      saved.eyeX += dx;
+      saved.eyeZ += dz;
+    }
+    if (this.camera) {
+      this.camera.targetX = wx;
+      this.camera.targetZ = wz;
+      this.camera.goalX = wx;
+      this.camera.goalZ = wz;
+    }
     return true;
   }
 
@@ -4586,6 +4613,11 @@ export class Renderer3D {
       nearPlane,
       farPlane
     );
+    // Keep camera target/goal synchronized with live SquadCam anchor (zero GC) so telemetry & transitions never lag on old unit
+    this.camera.targetX = ax;
+    this.camera.targetZ = az;
+    this.camera.goalX = ax;
+    this.camera.goalZ = az;
     this._updateSquadCamEdgeThreats(
       state,
       u,
@@ -7968,87 +8000,6 @@ export class Renderer3D {
     }
   }
 
-  /**
-   * Step 11/12: Launch ascending warm-amber illumination flare streak from (fromX, fromY) to (toX, toY).
-   * Zero new shaders, zero GC (reuses fixed 4-slot _flareLaunches pool).
-   */
-  spawnFlareLaunch3D(state, fromX, fromY, toX, toY) {
-    if (!state || !this.available || !Array.isArray(this._flareLaunches)) return null;
-    const [sx, sy, sz] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
-    const [tx, ty, tz] = tileToWorld3D(toX, toY, getElevation(state, toX, toY));
-    let slot = this._flareLaunches[0];
-    for (let i = 0; i < this._flareLaunches.length; i++) {
-      if (!this._flareLaunches[i].active) {
-        slot = this._flareLaunches[i];
-        break;
-      }
-      if (this._flareLaunches[i].elapsed > slot.elapsed) {
-        slot = this._flareLaunches[i];
-      }
-    }
-    slot.active = true;
-    slot.sx = sx;
-    slot.sy = sy + 0.95;
-    slot.sz = sz;
-    slot.tx = tx;
-    slot.ty = ty + 3.55;
-    slot.tz = tz;
-    slot.elapsed = 0;
-    slot.duration = 650;
-    this._flareLaunchTotal = (this._flareLaunchTotal || 0) + 1;
-    return { ok: true, durationMs: slot.duration };
-  }
-
-  _updateAndRenderFlares3D(state, dtMs, timeSec) {
-    if (!this.vfx) return;
-    // 1. Active ascending flare launches (bright warm-amber rocket head + glowing smoke/spark trail)
-    if (Array.isArray(this._flareLaunches)) {
-      for (let i = 0; i < this._flareLaunches.length; i++) {
-        const fl = this._flareLaunches[i];
-        if (!fl.active) continue;
-        fl.elapsed += dtMs;
-        if (fl.elapsed >= fl.duration) {
-          fl.active = false;
-          continue;
-        }
-        const p = clamp(fl.elapsed / Math.max(1, fl.duration), 0, 1);
-        const pPrev = Math.max(0, p - 0.16);
-        const ease = 1 - (1 - p) * (1 - p);
-        const easePrev = 1 - (1 - pPrev) * (1 - pPrev);
-        const x1 = lerp(fl.sx, fl.tx, ease);
-        const z1 = lerp(fl.sz, fl.tz, ease);
-        const y1 = lerp(fl.sy, fl.ty, ease) + Math.sin(p * Math.PI) * 1.15;
-        const x0 = lerp(fl.sx, fl.tx, easePrev);
-        const z0 = lerp(fl.sz, fl.tz, easePrev);
-        const y0 = lerp(fl.sy, fl.ty, easePrev) + Math.sin(pPrev * Math.PI) * 1.15;
-        this.vfx.emitFrameRibbon(x0, y0, z0, x1, y1, z1, 0.085, 1.0, 0.80, 0.36, 0.84, true);
-        this.vfx.emitFrameRibbon(x0, y0, z0, x1, y1, z1, 0.14, 0.78, 0.76, 0.72, 0.36, false);
-        this.vfx.emitFrameBillboard(x1, y1, z1, 0.42, 2, 1.0, 0.90, 0.56, 0.94, timeSec * 6, true);
-      }
-    }
-    // 2. Suspended burning parachute flares over active state.flareTiles (2-turn warm illumination!)
-    const fList = state?.flareTiles;
-    if (!Array.isArray(fList) || fList.length === 0) return;
-    const curTurn = state.turn || 1;
-    for (let i = 0; i < fList.length; i++) {
-      const f = fList[i];
-      if (!f || (f.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
-      const [wx, wy, wz] = tileToWorld3D(f.x, f.y, getElevation(state, f.x, f.y));
-      const swayX = Math.sin(timeSec * 1.35 + i * 2.1) * 0.14;
-      const swayZ = Math.cos(timeSec * 1.15 + i * 1.7) * 0.14;
-      const fy = wy + 3.45 + Math.sin(timeSec * 0.9 + i) * 0.12;
-      const flick = 0.84 + 0.16 * Math.sin(timeSec * 14.5 + i * 3.1);
-      // Warm glowing flare star + soft amber halo + subtle drifting smoke tail
-      this.vfx.emitFrameBillboard(wx + swayX, fy, wz + swayZ, 0.38 * flick, 2, 1.0, 0.92, 0.62, 0.95, timeSec * 2.2, true);
-      this.vfx.emitFrameBillboard(wx + swayX, fy, wz + swayZ, 1.08 * flick, 1, 1.0, 0.68, 0.24, 0.42, -timeSec * 0.8, true);
-      this.vfx.emitFrameRibbon(
-        wx + swayX, fy + 0.08, wz + swayZ,
-        wx + swayX * 1.8 + 0.18, fy + 1.15, wz + swayZ * 1.8 - 0.12,
-        0.16, 0.72, 0.70, 0.66, 0.28, false
-      );
-    }
-  }
-
   getExplosionCount() {
     return this._explosionCount || 0;
   }
@@ -9427,10 +9378,7 @@ export class Renderer3D {
     const smSig = smTiles.map((st) => `${st.x},${st.y}`).join('|');
     const smHl = Array.isArray(state.highlights?.smoke) ? state.highlights.smoke : [];
     const smHov = Array.isArray(uiState.hoverSmokeTiles) ? uiState.hoverSmokeTiles : [];
-    const flHl = Array.isArray(state.highlights?.flare) ? state.highlights.flare : [];
-    const flHov = Array.isArray(uiState.hoverFlareTiles) ? uiState.hoverFlareTiles : [];
-    const flActiveTiles = Array.isArray(state.flareTiles) ? state.flareTiles : [];
-    const smHlSig = `${smHl.length}:${smHov.map((p) => `${p.x},${p.y}`).join('|')}:F${flHl.length}:${flHov.length}:${flActiveTiles.map((p) => `${p.x},${p.y}`).join('|')}`;
+    const smHlSig = `${smHl.length}:${smHov.map((p) => `${p.x},${p.y}`).join('|')}`;
     const cbSigs = Array.isArray(state.cbSignatures) ? state.cbSignatures : [];
     const cbSigStr = cbSigs.map((c) => `${c.x},${c.y}:${c.team}:${c.expiresTurn}`).join('|');
     const hBlk = uiState.hoverBlockedTile || null;
@@ -10184,20 +10132,6 @@ export class Renderer3D {
         const pt = smHov[i];
         const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
         batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.028, wz, S * 0.98, [0.86, 0.93, 1.0], 0, 0.34, 0.98));
-      }
-    }
-    if (flHl.length > 0 && actMode === 'flare') {
-      for (let i = 0; i < flHl.length; i++) {
-        const pt = flHl[i];
-        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.98, 0.78, 0.32], 1, 0.14, 0.78));
-      }
-    }
-    if (flHov.length > 0 && actMode === 'flare') {
-      for (let i = 0; i < flHov.length; i++) {
-        const pt = flHov[i];
-        const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.028, wz, S * 0.98, [1.0, 0.86, 0.44], 0, 0.28, 0.92));
       }
     }
     if (smTiles.length > 0) {
@@ -13844,10 +13778,9 @@ export class Renderer3D {
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
-    // 5d-echo. «Эхо переулка» + Step 10/12 Hidden-Enemy Acoustic Ground Rings + Step 11/12 Illumination Flares (0 new shaders, 0 GC!)
+    // 5d-echo. «Эхо переулка» + Hidden-Enemy Acoustic Ground Rings (0 new shaders, 0 GC!)
     this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
     this._updateAndRenderHiddenAcousticRings(effDtMs);
-    this._updateAndRenderFlares3D(state, effDtMs, timeSec);
     // 5d+. Phase 3: Persistent 3D Track Ruts, Real Road-Driving Supply Trucks & Cut-Supply Wrecks (ZERO arcade dots!)
     this._renderLivingLogistics3D(state, effDtMs, timeSec, P, mvp, isFlir, uiState);
     // 5d++. Living Street: roaming stray dogs/cats & peripheral doorway civilians (strictly visual, 0 raycast, 0 GC!)
@@ -14957,20 +14890,8 @@ export class Renderer3D {
         pushLight(flX, flY, flZ, flRad, 1.08 * flInten, 1.20 * flInten, 1.42 * flInten);
       }
     }
-    // Priority 1.75 (Step 11/12): Active burning illumination flares — warm-amber light inside existing 4-slot PBR_FRAG limit (0 new shaders!)
+    // Illumination flare lights removed from /demo/
     this._activeFlareLightCount = 0;
-    const flareList = state?.flareTiles;
-    if (Array.isArray(flareList) && flareList.length > 0 && count < 4) {
-      const curTurnFl = state.turn || 1;
-      for (let fi = 0; fi < flareList.length && count < 4; fi++) {
-        const fl = flareList[fi];
-        if (!fl || (fl.expiresTurn ?? (curTurnFl + 1)) <= curTurnFl) continue;
-        const [fxW, fyW, fzW] = tileToWorld3D(fl.x, fl.y, getElevation(state, fl.x, fl.y));
-        const flick = 0.86 + 0.14 * Math.sin(timeSec * 14.2 + fi * 2.9);
-        pushLight(fxW, fyW + 2.85, fzW, 7.8, 1.48 * flick, 0.88 * flick, 0.30 * flick);
-        this._activeFlareLightCount++;
-      }
-    }
     // Priority 2: Flickering burning apartment interiors, ruins & craters near camera!
     for (let i = 0; i < this._fireAnchors.length && count < 4; i++) {
       const fa = this._fireAnchors[i];

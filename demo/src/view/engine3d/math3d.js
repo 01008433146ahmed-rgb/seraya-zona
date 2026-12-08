@@ -921,8 +921,8 @@ export class TacticalCamera3D {
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
     // Pin viewport edges cleanly inside the outer city blocks so the bare skirt never dominates frame,
-    // while keeping extreme flank squads (FPV Fiber, right-flank APC) comfortably accessible!
-    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.50);
+    // while keeping extreme flank squads (ШТУРМ-1 / ШТУРМ-4, FPV Fiber, right-flank APC) genuinely focusable!
+    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.30);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
