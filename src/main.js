@@ -12522,6 +12522,15 @@ export class GameLoop {
       }
       return;
     }
+    if (e.code === 'Enter' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey) {
+      const ae = document.activeElement;
+      const inUiControl = ae && (ae.tagName === 'BUTTON' || ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT');
+      if (!inUiControl && this.state && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
+        e.preventDefault();
+        this.endPlayerTurn();
+        return;
+      }
+    }
     if (e.key === 'Escape') {
       if (this._cinemaDemo?.active) {
         this.returnToMenu();

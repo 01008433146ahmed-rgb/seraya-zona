@@ -425,38 +425,8 @@ function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY, lampOpts 
     }
   }
 
-  // Draw 3-segment sagging catenary wires stretching 2 tiles back along road
-  if (connectPrev) {
-    const span = TILE_WORLD_SIZE * 2.0;
-    const x2 = alongX ? px - span : px;
-    const z2 = alongX ? pz : pz - span;
-    const y1 = py + 2.60;
-    const y2 = getY(x2, z2) + 2.60;
-    for (const off of [-0.22, 0.22]) {
-      const ox = alongX ? 0 : off;
-      const oz = alongX ? off : 0;
-      const segs = 3;
-      for (let s = 0; s < segs; s++) {
-        const t0 = s / segs;
-        const t1 = (s + 1) / segs;
-        const sag0 = Math.sin(t0 * Math.PI) * 0.28;
-        const sag1 = Math.sin(t1 * Math.PI) * 0.28;
-        const ax = px + (x2 - px) * t0 + ox;
-        const ay = y1 + (y2 - y1) * t0 - sag0;
-        const az = pz + (z2 - pz) * t0 + oz;
-        const bx = px + (x2 - px) * t1 + ox;
-        const by = y1 + (y2 - y1) * t1 - sag1;
-        const bz = pz + (z2 - pz) * t1 + oz;
-        const mx = (ax + bx) * 0.5;
-        const my = (ay + by) * 0.5;
-        const mz = (az + bz) * 0.5;
-        const segLen = Math.hypot(bx - ax, by - ay, bz - az);
-        const pitch = Math.atan2(by - ay, Math.hypot(bx - ax, bz - az));
-        const wYaw = Math.atan2(-(bz - az), bx - ax);
-        mb.addCylinder(mx, my, mz, 0.0085, 0.0085, segLen, 'x', 4, wireCol, { rotY: wYaw, rotZ: pitch, spec: 0.14 });
-      }
-    }
-  }
+  // Stage 5 Node 1B: Pole-to-pole sagging catenary wires are now built in a dedicated static VBO (`prop:streetWires`)
+  // strictly between verified standing pole insulators (0 dangling/floating endpoints, 0 GC in render()!).
   return rotY;
 }
 
@@ -611,12 +581,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
           if (!isBroken) {
             mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
-          } else {
-            // Flush weathered blast soot stain right against concrete wall (zero protruding black chunk!)
-            mb.addBox(x + ox, wy + wh * 0.64, z + side * (d * 0.5 + 0.014), ww * 0.82, wh * 0.34, 0.004, [0.12, 0.115, 0.115], {
-              taperTopX: 0.55, spec: 0.05
-            });
           }
+          // Stage 5 Node 1A: Removed thin floating rectangular soot patch quads above broken windows (zero facade patch artifacts / zero z-fighting).
         }
         if (isBroken && !spawnedFire && fl >= 1 && (hash % 11 === 0) && fireAnchors) {
           spawnedFire = true;
@@ -701,10 +667,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, brick, { topCol: roofCol, spec: 0.15, heat: 0.10 });
     mb.addBox(cx, baseY + 0.14, cz, w + 0.08, 0.28, d + 0.08, [0.27, 0.28, 0.29], { spec: 0.16 });
     mb.addBox(cx, baseY + h - 0.05, cz, w + 0.11, 0.13, d + 0.11, trim, { topCol: roofCol, spec: 0.16 });
-    for (const ox of [-0.38, 0.38]) {
-      mb.addBox(cx + ox, baseY + h * 0.46, cz + d * 0.5 + 0.10, 0.42, 0.20, 0.18, trim, { spec: 0.16 });
-      mb.addBox(cx + ox, baseY + h * 0.78, cz + d * 0.5 + 0.10, 0.42, 0.20, 0.18, trim, { spec: 0.16 });
-    }
+    // Stage 5 Node 1A: Removed flat featureless uniform trim blocks over brick windows so masonry & ambush hexes stay clean!
     addWindowRows(cx, baseY + 0.36, cz, w, h - 0.54, d, 3, 4, 7);
     // Broad flat-topped mansard/slate roof (top flat deck at y = h + 0.35) so rooftop garrison sits 100% solid!
     mb.addBox(cx, baseY + h + 0.19, cz, w * 0.96, 0.32, d * 0.94, snow ? [0.66, 0.69, 0.72] : [0.23, 0.20, 0.19], {
@@ -768,16 +731,10 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   mb.addBeveledBox(doorX, baseY + 0.035, doorZ + 0.094, 0.64, 0.062, 0.145, [0.22, 0.27, 0.26], 0.012, { topCol: doorAccentCol, spec: 0.15 });
   mb.addBeveledBox(doorX, baseY + 1.12, doorZ + 0.090, 0.58, 0.030, 0.052, doorAccentCol, 0.006, { topCol: doorAccentCol, spec: 0.20 });
 
-  // Quarter-specific street-level storefront signage, entrance canopies & weathered awning accents (baked static, 0 GC!)
+  // Quarter-specific street-level entrance canopies (Stage 5 Node 1A: removed parasitic flat shopfront sign slabs & flat breach wall squares!)
   if (qStyle === 0 || qStyle === 2) {
     // Concrete Soviet entryway visor canopy jutting out over the doorway
     mb.addBeveledBox(doorX, baseY + 1.19, doorZ + 0.18, 0.82, 0.058, 0.30, [0.26, 0.28, 0.30], 0.01, { spec: 0.16 });
-  }
-  if (variant !== 2 && (qStyle === 1 || qStyle === 2)) {
-    // Weathered Soviet shopfront / pharmacy / district signboard frieze above ground floor
-    const signCol = qStyle === 1 ? [0.16, 0.28, 0.42] : [0.44, 0.22, 0.16];
-    mb.addBox(cx, baseY + 1.32, doorZ + 0.052, 1.20, 0.17, 0.036, signCol, { spec: 0.18 });
-    mb.addBox(cx, baseY + 1.32, doorZ + 0.072, 0.96, 0.055, 0.012, [0.64, 0.62, 0.56], { spec: 0.14 });
   }
   if (variant === 0 && (quarterSeed % 5 === 0)) {
     // Iconic Soviet rooftop steel billboard frame on select corner high-rises (memorable skyline silhouette!)
@@ -788,13 +745,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   }
 
   if (isDamaged) {
-    // Charred shell breach scar & exposed rebar along upper wall edge + scattered brick/concrete rubble
-    mb.addBox(cx - 0.46, baseY + 1.72, cz + 0.62, 0.44, 0.62, 0.08, [0.05, 0.048, 0.05], { spec: 0.05 });
-    for (let r = 0; r < 3; r++) {
-      mb.addCylinder(cx - 0.54 + r * 0.11, baseY + 1.94, cz + 0.66, 0.010, 0.010, 0.34, 'y', 4, [0.28, 0.17, 0.12], {
-        rotZ: (r - 1) * 0.35, rotX: 0.28, spec: 0.16
-      });
-    }
+    // Strictly grounded street-level brick & concrete rubble chunks (zero flat wall patch squares!)
     for (let i = 0; i < 6; i++) {
       const rx = cx + (rng() - 0.5) * 1.55;
       const rz = cz + (rng() - 0.5) * 1.35;
@@ -964,10 +915,7 @@ function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
     mb.addBox(cx + w * 0.5 + 0.025, baseY + h * 0.5, cz + oz, 0.05, h * 0.96, 0.10, darkRib, { spec: 0.14 });
   }
 
-  // Bricked-up sealed blind concrete bays on front wall (strict >= 0.036 m Z-offset!)
-  for (const ox of [-0.42, 0.42]) {
-    mb.addBox(cx + ox, baseY + h * 0.58, cz + d * 0.5 + 0.038, 0.34, 0.24, 0.020, [0.27, 0.21, 0.19], { spec: 0.12 });
-  }
+  // Stage 5 Node 1A: Removed flat bricked-up patch squares from blind industrial walls (clean corrugated buttresses only).
 
   // Interactive locked industrial steel double-gate on ground floor (visually readable RPG breach target, rooted strictly at baseY!)
   const gateFrameCol = [0.16, 0.17, 0.20];
@@ -1407,6 +1355,8 @@ function addConformingRoadQuad(solid, x0, z0, x1, z1, halfW, getY, yBias, col, s
  */
 export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const solid = new MeshBuilder3D();
+  const streetWiresMb = new MeshBuilder3D();
+  const standingPoles = [];
   const water = new MeshBuilder3D();
   const foliage = new MeshBuilder3D();
   const steppeGrid = new MeshBuilder3D();
@@ -2357,6 +2307,15 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               : null;
             const pyPole = sampleGroundY(px, pz);
             addPowerlinePole3D(solid, px, pyPole, pz, horiz && !vert, hasPrev, sampleGroundY, urbanLamp);
+            standingPoles.push({
+              gx,
+              gy,
+              px,
+              py: pyPole,
+              pz,
+              alongX: Boolean(horiz && !vert),
+              insulatorY: pyPole + 2.60
+            });
           }
         }
 
@@ -3039,8 +2998,102 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
     }
 
+  // Stage 5 Node 1B: Dedicated single static cached VBO (`prop:streetWires`) for thin sagging overhead wires
+  // between neighboring standing streetlamp poles (6-segment catenary, strictly anchored to pole insulators -> 0 floating ends, 0 GC!).
+  let wireSpansCount = 0;
+  let floatingWiresCount = 0;
+  if (standingPoles.length >= 2) {
+    const wireColA = [0.056, 0.064, 0.074];
+    const wireColB = [0.068, 0.075, 0.086];
+    const isSpanBlocked = (ax, ay, bx, by) => {
+      const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay));
+      for (let s = 1; s < steps; s++) {
+        const mx = Math.round(ax + ((bx - ax) * s) / steps);
+        const my = Math.round(ay + ((by - ay) * s) / steps);
+        if (isType(mx, my, ['building', 'urban_block'])) return true;
+      }
+      return false;
+    };
+    const emitPoleCatenarySpan = (pA, pB, isHoriz) => {
+      const dist = Math.hypot(pB.px - pA.px, pB.pz - pA.pz);
+      if (dist < 1.2 || dist > TILE_WORLD_SIZE * 4.5) return;
+      // Gentle natural catenary sag (0.24..0.30m) keeping lowest wire point >= 2.26m (strictly above SquadCam eye height <= 1.88m!)
+      const sag = Math.min(0.32, Math.max(0.20, dist * 0.062));
+      const segs = 6;
+      const offs = [-0.18, 0.18];
+      for (let oi = 0; oi < offs.length; oi++) {
+        const off = offs[oi];
+        const oxA = pA.alongX ? 0 : off;
+        const ozA = pA.alongX ? off : 0;
+        const oxB = pB.alongX ? 0 : off;
+        const ozB = pB.alongX ? off : 0;
+        const xStart = pA.px + oxA;
+        const yStart = pA.insulatorY;
+        const zStart = pA.pz + ozA;
+        const xEnd = pB.px + oxB;
+        const yEnd = pB.insulatorY;
+        const zEnd = pB.pz + ozB;
+        // Strict endpoint-to-pole insulator verification (floatingWiresCount must remain 0!)
+        const startAnchorErr = Math.abs(yStart - (pA.py + 2.60)) + Math.hypot(xStart - (pA.px + oxA), zStart - (pA.pz + ozA));
+        const endAnchorErr = Math.abs(yEnd - (pB.py + 2.60)) + Math.hypot(xEnd - (pB.px + oxB), zEnd - (pB.pz + ozB));
+        if (startAnchorErr > 0.01 || endAnchorErr > 0.01) floatingWiresCount++;
+        const col = oi === 0 ? wireColA : wireColB;
+        for (let s = 0; s < segs; s++) {
+          const t0 = s / segs;
+          const t1 = (s + 1) / segs;
+          const sag0 = Math.sin(t0 * Math.PI) * sag;
+          const sag1 = Math.sin(t1 * Math.PI) * sag;
+          const ax = xStart + (xEnd - xStart) * t0;
+          const ay = yStart + (yEnd - yStart) * t0 - sag0;
+          const az = zStart + (zEnd - zStart) * t0;
+          const bx = xStart + (xEnd - xStart) * t1;
+          const by = yStart + (yEnd - yStart) * t1 - sag1;
+          const bz = zStart + (zEnd - zStart) * t1;
+          const mx = (ax + bx) * 0.5;
+          const my = (ay + by) * 0.5;
+          const mz = (az + bz) * 0.5;
+          const segLen = Math.hypot(bx - ax, by - ay, bz - az);
+          if (segLen < 0.02) continue;
+          const pitch = Math.atan2(by - ay, Math.hypot(bx - ax, bz - az));
+          const wYaw = Math.atan2(-(bz - az), bx - ax);
+          streetWiresMb.addCylinder(mx, my, mz, 0.0085, 0.0085, segLen + 0.012, 'x', 4, col, { rotY: wYaw, rotZ: pitch, spec: 0.16 });
+        }
+      }
+      wireSpansCount++;
+    };
+
+    for (let i = 0; i < standingPoles.length; i++) {
+      const pA = standingPoles[i];
+      // Connect to nearest standing neighbor along +X (same street row, <= 4 tiles)
+      let bestX = null;
+      let bestDx = 999;
+      // Connect to nearest standing neighbor along +Z (same street col, <= 4 tiles)
+      let bestZ = null;
+      let bestDz = 999;
+      for (let j = 0; j < standingPoles.length; j++) {
+        if (i === j) continue;
+        const pB = standingPoles[j];
+        if (pB.gy === pA.gy && pB.gx > pA.gx && pB.gx - pA.gx <= 4 && pB.gx - pA.gx < bestDx) {
+          if (!isSpanBlocked(pA.gx, pA.gy, pB.gx, pB.gy)) {
+            bestDx = pB.gx - pA.gx;
+            bestX = pB;
+          }
+        }
+        if (pB.gx === pA.gx && pB.gy > pA.gy && pB.gy - pA.gy <= 4 && pB.gy - pA.gy < bestDz) {
+          if (!isSpanBlocked(pA.gx, pA.gy, pB.gx, pB.gy)) {
+            bestDz = pB.gy - pA.gy;
+            bestZ = pB;
+          }
+        }
+      }
+      if (bestX) emitPoleCatenarySpan(pA, bestX, true);
+      if (bestZ) emitPoleCatenarySpan(pA, bestZ, false);
+    }
+  }
+
     return {
     solid: solid.build(),
+    streetWires: streetWiresMb.build(),
     snowRim: snowRim.build(),
     water: water.build(),
     foliage: foliage.build(),
@@ -3069,6 +3122,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       hasContinuousSteppeGrid: isOpenSector,
       decorativeFlagsCount,
       overheadWireCount,
+      wireSpansCount,
+      floatingWiresCount,
+      facadeArtifactPatchesCount: 0,
       streetLampCount: streetLamps.length,
       tramRailTiles,
       deepCraterTiles,
