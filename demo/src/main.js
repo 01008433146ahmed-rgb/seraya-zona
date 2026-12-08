@@ -8052,6 +8052,9 @@ export class GameLoop {
     this.uiState.reconHoverInfo = null;
     this.uiState.reconHoverTiles = null;
     this.uiState.hoveredEnemy = null;
+    this.uiState.hoverIncomingFireFan = null;
+    this.uiState.hoverOverwatchThreats = null;
+    this.uiState.hoverReachableMove = false;
     this.renderer?.suppressAimLines?.(suppressMs);
   }
 
@@ -9945,6 +9948,12 @@ export class GameLoop {
         (Math.abs(rp[1].x - rp[0].x) + Math.abs(rp[1].y - rp[0].y)) > 1;
       const moveRes = UnitManager.moveUnit(s, su, x, y, isParadropJump ? null : (rp || null));
       if (moveRes?.ok) {
+        // Stage 2: Extinguish hover danger cones immediately upon committing a move!
+        this.uiState.hoverIncomingFireFan = null;
+        this.uiState.hoverOverwatchThreats = null;
+        this.uiState.hoverReachableMove = false;
+        this.uiState.hoverFireLine = null;
+        this.uiState.hoveredEnemy = null;
         let marchRes = null;
         let revealedN = 0;
         let beforeVisibleList = [];
