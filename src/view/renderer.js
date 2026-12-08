@@ -5020,8 +5020,13 @@ export class Renderer {
         if (ewIntensity > 0) {
           this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
         }
-        if (!isDemoNow) {
+        const showDebugOsd = this._isDebugOverlayEnabled();
+        if (!isDemoNow && showDebugOsd) {
           this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
+        } else {
+          this._lastUavTelemetryRect = null;
+          this._lastBottomLeftStamp = '';
+          if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.uavTelemetryRect = null;
         }
         this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
         if (flyActive) {
@@ -5122,7 +5127,12 @@ export class Renderer {
       if (ewIntensity > 0) {
         this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
       }
-      this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, isHd);
+      if (this._isDebugOverlayEnabled()) {
+        this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, isHd);
+      } else {
+        this._lastUavTelemetryRect = null;
+        this._lastBottomLeftStamp = '';
+      }
       this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
 
       ctx.restore();
@@ -5855,8 +5865,8 @@ export class Renderer {
           }
         }
 
-        // Sleek, thin glowing tactical diamond + chevron hovering cleanly above selected unit
-        // (readable even behind dense multi-story Bakhmut buildings, zero chunky 3D Y box!)
+        // Minimalist overhead markers: skip floating gold diamond + chevron above selected unit (selection shown cleanly on icon badge)
+        if (false) {
         const selTileNow = getTile(state, Math.round(sxTile), Math.round(syTile));
         const selInBldg = Boolean(selTileNow && (selTileNow.type === 'building' || selTileNow.type === 'urban_block'));
         const selTopLift = selInBldg ? 3.55 : 2.15;
@@ -5898,6 +5908,7 @@ export class Renderer {
           ctx.stroke();
           ctx.restore();
           markerStats.selectedChevronDrawn = true;
+        }
         }
 
         // Thin dashed golden anchor line from selected unit's feet to hovered tile under mouse cursor
@@ -6255,8 +6266,10 @@ export class Renderer {
       }
 
       const isFocusUnit = isSel || isHoveredUnit;
-      const isCompactOverviewEnemy = Boolean(!isSquadCamNow && isEnemy && !isFocusUnit && !isHqUnit);
-      const bw = isHqUnit ? 64 : (isSel ? 54 : (isCompactOverviewEnemy ? 22 : 42));
+      // Unified minimalist overhead markers across ALL units (allies & enemies, Overview & SquadCam):
+      // compact monochrome class icon badge + slim 3px HP bar (ZERO massive text boxes, diamonds, triangles, or dots!)
+      const isCompactOverviewEnemy = true;
+      const bw = isHqUnit ? 34 : (isSel ? 30 : 24);
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 4);
       if (dimOtherAlly) {
@@ -6297,15 +6310,10 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = isCompactOverviewEnemy
-        ? 18
-        : Math.max(bw, Math.ceil(ctx.measureText(drawLabel).width) + (isFocusUnit ? 14 : 11));
-      const tagH = isCompactOverviewEnemy ? 16 : (isFocusUnit ? 16 : 15);
+      const tagW = 18;
+      const tagH = 16;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
-      if (isSel && !isEnemy && !uiState.cinemaDemoActive) {
-        markerStats.selectedChevronDrawn = true;
-      }
 
       // Status Chips above Class Tag (УКРЫТИЕ, МАСКИРОВКА, ЗАСАДА, ПОДАВЛЕН, ЗА БРОНЁЙ):
       // Revealed STRICTLY on hover or selection (`isFocusUnit`) so idle units keep a clean minimalist badge!
@@ -6333,16 +6341,8 @@ export class Renderer {
         (Boolean(u.moved || u.entrenched) && !u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0)) ||
         state.activeTeam !== 'player'
       );
+      // Keep overhead markers completely free of idle status text pills (only show crit_wounded emergency)
       const statusChips = [];
-      const isStreetOverwatchUnit = Boolean(!isEnemy && u.alive && uiState.streetOverwatchIds?.has?.(u.uid));
-      const isTrophyChargedUnit = Boolean(!isEnemy && u.alive && uiState.trophyChargeUnitIds?.has?.(u.uid));
-      const spotT = uiState.spotterTarget;
-      const isSpotterMarkedEnemy = Boolean(
-        isEnemy &&
-        u.alive &&
-        spotT &&
-        ((spotT.unitId != null && spotT.unitId === u.uid) || (spotT.x === u.x && spotT.y === u.y))
-      );
       if (u.critWounded && !uiState.cinemaDemoActive) {
         statusChips.push({
           text: t(lang, 'pill.crit_wounded', { n: u.critWoundTurns || 1 }),
@@ -6350,88 +6350,6 @@ export class Renderer {
           border: '#f87171',
           fg: '#fee2e2'
         });
-      } else if (u.bleeding && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.bleeding'),
-          bg: 'rgba(105, 18, 28, 0.94)',
-          border: '#fb7185',
-          fg: '#ffe4e6'
-        });
-      }
-      if (isStreetOverwatchUnit && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.street_overwatch'),
-          bg: 'rgba(6, 52, 58, 0.96)',
-          border: '#2dd4bf',
-          fg: '#ccfbf1'
-        });
-        markerStats.streetOverwatchBadgesCount++;
-      } else if (!isEnemy && !def?.staticObj && u.alive && (u.ap || 0) <= 0 && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.holding_position'),
-          bg: 'rgba(15, 23, 42, 0.86)',
-          border: '#64748b',
-          fg: '#cbd5e1'
-        });
-        markerStats.holdingPositionBadgesCount++;
-      }
-      if (isTrophyChargedUnit && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.trophy_charge'),
-          bg: 'rgba(67, 20, 7, 0.94)',
-          border: '#fb923c',
-          fg: '#ffedd5'
-        });
-        markerStats.trophyChargeBadgesCount++;
-      }
-      if (isSpotterMarkedEnemy && !uiState.cinemaDemoActive) {
-        statusChips.push({
-          text: t(lang, 'pill.spotter_marked'),
-          bg: 'rgba(84, 24, 6, 0.96)',
-          border: '#f97316',
-          fg: '#ffedd5'
-        });
-        markerStats.spotterMarkedBadgesCount++;
-      }
-      if (isFocusUnit) {
-        if (isForestStealth) {
-          statusChips.push({
-            text: t(lang, 'pill.forest_stealth'),
-            bg: 'rgba(6, 52, 30, 0.96)',
-            border: '#4ade80',
-            fg: '#bbf7d0'
-          });
-        } else if (isCoverTile && !def?.staticObj) {
-          statusChips.push({
-            text: t(lang, 'pill.in_cover'),
-            bg: 'rgba(64, 24, 6, 0.96)',
-            border: '#fbbf24',
-            fg: '#fef08a'
-          });
-        }
-        if (isSuppressedLive) {
-          statusChips.push({
-            text: t(lang, 'pill.suppressed_no_ow'),
-            bg: 'rgba(54, 24, 4, 0.95)',
-            border: '#fbbf24',
-            fg: '#fde047'
-          });
-        } else if (!compactDimAlly && u.alive && (u.hp || 0) > 0 && u.armorShielded) {
-          statusChips.push({
-            text: t(lang, 'pill.armor_shielded'),
-            bg: 'rgba(6, 46, 28, 0.95)',
-            border: '#4ade80',
-            fg: '#bbf7d0'
-          });
-        } else if (u.alive && (u.hp || 0) > 0 && u.overwatchReady && !u.overwatchUsedThisTurn && u.overwatch !== false && !(isEnemy && (u.spotted || u.ambushRevealed)) && (isEnemy || showAllyAmbush)) {
-          statusChips.push({
-            text: t(lang, 'pill.overwatch_ready'),
-            bg: isEnemy ? 'rgba(92, 12, 18, 0.96)' : 'rgba(6, 52, 58, 0.96)',
-            border: isEnemy ? '#f87171' : '#2dd4bf',
-            fg: isEnemy ? '#fecaca' : '#ccfbf1'
-          });
-          if (!isEnemy && u.typeId === 'tnk') markerStats.allyTankAmbushPills++;
-        }
       }
       // Compact sleek status badges cleanly above tagY (zero clutter over unit models or neighbor tiles)
       const statusPh = 13;
@@ -6460,11 +6378,11 @@ export class Renderer {
         this.renderer3d._fortressFlashes.delete(`${u.x},${u.y}`);
       }
 
-      const icoSz = lodIconFactor > 0.04 ? Math.round((compactDimAlly ? 13 : 16) * (0.62 + lodIconFactor * 0.42)) : 0;
-      const drillPips = getUnitDrillPips(u);
-      const fl = (u.team === 'player' && !def?.staticObj && !compactDimAlly) ? computeUnitFlaskMetrics(u) : null;
-      const uArts = getUnitArtifacts(state, u.uid);
-      const showLowAmmoIco = Boolean(!uiState.cinemaDemoActive && u.team === 'player' && !def?.staticObj && u.maxAmmo > 0 && (u.ammo || 0) <= 1);
+      const icoSz = 0;
+      const drillPips = { totalPips: 0 };
+      const fl = null;
+      const uArts = { attackArtifact: false, defenseArtifact: false };
+      const showLowAmmoIco = false;
 
       const leftCandidates = [bx - 1];
       const rightCandidates = [bx + bw + 1];
@@ -6492,13 +6410,8 @@ export class Renderer {
         rightCandidates.push(bx + bw + 5 + (uArts.attackArtifact ? 10 : 0) + (uArts.defenseArtifact ? 9 : 0));
       }
       if (showLowAmmoIco) rightCandidates.push(bx + bw + 11);
-      const defLabelText = isEntrenchedAlly ? t(lang, 'pill.defense_short') : '';
+      const defLabelText = '';
       let defPillW = 0;
-      if (isEntrenchedAlly && !uiState.cinemaDemoActive) {
-        ctx.font = '800 8.5px system-ui, -apple-system, sans-serif';
-        defPillW = Math.ceil(ctx.measureText(defLabelText).width + 20);
-        rightCandidates.push(tagX + tagW + 4 + defPillW);
-      }
 
       const plateLeft = Math.floor(Math.min(...leftCandidates));
       const plateRight = Math.ceil(Math.max(...rightCandidates));
@@ -6546,184 +6459,70 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            if (isCompactOverviewEnemy) {
-              // Clean compact role medallion (combat helmet / armor hull / quad-drone / mortar) — ZERO bulky text plates!
-              const icx = sp.x;
-              const icy = tagY + tagH * 0.5;
-              roundRectPath(c, tagX, tagY, tagW, tagH, 4);
-              c.fillStyle = 'rgba(98, 16, 24, 0.88)';
-              c.strokeStyle = 'rgba(248, 113, 113, 0.78)';
-              c.lineWidth = 1.1;
-              c.fill();
-              c.stroke();
-
-              c.fillStyle = '#fee2e2';
-              c.strokeStyle = '#fee2e2';
-              c.lineWidth = 1.2;
-              const tidE = u.typeId;
-              if (tidE === 'fpv' || tidE === 'fpv_fiber' || tidE === 'rec' || tidE === 'uav' || tidE === 'bmb' || tidE === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high') {
-                // Mini quad/drone cross + center dot
-                c.beginPath();
-                c.moveTo(icx - 4.2, icy - 3.2); c.lineTo(icx + 4.2, icy + 3.2);
-                c.moveTo(icx + 4.2, icy - 3.2); c.lineTo(icx - 4.2, icy + 3.2);
-                c.stroke();
-                c.beginPath();
-                c.arc(icx, icy, 1.8, 0, Math.PI * 2);
-                c.fill();
-              } else if (tidE === 'tnk' || tidE === 'apc' || tidE === 'ifv' || tidE === 'tec' || tidE === 'art' || tidE === 'mrl' || def?.chassis === 'tracked' || def?.chassis === 'wheeled') {
-                // Mini armored hull + turret silhouette
-                c.fillRect(icx - 5.2, icy - 0.6, 10.4, 3.6);
-                c.fillRect(icx - 2.6, icy - 3.2, 5.2, 2.8);
-                c.beginPath();
-                c.moveTo(icx + 2.2, icy - 2.0);
-                c.lineTo(icx + 5.8, icy - 2.0);
-                c.stroke();
-              } else if (tidE === 'mor' || tidE === 'for' || tidE === 'ew' || tidE === 'rer_station') {
-                // Mini tactical diamond / emplacement
-                c.beginPath();
-                c.moveTo(icx, icy - 4.4);
-                c.lineTo(icx + 4.4, icy);
-                c.lineTo(icx, icy + 4.4);
-                c.lineTo(icx - 4.4, icy);
-                c.closePath();
-                c.fill();
-              } else {
-                // Clean combat helmet silhouette (infantry / assault / sniper / ATGM / sapper)
-                c.beginPath();
-                c.arc(icx, icy + 0.8, 4.4, Math.PI, 0, false);
-                c.lineTo(icx + 5.2, icy + 2.2);
-                c.lineTo(icx - 5.2, icy + 2.2);
-                c.closePath();
-                c.fill();
-              }
+            // Calm compact monochrome class icon badge for ALL units (allies & enemies, tanks & infantry, Overview & SquadCam)
+            const icx = sp.x;
+            const icy = tagY + tagH * 0.5;
+            roundRectPath(c, tagX, tagY, tagW, tagH, 3);
+            if (isEnemy) {
+              c.fillStyle = isFocusUnit ? 'rgba(42, 16, 20, 0.90)' : 'rgba(22, 14, 16, 0.84)';
+              c.strokeStyle = isFocusUnit ? 'rgba(248, 113, 113, 0.90)' : 'rgba(216, 86, 92, 0.72)';
+              c.lineWidth = isFocusUnit ? 1.3 : 1.0;
             } else {
-              c.font = isFocusUnit
-                ? '800 10.5px system-ui, -apple-system, sans-serif'
-                : '800 10px system-ui, -apple-system, sans-serif';
-              if (isEnemy) {
-                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3, tagH + 3, 4.5);
-                c.fillStyle = isFocusUnit ? 'rgba(8, 4, 8, 0.90)' : 'rgba(8, 4, 8, 0.72)';
-                c.fill();
-                roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-                c.fillStyle = isFocusUnit ? 'rgba(190, 24, 34, 0.98)' : 'rgba(148, 22, 32, 0.94)';
-                c.strokeStyle = isSel ? '#fef08a' : (isHoveredUnit ? '#fecdd3' : 'rgba(254, 165, 165, 0.94)');
-                c.lineWidth = isFocusUnit ? 1.65 : 1.3;
-              } else {
-                if (isFocusUnit) {
-                  roundRectPath(c, tagX - 2.5, tagY - 2.5, tagW + 5, tagH + 5, 5.5);
-                  c.fillStyle = isSel ? 'rgba(250, 204, 21, 0.42)' : 'rgba(2, 6, 12, 0.86)';
-                  c.fill();
-                }
-                roundRectPath(c, tagX, tagY, tagW, tagH, 3.5);
-                const hasGoldVetBorder = vetRank >= 2;
-                c.fillStyle = isSel
-                  ? 'rgba(24, 20, 8, 0.99)'
-                  : (unitExhausted ? 'rgba(24, 34, 48, 0.88)' : (hasGoldVetBorder ? 'rgba(22, 34, 44, 0.95)' : 'rgba(6, 52, 64, 0.92)'));
-                c.strokeStyle = isSel
-                  ? '#facc15'
-                  : (hasGoldVetBorder ? (vetRank >= 3 ? '#facc15' : '#f59e0b') : (unitExhausted ? '#94a3b8' : 'rgba(34, 211, 238, 0.85)'));
-                c.lineWidth = isSel ? 2.5 : (hasGoldVetBorder ? 1.75 : (isHoveredUnit ? 1.7 : 1.15));
-              }
-              c.fill();
-              c.stroke();
-
-              c.fillStyle = isEnemy ? '#ffffff' : (isSel ? '#fef9c3' : (vetRank >= 2 ? '#fef08a' : (unitExhausted ? '#cbd5e1' : '#ffffff')));
-              c.textAlign = 'center';
-              c.textBaseline = 'middle';
-              c.fillText(drawLabel, sp.x, tagY + tagH * 0.5 + 0.5);
+              c.fillStyle = isSel ? 'rgba(26, 22, 14, 0.92)' : 'rgba(14, 20, 26, 0.84)';
+              c.strokeStyle = isSel ? 'rgba(218, 168, 62, 0.95)' : (isFocusUnit ? 'rgba(203, 213, 225, 0.85)' : 'rgba(148, 163, 184, 0.60)');
+              c.lineWidth = isSel ? 1.4 : 1.0;
             }
+            c.fill();
+            c.stroke();
 
-            // Compact high-contrast red tactical diamond marker above enemies in SquadCam or on focus (clean uncluttered overview!)
-            if (isEnemy && !isHqUnit && !isCompactOverviewEnemy) {
-              const dmY = tagY - 5.5;
-              const dmR = isFocusUnit ? 4.2 : 3.4;
+            const icoCol = isEnemy ? '#f1f5f9' : (isSel ? '#fef3c7' : '#e2e8f0');
+            c.fillStyle = icoCol;
+            c.strokeStyle = icoCol;
+            c.lineWidth = 1.15;
+            const tidE = u.typeId;
+            if (tidE === 'fpv' || tidE === 'fpv_fiber' || tidE === 'rec' || tidE === 'uav' || tidE === 'bmb' || tidE === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high') {
+              // Mini quad/drone cross + center dot
               c.beginPath();
-              c.moveTo(sp.x, dmY - dmR);
-              c.lineTo(sp.x + dmR, dmY);
-              c.lineTo(sp.x, dmY + dmR);
-              c.lineTo(sp.x - dmR, dmY);
-              c.closePath();
-              c.fillStyle = isFocusUnit ? '#ff4d4d' : '#ef4444';
-              c.strokeStyle = '#18080a';
-              c.lineWidth = 1.25;
-              c.fill();
+              c.moveTo(icx - 4.0, icy - 3.0); c.lineTo(icx + 4.0, icy + 3.0);
+              c.moveTo(icx + 4.0, icy - 3.0); c.lineTo(icx - 4.0, icy + 3.0);
               c.stroke();
-            }
-
-            // Unified high-contrast warm amber Defense Shield + short clear label ("ОБОРОНА"/"DEFEND")
-            // shown consistently across ALL unit types (infantry, mortar, APC/BTR, tanks) when actively defending!
-            if (isEntrenchedAlly) {
-              const pillX = tagX + tagW + 4;
-              const pillY = tagY + 1;
-              const pillH = Math.max(13, tagH - 2);
-              const sx = pillX + 7;
-              const sy = pillY + pillH * 0.5;
-              c.save();
-              roundRectPath(c, pillX, pillY, defPillW, pillH, 3);
-              c.fillStyle = 'rgba(78, 34, 6, 0.96)';
-              c.strokeStyle = '#fbbf24';
-              c.lineWidth = 1.25;
-              c.fill();
-              c.stroke();
-              // Crisp mini shield emblem inside defense pill
               c.beginPath();
-              c.moveTo(sx, sy - 4.4);
-              c.lineTo(sx + 3.8, sy - 2.8);
-              c.lineTo(sx + 3.4, sy + 1.4);
-              c.lineTo(sx, sy + 4.6);
-              c.lineTo(sx - 3.4, sy + 1.4);
-              c.lineTo(sx - 3.8, sy - 2.8);
-              c.closePath();
-              c.fillStyle = '#fbbf24';
+              c.arc(icx, icy, 1.6, 0, Math.PI * 2);
               c.fill();
-              c.fillStyle = '#fef3c7';
-              c.font = '800 8.5px system-ui, -apple-system, sans-serif';
-              c.textAlign = 'left';
-              c.textBaseline = 'middle';
-              c.fillText(defLabelText, pillX + 14, sy + 0.5);
-              c.restore();
-            }
-
-            if (isSel && !isEnemy && !isSquadCamNow) {
-              const bob = Math.sin(timeSec * 5.8) * 3.0;
-              const cyCh = statusStackTopY - 11 + bob;
+            } else if (tidE === 'tnk' || tidE === 'apc' || tidE === 'ifv' || tidE === 'tec' || tidE === 'art' || tidE === 'mrl' || tidE === 'aa' || def?.chassis === 'tracked' || def?.chassis === 'wheeled') {
+              // Mini armored hull + turret silhouette
+              c.fillRect(icx - 5.0, icy - 0.5, 10.0, 3.4);
+              c.fillRect(icx - 2.5, icy - 3.0, 5.0, 2.6);
               c.beginPath();
-              c.moveTo(sp.x - 7, cyCh - 4);
-              c.lineTo(sp.x, cyCh + 4);
-              c.lineTo(sp.x + 7, cyCh - 4);
-              c.lineTo(sp.x + 4, cyCh - 7);
-              c.lineTo(sp.x, cyCh - 1);
-              c.lineTo(sp.x - 4, cyCh - 7);
-              c.closePath();
-              c.fillStyle = '#E2A028';
-              c.strokeStyle = '#18181b';
-              c.lineWidth = 1.2;
-              c.fill();
+              c.moveTo(icx + 2.2, icy - 1.9);
+              c.lineTo(icx + 5.6, icy - 1.9);
               c.stroke();
-            }
-
-            if (!isEnemy && !def?.staticObj && !compactDimAlly) {
-              const maxApDots = Math.min(5, Math.max(1, Math.round(u.maxAp || def?.ap || 4)));
-              const curApDots = Math.min(maxApDots, Math.max(0, Math.floor(u.ap || 0)));
-              const dotGap = 6;
-              const dotsW = (maxApDots - 1) * dotGap;
-              const dotStartX = sp.x - dotsW * 0.5;
-              const dotY = by + 13;
-              c.fillStyle = 'rgba(6, 12, 18, 0.85)';
-              roundRectPath(c, dotStartX - 5, dotY - 4, dotsW + 10, 8, 3);
+            } else if (tidE === 'sni' || tidE === 'atg') {
+              // Mini sniper / ATGM crosshair reticle
+              c.beginPath();
+              c.arc(icx, icy, 3.6, 0, Math.PI * 2);
+              c.stroke();
+              c.beginPath();
+              c.moveTo(icx - 5.2, icy); c.lineTo(icx + 5.2, icy);
+              c.moveTo(icx, icy - 5.2); c.lineTo(icx, icy + 5.2);
+              c.stroke();
+            } else if (tidE === 'mor' || tidE === 'for' || tidE === 'ew' || tidE === 'rer_station' || tidE === 'hq_bunker') {
+              // Mini tactical diamond / emplacement
+              c.beginPath();
+              c.moveTo(icx, icy - 4.0);
+              c.lineTo(icx + 4.0, icy);
+              c.lineTo(icx, icy + 4.0);
+              c.lineTo(icx - 4.0, icy);
+              c.closePath();
               c.fill();
-              for (let di = 0; di < maxApDots; di++) {
-                c.beginPath();
-                c.arc(dotStartX + di * dotGap, dotY, 2.2, 0, Math.PI * 2);
-                c.fillStyle = di < curApDots ? '#2dd4bf' : 'rgba(71, 85, 105, 0.75)';
-                c.fill();
-              }
-              if (!u.acted && (u.ap || 0) >= 2 && (u.ammo == null || u.ammo > 0) && (def?.damage || 0) > 0) {
-                c.beginPath();
-                c.arc(dotStartX + dotsW + 7, dotY, 2.5, 0, Math.PI * 2);
-                c.fillStyle = '#E2A028';
-                c.fill();
-              }
+            } else {
+              // Clean combat helmet silhouette (infantry / assault / sapper)
+              c.beginPath();
+              c.arc(icx, icy + 0.8, 4.1, Math.PI, 0, false);
+              c.lineTo(icx + 4.8, icy + 2.2);
+              c.lineTo(icx - 4.8, icy + 2.2);
+              c.closePath();
+              c.fill();
             }
             c.restore();
           }
@@ -6731,27 +6530,11 @@ export class Renderer {
           c.save();
           const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
           const hpW = Math.round(bw * hpFrac);
-          if (isCompactOverviewEnemy) {
-            // Ultra-slim 3px HP micro-bar under compact enemy role medallion (clean uncluttered overview!)
-            c.fillStyle = 'rgba(6, 8, 14, 0.86)';
-            c.fillRect(bx - 1, by, bw + 2, 5);
-            c.fillStyle = '#ef4444';
-            c.fillRect(bx, by + 1, hpW, 3);
-          } else {
-            c.fillStyle = isEnemy ? 'rgba(6, 8, 14, 0.98)' : 'rgba(7, 12, 18, 0.92)';
-            c.fillRect(bx - 1, by - 1, bw + 2, 8);
-            c.fillStyle = isEnemy ? '#ff333b' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#fbbf24'));
-            c.fillRect(bx, by, hpW, 6);
-            if (isEnemy) {
-              if (hpW > 1) {
-                c.fillStyle = 'rgba(255, 168, 174, 0.62)';
-                c.fillRect(bx, by, hpW, 1.5);
-              }
-              c.strokeStyle = 'rgba(254, 202, 202, 0.85)';
-              c.lineWidth = 1.1;
-              c.strokeRect(bx - 1.5, by - 1.5, bw + 3, 9);
-            }
-          }
+          // Slim neat 3px HP bar under compact monochrome class icon
+          c.fillStyle = 'rgba(6, 8, 14, 0.86)';
+          c.fillRect(bx - 1, by, bw + 2, 5);
+          c.fillStyle = isEnemy ? '#dc4c54' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
+          c.fillRect(bx, by + 1, hpW, 3);
           c.restore();
 
           if (laidOutChips.length > 0 && !uiState.cinemaDemoActive) {
@@ -6881,9 +6664,8 @@ export class Renderer {
         }
       });
 
-      // Clean non-overlapping nameplate: ONLY on the 1 selected unit OR 1 unit directly under the cursor,
-      // and suppress duplicate title when it matches OR abbreviates the unit's tag pill (RU & EN equivalents)!
-      if (isSel || isHoveredUnit) {
+      // Suppress floating overhead text nameplates — unit details belong in HUD / explicit target hover only
+      if (false && (isSel || isHoveredUnit)) {
         const label = u.typeId === 'hq_bunker' ? t(lang, 'unit_tag.hq_bunker') : def ? t(lang, def.nameKey) : u.typeId;
         const normLabel = String(label || '').trim().toLowerCase();
         const normBaseTag = String(baseClassTag || '').trim().toLowerCase();
@@ -7352,80 +7134,9 @@ export class Renderer {
       const pulse = 0.78 + 0.22 * Math.sin(timeSec * 6.5);
       instantReachableCount = avail.length;
 
-      // Step 7.2: Deterministic vertical anti-overlap pass for red "В ПРИЦЕЛЕ" plaques (sort by Y, min gap 4px)
+      // Clean sky & cornices: suppress permanent floating red damage ovals (`◎-7`, `✕-52`);
+      // detailed damage/hit forecast renders strictly via hoverFireCardSpec on explicit target hover!
       const targetAvailItems = [];
-      for (let i = 0; i < avail.length; i++) {
-        const tg = avail[i];
-        const tgEnemy = getUnitAt(state, tg.x, tg.y);
-        if (strictSquadLos && tgEnemy && tgEnemy.team !== 'player' && !hasDirectSquadLos(tgEnemy)) continue;
-        const tTile = getTile(state, tg.x, tg.y);
-        const isBldg = tTile && (tTile.type === 'building' || tTile.type === 'urban_block');
-        const bCut = isBldg ? (this.renderer3d.getBuildingCutawayFactor?.(tg.x, tg.y) || 0) : 0;
-        const baseSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (2.2 - 1.45 * bCut) : 0.9);
-        const topSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, isBldg ? (3.55 - 1.60 * bCut) : 2.35);
-        if (!topSp || !topSp.visible) continue;
-        const isHovTg = Boolean(state.hoverTile && state.hoverTile.x === tg.x && state.hoverTile.y === tg.y);
-        // Clean Reticle: suppress duplicate floating damage pill on the actively hovered target
-        // whenever the unified inline hoverFireCardSpec will render its full forecast card.
-        if (isHovTg) {
-          const hovCardSp = this.renderer3d.projectTileToScreen(state, tg.x, tg.y, 1.5);
-          if (hovCardSp && hovCardSp.visible) continue;
-          hoveredTargetDamagePlatesCount += 1;
-        }
-        const fullLbl = tg.ewStatus === 'jam_risk'
-          ? t(lang, 'target.ew_jam_short', { dmg: tg.expectedDamage })
-          : tg.ewStatus === 'pierce'
-            ? t(lang, 'target.ew_pierce_short', { dmg: tg.expectedDamage })
-            : tg.isLethal
-              ? t(lang, 'target.in_sight_kill', { dmg: tg.expectedDamage })
-              : t(lang, 'target.in_sight_dmg', { dmg: tg.expectedDamage });
-        const compactLbl = tg.ewStatus === 'jam_risk'
-          ? `⚡-${tg.expectedDamage}`
-          : tg.ewStatus === 'pierce'
-            ? `◈-${tg.expectedDamage}`
-            : tg.isLethal
-              ? `✕-${tg.expectedDamage}`
-              : `◎-${tg.expectedDamage}`;
-        const lbl = isHovTg ? fullLbl : compactLbl;
-        const badgeFont = isHovTg
-          ? '800 10.5px system-ui, -apple-system, sans-serif'
-          : '800 10px system-ui, -apple-system, sans-serif';
-        ctx.font = badgeFont;
-        const tw = Math.ceil(ctx.measureText(lbl).width + (isHovTg ? 14 : 10));
-        const th = isHovTg ? 18 : 16;
-        const bgCol = tg.ewStatus === 'jam_risk'
-          ? 'rgba(110, 12, 20, 0.94)'
-          : tg.ewStatus === 'pierce'
-            ? 'rgba(6, 56, 30, 0.94)'
-            : tg.isLethal
-              ? 'rgba(127, 29, 29, 0.94)'
-              : 'rgba(64, 12, 22, 0.90)';
-        const bdCol = tg.ewStatus === 'jam_risk'
-          ? '#f87171'
-          : tg.ewStatus === 'pierce'
-            ? '#4ade80'
-            : tg.isLethal
-              ? '#fde047'
-              : `rgba(251, 113, 133, ${pulse.toFixed(2)})`;
-        targetAvailItems.push({
-          id: `target_avail_${tg.uid ?? `${tg.x}_${tg.y}`}`,
-          kind: 'target_avail',
-          priority: (isHovTg ? 108 : 97) + (tg.isLethal ? 3 : 0),
-          zOrder: 26,
-          canHide: !isHovTg,
-          x: clamp(Math.round(topSp.x - tw * 0.5), 8, Math.max(8, this.viewW - tw - 8)),
-          y: clamp(Math.round(topSp.y - th * 0.5), 52, Math.max(52, this.viewH - th - 44)),
-          w: tw,
-          h: th,
-          alpha: isHovTg ? 0.98 : 0.92,
-          text: lbl,
-          bg: bgCol,
-          border: bdCol,
-          fg: tg.ewStatus === 'pierce' ? '#bbf7d0' : '#fff1f2',
-          font: badgeFont,
-          stemTo: isHovTg && baseSp && baseSp.visible ? { x: baseSp.x, y: baseSp.y, col: tg.ewStatus === 'pierce' ? 'rgba(74, 222, 128, 0.85)' : `rgba(255, 68, 92, ${(0.85 * pulse).toFixed(2)})`, dashed: false } : null
-        });
-      }
       if (targetAvailItems.length > 1) {
         targetAvailItems.sort((a, b) => (a.y - b.y) || (a.x - b.x) || a.id.localeCompare(b.id));
         const minGap = 6;
@@ -7538,7 +7249,8 @@ export class Renderer {
       const harg = uiState.hoverAttackRangeGrid;
       const isSprintHover = Boolean(uiState.hoverSprintNoFire);
       const selCanFireForHover = Boolean(sel && !(sel.acted || sel.attacked));
-      if (selCanFireForHover && harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
+      // Clean battlefield: suppress floating "🎯 В ДОСЯГАЕМОСТИ" / "След. ход" move-preview banners above enemies
+      if (false && selCanFireForHover && harg && Array.isArray(harg.reachableEnemies) && harg.reachableEnemies.length > 0) {
         for (let i = 0; i < harg.reachableEnemies.length; i++) {
           const en = harg.reachableEnemies[i];
           const tTile = getTile(state, en.x, en.y);
@@ -8723,6 +8435,10 @@ export class Renderer {
       fpvRangeEdgesDrawn,
       visibleUnitBadgesCount: (markerStats.visibleAllies || 0) + (markerStats.visibleEnemies || 0),
       unitPlatesDrawn: placedPlates.filter((p) => p.plate?.kind === 'unit_plate').length,
+      maxUnitPlateW: placedPlates.reduce((mx, p) => (p.plate?.kind === 'unit_plate' ? Math.max(mx, p.rect?.w || 0) : mx), 0),
+      badPlateKinds: placedPlates
+        .map((p) => p.plate?.kind)
+        .filter((k) => k === 'target_avail' || k === 'move_fire_preview' || k === 'move_fire_next_turn' || k === 'nameplate_ally' || k === 'nameplate_enemy' || k === 'nameplate_selected'),
       hqBadges: markerStats.hqBadges || [],
       bottomLeftStamp: this._lastBottomLeftStamp || '',
       reserveFlankMarkerVisible,
@@ -12831,6 +12547,20 @@ export class Renderer {
       ctx.fillText(txt, W * 0.5, by + 10);
     }
     ctx.restore();
+  }
+
+  _isDebugOverlayEnabled() {
+    if (this._cachedDebugOverlayEnabled !== undefined) return this._cachedDebugOverlayEnabled;
+    let enabled = false;
+    try {
+      if (typeof window !== 'undefined' && window.location && typeof window.location.search === 'string') {
+        enabled = new URLSearchParams(window.location.search).get('debug') === '1';
+      }
+    } catch {
+      enabled = false;
+    }
+    this._cachedDebugOverlayEnabled = enabled;
+    return enabled;
   }
 
   _renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, isHd = false) {

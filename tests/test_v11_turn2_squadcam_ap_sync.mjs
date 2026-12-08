@@ -196,16 +196,17 @@ function checkDomApSync(snap, tag) {
   }
   const activeU = snap.units.find((x) => x.uid === snap.activeUnitId);
   if (activeU) {
+    const expectedCosts = { mg: 2, grenade: 2, rpg: 3 };
     for (const w of snap.weaponCards) {
-      // Real core combat attack AP cost is GAME_CONSTANTS.ATTACK_AP_COST = 2 (rifle/grenade/rpg vs enemy)
-      const canFireReal = !activeU.acted && (activeU.ap || 0) >= 2 - 1e-6;
+      const reqCost = expectedCosts[w.id] ?? 2;
+      const canFireReal = !activeU.acted && (activeU.ap || 0) >= reqCost - 1e-6;
       assert(
-        w.shownCost === 2,
-        `[${tag}] Weapon slot "${w.id}" shows "${w.apText}" instead of actual 2 ОД attack cost!`
+        w.shownCost === reqCost,
+        `[${tag}] Weapon slot "${w.id}" shows "${w.apText}" instead of actual ${reqCost} ОД attack cost!`
       );
       assert(
         w.isNoAp === !canFireReal,
-        `[${tag}] Weapon slot "${w.id}" isNoAp=${w.isNoAp} disagrees with real fire availability (ap=${activeU.ap}, acted=${activeU.acted}, need=2)`
+        `[${tag}] Weapon slot "${w.id}" isNoAp=${w.isNoAp} disagrees with real fire availability (ap=${activeU.ap}, acted=${activeU.acted}, need=${reqCost})`
       );
     }
   }

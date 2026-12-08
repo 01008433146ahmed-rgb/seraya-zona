@@ -2564,15 +2564,51 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
 }
 
 /**
+ * Single source of truth for real combat action AP cost per weapon slot (`mg`, `grenade`, `rpg`)
+ * for the active unit. Shared 1:1 across HUD badges, slot selection, attack/breach checks, and denial toasts.
+ */
+export function getWeaponActionApCost(state, unit, weaponMode = 'mg') {
+  const baseAttackAp = Math.max(1, Number(GAME_CONSTANTS.ATTACK_AP_COST) || 2);
+  const uDef = unit ? getUnitType(unit.typeId) : null;
+  const unitBaseAp = Math.max(baseAttackAp, Number(uDef?.attackApCost) || baseAttackAp);
+  const m = weaponMode === 'grenade' || weaponMode === 'rpg' ? weaponMode : 'mg';
+  if (unit && unit.typeId === 'ass') {
+    if (m === 'rpg') return Math.max(3, unitBaseAp + 1); // Heavy anti-armor / wall-breach rocket: 3 AP
+    if (m === 'grenade') return unitBaseAp; // Close-quarters frag grenade: 2 AP
+    return unitBaseAp; // Rifle burst: 2 AP
+  }
+  return unitBaseAp;
+}
+
+export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
+  const cost = getWeaponActionApCost(state, unit, weaponMode);
+  if (!unit || !unit.alive || unit.critWounded) {
+    return { ok: false, cost, reason: 'unavailable', left: 0 };
+  }
+  const ap = Math.max(0, Number(unit.ap) || 0);
+  const left = Math.max(0, Math.floor(ap + 1e-6));
+  if (unit.acted || unit.attacked) {
+    return { ok: false, cost, reason: 'already_acted', left };
+  }
+  if (ap < cost - 1e-6) {
+    return { ok: false, cost, reason: 'no_ap', left };
+  }
+  if (unit.ammo != null && unit.ammo <= 0) {
+    return { ok: false, cost, reason: 'no_ammo', left };
+  }
+  return { ok: true, cost, reason: null, left };
+}
+
+/**
  * Unified attack-denial reason with strict priority (shared by hover callouts AND click error toast):
  *   1. already_acted -> 2. no_ap -> 3. no_ammo -> 4. too_close -> 5. out_of_range -> 6. no_los -> 7. ew_blocked
  */
-export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
+export function getAttackDenialReason(state, attacker, tx, ty, preview = null, weaponMode = 'mg') {
   const aDef = attacker ? getUnitType(attacker.typeId) : null;
   const rangeInfo = attacker && state ? CombatSystem.getEffectiveAttackRange(state, attacker) : null;
   const minR = rangeInfo?.minRange ?? aDef?.minRange ?? 1;
   const maxR = rangeInfo?.maxRange ?? aDef?.range ?? 1;
-  const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+  const fireApCost = getWeaponActionApCost(state, attacker, weaponMode);
   const dist = attacker ? Math.abs((attacker.x || 0) - tx) + Math.abs((attacker.y || 0) - ty) : 0;
   const rk = String(preview?.reasonKey || '');
   const jammed = Boolean(preview?.jammed && aDef?.controlLink === 'radio');
