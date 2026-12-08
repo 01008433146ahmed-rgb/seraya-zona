@@ -1493,6 +1493,22 @@ export class TacticalCamera3D {
   }
 
   /**
+   * Stage 2: Apply transient FOV punch (10–15% optical zoom-in) & exact screen-pixel micro-shake (2–4 px)
+   * without touching eyePos, yaw, pitch, or distance (0 anchor drift, 0 yaw drift, 0 wall clipping, 0 GC!).
+   */
+  setShotImpulseOffsets(fovZoomFrac = 0, shakePxX = 0, shakePxY = 0) {
+    this._shotFovZoomFrac = clamp(Number(fovZoomFrac) || 0, 0, 0.22);
+    this._shotShakePxX = clamp(Number(shakePxX) || 0, -6.0, 6.0);
+    this._shotShakePxY = clamp(Number(shakePxY) || 0, -6.0, 6.0);
+  }
+
+  clearShotImpulseOffsets() {
+    this._shotFovZoomFrac = 0;
+    this._shotShakePxX = 0;
+    this._shotShakePxY = 0;
+  }
+
+  /**
    * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & Squad Over-the-Shoulder Cam
    * without touching the tactical camera's saved goal state! (Zero per-frame array allocations.)
    */
@@ -1501,8 +1517,20 @@ export class TacticalCamera3D {
     this.eyePos[0] = eye[0];
     this.eyePos[1] = eye[1];
     this.eyePos[2] = eye[2];
-    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective((fovDeg || 64) * DEG2RAD, aspect, near, far, this.projMat);
+    const vw = Math.max(1, viewportW);
+    const vh = Math.max(1, viewportH);
+    const aspect = Math.max(0.1, vw / vh);
+    const baseFov = fovDeg || 64;
+    const effFov = baseFov * (1 - (this._shotFovZoomFrac || 0));
+    this._baseFovDeg = baseFov;
+    this._effectiveFovDeg = effFov;
+    mat4Perspective(effFov * DEG2RAD, aspect, near, far, this.projMat);
+    const spx = this._shotShakePxX || 0;
+    const spy = this._shotShakePxY || 0;
+    if (spx !== 0 || spy !== 0) {
+      this.projMat[8] += (spx * 2) / vw;
+      this.projMat[9] += (spy * 2) / vh;
+    }
     mat4LookAt(this.eyePos, lookTarget, up || [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
@@ -1820,8 +1848,20 @@ export class TacticalCamera3D {
     const ez = this.targetZ + Math.cos(this.yaw) * cosP * this.distance + shZ;
     this.eyePos = [ex, ey, ez];
 
-    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective(this.fovDeg * DEG2RAD, aspect, this.near || 1.5, this.far || 450, this.projMat);
+    const vw = Math.max(1, viewportW || this._lastViewportW || 1280);
+    const vh = Math.max(1, viewportH || this._lastViewportH || 720);
+    const aspect = Math.max(0.1, vw / vh);
+    const baseFov = this.fovDeg || 42;
+    const effFov = baseFov * (1 - (this._shotFovZoomFrac || 0));
+    this._baseFovDeg = baseFov;
+    this._effectiveFovDeg = effFov;
+    mat4Perspective(effFov * DEG2RAD, aspect, this.near || 1.5, this.far || 450, this.projMat);
+    const spx = this._shotShakePxX || 0;
+    const spy = this._shotShakePxY || 0;
+    if (spx !== 0 || spy !== 0) {
+      this.projMat[8] += (spx * 2) / vw;
+      this.projMat[9] += (spy * 2) / vh;
+    }
     mat4LookAt(this.eyePos, [this.targetX + shX * 0.82, this.targetY + shY * 0.75, this.targetZ + shZ * 0.82], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);

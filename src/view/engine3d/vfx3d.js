@@ -158,6 +158,37 @@ export class VfxSystem3D {
     }));
     this._swayCableCount = 0;
     this._lastScorchQuads = 0;
+    // Stage 2: Pre-allocated zero-GC flat ground dust shockwave rings (0.35–0.50s) & 2–3 ballistic concrete chips
+    this._groundDustRings = Array.from({ length: 12 }, () => ({
+      active: false, x: 0, y: 0, z: 0, age: 0, life: 0.44, r0: 0.24, r1: 1.95, w0: 0.22, w1: 0.52, rot: 0
+    }));
+    this._groundDustRingCursor = 0;
+    this._activeDustRingsCount = 0;
+    this._totalDustRingsSpawned = 0;
+    this._concreteChips = Array.from({ length: 24 }, () => ({
+      active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, floorY: 0,
+      yaw: 0, pitch: 0, vyaw: 0, vpitch: 0,
+      radius: 0.10, sx: 1.2, sy: 0.72, sz: 0.9,
+      r: 0.54, g: 0.52, b: 0.48, age: 0, life: 1.35, bounces: 0, landed: false
+    }));
+    this._concreteChipCursor = 0;
+    this._activeConcreteChipsCount = 0;
+    this._totalConcreteChipsSpawned = 0;
+    this._landedConcreteChipsCount = 0;
+    this._airborneConcreteChipsCount = 0;
+    this._floatingConcreteChipsCount = 0;
+    this._stage2TelemetryOut = {
+      activeDustRings: 0,
+      totalDustRingsSpawned: 0,
+      activeConcreteChips: 0,
+      totalConcreteChipsSpawned: 0,
+      landedConcreteChips: 0,
+      airborneConcreteChips: 0,
+      floatingConcreteChips: 0,
+      scorchCount: 0,
+      scorchCap: 28,
+      lastScorchQuads: 0
+    };
     this._seed = 13371;
   }
 
@@ -193,6 +224,17 @@ export class VfxSystem3D {
     this._swayCableCount = 0;
     this._lastScorchQuads = 0;
     this._totalGroundScorchesRecorded = 0;
+    for (let i = 0; i < this._groundDustRings.length; i++) this._groundDustRings[i].active = false;
+    this._groundDustRingCursor = 0;
+    this._activeDustRingsCount = 0;
+    this._totalDustRingsSpawned = 0;
+    for (let i = 0; i < this._concreteChips.length; i++) this._concreteChips[i].active = false;
+    this._concreteChipCursor = 0;
+    this._activeConcreteChipsCount = 0;
+    this._totalConcreteChipsSpawned = 0;
+    this._landedConcreteChipsCount = 0;
+    this._airborneConcreteChipsCount = 0;
+    this._floatingConcreteChipsCount = 0;
   }
 
   dispose() {
@@ -371,8 +413,8 @@ export class VfxSystem3D {
       emberAccum: 0.45 + this._rnd() * 0.65
     });
     this._totalGroundScorchesRecorded = (this._totalGroundScorchesRecorded || 0) + 1;
-    // Ring cap <= 24 ground craters/scorches (24 ground + 12 facade + 12 casing clusters = 48 max persistent scars!)
-    if (this._scorchMarks.length > 24) {
+    // Ring cap <= 28 ground craters/scorches (persists across turns until match reset!)
+    if (this._scorchMarks.length > 28) {
       this._scorchMarks.shift();
     }
   }
@@ -423,6 +465,82 @@ export class VfxSystem3D {
       particleCount: this._particles.length,
       frameRibbonCount: this._frameRibbons.length
     };
+  }
+
+  /**
+   * Stage 2: Low flat expanding asphalt dust shockwave ring (0.35–0.50s, 0 GC, 0 new shaders, 0 smoke-cap cost).
+   */
+  spawnGroundDustRing(x, y, z, scale = 1.0) {
+    const s = Math.max(0.65, Math.min(1.8, Number(scale) || 1.0));
+    const slot = this._groundDustRings[this._groundDustRingCursor++ % this._groundDustRings.length];
+    slot.active = true;
+    slot.x = x;
+    slot.y = y + 0.058;
+    slot.z = z;
+    slot.age = 0;
+    slot.life = 0.44;
+    slot.r0 = 0.24 * s;
+    slot.r1 = 1.98 * s;
+    slot.w0 = 0.22 * s;
+    slot.w1 = 0.56 * s;
+    slot.rot = this._rnd() * Math.PI * 2;
+    this._totalDustRingsSpawned++;
+  }
+
+  /**
+   * Stage 2: 2–3 angular low-poly concrete debris chunks arcing ballistically and landing cleanly on asphalt
+   * (zero floating objects, 0 GC, 0 new shaders/samplers).
+   */
+  spawnConcreteDebrisChips(x, y, z, scale = 1.0, count = 3) {
+    const s = Math.max(0.65, Math.min(1.6, Number(scale) || 1.0));
+    const n = Math.max(2, Math.min(3, Math.round(count) || 3));
+    const baseAng = this._rnd() * Math.PI * 2;
+    for (let i = 0; i < n; i++) {
+      const slot = this._concreteChips[this._concreteChipCursor++ % this._concreteChips.length];
+      const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.65;
+      const spd = (1.55 + this._rnd() * 1.45) * s;
+      const rad = (0.088 + this._rnd() * 0.036) * Math.min(1.25, s);
+      const tone = 0.44 + this._rnd() * 0.16;
+      slot.active = true;
+      slot.x = x + Math.cos(ang) * 0.16 * s;
+      slot.y = y + 0.14;
+      slot.z = z + Math.sin(ang) * 0.16 * s;
+      slot.vx = Math.cos(ang) * spd;
+      slot.vy = (2.75 + this._rnd() * 1.35) * s;
+      slot.vz = Math.sin(ang) * spd;
+      slot.floorY = y + rad * 0.50;
+      slot.yaw = this._rnd() * 6.283;
+      slot.pitch = this._rnd() * 6.283;
+      slot.vyaw = (this._rnd() - 0.5) * 14.0;
+      slot.vpitch = (this._rnd() - 0.5) * 16.0;
+      slot.radius = rad;
+      slot.sx = 1.15 + this._rnd() * 0.35;
+      slot.sy = 0.62 + this._rnd() * 0.22;
+      slot.sz = 0.80 + this._rnd() * 0.30;
+      slot.r = tone * 1.04;
+      slot.g = tone * 1.00;
+      slot.b = tone * 0.94;
+      slot.age = 0;
+      slot.life = 1.25 + this._rnd() * 0.25;
+      slot.bounces = 0;
+      slot.landed = false;
+      this._totalConcreteChipsSpawned++;
+    }
+  }
+
+  getStage2ImpactTelemetry() {
+    const out = this._stage2TelemetryOut;
+    out.activeDustRings = this._activeDustRingsCount || 0;
+    out.totalDustRingsSpawned = this._totalDustRingsSpawned || 0;
+    out.activeConcreteChips = this._activeConcreteChipsCount || 0;
+    out.totalConcreteChipsSpawned = this._totalConcreteChipsSpawned || 0;
+    out.landedConcreteChips = this._landedConcreteChipsCount || 0;
+    out.airborneConcreteChips = this._airborneConcreteChipsCount || 0;
+    out.floatingConcreteChips = this._floatingConcreteChipsCount || 0;
+    out.scorchCount = this._scorchMarks.length;
+    out.scorchCap = 28;
+    out.lastScorchQuads = this._lastScorchQuads || 0;
+    return out;
   }
 
   /**
@@ -1509,6 +1627,9 @@ export class VfxSystem3D {
         yOffset: opts?.yOffset
       });
     }
+    // Stage 2: Flat expanding asphalt dust ring (0.44s) + 3 angular concrete debris chips with ballistic landing!
+    this.spawnGroundDustRing(x, y, z, s);
+    this.spawnConcreteDebrisChips(x, y, z, s, 3);
 
     // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
     this._pushParticle({
@@ -3136,6 +3257,115 @@ export class VfxSystem3D {
       }
     }
     this._lastScorchQuads = alphaRef.val - scorchQuadStart;
+
+    // 1a-bis. Stage 2: Flat expanding asphalt dust shockwave rings (0.35–0.50s, batched in _alphaData, 0 GC!)
+    let activeDustRings = 0;
+    const dustRings = this._groundDustRings;
+    for (let ri = 0; ri < dustRings.length; ri++) {
+      const dr = dustRings[ri];
+      if (!dr.active) continue;
+      dr.age += dtSec;
+      if (dr.age >= dr.life) {
+        dr.active = false;
+        continue;
+      }
+      activeDustRings++;
+      const t = dr.age / Math.max(0.05, dr.life);
+      const easeOut = 1 - Math.pow(1 - t, 2.4);
+      const outerR = dr.r0 + (dr.r1 - dr.r0) * easeOut;
+      const bandW = dr.w0 + (dr.w1 - dr.w0) * easeOut;
+      const innerR = Math.max(0.06, outerR - bandW);
+      const alpha = (1 - t) * (1 - t * 0.35) * 0.80;
+      const cr = 0.76 + (0.44 - 0.76) * t;
+      const cg = 0.72 + (0.42 - 0.72) * t;
+      const cb = 0.65 + (0.38 - 0.65) * t;
+      const segs = 10;
+      const ry = dr.y;
+      for (let si = 0; si < segs; si++) {
+        const a0 = dr.rot + (si / segs) * Math.PI * 2;
+        const a1 = dr.rot + ((si + 1) / segs) * Math.PI * 2;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        this._writeQuadFlat(
+          this._alphaData, alphaRef,
+          dr.x + c0 * innerR, ry, dr.z + s0 * innerR,
+          dr.x + c0 * outerR, ry, dr.z + s0 * outerR,
+          dr.x + c1 * outerR, ry, dr.z + s1 * outerR,
+          dr.x + c1 * innerR, ry, dr.z + s1 * innerR,
+          QUAD_UV[0], cr, cg, cb, alpha
+        );
+      }
+    }
+    this._activeDustRingsCount = activeDustRings;
+
+    // 1a-ter. Stage 2: Ballistic angular concrete debris chips (2–3 per blast, strictly grounded on landing, 0 GC!)
+    let activeChips = 0;
+    let landedChips = 0;
+    let airborneChips = 0;
+    let floatingChips = 0;
+    const chips = this._concreteChips;
+    for (let ci = 0; ci < chips.length; ci++) {
+      const ch = chips[ci];
+      if (!ch.active) continue;
+      ch.age += dtSec;
+      if (ch.age >= ch.life) {
+        ch.active = false;
+        continue;
+      }
+      if (!ch.landed) {
+        ch.vy -= 11.8 * dtSec;
+        const dragMul = Math.max(0.4, 1 - 0.55 * dtSec);
+        ch.vx *= dragMul;
+        ch.vz *= dragMul;
+        ch.x += ch.vx * dtSec;
+        ch.y += ch.vy * dtSec;
+        ch.z += ch.vz * dtSec;
+        ch.yaw += ch.vyaw * dtSec;
+        ch.pitch += ch.vpitch * dtSec;
+        if (ch.y <= ch.floorY) {
+          ch.y = ch.floorY;
+          if (ch.bounces < 1 && Math.abs(ch.vy) > 1.2) {
+            ch.vy = Math.abs(ch.vy) * 0.22;
+            ch.vx *= 0.42;
+            ch.vz *= 0.42;
+            ch.vyaw *= 0.35;
+            ch.vpitch *= 0.35;
+            ch.bounces++;
+          } else {
+            ch.vx = 0;
+            ch.vy = 0;
+            ch.vz = 0;
+            ch.vyaw = 0;
+            ch.vpitch = 0;
+            ch.landed = true;
+          }
+        }
+      } else {
+        ch.y = ch.floorY;
+      }
+      activeChips++;
+      if (ch.landed) {
+        landedChips++;
+        if (ch.y > ch.floorY + 0.02) floatingChips++;
+      } else {
+        airborneChips++;
+      }
+      const fade = ch.age > ch.life * 0.72
+        ? Math.max(0, 1 - (ch.age - ch.life * 0.72) / (ch.life * 0.28))
+        : 1.0;
+      this._writeFacetedOctahedron(
+        this._alphaData, alphaRef,
+        ch.x, ch.y, ch.z,
+        ch.radius, ch.yaw, ch.pitch,
+        ch.sx, ch.sy, ch.sz,
+        ch.r, ch.g, ch.b,
+        0.95 * fade
+      );
+    }
+    this._activeConcreteChipsCount = activeChips;
+    this._landedConcreteChipsCount = landedChips;
+    this._airborneConcreteChipsCount = airborneChips;
+    this._floatingConcreteChipsCount = floatingChips;
 
     // 1b. Step 2/8: Live Pooled Armored Vehicle Track & Heavy Tire Decals (96-slot ring, distance-culled, batched in _alphaData, 0 GC!)
     let activeTracks = 0;

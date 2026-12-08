@@ -7314,9 +7314,8 @@ export class Renderer {
           : owList.map((w) => ({ ...w, isOverwatch: true, isHeavy: w.typeId === 'tnk' || w.typeId === 'atg' }));
 
         if (drawList.length > 0) {
-          // Clean Threat Telemetry: crisp red ground rings under each threatening enemy + compact "⚠ ×N" badge on hovered tile.
-          // ZERO converging arrows or Bezier lines crossing the map!
-          ctx.save();
+          // Stage 2: Threatening fire sectors are drawn as depth-tested 3D flat red ground wedges in renderer3d.js!
+          // ZERO 2D screen-space red ovals over building walls/roofs; keep only compact "⚠ ×N" badge on hovered tile.
           const seenRing = this._scratchThreatRing;
           seenRing.clear();
           for (let wi = 0; wi < drawList.length; wi++) {
@@ -7325,20 +7324,7 @@ export class Renderer {
             if (seenRing.has(rk)) continue;
             seenRing.add(rk);
             if (w.isOverwatch) owRaysDrawn++;
-            const wFoot = this.renderer3d.projectTileToScreen(state, w.x, w.y, 0.06);
-            if (!wFoot || !wFoot.visible) continue;
-            const ringPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.0 + wi * 0.7);
-            const rX = 21 + ringPulse * 3.0;
-            const rY = 10.5 + ringPulse * 1.5;
-            ctx.strokeStyle = w.isOverwatch
-              ? `rgba(255, 56, 68, ${(0.78 + 0.18 * ringPulse).toFixed(2)})`
-              : `rgba(248, 113, 113, ${(0.72 + 0.20 * ringPulse).toFixed(2)})`;
-            ctx.lineWidth = 2.1;
-            ctx.beginPath();
-            ctx.ellipse(wFoot.x, wFoot.y, rX, rY, 0, 0, Math.PI * 2);
-            ctx.stroke();
           }
-          ctx.restore();
 
           const hasOw = owRaysDrawn > 0 || owList.length > 0;
           const hasHeavy = drawList.some((w) => w.isHeavy);
