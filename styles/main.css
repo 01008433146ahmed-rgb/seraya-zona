@@ -14309,7 +14309,9 @@ button, select {
 #game-screen.hud-6a #tile-telemetry,
 #game-screen.hud-6a #hq-radio-dispatch,
 #game-screen.hud-6a #guide-banner,
-#game-screen.hud-6a #phase-announce {
+#game-screen.hud-6a #phase-announce,
+#game-screen.hud-6a #click-feedback-toast,
+#game-screen.hud-6a #squad-edge-threats {
   display: none !important;
 }
 

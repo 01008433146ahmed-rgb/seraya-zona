@@ -556,8 +556,15 @@ export class UIManager {
    */
   showClickFeedback(screenX, screenY, title, advice = '', tone = 'warn') {
     const toast = this._el('click-feedback-toast');
+    if (!toast) return;
+    // Suppress legacy bulky top text banner ("Отряд уже выполнил задачу в этом ходе" / EN) & HUD-6A top clutter!
+    const gs = this._el('game-screen');
+    if (gs?.classList.contains('hud-6a') || /выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(String(title || ''))) {
+      toast.classList.add('hidden');
+      return;
+    }
     const wrap = this._el('cv-wrap');
-    if (!toast || !wrap) return;
+    if (!wrap) return;
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
     // Single-banner coordinator: dismiss competing toasts/radio banners so banners NEVER stack!
     this.dismissCompetingBanners('click-feedback-toast');
@@ -5915,44 +5922,13 @@ export class UIManager {
    * (left / right / rear). Pure CSS + inline SVG, pointer-events: none, zero HUD overlaps & zero hot-loop DOM churn.
    */
   syncSquadEdgeThreats(threats, active = false) {
-    const on = Boolean(active && threats && threats.active);
-    const lOn = Boolean(on && (threats.left || 0) > 0.01);
-    const rOn = Boolean(on && (threats.right || 0) > 0.01);
-    const bOn = Boolean(on && (threats.bottom || 0) > 0.01);
-    const mask = (on ? 8 : 0) | (lOn ? 1 : 0) | (rOn ? 2 : 0) | (bOn ? 4 : 0);
-    if (mask === this._lastEdgeThreatMask && (mask === 0 || this._edgeThreatRootEl)) {
-      return;
+    // Side/bottom red screen-edge threat bars removed in clean Defilade HUD (#hud6a-tc is the single force counter!)
+    const root = this._edgeThreatRootEl || (typeof document !== 'undefined' ? document.getElementById('squad-edge-threats') : null);
+    if (root) {
+      root.classList.remove('is-active');
+      root.style.display = 'none';
     }
-    this._lastEdgeThreatMask = mask;
-    let root = this._edgeThreatRootEl || document.getElementById('squad-edge-threats');
-    if (!root) {
-      if (!on) return;
-      const host = document.getElementById('cv-wrap');
-      if (!host) return;
-      root = document.createElement('div');
-      root.id = 'squad-edge-threats';
-      root.className = 'squad-edge-threats';
-      root.setAttribute('aria-hidden', 'true');
-      root.innerHTML =
-        '<div id="squad-edge-threat-left" class="squad-edge-threat is-left" data-edge="left">' +
-          '<svg viewBox="0 0 12 24" width="10" height="20" aria-hidden="true"><path d="M9.5 3.5L2.5 12l7 8.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-        '</div>' +
-        '<div id="squad-edge-threat-right" class="squad-edge-threat is-right" data-edge="right">' +
-          '<svg viewBox="0 0 10 24" width="8" height="18" aria-hidden="true"><path d="M2 4l6 8-6 8" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-        '</div>' +
-        '<div id="squad-edge-threat-bottom" class="squad-edge-threat is-bottom" data-edge="bottom">' +
-          '<svg viewBox="0 0 24 12" width="20" height="10" aria-hidden="true"><path d="M3.5 2.5L12 9.5l8.5-7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' +
-        '</div>';
-      host.appendChild(root);
-      this._edgeThreatRootEl = root;
-      this._edgeThreatLeftEl = root.querySelector('#squad-edge-threat-left');
-      this._edgeThreatRightEl = root.querySelector('#squad-edge-threat-right');
-      this._edgeThreatBottomEl = root.querySelector('#squad-edge-threat-bottom');
-    }
-    root.classList.toggle('is-active', on);
-    this._edgeThreatLeftEl?.classList.toggle('is-active', lOn);
-    this._edgeThreatRightEl?.classList.toggle('is-active', rOn);
-    this._edgeThreatBottomEl?.classList.toggle('is-active', bOn);
+    this._lastEdgeThreatMask = 0;
   }
 
   /**
