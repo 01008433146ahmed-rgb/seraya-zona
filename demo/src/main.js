@@ -14942,6 +14942,13 @@ export class GameLoop {
             this._tickCinemaDemo();
           }
           this.renderer.render(this.state, this.uiState);
+          if (this.ui) {
+            this.ui._lastRenderer3d = this.renderer?.renderer3d || null;
+            if (nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
+              this._lastMinimapSyncMs = nowTs;
+              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d);
+            }
+          }
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
           this.ui?.syncPoiBeamIcons?.(
             this.renderer?.renderer3d?._poiMarkerScreenPool,
