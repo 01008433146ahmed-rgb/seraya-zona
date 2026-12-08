@@ -137,7 +137,8 @@ async function runViewportAudit(width, height) {
       loop.uiState.squadCamActive = true;
       loop.ui.updateHud(s, loop.uiState);
     }, uid);
-    await page.waitForTimeout(260);
+    // Wait past the 410ms Overview -> SquadCam entry dive before measuring Q/E orbit
+    await page.waitForTimeout(480);
 
     let prevY = null;
     let minY = Infinity;
@@ -160,14 +161,14 @@ async function runViewportAudit(width, height) {
       await page.waitForTimeout(160);
       await page.keyboard.up(keySeq[si]);
 
-      // Sample 4 animation frames right after each Q/E press to catch any vertical jump or off-screen drift
+      // Sample 6 consecutive animation frames right after each Q/E press to measure true per-frame dy
       const stepSamples = await page.evaluate(async (targetUid) => {
         const loop = window.__gzLoop;
         const s = loop.state;
         const r3d = loop.renderer.renderer3d;
         const u = s.units.find((x) => x.uid === targetUid);
         const out = [];
-        for (let f = 0; f < 4; f++) {
+        for (let f = 0; f < 6; f++) {
           await new Promise((res) => requestAnimationFrame(res));
           const eye = r3d.camera?.eyePos || [0, 0, 0];
           const look = r3d.camera?.target || [0, 0, 0];
@@ -191,6 +192,7 @@ async function runViewportAudit(width, height) {
         return out;
       }, uid);
 
+      prevY = null;
       for (const sm of stepSamples) {
         if (sm.y < minY) minY = sm.y;
         if (sm.y > maxY) maxY = sm.y;
@@ -206,7 +208,7 @@ async function runViewportAudit(width, height) {
         if (sm.nx > maxPxX) maxPxX = sm.nx;
         if (sm.ny < minPxY) minPxY = sm.ny;
         if (sm.ny > maxPxY) maxPxY = sm.ny;
-        if (!sm.vis || sm.nx < 0.22 || sm.nx > 0.78 || sm.ny < 0.20 || sm.ny > 0.84) {
+        if (!sm.vis || sm.nx < 0.22 || sm.nx > 0.78 || sm.ny < 0.20 || sm.ny > 0.92) {
           outOfCenterFrames++;
         }
         if (sm.blocked) blockedAfterFrames++;

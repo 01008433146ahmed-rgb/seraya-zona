@@ -2985,16 +2985,7 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const iff = isPlayer ? [0.16, 0.64, 0.72] : [0.76, 0.22, 0.24];
   const netCol = [0.17, 0.22, 0.14];
   const bagCol = [0.31, 0.30, 0.24];
-  // Subtle low-profile rooftop parapet pad with muted faction rim (zero neon glare!)
-  if (!isRuins) {
-    const padCol = [0.11, 0.12, 0.13];
-    mb.addBox(0.0, 0.010, 0.0, 0.84, 0.018, 0.74, padCol, { topCol: padCol, spec: 0.05 });
-    mb.addBox(0.0, 0.016, -0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
-    mb.addBox(0.0, 0.016,  0.38, 0.86, 0.014, 0.024, iff, { spec: 0.32, heat: 0.36 });
-    mb.addBox(-0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
-    mb.addBox( 0.42, 0.016, 0.0, 0.024, 0.014, 0.72, iff, { spec: 0.32, heat: 0.36 });
-  }
-  // Low compact sandbag L-parapet (matches window scale — ZERO oversized beige cubes!)
+  // Natural low-profile sandbag L-parapet only (zero glowing neon rooftop rectangle pads/rims!)
   mb.addSandbagRow(-0.24, 0.0, 0.26, 0.24, 0.26, 5, 2, bagCol, 0.024);
   mb.addSandbagRow(-0.22, 0.0, -0.14, -0.22, 0.18, 3, 2, bagCol, 0.021);
   const canopyH = isRuins ? 0.14 : 0.15;
@@ -3004,9 +2995,6 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   // Naturally sagging two-plane dark-olive camouflage net over firing slit
   mb.addBox(-0.08, canopyH, 0.0, 0.21, 0.018, 0.26, netCol, { rotZ: -0.09, spec: 0.06, heat: 0.10 });
   mb.addBox( 0.08, canopyH, 0.0, 0.21, 0.018, 0.26, shadeCol(netCol, 0.92), { rotZ: 0.09, spec: 0.06, heat: 0.10 });
-  // Compact mast & muted faction pennant tucked inside footprint
-  mb.addCylinder(0.14, 0.22, -0.10, 0.009, 0.011, 0.44, 'y', 5, [0.42, 0.44, 0.46]);
-  mb.addBox(0.05, 0.38, -0.10, 0.18, 0.10, 0.016, iff, { spec: 0.28, heat: 0.42 });
   return mb.build();
 }
 
