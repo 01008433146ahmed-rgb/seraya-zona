@@ -166,6 +166,7 @@
         </div>
 
         <div class="modal-actions" style="justify-content: center;">
+          <button class="btn" id="set-return-menu-btn" type="button"></button>
           <button class="btn btn-primary" id="set-close-btn" type="button"></button>
         </div>
       </div>
@@ -359,8 +360,8 @@
       <div id="army-role-tooltip" class="hidden" role="tooltip"></div>
     </section>
 
-    <!-- ═══ SCREEN 4: ACTIVE BATTLE HUD ═══ -->
-    <section id="game-screen" class="hidden">
+    <!-- ═══ SCREEN 4: ACTIVE BATTLE HUD (6A-FINAL MINIMALIST) ═══ -->
+    <section id="game-screen" class="hidden hud-6a">
       <header id="cmd-bar">
         <span class="cmd-brand" id="hud-brand"></span>
         <span class="tag tag-amber" id="hud-turn"></span>
@@ -654,6 +655,124 @@
             </div>
             <canvas id="impact-cutaway-canvas" width="490" height="204"></canvas>
           </div>
+          <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
+            <!-- Top-Left: Compact Turn & Targets Counter in 1px Amber Corner Brackets -->
+            <div id="hud6a-tl" class="hud6a-tl" role="status" aria-live="polite">
+              <span class="hud6a-brk hud6a-brk-tl" aria-hidden="true"></span>
+              <span class="hud6a-brk hud6a-brk-tr" aria-hidden="true"></span>
+              <span class="hud6a-brk hud6a-brk-bl" aria-hidden="true"></span>
+              <span class="hud6a-brk hud6a-brk-br" aria-hidden="true"></span>
+              <span id="hud6a-turn-txt" class="hud6a-turn-txt">01 ХОД</span>
+              <span class="hud6a-sep" aria-hidden="true">|</span>
+              <span id="hud6a-targets-txt" class="hud6a-targets-txt">ЦЕЛЕЙ: 0</span>
+            </div>
+
+            <!-- Top-Right: 3 Small Square 1px Monochrome Icon Buttons (Camera, Sound, Menu) -->
+            <div id="hud6a-tr" class="hud6a-tr" role="toolbar" aria-label="Quick Controls">
+              <button id="hud6a-btn-cam" class="hud6a-ico-btn" type="button" aria-pressed="false">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <rect x="2.5" y="5.5" width="10.5" height="9" />
+                  <path d="M13 8.5 L17.5 6 V14 L13 11.5" />
+                </svg>
+              </button>
+              <button id="hud6a-btn-sound" class="hud6a-ico-btn" type="button" aria-pressed="false">
+                <svg class="hud6a-ico-snd-on" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M3 7.5 H6.5 L11 4 V16 L6.5 12.5 H3 Z" />
+                  <path d="M14 7.5 C15.4 8.7 15.4 11.3 14 12.5" />
+                  <path d="M16.2 5.5 C18.4 7.8 18.4 12.2 16.2 14.5" />
+                </svg>
+                <svg class="hud6a-ico-snd-off hidden" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M3 7.5 H6.5 L11 4 V16 L6.5 12.5 H3 Z" />
+                  <line x1="13.5" y1="7.5" x2="17.5" y2="12.5" />
+                  <line x1="17.5" y1="7.5" x2="13.5" y2="12.5" />
+                </svg>
+              </button>
+              <button id="hud6a-btn-menu" class="hud6a-ico-btn" type="button">
+                <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" aria-hidden="true">
+                  <line x1="3.5" y1="5.5" x2="16.5" y2="5.5" />
+                  <line x1="3.5" y1="10" x2="16.5" y2="10" />
+                  <line x1="3.5" y1="14.5" x2="16.5" y2="14.5" />
+                </svg>
+              </button>
+            </div>
+
+            <!-- Bottom-Left: 3 Thin Corner-Tucked Clickable Squad Cards (Always Clickable Even at 0 AP) -->
+            <nav id="hud6a-bl" class="hud6a-bl" aria-label="Squads"></nav>
+
+            <!-- Bottom-Center: Frameless Tactics (Q Defend, B Sandbags) Left of 3 1px Weapon Cards -->
+            <div id="hud6a-bc" class="hud6a-bc" role="toolbar" aria-label="Tactics and Weapons">
+              <div id="hud6a-tactics" class="hud6a-tactics">
+                <button id="hud6a-tact-defend" class="hud6a-tact-item" type="button" aria-pressed="false">
+                  <span class="hud6a-key-mini">Q</span>
+                  <span id="hud6a-tact-defend-lbl" class="hud6a-tact-lbl">Оборона</span>
+                </button>
+                <button id="hud6a-tact-sandbag" class="hud6a-tact-item" type="button" aria-pressed="false">
+                  <span class="hud6a-key-mini">B</span>
+                  <span id="hud6a-tact-sandbag-lbl" class="hud6a-tact-lbl">Мешки</span>
+                </button>
+              </div>
+              <div id="hud6a-weapons" class="hud6a-weapons" role="radiogroup" aria-label="Weapons">
+                <button id="hud6a-w-mg" class="hud6a-wcard is-active" data-weapon="mg" data-slot="1" type="button" aria-pressed="true">
+                  <div class="hud6a-wcard-top">
+                    <span class="hud6a-wkey">1</span>
+                    <span id="hud6a-w-mg-ap" class="hud6a-wap">1 ОД</span>
+                  </div>
+                  <svg class="hud6a-wsvg" viewBox="0 0 46 16" width="42" height="15" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                    <path d="M3 9 H11 L13 6.5 H29 L31 7.5 H42" />
+                    <path d="M3 9 L2 13 H7 L10 9" />
+                    <path d="M16 9 L15 13.5 H18.5 L19.5 9" />
+                    <path d="M23 9 L25 14 H27.5 L26 9" />
+                    <line x1="17" y1="6.5" x2="17" y2="4.5" />
+                    <line x1="21" y1="6.5" x2="21" y2="4.5" />
+                    <line x1="36" y1="7.5" x2="36" y2="5.2" />
+                  </svg>
+                  <div class="hud6a-wcard-bot">
+                    <span id="hud6a-w-mg-lbl" class="hud6a-wlbl">Автомат</span>
+                    <span id="hud6a-w-mg-ammo" class="hud6a-wammo">6/6</span>
+                  </div>
+                </button>
+                <button id="hud6a-w-grenade" class="hud6a-wcard" data-weapon="grenade" data-slot="2" type="button" aria-pressed="false">
+                  <div class="hud6a-wcard-top">
+                    <span class="hud6a-wkey">2</span>
+                    <span id="hud6a-w-grenade-ap" class="hud6a-wap">1 ОД</span>
+                  </div>
+                  <svg class="hud6a-wsvg" viewBox="0 0 24 16" width="24" height="15" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                    <rect x="8" y="5.5" width="7" height="8.5" rx="2.5" />
+                    <path d="M10 5.5 V3 H13 V5.5" />
+                    <path d="M13 3.5 H16.5 L17.5 6.5" />
+                    <circle cx="8" cy="3.5" r="1.4" />
+                    <line x1="8.5" y1="9.5" x2="14.5" y2="9.5" />
+                  </svg>
+                  <div class="hud6a-wcard-bot">
+                    <span id="hud6a-w-grenade-lbl" class="hud6a-wlbl">Граната</span>
+                    <span id="hud6a-w-grenade-ammo" class="hud6a-wammo">6/6</span>
+                  </div>
+                </button>
+                <button id="hud6a-w-rpg" class="hud6a-wcard" data-weapon="rpg" data-slot="3" type="button" aria-pressed="false">
+                  <div class="hud6a-wcard-top">
+                    <span class="hud6a-wkey">3</span>
+                    <span id="hud6a-w-rpg-ap" class="hud6a-wap">1 ОД</span>
+                  </div>
+                  <svg class="hud6a-wsvg" viewBox="0 0 46 16" width="42" height="15" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                    <path d="M3 6.2 L7 7.5 H31 L36 5.2 L43 8 L36 10.8 L31 8.5 H7 L3 9.8 Z" />
+                    <line x1="16" y1="8.5" x2="15" y2="13" />
+                    <line x1="23" y1="8.5" x2="22" y2="12.5" />
+                    <rect x="19" y="4.5" width="4" height="3" />
+                  </svg>
+                  <div class="hud6a-wcard-bot">
+                    <span id="hud6a-w-rpg-lbl" class="hud6a-wlbl">РПГ</span>
+                    <span id="hud6a-w-rpg-ammo" class="hud6a-wammo">6/6</span>
+                  </div>
+                </button>
+              </div>
+            </div>
+
+            <!-- Bottom-Right: Single Muted Brick-Red End Turn Button with Crisp 1px White Border -->
+            <div id="hud6a-br" class="hud6a-br">
+              <button id="hud6a-end-turn" class="hud6a-end-turn" type="button">КОНЕЦ ХОДА</button>
+            </div>
+          </div>
+
           <div id="center-ability-bar" class="center-ability-bar hidden" role="toolbar" aria-label="Squad Abilities"></div>
           <div id="initiative-strip" class="initiative-strip hidden" role="navigation" aria-label="5-Tact Conveyor"></div>
           <div id="hint-bar">

@@ -1213,6 +1213,7 @@ export class UIManager {
     setTxt('set-tactical-label', t(lang, 'settings.tactical_label'));
     setTxt('set-lang-label', t(lang, 'settings.lang_label'));
     setTxt('set-close-btn', t(lang, 'settings.close'));
+    setTxt('set-return-menu-btn', t(lang, 'hud6a.return_menu'));
     setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute' : 'hud.unmute'));
     for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2]]) {
       this._el(id)?.classList.toggle('active', Math.abs(animSpeed - spd) < 0.05);
@@ -3437,13 +3438,14 @@ export class UIManager {
     // HQ Support Strip
     this._renderHqStrip(state, uiState);
 
-    // Active Mode Banner
+    // Active Mode Banner (defensive guard: never expose raw dotted i18n keys like hud.mode_flare)
     const modeBanner = this._el('mode-banner');
     if (state.activeActionMode && state.activeActionMode !== 'normal') {
       modeBanner.classList.remove('hidden');
       const modeKey = `hud.mode_${state.activeActionMode}`;
       const modeTxt = t(lang, modeKey);
-      this._el('mode-banner-text').textContent = (modeTxt && modeTxt !== modeKey) ? modeTxt : t(lang, 'hud.mode_normal');
+      const isRawKey = !modeTxt || modeTxt === modeKey || /^[a-z0-9_]+\.[a-z0-9_]+$/i.test(modeTxt);
+      this._el('mode-banner-text').textContent = isRawKey ? t(lang, 'hud.mode_normal') : modeTxt;
       this._el('btn-cancel-mode').textContent = t(lang, 'action.cancel_mode');
     } else {
       modeBanner.classList.add('hidden');
@@ -3483,6 +3485,203 @@ export class UIManager {
 
     // Turn-1 Non-Blocking Interactive Onboarding Card (4 steps — after rosters/HQ render so highlights stick)
     this._renderOnboarding(state, uiState);
+
+    // Minimalist 6A-Final Combat HUD (/demo/)
+    this._updateHud6a(state, uiState);
+  }
+
+  /**
+   * Minimalist 6A-Final Combat HUD updater (1px technical line-art, RU/EN 100%, zero raw keys).
+   */
+  _updateHud6a(state, uiState = {}) {
+    const root = this._el('hud-6a');
+    if (!root || !state) return;
+    const lang = state.lang || this.lang || 'ru';
+    const apShort = t(lang, 'hud6a.ap_short');
+
+    // 1. Top-Left: "02 ХОД | ЦЕЛЕЙ: 7" / "02 TURN | TARGETS: 7"
+    const turnStr = String(Math.max(1, state.turn || 1)).padStart(2, '0');
+    let aliveEnemies = 0;
+    const allUnits = state.units || [];
+    for (let i = 0; i < allUnits.length; i++) {
+      const eu = allUnits[i];
+      if (eu && eu.alive && eu.team === 'enemy') aliveEnemies++;
+    }
+    const turnEl = this._el('hud6a-turn-txt');
+    const targetsEl = this._el('hud6a-targets-txt');
+    if (turnEl) turnEl.textContent = t(lang, 'hud6a.turn_fmt', { turn: turnStr });
+    if (targetsEl) targetsEl.textContent = t(lang, 'hud6a.targets_fmt', { count: aliveEnemies });
+
+    // 2. Top-Right: 3 monochrome 1px buttons (Camera, Sound, Menu)
+    const camBtn = this._el('hud6a-btn-cam');
+    if (camBtn) {
+      const sqOn = Boolean(uiState?.squadCamActive);
+      camBtn.classList.toggle('is-active', sqOn);
+      camBtn.setAttribute('aria-pressed', sqOn ? 'true' : 'false');
+      const camTip = t(lang, 'hud6a.cam_tip');
+      camBtn.setAttribute('title', camTip);
+      camBtn.setAttribute('aria-label', camTip);
+    }
+    this._syncHud6aSoundBtn(lang);
+    const menuBtn = this._el('hud6a-btn-menu');
+    if (menuBtn) {
+      const mTip = t(lang, 'hud6a.menu_tip');
+      menuBtn.setAttribute('title', mTip);
+      menuBtn.setAttribute('aria-label', mTip);
+    }
+
+    // Resolve active player unit (keep selected even when 0 AP)
+    let sel = getSelectedUnit(state);
+    if (!sel || !sel.alive || sel.team !== 'player') {
+      sel = allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) || null;
+    }
+
+    // 3. Bottom-Left: strictly 3 thin corner-tucked clickable squad cards (ALWAYS clickable even at 0 AP!)
+    const blWrap = this._el('hud6a-bl');
+    if (blWrap) {
+      const mobileSquads = [];
+      for (let i = 0; i < allUnits.length; i++) {
+        const pu = allUnits[i];
+        if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        const pDef = getUnitType(pu.typeId);
+        if (pDef?.staticObj) continue;
+        mobileSquads.push({ u: pu, def: pDef, idx1: mobileSquads.length + 1 });
+      }
+      let shown = mobileSquads.slice(0, 3);
+      if (sel && mobileSquads.length > 3 && !shown.some((item) => item.u.uid === sel.uid)) {
+        const selEntry = mobileSquads.find((item) => item.u.uid === sel.uid);
+        if (selEntry) shown = [mobileSquads[0], mobileSquads[1], selEntry];
+      }
+      const selUid = sel ? sel.uid : -1;
+      const blSig = `${lang}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
+        const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
+        const cHp = Math.max(0, Math.round(u.hp ?? 0));
+        const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
+        const cAp = Math.max(0, Math.round(u.ap || 0));
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}`;
+      }).join(',');
+      if (blSig !== this._lastHud6aBlSig) {
+        this._lastHud6aBlSig = blSig;
+        blWrap.innerHTML = '';
+        for (let i = 0; i < shown.length; i++) {
+          const { u, def, idx1 } = shown[i];
+          const isSel = u.uid === selUid;
+          const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
+          const cHp = Math.max(0, Math.round(u.hp ?? 0));
+          const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
+          const hpCls = hpPct <= 30 ? ' is-low' : hpPct <= 60 ? ' is-mid' : '';
+          const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
+          const cAp = Math.max(0, Math.round(u.ap || 0));
+          const isZeroAp = cAp <= 0;
+          const nameKey = u.typeId === 'ass'
+            ? 'hud6a.squad_assault'
+            : u.typeId === 'inf'
+              ? 'hud6a.squad_inf'
+              : 'hud6a.squad_unit';
+          const squadName = t(lang, nameKey, { n: idx1 });
+          const roleSvg = u.typeId === 'ass'
+            ? '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M7 1.5 L12 3.5 V7.2 C12 10 9.8 11.8 7 12.8 C4.2 11.8 2 10 2 7.2 V3.5 Z"/></svg>'
+            : (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
+              ? '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2" y="7" width="10" height="4"/><path d="M4.5 7 V4.5 H9.5 V7"/><line x1="9.5" y1="5.7" x2="13" y2="5.7"/></svg>'
+              : '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2.5 9.5 L7 4 L11.5 9.5"/><path d="M4.5 11.5 L7 8.5 L9.5 11.5"/></svg>';
+
+          const card = document.createElement('button');
+          card.type = 'button';
+          card.id = `hud6a-squad-${i + 1}`;
+          card.className = `hud6a-squad-card${isSel ? ' is-selected' : ''}${isZeroAp ? ' is-zero-ap' : ''}`;
+          card.dataset.uid = String(u.uid);
+          card.dataset.ap = String(cAp);
+          card.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+          card.setAttribute('title', `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
+          card.innerHTML =
+            `<div class="hud6a-sq-row">` +
+              `<span class="hud6a-sq-left">${roleSvg}<span class="hud6a-sq-name">${squadName}</span></span>` +
+              `<span class="hud6a-sq-ap">${cAp} / ${mAp} ${apShort}</span>` +
+            `</div>` +
+            `<div class="hud6a-sq-hp-track"><div class="hud6a-sq-hp-fill${hpCls}" style="width:${hpPct}%"></div></div>`;
+          blWrap.appendChild(card);
+        }
+      }
+    }
+
+    // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: Q Defend & B Sandbags
+    const defBtn = this._el('hud6a-tact-defend');
+    const defLbl = this._el('hud6a-tact-defend-lbl');
+    if (defBtn && defLbl) {
+      const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
+      defLbl.textContent = t(lang, 'hud6a.defend');
+      defBtn.classList.toggle('is-active', isDefOn);
+      defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
+      const dTip = t(lang, 'hud6a.defend_tip');
+      defBtn.setAttribute('title', dTip);
+      defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [Q]`);
+    }
+    const sbBtn = this._el('hud6a-tact-sandbag');
+    const sbLbl = this._el('hud6a-tact-sandbag-lbl');
+    if (sbBtn && sbLbl) {
+      const isSbOn = state.activeActionMode === 'engineer_sandbag';
+      const sbCharges = sel?.sandbagCharges != null ? sel.sandbagCharges : 1;
+      sbLbl.textContent = t(lang, 'hud6a.sandbags');
+      sbBtn.classList.toggle('is-active', isSbOn);
+      sbBtn.classList.toggle('is-empty', !isSbOn && sbCharges <= 0);
+      sbBtn.setAttribute('aria-pressed', isSbOn ? 'true' : 'false');
+      const sTip = t(lang, 'hud6a.sandbags_tip');
+      sbBtn.setAttribute('title', sTip);
+      sbBtn.setAttribute('aria-label', `${t(lang, 'hud6a.sandbags')} [B]`);
+    }
+
+    // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
+    const activeW = uiState?.assaultWeaponMode === 'grenade'
+      ? 'grenade'
+      : uiState?.assaultWeaponMode === 'rpg'
+        ? 'rpg'
+        : 'mg';
+    const hasAp = Boolean(sel && (sel.ap || 0) > 0);
+    const ammoStr = sel && sel.ammo != null
+      ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
+      : '∞';
+    const weaponDefs = [
+      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', apCost: 1 },
+      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', apCost: 1 },
+      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', apCost: 1 }
+    ];
+    for (let wi = 0; wi < weaponDefs.length; wi++) {
+      const wd = weaponDefs[wi];
+      const card = this._el(`hud6a-w-${wd.id}`);
+      if (!card) continue;
+      const isAct = activeW === wd.id;
+      card.classList.toggle('is-active', isAct);
+      card.classList.toggle('is-no-ap', !hasAp);
+      card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+      card.setAttribute('title', t(lang, wd.tip));
+      const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
+      const apEl = this._el(`hud6a-w-${wd.id}-ap`);
+      const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
+      if (lblEl) lblEl.textContent = t(lang, wd.lbl);
+      if (apEl) apEl.textContent = `${wd.apCost} ${apShort}`;
+      if (ammoEl) ammoEl.textContent = ammoStr;
+    }
+
+    // 6. Bottom-Right: Single muted brick-red End Turn button with crisp 1px white border
+    const endBtn = this._el('hud6a-end-turn');
+    if (endBtn) {
+      endBtn.textContent = t(lang, 'hud6a.end_turn');
+      endBtn.setAttribute('title', t(lang, 'hud6a.end_turn_tip'));
+      endBtn.disabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
+    }
+  }
+
+  _syncHud6aSoundBtn(lang = this.lang || 'ru') {
+    const sndBtn = this._el('hud6a-btn-sound');
+    if (!sndBtn) return;
+    const isMuted = Boolean(this.muted);
+    sndBtn.classList.toggle('is-muted', isMuted);
+    sndBtn.setAttribute('aria-pressed', isMuted ? 'true' : 'false');
+    const tip = t(lang, isMuted ? 'hud6a.sound_off_tip' : 'hud6a.sound_on_tip');
+    sndBtn.setAttribute('title', tip);
+    sndBtn.setAttribute('aria-label', tip);
+    sndBtn.querySelector('.hud6a-ico-snd-on')?.classList.toggle('hidden', isMuted);
+    sndBtn.querySelector('.hud6a-ico-snd-off')?.classList.toggle('hidden', !isMuted);
   }
 
   _renderOnboarding(state, uiState = {}) {
@@ -3857,6 +4056,7 @@ export class UIManager {
         b.classList.toggle('active-danger', this.muted);
       }
     }
+    this._syncHud6aSoundBtn(this.lang);
     const modeKey =
       mode === 'combat_only'
         ? 'hud.audio_mode_combat'
@@ -7834,6 +8034,12 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.hideSettingsModal();
     });
+    this._el('set-return-menu-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+      this.handlers.onReturnMenu?.();
+    });
+    this._bindHud6aEvents();
     this._el('set-close-top')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.hideSettingsModal();
@@ -8110,5 +8316,113 @@ export class UIManager {
         this.handlers.onReplayScenario?.();
       }
     });
+  }
+
+  _bindHud6aEvents() {
+    if (this._hud6aBound) return;
+    this._hud6aBound = true;
+
+    const stopBubble = (el) => {
+      if (!el) return;
+      el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('pointerdown', (e) => e.stopPropagation());
+    };
+    stopBubble(this._el('hud6a-tl'));
+    stopBubble(this._el('hud6a-tr'));
+    stopBubble(this._el('hud6a-bl'));
+    stopBubble(this._el('hud6a-bc'));
+    stopBubble(this._el('hud6a-br'));
+
+    // Top-Right 3 monochrome icon buttons
+    this._el('hud6a-btn-cam')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleSquadCam?.();
+    });
+    this._el('hud6a-btn-sound')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onToggleMute?.();
+      this._syncHud6aSoundBtn(this.lang);
+    });
+    this._el('hud6a-btn-menu')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onOpenSettings?.();
+    });
+
+    // Bottom-Left: persistent delegated click listener on #hud6a-bl (works even at 0 AP!)
+    this._el('hud6a-bl')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const card = e.target?.closest?.('.hud6a-squad-card');
+      if (!card) return;
+      const uid = Number(card.dataset.uid);
+      if (!Number.isFinite(uid)) return;
+      card.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onSelectUnit?.(uid, { forceCenter: true });
+    });
+
+    // Bottom-Center frameless tactics: Q Defend & B Sandbags
+    this._el('hud6a-tact-defend')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onSquadDockDefend?.();
+    });
+    this._el('hud6a-tact-sandbag')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onUnitAction?.('engineer_sandbag');
+    });
+
+    // Bottom-Center 3 weapon slots: 1 Rifle, 2 Grenade, 3 RPG
+    for (const mode of ['mg', 'grenade', 'rpg']) {
+      this._el(`hud6a-w-${mode}`)?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        e.currentTarget.blur?.();
+        this.handlers.onUiClick?.();
+        this.handlers.onSelectAssaultWeapon?.(mode);
+      });
+    }
+
+    // Bottom-Right: End Turn
+    this._el('hud6a-end-turn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      if (this.handlers.onSquadDockEndTurn) {
+        this.handlers.onSquadDockEndTurn();
+      } else {
+        this.handlers.onEndTurn?.();
+      }
+    });
+
+    // Keyboard capture for Q (Defend) & B (Sandbags) in 6A-final battle HUD
+    if (typeof window !== 'undefined') {
+      window.addEventListener('keydown', (e) => {
+        if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.code !== 'KeyQ' && e.code !== 'KeyB') return;
+        const tag = e.target?.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        const gs = this._el('game-screen');
+        if (!gs || gs.classList.contains('hidden')) return;
+        if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+        if (e.code === 'KeyQ') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.handlers.onUiClick?.();
+          this.handlers.onSquadDockDefend?.();
+        } else if (e.code === 'KeyB') {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.handlers.onUiClick?.();
+          this.handlers.onUnitAction?.('engineer_sandbag');
+        }
+      }, { capture: true });
+    }
   }
 }
