@@ -85,6 +85,7 @@ import {
 import { UnitManager } from '../core/units.js';
 import { hasLos } from '../core/map.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
 import { drawUnitThumbnail } from './renderer.js';
 
 // Demo sub-game menu exposes strictly the 1-click Assault Proving Ground
@@ -3652,44 +3653,44 @@ export class UIManager {
     }
 
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
-    // Display and availability strictly match core combat ATTACK_AP_COST & actual selected unit AP/acted state!
-    const activeW = uiState?.assaultWeaponMode === 'grenade'
+    // Display and availability strictly use the unified per-weapon real action AP cost function!
+    const rawActiveW = uiState?.assaultWeaponMode === 'grenade'
       ? 'grenade'
       : uiState?.assaultWeaponMode === 'rpg'
         ? 'rpg'
         : 'mg';
-    const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
-    const selRealAp = sel ? Math.max(0, Number(sel.ap) || 0) : 0;
-    const selCanFire = Boolean(
-      sel &&
-      sel.alive &&
-      !sel.acted &&
-      !sel.attacked &&
-      selRealAp >= fireApCost - 1e-6 &&
-      (sel.ammo == null || sel.ammo > 0)
-    );
+    const rawChk = canUnitUseWeaponSlot(state, sel, rawActiveW);
+    const mgChk = canUnitUseWeaponSlot(state, sel, 'mg');
+    const activeW = (!rawChk.ok && rawActiveW !== 'mg' && mgChk.ok) ? 'mg' : rawActiveW;
+    if (uiState && activeW !== rawActiveW) {
+      uiState.assaultWeaponMode = activeW;
+    }
     const ammoStr = sel && sel.ammo != null
       ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
       : '∞';
     const weaponDefs = [
-      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', apCost: fireApCost },
-      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', apCost: fireApCost },
-      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', apCost: fireApCost }
+      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip' },
+      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip' },
+      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip' }
     ];
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
       const card = this._el(`hud6a-w-${wd.id}`);
       if (!card) continue;
+      const wChk = canUnitUseWeaponSlot(state, sel, wd.id);
       const isAct = activeW === wd.id;
       card.classList.toggle('is-active', isAct);
-      card.classList.toggle('is-no-ap', !selCanFire);
+      card.classList.toggle('is-no-ap', !wChk.ok);
+      card.disabled = !wChk.ok;
+      card.dataset.apCost = String(wChk.cost);
       card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+      card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
       card.setAttribute('title', t(lang, wd.tip));
       const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
       const apEl = this._el(`hud6a-w-${wd.id}-ap`);
       const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
       if (lblEl) lblEl.textContent = t(lang, wd.lbl);
-      if (apEl) apEl.textContent = `${wd.apCost} ${apShort}`;
+      if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
       if (ammoEl) ammoEl.textContent = ammoStr;
     }
 

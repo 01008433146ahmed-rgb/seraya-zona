@@ -109,6 +109,8 @@ import {
   isCleanupReady,
   hasMeaningfulActions,
   getAttackDenialReason,
+  getWeaponActionApCost,
+  canUnitUseWeaponSlot,
   evaluateUnitAutoSwitchEligibility,
   shouldSkipSupplyTruckInQueue,
   isFireSupportCrew,
@@ -3086,12 +3088,21 @@ export class GameLoop {
    */
   setAssaultWeaponMode(mode, opts = {}) {
     const valid = mode === 'grenade' || mode === 'rpg' || mode === 'knife' ? mode : 'mg';
+    const su = this.state ? getSelectedUnit(this.state) : null;
+    if (this.state && su && su.alive && su.team === 'player' && (valid === 'grenade' || valid === 'rpg')) {
+      const chk = canUnitUseWeaponSlot(this.state, su, valid);
+      if (!chk.ok && !opts?.force) {
+        if (!opts?.silent) soundEngine.playAlert('warn');
+        this.ui?.invalidateHud6aCache?.();
+        this.ui.updateHud(this.state, this.uiState);
+        return this.uiState.assaultWeaponMode || 'mg';
+      }
+    }
     this.uiState.assaultWeaponMode = valid;
     this._clearRecommendedWeaponSlot();
     if (!opts?.silent) {
       this.uiState.lastWeaponSelectId = valid;
       this.uiState.lastWeaponSelectTs = Date.now();
-      const su = this.state ? getSelectedUnit(this.state) : null;
       const camUid = this.uiState.squadCamUnitId ?? su?.uid ?? null;
       if (camUid != null && this.isSquadCamActive()) {
         this.renderer?.triggerWeaponSwapAnim3D?.(camUid, valid);
@@ -3101,6 +3112,7 @@ export class GameLoop {
     if (this.state) {
       this._recomputeHighlights();
       this._updateHoverContext();
+      this.ui?.invalidateHud6aCache?.();
       this.ui.updateHud(this.state, this.uiState);
     }
     return valid;
@@ -3518,6 +3530,14 @@ export class GameLoop {
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
     const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
     if (!u || !u.alive || u.team !== 'player') return { ok: false };
+    const rpgChk = canUnitUseWeaponSlot(s, u, 'rpg');
+    if (!rpgChk.ok) {
+      soundEngine.playAlert('warn');
+      this.uiState.assaultWeaponMode = 'mg';
+      this.ui?.invalidateHud6aCache?.();
+      this.ui.updateHud(s, this.uiState);
+      return { ok: false, reason: rpgChk.reason || 'no_ap', need: rpgChk.cost };
+    }
     if (!CombatSystem.canRpgBreachTile(s, u, targetX, targetY)) return { ok: false, reason: 'not_breachable' };
 
     const lang = s.lang || this.ui?.lang || 'ru';
@@ -9659,10 +9679,27 @@ export class GameLoop {
           }
         }
         if (targetEnemy && targetVisible && validHit) {
-          // Unobtrusive weapon-target compatibility check in SquadCam:
-          // Hard-impossible shots (e.g. grenade > 2 tiles) abort cleanly with a single-banner hint + 1.5s slot pulse;
-          // low-penetration small arms vs heavy armor fires suppressively AND recommends RPG right after impact!
+          // Unobtrusive weapon-target compatibility check:
+          // Enforce unified per-weapon AP cost (mg=2, grenade=2, rpg=3) so slot & combat never contradict!
           let postShotRecommendArmorRpg = false;
+          if (su.typeId === 'ass') {
+            const curWpn = this.uiState.assaultWeaponMode || 'mg';
+            const wpnChk = canUnitUseWeaponSlot(s, su, curWpn);
+            if (!wpnChk.ok) {
+              soundEngine.playAlert('warn');
+              this.uiState.assaultWeaponMode = 'mg';
+              this.ui?.invalidateHud6aCache?.();
+              this.ui.updateHud(s, this.uiState);
+              this.ui.showClickFeedback(
+                screenX,
+                screenY,
+                t(lang, 'click.no_ap_fire_t', { need: wpnChk.cost }),
+                t(lang, 'click.no_ap_fire_a', { left: wpnChk.left }),
+                'danger'
+              );
+              return;
+            }
+          }
           if (this.isSquadCamActive() && su.typeId === 'ass') {
             const curWpn = this.uiState.assaultWeaponMode || 'mg';
             const chebTgt = Math.max(Math.abs(su.x - x), Math.abs(su.y - y));
@@ -10323,7 +10360,8 @@ export class GameLoop {
     soundEngine.playAlert('warn');
 
     // Unified strict-priority denial reason shared 1:1 with hover tooltip (no false "too far" at 0 AP & zero duplicate floating+toast spam!)
-    const denial = getAttackDenialReason(s, su, x, y, preview);
+    const activeWpnMode = su?.typeId === 'ass' ? (this.uiState.assaultWeaponMode || 'mg') : 'mg';
+    const denial = getAttackDenialReason(s, su, x, y, preview, activeWpnMode);
     let title = t(lang, denial.titleKey, denial.reasonParams || {});
     let advice = t(lang, denial.adviceKey, denial.reasonParams || {});
     if (this.isSquadCamActive() && su.ammo != null && su.ammo <= 0) {
@@ -14889,7 +14927,11 @@ export class GameLoop {
         this.uiState.liveFps = Math.min(144, Math.max(1, fps));
         this.uiState.liveFrameMs = Math.round(avgMs);
         const fpsEl = document.getElementById('gfx-live-fps');
-        if (fpsEl) fpsEl.textContent = `${this.uiState.liveFps} FPS • ${this.uiState.liveFrameMs} ms`;
+        if (fpsEl) {
+          const showDebugFps = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1';
+          fpsEl.style.display = showDebugFps ? '' : 'none';
+          if (showDebugFps) fpsEl.textContent = `${this.uiState.liveFps} FPS • ${this.uiState.liveFrameMs} ms`;
+        }
         fpsAccumMs = 0;
         fpsFrames = 0;
       }
