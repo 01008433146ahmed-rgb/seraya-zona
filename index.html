@@ -657,14 +657,23 @@
           </div>
           <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
             <!-- Top-Left: Compact Turn & Targets Counter in 1px Amber Corner Brackets -->
-            <div id="hud6a-tl" class="hud6a-tl" role="status" aria-live="polite">
+            <!-- Top-Center: Unified Defilade Allies vs Enemies + Turn Bar (No Duplicate Top-Left Counter) -->
+            <div id="hud6a-tc" class="hud6a-tc" role="status" aria-live="polite">
               <span class="hud6a-brk hud6a-brk-tl" aria-hidden="true"></span>
               <span class="hud6a-brk hud6a-brk-tr" aria-hidden="true"></span>
               <span class="hud6a-brk hud6a-brk-bl" aria-hidden="true"></span>
               <span class="hud6a-brk hud6a-brk-br" aria-hidden="true"></span>
+              <div id="hud6a-tc-allies" class="hud6a-tc-side is-allies">
+                <span id="hud6a-tc-allies-pips" class="hud6a-tc-pips" aria-hidden="true"></span>
+                <span id="hud6a-tc-allies-cnt" class="hud6a-tc-cnt">4</span>
+              </div>
+              <span class="hud6a-sep" aria-hidden="true">|</span>
               <span id="hud6a-turn-txt" class="hud6a-turn-txt">01 ХОД</span>
               <span class="hud6a-sep" aria-hidden="true">|</span>
-              <span id="hud6a-targets-txt" class="hud6a-targets-txt">ЦЕЛЕЙ: 0</span>
+              <div id="hud6a-tc-enemies" class="hud6a-tc-side is-enemies">
+                <span id="hud6a-tc-enemies-cnt" class="hud6a-tc-cnt">0</span>
+                <span id="hud6a-tc-enemies-pips" class="hud6a-tc-pips" aria-hidden="true"></span>
+              </div>
             </div>
 
             <!-- Top-Right: 3 Small Square 1px Monochrome Icon Buttons (Camera, Sound, Menu) -->
@@ -694,6 +703,14 @@
                   <line x1="3.5" y1="14.5" x2="16.5" y2="14.5" />
                 </svg>
               </button>
+            </div>
+
+            <!-- Top-Right below quick buttons: Lightweight 2D Canvas Minimap (Overview only, auto-hidden in SquadCam) -->
+            <div id="hud6a-minimap" class="hud6a-minimap" aria-label="Sector Minimap">
+              <div class="hud6a-minimap-hdr">
+                <span id="hud6a-minimap-lbl" class="hud6a-minimap-lbl">СХЕМА СЕКТОРА</span>
+              </div>
+              <canvas id="hud6a-minimap-cv" class="hud6a-minimap-cv" width="168" height="124"></canvas>
             </div>
 
             <!-- Bottom-Left: All 4 Corner-Tucked Clickable Squad Cards (Always Clickable Even at 0 AP) -->
@@ -772,6 +789,18 @@
               <button id="hud6a-end-turn" class="hud6a-end-turn" type="button">КОНЕЦ ХОДА</button>
             </div>
           </div>
+
+          <!-- Collapsible Squad Dossier Drawer (Defilade reference: closed by default, toggled via (i) on squad card) -->
+          <aside id="hud6a-dossier" class="hud6a-dossier hidden" role="dialog" aria-modal="false" aria-label="Squad Dossier">
+            <div class="hud6a-dos-hdr">
+              <div class="hud6a-dos-title-wrap">
+                <span id="hud6a-dos-name" class="hud6a-dos-name">ШТУРМ-1</span>
+                <span id="hud6a-dos-role" class="hud6a-dos-role">Штурмовая группа</span>
+              </div>
+              <button id="hud6a-dos-close" class="hud6a-dos-close" type="button" aria-label="Close">×</button>
+            </div>
+            <div id="hud6a-dos-body" class="hud6a-dos-body"></div>
+          </aside>
 
           <div id="center-ability-bar" class="center-ability-bar hidden" role="toolbar" aria-label="Squad Abilities"></div>
           <div id="initiative-strip" class="initiative-strip hidden" role="navigation" aria-label="5-Tact Conveyor"></div>

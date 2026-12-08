@@ -1942,6 +1942,9 @@ export class UnitRig3D {
             scanYaw = rawScan * (0.65 + 0.35 * rawScan * rawScan) * 0.22 * (entrenchK > 0.2 ? 0.55 : 1.0);
             const chkU = (((tSec * cad * 0.145 + ph * 0.19) % 1) + 1) % 1;
             chkEnv = chkU < 0.20 ? Math.sin((chkU / 0.20) * Math.PI) : 0;
+          } else if (anim.yawLockedIdle) {
+            // Settled player infantry hold rock-steady yaw along locked cover/threat normal (zero fidgeting!)
+            scanYaw = 0;
           } else {
             const swayDamp = (entrenchK > 0.2 || (anim.squadAimAlign || 0) > 0.4) ? 0.22 : 1.0;
             scanYaw = Math.sin(tSec * 0.50 + ph * 0.9) * 0.024 * swayDamp;

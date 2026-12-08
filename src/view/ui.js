@@ -3495,11 +3495,347 @@ export class UIManager {
    */
   invalidateHud6aCache() {
     this._lastHud6aBlSig = '';
+    this._lastHud6aTcSig = '';
+    this._minimapBgSig = '';
+  }
+
+  toggleSquadDossier(uid = null) {
+    if (uid == null || this._dossierOpenUid === uid) {
+      this.closeSquadDossier();
+      return false;
+    }
+    this._dossierOpenUid = uid;
+    this._renderSquadDossier(this._lastState, this._lastUiState);
+    this._syncDossierInfoButtons();
+    return true;
+  }
+
+  closeSquadDossier() {
+    if (this._dossierOpenUid == null) {
+      this._el('hud6a-dossier')?.classList.add('hidden');
+      return;
+    }
+    this._dossierOpenUid = null;
+    this._el('hud6a-dossier')?.classList.add('hidden');
+    this._syncDossierInfoButtons();
+  }
+
+  _syncDossierInfoButtons() {
+    const blWrap = this._el('hud6a-bl');
+    if (!blWrap) return;
+    const openUid = this._dossierOpenUid;
+    const btns = blWrap.querySelectorAll('.hud6a-sq-info-btn');
+    for (let i = 0; i < btns.length; i++) {
+      const b = btns[i];
+      const isOpen = openUid != null && Number(b.dataset.uid) === openUid;
+      b.classList.toggle('is-open', isOpen);
+      b.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    }
+  }
+
+  _renderSquadDossier(state, uiState = {}) {
+    const drawer = this._el('hud6a-dossier');
+    if (!drawer) return;
+    if (this._dossierOpenUid == null || !state) {
+      drawer.classList.add('hidden');
+      return;
+    }
+    const lang = state.lang || this.lang || 'ru';
+    const apShort = t(lang, 'hud6a.ap_short');
+    const allUnits = state.units || [];
+    const mobileSquads = [];
+    for (let i = 0; i < allUnits.length; i++) {
+      const pu = allUnits[i];
+      if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+      const pDef = getUnitType(pu.typeId);
+      if (pDef?.staticObj) continue;
+      mobileSquads.push({ u: pu, def: pDef, idx1: mobileSquads.length + 1 });
+    }
+    const entry = mobileSquads.find((m) => m.u.uid === this._dossierOpenUid);
+    if (!entry) {
+      this.closeSquadDossier();
+      return;
+    }
+    const { u, def, idx1 } = entry;
+    drawer.classList.remove('hidden');
+
+    const nameKey = u.typeId === 'ass'
+      ? 'hud6a.squad_assault'
+      : u.typeId === 'inf'
+        ? 'hud6a.squad_inf'
+        : 'hud6a.squad_unit';
+    const roleKey = u.typeId === 'ass'
+      ? 'hud6a.dossier_role_ass'
+      : u.typeId === 'inf'
+        ? 'hud6a.dossier_role_inf'
+        : (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
+          ? 'hud6a.dossier_role_armor'
+          : 'hud6a.dossier_role_support';
+
+    const nameEl = this._el('hud6a-dos-name');
+    const roleEl = this._el('hud6a-dos-role');
+    const closeBtn = this._el('hud6a-dos-close');
+    if (nameEl) nameEl.textContent = t(lang, nameKey, { n: idx1 });
+    if (roleEl) roleEl.textContent = t(lang, roleKey);
+    if (closeBtn) {
+      const closeTip = t(lang, 'hud6a.dossier_close_tip');
+      closeBtn.setAttribute('title', closeTip);
+      closeBtn.setAttribute('aria-label', closeTip);
+    }
+
+    const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
+    const cHp = Math.max(0, Math.round(u.hp ?? 0));
+    const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
+    const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
+    const tile = state.grid?.[u.y]?.[u.x];
+    const inCover = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'bunker' || tile.type === 'ruins' || tile.type === 'trench' || tile.type === 'barricade' || tile.hasBarricade));
+    const isDef = Boolean(uiState?.heldUnitIds?.has?.(u.uid) || u.entrenched);
+    const isSup = Boolean(u.suppressed || u.status === 'suppressed' || u.status === 'concussed');
+    let statusKey = 'hud6a.dossier_status_ready';
+    let statusCls = '';
+    if (isSup) {
+      statusKey = 'hud6a.dossier_status_suppressed';
+      statusCls = ' is-bad';
+    } else if (isDef) {
+      statusKey = 'hud6a.dossier_status_defend';
+      statusCls = ' is-warn';
+    } else if (cAp <= 0) {
+      statusKey = 'hud6a.dossier_status_low_ap';
+      statusCls = ' is-warn';
+    } else if (inCover) {
+      statusKey = 'hud6a.dossier_status_cover';
+    }
+
+    const baseDmg = Math.max(1, Math.round(u.damage ?? def?.damage ?? 28));
+    const baseRng = Math.max(1, Math.round(u.range ?? def?.range ?? 4));
+    const weaponRows = u.typeId === 'ass'
+      ? [
+          { mode: 'mg', lblKey: 'hud6a.w_rifle', dmg: baseDmg, rng: baseRng },
+          { mode: 'grenade', lblKey: 'hud6a.w_grenade', dmg: Math.round(baseDmg * 1.15), rng: Math.min(baseRng, 3) },
+          { mode: 'rpg', lblKey: 'hud6a.w_rpg', dmg: Math.round(baseDmg * 1.85), rng: Math.max(baseRng, 5) }
+        ]
+      : [
+          { mode: 'mg', lblKey: 'hud6a.w_rifle', dmg: baseDmg, rng: baseRng }
+        ];
+
+    const weaponsHtml = weaponRows.map((wr) => {
+      const wChk = canUnitUseWeaponSlot(state, u, wr.mode);
+      const realCost = getWeaponActionApCost(state, u, wr.mode);
+      const rowCls = wChk.ok ? '' : ' class="is-no-ap"';
+      return `<tr${rowCls} data-dossier-slot="${wr.mode}" data-ap-cost="${realCost}">` +
+        `<td>${t(lang, wr.lblKey)}</td>` +
+        `<td class="num">${realCost} ${apShort}</td>` +
+        `<td class="num">${wr.dmg}</td>` +
+        `<td class="num">${wr.rng}</td>` +
+      `</tr>`;
+    }).join('');
+
+    const bodyEl = this._el('hud6a-dos-body');
+    if (bodyEl) {
+      bodyEl.innerHTML =
+        `<div class="hud6a-dos-kpis">` +
+          `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_hp')}</span><span class="hud6a-dos-kpi-val">${cHp}/${mHp}</span></div>` +
+          `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_ap')}</span><span class="hud6a-dos-kpi-val">${cAp} / ${mAp} ${apShort}</span></div>` +
+          `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_status')}</span><span class="hud6a-dos-kpi-val${statusCls}">${t(lang, statusKey)}</span></div>` +
+        `</div>` +
+        `<div class="hud6a-dos-sec">` +
+          `<div class="hud6a-dos-sec-title">${t(lang, 'hud6a.dossier_sec_weapons')}</div>` +
+          `<table class="hud6a-dos-tbl">` +
+            `<thead><tr><th>${t(lang, 'hud6a.dossier_col_slot')}</th><th class="num">${t(lang, 'hud6a.dossier_col_ap')}</th><th class="num">${t(lang, 'hud6a.dossier_col_dmg')}</th><th class="num">${t(lang, 'hud6a.dossier_col_rng')}</th></tr></thead>` +
+            `<tbody>${weaponsHtml}</tbody>` +
+          `</table>` +
+        `</div>` +
+        `<div class="hud6a-dos-sec">` +
+          `<div class="hud6a-dos-sec-title">${t(lang, 'hud6a.dossier_sec_accuracy')}</div>` +
+          `<div class="hud6a-dos-mod-row"><span>${t(lang, 'hud6a.dossier_acc_base')}</span><span class="hud6a-dos-mod-val">75%</span></div>` +
+          `<div class="hud6a-dos-mod-row"><span>${t(lang, 'hud6a.dossier_acc_stand')}</span><span class="hud6a-dos-mod-val">0%</span></div>` +
+          `<div class="hud6a-dos-mod-row"><span>${t(lang, 'hud6a.dossier_acc_cover')}</span><span class="hud6a-dos-mod-val is-pos">-20%</span></div>` +
+          `<div class="hud6a-dos-mod-row"><span>${t(lang, 'hud6a.dossier_acc_defend')}</span><span class="hud6a-dos-mod-val is-pos">-25%</span></div>` +
+          `<div class="hud6a-dos-mod-row"><span>${t(lang, 'hud6a.dossier_acc_suppressed')}</span><span class="hud6a-dos-mod-val is-neg">-30%</span></div>` +
+        `</div>`;
+    }
+  }
+
+  /**
+   * Lightweight HTML5 2D Canvas Minimap (~0.15-0.20 ms per draw, ZERO second WebGL context!).
+   * Static sector terrain/buildings layout is cached on an offscreen 2D canvas and rebuilt only on map/breach changes.
+   * Visible in Overview mode and automatically hidden in SquadCam immersion mode.
+   */
+  syncHud6aMinimap(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-minimap');
+    const cv = this._el('hud6a-minimap-cv');
+    if (!wrap || !cv || !state || !state.grid) return;
+    const lang = state.lang || this.lang || 'ru';
+    const lblEl = this._el('hud6a-minimap-lbl');
+    if (lblEl) lblEl.textContent = t(lang, 'hud6a.minimap_label');
+    cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
+
+    const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
+    const hideMap = Boolean(
+      isSquadCamNow ||
+      uiState?.cinemaDemoActive ||
+      uiState?.isPanorama ||
+      state.over
+    );
+    wrap.classList.toggle('hidden', hideMap);
+    if (hideMap) return;
+
+    const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
+    const ctx = this._minimapCtx || (this._minimapCtx = cv.getContext('2d'));
+    if (!ctx) return;
+
+    const W = cv.width || 168;
+    const H = cv.height || 124;
+    const gw = Math.max(1, state.width || state.grid[0]?.length || 1);
+    const gh = Math.max(1, state.height || state.grid.length || 1);
+    const cellW = W / gw;
+    const cellH = H / gh;
+
+    // Static background signature (rebuilt only on scenario change or breached/destroyed tile count change)
+    let bldgHash = 0;
+    for (let gy = 0; gy < gh; gy++) {
+      const row = state.grid[gy];
+      if (!row) continue;
+      for (let gx = 0; gx < gw; gx++) {
+        const tp = row[gx]?.type;
+        if (tp === 'building' || tp === 'urban_block') bldgHash = (bldgHash + (gx + 1) * 31 + (gy + 1) * 17) | 0;
+        else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
+      }
+    }
+    const bgSig = `${state.scenarioId || ''}|${gw}x${gh}|${W}x${H}|${bldgHash}`;
+    if (bgSig !== this._minimapBgSig || !this._minimapBgCanvas) {
+      this._minimapBgSig = bgSig;
+      if (!this._minimapBgCanvas) {
+        this._minimapBgCanvas = document.createElement('canvas');
+      }
+      this._minimapBgCanvas.width = W;
+      this._minimapBgCanvas.height = H;
+      const bctx = this._minimapBgCanvas.getContext('2d');
+      if (bctx) {
+        bctx.fillStyle = '#14181f';
+        bctx.fillRect(0, 0, W, H);
+        for (let gy = 0; gy < gh; gy++) {
+          const row = state.grid[gy];
+          if (!row) continue;
+          for (let gx = 0; gx < gw; gx++) {
+            const tile = row[gx];
+            if (!tile) continue;
+            const tp = tile.type;
+            let col = '#1b2029';
+            if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') col = '#262d38';
+            else if (tp === 'building' || tp === 'urban_block') col = '#3c4553';
+            else if (tp === 'ruins' || tp === 'barricade' || tp === 'bunker') col = '#313946';
+            else if (tp === 'water') col = '#142636';
+            else if (tp === 'forest') col = '#1d2b24';
+            else if (tp === 'trench' || tp === 'crater') col = '#25262a';
+            const rx = gx * cellW;
+            const ry = gy * cellH;
+            bctx.fillStyle = col;
+            bctx.fillRect(rx, ry, cellW + 0.5, cellH + 0.5);
+            if (tp === 'building' || tp === 'urban_block') {
+              bctx.strokeStyle = 'rgba(186, 198, 214, 0.24)';
+              bctx.lineWidth = 0.75;
+              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
+            }
+          }
+        }
+        // Subtle tactical grid ticks
+        bctx.strokeStyle = 'rgba(214, 220, 228, 0.06)';
+        bctx.lineWidth = 0.5;
+        for (let gx = 4; gx < gw; gx += 4) {
+          bctx.beginPath();
+          bctx.moveTo(gx * cellW, 0);
+          bctx.lineTo(gx * cellW, H);
+          bctx.stroke();
+        }
+        for (let gy = 4; gy < gh; gy += 4) {
+          bctx.beginPath();
+          bctx.moveTo(0, gy * cellH);
+          bctx.lineTo(W, gy * cellH);
+          bctx.stroke();
+        }
+      }
+    }
+
+    // 1. Blit cached static map layout
+    ctx.drawImage(this._minimapBgCanvas, 0, 0);
+
+    // 2. Subtle unexplored fog dim
+    const fog = state.fog;
+    if (Array.isArray(fog)) {
+      ctx.fillStyle = 'rgba(8, 10, 14, 0.42)';
+      for (let gy = 0; gy < gh; gy++) {
+        const fRow = fog[gy];
+        if (!fRow) continue;
+        for (let gx = 0; gx < gw; gx++) {
+          if (fRow[gx] === 1) {
+            ctx.fillRect(gx * cellW, gy * cellH, cellW + 0.5, cellH + 0.5);
+          }
+        }
+      }
+    }
+
+    // 3. Live markers: allies (tactical blue, selected amber ring) & visible enemies (red diamond)
+    const selUid = state.selectedUnitId;
+    const allUnits = state.units || [];
+    for (let i = 0; i < allUnits.length; i++) {
+      const u = allUnits[i];
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.team === 'enemy' && Array.isArray(fog) && fog[u.y]?.[u.x] === 1) continue;
+      const cx = (u.x + 0.5) * cellW;
+      const cy = (u.y + 0.5) * cellH;
+      if (u.team === 'player') {
+        const isSel = u.uid === selUid;
+        if (isSel) {
+          ctx.strokeStyle = '#d99b38';
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(cx, cy, 4.6, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.fillStyle = isSel ? '#7cc4ff' : '#3d8cf0';
+        ctx.beginPath();
+        ctx.arc(cx, cy, 2.7, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = '#d94842';
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 3.1);
+        ctx.lineTo(cx + 3.1, cy);
+        ctx.lineTo(cx, cy + 3.1);
+        ctx.lineTo(cx - 3.1, cy);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 4. Camera focus frame / center reticle
+    const cam = renderer3d?.camera;
+    if (cam && Array.isArray(cam.target)) {
+      const camTx = (cam.target[0] / 2.0) * cellW;
+      const camTy = (cam.target[2] / 2.0) * cellH;
+      const dist = Number.isFinite(cam.dist) ? cam.dist : 18;
+      const boxW = Math.max(18, Math.min(W - 6, (dist * 0.42) * cellW));
+      const boxH = Math.max(14, Math.min(H - 6, (dist * 0.30) * cellH));
+      const bx = Math.max(1, Math.min(W - boxW - 1, camTx - boxW * 0.5));
+      const by = Math.max(1, Math.min(H - boxH - 1, camTy - boxH * 0.5));
+      ctx.strokeStyle = 'rgba(230, 236, 244, 0.72)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx, by, boxW, boxH);
+      ctx.fillStyle = '#d99b38';
+      ctx.fillRect(camTx - 1.5, camTy - 1.5, 3, 3);
+    }
+
+    if (typeof performance !== 'undefined') {
+      this._lastMinimapDrawMs = +(performance.now() - t0).toFixed(3);
+    }
   }
 
   _updateHud6a(state, uiState = {}) {
     const root = this._el('hud-6a');
     if (!root || !state) return;
+    this._lastState = state;
+    this._lastUiState = uiState;
     const lang = state.lang || this.lang || 'ru';
     const apShort = t(lang, 'hud6a.ap_short');
 
@@ -3514,7 +3850,7 @@ export class UIManager {
         gs.classList.remove('enemy-turn-active');
       }
       this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
-      for (const id of ['hud6a-tl', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br']) {
+      for (const id of ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br']) {
         const part = this._el(id);
         if (part) {
           part.classList.remove('hidden');
@@ -3525,18 +3861,49 @@ export class UIManager {
       }
     }
 
-    // 1. Top-Left: "02 ХОД | ЦЕЛЕЙ: 7" / "02 TURN | TARGETS: 7"
+    // 1. Top-Center Unified Bar: Live Ally Pips vs Enemy Pips + Turn Number (No Duplicate Top-Left Counter)
     const turnStr = String(Math.max(1, state.turn || 1)).padStart(2, '0');
+    let aliveAllies = 0;
     let aliveEnemies = 0;
     const allUnits = state.units || [];
     for (let i = 0; i < allUnits.length; i++) {
       const eu = allUnits[i];
-      if (eu && eu.alive && eu.team === 'enemy') aliveEnemies++;
+      if (!eu || !eu.alive) continue;
+      if (eu.team === 'enemy') {
+        aliveEnemies++;
+      } else if (eu.team === 'player' && eu.embarkedInId == null && !getUnitType(eu.typeId)?.staticObj) {
+        aliveAllies++;
+      }
     }
     const turnEl = this._el('hud6a-turn-txt');
-    const targetsEl = this._el('hud6a-targets-txt');
     if (turnEl) turnEl.textContent = t(lang, 'hud6a.turn_fmt', { turn: turnStr });
-    if (targetsEl) targetsEl.textContent = t(lang, 'hud6a.targets_fmt', { count: aliveEnemies });
+
+    const tcSig = `${lang}|${aliveAllies}|${aliveEnemies}`;
+    if (tcSig !== this._lastHud6aTcSig) {
+      this._lastHud6aTcSig = tcSig;
+      const aWrap = this._el('hud6a-tc-allies');
+      const eWrap = this._el('hud6a-tc-enemies');
+      const aPips = this._el('hud6a-tc-allies-pips');
+      const ePips = this._el('hud6a-tc-enemies-pips');
+      const aCnt = this._el('hud6a-tc-allies-cnt');
+      const eCnt = this._el('hud6a-tc-enemies-cnt');
+      if (aWrap) aWrap.setAttribute('title', t(lang, 'hud6a.tc_allies_tip'));
+      if (eWrap) eWrap.setAttribute('title', t(lang, 'hud6a.tc_enemies_tip'));
+      if (aCnt) aCnt.textContent = String(aliveAllies);
+      if (eCnt) eCnt.textContent = String(aliveEnemies);
+      if (aPips) {
+        const nA = Math.min(8, aliveAllies);
+        let hA = '';
+        for (let k = 0; k < nA; k++) hA += '<span class="hud6a-tc-pip is-ally"></span>';
+        aPips.innerHTML = hA;
+      }
+      if (ePips) {
+        const nE = Math.min(10, aliveEnemies);
+        let hE = '';
+        for (let k = 0; k < nE; k++) hE += '<span class="hud6a-tc-pip is-enemy"></span>';
+        ePips.innerHTML = hE;
+      }
+    }
 
     // 2. Top-Right: 3 monochrome 1px buttons (Camera, Sound, Menu)
     const camBtn = this._el('hud6a-btn-cam');
@@ -3611,6 +3978,9 @@ export class UIManager {
               ? '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2" y="7" width="10" height="4"/><path d="M4.5 7 V4.5 H9.5 V7"/><line x1="9.5" y1="5.7" x2="13" y2="5.7"/></svg>'
               : '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2.5 9.5 L7 4 L11.5 9.5"/><path d="M4.5 11.5 L7 8.5 L9.5 11.5"/></svg>';
 
+          const rowWrap = document.createElement('div');
+          rowWrap.className = 'hud6a-sq-item';
+
           const card = document.createElement('button');
           card.type = 'button';
           card.id = `hud6a-squad-${i + 1}`;
@@ -3625,10 +3995,33 @@ export class UIManager {
               `<span class="hud6a-sq-ap">${cAp} / ${mAp} ${apShort}</span>` +
             `</div>` +
             `<div class="hud6a-sq-hp-track"><div class="hud6a-sq-hp-fill${hpCls}" style="width:${hpPct}%"></div></div>`;
-          blWrap.appendChild(card);
+
+          const infoBtn = document.createElement('button');
+          infoBtn.type = 'button';
+          infoBtn.id = `hud6a-squad-info-${i + 1}`;
+          const isDosOpen = this._dossierOpenUid === u.uid;
+          infoBtn.className = `hud6a-sq-info-btn${isDosOpen ? ' is-open' : ''}`;
+          infoBtn.dataset.uid = String(u.uid);
+          infoBtn.setAttribute('aria-expanded', isDosOpen ? 'true' : 'false');
+          const infoTip = t(lang, 'hud6a.dossier_btn_tip');
+          infoBtn.setAttribute('title', infoTip);
+          infoBtn.setAttribute('aria-label', `${squadName} — ${infoTip}`);
+          infoBtn.textContent = 'i';
+
+          rowWrap.appendChild(card);
+          rowWrap.appendChild(infoBtn);
+          blWrap.appendChild(rowWrap);
         }
       }
     }
+
+    // Keep open Squad Dossier live-synced with AP/HP/status/language changes
+    if (this._dossierOpenUid != null) {
+      this._renderSquadDossier(state, uiState);
+    }
+
+    // Sync lightweight 2D Canvas Minimap visibility & markers (auto-hidden in SquadCam)
+    this.syncHud6aMinimap(state, uiState, this._lastRenderer3d || null);
 
     // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: F Defend & Tab Next Squad
     const defBtn = this._el('hud6a-tact-defend');
@@ -8335,11 +8728,45 @@ export class UIManager {
       el.addEventListener('mousedown', (e) => e.stopPropagation());
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
     };
-    stopBubble(this._el('hud6a-tl'));
+    stopBubble(this._el('hud6a-tc'));
     stopBubble(this._el('hud6a-tr'));
+    stopBubble(this._el('hud6a-minimap'));
+    stopBubble(this._el('hud6a-dossier'));
     stopBubble(this._el('hud6a-bl'));
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-br'));
+
+    // 2D Minimap click -> pan Overview camera to clicked sector tile
+    this._el('hud6a-minimap-cv')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cv = e.currentTarget;
+      const s = this._lastState;
+      if (!cv || !s || !s.grid) return;
+      const rect = cv.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const nx = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
+      const ny = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
+      const gx = Math.floor(nx * (s.width || s.grid[0]?.length || 1));
+      const gy = Math.floor(ny * (s.height || s.grid.length || 1));
+      this.handlers.onUiClick?.();
+      this.handlers.onCenterTile?.(gx, gy);
+    });
+
+    // Squad Dossier close button & click-outside dismissal
+    this._el('hud6a-dos-close')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.closeSquadDossier();
+    });
+    if (typeof document !== 'undefined') {
+      document.addEventListener('pointerdown', (e) => {
+        if (this._dossierOpenUid == null) return;
+        const target = e.target;
+        if (target?.closest?.('#hud6a-dossier') || target?.closest?.('.hud6a-sq-info-btn')) return;
+        this.closeSquadDossier();
+      });
+    }
 
     // Top-Right 3 monochrome icon buttons
     this._el('hud6a-btn-cam')?.addEventListener('click', (e) => {
@@ -8361,9 +8788,18 @@ export class UIManager {
       this.handlers.onOpenSettings?.();
     });
 
-    // Bottom-Left: persistent delegated click listener on #hud6a-bl (works even at 0 AP!)
+    // Bottom-Left: persistent delegated click listener on #hud6a-bl (squad selection + (i) dossier toggle!)
     this._el('hud6a-bl')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      const infoBtn = e.target?.closest?.('.hud6a-sq-info-btn');
+      if (infoBtn) {
+        const uid = Number(infoBtn.dataset.uid);
+        if (!Number.isFinite(uid)) return;
+        infoBtn.blur?.();
+        this.handlers.onUiClick?.();
+        this.toggleSquadDossier(uid);
+        return;
+      }
       const card = e.target?.closest?.('.hud6a-squad-card');
       if (!card) return;
       const uid = Number(card.dataset.uid);
@@ -8409,11 +8845,17 @@ export class UIManager {
       }
     });
 
-    // Keyboard capture for F (Defend) & Tab (Next Squad) in 6A-final battle HUD
+    // Keyboard capture for Escape (close Dossier), F (Defend) & Tab (Next Squad) in 6A-final battle HUD
     // Q & E remain 100% dedicated to camera rotation!
     if (typeof window !== 'undefined') {
       window.addEventListener('keydown', (e) => {
         if (e.ctrlKey || e.altKey || e.metaKey) return;
+        if (e.code === 'Escape' && this._dossierOpenUid != null) {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          this.closeSquadDossier();
+          return;
+        }
         if (e.code !== 'KeyF' && e.code !== 'Tab') return;
         const tag = e.target?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
