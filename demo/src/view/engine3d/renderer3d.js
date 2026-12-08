@@ -627,6 +627,12 @@ export class Renderer3D {
       ambushHexPulseAlpha: 1.0,
       ambushHexRebuildCount: 0
     };
+    this._stage5TelemetryOut = {
+      facadeArtifactPatchesCount: 0,
+      streetWiresVboReady: false,
+      wireSpansCount: 0,
+      floatingWiresCount: 0
+    };
     this._lastSquadFiringYellowTintMax = 0;
     this._lastUnitYellowTintCount = 0;
     this._lastFloatingObjectsCount = 0;
@@ -4012,6 +4018,17 @@ export class Renderer3D {
     }
     t.idleActiveProjectiles = activeProj + (this._activeFiberSettleCount || 0) + (this._activeKnifeCutCount || 0);
     return t;
+  }
+
+  getStage5Telemetry() {
+    const out = this._stage5TelemetryOut;
+    const meta = this._lastTerrainVisualMeta || null;
+    const wireBuf = this.cache?._map?.get?.('prop:streetWires') || null;
+    out.facadeArtifactPatchesCount = Number(meta?.facadeArtifactPatchesCount ?? 0);
+    out.streetWiresVboReady = Boolean(wireBuf && wireBuf.count > 0);
+    out.wireSpansCount = Number(meta?.wireSpansCount ?? 0);
+    out.floatingWiresCount = Number(meta?.floatingWiresCount ?? 0);
+    return out;
   }
 
   resetStage4BTelemetry() {
@@ -9849,7 +9866,7 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, streetWires, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
     this._stage3Anchors = stage3Anchors || null;
@@ -9902,6 +9919,8 @@ export class Renderer3D {
     this._vehicleObstacles = Array.isArray(vehicleObstacles) ? vehicleObstacles : [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
+    if (streetWires && streetWires.length > 0) this.cache.upload('prop:streetWires', streetWires);
+    else this.cache.deleteKey('prop:streetWires');
     if (snowRim && snowRim.length > 0) this.cache.upload('terrain:snowRim', snowRim);
     else this.cache.deleteKey('terrain:snowRim');
     if (water.length > 0) this.cache.upload('terrain:water', water);
@@ -15063,6 +15082,14 @@ export class Renderer3D {
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, solidTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, solidTerrain.count);
+    }
+    // Stage 5 Node 1B: Draw single static cached VBO for sagging pole-to-pole street wires (0 new shaders, 0 GC!)
+    const streetWiresBuf = this.cache._map.get('prop:streetWires');
+    if (streetWiresBuf && streetWiresBuf.count > 0) {
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, streetWiresBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, streetWiresBuf.count);
     }
     const snowRimTerrain = this.cache._map.get('terrain:snowRim');
     if ((this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {

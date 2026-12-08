@@ -5816,7 +5816,9 @@ export class Renderer {
       selectedChevronDrawn: false,
       anchorLineDrawn: false,
       occludedTileOutlinesDrawn: 0,
-      occludedUnitIds: []
+      occludedUnitIds: [],
+      unitTypeIconsCount: 0,
+      iconTypesCovered: []
     };
 
     const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
@@ -6163,10 +6165,28 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = 18;
-      const tagH = 16;
+      const tagW = 24;
+      const tagH = 17;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
+
+      // Stage 5 Node 2: Track tactical unit-type icon coverage cleanly (0 DOM churn, compact <= 24x17 vector badge)
+      const tidIcon = u.typeId;
+      const iconKind = (tidIcon === 'fpv' || tidIcon === 'fpv_fiber' || tidIcon === 'rec' || tidIcon === 'uav' || tidIcon === 'bmb' || tidIcon === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high')
+        ? 'fpv'
+        : (tidIcon === 'tnk' || tidIcon === 'apc' || tidIcon === 'ifv' || tidIcon === 'tec' || tidIcon === 'art' || tidIcon === 'mrl' || tidIcon === 'aa' || def?.chassis === 'tracked' || def?.chassis === 'wheeled')
+          ? 'tank'
+          : (tidIcon === 'mor')
+            ? 'mortar'
+            : (tidIcon === 'for' || tidIcon === 'ew' || tidIcon === 'rer_station' || tidIcon === 'hq_bunker')
+              ? 'support'
+              : 'infantry';
+      if (!uiState.cinemaDemoActive) {
+        markerStats.unitTypeIconsCount++;
+        if (!markerStats.iconTypesCovered.includes(iconKind)) {
+          markerStats.iconTypesCovered.push(iconKind);
+        }
+      }
 
       // Status Chips above Class Tag (УКРЫТИЕ, МАСКИРОВКА, ЗАСАДА, ПОДАВЛЕН, ЗА БРОНЁЙ):
       // Revealed STRICTLY on hover or selection (`isFocusUnit`) so idle units keep a clean minimalist badge!
@@ -6312,70 +6332,86 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            // Calm compact monochrome class icon badge for ALL units (allies & enemies, tanks & infantry, Overview & SquadCam)
+            // Stage 5 Node 2: Restrained military vector tactical unit-type markers (NATO/APP-6 inspired, zero neon, zero text clutter!)
             const icx = sp.x;
             const icy = tagY + tagH * 0.5;
-            roundRectPath(c, tagX, tagY, tagW, tagH, 3);
+            roundRectPath(c, tagX, tagY, tagW, tagH, 2.5);
             if (isEnemy) {
-              c.fillStyle = isFocusUnit ? 'rgba(42, 16, 20, 0.90)' : 'rgba(22, 14, 16, 0.84)';
-              c.strokeStyle = isFocusUnit ? 'rgba(248, 113, 113, 0.90)' : 'rgba(216, 86, 92, 0.72)';
-              c.lineWidth = isFocusUnit ? 1.3 : 1.0;
+              c.fillStyle = isFocusUnit ? 'rgba(38, 15, 18, 0.92)' : 'rgba(24, 14, 16, 0.86)';
+              c.strokeStyle = isFocusUnit ? 'rgba(226, 98, 102, 0.94)' : 'rgba(192, 78, 82, 0.78)';
+              c.lineWidth = isFocusUnit ? 1.35 : 1.05;
             } else {
-              c.fillStyle = isSel ? 'rgba(26, 22, 14, 0.92)' : 'rgba(14, 20, 26, 0.84)';
-              c.strokeStyle = isSel ? 'rgba(218, 168, 62, 0.95)' : (isFocusUnit ? 'rgba(203, 213, 225, 0.85)' : 'rgba(148, 163, 184, 0.60)');
-              c.lineWidth = isSel ? 1.4 : 1.0;
+              c.fillStyle = isSel ? 'rgba(28, 24, 15, 0.92)' : 'rgba(14, 21, 18, 0.86)';
+              c.strokeStyle = isSel ? 'rgba(218, 168, 62, 0.95)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.90)' : 'rgba(122, 162, 134, 0.72)');
+              c.lineWidth = isSel ? 1.4 : 1.05;
             }
             c.fill();
             c.stroke();
 
-            const icoCol = isEnemy ? '#f1f5f9' : (isSel ? '#fef3c7' : '#e2e8f0');
+            const icoCol = isEnemy ? '#f3d2d4' : (isSel ? '#fef3c7' : '#dce8de');
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
-            c.lineWidth = 1.15;
-            const tidE = u.typeId;
-            if (tidE === 'fpv' || tidE === 'fpv_fiber' || tidE === 'rec' || tidE === 'uav' || tidE === 'bmb' || tidE === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high') {
-              // Mini quad/drone cross + center dot
+            c.lineWidth = 1.2;
+            c.lineCap = 'round';
+            c.lineJoin = 'round';
+            if (iconKind === 'fpv') {
+              // Fiber-Optic FPV / Drone: crisp tactical quadcopter X + 4 rotor ticks + center diamond + fiber-link arc
               c.beginPath();
-              c.moveTo(icx - 4.0, icy - 3.0); c.lineTo(icx + 4.0, icy + 3.0);
-              c.moveTo(icx + 4.0, icy - 3.0); c.lineTo(icx - 4.0, icy + 3.0);
+              c.moveTo(icx - 5.2, icy - 3.6); c.lineTo(icx + 5.2, icy + 3.6);
+              c.moveTo(icx + 5.2, icy - 3.6); c.lineTo(icx - 5.2, icy + 3.6);
+              // Mini rotor tips
+              c.moveTo(icx - 6.8, icy - 3.6); c.lineTo(icx - 3.6, icy - 3.6);
+              c.moveTo(icx + 3.6, icy - 3.6); c.lineTo(icx + 6.8, icy - 3.6);
+              c.moveTo(icx - 6.8, icy + 3.6); c.lineTo(icx - 3.6, icy + 3.6);
+              c.moveTo(icx + 3.6, icy + 3.6); c.lineTo(icx + 6.8, icy + 3.6);
               c.stroke();
               c.beginPath();
-              c.arc(icx, icy, 1.6, 0, Math.PI * 2);
-              c.fill();
-            } else if (tidE === 'tnk' || tidE === 'apc' || tidE === 'ifv' || tidE === 'tec' || tidE === 'art' || tidE === 'mrl' || tidE === 'aa' || def?.chassis === 'tracked' || def?.chassis === 'wheeled') {
-              // Mini armored hull + turret silhouette
-              c.fillRect(icx - 5.0, icy - 0.5, 10.0, 3.4);
-              c.fillRect(icx - 2.5, icy - 3.0, 5.0, 2.6);
-              c.beginPath();
-              c.moveTo(icx + 2.2, icy - 1.9);
-              c.lineTo(icx + 5.6, icy - 1.9);
-              c.stroke();
-            } else if (tidE === 'sni' || tidE === 'atg') {
-              // Mini sniper / ATGM crosshair reticle
-              c.beginPath();
-              c.arc(icx, icy, 3.6, 0, Math.PI * 2);
-              c.stroke();
-              c.beginPath();
-              c.moveTo(icx - 5.2, icy); c.lineTo(icx + 5.2, icy);
-              c.moveTo(icx, icy - 5.2); c.lineTo(icx, icy + 5.2);
-              c.stroke();
-            } else if (tidE === 'mor' || tidE === 'for' || tidE === 'ew' || tidE === 'rer_station' || tidE === 'hq_bunker') {
-              // Mini tactical diamond / emplacement
-              c.beginPath();
-              c.moveTo(icx, icy - 4.0);
-              c.lineTo(icx + 4.0, icy);
-              c.lineTo(icx, icy + 4.0);
-              c.lineTo(icx - 4.0, icy);
+              c.moveTo(icx, icy - 2.2); c.lineTo(icx + 2.2, icy); c.lineTo(icx, icy + 2.2); c.lineTo(icx - 2.2, icy);
               c.closePath();
               c.fill();
+              if (tidIcon === 'fpv_fiber') {
+                // Subtle optical-fiber tether tail dot at bottom center
+                c.beginPath();
+                c.moveTo(icx, icy + 2.4); c.lineTo(icx, icy + 5.4);
+                c.stroke();
+              }
+            } else if (iconKind === 'tank') {
+              // Tank / Armor: classic military caterpillar track stadium/oval + compact center turret pip
+              c.beginPath();
+              roundRectPath(c, icx - 7.0, icy - 3.5, 14.0, 7.0, 3.5);
+              c.stroke();
+              c.beginPath();
+              c.arc(icx, icy, 1.5, 0, Math.PI * 2);
+              c.fill();
+            } else if (iconKind === 'mortar') {
+              // Mortar crew: classic military upward mortar arrow rooted on a solid baseplate circle
+              c.beginPath();
+              c.arc(icx, icy + 3.4, 2.0, 0, Math.PI * 2);
+              c.fill();
+              c.beginPath();
+              c.moveTo(icx, icy + 1.8); c.lineTo(icx, icy - 4.6);
+              c.moveTo(icx - 3.4, icy - 1.6); c.lineTo(icx, icy - 4.8); c.lineTo(icx + 3.4, icy - 1.6);
+              c.stroke();
+            } else if (iconKind === 'support') {
+              // Static / EW / Fortification: restrained hollow tactical diamond
+              c.beginPath();
+              c.moveTo(icx, icy - 4.4);
+              c.lineTo(icx + 4.8, icy);
+              c.lineTo(icx, icy + 4.4);
+              c.lineTo(icx - 4.8, icy);
+              c.closePath();
+              c.stroke();
             } else {
-              // Clean combat helmet silhouette (infantry / assault / sapper)
+              // Infantry / Assault squad: classic military crossed diagonals inside tactical frame
+              const rx0 = icx - 6.8;
+              const ry0 = icy - 4.2;
+              const rw = 13.6;
+              const rh = 8.4;
+              c.strokeRect(rx0, ry0, rw, rh);
               c.beginPath();
-              c.arc(icx, icy + 0.8, 4.1, Math.PI, 0, false);
-              c.lineTo(icx + 4.8, icy + 2.2);
-              c.lineTo(icx - 4.8, icy + 2.2);
-              c.closePath();
-              c.fill();
+              c.moveTo(rx0, ry0); c.lineTo(rx0 + rw, ry0 + rh);
+              c.moveTo(rx0 + rw, ry0); c.lineTo(rx0, ry0 + rh);
+              c.stroke();
             }
             c.restore();
           }

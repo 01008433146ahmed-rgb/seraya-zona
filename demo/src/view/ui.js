@@ -3503,6 +3503,7 @@ export class UIManager {
   invalidateHud6aCache() {
     this._lastHud6aBlSig = '';
     this._lastHud6aTcSig = '';
+    this._lastHud6aEndSig = '';
     this._minimapBgSig = '';
   }
 
@@ -3958,7 +3959,7 @@ export class UIManager {
         const actF = (u.acted || u.attacked) ? 1 : 0;
         const stF = u.status || '';
         const supF = u.suppressed ? 1 : 0;
-        const entF = u.entrenched ? 1 : 0;
+        const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
         return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${actF}:${stF}:${supF}:${entF}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
@@ -3974,17 +3975,36 @@ export class UIManager {
           const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
+          const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
           const nameKey = u.typeId === 'ass'
             ? 'hud6a.squad_assault'
             : u.typeId === 'inf'
               ? 'hud6a.squad_inf'
               : 'hud6a.squad_unit';
           const squadName = t(lang, nameKey, { n: idx1 });
-          const roleSvg = u.typeId === 'ass'
-            ? '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M7 1.5 L12 3.5 V7.2 C12 10 9.8 11.8 7 12.8 C4.2 11.8 2 10 2 7.2 V3.5 Z"/></svg>'
-            : (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
-              ? '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><rect x="2" y="7" width="10" height="4"/><path d="M4.5 7 V4.5 H9.5 V7"/><line x1="9.5" y1="5.7" x2="13" y2="5.7"/></svg>'
-              : '<svg class="hud6a-sq-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true"><path d="M2.5 9.5 L7 4 L11.5 9.5"/><path d="M4.5 11.5 L7 8.5 L9.5 11.5"/></svg>';
+          const stKey = isDefending
+            ? 'hud6a.sq_status_defend'
+            : isZeroAp
+              ? 'hud6a.sq_status_no_ap'
+              : isSel
+                ? 'hud6a.sq_status_active'
+                : 'hud6a.sq_status_ready';
+          const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : 'is-ready';
+          const stText = t(lang, stKey);
+          // Stage 5 Node 3B: Embedded inline SVG tactical portrait bust (0 external images, cdnHits=0!)
+          const portraitSvg = (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
+            ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="4" y="15" width="20" height="7" rx="3.5"/><path d="M9 15 V10.5 H19 V15"/><line x1="19" y1="12.5" x2="25" y2="12.5"/></svg>'
+            : u.typeId === 'mor'
+              ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="14" cy="21" r="3" fill="currentColor"/><line x1="14" y1="18" x2="14" y2="6"/><path d="M9 11 L14 6 L19 11"/></svg>'
+              : (u.typeId === 'fpv' || u.typeId === 'fpv_fiber')
+                ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><line x1="7" y1="8" x2="21" y2="20"/><line x1="21" y1="8" x2="7" y2="20"/><circle cx="14" cy="14" r="3" fill="currentColor"/></svg>'
+                : '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+                    '<path d="M8.5 12.2 C8.5 7.8 11 5.4 14 5.4 C17 5.4 19.5 7.8 19.5 12.2 Z" fill="currentColor" fill-opacity="0.22"/>' +
+                    '<path d="M7.6 12.2 H20.4"/>' +
+                    '<path d="M10.2 12.4 V14.6 C10.2 16.4 11.9 17.5 14 17.5 C16.1 17.5 17.8 16.4 17.8 14.6 V12.4"/>' +
+                    '<path d="M5.2 25.5 C5.8 20.6 9.1 18.6 14 18.6 C18.9 18.6 22.2 20.6 22.8 25.5" fill="currentColor" fill-opacity="0.16"/>' +
+                    '<line x1="14" y1="18.8" x2="14" y2="25.2" stroke-opacity="0.55"/>' +
+                  '</svg>';
 
           const rowWrap = document.createElement('div');
           rowWrap.className = 'hud6a-sq-item';
@@ -3992,17 +4012,23 @@ export class UIManager {
           const card = document.createElement('button');
           card.type = 'button';
           card.id = `hud6a-squad-${i + 1}`;
-          card.className = `hud6a-squad-card${isSel ? ' is-selected' : ''}${isZeroAp ? ' is-zero-ap' : ''}`;
+          card.className = `hud6a-squad-card${isSel ? ' is-selected' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
           card.dataset.uid = String(u.uid);
           card.dataset.ap = String(cAp);
           card.setAttribute('aria-pressed', isSel ? 'true' : 'false');
-          card.setAttribute('title', `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
+          card.setAttribute('title', `${squadName} · ${stText} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
           card.innerHTML =
-            `<div class="hud6a-sq-row">` +
-              `<span class="hud6a-sq-left">${roleSvg}<span class="hud6a-sq-name">${squadName}</span></span>` +
-              `<span class="hud6a-sq-ap">${cAp} / ${mAp} ${apShort}</span>` +
-            `</div>` +
-            `<div class="hud6a-sq-hp-track"><div class="hud6a-sq-hp-fill${hpCls}" style="width:${hpPct}%"></div></div>`;
+            `<span class="hud6a-sq-portrait" aria-hidden="true">${portraitSvg}</span>` +
+            `<div class="hud6a-sq-body">` +
+              `<div class="hud6a-sq-row">` +
+                `<span class="hud6a-sq-name">${squadName}</span>` +
+                `<span class="hud6a-sq-ap">${cAp}/${mAp} ${apShort}</span>` +
+              `</div>` +
+              `<div class="hud6a-sq-subrow">` +
+                `<span class="hud6a-sq-status ${stCls}">${stText}</span>` +
+                `<div class="hud6a-sq-hp-track"><div class="hud6a-sq-hp-fill${hpCls}" style="width:${hpPct}%"></div></div>` +
+              `</div>` +
+            `</div>`;
 
           const infoBtn = document.createElement('button');
           infoBtn.type = 'button';
@@ -4095,12 +4121,37 @@ export class UIManager {
       if (ammoEl) ammoEl.textContent = ammoStr;
     }
 
-    // 6. Bottom-Right: Single muted brick-red End Turn button with crisp 1px white border
+    // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & calm all-0-AP highlight (zero per-frame DOM churn!)
     const endBtn = this._el('hud6a-end-turn');
     if (endBtn) {
-      endBtn.textContent = t(lang, 'hud6a.end_turn');
-      endBtn.setAttribute('title', t(lang, 'hud6a.end_turn_tip'));
-      endBtn.disabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
+      let mobileCount = 0;
+      let readyApCount = 0;
+      for (let i = 0; i < allUnits.length; i++) {
+        const pu = allUnits[i];
+        if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        if (getUnitType(pu.typeId)?.staticObj) continue;
+        mobileCount++;
+        if (Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
+      }
+      const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
+      const isTurnReady = !isDisabled && mobileCount > 0 && readyApCount === 0;
+      const endSig = `${lang}|${isDisabled ? 1 : 0}|${isTurnReady ? 1 : 0}`;
+      if (endSig !== this._lastHud6aEndSig) {
+        this._lastHud6aEndSig = endSig;
+        const endLblEl = this._el('hud6a-end-turn-lbl');
+        const endKeyEl = this._el('hud6a-end-turn-key');
+        if (endLblEl) {
+          endLblEl.textContent = t(lang, 'hud6a.end_turn');
+        } else {
+          endBtn.textContent = t(lang, 'hud6a.end_turn');
+        }
+        if (endKeyEl) {
+          endKeyEl.textContent = t(lang, 'hud6a.end_turn_key');
+        }
+        endBtn.setAttribute('title', t(lang, 'hud6a.end_turn_tip'));
+        endBtn.disabled = isDisabled;
+        endBtn.classList.toggle('is-turn-ready', isTurnReady);
+      }
     }
   }
 
