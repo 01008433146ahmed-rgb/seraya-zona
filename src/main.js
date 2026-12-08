@@ -262,6 +262,7 @@ export class GameLoop {
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
       squadCamActive: false,
+      stage3Weather: 'snow',
       assaultWeaponMode: 'mg',
       streetOverwatchIds: new Set(),
       spotterAimMode: false,
@@ -470,6 +471,7 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
       },
       onToggleSquadCam: () => this.toggleSquadCam(),
+      onCycleStage3Weather: () => this.cycleStage3Weather(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
       onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
@@ -589,6 +591,7 @@ export class GameLoop {
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
     this.uiState.squadCamActive = false;
+    this.uiState.stage3Weather = 'snow';
     this.uiState.assaultWeaponMode = 'mg';
     this._lastMoveAckAtMs = 0;
     this._lastMoveAck = null;
@@ -3040,6 +3043,24 @@ export class GameLoop {
     }
     this._immersionManualOverrideUid = null;
     return this.enterSquadCam();
+  }
+
+  getStage3Weather() {
+    return this.renderer?.getStage3Weather?.() || this.uiState?.stage3Weather || 'snow';
+  }
+
+  setStage3Weather(preset = 'snow') {
+    const next = this.renderer?.setStage3Weather?.(preset) || 'snow';
+    if (this.uiState) this.uiState.stage3Weather = next;
+    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
+    return next;
+  }
+
+  cycleStage3Weather() {
+    const next = this.renderer?.cycleStage3Weather?.() || 'snow';
+    if (this.uiState) this.uiState.stage3Weather = next;
+    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
+    return next;
   }
 
   getSquadCamAudioState() {

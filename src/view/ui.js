@@ -3912,7 +3912,8 @@ export class UIManager {
       }
     }
 
-    // 2. Top-Right: 3 monochrome 1px buttons (Camera, Sound, Menu)
+    // 2. Top-Right: 4 monochrome 1px buttons (Weather, Camera, Sound, Menu)
+    this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
     const camBtn = this._el('hud6a-btn-cam');
     if (camBtn) {
       const sqOn = Boolean(uiState?.squadCamActive);
@@ -4114,6 +4115,24 @@ export class UIManager {
     sndBtn.setAttribute('aria-label', tip);
     sndBtn.querySelector('.hud6a-ico-snd-on')?.classList.toggle('hidden', isMuted);
     sndBtn.querySelector('.hud6a-ico-snd-off')?.classList.toggle('hidden', !isMuted);
+  }
+
+  _syncHud6aWeatherBtn(lang = this.lang || 'ru', weather = 'snow') {
+    const wxBtn = this._el('hud6a-btn-weather');
+    if (!wxBtn) return;
+    const wx = (weather === 'moonlit' || weather === 'ash' || weather === 'snow') ? weather : 'snow';
+    wxBtn.dataset.weather = wx;
+    const tipKey = wx === 'moonlit'
+      ? 'hud6a.weather_moonlit'
+      : wx === 'ash'
+        ? 'hud6a.weather_ash'
+        : 'hud6a.weather_snow';
+    const tip = t(lang, tipKey);
+    wxBtn.setAttribute('title', tip);
+    wxBtn.setAttribute('aria-label', tip);
+    wxBtn.querySelector('.hud6a-ico-wx-snow')?.classList.toggle('hidden', wx !== 'snow');
+    wxBtn.querySelector('.hud6a-ico-wx-moonlit')?.classList.toggle('hidden', wx !== 'moonlit');
+    wxBtn.querySelector('.hud6a-ico-wx-ash')?.classList.toggle('hidden', wx !== 'ash');
   }
 
   _renderOnboarding(state, uiState = {}) {
@@ -8744,7 +8763,14 @@ export class UIManager {
       });
     }
 
-    // Top-Right 3 monochrome icon buttons
+    // Top-Right 4 monochrome icon buttons
+    this._el('hud6a-btn-weather')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      const nextWx = this.handlers.onCycleStage3Weather?.() || 'snow';
+      this._syncHud6aWeatherBtn(this.lang, nextWx);
+    });
     this._el('hud6a-btn-cam')?.addEventListener('click', (e) => {
       e.stopPropagation();
       e.currentTarget.blur?.();
