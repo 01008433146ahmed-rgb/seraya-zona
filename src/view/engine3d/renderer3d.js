@@ -6,7 +6,7 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getTile, getElevation, isInBounds } from '../../core/state.js';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { hasLos } from '../../core/map.js';
 import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
@@ -3316,8 +3316,29 @@ export class Renderer3D {
     return chosen;
   }
 
+  /**
+   * Immediately clears all transient enemy/duel/story camera overrides and SquadCam shot-hold/orbit locks
+   * so explicit squad switches or player turn handoffs NEVER remain pinned to a previous unit.
+   */
+  clearTransientCameraLocks() {
+    this._duelCam = null;
+    this._storyMoveCam = null;
+    this._storyCam?.reset?.();
+    const sc = this._squadCam;
+    if (sc) {
+      sc.shotHoldMs = 0;
+      sc.hasShotHoldTarget = false;
+      sc.orbitHoldDir = 0;
+      sc.orbitEdgeDir = 0;
+      sc.orbitEdgeDwellMs = 0;
+      sc.orbitEdgeStrength = 0;
+      sc.orbitEdgeActive = false;
+    }
+  }
+
   enterSquadCam(state, unitId = null, uiState = null) {
     if (!state || !this.camera) return false;
+    this.clearTransientCameraLocks();
     const pickUnit = (uid) => {
       if (uid != null) {
         const found = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid);
@@ -3550,6 +3571,22 @@ export class Renderer3D {
           this.camera.eyePos[1] = sEy;
           this.camera.eyePos[2] = sEz;
         }
+        this._scratchSquadEye[0] = sEx;
+        this._scratchSquadEye[1] = sEy;
+        this._scratchSquadEye[2] = sEz;
+        this._scratchSquadLook[0] = sLx;
+        this._scratchSquadLook[1] = sLy;
+        this._scratchSquadLook[2] = sLz;
+        this.camera.applyCinematicPose(
+          this._scratchSquadEye,
+          this._scratchSquadLook,
+          this._scratchSquadUp,
+          58,
+          this.viewW || 1280,
+          this.viewH || 720,
+          0.28,
+          280
+        );
       } else if (switchedUnit) {
         this._squadCam._unitSwitchJump = true;
         this._squadCam.shotHoldMs = 0;
@@ -4112,6 +4149,10 @@ export class Renderer3D {
       0.28,
       280
     );
+    this.camera.targetX = ax;
+    this.camera.targetZ = az;
+    this.camera.goalX = ax;
+    this.camera.goalZ = az;
     return true;
   }
 
