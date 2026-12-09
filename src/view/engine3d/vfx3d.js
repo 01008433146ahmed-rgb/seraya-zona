@@ -2060,24 +2060,25 @@ export class VfxSystem3D {
    * Dust & soil puff when infantry squad leaps down into a frontline trench!
    */
   spawnTrenchJumpDust(x, y, z) {
-    for (let i = 0; i < 7; i++) {
+    // Stage 5.8 Node 2.1: Crisp cool grey-concrete boot dust (no muddy yellow-brown halo around soldiers!)
+    for (let i = 0; i < 4; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = 0.65 + this._rnd() * 1.15;
+      const spd = 0.45 + this._rnd() * 0.75;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.24,
-        y: y + 0.08,
-        z: z + Math.sin(ang) * 0.24,
+        x: x + Math.cos(ang) * 0.18,
+        y: y + 0.06,
+        z: z + Math.sin(ang) * 0.18,
         vx: Math.cos(ang) * spd,
-        vy: 0.55 + this._rnd() * 0.65,
+        vy: 0.32 + this._rnd() * 0.42,
         vz: Math.sin(ang) * spd,
-        drag: 2.1, grav: 0.8,
-        age: 0, life: 0.58 + this._rnd() * 0.25,
-        size0: 0.24, size1: 0.82,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        drag: 2.6, grav: 1.0,
+        age: 0, life: 0.30 + this._rnd() * 0.14,
+        size0: 0.16, size1: 0.40,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.44, g0: 0.38, b0: 0.29,
-        r1: 0.28, g1: 0.24, b1: 0.19,
-        a0: 0.64, a1: 0.0
+        r0: 0.34, g0: 0.35, b0: 0.37,
+        r1: 0.24, g1: 0.25, b1: 0.27,
+        a0: 0.28, a1: 0.0
       });
     }
   }

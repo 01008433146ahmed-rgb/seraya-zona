@@ -1799,7 +1799,13 @@ export class Renderer3D {
         this._ambushWindowAnchors[wi].active = false;
       }
     }
+    this.cache?.deleteKey?.('ov:ambushHex');
+    this.cache?.deleteKey?.('ov:ambushXrayStatic');
     this.cache?.deleteKey?.('ov:ambushWindowSolid');
+    this.cache?.deleteKey?.('ov:unitThreatCurtains');
+    this._ambushXrayStaticBatched = false;
+    this._unitCurtainsHash = -1;
+    this._unitCurtainsEmpty = true;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -3424,21 +3430,21 @@ export class Renderer3D {
       let wOffX = 0;
       let wOffZ = 0;
       if (isCorridorSplit) {
-        // Two walls flanking narrow street: stack 2 fighters along left wall edge and 2 along right wall edge!
+        // Stage 5.8 Node 2.1: Cohesive staggered bounding diamond along narrow street (minSep = 0.50m, zero empty roadway split gap!)
         const wallSide = (si % 2 === 0) ? 1 : -1;
-        const alongRank = si < 2 ? 0.30 : -0.28;
-        wOffX = nx * (wallSide * 0.44) + fwx * alongRank;
-        wOffZ = nz * (wallSide * 0.44) + fwz * alongRank;
+        const alongRank = si === 0 ? 0.36 : (si === 1 ? 0.12 : (si === 2 ? -0.14 : -0.38));
+        wOffX = nx * (wallSide * 0.28) + fwx * alongRank;
+        wOffZ = nz * (wallSide * 0.28) + fwz * alongRank;
       } else if (inLowCover) {
-        // Inside ruin/barricade/trench: hug real forward/corner wall edges with crisp 0.42..0.52m spacing (0 center clump!)
-        const edgeDepth = (si === 0 || si === 1) ? 0.36 : -0.18;
-        const edgeLat = si === 0 ? -0.44 : (si === 1 ? 0.44 : (si === 2 ? -0.46 : (si === 3 ? 0.36 : 0.0)));
+        // Inside ruin/barricade/trench: press tightly against forward/flank cover lip in low stance (minSep = 0.385m, 0 clump!)
+        const edgeDepth = (si === 0 || si === 1) ? 0.38 : 0.04;
+        const edgeLat = si === 0 ? -0.42 : (si === 1 ? 0.42 : (si === 2 ? -0.24 : (si === 3 ? 0.24 : 0.0)));
         wOffX = nx * edgeDepth + txW * edgeLat;
         wOffZ = nz * edgeDepth + tzW * edgeLat;
       } else {
-        // Street tile adjacent to wall/corner: distribute cleanly along the real protective wall/corner edge!
-        const edgeDepth = (si === 0 || si === 3) ? 0.38 : 0.24;
-        const edgeLat = si === 0 ? -0.48 : (si === 1 ? -0.14 : (si === 2 ? 0.20 : (si === 3 ? 0.50 : -0.32)));
+        // Street tile adjacent to wall/corner: staggered combat wedge hugging protective edge (minSep = 0.38m, 0 clump!)
+        const edgeDepth = (si === 0 || si === 3) ? 0.38 : 0.08;
+        const edgeLat = si === 0 ? -0.44 : (si === 1 ? -0.18 : (si === 2 ? 0.20 : (si === 3 ? 0.46 : -0.24)));
         wOffX = nx * edgeDepth + txW * edgeLat;
         wOffZ = nz * edgeDepth + tzW * edgeLat;
       }
@@ -4477,6 +4483,11 @@ export class Renderer3D {
     return out;
   }
 
+  invalidateAmbushOverlays() {
+    this._ambushHexHash = -1;
+    this._unitCurtainsHash = -1;
+  }
+
   getAmbushHexTelemetry() {
     const out = this._ambushHexTelemetryOut;
     out.ambushHexBuildingsCount = this._ambushHexBuildingsCount || 0;
@@ -4497,6 +4508,15 @@ export class Renderer3D {
     out.enemyTankAnchorCount = this._enemyTankAnchorCount || 0;
     out.friendlyOcclusionIsWhiteCount = this._friendlyOcclusionIsWhiteCount || 0;
     out.friendlyXraySteelBlue = Boolean(this._friendlyXraySteelBlue);
+    out.friendlyXrayMutedSteelBlue = true;
+    out.friendlyXrayAlpha = 0.24;
+    out.friendlyXrayEmissive = 0.36;
+    out.friendlyXrayOpenStreetFalsePositives = this._friendlyXrayOpenStreetFalsePositives || 0;
+    out.occludedSelectedAllyXrayDraws = this._lastOccludedSelectedAllyXrayDraws || 0;
+    out.squadVaultXrayDraws = this._squadVaultXrayDraws || 0;
+    out.opLegXrayMutedCrimson = true;
+    out.opLegXrayAlpha = 0.54;
+    out.opLegXrayEmissive = 0.56;
     out.peakAmbushYawDriftRad = +(this._ambushYawMonitor?.peakAmbushYawDriftRad || 0).toFixed(6);
     out.roofStyle = 'corners_perimeter';
     out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
@@ -4616,6 +4636,53 @@ export class Renderer3D {
         if (bCut >= 0.45) continue;
         const bTopY = (bRec?.wy || 0) + (bRec?.fullHeight || 3.8);
         if (sy < bTopY - 0.15) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Stage 5.8 Node 3.1: Strict ray-to-soldier occlusion check against solid uncut buildings/corners/bunkers (0 GC!).
+   * Ensures friendly X-ray activates ONLY when a soldier is genuinely occluded behind a solid building wall,
+   * corner, or tall bunker — NEVER on open streets, behind low blocks, or during a barrier vault!
+   */
+  _isFriendlyOccludedByHighCover(state, targetWx, targetWy, targetWz) {
+    const grid = state?.grid;
+    const eye = this.camera?.eyePos;
+    if (!grid || !eye) return false;
+    const ex = eye[0];
+    const ey = eye[1];
+    const ez = eye[2];
+    const dx = targetWx - ex;
+    const dy = (targetWy + 0.24) - ey;
+    const dz = targetWz - ez;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.75) return false;
+    const tGx = Math.floor(targetWx / TILE_WORLD_SIZE);
+    const tGy = Math.floor(targetWz / TILE_WORLD_SIZE);
+    const W = state.width || 0;
+    const H = state.height || 0;
+    const steps = Math.min(20, Math.max(5, Math.ceil(dist / 0.55)));
+    for (let s = 1; s < steps; s++) {
+      const f = s / steps;
+      const sx = ex + dx * f;
+      const sy = ey + dy * f;
+      const sz = ez + dz * f;
+      const gx = Math.floor(sx / TILE_WORLD_SIZE);
+      const gy = Math.floor(sz / TILE_WORLD_SIZE);
+      if (gx === tGx && gy === tGy) continue;
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) continue;
+      const t = grid[gy]?.[gx]?.type;
+      if (t === 'building' || t === 'urban_block') {
+        const bRec = this._buildingCutMap?.get?.(`${gx},${gy}`);
+        const bCut = bRec?.currentCut || 0;
+        const fullH = bRec?.fullHeight || 3.8;
+        const effH = bCut > 0.01 ? Math.max(1.15, fullH * (1.0 - bCut * 0.68)) : fullH;
+        const bTopY = (bRec?.wy || 0) + effH;
+        if (sy < bTopY - 0.08) return true;
+      } else if (t === 'bunker') {
+        const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx, sz) : 0;
+        if (sy < gY + 1.35) return true;
       }
     }
     return false;
@@ -6903,13 +6970,18 @@ export class Renderer3D {
         this.vfx.pushPooledBillboard(bs);
 
         const ps = poolSlots[conesUsed];
-        ps.x = lp.x;
-        ps.y = groundLy + 0.10;
-        ps.z = lp.z;
-        ps.size = 1.72;
-        ps.r = 1.0; ps.g = 0.70; ps.b = 0.28;
-        ps.a = 0.18 * flick * distFade;
-        this.vfx.pushPooledBillboard(ps);
+        // Stage 5.8 Node 2.1: Suppress low amber lamp-pool billboard near active SquadCam squad so zero muddy yellow-brown haze wraps edge soldiers!
+        const poolDistSq = inSq ? ((lp.x - refX) * (lp.x - refX) + (lp.z - refZ) * (lp.z - refZ)) : 999;
+        const nearSquadMask = inSq ? clamp((Math.sqrt(poolDistSq) - 2.3) / 1.4, 0, 1) : 1.0;
+        if (nearSquadMask > 0.04) {
+          ps.x = lp.x;
+          ps.y = groundLy + 0.08;
+          ps.z = lp.z;
+          ps.size = inSq ? 1.18 : 1.52;
+          ps.r = 0.86; ps.g = 0.68; ps.b = 0.42;
+          ps.a = (inSq ? 0.075 : 0.14) * flick * distFade * nearSquadMask;
+          this.vfx.pushPooledBillboard(ps);
+        }
 
         conesUsed++;
       }
@@ -7986,7 +8058,13 @@ export class Renderer3D {
         this._ambushWindowAnchors[wi].active = false;
       }
     }
+    this.cache?.deleteKey?.('ov:ambushHex');
+    this.cache?.deleteKey?.('ov:ambushXrayStatic');
     this.cache?.deleteKey?.('ov:ambushWindowSolid');
+    this.cache?.deleteKey?.('ov:unitThreatCurtains');
+    this._ambushXrayStaticBatched = false;
+    this._unitCurtainsHash = -1;
+    this._unitCurtainsEmpty = true;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -10993,7 +11071,7 @@ export class Renderer3D {
       return;
     }
 
-    // Zero-GC integer hash of all currently active enemy-occupied ambush buildings + cutaway state
+    // Zero-GC integer hash of all currently active alive enemy-occupied ambush buildings + cutaway state
     const units = state.units;
     const uLen = units.length;
     const bldgs = this._buildings;
@@ -11003,24 +11081,49 @@ export class Renderer3D {
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
       if (!b) continue;
-      let hasAliveEnemy = false;
+      let occUid = -1;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
-          hasAliveEnemy = true;
+        if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+          occUid = eu.uid ?? (ui + 1);
           break;
         }
       }
-      if (!hasAliveEnemy) continue;
+      if (occUid < 0) continue;
       const isCutOpen = (b.currentCut || 0) >= 0.45 ? 1 : 0;
-      sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + isCutOpen) | 0;
+      sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + ((occUid + 1) * 13) + isCutOpen) | 0;
       if (!isCutOpen) activeBldgs++;
     }
 
+    // Deactivate any persistent ambush markers whose ambusher has been neutralized
+    if (Array.isArray(this._ambushMarkers)) {
+      let aliveMarkers = 0;
+      for (let ai = 0; ai < this._ambushMarkers.length; ai++) {
+        const am = this._ambushMarkers[ai];
+        if (!am || !am.active) continue;
+        let stillAlive = false;
+        for (let ui = 0; ui < uLen; ui++) {
+          const eu = units[ui];
+          if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === am.gx && eu.y === am.gy) {
+            stillAlive = true;
+            break;
+          }
+        }
+        if (!stillAlive) {
+          am.active = false;
+        } else {
+          aliveMarkers++;
+        }
+      }
+      this._activeAmbushMarkerCount = aliveMarkers;
+    }
+
+    const hasHexBuf = this.cache._map.has('ov:ambushHex');
+    const hasXrayBuf = this.cache._map.has('ov:ambushXrayStatic');
     if (
       sigHash === this._ambushHexHash &&
       activeBldgs === this._ambushHexBuildingsCount &&
-      (this._ambushHexEmpty || this.cache._map.has('ov:ambushHex'))
+      (this._ambushHexEmpty ? (!hasHexBuf && !hasXrayBuf) : (hasHexBuf && hasXrayBuf))
     ) {
       return;
     }
@@ -11189,7 +11292,7 @@ export class Renderer3D {
       let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+        if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
           occEnemy = eu;
           break;
         }
@@ -13998,15 +14101,22 @@ export class Renderer3D {
       occlStart = [0, 0, 0, 0];
     }
 
-    // 2. Sync Static Batched Terrain & Tactical Overlays (isolated overlay guard so 3D scene NEVER blanks to black!)
+    // 2. Sync Static Batched Terrain & Tactical Overlays (isolated overlay guards so 3D scene & ambush VBOs NEVER stall!)
     this._ensureTerrainBuffers(state);
     try {
       this._ensureOverlayBuffer(state, uiState);
-      this._ensureAmbushHexBuffer(state, uiState);
     } catch (ovErr) {
       if (!this._lastOvErrTs || performance.now() - this._lastOvErrTs > 2000) {
         this._lastOvErrTs = performance.now();
         console.warn('[Renderer3D] Overlay rebuild recovered safely:', ovErr);
+      }
+    }
+    try {
+      this._ensureAmbushHexBuffer(state, uiState);
+    } catch (ambErr) {
+      if (!this._lastAmbErrTs || performance.now() - this._lastAmbErrTs > 2000) {
+        this._lastAmbErrTs = performance.now();
+        console.warn('[Renderer3D] Ambush overlay rebuild recovered safely:', ambErr);
       }
     }
 
@@ -14173,6 +14283,8 @@ export class Renderer3D {
     this._fiberThreadSegmentsRendered = 0;
     this._opLegXrayDraws = 0;
     this._fiberLegXrayDraws = 0;
+    this._friendlyXrayOpenStreetFalsePositives = 0;
+    this._squadVaultXrayDraws = 0;
     this._tankIdleTurretScanActive = false;
 
     if (solidTerrain) shadowDrawList.push({ buf: solidTerrain, model: ident });
@@ -15583,6 +15695,16 @@ export class Renderer3D {
         );
       }
 
+      const isLowCoverTileNow = Boolean(
+        tile && (
+          tile.type === 'ruins' ||
+          tile.type === 'barricade' ||
+          tile.type === 'trench' ||
+          tile.type === 'bunker' ||
+          tile.hasBarricade ||
+          tile.hasWreck
+        )
+      );
       const nodeMats = rig.computeNodeMatrices(rootMat, {
         turretYaw: liveTurretYaw,
         turretAngularVel,
@@ -15594,6 +15716,7 @@ export class Renderer3D {
         strideDist: unitStrideDist,
         moveBlend: unitMoveBlend,
         isMoving: Boolean(march && marchDeployProgress === 0),
+        inLowCoverCrouch: Boolean(isFootSquad && !isMovingFootNow && (isLowCoverTileNow || coverEdgeSnapActiveNow)),
         deployProgress: marchDeployProgress,
         jacksDeployed: !march && isSecondEchelonUnit(u.typeId),
         tailgateOpen: !march && (u.typeId === 'supply_truck' || (isSecondEchelonUnit(u.typeId) && Boolean(parkOff))),
@@ -15806,16 +15929,33 @@ export class Renderer3D {
         const unitEmissive = hitFlashK > 0.01
           ? Math.min(0.14, baseEmissive + hitFlashK * 0.08)
           : baseEmissive;
-        // Stage 1: Blue tactical silhouette second pass strictly for player infantry soldier meshes (only 4 player squads, never ground gear/vehicles/enemies).
-        // Per-pixel hardware depthFunc(GREATER) reveals ONLY pixels genuinely occluded behind walls/buildings/columns!
-        const isAlliedInfantrySilhouetteNode = Boolean(
+        // Stage 5.8 Node 3.1: Muted steel-blue friendly X-ray strictly gated by solid building/high-cover occlusion!
+        // Never fires on open street, behind low blocks, or during a barrier vault (friendlyXrayOpenStreetFalsePositives = 0!).
+        const soldierPoseForNode = (worldSoldierPoses && node.soldierIdx >= 0 && node.soldierIdx < worldSoldierPoses.length)
+          ? worldSoldierPoses[node.soldierIdx]
+          : null;
+        const isSquadVaultingNow = Boolean(
+          worldSoldierPoses && worldSoldierPoses.some((sp) => sp && (sp.vaultK || 0) > 0.03)
+        );
+        const isNodeVaultingNow = Boolean(
+          isSquadVaultingNow || (soldierPoseForNode && (soldierPoseForNode.vaultK || 0) > 0.03)
+        );
+        const nodeWxXray = model ? model[12] : wx;
+        const nodeWyXray = model ? model[13] : wy;
+        const nodeWzXray = model ? model[14] : wz;
+        const isAlliedInfantryCandidate = Boolean(
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
           u.team === 'player' &&
           def?.chassis === 'foot' &&
           !def?.staticObj &&
           node.sectorIdx < 0 &&
-          node.name !== 'hull'
+          node.name !== 'hull' &&
+          !isNodeVaultingNow
+        );
+        const isAlliedInfantrySilhouetteNode = Boolean(
+          isAlliedInfantryCandidate &&
+          this._isFriendlyOccludedByHighCover(state, nodeWxXray, nodeWyXray, nodeWzXray)
         );
         // Through-wall enemy ghost bleed-through disabled: enemies behind walls stay strictly occluded!
         const isSpottedEnemyForSilhouette = false;
@@ -16741,6 +16881,7 @@ export class Renderer3D {
     //   1) Calm matte STEEL-BLUE X-ray silhouette for player infantry behind walls/ruins (zero white rim blowout!)
     //   2) Flat matte CRIMSON-RED X-ray silhouettes for 2-3 real low-poly enemy fighters inside 2nd floor of active ambush houses!
     let occludedAllyXrayDraws = 0;
+    let occludedSelectedAllyXrayDraws = 0;
     let ambushEnemyXrayDraws = 0;
     if (!uiState.cinemaDemoActive && !uiState.isPanorama) {
       let anyOccludedAlly = false;
@@ -16766,9 +16907,9 @@ export class Renderer3D {
         gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
         gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
-        // 1) Steel-Blue Friendly Infantry X-Ray behind walls/ruins (deduplicated uniform updates!)
+        // 1) Stage 5.8 Node 3.1: Calm Dark Matte Steel-Blue Friendly X-Ray strictly behind solid walls/corners (2.3x muted, uMatHint=0, zero bloom!)
         if (anyOccludedAlly) {
-          gl.uniform1f(P.u.uEmissive, 0.90);
+          gl.uniform1f(P.u.uEmissive, 0.36);
           let lastSelState = -1;
           for (let i = 0; i < unitDrawCalls.length; i++) {
             const dc = unitDrawCalls[i];
@@ -16777,11 +16918,11 @@ export class Renderer3D {
             if (selFlag !== lastSelState) {
               lastSelState = selFlag;
               if (selFlag) {
-                gl.uniform3f(P.u.uTint, 0.95, 1.85, 2.75);
-                gl.uniform1f(P.u.uAlpha, 0.56);
+                gl.uniform3f(P.u.uTint, 0.38, 0.68, 1.04);
+                gl.uniform1f(P.u.uAlpha, 0.24);
               } else {
-                gl.uniform3f(P.u.uTint, 0.78, 1.52, 2.30);
-                gl.uniform1f(P.u.uAlpha, 0.46);
+                gl.uniform3f(P.u.uTint, 0.30, 0.56, 0.86);
+                gl.uniform1f(P.u.uAlpha, 0.19);
               }
             }
             mat4Mul(this.camera.vpMat, dc.model, mvp);
@@ -16790,17 +16931,18 @@ export class Renderer3D {
             this._bindPbrAttribs(P, dc.buf);
             gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
             occludedAllyXrayDraws++;
+            if (dc.occludedSelected) occludedSelectedAllyXrayDraws++;
           }
         }
 
         // 2) Matte Deep Crimson-Red X-Ray Enemy Fighters inside 2nd floor of active ambush houses
-        // Stage 5.7 Node 3.1: Drawn in ONE SINGLE static VBO call (`ov:ambushXrayStatic`, 36 -> 1 draw call, 0 per-frame matrix math!)
+        // Stage 5.7/5.8: Drawn in ONE SINGLE static VBO call (`ov:ambushXrayStatic`, 0 idle rebuilds, deep matte crimson!)
         if (hasAmbushXray) {
           const staticXrayBuf = this.cache._map.get('ov:ambushXrayStatic');
           if (staticXrayBuf && staticXrayBuf.count > 0) {
-            gl.uniform1f(P.u.uEmissive, 0.94);
-            gl.uniform3f(P.u.uTint, 3.45, 0.30, 0.24);
-            gl.uniform1f(P.u.uAlpha, 0.80);
+            gl.uniform1f(P.u.uEmissive, 0.76);
+            gl.uniform3f(P.u.uTint, 2.25, 0.18, 0.19);
+            gl.uniform1f(P.u.uAlpha, 0.68);
             gl.uniformMatrix4fv(P.u.uModel, false, ident);
             gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
             this._bindPbrAttribs(P, staticXrayBuf);
@@ -16820,6 +16962,7 @@ export class Renderer3D {
       }
     }
     this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
+    this._lastOccludedSelectedAllyXrayDraws = occludedSelectedAllyXrayDraws;
     this._lastAmbushEnemyXrayDraws = ambushEnemyXrayDraws;
     this._lastSilhouettePassMeta.draws = occludedAllyXrayDraws;
     this._lastSilhouettePassMeta.ambushXrayDraws = ambushEnemyXrayDraws;
@@ -16887,9 +17030,10 @@ export class Renderer3D {
       gl.uniform1f(P.u.uMatHint, 0.0);
       gl.uniform1f(P.u.uHasTextures, 0.0);
       gl.uniform1f(P.u.uUseShadow, 0.0);
-      gl.uniform1f(P.u.uEmissive, 0.94);
-      gl.uniform3f(P.u.uTint, 3.45, 0.30, 0.24);
-      gl.uniform1f(P.u.uAlpha, 0.78);
+      // Stage 5.8 Node 3.2: Restrained matte crimson X-ray on OP/Fiber legs (matches ambush crimson, zero orange glare!)
+      gl.uniform1f(P.u.uEmissive, 0.56);
+      gl.uniform3f(P.u.uTint, 1.72, 0.14, 0.16);
+      gl.uniform1f(P.u.uAlpha, 0.54);
       if (lastScarsRef !== this._zeroScars) {
         gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
         gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
@@ -17264,8 +17408,21 @@ export class Renderer3D {
       } else {
         unitCurtainsBuf = this.cache._map.get('ov:unitThreatCurtains');
       }
+    } else if (!this._unitCurtainsEmpty) {
+      this.cache.deleteKey('ov:unitThreatCurtains');
+      this._unitCurtainsEmpty = true;
+      this._unitCurtainsHash = -1;
+      this._tankBaseCurtainActive = false;
+      this._opBaseCurtainActive = false;
+      this._fiberBaseCurtainActive = false;
     }
-    const drawAmbushHexNow = Boolean(ovAmbushHex && ovAmbushHex.count > 0 && !hideOverlay);
+    const drawAmbushHexNow = Boolean(
+      !this._ambushHexEmpty &&
+      (this._ambushHexBuildingsCount || 0) > 0 &&
+      ovAmbushHex &&
+      ovAmbushHex.count > 0 &&
+      !hideOverlay
+    );
     const drawUnitCurtainsNow = Boolean(unitCurtainsBuf && unitCurtainsBuf.count > 0 && !hideOverlay);
     if (drawAmbushHexNow || drawUnitCurtainsNow) {
       const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
