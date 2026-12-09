@@ -594,6 +594,24 @@ export class Renderer3D {
     }));
     this._enemyFiberAnchorCount = 0;
     this._fiberBaseCurtainActive = false;
+    this._enemyEwAnchors = Array.from({ length: 4 }, () => ({
+      active: false, uid: -1, gx: -1, gy: -1, wx: 0, wy: 0, wz: 0, badgeWy: 0, baseYaw: 0, hp: 0, maxHp: 65
+    }));
+    this._enemyEwAnchorCount = 0;
+    this._ewRingSeenSet = new Set();
+    this._ewDashedRingCount = 0;
+    this._ewDomeCount = 0;
+    this._ewAntennaYawMinRad = Infinity;
+    this._ewAntennaYawMaxRad = -Infinity;
+    this._infantryDefenseSandbagRingCount = 0;
+    this._infantryDefenseSteelBlueContourCount = 0;
+    this._infantryDefenseLowCrouchActive = false;
+    this._stage510Telemetry = {
+      dangerousPathSegmentCount: 0,
+      safePathSegmentCount: 0,
+      dangerousPathSegmentRedActive: false,
+      safePathSegmentTealActive: false
+    };
     this._unitCurtainsHash = 0;
     this._unitCurtainsEmpty = true;
     this._fiberThreadSegmentsRendered = 0;
@@ -4582,6 +4600,54 @@ export class Renderer3D {
 
   getEnemyFiberAnchors() {
     return this._enemyFiberAnchors || [];
+  }
+
+  getEnemyEwAnchors() {
+    return this._enemyEwAnchors || [];
+  }
+
+  _isTileUnderEnemyIntercept(state, gx, gy) {
+    const units = state?.units;
+    if (!Array.isArray(units)) return false;
+    for (let i = 0; i < units.length; i++) {
+      const eu = units[i];
+      if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player') continue;
+      const t = getTile(state, eu.x, eu.y)?.type;
+      const isAmbushHouse = (eu.typeId === 'inf' && (t === 'building' || t === 'urban_block'));
+      const isOp = (eu.typeId === 'for');
+      if (!isAmbushHouse && !isOp) continue;
+      const dist = Math.abs(eu.x - gx) + Math.abs(eu.y - gy);
+      const maxRange = isOp ? 4 : 4;
+      if (dist <= 0 || dist > maxRange) continue;
+      if (dist <= 1 || hasLos(state, eu.x, eu.y, gx, gy)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  getStage510Telemetry() {
+    const ewRig = getUnitRig3D('ew', 'red');
+    const t510 = this._stage510Telemetry || {};
+    const rotDeg = (this._ewAntennaYawMaxRad > -Infinity && this._ewAntennaYawMinRad < Infinity)
+      ? +(((this._ewAntennaYawMaxRad - this._ewAntennaYawMinRad) * 180) / Math.PI).toFixed(2)
+      : 0;
+    return {
+      ewRigActive: Boolean(ewRig?.meta?.ewRigActive && ewRig?.meta?.ewTripodPresent && (ewRig?.meta?.ewGeneratorAndCasesCount || 0) >= 3),
+      ewTripodPresent: Boolean(ewRig?.meta?.ewTripodPresent),
+      ewGeneratorAndCasesCount: ewRig?.meta?.ewGeneratorAndCasesCount || 0,
+      ewAntennaRotSpanDeg: rotDeg,
+      ewDashedRingCount: this._ewDashedRingCount || 0,
+      ewDomeCount: this._ewDomeCount || 0,
+      enemyEwAnchorCount: this._enemyEwAnchorCount || 0,
+      infantryDefenseSandbagRingCount: this._infantryDefenseSandbagRingCount || 0,
+      infantryDefenseSteelBlueContourCount: this._infantryDefenseSteelBlueContourCount || 0,
+      infantryDefenseLowCrouchActive: Boolean(this._infantryDefenseLowCrouchActive),
+      dangerousPathSegmentCount: t510.dangerousPathSegmentCount || 0,
+      safePathSegmentCount: t510.safePathSegmentCount || 0,
+      dangerousPathSegmentRedActive: Boolean(t510.dangerousPathSegmentRedActive),
+      safePathSegmentTealActive: Boolean(t510.safePathSegmentTealActive)
+    };
   }
 
   getStage57Telemetry() {
@@ -13230,6 +13296,27 @@ export class Renderer3D {
       }
     }
 
+    // Stage 5.10 Node 2: Restrained flat matte steel-blue position contour for player infantry in "Defend" (entrenched) — ZERO sandbag ring!
+    let defenseContourCount = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
+      const defUnits = state.units;
+      for (let di = 0; di < defUnits.length; di++) {
+        const du = defUnits[di];
+        if (!du || !du.alive || du.team !== 'player' || !du.entrenched || du.embarkedInId != null) continue;
+        const dDef = UNIT_TYPES[du.typeId];
+        if (!dDef || dDef.chassis !== 'foot' || dDef.staticObj) continue;
+        const dTile = getTile(state, du.x, du.y);
+        if (dTile && (dTile.type === 'building' || dTile.type === 'urban_block')) continue;
+        const [ux, uy, uz] = tileToWorld3D(du.x, du.y, getElevation(state, du.x, du.y));
+        const contY = this._surfaceY(state, ux, uz, 0.024);
+        groundBatch.appendBuilder(
+          buildTileOverlayQuad(ux, contY, uz, S * 0.86, [0.34, 0.58, 0.80], 1, 0.06, 0.78, isSteppeMap ? sampleOverlayYHigh : null, 0.048)
+        );
+        defenseContourCount++;
+      }
+    }
+    this._infantryDefenseSteelBlueContourCount = defenseContourCount;
+
     // Distinct Crimson-Red Tactical Base Marker under visible Enemy Vehicles (amplified on active/hovered attack target!)
     if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
       const revealAllOv = Boolean(uiState.spectatorRevealAll);
@@ -13570,30 +13657,45 @@ export class Renderer3D {
     // 6c. RC4.7: Yellow recon waypoint square removed from combat maps (recon handled via HQ Spy Satellite)
 
     // 7a. Depth-Tested Ground Move Path Ribbon STRICTLY for selected player unit -> hovered destination tile
+    // Stage 5.10 Node 3.1: Color dangerous segments entering live ambush / OP intercept zone in muted crimson-red; safe segments stay teal-steel!
     const hPath = (sel && sel.alive && sel.team === 'player' && hov && Array.isArray(uiState.hoverPath))
       ? uiState.hoverPath
       : null;
+    let dangerSegCnt = 0;
+    let safeSegCnt = 0;
     if (hPath && hPath.length >= 2 && !isHqMode) {
-      const routeCol = [0.20, 0.88, 0.52];
-      const hidePolygonArrows = state.scenarioId === 'bakhmut_polygon';
-      if (!hidePolygonArrows) {
-        for (let pi = 0; pi < hPath.length - 1; pi++) {
-          const a = hPath[pi];
-          const b = hPath[pi + 1];
-          if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
-          const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
-          const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
-          const isLast = pi === hPath.length - 2;
-          // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
-          this._appendRibbonArc3D(groundBatch, x0, y0 + 0.045, z0, x1, y1 + 0.045, z1, 0.015, routeCol, 0.068, 0.74, isLast);
-          routeSegCount++;
-        }
+      const safeCol = [0.24, 0.72, 0.76];
+      const dangerCol = [0.86, 0.22, 0.24];
+      for (let pi = 0; pi < hPath.length - 1; pi++) {
+        const a = hPath[pi];
+        const b = hPath[pi + 1];
+        if (!isInBounds(state, a.x, a.y) || !isInBounds(state, b.x, b.y)) continue;
+        const [x0, y0, z0] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
+        const [x1, y1, z1] = tileToWorld3D(b.x, b.y, getElevation(state, b.x, b.y));
+        const segDangerous = this._isTileUnderEnemyIntercept(state, b.x, b.y);
+        const segCol = segDangerous ? dangerCol : safeCol;
+        if (segDangerous) dangerSegCnt++;
+        else safeSegCnt++;
+        const isLast = pi === hPath.length - 2;
+        const sy0 = this._surfaceY(state, x0, z0, 0.036);
+        const sy1 = this._surfaceY(state, x1, z1, 0.036);
+        // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
+        this._appendRibbonArc3D(groundBatch, x0, sy0, z0, x1, sy1, z1, 0.010, segCol, 0.068, 0.80, isLast);
+        routeSegCount++;
       }
       const dst = hPath[hPath.length - 1];
       if (isInBounds(state, dst.x, dst.y)) {
         const [dx, dy, dz] = tileToWorld3D(dst.x, dst.y, getElevation(state, dst.x, dst.y));
-        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.012, dz, S * 0.88, routeCol, 1, 0.22, 0.82));
+        const dstDangerous = this._isTileUnderEnemyIntercept(state, dst.x, dst.y);
+        const dstCol = dstDangerous ? dangerCol : safeCol;
+        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.016, dz, S * 0.88, dstCol, 1, 0.18, 0.82));
       }
+    }
+    if (this._stage510Telemetry) {
+      this._stage510Telemetry.dangerousPathSegmentCount = dangerSegCnt;
+      this._stage510Telemetry.safePathSegmentCount = safeSegCnt;
+      this._stage510Telemetry.dangerousPathSegmentRedActive = dangerSegCnt > 0;
+      this._stage510Telemetry.safePathSegmentTealActive = safeSegCnt > 0;
     }
 
     // 7a-bis. Next-turn continuation outline ONLY for steps beyond current AP (duplicate green chevron arrows removed!)
@@ -14404,6 +14506,14 @@ export class Renderer3D {
         this._enemyFiberAnchors[fi].active = false;
       }
     }
+    this._enemyEwAnchorCount = 0;
+    if (Array.isArray(this._enemyEwAnchors)) {
+      for (let ei = 0; ei < this._enemyEwAnchors.length; ei++) {
+        this._enemyEwAnchors[ei].active = false;
+      }
+    }
+    this._infantryDefenseSandbagRingCount = 0;
+    this._infantryDefenseLowCrouchActive = false;
     this._fiberThreadSegmentsRendered = 0;
     this._opLegXrayDraws = 0;
     this._fiberLegXrayDraws = 0;
@@ -15072,8 +15182,8 @@ export class Renderer3D {
           this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
           const uDefGar = UNIT_TYPES[u.typeId];
-          if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') {
-            // Seat full 3D squad flush on the rooftop deck / ruins ground, continuously tracking bCutFactor (0 floating!)
+          if (uDefGar?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'ew') {
+            // Seat full 3D squad or EW tripod kit flush on the rooftop deck / ruins ground, continuously tracking bCutFactor (0 floating!)
             const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
             if (tile.type === 'ruins') {
               wx = bwx;
@@ -15085,7 +15195,7 @@ export class Renderer3D {
               wy = bwy + lerp(roofDeckY, 0.10, bCutFactor);
               wz = bwz + (anchor.oz || 0) * 0.45;
             }
-            if (u.typeId !== 'for' && u.typeId !== 'fpv_fiber') {
+            if (u.typeId !== 'for' && u.typeId !== 'fpv_fiber' && u.typeId !== 'ew') {
               hideSquadStaticGear = true;
             }
             this._lastVisibleGarrisonIds.add(u.uid);
@@ -15356,6 +15466,32 @@ export class Renderer3D {
         fSlot.baseYaw = cleanBaseYaw;
         fSlot.hp = u.hp ?? 0;
         fSlot.maxHp = u.maxHp || 75;
+      } else if (
+        u.typeId === 'ew' &&
+        u.team === 'enemy' &&
+        u.alive &&
+        (u.hp || 0) > 0 &&
+        !stagedPose &&
+        !panPose &&
+        !uiState.isPanorama &&
+        !uiState.cinemaDemoActive &&
+        this._enemyEwAnchorCount < this._enemyEwAnchors.length
+      ) {
+        const eSlot = this._enemyEwAnchors[this._enemyEwAnchorCount++];
+        eSlot.active = true;
+        eSlot.uid = u.uid ?? -1;
+        eSlot.gx = u.x;
+        eSlot.gy = u.y;
+        eSlot.wx = wx;
+        eSlot.wy = wy;
+        eSlot.wz = wz;
+        eSlot.badgeWy = wy + 1.56;
+        eSlot.baseYaw = cleanBaseYaw;
+        eSlot.hp = u.hp ?? 0;
+        eSlot.maxHp = u.maxHp || 65;
+        const ewAntYaw = (timeSec || 0) * 2.4;
+        if (ewAntYaw < this._ewAntennaYawMinRad) this._ewAntennaYawMinRad = ewAntYaw;
+        if (ewAntYaw > this._ewAntennaYawMaxRad) this._ewAntennaYawMaxRad = ewAntYaw;
       }
       let recoil = 0;
       let recoilDx = 0;
@@ -15893,7 +16029,7 @@ export class Renderer3D {
         strideDist: unitStrideDist,
         moveBlend: unitMoveBlend,
         isMoving: Boolean(march && marchDeployProgress === 0),
-        inLowCoverCrouch: Boolean(isFootSquad && !isMovingFootNow && (isLowCoverTileNow || coverEdgeSnapActiveNow)),
+        inLowCoverCrouch: Boolean(isFootSquad && !isMovingFootNow && (isLowCoverTileNow || coverEdgeSnapActiveNow || u.entrenched)),
         postStopElapsedSec,
         narrowCorridor: isNarrowCorridorNow,
         deployProgress: marchDeployProgress,
@@ -16248,9 +16384,12 @@ export class Renderer3D {
         entrenched: Boolean(u.entrenched)
       });
 
-      // Volumetric 3D semicircular sandbag parapet around any entrenched open-ground squad (`u.entrenched === true`)!
-      // Buildings already render their own rooftop garrison sandbag parapet (`gar:blue:bldg`).
-      if (!uiState.isPanorama && !march && !isBldgTile && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval') {
+      if (isFootSquad && u.team === 'player' && u.entrenched && !isMovingFootNow) {
+        this._infantryDefenseLowCrouchActive = true;
+      }
+      // Stage 5.10 Node 2: Disabled growing semicircular sandbag ring on open-asphalt infantry "Defend" & EW tripod!
+      // Infantry in "Defend" uses deep kneeling/low crouch + restrained flat steel-blue ground contour (0 magic sandbags!).
+      if (!uiState.isPanorama && !march && !isBldgTile && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval' && def?.chassis !== 'foot' && u.typeId !== 'ew') {
         if (!this._entrenchParapetVerts) {
           this._entrenchParapetVerts = buildEntrenchedParapet3D();
         }
@@ -17775,55 +17914,62 @@ export class Renderer3D {
       gl.enable(gl.DEPTH_TEST);
     }
 
-    // Volumetric EW Jammer Domes + Cyan-Blue EM Pulse Rings (0 extra texture samplers!)
-    if (!hideOverlay && uiState.showEwOverlay !== false && Array.isArray(state.ewZones)) {
-      for (let i = 0; i < state.ewZones.length; i++) {
-        const z = state.ewZones[i];
-        if (!z || !z.active) continue;
-        if (!revealAll && z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
-        const rad = Math.max(1, z.radius || 3);
-        const domeKey = `dome:${rad}`;
-        let domeBuf = this.cache._map.get(domeKey);
-        if (!domeBuf) {
+    // Stage 5.10 Node 1.2: Strictly flat red dashed ground suppression circle at y = 0.03 (0 domes, 0 spheres, 0 bloom/neon!)
+    this._ewDashedRingCount = 0;
+    this._ewDomeCount = 0;
+    if (!hideOverlay && uiState.showEwOverlay !== false) {
+      const ewSeen = this._ewRingSeenSet;
+      ewSeen.clear();
+      const drawEwFlatDashedRing = (gx, gy, radTiles) => {
+        if (!isInBounds(state, gx, gy)) return;
+        const key = (gy << 8) | gx;
+        if (ewSeen.has(key)) return;
+        ewSeen.add(key);
+        const rad = Math.max(1, radTiles || 3);
+        const ringKey = `ew_flat_dash:${rad}`;
+        let ringBuf = this.cache._map.get(ringKey);
+        if (!ringBuf) {
           const verts = buildEwDome3DMesh(rad);
-          if (verts && verts.length) domeBuf = this.cache.upload(domeKey, verts);
+          if (verts && verts.length) ringBuf = this.cache.upload(ringKey, verts);
         }
-        const ringsKey = `ew_rings:${rad}`;
-        let ringsBuf = this.cache._map.get(ringsKey);
-        if (!ringsBuf) {
-          const rVerts = buildEwPulseRings3DMesh(rad);
-          if (rVerts && rVerts.length) ringsBuf = this.cache.upload(ringsKey, rVerts);
+        if (!ringBuf || !ringBuf.buf || !ringBuf.count) return;
+        const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+        const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy;
+        const dMat = mat4TRS(wx, gY, wz, 0, 0, 0, 1, 1, 1);
+        mat4Mul(this.camera.vpMat, dMat, mvp);
+        gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
+        gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
+        gl.uniform1f(Ov.u.uAlpha, 0.84);
+        if (this._bindPbrAttribs(Ov, ringBuf)) {
+          gl.drawArrays(gl.TRIANGLES, 0, ringBuf.count);
+          this._ewDashedRingCount++;
         }
-        const [wx, wy, wz] = tileToWorld3D(z.x, z.y, getElevation(state, z.x, z.y));
-        if (domeBuf && domeBuf.buf && domeBuf.count) {
-          const dMat = mat4TRS(wx, wy, wz, 0, 0, 0, 1, 1.0, 1);
-          mat4Mul(this.camera.vpMat, dMat, mvp);
-          gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
-          gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-          const domeAlpha = uiState.isPanorama ? 0.24 : (z.team === 'player' ? 0.16 : 0.22);
-          gl.uniform1f(Ov.u.uAlpha, domeAlpha);
-          if (this._bindPbrAttribs(Ov, domeBuf)) {
-            gl.drawArrays(gl.TRIANGLES, 0, domeBuf.count);
-          }
+      };
+      if (Array.isArray(state.ewZones)) {
+        for (let i = 0; i < state.ewZones.length; i++) {
+          const z = state.ewZones[i];
+          if (!z || !z.active) continue;
+          if (!revealAll && z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
+          drawEwFlatDashedRing(z.x, z.y, z.radius || 3);
         }
-        if (ringsBuf && ringsBuf.buf && ringsBuf.count) {
-          const ph = (timeSec * 0.36 + i * 0.23) % 1.0;
-          const ringScale = 0.34 + ph * 0.66;
-          const ringAlpha = (1.0 - ph) * (uiState.isPanorama ? 0.34 : 0.24);
-          const rMat = mat4TRS(wx, wy + 0.03, wz, 0, timeSec * 0.18, 0, ringScale, 1.0, ringScale);
-          mat4Mul(this.camera.vpMat, rMat, mvp);
-          gl.uniformMatrix4fv(Ov.u.uModel, false, rMat);
-          gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-          gl.uniform1f(Ov.u.uAlpha, ringAlpha);
-          if (this._bindPbrAttribs(Ov, ringsBuf)) {
-            gl.drawArrays(gl.TRIANGLES, 0, ringsBuf.count);
-          }
+      }
+      if (Array.isArray(state.units)) {
+        for (let i = 0; i < state.units.length; i++) {
+          const eu = state.units[i];
+          if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.typeId !== 'ew') continue;
+          if (!revealAll && eu.team !== 'player' && !eu.spotted && fog?.[eu.y]?.[eu.x] === 1) continue;
+          const eDef = UNIT_TYPES[eu.typeId];
+          drawEwFlatDashedRing(eu.x, eu.y, eDef?.ewRadius || 3);
         }
+      }
+      if (this._ewDashedRingCount > 0) {
         this._lastEwStyleTelemetry = {
           dashedPerimeter: true,
-          domeAlpha: uiState.isPanorama ? 0.24 : (z.team === 'player' ? 0.16 : 0.22),
-          maxRingAlpha: uiState.isPanorama ? 0.34 : 0.24,
-          waveCount: 1
+          domeAlpha: 0,
+          maxRingAlpha: 0.84,
+          waveCount: 0,
+          ewDomeCount: 0,
+          ewDashedRingCount: this._ewDashedRingCount
         };
       }
     }

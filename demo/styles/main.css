@@ -15596,3 +15596,19 @@ button, select {
   stroke: #ff7d75;
   stroke-width: 0.65;
 }
+.hud6a-tb-seg.is-dmg-preview {
+  fill: #ff8e72;
+  stroke: #fff1e6;
+  stroke-width: 0.85;
+  animation: hud6a-chevron-dmg-blink 0.62s ease-in-out infinite;
+}
+@keyframes hud6a-chevron-dmg-blink {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.22; }
+}
+.hud6a-ow-mark {
+  opacity: 0;
+}
+.hud6a-tank-badge.has-overwatch .hud6a-ow-mark {
+  opacity: 0.92;
+}
