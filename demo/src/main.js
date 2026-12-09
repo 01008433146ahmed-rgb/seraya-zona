@@ -4158,7 +4158,9 @@ export class GameLoop {
     this.uiState.pois = [];
     this.uiState.foundIntelMap = null;
     this.ui?.closeIntelMapModal?.(true);
-    if (!s || !Array.isArray(s.grid) || s.scenario?.isTutorial) return [];
+    // Stage 5.9 Node 3.3: HUD 6A minimal on bakhmut_polygon hides legacy #squad-action-dock (onSearchPoi),
+    // so spawning unsearchable scenario POIs left a dead golden marker on the left street. Skip on bakhmut_polygon!
+    if (!s || !Array.isArray(s.grid) || s.scenario?.isTutorial || isBakhmutPolygonScenario(s)) return [];
     const W = s.width || s.grid[0]?.length || 0;
     const H = s.height || s.grid.length || 0;
     let scenHash = 2166136261 >>> 0;

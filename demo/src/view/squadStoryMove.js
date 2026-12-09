@@ -646,17 +646,24 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     watchYawOffset = clamp(shortestAngleDiff(enemyYaw, centerSp.yaw), -0.85, 0.85);
   }
 
-  // Stage 5.6 Node 3A: Staggered launch timing (0.06..0.14s spread across 4 assault soldiers -> staggeredStartSpreadMs >= 60 ms!)
-  const STAGGER_SEC = [0.0, 0.065, 0.105, 0.135, 0.155];
+  // Stage 5.9 Node 1.1: Commander hand-signal micro-pause (135 ms, in 120..150 ms) followed by staggered launch (70..130 ms)
+  const COMMAND_SIGNAL_MS = 135;
+  const STAGGER_SEC = [0.0, 0.078, 0.106, 0.128, 0.145];
   const marchDurationSec = Math.max(0.45, ((Number(opts?.durationMs) || 1400) * marchPortion) * 0.001);
+  const commandSignalU = clamp((COMMAND_SIGNAL_MS * 0.001) / marchDurationSec, 0.06, 0.14);
   const lastActiveIdx = Math.max(0, Math.min(STAGGER_SEC.length - 1, (isAss ? Math.min(soldierCount, 4) : soldierCount) - 1));
-  const staggeredStartSpreadMs = Math.round((STAGGER_SEC[lastActiveIdx] || 0.135) * 1000);
+  const staggeredStartSpreadMs = Math.round((STAGGER_SEC[lastActiveIdx] || 0.128) * 1000);
+  const commandSignalActive = marchU < commandSignalU;
+  const commandSignalEnv = commandSignalActive
+    ? Math.sin(clamp(marchU / Math.max(0.001, commandSignalU), 0, 1) * Math.PI)
+    : 0;
+  const postSignalU = clamp((marchU - commandSignalU) / Math.max(0.25, 1.0 - commandSignalU), 0, 1);
 
   for (let idx = 0; idx < soldierCount; idx++) {
     const isPairA = idx < 2;
     const staggerSec = STAGGER_SEC[idx] ?? (idx * 0.04);
-    const staggerU = clamp(staggerSec / marchDurationSec, 0, 0.22);
-    const staggeredMarchU = clamp((marchU - staggerU) / Math.max(0.25, 1.0 - staggerU), 0, 1);
+    const staggerU = clamp(staggerSec / Math.max(0.30, marchDurationSec - COMMAND_SIGNAL_MS * 0.001), 0, 0.22);
+    const staggeredMarchU = clamp((postSignalU - staggerU) / Math.max(0.25, 1.0 - staggerU), 0, 1);
 
     // Follow spline sequentially in single-file column around tight alley corners / breaches without cutting into walls!
     const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.80;
@@ -664,7 +671,19 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.34)
       : 0;
     const soldierMarchU = clamp(staggeredMarchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
-    const isSprinting = marchU > (staggerU + 0.004) && soldierMarchU < 0.995;
+    const isSprinting = postSignalU > (staggerU + 0.004) && soldierMarchU < 0.995;
+
+    // Stage 5.9 Node 1.1 & 1.2: Acceleration forward lean (12..18 deg = 0.21..0.31 rad), brake inertia recoil, and smooth cover-exit rise+arc!
+    const accelK = isSprinting
+      ? smoothstep01(clamp(soldierMarchU / 0.18, 0, 1)) * (1.0 - smoothstep01(clamp((soldierMarchU - 0.16) / 0.22, 0, 1)))
+      : 0;
+    const accelLeanRad = accelK * (isAss && idx === 0 ? 0.24 : 0.28); // ~13.7..16.0 deg forward surge
+    const brakeRecoilK = (isSprinting && soldierMarchU > 0.80)
+      ? Math.sin(clamp((soldierMarchU - 0.80) / 0.20, 0, 1) * Math.PI)
+      : 0;
+    const exitArcEnv = (isSprinting && soldierMarchU < 0.24)
+      ? Math.sin(clamp(soldierMarchU / 0.24, 0, 1) * Math.PI)
+      : 0;
 
     const sp = sampleSplinePoint(plan, soldierMarchU);
     const fwdX = Math.cos(sp.yaw);
@@ -675,16 +694,22 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const alongOpen = openBackOffsets[idx] || 0;
     const alongCol = (colBackOffsets[idx] || 0) * (arcTrailU > 0.001 ? 0.22 : 1.0);
     const along = alongOpen * (1 - colBlend) + alongCol * colBlend;
-    const lat = (openLatSlots[idx] || 0) * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend;
+    const exitArcLat = exitArcEnv * ((idx % 2 === 0 ? -1 : 1) * 0.065) * (1 - colBlend);
+    const lat = (openLatSlots[idx] || 0) * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat;
 
     let wx = sp.wx + fwdX * along + rightX * lat;
-    let wy = sp.wy;
+    let wy = sp.wy + exitArcEnv * 0.022;
     let wz = sp.wz + fwdZ * along + rightZ * lat;
     let yaw = sp.yaw;
     let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
     let roll = 0;
     let scale = 1.0;
-    let stateTag = isSprinting ? 'advance' : (marchU <= staggerU + 0.004 ? 'stagger_hold' : 'ready');
+    const isCommanderSignaling = commandSignalActive && idx === 0;
+    let stateTag = isCommanderSignaling
+      ? 'command_signal'
+      : isSprinting
+        ? 'advance'
+        : (postSignalU <= staggerU + 0.004 ? 'stagger_hold' : 'ready');
 
     const strideFreq = 12.2;
     const stridePhase = timeSec * strideFreq + idx * 1.48;
@@ -693,10 +718,10 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       // Smooth, grounded tactical sprint strictly facing route direction (0 side-slip, 0 wall turn!)
       const dangerDuck = sp.inDanger ? 0.010 : 0.0;
       wy += Math.abs(Math.sin(stridePhase)) * 0.008 - dangerDuck;
-      pitch = -(isAss && idx === 0 ? 0.10 : 0.14) - (sp.inDanger ? 0.03 : 0);
+      pitch = -(isAss && idx === 0 ? 0.10 : 0.14) - accelLeanRad + brakeRecoilK * 0.12 - (sp.inDanger ? 0.03 : 0);
       roll = Math.sin(stridePhase * 0.5) * 0.024;
     } else {
-      pitch = -0.04;
+      pitch = isCommanderSignaling ? -0.08 : -0.04;
       // Keep arrival/stagger facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)
       yaw = sp.yaw;
     }
@@ -798,6 +823,10 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       isSprinting,
       soldierMarchU,
       staggerDelayMs: Math.round(staggerSec * 1000),
+      commandSignalK: isCommanderSignaling ? commandSignalEnv : 0,
+      accelLeanRad,
+      brakeRecoilK,
+      exitArcEnv,
       columnFactor: colBlend,
       stateTag
     });
@@ -814,6 +843,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     centerWz: (leadRef.wz * 0.45 + centerRef.wz * 0.55),
     headingYaw: centerRef.yaw,
     columnFactor: colBlend,
+    commandSignalMs: COMMAND_SIGNAL_MS,
+    commandSignalActive,
+    commandSignalEnv,
     staggeredStartSpreadMs,
     grenadeFlashDue,
     trenchDustDue,

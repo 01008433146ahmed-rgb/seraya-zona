@@ -2048,6 +2048,15 @@ export class UnitRig3D {
         woundK: 0,
         vaultK: 0,
         vaultPhase: 0,
+        vaultPrepK: 0,
+        commandSignalK: 0,
+        accelLeanRad: 0,
+        brakeRecoilK: 0,
+        stepOutK: 0,
+        stepOutSide: 1,
+        postStopRoleYaw: 0,
+        rearCheckActive: false,
+        duckK: 0,
         turnAmt: 0,
         sideSign: k % 2 === 0 ? 1 : -1,
         stanceSplay: 0,
@@ -2320,6 +2329,53 @@ export class UnitRig3D {
         st.woundK = woundK;
         st.vaultK = typeof sp?.vaultK === 'number' ? sp.vaultK : 0;
         st.vaultPhase = typeof sp?.vaultPhase === 'number' ? sp.vaultPhase : 0;
+        st.vaultPrepK = typeof sp?.vaultPrepK === 'number' ? sp.vaultPrepK : 0;
+        st.commandSignalK = typeof sp?.commandSignalK === 'number' ? sp.commandSignalK : 0;
+        st.accelLeanRad = typeof sp?.accelLeanRad === 'number' ? sp.accelLeanRad : 0;
+        st.brakeRecoilK = typeof sp?.brakeRecoilK === 'number' ? sp.brakeRecoilK : 0;
+        // Stage 5.9 Node 2.1: Tactical step-out on fire (~180..220ms rise & lateral peek ~0.25m from behind corner/block!)
+        let stepOutK = 0;
+        let stepOutSide = st.sideSign || 1;
+        if (downP <= 0.001 && !isRunning && isActor && sa && sa.stepOut && (sa.kind === 'burst' || sa.kind === 'aim_fire' || sa.kind === 'launch')) {
+          let spOut = 0;
+          if (sa.kind === 'launch') {
+            spOut = sa.p < 0.20 ? (sa.p / 0.20) : sa.p < 0.44 ? 1.0 : Math.max(0, 1.0 - (sa.p - 0.44) / 0.24);
+          } else {
+            // Burst / aim_fire: crisp ~200ms step-out bell over active shot window
+            const pWin = sa.p < 0.26 ? Math.sin((sa.p / 0.26) * Math.PI * 0.5) : sa.p < 0.52 ? 1.0 : Math.max(0, 1.0 - (sa.p - 0.52) / 0.22);
+            spOut = pWin;
+          }
+          stepOutK = Math.max(0, Math.min(1, spOut));
+          stepOutSide = Number.isFinite(sa.stepOutSide) ? sa.stepOutSide : stepOutSide;
+        }
+        st.stepOutK = stepOutK;
+        st.stepOutSide = stepOutSide;
+        // Stage 5.9 Node 1.3: Post-stop tactical role separation (point holds front, flankers fan 30..45 deg, rearguard checks rear 0.9..1.2s!)
+        let postStopRoleYaw = 0;
+        let rearCheckActive = false;
+        if (downP <= 0.001 && !isRunning && !sa && !anim.isEnemyIdle && typeof anim.postStopElapsedSec === 'number' && anim.postStopElapsedSec >= 0) {
+          const ps = anim.postStopElapsedSec;
+          const openFlanks = !anim.narrowCorridor;
+          if (sIdx === 0) {
+            postStopRoleYaw = 0.0; // Point/vanguard holds forward sector
+          } else if (sIdx === 1 && openFlanks) {
+            postStopRoleYaw = -0.63 * stanceWeight; // Right flanker sweeps ~36 deg (in 30..45 deg)
+          } else if (sIdx === 2 && openFlanks) {
+            postStopRoleYaw = 0.65 * stanceWeight;  // Left flanker sweeps ~37 deg (in 30..45 deg)
+          } else if (sIdx === 3) {
+            // Rearguard checks rear sector (~142 deg) for 1.05s (in 0.9..1.2s), then smoothly returns to front!
+            let rk = 0;
+            if (ps < 0.16) rk = Math.sin((ps / 0.16) * Math.PI * 0.5);
+            else if (ps < 1.05) rk = 1.0;
+            else if (ps < 1.45) rk = 1.0 - ((ps - 1.05) / 0.40) * ((ps - 1.05) / 0.40) * (3 - 2 * ((ps - 1.05) / 0.40));
+            if (rk > 0.05) rearCheckActive = true;
+            postStopRoleYaw = rk * 2.48 * stanceWeight;
+          }
+        }
+        st.postStopRoleYaw = postStopRoleYaw;
+        st.rearCheckActive = rearCheckActive;
+        // Stage 5.9 Node 2.3: Instinctive low duck under incoming ambush/OP fire (350..500ms)
+        st.duckK = (downP <= 0.001 && !isRunning && sa && sa.kind === 'flinch') ? flinchK : 0;
         st.turnAmt = typeof anim.squadAimDelta === 'number' ? Math.min(1, Math.abs(anim.squadAimDelta) * 1.35) : 0;
         st.stateTag = downP > 0.01 ? 'down'
           : flinchK > 0.05 ? 'flinch'
@@ -2328,13 +2384,14 @@ export class UnitRig3D {
           : moveK > 0.05 ? 'move'
           : crouchK > 0.25 ? 'crouch' : 'idle';
 
-        if (sp) {
+          if (sp) {
           // World-space pose (moving along spline / roof parapet / pickup)
           const sVal = sp.scale ?? 1.0;
-          let wyLive = sp.wy - crouchHipDrop * sVal;
+          const prepDip = (st.vaultPrepK || 0) * 0.044;
+          let wyLive = sp.wy - crouchHipDrop * sVal - prepDip * sVal;
           let rollLive = (sp.roll || 0) * 0.45;
           let yawLive = (sp.yaw || 0) + scanYaw;
-          let pitchLive = st.vaultK > 0.05 ? (-0.26 * st.vaultK) : 0;
+          let pitchLive = st.vaultK > 0.05 ? (-0.26 * st.vaultK) : (-0.16 * (st.vaultPrepK || 0));
           if (!sp.isSprinting && anim.squadAimDelta) yawLive += anim.squadAimDelta;
           if (moveK > 0.01 && st.vaultK <= 0.05) {
             // Soft grounded vertical step bob strictly >= 0 (no floor sink, no floating!)
@@ -2422,9 +2479,17 @@ export class UnitRig3D {
             tx += 0.072 * lp * lp;
             ry += 0.24 * lp;
           }
-          // Subtle axial recoil / flinch brace strictly inside cylinder (<= 0.022u!)
-          if (recoilK > 0.01) tx -= 0.016 * recoilK;
-          if (flinchK > 0.01) tx -= 0.020 * flinchK;
+          // Subtle axial recoil / flinch duck + Stage 5.9 tactical step-out on fire (~0.24m lateral + rise from cover!)
+          if (recoilK > 0.01) tx -= 0.018 * recoilK;
+          if (flinchK > 0.01) {
+            tx -= 0.020 * flinchK;
+            ty -= 0.068 * (st.duckK || 0);
+          }
+          if (st.stepOutK > 0.005) {
+            tz += st.stepOutSide * 0.24 * st.stepOutK;
+            ty += 0.16 * st.stepOutK;
+            tx += 0.045 * st.stepOutK;
+          }
           if (throwP >= 0) {
             // Slot 2 (Grenade Г3, 0.00-1.00s): compact wind-up 0.00-0.28s strictly inside cylinder, smooth settle 0.28-1.00s
             const tCoil = throwP < 0.17 ? (throwP / 0.17) : throwP < 0.28 ? (1 - (throwP - 0.17) / 0.11) : 0;
@@ -2452,27 +2517,34 @@ export class UnitRig3D {
           // Vertical breathing cycle (zero lean into walls!)
           ty += st.breath * 0.0038;
           scY *= 1.0 + st.breath * 0.012;
-          // Vertical tactical crouch tuck + baked combat stance forward lean
-          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean;
-          ry += st.stanceYaw;
+          // Vertical tactical crouch tuck + baked combat stance forward lean + Stage 5.9 post-stop role yaw & commander gesture
+          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean + 0.16 * (st.vaultPrepK || 0);
+          ry += st.stanceYaw + (st.postStopRoleYaw || 0);
           rx += st.sideSign * 0.045 * st.woundK;
+          if ((st.commandSignalK || 0) > 0.01) {
+            // Commander raises chest/arm slightly to wave squad forward during 135ms pre-launch micro-pause!
+            rz += 0.14 * st.commandSignalK;
+            ry -= 0.18 * st.commandSignalK;
+            ty += 0.018 * st.commandSignalK;
+          }
           // Enemy idle subtle weapon-check nod
           if (st.chkEnv > 0.005) {
             rz -= 0.085 * st.chkEnv;
             ry -= 0.08 * st.chkEnv;
           }
-          // Stage 5.5 Node 1B: Dynamic forward torso sprint lean (~10 deg = 0.175 rad, in 8..12 deg) + gentle counter-twist!
+          // Stage 5.5 + 5.9 Node 1.1: Dynamic forward sprint lean (12..18 deg on accel surge, smooth brake inertia recoil at stop!)
           if (st.moveK > 0.01) {
-            rz -= 0.175 * st.moveK;
+            rz -= (0.175 + (st.accelLeanRad || 0) * 0.55) * st.moveK;
+            rz += 0.14 * (st.brakeRecoilK || 0);
             ry -= Math.sin(st.stridePhase) * 0.045 * st.moveK;
           }
-          // Aim / Fire (Slot 1 А3): crisp shoulder-weld turn (0.00-0.12s) + axial rearward recoil into shoulder!
+          // Aim / Fire (Slot 1 А3) + Stage 5.9 step-out recoil kick back
           if (st.rifleWeldK > 0.005) {
             ry -= 0.14 * st.rifleWeldK;
             rz -= 0.055 * st.rifleWeldK;
           }
           if (st.recoilK > 0.005) {
-            rz += 0.092 * st.recoilK;
+            rz += (0.092 + (st.stepOutK || 0) * 0.09) * st.recoilK;
             ry -= 0.052 * st.recoilK;
           }
           // Launch (Slot 3 RPG): crisp upward shoulder mount brace when torso owns unified arms+RPG
@@ -2505,9 +2577,14 @@ export class UnitRig3D {
               rz -= 0.11 * rec;
             }
           }
-          // Flinch: crisp upper-body shoulder recoil jolt on hit!
+          // Flinch / Stage 5.9 instinctive low duck under incoming ambush/OP fire (350..500ms)
           if (st.flinchK > 0.005) {
-            rz += 0.22 * st.flinchK;
+            if ((st.duckK || 0) > 0.05) {
+              rz -= 0.24 * st.duckK; // instinctive forward duck lower behind concrete block!
+              ty -= 0.022 * st.duckK;
+            } else {
+              rz += 0.22 * st.flinchK;
+            }
             ry += st.sideSign * 0.18 * st.flinchK;
             rx += st.sideSign * 0.08 * st.flinchK;
           }

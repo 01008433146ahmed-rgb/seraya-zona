@@ -2656,21 +2656,22 @@ export class VfxSystem3D {
     const dustCount = heavy ? 5 : 4;
     for (let d = 0; d < dustCount; d++) {
       const ang = this._rnd() * Math.PI * 2;
+      // Stage 5.9 Node 2.3: Crisp grey-beige concrete dust fountains erupting off front block face (MAX_SMOKE_PARTICLES <= 96!)
       this._pushParticle({
-        x: x + (this._rnd() - 0.5) * 0.18,
-        y: y + 0.08 + this._rnd() * 0.16,
-        z: z + (this._rnd() - 0.5) * 0.18,
-        vx: nx * (0.65 + this._rnd() * 0.6) + Math.cos(ang) * 0.55,
-        vy: 0.55 + this._rnd() * 0.75,
-        vz: nz * (0.65 + this._rnd() * 0.6) + Math.sin(ang) * 0.55,
-        drag: 2.3, grav: 0.9,
-        age: 0, life: 0.48 + this._rnd() * 0.26,
-        size0: 0.16, size1: 0.58,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        x: x + nx * (0.04 + d * 0.03) + (this._rnd() - 0.5) * 0.16,
+        y: y + 0.08 + this._rnd() * 0.14,
+        z: z + nz * (0.04 + d * 0.03) + (this._rnd() - 0.5) * 0.16,
+        vx: nx * (0.78 + this._rnd() * 0.65) + Math.cos(ang) * 0.42,
+        vy: 0.72 + this._rnd() * 0.88,
+        vz: nz * (0.78 + this._rnd() * 0.65) + Math.sin(ang) * 0.42,
+        drag: 2.2, grav: 1.05,
+        age: 0, life: 0.52 + this._rnd() * 0.28,
+        size0: 0.14, size1: 0.52,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.4,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.54, g0: 0.50, b0: 0.46,
-        r1: 0.34, g1: 0.33, b1: 0.32,
-        a0: 0.62, a1: 0.0
+        r0: 0.66, g0: 0.62, b0: 0.55,
+        r1: 0.44, g1: 0.42, b1: 0.39,
+        a0: 0.68, a1: 0.0
       });
     }
     const sparkCount = heavy ? 7 : 5;
@@ -3193,22 +3194,25 @@ export class VfxSystem3D {
       );
     }
 
-    // 3. Rear conical backblast exhaust: 5 compact faceted light-gray low-poly dust/smoke puffs (4–6 puffs, clean alpha fade in 0.45–1.00s!)
-    for (let p = 0; p < 5; p++) {
-      const u = (p - 2) * 0.24 + (this._rnd() - 0.5) * 0.10;
-      const spd = 0.72 + this._rnd() * 0.62;
+    // 3. Stage 5.9 Node 2.2: Rear conical RPG-7 backblast exhaust — dense grey-white smoke & street dust cone 0.6..1.0m behind shooter!
+    //    Strictly inside MAX_SMOKE_PARTICLES <= 96, 0 GC, opposite direction from shot (`bnx, bnz`).
+    for (let p = 0; p < 6; p++) {
+      const frac = p / 5; // 0.0 -> 1.0 along rear cone
+      const coneDist = 0.18 + frac * 0.76; // spans 0.18m..0.94m behind launcher venturi
+      const spread = (p % 2 === 0 ? 1 : -1) * (0.06 + frac * 0.20) + (this._rnd() - 0.5) * 0.07;
+      const spd = 1.15 + (1.0 - frac * 0.45) * 0.95 + this._rnd() * 0.35;
       this.spawnLowPolySmokePuff(
-        backX + bnx * (0.08 + p * 0.06) + rx * u * 0.15,
-        Math.max(floor + 0.08, backY - 0.03 + (this._rnd() - 0.5) * 0.06),
-        backZ + bnz * (0.08 + p * 0.06) + rz * u * 0.15,
-        (bnx + rx * u) * spd,
-        0.16 + this._rnd() * 0.20,
-        (bnz + rz * u) * spd,
-        0.48 + this._rnd() * 0.14,
-        0.068, 0.185 + this._rnd() * 0.045,
-        0.74, 0.75, 0.76,
-        0.46, 0.48, 0.50,
-        0.44, 2.6, -0.06, floor, 3
+        backX + bnx * coneDist + rx * spread,
+        Math.max(floor + 0.06, backY - 0.04 * frac + (this._rnd() - 0.5) * 0.06),
+        backZ + bnz * coneDist + rz * spread,
+        (bnx + rx * spread * 1.4) * spd,
+        0.14 + frac * 0.22 + this._rnd() * 0.14,
+        (bnz + rz * spread * 1.4) * spd,
+        0.58 + frac * 0.26 + this._rnd() * 0.12,
+        0.10 + frac * 0.06, 0.26 + frac * 0.18 + this._rnd() * 0.05,
+        0.84, 0.85, 0.86,
+        0.56, 0.57, 0.58,
+        0.58, 2.3, -0.05, floor, 3
       );
     }
   }

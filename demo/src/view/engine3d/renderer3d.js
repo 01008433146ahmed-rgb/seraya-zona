@@ -669,8 +669,34 @@ export class Renderer3D {
       outOfRangeTargetHatchCount: 0,
       ambushInRangeGroundHatchCount: 0,
       ambushInRangeGroundHatchStripsCount: 0,
+      redGridApproachHatchCount: 0,
       weaponMode: 'mg',
       hatchedEnemyUids: []
+    };
+    this._ambushSilhouettesSpreadMinDist = 0;
+    this._unitStopTimeMap = new Map();
+    this._unitCoverEdgeBlendMap = new Map();
+    this._stage59Telemetry = {
+      commandSignalMs: 0,
+      commandSignalSeen: false,
+      staggeredStartSpreadMs: 0,
+      accelLeanSeen: false,
+      brakeRecoilSeen: false,
+      vaultPrepCrouchSeen: false,
+      coverEnterExitSmoothSteps: 0,
+      coverEnterExitTeleportCount: 0,
+      rearCheckSeenAfterStop: false,
+      rearCheckPeakYawRad: 0,
+      flankSpreadDeg: 0,
+      stepOutOnFireSeen: false,
+      peakStepOutOffsetM: 0,
+      rpg7BackblastTriggered: false,
+      rpg7BackblastRangeM: 0,
+      coverImpactDustCount: 0,
+      squadSuppressDuckSeen: false,
+      squadSuppressDuckDurMs: 0,
+      redGridApproachHatchCount: 0,
+      deadGoldenMarkerCount: 0
     };
     // Stage 4A + 4B: Pre-allocated zero-GC pooled fiber-optic tether ribbons (idle hover tether, active FPV flight thread, post-impact settle & 2 knife-severed ends via pushPooledRibbon!)
     this._fpvFiberRibbonPool = Array.from({ length: 48 }, () => ({
@@ -4599,6 +4625,54 @@ export class Renderer3D {
   }
 
   /**
+   * Stage 5.9 unified telemetry snapshot (0 GC reads for e2e & live-audit verification).
+   */
+  getStage59Telemetry() {
+    const t59 = this._stage59Telemetry || {};
+    const cTel = this._corridorFacingTelemetry || {};
+    const hTel = this._targetHatchTelemetry || {};
+    const cmdOk = Boolean(
+      t59.commandSignalSeen &&
+      t59.commandSignalMs >= 120 &&
+      t59.commandSignalMs <= 150 &&
+      t59.staggeredStartSpreadMs >= 70 &&
+      t59.staggeredStartSpreadMs <= 130
+    );
+    const covSmoothOk = Boolean(
+      t59.coverEnterExitSmoothSteps >= 1 &&
+      (t59.coverEnterExitTeleportCount || 0) === 0
+    );
+    return {
+      squadCommandSignalAndStaggerOk: cmdOk,
+      commandSignalMs: t59.commandSignalMs || 0,
+      commandSignalSeen: Boolean(t59.commandSignalSeen),
+      staggeredStartSpreadMs: t59.staggeredStartSpreadMs || 0,
+      accelLeanSeen: Boolean(t59.accelLeanSeen),
+      brakeRecoilSeen: Boolean(t59.brakeRecoilSeen),
+      vaultPrepCrouchSeen: Boolean(t59.vaultPrepCrouchSeen),
+      vaultPeakY: +(cTel.vaultPeakY || 0).toFixed(4),
+      coverBlockPenetrationCount: cTel.coverBlockPenetrationCount || 0,
+      squadCoverEnterExitSmooth: covSmoothOk,
+      coverEnterExitSmoothSteps: t59.coverEnterExitSmoothSteps || 0,
+      coverEnterExitTeleportCount: t59.coverEnterExitTeleportCount || 0,
+      squadRearCheckAfterStopOk: Boolean(t59.rearCheckSeenAfterStop && t59.rearCheckPeakYawRad >= 1.2),
+      rearCheckPeakYawDeg: +((t59.rearCheckPeakYawRad || 0) * 180 / Math.PI).toFixed(1),
+      flankSpreadDeg: +(t59.flankSpreadDeg || 0).toFixed(1),
+      squadStepOutOnFireOk: Boolean(t59.stepOutOnFireSeen && t59.peakStepOutOffsetM >= 0.14),
+      peakStepOutOffsetM: +(t59.peakStepOutOffsetM || 0).toFixed(3),
+      rpg7BackblastTriggered: Boolean(t59.rpg7BackblastTriggered || this._stage4bTelemetry?.rpgBackblastTriggered),
+      rpg7BackblastRangeM: +(t59.rpg7BackblastRangeM || 0).toFixed(2),
+      coverImpactDustActive: Boolean((t59.coverImpactDustCount || 0) >= 1),
+      coverImpactDustCount: t59.coverImpactDustCount || 0,
+      squadSuppressDuckOk: Boolean(t59.squadSuppressDuckSeen && t59.squadSuppressDuckDurMs >= 350 && t59.squadSuppressDuckDurMs <= 500),
+      squadSuppressDuckDurMs: t59.squadSuppressDuckDurMs || 0,
+      ambushSilhouettesSpreadMinDist: +(this._ambushSilhouettesSpreadMinDist || 0).toFixed(3),
+      redGridApproachHatchCount: hTel.redGridApproachHatchCount || 0,
+      deadGoldenMarkerCount: t59.deadGoldenMarkerCount || 0
+    };
+  }
+
+  /**
    * Stage 5.7 Node 2: Lightweight zero-GC line-of-sight building check from camera eye to OP/Fiber center.
    * Ensures hidden-leg crimson X-ray renders cleanly behind the fortification's OWN blocks/sandbags
    * when the fortification is visible, without bleeding disembodied red legs through unrelated apartment walls!
@@ -4696,6 +4770,7 @@ export class Renderer3D {
         outOfRangeTargetHatchCount: 0,
         ambushInRangeGroundHatchCount: 0,
         ambushInRangeGroundHatchStripsCount: 0,
+        redGridApproachHatchCount: 0,
         weaponMode: 'mg',
         hatchedEnemyUids: []
       };
@@ -8483,45 +8558,57 @@ export class Renderer3D {
         duration: heavy ? 255 : 220
       });
     }
-    // Stage 3.6: Clean impact dust & small sparks offset beside struck squad (ZERO yellow flash ball covering soldiers!)
+    // Stage 5.9 Node 2.3: Route alternating incoming tracers onto front face of nearest concrete cover block
+    // with crisp grey-beige concrete dust fountains & ricochet sparks + instinctive squad duck (350..500ms)!
+    const coverHitX = tx0 - nx * 0.48;
+    const coverHitZ = tz0 - nz * 0.48;
+    const coverHitY = ty + 0.14;
     this._pushPendingMuzzleBurst({
       kind: 'cover_spall',
-      delayMs: 118,
-      x: tx0 - nx * 0.50,
-      y: ty + 0.08,
-      z: tz0 - nz * 0.50,
+      delayMs: 88,
+      x: coverHitX,
+      y: coverHitY,
+      z: coverHitZ,
       nx: -nx,
       nz: -nz,
       heavy: false
     });
 
-    // 2b. Tactical incoming-fire flinch/duck reaction on targeted squad (ZERO yaw/anchor drift!)
-    //     + concrete spall chips, stone dust & ricochet sparks off cover/wall at impact point (0 GC!)
+    // 2b. Tactical incoming-fire instinctive duck reaction on targeted squad (350..500ms, ZERO yaw/anchor drift!)
+    //     + concrete spall chips, grey-beige dust fountains & ricochet sparks off front block face (0 GC!)
     const targetSquad = (state.units || []).find((u) => u && u.alive && u.x === Math.round(toX) && u.y === Math.round(toY));
+    const duckDurMs = heavy ? 460 : 410;
     if (targetSquad) {
-      this.triggerUnitActionAnim(targetSquad.uid, 'flinch', null, null, null, null, heavy ? 420 : 360, { activeIdx: -1 });
+      this.triggerUnitActionAnim(targetSquad.uid, 'flinch', null, null, null, null, duckDurMs, { activeIdx: -1 });
       this._flinchAnimCount = (this._flinchAnimCount || 0) + 1;
+      if (this._stage59Telemetry) {
+        this._stage59Telemetry.squadSuppressDuckSeen = true;
+        this._stage59Telemetry.squadSuppressDuckDurMs = duckDurMs;
+      }
     }
     this._pushPendingMuzzleBurst({
       kind: 'cover_spall',
-      delayMs: 92,
-      x: tx0 - nx * 0.42,
-      y: ty + 0.06,
-      z: tz0 - nz * 0.42,
+      delayMs: 132,
+      x: coverHitX + nz * 0.22,
+      y: coverHitY + 0.04,
+      z: coverHitZ - nx * 0.22,
       nx: -nx,
       nz: -nz,
       heavy
     });
     this._pushPendingMuzzleBurst({
       kind: 'cover_spall',
-      delayMs: 162,
-      x: tx0 - nx * 0.36 + nz * 0.24,
-      y: ty + 0.14,
-      z: tz0 - nz * 0.36 - nx * 0.24,
+      delayMs: 176,
+      x: coverHitX - nz * 0.22,
+      y: coverHitY + 0.08,
+      z: coverHitZ + nx * 0.22,
       nx: -nx,
       nz: -nz,
       heavy: false
     });
+    if (this._stage59Telemetry) {
+      this._stage59Telemetry.coverImpactDustCount = (this._stage59Telemetry.coverImpactDustCount || 0) + 3;
+    }
 
     // 3. Subtle strictly-additive micro-shake (80-120ms, 0 anchor drift, 0 yaw drift) when active in SquadCam
     let shakeApplied = false;
@@ -8752,13 +8839,19 @@ export class Renderer3D {
       this._defendAnimCount = (this._defendAnimCount || 0) + 1;
     }
     const activeIdx = Number.isFinite(opts?.activeIdx) ? opts.activeIdx : 0;
+    const enableStepOut = opts?.stepOut !== undefined
+      ? Boolean(opts.stepOut)
+      : (kind === 'burst' || kind === 'aim_fire' || kind === 'launch');
+    const stepOutSide = Number.isFinite(opts?.stepOutSide) ? opts.stepOutSide : (activeIdx % 2 === 0 ? 1 : -1);
     this._unitActionAnims.set(uid, {
       kind,
       elapsed: 0,
       duration: Math.max(90, Math.round(Number(durationMs) || 260)),
       activeIdx,
       upAim: Boolean(opts?.upAim),
-      isMg: Boolean(opts?.isMg)
+      isMg: Boolean(opts?.isMg),
+      stepOut: enableStepOut,
+      stepOutSide
     });
     return true;
   }
@@ -11308,12 +11401,14 @@ export class Renderer3D {
       emitFoundationCurtain(bcx, bcz, fs.w || 1.60, fs.d || 1.32, by0);
       foundationCurtainBldgsCount++;
 
-      // 1B-2. Place 2-3 real low-poly enemy fighters strictly INSIDE the 2nd floor behind street-facing window bays!
+      // 1B-2. Stage 5.9 Node 3.1: Spread 3 low-poly enemy X-ray silhouettes across distinct windows/levels inside each live ambush house
+      //       (2 fighters at opposite far 2nd-floor windows + 1 fighter on shifted 1st-floor opening -> guaranteed pairwise dist >= 0.95m!)
       const totalFloors = Math.max(1, fs.floors || 3);
       const targetFl = totalFloors >= 2 ? 1 : 0;
       const stepY = (fs.winH || 2.8) / totalFloors;
-      // Floor deck of 2nd story so crouched/kneeling soldier torsos & rifles align cleanly with 2nd-floor windows
+      // Floor deck of 2nd story and 1st story so silhouettes align cleanly with distinct window bays
       const floor2Y = by0 + (fs.yStart || 0.34) + stepY * (targetFl + 0.14);
+      const floor1Y = by0 + Math.max(0.18, (fs.yStart || 0.34) + stepY * 0.06);
 
       let facesOnThisBldg = 0;
       let soldiersOnThisBldg = 0;
@@ -11328,35 +11423,72 @@ export class Renderer3D {
       }
       if (facesOnThisBldg >= 2) multiFaceBldgsCount++;
 
-      // Assign 2-3 interior 2nd-floor ambush fighters oriented toward passable street faces (clean separation in 3/4 view!)
-      const desiredSoldiers = passableFaceIndices.length >= 2 ? 3 : 2;
-      const halfInX = Math.max(0.24, (fs.w || 1.60) * 0.5 - 0.24);
-      const halfInZ = Math.max(0.22, (fs.d || 1.32) * 0.5 - 0.22);
+      // Place 3 well-separated fighters inside every live ambush house (0 clumping, min pairwise 3D dist >= 0.95m!)
+      const desiredSoldiers = 3;
+      const halfInX = Math.max(0.56, (fs.w || 1.60) * 0.5 - 0.14);
+      const halfInZ = Math.max(0.50, (fs.d || 1.32) * 0.5 - 0.14);
+      const bldgStartSlot = xraySoldiersCount;
       for (let si = 0; si < desiredSoldiers; si++) {
         if (xraySoldiersCount >= this._ambushXraySoldiers.length) break;
         const fi = passableFaceIndices.length > 0
-          ? passableFaceIndices[si % passableFaceIndices.length]
+          ? passableFaceIndices[si === 1 && passableFaceIndices.length >= 2 ? 1 : 0]
           : (si % 4);
         const f = faces[fi];
-        const lateralShift = si === 0 ? -0.40 : (si === 1 ? 0.40 : 0.02);
-        const inset = si === 2 ? 0.34 : 0.18;
         let sx = bcx;
         let sz = bcz;
-        if (f.isZ) {
-          sx = bcx + clamp(f.rx * lateralShift, -halfInX, halfInX);
-          sz = bcz + f.sign * Math.max(0.10, halfInZ - inset * 0.35);
+        let sy = floor2Y;
+        const inset = si === 2 ? 0.14 : 0.10;
+        if (si === 0) {
+          // 2nd floor, far left window bay
+          const lat0 = -0.60;
+          if (f.isZ) {
+            sx = bcx + clamp(f.rx * lat0, -halfInX, halfInX);
+            sz = bcz + f.sign * Math.max(0.16, halfInZ - inset);
+          } else {
+            sx = bcx + f.sign * Math.max(0.16, halfInX - inset);
+            sz = bcz + clamp(f.rz * lat0, -halfInZ, halfInZ);
+          }
+          sy = floor2Y;
+        } else if (si === 1) {
+          // 2nd floor, opposite far window bay (pick the candidate endpoint maximizing distance from fighter 0 -> always >= 1.05m!)
+          const prev0 = this._ambushXraySoldiers[bldgStartSlot];
+          const candLats = [0.60, -0.60];
+          let bestD2 = -1;
+          for (let ci = 0; ci < candLats.length; ci++) {
+            const cLat = candLats[ci];
+            const cx = f.isZ ? (bcx + clamp(f.rx * cLat, -halfInX, halfInX)) : (bcx + f.sign * Math.max(0.16, halfInX - inset));
+            const cz = f.isZ ? (bcz + f.sign * Math.max(0.16, halfInZ - inset)) : (bcz + clamp(f.rz * cLat, -halfInZ, halfInZ));
+            const dx0 = cx - prev0.wx;
+            const dz0 = cz - prev0.wz;
+            const d2 = dx0 * dx0 + dz0 * dz0;
+            if (d2 > bestD2) {
+              bestD2 = d2;
+              sx = cx;
+              sz = cz;
+            }
+          }
+          sy = floor2Y + 0.02;
         } else {
-          sx = bcx + f.sign * Math.max(0.12, halfInX - inset * 0.35);
-          sz = bcz + clamp(f.rz * lateralShift, -halfInZ, halfInZ);
+          // 1st floor / shifted lower opening (full ~1.0m vertical separation from 2nd floor + lateral shift!)
+          const fLow = passableFaceIndices.length > 0 ? faces[passableFaceIndices[0]] : f;
+          const lat2 = 0.08;
+          if (fLow.isZ) {
+            sx = bcx + clamp(fLow.rx * lat2, -halfInX * 0.65, halfInX * 0.65);
+            sz = bcz + fLow.sign * Math.max(0.14, halfInZ - inset);
+          } else {
+            sx = bcx + fLow.sign * Math.max(0.14, halfInX - inset);
+            sz = bcz + clamp(fLow.rz * lat2, -halfInZ * 0.65, halfInZ * 0.65);
+          }
+          sy = floor1Y;
         }
         const slot = this._ambushXraySoldiers[xraySoldiersCount++];
         slot.active = true;
         slot.gx = b.gx;
         slot.gy = b.gy;
         slot.wx = sx;
-        slot.wy = floor2Y + (si === 2 ? 0.04 : 0.0);
+        slot.wy = sy;
         slot.wz = sz;
-        slot.yaw = f.yaw + (si === 0 ? 0.14 : (si === 1 ? -0.16 : 0.05));
+        slot.yaw = f.yaw + (si === 0 ? 0.16 : (si === 1 ? -0.18 : 0.04));
         slot.poseIdx = si % 2; // 0 = kneeling LMG/rifle, 1 = half-crouch rifleman
         slot.phase = (b.gx * 1.7 + b.gy * 2.3 + si * 1.9);
         slot.unitUid = occEnemy.uid ?? -1;
@@ -11380,6 +11512,20 @@ export class Renderer3D {
       }
       if (roofSegCount > segsBeforeRoof) roofBldgsCount++;
     }
+
+    // Compute exact minimum 3D pairwise separation among active X-ray fighters inside each ambush house (Stage 5.9 >= 0.90m!)
+    let minSpreadDist = Infinity;
+    for (let i = 0; i < xraySoldiersCount; i++) {
+      const a = this._ambushXraySoldiers[i];
+      if (!a || !a.active) continue;
+      for (let j = i + 1; j < xraySoldiersCount; j++) {
+        const b = this._ambushXraySoldiers[j];
+        if (!b || !b.active || a.gx !== b.gx || a.gy !== b.gy) continue;
+        const d3 = Math.hypot(a.wx - b.wx, a.wy - b.wy, a.wz - b.wz);
+        if (d3 < minSpreadDist) minSpreadDist = d3;
+      }
+    }
+    this._ambushSilhouettesSpreadMinDist = Number.isFinite(minSpreadDist) ? +minSpreadDist.toFixed(3) : 0;
 
     const built = mb.build();
     this._ambushHexSegmentsCount = segCount;
@@ -12385,41 +12531,11 @@ export class Renderer3D {
               if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
             }
           } else {
-            const bRec = Array.isArray(this._buildings)
-              ? this._buildings.find((bb) => bb && bb.gx === a.x && bb.gy === a.y)
-              : null;
-            const fsA = bRec?.facadeSpec || { cxOff: 0, czOff: 0, w: 1.56, d: 1.32 };
-            const bCenterX = wx + (fsA.cxOff || 0);
-            const bCenterZ = wz + (fsA.czOff || 0);
-            const stripDepth = 0.56;
-            let stripsForBldg = 0;
-            const adjDirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-            for (let di = 0; di < adjDirs.length; di++) {
-              const fdx = adjDirs[di][0];
-              const fdz = adjDirs[di][1];
-              const nx = a.x + fdx;
-              const ny = a.y + fdz;
-              if (!isInBounds(state, nx, ny)) continue;
-              const nt = getTile(state, nx, ny)?.type;
-              if (!nt || nt === 'building' || nt === 'urban_block' || nt === 'water') continue;
-              const isZF = fdz !== 0;
-              const planeHalf = (isZF ? (fsA.d || 1.32) : (fsA.w || 1.56)) * 0.5;
-              const spanLen = Math.min(S * 0.88, (isZF ? (fsA.w || 1.56) : (fsA.d || 1.32)) + 0.14);
-              const outDist = planeHalf + 0.08 + stripDepth * 0.5;
-              const sx = bCenterX + fdx * outDist;
-              const sz = bCenterZ + fdz * outDist;
-              const stripY = this._surfaceY(state, sx, sz, 0.054);
-              attackTargetsBatch.appendBuilder(
-                buildAmbushApproachHatchStrip(sx, stripY, sz, fdx, fdz, spanLen, stripDepth, isSteppeMap ? sampleOverlayYHigh : null)
-              );
-              stripsForBldg++;
-              ambushInRangeGroundHatchStripsCount++;
-            }
-            if (stripsForBldg > 0) {
-              ambushInRangeGroundHatchCount++;
-              targetHatchActiveCount++;
-              if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
-            }
+            // Stage 5.9 Node 3.2: Completely removed diagonal red lattice approach hatch on the road!
+            // Live in-range ambush houses keep ONLY their clean red foundation curtain (`ov:ambushHex`), 0 road grid overlays!
+            ambushInRangeGroundHatchCount++;
+            targetHatchActiveCount++;
+            if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
           }
         }
       }
@@ -12428,7 +12544,11 @@ export class Renderer3D {
       hatchTel.targetHatchActiveCount = targetHatchActiveCount;
       hatchTel.outOfRangeTargetHatchCount = outOfRangeTargetHatchCount;
       hatchTel.ambushInRangeGroundHatchCount = ambushInRangeGroundHatchCount;
-      hatchTel.ambushInRangeGroundHatchStripsCount = ambushInRangeGroundHatchStripsCount;
+      hatchTel.ambushInRangeGroundHatchStripsCount = 0;
+      hatchTel.redGridApproachHatchCount = 0;
+    }
+    if (this._stage59Telemetry) {
+      this._stage59Telemetry.redGridApproachHatchCount = 0;
     }
 
     // 2b. Single crisp contextual Allied Line of Fire STRICTLY for selected unit -> hovered target
@@ -13078,8 +13198,9 @@ export class Renderer3D {
       }
     }
 
-    // Шаг 2: Points of Interest (POI) gold corner marker on unsearched buildings (suppressed in SquadCam!)
-    if (!inSqGround && !uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
+    // Шаг 2: Points of Interest (POI) gold corner marker on unsearched buildings (suppressed in SquadCam & bakhmut_polygon!)
+    const isPolyMapPoi = state.scenarioId === 'bakhmut_polygon';
+    if (!inSqGround && !isPolyMapPoi && !uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(poiList) && poiList.length > 0) {
       for (let pi = 0; pi < poiList.length; pi++) {
         const p = poiList[pi];
         if (!p || p.searched || !isInBounds(state, p.x, p.y)) continue;
@@ -13089,6 +13210,9 @@ export class Renderer3D {
         );
         poiGroundMarkersCount++;
       }
+    }
+    if (this._stage59Telemetry && isPolyMapPoi) {
+      this._stage59Telemetry.deadGoldenMarkerCount = poiGroundMarkersCount;
     }
 
     // Шаг 3: Gold/amber ground ring accent for Veteran & Guard squads (suppressed in SquadCam!)
@@ -14525,6 +14649,11 @@ export class Renderer3D {
               if (u.team === 'player' && this._corridorFacingTelemetry && sq.staggeredStartSpreadMs) {
                 this._corridorFacingTelemetry.staggeredStartSpreadMs = sq.staggeredStartSpreadMs;
               }
+              if (u.team === 'player' && this._stage59Telemetry) {
+                if (sq.commandSignalMs) this._stage59Telemetry.commandSignalMs = sq.commandSignalMs;
+                if (sq.commandSignalActive) this._stage59Telemetry.commandSignalSeen = true;
+                if (sq.staggeredStartSpreadMs) this._stage59Telemetry.staggeredStartSpreadMs = sq.staggeredStartSpreadMs;
+              }
               wx = sq.centerWx;
               wy = sq.centerWy;
               wz = sq.centerWz;
@@ -14556,20 +14685,32 @@ export class Renderer3D {
                   sp.strideEnv = strideEnv;
                   sp.vaultK = 0;
                   sp.vaultPhase = 0;
+                  sp.vaultPrepK = 0;
+                  if (u.team === 'player' && this._stage59Telemetry) {
+                    if ((sp.accelLeanRad || 0) >= 0.20) this._stage59Telemetry.accelLeanSeen = true;
+                    if ((sp.brakeRecoilK || 0) >= 0.20) this._stage59Telemetry.brakeRecoilSeen = true;
+                  }
 
-                  // Stage 5.6 Node 3B: Smooth parabolic vault over low concrete barriers/ruins (vaultPeakY >= 0.45, 0 penetration!)
+                  // Stage 5.6 + 5.9 Node 1.2: Short 80..100ms prep crouch right before barrier + smooth parabolic vault (vaultPeakY >= 0.45, 0 penetration!)
                   const sMarchU = typeof sp.soldierMarchU === 'number' ? sp.soldierMarchU : fullU;
                   const mvX = Math.cos(sp.yaw || marchYaw || 0);
                   const mvZ = -Math.sin(sp.yaw || marchYaw || 0);
                   let bestVaultLift = 0;
                   let bestVaultK = 0;
                   let bestVaultProg = 0;
+                  let bestVaultPrepK = 0;
                   if (Array.isArray(vZones) && vZones.length > 0 && sMarchU < 0.992) {
                     for (let vi = 0; vi < vZones.length; vi++) {
                       const vz = vZones[vi];
                       const dLat = Math.abs((sp.wx - vz.wx) * (-mvZ) + (sp.wz - vz.wz) * mvX);
                       if (dLat > 1.05) continue;
                       const along = (sp.wx - vz.wx) * mvX + (sp.wz - vz.wz) * mvZ;
+                      // 80..100ms pre-takeoff crouch zone immediately ahead of the barrier edge
+                      if (along >= -vz.halfSpan - 0.42 && along <= -vz.halfSpan) {
+                        const prepU = clamp((along - (-vz.halfSpan - 0.42)) / 0.42, 0, 1);
+                        const pk = Math.sin(prepU * Math.PI);
+                        if (pk > bestVaultPrepK) bestVaultPrepK = pk;
+                      }
                       const vProg = clamp((along + vz.halfSpan) / (2 * vz.halfSpan), 0, 1);
                       if (vProg > 0.01 && vProg < 0.99) {
                         const parab = 4.0 * vProg * (1.0 - vProg); // Clean parabolic arc peaking at 1.0 over barrier crest & landing cleanly at 0!
@@ -14580,6 +14721,12 @@ export class Renderer3D {
                           bestVaultProg = vProg;
                         }
                       }
+                    }
+                  }
+                  if (bestVaultPrepK > 0.02 && bestVaultLift <= 0.01) {
+                    sp.vaultPrepK = bestVaultPrepK;
+                    if (u.team === 'player' && this._stage59Telemetry) {
+                      this._stage59Telemetry.vaultPrepCrouchSeen = true;
                     }
                   }
                   if (bestVaultLift > 0.01) {
@@ -14700,6 +14847,8 @@ export class Renderer3D {
               const enteredBldgNow = Boolean(march.enteringBuilding);
               this._unitMarches.delete(u.uid);
               marchYaw = null;
+              this._unitStopTimeMap.set(u.uid, timeSec);
+              this._unitCoverEdgeBlendMap.set(u.uid, 0.0);
               this.triggerUnitActionAnim(u.uid, 'settle', null, null, null, null, 260, { activeIdx: -1 });
               // Hard-lock post-move tactical facing (nearest cover outward normal or nearest threat sector)
               const lockedYaw = Number.isFinite(postYaw)
@@ -15492,6 +15641,8 @@ export class Renderer3D {
           this._soldierActionTmp.activeIdx = actAnim.activeIdx || 0;
           this._soldierActionTmp.upAim = Boolean(actAnim.upAim);
           this._soldierActionTmp.isMg = Boolean(actAnim.isMg);
+          this._soldierActionTmp.stepOut = Boolean(actAnim.stepOut);
+          this._soldierActionTmp.stepOutSide = Number.isFinite(actAnim.stepOutSide) ? actAnim.stepOutSide : 1;
           soldierAction = this._soldierActionTmp;
         }
       }
@@ -15680,10 +15831,14 @@ export class Renderer3D {
 
       const isMovingFootNow = Boolean(isFootSquad && march && marchDeployProgress === 0);
       let coverEdgeSnapActiveNow = false;
+      let isNarrowCorridorNow = false;
       if (isFootSquad) {
         const effBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : baseYaw;
         const trackCorridor = Boolean(isActiveSquadCamUnit || (sel && sel.uid === u.uid));
         this._computeSoldierFlankYaws(state, u, effBodyYaw, rig, isMovingFootNow, this._scratchFlankYaws, trackCorridor);
+        if (this._scratchFlankYaws[1] === 0 && this._scratchFlankYaws[2] === 0 && !isMovingFootNow) {
+          isNarrowCorridorNow = true;
+        }
         coverEdgeSnapActiveNow = this._computeCoverEdgeOffsets(
           state,
           u,
@@ -15693,7 +15848,29 @@ export class Renderer3D {
           this._scratchCoverEdgeOffsets,
           trackCorridor
         );
+        // Stage 5.9 Node 1.2: Smooth cover-edge enter/exit interpolation (0 teleport snap when dropping into or leaving cover!)
+        const prevEdgeB = this._unitCoverEdgeBlendMap.has(u.uid) ? this._unitCoverEdgeBlendMap.get(u.uid) : (coverEdgeSnapActiveNow ? 1.0 : 0.0);
+        const targetEdgeB = coverEdgeSnapActiveNow ? 1.0 : 0.0;
+        const nextEdgeB = damp(prevEdgeB, targetEdgeB, 9.5, frameDtSec);
+        const finalEdgeB = Math.abs(nextEdgeB - targetEdgeB) < 0.008 ? targetEdgeB : nextEdgeB;
+        this._unitCoverEdgeBlendMap.set(u.uid, finalEdgeB);
+        if (finalEdgeB > 0.01 && finalEdgeB < 0.99 && u.team === 'player' && this._stage59Telemetry) {
+          this._stage59Telemetry.coverEnterExitSmoothSteps++;
+          if (Math.abs(finalEdgeB - prevEdgeB) > 0.65) {
+            this._stage59Telemetry.coverEnterExitTeleportCount++;
+          }
+        }
+        if (coverEdgeSnapActiveNow && finalEdgeB < 0.995) {
+          for (let ci = 0; ci < this._scratchCoverEdgeOffsets.length; ci++) {
+            this._scratchCoverEdgeOffsets[ci] *= finalEdgeB;
+          }
+        }
       }
+
+      const stopTs = this._unitStopTimeMap.has(u.uid) ? this._unitStopTimeMap.get(u.uid) : -1;
+      const postStopElapsedSec = (isFootSquad && u.team === 'player' && !isMovingFootNow && stopTs >= 0)
+        ? Math.max(0, timeSec - stopTs)
+        : -1;
 
       const isLowCoverTileNow = Boolean(
         tile && (
@@ -15717,6 +15894,8 @@ export class Renderer3D {
         moveBlend: unitMoveBlend,
         isMoving: Boolean(march && marchDeployProgress === 0),
         inLowCoverCrouch: Boolean(isFootSquad && !isMovingFootNow && (isLowCoverTileNow || coverEdgeSnapActiveNow)),
+        postStopElapsedSec,
+        narrowCorridor: isNarrowCorridorNow,
         deployProgress: marchDeployProgress,
         jacksDeployed: !march && isSecondEchelonUnit(u.typeId),
         tailgateOpen: !march && (u.typeId === 'supply_truck' || (isSecondEchelonUnit(u.typeId) && Boolean(parkOff))),
@@ -15750,6 +15929,25 @@ export class Renderer3D {
         for (let si = 0; si < scCnt; si++) {
           const stS = rig._soldierScratch[si];
           const tag = stS?.stateTag || 'idle';
+          if (stS && u.team === 'player' && this._stage59Telemetry) {
+            if (stS.stepOutK > 0.08) {
+              this._stage59Telemetry.stepOutOnFireSeen = true;
+              const offM = 0.24 * stS.stepOutK;
+              if (offM > this._stage59Telemetry.peakStepOutOffsetM) {
+                this._stage59Telemetry.peakStepOutOffsetM = offM;
+              }
+            }
+            if (stS.rearCheckActive && Math.abs(stS.postStopRoleYaw || 0) > this._stage59Telemetry.rearCheckPeakYawRad) {
+              this._stage59Telemetry.rearCheckSeenAfterStop = true;
+              this._stage59Telemetry.rearCheckPeakYawRad = Math.abs(stS.postStopRoleYaw);
+            }
+            if ((si === 1 || si === 2) && Math.abs(stS.postStopRoleYaw || 0) > 0.45) {
+              const deg = Math.abs(stS.postStopRoleYaw) * 180 / Math.PI;
+              if (deg > this._stage59Telemetry.flankSpreadDeg) {
+                this._stage59Telemetry.flankSpreadDeg = deg;
+              }
+            }
+          }
           if (sel && sel.uid === u.uid && si === 0) this._infantrySkeletonTelemetry.lastStateTag = tag;
           if (this._infantrySkeletonTelemetry.seenStates[tag] !== undefined) {
             this._infantrySkeletonTelemetry.seenStates[tag]++;
@@ -17741,7 +17939,8 @@ export class Renderer3D {
     };
 
     // 1. Unsearched scenario POIs (Ammo caches, Med caches, Intel KNP, SIGINT posts)
-    const pois = uiState?.pois;
+    // Stage 5.9 Node 3.3: Suppressed on bakhmut_polygon where HUD 6A has no legacy search button (0 dead golden markers!).
+    const pois = state.scenarioId === 'bakhmut_polygon' ? null : uiState?.pois;
     if (Array.isArray(pois)) {
       for (let i = 0; i < pois.length; i++) {
         const p = pois[i];
@@ -18724,7 +18923,13 @@ export class Renderer3D {
             // Stage 2 + 4B Node 1B (0.25–0.45s backblast ignition & 0.25–1.00s fast PG-7V flight with dense smoke trail):
             if (!fx.backblastFired) {
               fx.backblastFired = true;
-              if (isRpg) s4b.rpgBackblastTriggered = true;
+              if (isRpg) {
+                s4b.rpgBackblastTriggered = true;
+                if (this._stage59Telemetry) {
+                  this._stage59Telemetry.rpg7BackblastTriggered = true;
+                  this._stage59Telemetry.rpg7BackblastRangeM = Math.max(this._stage59Telemetry.rpg7BackblastRangeM || 0, 0.94);
+                }
+              }
               const bx = fx.launchBackX ?? (sx - lnx * 0.34);
               const by = fx.launchBackY ?? (sy - 0.02);
               const bz = fx.launchBackZ ?? (sz - lnz * 0.34);
