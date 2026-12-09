@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -4443,6 +4443,29 @@ export class UIManager {
    * Local inline SVG (cdnHits = 0, zero text): thin red outline + crisp white side-profile tank + 2 red armor chevrons
    * (hp >= 57 -> 2 chevrons, 1..56 -> 1 chevron, <= 0 -> hidden). Strict quantized dirty guard -> 0 idle DOM writes!
    */
+  _computeHoverTargetDamagePreview(state, uiState = {}) {
+    if (!state || state.over || state.activeTeam !== 'player' || uiState?.aiRunning || uiState?.cinemaDemoActive) return null;
+    const hov = uiState?.hoverTile || state.hoverTile;
+    if (!hov || !Number.isInteger(hov.x) || !Number.isInteger(hov.y)) return null;
+    const sel = (state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === state.selectedUnitId);
+    if (!sel || (sel.ap || 0) <= 0 || sel.acted || sel.attacked) return null;
+    const enemy = (state.units || []).find((u) => u && u.alive && (u.hp || 0) > 0 && u.team !== 'player' && u.x === hov.x && u.y === hov.y);
+    if (!enemy) return null;
+    const wpnMode = sel.typeId === 'ass' ? (uiState?.assaultWeaponMode || 'mg') : undefined;
+    const opts = wpnMode ? { weaponMode: wpnMode } : {};
+    const chk = canExecutePlayerAttack(state, sel, enemy.x, enemy.y, opts);
+    if (!chk || !chk.valid) return null;
+    const prev = previewAttack(state, sel, enemy.x, enemy.y, opts);
+    const dmg = Math.max(0, Math.round(prev?.expectedDamage || prev?.damage || 0));
+    if (dmg <= 0) return null;
+    const hpAfter = Math.max(0, (enemy.hp || 0) - dmg);
+    return { uid: enemy.uid, dmg, hpAfter, kill: hpAfter <= 0 };
+  }
+
+  /**
+   * Stage 5.6 + 5.10: Compact dark-graphite pentagonal shield badges above live enemy tanks
+   * with live chevron damage-preview blinking when hovered with an armed weapon (0 idle DOM writes!).
+   */
   syncHud6aTankBadges(state, uiState = {}, renderer3d = null) {
     const wrap = this._el('hud6a-tank-badges');
     if (!this._tankBadgesTelemetry) {
@@ -4450,6 +4473,7 @@ export class UIManager {
         visibleCount: 0,
         domWriteCount: 0,
         activeArmorSteps: 0,
+        dmgPreviewActive: false,
         badges: []
       };
     }
@@ -4486,6 +4510,7 @@ export class UIManager {
           seg1: el.querySelector('.hud6a-tb-seg-1'),
           visible: false,
           armorSteps: -1,
+          dmgMask: -1,
           sx: -9999,
           sy: -9999
         });
@@ -4509,12 +4534,14 @@ export class UIManager {
       : null;
 
     if (!this._tankBadgeProjScratch) {
-      this._tankBadgeProjScratch = Array.from({ length: 4 }, () => ({ uid: -1, sx: 0, sy: 0, armorSteps: 0, hp: 0 }));
+      this._tankBadgeProjScratch = Array.from({ length: 4 }, () => ({ uid: -1, sx: 0, sy: 0, armorSteps: 0, dmgMask: 0, hp: 0 }));
     }
+    const dmgPrev = canShow ? this._computeHoverTargetDamagePreview(state, uiState) : null;
     const scratch = this._tankBadgeProjScratch;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
     let visCount = 0;
+    let anyTankDmgPrev = false;
 
     if (canShow && Array.isArray(anchors) && anchors.length > 0) {
       const m = renderer3d.camera.vpMat;
@@ -4540,12 +4567,21 @@ export class UIManager {
         sx = (sx >> 1) << 1;
         sy = (sy >> 1) << 1;
         const armorSteps = (a.hp >= 57) ? 2 : 1;
+        let dmgMask = 0;
+        if (dmgPrev && dmgPrev.uid === a.uid) {
+          const stepsAfter = dmgPrev.hpAfter <= 0 ? 0 : (dmgPrev.hpAfter >= 57 ? 2 : 1);
+          if (armorSteps >= 2 && stepsAfter < 2) dmgMask |= 2;
+          if (armorSteps >= 1 && stepsAfter < 1) dmgMask |= 1;
+          if (dmgMask === 0 && dmgPrev.dmg > 0) dmgMask = armorSteps >= 2 ? 2 : 1;
+          if (dmgMask > 0) anyTankDmgPrev = true;
+        }
         if (visCount < scratch.length) {
           const dst = scratch[visCount++];
           dst.uid = a.uid;
           dst.sx = sx;
           dst.sy = sy;
           dst.armorSteps = armorSteps;
+          dst.dmgMask = dmgMask;
           dst.hp = a.hp;
         }
       }
@@ -4554,11 +4590,12 @@ export class UIManager {
     let sig = String(visCount);
     for (let i = 0; i < visCount; i++) {
       const sc = scratch[i];
-      sig += `|${sc.uid}:${sc.sx},${sc.sy}:${sc.armorSteps}`;
+      sig += `|${sc.uid}:${sc.sx},${sc.sy}:${sc.armorSteps}:${sc.dmgMask}`;
     }
 
     tel.visibleCount = visCount;
     tel.activeArmorSteps = visCount > 0 ? scratch[0].armorSteps : 0;
+    tel.dmgPreviewActive = anyTankDmgPrev;
 
     if (sig === this._lastTankBadgesSig) {
       return;
@@ -4575,11 +4612,15 @@ export class UIManager {
           slot.el.classList.remove('hidden');
           slot.visible = true;
         }
-        if (slot.armorSteps !== sc.armorSteps) {
+        if (slot.armorSteps !== sc.armorSteps || slot.dmgMask !== sc.dmgMask) {
           slot.armorSteps = sc.armorSteps;
+          slot.dmgMask = sc.dmgMask;
           slot.el.dataset.armorSteps = String(sc.armorSteps);
+          slot.el.dataset.dmgPreview = sc.dmgMask > 0 ? '1' : '0';
           slot.seg0?.classList.toggle('is-lit', sc.armorSteps >= 1);
           slot.seg1?.classList.toggle('is-lit', sc.armorSteps >= 2);
+          slot.seg0?.classList.toggle('is-dmg-preview', (sc.dmgMask & 1) !== 0);
+          slot.seg1?.classList.toggle('is-dmg-preview', (sc.dmgMask & 2) !== 0);
         }
         if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
           slot.sx = sc.sx;
@@ -4623,6 +4664,9 @@ export class UIManager {
         visibleCount: 0,
         opVisibleCount: 0,
         fiberVisibleCount: 0,
+        ewVisibleCount: 0,
+        overwatchMarkerCount: 0,
+        dmgPreviewActive: false,
         domWriteCount: 0,
         badges: []
       };
@@ -4633,10 +4677,14 @@ export class UIManager {
     if (!this._fortBadgePool) {
       this._fortBadgePool = [];
       const frag = document.createDocumentFragment();
-      // OP Variant 1: Dark-graphite pentagonal shield + red border + white tripod heavy machine gun + red chevron
+      // OP Variant 1: Dark-graphite pentagonal shield + red border + white tripod MG + overwatch marker + red chevron
       const opShieldSvg =
         '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
           '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
+          '<g class="hud6a-ow-mark">' +
+            '<circle cx="28.2" cy="7.6" r="2.2" fill="none" stroke="#d97757" stroke-width="1.05"/>' +
+            '<circle cx="28.2" cy="7.6" r="0.85" fill="#e85d4a"/>' +
+          '</g>' +
           '<g fill="#f1f5f9">' +
             '<rect x="9.2" y="10.4" width="11.2" height="3.2" rx="0.6"/>' +
             '<rect x="20.2" y="11.1" width="8.8" height="1.65" rx="0.4"/>' +
@@ -4647,7 +4695,7 @@ export class UIManager {
             '<polygon points="15.4,16.2 21.8,21.6 20.0,21.6 14.8,17.2"/>' +
             '<rect x="14.2" y="16.4" width="1.6" height="5.2"/>' +
           '</g>' +
-          '<polygon points="11.0,24.2 18.0,29.0 25.0,24.2 25.0,27.0 18.0,31.8 11.0,27.0" fill="#e8352d"/>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0 is-lit" points="11.0,24.2 18.0,29.0 25.0,24.2 25.0,27.0 18.0,31.8 11.0,27.0"/>' +
         '</svg>';
       // Fiber Variant 3: Dark-graphite pentagonal shield + red border + white quadcopter icon + red chevron
       const fiberShieldSvg =
@@ -4662,19 +4710,39 @@ export class UIManager {
             '<circle cx="25.4" cy="20.8" r="3.0" stroke-width="1.35"/>' +
           '</g>' +
           '<rect x="15.2" y="12.9" width="5.6" height="4.8" rx="1.1" fill="#f1f5f9"/>' +
-          '<polygon points="11.0,25.2 18.0,29.8 25.0,25.2 25.0,27.9 18.0,32.5 11.0,27.9" fill="#e8352d"/>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0 is-lit" points="11.0,25.2 18.0,29.8 25.0,25.2 25.0,27.9 18.0,32.5 11.0,27.9"/>' +
         '</svg>';
-      for (let i = 0; i < 8; i++) {
+      // Stage 5.10 Node 1.3: EW Station pentagonal shield + red border + crisp white antenna/dish & signal arcs + red chevron
+      const ewShieldSvg =
+        '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
+          '<g fill="none" stroke="#f1f5f9" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
+            '<path d="M12.2,17.2 A5.8,5.8 0 0,1 20.8,9.8"/>' +
+            '<line x1="16.4" y1="13.8" x2="19.8" y2="10.4"/>' +
+            '<circle cx="20.2" cy="10.0" r="1.2" fill="#f1f5f9"/>' +
+            '<path d="M22.2,8.6 A4.2,4.2 0 0,1 24.4,13.6" stroke-width="1.25"/>' +
+            '<path d="M24.6,7.0 A7.2,7.2 0 0,1 27.6,15.2" stroke-width="1.15"/>' +
+            '<line x1="15.8" y1="15.6" x2="15.8" y2="21.8" stroke-width="1.7"/>' +
+            '<line x1="11.8" y1="22.0" x2="15.8" y2="18.6"/>' +
+            '<line x1="19.8" y1="22.0" x2="15.8" y2="18.6"/>' +
+          '</g>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0 is-lit" points="11.0,25.2 18.0,29.8 25.0,25.2 25.0,27.9 18.0,32.5 11.0,27.9"/>' +
+        '</svg>';
+      for (let i = 0; i < 12; i++) {
+        const kind = i < 4 ? 'op' : (i < 8 ? 'fiber' : 'ew');
         const el = document.createElement('div');
         el.className = 'hud6a-tank-badge hidden';
         el.dataset.slot = String(i);
-        el.dataset.badgeKind = i < 4 ? 'op' : 'fiber';
-        el.innerHTML = i < 4 ? opShieldSvg : fiberShieldSvg;
+        el.dataset.badgeKind = kind;
+        el.innerHTML = kind === 'op' ? opShieldSvg : (kind === 'fiber' ? fiberShieldSvg : ewShieldSvg);
         frag.appendChild(el);
         this._fortBadgePool.push({
           el,
-          kind: i < 4 ? 'op' : 'fiber',
+          seg0: el.querySelector('.hud6a-tb-seg-0'),
+          kind,
           visible: false,
+          dmgPrev: false,
+          hasOw: false,
           sx: -9999,
           sy: -9999
         });
@@ -4699,15 +4767,22 @@ export class UIManager {
     const fiberAnchors = canShow && typeof renderer3d.getEnemyFiberAnchors === 'function'
       ? renderer3d.getEnemyFiberAnchors()
       : null;
+    const ewAnchors = canShow && typeof renderer3d.getEnemyEwAnchors === 'function'
+      ? renderer3d.getEnemyEwAnchors()
+      : null;
+    const dmgPrev = canShow ? this._computeHoverTargetDamagePreview(state, uiState) : null;
 
     if (!this._fortBadgeProjScratch) {
-      this._fortBadgeProjScratch = Array.from({ length: 8 }, () => ({ uid: -1, kind: 'op', sx: 0, sy: 0, hp: 0 }));
+      this._fortBadgeProjScratch = Array.from({ length: 12 }, () => ({ uid: -1, kind: 'op', sx: 0, sy: 0, hp: 0, dmgPrev: false, hasOw: false }));
     }
     const scratch = this._fortBadgeProjScratch;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
     let opVis = 0;
     let fiberVis = 0;
+    let ewVis = 0;
+    let owCnt = 0;
+    let anyFortDmgPrev = false;
 
     const projectAnchors = (anchors, kind, baseIdx, maxCount) => {
       if (!canShow || !Array.isArray(anchors) || anchors.length === 0) return 0;
@@ -4732,12 +4807,18 @@ export class UIManager {
         if (sx > vw - 228 && sy > vh - 108) continue;
         sx = (sx >> 1) << 1;
         sy = (sy >> 1) << 1;
+        const isDmgP = Boolean(dmgPrev && dmgPrev.uid === a.uid && dmgPrev.dmg > 0);
+        const hasOw = kind === 'op';
+        if (isDmgP) anyFortDmgPrev = true;
+        if (hasOw) owCnt++;
         const dst = scratch[baseIdx + count];
         dst.uid = a.uid;
         dst.kind = kind;
         dst.sx = sx;
         dst.sy = sy;
         dst.hp = a.hp;
+        dst.dmgPrev = isDmgP;
+        dst.hasOw = hasOw;
         count++;
       }
       return count;
@@ -4745,20 +4826,28 @@ export class UIManager {
 
     opVis = projectAnchors(opAnchors, 'op', 0, 4);
     fiberVis = projectAnchors(fiberAnchors, 'fiber', 4, 4);
+    ewVis = projectAnchors(ewAnchors, 'ew', 8, 4);
 
-    let sig = `${opVis}:${fiberVis}`;
+    let sig = `${opVis}:${fiberVis}:${ewVis}`;
     for (let i = 0; i < opVis; i++) {
       const sc = scratch[i];
-      sig += `|O${sc.uid}:${sc.sx},${sc.sy}`;
+      sig += `|O${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}:${sc.hasOw ? 1 : 0}`;
     }
     for (let i = 0; i < fiberVis; i++) {
       const sc = scratch[4 + i];
-      sig += `|F${sc.uid}:${sc.sx},${sc.sy}`;
+      sig += `|F${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}`;
+    }
+    for (let i = 0; i < ewVis; i++) {
+      const sc = scratch[8 + i];
+      sig += `|E${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}`;
     }
 
     tel.opVisibleCount = opVis;
     tel.fiberVisibleCount = fiberVis;
-    tel.visibleCount = opVis + fiberVis;
+    tel.ewVisibleCount = ewVis;
+    tel.overwatchMarkerCount = owCnt;
+    tel.dmgPreviewActive = anyFortDmgPrev;
+    tel.visibleCount = opVis + fiberVis + ewVis;
 
     if (sig === this._lastFortBadgesSig) {
       return;
@@ -4767,26 +4856,36 @@ export class UIManager {
 
     const pool = this._fortBadgePool;
     tel.badges.length = 0;
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < 12; i++) {
       const slot = pool[i];
-      const isOpSlot = i < 4;
-      const localIdx = isOpSlot ? i : (i - 4);
-      const activeCnt = isOpSlot ? opVis : fiberVis;
+      const localIdx = i < 4 ? i : (i < 8 ? i - 4 : i - 8);
+      const activeCnt = i < 4 ? opVis : (i < 8 ? fiberVis : ewVis);
       if (localIdx < activeCnt) {
         const sc = scratch[i];
         if (!slot.visible) {
           slot.el.classList.remove('hidden');
           slot.visible = true;
         }
+        if (slot.dmgPrev !== sc.dmgPrev) {
+          slot.dmgPrev = sc.dmgPrev;
+          slot.el.dataset.dmgPreview = sc.dmgPrev ? '1' : '0';
+          slot.seg0?.classList.toggle('is-dmg-preview', sc.dmgPrev);
+        }
+        if (slot.hasOw !== sc.hasOw) {
+          slot.hasOw = sc.hasOw;
+          slot.el.classList.toggle('has-overwatch', sc.hasOw);
+        }
         if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
           slot.sx = sc.sx;
           slot.sy = sc.sy;
           slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
         }
-        tel.badges.push({ uid: sc.uid, kind: sc.kind, sx: sc.sx, sy: sc.sy, hp: sc.hp });
+        tel.badges.push({ uid: sc.uid, kind: sc.kind, sx: sc.sx, sy: sc.sy, hp: sc.hp, dmgPrev: sc.dmgPrev, hasOw: sc.hasOw });
       } else if (slot.visible) {
         slot.el.classList.add('hidden');
         slot.visible = false;
+        slot.dmgPrev = false;
+        slot.seg0?.classList.remove('is-dmg-preview');
       }
     }
     tel.domWriteCount++;
@@ -4795,14 +4894,29 @@ export class UIManager {
   getFortBadgesTelemetry() {
     const t0 = this._fortBadgesTelemetry;
     if (!t0) {
-      return { visibleCount: 0, opVisibleCount: 0, fiberVisibleCount: 0, domWriteCount: 0, badges: [] };
+      return { visibleCount: 0, opVisibleCount: 0, fiberVisibleCount: 0, ewVisibleCount: 0, overwatchMarkerCount: 0, dmgPreviewActive: false, domWriteCount: 0, badges: [] };
     }
     return {
       visibleCount: t0.visibleCount,
       opVisibleCount: t0.opVisibleCount,
       fiberVisibleCount: t0.fiberVisibleCount,
+      ewVisibleCount: t0.ewVisibleCount || 0,
+      overwatchMarkerCount: t0.overwatchMarkerCount || 0,
+      dmgPreviewActive: Boolean(t0.dmgPreviewActive),
       domWriteCount: t0.domWriteCount,
       badges: t0.badges.map((b) => ({ ...b }))
+    };
+  }
+
+  getTargetPreviewTelemetry() {
+    const tb = this._tankBadgesTelemetry;
+    const fb = this._fortBadgesTelemetry;
+    return {
+      targetChevronDamagePreviewActive: Boolean(tb?.dmgPreviewActive || fb?.dmgPreviewActive),
+      tankDmgPreviewActive: Boolean(tb?.dmgPreviewActive),
+      fortDmgPreviewActive: Boolean(fb?.dmgPreviewActive),
+      ewBadgeVisibleCount: fb?.ewVisibleCount || 0,
+      overwatchMarkerCount: fb?.overwatchMarkerCount || 0
     };
   }
 

@@ -3660,41 +3660,26 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
 }
 
 export function buildEwDome3DMesh(radiusTiles = 3) {
-  // Subtle low-alpha flat tactical ground footprint + crisp thin dashed perimeter (0 extra samplers!)
+  // Stage 5.10 Node 1.2: Strictly flat red dashed ground suppression circle at y = 0.03!
+  // ZERO semi-transparent sphere/dome, ZERO filled interior disc, ZERO bloom/neon glow, 0 extra samplers!
   const mb = new MeshBuilder3D();
-  const r = Math.max(1.2, radiusTiles * TILE_WORLD_SIZE);
-  const segs = 36;
-  const fillCol = [0.22, 0.56, 0.72];
-  const yFill = 0.04;
-  for (let s = 0; s < segs; s++) {
-    const a0 = (s / segs) * Math.PI * 2;
-    const a1 = ((s + 1) / segs) * Math.PI * 2;
-    mb.addTri(
-      [0, yFill, 0],
-      [Math.cos(a0) * r, yFill, Math.sin(a0) * r],
-      [Math.cos(a1) * r, yFill, Math.sin(a1) * r],
-      fillCol,
-      0.0,
-      0.24
-    );
-  }
-  // Thin dashed outer contour (48 segments, even dashes only) so tiles & unit badges stay crystal clear
-  const dashSegs = 48;
-  const r0 = r * 0.968;
-  const r1 = r * 1.0;
-  const rimCol = [0.34, 0.76, 0.88];
-  const yRim = 0.07;
-  for (let s = 0; s < dashSegs; s += 2) {
-    const a0 = (s / dashSegs) * Math.PI * 2;
-    const a1 = ((s + 0.72) / dashSegs) * Math.PI * 2;
+  const r = Math.max(1.4, radiusTiles * TILE_WORLD_SIZE);
+  const dashCount = 44;
+  const r0 = Math.max(0.4, r - 0.095);
+  const r1 = r;
+  const rimCol = [0.84, 0.20, 0.22];
+  const yRim = 0.032;
+  for (let s = 0; s < dashCount; s++) {
+    const a0 = (s / dashCount) * Math.PI * 2;
+    const a1 = ((s + 0.56) / dashCount) * Math.PI * 2;
     mb.addQuad(
       [Math.cos(a0) * r0, yRim, Math.sin(a0) * r0],
       [Math.cos(a0) * r1, yRim, Math.sin(a0) * r1],
       [Math.cos(a1) * r1, yRim, Math.sin(a1) * r1],
       [Math.cos(a1) * r0, yRim, Math.sin(a1) * r0],
       rimCol,
-      0.8,
-      0.72
+      0.0,
+      0.86
     );
   }
   return mb.build();
