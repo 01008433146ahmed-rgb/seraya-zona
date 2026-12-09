@@ -237,19 +237,18 @@ async function runStage4AViewportAudit(browser, url, width, height) {
     };
   });
 
-  // Assert Node 1 rig invariants
+  // Assert Node 1 rig invariants (synced with Stage 5.4: kneeling vanguard + 2 half-crouch flankers + RPG-7 carrier)
   assert(rigAudit.squadSoldierCount === 4, `Expected 4 soldiers in assault squad, got ${rigAudit.squadSoldierCount}`);
   assert(rigAudit.squadOutOfTileCount === 0, `Expected 0 soldiers out of tile bounds, got ${JSON.stringify(rigAudit.soldierBounds)}`);
-  const frontKneel = rigAudit.squadFormation.filter((s) => s.pose === 'kneel');
-  const rearStand = rigAudit.squadFormation.filter((s) => s.pose === 'combat_stand' || s.pose === 'stand');
-  assert(frontKneel.length === 2, `Expected 2 kneeling front soldiers, got ${frontKneel.length}`);
-  assert(rearStand.length === 2, `Expected 2 standing rear soldiers, got ${rearStand.length}`);
-  assert(frontKneel.some((s) => s.weapon === 'rifle') && frontKneel.some((s) => s.weapon === 'lmg'), `Front pair must be AK + LMG: ${JSON.stringify(frontKneel)}`);
-  assert(rearStand.some((s) => s.weapon === 'rpg') && rearStand.some((s) => s.weapon === 'rifle' && s.assaultBackpack), `Rear pair must be RPG-7 + AK with backpack: ${JSON.stringify(rearStand)}`);
-  // Verify kneeling front pair has noticeably lower helmet height than standing rear pair
-  const frontMaxY = Math.max(rigAudit.soldierBounds[0].maxY, rigAudit.soldierBounds[1].maxY);
-  const rearMinTopY = Math.min(rigAudit.soldierBounds[2].maxY, rigAudit.soldierBounds[3].maxY);
-  assert(frontMaxY < rearMinTopY - 0.025, `Kneeling front pair (${frontMaxY}) must be lower than standing rear pair (${rearMinTopY})`);
+  const frontPair = rigAudit.squadFormation.slice(0, 2);
+  const rearPair = rigAudit.squadFormation.slice(2, 4);
+  const distinctStances = new Set(rigAudit.squadFormation.map((s) => s.pose));
+  assert(distinctStances.size >= 3, `Expected >=3 distinct combat stances in wedge, got ${Array.from(distinctStances).join(',')}`);
+  assert(frontPair.some((s) => s.pose === 'kneel'), `Front vanguard must be kneeling: ${JSON.stringify(frontPair)}`);
+  assert(frontPair.some((s) => s.weapon === 'rifle') && frontPair.some((s) => s.weapon === 'lmg'), `Front pair must be AK + LMG: ${JSON.stringify(frontPair)}`);
+  assert(rearPair.some((s) => s.weapon === 'rpg') && rearPair.some((s) => s.weapon === 'rifle' && s.assaultBackpack), `Rear pair must be RPG-7 + AK with backpack: ${JSON.stringify(rearPair)}`);
+  // Verify kneeling point vanguard is noticeably lower than braced rear RPG-7 carrier
+  assert(rigAudit.soldierBounds[0].maxY < rigAudit.soldierBounds[3].maxY - 0.04, `Kneeling vanguard (${rigAudit.soldierBounds[0].maxY}) must be lower than RPG-7 carrier (${rigAudit.soldierBounds[3].maxY})`);
 
   // Assert Node 2 tank invariants
   assert(rigAudit.tankTriangles >= 220 && rigAudit.tankTriangles <= 380, `tankTriangles must be in 220..380, got ${rigAudit.tankTriangles}`);

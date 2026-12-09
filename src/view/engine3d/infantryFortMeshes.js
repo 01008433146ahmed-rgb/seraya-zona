@@ -134,11 +134,11 @@ function buildInfantryRig(pal) {
   hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
   const specs = [
-    { name: 'soldier_1', x:  0.24, z: -0.08, rot:  0.06, pose: 'stand', w: 'rifle', hp: 0.00, col: [ 0.20,  0.08] },
-    { name: 'soldier_2', x:  0.16, z:  0.20, rot: -0.06, pose: 'stand', w: 'lmg',   hp: 0.20, col: [ 0.06, -0.20] },
-    { name: 'soldier_3', x: -0.04, z: -0.22, rot:  0.04, pose: 'stand', w: 'rifle', hp: 0.40, col: [ 0.00,  0.22] },
-    { name: 'soldier_4', x: -0.22, z:  0.18, rot: -0.08, pose: 'kneel', w: 'lmg',   hp: 0.60, col: [-0.12, -0.18] },
-    { name: 'soldier_5', x: -0.26, z: -0.10, rot:  0.08, pose: 'kneel', w: 'rifle', hp: 0.80, col: [-0.18,  0.10] }
+    { name: 'soldier_1', x:  0.24, z: -0.08, rot:  0.04, pose: 'stand',          w: 'rifle', hp: 0.00, col: [ 0.20,  0.08] },
+    { name: 'soldier_2', x:  0.16, z:  0.20, rot: -0.06, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.20, col: [ 0.06, -0.20] },
+    { name: 'soldier_3', x: -0.04, z: -0.22, rot:  0.05, pose: 'crouch_flank_l', w: 'rifle', hp: 0.40, col: [ 0.00,  0.22], assaultBackpack: true },
+    { name: 'soldier_4', x: -0.22, z:  0.18, rot: -0.08, pose: 'kneel',          w: 'lmg',   hp: 0.60, col: [-0.12, -0.18] },
+    { name: 'soldier_5', x: -0.26, z: -0.10, rot:  0.06, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.80, col: [-0.18,  0.10] }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
@@ -191,18 +191,16 @@ function buildAssaultRig(pal) {
     helmet: [0.084, 0.092, 0.098]
   };
 
-  // Staggered 2+2 checkerboard wedge strictly inside [-0.95, +0.95] tile bounds (0 out-of-tile, 0 wall clip, 0 overlap):
-  //   Front pair (kneeling, low silhouette, weapons aimed forward +X):
-  //     0) Front-left vanguard: AK rifleman
-  //     1) Front-right: LMG gunner with ammo box & bipod
-  //   Rear pair (combat semi-crouched standing, staggered Z lanes so weapons NEVER poke front backs):
-  //     2) Rear-left: RPG-7 grenadier (flared venturi + PG-7V warhead)
-  //     3) Rear-right: AK rifleman with compact assault backpack
+  // Stage 5.4: Staggered 4-soldier assault wedge strictly inside [-0.95, +0.95] tile bounds with 4 distinct baked combat stances:
+  //   0) Point vanguard: low one-knee firing stance (AK-12 rifle)
+  //   1) Right flanker: low combat half-crouch, wide-set legs, forward lean (LMG shouldered)
+  //   2) Left flanker: low combat half-crouch, wide-set legs, forward lean (AK rifle + assault backpack)
+  //   3) Anti-armor rear: braced RPG-7 shoulder launcher stance (PG-7V warhead + flared venturi)
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.30, z: -0.18, rot:  0.00, pose: 'kneel',        w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak' },
-    { name: 'storm_2',       x:  0.18, z:  0.28, rot:  0.00, pose: 'kneel',        w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner' },
-    { name: 'storm_3',       x: -0.18, z: -0.34, rot:  0.00, pose: 'combat_stand', w: 'rpg',   scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rpg_grenadier' },
-    { name: 'storm_4',       x: -0.28, z:  0.10, rot:  0.00, pose: 'combat_stand', w: 'rifle', scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rifleman_pack', assaultBackpack: true }
+    { name: 'assault_wedge', x:  0.30, z: -0.18, rot:  0.00, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak' },
+    { name: 'storm_2',       x:  0.16, z:  0.28, rot:  0.00, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner' },
+    { name: 'storm_3',       x: -0.20, z: -0.32, rot:  0.00, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack', assaultBackpack: true },
+    { name: 'storm_4',       x: -0.28, z:  0.12, rot:  0.00, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier' }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
@@ -230,7 +228,9 @@ function buildAssaultRig(pal) {
       pose: sp.pose,
       weapon: sp.w,
       assaultBackpack: Boolean(sp.assaultBackpack)
-    }))
+    })),
+    distinctSquadStancesCount: new Set(stormSpecs.map((sp) => sp.pose)).size,
+    squadHasRpgCarrier: stormSpecs.some((sp) => sp.w === 'rpg')
   });
 }
 
@@ -423,20 +423,20 @@ function buildMortarRig(pal) {
   baseplateMb.addCylinder(0.0, 0.0, 0, 0.21, 0.24, 0.044, 'y', 8, GUN_STEEL, { spec: 0.34, heat: 0.24 });
   baseplateMb.addBox(0.0, 0.026, 0.0, 0.12, 0.024, 0.12, DARK_METAL, { spec: 0.38 });
 
-  // 2-man mortar crew in muted matte tactical olive camouflage (gunner kneeling at sight + loader ready at muzzle)
+  // Stage 5.4: 2-man mortar crew BOTH in low combat crouch / kneel beside baseplate & mortar tube (no standing post!)
   const mortarCrewPal = {
     ...pal,
-    uniform: [0.19, 0.23, 0.15],
-    helmet: [0.14, 0.17, 0.11]
+    uniform: [0.162, 0.154, 0.148],
+    helmet: [0.092, 0.098, 0.096]
   };
-  const gloveCol = [0.10, 0.10, 0.10];
+  const gloveCol = [0.064, 0.066, 0.066];
   const loaderMb = new MeshBuilder3D();
-  loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, mortarCrewPal, { scale: 0.98, pose: 'stand', weapon: 'none' });
+  loaderMb.addSoldier3D(0.0, 0.0, 0.0, 0.0, mortarCrewPal, { scale: 0.98, pose: 'crouch_low', weapon: 'none', skipArms: true });
   const loaderArmsMb = new MeshBuilder3D();
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0, -0.075], [0.14, 0.08, -0.036], 0.022, 0.017, 5, mortarCrewPal.uniform, { spec: 0.04, heat: 0.72 });
-  loaderArmsMb.addSmoothCapsule([0.0, 0.0,  0.075], [0.14, 0.08,  0.036], 0.022, 0.017, 5, mortarCrewPal.uniform, { spec: 0.04, heat: 0.72 });
-  loaderArmsMb.addBox(0.15, 0.084, -0.034, 0.026, 0.024, 0.024, gloveCol, { spec: 0.06 });
-  loaderArmsMb.addBox(0.15, 0.084,  0.034, 0.026, 0.024, 0.024, gloveCol, { spec: 0.06 });
+  loaderArmsMb.addEllipticalFrustum(0.14, 0.07, -0.036, 0.015, 0.015, 0.0, 0.0, -0.072, 0.020, 0.019, 0, 4, mortarCrewPal.uniform, { noCaps: true, spec: 0.04, heat: 0.72 });
+  loaderArmsMb.addEllipticalFrustum(0.14, 0.07,  0.036, 0.015, 0.015, 0.0, 0.0,  0.072, 0.020, 0.019, 0, 4, mortarCrewPal.uniform, { noCaps: true, spec: 0.04, heat: 0.72 });
+  loaderArmsMb.addBox(0.15, 0.074, -0.034, 0.024, 0.022, 0.022, gloveCol, { noTop: true, noBottom: true, spec: 0.06 });
+  loaderArmsMb.addBox(0.15, 0.074,  0.034, 0.024, 0.022, 0.022, gloveCol, { noTop: true, noBottom: true, spec: 0.06 });
 
   const handShellMb = new MeshBuilder3D();
   const handShellProf = [
@@ -504,9 +504,9 @@ function buildMortarRig(pal) {
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
     new RigNode3D('mortar_baseplate', baseplateMb, { parent: 'hull', pivot: [0.02, 0.022, 0], animRole: 'mortar_baseplate' }),
-    new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.16, 0.0, 0.28], baseRot: [0, -0.52, 0], animRole: 'mortar_loader' }),
-    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.02, 0.34, 0.0], animRole: 'mortar_arms' }),
-    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.16, 0.42, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
+    new RigNode3D('mortar_loader', loaderMb, { parent: 'hull', pivot: [-0.14, 0.0, 0.26], baseRot: [0, -0.52, 0], animRole: 'mortar_loader' }),
+    new RigNode3D('mortar_arms', loaderArmsMb, { parent: 'mortar_loader', pivot: [0.03, 0.30, 0.0], animRole: 'mortar_arms' }),
+    new RigNode3D('mortar_bomb_hand', handShellMb, { parent: 'mortar_loader', pivot: [0.16, 0.37, 0.0], baseRot: [0, 0, -0.45], animRole: 'mortar_bomb_hand' }),
     new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0.02, 0.0, 0], animRole: 'turret' }),
     new RigNode3D('mortar_tube', tube, { parent: 'mortar_bipod', pivot: [0, 0.04, 0], baseRot: [0, 0, MORTAR_ELEV_RAD], animRole: 'barrel' }),
     new RigNode3D('front_revetment', revetment, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
@@ -519,7 +519,8 @@ function buildMortarRig(pal) {
     camDist: 3.5,
     camHeight: 1.6,
     mortarMeshReady: true,
-    mortarTubeAngleDeg: 65.0
+    mortarTubeAngleDeg: 65.0,
+    mortarCrewCrouching: true
   });
 }
 

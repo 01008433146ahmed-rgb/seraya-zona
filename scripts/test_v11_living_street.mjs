@@ -83,15 +83,11 @@ try {
     for (let i = 0; i < 8; i++) await raf();
     const spawnStats = r3d.getStreetLifeStats();
 
-    // ── CHECK 1: Spawn counts & strict visual isolation ─────────────────────
+    // ── CHECK 1: Spawn counts (Stage 5.4: ambientAnimalsCount === 0!) & strict visual isolation ──
     const anyStreetLifeInStateUnits = s.units.some((u) => /dog|cat|civ/i.test(String(u?.typeId || '')));
-    const animalsBefore = spawnStats.items.filter((it) => it.category === 'animal');
+    const animalMeshCached = Boolean(r3d.cache?._map?.has('prim:street_dog') || r3d.cache?._map?.has('prim:street_cat'));
     await waitMs(480);
     const afterWalkStats = r3d.getStreetLifeStats();
-    const animalMoved = animalsBefore.some((b) => {
-      const a = afterWalkStats.items.find((it) => it.id === b.id);
-      return Boolean(a && (Math.abs(a.x - b.x) + Math.abs(a.z - b.z) > 0.02));
-    });
 
     // ── CHECK 2: Zero raycast / mouse-pick interference (`pickMisses = []`) ─
     const pickMisses = [];
@@ -117,22 +113,15 @@ try {
       }
     }
 
-    // ── CHECK 3: Flee reaction to gunfire / explosion (both animals & civilians) ─
+    // ── CHECK 3: Flee reaction to gunfire / explosion (doorway civilians only; 0 animals!) ─
     const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
-    const firstAnimalPos = r3d._streetLife.find((it) => it.category === 'animal');
     const firstCivPos = r3d._streetLife.find((it) => it.category === 'civilian');
-    // Fire real assault weapon FX right near the animal and civilian clusters
-    if (firstAnimalPos) {
-      const agx = Math.floor(firstAnimalPos.x / 2.0);
-      const agy = Math.floor(firstAnimalPos.z / 2.0);
-      r3d.spawnAssaultWeaponFx3D(s, 'mg', agx, agy, agx, Math.max(0, agy - 1), { attackerUid: ass?.uid });
-    }
     if (firstCivPos) {
       r3d.spawnExplosion3D(Math.floor(firstCivPos.x / 2.0), Math.floor(firstCivPos.z / 2.0), 1.1, false, 0);
     }
     await raf();
     const afterShotImmediate = r3d.getStreetLifeStats();
-    // Wait ~1200ms so fleeing animals & doorway civilians reach cover/indoors and hide
+    // Wait ~1200ms so fleeing doorway civilians reach indoors and hide
     await waitMs(1250);
     const afterFleeSettled = r3d.getStreetLifeStats();
 
@@ -245,27 +234,29 @@ try {
     return {
       initialUnitCount,
       anyStreetLifeInStateUnits,
+      animalMeshCached,
       spawnStats: {
         totalCount: spawnStats.totalCount,
         animalCount: spawnStats.animalCount,
+        ambientAnimalsCount: spawnStats.ambientAnimalsCount ?? spawnStats.animalCount,
+        ambientAnimalDrawCalls: spawnStats.ambientAnimalDrawCalls ?? 0,
         civilianCount: spawnStats.civilianCount
       },
-      animalMoved,
+      afterWalkAnimalCount: afterWalkStats.ambientAnimalsCount ?? afterWalkStats.animalCount,
       pickMisses,
       fleeReaction: {
         disturbanceCount: afterShotImmediate.disturbanceCount,
-        immediateFleeAnimals: afterShotImmediate.fleeingOrHiddenAnimals,
         immediateFleeCivilians: afterShotImmediate.fleeingOrHiddenCivilians,
-        settledFleeOrHiddenAnimals: afterFleeSettled.fleeingOrHiddenAnimals,
         settledFleeOrHiddenCivilians: afterFleeSettled.fleeingOrHiddenCivilians
       },
       alleyEchoCheck,
       afterReset: {
         streetInitialized: afterResetStreet.initialized,
         animalCount: afterResetStreet.animalCount,
+        ambientAnimalsCount: afterResetStreet.ambientAnimalsCount ?? afterResetStreet.animalCount,
+        ambientAnimalDrawCalls: afterResetStreet.ambientAnimalDrawCalls ?? 0,
         civilianCount: afterResetStreet.civilianCount,
         disturbanceCount: afterResetStreet.disturbanceCount,
-        activeAnimals: afterResetStreet.activeAnimals,
         activeCivilians: afterResetStreet.activeCivilians,
         echoActiveCount: afterResetEcho.activeCount,
         echoTotalTriggered: afterResetEcho.totalTriggered
@@ -278,12 +269,12 @@ try {
   const failures = [];
   const check = (cond, msg) => { if (!cond) failures.push(msg); };
 
-  check(report.spawnStats.animalCount >= 3 && report.spawnStats.animalCount <= 5, `animalCount=${report.spawnStats.animalCount} not in 3..5`);
+  check(report.spawnStats.ambientAnimalsCount === 0 && report.spawnStats.animalCount === 0, `ambientAnimalsCount=${report.spawnStats.ambientAnimalsCount} !== 0`);
+  check(report.spawnStats.ambientAnimalDrawCalls === 0 && !report.animalMeshCached, `animal drawCalls=${report.spawnStats.ambientAnimalDrawCalls}, meshCached=${report.animalMeshCached}`);
+  check(report.afterWalkAnimalCount === 0, `afterWalkAnimalCount=${report.afterWalkAnimalCount} !== 0`);
   check(report.spawnStats.civilianCount >= 2 && report.spawnStats.civilianCount <= 4, `civilianCount=${report.spawnStats.civilianCount} not in 2..4`);
   check(!report.anyStreetLifeInStateUnits, 'street life leaked into state.units');
-  check(report.animalMoved, 'stray animal did not roam smoothly');
   check(report.pickMisses.length === 0, `pickMisses=${JSON.stringify(report.pickMisses)}`);
-  check(report.fleeReaction.immediateFleeAnimals >= 1 && report.fleeReaction.settledFleeOrHiddenAnimals >= 1, 'animals did not flee from gunfire');
   check(report.fleeReaction.immediateFleeCivilians >= 1 && report.fleeReaction.settledFleeOrHiddenCivilians >= 1, 'civilians did not retreat indoors from gunfire/explosion');
   check(report.alleyEchoCheck.foundWall, 'no wall setup found for Alley Echo test');
   check(report.alleyEchoCheck.totalTriggered >= 1 && report.alleyEchoCheck.activeImmediately >= 1, 'Alley Echo did not trigger on unseen enemy move');
@@ -293,7 +284,7 @@ try {
   check(report.alleyEchoCheck.fogStillHidden && report.alleyEchoCheck.enemyStillUnspotted, 'Alley Echo caused X-ray reveal of hidden enemy');
   check(report.alleyEchoCheck.cornerDistFromEnemy >= 0.75, `Alley Echo placed too close to hidden enemy (${report.alleyEchoCheck.cornerDistFromEnemy}m)`);
   check(report.alleyEchoCheck.expiredCleanly, 'Alley Echo did not expire after ~900ms');
-  check(report.afterReset.streetInitialized && report.afterReset.animalCount >= 3 && report.afterReset.civilianCount >= 2, 'street life did not re-init cleanly on resetMatch()');
+  check(report.afterReset.streetInitialized && report.afterReset.ambientAnimalsCount === 0 && report.afterReset.ambientAnimalDrawCalls === 0 && report.afterReset.civilianCount >= 2, 'street life did not re-init cleanly with 0 animals on resetMatch()');
   check(report.afterReset.disturbanceCount === 0 && report.afterReset.echoActiveCount === 0 && report.afterReset.echoTotalTriggered === 0, 'Alley Echo / disturbances not cleared on resetMatch()');
   check(cdnHits === 0, `cdnHits=${cdnHits} !== 0`);
   check(report.idleArrows === 0, `idleArrows=${report.idleArrows} !== 0`);
