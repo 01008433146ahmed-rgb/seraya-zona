@@ -2786,6 +2786,8 @@ export const I18N = {
     'hud6a.threat_flank_left': 'ФЛАНГ',
     'hud6a.threat_flank_right': 'ФЛАНГ',
     'hud6a.threat_rear': 'ТЫЛ',
+    'hud6a.w_target_fmt': 'ЦЕЛЬ: {n}',
+    'hud6a.ambush_callout': 'ЗАСАДА',
     'record.start': '⏺ Запись',
     'record.stop': '⏹ {time}',
     'record.unsupported': 'Запись видео недоступна в этом браузере'
@@ -5570,6 +5572,8 @@ export const I18N = {
     'hud6a.threat_flank_left': 'FLANK',
     'hud6a.threat_flank_right': 'FLANK',
     'hud6a.threat_rear': 'REAR',
+    'hud6a.w_target_fmt': 'TGT: {n}',
+    'hud6a.ambush_callout': 'AMBUSH',
     'record.start': '⏺ Record',
     'record.stop': '⏹ {time}',
     'record.unsupported': 'Video recording unavailable in this browser'

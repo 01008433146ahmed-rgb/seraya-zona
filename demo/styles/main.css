@@ -14820,9 +14820,21 @@ button, select {
   background: rgba(24, 29, 36, 0.92);
 }
 .hud6a-wcard.is-active {
-  border: 1px solid var(--hud6a-amber);
-  background: rgba(28, 26, 21, 0.92);
-  box-shadow: inset 0 2px 0 rgba(217, 155, 56, 0.88);
+  border: 1px solid rgba(214, 220, 228, 0.56);
+  background: rgba(24, 29, 36, 0.92);
+  box-shadow: inset 0 2px 0 rgba(214, 220, 228, 0.72);
+}
+.hud6a-wcard.is-target-ready:not(:disabled) {
+  border: 1px solid rgba(226, 164, 58, 0.88);
+  border-left: 3px solid #e5a336;
+  background: rgba(34, 27, 17, 0.93);
+  box-shadow: inset 0 0 0 1px rgba(229, 163, 54, 0.16);
+}
+.hud6a-wcard.is-target-ready.is-active:not(:disabled) {
+  border: 1px solid rgba(240, 182, 74, 0.96);
+  border-left: 3px solid #f0b64a;
+  background: rgba(40, 31, 18, 0.96);
+  box-shadow: inset 0 2px 0 rgba(240, 182, 74, 0.85), 0 0 0 1px rgba(229, 163, 54, 0.24);
 }
 .hud6a-wcard.is-no-ap:not(.is-active) {
   opacity: 0.56;
@@ -14836,8 +14848,26 @@ button, select {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: 4px;
   line-height: 1;
+}
+.hud6a-wtgt {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  background: rgba(224, 158, 48, 0.22);
+  border: 1px solid rgba(236, 178, 72, 0.86);
+  color: #ffe09e;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.hud6a-wtgt.hidden {
+  display: none !important;
 }
 .hud6a-wkey {
   display: inline-flex;
@@ -14853,9 +14883,14 @@ button, select {
   color: #cfd6df;
 }
 .hud6a-wcard.is-active .hud6a-wkey {
+  border-color: rgba(226, 232, 240, 0.65);
+  background: rgba(214, 220, 228, 0.14);
+  color: #f8fafc;
+}
+.hud6a-wcard.is-target-ready:not(:disabled) .hud6a-wkey {
   border-color: var(--hud6a-amber);
-  background: rgba(217, 155, 56, 0.18);
-  color: var(--hud6a-amber);
+  background: rgba(217, 155, 56, 0.22);
+  color: #f6c462;
 }
 .hud6a-wap {
   font-size: 10.5px;
@@ -14868,11 +14903,14 @@ button, select {
 }
 .hud6a-wsvg {
   align-self: center;
-  color: #d6dde6;
+  color: #aeb8c5;
   flex-shrink: 0;
 }
 .hud6a-wcard.is-active .hud6a-wsvg {
-  color: #f8fafc;
+  color: #e6ecf3;
+}
+.hud6a-wcard.is-target-ready:not(:disabled) .hud6a-wsvg {
+  color: #fff0cc;
 }
 .hud6a-wlbl {
   font-size: 12px;
@@ -14893,7 +14931,7 @@ button, select {
   color: var(--hud6a-amber);
 }
 
-/* ── BOTTOM-RIGHT: Prominent Brick-Red End Turn Control with 1px White Border & Key Hint (Stage 5 Node 3C) ── */
+/* ── BOTTOM-RIGHT: Calm Graphite End Turn Control (Accent strictly when ALL alive squads have 0 AP) ── */
 .hud6a-br {
   position: absolute;
   right: 16px;
@@ -14906,8 +14944,8 @@ button, select {
   min-width: 186px;
   padding: 0 18px;
   border-radius: 0;
-  border: 1px solid rgba(255, 255, 255, 0.88);
-  background: #8c2f2d;
+  border: 1px solid rgba(176, 188, 202, 0.56);
+  background: #232830;
   color: #f8fafc;
   font-family: var(--hud6a-font);
   font-size: 12.5px;
@@ -14920,17 +14958,21 @@ button, select {
   justify-content: center;
   gap: 9px;
   cursor: pointer;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.42);
   transition: background 0.14s ease, border-color 0.14s ease, box-shadow 0.18s ease;
 }
 .hud6a-end-turn:hover:not(:disabled) {
-  background: #a43936;
-  border-color: #ffffff;
+  background: #2d3440;
+  border-color: rgba(214, 224, 236, 0.84);
 }
 .hud6a-end-turn.is-turn-ready:not(:disabled) {
-  background: #9f3632;
+  background: #96352f;
   border-color: rgba(245, 206, 128, 0.96);
-  box-shadow: 0 0 0 2px rgba(217, 155, 56, 0.34), 0 4px 16px rgba(0, 0, 0, 0.52);
+  box-shadow: 0 0 0 2px rgba(217, 155, 56, 0.36), 0 4px 16px rgba(0, 0, 0, 0.52);
+}
+.hud6a-end-turn.is-turn-ready:hover:not(:disabled) {
+  background: #ab3d36;
+  border-color: #fde6b4;
 }
 .hud6a-end-turn:disabled {
   opacity: 0.45;
@@ -15185,9 +15227,13 @@ button, select {
     max-height: calc(100vh - 246px);
   }
   .hud6a-wcard {
-    width: 122px;
+    width: 126px;
     min-height: 64px;
-    padding: 6px 8px;
+    padding: 6px 7px;
+  }
+  .hud6a-wtgt {
+    padding: 1px 3px;
+    font-size: 8.5px;
   }
   .hud6a-weapons {
     gap: 8px;
@@ -15394,4 +15440,62 @@ button, select {
 .hud6a-et-dist {
   color: #f4d6d3;
   font-variant-numeric: tabular-nums;
+}
+
+/* ═══ Stage 5.3 Node 2B: Fortified Ambush Window Callout Plaques (SquadCam, 0 Idle DOM Writes) ═══ */
+.hud6a-ambush-callouts {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 40;
+  overflow: hidden;
+}
+.hud6a-ambush-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  pointer-events: none;
+  will-change: transform;
+}
+.hud6a-ambush-tag.hidden {
+  display: none !important;
+}
+.hud6a-ambush-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 7px 3px 6px;
+  background: rgba(18, 17, 20, 0.92);
+  border: 1px solid rgba(226, 98, 56, 0.92);
+  border-left: 2.5px solid #e66137;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.54);
+  color: #f7dcd2;
+  font-family: var(--hud6a-font);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.hud6a-ambush-ico {
+  width: 13px;
+  height: 13px;
+  color: #f3a184;
+  flex-shrink: 0;
+}
+.hud6a-ambush-stem {
+  width: 1px;
+  height: 18px;
+  background: linear-gradient(180deg, rgba(230, 97, 55, 0.94), rgba(230, 97, 55, 0.42));
+}
+.hud6a-ambush-dot {
+  width: 4px;
+  height: 4px;
+  background: #ea6a3d;
+  border: 1px solid rgba(255, 224, 198, 0.85);
+  transform: rotate(45deg);
 }
