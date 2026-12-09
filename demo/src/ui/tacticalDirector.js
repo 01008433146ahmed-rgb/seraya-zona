@@ -2605,7 +2605,8 @@ export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
  */
 export function getAttackDenialReason(state, attacker, tx, ty, preview = null, weaponMode = 'mg') {
   const aDef = attacker ? getUnitType(attacker.typeId) : null;
-  const rangeInfo = attacker && state ? CombatSystem.getEffectiveAttackRange(state, attacker) : null;
+  const wpnOpts = attacker?.typeId === 'ass' ? { weaponMode } : null;
+  const rangeInfo = attacker && state ? CombatSystem.getEffectiveAttackRange(state, attacker, wpnOpts) : null;
   const minR = rangeInfo?.minRange ?? aDef?.minRange ?? 1;
   const maxR = rangeInfo?.maxRange ?? aDef?.range ?? 1;
   const fireApCost = getWeaponActionApCost(state, attacker, weaponMode);
@@ -2849,7 +2850,9 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
   if (!aDef || ((aDef.damage || 0) <= 0 && aDef.category !== 'drone')) return empty;
 
   const bonusFn = typeof opts.computeArtifactBonusFn === 'function' ? opts.computeArtifactBonusFn : null;
-  const validList = CombatSystem.getValidAttackTargets(state, attacker) || [];
+  const weaponMode = attacker.typeId === 'ass' ? (opts?.weaponMode || 'mg') : 'mg';
+  const wpnOpts = attacker.typeId === 'ass' ? { weaponMode } : null;
+  const validList = CombatSystem.getValidAttackTargets(state, attacker, wpnOpts) || [];
   const validSet = new Set(validList.map((tg) => `${tg.x},${tg.y}`));
   const seenCoords = new Set();
 
@@ -2867,7 +2870,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
 
   for (const e of visibleEnemies) {
     seenCoords.add(`${e.x},${e.y}`);
-    const preview = CombatSystem.previewAttack(state, attacker, e.x, e.y);
+    const preview = CombatSystem.previewAttack(state, attacker, e.x, e.y, wpnOpts);
     const inValid = validSet.has(`${e.x},${e.y}`);
     const ewStatus = resolveEwStatus(e.x, e.y, preview);
 
@@ -2919,7 +2922,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         reasonParams: {}
       });
     } else {
-      const denial = getAttackDenialReason(state, attacker, e.x, e.y, preview);
+      const denial = getAttackDenialReason(state, attacker, e.x, e.y, preview, weaponMode);
       blocked.push({
         uid: e.uid,
         x: e.x,
@@ -2987,7 +2990,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
  * and returns visible enemies reachable from `origin` so the renderer can draw live sightlines
  * and "Can hit from here!" badges before the player commits the move.
  */
-export function computeAttackRangeGrid(state, unit, fromPos = null) {
+export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.over) return null;
   if (fromPos && (unit.acted || unit.attacked)) return null;
   const def = getUnitType(unit.typeId);
@@ -2996,7 +2999,8 @@ export function computeAttackRangeGrid(state, unit, fromPos = null) {
   const isCombat = (def.damage || 0) > 0 && (def.range || 0) > 0;
   if (!isCombat) return null;
 
-  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, unit) || {};
+  const wpnOpts = (unit.typeId === 'ass' && opts?.weaponMode) ? { weaponMode: opts.weaponMode } : null;
+  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, unit, wpnOpts) || {};
   const minRange = Math.max(1, rangeInfo.minRange ?? def.minRange ?? 1);
   const maxRange = Math.min(12, rangeInfo.maxRange ?? def.range ?? 0);
   if (maxRange <= 0) return null;

@@ -2934,6 +2934,43 @@ export class UIManager {
       gameScreen.classList.toggle('combat-clean-hud', !isTraining);
     }
 
+    // Stage 5.1 Perf Fast-Path: when clean HUD-6A is active (CSS hides all 16 legacy panels via display:none !important),
+    // skip rebuilding hidden legacy sidebar/inspector/roster/dock DOM trees to eliminate 8ms+ click-frame stutters!
+    const isHud6aFast = Boolean(
+      gameScreen &&
+      gameScreen.classList.contains('hud-6a') &&
+      !isTraining &&
+      !uiState.cinemaDemoActive &&
+      !uiState.autoBattleActive &&
+      !this._activeIntelContact
+    );
+    if (isHud6aFast) {
+      const inLabyrinthFast = Boolean(
+        uiState.squadCamActive &&
+        (state.scenarioId === BAKHMUT_POLYGON_ID || uiState.inLabyrinthQuarter)
+      );
+      const squadHudOnFast = Boolean(uiState.squadCamActive && !uiState.cinemaDemoActive && !state.over);
+      if (!squadHudOnFast && uiState) uiState.squadRosterOpen = false;
+      gameScreen.classList.toggle('squad-cam-mode', squadHudOnFast);
+      gameScreen.classList.toggle('squad-roster-open', Boolean(squadHudOnFast && uiState.squadRosterOpen));
+      this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinthFast);
+      const modeBannerFast = this._el('mode-banner');
+      if (modeBannerFast) {
+        if (state.activeActionMode && state.activeActionMode !== 'normal') {
+          modeBannerFast.classList.remove('hidden');
+          const modeKeyFast = `hud.mode_${state.activeActionMode}`;
+          const modeTxtFast = t(lang, modeKeyFast);
+          const isRawFast = !modeTxtFast || modeTxtFast === modeKeyFast || /^hud\.mode_/i.test(modeTxtFast);
+          const mTxtEl = this._el('mode-banner-text');
+          if (mTxtEl) mTxtEl.textContent = isRawFast ? t(lang, 'hud.mode_normal') : modeTxtFast;
+        } else {
+          modeBannerFast.classList.add('hidden');
+        }
+      }
+      this._updateHud6a(state, uiState);
+      return;
+    }
+
     const easyNextBtn = this._el('btn-easy-next');
     if (easyNextBtn) {
       const hideAdviceBtn = Boolean(uiState.cinemaDemoActive || uiState.isDemoMode || uiState.autoBattleActive);
@@ -6253,6 +6290,8 @@ export class UIManager {
       const uAp = u.ap || 0;
       const uDef = getUnitType(u.typeId);
       const maxRange = uDef?.range || 3;
+      const grenMaxRange = GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2;
+      const rpgMaxRange = GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3;
       const strictLos = Boolean(state.scenarioId === 'bakhmut_polygon' || uiState.squadCamActive);
       const attackCells = Array.isArray(state.highlights?.attack) ? state.highlights.attack : [];
       const visibleEnemiesInAttack = [];
@@ -6261,26 +6300,26 @@ export class UIManager {
         if (!ac) continue;
         const eu = getUnitAt(state, ac.x, ac.y);
         if (!eu || !eu.alive || eu.team === u.team) continue;
-        const cheb = Math.max(Math.abs(eu.x - u.x), Math.abs(eu.y - u.y));
+        const distM = Math.abs(eu.x - u.x) + Math.abs(eu.y - u.y);
         if (strictLos && !hasLos(state, u.x, u.y, eu.x, eu.y)) continue;
-        visibleEnemiesInAttack.push({ eu, cheb });
+        visibleEnemiesInAttack.push({ eu, distM });
       }
       const hovEn = uiState.hoveredEnemy && uiState.hoveredEnemy.alive && uiState.hoveredEnemy.team !== u.team
         ? uiState.hoveredEnemy
         : null;
-      const hovCheb = hovEn ? Math.max(Math.abs(hovEn.x - u.x), Math.abs(hovEn.y - u.y)) : null;
+      const hovDistM = hovEn ? (Math.abs(hovEn.x - u.x) + Math.abs(hovEn.y - u.y)) : null;
       const hovHasLos = Boolean(hovEn && (!strictLos || hasLos(state, u.x, u.y, hovEn.x, hovEn.y)));
       const nowMs = Date.now();
       const recentSelId = (nowMs - (uiState.lastWeaponSelectTs || 0) < 260) ? uiState.lastWeaponSelectId : null;
 
       const computeWeaponAvail = (wmId) => {
         if (uAp <= 0) return 'no_ap';
-        const rng = wmId === 'grenade' ? 2 : maxRange;
-        if (hovHasLos && hovCheb != null) {
-          return hovCheb <= rng ? 'ready' : 'out_of_range';
+        const rng = wmId === 'grenade' ? grenMaxRange : (wmId === 'rpg' ? rpgMaxRange : maxRange);
+        if (hovHasLos && hovDistM != null) {
+          return hovDistM <= rng ? 'ready' : 'out_of_range';
         }
         for (let vi = 0; vi < visibleEnemiesInAttack.length; vi++) {
-          if (visibleEnemiesInAttack[vi].cheb <= rng) return 'ready';
+          if (visibleEnemiesInAttack[vi].distM <= rng) return 'ready';
         }
         return 'out_of_range';
       };

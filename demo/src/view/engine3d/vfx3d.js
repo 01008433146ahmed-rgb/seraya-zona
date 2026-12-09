@@ -178,6 +178,7 @@ export class VfxSystem3D {
     this._landedConcreteChipsCount = 0;
     this._airborneConcreteChipsCount = 0;
     this._floatingConcreteChipsCount = 0;
+    this._whiteFlatDebrisCount = 0;
     this._stage2TelemetryOut = {
       activeDustRings: 0,
       totalDustRingsSpawned: 0,
@@ -186,6 +187,7 @@ export class VfxSystem3D {
       landedConcreteChips: 0,
       airborneConcreteChips: 0,
       floatingConcreteChips: 0,
+      whiteFlatDebrisCount: 0,
       scorchCount: 0,
       scorchCap: 28,
       lastScorchQuads: 0
@@ -244,6 +246,7 @@ export class VfxSystem3D {
     this._landedConcreteChipsCount = 0;
     this._airborneConcreteChipsCount = 0;
     this._floatingConcreteChipsCount = 0;
+    this._whiteFlatDebrisCount = 0;
     this._frameLeafCount = 0;
     this._lastRenderedLeavesCount = 0;
     this._lampSparkBurstsCount = 0;
@@ -349,7 +352,8 @@ export class VfxSystem3D {
       lastCanisterMeta: this._lastSmokeCanisterMeta || null,
       lowPolySparksActive: this._lpSparkActiveCount,
       lowPolyPuffsActive: this._lpSmokeActiveCount,
-      lowPolyRibbonsActive: this._lpRibbonActiveCount
+      lowPolyRibbonsActive: this._lpRibbonActiveCount,
+      whiteFlatDebrisCount: this._whiteFlatDebrisCount || 0
     };
   }
 
@@ -503,40 +507,40 @@ export class VfxSystem3D {
   }
 
   /**
-   * Stage 2: 2–3 angular low-poly concrete debris chunks arcing ballistically and landing cleanly on asphalt
-   * (zero floating objects, 0 GC, 0 new shaders/samplers).
+   * Stage 2 + 5.1: 2–3 tiny dark charred asphalt/concrete gravel pebbles arcing low and landing cleanly
+   * (ZERO pale white flat angular sheets/diamonds flying across camera, 0 floating objects, 0 GC).
    */
   spawnConcreteDebrisChips(x, y, z, scale = 1.0, count = 3) {
-    const s = Math.max(0.65, Math.min(1.6, Number(scale) || 1.0));
+    const s = Math.max(0.65, Math.min(1.4, Number(scale) || 1.0));
     const n = Math.max(2, Math.min(3, Math.round(count) || 3));
     const baseAng = this._rnd() * Math.PI * 2;
     for (let i = 0; i < n; i++) {
       const slot = this._concreteChips[this._concreteChipCursor++ % this._concreteChips.length];
       const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.65;
-      const spd = (1.55 + this._rnd() * 1.45) * s;
-      const rad = (0.088 + this._rnd() * 0.036) * Math.min(1.25, s);
-      const tone = 0.44 + this._rnd() * 0.16;
+      const spd = (0.95 + this._rnd() * 0.85) * s;
+      const rad = (0.024 + this._rnd() * 0.010) * Math.min(1.15, s);
+      const tone = 0.14 + this._rnd() * 0.07; // Dark charred asphalt/soot pebble (never pale/white!)
       slot.active = true;
-      slot.x = x + Math.cos(ang) * 0.16 * s;
-      slot.y = y + 0.14;
-      slot.z = z + Math.sin(ang) * 0.16 * s;
+      slot.x = x + Math.cos(ang) * 0.12 * s;
+      slot.y = y + 0.08;
+      slot.z = z + Math.sin(ang) * 0.12 * s;
       slot.vx = Math.cos(ang) * spd;
-      slot.vy = (2.75 + this._rnd() * 1.35) * s;
+      slot.vy = (1.15 + this._rnd() * 0.65) * s;
       slot.vz = Math.sin(ang) * spd;
       slot.floorY = y + rad * 0.50;
       slot.yaw = this._rnd() * 6.283;
       slot.pitch = this._rnd() * 6.283;
-      slot.vyaw = (this._rnd() - 0.5) * 14.0;
-      slot.vpitch = (this._rnd() - 0.5) * 16.0;
+      slot.vyaw = (this._rnd() - 0.5) * 10.0;
+      slot.vpitch = (this._rnd() - 0.5) * 12.0;
       slot.radius = rad;
-      slot.sx = 1.15 + this._rnd() * 0.35;
-      slot.sy = 0.62 + this._rnd() * 0.22;
-      slot.sz = 0.80 + this._rnd() * 0.30;
+      slot.sx = 0.94 + this._rnd() * 0.14;
+      slot.sy = 0.86 + this._rnd() * 0.14;
+      slot.sz = 0.90 + this._rnd() * 0.14;
       slot.r = tone * 1.04;
-      slot.g = tone * 1.00;
-      slot.b = tone * 0.94;
+      slot.g = tone * 0.98;
+      slot.b = tone * 0.90;
       slot.age = 0;
-      slot.life = 1.25 + this._rnd() * 0.25;
+      slot.life = 0.95 + this._rnd() * 0.25;
       slot.bounces = 0;
       slot.landed = false;
       this._totalConcreteChipsSpawned++;
@@ -552,6 +556,7 @@ export class VfxSystem3D {
     out.landedConcreteChips = this._landedConcreteChipsCount || 0;
     out.airborneConcreteChips = this._airborneConcreteChipsCount || 0;
     out.floatingConcreteChips = this._floatingConcreteChipsCount || 0;
+    out.whiteFlatDebrisCount = this._whiteFlatDebrisCount || 0;
     out.scorchCount = this._scorchMarks.length;
     out.scorchCap = 28;
     out.lastScorchQuads = this._lastScorchQuads || 0;
@@ -1752,118 +1757,124 @@ export class VfxSystem3D {
         yOffset: opts?.yOffset
       });
     }
-    // Stage 2: Flat expanding asphalt dust ring (0.44s) + 3 angular concrete debris chips with ballistic landing!
+    // Stage 2: Flat expanding asphalt dust ring (0.44s) + 3 dark charred gravel pebbles with ballistic landing!
     this.spawnGroundDustRing(x, y, z, s);
     this.spawnConcreteDebrisChips(x, y, z, s, 3);
 
-    // 1. Crisp 0.11s fiery red-orange impact core flash (high contrast, zero muddy yellow blotch!)
+    const compact = Boolean(opts?.compactBlast && !turretCookoff);
+    const wVx = Number(opts?.windVx) || 0;
+    const wVz = Number(opts?.windVz) || 0;
+
+    // 1. Crisp 0.10s warm impact core flash at detonation point (low overdraw, zero muddy yellow wash!)
     this._pushParticle({
-      x, y: y + 0.42 * s, z,
-      vx: 0, vy: 0.4, vz: 0,
-      drag: 2.0, grav: 0,
-      age: 0, life: 0.11,
-      size0: 1.05 * s, size1: 2.05 * s,
+      x, y: y + (compact ? 0.30 : 0.42) * s, z,
+      vx: 0, vy: 0.32, vz: 0,
+      drag: 2.2, grav: 0,
+      age: 0, life: compact ? 0.10 : 0.11,
+      size0: (compact ? 0.70 : 1.05) * s, size1: (compact ? 1.32 : 2.05) * s,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.70, b0: 0.34,
+      r0: 1.0, g0: 0.68, b0: 0.30,
       r1: 0.96, g1: 0.22, b1: 0.06,
-      a0: 0.96, a1: 0.0
+      a0: compact ? 0.90 : 0.96, a1: 0.0
     });
 
-    // 2. Ragged fiery red-orange flame tongues (quickly collapsing into dark soot)
-    const fireCount = turretCookoff ? 9 : 6;
+    // 2. Ragged fiery red-orange flame tongues (compact low-overdraw package for grenade/RPG)
+    const fireCount = turretCookoff ? 8 : (compact ? 3 : 5);
     for (let i = 0; i < fireCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = (0.6 + this._rnd() * 1.4) * s;
+      const spd = (0.5 + this._rnd() * 1.15) * s;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.22 * s,
-        y: y + 0.25 + this._rnd() * 0.35 * s,
-        z: z + Math.sin(ang) * 0.22 * s,
+        x: x + Math.cos(ang) * 0.18 * s,
+        y: y + 0.20 + this._rnd() * 0.24 * s,
+        z: z + Math.sin(ang) * 0.18 * s,
         vx: Math.cos(ang) * spd,
-        vy: (1.5 + this._rnd() * 2.6) * s,
+        vy: (1.2 + this._rnd() * 1.8) * s,
         vz: Math.sin(ang) * spd,
-        drag: 2.4, grav: -0.6,
-        age: 0, life: 0.30 + this._rnd() * 0.26,
-        size0: (0.50 + this._rnd() * 0.32) * s,
-        size1: (1.35 + this._rnd() * 0.60) * s,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.5,
+        drag: 2.6, grav: -0.5,
+        age: 0, life: (compact ? 0.20 : 0.28) + this._rnd() * 0.18,
+        size0: (compact ? 0.36 : 0.48) * s,
+        size1: (compact ? 0.88 : 1.28) * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
         quad: 1, additive: true, ribbon: false,
         r0: 1.0, g0: 0.42, b0: 0.10,
         r1: 0.82, g1: 0.12, b1: 0.03,
-        a0: 0.94, a1: 0.0
+        a0: compact ? 0.86 : 0.94, a1: 0.0
       });
     }
 
-    // 3. Crisp billowing dark soot smoke clouds (trimmed density so dense street fights never obscure targets!)
-    const smokeCount = turretCookoff ? 13 : 9;
+    // 3. Dry low-overdraw grey-brown dust & soot smoke puffs with wind drift (strictly <= MAX_SMOKE_PARTICLES = 96!)
+    const smokeCount = turretCookoff ? 10 : (compact ? 4 : 7);
     for (let i = 0; i < smokeCount; i++) {
-      const ang = this._rnd() * Math.PI * 2;
-      const spd = (0.4 + this._rnd() * 1.6) * s;
-      const shade = 0.07 + this._rnd() * 0.10;
+      const ang = (i / Math.max(1, smokeCount)) * Math.PI * 2 + this._rnd() * 0.45;
+      const spd = (0.38 + this._rnd() * 1.15) * s;
+      const shade = compact ? (0.20 + this._rnd() * 0.12) : (0.09 + this._rnd() * 0.10);
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.28 * s,
-        y: y + 0.22 + this._rnd() * 0.28,
-        z: z + Math.sin(ang) * 0.28 * s,
-        vx: Math.cos(ang) * spd + 0.35,
-        vy: (1.1 + this._rnd() * 2.1) * s,
-        vz: Math.sin(ang) * spd + 0.15,
-        drag: 1.42, grav: -0.45,
-        age: 0, life: 1.05 + this._rnd() * 0.85,
-        size0: (0.42 + this._rnd() * 0.30) * s,
-        size1: (1.55 + this._rnd() * 0.82) * s,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+        x: x + Math.cos(ang) * 0.22 * s,
+        y: y + 0.18 + this._rnd() * 0.22,
+        z: z + Math.sin(ang) * 0.22 * s,
+        vx: Math.cos(ang) * spd + wVx * 0.65 + 0.22,
+        vy: (0.85 + this._rnd() * 1.45) * s,
+        vz: Math.sin(ang) * spd + wVz * 0.65 + 0.10,
+        drag: 1.55, grav: -0.28,
+        age: 0, life: (compact ? 0.75 : 1.00) + this._rnd() * 0.50,
+        size0: (compact ? 0.32 : 0.40) * s,
+        size1: (compact ? 1.05 : 1.42) * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.3,
         quad: 0, additive: false, ribbon: false,
-        r0: shade * 1.35, g0: shade * 1.22, b0: shade * 1.12,
-        r1: shade * 0.85, g1: shade * 0.88, b1: shade * 0.92,
-        a0: 0.78, a1: 0.0
+        r0: shade * 1.24, g0: shade * 1.14, b0: shade * 1.02,
+        r1: shade * 0.82, g1: shade * 0.82, b1: shade * 0.84,
+        a0: compact ? 0.60 : 0.72, a1: 0.0
       });
     }
 
-    // 4. Multi-layer ejected dark soil/mud dirt fountain clods, settling concrete dust & flying shrapnel!
-    this.spawnImpactDebrisSplash(x, y, z, s, true);
-    const dirtCount = turretCookoff ? 10 : 7;
-    for (let i = 0; i < dirtCount; i++) {
-      const ang = this._rnd() * Math.PI * 2;
-      const spd = (1.1 + this._rnd() * 2.4) * s;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.22,
-        y: y + 0.12,
-        z: z + Math.sin(ang) * 0.22,
-        vx: Math.cos(ang) * spd,
-        vy: (3.2 + this._rnd() * 3.4) * s,
-        vz: Math.sin(ang) * spd,
-        drag: 0.75, grav: 9.8, floorY: y + 0.03,
-        age: 0, life: 0.72 + this._rnd() * 0.45,
-        size0: (0.22 + this._rnd() * 0.18) * s,
-        size1: (0.48 + this._rnd() * 0.26) * s,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 4.0,
-        quad: 0, additive: false, ribbon: false,
-        r0: 0.18, g0: 0.15, b0: 0.11,
-        r1: 0.13, g1: 0.11, b1: 0.08,
-        a0: 0.90, a1: 0.0
-      });
+    // 4. Compact blasts skip duplicate heavy debris splashes & giant dirt clods (grenade/RPG fans already emit crisp shrapnel!)
+    if (!compact) {
+      this.spawnImpactDebrisSplash(x, y, z, s, true);
+      const dirtCount = turretCookoff ? 8 : 5;
+      for (let i = 0; i < dirtCount; i++) {
+        const ang = this._rnd() * Math.PI * 2;
+        const spd = (1.0 + this._rnd() * 2.0) * s;
+        this._pushParticle({
+          x: x + Math.cos(ang) * 0.20,
+          y: y + 0.12,
+          z: z + Math.sin(ang) * 0.20,
+          vx: Math.cos(ang) * spd,
+          vy: (2.6 + this._rnd() * 2.8) * s,
+          vz: Math.sin(ang) * spd,
+          drag: 0.78, grav: 9.8, floorY: y + 0.03,
+          age: 0, life: 0.62 + this._rnd() * 0.38,
+          size0: (0.18 + this._rnd() * 0.12) * s,
+          size1: (0.38 + this._rnd() * 0.18) * s,
+          rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 3.6,
+          quad: 0, additive: false, ribbon: false,
+          r0: 0.18, g0: 0.15, b0: 0.11,
+          r1: 0.13, g1: 0.11, b1: 0.08,
+          a0: 0.86, a1: 0.0
+        });
+      }
     }
 
-    // 5. Incandescent ricochet shrapnel & sparks fan (velocity-stretched glowing ribbons with bounce!)
-    const sparkCount = turretCookoff ? 24 : 15;
+    // 5. Crisp thin incandescent shrapnel spark streaks (velocity-stretched glowing ribbons)
+    const sparkCount = turretCookoff ? 18 : (compact ? 8 : 12);
     for (let i = 0; i < sparkCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = (2.8 + this._rnd() * 5.6) * s;
+      const spd = (2.8 + this._rnd() * 4.8) * s;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.18,
-        y: y + 0.32,
-        z: z + Math.sin(ang) * 0.18,
+        x: x + Math.cos(ang) * 0.14,
+        y: y + 0.26,
+        z: z + Math.sin(ang) * 0.14,
         vx: Math.cos(ang) * spd,
-        vy: (2.6 + this._rnd() * 4.8) * s,
+        vy: (2.0 + this._rnd() * 3.6) * s,
         vz: Math.sin(ang) * spd,
-        drag: 0.65, grav: 9.6, floorY: y + 0.04, bounce: 0.38,
-        age: 0, life: 0.50 + this._rnd() * 0.55,
-        size0: 0.055 * s, size1: 0.024 * s,
+        drag: 0.72, grav: 9.6, floorY: y + 0.04, bounce: 0.35,
+        age: 0, life: (compact ? 0.32 : 0.44) + this._rnd() * 0.34,
+        size0: (compact ? 0.038 : 0.050) * s, size1: 0.018 * s,
         rot: 0, vrot: 0,
-        quad: 3, additive: true, ribbon: true, ribbonLen: 0.068,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.062,
         r0: 1.0, g0: 0.56, b0: 0.16,
         r1: 0.94, g1: 0.18, b1: 0.04,
-        a0: 1.0, a1: 0.0
+        a0: 0.98, a1: 0.0
       });
     }
   }
@@ -3778,6 +3789,7 @@ export class VfxSystem3D {
     let landedChips = 0;
     let airborneChips = 0;
     let floatingChips = 0;
+    let whiteFlatChips = 0;
     const chips = this._concreteChips;
     for (let ci = 0; ci < chips.length; ci++) {
       const ch = chips[ci];
@@ -3819,6 +3831,8 @@ export class VfxSystem3D {
         ch.y = ch.floorY;
       }
       activeChips++;
+      const luma = 0.299 * ch.r + 0.587 * ch.g + 0.114 * ch.b;
+      if (luma > 0.36 || ch.radius > 0.065) whiteFlatChips++;
       if (ch.landed) {
         landedChips++;
         if (ch.y > ch.floorY + 0.02) floatingChips++;
@@ -3841,6 +3855,7 @@ export class VfxSystem3D {
     this._landedConcreteChipsCount = landedChips;
     this._airborneConcreteChipsCount = airborneChips;
     this._floatingConcreteChipsCount = floatingChips;
+    this._whiteFlatDebrisCount = whiteFlatChips;
 
     // 1a-quater. Stage 3: Small flat wind-blown dry leaves / paper scraps skittering along asphalt (0 GC, 0 smoke-cap cost!)
     const nLeaves = this._frameLeafCount;
