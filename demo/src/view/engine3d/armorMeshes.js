@@ -33,53 +33,58 @@ function addGroundShadowAo(mb, rx, rz) {
 
 function buildTankRig(pal) {
   const hull = new MeshBuilder3D();
-  // Stage 5.4: Grounded winter-asphalt vertex-color shading (0 new shaders, 0 new textures, 0 yellow tint):
-  //   - Upper turret & hull keep crisp weathered military olive steel
-  //   - Lower glacis, rear lower hull, underbelly, tracks & roadwheels heavily darkened for dense contact on winter asphalt
-  //   - Lower edge of side skirts carries a muted dark winter-slush mud gradient
-  const armorBase = [0.178, 0.198, 0.148];
-  const armorTop = [0.228, 0.246, 0.186];
-  const armorDark = [0.122, 0.134, 0.108];
-  const lowerHullDark = [0.068, 0.072, 0.062];
-  const underbellyDark = [0.044, 0.046, 0.044];
-  const eraOlive = [0.242, 0.252, 0.184];
-  const trackMudTop = [0.072, 0.068, 0.062];
-  const trackMudBot = [0.036, 0.034, 0.032];
-  const wheelDark = [0.038, 0.040, 0.038];
-  const skirtRubber = [0.102, 0.106, 0.100];
-  const skirtSlush = [0.056, 0.050, 0.044]; // Muted dark winter road-slush gradient at lower skirt hem
-  const cageSteel = [0.135, 0.142, 0.132];
-  const barrelSteel = [0.165, 0.178, 0.158];
-  const evacDark = [0.125, 0.132, 0.124];
+  // Stage 5.5 Node 3: Balanced winter-street MBT silhouette & vertex-color shading (0 new shaders/textures, ~348 tris):
+  //   - Upper glacis, hull sides, wedge turret, ERA bricks & 125mm barrel in readable muted dark-olive with clear facet separation
+  //   - Lower hull, tracks, roadwheels & slush skirt hem grounded in dark weathered tones (0.48 <= tankLowerDarknessRatio <= 0.68, NO black void!)
+  //   - Slender dark matte gunmetal cope cage ("мангал") distinctly darker than turret roof (tankCageToTurretLumaRatio <= 0.72)
+  const armorBase = [0.198, 0.222, 0.160];
+  const armorTop = [0.256, 0.284, 0.204];
+  const armorDark = [0.146, 0.162, 0.122];
+  const turretSide = [0.218, 0.244, 0.176];
+  const turretTop = [0.278, 0.308, 0.220];
+  const turretDark = [0.168, 0.186, 0.140];
+  const lowerHullDark = [0.132, 0.144, 0.114];
+  const underbellyDark = [0.098, 0.102, 0.092];
+  const eraOlive = [0.264, 0.286, 0.200];
+  const eraSide = [0.206, 0.226, 0.162];
+  const trackMudTop = [0.136, 0.132, 0.120];
+  const trackMudBot = [0.096, 0.094, 0.088];
+  const wheelDark = [0.112, 0.114, 0.106];
+  const skirtRubber = [0.164, 0.178, 0.142];
+  const skirtSlush = [0.118, 0.114, 0.102]; // Grounded dark winter road-slush gradient at lower skirt hem
+  const cageSteel = [0.064, 0.068, 0.072]; // Dark matte gunmetal cope cage (significantly darker than turret!)
+  const barrelSteel = [0.228, 0.246, 0.198];
+  const evacDark = [0.158, 0.172, 0.142];
 
-  // Helper for crisp double-sided slender slat bars (4 tris each)
+  // Helper for crisp double-sided slender dark-steel cope cage slat bars (4 tris each)
   const addSlatBar = (mb, x0, x1, y, z0, z1, col) => {
-    mb.addQuad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], col, 0.18, 0.16);
-    mb.addQuad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], shadeCol(col, 0.78), 0.14, 0.16);
+    mb.addQuad([x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1], col, 0.10, 0.14);
+    mb.addQuad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], shadeCol(col, 0.80), 0.08, 0.14);
   };
 
-  // 1. Heavily darkened armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating!)
+  // 1. Grounded armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating, ZERO black void!)
   for (const side of [-1, 1]) {
     const z = side * 0.47;
-    // Trapezoidal track housing with vertical vertex-color darkening down into winter road grime
+    // Trapezoidal track housing with balanced vertical vertex-color darkening down into winter road grime
     hull.addBox(0.0, 0.125, z, 1.66, 0.250, 0.23, trackMudTop, {
       taperBotX: 0.82,
-      topCol: shadeCol(trackMudTop, 1.08),
+      topCol: shadeCol(trackMudTop, 1.10),
       sideCol: trackMudTop,
       sideBotCol: trackMudBot,
       botCol: underbellyDark,
-      spec: 0.07,
+      spec: 0.09,
       heat: 0.42
     });
-    // Track top fender / mudguard (darkened lower lip transitioning to hull armor top)
+    // Track top fender / mudguard (crisp olive top transitioning cleanly into darker lower lip)
     hull.addBox(0.02, 0.268, z, 1.72, 0.036, 0.27, armorBase, {
       noBottom: true,
       topCol: armorTop,
+      sideCol: armorBase,
       sideBotCol: lowerHullDark,
-      spec: 0.14,
+      spec: 0.16,
       heat: 0.20
     });
-    // 4 deep-shaded recessed roadwheel / suspension relief patches along outer lower track face (2 tris each)
+    // 4 recessed roadwheel / suspension relief patches along outer lower track face (2 tris each)
     const wzOut = z + side * 0.118;
     for (let wi = 0; wi < 4; wi++) {
       const wx = -0.52 + wi * 0.345;
@@ -87,53 +92,55 @@ function buildTankRig(pal) {
       const y0 = 0.028;
       const y1 = 0.148;
       if (side > 0) {
-        hull.addGradQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], underbellyDark, wheelDark, 0.08, 0.46);
+        hull.addGradQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
       } else {
-        hull.addGradQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], underbellyDark, wheelDark, 0.08, 0.46);
+        hull.addGradQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
       }
     }
   }
 
-  // 2. Main low-slung MBT hull with darkened lower rim, deep-shaded front/rear lower hull & dark underbelly pan
+  // 2. Main low-slung MBT hull with crisp upper/side separation & balanced grounded lower rim
   hull.addBox(-0.04, 0.225, 0, 1.56, 0.21, 0.84, armorBase, {
     taperTopZ: 0.94,
     topCol: armorTop,
     sideCol: armorBase,
     sideBotCol: lowerHullDark,
     botCol: underbellyDark,
-    spec: 0.16,
+    spec: 0.18,
     heat: 0.34
   });
-  // Sloped upper front glacis (+X)
+  // Sloped upper front glacis (+X) catching crisp top-angle winter light
   hull.addBox(0.76, 0.215, 0, 0.38, 0.115, 0.80, armorTop, {
     noBottom: true,
+    topCol: shadeCol(armorTop, 1.08),
+    sideCol: armorBase,
     sideBotCol: armorDark,
     rotZ: -0.48,
-    spec: 0.16,
+    spec: 0.18,
     heat: 0.24
   });
-  // Heavily darkened lower front glacis chin & belly transition
+  // Grounded lower front glacis chin & belly transition (darkened without crushed black shadow)
   hull.addBox(0.84, 0.105, 0, 0.24, 0.095, 0.78, lowerHullDark, {
     sideCol: lowerHullDark,
     sideBotCol: underbellyDark,
     botCol: underbellyDark,
     rotZ: 0.44,
-    spec: 0.08,
+    spec: 0.10,
     heat: 0.22
   });
-  // Darkened lower rear stern plate (exhaust grime & road spray)
+  // Lower rear stern plate (exhaust grime & road spray)
   hull.addBox(-0.84, 0.120, 0, 0.08, 0.145, 0.80, lowerHullDark, {
     noBottom: true,
     noTop: true,
     sideCol: lowerHullDark,
     sideBotCol: underbellyDark,
-    spec: 0.08,
+    spec: 0.10,
     heat: 0.45
   });
   // Rear engine deck radiator grille (blazing hot in FLIR!)
   hull.addBox(-0.56, 0.340, 0, 0.46, 0.028, 0.64, armorDark, {
     noBottom: true,
-    spec: 0.18,
+    spec: 0.20,
     heat: 0.96
   });
 
@@ -144,7 +151,8 @@ function buildTankRig(pal) {
       noBottom: true,
       rotZ: -0.48,
       topCol: shadeCol(eraOlive, 1.12),
-      spec: 0.16,
+      sideCol: eraSide,
+      spec: 0.18,
       heat: 0.20
     });
   }
@@ -153,94 +161,102 @@ function buildTankRig(pal) {
   const skirts = new MeshBuilder3D();
   for (const side of [-1, 1]) {
     const sz = side * 0.605;
-    // Upper skirt body fading smoothly into dark muddy winter road-slush at bottom edge
     skirts.addBox(0.02, 0.195, sz, 1.60, 0.155, 0.036, skirtRubber, {
       noBottom: true,
-      topCol: shadeCol(skirtRubber, 1.12),
+      topCol: shadeCol(skirtRubber, 1.14),
       sideCol: skirtRubber,
       sideBotCol: skirtSlush,
-      spec: 0.07,
+      spec: 0.09,
       heat: 0.18
     });
-    // Forward relief side ERA armor panel mounted over front 60% of skirt (subtle lower road-grime shade)
+    // Forward relief side ERA armor panel mounted over front 60% of skirt
     skirts.addBox(0.24, 0.210, side * 0.632, 0.92, 0.108, 0.038, eraOlive, {
       noBottom: true,
       topCol: shadeCol(eraOlive, 1.10),
-      sideCol: eraOlive,
-      sideBotCol: shadeCol(skirtSlush, 1.45),
-      spec: 0.14,
+      sideCol: eraSide,
+      sideBotCol: shadeCol(skirtSlush, 1.38),
+      spec: 0.16,
       heat: 0.18
     });
   }
 
-  // 5. Articulated low predatory wedge turret (rotates cleanly on attack, 0 passive mouse twitch!)
+  // 5. Articulated low predatory wedge turret (distinctly lighter & crisper than hull/cage on dark winter street!)
   const turret = new MeshBuilder3D();
-  turret.addBox(0.02, 0.105, 0, 0.86, 0.20, 0.78, armorBase, {
+  turret.addBox(0.02, 0.105, 0, 0.86, 0.20, 0.78, turretSide, {
     noBottom: true,
     taperTopX: 0.72,
     taperTopZ: 0.72,
-    topCol: armorTop,
-    spec: 0.16,
+    topCol: turretTop,
+    sideCol: turretSide,
+    sideBotCol: armorDark,
+    spec: 0.18,
     heat: 0.36
   });
   // Rear turret bustle stowage box
-  turret.addBox(-0.47, 0.108, 0, 0.22, 0.145, 0.54, armorDark, {
+  turret.addBox(-0.47, 0.108, 0, 0.22, 0.145, 0.54, turretDark, {
     noBottom: true,
-    spec: 0.14,
+    topCol: armorBase,
+    sideCol: turretDark,
+    spec: 0.16,
     heat: 0.28
   });
   // Low commander cupola + gunner Sosna-U thermal sight housing
-  turret.addBox(-0.08, 0.232, -0.17, 0.18, 0.068, 0.18, armorDark, {
+  turret.addBox(-0.08, 0.232, -0.17, 0.18, 0.068, 0.18, turretDark, {
     noBottom: true,
     taperTopX: 0.80,
     taperTopZ: 0.80,
-    spec: 0.18,
+    topCol: armorTop,
+    sideCol: turretDark,
+    spec: 0.20,
     heat: 0.38
   });
-  turret.addBox(0.20, 0.232, 0.16, 0.13, 0.072, 0.11, armorDark, {
+  turret.addBox(0.20, 0.232, 0.16, 0.13, 0.072, 0.11, turretDark, {
     noBottom: true,
-    spec: 0.18,
+    topCol: armorBase,
+    spec: 0.20,
     heat: 0.44
   });
 
-  // 6. Sector 2: Relief ERA blocks on turret cheeks/front + light airy open-frame cope cage ("мангал") on thin struts!
+  // 6. Sector 2: Relief ERA blocks on turret cheeks/front + slender dark matte gunmetal open-frame cope cage ("мангал")!
   const turretEra = new MeshBuilder3D();
   // Angled Kontakt-5/Relikt ERA cheek blocks on front-left & front-right of turret
   turretEra.addBox(0.39, 0.105,  0.24, 0.26, 0.135, 0.14, eraOlive, {
     noBottom: true,
     rotY: 0.46,
     topCol: shadeCol(eraOlive, 1.12),
-    spec: 0.16,
+    sideCol: eraSide,
+    spec: 0.18,
     heat: 0.22
   });
   turretEra.addBox(0.39, 0.105, -0.24, 0.26, 0.135, 0.14, eraOlive, {
     noBottom: true,
     rotY: -0.46,
     topCol: shadeCol(eraOlive, 1.12),
-    spec: 0.16,
+    sideCol: eraSide,
+    spec: 0.18,
     heat: 0.22
   });
-  // 4 thin vertical steel corner struts supporting the open-frame "мангал" canopy (does NOT block turret silhouette!)
-  for (const [cx, cz] of [[-0.30, -0.28], [0.22, -0.28], [-0.30, 0.28], [0.22, 0.28]]) {
-    turretEra.addCylinder(cx, 0.31, cz, 0.010, 0.010, 0.28, 'y', 3, cageSteel, { noCaps: true, spec: 0.22 });
+  // 4 slender dark gunmetal vertical corner struts hugging turret cupola cleanly (r = 0.0065, dark matte metal!)
+  for (const [cx, cz] of [[-0.29, -0.27], [0.21, -0.27], [-0.29, 0.27], [0.21, 0.27]]) {
+    turretEra.addCylinder(cx, 0.292, cz, 0.0065, 0.0065, 0.225, 'y', 3, cageSteel, { noCaps: true, spec: 0.10 });
   }
-  // Open slatted steel canopy frame: 2 longitudinal rails + 4 slender transverse slats (zero bulky solid roof!)
-  addSlatBar(turretEra, -0.32, 0.24, 0.45, -0.295, -0.265, cageSteel);
-  addSlatBar(turretEra, -0.32, 0.24, 0.45,  0.265,  0.295, cageSteel);
-  for (const sx of [-0.30, -0.12, 0.06, 0.22]) {
-    addSlatBar(turretEra, sx - 0.012, sx + 0.012, 0.452, -0.295, 0.295, cageSteel);
+  // Slender open-frame dark steel canopy: 2 thin longitudinal rails + 4 crisp narrow transverse slats (zero bulky grey lid!)
+  addSlatBar(turretEra, -0.31, 0.23, 0.404, -0.278, -0.262, cageSteel);
+  addSlatBar(turretEra, -0.31, 0.23, 0.404,  0.262,  0.278, cageSteel);
+  for (const sx of [-0.29, -0.12, 0.05, 0.21]) {
+    addSlatBar(turretEra, sx - 0.007, sx + 0.007, 0.406, -0.278, 0.278, cageSteel);
   }
 
   // 7. Articulated 125mm smoothbore cannon with prominent mid-barrel fume extractor (эжектор) & crisp muzzle rim!
   const barrel = new MeshBuilder3D();
   // Armored gun mantlet
-  barrel.addBox(0.05, 0, 0, 0.16, 0.105, 0.19, armorBase, { noBottom: true, spec: 0.18, heat: 0.45 });
-  // Main 125mm gun tube
-  barrel.addCylinder(0.80, 0, 0, 0.027, 0.035, 1.54, 'x', 6, barrelSteel, { noCaps: true, spec: 0.26, heat: 0.84 });
-  // Prominent mid-barrel bore evacuator / fume extractor ("эжектор") with solid stepped ends
-  barrel.addCylinder(0.76, 0, 0, 0.052, 0.052, 0.28, 'x', 6, evacDark, { spec: 0.22, heat: 0.88 });
+  barrel.addBox(0.05, 0, 0, 0.16, 0.105, 0.19, turretSide, { noBottom: true, topCol: turretTop, spec: 0.20, heat: 0.45 });
+  // Main 125mm gun tube (clearly separated from hull & dark asphalt!)
+  barrel.addCylinder(0.80, 0, 0, 0.028, 0.036, 1.54, 'x', 6, barrelSteel, { noCaps: true, spec: 0.28, heat: 0.84 });
+  // Prominent mid-barrel bore evacuator / fume extractor ("эжектор") with crisp contrast band
+  barrel.addCylinder(0.76, 0, 0, 0.053, 0.053, 0.28, 'x', 6, evacDark, { spec: 0.24, heat: 0.88 });
   // Crisp muzzle collar & recessed dark muzzle bore face
-  barrel.addCylinder(1.54, 0, 0, 0.036, 0.034, 0.07, 'x', 5, evacDark, { noCaps: true, spec: 0.28, heat: 0.90 });
+  barrel.addCylinder(1.54, 0, 0, 0.037, 0.035, 0.07, 'x', 5, evacDark, { noCaps: true, spec: 0.28, heat: 0.90 });
   barrel.addQuad([1.576, -0.024, -0.024], [1.576, 0.024, -0.024], [1.576, 0.024, 0.024], [1.576, -0.024, 0.024], [0.02, 0.02, 0.02], 0.04, 0.92);
 
   return new UnitRig3D(
@@ -267,7 +283,8 @@ function buildTankRig(pal) {
       tankHasCopeCage: true,
       tankHasSkirts: true,
       tankHasBoreEvacuator: true,
-      tankGroundedShading: true
+      tankGroundedShading: true,
+      tankCageDarkMatte: true
     }
   );
 }
