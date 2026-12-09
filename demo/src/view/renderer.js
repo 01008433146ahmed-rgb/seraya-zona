@@ -5983,6 +5983,11 @@ export class Renderer {
       if (strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
         continue;
       }
+      // Stage 5.6 Node 2B: Enemy MBTs in SquadCam use the dedicated pentagonal SVG shield badge (#hud6a-tank-badges)
+      // strictly above the turret, so suppress the legacy duplicate 2D canvas square tank icon in SquadCam!
+      if (isSquadCamNow && u.team !== 'player' && u.typeId === 'tnk') {
+        continue;
+      }
       const satRevealAlpha = u.team !== 'player'
         ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
         : 1.0;

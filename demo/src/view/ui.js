@@ -4381,216 +4381,44 @@ export class UIManager {
   }
 
   /**
-   * Stage 5.3 Node 2B: Sync compact «ЗАСАДА» / «AMBUSH» callout plaques above fortified ambush firing windows
-   * in SquadCam. Uses a pre-allocated DOM pool + quantized dirty-signature guard (0 GC, 0 idle DOM writes!).
+   * Stage 5.6 Node 1A: Ambush houses use pure diegetic 3D red X-ray silhouettes + fading red foundation curtain
+   * (ZERO «ЗАСАДА» / «AMBUSH» floating DOM text plaques!). Keeps container & pool cleanly hidden with 0 idle DOM writes.
    */
   syncHud6aAmbushCallouts(state, uiState = {}, renderer3d = null) {
     const wrap = this._el('hud6a-ambush-callouts');
-    if (!wrap) return;
+    const lang = state?.lang || this.lang || 'ru';
     if (!this._ambushCalloutTelemetry) {
       this._ambushCalloutTelemetry = {
         visibleCount: 0,
+        ambushTextCalloutCount: 0,
         activeWindowsCount: 0,
-        lang: this.lang || 'ru',
-        labelText: t(this.lang || 'ru', 'hud6a.ambush_callout'),
+        lang,
+        labelText: '',
         domWriteCount: 0
       };
     }
-    // Lazily create pre-allocated pool of 6 tag elements ONCE (zero per-frame DOM allocations)
-    if (!this._ambushTagPool) {
-      this._ambushTagPool = [];
-      const frag = document.createDocumentFragment();
-      // Stage 5.5 Node 2B: Sharper, larger rifleman-with-AK silhouette inside contrast ambush plaque
-      const riflemanSvg =
-        '<svg class="hud6a-ambush-ico" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">' +
-          '<path d="M5.6 2.0 C3.8 2.0 2.6 3.2 2.6 5.0 H8.6 C8.6 3.2 7.4 2.0 5.6 2.0 Z"/>' +
-          '<circle cx="5.6" cy="6.2" r="1.45"/>' +
-          '<path d="M2.2 15.8 L2.9 9.0 C3.1 7.9 4.2 7.4 5.6 7.4 C7.0 7.4 8.0 7.9 8.5 8.8 L10.2 9.4 L16.6 8.8 V10.3 L12.9 10.7 L13.4 13.0 H11.8 L11.2 10.9 L8.4 11.2 L8.8 15.8 Z"/>' +
-        '</svg>';
-      for (let i = 0; i < 6; i++) {
-        const tag = document.createElement('div');
-        tag.className = 'hud6a-ambush-tag hidden';
-        tag.dataset.slot = String(i);
-        tag.innerHTML =
-          `<div class="hud6a-ambush-pill">${riflemanSvg}<span class="hud6a-ambush-lbl"></span></div>` +
-          '<span class="hud6a-ambush-stem" aria-hidden="true"></span>' +
-          '<span class="hud6a-ambush-dot" aria-hidden="true"></span>';
-        frag.appendChild(tag);
-        this._ambushTagPool.push({
-          el: tag,
-          lbl: tag.querySelector('.hud6a-ambush-lbl'),
-          visible: false,
-          lang: '',
-          sx: -9999,
-          sy: -9999
-        });
-      }
-      wrap.textContent = '';
-      wrap.appendChild(frag);
-      this._ambushCalloutLang = '';
-    }
-
-    const lang = state?.lang || this.lang || 'ru';
-    const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-    const canShow = Boolean(
-      state &&
-      renderer3d &&
-      renderer3d.camera &&
-      renderer3d.camera.vpMat &&
-      isSquadCamNow &&
-      !uiState?.cinemaDemoActive &&
-      !uiState?.isPanorama &&
-      !state.over
-    );
-
-    const anchors = canShow && typeof renderer3d.getAmbushWindowAnchors === 'function'
-      ? renderer3d.getAmbushWindowAnchors()
-      : null;
-
-    const pool = this._ambushTagPool;
-    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
-    const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
-
-    // Pre-allocated scratch slots for visible projected callouts (0 GC per frame, deduplicated per ambush building!)
-    if (!this._ambushProjScratch) {
-      this._ambushProjScratch = Array.from({ length: 6 }, () => ({ sx: 0, sy: 0, gx: -1, gy: -1, distSq: 0, faceScore: -999 }));
-    }
-    const scratch = this._ambushProjScratch;
-    let visCount = 0;
-    let activeWinCount = 0;
-
-    if (canShow && Array.isArray(anchors) && anchors.length > 0) {
-      const m = renderer3d.camera.vpMat;
-      const eye = renderer3d.camera.eyePos || renderer3d.camera.eye || [0, 0, 0];
-      const ex = eye[0] || 0;
-      const ey = eye[1] || 0;
-      const ez = eye[2] || 0;
-      const grid = state?.grid;
-      const gW = state?.width || (grid?.[0]?.length || 0);
-      const gH = state?.height || (grid?.length || 0);
-      const camGx = Math.floor(ex * 0.5);
-      const camGz = Math.floor(ez * 0.5);
-      for (let i = 0; i < anchors.length; i++) {
-        const a = anchors[i];
-        if (!a || !a.active) continue;
-        activeWinCount++;
-        const dx = ex - a.wx;
-        const dy = ey - a.wy;
-        const dz = ez - a.wz;
-        const distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > 256.0) continue; // > 16.0m away -> skip distant cross-map buildings
-        const horizDist = Math.max(0.1, Math.hypot(dx, dz));
-        const faceDotNorm = (dx * a.faceOutX + dz * a.faceOutZ) / horizDist;
-        // Stable oblique-angle visibility along narrow streets (no popping out at acute street angles!)
-        if (faceDotNorm < -0.35) continue;
-        // 0-GC 2D building occlusion check: never float an adjacent-street AMBUSH plaque on a solid foreground wall!
-        if (grid && gW > 0 && gH > 0) {
-          const tx = a.wx + a.faceOutX * 0.18;
-          const tz = a.wz + a.faceOutZ * 0.18;
-          let occluded = false;
-          for (let stp = 1; stp <= 11; stp++) {
-            const u = stp / 12;
-            const px = ex + (tx - ex) * u;
-            const pz = ez + (tz - ez) * u;
-            const gx = Math.floor(px * 0.5);
-            const gy = Math.floor(pz * 0.5);
-            if ((gx === a.gx && gy === a.gy) || (gx === camGx && gy === camGz)) continue;
-            if (gx >= 0 && gy >= 0 && gx < gW && gy < gH) {
-              const tt = grid[gy]?.[gx]?.type;
-              if (tt === 'building' || tt === 'urban_block') {
-                occluded = true;
-                break;
-              }
-            }
-          }
-          if (occluded) continue;
-        }
-        const cw = m[3] * a.wx + m[7] * a.wy + m[11] * a.wz + m[15];
-        if (cw <= 0.05) continue;
-        const cx = m[0] * a.wx + m[4] * a.wy + m[8] * a.wz + m[12];
-        const cy = m[1] * a.wx + m[5] * a.wy + m[9] * a.wz + m[13];
-        const cz = m[2] * a.wx + m[6] * a.wy + m[10] * a.wz + m[14];
-        const ndcZ = cz / cw;
-        if (ndcZ < -1 || ndcZ > 1) continue;
-        const sx = Math.round(((cx / cw) * 0.5 + 0.5) * vw);
-        const sy = Math.round((0.5 - (cy / cw) * 0.5) * vh);
-        // Keep strictly inside safe viewport area away from top compass, bottom weapons, left squads, right End Turn
-        const compassHalfBand = vw <= 1320 ? 198 : 226;
-        const minSafeY = Math.abs(sx - vw * 0.5) < compassHalfBand ? 124 : 58;
-        if (sx < 82 || sx > vw - 82 || sy < minSafeY || sy > vh - 128) continue;
-        if (sx < 280 && sy > vh - 248) continue;
-        if (sx > vw - 232 && sy > vh - 110) continue;
-        // Pin plaque cleanly to the nearest & most-facing street facade of each ambush building (max 1 plaque per house!)
-        const faceScore = faceDotNorm * 2.2 - Math.sqrt(distSq) * 0.24;
-        let existingIdx = -1;
-        for (let si = 0; si < visCount; si++) {
-          if (scratch[si].gx === a.gx && scratch[si].gy === a.gy) {
-            existingIdx = si;
-            break;
-          }
-        }
-        if (existingIdx >= 0) {
-          if (faceScore > scratch[existingIdx].faceScore) {
-            const dst = scratch[existingIdx];
-            dst.sx = sx;
-            dst.sy = sy;
-            dst.distSq = distSq;
-            dst.faceScore = faceScore;
-          }
-        } else if (visCount < scratch.length) {
-          const dst = scratch[visCount++];
-          dst.sx = sx;
-          dst.sy = sy;
-          dst.gx = a.gx;
-          dst.gy = a.gy;
-          dst.distSq = distSq;
-          dst.faceScore = faceScore;
-        }
-      }
-    }
-
-    // Build compact dirty signature -> 0 DOM writes in idle!
-    let sig = `${lang}|${visCount}`;
-    for (let i = 0; i < visCount; i++) {
-      const sc = scratch[i];
-      sig += `|${sc.gx},${sc.gy}:${sc.sx},${sc.sy}`;
-    }
-
     const tel = this._ambushCalloutTelemetry;
-    tel.visibleCount = visCount;
-    tel.activeWindowsCount = activeWinCount;
+    tel.visibleCount = 0;
+    tel.ambushTextCalloutCount = 0;
+    tel.activeWindowsCount = 0;
     tel.lang = lang;
-
-    if (sig === this._lastAmbushCalloutsSig) {
+    tel.labelText = '';
+    if (!wrap) return;
+    if (this._lastAmbushCalloutsSig === 'disabled_stage56') {
       return;
     }
-    this._lastAmbushCalloutsSig = sig;
-
-    const lblText = t(lang, 'hud6a.ambush_callout');
-    tel.labelText = lblText;
-    this._ambushCalloutLang = lang;
-
-    for (let i = 0; i < pool.length; i++) {
-      const slot = pool[i];
-      if (i < visCount) {
-        const sc = scratch[i];
-        if (slot.lbl && slot.lang !== lang) {
-          slot.lbl.textContent = lblText;
-          slot.lang = lang;
+    this._lastAmbushCalloutsSig = 'disabled_stage56';
+    if (Array.isArray(this._ambushTagPool)) {
+      for (let i = 0; i < this._ambushTagPool.length; i++) {
+        const slot = this._ambushTagPool[i];
+        if (slot && slot.visible) {
+          slot.el.classList.add('hidden');
+          slot.visible = false;
         }
-        if (!slot.visible) {
-          slot.el.classList.remove('hidden');
-          slot.visible = true;
-        }
-        if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
-          slot.sx = sc.sx;
-          slot.sy = sc.sy;
-          slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
-        }
-      } else if (slot.visible) {
-        slot.el.classList.add('hidden');
-        slot.visible = false;
       }
+    }
+    if (wrap.childElementCount > 0) {
+      wrap.textContent = '';
     }
     tel.domWriteCount++;
   }
@@ -4600,13 +4428,186 @@ export class UIManager {
     if (!t0) {
       return {
         visibleCount: 0,
+        ambushTextCalloutCount: 0,
         activeWindowsCount: 0,
         lang: this.lang || 'ru',
-        labelText: t(this.lang || 'ru', 'hud6a.ambush_callout'),
+        labelText: '',
         domWriteCount: 0
       };
     }
     return { ...t0 };
+  }
+
+  /**
+   * Stage 5.6 Node 2B: Sync compact dark-graphite pentagonal shield badges strictly above live enemy MBTs.
+   * Local inline SVG (cdnHits = 0, zero text): thin red outline + crisp white side-profile tank + 2 red armor chevrons
+   * (hp >= 57 -> 2 chevrons, 1..56 -> 1 chevron, <= 0 -> hidden). Strict quantized dirty guard -> 0 idle DOM writes!
+   */
+  syncHud6aTankBadges(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-tank-badges');
+    if (!this._tankBadgesTelemetry) {
+      this._tankBadgesTelemetry = {
+        visibleCount: 0,
+        domWriteCount: 0,
+        activeArmorSteps: 0,
+        badges: []
+      };
+    }
+    const tel = this._tankBadgesTelemetry;
+    if (!wrap) return;
+
+    if (!this._tankBadgePool) {
+      this._tankBadgePool = [];
+      const frag = document.createDocumentFragment();
+      // Compact 36x40 dark-graphite pentagonal shield w/ red border, white side-profile tank silhouette & 2 armor chevrons
+      const shieldSvg =
+        '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
+          '<g fill="#f1f5f9">' +
+            '<rect x="7.5" y="15.5" width="18.5" height="4.2" rx="1.6"/>' +
+            '<polygon points="9.2,15.4 11.4,12.2 22.8,12.2 25.0,15.4"/>' +
+            '<polygon points="12.4,12.0 14.0,9.0 20.6,9.0 21.8,12.0"/>' +
+            '<rect x="20.6" y="9.8" width="9.8" height="1.65" rx="0.5"/>' +
+            '<rect x="24.2" y="9.35" width="2.4" height="2.55" rx="0.5"/>' +
+          '</g>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0" points="9.0,23.2 17.2,23.2 17.2,27.0 11.6,27.0"/>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-1" points="18.8,23.2 27.0,23.2 24.4,27.0 18.8,27.0"/>' +
+        '</svg>';
+      for (let i = 0; i < 4; i++) {
+        const el = document.createElement('div');
+        el.className = 'hud6a-tank-badge hidden';
+        el.dataset.slot = String(i);
+        el.dataset.armorSteps = '0';
+        el.innerHTML = shieldSvg;
+        frag.appendChild(el);
+        this._tankBadgePool.push({
+          el,
+          seg0: el.querySelector('.hud6a-tb-seg-0'),
+          seg1: el.querySelector('.hud6a-tb-seg-1'),
+          visible: false,
+          armorSteps: -1,
+          sx: -9999,
+          sy: -9999
+        });
+      }
+      wrap.textContent = '';
+      wrap.appendChild(frag);
+      this._lastTankBadgesSig = '';
+    }
+
+    const canShow = Boolean(
+      state &&
+      !state.over &&
+      renderer3d &&
+      renderer3d.camera &&
+      renderer3d.camera.vpMat &&
+      !uiState?.cinemaDemoActive &&
+      !uiState?.isPanorama
+    );
+    const anchors = canShow && typeof renderer3d.getEnemyTankAnchors === 'function'
+      ? renderer3d.getEnemyTankAnchors()
+      : null;
+
+    if (!this._tankBadgeProjScratch) {
+      this._tankBadgeProjScratch = Array.from({ length: 4 }, () => ({ uid: -1, sx: 0, sy: 0, armorSteps: 0, hp: 0 }));
+    }
+    const scratch = this._tankBadgeProjScratch;
+    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+    const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
+    let visCount = 0;
+
+    if (canShow && Array.isArray(anchors) && anchors.length > 0) {
+      const m = renderer3d.camera.vpMat;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (!a || !a.active || (a.hp || 0) <= 0) continue;
+        const cw = m[3] * a.wx + m[7] * a.badgeWy + m[11] * a.wz + m[15];
+        if (cw <= 0.05) continue;
+        const cx = m[0] * a.wx + m[4] * a.badgeWy + m[8] * a.wz + m[12];
+        const cy = m[1] * a.wx + m[5] * a.badgeWy + m[9] * a.wz + m[13];
+        const cz = m[2] * a.wx + m[6] * a.badgeWy + m[10] * a.wz + m[14];
+        const ndcZ = cz / cw;
+        if (ndcZ < -1 || ndcZ > 1) continue;
+        let sx = Math.round(((cx / cw) * 0.5 + 0.5) * vw);
+        let sy = Math.round((0.5 - (cy / cw) * 0.5) * vh);
+        // Keep strictly inside safe viewport area away from HUD chrome (hudOverlapCount = 0!)
+        const compassHalfBand = vw <= 1320 ? 198 : 226;
+        const minSafeY = Math.abs(sx - vw * 0.5) < compassHalfBand ? 116 : 56;
+        if (sx < 42 || sx > vw - 42 || sy < minSafeY || sy > vh - 122) continue;
+        if (sx < 276 && sy > vh - 246) continue;
+        if (sx > vw - 228 && sy > vh - 108) continue;
+        // Quantize to 2px grid so idle floating-point micro-jitter NEVER triggers DOM writes!
+        sx = (sx >> 1) << 1;
+        sy = (sy >> 1) << 1;
+        const armorSteps = (a.hp >= 57) ? 2 : 1;
+        if (visCount < scratch.length) {
+          const dst = scratch[visCount++];
+          dst.uid = a.uid;
+          dst.sx = sx;
+          dst.sy = sy;
+          dst.armorSteps = armorSteps;
+          dst.hp = a.hp;
+        }
+      }
+    }
+
+    let sig = String(visCount);
+    for (let i = 0; i < visCount; i++) {
+      const sc = scratch[i];
+      sig += `|${sc.uid}:${sc.sx},${sc.sy}:${sc.armorSteps}`;
+    }
+
+    tel.visibleCount = visCount;
+    tel.activeArmorSteps = visCount > 0 ? scratch[0].armorSteps : 0;
+
+    if (sig === this._lastTankBadgesSig) {
+      return;
+    }
+    this._lastTankBadgesSig = sig;
+
+    const pool = this._tankBadgePool;
+    tel.badges.length = 0;
+    for (let i = 0; i < pool.length; i++) {
+      const slot = pool[i];
+      if (i < visCount) {
+        const sc = scratch[i];
+        if (!slot.visible) {
+          slot.el.classList.remove('hidden');
+          slot.visible = true;
+        }
+        if (slot.armorSteps !== sc.armorSteps) {
+          slot.armorSteps = sc.armorSteps;
+          slot.el.dataset.armorSteps = String(sc.armorSteps);
+          slot.seg0?.classList.toggle('is-lit', sc.armorSteps >= 1);
+          slot.seg1?.classList.toggle('is-lit', sc.armorSteps >= 2);
+        }
+        if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
+          slot.sx = sc.sx;
+          slot.sy = sc.sy;
+          slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
+        }
+        tel.badges.push({ uid: sc.uid, sx: sc.sx, sy: sc.sy, armorSteps: sc.armorSteps, hp: sc.hp });
+      } else if (slot.visible) {
+        slot.el.classList.add('hidden');
+        slot.el.dataset.armorSteps = '0';
+        slot.visible = false;
+        slot.armorSteps = 0;
+      }
+    }
+    tel.domWriteCount++;
+  }
+
+  getTankBadgesTelemetry() {
+    const t0 = this._tankBadgesTelemetry;
+    if (!t0) {
+      return { visibleCount: 0, domWriteCount: 0, activeArmorSteps: 0, badges: [] };
+    }
+    return {
+      visibleCount: t0.visibleCount,
+      domWriteCount: t0.domWriteCount,
+      activeArmorSteps: t0.activeArmorSteps,
+      badges: t0.badges.map((b) => ({ ...b }))
+    };
   }
 
   getHud6aWeaponTargetsTelemetry() {

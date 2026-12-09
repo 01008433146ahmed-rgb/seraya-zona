@@ -2265,7 +2265,7 @@ export class UnitRig3D {
         }
 
         const walkLegSwingRad = (downP <= 0.001 && moveK > 0.01 && (typeof sp?.vaultK !== 'number' || sp.vaultK <= 0.05))
-          ? Math.abs(Math.sin(stridePhase) * 0.48 * moveK)
+          ? Math.abs(Math.sin(stridePhase) * 0.56 * moveK)
           : 0.0;
 
         st.crouchK = crouchK;
@@ -2310,7 +2310,7 @@ export class UnitRig3D {
           let wyLive = sp.wy - crouchHipDrop * sVal;
           let rollLive = (sp.roll || 0) * 0.45;
           let yawLive = (sp.yaw || 0) + scanYaw;
-          let pitchLive = 0;
+          let pitchLive = st.vaultK > 0.05 ? (-0.26 * st.vaultK) : 0;
           if (!sp.isSprinting && anim.squadAimDelta) yawLive += anim.squadAimDelta;
           if (moveK > 0.01 && st.vaultK <= 0.05) {
             // Soft grounded vertical step bob strictly >= 0 (no floor sink, no floating!)
@@ -2351,6 +2351,16 @@ export class UnitRig3D {
         if (anim.onBridge && n.colShift) {
           tx += n.colShift[0] * 0.45;
           tz += n.colShift[1] * 0.45;
+        } else if (
+          moveK <= 0.02 &&
+          anim.soldierCoverOffsets &&
+          n.soldierIdx >= 0 &&
+          (n.soldierIdx * 2 + 1) < anim.soldierCoverOffsets.length &&
+          anim.soldierCoverOffsetsActive
+        ) {
+          // Stage 5.6 Node 3C: Real cover-edge / ruin wall-corner placement inside final tile (0 clump overlap, 0 out-of-tile!)
+          tx = anim.soldierCoverOffsets[n.soldierIdx * 2];
+          tz = anim.soldierCoverOffsets[n.soldierIdx * 2 + 1];
         } else if (coverK > 0.005) {
           // Tighten slightly inward toward cell center behind cover (zero wall lean!)
           tz *= (1.0 - 0.14 * coverK);
@@ -2617,13 +2627,14 @@ export class UnitRig3D {
             rz += 0.56 * dU * (1 - fU) + 0.38 * fU + sign * 0.06 * fU;
           }
         } else if (st.vaultK > 0.05) {
+          // Stage 5.6 Node 3B: Crisp leg tuck while vaulting cleanly over concrete barrier (0 barrier penetration!)
           const scissor = Math.sin(st.vaultPhase * Math.PI * 2.0);
-          rz += (sign > 0 ? (0.48 + 0.14 * Math.max(0, scissor)) : (-0.30 + 0.16 * Math.max(0, -scissor))) * st.vaultK;
+          rz += (sign > 0 ? (0.62 + 0.14 * Math.max(0, scissor)) : (-0.42 + 0.16 * Math.max(0, -scissor))) * st.vaultK;
         } else if (st.moveK > 0.01) {
-          // Crisp antiphase hip swing (peak 0.48 rad >= 0.35 rad!) with per-soldier desynced stridePhase
+          // Stage 5.6 Node 3A: Expressive antiphase hip swing (peak 0.56 rad >= 0.45 rad!) with per-soldier desynced stridePhase
           const asymMul = (st.woundK > 0.01 && sign < 0) ? (1.0 - 0.45 * st.woundK) : 1.0;
           const swing = Math.sin(st.stridePhase) * sign * asymMul;
-          rz += swing * 0.48 * st.moveK;
+          rz += swing * 0.56 * st.moveK;
         } else if (st.hasRigidLegs) {
           // Stopped: smoothly settled into baked combat stance (kneel / half-crouch / RPG-7) with idleLegSwingRad === 0!
           if (st.kneelK > 0.01) {

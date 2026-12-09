@@ -3102,10 +3102,32 @@ export class VfxSystem3D {
     const rz = nx;
     const floor = Number.isFinite(groundY) ? (groundY + 0.03) : 0.03;
 
-    // 1. Front motor ignition orange-white spark burst at rocket exit
-    for (let i = 0; i < 10; i++) {
+    // 1. Stage 5.6 Node 2C: Short warm-orange launcher muzzle flash right at RPG-7 tube front + ignition sparks
+    this._pushParticle({
+      x: frontX + nx * 0.06,
+      y: frontY,
+      z: frontZ + nz * 0.06,
+      vx: nx * 0.65,
+      vy: 0.08,
+      vz: nz * 0.65,
+      drag: 5.5,
+      grav: 0,
+      age: 0,
+      life: 0.115,
+      size0: 0.26,
+      size1: 0.54,
+      rot: this._rnd() * 6.28,
+      vrot: 2.2,
+      quad: 2,
+      additive: true,
+      ribbon: false,
+      r0: 1.0, g0: 0.62, b0: 0.16,
+      r1: 0.96, g1: 0.26, b1: 0.04,
+      a0: 0.96, a1: 0.0
+    });
+    for (let i = 0; i < 12; i++) {
       const ang = (this._rnd() - 0.5) * 0.44;
-      const spd = 3.2 + this._rnd() * 3.0;
+      const spd = 3.4 + this._rnd() * 3.0;
       const sx = nx * Math.cos(ang) + rx * Math.sin(ang);
       const sz = nz * Math.cos(ang) + rz * Math.sin(ang);
       this.spawnLowPolySpark(
@@ -3114,9 +3136,9 @@ export class VfxSystem3D {
         frontZ + nz * 0.04,
         sx * spd, ny * spd + (this._rnd() - 0.4) * 0.9, sz * spd,
         0.14 + this._rnd() * 0.08,
-        0.046, 0.014, 0.058,
-        1.0, 0.96, 0.78,
-        1.0, 0.44, 0.06,
+        0.048, 0.014, 0.060,
+        1.0, 0.88, 0.56,
+        1.0, 0.36, 0.04,
         1.0, 2.5, 3.2, floor, 3
       );
     }
@@ -3165,12 +3187,13 @@ export class VfxSystem3D {
    * Slot 3 — РПГ: narrow ragged light-gray low-poly smoke ribbon segment + crisp motor core spark behind rocket (0 GC!).
    */
   spawnRpgSmokeRibbonStep(x0, y0, z0, x1, y1, z1, groundY = 0) {
+    // Stage 5.6 Node 2C: Slender crisp grey-white PG-7V rocket smoke trail + warm rocket motor spark
     this.spawnLowPolyRibbonSeg(
       x0, y0, z0, x1, y1, z1,
-      0.32, 0.036, 0.082,
-      0.78, 0.80, 0.82,
-      0.50, 0.52, 0.54,
-      0.56, 3
+      0.38, 0.028, 0.072,
+      0.84, 0.86, 0.88,
+      0.56, 0.58, 0.60,
+      0.64, 3
     );
     const dx = x1 - x0;
     const dy = y1 - y0;
@@ -3295,6 +3318,51 @@ export class VfxSystem3D {
     const rx = -bnz;
     const rz = bnx;
     const floor = Math.max(0.02, y - 0.28);
+    // Stage 5.6 Node 2C: High-contrast compact bright orange core directly at armor/wall contact
+    this._pushParticle({
+      x: x + bnx * 0.06,
+      y: y + 0.04,
+      z: z + bnz * 0.06,
+      vx: bnx * 0.24,
+      vy: 0.22,
+      vz: bnz * 0.24,
+      drag: 4.0,
+      grav: 0,
+      age: 0,
+      life: isArmor ? 0.21 : 0.18,
+      size0: 0.36,
+      size1: isArmor ? 0.94 : 0.80,
+      rot: this._rnd() * 6.28,
+      vrot: 1.8,
+      quad: 1,
+      additive: true,
+      ribbon: false,
+      r0: 1.0, g0: 0.58, b0: 0.12,
+      r1: 0.96, g1: 0.22, b1: 0.03,
+      a0: 0.98, a1: 0.0
+    });
+    this._pushParticle({
+      x: x + bnx * 0.04,
+      y: y + 0.02,
+      z: z + bnz * 0.04,
+      vx: 0,
+      vy: 0.10,
+      vz: 0,
+      drag: 5.0,
+      grav: 0,
+      age: 0,
+      life: 0.13,
+      size0: 0.32,
+      size1: 0.72,
+      rot: this._rnd() * 6.28,
+      vrot: -2.4,
+      quad: 2,
+      additive: true,
+      ribbon: false,
+      r0: 1.0, g0: 0.84, b0: 0.38,
+      r1: 1.0, g1: 0.38, b1: 0.05,
+      a0: 0.96, a1: 0.0
+    });
     // Focused bright spark cone rebounding from armor/facade
     const sparkCount = isArmor ? 20 : 14;
     for (let i = 0; i < sparkCount; i++) {
@@ -3313,33 +3381,34 @@ export class VfxSystem3D {
         1.0, 1.8, 6.2, floor, 4
       );
     }
-    // Dark soot clap + shock dust cloud at contact point (capped by MAX_SMOKE_PARTICLES <= 96)
-    for (let p = 0; p < 5; p++) {
-      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.35;
-      const soot = p < 3;
+    // Dense charcoal-dark rising smoke column + small dark fragments (strictly <= MAX_SMOKE_PARTICLES = 96, 0 white flat debris!)
+    for (let p = 0; p < 6; p++) {
+      const ang = (p / 6) * Math.PI * 2 + this._rnd() * 0.35;
+      const isCorePlume = p < 4;
       this._pushParticle({
-        x: x + bnx * 0.10 + Math.cos(ang) * 0.14,
-        y: y + (this._rnd() - 0.3) * 0.18,
-        z: z + bnz * 0.10 + Math.sin(ang) * 0.14,
-        vx: bnx * 0.95 + Math.cos(ang) * 0.65 + windVx * 0.55,
-        vy: 0.45 + this._rnd() * 0.55,
-        vz: bnz * 0.95 + Math.sin(ang) * 0.65 + windVz * 0.55,
-        drag: 1.9,
-        grav: soot ? -0.18 : 0.25,
+        x: x + bnx * (isCorePlume ? 0.08 : 0.16) + Math.cos(ang) * (isCorePlume ? 0.12 : 0.22),
+        y: y + (isCorePlume ? p * 0.10 : 0.04),
+        z: z + bnz * (isCorePlume ? 0.08 : 0.16) + Math.sin(ang) * (isCorePlume ? 0.12 : 0.22),
+        vx: bnx * (isCorePlume ? 0.42 : 0.90) + Math.cos(ang) * 0.45 + windVx * 0.55,
+        vy: isCorePlume ? (0.95 + p * 0.22 + this._rnd() * 0.30) : (0.42 + this._rnd() * 0.35),
+        vz: bnz * (isCorePlume ? 0.42 : 0.90) + Math.sin(ang) * 0.45 + windVz * 0.55,
+        drag: isCorePlume ? 1.45 : 1.9,
+        grav: isCorePlume ? -0.24 : 0.18,
         age: 0,
-        life: 0.74 + this._rnd() * 0.32,
-        size0: soot ? 0.24 : 0.30,
-        size1: soot ? 0.96 : 1.12,
+        life: isCorePlume ? (0.98 + this._rnd() * 0.34) : (0.72 + this._rnd() * 0.26),
+        size0: isCorePlume ? 0.26 : 0.28,
+        size1: isCorePlume ? 1.08 : 0.96,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 1.6,
+        vrot: (this._rnd() - 0.5) * 1.4,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: soot ? 0.14 : 0.46, g0: soot ? 0.14 : 0.42, b0: soot ? 0.16 : 0.37,
-        r1: soot ? 0.10 : 0.32, g1: soot ? 0.10 : 0.30, b1: soot ? 0.12 : 0.28,
-        a0: soot ? 0.68 : 0.52, a1: 0.0
+        r0: isCorePlume ? 0.055 : 0.18, g0: isCorePlume ? 0.055 : 0.17, b0: isCorePlume ? 0.062 : 0.16,
+        r1: isCorePlume ? 0.105 : 0.22, g1: isCorePlume ? 0.105 : 0.21, b1: isCorePlume ? 0.115 : 0.20,
+        a0: isCorePlume ? 0.86 : 0.56, a1: 0.0
       });
     }
+    this.spawnConcreteDebrisChips(x + bnx * 0.08, floor, z + bnz * 0.08, isArmor ? 0.92 : 0.84, 3);
   }
 
   /**
