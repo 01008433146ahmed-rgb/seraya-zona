@@ -582,9 +582,10 @@ async function runStage55ViewportAudit(browser, url, width, height) {
     loop.ui.updateHud(s, loop.uiState);
     for (let f = 0; f < 12; f++) await new Promise((r) => requestAnimationFrame(r));
     const afterNeutralizeHex = r3d.getAmbushHexTelemetry();
-    const afterNeutralizeBldgs = afterNeutralizeHex.ambushFortifiedWindowsCount;
+    const afterNeutralizeBldgs = afterNeutralizeHex.ambushXrayBuildingsCount;
     const afterNeutralizeRoof = afterNeutralizeHex.ambushRoofBuildingsCount;
-    const afterNeutralizeFaces = afterNeutralizeHex.ambushFortifiedWindowFacesCount;
+    const afterNeutralizeCurtains = afterNeutralizeHex.ambushFoundationCurtainCount;
+    const afterNeutralizeSoldiers = afterNeutralizeHex.ambushXraySoldiersCount;
     const afterNeutralizeHatch = r3d.getTargetHatchTelemetry().ambushInRangeGroundHatchCount;
 
     loop.startMatch({
@@ -609,11 +610,13 @@ async function runStage55ViewportAudit(browser, url, width, height) {
     return {
       afterNeutralizeBldgs,
       afterNeutralizeRoof,
-      afterNeutralizeFaces,
+      afterNeutralizeCurtains,
+      afterNeutralizeSoldiers,
       afterNeutralizeHatch,
-      afterRestartBldgs: afterRestartHex.ambushFortifiedWindowsCount,
+      afterRestartBldgs: afterRestartHex.ambushXrayBuildingsCount,
       afterRestartRoof: afterRestartHex.ambushRoofBuildingsCount,
-      afterRestartFaces: afterRestartHex.ambushFortifiedWindowFacesCount
+      afterRestartCurtains: afterRestartHex.ambushFoundationCurtainCount,
+      afterRestartSoldiers: afterRestartHex.ambushXraySoldiersCount
     };
   });
 
@@ -761,18 +764,18 @@ async function runStage55ViewportAudit(browser, url, width, height) {
   assert(rigAudit.squadOutOfTileCount === 0, `squadOutOfTileCount must be 0`);
   assert(Math.abs(rigAudit.squadMinBootY) <= 0.015 && rigAudit.walkMinBootY >= -0.012, `Boots must stay grounded without sink: idle=${rigAudit.squadMinBootY}, walk=${rigAudit.walkMinBootY}`);
 
-  // Node 2: Multi-face ambush windows, CSS pulse, approach hatch, lifecycle 4->3->4
+  // Node 2 (Stage 5.6 sync): Red 2nd-floor X-ray fighters + fading red foundation curtain + zero yellow frames/text plaques + approach hatch + lifecycle 4->3->4
   assert(ambushAudit.hexTel.ambushStreetFacesCoveredRatio === 1, `ambushStreetFacesCoveredRatio must be 1, got ${ambushAudit.hexTel.ambushStreetFacesCoveredRatio}`);
   assert(ambushAudit.hexTel.ambushMultiFaceBuildingsCount >= 1, `ambushMultiFaceBuildingsCount must be >= 1, got ${ambushAudit.hexTel.ambushMultiFaceBuildingsCount}`);
-  assert(ambushAudit.hexTel.ambushFortifiedWindowsCount === 4 && ambushAudit.hexTel.ambushFortifiedWindowFacesCount >= 8, `Expected 4 ambush buildings & >=8 street window faces, got bldgs=${ambushAudit.hexTel.ambushFortifiedWindowsCount}, faces=${ambushAudit.hexTel.ambushFortifiedWindowFacesCount}`);
-  assert(ambushAudit.ambushCalloutHasPulseAnimation === true, `ambushCalloutHasPulseAnimation must be true, pills=${JSON.stringify(ambushAudit.pillStyles)}`);
+  assert(ambushAudit.hexTel.yellowAmbushFrameCount === 0 && ambushAudit.pillStyles.length === 0, `Stage 5.6 ambush must have 0 yellow frames & 0 DOM plaques, got yellow=${ambushAudit.hexTel.yellowAmbushFrameCount}, pills=${ambushAudit.pillStyles.length}`);
+  assert(ambushAudit.hexTel.ambushXrayBuildingsCount === 4 && ambushAudit.hexTel.ambushXraySoldiersCount >= 8 && ambushAudit.hexTel.ambushFoundationCurtainCount === 4, `Expected 4 ambush X-ray houses (>=8 soldiers) & 4 foundation curtains, got bldgs=${ambushAudit.hexTel.ambushXrayBuildingsCount}, soldiers=${ambushAudit.hexTel.ambushXraySoldiersCount}, curtains=${ambushAudit.hexTel.ambushFoundationCurtainCount}`);
   assert(ambushAudit.ambushHexRebuildCountDelta === 0, `ambushHexRebuildCountDelta must be 0, got ${ambushAudit.ambushHexRebuildCountDelta}`);
   assert(ambushAudit.hatchTel.ambushInRangeGroundHatchCount >= 1, `ambushInRangeGroundHatchCount must be >= 1, got ${ambushAudit.hatchTel.ambushInRangeGroundHatchCount}`);
   assert(ambushAudit.mgReady && /^ЦЕЛЬ:\s*\d+$/.test(ambushAudit.mgBadge), `Ready weapon badge missing at ambush approach: mgReady=${ambushAudit.mgReady}, badge='${ambushAudit.mgBadge}'`);
-  assert(lifecycleAudit.afterNeutralizeBldgs === 3 && lifecycleAudit.afterNeutralizeRoof === 3 && lifecycleAudit.afterNeutralizeHatch === 0, `Neutralize must clear ambush 4->3 & strip hatch: ${JSON.stringify(lifecycleAudit)}`);
-  assert(lifecycleAudit.afterRestartBldgs === 4 && lifecycleAudit.afterRestartRoof === 4 && lifecycleAudit.afterRestartFaces >= 8, `Restart must restore all 4 multi-face ambush houses: ${JSON.stringify(lifecycleAudit)}`);
+  assert(lifecycleAudit.afterNeutralizeBldgs === 3 && lifecycleAudit.afterNeutralizeRoof === 3 && lifecycleAudit.afterNeutralizeCurtains === 3 && lifecycleAudit.afterNeutralizeHatch === 0, `Neutralize must clear ambush 4->3 & strip hatch: ${JSON.stringify(lifecycleAudit)}`);
+  assert(lifecycleAudit.afterRestartBldgs === 4 && lifecycleAudit.afterRestartRoof === 4 && lifecycleAudit.afterRestartCurtains === 4 && lifecycleAudit.afterRestartSoldiers >= 8, `Restart must restore all 4 ambush X-ray houses & curtains: ${JSON.stringify(lifecycleAudit)}`);
   if (enCompactAudit) {
-    assert(enCompactAudit.pills.includes('AMBUSH') && /^TGT:\s*\d+$/.test(enCompactAudit.mgBadge) && enCompactAudit.endLbl === 'END TURN', `1280x720 EN check failed: ${JSON.stringify(enCompactAudit)}`);
+    assert(enCompactAudit.pills.length === 0 && /^TGT:\s*\d+$/.test(enCompactAudit.mgBadge) && enCompactAudit.endLbl === 'END TURN', `1280x720 EN check failed: ${JSON.stringify(enCompactAudit)}`);
   }
 
   // Node 3: MBT dark thin cope cage & balanced lower shading

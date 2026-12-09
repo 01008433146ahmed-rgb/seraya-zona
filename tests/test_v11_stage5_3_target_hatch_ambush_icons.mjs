@@ -351,6 +351,10 @@ async function runStage53ViewportAudit(browser, url, width, height) {
 
     return {
       facadeGiantHexCount: hexTel.facadeGiantHexCount,
+      ambushXrayBuildingsCount: hexTel.ambushXrayBuildingsCount,
+      ambushXraySoldiersCount: hexTel.ambushXraySoldiersCount,
+      ambushFoundationCurtainCount: hexTel.ambushFoundationCurtainCount,
+      yellowAmbushFrameCount: hexTel.yellowAmbushFrameCount,
       ambushFortifiedWindowsCount: hexTel.ambushFortifiedWindowsCount,
       ambushWindowSolidVerts: hexTel.ambushWindowSolidVerts,
       ambushRoofBuildingsCount: hexTel.ambushRoofBuildingsCount,
@@ -494,7 +498,8 @@ async function runStage53ViewportAudit(browser, url, width, height) {
 
     return {
       roofInit: hexInit.ambushRoofBuildingsCount,
-      winInit: hexInit.ambushFortifiedWindowsCount,
+      winInit: hexInit.ambushXrayBuildingsCount,
+      curtainInit: hexInit.ambushFoundationCurtainCount,
       bldgInit: hexInit.ambushHexBuildingsCount,
       facadeGiantHexCount: hexInit.facadeGiantHexCount,
       roofStyle: hexInit.roofStyle,
@@ -528,9 +533,10 @@ async function runStage53ViewportAudit(browser, url, width, height) {
     for (let f = 0; f < 10; f++) await new Promise((r) => requestAnimationFrame(r));
     const afterNeutralize = r3d.getAmbushHexTelemetry();
     const roofAfterNeutralize = afterNeutralize.ambushRoofBuildingsCount;
-    const winAfterNeutralize = afterNeutralize.ambushFortifiedWindowsCount;
+    const winAfterNeutralize = afterNeutralize.ambushXrayBuildingsCount;
+    const curtainAfterNeutralize = afterNeutralize.ambushFoundationCurtainCount;
 
-    // Restart match and verify all 4 fortified windows + roofs restore
+    // Restart match and verify all 4 ambush X-ray houses + curtains + roofs restore
     loop.startMatch({
       scenarioId: 'bakhmut_polygon',
       operationDifficulty: 'advantage',
@@ -554,8 +560,10 @@ async function runStage53ViewportAudit(browser, url, width, height) {
     return {
       roofAfterNeutralize,
       winAfterNeutralize,
+      curtainAfterNeutralize,
       roofAfterRestart: afterRestart.ambushRoofBuildingsCount,
-      winAfterRestart: afterRestart.ambushFortifiedWindowsCount
+      winAfterRestart: afterRestart.ambushXrayBuildingsCount,
+      curtainAfterRestart: afterRestart.ambushFoundationCurtainCount
     };
   });
 
@@ -586,19 +594,16 @@ async function runStage53ViewportAudit(browser, url, width, height) {
   assert(node1Audit.endTurnAccentOnlyAtZeroAp === true, `endTurnAccentOnlyAtZeroAp must be true, baseRgb=${JSON.stringify(node1Audit.baseRgb)}, zeroApRgb=${JSON.stringify(node1Audit.zeroApRgb)}`);
 
   assert(ambushWindowAudit.facadeGiantHexCount === 0, `facadeGiantHexCount must be 0, got ${ambushWindowAudit.facadeGiantHexCount}`);
-  assert(ambushWindowAudit.ambushFortifiedWindowsCount === 4, `ambushFortifiedWindowsCount must be 4, got ${ambushWindowAudit.ambushFortifiedWindowsCount}`);
-  assert(ambushWindowAudit.ambushWindowSolidVerts > 0, `ambushWindowSolidVerts must be > 0, got ${ambushWindowAudit.ambushWindowSolidVerts}`);
-  assert(ambushWindowAudit.calloutVisibleCount >= 1 && ambushWindowAudit.tagSvgs >= 1, `Expected visible AMBUSH callout plaque with rifleman SVG in SquadCam, got ${JSON.stringify(ambushWindowAudit)}`);
+  // Stage 5.6 sync: yellow window frames & DOM text plaques replaced by 2nd-floor red X-ray fighters + fading red foundation curtain
+  assert(ambushWindowAudit.yellowAmbushFrameCount === 0 && ambushWindowAudit.calloutVisibleCount === 0, `Stage 5.6 ambush must have 0 yellow frames & 0 text callouts, got ${JSON.stringify(ambushWindowAudit)}`);
+  assert(ambushWindowAudit.ambushXrayBuildingsCount === 4 && ambushWindowAudit.ambushXraySoldiersCount >= 8 && ambushWindowAudit.ambushFoundationCurtainCount === 4, `Expected 4 ambush X-ray houses (>=8 soldiers) & 4 foundation curtains, got ${JSON.stringify(ambushWindowAudit)}`);
   assert(ambushWindowAudit.ambushCalloutOverlap === 0, `Ambush callout overlapped HUD: ${ambushWindowAudit.ambushCalloutOverlap}`);
-  const expectedAmbushMain = width === 1280 ? 'AMBUSH' : 'ЗАСАДА';
-  const expectedAmbushOther = width === 1280 ? 'ЗАСАДА' : 'AMBUSH';
-  assert(ambushWindowAudit.tagLabels.every((l) => l === expectedAmbushMain), `Expected '${expectedAmbushMain}' on ambush tag, got ${JSON.stringify(ambushWindowAudit.tagLabels)}`);
-  assert(ambushPlaqueOtherLang.labelText === expectedAmbushOther, `Expected '${expectedAmbushOther}' after lang toggle, got ${JSON.stringify(ambushPlaqueOtherLang)}`);
+  assert(ambushPlaqueOtherLang.visibleCount === 0, `Stage 5.6 ambush text callouts must stay hidden across RU/EN switch, got ${JSON.stringify(ambushPlaqueOtherLang)}`);
 
-  assert(overviewAndLifecycle.roofInit === 4 && overviewAndLifecycle.winInit === 4, `Expected 4 initial ambush roofs & fortified windows, got ${overviewAndLifecycle.roofInit}/${overviewAndLifecycle.winInit}`);
+  assert(overviewAndLifecycle.roofInit === 4 && overviewAndLifecycle.winInit === 4 && overviewAndLifecycle.curtainInit === 4, `Expected 4 initial ambush roofs, X-ray houses & curtains, got ${overviewAndLifecycle.roofInit}/${overviewAndLifecycle.winInit}/${overviewAndLifecycle.curtainInit}`);
   assert(overviewAndLifecycle.roofStyle === 'corners_perimeter', `Expected roofStyle==='corners_perimeter', got ${overviewAndLifecycle.roofStyle}`);
-  assert(lifecycle.roofAfterNeutralize === 3 && lifecycle.winAfterNeutralize === 3, `Expected 4->3 on ambush neutralize, got roof=${lifecycle.roofAfterNeutralize}, win=${lifecycle.winAfterNeutralize}`);
-  assert(lifecycle.roofAfterRestart === 4 && lifecycle.winAfterRestart === 4, `Expected 3->4 on restart, got roof=${lifecycle.roofAfterRestart}, win=${lifecycle.winAfterRestart}`);
+  assert(lifecycle.roofAfterNeutralize === 3 && lifecycle.winAfterNeutralize === 3 && lifecycle.curtainAfterNeutralize === 3, `Expected 4->3 on ambush neutralize, got roof=${lifecycle.roofAfterNeutralize}, xray=${lifecycle.winAfterNeutralize}, curtain=${lifecycle.curtainAfterNeutralize}`);
+  assert(lifecycle.roofAfterRestart === 4 && lifecycle.winAfterRestart === 4 && lifecycle.curtainAfterRestart === 4, `Expected 3->4 on restart, got roof=${lifecycle.roofAfterRestart}, xray=${lifecycle.winAfterRestart}, curtain=${lifecycle.curtainAfterRestart}`);
   assert(overviewAndLifecycle.floatingObjectsCount === 0, `floatingObjectsCount must be 0, got ${overviewAndLifecycle.floatingObjectsCount}`);
 
   assert(overviewAndLifecycle.natoBoxIconCount === 0, `natoBoxIconCount must be 0, got ${overviewAndLifecycle.natoBoxIconCount}`);

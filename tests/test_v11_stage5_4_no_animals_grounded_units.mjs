@@ -551,6 +551,8 @@ async function runStage54ViewportAudit(browser, url, width, height) {
 
     return {
       facadeGiantHexCount: overviewHex.facadeGiantHexCount ?? 0,
+      ambushXrayBuildingsCount: overviewHex.ambushXrayBuildingsCount ?? 0,
+      ambushFoundationCurtainCount: overviewHex.ambushFoundationCurtainCount ?? 0,
       ambushFortifiedWindowsCount: overviewHex.ambushFortifiedWindowsCount ?? 0,
       natoBoxIconCount: overviewMarkers.natoBoxIconCount ?? 99,
       silhouetteIconTypesCount: overviewMarkers.silhouetteIconTypesCount ?? 0,
@@ -600,7 +602,7 @@ async function runStage54ViewportAudit(browser, url, width, height) {
   assert(stage52_53Check.compassPresent === true, `Top compass must remain active`);
   assert(stage52_53Check.targetHatchActiveCount >= 1, `Var D target hatch must activate on tank in RPG range`);
   assert(stage52_53Check.rpgReady === true, `Ready RPG weapon card must stay active`);
-  assert(perfAndInvariants.facadeGiantHexCount === 0 && perfAndInvariants.ambushFortifiedWindowsCount === 4, `Var 3 fortified ambush windows must remain intact (got ${perfAndInvariants.ambushFortifiedWindowsCount})`);
+  assert(perfAndInvariants.facadeGiantHexCount === 0 && perfAndInvariants.ambushXrayBuildingsCount === 4 && perfAndInvariants.ambushFoundationCurtainCount === 4, `Stage 5.6 ambush X-ray + foundation curtains must remain intact (got xray=${perfAndInvariants.ambushXrayBuildingsCount}, curtain=${perfAndInvariants.ambushFoundationCurtainCount})`);
   assert(perfAndInvariants.natoBoxIconCount === 0 && perfAndInvariants.silhouetteIconTypesCount >= 4, `Unit silhouettes must remain intact (got nato=${perfAndInvariants.natoBoxIconCount}, sil=${perfAndInvariants.silhouetteIconTypesCount})`);
 
   assert(perfAndInvariants.hudOverlapCount === 0 && perfAndInvariants.outOfBounds === 0, `HUD overlap/oob=${perfAndInvariants.hudOverlapCount}/${perfAndInvariants.outOfBounds}`);

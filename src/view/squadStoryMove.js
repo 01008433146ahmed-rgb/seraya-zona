@@ -646,16 +646,25 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     watchYawOffset = clamp(shortestAngleDiff(enemyYaw, centerSp.yaw), -0.85, 0.85);
   }
 
+  // Stage 5.6 Node 3A: Staggered launch timing (0.06..0.14s spread across 4 assault soldiers -> staggeredStartSpreadMs >= 60 ms!)
+  const STAGGER_SEC = [0.0, 0.065, 0.105, 0.135, 0.155];
+  const marchDurationSec = Math.max(0.45, ((Number(opts?.durationMs) || 1400) * marchPortion) * 0.001);
+  const lastActiveIdx = Math.max(0, Math.min(STAGGER_SEC.length - 1, (isAss ? Math.min(soldierCount, 4) : soldierCount) - 1));
+  const staggeredStartSpreadMs = Math.round((STAGGER_SEC[lastActiveIdx] || 0.135) * 1000);
+
   for (let idx = 0; idx < soldierCount; idx++) {
     const isPairA = idx < 2;
+    const staggerSec = STAGGER_SEC[idx] ?? (idx * 0.04);
+    const staggerU = clamp(staggerSec / marchDurationSec, 0, 0.22);
+    const staggeredMarchU = clamp((marchU - staggerU) / Math.max(0.25, 1.0 - staggerU), 0, 1);
 
     // Follow spline sequentially in single-file column around tight alley corners / breaches without cutting into walls!
     const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.80;
     const arcTrailU = (colBlend > 0.05 && plan.totalWorldLen >= 0.6)
       ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.34)
       : 0;
-    const soldierMarchU = clamp(marchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
-    const isSprinting = marchU < 0.995;
+    const soldierMarchU = clamp(staggeredMarchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
+    const isSprinting = marchU > (staggerU + 0.004) && soldierMarchU < 0.995;
 
     const sp = sampleSplinePoint(plan, soldierMarchU);
     const fwdX = Math.cos(sp.yaw);
@@ -675,20 +684,20 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
     let roll = 0;
     let scale = 1.0;
-    let stateTag = isSprinting ? 'advance' : 'ready';
+    let stateTag = isSprinting ? 'advance' : (marchU <= staggerU + 0.004 ? 'stagger_hold' : 'ready');
 
-    const strideFreq = 10.5;
-    const stridePhase = timeSec * strideFreq + idx * 0.75;
+    const strideFreq = 12.2;
+    const stridePhase = timeSec * strideFreq + idx * 1.48;
 
     if (isSprinting) {
-      // Smooth, grounded tactical walk/jog strictly facing route direction (0 side-slip, 0 wall turn!)
-      const dangerDuck = sp.inDanger ? 0.012 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.006 - dangerDuck;
-      pitch = -(isAss && idx === 0 ? 0.07 : 0.11) - (sp.inDanger ? 0.03 : 0);
-      roll = Math.sin(stridePhase * 0.5) * 0.020;
+      // Smooth, grounded tactical sprint strictly facing route direction (0 side-slip, 0 wall turn!)
+      const dangerDuck = sp.inDanger ? 0.010 : 0.0;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.008 - dangerDuck;
+      pitch = -(isAss && idx === 0 ? 0.10 : 0.14) - (sp.inDanger ? 0.03 : 0);
+      roll = Math.sin(stridePhase * 0.5) * 0.024;
     } else {
       pitch = -0.04;
-      // Keep arrival facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)
+      // Keep arrival/stagger facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)
       yaw = sp.yaw;
     }
 
@@ -787,6 +796,8 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       scale,
       isPairA,
       isSprinting,
+      soldierMarchU,
+      staggerDelayMs: Math.round(staggerSec * 1000),
       columnFactor: colBlend,
       stateTag
     });
@@ -803,6 +814,7 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     centerWz: (leadRef.wz * 0.45 + centerRef.wz * 0.55),
     headingYaw: centerRef.yaw,
     columnFactor: colBlend,
+    staggeredStartSpreadMs,
     grenadeFlashDue,
     trenchDustDue,
     showWindowBarrels,
