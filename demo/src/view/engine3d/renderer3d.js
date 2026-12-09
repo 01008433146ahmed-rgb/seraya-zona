@@ -388,10 +388,11 @@ export class Renderer3D {
       lastHadActionAnim: false,
       count: 0
     };
-    // Living street background inhabitants (stray dogs/cats + peripheral doorway civilians): strictly visual, 0 raycast, 0 GC!
+    // Living street background inhabitants (peripheral doorway civilians ONLY — 0 ambient animals): strictly visual, 0 raycast, 0 GC!
     this._streetLife = [];
     this._streetLifeSig = '';
     this._streetLifeDisturbCount = 0;
+    this._lastAmbientAnimalDrawCalls = 0;
     this._streetLifeMat = new Float32Array(16);
     this._streetLifeMvp = new Float32Array(16);
     // «Эхо переулка» pre-allocated 4-slot corner acoustic bearing pool (0 GC in render(), zero enemy X-ray!)
@@ -1465,38 +1466,7 @@ export class Renderer3D {
     rBrick.addBeveledBox(0, 0, 0, 0.22, 0.09, 0.12, [0.68, 0.30, 0.22], 0.012, { spec: 0.18, heat: 0.55 });
     this.cache.upload('prim:roof_brick', rBrick.build());
 
-    // Living street organic low-poly primitives (reuse PBR shader: 0 new shaders, 0 new samplers!)
-    const dogMb = new MeshBuilder3D();
-    const dogCol = [0.68, 0.58, 0.44];
-    const dogDark = [0.42, 0.34, 0.26];
-    dogMb.addSmoothEllipsoid(0.0, 0.21, 0.0, 0.20, 0.095, 0.082, dogCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.55 });
-    dogMb.addSmoothEllipsoid(0.18, 0.29, 0.0, 0.088, 0.075, 0.068, dogCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.58 });
-    dogMb.addSmoothEllipsoid(0.26, 0.27, 0.0, 0.065, 0.038, 0.036, dogDark, { rings: 3, segs: 6, spec: 0.08 });
-    dogMb.addBox(0.16, 0.36, -0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
-    dogMb.addBox(0.16, 0.36, 0.045, 0.032, 0.055, 0.022, dogDark, { rotZ: 0.22 });
-    dogMb.addBox(-0.22, 0.27, 0.0, 0.13, 0.028, 0.026, dogDark, { rotZ: -0.58 });
-    for (const lx of [0.11, -0.12]) {
-      for (const lz of [-0.048, 0.048]) {
-        dogMb.addCylinder(lx, 0.09, lz, 0.022, 0.018, 0.18, 'y', 5, dogDark);
-      }
-    }
-    this.cache.upload('prim:street_dog', dogMb.build());
-
-    const catMb = new MeshBuilder3D();
-    const catCol = [0.74, 0.68, 0.62];
-    const catEar = [0.56, 0.48, 0.44];
-    catMb.addSmoothEllipsoid(0.0, 0.135, 0.0, 0.135, 0.062, 0.054, catCol, { rings: 5, segs: 8, spec: 0.06, heat: 0.52 });
-    catMb.addSmoothEllipsoid(0.13, 0.19, 0.0, 0.056, 0.052, 0.048, catCol, { rings: 4, segs: 7, spec: 0.06, heat: 0.55 });
-    catMb.addBox(0.12, 0.245, -0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
-    catMb.addBox(0.12, 0.245, 0.030, 0.020, 0.036, 0.016, catEar, { rotZ: 0.14 });
-    catMb.addBox(-0.14, 0.22, 0.0, 0.022, 0.14, 0.020, catCol, { rotZ: 0.42 });
-    for (const lx of [0.075, -0.075]) {
-      for (const lz of [-0.032, 0.032]) {
-        catMb.addCylinder(lx, 0.058, lz, 0.014, 0.012, 0.115, 'y', 5, catEar);
-      }
-    }
-    this.cache.upload('prim:street_cat', catMb.build());
-
+    // Stage 5.4: Ground animals (dogs/cats/rodents/etc.) completely removed — only peripheral doorway civilian primitive remains.
     const civMb = new MeshBuilder3D();
     const coatCol = [0.46, 0.49, 0.54];
     const pantsCol = [0.22, 0.24, 0.27];
@@ -5866,7 +5836,9 @@ export class Renderer3D {
       enemyShotBeaconCount: this._activeEnemyShotBeaconCount || 0,
       enemyShotBeaconTotal: this._enemyShotBeaconTotal || 0,
       vehicleObstacleCount: Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles.length : 0,
-      yellowTileEdgeBarCount: this._lastOverlayCounts?.yellowTileEdgeBarCount ?? 0
+      yellowTileEdgeBarCount: this._lastOverlayCounts?.yellowTileEdgeBarCount ?? 0,
+      ambientAnimalsCount: 0,
+      ambientAnimalDrawCalls: this._lastAmbientAnimalDrawCalls || 0
     };
   }
 
@@ -8730,7 +8702,7 @@ export class Renderer3D {
     };
   }
 
-  // ── Living Street (Stray Dogs/Cats & Doorway Civilians) — strictly visual, 0 raycast, 0 GC ──
+  // ── Living Street (Peripheral Doorway Civilians ONLY — Stage 5.4: 0 ambient animals, 0 raycast, 0 GC) ──
 
   _ensureStreetLife(state) {
     if (!state || !state.grid || !state.width || !state.height) return;
@@ -8743,7 +8715,6 @@ export class Renderer3D {
     const H = state.height;
     const grid = state.grid;
     const units = state.units || [];
-    const isBuildingType = (t) => t === 'building' || t === 'urban_block';
     const isWalkableAlley = (gx, gy) => {
       if (gx < 1 || gx >= W - 1 || gy < 1 || gy >= H - 1) return false;
       const t = grid[gy]?.[gx]?.type;
@@ -8759,102 +8730,7 @@ export class Renderer3D {
     };
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-    // 1. Collect wall-hugging empty alley tiles for 4-5 stray dogs & cats (prefer >=2 tiles away from initial combat units!)
-    const animalCands = [];
-    for (let pass = 0; pass < 2 && animalCands.length < 5; pass++) {
-      const minUnitCheb = pass === 0 ? 2 : 1;
-      for (let gy = 1; gy < H - 1; gy++) {
-        for (let gx = 1; gx < W - 1; gx++) {
-          if (!isWalkableAlley(gx, gy) || isNearUnitStart(gx, gy, minUnitCheb)) continue;
-          if (pass === 1 && animalCands.some((c) => c.gx === gx && c.gy === gy)) continue;
-          let wallDir = null;
-          let nextAlley = null;
-          for (let d = 0; d < 4; d++) {
-            const nx = gx + dirs[d][0];
-            const ny = gy + dirs[d][1];
-            const nt = grid[ny]?.[nx]?.type;
-            if (!wallDir && (isBuildingType(nt) || nt === 'ruins')) {
-              wallDir = dirs[d];
-            }
-            if (!nextAlley && isWalkableAlley(nx, ny) && !isNearUnitStart(nx, ny, minUnitCheb)) {
-              nextAlley = [nx, ny];
-            }
-          }
-          if (wallDir && nextAlley) {
-            animalCands.push({ gx, gy, wallDir, nextAlley });
-          }
-        }
-      }
-    }
-    // Fallback open tiles for non-urban rural maps
-    if (animalCands.length < 3) {
-      for (let gy = 2; gy < H - 2; gy += 2) {
-        for (let gx = 2; gx < W - 2; gx += 3) {
-          if (isWalkableAlley(gx, gy) && isWalkableAlley(gx + 1, gy) && !isNearUnitStart(gx, gy, 1)) {
-            animalCands.push({ gx, gy, wallDir: [0, -1], nextAlley: [gx + 1, gy] });
-          }
-        }
-      }
-    }
-
-    const wantAnimals = this._buildings.length >= 4 ? 5 : 3;
-    const animalStep = Math.max(1, Math.floor(animalCands.length / Math.max(1, wantAnimals)));
-    const animalTints = [
-      [0.86, 0.72, 0.56],
-      [0.44, 0.42, 0.40],
-      [0.92, 0.64, 0.38],
-      [0.72, 0.70, 0.68],
-      [0.64, 0.52, 0.40]
-    ];
-    for (let ai = 0; ai < wantAnimals && animalCands.length > 0; ai++) {
-      const pick = animalCands[(ai * animalStep + ai) % animalCands.length];
-      const isDog = ai % 2 === 0;
-      const [ax0, ay0, az0] = tileToWorld3D(pick.gx, pick.gy, getElevation(state, pick.gx, pick.gy));
-      const [bx0, , bz0] = tileToWorld3D(pick.nextAlley[0], pick.nextAlley[1], getElevation(state, pick.nextAlley[0], pick.nextAlley[1]));
-      // Hug the wall edge subtly so animals stay natural and clear of street center
-      const hugX = pick.wallDir[0] * 0.44;
-      const hugZ = pick.wallDir[1] * 0.44;
-      const ax = ax0 + hugX;
-      const az = az0 + hugZ;
-      const bx = bx0 + hugX * 0.65;
-      const bz = bz0 + hugZ * 0.65;
-      // Corner / archway refuge tucked behind the nearest wall tile
-      const hideX = ax0 + pick.wallDir[0] * 1.18 - pick.wallDir[1] * 0.62;
-      const hideZ = az0 + pick.wallDir[1] * 1.18 + pick.wallDir[0] * 0.62;
-      const tCol = animalTints[ai % animalTints.length];
-      this._streetLife.push({
-        id: `animal_${ai}`,
-        category: 'animal',
-        species: isDog ? 'dog' : 'cat',
-        meshKey: isDog ? 'prim:street_dog' : 'prim:street_cat',
-        gx: pick.gx,
-        gy: pick.gy,
-        x: ax,
-        y: ay0,
-        z: az,
-        ax,
-        az,
-        bx,
-        bz,
-        hideX,
-        hideZ,
-        targetX: bx,
-        targetZ: bz,
-        yaw: Math.atan2(-(bz - az), bx - ax),
-        state: 'roam', // 'roam' | 'pause' | 'flee' | 'hidden'
-        timerSec: 1.2 + (ai % 3) * 0.9,
-        speed: isDog ? 0.82 : 0.66,
-        fleeSpeed: isDog ? 3.15 : 2.75,
-        scale: isDog ? 0.92 : 0.88,
-        visScale: 1.0,
-        phase: ai * 1.73,
-        tr: tCol[0],
-        tg: tCol[1],
-        tb: tCol[2]
-      });
-    }
-
-    // 2. Collect peripheral doorway alcoves for 2-4 civilians (2-pass: prefer >=2 tiles from units, fallback >=1)
+    // Collect peripheral doorway alcoves for 2-3 civilians (2-pass: prefer >=2 tiles from units, fallback >=1; ZERO animals!)
     const civCands = [];
     for (let pass = 0; pass < 2 && civCands.length < 3; pass++) {
       const minBldgCheb = pass === 0 ? 2 : 1;
@@ -8937,38 +8813,29 @@ export class Renderer3D {
   notifyStreetDisturbance(wx, wz, radius = 9.5, kind = 'fire') {
     if (!Number.isFinite(wx) || !Number.isFinite(wz) || this._streetLife.length === 0) return 0;
     this._streetLifeDisturbCount++;
-    const rAnimal = Math.max(4.5, Number(radius) || 9.5);
-    const rCiv = rAnimal * 1.18;
-    const rAnimalSq = rAnimal * rAnimal;
+    const rBase = Math.max(4.5, Number(radius) || 9.5);
+    const rCiv = rBase * 1.18;
     const rCivSq = rCiv * rCiv;
     let reacted = 0;
     for (let i = 0; i < this._streetLife.length; i++) {
       const it = this._streetLife[i];
+      if (it.category !== 'civilian') continue;
       const dx = it.x - wx;
       const dz = it.z - wz;
       const dSq = dx * dx + dz * dz;
-      if (it.category === 'animal') {
-        if (dSq <= rAnimalSq && it.state !== 'flee' && it.state !== 'hidden') {
-          it.state = 'flee';
-          it.timerSec = 0;
-          reacted++;
-        } else if (dSq <= rAnimalSq && it.state === 'hidden') {
-          it.timerSec = Math.max(it.timerSec, 11.0);
-        }
-      } else if (it.category === 'civilian') {
-        if (dSq <= rCivSq && it.state !== 'flee_indoors' && it.state !== 'hidden') {
-          it.state = 'flee_indoors';
-          it.timerSec = 0;
-          reacted++;
-        } else if (dSq <= rCivSq && it.state === 'hidden') {
-          it.timerSec = Math.max(it.timerSec, 18.0);
-        }
+      if (dSq <= rCivSq && it.state !== 'flee_indoors' && it.state !== 'hidden') {
+        it.state = 'flee_indoors';
+        it.timerSec = 0;
+        reacted++;
+      } else if (dSq <= rCivSq && it.state === 'hidden') {
+        it.timerSec = Math.max(it.timerSec, 18.0);
       }
     }
     return reacted;
   }
 
   _updateAndRenderStreetLife(state, dtMs, timeSec, P, mvp) {
+    this._lastAmbientAnimalDrawCalls = 0;
     if (!state || !this.available) return;
     this._ensureStreetLife(state);
     if (this._streetLife.length === 0) return;
@@ -8976,9 +8843,8 @@ export class Renderer3D {
     const gl = this.gl;
     const dtSec = Math.min(0.08, Math.max(0, dtMs * 0.001));
     const units = state.units || [];
-    const dogBuf = this.cache._map.get('prim:street_dog');
-    const catBuf = this.cache._map.get('prim:street_cat');
     const civBuf = this.cache._map.get('prim:street_civilian');
+    if (!civBuf) return;
 
     gl.uniform4f(P.u.uScar0, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar1, 0, 0, 0, 0);
@@ -8989,9 +8855,9 @@ export class Renderer3D {
 
     for (let i = 0; i < this._streetLife.length; i++) {
       const it = this._streetLife[i];
-      const isCiv = it.category === 'civilian';
-      const threatRadiusSq = isCiv ? 11.6 : 11.0; // ~3.4m (~1.7 tiles) proximity flee for civilians & animals
-      const calmRadiusSq = isCiv ? 28.0 : 24.0;
+      if (it.category !== 'civilian') continue;
+      const threatRadiusSq = 11.6; // ~3.4m (~1.7 tiles) proximity flee for doorway civilians
+      const calmRadiusSq = 28.0;
 
       // Check proximity to any alive combat unit (strictly zero-GC plain loop!)
       let threatNear = false;
@@ -9013,7 +8879,7 @@ export class Renderer3D {
       }
 
       if (threatNear && it.state !== 'hidden') {
-        it.state = isCiv ? 'flee_indoors' : 'flee';
+        it.state = 'flee_indoors';
       }
 
       if (it.state === 'hidden') {
@@ -9025,8 +8891,8 @@ export class Renderer3D {
             it.z = it.hideZ;
             it.targetX = it.ax;
             it.targetZ = it.az;
-            it.state = isCiv ? 'short_step' : 'roam';
-            it.timerSec = isCiv ? 4.0 : 2.5;
+            it.state = 'short_step';
+            it.timerSec = 4.0;
           }
         }
         continue;
@@ -9034,7 +8900,7 @@ export class Renderer3D {
 
       let bobY = 0;
       let pitch = 0;
-      if (it.state === 'flee' || it.state === 'flee_indoors') {
+      if (it.state === 'flee_indoors') {
         const dx = it.hideX - it.x;
         const dz = it.hideZ - it.z;
         const dist = Math.hypot(dx, dz);
@@ -9043,50 +8909,48 @@ export class Renderer3D {
           it.z = it.hideZ;
           it.state = 'hidden';
           it.visScale = 0.0;
-          it.timerSec = isCiv ? 18.0 : 12.0;
+          it.timerSec = 18.0;
           continue;
         }
         const step = Math.min(dist, it.fleeSpeed * dtSec);
         it.x += (dx / dist) * step;
         it.z += (dz / dist) * step;
         it.yaw = Math.atan2(-dz, dx);
-        it.phase += dtSec * (isCiv ? 12.0 : 18.0);
-        bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.04 : 0.065);
-        pitch = isCiv ? 0.14 : 0.10;
+        it.phase += dtSec * 12.0;
+        bobY = Math.abs(Math.sin(it.phase)) * 0.04;
+        pitch = 0.14;
         it.visScale = dist < 0.52 ? clamp(dist / 0.52, 0.12, 1.0) : 1.0;
-      } else if (it.state === 'pause' || it.state === 'idle_shade') {
+      } else if (it.state === 'idle_shade') {
         it.timerSec -= dtSec;
         it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
         it.phase += dtSec * 1.8;
         if (it.timerSec <= 0) {
-          it.state = isCiv ? 'short_step' : 'roam';
+          it.state = 'short_step';
           const goB = Math.hypot(it.x - it.ax, it.z - it.az) < Math.hypot(it.x - it.bx, it.z - it.bz);
           it.targetX = goB ? it.bx : it.ax;
           it.targetZ = goB ? it.bz : it.az;
-          it.timerSec = isCiv ? 3.5 : 2.4;
+          it.timerSec = 3.5;
         }
       } else {
-        // 'roam' or 'short_step'
+        // 'short_step'
         it.visScale = Math.min(1.0, it.visScale + dtSec * 2.5);
         const dx = it.targetX - it.x;
         const dz = it.targetZ - it.z;
         const dist = Math.hypot(dx, dz);
         if (dist <= 0.10) {
-          it.state = isCiv ? 'idle_shade' : 'pause';
-          it.timerSec = isCiv ? (3.2 + (i % 3) * 1.5) : (1.5 + (i % 3) * 0.9);
+          it.state = 'idle_shade';
+          it.timerSec = 3.2 + (i % 3) * 1.5;
         } else {
           const step = Math.min(dist, it.speed * dtSec);
           it.x += (dx / dist) * step;
           it.z += (dz / dist) * step;
           it.yaw = Math.atan2(-dz, dx);
-          it.phase += dtSec * (isCiv ? 6.2 : 9.5);
-          bobY = Math.abs(Math.sin(it.phase)) * (isCiv ? 0.018 : 0.028);
+          it.phase += dtSec * 6.2;
+          bobY = Math.abs(Math.sin(it.phase)) * 0.018;
         }
       }
 
       if (it.visScale <= 0.04) continue;
-      const meshBuf = it.species === 'dog' ? dogBuf : it.species === 'cat' ? catBuf : civBuf;
-      if (!meshBuf) continue;
 
       const eyeSl = this.camera?.eyePos;
       if (eyeSl) {
@@ -9097,47 +8961,41 @@ export class Renderer3D {
       const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y;
       if (this.camera?.frustum && !frustumIntersectsSphere(this.camera.frustum, it.x, gy + 0.45, it.z, 1.15)) continue;
       const sc = it.scale * it.visScale;
-      const crouchY = isCiv && it.state === 'idle_shade' ? sc * 0.86 : sc;
+      const crouchY = it.state === 'idle_shade' ? sc * 0.86 : sc;
       mat4TRS(it.x, gy + bobY, it.z, 0, it.yaw, pitch, sc, crouchY, sc, this._streetLifeMat);
       mat4Mul(this.camera.vpMat, this._streetLifeMat, this._streetLifeMvp);
-      this._bindPbrAttribs(P, meshBuf);
+      this._bindPbrAttribs(P, civBuf);
       gl.uniformMatrix4fv(P.u.uModel, false, this._streetLifeMat);
       gl.uniformMatrix4fv(P.u.uMvp, false, this._streetLifeMvp);
       gl.uniform3f(P.u.uTint, it.tr, it.tg, it.tb);
-      gl.drawArrays(gl.TRIANGLES, 0, meshBuf.count);
+      gl.drawArrays(gl.TRIANGLES, 0, civBuf.count);
     }
     gl.uniform3f(P.u.uTint, 1, 1, 1);
   }
 
   getStreetLifeStats() {
-    let animalCount = 0;
     let civilianCount = 0;
-    let activeAnimals = 0;
     let activeCivilians = 0;
-    let fleeingOrHiddenAnimals = 0;
     let fleeingOrHiddenCivilians = 0;
     const items = [];
     for (let i = 0; i < this._streetLife.length; i++) {
       const it = this._streetLife[i];
-      if (it.category === 'animal') {
-        animalCount++;
-        if (it.state === 'flee' || it.state === 'hidden') fleeingOrHiddenAnimals++;
-        else activeAnimals++;
-      } else {
-        civilianCount++;
-        if (it.state === 'flee_indoors' || it.state === 'hidden') fleeingOrHiddenCivilians++;
-        else activeCivilians++;
-      }
+      if (it.category !== 'civilian') continue;
+      civilianCount++;
+      if (it.state === 'flee_indoors' || it.state === 'hidden') fleeingOrHiddenCivilians++;
+      else activeCivilians++;
       items.push({ id: it.id, category: it.category, species: it.species, state: it.state, x: Number(it.x.toFixed(2)), z: Number(it.z.toFixed(2)) });
     }
     return {
       initialized: this._streetLife.length > 0,
-      totalCount: this._streetLife.length,
-      animalCount,
+      totalCount: civilianCount,
+      animalCount: 0,
+      ambientAnimalsCount: 0,
+      ambientAnimalDrawCalls: this._lastAmbientAnimalDrawCalls || 0,
       civilianCount,
-      activeAnimals,
+      activeAnimals: 0,
       activeCivilians,
-      fleeingOrHiddenAnimals,
+      fleeingOrHiddenAnimals: 0,
       fleeingOrHiddenCivilians,
       disturbanceCount: this._streetLifeDisturbCount,
       items

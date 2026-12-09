@@ -33,14 +33,21 @@ function addGroundShadowAo(mb, rx, rz) {
 
 function buildTankRig(pal) {
   const hull = new MeshBuilder3D();
-  // Muted dark-olive / dirty weathered steel armor (ZERO neon, ZERO glossy plastic!)
-  const armorBase = [0.175, 0.195, 0.145];
-  const armorTop = [0.215, 0.235, 0.178];
-  const armorDark = [0.125, 0.138, 0.112];
-  const eraOlive = [0.245, 0.255, 0.185];
-  const trackMud = [0.110, 0.105, 0.095];
-  const wheelDark = [0.075, 0.078, 0.074];
-  const skirtRubber = [0.095, 0.100, 0.096];
+  // Stage 5.4: Grounded winter-asphalt vertex-color shading (0 new shaders, 0 new textures, 0 yellow tint):
+  //   - Upper turret & hull keep crisp weathered military olive steel
+  //   - Lower glacis, rear lower hull, underbelly, tracks & roadwheels heavily darkened for dense contact on winter asphalt
+  //   - Lower edge of side skirts carries a muted dark winter-slush mud gradient
+  const armorBase = [0.178, 0.198, 0.148];
+  const armorTop = [0.228, 0.246, 0.186];
+  const armorDark = [0.122, 0.134, 0.108];
+  const lowerHullDark = [0.068, 0.072, 0.062];
+  const underbellyDark = [0.044, 0.046, 0.044];
+  const eraOlive = [0.242, 0.252, 0.184];
+  const trackMudTop = [0.072, 0.068, 0.062];
+  const trackMudBot = [0.036, 0.034, 0.032];
+  const wheelDark = [0.038, 0.040, 0.038];
+  const skirtRubber = [0.102, 0.106, 0.100];
+  const skirtSlush = [0.056, 0.050, 0.044]; // Muted dark winter road-slush gradient at lower skirt hem
   const cageSteel = [0.135, 0.142, 0.132];
   const barrelSteel = [0.165, 0.178, 0.158];
   const evacDark = [0.125, 0.132, 0.124];
@@ -51,24 +58,28 @@ function buildTankRig(pal) {
     mb.addQuad([x0, y, z1], [x1, y, z1], [x1, y, z0], [x0, y, z0], shadeCol(col, 0.78), 0.14, 0.16);
   };
 
-  // 1. Sloped armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating!)
+  // 1. Heavily darkened armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating!)
   for (const side of [-1, 1]) {
     const z = side * 0.47;
-    // Trapezoidal track housing (bottom flush at y = 0.000, angled front/rear sprocket slopes)
-    hull.addBox(0.0, 0.125, z, 1.66, 0.250, 0.23, trackMud, {
+    // Trapezoidal track housing with vertical vertex-color darkening down into winter road grime
+    hull.addBox(0.0, 0.125, z, 1.66, 0.250, 0.23, trackMudTop, {
       taperBotX: 0.82,
-      topCol: shadeCol(trackMud, 1.12),
-      spec: 0.10,
+      topCol: shadeCol(trackMudTop, 1.08),
+      sideCol: trackMudTop,
+      sideBotCol: trackMudBot,
+      botCol: underbellyDark,
+      spec: 0.07,
       heat: 0.42
     });
-    // Track top fender / mudguard
+    // Track top fender / mudguard (darkened lower lip transitioning to hull armor top)
     hull.addBox(0.02, 0.268, z, 1.72, 0.036, 0.27, armorBase, {
       noBottom: true,
       topCol: armorTop,
+      sideBotCol: lowerHullDark,
       spec: 0.14,
       heat: 0.20
     });
-    // 4 sculpted recessed roadwheel / suspension relief patches along outer lower track face (2 tris each)
+    // 4 deep-shaded recessed roadwheel / suspension relief patches along outer lower track face (2 tris each)
     const wzOut = z + side * 0.118;
     for (let wi = 0; wi < 4; wi++) {
       const wx = -0.52 + wi * 0.345;
@@ -76,34 +87,48 @@ function buildTankRig(pal) {
       const y0 = 0.028;
       const y1 = 0.148;
       if (side > 0) {
-        hull.addQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], wheelDark, 0.12, 0.46);
+        hull.addGradQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], underbellyDark, wheelDark, 0.08, 0.46);
       } else {
-        hull.addQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], wheelDark, 0.12, 0.46);
+        hull.addGradQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], underbellyDark, wheelDark, 0.08, 0.46);
       }
     }
   }
 
-  // 2. Main low-slung MBT hull + sloped upper & lower front glacis + hot rear engine deck
+  // 2. Main low-slung MBT hull with darkened lower rim, deep-shaded front/rear lower hull & dark underbelly pan
   hull.addBox(-0.04, 0.225, 0, 1.56, 0.21, 0.84, armorBase, {
-    noBottom: true,
     taperTopZ: 0.94,
     topCol: armorTop,
+    sideCol: armorBase,
+    sideBotCol: lowerHullDark,
+    botCol: underbellyDark,
     spec: 0.16,
     heat: 0.34
   });
   // Sloped upper front glacis (+X)
   hull.addBox(0.76, 0.215, 0, 0.38, 0.115, 0.80, armorTop, {
     noBottom: true,
+    sideBotCol: armorDark,
     rotZ: -0.48,
     spec: 0.16,
     heat: 0.24
   });
-  // Sloped lower front glacis chin
-  hull.addBox(0.84, 0.105, 0, 0.24, 0.095, 0.78, armorDark, {
-    noBottom: true,
+  // Heavily darkened lower front glacis chin & belly transition
+  hull.addBox(0.84, 0.105, 0, 0.24, 0.095, 0.78, lowerHullDark, {
+    sideCol: lowerHullDark,
+    sideBotCol: underbellyDark,
+    botCol: underbellyDark,
     rotZ: 0.44,
-    spec: 0.12,
+    spec: 0.08,
     heat: 0.22
+  });
+  // Darkened lower rear stern plate (exhaust grime & road spray)
+  hull.addBox(-0.84, 0.120, 0, 0.08, 0.145, 0.80, lowerHullDark, {
+    noBottom: true,
+    noTop: true,
+    sideCol: lowerHullDark,
+    sideBotCol: underbellyDark,
+    spec: 0.08,
+    heat: 0.45
   });
   // Rear engine deck radiator grille (blazing hot in FLIR!)
   hull.addBox(-0.56, 0.340, 0, 0.46, 0.028, 0.64, armorDark, {
@@ -124,20 +149,26 @@ function buildTankRig(pal) {
     });
   }
 
-  // 4. Sector 1: Armored anti-HEAT side skirts + forward side ERA blocks along tracks
+  // 4. Sector 1: Armored anti-HEAT side skirts with muted dark winter-slush gradient along lower hem + forward side ERA!
   const skirts = new MeshBuilder3D();
   for (const side of [-1, 1]) {
     const sz = side * 0.605;
+    // Upper skirt body fading smoothly into dark muddy winter road-slush at bottom edge
     skirts.addBox(0.02, 0.195, sz, 1.60, 0.155, 0.036, skirtRubber, {
       noBottom: true,
-      spec: 0.08,
+      topCol: shadeCol(skirtRubber, 1.12),
+      sideCol: skirtRubber,
+      sideBotCol: skirtSlush,
+      spec: 0.07,
       heat: 0.18
     });
-    // Forward relief side ERA armor panel mounted over front 60% of skirt
+    // Forward relief side ERA armor panel mounted over front 60% of skirt (subtle lower road-grime shade)
     skirts.addBox(0.24, 0.210, side * 0.632, 0.92, 0.108, 0.038, eraOlive, {
       noBottom: true,
       topCol: shadeCol(eraOlive, 1.10),
-      spec: 0.15,
+      sideCol: eraOlive,
+      sideBotCol: shadeCol(skirtSlush, 1.45),
+      spec: 0.14,
       heat: 0.18
     });
   }
@@ -235,7 +266,8 @@ function buildTankRig(pal) {
       tankHasEra: true,
       tankHasCopeCage: true,
       tankHasSkirts: true,
-      tankHasBoreEvacuator: true
+      tankHasBoreEvacuator: true,
+      tankGroundedShading: true
     }
   );
 }
