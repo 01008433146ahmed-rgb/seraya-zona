@@ -5838,13 +5838,13 @@ export class Renderer {
         ctx.save();
         const rX = 25 + selPulse * 4.5;
         const rY = 12.5 + selPulse * 2.2;
-        ctx.strokeStyle = `rgba(250, 204, 21, ${(0.72 + 0.20 * selPulse).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(56, 206, 184, ${(0.72 + 0.20 * selPulse).toFixed(2)})`;
         ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
         ctx.stroke();
 
-        ctx.strokeStyle = `rgba(255, 248, 220, ${(0.48 + 0.22 * selPulse).toFixed(2)})`;
+        ctx.strokeStyle = `rgba(176, 240, 230, ${(0.46 + 0.20 * selPulse).toFixed(2)})`;
         ctx.lineWidth = 1.2;
         ctx.beginPath();
         ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
@@ -5865,7 +5865,7 @@ export class Renderer {
             ctx.beginPath();
             ctx.ellipse(covSp.x, covSp.y, 22 + cPulse * 5, 11 + cPulse * 2.5, 0, 0, Math.PI * 2);
             ctx.stroke();
-            ctx.strokeStyle = `rgba(250, 204, 21, ${(0.65 + 0.25 * cPulse).toFixed(2)})`;
+            ctx.strokeStyle = `rgba(56, 206, 184, ${(0.65 + 0.25 * cPulse).toFixed(2)})`;
             ctx.lineWidth = 1.4;
             ctx.beginPath();
             ctx.ellipse(covSp.x, covSp.y, 15 + cPulse * 3, 7.5 + cPulse * 1.5, 0, 0, Math.PI * 2);
@@ -5986,6 +5986,18 @@ export class Renderer {
       // Stage 5.6 Node 2B: Enemy MBTs in SquadCam use the dedicated pentagonal SVG shield badge (#hud6a-tank-badges)
       // strictly above the turret, so suppress the legacy duplicate 2D canvas square tank icon in SquadCam!
       if (isSquadCamNow && u.team !== 'player' && u.typeId === 'tnk') {
+        continue;
+      }
+      // Stage 5.7 Node 2: Enemy OP (`for`) & Fiber (`fpv_fiber`) use dedicated pentagonal inline-SVG shield badges
+      // (#hud6a-fort-badges) with zero duplicate 2D canvas boxes/text plaques! Keep icon coverage stats accurate.
+      if (u.team !== 'player' && (u.typeId === 'for' || u.typeId === 'fpv_fiber')) {
+        if (!uiState.cinemaDemoActive) {
+          const ik = u.typeId === 'fpv_fiber' ? 'fpv' : 'support';
+          markerStats.unitTypeIconsCount++;
+          if (!markerStats.iconTypesCovered.includes(ik)) {
+            markerStats.iconTypesCovered.push(ik);
+          }
+        }
         continue;
       }
       const satRevealAlpha = u.team !== 'player'

@@ -4610,6 +4610,202 @@ export class UIManager {
     };
   }
 
+  /**
+   * Stage 5.7 Node 2: Compact dark-graphite pentagonal shield badges strictly above live enemy OP (`for`)
+   * and Fiber FPV (`fpv_fiber`) fortifications. Inline SVG (cdnHits = 0, zero text, zero yellow frames):
+   * thin red border + crisp white tripod MG / quadcopter icon + red chevron at bottom.
+   * Quantized 2px dirty guard -> idleHudDomWrites = 0!
+   */
+  syncHud6aFortBadges(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-fort-badges');
+    if (!this._fortBadgesTelemetry) {
+      this._fortBadgesTelemetry = {
+        visibleCount: 0,
+        opVisibleCount: 0,
+        fiberVisibleCount: 0,
+        domWriteCount: 0,
+        badges: []
+      };
+    }
+    const tel = this._fortBadgesTelemetry;
+    if (!wrap) return;
+
+    if (!this._fortBadgePool) {
+      this._fortBadgePool = [];
+      const frag = document.createDocumentFragment();
+      // OP Variant 1: Dark-graphite pentagonal shield + red border + white tripod heavy machine gun + red chevron
+      const opShieldSvg =
+        '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
+          '<g fill="#f1f5f9">' +
+            '<rect x="9.2" y="10.4" width="11.2" height="3.2" rx="0.6"/>' +
+            '<rect x="20.2" y="11.1" width="8.8" height="1.65" rx="0.4"/>' +
+            '<rect x="27.2" y="10.55" width="1.9" height="2.75" rx="0.4"/>' +
+            '<polygon points="9.2,11.0 6.8,10.2 6.8,14.2 9.2,13.4"/>' +
+            '<rect x="13.6" y="13.5" width="2.4" height="3.2"/>' +
+            '<polygon points="14.2,16.2 9.6,21.6 11.4,21.6 15.1,17.2"/>' +
+            '<polygon points="15.4,16.2 21.8,21.6 20.0,21.6 14.8,17.2"/>' +
+            '<rect x="14.2" y="16.4" width="1.6" height="5.2"/>' +
+          '</g>' +
+          '<polygon points="11.0,24.2 18.0,29.0 25.0,24.2 25.0,27.0 18.0,31.8 11.0,27.0" fill="#e8352d"/>' +
+        '</svg>';
+      // Fiber Variant 3: Dark-graphite pentagonal shield + red border + white quadcopter icon + red chevron
+      const fiberShieldSvg =
+        '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
+          '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
+          '<g fill="none" stroke="#f1f5f9" stroke-width="1.55" stroke-linecap="round">' +
+            '<line x1="11.2" y1="10.2" x2="24.8" y2="20.4"/>' +
+            '<line x1="24.8" y1="10.2" x2="11.2" y2="20.4"/>' +
+            '<circle cx="10.6" cy="9.8" r="3.0" stroke-width="1.35"/>' +
+            '<circle cx="25.4" cy="9.8" r="3.0" stroke-width="1.35"/>' +
+            '<circle cx="10.6" cy="20.8" r="3.0" stroke-width="1.35"/>' +
+            '<circle cx="25.4" cy="20.8" r="3.0" stroke-width="1.35"/>' +
+          '</g>' +
+          '<rect x="15.2" y="12.9" width="5.6" height="4.8" rx="1.1" fill="#f1f5f9"/>' +
+          '<polygon points="11.0,25.2 18.0,29.8 25.0,25.2 25.0,27.9 18.0,32.5 11.0,27.9" fill="#e8352d"/>' +
+        '</svg>';
+      for (let i = 0; i < 8; i++) {
+        const el = document.createElement('div');
+        el.className = 'hud6a-tank-badge hidden';
+        el.dataset.slot = String(i);
+        el.dataset.badgeKind = i < 4 ? 'op' : 'fiber';
+        el.innerHTML = i < 4 ? opShieldSvg : fiberShieldSvg;
+        frag.appendChild(el);
+        this._fortBadgePool.push({
+          el,
+          kind: i < 4 ? 'op' : 'fiber',
+          visible: false,
+          sx: -9999,
+          sy: -9999
+        });
+      }
+      wrap.textContent = '';
+      wrap.appendChild(frag);
+      this._lastFortBadgesSig = '';
+    }
+
+    const canShow = Boolean(
+      state &&
+      !state.over &&
+      renderer3d &&
+      renderer3d.camera &&
+      renderer3d.camera.vpMat &&
+      !uiState?.cinemaDemoActive &&
+      !uiState?.isPanorama
+    );
+    const opAnchors = canShow && typeof renderer3d.getEnemyOpAnchors === 'function'
+      ? renderer3d.getEnemyOpAnchors()
+      : null;
+    const fiberAnchors = canShow && typeof renderer3d.getEnemyFiberAnchors === 'function'
+      ? renderer3d.getEnemyFiberAnchors()
+      : null;
+
+    if (!this._fortBadgeProjScratch) {
+      this._fortBadgeProjScratch = Array.from({ length: 8 }, () => ({ uid: -1, kind: 'op', sx: 0, sy: 0, hp: 0 }));
+    }
+    const scratch = this._fortBadgeProjScratch;
+    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+    const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
+    let opVis = 0;
+    let fiberVis = 0;
+
+    const projectAnchors = (anchors, kind, baseIdx, maxCount) => {
+      if (!canShow || !Array.isArray(anchors) || anchors.length === 0) return 0;
+      const m = renderer3d.camera.vpMat;
+      let count = 0;
+      for (let i = 0; i < anchors.length && count < maxCount; i++) {
+        const a = anchors[i];
+        if (!a || !a.active || (a.hp || 0) <= 0) continue;
+        const cw = m[3] * a.wx + m[7] * a.badgeWy + m[11] * a.wz + m[15];
+        if (cw <= 0.05) continue;
+        const cx = m[0] * a.wx + m[4] * a.badgeWy + m[8] * a.wz + m[12];
+        const cy = m[1] * a.wx + m[5] * a.badgeWy + m[9] * a.wz + m[13];
+        const cz = m[2] * a.wx + m[6] * a.badgeWy + m[10] * a.wz + m[14];
+        const ndcZ = cz / cw;
+        if (ndcZ < -1 || ndcZ > 1) continue;
+        let sx = Math.round(((cx / cw) * 0.5 + 0.5) * vw);
+        let sy = Math.round((0.5 - (cy / cw) * 0.5) * vh);
+        const compassHalfBand = vw <= 1320 ? 198 : 226;
+        const minSafeY = Math.abs(sx - vw * 0.5) < compassHalfBand ? 116 : 56;
+        if (sx < 42 || sx > vw - 42 || sy < minSafeY || sy > vh - 122) continue;
+        if (sx < 276 && sy > vh - 246) continue;
+        if (sx > vw - 228 && sy > vh - 108) continue;
+        sx = (sx >> 1) << 1;
+        sy = (sy >> 1) << 1;
+        const dst = scratch[baseIdx + count];
+        dst.uid = a.uid;
+        dst.kind = kind;
+        dst.sx = sx;
+        dst.sy = sy;
+        dst.hp = a.hp;
+        count++;
+      }
+      return count;
+    };
+
+    opVis = projectAnchors(opAnchors, 'op', 0, 4);
+    fiberVis = projectAnchors(fiberAnchors, 'fiber', 4, 4);
+
+    let sig = `${opVis}:${fiberVis}`;
+    for (let i = 0; i < opVis; i++) {
+      const sc = scratch[i];
+      sig += `|O${sc.uid}:${sc.sx},${sc.sy}`;
+    }
+    for (let i = 0; i < fiberVis; i++) {
+      const sc = scratch[4 + i];
+      sig += `|F${sc.uid}:${sc.sx},${sc.sy}`;
+    }
+
+    tel.opVisibleCount = opVis;
+    tel.fiberVisibleCount = fiberVis;
+    tel.visibleCount = opVis + fiberVis;
+
+    if (sig === this._lastFortBadgesSig) {
+      return;
+    }
+    this._lastFortBadgesSig = sig;
+
+    const pool = this._fortBadgePool;
+    tel.badges.length = 0;
+    for (let i = 0; i < 8; i++) {
+      const slot = pool[i];
+      const isOpSlot = i < 4;
+      const localIdx = isOpSlot ? i : (i - 4);
+      const activeCnt = isOpSlot ? opVis : fiberVis;
+      if (localIdx < activeCnt) {
+        const sc = scratch[i];
+        if (!slot.visible) {
+          slot.el.classList.remove('hidden');
+          slot.visible = true;
+        }
+        if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
+          slot.sx = sc.sx;
+          slot.sy = sc.sy;
+          slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
+        }
+        tel.badges.push({ uid: sc.uid, kind: sc.kind, sx: sc.sx, sy: sc.sy, hp: sc.hp });
+      } else if (slot.visible) {
+        slot.el.classList.add('hidden');
+        slot.visible = false;
+      }
+    }
+    tel.domWriteCount++;
+  }
+
+  getFortBadgesTelemetry() {
+    const t0 = this._fortBadgesTelemetry;
+    if (!t0) {
+      return { visibleCount: 0, opVisibleCount: 0, fiberVisibleCount: 0, domWriteCount: 0, badges: [] };
+    }
+    return {
+      visibleCount: t0.visibleCount,
+      opVisibleCount: t0.opVisibleCount,
+      fiberVisibleCount: t0.fiberVisibleCount,
+      domWriteCount: t0.domWriteCount,
+      badges: t0.badges.map((b) => ({ ...b }))
+    };
+  }
+
   getHud6aWeaponTargetsTelemetry() {
     const t0 = this._hud6aWeaponTargets;
     if (!t0) {

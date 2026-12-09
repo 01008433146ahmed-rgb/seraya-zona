@@ -1953,6 +1953,8 @@ export class RigNode3D {
     this.basePose = opts.basePose || 'stand';
     this.submeshPart = opts.submeshPart || null; // Stage 5.5: 'torso' | 'legL' | 'legR'
     this.flankSide = opts.flankSide || 0;        // Stage 5.5: -1 (left flanker), +1 (right flanker), 0 (center)
+    this.xrayEnemyLegs = Boolean(opts.xrayEnemyLegs); // Stage 5.7: hidden-leg crimson X-ray behind fortification blocks/sandbags
+    this.hoverAmp = opts.hoverAmp ?? 0.08;       // Stage 5.7: configurable sinusoidal hover bob amplitude (0 GC)
   }
 }
 
@@ -2773,7 +2775,7 @@ export class UnitRig3D {
           sc = 0.82;
         }
       } else if (n.animRole === 'hover') {
-        ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * 0.08;
+        ty += Math.sin((anim.timeSec || 0) * 3.8 + (anim.seed || 0)) * (n.hoverAmp ?? 0.08);
       } else if (n.animRole === 'flag') {
         ry += Math.sin((anim.timeSec || 0) * 4.5) * 0.14;
       } else if (n.animRole === 'whip_antenna') {
