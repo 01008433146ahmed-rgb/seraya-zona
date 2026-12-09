@@ -8,9 +8,10 @@
 
 import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { hasLos } from '../../core/map.js';
+import { canExecutePlayerAttack } from '../../core/combat.js';
 import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam } from '../../ui/tacticalDirector.js';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -42,6 +43,7 @@ import {
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
+  buildTargetHatchTileQuad,
   buildEwDome3DMesh,
   buildEwPulseRings3DMesh,
   buildEntrenchedParapet3D,
@@ -531,6 +533,20 @@ export class Renderer3D {
     this._ambushHexSegmentsCount = 0;
     this._ambushRoofBuildingsCount = 0;
     this._ambushRoofSegmentsCount = 0;
+    this._ambushFortifiedWindowsCount = 0;
+    this._ambushWindowSolidVerts = 0;
+    this._facadeGiantHexCount = 0;
+    this._ambushWindowAnchors = Array.from({ length: 8 }, () => ({
+      active: false,
+      gx: -1,
+      gy: -1,
+      wx: 0,
+      wy: 0,
+      wz: 0,
+      faceOutX: 1,
+      faceOutZ: 0,
+      unitUid: -1
+    }));
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._lastUnitYellowTintCount = 0;
@@ -540,11 +556,21 @@ export class Renderer3D {
       ambushHexSegmentsCount: 0,
       ambushRoofBuildingsCount: 0,
       ambushRoofSegmentsCount: 0,
+      ambushFortifiedWindowsCount: 0,
+      ambushWindowSolidVerts: 0,
+      facadeGiantHexCount: 0,
+      roofStyle: 'corners_perimeter',
       ambushHexPulseAlpha: 1.0,
       ambushHexRebuildCount: 0,
       unitYellowTintActive: false,
       unitYellowTintCount: 0,
       ambushVfxCount: 0
+    };
+    this._targetHatchTelemetry = {
+      targetHatchActiveCount: 0,
+      outOfRangeTargetHatchCount: 0,
+      weaponMode: 'mg',
+      hatchedEnemyUids: []
     };
     // Stage 4A + 4B: Pre-allocated zero-GC pooled fiber-optic tether ribbons (idle hover tether, active FPV flight thread, post-impact settle & 2 knife-severed ends via pushPooledRibbon!)
     this._fpvFiberRibbonPool = Array.from({ length: 48 }, () => ({
@@ -1657,6 +1683,15 @@ export class Renderer3D {
     this._ambushHexSegmentsCount = 0;
     this._ambushRoofBuildingsCount = 0;
     this._ambushRoofSegmentsCount = 0;
+    this._ambushFortifiedWindowsCount = 0;
+    this._ambushWindowSolidVerts = 0;
+    this._facadeGiantHexCount = 0;
+    if (Array.isArray(this._ambushWindowAnchors)) {
+      for (let wi = 0; wi < this._ambushWindowAnchors.length; wi++) {
+        this._ambushWindowAnchors[wi].active = false;
+      }
+    }
+    this.cache?.deleteKey?.('ov:ambushWindowSolid');
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -4096,12 +4131,38 @@ export class Renderer3D {
     out.ambushHexSegmentsCount = this._ambushHexSegmentsCount || 0;
     out.ambushRoofBuildingsCount = this._ambushRoofBuildingsCount || 0;
     out.ambushRoofSegmentsCount = this._ambushRoofSegmentsCount || 0;
+    out.ambushFortifiedWindowsCount = this._ambushFortifiedWindowsCount || 0;
+    out.ambushWindowSolidVerts = this._ambushWindowSolidVerts || 0;
+    out.facadeGiantHexCount = this._facadeGiantHexCount || 0;
+    out.roofStyle = 'corners_perimeter';
     out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
     out.ambushHexRebuildCount = this._ambushHexRebuildCount || 0;
     out.unitYellowTintActive = (this._lastUnitYellowTintCount || 0) > 0;
     out.unitYellowTintCount = this._lastUnitYellowTintCount || 0;
     out.ambushVfxCount = this._ambushVfxCount || 0;
     return out;
+  }
+
+  getAmbushWindowAnchors() {
+    return this._ambushWindowAnchors || [];
+  }
+
+  getTargetHatchTelemetry() {
+    const t0 = this._targetHatchTelemetry;
+    if (!t0) {
+      return {
+        targetHatchActiveCount: 0,
+        outOfRangeTargetHatchCount: 0,
+        weaponMode: 'mg',
+        hatchedEnemyUids: []
+      };
+    }
+    return {
+      targetHatchActiveCount: t0.targetHatchActiveCount || 0,
+      outOfRangeTargetHatchCount: t0.outOfRangeTargetHatchCount || 0,
+      weaponMode: t0.weaponMode || 'mg',
+      hatchedEnemyUids: t0.hatchedEnemyUids.slice()
+    };
   }
 
   getStage4ATelemetry() {
@@ -7328,6 +7389,15 @@ export class Renderer3D {
     this._ambushHexSegmentsCount = 0;
     this._ambushRoofBuildingsCount = 0;
     this._ambushRoofSegmentsCount = 0;
+    this._ambushFortifiedWindowsCount = 0;
+    this._ambushWindowSolidVerts = 0;
+    this._facadeGiantHexCount = 0;
+    if (Array.isArray(this._ambushWindowAnchors)) {
+      for (let wi = 0; wi < this._ambushWindowAnchors.length; wi++) {
+        this._ambushWindowAnchors[wi].active = false;
+      }
+    }
+    this.cache?.deleteKey?.('ov:ambushWindowSolid');
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -10316,10 +10386,14 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 3.6 (/demo/ presentation layer ONLY, 0 edits to src/core/, 0 new shaders/samplers, 0 steady-state GC):
-   * Builds and caches translucent tactical red facade honeycomb hex-grid (alpha 0.14..0.22) + thin window corner
-   * L-brackets (alpha 0.42) on every building currently occupied by a live enemy ambush garrison in /demo/.
-   * Automatically clears from neutralized buildings and resets cleanly on match restart!
+   * Stage 5.3 Node 2 (Variant 3): Fortified Ambush Firing Windows + Overview Roof Tactical Corners.
+   * - Completely removes 5-story giant red facade honeycombs (facadeGiantHexCount = 0).
+   * - Builds lightweight low-poly firing window geometry (ov:ambushWindowSolid via existing PBR shader):
+   *   sandbags on windowsill, dark enemy fighter silhouette (torso + helmet + protruding rifle barrel),
+   *   and tiny restrained amber optic glint inside the dark 2nd-floor street-facing window.
+   * - Builds thin brick-orange UAV target capture frame with 4 corner brackets strictly around that window
+   *   + thin crisp red tactical roof corners/perimeter for Overview (ov:ambushHex via existing Overlay shader).
+   * - Zero new shaders, zero new samplers, zero idle VBO rebuilds (ambushHexRebuildCountDelta = 0).
    */
   _ensureAmbushHexBuffer(state, uiState) {
     const isDemoPolygon = Boolean(state && (state.scenarioId === 'bakhmut_polygon' || state.isPolygonDemo));
@@ -10331,15 +10405,27 @@ export class Renderer3D {
       this._buildings.length > 0 &&
       Array.isArray(state.units)
     );
+    const clearAnchors = () => {
+      if (Array.isArray(this._ambushWindowAnchors)) {
+        for (let wi = 0; wi < this._ambushWindowAnchors.length; wi++) {
+          this._ambushWindowAnchors[wi].active = false;
+        }
+      }
+    };
     if (!activeEnabled) {
-      if (!this._ambushHexEmpty || this._ambushHexBuildingsCount !== 0) {
+      if (!this._ambushHexEmpty || this._ambushHexBuildingsCount !== 0 || this._ambushFortifiedWindowsCount !== 0) {
         this._ambushHexHash = 0;
         this._ambushHexEmpty = true;
         this._ambushHexBuildingsCount = 0;
         this._ambushHexSegmentsCount = 0;
         this._ambushRoofBuildingsCount = 0;
         this._ambushRoofSegmentsCount = 0;
+        this._ambushFortifiedWindowsCount = 0;
+        this._ambushWindowSolidVerts = 0;
+        this._facadeGiantHexCount = 0;
+        clearAnchors();
         this.cache.deleteKey('ov:ambushHex');
+        this.cache.deleteKey('ov:ambushWindowSolid');
       }
       return;
     }
@@ -10378,33 +10464,44 @@ export class Renderer3D {
 
     this._ambushHexHash = sigHash;
     this._ambushHexBuildingsCount = activeBldgs;
+    this._facadeGiantHexCount = 0;
 
     if (activeBldgs === 0) {
       this._ambushHexEmpty = true;
       this._ambushHexSegmentsCount = 0;
       this._ambushRoofBuildingsCount = 0;
       this._ambushRoofSegmentsCount = 0;
+      this._ambushFortifiedWindowsCount = 0;
+      this._ambushWindowSolidVerts = 0;
+      clearAnchors();
       this.cache.deleteKey('ov:ambushHex');
+      this.cache.deleteKey('ov:ambushWindowSolid');
       return;
     }
 
     const mb = new MeshBuilder3D();
+    const solidMb = new MeshBuilder3D();
     const grid = state.grid;
     const W = state.width || 0;
     const H = state.height || 0;
+    const tileTypeAt = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return null;
+      return grid?.[gy]?.[gx]?.type || null;
+    };
     const isSolidNeighbor = (gx, gy) => {
-      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
-      const tt = grid?.[gy]?.[gx]?.type;
+      const tt = tileTypeAt(gx, gy);
       return tt === 'building' || tt === 'urban_block';
     };
 
-    const hexCol = [1.0, 0.20, 0.16];
-    const brkCol = [1.0, 0.28, 0.22];
-    const roofHexCol = [0.98, 0.20, 0.16];
-    const roofRimCol = [1.0, 0.26, 0.20];
+    const uavFrameCol = [0.94, 0.37, 0.18];
+    const uavCornerCol = [0.98, 0.45, 0.20];
+    const roofRimCol = [0.94, 0.22, 0.18];
+    const roofCornerCol = [1.0, 0.26, 0.20];
     let segCount = 0;
     let roofBldgsCount = 0;
     let roofSegCount = 0;
+    let fortifiedWinCount = 0;
+    clearAnchors();
 
     // Flat thin line quad strictly embedded in a vertical facade plane (rightVec = horizontal tangent, up = +Y)
     const emitFacadeSeg = (p0x, p0y, p0z, p1x, p1y, p1z, rx, rz, halfW, col, a0, a1) => {
@@ -10459,190 +10556,205 @@ export class Renderer3D {
       roofSegCount++;
     };
 
-    const emitRoofRectFrame = (rcx, rcz, rw, rd, y, halfW, col, alpha) => {
+    const emitRoofCornersAndPerimeter = (rcx, rcz, rw, rd, y) => {
       const hx = rw * 0.5;
       const hz = rd * 0.5;
-      emitRoofSeg(rcx - hx, rcz - hz, rcx + hx, rcz - hz, y, halfW, col, alpha, alpha);
-      emitRoofSeg(rcx + hx, rcz - hz, rcx + hx, rcz + hz, y, halfW, col, alpha, alpha);
-      emitRoofSeg(rcx + hx, rcz + hz, rcx - hx, rcz + hz, y, halfW, col, alpha, alpha);
-      emitRoofSeg(rcx - hx, rcz + hz, rcx - hx, rcz - hz, y, halfW, col, alpha, alpha);
-    };
-
-    // Precomputed unit hex vertices (flat-top honeycomb)
-    const HEX_COS = [1, 0.5, -0.5, -1, -0.5, 0.5];
-    const HEX_SIN = [0, 0.8660254, 0.8660254, 0, -0.8660254, -0.8660254];
-    const HEX_R = 0.205;
-    const HEX_STEP_U = HEX_R * 1.5;
-    const HEX_STEP_V = HEX_R * 1.7320508;
-    const ROOF_HEX_R = 0.195;
-    const ROOF_HEX_SU = ROOF_HEX_R * 1.5;
-    const ROOF_HEX_SV = ROOF_HEX_R * 1.7320508;
-
-    const emitRoofHexDeck = (rcx, rcz, rw, rd, y) => {
-      const hx = rw * 0.5 - 0.04;
-      const hz = rd * 0.5 - 0.04;
-      if (hx <= 0.08 || hz <= 0.08) return;
-      // Restrained translucent crimson roof wash so roof slate/tar stays legible while ambush status reads from Overview
-      mb.addQuadAlpha(
-        [rcx - hx, y - 0.004, rcz - hz],
-        [rcx + hx, y - 0.004, rcz - hz],
-        [rcx + hx, y - 0.004, rcz + hz],
-        [rcx - hx, y - 0.004, rcz + hz],
-        roofHexCol,
-        0.16, 0.16, 0.16, 0.16,
-        0
-      );
-      segCount++;
-      roofSegCount++;
-      // Honeycomb hex-grid flush on rooftop
-      const minC = Math.ceil((-hx + ROOF_HEX_R * 0.45) / ROOF_HEX_SU);
-      const maxC = Math.floor((hx - ROOF_HEX_R * 0.45) / ROOF_HEX_SU);
-      const minR = Math.ceil((-hz + ROOF_HEX_R * 0.45) / ROOF_HEX_SV);
-      const maxR = Math.floor((hz - ROOF_HEX_R * 0.45) / ROOF_HEX_SV);
-      for (let ci = minC; ci <= maxC; ci++) {
-        const cu = ci * ROOF_HEX_SU;
-        const vOff = (ci & 1) ? ROOF_HEX_SV * 0.5 : 0;
-        for (let ri = minR - 1; ri <= maxR + 1; ri++) {
-          const cv = ri * ROOF_HEX_SV + vOff;
-          for (let ei = 0; ei < 6; ei++) {
-            const ej = (ei + 1) % 6;
-            const u0 = cu + HEX_COS[ei] * ROOF_HEX_R;
-            const v0 = cv + HEX_SIN[ei] * ROOF_HEX_R;
-            const u1 = cu + HEX_COS[ej] * ROOF_HEX_R;
-            const v1 = cv + HEX_SIN[ej] * ROOF_HEX_R;
-            if (Math.abs(u0) > hx || Math.abs(u1) > hx || Math.abs(v0) > hz || Math.abs(v1) > hz) continue;
-            emitRoofSeg(rcx + u0, rcz + v0, rcx + u1, rcz + v1, y, 0.014, roofHexCol, 0.42, 0.42);
-          }
+      if (hx <= 0.10 || hz <= 0.10) return;
+      // Thin crisp red tactical perimeter line along rooftop edge (zero dense hex-grid clutter!)
+      const rimW = 0.020;
+      emitRoofSeg(rcx - hx, rcz - hz, rcx + hx, rcz - hz, y, rimW, roofRimCol, 0.56, 0.56);
+      emitRoofSeg(rcx + hx, rcz - hz, rcx + hx, rcz + hz, y, rimW, roofRimCol, 0.56, 0.56);
+      emitRoofSeg(rcx + hx, rcz + hz, rcx - hx, rcz + hz, y, rimW, roofRimCol, 0.56, 0.56);
+      emitRoofSeg(rcx - hx, rcz + hz, rcx - hx, rcz - hz, y, rimW, roofRimCol, 0.56, 0.56);
+      // 4 crisp bold red tactical corner L-brackets at rooftop corners for instant Overview readability
+      const arm = Math.min(0.46, rw * 0.32, rd * 0.32);
+      const cw = 0.044;
+      const cy = y + 0.004;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const cx0 = rcx + sx * hx;
+          const cz0 = rcz + sz * hz;
+          emitRoofSeg(cx0, cz0, cx0 - sx * arm, cz0, cy, cw, roofCornerCol, 0.96, 0.90);
+          emitRoofSeg(cx0, cz0, cx0, cz0 - sz * arm, cy, cw, roofCornerCol, 0.96, 0.90);
         }
       }
-      // Crisp thin red perimeter frame on roof edge
-      emitRoofRectFrame(rcx, rcz, rw, rd, y + 0.004, 0.028, roofRimCol, 0.84);
     };
 
+    // Preferred facade order: street (+X), south approach (+Z), west (-X), north (-Z)
     const faces = [
-      { dx: 0, dz: 1, isZ: true, sign: 1, rx: 1, rz: 0 },
-      { dx: 0, dz: -1, isZ: true, sign: -1, rx: -1, rz: 0 },
       { dx: 1, dz: 0, isZ: false, sign: 1, rx: 0, rz: -1 },
-      { dx: -1, dz: 0, isZ: false, sign: -1, rx: 0, rz: 1 }
+      { dx: 0, dz: 1, isZ: true, sign: 1, rx: 1, rz: 0 },
+      { dx: -1, dz: 0, isZ: false, sign: -1, rx: 0, rz: 1 },
+      { dx: 0, dz: -1, isZ: true, sign: -1, rx: -1, rz: 0 }
     ];
 
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
       if (!b || (b.currentCut || 0) >= 0.45) continue;
-      let hasAliveEnemy = false;
+      let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
         if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
-          hasAliveEnemy = true;
+          occEnemy = eu;
           break;
         }
       }
-      if (!hasAliveEnemy) continue;
+      if (!occEnemy) continue;
 
       const fs = b.facadeSpec || { cxOff: 0, czOff: 0, w: 1.60, d: 1.32, h: Math.min(4.2, b.fullHeight || 3.8), yStart: 0.35, winH: 3.1, floors: 3, cols: 4 };
       const bcx = b.wx + (fs.cxOff || 0);
       const bcz = b.wz + (fs.czOff || 0);
       const by0 = b.wy;
       const faceMaxY = Math.min(fs.h || 3.8, b.currentHeight || b.fullHeight || 3.8) - 0.14;
-      if (faceMaxY <= 0.65) continue;
-      const hexTopY = Math.min(faceMaxY, 3.65);
 
+      // Pick the primary street-facing facade (strictly preferring adjacent road tile, else open south/side approach)
+      let bestFace = null;
+      let bestScore = -999;
       for (let fi = 0; fi < faces.length; fi++) {
         const f = faces[fi];
         if (isSolidNeighbor(b.gx + f.dx, b.gy + f.dz)) continue;
+        const nt = tileTypeAt(b.gx + f.dx, b.gy + f.dz);
+        let sc = 0;
+        if (nt === 'road') sc += 100;
+        else if (nt === 'ruins' || nt === 'grass') sc += 30;
+        if (f.dx === 1 && f.dz === 0) sc += 18; // faces assault street east
+        if (f.dx === 0 && f.dz === 1) sc += 12; // faces south approach
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestFace = f;
+        }
+      }
 
+      if (bestFace && faceMaxY > 0.65) {
+        const f = bestFace;
         const spanW = f.isZ ? fs.w : fs.d;
         const planeHalf = (f.isZ ? fs.d : fs.w) * 0.5;
-        const hexDist = planeHalf + 0.068;
-        const brkDist = planeHalf + 0.074;
-        const uHalf = spanW * 0.5 - 0.07;
+        const totalFloors = Math.max(1, fs.floors || 3);
+        const targetFl = totalFloors >= 2 ? 1 : 0; // 2nd floor firing window
+        const stepY = (fs.winH || 2.8) / totalFloors;
+        const wy = (fs.yStart || 0.34) + stepY * (targetFl + 0.52);
+        const winCols = f.isZ ? Math.max(2, fs.cols || 4) : Math.max(2, Math.floor((fs.cols || 4) * 0.65));
+        const winSpan = spanW * (f.isZ ? 0.80 : 0.74);
+        const stepU = winSpan / winCols;
+        // Pick the window bay facing toward the player's southern street approach
+        const wc = !f.isZ
+          ? (f.sign === 1 ? 0 : winCols - 1)
+          : Math.floor(winCols * 0.5);
+        const wu = -winSpan * 0.5 + stepU * (wc + 0.5);
+        const winW = Math.max(0.28, stepU * (f.isZ ? 0.58 : 0.54));
+        const winH = Math.max(0.46, stepY * (f.isZ ? 0.50 : 0.48));
 
         const toWorld = (u, v, distOut) => (
           f.isZ
             ? [bcx + f.rx * u, by0 + v, bcz + f.sign * distOut]
             : [bcx + f.sign * distOut, by0 + v, bcz + f.rz * u]
         );
+        const addWinBox = (uOff, vOff, outOff, sizeU, sizeV, sizeOut, col, opts = {}) => {
+          const p = toWorld(wu + uOff, wy + vOff, planeHalf + outOff);
+          if (f.isZ) {
+            solidMb.addBox(p[0], p[1], p[2], sizeU, sizeV, sizeOut, col, opts);
+          } else {
+            solidMb.addBox(p[0], p[1], p[2], sizeOut, sizeV, sizeU, col, opts);
+          }
+        };
 
-        // 1. High-contrast red honeycomb hex-grid flush on visible dark-brick facade (alpha 0.28..0.38, legible at grazing angles!)
-        const minCol = Math.ceil((-uHalf + HEX_R * 0.92) / HEX_STEP_U);
-        const maxCol = Math.floor((uHalf - HEX_R * 0.92) / HEX_STEP_U);
-        for (let colIdx = minCol; colIdx <= maxCol; colIdx++) {
-          const cu = colIdx * HEX_STEP_U;
-          const vOffset = (colIdx & 1) ? HEX_STEP_V * 0.5 : 0;
-          for (let cv = 0.42 + vOffset; cv <= hexTopY - HEX_R * 0.92; cv += HEX_STEP_V) {
-            const vNorm = clamp((cv - 0.35) / Math.max(0.5, hexTopY - 0.35), 0, 1);
-            const fadeEdge = 1.0 - Math.abs(vNorm * 2 - 1) * 0.22;
-            const hexAlpha = clamp(0.37 * fadeEdge, 0.28, 0.38);
-            for (let ei = 0; ei < 6; ei++) {
-              const ej = (ei + 1) % 6;
-              const u0 = cu + HEX_COS[ei] * HEX_R;
-              const v0 = cv + HEX_SIN[ei] * HEX_R;
-              const u1 = cu + HEX_COS[ej] * HEX_R;
-              const v1 = cv + HEX_SIN[ej] * HEX_R;
-              if (Math.abs(u0) > uHalf || Math.abs(u1) > uHalf || v0 < 0.18 || v1 < 0.18 || v0 > hexTopY || v1 > hexTopY) continue;
-              const w0 = toWorld(u0, v0, hexDist);
-              const w1 = toWorld(u1, v1, hexDist);
-              emitFacadeSeg(w0[0], w0[1], w0[2], w1[0], w1[1], w1[2], f.rx, f.rz, 0.0095, hexCol, hexAlpha, hexAlpha);
-            }
+        // 2B-1. Deep dark firing embrasure backing inside window frame
+        addWinBox(0, 0, 0.052, winW * 1.02, winH * 0.98, 0.022, [0.036, 0.040, 0.048], { spec: 0.02, heat: 0.02 });
+
+        // 2B-2. Low-poly burlap sandbags stacked across the windowsill (anchored flush to sill, proud enough to read from street!)
+        const sbCols = [[0.60, 0.51, 0.36], [0.55, 0.46, 0.32], [0.58, 0.49, 0.34]];
+        const bagW1 = (winW * 1.12) / 3;
+        for (let si = 0; si < 3; si++) {
+          const bu = -winW * 0.36 + si * (winW * 0.36);
+          addWinBox(bu, -winH * 0.40, 0.112, bagW1 * 0.96, 0.084, 0.115, sbCols[si % 3], { spec: 0.05, heat: 0.04 });
+        }
+        // Upper sandbag row with narrow firing embrasure gap for rifle barrel
+        addWinBox(-winW * 0.26, -winH * 0.27, 0.106, winW * 0.46, 0.076, 0.102, [0.57, 0.49, 0.35], { spec: 0.05, heat: 0.04 });
+        addWinBox(winW * 0.27, -winH * 0.27, 0.106, winW * 0.42, 0.076, 0.102, [0.53, 0.45, 0.31], { spec: 0.05, heat: 0.04 });
+
+        // 2B-3. Dark low-poly enemy fighter silhouette (shoulders/torso + helmet + protruding rifle barrel)
+        const silTorso = [0.095, 0.105, 0.118];
+        const silHelmet = [0.145, 0.160, 0.148];
+        const silSteel = [0.082, 0.088, 0.100];
+        // Torso & shoulders crouched behind sandbags
+        addWinBox(-winW * 0.04, -winH * 0.08, 0.082, winW * 0.58, winH * 0.25, 0.064, silTorso, { spec: 0.06, heat: 0.04 });
+        // Head / neck shadow
+        addWinBox(-winW * 0.05, winH * 0.08, 0.084, winW * 0.24, winH * 0.10, 0.054, [0.082, 0.088, 0.096], { spec: 0.04, heat: 0.04 });
+        // Combat helmet dome + brim
+        addWinBox(-winW * 0.05, winH * 0.165, 0.094, winW * 0.38, winH * 0.125, 0.082, silHelmet, { spec: 0.16, heat: 0.05 });
+        addWinBox(-winW * 0.05, winH * 0.235, 0.090, winW * 0.28, winH * 0.062, 0.068, silHelmet, { spec: 0.16, heat: 0.05 });
+        // Rifle receiver & protruding barrel extending cleanly out of the embrasure toward street
+        addWinBox(winW * 0.08, -winH * 0.16, 0.132, 0.042, 0.048, 0.125, silSteel, { spec: 0.28, heat: 0.05 });
+        addWinBox(winW * 0.08, -winH * 0.175, 0.255, 0.026, 0.026, 0.220, silSteel, { spec: 0.32, heat: 0.05 });
+        // Tiny restrained amber optic glint inside dark window next to sightline
+        addWinBox(winW * 0.07, -winH * 0.085, 0.114, 0.034, 0.026, 0.032, [0.96, 0.66, 0.20], { spec: 0.58, heat: 0.54 });
+
+        // 2B-4. Thin brick-orange UAV target capture frame with 4 corner brackets strictly around this firing window
+        const hw = winW * 0.5 + 0.075;
+        const hh = winH * 0.5 + 0.075;
+        const frameDist = planeHalf + 0.148;
+        const pTL = toWorld(wu - hw, wy + hh, frameDist);
+        const pTR = toWorld(wu + hw, wy + hh, frameDist);
+        const pBR = toWorld(wu + hw, wy - hh, frameDist);
+        const pBL = toWorld(wu - hw, wy - hh, frameDist);
+        emitFacadeSeg(pTL[0], pTL[1], pTL[2], pTR[0], pTR[1], pTR[2], f.rx, f.rz, 0.0085, uavFrameCol, 0.58, 0.58);
+        emitFacadeSeg(pTR[0], pTR[1], pTR[2], pBR[0], pBR[1], pBR[2], f.rx, f.rz, 0.0085, uavFrameCol, 0.58, 0.58);
+        emitFacadeSeg(pBR[0], pBR[1], pBR[2], pBL[0], pBL[1], pBL[2], f.rx, f.rz, 0.0085, uavFrameCol, 0.58, 0.58);
+        emitFacadeSeg(pBL[0], pBL[1], pBL[2], pTL[0], pTL[1], pTL[2], f.rx, f.rz, 0.0085, uavFrameCol, 0.58, 0.58);
+        const armLen = Math.min(0.135, hw * 0.52, hh * 0.42);
+        for (const su of [-1, 1]) {
+          for (const sv of [-1, 1]) {
+            const cu = wu + su * hw;
+            const cv = wy + sv * hh;
+            const pC = toWorld(cu, cv, frameDist + 0.004);
+            const pH = toWorld(cu - su * armLen, cv, frameDist + 0.004);
+            const pV = toWorld(cu, cv - sv * armLen, frameDist + 0.004);
+            emitFacadeSeg(pC[0], pC[1], pC[2], pH[0], pH[1], pH[2], f.rx, f.rz, 0.017, uavCornerCol, 0.96, 0.88);
+            emitFacadeSeg(pC[0], pC[1], pC[2], pV[0], pV[1], pV[2], f.rx, f.rz, 0.017, uavCornerCol, 0.96, 0.88);
           }
         }
 
-        // 2. Crisp tactical red window corner L-brackets (alpha 0.72, aligned to exact addWindowRows bays!)
-        const totalFloors = Math.max(1, fs.floors || 3);
-        const visFloors = Math.min(totalFloors, 3);
-        const stepY = (fs.winH || 2.8) / totalFloors;
-        const winCols = f.isZ ? Math.max(2, fs.cols || 4) : Math.max(2, Math.floor((fs.cols || 4) * 0.65));
-        const winSpan = spanW * (f.isZ ? 0.80 : 0.74);
-        const stepU = winSpan / winCols;
-        const winW = stepU * (f.isZ ? 0.58 : 0.54);
-        const winH = stepY * (f.isZ ? 0.50 : 0.48);
-        const armLen = Math.min(0.095, winW * 0.34, winH * 0.34);
-        const brkAlpha = 0.72;
-
-        for (let fl = 0; fl < visFloors; fl++) {
-          const wy = (fs.yStart || 0.34) + stepY * (fl + 0.52);
-          if (wy + winH * 0.52 > faceMaxY || wy - winH * 0.52 < 0.18) continue;
-          for (let wc = 0; wc < winCols; wc++) {
-            const wu = -winSpan * 0.5 + stepU * (wc + 0.5);
-            const hw = winW * 0.5 + 0.016;
-            const hh = winH * 0.5 + 0.016;
-            if (Math.abs(wu) + hw > uHalf + 0.03) continue;
-            for (const su of [-1, 1]) {
-              for (const sv of [-1, 1]) {
-                const cu = wu + su * hw;
-                const cv = wy + sv * hh;
-                const pC = toWorld(cu, cv, brkDist);
-                const pH = toWorld(cu - su * armLen, cv, brkDist);
-                const pV = toWorld(cu, cv - sv * armLen, brkDist);
-                emitFacadeSeg(pC[0], pC[1], pC[2], pH[0], pH[1], pH[2], f.rx, f.rz, 0.011, brkCol, brkAlpha, brkAlpha * 0.86);
-                emitFacadeSeg(pC[0], pC[1], pC[2], pV[0], pV[1], pV[2], f.rx, f.rz, 0.011, brkCol, brkAlpha, brkAlpha * 0.86);
-              }
-            }
-          }
+        // Record world anchor at top-center of UAV window frame for compact «ЗАСАДА» / «AMBUSH» callout plaque
+        if (fortifiedWinCount < this._ambushWindowAnchors.length) {
+          const anchorTop = toWorld(wu, wy + hh + 0.03, frameDist);
+          const slot = this._ambushWindowAnchors[fortifiedWinCount];
+          slot.active = true;
+          slot.gx = b.gx;
+          slot.gy = b.gy;
+          slot.wx = anchorTop[0];
+          slot.wy = anchorTop[1];
+          slot.wz = anchorTop[2];
+          slot.faceOutX = f.isZ ? 0 : f.sign;
+          slot.faceOutZ = f.isZ ? f.sign : 0;
+          slot.unitUid = occEnemy.uid ?? -1;
         }
+        fortifiedWinCount++;
       }
 
-      // 3. Stage 5.1 Overview Roof Highlight: restrained red hex-grid + crisp perimeter frame flush on rooftop (0 new VBOs, 0 floating!)
+      // 2C. Stage 5.3 Overview Roof Highlight: thin crisp red tactical corners + perimeter flush on rooftop (0 dense hex-grid, 0 floating!)
       const rs = fs.roofSpec || { cxOff: fs.cxOff || 0, czOff: fs.czOff || 0, w: fs.w || 1.60, d: fs.d || 1.32, yOff: (fs.h || 3.8) + 0.032 };
       const roofY = by0 + (rs.yOff || ((fs.h || 3.8) + 0.032));
       const rcx = b.wx + (rs.cxOff || 0);
       const rcz = b.wz + (rs.czOff || 0);
       const segsBeforeRoof = roofSegCount;
-      emitRoofHexDeck(rcx, rcz, rs.w || 1.40, rs.d || 1.10, roofY);
+      emitRoofCornersAndPerimeter(rcx, rcz, rs.w || 1.40, rs.d || 1.10, roofY);
       if (rs.rimW && rs.rimD && rs.rimYOff) {
-        emitRoofRectFrame(b.wx + (fs.cxOff || 0), b.wz + (fs.czOff || 0), rs.rimW, rs.rimD, by0 + rs.rimYOff, 0.024, roofRimCol, 0.72);
+        emitRoofCornersAndPerimeter(b.wx + (fs.cxOff || 0), b.wz + (fs.czOff || 0), rs.rimW, rs.rimD, by0 + rs.rimYOff);
       }
       if (rs.wing2) {
         const w2 = rs.wing2;
-        emitRoofHexDeck(b.wx + (w2.cxOff || 0), b.wz + (w2.czOff || 0), w2.w, w2.d, by0 + w2.yOff);
+        emitRoofCornersAndPerimeter(b.wx + (w2.cxOff || 0), b.wz + (w2.czOff || 0), w2.w, w2.d, by0 + w2.yOff);
       }
       if (roofSegCount > segsBeforeRoof) roofBldgsCount++;
     }
 
     const built = mb.build();
+    const solidBuilt = solidMb.build();
     this._ambushHexSegmentsCount = segCount;
     this._ambushRoofBuildingsCount = roofBldgsCount;
     this._ambushRoofSegmentsCount = roofSegCount;
+    this._ambushFortifiedWindowsCount = fortifiedWinCount;
+    this._ambushWindowSolidVerts = solidMb.vertexCount || 0;
     if (built.length > 0) {
       this._ambushHexRebuildCount = (this._ambushHexRebuildCount || 0) + 1;
       this.cache.upload('ov:ambushHex', built);
@@ -10650,6 +10762,11 @@ export class Renderer3D {
     } else {
       this.cache.deleteKey('ov:ambushHex');
       this._ambushHexEmpty = true;
+    }
+    if (solidBuilt.length > 0) {
+      this.cache.upload('ov:ambushWindowSolid', solidBuilt);
+    } else {
+      this.cache.deleteKey('ov:ambushWindowSolid');
     }
   }
 
@@ -11118,7 +11235,8 @@ export class Renderer3D {
     }
     const inSqCamOv = this.isSquadCamActive();
     const selMarchingOv = Boolean(sel && this._unitMarches?.has?.(sel.uid));
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const activeAssaultWpnOv = uiState?.assaultWeaponMode || 'mg';
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -11451,10 +11569,19 @@ export class Renderer3D {
       groundBatch.appendBuilder(buildTileOverlayQuad(mx, my + 0.012, mz, S * 0.92, [0.18, 0.96, 0.46], 0, 0.22, 0.88, sampleOverlayYHigh, 0.105));
     }
 
-    // 2. Direct attack targets in range: bright amber-red marker ONLY on tiles with live enemies / HQ nodes!
-    //    (OR single-arc HQ Artillery / Missile targeting!)
+    // 2. Stage 5.3 Node 1A (Variant D): Flat tactical diagonal red hatching + crisp red perimeter + 4 amber corners
+    //    STRICTLY on live enemy cells in valid range & LOS of active squad (0 fire/smoke/glow, 0 new shaders, 0 GC!)
     const isHqStrikeMode = actMode === 'hq_artillery' || actMode === 'hq_missile';
     let validLiveTargetCount = 0;
+    let targetHatchActiveCount = 0;
+    let outOfRangeTargetHatchCount = 0;
+    const hatchTel = this._targetHatchTelemetry;
+    if (hatchTel) {
+      hatchTel.targetHatchActiveCount = 0;
+      hatchTel.outOfRangeTargetHatchCount = 0;
+      hatchTel.weaponMode = activeAssaultWpnOv;
+      hatchTel.hatchedEnemyUids.length = 0;
+    }
     if (isHqStrikeMode) {
       for (let i = 0; i < at.length; i++) {
         const a = at[i];
@@ -11464,7 +11591,9 @@ export class Renderer3D {
         validLiveTargetCount++;
         const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
         const hqRingY = this._surfaceY(state, wx, wz, 0.046);
-        attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, hqRingY, wz, S * 0.96, [0.88, 0.24, 0.20], 0, 0.08, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
+        attackTargetsBatch.appendBuilder(buildTargetHatchTileQuad(wx, hqRingY, wz, S * 0.94, isSteppeMap ? sampleOverlayYHigh : null));
+        targetHatchActiveCount++;
+        if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
@@ -11481,7 +11610,7 @@ export class Renderer3D {
         this._appendRibbonArc3D(batch, fx, fy + 1.1, fz, tx, ty + 0.35, tz, archH, [1.0, 0.82, 0.12], 0.034, 0.62, false);
         fireArcs3dCount++;
       }
-    } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0 && at.length > 0) {
+    } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0 && !(sel.acted || sel.attacked) && at.length > 0) {
       const selDefAtk = sel ? UNIT_TYPES[sel.typeId] : null;
       const isIndirectSelected = Boolean(
         sel &&
@@ -11496,44 +11625,42 @@ export class Renderer3D {
           selDefAtk?.abilities?.includes('indirect')
         )
       );
-      for (let i = 0; i < at.length; i++) {
-        const a = at[i];
-        const enemyHere = getUnitAt(state, a.x, a.y);
-        if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
-        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
-        validLiveTargetCount++;
-        const elev = getElevation(state, a.x, a.y);
-        const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
-        const aTile = getTile(state, a.x, a.y);
-        const aCut = this.getBuildingCutawayFactor(a.x, a.y);
-        const roofY = (aTile?.type === 'building' || aTile?.type === 'urban_block')
-          ? wy + lerp((getBuildingGarrisonAnchor3D(aTile, a.x, a.y)?.y || 1.9) + 0.08, BUILDING_CUTAWAY_HEIGHT + 0.08, aCut)
-          : wy + 0.024;
-        // Calm, understated static contour along tile/wall edge for live attackable enemy tiles
-        // (ZERO pulsing crimson ovals/circles under buildings, 0 new shaders / 0 GC!)
-        const ringY = this._surfaceY(state, wx, wz, 0.046);
-        const isBldgAtk = Boolean(aTile && (aTile.type === 'building' || aTile.type === 'urban_block'));
-        const inSqAtk = this.isSquadCamActive();
-        const isHovAtk = Boolean(hov && hov.x === a.x && hov.y === a.y);
-        if (inSqAtk) {
+      const isAssaultUnit = sel.typeId === 'ass';
+      const wpnSlotChk = isAssaultUnit ? canUnitUseWeaponSlot(state, sel, activeAssaultWpnOv) : { ok: true };
+      const wpnOpts = isAssaultUnit ? { weaponMode: activeAssaultWpnOv } : {};
+      if (wpnSlotChk.ok) {
+        for (let i = 0; i < at.length; i++) {
+          const a = at[i];
+          const enemyHere = getUnitAt(state, a.x, a.y);
+          if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
+          if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
+          // Strictly validate via src/core/combat.js canExecutePlayerAttack (range + LOS + AP + fog)
+          const coreAtkChk = canExecutePlayerAttack(state, sel, a.x, a.y, wpnOpts);
+          if (!coreAtkChk || !coreAtkChk.valid) continue;
+          validLiveTargetCount++;
+          const elev = getElevation(state, a.x, a.y);
+          const [wx, wy, wz] = tileToWorld3D(a.x, a.y, elev);
+          const aTile = getTile(state, a.x, a.y);
+          const aCut = this.getBuildingCutawayFactor(a.x, a.y);
+          const isBldgAtk = Boolean(aTile && (aTile.type === 'building' || aTile.type === 'urban_block'));
+          const ringY = isBldgAtk && aCut >= 0.45
+            ? wy + 0.082
+            : this._surfaceY(state, wx, wz, 0.056);
           if (isIndirectSelected) indirectTargetRingsCount++;
           else directTargetRingsCount++;
-          // In SquadCam: delicate contour ONLY on open-ground hovered target (ZERO red rings under building foundations!)
-          if (isHovAtk && !isBldgAtk) {
-            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.94, [0.88, 0.26, 0.22], 0, 0.06, 0.68, isSteppeMap ? sampleOverlayYHigh : null, 0.052));
-          }
-        } else if (isIndirectSelected) {
-          indirectTargetRingsCount++;
-          if (!isBldgAtk) {
-            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.96, [0.88, 0.26, 0.22], 0, 0.07, 0.74, isSteppeMap ? sampleOverlayYHigh : null, 0.062));
-          }
-        } else {
-          directTargetRingsCount++;
-          if (!isBldgAtk) {
-            attackTargetsBatch.appendBuilder(buildTileOverlayQuad(wx, ringY, wz, S * 0.95, [0.86, 0.24, 0.22], 0, 0.06, 0.70, isSteppeMap ? sampleOverlayYHigh : null, 0.054));
+          // Draw crisp flat Variant D hatched target cell on ground for every valid open-ground (or cutaway) enemy target!
+          // (Closed ambush buildings use Variant 3 fortified window + UAV bracket so zero red quads poke under walls!)
+          if (!isBldgAtk || aCut >= 0.45) {
+            attackTargetsBatch.appendBuilder(buildTargetHatchTileQuad(wx, ringY, wz, S * 0.96, isSteppeMap ? sampleOverlayYHigh : null));
+            targetHatchActiveCount++;
+            if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
           }
         }
       }
+    }
+    if (hatchTel) {
+      hatchTel.targetHatchActiveCount = targetHatchActiveCount;
+      hatchTel.outOfRangeTargetHatchCount = outOfRangeTargetHatchCount;
     }
 
     // 2b. Single crisp contextual Allied Line of Fire STRICTLY for selected unit -> hovered target
@@ -15584,7 +15711,14 @@ export class Renderer3D {
     // CRITICAL: Disable building camera-ray occlusion BEFORE drawing garrison figures & 3D units so soldiers NEVER dissolve!
     gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
 
-    // 5b. Draw 3D Garrison Fortifications + Pure 3D Visual Occupancy Contours & Roof Beacons (ZERO text signboards!)
+    // 5b. Draw 3D Garrison Fortifications + Stage 5.3 Fortified Ambush Firing Windows (existing PBR shader, 0 new samplers, 0 GC!)
+    const ovAmbushSolid = this.cache._map.get('ov:ambushWindowSolid');
+    if (ovAmbushSolid && ovAmbushSolid.count > 0 && !uiState.isPanorama && !uiState.cinemaDemoActive) {
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, ovAmbushSolid);
+      gl.drawArrays(gl.TRIANGLES, 0, ovAmbushSolid.count);
+    }
     for (let i = 0; i < garrisonDrawCalls.length; i++) {
       const g = garrisonDrawCalls[i];
       mat4Mul(this.camera.vpMat, g.model, mvp);
@@ -16129,10 +16263,10 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Calm static perimeter contour under valid attackable enemy tiles (ZERO harsh strobe pulse, 0 new shaders / 0 GC!)
+    // Stage 5.3 Node 1A: Crisp static Variant D target ground hatching (diagonal red hatch + perimeter + 4 amber corners, 0 strobe, 0 new shaders, 0 GC!)
     const ovAttack = this.cache._map.get('ov:attackTargets');
     if (ovAttack && ovAttack.count > 0 && !hideOverlay) {
-      const attackAlpha = 0.74;
+      const attackAlpha = 0.92;
       this._lastAttackPulseAlpha = attackAlpha;
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-1.6, -2.0);

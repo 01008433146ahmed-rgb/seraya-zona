@@ -15169,6 +15169,7 @@ export class GameLoop {
             }
             this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);
+            this.ui.syncHud6aAmbushCallouts?.(this.state, this.uiState, this.renderer?.renderer3d);
           }
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
           this.ui?.syncPoiBeamIcons?.(

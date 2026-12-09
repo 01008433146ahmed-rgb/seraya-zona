@@ -3294,6 +3294,101 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
 }
 
 /**
+ * Stage 5.3 Node 1A (Variant D): Flat tactical ground cell highlight for live enemies in valid weapon range & LOS.
+ * Renders strictly flat geometric quads (patternMode=0, ZERO fire/smoke/glow, ZERO new shaders, ZERO GC in render()):
+ *  - muted-red diagonal 45-degree hatch stripes clipped cleanly inside the square cell;
+ *  - thin crisp red cell perimeter;
+ *  - 4 compact amber L-corners at the cell corners.
+ */
+export function buildTargetHatchTileQuad(cx, topY, cz, size, sampleYFn = null) {
+  const mb = new MeshBuilder3D();
+  const h = size * 0.47;
+  const yAt = sampleYFn
+    ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
+    : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
+
+  const washCol = [0.78, 0.16, 0.14];
+  const hatchCol = [0.92, 0.22, 0.18];
+  const borderCol = [0.96, 0.24, 0.20];
+  const cornerCol = [0.98, 0.72, 0.22];
+
+  // 1. Subtle flat muted-red base tint inside square cell
+  mb.addQuad(
+    [cx - h, yAt(cx - h, cz + h, 0.0), cz + h],
+    [cx + h, yAt(cx + h, cz + h, 0.0), cz + h],
+    [cx + h, yAt(cx + h, cz - h, 0.0), cz - h],
+    [cx - h, yAt(cx - h, cz - h, 0.0), cz - h],
+    washCol,
+    0,
+    0.16
+  );
+
+  // 2. Crisp flat 45-degree diagonal muted-red hatch stripes clipped inside the cell
+  const hIn = h - 0.036;
+  const step = Math.max(0.32, hIn * 0.44);
+  const halfW = 0.046 * 0.70710678;
+  for (let c = -hIn * 1.65; c <= hIn * 1.65 + 1e-4; c += step) {
+    const uMin = Math.max(-hIn, c - hIn);
+    const uMax = Math.min(hIn, c + hIn);
+    if (uMax - uMin < 0.09) continue;
+    const v0 = c - uMin;
+    const v1 = c - uMax;
+    const cl = (v) => (v < -hIn ? -hIn : (v > hIn ? hIn : v));
+    const ax = cx + cl(uMin - halfW), az = cz + cl(v0 - halfW);
+    const bx = cx + cl(uMin + halfW), bz = cz + cl(v0 + halfW);
+    const cxp = cx + cl(uMax + halfW), czp = cz + cl(v1 + halfW);
+    const dx = cx + cl(uMax - halfW), dz = cz + cl(v1 - halfW);
+    mb.addQuad(
+      [ax, yAt(ax, az, 0.005), az],
+      [bx, yAt(bx, bz, 0.005), bz],
+      [cxp, yAt(cxp, czp, 0.005), czp],
+      [dx, yAt(dx, dz, 0.005), dz],
+      hatchCol,
+      0,
+      0.56
+    );
+  }
+
+  // 3. Thin crisp red cell perimeter (non-overlapping mitered edges)
+  const bw = 0.062;
+  const h2 = h + 0.018;
+  const addRect = (x0, z0, x1, z1, col, alpha, extraY) => {
+    mb.addQuad(
+      [x0, yAt(x0, z1, extraY), z1],
+      [x1, yAt(x1, z1, extraY), z1],
+      [x1, yAt(x1, z0, extraY), z0],
+      [x0, yAt(x0, z0, extraY), z0],
+      col,
+      0,
+      alpha
+    );
+  };
+  addRect(cx - h2, cz - h2, cx + h2, cz - h2 + bw, borderCol, 0.94, 0.010);
+  addRect(cx - h2, cz + h2 - bw, cx + h2, cz + h2, borderCol, 0.94, 0.010);
+  addRect(cx - h2, cz - h2 + bw, cx - h2 + bw, cz + h2 - bw, borderCol, 0.94, 0.010);
+  addRect(cx + h2 - bw, cz - h2 + bw, cx + h2, cz + h2 - bw, borderCol, 0.94, 0.010);
+
+  // 4. 4 compact crisp amber L-brackets at the cell corners
+  const armLen = Math.min(0.38, h2 * 0.42);
+  const armW = 0.095;
+  const cOut = h2 + 0.016;
+  // Top-left (-X, -Z)
+  addRect(cx - cOut, cz - cOut, cx - cOut + armLen, cz - cOut + armW, cornerCol, 0.98, 0.014);
+  addRect(cx - cOut, cz - cOut + armW, cx - cOut + armW, cz - cOut + armLen, cornerCol, 0.98, 0.014);
+  // Top-right (+X, -Z)
+  addRect(cx + cOut - armLen, cz - cOut, cx + cOut, cz - cOut + armW, cornerCol, 0.98, 0.014);
+  addRect(cx + cOut - armW, cz - cOut + armW, cx + cOut, cz - cOut + armLen, cornerCol, 0.98, 0.014);
+  // Bottom-left (-X, +Z)
+  addRect(cx - cOut, cz + cOut - armW, cx - cOut + armLen, cz + cOut, cornerCol, 0.98, 0.014);
+  addRect(cx - cOut, cz + cOut - armLen, cx - cOut + armW, cz + cOut - armW, cornerCol, 0.98, 0.014);
+  // Bottom-right (+X, +Z)
+  addRect(cx + cOut - armLen, cz + cOut - armW, cx + cOut, cz + cOut, cornerCol, 0.98, 0.014);
+  addRect(cx + cOut - armW, cz + cOut - armLen, cx + cOut, cz + cOut - armW, cornerCol, 0.98, 0.014);
+
+  return mb;
+}
+
+/**
  * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты" for `building` vs
  * sealed brick-rubble concrete compound for impassable `urban_block`!):
  *   - Enterable `building` (isEnterable=true): 0.45m outer perimeter with wide open doorway &

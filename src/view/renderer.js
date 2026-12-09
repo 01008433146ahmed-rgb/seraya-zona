@@ -5818,7 +5818,10 @@ export class Renderer {
       occludedTileOutlinesDrawn: 0,
       occludedUnitIds: [],
       unitTypeIconsCount: 0,
-      iconTypesCovered: []
+      iconTypesCovered: [],
+      natoBoxIconCount: 0,
+      silhouetteIconTypesCount: 0,
+      iconStyle: 'silhouette'
     };
 
     const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
@@ -6165,8 +6168,8 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = 24;
-      const tagH = 17;
+      const tagW = 26;
+      const tagH = 19;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
 
@@ -6332,86 +6335,142 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            // Stage 5 Node 2: Restrained military vector tactical unit-type markers (NATO/APP-6 inspired, zero neon, zero text clutter!)
+            // Stage 5.3 Node 3: Crisp recognizable minimalist unit silhouettes (ZERO NATO box/cross/oval/arrow icons!)
             const icx = sp.x;
             const icy = tagY + tagH * 0.5;
-            roundRectPath(c, tagX, tagY, tagW, tagH, 2.5);
+            roundRectPath(c, tagX, tagY, tagW, tagH, 3);
             if (isEnemy) {
-              c.fillStyle = isFocusUnit ? 'rgba(38, 15, 18, 0.92)' : 'rgba(24, 14, 16, 0.86)';
-              c.strokeStyle = isFocusUnit ? 'rgba(226, 98, 102, 0.94)' : 'rgba(192, 78, 82, 0.78)';
+              c.fillStyle = isFocusUnit ? 'rgba(40, 15, 18, 0.94)' : 'rgba(24, 14, 16, 0.88)';
+              c.strokeStyle = isFocusUnit ? 'rgba(232, 102, 104, 0.96)' : 'rgba(198, 82, 84, 0.82)';
               c.lineWidth = isFocusUnit ? 1.35 : 1.05;
             } else {
-              c.fillStyle = isSel ? 'rgba(28, 24, 15, 0.92)' : 'rgba(14, 21, 18, 0.86)';
-              c.strokeStyle = isSel ? 'rgba(218, 168, 62, 0.95)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.90)' : 'rgba(122, 162, 134, 0.72)');
+              c.fillStyle = isSel ? 'rgba(30, 25, 15, 0.94)' : 'rgba(14, 21, 18, 0.88)';
+              c.strokeStyle = isSel ? 'rgba(224, 174, 66, 0.96)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.92)' : 'rgba(122, 162, 134, 0.76)');
               c.lineWidth = isSel ? 1.4 : 1.05;
             }
             c.fill();
             c.stroke();
 
-            const icoCol = isEnemy ? '#f3d2d4' : (isSel ? '#fef3c7' : '#dce8de');
+            const icoCol = isEnemy ? '#f7d8da' : (isSel ? '#fef3c7' : '#e2eee4');
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
-            c.lineWidth = 1.2;
+            c.lineWidth = 1.25;
             c.lineCap = 'round';
             c.lineJoin = 'round';
             if (iconKind === 'fpv') {
-              // Fiber-Optic FPV / Drone: crisp tactical quadcopter X + 4 rotor ticks + center diamond + fiber-link arc
+              // FPV Drone / UAV: unmistakable cruciform quadcopter silhouette with 4 circular rotors + fuselage
+              c.lineWidth = 1.25;
               c.beginPath();
-              c.moveTo(icx - 5.2, icy - 3.6); c.lineTo(icx + 5.2, icy + 3.6);
-              c.moveTo(icx + 5.2, icy - 3.6); c.lineTo(icx - 5.2, icy + 3.6);
-              // Mini rotor tips
-              c.moveTo(icx - 6.8, icy - 3.6); c.lineTo(icx - 3.6, icy - 3.6);
-              c.moveTo(icx + 3.6, icy - 3.6); c.lineTo(icx + 6.8, icy - 3.6);
-              c.moveTo(icx - 6.8, icy + 3.6); c.lineTo(icx - 3.6, icy + 3.6);
-              c.moveTo(icx + 3.6, icy + 3.6); c.lineTo(icx + 6.8, icy + 3.6);
+              c.moveTo(icx - 5.4, icy - 4.0); c.lineTo(icx + 5.4, icy + 4.0);
+              c.moveTo(icx + 5.4, icy - 4.0); c.lineTo(icx - 5.4, icy + 4.0);
               c.stroke();
-              c.beginPath();
-              c.moveTo(icx, icy - 2.2); c.lineTo(icx + 2.2, icy); c.lineTo(icx, icy + 2.2); c.lineTo(icx - 2.2, icy);
-              c.closePath();
+              // Central drone fuselage / warhead body
+              roundRectPath(c, icx - 2.0, icy - 2.3, 4.0, 4.6, 1.0);
               c.fill();
-              if (tidIcon === 'fpv_fiber') {
-                // Subtle optical-fiber tether tail dot at bottom center
+              // 4 rotor rings at arm tips
+              c.lineWidth = 1.05;
+              for (const [rx, ry] of [[-5.8, -4.2], [5.8, -4.2], [-5.8, 4.2], [5.8, 4.2]]) {
                 c.beginPath();
-                c.moveTo(icx, icy + 2.4); c.lineTo(icx, icy + 5.4);
+                c.arc(icx + rx, icy + ry, 2.0, 0, Math.PI * 2);
+                c.stroke();
+              }
+              if (tidIcon === 'fpv_fiber') {
+                // Subtle optical-fiber tether tail
+                c.beginPath();
+                c.moveTo(icx, icy + 2.4); c.lineTo(icx, icy + 6.4);
                 c.stroke();
               }
             } else if (iconKind === 'tank') {
-              // Tank / Armor: classic military caterpillar track stadium/oval + compact center turret pip
+              // Tank / Armor: unmistakable side-profile tank with sloped tracked hull, turret & long cannon barrel
               c.beginPath();
-              roundRectPath(c, icx - 7.0, icy - 3.5, 14.0, 7.0, 3.5);
+              c.moveTo(icx - 8.2, icy + 4.2);
+              c.lineTo(icx - 7.0, icy + 0.6);
+              c.lineTo(icx + 5.2, icy + 0.6);
+              c.lineTo(icx + 7.2, icy + 4.2);
+              c.lineTo(icx + 5.8, icy + 5.6);
+              c.lineTo(icx - 6.8, icy + 5.6);
+              c.closePath();
+              c.fill();
+              // Turret silhouette
+              c.beginPath();
+              c.moveTo(icx - 4.2, icy + 0.6);
+              c.lineTo(icx - 2.6, icy - 3.2);
+              c.lineTo(icx + 2.4, icy - 3.2);
+              c.lineTo(icx + 3.6, icy + 0.6);
+              c.closePath();
+              c.fill();
+              // Protruding main gun barrel
+              c.lineWidth = 1.65;
+              c.beginPath();
+              c.moveTo(icx + 2.4, icy - 1.5);
+              c.lineTo(icx + 9.2, icy - 2.1);
               c.stroke();
-              c.beginPath();
-              c.arc(icx, icy, 1.5, 0, Math.PI * 2);
-              c.fill();
+              // Subtle dark roadwheel dots inside lower track for instant tank read
+              c.fillStyle = isEnemy ? '#220e10' : '#101815';
+              for (const wx of [-4.4, -0.8, 2.8]) {
+                c.beginPath();
+                c.arc(icx + wx, icy + 3.4, 1.05, 0, Math.PI * 2);
+                c.fill();
+              }
             } else if (iconKind === 'mortar') {
-              // Mortar crew: classic military upward mortar arrow rooted on a solid baseplate circle
+              // Mortar: unmistakable angled mortar tube on bipod legs with grounded baseplate
+              c.lineWidth = 1.65;
               c.beginPath();
-              c.arc(icx, icy + 3.4, 2.0, 0, Math.PI * 2);
-              c.fill();
+              c.moveTo(icx - 6.6, icy + 5.2);
+              c.lineTo(icx + 6.4, icy + 5.2);
+              c.stroke();
+              // Heavy angled mortar barrel tube
+              c.lineWidth = 2.35;
               c.beginPath();
-              c.moveTo(icx, icy + 1.8); c.lineTo(icx, icy - 4.6);
-              c.moveTo(icx - 3.4, icy - 1.6); c.lineTo(icx, icy - 4.8); c.lineTo(icx + 3.4, icy - 1.6);
+              c.moveTo(icx - 4.0, icy + 4.6);
+              c.lineTo(icx + 4.8, icy - 5.0);
+              c.stroke();
+              // Bipod support legs bracing tube to baseplate
+              c.lineWidth = 1.25;
+              c.beginPath();
+              c.moveTo(icx + 1.0, icy - 0.6);
+              c.lineTo(icx + 4.6, icy + 4.8);
+              c.moveTo(icx + 0.2, icy + 0.4);
+              c.lineTo(icx + 1.8, icy + 4.8);
               c.stroke();
             } else if (iconKind === 'support') {
-              // Static / EW / Fortification: restrained hollow tactical diamond
+              // EW / Support / HQ: parabolic radar dish with signal waves (zero NATO diamond!)
+              c.lineWidth = 1.25;
               c.beginPath();
-              c.moveTo(icx, icy - 4.4);
-              c.lineTo(icx + 4.8, icy);
-              c.lineTo(icx, icy + 4.4);
-              c.lineTo(icx - 4.8, icy);
-              c.closePath();
+              c.moveTo(icx - 4.8, icy + 5.4);
+              c.lineTo(icx - 1.6, icy + 0.6);
+              c.lineTo(icx + 1.6, icy + 5.4);
+              c.stroke();
+              c.beginPath();
+              c.arc(icx - 1.6, icy - 1.2, 3.6, Math.PI * 0.62, Math.PI * 1.48);
+              c.stroke();
+              c.beginPath();
+              c.arc(icx + 0.4, icy - 1.5, 3.4, -Math.PI * 0.40, Math.PI * 0.20);
+              c.stroke();
+              c.beginPath();
+              c.arc(icx + 0.4, icy - 1.5, 6.0, -Math.PI * 0.40, Math.PI * 0.20);
               c.stroke();
             } else {
-              // Infantry / Assault squad: classic military crossed diagonals inside tactical frame
-              const rx0 = icx - 6.8;
-              const ry0 = icy - 4.2;
-              const rw = 13.6;
-              const rh = 8.4;
-              c.strokeRect(rx0, ry0, rw, rh);
+              // Infantry / Assault / Ambush: unmistakable combat soldier in helmet silhouette (zero NATO cross/box!)
+              // Kevlar combat helmet dome + front visor lip
               c.beginPath();
-              c.moveTo(rx0, ry0); c.lineTo(rx0 + rw, ry0 + rh);
-              c.moveTo(rx0 + rw, ry0); c.lineTo(rx0, ry0 + rh);
-              c.stroke();
+              c.arc(icx, icy - 2.3, 3.8, Math.PI * 1.05, -0.05);
+              c.lineTo(icx + 4.8, icy - 1.5);
+              c.lineTo(icx + 4.1, icy - 0.5);
+              c.lineTo(icx - 4.3, icy - 0.5);
+              c.closePath();
+              c.fill();
+              // Head / chin profile
+              c.beginPath();
+              c.arc(icx, icy + 0.4, 2.0, 0, Math.PI);
+              c.fill();
+              // Broad combat shoulders / tactical vest bust
+              c.beginPath();
+              c.moveTo(icx - 6.0, icy + 6.0);
+              c.quadraticCurveTo(icx - 5.4, icy + 2.4, icx, icy + 2.3);
+              c.quadraticCurveTo(icx + 5.4, icy + 2.4, icx + 6.0, icy + 6.0);
+              c.closePath();
+              c.fill();
             }
             c.restore();
           }
@@ -6620,6 +6679,8 @@ export class Renderer {
       }
     }
 
+    markerStats.silhouetteIconTypesCount = markerStats.iconTypesCovered.length;
+    markerStats.natoBoxIconCount = 0;
     this._lastUnitMarkerStats = markerStats;
 
     // 1a-move. Step 9: Crisp 2px dashed contours (`setLineDash([6, 4])`) on reachable ground move tiles:

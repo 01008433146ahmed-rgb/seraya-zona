@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { canUseSmoke, getSmokeRange, getVictoryProgress } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -3541,7 +3541,10 @@ export class UIManager {
     this._lastHud6aBlSig = '';
     this._lastHud6aTcSig = '';
     this._lastHud6aEndSig = '';
+    this._lastHud6aWeaponsSig = '';
+    this._lastAmbushCalloutsSig = '';
     this._minimapBgSig = '';
+    this._minimapLang = '';
   }
 
   toggleSquadDossier(uid = null) {
@@ -3711,9 +3714,12 @@ export class UIManager {
     const cv = this._el('hud6a-minimap-cv');
     if (!wrap || !cv || !state || !state.grid) return;
     const lang = state.lang || this.lang || 'ru';
-    const lblEl = this._el('hud6a-minimap-lbl');
-    if (lblEl) lblEl.textContent = t(lang, 'hud6a.minimap_label');
-    cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
+    if (this._minimapLang !== lang) {
+      this._minimapLang = lang;
+      const lblEl = this._el('hud6a-minimap-lbl');
+      if (lblEl) lblEl.textContent = t(lang, 'hud6a.minimap_label');
+      cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
+    }
 
     const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
     const hideMap = Boolean(
@@ -3722,7 +3728,9 @@ export class UIManager {
       uiState?.isPanorama ||
       state.over
     );
-    wrap.classList.toggle('hidden', hideMap);
+    if (wrap.classList.contains('hidden') !== hideMap) {
+      wrap.classList.toggle('hidden', hideMap);
+    }
     if (hideMap) return;
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
@@ -4372,6 +4380,214 @@ export class UIManager {
     };
   }
 
+  /**
+   * Stage 5.3 Node 2B: Sync compact «ЗАСАДА» / «AMBUSH» callout plaques above fortified ambush firing windows
+   * in SquadCam. Uses a pre-allocated DOM pool + quantized dirty-signature guard (0 GC, 0 idle DOM writes!).
+   */
+  syncHud6aAmbushCallouts(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-ambush-callouts');
+    if (!wrap) return;
+    if (!this._ambushCalloutTelemetry) {
+      this._ambushCalloutTelemetry = {
+        visibleCount: 0,
+        activeWindowsCount: 0,
+        lang: this.lang || 'ru',
+        labelText: t(this.lang || 'ru', 'hud6a.ambush_callout'),
+        domWriteCount: 0
+      };
+    }
+    // Lazily create pre-allocated pool of 6 tag elements ONCE (zero per-frame DOM allocations)
+    if (!this._ambushTagPool) {
+      this._ambushTagPool = [];
+      const frag = document.createDocumentFragment();
+      const riflemanSvg =
+        '<svg class="hud6a-ambush-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
+          '<path d="M5.2 2.2 C3.7 2.2 2.7 3.2 2.7 4.7 H7.7 C7.7 3.2 6.7 2.2 5.2 2.2 Z"/>' +
+          '<circle cx="5.2" cy="5.8" r="1.25"/>' +
+          '<path d="M2.2 14.3 L2.8 8.3 C3.0 7.4 3.9 6.9 5.2 6.9 C6.4 6.9 7.3 7.3 7.7 8.0 L9.2 8.8 L14.8 8.2 V9.6 L11.4 10.0 L11.8 12.0 H10.4 L9.9 10.2 L7.6 10.4 L7.9 14.3 Z"/>' +
+        '</svg>';
+      for (let i = 0; i < 6; i++) {
+        const tag = document.createElement('div');
+        tag.className = 'hud6a-ambush-tag hidden';
+        tag.dataset.slot = String(i);
+        tag.innerHTML =
+          `<div class="hud6a-ambush-pill">${riflemanSvg}<span class="hud6a-ambush-lbl"></span></div>` +
+          '<span class="hud6a-ambush-stem" aria-hidden="true"></span>' +
+          '<span class="hud6a-ambush-dot" aria-hidden="true"></span>';
+        frag.appendChild(tag);
+        this._ambushTagPool.push({
+          el: tag,
+          lbl: tag.querySelector('.hud6a-ambush-lbl'),
+          visible: false,
+          lang: '',
+          sx: -9999,
+          sy: -9999
+        });
+      }
+      wrap.textContent = '';
+      wrap.appendChild(frag);
+      this._ambushCalloutLang = '';
+    }
+
+    const lang = state?.lang || this.lang || 'ru';
+    const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
+    const canShow = Boolean(
+      state &&
+      renderer3d &&
+      renderer3d.camera &&
+      renderer3d.camera.vpMat &&
+      isSquadCamNow &&
+      !uiState?.cinemaDemoActive &&
+      !uiState?.isPanorama &&
+      !state.over
+    );
+
+    const anchors = canShow && typeof renderer3d.getAmbushWindowAnchors === 'function'
+      ? renderer3d.getAmbushWindowAnchors()
+      : null;
+
+    const pool = this._ambushTagPool;
+    const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
+    const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
+
+    // Pre-allocated scratch slots for visible projected callouts (0 GC per frame)
+    if (!this._ambushProjScratch) {
+      this._ambushProjScratch = Array.from({ length: 6 }, () => ({ sx: 0, sy: 0, gx: -1, gy: -1, distSq: 0 }));
+    }
+    const scratch = this._ambushProjScratch;
+    let visCount = 0;
+    let activeWinCount = 0;
+
+    if (canShow && Array.isArray(anchors) && anchors.length > 0) {
+      const m = renderer3d.camera.vpMat;
+      const eye = renderer3d.camera.eyePos || renderer3d.camera.eye || [0, 0, 0];
+      const ex = eye[0] || 0;
+      const ey = eye[1] || 0;
+      const ez = eye[2] || 0;
+      for (let i = 0; i < anchors.length; i++) {
+        const a = anchors[i];
+        if (!a || !a.active) continue;
+        activeWinCount++;
+        const dx = ex - a.wx;
+        const dy = ey - a.wy;
+        const dz = ez - a.wz;
+        const distSq = dx * dx + dy * dy + dz * dz;
+        if (distSq > 240.25) continue; // > 15.5m away -> skip distant cross-map buildings
+        // Only show callout when viewing from front/oblique side of firing window facade
+        const faceDot = dx * a.faceOutX + dz * a.faceOutZ;
+        if (faceDot < -0.15) continue;
+        const cw = m[3] * a.wx + m[7] * a.wy + m[11] * a.wz + m[15];
+        if (cw <= 0.05) continue;
+        const cx = m[0] * a.wx + m[4] * a.wy + m[8] * a.wz + m[12];
+        const cy = m[1] * a.wx + m[5] * a.wy + m[9] * a.wz + m[13];
+        const cz = m[2] * a.wx + m[6] * a.wy + m[10] * a.wz + m[14];
+        const ndcZ = cz / cw;
+        if (ndcZ < -1 || ndcZ > 1) continue;
+        const sx = Math.round(((cx / cw) * 0.5 + 0.5) * vw);
+        const sy = Math.round((0.5 - (cy / cw) * 0.5) * vh);
+        // Keep strictly inside safe viewport area away from top compass, bottom weapons, left squads, right End Turn
+        const compassHalfBand = vw <= 1320 ? 198 : 226;
+        const minSafeY = Math.abs(sx - vw * 0.5) < compassHalfBand ? 124 : 58;
+        if (sx < 76 || sx > vw - 76 || sy < minSafeY || sy > vh - 126) continue;
+        if (sx < 276 && sy > vh - 246) continue;
+        if (sx > vw - 228 && sy > vh - 108) continue;
+        if (visCount < scratch.length) {
+          const dst = scratch[visCount++];
+          dst.sx = sx;
+          dst.sy = sy;
+          dst.gx = a.gx;
+          dst.gy = a.gy;
+          dst.distSq = distSq;
+        }
+      }
+    }
+
+    // Build compact dirty signature -> 0 DOM writes in idle!
+    let sig = `${lang}|${visCount}`;
+    for (let i = 0; i < visCount; i++) {
+      const sc = scratch[i];
+      sig += `|${sc.gx},${sc.gy}:${sc.sx},${sc.sy}`;
+    }
+
+    const tel = this._ambushCalloutTelemetry;
+    tel.visibleCount = visCount;
+    tel.activeWindowsCount = activeWinCount;
+    tel.lang = lang;
+
+    if (sig === this._lastAmbushCalloutsSig) {
+      return;
+    }
+    this._lastAmbushCalloutsSig = sig;
+
+    const lblText = t(lang, 'hud6a.ambush_callout');
+    tel.labelText = lblText;
+    this._ambushCalloutLang = lang;
+
+    for (let i = 0; i < pool.length; i++) {
+      const slot = pool[i];
+      if (i < visCount) {
+        const sc = scratch[i];
+        if (slot.lbl && slot.lang !== lang) {
+          slot.lbl.textContent = lblText;
+          slot.lang = lang;
+        }
+        if (!slot.visible) {
+          slot.el.classList.remove('hidden');
+          slot.visible = true;
+        }
+        if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
+          slot.sx = sc.sx;
+          slot.sy = sc.sy;
+          slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
+        }
+      } else if (slot.visible) {
+        slot.el.classList.add('hidden');
+        slot.visible = false;
+      }
+    }
+    tel.domWriteCount++;
+  }
+
+  getAmbushCalloutsTelemetry() {
+    const t0 = this._ambushCalloutTelemetry;
+    if (!t0) {
+      return {
+        visibleCount: 0,
+        activeWindowsCount: 0,
+        lang: this.lang || 'ru',
+        labelText: t(this.lang || 'ru', 'hud6a.ambush_callout'),
+        domWriteCount: 0
+      };
+    }
+    return { ...t0 };
+  }
+
+  getHud6aWeaponTargetsTelemetry() {
+    const t0 = this._hud6aWeaponTargets;
+    if (!t0) {
+      return {
+        mg: 0,
+        grenade: 0,
+        rpg: 0,
+        readySlots: [],
+        lang: this.lang || 'ru',
+        domWriteCount: 0
+      };
+    }
+    const readySlots = [];
+    if (t0.mg > 0) readySlots.push('mg');
+    if (t0.grenade > 0) readySlots.push('grenade');
+    if (t0.rpg > 0) readySlots.push('rpg');
+    return {
+      mg: t0.mg,
+      grenade: t0.grenade,
+      rpg: t0.rpg,
+      readySlots,
+      lang: t0.lang,
+      domWriteCount: t0.domWriteCount
+    };
+  }
+
   _updateHud6a(state, uiState = {}) {
     const root = this._el('hud-6a');
     if (!root || !state) return;
@@ -4524,18 +4740,32 @@ export class UIManager {
                 : 'hud6a.sq_status_ready';
           const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : 'is-ready';
           const stText = t(lang, stKey);
-          // Stage 5 Node 3B: Embedded inline SVG tactical portrait bust (0 external images, cdnHits=0!)
+          // Stage 5.3 Node 3: Embedded inline SVG unit silhouettes (0 NATO boxes/arrows, 0 external images, cdnHits=0!)
           const portraitSvg = (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
-            ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="4" y="15" width="20" height="7" rx="3.5"/><path d="M9 15 V10.5 H19 V15"/><line x1="19" y1="12.5" x2="25" y2="12.5"/></svg>'
+            ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="tank" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+                '<path d="M4 18.5 L6.2 14.5 H20.8 L23 18.5 L21.4 21.2 H5.6 Z" fill="currentColor" fill-opacity="0.26"/>' +
+                '<path d="M9.5 14.5 L11.2 10.4 H18.2 L19.4 14.5 Z" fill="currentColor" fill-opacity="0.34"/>' +
+                '<line x1="18.6" y1="12.0" x2="26.2" y2="11.2" stroke-width="1.65" stroke-linecap="round"/>' +
+                '<circle cx="8.2" cy="19.3" r="1.15" fill="currentColor"/><circle cx="13.5" cy="19.3" r="1.15" fill="currentColor"/><circle cx="18.8" cy="19.3" r="1.15" fill="currentColor"/>' +
+              '</svg>'
             : u.typeId === 'mor'
-              ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><circle cx="14" cy="21" r="3" fill="currentColor"/><line x1="14" y1="18" x2="14" y2="6"/><path d="M9 11 L14 6 L19 11"/></svg>'
+              ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="mortar" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+                  '<line x1="5" y1="22.5" x2="22.5" y2="22.5" stroke-width="2.0" stroke-linecap="round"/>' +
+                  '<line x1="8.8" y1="21.6" x2="19.8" y2="7.2" stroke-width="2.6" stroke-linecap="round"/>' +
+                  '<line x1="15.0" y1="14.2" x2="19.8" y2="22.0" stroke-width="1.5" stroke-linecap="round"/>' +
+                  '<line x1="13.6" y1="16.0" x2="16.2" y2="22.0" stroke-width="1.3" stroke-linecap="round"/>' +
+                '</svg>'
               : (u.typeId === 'fpv' || u.typeId === 'fpv_fiber')
-                ? '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><line x1="7" y1="8" x2="21" y2="20"/><line x1="21" y1="8" x2="7" y2="20"/><circle cx="14" cy="14" r="3" fill="currentColor"/></svg>'
-                : '<svg class="hud6a-sq-portrait-svg" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-                    '<path d="M8.5 12.2 C8.5 7.8 11 5.4 14 5.4 C17 5.4 19.5 7.8 19.5 12.2 Z" fill="currentColor" fill-opacity="0.22"/>' +
-                    '<path d="M7.6 12.2 H20.4"/>' +
+                ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="fpv" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+                    '<line x1="7.5" y1="8.5" x2="20.5" y2="19.5"/><line x1="20.5" y1="8.5" x2="7.5" y2="19.5"/>' +
+                    '<rect x="11.5" y="11.2" width="5" height="5.6" rx="1.2" fill="currentColor"/>' +
+                    '<circle cx="6.8" cy="7.8" r="2.7"/><circle cx="21.2" cy="7.8" r="2.7"/><circle cx="6.8" cy="20.2" r="2.7"/><circle cx="21.2" cy="20.2" r="2.7"/>' +
+                  '</svg>'
+                : '<svg class="hud6a-sq-portrait-svg" data-icon-kind="infantry" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+                    '<path d="M8.5 12.2 C8.5 7.8 11 5.4 14 5.4 C17 5.4 19.5 7.8 19.5 12.2 Z" fill="currentColor" fill-opacity="0.28"/>' +
+                    '<path d="M7.4 12.2 H20.6"/>' +
                     '<path d="M10.2 12.4 V14.6 C10.2 16.4 11.9 17.5 14 17.5 C16.1 17.5 17.8 16.4 17.8 14.6 V12.4"/>' +
-                    '<path d="M5.2 25.5 C5.8 20.6 9.1 18.6 14 18.6 C18.9 18.6 22.2 20.6 22.8 25.5" fill="currentColor" fill-opacity="0.16"/>' +
+                    '<path d="M5.2 25.5 C5.8 20.6 9.1 18.6 14 18.6 C18.9 18.6 22.2 20.6 22.8 25.5" fill="currentColor" fill-opacity="0.20"/>' +
                     '<line x1="14" y1="18.8" x2="14" y2="25.2" stroke-opacity="0.55"/>' +
                   '</svg>';
 
@@ -4615,7 +4845,8 @@ export class UIManager {
     }
 
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)
-    // Display and availability strictly use the unified per-weapon real action AP cost function!
+    // Stage 5.3 Node 1B: Evaluate valid live targets per weapon slot strictly via src/core/combat.js
+    // (respecting AP cost 2/2/3, range 3/2/3, and LOS) + dirty-flag guarded DOM writes (0 idle churn!).
     const rawActiveW = uiState?.assaultWeaponMode === 'grenade'
       ? 'grenade'
       : uiState?.assaultWeaponMode === 'rpg'
@@ -4635,25 +4866,70 @@ export class UIManager {
       { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip' },
       { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip' }
     ];
+    if (!this._hud6aWeaponTargets) {
+      this._hud6aWeaponTargets = { mg: 0, grenade: 0, rpg: 0, lang, domWriteCount: 0 };
+    }
+    const canQueryTargets = Boolean(
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      state.activeTeam === 'player' &&
+      !state.over &&
+      !uiState?.aiRunning
+    );
+    const slotChecks = [];
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
-      const card = this._el(`hud6a-w-${wd.id}`);
-      if (!card) continue;
       const wChk = canUnitUseWeaponSlot(state, sel, wd.id);
-      const isAct = activeW === wd.id;
-      card.classList.toggle('is-active', isAct);
-      card.classList.toggle('is-no-ap', !wChk.ok);
-      card.disabled = !wChk.ok;
-      card.dataset.apCost = String(wChk.cost);
-      card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
-      card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
-      card.setAttribute('title', t(lang, wd.tip));
-      const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
-      const apEl = this._el(`hud6a-w-${wd.id}-ap`);
-      const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
-      if (lblEl) lblEl.textContent = t(lang, wd.lbl);
-      if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
-      if (ammoEl) ammoEl.textContent = ammoStr;
+      let tgtCount = 0;
+      if (canQueryTargets && wChk.ok) {
+        const wOpts = sel.typeId === 'ass' ? { weaponMode: wd.id } : null;
+        const validTgs = getValidAttackTargets(state, sel, wOpts) || [];
+        for (let ti = 0; ti < validTgs.length; ti++) {
+          const tg = validTgs[ti];
+          const eu = getUnitAt(state, tg.x, tg.y);
+          if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
+            tgtCount++;
+          }
+        }
+      }
+      this._hud6aWeaponTargets[wd.id] = tgtCount;
+      slotChecks.push({ wd, wChk, tgtCount });
+      weaponsSig += `|${wd.id}:${wChk.ok ? 1 : 0}:${wChk.cost}:${tgtCount}`;
+    }
+    this._hud6aWeaponTargets.lang = lang;
+
+    if (weaponsSig !== this._lastHud6aWeaponsSig) {
+      this._lastHud6aWeaponsSig = weaponsSig;
+      this._hud6aWeaponTargets.domWriteCount++;
+      for (let wi = 0; wi < slotChecks.length; wi++) {
+        const { wd, wChk, tgtCount } = slotChecks[wi];
+        const card = this._el(`hud6a-w-${wd.id}`);
+        if (!card) continue;
+        const isAct = activeW === wd.id;
+        const isReadyTarget = Boolean(wChk.ok && tgtCount >= 1);
+        card.classList.toggle('is-active', isAct);
+        card.classList.toggle('is-no-ap', !wChk.ok);
+        card.classList.toggle('is-target-ready', isReadyTarget);
+        card.disabled = !wChk.ok;
+        card.dataset.apCost = String(wChk.cost);
+        card.dataset.readyTargets = String(tgtCount);
+        card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
+        card.setAttribute('title', t(lang, wd.tip));
+        const tgtEl = this._el(`hud6a-w-${wd.id}-tgt`);
+        if (tgtEl) {
+          tgtEl.classList.toggle('hidden', !isReadyTarget);
+          tgtEl.textContent = isReadyTarget ? t(lang, 'hud6a.w_target_fmt', { n: tgtCount }) : '';
+        }
+        const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
+        const apEl = this._el(`hud6a-w-${wd.id}-ap`);
+        const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
+        if (lblEl) lblEl.textContent = t(lang, wd.lbl);
+        if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
+        if (ammoEl) ammoEl.textContent = ammoStr;
+      }
     }
 
     // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & calm all-0-AP highlight (zero per-frame DOM churn!)
