@@ -593,6 +593,8 @@ export class GameLoop {
     this.uiState.squadCamActive = false;
     this.uiState.stage3Weather = 'snow';
     this.uiState.assaultWeaponMode = 'mg';
+    this.uiState.hoverWeaponPreview = null;
+    this.ui?.clearOffscreenThreats?.();
     this._lastMoveAckAtMs = 0;
     this._lastMoveAck = null;
     this._lastSquadIncomingFireMs = 0;
@@ -1376,6 +1378,7 @@ export class GameLoop {
     this.uiState.hoverBlockedTile = null;
     this.uiState.hoverInaccessibleBuilding = null;
     this.uiState.hoverFireLine = null;
+    this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
     this.uiState.hoverRpgBreach = null;
@@ -5067,6 +5070,9 @@ export class GameLoop {
     }
     // Pin persistent ambush marker on enemy firing tile/window (stays in 3D + minimap until inspected/cleared!)
     this.renderer?.markAmbushTile?.(s, fx, fy);
+    if (inSqCamNow) {
+      this.ui?.registerOffscreenThreatAlert?.(fx, fy, { kind: 'incoming_fire', ttlMs: 3800 });
+    }
     const directLos = Math.max(Math.abs(fx - tx), Math.abs(fy - ty)) <= 1 || MapEngine.hasLos(s, fx, fy, tx, ty);
     if (!directLos) {
       return { ok: false, reason: 'no_los' };
@@ -5258,6 +5264,9 @@ export class GameLoop {
         label: t(lang, 'hud.ambush_intercept_float'),
         unitId: target?.uid ?? ow.targetId ?? null
       });
+      if (target?.team === 'player' && this.isSquadCamActive()) {
+        this.ui?.registerOffscreenThreatAlert?.(fromX, fromY, { kind: 'ambush', ttlMs: 3800 });
+      }
       this.renderer?.spawnCombatEvents?.(
         [
           {
@@ -8112,6 +8121,7 @@ export class GameLoop {
    */
   _clearAimLinesForShot(suppressMs = 600) {
     this.uiState.hoverFireLine = null;
+    this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverLosBlocker = null;
     this.uiState.reconHoverInfo = null;
     this.uiState.reconHoverTiles = null;
@@ -10208,6 +10218,7 @@ export class GameLoop {
                 if (nearestThreat) {
                   const threatYaw = Math.atan2(-(nearestThreat.y - su.y), nearestThreat.x - su.x);
                   this.renderer?.slewUnitFacingToward?.(su.uid, threatYaw, 280);
+                  this.ui?.registerOffscreenThreatAlert?.(nearestThreat.x, nearestThreat.y, { kind: 'contact', ttlMs: 3800 });
                   // Restrained visual-audio focus micro-response on first direct-LOS enemy contact (0 banners, 0 anchor drift)
                   soundEngine.playContactFocusTick(this._tilePan(nearestThreat.x, nearestThreat.y), 'contact');
                   this.ui?.triggerSquadCamFocusPulse?.(220);
@@ -11432,6 +11443,7 @@ export class GameLoop {
       this.uiState.hoverApPreview = null;
       this.uiState.hoverArmorShielded = false;
       this.uiState.hoverFireLine = null;
+      this.uiState.hoverWeaponPreview = null;
       this.uiState.hoverLosBlocker = null;
       this.uiState.hoverSmokeTiles = null;
       this.uiState.hoverInaccessibleBuilding = null;
@@ -11464,6 +11476,7 @@ export class GameLoop {
     this.uiState.hoverApPreview = null;
     this.uiState.hoverArmorShielded = false;
     this.uiState.hoverFireLine = null;
+    this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverLosBlocker = null;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverInaccessibleBuilding = null;
@@ -11512,13 +11525,109 @@ export class GameLoop {
       if (this.renderer?.canvas) this.renderer.canvas.style.cursor = inSmokeRange ? 'crosshair' : '';
     }
 
-    // Single crisp color-coded line of fire when hovering any alive visible enemy
-    // (or any valid indirect-fire target tile for mortars / indirect artillery!)
     // Strictly suppressed while an outgoing shot is slewing or in flight!
     const aimLinesSuppressedNow = Boolean(
       (this.renderer?._aimLineSuppressMs || 0) > 0 ||
       this.renderer?.renderer3d?.hasActiveOutgoingAttackFx?.()
     );
+
+    // Stage 5.2 Node 3: Grenade (2, max 2t) & RPG-7 (3, max 3t) 3D Trajectory Preview on Hover
+    // Strictly backed by src/core/combat.js & src/core/map.js validation (0 duplicated formulas, 0 cost when rifle/idle!)
+    const activeWpnPreviewMode = (
+      !aimLinesSuppressedNow &&
+      s.activeTeam === 'player' &&
+      su &&
+      su.alive &&
+      su.team === 'player' &&
+      su.typeId === 'ass' &&
+      !su.acted &&
+      !su.entrenched &&
+      (su.ap || 0) > 0 &&
+      !this.renderer?.renderer3d?._unitMarches?.has?.(su.uid) &&
+      (s.activeActionMode === 'normal' || s.activeActionMode === 'fire_mode') &&
+      (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg') &&
+      !(x === su.x && y === su.y) &&
+      isInBounds(s, x, y)
+    ) ? this.uiState.assaultWeaponMode : null;
+    if (activeWpnPreviewMode) {
+      const wpnOpts = { weaponMode: activeWpnPreviewMode };
+      const pvCore = CombatSystem.previewAttack(s, su, x, y, wpnOpts);
+      const effRange = CombatSystem.getEffectiveAttackRange(s, su, wpnOpts);
+      const maxRange = effRange?.maxRange || (activeWpnPreviewMode === 'rpg' ? 3 : 2);
+      const minRange = effRange?.minRange || 1;
+      const dist = MapEngine.manhattanDist(su.x, su.y, x, y);
+      const hasEnemyTarget = Boolean(isVisibleEnemy);
+      const coreExec = hasEnemyTarget ? CombatSystem.canExecutePlayerAttack(s, su, x, y, wpnOpts) : null;
+      const losBlocker = MapEngine.findLosBlocker?.(s, su.x, su.y, x, y) || null;
+      const losOk = !losBlocker && MapEngine.hasLos(s, su.x, su.y, x, y);
+      const apNeed = activeWpnPreviewMode === 'rpg' ? 3 : 2;
+      const hasEnoughAp = (su.ap || 0) >= apNeed;
+      const targetTileObj = getTile(s, x, y);
+      const isRpgBreachable = Boolean(
+        activeWpnPreviewMode === 'rpg' &&
+        CombatSystem.canRpgBreachTile?.(s, su, x, y)
+      );
+      const isEmptySolidWall = Boolean(
+        !hasEnemyTarget &&
+        !isRpgBreachable &&
+        targetTileObj &&
+        (targetTileObj.type === 'building' || targetTileObj.type === 'urban_block')
+      );
+      const rangeOk = dist >= minRange && dist <= maxRange;
+      const coreValidForTile = hasEnemyTarget
+        ? Boolean(coreExec?.valid && pvCore?.valid)
+        : Boolean(rangeOk && losOk && !isEmptySolidWall && pvCore?.reasonKey !== 'fail.too_far' && pvCore?.reasonKey !== 'fail.no_los' && pvCore?.reasonKey !== 'fail.no_ammo');
+      const isValidPreview = Boolean(coreValidForTile && hasEnoughAp);
+      let blockReason = null;
+      let blockerX = -1;
+      let blockerY = -1;
+      let hasBlocker = false;
+      if (!isValidPreview) {
+        if (!losOk || pvCore?.reasonKey === 'fail.no_los') {
+          blockReason = 'los_blocked';
+          if (losBlocker && Number.isFinite(losBlocker.x) && Number.isFinite(losBlocker.y)) {
+            blockerX = losBlocker.x;
+            blockerY = losBlocker.y;
+            hasBlocker = true;
+          }
+        } else if (isEmptySolidWall) {
+          blockReason = 'wall_blocked';
+          blockerX = x;
+          blockerY = y;
+          hasBlocker = true;
+        } else if (!rangeOk || pvCore?.reasonKey === 'fail.too_far') {
+          blockReason = 'out_of_range';
+        } else if (!hasEnoughAp || pvCore?.reasonKey === 'fail.no_ap') {
+          blockReason = 'no_ap';
+        } else {
+          blockReason = pvCore?.reasonKey || 'blocked';
+        }
+      }
+      this.uiState.hoverWeaponPreview = {
+        weaponMode: activeWpnPreviewMode,
+        unitId: su.uid,
+        fromX: su.x,
+        fromY: su.y,
+        toX: x,
+        toY: y,
+        valid: isValidPreview,
+        coreValid: coreValidForTile,
+        blockReason,
+        dist,
+        maxRange,
+        minRange,
+        losOk,
+        rangeOk,
+        hasBlocker,
+        blockerX,
+        blockerY,
+        hasEnemyTarget,
+        coreReasonKey: hasEnemyTarget ? (coreExec?.reasonKey || pvCore?.reasonKey || null) : (pvCore?.reasonKey || null)
+      };
+    }
+
+    // Single crisp color-coded line of fire when hovering any alive visible enemy
+    // (or any valid indirect-fire target tile for mortars / indirect artillery!)
     if (!aimLinesSuppressedNow && !isBakhmutPolygonScenario(s) && s.activeTeam === 'player' && su && su.alive && (s.activeActionMode === 'normal' || s.activeActionMode === 'fpv_launch' || s.activeActionMode === 'fire_mode')) {
       const suDef = getUnitType(su.typeId);
       const isIndirectArty = Boolean(
@@ -15058,6 +15167,8 @@ export class GameLoop {
               this._lastMinimapSyncMs = nowTs;
               this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d);
             }
+            this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
+            this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);
           }
           this.ui?.syncSquadEdgeThreats?.(this.renderer?.renderer3d?._edgeThreats, Boolean(this.uiState.squadCamActive));
           this.ui?.syncPoiBeamIcons?.(
