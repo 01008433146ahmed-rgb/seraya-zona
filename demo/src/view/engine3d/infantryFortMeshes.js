@@ -44,8 +44,9 @@ function addAmmoCrate(b, cx, cy, cz, rotY = 0, col = CRATE_GREEN) {
  */
 function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   const s = spec.scale ?? 1.0;
-  const hipY = COMPACT_SOLDIER_METRICS.hipY * s;
-  const hipZ = 0.040 * s;
+  const combatCrouch = Boolean(spec.combatCrouch);
+  const hipY = (combatCrouch ? 0.210 : COMPACT_SOLDIER_METRICS.hipY) * s;
+  const hipZ = (combatCrouch ? 0.044 : 0.040) * s;
 
   const torsoMb = new MeshBuilder3D();
   torsoMb.addSoldierUpperBody3D(pal, {
@@ -56,14 +57,14 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   });
 
   const legLMb = new MeshBuilder3D();
-  legLMb.addSoldierFullLeg3D(pal, { scale: s });
+  legLMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch });
 
   const legRMb = new MeshBuilder3D();
-  legRMb.addSoldierFullLeg3D(pal, { scale: s });
+  legRMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch });
 
   const pose = spec.pose || 'stand';
   const flankSide = pose === 'crouch_flank_l' ? -1 : (pose === 'crouch_flank_r' ? 1 : 0);
-  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: pose, flankSide };
+  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: pose, flankSide, hipY, combatCrouch };
 
   // Lightweight 0-vertex transform root (0 draw call, holds formation position, corridor yaw & vertical step bob)
   nodesOut.push(new RigNode3D(name, new Float32Array(0), {
@@ -164,22 +165,20 @@ function buildInfantryRig(pal) {
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
   // Dark graphite / matte tactical olive assault palette (isMatteGear = 1.0, unitYellowTintCount = 0!)
+  // Helmet lifted to matte olive-slate so volumetric dome separates cleanly from dark uniform in SquadCam rear view.
   const darkPal = {
     ...pal,
     uniform: [0.125, 0.138, 0.142],
-    helmet: [0.084, 0.092, 0.098]
+    helmet: [0.275, 0.298, 0.268]
   };
 
-  // Stage 5.4: Staggered 4-soldier assault wedge strictly inside [-0.95, +0.95] tile bounds with 4 distinct baked combat stances:
-  //   0) Point vanguard: low one-knee firing stance (AK-12 rifle)
-  //   1) Right flanker: low combat half-crouch, wide-set legs, forward lean (LMG shouldered)
-  //   2) Left flanker: low combat half-crouch, wide-set legs, forward lean (AK rifle + assault backpack)
-  //   3) Anti-armor rear: braced RPG-7 shoulder launcher stance (PG-7V warhead + flared venturi)
+  // Stage 5.8 Node 2.1 & 2.2: All 4 assault fighters in low bent-knee tactical half-crouch (~20% lower CoG),
+  // staggered depth & spread sector yaw (+-16..21 deg, zero parallel rank), high-contrast olive-grey assault packs & clear rifle silhouettes!
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.30, z: -0.18, rot:  0.00, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak' },
-    { name: 'storm_2',       x:  0.16, z:  0.28, rot:  0.00, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner' },
-    { name: 'storm_3',       x: -0.20, z: -0.32, rot:  0.00, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack', assaultBackpack: true },
-    { name: 'storm_4',       x: -0.28, z:  0.12, rot:  0.00, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier' }
+    { name: 'assault_wedge', x:  0.28, z: -0.18, rot:  0.28, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
+    { name: 'storm_2',       x:  0.20, z:  0.24, rot: -0.34, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
+    { name: 'storm_3',       x: -0.14, z: -0.26, rot:  0.36, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
+    { name: 'storm_4',       x: -0.26, z:  0.14, rot: -0.30, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
@@ -204,10 +203,14 @@ function buildAssaultRig(pal) {
       role: sp.role,
       x: sp.x,
       z: sp.z,
+      rot: sp.rot,
       pose: sp.pose,
       weapon: sp.w,
+      combatCrouch: Boolean(sp.combatCrouch),
       assaultBackpack: Boolean(sp.assaultBackpack)
     })),
+    squadCombatCrouchActive: true,
+    crouchHipDropPct: 20.5,
     distinctSquadStancesCount: new Set(stormSpecs.map((sp) => sp.pose)).size,
     squadHasRpgCarrier: stormSpecs.some((sp) => sp.w === 'rpg'),
     soldierSubmeshCount: 3,

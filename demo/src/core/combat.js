@@ -799,7 +799,8 @@ export function getEffectiveAttackRange(state, unit, opts = null) {
     maxRange += VETERAN_TRAITS.counter_battery.rangeBonus || 1;
   }
 
-  if (!isFiberFpv && isUnitLowSupply(unit) && maxRange > 2) {
+  const isCloseInfantryAssault = unitType.id === 'ass' && (!opts?.weaponMode || opts.weaponMode === 'mg' || opts.weaponMode === 'rpg');
+  if (!isFiberFpv && !isCloseInfantryAssault && isUnitLowSupply(unit) && maxRange > 2) {
     maxRange -= 1;
   }
 

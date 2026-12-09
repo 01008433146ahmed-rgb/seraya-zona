@@ -4964,7 +4964,8 @@ export class UIManager {
           const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
           const cHp = Math.max(0, Math.round(u.hp ?? 0));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
-          const hpCls = hpPct <= 30 ? ' is-low' : hpPct <= 60 ? ' is-mid' : '';
+          const isWounded = hpPct < 80;
+          const hpCls = hpPct <= 45 ? ' is-low' : isWounded ? ' is-mid' : '';
           const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
@@ -4981,36 +4982,47 @@ export class UIManager {
               ? 'hud6a.sq_status_no_ap'
               : isSel
                 ? 'hud6a.sq_status_active'
-                : 'hud6a.sq_status_ready';
-          const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : 'is-ready';
+                : isWounded
+                  ? 'hud6a.sq_status_wounded'
+                  : 'hud6a.sq_status_ready';
+          const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : isWounded ? 'is-wounded' : 'is-ready';
           const stText = t(lang, stKey);
-          // Stage 5.3 Node 3: Embedded inline SVG unit silhouettes (0 NATO boxes/arrows, 0 external images, cdnHits=0!)
+          const sqStateTag = isSel ? 'active' : isZeroAp ? 'no_ap' : isWounded ? 'wounded' : isDefending ? 'defend' : 'ready';
+          // Stage 5.8 Node 2.3: Large high-contrast military inline-SVG tactical unit icons (strictly 0 NATO boxes, 0 external assets, cdnHits=0!)
           const portraitSvg = (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
-            ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="tank" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-                '<path d="M4 18.5 L6.2 14.5 H20.8 L23 18.5 L21.4 21.2 H5.6 Z" fill="currentColor" fill-opacity="0.26"/>' +
-                '<path d="M9.5 14.5 L11.2 10.4 H18.2 L19.4 14.5 Z" fill="currentColor" fill-opacity="0.34"/>' +
-                '<line x1="18.6" y1="12.0" x2="26.2" y2="11.2" stroke-width="1.65" stroke-linecap="round"/>' +
-                '<circle cx="8.2" cy="19.3" r="1.15" fill="currentColor"/><circle cx="13.5" cy="19.3" r="1.15" fill="currentColor"/><circle cx="18.8" cy="19.3" r="1.15" fill="currentColor"/>' +
+            ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="tank" data-icon-style="silhouette" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+                '<path d="M4.5 21 L7 16.5 H23.5 L26 21 L24 24.5 H6.5 Z" fill="currentColor" fill-opacity="0.28"/>' +
+                '<path d="M10.5 16.5 L12.5 11.5 H20.5 L22 16.5 Z" fill="currentColor" fill-opacity="0.38"/>' +
+                '<line x1="21" y1="13.5" x2="29.5" y2="12.5" stroke-width="1.9" stroke-linecap="round"/>' +
+                '<circle cx="9.2" cy="22" r="1.35" fill="currentColor"/><circle cx="15.2" cy="22" r="1.35" fill="currentColor"/><circle cx="21.2" cy="22" r="1.35" fill="currentColor"/>' +
               '</svg>'
             : u.typeId === 'mor'
-              ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="mortar" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
-                  '<line x1="5" y1="22.5" x2="22.5" y2="22.5" stroke-width="2.0" stroke-linecap="round"/>' +
-                  '<line x1="8.8" y1="21.6" x2="19.8" y2="7.2" stroke-width="2.6" stroke-linecap="round"/>' +
-                  '<line x1="15.0" y1="14.2" x2="19.8" y2="22.0" stroke-width="1.5" stroke-linecap="round"/>' +
-                  '<line x1="13.6" y1="16.0" x2="16.2" y2="22.0" stroke-width="1.3" stroke-linecap="round"/>' +
+              ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="mortar" data-icon-style="silhouette" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.55" aria-hidden="true">' +
+                  '<line x1="5.5" y1="25.5" x2="26" y2="25.5" stroke-width="2.2" stroke-linecap="round"/>' +
+                  '<line x1="10" y1="24.5" x2="22.8" y2="8" stroke-width="2.9" stroke-linecap="round"/>' +
+                  '<line x1="17.2" y1="16" x2="22.8" y2="25" stroke-width="1.7" stroke-linecap="round"/>' +
+                  '<line x1="15.5" y1="18.2" x2="18.6" y2="25" stroke-width="1.45" stroke-linecap="round"/>' +
                 '</svg>'
               : (u.typeId === 'fpv' || u.typeId === 'fpv_fiber')
-                ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="fpv" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-                    '<line x1="7.5" y1="8.5" x2="20.5" y2="19.5"/><line x1="20.5" y1="8.5" x2="7.5" y2="19.5"/>' +
-                    '<rect x="11.5" y="11.2" width="5" height="5.6" rx="1.2" fill="currentColor"/>' +
-                    '<circle cx="6.8" cy="7.8" r="2.7"/><circle cx="21.2" cy="7.8" r="2.7"/><circle cx="6.8" cy="20.2" r="2.7"/><circle cx="21.2" cy="20.2" r="2.7"/>' +
+                ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="fpv" data-icon-style="silhouette" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+                    '<line x1="8.5" y1="9.5" x2="23.5" y2="22.5"/><line x1="23.5" y1="9.5" x2="8.5" y2="22.5"/>' +
+                    '<rect x="13" y="12.8" width="6" height="6.4" rx="1.2" fill="currentColor"/>' +
+                    '<circle cx="7.5" cy="8.5" r="3.1"/><circle cx="24.5" cy="8.5" r="3.1"/><circle cx="7.5" cy="23.5" r="3.1"/><circle cx="24.5" cy="23.5" r="3.1"/>' +
                   '</svg>'
-                : '<svg class="hud6a-sq-portrait-svg" data-icon-kind="infantry" data-icon-style="silhouette" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-                    '<path d="M8.5 12.2 C8.5 7.8 11 5.4 14 5.4 C17 5.4 19.5 7.8 19.5 12.2 Z" fill="currentColor" fill-opacity="0.28"/>' +
-                    '<path d="M7.4 12.2 H20.6"/>' +
-                    '<path d="M10.2 12.4 V14.6 C10.2 16.4 11.9 17.5 14 17.5 C16.1 17.5 17.8 16.4 17.8 14.6 V12.4"/>' +
-                    '<path d="M5.2 25.5 C5.8 20.6 9.1 18.6 14 18.6 C18.9 18.6 22.2 20.6 22.8 25.5" fill="currentColor" fill-opacity="0.20"/>' +
-                    '<line x1="14" y1="18.8" x2="14" y2="25.2" stroke-opacity="0.55"/>' +
+                : '<svg class="hud6a-sq-portrait-svg" data-icon-kind="assault" data-icon-style="silhouette" data-icon-v="58" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="miter" aria-hidden="true">' +
+                    // Tactical Ops-Core helmet dome + rail rim
+                    '<path d="M9.4 13.0 C9.4 7.6 12.2 4.8 16 4.8 C19.8 4.8 22.6 7.6 22.6 13.0 Z" fill="currentColor" fill-opacity="0.34"/>' +
+                    '<path d="M8.0 13.0 H24.0" stroke-width="1.8"/>' +
+                    // Ballistic visor / goggles band + jaw collar
+                    '<rect x="11.2" y="13.2" width="9.6" height="2.8" rx="0.6" fill="currentColor" fill-opacity="0.58" stroke-width="1.1"/>' +
+                    '<path d="M11.6 16.0 V17.2 C11.6 18.7 13.5 19.6 16 19.6 C18.5 19.6 20.4 18.7 20.4 17.2 V16.0"/>' +
+                    // Armored plate-carrier shoulders + assault chevron emblem
+                    '<path d="M4.6 28.4 L6.4 22.2 L11.4 20.2 H20.6 L25.6 22.2 L27.4 28.4 Z" fill="currentColor" fill-opacity="0.24"/>' +
+                    '<path d="M12.2 21.8 L16 25.0 L19.8 21.8" stroke-width="1.75" stroke-linecap="square"/>' +
+                    '<path d="M13.4 25.0 L16 27.2 L18.6 25.0" stroke-width="1.35" stroke-opacity="0.82"/>' +
+                    // Crossed rifle barrel silhouette accent behind right shoulder
+                    '<line x1="23.0" y1="6.4" x2="27.2" y2="18.8" stroke-width="1.6" stroke-linecap="square" stroke-opacity="0.85"/>' +
+                    '<line x1="24.2" y1="10.2" x2="26.4" y2="9.4" stroke-width="1.3" stroke-opacity="0.85"/>' +
                   '</svg>';
 
           const rowWrap = document.createElement('div');
@@ -5019,13 +5031,14 @@ export class UIManager {
           const card = document.createElement('button');
           card.type = 'button';
           card.id = `hud6a-squad-${i + 1}`;
-          card.className = `hud6a-squad-card${isSel ? ' is-selected' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
+          card.className = `hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
           card.dataset.uid = String(u.uid);
           card.dataset.ap = String(cAp);
+          card.dataset.sqState = sqStateTag;
           card.setAttribute('aria-pressed', isSel ? 'true' : 'false');
           card.setAttribute('title', `${squadName} · ${stText} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
           card.innerHTML =
-            `<span class="hud6a-sq-portrait" aria-hidden="true">${portraitSvg}</span>` +
+            `<span class="hud6a-sq-portrait" aria-hidden="true">${portraitSvg}<span class="hud6a-sq-state-pip"></span></span>` +
             `<div class="hud6a-sq-body">` +
               `<div class="hud6a-sq-row">` +
                 `<span class="hud6a-sq-name">${squadName}</span>` +

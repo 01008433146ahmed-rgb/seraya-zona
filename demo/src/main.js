@@ -7405,6 +7405,23 @@ export class GameLoop {
       this.state.activeTeam = 'player';
       setPhase(this.state, 0);
       UnitManager.startTeamTurn(this.state, 'player');
+      // Stage 5.8 Node 1.2: Preserve proving-ground open-tile visibility on Turn 2+ (matching applyBakhmutPolygonLayout)
+      // while leaving untouched ambush houses' `spotted`/`ambushRevealed` false so un-triggered ambushes still intercept!
+      if (isBakhmutPolygonScenario(this.state) && this.state.fog?.player) {
+        const pFog = this.state.fog.player;
+        for (let py = 0; py < pFog.length; py++) {
+          const row = pFog[py];
+          if (!row) continue;
+          for (let px = 0; px < row.length; px++) row[px] = 0;
+        }
+        const polyUnits = this.state.units || [];
+        for (let ui = 0; ui < polyUnits.length; ui++) {
+          const pu = polyUnits[ui];
+          if (!pu || !pu.alive || pu.team === 'player') continue;
+          if (!pu.concealedFor) pu.concealedFor = { player: false, enemy: false };
+          pu.concealedFor.player = false;
+        }
+      }
       this.renderer?.renderer3d?.vfx?.decayCraterEmbersOnTurn?.();
       if (this.state.lastTurnDamageEvents?.length) {
         this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
@@ -8338,6 +8355,9 @@ export class GameLoop {
           if (defenderBefore.hp <= 0) {
             defenderBefore.alive = false;
             attacker.kills = (attacker.kills || 0) + 1;
+            this.renderer?.renderer3d?.invalidateAmbushOverlays?.();
+            this._recomputeHighlights();
+            this.ui?.invalidateHud6aCache?.();
           }
           this.renderer?.spawnFloatingText(
             pending.tx,

@@ -2240,6 +2240,33 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           watcher.didActionThisTurn = true;
           watcher.overwatchReady = false;
           watcher.overwatch = false;
+          // Stage 5.8 Node 1.2: Firing an ambush/overwatch shot immediately exposes the shooter's tile
+          // for the current AND next turn so the ambushed squad can retaliate with Rifle/Grenade/RPG!
+          watcher.spotted = true;
+          watcher.ambushRevealed = true;
+          if (!watcher.concealedFor) watcher.concealedFor = { player: false, enemy: false };
+          watcher.concealedFor[unit.team] = false;
+          if (teamFogGrid?.[watcher.y]) {
+            teamFogGrid[watcher.y][watcher.x] = 0;
+          }
+          if (!Array.isArray(state.spottedTiles)) state.spottedTiles = [];
+          const owExpTurn = (state.turn || 1) + 1;
+          const existingOwSpot = state.spottedTiles.find(
+            (st) => st && st.team === unit.team && st.x === watcher.x && st.y === watcher.y && st.source === 'ambush_fire'
+          );
+          if (existingOwSpot) {
+            existingOwSpot.expiresTurn = Math.max(existingOwSpot.expiresTurn || owExpTurn, owExpTurn);
+          } else {
+            state.spottedTiles.push({
+              x: watcher.x,
+              y: watcher.y,
+              radius: 0,
+              team: unit.team,
+              expiresTurn: owExpTurn,
+              source: 'ambush_fire',
+              spotterUnitId: unit.uid ?? null
+            });
+          }
           if (watcher.ammo !== null && watcher.ammo !== undefined) {
             watcher.ammo = Math.max(0, watcher.ammo - 1);
           }
@@ -4410,6 +4437,7 @@ export function startTeamTurn(state, team) {
     }
 
     unit.acted = false;
+    unit.attacked = false;
     unit.moved = false;
     unit.drilledThisTurn = false;
 
