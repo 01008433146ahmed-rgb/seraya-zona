@@ -2809,11 +2809,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       const t = state.grid[gy]?.[gx]?.type;
       return t === 'road' || t === 'grass' || t === 'ruins' || t === 'barricade' || t === 'crater';
     };
-    const addAlleyWallSconce = (bx, by, bz, dirX, dirZ, isEmerg, isFlick) => {
-      const mountY = by + 2.42;
-      // Building footprint is 1.60m (X) x 1.30m (Z) -> seat wall bracket flush into concrete facade (0 floating gap!)
-      const wallX = bx + dirX * 0.79;
-      const wallZ = bz + dirZ * 0.64;
+    const getBldgWallFaceXZ = (b, dirX, dirZ) => {
+      const fs = b.facadeSpec || { cxOff: 0, czOff: 0, w: 1.60, d: 1.32 };
+      const cx0 = b.wx + (fs.cxOff || 0);
+      const cz0 = b.wz + (fs.czOff || 0);
+      const hx = (fs.w || 1.60) * 0.5;
+      const hz = (fs.d || 1.32) * 0.5;
+      if (dirX !== 0) {
+        return [cx0 + dirX * (hx - 0.01), cz0];
+      }
+      return [cx0, cz0 + dirZ * (hz - 0.01)];
+    };
+    const addAlleyWallSconce = (b, dirX, dirZ, isEmerg, isFlick) => {
+      const mountY = b.wy + 2.42;
+      // Seat wall bracket strictly flush into the building's exact facade wall (handles Variant 3 L-shape offsets -> 0 floating gap!)
+      const [wallX, wallZ] = getBldgWallFaceXZ(b, dirX, dirZ);
       const lampX = wallX + dirX * 0.22;
       const lampZ = wallZ + dirZ * 0.22;
       solid.addBox(wallX, mountY, wallZ, 0.09, 0.14, 0.09, [0.18, 0.19, 0.21], { spec: 0.24 });
@@ -2829,6 +2839,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           y: mountY - 0.06,
           bulbY: mountY - 0.01,
           z: lampZ,
+          wallX,
+          wallZ,
+          hostGx: b.gx,
+          hostGy: b.gy,
           kind: isEmerg ? 'emergency' : 'sodium',
           flicker: isFlick,
           designatedFlicker: false,
@@ -2867,10 +2881,10 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         if ((gx + gy) % 2 === 1 && streetLamps.length < 28) {
           const isEmerg = (hash % 6 === 0);
           const isFlick = (hash % 2 === 0);
-          if (leftB) addAlleyWallSconce(leftB.wx, leftB.wy, leftB.wz, 1, 0, isEmerg, isFlick);
-          else if (rightB) addAlleyWallSconce(rightB.wx, rightB.wy, rightB.wz, -1, 0, isEmerg, isFlick);
-          else if (northB) addAlleyWallSconce(northB.wx, northB.wy, northB.wz, 0, 1, isEmerg, isFlick);
-          else if (southB) addAlleyWallSconce(southB.wx, southB.wy, southB.wz, 0, -1, isEmerg, isFlick);
+          if (leftB) addAlleyWallSconce(leftB, 1, 0, isEmerg, isFlick);
+          else if (rightB) addAlleyWallSconce(rightB, -1, 0, isEmerg, isFlick);
+          else if (northB) addAlleyWallSconce(northB, 0, 1, isEmerg, isFlick);
+          else if (southB) addAlleyWallSconce(southB, 0, -1, isEmerg, isFlick);
         }
         // 2-3 grounded burning oil drums tucked into side courtyards / alley curbs (0 unit overlap!)
         const tileCur = state.grid[gy]?.[gx];
@@ -2887,34 +2901,34 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addChemLight3D(kx, sampleGroundY(kx, kz) + (tileCur?.type === 'road' ? 0.068 : 0.008), kz, (hash % 7) * 0.45, (chemLightsPlaced % 3) === 2);
           chemLightsPlaced++;
         }
-        // Across-alley East-West facade span (2nd-3rd floor anchor height synced to massive Soviet buildings)
+        // Across-alley East-West facade span (2nd-3rd floor anchor height synced to exact facade planes)
         if (leftB && rightB && (hash % 3 !== 0)) {
           const maxH = Math.min(leftB.fullHeight || 3.6, rightB.fullHeight || 3.6);
           const baseAnchorY = Math.max(2.85, Math.min(4.40, maxH * 0.64));
-          const x0 = leftB.wx + 0.78;
-          const x1 = rightB.wx - 0.78;
+          const [x0, zLBase] = getBldgWallFaceXZ(leftB, 1, 0);
+          const [x1, zRBase] = getBldgWallFaceXZ(rightB, -1, 0);
           const strands = (hash % 2 === 0) ? 2 : 3;
           for (let st = 0; st < strands; st++) {
-            const zOff = (st - (strands - 1) * 0.5) * 0.42 + ((hash % 7) - 3) * 0.04;
+            const zOff = (st - (strands - 1) * 0.5) * 0.28 + ((hash % 7) - 3) * 0.03;
             const y0 = leftB.wy + baseAnchorY - st * 0.14;
             const y1 = rightB.wy + baseAnchorY - (strands - 1 - st) * 0.12;
             const sag = 0.28 + st * 0.08 + ((hash + st) % 3) * 0.04;
-            addFacadeCatenary(x0, y0, leftB.wz + zOff, x1, y1, rightB.wz - zOff * 0.45, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
+            addFacadeCatenary(x0, y0, zLBase + zOff, x1, y1, zRBase - zOff * 0.45, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
           }
         }
-        // Across-alley North-South facade span (2nd-3rd floor anchor height synced to massive Soviet buildings)
+        // Across-alley North-South facade span (2nd-3rd floor anchor height synced to exact facade planes)
         if (northB && southB && (hash % 3 !== 1)) {
           const maxH = Math.min(northB.fullHeight || 3.6, southB.fullHeight || 3.6);
           const baseAnchorY = Math.max(2.85, Math.min(4.35, maxH * 0.63));
-          const z0 = northB.wz + 0.74;
-          const z1 = southB.wz - 0.74;
+          const [xNBase, z0] = getBldgWallFaceXZ(northB, 0, 1);
+          const [xSBase, z1] = getBldgWallFaceXZ(southB, 0, -1);
           const strands = (hash % 2 === 1) ? 2 : 3;
           for (let st = 0; st < strands; st++) {
-            const xOff = (st - (strands - 1) * 0.5) * 0.40 + ((hash % 5) - 2) * 0.05;
+            const xOff = (st - (strands - 1) * 0.5) * 0.28 + ((hash % 5) - 2) * 0.04;
             const y0 = northB.wy + baseAnchorY - st * 0.13;
             const y1 = southB.wy + baseAnchorY - (strands - 1 - st) * 0.11;
             const sag = 0.28 + st * 0.075 + ((hash + st) % 3) * 0.04;
-            addFacadeCatenary(northB.wx + xOff, y0, z0, southB.wx - xOff * 0.45, y1, z1, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
+            addFacadeCatenary(xNBase + xOff, y0, z0, xSBase - xOff * 0.45, y1, z1, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
           }
         }
         // Occasional diagonal corner-to-corner overhead guy-wire across open intersections
@@ -3307,10 +3321,11 @@ export function buildTargetHatchTileQuad(cx, topY, cz, size, sampleYFn = null) {
     ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
     : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
 
-  const washCol = [0.78, 0.16, 0.14];
-  const hatchCol = [0.92, 0.22, 0.18];
-  const borderCol = [0.96, 0.24, 0.20];
-  const cornerCol = [0.98, 0.72, 0.22];
+  const washCol = [0.74, 0.14, 0.13];
+  const hatchCol = [0.88, 0.19, 0.16];
+  const borderCol = [0.92, 0.20, 0.17];
+  // Stage 5.7 Node 1.3: Unified matte crimson-red enemy ground language (zero yellow/amber contours!)
+  const cornerCol = [0.94, 0.19, 0.17];
 
   // 1. Subtle flat muted-red base tint inside square cell
   mb.addQuad(
@@ -3402,10 +3417,11 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
     ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
     : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
 
-  const washCol = [0.80, 0.16, 0.14];
-  const hatchCol = [0.95, 0.23, 0.18];
-  const borderCol = [0.98, 0.26, 0.19];
-  const cornerCol = [1.0, 0.74, 0.22];
+  const washCol = [0.76, 0.14, 0.13];
+  const hatchCol = [0.90, 0.19, 0.16];
+  const borderCol = [0.94, 0.21, 0.17];
+  // Stage 5.7 Node 1.3: Unified matte crimson-red enemy ground language (zero yellow/amber contours!)
+  const cornerCol = [0.94, 0.19, 0.17];
 
   // 1. Subtle flat muted-red approach wash
   mb.addQuad(

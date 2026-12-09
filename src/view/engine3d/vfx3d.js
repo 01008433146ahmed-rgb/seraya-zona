@@ -1982,6 +1982,35 @@ export class VfxSystem3D {
     }
   }
 
+  /**
+   * Stage 5.7 Node 3.2: Rare muted dark-grey warmed diesel exhaust puff from stationary MBT engine deck (MTO).
+   * Strictly obeys MAX_SMOKE_PARTICLES <= 96, zero fire, zero bright smoke, zero mud droplets, zero GC.
+   */
+  spawnIdleDieselPuff(x, y, z, dirX, dirZ) {
+    let curSmoke = 0;
+    const pool = this._particles;
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (p.alive && p.quad === 0 && !p.additive) curSmoke++;
+    }
+    if (curSmoke >= MAX_SMOKE_PARTICLES - 12) return false;
+    this._pushParticle({
+      x, y, z,
+      vx: -dirX * 0.36 + (this._rnd() - 0.5) * 0.14,
+      vy: 0.36 + this._rnd() * 0.18,
+      vz: -dirZ * 0.36 + (this._rnd() - 0.5) * 0.14,
+      drag: 2.1, grav: -0.16,
+      age: 0, life: 0.68 + this._rnd() * 0.22,
+      size0: 0.14, size1: 0.44,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.1,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.21, g0: 0.22, b0: 0.24,
+      r1: 0.16, g1: 0.17, b1: 0.19,
+      a0: 0.28, a1: 0.0
+    });
+    return true;
+  }
+
   spawnEwSparks(x, y, z) {
     for (let i = 0; i < 14; i++) {
       const a = (i / 14) * Math.PI * 2 + this._rnd() * 0.3;

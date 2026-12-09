@@ -90,8 +90,8 @@ export function applyBakhmutPolygonLayout(state) {
         // Target alcove row
         type = (x === 0 || x === W - 1) ? 'building' : 'ruins';
       } else if (y === 7 && x === 12) {
-        // Right corner alcove for Fiber-Optic FPV drone (reachable cheb <= 1 from Street 4 (11,7))
-        type = 'ruins';
+        // Right corner open asphalt alcove for Stage 5.7 Fiber-Optic Variant 3 open 4-side canopy (cheb <= 1 from Street 4 (11,7))
+        type = 'road';
       } else if (y === 6 && (x === 1 || x === 7)) {
         // Garrison buildings on Street 1 & Street 3
         type = 'building';
@@ -165,6 +165,7 @@ export function applyBakhmutPolygonLayout(state) {
     { typeId: 'mrl', x: 5, y: 2 },
     { typeId: 'mor', x: 8, y: 2 },
     { typeId: 'ew', x: 11, y: 2 },
+    { typeId: 'for', x: 6, y: 3 },
     { typeId: 'inf', x: 1, y: 6 },
     { typeId: 'inf', x: 4, y: 5 },
     { typeId: 'inf', x: 7, y: 6 },
