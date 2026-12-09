@@ -3232,10 +3232,15 @@ export class GameLoop {
     const defUnit = getUnitAt(state, tx, ty);
     const defType = defUnit ? getUnitType(defUnit.typeId) : null;
     const tgtTile = getTile(state, tx, ty);
-    const cheb = Math.max(Math.abs((attacker?.x ?? 0) - tx), Math.abs((attacker?.y ?? 0) - ty));
+    const distM = Math.abs((attacker?.x ?? 0) - tx) + Math.abs((attacker?.y ?? 0) - ty);
+    const grenMaxRange = GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2;
+    const rpgMaxRange = GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3;
     const isCoverFort = Boolean(
       defUnit?.entrenched ||
       (tgtTile && (tgtTile.type === 'building' || tgtTile.type === 'urban_block' || tgtTile.type === 'ruins' || tgtTile.type === 'trench' || tgtTile.type === 'bunker'))
+    );
+    const isHeavyTankArmor = Boolean(
+      defUnit && defType && !defType.staticObj && (defUnit.typeId === 'tnk' || (defType.armor || 0) >= 2)
     );
     const isArmorOrVeh = Boolean(
       defUnit &&
@@ -3248,7 +3253,7 @@ export class GameLoop {
         defUnit.typeId === 'mrl' ||
         defUnit.typeId === 'aa' ||
         defUnit.typeId === 'supply_truck' ||
-        (defType.armor || 0) >= 20 ||
+        (defType.armor || 0) >= 1 ||
         defType.chassis === 'tracked' ||
         defType.chassis === 'wheeled'
       )
@@ -3258,7 +3263,7 @@ export class GameLoop {
     const trophyBonus = hasTrophyCharge ? 14 : 0;
 
     if (m === 'grenade') {
-      const outOfRange = cheb > 2;
+      const outOfRange = distM > grenMaxRange;
       if (outOfRange) {
         return {
           mode: 'grenade',
@@ -3267,6 +3272,20 @@ export class GameLoop {
           expectedDamage: dmg0,
           coverPct: cov0,
           outOfRange: true,
+          trophyBoosted: false
+        };
+      }
+      if (isHeavyTankArmor) {
+        const gMax = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MAX_DMG || 14;
+        const gMin = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MIN_DMG || 10;
+        const clampedDmg = Math.max(gMin, Math.min(gMax, dmg0));
+        return {
+          mode: 'grenade',
+          labelKey: 'ass_weapon.grenade',
+          bonusDmg: 0,
+          expectedDamage: clampedDmg,
+          coverPct: cov0,
+          outOfRange: false,
           trophyBoosted: false
         };
       }
@@ -3286,11 +3305,17 @@ export class GameLoop {
     }
 
     if (m === 'rpg') {
-      const bonusDmg = (isArmorOrVeh
-        ? Math.max(18, Math.round(dmg0 * 1.15) + 18)
-        : (isFortUnit || isCoverFort)
-          ? 12
-          : 4) + trophyBonus;
+      const outOfRange = distM > rpgMaxRange;
+      // Core CombatSystem already applies full PG-7V shaped-charge damage against armor (2-hit tank kill);
+      // avoid double-adding extra armor bonus on top of core damage!
+      const isCoreRpgArmor = Boolean(defUnit && defType && !defType.staticObj && (defUnit.typeId === 'tnk' || (defType.armor || 0) >= 1));
+      const bonusDmg = (isCoreRpgArmor
+        ? 0
+        : isArmorOrVeh
+          ? Math.max(18, Math.round(dmg0 * 1.15) + 18)
+          : (isFortUnit || isCoverFort)
+            ? 12
+            : 4) + trophyBonus;
       const effCoverPct = (isFortUnit || isCoverFort) ? Math.round(cov0 * 0.5) : cov0;
       return {
         mode: 'rpg',
@@ -3298,7 +3323,7 @@ export class GameLoop {
         bonusDmg,
         expectedDamage: dmg0 + bonusDmg,
         coverPct: effCoverPct,
-        outOfRange: false,
+        outOfRange,
         trophyBoosted: trophyBonus > 0
       };
     }
@@ -8118,7 +8143,16 @@ export class GameLoop {
     const isGrenadeAttack = Boolean(
       attacker.typeId === 'ass' && this.uiState.assaultWeaponMode === 'grenade'
     );
-    const res = CombatSystem.resolveAttack(this.state, attacker, pending.tx, pending.ty);
+    const activeAssWpnCore = (attacker.team === 'player' && attacker.typeId === 'ass')
+      ? (this.uiState.assaultWeaponMode || 'mg')
+      : null;
+    const res = CombatSystem.resolveAttack(
+      this.state,
+      attacker,
+      pending.tx,
+      pending.ty,
+      activeAssWpnCore ? { weaponMode: activeAssWpnCore } : null
+    );
     if (res?.ok) {
       this._advanceOnboarding('attack_or_hq');
       this._processCombatAchievements(attacker, res);
@@ -8437,7 +8471,9 @@ export class GameLoop {
           this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
         }
       }
-      this.ui.updateHud(this.state, this.uiState);
+      if (usedDemo3dPip) {
+        this.ui.updateHud(this.state, this.uiState);
+      }
     };
 
     if (attacker && attacker.team === 'player') {
@@ -9697,7 +9733,8 @@ export class GameLoop {
       ? null
       : (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
     if (validHit || targetVisible) {
-      const preview = CombatSystem.previewAttack(s, su, x, y);
+      const clickWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
+      const preview = CombatSystem.previewAttack(s, su, x, y, clickWpnOpts);
       if (preview && preview.valid) {
         const artBonus = computeArtifactAttackBonus(s, su, preview.expectedDamage || suDef?.damage || 24);
         if (artBonus > 0) {
@@ -9744,12 +9781,12 @@ export class GameLoop {
           }
           if (this.isSquadCamActive() && su.typeId === 'ass') {
             const curWpn = this.uiState.assaultWeaponMode || 'mg';
-            const chebTgt = Math.max(Math.abs(su.x - x), Math.abs(su.y - y));
+            const distTgt = Math.abs(su.x - x) + Math.abs(su.y - y);
             const tDefChk = getUnitType(targetEnemy.typeId);
             const isHeavyArmorTgt = Boolean(
-              targetEnemy.typeId === 'tnk' || (tDefChk?.armor || 0) >= 35
+              targetEnemy.typeId === 'tnk' || (tDefChk?.armor || 0) >= 2
             );
-            if (curWpn === 'grenade' && chebTgt > 2) {
+            if (curWpn === 'grenade' && distTgt > (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)) {
               soundEngine.playAlert('warn');
               this.ui.showClickFeedback(
                 screenX,
@@ -10617,16 +10654,18 @@ export class GameLoop {
         }
         this.uiState.moveCostMap = costMapFpv;
       }
-      const targets = CombatSystem.getValidAttackTargets(s, su) || [];
+      const fireWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
+      const targets = CombatSystem.getValidAttackTargets(s, su, fireWpnOpts) || [];
       s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
       this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
         s,
         su,
         computeAttackTargetCallouts(s, su, {
+          weaponMode: fireWpnOpts?.weaponMode,
           computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
         })
       );
-      this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
+      this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null, fireWpnOpts);
       this._computeGuideStep();
       return;
     }
@@ -10739,18 +10778,20 @@ export class GameLoop {
     }
     this.uiState.moveCostMap = costMap;
 
-    const targets = CombatSystem.getValidAttackTargets(s, su) || [];
+    const freeWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
+    const targets = CombatSystem.getValidAttackTargets(s, su, freeWpnOpts) || [];
     s.highlights.attack = targets.map((tg) => ({ x: tg.x, y: tg.y, targetId: tg.targetId }));
     // Instant target acquisition callouts across ALL discovered enemies (available + EW/range blocked!)
     this.uiState.targetCallouts = this._applyAssaultWeaponToCallouts(
       s,
       su,
       computeAttackTargetCallouts(s, su, {
+        weaponMode: freeWpnOpts?.weaponMode,
         computeArtifactBonusFn: (dmg) => computeArtifactAttackBonus(s, su, dmg)
       })
     );
     // Immediate weapon strike range grid from current tile (minRange..maxRange ring!)
-    this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null);
+    this.uiState.attackRangeGrid = computeAttackRangeGrid(s, su, null, freeWpnOpts);
     // Always display special-ability ground envelope (cyan dashed ring) for Recon UAV, RER, Supply Truck & Sappers!
     this.uiState.abilityZone = getUnitSpecialAbilityZone(s, su);
     this._advanceOnboarding('sync');
@@ -11494,7 +11535,8 @@ export class GameLoop {
         (s.activeActionMode === 'fire_mode' || (s.highlights?.attack || []).some((a) => a.x === x && a.y === y))
       );
       if (isVisibleEnemy || isValidIndirectTile) {
-        const pv = CombatSystem.previewAttack(s, su, x, y);
+        const hoverWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
+        const pv = CombatSystem.previewAttack(s, su, x, y, hoverWpnOpts);
         const eTile = getTile(s, x, y);
         const eCover = eTile ? (TERRAIN[eTile.type]?.cover || 0) : 0;
         const isIndirect = Boolean(
@@ -11506,7 +11548,7 @@ export class GameLoop {
           suDef?.category === 'drone'
         );
         const losOk = isIndirect || MapEngine.hasLos(s, su.x, su.y, x, y);
-        const effRange = CombatSystem.getEffectiveAttackRange(s, su);
+        const effRange = CombatSystem.getEffectiveAttackRange(s, su, hoverWpnOpts);
         const hoverDist = Math.abs(su.x - x) + Math.abs(su.y - y);
         const inMaxRange = hoverDist >= (effRange?.minRange ?? suDef?.minRange ?? 0) && hoverDist <= (effRange?.maxRange ?? suDef?.range ?? 0);
         if (isVisibleEnemy || inMaxRange) {
@@ -11684,8 +11726,9 @@ export class GameLoop {
         // Dynamic Move-and-Fire Preview: compute weapon strike grid FROM this hovered green move tile
         // (STRICTLY disabled when unit already fired this turn: acted/attacked === true!)
         const hasFiredThisTurn = Boolean(su.acted || su.attacked);
+        const hoverRangeWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
         this.uiState.hoverAttackRangeGrid = (reach.smartTier !== 'forbidden' && !hasFiredThisTurn)
-          ? computeAttackRangeGrid(s, su, { x, y })
+          ? computeAttackRangeGrid(s, su, { x, y }, hoverRangeWpnOpts)
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
         this.uiState.hoverPath = pathRes?.path || null;

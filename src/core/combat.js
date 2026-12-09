@@ -237,7 +237,7 @@ export function computeIndirectArmorDamageRange(unitType, targetType, rawDamage,
   return { expectedDamage, minDamage, maxDamage, capMin, capMax };
 }
 
-function clampRolledDamageToPreview(rolledDamage, unitType, targetType, preview) {
+function clampRolledDamageToPreview(rolledDamage, unitType, targetType, preview, opts = null) {
   let dmg = Math.max(1, Math.round(rolledDamage));
   if (unitType?.id === 'mor' && targetType && !targetType.staticObj) {
     if (preview && preview.minDamage > 0 && preview.maxDamage >= preview.minDamage) {
@@ -251,6 +251,16 @@ function clampRolledDamageToPreview(rolledDamage, unitType, targetType, preview)
       const capMax = GAME_CONSTANTS.MORTAR_VS_APC_MAX_DMG || 25;
       dmg = Math.min(capMax, dmg);
     }
+  } else if (
+    unitType?.id === 'ass' &&
+    opts?.weaponMode === 'grenade' &&
+    targetType &&
+    !targetType.staticObj &&
+    (targetType.id === 'tnk' || (targetType.armor || 0) >= 2)
+  ) {
+    const gMin = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MIN_DMG || 10;
+    const gMax = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MAX_DMG || 14;
+    dmg = Math.max(gMin, Math.min(gMax, dmg));
   }
   return dmg;
 }
@@ -718,7 +728,7 @@ export function isTargetJammedByEw(state, attacker, tx, ty) {
  * @param {object} unit
  * @returns {{ minRange: number, maxRange: number }}
  */
-export function getEffectiveAttackRange(state, unit) {
+export function getEffectiveAttackRange(state, unit, opts = null) {
   const unitType = getTypeDef(unit);
   if (!unitType || unitType.range <= 0 || unitType.damage <= 0) {
     return { minRange: 0, maxRange: 0 };
@@ -726,6 +736,13 @@ export function getEffectiveAttackRange(state, unit) {
 
   const minRange = unitType.minRange ?? 1;
   let maxRange = unitType.range;
+  if (unitType.id === 'ass') {
+    if (opts?.weaponMode === 'grenade') {
+      maxRange = GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2;
+    } else if (opts?.weaponMode === 'rpg') {
+      maxRange = GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3;
+    }
+  }
 
   if (maxRange >= 90) {
     return { minRange, maxRange };
@@ -931,7 +948,7 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     return { ...invalidBase, reasonKey: 'hud.ready' };
   }
 
-  const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
+  const { minRange, maxRange } = getEffectiveAttackRange(state, attacker, opts);
   const dist = manhattanDist(attacker.x, attacker.y, tx, ty);
   if (dist > maxRange) {
     return {
@@ -1268,9 +1285,28 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
 
   const penetrationMult = penetration ? penetration.mult : 1.0;
 
+  const isAssRpgVsArmor = Boolean(
+    unitType.id === 'ass' &&
+    opts?.weaponMode === 'rpg' &&
+    targetType &&
+    !targetType.staticObj &&
+    (targetType.id === 'tnk' || (targetType.armor || 0) >= 1)
+  );
+  const isAssGrenadeVsHeavyArmor = Boolean(
+    unitType.id === 'ass' &&
+    opts?.weaponMode === 'grenade' &&
+    targetType &&
+    !targetType.staticObj &&
+    (targetType.id === 'tnk' || (targetType.armor || 0) >= 2)
+  );
+  const effectiveBaseDamage = isAssRpgVsArmor
+    ? (GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE || 60)
+    : unitType.damage;
+  const effectiveCounterMult = isAssRpgVsArmor ? 1.0 : counterMult;
+
   const rawDamage =
-    unitType.damage *
-    counterMult *
+    effectiveBaseDamage *
+    effectiveCounterMult *
     coverMult *
     penetrationMult *
     crossfireMult *
@@ -1291,9 +1327,16 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     veteranDefMult;
 
   const dmgRange = computeIndirectArmorDamageRange(unitType, targetType, rawDamage, { isSplash: false });
-  const expectedDamage = dmgRange.expectedDamage;
-  const minDamage = dmgRange.minDamage;
-  const maxDamage = dmgRange.maxDamage;
+  let expectedDamage = dmgRange.expectedDamage;
+  let minDamage = dmgRange.minDamage;
+  let maxDamage = dmgRange.maxDamage;
+  if (isAssGrenadeVsHeavyArmor) {
+    const gMin = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MIN_DMG || 10;
+    const gMax = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MAX_DMG || 14;
+    expectedDamage = Math.max(gMin, Math.min(gMax, expectedDamage));
+    minDamage = Math.max(gMin, Math.min(gMax, minDamage));
+    maxDamage = Math.max(minDamage, Math.min(gMax, maxDamage));
+  }
 
   const hitStatusMult =
     attacker.status === 'concussed'
@@ -1366,7 +1409,8 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
   }
 
   const armorBypass = Boolean(
-    warhead.id === 'top_attack' ||
+    isAssRpgVsArmor ||
+      warhead.id === 'top_attack' ||
       warhead.id === 'kinetic' ||
       hasTrait(attacker, 'atgm_ace') ||
       hasTrait(attacker, 'deadeye_gunner')
@@ -1419,7 +1463,7 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
  * @param {object} attacker
  * @returns {Array<{ x: number, y: number, targetId: string|number|null, preview: object }>}
  */
-export function getValidAttackTargets(state, attacker) {
+export function getValidAttackTargets(state, attacker, opts = null) {
   if (!state || !attacker || !attacker.alive) return [];
   const unitType = getTypeDef(attacker);
   if (!unitType || unitType.damage <= 0 || unitType.range <= 0) return [];
@@ -1432,7 +1476,7 @@ export function getValidAttackTargets(state, attacker) {
   const bypassLos = unitBypassesLos(unitType);
   const allowRerTargeting = bypassLos || unitType.aoe > 0;
   const opposingTeam = getOpposingTeam(attacker.team);
-  const { minRange, maxRange } = getEffectiveAttackRange(state, attacker);
+  const { minRange, maxRange } = getEffectiveAttackRange(state, attacker, opts);
   const canDestroyBridge = Boolean(unitType.abilities?.includes('destroy_bridge'));
   const hasCbSigs = allowRerTargeting && Array.isArray(state.cbSignatures) && state.cbSignatures.length > 0;
   const seenKeys = (canDestroyBridge || hasCbSigs) ? new Set() : null;
@@ -1452,7 +1496,7 @@ export function getValidAttackTargets(state, attacker) {
     if (!bypassLos && !MapEngine.hasLos(state, ax, ay, enemy.x, enemy.y)) {
       continue;
     }
-    const preview = previewAttack(state, attacker, enemy.x, enemy.y);
+    const preview = previewAttack(state, attacker, enemy.x, enemy.y, opts);
     if (preview.valid) {
       if (seenKeys) seenKeys.add(`${enemy.x},${enemy.y}`);
       results.push({
@@ -1558,8 +1602,8 @@ export function getPriorityTarget(state, attacker) {
  * @param {number} ty
  * @returns {{ ok: boolean, reasonKey: string|null, jammed: boolean, damageDealt: number, killedIds: Array, suppressedIds: Array, events: Array, terrainChanges: Array }}
  */
-export function resolveAttack(state, attacker, tx, ty) {
-  const preview = previewAttack(state, attacker, tx, ty);
+export function resolveAttack(state, attacker, tx, ty, opts = null) {
+  const preview = previewAttack(state, attacker, tx, ty, opts);
   if (!preview.valid) {
     return {
       ok: false,
@@ -1756,7 +1800,8 @@ export function resolveAttack(state, attacker, tx, ty) {
     resolveRollDamage(state, preview.expectedDamage),
     unitType,
     primaryTargetPreType,
-    preview
+    preview,
+    opts
   );
   // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot,
   // EXCEPT precision `fpv_fiber` strikes and counter-battery strikes onto `cbSignatures` bearings!
@@ -3699,7 +3744,7 @@ export function canExecutePlayerAttack(state, attacker, tx, ty, opts = {}) {
   if (!state || !attacker || !attacker.alive || !isInBounds(state, tx, ty)) {
     return { valid: false, preview: null, reasonKey: 'hud.ready', reasonParams: {} };
   }
-  const preview = previewAttack(state, attacker, tx, ty);
+  const preview = previewAttack(state, attacker, tx, ty, opts);
   if (!preview || !preview.valid) {
     return {
       valid: false,
@@ -3716,7 +3761,7 @@ export function canExecutePlayerAttack(state, attacker, tx, ty, opts = {}) {
       reasonParams: {}
     };
   }
-  const validTargets = getValidAttackTargets(state, attacker) || [];
+  const validTargets = getValidAttackTargets(state, attacker, opts) || [];
   const inValidList = validTargets.some((tg) => tg.x === tx && tg.y === ty);
   if (!inValidList) {
     return {

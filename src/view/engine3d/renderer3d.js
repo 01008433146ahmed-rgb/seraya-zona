@@ -529,6 +529,8 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushRoofBuildingsCount = 0;
+    this._ambushRoofSegmentsCount = 0;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._lastUnitYellowTintCount = 0;
@@ -536,6 +538,8 @@ export class Renderer3D {
     this._ambushHexTelemetryOut = {
       ambushHexBuildingsCount: 0,
       ambushHexSegmentsCount: 0,
+      ambushRoofBuildingsCount: 0,
+      ambushRoofSegmentsCount: 0,
       ambushHexPulseAlpha: 1.0,
       ambushHexRebuildCount: 0,
       unitYellowTintActive: false,
@@ -792,20 +796,20 @@ export class Renderer3D {
       const h1 = ((li * 1103515245 + 12345) >>> 0) / 4294967296;
       const h2 = (((li + 7) * 1597334677) >>> 0) / 4294967296;
       const h3 = (((li + 23) * 2246822519) >>> 0) / 4294967296;
-      const isPaper = (li % 4 === 3);
+      const isPaper = false; // Stage 5.1: dark dry autumn leaves only (zero pale white flat paper scraps in SquadCam!)
       return {
         _ox: (h1 - 0.5) * 16.0,
         _oz: (h2 - 0.5) * 16.0,
         _phase: h3 * Math.PI * 2,
         _spdMul: 0.85 + h1 * 0.45,
-        halfL: isPaper ? (0.028 + h2 * 0.008) : (0.024 + h2 * 0.011),
-        halfW: isPaper ? (0.020 + h3 * 0.006) : (0.015 + h3 * 0.007),
+        halfL: 0.022 + h2 * 0.010,
+        halfW: 0.014 + h3 * 0.006,
         yaw: h1 * 6.283,
         pitch: h2 * 1.2,
         isPaper,
-        baseR: isPaper ? 0.58 : (0.38 + h3 * 0.12),
-        baseG: isPaper ? 0.56 : (0.29 + h2 * 0.09),
-        baseB: isPaper ? 0.52 : (0.16 + h1 * 0.06),
+        baseR: 0.34 + h3 * 0.10,
+        baseG: 0.25 + h2 * 0.08,
+        baseB: 0.14 + h1 * 0.05,
         lastX: 0,
         lastZ: 0,
         movedDist: 0
@@ -1193,6 +1197,13 @@ export class Renderer3D {
       shockRing.addQuad(p0, p1, p2, p3, [0.48, 0.44, 0.38], 0.08, 0.45);
     }
     this.cache.upload('prim:shock_ring', shockRing.build());
+
+    // Pre-warm pulse ring overlay VBOs at init so first combat click never triggers lazy gl.bufferData!
+    for (const [kind, col] of [['move', [0.24, 0.96, 0.56]], ['attack', [1.0, 0.24, 0.24]], ['select', [1.0, 0.84, 0.26]]]) {
+      const mbRing = new MeshBuilder3D();
+      mbRing.appendBuilder(buildTileOverlayQuad(0, 0, 0, TILE_WORLD_SIZE * 0.98, col, 0, 0.04, 0.98, null, 0.082));
+      this.cache.upload(`ov:pulseRing:${kind}`, mbRing.build());
+    }
 
     const garBlueBldg = buildGarrison3DMesh(true, false);
     const garRedBldg = buildGarrison3DMesh(false, false);
@@ -1617,6 +1628,8 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushRoofBuildingsCount = 0;
+    this._ambushRoofSegmentsCount = 0;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -2592,6 +2605,7 @@ export class Renderer3D {
     const jz = Number.isFinite(opts?.jitterZ) ? opts.jitterZ : 0;
     const yLift = Number.isFinite(opts?.yLift) ? opts.yLift : 0;
     const isWallBreach = Boolean(opts?.isWallBreach);
+    const compactBlast = Boolean(opts?.compactBlast);
     const shotImpulseKind = opts?.shotImpulseKind || null;
     this._pushFx3d({
       kind: 'explosion',
@@ -2603,6 +2617,7 @@ export class Renderer3D {
       scale: sc,
       turretCookoff,
       isWallBreach,
+      compactBlast,
       shotImpulseKind,
       elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
@@ -3986,6 +4001,8 @@ export class Renderer3D {
     const out = this._ambushHexTelemetryOut;
     out.ambushHexBuildingsCount = this._ambushHexBuildingsCount || 0;
     out.ambushHexSegmentsCount = this._ambushHexSegmentsCount || 0;
+    out.ambushRoofBuildingsCount = this._ambushRoofBuildingsCount || 0;
+    out.ambushRoofSegmentsCount = this._ambushRoofSegmentsCount || 0;
     out.ambushHexPulseAlpha = +(this._ambushHexPulseAlpha || 0).toFixed(4);
     out.ambushHexRebuildCount = this._ambushHexRebuildCount || 0;
     out.unitYellowTintActive = (this._lastUnitYellowTintCount || 0) > 0;
@@ -6955,6 +6972,8 @@ export class Renderer3D {
     this._ambushHexEmpty = true;
     this._ambushHexBuildingsCount = 0;
     this._ambushHexSegmentsCount = 0;
+    this._ambushRoofBuildingsCount = 0;
+    this._ambushRoofSegmentsCount = 0;
     this._ambushHexPulseAlpha = 1.0;
     this._ambushHexRebuildCount = 0;
     this._fpvFiberRibbonCursor = 0;
@@ -7785,33 +7804,15 @@ export class Renderer3D {
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(toX, toY, 1.24, false, impactDelayMs, { fromX, fromY, shotImpulseKind: 'grenade_detonate' });
+      this.spawnExplosion3D(toX, toY, 1.06, false, impactDelayMs, { fromX, fromY, shotImpulseKind: 'grenade_detonate', compactBlast: true });
       this._pushPendingMuzzleBurst({
         kind: 'grenade_frag_fan',
         delayMs: impactDelayMs,
         x: tx0,
         y: tyGround + 0.06,
-        z: tz0
-      });
-      this._pushPendingMuzzleBurst({
-        kind: 'impact_sparks',
-        delayMs: impactDelayMs,
-        x: tx0,
-        y: ty,
         z: tz0,
-        scale: 1.38,
-        heavy: true,
-        flashRadius: 7.4,
-        flashStrength: 2.15
-      });
-      this._pushPendingMuzzleBurst({
-        kind: 'blast_plume',
-        delayMs: impactDelayMs + 12,
-        x: tx0,
-        y: tyGround + 0.16,
-        z: tz0,
-        scale: 1.08,
-        heavy: false
+        flashRadius: 5.8,
+        flashStrength: 1.55
       });
     } else if (mode === 'smoke') {
       // Compact overhand smoke canister throw strictly inside cell cylinder, synced to wrist release frame!
@@ -7923,12 +7924,12 @@ export class Renderer3D {
       this.spawnExplosion3D(
         toX,
         toY,
-        isManpads ? 1.48 : (opts?.isWallBreach ? 1.18 : 1.58),
+        isManpads ? 1.24 : (opts?.isWallBreach ? 1.08 : 1.26),
         false,
         impactDelayMs,
         isManpads
-          ? { yLift: airLift, fromX, fromY }
-          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach) }
+          ? { yLift: airLift, fromX, fromY, compactBlast: true }
+          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach), compactBlast: true }
       );
       this._pushPendingMuzzleBurst({
         kind: 'rpg_impact_fan',
@@ -7938,27 +7939,9 @@ export class Renderer3D {
         z: tz0 - nz * 0.14,
         nx,
         nz,
-        isArmor: isArmorTarget
-      });
-      this._pushPendingMuzzleBurst({
-        kind: 'impact_sparks',
-        delayMs: impactDelayMs,
-        x: tx0,
-        y: tyGround + airLift,
-        z: tz0,
-        scale: isManpads ? 1.52 : 1.62,
-        heavy: true,
-        flashRadius: 9.2,
-        flashStrength: 2.65
-      });
-      this._pushPendingMuzzleBurst({
-        kind: 'blast_plume',
-        delayMs: impactDelayMs + 14,
-        x: tx0,
-        y: tyGround + (isManpads ? airLift * 0.88 : 0.20),
-        z: tz0,
-        scale: isManpads ? 1.20 : 1.38,
-        heavy: true
+        isArmor: isArmorTarget,
+        flashRadius: 7.2,
+        flashStrength: 1.95
       });
     } else if (mode === 'knife') {
       // Stage 4B Node 3: Tactical knife lunge & arm slash toward taut optical fiber -> cold steel cut glint ->
@@ -10000,6 +9983,8 @@ export class Renderer3D {
         this._ambushHexEmpty = true;
         this._ambushHexBuildingsCount = 0;
         this._ambushHexSegmentsCount = 0;
+        this._ambushRoofBuildingsCount = 0;
+        this._ambushRoofSegmentsCount = 0;
         this.cache.deleteKey('ov:ambushHex');
       }
       return;
@@ -10043,6 +10028,8 @@ export class Renderer3D {
     if (activeBldgs === 0) {
       this._ambushHexEmpty = true;
       this._ambushHexSegmentsCount = 0;
+      this._ambushRoofBuildingsCount = 0;
+      this._ambushRoofSegmentsCount = 0;
       this.cache.deleteKey('ov:ambushHex');
       return;
     }
@@ -10057,9 +10044,13 @@ export class Renderer3D {
       return tt === 'building' || tt === 'urban_block';
     };
 
-    const hexCol = [0.92, 0.18, 0.16];
-    const brkCol = [0.98, 0.24, 0.20];
+    const hexCol = [1.0, 0.20, 0.16];
+    const brkCol = [1.0, 0.28, 0.22];
+    const roofHexCol = [0.98, 0.20, 0.16];
+    const roofRimCol = [1.0, 0.26, 0.20];
     let segCount = 0;
+    let roofBldgsCount = 0;
+    let roofSegCount = 0;
 
     // Flat thin line quad strictly embedded in a vertical facade plane (rightVec = horizontal tangent, up = +Y)
     const emitFacadeSeg = (p0x, p0y, p0z, p1x, p1y, p1z, rx, rz, halfW, col, a0, a1) => {
@@ -10090,12 +10081,89 @@ export class Renderer3D {
       segCount++;
     };
 
+    // Flat thin horizontal line quad flush on rooftop XZ plane (clean offset against z-fighting, 0 floating!)
+    const emitRoofSeg = (x0, z0, x1, z1, y, halfW, col, a0, a1) => {
+      const dx = x1 - x0;
+      const dz = z1 - z0;
+      const len = Math.hypot(dx, dz);
+      if (len < 1e-4) return;
+      const px = (-dz / len) * halfW;
+      const pz = (dx / len) * halfW;
+      mb.addQuadAlpha(
+        [x0 - px, y, z0 - pz],
+        [x1 - px, y, z1 - pz],
+        [x1 + px, y, z1 + pz],
+        [x0 + px, y, z0 + pz],
+        col,
+        a0,
+        a1,
+        a1,
+        a0,
+        0
+      );
+      segCount++;
+      roofSegCount++;
+    };
+
+    const emitRoofRectFrame = (rcx, rcz, rw, rd, y, halfW, col, alpha) => {
+      const hx = rw * 0.5;
+      const hz = rd * 0.5;
+      emitRoofSeg(rcx - hx, rcz - hz, rcx + hx, rcz - hz, y, halfW, col, alpha, alpha);
+      emitRoofSeg(rcx + hx, rcz - hz, rcx + hx, rcz + hz, y, halfW, col, alpha, alpha);
+      emitRoofSeg(rcx + hx, rcz + hz, rcx - hx, rcz + hz, y, halfW, col, alpha, alpha);
+      emitRoofSeg(rcx - hx, rcz + hz, rcx - hx, rcz - hz, y, halfW, col, alpha, alpha);
+    };
+
     // Precomputed unit hex vertices (flat-top honeycomb)
     const HEX_COS = [1, 0.5, -0.5, -1, -0.5, 0.5];
     const HEX_SIN = [0, 0.8660254, 0.8660254, 0, -0.8660254, -0.8660254];
     const HEX_R = 0.205;
     const HEX_STEP_U = HEX_R * 1.5;
     const HEX_STEP_V = HEX_R * 1.7320508;
+    const ROOF_HEX_R = 0.195;
+    const ROOF_HEX_SU = ROOF_HEX_R * 1.5;
+    const ROOF_HEX_SV = ROOF_HEX_R * 1.7320508;
+
+    const emitRoofHexDeck = (rcx, rcz, rw, rd, y) => {
+      const hx = rw * 0.5 - 0.04;
+      const hz = rd * 0.5 - 0.04;
+      if (hx <= 0.08 || hz <= 0.08) return;
+      // Restrained translucent crimson roof wash so roof slate/tar stays legible while ambush status reads from Overview
+      mb.addQuadAlpha(
+        [rcx - hx, y - 0.004, rcz - hz],
+        [rcx + hx, y - 0.004, rcz - hz],
+        [rcx + hx, y - 0.004, rcz + hz],
+        [rcx - hx, y - 0.004, rcz + hz],
+        roofHexCol,
+        0.16, 0.16, 0.16, 0.16,
+        0
+      );
+      segCount++;
+      roofSegCount++;
+      // Honeycomb hex-grid flush on rooftop
+      const minC = Math.ceil((-hx + ROOF_HEX_R * 0.45) / ROOF_HEX_SU);
+      const maxC = Math.floor((hx - ROOF_HEX_R * 0.45) / ROOF_HEX_SU);
+      const minR = Math.ceil((-hz + ROOF_HEX_R * 0.45) / ROOF_HEX_SV);
+      const maxR = Math.floor((hz - ROOF_HEX_R * 0.45) / ROOF_HEX_SV);
+      for (let ci = minC; ci <= maxC; ci++) {
+        const cu = ci * ROOF_HEX_SU;
+        const vOff = (ci & 1) ? ROOF_HEX_SV * 0.5 : 0;
+        for (let ri = minR - 1; ri <= maxR + 1; ri++) {
+          const cv = ri * ROOF_HEX_SV + vOff;
+          for (let ei = 0; ei < 6; ei++) {
+            const ej = (ei + 1) % 6;
+            const u0 = cu + HEX_COS[ei] * ROOF_HEX_R;
+            const v0 = cv + HEX_SIN[ei] * ROOF_HEX_R;
+            const u1 = cu + HEX_COS[ej] * ROOF_HEX_R;
+            const v1 = cv + HEX_SIN[ej] * ROOF_HEX_R;
+            if (Math.abs(u0) > hx || Math.abs(u1) > hx || Math.abs(v0) > hz || Math.abs(v1) > hz) continue;
+            emitRoofSeg(rcx + u0, rcz + v0, rcx + u1, rcz + v1, y, 0.014, roofHexCol, 0.42, 0.42);
+          }
+        }
+      }
+      // Crisp thin red perimeter frame on roof edge
+      emitRoofRectFrame(rcx, rcz, rw, rd, y + 0.004, 0.028, roofRimCol, 0.84);
+    };
 
     const faces = [
       { dx: 0, dz: 1, isZ: true, sign: 1, rx: 1, rz: 0 },
@@ -10141,7 +10209,7 @@ export class Renderer3D {
             : [bcx + f.sign * distOut, by0 + v, bcz + f.rz * u]
         );
 
-        // 1. Soft red honeycomb hex-grid flush on visible facade (alpha 0.14..0.22, zero neon, zero floating!)
+        // 1. High-contrast red honeycomb hex-grid flush on visible dark-brick facade (alpha 0.28..0.38, legible at grazing angles!)
         const minCol = Math.ceil((-uHalf + HEX_R * 0.92) / HEX_STEP_U);
         const maxCol = Math.floor((uHalf - HEX_R * 0.92) / HEX_STEP_U);
         for (let colIdx = minCol; colIdx <= maxCol; colIdx++) {
@@ -10149,8 +10217,8 @@ export class Renderer3D {
           const vOffset = (colIdx & 1) ? HEX_STEP_V * 0.5 : 0;
           for (let cv = 0.42 + vOffset; cv <= hexTopY - HEX_R * 0.92; cv += HEX_STEP_V) {
             const vNorm = clamp((cv - 0.35) / Math.max(0.5, hexTopY - 0.35), 0, 1);
-            const fadeEdge = 1.0 - Math.abs(vNorm * 2 - 1) * 0.28;
-            const hexAlpha = clamp(0.21 * fadeEdge, 0.14, 0.22);
+            const fadeEdge = 1.0 - Math.abs(vNorm * 2 - 1) * 0.22;
+            const hexAlpha = clamp(0.37 * fadeEdge, 0.28, 0.38);
             for (let ei = 0; ei < 6; ei++) {
               const ej = (ei + 1) % 6;
               const u0 = cu + HEX_COS[ei] * HEX_R;
@@ -10160,12 +10228,12 @@ export class Renderer3D {
               if (Math.abs(u0) > uHalf || Math.abs(u1) > uHalf || v0 < 0.18 || v1 < 0.18 || v0 > hexTopY || v1 > hexTopY) continue;
               const w0 = toWorld(u0, v0, hexDist);
               const w1 = toWorld(u1, v1, hexDist);
-              emitFacadeSeg(w0[0], w0[1], w0[2], w1[0], w1[1], w1[2], f.rx, f.rz, 0.0075, hexCol, hexAlpha, hexAlpha);
+              emitFacadeSeg(w0[0], w0[1], w0[2], w1[0], w1[1], w1[2], f.rx, f.rz, 0.0095, hexCol, hexAlpha, hexAlpha);
             }
           }
         }
 
-        // 2. Thin tactical red window corner L-brackets (alpha 0.42, aligned to exact addWindowRows bays!)
+        // 2. Crisp tactical red window corner L-brackets (alpha 0.72, aligned to exact addWindowRows bays!)
         const totalFloors = Math.max(1, fs.floors || 3);
         const visFloors = Math.min(totalFloors, 3);
         const stepY = (fs.winH || 2.8) / totalFloors;
@@ -10174,8 +10242,8 @@ export class Renderer3D {
         const stepU = winSpan / winCols;
         const winW = stepU * (f.isZ ? 0.58 : 0.54);
         const winH = stepY * (f.isZ ? 0.50 : 0.48);
-        const armLen = Math.min(0.085, winW * 0.32, winH * 0.32);
-        const brkAlpha = 0.42;
+        const armLen = Math.min(0.095, winW * 0.34, winH * 0.34);
+        const brkAlpha = 0.72;
 
         for (let fl = 0; fl < visFloors; fl++) {
           const wy = (fs.yStart || 0.34) + stepY * (fl + 0.52);
@@ -10192,17 +10260,35 @@ export class Renderer3D {
                 const pC = toWorld(cu, cv, brkDist);
                 const pH = toWorld(cu - su * armLen, cv, brkDist);
                 const pV = toWorld(cu, cv - sv * armLen, brkDist);
-                emitFacadeSeg(pC[0], pC[1], pC[2], pH[0], pH[1], pH[2], f.rx, f.rz, 0.009, brkCol, brkAlpha, brkAlpha * 0.85);
-                emitFacadeSeg(pC[0], pC[1], pC[2], pV[0], pV[1], pV[2], f.rx, f.rz, 0.009, brkCol, brkAlpha, brkAlpha * 0.85);
+                emitFacadeSeg(pC[0], pC[1], pC[2], pH[0], pH[1], pH[2], f.rx, f.rz, 0.011, brkCol, brkAlpha, brkAlpha * 0.86);
+                emitFacadeSeg(pC[0], pC[1], pC[2], pV[0], pV[1], pV[2], f.rx, f.rz, 0.011, brkCol, brkAlpha, brkAlpha * 0.86);
               }
             }
           }
         }
       }
+
+      // 3. Stage 5.1 Overview Roof Highlight: restrained red hex-grid + crisp perimeter frame flush on rooftop (0 new VBOs, 0 floating!)
+      const rs = fs.roofSpec || { cxOff: fs.cxOff || 0, czOff: fs.czOff || 0, w: fs.w || 1.60, d: fs.d || 1.32, yOff: (fs.h || 3.8) + 0.032 };
+      const roofY = by0 + (rs.yOff || ((fs.h || 3.8) + 0.032));
+      const rcx = b.wx + (rs.cxOff || 0);
+      const rcz = b.wz + (rs.czOff || 0);
+      const segsBeforeRoof = roofSegCount;
+      emitRoofHexDeck(rcx, rcz, rs.w || 1.40, rs.d || 1.10, roofY);
+      if (rs.rimW && rs.rimD && rs.rimYOff) {
+        emitRoofRectFrame(b.wx + (fs.cxOff || 0), b.wz + (fs.czOff || 0), rs.rimW, rs.rimD, by0 + rs.rimYOff, 0.024, roofRimCol, 0.72);
+      }
+      if (rs.wing2) {
+        const w2 = rs.wing2;
+        emitRoofHexDeck(b.wx + (w2.cxOff || 0), b.wz + (w2.czOff || 0), w2.w, w2.d, by0 + w2.yOff);
+      }
+      if (roofSegCount > segsBeforeRoof) roofBldgsCount++;
     }
 
     const built = mb.build();
     this._ambushHexSegmentsCount = segCount;
+    this._ambushRoofBuildingsCount = roofBldgsCount;
+    this._ambushRoofSegmentsCount = roofSegCount;
     if (built.length > 0) {
       this._ambushHexRebuildCount = (this._ambushHexRebuildCount || 0) + 1;
       this.cache.upload('ov:ambushHex', built);
@@ -12607,12 +12693,18 @@ export class Renderer3D {
             }
           } else if (pb.kind === 'grenade_frag_fan') {
             this.vfx?.spawnGrenadeFragFan?.(pb.x, pb.y, pb.z, this._windVec?.vx || 0, this._windVec?.vz || 0);
+            if (pb.flashRadius > 0) {
+              this._pushBlastFlash(pb.x, pb.y + 0.55, pb.z, pb.flashRadius, pb.flashStrength || 1.5, 135);
+            }
             this._stage4BTelemetry.grenadeDetonated = true;
           } else if (pb.kind === 'rpg_impact_fan') {
             this.vfx?.spawnRpgImpactFan?.(
               pb.x, pb.y, pb.z, pb.nx || 1, pb.nz || 0, Boolean(pb.isArmor),
               this._windVec?.vx || 0, this._windVec?.vz || 0
             );
+            if (pb.flashRadius > 0) {
+              this._pushBlastFlash(pb.x, pb.y + 0.55, pb.z, pb.flashRadius, pb.flashStrength || 1.9, 145);
+            }
             this._stage4BTelemetry.rpgImpactTriggered = true;
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
@@ -15602,7 +15694,7 @@ export class Renderer3D {
     const ovAmbushHex = this.cache._map.get('ov:ambushHex');
     if (ovAmbushHex && ovAmbushHex.count > 0 && !hideOverlay) {
       const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
-      const hexPulseAlpha = 0.55 + 0.60 * hexPulseWave; // smooth breathing 0.55 .. 1.15
+      const hexPulseAlpha = 0.77 + 0.50 * hexPulseWave; // smooth breathing 0.77 .. 1.27 (min >= 0.75, delta >= 0.25!)
       this._ambushHexPulseAlpha = hexPulseAlpha;
       gl.disable(gl.CULL_FACE);
       gl.enable(gl.POLYGON_OFFSET_FILL);
@@ -17356,6 +17448,9 @@ export class Renderer3D {
               onRoad,
               heavy: !fx.isWallBreach && (fxScale >= 1.22 || Boolean(fx.turretCookoff)),
               isWallBreach: Boolean(fx.isWallBreach),
+              compactBlast: Boolean(fx.compactBlast),
+              windVx: this._windVec?.vx || 0,
+              windVz: this._windVec?.vz || 0,
               skipScorch: (fx.yLift || 0) > 0.25
             });
             if (fx.shotImpulseKind) {
