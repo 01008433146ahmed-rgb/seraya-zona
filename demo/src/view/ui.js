@@ -3876,6 +3876,502 @@ export class UIManager {
     }
   }
 
+  /**
+   * Stage 5.2 Node 2A: Compact top tactical compass strip.
+   * Updates DOM strictly on dirty-signature change (0 DOM reads/writes when idle, 0 innerHTML per frame).
+   */
+  syncHud6aCompass(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-compass');
+    const track = this._el('hud6a-compass-track');
+    if (!wrap || !track || !state) return;
+
+    const lang = state.lang || this.lang || 'ru';
+    const hide = Boolean(
+      state.over ||
+      uiState?.cinemaDemoActive ||
+      uiState?.isPanorama
+    );
+
+    // Compute forward camera azimuth in degrees [0..360): 0=N (-Z), 90=E (+X), 180=S (+Z), 270=W (-X)
+    let azDeg = 0;
+    const sc = renderer3d?._squadCam;
+    if (renderer3d?.isSquadCamActive?.() && sc && Number.isFinite(sc.curForwardYaw)) {
+      const fwdX = Math.cos(sc.curForwardYaw);
+      const fwdZ = -Math.sin(sc.curForwardYaw);
+      azDeg = ((Math.atan2(fwdX, -fwdZ) * 180 / Math.PI) % 360 + 360) % 360;
+    } else if (renderer3d?.camera) {
+      const cam = renderer3d.camera;
+      const fx = (cam.targetX || 0) - (cam.eyePos?.[0] || 0);
+      const fz = (cam.targetZ || 0) - (cam.eyePos?.[2] || 0);
+      if (Math.hypot(fx, fz) > 1e-4) {
+        azDeg = ((Math.atan2(fx, -fz) * 180 / Math.PI) % 360 + 360) % 360;
+      }
+    }
+
+    // Reference squad position (zero-GC loop: active SquadCam unit -> selected player unit -> first alive player squad)
+    let refU = null;
+    const units = Array.isArray(state.units) ? state.units : [];
+    const targetUid = (renderer3d?.isSquadCamActive?.() && sc?.unitId != null)
+      ? sc.unitId
+      : state.selectedUnitId;
+    let firstAlly = null;
+    let allyBase = null;
+    let enemyBase = null;
+    let enemySumX = 0;
+    let enemySumY = 0;
+    let enemyCnt = 0;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive) continue;
+      if (u.uid === targetUid && u.team === 'player') refU = u;
+      if (!firstAlly && u.team === 'player' && u.typeId !== 'hq_bunker') firstAlly = u;
+      if (u.typeId === 'hq_bunker') {
+        if (u.team === 'player') allyBase = u;
+        else if (u.team === 'enemy') enemyBase = u;
+      } else if (u.team === 'enemy') {
+        enemySumX += u.x;
+        enemySumY += u.y;
+        enemyCnt++;
+      }
+    }
+    if (!refU) refU = firstAlly;
+    const W = Math.max(1, state.width || state.grid?.[0]?.length || 14);
+    const H = Math.max(1, state.height || state.grid?.length || 12);
+    const refX = refU ? refU.x : (W - 1) * 0.5;
+    const refY = refU ? refU.y : (H - 1) * 0.5;
+
+    const allyX = allyBase ? allyBase.x : (W - 1) * 0.5;
+    const allyY = allyBase ? allyBase.y : (H - 1);
+    let enemyX = enemyBase ? enemyBase.x : (W - 1) * 0.5;
+    let enemyY = enemyBase ? enemyBase.y : 2;
+    if (!enemyBase && state.scenarioId !== 'bakhmut_polygon' && enemyCnt > 0) {
+      enemyX = enemySumX / enemyCnt;
+      enemyY = enemySumY / enemyCnt;
+    }
+
+    const allyDist = Math.max(0, Math.round(Math.abs(allyX - refX) + Math.abs(allyY - refY)));
+    const enemyDist = Math.max(0, Math.round(Math.abs(enemyX - refX) + Math.abs(enemyY - refY)));
+    const degQ = Math.round(azDeg * 2); // 0.5 deg quantization
+    const aXq = Math.round(allyX * 2);
+    const aYq = Math.round(allyY * 2);
+    const eXq = Math.round(enemyX * 2);
+    const eYq = Math.round(enemyY * 2);
+    // Strict zero-GC numeric dirty check (0 string allocs & 0 DOM touches in idle rAF!)
+    if (
+      this._cLastLang === lang &&
+      this._cLastHide === hide &&
+      this._cLastDegQ === degQ &&
+      this._cLastRefX === refX &&
+      this._cLastRefY === refY &&
+      this._cLastAXq === aXq &&
+      this._cLastAYq === aYq &&
+      this._cLastEXq === eXq &&
+      this._cLastEYq === eYq &&
+      this._cLastADist === allyDist &&
+      this._cLastEDist === enemyDist
+    ) {
+      return;
+    }
+    this._cLastLang = lang;
+    this._cLastHide = hide;
+    this._cLastDegQ = degQ;
+    this._cLastRefX = refX;
+    this._cLastRefY = refY;
+    this._cLastAXq = aXq;
+    this._cLastAYq = aYq;
+    this._cLastEXq = eXq;
+    this._cLastEYq = eYq;
+    this._cLastADist = allyDist;
+    this._cLastEDist = enemyDist;
+
+    wrap.classList.toggle('hidden', hide);
+    if (!this._compassTelemetry) {
+      this._compassTelemetry = {
+        visible: false,
+        headingDeg: 0,
+        cardinalLabel: '',
+        lang,
+        basesCount: 2,
+        allyBaseLabel: '',
+        enemyBaseLabel: '',
+        allyDist: 0,
+        enemyDist: 0,
+        domWriteCount: 0
+      };
+    }
+    this._compassTelemetry.visible = !hide;
+    this._compassTelemetry.headingDeg = +(azDeg.toFixed(1));
+    this._compassTelemetry.lang = lang;
+    this._compassTelemetry.allyDist = allyDist;
+    this._compassTelemetry.enemyDist = enemyDist;
+    if (hide) return;
+
+    const PX_PER_DEG = 1.6;
+    const CARDINAL_KEYS = [
+      'hud6a.compass_n',
+      'hud6a.compass_ne',
+      'hud6a.compass_e',
+      'hud6a.compass_se',
+      'hud6a.compass_s',
+      'hud6a.compass_sw',
+      'hud6a.compass_w',
+      'hud6a.compass_nw'
+    ];
+
+    // One-time static DOM build for compass ticks (-360..+720 deg at 15 deg step)
+    if (!this._compassTrackBuilt) {
+      this._compassTrackBuilt = true;
+      this._compassLabelNodes = [];
+      const frag = document.createDocumentFragment();
+      for (let deg = -360; deg <= 720; deg += 15) {
+        const norm = ((deg % 360) + 360) % 360;
+        const isMajor = norm % 45 === 0;
+        const isCardinal = norm % 90 === 0;
+        const tick = document.createElement('div');
+        tick.className = isCardinal ? 'hud6a-ctick is-cardinal' : (isMajor ? 'hud6a-ctick is-inter' : 'hud6a-ctick');
+        tick.style.left = `${(deg * PX_PER_DEG).toFixed(1)}px`;
+        const bar = document.createElement('span');
+        bar.className = 'hud6a-ctick-bar';
+        tick.appendChild(bar);
+        if (isMajor) {
+          const lbl = document.createElement('span');
+          lbl.className = 'hud6a-ctick-lbl';
+          const cIdx = (norm / 45) | 0;
+          tick.appendChild(lbl);
+          this._compassLabelNodes.push({ el: lbl, key: CARDINAL_KEYS[cIdx] });
+        }
+        frag.appendChild(tick);
+      }
+      track.textContent = '';
+      track.appendChild(frag);
+      this._compassLang = '';
+    }
+
+    // Update cardinal & base text strictly on language change
+    if (this._compassLang !== lang) {
+      this._compassLang = lang;
+      const nodes = this._compassLabelNodes || [];
+      for (let i = 0; i < nodes.length; i++) {
+        nodes[i].el.textContent = t(lang, nodes[i].key);
+      }
+      const allyLbl = this._el('hud6a-compass-base-ally-lbl');
+      const enemyLbl = this._el('hud6a-compass-base-enemy-lbl');
+      const aText = t(lang, 'hud6a.compass_base_ally');
+      const eText = t(lang, 'hud6a.compass_base_enemy');
+      if (allyLbl) allyLbl.textContent = aText;
+      if (enemyLbl) enemyLbl.textContent = eText;
+      this._compassTelemetry.allyBaseLabel = aText;
+      this._compassTelemetry.enemyBaseLabel = eText;
+    }
+
+    // Scroll cardinal tape smoothly via GPU transform
+    track.style.transform = `translate3d(${(-azDeg * PX_PER_DEG).toFixed(1)}px, 0, 0)`;
+
+    const cKeyIdx = (Math.round(azDeg / 45) % 8 + 8) % 8;
+    this._compassTelemetry.cardinalLabel = t(lang, CARDINAL_KEYS[cKeyIdx]);
+
+    // Position Ally Base & Enemy Objective markers with tile distances
+    const halfW = Math.max(120, (wrap.clientWidth || 368) * 0.5);
+    const maxOffPx = Math.max(76, halfW - 44);
+    const computeRelPx = (bx, by) => {
+      const dx = bx - refX;
+      const dy = by - refY;
+      if (Math.hypot(dx, dy) < 0.01) return { px: 0, clamped: false };
+      const bAz = ((Math.atan2(dx, -dy) * 180 / Math.PI) % 360 + 360) % 360;
+      const rel = ((bAz - azDeg + 540) % 360) - 180;
+      const raw = rel * PX_PER_DEG;
+      return {
+        px: Math.max(-maxOffPx, Math.min(maxOffPx, raw)),
+        clamped: Math.abs(raw) > maxOffPx
+      };
+    };
+    const allyPos = computeRelPx(allyX, allyY);
+    const enemyPos = computeRelPx(enemyX, enemyY);
+    let aPx = allyPos.px;
+    let ePx = enemyPos.px;
+    // Prevent the two base tags from overlapping each other when nearly collinear
+    const sep = ePx - aPx;
+    if (Math.abs(sep) < 78) {
+      const push = (78 - Math.abs(sep)) * 0.5;
+      const dir = sep >= 0 ? 1 : -1;
+      aPx = Math.max(-maxOffPx, Math.min(maxOffPx, aPx - dir * push));
+      ePx = Math.max(-maxOffPx, Math.min(maxOffPx, ePx + dir * push));
+    }
+
+    const allyEl = this._el('hud6a-compass-base-ally');
+    const enemyEl = this._el('hud6a-compass-base-enemy');
+    const allyDistEl = this._el('hud6a-compass-base-ally-dist');
+    const enemyDistEl = this._el('hud6a-compass-base-enemy-dist');
+    const allyDistTxt = t(lang, 'hud6a.compass_dist_fmt', { dist: allyDist });
+    const enemyDistTxt = t(lang, 'hud6a.compass_dist_fmt', { dist: enemyDist });
+
+    if (allyEl) {
+      allyEl.style.transform = `translate3d(calc(${aPx.toFixed(1)}px - 50%), 0, 0)`;
+      allyEl.classList.toggle('is-clamped', allyPos.clamped);
+    }
+    if (enemyEl) {
+      enemyEl.style.transform = `translate3d(calc(${ePx.toFixed(1)}px - 50%), 0, 0)`;
+      enemyEl.classList.toggle('is-clamped', enemyPos.clamped);
+    }
+    if (allyDistEl && allyDistEl.textContent !== allyDistTxt) {
+      allyDistEl.textContent = allyDistTxt;
+    }
+    if (enemyDistEl && enemyDistEl.textContent !== enemyDistTxt) {
+      enemyDistEl.textContent = enemyDistTxt;
+    }
+    this._compassTelemetry.domWriteCount++;
+  }
+
+  getCompassTelemetry() {
+    return this._compassTelemetry ? { ...this._compassTelemetry } : {
+      visible: false,
+      headingDeg: 0,
+      cardinalLabel: '',
+      lang: this.lang || 'ru',
+      basesCount: 0,
+      allyBaseLabel: '',
+      enemyBaseLabel: '',
+      allyDist: 0,
+      enemyDist: 0,
+      domWriteCount: 0
+    };
+  }
+
+  /**
+   * Stage 5.2 Node 2B: Register an event-driven offscreen threat alert (ambush intercept, return fire,
+   * flank/rear contact) in a pre-allocated zero-GC pool. Soft-fades after ~3.8s or dismisses immediately
+   * when player turns SquadCam (Q/E) toward the threat source.
+   */
+  registerOffscreenThreatAlert(fromX, fromY, opts = {}) {
+    if (!Number.isFinite(fromX) || !Number.isFinite(fromY)) return false;
+    if (!this._offscreenThreatPool) {
+      this._offscreenThreatPool = Array.from({ length: 6 }, () => ({
+        active: false,
+        fromX: 0,
+        fromY: 0,
+        createdMs: 0,
+        ttlMs: 3800,
+        kind: 'ambush'
+      }));
+    }
+    if (!this._offscreenThreatTelemetry) {
+      this._offscreenThreatTelemetry = {
+        activeCount: 0,
+        sides: { left: false, right: false, bottom: false },
+        triggeredCount: 0,
+        dismissedByTurnCount: 0,
+        lastSide: null,
+        lastDistTiles: 0,
+        domWriteCount: 0
+      };
+    }
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const ttlMs = Math.max(1500, Math.min(5000, Number(opts?.ttlMs) || 3800));
+    const pool = this._offscreenThreatPool;
+    let slot = null;
+    let oldest = pool[0];
+    for (let i = 0; i < pool.length; i++) {
+      const p = pool[i];
+      if (p.active && p.fromX === fromX && p.fromY === fromY) {
+        slot = p;
+        break;
+      }
+      if (!p.active && !slot) slot = p;
+      if (p.createdMs < oldest.createdMs) oldest = p;
+    }
+    if (!slot) slot = oldest;
+    slot.active = true;
+    slot.fromX = fromX;
+    slot.fromY = fromY;
+    slot.createdMs = nowMs;
+    slot.ttlMs = ttlMs;
+    slot.kind = opts?.kind || 'ambush';
+    this._hasActiveOffscreenThreat = true;
+    this._edgeThreatSig = '';
+    this._offscreenThreatTelemetry.triggeredCount++;
+    return true;
+  }
+
+  clearOffscreenThreats() {
+    if (Array.isArray(this._offscreenThreatPool)) {
+      for (let i = 0; i < this._offscreenThreatPool.length; i++) {
+        this._offscreenThreatPool[i].active = false;
+      }
+    }
+    this._hasActiveOffscreenThreat = false;
+    this._edgeThreatSig = '';
+    for (const id of ['hud6a-threat-left', 'hud6a-threat-right', 'hud6a-threat-bottom']) {
+      const el = this._el(id);
+      if (el) {
+        el.classList.remove('is-visible');
+        el.style.opacity = '0';
+      }
+    }
+    if (this._offscreenThreatTelemetry) {
+      this._offscreenThreatTelemetry.activeCount = 0;
+      this._offscreenThreatTelemetry.sides.left = false;
+      this._offscreenThreatTelemetry.sides.right = false;
+      this._offscreenThreatTelemetry.sides.bottom = false;
+    }
+  }
+
+  syncHud6aEdgeThreats(state, uiState = {}, renderer3d = null, nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    if (!this._hasActiveOffscreenThreat) {
+      if (this._edgeThreatSig && this._edgeThreatSig !== 'empty') {
+        this._edgeThreatSig = 'empty';
+        for (const id of ['hud6a-threat-left', 'hud6a-threat-right', 'hud6a-threat-bottom']) {
+          const el = this._el(id);
+          if (el) {
+            el.classList.remove('is-visible');
+            el.style.opacity = '0';
+          }
+        }
+      }
+      return;
+    }
+    const sc = renderer3d?._squadCam;
+    const inSq = Boolean(state && !state.over && uiState?.squadCamActive && renderer3d?.isSquadCamActive?.() && sc);
+    if (!inSq) {
+      this.clearOffscreenThreats();
+      return;
+    }
+    const u = (state.units || []).find((x) => x && x.alive && x.uid === sc.unitId) || getSelectedUnit(state);
+    if (!u || !u.alive) {
+      this.clearOffscreenThreats();
+      return;
+    }
+
+    const yaw = Number(sc.curForwardYaw) || 0;
+    const fwdX = Math.cos(yaw);
+    const fwdZ = -Math.sin(yaw);
+    const rightX = -fwdZ;
+    const rightZ = fwdX;
+
+    let leftDist = 999, leftAlpha = 0;
+    let rightDist = 999, rightAlpha = 0;
+    let botDist = 999, botAlpha = 0;
+    let aliveCount = 0;
+
+    const pool = this._offscreenThreatPool;
+    for (let i = 0; i < pool.length; i++) {
+      const a = pool[i];
+      if (!a.active) continue;
+      const age = nowMs - a.createdMs;
+      if (age >= a.ttlMs) {
+        a.active = false;
+        continue;
+      }
+      const dx = a.fromX - u.x;
+      const dz = a.fromY - u.y;
+      const dEuclid = Math.hypot(dx, dz);
+      if (dEuclid < 0.05) {
+        a.active = false;
+        continue;
+      }
+      const nx = dx / dEuclid;
+      const nz = dz / dEuclid;
+      const dotFwd = nx * fwdX + nz * fwdZ;
+      const dotRight = nx * rightX + nz * rightZ;
+
+      // Immediately dismiss when player manually rotates SquadCam (Q/E) toward the threat source!
+      if (dotFwd >= 0.68) {
+        a.active = false;
+        if (this._offscreenThreatTelemetry) {
+          this._offscreenThreatTelemetry.dismissedByTurnCount++;
+        }
+        continue;
+      }
+
+      aliveCount++;
+      const distTiles = Math.max(1, Math.round(Math.abs(dx) + Math.abs(dz)));
+      const rem = a.ttlMs - age;
+      const alpha = rem < 900 ? Math.max(0.05, rem / 900) : 1.0;
+
+      if (dotFwd <= -0.45) {
+        if (distTiles < botDist) botDist = distTiles;
+        if (alpha > botAlpha) botAlpha = alpha;
+      } else if (dotRight < 0) {
+        if (distTiles < leftDist) leftDist = distTiles;
+        if (alpha > leftAlpha) leftAlpha = alpha;
+      } else {
+        if (distTiles < rightDist) rightDist = distTiles;
+        if (alpha > rightAlpha) rightAlpha = alpha;
+      }
+    }
+
+    if (aliveCount === 0) {
+      this._hasActiveOffscreenThreat = false;
+    }
+
+    const lang = state.lang || this.lang || 'ru';
+    const lQ = Math.round(leftAlpha * 10);
+    const rQ = Math.round(rightAlpha * 10);
+    const bQ = Math.round(botAlpha * 10);
+    const sig = aliveCount === 0
+      ? 'empty'
+      : `${lang}|${lQ}:${leftDist}|${rQ}:${rightDist}|${bQ}:${botDist}`;
+
+    if (this._offscreenThreatTelemetry) {
+      this._offscreenThreatTelemetry.activeCount = aliveCount;
+      this._offscreenThreatTelemetry.sides.left = lQ > 0;
+      this._offscreenThreatTelemetry.sides.right = rQ > 0;
+      this._offscreenThreatTelemetry.sides.bottom = bQ > 0;
+      if (lQ > 0) {
+        this._offscreenThreatTelemetry.lastSide = 'left';
+        this._offscreenThreatTelemetry.lastDistTiles = leftDist;
+      } else if (rQ > 0) {
+        this._offscreenThreatTelemetry.lastSide = 'right';
+        this._offscreenThreatTelemetry.lastDistTiles = rightDist;
+      } else if (bQ > 0) {
+        this._offscreenThreatTelemetry.lastSide = 'bottom';
+        this._offscreenThreatTelemetry.lastDistTiles = botDist;
+      }
+    }
+
+    if (sig === this._edgeThreatSig) return;
+    this._edgeThreatSig = sig;
+    if (this._offscreenThreatTelemetry) this._offscreenThreatTelemetry.domWriteCount++;
+
+    const applyEdge = (elId, distId, alphaQ, distVal) => {
+      const el = this._el(elId);
+      if (!el) return;
+      if (alphaQ > 0) {
+        el.classList.add('is-visible');
+        el.style.opacity = (alphaQ / 10).toFixed(1);
+        const dEl = this._el(distId);
+        if (dEl) {
+          const txt = t(lang, 'hud6a.threat_dist_fmt', { dist: distVal });
+          if (dEl.textContent !== txt) dEl.textContent = txt;
+        }
+      } else {
+        el.classList.remove('is-visible');
+        el.style.opacity = '0';
+      }
+    };
+    applyEdge('hud6a-threat-left', 'hud6a-threat-left-dist', lQ, leftDist);
+    applyEdge('hud6a-threat-right', 'hud6a-threat-right-dist', rQ, rightDist);
+    applyEdge('hud6a-threat-bottom', 'hud6a-threat-bottom-dist', bQ, botDist);
+  }
+
+  getOffscreenThreatTelemetry() {
+    if (!this._offscreenThreatTelemetry) {
+      return {
+        activeCount: 0,
+        sides: { left: false, right: false, bottom: false },
+        triggeredCount: 0,
+        dismissedByTurnCount: 0,
+        lastSide: null,
+        lastDistTiles: 0,
+        domWriteCount: 0
+      };
+    }
+    const t0 = this._offscreenThreatTelemetry;
+    return {
+      ...t0,
+      sides: { ...t0.sides }
+    };
+  }
+
   _updateHud6a(state, uiState = {}) {
     const root = this._el('hud-6a');
     if (!root || !state) return;
@@ -4093,6 +4589,8 @@ export class UIManager {
 
     // Sync lightweight 2D Canvas Minimap visibility & markers (auto-hidden in SquadCam)
     this.syncHud6aMinimap(state, uiState, this._lastRenderer3d || null);
+    // Stage 5.2 Node 2A: Sync compact top tactical compass strip (dirty-signature guarded)
+    this.syncHud6aCompass(state, uiState, this._lastRenderer3d || null);
 
     // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: F Defend & Tab Next Squad
     const defBtn = this._el('hud6a-tact-defend');

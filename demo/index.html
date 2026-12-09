@@ -676,6 +676,46 @@
               </div>
             </div>
 
+            <!-- Stage 5.2 Node 2A: Compact Top Tactical Compass Strip (Cardinals + Ally Base & Enemy Objective Distances) -->
+            <div id="hud6a-compass" class="hud6a-compass" aria-hidden="true">
+              <span class="hud6a-compass-caret" aria-hidden="true"></span>
+              <div id="hud6a-compass-track" class="hud6a-compass-track"></div>
+              <div id="hud6a-compass-markers" class="hud6a-compass-markers">
+                <div id="hud6a-compass-base-ally" class="hud6a-compass-marker is-ally" data-base="ally">
+                  <span class="hud6a-cm-dot" aria-hidden="true"></span>
+                  <span id="hud6a-compass-base-ally-lbl" class="hud6a-cm-lbl">БАЗА</span>
+                  <span id="hud6a-compass-base-ally-dist" class="hud6a-cm-dist">0 кл.</span>
+                </div>
+                <div id="hud6a-compass-base-enemy" class="hud6a-compass-marker is-enemy" data-base="enemy">
+                  <span class="hud6a-cm-dot" aria-hidden="true"></span>
+                  <span id="hud6a-compass-base-enemy-lbl" class="hud6a-cm-lbl">ЦЕЛЬ</span>
+                  <span id="hud6a-compass-base-enemy-dist" class="hud6a-cm-dist">0 кл.</span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Stage 5.2 Node 2B: Event-Driven Offscreen Threat Edge Markers (Left / Right / Rear, Auto-Fade & Dismiss on Q/E) -->
+            <div id="hud6a-edge-threats" class="hud6a-edge-threats" aria-hidden="true">
+              <div id="hud6a-threat-left" class="hud6a-edge-threat is-left" data-side="left">
+                <svg class="hud6a-et-arrow" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+                  <path d="M9.5 2.5 L4.5 7 L9.5 11.5" />
+                </svg>
+                <span id="hud6a-threat-left-dist" class="hud6a-et-dist"></span>
+              </div>
+              <div id="hud6a-threat-right" class="hud6a-edge-threat is-right" data-side="right">
+                <span id="hud6a-threat-right-dist" class="hud6a-et-dist"></span>
+                <svg class="hud6a-et-arrow" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+                  <path d="M4.5 2.5 L9.5 7 L4.5 11.5" />
+                </svg>
+              </div>
+              <div id="hud6a-threat-bottom" class="hud6a-edge-threat is-bottom" data-side="bottom">
+                <svg class="hud6a-et-arrow" viewBox="0 0 14 14" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" aria-hidden="true">
+                  <path d="M2.5 4.5 L7 9.5 L11.5 4.5" />
+                </svg>
+                <span id="hud6a-threat-bottom-dist" class="hud6a-et-dist"></span>
+              </div>
+            </div>
+
             <!-- Top-Right: 4 Small Square 1px Monochrome Icon Buttons (Weather, Camera, Sound, Menu) -->
             <div id="hud6a-tr" class="hud6a-tr" role="toolbar" aria-label="Quick Controls">
               <button id="hud6a-btn-weather" class="hud6a-ico-btn" type="button" data-weather="snow">

@@ -622,6 +622,33 @@ export class Renderer3D {
       fpvDroneCrashed: false,
       idleActiveProjectiles: 0
     };
+    // Stage 5.2 Node 3: Pre-allocated zero-GC pooled ribbons for Grenade arc + blast ring, RPG-7 line & blocked red "X"
+    this._wpnPreviewRibbonPool = Array.from({ length: 56 }, () => ({
+      billboard: false,
+      x0: 0, y0: 0, z0: 0,
+      x1: 0, y1: 0, z1: 0,
+      width: 0.032,
+      width1: 0.032,
+      quadIdx: 3,
+      r: 0.34, g: 0.88, b: 0.58, a: 0.80,
+      additive: false,
+      nearFadeShaft: false,
+      _nearFaded: false
+    }));
+    this._wpnPreviewTelemetry = {
+      active: false,
+      weaponMode: null,
+      valid: false,
+      coreValid: false,
+      blockReason: null,
+      grenadePreviewArcActive: false,
+      grenadePreviewRadiusRingActive: false,
+      rpgPreviewLineActive: false,
+      previewBlockedRedCrossActive: false,
+      previewMatchesCoreValidation: true,
+      segmentsDrawn: 0,
+      idleActivePreviews: 0
+    };
     this._stage4ATelemetryOut = {
       fpvFiberRibbonActive: false,
       fpvFiberRibbonCount: 0,
@@ -1832,7 +1859,7 @@ export class Renderer3D {
    */
   triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
     if (!this.available || !state || !attacker || !targetSnap) return false;
-    if (this._fpvCam || this.isPreBattleFlyoverActive()) return false;
+    if (this._fpvCam || this.isPreBattleFlyoverActive() || this.isSquadCamActive()) return false;
     if (shouldBlockSecondaryStrikeCam(attacker, { fpvCamActive: Boolean(this._fpvCam), handledByInWorldFpv: Boolean(res?.handledByInWorldFpv) })) {
       return false;
     }
@@ -3005,6 +3032,72 @@ export class Renderer3D {
       if (isWallTile(u.x + dx, u.y) || isWallTile(u.x, u.y + dy) || isWallTile(u.x + dx, u.y + dy)) return true;
     }
     return isWallTile(u.x + dx, u.y + dy);
+  }
+
+  /**
+   * Stage 5.2: Check whether discrete cardinal index (0:E, 1:N, 2:W, 3:S) points directly into
+   * an adjacent dead building/urban_block wall or map boundary.
+   */
+  _isCardinalFacingDeadWall(state, u, cardIdx) {
+    if (!state || !u) return false;
+    const grid = state.grid;
+    const W = state.width || (grid?.[0]?.length || 0);
+    const H = state.height || (grid?.length || 0);
+    const idx = ((Number(cardIdx) || 0) % 4 + 4) % 4;
+    const dirs = [[1, 0], [0, -1], [-1, 0], [0, 1]];
+    const [dx, dy] = dirs[idx];
+    const nx = u.x + dx;
+    const ny = u.y + dy;
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) return true;
+    const cell = grid?.[ny]?.[nx];
+    const t = typeof cell === 'string' ? cell : cell?.type;
+    return t === 'building' || t === 'urban_block';
+  }
+
+  /**
+   * Stage 5.2: Pick nearest open cardinal direction along a street corridor when preferredIdx
+   * would stare straight into an adjacent dead building wall (used ONLY on SquadCam enter / squad switch).
+   */
+  _pickOpenCardinalIdx(state, u, preferredIdx) {
+    const pref = ((Number(preferredIdx) || 0) % 4 + 4) % 4;
+    if (!state || !u) return pref;
+    if (!this._isCardinalFacingDeadWall(state, u, pref)) return pref;
+    const grid = state.grid;
+    const W = state.width || (grid?.[0]?.length || 0);
+    const H = state.height || (grid?.length || 0);
+    const dirs = [
+      { idx: 0, dx: 1, dy: 0, yaw: 0 },
+      { idx: 1, dx: 0, dy: -1, yaw: Math.PI * 0.5 },
+      { idx: 2, dx: -1, dy: 0, yaw: Math.PI },
+      { idx: 3, dx: 0, dy: 1, yaw: -Math.PI * 0.5 }
+    ];
+    const isWall = (tx, ty) => {
+      if (tx < 0 || ty < 0 || tx >= W || ty >= H) return true;
+      const cell = grid?.[ty]?.[tx];
+      const t = typeof cell === 'string' ? cell : cell?.type;
+      return t === 'building' || t === 'urban_block';
+    };
+    const frontYaw = this._computeFrontlineYaw(state, u);
+    let bestIdx = pref;
+    let bestScore = -Infinity;
+    for (let i = 0; i < dirs.length; i++) {
+      const d = dirs[i];
+      if (isWall(u.x + d.dx, u.y + d.dy)) continue;
+      let openRay = 0;
+      for (let step = 1; step <= 6; step++) {
+        if (isWall(u.x + d.dx * step, u.y + d.dy * step)) break;
+        openRay++;
+      }
+      const diffSteps = Math.min((d.idx - pref + 4) % 4, (pref - d.idx + 4) % 4);
+      const backOpen = isWall(u.x - d.dx, u.y - d.dy) ? 0 : 0.65;
+      const align = Math.cos(d.yaw - frontYaw);
+      const score = -diffSteps * 1.15 + openRay * 0.95 + backOpen + align * 0.85;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = d.idx;
+      }
+    }
+    return bestIdx;
   }
 
   _computePostMoveTacticalYaw(state, u) {
@@ -4292,13 +4385,31 @@ export class Renderer3D {
     }
 
     if (this._squadCam) {
-      // Already in Squad Cam (or mid-exit): switch unit / re-enter preserving current 90° cardinal yaw (Q/E ONLY!)
+      // Already in Squad Cam (or mid-exit): preserve current 90° cardinal yaw on same unit,
+      // and on unit switch / re-enter auto-pick nearest open street cardinal ONLY if facing a dead wall!
       const CARDINAL_YAWS = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
-      const keepCardIdx = Number.isInteger(this._squadCam.cardinalIdx)
+      const baseKeepIdx = Number.isInteger(this._squadCam.cardinalIdx)
         ? ((this._squadCam.cardinalIdx % 4) + 4) % 4
         : (((Math.round((Number(this._squadCam.curForwardYaw ?? initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4);
-      const keepYaw = CARDINAL_YAWS[keepCardIdx];
       const switchedUnit = this._squadCam.unitId !== u.uid;
+      const isReEntering = this._squadCam.phase === 'exiting';
+      const keepCardIdx = (switchedUnit || isReEntering)
+        ? this._pickOpenCardinalIdx(state, u, baseKeepIdx)
+        : baseKeepIdx;
+      const keepYaw = CARDINAL_YAWS[keepCardIdx];
+      const isUnitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
+      if ((switchedUnit || isReEntering) && !isUnitDefending) {
+        const curBody = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
+        const bodyHitsWall = !Number.isFinite(curBody) || this._isSquadCamYawFacingDeadWall(state, u, curBody);
+        if (keepCardIdx !== baseKeepIdx || bodyHitsWall) {
+          this._unitFacingYaw.set(u.uid, keepYaw);
+          this._unitSquadTargetYaw.set(u.uid, keepYaw);
+          this._unitPostMoveYawLock.set(u.uid, keepYaw);
+          if (bodyHitsWall) {
+            this._unitSquadBodyYaw.set(u.uid, keepYaw);
+          }
+        }
+      }
       this._squadCam.unitId = u.uid;
       this._squadCam._lastPitchRad = null;
       this._squadCam.cardinalIdx = keepCardIdx;
@@ -4514,8 +4625,22 @@ export class Renderer3D {
       eyeZ: cam.eyePos[2]
     };
 
-    const initCardIdx = ((Math.round((Number(initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4;
+    const rawInitCardIdx = ((Math.round((Number(initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4;
+    const initCardIdx = this._pickOpenCardinalIdx(state, u, rawInitCardIdx);
     const snappedInitYaw = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][initCardIdx];
+    const isInitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
+    if (!isInitDefending) {
+      const curBodyInit = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
+      const bodyInitWall = !Number.isFinite(curBodyInit) || this._isSquadCamYawFacingDeadWall(state, u, curBodyInit);
+      if (initCardIdx !== rawInitCardIdx || bodyInitWall) {
+        this._unitFacingYaw.set(u.uid, snappedInitYaw);
+        this._unitSquadTargetYaw.set(u.uid, snappedInitYaw);
+        this._unitPostMoveYawLock.set(u.uid, snappedInitYaw);
+        if (bodyInitWall) {
+          this._unitSquadBodyYaw.set(u.uid, snappedInitYaw);
+        }
+      }
+    }
     const col = this._computeSquadCamTargetPose(state, u, snappedInitYaw, uiState, this._scratchSquadEye, this._scratchSquadLook);
     // Ensure any blocking building/obstacle on the initial eye->squad sightline is cut away on frame 0!
     if (this._squadOrbitCutKeys) {
@@ -4617,6 +4742,25 @@ export class Renderer3D {
     sc.orbitEdgeStrength = 0;
     sc.orbitEdgeActive = false;
     sc.switchDurationMs = 0;
+
+    // Stage 5.2 Node 1B: Smoothly synchronize active squad 3D models with manual Q/E camera cardinal,
+    // EXCEPT when the squad is in Defend mode (F) — defending squads strictly hold their chosen sector!
+    const CARDINAL_YAWS_STEP = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
+    const newCamYaw = CARDINAL_YAWS_STEP[nextIdx];
+    const st = this._lastState;
+    const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
+    if (activeU) {
+      const isDefending = Boolean(
+        activeU.entrenched ||
+        this._unitActionAnims?.get?.(activeU.uid)?.kind === 'defend'
+      );
+      if (!isDefending) {
+        this._unitFacingYaw.set(activeU.uid, newCamYaw);
+        this._unitSquadTargetYaw.set(activeU.uid, newCamYaw);
+        this._unitPostMoveYawLock.set(activeU.uid, newCamYaw);
+      }
+    }
+    this._onManualSquadCamRotate?.(newCamYaw);
     return true;
   }
 
@@ -5660,8 +5804,218 @@ export class Renderer3D {
       activeFlareLightCount: this._activeFlareLightCount || 0,
       enemyShotBeaconCount: this._activeEnemyShotBeaconCount || 0,
       enemyShotBeaconTotal: this._enemyShotBeaconTotal || 0,
-      vehicleObstacleCount: Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles.length : 0
+      vehicleObstacleCount: Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles.length : 0,
+      yellowTileEdgeBarCount: this._lastOverlayCounts?.yellowTileEdgeBarCount ?? 0
     };
+  }
+
+  getWeaponPreviewTelemetry() {
+    const t0 = this._wpnPreviewTelemetry;
+    return t0 ? { ...t0 } : {
+      active: false,
+      weaponMode: null,
+      valid: false,
+      coreValid: false,
+      blockReason: null,
+      grenadePreviewArcActive: false,
+      grenadePreviewRadiusRingActive: false,
+      rpgPreviewLineActive: false,
+      previewBlockedRedCrossActive: false,
+      previewMatchesCoreValidation: true,
+      segmentsDrawn: 0,
+      idleActivePreviews: 0
+    };
+  }
+
+  /**
+   * Stage 5.2 Node 3: Zero-GC pooled 3D trajectory preview for Grenade (parabolic arc + blast radius ring)
+   * and RPG-7 (direct tactical flight line), with muted-red blocked/out-of-range rendering + compact red "X"
+   * strictly driven by src/core/combat.js & src/core/map.js validation (0 new shaders, 0 idle cost!).
+   */
+  _emitWeaponTrajectoryPreview3D(state, uiState) {
+    const tel = this._wpnPreviewTelemetry;
+    if (!tel) return;
+    tel.active = false;
+    tel.weaponMode = null;
+    tel.valid = false;
+    tel.coreValid = false;
+    tel.blockReason = null;
+    tel.grenadePreviewArcActive = false;
+    tel.grenadePreviewRadiusRingActive = false;
+    tel.rpgPreviewLineActive = false;
+    tel.previewBlockedRedCrossActive = false;
+    tel.previewMatchesCoreValidation = true;
+    tel.segmentsDrawn = 0;
+    tel.idleActivePreviews = 0;
+
+    const pv = uiState?.hoverWeaponPreview;
+    if (!pv || !this.vfx || !state || state.over || this.hasActiveOutgoingAttackFx()) return;
+    const mode = pv.weaponMode;
+    if (mode !== 'grenade' && mode !== 'rpg') return;
+
+    const units = state.units;
+    let u = null;
+    if (Array.isArray(units)) {
+      for (let i = 0; i < units.length; i++) {
+        const cand = units[i];
+        if (cand && cand.alive && cand.uid === pv.unitId) {
+          u = cand;
+          break;
+        }
+      }
+    }
+    if (!u || (u.ap || 0) <= 0 || u.acted || u.entrenched || this._unitMarches?.has?.(u.uid)) return;
+
+    const pool = this._wpnPreviewRibbonPool;
+    if (!pool || !pool.length) return;
+    let cursor = 0;
+    const pushSeg = (x0, y0, z0, x1, y1, z1, w0, w1, r, g, b, a, additive = false) => {
+      if (cursor >= pool.length) return;
+      const slot = pool[cursor++];
+      slot.billboard = false;
+      slot.x0 = x0; slot.y0 = y0; slot.z0 = z0;
+      slot.x1 = x1; slot.y1 = y1; slot.z1 = z1;
+      slot.width = w0;
+      slot.width1 = w1;
+      slot.quadIdx = 3;
+      slot.r = r; slot.g = g; slot.b = b; slot.a = a;
+      slot.additive = additive;
+      slot.nearFadeShaft = false;
+      this.vfx.pushPooledRibbon(slot);
+    };
+
+    const S = TILE_WORLD_SIZE;
+    const elevS = getElevation(state, pv.fromX, pv.fromY);
+    const elevT = getElevation(state, pv.toX, pv.toY);
+    const sx = (pv.fromX + 0.5) * S;
+    const sz = (pv.fromY + 0.5) * S;
+    const tx = (pv.toX + 0.5) * S;
+    const tz = (pv.toY + 0.5) * S;
+    const gStartY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(sx, sz) : elevS * ELEV_WORLD_STEP;
+    const gEndY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(tx, tz) : elevT * ELEV_WORLD_STEP;
+    const yStart = gStartY + (mode === 'rpg' ? 1.02 : 0.94);
+
+    const endTile = state.grid?.[pv.toY]?.[pv.toX];
+    const endIsBldg = Boolean(endTile && (endTile.type === 'building' || endTile.type === 'urban_block'));
+    const endCut = endIsBldg ? this.getBuildingCutawayFactor(pv.toX, pv.toY) : 0;
+    const yEnd = endIsBldg
+      ? gEndY + lerp(1.18, 0.52, endCut)
+      : gEndY + (mode === 'rpg' ? 0.66 : 0.14);
+
+    const dxFull = tx - sx;
+    const dzFull = tz - sz;
+    const horizDist = Math.hypot(dxFull, dzFull);
+    if (horizDist < 0.05) return;
+
+    const archH = mode === 'grenade' ? clamp(1.05 + horizDist * 0.16, 1.12, 1.78) : 0;
+    let stopFrac = 1.0;
+    if (!pv.valid) {
+      if (pv.hasBlocker && pv.blockerX >= 0 && pv.blockerY >= 0) {
+        const bx = (pv.blockerX + 0.5) * S;
+        const bz = (pv.blockerY + 0.5) * S;
+        const proj = ((bx - sx) * dxFull + (bz - sz) * dzFull) / Math.max(0.001, horizDist * horizDist);
+        const hitDist = Math.max(0.35, proj * horizDist - S * 0.46);
+        stopFrac = clamp(hitDist / horizDist, 0.14, 0.96);
+      } else if (pv.blockReason === 'out_of_range') {
+        const limFrac = (pv.maxRange || (mode === 'rpg' ? 3 : 2)) / Math.max(0.01, pv.dist || 1);
+        stopFrac = clamp(limFrac, 0.18, 0.92);
+      }
+    }
+
+    const stopX = sx + dxFull * stopFrac;
+    const stopZ = sz + dzFull * stopFrac;
+    const stopY = mode === 'grenade'
+      ? (lerp(yStart, yEnd, stopFrac) + 4.0 * archH * stopFrac * (1.0 - stopFrac))
+      : lerp(yStart, yEnd, stopFrac);
+
+    if (mode === 'grenade') {
+      // Parabolic grenade throw arc (16 segments, sage-emerald when valid, muted brick-red when blocked/out-of-range)
+      const segs = 16;
+      const rC = pv.valid ? 0.36 : 0.90;
+      const gC = pv.valid ? 0.92 : 0.24;
+      const bC = pv.valid ? 0.60 : 0.22;
+      const aC = pv.valid ? 0.92 : 0.90;
+      let px = sx;
+      let py = yStart;
+      let pz = sz;
+      for (let i = 1; i <= segs; i++) {
+        const uT = (i / segs) * stopFrac;
+        const nx = sx + dxFull * uT;
+        const nz = sz + dzFull * uT;
+        const ny = lerp(yStart, yEnd, uT) + 4.0 * archH * uT * (1.0 - uT);
+        pushSeg(px, py, pz, nx, ny, nz, 0.054, 0.054, rC, gC, bC, aC, false);
+        px = nx; py = ny; pz = nz;
+      }
+      tel.grenadePreviewArcActive = true;
+
+      // Restrained semi-transparent ground blast-radius ring on target cell when valid
+      if (pv.valid) {
+        const ringSegs = 20;
+        const ringRad = S * 0.56;
+        const ringY = (endIsBldg ? gEndY + lerp(0.22, 0.18, endCut) : gEndY + 0.12);
+        for (let i = 0; i < ringSegs; i++) {
+          const a0 = (i / ringSegs) * Math.PI * 2;
+          const a1 = ((i + 1) / ringSegs) * Math.PI * 2;
+          const rx0 = tx + Math.cos(a0) * ringRad;
+          const rz0 = tz + Math.sin(a0) * ringRad;
+          const rx1 = tx + Math.cos(a1) * ringRad;
+          const rz1 = tz + Math.sin(a1) * ringRad;
+          pushSeg(rx0, ringY, rz0, rx1, ringY, rz1, 0.068, 0.068, 0.44, 0.94, 0.64, 0.84, false);
+        }
+        tel.grenadePreviewRadiusRingActive = true;
+      }
+    } else {
+      // Straight tactical RPG-7 line of fire (8 segments, warm amber when valid, muted brick-red when blocked/out-of-range)
+      const segs = 8;
+      const rC = pv.valid ? 0.94 : 0.90;
+      const gC = pv.valid ? 0.64 : 0.24;
+      const bC = pv.valid ? 0.24 : 0.22;
+      const aC = pv.valid ? 0.92 : 0.90;
+      let px = sx;
+      let py = yStart;
+      let pz = sz;
+      for (let i = 1; i <= segs; i++) {
+        const uT = (i / segs) * stopFrac;
+        const nx = sx + dxFull * uT;
+        const nz = sz + dzFull * uT;
+        const ny = lerp(yStart, yEnd, uT);
+        pushSeg(px, py, pz, nx, ny, nz, 0.052, 0.052, rC, gC, bC, aC, false);
+        px = nx; py = ny; pz = nz;
+      }
+      tel.rpgPreviewLineActive = true;
+    }
+
+    // Crisp compact red "X" at collision / max-range cutoff point when trajectory is blocked or out of range
+    if (!pv.valid) {
+      const vm = this.camera?.viewMat;
+      const rx = vm ? vm[0] : 1;
+      const ry = vm ? vm[4] : 0;
+      const rz = vm ? vm[8] : 0;
+      const ux = vm ? vm[1] : 0;
+      const uy = vm ? vm[5] : 1;
+      const uz = vm ? vm[9] : 0;
+      const arm = 0.38;
+      const d1x = (rx + ux) * arm;
+      const d1y = (ry + uy) * arm;
+      const d1z = (rz + uz) * arm;
+      const d2x = (rx - ux) * arm;
+      const d2y = (ry - uy) * arm;
+      const d2z = (rz - uz) * arm;
+      const cyX = Math.max(stopY, gEndY + 0.44);
+      pushSeg(stopX - d1x, cyX - d1y, stopZ - d1z, stopX + d1x, cyX + d1y, stopZ + d1z, 0.086, 0.086, 0.96, 0.22, 0.20, 0.98, false);
+      pushSeg(stopX - d2x, cyX - d2y, stopZ - d2z, stopX + d2x, cyX + d2y, stopZ + d2z, 0.086, 0.086, 0.96, 0.22, 0.20, 0.98, false);
+      tel.previewBlockedRedCrossActive = true;
+    }
+
+    const apNeed = mode === 'rpg' ? 3 : 2;
+    tel.active = true;
+    tel.weaponMode = mode;
+    tel.valid = Boolean(pv.valid);
+    tel.coreValid = Boolean(pv.coreValid);
+    tel.blockReason = pv.blockReason || null;
+    tel.previewMatchesCoreValidation = Boolean(pv.valid === Boolean(pv.coreValid && (u.ap || 0) >= apNeed));
+    tel.segmentsDrawn = cursor;
+    tel.idleActivePreviews = cursor;
   }
 
   getCanyonFactor() {
@@ -6543,7 +6897,7 @@ export class Renderer3D {
         fpvActive: Boolean(this._fpvCam),
         flyoverActive: this.isPreBattleFlyoverActive()
       });
-      if (trigger.triggerCam && !this._fpvCam && !this._duelCam && !this.isPreBattleFlyoverActive()) {
+      if (trigger.triggerCam && !this._fpvCam && !this._duelCam && !this.isPreBattleFlyoverActive() && !this.isSquadCamActive()) {
         const camDur = clamp(Math.max(durationMs + 180, trigger.durationMs || 1950), 1820, 2380);
         this.storyMoveCam.start({
           unitUid: unit.uid,
@@ -11009,24 +11363,7 @@ export class Renderer3D {
               isHovThis ? 0.068 : 0.044
             )
           );
-          // Live hover directional cover-side brackets on wall/barricade/car edges (0 GC, 0 camera drift!)
-          if (isHovThis) {
-            const covInfo = this.getHoverCoverInfo(state, m.x, m.y);
-            if (covInfo.mask !== 0) {
-              const halfSpan = tileSpan * 0.49;
-              const edgeY = this._surfaceY(state, mwx, mwz, 0.075);
-              const drawEdgeBar = (bit, ox, oz, sx, sz) => {
-                if ((covInfo.mask & bit) === 0) return;
-                const isFullSide = (covInfo.fullMask & bit) !== 0;
-                const eCol = isFullSide ? [0.22, 0.86, 1.0] : [0.98, 0.76, 0.24];
-                groundBatch.addBox(mwx + ox, edgeY, mwz + oz, sx, 0.036, sz, eCol, { heat: 0.78 });
-              };
-              drawEdgeBar(1, 0, -halfSpan, tileSpan * 0.86, 0.085); // North (-Z)
-              drawEdgeBar(4, 0,  halfSpan, tileSpan * 0.86, 0.085); // South (+Z)
-              drawEdgeBar(2,  halfSpan, 0, 0.085, tileSpan * 0.86); // East (+X)
-              drawEdgeBar(8, -halfSpan, 0, 0.085, tileSpan * 0.86); // West (-X)
-            }
-          }
+          // Stage 5.2 Node 1C: Bright yellow/cyan cover-edge bars removed — keep clean restrained green tactical tile contour!
         }
         if (reachPts.length > 0) {
           if (sel && sel.alive) reachPts.push({ x: sel.x, y: sel.y });
@@ -11100,23 +11437,7 @@ export class Renderer3D {
               )
             );
           }
-          if (isHovThis && m.smartTier !== 'forbidden') {
-            const covInfo = this.getHoverCoverInfo(state, m.x, m.y);
-            if (covInfo.mask !== 0) {
-              const halfSpan = tileSpan * 0.49;
-              const edgeY = this._surfaceY(state, wx, wz, 0.075);
-              const drawEdgeBar = (bit, ox, oz, sx, sz) => {
-                if ((covInfo.mask & bit) === 0) return;
-                const isFullSide = (covInfo.fullMask & bit) !== 0;
-                const eCol = isFullSide ? [0.22, 0.86, 1.0] : [0.98, 0.76, 0.24];
-                groundBatch.addBox(wx + ox, edgeY, wz + oz, sx, 0.036, sz, eCol, { heat: 0.78 });
-              };
-              drawEdgeBar(1, 0, -halfSpan, tileSpan * 0.86, 0.085);
-              drawEdgeBar(4, 0,  halfSpan, tileSpan * 0.86, 0.085);
-              drawEdgeBar(2,  halfSpan, 0, 0.085, tileSpan * 0.86);
-              drawEdgeBar(8, -halfSpan, 0, 0.085, tileSpan * 0.86);
-            }
-          }
+          // Stage 5.2 Node 1C: Bright yellow/cyan cover-edge bars removed for clean restrained tile contour
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.010, wz, S * 0.76, [0.10, 0.90, 0.98], 0, 0.04, 0.88, sampleOverlayYHigh));
           }
@@ -12380,7 +12701,8 @@ export class Renderer3D {
       reconSolidGridTilesDrawn,
       reconPerimeterEdgesDrawn,
       blockedHoverOutlineDrawn,
-      hqSatSolidFillTiles
+      hqSatSolidFillTiles,
+      yellowTileEdgeBarCount: 0
     };
   }
 
@@ -14108,7 +14430,7 @@ export class Renderer3D {
           this._unitAimLock.has(u.uid) ||
           (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge'))
         );
-        const IDLE_YAW_DEADZONE = 0.08; // ~4.6 deg deadzone in idle stance — prevents jitter/spinning after move
+        const IDLE_YAW_DEADZONE = 0.008; // ~0.45 deg deadzone in idle stance — exact Q/E settle with zero hover drift
         let desiredBodyYaw = this._unitPostMoveYawLock.has(u.uid)
           ? this._unitPostMoveYawLock.get(u.uid)
           : (this._unitSquadTargetYaw.has(u.uid)
@@ -15640,6 +15962,9 @@ export class Renderer3D {
         this.vfx.emitFrameRibbon(ex0 - xSpan, eGy + 0.02, ez0 + xSpan, ex0 + xSpan, eGy + 0.02, ez0 - xSpan, 0.044, rE, gE, bE, pulseE * 0.90, true);
       }
     }
+
+    // 6a-ter. Stage 5.2 Node 3: Zero-GC Pooled 3D Grenade / RPG-7 Trajectory Preview (0 new shaders, 0 idle cost!)
+    this._emitWeaponTrajectoryPreview3D(state, uiState);
 
     // 6b. Stage 3: GPU Billboard & Ribbon Particle Engine (Ragged Black Smoke, Fireballs, Star Flashes, Tracer Ribbons, Sparks & Rain!)
     if (this.vfx) {

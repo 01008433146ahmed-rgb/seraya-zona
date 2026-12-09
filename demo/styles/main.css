@@ -15204,4 +15204,194 @@ button, select {
     padding: 0 14px;
     font-size: 11.5px;
   }
+  .hud6a-compass {
+    width: 312px;
+    top: 42px;
+  }
+  .hud6a-edge-threat.is-bottom {
+    bottom: 92px;
+  }
+}
+
+/* ═══ Stage 5.2 Node 2A: Compact Top Tactical Compass Strip ═══ */
+.hud6a-compass {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 368px;
+  height: 36px;
+  pointer-events: none;
+  overflow: hidden;
+  background: rgba(14, 16, 20, 0.74);
+  border-top: 1px solid rgba(214, 220, 228, 0.16);
+  border-bottom: 1px solid rgba(214, 220, 228, 0.16);
+  border-left: 1px solid rgba(214, 220, 228, 0.10);
+  border-right: 1px solid rgba(214, 220, 228, 0.10);
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 10%, #000 90%, transparent 100%);
+  z-index: 41;
+}
+.hud6a-compass.hidden {
+  display: none !important;
+}
+.hud6a-compass-caret {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 0;
+  height: 0;
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-top: 5px solid rgba(217, 155, 56, 0.88);
+  z-index: 4;
+}
+.hud6a-compass-track {
+  position: absolute;
+  top: 0;
+  left: 50%;
+  height: 15px;
+  will-change: transform;
+  z-index: 2;
+}
+.hud6a-ctick {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1;
+}
+.hud6a-ctick-bar {
+  width: 1px;
+  height: 4px;
+  background: rgba(214, 220, 228, 0.28);
+}
+.hud6a-ctick.is-cardinal .hud6a-ctick-bar {
+  height: 5px;
+  background: rgba(217, 155, 56, 0.72);
+}
+.hud6a-ctick-lbl {
+  margin-top: 1px;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  color: rgba(206, 214, 224, 0.64);
+}
+.hud6a-ctick.is-cardinal .hud6a-ctick-lbl {
+  font-size: 10px;
+  color: #e6ebf1;
+}
+.hud6a-compass-markers {
+  position: absolute;
+  left: 50%;
+  bottom: 1px;
+  height: 14px;
+  width: 0;
+  z-index: 3;
+}
+.hud6a-compass-marker {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 5px;
+  height: 13px;
+  background: rgba(14, 17, 22, 0.88);
+  border: 1px solid rgba(214, 220, 228, 0.24);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  line-height: 1;
+  white-space: nowrap;
+  will-change: transform;
+}
+.hud6a-compass-marker.is-ally {
+  border-color: rgba(88, 178, 170, 0.62);
+  color: #8fd2cb;
+}
+.hud6a-compass-marker.is-enemy {
+  border-color: rgba(204, 86, 78, 0.68);
+  color: #e5938c;
+}
+.hud6a-compass-marker.is-clamped {
+  opacity: 0.82;
+}
+.hud6a-cm-dot {
+  width: 5px;
+  height: 5px;
+  flex-shrink: 0;
+}
+.hud6a-compass-marker.is-ally .hud6a-cm-dot {
+  background: #52aba3;
+  clip-path: polygon(50% 0%, 100% 45%, 82% 100%, 18% 100%, 0% 45%);
+}
+.hud6a-compass-marker.is-enemy .hud6a-cm-dot {
+  background: #cc544b;
+  transform: rotate(45deg);
+}
+.hud6a-cm-dist {
+  color: rgba(230, 235, 241, 0.88);
+  font-weight: 600;
+}
+
+/* ═══ Stage 5.2 Node 2B: Offscreen Threat Edge Markers (SquadCam Flank / Rear Contact) ═══ */
+.hud6a-edge-threats {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 42;
+  overflow: hidden;
+}
+.hud6a-edge-threat {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 9px;
+  background: rgba(24, 14, 15, 0.86);
+  border: 1px solid rgba(204, 76, 68, 0.78);
+  color: #f0a49e;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.16s ease-out, visibility 0.16s ease-out;
+}
+.hud6a-edge-threat.is-visible {
+  visibility: visible;
+}
+.hud6a-edge-threat.is-left {
+  left: 14px;
+  top: 46%;
+  transform: translateY(-50%);
+  border-left: 3px solid #d1534a;
+}
+.hud6a-edge-threat.is-right {
+  right: 14px;
+  top: 46%;
+  transform: translateY(-50%);
+  border-right: 3px solid #d1534a;
+}
+.hud6a-edge-threat.is-bottom {
+  left: 50%;
+  bottom: 104px;
+  transform: translateX(-50%);
+  border-bottom: 3px solid #d1534a;
+}
+.hud6a-et-arrow {
+  color: #e06157;
+  flex-shrink: 0;
+}
+.hud6a-et-dist {
+  color: #f4d6d3;
+  font-variant-numeric: tabular-nums;
 }
