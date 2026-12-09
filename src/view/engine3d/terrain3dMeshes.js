@@ -3389,6 +3389,104 @@ export function buildTargetHatchTileQuad(cx, topY, cz, size, sampleYFn = null) {
 }
 
 /**
+ * Stage 5.5 Node 2C: Flat Variant D approach ground hatch strip flush on the street asphalt edge
+ * directly in front of an in-range ambush building's street facade (faceDx, faceDz).
+ * Diagonal muted-red hatch + crisp red perimeter + 4 amber corner L-brackets (reuses ov:attackTargets, 0 new shaders!).
+ */
+export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, spanLen = 1.76, stripDepth = 0.58, sampleYFn = null) {
+  const mb = new MeshBuilder3D();
+  const isZFace = Math.abs(faceDz) > Math.abs(faceDx);
+  const hx = (isZFace ? spanLen : stripDepth) * 0.5;
+  const hz = (isZFace ? stripDepth : spanLen) * 0.5;
+  const yAt = sampleYFn
+    ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
+    : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
+
+  const washCol = [0.80, 0.16, 0.14];
+  const hatchCol = [0.95, 0.23, 0.18];
+  const borderCol = [0.98, 0.26, 0.19];
+  const cornerCol = [1.0, 0.74, 0.22];
+
+  // 1. Subtle flat muted-red approach wash
+  mb.addQuad(
+    [cx - hx, yAt(cx - hx, cz + hz, 0.0), cz + hz],
+    [cx + hx, yAt(cx + hx, cz + hz, 0.0), cz + hz],
+    [cx + hx, yAt(cx + hx, cz - hz, 0.0), cz - hz],
+    [cx - hx, yAt(cx - hx, cz - hz, 0.0), cz - hz],
+    washCol,
+    0,
+    0.20
+  );
+
+  // 2. Crisp flat 45-degree diagonal red hatch stripes clipped strictly inside the rectangular strip
+  const hxIn = Math.max(0.06, hx - 0.030);
+  const hzIn = Math.max(0.06, hz - 0.030);
+  const step = 0.28;
+  const halfW = 0.042 * 0.70710678;
+  const cSpan = hxIn + hzIn;
+  for (let c = -cSpan; c <= cSpan + 1e-4; c += step) {
+    // Line u + v = c clipped to u in [-hxIn, hxIn], v in [-hzIn, hzIn]
+    const uMin = Math.max(-hxIn, c - hzIn);
+    const uMax = Math.min(hxIn, c + hzIn);
+    if (uMax - uMin < 0.07) continue;
+    const v0 = c - uMin;
+    const v1 = c - uMax;
+    const clX = (v) => (v < -hxIn ? -hxIn : (v > hxIn ? hxIn : v));
+    const clZ = (v) => (v < -hzIn ? -hzIn : (v > hzIn ? hzIn : v));
+    const ax = cx + clX(uMin - halfW), az = cz + clZ(v0 - halfW);
+    const bx = cx + clX(uMin + halfW), bz = cz + clZ(v0 + halfW);
+    const cxp = cx + clX(uMax + halfW), czp = cz + clZ(v1 + halfW);
+    const dx = cx + clX(uMax - halfW), dz = cz + clZ(v1 - halfW);
+    mb.addQuad(
+      [ax, yAt(ax, az, 0.005), az],
+      [bx, yAt(bx, bz, 0.005), bz],
+      [cxp, yAt(cxp, czp, 0.005), czp],
+      [dx, yAt(dx, dz, 0.005), dz],
+      hatchCol,
+      0,
+      0.64
+    );
+  }
+
+  // 3. Crisp red strip perimeter
+  const bw = 0.048;
+  const hx2 = hx + 0.012;
+  const hz2 = hz + 0.012;
+  const addRect = (x0, z0, x1, z1, col, alpha, extraY) => {
+    mb.addQuad(
+      [x0, yAt(x0, z1, extraY), z1],
+      [x1, yAt(x1, z1, extraY), z1],
+      [x1, yAt(x1, z0, extraY), z0],
+      [x0, yAt(x0, z0, extraY), z0],
+      col,
+      0,
+      alpha
+    );
+  };
+  addRect(cx - hx2, cz - hz2, cx + hx2, cz - hz2 + bw, borderCol, 0.94, 0.010);
+  addRect(cx - hx2, cz + hz2 - bw, cx + hx2, cz + hz2, borderCol, 0.94, 0.010);
+  addRect(cx - hx2, cz - hz2 + bw, cx - hx2 + bw, cz + hz2 - bw, borderCol, 0.94, 0.010);
+  addRect(cx + hx2 - bw, cz - hz2 + bw, cx + hx2, cz + hz2 - bw, borderCol, 0.94, 0.010);
+
+  // 4. 4 crisp amber L-brackets at strip corners
+  const armX = Math.min(0.28, hx2 * 0.56);
+  const armZ = Math.min(0.28, hz2 * 0.56);
+  const armW = 0.072;
+  const cX = hx2 + 0.014;
+  const cZ = hz2 + 0.014;
+  addRect(cx - cX, cz - cZ, cx - cX + armX, cz - cZ + armW, cornerCol, 0.98, 0.014);
+  addRect(cx - cX, cz - cZ + armW, cx - cX + armW, cz - cZ + armZ, cornerCol, 0.98, 0.014);
+  addRect(cx + cX - armX, cz - cZ, cx + cX, cz - cZ + armW, cornerCol, 0.98, 0.014);
+  addRect(cx + cX - armW, cz - cZ + armW, cx + cX, cz - cZ + armZ, cornerCol, 0.98, 0.014);
+  addRect(cx - cX, cz + cZ - armW, cx - cX + armX, cz + cZ, cornerCol, 0.98, 0.014);
+  addRect(cx - cX, cz + cZ - armZ, cx - cX + armW, cz + cZ - armW, cornerCol, 0.98, 0.014);
+  addRect(cx + cX - armX, cz + cZ - armW, cx + cX, cz + cZ, cornerCol, 0.98, 0.014);
+  addRect(cx + cX - armW, cz + cZ - armZ, cx + cX, cz + cZ - armW, cornerCol, 0.98, 0.014);
+
+  return mb;
+}
+
+/**
  * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты" for `building` vs
  * sealed brick-rubble concrete compound for impassable `urban_block`!):
  *   - Enterable `building` (isEnterable=true): 0.45m outer perimeter with wide open doorway &

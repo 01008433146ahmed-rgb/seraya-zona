@@ -4400,11 +4400,12 @@ export class UIManager {
     if (!this._ambushTagPool) {
       this._ambushTagPool = [];
       const frag = document.createDocumentFragment();
+      // Stage 5.5 Node 2B: Sharper, larger rifleman-with-AK silhouette inside contrast ambush plaque
       const riflemanSvg =
-        '<svg class="hud6a-ambush-ico" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">' +
-          '<path d="M5.2 2.2 C3.7 2.2 2.7 3.2 2.7 4.7 H7.7 C7.7 3.2 6.7 2.2 5.2 2.2 Z"/>' +
-          '<circle cx="5.2" cy="5.8" r="1.25"/>' +
-          '<path d="M2.2 14.3 L2.8 8.3 C3.0 7.4 3.9 6.9 5.2 6.9 C6.4 6.9 7.3 7.3 7.7 8.0 L9.2 8.8 L14.8 8.2 V9.6 L11.4 10.0 L11.8 12.0 H10.4 L9.9 10.2 L7.6 10.4 L7.9 14.3 Z"/>' +
+        '<svg class="hud6a-ambush-ico" viewBox="0 0 18 18" fill="currentColor" aria-hidden="true">' +
+          '<path d="M5.6 2.0 C3.8 2.0 2.6 3.2 2.6 5.0 H8.6 C8.6 3.2 7.4 2.0 5.6 2.0 Z"/>' +
+          '<circle cx="5.6" cy="6.2" r="1.45"/>' +
+          '<path d="M2.2 15.8 L2.9 9.0 C3.1 7.9 4.2 7.4 5.6 7.4 C7.0 7.4 8.0 7.9 8.5 8.8 L10.2 9.4 L16.6 8.8 V10.3 L12.9 10.7 L13.4 13.0 H11.8 L11.2 10.9 L8.4 11.2 L8.8 15.8 Z"/>' +
         '</svg>';
       for (let i = 0; i < 6; i++) {
         const tag = document.createElement('div');
@@ -4450,9 +4451,9 @@ export class UIManager {
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
 
-    // Pre-allocated scratch slots for visible projected callouts (0 GC per frame)
+    // Pre-allocated scratch slots for visible projected callouts (0 GC per frame, deduplicated per ambush building!)
     if (!this._ambushProjScratch) {
-      this._ambushProjScratch = Array.from({ length: 6 }, () => ({ sx: 0, sy: 0, gx: -1, gy: -1, distSq: 0 }));
+      this._ambushProjScratch = Array.from({ length: 6 }, () => ({ sx: 0, sy: 0, gx: -1, gy: -1, distSq: 0, faceScore: -999 }));
     }
     const scratch = this._ambushProjScratch;
     let visCount = 0;
@@ -4464,6 +4465,11 @@ export class UIManager {
       const ex = eye[0] || 0;
       const ey = eye[1] || 0;
       const ez = eye[2] || 0;
+      const grid = state?.grid;
+      const gW = state?.width || (grid?.[0]?.length || 0);
+      const gH = state?.height || (grid?.length || 0);
+      const camGx = Math.floor(ex * 0.5);
+      const camGz = Math.floor(ez * 0.5);
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         if (!a || !a.active) continue;
@@ -4472,10 +4478,33 @@ export class UIManager {
         const dy = ey - a.wy;
         const dz = ez - a.wz;
         const distSq = dx * dx + dy * dy + dz * dz;
-        if (distSq > 240.25) continue; // > 15.5m away -> skip distant cross-map buildings
-        // Only show callout when viewing from front/oblique side of firing window facade
-        const faceDot = dx * a.faceOutX + dz * a.faceOutZ;
-        if (faceDot < -0.15) continue;
+        if (distSq > 256.0) continue; // > 16.0m away -> skip distant cross-map buildings
+        const horizDist = Math.max(0.1, Math.hypot(dx, dz));
+        const faceDotNorm = (dx * a.faceOutX + dz * a.faceOutZ) / horizDist;
+        // Stable oblique-angle visibility along narrow streets (no popping out at acute street angles!)
+        if (faceDotNorm < -0.35) continue;
+        // 0-GC 2D building occlusion check: never float an adjacent-street AMBUSH plaque on a solid foreground wall!
+        if (grid && gW > 0 && gH > 0) {
+          const tx = a.wx + a.faceOutX * 0.18;
+          const tz = a.wz + a.faceOutZ * 0.18;
+          let occluded = false;
+          for (let stp = 1; stp <= 11; stp++) {
+            const u = stp / 12;
+            const px = ex + (tx - ex) * u;
+            const pz = ez + (tz - ez) * u;
+            const gx = Math.floor(px * 0.5);
+            const gy = Math.floor(pz * 0.5);
+            if ((gx === a.gx && gy === a.gy) || (gx === camGx && gy === camGz)) continue;
+            if (gx >= 0 && gy >= 0 && gx < gW && gy < gH) {
+              const tt = grid[gy]?.[gx]?.type;
+              if (tt === 'building' || tt === 'urban_block') {
+                occluded = true;
+                break;
+              }
+            }
+          }
+          if (occluded) continue;
+        }
         const cw = m[3] * a.wx + m[7] * a.wy + m[11] * a.wz + m[15];
         if (cw <= 0.05) continue;
         const cx = m[0] * a.wx + m[4] * a.wy + m[8] * a.wz + m[12];
@@ -4488,16 +4517,34 @@ export class UIManager {
         // Keep strictly inside safe viewport area away from top compass, bottom weapons, left squads, right End Turn
         const compassHalfBand = vw <= 1320 ? 198 : 226;
         const minSafeY = Math.abs(sx - vw * 0.5) < compassHalfBand ? 124 : 58;
-        if (sx < 76 || sx > vw - 76 || sy < minSafeY || sy > vh - 126) continue;
-        if (sx < 276 && sy > vh - 246) continue;
-        if (sx > vw - 228 && sy > vh - 108) continue;
-        if (visCount < scratch.length) {
+        if (sx < 82 || sx > vw - 82 || sy < minSafeY || sy > vh - 128) continue;
+        if (sx < 280 && sy > vh - 248) continue;
+        if (sx > vw - 232 && sy > vh - 110) continue;
+        // Pin plaque cleanly to the nearest & most-facing street facade of each ambush building (max 1 plaque per house!)
+        const faceScore = faceDotNorm * 2.2 - Math.sqrt(distSq) * 0.24;
+        let existingIdx = -1;
+        for (let si = 0; si < visCount; si++) {
+          if (scratch[si].gx === a.gx && scratch[si].gy === a.gy) {
+            existingIdx = si;
+            break;
+          }
+        }
+        if (existingIdx >= 0) {
+          if (faceScore > scratch[existingIdx].faceScore) {
+            const dst = scratch[existingIdx];
+            dst.sx = sx;
+            dst.sy = sy;
+            dst.distSq = distSq;
+            dst.faceScore = faceScore;
+          }
+        } else if (visCount < scratch.length) {
           const dst = scratch[visCount++];
           dst.sx = sx;
           dst.sy = sy;
           dst.gx = a.gx;
           dst.gy = a.gy;
           dst.distSq = distSq;
+          dst.faceScore = faceScore;
         }
       }
     }

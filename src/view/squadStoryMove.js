@@ -681,14 +681,15 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const stridePhase = timeSec * strideFreq + idx * 0.75;
 
     if (isSprinting) {
-      // Smooth, grounded tactical walk/jog without abrupt vertical hop (keep boots strictly on floor/asphalt!)
-      const dangerDuck = sp.inDanger ? 0.018 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.008 - dangerDuck;
+      // Smooth, grounded tactical walk/jog strictly facing route direction (0 side-slip, 0 wall turn!)
+      const dangerDuck = sp.inDanger ? 0.012 : 0.0;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.006 - dangerDuck;
       pitch = -(isAss && idx === 0 ? 0.07 : 0.11) - (sp.inDanger ? 0.03 : 0);
-      roll = Math.sin(stridePhase * 0.5) * 0.024;
+      roll = Math.sin(stridePhase * 0.5) * 0.020;
     } else {
       pitch = -0.04;
-      yaw = sp.yaw + watchYawOffset * 0.5;
+      // Keep arrival facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)
+      yaw = sp.yaw;
     }
 
     // ── Final 0.55s: Assault Stack-Up & Smooth Doorway Entry (interior floor in SquadCam cutaway OR window breach in overview!) ──

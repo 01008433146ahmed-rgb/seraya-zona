@@ -336,9 +336,9 @@ try {
   });
 
   const sb = rigAudit.standBounds;
+  // Stage 5.5 Node 1B: 3 rigid static cached sub-meshes per soldier (torso, legL, legR) under squad_soldier pivot root
   const requiredRoles = [
-    'squad_soldier', 'soldier_torso', 'soldier_arm_r', 'soldier_arm_l',
-    'soldier_leg_l', 'soldier_shin_l', 'soldier_leg_r', 'soldier_shin_r'
+    'squad_soldier', 'soldier_torso', 'soldier_leg_l', 'soldier_leg_r'
   ];
   const hasAllRoles = requiredRoles.every((r) => rigAudit.rolesFound.includes(r));
 

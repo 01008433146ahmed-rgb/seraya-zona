@@ -649,6 +649,135 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Stage 5.5: Single rigid hip-pivoted leg sub-mesh (`legL` / `legR`) combining thigh, faceted dark kneepad,
+   * tapered shin & grounded dark matte combat boot ("берцы") rooted at hip joint `[0, 0, 0]`.
+   * Sole bottom lies strictly at `y = -0.264 * scale` (so world groundY === 0.000, brightBootVertsCount === 0!).
+   * 34 tris per leg sub-mesh.
+   */
+  addSoldierFullLeg3D(pal, opts = {}) {
+    const s = opts.scale ?? 1.0;
+    const p = this._resolveCompactSoldierPalette(pal, opts);
+    const kneeX = 0.012 * s;
+    const kneeY = -COMPACT_SOLDIER_METRICS.thighLen * s; // -0.130 * s
+    const ankX = -0.004 * s;
+    const ankY = -(COMPACT_SOLDIER_METRICS.thighLen + 0.104) * s; // -0.234 * s
+    const soleY = -COMPACT_SOLDIER_METRICS.hipY * s; // -0.264 * s
+    // 1. 4-sided tapered thigh from hip [0,0,0] to knee (8 tris)
+    this.addEllipticalFrustum(
+      kneeX, kneeY, 0.0, 0.022 * s, 0.022 * s,
+      0.0, 0.0, 0.0, 0.030 * s, 0.028 * s,
+      0, 4, p.pants, { noCaps: true, spec: 0.03, heat: 0.64 }
+    );
+    // 2. Faceted dark hard-shell kneepad at knee joint (8 tris)
+    this.addBox(kneeX + 0.014 * s, kneeY - 0.004 * s, 0.0, 0.014 * s, 0.034 * s, 0.028 * s, p.knee, {
+      rotZ: -0.12, taperTopX: 0.72, taperBotX: 0.74, noBottom: true, noTop: true, spec: 0.08
+    });
+    // 3. 4-sided tapered shin from knee down into dark boot cuff (8 tris)
+    this.addEllipticalFrustum(
+      ankX, ankY, 0.0, 0.018 * s, 0.018 * s,
+      kneeX, kneeY, 0.0, 0.023 * s, 0.022 * s,
+      0, 4, p.pants, { noCaps: true, spec: 0.03, heat: 0.60 }
+    );
+    // 4. Grounded dark matte combat boot ("берцы") seated strictly flush at soleY = -hipY * s (10 tris)
+    this.addCombatBoot3D(ankX, soleY, 0.0, 0, s, p.boot, p.sole);
+  }
+
+  /**
+   * Stage 5.5: Single rigid hip-pivoted upper-body sub-mesh (`torso`) combining pelvis/belt, adult V-taper torso,
+   * volumetric SAPI plate carrier, front mag pouches, assault backpack, ~1/7 balaclava head + dark goggles +
+   * compact Ops-Core/6B47 ballistic helmet w/ snug headset, tucked arms & shouldered weapon (AK / LMG / RPG-7).
+   * Rooted at hip joint `[0, 0, 0]` so torso pitches smoothly forward (~8..12 deg) during walk cycle!
+   */
+  addSoldierUpperBody3D(pal, opts = {}) {
+    const s = opts.scale ?? 1.0;
+    const p = this._resolveCompactSoldierPalette(pal, opts);
+    const shY = COMPACT_SOLDIER_METRICS.shRelY; // 0.194 above hipY -> 0.458 world
+    const shZ = COMPACT_SOLDIER_METRICS.shoulderHalfZ;
+    const weapon = opts.weapon || 'rifle';
+    const hasShield = Boolean(opts.ballisticShield);
+    const isRpg = weapon === 'rpg' || weapon === 'atgm';
+    const armLiftY = isRpg ? 0.018 : 0.0;
+
+    // 1. Pelvis & tactical battle belt rooted at hip y = 0 (18 tris)
+    this.addBox(0, 0.012 * s, 0, 0.082 * s, 0.048 * s, 0.114 * s, p.pants, {
+      taperTopX: 0.92, taperTopZ: 0.92, topCol: p.belt, sideCol: p.belt, sideBotCol: p.pants, noBottom: true, spec: 0.04, heat: 0.68
+    });
+    this.addBox(-0.044 * s, 0.020 * s, 0, 0.018 * s, 0.032 * s, 0.054 * s, p.pouch, {
+      noTop: true, noBottom: true, spec: 0.05
+    });
+
+    // 2. Adult torso + plate carrier + pouches + pack + head/helmet/headset (exact Stage 5.4 proportions!)
+    this.addSoldierTorso3D(pal, opts);
+
+    // 3. Tucked right arm (+ shouldered AK / LMG / RPG-7 / detector) baked at right shoulder
+    const rShX = -0.008 * s;
+    const rShY = (shY - 0.011 + armLiftY) * s;
+    const rShZ = shZ * s;
+    this.addBox(rShX, rShY, rShZ, 0.034 * s, 0.030 * s, 0.030 * s, p.uniform, {
+      taperTopX: 0.78, taperTopZ: 0.78, noBottom: true, noTop: true, spec: 0.03, heat: 0.74
+    });
+    this.addEllipticalFrustum(
+      rShX + 0.006 * s, rShY - 0.080 * s, rShZ + 0.008 * s, 0.016 * s, 0.016 * s,
+      rShX, rShY - 0.004 * s, rShZ, 0.020 * s, 0.019 * s,
+      0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+    );
+    this.addEllipticalFrustum(
+      rShX + 0.072 * s, rShY - 0.048 * s, rShZ - 0.026 * s, 0.013 * s, 0.013 * s,
+      rShX + 0.006 * s, rShY - 0.080 * s, rShZ + 0.008 * s, 0.016 * s, 0.016 * s,
+      0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+    );
+    this.addBox(rShX + 0.074 * s, rShY - 0.046 * s, rShZ - 0.028 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+      noTop: true, noBottom: true, spec: 0.06
+    });
+    if (weapon !== 'none') {
+      this.addCompactWeapon3D(weapon, rShX + 0.036 * s, rShY - 0.024 * s, rShZ - 0.030 * s, 0, s, p);
+    }
+
+    // 4. Tucked left support arm (+ optional ballistic shield) baked at left shoulder
+    const lShX = 0.008 * s;
+    const lShY = (shY - 0.011 + armLiftY * 0.65) * s;
+    const lShZ = -shZ * s;
+    this.addBox(lShX, lShY, lShZ, 0.034 * s, 0.030 * s, 0.030 * s, p.uniform, {
+      taperTopX: 0.78, taperTopZ: 0.78, noBottom: true, noTop: true, spec: 0.03, heat: 0.74
+    });
+    if (hasShield) {
+      this.addEllipticalFrustum(
+        lShX + 0.012 * s, lShY - 0.076 * s, lShZ - 0.006 * s, 0.016 * s, 0.016 * s,
+        lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
+        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+      );
+      this.addEllipticalFrustum(
+        lShX + 0.078 * s, lShY - 0.048 * s, lShZ + 0.032 * s, 0.013 * s, 0.013 * s,
+        lShX + 0.012 * s, lShY - 0.076 * s, lShZ - 0.006 * s, 0.016 * s, 0.016 * s,
+        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+      );
+      const shieldSteel = [0.076, 0.082, 0.090];
+      const shieldFrame = [0.118, 0.125, 0.136];
+      const shieldGlass = [0.048, 0.094, 0.114];
+      const sx = lShX + 0.104 * s;
+      const sy = lShY - 0.108 * s;
+      const sz = lShZ + 0.056 * s;
+      this.addBox(sx, sy, sz, 0.026 * s, 0.365 * s, 0.235 * s, shieldSteel, { taperTopZ: 0.90, spec: 0.32, heat: 0.22 });
+      this.addBox(sx + 0.014 * s, sy + 0.102 * s, sz, 0.012 * s, 0.058 * s, 0.132 * s, shieldFrame, { spec: 0.42 });
+      this.addBox(sx + 0.019 * s, sy + 0.102 * s, sz, 0.008 * s, 0.034 * s, 0.104 * s, shieldGlass, { spec: 0.74, heat: 0.28 });
+    } else {
+      this.addEllipticalFrustum(
+        lShX + 0.024 * s, lShY - 0.076 * s, lShZ + 0.002 * s, 0.016 * s, 0.016 * s,
+        lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
+        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+      );
+      this.addEllipticalFrustum(
+        lShX + 0.124 * s, lShY - 0.030 * s, lShZ + 0.072 * s, 0.012 * s, 0.012 * s,
+        lShX + 0.024 * s, lShY - 0.076 * s, lShZ + 0.002 * s, 0.016 * s, 0.016 * s,
+        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+      );
+      this.addBox(lShX + 0.126 * s, lShY - 0.028 * s, lShZ + 0.076 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+        noTop: true, noBottom: true, spec: 0.06
+      });
+    }
+  }
+
+  /**
    * Adult-proportioned low-poly thigh segment rooted at hip `[0, 0, 0]`, terminating at knee `[0.010*s, -0.130*s, 0]`.
    * 8 tris per thigh (4-sided tapered limb, zero excess caps).
    */
@@ -1822,6 +1951,8 @@ export class RigNode3D {
     this.soldierIdx = opts.soldierIdx ?? -1;
     this.colShift = opts.colShift || null;   // [dx, dz] shift to form single-file column on bridges & pontoons
     this.basePose = opts.basePose || 'stand';
+    this.submeshPart = opts.submeshPart || null; // Stage 5.5: 'torso' | 'legL' | 'legR'
+    this.flankSide = opts.flankSide || 0;        // Stage 5.5: -1 (left flanker), +1 (right flanker), 0 (center)
   }
 }
 
@@ -1903,6 +2034,9 @@ export class UnitRig3D {
         stanceYaw: 0,
         stanceStride: 0,
         rpgReadyK: 0,
+        walkLegSwingRad: 0,
+        flankYawRad: 0,
+        hasRigidLegs: false,
         stateTag: 'idle'
       });
     }
@@ -1963,13 +2097,15 @@ export class UnitRig3D {
           : 0.0;
         const strideDist = typeof anim.strideDist === 'number' ? anim.strideDist : -1;
         const spdMul = woundK > 0.01 ? (1.0 - 0.30 * woundK) : 1.0;
+        // Distinct per-soldier stride phase offset so the 4 wedge soldiers NEVER march in robotic lockstep!
         const stridePhase = strideDist >= 0
-          ? (strideDist * 8.6 * spdMul + sIdx * 1.37 + seed * 0.5)
-          : (tSec * 10.6 * spdMul + sIdx * 1.37 + seed * 0.5);
+          ? (strideDist * 8.8 * spdMul + sIdx * 1.49 + seed * 0.53)
+          : (tSec * 11.2 * spdMul + sIdx * 1.49 + seed * 0.53);
 
         const isCrouchFlankR = n.basePose === 'crouch_flank_r';
         const isCrouchFlankL = n.basePose === 'crouch_flank_l';
         const isRpgShoulder = n.basePose === 'rpg_shoulder';
+        const hasRigidLegs = Boolean(this.meta?.soldierSubmeshCount === 3);
         let crouchK = n.basePose === 'kneel'
           ? 0.90
           : (isCrouchFlankR || isCrouchFlankL)
@@ -2081,16 +2217,40 @@ export class UnitRig3D {
           }
         }
 
-        // Exact grounded two-segment leg IK vertical drop for crouch, wide half-crouch, RPG brace & one-knee kneel (boot soles pinned at y = 0.000!)
+        // Stage 5.5 Node 1A & 1B: Exact grounded leg geometry & corridor-aware flank yaw (0 deg into walls, <=30 deg into open flanks!)
         const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
         const stanceWeight = downP <= 0.001 ? (1.0 - moveK) : 0.0;
-        const stanceSplay = (isCrouchFlankR || isCrouchFlankL) ? (0.22 * stanceWeight) : (isRpgShoulder ? 0.14 * stanceWeight : 0.0);
-        const stanceLean = (isCrouchFlankR || isCrouchFlankL) ? (0.20 * stanceWeight) : (kneelK > 0.01 ? (0.12 * kneelK) : (isRpgShoulder ? 0.05 * stanceWeight : 0.0));
-        const stanceYaw = isCrouchFlankR ? (-0.15 * stanceWeight) : isCrouchFlankL ? (0.15 * stanceWeight) : isRpgShoulder ? (-0.18 * stanceWeight) : 0.0;
-        const stanceStride = isCrouchFlankR ? (0.22 * stanceWeight) : isCrouchFlankL ? (-0.22 * stanceWeight) : isRpgShoulder ? (0.20 * stanceWeight) : 0.0;
+        const stanceSplay = (isCrouchFlankR || isCrouchFlankL) ? (0.16 * stanceWeight) : (isRpgShoulder ? 0.11 * stanceWeight : (kneelK > 0.01 ? 0.16 * kneelK : 0.0));
+        const stanceLean = (isCrouchFlankR || isCrouchFlankL) ? (0.18 * stanceWeight) : (kneelK > 0.01 ? (0.30 * kneelK) : (isRpgShoulder ? 0.06 * stanceWeight : 0.0));
+        // Corridor-aware flank yaw: strictly 0 during movement or next to walls; restrained 20..28 deg ONLY when flank tile is passable!
+        const passedFlankYaw = (anim.soldierFlankYaw && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierFlankYaw.length)
+          ? anim.soldierFlankYaw[n.soldierIdx]
+          : 0.0;
+        const flankYawRad = (moveK <= 0.01 && downP <= 0.001) ? (passedFlankYaw * stanceWeight) : 0.0;
+        const stanceYaw = 0.0;
+        const stanceStride = kneelK > 0.01
+          ? (0.80 * kneelK)
+          : isCrouchFlankR
+            ? (0.22 * stanceWeight)
+            : isCrouchFlankL
+              ? (-0.22 * stanceWeight)
+              : isRpgShoulder
+                ? (0.18 * stanceWeight)
+                : 0.0;
         const rpgReadyK = isRpgShoulder ? stanceWeight : 0.0;
-        let crouchHipDrop;
-        if (kneelK > 0.01) {
+        let crouchHipDrop = 0;
+        if (hasRigidLegs) {
+          // Exact rigid-leg ground contact: lowest boot sole stays strictly flush at y = 0.000 (0 sink, 0 floating!)
+          if (moveK <= 0.01) {
+            const legAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : (0.12 * crouchK * stanceWeight));
+            const splayCos = Math.cos(stanceSplay);
+            const bootFootHalfX = 0.036;
+            const lowestRelY = -(hipY0 * Math.cos(legAbsRz) * splayCos) - bootFootHalfX * Math.sin(legAbsRz);
+            crouchHipDrop = Math.max(0, hipY0 + lowestRelY);
+          } else {
+            crouchHipDrop = 0;
+          }
+        } else if (kneelK > 0.01) {
           const thL = 1.28 * kneelK + (0.58 + 0.16 * entrenchK) * crouchK * (1 - kneelK);
           const shL = -1.28 * kneelK - (1.10 + 0.30 * entrenchK) * crouchK * (1 - kneelK);
           const footRelY = -(L1 * Math.cos(thL) + L2 * Math.cos(thL + shL));
@@ -2099,11 +2259,14 @@ export class UnitRig3D {
           const thC = (0.58 + 0.16 * entrenchK) * crouchK;
           const shC = -(1.10 + 0.30 * entrenchK) * crouchK;
           const splayCos = Math.cos(stanceSplay);
-          // Account for slight staggered stride pitch so the lowest boot sole sits flush at y = 0.000 (zero asphalt sink!)
           const strideLift = Math.abs(stanceStride) * 0.068;
           const footRelY = -(L1 * Math.cos(thC) + L2 * Math.cos(thC + shC)) * splayCos - strideLift;
           crouchHipDrop = Math.max(0, hipY0 + footRelY);
         }
+
+        const walkLegSwingRad = (downP <= 0.001 && moveK > 0.01 && (typeof sp?.vaultK !== 'number' || sp.vaultK <= 0.05))
+          ? Math.abs(Math.sin(stridePhase) * 0.48 * moveK)
+          : 0.0;
 
         st.crouchK = crouchK;
         st.kneelK = kneelK;
@@ -2112,6 +2275,9 @@ export class UnitRig3D {
         st.stanceYaw = stanceYaw;
         st.stanceStride = stanceStride;
         st.rpgReadyK = rpgReadyK;
+        st.walkLegSwingRad = walkLegSwingRad;
+        st.flankYawRad = flankYawRad;
+        st.hasRigidLegs = hasRigidLegs;
         st.moveK = moveK;
         st.stridePhase = stridePhase;
         st.recoilK = recoilK;
@@ -2147,9 +2313,9 @@ export class UnitRig3D {
           let pitchLive = 0;
           if (!sp.isSprinting && anim.squadAimDelta) yawLive += anim.squadAimDelta;
           if (moveK > 0.01 && st.vaultK <= 0.05) {
-            // Springy vertical stride absorption strictly >= 0 (no floor sink!)
-            wyLive += Math.abs(Math.sin(stridePhase)) * 0.012 * moveK * sVal;
-            rollLive += Math.sin(stridePhase) * 0.032 * moveK;
+            // Soft grounded vertical step bob strictly >= 0 (no floor sink, no floating!)
+            wyLive += Math.abs(Math.sin(stridePhase)) * 0.016 * moveK * sVal;
+            rollLive += Math.sin(stridePhase) * 0.026 * moveK;
           }
           if (downP > 0.001) {
             const dropK = Math.min(1, downP / 0.45);
@@ -2166,6 +2332,8 @@ export class UnitRig3D {
             const d = anim.soldierDiagOut[n.soldierIdx];
             d.active = !sp.hidden;
             d.worldYaw = yawLive;
+            d.flankYawRad = 0;
+            d.walkLegSwingRad = walkLegSwingRad;
             d.scY = sVal * (1.0 - 0.10 * crouchK - 0.18 * entrenchK + breath * 0.014 + chkEnv * 0.025);
             d.leanLat = 0;
             d.pitchZ = pitchLive + crouchK * 0.12 + chkEnv * 0.09 + breath * 0.012;
@@ -2178,7 +2346,7 @@ export class UnitRig3D {
         const alignK = typeof anim.squadAimAlign === 'number' ? anim.squadAimAlign : 0;
         if (alignK > 0.001) ry *= (1.0 - 0.95 * alignK);
         if (anim.squadAimDelta) ry += anim.squadAimDelta;
-        ry += scanYaw;
+        ry += flankYawRad + scanYaw;
 
         if (anim.onBridge && n.colShift) {
           tx += n.colShift[0] * 0.45;
@@ -2204,7 +2372,7 @@ export class UnitRig3D {
           tz *= (1.0 - 0.65 * dEase);
           rz = 1.24 * fEase;
           rx = st.sideSign * 0.20 * fEase;
-          const targetHipY = hipY0 * (1 - dropU) + 0.090 * dropU;
+          const targetHipY = hipY0 * (1 - dropU) + 0.112 * dropU;
           ty = targetHipY - hipY0 * Math.cos(rz);
           tx += hipY0 * Math.sin(rz) * 0.42;
         } else {
@@ -2235,12 +2403,14 @@ export class UnitRig3D {
           const d = anim.soldierDiagOut[n.soldierIdx];
           d.active = true;
           d.worldYaw = (anim.rootBaseYaw || 0) + ry;
+          d.flankYawRad = flankYawRad;
+          d.walkLegSwingRad = walkLegSwingRad;
           d.scY = (anim.rootScaleY || 1.0) * (1.0 - 0.10 * crouchK - 0.18 * entrenchK + breath * 0.014 + chkEnv * 0.025);
           d.leanLat = 0;
           d.pitchZ = rz + crouchK * 0.12 + chkEnv * 0.09 + breath * 0.012;
         }
       } else if (n.animRole === 'soldier_torso') {
-        // ── 2. Articulated Torso + Plate Carrier + Helmet ──
+        // ── 2. Articulated Torso + Pelvis + Plate Carrier + Helmet + Tucked Arms & Weapon ──
         if (st.downP > 0.001) {
           const fU = Math.max(0, (st.downP - 0.30) / 0.70);
           rz -= 0.14 * fU; // head & chest stay lifted slightly above asphalt
@@ -2248,7 +2418,7 @@ export class UnitRig3D {
           // Vertical breathing cycle (zero lean into walls!)
           ty += st.breath * 0.0038;
           scY *= 1.0 + st.breath * 0.012;
-          // Vertical tactical crouch tuck + baked combat stance forward lean & torso angle
+          // Vertical tactical crouch tuck + baked combat stance forward lean
           rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean;
           ry += st.stanceYaw;
           rx += st.sideSign * 0.045 * st.woundK;
@@ -2257,10 +2427,10 @@ export class UnitRig3D {
             rz -= 0.085 * st.chkEnv;
             ry -= 0.08 * st.chkEnv;
           }
-          // Move: compact jog lean & counter-shoulder twist
+          // Stage 5.5 Node 1B: Dynamic forward torso sprint lean (~10 deg = 0.175 rad, in 8..12 deg) + gentle counter-twist!
           if (st.moveK > 0.01) {
-            rz -= 0.095 * st.moveK;
-            ry -= Math.sin(st.stridePhase) * 0.062 * st.moveK;
+            rz -= 0.175 * st.moveK;
+            ry -= Math.sin(st.stridePhase) * 0.045 * st.moveK;
           }
           // Aim / Fire (Slot 1 А3): crisp shoulder-weld turn (0.00-0.12s) + axial rearward recoil into shoulder!
           if (st.rifleWeldK > 0.005) {
@@ -2270,6 +2440,16 @@ export class UnitRig3D {
           if (st.recoilK > 0.005) {
             rz += 0.092 * st.recoilK;
             ry -= 0.052 * st.recoilK;
+          }
+          // Launch (Slot 3 RPG): crisp upward shoulder mount brace when torso owns unified arms+RPG
+          if (st.launchP >= 0 && st.hasRigidLegs) {
+            const lp = st.launchP;
+            const up = lp < 0.25
+              ? Math.sin((lp / 0.25) * Math.PI * 0.5)
+              : lp < 0.45
+                ? 1.0
+                : Math.pow(Math.max(0, 1 - (lp - 0.45) / 0.55), 1.3);
+            rz += 0.12 * up;
           }
           // Throw (Slot 2 Г3, 0.00-1.00s): compact shoulder coil (0.00-0.17s) -> release whip (0.17-0.28s) -> smooth tucked return (0.28-1.00s)!
           if (st.throwP >= 0) {
@@ -2425,30 +2605,41 @@ export class UnitRig3D {
           }
         }
       } else if (n.animRole === 'soldier_leg_l' || n.animRole === 'soldier_leg_r') {
-        // ── 4. Articulated Thighs (2-segment leg IK: move / crouch / vault / down) ──
+        // ── 4. Stage 5.5 Hip-Pivoted Legs (`legL` / `legR`): antiphase walking swing (>=0.35 rad) -> baked combat stance at idle (idleLegSwingRad = 0)! ──
         const sign = n.animRole === 'soldier_leg_l' ? 1 : -1;
         if (st.downP > 0.001) {
           const dU = Math.min(1, st.downP / 0.42);
           const fU = Math.max(0, (st.downP - 0.30) / 0.70);
-          // Buckle forward first, then rest thighs above ground (world angle ~ 1.24 + 0.38 = 1.62 rad -> knees lifted cleanly!)
-          rz += 0.56 * dU * (1 - fU) + 0.38 * fU + sign * 0.06 * fU;
+          if (st.hasRigidLegs) {
+            // Keep whole leg lifted cleanly horizontal above asphalt (root rz=1.24 + leg rz=0.35 -> y >= +0.025!)
+            rz += 0.32 * dU * (1 - fU) + 0.35 * fU + sign * 0.04 * fU;
+          } else {
+            rz += 0.56 * dU * (1 - fU) + 0.38 * fU + sign * 0.06 * fU;
+          }
         } else if (st.vaultK > 0.05) {
           const scissor = Math.sin(st.vaultPhase * Math.PI * 2.0);
-          rz += (sign > 0 ? (0.58 + 0.16 * Math.max(0, scissor)) : (-0.32 + 0.18 * Math.max(0, -scissor))) * st.vaultK;
+          rz += (sign > 0 ? (0.48 + 0.14 * Math.max(0, scissor)) : (-0.30 + 0.16 * Math.max(0, -scissor))) * st.vaultK;
         } else if (st.moveK > 0.01) {
-          // Short, springy speed-synced stride (no wide swings, no sliding!)
+          // Crisp antiphase hip swing (peak 0.48 rad >= 0.35 rad!) with per-soldier desynced stridePhase
           const asymMul = (st.woundK > 0.01 && sign < 0) ? (1.0 - 0.45 * st.woundK) : 1.0;
           const swing = Math.sin(st.stridePhase) * sign * asymMul;
-          rz += swing * 0.44 * st.moveK;
+          rz += swing * 0.48 * st.moveK;
+        } else if (st.hasRigidLegs) {
+          // Stopped: smoothly settled into baked combat stance (kneel / half-crouch / RPG-7) with idleLegSwingRad === 0!
+          if (st.kneelK > 0.01) {
+            rz += sign * st.stanceStride;
+            if (st.stanceSplay > 0.005) rx -= sign * st.stanceSplay;
+          } else {
+            rz += sign * (st.stanceStride + 0.12 * st.crouchK);
+            if (st.stanceSplay > 0.005) rx -= sign * st.stanceSplay;
+          }
         } else {
           if (st.kneelK > 0.01) {
-            // True grounded asymmetric combat kneel: left thigh forward (+1.28 rad), right thigh down onto asphalt (-0.20 rad -> knee planted at ground!)
             const k = st.kneelK;
             const stdRz = 0.58 * st.crouchK + sign * 0.08 * (1 - st.crouchK * 0.5);
             const kneelRz = sign > 0 ? 1.28 : -0.20;
             rz += kneelRz * k + stdRz * (1 - k);
           } else {
-            // Exact grounded crouch knee flex + wide-set combat half-crouch leg splay & staggered stride
             rz += 0.58 * st.crouchK + sign * (0.08 * (1 - st.crouchK * 0.5) + st.stanceStride);
             if (st.stanceSplay > 0.005) rx -= sign * st.stanceSplay;
           }

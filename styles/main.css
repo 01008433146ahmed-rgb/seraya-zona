@@ -15442,7 +15442,29 @@ button, select {
   font-variant-numeric: tabular-nums;
 }
 
-/* ═══ Stage 5.3 Node 2B: Fortified Ambush Window Callout Plaques (SquadCam, 0 Idle DOM Writes) ═══ */
+/* ═══ Stage 5.3 + 5.5 Node 2B: High-Contrast Pulsing Ambush Window Callout Plaques (Pure CSS @keyframes, 0 Idle DOM Writes) ═══ */
+@keyframes hud6aAmbushPulse {
+  0%, 100% {
+    border-color: rgba(238, 102, 46, 0.90);
+    box-shadow: 0 2px 10px rgba(0, 0, 0, 0.68), 0 0 0 0 rgba(255, 118, 52, 0.30);
+    opacity: 0.90;
+  }
+  50% {
+    border-color: rgba(255, 174, 74, 1.0);
+    box-shadow: 0 2px 14px rgba(0, 0, 0, 0.78), 0 0 12px 2px rgba(255, 122, 54, 0.62);
+    opacity: 1.0;
+  }
+}
+@keyframes hud6aAmbushDotPulse {
+  0%, 100% {
+    opacity: 0.78;
+    box-shadow: 0 0 0 0 rgba(255, 134, 62, 0.35);
+  }
+  50% {
+    opacity: 1.0;
+    box-shadow: 0 0 8px 2px rgba(255, 152, 68, 0.72);
+  }
+}
 .hud6a-ambush-callouts {
   position: absolute;
   inset: 0;
@@ -15466,36 +15488,40 @@ button, select {
 .hud6a-ambush-pill {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 7px 3px 6px;
-  background: rgba(18, 17, 20, 0.92);
-  border: 1px solid rgba(226, 98, 56, 0.92);
-  border-left: 2.5px solid #e66137;
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.54);
-  color: #f7dcd2;
+  gap: 6px;
+  padding: 4px 9px 4px 7px;
+  background: rgba(14, 13, 17, 0.96);
+  border: 1.5px solid rgba(242, 118, 56, 0.96);
+  border-left: 3px solid #ff6b35;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.72), 0 0 8px rgba(255, 118, 52, 0.42);
+  color: #fff2ea;
   font-family: var(--hud6a-font);
-  font-size: 9.5px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
+  font-size: 10.5px;
+  font-weight: 900;
+  letter-spacing: 0.09em;
   line-height: 1;
   text-transform: uppercase;
   white-space: nowrap;
+  animation: hud6aAmbushPulse 1.8s ease-in-out infinite;
+  will-change: opacity, box-shadow, border-color;
 }
 .hud6a-ambush-ico {
-  width: 13px;
-  height: 13px;
-  color: #f3a184;
+  width: 15px;
+  height: 15px;
+  color: #ffae82;
   flex-shrink: 0;
 }
 .hud6a-ambush-stem {
-  width: 1px;
-  height: 18px;
-  background: linear-gradient(180deg, rgba(230, 97, 55, 0.94), rgba(230, 97, 55, 0.42));
+  width: 1.5px;
+  height: 19px;
+  background: linear-gradient(180deg, rgba(255, 128, 62, 0.98), rgba(236, 98, 48, 0.48));
 }
 .hud6a-ambush-dot {
-  width: 4px;
-  height: 4px;
-  background: #ea6a3d;
-  border: 1px solid rgba(255, 224, 198, 0.85);
+  width: 5px;
+  height: 5px;
+  background: #ff7c3e;
+  border: 1px solid rgba(255, 236, 206, 0.94);
   transform: rotate(45deg);
+  animation: hud6aAmbushDotPulse 1.8s ease-in-out infinite;
+  will-change: opacity, box-shadow;
 }
