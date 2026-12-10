@@ -264,6 +264,7 @@ export class GameLoop {
       squadCamActive: false,
       stage3Weather: 'snow',
       assaultWeaponMode: 'mg',
+      weaponSelectActive: false,
       streetOverwatchIds: new Set(),
       spotterAimMode: false,
       spotterTarget: null,
@@ -593,6 +594,7 @@ export class GameLoop {
     this.uiState.squadCamActive = false;
     this.uiState.stage3Weather = 'snow';
     this.uiState.assaultWeaponMode = 'mg';
+    this.uiState.weaponSelectActive = false;
     this.uiState.hoverWeaponPreview = null;
     this.ui?.clearOffscreenThreats?.();
     this._lastMoveAckAtMs = 0;
@@ -701,6 +703,7 @@ export class GameLoop {
       this.uiState.squadCamActive = false;
       this.uiState.inLabyrinthQuarter = false;
       this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.weaponSelectActive = false;
       this.uiState.spotterAimMode = false;
       this._lastSquadIncomingFireMs = 0;
       soundEngine.setSquadCamFilter(false, false);
@@ -1381,6 +1384,7 @@ export class GameLoop {
     this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
     this.uiState.hoverRpgBreach = null;
     this.uiState.hoverReachableMove = false;
     this.uiState.hoveredEnemy = null;
@@ -1894,6 +1898,7 @@ export class GameLoop {
     this.uiState.squadCamUnitId = null;
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
+    this.uiState.weaponSelectActive = false;
     this.uiState.squadHqPickerOpen = false;
     this._clearRecommendedWeaponSlot();
     this._resetStreetTacticalState();
@@ -3011,6 +3016,7 @@ export class GameLoop {
     this.uiState.squadCamUnitId = null;
     this.uiState.inLabyrinthQuarter = false;
     this.uiState.assaultWeaponMode = 'mg';
+    this.uiState.weaponSelectActive = false;
     this.uiState.spotterAimMode = false;
     this.uiState.squadHqPickerOpen = false;
     this.uiState.squadRosterOpen = false;
@@ -3126,6 +3132,7 @@ export class GameLoop {
       }
     }
     this.uiState.assaultWeaponMode = valid;
+    this.uiState.weaponSelectActive = !opts?.clearExplicit;
     this._clearRecommendedWeaponSlot();
     if (!opts?.silent) {
       this.uiState.lastWeaponSelectId = valid;
@@ -6389,6 +6396,7 @@ export class GameLoop {
       this.uiState.hoverFireLine = null;
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
       this.uiState.coverMagnetTile = null;
       this.uiState.hoverBlockedTile = null;
       this.uiState.hoverRpgBreach = null;
@@ -6398,6 +6406,7 @@ export class GameLoop {
     }
     if (u && (u.uid !== prevSelId || u.typeId !== 'ass' || (u.ap || 0) <= 0)) {
       this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.weaponSelectActive = false;
       if (u.uid !== prevSelId) this.uiState.classSubMode = null;
     }
     // Release any lingering post-shot camera hold immediately when switching to another squad
@@ -7438,6 +7447,7 @@ export class GameLoop {
       this.uiState.spotterAimMode = false;
       this.uiState.spotterTarget = null;
       this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.weaponSelectActive = false;
       this.uiState.hoverEngPreview = null;
       this.uiState.hoverRpgBreach = null;
       if (this.state.pendingCombat) {
@@ -8147,6 +8157,7 @@ export class GameLoop {
     this.uiState.hoveredEnemy = null;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
     this.uiState.hoverReachableMove = false;
     this.renderer?.suppressAimLines?.(suppressMs);
   }
@@ -8569,6 +8580,7 @@ export class GameLoop {
     if (attacker.typeId === 'ass' && (activeAssaultWeapon === 'grenade' || activeAssaultWeapon === 'knife' || (attacker.ap || 0) <= 0)) {
       this.uiState.assaultWeaponMode = 'mg';
     }
+    this.uiState.weaponSelectActive = false;
     this.uiState.hoverSmokeTiles = null;
     this.uiState.hoverEngPreview = null;
     this.uiState.hoverRpgBreach = null;
@@ -9999,6 +10011,7 @@ export class GameLoop {
       this.uiState.assaultWeaponMode === 'grenade'
     ) {
       this.uiState.assaultWeaponMode = 'mg';
+      this.uiState.weaponSelectActive = false;
       setActionMode(s, 'normal');
       soundEngine.playUiClick();
       this._recomputeHighlights();
@@ -10059,6 +10072,7 @@ export class GameLoop {
         // Stage 2: Extinguish hover danger cones immediately upon committing a move!
         this.uiState.hoverIncomingFireFan = null;
         this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
         this.uiState.hoverReachableMove = false;
         this.uiState.hoverFireLine = null;
         this.uiState.hoveredEnemy = null;
@@ -11458,6 +11472,7 @@ export class GameLoop {
       this.uiState.hoveredEnemy = null;
       this.uiState.hoverAttackRangeGrid = null;
       this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverArmorShieldProvider = null;
       this.uiState.hoverReachableMove = false;
@@ -11491,6 +11506,7 @@ export class GameLoop {
     this.uiState.reconHoverTiles = null;
     this.uiState.reconHoverInfo = null;
     this.uiState.hoverOverwatchThreats = null;
+    this.uiState.weaponSelectActive = false;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverArmorShieldProvider = null;
     this.uiState.hoverReachableMove = false;
@@ -12150,12 +12166,13 @@ export class GameLoop {
       this.uiState.hoverAttackRangeGrid = null;
     }
 
-    // Update live cursor Danger / EW hover warning pill
-    // RC4.4: Always warn before launching a radio-FPV into an enemy EW jam dome (even when beginnerMode is off!)
+    // Stage 5.11 Node 2.3: Single compact tactical route badge anchored cleanly at target tile
+    // (clear AP cost e.g. "2 ОД" / "2 AP", plus ONE muted crimson warning icon when passing through intercept — zero yellow triangle, zero duplicate plaques!)
     if (su && su.alive && s.activeTeam === 'player') {
       const suDef = getUnitType(su.typeId);
-      const sx = this._lastHoverScreen?.x ?? 200;
-      const sy = this._lastHoverScreen?.y ?? 180;
+      const projTile = this.renderer?.renderer3d?.projectTileToScreen?.(s, x, y, 0.35);
+      const sx = (projTile && projTile.visible) ? Math.round(projTile.x) : (this._lastHoverScreen?.x ?? 200);
+      const sy = (projTile && projTile.visible) ? Math.round(projTile.y) : (this._lastHoverScreen?.y ?? 180);
       const hs = this.uiState.hoverSafety;
       const radioAttackJammed = Boolean(
         this.uiState.hoveredEnemy &&
@@ -12168,41 +12185,40 @@ export class GameLoop {
       const showCursorAp = Boolean(
         this.uiState.hoverReachableMove &&
         apPrev &&
-        routeApCost > 0 &&
-        (apPrev.crossesObstacle || routeApCost >= 2)
+        routeApCost > 0
+      );
+      const hPath = Array.isArray(this.uiState.hoverPath) ? this.uiState.hoverPath : null;
+      const pathUnderIntercept = Boolean(
+        hPath && hPath.length >= 2 &&
+        hPath.some((p, pi) => pi >= 1 && this.renderer?.renderer3d?._isTileUnderEnemyIntercept?.(s, p.x, p.y))
+      );
+      const routeDangerous = Boolean(
+        (hs && !hs.safe) ||
+        (Array.isArray(this.uiState.hoverOverwatchThreats) && this.uiState.hoverOverwatchThreats.length > 0) ||
+        pathUnderIntercept
       );
       this.uiState._cursorApPillActive = false;
+      this.uiState._cursorApPillDanger = false;
       if (radioAttackJammed) {
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew');
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew', { dangerIcon: false });
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew');
-      } else if (this.uiState.beginnerMode && hs && !hs.safe) {
-        // RC4.9 / v1.1: Compact danger icon badge; when crossing an obstacle or multi-AP route, append compact numeric AP cost ("⚠ 3 ОД")!
-        if (showCursorAp) {
-          const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
-          const pillText = `⚠ ${t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost })}`;
-          this.ui.updateHoverWarning(sx, sy, pillText, 'danger');
-          this.uiState._cursorApPillActive = true;
-          this.uiState._cursorApPillText = pillText;
-          this.uiState._cursorApPillTone = 'danger';
-        } else {
-          this.uiState._cursorApPillText = '';
-          this.ui.updateHoverWarning(sx, sy, '⚠', 'danger');
-        }
+        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew', { dangerIcon: false });
       } else if (showCursorAp) {
         const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
         const pillText = t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost });
-        const pillTone = apPrev.crossesObstacle ? 'climb' : 'ap';
-        this.ui.updateHoverWarning(sx, sy, pillText, pillTone);
+        const pillTone = routeDangerous ? 'danger' : (apPrev.crossesObstacle ? 'climb' : 'ap');
+        this.ui.updateHoverWarning(sx, sy, pillText, pillTone, { dangerIcon: routeDangerous });
         this.uiState._cursorApPillActive = true;
         this.uiState._cursorApPillText = pillText;
         this.uiState._cursorApPillTone = pillTone;
+        this.uiState._cursorApPillDanger = routeDangerous;
       } else {
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');
       }
     } else {
       this.uiState._cursorApPillActive = false;
+      this.uiState._cursorApPillDanger = false;
       this.ui.updateHoverWarning(0, 0, '');
     }
   }
@@ -12283,8 +12299,6 @@ export class GameLoop {
         setHoverTile(this.state, tile);
         this._updateHoverContext();
         this.ui.updateHud(this.state, this.uiState);
-      } else if (this.uiState._cursorApPillActive && this.uiState._cursorApPillText) {
-        this.ui.updateHoverWarning(sx, sy, this.uiState._cursorApPillText, this.uiState._cursorApPillTone || 'ap');
       } else if (this.uiState.hoverSafety && (!this.uiState.hoverSafety.safe || this.uiState.hoverSafety.ewDanger)) {
         this._updateHoverContext();
       }
