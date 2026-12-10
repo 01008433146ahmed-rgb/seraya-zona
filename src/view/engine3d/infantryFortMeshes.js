@@ -123,11 +123,10 @@ function buildInfantryRig(pal) {
     appendArticulatedSoldierNodes(soldierNodes, sp.name, pal, sp, idx);
   });
 
-  // Sector 0: Compact semicircular low sandbag arc tucked cleanly inside cell (radius <= 0.46u)
+  // Sector 0: Compact low weathered concrete curb blocks tucked cleanly inside cell (0 street sandbags!)
   const frontBags = new MeshBuilder3D();
-  frontBags.addSandbagRow(0.28, 0.0, -0.42, 0.44, -0.14, 3, 2, lightBag, 0.044);
-  frontBags.addSandbagRow(0.44, 0.0, -0.14, 0.44,  0.14, 3, 2, lightBag, 0.044);
-  frontBags.addSandbagRow(0.44, 0.0,  0.14, 0.28,  0.42, 3, 2, lightBag, 0.044);
+  frontBags.addBeveledBox(0.38, 0.075, -0.22, 0.14, 0.15, 0.30, CONCRETE, 0.014, { rotY: 0.34, sideBotCol: CONCRETE_DARK, spec: 0.12 });
+  frontBags.addBeveledBox(0.41, 0.075,  0.22, 0.14, 0.15, 0.30, CONCRETE, 0.014, { rotY: -0.34, sideBotCol: CONCRETE_DARK, spec: 0.12 });
 
   // Sector 1: Compact stacked ammo crates inside cell
   const flankCover = new MeshBuilder3D();
@@ -235,9 +234,9 @@ function buildParatrooperRig(pal) {
     appendArticulatedSoldierNodes(parNodes, sp.name, pal, sp, idx);
   });
 
-  // Sector 0: Compact front sandbag cover
+  // Sector 0: Compact front concrete curb cover (0 street sandbags!)
   const frontCover = new MeshBuilder3D();
-  frontCover.addSandbagRow(0.40, 0.0, -0.32, 0.42, 0.32, 4, 2, SANDBAG, 0.044);
+  frontCover.addBeveledBox(0.40, 0.08, 0.0, 0.14, 0.16, 0.56, CONCRETE, 0.014, { sideBotCol: CONCRETE_DARK, spec: 0.12 });
 
   // Sector 1: Compact Airdrop Supply Crate
   const dropPallet = new MeshBuilder3D();
@@ -358,10 +357,10 @@ function buildAtgmRig(pal) {
   launcher.addBeveledBox(0.08, 0.12, 0.12, 0.23, 0.13, 0.11, [0.16, 0.18, 0.20], 0.014, { spec: 0.48, heat: 0.58 });
   launcher.addCylinder(0.20, 0.12, 0.12, 0.034, 0.034, 0.04, 'x', 8, [0.16, 0.58, 0.76], { spec: 0.90, heat: 0.52 });
 
-  // Sector 0: Curved low rounded sandbag ambush parapet
+  // Sector 0: Angled low concrete FBS parapet blocks (0 street sandbags!)
   const frontBags = new MeshBuilder3D();
-  frontBags.addSandbagRow(0.46, 0.0, -0.46, 0.58, 0.0, 4, 2, SANDBAG, 0.056);
-  frontBags.addSandbagRow(0.58, 0.0,  0.0, 0.46, 0.46, 4, 2, SANDBAG, 0.056);
+  frontBags.addBeveledBox(0.50, 0.09, -0.24, 0.16, 0.18, 0.42, CONCRETE, 0.014, { rotY: 0.28, sideBotCol: CONCRETE_DARK, spec: 0.12 });
+  frontBags.addBeveledBox(0.50, 0.09,  0.24, 0.16, 0.18, 0.42, CONCRETE, 0.014, { rotY: -0.28, sideBotCol: CONCRETE_DARK, spec: 0.12 });
 
   // Sector 1: Rack of 3 Spare ATGM Missile Canisters
   const spares = new MeshBuilder3D();
@@ -460,12 +459,12 @@ function buildMortarRig(pal) {
   tube.addCylinder(0.88, 0.0, 0, 0.064, 0.060, 0.075, 'x', 8, DARK_METAL, { spec: 0.52, heat: 0.92 });
   tube.addCylinder(-0.04, 0.0, 0, 0.066, 0.054, 0.10, 'x', 8, GUN_STEEL, { heat: 0.72 });
 
-  // Sector 0: Forward semicircle sandbag revetment seated strictly flush at y = 0.0 (0 floating!)
+  // Sector 0: Forward semicircle concrete FBS block revetment seated strictly flush at y = 0.0 (0 floating, 0 street sandbags!)
   const revetment = new MeshBuilder3D();
-  revetment.addSandbagRow(0.18, 0.0, -0.60, 0.54, -0.34, 3, 2, SANDBAG, 0.056);
-  revetment.addSandbagRow(0.54, 0.0, -0.34, 0.62,  0.00, 3, 2, SANDBAG, 0.056);
-  revetment.addSandbagRow(0.62, 0.0,  0.00, 0.54,  0.34, 3, 2, SANDBAG, 0.056);
-  revetment.addSandbagRow(0.54, 0.0,  0.34, 0.18,  0.60, 3, 2, SANDBAG, 0.056);
+  revetment.addBeveledBox(0.36, 0.10, -0.46, 0.18, 0.20, 0.42, CONCRETE, 0.015, { rotY: 0.58, sideBotCol: CONCRETE_DARK, spec: 0.12 });
+  revetment.addBeveledBox(0.56, 0.10, -0.18, 0.18, 0.20, 0.36, CONCRETE, 0.015, { rotY: 0.22, sideBotCol: CONCRETE_DARK, spec: 0.12 });
+  revetment.addBeveledBox(0.56, 0.10,  0.18, 0.18, 0.20, 0.36, CONCRETE, 0.015, { rotY: -0.22, sideBotCol: CONCRETE_DARK, spec: 0.12 });
+  revetment.addBeveledBox(0.36, 0.10,  0.46, 0.18, 0.20, 0.42, CONCRETE, 0.015, { rotY: -0.58, sideBotCol: CONCRETE_DARK, spec: 0.12 });
 
   // Sector 1: Aiming stakes seated strictly at y = 0.0
   const stakes = new MeshBuilder3D();
@@ -485,9 +484,9 @@ function buildMortarRig(pal) {
     shells.addLathe(-0.34, 0.15, 0.02 + i * 0.075, mortarShellProf, 'y', 7, [0.26, 0.30, 0.24], { spec: 0.38 });
   }
 
-  // Sector 3: Low rear sandbag flank flush at y = 0.0
+  // Sector 3: Low rear concrete curb block flush at y = 0.0 (0 street sandbags!)
   const rearWall = new MeshBuilder3D();
-  rearWall.addSandbagRow(-0.56, 0.0, -0.34, -0.56, 0.32, 4, 1, SANDBAG, 0.052);
+  rearWall.addBeveledBox(-0.56, 0.075, 0.0, 0.15, 0.15, 0.58, CONCRETE_DARK, 0.014, { topCol: CONCRETE, spec: 0.12 });
 
   return new UnitRig3D('mor', [
     new RigNode3D('hull', hull),
@@ -639,14 +638,14 @@ function addCrouchedCrewMemberParts(upperMb, legsMb, cx, cz, yaw, pal, opts = {}
   const [pkX, pkY, pkZ] = toL(-0.07 * s, torsoY + 0.01 * s, 0);
   upperMb.addBox(pkX, pkY, pkZ, 0.065 * s, 0.14 * s, 0.135 * s, uniDark, { rotY: yaw, rotZ: -0.16, spec: 0.05 });
 
-  // Head + tactical helmet + dark visor/goggles
-  const [hx, hy, hz] = toL(0.065 * s, 0.555 * s, 0);
-  upperMb.addBox(hx, hy - 0.015 * s, hz, 0.088 * s, 0.086 * s, 0.082 * s, skin, { rotY: yaw, spec: 0.06, heat: 0.84 });
-  upperMb.addBeveledBox(hx - 0.008 * c * s, hy + 0.026 * s, hz + 0.008 * sn * s, 0.112 * s, 0.074 * s, 0.106 * s, helm, 0.022 * s, {
-    rotY: yaw,
-    spec: 0.08,
-    heat: 0.34
-  });
+  // Smooth 12-segment rounded head + contoured tactical helmet + dark visor/goggles
+  const [hx, hy, hz] = toL(0.056 * s, 0.495 * s, 0);
+  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.32, {
+    balaclava: [0.082, 0.086, 0.090],
+    helmet: helm,
+    goggle: [0.052, 0.064, 0.076],
+    headset: [0.088, 0.094, 0.096]
+  }, { skipGoggles: Boolean(opts.fpvGoggles) });
   if (opts.fpvGoggles) {
     // Chunky matte-dark FPV headset box + dual stub receiver antennas on helmet brow
     const [gx, gy, gz] = toL(0.118 * s, 0.555 * s, 0);
@@ -696,15 +695,14 @@ function buildFortificationRig(pal) {
   hull.addBeveledBox(-0.28, 0.12, -0.56, 0.30, 0.24, 0.22, concDark, 0.015, { topCol: concMain, spec: 0.12 });
   hull.addBeveledBox(-0.28, 0.12,  0.56, 0.30, 0.24, 0.22, concDark, 0.015, { topCol: concMain, spec: 0.12 });
 
-  // Sandbag crown layer seated flush on top of the U-shaped concrete walls (leaving front MG firing notch & open rear!)
-  hull.addSandbagRow(0.56, 0.27, -0.52, 0.56, -0.14, 3, 2, bagLight, 0.044);
-  hull.addSandbagRow(0.56, 0.27,  0.14, 0.56,  0.52, 3, 2, bagLight, 0.044);
-  hull.addSandbagRow(0.56, 0.21, -0.13, 0.56,  0.13, 2, 1, bagShade, 0.040);
-  hull.addSandbagRow(-0.26, 0.27, -0.56, 0.44, -0.56, 5, 2, bagShade, 0.042);
-  hull.addSandbagRow(-0.26, 0.27,  0.56, 0.44,  0.56, 5, 2, bagShade, 0.042);
+  // Stepped upper reinforced-concrete FBS parapet blocks seated flush on top of the U-shaped walls (leaving front MG firing notch & open rear, 0 sandbags!)
+  hull.addBeveledBox(0.56, 0.33, -0.34, 0.18, 0.11, 0.38, shadeCol(concMain, 0.94), 0.014, { topCol: shadeCol(concMain, 1.04), spec: 0.12 });
+  hull.addBeveledBox(0.56, 0.33,  0.34, 0.18, 0.11, 0.38, shadeCol(concMain, 0.94), 0.014, { topCol: shadeCol(concMain, 1.04), spec: 0.12 });
+  hull.addBeveledBox(0.10, 0.33, -0.56, 0.64, 0.11, 0.18, shadeCol(concMain, 0.92), 0.014, { topCol: concMain, spec: 0.12 });
+  hull.addBeveledBox(0.10, 0.33,  0.56, 0.64, 0.11, 0.18, shadeCol(concMain, 0.92), 0.014, { topCol: concMain, spec: 0.12 });
 
-  // Subtle exterior base sandbags reinforcing front corners flush at y = 0.0
-  hull.addSandbagRow(0.68, 0.0, -0.44, 0.68, 0.44, 5, 2, bagShade, 0.044);
+  // Low exterior front concrete curb slab flush at y = 0.0
+  hull.addBeveledBox(0.68, 0.055, 0.0, 0.12, 0.11, 0.78, concDark, 0.012, { topCol: concMain, spec: 0.12 });
 
   // 2. Grounded Tripod Mount for heavy MG inside center-front of U-node (strictly y = 0.0!)
   hull.addSmoothCapsule([0.38, 0.0,  0.00], [0.22, 0.42,  0.00], 0.014, 0.012, 5, DARK_METAL, { spec: 0.42 });

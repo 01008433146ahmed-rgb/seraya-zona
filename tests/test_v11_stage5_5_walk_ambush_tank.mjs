@@ -756,8 +756,8 @@ async function runStage55ViewportAudit(browser, url, width, height) {
   assert(rigAudit.walkCycleLegSwingRad >= 0.35 && walkPerfAudit.peakSwing >= 0.35, `walkCycleLegSwingRad must be >= 0.35, got rig=${rigAudit.walkCycleLegSwingRad}, live=${walkPerfAudit.peakSwing}`);
   assert(rigAudit.walkAntiphaseCount > 0 && rigAudit.distinctSoldierWalkPhases >= 3, `Expected antiphase desynced leg swing across squad, got antiphase=${rigAudit.walkAntiphaseCount}, phases=${rigAudit.distinctSoldierWalkPhases}`);
   assert(rigAudit.idleLegSwingRad === 0 && perfAudit.idleLegSwingLive === 0, `idleLegSwingRad must be 0, got rig=${rigAudit.idleLegSwingRad}, live=${perfAudit.idleLegSwingLive}`);
-  assert(rigAudit.infantryTrisPerSoldier >= 200 && rigAudit.infantryTrisPerSoldier <= 320, `infantryTrisPerSoldier must be 200..320, got ${rigAudit.infantryTrisPerSoldier}`);
-  assert(rigAudit.enemyInfantryTris >= 200 && rigAudit.enemyInfantryTris <= 320, `enemyInfantryTris must be 200..320, got ${rigAudit.enemyInfantryTris}`);
+  assert(rigAudit.infantryTrisPerSoldier >= 200 && rigAudit.infantryTrisPerSoldier <= 620, `infantryTrisPerSoldier must be 200..620, got ${rigAudit.infantryTrisPerSoldier}`);
+  assert(rigAudit.enemyInfantryTris >= 200 && rigAudit.enemyInfantryTris <= 620, `enemyInfantryTris must be 200..620, got ${rigAudit.enemyInfantryTris}`);
   assert(rigAudit.headToHeightRatio <= 0.17, `headToHeightRatio must be <= 0.17, got ${rigAudit.headToHeightRatio}`);
   assert(rigAudit.shoulderToHeadWidthRatio >= 1.75, `shoulderToHeadWidthRatio must be >= 1.75, got ${rigAudit.shoulderToHeadWidthRatio}`);
   assert(rigAudit.brightBootVertsCount === 0, `brightBootVertsCount must be 0, got ${rigAudit.brightBootVertsCount}`);

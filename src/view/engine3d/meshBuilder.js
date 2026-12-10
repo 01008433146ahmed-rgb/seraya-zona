@@ -36,6 +36,14 @@ export const COMPACT_SOLDIER_METRICS = Object.freeze({
   minWallStandoffM: 0.42
 });
 
+export const SOLDIER_HEAD_GEO_META = Object.freeze({
+  headSegs: 12,
+  headRings: 4,
+  helmetSegs: 12,
+  helmetRings: 5,
+  smoothNormals: true
+});
+
 export function makeRng3D(seed = 1) {
   let a = (seed >>> 0) || 1;
   return () => {
@@ -922,9 +930,179 @@ export class MeshBuilder3D {
   }
 
   /**
+   * Stage 5.15 Node 2.1: Smooth 12-segment rounded soldier head/neck capsule + contoured 12-segment
+   * Ops-Core / 6B47 ballistic helmet dome with analytical smooth normals (0 boxy cubes in SquadCam close-up!).
+   * Cached once inside static VBOs — 0 extra draw calls, 0 new shaders/textures, 0 runtime CPU cost.
+   */
+  addSmoothSoldierHead3D(cx, shYWorld, cz, yaw, scale, p, opts = {}) {
+    const s = scale ?? 1.0;
+    const cY = Math.cos(yaw || 0);
+    const sY = Math.sin(yaw || 0);
+    const xformPos = (lx, ly, lz) => [
+      cx + (lx * cY + lz * sY) * s,
+      shYWorld + ly * s,
+      cz + (-lx * sY + lz * cY) * s
+    ];
+    const xformNorm = (nx, ny, nz) => {
+      const wx = nx * cY + nz * sY;
+      const wz = -nx * sY + nz * cY;
+      const l = Math.hypot(wx, ny, wz) || 1;
+      return [wx / l, ny / l, wz / l];
+    };
+
+    const headCol = opts.headCol || p.balaclava || [0.076, 0.080, 0.084];
+    const helmCol = opts.helmetCol || p.helmet || [0.28, 0.30, 0.27];
+    const goggleCol = opts.goggleCol || p.goggle || [0.048, 0.062, 0.076];
+    const headsetCol = opts.headsetCol || p.headset || [0.088, 0.094, 0.096];
+
+    // 1. Rounded 12-segment balaclava head & neck capsule (4 latitude bands tucked cleanly beneath helmet dome)
+    const H_SEGS = SOLDIER_HEAD_GEO_META.headSegs; // 12
+    const H_RINGS = SOLDIER_HEAD_GEO_META.headRings; // 4
+    const hCx = 0.011;
+    const hCy = 0.036;
+    const hRx = 0.0235;
+    const hRy = 0.0265;
+    const hRz = 0.0212;
+    const phiH0 = 0.32 * Math.PI;
+    const phiH1 = 0.92 * Math.PI;
+    const evalHead = (ri, si) => {
+      const phi = phiH0 + ((phiH1 - phiH0) * ri) / H_RINGS;
+      const th = (si / H_SEGS) * Math.PI * 2;
+      const sp = Math.sin(phi);
+      const cp = Math.cos(phi);
+      const ct = Math.cos(th);
+      const st = Math.sin(th);
+      const neckTaper = cp < -0.35 ? (1.0 - ((-0.35 - cp) * 0.28)) : 1.0;
+      const lx = hCx + sp * ct * hRx * neckTaper;
+      const ly = hCy + cp * hRy;
+      const lz = sp * st * hRz * neckTaper;
+      const pos = xformPos(lx, ly, lz);
+      const nrm = xformNorm((sp * ct) / hRx, cp / hRy, (sp * st) / hRz);
+      const col = shadeCol(headCol, 0.88 + 0.16 * cp);
+      return { p: pos, n: nrm, c: col };
+    };
+    for (let r = 0; r < H_RINGS; r++) {
+      for (let sg = 0; sg < H_SEGS; sg++) {
+        const sgNext = (sg + 1) % H_SEGS;
+        const v00 = evalHead(r, sg);
+        const v10 = evalHead(r, sgNext);
+        const v01 = evalHead(r + 1, sg);
+        const v11 = evalHead(r + 1, sgNext);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.04, 0.86);
+        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.04, 0.86);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.04, 0.86);
+
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.04, 0.86);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.04, 0.86);
+        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.04, 0.86);
+      }
+    }
+
+    // 2. Curved 3-panel wrap-around ballistic goggles across brow (smooth normals, 0 flat box slab)
+    if (!opts.skipGoggles) {
+      const gSegs = 3;
+      const gAngMax = 0.62;
+      const gBotY = 0.0365;
+      const gTopY = 0.0485;
+      const gRx = 0.0256;
+      const gRz = 0.0230;
+      for (let gi = 0; gi < gSegs; gi++) {
+        const a0 = -gAngMax + (2 * gAngMax * gi) / gSegs;
+        const a1 = -gAngMax + (2 * gAngMax * (gi + 1)) / gSegs;
+        const c0 = Math.cos(a0), s0 = Math.sin(a0);
+        const c1 = Math.cos(a1), s1 = Math.sin(a1);
+        const p00 = xformPos(hCx + c0 * gRx, gBotY, s0 * gRz);
+        const p10 = xformPos(hCx + c1 * gRx, gBotY, s1 * gRz);
+        const p11 = xformPos(hCx + c1 * gRx, gTopY, s1 * gRz);
+        const p01 = xformPos(hCx + c0 * gRx, gTopY, s0 * gRz);
+        const n0 = xformNorm(c0, 0.08, s0);
+        const n1 = xformNorm(c1, 0.08, s1);
+        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p10[0], p10[1], p10[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p01[0], p01[1], p01[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
+      }
+    }
+
+    // 3. Streamlined 12-segment Ops-Core / 6B47 tactical helmet dome (5 smooth latitude belts + contoured ear/nape brim)
+    const M_SEGS = SOLDIER_HEAD_GEO_META.helmetSegs; // 12
+    const M_RINGS = SOLDIER_HEAD_GEO_META.helmetRings; // 5
+    const mCx = 0.008;
+    const mCy = 0.052;
+    const mRx = 0.0325;
+    const mRy = 0.0320;
+    const mRz = 0.0305;
+    const maxPhiM = 0.60 * Math.PI;
+    const evalHelm = (ri, si) => {
+      const uR = ri / M_RINGS;
+      const phi = uR * maxPhiM;
+      const th = (si / M_SEGS) * Math.PI * 2;
+      const sp = Math.sin(phi);
+      const cp = Math.cos(phi);
+      const ct = Math.cos(th);
+      const st = Math.sin(th);
+      // Subtle Ops-Core high-cut ear arch on flanks (|st| ~ 1) & extended protective nape drop at rear (ct < 0)
+      const rimWeight = uR * uR;
+      const earArch = (st * st) * 0.0038 * rimWeight;
+      const napeDrop = (ct < 0 ? (-ct * 0.0046) : (-ct * 0.0012)) * rimWeight;
+      const flare = 1.0 + 0.04 * rimWeight;
+      const lx = mCx + sp * ct * mRx * flare;
+      const ly = mCy + cp * mRy + earArch - napeDrop;
+      const lz = sp * st * mRz * flare;
+      const pos = xformPos(lx, ly, lz);
+      const nrm = xformNorm((sp * ct) / mRx, Math.max(0.08, cp / mRy), (sp * st) / mRz);
+      const shade = ri === M_RINGS ? 0.76 : (1.14 - 0.26 * uR);
+      return { p: pos, n: nrm, c: shadeCol(helmCol, shade) };
+    };
+    const crownPos = xformPos(mCx, mCy + mRy, 0);
+    const crownNorm = xformNorm(0, 1, 0);
+    const crownCol = shadeCol(helmCol, 1.15);
+    for (let sg = 0; sg < M_SEGS; sg++) {
+      const sgNext = (sg + 1) % M_SEGS;
+      const v1a = evalHelm(1, sg);
+      const v1b = evalHelm(1, sgNext);
+      this.pushVertex(crownPos[0], crownPos[1], crownPos[2], crownNorm[0], crownNorm[1], crownNorm[2], crownCol, 0.08, 0.58);
+      this.pushVertex(v1a.p[0], v1a.p[1], v1a.p[2], v1a.n[0], v1a.n[1], v1a.n[2], v1a.c, 0.08, 0.58);
+      this.pushVertex(v1b.p[0], v1b.p[1], v1b.p[2], v1b.n[0], v1b.n[1], v1b.n[2], v1b.c, 0.08, 0.58);
+    }
+    for (let r = 1; r < M_RINGS; r++) {
+      for (let sg = 0; sg < M_SEGS; sg++) {
+        const sgNext = (sg + 1) % M_SEGS;
+        const v00 = evalHelm(r, sg);
+        const v10 = evalHelm(r, sgNext);
+        const v01 = evalHelm(r + 1, sg);
+        const v11 = evalHelm(r + 1, sgNext);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.08, 0.58);
+        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.08, 0.58);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.08, 0.58);
+
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.08, 0.58);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.08, 0.58);
+        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.08, 0.58);
+      }
+    }
+
+    // 4. Rounded low-profile Peltor/Ops-Core tactical headset earcups tucked cleanly into high-cut arches
+    if (!opts.skipHeadset) {
+      for (const sideZ of [-0.0305, 0.0305]) {
+        const ep = xformPos(0.008, 0.041, sideZ);
+        this.addSmoothEllipsoid(ep[0], ep[1], ep[2], 0.010 * s, 0.012 * s, 0.0055 * s, headsetCol, {
+          rings: 4,
+          segs: 8,
+          rotY: yaw || 0,
+          spec: 0.09,
+          heat: 0.42
+        });
+      }
+    }
+  }
+
+  /**
    * Stage 5.4: Adult-proportioned low-poly torso + volumetric SAPI plate carrier + front mag pouches
-   * + compact assault backpack + ~30% smaller ballistic helmet w/ snug headset (~92-104 tris!).
-   * Rooted at hip joint `[0, 0, 0]`; helmet crown reaches `y = 0.282 * scale` (`hipY 0.264 + 0.282 = 0.546`).
+   * + compact assault backpack + smooth 12-segment rounded head & tactical helmet dome.
+   * Rooted at hip joint `[0, 0, 0]`; helmet crown reaches `y = 0.284 * scale` (`hipY 0.264 + 0.284 = 0.548`).
    */
   addSoldierTorso3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
@@ -974,29 +1152,8 @@ export class MeshBuilder3D {
       p.iff, 0.06, 0.20
     );
 
-    // 5. Adult ~1/7 head (dark charcoal balaclava) + dark goggles + volumetric Ops-Core/6B47 helmet shell w/ rim contour!
-    // Compact faceted head + neck in dark charcoal balaclava (10 tris, height 0.048, width 0.042)
-    this.addBox(0.012 * s, (shY + 0.038) * s, 0.0, 0.048 * s, 0.050 * s, 0.042 * s, p.balaclava, {
-      taperTopX: 0.86, taperTopZ: 0.86, taperBotX: 0.76, taperBotZ: 0.76, noBottom: true, spec: 0.04, heat: 0.86
-    });
-    // Dark tactical goggles across brow (front wrap quad = 2 tris!)
-    this.addQuad(
-      [0.038 * s, (shY + 0.037) * s, -0.020 * s],
-      [0.038 * s, (shY + 0.037) * s,  0.020 * s],
-      [0.038 * s, (shY + 0.050) * s,  0.020 * s],
-      [0.038 * s, (shY + 0.050) * s, -0.020 * s],
-      p.goggle, 0.42, 0.20
-    );
-    // Volumetric Ops-Core / 6B47 ballistic helmet dome with crisp crown highlight & darker lower rim contour (crown at shY + 0.088 = 0.282!)
-    this.addBox(0.008 * s, (shY + 0.064) * s, 0.0, 0.065 * s, 0.038 * s, 0.061 * s, p.helmet, {
-      taperTopX: 0.70, taperTopZ: 0.72, taperBotX: 0.96, taperBotZ: 0.96, topCol: shadeCol(p.helmet, 1.16), sideCol: p.helmet, sideBotCol: shadeCol(p.helmet, 0.74), noBottom: true, spec: 0.08, heat: 0.58
-    });
-    // Compact snug tactical headset earcups on helmet rails (2 x 6 = 12 tris, slim flush profile)
-    for (const sideZ of [-0.032, 0.032]) {
-      this.addBox(0.008 * s, (shY + 0.040) * s, sideZ * s, 0.018 * s, 0.022 * s, 0.010 * s, p.headset, {
-        noTop: true, noBottom: true, spec: 0.09
-      });
-    }
+    // 5. Stage 5.15 Node 2.1: Smooth 12-segment rounded head/balaclava + curved goggles + 12-segment contoured tactical helmet dome!
+    this.addSmoothSoldierHead3D(0.0, shY * s, 0.0, 0.0, s, p);
   }
 
   /**
@@ -1367,9 +1524,9 @@ export class MeshBuilder3D {
       this.addSmoothCapsule(L(0.12, 0.042,  0.060), L(0.18, 0.096,  0.020), 0.016 * scale, 0.013 * scale, 5, p.uniform, { spec: 0.03 });
       this.addSmoothCapsule(L(0.08, 0.096, -0.056), L(0.12, 0.042, -0.058), 0.020 * scale, 0.016 * scale, 5, p.uniform, { spec: 0.03 });
       this.addSmoothCapsule(L(0.12, 0.042, -0.058), L(0.20, 0.096,  0.000), 0.016 * scale, 0.013 * scale, 5, p.uniform, { spec: 0.03 });
-      // Faceted head + helmet
-      this.addBox(...L(0.135, 0.142, 0), 0.062 * scale, 0.062 * scale, 0.056 * scale, p.balaclava, { rotY: yaw, spec: 0.04, heat: 0.88 });
-      this.addBox(...L(0.130, 0.174, 0), 0.084 * scale, 0.046 * scale, 0.078 * scale, p.helmet, { rotY: yaw, taperTopX: 0.72, taperTopZ: 0.74, spec: 0.08, heat: 0.58 });
+      // Smooth 12-segment rounded head + tactical helmet dome
+      const prHead = L(0.125, 0.112, 0);
+      this.addSmoothSoldierHead3D(prHead[0], prHead[1], prHead[2], yaw, scale * 1.12, p);
       // Compact tucked weapon
       const wPos = L(0.10, 0.105, 0.012);
       this.addCompactWeapon3D(opts.weapon === 'lmg' ? 'lmg' : 'rifle', wPos[0], wPos[1], wPos[2], yaw, scale, p);
@@ -1438,24 +1595,9 @@ export class MeshBuilder3D {
     this.addBox(...L(leanX - 0.054, hipY + (isCrouchLow ? 0.110 : 0.122), 0), 0.034 * scale, 0.116 * scale, 0.092 * scale, p.pack, {
       rotY: yaw, rotZ: torsoPitch, taperTopX: 0.82, noBottom: true, spec: 0.05
     });
-    // Adult ~1/7 head + ~30% smaller ballistic helmet + snug headset
-    this.addBox(...L(leanX + 0.014, shY + 0.036, 0), 0.046 * scale, 0.048 * scale, 0.042 * scale, p.balaclava, {
-      rotY: yaw, taperTopX: 0.84, noBottom: true, spec: 0.04, heat: 0.86
-    });
-    this.addBox(...L(leanX + 0.037, shY + 0.042, 0), 0.010 * scale, 0.013 * scale, 0.040 * scale, p.goggle, {
-      rotY: yaw, noTop: true, noBottom: true, spec: 0.42
-    });
-    this.addBox(...L(leanX + 0.010, shY + 0.060, 0), 0.062 * scale, 0.032 * scale, 0.058 * scale, p.helmet, {
-      rotY: yaw, taperTopX: 0.74, taperTopZ: 0.76, noBottom: true, spec: 0.08, heat: 0.58
-    });
-    this.addBox(...L(leanX + 0.008, shY + 0.080, 0), 0.044 * scale, 0.012 * scale, 0.042 * scale, shadeCol(p.helmet, 1.05), {
-      rotY: yaw, taperTopX: 0.62, noBottom: true, spec: 0.08
-    });
-    for (const sideZ of [-0.030, 0.030]) {
-      this.addBox(...L(leanX + 0.010, shY + 0.038, sideZ), 0.018 * scale, 0.020 * scale, 0.010 * scale, p.headset, {
-        rotY: yaw, noTop: true, noBottom: true, spec: 0.09
-      });
-    }
+    // Smooth 12-segment rounded ~1/7 head + contoured ballistic helmet + snug headset
+    const hdBase = L(leanX + 0.002, shY, 0);
+    this.addSmoothSoldierHead3D(hdBase[0], hdBase[1], hdBase[2], yaw, scale, p);
 
     // 3. Tucked two-segment arms + chest-close weapon (skip built-in arms when external animated mortar_arms are used!)
     if (!opts.skipArms) {
@@ -1777,27 +1919,31 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Compact reinforced curb barricade (weathered FBS concrete block + tightly packed 3-tier sandy-earth sandbag berm + rear brace).
-   * Chest-high crouch profile (~0.44m) so soldiers brace shoulders cleanly behind crest with 0 camera clip and 0 doorway block!
+   * Stage 5.15 Node 2.2: Clean urban reinforced concrete curb barricade (weathered stacked FBS concrete blocks
+   * + fractured concrete apron + steel rebar loops + rear steel/timber brace — ZERO street sandbags!).
+   * Chest-high crouch profile (~0.42m) so soldiers brace shoulders cleanly behind crest with 0 camera clip and 0 doorway block!
    */
   addReinforcedBarricade3D(cx, cz, sampleY, yaw = 0) {
     const conc = [0.36, 0.365, 0.35];
-    const bagCol = [0.49, 0.43, 0.32];
+    const concDark = [0.27, 0.275, 0.27];
+    const iron = [0.22, 0.17, 0.14];
     const wood = [0.24, 0.19, 0.14];
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const pt = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
     const py = sampleY(cx, cz);
 
     // Base FBS concrete block seated flush into ground
-    this.addBeveledBox(cx, py + 0.105, cz, 0.54, 0.21, 0.20, conc, 0.016, { rotY: yaw, spec: 0.15 });
-    // Tightly packed sandy-earth 2-tier sandbag breastwork crowning the concrete barrier (clean low cover, never a narrow tower!)
-    const [b0x, b0z] = pt(-0.30, 0.05);
-    const [b1x, b1z] = pt( 0.30, 0.05);
-    this.addSandbagRow(b0x, py + 0.17, b0z, b1x, b1z, 5, 2, bagCol, 0.038);
-    // Low front base sandbag apron seated flush to ground (0 floating gap!)
-    const [f0x, f0z] = pt(-0.28, 0.14);
-    const [f1x, f1z] = pt( 0.28, 0.14);
-    this.addSandbagRow(f0x, py, f0z, f1x, f1z, 4, 1, shadeCol(bagCol, 0.90), 0.036);
+    this.addBeveledBox(cx, py + 0.11, cz, 0.58, 0.22, 0.22, conc, 0.016, { rotY: yaw, sideBotCol: concDark, spec: 0.15 });
+    // Upper staggered concrete parapet block + steel rebar lifting loops (0 sandbags!)
+    const [u0x, u0z] = pt(0.02, 0.02);
+    this.addBeveledBox(u0x, py + 0.29, u0z, 0.50, 0.16, 0.18, shadeCol(conc, 0.94), 0.014, { rotY: yaw + 0.04, spec: 0.14 });
+    for (const lx of [-0.15, 0.15]) {
+      const [hx, hz] = pt(lx, 0.02);
+      this.addBox(hx, py + 0.38, hz, 0.045, 0.032, 0.018, iron, { rotY: yaw, spec: 0.22 });
+    }
+    // Low front concrete curb slab apron seated flush to ground (0 floating gap!)
+    const [f0x, f0z] = pt(0.0, 0.14);
+    this.addBeveledBox(f0x, py + 0.055, f0z, 0.52, 0.11, 0.12, concDark, 0.012, { rotY: yaw - 0.03, spec: 0.12 });
     // Angled rear timber/steel support props
     for (const lx of [-0.16, 0.16]) {
       const [rx, rz] = pt(lx, -0.14);
@@ -2377,18 +2523,26 @@ export class UnitRig3D {
         if (downP <= 0.001 && !isRunning && !sa && !anim.isEnemyIdle && typeof anim.postStopElapsedSec === 'number' && anim.postStopElapsedSec >= 0) {
           const ps = anim.postStopElapsedSec;
           const openFlanks = !anim.narrowCorridor;
+          const roleRamp = ps < 0.22 ? 0.0 : Math.min(1.0, (ps - 0.22) / 0.38);
+          const roleEase = roleRamp * roleRamp * (3 - 2 * roleRamp);
           if (sIdx === 0) {
             postStopRoleYaw = 0.0; // Point/vanguard holds forward sector
           } else if (sIdx === 1 && openFlanks) {
-            postStopRoleYaw = -0.63 * stanceWeight; // Right flanker sweeps ~36 deg (in 30..45 deg)
+            postStopRoleYaw = -0.63 * stanceWeight * roleEase; // Right flanker sweeps ~36 deg smoothly after settle
           } else if (sIdx === 2 && openFlanks) {
-            postStopRoleYaw = 0.65 * stanceWeight;  // Left flanker sweeps ~37 deg (in 30..45 deg)
+            postStopRoleYaw = 0.65 * stanceWeight * roleEase;  // Left flanker sweeps ~37 deg smoothly after settle
           } else if (sIdx === 3) {
-            // Rearguard checks rear sector (~142 deg) for 1.05s (in 0.9..1.2s), then smoothly returns to front!
+            // Rearguard checks rear sector (~142 deg) after initial stop settle, then smoothly returns to front!
             let rk = 0;
-            if (ps < 0.16) rk = Math.sin((ps / 0.16) * Math.PI * 0.5);
-            else if (ps < 1.05) rk = 1.0;
-            else if (ps < 1.45) rk = 1.0 - ((ps - 1.05) / 0.40) * ((ps - 1.05) / 0.40) * (3 - 2 * ((ps - 1.05) / 0.40));
+            if (ps >= 0.22 && ps < 0.62) {
+              const uR = (ps - 0.22) / 0.40;
+              rk = uR * uR * (3 - 2 * uR);
+            } else if (ps >= 0.62 && ps < 1.32) {
+              rk = 1.0;
+            } else if (ps >= 1.32 && ps < 1.76) {
+              const uBack = (ps - 1.32) / 0.44;
+              rk = 1.0 - uBack * uBack * (3 - 2 * uBack);
+            }
             if (rk > 0.05) rearCheckActive = true;
             postStopRoleYaw = rk * 2.48 * stanceWeight;
           }

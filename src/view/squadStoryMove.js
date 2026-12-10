@@ -43,6 +43,21 @@ function smoothstep01(x) {
   return u * u * (3 - 2 * u);
 }
 
+/**
+ * Stage 5.15 Node 2.4: Exact C1-continuous tail deceleration curve on [0, 1]:
+ * Constant pace on [0, 0.80] smoothly decelerating to zero velocity (f'(1) = 0) at arrival u = 1.0,
+ * eliminating abrupt velocity cutoffs at the end of movement while preserving mid-route barrier step-over speed!
+ */
+function decelTailMarchU(rawU) {
+  const u = clamp(rawU, 0, 1);
+  const u0 = 0.80;
+  const m = 2.0 / (1.0 + u0);
+  if (u <= u0) return m * u;
+  const d = 1.0 - u;
+  const a = m / (2.0 * (1.0 - u0));
+  return 1.0 - a * d * d;
+}
+
 function catmullRom1D(p0, p1, p2, p3, t) {
   const t2 = t * t;
   const t3 = t2 * t;
@@ -366,8 +381,23 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       coverScore = 1.0;
     } else if (isStrictCenterWaypoints) {
       // Ground vehicles & infantry follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
+      // Stage 5.15 Node 2.3: For foot squads, steer local waypoint gently away from any streetlamp/utility pole axis (>= 0.42m clearance!).
       ox = 0;
       oz = 0;
+      if (isFoot && Array.isArray(opts.streetPoles) && opts.streetPoles.length > 0) {
+        for (let pi = 0; pi < opts.streetPoles.length; pi++) {
+          const pole = opts.streetPoles[pi];
+          if (!pole || Math.abs(pole.gx - cur.x) > 1 || Math.abs(pole.gy - cur.y) > 1) continue;
+          const pdx = (baseWx + ox) - pole.px;
+          const pdz = (baseWz + oz) - pole.pz;
+          const pd = Math.hypot(pdx, pdz);
+          if (pd < 0.72 && pd > 0.001) {
+            const push = (0.72 - pd) * 0.55;
+            ox = clamp(ox + (pdx / pd) * push, -0.32, 0.32);
+            oz = clamp(oz + (pdz / pd) * push, -0.32, 0.32);
+          }
+        }
+      }
       coverKind = isStrictCenterVehicle ? 'road_center' : 'tile_center';
       coverScore = 0;
     } else if (!isStart || isFoot) {
@@ -615,12 +645,20 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
 
   // Open-ground combat formation slots vs Door Kickers 2 single-file narrow-passage column slots
   const openLatSlots = isAss
-    ? [0.00, -0.13, 0.13, -0.20, 0.19] // Tight shield stack: #2 & #3 right behind #1's shoulders!
-    : [-0.18, 0.16, -0.05, -0.24, 0.22];
+    ? [-0.04, 0.14, -0.15, 0.12, 0.19] // Staggered shield stack aligned with stormSpecs left/right sides (0 arrival cross-over!)
+    : [-0.12, 0.18, -0.18, 0.16, -0.10];
 
   const openBackOffsets = isAss
-    ? [0.22, -0.04, -0.06, -0.32, -0.36] // #0 shield lead, #1/#2 hand-at-shoulder behind him!
-    : [0.24, 0.14, -0.06, -0.22, -0.34];
+    ? [0.24, 0.14, -0.12, -0.26, -0.36]
+    : [0.24, 0.16, -0.04, -0.22, -0.26];
+
+  const arriveLatSlots = isAss
+    ? [-0.18, 0.24, -0.26, 0.14, 0.19]
+    : [-0.08, 0.20, -0.22, 0.18, -0.10];
+
+  const arriveBackOffsets = isAss
+    ? [0.28, 0.20, -0.14, -0.26, -0.36]
+    : [0.24, 0.16, -0.04, -0.22, -0.26];
 
   const colLatSlots = [0.00, -0.032, 0.032, -0.028, 0.028];
   const colBackOffsets = [0.46, 0.23, 0.00, -0.23, -0.46];
@@ -670,8 +708,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const arcTrailU = (colBlend > 0.05 && plan.totalWorldLen >= 0.6)
       ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.34)
       : 0;
-    const soldierMarchU = clamp(staggeredMarchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
-    const isSprinting = postSignalU > (staggerU + 0.004) && soldierMarchU < 0.995;
+    const rawSoldierU = clamp(staggeredMarchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
+    const soldierMarchU = decelTailMarchU(rawSoldierU);
+    const isSprinting = postSignalU > (staggerU + 0.004) && rawSoldierU < 0.995;
 
     // Stage 5.9 Node 1.1 & 1.2: Acceleration forward lean (12..18 deg = 0.21..0.31 rad), brake inertia recoil, and smooth cover-exit rise+arc!
     const accelK = isSprinting
@@ -691,11 +730,14 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const alongOpen = openBackOffsets[idx] || 0;
+    const alongOpenBase = openBackOffsets[idx] || 0;
+    const alongOpen = alongOpenBase + ((arriveBackOffsets[idx] ?? alongOpenBase) - alongOpenBase) * arriveUnfold;
     const alongCol = (colBackOffsets[idx] || 0) * (arcTrailU > 0.001 ? 0.22 : 1.0);
     const along = alongOpen * (1 - colBlend) + alongCol * colBlend;
     const exitArcLat = exitArcEnv * ((idx % 2 === 0 ? -1 : 1) * 0.065) * (1 - colBlend);
-    const lat = (openLatSlots[idx] || 0) * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat;
+    const latOpenBase = openLatSlots[idx] || 0;
+    const latOpen = latOpenBase + ((arriveLatSlots[idx] ?? latOpenBase) - latOpenBase) * arriveUnfold;
+    const lat = latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat;
 
     let wx = sp.wx + fwdX * along + rightX * lat;
     let wy = sp.wy + exitArcEnv * 0.022;

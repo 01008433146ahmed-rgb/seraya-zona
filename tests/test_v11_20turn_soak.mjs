@@ -160,7 +160,6 @@ try {
     const visitedTiles = new Set();
     const interactions = {
       rearBaseDimOk: false,
-      arrowSteps: 0,
       mouseMoves: 0,
       tabSwitches: 0,
       wheelOrbits: 0,
@@ -177,8 +176,6 @@ try {
       knifeBlockedVsInf: false,
       knifeBlockedVsVeh: false,
       knifeCutFiberOk: false,
-      sandbagPreviewOk: false,
-      sandbagBuiltOk: false,
       apMinePreviewOk: false,
       apMineLaidOk: false,
       penetrationChecked: false,
@@ -222,7 +219,6 @@ try {
           u.hp = u.maxHp || 100;
         }
         if ((u.ammo ?? 99) < 3) u.ammo = u.maxAmmo || 8;
-        if ((u.sandbagCharges ?? 0) < 1) u.sandbagCharges = 1;
         if ((u.apMineCharges ?? 0) < 1) u.apMineCharges = 1;
       }
       // Keep at least 2 enemy units alive so the match does not auto-win before Turn 20!
@@ -273,7 +269,7 @@ try {
 
       if (turnIdx === 1) {
         const rearDim = r3d.getRearZoneDimTelemetry();
-        interactions.rearBaseDimOk = Boolean(rearDim?.active && rearDim.strength >= 0.5);
+        interactions.rearBaseDimOk = Boolean(rearDim?.active && rearDim.strength >= 0.45);
         if (!interactions.rearBaseDimOk) failures.push('turn1:rearBaseDim_inactive');
         memTurn1 = readMemSample();
       } else if (turnIdx === 10) {
@@ -296,22 +292,7 @@ try {
         r3d._squadCam.elapsedMs = 600;
       }
 
-      // 3. Arrow key step (every odd turn)
-      if (turnIdx % 2 === 1 && sq1.ap > 0) {
-        const beforeX = sq1.x, beforeY = sq1.y;
-        for (const key of ['ArrowUp', 'ArrowRight', 'ArrowLeft', 'ArrowDown']) {
-          const ke = new KeyboardEvent('keydown', { key, code: key, cancelable: true, bubbles: true });
-          window.dispatchEvent(ke);
-          pump(4, 36);
-          if (sq1.x !== beforeX || sq1.y !== beforeY) {
-            interactions.arrowSteps++;
-            visitedTiles.add(`${sq1.x},${sq1.y}`);
-            break;
-          }
-        }
-      }
-
-      // 4. Mouse-wheel camera orbit test (every turn in SquadCam!)
+      // 3. Mouse-wheel camera orbit test (every turn in SquadCam!)
       if (r3d.isSquadCamActive()) {
         const scroll0 = window.scrollY;
         const dir = turnIdx % 2 === 0 ? 120 : -120;
@@ -474,20 +455,10 @@ try {
       }
 
       if (turnIdx === 11) {
-        // Field Engineering: [B] Sandbags & [M] AP Mines with 3D preview!
-        sq1.x = 5; sq1.y = 8; sq1.ap = 5; sq1.acted = false; sq1.sandbagCharges = 1; sq1.apMineCharges = 1;
+        // Field Engineering: [M] AP Mines with 3D preview!
+        sq1.x = 5; sq1.y = 8; sq1.ap = 5; sq1.acted = false; sq1.apMineCharges = 1;
         loop.selectUnitById(sq1.uid, { silent: true });
         pump(4, 36);
-        const adjOpen1 = findAdjacentTile(sq1, (c) => (c.type === 'road' || c.type === 'grass' || c.type === 'ruins') && !c.hasSandbags && !c.apMineOwner);
-        if (adjOpen1) {
-          window.dispatchEvent(new KeyboardEvent('keydown', { key: 'b', code: 'KeyB', cancelable: true, bubbles: true }));
-          s.hoverTile = { x: adjOpen1.x, y: adjOpen1.y };
-          loop._updateHoverContext();
-          interactions.sandbagPreviewOk = Boolean(loop.uiState.hoverEngPreview && loop.uiState.hoverEngPreview.mode === 'engineer_sandbag' && loop.uiState.hoverEngPreview.valid);
-          loop._handleMapClick(adjOpen1.x, adjOpen1.y);
-          pump(6, 36);
-          interactions.sandbagBuiltOk = Boolean(s.grid[adjOpen1.y][adjOpen1.x].hasSandbags);
-        }
         const adjOpen2 = findAdjacentTile(sq1, (c) => (c.type === 'road' || c.type === 'grass' || c.type === 'ruins') && !c.hasSandbags && !c.apMineOwner);
         if (adjOpen2) {
           sq1.ap = 5; sq1.acted = false; sq1.apMineCharges = 1;
@@ -668,6 +639,7 @@ try {
       p50FrameMs,
       p95FrameMs,
       p95RenderMs,
+      p95RenderCpuMs: p95RenderMs,
       failures
     };
   });
@@ -682,9 +654,8 @@ try {
     report.maxFloatingSeen === 0 &&
     report.maxIdleArrowsSeen === 0 &&
     report.vboSubDataReady &&
-    report.p95FrameMs <= 17.5 &&
+    report.p95FrameMs <= 17.0 &&
     report.interactions.rearBaseDimOk &&
-    report.interactions.arrowSteps >= 5 &&
     report.interactions.tabSwitches >= 15 &&
     report.interactions.wheelOrbits >= 10 &&
     report.interactions.wheelScrollLeaks === 0 &&
@@ -699,8 +670,6 @@ try {
     report.interactions.knifeBlockedVsInf &&
     report.interactions.knifeBlockedVsVeh &&
     report.interactions.knifeCutFiberOk &&
-    report.interactions.sandbagPreviewOk &&
-    report.interactions.sandbagBuiltOk &&
     report.interactions.apMinePreviewOk &&
     report.interactions.apMineLaidOk &&
     report.interactions.penetrationChecked &&

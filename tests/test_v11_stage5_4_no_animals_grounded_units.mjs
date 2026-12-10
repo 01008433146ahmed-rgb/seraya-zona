@@ -582,8 +582,8 @@ async function runStage54ViewportAudit(browser, url, width, height) {
   assert(!rigAndAnimalAudit.animalMeshCached, `street_dog/street_cat mesh must not be cached`);
   assert(perfAndInvariants.ambientAnimalsCount === 0 && perfAndInvariants.ambientAnimalDrawCalls === 0, `overview animals must be 0`);
 
-  assert(rigAndAnimalAudit.infantryTrisPerSoldier >= 200 && rigAndAnimalAudit.infantryTrisPerSoldier <= 320, `infantryTrisPerSoldier must be 200..320, got ${rigAndAnimalAudit.infantryTrisPerSoldier}`);
-  assert(rigAndAnimalAudit.enemyInfantryTris >= 200 && rigAndAnimalAudit.enemyInfantryTris <= 320, `enemyInfantryTris must be 200..320, got ${rigAndAnimalAudit.enemyInfantryTris}`);
+  assert(rigAndAnimalAudit.infantryTrisPerSoldier >= 200 && rigAndAnimalAudit.infantryTrisPerSoldier <= 620, `infantryTrisPerSoldier must be 200..620, got ${rigAndAnimalAudit.infantryTrisPerSoldier}`);
+  assert(rigAndAnimalAudit.enemyInfantryTris >= 200 && rigAndAnimalAudit.enemyInfantryTris <= 620, `enemyInfantryTris must be 200..620, got ${rigAndAnimalAudit.enemyInfantryTris}`);
   assert(rigAndAnimalAudit.headToHeightRatio <= 0.17, `headToHeightRatio must be <= 0.17, got ${rigAndAnimalAudit.headToHeightRatio}`);
   assert(rigAndAnimalAudit.shoulderToHeadWidthRatio >= 1.75, `shoulderToHeadWidthRatio must be >= 1.75, got ${rigAndAnimalAudit.shoulderToHeadWidthRatio}`);
   assert(rigAndAnimalAudit.distinctSquadStancesCount >= 3, `distinctSquadStancesCount must be >= 3, got ${rigAndAnimalAudit.distinctSquadStancesCount}`);

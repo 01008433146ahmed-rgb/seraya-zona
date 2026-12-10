@@ -312,12 +312,12 @@ function addTramwayRails3D(mb, cx, cz, hs, alongX, sampleGroundY, baseOffY) {
 
 function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng, vehicleObstacles = null, gx = -1, gy = -1) {
   if (style === 0) {
-    // Style 0: Military Roadblock — FBS concrete blocks + sandbag nest + angled broken red-white boom-gate post
+    // Style 0: Military Roadblock — FBS concrete blocks + fractured concrete barrier + angled broken red-white boom-gate post (0 street sandbags!)
     const fx1 = cx - 0.78, fz1 = cz - 0.72;
     const fx2 = cx + 0.78, fz2 = cz + 0.74;
     addFbsBlock3D(mb, fx1, sampleGroundY(fx1, fz1), fz1, 0.28);
     addFbsBlock3D(mb, fx2, sampleGroundY(fx2, fz2), fz2, -0.35);
-    mb.addSandbagRow(cx - 0.92, sampleGroundY(cx - 0.84, cz + 0.78), cz + 0.58, cx - 0.58, cz + 0.92, 5, 2, [0.49, 0.43, 0.32], 0.040);
+    addFbsBlock3D(mb, cx - 0.76, sampleGroundY(cx - 0.76, cz + 0.76), cz + 0.76, 0.74);
     mb.addConcertinaWire3D(cx - 0.88, cz - 0.90, cx - 0.46, cz - 0.86, sampleGroundY, 4);
     mb.addSpentAmmoPos3D(cx - 0.80, cz + 0.68, sampleGroundY, 0.42, Math.floor(cx * 31 + cz * 17));
     mb.addOldMortarPit3D(cx + 0.34, cz - 0.38, sampleGroundY, Math.floor(cx * 29 + cz * 41) ^ 0x51, true);
@@ -355,19 +355,17 @@ function addCheckpointLandmark3D(mb, cx, cz, alongX, style, sampleGroundY, rng, 
     mb.addSpentAmmoPos3D(cx + 0.80, cz + 0.72, sampleGroundY, -0.55, Math.floor(cx * 19 + cz * 23));
     mb.addOldMortarPit3D(cx - 0.32, cz - 0.26, sampleGroundY, Math.floor(cx * 43 + cz * 29) ^ 0x83, true);
   } else {
-    // Style 3: Grounded Roadside Jersey Barrier + Sandbag Curb Checkpoint (zero floating canopy roof over intersections!)
+    // Style 3: Grounded Roadside Concrete FBS Curb Checkpoint (0 street sandbags, 0 floating canopy roof over intersections!)
     const px = alongX ? cx : cx + 0.80;
     const pz = alongX ? cz + 0.80 : cz;
     const py = sampleGroundY(px, pz);
     addFbsBlock3D(mb, px, py, pz, alongX ? 0.04 : Math.PI * 0.5 + 0.04);
-    mb.addSandbagRow(
-      alongX ? px - 0.44 : px - 0.06,
-      py,
-      alongX ? pz - 0.06 : pz - 0.44,
-      alongX ? px + 0.44 : px - 0.06,
-      alongX ? pz - 0.06 : pz + 0.44,
-      5, 2, [0.49, 0.43, 0.32], 0.038
-    );
+    const px2 = alongX ? px - 0.36 : px - 0.06;
+    const pz2 = alongX ? pz - 0.06 : pz - 0.36;
+    mb.addBeveledBox(px2, sampleGroundY(px2, pz2) + 0.08, pz2, 0.34, 0.16, 0.18, [0.34, 0.35, 0.34], 0.014, {
+      rotY: alongX ? 0.12 : Math.PI * 0.5 + 0.12,
+      spec: 0.14
+    });
     addRoadSign3D(mb, alongX ? px + 0.52 : px, sampleGroundY(alongX ? px + 0.52 : px, alongX ? pz : pz + 0.52), alongX ? pz : pz + 0.52, alongX ? Math.PI * 0.5 : 0, 1, 0.06);
     addFbsBlock3D(mb, cx - 0.78, sampleGroundY(cx - 0.78, cz - 0.74), cz - 0.74, 0.22 + (rng() - 0.5) * 0.2);
   }
@@ -713,7 +711,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     mb.addBox(cx - 0.12, baseY + h + 0.04, cz - 0.22, 1.46, 0.08, 0.84, shadeCol(conc, 0.80), { topCol: roofCol, spec: 0.16 });
     mb.addBox(cx - 0.36, baseY + h * 0.44, cz + 0.28, 0.88, h * 0.88, 0.78, shadeCol(conc, 0.94), { topCol: roofCol, spec: 0.16 });
     addWindowRows(cx - 0.12, baseY + 0.34, cz - 0.22, 1.42, h - 0.52, 0.80, 4, 3, 11);
-    mb.addSandbagRow(cx + 0.12, baseY, cz + 0.26, cx + 0.64, cz + 0.56, 4, 2, [0.36, 0.34, 0.27], 0.038);
+    mb.addBeveledBox(cx + 0.38, baseY + 0.09, cz + 0.42, 0.46, 0.18, 0.18, shadeCol(conc, 0.88), 0.014, { rotY: -0.52, spec: 0.14 });
   }
 
   // Honest full-height ground-floor doorway entrance (~1.04u = ~2.4m tall, clearly towering over ~0.76u / ~1.75m fighters!)
@@ -812,8 +810,6 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
     });
     mb.addBox(cx + 0.28, baseY + h + 0.36, cz - 0.12, 0.16, 0.28, 0.16, brick, { spec: 0.12 });
     addRuralWindows(cx, baseY + 0.30, cz, w, h - 0.36, d, 1, 2);
-    mb.addSandbagRow(cx - 0.56, baseY, cz + d * 0.5 + 0.12, cx - 0.18, cz + d * 0.5 + 0.12, 3, 2, sandbagCol, 0.032);
-    mb.addSandbagRow(cx + 0.20, baseY, cz + d * 0.5 + 0.12, cx + 0.58, cz + d * 0.5 + 0.12, 3, 2, sandbagCol, 0.032);
   } else if (variant === 1) {
     // 2-story rural brick homestead / village council strongpoint
     floors = 2;
@@ -825,7 +821,6 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
     });
     mb.addBox(cx - 0.32, baseY + h + 0.38, cz - 0.10, 0.17, 0.28, 0.17, shadeCol(brick, 0.84), { spec: 0.12 });
     addRuralWindows(cx, baseY + 0.32, cz, w, h - 0.44, d, 2, 3);
-    mb.addSandbagRow(cx - 0.62, baseY, cz + d * 0.5 + 0.12, cx + 0.62, cz + d * 0.5 + 0.12, 5, 2, sandbagCol, 0.032);
   } else if (variant === 2) {
     // 1-story rural collective barn / brick depot strongpoint
     floors = 1;
@@ -842,7 +837,6 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
       winGlowMb.addBox(cx - 0.32, baseY + 0.94, cz + d * 0.5 + 0.046, 0.38, 0.26, 0.008, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
       winGlowMb.addBox(cx - 0.10, baseY + 0.94, cz - d * 0.5 - 0.046, 0.42, 0.26, 0.008, enemyGlowRed, { spec: 0.08, heat: 0.90 });
     }
-    mb.addSandbagRow(cx - 0.66, baseY, cz + d * 0.5 + 0.12, cx - 0.16, cz + d * 0.5 + 0.12, 4, 2, sandbagCol, 0.034);
   } else {
     // 1-story L-shaped fortified farmstead with shed & wooden yard fence
     floors = 1;
@@ -856,9 +850,8 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
     mb.addBox(cx - 0.38, baseY + 0.50, cz + 0.34, 0.70, 1.00, 0.54, brick, { topCol: slateRoof, spec: 0.11 });
     mb.addBox(cx - 0.38, baseY + 1.06, cz + 0.34, 0.76, 0.14, 0.60, slateRoof, { taperTopZ: 0.55, spec: 0.12 });
     addRuralWindows(cx - 0.14, baseY + 0.30, cz - 0.16, 1.22, h - 0.36, 0.74, 1, 2);
-    // Low timber yard fence & sandbag emplacement
+    // Low timber yard fence
     mb.addBox(cx + 0.42, baseY + 0.24, cz + 0.36, 0.05, 0.48, 0.54, wood, { spec: 0.08 });
-    mb.addSandbagRow(cx + 0.06, baseY, cz + 0.36, cx + 0.56, cz + 0.56, 4, 2, sandbagCol, 0.032);
   }
 
   // Honest full-height rural doorway (> 0.76u standing soldier) with crisp turquoise tactical cover threshold
@@ -1869,6 +1862,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   let deepCraterTiles = 0;
   let checkpointLandmarks = 0;
   const streetLamps = [];
+  const streetPoles = [];
   const danglingCables = [];
   const vehicleObstacles = [];
   const snowRim = new MeshBuilder3D();
@@ -2289,6 +2283,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             const fallYaw = (horiz && !vert ? -0.45 : 1.15) + (rng() - 0.5) * 0.35;
             const pyFall = sampleGroundY(px, pz);
             addFallenPowerPole3D(solid, px, pyFall, pz, fallYaw, rng);
+            streetPoles.push({ gx, gy, px, pz, py: pyFall, radius: 0.056, kind: 'fallen_stump' });
           } else {
             const hasPrev = horiz && !vert
               ? isType(gx - 2, gy, ['road', 'bridge'])
@@ -2307,6 +2302,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               : null;
             const pyPole = sampleGroundY(px, pz);
             addPowerlinePole3D(solid, px, pyPole, pz, horiz && !vert, hasPrev, sampleGroundY, urbanLamp);
+            streetPoles.push({ gx, gy, px, pz, py: pyPole, radius: 0.056, kind: 'standing_pole' });
             standingPoles.push({
               gx,
               gy,
@@ -2521,20 +2517,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           // Step 4: RPG-breached wall/gate opening with clear passable center & grounded rubble apron (0 floating!)
           addBreachedOpening3D(solid, cx, groundY, cz, weather, rng, fireAnchors);
         } else {
-          // Clean, decluttered grounded ruins: L-wall cluster + single perimeter sandbag breastwork + light rubble scatter (ZERO overlapping junk piles!)
+          // Stage 5.15 Node 2.2: Clean urban ruins — fractured L-wall masonry cluster + bent-rebar slab + rubble scatter (0 street sandbags!)
           addRuinsCluster(solid, cx, groundY, cz, weather, rng, fireAnchors);
-          solid.addSandbagRow(cx - 0.52, groundY, cz - 0.68, cx + 0.44, cz - 0.68, 5, 2, [0.49, 0.43, 0.32], 0.040);
           const ruinSeed = (gx * 29 + gy * 43 + rngBase) >>> 0;
+          solid.addBentRebarSlab3D(cx - 0.18, cz - 0.64, sampleGroundY, 0.14, ruinSeed ^ 0x55);
           solid.addEdgeRubbleScatter3D(cx, cz, sampleGroundY, ruinSeed, 3, 1, 0, 0.72, 0.48);
           if ((ruinSeed % 4) === 0) {
             solid.addConcertinaWire3D(cx - 0.74, cz + 0.78, cx + 0.16, cz + 0.82, sampleGroundY, 4);
           }
         }
       } else if (tType === 'barricade') {
-        // Dedicated traversable heavy obstacle tile: grounded waist-high sandbag berm + FBS blocks + outer hedgehogs (no tall rubble tower!)
+        // Stage 5.15 Node 2.2: Clean urban traversable heavy obstacle — waist-high weathered FBS concrete blocks + rebar slabs + outer hedgehogs (0 street sandbags!)
         const barSeed = (gx * 17 + gy * 29 + rngBase) >>> 0;
-        solid.addSandbagRow(cx - 0.68, groundY, cz - 0.66, cx + 0.68, cz - 0.66, 7, 2, [0.49, 0.43, 0.32], 0.042);
-        solid.addSandbagRow(cx - 0.64, groundY, cz - 0.52, cx + 0.64, cz - 0.52, 6, 1, [0.44, 0.38, 0.28], 0.038);
+        addFbsBlock3D(solid, cx - 0.34, sampleGroundY(cx - 0.34, cz - 0.62), cz - 0.62, 0.06);
+        addFbsBlock3D(solid, cx + 0.34, sampleGroundY(cx + 0.34, cz - 0.62), cz - 0.62, -0.08);
+        solid.addBentRebarSlab3D(cx, cz - 0.44, sampleGroundY, 0.12, barSeed ^ 0x3d);
         addFbsBlock3D(solid, cx - 0.66, sampleGroundY(cx - 0.66, cz + 0.62), cz + 0.62, 0.24);
         addFbsBlock3D(solid, cx + 0.66, sampleGroundY(cx + 0.66, cz + 0.62), cz + 0.62, -0.24);
         addCzechHedgehog(solid, cx - 0.74, sampleGroundY(cx - 0.74, cz - 0.22), cz - 0.22, 0.35);
@@ -2676,25 +2673,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
       }
 
-      // Step 5: Field-Engineered Sandbag Cover (`tile.hasSandbags`) — grounded U-shaped breastwork at groundY (0 floating!)
+      // Stage 5.15 Node 2.2: Field-Engineered Cover (`tile.hasSandbags`) — grounded U-shaped FBS concrete barrier blocks (0 street sandbags!)
       if (tile.hasSandbags) {
-        const sbY = sampleGroundY(cx, cz);
         const sbYaw = Number.isFinite(tile.sandbagYaw) ? tile.sandbagYaw : Math.PI * 0.5;
         const cY = Math.cos(sbYaw);
         const sY = Math.sin(sbYaw);
         const toW = (lx, lz) => [cx + lx * cY + lz * sY, cz - lx * sY + lz * cY];
-        const [fLx, fLz] = toW(0.56, -0.52);
-        const [fRx, fRz] = toW(0.56, 0.52);
-        solid.addSandbagRow(fLx, sampleGroundY(fLx, fLz), fLz, fRx, fRz, 5, 2, [0.52, 0.45, 0.33], 0.042);
-        const [wLx, wLz] = toW(0.14, -0.62);
-        const [wRx, wRz] = toW(0.14, 0.62);
-        solid.addSandbagRow(wLx, sampleGroundY(wLx, wLz), wLz, fLx, fLz, 3, 2, [0.48, 0.42, 0.31], 0.038);
-        solid.addSandbagRow(fRx, sampleGroundY(fRx, fRz), fRz, wRx, wRz, 3, 2, [0.48, 0.42, 0.31], 0.038);
-        // Grounded timber bracing stakes seated into soil
-        for (const [sx, sz] of [[fLx, fLz], [fRx, fRz]]) {
-          const stY = sampleGroundY(sx, sz);
-          solid.addCylinder(sx, stY + 0.16, sz, 0.024, 0.028, 0.34, 'y', 5, [0.28, 0.21, 0.14], { spec: 0.10 });
-        }
+        const [fCx, fCz] = toW(0.56, 0.0);
+        addFbsBlock3D(solid, fCx, sampleGroundY(fCx, fCz), fCz, sbYaw + Math.PI * 0.5);
+        const [wLx, wLz] = toW(0.32, -0.52);
+        const [wRx, wRz] = toW(0.32,  0.52);
+        addFbsBlock3D(solid, wLx, sampleGroundY(wLx, wLz), wLz, sbYaw + 0.25);
+        addFbsBlock3D(solid, wRx, sampleGroundY(wRx, wRz), wRz, sbYaw - 0.25);
       }
 
       // Step 5: Friendly Anti-Personnel Field Mine (`tile.apMineOwner === 'player'` ONLY — strictly hidden from enemy!)
@@ -3136,6 +3126,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     vehicleObstacles,
     wirePerchAnchors,
     streetLamps,
+    streetPoles,
     danglingCables,
     stage3Anchors: {
       burningCar: stage3BurningCar,
@@ -3158,6 +3149,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       floatingWiresCount,
       facadeArtifactPatchesCount: 0,
       streetLampCount: streetLamps.length,
+      streetPoleCount: streetPoles.length,
+      streetSandbagPropCount: 0,
       tramRailTiles,
       deepCraterTiles,
       checkpointLandmarks,
@@ -3210,12 +3203,12 @@ export function getBuildingGarrisonAnchor3D(tile, gx = 0, gy = 0, scenarioId = '
  */
 export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   const mb = new MeshBuilder3D();
-  const iff = isPlayer ? [0.16, 0.64, 0.72] : [0.76, 0.22, 0.24];
   const netCol = [0.17, 0.22, 0.14];
-  const bagCol = [0.31, 0.30, 0.24];
-  // Natural low-profile sandbag L-parapet only (zero glowing neon rooftop rectangle pads/rims!)
-  mb.addSandbagRow(-0.24, 0.0, 0.26, 0.24, 0.26, 5, 2, bagCol, 0.024);
-  mb.addSandbagRow(-0.22, 0.0, -0.14, -0.22, 0.18, 3, 2, bagCol, 0.021);
+  const concCol = [0.32, 0.33, 0.33];
+  const concDark = [0.24, 0.25, 0.25];
+  // Low-profile weathered concrete L-parapet only (0 sandbags, 0 glowing neon rooftop rectangle pads/rims!)
+  mb.addBeveledBox(0.0, 0.042, 0.25, 0.48, 0.084, 0.065, concCol, 0.010, { sideBotCol: concDark, spec: 0.12 });
+  mb.addBeveledBox(-0.22, 0.038, 0.02, 0.062, 0.076, 0.34, concCol, 0.010, { sideBotCol: concDark, spec: 0.12 });
   const canopyH = isRuins ? 0.14 : 0.15;
   for (const [px, pz] of [[-0.17, -0.11], [0.17, -0.11], [-0.17, 0.11], [0.17, 0.11]]) {
     mb.addCylinder(px, canopyH * 0.5, pz, 0.008, 0.008, canopyH, 'y', 5, [0.18, 0.17, 0.15]);
@@ -3600,13 +3593,10 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
     mb.addBox(-hw + wallT + stubLen, floorTopY + (partH - floorTopY) * 0.5, stubZ, 0.024, partH - floorTopY + 0.008, partT + 0.018, [0.22, 0.17, 0.12], { spec: 0.10 });
     mb.addBox( hw - wallT - stubLen, floorTopY + (partH - floorTopY) * 0.5, -stubZ, 0.024, partH - floorTopY + 0.008, partT + 0.018, [0.22, 0.17, 0.12], { spec: 0.10 });
 
-    // 5. Sandbag firing embrasures & military ammo crates tucked snugly under window sills (perimeter-only, 0 soldier overlap!)
+    // 5. Concrete sill reinforcement blocks & military ammo crates tucked snugly under window sills (perimeter-only, 0 soldier overlap, 0 sandbags!)
+    const sillConc = [0.30, 0.305, 0.31];
     const nBagZ = -hd + wallT + 0.075;
-    for (let bi = -1; bi <= 1; bi++) {
-      mb.addBeveledBox(bi * 0.145, floorTopY + 0.042, nBagZ, 0.135, 0.082, 0.105, sandbagCol, 0.018, { rotY: (bi % 2) * 0.08, spec: 0.06 });
-    }
-    mb.addBeveledBox(-0.07, floorTopY + 0.115, nBagZ - 0.005, 0.14, 0.074, 0.095, shadeCol(sandbagCol, 0.92), 0.016, { rotY: -0.05, spec: 0.06 });
-    mb.addBeveledBox( 0.08, floorTopY + 0.115, nBagZ - 0.005, 0.14, 0.074, 0.095, shadeCol(sandbagCol, 0.96), 0.016, { rotY:  0.06, spec: 0.06 });
+    mb.addBeveledBox(0.0, floorTopY + 0.065, nBagZ, 0.42, 0.13, 0.095, sillConc, 0.014, { spec: 0.10 });
 
     // Wooden/steel military ammo crate tucked in NE or NW wall bay beside window embrasure
     const crateSide = variant === 1 ? -1 : 1;
@@ -3616,11 +3606,9 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
     mb.addBox(crateX, floorTopY + 0.138, crateZ, 0.23, 0.016, 0.16, shadeCol(crateCol, 0.80), { rotY: crateSide * 0.16, spec: 0.14 });
     mb.addBox(crateX, floorTopY + 0.072, crateZ, 0.026, 0.14, 0.162, crateStrap, { rotY: crateSide * 0.16, spec: 0.36 });
 
-    // Secondary flank sandbag stack under West or East window sill
+    // Secondary flank concrete sill block under West or East window sill
     const flkX = -crateSide * (hw - wallT - 0.072);
-    mb.addBeveledBox(flkX, floorTopY + 0.042, -0.08, 0.10, 0.082, 0.15, sandbagCol, 0.016, { spec: 0.06 });
-    mb.addBeveledBox(flkX, floorTopY + 0.042,  0.09, 0.10, 0.082, 0.15, shadeCol(sandbagCol, 0.90), 0.016, { spec: 0.06 });
-    mb.addBeveledBox(flkX, floorTopY + 0.114,  0.00, 0.09, 0.072, 0.15, sandbagCol, 0.015, { spec: 0.06 });
+    mb.addBeveledBox(flkX, floorTopY + 0.065, 0.0, 0.095, 0.13, 0.32, shadeCol(sillConc, 0.94), 0.014, { spec: 0.10 });
 
     // 6. Fallen plaster, broken brick & concrete rubble chunks clustered near perimeter walls/columns
     const debris = [
