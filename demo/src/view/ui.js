@@ -606,13 +606,24 @@ export class UIManager {
     const pill = this._el('hover-warn-pill');
     const wrap = this._el('cv-wrap');
     if (!pill || !wrap) return;
-    const cleanText = String(text || '').replace(/⚠/g, '').trim();
+    const st = this._hoverPillState || (this._hoverPillState = {
+      visible: false,
+      text: '',
+      tone: '',
+      hasDangerIcon: false,
+      hasYellowTriangle: false
+    });
+    const cleanText = text ? String(text).replace(/⚠/g, '').trim() : '';
     const dangerIcon = Boolean(opts?.dangerIcon);
     if (!cleanText && !dangerIcon) {
       if (this._hoverPillLastSig !== 'hidden') {
         pill.classList.add('hidden');
         this._hoverPillLastSig = 'hidden';
-        this._hoverPillState = { visible: false, text: '', tone: '', hasDangerIcon: false, hasYellowTriangle: false };
+        st.visible = false;
+        st.text = '';
+        st.tone = '';
+        st.hasDangerIcon = false;
+        st.hasYellowTriangle = false;
       }
       return;
     }
@@ -630,11 +641,12 @@ export class UIManager {
       this._hoverPillLbl = pill.querySelector('.hwp-lbl');
       this._hoverPillInit = true;
     }
-    const wRect = wrap.getBoundingClientRect();
+    const wrapW = wrap.clientWidth || 1280;
+    const wrapH = wrap.clientHeight || 720;
     const estW = Math.max(46, cleanText.length * 7 + (dangerIcon ? 26 : 16));
     const estH = 22;
-    const left = Math.round(Math.max(10, Math.min(wRect.width - estW - 10, (screenX ?? 200) + 14)));
-    const top = Math.round(Math.max(48, Math.min(wRect.height - estH - 48, (screenY ?? 180) - estH - 14)));
+    const left = Math.round(Math.max(10, Math.min(wrapW - estW - 10, (screenX ?? 200) + 14)));
+    const top = Math.round(Math.max(48, Math.min(wrapH - estH - 48, (screenY ?? 180) - estH - 14)));
     const sig = `vis|${cleanText}|${tone}|${dangerIcon ? 1 : 0}|${left}|${top}`;
     if (sig === this._hoverPillLastSig) return;
     this._hoverPillLastSig = sig;
@@ -644,13 +656,11 @@ export class UIManager {
     pill.classList.remove('hidden');
     pill.style.left = `${left}px`;
     pill.style.top = `${top}px`;
-    this._hoverPillState = {
-      visible: true,
-      text: cleanText,
-      tone,
-      hasDangerIcon: dangerIcon,
-      hasYellowTriangle: cleanText.includes('⚠')
-    };
+    st.visible = true;
+    st.text = cleanText;
+    st.tone = tone;
+    st.hasDangerIcon = dangerIcon;
+    st.hasYellowTriangle = cleanText.includes('⚠');
   }
 
   getHoverRouteBadgeTelemetry() {

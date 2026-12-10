@@ -40,6 +40,7 @@ const QUAD_UV = [
   [0.01, 0.51, 0.49, 0.99], // 2: muzzle star
   [0.51, 0.51, 0.99, 0.99]  // 3: stretched spark/tracer ribbon
 ];
+const SOLID_QUAD_UV = Object.freeze([SOLID_UV_U, SOLID_UV_V, SOLID_UV_U, SOLID_UV_V]);
 
 // Stage 3: Low flush ground scorch offsets above compressed road stack (max road detail = +0.037)
 // Eliminates levitation on shallow SquadCam horizon while polygonOffset(-1.5, -1.5) prevents any Z-fighting!
@@ -200,6 +201,8 @@ export class VfxSystem3D {
     this._lastRenderedLeavesCount = 0;
     this._lampSparkBurstsCount = 0;
     this._mortarMuzzleBurstsCount = 0;
+    this._mbtHitYellowGreenBlotchCount = 0;
+    this._mbtHitSparkSmokeTriggered = false;
     this._seed = 13371;
   }
 
@@ -251,6 +254,8 @@ export class VfxSystem3D {
     this._lastRenderedLeavesCount = 0;
     this._lampSparkBurstsCount = 0;
     this._mortarMuzzleBurstsCount = 0;
+    this._mbtHitYellowGreenBlotchCount = 0;
+    this._mbtHitSparkSmokeTriggered = false;
   }
 
   dispose() {
@@ -1165,70 +1170,66 @@ export class VfxSystem3D {
    *  - Expanding compact ground/hull shockwave dust & glare ring
    */
   spawnHitImpact(x, y, z, scale = 1.0, heavy = false) {
-    const s = Math.max(0.65, Math.min(1.85, Number(scale) || 1.0));
-    // 1. Sharp incandescent impact flash core
+    const s = Math.max(0.65, Math.min(1.55, Number(scale) || 1.0));
+    // Stage 5.12 Node 3.3: Short directional warm orange-white impact flash (85ms in 60..110ms) + crisp spark fan + dark-grey smoke!
+    // ZERO oversized flat yellow-green center blotches!
     this._pushParticle({
-      x, y: y + 0.42 * s, z,
-      vx: 0, vy: 0.28, vz: 0,
-      drag: 2.3, grav: 0,
-      age: 0, life: heavy ? 0.155 : 0.125,
-      size0: 0.78 * s, size1: 1.88 * s,
+      x, y: y + 0.10, z,
+      vx: 0, vy: 0.12, vz: 0,
+      drag: 4.5, grav: 0,
+      age: 0, life: heavy ? 0.095 : 0.080,
+      size0: 0.22 * s, size1: 0.44 * s,
       rot: this._rnd() * 6.28, vrot: 0,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.95, b0: 0.72,
-      r1: 1.0, g1: 0.44, b1: 0.08,
-      a0: 1.0, a1: 0.0
+      r0: 1.0, g0: 0.72, b0: 0.44,
+      r1: 0.92, g1: 0.34, b1: 0.08,
+      a0: 0.92, a1: 0.0
     });
 
-    // 2. Incandescent spark spray (velocity-stretched glowing streaks)
-    const sparkCount = heavy ? 18 : 11;
+    // 2. Crisp fan of small rebounding sparks (zero-GC low-poly spark pool!)
+    const sparkCount = heavy ? 16 : 10;
+    const floorY = Math.max(0.02, y - 0.32);
     for (let i = 0; i < sparkCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = (3.2 + this._rnd() * 4.8) * s;
-      this._pushParticle({
-        x: x + Math.cos(ang) * 0.16 * s,
-        y: y + 0.32 + this._rnd() * 0.34 * s,
-        z: z + Math.sin(ang) * 0.16 * s,
-        vx: Math.cos(ang) * spd,
-        vy: (1.6 + this._rnd() * 3.4) * s,
-        vz: Math.sin(ang) * spd,
-        drag: 1.45, grav: 9.0,
-        age: 0, life: 0.25 + this._rnd() * 0.24,
-        size0: (0.17 + this._rnd() * 0.09) * s,
-        size1: 0.06 * s,
-        rot: 0, vrot: 0,
-        quad: 3, additive: true, ribbon: true,
-        r0: 1.0, g0: 0.92, b0: 0.54,
-        r1: 1.0, g1: 0.36, b1: 0.06,
-        a0: 0.98, a1: 0.0
-      });
+      const spd = (3.4 + this._rnd() * 4.6) * s;
+      this.spawnLowPolySpark(
+        x + Math.cos(ang) * 0.06,
+        y + 0.06 + (this._rnd() - 0.5) * 0.08,
+        z + Math.sin(ang) * 0.06,
+        Math.cos(ang) * spd,
+        (1.2 + this._rnd() * 2.8) * s,
+        Math.sin(ang) * spd,
+        0.18 + this._rnd() * 0.16,
+        0.036, 0.010, 0.085,
+        1.0, 0.78, 0.46,
+        0.95, 0.36, 0.06,
+        0.96, 1.9, 6.8, floorY, 4
+      );
     }
 
-    // 3. Expanding radial shockwave dust & hot-air burst around the impact point
-    const ringCount = heavy ? 10 : 7;
-    for (let i = 0; i < ringCount; i++) {
-      const ang = (i / ringCount) * Math.PI * 2 + this._rnd() * 0.28;
-      const spd = (2.4 + this._rnd() * 1.1) * s;
+    // 3. Compact puff of dark-grey impact smoke strictly within MAX_SMOKE_PARTICLES <= 96
+    const smokeCount = heavy ? 4 : 3;
+    for (let i = 0; i < smokeCount; i++) {
+      const ang = (i / smokeCount) * Math.PI * 2 + this._rnd() * 0.4;
+      const spd = (0.45 + this._rnd() * 0.65) * s;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.24 * s,
-        y: y + 0.16,
-        z: z + Math.sin(ang) * 0.24 * s,
+        x: x + Math.cos(ang) * 0.12,
+        y: y + 0.08 + i * 0.05,
+        z: z + Math.sin(ang) * 0.12,
         vx: Math.cos(ang) * spd,
-        vy: 0.40 + this._rnd() * 0.40,
+        vy: 0.65 + this._rnd() * 0.45,
         vz: Math.sin(ang) * spd,
-        drag: 3.2, grav: 0.18,
-        age: 0, life: 0.32 + this._rnd() * 0.15,
-        size0: 0.38 * s, size1: 1.08 * s,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+        drag: 2.0, grav: -0.18,
+        age: 0, life: 0.68 + this._rnd() * 0.24,
+        size0: 0.22 * s, size1: 0.72 * s,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.74, g0: 0.67, b0: 0.58,
-        r1: 0.34, g1: 0.31, b1: 0.28,
-        a0: 0.56, a1: 0.0
+        r0: 0.15, g0: 0.16, b0: 0.17,
+        r1: 0.20, g1: 0.21, b1: 0.23,
+        a0: 0.68, a1: 0.0
       });
     }
-
-    // 4. Multi-layer impact splash: parabolic dark mud/gravel clods + slow-settling concrete dust + hot shrapnel!
-    this.spawnImpactDebrisSplash(x, y, z, s, heavy);
+    this._mbtHitSparkSmokeTriggered = true;
   }
 
   /**
@@ -1762,25 +1763,28 @@ export class VfxSystem3D {
     this.spawnConcreteDebrisChips(x, y, z, s, 3);
 
     const compact = Boolean(opts?.compactBlast && !turretCookoff);
+    const isArmorHit = Boolean(opts?.isArmorHit && !turretCookoff);
     const wVx = Number(opts?.windVx) || 0;
     const wVz = Number(opts?.windVz) || 0;
 
-    // 1. Crisp 0.10s warm impact core flash at detonation point (low overdraw, zero muddy yellow wash!)
-    this._pushParticle({
-      x, y: y + (compact ? 0.30 : 0.42) * s, z,
-      vx: 0, vy: 0.32, vz: 0,
-      drag: 2.2, grav: 0,
-      age: 0, life: compact ? 0.10 : 0.11,
-      size0: (compact ? 0.70 : 1.05) * s, size1: (compact ? 1.32 : 2.05) * s,
-      rot: this._rnd() * 6.28, vrot: 0,
-      quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.68, b0: 0.30,
-      r1: 0.96, g1: 0.22, b1: 0.06,
-      a0: compact ? 0.90 : 0.96, a1: 0.0
-    });
+    // 1. Crisp 0.08..0.10s warm impact core flash at detonation point (skip giant center blotch on armor hits!)
+    if (!isArmorHit) {
+      this._pushParticle({
+        x, y: y + (compact ? 0.30 : 0.42) * s, z,
+        vx: 0, vy: 0.32, vz: 0,
+        drag: 2.2, grav: 0,
+        age: 0, life: compact ? 0.095 : 0.11,
+        size0: (compact ? 0.64 : 1.05) * s, size1: (compact ? 1.18 : 2.05) * s,
+        rot: this._rnd() * 6.28, vrot: 0,
+        quad: 2, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.68, b0: 0.32,
+        r1: 0.96, g1: 0.22, b1: 0.06,
+        a0: compact ? 0.88 : 0.96, a1: 0.0
+      });
+    }
 
-    // 2. Ragged fiery red-orange flame tongues (compact low-overdraw package for grenade/RPG)
-    const fireCount = turretCookoff ? 8 : (compact ? 3 : 5);
+    // 2. Ragged fiery red-orange flame tongues (skip on armor contact hits where spawnRpgImpactFan provides sharp directional flash + sparks!)
+    const fireCount = turretCookoff ? 8 : (isArmorHit ? 0 : (compact ? 3 : 5));
     for (let i = 0; i < fireCount; i++) {
       const ang = this._rnd() * Math.PI * 2;
       const spd = (0.5 + this._rnd() * 1.15) * s;
@@ -3352,53 +3356,35 @@ export class VfxSystem3D {
     const rx = -bnz;
     const rz = bnx;
     const floor = Math.max(0.02, y - 0.28);
-    // Stage 5.6 Node 2C: High-contrast compact bright orange core directly at armor/wall contact
+    // Stage 5.12 Node 3.3: Short directional impact flash strictly at armor/wall contact point (85ms in 60..110ms,
+    // warm muted orange-white with ZERO flat yellow-green center hull blotch!), crisp spark fan & compact dark-grey smoke!
+    const contactX = x + bnx * (isArmor ? 0.22 : 0.08);
+    const contactY = y + 0.03;
+    const contactZ = z + bnz * (isArmor ? 0.22 : 0.08);
     this._pushParticle({
-      x: x + bnx * 0.06,
-      y: y + 0.04,
-      z: z + bnz * 0.06,
-      vx: bnx * 0.24,
-      vy: 0.22,
-      vz: bnz * 0.24,
-      drag: 4.0,
+      x: contactX,
+      y: contactY,
+      z: contactZ,
+      vx: bnx * 0.42,
+      vy: 0.16,
+      vz: bnz * 0.42,
+      drag: 4.8,
       grav: 0,
       age: 0,
-      life: isArmor ? 0.21 : 0.18,
-      size0: 0.36,
-      size1: isArmor ? 0.94 : 0.80,
+      life: isArmor ? 0.085 : 0.095,
+      size0: isArmor ? 0.20 : 0.26,
+      size1: isArmor ? 0.40 : 0.56,
       rot: this._rnd() * 6.28,
-      vrot: 1.8,
-      quad: 1,
-      additive: true,
-      ribbon: false,
-      r0: 1.0, g0: 0.58, b0: 0.12,
-      r1: 0.96, g1: 0.22, b1: 0.03,
-      a0: 0.98, a1: 0.0
-    });
-    this._pushParticle({
-      x: x + bnx * 0.04,
-      y: y + 0.02,
-      z: z + bnz * 0.04,
-      vx: 0,
-      vy: 0.10,
-      vz: 0,
-      drag: 5.0,
-      grav: 0,
-      age: 0,
-      life: 0.13,
-      size0: 0.32,
-      size1: 0.72,
-      rot: this._rnd() * 6.28,
-      vrot: -2.4,
+      vrot: -1.8,
       quad: 2,
       additive: true,
       ribbon: false,
-      r0: 1.0, g0: 0.84, b0: 0.38,
-      r1: 1.0, g1: 0.38, b1: 0.05,
-      a0: 0.96, a1: 0.0
+      r0: 1.0, g0: 0.72, b0: 0.44,
+      r1: 0.92, g1: 0.32, b1: 0.08,
+      a0: 0.90, a1: 0.0
     });
-    // Focused bright spark cone rebounding from armor/facade
-    const sparkCount = isArmor ? 20 : 14;
+    // Focused fan of small bright rebounding sparks from exact armor/facade contact point
+    const sparkCount = isArmor ? 22 : 14;
     for (let i = 0; i < sparkCount; i++) {
       const spread = (this._rnd() - 0.5) * (isArmor ? 1.45 : 1.75);
       const sx = bnx * Math.cos(spread) + rx * Math.sin(spread);
@@ -3406,43 +3392,45 @@ export class VfxSystem3D {
       const spd = (isArmor ? 4.8 : 3.6) + this._rnd() * 4.4;
       const vy = 0.8 + this._rnd() * 2.8;
       this.spawnLowPolySpark(
-        x + bnx * 0.05, y + (this._rnd() - 0.5) * 0.08, z + bnz * 0.05,
+        contactX, contactY + (this._rnd() - 0.5) * 0.06, contactZ,
         sx * spd, vy, sz * spd,
         0.22 + this._rnd() * 0.16,
-        0.048, 0.012, 0.105,
-        1.0, isArmor ? 0.96 : 0.90, isArmor ? 0.72 : 0.48,
-        1.0, 0.36, 0.04,
-        1.0, 1.8, 6.2, floor, 4
+        0.042, 0.010, 0.095,
+        1.0, 0.78, 0.48,
+        0.96, 0.34, 0.05,
+        0.98, 1.8, 6.2, floor, 4
       );
     }
-    // Dense charcoal-dark rising smoke column + small dark fragments (strictly <= MAX_SMOKE_PARTICLES = 96, 0 white flat debris!)
-    for (let p = 0; p < 6; p++) {
-      const ang = (p / 6) * Math.PI * 2 + this._rnd() * 0.35;
-      const isCorePlume = p < 4;
+    // Compact dark-grey smoke puff strictly within MAX_SMOKE_PARTICLES <= 96 (0 white flat debris!)
+    const smokePuffs = isArmor ? 5 : 6;
+    for (let p = 0; p < smokePuffs; p++) {
+      const ang = (p / smokePuffs) * Math.PI * 2 + this._rnd() * 0.35;
+      const isCorePlume = p < 3;
       this._pushParticle({
-        x: x + bnx * (isCorePlume ? 0.08 : 0.16) + Math.cos(ang) * (isCorePlume ? 0.12 : 0.22),
-        y: y + (isCorePlume ? p * 0.10 : 0.04),
-        z: z + bnz * (isCorePlume ? 0.08 : 0.16) + Math.sin(ang) * (isCorePlume ? 0.12 : 0.22),
-        vx: bnx * (isCorePlume ? 0.42 : 0.90) + Math.cos(ang) * 0.45 + windVx * 0.55,
-        vy: isCorePlume ? (0.95 + p * 0.22 + this._rnd() * 0.30) : (0.42 + this._rnd() * 0.35),
-        vz: bnz * (isCorePlume ? 0.42 : 0.90) + Math.sin(ang) * 0.45 + windVz * 0.55,
-        drag: isCorePlume ? 1.45 : 1.9,
-        grav: isCorePlume ? -0.24 : 0.18,
+        x: contactX + bnx * (isCorePlume ? 0.06 : 0.14) + Math.cos(ang) * (isCorePlume ? 0.10 : 0.18),
+        y: contactY + (isCorePlume ? p * 0.09 : 0.04),
+        z: contactZ + bnz * (isCorePlume ? 0.06 : 0.14) + Math.sin(ang) * (isCorePlume ? 0.10 : 0.18),
+        vx: bnx * (isCorePlume ? 0.45 : 0.85) + Math.cos(ang) * 0.38 + windVx * 0.55,
+        vy: isCorePlume ? (0.85 + p * 0.20 + this._rnd() * 0.26) : (0.40 + this._rnd() * 0.30),
+        vz: bnz * (isCorePlume ? 0.45 : 0.85) + Math.sin(ang) * 0.38 + windVz * 0.55,
+        drag: isCorePlume ? 1.55 : 1.95,
+        grav: isCorePlume ? -0.22 : 0.16,
         age: 0,
-        life: isCorePlume ? (0.98 + this._rnd() * 0.34) : (0.72 + this._rnd() * 0.26),
-        size0: isCorePlume ? 0.26 : 0.28,
-        size1: isCorePlume ? 1.08 : 0.96,
+        life: isCorePlume ? (0.88 + this._rnd() * 0.28) : (0.66 + this._rnd() * 0.24),
+        size0: isCorePlume ? 0.22 : 0.24,
+        size1: isCorePlume ? 0.88 : 0.78,
         rot: this._rnd() * 6.28,
         vrot: (this._rnd() - 0.5) * 1.4,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: isCorePlume ? 0.055 : 0.18, g0: isCorePlume ? 0.055 : 0.17, b0: isCorePlume ? 0.062 : 0.16,
-        r1: isCorePlume ? 0.105 : 0.22, g1: isCorePlume ? 0.105 : 0.21, b1: isCorePlume ? 0.115 : 0.20,
-        a0: isCorePlume ? 0.86 : 0.56, a1: 0.0
+        r0: isCorePlume ? 0.11 : 0.17, g0: isCorePlume ? 0.115 : 0.175, b0: isCorePlume ? 0.125 : 0.185,
+        r1: isCorePlume ? 0.17 : 0.22, g1: isCorePlume ? 0.175 : 0.225, b1: isCorePlume ? 0.185 : 0.235,
+        a0: isCorePlume ? 0.78 : 0.52, a1: 0.0
       });
     }
-    this.spawnConcreteDebrisChips(x + bnx * 0.08, floor, z + bnz * 0.08, isArmor ? 0.92 : 0.84, 3);
+    this._mbtHitSparkSmokeTriggered = true;
+    this.spawnConcreteDebrisChips(contactX, floor, contactZ, isArmor ? 0.86 : 0.84, 3);
   }
 
   /**
@@ -4152,12 +4140,31 @@ export class VfxSystem3D {
           }
         }
         if (frAlpha <= 0.004) continue;
-        this._writeRibbon(
-          targetBuf, targetRef,
-          fr.x0, fr.y0, fr.z0, fr.x1, fr.y1, fr.z1,
-          fr.width, eye, QUAD_UV[fr.quadIdx ?? 3], fr.r, fr.g, fr.b, frAlpha,
-          Number.isFinite(fr.width1) ? fr.width1 : fr.width
-        );
+        const ribUv = fr.solidRibbon ? SOLID_QUAD_UV : QUAD_UV[fr.quadIdx ?? 3];
+        if (fr.flatGround) {
+          const gdx = fr.x1 - fr.x0;
+          const gdz = fr.z1 - fr.z0;
+          const gLen = Math.hypot(gdx, gdz) || 1;
+          const hw0 = (fr.width || 0.03) * 0.5;
+          const hw1 = (Number.isFinite(fr.width1) ? fr.width1 : (fr.width || 0.03)) * 0.5;
+          const px = -gdz / gLen;
+          const pz = gdx / gLen;
+          this._writeQuadFlat(
+            targetBuf, targetRef,
+            fr.x0 - px * hw0, fr.y0, fr.z0 - pz * hw0,
+            fr.x0 + px * hw0, fr.y0, fr.z0 + pz * hw0,
+            fr.x1 + px * hw1, fr.y1, fr.z1 + pz * hw1,
+            fr.x1 - px * hw1, fr.y1, fr.z1 - pz * hw1,
+            ribUv, fr.r, fr.g, fr.b, frAlpha
+          );
+        } else {
+          this._writeRibbon(
+            targetBuf, targetRef,
+            fr.x0, fr.y0, fr.z0, fr.x1, fr.y1, fr.z1,
+            fr.width, eye, ribUv, fr.r, fr.g, fr.b, frAlpha,
+            Number.isFinite(fr.width1) ? fr.width1 : fr.width
+          );
+        }
       }
     }
     this._frameRibbons.length = 0;

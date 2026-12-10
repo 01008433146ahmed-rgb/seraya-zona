@@ -33,30 +33,30 @@ function addGroundShadowAo(mb, rx, rz) {
 
 function buildTankRig(pal) {
   const hull = new MeshBuilder3D();
-  // Stage 5.6 Node 2A: Sculpted high-contrast winter-street MBT silhouette (~386 tris, 0 new shaders/textures, tankMinY = 0):
-  //   - Larger, bolder faceted wedge turret (sloped cheeks, Relikt ERA blocks, commander cupola + thermal sight)
+  // Stage 5.6 + 5.12 Node 3.1: Sculpted night-street MBT silhouette (~386 tris, 0 new shaders/textures, tankMinY = 0):
+  //   - Muted dark matte military olive-grey glacis & faceted wedge turret naturally seated in night street lighting
   //   - Natural +12.5 deg turret yaw offset relative to hull (baseRot: [0, 0.2182, 0], tankTurretYawOffsetDeg in [10, 15])
   //   - Prominent 125mm gun barrel with pronounced mid-barrel bore evacuator ("эжектор") & crisp muzzle rim
   //   - Broad tracks, recessed roadwheels & armored side skirts with dark grounded lower tone (0.48 <= tankLowerDarknessRatio <= 0.68)
   //   - Slender dark matte gunmetal cope cage ("мангал") clearly darker than turret roof (tankCageToTurretLumaRatio <= 0.72)
-  const armorBase = [0.206, 0.232, 0.166];
-  const armorTop = [0.268, 0.298, 0.212];
-  const armorDark = [0.148, 0.164, 0.124];
-  const turretSide = [0.228, 0.256, 0.184];
-  const turretTop = [0.292, 0.324, 0.232];
-  const turretDark = [0.172, 0.192, 0.144];
-  const lowerHullDark = [0.138, 0.150, 0.120];
-  const underbellyDark = [0.102, 0.106, 0.096];
-  const eraOlive = [0.278, 0.302, 0.210];
-  const eraSide = [0.212, 0.234, 0.166];
-  const trackMudTop = [0.144, 0.140, 0.128];
-  const trackMudBot = [0.102, 0.100, 0.094];
-  const wheelDark = [0.118, 0.120, 0.112];
-  const skirtRubber = [0.170, 0.184, 0.146];
-  const skirtSlush = [0.122, 0.118, 0.106];
-  const cageSteel = [0.062, 0.066, 0.070]; // Slender dark matte gunmetal cope cage (significantly darker than turret!)
-  const barrelSteel = [0.242, 0.262, 0.210];
-  const evacDark = [0.164, 0.178, 0.146];
+  const armorBase = [0.126, 0.142, 0.114];
+  const armorTop = [0.154, 0.172, 0.138];
+  const armorDark = [0.092, 0.102, 0.084];
+  const turretSide = [0.138, 0.154, 0.124];
+  const turretTop = [0.170, 0.188, 0.152];
+  const turretDark = [0.104, 0.116, 0.094];
+  const lowerHullDark = [0.086, 0.094, 0.080];
+  const underbellyDark = [0.064, 0.068, 0.062];
+  const eraOlive = [0.156, 0.170, 0.132];
+  const eraSide = [0.122, 0.136, 0.108];
+  const trackMudTop = [0.094, 0.092, 0.086];
+  const trackMudBot = [0.068, 0.066, 0.062];
+  const wheelDark = [0.078, 0.080, 0.074];
+  const skirtRubber = [0.108, 0.118, 0.098];
+  const skirtSlush = [0.078, 0.076, 0.070];
+  const cageSteel = [0.052, 0.056, 0.060]; // Slender dark matte gunmetal cope cage (significantly darker than turret!)
+  const barrelSteel = [0.146, 0.158, 0.136];
+  const evacDark = [0.104, 0.114, 0.098];
 
   // Helper for crisp double-sided slender dark-steel cope cage slat bars (4 tris each)
   const addSlatBar = (mb, x0, x1, y, z0, z1, col) => {
@@ -110,14 +110,14 @@ function buildTankRig(pal) {
     spec: 0.18,
     heat: 0.34
   });
-  // Sloped upper front glacis (+X)
+  // Sloped upper front glacis (+X) — matte night armor (low spec to prevent angular glare!)
   hull.addBox(0.78, 0.218, 0, 0.40, 0.118, 0.82, armorTop, {
     noBottom: true,
-    topCol: shadeCol(armorTop, 1.08),
+    topCol: shadeCol(armorTop, 1.05),
     sideCol: armorBase,
     sideBotCol: armorDark,
     rotZ: -0.48,
-    spec: 0.18,
+    spec: 0.10,
     heat: 0.24
   });
   // Grounded lower front glacis chin
@@ -151,9 +151,9 @@ function buildTankRig(pal) {
     eraFront.addBox(0.79, 0.280, ez, 0.23, 0.066, 0.23, eraOlive, {
       noBottom: true,
       rotZ: -0.48,
-      topCol: shadeCol(eraOlive, 1.12),
+      topCol: shadeCol(eraOlive, 1.07),
       sideCol: eraSide,
-      spec: 0.18,
+      spec: 0.10,
       heat: 0.20
     });
   }
@@ -181,7 +181,7 @@ function buildTankRig(pal) {
     });
   }
 
-  // 5. Larger, more sculptural faceted wedge turret (unmistakable MBT silhouette head-on down narrow streets!)
+  // 5. Larger, more sculptural faceted wedge turret (matte dark night-street armor with subtle facet contrast!)
   const turret = new MeshBuilder3D();
   // Main broad faceted turret body with pronounced cheek taper
   turret.addBox(0.02, 0.122, 0, 0.96, 0.238, 0.86, turretSide, {
@@ -191,17 +191,17 @@ function buildTankRig(pal) {
     topCol: turretTop,
     sideCol: turretSide,
     sideBotCol: armorDark,
-    spec: 0.18,
+    spec: 0.11,
     heat: 0.36
   });
-  // Angled upper turret roof brow armor bevel catching crisp skylight contrast
+  // Angled upper turret roof brow armor bevel with restrained night skylight contrast
   turret.addBox(0.08, 0.246, 0, 0.56, 0.030, 0.54, turretTop, {
     noBottom: true,
     taperTopX: 0.86,
     taperTopZ: 0.86,
-    topCol: shadeCol(turretTop, 1.08),
+    topCol: shadeCol(turretTop, 1.05),
     sideCol: turretSide,
-    spec: 0.20,
+    spec: 0.11,
     heat: 0.34
   });
   // Rear turret bustle stowage box
@@ -235,17 +235,17 @@ function buildTankRig(pal) {
   turretEra.addBox(0.45, 0.124,  0.26, 0.30, 0.162, 0.16, eraOlive, {
     noBottom: true,
     rotY: 0.48,
-    topCol: shadeCol(eraOlive, 1.14),
+    topCol: shadeCol(eraOlive, 1.08),
     sideCol: eraSide,
-    spec: 0.18,
+    spec: 0.10,
     heat: 0.22
   });
   turretEra.addBox(0.45, 0.124, -0.26, 0.30, 0.162, 0.16, eraOlive, {
     noBottom: true,
     rotY: -0.48,
-    topCol: shadeCol(eraOlive, 1.14),
+    topCol: shadeCol(eraOlive, 1.08),
     sideCol: eraSide,
-    spec: 0.18,
+    spec: 0.10,
     heat: 0.22
   });
   // Secondary side turret ERA cheek blocks for strong 3/4 street-angle relief

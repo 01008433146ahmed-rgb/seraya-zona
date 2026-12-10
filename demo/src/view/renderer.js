@@ -9841,30 +9841,37 @@ export class Renderer {
       if (!this._isEnemyEwVisible(state, ew)) continue;
       if (!fullOverlay && ew.team !== 'player') continue;
 
-      const center = this._tileToWorld(state, ew.x, ew.y);
-      const radius = Math.max(1, ew.radius || 4);
-      const rx = radius * TILE_W * 0.5;
-      const ry = radius * TILE_H * 0.5;
+      const radius = Math.max(1, Math.round(ew.radius || 4));
       const isPlayer = ew.team === 'player';
+      const minX = Math.max(0, ew.x - radius);
+      const maxX = Math.min(state.width - 1, ew.x + radius);
+      const minY = Math.max(0, ew.y - radius);
+      const maxY = Math.min(state.height - 1, ew.y + radius);
+      const inZone = (tx, ty) => tx >= 0 && ty >= 0 && tx < state.width && ty < state.height && (Math.abs(tx - ew.x) + Math.abs(ty - ew.y)) <= radius;
+      const hw = TILE_W * 0.5;
+      const hh = TILE_H * 0.5;
 
       ctx.save();
-      // Ultra-subtle dome fill (zero heavy cyan/purple noise over tiles & squad badges)
-      ctx.fillStyle = isPlayer
-        ? `rgba(56, 189, 248, ${fullOverlay ? 0.028 : 0.014})`
-        : `rgba(125, 211, 252, ${fullOverlay ? 0.032 : 0.016})`;
-      ctx.beginPath();
-      ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Thin dashed dome perimeter
       ctx.strokeStyle = isPlayer
-        ? `rgba(56, 189, 248, ${0.28 + pulse * 0.14})`
-        : `rgba(125, 211, 252, ${0.32 + pulse * 0.16})`;
-      ctx.lineWidth = fullOverlay ? 1.25 : 0.9;
-      ctx.setLineDash([6, 6]);
-      ctx.lineDashOffset = timeSec * (isPlayer ? -10 : 10);
+        ? `rgba(56, 189, 248, ${0.32 + pulse * 0.12})`
+        : `rgba(205, 56, 62, ${0.55 + pulse * 0.14})`;
+      ctx.lineWidth = fullOverlay ? 1.5 : 1.0;
+      ctx.setLineDash([5, 5]);
       ctx.beginPath();
-      ctx.ellipse(center.x, center.y, rx, ry, 0, 0, Math.PI * 2);
+      for (let ty = minY; ty <= maxY; ty++) {
+        for (let tx = minX; tx <= maxX; tx++) {
+          if (!inZone(tx, ty)) continue;
+          const c = this._tileToWorld(state, tx, ty);
+          const nPt = [c.x, c.y - hh];
+          const ePt = [c.x + hw, c.y];
+          const sPt = [c.x, c.y + hh];
+          const wPt = [c.x - hw, c.y];
+          if (!inZone(tx, ty - 1)) { ctx.moveTo(wPt[0], wPt[1]); ctx.lineTo(nPt[0], nPt[1]); }
+          if (!inZone(tx + 1, ty)) { ctx.moveTo(nPt[0], nPt[1]); ctx.lineTo(ePt[0], ePt[1]); }
+          if (!inZone(tx, ty + 1)) { ctx.moveTo(ePt[0], ePt[1]); ctx.lineTo(sPt[0], sPt[1]); }
+          if (!inZone(tx - 1, ty)) { ctx.moveTo(sPt[0], sPt[1]); ctx.lineTo(wPt[0], wPt[1]); }
+        }
+      }
       ctx.stroke();
       ctx.restore();
     }
@@ -9898,7 +9905,8 @@ export class Renderer {
 
   _renderHoverPath(ctx, state, uiState) {
     const actMode = state?.activeActionMode || 'normal';
-    if (actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile') return;
+    if (actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile' || actMode === 'fire_mode' || actMode === 'fpv_launch') return;
+    if (uiState?.weaponSelectActive || uiState?.hoverWeaponPreview || uiState?.assaultWeaponMode === 'grenade' || uiState?.assaultWeaponMode === 'rpg' || uiState?.assaultWeaponMode === 'knife') return;
     const sel = getSelectedUnit(state);
     const hov = state.hoverTile;
     const rawPath = uiState.hoverPath;

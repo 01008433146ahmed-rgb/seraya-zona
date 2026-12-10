@@ -864,13 +864,22 @@ export class TacticalCamera3D {
     this.homePitch = this.pitch;
     this.homeDistance = this.distance;
 
-    // Goal targets for smooth damped spring interpolation
+    // Goal targets for smooth critically damped spring interpolation (0 overshoot, dt-spike safe)
     this.goalX = this.targetX;
     this.goalY = this.targetY;
     this.goalZ = this.targetZ;
     this.goalYaw = this.yaw;
     this.goalPitch = this.pitch;
     this.goalDistance = this.distance;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.velDist = 0;
+    this._manualInputFrames = 0;
+    this._lastStepDist = 0;
+    this._maxTransitionStepDist = 0;
     // Preserved player wheel/button zoom distance: NEVER reset on squad switch, Tab, or action-cam return!
     this.userCameraDistance = null;
     this.mapW = 18;
@@ -979,6 +988,12 @@ export class TacticalCamera3D {
     this.goalYaw = this.yaw;
     this.goalPitch = this.pitch;
     this.goalDistance = this.distance;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.velDist = 0;
   }
 
   /**
@@ -1593,6 +1608,7 @@ export class TacticalCamera3D {
   orbitBy(deltaYaw, deltaPitch = 0) {
     this.goalYaw += deltaYaw;
     this.goalPitch = clamp(this.goalPitch + deltaPitch, SQUAD_EYE_PITCH_RAD, 1.15);
+    this._manualInputFrames = 4;
   }
 
   setPitchPreset(mode) {
@@ -1614,6 +1630,7 @@ export class TacticalCamera3D {
     this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
     this.userCameraDistance = this.goalDistance;
+    this._manualInputFrames = 4;
     this.clampGoalToBattlefield(this.mapW, this.mapH);
   }
 
@@ -1763,6 +1780,7 @@ export class TacticalCamera3D {
     const fwdZ = -cosY;
     this.goalX += (dxPx * rightX - dyPx * fwdX) * scale;
     this.goalZ += (dxPx * rightZ - dyPx * fwdZ) * scale;
+    this._manualInputFrames = 4;
     this.clampGoalToBattlefield(mapW, mapH);
   }
 
@@ -1792,23 +1810,69 @@ export class TacticalCamera3D {
     this._shakeOffset = [0, 0, 0];
   }
 
+  resetTransitionStepTelemetry() {
+    this._lastStepDist = 0;
+    this._maxTransitionStepDist = 0;
+  }
+
   update(dtSec, viewportW, viewportH) {
     if (viewportW && viewportH) {
       this._lastViewportW = viewportW;
       this._lastViewportH = viewportH;
     }
     this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
-    const dt = clamp(dtSec || 0.016, 0.001, 0.08);
-    // Smooth wargame camera damping (eliminates abrupt snap-jerks on FPV switch & combat tracking)
-    const posLambda = 6.8;
-    const angleLambda = 8.4;
-    const distLambda = 7.4;
-    this.targetX = damp(this.targetX, this.goalX, posLambda, dt);
-    this.targetY = damp(this.targetY, this.goalY, posLambda, dt);
-    this.targetZ = damp(this.targetZ, this.goalZ, posLambda, dt);
-    this.yaw = dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
-    this.pitch = damp(this.pitch, this.goalPitch, angleLambda, dt);
-    this.distance = damp(this.distance, this.goalDistance, distLambda, dt);
+    // Stage 5.12 Node 2.1: Guard against dt spikes (<= 33ms step) + critically damped spring smoothing
+    // so programmatic pans, focus switches & post-shot returns accelerate/decelerate with zero frame-1 jerk,
+    // while manual drag/wheel remains immediately responsive and idle hoverEyeDrift stays strictly 0!
+    const rawDt = dtSec || 0;
+    const prevTargetX = this.targetX;
+    const prevTargetY = this.targetY;
+    const prevTargetZ = this.targetZ;
+    if (rawDt > 0) {
+      const dt = clamp(rawDt, 0.001, 0.033);
+      const isManual = (this._manualInputFrames || 0) > 0;
+      if (isManual) this._manualInputFrames--;
+      const posOmega = isManual ? 20.0 : 9.4;
+      const distOmega = isManual ? 18.0 : 9.2;
+      const angleLambda = isManual ? 18.0 : 9.0;
+
+      const stepSpring = (cur, goal, vel, omega) => {
+        const dx = cur - goal;
+        if (Math.abs(dx) < 0.0005) {
+          return [goal, 0];
+        }
+        // Prevent any stale velocity from pushing away from goal if target was externally snapped or reversed
+        const safeVel = (dx * vel > 0) ? 0 : vel;
+        const exp = Math.exp(-omega * dt);
+        const tmp = safeVel + omega * dx;
+        let next = goal + (dx + tmp * dt) * exp;
+        let nextVel = (safeVel - tmp * omega * dt) * exp;
+        if (Math.abs(next - goal) < 0.0005) {
+          next = goal;
+          nextVel = 0;
+        }
+        return [next, nextVel];
+      };
+
+      const sx = stepSpring(this.targetX, this.goalX, this.velX || 0, posOmega);
+      const sy = stepSpring(this.targetY, this.goalY, this.velY || 0, posOmega);
+      const sz = stepSpring(this.targetZ, this.goalZ, this.velZ || 0, posOmega);
+      const sd = stepSpring(this.distance, this.goalDistance, this.velDist || 0, distOmega);
+      this.targetX = sx[0]; this.velX = sx[1];
+      this.targetY = sy[0]; this.velY = sy[1];
+      this.targetZ = sz[0]; this.velZ = sz[1];
+      this.distance = sd[0]; this.velDist = sd[1];
+
+      this.yaw = Math.abs(this.goalYaw - this.yaw) < 0.0002 ? this.goalYaw : dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
+      this.pitch = Math.abs(this.goalPitch - this.pitch) < 0.0002 ? this.goalPitch : damp(this.pitch, this.goalPitch, angleLambda, dt);
+
+      const stepDist = Math.hypot(this.targetX - prevTargetX, this.targetY - prevTargetY, this.targetZ - prevTargetZ);
+      this._lastStepDist = stepDist;
+      if (stepDist > (this._maxTransitionStepDist || 0)) {
+        this._maxTransitionStepDist = stepDist;
+      }
+    }
+    const dt = clamp(dtSec || 0.016, 0.001, 0.033);
 
     // Damped trauma camera shake offset (strictly transient view offset -> ZERO drift on completion!)
     let shX = 0;

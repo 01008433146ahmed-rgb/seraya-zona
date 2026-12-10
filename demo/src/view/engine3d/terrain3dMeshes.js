@@ -3659,28 +3659,68 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
   return mb.build();
 }
 
-export function buildEwDome3DMesh(radiusTiles = 3) {
-  // Stage 5.10 Node 1.2: Strictly flat red dashed ground suppression circle at y = 0.03!
-  // ZERO semi-transparent sphere/dome, ZERO filled interior disc, ZERO bloom/neon glow, 0 extra samplers!
+export function buildEwDome3DMesh(radiusTiles = 3, opts = null) {
+  // Stage 5.12 Node 1.2: Strictly flat grid-aligned outer cell perimeter of Manhattan EW zone (|dx|+|dy| <= R) at y = 0.032!
+  // Every segment lies along real tile boundaries (x = (dx ± 0.5)*S or z = (dy ± 0.5)*S) — ZERO circular half-tile cuts, ZERO domes/bloom!
   const mb = new MeshBuilder3D();
-  const r = Math.max(1.4, radiusTiles * TILE_WORLD_SIZE);
-  const dashCount = 44;
-  const r0 = Math.max(0.4, r - 0.095);
-  const r1 = r;
-  const rimCol = [0.84, 0.20, 0.22];
+  const R = Math.max(1, Math.round(radiusTiles || 3));
+  const S = TILE_WORLD_SIZE;
+  const half = S * 0.492;
+  const thick = 0.058;
   const yRim = 0.032;
-  for (let s = 0; s < dashCount; s++) {
-    const a0 = (s / dashCount) * Math.PI * 2;
-    const a1 = ((s + 0.56) / dashCount) * Math.PI * 2;
-    mb.addQuad(
-      [Math.cos(a0) * r0, yRim, Math.sin(a0) * r0],
-      [Math.cos(a0) * r1, yRim, Math.sin(a0) * r1],
-      [Math.cos(a1) * r1, yRim, Math.sin(a1) * r1],
-      [Math.cos(a1) * r0, yRim, Math.sin(a1) * r0],
-      rimCol,
-      0.0,
-      0.86
-    );
+  const rimCol = [0.74, 0.16, 0.18];
+  const minDx = Number.isFinite(opts?.minDx) ? opts.minDx : -R;
+  const maxDx = Number.isFinite(opts?.maxDx) ? opts.maxDx : R;
+  const minDy = Number.isFinite(opts?.minDy) ? opts.minDy : -R;
+  const maxDy = Number.isFinite(opts?.maxDy) ? opts.maxDy : R;
+  const inZone = (dx, dy) => (
+    dx >= minDx && dx <= maxDx &&
+    dy >= minDy && dy <= maxDy &&
+    (Math.abs(dx) + Math.abs(dy)) <= R
+  );
+  const addDashedEdge = (cx, cz, isHoriz) => {
+    const span = S * 0.96;
+    const dLen = span * 0.34;
+    const hw = thick * 0.5;
+    for (const offFrac of [-0.24, 0.24]) {
+      const off = span * offFrac;
+      if (isHoriz) {
+        const x0 = cx + off - dLen * 0.5;
+        const x1 = cx + off + dLen * 0.5;
+        mb.addQuad(
+          [x0, yRim, cz - hw],
+          [x1, yRim, cz - hw],
+          [x1, yRim, cz + hw],
+          [x0, yRim, cz + hw],
+          rimCol,
+          0.0,
+          0.84
+        );
+      } else {
+        const z0 = cz + off - dLen * 0.5;
+        const z1 = cz + off + dLen * 0.5;
+        mb.addQuad(
+          [cx - hw, yRim, z0],
+          [cx + hw, yRim, z0],
+          [cx + hw, yRim, z1],
+          [cx - hw, yRim, z1],
+          rimCol,
+          0.0,
+          0.84
+        );
+      }
+    }
+  };
+  for (let dy = Math.max(-R, minDy); dy <= Math.min(R, maxDy); dy++) {
+    for (let dx = Math.max(-R, minDx); dx <= Math.min(R, maxDx); dx++) {
+      if (!inZone(dx, dy)) continue;
+      const wx = dx * S;
+      const wz = dy * S;
+      if (!inZone(dx, dy - 1)) addDashedEdge(wx, wz - half, true);
+      if (!inZone(dx, dy + 1)) addDashedEdge(wx, wz + half, true);
+      if (!inZone(dx - 1, dy)) addDashedEdge(wx - half, wz, false);
+      if (!inZone(dx + 1, dy)) addDashedEdge(wx + half, wz, false);
+    }
   }
   return mb.build();
 }
@@ -3805,21 +3845,6 @@ export function buildStrongholdRoofBeacon3D(side = 'neutral') {
  * Subtle thin dashed EM wave contour for active EW stations (0 extra textures, zero visual clutter!).
  */
 export function buildEwPulseRings3DMesh(radiusTiles = 4) {
-  const mb = new MeshBuilder3D();
-  const R = Math.max(1.8, (radiusTiles || 4) * 1.96);
-  const segs = 48;
-  const col = [0.34, 0.78, 0.90];
-  const r0 = R * 0.975;
-  const r1 = R * 1.0;
-  const yOff = 0.09;
-  for (let s = 0; s < segs; s += 2) {
-    const a0 = (s / segs) * Math.PI * 2;
-    const a1 = ((s + 0.65) / segs) * Math.PI * 2;
-    const p0 = [Math.cos(a0) * r0, yOff, Math.sin(a0) * r0];
-    const p1 = [Math.cos(a0) * r1, yOff, Math.sin(a0) * r1];
-    const p2 = [Math.cos(a1) * r1, yOff, Math.sin(a1) * r1];
-    const p3 = [Math.cos(a1) * r0, yOff, Math.sin(a1) * r0];
-    mb.addQuad(p0, p1, p2, p3, col, 1.0, 0.48);
-  }
-  return mb.build();
+  // Stage 5.12 Node 1.2: Strictly grid-aligned outer cell perimeter (0 circular half-tile cuts!)
+  return buildEwDome3DMesh(radiusTiles);
 }
