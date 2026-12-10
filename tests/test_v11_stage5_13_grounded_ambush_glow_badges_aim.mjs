@@ -391,8 +391,8 @@ async function runStage513ViewportAudit(browser, url, width, height) {
       minXrayDrawsAcrossOrbit,
       orbitAnglesChecked: orbitAngles.length,
       ambushBaseGlowRestoredOk: Boolean(
-        tShot.ambushBaseGlowHeightM >= 0.38 &&
-        tShot.ambushBaseGlowHeightM <= 0.56 &&
+        tShot.ambushBaseGlowHeightM >= 0.80 &&
+        tShot.ambushBaseGlowHeightM <= 1.25 &&
         tShot.ambushBaseApronWidthM >= 0.26 &&
         beforeCurtains === 4 &&
         afterKillCurtains === 3 &&

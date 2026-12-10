@@ -661,10 +661,11 @@ export class UIManager {
     st.tone = tone;
     st.hasDangerIcon = dangerIcon;
     st.hasYellowTriangle = cleanText.includes('⚠');
+    st.unifiedNeutralStyle = true;
   }
 
   getHoverRouteBadgeTelemetry() {
-    const st = this._hoverPillState || { visible: false, text: '', tone: '', hasDangerIcon: false, hasYellowTriangle: false };
+    const st = this._hoverPillState || { visible: false, text: '', tone: '', hasDangerIcon: false, hasYellowTriangle: false, unifiedNeutralStyle: true };
     return { ...st };
   }
 
@@ -4547,6 +4548,8 @@ export class UIManager {
         const el = document.createElement('div');
         el.className = 'hud6a-tank-badge hidden';
         el.dataset.slot = String(i);
+        el.dataset.badgeKind = 'tank';
+        el.dataset.iconClass = 'tank';
         el.dataset.armorSteps = '0';
         el.innerHTML = shieldSvg;
         frag.appendChild(el);
@@ -4752,25 +4755,22 @@ export class UIManager {
     if (!this._fortBadgePool) {
       this._fortBadgePool = [];
       const frag = document.createDocumentFragment();
-      // OP Variant 1: Dark-graphite pentagonal shield + red border + white tripod MG + overwatch marker + red chevron
+      // Stage 5.14 Node 3.2: OP Strongpoint (`for`) uses an unmistakable reinforced pillbox/ДОТ bunker silhouette
+      // with horizontal firing embrasure slit & muzzle tip (zero resemblance to MBT tank or infantry!).
       const opShieldSvg =
         '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
           '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
           '<g class="hud6a-ow-mark">' +
-            '<circle cx="28.2" cy="7.6" r="2.2" fill="none" stroke="#d97757" stroke-width="1.05"/>' +
-            '<circle cx="28.2" cy="7.6" r="0.85" fill="#e85d4a"/>' +
+            '<circle cx="28.2" cy="7.4" r="2.1" fill="none" stroke="#d97757" stroke-width="1.05"/>' +
+            '<circle cx="28.2" cy="7.4" r="0.8" fill="#e85d4a"/>' +
           '</g>' +
           '<g fill="#f1f5f9">' +
-            '<rect x="9.2" y="10.4" width="11.2" height="3.2" rx="0.6"/>' +
-            '<rect x="20.2" y="11.1" width="8.8" height="1.65" rx="0.4"/>' +
-            '<rect x="27.2" y="10.55" width="1.9" height="2.75" rx="0.4"/>' +
-            '<polygon points="9.2,11.0 6.8,10.2 6.8,14.2 9.2,13.4"/>' +
-            '<rect x="13.6" y="13.5" width="2.4" height="3.2"/>' +
-            '<polygon points="14.2,16.2 9.6,21.6 11.4,21.6 15.1,17.2"/>' +
-            '<polygon points="15.4,16.2 21.8,21.6 20.0,21.6 14.8,17.2"/>' +
-            '<rect x="14.2" y="16.4" width="1.6" height="5.2"/>' +
+            '<polygon points="7.4,19.4 9.6,11.6 13.4,9.6 22.6,9.6 26.4,11.6 28.6,19.4"/>' +
+            '<rect x="6.2" y="19.2" width="23.6" height="2.5" rx="0.5"/>' +
           '</g>' +
-          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0 is-lit" points="11.0,24.2 18.0,29.0 25.0,24.2 25.0,27.0 18.0,31.8 11.0,27.0"/>' +
+          '<rect x="10.8" y="13.2" width="14.4" height="2.8" rx="0.6" fill="#171c22"/>' +
+          '<rect x="17.4" y="14.0" width="9.8" height="1.25" rx="0.4" fill="#f1f5f9"/>' +
+          '<polygon class="hud6a-tb-seg hud6a-tb-seg-0 is-lit" points="11.0,24.6 18.0,29.2 25.0,24.6 25.0,27.3 18.0,31.9 11.0,27.3"/>' +
         '</svg>';
       // Fiber Variant 3: Dark-graphite pentagonal shield + red border + white quadcopter icon + red chevron
       const fiberShieldSvg =
@@ -4809,6 +4809,7 @@ export class UIManager {
         el.className = 'hud6a-tank-badge hidden';
         el.dataset.slot = String(i);
         el.dataset.badgeKind = kind;
+        el.dataset.iconClass = kind === 'op' ? 'fort' : (kind === 'fiber' ? 'fpv' : 'ew');
         el.innerHTML = kind === 'op' ? opShieldSvg : (kind === 'fiber' ? fiberShieldSvg : ewShieldSvg);
         frag.appendChild(el);
         this._fortBadgePool.push({
@@ -5170,11 +5171,17 @@ export class UIManager {
         const stF = u.status || '';
         const supF = u.suppressed ? 1 : 0;
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${actF}:${stF}:${supF}:${entF}`;
+        const uTile = state.grid?.[u.y]?.[u.x];
+        const covF = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block' || uTile.type === 'bunker' || uTile.type === 'ruins' || uTile.type === 'trench' || uTile.type === 'barricade' || uTile.hasBarricade)) ? 1 : 0;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${actF}:${stF}:${supF}:${entF}:${covF}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
         blWrap.innerHTML = '';
+        const coverShieldMiniSvg =
+          '<svg viewBox="0 0 12 12" width="9" height="9" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+            '<path d="M6 1.4 L10.2 3.1 V6.2 C10.2 8.5 8.4 10.1 6 10.8 C3.6 10.1 1.8 8.5 1.8 6.2 V3.1 Z"/>' +
+          '</svg>';
         for (let i = 0; i < shown.length; i++) {
           const { u, def, idx1 } = shown[i];
           const isSel = u.uid === selUid;
@@ -5187,6 +5194,9 @@ export class UIManager {
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
           const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
+          const uTile = state.grid?.[u.y]?.[u.x];
+          const inCover = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block' || uTile.type === 'bunker' || uTile.type === 'ruins' || uTile.type === 'trench' || uTile.type === 'barricade' || uTile.hasBarricade));
+          const covLabel = t(lang, 'hud6a.dossier_status_cover');
           const nameKey = u.typeId === 'ass'
             ? 'hud6a.squad_assault'
             : u.typeId === 'inf'
@@ -5201,10 +5211,12 @@ export class UIManager {
                 ? 'hud6a.sq_status_active'
                 : isWounded
                   ? 'hud6a.sq_status_wounded'
-                  : 'hud6a.sq_status_ready';
-          const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : isWounded ? 'is-wounded' : 'is-ready';
+                  : inCover
+                    ? 'hud6a.dossier_status_cover'
+                    : 'hud6a.sq_status_ready';
+          const stCls = isDefending ? 'is-defend' : isZeroAp ? 'is-no-ap' : isSel ? 'is-active' : isWounded ? 'is-wounded' : inCover ? 'is-cover' : 'is-ready';
           const stText = t(lang, stKey);
-          const sqStateTag = isSel ? 'active' : isZeroAp ? 'no_ap' : isWounded ? 'wounded' : isDefending ? 'defend' : 'ready';
+          const sqStateTag = isSel ? 'active' : isZeroAp ? 'no_ap' : isWounded ? 'wounded' : isDefending ? 'defend' : inCover ? 'cover' : 'ready';
           // Stage 5.8 Node 2.3: Large high-contrast military inline-SVG tactical unit icons (strictly 0 NATO boxes, 0 external assets, cdnHits=0!)
           const portraitSvg = (def?.chassis === 'tracked' || def?.chassis === 'wheeled')
             ? '<svg class="hud6a-sq-portrait-svg" data-icon-kind="tank" data-icon-style="silhouette" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
@@ -5252,8 +5264,10 @@ export class UIManager {
           card.dataset.uid = String(u.uid);
           card.dataset.ap = String(cAp);
           card.dataset.sqState = sqStateTag;
+          card.dataset.inCover = inCover ? '1' : '0';
           card.setAttribute('aria-pressed', isSel ? 'true' : 'false');
-          card.setAttribute('title', `${squadName} · ${stText} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
+          card.setAttribute('title', `${squadName} · ${stText}${inCover && stKey !== 'hud6a.dossier_status_cover' ? ` (${covLabel})` : ''} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
+          const covBadgeHtml = inCover ? `<span class="hud6a-sq-cov-ico" title="${covLabel}">${coverShieldMiniSvg}</span>` : '';
           card.innerHTML =
             `<span class="hud6a-sq-portrait" aria-hidden="true">${portraitSvg}<span class="hud6a-sq-state-pip"></span></span>` +
             `<div class="hud6a-sq-body">` +
@@ -5262,7 +5276,7 @@ export class UIManager {
                 `<span class="hud6a-sq-ap">${cAp}/${mAp} ${apShort}</span>` +
               `</div>` +
               `<div class="hud6a-sq-subrow">` +
-                `<span class="hud6a-sq-status ${stCls}">${stText}</span>` +
+                `<span class="hud6a-sq-status ${stCls}">${stText}</span>${covBadgeHtml}` +
                 `<div class="hud6a-sq-hp-track"><div class="hud6a-sq-hp-fill${hpCls}" style="width:${hpPct}%"></div></div>` +
               `</div>` +
             `</div>`;

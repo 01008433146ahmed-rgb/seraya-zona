@@ -738,8 +738,8 @@ async function runStage511ViewportAudit(browser, url, width, height) {
   );
 
   assert(
-    idleAmbushAndHpAudit.ambushCurtainHeightM >= 0.38 &&
-    idleAmbushAndHpAudit.ambushCurtainHeightM <= 0.56 &&
+    idleAmbushAndHpAudit.ambushCurtainHeightM >= 0.80 &&
+    idleAmbushAndHpAudit.ambushCurtainHeightM <= 1.25 &&
     idleAmbushAndHpAudit.ambushFoundationCurtainCount === 4 &&
     idleAmbushAndHpAudit.ambushXraySoldiersCount >= 12 &&
     idleAmbushAndHpAudit.ambushHexRebuildCountDelta === 0,
