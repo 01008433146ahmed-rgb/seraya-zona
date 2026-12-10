@@ -90,139 +90,141 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = ''
   }
   if (!isOpenSector && stage3Weather) {
     if (stage3Weather === 'moonlit') {
+      // Stage 5.17 Node 1: Cool steel-silver overcast twilight (zero charcoal shadow crushes, pearl-steel aerial haze)
       return {
-        skyClear: [0.058, 0.096, 0.180],
-        lightDir: [-0.54, 0.74, -0.40],
-        lightCol: [0.80, 0.92, 1.18],
-        skyCol: [0.28, 0.40, 0.62],
-        groundCol: [0.13, 0.18, 0.27],
-        fogCol: [0.088, 0.142, 0.225],
-        fogStart: 24,
-        fogEnd: 74
+        skyClear: [0.36, 0.40, 0.46],
+        lightDir: [-0.54, 0.68, -0.49],
+        lightCol: [0.54, 0.58, 0.65],
+        skyCol: [0.39, 0.44, 0.52],
+        groundCol: [0.23, 0.25, 0.28],
+        fogCol: [0.38, 0.42, 0.48],
+        fogStart: 21,
+        fogEnd: 58
       };
     }
     if (stage3Weather === 'ash') {
+      // Stage 5.17 Node 1: Calm pewter-silver overcast with neutral-warm concrete ground bounce
       return {
-        skyClear: [0.086, 0.078, 0.088],
-        lightDir: [0.46, 0.66, 0.48],
-        lightCol: [0.68, 0.64, 0.66],
-        skyCol: [0.26, 0.25, 0.29],
-        groundCol: [0.12, 0.11, 0.13],
-        fogCol: [0.118, 0.108, 0.122],
-        fogStart: 18,
-        fogEnd: 60
+        skyClear: [0.41, 0.42, 0.44],
+        lightDir: [0.48, 0.64, 0.60],
+        lightCol: [0.54, 0.52, 0.50],
+        skyCol: [0.41, 0.42, 0.45],
+        groundCol: [0.27, 0.26, 0.25],
+        fogCol: [0.43, 0.44, 0.46],
+        fogStart: 19,
+        fogEnd: 54
       };
     }
-    // Default 'snow': crisp blue-slate winter night contrasting warm amber streetlamp cones & matte snow curbs
+    // Stage 5.17 Node 1 Default 'snow': Calm expensive overcast silver-grey daylight + pearl-grey aerial perspective
+    // (3-component light: cool overcast-silver sky ambient, soft neutral-warm concrete bounce, crisp oblique SW key light!)
     return {
-      skyClear: [0.072, 0.105, 0.165],
-      lightDir: [-0.48, 0.72, -0.50],
-      lightCol: [0.70, 0.82, 1.02],
-      skyCol: [0.27, 0.37, 0.54],
-      groundCol: [0.13, 0.16, 0.23],
-      fogCol: [0.098, 0.140, 0.205],
-      fogStart: 22,
-      fogEnd: 68
+      skyClear: [0.455, 0.480, 0.515],
+      lightDir: [-0.54, 0.62, 0.57],
+      lightCol: [0.60, 0.60, 0.59],
+      skyCol: [0.43, 0.46, 0.51],
+      groundCol: [0.28, 0.265, 0.245],
+      fogCol: [0.468, 0.494, 0.528],
+      fogStart: 21,
+      fogEnd: 58
     };
   }
   if (timeOfDay === 'dawn') {
-    // Frostpunk-inspired golden-amber oblique sunrise cutting across river mist & cold slate horizon!
+    // Soft silver-amber dawn cutting across pearl river mist & slate horizon
     return {
-      skyClear: isOpenSector ? [0.22, 0.21, 0.17] : [0.16, 0.14, 0.18],
-      lightDir: [0.86, 0.28, -0.42],
-      lightCol: [1.24, 0.86, 0.52],
-      skyCol: [0.34, 0.42, 0.58],
-      groundCol: isOpenSector ? [0.18, 0.17, 0.13] : [0.15, 0.12, 0.11],
-      fogCol: isOpenSector ? [0.24, 0.23, 0.18] : [0.22, 0.20, 0.22],
-      fogStart: isOpenSector ? 32 : 20,
-      fogEnd: isOpenSector ? 120 : 74
+      skyClear: isOpenSector ? [0.42, 0.41, 0.39] : [0.41, 0.41, 0.44],
+      lightDir: [0.80, 0.38, -0.46],
+      lightCol: [0.68, 0.58, 0.48],
+      skyCol: [0.40, 0.44, 0.52],
+      groundCol: isOpenSector ? [0.27, 0.26, 0.23] : [0.26, 0.25, 0.24],
+      fogCol: isOpenSector ? [0.44, 0.43, 0.40] : [0.43, 0.44, 0.47],
+      fogStart: isOpenSector ? 32 : 21,
+      fogEnd: isOpenSector ? 120 : 62
     };
   }
   if (timeOfDay === 'night') {
-    // Crisp blue-steel night hemisphere & moonlight with soft horizon readability (ZERO pitch-black void!)
+    // Cool silver-steel night hemisphere with readable slate shadows (ZERO pitch-black void!)
     return {
-      skyClear: [0.075, 0.115, 0.195],
-      lightDir: [-0.52, 0.72, -0.45],
-      lightCol: [0.74, 0.86, 1.12],
-      skyCol: [0.28, 0.40, 0.62],
-      groundCol: [0.13, 0.18, 0.27],
-      fogCol: [0.10, 0.15, 0.23],
-      fogStart: 22,
-      fogEnd: 68
+      skyClear: [0.33, 0.37, 0.43],
+      lightDir: [-0.52, 0.68, -0.51],
+      lightCol: [0.50, 0.54, 0.62],
+      skyCol: [0.36, 0.41, 0.49],
+      groundCol: [0.21, 0.23, 0.27],
+      fogCol: [0.35, 0.39, 0.45],
+      fogStart: 21,
+      fogEnd: 58
     };
   }
   if (timeOfDay === 'dusk') {
     return {
-      skyClear: [0.14, 0.12, 0.14],
-      lightDir: [0.76, 0.46, 0.35],
-      lightCol: [0.95, 0.66, 0.42],
-      skyCol: [0.34, 0.32, 0.40],
-      groundCol: [0.16, 0.13, 0.12],
-      fogCol: [0.16, 0.14, 0.16],
-      fogStart: 22,
-      fogEnd: 64
+      skyClear: [0.39, 0.39, 0.42],
+      lightDir: [0.72, 0.50, 0.48],
+      lightCol: [0.62, 0.52, 0.45],
+      skyCol: [0.39, 0.41, 0.47],
+      groundCol: [0.25, 0.24, 0.23],
+      fogCol: [0.41, 0.41, 0.45],
+      fogStart: 21,
+      fogEnd: 58
     };
   }
   if (weather === 'fog_wind') {
     return {
-      skyClear: [0.17, 0.19, 0.21],
-      lightDir: [0.62, 0.52, 0.44],
-      lightCol: [0.84, 0.84, 0.82],
-      skyCol: [0.38, 0.43, 0.48],
-      groundCol: [0.14, 0.14, 0.13],
-      fogCol: [0.20, 0.22, 0.24],
-      fogStart: 26,
-      fogEnd: 78
+      skyClear: [0.45, 0.47, 0.50],
+      lightDir: [0.58, 0.58, 0.57],
+      lightCol: [0.54, 0.55, 0.55],
+      skyCol: [0.44, 0.47, 0.51],
+      groundCol: [0.28, 0.27, 0.26],
+      fogCol: [0.47, 0.49, 0.52],
+      fogStart: 20,
+      fogEnd: 56
     };
   }
   if (weather === 'winter_frost') {
     return {
-      skyClear: [0.19, 0.22, 0.26],
-      lightDir: [0.66, 0.50, 0.46],
-      lightCol: [1.02, 1.02, 1.04],
-      skyCol: [0.42, 0.48, 0.56],
-      groundCol: [0.19, 0.21, 0.24],
-      fogCol: [0.21, 0.24, 0.28],
-      fogStart: 36,
-      fogEnd: 108
+      skyClear: [0.47, 0.50, 0.54],
+      lightDir: [0.60, 0.56, 0.57],
+      lightCol: [0.60, 0.61, 0.63],
+      skyCol: [0.45, 0.49, 0.55],
+      groundCol: [0.30, 0.31, 0.33],
+      fogCol: [0.48, 0.51, 0.55],
+      fogStart: 24,
+      fogEnd: 68
     };
   }
   if (weather === 'mud_thaw') {
     return {
-      skyClear: [0.15, 0.17, 0.19],
-      lightDir: [0.68, 0.48, 0.44],
-      lightCol: [0.98, 0.94, 0.88],
-      skyCol: [0.35, 0.40, 0.46],
-      groundCol: [0.13, 0.12, 0.10],
-      fogCol: [0.17, 0.19, 0.21],
-      fogStart: 48,
-      fogEnd: 138
+      skyClear: [0.43, 0.45, 0.48],
+      lightDir: [0.62, 0.55, 0.56],
+      lightCol: [0.58, 0.57, 0.54],
+      skyCol: [0.42, 0.45, 0.50],
+      groundCol: [0.27, 0.26, 0.24],
+      fogCol: [0.45, 0.47, 0.50],
+      fogStart: 26,
+      fogEnd: 74
     };
   }
   if (isOpenSector && timeOfDay === 'day' && weather !== 'winter_frost') {
-    // Step 6.1: Warm continuous Eastern-Front steppe horizon haze so map edges fade smoothly into steppe distance
-    // (ZERO abrupt dark-grey void border at tactical altitude or MAX_TACTICAL_DIST = 90.0!)
+    // Open-sector silver-steppe horizon haze so map edges fade smoothly into pearl distance
     return {
-      skyClear: weather === 'mud_thaw' ? [0.22, 0.23, 0.16] : [0.25, 0.27, 0.185],
-      lightDir: [0.72, 0.48, 0.42],
-      lightCol: weather === 'mud_thaw' ? [1.00, 0.96, 0.88] : [1.10, 1.05, 0.95],
-      skyCol: [0.35, 0.40, 0.42],
-      groundCol: [0.19, 0.20, 0.14],
-      fogCol: weather === 'mud_thaw' ? [0.23, 0.24, 0.165] : [0.255, 0.275, 0.190],
-      fogStart: weather === 'fog_wind' ? 42 : 76,
-      fogEnd: weather === 'fog_wind' ? 140 : 230
+      skyClear: weather === 'mud_thaw' ? [0.41, 0.43, 0.42] : [0.44, 0.46, 0.45],
+      lightDir: [0.66, 0.54, 0.52],
+      lightCol: weather === 'mud_thaw' ? [0.58, 0.57, 0.54] : [0.62, 0.61, 0.58],
+      skyCol: [0.42, 0.46, 0.50],
+      groundCol: [0.28, 0.28, 0.25],
+      fogCol: weather === 'mud_thaw' ? [0.43, 0.45, 0.44] : [0.46, 0.48, 0.47],
+      fogStart: weather === 'fog_wind' ? 34 : 52,
+      fogEnd: weather === 'fog_wind' ? 110 : 165
     };
   }
-  // High-contrast Eastern-Front Daylight: crisp roofs, roads & vehicle silhouettes (zero whitish milky haze!)
+  // Stage 5.17 Calm Overcast Silver-Grey Daylight: sculpted facades, pearl aerial depth & crisp silhouettes
   return {
-    skyClear: [0.16, 0.185, 0.215],
-    lightDir: [0.72, 0.48, 0.42],
-    lightCol: [1.10, 1.04, 0.96],
-    skyCol: [0.34, 0.40, 0.47],
-    groundCol: [0.14, 0.135, 0.12],
-    fogCol: [0.18, 0.205, 0.23],
-    fogStart: 56,
-    fogEnd: 155
+    skyClear: [0.455, 0.480, 0.515],
+    lightDir: [-0.54, 0.62, 0.57],
+    lightCol: [0.60, 0.60, 0.59],
+    skyCol: [0.43, 0.46, 0.51],
+    groundCol: [0.28, 0.265, 0.245],
+    fogCol: [0.468, 0.494, 0.528],
+    fogStart: 22,
+    fogEnd: 62
   };
 }
 
@@ -5709,6 +5711,58 @@ export class Renderer3D {
       rpgDandelionStarburstCount: (tb.rpgDandelionStarburstCount || 0) + liveSpikyOrDandelion,
       rpgFloatingBlackBlobCount: t516.rpgFloatingBlackBlobCount || 0,
       rpgDirectedImpactBlastOk: (tb.rpgDirectedImpactBlastCount || 0) >= 1
+    };
+  }
+
+  getStage517Telemetry() {
+    const bldgs = Array.isArray(this._buildings) ? this._buildings : [];
+    const toneIds = new Set();
+    const toneNames = new Set();
+    let plinthCount = 0;
+    let recessedWinCount = 0;
+    let corniceCount = 0;
+    let parapetCount = 0;
+    let roofEquipInsideBoundsCount = 0;
+    let enterableCount = 0;
+    for (let i = 0; i < bldgs.length; i++) {
+      const b = bldgs[i];
+      if (!b || !b.isEnterable) continue;
+      enterableCount++;
+      const as = b.archSpec || b.facadeSpec?.archSpec || null;
+      if (as) {
+        if (as.toneId != null) toneIds.add(as.toneId);
+        if (as.toneName) toneNames.add(as.toneName);
+        if (as.hasPlinth) plinthCount++;
+        if (as.recessedWindowCount > 0) recessedWinCount++;
+        if (as.corniceCount > 0) corniceCount++;
+        if (as.hasParapet) parapetCount++;
+        if (as.roofEquipInsideCutaway) roofEquipInsideBoundsCount++;
+      }
+    }
+    const sl = this._smoothedLight || {};
+    return {
+      enterableBuildingsCount: enterableCount,
+      buildingToneVarietyCount: toneIds.size,
+      buildingToneNames: Array.from(toneNames),
+      plinthBuildingsCount: plinthCount,
+      recessedWindowBuildingsCount: recessedWinCount,
+      corniceBuildingsCount: corniceCount,
+      parapetBuildingsCount: parapetCount,
+      roofEquipInsideBoundsCount,
+      buildingArchDetailOk: Boolean(
+        enterableCount > 0 &&
+        toneIds.size >= 3 &&
+        plinthCount === enterableCount &&
+        recessedWinCount === enterableCount &&
+        corniceCount === enterableCount &&
+        parapetCount === enterableCount &&
+        roofEquipInsideBoundsCount === enterableCount
+      ),
+      rearBaseDim: this._rearZoneDimInfo ? { ...this._rearZoneDimInfo } : null,
+      skyClear: sl.skyClear ? sl.skyClear.map((v) => +Number(v).toFixed(3)) : null,
+      fogCol: sl.fogCol ? sl.fogCol.map((v) => +Number(v).toFixed(3)) : null,
+      fogStart: +(this._shLastFogStart || sl.fogStart || 0).toFixed(2),
+      fogEnd: +(this._shLastFogEnd || sl.fogEnd || 0).toFixed(2)
     };
   }
 
@@ -12507,6 +12561,7 @@ export class Renderer3D {
           variant: b.variant ?? 0,
           isDamaged: Boolean(b.isDamaged),
           facadeSpec: b.facadeSpec || null,
+          archSpec: b.archSpec || b.facadeSpec?.archSpec || null,
           isEnterable: Boolean(b.isEnterable),
           hasDoorway: Boolean(b.hasDoorway),
           hasInteriorPartitions: Boolean(b.hasInteriorPartitions),
@@ -14882,9 +14937,9 @@ export class Renderer3D {
               : isFlir
                 ? [0.09, 0.11, 0.14]
                 : isSteppeMap
-                  ? [0.105, 0.112, 0.098]
-                  : [0.08, 0.13, 0.20];
-            const baseFogAlpha = hasCache ? 0.16 : (isNvg ? 0.40 : isFlir ? 0.40 : (isSteppeMap ? 0.54 : 0.48));
+                  ? [0.24, 0.25, 0.24]
+                  : [0.25, 0.28, 0.32];
+            const baseFogAlpha = hasCache ? 0.16 : (isNvg ? 0.40 : isFlir ? 0.40 : (isSteppeMap ? 0.38 : 0.36));
             const fogAlpha3d = isFogged ? baseFogAlpha : baseFogAlpha * satFadeFactor;
             this._lastFogCol3d = fogCol3d;
             batch.appendBuilder(buildTileOverlayQuad(wx, wy + hBoost, wz, S * 1.001, fogCol3d, 0, fogAlpha3d, 0.0));
@@ -15463,10 +15518,11 @@ export class Renderer3D {
       const dimF = this._squadCamDimFactor;
       const cf = clamp(this._canyonFactor || 0, 0, 1);
       const isPolygon = state?.scenarioId === 'bakhmut_polygon';
-      // Cold blue-grey twilight haze in SquadCam (meanLuma ~39-41.2, <=42): buildings, walls & soldiers stay crisply readable (ZERO blackout!)
-      const sunMult = 1.0 - (isPolygon ? (0.752 + 0.13 * cf) : (0.66 + 0.13 * cf)) * dimF;
-      const ambMult = 1.0 - (isPolygon ? (0.696 + 0.13 * cf) : (0.60 + 0.14 * cf)) * dimF;
-      const groundMult = 1.0 - (isPolygon ? (0.728 + 0.12 * cf) : (0.655 + 0.12 * cf)) * dimF;
+      // Stage 5.17 Node 1.1 & 1.2: Calm silver-grey SquadCam street light & pearl-silver aerial mist
+      // (nearest 4-5 tiles crystal-sharp without milky washout; distant blocks step softly into pearl-silver depth!)
+      const sunMult = 1.0 - (0.08 + 0.10 * cf) * dimF;
+      const ambMult = 1.0 - (0.06 + 0.08 * cf) * dimF;
+      const groundMult = 1.0 - (0.06 + 0.08 * cf) * dimF;
       // Distant horizon fog flashes every 10.5–14.5s inside SquadCam (subtle ambient lift + delayed WebAudio rumble, ZERO map explosions!)
       if (squadStep.active && !squadStep.exiting) {
         this._shFlashCooldownSec -= dimDtSec;
@@ -15481,31 +15537,30 @@ export class Renderer3D {
         this._shFlashPulse = Math.max(0, this._shFlashPulse - dimDtSec * 1.85);
       }
       const fp = this._shFlashPulse;
-      const fogPull = dimF * (isPolygon ? 1.0 : 0.86);
-      const mistMix = (isPolygon ? 0.88 : 0.80) * fogPull;
+      const fogPull = dimF * (isPolygon ? 1.0 : 0.90);
+      const mistMix = (isPolygon ? 0.78 : 0.72) * fogPull;
       fl.lightDir[0] = baseLight.lightDir[0]; fl.lightDir[1] = baseLight.lightDir[1]; fl.lightDir[2] = baseLight.lightDir[2];
-      // Hard twilight/night readability floor so dusk/night + canyonFactor NEVER collapse into a black screen
-      fl.lightCol[0] = Math.max(0.132, baseLight.lightCol[0] * sunMult);
-      fl.lightCol[1] = Math.max(0.126, baseLight.lightCol[1] * sunMult);
-      fl.lightCol[2] = Math.max(0.120, baseLight.lightCol[2] * sunMult);
-      fl.skyCol[0] = Math.max(0.064, baseLight.skyCol[0] * ambMult) + 0.10 * fp;
-      fl.skyCol[1] = Math.max(0.076, baseLight.skyCol[1] * ambMult) + 0.065 * fp;
-      fl.skyCol[2] = Math.max(0.092, baseLight.skyCol[2] * ambMult) + 0.04 * fp;
-      fl.groundCol[0] = Math.max(0.026, baseLight.groundCol[0] * groundMult);
-      fl.groundCol[1] = Math.max(0.028, baseLight.groundCol[1] * groundMult);
-      fl.groundCol[2] = Math.max(0.032, baseLight.groundCol[2] * groundMult);
-      const baseFogR = baseLight.fogCol[0] * ambMult;
-      const baseFogG = baseLight.fogCol[1] * ambMult;
-      const baseFogB = baseLight.fogCol[2] * ambMult;
-      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.089 : 0.098, mistMix) + 0.11 * fp;
-      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.108 : 0.118, mistMix) + 0.075 * fp;
-      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.142 : 0.152, mistMix) + 0.045 * fp;
-      fl.skyClear[0] = lerp(baseLight.skyClear[0] * ambMult, isPolygon ? 0.062 : 0.070, mistMix) + 0.10 * fp;
-      fl.skyClear[1] = lerp(baseLight.skyClear[1] * ambMult, isPolygon ? 0.077 : 0.086, mistMix) + 0.07 * fp;
-      fl.skyClear[2] = lerp(baseLight.skyClear[2] * ambMult, isPolygon ? 0.111 : 0.120, mistMix) + 0.045 * fp;
-      // Viscous Silent Hill street fog: nearest 2-3 tiles sharp, narrow alleys pull fog to 6.0m..15.2m!
-      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (7.4 - 1.4 * cf) : (7.0 - 1.2 * cf), fogPull);
-      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (18.8 - 3.6 * cf) : (21.0 - 4.8 * cf), fogPull);
+      fl.lightCol[0] = Math.max(0.38, baseLight.lightCol[0] * sunMult);
+      fl.lightCol[1] = Math.max(0.38, baseLight.lightCol[1] * sunMult);
+      fl.lightCol[2] = Math.max(0.38, baseLight.lightCol[2] * sunMult);
+      fl.skyCol[0] = Math.max(0.32, baseLight.skyCol[0] * ambMult) + 0.05 * fp;
+      fl.skyCol[1] = Math.max(0.35, baseLight.skyCol[1] * ambMult) + 0.04 * fp;
+      fl.skyCol[2] = Math.max(0.39, baseLight.skyCol[2] * ambMult) + 0.03 * fp;
+      fl.groundCol[0] = Math.max(0.20, baseLight.groundCol[0] * groundMult);
+      fl.groundCol[1] = Math.max(0.19, baseLight.groundCol[1] * groundMult);
+      fl.groundCol[2] = Math.max(0.18, baseLight.groundCol[2] * groundMult);
+      const baseFogR = baseLight.fogCol[0];
+      const baseFogG = baseLight.fogCol[1];
+      const baseFogB = baseLight.fogCol[2];
+      fl.fogCol[0] = lerp(baseFogR, isPolygon ? 0.452 : 0.448, mistMix) + 0.05 * fp;
+      fl.fogCol[1] = lerp(baseFogG, isPolygon ? 0.478 : 0.474, mistMix) + 0.04 * fp;
+      fl.fogCol[2] = lerp(baseFogB, isPolygon ? 0.514 : 0.508, mistMix) + 0.03 * fp;
+      fl.skyClear[0] = lerp(baseLight.skyClear[0], isPolygon ? 0.445 : 0.440, mistMix) + 0.05 * fp;
+      fl.skyClear[1] = lerp(baseLight.skyClear[1], isPolygon ? 0.472 : 0.466, mistMix) + 0.04 * fp;
+      fl.skyClear[2] = lerp(baseLight.skyClear[2], isPolygon ? 0.508 : 0.502, mistMix) + 0.03 * fp;
+      // Pearl-grey street perspective: nearest 4-5 tiles (10.5m) sharp & clean, mid/far blocks fade softly to 27..30m!
+      fl.fogStart = lerp(baseLight.fogStart, isPolygon ? (10.8 - 1.2 * cf) : (10.4 - 1.0 * cf), fogPull);
+      fl.fogEnd = lerp(baseLight.fogEnd, isPolygon ? (29.5 - 3.2 * cf) : (31.0 - 3.6 * cf), fogPull);
       light = fl;
     } else {
       this._shFlashPulse = 0;
@@ -19222,9 +19277,9 @@ export class Renderer3D {
     let fogColActive = light.fogCol;
     if (stormV > 0.005 && this._scratchStormFogCol) {
       const blend = stormV * 0.32;
-      this._scratchStormFogCol[0] = light.fogCol[0] + (0.24 - light.fogCol[0]) * blend;
-      this._scratchStormFogCol[1] = light.fogCol[1] + (0.27 - light.fogCol[1]) * blend;
-      this._scratchStormFogCol[2] = light.fogCol[2] + (0.31 - light.fogCol[2]) * blend;
+      this._scratchStormFogCol[0] = light.fogCol[0] + (0.40 - light.fogCol[0]) * blend;
+      this._scratchStormFogCol[1] = light.fogCol[1] + (0.42 - light.fogCol[1]) * blend;
+      this._scratchStormFogCol[2] = light.fogCol[2] + (0.45 - light.fogCol[2]) * blend;
       fogColActive = this._scratchStormFogCol;
     }
     gl.uniform3fv(P.u.uFogCol, fogColActive);
@@ -21069,7 +21124,7 @@ export class Renderer3D {
       gl.uniform1f(Pc.u.uHasDepth, 0.0);
     }
     gl.uniform2f(Pc.u.uTexelSize, 1.0 / sh.postW, 1.0 / sh.postH);
-    gl.uniform1f(Pc.u.uBloomStrength, isFlir ? 0.25 : 0.56);
+    gl.uniform1f(Pc.u.uBloomStrength, isFlir ? 0.25 : 0.42);
     gl.uniform1f(Pc.u.uFlir, flirUniform);
     gl.uniform1f(Pc.u.uAnalogGlitch, this._analogGlitch || 0.0);
     gl.uniform1f(Pc.u.uTime, timeSec);
