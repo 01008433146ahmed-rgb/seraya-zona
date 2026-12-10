@@ -5826,125 +5826,25 @@ export class Renderer {
 
     const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
 
-    // Step 7.1 Unmistakable Selection UX: pulsing tactical amber (#E2A028) ground ring under active unit!
-    // Suppressed in SquadCam so wet dark asphalt & soldier boots never get a neon-yellow boardgame ring/diamond!
+    // Stage 5.14 Node 1.1: Removed large pulsing concentric turquoise reticle ellipses around active squad in Overview
+    // (selection is denoted strictly by a restrained thin flat 3D cell border frame, overviewReticleRingCount = 0!).
+    this._overviewReticleRingCount = 0;
     if (hasSelectedAlly && !isSquadCamNow) {
-      const selLive = this.renderer3d.getUnitLiveTilePos?.(sel.uid);
-      const sxTile = selLive ? selLive.x : sel.x;
-      const syTile = selLive ? selLive.y : sel.y;
-      const feetSp = this.renderer3d.projectTileToScreen(state, sxTile, syTile, 0.06);
-      const selPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.2);
-      if (feetSp && feetSp.visible) {
-        ctx.save();
-        const rX = 25 + selPulse * 4.5;
-        const rY = 12.5 + selPulse * 2.2;
-        ctx.strokeStyle = `rgba(56, 206, 184, ${(0.72 + 0.20 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 2.2;
-        ctx.beginPath();
-        ctx.ellipse(feetSp.x, feetSp.y, rX, rY, 0, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(176, 240, 230, ${(0.46 + 0.20 * selPulse).toFixed(2)})`;
-        ctx.lineWidth = 1.2;
-        ctx.beginPath();
-        ctx.ellipse(feetSp.x, feetSp.y, rX * 0.72, rY * 0.72, 0, 0, Math.PI * 2);
-        ctx.stroke();
-        markerStats.selectedGoldenRingDrawn = true;
-
-        // Turn-1 Onboarding Step 2: crisp non-blocking cover destination ring on recommended cover tile
-        const onbCover = (uiState?.onboarding?.active && uiState.onboarding.step === 2)
-          ? uiState.onboarding.coverTile
-          : null;
-        if (onbCover && isInBounds(state, onbCover.x, onbCover.y)) {
-          const covSp = this.renderer3d.projectTileToScreen(state, onbCover.x, onbCover.y, 0.08);
-          if (covSp && covSp.visible) {
-            const cPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.8);
-            ctx.save();
-            ctx.strokeStyle = `rgba(74, 222, 128, ${(0.75 + 0.22 * cPulse).toFixed(2)})`;
-            ctx.lineWidth = 2.4;
-            ctx.beginPath();
-            ctx.ellipse(covSp.x, covSp.y, 22 + cPulse * 5, 11 + cPulse * 2.5, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(56, 206, 184, ${(0.65 + 0.25 * cPulse).toFixed(2)})`;
-            ctx.lineWidth = 1.4;
-            ctx.beginPath();
-            ctx.ellipse(covSp.x, covSp.y, 15 + cPulse * 3, 7.5 + cPulse * 1.5, 0, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-
-        // Minimalist overhead markers: skip floating gold diamond + chevron above selected unit (selection shown cleanly on icon badge)
-        if (false) {
-        const selTileNow = getTile(state, Math.round(sxTile), Math.round(syTile));
-        const selInBldg = Boolean(selTileNow && (selTileNow.type === 'building' || selTileNow.type === 'urban_block'));
-        const selTopLift = selInBldg ? 3.55 : 2.15;
-        const topSp = this.renderer3d.projectTileToScreen(state, sxTile, syTile, selTopLift);
-        if (topSp && topSp.visible) {
-          const bob = Math.sin(timeSec * 4.4) * 3.0;
-          const mx = topSp.x;
-          const my = topSp.y - 26 + bob;
-          const dR = 6.5 + selPulse * 1.2;
+      const onbCover = (uiState?.onboarding?.active && uiState.onboarding.step === 2)
+        ? uiState.onboarding.coverTile
+        : null;
+      if (onbCover && isInBounds(state, onbCover.x, onbCover.y)) {
+        const covSp = this.renderer3d.projectTileToScreen(state, onbCover.x, onbCover.y, 0.08);
+        if (covSp && covSp.visible) {
+          const cPulse = 0.5 + 0.5 * Math.sin(timeSec * 5.8);
           ctx.save();
-          ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
-          ctx.shadowBlur = 9;
-          // Crisp dark contrast outline under glowing gold diamond
+          ctx.strokeStyle = `rgba(74, 182, 108, ${(0.70 + 0.20 * cPulse).toFixed(2)})`;
+          ctx.lineWidth = 2.0;
           ctx.beginPath();
-          ctx.moveTo(mx, my - dR);
-          ctx.lineTo(mx + dR, my);
-          ctx.lineTo(mx, my + dR);
-          ctx.lineTo(mx - dR, my);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
-          ctx.fill();
-          ctx.strokeStyle = '#fde047';
-          ctx.lineWidth = 1.8;
-          ctx.stroke();
-          // Tiny bright gold center core
-          ctx.fillStyle = '#fef9c3';
-          ctx.beginPath();
-          ctx.arc(mx, my, 2.0, 0, Math.PI * 2);
-          ctx.fill();
-          // Thin downward V-chevron pointer underneath diamond
-          ctx.beginPath();
-          ctx.moveTo(mx - 5.5, my + dR + 3.5);
-          ctx.lineTo(mx, my + dR + 8.5);
-          ctx.lineTo(mx + 5.5, my + dR + 3.5);
-          ctx.strokeStyle = `rgba(253, 224, 71, ${(0.78 + 0.22 * selPulse).toFixed(2)})`;
-          ctx.lineWidth = 1.7;
-          ctx.lineCap = 'round';
-          ctx.lineJoin = 'round';
+          ctx.ellipse(covSp.x, covSp.y, 20 + cPulse * 4, 10 + cPulse * 2, 0, 0, Math.PI * 2);
           ctx.stroke();
           ctx.restore();
-          markerStats.selectedChevronDrawn = true;
         }
-        }
-
-        // Thin dashed golden anchor line from selected unit's feet to hovered tile under mouse cursor
-        // Suppressed whenever an HQ Support targeting mode (`hq_satellite`, `hq_artillery`, `hq_missile`) is active!
-        const actModeAnchor = state.activeActionMode || 'normal';
-        const isHqAnchorMode = actModeAnchor === 'hq_satellite' || actModeAnchor === 'hq_artillery' || actModeAnchor === 'hq_missile';
-        const isPolygonNow = state.scenarioId === 'bakhmut_polygon';
-        const hovAnchor = state.hoverTile;
-        if (!isHqAnchorMode && !isPolygonNow && hovAnchor && isInBounds(state, hovAnchor.x, hovAnchor.y) && (hovAnchor.x !== sel.x || hovAnchor.y !== sel.y)) {
-          const hovSp = this.renderer3d.projectTileToScreen(state, hovAnchor.x, hovAnchor.y, 0.08);
-          if (hovSp && hovSp.visible) {
-            ctx.strokeStyle = 'rgba(250, 204, 21, 0.72)';
-            ctx.lineWidth = 1.6;
-            ctx.setLineDash([6, 5]);
-            ctx.beginPath();
-            ctx.moveTo(feetSp.x, feetSp.y);
-            ctx.lineTo(hovSp.x, hovSp.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            ctx.fillStyle = '#fde047';
-            ctx.beginPath();
-            ctx.arc(hovSp.x, hovSp.y, 3.2, 0, Math.PI * 2);
-            ctx.fill();
-            markerStats.anchorLineDrawn = true;
-          }
-        }
-        ctx.restore();
       }
     }
 
@@ -5988,7 +5888,13 @@ export class Renderer {
       // zero duplicate 2D canvas square boxes peeking behind shields! Keep icon coverage stats accurate.
       if (u.team !== 'player' && (u.typeId === 'tnk' || u.typeId === 'for' || u.typeId === 'fpv_fiber' || u.typeId === 'ew')) {
         if (!uiState.cinemaDemoActive) {
-          const ik = u.typeId === 'tnk' ? 'tank' : (u.typeId === 'fpv_fiber' ? 'fpv' : 'support');
+          const ik = u.typeId === 'tnk'
+            ? 'tank'
+            : u.typeId === 'fpv_fiber'
+              ? 'fpv'
+              : u.typeId === 'for'
+                ? 'fort'
+                : 'ew';
           markerStats.unitTypeIconsCount++;
           if (!markerStats.iconTypesCovered.includes(ik)) {
             markerStats.iconTypesCovered.push(ik);
@@ -6188,17 +6094,31 @@ export class Renderer {
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
 
-      // Stage 5 Node 2: Track tactical unit-type icon coverage cleanly (0 DOM churn, compact <= 24x17 vector badge)
+      // Stage 5.14 Node 3.2: Distinct tactical silhouette per unit class (ONLY `tnk` uses tank silhouette -> duplicateTankIconCount = 0;
+      // all infantry/ambush divisions share unified helmeted soldier icon -> infantryIconsConsistentOk = true!).
       const tidIcon = u.typeId;
       const iconKind = (tidIcon === 'fpv' || tidIcon === 'fpv_fiber' || tidIcon === 'rec' || tidIcon === 'uav' || tidIcon === 'bmb' || tidIcon === 'hel' || def?.chassis === 'air_low' || def?.chassis === 'air_high')
         ? 'fpv'
-        : (tidIcon === 'tnk' || tidIcon === 'apc' || tidIcon === 'ifv' || tidIcon === 'tec' || tidIcon === 'art' || tidIcon === 'mrl' || tidIcon === 'aa' || def?.chassis === 'tracked' || def?.chassis === 'wheeled')
+        : (tidIcon === 'tnk')
           ? 'tank'
-          : (tidIcon === 'mor')
-            ? 'mortar'
-            : (tidIcon === 'for' || tidIcon === 'ew' || tidIcon === 'rer_station' || tidIcon === 'hq_bunker')
-              ? 'support'
-              : 'infantry';
+          : (tidIcon === 'mrl' || tidIcon === 'art')
+            ? 'mrl'
+            : (tidIcon === 'aa')
+              ? 'aa'
+              : (tidIcon === 'atg')
+                ? 'atgm'
+                : (tidIcon === 'apc' || tidIcon === 'ifv' || tidIcon === 'tec' || tidIcon === 'supply_truck' || def?.chassis === 'wheeled' || def?.chassis === 'tracked')
+                  ? 'apc'
+                  : (tidIcon === 'mor')
+                    ? 'mortar'
+                    : (tidIcon === 'for' || tidIcon === 'hq_bunker')
+                      ? 'fort'
+                      : (tidIcon === 'ew' || tidIcon === 'rer_station')
+                        ? 'ew'
+                        : 'infantry';
+      if (isEnemy && markerStats.enemyBadges.length > 0) {
+        markerStats.enemyBadges[markerStats.enemyBadges.length - 1].iconClass = iconKind;
+      }
       if (!uiState.cinemaDemoActive) {
         markerStats.unitTypeIconsCount++;
         if (!markerStats.iconTypesCovered.includes(iconKind)) {
@@ -6451,29 +6371,121 @@ export class Renderer {
                 c.arc(icx + wx, icy + 3.4, 1.05, 0, Math.PI * 2);
                 c.fill();
               }
+            } else if (iconKind === 'mrl') {
+              // MLRS / Rocket Artillery (`mrl` / `art`): unmistakable elevated 3-tube rocket launcher pack on low truck bed (NOT a tank!)
+              c.lineWidth = 1.55;
+              c.beginPath();
+              c.moveTo(icx - 7.4, icy + 4.4);
+              c.lineTo(icx + 6.4, icy + 4.4);
+              c.stroke();
+              // Forward cab block
+              roundRectPath(c, icx - 7.2, icy + 1.0, 3.8, 3.3, 0.7);
+              c.fill();
+              // Two distinct truck wheels
+              c.lineWidth = 1.15;
+              for (const wx of [-4.8, 3.4]) {
+                c.beginPath();
+                c.arc(icx + wx, icy + 5.1, 1.35, 0, Math.PI * 2);
+                c.fill();
+              }
+              // Elevated angled 3-rail rocket salvo pod pointing up-right (~36 deg)
+              c.lineWidth = 1.45;
+              for (const off of [-2.1, 0.0, 2.1]) {
+                c.beginPath();
+                c.moveTo(icx - 2.2 + off * 0.42, icy + 2.2 + off * 0.56);
+                c.lineTo(icx + 6.4 + off * 0.42, icy - 4.4 + off * 0.56);
+                c.stroke();
+              }
+            } else if (iconKind === 'apc') {
+              // APC / BTR / Support Truck: flat-roofed wheeled transport hull with 3 equal wheels (NO tank main cannon!)
+              c.beginPath();
+              c.moveTo(icx - 7.6, icy + 3.4);
+              c.lineTo(icx - 6.2, icy - 1.2);
+              c.lineTo(icx + 5.4, icy - 1.2);
+              c.lineTo(icx + 7.6, icy + 1.6);
+              c.lineTo(icx + 7.0, icy + 3.6);
+              c.closePath();
+              c.fill();
+              c.fillStyle = isEnemy ? '#171c22' : '#101815';
+              for (const wx of [-4.6, 0.0, 4.6]) {
+                c.beginPath();
+                c.arc(icx + wx, icy + 4.2, 1.55, 0, Math.PI * 2);
+                c.fill();
+              }
+              c.fillStyle = icoCol;
+              for (const wx of [-4.6, 0.0, 4.6]) {
+                c.beginPath();
+                c.arc(icx + wx, icy + 4.2, 0.85, 0, Math.PI * 2);
+                c.fill();
+              }
+            } else if (iconKind === 'aa') {
+              // Air Defense (`aa`): low hull + twin steep 65-deg anti-air autocannons + top radar arc
+              roundRectPath(c, icx - 6.4, icy + 2.2, 12.8, 3.0, 0.9);
+              c.fill();
+              c.lineWidth = 1.45;
+              c.beginPath();
+              c.moveTo(icx - 1.4, icy + 2.0); c.lineTo(icx + 3.8, icy - 5.2);
+              c.moveTo(icx + 1.2, icy + 2.2); c.lineTo(icx + 6.2, icy - 4.6);
+              c.stroke();
+              c.lineWidth = 1.15;
+              c.beginPath();
+              c.arc(icx - 3.2, icy - 1.4, 2.5, Math.PI * 0.75, Math.PI * 1.55);
+              c.stroke();
+            } else if (iconKind === 'atgm') {
+              // ATGM (`atg`): horizontal missile launch canister on tripod legs
+              c.lineWidth = 2.2;
+              c.beginPath();
+              c.moveTo(icx - 6.8, icy - 1.2);
+              c.lineTo(icx + 6.8, icy - 1.2);
+              c.stroke();
+              c.lineWidth = 1.25;
+              c.beginPath();
+              c.moveTo(icx - 0.6, icy - 0.4); c.lineTo(icx - 4.8, icy + 5.2);
+              c.moveTo(icx + 0.6, icy - 0.4); c.lineTo(icx + 4.8, icy + 5.2);
+              c.moveTo(icx, icy - 0.4); c.lineTo(icx, icy + 5.0);
+              c.stroke();
             } else if (iconKind === 'mortar') {
-              // Mortar: unmistakable angled mortar tube on bipod legs with grounded baseplate
+              // Mortar: unmistakable angled mortar tube on bipod legs with grounded baseplate & bomb tip
               c.lineWidth = 1.65;
               c.beginPath();
               c.moveTo(icx - 6.6, icy + 5.2);
               c.lineTo(icx + 6.4, icy + 5.2);
               c.stroke();
               // Heavy angled mortar barrel tube
-              c.lineWidth = 2.35;
+              c.lineWidth = 2.4;
               c.beginPath();
-              c.moveTo(icx - 4.0, icy + 4.6);
-              c.lineTo(icx + 4.8, icy - 5.0);
+              c.moveTo(icx - 4.2, icy + 4.5);
+              c.lineTo(icx + 4.2, icy - 4.4);
               c.stroke();
+              // Mortar bomb warhead tip emerging at muzzle
+              c.beginPath();
+              c.arc(icx + 5.2, icy - 5.4, 1.15, 0, Math.PI * 2);
+              c.fill();
               // Bipod support legs bracing tube to baseplate
               c.lineWidth = 1.25;
               c.beginPath();
-              c.moveTo(icx + 1.0, icy - 0.6);
+              c.moveTo(icx + 0.8, icy - 0.5);
               c.lineTo(icx + 4.6, icy + 4.8);
-              c.moveTo(icx + 0.2, icy + 0.4);
+              c.moveTo(icx + 0.0, icy + 0.4);
               c.lineTo(icx + 1.8, icy + 4.8);
               c.stroke();
-            } else if (iconKind === 'support') {
-              // EW / Support / HQ: parabolic radar dish with signal waves (zero NATO diamond!)
+            } else if (iconKind === 'fort') {
+              // OP / Strongpoint (`for` / `hq_bunker`): reinforced concrete pillbox/ДОТ dome with dark horizontal embrasure slit
+              c.beginPath();
+              c.moveTo(icx - 7.6, icy + 4.6);
+              c.lineTo(icx - 6.0, icy - 1.6);
+              c.lineTo(icx - 3.2, icy - 3.4);
+              c.lineTo(icx + 3.2, icy - 3.4);
+              c.lineTo(icx + 6.0, icy - 1.6);
+              c.lineTo(icx + 7.6, icy + 4.6);
+              c.closePath();
+              c.fill();
+              c.fillStyle = isEnemy ? '#171c22' : '#101815';
+              roundRectPath(c, icx - 4.8, icy - 0.6, 9.6, 2.3, 0.5);
+              c.fill();
+              c.fillStyle = icoCol;
+            } else if (iconKind === 'ew' || iconKind === 'support') {
+              // EW / SIGINT (`ew` / `rer_station`): parabolic radar dish with signal waves (zero NATO diamond!)
               c.lineWidth = 1.25;
               c.beginPath();
               c.moveTo(icx - 4.8, icy + 5.4);
@@ -6770,68 +6782,12 @@ export class Renderer {
       !(['hq_satellite', 'hq_artillery', 'hq_missile'].includes(state.activeActionMode || '')) &&
       (sel.typeId === 'inf' || sel.typeId === 'ass' || selDefForBldg?.category === 'infantry')
     );
-    if (isSelInfantryForCover && typeof this.renderer3d?.projectTileToScreen === 'function') {
-      const moveTiles = Array.isArray(state.highlights?.move) ? state.highlights.move : [];
-      const seenEnterable = this._scratchEnterable;
-      seenEnterable.clear();
-      const bldgPulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
-      const isPolySquadCam = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
-      const hovBldg = state.hoverTile;
-      for (let mi = 0; mi < moveTiles.length; mi++) {
-        const mt = moveTiles[mi];
-        if (!mt) continue;
-        const tile = getTile(state, mt.x, mt.y);
-        // Only genuinely enterable buildings (`building`) — strictly exclude `urban_block` & impassable ruins!
-        if (!tile || tile.type !== 'building') continue;
-        const occ = getUnitAt(state, mt.x, mt.y);
-        if (occ && occ.alive) continue;
-        const bKey = `${mt.x},${mt.y}`;
-        if (seenEnterable.has(bKey)) continue;
-        seenEnterable.add(bKey);
-        // In eye-level Bakhmut SquadCam, never float green roof squares or shields up in the misty sky!
-        // Show only a clean doorway-level shield emblem when the player hovers that enterable building.
-        if (isPolySquadCam && (!hovBldg || hovBldg.x !== mt.x || hovBldg.y !== mt.y)) continue;
-        const bRec = this.renderer3d._buildingCutMap?.get?.(bKey);
-        const roofLift = isPolySquadCam ? 1.15 : (bRec ? Math.max(0.55, bRec.currentHeight + 0.05) : 1.72);
-        // Clean frameless vector Shield cover icon ONLY above enterable building roof (ZERO rectangular backdrop/frame!)
-        const cc = this.renderer3d.projectTileToScreen(state, mt.x, mt.y, isPolySquadCam ? 1.15 : (roofLift + 0.25));
-        if (cc && cc.visible) {
-          const sx = cc.x;
-          const sy = cc.y;
-          ctx.save();
-          ctx.fillStyle = 'rgba(7, 22, 18, 0.86)';
-          ctx.strokeStyle = '#34d399';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          ctx.moveTo(sx, sy - 9);
-          ctx.lineTo(sx + 7.5, sy - 5.8);
-          ctx.lineTo(sx + 6.5, sy + 2.2);
-          ctx.quadraticCurveTo(sx + 4.5, sy + 7.5, sx, sy + 10);
-          ctx.quadraticCurveTo(sx - 4.5, sy + 7.5, sx - 6.5, sy + 2.2);
-          ctx.lineTo(sx - 7.5, sy - 5.8);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          // Subtle inner shield highlight bar
-          ctx.fillStyle = '#6ee7b7';
-          ctx.beginPath();
-          ctx.moveTo(sx, sy - 5.5);
-          ctx.lineTo(sx + 3.8, sy - 3.6);
-          ctx.lineTo(sx + 3.1, sy + 1.5);
-          ctx.lineTo(sx, sy + 5.6);
-          ctx.lineTo(sx - 3.1, sy + 1.5);
-          ctx.lineTo(sx - 3.8, sy - 3.6);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        }
-      }
-      // Dark "ЗАНЯТО" / "OCCUPIED" rooftop text rectangles removed for clean minimal roofs!
-    }
+    // Stage 5.14 Node 1.3: Keep building roofs 100% clean (0 rooftop emerald shield badges or roof fills in Overview/SquadCam!).
 
     // 1a-fpv-range. RC3.8: Isolated crisp thin max-strike-range perimeter contour whenever an FPV squad is selected
     let fpvRangeEdgesDrawn = 0;
     if (
+      !isSquadCamNow &&
       !uiState.cinemaDemoActive &&
       !state.over &&
       state.activeTeam === 'player' &&
@@ -7520,61 +7476,9 @@ export class Renderer {
             this._lastHoverCanvasRoutePlatesCount = (this._lastHoverCanvasRoutePlatesCount || 0) + 1;
           }
         }
-        // Live Hover Cover-Shield Indicator on reachable move tiles adjacent to walls/cars/barricades/ruins (0 GC, 0 flicker!)
-        if (!isHqTargetModeHud && (uiState.hoverReachableMove || (state.highlights?.move || []).some((m) => m && m.x === hovTelemetry.x && m.y === hovTelemetry.y))) {
-          const covInfo = this.renderer3d.getHoverCoverInfo?.(state, hovTelemetry.x, hovTelemetry.y);
-          if (covInfo && covInfo.level !== 'none') {
-            const covSp = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 0.64);
-            if (covSp && covSp.visible) {
-              const isFullCov = covInfo.level === 'full';
-              const sx = Math.round(covSp.x);
-              const sy = Math.round(covSp.y);
-              const sr = 10.5;
-              ctx.save();
-              // Soft dark tactical pill backdrop behind shield icon
-              ctx.beginPath();
-              ctx.arc(sx, sy, sr + 3.2, 0, Math.PI * 2);
-              ctx.fillStyle = 'rgba(7, 11, 18, 0.84)';
-              ctx.fill();
-              ctx.strokeStyle = isFullCov ? 'rgba(56, 189, 248, 0.85)' : 'rgba(251, 191, 36, 0.85)';
-              ctx.lineWidth = 1.4;
-              ctx.stroke();
-
-              // Crisp vector tactical shield silhouette (solid cyan = full cover; half-filled amber = partial cover!)
-              const traceShield = (halfOnly) => {
-                ctx.beginPath();
-                ctx.moveTo(sx, sy - 7.5);
-                if (halfOnly) {
-                  ctx.lineTo(sx, sy + 7.8);
-                  ctx.quadraticCurveTo(sx - 6.6, sy + 4.2, sx - 6.8, sy - 4.2);
-                  ctx.closePath();
-                } else {
-                  ctx.lineTo(sx + 6.8, sy - 4.2);
-                  ctx.quadraticCurveTo(sx + 6.6, sy + 4.2, sx, sy + 7.8);
-                  ctx.quadraticCurveTo(sx - 6.6, sy + 4.2, sx - 6.8, sy - 4.2);
-                  ctx.closePath();
-                }
-              };
-              if (isFullCov) {
-                traceShield(false);
-                ctx.fillStyle = '#38bdf8';
-                ctx.fill();
-                ctx.strokeStyle = '#e0f2fe';
-                ctx.lineWidth = 1.15;
-                ctx.stroke();
-              } else {
-                traceShield(true);
-                ctx.fillStyle = '#fbbf24';
-                ctx.fill();
-                traceShield(false);
-                ctx.strokeStyle = '#fde68a';
-                ctx.lineWidth = 1.25;
-                ctx.stroke();
-              }
-              ctx.restore();
-            }
-          }
-        }
+        // Stage 5.14 Node 3.1: Removed round gold-and-black hover cover-shield circle on reachable move routes
+        // (goldBlackRouteSignCount = 0; cover status is displayed calmly in standard squad HUD!).
+        this._goldBlackRouteSignCount = 0;
 
         // Stage 5.11 Node 2.3: Unified DOM badge handles move routes (0 duplicate canvas plaques!)
         const apPrev = uiState.hoverApPreview;
@@ -8755,17 +8659,13 @@ export class Renderer {
         const borderCol = co.tone === 'contact'
           ? 'rgba(251, 113, 133, 0.85)'
           : co.tone === 'overwatch'
-            ? 'rgba(52, 211, 153, 0.85)'
-            : co.tone === 'warn'
-              ? 'rgba(251, 191, 36, 0.88)'
-              : 'rgba(125, 211, 252, 0.82)';
+            ? 'rgba(74, 178, 108, 0.82)'
+            : 'rgba(164, 176, 190, 0.44)';
         const textCol = co.tone === 'contact'
           ? '#fecdd3'
           : co.tone === 'overwatch'
             ? '#d1fae5'
-            : co.tone === 'warn'
-              ? '#fef08a'
-              : '#e0f2fe';
+            : '#e2e8f0';
         roundRectPath(ctx, drawX, drawY, tw, th, 4);
         ctx.fillStyle = 'rgba(8, 12, 18, 0.84)';
         ctx.fill();
@@ -9532,9 +9432,9 @@ export class Renderer {
     const canMineMoves = sel2dHasAp ? (hi.move || []).filter((m) => m && m.canMineAfterMove) : [];
     if (canMineMoves.length > 0) {
       this._drawTileSetZone(ctx, state, canMineMoves, {
-        fill: 'rgba(34, 211, 238, 0.05)',
-        stroke: 'rgba(34, 211, 238, 0.88)',
-        lineWidth: 1.8,
+        fill: 'rgba(64, 158, 92, 0.07)',
+        stroke: 'rgba(92, 186, 118, 0.78)',
+        lineWidth: 1.6,
         dashed: false
       });
     }
@@ -9660,16 +9560,16 @@ export class Renderer {
         ctx.lineWidth = 2.2;
         ctx.stroke();
       } else if (hKind2d === 'cover') {
-        ctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
+        ctx.fillStyle = 'rgba(74, 168, 100, 0.19)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 232, 248, 0.96)';
-        ctx.lineWidth = 2.1;
+        ctx.strokeStyle = 'rgba(104, 198, 128, 0.92)';
+        ctx.lineWidth = 2.0;
         ctx.stroke();
       } else if (hKind2d === 'move') {
-        ctx.fillStyle = 'rgba(34, 197, 94, 0.16)';
+        ctx.fillStyle = 'rgba(64, 154, 88, 0.16)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(74, 222, 128, 0.94)';
-        ctx.lineWidth = 2.0;
+        ctx.strokeStyle = 'rgba(96, 186, 118, 0.88)';
+        ctx.lineWidth = 1.9;
         ctx.stroke();
       } else if (hKind2d === 'unreachable') {
         ctx.fillStyle = 'rgba(220, 68, 74, 0.10)';

@@ -5094,7 +5094,7 @@ export class GameLoop {
       this._lastSquadIncomingFireMs = performance.now();
       if (inSqCamNow) {
         this.ui?.triggerSquadCamHitVignette?.(260);
-        this.renderer?.spawnSquadCallout?.(tx, ty, t(s.lang || 'ru', 'callout.take_cover'), 'warn', 1450);
+        // Stage 5.14 Node 3.1: Removed acid-yellow floating "В укрытие!" street plaque (cover status lives calmly in #hud6a-bl).
         this._syncCanyonAtmosphereAudio(false);
       }
     }
@@ -12213,7 +12213,9 @@ export class GameLoop {
       } else if (showCursorAp) {
         const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
         const pillText = t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost });
-        const pillTone = routeDangerous ? 'danger' : (apPrev.crossesObstacle ? 'climb' : 'ap');
+        // Stage 5.14 Node 3.1: Unified strict dark-matte neutral tactical badge for all AP costs (1/2/4 AP);
+        // intercept danger adds strictly the single restrained red icon inside the same neutral badge!
+        const pillTone = 'ap';
         this.ui.updateHoverWarning(sx, sy, pillText, pillTone, { dangerIcon: routeDangerous });
         this.uiState._cursorApPillActive = true;
         this.uiState._cursorApPillText = pillText;

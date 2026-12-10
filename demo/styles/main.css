@@ -4088,15 +4088,18 @@ button, select {
   gap: 5px;
   max-width: 180px;
   padding: 2px 8px;
-  border-radius: 5px;
+  border-radius: 3px;
   font-size: 11px;
-  font-weight: 800;
+  font-weight: 700;
   line-height: 1.2;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  letter-spacing: 0.03em;
   pointer-events: none !important;
   user-select: none;
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.65);
+  background: rgba(18, 21, 26, 0.94);
+  border: 1px solid rgba(168, 178, 190, 0.38);
+  color: #eef2f6;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.56);
 }
 
 #hover-warn-pill.hidden {
@@ -4114,32 +4117,20 @@ button, select {
   display: none !important;
 }
 
-#hover-warn-pill.tone-danger {
-  background: rgba(28, 12, 14, 0.94);
-  border: 1.5px solid rgba(210, 62, 62, 0.84);
-  color: #f8fafc;
+#hover-warn-pill.tone-danger,
+#hover-warn-pill.tone-climb,
+#hover-warn-pill.tone-ap {
+  background: rgba(18, 21, 26, 0.94);
+  border: 1px solid rgba(168, 178, 190, 0.38);
+  color: #eef2f6;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
 }
 
 #hover-warn-pill.tone-ew {
-  background: rgba(59, 7, 100, 0.95);
-  border: 1.5px solid #c084fc;
-  color: #f3e8ff;
-}
-
-#hover-warn-pill.tone-climb {
-  background: rgba(26, 22, 16, 0.94);
-  border: 1.5px solid rgba(186, 134, 62, 0.78);
-  color: #f1f5f9;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
-}
-
-#hover-warn-pill.tone-ap {
-  background: rgba(12, 24, 28, 0.92);
-  border: 1.5px solid rgba(68, 162, 174, 0.74);
-  color: #e2f4f6;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  background: rgba(24, 20, 30, 0.94);
+  border: 1px solid rgba(182, 160, 206, 0.48);
+  color: #eef2f6;
 }
 
 .guard-box {
@@ -9319,13 +9310,13 @@ button, select {
 #hover-warn-pill {
   padding: 2px 8px !important;
   font-size: 11px !important;
-  font-weight: 800 !important;
+  font-weight: 700 !important;
   line-height: 1.2 !important;
   white-space: nowrap !important;
   max-width: 190px !important;
   overflow: hidden;
   text-overflow: ellipsis;
-  border-radius: 5px !important;
+  border-radius: 3px !important;
   pointer-events: none;
 }
 
@@ -14726,6 +14717,18 @@ button, select {
 }
 .hud6a-sq-status.is-defend {
   color: #8cc29a;
+}
+.hud6a-sq-status.is-cover {
+  color: #a4b0be;
+}
+.hud6a-sq-cov-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 9px;
+  height: 9px;
+  color: #9ba7b4;
+  flex-shrink: 0;
 }
 .hud6a-sq-status.is-no-ap {
   color: #7c8591;

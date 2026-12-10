@@ -720,7 +720,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
   const doorZ = variant === 2 ? cz + 0.70 : variant === 1 ? cz + 0.66 : variant === 3 ? cz + 0.67 : cz + 0.65;
   const doorX = variant === 3 ? cx - 0.36 : variant === 2 ? cx + 0.38 : cx;
   const doorFrameCol = [0.28, 0.31, 0.33];
-  const doorAccentCol = [0.12, 0.80, 0.62]; // Turquoise-emerald tactical entrance marker
+  const doorAccentCol = [0.25, 0.27, 0.28]; // Weathered concrete doorway threshold & lintel trim (no neon turquoise)
   // Deep dark open doorway void (>= 0.038 m clear of facade wall!)
   mb.addBox(doorX, baseY + 0.52, doorZ + 0.042, 0.54, 1.04, 0.034, [0.02, 0.025, 0.03], { spec: 0.04 });
   // Protruding beveled concrete doorway surround (lintel + side jambs + smooth threshold step)
@@ -864,7 +864,7 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
   // Honest full-height rural doorway (> 0.76u standing soldier) with crisp turquoise tactical cover threshold
   const doorZ = variant === 1 ? cz + 0.56 : variant === 2 ? cz + 0.55 : variant === 3 ? cz + 0.61 : cz + 0.52;
   const doorX = variant === 3 ? cx - 0.38 : variant === 2 ? cx - 0.22 : cx;
-  const doorAccentCol = [0.12, 0.80, 0.62];
+  const doorAccentCol = [0.25, 0.27, 0.28];
   mb.addBox(doorX, baseY + 0.43, doorZ + 0.038, 0.44, 0.86, 0.030, deepDarkRoom, { spec: 0.04 });
   mb.addBox(doorX, baseY + 0.89, doorZ + 0.056, 0.56, 0.068, 0.080, wood, { spec: 0.12 });
   mb.addBox(doorX, baseY + 0.03, doorZ + 0.084, 0.52, 0.055, 0.13, [0.22, 0.27, 0.26], { topCol: doorAccentCol, spec: 0.14 });
@@ -3226,14 +3226,16 @@ export function buildGarrison3DMesh(isPlayer = true, isRuins = false) {
   return mb.build();
 }
 
-export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85, sampleYFn = null, borderWidth = 0.085) {
+export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, fillAlpha = 0.24, borderAlpha = 0.85, sampleYFn = null, borderWidth = 0.085, flatExactY = false) {
   const mb = new MeshBuilder3D();
-  const h = size * 0.47;
+  const h = flatExactY ? Math.min(0.96, size * 0.5) : (size * 0.47);
   const yAt = sampleYFn
     ? (wx, wz, extra = 0) => sampleYFn(wx, wz) + extra
-    : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
+    : flatExactY
+      ? (_wx, _wz, extra = 0) => topY + extra
+      : (_wx, _wz, extra = 0) => topY + 0.052 + extra;
   if (fillAlpha > 0.01) {
-    if (sampleYFn) {
+    if (sampleYFn && !flatExactY) {
       // 2x2 terrain-conforming sub-quads so sloped steppe hills NEVER poke through tile overlays!
       const xs = [cx - h, cx, cx + h];
       const zs = [cz - h, cz, cz + h];
@@ -3253,7 +3255,7 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
         }
       }
     } else {
-      const y = topY + 0.052;
+      const y = flatExactY ? topY : (topY + 0.052);
       mb.addQuad(
         [cx - h, y, cz + h], [cx + h, y, cz + h], [cx + h, y, cz - h], [cx - h, y, cz - h],
         col,
@@ -3264,9 +3266,9 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
   }
   if (borderAlpha > 0.01) {
     const bw = borderWidth || 0.085;
-    const h2 = h + 0.02;
+    const h2 = flatExactY ? h : Math.min(0.96, h + 0.02);
     const addEdge = (x0, z0, x1, z1) => {
-      if (sampleYFn) {
+      if (sampleYFn && !flatExactY) {
         const mx = (x0 + x1) * 0.5;
         const mz = (z0 + z1) * 0.5;
         const horiz = Math.abs(x1 - x0) > Math.abs(z1 - z0);
@@ -3294,11 +3296,11 @@ export function buildTileOverlayQuad(cx, topY, cz, size, col, patternMode = 0, f
           );
         }
       } else {
-        const yb = topY + 0.064;
+        const yb = flatExactY ? (topY + 0.002) : (topY + 0.064);
         mb.addQuad([x0, yb, z1], [x1, yb, z1], [x1, yb, z0], [x0, yb, z0], col, patternMode === 1 ? 1 : 0, borderAlpha);
       }
     };
-    // Clean non-overlapping mitered contour corners (eliminates double-alpha bright corner hotspots on hover/aim/move tiles!)
+    // Clean non-overlapping mitered contour corners strictly inside [-h2, +h2]
     addEdge(cx - h2, cz - h2, cx + h2, cz - h2 + bw);
     addEdge(cx - h2, cz + h2 - bw, cx + h2, cz + h2);
     addEdge(cx - h2, cz - h2 + bw, cx - h2 + bw, cz + h2 - bw);
