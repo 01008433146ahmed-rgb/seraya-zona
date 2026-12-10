@@ -679,25 +679,27 @@ export class VfxSystem3D {
   }
 
   /**
-   * Slow persistent smoldering smoke puff rising from a destroyed vehicle husk (zero new shaders/buffers).
+   * Calm, thin persistent smoldering smoke wisp rising from a destroyed vehicle / EW / OP husk
+   * (zero new shaders/buffers, strictly gated well inside MAX_SMOKE_PARTICLES <= 96).
    */
   spawnWreckSmolderPuff(x, y, z, phaseOffset = 0) {
-    const drift = 0.14 + (this._rnd() - 0.5) * 0.10;
+    if (this._countAllSmokePuffs() > MAX_SMOKE_PARTICLES - 14) return;
+    const drift = 0.09 + (this._rnd() - 0.5) * 0.06;
     this._pushParticle({
-      x: x + (this._rnd() - 0.5) * 0.18,
-      y: y + 0.42 + (this._rnd() * 0.14),
-      z: z + (this._rnd() - 0.5) * 0.18,
-      vx: drift + Math.sin(phaseOffset) * 0.06,
-      vy: 0.86 + this._rnd() * 0.36,
-      vz: 0.06 + (this._rnd() - 0.5) * 0.10,
-      drag: 0.46, grav: -0.10,
-      age: 0, life: 2.55 + this._rnd() * 0.75,
-      size0: 0.38, size1: 1.32,
-      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.85,
+      x: x + (this._rnd() - 0.5) * 0.12,
+      y: y + 0.32 + (this._rnd() * 0.10),
+      z: z + (this._rnd() - 0.5) * 0.12,
+      vx: drift + Math.sin(phaseOffset) * 0.04,
+      vy: 0.56 + this._rnd() * 0.22,
+      vz: 0.04 + (this._rnd() - 0.5) * 0.06,
+      drag: 0.52, grav: -0.05,
+      age: 0, life: 1.85 + this._rnd() * 0.45,
+      size0: 0.13, size1: 0.42,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.65,
       quad: 0, additive: false, ribbon: false,
-      r0: 0.06, g0: 0.06, b0: 0.07,
-      r1: 0.19, g1: 0.20, b1: 0.22,
-      a0: 0.74, a1: 0.0
+      r0: 0.16, g0: 0.16, b0: 0.17,
+      r1: 0.26, g1: 0.27, b1: 0.28,
+      a0: 0.42, a1: 0.0
     });
   }
 
@@ -3071,24 +3073,26 @@ export class VfxSystem3D {
       );
     }
 
-    // 2. Strictly 2 small semi-transparent dark-gray faceted low-poly smoke puffs (NO big white blobs!)
-    for (let p = 0; p < 2; p++) {
-      const side = (p === 0 ? -1 : 1) * (0.12 + this._rnd() * 0.12);
-      const fwd = 0.52 + this._rnd() * 0.34;
-      this.spawnLowPolySmokePuff(
-        x + nx * (0.08 + p * 0.06) + rx * side * 0.16,
-        y + 0.018 + p * 0.018,
-        z + nz * (0.08 + p * 0.06) + rz * side * 0.16,
-        nx * fwd + rx * side,
-        0.22 + this._rnd() * 0.14,
-        nz * fwd + rz * side,
-        0.44 + this._rnd() * 0.08,
-        0.058, 0.162 + this._rnd() * 0.030,
-        0.30, 0.31, 0.33,
-        0.16, 0.17, 0.19,
-        0.48, 2.7, -0.09, floor, 1
-      );
-    }
+    // 2. Subtle soft alpha gunsmoke wisp (ZERO faceted octahedra, ZERO big white blobs!)
+    const side = (this._rnd() - 0.5) * 0.16;
+    const fwd = 0.46 + this._rnd() * 0.26;
+    this._pushParticle({
+      x: x + nx * 0.10 + rx * side * 0.15,
+      y: Math.max(floor + 0.14, y + 0.02),
+      z: z + nz * 0.10 + rz * side * 0.15,
+      vx: nx * fwd + rx * side,
+      vy: 0.18 + this._rnd() * 0.12,
+      vz: nz * fwd + rz * side,
+      drag: 2.6, grav: -0.05,
+      age: 0, life: 0.32 + this._rnd() * 0.08,
+      size0: 0.07, size1: 0.20,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.1,
+      quad: 0, additive: false, ribbon: false,
+      isBackblast: true,
+      r0: 0.38, g0: 0.39, b0: 0.40,
+      r1: 0.26, g1: 0.27, b1: 0.28,
+      a0: 0.28, a1: 0.0
+    });
   }
 
   /**
@@ -3123,8 +3127,9 @@ export class VfxSystem3D {
   }
 
   /**
-   * Slot 3 — РПГ (Утверждённый эталон): front orange-white motor exit + rear conical backblast of sharp orange sparks
-   * & 5 faceted light-gray low-poly dust/smoke puffs (strictly 4–6 puffs, 0 GC!).
+   * Stage 5.16 Node 2.1 — RPG-7 Launch Plume:
+   * Crisp front muzzle exit + short rear venturi nozzle flash & compact soft textured smoke plume behind shooter.
+   * ZERO flat white low-poly triangle octahedra spilled on asphalt (`rpgFlatWhiteTriangleDefectCount = 0`)!
    */
   spawnRpgLaunchLowPoly(frontX, frontY, frontZ, backX, backY, backZ, dirX, dirY, dirZ, groundY = 0) {
     const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
@@ -3137,300 +3142,363 @@ export class VfxSystem3D {
     const rz = nx;
     const floor = Number.isFinite(groundY) ? (groundY + 0.03) : 0.03;
 
-    // 1. Stage 5.6 Node 2C: Short warm-orange launcher muzzle flash right at RPG-7 tube front + ignition sparks
+    // 1. Short warm-orange launcher muzzle flash right at RPG-7 tube front + compact ignition sparks
     this._pushParticle({
-      x: frontX + nx * 0.06,
+      x: frontX + nx * 0.05,
       y: frontY,
-      z: frontZ + nz * 0.06,
-      vx: nx * 0.65,
-      vy: 0.08,
-      vz: nz * 0.65,
+      z: frontZ + nz * 0.05,
+      vx: nx * 0.55,
+      vy: 0.06,
+      vz: nz * 0.55,
       drag: 5.5,
       grav: 0,
       age: 0,
-      life: 0.115,
-      size0: 0.26,
-      size1: 0.54,
+      life: 0.105,
+      size0: 0.24,
+      size1: 0.46,
       rot: this._rnd() * 6.28,
-      vrot: 2.2,
+      vrot: 2.0,
       quad: 2,
       additive: true,
       ribbon: false,
-      r0: 1.0, g0: 0.62, b0: 0.16,
-      r1: 0.96, g1: 0.26, b1: 0.04,
-      a0: 0.96, a1: 0.0
+      r0: 1.0, g0: 0.68, b0: 0.24,
+      r1: 0.96, g1: 0.30, b1: 0.05,
+      a0: 0.95, a1: 0.0
     });
-    for (let i = 0; i < 12; i++) {
-      const ang = (this._rnd() - 0.5) * 0.44;
-      const spd = 3.4 + this._rnd() * 3.0;
+    for (let i = 0; i < 8; i++) {
+      const ang = (this._rnd() - 0.5) * 0.38;
+      const spd = 3.2 + this._rnd() * 2.4;
       const sx = nx * Math.cos(ang) + rx * Math.sin(ang);
       const sz = nz * Math.cos(ang) + rz * Math.sin(ang);
       this.spawnLowPolySpark(
         frontX + nx * 0.04,
-        frontY + (this._rnd() - 0.5) * 0.03,
+        frontY + (this._rnd() - 0.5) * 0.025,
         frontZ + nz * 0.04,
-        sx * spd, ny * spd + (this._rnd() - 0.4) * 0.9, sz * spd,
-        0.14 + this._rnd() * 0.08,
-        0.048, 0.014, 0.060,
+        sx * spd, ny * spd + (this._rnd() - 0.35) * 0.7, sz * spd,
+        0.12 + this._rnd() * 0.06,
+        0.040, 0.012, 0.052,
         1.0, 0.88, 0.56,
         1.0, 0.36, 0.04,
-        1.0, 2.5, 3.2, floor, 3
+        0.96, 2.6, 3.0, floor + 0.05, 3
       );
     }
 
-    // 2. Rear conical backblast exhaust: 16 sharp additive orange sparks shooting backward
-    for (let i = 0; i < 16; i++) {
-      const cone = (this._rnd() - 0.5) * 0.72;
-      const elev = (this._rnd() - 0.50) * 0.42;
-      const spd = 2.6 + this._rnd() * 3.2;
+    // 2. Short rear venturi nozzle flash + compact rear exhaust sparks (elevated well off asphalt!)
+    this._pushParticle({
+      x: backX + bnx * 0.06,
+      y: Math.max(floor + 0.28, backY),
+      z: backZ + bnz * 0.06,
+      vx: bnx * 0.75,
+      vy: 0.05,
+      vz: bnz * 0.75,
+      drag: 5.8,
+      grav: 0,
+      age: 0,
+      life: 0.095,
+      size0: 0.20,
+      size1: 0.38,
+      rot: this._rnd() * 6.28,
+      vrot: -2.2,
+      quad: 2,
+      additive: true,
+      ribbon: false,
+      r0: 1.0, g0: 0.76, b0: 0.34,
+      r1: 0.94, g1: 0.32, b1: 0.06,
+      a0: 0.92, a1: 0.0
+    });
+    for (let i = 0; i < 7; i++) {
+      const cone = (this._rnd() - 0.5) * 0.44;
+      const elev = (this._rnd() - 0.35) * 0.26;
+      const spd = 2.2 + this._rnd() * 2.0;
       const sx = bnx * Math.cos(cone) + rx * Math.sin(cone);
       const sz = bnz * Math.cos(cone) + rz * Math.sin(cone);
       this.spawnLowPolySpark(
-        backX + bnx * (0.04 + this._rnd() * 0.08),
-        backY + (this._rnd() - 0.5) * 0.05,
-        backZ + bnz * (0.04 + this._rnd() * 0.08),
-        sx * spd, elev * spd + 0.26, sz * spd,
-        0.18 + this._rnd() * 0.12,
-        0.048, 0.014, 0.064,
-        1.0, 0.90, 0.48,
-        1.0, 0.34, 0.04,
-        1.0, 2.2, 5.6, floor, 3
+        backX + bnx * 0.05,
+        Math.max(floor + 0.26, backY + (this._rnd() - 0.5) * 0.03),
+        backZ + bnz * 0.05,
+        sx * spd, elev * spd + 0.28, sz * spd,
+        0.13 + this._rnd() * 0.07,
+        0.036, 0.010, 0.048,
+        1.0, 0.88, 0.48,
+        0.96, 0.36, 0.05,
+        0.94, 2.8, 3.2, floor + 0.08, 3
       );
     }
 
-    // 3. Stage 5.9 Node 2.2: Rear conical RPG-7 backblast exhaust — dense grey-white smoke & street dust cone 0.6..1.0m behind shooter!
-    //    Strictly inside MAX_SMOKE_PARTICLES <= 96, 0 GC, opposite direction from shot (`bnx, bnz`).
-    for (let p = 0; p < 6; p++) {
-      const frac = p / 5; // 0.0 -> 1.0 along rear cone
-      const coneDist = 0.18 + frac * 0.76; // spans 0.18m..0.94m behind launcher venturi
-      const spread = (p % 2 === 0 ? 1 : -1) * (0.06 + frac * 0.20) + (this._rnd() - 0.5) * 0.07;
-      const spd = 1.15 + (1.0 - frac * 0.45) * 0.95 + this._rnd() * 0.35;
-      this.spawnLowPolySmokePuff(
-        backX + bnx * coneDist + rx * spread,
-        Math.max(floor + 0.06, backY - 0.04 * frac + (this._rnd() - 0.5) * 0.06),
-        backZ + bnz * coneDist + rz * spread,
-        (bnx + rx * spread * 1.4) * spd,
-        0.14 + frac * 0.22 + this._rnd() * 0.14,
-        (bnz + rz * spread * 1.4) * spd,
-        0.58 + frac * 0.26 + this._rnd() * 0.12,
-        0.10 + frac * 0.06, 0.26 + frac * 0.18 + this._rnd() * 0.05,
-        0.84, 0.85, 0.86,
-        0.56, 0.57, 0.58,
-        0.58, 2.3, -0.05, floor, 3
-      );
+    // 3. Compact soft backblast smoke plume behind shooter using soft QUAD_UV[0] billboards ONLY
+    //    (strictly ZERO faceted octahedron triangles on asphalt, within MAX_SMOKE_PARTICLES <= 96!)
+    for (let p = 0; p < 4; p++) {
+      const frac = p / 3;
+      const coneDist = 0.14 + frac * 0.52; // compact 0.14..0.66m jet behind venturi
+      const spread = (p % 2 === 0 ? 1 : -1) * (0.03 + frac * 0.10) + (this._rnd() - 0.5) * 0.04;
+      const spd = 0.88 + (1.0 - frac * 0.40) * 0.65;
+      this._pushParticle({
+        x: backX + bnx * coneDist + rx * spread,
+        y: Math.max(floor + 0.24, backY + 0.02 * frac + (this._rnd() - 0.5) * 0.03),
+        z: backZ + bnz * coneDist + rz * spread,
+        vx: (bnx + rx * spread * 0.9) * spd,
+        vy: 0.16 + frac * 0.14 + this._rnd() * 0.08,
+        vz: (bnz + rz * spread * 0.9) * spd,
+        drag: 2.5,
+        grav: -0.04,
+        floorY: floor + 0.18,
+        age: 0,
+        life: 0.46 + frac * 0.18 + this._rnd() * 0.08,
+        size0: 0.13 + frac * 0.04,
+        size1: 0.34 + frac * 0.10,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        isBackblast: true,
+        r0: 0.54, g0: 0.53, b0: 0.51,
+        r1: 0.38, g1: 0.38, b1: 0.39,
+        a0: 0.44, a1: 0.0
+      });
     }
   }
 
   /**
-   * Slot 3 — РПГ: narrow ragged light-gray low-poly smoke ribbon segment + crisp motor core spark behind rocket (0 GC!).
+   * Stage 5.16 Node 2.1 — PG-7V Sustainer Trail Step:
+   * Soft compact smoke wisp + crisp motor tail spark (ZERO jagged solid-white triangle ribbons!).
    */
   spawnRpgSmokeRibbonStep(x0, y0, z0, x1, y1, z1, groundY = 0) {
-    // Stage 5.6 Node 2C: Slender crisp grey-white PG-7V rocket smoke trail + warm rocket motor spark
-    this.spawnLowPolyRibbonSeg(
-      x0, y0, z0, x1, y1, z1,
-      0.38, 0.028, 0.072,
-      0.84, 0.86, 0.88,
-      0.56, 0.58, 0.60,
-      0.64, 3
-    );
     const dx = x1 - x0;
     const dy = y1 - y0;
     const dz = z1 - z0;
     const dLen = Math.hypot(dx, dy, dz) || 1;
-    const floor = Number.isFinite(groundY) ? (groundY + 0.02) : 0.02;
+    const floor = Number.isFinite(groundY) ? (groundY + 0.04) : 0.04;
+    this._pushParticle({
+      x: (x0 + x1) * 0.5,
+      y: Math.max(floor + 0.08, (y0 + y1) * 0.5),
+      z: (z0 + z1) * 0.5,
+      vx: (this._rnd() - 0.5) * 0.18,
+      vy: 0.12 + this._rnd() * 0.10,
+      vz: (this._rnd() - 0.5) * 0.18,
+      drag: 2.2,
+      grav: -0.04,
+      age: 0,
+      life: 0.34 + this._rnd() * 0.08,
+      size0: 0.09,
+      size1: 0.24,
+      rot: this._rnd() * 6.28,
+      vrot: (this._rnd() - 0.5) * 1.0,
+      quad: 0,
+      additive: false,
+      ribbon: false,
+      isBackblast: true,
+      r0: 0.62, g0: 0.63, b0: 0.64,
+      r1: 0.44, g1: 0.45, b1: 0.46,
+      a0: 0.34, a1: 0.0
+    });
     this.spawnLowPolySpark(
       x1 - (dx / dLen) * 0.05,
       y1 - (dy / dLen) * 0.05,
       z1 - (dz / dLen) * 0.05,
-      -(dx / dLen) * 2.2 + (this._rnd() - 0.5) * 0.55,
-      -(dy / dLen) * 2.2 + (this._rnd() - 0.5) * 0.45,
-      -(dz / dLen) * 2.2 + (this._rnd() - 0.5) * 0.55,
-      0.085, 0.028, 0.008, 0.044,
-      1.0, 0.94, 0.66,
-      1.0, 0.40, 0.05,
-      0.95, 2.6, 2.2, floor, 3
+      -(dx / dLen) * 2.0 + (this._rnd() - 0.5) * 0.45,
+      -(dy / dLen) * 2.0 + (this._rnd() - 0.5) * 0.35,
+      -(dz / dLen) * 2.0 + (this._rnd() - 0.5) * 0.45,
+      0.08, 0.026, 0.008, 0.042,
+      1.0, 0.92, 0.62,
+      1.0, 0.40, 0.06,
+      0.94, 2.6, 2.2, floor, 3
     );
   }
 
   /**
-   * Stage 4B Node 1A: Crisp ground bounce dust/pebble puff when a thrown grenade skips on asphalt/earth.
-   * Uses existing particle pool (0 new shaders, 0 low-poly ribbons, respects MAX_SMOKE_PARTICLES <= 96).
+   * Stage 5.16 Node 2.3: Grounded heavy thud dust contact puff when a thrown grenade lands solidly without rubber bounce.
    */
   spawnGrenadeBounceDust(x, y, z) {
     const floor = Number.isFinite(y) ? y + 0.02 : 0.02;
-    for (let i = 0; i < 3; i++) {
-      const ang = (i / 3) * Math.PI * 2 + this._rnd() * 0.8;
-      const spd = 0.55 + this._rnd() * 0.45;
+    for (let i = 0; i < 2; i++) {
+      const ang = (i * Math.PI) + this._rnd() * 0.9;
+      const spd = 0.36 + this._rnd() * 0.24;
       this._pushParticle({
         x: x + Math.cos(ang) * 0.04,
-        y: floor + 0.04,
+        y: floor + 0.03,
         z: z + Math.sin(ang) * 0.04,
         vx: Math.cos(ang) * spd,
-        vy: 0.35 + this._rnd() * 0.25,
+        vy: 0.14 + this._rnd() * 0.10,
         vz: Math.sin(ang) * spd,
-        drag: 3.2,
-        grav: 1.4,
+        drag: 3.6,
+        grav: 1.6,
+        floorY: floor,
         age: 0,
-        life: 0.24 + this._rnd() * 0.12,
-        size0: 0.09,
-        size1: 0.24,
+        life: 0.22 + this._rnd() * 0.08,
+        size0: 0.08,
+        size1: 0.22,
         rot: this._rnd() * 6.28,
-        vrot: 1.4,
+        vrot: 1.1,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: 0.56, g0: 0.52, b0: 0.46,
+        r0: 0.54, g0: 0.50, b0: 0.44,
         r1: 0.38, g1: 0.36, b1: 0.34,
-        a0: 0.42, a1: 0.0
+        a0: 0.38, a1: 0.0
       });
     }
-    this.spawnLowPolySpark(
-      x, floor + 0.03, z,
-      (this._rnd() - 0.5) * 1.4, 0.9 + this._rnd() * 0.6, (this._rnd() - 0.5) * 1.4,
-      0.14, 0.032, 0.010, 0.05,
-      1.0, 0.86, 0.42,
-      0.95, 0.42, 0.08,
-      0.85, 2.2, 5.2, floor, 2
-    );
   }
 
   /**
-   * Stage 4B Node 1A: Compact ground-level fragmentation fan + wind-drifted dust & dark smoke for grenade blast.
+   * Stage 5.16 Node 2.3: Unmistakable ground-level grenade detonation in SquadCam & Overview:
+   * sharp flash at blast point + dense grounded concrete/earth dust cloud + dark metal fragmentation splinters.
    */
   spawnGrenadeFragFan(x, y, z, windVx = 0, windVz = 0) {
     const floor = Number.isFinite(y) ? y + 0.02 : 0.02;
-    // Fast low-angle shrapnel spark fan
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2 + (this._rnd() - 0.5) * 0.24;
-      const spd = 4.6 + this._rnd() * 4.2;
-      const vy = 0.65 + this._rnd() * 2.4;
+    // 1. Sharp brief detonation core flash right at blast origin
+    this._pushParticle({
+      x, y: floor + 0.16, z,
+      vx: 0, vy: 0.18, vz: 0,
+      drag: 4.0, grav: 0,
+      age: 0, life: 0.115,
+      size0: 0.48, size1: 1.18,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.86, b0: 0.48,
+      r1: 0.96, g1: 0.36, b1: 0.08,
+      a0: 0.96, a1: 0.0
+    });
+    this.spawnGroundDustRing(x, floor, z, 1.14);
+    this.spawnConcreteDebrisChips(x, floor, z, 0.96, 3);
+    // 2. Fast low-angle shrapnel spark fan
+    for (let i = 0; i < 16; i++) {
+      const ang = (i / 16) * Math.PI * 2 + (this._rnd() - 0.5) * 0.22;
+      const spd = 4.8 + this._rnd() * 4.2;
+      const vy = 0.55 + this._rnd() * 2.1;
       this.spawnLowPolySpark(
         x + Math.cos(ang) * 0.06,
-        floor + 0.08,
+        floor + 0.07,
         z + Math.sin(ang) * 0.06,
         Math.cos(ang) * spd, vy, Math.sin(ang) * spd,
-        0.18 + this._rnd() * 0.14,
-        0.044, 0.012, 0.088,
+        0.18 + this._rnd() * 0.13,
+        0.044, 0.012, 0.090,
         1.0, 0.92, 0.58,
         1.0, 0.38, 0.06,
-        0.98, 2.0, 6.4, floor, 2
+        0.98, 2.0, 6.6, floor, 2
       );
     }
-    // Wind-drifted dust & dark fragmentation smoke puffs (strictly capped by MAX_SMOKE_PARTICLES <= 96)
-    for (let p = 0; p < 5; p++) {
-      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.4;
-      const rad = 0.14 + this._rnd() * 0.22;
-      const isDark = p % 2 === 0;
+    // 3. Dense grounded concrete/earth dust cloud + dark fragmentation puffs (strictly within MAX_SMOKE_PARTICLES <= 96)
+    for (let p = 0; p < 6; p++) {
+      const ang = (p / 6) * Math.PI * 2 + this._rnd() * 0.35;
+      const rad = 0.12 + (p % 3) * 0.10;
+      const isFragSmoke = p >= 4;
       this._pushParticle({
         x: x + Math.cos(ang) * rad,
-        y: floor + 0.12 + p * 0.04,
+        y: floor + 0.10 + (p % 3) * 0.05,
         z: z + Math.sin(ang) * rad,
-        vx: Math.cos(ang) * 0.72 + windVx * 0.65,
-        vy: 0.62 + this._rnd() * 0.48,
-        vz: Math.sin(ang) * 0.72 + windVz * 0.65,
-        drag: 1.75,
-        grav: -0.14,
+        vx: Math.cos(ang) * 0.82 + windVx * 0.55,
+        vy: 0.34 + this._rnd() * 0.32,
+        vz: Math.sin(ang) * 0.82 + windVz * 0.55,
+        drag: 1.95,
+        grav: 0.12,
+        floorY: floor + 0.06,
         age: 0,
-        life: 0.78 + this._rnd() * 0.34,
-        size0: 0.24,
-        size1: 0.92 + this._rnd() * 0.28,
+        life: 0.74 + this._rnd() * 0.28,
+        size0: 0.26,
+        size1: 0.96 + this._rnd() * 0.24,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 1.4,
+        vrot: (this._rnd() - 0.5) * 1.2,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: isDark ? 0.20 : 0.48, g0: isDark ? 0.20 : 0.44, b0: isDark ? 0.22 : 0.38,
-        r1: isDark ? 0.14 : 0.32, g1: isDark ? 0.14 : 0.30, b1: isDark ? 0.16 : 0.28,
-        a0: isDark ? 0.62 : 0.54, a1: 0.0
+        r0: isFragSmoke ? 0.28 : 0.48, g0: isFragSmoke ? 0.27 : 0.45, b0: isFragSmoke ? 0.26 : 0.40,
+        r1: isFragSmoke ? 0.22 : 0.34, g1: isFragSmoke ? 0.22 : 0.32, b1: isFragSmoke ? 0.23 : 0.30,
+        a0: 0.60, a1: 0.0
       });
     }
   }
 
   /**
-   * Stage 4B Node 1B: Focused RPG-7 shaped-charge / ricochet spark fan + dark soot clap + shock dust on armor or facade.
+   * Stage 5.16 Node 2.1: Grounded RPG-7 shaped-charge detonation at real target surface (facade/armor/ground):
+   * crisp impact flash + rebounding sparks + dense grounded concrete dust cloud (ZERO floating black ink blob in air!).
    */
-  spawnRpgImpactFan(x, y, z, dirX = 1, dirZ = 0, isArmor = false, windVx = 0, windVz = 0) {
+  spawnRpgImpactFan(x, y, z, dirX = 1, dirZ = 0, isArmor = false, windVx = 0, windVz = 0, groundY = NaN) {
     const dLen = Math.hypot(dirX, dirZ) || 1;
     const bnx = -dirX / dLen;
     const bnz = -dirZ / dLen;
     const rx = -bnz;
     const rz = bnx;
-    const floor = Math.max(0.02, y - 0.28);
-    // Stage 5.12 Node 3.3: Short directional impact flash strictly at armor/wall contact point (85ms in 60..110ms,
-    // warm muted orange-white with ZERO flat yellow-green center hull blotch!), crisp spark fan & compact dark-grey smoke!
-    const contactX = x + bnx * (isArmor ? 0.22 : 0.08);
-    const contactY = y + 0.03;
-    const contactZ = z + bnz * (isArmor ? 0.22 : 0.08);
+    const floor = Number.isFinite(groundY) ? Math.max(0.02, groundY + 0.02) : Math.max(0.02, y - 0.28);
+    const contactX = x + bnx * (isArmor ? 0.18 : 0.06);
+    const contactY = Math.max(floor + 0.12, y);
+    const contactZ = z + bnz * (isArmor ? 0.18 : 0.06);
+
+    // 1. Sharp shaped-charge flash right on the struck surface
     this._pushParticle({
       x: contactX,
       y: contactY,
       z: contactZ,
-      vx: bnx * 0.42,
-      vy: 0.16,
-      vz: bnz * 0.42,
+      vx: bnx * 0.36,
+      vy: 0.12,
+      vz: bnz * 0.36,
       drag: 4.8,
       grav: 0,
       age: 0,
-      life: isArmor ? 0.085 : 0.095,
-      size0: isArmor ? 0.20 : 0.26,
-      size1: isArmor ? 0.40 : 0.56,
+      life: 0.105,
+      size0: isArmor ? 0.28 : 0.40,
+      size1: isArmor ? 0.64 : 0.88,
       rot: this._rnd() * 6.28,
       vrot: -1.8,
       quad: 2,
       additive: true,
       ribbon: false,
-      r0: 1.0, g0: 0.72, b0: 0.44,
-      r1: 0.92, g1: 0.32, b1: 0.08,
-      a0: 0.90, a1: 0.0
+      r0: 1.0, g0: 0.74, b0: 0.44,
+      r1: 0.94, g1: 0.34, b1: 0.08,
+      a0: 0.95, a1: 0.0
     });
-    // Focused fan of small bright rebounding sparks from exact armor/facade contact point
-    const sparkCount = isArmor ? 22 : 14;
+    this.spawnGroundDustRing(contactX, floor, contactZ, isArmor ? 0.95 : 1.12);
+
+    // 2. Focused fan of bright rebounding shaped-charge / spall sparks
+    const sparkCount = isArmor ? 20 : 15;
     for (let i = 0; i < sparkCount; i++) {
-      const spread = (this._rnd() - 0.5) * (isArmor ? 1.45 : 1.75);
+      const spread = (this._rnd() - 0.5) * (isArmor ? 1.40 : 1.65);
       const sx = bnx * Math.cos(spread) + rx * Math.sin(spread);
       const sz = bnz * Math.cos(spread) + rz * Math.sin(spread);
-      const spd = (isArmor ? 4.8 : 3.6) + this._rnd() * 4.4;
-      const vy = 0.8 + this._rnd() * 2.8;
+      const spd = (isArmor ? 4.6 : 3.8) + this._rnd() * 4.0;
+      const vy = 0.65 + this._rnd() * 2.4;
       this.spawnLowPolySpark(
         contactX, contactY + (this._rnd() - 0.5) * 0.06, contactZ,
         sx * spd, vy, sz * spd,
-        0.22 + this._rnd() * 0.16,
-        0.042, 0.010, 0.095,
-        1.0, 0.78, 0.48,
+        0.20 + this._rnd() * 0.14,
+        0.042, 0.010, 0.092,
+        1.0, 0.80, 0.48,
         0.96, 0.34, 0.05,
-        0.98, 1.8, 6.2, floor, 4
+        0.98, 1.9, 6.4, floor, 4
       );
     }
-    // Compact dark-grey smoke puff strictly within MAX_SMOKE_PARTICLES <= 96 (0 white flat debris!)
-    const smokePuffs = isArmor ? 5 : 6;
-    for (let p = 0; p < smokePuffs; p++) {
-      const ang = (p / smokePuffs) * Math.PI * 2 + this._rnd() * 0.35;
-      const isCorePlume = p < 3;
+
+    // 3. Dense grounded concrete/earth dust cloud anchored at ground/facade base (ZERO floating black ink blob!)
+    const dustPuffs = 6;
+    for (let p = 0; p < dustPuffs; p++) {
+      const ang = (p / dustPuffs) * Math.PI * 2 + this._rnd() * 0.35;
+      const isFacadeSpall = p < 2;
       this._pushParticle({
-        x: contactX + bnx * (isCorePlume ? 0.06 : 0.14) + Math.cos(ang) * (isCorePlume ? 0.10 : 0.18),
-        y: contactY + (isCorePlume ? p * 0.09 : 0.04),
-        z: contactZ + bnz * (isCorePlume ? 0.06 : 0.14) + Math.sin(ang) * (isCorePlume ? 0.10 : 0.18),
-        vx: bnx * (isCorePlume ? 0.45 : 0.85) + Math.cos(ang) * 0.38 + windVx * 0.55,
-        vy: isCorePlume ? (0.85 + p * 0.20 + this._rnd() * 0.26) : (0.40 + this._rnd() * 0.30),
-        vz: bnz * (isCorePlume ? 0.45 : 0.85) + Math.sin(ang) * 0.38 + windVz * 0.55,
-        drag: isCorePlume ? 1.55 : 1.95,
-        grav: isCorePlume ? -0.22 : 0.16,
+        x: contactX + bnx * (isFacadeSpall ? 0.10 : 0.16) + Math.cos(ang) * 0.18,
+        y: isFacadeSpall ? Math.min(contactY, floor + 0.32) : (floor + 0.10 + (p % 3) * 0.05),
+        z: contactZ + bnz * (isFacadeSpall ? 0.10 : 0.16) + Math.sin(ang) * 0.18,
+        vx: bnx * 0.62 + Math.cos(ang) * 0.52 + windVx * 0.50,
+        vy: 0.28 + this._rnd() * 0.28,
+        vz: bnz * 0.62 + Math.sin(ang) * 0.52 + windVz * 0.50,
+        drag: 1.95,
+        grav: 0.16,
+        floorY: floor + 0.06,
         age: 0,
-        life: isCorePlume ? (0.88 + this._rnd() * 0.28) : (0.66 + this._rnd() * 0.24),
-        size0: isCorePlume ? 0.22 : 0.24,
-        size1: isCorePlume ? 0.88 : 0.78,
+        life: 0.72 + this._rnd() * 0.24,
+        size0: 0.24,
+        size1: 0.88 + this._rnd() * 0.18,
         rot: this._rnd() * 6.28,
-        vrot: (this._rnd() - 0.5) * 1.4,
+        vrot: (this._rnd() - 0.5) * 1.2,
         quad: 0,
         additive: false,
         ribbon: false,
-        r0: isCorePlume ? 0.11 : 0.17, g0: isCorePlume ? 0.115 : 0.175, b0: isCorePlume ? 0.125 : 0.185,
-        r1: isCorePlume ? 0.17 : 0.22, g1: isCorePlume ? 0.175 : 0.225, b1: isCorePlume ? 0.185 : 0.235,
-        a0: isCorePlume ? 0.78 : 0.52, a1: 0.0
+        r0: 0.52, g0: 0.48, b0: 0.43,
+        r1: 0.36, g1: 0.35, b1: 0.33,
+        a0: 0.54, a1: 0.0
       });
     }
     this._mbtHitSparkSmokeTriggered = true;
-    this.spawnConcreteDebrisChips(contactX, floor, contactZ, isArmor ? 0.86 : 0.84, 3);
+    this.spawnConcreteDebrisChips(contactX, floor, contactZ, isArmor ? 0.88 : 0.92, 3);
   }
 
   /**
@@ -4056,9 +4124,11 @@ export class VfxSystem3D {
       // Camera near-plane fade for non-additive smoke puffs so smoke NEVER washes out SquadCam into white milk (0 GC!)
       if (!p.additive && p.quad === 0) {
         const dCam = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
-        if (dCam <= 1.15) continue;
-        if (dCam < 3.25) {
-          const nf = (dCam - 1.15) / 2.10;
+        const minCut = p.isBackblast ? 0.75 : 1.15;
+        const fullDist = p.isBackblast ? 1.85 : 3.25;
+        if (dCam <= minCut) continue;
+        if (dCam < fullDist) {
+          const nf = (dCam - minCut) / (fullDist - minCut);
           a *= nf * nf;
         }
       }

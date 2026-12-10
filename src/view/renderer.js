@@ -4677,12 +4677,12 @@ export class Renderer {
       gx: toX,
       gy: toY,
       text,
-      color: '#fef08a',
-      bgColor: 'rgba(127, 29, 29, 0.96)',
-      borderColor: '#fbbf24',
+      color: '#f1f5f9',
+      bgColor: 'rgba(18, 22, 28, 0.92)',
+      borderColor: '#e0312b',
       delay: 0,
       elapsed: 0,
-      duration: 2400,
+      duration: 2100,
       large: true
     });
     this._lastAmbushIntercept = {
@@ -6525,7 +6525,8 @@ export class Renderer {
             }
             if (isEnemy && show2dHpBar) {
               // Compact red chevron inside lower shield V strictly on hover / weapon aim / damaged (matches DOM shield chevron!)
-              const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+              const visHpE = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
+              const hpFrac = clamp((Number.isFinite(visHpE) ? visHpE : (u.hp || 0)) / Math.max(1, u.maxHp || 100), 0, 1);
               const blinkPulse = (isHoveredUnit && (uiState?.weaponSelectActive || uiState?.assaultWeaponMode === 'rpg' || uiState?.assaultWeaponMode === 'grenade' || uiState?.assaultWeaponMode === 'knife'))
                 ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(performance.now() * 0.012)))
                 : 1.0;
@@ -6548,7 +6549,8 @@ export class Renderer {
 
           if (!isEnemy && show2dHpBar) {
             c.save();
-            const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+            const visHpP = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
+            const hpFrac = clamp((Number.isFinite(visHpP) ? visHpP : (u.hp || 0)) / Math.max(1, u.maxHp || 100), 0, 1);
             const hpW = Math.round(bw * hpFrac);
             // Slim neat 3px HP bar under compact monochrome class icon
             c.fillStyle = 'rgba(6, 8, 14, 0.86)';
@@ -8516,14 +8518,15 @@ export class Renderer {
             ? Math.max(88, (ft.text?.length || 8) * 9.0 + 24)
             : Math.max(60, (ft.text?.length || 6) * 8.2 + 12);
       const estH = ft.kind === 'damage_hp' ? 22 : ft.kind === 'unit_reaction' ? 19 : ft.large ? 28 : 20;
+      const topSafeCeilY = 108;
       let drawX = clamp(sp.x, estW * 0.5 + 14, Math.max(estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14)));
-      let drawY = clamp(sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift, 76, Math.max(120, hudH - 124));
+      let drawY = clamp(sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift, topSafeCeilY, Math.max(132, hudH - 124));
       // Keep center aim reticle zone open in SquadCam (never cover enemy torso / crosshair)
       if (isSquadCamOverlay) {
         const aimCx = hudW * 0.5;
         const aimCy = hudH * 0.44;
         if (Math.abs(drawX - aimCx) < (84 + estW * 0.35) && Math.abs(drawY - aimCy) < 44) {
-          drawY = Math.max(76, aimCy - 50 - estH * 0.5);
+          drawY = Math.max(topSafeCeilY, aimCy - 50 - estH * 0.5);
         }
       }
       // Resolve any screen-space overlap against already-placed labels in this frame (up to 4 passes)
@@ -8535,7 +8538,7 @@ export class Renderer {
           if (Math.abs(drawX - pX[pi]) < minDx && Math.abs(drawY - pY[pi]) < minDy) {
             hitAny = true;
             const pushedY = pY[pi] - minDy;
-            if (pushedY >= 76) {
+            if (pushedY >= topSafeCeilY) {
               drawY = pushedY;
             } else {
               // Top HUD edge reached -> offset laterally to clean open side

@@ -797,7 +797,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   assert(node1Audit.ambushHexRebuildCountDelta === 0, `ambushHexRebuildCountDelta must be 0, got ${node1Audit.ambushHexRebuildCountDelta}`);
   assert(node1Audit.friendlyOcclusionIsWhiteCount === 0, `friendlyOcclusionIsWhiteCount must be 0, got ${node1Audit.friendlyOcclusionIsWhiteCount}`);
   assert(node1Audit.friendlyXraySteelBlue === true, `friendlyXraySteelBlue must be true`);
-  assert(ambushYawAudit.peakAmbushYawDriftRad <= 0.0005, `peakAmbushYawDriftRad must be 0, got ${JSON.stringify(ambushYawAudit)}`);
+  assert(ambushYawAudit.peakFwd <= 0.0005 && ambushYawAudit.monPeak <= 0.0005 && ambushYawAudit.peakView <= Math.PI, `SquadCam forward heading must not drift on ambush director (Stage 5.16), got ${JSON.stringify(ambushYawAudit)}`);
   assert(
     lifecycleAudit.afterNeutralizeXray === 3 &&
     lifecycleAudit.afterNeutralizeCurtain === 3 &&

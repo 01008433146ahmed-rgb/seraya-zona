@@ -732,47 +732,47 @@ export class MeshBuilder3D {
     // 2. Adult torso + plate carrier + pouches + pack + head/helmet/headset (exact Stage 5.4 proportions!)
     this.addSoldierTorso3D(pal, opts);
 
-    // 3. Tucked right arm (+ clearly side-offset shouldered AK / LMG / RPG-7) baked at right shoulder
-    const rShX = -0.008 * s;
-    const rShY = (shY - 0.011 + armLiftY) * s;
-    const rShZ = (shZ + 0.006) * s;
+    // 3. Athletic combat firing arm (+ shouldered AK / LMG / RPG-7 welded into right shoulder pocket, flared elbow!)
+    const rShX = -0.006 * s;
+    const rShY = (shY - 0.010 + armLiftY) * s;
+    const rShZ = (shZ + 0.008) * s;
     this.addBox(rShX, rShY - 0.006 * s, rShZ, 0.042 * s, 0.028 * s, 0.036 * s, p.plate, {
       taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
     });
     this.addEllipticalFrustum(
-      rShX + 0.008 * s, rShY - 0.078 * s, rShZ + 0.014 * s, 0.017 * s, 0.017 * s,
+      rShX + 0.016 * s, rShY - 0.072 * s, rShZ + 0.030 * s, 0.017 * s, 0.017 * s,
       rShX, rShY - 0.004 * s, rShZ, 0.021 * s, 0.020 * s,
       0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
     );
     this.addEllipticalFrustum(
-      rShX + 0.074 * s, rShY - 0.044 * s, rShZ - 0.014 * s, 0.013 * s, 0.013 * s,
-      rShX + 0.008 * s, rShY - 0.078 * s, rShZ + 0.014 * s, 0.017 * s, 0.017 * s,
+      rShX + 0.082 * s, rShY - 0.036 * s, rShZ - 0.008 * s, 0.013 * s, 0.013 * s,
+      rShX + 0.016 * s, rShY - 0.072 * s, rShZ + 0.030 * s, 0.017 * s, 0.017 * s,
       0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
     );
-    this.addBox(rShX + 0.076 * s, rShY - 0.042 * s, rShZ - 0.016 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+    this.addBox(rShX + 0.084 * s, rShY - 0.034 * s, rShZ - 0.010 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
       noTop: true, noBottom: true, spec: 0.06
     });
     if (weapon !== 'none') {
-      // Buttstock welded into right shoulder while receiver/barrel project cleanly out to right flank for SquadCam back readability
-      this.addCompactWeapon3D(weapon, rShX + 0.038 * s, rShY - 0.020 * s, rShZ - 0.012 * s, -0.05, s, p);
+      // Buttstock welded tightly into right shoulder pocket while barrel aims cleanly forward along threat/fire sector
+      this.addCompactWeapon3D(weapon, rShX + 0.044 * s, rShY - 0.016 * s, rShZ - 0.012 * s, -0.025, s, p);
     }
 
-    // 4. Tucked left support arm (+ pronounced shoulder pad + optional ballistic shield) baked at left shoulder
-    const lShX = 0.008 * s;
-    const lShY = (shY - 0.011 + armLiftY * 0.65) * s;
-    const lShZ = -(shZ + 0.006) * s;
+    // 4. Flared left support arm (+ pronounced shoulder pad + forward handguard grip / optional ballistic shield)
+    const lShX = 0.010 * s;
+    const lShY = (shY - 0.010 + armLiftY * 0.65) * s;
+    const lShZ = -(shZ + 0.008) * s;
     this.addBox(lShX, lShY - 0.006 * s, lShZ, 0.042 * s, 0.028 * s, 0.036 * s, p.plate, {
       taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
     });
     if (hasShield) {
       this.addEllipticalFrustum(
-        lShX + 0.012 * s, lShY - 0.076 * s, lShZ - 0.006 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.014 * s, 0.016 * s, 0.016 * s,
         lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       this.addEllipticalFrustum(
-        lShX + 0.078 * s, lShY - 0.048 * s, lShZ + 0.032 * s, 0.013 * s, 0.013 * s,
-        lShX + 0.012 * s, lShY - 0.076 * s, lShZ - 0.006 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.080 * s, lShY - 0.046 * s, lShZ + 0.032 * s, 0.013 * s, 0.013 * s,
+        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.014 * s, 0.016 * s, 0.016 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       const shieldSteel = [0.076, 0.082, 0.090];
@@ -786,16 +786,16 @@ export class MeshBuilder3D {
       this.addBox(sx + 0.019 * s, sy + 0.102 * s, sz, 0.008 * s, 0.034 * s, 0.104 * s, shieldGlass, { spec: 0.74, heat: 0.28 });
     } else {
       this.addEllipticalFrustum(
-        lShX + 0.024 * s, lShY - 0.076 * s, lShZ + 0.002 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.034 * s, lShY - 0.072 * s, lShZ - 0.022 * s, 0.016 * s, 0.016 * s,
         lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       this.addEllipticalFrustum(
-        lShX + 0.124 * s, lShY - 0.030 * s, lShZ + 0.072 * s, 0.012 * s, 0.012 * s,
-        lShX + 0.024 * s, lShY - 0.076 * s, lShZ + 0.002 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.134 * s, lShY - 0.024 * s, lShZ + 0.072 * s, 0.012 * s, 0.012 * s,
+        lShX + 0.034 * s, lShY - 0.072 * s, lShZ - 0.022 * s, 0.016 * s, 0.016 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
-      this.addBox(lShX + 0.126 * s, lShY - 0.028 * s, lShZ + 0.076 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+      this.addBox(lShX + 0.136 * s, lShY - 0.022 * s, lShZ + 0.076 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
         noTop: true, noBottom: true, spec: 0.06
       });
     }
@@ -2258,11 +2258,19 @@ export class UnitRig3D {
           ? anim.worldSoldierPoses[n.soldierIdx]
           : null;
         const sa = anim.soldierAction && anim.soldierAction.kind ? anim.soldierAction : null;
-        const isActor = Boolean(sa && (n.soldierIdx === sa.activeIdx || sa.activeIdx < 0));
+        const burstShooterCnt = sa && sa.kind === 'burst' ? Math.max(2, Number(sa.shooterCount) || 3) : 1;
+        const isActor = Boolean(
+          sa && (
+            sa.kind === 'burst'
+              ? (n.soldierIdx >= 0 && n.soldierIdx < burstShooterCnt)
+              : (n.soldierIdx === sa.activeIdx || sa.activeIdx < 0)
+          )
+        );
         const tSec = anim.timeSec || 0;
         const seed = anim.seed || 1;
         const ph = sIdx * 1.93 + seed * 1.13;
         const entrenchK = typeof anim.entrenchBlend === 'number' ? anim.entrenchBlend : 0;
+        const suppressK = typeof anim.suppressBlend === 'number' ? anim.suppressBlend : (anim.isSuppressed ? 1.0 : 0.0);
         const coverK = typeof anim.coverBlend === 'number' ? anim.coverBlend : (anim.inCover ? 1.0 : 0.0);
         const woundK = typeof anim.woundedRatio === 'number' ? anim.woundedRatio : 0;
         const downP = typeof anim.downProgress === 'number'
@@ -2293,16 +2301,16 @@ export class UnitRig3D {
         let crouchK = n.basePose === 'kneel'
           ? 0.90
           : (isCrouchFlankR || isCrouchFlankL)
-            ? 0.74
+            ? 0.76
             : isRpgShoulder
-              ? 0.26
-              : (n.basePose === 'combat_stand' ? 0.20 : 0.0);
-        crouchK = Math.max(crouchK, coverK * 0.72, entrenchK * 0.92, woundK * 0.42);
+              ? 0.34
+              : 0.28;
+        crouchK = Math.max(crouchK, coverK * 0.74, entrenchK * 0.94, suppressK * 0.96, woundK * 0.44);
         if (sp && !sp.isSprinting && sp.stateTag === 'ready') crouchK = Math.max(crouchK, 0.65);
         if (sa && sa.kind === 'defend') {
           const dp = sa.p;
-          const drop = dp < 0.52 ? Math.sin((dp / 0.52) * Math.PI * 0.5) : 1.0 - 0.14 * Math.sin(((dp - 0.52) / 0.48) * Math.PI);
-          crouchK = Math.max(crouchK, 0.95 * drop);
+          const drop = dp < 0.52 ? Math.sin((dp / 0.52) * Math.PI * 0.5) : 1.0 - 0.10 * Math.sin(((dp - 0.52) / 0.48) * Math.PI);
+          crouchK = Math.max(crouchK, 0.96 * drop);
         } else if (sa && sa.kind === 'settle') {
           crouchK = Math.max(crouchK, 0.52 * Math.sin(sa.p * Math.PI));
         } else if (sa && sa.kind === 'launch' && isActor) {
@@ -2314,15 +2322,15 @@ export class UnitRig3D {
               ? 1.0
               : Math.max(0, 1 - (lp - 0.55) / 0.45);
           crouchK = Math.max(crouchK, 0.88 * kL);
-        } else if (sa && sa.kind === 'burst' && sa.isMg && isActor) {
-          // Slot 1 (Rifle А3, 0.00-1.00s): 0.00-0.12s shoulder weld brace -> 0.12-0.55s hold -> 0.55-1.00s smooth settle
+        } else if (sa && sa.kind === 'burst' && isActor) {
+          // Slot 1 (Rifle burst, 0.00-1.00s): 2-3 shooters brace shoulders & weld stocks toward target
           const bp = sa.p;
-          const kM = bp < 0.12
-            ? Math.sin((bp / 0.12) * Math.PI * 0.5)
-            : bp < 0.58
+          const kM = bp < 0.11
+            ? Math.sin((bp / 0.11) * Math.PI * 0.5)
+            : bp < 0.62
               ? 1.0
-              : Math.max(0, 1 - (bp - 0.58) / 0.42);
-          crouchK = Math.max(crouchK, 0.62 * kM);
+              : Math.max(0, 1 - (bp - 0.62) / 0.38);
+          crouchK = Math.max(crouchK, 0.66 * kM);
         } else if (sa && (sa.kind === 'throw' || sa.kind === 'launch') && !isActor) {
           crouchK = Math.max(crouchK, 0.68 * Math.sin(sa.p * Math.PI));
         }
@@ -2334,20 +2342,21 @@ export class UnitRig3D {
         if (downP <= 0.001 && !isRunning) {
           if (sa && sa.kind === 'burst') {
             const bp = sa.p;
-            // 0.00-0.12s shoulder weld; 0.12-0.55s 3 crisp impulses (0.120, 0.265, 0.410); 0.55-1.00s recovery
-            rifleWeldK = bp < 0.12
-              ? Math.sin((bp / 0.12) * Math.PI * 0.5)
-              : bp < 0.56
+            // 0.00-0.11s shoulder weld; 0.11-0.59s 4 crisp burst impulses (0.11, 0.23, 0.35, 0.47); 0.59-1.00s recovery
+            const weldAmp = isActor ? 1.0 : 0.35;
+            rifleWeldK = weldAmp * (bp < 0.11
+              ? Math.sin((bp / 0.11) * Math.PI * 0.5)
+              : bp < 0.60
                 ? 1.0
-                : Math.pow(Math.max(0, 1 - (bp - 0.56) / 0.44), 1.4);
-            if (bp >= 0.12 && bp <= 0.60) {
-              const localT = bp - 0.12;
-              const slotLen = 0.145; // 3 crisp impulses at 0.12, 0.265, 0.41
+                : Math.pow(Math.max(0, 1 - (bp - 0.60) / 0.40), 1.4));
+            if (bp >= 0.11 && bp <= 0.63) {
+              const localT = bp - 0.11;
+              const slotLen = 0.12; // 4 crisp impulses across the burst
               const impulseIdx = Math.floor(localT / slotLen);
-              if (impulseIdx >= 0 && impulseIdx < 3) {
+              if (impulseIdx >= 0 && impulseIdx < 4) {
                 const phI = (localT - impulseIdx * slotLen) / slotLen;
-                const pulse = phI < 0.20 ? (phI / 0.20) : Math.exp(-((phI - 0.20) / 0.80) * 4.4);
-                const activeMask = isActor ? 1.0 : (sIdx <= 2 ? 0.55 : 0.20);
+                const pulse = phI < 0.22 ? (phI / 0.22) : Math.exp(-((phI - 0.22) / 0.78) * 4.4);
+                const activeMask = isActor ? 1.0 : 0.25;
                 recoilK = pulse * activeMask;
               }
             }
@@ -2401,42 +2410,54 @@ export class UnitRig3D {
           }
         }
 
-        // Stage 5.5 Node 1A & 1B + Stage 5.11 Node 1.2: Exact grounded leg geometry & unmistakable low kneeling "Defense" pose (~19..21% lower than combat half-crouch!)
+        // Stage 5.16 Node 1.1 & 1.2: Collected tactical stance (forward torso lean, wide grounded boot splay & stride),
+        // distinct low kneeling "Defend" posture (barrels tight on front sector, 0 sandbags), and pinned low suppressed crouch!
         const stanceWeight = downP <= 0.001 ? (1.0 - moveK) : 0.0;
         const defendActionK = (sa && sa.kind === 'defend')
           ? (sa.p < 0.45 ? Math.sin((sa.p / 0.45) * Math.PI * 0.5) : 1.0)
           : 0.0;
         const defenseKneelK = Math.max(entrenchK, defendActionK) * stanceWeight;
+        const suppressCrouchK = suppressK * stanceWeight * (1.0 - defenseKneelK * 0.65);
         const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
-        const stanceSplay = (isCrouchFlankR || isCrouchFlankL) ? (0.18 * stanceWeight) : (isRpgShoulder ? 0.14 * stanceWeight : (kneelK > 0.01 ? 0.18 * kneelK : (n.combatCrouch ? 0.14 * stanceWeight : 0.0)));
+        const stanceSplay = (isCrouchFlankR || isCrouchFlankL)
+          ? (0.20 * stanceWeight)
+          : (isRpgShoulder
+              ? 0.17 * stanceWeight
+              : (kneelK > 0.01 ? 0.19 * kneelK : 0.16 * stanceWeight));
         const lowCovBonus = anim.inLowCoverCrouch ? (0.10 * stanceWeight * (1.0 - defenseKneelK)) : 0.0;
-        const stanceLean = ((isCrouchFlankR || isCrouchFlankL) ? (0.22 * stanceWeight) : (kneelK > 0.01 ? (0.30 * kneelK) : (isRpgShoulder ? 0.14 * stanceWeight : (n.combatCrouch ? 0.20 * stanceWeight : 0.0)))) + lowCovBonus;
-        // Corridor-aware flank yaw: strictly 0 during movement or next to walls; tightened forward onto defense sector when kneeling in Defense!
+        const stanceLean = ((isCrouchFlankR || isCrouchFlankL)
+          ? (0.24 * stanceWeight)
+          : (kneelK > 0.01
+              ? (0.31 * kneelK)
+              : (isRpgShoulder ? 0.18 * stanceWeight : 0.21 * stanceWeight))) + lowCovBonus + 0.11 * suppressCrouchK;
+        // Corridor-aware flank yaw: tightened forward onto threat/defense sector during active fire or kneeling Defense!
         const passedFlankYaw = (anim.soldierFlankYaw && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierFlankYaw.length)
           ? anim.soldierFlankYaw[n.soldierIdx]
           : 0.0;
-        const flankYawRad = (moveK <= 0.01 && downP <= 0.001) ? (passedFlankYaw * stanceWeight * (1.0 - 0.65 * defenseKneelK)) : 0.0;
+        const aimTighten = (sa && (sa.kind === 'burst' || sa.kind === 'launch')) ? 0.90 : (0.80 * defenseKneelK);
+        const flankYawRad = (moveK <= 0.01 && downP <= 0.001) ? (passedFlankYaw * stanceWeight * Math.max(0, 1.0 - aimTighten)) : 0.0;
         const stanceYaw = 0.0;
+        const altSign = (sIdx % 2 === 0) ? 1 : -1;
         const stanceStride = kneelK > 0.01
           ? (n.combatCrouch ? (0.58 * kneelK) : (0.80 * kneelK))
           : isCrouchFlankR
-            ? (0.24 * stanceWeight)
+            ? (0.27 * stanceWeight)
             : isCrouchFlankL
-              ? (-0.24 * stanceWeight)
+              ? (-0.27 * stanceWeight)
               : isRpgShoulder
-                ? (0.22 * stanceWeight)
-                : 0.0;
+                ? (0.25 * stanceWeight)
+                : (altSign * 0.22 * stanceWeight);
         const rpgReadyK = isRpgShoulder ? stanceWeight : 0.0;
         const effHipY = n.hipY != null ? n.hipY : hipY0;
         let crouchHipDrop = 0;
         if (hasRigidLegs) {
           // Exact rigid-leg ground contact: lowest boot sole/knee stays strictly flush at y = 0.000 (0 sink, 0 floating!)
           if (moveK <= 0.01) {
-            const extraLowCrouch = (anim.inLowCoverCrouch && defenseKneelK < 0.01) ? (0.14 * stanceWeight) : 0.0;
+            const extraLowCrouch = ((anim.inLowCoverCrouch ? 0.14 : 0.0) + 0.22 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK);
             const stdAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.12 * crouchK + extraLowCrouch) * stanceWeight));
-            const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 0.94 * defenseKneelK;
-            const effAbsRx = stanceSplay * (1.0 - defenseKneelK) + 0.16 * defenseKneelK;
-            const effLegSy = 1.0 - 0.20 * defenseKneelK;
+            const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 1.02 * defenseKneelK;
+            const effAbsRx = stanceSplay * (1.0 - defenseKneelK) + 0.19 * defenseKneelK;
+            const effLegSy = (1.0 - 0.10 * suppressCrouchK) * (1.0 - 0.24 * defenseKneelK);
             const bootFootHalfX = 0.038;
             const bootHalfZ = 0.020;
             const lowestRelY =
@@ -2470,6 +2491,10 @@ export class UnitRig3D {
         st.crouchK = crouchK;
         st.kneelK = kneelK;
         st.defenseKneelK = defenseKneelK;
+        st.suppressCrouchK = suppressCrouchK;
+        st.extraLowCrouch = (moveK <= 0.01)
+          ? (((anim.inLowCoverCrouch ? 0.14 : 0.0) + 0.22 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK))
+          : 0.0;
         st.stanceSplay = stanceSplay;
         st.stanceLean = stanceLean;
         st.stanceYaw = stanceYaw;
@@ -2549,8 +2574,8 @@ export class UnitRig3D {
         }
         st.postStopRoleYaw = postStopRoleYaw;
         st.rearCheckActive = rearCheckActive;
-        // Stage 5.9 Node 2.3: Instinctive low duck under incoming ambush/OP fire (350..500ms)
-        st.duckK = (downP <= 0.001 && !isRunning && sa && sa.kind === 'flinch') ? flinchK : 0;
+        // Stage 5.9 Node 2.3 + Stage 5.16 Node 1.2: Instinctive grounded duck on hit/incoming fire (ZERO yellow color tint!)
+        st.duckK = (downP <= 0.001 && !isRunning && ((sa && sa.kind === 'flinch') || flinchK > 0.02)) ? flinchK : 0;
         st.turnAmt = typeof anim.squadAimDelta === 'number' ? Math.min(1, Math.abs(anim.squadAimDelta) * 1.35) : 0;
         st.stateTag = downP > 0.01 ? 'down'
           : flinchK > 0.05 ? 'flinch'
@@ -2695,9 +2720,9 @@ export class UnitRig3D {
           // Vertical breathing cycle (zero lean into walls!)
           ty += st.breath * 0.0038;
           scY *= (1.0 + st.breath * 0.012) * (1.0 - 0.06 * (st.defenseKneelK || 0));
-          // Vertical tactical crouch tuck + baked combat stance forward lean + Stage 5.11 grouped kneeling defense tuck (barrel aimed forward!)
-          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean + 0.12 * (st.defenseKneelK || 0) + 0.16 * (st.vaultPrepK || 0);
-          ry += st.stanceYaw + (st.postStopRoleYaw || 0);
+          // Vertical tactical crouch tuck + baked combat stance forward lean + grouped kneeling defense tuck (barrel aimed forward!)
+          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean + 0.16 * (st.defenseKneelK || 0) + 0.16 * (st.vaultPrepK || 0);
+          ry += st.stanceYaw + (st.postStopRoleYaw || 0) * (1.0 - 0.85 * (st.defenseKneelK || 0));
           rx += st.sideSign * 0.045 * st.woundK;
           if ((st.commandSignalK || 0) > 0.01) {
             // Commander raises chest/arm slightly to wave squad forward during 135ms pre-launch micro-pause!
@@ -2918,21 +2943,24 @@ export class UnitRig3D {
           rz += swingRz * sprintWL + tuckRz * vBlendL;
           rx -= sign * 0.05 * (st.vaultK || 0) * vBlendL;
         } else if (st.hasRigidLegs) {
-          // Stopped: smoothly settled into baked combat stance OR deep kneeling Defense pose (kneel front + grounded rear knee, idleLegSwingRad === 0!)
+          // Stopped: smoothly settled into baked combat stance, pinned suppressed crouch, OR deep kneeling Defense pose (idleLegSwingRad === 0!)
           const dk = st.defenseKneelK || 0;
+          const supK = st.suppressCrouchK || 0;
+          const extraLow = st.extraLowCrouch || 0;
           const baseRz = st.kneelK > 0.01
             ? (sign * st.stanceStride)
-            : (sign * (st.stanceStride + 0.12 * st.crouchK));
+            : (sign * (st.stanceStride + 0.12 * st.crouchK + extraLow));
           const baseRx = st.stanceSplay > 0.005 ? (-sign * st.stanceSplay) : 0;
           if (dk > 0.005) {
-            const kneelRz = sign * 0.94;
-            const kneelRx = -sign * 0.16;
+            const kneelRz = sign * 1.02;
+            const kneelRx = -sign * 0.19;
             rz += baseRz * (1.0 - dk) + kneelRz * dk;
             rx += baseRx * (1.0 - dk) + kneelRx * dk;
-            scY *= (1.0 - 0.20 * dk);
+            scY *= (1.0 - 0.10 * supK) * (1.0 - 0.24 * dk);
           } else {
             rz += baseRz;
             rx += baseRx;
+            if (supK > 0.005) scY *= (1.0 - 0.10 * supK);
           }
         } else {
           if (st.kneelK > 0.01) {
