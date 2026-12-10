@@ -80,11 +80,11 @@ async function runMouseSweepForPose(label) {
         r.render(s, loop.uiState);
       }
     };
-    let prev = r3d.getSquadCamTelemetry().anchorEye;
-    for (let k = 0; k < 50; k++) {
+    let prev = r3d.getSquadCamTelemetry().eye;
+    for (let k = 0; k < 80; k++) {
       pump(1, 45);
-      const cur = r3d.getSquadCamTelemetry().anchorEye;
-      if (k >= 6 && Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 1e-6) break;
+      const cur = r3d.getSquadCamTelemetry().eye;
+      if (k >= 12 && Math.hypot(cur[0] - prev[0], cur[1] - prev[1], cur[2] - prev[2]) < 1e-7) break;
       prev = cur;
     }
     const tel = r3d.getSquadCamTelemetry();

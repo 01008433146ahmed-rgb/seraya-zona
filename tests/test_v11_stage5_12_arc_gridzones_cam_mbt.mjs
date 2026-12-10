@@ -389,7 +389,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
       tankIdleTurretScanActive: Boolean(s57.tankIdleTurretScanActive),
       mbtThreatBorderHeightM: s512.mbtThreatBorderHeightM,
       mbtHitYellowGreenBlotchCount: Math.max(s512.mbtHitYellowGreenBlotchCount || 0, yellowGreenBlotches),
-      mbtHitSparkSmokeTriggered: Boolean(s512.mbtHitSparkSmokeTriggered && (dense.lowPolySparksActive || 0) >= 4 && (dense.smokeCount || 0) >= 3),
+      mbtHitSparkSmokeTriggered: Boolean(s512.mbtHitSparkSmokeTriggered && ((dense.lowPolySparksActive || 0) + pts.filter((p) => p && p.additive && p.quad === 1).length) >= 4 && (dense.smokeCount || 0) >= 3),
       activeSparksNow: dense.lowPolySparksActive || 0,
       smokeCountNow: dense.smokeCount || 0,
       maxSmoke: dense.maxSmoke || 96

@@ -644,21 +644,22 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   if (hasTrench && trenchU >= 0.45) trenchDustDue = true;
 
   // Open-ground combat formation slots vs Door Kickers 2 single-file narrow-passage column slots
+  // Stage 5.16b Node 1.1: 4-tier ragged tactical echelon (depth span >= 0.72m, non-collinear zig-zag lateral spread)
   const openLatSlots = isAss
-    ? [-0.04, 0.14, -0.15, 0.12, 0.19] // Staggered shield stack aligned with stormSpecs left/right sides (0 arrival cross-over!)
-    : [-0.12, 0.18, -0.18, 0.16, -0.10];
+    ? [-0.15, 0.22, -0.24, 0.14, 0.20]
+    : [-0.15, 0.22, -0.24, 0.14, -0.10];
 
   const openBackOffsets = isAss
-    ? [0.24, 0.14, -0.12, -0.26, -0.36]
-    : [0.24, 0.16, -0.04, -0.22, -0.26];
+    ? [0.36, 0.11, -0.13, -0.35, -0.42]
+    : [0.36, 0.11, -0.13, -0.35, -0.40];
 
   const arriveLatSlots = isAss
-    ? [-0.18, 0.24, -0.26, 0.14, 0.19]
-    : [-0.08, 0.20, -0.22, 0.18, -0.10];
+    ? [-0.17, 0.26, -0.28, 0.15, 0.20]
+    : [-0.16, 0.25, -0.27, 0.15, -0.10];
 
   const arriveBackOffsets = isAss
-    ? [0.28, 0.20, -0.14, -0.26, -0.36]
-    : [0.24, 0.16, -0.04, -0.22, -0.26];
+    ? [0.38, 0.12, -0.13, -0.36, -0.42]
+    : [0.37, 0.11, -0.13, -0.35, -0.40];
 
   const colLatSlots = [0.00, -0.032, 0.032, -0.028, 0.028];
   const colBackOffsets = [0.46, 0.23, 0.00, -0.23, -0.46];
@@ -714,9 +715,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
 
     // Stage 5.9 Node 1.1 & 1.2: Acceleration forward lean (12..18 deg = 0.21..0.31 rad), brake inertia recoil, and smooth cover-exit rise+arc!
     const accelK = isSprinting
-      ? smoothstep01(clamp(soldierMarchU / 0.18, 0, 1)) * (1.0 - smoothstep01(clamp((soldierMarchU - 0.16) / 0.22, 0, 1)))
+      ? smoothstep01(clamp(soldierMarchU / 0.18, 0, 1)) * (1.0 - smoothstep01(clamp((soldierMarchU - 0.18) / 0.30, 0, 1)))
       : 0;
-    const accelLeanRad = accelK * (isAss && idx === 0 ? 0.24 : 0.28); // ~13.7..16.0 deg forward surge
+    const accelLeanRad = accelK * (isAss && idx === 0 ? 0.26 : 0.30); // ~14.9..17.2 deg forward surge on top of base run lean!
     const brakeRecoilK = (isSprinting && soldierMarchU > 0.80)
       ? Math.sin(clamp((soldierMarchU - 0.80) / 0.20, 0, 1) * Math.PI)
       : 0;
