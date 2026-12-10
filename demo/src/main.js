@@ -10071,6 +10071,50 @@ export class GameLoop {
           return;
         }
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
+          // Stage 5.16b Node 2.2 & 3.2: Route assault (`ass`) attacks on buildings / cover / unspotted ambush tiles
+          // through `confirmCombat()` so `weaponMode` ('mg' | 'grenade' | 'rpg') & `spawnAssaultWeaponFx3D` ALWAYS fire!
+          if (su.typeId === 'ass') {
+            const curWpn = this.uiState.assaultWeaponMode || 'mg';
+            const wpnChk = canUnitUseWeaponSlot(s, su, curWpn);
+            if (!wpnChk.ok) {
+              soundEngine.playAlert('warn');
+              this.uiState.assaultWeaponMode = 'mg';
+              this.ui?.invalidateHud6aCache?.();
+              this.ui.updateHud(s, this.uiState);
+              this.ui.showClickFeedback(
+                screenX,
+                screenY,
+                t(lang, 'click.no_ap_fire_t', { need: wpnChk.cost }),
+                t(lang, 'click.no_ap_fire_a', { left: wpnChk.left }),
+                'danger'
+              );
+              return;
+            }
+            const distTgt = Math.abs(su.x - x) + Math.abs(su.y - y);
+            if (curWpn === 'grenade' && distTgt > (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)) {
+              soundEngine.playAlert('warn');
+              this.ui.showClickFeedback(
+                screenX,
+                screenY,
+                t(lang, 'weapon_hint.grenade_oor_t'),
+                t(lang, 'weapon_hint.grenade_oor_a'),
+                'info'
+              );
+              this._recommendWeaponSlot('btn-ass-weapon-mg', 1500);
+              return;
+            }
+            s.pendingCombat = {
+              attackerId: su.uid,
+              defenderId: targetEnemy?.uid ?? validHit.targetId ?? null,
+              tx: x,
+              ty: y,
+              preview
+            };
+            soundEngine.playUiClick();
+            this.ui.hideClickFeedback?.();
+            this.confirmCombat();
+            return;
+          }
           this._clearUndo('undo.blocked_intel');
           this.ui.hideClickFeedback?.();
           const isLongFlight2 = su.typeId === 'fpv' || su.typeId === 'fpv_fiber' || su.typeId === 'bmb';
