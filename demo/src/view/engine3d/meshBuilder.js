@@ -21,6 +21,11 @@ export const COMPACT_SOLDIER_METRICS = Object.freeze({
   headHeight: 0.070,
   helmetWidth: 0.059,
   shoulderWidth: 0.176,
+  plateCarrierWidth: 0.096,
+  backpackDepthStd: 0.020,
+  backpackDepthAssault: 0.024,
+  backpackWidthStd: 0.062,
+  backpackWidthAssault: 0.068,
   headToHeightRatio: 0.128,
   shoulderToHeadWidthRatio: 2.98,
   doorwayHeightRef: 0.90,
@@ -590,10 +595,10 @@ export class MeshBuilder3D {
     const uniLuma = rawUni[0] * 0.30 + rawUni[1] * 0.55 + rawUni[2] * 0.15;
     const isDarkAssault = !isRed && uniLuma < 0.16;
 
-    // Stage 5.8 Node 2.2: High-contrast military matte palette for SquadCam back-silhouette readability (0 yellow bias, 0 neon):
+    // Stage 5.11 Node 1.1: Refined military matte palette for SquadCam back-silhouette readability (0 yellow bias, 0 bright turtle-shell):
     //   - Dark cool graphite-olive uniform/pants as base silhouette
-    //   - Clearly lighter muted olive-grey/sage-khaki assault pack & pouches (~1.85..2.0x uniform luma)
-    //   - Pronounced mid-tone SAPI plate carrier & shoulder yokes + volumetric contoured helmet
+    //   - Deep muted grey-olive assault pack & pouches (subtle restrained contrast to uniform, no bright spots!)
+    //   - Clear matte olive-slate SAPI plate carrier & shoulder yokes + volumetric contoured helmet
     const uniform = isRed
       ? [0.178, 0.186, 0.198]   // Enemy: cold weathered dark-slate grey (clearly distinct from ally, 0 yellow)
       : isDarkAssault
@@ -604,16 +609,16 @@ export class MeshBuilder3D {
       : [0.094, 0.104, 0.102];  // Dark tactical trousers (luma ~0.101 < 0.14 -> brightBootVertsCount = 0!)
     const plate = isRed
       ? [0.118, 0.124, 0.134]   // Enemy weathered charcoal plate carrier
-      : [0.238, 0.258, 0.236];  // Ally contrasting matte olive-slate plate carrier & shoulder straps
+      : [0.176, 0.192, 0.180];  // Ally dark matte olive-slate plate carrier (lets shoulders & athletic V-taper read clearly!)
     const pouch = isRed
-      ? [0.148, 0.152, 0.158]
-      : [0.285, 0.308, 0.276];  // Ally contrasting rear/lower tactical pouches
+      ? [0.138, 0.144, 0.150]
+      : [0.182, 0.196, 0.180];  // Ally deep muted grey-olive tactical pouches (restrained contrast, 0 bright spots)
     const pack = isRed
-      ? [0.168, 0.174, 0.182]
-      : [0.352, 0.378, 0.334];  // Ally muted olive-grey/khaki assault pack (~2.7x uniform brightness, 0 yellow!)
+      ? [0.154, 0.160, 0.168]
+      : [0.202, 0.216, 0.198];  // Ally deep muted grey-olive compact pack (~1.55x uniform luma, 0 yellow, 0 turtle shell!)
     const helmet = isRed
       ? [0.142, 0.150, 0.162]
-      : [0.305, 0.328, 0.296];  // Ally volumetric muted olive-grey helmet dome (reads clearly from behind!)
+      : [0.308, 0.330, 0.300];  // Ally volumetric muted olive-grey helmet dome (reads clearly from behind!)
     const belt = [0.072, 0.076, 0.078];
     // Dark matte combat boots ("берцы") — ZERO bright sneakers/laces (brightBootVertsCount === 0!)
     const boot = [0.048, 0.050, 0.054];
@@ -935,27 +940,29 @@ export class MeshBuilder3D {
     this.addBox(0.046 * s, 0.118 * s, 0.0, 0.026 * s, 0.130 * s, 0.108 * s, p.plate, {
       rotZ: -0.05, taperTopZ: 0.76, taperTopX: 0.78, taperBotZ: 0.92, topCol: shadeCol(p.plate, 1.12), noBottom: true, spec: 0.05, heat: bodyHeat * 0.72
     });
-    this.addBox(-0.042 * s, 0.126 * s, 0.0, 0.022 * s, 0.134 * s, 0.124 * s, p.plate, {
-      rotZ: -0.03, taperTopZ: 0.84, taperBotZ: 0.92, topCol: shadeCol(p.plate, 1.14), sideBotCol: shadeCol(p.plate, 0.82), noBottom: true, spec: 0.05, heat: bodyHeat * 0.68
+    this.addBox(-0.042 * s, 0.126 * s, 0.0, 0.018 * s, 0.116 * s, COMPACT_SOLDIER_METRICS.plateCarrierWidth * s, p.plate, {
+      rotZ: -0.03, taperTopZ: 0.78, taperBotZ: 0.88, topCol: shadeCol(p.plate, 1.10), sideBotCol: shadeCol(p.plate, 0.80), noBottom: true, spec: 0.05, heat: bodyHeat * 0.68
     });
     // 3. Front magazine pouches across lower plate carrier (sculpted triple-mag chest rig block = 10 tris!)
     this.addBox(0.062 * s, 0.088 * s, 0.0, 0.018 * s, 0.048 * s, 0.092 * s, p.pouch, {
       rotZ: -0.05, taperTopX: 0.82, sideBotCol: shadeCol(p.pouch, 0.82), noBottom: true, spec: 0.05
     });
-    // 4. Sculpted tactical assault backpack in contrasting muted olive-grey/khaki + lower utility pouch (reads crisply from behind!)
-    const packDepth = opts.assaultBackpack ? 0.054 : 0.042;
-    const packX = opts.assaultBackpack ? -0.072 : -0.064;
-    this.addBox(packX * s, 0.126 * s, 0.0, packDepth * s, 0.124 * s, 0.104 * s, p.pack, {
-      rotZ: -0.04, taperTopX: 0.80, taperTopZ: 0.84, topCol: shadeCol(p.pack, 1.12), sideCol: p.pack, sideBotCol: shadeCol(p.pack, 0.84), noBottom: true, spec: 0.05, heat: bodyHeat * 0.50
+    // 4. Stage 5.11 Node 1.1: Flat, compact low-profile tactical pack strictly within plate carrier width (< shoulder line, depth <= 0.024u / <= 0.077m!)
+    const packDepth = opts.assaultBackpack ? COMPACT_SOLDIER_METRICS.backpackDepthAssault : COMPACT_SOLDIER_METRICS.backpackDepthStd;
+    const packHeight = opts.assaultBackpack ? 0.092 : 0.084;
+    const packWidth = opts.assaultBackpack ? COMPACT_SOLDIER_METRICS.backpackWidthAssault : COMPACT_SOLDIER_METRICS.backpackWidthStd;
+    const packX = opts.assaultBackpack ? -0.059 : -0.057;
+    this.addBox(packX * s, 0.128 * s, 0.0, packDepth * s, packHeight * s, packWidth * s, p.pack, {
+      rotZ: -0.03, taperTopX: 0.84, taperTopZ: 0.86, topCol: shadeCol(p.pack, 1.06), sideCol: p.pack, sideBotCol: shadeCol(p.pack, 0.84), noBottom: true, spec: 0.04, heat: bodyHeat * 0.48
     });
-    // Lower rear horizontal utility pouch / IFAK clearly separating backpack from dark belt/pants (+8 tris)
-    this.addBox((packX - packDepth * 0.36) * s, 0.078 * s, 0.0, 0.024 * s, 0.038 * s, 0.088 * s, p.pouch, {
-      rotZ: -0.04, taperTopX: 0.88, sideBotCol: shadeCol(p.pouch, 0.80), noTop: true, noBottom: true, spec: 0.05
+    // Slim flush rear IFAK / lower utility pouch tucked directly beneath compact pack (+8 tris)
+    this.addBox((packX - packDepth * 0.10) * s, 0.076 * s, 0.0, 0.014 * s, 0.024 * s, 0.056 * s, p.pouch, {
+      rotZ: -0.03, taperTopX: 0.90, sideBotCol: shadeCol(p.pouch, 0.84), noTop: true, noBottom: true, spec: 0.04
     });
     if (opts.assaultBackpack) {
-      // Compact top roll / breach pouch on dedicated pack carrier (+8 tris)
-      this.addBox(-0.078 * s, 0.190 * s, 0.0, 0.036 * s, 0.026 * s, 0.092 * s, shadeCol(p.pack, 1.08), {
-        rotZ: -0.04, noBottom: true, noTop: true, spec: 0.05
+      // Ultra-slim flat top hydration/breach pouch strictly inside pack width & depth (+8 tris)
+      this.addBox(-0.060 * s, 0.175 * s, 0.0, 0.015 * s, 0.014 * s, 0.056 * s, shadeCol(p.pack, 1.04), {
+        rotZ: -0.03, noBottom: true, noTop: true, spec: 0.04
       });
     }
     // Subtle muted shoulder IFF patch (2 tris, 1 outward quad)
@@ -2031,6 +2038,7 @@ export class UnitRig3D {
       this._soldierScratch.push({
         crouchK: 0,
         kneelK: 0,
+        defenseKneelK: 0,
         moveK: 0,
         stridePhase: 0,
         recoilK: 0,
@@ -2247,17 +2255,21 @@ export class UnitRig3D {
           }
         }
 
-        // Stage 5.5 Node 1A & 1B: Exact grounded leg geometry & corridor-aware flank yaw (0 deg into walls, <=30 deg into open flanks!)
-        const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
+        // Stage 5.5 Node 1A & 1B + Stage 5.11 Node 1.2: Exact grounded leg geometry & unmistakable low kneeling "Defense" pose (~19..21% lower than combat half-crouch!)
         const stanceWeight = downP <= 0.001 ? (1.0 - moveK) : 0.0;
+        const defendActionK = (sa && sa.kind === 'defend')
+          ? (sa.p < 0.45 ? Math.sin((sa.p / 0.45) * Math.PI * 0.5) : 1.0)
+          : 0.0;
+        const defenseKneelK = Math.max(entrenchK, defendActionK) * stanceWeight;
+        const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
         const stanceSplay = (isCrouchFlankR || isCrouchFlankL) ? (0.18 * stanceWeight) : (isRpgShoulder ? 0.14 * stanceWeight : (kneelK > 0.01 ? 0.18 * kneelK : (n.combatCrouch ? 0.14 * stanceWeight : 0.0)));
-        const lowCovBonus = anim.inLowCoverCrouch ? (0.12 * stanceWeight) : 0.0;
+        const lowCovBonus = anim.inLowCoverCrouch ? (0.10 * stanceWeight * (1.0 - defenseKneelK)) : 0.0;
         const stanceLean = ((isCrouchFlankR || isCrouchFlankL) ? (0.22 * stanceWeight) : (kneelK > 0.01 ? (0.30 * kneelK) : (isRpgShoulder ? 0.14 * stanceWeight : (n.combatCrouch ? 0.20 * stanceWeight : 0.0)))) + lowCovBonus;
-        // Corridor-aware flank yaw: strictly 0 during movement or next to walls; restrained 20..28 deg ONLY when flank tile is passable!
+        // Corridor-aware flank yaw: strictly 0 during movement or next to walls; tightened forward onto defense sector when kneeling in Defense!
         const passedFlankYaw = (anim.soldierFlankYaw && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierFlankYaw.length)
           ? anim.soldierFlankYaw[n.soldierIdx]
           : 0.0;
-        const flankYawRad = (moveK <= 0.01 && downP <= 0.001) ? (passedFlankYaw * stanceWeight) : 0.0;
+        const flankYawRad = (moveK <= 0.01 && downP <= 0.001) ? (passedFlankYaw * stanceWeight * (1.0 - 0.65 * defenseKneelK)) : 0.0;
         const stanceYaw = 0.0;
         const stanceStride = kneelK > 0.01
           ? (n.combatCrouch ? (0.58 * kneelK) : (0.80 * kneelK))
@@ -2272,13 +2284,19 @@ export class UnitRig3D {
         const effHipY = n.hipY != null ? n.hipY : hipY0;
         let crouchHipDrop = 0;
         if (hasRigidLegs) {
-          // Exact rigid-leg ground contact: lowest boot sole stays strictly flush at y = 0.000 (0 sink, 0 floating!)
+          // Exact rigid-leg ground contact: lowest boot sole/knee stays strictly flush at y = 0.000 (0 sink, 0 floating!)
           if (moveK <= 0.01) {
-            const extraLowCrouch = anim.inLowCoverCrouch ? (0.14 * stanceWeight) : 0.0;
-            const legAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.12 * crouchK + extraLowCrouch) * stanceWeight));
-            const splayCos = Math.cos(stanceSplay);
-            const bootFootHalfX = 0.036;
-            const lowestRelY = -(effHipY * Math.cos(legAbsRz) * splayCos) - bootFootHalfX * Math.sin(legAbsRz);
+            const extraLowCrouch = (anim.inLowCoverCrouch && defenseKneelK < 0.01) ? (0.14 * stanceWeight) : 0.0;
+            const stdAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.12 * crouchK + extraLowCrouch) * stanceWeight));
+            const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 0.94 * defenseKneelK;
+            const effAbsRx = stanceSplay * (1.0 - defenseKneelK) + 0.16 * defenseKneelK;
+            const effLegSy = 1.0 - 0.20 * defenseKneelK;
+            const bootFootHalfX = 0.038;
+            const bootHalfZ = 0.020;
+            const lowestRelY =
+              -(effHipY * effLegSy * Math.cos(effAbsRz) * Math.cos(effAbsRx)) -
+              bootFootHalfX * Math.sin(effAbsRz) -
+              bootHalfZ * Math.cos(effAbsRz) * Math.sin(effAbsRx);
             crouchHipDrop = Math.max(0, effHipY + lowestRelY);
           } else {
             crouchHipDrop = 0;
@@ -2303,6 +2321,7 @@ export class UnitRig3D {
 
         st.crouchK = crouchK;
         st.kneelK = kneelK;
+        st.defenseKneelK = defenseKneelK;
         st.stanceSplay = stanceSplay;
         st.stanceLean = stanceLean;
         st.stanceYaw = stanceYaw;
@@ -2516,9 +2535,9 @@ export class UnitRig3D {
         } else {
           // Vertical breathing cycle (zero lean into walls!)
           ty += st.breath * 0.0038;
-          scY *= 1.0 + st.breath * 0.012;
-          // Vertical tactical crouch tuck + baked combat stance forward lean + Stage 5.9 post-stop role yaw & commander gesture
-          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean + 0.16 * (st.vaultPrepK || 0);
+          scY *= (1.0 + st.breath * 0.012) * (1.0 - 0.06 * (st.defenseKneelK || 0));
+          // Vertical tactical crouch tuck + baked combat stance forward lean + Stage 5.11 grouped kneeling defense tuck (barrel aimed forward!)
+          rz -= 0.075 * st.crouchK + 0.095 * st.woundK + st.stanceLean + 0.12 * (st.defenseKneelK || 0) + 0.16 * (st.vaultPrepK || 0);
           ry += st.stanceYaw + (st.postStopRoleYaw || 0);
           rx += st.sideSign * 0.045 * st.woundK;
           if ((st.commandSignalK || 0) > 0.01) {
@@ -2740,13 +2759,21 @@ export class UnitRig3D {
           const swing = Math.sin(st.stridePhase) * sign * asymMul;
           rz += swing * 0.56 * st.moveK;
         } else if (st.hasRigidLegs) {
-          // Stopped: smoothly settled into baked combat stance (kneel / half-crouch / RPG-7) with idleLegSwingRad === 0!
-          if (st.kneelK > 0.01) {
-            rz += sign * st.stanceStride;
-            if (st.stanceSplay > 0.005) rx -= sign * st.stanceSplay;
+          // Stopped: smoothly settled into baked combat stance OR deep kneeling Defense pose (kneel front + grounded rear knee, idleLegSwingRad === 0!)
+          const dk = st.defenseKneelK || 0;
+          const baseRz = st.kneelK > 0.01
+            ? (sign * st.stanceStride)
+            : (sign * (st.stanceStride + 0.12 * st.crouchK));
+          const baseRx = st.stanceSplay > 0.005 ? (-sign * st.stanceSplay) : 0;
+          if (dk > 0.005) {
+            const kneelRz = sign * 0.94;
+            const kneelRx = -sign * 0.16;
+            rz += baseRz * (1.0 - dk) + kneelRz * dk;
+            rx += baseRx * (1.0 - dk) + kneelRx * dk;
+            scY *= (1.0 - 0.20 * dk);
           } else {
-            rz += sign * (st.stanceStride + 0.12 * st.crouchK);
-            if (st.stanceSplay > 0.005) rx -= sign * st.stanceSplay;
+            rz += baseRz;
+            rx += baseRx;
           }
         } else {
           if (st.kneelK > 0.01) {

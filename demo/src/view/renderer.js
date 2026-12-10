@@ -5983,16 +5983,12 @@ export class Renderer {
       if (strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
         continue;
       }
-      // Stage 5.6 Node 2B: Enemy MBTs in SquadCam use the dedicated pentagonal SVG shield badge (#hud6a-tank-badges)
-      // strictly above the turret, so suppress the legacy duplicate 2D canvas square tank icon in SquadCam!
-      if (isSquadCamNow && u.team !== 'player' && u.typeId === 'tnk') {
-        continue;
-      }
-      // Stage 5.7 Node 2: Enemy OP (`for`) & Fiber (`fpv_fiber`) use dedicated pentagonal inline-SVG shield badges
-      // (#hud6a-fort-badges) with zero duplicate 2D canvas boxes/text plaques! Keep icon coverage stats accurate.
-      if (u.team !== 'player' && (u.typeId === 'for' || u.typeId === 'fpv_fiber')) {
+      // Stage 5.6 + 5.7 + 5.10 + 5.11: Enemy MBT (`tnk`), OP (`for`), Fiber (`fpv_fiber`) & EW (`ew`) use dedicated
+      // pentagonal inline-SVG shield badges (#hud6a-tank-badges / #hud6a-fort-badges) in BOTH SquadCam & Overview —
+      // zero duplicate 2D canvas square boxes peeking behind shields! Keep icon coverage stats accurate.
+      if (u.team !== 'player' && (u.typeId === 'tnk' || u.typeId === 'for' || u.typeId === 'fpv_fiber' || u.typeId === 'ew')) {
         if (!uiState.cinemaDemoActive) {
-          const ik = u.typeId === 'fpv_fiber' ? 'fpv' : 'support';
+          const ik = u.typeId === 'tnk' ? 'tank' : (u.typeId === 'fpv_fiber' ? 'fpv' : 'support');
           markerStats.unitTypeIconsCount++;
           if (!markerStats.iconTypesCovered.includes(ik)) {
             markerStats.iconTypesCovered.push(ik);
@@ -6492,15 +6488,29 @@ export class Renderer {
             c.restore();
           }
 
-          c.save();
-          const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
-          const hpW = Math.round(bw * hpFrac);
-          // Slim neat 3px HP bar under compact monochrome class icon
-          c.fillStyle = 'rgba(6, 8, 14, 0.86)';
-          c.fillRect(bx - 1, by, bw + 2, 5);
-          c.fillStyle = isEnemy ? '#dc4c54' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
-          c.fillRect(bx, by + 1, hpW, 3);
-          c.restore();
+          // Stage 5.11 Node 3: Hide permanent red HP underline on uninjured enemies in idle; reveal strictly on hover, active weapon selection (1/2/3), or damage!
+          const show2dHpBar = !isEnemy ||
+            isHoveredUnit ||
+            ((u.maxHp || 0) > 0 && (u.hp || 0) < (u.maxHp || 0)) ||
+            Boolean(
+              state.activeTeam === 'player' && !uiState?.aiRunning && (
+                uiState?.weaponSelectActive ||
+                uiState?.assaultWeaponMode === 'grenade' ||
+                uiState?.assaultWeaponMode === 'rpg' ||
+                uiState?.assaultWeaponMode === 'knife'
+              )
+            );
+          if (show2dHpBar) {
+            c.save();
+            const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+            const hpW = Math.round(bw * hpFrac);
+            // Slim neat 3px HP bar under compact monochrome class icon
+            c.fillStyle = 'rgba(6, 8, 14, 0.86)';
+            c.fillRect(bx - 1, by, bw + 2, 5);
+            c.fillStyle = isEnemy ? '#dc4c54' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
+            c.fillRect(bx, by + 1, hpW, 3);
+            c.restore();
+          }
 
           if (laidOutChips.length > 0 && !uiState.cinemaDemoActive) {
             c.save();
@@ -7417,6 +7427,7 @@ export class Renderer {
     let fanRaysDrawn = 0;
     let owRaysDrawn = 0;
     let shieldLinkDrawn = false;
+    this._lastHoverCanvasRoutePlatesCount = 0;
     const allowHoverThreatLines2d = Boolean(!isHqTargetModeHud && (uiState.hoverReachableMove || uiState.hoveredEnemy));
     if (hovTelemetry && isInBounds(state, hovTelemetry.x, hovTelemetry.y) && !uiState.cinemaDemoActive) {
       const hSp = this.renderer3d.projectTileToScreen(state, hovTelemetry.x, hovTelemetry.y, 0.35);
@@ -7450,26 +7461,30 @@ export class Renderer {
             fanBannerRendered = `⚠ ×${count}`;
           }
 
-          ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
-          const tw = Math.ceil(ctx.measureText(fanBannerRendered).width + 12);
-          const th = 18;
-          pushTextPlate({
-            id: 'fan_banner',
-            kind: 'fan_banner',
-            priority: 93,
-            zOrder: 28,
-            x: clamp(Math.round(hSp.x + 14), 8, this.viewW - tw - 8),
-            y: clamp(Math.round(hSp.y - 34), 56, this.viewH - th - 12),
-            w: tw,
-            h: th,
-            radius: 4,
-            lineWidth: 1.3,
-            text: fanBannerRendered,
-            bg: hasOw ? 'rgba(92, 10, 14, 0.92)' : (hasHeavy ? 'rgba(84, 22, 10, 0.92)' : 'rgba(67, 24, 8, 0.90)'),
-            border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
-            fg: hasOw ? '#fecaca' : '#ffedd5',
-            font: '800 10.5px system-ui, -apple-system, sans-serif'
-          });
+          // Stage 5.11 Node 2.3: Suppress duplicate canvas danger plaque whenever hovering a move route (unified into single compact DOM badge!)
+          if (!uiState.hoverReachableMove && !uiState._cursorApPillActive) {
+            ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+            const tw = Math.ceil(ctx.measureText(fanBannerRendered).width + 12);
+            const th = 18;
+            pushTextPlate({
+              id: 'fan_banner',
+              kind: 'fan_banner',
+              priority: 93,
+              zOrder: 28,
+              x: clamp(Math.round(hSp.x + 14), 8, this.viewW - tw - 8),
+              y: clamp(Math.round(hSp.y - 34), 56, this.viewH - th - 12),
+              w: tw,
+              h: th,
+              radius: 4,
+              lineWidth: 1.3,
+              text: fanBannerRendered,
+              bg: hasOw ? 'rgba(92, 10, 14, 0.92)' : (hasHeavy ? 'rgba(84, 22, 10, 0.92)' : 'rgba(67, 24, 8, 0.90)'),
+              border: hasOw ? '#f87171' : (hasHeavy ? '#fb7185' : '#fb923c'),
+              fg: hasOw ? '#fecaca' : '#ffedd5',
+              font: '800 10.5px system-ui, -apple-system, sans-serif'
+            });
+            this._lastHoverCanvasRoutePlatesCount = (this._lastHoverCanvasRoutePlatesCount || 0) + 1;
+          }
         }
         // Live Hover Cover-Shield Indicator on reachable move tiles adjacent to walls/cars/barricades/ruins (0 GC, 0 flicker!)
         if (!isHqTargetModeHud && (uiState.hoverReachableMove || (state.highlights?.move || []).some((m) => m && m.x === hovTelemetry.x && m.y === hovTelemetry.y))) {
@@ -7527,19 +7542,20 @@ export class Renderer {
           }
         }
 
-        // RC4.0 / v1.1: Compact numeric AP move-cost badge on hover when traversing barricades/ruins or multi-AP route (zero verbose text!)
+        // Stage 5.11 Node 2.3: Unified DOM badge handles move routes (0 duplicate canvas plaques!)
         const apPrev = uiState.hoverApPreview;
         const hovTileObj = getTile(state, hovTelemetry.x, hovTelemetry.y);
         const hovTerrDef = hovTileObj ? TERRAIN[hovTileObj.type] : null;
         const terrStepCost = Number(hovTerrDef?.footMoveCost ?? hovTerrDef?.moveCost) || 1;
         const routeApCost = Number(apPrev?.cost) || 0;
         const isObstacleClimb = Boolean(apPrev?.crossesObstacle || hovTerrDef?.isHeavyObstacle || hovTileObj?.hasWreck || hovTileObj?.hasBarricade);
-        if (uiState.hoverReachableMove && !isHqTargetModeHud && routeApCost > 0 && (isObstacleClimb || terrStepCost > 1 || routeApCost >= 2)) {
+        if (uiState.hoverReachableMove && !isHqTargetModeHud && routeApCost > 0) {
           const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
           const costTxt = t(lang, 'telemetry.move_cost_hint', { cost: displayCost });
           this._lastSprintTooltip = '';
           this._lastApPreviewText = costTxt;
-          if (!uiState._cursorApPillActive) {
+          // Unified single compact badge lives in #hover-warn-pill; never emit a second canvas AP plaque!
+          if (!uiState._cursorApPillActive && false) {
             ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
             const tw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(costTxt).width + 16));
             const th = 20;
@@ -7560,6 +7576,7 @@ export class Renderer {
               fg: isObstacleClimb ? '#fef3c7' : '#d1fae5',
               font: 'bold 11.5px system-ui, -apple-system, sans-serif'
             });
+            this._lastHoverCanvasRoutePlatesCount++;
           }
         } else {
           this._lastSprintTooltip = '';

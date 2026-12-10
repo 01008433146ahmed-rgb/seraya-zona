@@ -602,25 +602,60 @@ export class UIManager {
     this._el('click-feedback-toast')?.classList.add('hidden');
   }
 
-  updateHoverWarning(screenX, screenY, text = '', tone = 'danger') {
+  updateHoverWarning(screenX, screenY, text = '', tone = 'danger', opts = null) {
     const pill = this._el('hover-warn-pill');
     const wrap = this._el('cv-wrap');
     if (!pill || !wrap) return;
-    if (!text) {
-      pill.classList.add('hidden');
+    const cleanText = String(text || '').replace(/⚠/g, '').trim();
+    const dangerIcon = Boolean(opts?.dangerIcon);
+    if (!cleanText && !dangerIcon) {
+      if (this._hoverPillLastSig !== 'hidden') {
+        pill.classList.add('hidden');
+        this._hoverPillLastSig = 'hidden';
+        this._hoverPillState = { visible: false, text: '', tone: '', hasDangerIcon: false, hasYellowTriangle: false };
+      }
       return;
     }
-    pill.textContent = text;
-    pill.className = `tone-${tone}`;
-    pill.classList.remove('hidden');
+    if (!this._hoverPillInit) {
+      pill.innerHTML =
+        '<span class="hwp-ico hidden" aria-hidden="true">' +
+          '<svg viewBox="0 0 12 12" width="11" height="11" xmlns="http://www.w3.org/2000/svg">' +
+            '<circle cx="6" cy="6" r="5" fill="#7f1d1d" stroke="#dc3b3b" stroke-width="1.2"/>' +
+            '<rect x="5.4" y="2.8" width="1.2" height="4.0" rx="0.4" fill="#fca5a5"/>' +
+            '<circle cx="6" cy="8.6" r="0.75" fill="#fca5a5"/>' +
+          '</svg>' +
+        '</span>' +
+        '<span class="hwp-lbl"></span>';
+      this._hoverPillIco = pill.querySelector('.hwp-ico');
+      this._hoverPillLbl = pill.querySelector('.hwp-lbl');
+      this._hoverPillInit = true;
+    }
     const wRect = wrap.getBoundingClientRect();
-    const pw = pill.offsetWidth || 32;
-    const ph = pill.offsetHeight || 20;
-    // RC4.9: Offset compact warning icon away from tile center so it never visually obscures the clicked cell
-    const left = Math.max(10, Math.min(wRect.width - pw - 10, (screenX ?? 200) + 16));
-    const top = Math.max(48, Math.min(wRect.height - ph - 48, (screenY ?? 180) - ph - 18));
-    pill.style.left = `${Math.round(left)}px`;
-    pill.style.top = `${Math.round(top)}px`;
+    const estW = Math.max(46, cleanText.length * 7 + (dangerIcon ? 26 : 16));
+    const estH = 22;
+    const left = Math.round(Math.max(10, Math.min(wRect.width - estW - 10, (screenX ?? 200) + 14)));
+    const top = Math.round(Math.max(48, Math.min(wRect.height - estH - 48, (screenY ?? 180) - estH - 14)));
+    const sig = `vis|${cleanText}|${tone}|${dangerIcon ? 1 : 0}|${left}|${top}`;
+    if (sig === this._hoverPillLastSig) return;
+    this._hoverPillLastSig = sig;
+    if (this._hoverPillLbl) this._hoverPillLbl.textContent = cleanText;
+    if (this._hoverPillIco) this._hoverPillIco.classList.toggle('hidden', !dangerIcon);
+    pill.className = `tone-${tone}${dangerIcon ? ' has-danger-ico' : ''}`;
+    pill.classList.remove('hidden');
+    pill.style.left = `${left}px`;
+    pill.style.top = `${top}px`;
+    this._hoverPillState = {
+      visible: true,
+      text: cleanText,
+      tone,
+      hasDangerIcon: dangerIcon,
+      hasYellowTriangle: cleanText.includes('⚠')
+    };
+  }
+
+  getHoverRouteBadgeTelemetry() {
+    const st = this._hoverPillState || { visible: false, text: '', tone: '', hasDangerIcon: false, hasYellowTriangle: false };
+    return { ...st };
   }
 
   showEndTurnGuard(count) {
@@ -4471,6 +4506,7 @@ export class UIManager {
     if (!this._tankBadgesTelemetry) {
       this._tankBadgesTelemetry = {
         visibleCount: 0,
+        hpVisibleCount: 0,
         domWriteCount: 0,
         activeArmorSteps: 0,
         dmgPreviewActive: false,
@@ -4509,6 +4545,7 @@ export class UIManager {
           seg0: el.querySelector('.hud6a-tb-seg-0'),
           seg1: el.querySelector('.hud6a-tb-seg-1'),
           visible: false,
+          showHp: false,
           armorSteps: -1,
           dmgMask: -1,
           sx: -9999,
@@ -4534,13 +4571,23 @@ export class UIManager {
       : null;
 
     if (!this._tankBadgeProjScratch) {
-      this._tankBadgeProjScratch = Array.from({ length: 4 }, () => ({ uid: -1, sx: 0, sy: 0, armorSteps: 0, dmgMask: 0, hp: 0 }));
+      this._tankBadgeProjScratch = Array.from({ length: 4 }, () => ({ uid: -1, sx: 0, sy: 0, armorSteps: 0, dmgMask: 0, hp: 0, maxHp: 112, showHp: false }));
     }
     const dmgPrev = canShow ? this._computeHoverTargetDamagePreview(state, uiState) : null;
+    const hov = uiState?.hoverTile || state?.hoverTile || null;
+    const isWeaponSelected = Boolean(
+      canShow && state.activeTeam === 'player' && !uiState?.aiRunning && (
+        uiState?.weaponSelectActive ||
+        uiState?.assaultWeaponMode === 'grenade' ||
+        uiState?.assaultWeaponMode === 'rpg' ||
+        uiState?.assaultWeaponMode === 'knife'
+      )
+    );
     const scratch = this._tankBadgeProjScratch;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 720) || 720;
     let visCount = 0;
+    let hpVisCount = 0;
     let anyTankDmgPrev = false;
 
     if (canShow && Array.isArray(anchors) && anchors.length > 0) {
@@ -4575,6 +4622,11 @@ export class UIManager {
           if (dmgMask === 0 && dmgPrev.dmg > 0) dmgMask = armorSteps >= 2 ? 2 : 1;
           if (dmgMask > 0) anyTankDmgPrev = true;
         }
+        const maxHp = a.maxHp || 112;
+        const isHovered = Boolean(hov && hov.x === a.gx && hov.y === a.gy);
+        const isDamaged = (a.hp || 0) < maxHp;
+        const showHp = Boolean(isHovered || isWeaponSelected || isDamaged || dmgMask > 0);
+        if (showHp) hpVisCount++;
         if (visCount < scratch.length) {
           const dst = scratch[visCount++];
           dst.uid = a.uid;
@@ -4583,6 +4635,8 @@ export class UIManager {
           dst.armorSteps = armorSteps;
           dst.dmgMask = dmgMask;
           dst.hp = a.hp;
+          dst.maxHp = maxHp;
+          dst.showHp = showHp;
         }
       }
     }
@@ -4590,10 +4644,11 @@ export class UIManager {
     let sig = String(visCount);
     for (let i = 0; i < visCount; i++) {
       const sc = scratch[i];
-      sig += `|${sc.uid}:${sc.sx},${sc.sy}:${sc.armorSteps}:${sc.dmgMask}`;
+      sig += `|${sc.uid}:${sc.sx},${sc.sy}:${sc.armorSteps}:${sc.dmgMask}:${sc.showHp ? 1 : 0}`;
     }
 
     tel.visibleCount = visCount;
+    tel.hpVisibleCount = hpVisCount;
     tel.activeArmorSteps = visCount > 0 ? scratch[0].armorSteps : 0;
     tel.dmgPreviewActive = anyTankDmgPrev;
 
@@ -4622,16 +4677,24 @@ export class UIManager {
           slot.seg0?.classList.toggle('is-dmg-preview', (sc.dmgMask & 1) !== 0);
           slot.seg1?.classList.toggle('is-dmg-preview', (sc.dmgMask & 2) !== 0);
         }
+        if (slot.showHp !== sc.showHp) {
+          slot.showHp = sc.showHp;
+          slot.el.classList.toggle('show-hp', sc.showHp);
+          slot.el.dataset.hpVisible = sc.showHp ? '1' : '0';
+        }
         if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
           slot.sx = sc.sx;
           slot.sy = sc.sy;
           slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
         }
-        tel.badges.push({ uid: sc.uid, sx: sc.sx, sy: sc.sy, armorSteps: sc.armorSteps, hp: sc.hp });
+        tel.badges.push({ uid: sc.uid, sx: sc.sx, sy: sc.sy, armorSteps: sc.armorSteps, hp: sc.hp, maxHp: sc.maxHp, showHp: sc.showHp });
       } else if (slot.visible) {
         slot.el.classList.add('hidden');
+        slot.el.classList.remove('show-hp');
         slot.el.dataset.armorSteps = '0';
+        slot.el.dataset.hpVisible = '0';
         slot.visible = false;
+        slot.showHp = false;
         slot.armorSteps = 0;
       }
     }
@@ -4641,10 +4704,11 @@ export class UIManager {
   getTankBadgesTelemetry() {
     const t0 = this._tankBadgesTelemetry;
     if (!t0) {
-      return { visibleCount: 0, domWriteCount: 0, activeArmorSteps: 0, badges: [] };
+      return { visibleCount: 0, hpVisibleCount: 0, domWriteCount: 0, activeArmorSteps: 0, badges: [] };
     }
     return {
       visibleCount: t0.visibleCount,
+      hpVisibleCount: t0.hpVisibleCount || 0,
       domWriteCount: t0.domWriteCount,
       activeArmorSteps: t0.activeArmorSteps,
       badges: t0.badges.map((b) => ({ ...b }))
@@ -4662,6 +4726,7 @@ export class UIManager {
     if (!this._fortBadgesTelemetry) {
       this._fortBadgesTelemetry = {
         visibleCount: 0,
+        hpVisibleCount: 0,
         opVisibleCount: 0,
         fiberVisibleCount: 0,
         ewVisibleCount: 0,
@@ -4741,6 +4806,7 @@ export class UIManager {
           seg0: el.querySelector('.hud6a-tb-seg-0'),
           kind,
           visible: false,
+          showHp: false,
           dmgPrev: false,
           hasOw: false,
           sx: -9999,
@@ -4771,9 +4837,18 @@ export class UIManager {
       ? renderer3d.getEnemyEwAnchors()
       : null;
     const dmgPrev = canShow ? this._computeHoverTargetDamagePreview(state, uiState) : null;
+    const hov = uiState?.hoverTile || state?.hoverTile || null;
+    const isWeaponSelected = Boolean(
+      canShow && state.activeTeam === 'player' && !uiState?.aiRunning && (
+        uiState?.weaponSelectActive ||
+        uiState?.assaultWeaponMode === 'grenade' ||
+        uiState?.assaultWeaponMode === 'rpg' ||
+        uiState?.assaultWeaponMode === 'knife'
+      )
+    );
 
     if (!this._fortBadgeProjScratch) {
-      this._fortBadgeProjScratch = Array.from({ length: 12 }, () => ({ uid: -1, kind: 'op', sx: 0, sy: 0, hp: 0, dmgPrev: false, hasOw: false }));
+      this._fortBadgeProjScratch = Array.from({ length: 12 }, () => ({ uid: -1, kind: 'op', sx: 0, sy: 0, hp: 0, maxHp: 90, showHp: false, dmgPrev: false, hasOw: false }));
     }
     const scratch = this._fortBadgeProjScratch;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1280) || 1280;
@@ -4782,6 +4857,7 @@ export class UIManager {
     let fiberVis = 0;
     let ewVis = 0;
     let owCnt = 0;
+    let hpVisCnt = 0;
     let anyFortDmgPrev = false;
 
     const projectAnchors = (anchors, kind, baseIdx, maxCount) => {
@@ -4809,14 +4885,21 @@ export class UIManager {
         sy = (sy >> 1) << 1;
         const isDmgP = Boolean(dmgPrev && dmgPrev.uid === a.uid && dmgPrev.dmg > 0);
         const hasOw = kind === 'op';
+        const maxHp = a.maxHp || (kind === 'op' ? 90 : (kind === 'fiber' ? 75 : 65));
+        const isHovered = Boolean(hov && hov.x === a.gx && hov.y === a.gy);
+        const isDamaged = (a.hp || 0) < maxHp;
+        const showHp = Boolean(isHovered || isWeaponSelected || isDamaged || isDmgP);
         if (isDmgP) anyFortDmgPrev = true;
         if (hasOw) owCnt++;
+        if (showHp) hpVisCnt++;
         const dst = scratch[baseIdx + count];
         dst.uid = a.uid;
         dst.kind = kind;
         dst.sx = sx;
         dst.sy = sy;
         dst.hp = a.hp;
+        dst.maxHp = maxHp;
+        dst.showHp = showHp;
         dst.dmgPrev = isDmgP;
         dst.hasOw = hasOw;
         count++;
@@ -4831,21 +4914,22 @@ export class UIManager {
     let sig = `${opVis}:${fiberVis}:${ewVis}`;
     for (let i = 0; i < opVis; i++) {
       const sc = scratch[i];
-      sig += `|O${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}:${sc.hasOw ? 1 : 0}`;
+      sig += `|O${sc.uid}:${sc.sx},${sc.sy}:${sc.showHp ? 1 : 0}:${sc.dmgPrev ? 1 : 0}:${sc.hasOw ? 1 : 0}`;
     }
     for (let i = 0; i < fiberVis; i++) {
       const sc = scratch[4 + i];
-      sig += `|F${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}`;
+      sig += `|F${sc.uid}:${sc.sx},${sc.sy}:${sc.showHp ? 1 : 0}:${sc.dmgPrev ? 1 : 0}`;
     }
     for (let i = 0; i < ewVis; i++) {
       const sc = scratch[8 + i];
-      sig += `|E${sc.uid}:${sc.sx},${sc.sy}:${sc.dmgPrev ? 1 : 0}`;
+      sig += `|E${sc.uid}:${sc.sx},${sc.sy}:${sc.showHp ? 1 : 0}:${sc.dmgPrev ? 1 : 0}`;
     }
 
     tel.opVisibleCount = opVis;
     tel.fiberVisibleCount = fiberVis;
     tel.ewVisibleCount = ewVis;
     tel.overwatchMarkerCount = owCnt;
+    tel.hpVisibleCount = hpVisCnt;
     tel.dmgPreviewActive = anyFortDmgPrev;
     tel.visibleCount = opVis + fiberVis + ewVis;
 
@@ -4875,15 +4959,23 @@ export class UIManager {
           slot.hasOw = sc.hasOw;
           slot.el.classList.toggle('has-overwatch', sc.hasOw);
         }
+        if (slot.showHp !== sc.showHp) {
+          slot.showHp = sc.showHp;
+          slot.el.classList.toggle('show-hp', sc.showHp);
+          slot.el.dataset.hpVisible = sc.showHp ? '1' : '0';
+        }
         if (slot.sx !== sc.sx || slot.sy !== sc.sy) {
           slot.sx = sc.sx;
           slot.sy = sc.sy;
           slot.el.style.transform = `translate3d(${sc.sx}px, ${sc.sy}px, 0) translate(-50%, -100%)`;
         }
-        tel.badges.push({ uid: sc.uid, kind: sc.kind, sx: sc.sx, sy: sc.sy, hp: sc.hp, dmgPrev: sc.dmgPrev, hasOw: sc.hasOw });
+        tel.badges.push({ uid: sc.uid, kind: sc.kind, sx: sc.sx, sy: sc.sy, hp: sc.hp, maxHp: sc.maxHp, showHp: sc.showHp, dmgPrev: sc.dmgPrev, hasOw: sc.hasOw });
       } else if (slot.visible) {
         slot.el.classList.add('hidden');
+        slot.el.classList.remove('show-hp');
+        slot.el.dataset.hpVisible = '0';
         slot.visible = false;
+        slot.showHp = false;
         slot.dmgPrev = false;
         slot.seg0?.classList.remove('is-dmg-preview');
       }
@@ -4894,10 +4986,11 @@ export class UIManager {
   getFortBadgesTelemetry() {
     const t0 = this._fortBadgesTelemetry;
     if (!t0) {
-      return { visibleCount: 0, opVisibleCount: 0, fiberVisibleCount: 0, ewVisibleCount: 0, overwatchMarkerCount: 0, dmgPreviewActive: false, domWriteCount: 0, badges: [] };
+      return { visibleCount: 0, hpVisibleCount: 0, opVisibleCount: 0, fiberVisibleCount: 0, ewVisibleCount: 0, overwatchMarkerCount: 0, dmgPreviewActive: false, domWriteCount: 0, badges: [] };
     }
     return {
       visibleCount: t0.visibleCount,
+      hpVisibleCount: t0.hpVisibleCount || 0,
       opVisibleCount: t0.opVisibleCount,
       fiberVisibleCount: t0.fiberVisibleCount,
       ewVisibleCount: t0.ewVisibleCount || 0,

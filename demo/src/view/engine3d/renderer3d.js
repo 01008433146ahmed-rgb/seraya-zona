@@ -4646,7 +4646,9 @@ export class Renderer3D {
       dangerousPathSegmentCount: t510.dangerousPathSegmentCount || 0,
       safePathSegmentCount: t510.safePathSegmentCount || 0,
       dangerousPathSegmentRedActive: Boolean(t510.dangerousPathSegmentRedActive),
-      safePathSegmentTealActive: Boolean(t510.safePathSegmentTealActive)
+      safePathSegmentTealActive: Boolean(t510.safePathSegmentTealActive),
+      hoverPathRibbonHalfW: this._hoverPathRibbonHalfW ?? 0.028,
+      ambushCurtainHeightM: this._ambushCurtainHeightM ?? 0.16
     };
   }
 
@@ -10663,7 +10665,8 @@ export class Renderer3D {
     if (withArrow) {
       const base = ptAt(endT);
       const tip = ptAt(1.0);
-      const aw = halfW * (dashed ? 2.55 : 3.1);
+      const awMul = opts?.arrowWidthMul ?? (dashed ? 2.55 : 3.1);
+      const aw = halfW * awMul;
       const left = [base[0] - px * aw, base[1], base[2] - pz * aw];
       const right = [base[0] + px * aw, base[1], base[2] + pz * aw];
       batch.addTri(left, right, tip, col, 4.0, Math.min(1.0, alpha * 1.15), [0, 1, 0]);
@@ -11326,10 +11329,10 @@ export class Renderer3D {
       return Boolean(tt && tt !== 'building' && tt !== 'urban_block' && tt !== 'water');
     };
 
-    const foundationLineCol = [0.96, 0.16, 0.14];
-    const foundationCurtainCol = [0.92, 0.13, 0.11];
-    const roofRimCol = [0.94, 0.22, 0.18];
-    const roofCornerCol = [1.0, 0.26, 0.20];
+    const foundationLineCol = [0.68, 0.14, 0.15];
+    const foundationCurtainCol = [0.60, 0.12, 0.13];
+    const roofRimCol = [0.84, 0.20, 0.18];
+    const roofCornerCol = [0.92, 0.24, 0.20];
     let segCount = 0;
     let roofBldgsCount = 0;
     let roofSegCount = 0;
@@ -11395,24 +11398,26 @@ export class Renderer3D {
       }
     };
 
-    // Stage 5.6 Node 1B: Razor-thin red foundation perimeter + vertical ~0.70m fading red curtain along all 4 outer faces!
+    // Stage 5.11 Node 2.1: Low muted matte-crimson foundation border strictly along plinth line (height 0.16m, lowered alpha, never covers doors/1st floor!)
+    const AMBUSH_CURTAIN_H = 0.16;
+    this._ambushCurtainHeightM = AMBUSH_CURTAIN_H;
     const emitFoundationCurtain = (fcx, fcz, fw, fd, baseYFallback) => {
-      const hx = fw * 0.5 + 0.055;
-      const hz = fd * 0.5 + 0.055;
-      const curtainH = 0.70;
-      const yNW = sampleY(fcx - hx, fcz - hz, baseYFallback) + 0.026;
-      const yNE = sampleY(fcx + hx, fcz - hz, baseYFallback) + 0.026;
-      const ySE = sampleY(fcx + hx, fcz + hz, baseYFallback) + 0.026;
-      const ySW = sampleY(fcx - hx, fcz + hz, baseYFallback) + 0.026;
+      const hx = fw * 0.5 + 0.048;
+      const hz = fd * 0.5 + 0.048;
+      const curtainH = AMBUSH_CURTAIN_H;
+      const yNW = sampleY(fcx - hx, fcz - hz, baseYFallback) + 0.024;
+      const yNE = sampleY(fcx + hx, fcz - hz, baseYFallback) + 0.024;
+      const ySE = sampleY(fcx + hx, fcz + hz, baseYFallback) + 0.024;
+      const ySW = sampleY(fcx - hx, fcz + hz, baseYFallback) + 0.024;
 
-      // 1) Razor-thin crisp red ground base line flush with asphalt/foundation seam
-      const lineHalfW = 0.022;
-      emitFlatSeg(fcx - hx, fcz - hz, fcx + hx, fcz - hz, yNW, yNE, lineHalfW, foundationLineCol, 0.92, 0.92, false);
-      emitFlatSeg(fcx + hx, fcz - hz, fcx + hx, fcz + hz, yNE, ySE, lineHalfW, foundationLineCol, 0.92, 0.92, false);
-      emitFlatSeg(fcx + hx, fcz + hz, fcx - hx, fcz + hz, ySE, ySW, lineHalfW, foundationLineCol, 0.92, 0.92, false);
-      emitFlatSeg(fcx - hx, fcz + hz, fcx - hx, fcz - hz, ySW, yNW, lineHalfW, foundationLineCol, 0.92, 0.92, false);
+      // 1) Crisp muted matte-crimson ground perimeter flush with foundation seam
+      const lineHalfW = 0.020;
+      emitFlatSeg(fcx - hx, fcz - hz, fcx + hx, fcz - hz, yNW, yNE, lineHalfW, foundationLineCol, 0.72, 0.72, false);
+      emitFlatSeg(fcx + hx, fcz - hz, fcx + hx, fcz + hz, yNE, ySE, lineHalfW, foundationLineCol, 0.72, 0.72, false);
+      emitFlatSeg(fcx + hx, fcz + hz, fcx - hx, fcz + hz, ySE, ySW, lineHalfW, foundationLineCol, 0.72, 0.72, false);
+      emitFlatSeg(fcx - hx, fcz + hz, fcx - hx, fcz - hz, ySW, yNW, lineHalfW, foundationLineCol, 0.72, 0.72, false);
 
-      // 2) Vertical semi-transparent red curtain fading cleanly from dense crimson at bottom (0.56) -> 0.0 at +0.70m
+      // 2) Low muted matte-crimson plinth border fading cleanly from 0.32 -> 0.0 at +0.16m (zero tall red walls!)
       const edges = [
         [fcx - hx, yNW, fcz - hz, fcx + hx, yNE, fcz - hz], // North (-Z)
         [fcx + hx, yNE, fcz - hz, fcx + hx, ySE, fcz + hz], // East  (+X)
@@ -11427,8 +11432,8 @@ export class Renderer3D {
           [e[3], e[4] + curtainH, e[5]],
           [e[0], e[1] + curtainH, e[2]],
           foundationCurtainCol,
-          0.56,
-          0.56,
+          0.32,
+          0.32,
           0.0,
           0.0,
           0
@@ -13656,16 +13661,19 @@ export class Renderer3D {
 
     // 6c. RC4.7: Yellow recon waypoint square removed from combat maps (recon handled via HQ Spy Satellite)
 
-    // 7a. Depth-Tested Ground Move Path Ribbon STRICTLY for selected player unit -> hovered destination tile
-    // Stage 5.10 Node 3.1: Color dangerous segments entering live ambush / OP intercept zone in muted crimson-red; safe segments stay teal-steel!
+    // 7a. Depth-Tested Ground Move Path Guide STRICTLY for selected player unit -> hovered destination tile
+    // Stage 5.10 + 5.11 Node 2.2: Slim tactical guide line (~2.4x narrower than 0.068) with muted teal-steel safe / muted crimson-red danger segments!
     const hPath = (sel && sel.alive && sel.team === 'player' && hov && Array.isArray(uiState.hoverPath))
       ? uiState.hoverPath
       : null;
+    const hoverPathHalfW = 0.028;
+    this._hoverPathRibbonHalfW = hoverPathHalfW;
+    const hoverPathOpts = this._hoverPathRibbonOpts || (this._hoverPathRibbonOpts = { arrowWidthMul: 2.35 });
     let dangerSegCnt = 0;
     let safeSegCnt = 0;
     if (hPath && hPath.length >= 2 && !isHqMode) {
-      const safeCol = [0.24, 0.72, 0.76];
-      const dangerCol = [0.86, 0.22, 0.24];
+      const safeCol = [0.22, 0.62, 0.68];
+      const dangerCol = [0.76, 0.18, 0.20];
       for (let pi = 0; pi < hPath.length - 1; pi++) {
         const a = hPath[pi];
         const b = hPath[pi + 1];
@@ -13677,10 +13685,10 @@ export class Renderer3D {
         if (segDangerous) dangerSegCnt++;
         else safeSegCnt++;
         const isLast = pi === hPath.length - 2;
-        const sy0 = this._surfaceY(state, x0, z0, 0.036);
-        const sy1 = this._surfaceY(state, x1, z1, 0.036);
-        // Clean slim ground-hugging route ribbon beneath unit meshes & cover (never obscures models or labels)
-        this._appendRibbonArc3D(groundBatch, x0, sy0, z0, x1, sy1, z1, 0.010, segCol, 0.068, 0.80, isLast);
+        const sy0 = this._surfaceY(state, x0, z0, 0.032);
+        const sy1 = this._surfaceY(state, x1, z1, 0.032);
+        // Slim ground-hugging tactical guide line with crisp compact tip (no wide carpet!)
+        this._appendRibbonArc3D(groundBatch, x0, sy0, z0, x1, sy1, z1, 0.008, segCol, hoverPathHalfW, 0.82, isLast, hoverPathOpts);
         routeSegCount++;
       }
       const dst = hPath[hPath.length - 1];
@@ -13688,7 +13696,7 @@ export class Renderer3D {
         const [dx, dy, dz] = tileToWorld3D(dst.x, dst.y, getElevation(state, dst.x, dst.y));
         const dstDangerous = this._isTileUnderEnemyIntercept(state, dst.x, dst.y);
         const dstCol = dstDangerous ? dangerCol : safeCol;
-        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.016, dz, S * 0.88, dstCol, 1, 0.18, 0.82));
+        groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.016, dz, S * 0.84, dstCol, 1, 0.04, 0.72, null, 0.034));
       }
     }
     if (this._stage510Telemetry) {
@@ -13696,6 +13704,7 @@ export class Renderer3D {
       this._stage510Telemetry.safePathSegmentCount = safeSegCnt;
       this._stage510Telemetry.dangerousPathSegmentRedActive = dangerSegCnt > 0;
       this._stage510Telemetry.safePathSegmentTealActive = safeSegCnt > 0;
+      this._stage510Telemetry.hoverPathRibbonHalfW = hoverPathHalfW;
     }
 
     // 7a-bis. Next-turn continuation outline ONLY for steps beyond current AP (duplicate green chevron arrows removed!)
