@@ -38,7 +38,8 @@ const browser = await chromium.launch({
     '--use-gl=angle',
     '--use-angle=d3d11',
     '--ignore-gpu-blocklist',
-    '--autoplay-policy=no-user-gesture-required'
+    '--autoplay-policy=no-user-gesture-required',
+    '--js-flags=--expose-gc'
   ]
 });
 
@@ -196,6 +197,18 @@ try {
     let softlocks = 0;
     let turnsCompleted = 0;
     const perTurnStats = [];
+    const readMemSample = () => {
+      try { if (typeof window.gc === 'function') window.gc(); } catch {}
+      const heapBytes = performance?.memory?.usedJSHeapSize || 0;
+      const vboCount = r3d?.cache?._map?.size || 0;
+      return {
+        heapMb: +(heapBytes / (1024 * 1024)).toFixed(2),
+        vboCount
+      };
+    };
+    let memTurn1 = null;
+    let memTurn10 = null;
+    let memTurn21 = null;
 
     // Ensure our 4 player squads have healthy HP & charges so the 20-turn soak never ends prematurely
     const keepSquadsReadyForSoak = () => {
@@ -262,6 +275,9 @@ try {
         const rearDim = r3d.getRearZoneDimTelemetry();
         interactions.rearBaseDimOk = Boolean(rearDim?.active && rearDim.strength >= 0.5);
         if (!interactions.rearBaseDimOk) failures.push('turn1:rearBaseDim_inactive');
+        memTurn1 = readMemSample();
+      } else if (turnIdx === 10) {
+        memTurn10 = readMemSample();
       }
 
       // 2. Enter SquadCam inside polygon street if not already inside
@@ -626,6 +642,15 @@ try {
     rCosts.sort((a, b) => a - b);
     const p95RenderMs = rCosts.length ? +rCosts[Math.floor(rCosts.length * 0.95)].toFixed(2) : 0;
 
+    memTurn21 = readMemSample();
+    const memoryTrend = {
+      turn1: memTurn1,
+      turn10: memTurn10,
+      turn21: memTurn21,
+      vboDelta: (memTurn21?.vboCount || 0) - (memTurn1?.vboCount || 0),
+      jsHeapDeltaMb: +((memTurn21?.heapMb || 0) - (memTurn1?.heapMb || 0)).toFixed(2)
+    };
+
     return {
       turnsCompleted,
       finalTurn: s.turn,
@@ -639,6 +664,7 @@ try {
       finalParticleCount: r3d.vfx?._particles?.length || 0,
       finalScorchCount: r3d.vfx?._scorchMarks?.length || 0,
       vboSubDataReady: Boolean(r3d?.vfx?._vboAlpha && r3d?.vfx?._vboAdd),
+      memoryTrend,
       p50FrameMs,
       p95FrameMs,
       p95RenderMs,

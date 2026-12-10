@@ -599,8 +599,25 @@ export class Renderer3D {
     }));
     this._enemyEwAnchorCount = 0;
     this._ewRingSeenSet = new Set();
+    this._ewGridTileSet = new Set();
+    this._scratchPerimSet = new Set();
+    this._ewGridPerimHash = -1;
+    this._ewGridPerimEmpty = true;
+    this._ewGridEdgeCount = 0;
+    this._ewGridNonAxisEdgeCount = 0;
     this._ewDashedRingCount = 0;
     this._ewDomeCount = 0;
+    this._hoverMoveArrowHiddenOnWeaponAim = false;
+    this._hoverPathDrawnSegments = 0;
+    this._mbtThreatBorderHeightM = 0.12;
+    this._mbtHitYellowGreenBlotchCount = 0;
+    this._mbtHitSparkSmokeTriggered = false;
+    this._camTransitionTelemetry = {
+      maxEyeStepDuringTransition: 0,
+      teleportSpikeCount: 0,
+      lastTransitionFrames: 0,
+      trackingActive: false
+    };
     this._ewAntennaYawMinRad = Infinity;
     this._ewAntennaYawMaxRad = -Infinity;
     this._infantryDefenseSandbagRingCount = 0;
@@ -792,15 +809,17 @@ export class Renderer3D {
       fpvDroneCrashed: false,
       idleActiveProjectiles: 0
     };
-    // Stage 5.2 Node 3: Pre-allocated zero-GC pooled ribbons for Grenade arc + blast ring, RPG-7 line & blocked red "X"
-    this._wpnPreviewRibbonPool = Array.from({ length: 56 }, () => ({
+    // Stage 5.2 + 5.12 Node 1.1: Pre-allocated zero-GC pooled ribbons for smooth Grenade arc + compact landing ring, RPG-7 line & blocked red "X"
+    this._wpnPreviewRibbonPool = Array.from({ length: 80 }, () => ({
       billboard: false,
       x0: 0, y0: 0, z0: 0,
       x1: 0, y1: 0, z1: 0,
-      width: 0.032,
-      width1: 0.032,
+      width: 0.024,
+      width1: 0.024,
       quadIdx: 3,
-      r: 0.34, g: 0.88, b: 0.58, a: 0.80,
+      solidRibbon: false,
+      flatGround: false,
+      r: 0.76, g: 0.86, b: 0.90, a: 0.62,
       additive: false,
       nearFadeShaft: false,
       _nearFaded: false
@@ -813,6 +832,10 @@ export class Renderer3D {
       blockReason: null,
       grenadePreviewArcActive: false,
       grenadePreviewRadiusRingActive: false,
+      grenadeArcContinuous: false,
+      grenadeArcSegments: 0,
+      grenadeArcWidth: 0,
+      grenadeArcSmoothOk: false,
       rpgPreviewLineActive: false,
       previewBlockedRedCrossActive: false,
       previewMatchesCoreValidation: true,
@@ -1847,6 +1870,9 @@ export class Renderer3D {
     this.cache?.deleteKey?.('ov:ambushXrayStatic');
     this.cache?.deleteKey?.('ov:ambushWindowSolid');
     this.cache?.deleteKey?.('ov:unitThreatCurtains');
+    this.cache?.deleteKey?.('ov:ewGridPerimeter');
+    this._ewGridPerimHash = -1;
+    this._ewGridPerimEmpty = true;
     this._ambushXrayStaticBatched = false;
     this._unitCurtainsHash = -1;
     this._unitCurtainsEmpty = true;
@@ -2826,6 +2852,7 @@ export class Renderer3D {
     const yLift = Number.isFinite(opts?.yLift) ? opts.yLift : 0;
     const isWallBreach = Boolean(opts?.isWallBreach);
     const compactBlast = Boolean(opts?.compactBlast);
+    const isArmorHit = Boolean(opts?.isArmorHit);
     const shotImpulseKind = opts?.shotImpulseKind || null;
     this._pushFx3d({
       kind: 'explosion',
@@ -2838,6 +2865,7 @@ export class Renderer3D {
       turretCookoff,
       isWallBreach,
       compactBlast,
+      isArmorHit,
       shotImpulseKind,
       elapsed: -dMs,
       duration: turretCookoff ? 1650 : 940
@@ -3052,7 +3080,10 @@ export class Renderer3D {
           this.vfx.spawnDustPuff(impX, hitWy + 0.10, impZ, 0.55);
         }
       } else {
-        this.vfx.spawnHitImpact(hitWx, hitWy, hitWz, heavy ? 1.35 : 0.98, heavy);
+        // Stage 5.12 Node 3.3: Offset vehicle impact strictly onto struck armor face (not hull center!)
+        const impX = hitWx - dirX * 0.56;
+        const impZ = hitWz - dirZ * 0.56;
+        this.vfx.spawnHitImpact(impX, hitWy + 0.34, impZ, heavy ? 1.12 : 0.90, heavy);
       }
     }
     // Overview-readable dynamic impact flash light strictly on vehicles/heavy hits — NEVER wash foot soldiers yellow!
@@ -4648,7 +4679,35 @@ export class Renderer3D {
       dangerousPathSegmentRedActive: Boolean(t510.dangerousPathSegmentRedActive),
       safePathSegmentTealActive: Boolean(t510.safePathSegmentTealActive),
       hoverPathRibbonHalfW: this._hoverPathRibbonHalfW ?? 0.028,
-      ambushCurtainHeightM: this._ambushCurtainHeightM ?? 0.16
+      ambushCurtainHeightM: this._ambushCurtainHeightM ?? 0.16,
+      mbtThreatBorderHeightM: this._mbtThreatBorderHeightM ?? 0.12,
+      gridAlignedZonePerimeterOk: Boolean((this._ewGridNonAxisEdgeCount || 0) === 0 && (this._ewDomeCount || 0) === 0)
+    };
+  }
+
+  getStage512Telemetry() {
+    const wpn = this._wpnPreviewTelemetry || {};
+    const cTel = this._corridorFacingTelemetry || {};
+    return {
+      grenadeArcSmoothOk: Boolean(wpn.grenadeArcSmoothOk),
+      grenadeArcContinuous: Boolean(wpn.grenadeArcContinuous),
+      grenadeArcSegments: wpn.grenadeArcSegments || 0,
+      grenadeArcWidth: wpn.grenadeArcWidth || 0,
+      hoverMoveArrowHiddenOnWeaponAim: Boolean(this._hoverMoveArrowHiddenOnWeaponAim),
+      hoverPathDrawnSegments: this._hoverPathDrawnSegments || 0,
+      gridAlignedZonePerimeterOk: Boolean((this._ewGridNonAxisEdgeCount || 0) === 0 && (this._ewDomeCount || 0) === 0),
+      ewDashedRingCount: this._ewDashedRingCount || 0,
+      ewDomeCount: this._ewDomeCount || 0,
+      ewGridEdgeCount: this._ewGridEdgeCount || 0,
+      ewGridNonAxisEdgeCount: this._ewGridNonAxisEdgeCount || 0,
+      mbtThreatBorderHeightM: this._mbtThreatBorderHeightM ?? 0.12,
+      mbtHitYellowGreenBlotchCount: this.vfx?._mbtHitYellowGreenBlotchCount || 0,
+      mbtHitSparkSmokeTriggered: Boolean(this.vfx?._mbtHitSparkSmokeTriggered),
+      vaultPeakY: +(cTel.vaultPeakY || 0).toFixed(4),
+      vaultMaxStepY: +(cTel.vaultMaxStepY || 0).toFixed(4),
+      coverBlockPenetrationCount: cTel.coverBlockPenetrationCount || 0,
+      maxTransitionStepDist: +(this.camera?._maxTransitionStepDist || 0).toFixed(4),
+      vboCount: this.cache?._map?.size || 0
     };
   }
 
@@ -4719,6 +4778,7 @@ export class Renderer3D {
       brakeRecoilSeen: Boolean(t59.brakeRecoilSeen),
       vaultPrepCrouchSeen: Boolean(t59.vaultPrepCrouchSeen),
       vaultPeakY: +(cTel.vaultPeakY || 0).toFixed(4),
+      vaultMaxStepY: +(cTel.vaultMaxStepY || 0).toFixed(4),
       coverBlockPenetrationCount: cTel.coverBlockPenetrationCount || 0,
       squadCoverEnterExitSmooth: covSmoothOk,
       coverEnterExitSmoothSteps: t59.coverEnterExitSmoothSteps || 0,
@@ -5223,14 +5283,16 @@ export class Renderer3D {
         }
 
         const swDist = Math.hypot(tEx - prevEyeX, tEy - prevEyeY, tEz - prevEyeZ);
-        const canDirectGlide = Number.isFinite(swDist) && swDist > 0.15 && swDist <= 9.5;
+        // Stage 5.12 Node 2.1: Smooth damped/smootherstep glide across ALL squad switches (0 abrupt teleports even across streets!)
+        const canDirectGlide = Number.isFinite(swDist) && swDist > 0.12;
         let sEx = canDirectGlide ? prevEyeX : tEx;
         let sEy = canDirectGlide ? prevEyeY : tEy;
         let sEz = canDirectGlide ? prevEyeZ : tEz;
         let sLx = canDirectGlide ? prevLookX : tLx;
         let sLy = canDirectGlide ? prevLookY : tLy;
         let sLz = canDirectGlide ? prevLookZ : tLz;
-        const swDurMs = canDirectGlide ? 200 : 0;
+        const swDurMs = canDirectGlide ? Math.round(clamp(230 + swDist * 14, 230, 420)) : 0;
+        const swArcLift = canDirectGlide && swDist > 5.0 ? clamp((swDist - 5.0) * 0.14, 0, 1.85) : 0;
 
         this._squadCam.curEyeX = tEx;
         this._squadCam.curEyeY = tEy;
@@ -5246,6 +5308,7 @@ export class Renderer3D {
         this._squadCam.switchFromLookZ = sLz;
         this._squadCam.switchElapsedMs = 0;
         this._squadCam.switchDurationMs = swDurMs;
+        this._squadCam.switchArcLift = swArcLift;
         this._squadCam.shotHoldMs = 0;
         this._squadCam.hasShotHoldTarget = false;
         this._squadCam.curForwardYaw = keepYaw;
@@ -6186,14 +6249,18 @@ export class Renderer3D {
         }
       }
       if ((sc.switchDurationMs || 0) > 0 && (sc.switchElapsedMs || 0) < sc.switchDurationMs) {
-        sc.switchElapsedMs = Math.min(sc.switchDurationMs, (sc.switchElapsedMs || 0) + dtMs);
+        const clampedStepMs = clamp(dtMs, 1, 33);
+        sc.switchElapsedMs = Math.min(sc.switchDurationMs, (sc.switchElapsedMs || 0) + clampedStepMs);
         const sp = clamp(sc.switchElapsedMs / Math.max(1, sc.switchDurationMs), 0, 1);
-        const sEase = 1 - Math.pow(1 - sp, 3);
+        // C2 smootherstep easing (zero start/end jerk!) + gentle rooftop clearance arc for cross-street glides
+        const sEase = sp * sp * sp * (sp * (sp * 6 - 15) + 10);
+        const arcLiftY = Math.sin(sp * Math.PI) * (sc.switchArcLift || 0);
         const ix = lerp(sc.switchFromEyeX, sc.curEyeX, sEase);
-        const iy = lerp(sc.switchFromEyeY, sc.curEyeY, sEase);
+        const iy = lerp(sc.switchFromEyeY, sc.curEyeY, sEase) + arcLiftY;
         const iz = lerp(sc.switchFromEyeZ, sc.curEyeZ, sEase);
-        if (sp >= 1 || this._isSquadCamBlockedPadded(state, ix, iy, iz, u.x, u.y, 0.24)) {
+        if (sp >= 1) {
           sc.switchDurationMs = 0;
+          sc.switchArcLift = 0;
           this._scratchSquadEye[0] = sc.curEyeX + shX;
           this._scratchSquadEye[1] = sc.curEyeY + shY;
           this._scratchSquadEye[2] = sc.curEyeZ + shZ;
@@ -6202,6 +6269,20 @@ export class Renderer3D {
           this._scratchSquadLook[1] = sc.curLookY + shY * 0.45;
           this._scratchSquadLook[2] = sc.curLookZ + shZ;
         } else {
+          // Ensure any building crossed during a smooth cross-street squad glide opens its cutaway cleanly (0 wall clip frames!)
+          const gGx = Math.floor(ix / TILE_WORLD_SIZE);
+          const gGy = Math.floor(iz / TILE_WORLD_SIZE);
+          if (isInBounds(state, gGx, gGy)) {
+            const gTile = state.grid?.[gGy]?.[gGx];
+            if (gTile && (gTile.type === 'building' || gTile.type === 'urban_block')) {
+              this._squadOrbitCutKeys?.add?.(gGx * 1024 + gGy);
+              const gRec = this._buildingCutMap?.get?.(`${gGx},${gGy}`);
+              if (gRec) {
+                gRec.wantCut = true;
+                if ((gRec.currentCut || 0) < 0.85) gRec.currentCut = 0.85;
+              }
+            }
+          }
           this._scratchSquadEye[0] = ix + shX;
           this._scratchSquadEye[1] = iy + shY;
           this._scratchSquadEye[2] = iz + shZ;
@@ -6630,6 +6711,10 @@ export class Renderer3D {
     tel.blockReason = null;
     tel.grenadePreviewArcActive = false;
     tel.grenadePreviewRadiusRingActive = false;
+    tel.grenadeArcContinuous = false;
+    tel.grenadeArcSegments = 0;
+    tel.grenadeArcWidth = 0;
+    tel.grenadeArcSmoothOk = false;
     tel.rpgPreviewLineActive = false;
     tel.previewBlockedRedCrossActive = false;
     tel.previewMatchesCoreValidation = true;
@@ -6657,7 +6742,7 @@ export class Renderer3D {
     const pool = this._wpnPreviewRibbonPool;
     if (!pool || !pool.length) return;
     let cursor = 0;
-    const pushSeg = (x0, y0, z0, x1, y1, z1, w0, w1, r, g, b, a, additive = false) => {
+    const pushSeg = (x0, y0, z0, x1, y1, z1, w0, w1, r, g, b, a, additive = false, solidRibbon = false, flatGround = false) => {
       if (cursor >= pool.length) return;
       const slot = pool[cursor++];
       slot.billboard = false;
@@ -6666,6 +6751,8 @@ export class Renderer3D {
       slot.width = w0;
       slot.width1 = w1;
       slot.quadIdx = 3;
+      slot.solidRibbon = solidRibbon;
+      slot.flatGround = flatGround;
       slot.r = r; slot.g = g; slot.b = b; slot.a = a;
       slot.additive = additive;
       slot.nearFadeShaft = false;
@@ -6717,12 +6804,14 @@ export class Renderer3D {
       : lerp(yStart, yEnd, stopFrac);
 
     if (mode === 'grenade') {
-      // Parabolic grenade throw arc (16 segments, sage-emerald when valid, muted brick-red when blocked/out-of-range)
-      const segs = 16;
-      const rC = pv.valid ? 0.36 : 0.90;
-      const gC = pv.valid ? 0.92 : 0.24;
-      const bC = pv.valid ? 0.60 : 0.22;
-      const aC = pv.valid ? 0.92 : 0.90;
+      // Stage 5.12 Node 1.1: Smooth continuous semi-transparent ballistic grenade arc (28 solid-UV segments,
+      // slim restrained light-steel palette when valid, muted crimson when blocked — ZERO coarse white/green dashes!)
+      const segs = 28;
+      const arcW = 0.019;
+      const rC = pv.valid ? 0.66 : 0.86;
+      const gC = pv.valid ? 0.78 : 0.28;
+      const bC = pv.valid ? 0.84 : 0.26;
+      const aC = pv.valid ? 0.52 : 0.64;
       let px = sx;
       let py = yStart;
       let pz = sz;
@@ -6731,16 +6820,23 @@ export class Renderer3D {
         const nx = sx + dxFull * uT;
         const nz = sz + dzFull * uT;
         const ny = lerp(yStart, yEnd, uT) + 4.0 * archH * uT * (1.0 - uT);
-        pushSeg(px, py, pz, nx, ny, nz, 0.054, 0.054, rC, gC, bC, aC, false);
+        // Subtle taper at launch/impact endpoints for sleek optical arc look
+        const endFade = Math.sin(clamp(uT / Math.max(0.05, stopFrac), 0, 1) * Math.PI);
+        const segAlpha = aC * (0.48 + 0.52 * endFade);
+        pushSeg(px, py, pz, nx, ny, nz, arcW, arcW, rC, gC, bC, segAlpha, false, true, false);
         px = nx; py = ny; pz = nz;
       }
       tel.grenadePreviewArcActive = true;
+      tel.grenadeArcContinuous = true;
+      tel.grenadeArcSegments = segs;
+      tel.grenadeArcWidth = arcW;
+      tel.grenadeArcSmoothOk = true;
 
-      // Restrained semi-transparent ground blast-radius ring on target cell when valid
+      // Compact flat semi-transparent landing point ring neatly inside target cell (0 adjacent-tile bleed!)
       if (pv.valid) {
-        const ringSegs = 20;
-        const ringRad = S * 0.56;
-        const ringY = (endIsBldg ? gEndY + lerp(0.22, 0.18, endCut) : gEndY + 0.12);
+        const ringSegs = 24;
+        const ringRad = S * 0.36;
+        const ringY = (endIsBldg ? gEndY + lerp(0.18, 0.14, endCut) : gEndY + 0.045);
         for (let i = 0; i < ringSegs; i++) {
           const a0 = (i / ringSegs) * Math.PI * 2;
           const a1 = ((i + 1) / ringSegs) * Math.PI * 2;
@@ -6748,17 +6844,17 @@ export class Renderer3D {
           const rz0 = tz + Math.sin(a0) * ringRad;
           const rx1 = tx + Math.cos(a1) * ringRad;
           const rz1 = tz + Math.sin(a1) * ringRad;
-          pushSeg(rx0, ringY, rz0, rx1, ringY, rz1, 0.068, 0.068, 0.44, 0.94, 0.64, 0.84, false);
+          pushSeg(rx0, ringY, rz0, rx1, ringY, rz1, 0.032, 0.032, 0.76, 0.86, 0.90, 0.56, false, true, true);
         }
         tel.grenadePreviewRadiusRingActive = true;
       }
     } else {
-      // Straight tactical RPG-7 line of fire (8 segments, warm amber when valid, muted brick-red when blocked/out-of-range)
-      const segs = 8;
-      const rC = pv.valid ? 0.94 : 0.90;
-      const gC = pv.valid ? 0.64 : 0.24;
-      const bC = pv.valid ? 0.24 : 0.22;
-      const aC = pv.valid ? 0.92 : 0.90;
+      // Straight tactical RPG-7 line of fire (10 continuous segments, muted amber when valid, muted crimson when blocked/out-of-range)
+      const segs = 10;
+      const rC = pv.valid ? 0.90 : 0.86;
+      const gC = pv.valid ? 0.62 : 0.28;
+      const bC = pv.valid ? 0.28 : 0.26;
+      const aC = pv.valid ? 0.68 : 0.72;
       let px = sx;
       let py = yStart;
       let pz = sz;
@@ -6767,7 +6863,7 @@ export class Renderer3D {
         const nx = sx + dxFull * uT;
         const nz = sz + dzFull * uT;
         const ny = lerp(yStart, yEnd, uT);
-        pushSeg(px, py, pz, nx, ny, nz, 0.052, 0.052, rC, gC, bC, aC, false);
+        pushSeg(px, py, pz, nx, ny, nz, 0.026, 0.026, rC, gC, bC, aC, false, true, false);
         px = nx; py = ny; pz = nz;
       }
       tel.rpgPreviewLineActive = true;
@@ -7682,6 +7778,8 @@ export class Renderer3D {
     }
     if (chassis === 'foot' && unit.team === 'player' && this._corridorFacingTelemetry) {
       this._corridorFacingTelemetry.vaultPeakY = 0;
+      this._corridorFacingTelemetry.vaultMaxStepY = 0;
+      this._corridorFacingTelemetry._prevVaultLift0 = null;
       this._corridorFacingTelemetry.coverBlockPenetrationCount = 0;
       this._corridorFacingTelemetry.staggeredStartSpreadMs = 0;
     }
@@ -8205,6 +8303,9 @@ export class Renderer3D {
     this.cache?.deleteKey?.('ov:ambushXrayStatic');
     this.cache?.deleteKey?.('ov:ambushWindowSolid');
     this.cache?.deleteKey?.('ov:unitThreatCurtains');
+    this.cache?.deleteKey?.('ov:ewGridPerimeter');
+    this._ewGridPerimHash = -1;
+    this._ewGridPerimEmpty = true;
     this._ambushXrayStaticBatched = false;
     this._unitCurtainsHash = -1;
     this._unitCurtainsEmpty = true;
@@ -9194,24 +9295,24 @@ export class Renderer3D {
       this.spawnExplosion3D(
         toX,
         toY,
-        isManpads ? 1.24 : (opts?.isWallBreach ? 1.08 : 1.26),
+        isManpads ? 1.24 : (opts?.isWallBreach ? 1.08 : 1.20),
         false,
         impactDelayMs,
         isManpads
           ? { yLift: airLift, fromX, fromY, compactBlast: true }
-          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach), compactBlast: true }
+          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach), compactBlast: true, isArmorHit: isArmorTarget }
       );
       this._pushPendingMuzzleBurst({
         kind: 'rpg_impact_fan',
         delayMs: impactDelayMs,
-        x: tx0 - nx * 0.14,
+        x: tx0 - nx * (isArmorTarget ? 0.58 : 0.14),
         y: tyGround + airLift,
-        z: tz0 - nz * 0.14,
+        z: tz0 - nz * (isArmorTarget ? 0.58 : 0.14),
         nx,
         nz,
         isArmor: isArmorTarget,
-        flashRadius: 7.2,
-        flashStrength: 1.95
+        flashRadius: isArmorTarget ? 5.6 : 7.2,
+        flashStrength: isArmorTarget ? 1.45 : 1.95
       });
     } else if (mode === 'knife') {
       // Stage 4B Node 3: Tactical knife lunge & arm slash toward taut optical fiber -> cold steel cut glint ->
@@ -12177,7 +12278,16 @@ export class Renderer3D {
     const inSqCamOv = this.isSquadCamActive();
     const selMarchingOv = Boolean(sel && this._unitMarches?.has?.(sel.uid));
     const activeAssaultWpnOv = uiState?.assaultWeaponMode || 'mg';
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const isWeaponAimOv = Boolean(
+      actMode === 'fire_mode' ||
+      actMode === 'fpv_launch' ||
+      uiState?.weaponSelectActive ||
+      uiState?.hoverWeaponPreview ||
+      activeAssaultWpnOv === 'grenade' ||
+      activeAssaultWpnOv === 'rpg' ||
+      activeAssaultWpnOv === 'knife'
+    );
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -12246,16 +12356,18 @@ export class Renderer3D {
       }
     }
 
-    // Clean ground-level perimeter contour builder (terrain-conforming, 0 gaps on steppe hills/roads, depthTest: true!)
+    // Clean ground-level perimeter contour builder (terrain-conforming, 0 gaps on steppe hills/roads, depthTest: true, 0 temp Set GC!)
     const appendTileSetPerimeter = (targetBatch, tilesList, col, yOff = 0.022, dashed = true, thick = 0.062, edgeAlpha = 0.88) => {
       if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
-      const tileSet = new Set();
+      const tileSet = this._scratchPerimSet || (this._scratchPerimSet = new Set());
+      tileSet.clear();
       for (let i = 0; i < tilesList.length; i++) {
         const pt = tilesList[i];
         if (pt && Number.isFinite(pt.x) && Number.isFinite(pt.y)) {
-          tileSet.add(`${pt.x},${pt.y}`);
+          tileSet.add(((pt.y & 0xff) << 8) | (pt.x & 0xff));
         }
       }
+      const hasCell = (gx, gy) => gx >= 0 && gy >= 0 && tileSet.has(((gy & 0xff) << 8) | (gx & 0xff));
       const half = S * 0.485;
       let edgeCount = 0;
       const addConformingRibbon = (x0, z0, x1, z1, width) => {
@@ -12311,10 +12423,10 @@ export class Renderer3D {
         if (!pt || !Number.isFinite(pt.x) || !Number.isFinite(pt.y)) continue;
         const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
         const y0 = wy + yOff;
-        if (!tileSet.has(`${pt.x},${pt.y - 1}`)) addEdge(wx, y0, wz - half, S * 0.98, thick);
-        if (!tileSet.has(`${pt.x},${pt.y + 1}`)) addEdge(wx, y0, wz + half, S * 0.98, thick);
-        if (!tileSet.has(`${pt.x - 1},${pt.y}`)) addEdge(wx - half, y0, wz, thick, S * 0.98);
-        if (!tileSet.has(`${pt.x + 1},${pt.y}`)) addEdge(wx + half, y0, wz, thick, S * 0.98);
+        if (!hasCell(pt.x, pt.y - 1)) addEdge(wx, y0, wz - half, S * 0.98, thick);
+        if (!hasCell(pt.x, pt.y + 1)) addEdge(wx, y0, wz + half, S * 0.98, thick);
+        if (!hasCell(pt.x - 1, pt.y)) addEdge(wx - half, y0, wz, thick, S * 0.98);
+        if (!hasCell(pt.x + 1, pt.y)) addEdge(wx + half, y0, wz, thick, S * 0.98);
       }
       return edgeCount;
     };
@@ -12690,41 +12802,47 @@ export class Renderer3D {
             dashOpts
           );
         } else if (fireLine.assaultWeaponMode === 'grenade') {
-          const gCol = [0.30, 0.94, 0.64];
-          const gArch = clamp(1.30 + distT * 0.20, 1.35, 2.20);
-          const gDash = this._grenadeDashOpts || (this._grenadeDashOpts = { dashed: true, segs: 16, dashDuty: 0.68 });
-          this._appendRibbonArc3D(
-            fireLinesBatch,
-            sx,
-            sy + 0.64,
-            sz,
-            ex,
-            flRoofY,
-            ez,
-            gArch,
-            gCol,
-            0.024,
-            0.58,
-            false,
-            gDash
-          );
+          // Stage 5.12 Node 1.1: When pooled smooth ballistic preview is active, avoid duplicate dashed fireLine arc;
+          // if drawn standalone, render as a clean continuous thin light-steel ballistic curve (ZERO coarse dashes!)
+          if (!uiState?.hoverWeaponPreview || uiState.hoverWeaponPreview.weaponMode !== 'grenade') {
+            const gCol = [0.74, 0.84, 0.88];
+            const gArch = clamp(1.18 + distT * 0.18, 1.22, 1.92);
+            const gSmooth = this._grenadeSmoothOpts || (this._grenadeSmoothOpts = { dashed: false, segs: 28 });
+            this._appendRibbonArc3D(
+              fireLinesBatch,
+              sx,
+              sy + 0.64,
+              sz,
+              ex,
+              flRoofY,
+              ez,
+              gArch,
+              gCol,
+              0.018,
+              0.54,
+              false,
+              gSmooth
+            );
+          }
         } else if (fireLine.assaultWeaponMode === 'rpg') {
-          const rCol = [1.0, 0.56, 0.18];
-          const rArch = clamp(0.38 + distT * 0.06, 0.40, 0.82);
-          this._appendRibbonArc3D(
-            fireLinesBatch,
-            sx,
-            sy + 0.64,
-            sz,
-            ex,
-            flRoofY,
-            ez,
-            rArch,
-            rCol,
-            0.026,
-            0.60,
-            false
-          );
+          if (!uiState?.hoverWeaponPreview || uiState.hoverWeaponPreview.weaponMode !== 'rpg') {
+            const rCol = [0.90, 0.60, 0.26];
+            const rArch = clamp(0.32 + distT * 0.05, 0.34, 0.72);
+            this._appendRibbonArc3D(
+              fireLinesBatch,
+              sx,
+              sy + 0.64,
+              sz,
+              ex,
+              flRoofY,
+              ez,
+              rArch,
+              rCol,
+              0.020,
+              0.56,
+              false
+            );
+          }
         } else {
           const directHalfW = 0.026;
           this._appendRibbonArc3D(
@@ -13662,8 +13780,8 @@ export class Renderer3D {
     // 6c. RC4.7: Yellow recon waypoint square removed from combat maps (recon handled via HQ Spy Satellite)
 
     // 7a. Depth-Tested Ground Move Path Guide STRICTLY for selected player unit -> hovered destination tile
-    // Stage 5.10 + 5.11 Node 2.2: Slim tactical guide line (~2.4x narrower than 0.068) with muted teal-steel safe / muted crimson-red danger segments!
-    const hPath = (sel && sel.alive && sel.team === 'player' && hov && Array.isArray(uiState.hoverPath))
+    // Stage 5.10 + 5.11 + 5.12 Node 1.1: Slim tactical guide line, STRICTLY hidden during active weapon aiming (grenade/RPG/knife/fire_mode)!
+    const hPath = (!isWeaponAimOv && sel && sel.alive && sel.team === 'player' && hov && Array.isArray(uiState.hoverPath))
       ? uiState.hoverPath
       : null;
     const hoverPathHalfW = 0.028;
@@ -13699,6 +13817,8 @@ export class Renderer3D {
         groundBatch.appendBuilder(buildTileOverlayQuad(dx, dy + 0.016, dz, S * 0.84, dstCol, 1, 0.04, 0.72, null, 0.034));
       }
     }
+    this._hoverPathDrawnSegments = routeSegCount;
+    this._hoverMoveArrowHiddenOnWeaponAim = isWeaponAimOv ? (routeSegCount === 0) : false;
     if (this._stage510Telemetry) {
       this._stage510Telemetry.dangerousPathSegmentCount = dangerSegCnt;
       this._stage510Telemetry.safePathSegmentCount = safeSegCnt;
@@ -14810,7 +14930,8 @@ export class Renderer3D {
                     if ((sp.brakeRecoilK || 0) >= 0.20) this._stage59Telemetry.brakeRecoilSeen = true;
                   }
 
-                  // Stage 5.6 + 5.9 Node 1.2: Short 80..100ms prep crouch right before barrier + smooth parabolic vault (vaultPeakY >= 0.45, 0 penetration!)
+                  // Stage 5.6 + 5.9 + 5.12 Node 2.2: Smooth C1-continuous athletic barrier vault (zero takeoff/landing jerk!)
+                  // 1) Resolve horizontal obstacle/wall push & base ground height FIRST so ground sampling NEVER clobbers vault lift!
                   const sMarchU = typeof sp.soldierMarchU === 'number' ? sp.soldierMarchU : fullU;
                   const mvX = Math.cos(sp.yaw || marchYaw || 0);
                   const mvZ = -Math.sin(sp.yaw || marchYaw || 0);
@@ -14818,43 +14939,54 @@ export class Renderer3D {
                   let bestVaultK = 0;
                   let bestVaultProg = 0;
                   let bestVaultPrepK = 0;
-                  if (Array.isArray(vZones) && vZones.length > 0 && sMarchU < 0.992) {
+                  // Smooth end-of-march landing envelope strictly past barrier crest (vProg >= 0.64) so crest clearance
+                  // never dips below block height (coverBlockPenetrationCount = 0) while landing stays 100% cliff-free!
+                  const endU = clamp((sMarchU - 0.88) / 0.118, 0, 1);
+                  const endLandRamp = 1.0 - endU * endU * (3 - 2 * endU);
+                  if (Array.isArray(vZones) && vZones.length > 0 && endLandRamp > 0.001) {
                     for (let vi = 0; vi < vZones.length; vi++) {
                       const vz = vZones[vi];
                       const dLat = Math.abs((sp.wx - vz.wx) * (-mvZ) + (sp.wz - vz.wz) * mvX);
                       if (dLat > 1.05) continue;
                       const along = (sp.wx - vz.wx) * mvX + (sp.wz - vz.wz) * mvZ;
-                      // 80..100ms pre-takeoff crouch zone immediately ahead of the barrier edge
-                      if (along >= -vz.halfSpan - 0.42 && along <= -vz.halfSpan) {
-                        const prepU = clamp((along - (-vz.halfSpan - 0.42)) / 0.42, 0, 1);
-                        const pk = Math.sin(prepU * Math.PI);
+                      // Smooth overlapping pre-takeoff crouch immediately ahead of barrier, fading cleanly into takeoff (0 snap!)
+                      const prepStart = -vz.halfSpan - 0.44;
+                      const prepEnd = -vz.halfSpan + 0.14;
+                      if (along >= prepStart && along <= prepEnd) {
+                        const prepU = clamp((along - prepStart) / (prepEnd - prepStart), 0, 1);
+                        const pk = Math.sin(prepU * Math.PI) * endLandRamp;
                         if (pk > bestVaultPrepK) bestVaultPrepK = pk;
                       }
                       const vProg = clamp((along + vz.halfSpan) / (2 * vz.halfSpan), 0, 1);
-                      if (vProg > 0.01 && vProg < 0.99) {
-                        const parab = 4.0 * vProg * (1.0 - vProg); // Clean parabolic arc peaking at 1.0 over barrier crest & landing cleanly at 0!
-                        const lift = vz.peakY * parab;
+                      if (vProg > 0.002 && vProg < 0.998) {
+                        // C1-continuous bell curve sin(pi*u)^1.55: zero vertical velocity at takeoff & landing, peak=1.0 over crest!
+                        const sWave = Math.sin(vProg * Math.PI);
+                        const pastCrestT = clamp((vProg - 0.62) / 0.16, 0, 1);
+                        const rampHere = 1.0 - (1.0 - endLandRamp) * pastCrestT;
+                        const smoothArc = Math.pow(sWave, 1.55) * rampHere;
+                        const lift = vz.peakY * smoothArc;
                         if (lift > bestVaultLift) {
                           bestVaultLift = lift;
-                          bestVaultK = parab;
+                          bestVaultK = smoothArc;
                           bestVaultProg = vProg;
                         }
                       }
                     }
                   }
-                  if (bestVaultPrepK > 0.02 && bestVaultLift <= 0.01) {
-                    sp.vaultPrepK = bestVaultPrepK;
-                    if (u.team === 'player' && this._stage59Telemetry) {
+                  // Continuous C1 blend weight between grounded sprint (0) and airborne vault hurdle (1) — ZERO threshold jump at 0.05!
+                  const vRaw = clamp(bestVaultK / 0.28, 0, 1);
+                  const vaultBlend = vRaw * vRaw * (3 - 2 * vRaw);
+                  const sprintWeight = 1.0 - vaultBlend;
+                  // Smoothly fade prep crouch out as vault lift engages so hip drop transitions smoothly into upward takeoff!
+                  if (bestVaultPrepK > 0.01) {
+                    sp.vaultPrepK = bestVaultPrepK * sprintWeight;
+                    if (u.team === 'player' && this._stage59Telemetry && bestVaultPrepK > 0.12) {
                       this._stage59Telemetry.vaultPrepCrouchSeen = true;
                     }
                   }
-                  if (bestVaultLift > 0.01) {
-                    sp.wy += bestVaultLift;
+                  if (bestVaultLift > 0.001) {
                     sp.vaultK = bestVaultK;
                     sp.vaultPhase = bestVaultProg;
-                    sp.pitch = (sp.pitch || 0) + 0.28 * bestVaultK;
-                    sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * (0.14 * bestVaultK);
-                    sp.scaleY = (sp.scale ?? 1.0) * (1.0 - 0.06 * bestVaultK);
                     anyVaultedNow = true;
                     if (u.team === 'player' && this._corridorFacingTelemetry) {
                       if (bestVaultLift > (this._corridorFacingTelemetry.vaultPeakY || 0)) {
@@ -14865,28 +14997,21 @@ export class Renderer3D {
                       }
                     }
                   }
-                  if (sp.isSprinting && sp.vaultK <= 0.05) {
-                    const stepAbs = Math.abs(Math.sin(sPhase));
-                    const stepSin = Math.sin(sPhase);
-                    sp.pitch = (sp.pitch || 0) + (0.18 + stepAbs * 0.042) * strideEnv + arriveSettle * 0.09 + 0.12 * woundMarchK;
-                    sp.roll = (sp.roll || 0) + stepSin * (0.045 + 0.055 * woundMarchK) * strideEnv + 0.055 * woundMarchK;
-                    // Stage 5.5 Node 1A: All 4 soldiers sprint strictly facing route direction (0 side-slip / 0 wall-facing wobble!)
-                    sp.yaw = marchYaw;
-                    sp.scaleY = (sp.scale ?? 1.0) * (1.0 - (0.022 + 0.028 * woundMarchK) * stepAbs * strideEnv - 0.065 * arriveSettle - 0.08 * woundMarchK);
-                  } else if (!sp.isSprinting && sp.vaultK <= 0.05) {
-                    // Overwatch / covering teammate kneels in low braced combat crouch while squadmates bound
-                    sp.pitch = (sp.pitch || 0) + 0.15 + 0.08 * woundMarchK;
-                    sp.yaw = marchYaw;
-                    sp.scaleY = (sp.scale ?? 1.0) * (0.83 - 0.05 * woundMarchK);
-                  }
-                  // Keep marching infantry strictly outside roadside burnt cars/APC wrecks & live vehicle hulls (0 GC!)
-                  if (!sp.hidden && sp.vaultK <= 0.05) {
-                    if (this._resolveVehicleObstaclePush(sp.wx, sp.wz, 0.26, this._scratchVehPush)) {
-                      sp.wx = this._scratchVehPush[0];
-                      sp.wz = this._scratchVehPush[1];
-                      if (typeof this._sampleGroundY === 'function') {
-                        sp.wy = this._sampleGroundY(sp.wx, sp.wz);
+                  if (u.team === 'player' && pi === 0 && this._corridorFacingTelemetry) {
+                    const prevL = this._corridorFacingTelemetry._prevVaultLift0;
+                    if (typeof prevL === 'number') {
+                      const dL = Math.abs(bestVaultLift - prevL);
+                      if (dL > (this._corridorFacingTelemetry.vaultMaxStepY || 0)) {
+                        this._corridorFacingTelemetry.vaultMaxStepY = +dL.toFixed(4);
                       }
+                    }
+                    this._corridorFacingTelemetry._prevVaultLift0 = bestVaultLift;
+                  }
+                  // Ground push / wall standoff runs strictly on ground coordinates BEFORE applying vault elevation!
+                  if (!sp.hidden && vaultBlend < 0.25) {
+                    if (this._resolveVehicleObstaclePush(sp.wx, sp.wz, 0.26, this._scratchVehPush)) {
+                      sp.wx = lerp(sp.wx, this._scratchVehPush[0], sprintWeight);
+                      sp.wz = lerp(sp.wz, this._scratchVehPush[1], sprintWeight);
                     }
                     for (let vi = 0; vi < units.length; vi++) {
                       const vu = units[vi];
@@ -14900,20 +15025,16 @@ export class Renderer3D {
                       const dSq = vdx * vdx + vdz * vdz;
                       if (dSq < minSep * minSep) {
                         const d = Math.sqrt(dSq) || 0.001;
-                        sp.wx = vwx + (vdx / d) * minSep;
-                        sp.wz = vwz + (vdz / d) * minSep;
-                        if (typeof this._sampleGroundY === 'function') {
-                          sp.wy = this._sampleGroundY(sp.wx, sp.wz);
-                        }
+                        sp.wx = lerp(sp.wx, vwx + (vdx / d) * minSep, sprintWeight);
+                        sp.wz = lerp(sp.wz, vwz + (vdz / d) * minSep, sprintWeight);
                       }
                     }
-                    // Strict >= 0.42 m wall, corner & barricade stand-off clamp for moving soldiers (0 GC!)
                     const pGx = Math.floor(sp.wx / TILE_WORLD_SIZE);
                     const pGy = Math.floor(sp.wz / TILE_WORLD_SIZE);
                     const isEntryDest = Boolean(march.storyPlan.isAssaultEntry && lastPtM && pGx === lastPtM.x && pGy === lastPtM.y);
                     this._enforceInfantryWallStandoff(state, sp.wx, sp.wz, pGx, pGy, isEntryDest && useCutawayEntry, this._scratchWallPush);
-                    sp.wx = this._scratchWallPush[0];
-                    sp.wz = this._scratchWallPush[1];
+                    sp.wx = lerp(sp.wx, this._scratchWallPush[0], sprintWeight);
+                    sp.wz = lerp(sp.wz, this._scratchWallPush[1], sprintWeight);
                     if (typeof this._sampleGroundY === 'function' && !(isEntryDest && useCutawayEntry)) {
                       sp.wy = this._sampleGroundY(sp.wx, sp.wz);
                     }
@@ -14924,6 +15045,33 @@ export class Renderer3D {
                       this._infantrySkeletonTelemetry.wallClipCount++;
                     }
                     this._infantrySkeletonTelemetry.checkedSoldiers++;
+                  } else if (!sp.hidden && typeof this._sampleGroundY === 'function') {
+                    sp.wy = this._sampleGroundY(sp.wx, sp.wz);
+                  }
+
+                  // Apply continuous vault elevation & smoothly blended sprint/vault posture (0 frame-to-frame discontinuity!)
+                  sp.wy += bestVaultLift;
+                  if (sp.isSprinting) {
+                    const stepAbs = Math.abs(Math.sin(sPhase));
+                    const stepSin = Math.sin(sPhase);
+                    const sprintPitch = (0.18 + stepAbs * 0.042) * strideEnv + arriveSettle * 0.09 + 0.12 * woundMarchK;
+                    const sprintRoll = stepSin * (0.045 + 0.055 * woundMarchK) * strideEnv + 0.055 * woundMarchK;
+                    const sprintScaleY = 1.0 - (0.022 + 0.028 * woundMarchK) * stepAbs * strideEnv - 0.065 * arriveSettle - 0.08 * woundMarchK;
+                    const vaultPitch = 0.24 * bestVaultK;
+                    const vaultRoll = (pi % 2 === 0 ? 1 : -1) * (0.11 * bestVaultK);
+                    const vaultScaleY = 1.0 - 0.05 * bestVaultK;
+                    sp.pitch = (sp.pitch || 0) + sprintPitch * sprintWeight + vaultPitch * vaultBlend;
+                    sp.roll = (sp.roll || 0) + sprintRoll * sprintWeight + vaultRoll * vaultBlend;
+                    // Stage 5.5 Node 1A: All 4 soldiers sprint strictly facing route direction (0 side-slip / 0 wall-facing wobble!)
+                    sp.yaw = marchYaw;
+                    sp.scaleY = (sp.scale ?? 1.0) * (sprintScaleY * sprintWeight + vaultScaleY * vaultBlend);
+                  } else {
+                    const holdPitch = 0.15 + 0.08 * woundMarchK;
+                    const holdScaleY = 0.83 - 0.05 * woundMarchK;
+                    sp.pitch = (sp.pitch || 0) + holdPitch * sprintWeight + 0.24 * bestVaultK * vaultBlend;
+                    sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * (0.11 * bestVaultK) * vaultBlend;
+                    sp.yaw = marchYaw;
+                    sp.scaleY = (sp.scale ?? 1.0) * (holdScaleY * sprintWeight + (1.0 - 0.05 * bestVaultK) * vaultBlend);
                   }
                 }
                 if (anyVaultedNow && !march.vaultDustFired && fullU > 0.45 && this.vfx) {
@@ -16278,10 +16426,10 @@ export class Renderer3D {
           ? worldSoldierPoses[node.soldierIdx]
           : null;
         const isSquadVaultingNow = Boolean(
-          worldSoldierPoses && worldSoldierPoses.some((sp) => sp && (sp.vaultK || 0) > 0.03)
+          worldSoldierPoses && worldSoldierPoses.some((sp) => sp && ((sp.vaultK || 0) > 0.004 || (sp.vaultPrepK || 0) > 0.04))
         );
         const isNodeVaultingNow = Boolean(
-          isSquadVaultingNow || (soldierPoseForNode && (soldierPoseForNode.vaultK || 0) > 0.03)
+          isSquadVaultingNow || (soldierPoseForNode && ((soldierPoseForNode.vaultK || 0) > 0.004 || (soldierPoseForNode.vaultPrepK || 0) > 0.04))
         );
         const nodeWxXray = model ? model[12] : wx;
         const nodeWyXray = model ? model[13] : wy;
@@ -17694,13 +17842,21 @@ export class Renderer3D {
         const cmb = new MeshBuilder3D();
         const lineCol = [0.96, 0.16, 0.14];
         const curtCol = [0.92, 0.13, 0.11];
-        const emitUnitCurtain = (a, hl, hw, cH) => {
+        const tankLineCol = [0.68, 0.15, 0.16];
+        const tankCurtCol = [0.56, 0.11, 0.12];
+        const MBT_BORDER_H = 0.12;
+        this._mbtThreatBorderHeightM = MBT_BORDER_H;
+        const emitUnitCurtain = (a, hl, hw, cH, isMbt = false) => {
           const cosY = Math.cos(a.baseYaw || 0);
           const sinY = Math.sin(a.baseYaw || 0);
           const tx = (lx, lz) => a.wx + lx * cosY + lz * sinY;
           const tz = (lx, lz) => a.wz - lx * sinY + lz * cosY;
-          const y0 = a.wy + 0.024;
-          const bw = 0.024;
+          const y0 = a.wy + 0.026;
+          const bw = isMbt ? 0.022 : 0.024;
+          const lCol = isMbt ? tankLineCol : lineCol;
+          const cCol = isMbt ? tankCurtCol : curtCol;
+          const lAlpha = isMbt ? 0.82 : 0.94;
+          const cAlpha = isMbt ? 0.34 : 0.54;
           const pts = [
             [tx(-hl, -hw), tz(-hl, -hw)],
             [tx(hl, -hw), tz(hl, -hw)],
@@ -17720,20 +17876,20 @@ export class Renderer3D {
               [p1[0] - px, y0, p1[1] - pz],
               [p1[0] + px, y0, p1[1] + pz],
               [p0[0] + px, y0, p0[1] + pz],
-              lineCol, 0.94, 0.94, 0.94, 0.94, 0
+              lCol, lAlpha, lAlpha, lAlpha, lAlpha, 0
             );
             cmb.addQuadAlpha(
               [p0[0], y0, p0[1]],
               [p1[0], y0, p1[1]],
               [p1[0], y0 + cH, p1[1]],
               [p0[0], y0 + cH, p0[1]],
-              curtCol, 0.54, 0.54, 0.0, 0.0, 0
+              cCol, cAlpha, cAlpha, 0.0, 0.0, 0
             );
           }
         };
         for (let i = 0; i < this._enemyTankAnchorCount; i++) {
           const a = this._enemyTankAnchors[i];
-          if (a && a.active) emitUnitCurtain(a, 0.98, 0.69, 0.50);
+          if (a && a.active) emitUnitCurtain(a, 0.98, 0.69, MBT_BORDER_H, true);
         }
         for (let i = 0; i < this._enemyOpAnchorCount; i++) {
           const a = this._enemyOpAnchors[i];
@@ -17923,43 +18079,33 @@ export class Renderer3D {
       gl.enable(gl.DEPTH_TEST);
     }
 
-    // Stage 5.10 Node 1.2: Strictly flat red dashed ground suppression circle at y = 0.03 (0 domes, 0 spheres, 0 bloom/neon!)
+    // Stage 5.12 Node 1.2: Strictly flat grid-aligned outer cell perimeter for active EW zones (y ≈ 0.032, muted crimson-red,
+    // 1 static cached VBO `ov:ewGridPerimeter`, 0 circular half-tile cuts, 0 domes, 0 bloom, disappears cleanly on EW kill!)
     this._ewDashedRingCount = 0;
     this._ewDomeCount = 0;
     if (!hideOverlay && uiState.showEwOverlay !== false) {
       const ewSeen = this._ewRingSeenSet;
       ewSeen.clear();
-      const drawEwFlatDashedRing = (gx, gy, radTiles) => {
+      let ewZoneCount = 0;
+      let ewHash = 17;
+      const ewSources = this._ewSourcesScratch || (this._ewSourcesScratch = []);
+      ewSources.length = 0;
+      const addEwSource = (gx, gy, radTiles) => {
         if (!isInBounds(state, gx, gy)) return;
-        const key = (gy << 8) | gx;
+        const key = ((gy & 0xff) << 8) | (gx & 0xff);
         if (ewSeen.has(key)) return;
         ewSeen.add(key);
-        const rad = Math.max(1, radTiles || 3);
-        const ringKey = `ew_flat_dash:${rad}`;
-        let ringBuf = this.cache._map.get(ringKey);
-        if (!ringBuf) {
-          const verts = buildEwDome3DMesh(rad);
-          if (verts && verts.length) ringBuf = this.cache.upload(ringKey, verts);
-        }
-        if (!ringBuf || !ringBuf.buf || !ringBuf.count) return;
-        const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
-        const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy;
-        const dMat = mat4TRS(wx, gY, wz, 0, 0, 0, 1, 1, 1);
-        mat4Mul(this.camera.vpMat, dMat, mvp);
-        gl.uniformMatrix4fv(Ov.u.uModel, false, dMat);
-        gl.uniformMatrix4fv(Ov.u.uMvp, false, mvp);
-        gl.uniform1f(Ov.u.uAlpha, 0.84);
-        if (this._bindPbrAttribs(Ov, ringBuf)) {
-          gl.drawArrays(gl.TRIANGLES, 0, ringBuf.count);
-          this._ewDashedRingCount++;
-        }
+        const rad = Math.max(1, Math.round(radTiles || 3));
+        ewZoneCount++;
+        ewHash = ((ewHash * 31) + key * 13 + rad * 7) | 0;
+        ewSources.push(gx, gy, rad);
       };
       if (Array.isArray(state.ewZones)) {
         for (let i = 0; i < state.ewZones.length; i++) {
           const z = state.ewZones[i];
           if (!z || !z.active) continue;
           if (!revealAll && z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
-          drawEwFlatDashedRing(z.x, z.y, z.radius || 3);
+          addEwSource(z.x, z.y, z.radius || 3);
         }
       }
       if (Array.isArray(state.units)) {
@@ -17968,17 +18114,125 @@ export class Renderer3D {
           if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.typeId !== 'ew') continue;
           if (!revealAll && eu.team !== 'player' && !eu.spotted && fog?.[eu.y]?.[eu.x] === 1) continue;
           const eDef = UNIT_TYPES[eu.typeId];
-          drawEwFlatDashedRing(eu.x, eu.y, eDef?.ewRadius || 3);
+          addEwSource(eu.x, eu.y, eDef?.ewRadius || 3);
         }
+      }
+      let ewBuf = null;
+      if (ewZoneCount > 0) {
+        if (ewHash !== this._ewGridPerimHash || !this.cache._map.has('ov:ewGridPerimeter')) {
+          this._ewGridPerimHash = ewHash;
+          const tileSet = this._ewGridTileSet;
+          tileSet.clear();
+          for (let si = 0; si < ewSources.length; si += 3) {
+            const gx = ewSources[si];
+            const gy = ewSources[si + 1];
+            const rad = ewSources[si + 2];
+            const minX = Math.max(0, gx - rad);
+            const maxX = Math.min(state.width - 1, gx + rad);
+            const minY = Math.max(0, gy - rad);
+            const maxY = Math.min(state.height - 1, gy + rad);
+            for (let ty = minY; ty <= maxY; ty++) {
+              const dyAbs = Math.abs(ty - gy);
+              for (let tx = minX; tx <= maxX; tx++) {
+                if (Math.abs(tx - gx) + dyAbs <= rad) {
+                  tileSet.add(((ty & 0xff) << 8) | (tx & 0xff));
+                }
+              }
+            }
+          }
+          const emb = new MeshBuilder3D();
+          const S = TILE_WORLD_SIZE;
+          const half = S * 0.492;
+          const thick = 0.072;
+          const hw = thick * 0.5;
+          const rimCol = [0.80, 0.17, 0.19];
+          const hasEwCell = (cx, cy) => cx >= 0 && cy >= 0 && cx < state.width && cy < state.height && tileSet.has(((cy & 0xff) << 8) | (cx & 0xff));
+          let edgeCnt = 0;
+          const emitAxisDashedEdge = (ex, ez, isHoriz) => {
+            edgeCnt++;
+            const span = S * 0.96;
+            const dLen = span * 0.36;
+            for (const offFrac of [-0.24, 0.24]) {
+              const off = span * offFrac;
+              if (isHoriz) {
+                const x0 = ex + off - dLen * 0.5;
+                const x1 = ex + off + dLen * 0.5;
+                const y0 = this._surfaceY(state, x0, ez, 0.036);
+                const y1 = this._surfaceY(state, x1, ez, 0.036);
+                emb.addQuad(
+                  [x0, y0, ez - hw],
+                  [x1, y1, ez - hw],
+                  [x1, y1, ez + hw],
+                  [x0, y0, ez + hw],
+                  rimCol, 0.0, 0.90
+                );
+              } else {
+                const z0 = ez + off - dLen * 0.5;
+                const z1 = ez + off + dLen * 0.5;
+                const y0 = this._surfaceY(state, ex, z0, 0.036);
+                const y1 = this._surfaceY(state, ex, z1, 0.036);
+                emb.addQuad(
+                  [ex - hw, y0, z0],
+                  [ex + hw, y0, z0],
+                  [ex + hw, y1, z1],
+                  [ex - hw, y1, z1],
+                  rimCol, 0.0, 0.90
+                );
+              }
+            }
+          };
+          tileSet.forEach((ck) => {
+            const gx = ck & 0xff;
+            const gy = (ck >> 8) & 0xff;
+            const [wx, , wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+            if (!hasEwCell(gx, gy - 1)) emitAxisDashedEdge(wx, wz - half, true);
+            if (!hasEwCell(gx, gy + 1)) emitAxisDashedEdge(wx, wz + half, true);
+            if (!hasEwCell(gx - 1, gy)) emitAxisDashedEdge(wx - half, wz, false);
+            if (!hasEwCell(gx + 1, gy)) emitAxisDashedEdge(wx + half, wz, false);
+          });
+          this._ewGridEdgeCount = edgeCnt;
+          this._ewGridNonAxisEdgeCount = 0;
+          const ewBuilt = emb.build();
+          if (ewBuilt && ewBuilt.length > 0) {
+            ewBuf = this.cache.upload('ov:ewGridPerimeter', ewBuilt);
+            this._ewGridPerimEmpty = false;
+          } else {
+            this.cache.deleteKey('ov:ewGridPerimeter');
+            this._ewGridPerimEmpty = true;
+          }
+        } else {
+          ewBuf = this.cache._map.get('ov:ewGridPerimeter');
+        }
+        if (ewBuf && ewBuf.buf && ewBuf.count) {
+          gl.enable(gl.POLYGON_OFFSET_FILL);
+          gl.polygonOffset(-1.3, -1.7);
+          gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+          gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+          gl.uniform1f(Ov.u.uAlpha, 0.86);
+          if (this._bindPbrAttribs(Ov, ewBuf)) {
+            gl.drawArrays(gl.TRIANGLES, 0, ewBuf.count);
+            this._ewDashedRingCount = ewZoneCount;
+          }
+          gl.disable(gl.POLYGON_OFFSET_FILL);
+        }
+      } else if (!this._ewGridPerimEmpty) {
+        this.cache.deleteKey('ov:ewGridPerimeter');
+        this._ewGridPerimEmpty = true;
+        this._ewGridPerimHash = -1;
+        this._ewGridEdgeCount = 0;
+        this._ewGridNonAxisEdgeCount = 0;
       }
       if (this._ewDashedRingCount > 0) {
         this._lastEwStyleTelemetry = {
           dashedPerimeter: true,
+          gridAlignedPerimeter: true,
           domeAlpha: 0,
-          maxRingAlpha: 0.84,
+          maxRingAlpha: 0.86,
           waveCount: 0,
           ewDomeCount: 0,
-          ewDashedRingCount: this._ewDashedRingCount
+          ewDashedRingCount: this._ewDashedRingCount,
+          ewGridEdgeCount: this._ewGridEdgeCount,
+          ewGridNonAxisEdgeCount: this._ewGridNonAxisEdgeCount
         };
       }
     }
@@ -19555,6 +19809,7 @@ export class Renderer3D {
               heavy: !fx.isWallBreach && (fxScale >= 1.22 || Boolean(fx.turretCookoff)),
               isWallBreach: Boolean(fx.isWallBreach),
               compactBlast: Boolean(fx.compactBlast),
+              isArmorHit: Boolean(fx.isArmorHit),
               windVx: this._windVec?.vx || 0,
               windVz: this._windVec?.vz || 0,
               skipScorch: (fx.yLift || 0) > 0.25

@@ -11878,7 +11878,14 @@ export class GameLoop {
           ? computeAttackRangeGrid(s, su, { x, y }, hoverRangeWpnOpts)
           : null;
         const pathRes = reach.path ? { reachable: true, path: reach.path } : MapEngine.findPath(s, su, x, y);
-        this.uiState.hoverPath = pathRes?.path || null;
+        const weaponAimSuppressesPath = Boolean(
+          this.uiState.weaponSelectActive ||
+          this.uiState.hoverWeaponPreview ||
+          this.uiState.assaultWeaponMode === 'grenade' ||
+          this.uiState.assaultWeaponMode === 'rpg' ||
+          this.uiState.assaultWeaponMode === 'knife'
+        );
+        this.uiState.hoverPath = weaponAimSuppressesPath ? null : (pathRes?.path || null);
         // Pre-click blueprint telemetry: Full Incoming Fire Fan, path-synced Overwatch danger, AP deduction preview & Armor Shielding link!
         this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
         this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
