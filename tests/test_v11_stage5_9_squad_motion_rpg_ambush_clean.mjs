@@ -261,7 +261,7 @@ async function runStage59ViewportAudit(browser, url, width, height) {
       loop.ui.updateHud(s, loop.uiState);
     }
 
-    // Find a passable low-cover tile for vault prep crouch + parabolic vault check
+    // Find a passable discrete barrier tile for vault prep crouch + grounded step-over check
     let coverTile = null;
     for (let gy = 1; gy < s.height - 2 && !coverTile; gy++) {
       for (let gx = 1; gx < s.width - 1 && !coverTile; gx++) {
@@ -269,7 +269,7 @@ async function runStage59ViewportAudit(browser, url, width, height) {
         const prev = s.grid?.[gy + 1]?.[gx];
         const next = s.grid?.[gy - 1]?.[gx];
         if (
-          tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade) &&
+          tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) &&
           prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water' &&
           next && next.type !== 'building' && next.type !== 'urban_block' && next.type !== 'water'
         ) {
@@ -277,9 +277,11 @@ async function runStage59ViewportAudit(browser, url, width, height) {
         }
       }
     }
-    const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 9 };
-    const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 8 };
-    const endPt = coverTile ? { x: coverTile.x, y: coverTile.y - 1 } : { x: 2, y: 7 };
+    const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 8 };
+    const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 7 };
+    const endPt = coverTile ? { x: coverTile.x, y: coverTile.y - 1 } : { x: 2, y: 6 };
+    const injectedBar59 = Boolean(!coverTile && s.grid?.[midPt.y]?.[midPt.x] && !s.grid[midPt.y][midPt.x].hasBarricade);
+    if (injectedBar59) s.grid[midPt.y][midPt.x].hasBarricade = true;
     const pathPts = [startPt, midPt, endPt];
 
     if (u1) {
@@ -319,6 +321,9 @@ async function runStage59ViewportAudit(browser, url, width, height) {
       loop.ui.invalidateHud6aCache?.();
       loop.ui.updateHud(s, loop.uiState);
       for (let f = 0; f < 16; f++) await new Promise((r) => requestAnimationFrame(r));
+    }
+    if (injectedBar59 && s.grid?.[midPt.y]?.[midPt.x]) {
+      s.grid[midPt.y][midPt.x].hasBarricade = false;
     }
 
     const s59 = r3d.getStage59Telemetry();
@@ -465,7 +470,7 @@ async function runStage59ViewportAudit(browser, url, width, height) {
   // ASSERTIONS (Stage 5.9 Complete Checklist)
   // ═══════════════════════════════════════════════════════════════════════
   assert(node1Audit.squadCommandSignalAndStaggerOk === true, `squadCommandSignalAndStaggerOk failed: ${JSON.stringify(node1Audit)}`);
-  assert(node1Audit.squadCoverEnterExitSmooth === true && node1Audit.vaultPeakY >= 0.45 && node1Audit.coverBlockPenetrationCount === 0, `squadCoverEnterExitSmooth/vault failed: ${JSON.stringify(node1Audit)}`);
+  assert(node1Audit.squadCoverEnterExitSmooth === true && node1Audit.vaultPeakY >= 0.22 && node1Audit.vaultPeakY <= 0.32 && node1Audit.coverBlockPenetrationCount === 0, `squadCoverEnterExitSmooth/vault failed: ${JSON.stringify(node1Audit)}`);
   assert(node1Audit.squadRearCheckAfterStopOk === true && node1Audit.flankSpreadDeg >= 30 && node1Audit.flankSpreadDeg <= 45, `squadRearCheckAfterStopOk/flank failed: ${JSON.stringify(node1Audit)}`);
   if (width === 1280 && height === 720) {
     assert(node1Audit.endLbl === 'END TURN', `1280x720 EN END TURN mismatch: ${node1Audit.endLbl}`);

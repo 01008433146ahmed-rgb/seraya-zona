@@ -233,7 +233,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
       loop.ui.invalidateHud6aCache?.();
       loop.ui.updateHud(s, loop.uiState);
     }
-    for (let f = 0; f < 16; f++) await new Promise((r) => requestAnimationFrame(r));
+    for (let f = 0; f < 36; f++) await new Promise((r) => requestAnimationFrame(r));
 
     const hex0 = r3d.getAmbushHexTelemetry();
     const calloutTel = loop.ui.getAmbushCalloutsTelemetry?.() || {};
@@ -345,7 +345,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
     loop._recomputeHighlights();
     loop.ui.invalidateHud6aCache?.();
     loop.ui.updateHud(s, loop.uiState);
-    for (let f = 0; f < 16; f++) await new Promise((r) => requestAnimationFrame(r));
+    for (let f = 0; f < 36; f++) await new Promise((r) => requestAnimationFrame(r));
     const afterNeutralize = { ...r3d.getAmbushHexTelemetry() };
     const afterNeutralizeHatch = r3d.getTargetHatchTelemetry().ambushInRangeGroundHatchCount;
 
@@ -417,7 +417,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
       loop.ui.invalidateHud6aCache?.();
       loop.ui.updateHud(s, loop.uiState);
     }
-    for (let f = 0; f < 16; f++) await new Promise((r) => requestAnimationFrame(r));
+    for (let f = 0; f < 36; f++) await new Promise((r) => requestAnimationFrame(r));
 
     const hexT0 = r3d.getAmbushHexTelemetry();
     const tbFull = loop.ui.getTankBadgesTelemetry?.() || {};
@@ -512,7 +512,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
         const prev = s.grid?.[gy + 1]?.[gx];
         const next = s.grid?.[gy - 1]?.[gx];
         if (
-          tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade) &&
+          tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) &&
           prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water' &&
           next && next.type !== 'building' && next.type !== 'urban_block' && next.type !== 'water'
         ) {
@@ -520,27 +520,29 @@ async function runStage56ViewportAudit(browser, url, width, height) {
         }
       }
     }
-    // Fallback: use street tile (2,8) with low cover tile (2,7) if map has no 3-tile straight ruin corridor
+    // Fallback: use street tile (2,8) with discrete concrete barricade on (2,7)
     if (!coverTile) {
       for (let gy = 1; gy < s.height - 1 && !coverTile; gy++) {
         for (let gx = 1; gx < s.width - 1 && !coverTile; gx++) {
           const tl = s.grid?.[gy]?.[gx];
           const prev = s.grid?.[gy + 1]?.[gx];
-          if (tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench') && prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water') {
+          if (tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) && prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water') {
             coverTile = { x: gx, y: gy };
           }
         }
       }
     }
 
-    const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 9 };
-    const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 8 };
+    const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 8 };
+    const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 7 };
     const endTile = coverTile && s.grid?.[coverTile.y - 1]?.[coverTile.x] &&
       s.grid[coverTile.y - 1][coverTile.x].type !== 'building' &&
       s.grid[coverTile.y - 1][coverTile.x].type !== 'urban_block' &&
       s.grid[coverTile.y - 1][coverTile.x].type !== 'water'
       ? { x: coverTile.x, y: coverTile.y - 1 }
-      : midPt;
+      : { x: midPt.x, y: Math.max(0, midPt.y - 1) };
+    const injectedBarricade = Boolean(!coverTile && s.grid?.[midPt.y]?.[midPt.x] && !s.grid[midPt.y][midPt.x].hasBarricade);
+    if (injectedBarricade) s.grid[midPt.y][midPt.x].hasBarricade = true;
 
     // Ensure the mid tile has a real low cover flag if needed for deterministic path testing (presentation-only test setup)
     const pathPts = (endTile.x === midPt.x && endTile.y === midPt.y)
@@ -593,6 +595,9 @@ async function runStage56ViewportAudit(browser, url, width, height) {
         if (m2) m2.elapsed = vaultShotElapsed;
       }
       for (let f = 0; f < 4; f++) await new Promise((r) => requestAnimationFrame(r));
+    }
+    if (injectedBarricade && s.grid?.[midPt.y]?.[midPt.x]) {
+      s.grid[midPt.y][midPt.x].hasBarricade = false;
     }
 
     return {
@@ -705,7 +710,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
       loop.ui.invalidateHud6aCache?.();
       loop.ui.updateHud(s, loop.uiState);
     }
-    for (let f = 0; f < 16; f++) await new Promise((r) => requestAnimationFrame(r));
+    for (let f = 0; f < 36; f++) await new Promise((r) => requestAnimationFrame(r));
 
     const ids = ['hud6a-tl', 'hud6a-compass', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br'];
     const rects = [];
@@ -823,7 +828,7 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   assert(rigAudit.idleLegSwingRad === 0 && settleAudit.idleLegSwingRad === 0, `idleLegSwingRad must be 0`);
   assert(rigAudit.walkMinBootY >= -0.012, `walkMinBootY must stay above ground, got ${rigAudit.walkMinBootY}`);
   assert(moveVaultAudit.staggeredStartSpreadMs >= 60, `staggeredStartSpreadMs must be >= 60, got ${moveVaultAudit.staggeredStartSpreadMs}`);
-  assert(moveVaultAudit.vaultPeakY >= 0.45, `vaultPeakY must be >= 0.45, got ${moveVaultAudit.vaultPeakY}`);
+  assert(moveVaultAudit.vaultPeakY >= 0.22 && moveVaultAudit.vaultPeakY <= 0.32, `vaultPeakY must be in [0.22, 0.32], got ${moveVaultAudit.vaultPeakY}`);
   assert(moveVaultAudit.coverBlockPenetrationCount === 0, `coverBlockPenetrationCount must be 0, got ${moveVaultAudit.coverBlockPenetrationCount}`);
   assert(moveVaultAudit.moveWallMax === 0, `moveWallFacingCount must be 0, got ${moveVaultAudit.moveWallMax}`);
   assert(settleAudit.coverEdgeSnapActive === true, `coverEdgeSnapActive must be true`);

@@ -460,7 +460,7 @@ async function runStage58ViewportAudit(browser, url, width, height) {
           const prev = s.grid?.[gy + 1]?.[gx];
           const next = s.grid?.[gy - 1]?.[gx];
           if (
-            tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade) &&
+            tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) &&
             prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water' &&
             next && next.type !== 'building' && next.type !== 'urban_block' && next.type !== 'water'
           ) {
@@ -473,19 +473,21 @@ async function runStage58ViewportAudit(browser, url, width, height) {
           for (let gx = 1; gx < s.width - 1 && !coverTile; gx++) {
             const tl = s.grid?.[gy]?.[gx];
             const prev = s.grid?.[gy + 1]?.[gx];
-            if (tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench') && prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water') {
+            if (tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) && prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water') {
               coverTile = { x: gx, y: gy };
             }
           }
         }
       }
-      const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 9 };
-      const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 8 };
-      const nextOk = coverTile && s.grid?.[coverTile.y - 1]?.[coverTile.x] &&
-        s.grid[coverTile.y - 1][coverTile.x].type !== 'building' &&
-        s.grid[coverTile.y - 1][coverTile.x].type !== 'urban_block' &&
-        s.grid[coverTile.y - 1][coverTile.x].type !== 'water';
-      const endPt = nextOk ? { x: coverTile.x, y: coverTile.y - 1 } : midPt;
+      const startPt = coverTile ? { x: coverTile.x, y: coverTile.y + 1 } : { x: 2, y: 8 };
+      const midPt = coverTile ? { x: coverTile.x, y: coverTile.y } : { x: 2, y: 7 };
+      const nextOk = s.grid?.[midPt.y - 1]?.[midPt.x] &&
+        s.grid[midPt.y - 1][midPt.x].type !== 'building' &&
+        s.grid[midPt.y - 1][midPt.x].type !== 'urban_block' &&
+        s.grid[midPt.y - 1][midPt.x].type !== 'water';
+      const endPt = nextOk ? { x: midPt.x, y: midPt.y - 1 } : midPt;
+      const injectedBar58 = Boolean(!coverTile && s.grid?.[midPt.y]?.[midPt.x] && !s.grid[midPt.y][midPt.x].hasBarricade);
+      if (injectedBar58) s.grid[midPt.y][midPt.x].hasBarricade = true;
       const pathPts = (endPt.x === midPt.x && endPt.y === midPt.y) ? [startPt, midPt] : [startPt, midPt, endPt];
 
       u1.x = endPt.x;
@@ -516,6 +518,9 @@ async function runStage58ViewportAudit(browser, url, width, height) {
         }
       }
       r3d._unitMarches.delete(1);
+      if (injectedBar58 && s.grid?.[midPt.y]?.[midPt.x]) {
+        s.grid[midPt.y][midPt.x].hasBarricade = false;
+      }
       u1.x = 2; u1.y = 7;
     }
 
@@ -542,7 +547,7 @@ async function runStage58ViewportAudit(browser, url, width, height) {
       vaultPeakY: +vaultPeakY.toFixed(4),
       coverBlockPenetrationCount,
       vaultXrayDrawsDuringPeak,
-      squadVaultClean: Boolean(vaultPeakY >= 0.45 && coverBlockPenetrationCount === 0 && vaultXrayDrawsDuringPeak === 0),
+      squadVaultClean: Boolean(vaultPeakY >= 0.22 && vaultPeakY <= 0.32 && coverBlockPenetrationCount === 0 && vaultXrayDrawsDuringPeak === 0),
       behindCornerDraws,
       friendlyXrayMutedSteelBlue: Boolean(hexTel.friendlyXrayMutedSteelBlue && hexTel.friendlyXrayAlpha <= 0.30 && hexTel.friendlyXrayEmissive <= 0.42 && hexTel.friendlyOcclusionIsWhiteCount === 0),
       friendlyXrayAlpha: hexTel.friendlyXrayAlpha,

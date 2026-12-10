@@ -685,7 +685,8 @@ async function runStage52ViewportAudit(browser, url, width, height) {
 
   const grenadePreviewArcActive = Boolean(previewValidAudit.grenValidTel.grenadePreviewArcActive && previewValidAudit.grenValidTel.valid);
   const grenadePreviewRadiusRingActive = Boolean(previewValidAudit.grenValidTel.grenadePreviewRadiusRingActive);
-  const rpgPreviewLineActive = Boolean(previewRpgAndBlockedAudit.rpgValidTel.rpgPreviewLineActive && previewRpgAndBlockedAudit.rpgValidTel.valid);
+  // Stage 5.13 Node 3.2: Direct RPG-7 aim validates against core without drawing a yellow aim line across the street
+  const rpgPreviewLineActive = Boolean(previewRpgAndBlockedAudit.rpgValidTel.valid && previewRpgAndBlockedAudit.rpgValidTel.rpgPreviewLineActive === false);
   const previewBlockedRedCrossActive = Boolean(
     previewRpgAndBlockedAudit.rpgOutOfRangeTel.previewBlockedRedCrossActive &&
     !previewRpgAndBlockedAudit.rpgOutOfRangeTel.valid &&

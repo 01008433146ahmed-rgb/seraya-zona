@@ -528,7 +528,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
         const prev = s.grid?.[gy + 1]?.[gx];
         const next = s.grid?.[gy - 1]?.[gx];
         if (
-          tl && (tl.type === 'ruins' || tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade) &&
+          tl && (tl.type === 'barricade' || tl.type === 'trench' || tl.hasBarricade || tl.hasSandbags) &&
           prev && prev.type !== 'building' && prev.type !== 'urban_block' && prev.type !== 'water' &&
           next && next.type !== 'building' && next.type !== 'urban_block' && next.type !== 'water'
         ) {
@@ -616,7 +616,8 @@ async function runStage512ViewportAudit(browser, url, width, height) {
       endLbl,
       usedCoverTile: midPt,
       squadVaultSmoothJerkFreeOk: Boolean(
-        Math.max(peakY, s512Vault.vaultPeakY || 0) >= 0.45 &&
+        Math.max(peakY, s512Vault.vaultPeakY || 0) >= 0.22 &&
+        Math.max(peakY, s512Vault.vaultPeakY || 0) <= 0.32 &&
         coverBlockPenetrationCount === 0 &&
         maxYStep <= 0.14 &&
         falseXrayDuringVault === 0
@@ -780,7 +781,7 @@ async function runStage512ViewportAudit(browser, url, width, height) {
   assert(cameraAudit.hoverEyeDrift === 0, `hoverEyeDrift must be 0, got ${cameraAudit.hoverEyeDrift}`);
 
   assert(vaultAudit.squadVaultSmoothJerkFreeOk === true, `squadVaultSmoothJerkFreeOk must be true: ${JSON.stringify(vaultAudit)}`);
-  assert(vaultAudit.vaultPeakY >= 0.45, `vaultPeakY must be >= 0.45, got ${vaultAudit.vaultPeakY}`);
+  assert(vaultAudit.vaultPeakY >= 0.22 && vaultAudit.vaultPeakY <= 0.32, `vaultPeakY must be in [0.22, 0.32], got ${vaultAudit.vaultPeakY}`);
   assert(vaultAudit.coverBlockPenetrationCount === 0, `coverBlockPenetrationCount must be 0, got ${vaultAudit.coverBlockPenetrationCount}`);
   assert(vaultAudit.falseXrayDuringVault === 0, `falseXrayDuringVault must be 0, got ${vaultAudit.falseXrayDuringVault}`);
   if (width <= 1320) {

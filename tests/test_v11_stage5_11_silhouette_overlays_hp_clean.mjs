@@ -738,11 +738,12 @@ async function runStage511ViewportAudit(browser, url, width, height) {
   );
 
   assert(
-    idleAmbushAndHpAudit.ambushCurtainHeightM <= 0.20 &&
+    idleAmbushAndHpAudit.ambushCurtainHeightM >= 0.38 &&
+    idleAmbushAndHpAudit.ambushCurtainHeightM <= 0.56 &&
     idleAmbushAndHpAudit.ambushFoundationCurtainCount === 4 &&
     idleAmbushAndHpAudit.ambushXraySoldiersCount >= 12 &&
     idleAmbushAndHpAudit.ambushHexRebuildCountDelta === 0,
-    `Low ambush border / idle rebuild failed: ${JSON.stringify(idleAmbushAndHpAudit)}`
+    `Ambush base glow / idle rebuild failed: ${JSON.stringify(idleAmbushAndHpAudit)}`
   );
   assert(
     ambushKillAudit.beforeCurtains === 4 &&
