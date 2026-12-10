@@ -2408,14 +2408,14 @@ export class UnitRig3D {
           if (sp) {
           // World-space pose (moving along spline / roof parapet / pickup)
           const sVal = sp.scale ?? 1.0;
-          const vRaw = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.28));
+          const vRaw = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.24));
           const vBlend = vRaw * vRaw * (3 - 2 * vRaw);
           const sprintW = 1.0 - vBlend;
-          const prepDip = (st.vaultPrepK || 0) * 0.040;
+          const prepDip = (st.vaultPrepK || 0) * 0.032;
           let wyLive = sp.wy - crouchHipDrop * sVal * sprintW - prepDip * sVal;
           let rollLive = (sp.roll || 0) * 0.45;
           let yawLive = (sp.yaw || 0) + scanYaw;
-          let pitchLive = (-0.22 * (st.vaultK || 0)) * vBlend + (-0.14 * (st.vaultPrepK || 0)) * sprintW;
+          let pitchLive = (-0.14 * (st.vaultK || 0)) * vBlend + (-0.11 * (st.vaultPrepK || 0)) * sprintW;
           if (!sp.isSprinting && anim.squadAimDelta) yawLive += anim.squadAimDelta;
           if (moveK > 0.01 && sprintW > 0.005) {
             // Soft grounded vertical step bob strictly >= 0, fading smoothly out into vault takeoff (0 snap!)
@@ -2752,17 +2752,17 @@ export class UnitRig3D {
             rz += 0.56 * dU * (1 - fU) + 0.38 * fU + sign * 0.06 * fU;
           }
         } else if ((st.vaultK || 0) > 0.002 || st.moveK > 0.01) {
-          // Stage 5.6 + 5.8 + 5.12 Node 2.2: Continuous C1 blend between antiphase stride & athletic vault tuck (ZERO 0.05 leg snap!)
-          const vRawL = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.28));
+          // Stage 5.13 Node 1.2: Compact grounded barrier step-over (snappy knee lift, 0 lunar float!)
+          const vRawL = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.24));
           const vBlendL = vRawL * vRawL * (3 - 2 * vRawL);
           const sprintWL = 1.0 - vBlendL;
           const asymMul = (st.woundK > 0.01 && sign < 0) ? (1.0 - 0.45 * st.woundK) : 1.0;
           const swingRz = st.moveK > 0.01 ? (Math.sin(st.stridePhase) * sign * asymMul * 0.56 * st.moveK) : 0;
           const leadWave = Math.sin(st.vaultPhase * Math.PI);
-          const trailWave = Math.sin(Math.max(0, st.vaultPhase - 0.14) * Math.PI);
-          const tuckRz = (sign > 0 ? (0.34 + 0.14 * leadWave) : (0.14 + 0.16 * trailWave)) * (st.vaultK || 0);
+          const trailWave = Math.sin(Math.max(0, st.vaultPhase - 0.16) * Math.PI);
+          const tuckRz = (sign > 0 ? (0.28 + 0.14 * leadWave) : (0.12 + 0.14 * trailWave)) * (st.vaultK || 0);
           rz += swingRz * sprintWL + tuckRz * vBlendL;
-          rx -= sign * 0.07 * (st.vaultK || 0) * vBlendL;
+          rx -= sign * 0.05 * (st.vaultK || 0) * vBlendL;
         } else if (st.hasRigidLegs) {
           // Stopped: smoothly settled into baked combat stance OR deep kneeling Defense pose (kneel front + grounded rear knee, idleLegSwingRad === 0!)
           const dk = st.defenseKneelK || 0;
@@ -2804,13 +2804,13 @@ export class UnitRig3D {
           // Counter-bend during buckle, then rest shins/boots cleanly above floor (world angle ~ 1.24 rad -> boot >= +0.02m!)
           rz -= 1.08 * dU * (1 - fU) + 0.32 * fU;
         } else if ((st.vaultK || 0) > 0.002 || st.moveK > 0.01) {
-          const vRawS = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.28));
+          const vRawS = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.24));
           const vBlendS = vRawS * vRawS * (3 - 2 * vRawS);
           const sprintWS = 1.0 - vBlendS;
           const swing = Math.sin(st.stridePhase) * sign;
           const lift = Math.max(0, Math.cos(st.stridePhase + (sign > 0 ? 0 : Math.PI)));
           const runShinRz = st.moveK > 0.01 ? -((0.14 + Math.max(0, -swing) * 0.54 + lift * 0.24) * st.moveK) : 0;
-          const vaultShinRz = -0.92 * (st.vaultK || 0);
+          const vaultShinRz = -0.68 * (st.vaultK || 0);
           rz += runShinRz * sprintWS + vaultShinRz * vBlendS;
         } else {
           if (st.kneelK > 0.01) {

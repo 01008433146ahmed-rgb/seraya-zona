@@ -15592,18 +15592,18 @@ button, select {
   position: absolute;
   left: 0;
   top: 0;
-  width: 36px;
-  height: 40px;
+  width: 26px;
+  height: 29px;
   pointer-events: none;
   will-change: transform;
-  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.75));
+  filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.72));
 }
 .hud6a-tank-badge.hidden {
   display: none !important;
 }
 .hud6a-tank-badge svg {
-  width: 36px;
-  height: 40px;
+  width: 26px;
+  height: 29px;
   display: block;
 }
 .hud6a-tb-seg {

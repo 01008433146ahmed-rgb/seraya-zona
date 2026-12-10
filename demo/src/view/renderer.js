@@ -6051,6 +6051,8 @@ export class Renderer {
           tag: classTag,
           x: Math.round(sp.x),
           y: Math.round(sp.y),
+          w: 26,
+          h: 29,
           inBuilding: Boolean(isBldg),
           inCover: isCoverTile
         });
@@ -6182,7 +6184,7 @@ export class Renderer {
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
       const tagW = 26;
-      const tagH = 19;
+      const tagH = isEnemy ? 29 : 19;
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
 
@@ -6346,25 +6348,49 @@ export class Renderer {
           c.translate(ox, oy);
           if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
 
+          // Stage 5.11 Node 3 + Stage 5.13 Node 3.1: Hide permanent red HP bar/chevron on uninjured enemies in idle;
+          // reveal strictly on hover, active weapon selection (1/2/3), or damage!
+          const show2dHpBar = !isEnemy ||
+            isHoveredUnit ||
+            ((u.maxHp || 0) > 0 && (u.hp || 0) < (u.maxHp || 0)) ||
+            Boolean(
+              state.activeTeam === 'player' && !uiState?.aiRunning && (
+                uiState?.weaponSelectActive ||
+                uiState?.assaultWeaponMode === 'grenade' ||
+                uiState?.assaultWeaponMode === 'rpg' ||
+                uiState?.assaultWeaponMode === 'knife'
+              )
+            );
+
           if (!uiState.cinemaDemoActive) {
             c.save();
-            // Stage 5.3 Node 3: Crisp recognizable minimalist unit silhouettes (ZERO NATO box/cross/oval/arrow icons!)
+            // Stage 5.13 Node 3.1: Unified compact 26x29 dark-graphite pentagonal shield for ALL 2D enemy units
+            // (matches DOM .hud6a-tank-badge 26x29px 1:1 across MBT, OP, Fiber, EW & Ambush houses!)
             const icx = sp.x;
-            const icy = tagY + tagH * 0.5;
-            roundRectPath(c, tagX, tagY, tagW, tagH, 3);
+            const icy = isEnemy ? (tagY + 11.2) : (tagY + tagH * 0.5);
             if (isEnemy) {
-              c.fillStyle = isFocusUnit ? 'rgba(40, 15, 18, 0.94)' : 'rgba(24, 14, 16, 0.88)';
-              c.strokeStyle = isFocusUnit ? 'rgba(232, 102, 104, 0.96)' : 'rgba(198, 82, 84, 0.82)';
-              c.lineWidth = isFocusUnit ? 1.35 : 1.05;
+              c.beginPath();
+              c.moveTo(tagX + 2.2, tagY + 2.2);
+              c.lineTo(tagX + tagW - 2.2, tagY + 2.2);
+              c.lineTo(tagX + tagW - 2.2, tagY + 17.4);
+              c.lineTo(icx, tagY + tagH - 2.2);
+              c.lineTo(tagX + 2.2, tagY + 17.4);
+              c.closePath();
+              c.fillStyle = isFocusUnit ? 'rgba(32, 24, 28, 0.96)' : 'rgba(23, 28, 34, 0.92)';
+              c.strokeStyle = isFocusUnit ? '#ff554d' : '#e0312b';
+              c.lineWidth = isFocusUnit ? 1.55 : 1.25;
+              c.fill();
+              c.stroke();
             } else {
+              roundRectPath(c, tagX, tagY, tagW, tagH, 3);
               c.fillStyle = isSel ? 'rgba(30, 25, 15, 0.94)' : 'rgba(14, 21, 18, 0.88)';
               c.strokeStyle = isSel ? 'rgba(224, 174, 66, 0.96)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.92)' : 'rgba(122, 162, 134, 0.76)');
               c.lineWidth = isSel ? 1.4 : 1.05;
+              c.fill();
+              c.stroke();
             }
-            c.fill();
-            c.stroke();
 
-            const icoCol = isEnemy ? '#f7d8da' : (isSel ? '#fef3c7' : '#e2eee4');
+            const icoCol = isEnemy ? '#f1f5f9' : (isSel ? '#fef3c7' : '#e2eee4');
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
             c.lineWidth = 1.25;
@@ -6467,47 +6493,55 @@ export class Renderer {
               // Infantry / Assault / Ambush: unmistakable combat soldier in helmet silhouette (zero NATO cross/box!)
               // Kevlar combat helmet dome + front visor lip
               c.beginPath();
-              c.arc(icx, icy - 2.3, 3.8, Math.PI * 1.05, -0.05);
-              c.lineTo(icx + 4.8, icy - 1.5);
-              c.lineTo(icx + 4.1, icy - 0.5);
-              c.lineTo(icx - 4.3, icy - 0.5);
+              c.arc(icx, icy - 2.3, 3.6, Math.PI * 1.05, -0.05);
+              c.lineTo(icx + 4.6, icy - 1.5);
+              c.lineTo(icx + 3.9, icy - 0.5);
+              c.lineTo(icx - 4.1, icy - 0.5);
               c.closePath();
               c.fill();
               // Head / chin profile
               c.beginPath();
-              c.arc(icx, icy + 0.4, 2.0, 0, Math.PI);
+              c.arc(icx, icy + 0.4, 1.9, 0, Math.PI);
               c.fill();
               // Broad combat shoulders / tactical vest bust
               c.beginPath();
-              c.moveTo(icx - 6.0, icy + 6.0);
-              c.quadraticCurveTo(icx - 5.4, icy + 2.4, icx, icy + 2.3);
-              c.quadraticCurveTo(icx + 5.4, icy + 2.4, icx + 6.0, icy + 6.0);
+              c.moveTo(icx - 5.6, icy + 5.6);
+              c.quadraticCurveTo(icx - 5.0, icy + 2.2, icx, icy + 2.1);
+              c.quadraticCurveTo(icx + 5.0, icy + 2.2, icx + 5.6, icy + 5.6);
               c.closePath();
               c.fill();
+            }
+            if (isEnemy && show2dHpBar) {
+              // Compact red chevron inside lower shield V strictly on hover / weapon aim / damaged (matches DOM shield chevron!)
+              const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+              const blinkPulse = (isHoveredUnit && (uiState?.weaponSelectActive || uiState?.assaultWeaponMode === 'rpg' || uiState?.assaultWeaponMode === 'grenade' || uiState?.assaultWeaponMode === 'knife'))
+                ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(performance.now() * 0.012)))
+                : 1.0;
+              c.save();
+              c.globalAlpha *= blinkPulse;
+              c.fillStyle = hpFrac > 0.35 ? '#e8352d' : '#ff8e72';
+              c.beginPath();
+              c.moveTo(icx - 5.0, tagY + 18.2);
+              c.lineTo(icx, tagY + 21.8);
+              c.lineTo(icx + 5.0, tagY + 18.2);
+              c.lineTo(icx + 5.0, tagY + 20.3);
+              c.lineTo(icx, tagY + 23.9);
+              c.lineTo(icx - 5.0, tagY + 20.3);
+              c.closePath();
+              c.fill();
+              c.restore();
             }
             c.restore();
           }
 
-          // Stage 5.11 Node 3: Hide permanent red HP underline on uninjured enemies in idle; reveal strictly on hover, active weapon selection (1/2/3), or damage!
-          const show2dHpBar = !isEnemy ||
-            isHoveredUnit ||
-            ((u.maxHp || 0) > 0 && (u.hp || 0) < (u.maxHp || 0)) ||
-            Boolean(
-              state.activeTeam === 'player' && !uiState?.aiRunning && (
-                uiState?.weaponSelectActive ||
-                uiState?.assaultWeaponMode === 'grenade' ||
-                uiState?.assaultWeaponMode === 'rpg' ||
-                uiState?.assaultWeaponMode === 'knife'
-              )
-            );
-          if (show2dHpBar) {
+          if (!isEnemy && show2dHpBar) {
             c.save();
             const hpFrac = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
             const hpW = Math.round(bw * hpFrac);
             // Slim neat 3px HP bar under compact monochrome class icon
             c.fillStyle = 'rgba(6, 8, 14, 0.86)';
             c.fillRect(bx - 1, by, bw + 2, 5);
-            c.fillStyle = isEnemy ? '#dc4c54' : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
+            c.fillStyle = unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a');
             c.fillRect(bx, by + 1, hpW, 3);
             c.restore();
           }
@@ -8270,6 +8304,7 @@ export class Renderer {
         .map((p) => p.plate?.kind)
         .filter((k) => k === 'target_avail' || k === 'move_fire_preview' || k === 'move_fire_next_turn' || k === 'nameplate_ally' || k === 'nameplate_enemy' || k === 'nameplate_selected'),
       hqBadges: markerStats.hqBadges || [],
+      enemyBadges: markerStats.enemyBadges || [],
       bottomLeftStamp: this._lastBottomLeftStamp || '',
       reserveFlankMarkerVisible,
       reserveFlankMarkerLabel,
