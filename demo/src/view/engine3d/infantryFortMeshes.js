@@ -46,12 +46,13 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   const s = spec.scale ?? 1.0;
   const combatCrouch = Boolean(spec.combatCrouch);
   const hipY = (combatCrouch ? 0.210 : COMPACT_SOLDIER_METRICS.hipY) * s;
-  const hipZ = (combatCrouch ? 0.044 : 0.040) * s;
+  const hipZ = (combatCrouch ? 0.052 : 0.048) * s;
+  const weaponKind = spec.w || 'rifle';
 
   const torsoMb = new MeshBuilder3D();
   torsoMb.addSoldierUpperBody3D(pal, {
     scale: s,
-    weapon: spec.w || 'rifle',
+    weapon: weaponKind,
     assaultBackpack: Boolean(spec.assaultBackpack),
     ballisticShield: Boolean(spec.ballisticShield)
   });
@@ -64,7 +65,7 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
 
   const pose = spec.pose || 'stand';
   const flankSide = pose === 'crouch_flank_l' ? -1 : (pose === 'crouch_flank_r' ? 1 : 0);
-  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: pose, flankSide, hipY, combatCrouch };
+  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: pose, flankSide, hipY, combatCrouch, weaponKind };
 
   // Lightweight 0-vertex transform root (0 draw call, holds formation position, corridor yaw & vertical step bob)
   nodesOut.push(new RigNode3D(name, new Float32Array(0), {
@@ -112,11 +113,10 @@ function buildInfantryRig(pal) {
   hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
   const specs = [
-    { name: 'soldier_1', x:  0.24, z: -0.08, rot:  0.00, pose: 'stand',          w: 'rifle', hp: 0.00, col: [ 0.20,  0.08] },
-    { name: 'soldier_2', x:  0.16, z:  0.20, rot:  0.00, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.20, col: [ 0.06, -0.20] },
-    { name: 'soldier_3', x: -0.04, z: -0.22, rot:  0.00, pose: 'crouch_flank_l', w: 'rifle', hp: 0.40, col: [ 0.00,  0.22], assaultBackpack: true },
-    { name: 'soldier_4', x: -0.22, z:  0.18, rot:  0.00, pose: 'kneel',          w: 'lmg',   hp: 0.60, col: [-0.12, -0.18] },
-    { name: 'soldier_5', x: -0.26, z: -0.10, rot:  0.00, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.80, col: [-0.18,  0.10] }
+    { name: 'soldier_1', x:  0.26, z: -0.16, rot:  0.22, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
+    { name: 'soldier_2', x:  0.18, z:  0.22, rot: -0.26, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
+    { name: 'soldier_3', x: -0.14, z: -0.24, rot:  0.28, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
+    { name: 'soldier_4', x: -0.26, z:  0.14, rot: -0.24, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
@@ -224,10 +224,10 @@ function buildParatrooperRig(pal) {
   hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.34, 0.56, 0.08, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
   const parSpecs = [
-    { name: 'par_1', x:  0.22, z: -0.16, rot:  0.00, pose: 'kneel', w: 'rifle', scale: 0.99, hp: 0.00 },
-    { name: 'par_2', x:  0.18, z:  0.18, rot:  0.00, pose: 'kneel', w: 'lmg',   scale: 0.99, hp: 0.25 },
-    { name: 'par_3', x: -0.20, z:  0.18, rot:  0.00, pose: 'stand', w: 'rifle', scale: 0.98, hp: 0.50 },
-    { name: 'par_4', x: -0.22, z: -0.16, rot:  0.00, pose: 'kneel', w: 'rifle', scale: 0.98, hp: 0.75 }
+    { name: 'par_1', x:  0.24, z: -0.16, rot:  0.20, pose: 'kneel',          w: 'rifle', scale: 0.99, hp: -1,   combatCrouch: true },
+    { name: 'par_2', x:  0.18, z:  0.20, rot: -0.24, pose: 'crouch_flank_r', w: 'lmg',   scale: 0.99, hp: 0.25, combatCrouch: true },
+    { name: 'par_3', x: -0.18, z: -0.22, rot:  0.26, pose: 'crouch_flank_l', w: 'rifle', scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'par_4', x: -0.24, z:  0.16, rot: -0.22, pose: 'rpg_shoulder',   w: 'rpg',   scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const parNodes = [];
   parSpecs.forEach((sp, idx) => {
@@ -277,9 +277,10 @@ function buildEngineerRig(pal) {
   hull.addSlopedEarthBerm(-0.16, 0.0, -0.08, 0.28, 0.52, 0.08, Math.PI * 0.65, Math.PI * 1.45, 8, EARTH_DARK);
 
   const engSpecs = [
-    { name: 'eng_1', x:  0.20, z:  0.00, rot:  0.00, pose: 'stand', w: 'detector', scale: 1.00, hp: 0.00 },
-    { name: 'eng_2', x: -0.16, z:  0.20, rot:  0.00, pose: 'kneel', w: 'none',     scale: 0.98, hp: 0.35 },
-    { name: 'eng_3', x: -0.20, z: -0.18, rot:  0.00, pose: 'kneel', w: 'rifle',    scale: 0.98, hp: 0.65 }
+    { name: 'eng_1', x:  0.22, z: -0.12, rot:  0.18, pose: 'kneel',          w: 'detector', scale: 1.00, hp: -1,   combatCrouch: true },
+    { name: 'eng_2', x:  0.14, z:  0.20, rot: -0.22, pose: 'crouch_flank_r', w: 'rifle',    scale: 0.98, hp: 0.25, combatCrouch: true },
+    { name: 'eng_3', x: -0.16, z: -0.20, rot:  0.24, pose: 'crouch_flank_l', w: 'rifle',    scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'eng_4', x: -0.24, z:  0.16, rot: -0.20, pose: 'kneel',          w: 'rifle',    scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const engNodes = [];
   engSpecs.forEach((sp, idx) => {

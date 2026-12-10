@@ -3678,7 +3678,8 @@ export class UIManager {
     }
 
     const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
-    const cHp = Math.max(0, Math.round(u.hp ?? 0));
+    const visDosHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
+    const cHp = Math.max(0, Math.round(Number.isFinite(visDosHp) ? visDosHp : (u.hp ?? 0)));
     const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
     const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
     const tile = state.grid?.[u.y]?.[u.x];
@@ -5164,7 +5165,8 @@ export class UIManager {
       const selUid = sel ? sel.uid : -1;
       const blSig = `${lang}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
-        const cHp = Math.max(0, Math.round(u.hp ?? 0));
+        const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
+        const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (u.hp ?? 0)));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
         const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const actF = (u.acted || u.attacked) ? 1 : 0;
@@ -5186,7 +5188,8 @@ export class UIManager {
           const { u, def, idx1 } = shown[i];
           const isSel = u.uid === selUid;
           const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
-          const cHp = Math.max(0, Math.round(u.hp ?? 0));
+          const visCardHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
+          const cHp = Math.max(0, Math.round(Number.isFinite(visCardHp) ? visCardHp : (u.hp ?? 0)));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
           const isWounded = hpPct < 80;
           const hpCls = hpPct <= 45 ? ' is-low' : isWounded ? ' is-mid' : '';

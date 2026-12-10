@@ -252,6 +252,38 @@ export class Renderer3D {
     this._lastRoofBeaconDraws = 0;
     this._unitLastMoveYaw = new Map(); // uid -> last march travel direction yaw (for smart SquadCam orientation!)
     this._unitEntrenchBlend = new Map(); // uid -> smooth 0..1 persistent defensive crouch blend
+    this._unitSuppressBlend = new Map(); // uid -> smooth 0..1 pinned low suppressed crouch blend (0 yellow tint!)
+    this._prevAliveWreckMap = new Map(); // uid -> live wreckable unit snapshot (tnk / ew / for / vehicles)
+    this._liveRpgShooterMap = new Map(); // uid -> { wx, wy, wz, yaw, soldierIdx, visible }
+    this._liveSquadMuzzles = new Map(); // uid -> [{ wx, wy, wz }, { wx, wy, wz }, { wx, wy, wz }]
+    this._enemyDirectorQueue = [];
+    this._enemyDirectorActive = null;
+    this._dirPrevEye = [NaN, NaN, NaN];
+    this._dirPrevYaw = NaN;
+    this._stage516Telemetry = {
+      yellowWoundTintCount: 0,
+      yellowSuppressTintCount: 0,
+      hitFlinchDuckCount: 0,
+      woundedSquadChecks: 0,
+      woundedSquadMatchCount: 0,
+      rpgFlatWhiteTriangleDefectCount: 0,
+      rpgFloatingBlackBlobCount: 0,
+      rpgVisibleShooterOk: false,
+      rpgTrajectoryToTargetOk: false,
+      rpgImpactDustFlashOk: false,
+      rifleBurstMuzzleFlashCount: 0,
+      rifleBurstPeakSimultaneousFlashes: 0,
+      rifleBurstTracerCount: 0,
+      rifleImpactDustCount: 0,
+      grenadeRubberBounceCount: 0,
+      grenadeHeavyLandedCount: 0,
+      grenadeExplosionReadableCount: 0,
+      aiDirectorEventsCompleted: 0,
+      aiDirectorThreeBeatOk: false,
+      aiCamSnapJerkCount: 0,
+      ambushWindowOriginVisibleOk: false,
+      lastDirectorEvent: null
+    };
     this._edgeThreats = { active: false, left: 0, right: 0, bottom: 0, count: 0, leftCount: 0, rightCount: 0, bottomCount: 0 };
     this._fxModelMat = new Float32Array(16);
     this._lastSwitchYawInfo = null;
@@ -480,12 +512,12 @@ export class Renderer3D {
     this._pendingMuzzleBursts = []; // Delayed muzzle flash & local impact sparks synced to assault weapon FX (zero hot-loop GC)
     this._lastAssaultFxMeta = null;
     this._losBoostedEnemyCount = 0;
-    this._contactLosEnemyTint = [1.08, 1.06, 1.06];
+    this._contactLosEnemyTint = [1.03, 1.03, 1.04];
     this._contactLosEnemyArmorTint = [0.92, 0.95, 0.98];
     this._defaultUnitTint = [1, 1, 1];
-    this._charredUnitTint = [0.46, 0.40, 0.36];
-    this._roofEnemyTint = [1.14, 0.98, 0.98];
-    this._roofAllyTint = [0.98, 1.08, 1.16];
+    this._charredUnitTint = [0.40, 0.38, 0.36];
+    this._roofEnemyTint = [1.03, 1.02, 1.03];
+    this._roofAllyTint = [0.98, 1.06, 1.12];
     this._activeFpvFlights = []; // Live world-space FPV drone flights
     this._satRevealWave = null; // Smooth simultaneous Spy Satellite fog/unit reveal wave
     this._prevFogGrid = null; // Cached previous-frame fog grid to detect newly cleared satellite tiles
@@ -1266,7 +1298,7 @@ export class Renderer3D {
     this._scratchGarrisonDrawCalls = [];
     this._zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
     this._tintWhite = [1, 1, 1];
-    this._tintWreck = [0.38, 0.35, 0.32];
+    this._tintWreck = [0.23, 0.21, 0.20];
     this._tintCrate = [1.18, 1.18, 1.18];
     this._tintDrone = [0.95, 0.96, 0.98];
     this._tintRocket = [0.85, 0.88, 0.84];
@@ -1719,6 +1751,11 @@ export class Renderer3D {
     this._unitSettledBodyYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
+    this._unitSuppressBlend?.clear?.();
+    this._prevAliveWreckMap?.clear?.();
+    this._liveRpgShooterMap?.clear?.();
+    this._liveSquadMuzzles?.clear?.();
+    this.clearEnemyDirectorQueue?.();
     this._resetEdgeThreats();
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
@@ -1982,6 +2019,11 @@ export class Renderer3D {
     this._mrlRockAnims.clear();
     this._unitStrideTrack.clear();
     this._prevAliveFootMap.clear();
+    this._prevAliveWreckMap?.clear?.();
+    this._unitSuppressBlend?.clear?.();
+    this._liveRpgShooterMap?.clear?.();
+    this._liveSquadMuzzles?.clear?.();
+    this.clearEnemyDirectorQueue?.();
     for (let di = 0; di < this._footDownPool.length; di++) {
       this._footDownPool[di].active = false;
     }
@@ -3067,16 +3109,26 @@ export class Renderer3D {
     }
     const heavy = rec.damage >= 30 || rec.killed;
     const strength = clamp(0.85 + rec.damage / 48, 0.92, 1.65);
+    const uHitRef = this._lastState?.units?.find((x) => x && x.uid === rec.uid);
+    const isFootHit = Boolean(uHitRef && UNIT_TYPES[uHitRef.typeId]?.chassis === 'foot');
     this._hitFeedbackCount = (this._hitFeedbackCount || 0) + 1;
     this._unitHitFeedback.set(rec.uid, {
       age: 0,
-      durationMs: heavy ? 275 : 240,
-      flashMs: heavy ? 145 : 130,
+      durationMs: isFootHit ? 340 : (heavy ? 275 : 240),
+      flashMs: isFootHit ? 0 : (heavy ? 145 : 130),
       dirX,
       dirZ,
       strength,
-      struckIdx: (this._hitFeedbackCount + (rec.uid || 0)) % 5
+      struckIdx: isFootHit ? -1 : ((this._hitFeedbackCount + (rec.uid || 0)) % 4)
     });
+    if (isFootHit) {
+      // Stage 5.16 Node 1.2: Short grounded squad duck impulse on hit instead of yellow color tint!
+      this.triggerUnitActionAnim(rec.uid, 'flinch', null, null, null, null, 340, { activeIdx: -1, stepOut: false });
+      this._flinchAnimCount = (this._flinchAnimCount || 0) + 1;
+      if (this._stage516Telemetry) {
+        this._stage516Telemetry.hitFlinchDuckCount = (this._stage516Telemetry.hitFlinchDuckCount || 0) + 1;
+      }
+    }
     let hitWx = NaN;
     let hitWy = NaN;
     let hitWz = NaN;
@@ -3089,18 +3141,13 @@ export class Renderer3D {
       hitWz = (rec.toY + 0.5) * TILE_WORLD_SIZE;
       hitWy = this._sampleGroundY ? this._sampleGroundY(hitWx, hitWz) : 0.2;
     }
-    const uHitRef = this._lastState?.units?.find((x) => x && x.uid === rec.uid);
-    const isFootHit = Boolean(uHitRef && UNIT_TYPES[uHitRef.typeId]?.chassis === 'foot');
     if (this.vfx && Number.isFinite(hitWx) && Number.isFinite(hitWz)) {
       if (isFootHit) {
-        // Stage 3.6: Clean directional dust & small sparks offset beside foot squad (ZERO 1.88m yellow flash ball covering uniforms!)
-        const impX = hitWx - dirX * 0.44;
-        const impZ = hitWz - dirZ * 0.44;
-        if (typeof this.vfx.spawnCoverSpall === 'function') {
-          this.vfx.spawnCoverSpall(impX, hitWy + 0.12, impZ, -dirX, -dirZ, false);
-        } else if (typeof this.vfx.spawnDustPuff === 'function') {
-          this.vfx.spawnDustPuff(impX, hitWy + 0.10, impZ, 0.55);
-        }
+        // Stage 5.16 Node 1.2: Localized impact dust & concrete spall at arrival point (ZERO yellow wash!)
+        const impX = hitWx - dirX * 0.42;
+        const impZ = hitWz - dirZ * 0.42;
+        this.vfx.spawnCoverConcreteSpall?.(impX, hitWy + 0.12, impZ, -dirX, -dirZ, false);
+        this.vfx.spawnStreetRicochetDust?.(impX, hitWy + 0.08, impZ);
       } else {
         // Stage 5.12 Node 3.3: Offset vehicle impact strictly onto struck armor face (not hull center!)
         const impX = hitWx - dirX * 0.56;
@@ -5083,6 +5130,441 @@ export class Renderer3D {
     };
   }
 
+  /**
+   * Stage 5.16 Node 1.3: Exact 4-soldier visual squad scaling by remaining HP percentage:
+   *   100..76% -> 4 soldiers | 75..51% -> 3 soldiers | 50..26% -> 2 soldiers | 25..1% -> 1 soldier.
+   */
+  getVisibleSquadSoldierCount(hp, maxHp = 100) {
+    const m = Math.max(1, Number(maxHp) || 100);
+    const h = Math.max(0, Number(hp ?? m));
+    if (h <= 0) return 0;
+    const pct = (h / m) * 100;
+    if (pct > 75.0001) return 4;
+    if (pct > 50.0001) return 3;
+    if (pct > 25.0001) return 2;
+    return 1;
+  }
+
+  _isWreckableUnitType(typeId, def = null) {
+    const d = def || UNIT_TYPES[typeId];
+    if (d && (d.chassis === 'tracked' || d.chassis === 'wheeled')) return true;
+    return typeId === 'ew' || typeId === 'rer_station' || typeId === 'for' || typeId === 'hq_bunker';
+  }
+
+  computeAmbushWindowWorldOrigin(state, fromX, fromY, toX, toY) {
+    const [bwx, bwy, bwz] = tileToWorld3D(fromX, fromY, getElevation(state, fromX, fromY));
+    const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy;
+    const fromTile = getTile(state, fromX, fromY);
+    const isWindow = Boolean(fromTile && (fromTile.type === 'building' || fromTile.type === 'urban_block'));
+    const dxT = (toX ?? fromX) - fromX;
+    const dzT = (toY ?? fromY) - fromY;
+    if (!isWindow) {
+      const l = Math.hypot(dxT, dzT) || 1;
+      return {
+        wx: bwx + (dxT / l) * 0.42,
+        wy: gY + 0.62,
+        wz: bwz + (dzT / l) * 0.42,
+        fromWindow: false
+      };
+    }
+    let faceX = 0;
+    let faceZ = 0;
+    if (Math.abs(dxT) >= Math.abs(dzT)) {
+      faceX = dxT >= 0 ? 1 : -1;
+    } else {
+      faceZ = dzT >= 0 ? 1 : -1;
+    }
+    const perpX = -faceZ;
+    const perpZ = faceX;
+    const baySign = ((Math.round(fromX) + Math.round(fromY)) % 2 === 0) ? 1 : -1;
+    const wallOut = faceX !== 0 ? 0.84 : 0.70;
+    return {
+      wx: bwx + faceX * wallOut + perpX * 0.26 * baySign,
+      wy: gY + 1.24,
+      wz: bwz + faceZ * wallOut + perpZ * 0.26 * baySign,
+      fromWindow: true
+    };
+  }
+
+  clearEnemyDirectorQueue(uiState = null) {
+    this._enemyDirectorActive = null;
+    if (Array.isArray(this._enemyDirectorQueue)) {
+      this._enemyDirectorQueue.length = 0;
+    }
+    this._dirPrevEye[0] = NaN;
+    this._dirPrevEye[1] = NaN;
+    this._dirPrevEye[2] = NaN;
+    this._dirPrevYaw = NaN;
+    const us = uiState || this._lastUiState;
+    if (us?.visualHpOverrides) {
+      us.visualHpOverrides.clear();
+    }
+  }
+
+  hasActiveEnemyDirector() {
+    return Boolean(this._enemyDirectorActive || (this._enemyDirectorQueue && this._enemyDirectorQueue.length > 0));
+  }
+
+  /**
+   * Stage 5.16 Node 3: Queue a strictly view-layer Three-Beat enemy/ambush combat presentation event (~1.08s total):
+   *   Beat 1 (0.38s): Smooth C2 camera shift/turn onto shooter or specific 2nd-floor ambush window & line to target (0 snap/jerk);
+   *   Beat 2 (0.35s): Window/barrel muzzle flash + fast readable tracer/shell + synchronous HP drop & target flinch duck;
+   *   Beat 3 (0.35s): Result fixation hold before advancing to next action or releasing control back to player.
+   */
+  queueEnemyDirectorEvent(state, spec, uiState = null) {
+    if (!state || !spec) return null;
+    const fx = Number(spec.fromX);
+    const fy = Number(spec.fromY);
+    const tx = Number(spec.toX);
+    const ty = Number(spec.toY);
+    if (!Number.isFinite(fx) || !Number.isFinite(fy) || !Number.isFinite(tx) || !Number.isFinite(ty)) return null;
+    const orig = this.computeAmbushWindowWorldOrigin(state, fx, fy, tx, ty);
+    const [twx, twy, twz] = tileToWorld3D(tx, ty, getElevation(state, tx, ty));
+    const tGroundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(twx, twz) : twy;
+    const us = uiState || this._lastUiState;
+    if (us && spec.targetUid != null && Number.isFinite(spec.hpBefore)) {
+      if (!us.visualHpOverrides) us.visualHpOverrides = new Map();
+      if (!us.visualHpOverrides.has(spec.targetUid)) {
+        us.visualHpOverrides.set(spec.targetUid, { hp: spec.hpBefore });
+      }
+    }
+    const ev = {
+      kind: spec.kind || (orig.fromWindow ? 'ambush' : 'ai_fire'),
+      attackerUid: spec.attackerUid ?? null,
+      targetUid: spec.targetUid ?? null,
+      fromX: fx,
+      fromY: fy,
+      toX: tx,
+      toY: ty,
+      fromWindow: orig.fromWindow,
+      origWx: orig.wx,
+      origWy: orig.wy,
+      origWz: orig.wz,
+      tgtWx: twx,
+      tgtWy: tGroundY,
+      tgtWz: twz,
+      heavy: Boolean(spec.heavy),
+      attackerTypeId: spec.attackerTypeId || 'inf',
+      damage: Math.max(0, Number(spec.damage) || 0),
+      hpBefore: spec.hpBefore ?? null,
+      hpAfter: spec.hpAfter ?? null,
+      killed: Boolean(spec.killed),
+      waitMarchUid: spec.waitMarchUid ?? null,
+      marchWaitElapsedMs: 0,
+      beat1Ms: Math.round(clamp(Number(spec.beat1Ms) || 420, 350, 450)),
+      beat2Ms: Math.round(clamp(Number(spec.beat2Ms) || 350, 300, 420)),
+      beat3Ms: Math.round(clamp(Number(spec.beat3Ms) || 350, 320, 380)),
+      releaseMs: 410,
+      impactTravelMs: 105,
+      elapsedMs: 0,
+      started: false,
+      beat2Fired: false,
+      impactFired: false,
+      beat3Entered: false,
+      releasing: false,
+      releaseElapsedMs: 0,
+      blend: 0,
+      hasStartPose: false,
+      startEyeX: 0,
+      startEyeY: 0,
+      startEyeZ: 0,
+      startLookX: 0,
+      startLookY: 0,
+      startLookZ: 0,
+      goalEyeX: 0,
+      goalEyeY: 0,
+      goalEyeZ: 0,
+      goalLookX: 0,
+      goalLookY: 0,
+      goalLookZ: 0,
+      ovStartX: 0,
+      ovStartZ: 0,
+      ovGoalX: (orig.wx * 0.48 + twx * 0.52),
+      ovGoalZ: (orig.wz * 0.48 + twz * 0.52),
+      windowOriginVisible: false,
+      onFire: typeof spec.onFire === 'function' ? spec.onFire : null,
+      onImpactSync: typeof spec.onImpactSync === 'function' ? spec.onImpactSync : null
+    };
+    if (this._enemyDirectorQueue.length >= 8) {
+      this._enemyDirectorQueue.shift();
+    }
+    this._enemyDirectorQueue.push(ev);
+    return ev;
+  }
+
+  _stepEnemyCombatDirector(state, uiState, dtMs) {
+    this._lastUiState = uiState || this._lastUiState;
+    if (!this._enemyDirectorActive && (!this._enemyDirectorQueue || this._enemyDirectorQueue.length === 0)) {
+      this._dirPrevEye[0] = NaN;
+      this._dirPrevYaw = NaN;
+      return;
+    }
+    const stepMs = clamp(Number(dtMs) || 16.6, 0, 50);
+    if (!this._enemyDirectorActive && this._enemyDirectorQueue.length > 0) {
+      this._enemyDirectorActive = this._enemyDirectorQueue.shift();
+    }
+    const ev = this._enemyDirectorActive;
+    if (!ev) return;
+
+    // Wait briefly if the ambushed player squad is still marching to the intercept tile (bounded <= 850ms so 0 hangs!)
+    if (!ev.started && ev.waitMarchUid != null && this._unitMarches.has(ev.waitMarchUid) && ev.marchWaitElapsedMs < 850) {
+      ev.marchWaitElapsedMs += stepMs;
+      return;
+    }
+
+    if (!ev.started) {
+      ev.started = true;
+      // Re-sample target live world position after march arrival
+      if (ev.targetUid != null) {
+        const tUnit = (state?.units || []).find((u) => u && u.uid === ev.targetUid);
+        if (tUnit) {
+          ev.toX = tUnit.x;
+          ev.toY = tUnit.y;
+          const [twx2, twy2, twz2] = tileToWorld3D(tUnit.x, tUnit.y, getElevation(state, tUnit.x, tUnit.y));
+          ev.tgtWx = twx2;
+          ev.tgtWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(twx2, twz2) : twy2;
+          ev.tgtWz = twz2;
+          const orig2 = this.computeAmbushWindowWorldOrigin(state, ev.fromX, ev.fromY, ev.toX, ev.toY);
+          ev.origWx = orig2.wx;
+          ev.origWy = orig2.wy;
+          ev.origWz = orig2.wz;
+          ev.fromWindow = orig2.fromWindow;
+        }
+      }
+      // Smoothly slew non-window enemy shooter turret/hull toward target during Beat 1!
+      if (!ev.fromWindow && ev.attackerUid != null) {
+        const aimYaw = Math.atan2(-(ev.toY - ev.fromY), ev.toX - ev.fromX);
+        this.slewTurretToward?.(ev.attackerUid, aimYaw, Math.min(340, ev.beat1Ms - 30));
+        this._startHullSlewTo?.(ev.attackerUid, aimYaw, Math.min(340, ev.beat1Ms - 30));
+      }
+      // Compute wall-safe SquadCam over-the-shoulder Beat 1 framing pose showing BOTH target squad & shooter/ambush window!
+      const dx = ev.origWx - ev.tgtWx;
+      const dz = ev.origWz - ev.tgtWz;
+      const dist = Math.hypot(dx, dz) || 1;
+      const dirX = dx / dist;
+      const dirZ = dz / dist;
+      const sideX = -dirZ;
+      const sideZ = dirX;
+      const backDist = clamp(2.55 + Math.min(0.45, dist * 0.05), 2.35, 3.05);
+      ev.goalEyeX = ev.tgtWx - dirX * backDist + sideX * 0.52;
+      ev.goalEyeY = ev.tgtWy + 1.68;
+      ev.goalEyeZ = ev.tgtWz - dirZ * backDist + sideZ * 0.52;
+      ev.goalLookX = ev.origWx * 0.62 + ev.tgtWx * 0.38;
+      ev.goalLookY = ev.origWy * 0.56 + (ev.tgtWy + 0.44) * 0.44;
+      ev.goalLookZ = ev.origWz * 0.62 + ev.tgtWz * 0.38;
+      ev.ovStartX = this.camera?.targetX ?? ev.tgtWx;
+      ev.ovStartZ = this.camera?.targetZ ?? ev.tgtWz;
+      ev.ovGoalX = ev.origWx * 0.48 + ev.tgtWx * 0.52;
+      ev.ovGoalZ = ev.origWz * 0.48 + ev.tgtWz * 0.52;
+      // Reset step-delta tracker so frame 0 seeds directly from the live active camera vectors (0 initial vector mismatch!)
+      this._dirPrevEye[0] = NaN;
+      this._dirPrevEye[1] = NaN;
+      this._dirPrevEye[2] = NaN;
+      this._dirPrevYaw = NaN;
+    }
+
+    if (ev.releasing) {
+      ev.releaseElapsedMs += stepMs;
+      const ru = clamp(ev.releaseElapsedMs / Math.max(1, ev.releaseMs), 0, 1);
+      const rEase = ru * ru * (3 - 2 * ru);
+      ev.blend = 1.0 - rEase;
+      if (ru >= 1.0) {
+        this._enemyDirectorActive = null;
+        this._dirPrevEye[0] = NaN;
+        this._dirPrevYaw = NaN;
+      }
+      return;
+    }
+
+    ev.elapsedMs += stepMs;
+    const t1 = ev.beat1Ms;
+    const t2 = t1 + ev.beat2Ms;
+    const t3 = t2 + ev.beat3Ms;
+
+    // Beat 1 (0 .. t1): Smooth C1-continuous camera shift/turn onto shooter / ambush window & fire line (peak derivative 1.50 -> 0 snap/jerk!)
+    const u1 = clamp(ev.elapsedMs / Math.max(1, t1), 0, 1);
+    ev.blend = u1 * u1 * (3 - 2 * u1);
+
+    if (!this.isSquadCamActive() && this.camera) {
+      const gxNow = lerp(ev.ovStartX, ev.ovGoalX, ev.blend);
+      const gzNow = lerp(ev.ovStartZ, ev.ovGoalZ, ev.blend);
+      this.camera.targetX = this.camera.goalX = gxNow;
+      this.camera.targetZ = this.camera.goalZ = gzNow;
+    }
+
+    // Beat 2 (t1 .. t2): Muzzle/window flash + fast readable tracer/shell + synchronous HP drop & flinch at arrival
+    if (ev.elapsedMs >= t1 && !ev.beat2Fired) {
+      ev.beat2Fired = true;
+      // Check screen visibility of exact firing origin (especially 2nd-floor ambush window!)
+      const vp = this.camera?.vpMat;
+      if (vp) {
+        const ox = ev.origWx, oy = ev.origWy, oz = ev.origWz;
+        const cw = vp[3] * ox + vp[7] * oy + vp[11] * oz + vp[15];
+        if (cw > 0.1) {
+          const ndcX = (vp[0] * ox + vp[4] * oy + vp[8] * oz + vp[12]) / cw;
+          const ndcY = (vp[1] * ox + vp[5] * oy + vp[9] * oz + vp[13]) / cw;
+          if (Math.abs(ndcX) <= 0.96 && Math.abs(ndcY) <= 0.96) {
+            ev.windowOriginVisible = true;
+            if (ev.fromWindow && this._stage516Telemetry) {
+              this._stage516Telemetry.ambushWindowOriginVisibleOk = true;
+            }
+          }
+        }
+      }
+      // Spawn vivid muzzle flash at window/barrel + readable tracer burst to target!
+      this.spawnIncomingFireFx3D(state, ev.fromX, ev.fromY, ev.toX, ev.toY, {
+        heavy: ev.heavy,
+        durationMs: ev.heavy ? 110 : 92,
+        fromDirector: true,
+        exactOrig: [ev.origWx, ev.origWy, ev.origWz]
+      });
+      if (ev.onFire) {
+        try { ev.onFire(ev); } catch {}
+      }
+    }
+
+    if (ev.elapsedMs >= t1 + ev.impactTravelMs && !ev.impactFired) {
+      ev.impactFired = true;
+      if (uiState?.visualHpOverrides && ev.targetUid != null) {
+        uiState.visualHpOverrides.delete(ev.targetUid);
+      }
+      if (ev.targetUid != null) {
+        this.triggerUnitHitFeedback(ev.targetUid, {
+          fromX: ev.fromX,
+          fromY: ev.fromY,
+          toX: ev.toX,
+          toY: ev.toY,
+          damage: Math.max(8, ev.damage || 14),
+          killed: ev.killed
+        });
+      }
+      if (ev.onImpactSync) {
+        try { ev.onImpactSync(ev); } catch {}
+      }
+    }
+
+    // Beat 3 (t2 .. t3): 0.35s result fixation hold
+    if (ev.elapsedMs >= t2 && !ev.beat3Entered) {
+      ev.beat3Entered = true;
+    }
+
+    if (ev.elapsedMs >= t3) {
+      if (this._stage516Telemetry) {
+        this._stage516Telemetry.aiDirectorEventsCompleted++;
+        this._stage516Telemetry.aiDirectorThreeBeatOk = Boolean(
+          ev.beat2Fired &&
+          ev.impactFired &&
+          ev.beat3Entered &&
+          ev.beat1Ms >= 350 && ev.beat1Ms <= 450 &&
+          ev.beat3Ms >= 320 &&
+          this._stage516Telemetry.aiCamSnapJerkCount === 0
+        );
+        this._stage516Telemetry.lastDirectorEvent = {
+          kind: ev.kind,
+          fromWindow: ev.fromWindow,
+          windowOriginVisible: ev.windowOriginVisible,
+          beat1Ms: ev.beat1Ms,
+          beat2Ms: ev.beat2Ms,
+          beat3Ms: ev.beat3Ms,
+          totalMs: Math.round(ev.elapsedMs)
+        };
+      }
+      if (this._enemyDirectorQueue.length > 0) {
+        const nextEv = this._enemyDirectorQueue[0];
+        if (nextEv) {
+          nextEv.hasStartPose = true;
+          nextEv.startEyeX = ev.goalEyeX;
+          nextEv.startEyeY = ev.goalEyeY;
+          nextEv.startEyeZ = ev.goalEyeZ;
+          nextEv.startLookX = ev.goalLookX;
+          nextEv.startLookY = ev.goalLookY;
+          nextEv.startLookZ = ev.goalLookZ;
+        }
+        this._enemyDirectorActive = null;
+      } else if (this.isSquadCamActive()) {
+        ev.releasing = true;
+        ev.releaseElapsedMs = 0;
+      } else {
+        this._enemyDirectorActive = null;
+      }
+    }
+  }
+
+  getStage516Telemetry() {
+    const t = this._stage516Telemetry || {};
+    const st = this._lastState;
+    const persistentWreckCnt = Array.isArray(st?.wrecks) ? st.wrecks.length : 0;
+    const burntWreckCnt = Array.isArray(this._burntWrecks)
+      ? this._burntWrecks.filter((w) => w && (w.appearDelayMs || 0) <= 0).length
+      : 0;
+    const destroyedUnitWreckCount = persistentWreckCnt + burntWreckCnt;
+    const smokeNow = this.vfx?._countAllSmokePuffs?.() ?? 0;
+    // Verify tactical & defend stance geometry directly from articulated rig matrices
+    let tacticalStanceReadabilityOk = false;
+    let defendStanceClearOk = false;
+    try {
+      const rig = getUnitRig3D('ass', 'blue');
+      if (rig) {
+        const idRoot = mat4Identity();
+        const baseMats = rig.computeNodeMatrices(idRoot, { coverBlend: 0.5, entrenchBlend: 0.0, timeSec: 0, seed: 1 });
+        const defMats = rig.computeNodeMatrices(idRoot, { coverBlend: 0.5, entrenchBlend: 1.0, timeSec: 0, seed: 1 });
+        const bTorso = baseMats.get('assault_wedge_torso');
+        const bLegL = baseMats.get('assault_wedge_leg_l');
+        const bLegR = baseMats.get('assault_wedge_leg_r');
+        const dTorso = defMats.get('assault_wedge_torso');
+        if (bTorso && bLegL && bLegR && dTorso) {
+          const baseHipY = bTorso[13];
+          const defHipY = dTorso[13];
+          const legSpreadZ = Math.abs(bLegR[14] - bLegL[14]);
+          // Forward torso lean projects local +Y axis forward along +X (bTorso[4] > 0.12 -> >= 7 deg forward lean)
+          const torsoFwdLeanX = bTorso[4];
+          tacticalStanceReadabilityOk = Boolean(torsoFwdLeanX >= 0.12 && legSpreadZ >= 0.085 && baseHipY <= 0.22);
+          defendStanceClearOk = Boolean(
+            defHipY <= baseHipY * 0.80 &&
+            (this._lastTerrainVisualMeta?.streetSandbagPropCount ?? 0) === 0
+          );
+        }
+      }
+    } catch {}
+
+    // Verify 4-bracket HP scaling formula across all 4 brackets + live rendered foot units
+    const f100 = this.getVisibleSquadSoldierCount(100, 100) === 4 && this.getVisibleSquadSoldierCount(76, 100) === 4;
+    const f75 = this.getVisibleSquadSoldierCount(75, 100) === 3 && this.getVisibleSquadSoldierCount(51, 100) === 3;
+    const f50 = this.getVisibleSquadSoldierCount(50, 100) === 2 && this.getVisibleSquadSoldierCount(26, 100) === 2;
+    const f25 = this.getVisibleSquadSoldierCount(25, 100) === 1 && this.getVisibleSquadSoldierCount(1, 100) === 1;
+    const woundedSquadCountScalesWithHpOk = Boolean(
+      f100 && f75 && f50 && f25 &&
+      (t.woundedSquadChecks === 0 || t.woundedSquadMatchCount === t.woundedSquadChecks)
+    );
+
+    return {
+      tacticalStanceReadabilityOk,
+      defendStanceClearOk,
+      yellowWoundTintCount: t.yellowWoundTintCount || 0,
+      yellowSuppressTintCount: t.yellowSuppressTintCount || 0,
+      hitFlinchDuckOk: (t.hitFlinchDuckCount || 0) >= 1,
+      hitFlinchDuckCount: t.hitFlinchDuckCount || 0,
+      woundedSquadCountScalesWithHpOk,
+      destroyedUnitWreckCount,
+      wreckSmokeWithinCapOk: smokeNow <= 96,
+      rpgFlatWhiteTriangleDefectCount: t.rpgFlatWhiteTriangleDefectCount || 0,
+      rpgFloatingBlackBlobCount: t.rpgFloatingBlackBlobCount || 0,
+      rpgVisibleShooterOk: Boolean(t.rpgVisibleShooterOk),
+      rpgTrajectoryToTargetOk: Boolean(t.rpgTrajectoryToTargetOk),
+      rpgImpactDustFlashOk: Boolean(t.rpgImpactDustFlashOk),
+      rifleBurstMuzzleFlashCount: t.rifleBurstMuzzleFlashCount || 0,
+      rifleBurstPeakSimultaneousFlashes: t.rifleBurstPeakSimultaneousFlashes || 0,
+      rifleBurstTracerCount: t.rifleBurstTracerCount || 0,
+      rifleImpactDustOk: (t.rifleImpactDustCount || 0) >= 1,
+      grenadeRubberBounceCount: t.grenadeRubberBounceCount || 0,
+      grenadeExplosionReadableOk: (t.grenadeExplosionReadableCount || 0) >= 1,
+      aiDirectorThreeBeatOk: Boolean(t.aiDirectorThreeBeatOk),
+      aiCamSnapJerkCount: t.aiCamSnapJerkCount || 0,
+      ambushWindowOriginVisibleOk: Boolean(t.ambushWindowOriginVisibleOk),
+      lastDirectorEvent: t.lastDirectorEvent || null
+    };
+  }
+
   getStage514Telemetry() {
     const ewStyle = this._lastEwStyleTelemetry || {};
     const inSq = this.isSquadCamActive();
@@ -6772,6 +7254,89 @@ export class Renderer3D {
       mon.peakAmbushYawDriftRad = Math.max(mon.peakForwardDriftRad, mon.peakViewDriftRad);
       mon.samples++;
       if (mon.remainMs <= 0) mon.active = false;
+    }
+
+    // Stage 5.16 Node 3.1: Monotonic cylindrical over-the-shoulder SquadCam framing during Three-Beat Director (0 whip, 0 snap/jerk, preserves Q/E!)
+    const dirEv = this._enemyDirectorActive;
+    if (dirEv && dirEv.started && dirEv.blend > 0.001) {
+      const b = clamp(dirEv.blend, 0, 1);
+      const useChainedStart = Boolean(dirEv.hasStartPose && !dirEv.releasing);
+      const eye0X = useChainedStart ? dirEv.startEyeX : this._scratchSquadEye[0];
+      const eye0Y = useChainedStart ? dirEv.startEyeY : this._scratchSquadEye[1];
+      const eye0Z = useChainedStart ? dirEv.startEyeZ : this._scratchSquadEye[2];
+      const look0X = useChainedStart ? dirEv.startLookX : this._scratchSquadLook[0];
+      const look0Y = useChainedStart ? dirEv.startLookY : this._scratchSquadLook[1];
+      const look0Z = useChainedStart ? dirEv.startLookZ : this._scratchSquadLook[2];
+
+      // 1) Smoothly orbit eye around target squad anchor (ax, az) at steady ~2.6m shoulder radius
+      const e0dx = eye0X - ax;
+      const e0dz = eye0Z - az;
+      const e1dx = dirEv.goalEyeX - ax;
+      const e1dz = dirEv.goalEyeZ - az;
+      const rE0 = Math.hypot(e0dx, e0dz) || 2.5;
+      const rE1 = Math.hypot(e1dx, e1dz) || 2.5;
+      const angE0 = Math.atan2(e0dz, e0dx);
+      let dAngE = Math.atan2(e1dz, e1dx) - angE0;
+      while (dAngE > Math.PI) dAngE -= Math.PI * 2;
+      while (dAngE < -Math.PI) dAngE += Math.PI * 2;
+      const rENow = lerp(rE0, rE1, b);
+      const angENow = angE0 + dAngE * b;
+      const eyeNowX = ax + Math.cos(angENow) * rENow;
+      const eyeNowY = lerp(eye0Y, dirEv.goalEyeY, b);
+      const eyeNowZ = az + Math.sin(angENow) * rENow;
+
+      // 2) Smoothly slerp camera view yaw directly from yaw0 -> yaw1 so view yaw never whips through zero length!
+      const v0x = look0X - eye0X;
+      const v0z = look0Z - eye0Z;
+      const v1x = dirEv.goalLookX - dirEv.goalEyeX;
+      const v1z = dirEv.goalLookZ - dirEv.goalEyeZ;
+      const dist0 = Math.hypot(v0x, v0z) || 3.2;
+      const dist1 = Math.hypot(v1x, v1z) || 3.2;
+      const yaw0 = Math.atan2(-v0z, v0x);
+      let dYawView = Math.atan2(-v1z, v1x) - yaw0;
+      while (dYawView > Math.PI) dYawView -= Math.PI * 2;
+      while (dYawView < -Math.PI) dYawView += Math.PI * 2;
+      const yawViewNow = yaw0 + dYawView * b;
+      const distNow = lerp(dist0, dist1, b);
+
+      this._scratchSquadEye[0] = eyeNowX;
+      this._scratchSquadEye[1] = eyeNowY;
+      this._scratchSquadEye[2] = eyeNowZ;
+      this._scratchSquadLook[0] = eyeNowX + Math.cos(yawViewNow) * distNow;
+      this._scratchSquadLook[1] = lerp(look0Y, dirEv.goalLookY, b);
+      this._scratchSquadLook[2] = eyeNowZ - Math.sin(yawViewNow) * distNow;
+
+      // Cut away any building directly behind the shifted lens while keeping the firing ambush facade intact!
+      this._markSquadOrbitBlockingBuildings(state, u, this._scratchSquadEye[0], this._scratchSquadEye[2], ax, az);
+      if (dirEv.fromWindow) {
+        this._squadOrbitCutKeys.delete(Math.round(dirEv.fromX) * 1024 + Math.round(dirEv.fromY));
+      }
+      this._syncSquadOrbitBuildingCutaway(state, u, this._scratchSquadEye[0], this._scratchSquadEye[2], dtSec, true);
+    }
+    if (dirEv && dirEv.started && dtMs > 0.5) {
+      const exNow = this._scratchSquadEye[0];
+      const eyNow = this._scratchSquadEye[1];
+      const ezNow = this._scratchSquadEye[2];
+      const vdxD = this._scratchSquadLook[0] - exNow;
+      const vdzD = this._scratchSquadLook[2] - ezNow;
+      const yawNow = Math.hypot(vdxD, vdzD) > 0.05 ? Math.atan2(-vdzD, vdxD) : 0;
+      if (Number.isFinite(this._dirPrevEye[0]) && Number.isFinite(this._dirPrevYaw)) {
+        const stepDist = Math.hypot(exNow - this._dirPrevEye[0], eyNow - this._dirPrevEye[1], ezNow - this._dirPrevEye[2]);
+        let dY = yawNow - this._dirPrevYaw;
+        while (dY > Math.PI) dY -= Math.PI * 2;
+        while (dY < -Math.PI) dY += Math.PI * 2;
+        const stepDeg = Math.abs(dY) * (180 / Math.PI);
+        const effDtS = Math.max(0.016, dtSec);
+        const maxStepDist = Math.max(0.95, 36.0 * effDtS);
+        const maxStepDeg = Math.max(24.0, 740.0 * effDtS);
+        if (stepDist > maxStepDist || stepDeg > maxStepDeg) {
+          this._stage516Telemetry.aiCamSnapJerkCount++;
+        }
+      }
+      this._dirPrevEye[0] = exNow;
+      this._dirPrevEye[1] = eyNow;
+      this._dirPrevEye[2] = ezNow;
+      this._dirPrevYaw = yawNow;
     }
 
     this.camera.applyCinematicPose(
@@ -8540,6 +9105,11 @@ export class Renderer3D {
     this._mrlRockAnims.clear();
     this._unitStrideTrack.clear();
     this._prevAliveFootMap.clear();
+    this._prevAliveWreckMap?.clear?.();
+    this._unitSuppressBlend?.clear?.();
+    this._liveRpgShooterMap?.clear?.();
+    this._liveSquadMuzzles?.clear?.();
+    this.clearEnemyDirectorQueue?.();
     for (let di = 0; di < this._footDownPool.length; di++) {
       this._footDownPool[di].active = false;
     }
@@ -8605,6 +9175,11 @@ export class Renderer3D {
     this._unitSettledBodyYaw?.clear?.();
     this._unitLastMoveYaw?.clear?.();
     this._unitEntrenchBlend?.clear?.();
+    this._unitSuppressBlend?.clear?.();
+    this._prevAliveWreckMap?.clear?.();
+    this._liveRpgShooterMap?.clear?.();
+    this._liveSquadMuzzles?.clear?.();
+    this.clearEnemyDirectorQueue?.();
     this._resetEdgeThreats();
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
@@ -9113,6 +9688,10 @@ export class Renderer3D {
    * - Strictly gated by `hasLos` (zero X-ray flashes behind walls!)
    * - Crisp enemy muzzle flash + staggered incoming tracers + sparks + subtle additive micro-shake (80-120ms, anchorDrift=0).
    */
+  spawnIncomingFire3D(state, fromX, fromY, toX, toY, opts = {}) {
+    return this.spawnIncomingFireFx3D(state, fromX, fromY, toX, toY, opts);
+  }
+
   spawnIncomingFireFx3D(state, fromX, fromY, toX, toY, opts = {}) {
     if (!state || !this.available) return { ok: false, reason: 'unavailable' };
     const directLos =
@@ -9128,10 +9707,11 @@ export class Renderer3D {
     const srcTile = getTile(state, Math.round(fromX), Math.round(fromY));
     const fromWindow = Boolean(srcTile && (srcTile.type === 'building' || srcTile.type === 'urban_block'));
     const bldgRec = fromWindow ? this._buildingCutMap?.get?.(`${Math.round(fromX)},${Math.round(fromY)}`) : null;
-    const srcMuzzleH = fromWindow
-      ? Math.min(2.05, Math.max(1.38, (bldgRec?.fullHeight || 2.1) * 0.66))
+    const exactOrig = Array.isArray(opts?.exactOrig) && opts.exactOrig.length >= 3 ? opts.exactOrig : null;
+    const defaultMuzzleH = fromWindow
+      ? Math.min(2.05, Math.max(1.24, (bldgRec?.fullHeight || 2.1) * 0.60))
       : 0.82;
-    const sy = fromGround + srcMuzzleH;
+    const sy = exactOrig ? exactOrig[1] : (fromGround + defaultMuzzleH);
     const ty = toGround + 0.48;
     const dx = tx0 - sx0;
     const dz = tz0 - sz0;
@@ -9139,8 +9719,11 @@ export class Renderer3D {
     const nx = dx / len;
     const nz = dz / len;
     const muzzleOut = fromWindow ? 0.80 : 0.46;
-    const muzX = sx0 + nx * muzzleOut;
-    const muzZ = sz0 + nz * muzzleOut;
+    const muzX = exactOrig ? exactOrig[0] : (sx0 + nx * muzzleOut);
+    const muzZ = exactOrig ? exactOrig[2] : (sz0 + nz * muzzleOut);
+    const tracerStartOffX = muzX - sx0;
+    const tracerStartOffY = sy - fromGround;
+    const tracerStartOffZ = muzZ - sz0;
     const heavy = Boolean(opts.heavy);
     const enemyFlashRad = heavy ? 7.4 : 6.2;
     const enemyFlashStr = heavy ? 2.10 : 1.72;
@@ -9181,9 +9764,9 @@ export class Renderer3D {
         fromY,
         toX,
         toY,
-        startOffX: nx * muzzleOut,
-        startOffY: srcMuzzleH,
-        startOffZ: nz * muzzleOut,
+        startOffX: tracerStartOffX,
+        startOffY: tracerStartOffY,
+        startOffZ: tracerStartOffZ,
         endOffY: 0.46 + (i % 3) * 0.08,
         salvoIdx: 1 + (i % 2 === 0 ? -0.26 : 0.26) + (i - 2) * 0.14,
         customArcH: fromWindow ? 0.04 : 0.09,
@@ -9208,12 +9791,15 @@ export class Renderer3D {
     });
 
     // 2b. Tactical incoming-fire instinctive duck reaction on targeted squad (350..500ms, ZERO yaw/anchor drift!)
-    //     + concrete spall chips, grey-beige dust fountains & ricochet sparks off front block face (0 GC!)
+    //     (When launched via Three-Beat Director, impact duck fires synchronously with HP drop at tracer arrival!)
     const targetSquad = (state.units || []).find((u) => u && u.alive && u.x === Math.round(toX) && u.y === Math.round(toY));
     const duckDurMs = heavy ? 460 : 410;
-    if (targetSquad) {
+    if (targetSquad && !opts?.fromDirector) {
       this.triggerUnitActionAnim(targetSquad.uid, 'flinch', null, null, null, null, duckDurMs, { activeIdx: -1 });
       this._flinchAnimCount = (this._flinchAnimCount || 0) + 1;
+      if (this._stage516Telemetry) {
+        this._stage516Telemetry.hitFlinchDuckCount++;
+      }
       if (this._stage59Telemetry) {
         this._stage59Telemetry.squadSuppressDuckSeen = true;
         this._stage59Telemetry.squadSuppressDuckDurMs = duckDurMs;
@@ -9481,6 +10067,7 @@ export class Renderer3D {
       elapsed: 0,
       duration: Math.max(90, Math.round(Number(durationMs) || 260)),
       activeIdx,
+      shooterCount: Math.max(1, Math.min(4, Number(opts?.shooterCount) || 1)),
       upAim: Boolean(opts?.upAim),
       isMg: Boolean(opts?.isMg),
       stepOut: enableStepOut,
@@ -9555,64 +10142,132 @@ export class Renderer3D {
     let ascending = false;
     let hadActionAnim = false;
 
+    const shooterUnit = shooterUid != null
+      ? (state.units || []).find((u) => u && u.uid === shooterUid)
+      : (state.units || []).find((u) => u && u.alive && u.x === Math.round(fromX) && u.y === Math.round(fromY));
+    const targetUnit = opts?.targetUid != null
+      ? (state.units || []).find((u) => u && u.uid === opts.targetUid)
+      : (state.units || []).find((u) => u && u.alive && u.x === Math.round(toX) && u.y === Math.round(toY));
+    const targetTypeId = opts?.targetTypeId || targetUnit?.typeId || null;
+    const targetTile = getTile(state, Math.round(toX), Math.round(toY));
+    const targetIsBldg = Boolean(
+      targetTile &&
+      (targetTile.type === 'building' || targetTile.type === 'urban_block') &&
+      this.getBuildingCutawayFactor(Math.round(toX), Math.round(toY)) < 0.40
+    );
+    const shooterVisCnt = shooterUnit
+      ? this.getVisibleSquadSoldierCount(
+          this._lastUiState?.visualHpOverrides?.get?.(shooterUnit.uid)?.hp ?? shooterUnit.hp,
+          shooterUnit.maxHp || UNIT_TYPES[shooterUnit.typeId]?.hp || 100
+        )
+      : 4;
+
+    // Exact target surface contact coordinates (facade wall / armor hull / open cell) so rockets & tracers hit the real surface!
+    let surfX = tx0 - nx * 0.18;
+    let surfZ = tz0 - nz * 0.18;
+    let surfY = tyGround + 0.34;
+    if (targetIsBldg) {
+      if (Math.abs(dx) >= Math.abs(dz)) {
+        surfX = tx0 + (dx >= 0 ? -1 : 1) * 0.82;
+        surfZ = tz0;
+      } else {
+        surfX = tx0;
+        surfZ = tz0 + (dz >= 0 ? -1 : 1) * 0.68;
+      }
+      surfY = tyGround + (mode === 'rpg' ? 0.82 : 0.92);
+    } else if (
+      targetTypeId === 'tnk' || targetTypeId === 'apc' || targetTypeId === 'ifv' ||
+      targetTypeId === 'art' || targetTypeId === 'mrl' || targetTypeId === 'aa' ||
+      targetTypeId === 'ew' || targetTypeId === 'rer_station' || targetTypeId === 'for'
+    ) {
+      surfX = tx0 - nx * 0.54;
+      surfZ = tz0 - nz * 0.54;
+      surfY = tyGround + 0.38;
+    }
+
     if (mode === 'mg') {
-      // Slot 1 — Автомат (Эталон А3, 0.00–1.00s):
-      // 0.00–0.12s shoulder turn + stock weld; 0.12–0.55s 3 crisp impulses (120, 265, 410ms); 0.55–1.00s recovery + smoke fade.
-      // Dense forward cone of sharp orange-white sparks + brief warm amber asphalt/wall flash + 2 small dark-gray faceted low-poly smoke puffs per impulse.
-      // ZERO big white blobs, ZERO solid laser beams!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 1000, { activeIdx: 1, isMg: true });
+      // Stage 5.16 Node 2.2 — Readable Rifle / MG Burst:
+      // 2..3 living shooters turn & take firing stance toward target, fire 4 synchronized muzzle-flash impulses (105, 215, 325, 435ms),
+      // stream fast clear tracer rounds from their barrels to the real target surface, and raise impact dust & sparks!
+      const shooterCount = Math.max(1, Math.min(3, shooterVisCnt));
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'burst', fromX, fromY, toX, toY, 960, {
+        activeIdx: 0,
+        shooterCount,
+        isMg: true
+      });
       const muzOffX = nx * 0.28 - rightX * 0.07;
-      const muzOffY = 0.36;
+      const muzOffY = 0.42;
       const muzOffZ = nz * 0.28 - rightZ * 0.07;
-      durationMs = 1000;
-      impactDelayMs = 188;
+      durationMs = 960;
+      impactDelayMs = 178;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'mg_burst',
+        shooterUid,
+        shooterCount,
         fromX,
         fromY,
         toX,
         toY,
+        impWx: surfX,
+        impWy: surfY,
+        impWz: surfZ,
         startOffX: muzOffX,
         startOffY: muzOffY,
         startOffZ: muzOffZ,
-        endOffY: 0.32,
+        endOffY: surfY - tyGround,
         salvoIdx: 1,
-        customArcH: 0.02,
+        customArcH: 0.015,
         burstNx: nx,
         burstNz: nz,
         burstRightX: rightX,
         burstRightZ: rightZ,
         impulsesFired: 0,
+        tracersCounted: 0,
         lastImpulseMs: -999,
+        impTimes: [-999, -999, -999, -999],
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
       });
-      // Crisp target-side ballistic hit sparks synced to the 3 burst impulses (120, 265, 410ms + 68ms travel)
-      const impulseTimes = [120, 265, 410];
+      // Target-side ballistic hit sparks + concrete/earth dust synced to the 4 burst impulses
+      const impulseTimes = [105, 215, 325, 435];
       for (let sIdx = 0; sIdx < impulseTimes.length; sIdx++) {
         const sSign = sIdx % 2 === 0 ? 1 : -1;
+        const hx = surfX + rightX * 0.11 * sSign * (0.4 + sIdx * 0.25);
+        const hy = surfY + (sIdx % 2 === 0 ? 0.02 : 0.06);
+        const hz = surfZ + rightZ * 0.11 * sSign * (0.4 + sIdx * 0.25);
         this._pushPendingMuzzleBurst({
           kind: 'impact_sparks',
-          delayMs: impulseTimes[sIdx] + 68,
-          x: tx0 + nz * 0.09 * sSign * (sIdx * 0.4),
-          y: ty + (sIdx % 2 === 0 ? 0.02 : 0.05),
-          z: tz0 - nx * 0.09 * sSign * (sIdx * 0.4),
-          scale: sIdx === 0 ? 0.88 : 0.74,
+          delayMs: impulseTimes[sIdx] + 72,
+          x: hx,
+          y: hy,
+          z: hz,
+          scale: sIdx === 0 ? 0.90 : 0.76,
           heavy: false,
-          flashRadius: 3.4,
-          flashStrength: 0.95
+          flashRadius: 2.6,
+          flashStrength: 0.55
         });
+        if (sIdx % 2 === 0) {
+          this._pushPendingMuzzleBurst({
+            kind: 'cover_spall',
+            delayMs: impulseTimes[sIdx] + 74,
+            x: hx,
+            y: hy,
+            z: hz,
+            nx: -nx,
+            nz: -nz,
+            heavy: targetIsBldg
+          });
+        }
       }
     } else if (mode === 'grenade') {
-      // Slot 2 — Граната (Эталон Г3 + Stage 4B Node 1A, 0.00–1.00s):
-      // 0.00–0.26s compact wind-up & release inside cell cylinder (zero elbow wall clip);
-      // 0.26–0.79s readable low-poly grenade on parabolic arc with spin & fuse sparks;
-      // 0.79–1.00s crisp physical ground bounce/skip on target cell -> ground-level fragmentation blast (unitYellowTintCount = 0)!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 1000, { activeIdx: 1 });
-      durationMs = 1000;
-      impactDelayMs = 1000;
+      // Stage 5.16 Node 2.3 — Heavy Grounded Grenade Lob & Readable Detonation:
+      // Smooth continuous parabolic flight from 5.12 -> heavy deadened ground thud (0 rubber bounce!) -> sharp flash + grounded dust & dark fragments!
+      const throwerIdx = shooterVisCnt >= 2 ? 1 : 0;
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 980, { activeIdx: throwerIdx });
+      durationMs = 980;
+      impactDelayMs = 980;
       this._pushFx3d({
         kind: 'tracer',
         assaultSubMode: 'grenade_lob',
@@ -9629,29 +10284,36 @@ export class Renderer3D {
         shoulderOffZ: nz * 0.06 + rightZ * 0.15,
         releaseLeadFrac: 0.26,
         releaseSnapFired: false,
+        landedThud: false,
         bounced1: false,
         bounceCount: 0,
         fuseSparkAccum: 0,
-        endOffY: 0.06,
+        endOffY: 0.055,
         salvoIdx: 1,
         customArcH: 1.48,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(toX, toY, 1.06, false, impactDelayMs, { fromX, fromY, shotImpulseKind: 'grenade_detonate', compactBlast: true });
+      this.spawnExplosion3D(toX, toY, 0.92, false, impactDelayMs, {
+        fromX,
+        fromY,
+        yLift: 0.02,
+        shotImpulseKind: 'grenade_detonate',
+        compactBlast: true
+      });
       this._pushPendingMuzzleBurst({
         kind: 'grenade_frag_fan',
         delayMs: impactDelayMs,
         x: tx0,
         y: tyGround + 0.06,
         z: tz0,
-        flashRadius: 5.8,
-        flashStrength: 1.55
+        flashRadius: 6.2,
+        flashStrength: 1.75
       });
     } else if (mode === 'smoke') {
       // Compact overhand smoke canister throw strictly inside cell cylinder, synced to wrist release frame!
-      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 1 });
+      hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'throw', fromX, fromY, toX, toY, 440, { activeIdx: 0 });
       durationMs = 300;
       impactDelayMs = 300;
       this._pushFx3d({
@@ -9696,44 +10358,53 @@ export class Renderer3D {
         scale: 1.02
       });
     } else if (mode === 'rpg' || mode === 'manpads') {
-      // Slot 3 — РПГ (Утверждённый эталон + Stage 4B Node 1B, 0.00–1.00s):
-      // Anchored directly to rear-left RPG-7 grenadier (storm_3, local x=-0.18, z=-0.34 in our 2+2 wedge):
-      // 0.00–0.25s mount RPG-7 on right shoulder -> 0.25s vivid backblast behind gunner + fast PG-7V warhead with dense smoke trail -> 1.00s sharp armor/facade spark fan!
+      // Stage 5.16 Node 2.1 — Visible RPG-7 Shooter, Clean Soft Backblast Plume, Real-Surface Rocket Trajectory & Grounded Concrete Dust Blast:
+      // Zero flat white triangles on asphalt, zero floating black blob in mid-air, zero ghost launch!
       const isManpads = mode === 'manpads' || Boolean(opts?.targetIsAir);
       ascending = isManpads;
+      const rpgShooterIdx = Math.max(0, Math.min(3, shooterVisCnt - 1));
       hadActionAnim = this.triggerUnitActionAnim(shooterUid, 'launch', fromX, fromY, toX, toY, 1000, {
-        activeIdx: 2,
+        activeIdx: rpgShooterIdx,
         upAim: isManpads
       });
-      // Rear-left grenadier shoulder anchor in squad local frame (x: -0.18 + 0.16 fwd, z: -0.34 left + 0.08 right shoulder)
-      const gunnerOffX = -nx * 0.04 - rightX * 0.26;
-      const gunnerOffZ = -nz * 0.04 - rightZ * 0.26;
-      const shX = sx0 + gunnerOffX;
-      const shY = syGround + (isManpads ? 0.50 : 0.44);
-      const shZ = sz0 + gunnerOffZ;
+      const liveRpgSh = shooterUid != null ? this._liveRpgShooterMap.get(shooterUid) : null;
+      const gunnerOffX = -nx * 0.04 - rightX * 0.22;
+      const gunnerOffZ = -nz * 0.04 - rightZ * 0.22;
+      const shX = liveRpgSh ? liveRpgSh.wx : (sx0 + gunnerOffX);
+      const shY = liveRpgSh ? liveRpgSh.wy : (syGround + (isManpads ? 0.52 : 0.48));
+      const shZ = liveRpgSh ? liveRpgSh.wz : (sz0 + gunnerOffZ);
       const backX = shX - nx * 0.36;
       const backY = shY - 0.02;
       const backZ = shZ - nz * 0.36;
       durationMs = 1000;
       impactDelayMs = 1000;
       const airLift = isManpads
-        ? (opts?.targetTypeId === 'hel' ? 1.55 : opts?.targetTypeId === 'crm' || opts?.targetTypeId === 'bal' ? 2.15 : 1.35)
-        : 0.42;
+        ? (targetTypeId === 'hel' ? 1.55 : targetTypeId === 'crm' || targetTypeId === 'bal' ? 2.15 : 1.35)
+        : (surfY - tyGround);
       const isArmorTarget = Boolean(
-        opts?.targetTypeId === 'tnk' || opts?.targetTypeId === 'apc' || opts?.targetTypeId === 'ifv' ||
-        opts?.targetTypeId === 'art' || opts?.targetTypeId === 'mrl' || opts?.targetTypeId === 'aa'
+        targetTypeId === 'tnk' || targetTypeId === 'apc' || targetTypeId === 'ifv' ||
+        targetTypeId === 'art' || targetTypeId === 'mrl' || targetTypeId === 'aa' ||
+        targetTypeId === 'ew' || targetTypeId === 'rer_station' || targetTypeId === 'for'
       );
+      const impWx = isManpads ? tx0 : surfX;
+      const impWy = isManpads ? (tyGround + airLift) : surfY;
+      const impWz = isManpads ? tz0 : surfZ;
       this._pushFx3d({
         kind: 'atgm_missile',
         assaultSubMode: isManpads ? 'manpads_missile' : 'rpg_rocket',
+        shooterUid,
+        rpgShooterIdx,
         fromX,
         fromY,
         toX,
         toY,
-        startOffX: gunnerOffX + nx * 0.24,
-        startOffY: isManpads ? 0.50 : 0.44,
-        startOffZ: gunnerOffZ + nz * 0.24,
-        launchPrepFrac: 0.25,
+        impWx,
+        impWy,
+        impWz,
+        startOffX: (shX - sx0) + nx * 0.26,
+        startOffY: (shY - syGround),
+        startOffZ: (shZ - sz0) + nz * 0.26,
+        launchPrepFrac: 0.24,
         backblastFired: false,
         launchShX: shX,
         launchShY: shY,
@@ -9744,39 +10415,34 @@ export class Renderer3D {
         launchNx: nx,
         launchNz: nz,
         launchGroundY: syGround,
-        prevRx: shX + nx * 0.24,
+        prevRx: shX + nx * 0.26,
         prevRy: shY,
-        prevRz: shZ + nz * 0.24,
+        prevRz: shZ + nz * 0.26,
         hasPrevR: false,
         endOffY: airLift,
         ascending: isManpads,
         salvoIdx: 1,
-        customArcH: isManpads ? 0.68 : 0.04,
+        customArcH: isManpads ? 0.68 : 0.03,
         spawnFrame: this._frameCounter,
         elapsed: 0,
         duration: durationMs
       });
-      this.spawnExplosion3D(
-        toX,
-        toY,
-        isManpads ? 1.24 : (opts?.isWallBreach ? 1.08 : 1.20),
-        false,
-        impactDelayMs,
-        isManpads
-          ? { yLift: airLift, fromX, fromY, compactBlast: true }
-          : { fromX, fromY, isWallBreach: Boolean(opts?.isWallBreach), compactBlast: true, isArmorHit: isArmorTarget }
-      );
+      if (isManpads) {
+        this.spawnExplosion3D(toX, toY, 1.24, false, impactDelayMs, { yLift: airLift, fromX, fromY, compactBlast: true });
+      }
       this._pushPendingMuzzleBurst({
         kind: 'rpg_impact_fan',
         delayMs: impactDelayMs,
-        x: tx0 - nx * (isArmorTarget ? 0.58 : 0.14),
-        y: tyGround + airLift,
-        z: tz0 - nz * (isArmorTarget ? 0.58 : 0.14),
+        x: impWx,
+        y: impWy,
+        z: impWz,
+        groundY: tyGround,
         nx,
         nz,
         isArmor: isArmorTarget,
-        flashRadius: isArmorTarget ? 5.6 : 7.2,
-        flashStrength: isArmorTarget ? 1.45 : 1.95
+        isWallBreach: Boolean(opts?.isWallBreach),
+        flashRadius: isArmorTarget ? 5.8 : 7.0,
+        flashStrength: isArmorTarget ? 1.55 : 1.95
       });
     } else if (mode === 'knife') {
       // Stage 4B Node 3: Tactical knife lunge & arm slash toward taut optical fiber -> cold steel cut glint ->
@@ -14576,6 +15242,7 @@ export class Renderer3D {
       ? this._updateStoryMoveCam(stepDtMs, timeSec)
       : { active: false, hideTacticalOverlay: false };
     this._stepShotCameraImpulse(stepDtMs);
+    this._stepEnemyCombatDirector(state, uiState, stepDtMs);
     const squadStep = !fpvStep.active && !flyStep.active && !duelStep.active && !storyStep.active
       ? this._updateSquadCam(state, uiState, stepDtMs)
       : { active: false, exiting: false, hideTacticalOverlay: false };
@@ -14783,18 +15450,27 @@ export class Renderer3D {
           } else if (pb.kind === 'grenade_frag_fan') {
             this.vfx?.spawnGrenadeFragFan?.(pb.x, pb.y, pb.z, this._windVec?.vx || 0, this._windVec?.vz || 0);
             if (pb.flashRadius > 0) {
-              this._pushBlastFlash(pb.x, pb.y + 0.55, pb.z, pb.flashRadius, pb.flashStrength || 1.5, 135);
+              this._pushBlastFlash(pb.x, pb.y + 0.45, pb.z, pb.flashRadius, pb.flashStrength || 1.5, 135);
             }
             this._stage4BTelemetry.grenadeDetonated = true;
+            if (this._stage516Telemetry) {
+              this._stage516Telemetry.grenadeExplosionReadableCount++;
+            }
           } else if (pb.kind === 'rpg_impact_fan') {
+            const gYImp = Number.isFinite(pb.groundY) ? pb.groundY : pb.y;
             this.vfx?.spawnRpgImpactFan?.(
               pb.x, pb.y, pb.z, pb.nx || 1, pb.nz || 0, Boolean(pb.isArmor),
-              this._windVec?.vx || 0, this._windVec?.vz || 0
+              this._windVec?.vx || 0, this._windVec?.vz || 0, gYImp
             );
+            this.vfx?.addGroundScorch?.(pb.x, gYImp, pb.z, pb.isArmor ? 1.05 : 1.18, { crater: true, heavy: true });
             if (pb.flashRadius > 0) {
-              this._pushBlastFlash(pb.x, pb.y + 0.55, pb.z, pb.flashRadius, pb.flashStrength || 1.9, 145);
+              this._pushBlastFlash(pb.x, pb.y + 0.35, pb.z, pb.flashRadius, pb.flashStrength || 1.9, 145);
             }
+            this.triggerShotCameraImpulse('rpg_detonate');
             this._stage4BTelemetry.rpgImpactTriggered = true;
+            if (this._stage516Telemetry) {
+              this._stage516Telemetry.rpgImpactDustFlashOk = true;
+            }
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
           } else if (pb.kind === 'smoke_cloud') {
@@ -14811,11 +15487,17 @@ export class Renderer3D {
           } else if (pb.kind === 'cover_spall') {
             this.vfx?.spawnCoverConcreteSpall?.(pb.x, pb.y, pb.z, pb.nx || 0, pb.nz || 0, Boolean(pb.heavy));
             this._coverSpallCount = (this._coverSpallCount || 0) + 1;
+            if (this._stage516Telemetry) {
+              this._stage516Telemetry.rifleImpactDustCount++;
+            }
           } else if (pb.kind === 'impact_sparks') {
             this.vfx?.spawnHitImpact?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
             this.vfx?.spawnStreetRicochetDust?.(pb.x, pb.y + 0.12, pb.z);
+            if (this._stage516Telemetry) {
+              this._stage516Telemetry.rifleImpactDustCount++;
+            }
             if (pb.flashRadius > 0) {
-              this._pushBlastFlash(pb.x, pb.y + 0.65, pb.z, pb.flashRadius, pb.flashStrength || 1.5, pb.heavy ? 150 : 120);
+              this._pushBlastFlash(pb.x, pb.y + 0.45, pb.z, Math.min(2.8, pb.flashRadius), Math.min(0.65, pb.flashStrength || 0.55), pb.heavy ? 130 : 95);
             }
           }
         } else {
@@ -14829,6 +15511,19 @@ export class Renderer3D {
       this.camera.setMapBounds?.(state.width || 18, state.height || 14);
       this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive);
       this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
+      if (this._enemyDirectorActive && this._enemyDirectorActive.started && this.camera?.eyePos) {
+        const exO = this.camera.eyePos[0], eyO = this.camera.eyePos[1], ezO = this.camera.eyePos[2];
+        if (Number.isFinite(this._dirPrevEye[0])) {
+          const dEyeO = Math.hypot(exO - this._dirPrevEye[0], eyO - this._dirPrevEye[1], ezO - this._dirPrevEye[2]);
+          const maxStepO = Math.max(1.85, 32.0 * Math.max(0.016, stepDtMs * 0.001));
+          if (dEyeO > maxStepO && this._stage516Telemetry) {
+            this._stage516Telemetry.aiCamSnapJerkCount++;
+          }
+        }
+        this._dirPrevEye[0] = exO;
+        this._dirPrevEye[1] = eyO;
+        this._dirPrevEye[2] = ezO;
+      }
     } else {
       this.camera.bypassBoundsClamp = true;
     }
@@ -15179,11 +15874,10 @@ export class Renderer3D {
           });
         }
         if (g.killed) {
-          const gDefW = UNIT_TYPES[g.typeId];
-          const isVehicleWreck = gDefW && (gDefW.chassis === 'tracked' || gDefW.chassis === 'wheeled');
+          const isWreckable = this._isWreckableUnitType(g.typeId);
           const hasAlready = this._burntWrecks.some((w) => w.x === g.x && w.y === g.y);
           const hasInState = Array.isArray(state.wrecks) && state.wrecks.some((w) => w && w.x === g.x && w.y === g.y);
-          if (isVehicleWreck && !hasAlready && !hasInState) {
+          if (isWreckable && !hasAlready && !hasInState) {
             this._burntWrecks.push({
               typeId: g.typeId,
               faction: g.faction,
@@ -15191,6 +15885,7 @@ export class Renderer3D {
               y: g.y,
               yaw: g.yaw,
               turretOff: g.typeId === 'tnk' || g.typeId === 'apc',
+              appearDelayMs: 0,
               elapsed: 0,
               duration: Infinity,
               persistent: true
@@ -15240,16 +15935,96 @@ export class Renderer3D {
     for (let ei = 0; ei < (this._enemyIdleDiag?.length || 0); ei++) {
       this._enemyIdleDiag[ei].active = false;
     }
-    // Detect newly fallen foot units (`alive: true -> false`) and trigger compact in-cell `down` collapse (0 GC!)
+    // Detect newly fallen foot units (`alive: true -> false`) & newly destroyed wreckable targets (MBT, EW, RER, OP)!
     if (!uiState.isPanorama && !flyStep.staged) {
       for (let di = 0; di < units.length; di++) {
         const du = units[di];
-        if (!du || du.alive) continue;
+        if (!du || (du.alive && (du.hp ?? 1) > 0)) continue;
         if (this._prevAliveFootMap.has(du.uid)) {
-          this.triggerFootDownAnim(du.uid);
+          if (!this._isWreckableUnitType(du.typeId)) {
+            this.triggerFootDownAnim(du.uid);
+          }
           this._prevAliveFootMap.delete(du.uid);
         }
+        if (this._prevAliveWreckMap.has(du.uid)) {
+          const wPrev = this._prevAliveWreckMap.get(du.uid);
+          this._prevAliveWreckMap.delete(du.uid);
+          if (wPrev) {
+            const hasInState = Array.isArray(state.wrecks) && state.wrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
+            const hasInBurnt = this._burntWrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
+            // Sync wreck appearance to any incoming projectile (e.g., RPG-7 rocket in flight) so target doesn't vanish before hit!
+            let incomingRemainMs = 0;
+            for (let fi = 0; fi < this._fx3d.length; fi++) {
+              const fx = this._fx3d[fi];
+              if (fx && Math.round(fx.toX) === wPrev.x && Math.round(fx.toY) === wPrev.y && fx.elapsed < fx.duration) {
+                const rem = fx.duration - Math.max(0, fx.elapsed);
+                if (rem > incomingRemainMs && rem <= 1400) incomingRemainMs = rem;
+              }
+            }
+            if (incomingRemainMs > 45 && !activeGhostUids.has(du.uid)) {
+              this._preStrikeGhosts.push({
+                uid: du.uid,
+                typeId: wPrev.typeId,
+                faction: wPrev.faction,
+                x: wPrev.x,
+                y: wPrev.y,
+                yaw: wPrev.yaw,
+                killed: true,
+                elapsed: 0,
+                impactMs: incomingRemainMs
+              });
+              activeGhostUids.add(du.uid);
+              activeGhostTiles.add(`${wPrev.x},${wPrev.y}`);
+            } else if (!hasInState && !hasInBurnt) {
+              this._burntWrecks.push({
+                typeId: wPrev.typeId,
+                faction: wPrev.faction,
+                x: wPrev.x,
+                y: wPrev.y,
+                yaw: wPrev.yaw,
+                turretOff: wPrev.typeId === 'tnk' || wPrev.typeId === 'apc',
+                appearDelayMs: 0,
+                elapsed: 0,
+                duration: Infinity,
+                persistent: true
+              });
+            }
+          }
+        }
       }
+      // Also catch wreckable units removed cleanly from state.units array upon destruction (only when unit count shrinks -> 0 idle cost!)
+      if (this._prevAliveWreckMap.size > 0 && units.length !== this._lastSeenUnitsLen) {
+        this._prevAliveWreckMap.forEach((wPrev, wUid) => {
+          let stillPresent = false;
+          for (let ui2 = 0; ui2 < units.length; ui2++) {
+            const u2 = units[ui2];
+            if (u2 && u2.uid === wUid && u2.alive && (u2.hp ?? 1) > 0) {
+              stillPresent = true;
+              break;
+            }
+          }
+          if (!stillPresent) {
+            this._prevAliveWreckMap.delete(wUid);
+            const hasInState = Array.isArray(state.wrecks) && state.wrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
+            const hasInBurnt = this._burntWrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
+            if (!hasInState && !hasInBurnt) {
+              this._burntWrecks.push({
+                typeId: wPrev.typeId,
+                faction: wPrev.faction,
+                x: wPrev.x,
+                y: wPrev.y,
+                yaw: wPrev.yaw,
+                turretOff: wPrev.typeId === 'tnk' || wPrev.typeId === 'apc',
+                appearDelayMs: 0,
+                elapsed: 0,
+                duration: Infinity,
+                persistent: true
+              });
+            }
+          }
+        });
+      }
+      this._lastSeenUnitsLen = units.length;
     }
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -16002,8 +16777,10 @@ export class Renderer3D {
       }
       // Visual combat stance for suppressed, low-HP, entrenched, cover or garrison foot squads (0 anchor shift, 0 facing drift!)
       const uMaxHpStance = Math.max(1, u.maxHp || def?.hp || 100);
-      const uHpRatioStance = (u.hp ?? uMaxHpStance) / uMaxHpStance;
-      const isUnitSuppressed = u.status === 'suppressed' || Boolean(u.suppressed);
+      const visHpEntry = uiState?.visualHpOverrides?.get?.(u.uid);
+      const effUnitHp = (visHpEntry && Number.isFinite(visHpEntry.hp)) ? visHpEntry.hp : (u.hp ?? uMaxHpStance);
+      const uHpRatioStance = clamp(effUnitHp / uMaxHpStance, 0, 1);
+      const isUnitSuppressed = u.status === 'suppressed' || u.status === 'concussed' || Boolean(u.suppressed);
       const isUnitLowHp = uHpRatioStance <= 0.45;
       const isTileCoverStance = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'trench' || tile.type === 'bunker'));
       const baseCoverCrouch = (isTileCoverStance || u.entrenched) ? 0.52 : 0.0;
@@ -16539,6 +17316,7 @@ export class Renderer3D {
           this._soldierActionTmp.kind = actAnim.kind;
           this._soldierActionTmp.p = clamp(actAnim.elapsed / Math.max(1, actAnim.duration), 0, 1);
           this._soldierActionTmp.activeIdx = actAnim.activeIdx || 0;
+          this._soldierActionTmp.shooterCount = actAnim.shooterCount || 1;
           this._soldierActionTmp.upAim = Boolean(actAnim.upAim);
           this._soldierActionTmp.isMg = Boolean(actAnim.isMg);
           this._soldierActionTmp.stepOut = Boolean(actAnim.stepOut);
@@ -16546,7 +17324,7 @@ export class Renderer3D {
           soldierAction = this._soldierActionTmp;
         }
       }
-      // Smooth cover-formation blend, persistent defensive crouch blend & full-squad synchronous facing (0 GC!)
+      // Smooth cover-formation blend, persistent defensive crouch blend, suppression crouch & full-squad synchronous facing (0 GC!)
       const frameDtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
       const prevCovBlend = this._unitCoverBlend.get(u.uid) ?? (isInCover ? 1.0 : 0.0);
       const covBlendTarget = isInCover ? 1.0 : 0.0;
@@ -16557,6 +17335,26 @@ export class Renderer3D {
       const entTarget = u.entrenched ? 1.0 : 0.0;
       const entrenchBlend = damp(prevEntBlend, entTarget, 8.5, frameDtSec);
       this._unitEntrenchBlend.set(u.uid, Math.abs(entrenchBlend - entTarget) < 0.004 ? entTarget : entrenchBlend);
+
+      const prevSupBlend = this._unitSuppressBlend.get(u.uid) ?? (isUnitSuppressed ? 1.0 : 0.0);
+      const supTarget = isUnitSuppressed ? 1.0 : 0.0;
+      const suppressBlend = damp(prevSupBlend, supTarget, 9.0, frameDtSec);
+      this._unitSuppressBlend.set(u.uid, Math.abs(suppressBlend - supTarget) < 0.004 ? supTarget : suppressBlend);
+
+      if (!stagedPose && !panPose && this._isWreckableUnitType(u.typeId, def)) {
+        let wRec = this._prevAliveWreckMap.get(u.uid);
+        const wFaction = u.faction || (u.team === 'player' ? 'blue' : 'red');
+        if (!wRec) {
+          wRec = { x: u.x, y: u.y, yaw: cleanBaseYaw, typeId: u.typeId, faction: wFaction };
+          this._prevAliveWreckMap.set(u.uid, wRec);
+        } else {
+          wRec.x = u.x;
+          wRec.y = u.y;
+          wRec.yaw = cleanBaseYaw;
+          wRec.typeId = u.typeId;
+          wRec.faction = wFaction;
+        }
+      }
 
       let squadAimDelta = 0;
       let squadAimAlign = 0;
@@ -16664,7 +17462,8 @@ export class Renderer3D {
         }
       }
       const isBldgNow = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
-      const hpRatio = clamp((u.hp || 0) / Math.max(1, u.maxHp || 100), 0, 1);
+      const hpRatio = uHpRatioStance;
+      const visibleSoldierCount = isFootSquad ? this.getVisibleSquadSoldierCount(effUnitHp, uMaxHpStance) : 4;
       const woundedRatio = (def?.chassis === 'foot' && hpRatio < 0.50)
         ? clamp((0.50 - hpRatio) / 0.35, 0.45, 1.0)
         : 0;
@@ -16991,6 +17790,7 @@ export class Renderer3D {
         isEnemyIdle: isEnemyIdleFoot,
         coverBlend,
         entrenchBlend,
+        suppressBlend,
         squadAimDelta,
         squadAimAlign,
         yawLockedIdle,
@@ -17103,6 +17903,54 @@ export class Renderer3D {
         this._hasDirectSquadLos(state, polygonContactViewer, u)
       );
       if (enemyInDirectPolygonContact) this._losBoostedEnemyCount++;
+      if (isActiveSquadCamUnit && Array.isArray(this._squadSoldierDiag)) {
+        for (let di = visibleSoldierCount; di < this._squadSoldierDiag.length; di++) {
+          this._squadSoldierDiag[di].active = false;
+        }
+      }
+      // Stage 5.16 Node 2.1 & 2.2: O(1) cached RPG-7 & rifle torso VBO lookup on rig (0 per-frame loop / 0 RegExp!)
+      if (isFootSquad && rig._cachedRpgTorso === undefined && Array.isArray(rig.nodes)) {
+        let foundRpg = null;
+        let foundRifle = null;
+        for (let rni = 0; rni < rig.nodes.length; rni++) {
+          const rn = rig.nodes[rni];
+          if (!rn) continue;
+          if (rn.weaponKind === 'rpg' && !foundRpg) foundRpg = rn;
+          if (rn.weaponKind === 'rifle' && rn.submeshPart === 'torso' && rn.soldierIdx >= 1 && !foundRifle) {
+            foundRifle = rn;
+          }
+        }
+        rig._cachedRpgTorso = foundRpg;
+        rig._cachedRifleTorso = foundRifle;
+      }
+      const rpgTorsoNode = isFootSquad ? rig._cachedRpgTorso : null;
+      const rifleFallbackTorsoNode = isFootSquad ? rig._cachedRifleTorso : null;
+      const isRpgLaunchingNow = Boolean(isFootSquad && soldierAction && soldierAction.kind === 'launch' && !soldierAction.upAim);
+      const isRpgArmedNow = Boolean(
+        isFootSquad &&
+        !isMovingFootNow &&
+        sel &&
+        sel.uid === u.uid &&
+        uiState?.assaultWeaponMode === 'rpg' &&
+        rpgTorsoNode
+      );
+      const activeRpgSoldierIdx = (isRpgLaunchingNow || isRpgArmedNow) && visibleSoldierCount >= 1
+        ? clamp(isRpgLaunchingNow ? (soldierAction.activeIdx ?? (visibleSoldierCount - 1)) : (visibleSoldierCount - 1), 0, visibleSoldierCount - 1)
+        : -1;
+      let squadMuzRec = isFootSquad ? this._liveSquadMuzzles.get(u.uid) : null;
+      if (isFootSquad) {
+        if (!squadMuzRec) {
+          squadMuzRec = {
+            count: 0,
+            x: new Float32Array(4),
+            y: new Float32Array(4),
+            z: new Float32Array(4)
+          };
+          this._liveSquadMuzzles.set(u.uid, squadMuzRec);
+        }
+        squadMuzRec.count = 0;
+      }
+      let renderedFootSoldiersMask = 0;
       let renderedNodesForUnit = 0;
       for (let ni = 0; ni < rig.nodes.length; ni++) {
         const node = rig.nodes[ni];
@@ -17135,8 +17983,10 @@ export class Renderer3D {
         if (leadPoseHidden && (node.name === 'assault_wedge' || node.name === 'ballistic_shield')) {
           continue;
         }
-        // Phase 3: Individual infantry figures vanish visually as squad takes casualties!
-        if (node.minHpRatio > 0 && hpRatio <= node.minHpRatio) {
+        // Stage 5.16 Node 1.3: Exact 4-bracket HP visual squad scaling (100..76% -> 4, 75..51% -> 3, 50..26% -> 2, 25..1% -> 1)
+        if (isFootSquad && node.soldierIdx >= 0) {
+          if (node.soldierIdx >= visibleSoldierCount) continue;
+        } else if (node.minHpRatio > 0 && hpRatio <= node.minHpRatio) {
           continue;
         }
         // Physically remove destroyed ERA bricks / skirts / masts (never hides ballistic_shield)!
@@ -17152,11 +18002,48 @@ export class Renderer3D {
         ) {
           continue;
         }
-        const bufKey = `rig:${u.typeId}:${u.faction || 'blue'}:${node.name}`;
-        const buf = this.cache.getOrUpload(bufKey, node.vertices);
+        let meshSourceNode = node;
+        const isTorsoSubNode = isFootSquad && node.soldierIdx >= 0 && node.submeshPart === 'torso';
+        if (isTorsoSubNode) {
+          renderedFootSoldiersMask |= (1 << node.soldierIdx);
+          if (activeRpgSoldierIdx >= 0 && rpgTorsoNode) {
+            if (node.soldierIdx === activeRpgSoldierIdx) {
+              meshSourceNode = rpgTorsoNode;
+            } else if (node === rpgTorsoNode && rifleFallbackTorsoNode) {
+              meshSourceNode = rifleFallbackTorsoNode;
+            }
+          }
+        }
+        const bufKey = `rig:${u.typeId}:${u.faction || 'blue'}:${meshSourceNode.name}`;
+        const buf = this.cache.getOrUpload(bufKey, meshSourceNode.vertices);
         const model = (node.name === 'ballistic_shield' && nodeMats.get('assault_wedge'))
           ? nodeMats.get('assault_wedge')
           : (nodeMats.get(node.name) || rootMat);
+        if (isTorsoSubNode && model) {
+          // Record live world barrel muzzle coordinate for multi-shooter rifle burst
+          const sIdxM = node.soldierIdx;
+          if (squadMuzRec && sIdxM >= 0 && sIdxM < 4) {
+            squadMuzRec.x[sIdxM] = model[0] * 0.45 + model[4] * 0.13 + model[8] * 0.065 + model[12];
+            squadMuzRec.y[sIdxM] = model[1] * 0.45 + model[5] * 0.13 + model[9] * 0.065 + model[13];
+            squadMuzRec.z[sIdxM] = model[2] * 0.45 + model[6] * 0.13 + model[10] * 0.065 + model[14];
+            if (sIdxM + 1 > squadMuzRec.count) squadMuzRec.count = sIdxM + 1;
+          }
+          if (node.soldierIdx === activeRpgSoldierIdx) {
+            let rpgRec = this._liveRpgShooterMap.get(u.uid);
+            if (!rpgRec) {
+              rpgRec = { wx: 0, wy: 0, wz: 0, soldierIdx: 0, frame: 0 };
+              this._liveRpgShooterMap.set(u.uid, rpgRec);
+            }
+            rpgRec.wx = model[0] * 0.10 + model[4] * 0.15 + model[8] * 0.082 + model[12];
+            rpgRec.wy = model[1] * 0.10 + model[5] * 0.15 + model[9] * 0.082 + model[13];
+            rpgRec.wz = model[2] * 0.10 + model[6] * 0.15 + model[10] * 0.082 + model[14];
+            rpgRec.soldierIdx = activeRpgSoldierIdx;
+            rpgRec.frame = this._frameCounter;
+            if (isRpgLaunchingNow && this._stage516Telemetry) {
+              this._stage516Telemetry.rpgVisibleShooterOk = true;
+            }
+          }
+        }
         const isArmoredVehicleChassis = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
         const isFootChassisNode = def?.chassis === 'foot';
         const charred = !isFootChassisNode && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
@@ -17167,16 +18054,15 @@ export class Renderer3D {
             : isRoofGarrisonFoot
               ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
               : this._defaultUnitTint;
-        // Stage 5.7 Node 1.1: Zero permanent yellow/orange damage tint on ANY unit!
-        // During the exact 120..150ms hit window, emit only a brief muted dark-crimson pulse (R lifted, G/B damped -> 0 yellow bias),
-        // then immediately restore natural uniform/armor colors.
+        // Stage 5.16 Node 1.2: Complete removal of yellow-olive / warm color tinting on hit, low HP, or SUPPRESSED!
+        // Foot squads react via grounded physical duck flinch + local impact dust while keeping natural uniform tones.
         let unitTint = baseTint;
-        if (hitFlashK > 0.01) {
+        if (!isFootChassisNode && hitFlashK > 0.01) {
           const slot = this._hitTintPool[this._hitTintCursor & 31];
           this._hitTintCursor = (this._hitTintCursor + 1) & 31;
-          slot[0] = baseTint[0] * (1.0 + hitFlashK * 0.24);
-          slot[1] = baseTint[1] * (1.0 - hitFlashK * 0.34);
-          slot[2] = baseTint[2] * (1.0 - hitFlashK * 0.32);
+          slot[0] = baseTint[0] * (1.0 + hitFlashK * 0.14);
+          slot[1] = baseTint[1] * (1.0 - hitFlashK * 0.22);
+          slot[2] = baseTint[2] * (1.0 - hitFlashK * 0.18);
           unitTint = slot;
         }
         const hasActiveEmberScar = Boolean(
@@ -17186,10 +18072,14 @@ export class Renderer3D {
           (scars[3] && scars[3][3] > 0.001)
         );
         const yellowBiasNow = Math.max(0, Math.min(unitTint[0] - unitTint[2], unitTint[1] - unitTint[2]));
-        if (yellowBiasNow > 0.04 || hasActiveEmberScar) {
+        if (yellowBiasNow > 0.03 || hasActiveEmberScar) {
           this._lastUnitYellowTintCount = (this._lastUnitYellowTintCount || 0) + 1;
-          if (hpRatio < 0.995) {
+          if (hpRatio < 0.995 || hitFlashK > 0.01) {
             this._lastInjuredUnitYellowTintCount = (this._lastInjuredUnitYellowTintCount || 0) + 1;
+            if (this._stage516Telemetry) this._stage516Telemetry.yellowWoundTintCount++;
+          }
+          if (isUnitSuppressed && this._stage516Telemetry) {
+            this._stage516Telemetry.yellowSuppressTintCount++;
           }
         }
         if (isSquadCamCutActive && u.team === 'player') {
@@ -17202,8 +18092,8 @@ export class Renderer3D {
           : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
             : (isRoofGarrisonFoot ? 0.16 : 0.0);
-        const unitEmissive = hitFlashK > 0.01
-          ? Math.min(0.14, baseEmissive + hitFlashK * 0.08)
+        const unitEmissive = (!isFootChassisNode && hitFlashK > 0.01)
+          ? Math.min(0.12, baseEmissive + hitFlashK * 0.06)
           : baseEmissive;
         // Stage 5.8 Node 3.1: Muted steel-blue friendly X-ray strictly gated by solid building/high-cover occlusion!
         // Never fires on open street, behind low blocks, or during a barrier vault (friendlyXrayOpenStreetFalsePositives = 0!).
@@ -17313,10 +18203,31 @@ export class Renderer3D {
         this._fiberThreadSegmentsRendered = SEGS;
       }
 
+      if (
+        isFootSquad &&
+        !isBldgRoofCover &&
+        !leadPoseHidden &&
+        !stagedPose &&
+        !panPose &&
+        !worldSoldierPoses &&
+        (u.typeId === 'inf' || u.typeId === 'ass' || u.typeId === 'par' || u.typeId === 'eng') &&
+        this._stage516Telemetry
+      ) {
+        let actualVisSoldiers = 0;
+        for (let bi = 0; bi < 4; bi++) {
+          if (renderedFootSoldiersMask & (1 << bi)) actualVisSoldiers++;
+        }
+        this._stage516Telemetry.woundedSquadChecks++;
+        if (actualVisSoldiers === visibleSoldierCount) {
+          this._stage516Telemetry.woundedSquadMatchCount++;
+        }
+      }
+
       this._lastRenderedUnitMeta.set(u.uid, {
         uid: u.uid,
         typeId: u.typeId,
         nodes: renderedNodesForUnit,
+        visibleSoldiers: isFootSquad ? visibleSoldierCount : 0,
         wx,
         wy: wy + airLift,
         wz,
@@ -17420,7 +18331,7 @@ export class Renderer3D {
     const coldZeroScars = this._zeroScars;
     this._wreckClockMs = (this._wreckClockMs || 0) + effDtMs;
     this._wreckSmokeAccum += effDtMs;
-    const emitWreckSmoke = this._wreckSmokeAccum >= 240;
+    const emitWreckSmoke = this._wreckSmokeAccum >= 420;
     if (emitWreckSmoke) this._wreckSmokeAccum = 0;
     this._activeWreckOrangeGlowCount = 0;
 
@@ -17437,11 +18348,12 @@ export class Renderer3D {
           this._wreckSeenAtMs.set(wKey, this._wreckClockMs);
         }
         const ageMs = Math.max(0, this._wreckClockMs - (this._wreckSeenAtMs.get(wKey) || 0));
-        const flashFade = ageMs < 1200 ? Math.max(0, 1 - ageMs / 1200) : 0;
+        const flashFade = ageMs < 900 ? Math.max(0, 1 - ageMs / 900) : 0;
         const wreckScars = flashFade > 0.01
-          ? [[0, 0.4, 0, 0.85 * flashFade], [0.22, 0.2, 0.14, 0.55 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
+          ? [[0, 0.4, 0, 0.72 * flashFade], [0.22, 0.2, 0.14, 0.45 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
           : coldZeroScars;
-        const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const [wwx, wwyRaw, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const wwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wwx, wwz) : wwyRaw;
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
         // Inherit exact hull heading (rotation.y) of the live vehicle at the moment of destruction (ZERO jump!)
@@ -17462,15 +18374,21 @@ export class Renderer3D {
         const inheritedTurretYaw = w.unitId != null && this._unitLastTurretYaw.has(w.unitId)
           ? this._unitLastTurretYaw.get(w.unitId)
           : 0;
-        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.04, wreckYaw, -0.03, 0.96, 0.92, 0.96);
-        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: w.turretOff ? inheritedTurretYaw : inheritedTurretYaw, recoil: 0, timeSec: 0, seed: 19 + wi });
+        const wRoot = mat4TRS(wwx, wwy - 0.03, wwz, 0.05, wreckYaw, -0.04, 0.96, 0.76, 0.96);
+        const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: inheritedTurretYaw, recoil: 0, timeSec: 0, seed: 19 + wi });
         for (let ni = 0; ni < wRig.nodes.length; ni++) {
           const node = wRig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
-          // If turret cooked off, offset turret beside the hull as blown-off wreckage!
+          if (node._isWreckCrew === undefined) {
+            node._isWreckCrew = Boolean(node.soldierIdx >= 0 || node.xrayEnemyLegs || /crew|soldier|storm|operator|gunner|drone_rotors/i.test(node.name));
+            node._isWreckMast = /mast|tripod|dish|radar/i.test(node.name);
+          }
+          if (node._isWreckCrew) continue;
           let model = wNodeMats.get(node.name) || wRoot;
           if (w.turretOff && node.name === 'turret') {
-            model = mat4TRS(wwx + 0.55, wwy + 0.16, wwz + 0.35, 0.48, wreckYaw + 1.4, 2.85, 0.88, 0.88, 0.88);
+            model = mat4TRS(wwx + 0.55, wwy + 0.14, wwz + 0.35, 0.48, wreckYaw + 1.4, 2.85, 0.88, 0.82, 0.88);
+          } else if (node._isWreckMast) {
+            model = mat4TRS(wwx + 0.18, wwy + 0.08, wwz - 0.12, 0.62, wreckYaw + 0.5, 1.05, 0.85, 0.70, 0.85);
           }
           const bufKey = `rig:${w.typeId || 'tnk'}:${w.faction || 'red'}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
@@ -17541,31 +18459,46 @@ export class Renderer3D {
       }
     }
 
-    // Draw fallback charred 3D vehicle wrecks (only when not already covered by state.wrecks; in-place compaction, 0 GC!)
+    // Draw persistent charred 3D wrecks for destroyed MBT, EW, RER, OP & vehicles (in-place compaction, 0 GC!)
     if (this._burntWrecks.length > 0) {
       let wreckWrite = 0;
       for (let wi = 0; wi < this._burntWrecks.length; wi++) {
         const w = this._burntWrecks[wi];
+        if ((w.appearDelayMs || 0) > 0) {
+          w.appearDelayMs = Math.max(0, w.appearDelayMs - effDtMs);
+          this._burntWrecks[wreckWrite++] = w;
+          continue;
+        }
         w.elapsed += effDtMs;
         if (!w.persistent && w.elapsed >= w.duration) continue;
         // Deduplicate against state.wrecks so no tile ever gets double-drawn or double-lit
         if (persistentWreckTiles.has(`${w.x},${w.y}`)) continue;
         this._burntWrecks[wreckWrite++] = w;
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
-        const flashFade = (w.elapsed || 0) < 1200 ? Math.max(0, 1 - (w.elapsed || 0) / 1200) : 0;
+        if (!revealAll && fog?.[w.y]?.[w.x] === 1) continue;
+        const flashFade = (w.elapsed || 0) < 900 ? Math.max(0, 1 - (w.elapsed || 0) / 900) : 0;
         const burntScars = flashFade > 0.01
-          ? [[0, 0.4, 0, 0.82 * flashFade], [0.22, 0.2, 0.14, 0.52 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
+          ? [[0, 0.4, 0, 0.72 * flashFade], [0.22, 0.2, 0.14, 0.45 * flashFade], [0, 0, 0, 0], [0, 0, 0, 0]]
           : coldZeroScars;
-        const [wwx, wwy, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const [wwx, wwyRaw, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
+        const wwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wwx, wwz) : wwyRaw;
+        if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId, w.faction);
-        const wRoot = mat4TRS(wwx, wwy + 0.01, wwz, 0.04, w.yaw, -0.03, 0.96, 0.92, 0.96);
+        const wRoot = mat4TRS(wwx, wwy - 0.03, wwz, 0.05, w.yaw || 0, -0.04, 0.96, 0.76, 0.96);
         const wNodeMats = wRig.computeNodeMatrices(wRoot, { turretYaw: 0, recoil: 0, timeSec: 0, seed: 9 + wi });
         for (let ni = 0; ni < wRig.nodes.length; ni++) {
           const node = wRig.nodes[ni];
           if (!node.vertices || !node.vertices.length) continue;
+          if (node._isWreckCrew === undefined) {
+            node._isWreckCrew = Boolean(node.soldierIdx >= 0 || node.xrayEnemyLegs || /crew|soldier|storm|operator|gunner|drone_rotors/i.test(node.name));
+            node._isWreckMast = /mast|tripod|dish|radar/i.test(node.name);
+          }
+          if (node._isWreckCrew) continue;
           let model = wNodeMats.get(node.name) || wRoot;
           if (w.turretOff && node.name === 'turret') {
-            model = mat4TRS(wwx + 0.52, wwy + 0.16, wwz + 0.34, 0.48, (w.yaw || 0) + 1.4, 2.85, 0.88, 0.88, 0.88);
+            model = mat4TRS(wwx + 0.52, wwy + 0.14, wwz + 0.34, 0.48, (w.yaw || 0) + 1.4, 2.85, 0.88, 0.82, 0.88);
+          } else if (node._isWreckMast) {
+            model = mat4TRS(wwx + 0.18, wwy + 0.08, wwz - 0.12, 0.62, (w.yaw || 0) + 0.5, 1.05, 0.85, 0.70, 0.85);
           }
           const bufKey = `rig:${w.typeId}:${w.faction}:${node.name}`;
           const buf = this.cache.getOrUpload(bufKey, node.vertices);
@@ -17573,13 +18506,17 @@ export class Renderer3D {
           shadowDrawList.push({ buf, model });
         }
         if (this.vfx) {
+          if ((w.elapsed || 0) < 180) {
+            const wTile = state?.grid?.[w.y]?.[w.x];
+            const wOnRoad = Boolean(wTile && (wTile.type === 'road' || wTile.type === 'bridge' || wTile.type === 'pontoon'));
+            this.vfx.addGroundScorch(wwx, wwy, wwz, 1.15, { crater: true, heavy: true, onRoad: wOnRoad });
+          }
           if (emitWreckSmoke) {
             this.vfx.spawnWreckSmolderPuff(wwx, wwy, wwz, timeSec * 1.3 + wi);
           }
-          // Step 1.6: Explosion glow & scar emission strictly fade out over 1.2s — ZERO permanent bright orange patches!
           if (flashFade > 0.01) {
             this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
-            this.vfx.emitFrameBillboard(wwx, wwy + 0.42, wwz, 0.65 * (0.45 + 0.55 * flashFade), 1, 1.0, 0.44, 0.10, (isFlir ? 0.68 : 0.42) * flashFade, 0, true);
+            this.vfx.emitFrameBillboard(wwx, wwy + 0.36, wwz, 0.58 * (0.45 + 0.55 * flashFade), 1, 1.0, 0.44, 0.10, (isFlir ? 0.68 : 0.38) * flashFade, 0, true);
           }
         } else if (flashFade > 0.01) {
           this._activeWreckOrangeGlowCount = (this._activeWreckOrangeGlowCount || 0) + 1;
@@ -19546,9 +20483,9 @@ export class Renderer3D {
         // High-contrast enemy muzzle flash in dark SquadCam: illuminates enemy window/firing point unmistakably!
         pushLight(bf.wx, bf.wy, bf.wz, bf.radius * (0.72 + 0.28 * u), 1.88 * s, 0.86 * s, 0.24 * s);
       } else if (bf.amberFlash) {
-        // Warm amber weapon flash (Slot 1 rifle muzzle / Slot 3 RPG backblast) illuminating asphalt under boots & nearest wall rim!
+        // Balanced warm-white weapon muzzle/backblast light illuminating asphalt & facade rim without yellow uniform wash!
         const rad = bf.radius * (0.78 + 0.22 * u);
-        pushLight(bf.wx, bf.wy, bf.wz, rad, 1.82 * s, 0.92 * s, 0.26 * s);
+        pushLight(bf.wx, bf.wy, bf.wz, rad, 1.38 * s, 1.02 * s, 0.66 * s);
         activeBlastLights++;
         if (s > peakBlastStrength) peakBlastStrength = s;
         if (rad > maxBlastRadius) maxBlastRadius = rad;
@@ -20084,16 +21021,44 @@ export class Renderer3D {
           const isRpg = fx.assaultSubMode === 'rpg_rocket';
           const isManpads = fx.assaultSubMode === 'manpads_missile';
           const prepFrac = fx.launchPrepFrac || 0;
-          const lnx = fx.launchNx ?? ((x1 - x0) / (Math.hypot(x1 - x0, z1 - z0) || 1));
-          const lnz = fx.launchNz ?? ((z1 - z0) / (Math.hypot(x1 - x0, z1 - z0) || 1));
+          const liveSh = (isRpg || isManpads) && fx.shooterUid != null ? this._liveRpgShooterMap.get(fx.shooterUid) : null;
+          if (liveSh && !fx.backblastFired) {
+            fx.launchShX = liveSh.wx;
+            fx.launchShY = liveSh.wy;
+            fx.launchShZ = liveSh.wz;
+          }
+          const endWx = Number.isFinite(fx.impWx) ? fx.impWx : x1;
+          const endWy = Number.isFinite(fx.impWy) ? fx.impWy : y1;
+          const endWz = Number.isFinite(fx.impWz) ? fx.impWz : z1;
           const sx = fx.launchShX ?? x0;
           const sy = fx.launchShY ?? y0;
           const sz = fx.launchShZ ?? z0;
+          const dTot = Math.hypot(endWx - sx, endWz - sz) || 1;
+          const lnx = (endWx - sx) / dTot;
+          const lnz = (endWz - sz) / dTot;
+          fx.launchBackX = sx - lnx * 0.34;
+          fx.launchBackY = sy - 0.02;
+          fx.launchBackZ = sz - lnz * 0.34;
           const gY = fx.launchGroundY ?? y0Ground;
+          const muzStartX = sx + lnx * 0.28;
+          const muzStartY = sy + (isManpads ? 0.06 : 0.01);
+          const muzStartZ = sz + lnz * 0.28;
+          const rpgPtAt = (uT) => {
+            const uc = clamp(uT, 0, 1);
+            const climb = fx.ascending ? Math.sin(uc * Math.PI * 0.5) * 0.42 : 0;
+            return [
+              muzStartX + (endWx - muzStartX) * uc,
+              muzStartY + (endWy - muzStartY) * uc + Math.sin(uc * Math.PI) * arcH + climb,
+              muzStartZ + (endWz - muzStartZ) * uc
+            ];
+          };
 
-          // Slot 3 (RPG / MANPADS): render real low-poly RPG-7 shoulder tube across full 0.00–1.00s cycle!
-          // 0.00–0.25s swing onto right shoulder -> 0.25–0.45s braced ignition recoil -> 0.45–1.00s smooth lower!
-          if ((isRpg || isManpads) && rpgTubeMesh) {
+          // Slot 3 (RPG / MANPADS): Only draw standalone tube if no articulated RPG soldier torso is live (e.g., inside closed uncut garrison) — ZERO ghost launch!
+          const hasVisibleArticulatedRpgShooter = Boolean(isRpg && liveSh && (this._frameCounter - (liveSh.frame || 0)) <= 2);
+          if (hasVisibleArticulatedRpgShooter && this._stage516Telemetry) {
+            this._stage516Telemetry.rpgVisibleShooterOk = true;
+          }
+          if ((isRpg || isManpads) && rpgTubeMesh && !hasVisibleArticulatedRpgShooter) {
             const aimYaw = Math.atan2(-lnz, lnx);
             const basePitch = isManpads ? 0.34 : 0.02;
             let tubePitch = basePitch;
@@ -20103,16 +21068,16 @@ export class Renderer3D {
             if (pHead < prepFrac) {
               const pu = clamp(pHead / Math.max(0.01, prepFrac), 0, 1);
               const ps = pu * pu * (3 - 2 * pu);
-              tubePitch = lerp(-0.88, basePitch, ps);
-              tubeYOff = lerp(-0.14, 0.0, ps);
+              tubePitch = lerp(-0.62, basePitch, ps);
+              tubeYOff = lerp(-0.10, 0.0, ps);
             } else if (pHead < 0.45) {
               const ru = clamp((pHead - prepFrac) / Math.max(0.01, 0.45 - prepFrac), 0, 1);
               tubeKick = Math.sin(Math.min(1, ru * 2.4) * Math.PI) * Math.exp(-ru * 2.5) * 0.048;
             } else {
               const lu = clamp((pHead - 0.45) / 0.55, 0, 1);
               const ls = lu * lu * (3 - 2 * lu);
-              tubePitch = lerp(basePitch, -0.82, ls);
-              tubeYOff = lerp(0.0, -0.15, ls);
+              tubePitch = lerp(basePitch, -0.62, ls);
+              tubeYOff = lerp(0.0, -0.12, ls);
               if (lu > 0.85) tubeScale = Math.max(0.05, 1.0 - (lu - 0.85) / 0.15);
             }
             const tPosX = sx - lnx * tubeKick;
@@ -20126,108 +21091,103 @@ export class Renderer3D {
             gl.uniform1f(P.u.uEmissive, pHead >= prepFrac && pHead < 0.40 ? 0.16 : 0.02);
             gl.uniform3f(P.u.uTint, 0.92, 0.94, 0.90);
             gl.drawArrays(gl.TRIANGLES, 0, rpgTubeMesh.count);
-
-            // While loading/shouldering (0.00–0.25s), show PG-7V warhead seated cleanly in front of the RPG-7 tube
-            const activeRpgProj = isRpg ? pg7vMesh : rocketMesh;
-            if (pHead < prepFrac && activeRpgProj) {
-              const noseDist = 0.26 * Math.cos(tubePitch);
-              const noseY = 0.26 * Math.sin(tubePitch);
-              this._bindPbrAttribs(P, activeRpgProj);
-              const scSeat = isRpg ? 0.82 : 0.48;
-              mat4TRS(tPosX + lnx * noseDist, tPosY + noseY, tPosZ + lnz * noseDist, 0, aimYaw, tubePitch, scSeat, scSeat, scSeat, this._fxModelMat);
-              mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
-              gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
-              gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-              gl.uniform1f(P.u.uEmissive, 0.04);
-              gl.uniform3f(P.u.uTint, 0.82, 0.88, 0.78);
-              gl.drawArrays(gl.TRIANGLES, 0, activeRpgProj.count);
-            }
           }
 
           if (prepFrac > 0.001 && pHead >= prepFrac) {
-            // Stage 2 + 4B Node 1B (0.25–0.45s backblast ignition & 0.25–1.00s fast PG-7V flight with dense smoke trail):
             if (!fx.backblastFired) {
               fx.backblastFired = true;
               if (isRpg) {
                 s4b.rpgBackblastTriggered = true;
                 if (this._stage59Telemetry) {
                   this._stage59Telemetry.rpg7BackblastTriggered = true;
-                  this._stage59Telemetry.rpg7BackblastRangeM = Math.max(this._stage59Telemetry.rpg7BackblastRangeM || 0, 0.94);
+                  this._stage59Telemetry.rpg7BackblastRangeM = Math.max(this._stage59Telemetry.rpg7BackblastRangeM || 0, 0.84);
                 }
               }
-              const bx = fx.launchBackX ?? (sx - lnx * 0.34);
-              const by = fx.launchBackY ?? (sy - 0.02);
-              const bz = fx.launchBackZ ?? (sz - lnz * 0.34);
-              const frontX = sx + lnx * 0.26;
-              const frontY = sy + (isManpads ? 0.06 : 0.01);
-              const frontZ = sz + lnz * 0.26;
+              const bx = fx.launchBackX;
+              const by = fx.launchBackY;
+              const bz = fx.launchBackZ;
               if (this.vfx?.spawnRpgLaunchLowPoly) {
-                this.vfx.spawnRpgLaunchLowPoly(frontX, frontY, frontZ, bx, by, bz, lnx, isManpads ? 0.28 : 0.0, lnz, gY);
+                this.vfx.spawnRpgLaunchLowPoly(muzStartX, muzStartY, muzStartZ, bx, by, bz, lnx, isManpads ? 0.28 : 0.0, lnz, gY);
               }
-              // Stage 2: Crisp 0.15s warm dynamic illumination flash on asphalt & nearest building facade + controlled RPG camera punch!
-              this._pushBlastFlash(bx - lnx * 0.18, gY + 0.52, bz - lnz * 0.18, 7.8, 2.75, 155, 0, false, false, true);
-              this._pushBlastFlash(frontX + lnx * 0.45, gY + 0.56, frontZ + lnz * 0.45, 5.8, 1.95, 145, 0, false, false, true);
+              this._pushBlastFlash(bx - lnx * 0.14, gY + 0.48, bz - lnz * 0.14, 6.2, 2.05, 135, 0, false, false, true);
+              this._pushBlastFlash(muzStartX + lnx * 0.35, gY + 0.52, muzStartZ + lnz * 0.35, 4.8, 1.55, 125, 0, false, false, true);
               if (isRpg) {
                 this.triggerShotCameraImpulse('rpg_launch');
               }
             }
-            // Brief bright backblast flame cone exiting rear venturi behind rear-left RPG gunner (0.25..0.43s)
-            if (isRpg && pHead < 0.43 && this.vfx) {
-              const bbFade = 1.0 - (pHead - prepFrac) / 0.18;
-              const bx = fx.launchBackX ?? (sx - lnx * 0.36);
-              const by = fx.launchBackY ?? (sy - 0.02);
-              const bz = fx.launchBackZ ?? (sz - lnz * 0.36);
+            // Compact short nozzle flash cone exiting rear venturi behind RPG shooter (0.24..0.38s — zero flat white triangles!)
+            if (isRpg && pHead < 0.38 && this.vfx) {
+              const bbFade = clamp(1.0 - (pHead - prepFrac) / 0.14, 0, 1);
+              const bx = fx.launchBackX;
+              const by = fx.launchBackY;
+              const bz = fx.launchBackZ;
               this.vfx.emitFrameRibbon(
                 bx, by, bz,
-                bx - lnx * (0.68 + 0.38 * (1 - bbFade)), by - 0.04, bz - lnz * (0.68 + 0.38 * (1 - bbFade)),
-                0.20 * bbFade, 1.0, 0.74, 0.24, 0.96 * bbFade, true
+                bx - lnx * (0.44 + 0.22 * (1 - bbFade)), Math.max(gY + 0.18, by - 0.02), bz - lnz * (0.44 + 0.22 * (1 - bbFade)),
+                0.13 * bbFade, 1.0, 0.72, 0.22, 0.88 * bbFade, true
               );
-              this.vfx.emitFrameBillboard(bx - lnx * 0.16, by, bz - lnz * 0.16, 0.46 * bbFade, 2, 1.0, 0.88, 0.48, 0.96 * bbFade, timeSec * 18, true);
+              this.vfx.emitFrameBillboard(bx - lnx * 0.12, by, bz - lnz * 0.12, 0.32 * bbFade, 2, 1.0, 0.86, 0.42, 0.90 * bbFade, timeSec * 18, true);
             }
             const mFlightP = clamp((pHead - prepFrac) / Math.max(0.05, 1.0 - prepFrac), 0, 1);
-            const [mpx, mpy, mpz] = ptAt(mFlightP);
-            const [mtx, mty, mtz] = ptAt(Math.max(0, mFlightP - tailSpan));
+            const [mpx, mpy, mpz] = rpgPtAt(mFlightP);
+            const [mtx, mty, mtz] = rpgPtAt(Math.max(0, mFlightP - 0.16));
             const flyProjMesh = isRpg ? pg7vMesh : rocketMesh;
             if (flyProjMesh) {
               const yaw = Math.atan2(-(mpz - mtz), mpx - mtx);
               const pitch = Math.atan2(mpy - mty, Math.max(0.05, Math.hypot(mpx - mtx, mpz - mtz)));
               this._bindPbrAttribs(P, flyProjMesh);
-              const scFly = isRpg ? 0.92 : 0.54;
+              const scFly = isRpg ? 1.04 : 0.56;
               mat4TRS(mpx, mpy, mpz, mFlightP * 4.5, yaw, pitch, scFly, scFly, scFly, this._fxModelMat);
               mat4Mul(this.camera.vpMat, this._fxModelMat, mvp);
               gl.uniformMatrix4fv(P.u.uModel, false, this._fxModelMat);
               gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-              gl.uniform1f(P.u.uEmissive, 0.16);
-              gl.uniform3f(P.u.uTint, 0.88, 0.92, 0.84);
+              gl.uniform1f(P.u.uEmissive, 0.22);
+              gl.uniform3f(P.u.uTint, 0.90, 0.93, 0.86);
               gl.drawArrays(gl.TRIANGLES, 0, flyProjMesh.count);
             }
+            if (isRpg && mFlightP >= 0.78 && this._stage516Telemetry) {
+              if (Math.hypot(mpx - endWx, mpy - endWy, mpz - endWz) <= Math.max(1.35, dTot * 0.26)) {
+                this._stage516Telemetry.rpgTrajectoryToTargetOk = true;
+              }
+            }
             if (this.vfx) {
-              if (isRpg) s4b.rpgTrailActive = true;
-              // Continuous dense smoke core via pre-allocated _rpgTrailRibbonPool + pushPooledRibbon (0 GC!)
+              if (isRpg) {
+                s4b.rpgTrailActive = true;
+                // Audit 0 flat white low-poly triangles on RPG exhaust/trail!
+                if (this._stage516Telemetry) {
+                  const rbs = this.vfx._lpRibbons || [];
+                  for (let ri = 0; ri < rbs.length; ri++) {
+                    if (rbs[ri]?.active) this._stage516Telemetry.rpgFlatWhiteTriangleDefectCount++;
+                  }
+                  const lps = this.vfx._lpSmokePuffs || [];
+                  for (let li = 0; li < lps.length; li++) {
+                    if (lps[li]?.active && lps[li].tag === 3) this._stage516Telemetry.rpgFlatWhiteTriangleDefectCount++;
+                  }
+                }
+              }
               if (isRpg && rpgRibbonCursor < this._rpgTrailRibbonPool.length) {
-                const [smX, smY, smZ] = ptAt(Math.max(0, mFlightP - 0.38));
+                const [smX, smY, smZ] = rpgPtAt(Math.max(0, mFlightP - 0.34));
                 const rSlot = this._rpgTrailRibbonPool[rpgRibbonCursor++];
                 rSlot.x0 = smX; rSlot.y0 = smY; rSlot.z0 = smZ;
                 rSlot.x1 = mpx; rSlot.y1 = mpy; rSlot.z1 = mpz;
-                rSlot.width = 0.082;
-                rSlot.width1 = 0.036;
-                rSlot.r = 0.80; rSlot.g = 0.82; rSlot.b = 0.84;
-                rSlot.a = 0.68;
+                rSlot.width = 0.068;
+                rSlot.width1 = 0.032;
+                rSlot.r = 0.76; rSlot.g = 0.77; rSlot.b = 0.79;
+                rSlot.a = 0.56;
                 this.vfx.pushPooledRibbon(rSlot);
               }
-              // Bright orange-white sustainer motor core at rocket tail + narrow ragged light-gray low-poly smoke ribbon!
-              const coreBoost = mFlightP < 0.28 ? 1.25 : 0.95;
-              this.vfx.emitFrameBillboard(mpx, mpy, mpz, 0.28 * coreBoost, 2, 1.0, 0.90, 0.54, 0.98, timeSec * 14, true);
+              const coreBoost = mFlightP < 0.28 ? 1.25 : 0.98;
+              this.vfx.emitFrameBillboard(mpx, mpy, mpz, 0.28 * coreBoost, 2, 1.0, 0.90, 0.52, 0.98, timeSec * 14, true);
               this.vfx.emitFrameRibbon(
-                mtx * 0.28 + mpx * 0.72, mty * 0.28 + mpy * 0.72, mtz * 0.28 + mpz * 0.72,
-                mpx, mpy, mpz, 0.056, 1.0, 0.78, 0.34, 0.96, true
+                mtx * 0.24 + mpx * 0.76, mty * 0.24 + mpy * 0.76, mtz * 0.24 + mpz * 0.76,
+                mpx, mpy, mpz, 0.056, 1.0, 0.76, 0.30, 0.96, true
               );
               fx.trailAccum = (fx.trailAccum || 0) + dtMs;
-              if (fx.trailAccum >= 18) {
+              if (fx.trailAccum >= 22) {
                 fx.trailAccum = 0;
-                const px0 = fx.hasPrevR ? fx.prevRx : (sx + lnx * 0.24);
-                const py0 = fx.hasPrevR ? fx.prevRy : sy;
-                const pz0 = fx.hasPrevR ? fx.prevRz : (sz + lnz * 0.24);
+                const px0 = fx.hasPrevR ? fx.prevRx : muzStartX;
+                const py0 = fx.hasPrevR ? fx.prevRy : muzStartY;
+                const pz0 = fx.hasPrevR ? fx.prevRz : muzStartZ;
                 this.vfx.spawnRpgSmokeRibbonStep?.(px0, py0, pz0, mpx, mpy, mpz, gY);
                 fx.prevRx = mpx; fx.prevRy = mpy; fx.prevRz = mpz; fx.hasPrevR = true;
               }
@@ -20314,12 +21274,13 @@ export class Renderer3D {
             flightP = clamp((pHead - relLead) / Math.max(0.05, 1.0 - relLead), 0, 1);
             if (!isSmokeCan) {
               s4b.grenadeArcActive = true;
-              // Stage 4B Node 1A: Ballistic parabolic arc (0.00..0.72) -> physical ground bounce (0.72..0.90) -> short skip/roll (0.90..1.00) -> blast!
+              // Stage 5.16 Node 2.3: Smooth ballistic parabolic arc (0.00..0.88) -> heavy grounded contact & short deadened ground slide (0.88..1.00) -> blast!
+              // ZERO rubber upward bounce!
               const floorY = y1Ground + 0.052;
-              if (flightP < 0.72) {
-                const uA = flightP / 0.72;
-                const uPrev = Math.max(0, (flightP - 0.03) / 0.72);
-                const hDist = 0.82;
+              if (flightP < 0.88) {
+                const uA = flightP / 0.88;
+                const uPrev = Math.max(0, (flightP - 0.03) / 0.88);
+                const hDist = 0.96;
                 gx = x0 + (x1 - x0) * (uA * hDist);
                 gz = z0 + (z1 - z0) * (uA * hDist);
                 gy = Math.max(floorY, y0 + (floorY - y0) * uA + Math.sin(uA * Math.PI) * arcH);
@@ -20330,35 +21291,24 @@ export class Renderer3D {
                 gvy = (gy - pyPrev) * 22.0;
                 gvz = (gz - pzPrev) * 22.0;
               } else {
-                if (!fx.bounced1) {
-                  fx.bounced1 = true;
-                  fx.bounceCount = (fx.bounceCount || 0) + 1;
-                  s4b.grenadeBounceCount = (s4b.grenadeBounceCount || 0) + 1;
-                  const bx1 = x0 + (x1 - x0) * 0.82;
-                  const bz1 = z0 + (z1 - z0) * 0.82;
+                if (!fx.landedThud) {
+                  fx.landedThud = true;
+                  const bx1 = x0 + (x1 - x0) * 0.96;
+                  const bz1 = z0 + (z1 - z0) * 0.96;
                   this.vfx?.spawnGrenadeBounceDust?.(bx1, y1Ground, bz1);
                 }
-                if (flightP < 0.90) {
-                  // Primary damped ground bounce hop (0.82 -> 0.96, peak height 0.34m)
-                  const b1 = (flightP - 0.72) / 0.18;
-                  const hFrac = 0.82 + 0.14 * b1;
-                  gx = x0 + (x1 - x0) * hFrac;
-                  gz = z0 + (z1 - z0) * hFrac;
-                  gy = floorY + Math.sin(b1 * Math.PI) * 0.34;
-                  gvx = (x1 - x0) * 0.9;
-                  gvy = Math.cos(b1 * Math.PI) * 2.2;
-                  gvz = (z1 - z0) * 0.9;
-                } else {
-                  // Short secondary skip/roll settling onto target center (0.96 -> 1.00)
-                  const b2 = (flightP - 0.90) / 0.10;
-                  const hFrac = 0.96 + 0.04 * b2;
-                  gx = x0 + (x1 - x0) * hFrac;
-                  gz = z0 + (z1 - z0) * hFrac;
-                  gy = floorY + Math.sin(b2 * Math.PI) * 0.09;
-                  gvx = (x1 - x0) * 0.35;
-                  gvy = 0.25;
-                  gvz = (z1 - z0) * 0.35;
-                }
+                const slideU = clamp((flightP - 0.88) / 0.12, 0, 1);
+                const slideEase = 1.0 - (1.0 - slideU) * (1.0 - slideU);
+                const hFrac = 0.96 + 0.04 * slideEase;
+                gx = x0 + (x1 - x0) * hFrac;
+                gz = z0 + (z1 - z0) * hFrac;
+                gy = floorY;
+                gvx = (x1 - x0) * 0.18 * (1.0 - slideU);
+                gvy = 0.0;
+                gvz = (z1 - z0) * 0.18 * (1.0 - slideU);
+              }
+              if ((fx.bounceCount || 0) > 0 && this._stage516Telemetry) {
+                this._stage516Telemetry.grenadeRubberBounceCount += fx.bounceCount;
               }
             } else {
               const [fxp, fyp, fzp] = ptAt(flightP);
@@ -20449,37 +21399,97 @@ export class Renderer3D {
               this.vfx.emitFrameRibbon(enTx * 0.34 + px * 0.66, enTy * 0.34 + py * 0.66, enTz * 0.34 + pz * 0.66, px, py, pz, w * 0.46, 1.0, 0.97, 0.74, 1.0, true);
               this.vfx.emitFrameBillboard(px, py, pz, fx.heavy ? 0.36 : 0.28, 2, 1.0, 0.88, 0.50, 0.98, timeSec * 18, true);
             } else if (isMgBurst) {
-              // Slot 1 — Автомат (Эталон А3, 0.00–1.00s):
-              // 0.00–0.12s shoulder weld; 0.12–0.55s 3 crisp impulses (120, 265, 410ms); 0.55–1.00s recovery + smoke fade!
-              // Dense forward cone of sharp orange-white sparks + warm amber asphalt/wall flash + 2 small dark-gray faceted low-poly smoke puffs!
-              // ZERO big white blobs, ZERO solid laser beams!
+              // Stage 5.16 Node 2.2 — Multi-Shooter Rifle / MG Burst:
+              // 2..3 living shooters emit 4 synchronized short muzzle flashes (105, 215, 325, 435ms) + fast incandescent tracers to target!
               const bnx = fx.burstNx ?? ((x1 - x0) / (Math.hypot(x1 - x0, z1 - z0) || 1));
               const bnz = fx.burstNz ?? ((z1 - z0) / (Math.hypot(x1 - x0, z1 - z0) || 1));
               const brx = fx.burstRightX ?? -bnz;
               const brz = fx.burstRightZ ?? bnx;
+              const endWxM = Number.isFinite(fx.impWx) ? fx.impWx : x1;
+              const endWyM = Number.isFinite(fx.impWy) ? fx.impWy : y1;
+              const endWzM = Number.isFinite(fx.impWz) ? fx.impWz : z1;
+              const liveMuz = fx.shooterUid != null ? this._liveSquadMuzzles.get(fx.shooterUid) : null;
+              const nShooters = clamp(fx.shooterCount || (liveMuz ? Math.min(3, liveMuz.count) : 2), 1, 3);
+              const getMuz = (si, outIdx) => {
+                if (liveMuz && si < liveMuz.count && liveMuz.x[si] !== 0) {
+                  return [liveMuz.x[si], liveMuz.y[si], liveMuz.z[si]];
+                }
+                const lat = si === 0 ? 0.0 : (si === 1 ? -0.22 : 0.22);
+                const fwd = si === 0 ? 0.14 : -0.06;
+                return [
+                  x0 + bnx * fwd + brx * lat,
+                  y0 + (outIdx % 2 === 0 ? 0.01 : -0.01),
+                  z0 + bnz * fwd + brz * lat
+                ];
+              };
               const elMs = fx.elapsed;
               const impFired = fx.impulsesFired || 0;
-              const nextThreshold = impFired === 0 ? 120 : impFired === 1 ? 265 : impFired === 2 ? 410 : 99999;
-              if (elMs >= nextThreshold && impFired < 3) {
+              const nextThreshold = impFired === 0 ? 105 : impFired === 1 ? 215 : impFired === 2 ? 325 : impFired === 3 ? 435 : 99999;
+              if (elMs >= nextThreshold && impFired < 4) {
                 fx.impulsesFired = impFired + 1;
                 fx.lastImpulseMs = elMs;
-                const jSide = impFired === 1 ? 0.014 : -0.012;
-                const mx = x0 + brx * jSide;
-                const my = y0 + (impFired === 1 ? 0.008 : -0.006);
-                const mz = z0 + brz * jSide;
-                this.vfx.spawnRifleImpulseLowPoly?.(mx, my, mz, bnx, -0.02, bnz, y0Ground);
-                this.vfx.spawnEjectedCasing?.(mx - bnx * 0.12, my - 0.02, mz - bnz * 0.12, brx, brz, bnx, bnz, 1);
-                // Brief warm amber ground/concrete rim flash under boots & nearest wall edge!
-                this._pushBlastFlash(mx + bnx * 0.36, y0Ground + 0.34, mz + bnz * 0.36, 5.2, 1.72, 135, 0, false, false, true);
+                if (Array.isArray(fx.impTimes)) fx.impTimes[impFired] = elMs;
+                for (let si = 0; si < nShooters; si++) {
+                  const [mx, my, mz] = getMuz(si, impFired);
+                  this.vfx.spawnRifleImpulseLowPoly?.(mx, my, mz, bnx, -0.02, bnz, y0Ground);
+                  if (si === 0 || impFired % 2 === 0) {
+                    this.vfx.spawnEjectedCasing?.(mx - bnx * 0.12, my - 0.02, mz - bnz * 0.12, brx, brz, bnx, bnz, 1);
+                  }
+                }
+                const [mx0, , mz0] = getMuz(0, impFired);
+                this._pushBlastFlash(mx0 + bnx * 0.36, y0Ground + 0.36, mz0 + bnz * 0.36, 4.6, 1.35, 105, 0, false, false, true);
+                if (this._stage516Telemetry) {
+                  this._stage516Telemetry.rifleBurstMuzzleFlashCount += nShooters;
+                  if (nShooters > this._stage516Telemetry.rifleBurstPeakSimultaneousFlashes) {
+                    this._stage516Telemetry.rifleBurstPeakSimultaneousFlashes = nShooters;
+                  }
+                  this._stage516Telemetry.rifleBurstTracerCount += nShooters;
+                }
               }
-              // Crisp tiny 72ms orange-white muzzle-brake star glint at impulse peak (NO laser beam, NO big white blob!)
+              // Synchronized crisp 68ms muzzle flashes at all 2..3 firing barrels!
               const sinceImp = elMs - (fx.lastImpulseMs ?? -999);
-              if (sinceImp >= 0 && sinceImp < 72) {
-                const glA = 1.0 - sinceImp / 72;
-                this.vfx.emitFrameBillboard(
-                  x0 + bnx * 0.06, y0, z0 + bnz * 0.06,
-                  0.22 + glA * 0.08, 2, 1.0, 0.90, 0.54, 0.98 * glA, (fx.impulsesFired || 1) * 1.1, true
-                );
+              if (sinceImp >= 0 && sinceImp < 68) {
+                const glA = 1.0 - sinceImp / 68;
+                for (let si = 0; si < nShooters; si++) {
+                  const [mx, my, mz] = getMuz(si, fx.impulsesFired || 1);
+                  this.vfx.emitFrameBillboard(
+                    mx + bnx * 0.05, my, mz + bnz * 0.05,
+                    0.24 + glA * 0.09, 2, 1.0, 0.90, 0.52, 0.98 * glA, (fx.impulsesFired || 1) * 1.1 + si * 0.9, true
+                  );
+                }
+              }
+              // Fast readable tracer rounds flying from each shooter's barrel to the target surface across all 4 impulses!
+              const impArr = fx.impTimes;
+              if (Array.isArray(impArr)) {
+                const travelMs = 108;
+                for (let k = 0; k < 4; k++) {
+                  const tStart = impArr[k];
+                  if (tStart < 0) continue;
+                  for (let si = 0; si < nShooters; si++) {
+                    const ageT = elMs - (tStart + si * 16);
+                    if (ageT < 0 || ageT > travelMs) continue;
+                    const uH = clamp(ageT / travelMs, 0.04, 1.0);
+                    const uT = Math.max(0, uH - 0.36);
+                    const [mx, my, mz] = getMuz(si, k);
+                    const dispLat = ((k % 2 === 0 ? 1 : -1) * 0.07) + (si - 1) * 0.06;
+                    const dispY = ((k + si) % 3 - 1) * 0.05;
+                    const txEnd = endWxM + brx * dispLat;
+                    const tyEnd = endWyM + dispY;
+                    const tzEnd = endWzM + brz * dispLat;
+                    const hx = mx + (txEnd - mx) * uH;
+                    const hy = my + (tyEnd - my) * uH;
+                    const hz = mz + (tzEnd - mz) * uH;
+                    const lx = mx + (txEnd - mx) * uT;
+                    const ly = my + (tyEnd - my) * uT;
+                    const lz = mz + (tzEnd - mz) * uT;
+                    this.vfx.emitFrameRibbon(lx, ly, lz, hx, hy, hz, 0.054, 1.0, 0.56, 0.14, 0.96, true);
+                    this.vfx.emitFrameRibbon(
+                      lx * 0.40 + hx * 0.60, ly * 0.40 + hy * 0.60, lz * 0.40 + hz * 0.60,
+                      hx, hy, hz, 0.024, 1.0, 0.96, 0.72, 1.0, true
+                    );
+                    this.vfx.emitFrameBillboard(hx, hy, hz, 0.16, 2, 1.0, 0.88, 0.48, 0.92, 0, true);
+                  }
+                }
               }
             } else {
               if (isCannonShell) {
