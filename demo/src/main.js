@@ -3471,6 +3471,8 @@ export class GameLoop {
         this._recomputeHighlights();
         this._updateHoverContext();
         this.ui.updateHud(s, this.uiState);
+      } else {
+        this.renderer?.renderer3d?.ensureSquadCamInwardOnTileChange?.(s, su, this.uiState);
       }
       return true;
     }
@@ -10279,6 +10281,7 @@ export class GameLoop {
           } else if (this.uiState.immersionCamMode) {
             this._syncImmersionCameraForContext({ silent: true });
           } else if (this.isSquadCamActive()) {
+            this.renderer?.renderer3d?.ensureSquadCamInwardOnTileChange?.(s, su, this.uiState);
             this._evaluateSquadCamRadioDispatch();
           }
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
@@ -12273,9 +12276,17 @@ export class GameLoop {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
-        if (this.uiState.graphicsMode === '3d' && !this.isSquadCamActive() && (e.buttons & 2) !== 0) {
-          // Overview mode RMB drag orbit only (SquadCam stays strictly locked to 4 discrete Q/E cardinal angles!)
-          this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+        if (this.uiState.graphicsMode === '3d' && (e.buttons & 2) !== 0) {
+          if (this.isSquadCamActive()) {
+            this._squadRmbOrbitAccum = (this._squadRmbOrbitAccum || 0) - dx * 0.0085;
+            if (Math.abs(this._squadRmbOrbitAccum) >= 0.36) {
+              const stepDir = this._squadRmbOrbitAccum > 0 ? 1 : -1;
+              this._squadRmbOrbitAccum = 0;
+              this.renderer?.stepSquadCamCardinal?.(stepDir);
+            }
+          } else {
+            this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+          }
         } else if (!this.isSquadCamActive()) {
           this.renderer.panBy(-dx, -dy, this.state);
         }
@@ -12315,6 +12326,7 @@ export class GameLoop {
 
     window.addEventListener('mouseup', () => {
       dragging = false;
+      this._squadRmbOrbitAccum = 0;
       if (dragged) {
         if (dragResetTimer) clearTimeout(dragResetTimer);
         dragResetTimer = setTimeout(() => {

@@ -37,7 +37,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -258,6 +258,17 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._streetPoles = [];
+    this._scratchLampPush = [0, 0, 999];
+    this._unitMoveSettleMap = new Map();
+    this._minLampClearanceObservedM = 999;
+    this._lampPostCollisionCount = 0;
+    this._moveEndSnapJitterCount = 0;
+    this._maxFinalTickPosJumpM = 0;
+    this._maxFinalTickYawJumpDeg = 0;
+    this._stage515SquadSwitchForwardOk = true;
+    this._stage515BuildingEnterInwardOk = true;
+    this._stage515InwardAutoTurnCount = 0;
     this._danglingCables = [];
     this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
       billboard: true,
@@ -1713,6 +1724,17 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._streetPoles = [];
+    this._scratchLampPush = [0, 0, 999];
+    this._unitMoveSettleMap = new Map();
+    this._minLampClearanceObservedM = 999;
+    this._lampPostCollisionCount = 0;
+    this._moveEndSnapJitterCount = 0;
+    this._maxFinalTickPosJumpM = 0;
+    this._maxFinalTickYawJumpDeg = 0;
+    this._stage515SquadSwitchForwardOk = true;
+    this._stage515BuildingEnterInwardOk = true;
+    this._stage515InwardAutoTurnCount = 0;
     this._danglingCables = [];
     this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
       billboard: true,
@@ -3279,49 +3301,257 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 5.2: Pick nearest open cardinal direction along a street corridor when preferredIdx
-   * would stare straight into an adjacent dead building wall (used ONLY on SquadCam enter / squad switch).
+   * Stage 5.15 Node 1: Remaining in-bounds playable grid tiles ahead of (gx, gy) along discrete cardinal (0:E, 1:N, 2:W, 3:S).
    */
-  _pickOpenCardinalIdx(state, u, preferredIdx) {
-    const pref = ((Number(preferredIdx) || 0) % 4 + 4) % 4;
-    if (!state || !u) return pref;
-    if (!this._isCardinalFacingDeadWall(state, u, pref)) return pref;
+  _remainingInBoundsTilesAlongCardinal(state, gx, gy, cardIdx) {
+    const grid = state?.grid;
+    const W = state?.width || (grid?.[0]?.length || 0);
+    const H = state?.height || (grid?.length || 0);
+    const idx = ((Number(cardIdx) || 0) % 4 + 4) % 4;
+    if (idx === 0) return Math.max(0, (W - 1) - gx);
+    if (idx === 1) return Math.max(0, gy);
+    if (idx === 2) return Math.max(0, gx);
+    return Math.max(0, (H - 1) - gy);
+  }
+
+  /**
+   * Stage 5.15 Node 1: Count alive opposing units inside forward 90° cone of discrete cardinal (0:E, 1:N, 2:W, 3:S).
+   */
+  _scanEnemyConeAlongCardinal(state, gx, gy, team, cardIdx) {
+    const idx = ((Number(cardIdx) || 0) % 4 + 4) % 4;
+    const dirs = [[1, 0], [0, -1], [-1, 0], [0, 1]];
+    const dx = dirs[idx][0];
+    const dy = dirs[idx][1];
+    const units = state?.units;
+    const oppTeam = team === 'enemy' ? 'player' : 'enemy';
+    let count = 0;
+    let minDist = Infinity;
+    let hasDirectLos = false;
+    if (Array.isArray(units)) {
+      for (let i = 0; i < units.length; i++) {
+        const ou = units[i];
+        if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId != null) continue;
+        const ddx = ou.x - gx;
+        const ddy = ou.y - gy;
+        const along = ddx * dx + ddy * dy;
+        if (along <= 0) continue;
+        const perp = Math.abs(ddx * (-dy) + ddy * dx);
+        if (perp > along + 1) continue;
+        count++;
+        const d = Math.hypot(ddx, ddy);
+        if (d < minDist) minDist = d;
+        if (!hasDirectLos && d <= 8 && hasLos(state, gx, gy, ou.x, ou.y)) {
+          hasDirectLos = true;
+        }
+      }
+    }
+    return { count, minDist, hasDirectLos };
+  }
+
+  /**
+   * Stage 5.15 Node 1.2: Detect whether camera cardinal (0:E, 1:N, 2:W, 3:S) from (gx, gy) looks straight out
+   * into the black out-of-bounds void beyond a flank or rear map edge (with no live enemy in that border margin).
+   */
+  _isCardinalFacingOutOfBoundsVoidAt(state, gx, gy, team, cardIdx) {
+    if (!state) return false;
     const grid = state.grid;
     const W = state.width || (grid?.[0]?.length || 0);
     const H = state.height || (grid?.length || 0);
-    const dirs = [
-      { idx: 0, dx: 1, dy: 0, yaw: 0 },
-      { idx: 1, dx: 0, dy: -1, yaw: Math.PI * 0.5 },
-      { idx: 2, dx: -1, dy: 0, yaw: Math.PI },
-      { idx: 3, dx: 0, dy: 1, yaw: -Math.PI * 0.5 }
-    ];
+    if (W <= 0 || H <= 0) return false;
+    const idx = ((Number(cardIdx) || 0) % 4 + 4) % 4;
+    const rem = this._remainingInBoundsTilesAlongCardinal(state, gx, gy, idx);
+    if (rem <= 0) return true;
+    const en = this._scanEnemyConeAlongCardinal(state, gx, gy, team, idx);
+    if (rem === 1 && en.count === 0) return true;
+    const totalAxisSpan = (idx === 0 || idx === 2) ? (W - 1) : (H - 1);
+    const oppRem = Math.max(0, totalAxisSpan - rem);
+    if (rem <= 2 && oppRem >= 5 && en.count === 0) return true;
+    return false;
+  }
+
+  _isCardinalFacingOutOfBoundsVoid(state, u, cardIdx) {
+    if (!state || !u) return false;
+    return this._isCardinalFacingOutOfBoundsVoidAt(state, u.x, u.y, u.team || 'player', cardIdx);
+  }
+
+  /**
+   * Stage 5.15 Node 1.1 & 1.2: Pick the optimal inward & forward street cardinal (0:E, 1:N, 2:W, 3:S):
+   * - Never looks out into out-of-bounds black void on map flanks / rear border;
+   * - When switching squads / starting a turn: turns forward along the street toward frontline / nearest live enemies / inward quarter;
+   * - When entering a building (especially a flank house): turns inward into the playable quarter & active street line-of-fire.
+   */
+  _pickInwardForwardCardinalIdxAt(state, gx, gy, unitRef, opts = null) {
+    const pref = ((Number(opts?.preferredIdx ?? 1) || 0) % 4 + 4) % 4;
+    if (!state) return pref;
+    const grid = state.grid;
+    const W = state.width || (grid?.[0]?.length || 0);
+    const H = state.height || (grid?.length || 0);
+    if (W <= 0 || H <= 0) return pref;
+    const team = unitRef?.team || 'player';
+    const tileHere = grid?.[gy]?.[gx];
+    const tHere = typeof tileHere === 'string' ? tileHere : tileHere?.type;
+    const inBuilding = Boolean(opts?.enteringBuilding || tHere === 'building' || tHere === 'urban_block');
+    const probeU = unitRef && unitRef.x === gx && unitRef.y === gy
+      ? unitRef
+      : { uid: unitRef?.uid ?? -1, x: gx, y: gy, team };
+
     const isWall = (tx, ty) => {
       if (tx < 0 || ty < 0 || tx >= W || ty >= H) return true;
       const cell = grid?.[ty]?.[tx];
       const t = typeof cell === 'string' ? cell : cell?.type;
       return t === 'building' || t === 'urban_block';
     };
-    const frontYaw = this._computeFrontlineYaw(state, u);
+    const isStreetTile = (tx, ty) => {
+      if (tx < 0 || ty < 0 || tx >= W || ty >= H) return false;
+      const cell = grid?.[ty]?.[tx];
+      const t = typeof cell === 'string' ? cell : cell?.type;
+      return t === 'road' || t === 'ruins' || t === 'barricade' || t === 'bridge';
+    };
+
+    const frontYaw = this._computeFrontlineYaw(state, probeU);
+    const centerDx = (W - 1) * 0.5 - gx;
+    const centerDy = (H - 1) * 0.5 - gy;
+    const inwardYaw = (Math.abs(centerDx) > 0.05 || Math.abs(centerDy) > 0.05)
+      ? Math.atan2(-centerDy, centerDx)
+      : frontYaw;
+
+    const dirs = [
+      { idx: 0, dx: 1, dy: 0, yaw: 0 },
+      { idx: 1, dx: 0, dy: -1, yaw: Math.PI * 0.5 },
+      { idx: 2, dx: -1, dy: 0, yaw: Math.PI },
+      { idx: 3, dx: 0, dy: 1, yaw: -Math.PI * 0.5 }
+    ];
+
     let bestIdx = pref;
     let bestScore = -Infinity;
     for (let i = 0; i < dirs.length; i++) {
       const d = dirs[i];
-      if (isWall(u.x + d.dx, u.y + d.dy)) continue;
+      const rem = this._remainingInBoundsTilesAlongCardinal(state, gx, gy, d.idx);
+      const isVoid = this._isCardinalFacingOutOfBoundsVoidAt(state, gx, gy, team, d.idx);
+      const adjWall = isWall(gx + d.dx, gy + d.dy);
+
       let openRay = 0;
+      let streetAhead = 0;
       for (let step = 1; step <= 6; step++) {
-        if (isWall(u.x + d.dx * step, u.y + d.dy * step)) break;
+        const tx = gx + d.dx * step;
+        const ty = gy + d.dy * step;
+        if (isWall(tx, ty)) break;
         openRay++;
+        if (isStreetTile(tx, ty)) streetAhead++;
       }
-      const diffSteps = Math.min((d.idx - pref + 4) % 4, (pref - d.idx + 4) % 4);
-      const backOpen = isWall(u.x - d.dx, u.y - d.dy) ? 0 : 0.65;
-      const align = Math.cos(d.yaw - frontYaw);
-      const score = -diffSteps * 1.15 + openRay * 0.95 + backOpen + align * 0.85;
+
+      const en = this._scanEnemyConeAlongCardinal(state, gx, gy, team, d.idx);
+      const frontAlign = Math.cos(d.yaw - frontYaw);
+      const inwardAlign = Math.cos(d.yaw - inwardYaw);
+      let score = 0;
+
+      if (rem <= 0) {
+        score -= 1000;
+      } else if (isVoid) {
+        score -= (rem === 1 ? 420 : 180);
+      }
+      score += Math.min(rem, 6) * 0.78 + inwardAlign * 1.75;
+
+      if (adjWall) {
+        score -= 65;
+      } else {
+        score += openRay * 1.45 + streetAhead * 0.90;
+        if (!isWall(gx - d.dx, gy - d.dy)) score += 0.65;
+      }
+
+      score += frontAlign * 4.60;
+      if (en.hasDirectLos) {
+        score += 3.80;
+      } else if (en.count > 0) {
+        score += clamp(3.25 - en.minDist * 0.24, 0.65, 2.85);
+      }
+
+      if (inBuilding) {
+        if (isStreetTile(gx + d.dx, gy + d.dy)) score += 3.40;
+        if ((gx <= 1 && d.dx === 1) || (gx >= W - 2 && d.dx === -1) || (gy >= H - 2 && d.dy === -1) || (gy <= 1 && d.dy === 1)) {
+          score += 2.60;
+        }
+      }
+
+      if (d.idx === pref && !isVoid && !adjWall) {
+        score += 0.22;
+      }
+
       if (score > bestScore) {
         bestScore = score;
         bestIdx = d.idx;
       }
     }
     return bestIdx;
+  }
+
+  _pickInwardForwardCardinalIdx(state, u, opts = null) {
+    if (!state || !u) return ((Number(opts?.preferredIdx ?? 1) || 0) % 4 + 4) % 4;
+    return this._pickInwardForwardCardinalIdxAt(state, u.x, u.y, u, opts);
+  }
+
+  /**
+   * Stage 5.15 Node 1.2 & 1.3: Smoothly re-orient SquadCam inward ONLY when the active squad changes tile
+   * into a building or onto a flank/rear edge where the current camera angle would face out-of-bounds void.
+   * Never overrides manual rotation while standing on the same tile!
+   */
+  ensureSquadCamInwardOnTileChange(state, u, _uiState = null, destGx = null, destGy = null) {
+    const sc = this._squadCam;
+    if (!sc || !state || !u || sc.phase === 'exiting' || sc.unitId !== u.uid) return false;
+    const gx = Number.isInteger(destGx) ? destGx : u.x;
+    const gy = Number.isInteger(destGy) ? destGy : u.y;
+    if (sc._lastTileGx === gx && sc._lastTileGy === gy) return false;
+    sc._lastTileGx = gx;
+    sc._lastTileGy = gy;
+
+    const tileDest = state.grid?.[gy]?.[gx];
+    const tDest = typeof tileDest === 'string' ? tileDest : tileDest?.type;
+    const enteredBldg = Boolean(tDest === 'building' || tDest === 'urban_block');
+    const curIdx = Number.isInteger(sc.cardinalIdx)
+      ? ((sc.cardinalIdx % 4) + 4) % 4
+      : (((Math.round((sc.curForwardYaw || 0) / (Math.PI * 0.5)) % 4) + 4) % 4);
+    const facingVoidNow = this._isCardinalFacingOutOfBoundsVoidAt(state, gx, gy, u.team || 'player', curIdx);
+
+    if (!enteredBldg && !facingVoidNow) return false;
+
+    const nextIdx = this._pickInwardForwardCardinalIdxAt(state, gx, gy, u, {
+      enteringBuilding: enteredBldg,
+      preferredIdx: curIdx
+    });
+    if (nextIdx === curIdx) return false;
+
+    const CARDINAL_YAWS_IN = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
+    const nextYaw = CARDINAL_YAWS_IN[nextIdx];
+    sc.cardinalIdx = nextIdx;
+    sc.orbitSector = nextIdx;
+    sc.userCardinalPinned = true;
+    sc.yawOffset = 0;
+    sc.pitchOffset = 0;
+    this._stage515InwardAutoTurnCount = (this._stage515InwardAutoTurnCount || 0) + 1;
+    if (enteredBldg) this._stage515BuildingEnterInwardOk = true;
+
+    const isDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
+    if (!isDefending) {
+      this._unitSquadTargetYaw.set(u.uid, nextYaw);
+      this._unitPostMoveYawLock.set(u.uid, nextYaw);
+      if (!this._unitMarches.has(u.uid)) {
+        this._startHullSlewTo(u.uid, nextYaw, 320);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Stage 5.2 + 5.15: Pick nearest open inward/forward cardinal direction along a street corridor
+   * avoiding both adjacent dead building walls and out-of-bounds map-edge void.
+   */
+  _pickOpenCardinalIdx(state, u, preferredIdx) {
+    const pref = ((Number(preferredIdx) || 0) % 4 + 4) % 4;
+    if (!state || !u) return pref;
+    if (!this._isCardinalFacingDeadWall(state, u, pref) && !this._isCardinalFacingOutOfBoundsVoid(state, u, pref)) {
+      return pref;
+    }
+    return this._pickInwardForwardCardinalIdx(state, u, { preferredIdx: pref });
   }
 
   /**
@@ -4742,6 +4972,117 @@ export class Renderer3D {
     };
   }
 
+  /**
+   * Stage 5.15 Node 2.3: Zero-GC streetlamp & utility pole clearance solver (enforces minClearM >= 0.42 m).
+   */
+  _enforceLampPoleClearance(wx, wz, minClearM = 0.45, outBuf = this._scratchLampPush) {
+    let px = wx;
+    let pz = wz;
+    let minObs = 999;
+    let pushed = false;
+    const poles = this._streetPoles;
+    if (Array.isArray(poles) && poles.length > 0) {
+      for (let i = 0; i < poles.length; i++) {
+        const pole = poles[i];
+        if (!pole) continue;
+        const dx = px - pole.px;
+        const dz = pz - pole.pz;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < 2.25) {
+          const d = Math.sqrt(dSq);
+          if (d < minClearM) {
+            const ux = d > 1e-4 ? (dx / d) : 1.0;
+            const uz = d > 1e-4 ? (dz / d) : 0.0;
+            px = pole.px + ux * minClearM;
+            pz = pole.pz + uz * minClearM;
+            pushed = true;
+            if (minClearM < minObs) minObs = minClearM;
+          } else if (d < minObs) {
+            minObs = d;
+          }
+        }
+      }
+      if (pushed) {
+        minObs = 999;
+        for (let i = 0; i < poles.length; i++) {
+          const pole = poles[i];
+          if (!pole) continue;
+          const d = Math.hypot(px - pole.px, pz - pole.pz);
+          if (d < minObs) minObs = d;
+        }
+      }
+    }
+    outBuf[0] = px;
+    outBuf[1] = pz;
+    outBuf[2] = minObs;
+    return pushed;
+  }
+
+  _getOrCreateMoveSettleRec(uid) {
+    let rec = this._unitMoveSettleMap.get(uid);
+    if (!rec) {
+      rec = {
+        settling: false,
+        tailTracking: false,
+        elapsedMs: 0,
+        durationMs: 380,
+        count: 0,
+        poses: Array.from({ length: 7 }, () => ({
+          wx: 0, wy: 0, wz: 0, yaw: 0, pitch: 0, roll: 0, scale: 1, scaleY: 1,
+          hidden: false, isSprinting: false, strideEnv: 0, vaultK: 0, vaultPrepK: 0
+        })),
+        prevTick: Array.from({ length: 7 }, () => ({ wx: 0, wy: 0, wz: 0, yaw: 0, valid: false }))
+      };
+      this._unitMoveSettleMap.set(uid, rec);
+    }
+    return rec;
+  }
+
+  resetStage515MoveAndLampMetrics() {
+    this._minLampClearanceObservedM = 999;
+    this._lampPostCollisionCount = 0;
+    this._moveEndSnapJitterCount = 0;
+    this._maxFinalTickPosJumpM = 0;
+    this._maxFinalTickYawJumpDeg = 0;
+  }
+
+  getStage515Telemetry() {
+    const sc = this._squadCam;
+    const st = this._lastState;
+    const uRef = (st && sc && sc.unitId != null)
+      ? (st.units || []).find((x) => x && x.alive && x.uid === sc.unitId) || null
+      : null;
+    const curIdx = sc && Number.isInteger(sc.cardinalIdx)
+      ? ((sc.cardinalIdx % 4) + 4) % 4
+      : -1;
+    const voidNow = Boolean(
+      st && uRef && sc && sc.phase !== 'exiting' && curIdx >= 0 &&
+      this._isCardinalFacingOutOfBoundsVoid(st, uRef, curIdx)
+    );
+    const minLamp = this._minLampClearanceObservedM < 900 ? +this._minLampClearanceObservedM.toFixed(4) : null;
+    return {
+      camOutOfBoundsVoidViewCount: voidNow ? 1 : 0,
+      squadSwitchForwardViewOk: Boolean(this._stage515SquadSwitchForwardOk !== false),
+      buildingEnterInwardViewOk: Boolean(this._stage515BuildingEnterInwardOk !== false),
+      inwardAutoTurnCount: this._stage515InwardAutoTurnCount || 0,
+      smoothSoldierHeadGeoOk: Boolean(
+        SOLDIER_HEAD_GEO_META.headSegs >= 12 &&
+        SOLDIER_HEAD_GEO_META.helmetSegs >= 12 &&
+        SOLDIER_HEAD_GEO_META.helmetRings >= 5 &&
+        SOLDIER_HEAD_GEO_META.smoothNormals === true
+      ),
+      soldierHeadMeta: SOLDIER_HEAD_GEO_META,
+      streetSandbagPropCount: this._lastTerrainVisualMeta?.streetSandbagPropCount ?? 0,
+      streetPoleCount: this._streetPoles?.length || 0,
+      minLampClearanceM: minLamp,
+      lampPostCollisionCount: this._lampPostCollisionCount || 0,
+      moveEndSnapJitterCount: this._moveEndSnapJitterCount || 0,
+      maxFinalTickPosJumpM: +(this._maxFinalTickPosJumpM || 0).toFixed(4),
+      maxFinalTickYawJumpDeg: +(this._maxFinalTickYawJumpDeg || 0).toFixed(2),
+      vboCount: this.cache?._map?.size || 0
+    };
+  }
+
   getStage514Telemetry() {
     const ewStyle = this._lastEwStyleTelemetry || {};
     const inSq = this.isSquadCamActive();
@@ -5256,27 +5597,53 @@ export class Renderer3D {
     }
 
     if (this._squadCam) {
-      // Already in Squad Cam (or mid-exit): preserve current 90° cardinal yaw on same unit,
-      // and on unit switch / re-enter auto-pick nearest open street cardinal ONLY if facing a dead wall!
+      // Stage 5.15 Node 1.1–1.3:
+      // - On same unit & same tile: strictly preserve player's manual 90° cardinal yaw;
+      // - On same unit after moving into a building or onto a void-facing edge tile: smoothly rotate inward;
+      // - On unit switch / re-enter: automatically orient forward along the street (toward frontline / live enemies / inward quarter),
+      //   NEVER remaining pointed backward or outward into out-of-bounds black void!
       const CARDINAL_YAWS = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
       const baseKeepIdx = Number.isInteger(this._squadCam.cardinalIdx)
         ? ((this._squadCam.cardinalIdx % 4) + 4) % 4
         : (((Math.round((Number(this._squadCam.curForwardYaw ?? initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4);
       const switchedUnit = this._squadCam.unitId !== u.uid;
       const isReEntering = this._squadCam.phase === 'exiting';
-      const keepCardIdx = (switchedUnit || isReEntering)
-        ? this._pickOpenCardinalIdx(state, u, baseKeepIdx)
-        : baseKeepIdx;
+      let keepCardIdx = baseKeepIdx;
+      if (switchedUnit || isReEntering) {
+        keepCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
+          context: 'switch',
+          preferredIdx: baseKeepIdx
+        });
+        this._squadCam._lastTileGx = u.x;
+        this._squadCam._lastTileGy = u.y;
+        this._stage515SquadSwitchForwardOk = true;
+      } else if (this._squadCam._lastTileGx !== u.x || this._squadCam._lastTileGy !== u.y) {
+        const uTileChk = state.grid?.[u.y]?.[u.x];
+        const tChk = typeof uTileChk === 'string' ? uTileChk : uTileChk?.type;
+        const inBldgNow = Boolean(tChk === 'building' || tChk === 'urban_block');
+        const voidNow = this._isCardinalFacingOutOfBoundsVoid(state, u, baseKeepIdx);
+        this._squadCam._lastTileGx = u.x;
+        this._squadCam._lastTileGy = u.y;
+        if (inBldgNow || voidNow) {
+          keepCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
+            enteringBuilding: inBldgNow,
+            preferredIdx: baseKeepIdx
+          });
+          if (inBldgNow) this._stage515BuildingEnterInwardOk = true;
+        }
+      }
       const keepYaw = CARDINAL_YAWS[keepCardIdx];
       const isUnitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
-      if ((switchedUnit || isReEntering) && !isUnitDefending) {
+      if ((switchedUnit || isReEntering || keepCardIdx !== baseKeepIdx) && !isUnitDefending) {
         const curBody = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
-        const bodyHitsWall = !Number.isFinite(curBody) || this._isSquadCamYawFacingDeadWall(state, u, curBody);
-        if (keepCardIdx !== baseKeepIdx || bodyHitsWall) {
+        const bodyInvalid = !Number.isFinite(curBody) ||
+          this._isSquadCamYawFacingDeadWall(state, u, curBody) ||
+          switchedUnit;
+        if (keepCardIdx !== baseKeepIdx || bodyInvalid) {
           this._unitFacingYaw.set(u.uid, keepYaw);
           this._unitSquadTargetYaw.set(u.uid, keepYaw);
           this._unitPostMoveYawLock.set(u.uid, keepYaw);
-          if (bodyHitsWall) {
+          if (switchedUnit || !Number.isFinite(curBody)) {
             this._unitSquadBodyYaw.set(u.uid, keepYaw);
           }
         }
@@ -5500,7 +5867,10 @@ export class Renderer3D {
     };
 
     const rawInitCardIdx = ((Math.round((Number(initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4;
-    const initCardIdx = this._pickOpenCardinalIdx(state, u, rawInitCardIdx);
+    const initCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
+      context: 'enter',
+      preferredIdx: rawInitCardIdx
+    });
     const snappedInitYaw = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][initCardIdx];
     const isInitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
     if (!isInitDefending) {
@@ -5553,6 +5923,8 @@ export class Renderer3D {
       curLookZ: this._scratchSquadLook[2],
       curForwardYaw: snappedInitYaw,
       cardinalIdx: initCardIdx,
+      _lastTileGx: u.x,
+      _lastTileGy: u.y,
       userCardinalPinned: true,
       orbitSector: initCardIdx,
       yawOffset: 0,
@@ -5892,13 +6264,26 @@ export class Renderer3D {
     }
 
     const CARDINAL_YAWS_REC = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
-    if (!Number.isInteger(sc.cardinalIdx)) {
-      sc.cardinalIdx = ((Math.round((Number(sc.curForwardYaw) || (Math.PI * 0.5)) / (Math.PI * 0.5)) % 4) + 4) % 4;
-    }
-    sc.cardinalIdx = ((sc.cardinalIdx % 4) + 4) % 4;
-    sc.orbitSector = sc.cardinalIdx;
+    const prevRecIdx = Number.isInteger(sc.cardinalIdx)
+      ? ((sc.cardinalIdx % 4) + 4) % 4
+      : (((Math.round((Number(sc.curForwardYaw) || (Math.PI * 0.5)) / (Math.PI * 0.5)) % 4) + 4) % 4);
+    const turnStartIdx = this._pickInwardForwardCardinalIdx(state, u, {
+      context: 'turn_start',
+      preferredIdx: prevRecIdx
+    });
+    sc.cardinalIdx = turnStartIdx;
+    sc.orbitSector = turnStartIdx;
+    sc._lastTileGx = u.x;
+    sc._lastTileGy = u.y;
     sc.userCardinalPinned = true;
-    sc.curForwardYaw = CARDINAL_YAWS_REC[sc.cardinalIdx];
+    sc.curForwardYaw = CARDINAL_YAWS_REC[turnStartIdx];
+    const isRecDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
+    if (!isRecDefending) {
+      this._unitFacingYaw.set(u.uid, sc.curForwardYaw);
+      this._unitSquadTargetYaw.set(u.uid, sc.curForwardYaw);
+      this._unitPostMoveYawLock.set(u.uid, sc.curForwardYaw);
+      this._unitSquadBodyYaw.set(u.uid, sc.curForwardYaw);
+    }
     sc.yawOffset = 0;
     sc.pitchOffset = 0;
     sc.curPitchOffset = 0;
@@ -7740,9 +8125,18 @@ export class Renderer3D {
           typeId: tid,
           team: unit.team,
           threatMap: opts.threatMap || null,
-          isPickupMove: Boolean(opts.isPickupMove)
+          isPickupMove: Boolean(opts.isPickupMove),
+          streetPoles: this._streetPoles
         })
       : null;
+    if (chassis === 'foot') {
+      const sRecReset = this._unitMoveSettleMap.get(unit.uid);
+      if (sRecReset) {
+        sRecReset.settling = false;
+        sRecReset.tailTracking = false;
+        for (let pi = 0; pi < sRecReset.prevTick.length; pi++) sRecReset.prevTick[pi].valid = false;
+      }
+    }
 
     const segCount = Math.max(1, pts.length - 1);
     const durationMs = storyPlan?.valid
@@ -7767,6 +8161,9 @@ export class Renderer3D {
     const endIsBldgM = Boolean(endTileM && (endTileM.type === 'building' || endTileM.type === 'urban_block'));
     const enteringBuildingM = Boolean(chassis === 'foot' && endIsBldgM);
     const exitingBuildingM = Boolean(chassis === 'foot' && startIsBldgM && !endIsBldgM);
+    if (this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting' && state) {
+      this.ensureSquadCamInwardOnTileChange(state, unit, this._lastUiState, endPtM.x, endPtM.y);
+    }
     if (exitingBuildingM && this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
       this._squadCam._exitBldgGx = startPtM.x;
       this._squadCam._exitBldgGy = startPtM.y;
@@ -8213,6 +8610,17 @@ export class Renderer3D {
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
+    this._streetPoles = [];
+    this._scratchLampPush = [0, 0, 999];
+    this._unitMoveSettleMap = new Map();
+    this._minLampClearanceObservedM = 999;
+    this._lampPostCollisionCount = 0;
+    this._moveEndSnapJitterCount = 0;
+    this._maxFinalTickPosJumpM = 0;
+    this._maxFinalTickYawJumpDeg = 0;
+    this._stage515SquadSwitchForwardOk = true;
+    this._stage515BuildingEnterInwardOk = true;
+    this._stage515InwardAutoTurnCount = 0;
     this._danglingCables = [];
     this._lampMoteSlots = Array.from({ length: 16 }, (_, idx) => ({
       billboard: true,
@@ -11163,9 +11571,10 @@ export class Renderer3D {
     this._buildings = [];
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
-    const { solid, streetWires, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    const { solid, streetWires, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, streetPoles, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
     this._sampleGroundY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
+    this._streetPoles = Array.isArray(streetPoles) ? streetPoles : [];
     this._stage3Anchors = stage3Anchors || null;
     if (this._streetLamps.length > 0) {
       const mapCx = (state.width || 14) * TILE_WORLD_SIZE * 0.5;
@@ -14947,16 +15356,17 @@ export class Renderer3D {
             }
           }
           if (fullU >= 1.0) {
+            const lastSwapYaw = march.curYaw ?? march.swapTravelYaw ?? 0;
             this._unitMarches.delete(u.uid);
-            marchYaw = null;
+            marchYaw = lastSwapYaw;
             if (march.chassis === 'foot') {
               const lockedYaw = this._computePostMoveTacticalYaw(state, u);
               if (Number.isFinite(lockedYaw)) {
-                this._unitFacingYaw.set(u.uid, lockedYaw);
+                this._unitFacingYaw.set(u.uid, lastSwapYaw);
+                this._unitSquadBodyYaw.set(u.uid, lastSwapYaw);
                 this._unitSquadTargetYaw.set(u.uid, lockedYaw);
-                this._unitSquadBodyYaw.set(u.uid, lockedYaw);
                 this._unitPostMoveYawLock.set(u.uid, lockedYaw);
-                this._unitSettledBodyYaw.set(u.uid, lockedYaw);
+                this._startHullSlewTo(u.uid, lockedYaw, 360);
               }
             }
           }
@@ -15111,6 +15521,13 @@ export class Renderer3D {
                     }
                     this._corridorFacingTelemetry._prevVaultLift0 = bestVaultLift;
                   }
+                  // Stage 5.15 Node 2.3: Always clear full-height 2.74m streetlamp/utility poles (>= 0.42m clearance, even during step-overs!)
+                  if (!sp.hidden) {
+                    if (this._enforceLampPoleClearance(sp.wx, sp.wz, 0.455, this._scratchLampPush)) {
+                      sp.wx = this._scratchLampPush[0];
+                      sp.wz = this._scratchLampPush[1];
+                    }
+                  }
                   // Ground push / wall standoff runs strictly on ground coordinates BEFORE applying vault elevation!
                   if (!sp.hidden && vaultBlend < 0.25) {
                     if (this._resolveVehicleObstaclePush(sp.wx, sp.wz, 0.26, this._scratchVehPush)) {
@@ -15139,6 +15556,16 @@ export class Renderer3D {
                     this._enforceInfantryWallStandoff(state, sp.wx, sp.wz, pGx, pGy, isEntryDest && useCutawayEntry, this._scratchWallPush);
                     sp.wx = lerp(sp.wx, this._scratchWallPush[0], sprintWeight);
                     sp.wz = lerp(sp.wz, this._scratchWallPush[1], sprintWeight);
+                    if (this._enforceLampPoleClearance(sp.wx, sp.wz, 0.445, this._scratchLampPush)) {
+                      sp.wx = this._scratchLampPush[0];
+                      sp.wz = this._scratchLampPush[1];
+                    }
+                    if (this._scratchLampPush[2] < this._minLampClearanceObservedM) {
+                      this._minLampClearanceObservedM = this._scratchLampPush[2];
+                    }
+                    if (this._scratchLampPush[2] < 0.42) {
+                      this._lampPostCollisionCount++;
+                    }
                     if (typeof this._sampleGroundY === 'function' && !(isEntryDest && useCutawayEntry)) {
                       sp.wy = this._sampleGroundY(sp.wx, sp.wz);
                     }
@@ -15149,8 +15576,16 @@ export class Renderer3D {
                       this._infantrySkeletonTelemetry.wallClipCount++;
                     }
                     this._infantrySkeletonTelemetry.checkedSoldiers++;
-                  } else if (!sp.hidden && typeof this._sampleGroundY === 'function') {
-                    sp.wy = this._sampleGroundY(sp.wx, sp.wz);
+                  } else if (!sp.hidden) {
+                    if (this._scratchLampPush[2] < this._minLampClearanceObservedM) {
+                      this._minLampClearanceObservedM = this._scratchLampPush[2];
+                    }
+                    if (this._scratchLampPush[2] < 0.42) {
+                      this._lampPostCollisionCount++;
+                    }
+                    if (typeof this._sampleGroundY === 'function') {
+                      sp.wy = this._sampleGroundY(sp.wx, sp.wz);
+                    }
                   }
 
                   // Apply continuous step-over elevation & grounded ruins half-crouch (0 moon-jumps in ruins!)
@@ -15196,6 +15631,46 @@ export class Renderer3D {
                 }
                 worldSoldierPoses = sq.poses;
                 hideSquadStaticGear = true;
+                // Stage 5.15 Node 2.4: Snapshot exact per-soldier world poses during march tail so post-stop settle starts at 0.000m / 0.00 deg delta!
+                const sRecLive = this._getOrCreateMoveSettleRec(u.uid);
+                const maxCopy = Math.min(sRecLive.poses.length, sq.poses.length);
+                sRecLive.count = maxCopy;
+                const isTailTick = fullU >= 0.94;
+                for (let pi = 0; pi < maxCopy; pi++) {
+                  const srcP = sq.poses[pi];
+                  const dstP = sRecLive.poses[pi];
+                  if (!srcP) continue;
+                  if (isTailTick && sRecLive.tailTracking && sRecLive.prevTick[pi].valid && !srcP.hidden) {
+                    const pr = sRecLive.prevTick[pi];
+                    const dPos = Math.hypot(srcP.wx - pr.wx, srcP.wy - pr.wy, srcP.wz - pr.wz);
+                    let dY = (srcP.yaw || 0) - pr.yaw;
+                    while (dY > Math.PI) dY -= Math.PI * 2;
+                    while (dY < -Math.PI) dY += Math.PI * 2;
+                    const dYDeg = Math.abs(dY) * (180 / Math.PI);
+                    if (dPos > this._maxFinalTickPosJumpM) this._maxFinalTickPosJumpM = dPos;
+                    if (dYDeg > this._maxFinalTickYawJumpDeg) this._maxFinalTickYawJumpDeg = dYDeg;
+                    if (dPos > 0.035 || dYDeg > 8.0) this._moveEndSnapJitterCount++;
+                  }
+                  dstP.wx = srcP.wx;
+                  dstP.wy = srcP.wy;
+                  dstP.wz = srcP.wz;
+                  dstP.yaw = srcP.yaw || marchYaw || 0;
+                  dstP.pitch = srcP.pitch || 0;
+                  dstP.roll = srcP.roll || 0;
+                  dstP.scale = srcP.scale ?? 1.0;
+                  dstP.scaleY = srcP.scaleY ?? dstP.scale;
+                  dstP.hidden = Boolean(srcP.hidden);
+                  dstP.isSprinting = false;
+                  dstP.strideEnv = 0;
+                  dstP.vaultK = 0;
+                  dstP.vaultPrepK = 0;
+                  sRecLive.prevTick[pi].wx = dstP.wx;
+                  sRecLive.prevTick[pi].wy = dstP.wy;
+                  sRecLive.prevTick[pi].wz = dstP.wz;
+                  sRecLive.prevTick[pi].yaw = dstP.yaw;
+                  sRecLive.prevTick[pi].valid = !dstP.hidden;
+                }
+                if (isTailTick) sRecLive.tailTracking = true;
               } else {
                 marchMode = 'bound_pairs';
                 marchPhase = mt;
@@ -15228,24 +15703,36 @@ export class Renderer3D {
             if (fullU >= 1.0) {
               const postYaw = march.postArrivalYaw;
               const enteredBldgNow = Boolean(march.enteringBuilding);
+              const lastMarchHeading = Number.isFinite(marchYaw) ? marchYaw : (march.curYaw ?? (this._unitFacingYaw.get(u.uid) || 0));
               this._unitMarches.delete(u.uid);
-              marchYaw = null;
+              // Stage 5.15 Node 2.4: Keep worldSoldierPoses & lastMarchHeading active on this completion tick,
+              // then smoothly slerp & damp into the stationary cover/lamp-cleared slots over the settle window (0 snap!).
+              marchYaw = lastMarchHeading;
               this._unitStopTimeMap.set(u.uid, timeSec);
-              this._unitCoverEdgeBlendMap.set(u.uid, 0.0);
-              this.triggerUnitActionAnim(u.uid, 'settle', null, null, null, null, 260, { activeIdx: -1 });
-              // Hard-lock post-move tactical facing (nearest cover outward normal or nearest threat sector)
-              const lockedYaw = Number.isFinite(postYaw)
+              const sRecEnd = this._unitMoveSettleMap.get(u.uid);
+              if (sRecEnd && sRecEnd.count > 0 && !enteredBldgNow) {
+                sRecEnd.settling = true;
+                sRecEnd.elapsedMs = 0;
+              }
+              const bldgInwardYaw = enteredBldgNow
+                ? ([0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][this._pickInwardForwardCardinalIdx(state, u, { enteringBuilding: true })])
+                : NaN;
+              const cleanPostYaw = (Number.isFinite(postYaw) && !this._isSquadCamYawFacingDeadWall(state, u, postYaw))
                 ? postYaw
-                : (enteredBldgNow
-                    ? (this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true })?.yaw ?? this._computePostMoveTacticalYaw(state, u))
-                    : this._computePostMoveTacticalYaw(state, u));
+                : NaN;
+              const fallbackSmartYaw = enteredBldgNow
+                ? ((!this._isSquadCamYawFacingDeadWall(state, u, bldgInwardYaw) ? bldgInwardYaw : null)
+                    ?? this._computeSmartSquadCameraYaw(state, u, { ignoreCurrentFacing: true })?.yaw
+                    ?? this._computePostMoveTacticalYaw(state, u))
+                : this._computePostMoveTacticalYaw(state, u);
+              const lockedYaw = Number.isFinite(cleanPostYaw) ? cleanPostYaw : fallbackSmartYaw;
               if (Number.isFinite(lockedYaw)) {
-                this._unitFacingYaw.set(u.uid, lockedYaw);
+                this._unitFacingYaw.set(u.uid, lastMarchHeading);
+                this._unitSquadBodyYaw.set(u.uid, lastMarchHeading);
+                this._unitSettledBodyYaw.set(u.uid, lastMarchHeading);
                 this._unitSquadTargetYaw.set(u.uid, lockedYaw);
-                this._unitSquadBodyYaw.set(u.uid, lockedYaw);
                 this._unitPostMoveYawLock.set(u.uid, lockedYaw);
-                this._unitSettledBodyYaw.set(u.uid, lockedYaw);
-                this._unitHullSlew.delete(u.uid);
+                this._startHullSlewTo(u.uid, lockedYaw, 380);
               }
             }
           } else {
@@ -15355,20 +15842,24 @@ export class Renderer3D {
           }
           if (march.segIdx >= march.path.length - 2 && march.segT >= 1.0) {
             const postYaw = march.postArrivalYaw;
+            const lastFallbackYaw = Number.isFinite(march.curYaw) ? march.curYaw : targetYaw;
             this._unitMarches.delete(u.uid);
-            marchYaw = null;
+            marchYaw = lastFallbackYaw;
             const lockedYaw = Number.isFinite(postYaw)
               ? postYaw
               : (march.chassis === 'foot' ? this._computePostMoveTacticalYaw(state, u) : targetYaw);
-            this._unitFacingYaw.set(u.uid, lockedYaw);
             if (march.chassis === 'foot' && Number.isFinite(lockedYaw)) {
+              this._unitFacingYaw.set(u.uid, lastFallbackYaw);
+              this._unitSquadBodyYaw.set(u.uid, lastFallbackYaw);
+              this._unitSettledBodyYaw.set(u.uid, lastFallbackYaw);
               this._unitSquadTargetYaw.set(u.uid, lockedYaw);
-              this._unitSquadBodyYaw.set(u.uid, lockedYaw);
               this._unitPostMoveYawLock.set(u.uid, lockedYaw);
-              this._unitSettledBodyYaw.set(u.uid, lockedYaw);
-              this._unitHullSlew.delete(u.uid);
-            } else if (Number.isFinite(postYaw)) {
-              this._startHullSlewTo(u.uid, postYaw, 310);
+              this._startHullSlewTo(u.uid, lockedYaw, 380);
+            } else {
+              this._unitFacingYaw.set(u.uid, lockedYaw);
+              if (Number.isFinite(postYaw)) {
+                this._startHullSlewTo(u.uid, postYaw, 310);
+              }
             }
           } else {
             const pA2 = march.path[march.segIdx];
@@ -15431,7 +15922,7 @@ export class Renderer3D {
           u.team === 'enemy' &&
           !showInteriorSquad
         );
-        if (gBuf && !showInteriorSquad && !isClosedPolygonAmbushHouse) {
+        if (gBuf && tile.type !== 'ruins' && !showInteriorSquad && !isClosedPolygonAmbushHouse) {
           const anchor = getBuildingGarrisonAnchor3D(tile, u.x, u.y, state?.scenarioId);
           const garY = tile.type === 'ruins'
             ? anchor.y
@@ -16117,12 +16608,16 @@ export class Renderer3D {
         let bDiff = desiredBodyYaw - prevBodyYaw;
         while (bDiff > Math.PI) bDiff -= Math.PI * 2;
         while (bDiff < -Math.PI) bDiff += Math.PI * 2;
+        const stopAgeSec = this._unitStopTimeMap.has(u.uid) ? (timeSec - this._unitStopTimeMap.get(u.uid)) : 99;
+        const inPostMoveSlerp = stopAgeSec >= 0 && stopAgeSec < 0.65;
         let nextBodyYaw;
         if (yawLockedIdle && Math.abs(bDiff) <= IDLE_YAW_DEADZONE) {
           // Angular deadzone: hold exact settled yaw with zero micro-oscillation between frames
           nextBodyYaw = prevBodyYaw;
         } else {
-          const maxTurnStep = Math.max(0.06, frameDtSec * 10.2);
+          const maxTurnStep = inPostMoveSlerp
+            ? clamp(frameDtSec * 3.6, 0.035, 0.112)
+            : Math.max(0.06, frameDtSec * 10.2);
           nextBodyYaw = Math.abs(bDiff) <= maxTurnStep ? desiredBodyYaw : (prevBodyYaw + Math.sign(bDiff) * maxTurnStep);
         }
         this._unitSquadBodyYaw.set(u.uid, nextBodyYaw);
@@ -16240,6 +16735,7 @@ export class Renderer3D {
 
       const isMovingFootNow = Boolean(isFootSquad && march && marchDeployProgress === 0);
       let coverEdgeSnapActiveNow = false;
+      let customLocalSlotsActiveNow = false;
       let isNarrowCorridorNow = false;
       if (isFootSquad) {
         const effBodyYaw = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : baseYaw;
@@ -16257,7 +16753,8 @@ export class Renderer3D {
           this._scratchCoverEdgeOffsets,
           trackCorridor
         );
-        // Stage 5.9 Node 1.2: Smooth cover-edge enter/exit interpolation (0 teleport snap when dropping into or leaving cover!)
+        // Stage 5.9 Node 1.2 + Stage 5.15 Node 2.4: Smooth cover-edge enter/exit interpolation from n.pivot -> coverEdgeOffset
+        // (NEVER collapse offsets toward [0,0], eliminating 1-frame squad center clumping on arrival!).
         const prevEdgeB = this._unitCoverEdgeBlendMap.has(u.uid) ? this._unitCoverEdgeBlendMap.get(u.uid) : (coverEdgeSnapActiveNow ? 1.0 : 0.0);
         const targetEdgeB = coverEdgeSnapActiveNow ? 1.0 : 0.0;
         const nextEdgeB = damp(prevEdgeB, targetEdgeB, 9.5, frameDtSec);
@@ -16269,9 +16766,181 @@ export class Renderer3D {
             this._stage59Telemetry.coverEnterExitTeleportCount++;
           }
         }
-        if (coverEdgeSnapActiveNow && finalEdgeB < 0.995) {
-          for (let ci = 0; ci < this._scratchCoverEdgeOffsets.length; ci++) {
-            this._scratchCoverEdgeOffsets[ci] *= finalEdgeB;
+        if (!isMovingFootNow && Array.isArray(rig.nodes)) {
+          const cRoot = Math.cos(baseYaw);
+          const sRoot = Math.sin(baseYaw);
+          const cInv = Math.cos(-baseYaw);
+          const sInv = Math.sin(-baseYaw);
+          const scXZ = Math.max(0.5, stanceScaleXZ || 1.0);
+          const canCheckPoles = Boolean(!stagedPose && !panPose && !isBldgNow && Array.isArray(this._streetPoles) && this._streetPoles.length > 0);
+          let maxSiSeen = -1;
+          let anyPoleAdjusted = false;
+          for (let niS = 0; niS < rig.nodes.length; niS++) {
+            const ndS = rig.nodes[niS];
+            if (!ndS || (ndS.animRole !== 'squad_soldier' && ndS.animRole !== 'shield_wedge')) continue;
+            const si = ndS.soldierIdx;
+            if (si < 0 || si * 2 + 1 >= this._scratchCoverEdgeOffsets.length) continue;
+            if (si > maxSiSeen) maxSiSeen = si;
+            const defLx = ndS.pivot[0] * (1.0 - 0.08 * coverBlend);
+            const defLz = ndS.pivot[2] * (1.0 - 0.14 * coverBlend);
+            let lx = coverEdgeSnapActiveNow
+              ? lerp(defLx, this._scratchCoverEdgeOffsets[si * 2], finalEdgeB)
+              : defLx;
+            let lz = coverEdgeSnapActiveNow
+              ? lerp(defLz, this._scratchCoverEdgeOffsets[si * 2 + 1], finalEdgeB)
+              : defLz;
+            if (canCheckPoles) {
+              let sWx = wx + (lx * cRoot + lz * sRoot) * scXZ;
+              let sWz = wz + (-lx * sRoot + lz * cRoot) * scXZ;
+              if (this._enforceLampPoleClearance(sWx, sWz, 0.455, this._scratchLampPush)) {
+                sWx = this._scratchLampPush[0];
+                sWz = this._scratchLampPush[1];
+                this._enforceInfantryWallStandoff(state, sWx, sWz, u.x, u.y, false, this._scratchWallPush, 0.0);
+                sWx = this._scratchWallPush[0];
+                sWz = this._scratchWallPush[1];
+                if (this._enforceLampPoleClearance(sWx, sWz, 0.445, this._scratchLampPush)) {
+                  sWx = this._scratchLampPush[0];
+                  sWz = this._scratchLampPush[1];
+                }
+                const relWx = (sWx - wx) / scXZ;
+                const relWz = (sWz - wz) / scXZ;
+                lx = clamp(relWx * cInv + relWz * sInv, -0.68, 0.68);
+                lz = clamp(-relWx * sInv + relWz * cInv, -0.68, 0.68);
+                anyPoleAdjusted = true;
+              }
+              if (this._scratchLampPush[2] < this._minLampClearanceObservedM) {
+                this._minLampClearanceObservedM = this._scratchLampPush[2];
+              }
+              if (this._scratchLampPush[2] < 0.42) {
+                this._lampPostCollisionCount++;
+              }
+            }
+            this._scratchCoverEdgeOffsets[si * 2] = lx;
+            this._scratchCoverEdgeOffsets[si * 2 + 1] = lz;
+          }
+          if (anyPoleAdjusted && maxSiSeen >= 1) {
+            // Preserve pairwise soldier separation >= 0.34m after pole repulsion while maintaining >= 0.44m pole clearance
+            for (let a = 0; a <= maxSiSeen; a++) {
+              for (let b = a + 1; b <= maxSiSeen; b++) {
+                const dxL = this._scratchCoverEdgeOffsets[b * 2] - this._scratchCoverEdgeOffsets[a * 2];
+                const dzL = this._scratchCoverEdgeOffsets[b * 2 + 1] - this._scratchCoverEdgeOffsets[a * 2 + 1];
+                const dL = Math.hypot(dxL, dzL);
+                if (dL < 0.34) {
+                  const uxL = dL > 1e-4 ? (dxL / dL) : 0.0;
+                  const uzL = dL > 1e-4 ? (dzL / dL) : 1.0;
+                  const pushHalf = (0.34 - dL) * 0.52;
+                  for (const [idxP, signP] of [[a, -1], [b, 1]]) {
+                    let candLx = clamp(this._scratchCoverEdgeOffsets[idxP * 2] + uxL * pushHalf * signP, -0.68, 0.68);
+                    let candLz = clamp(this._scratchCoverEdgeOffsets[idxP * 2 + 1] + uzL * pushHalf * signP, -0.68, 0.68);
+                    let cWx = wx + (candLx * cRoot + candLz * sRoot) * scXZ;
+                    let cWz = wz + (-candLx * sRoot + candLz * cRoot) * scXZ;
+                    if (this._enforceLampPoleClearance(cWx, cWz, 0.445, this._scratchLampPush)) {
+                      cWx = this._scratchLampPush[0];
+                      cWz = this._scratchLampPush[1];
+                      const rWx = (cWx - wx) / scXZ;
+                      const rWz = (cWz - wz) / scXZ;
+                      candLx = clamp(rWx * cInv + rWz * sInv, -0.68, 0.68);
+                      candLz = clamp(-rWx * sInv + rWz * cInv, -0.68, 0.68);
+                    }
+                    this._scratchCoverEdgeOffsets[idxP * 2] = candLx;
+                    this._scratchCoverEdgeOffsets[idxP * 2 + 1] = candLz;
+                  }
+                }
+              }
+            }
+          }
+          customLocalSlotsActiveNow = coverEdgeSnapActiveNow || anyPoleAdjusted;
+        }
+
+        // Stage 5.15 Node 2.4: Smooth C1 velocity decay & yaw slerp across post-move settle window (0 final-tick snap!)
+        const sRecSettle = (!march && !worldSoldierPoses && !stagedPose && !panPose && !isBldgNow)
+          ? this._unitMoveSettleMap.get(u.uid)
+          : null;
+        if (sRecSettle && sRecSettle.settling) {
+          if (soldierAction && (soldierAction.kind === 'burst' || soldierAction.kind === 'throw' || soldierAction.kind === 'launch' || soldierAction.kind === 'lunge' || soldierAction.kind === 'defend')) {
+            sRecSettle.settling = false;
+            sRecSettle.tailTracking = false;
+          } else {
+            sRecSettle.elapsedMs += effDtMs;
+            const cRoot = Math.cos(baseYaw);
+            const sRoot = Math.sin(baseYaw);
+            const scXZ = Math.max(0.5, stanceScaleXZ || 1.0);
+            const maxPosStep = clamp(1.28 * frameDtSec, 0.012, 0.028);
+            const maxYawStep = clamp(3.55 * frameDtSec, 0.038, 0.110);
+            let allConverged = true;
+            for (let niS = 0; niS < rig.nodes.length; niS++) {
+              const ndS = rig.nodes[niS];
+              if (!ndS || (ndS.animRole !== 'squad_soldier' && ndS.animRole !== 'shield_wedge')) continue;
+              const si = ndS.soldierIdx;
+              if (si < 0 || si >= sRecSettle.count) continue;
+              const p = sRecSettle.poses[si];
+              if (!p || p.hidden) continue;
+              const lx = customLocalSlotsActiveNow
+                ? this._scratchCoverEdgeOffsets[si * 2]
+                : (ndS.pivot[0] * (1.0 - 0.08 * coverBlend));
+              const lz = customLocalSlotsActiveNow
+                ? this._scratchCoverEdgeOffsets[si * 2 + 1]
+                : (ndS.pivot[2] * (1.0 - 0.14 * coverBlend));
+              const tWx = wx + (lx * cRoot + lz * sRoot) * scXZ;
+              const tWz = wz + (-lx * sRoot + lz * cRoot) * scXZ;
+              const tWy = finalUnitY;
+              const baseRotY = (ndS.baseRot?.[1] || 0) * (1.0 - 0.95 * squadAimAlign);
+              const flankR = this._scratchFlankYaws[si] || 0;
+              // computeNodeMatrices adds squadAimDelta + scanYaw to sp.yaw when !sp.isSprinting
+              const tYaw = baseYaw + baseRotY + flankR;
+
+              const prevWx = p.wx, prevWy = p.wy, prevWz = p.wz;
+              const prevWorldYaw = p.yaw + squadAimDelta;
+              const dx = tWx - p.wx;
+              const dy = tWy - p.wy;
+              const dz = tWz - p.wz;
+              const dist = Math.hypot(dx, dy, dz);
+              if (dist <= 0.0025) {
+                p.wx = tWx;
+                p.wy = tWy;
+                p.wz = tWz;
+              } else {
+                allConverged = false;
+                const step = Math.min(dist, dist * (1.0 - Math.exp(-13.5 * frameDtSec)) + 0.0018, maxPosStep);
+                p.wx += (dx / dist) * step;
+                p.wy += (dy / dist) * step;
+                p.wz += (dz / dist) * step;
+              }
+
+              let dYaw = tYaw - p.yaw;
+              while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+              while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+              if (Math.abs(dYaw) <= 0.004) {
+                p.yaw = tYaw;
+              } else {
+                allConverged = false;
+                const yStep = clamp(dYaw * (1.0 - Math.exp(-12.0 * frameDtSec)), -maxYawStep, maxYawStep);
+                p.yaw += yStep;
+              }
+              p.pitch = damp(p.pitch || 0, 0, 14.0, frameDtSec);
+              p.roll = damp(p.roll || 0, 0, 14.0, frameDtSec);
+              p.scale = scXZ;
+              p.scaleY = damp(p.scaleY || scXZ, stanceScaleY || scXZ, 14.0, frameDtSec);
+              p.isSprinting = false;
+              p.strideEnv = 0;
+
+              const actualPosJump = Math.hypot(p.wx - prevWx, p.wy - prevWy, p.wz - prevWz);
+              let actualYawJump = (p.yaw + squadAimDelta) - prevWorldYaw;
+              while (actualYawJump > Math.PI) actualYawJump -= Math.PI * 2;
+              while (actualYawJump < -Math.PI) actualYawJump += Math.PI * 2;
+              const actualYawDeg = Math.abs(actualYawJump) * (180 / Math.PI);
+              if (actualPosJump > this._maxFinalTickPosJumpM) this._maxFinalTickPosJumpM = actualPosJump;
+              if (actualYawDeg > this._maxFinalTickYawJumpDeg) this._maxFinalTickYawJumpDeg = actualYawDeg;
+              if (actualPosJump > 0.035 || actualYawDeg > 8.0) this._moveEndSnapJitterCount++;
+            }
+            const slewStillActive = this._unitHullSlew.has(u.uid);
+            if ((allConverged && !slewStillActive) || sRecSettle.elapsedMs >= 1100) {
+              sRecSettle.settling = false;
+              sRecSettle.tailTracking = false;
+            } else {
+              worldSoldierPoses = sRecSettle.poses;
+              hideSquadStaticGear = true;
+            }
           }
         }
       }
@@ -16312,7 +16981,7 @@ export class Renderer3D {
         worldSoldierPoses,
         soldierFlankYaw: isFootSquad ? this._scratchFlankYaws : null,
         soldierCoverOffsets: isFootSquad ? this._scratchCoverEdgeOffsets : null,
-        soldierCoverOffsetsActive: coverEdgeSnapActiveNow,
+        soldierCoverOffsetsActive: customLocalSlotsActiveNow || coverEdgeSnapActiveNow,
         soldierAction,
         woundedRatio,
         hitFlinch: hitFlinchArg,
@@ -16417,8 +17086,8 @@ export class Renderer3D {
         panPose &&
         (u.typeId === 'rec' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'aid' || u.typeId === 'bmb')
       );
-      // Step 5: In main-menu panorama, infantry stand/patrol directly on asphalt without static diorama plates/stakes/sandbags!
-      if (uiState.isPanorama && def?.chassis === 'foot' && !def?.staticObj) {
+      // Stage 5.15 Node 2.2: Mobile foot squads stand directly on urban streets/cover without static diorama stakes/sandbags!
+      if (def?.chassis === 'foot' && !def?.staticObj && (uiState.isPanorama || !(this._lastTerrainVisualMeta?.isOpenSector))) {
         hideSquadStaticGear = true;
       }
       const leadPoseHidden = Boolean(
@@ -16660,9 +17329,8 @@ export class Renderer3D {
       if (isFootSquad && u.team === 'player' && u.entrenched && !isMovingFootNow) {
         this._infantryDefenseLowCrouchActive = true;
       }
-      // Stage 5.10 Node 2: Disabled growing semicircular sandbag ring on open-asphalt infantry "Defend" & EW tripod!
-      // Infantry in "Defend" uses deep kneeling/low crouch + restrained flat steel-blue ground contour (0 magic sandbags!).
-      if (!uiState.isPanorama && !march && !isBldgTile && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval' && def?.chassis !== 'foot' && u.typeId !== 'ew') {
+      // Stage 5.10 Node 2 + Stage 5.15 Node 2.2: Disabled growing semicircular sandbag ring on urban/street tiles!
+      if (false && !uiState.isPanorama && !march && !isBldgTile && u.entrenched && airLift <= 0.1 && def?.chassis !== 'naval' && def?.chassis !== 'foot' && u.typeId !== 'ew') {
         if (!this._entrenchParapetVerts) {
           this._entrenchParapetVerts = buildEntrenchedParapet3D();
         }

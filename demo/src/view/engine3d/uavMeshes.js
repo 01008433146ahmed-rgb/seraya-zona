@@ -26,9 +26,11 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   const base = new MeshBuilder3D();
   // Natural crescent earthen foxhole berm blending smoothly into battlefield soil
   base.addSlopedEarthBerm(-0.08, 0.0, -0.04, 0.42, 0.84, 0.16, Math.PI * 0.45, Math.PI * 1.65, 12, [0.21, 0.17, 0.12]);
-  // Interlocking rounded sandbags protecting operators
-  base.addSandbagRow(-0.56, 0.0, 0.44, 0.50, 0.44, 5, 2, SANDBAG, 0.054);
-  base.addSandbagRow(0.50, 0.0, 0.44, 0.56, -0.22, 3, 2, SANDBAG, 0.054);
+  // Clean low concrete curb blocks protecting operators (0 street sandbags!)
+  const concCurb = [0.34, 0.35, 0.34];
+  const concBase = [0.25, 0.26, 0.26];
+  base.addBeveledBox(-0.04, 0.085, 0.44, 0.88, 0.17, 0.15, concCurb, 0.014, { sideBotCol: concBase, spec: 0.12 });
+  base.addBeveledBox(0.52, 0.085, 0.10, 0.15, 0.17, 0.52, concCurb, 0.014, { sideBotCol: concBase, spec: 0.12 });
 
   // Two sculpted modern UAV operators leaning forward over RC transmitter / rugged tablet
   base.addSoldier3D(0.18, 0.0, 0.14, -0.35, pal, { scale: 0.96, pose: 'fpv_op' });
@@ -155,13 +157,13 @@ function addFiberCrouchedOperator(upperMb, legsMb, cx, cz, yaw, pal, opts = {}) 
     spec: 0.05,
     heat: 0.78
   });
-  const [hx, hy, hz] = toL(0.068 * s, 0.525 * s, 0);
-  upperMb.addBox(hx, hy - 0.014 * s, hz, 0.084 * s, 0.082 * s, 0.078 * s, skin, { rotY: yaw, spec: 0.06, heat: 0.84 });
-  upperMb.addBeveledBox(hx - 0.008 * c * s, hy + 0.024 * s, hz + 0.008 * sn * s, 0.108 * s, 0.070 * s, 0.102 * s, helm, 0.020 * s, {
-    rotY: yaw,
-    spec: 0.08,
-    heat: 0.34
-  });
+  const [hx, hy, hz] = toL(0.058 * s, 0.468 * s, 0);
+  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.28, {
+    balaclava: [0.082, 0.086, 0.090],
+    helmet: helm,
+    goggle: [0.052, 0.064, 0.076],
+    headset: [0.088, 0.094, 0.096]
+  }, { skipGoggles: Boolean(opts.fpvGoggles) });
   if (opts.fpvGoggles) {
     const [gx, gy, gz] = toL(0.118 * s, 0.525 * s, 0);
     upperMb.addBox(gx, gy, gz, 0.046 * s, 0.038 * s, 0.082 * s, [0.09, 0.10, 0.12], { rotY: yaw, spec: 0.26, heat: 0.44 });
@@ -209,12 +211,12 @@ function buildFiberFpvCrewRig(pal) {
   hull.addBeveledBox(-0.56, 0.11,  0.26, 0.18, 0.22, 0.36, concDark, 0.014, { topCol: concCol, spec: 0.10 });
   hull.addBeveledBox(-0.18, 0.10, -0.48, 0.56, 0.20, 0.16, concCol, 0.014, { topCol: shadeCol(concCol, 1.05), sideBotCol: concDark, spec: 0.10 });
   hull.addBeveledBox(-0.18, 0.10,  0.48, 0.56, 0.20, 0.16, concCol, 0.014, { topCol: shadeCol(concCol, 1.05), sideBotCol: concDark, spec: 0.10 });
-  // Low sandbag courses along low flank/rear corners + low front-corner flank bags (leaving central front launch opening clean!)
-  hull.addSandbagRow(-0.56, 0.21, -0.38, -0.56, 0.38, 4, 1, bagCol, 0.042);
-  hull.addSandbagRow(-0.42, 0.19, -0.48,  0.14, -0.48, 4, 1, bagCol, 0.040);
-  hull.addSandbagRow(-0.42, 0.19,  0.48,  0.14,  0.48, 4, 1, bagCol, 0.040);
-  hull.addSandbagRow( 0.22, 0.0,  -0.46,  0.34, -0.26, 2, 2, bagCol, 0.042);
-  hull.addSandbagRow( 0.22, 0.0,   0.46,  0.34,  0.26, 2, 2, bagCol, 0.042);
+  // Stepped low concrete curb caps along flank/rear corners + front-corner concrete blocks (leaving central front launch opening clean, 0 street sandbags!)
+  hull.addBeveledBox(-0.56, 0.245, 0.0, 0.14, 0.07, 0.68, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox(-0.14, 0.225, -0.48, 0.50, 0.06, 0.13, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox(-0.14, 0.225,  0.48, 0.50, 0.06, 0.13, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox( 0.28, 0.075, -0.36, 0.16, 0.15, 0.22, concDark, 0.012, { rotY: -0.45, topCol: concCol, spec: 0.10 });
+  hull.addBeveledBox( 0.28, 0.075,  0.36, 0.16, 0.15, 0.22, concDark, 0.012, { rotY:  0.45, topCol: concCol, spec: 0.10 });
 
   // 2. Front launch crate-pedestal ("ящик-подставка") seated flush at y = 0.0 at front opening [0.48, 0.0, 0.0] (top = 0.16m)
   hull.addBeveledBox(0.48, 0.075, 0.0, 0.34, 0.15, 0.30, crateCol, 0.014, { topCol: shadeCol(crateCol, 1.12), spec: 0.14, heat: 0.24 });
