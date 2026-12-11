@@ -5857,6 +5857,89 @@ export class Renderer {
       squadObserver.team === 'player' &&
       !revealAll
     );
+
+    // Stage 5.16g Node 2: Crisp red tactical active-ambush warning shield on/above active ambush facades in SquadCam ONLY
+    // (0 new shaders/textures, Overview stays 100% clean, strictly synced to dark-crimson plinth glow lifecycle!).
+    if (isSquadCamNow && !uiState?.cinemaDemoActive && !uiState?.isPanorama && this.renderer3d?.camera?.vpMat) {
+      const ambAnchors = this.renderer3d.getActiveAmbushFacadeAnchors?.(state);
+      const ambCount = this.renderer3d.getActiveAmbushFacadeAnchorCount?.() || 0;
+      if (Array.isArray(ambAnchors) && ambCount > 0) {
+        const mVp = this.renderer3d.camera.vpMat;
+        const vwA = Math.max(1, ctx.canvas.width / (this.dpr || 1));
+        const vhA = Math.max(1, ctx.canvas.height / (this.dpr || 1));
+        const ambPulse = 0.88 + 0.12 * (0.5 + 0.5 * Math.sin((timeSec || 0) * ((Math.PI * 2) / 2.6)));
+        for (let ai = 0; ai < ambCount; ai++) {
+          const a = ambAnchors[ai];
+          if (!a || !a.active) continue;
+          if (strictSquadLos && squadObserver) {
+            const chebA = Math.max(Math.abs(a.gx - squadObserver.x), Math.abs(a.gy - squadObserver.y));
+            if (chebA > 1 && !hasLos(state, squadObserver.x, squadObserver.y, a.gx, a.gy)) continue;
+          }
+          const cw = mVp[3] * a.wx + mVp[7] * a.wy + mVp[11] * a.wz + mVp[15];
+          if (cw <= 0.12) continue;
+          const ndcX = (mVp[0] * a.wx + mVp[4] * a.wy + mVp[8] * a.wz + mVp[12]) / cw;
+          const ndcY = (mVp[1] * a.wx + mVp[5] * a.wy + mVp[9] * a.wz + mVp[13]) / cw;
+          const ndcZ = (mVp[2] * a.wx + mVp[6] * a.wy + mVp[10] * a.wz + mVp[14]) / cw;
+          if (ndcZ < -1 || ndcZ > 1 || Math.abs(ndcX) > 0.94 || Math.abs(ndcY) > 0.92) continue;
+          const sx = Math.round((ndcX * 0.5 + 0.5) * vwA);
+          const sy = Math.round((0.5 - ndcY * 0.5) * vhA);
+          const minTopY = Math.abs(sx - vwA * 0.5) < 210 ? 112 : 52;
+          if (sx < 44 || sx > vwA - 44 || sy < minTopY || sy > vhA - 120) continue;
+          if (sx < 274 && sy > vhA - 244) continue;
+
+          // Match HUD pentagonal shield aesthetic (#171c22 graphite fill + #e0312b border + crisp tactical ambush reticle + red chevron)
+          const hw = 13.0;
+          const hh = 15.0;
+          ctx.save();
+          ctx.translate(sx, sy);
+          ctx.globalAlpha = 0.94 * ambPulse;
+
+          ctx.beginPath();
+          ctx.moveTo(-hw, -hh);
+          ctx.lineTo(hw, -hh);
+          ctx.lineTo(hw, 3.5);
+          ctx.lineTo(0, hh);
+          ctx.lineTo(-hw, 3.5);
+          ctx.closePath();
+          ctx.fillStyle = 'rgba(23, 28, 34, 0.93)';
+          ctx.fill();
+          ctx.lineWidth = 1.75;
+          ctx.strokeStyle = '#e0312b';
+          ctx.lineJoin = 'miter';
+          ctx.stroke();
+
+          // Crisp tactical firing-sector crosshair & central alert bar (strict military HUD geometry, 0 cartoon icons)
+          ctx.strokeStyle = '#f1f5f9';
+          ctx.lineWidth = 1.35;
+          ctx.beginPath();
+          ctx.arc(0, -4.2, 5.2, 0, Math.PI * 2);
+          ctx.moveTo(-7.6, -4.2);
+          ctx.lineTo(-4.0, -4.2);
+          ctx.moveTo(4.0, -4.2);
+          ctx.lineTo(7.6, -4.2);
+          ctx.moveTo(0, -11.6);
+          ctx.lineTo(0, -8.2);
+          ctx.stroke();
+
+          ctx.fillStyle = '#f87171';
+          ctx.fillRect(-1.0, -6.9, 2.0, 3.3);
+          ctx.fillRect(-1.0, -2.5, 2.0, 1.6);
+
+          // Bottom crimson threat chevron matching #hud6a-fort-badges
+          ctx.fillStyle = '#e0312b';
+          ctx.beginPath();
+          ctx.moveTo(-6.2, 4.4);
+          ctx.lineTo(0, 8.6);
+          ctx.lineTo(6.2, 4.4);
+          ctx.lineTo(6.2, 6.9);
+          ctx.lineTo(0, 11.2);
+          ctx.lineTo(-6.2, 6.9);
+          ctx.closePath();
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
     const hasDirectSquadLos = (enemy) => {
       if (!strictSquadLos || !enemy || !squadObserver) return true;
       return hasLos(state, squadObserver.x, squadObserver.y, enemy.x, enemy.y);
