@@ -7,7 +7,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
-import { hasLos } from '../../core/map.js';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js';
 import { canExecutePlayerAttack } from '../../core/combat.js';
 import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
@@ -5468,6 +5468,7 @@ export class Renderer3D {
         }
       }
       // Spawn vivid muzzle flash at window/barrel + readable tracer burst to target!
+      this.invalidateAmbushOverlays();
       this.spawnIncomingFireFx3D(state, ev.fromX, ev.fromY, ev.toX, ev.toY, {
         heavy: ev.heavy,
         durationMs: ev.heavy ? 110 : 92,
@@ -7954,7 +7955,17 @@ export class Renderer3D {
     tel.idleActivePreviews = 0;
 
     const pv = uiState?.hoverWeaponPreview;
-    if (!pv || !this.vfx || !state || state.over || this.hasActiveOutgoingAttackFx()) return;
+    if (
+      !pv ||
+      !this.vfx ||
+      !state ||
+      state.over ||
+      uiState?.suppressAimLines ||
+      (this._aimLineSuppressMs || 0) > 0 ||
+      this.hasActiveOutgoingAttackFx()
+    ) {
+      return;
+    }
     const mode = pv.weaponMode;
     if (mode !== 'grenade' && mode !== 'rpg') return;
 
@@ -9720,19 +9731,23 @@ export class Renderer3D {
    * Brief 1.0-1.5s tactical shooter flash on an enemy firing tile/building so the player immediately sees
    * which window or cover position fired at them (0 GC pooled slots, 0 new shaders).
    */
-  triggerEnemyShotBeacon(state, gx, gy, durationMs = 1300) {
+  triggerEnemyShotBeacon(state, gx, gy, durationMs = 680, exactWx = null, exactWy = null, exactWz = null) {
     if (!state || gx == null || gy == null || !Array.isArray(this._enemyShotBeacons)) return;
     const rx = Math.round(gx);
     const ry = Math.round(gy);
-    const [wx, wy0, wz] = tileToWorld3D(rx, ry, getElevation(state, rx, ry));
-    const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : wy0;
+    const [wx0, wy0, wz0] = tileToWorld3D(rx, ry, getElevation(state, rx, ry));
+    const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx0, wz0) : wy0;
     const tile = getTile(state, rx, ry);
     const fromWindow = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block'));
     const bRec = fromWindow ? this._buildingCutMap?.get?.(`${rx},${ry}`) : null;
-    const wy = fromWindow
-      ? groundY + Math.min(2.15, Math.max(1.32, (bRec?.fullHeight || 2.2) * 0.56))
-      : groundY + 0.78;
-    const dur = clamp(durationMs || 1300, 1000, 1500);
+    const wx = Number.isFinite(exactWx) ? exactWx : wx0;
+    const wz = Number.isFinite(exactWz) ? exactWz : wz0;
+    const wy = Number.isFinite(exactWy)
+      ? exactWy
+      : (fromWindow
+          ? groundY + Math.min(1.65, Math.max(1.18, (bRec?.fullHeight || 2.2) * 0.44))
+          : groundY + 0.78);
+    const dur = clamp(durationMs || 680, 420, 900);
     let slot = null;
     let oldestIdx = 0;
     let maxAge = -1;
@@ -9957,7 +9972,8 @@ export class Renderer3D {
       this.vfx?.spawnMuzzleFlash?.(muzX, sy, muzZ, nx, -0.02, nz, true);
     }
     this._pushBlastFlash(muzX + nx * 0.55, sy + 0.08, muzZ + nz * 0.55, enemyFlashRad, enemyFlashStr, 145, 0, false, true);
-    this.triggerEnemyShotBeacon(state, fromX, fromY, 1300);
+    this.invalidateAmbushOverlays();
+    this.triggerEnemyShotBeacon(state, fromX, fromY, 680, muzX, sy, muzZ);
     for (let fb = 1; fb <= (heavy ? 2 : 1); fb++) {
       this._pushPendingMuzzleBurst({
         kind: 'enemy_muzzle',
@@ -12719,14 +12735,33 @@ export class Renderer3D {
       return;
     }
 
-    // Zero-GC integer hash of all currently active alive enemy-occupied ambush buildings + cutaway state
+    // Zero-GC integer hash of all currently active, unspent ambush buildings ready to intercept + cutaway state
     const units = state.units;
-    const visHpMap = uiState?.visualHpOverrides || this._lastUiState?.visualHpOverrides || null;
+    const effUi = uiState || this._lastUiState || null;
+    const visHpMap = effUi?.visualHpOverrides || null;
+    const spentSet = effUi?.spentAmbushUnitIds || null;
+    const isPolyTurn1 = state.scenarioId === 'bakhmut_polygon' && (state.turn || 1) === 1;
     const isAmbushEnemyVisAlive = (eu) => {
       if (!eu || eu.team !== 'enemy' || eu.embarkedInId != null) return false;
       const ov = visHpMap && eu.uid != null ? visHpMap.get(eu.uid) : null;
       if (ov && ov.holdPreImpact && (ov.hp ?? 0) > 0) return true;
       return Boolean(eu.alive && (eu.hp == null || eu.hp > 0));
+    };
+    const isAmbushEnemyReadyForGlow = (eu) => {
+      if (!eu || eu.team !== 'enemy' || eu.embarkedInId != null) return false;
+      const ov = visHpMap && eu.uid != null ? visHpMap.get(eu.uid) : null;
+      if (ov && ov.holdPreImpact) {
+        return Boolean((ov.hp ?? 0) > 0 && ov.holdAmbushReady !== false);
+      }
+      if (!eu.alive || (eu.hp != null && eu.hp <= 0)) return false;
+      if (spentSet && eu.uid != null && spentSet.has(eu.uid)) return false;
+      if (eu.overwatchUsedThisTurn || eu.suppressed || eu.status === 'suppressed' || eu.status === 'concussed') return false;
+      if (eu.ammo !== null && eu.ammo !== undefined && eu.ammo <= 0) return false;
+      if (isPolyTurn1 && eu.polygonPassiveGuard) {
+        const maxHp = eu.maxHp || UNIT_TYPES[eu.typeId]?.hp || 100;
+        return (eu.hp ?? maxHp) >= maxHp;
+      }
+      return isOverwatchUnitReady(state, eu);
     };
     const uLen = units.length;
     const bldgs = this._buildings;
@@ -12739,13 +12774,13 @@ export class Renderer3D {
       let occUid = -1;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (isAmbushEnemyVisAlive(eu) && eu.x === b.gx && eu.y === b.gy) {
+        if (isAmbushEnemyReadyForGlow(eu) && eu.x === b.gx && eu.y === b.gy) {
           occUid = eu.uid ?? (ui + 1);
           break;
         }
       }
       if (occUid < 0) continue;
-      const isCutOpen = (b.currentCut || 0) >= 0.45 ? 1 : 0;
+      const isCutOpen = (b.currentCut || 0) >= 0.12 ? 1 : 0;
       sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + ((occUid + 1) * 13) + isCutOpen) | 0;
       if (!isCutOpen) activeBldgs++;
     }
@@ -12823,12 +12858,11 @@ export class Renderer3D {
       return Boolean(tt && tt !== 'building' && tt !== 'urban_block' && tt !== 'water');
     };
 
-    const foundationLineCol = [0.96, 0.13, 0.12];
-    const foundationCurtainLowCol = [0.92, 0.11, 0.11];
-    const foundationCurtainHighCol = [0.86, 0.09, 0.10];
-    const foundationApronCol = [0.90, 0.11, 0.11];
-    const roofRimCol = [0.88, 0.13, 0.12];
-    const roofCornerCol = [0.94, 0.15, 0.13];
+    const foundationLineCol = [0.74, 0.09, 0.10];
+    const foundationCurtainLowCol = [0.68, 0.07, 0.08];
+    const foundationCurtainHighCol = [0.58, 0.05, 0.06];
+    const roofRimCol = [0.76, 0.11, 0.11];
+    const roofCornerCol = [0.82, 0.13, 0.12];
     let segCount = 0;
     let roofBldgsCount = 0;
     let roofSegCount = 0;
@@ -12844,7 +12878,7 @@ export class Renderer3D {
       typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : fallbackY
     );
 
-    // Flat thin horizontal line quad flush on rooftop or asphalt XZ plane (0 z-fighting, 0 floating!)
+    // Flat thin horizontal line quad flush on plinth curb (+Y CCW upward normal, 0 z-fighting, 0 road bleed!)
     const emitFlatSeg = (x0, z0, x1, z1, y0, y1, halfW, col, a0, a1, countRoof = false) => {
       const dx = x1 - x0;
       const dz = z1 - z0;
@@ -12853,10 +12887,10 @@ export class Renderer3D {
       const px = (-dz / len) * halfW;
       const pz = (dx / len) * halfW;
       mb.addQuadAlpha(
-        [x0 - px, y0, z0 - pz],
-        [x1 - px, y1, z1 - pz],
-        [x1 + px, y1, z1 + pz],
         [x0 + px, y0, z0 + pz],
+        [x1 + px, y1, z1 + pz],
+        [x1 - px, y1, z1 - pz],
+        [x0 - px, y0, z0 - pz],
         col,
         a0,
         a1,
@@ -12894,13 +12928,13 @@ export class Renderer3D {
       }
     };
 
-    // Stage 5.16c Node 1.2: Rich, saturated dark-crimson full-perimeter facade glow on live ambush buildings in dark atmosphere:
-    //   - Height 1.08m (within 0.80..1.25m) with smooth 2-band vertical crimson gradient fading to 0.0 upward (0 roof fill!);
-    //   - Full closed exterior wall perimeter (4-wall rectangular or 6-wall L-shaped for variant 3) with 0 corner gaps;
-    //   - Clamped strictly inside own tile (<= 0.96m) & suppressed apron on faces abutting another building (0 neighbor bleed!);
+    // Stage 5.16e Node 3: Tightly clamped dark-crimson foundation plinth glow strictly hugging building walls:
+    //   - Height 0.96m (strictly within 0.80..1.25m) with smooth 2-band vertical gradient fading to 0.0 upward (roofHighlightBleedCount = 0);
+    //   - Flush to true masonry/plinth wall perimeter with ZERO asphalt apron spilling onto alleys/roads;
+    //   - Outward CCW face winding for hardware backface culling (0 interior 2-story red sheets in close-up SquadCam);
     //   - Split cleanly around open ground-floor doorway span (0 doorway blocking!).
-    const AMBUSH_CURTAIN_H = 1.08;
-    const AMBUSH_APRON_W = 0.28;
+    const AMBUSH_CURTAIN_H = 0.96;
+    const AMBUSH_APRON_W = 0.0;
     this._ambushCurtainHeightM = AMBUSH_CURTAIN_H;
     this._ambushBaseGlowHeightM = AMBUSH_CURTAIN_H;
     this._ambushBaseApronWidthM = AMBUSH_APRON_W;
@@ -12909,36 +12943,31 @@ export class Renderer3D {
     this._ambushFullPerimeterNoGapOk = true;
     this._ambushNeighborBleedCount = 0;
     this._ambushDoorwayBlockedCount = 0;
-    const isSolidNeighborBuilding = (gx, gy) => {
-      const tt = tileTypeAt(gx, gy);
-      return tt === 'building' || tt === 'urban_block';
-    };
-    const emitVerticalGlowSpan = (x0, z0, x1, z1, baseYFallback, curtainH, midH) => {
-      if (Math.hypot(x1 - x0, z1 - z0) < 0.02) return;
-      const y0 = sampleY(x0, z0, baseYFallback) + 0.032;
-      const y1 = sampleY(x1, z1, baseYFallback) + 0.032;
-      const lineHalfW = 0.022;
-      emitFlatSeg(x0, z0, x1, z1, y0 + 0.002, y1 + 0.002, lineHalfW, foundationLineCol, 0.94, 0.94, false);
+    const emitTaperedWallGlowSpan = (bx0, bz0, bx1, bz1, mx0, mz0, mx1, mz1, tx0, tz0, tx1, tz1, baseYFallback, curtainH, midH) => {
+      if (Math.hypot(bx1 - bx0, bz1 - bz0) < 0.02) return;
+      const y0 = sampleY(bx0, bz0, baseYFallback) + 0.032;
+      const y1 = sampleY(bx1, bz1, baseYFallback) + 0.032;
+      emitFlatSeg(bx0, bz0, bx1, bz1, y0 + 0.002, y1 + 0.002, 0.015, foundationLineCol, 0.82, 0.82, false);
       mb.addQuadAlpha(
-        [x0, y0, z0],
-        [x1, y1, z1],
-        [x1, y1 + midH, z1],
-        [x0, y0 + midH, z0],
+        [bx0, y0, bz0],
+        [bx1, y1, bz1],
+        [mx1, y1 + midH, mz1],
+        [mx0, y0 + midH, mz0],
         foundationCurtainLowCol,
-        0.72,
-        0.72,
-        0.38,
-        0.38,
+        0.54,
+        0.54,
+        0.24,
+        0.24,
         0
       );
       mb.addQuadAlpha(
-        [x0, y0 + midH, z0],
-        [x1, y1 + midH, z1],
-        [x1, y1 + curtainH, z1],
-        [x0, y0 + curtainH, z0],
+        [mx0, y0 + midH, mz0],
+        [mx1, y1 + midH, mz1],
+        [tx1, y1 + curtainH, tz1],
+        [tx0, y0 + curtainH, tz0],
         foundationCurtainHighCol,
-        0.38,
-        0.38,
+        0.24,
+        0.24,
         0.0,
         0.0,
         0
@@ -12948,102 +12977,66 @@ export class Renderer3D {
     const emitFoundationCurtain = (bObj, fcx, fcz, fw, fd, baseYFallback) => {
       const tileCx = bObj.wx;
       const tileCz = bObj.wz;
-      const clampTileX = (v) => Math.max(tileCx - 0.96, Math.min(tileCx + 0.96, v));
-      const clampTileZ = (v) => Math.max(tileCz - 0.96, Math.min(tileCz + 0.96, v));
-      const pad = 0.044;
+      const padBot = bObj.variant === 1 ? 0.042 : 0.032;
+      const padMid = bObj.variant === 1 ? 0.041 : 0.018;
+      const padTop = 0.011;
       const curtainH = AMBUSH_CURTAIN_H;
-      const midH = curtainH * 0.42;
-      const openN = !isSolidNeighborBuilding(bObj.gx, bObj.gy - 1);
-      const openE = !isSolidNeighborBuilding(bObj.gx + 1, bObj.gy);
-      const openS = !isSolidNeighborBuilding(bObj.gx, bObj.gy + 1);
-      const openW = !isSolidNeighborBuilding(bObj.gx - 1, bObj.gy);
+      const midH = curtainH * 0.40;
       const hasDoor = Boolean(bObj.hasDoorway);
       const doorCenterX = bObj.variant === 3 ? (tileCx - 0.36) : bObj.variant === 2 ? (tileCx + 0.38) : tileCx;
-      const doorHalfGap = 0.33;
+      const doorHalfGap = 0.34;
 
-      const emitSouthWallWithDoorway = (xEast, xWest, zSouth) => {
+      // South wall (+Z outward normal -> walk West to East: xWest -> xEast!)
+      const emitSouthWallWithDoorway = (xWb, xEb, zSb, xWm, xEm, zSm, xWt, xEt, zSt) => {
         if (!hasDoor) {
-          emitVerticalGlowSpan(xEast, zSouth, xWest, zSouth, baseYFallback, curtainH, midH);
+          emitTaperedWallGlowSpan(xWb, zSb, xEb, zSb, xWm, zSm, xEm, zSm, xWt, zSt, xEt, zSt, baseYFallback, curtainH, midH);
           return;
         }
-        const xMin = Math.min(xWest, xEast);
-        const xMax = Math.max(xWest, xEast);
-        const dL = Math.max(xMin, Math.min(xMax, doorCenterX - doorHalfGap));
-        const dR = Math.max(xMin, Math.min(xMax, doorCenterX + doorHalfGap));
-        if (xMax - dR > 0.025) {
-          emitVerticalGlowSpan(xMax, zSouth, dR, zSouth, baseYFallback, curtainH, midH);
+        const dL = Math.max(xWb, Math.min(xEb, doorCenterX - doorHalfGap));
+        const dR = Math.max(xWb, Math.min(xEb, doorCenterX + doorHalfGap));
+        if (dL - xWb > 0.025) {
+          const dLm = Math.max(xWm, Math.min(xEm, dL));
+          const dLt = Math.max(xWt, Math.min(xEt, dL));
+          emitTaperedWallGlowSpan(xWb, zSb, dL, zSb, xWm, zSm, dLm, zSm, xWt, zSt, dLt, zSt, baseYFallback, curtainH, midH);
         }
-        if (dL - xMin > 0.025) {
-          emitVerticalGlowSpan(dL, zSouth, xMin, zSouth, baseYFallback, curtainH, midH);
+        if (xEb - dR > 0.025) {
+          const dRm = Math.max(xWm, Math.min(xEm, dR));
+          const dRt = Math.max(xWt, Math.min(xEt, dR));
+          emitTaperedWallGlowSpan(dR, zSb, xEb, zSb, dRm, zSm, xEm, zSm, dRt, zSt, xEt, zSt, baseYFallback, curtainH, midH);
         }
-      };
-
-      const emitSideApron = (x0, z0, x1, z1, nx, nz, allowApron) => {
-        if (!allowApron) return;
-        const ox0 = clampTileX(x0 + nx * AMBUSH_APRON_W);
-        const oz0 = clampTileZ(z0 + nz * AMBUSH_APRON_W);
-        const ox1 = clampTileX(x1 + nx * AMBUSH_APRON_W);
-        const oz1 = clampTileZ(z1 + nz * AMBUSH_APRON_W);
-        if (Math.hypot(ox0 - x0, oz0 - z0) < 0.015 && Math.hypot(ox1 - x1, oz1 - z1) < 0.015) return;
-        const yi0 = sampleY(x0, z0, baseYFallback) + 0.032;
-        const yi1 = sampleY(x1, z1, baseYFallback) + 0.032;
-        const yo1 = sampleY(ox1, oz1, baseYFallback) + 0.030;
-        const yo0 = sampleY(ox0, oz0, baseYFallback) + 0.030;
-        mb.addQuadAlpha(
-          [x0, yi0, z0],
-          [x1, yi1, z1],
-          [ox1, yo1, oz1],
-          [ox0, yo0, oz0],
-          foundationApronCol,
-          0.58,
-          0.58,
-          0.0,
-          0.0,
-          0
-        );
-        segCount++;
       };
 
       if (bObj.variant === 3 && bObj.facadeSpec?.roofSpec?.wing2) {
-        // Exact 6-corner L-shaped exterior perimeter around main block + wing2 (0 corner gaps, 0 wing clipping!)
-        const xW = clampTileX(tileCx - 0.83 - pad);
-        const xE = clampTileX(tileCx + 0.59 + pad);
-        const xStep = clampTileX(tileCx + 0.08 + pad);
-        const zN = clampTileZ(tileCz - 0.62 - pad);
-        const zStep = clampTileZ(tileCz + 0.18 + pad);
-        const zS = clampTileZ(tileCz + 0.67 + pad);
-        emitVerticalGlowSpan(xW, zN, xE, zN, baseYFallback, curtainH, midH);
-        emitVerticalGlowSpan(xE, zN, xE, zStep, baseYFallback, curtainH, midH);
-        emitVerticalGlowSpan(xE, zStep, xStep, zStep, baseYFallback, curtainH, midH);
-        emitVerticalGlowSpan(xStep, zStep, xStep, zS, baseYFallback, curtainH, midH);
-        emitSouthWallWithDoorway(xStep, xW, zS);
-        emitVerticalGlowSpan(xW, zS, xW, zN, baseYFallback, curtainH, midH);
-        emitSideApron(xW, zN, xE, zN, 0, -1, openN);
-        emitSideApron(xE, zN, xE, zStep, 1, 0, openE);
-        emitSideApron(xStep, zStep, xStep, zS, 1, 0, openE);
-        emitSideApron(xStep, zS, xW, zS, 0, 1, openS);
-        emitSideApron(xW, zS, xW, zN, -1, 0, openW);
+        // Exact 8-segment L-shaped exterior wall contour (outward CCW normals, flush to main block & wing2, 0 alley spill!)
+        const xWnB = tileCx - 0.83 - padBot, xWnM = tileCx - 0.83 - padMid, xWnT = tileCx - 0.83 - padTop;
+        const xWsB = tileCx - 0.80 - padBot, xWsM = tileCx - 0.80 - padMid, xWsT = tileCx - 0.80 - padTop;
+        const xEB  = tileCx + 0.59 + padBot, xEM  = tileCx + 0.59 + padMid, xET  = tileCx + 0.59 + padTop;
+        const xStB = tileCx + 0.08 + padBot, xStM = tileCx + 0.08 + padMid, xStT = tileCx + 0.08 + padTop;
+        const zNB  = tileCz - 0.62 - padBot, zNM  = tileCz - 0.62 - padMid, zNT  = tileCz - 0.62 - padTop;
+        const zStB = tileCz + 0.18 + padBot, zStM = tileCz + 0.18 + padMid, zStT = tileCz + 0.18 + padTop;
+        const zSB  = tileCz + 0.67 + padBot, zSM  = tileCz + 0.67 + padMid, zST  = tileCz + 0.67 + padTop;
+        emitTaperedWallGlowSpan(xEB, zNB, xWnB, zNB, xEM, zNM, xWnM, zNM, xET, zNT, xWnT, zNT, baseYFallback, curtainH, midH);       // North (-Z)
+        emitTaperedWallGlowSpan(xWnB, zNB, xWnB, zStB, xWnM, zNM, xWnM, zStM, xWnT, zNT, xWnT, zStT, baseYFallback, curtainH, midH); // NW (-X)
+        emitTaperedWallGlowSpan(xWnB, zStB, xWsB, zStB, xWnM, zStM, xWsM, zStM, xWnT, zStT, xWsT, zStT, baseYFallback, curtainH, midH); // West step (+Z)
+        emitTaperedWallGlowSpan(xWsB, zStB, xWsB, zSB, xWsM, zStM, xWsM, zSM, xWsT, zStT, xWsT, zST, baseYFallback, curtainH, midH); // SW (-X)
+        emitSouthWallWithDoorway(xWsB, xStB, zSB, xWsM, xStM, zSM, xWsT, xStT, zST);                                                  // South (+Z)
+        emitTaperedWallGlowSpan(xStB, zSB, xStB, zStB, xStM, zSM, xStM, zStM, xStT, zST, xStT, zStT, baseYFallback, curtainH, midH); // Inner East (+X)
+        emitTaperedWallGlowSpan(xStB, zStB, xEB, zStB, xStM, zStM, xEM, zStM, xStT, zStT, xET, zStT, baseYFallback, curtainH, midH); // Inner South (+Z)
+        emitTaperedWallGlowSpan(xEB, zStB, xEB, zNB, xEM, zStM, xEM, zNM, xET, zStT, xET, zNT, baseYFallback, curtainH, midH);       // NE (+X)
         return;
       }
 
-      const hx = Math.min(0.92, fw * 0.5 + pad);
-      const hz = Math.min(0.92, fd * 0.5 + pad);
-      const xW = clampTileX(fcx - hx);
-      const xE = clampTileX(fcx + hx);
-      const zN = clampTileZ(fcz - hz);
-      const zS = clampTileZ(fcz + hz);
+      const hw = Math.min(0.86, fw * 0.5);
+      const hd = Math.min(0.74, fd * 0.5);
+      const xWb = fcx - hw - padBot, xEb = fcx + hw + padBot, zNb = fcz - hd - padBot, zSb = fcz + hd + padBot;
+      const xWm = fcx - hw - padMid, xEm = fcx + hw + padMid, zNm = fcz - hd - padMid, zSm = fcz + hd + padMid;
+      const xWt = fcx - hw - padTop, xEt = fcx + hw + padTop, zNt = fcz - hd - padTop, zSt = fcz + hd + padTop;
 
-      // 1) Controlled warm plinth halo strictly within own tile & only on open street faces (never into neighbor buildings!)
-      emitSideApron(xW, zN, xE, zN, 0, -1, openN);
-      emitSideApron(xE, zN, xE, zS, 1, 0, openE);
-      emitSideApron(xE, zS, xW, zS, 0, 1, openS);
-      emitSideApron(xW, zS, xW, zN, -1, 0, openW);
-
-      // 2) Full 4-wall continuous warm exterior facade glow (exact shared corner vertices -> 0 corner gaps!)
-      emitVerticalGlowSpan(xW, zN, xE, zN, baseYFallback, curtainH, midH); // North (-Z)
-      emitVerticalGlowSpan(xE, zN, xE, zS, baseYFallback, curtainH, midH); // East  (+X)
-      emitSouthWallWithDoorway(xE, xW, zS);                                // South (+Z, split around doorway!)
-      emitVerticalGlowSpan(xW, zS, xW, zN, baseYFallback, curtainH, midH); // West  (-X)
+      // Full 4-wall outward-CCW plinth glow hugging true wall contour (0 corner gaps, 0 road/alley spill!)
+      emitTaperedWallGlowSpan(xEb, zNb, xWb, zNb, xEm, zNm, xWm, zNm, xEt, zNt, xWt, zNt, baseYFallback, curtainH, midH); // North (-Z: E -> W)
+      emitTaperedWallGlowSpan(xWb, zNb, xWb, zSb, xWm, zNm, xWm, zSm, xWt, zNt, xWt, zSt, baseYFallback, curtainH, midH); // West  (-X: N -> S)
+      emitSouthWallWithDoorway(xWb, xEb, zSb, xWm, xEm, zSm, xWt, xEt, zSt);                                              // South (+Z: W -> E)
+      emitTaperedWallGlowSpan(xEb, zSb, xEb, zNb, xEm, zSm, xEm, zNm, xEt, zSt, xEt, zNt, baseYFallback, curtainH, midH); // East  (+X: S -> N)
     };
 
     // Preferred street faces: East (+X), South (+Z), West (-X), North (-Z)
@@ -13054,17 +13047,14 @@ export class Renderer3D {
       { dx: 0, dz: -1, isZ: true, sign: -1, rx: -1, rz: 0, yaw: Math.PI * 0.5 }
     ];
 
-    const visHpMapVbo = this._lastUiState?.visualHpOverrides || null;
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
-      if (!b || (b.currentCut || 0) >= 0.45) continue;
+      if (!b || (b.currentCut || 0) >= 0.12) continue;
       let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (!eu || eu.team !== 'enemy' || eu.embarkedInId != null || eu.x !== b.gx || eu.y !== b.gy) continue;
-        const ov = visHpMapVbo && eu.uid != null ? visHpMapVbo.get(eu.uid) : null;
-        const visAlive = (ov && ov.holdPreImpact && (ov.hp ?? 0) > 0) || (eu.alive && (eu.hp == null || eu.hp > 0));
-        if (visAlive) {
+        if (!eu || eu.x !== b.gx || eu.y !== b.gy) continue;
+        if (isAmbushEnemyReadyForGlow(eu)) {
           occEnemy = eu;
           break;
         }
@@ -15918,6 +15908,7 @@ export class Renderer3D {
     if (solidTerrain) pushShadowDraw(solidTerrain, ident);
 
     // Active pre-strike ghost UIDs & tile keys suppress premature deletion/wreck swap until exact detonation millisecond!
+    const units = state.units || [];
     const activeGhostUids = this._scratchGhostUids;
     const activeGhostTiles = this._scratchGhostTiles;
     activeGhostUids.clear();
@@ -15982,7 +15973,6 @@ export class Renderer3D {
     const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
     const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
     const demoBdaTy = demoFpvBdaActive ? this._fpvCam.toY : -999;
-    const units = state.units || [];
     const polygonContactViewer = (state?.scenarioId === 'bakhmut_polygon' && this.isSquadCamActive() && !uiState.isPanorama && !uiState.cinemaDemoActive)
       ? getSelectedUnit(state)
       : null;
@@ -19730,22 +19720,14 @@ export class Renderer3D {
         const env = (1.0 - p) * (1.0 - p * 0.35);
         const pulse = 0.78 + 0.22 * Math.sin(p * Math.PI * 5.0);
         const alpha = env * pulse;
-        // Crisp crimson-amber muzzle origin bloom + vertical contact flash needle
+        // Compact localized muzzle ember glint right at the firing window/cover point (ZERO 2-story red billboard or alley spill!)
         this.vfx.emitFrameBillboard(
           sb.wx, sb.wy, sb.wz,
-          (sb.fromWindow ? 1.45 : 1.05) * (0.85 + 0.35 * p),
+          (sb.fromWindow ? 0.26 : 0.22) * (1.0 - 0.30 * p),
           2,
-          0.98, 0.26, 0.14,
-          0.62 * alpha,
+          0.96, 0.42, 0.18,
+          0.44 * alpha,
           timeSec * 0.8 + bi,
-          true
-        );
-        this.vfx.emitFrameRibbon(
-          sb.wx, sb.wy - 0.15, sb.wz,
-          sb.wx, sb.wy + (sb.fromWindow ? 1.45 : 1.15), sb.wz,
-          0.16 + 0.08 * (1.0 - p),
-          0.96, 0.24, 0.14,
-          0.48 * alpha,
           true
         );
       }
@@ -19952,19 +19934,21 @@ export class Renderer3D {
     const drawUnitCurtainsNow = false;
     if (drawAmbushHexNow || drawUnitCurtainsNow) {
       const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
-      gl.disable(gl.CULL_FACE);
+      gl.enable(gl.CULL_FACE);
+      gl.cullFace(gl.BACK);
       gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(-1.2, -1.6);
+      gl.polygonOffset(-0.35, -0.6);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       if (drawAmbushHexNow) {
-        const hexPulseAlpha = 0.86 + 0.42 * hexPulseWave;
+        const hexPulseAlpha = 0.82 + 0.16 * hexPulseWave;
         this._ambushHexPulseAlpha = hexPulseAlpha;
         gl.uniform1f(Ov.u.uAlpha, hexPulseAlpha);
         this._bindPbrAttribs(Ov, ovAmbushHex);
         gl.drawArrays(gl.TRIANGLES, 0, ovAmbushHex.count);
       }
       if (drawUnitCurtainsNow) {
+        gl.disable(gl.CULL_FACE);
         const unitPulseAlpha = 0.84 + 0.36 * hexPulseWave;
         gl.uniform1f(Ov.u.uAlpha, unitPulseAlpha);
         this._bindPbrAttribs(Ov, unitCurtainsBuf);
@@ -19973,6 +19957,7 @@ export class Renderer3D {
         if (this._enemyOpAnchorCount > 0) this._opBaseCurtainActive = true;
         if (this._enemyFiberAnchorCount > 0) this._fiberBaseCurtainActive = true;
       }
+      gl.disable(gl.CULL_FACE);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
@@ -21649,10 +21634,9 @@ export class Renderer3D {
             } else if (dCamGren >= 1.25) {
               // Subtle compact fuse ember pinpoint & faint air-wake along arc (omitted near camera lens -> 0 screen block!)
               this.vfx.emitFrameBillboard(gx, gy + 0.025, gz, 0.036, 1, 1.0, 0.86, 0.44, 0.72, timeSec * 14, true);
-              const pPrevArc = Math.max(0, flightP - 0.09);
-              const uPrevArc = Math.min(1, pPrevArc / 0.90);
-              const wxTail = startGx + (targetGx - startGx) * (uPrevArc * 0.97);
-              const wzTail = startGz + (targetGz - startGz) * (uPrevArc * 0.97);
+              const uPrevArc = Math.max(0, flightP - 0.09);
+              const wxTail = startGx + (targetGx - startGx) * uPrevArc;
+              const wzTail = startGz + (targetGz - startGz) * uPrevArc;
               const wyTail = Math.max(targetGy, startGy + (targetGy - startGy) * uPrevArc + Math.sin(uPrevArc * Math.PI) * arcH);
               this.vfx.emitFrameRibbon(wxTail, wyTail, wzTail, gx, gy, gz, 0.014, 0.66, 0.68, 0.70, 0.22, false);
             }
