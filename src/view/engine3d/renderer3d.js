@@ -6891,10 +6891,13 @@ export class Renderer3D {
           prevLookZ = lerp(this._squadCam.switchFromLookZ, this._squadCam.curLookZ, sEaseP);
         }
 
-        // Clear stale transient offsets while STRICTLY preserving current cardinalIdx & curForwardYaw!
+        // Clear stale transient offsets while syncing target cardinal yaw cleanly so switch glide endpoints stay 100% stationary!
         this._squadCam.phase = 'active';
         this._squadCam.cardinalIdx = keepCardIdx;
         this._squadCam.orbitSector = keepCardIdx;
+        this._squadCam.curForwardYaw = keepYaw;
+        this._squadCam.orbitDurationMs = 0;
+        this._squadCam.orbitElapsedMs = 0;
         this._squadCam.userCardinalPinned = true;
         this._squadCam.yawOffset = 0;
         this._squadCam.pitchOffset = 0;
@@ -7239,6 +7242,18 @@ export class Renderer3D {
     // EXCEPT when the squad is in Defend mode (F) — defending squads strictly hold their chosen sector!
     const CARDINAL_YAWS_STEP = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
     const newCamYaw = CARDINAL_YAWS_STEP[nextIdx];
+    const liveYawNow = Number.isFinite(sc.curForwardYaw) ? sc.curForwardYaw : CARDINAL_YAWS_STEP[baseIdx];
+    let dTurn = newCamYaw - liveYawNow;
+    while (dTurn > Math.PI) dTurn -= Math.PI * 2;
+    while (dTurn < -Math.PI) dTurn += Math.PI * 2;
+    if (Math.abs(Math.abs(dTurn) - Math.PI) < 0.02) {
+      dTurn = (step >= 0 ? 1 : -1) * Math.PI;
+    }
+    sc.orbitFromYaw = liveYawNow;
+    sc.orbitTargetYaw = newCamYaw;
+    sc.orbitDeltaYaw = dTurn;
+    sc.orbitElapsedMs = 0;
+    sc.orbitDurationMs = 225;
     const st = this._lastState;
     const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
     if (activeU) {
@@ -7275,6 +7290,11 @@ export class Renderer3D {
     if (!cam) return false;
     const sc = this._squadCam;
     if (sc && sc.phase !== 'exiting') {
+      const orbitBusy = (sc.orbitDurationMs || 0) > 0 && (sc.orbitElapsedMs || 0) < sc.orbitDurationMs;
+      const switchBusy = (sc.switchDurationMs || 0) > 0 && (sc.switchElapsedMs || 0) < sc.switchDurationMs;
+      if (orbitBusy || switchBusy) {
+        return true;
+      }
       const CARDINAL_YAWS_FRZ = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
       const cIdx = Number.isInteger(sc.cardinalIdx)
         ? ((sc.cardinalIdx % 4) + 4) % 4
@@ -7753,17 +7773,33 @@ export class Renderer3D {
     }
     const isExitingBldg = (sc._exitBldgGlideMs || 0) > 0;
 
-    let dyaw = desiredYaw - sc.curForwardYaw;
-    while (dyaw > Math.PI) dyaw -= Math.PI * 2;
-    while (dyaw < -Math.PI) dyaw += Math.PI * 2;
-    const isOrbSpinning = Math.abs(dyaw) > 0.004;
-    const yawRate = isOrbSpinning ? 18.0 : 14.0;
-    if (Math.abs(dyaw) < 0.004) {
-      sc.curForwardYaw = desiredYaw;
+    const isC2OrbitTurn = (sc.orbitDurationMs || 0) > 0;
+    let isOrbSpinning = false;
+    if (isC2OrbitTurn) {
+      const orbStepMs = clamp(dtMs || 16, 1, 33);
+      sc.orbitElapsedMs = Math.min(sc.orbitDurationMs, (sc.orbitElapsedMs || 0) + orbStepMs);
+      const tp = clamp(sc.orbitElapsedMs / Math.max(1, sc.orbitDurationMs), 0, 1);
+      const tEase = tp * tp * tp * (tp * (tp * 6 - 15) + 10);
+      if (tp >= 1) {
+        sc.orbitDurationMs = 0;
+        sc.orbitElapsedMs = 0;
+        sc.curForwardYaw = desiredYaw;
+      } else {
+        sc.curForwardYaw = (sc.orbitFromYaw ?? sc.curForwardYaw) + (sc.orbitDeltaYaw || 0) * tEase;
+        isOrbSpinning = true;
+      }
     } else {
-      const rawStep = dyaw * (1 - Math.exp(-yawRate * dtSec));
-      const maxYawStep = Math.max(0.24, 13.5 * dtSec);
-      sc.curForwardYaw += clamp(rawStep, -maxYawStep, maxYawStep);
+      let dyaw = desiredYaw - sc.curForwardYaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      if (Math.abs(dyaw) < 0.004) {
+        sc.curForwardYaw = desiredYaw;
+      } else {
+        isOrbSpinning = true;
+        const rawStep = dyaw * (1 - Math.exp(-18.0 * dtSec));
+        const maxYawStep = Math.max(0.24, 13.5 * dtSec);
+        sc.curForwardYaw += clamp(rawStep, -maxYawStep, maxYawStep);
+      }
     }
     while (sc.curForwardYaw > Math.PI) sc.curForwardYaw -= Math.PI * 2;
     while (sc.curForwardYaw <= -Math.PI) sc.curForwardYaw += Math.PI * 2;
@@ -7831,7 +7867,7 @@ export class Renderer3D {
     let nextEyeY;
     let nextEyeZ;
 
-    if (isCrossMapJump) {
+    if (isCrossMapJump || isC2OrbitTurn) {
       sc.curRadius = tgtRad;
       nextEyeX = targetEyeX;
       nextEyeY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
@@ -7913,11 +7949,11 @@ export class Renderer3D {
     // When NOT spinning via Q/E and NOT jumping cross-map, preserve the exact horizontal look offset
     // (targetLook - targetEye) relative to nextEye so moving, turning corners, or getting halted by an
     // ambush intercept NEVER induces transient angular yaw wobble (peakAmbushYawDriftRad === 0)!
-    const lookDampRate = (isDirectOrbit || isOrbSpinning) ? 45.0 : 18.0;
+    const lookDampRate = (isDirectOrbit || isOrbSpinning || isC2OrbitTurn) ? 45.0 : 18.0;
     let nextLookX;
-    let nextLookY = isCrossMapJump ? targetLookY : damp(prevLookY, targetLookY, lookDampRate, dtSec);
+    let nextLookY = (isCrossMapJump || isC2OrbitTurn) ? targetLookY : damp(prevLookY, targetLookY, lookDampRate, dtSec);
     let nextLookZ;
-    if (isCrossMapJump || isDirectOrbit || isOrbSpinning) {
+    if (isCrossMapJump || isDirectOrbit || isOrbSpinning || isC2OrbitTurn) {
       nextLookX = targetLookX;
       nextLookZ = targetLookZ;
     } else {
@@ -7926,7 +7962,7 @@ export class Renderer3D {
     }
     // Smooth vertical pitch rate limiter during local turns & garrison enter/exit (0 head-snap, exact lock at rest!)
     const curHoriz = Math.max(0.25, Math.hypot(nextLookX - nextEyeX, nextLookZ - nextEyeZ));
-    if (sc.phase === 'active' && !isCrossMapJump) {
+    if (sc.phase === 'active' && !isCrossMapJump && !isC2OrbitTurn) {
       const wantPitchRad = clamp(Math.atan2(nextEyeY - nextLookY, curHoriz), -0.35, 1.22);
       if (Number.isFinite(sc._lastPitchRad)) {
         const maxDPitch = 4.5 * dtSec; // ~10.3 deg per 40ms frame
@@ -9630,38 +9666,168 @@ export class Renderer3D {
     }
 
     let postArrivalYawM = undefined;
+    let startWorldSlotsM = null;
+    let startSoldierYawsM = null;
     let destWorldSlotsM = null;
-    if (chassis === 'foot' && state && !enteringBuildingM && (tid === 'ass' || tid === 'inf' || tid === 'par' || tid === 'eng')) {
-      const probeDestU = { ...unit, x: endPtM.x, y: endPtM.y };
-      const lastSegYaw = storyPlan?.valid ? sampleSplinePoint(storyPlan, 1.0).yaw : alignedStartYaw;
-      this._unitLastMoveYaw.set(unit.uid, lastSegYaw);
-      postArrivalYawM = this._computePostMoveTacticalYaw(state, probeDestU);
-      const rigM = this._getUnitRig(tid, unit.faction || (unit.team === 'player' ? 'blue' : 'red'));
-      if (rigM && Number.isFinite(postArrivalYawM)) {
-        const localOffs = new Float32Array(10);
-        const hasCov = this._computeSquadCoverOffsets(state, probeDestU, postArrivalYawM, rigM, localOffs, null);
-        const [dWx, , dWz] = tileToWorld3D(endPtM.x, endPtM.y, getElevation(state, endPtM.x, endPtM.y));
-        const cD = Math.cos(postArrivalYawM);
-        const sD = Math.sin(postArrivalYawM);
-        destWorldSlotsM = new Float32Array(10);
-        for (let ni = 0; ni < rigM.nodes.length; ni++) {
-          const nd = rigM.nodes[ni];
-          if (!nd || (nd.animRole !== 'squad_soldier' && nd.animRole !== 'shield_wedge')) continue;
-          const si = nd.soldierIdx;
-          if (si < 0 || si >= 5) continue;
-          const lx = hasCov ? localOffs[si * 2] : (nd.pivot?.[0] || 0);
-          const lz = hasCov ? localOffs[si * 2 + 1] : (nd.pivot?.[2] || 0);
-          let swx = dWx + (lx * cD + lz * sD);
-          let swz = dWz + (-lx * sD + lz * cD);
-          this._enforceInfantryWallStandoff(state, swx, swz, endPtM.x, endPtM.y, false, this._scratchWallPush);
-          swx = this._scratchWallPush[0];
-          swz = this._scratchWallPush[1];
-          if (this._enforceLampPoleClearance(swx, swz, 0.445, this._scratchLampPush)) {
-            swx = this._scratchLampPush[0];
-            swz = this._scratchLampPush[1];
+    let destHasCoverEdgeM = false;
+    let destInCoverM = false;
+    if (chassis === 'foot' && state && (tid === 'ass' || tid === 'inf' || tid === 'par' || tid === 'eng')) {
+      const rigM = getUnitRig3D(tid, unit.faction || (unit.team === 'player' ? 'blue' : 'red'));
+      // 1) Snapshot exact pre-march soldier world positions & yaws at start cell (0.000m frame-0 start teleport!)
+      if (rigM && !exitingBuildingM && Array.isArray(rigM.nodes)) {
+        const sRecPrev = this._unitMoveSettleMap.get(unit.uid);
+        startWorldSlotsM = new Float32Array(10);
+        startSoldierYawsM = new Float32Array(5);
+        if (sRecPrev && sRecPrev.settling && sRecPrev.count >= 4) {
+          for (let si = 0; si < Math.min(5, sRecPrev.count); si++) {
+            const spPrev = sRecPrev.poses[si];
+            if (spPrev) {
+              startWorldSlotsM[si * 2] = spPrev.wx;
+              startWorldSlotsM[si * 2 + 1] = spPrev.wz;
+              startSoldierYawsM[si] = Number.isFinite(spPrev.yaw) ? spPrev.yaw : initYaw;
+            }
           }
-          destWorldSlotsM[si * 2] = swx;
-          destWorldSlotsM[si * 2 + 1] = swz;
+          sRecPrev.settling = false;
+          sRecPrev.tailTracking = false;
+        } else {
+          const prevBodyYaw = this._unitSquadBodyYaw.has(unit.uid)
+            ? this._unitSquadBodyYaw.get(unit.uid)
+            : (this._unitFacingYaw.has(unit.uid) ? this._unitFacingYaw.get(unit.uid) : initYaw);
+          const probeStartU = { ...unit, x: startPtM.x, y: startPtM.y };
+          const stTileType = typeof startTileM === 'string' ? startTileM : startTileM?.type;
+          const startInCover = Boolean(
+            stTileType === 'forest' || stTileType === 'ruins' || stTileType === 'trench' ||
+            stTileType === 'bunker' || stTileType === 'barricade' || startTileM?.hasBarricade || startTileM?.hasWreck
+          );
+          const covB0 = this._unitCoverBlend.get(unit.uid) ?? (startInCover ? 1.0 : 0.0);
+          const startLocalOffs = new Float32Array(10);
+          const hasStartCov = this._computeCoverEdgeOffsets(state, probeStartU, prevBodyYaw, rigM, false, startLocalOffs, false);
+          const edgeB0 = this._unitCoverEdgeBlendMap.has(unit.uid)
+            ? this._unitCoverEdgeBlendMap.get(unit.uid)
+            : (hasStartCov ? 1.0 : 0.0);
+          const [stWx, , stWz] = tileToWorld3D(startPtM.x, startPtM.y, getElevation(state, startPtM.x, startPtM.y));
+          const cS = Math.cos(prevBodyYaw);
+          const sS = Math.sin(prevBodyYaw);
+          for (let ni = 0; ni < rigM.nodes.length; ni++) {
+            const nd = rigM.nodes[ni];
+            if (!nd || (nd.animRole !== 'squad_soldier' && nd.animRole !== 'shield_wedge')) continue;
+            const si = nd.soldierIdx;
+            if (si < 0 || si >= 5) continue;
+            const defLx = (nd.pivot?.[0] || 0) * (1.0 - 0.08 * covB0);
+            const defLz = (nd.pivot?.[2] || 0) * (1.0 - 0.14 * covB0);
+            const lx = hasStartCov ? lerp(defLx, startLocalOffs[si * 2], edgeB0) : defLx;
+            const lz = hasStartCov ? lerp(defLz, startLocalOffs[si * 2 + 1], edgeB0) : defLz;
+            let swx = stWx + (lx * cS + lz * sS);
+            let swz = stWz + (-lx * sS + lz * cS);
+            if (this._enforceLampPoleClearance(swx, swz, 0.455, this._scratchLampPush)) {
+              swx = this._scratchLampPush[0];
+              swz = this._scratchLampPush[1];
+              this._enforceInfantryWallStandoff(state, swx, swz, startPtM.x, startPtM.y, false, this._scratchWallPush, 0.0);
+              swx = this._scratchWallPush[0];
+              swz = this._scratchWallPush[1];
+              if (this._enforceLampPoleClearance(swx, swz, 0.445, this._scratchLampPush)) {
+                swx = this._scratchLampPush[0];
+                swz = this._scratchLampPush[1];
+              }
+            }
+            startWorldSlotsM[si * 2] = swx;
+            startWorldSlotsM[si * 2 + 1] = swz;
+            startSoldierYawsM[si] = prevBodyYaw + (nd.baseRot?.[1] || 0);
+          }
+        }
+      }
+      // 2) Compute exact destination dispersed standing slots & tactical yaw (0.000m finish snap!)
+      if (!enteringBuildingM) {
+        const probeDestU = { ...unit, x: endPtM.x, y: endPtM.y };
+        const lastSegYaw = storyPlan?.valid ? sampleSplinePoint(storyPlan, 1.0).yaw : alignedStartYaw;
+        this._unitLastMoveYaw.set(unit.uid, lastSegYaw);
+        postArrivalYawM = this._computePostMoveTacticalYaw(state, probeDestU);
+        const endTileType = typeof endTileM === 'string' ? endTileM : endTileM?.type;
+        destInCoverM = Boolean(
+          endTileType === 'forest' || endTileType === 'ruins' || endTileType === 'trench' ||
+          endTileType === 'bunker' || endTileType === 'barricade' || endTileM?.hasBarricade || endTileM?.hasWreck
+        );
+        const covBDest = destInCoverM ? 1.0 : 0.0;
+        if (rigM && Array.isArray(rigM.nodes) && Number.isFinite(postArrivalYawM)) {
+          const localOffs = new Float32Array(10);
+          const hasCov = this._computeCoverEdgeOffsets(state, probeDestU, postArrivalYawM, rigM, false, localOffs, false);
+          destHasCoverEdgeM = Boolean(hasCov);
+          const [dWx, , dWz] = tileToWorld3D(endPtM.x, endPtM.y, getElevation(state, endPtM.x, endPtM.y));
+          const cD = Math.cos(postArrivalYawM);
+          const sD = Math.sin(postArrivalYawM);
+          const cDInv = Math.cos(-postArrivalYawM);
+          const sDInv = Math.sin(-postArrivalYawM);
+          destWorldSlotsM = new Float32Array(10);
+          const destLocalTmp = new Float32Array(10);
+          let maxSiD = -1;
+          let anyPoleD = false;
+          for (let ni = 0; ni < rigM.nodes.length; ni++) {
+            const nd = rigM.nodes[ni];
+            if (!nd || (nd.animRole !== 'squad_soldier' && nd.animRole !== 'shield_wedge')) continue;
+            const si = nd.soldierIdx;
+            if (si < 0 || si >= 5) continue;
+            if (si > maxSiD) maxSiD = si;
+            const defLx = (nd.pivot?.[0] || 0) * (1.0 - 0.08 * covBDest);
+            const defLz = (nd.pivot?.[2] || 0) * (1.0 - 0.14 * covBDest);
+            let lx = hasCov ? localOffs[si * 2] : defLx;
+            let lz = hasCov ? localOffs[si * 2 + 1] : defLz;
+            let swx = dWx + (lx * cD + lz * sD);
+            let swz = dWz + (-lx * sD + lz * cD);
+            if (this._enforceLampPoleClearance(swx, swz, 0.455, this._scratchLampPush)) {
+              swx = this._scratchLampPush[0];
+              swz = this._scratchLampPush[1];
+              this._enforceInfantryWallStandoff(state, swx, swz, endPtM.x, endPtM.y, false, this._scratchWallPush, 0.0);
+              swx = this._scratchWallPush[0];
+              swz = this._scratchWallPush[1];
+              if (this._enforceLampPoleClearance(swx, swz, 0.445, this._scratchLampPush)) {
+                swx = this._scratchLampPush[0];
+                swz = this._scratchLampPush[1];
+              }
+              const relWx = swx - dWx;
+              const relWz = swz - dWz;
+              lx = clamp(relWx * cDInv + relWz * sDInv, -0.68, 0.68);
+              lz = clamp(-relWx * sDInv + relWz * cDInv, -0.68, 0.68);
+              anyPoleD = true;
+            }
+            destLocalTmp[si * 2] = lx;
+            destLocalTmp[si * 2 + 1] = lz;
+          }
+          if (anyPoleD && maxSiD >= 1) {
+            for (let a = 0; a <= maxSiD; a++) {
+              for (let b = a + 1; b <= maxSiD; b++) {
+                const dxL = destLocalTmp[b * 2] - destLocalTmp[a * 2];
+                const dzL = destLocalTmp[b * 2 + 1] - destLocalTmp[a * 2 + 1];
+                const dL = Math.hypot(dxL, dzL);
+                if (dL < 0.34) {
+                  const uxL = dL > 1e-4 ? (dxL / dL) : 0.0;
+                  const uzL = dL > 1e-4 ? (dzL / dL) : 1.0;
+                  const pushHalf = (0.34 - dL) * 0.52;
+                  for (const [idxP, signP] of [[a, -1], [b, 1]]) {
+                    let candLx = clamp(destLocalTmp[idxP * 2] + uxL * pushHalf * signP, -0.68, 0.68);
+                    let candLz = clamp(destLocalTmp[idxP * 2 + 1] + uzL * pushHalf * signP, -0.68, 0.68);
+                    let cWx = dWx + (candLx * cD + candLz * sD);
+                    let cWz = dWz + (-candLx * sD + candLz * cD);
+                    if (this._enforceLampPoleClearance(cWx, cWz, 0.445, this._scratchLampPush)) {
+                      cWx = this._scratchLampPush[0];
+                      cWz = this._scratchLampPush[1];
+                      const rWx = cWx - dWx;
+                      const rWz = cWz - dWz;
+                      candLx = clamp(rWx * cDInv + rWz * sDInv, -0.68, 0.68);
+                      candLz = clamp(-rWx * sDInv + rWz * cDInv, -0.68, 0.68);
+                    }
+                    destLocalTmp[idxP * 2] = candLx;
+                    destLocalTmp[idxP * 2 + 1] = candLz;
+                  }
+                }
+              }
+            }
+          }
+          for (let si = 0; si <= maxSiD; si++) {
+            const lx = destLocalTmp[si * 2];
+            const lz = destLocalTmp[si * 2 + 1];
+            destWorldSlotsM[si * 2] = dWx + (lx * cD + lz * sD);
+            destWorldSlotsM[si * 2 + 1] = dWz + (-lx * sD + lz * cD);
+          }
         }
       }
     }
@@ -9680,7 +9846,11 @@ export class Renderer3D {
       enteringBuilding: enteringBuildingM,
       exitingBuilding: exitingBuildingM,
       postArrivalYaw: postArrivalYawM,
+      startWorldSlots: startWorldSlotsM,
+      startSoldierYaws: startSoldierYawsM,
       destWorldSlots: destWorldSlotsM,
+      destHasCoverEdge: destHasCoverEdgeM,
+      destInCover: destInCoverM,
       curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
@@ -13872,10 +14042,24 @@ export class Renderer3D {
         tryFace(0, -1, cxA, czA - hdA);
       }
       a.wx = bestFx;
-      a.wy = (b.wy || 0) + 1.66;
+      a.wy = (b.wy || 0) + 1.52;
       a.wz = bestFz;
     }
     return pool;
+  }
+
+  hasActiveAmbushFacadeAt(gx, gy) {
+    const cnt = this.getActiveAmbushFacadeAnchorCount();
+    const pool = this._activeAmbushFacadeAnchors;
+    if (!Array.isArray(pool) || cnt <= 0) return false;
+    for (let i = 0; i < cnt; i++) {
+      const a = pool[i];
+      if (!a || !a.active || a.gx !== gx || a.gy !== gy) continue;
+      const b = this._buildingCutMap?.get?.(`${gx},${gy}`);
+      if (!b || b.wantCut || (b.currentCut || 0) > 0.01) continue;
+      return true;
+    }
+    return false;
   }
 
   /**
@@ -17005,6 +17189,8 @@ export class Renderer3D {
               cutawayEntry: useCutawayEntry,
               interiorFloorY: 0.10,
               durationMs: march.durationMs || 1400,
+              startWorldSlots: march.startWorldSlots || null,
+              startSoldierYaws: march.startSoldierYaws || null,
               destWorldSlots: march.destWorldSlots || null,
               destYaw: march.postArrivalYaw
             });
@@ -17028,11 +17214,11 @@ export class Renderer3D {
               this._unitFacingYaw.set(u.uid, marchYaw);
               this._unitLastMoveYaw.set(u.uid, marchYaw);
 
-              if (mType === 'inf' || mType === 'ass') {
+              if (mType === 'inf' || mType === 'ass' || mType === 'par' || mType === 'eng') {
                 // Grounded tactical stride envelope: ramps up on launch, pumps torso/shoulders & absorbs footfall without hopping,
                 // then smoothly decelerates & plants weight into cover on arrival (0 sliding mannequins, 0 GC!)
-                const rampUp = clamp(fullU / 0.12, 0, 1);
-                const rampDown = clamp((1.0 - fullU) / 0.22, 0, 1);
+                const rampUp = clamp(fullU / 0.10, 0, 1);
+                const rampDown = clamp((1.0 - fullU) / 0.18, 0, 1);
                 const strideEnv = Math.min(rampUp, rampDown);
                 const arriveSettle = fullU > 0.78 ? Math.sin(clamp((fullU - 0.78) / 0.22, 0, 1) * Math.PI) : 0;
                 const woundMarchK = (u.hp / Math.max(1, u.maxHp || 100)) < 0.50
@@ -17045,7 +17231,10 @@ export class Renderer3D {
                   const sp = sq.poses[pi];
                   if (!sp || sp.hidden) continue;
                   const sPhase = timeSec * strideSpd + pi * 1.48 + (u.uid || 1) * 0.5;
-                  sp.strideEnv = strideEnv;
+                  const sMarchUEnv = typeof sp.soldierMarchU === 'number' ? sp.soldierMarchU : fullU;
+                  const sRampUp = clamp(sMarchUEnv / 0.08, 0, 1);
+                  const sRampDown = clamp((1.0 - sMarchUEnv) / 0.14, 0, 1);
+                  sp.strideEnv = sp.isSprinting ? Math.min(sRampUp * sRampUp * (3 - 2 * sRampUp), sRampDown * sRampDown * (3 - 2 * sRampDown)) : strideEnv * 0.25;
                   sp.vaultK = 0;
                   sp.vaultPhase = 0;
                   sp.vaultPrepK = 0;
@@ -17236,15 +17425,14 @@ export class Renderer3D {
                     const vaultScaleY = 1.0 - 0.04 * bestVaultK;
                     sp.pitch = (sp.pitch || 0) + sprintPitch * sprintWeight + vaultPitch * vaultBlend;
                     sp.roll = (sp.roll || 0) + sprintRoll * sprintWeight + vaultRoll * vaultBlend;
-                    // Stage 5.5 Node 1A: All 4 soldiers sprint strictly facing route direction (0 side-slip / 0 wall-facing wobble!)
-                    sp.yaw = marchYaw;
+                    sp.yaw = Number.isFinite(sp.yaw) ? sp.yaw : marchYaw;
                     sp.scaleY = (sp.scale ?? 1.0) * (sprintScaleY * sprintWeight + vaultScaleY * vaultBlend);
                   } else {
                     const holdPitch = 0.15 + 0.08 * woundMarchK + (onPlainRuins ? 0.06 : 0);
                     const holdScaleY = 0.83 - 0.05 * woundMarchK - ruinsCrouchDip;
                     sp.pitch = (sp.pitch || 0) + holdPitch * sprintWeight + 0.16 * bestVaultK * vaultBlend;
                     sp.roll = (sp.roll || 0) + (pi % 2 === 0 ? 1 : -1) * (0.08 * bestVaultK) * vaultBlend;
-                    sp.yaw = marchYaw;
+                    sp.yaw = Number.isFinite(sp.yaw) ? sp.yaw : marchYaw;
                     sp.scaleY = (sp.scale ?? 1.0) * (holdScaleY * sprintWeight + (1.0 - 0.04 * bestVaultK) * vaultBlend);
                   }
                 }
@@ -17357,7 +17545,10 @@ export class Renderer3D {
                 this._unitSettledBodyYaw.set(u.uid, settleStartYaw);
                 this._unitSquadTargetYaw.set(u.uid, lockedYaw);
                 this._unitPostMoveYawLock.set(u.uid, lockedYaw);
-                if (!dockedAlready) {
+                if (dockedAlready) {
+                  this._unitCoverEdgeBlendMap.set(u.uid, march.destHasCoverEdge ? 1.0 : 0.0);
+                  this._unitCoverBlend.set(u.uid, march.destInCover ? 1.0 : 0.0);
+                } else {
                   this._startHullSlewTo(u.uid, lockedYaw, 320);
                 }
               }
@@ -18367,14 +18558,17 @@ export class Renderer3D {
         const stepD = Math.hypot(wx - sTrack.lastWx, wz - sTrack.lastWz);
         sTrack.lastWx = wx;
         sTrack.lastWz = wz;
-        if (stepD > 1e-4 && stepD < 0.75) {
-          sTrack.strideDist += stepD;
-          sTrack.speed = damp(sTrack.speed, stepD / Math.max(0.008, frameDtSec), 12.0, frameDtSec);
+        const effStepD = (march && (march.elapsed || 0) > 85)
+          ? Math.max(stepD < 0.95 ? stepD : 0, frameDtSec * 1.95)
+          : stepD;
+        if (effStepD > 1e-4 && effStepD < 0.95) {
+          sTrack.strideDist += effStepD;
+          sTrack.speed = damp(sTrack.speed, effStepD / Math.max(0.008, frameDtSec), 12.0, frameDtSec);
         } else {
           sTrack.speed = damp(sTrack.speed, 0, 14.0, frameDtSec);
         }
         unitStrideDist = sTrack.strideDist;
-        unitMoveBlend = march ? clamp(sTrack.speed / 1.4, 0.35, 1.0) : 0;
+        unitMoveBlend = march ? clamp(sTrack.speed / 1.35, 0.72, 1.0) : 0;
 
         // Track live foot units for automatic compact in-cell `down` collapse on death (0 GC in-place update!)
         if (!stagedPose && !panPose) {
@@ -18511,6 +18705,29 @@ export class Renderer3D {
             }
           }
           customLocalSlotsActiveNow = coverEdgeSnapActiveNow || anyPoleAdjusted;
+          if (!this._scratchSoldierGroundDy) {
+            this._scratchSoldierGroundDy = new Float32Array(8);
+          }
+          for (let gdi = 0; gdi < 8; gdi++) this._scratchSoldierGroundDy[gdi] = 0;
+          if (!stagedPose && !panPose && !isBldgNow && !isOnBridge && airLift === 0 && typeof this._sampleGroundY === 'function') {
+            for (let niG = 0; niG < rig.nodes.length; niG++) {
+              const ndG = rig.nodes[niG];
+              if (!ndG || (ndG.animRole !== 'squad_soldier' && ndG.animRole !== 'shield_wedge')) continue;
+              const siG = ndG.soldierIdx;
+              if (siG < 0 || siG >= 8 || siG * 2 + 1 >= this._scratchCoverEdgeOffsets.length) continue;
+              const lxG = customLocalSlotsActiveNow
+                ? this._scratchCoverEdgeOffsets[siG * 2]
+                : (ndG.pivot[0] * (1.0 - 0.08 * coverBlend));
+              const lzG = customLocalSlotsActiveNow
+                ? this._scratchCoverEdgeOffsets[siG * 2 + 1]
+                : (ndG.pivot[2] * (1.0 - 0.14 * coverBlend));
+              const gWx = wx + (lxG * cRoot + lzG * sRoot) * scXZ;
+              const gWz = wz + (-lxG * sRoot + lzG * cRoot) * scXZ;
+              this._scratchSoldierGroundDy[siG] = clamp((this._sampleGroundY(gWx, gWz) - wy) / Math.max(0.5, stanceScaleY || 1.0), -0.32, 0.32);
+            }
+          }
+        } else if (this._scratchSoldierGroundDy) {
+          for (let gdi = 0; gdi < 8; gdi++) this._scratchSoldierGroundDy[gdi] = 0;
         }
 
         // Stage 5.15 Node 2.4: Smooth C1 velocity decay & yaw slerp across post-move settle window (0 final-tick snap!)
@@ -18544,7 +18761,9 @@ export class Renderer3D {
                 : (ndS.pivot[2] * (1.0 - 0.14 * coverBlend));
               const tWx = wx + (lx * cRoot + lz * sRoot) * scXZ;
               const tWz = wz + (-lx * sRoot + lz * cRoot) * scXZ;
-              const tWy = finalUnitY;
+              const tWy = (!isBldgNow && !isOnBridge && airLift === 0 && typeof this._sampleGroundY === 'function')
+                ? (finalUnitY + clamp(this._sampleGroundY(tWx, tWz) - wy, -0.32, 0.32))
+                : finalUnitY;
               const baseRotY = (ndS.baseRot?.[1] || 0) * (1.0 - 0.95 * squadAimAlign);
               const flankR = this._scratchFlankYaws[si] || 0;
               // computeNodeMatrices adds squadAimDelta + scanYaw to sp.yaw when !sp.isSprinting
@@ -18640,6 +18859,7 @@ export class Renderer3D {
         tailgateOpen: !march && (u.typeId === 'supply_truck' || (isSecondEchelonUnit(u.typeId) && Boolean(parkOff))),
         mortarLoadPhase: this._mortarLoadAnims.has(u.uid) ? this._mortarLoadAnims.get(u.uid) : -1,
         worldSoldierPoses,
+        soldierGroundDy: (!isMovingFootNow && isFootSquad) ? this._scratchSoldierGroundDy : null,
         soldierFlankYaw: isFootSquad ? this._scratchFlankYaws : null,
         soldierCoverOffsets: isFootSquad ? this._scratchCoverEdgeOffsets : null,
         soldierCoverOffsetsActive: customLocalSlotsActiveNow || coverEdgeSnapActiveNow,

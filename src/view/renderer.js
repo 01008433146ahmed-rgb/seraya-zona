@@ -3210,12 +3210,12 @@ export class Renderer {
     this.renderer3d?.resize(cssW, cssH);
   }
 
-  orbit3D(deltaYaw, deltaPitch = 0) {
+  orbit3D(deltaYaw, deltaPitch = 0, directDrag = false) {
     if (this.renderer3d?.isSquadCamActive?.()) {
       this.renderer3d.adjustSquadCamOrbit?.(deltaYaw, deltaPitch);
       return;
     }
-    this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch);
+    this.renderer3d?.camera.orbitBy(deltaYaw, deltaPitch, directDrag);
   }
 
   setSquadCamOrbitHold(dir = 0) {
@@ -5883,8 +5883,8 @@ export class Renderer {
           if (ndcZ < -1 || ndcZ > 1 || Math.abs(ndcX) > 0.94 || Math.abs(ndcY) > 0.92) continue;
           const sx = Math.round((ndcX * 0.5 + 0.5) * vwA);
           const sy = Math.round((0.5 - ndcY * 0.5) * vhA);
-          const minTopY = Math.abs(sx - vwA * 0.5) < 210 ? 112 : 52;
-          if (sx < 44 || sx > vwA - 44 || sy < minTopY || sy > vhA - 120) continue;
+          const minTopY = Math.abs(sx - vwA * 0.5) < 200 ? 96 : 46;
+          if (sx < 40 || sx > vwA - 40 || sy < minTopY || sy > vhA - 114) continue;
           if (sx < 274 && sy > vhA - 244) continue;
 
           // Match HUD pentagonal shield aesthetic (#171c22 graphite fill + #e0312b border + crisp tactical ambush reticle + red chevron)
@@ -5996,6 +5996,20 @@ export class Renderer {
       const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
       const isCoverTile = Boolean(tile && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'bunker' || tile.type === 'trench'));
       const def = UNIT_TYPES[u.typeId];
+      // Stage 5.16h Node 2: Suppress upper rooftop infantry shield on ambush buildings in SquadCam
+      // so strictly ONE tactical ambush marker appears (and extinguishes cleanly with the plinth glow after intercept/grenade).
+      if (
+        u.team !== 'player' &&
+        def?.chassis === 'foot' &&
+        isBldg &&
+        tile.type !== 'ruins' &&
+        (
+          (isSquadCamNow && state.scenarioId === 'bakhmut_polygon') ||
+          this.renderer3d?.hasActiveAmbushFacadeAt?.(u.x, u.y)
+        )
+      ) {
+        continue;
+      }
       const bCut = (isBldg && tile.type !== 'ruins')
         ? (this.renderer3d.getBuildingCutawayFactor?.(u.x, u.y) || 0)
         : 0;

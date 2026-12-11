@@ -683,6 +683,12 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     ? opts.destWorldSlots
     : null;
   const destYawOpt = (!hasBreach && !hasTrench && Number.isFinite(opts?.destYaw)) ? opts.destYaw : null;
+  const startSlotsOpt = (opts?.startWorldSlots && opts.startWorldSlots.length >= 8)
+    ? opts.startWorldSlots
+    : null;
+  const startYawsOpt = (opts?.startSoldierYaws && opts.startSoldierYaws.length >= 4)
+    ? opts.startSoldierYaws
+    : null;
 
   // Threat / street watch angle when kneeling on overwatch
   let watchYawOffset = 0;
@@ -752,9 +758,27 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     let wy = sp.wy + exitArcEnv * 0.020;
     let wz = sp.wz + fwdZ * along + rightZ * lat;
     let yaw = sp.yaw;
-    // Stage 5.16g Node 3.2: Smoothly dock each fighter along his own ease-out curve directly into his final standing slot!
+    // Stage 5.16h Node 1: Smoothly blend out of exact pre-march standing slots (0.000m start teleport!)
+    // into parallel two-flank staggered running lanes, then ease directly into final dispersed cell slots (0.000m finish snap!).
+    if (startSlotsOpt && idx * 2 + 1 < startSlotsOpt.length) {
+      const launchK = smoothstep01(clamp(soldierMarchU / 0.24, 0, 1));
+      if (launchK < 0.999) {
+        const stWx = startSlotsOpt[idx * 2];
+        const stWz = startSlotsOpt[idx * 2 + 1];
+        if (Number.isFinite(stWx) && Number.isFinite(stWz)) {
+          wx = stWx + (wx - stWx) * launchK;
+          wz = stWz + (wz - stWz) * launchK;
+        }
+      }
+    }
+    if (startYawsOpt && idx < startYawsOpt.length && Number.isFinite(startYawsOpt[idx])) {
+      const yawLaunchK = smoothstep01(clamp(postSignalU / 0.18, 0, 1));
+      if (yawLaunchK < 0.999) {
+        yaw = lerpAngle(startYawsOpt[idx], yaw, yawLaunchK);
+      }
+    }
     if (destSlotsOpt && idx * 2 + 1 < destSlotsOpt.length) {
-      const dockK = smoothstep01(clamp((soldierMarchU - 0.58) / 0.42, 0, 1));
+      const dockK = smoothstep01(clamp((soldierMarchU - 0.62) / 0.38, 0, 1));
       if (dockK > 0.001) {
         const dstWx = destSlotsOpt[idx * 2];
         const dstWz = destSlotsOpt[idx * 2 + 1];
@@ -784,15 +808,13 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const stridePhase = timeSec * strideFreq + idx * 1.48;
 
     if (isSprinting) {
-      // Smooth, grounded tactical sprint strictly facing route direction (0 side-slip, 0 wall turn!)
+      // Smooth, grounded tactical sprint facing route/docking direction (0 side-slip, 0 wall turn!)
       const dangerDuck = sp.inDanger ? 0.010 : 0.0;
       wy += Math.abs(Math.sin(stridePhase)) * 0.005 - dangerDuck;
       pitch = -(isAss && idx === 0 ? 0.065 : 0.085) - accelLeanRad + brakeRecoilK * 0.045 - (sp.inDanger ? 0.02 : 0);
       roll = Math.sin(stridePhase * 0.5) * 0.014;
     } else {
       pitch = isCommanderSignaling ? -0.08 : -0.04;
-      // Keep arrival/stagger facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)
-      yaw = sp.yaw;
     }
 
     // ── Final 0.55s: Assault Stack-Up & Smooth Doorway Entry (interior floor in SquadCam cutaway OR window breach in overview!) ──

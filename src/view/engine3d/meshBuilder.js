@@ -2528,8 +2528,8 @@ export class UnitRig3D {
         let crouchHipDrop = 0;
         if (hasRigidLegs) {
           // Exact rigid-leg ground contact: lowest boot sole/knee stays strictly flush at y = 0.000 (0 sink, 0 floating!)
-          // Stage 5.16c Node 3.2: Compact collected kneeling "Defend" posture drops silhouette >= 25..31% without splayed doll legs!
-          if (moveK <= 0.01) {
+          // Stage 5.16c Node 3.2 + 5.16h Node 1: Smooth (1 - moveK) scaling prevents any vertical hop at run start/stop!
+          if (moveK < 0.995) {
             const extraLowCrouch = ((anim.inLowCoverCrouch ? 0.038 : 0.0) + 0.16 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK);
             const stdAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.035 * crouchK + extraLowCrouch) * stanceWeight));
             const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 0.52 * defenseKneelK;
@@ -2541,7 +2541,7 @@ export class UnitRig3D {
               -(effHipY * effLegSy * Math.cos(effAbsRz) * Math.cos(effAbsRx)) -
               bootFootHalfX * Math.sin(effAbsRz) -
               bootHalfZ * Math.cos(effAbsRz) * Math.sin(effAbsRx);
-            crouchHipDrop = Math.max(0, effHipY + lowestRelY);
+            crouchHipDrop = Math.max(0, effHipY + lowestRelY) * (1.0 - moveK);
           } else {
             crouchHipDrop = 0;
           }
@@ -2770,8 +2770,11 @@ export class UnitRig3D {
           ty = targetHipY - hipY0 * Math.cos(rz);
           tx += hipY0 * Math.sin(rz) * 0.42;
         } else {
-          // Grounded vertical crouch drop + heavy collected stride bob (zero floor sink, zero wide lunge!)
+          // Grounded vertical crouch drop + per-fighter terrain height conformity + heavy collected stride bob (0 floating in statics!)
           ty -= crouchHipDrop;
+          if (anim.soldierGroundDy && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierGroundDy.length) {
+            ty += anim.soldierGroundDy[n.soldierIdx];
+          }
           if (moveK > 0.01) {
             const bobWaveLocal = 0.5 - 0.5 * Math.cos(stridePhase * 2.0);
             ty += bobWaveLocal * 0.038 * moveK;
