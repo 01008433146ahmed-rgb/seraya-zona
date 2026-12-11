@@ -1131,7 +1131,7 @@ export class GameLoop {
     return out;
   }
 
-  _registerAreaPreStrikeGhosts(snaps, res, delayMs = 560) {
+  _registerAreaPreStrikeGhosts(snaps, res, delayMs = 560, opts = null) {
     if (!Array.isArray(snaps) || !snaps.length || !this.renderer) return;
     const killedIds = new Set(Array.isArray(res?.killedIds) ? res.killedIds : []);
     for (const ev of res?.events || []) {
@@ -1142,13 +1142,17 @@ export class GameLoop {
     for (const snap of snaps) {
       const liveU = snap.uid != null ? getUnitById(this.state, snap.uid) : null;
       const killed = killedIds.has(snap.uid) || Boolean(liveU && (!liveU.alive || liveU.hp <= 0));
-      this.renderer.registerPreStrikeTarget({ ...snap, killed }, delayMs);
+      this.renderer.registerPreStrikeTarget({ ...snap, killed }, delayMs, opts);
     }
   }
 
   _triggerDuelOrSnapshot(attacker, snap, res, tx, ty, opts = {}) {
     if (!this.renderer || !attacker || !this.state || !snap) return;
-    const killed = Boolean(res?.killed || (res?.events || []).some((e) => e && e.type === 'damage' && e.killed));
+    const killed = Boolean(
+      res?.killed ||
+      (snap.uid != null && (() => { const lu = getUnitById(this.state, snap.uid); return Boolean(lu && (!lu.alive || (lu.hp || 0) <= 0)); })()) ||
+      (res?.events || []).some((e) => e && e.type === 'damage' && e.killed)
+    );
     const fullSnap = { ...snap, killed };
     const is3d = this.uiState.graphicsMode === '3d';
     const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
@@ -1165,7 +1169,9 @@ export class GameLoop {
     const delayMs = Number.isFinite(opts?.preStrikeDelayMs)
       ? opts.preStrikeDelayMs
       : (fpvActive ? 2100 : (aDef?.aoe || 0) > 0 ? 540 : 420);
-    this.renderer.registerPreStrikeTarget(fullSnap, delayMs);
+    this.renderer.registerPreStrikeTarget(fullSnap, delayMs, {
+      suppressExplosion: Boolean(opts?.suppressExplosion)
+    });
   }
 
   _cancelAutoCycleTimer() {
@@ -3740,6 +3746,7 @@ export class GameLoop {
     this.uiState.unitVeterancy.set(uid, rec);
 
     const promoted = rec.rank > prev.rank;
+    let presentPromotion = null;
     if (promoted) {
       // Perk «Ловкость» (Rank 2+): immediately grant +1 AP when first promoted to Veteran!
       if (prev.rank < 2 && rec.rank >= 2 && u.alive && u._vetBonusApAppliedTurn !== s.turn) {
@@ -3755,21 +3762,29 @@ export class GameLoop {
           ? 'vet.perk_agility'
           : 'vet.perk_resilience';
       const badgePrefix = rec.rank === 3 ? t(lang, 'vet.badge_guard') : (rec.rank === 2 ? '★★' : '★');
-      soundEngine.playSupply(this._tilePan(u.x, u.y));
-      soundEngine.playRadioClick();
-      this.renderer?.spawnFloatingText?.(u.x, u.y, `${badgePrefix} ${rankLabel}`, '#facc15', 110, 2300);
-      this._emitStreetTacticalRadio('radio.rank_up', { unit: unitName, rank: rankLabel }, 2600);
-      this._pushCombatLog({
-        x: u.x,
-        y: u.y,
-        kind: 'supply',
-        key: 'log.ev.rank_up',
-        params: { unit: unitName, x: u.x, y: u.y, rank: rankLabel, perk: t(lang, perkKey) }
-      });
+      const ux = u.x;
+      const uy = u.y;
+      presentPromotion = () => {
+        soundEngine.playSupply(this._tilePan(ux, uy));
+        soundEngine.playRadioClick();
+        this.renderer?.spawnFloatingText?.(ux, uy, `${badgePrefix} ${rankLabel}`, '#facc15', 0, 2300);
+        this._emitStreetTacticalRadio('radio.rank_up', { unit: unitName, rank: rankLabel }, 2600);
+        this._pushCombatLog({
+          x: ux,
+          y: uy,
+          kind: 'supply',
+          key: 'log.ev.rank_up',
+          params: { unit: unitName, x: ux, y: uy, rank: rankLabel, perk: t(lang, perkKey) }
+        });
+      };
       this._lastRankUpEvent = { uid, fromRank: prev.rank, toRank: rec.rank, rankId: rec.id, xp: rec.xp, reason };
       if (rec.rank >= 2) this._applyVeterancyUrbanStealth(s);
+      if (!reason || !String(reason).endsWith('_deferred')) {
+        presentPromotion();
+        presentPromotion = null;
+      }
     }
-    return { ...rec, promoted };
+    return { ...rec, promoted, presentPromotion };
   }
 
   _computeGuardDamageBonus(uid, baseDamage) {
@@ -8376,6 +8391,29 @@ export class GameLoop {
     const preSnap = this._capturePreStrikeTarget(defenderBefore, pending.tx, pending.ty);
     const areaSnaps = (def?.aoe || 0) > 0 ? this._capturePreStrikeArea(pending.tx, pending.ty, def.aoe) : [];
     const targetTypeId = defenderBefore?.typeId || 'inf';
+    const defTypePre = defenderBefore ? getUnitType(defenderBefore.typeId) : null;
+    const isAirTargetPre = Boolean(
+      defenderBefore && (
+        defenderBefore.typeId === 'hel' ||
+        defenderBefore.typeId === 'fpv' ||
+        defenderBefore.typeId === 'fpv_fiber' ||
+        defenderBefore.typeId === 'rec' ||
+        defenderBefore.typeId === 'bmb' ||
+        defenderBefore.typeId === 'aid' ||
+        defTypePre?.chassis === 'air_low' ||
+        defTypePre?.chassis === 'air_high'
+      )
+    );
+    const preHoldEntries = [];
+    if (defenderBefore && defenderBefore.uid != null && (defenderBefore.hp ?? 0) > 0) {
+      preHoldEntries.push({ uid: defenderBefore.uid, hp: defenderBefore.hp });
+    }
+    for (let ai = 0; ai < areaSnaps.length; ai++) {
+      const as = areaSnaps[ai];
+      if (as && as.uid != null && Number.isFinite(as.hp) && as.hp > 0 && !preHoldEntries.some((e) => e.uid === as.uid)) {
+        preHoldEntries.push({ uid: as.uid, hp: as.hp });
+      }
+    }
 
     const isGrenadeAttack = Boolean(
       attacker.typeId === 'ass' && this.uiState.assaultWeaponMode === 'grenade'
@@ -8383,6 +8421,13 @@ export class GameLoop {
     const activeAssWpnCore = (attacker.team === 'player' && attacker.typeId === 'ass')
       ? (this.uiState.assaultWeaponMode || 'mg')
       : null;
+    const isSyncedOrdnance3D = Boolean(
+      this.renderer?.renderer3d?.available && (
+        activeAssWpnCore === 'grenade' ||
+        activeAssWpnCore === 'rpg' ||
+        (!activeAssWpnCore && attacker.typeId === 'atg' && isAirTargetPre)
+      )
+    );
     const res = CombatSystem.resolveAttack(
       this.state,
       attacker,
@@ -8460,6 +8505,7 @@ export class GameLoop {
     }
     // Perk «Гвардия» (Rank 3): +10% outgoing damage applied in actual combat resolution
     let guardStrikeBonus = 0;
+    let deferredRankUpFns = [];
     if (res?.ok && !res?.jammed && attacker.team === 'player') {
       guardStrikeBonus = this._computeGuardDamageBonus(attacker.uid, res?.damageDealt || pending.preview?.expectedDamage || 20);
       if (guardStrikeBonus > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
@@ -8470,9 +8516,20 @@ export class GameLoop {
         }
       }
       const killedNow = Boolean(res?.killed || (defenderBefore && !defenderBefore.alive));
-      this.awardUnitXp(attacker.uid, 35 + (killedNow ? 100 : 0), killedNow ? 'combat_kill' : 'combat_hit');
+      const xpReason = (killedNow ? 'combat_kill' : 'combat_hit') + (isSyncedOrdnance3D ? '_deferred' : '');
+      const xpOut = this.awardUnitXp(attacker.uid, 35 + (killedNow ? 100 : 0), xpReason);
+      if (xpOut?.presentPromotion) deferredRankUpFns.push(xpOut.presentPromotion);
       if (spotterStrikeBonus > 0 && spotterDesignatorUid != null) {
-        this.awardUnitXp(spotterDesignatorUid, 40, 'spotter_hit');
+        const spOut = this.awardUnitXp(spotterDesignatorUid, 40, isSyncedOrdnance3D ? 'spotter_hit_deferred' : 'spotter_hit');
+        if (spOut?.presentPromotion) deferredRankUpFns.push(spOut.presentPromotion);
+      }
+    }
+    // Hold target visual HP & ambush building alive state until exact projectile contact frame for Grenade & RPG-7!
+    if (isSyncedOrdnance3D && preHoldEntries.length > 0) {
+      if (!this.uiState.visualHpOverrides) this.uiState.visualHpOverrides = new Map();
+      for (let hi = 0; hi < preHoldEntries.length; hi++) {
+        const he = preHoldEntries[hi];
+        this.uiState.visualHpOverrides.set(he.uid, { hp: he.hp, holdPreImpact: true });
       }
     }
     if (inSquadCamShot) {
@@ -8538,11 +8595,120 @@ export class GameLoop {
       );
       let handledWeaponAudio = false;
       let dedicatedImpactMs = null;
+      let syncedContactHandled = false;
       const useDedicatedManpads = Boolean(!activeAssaultWeapon && attacker.typeId === 'atg' && isAirTarget);
       if ((activeAssaultWeapon && assaultProfile) || useDedicatedManpads) {
         const fxMode = useDedicatedManpads
           ? 'manpads'
           : (activeAssaultWeapon === 'rpg' && isAirTarget ? 'manpads' : activeAssaultWeapon);
+        let appliedBonusDmg = 0;
+        if (activeAssaultWeapon && assaultProfile && assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
+          appliedBonusDmg = assaultProfile.bonusDmg;
+          defenderBefore.hp = Math.max(0, defenderBefore.hp - appliedBonusDmg);
+          if (defenderBefore.hp <= 0) {
+            defenderBefore.alive = false;
+            attacker.kills = (attacker.kills || 0) + 1;
+            if (!isSyncedOrdnance3D) {
+              this.renderer?.renderer3d?.invalidateAmbushOverlays?.();
+              this._recomputeHighlights();
+              this.ui?.invalidateHud6aCache?.();
+            }
+          }
+        }
+        const totalBonusDmg = appliedBonusDmg + guardStrikeBonus;
+        if (totalBonusDmg > 0 && Array.isArray(res?.events)) {
+          let folded = false;
+          for (let ei = 0; ei < res.events.length; ei++) {
+            const ev = res.events[ei];
+            if (ev && ev.type === 'damage' && ((defenderBefore && (ev.unitId === defenderBefore.uid || ev.targetId === defenderBefore.uid || ev.uid === defenderBefore.uid)) || (ev.x === pending.tx && ev.y === pending.ty))) {
+              if (ev.amount != null) ev.amount = Math.round(Number(ev.amount || 0) + totalBonusDmg);
+              if (ev.damage != null) ev.damage = Math.round(Number(ev.damage || 0) + totalBonusDmg);
+              if (defenderBefore && !defenderBefore.alive) ev.killed = true;
+              folded = true;
+              break;
+            }
+          }
+          if (!folded && !isSyncedOrdnance3D && appliedBonusDmg > 0) {
+            this.renderer?.spawnFloatingText(
+              pending.tx,
+              pending.ty,
+              `${t(this.state.lang, assaultProfile.labelKey)} -${appliedBonusDmg}`,
+              activeAssaultWeapon === 'rpg' ? '#fb923c' : '#34d399',
+              220
+            );
+          }
+        }
+
+        const isContactBoundOrdnance = Boolean(isSyncedOrdnance3D && (fxMode === 'grenade' || fxMode === 'rpg' || fxMode === 'manpads'));
+        let onOrdnanceContact = null;
+        if (isContactBoundOrdnance) {
+          syncedContactHandled = true;
+          handledWeaponAudio = true;
+          if (fxMode === 'grenade') {
+            soundEngine.playUiClick?.();
+          } else {
+            soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
+          }
+          let contactApplied = false;
+          onOrdnanceContact = () => {
+            if (contactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
+            contactApplied = true;
+            if (this.uiState?.visualHpOverrides) {
+              for (let hi = 0; hi < preHoldEntries.length; hi++) {
+                this.uiState.visualHpOverrides.delete(preHoldEntries[hi].uid);
+              }
+            }
+            const r3dNow = this.renderer?.renderer3d;
+            if (r3dNow && Array.isArray(r3dNow._preStrikeGhosts)) {
+              for (let gi = 0; gi < r3dNow._preStrikeGhosts.length; gi++) {
+                const g = r3dNow._preStrikeGhosts[gi];
+                if (!g) continue;
+                const matchHold = (g.uid != null && preHoldEntries.some((e) => e.uid === g.uid)) || (g.x === pending.tx && g.y === pending.ty);
+                if (matchHold) {
+                  g.elapsed = g.impactMs;
+                }
+              }
+            }
+            r3dNow?.invalidateAmbushOverlays?.();
+            this._triggerTerrainCollapses(res?.terrainChanges);
+            if (fxMode === 'grenade') {
+              this.renderer?.triggerCameraShake?.(0.28, 165, 0);
+              soundEngine.playExplosion(0.88, { pan: hitPan });
+            } else {
+              this.renderer?.triggerCameraShake?.(0.38, 195, 0);
+              soundEngine.playExplosion(1.18, { pan: hitPan });
+            }
+            if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || totalBonusDmg > 0 || (defenderBefore && !defenderBefore.alive))) {
+              this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
+                killed: Boolean(res?.killed || (defenderBefore && !defenderBefore.alive)),
+                weaponMode: activeAssaultWeapon || (useDedicatedManpads ? 'rpg' : 'mg'),
+                delayMs: 0,
+                durationMs: 210
+              });
+            }
+            if (res?.events?.length) {
+              this._enrichDamageEvents(res.events, attacker, defenderBefore);
+              this.renderer?.spawnCombatEvents(res.events, this.state.lang, {
+                skipGenericProjectile: true,
+                fixedImpactMs: 0,
+                immediate: true,
+                targetIsAir: isAirTarget
+              });
+            }
+            if (artBoost) {
+              this.renderer?.spawnFloatingText(pending.tx, pending.ty, t(this.state.lang, 'pickup.atgm_boost_float', { dmg: artBoost.bonusDmg }), '#fb7185', 0);
+            }
+            for (let ri = 0; ri < deferredRankUpFns.length; ri++) {
+              try { deferredRankUpFns[ri](); } catch {}
+            }
+            deferredRankUpFns.length = 0;
+            this._recomputeHighlights();
+            this._updateHoverContext();
+            this.ui?.invalidateHud6aCache?.();
+            this.ui?.updateHud(this.state, this.uiState);
+          };
+        }
+
         const assFxMeta = this.renderer?.renderer3d?.spawnAssaultWeaponFx3D?.(
           this.state,
           fxMode,
@@ -8554,38 +8720,25 @@ export class GameLoop {
             attackerUid: attacker.uid,
             targetIsAir: isAirTarget,
             targetTypeId: defenderBefore?.typeId || null,
-            penetration: res?.penetration || null
+            penetration: res?.penetration || null,
+            onContact: onOrdnanceContact
           }
         );
         dedicatedImpactMs = assFxMeta?.impactDelayMs ?? (
-          fxMode === 'grenade' ? 240 : fxMode === 'rpg' ? 205 : fxMode === 'manpads' ? 255 : 112
+          fxMode === 'grenade' ? 940 : fxMode === 'rpg' ? 980 : fxMode === 'manpads' ? 980 : 178
         );
-        if (activeAssaultWeapon && assaultProfile && assaultProfile.bonusDmg > 0 && defenderBefore && defenderBefore.alive && (defenderBefore.hp || 0) > 0) {
-          defenderBefore.hp = Math.max(0, defenderBefore.hp - assaultProfile.bonusDmg);
-          if (defenderBefore.hp <= 0) {
-            defenderBefore.alive = false;
-            attacker.kills = (attacker.kills || 0) + 1;
-            this.renderer?.renderer3d?.invalidateAmbushOverlays?.();
-            this._recomputeHighlights();
-            this.ui?.invalidateHud6aCache?.();
-          }
-          this.renderer?.spawnFloatingText(
-            pending.tx,
-            pending.ty,
-            `${t(this.state.lang, assaultProfile.labelKey)} -${assaultProfile.bonusDmg}`,
-            activeAssaultWeapon === 'rpg' ? '#fb923c' : '#34d399',
-            dedicatedImpactMs
-          );
-        }
-        if (fxMode === 'grenade') {
+        if (isContactBoundOrdnance && onOrdnanceContact) {
+          lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs);
+          this.renderer?.suppressAimLines?.(Math.max(420, dedicatedImpactMs + 140));
+          // Safety fallback if WebGL tab pauses or 3D mode toggles mid-flight (idempotent via contactApplied)
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs + 140, onOrdnanceContact);
+        } else if (fxMode === 'grenade') {
           handledWeaponAudio = true;
           soundEngine.playUiClick?.();
-          // Grounded 165ms damped micro-shake synchronized strictly with fragmentation detonation (0 anchor drift, 0 wall/floor clip)
           this.renderer?.triggerCameraShake?.(0.28, 165, dedicatedImpactMs);
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan }));
         } else if (fxMode === 'rpg' || fxMode === 'manpads') {
           handledWeaponAudio = true;
-          // Grounded 195ms damped micro-shake synchronized strictly with RPG/MANPADS rocket impact (0 anchor drift, 0 wall/floor clip)
           this.renderer?.triggerCameraShake?.(0.38, 195, dedicatedImpactMs);
           soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan }));
@@ -8595,18 +8748,20 @@ export class GameLoop {
           this.renderer?.scheduleMatchAudio?.(95, () => soundEngine.playShot('small_arms', 'ass', { pan: atkPan }));
         }
       }
-      if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || (assaultProfile?.bonusDmg || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
-        const hmDelay = dedicatedImpactMs != null ? dedicatedImpactMs : 95;
-        this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
-          killed: Boolean(res?.killed || (defenderBefore && !defenderBefore.alive)),
-          weaponMode: activeAssaultWeapon || (useDedicatedManpads ? 'rpg' : 'mg'),
-          delayMs: hmDelay,
-          durationMs: 210
-        });
+      if (!syncedContactHandled) {
+        if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || (assaultProfile?.bonusDmg || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
+          const hmDelay = dedicatedImpactMs != null ? dedicatedImpactMs : 95;
+          this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
+            killed: Boolean(res?.killed || (defenderBefore && !defenderBefore.alive)),
+            weaponMode: activeAssaultWeapon || (useDedicatedManpads ? 'rpg' : 'mg'),
+            delayMs: hmDelay,
+            durationMs: 210
+          });
+        }
+        this._triggerTerrainCollapses(res?.terrainChanges);
       }
-      this._triggerTerrainCollapses(res?.terrainChanges);
       let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: dedicatedImpactMs || 0 };
-      if (res?.events?.length) {
+      if (!syncedContactHandled && res?.events?.length) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
         const evsToSpawn = syncedFpvLaunched1
           ? res.events.filter((ev) => !(ev && ev.type === 'projectile' && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber')))
@@ -8697,18 +8852,25 @@ export class GameLoop {
             }
           }
         }
-        // Contextual Radio #3: enemy garrison cleared
-        if (anyKill && isGarrisonTile) {
-          this._emitStreetTacticalRadio('radio.garrison_cleared', { callsign: atkCs }, 2300, { pan: hitPan });
-          specialRadioFired = true;
-        }
-        // Micro-ritual «Сектор чист» / Sector Clear when no direct-LOS or nearby contacts remain after kill
-        if (anyKill) {
-          const clearedNow = this._checkSectorClearRitual(attacker, { deferTextOnly: specialRadioFired });
-          if (clearedNow && !specialRadioFired) specialRadioFired = true;
-        }
-        if (!specialRadioFired) {
-          this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
+        // Contextual Radio #3, Sector Clear & Praise: defer until contact for synced Grenade / RPG-7 shots!
+        const firePostImpactRadioAndPraise = () => {
+          if (this._matchSession !== matchSessionAtShot || !this.state) return;
+          if (anyKill && isGarrisonTile) {
+            this._emitStreetTacticalRadio('radio.garrison_cleared', { callsign: atkCs }, 2300, { pan: hitPan });
+            specialRadioFired = true;
+          }
+          if (anyKill) {
+            const clearedNow = this._checkSectorClearRitual(attacker, { deferTextOnly: specialRadioFired });
+            if (clearedNow && !specialRadioFired) specialRadioFired = true;
+          }
+          if (!specialRadioFired) {
+            this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
+          }
+        };
+        if (isSyncedOrdnance3D && dedicatedImpactMs) {
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, firePostImpactRadioAndPraise);
+        } else {
+          firePostImpactRadioAndPraise();
         }
       }
       if (usedDemo3dPip) {
@@ -8718,9 +8880,13 @@ export class GameLoop {
 
     if (attacker && attacker.team === 'player') {
       this.renderer?.triggerUnitFeedback?.(attacker.uid, 'attack', { x: pending.tx, y: pending.ty });
-      const callKey = (attacker.ammo != null && attacker.ammo <= 1) ? 'callout.reload' : 'callout.contact';
-      const callTone = callKey === 'callout.reload' ? 'warn' : 'contact';
-      this.renderer?.spawnSquadCallout?.(attacker.x, attacker.y, t(this.state?.lang || 'ru', callKey), callTone, 1400);
+      if (!isSyncedOrdnance3D) {
+        const callKey = (attacker.ammo != null && attacker.ammo <= 1) ? 'callout.reload' : 'callout.contact';
+        const callTone = callKey === 'callout.reload' ? 'warn' : 'contact';
+        this.renderer?.spawnSquadCallout?.(attacker.x, attacker.y, t(this.state?.lang || 'ru', callKey), callTone, 1400);
+      } else if (attacker.ammo != null && attacker.ammo <= 1) {
+        this.renderer?.spawnSquadCallout?.(attacker.x, attacker.y, t(this.state?.lang || 'ru', 'callout.reload'), 'warn', 1400);
+      }
     }
     const pipSpec1 = this._maybeTriggerPipCam(attacker, targetTypeId, pending.tx, pending.ty, res, defenderBefore, {
       onFire: use3dPip1
@@ -8744,12 +8910,19 @@ export class GameLoop {
         syncedWithPip: true
       });
     }
+    const syncedGhostDelayMs = isSyncedOrdnance3D ? 1200 : undefined;
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv),
-      preStrikeDelayMs: usedDemo3dPip ? 3200 : undefined
+      preStrikeDelayMs: usedDemo3dPip ? 3200 : syncedGhostDelayMs,
+      suppressExplosion: isSyncedOrdnance3D
     });
     if (areaSnaps.length > 0) {
-      this._registerAreaPreStrikeGhosts(areaSnaps, res, usedDemo3dPip ? 3200 : 580);
+      this._registerAreaPreStrikeGhosts(
+        areaSnaps,
+        res,
+        usedDemo3dPip ? 3200 : (syncedGhostDelayMs || 580),
+        { suppressExplosion: isSyncedOrdnance3D }
+      );
     }
 
     if (!usedDemo3dPip) {

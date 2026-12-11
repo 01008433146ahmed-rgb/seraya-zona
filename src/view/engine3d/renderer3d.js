@@ -2173,9 +2173,9 @@ export class Renderer3D {
     return null;
   }
 
-  registerPreStrikeTarget(snapshot, impactDelayMs = 460) {
+  registerPreStrikeTarget(snapshot, impactDelayMs = 460, opts = null) {
     if (!snapshot || snapshot.x == null || snapshot.y == null) return;
-    const ms = clamp(impactDelayMs || 460, 120, 3200);
+    const ms = clamp(impactDelayMs || 460, 120, 3600);
     // Replace existing ghost for same uid/tile
     this._preStrikeGhosts = this._preStrikeGhosts.filter(
       (g) => !(g.uid != null && g.uid === snapshot.uid)
@@ -2191,6 +2191,9 @@ export class Renderer3D {
       sectors: Array.isArray(snapshot.sectors) ? [...snapshot.sectors] : [0, 0, 0, 0],
       killed: Boolean(snapshot.killed),
       isGarrisonTile: Boolean(snapshot.isGarrisonTile),
+      suppressExplosion: Boolean(opts?.suppressExplosion || snapshot.suppressExplosion),
+      hpBefore: Number.isFinite(snapshot.hp) ? snapshot.hp : null,
+      maxHp: Number.isFinite(snapshot.maxHp) ? snapshot.maxHp : null,
       elapsed: 0,
       impactMs: ms
     });
@@ -3249,7 +3252,7 @@ export class Renderer3D {
       });
       this._selectPulseCount++;
     }
-    if (tile && Number.isFinite(tile.x) && Number.isFinite(tile.y)) {
+    if (tile && Number.isFinite(tile.x) && Number.isFinite(tile.y) && mode !== 'attack') {
       if (this._orderRings.length >= 6) {
         this._orderRings.shift();
       }
@@ -10528,23 +10531,25 @@ export class Renderer3D {
         customArcH: 0.96,
         spawnFrame: this._frameCounter,
         elapsed: 0,
-        duration: durationMs
-      });
-      this._pushPendingMuzzleBurst({
-        kind: 'grenade_frag_fan',
-        delayMs: impactDelayMs,
-        x: grenImpWx,
-        y: grenImpWy,
-        z: grenImpWz,
-        expectedTargetWx: grenImpWx,
-        expectedTargetWz: grenImpWz,
-        attackerWx: sx0,
-        attackerWz: sz0,
-        groundY: tyGround,
-        outNx: rawTargetIsBldg ? outNx : 0,
-        outNz: rawTargetIsBldg ? outNz : 0,
-        flashRadius: 2.55,
-        flashStrength: 0.72
+        duration: durationMs,
+        contactSync: true,
+        contactFired: false,
+        onContact: typeof opts?.onContact === 'function' ? opts.onContact : null,
+        impactBurst: {
+          kind: 'grenade_frag_fan',
+          x: grenImpWx,
+          y: grenImpWy,
+          z: grenImpWz,
+          expectedTargetWx: grenImpWx,
+          expectedTargetWz: grenImpWz,
+          attackerWx: sx0,
+          attackerWz: sz0,
+          groundY: tyGround,
+          outNx: rawTargetIsBldg ? outNx : 0,
+          outNz: rawTargetIsBldg ? outNz : 0,
+          flashRadius: 2.55,
+          flashStrength: 0.72
+        }
       });
     } else if (mode === 'smoke') {
       // Compact overhand smoke canister throw strictly inside cell cylinder, synced to wrist release frame!
@@ -10671,27 +10676,27 @@ export class Renderer3D {
         customArcH: isManpads ? 0.68 : 0.04,
         spawnFrame: this._frameCounter,
         elapsed: 0,
-        duration: durationMs
-      });
-      if (isManpads) {
-        this.spawnExplosion3D(toX, toY, 1.24, false, impactDelayMs, { yLift: airLift, fromX, fromY, compactBlast: true });
-      }
-      this._pushPendingMuzzleBurst({
-        kind: 'rpg_impact_fan',
-        delayMs: impactDelayMs,
-        x: impWx,
-        y: impWy,
-        z: impWz,
-        expectedTargetWx: impWx,
-        expectedTargetWy: impWy,
-        expectedTargetWz: impWz,
-        groundY: tyGround,
-        nx: rawTargetIsBldg ? -outNx : nx,
-        nz: rawTargetIsBldg ? -outNz : nz,
-        isArmor: isArmorTarget,
-        isWallBreach: Boolean(opts?.isWallBreach),
-        flashRadius: 2.8,
-        flashStrength: 0.82
+        duration: durationMs,
+        contactSync: true,
+        contactFired: false,
+        onContact: typeof opts?.onContact === 'function' ? opts.onContact : null,
+        manpadsExplosion: isManpads ? { toX, toY, airLift, fromX, fromY } : null,
+        impactBurst: {
+          kind: 'rpg_impact_fan',
+          x: impWx,
+          y: impWy,
+          z: impWz,
+          expectedTargetWx: impWx,
+          expectedTargetWy: impWy,
+          expectedTargetWz: impWz,
+          groundY: tyGround,
+          nx: rawTargetIsBldg ? -outNx : nx,
+          nz: rawTargetIsBldg ? -outNz : nz,
+          isArmor: isArmorTarget,
+          isWallBreach: Boolean(opts?.isWallBreach),
+          flashRadius: 2.8,
+          flashStrength: 0.82
+        }
       });
     } else if (mode === 'knife') {
       // Stage 4B Node 3: Tactical knife lunge & arm slash toward taut optical fiber -> cold steel cut glint ->
@@ -12716,6 +12721,13 @@ export class Renderer3D {
 
     // Zero-GC integer hash of all currently active alive enemy-occupied ambush buildings + cutaway state
     const units = state.units;
+    const visHpMap = uiState?.visualHpOverrides || this._lastUiState?.visualHpOverrides || null;
+    const isAmbushEnemyVisAlive = (eu) => {
+      if (!eu || eu.team !== 'enemy' || eu.embarkedInId != null) return false;
+      const ov = visHpMap && eu.uid != null ? visHpMap.get(eu.uid) : null;
+      if (ov && ov.holdPreImpact && (ov.hp ?? 0) > 0) return true;
+      return Boolean(eu.alive && (eu.hp == null || eu.hp > 0));
+    };
     const uLen = units.length;
     const bldgs = this._buildings;
     const bLen = bldgs.length;
@@ -12727,7 +12739,7 @@ export class Renderer3D {
       let occUid = -1;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+        if (isAmbushEnemyVisAlive(eu) && eu.x === b.gx && eu.y === b.gy) {
           occUid = eu.uid ?? (ui + 1);
           break;
         }
@@ -12747,7 +12759,7 @@ export class Renderer3D {
         let stillAlive = false;
         for (let ui = 0; ui < uLen; ui++) {
           const eu = units[ui];
-          if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === am.gx && eu.y === am.gy) {
+          if (isAmbushEnemyVisAlive(eu) && eu.x === am.gx && eu.y === am.gy) {
             stillAlive = true;
             break;
           }
@@ -13042,13 +13054,17 @@ export class Renderer3D {
       { dx: 0, dz: -1, isZ: true, sign: -1, rx: -1, rz: 0, yaw: Math.PI * 0.5 }
     ];
 
+    const visHpMapVbo = this._lastUiState?.visualHpOverrides || null;
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
       if (!b || (b.currentCut || 0) >= 0.45) continue;
       let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
-        if (eu && eu.alive && (eu.hp == null || eu.hp > 0) && eu.team === 'enemy' && eu.embarkedInId == null && eu.x === b.gx && eu.y === b.gy) {
+        if (!eu || eu.team !== 'enemy' || eu.embarkedInId != null || eu.x !== b.gx || eu.y !== b.gy) continue;
+        const ov = visHpMapVbo && eu.uid != null ? visHpMapVbo.get(eu.uid) : null;
+        const visAlive = (ov && ov.holdPreImpact && (ov.hp ?? 0) > 0) || (eu.alive && (eu.hp == null || eu.hp > 0));
+        if (visAlive) {
           occEnemy = eu;
           break;
         }
@@ -13065,7 +13081,6 @@ export class Renderer3D {
       foundationCurtainBldgsCount++;
 
       // 1B-2. Stage 5.16c Node 2.2: ZERO exterior facade/wall enemy silhouettes on ambush or occupied buildings!
-      //       Ambush & building enemy presence is communicated cleanly via dark-crimson perimeter glow + 26x29 class icon + window muzzle flash.
       let facesOnThisBldg = 0;
       for (let fi = 0; fi < faces.length; fi++) {
         const f = faces[fi];
@@ -13076,21 +13091,7 @@ export class Renderer3D {
       }
       if (facesOnThisBldg >= 2) multiFaceBldgsCount++;
 
-      // 1B-3. Overview Roof Highlight: thin crisp red tactical corners + perimeter flush on rooftop (0 roof fill!)
-      const rs = fs.roofSpec || { cxOff: fs.cxOff || 0, czOff: fs.czOff || 0, w: fs.w || 1.60, d: fs.d || 1.32, yOff: (fs.h || 3.8) + 0.032 };
-      const roofY = by0 + (rs.yOff || ((fs.h || 3.8) + 0.032));
-      const rcx = b.wx + (rs.cxOff || 0);
-      const rcz = b.wz + (rs.czOff || 0);
-      const segsBeforeRoof = roofSegCount;
-      emitRoofCornersAndPerimeter(rcx, rcz, rs.w || 1.40, rs.d || 1.10, roofY);
-      if (rs.rimW && rs.rimD && rs.rimYOff) {
-        emitRoofCornersAndPerimeter(b.wx + (fs.cxOff || 0), b.wz + (fs.czOff || 0), rs.rimW, rs.rimD, by0 + rs.rimYOff);
-      }
-      if (rs.wing2) {
-        const w2 = rs.wing2;
-        emitRoofCornersAndPerimeter(b.wx + (w2.cxOff || 0), b.wz + (w2.czOff || 0), w2.w, w2.d, by0 + w2.yOff);
-      }
-      if (roofSegCount > segsBeforeRoof) roofBldgsCount++;
+      // Stage 5.16d Node 1: ZERO red roof frames/plaques on buildings (roofHighlightBleedCount = 0; clean 3D geometry in Overview!)
     }
 
     if (Array.isArray(this._ambushXraySoldiers)) {
@@ -13952,11 +13953,7 @@ export class Renderer3D {
         if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
         if (strictSquadLos && !this._hasDirectSquadLos(state, sel, enemyHere)) continue;
         validLiveTargetCount++;
-        const [wx, wy, wz] = tileToWorld3D(a.x, a.y, getElevation(state, a.x, a.y));
-        const hqRingY = this._surfaceY(state, wx, wz, 0.046);
-        attackTargetsBatch.appendBuilder(buildTargetHatchTileQuad(wx, hqRingY, wz, S * 0.94, isSteppeMap ? sampleOverlayYHigh : null));
-        targetHatchActiveCount++;
-        if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
+        // Stage 5.16d Node 2: ZERO red ground hatching under enemy targets!
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
@@ -14011,21 +14008,7 @@ export class Renderer3D {
             : this._surfaceY(state, wx, wz, 0.056);
           if (isIndirectSelected) indirectTargetRingsCount++;
           else directTargetRingsCount++;
-          // Draw crisp flat Variant D hatched target cell on ground for every valid open-ground (or cutaway) enemy target,
-          // EXCEPT Stage 5.7 OP (`for`) which uses its clean red perimeter + vertical fading curtain with ZERO interior floor hatch!
-          if (!isBldgAtk || aCut >= 0.45) {
-            if (enemyHere.typeId !== 'for') {
-              attackTargetsBatch.appendBuilder(buildTargetHatchTileQuad(wx, ringY, wz, S * 0.96, isSteppeMap ? sampleOverlayYHigh : null));
-              targetHatchActiveCount++;
-              if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
-            }
-          } else {
-            // Stage 5.9 Node 3.2: Completely removed diagonal red lattice approach hatch on the road!
-            // Live in-range ambush houses keep ONLY their clean red foundation curtain (`ov:ambushHex`), 0 road grid overlays!
-            ambushInRangeGroundHatchCount++;
-            targetHatchActiveCount++;
-            if (hatchTel && enemyHere.uid != null) hatchTel.hatchedEnemyUids.push(enemyHere.uid);
-          }
+          // Stage 5.16d Node 2: ZERO red hatched pads under enemy units, vehicles, or occupied buildings!
         }
       }
     }
@@ -14199,7 +14182,7 @@ export class Renderer3D {
 
     const coneSpecs = [];
     let dangerConeMode = 'idle';
-    if (canShowDangerCones && uiState.hoverReachableMove && (incomingFan.length > 0 || owListPre.length > 0)) {
+    if (this.isSquadCamActive() && canShowDangerCones && uiState.hoverReachableMove && (incomingFan.length > 0 || owListPre.length > 0)) {
       dangerConeMode = 'move_hover';
       const seenConeIds = new Set();
       for (let i = 0; i < incomingFan.length && coneSpecs.length < 4; i++) {
@@ -14222,7 +14205,7 @@ export class Renderer3D {
       }
       // Stage 5.14 Node 2.1: Removed false solid red tile fill on hovered reachable move tiles!
       // Route intercept danger is denoted strictly by the slim red segment of hoverPath (falseRedFreeTileFillCount = 0).
-    } else if (canShowDangerCones && (actMode === 'fire_mode' || Boolean(uiState.hoveredEnemy && uiState.hoverFireLine))) {
+    } else if (this.isSquadCamActive() && canShowDangerCones && (actMode === 'fire_mode' || Boolean(uiState.hoveredEnemy && uiState.hoverFireLine))) {
       dangerConeMode = 'aim_hover';
       const he = uiState.hoveredEnemy;
       if (he && he.alive && he.team === 'enemy' && isInBounds(state, he.x, he.y)) {
@@ -14453,8 +14436,8 @@ export class Renderer3D {
       );
     }
 
-    // 2c-bis. RC4.12 LOS Blocker Highlight: suppressed in SquadCam so dark buildings never get harsh orange squares!
-    if (!this.isSquadCamActive() && fireLine && fireLine.status === 'blocked' && fireLine.blockerTile && isInBounds(state, fireLine.blockerTile.x, fireLine.blockerTile.y)) {
+    // Stage 5.16d Node 1: ZERO orange/red LOS-blocker squares on buildings in Overview or SquadCam!
+    if (false && !this.isSquadCamActive() && fireLine && fireLine.status === 'blocked' && fireLine.blockerTile && isInBounds(state, fireLine.blockerTile.x, fireLine.blockerTile.y)) {
       const bt = fireLine.blockerTile;
       const [bwx, bwy, bwz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
       const bRec = this._buildingCutMap?.get?.(`${bt.x},${bt.y}`) || null;
@@ -14546,9 +14529,6 @@ export class Renderer3D {
     // Stage 5.16c Node 2.1: Suppress green dashed weapon-range borders across streets during normal selection/move hover
     // (keep strictly during explicit fire_mode / fpv_launch aiming so roads show ONLY calm matte reachable cell quads!).
     let squadCamOrangeGridDraws = 0;
-    if (!inSqCamOv && isAimFireMode && !suppressTutorialRangeClutter && selHasAp && !selFired && arg && Array.isArray(arg.borderTiles) && arg.borderTiles.length > 0 && !uiState.cinemaDemoActive && !uiState.isPanorama) {
-      appendRangeBorder(arg.borderTiles, [0.88, 0.20, 0.18], 0.008);
-    }
     this._lastSquadCamOrangeGridDraws = squadCamOrangeGridDraws;
 
     // Stage 5.14 Node 1.1: Restrained thin flat cell border frame under active selected squad in Overview
@@ -14681,60 +14661,7 @@ export class Renderer3D {
     }
     this._infantryDefenseSteelBlueContourCount = defenseContourCount;
 
-    // Distinct Crimson-Red Tactical Base Marker under visible Enemy Vehicles (amplified on active/hovered attack target!)
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
-      const revealAllOv = Boolean(uiState.spectatorRevealAll);
-      const pendDefId = state.pendingCombat?.defenderId ?? null;
-      const hovTile = state.hoverTile;
-      for (let ui = 0; ui < state.units.length; ui++) {
-        const eu = state.units[ui];
-        if (!eu || !eu.alive || eu.team === 'player' || eu.embarkedInId != null) continue;
-        const eDef = UNIT_TYPES[eu.typeId];
-        if (!eDef || eDef.chassis === 'foot') continue;
-        const eVis = revealAllOv || eu.spotted || (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true);
-        if (!eVis) continue;
-        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
-        const eSatVis = this.getSatelliteRevealFactor(eu.x, eu.y);
-        if (eSatVis < 0.15) continue;
-        const eTile = getTile(state, eu.x, eu.y);
-        if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block')) continue;
-        const [ex, ey, ez] = tileToWorld3D(eu.x, eu.y, getElevation(state, eu.x, eu.y));
-        const isHovEnemy = Boolean(!selNoActionOv && hovTile && hovTile.x === eu.x && hovTile.y === eu.y);
-        if (inSqGround && !isHovEnemy) continue;
-        const isTarget = Boolean(
-          (pendDefId != null && pendDefId === eu.uid) ||
-          isHovEnemy ||
-          (Array.isArray(this._fx3d) && this._fx3d.some((f) => f && f.toX === eu.x && f.toY === eu.y && f.elapsed < f.duration))
-        );
-        const redCol = isTarget ? [0.92, 0.26, 0.22] : [0.84, 0.24, 0.22];
-        const fillA = (isTarget ? 0.08 : 0.04) * eSatVis;
-        const bordA = (isTarget ? 0.74 : 0.48) * eSatVis;
-        groundBatch.appendBuilder(buildTileOverlayQuad(
-          ex, ey + 0.017, ez,
-          S * (isTarget ? 0.94 : 0.88),
-          redCol,
-          1,
-          fillA,
-          bordA,
-          isSteppeMap ? sampleOverlayYHigh : null,
-          isTarget ? 0.056 : 0.040
-        ));
-      }
-    }
-
-    // RC4.9: Counter-Battery Signatures (`cbSignatures`) 3D diamond suppressed to keep battlefield clean.
-
-    // 4. Enemy threat overlay (Hatched Crimson) when Threat Map toggle is ON
-    if (uiState.showThreatMap && uiState.threatMap) {
-      for (let gy = 0; gy < state.height; gy++) {
-        for (let gx = 0; gx < state.width; gx++) {
-          if (uiState.threatMap[gy]?.[gx] > 0) {
-            const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
-            batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.008, wz, S, [0.94, 0.24, 0.24], 2, 0.34, 0.45));
-          }
-        }
-      }
-    }
+    // Stage 5.16d Node 1 & 2: Removed crimson ground pads under enemy vehicles and red hatched threat map rectangles.
 
     // 5. Fog of War dark tactical shroud over unexplored tiles (with smooth Spy Satellite scanner wave dissolve!)
     const pickupSet = new Set(activePickups.map((p) => `${p.x},${p.y}`));
@@ -14866,9 +14793,7 @@ export class Renderer3D {
         // Restrained flat base contour strictly inside tile boundaries (fillAlpha=0, y ≈ 0.033, 0 overflow, 0 blue shift!)
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
         const outSz = S * 0.92;
-        if (hoverKind === 'attack') {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, [0.80, 0.30, 0.22], 0, 0.0, 0.58, isSteppeMap ? sampleOverlayYHigh : null, 0.040, !isSteppeMap));
-        } else if (hoverKind === 'cover' || hoverKind === 'move' || hoverKind === 'swap') {
+        if (hoverKind === 'cover' || hoverKind === 'move' || hoverKind === 'swap') {
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, REACH_GREEN_HOVER, 0, 0.0, 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.040, !isSteppeMap));
         } else if (hoverKind === 'blocked') {
           blockedHoverOutlineDrawn = true;
@@ -14897,12 +14822,7 @@ export class Renderer3D {
         }
         blockedHoverOutlineDrawn = true;
       } else if (hoverKind === 'attack') {
-        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
-        if (inSqCamOv) {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.86, 0.22, 0.20], 0, 0.10, 0.66, isSteppeMap ? sampleOverlayYHigh : null, 0.050, !isSteppeMap));
-        } else {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.92, 0.22, 0.20], 0, 0.18, 0.88, isSteppeMap ? sampleOverlayYHigh : null, 0.058, !isSteppeMap));
-        }
+        // Stage 5.16d Node 2: ZERO red ground pad under hovered enemies/buildings!
       } else if (hoverKind === 'cover') {
         const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
         groundBatch.appendBuilder(
@@ -15427,6 +15347,106 @@ export class Renderer3D {
       }
       this._pendingHitFeedbacks.length = writeIdx;
     }
+    const triggerImmediateImpactBurst = (pb) => {
+      if (!pb) return;
+      if (pb.kind === 'grenade_frag_fan') {
+        this.vfx?.spawnGrenadeFragFan?.(
+          pb.x, pb.y, pb.z,
+          this._windVec?.vx || 0, this._windVec?.vz || 0,
+          pb.outNx || 0, pb.outNz || 0, pb.groundY
+        );
+        if (pb.flashRadius > 0) {
+          const cappedR = Math.min(2.8, pb.flashRadius);
+          const cappedS = Math.min(0.78, pb.flashStrength || 0.72);
+          this._pushBlastFlash(pb.x, pb.y + 0.26, pb.z, cappedR, cappedS, 110, 0, false, false, true);
+          if (this._stage516bTelemetry && (cappedR > 4.5 || cappedS > 1.35)) {
+            this._stage516bTelemetry.grenadeFullScreenOrangeWashCount++;
+          }
+        }
+        this.triggerShotCameraImpulse('grenade_detonate');
+        this._stage4BTelemetry.grenadeDetonated = true;
+        if (this._stage516Telemetry) {
+          this._stage516Telemetry.grenadeExplosionReadableCount++;
+        }
+        if (this._stage516bTelemetry) {
+          this._stage516bTelemetry.grenadeCompactDustBlastCount++;
+          if (Number.isFinite(pb.expectedTargetWx) && Number.isFinite(pb.expectedTargetWz)) {
+            this._stage516bTelemetry.lastGrenadeDetonationTargetErrM = Math.hypot(pb.x - pb.expectedTargetWx, pb.z - pb.expectedTargetWz);
+          }
+          if (Number.isFinite(pb.attackerWx) && Number.isFinite(pb.attackerWz)) {
+            const distFromAttacker = Math.hypot(pb.x - pb.attackerWx, pb.z - pb.attackerWz);
+            if (distFromAttacker < 0.88) {
+              this._stage516bTelemetry.grenadeDetonateAtFeetDefectCount++;
+            }
+          }
+        }
+      } else if (pb.kind === 'rpg_impact_fan') {
+        const gYImp = Number.isFinite(pb.groundY) ? pb.groundY : pb.y;
+        this.vfx?.spawnRpgImpactFan?.(
+          pb.x, pb.y, pb.z, pb.nx || 1, pb.nz || 0, Boolean(pb.isArmor),
+          this._windVec?.vx || 0, this._windVec?.vz || 0, gYImp
+        );
+        this.vfx?.addGroundScorch?.(pb.x, gYImp, pb.z, pb.isArmor ? 0.88 : 0.96, { soft: !pb.isArmor, crater: Boolean(pb.isArmor) });
+        if (pb.flashRadius > 0) {
+          this._pushBlastFlash(
+            pb.x, pb.y + 0.24, pb.z,
+            Math.min(3.0, pb.flashRadius),
+            Math.min(0.88, pb.flashStrength || 0.82),
+            115, 0, false, false, true
+          );
+        }
+        this.triggerShotCameraImpulse('rpg_detonate');
+        this._stage4BTelemetry.rpgImpactTriggered = true;
+        if (this._stage516Telemetry) {
+          this._stage516Telemetry.rpgImpactDustFlashOk = true;
+        }
+        if (this._stage516bTelemetry) {
+          this._stage516bTelemetry.rpgDirectedImpactBlastCount++;
+          if (Number.isFinite(pb.expectedTargetWx) && Number.isFinite(pb.expectedTargetWz)) {
+            this._stage516bTelemetry.lastRpgImpactTargetErrM = Math.hypot(
+              pb.x - pb.expectedTargetWx,
+              (pb.y || 0) - (pb.expectedTargetWy ?? pb.y ?? 0),
+              pb.z - pb.expectedTargetWz
+            );
+          }
+        }
+      }
+    };
+    // Stage 5.16d Node 3: Single-timer projectile contact pre-step (Grenade & RPG-7) BEFORE unit/ambush/HUD passes
+    // so contact explosion, ambush glow removal, HP bar deduction & floating -HP/status fire on the EXACT same frame!
+    if (this._fx3d.length > 0) {
+      let fxPreWrite = 0;
+      for (let i = 0; i < this._fx3d.length; i++) {
+        const fx = this._fx3d[i];
+        if (fx && fx.contactSync) {
+          fx.elapsed += stepDtMs;
+          fx._steppedFrame = this._frameCounter;
+          if (fx.elapsed >= fx.duration) {
+            if (!fx.contactFired) {
+              fx.contactFired = true;
+              if (fx.manpadsExplosion) {
+                const me = fx.manpadsExplosion;
+                this.spawnExplosion3D(me.toX, me.toY, 1.24, false, 0, {
+                  yLift: me.airLift,
+                  fromX: me.fromX,
+                  fromY: me.fromY,
+                  compactBlast: true
+                });
+              }
+              if (fx.impactBurst) {
+                triggerImmediateImpactBurst(fx.impactBurst);
+              }
+              if (fx.onContact) {
+                try { fx.onContact(); } catch {}
+              }
+            }
+            continue;
+          }
+        }
+        this._fx3d[fxPreWrite++] = fx;
+      }
+      this._fx3d.length = fxPreWrite;
+    }
     if (this._pendingMuzzleBursts.length > 0) {
       let writeIdx = 0;
       for (let i = 0; i < this._pendingMuzzleBursts.length; i++) {
@@ -15479,68 +15499,8 @@ export class Renderer3D {
                 true
               );
             }
-          } else if (pb.kind === 'grenade_frag_fan') {
-            this.vfx?.spawnGrenadeFragFan?.(
-              pb.x, pb.y, pb.z,
-              this._windVec?.vx || 0, this._windVec?.vz || 0,
-              pb.outNx || 0, pb.outNz || 0, pb.groundY
-            );
-            if (pb.flashRadius > 0) {
-              // Strictly local 1-2 cell decaying warm-white flash (ZERO full-screen dirty-orange street wash!)
-              const cappedR = Math.min(2.8, pb.flashRadius);
-              const cappedS = Math.min(0.78, pb.flashStrength || 0.72);
-              this._pushBlastFlash(pb.x, pb.y + 0.26, pb.z, cappedR, cappedS, 110, 0, false, false, true);
-              if (this._stage516bTelemetry && (cappedR > 4.5 || cappedS > 1.35)) {
-                this._stage516bTelemetry.grenadeFullScreenOrangeWashCount++;
-              }
-            }
-            this.triggerShotCameraImpulse('grenade_detonate');
-            this._stage4BTelemetry.grenadeDetonated = true;
-            if (this._stage516Telemetry) {
-              this._stage516Telemetry.grenadeExplosionReadableCount++;
-            }
-            if (this._stage516bTelemetry) {
-              this._stage516bTelemetry.grenadeCompactDustBlastCount++;
-              if (Number.isFinite(pb.expectedTargetWx) && Number.isFinite(pb.expectedTargetWz)) {
-                this._stage516bTelemetry.lastGrenadeDetonationTargetErrM = Math.hypot(pb.x - pb.expectedTargetWx, pb.z - pb.expectedTargetWz);
-              }
-              if (Number.isFinite(pb.attackerWx) && Number.isFinite(pb.attackerWz)) {
-                const distFromAttacker = Math.hypot(pb.x - pb.attackerWx, pb.z - pb.attackerWz);
-                if (distFromAttacker < 0.88) {
-                  this._stage516bTelemetry.grenadeDetonateAtFeetDefectCount++;
-                }
-              }
-            }
-          } else if (pb.kind === 'rpg_impact_fan') {
-            const gYImp = Number.isFinite(pb.groundY) ? pb.groundY : pb.y;
-            this.vfx?.spawnRpgImpactFan?.(
-              pb.x, pb.y, pb.z, pb.nx || 1, pb.nz || 0, Boolean(pb.isArmor),
-              this._windVec?.vx || 0, this._windVec?.vz || 0, gYImp
-            );
-            this.vfx?.addGroundScorch?.(pb.x, gYImp, pb.z, pb.isArmor ? 0.88 : 0.96, { soft: !pb.isArmor, crater: Boolean(pb.isArmor) });
-            if (pb.flashRadius > 0) {
-              this._pushBlastFlash(
-                pb.x, pb.y + 0.24, pb.z,
-                Math.min(3.0, pb.flashRadius),
-                Math.min(0.88, pb.flashStrength || 0.82),
-                115, 0, false, false, true
-              );
-            }
-            this.triggerShotCameraImpulse('rpg_detonate');
-            this._stage4BTelemetry.rpgImpactTriggered = true;
-            if (this._stage516Telemetry) {
-              this._stage516Telemetry.rpgImpactDustFlashOk = true;
-            }
-            if (this._stage516bTelemetry) {
-              this._stage516bTelemetry.rpgDirectedImpactBlastCount++;
-              if (Number.isFinite(pb.expectedTargetWx) && Number.isFinite(pb.expectedTargetWz)) {
-                this._stage516bTelemetry.lastRpgImpactTargetErrM = Math.hypot(
-                  pb.x - pb.expectedTargetWx,
-                  (pb.y || 0) - (pb.expectedTargetWy ?? pb.y ?? 0),
-                  pb.z - pb.expectedTargetWz
-                );
-              }
-            }
+          } else if (pb.kind === 'grenade_frag_fan' || pb.kind === 'rpg_impact_fan') {
+            triggerImmediateImpactBurst(pb);
           } else if (pb.kind === 'blast_plume') {
             this.vfx?.spawnBlastDustPlume?.(pb.x, pb.y, pb.z, pb.scale || 1.0, Boolean(pb.heavy));
           } else if (pb.kind === 'smoke_cloud') {
@@ -15967,7 +15927,14 @@ export class Renderer3D {
       const g = this._preStrikeGhosts[i];
       g.elapsed += effDtMs;
       if (g.elapsed < g.impactMs) {
-        if (g.uid != null) activeGhostUids.add(g.uid);
+        if (g.uid != null) {
+          const liveGhostUnit = Array.isArray(units) ? units.find((lu) => lu && lu.uid === g.uid) : null;
+          if (!liveGhostUnit || !liveGhostUnit.alive) {
+            activeGhostUids.add(g.uid);
+          } else {
+            continue; // Still-alive unit renders via main articulated/turreted loop with visualHpOverrides!
+          }
+        }
         activeGhostTiles.add(`${g.x},${g.y}`);
         this._preStrikeGhosts[ghostWrite++] = g;
       } else {
@@ -15976,7 +15943,7 @@ export class Renderer3D {
         const gGroundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(gx, gz) : gy;
         const gTile = state?.grid?.[g.y]?.[g.x];
         const gOnRoad = Boolean(gTile && (gTile.type === 'road' || gTile.type === 'bridge' || gTile.type === 'pontoon'));
-        if (this.vfx) {
+        if (this.vfx && !g.suppressExplosion) {
           const cookoff = Boolean(g.killed && (g.typeId === 'tnk' || g.typeId === 'apc' || g.typeId === 'ifv'));
           this.vfx.spawnExplosion(gx, gGroundY, gz, g.killed ? 1.50 : 1.05, cookoff, {
             onRoad: gOnRoad,
@@ -16063,12 +16030,16 @@ export class Renderer3D {
             const hasInState = Array.isArray(state.wrecks) && state.wrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
             const hasInBurnt = this._burntWrecks.some((w) => w && w.x === wPrev.x && w.y === wPrev.y);
             // Sync wreck appearance to any incoming projectile (e.g., RPG-7 rocket in flight) so target doesn't vanish before hit!
+            let incomingProj = null;
             let incomingRemainMs = 0;
             for (let fi = 0; fi < this._fx3d.length; fi++) {
               const fx = this._fx3d[fi];
               if (fx && Math.round(fx.toX) === wPrev.x && Math.round(fx.toY) === wPrev.y && fx.elapsed < fx.duration) {
                 const rem = fx.duration - Math.max(0, fx.elapsed);
-                if (rem > incomingRemainMs && rem <= 1400) incomingRemainMs = rem;
+                if (rem > incomingRemainMs && rem <= 1400) {
+                  incomingRemainMs = rem;
+                  incomingProj = fx;
+                }
               }
             }
             if (incomingRemainMs > 45 && !activeGhostUids.has(du.uid)) {
@@ -16076,10 +16047,12 @@ export class Renderer3D {
                 uid: du.uid,
                 typeId: wPrev.typeId,
                 faction: wPrev.faction,
+                team: du.team || 'enemy',
                 x: wPrev.x,
                 y: wPrev.y,
                 yaw: wPrev.yaw,
                 killed: true,
+                suppressExplosion: Boolean(incomingProj?.contactSync),
                 elapsed: 0,
                 impactMs: incomingRemainMs
               });
@@ -16889,7 +16862,7 @@ export class Renderer3D {
       const visHpEntry = uiState?.visualHpOverrides?.get?.(u.uid);
       const effUnitHp = (visHpEntry && Number.isFinite(visHpEntry.hp)) ? visHpEntry.hp : (u.hp ?? uMaxHpStance);
       const uHpRatioStance = clamp(effUnitHp / uMaxHpStance, 0, 1);
-      const isUnitSuppressed = u.status === 'suppressed' || u.status === 'concussed' || Boolean(u.suppressed);
+      const isUnitSuppressed = !visHpEntry?.holdPreImpact && (u.status === 'suppressed' || u.status === 'concussed' || Boolean(u.suppressed));
       const isUnitLowHp = uHpRatioStance <= 0.45;
       const isTileCoverStance = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'trench' || tile.type === 'bunker'));
       const baseCoverCrouch = (isTileCoverStance || u.entrenched) ? 0.52 : 0.0;
@@ -17064,7 +17037,7 @@ export class Renderer3D {
         tSlot.wz = wz;
         tSlot.badgeWy = wy + 1.18;
         tSlot.baseYaw = cleanBaseYaw;
-        tSlot.hp = u.hp ?? 0;
+        tSlot.hp = effUnitHp ?? (u.hp ?? 0);
         tSlot.maxHp = u.maxHp || 112;
         tSlot.turretYawOffsetDeg = +(((tnkBaseTurretRad + turretYaw) * (180 / Math.PI))).toFixed(2);
       }
@@ -17091,7 +17064,7 @@ export class Renderer3D {
         oSlot.wz = wz;
         oSlot.badgeWy = wy + 1.04;
         oSlot.baseYaw = cleanBaseYaw;
-        oSlot.hp = u.hp ?? 0;
+        oSlot.hp = effUnitHp ?? (u.hp ?? 0);
         oSlot.maxHp = u.maxHp || 90;
       } else if (
         u.typeId === 'fpv_fiber' &&
@@ -17114,7 +17087,7 @@ export class Renderer3D {
         fSlot.wz = wz;
         fSlot.badgeWy = wy + 1.26;
         fSlot.baseYaw = cleanBaseYaw;
-        fSlot.hp = u.hp ?? 0;
+        fSlot.hp = effUnitHp ?? (u.hp ?? 0);
         fSlot.maxHp = u.maxHp || 75;
       } else if (
         u.typeId === 'ew' &&
@@ -17137,7 +17110,7 @@ export class Renderer3D {
         eSlot.wz = wz;
         eSlot.badgeWy = wy + 1.56;
         eSlot.baseYaw = cleanBaseYaw;
-        eSlot.hp = u.hp ?? 0;
+        eSlot.hp = effUnitHp ?? (u.hp ?? 0);
         eSlot.maxHp = u.maxHp || 65;
         const ewAntYaw = (timeSec || 0) * 2.4;
         if (ewAntYaw < this._ewAntennaYawMinRad) this._ewAntennaYawMinRad = ewAntYaw;
@@ -18596,6 +18569,65 @@ export class Renderer3D {
           unitDrawCalls.push({ buf, model, scars: zeroScars, tint: this._tintWhite });
           shadowDrawList.push({ buf, model });
         }
+        // Preserve enemy 26x29 shield badge anchor at pre-impact HP while incoming rocket/grenade is in flight!
+        if (g.team === 'enemy' && !uiState.isPanorama && !uiState.cinemaDemoActive) {
+          const gVisHp = uiState?.visualHpOverrides?.get?.(g.uid)?.hp;
+          const gHp = Number.isFinite(gVisHp) ? gVisHp : (Number.isFinite(g.hpBefore) ? g.hpBefore : 60);
+          if (g.typeId === 'tnk' && this._enemyTankAnchorCount < this._enemyTankAnchors.length) {
+            const tSlot = this._enemyTankAnchors[this._enemyTankAnchorCount++];
+            tSlot.active = true;
+            tSlot.uid = g.uid ?? -1;
+            tSlot.gx = g.x;
+            tSlot.gy = g.y;
+            tSlot.wx = gwx;
+            tSlot.wy = gwy + airLift;
+            tSlot.wz = gwz;
+            tSlot.badgeWy = gwy + airLift + 1.18;
+            tSlot.baseYaw = g.yaw || 0;
+            tSlot.hp = gHp;
+            tSlot.maxHp = g.maxHp || 112;
+            tSlot.turretYawOffsetDeg = 0;
+          } else if (g.typeId === 'for' && this._enemyOpAnchorCount < this._enemyOpAnchors.length) {
+            const oSlot = this._enemyOpAnchors[this._enemyOpAnchorCount++];
+            oSlot.active = true;
+            oSlot.uid = g.uid ?? -1;
+            oSlot.gx = g.x;
+            oSlot.gy = g.y;
+            oSlot.wx = gwx;
+            oSlot.wy = gwy + airLift;
+            oSlot.wz = gwz;
+            oSlot.badgeWy = gwy + airLift + 1.04;
+            oSlot.baseYaw = g.yaw || 0;
+            oSlot.hp = gHp;
+            oSlot.maxHp = g.maxHp || 90;
+          } else if (g.typeId === 'fpv_fiber' && this._enemyFiberAnchorCount < this._enemyFiberAnchors.length) {
+            const fSlot = this._enemyFiberAnchors[this._enemyFiberAnchorCount++];
+            fSlot.active = true;
+            fSlot.uid = g.uid ?? -1;
+            fSlot.gx = g.x;
+            fSlot.gy = g.y;
+            fSlot.wx = gwx;
+            fSlot.wy = gwy + airLift;
+            fSlot.wz = gwz;
+            fSlot.badgeWy = gwy + airLift + 1.26;
+            fSlot.baseYaw = g.yaw || 0;
+            fSlot.hp = gHp;
+            fSlot.maxHp = g.maxHp || 75;
+          } else if (g.typeId === 'ew' && this._enemyEwAnchorCount < this._enemyEwAnchors.length) {
+            const eSlot = this._enemyEwAnchors[this._enemyEwAnchorCount++];
+            eSlot.active = true;
+            eSlot.uid = g.uid ?? -1;
+            eSlot.gx = g.x;
+            eSlot.gy = g.y;
+            eSlot.wx = gwx;
+            eSlot.wy = gwy + airLift;
+            eSlot.wz = gwz;
+            eSlot.badgeWy = gwy + airLift + 1.56;
+            eSlot.baseYaw = g.yaw || 0;
+            eSlot.hp = gHp;
+            eSlot.maxHp = g.maxHp || 65;
+          }
+        }
       }
     }
 
@@ -19908,14 +19940,16 @@ export class Renderer3D {
       this._opBaseCurtainActive = false;
       this._fiberBaseCurtainActive = false;
     }
+    // Stage 5.16d Node 1 & 2: Overview disables red plaques on buildings & right cells; SquadCam keeps rich dark-crimson ambush house glow!
     const drawAmbushHexNow = Boolean(
+      this.isSquadCamActive() &&
       !this._ambushHexEmpty &&
       (this._ambushHexBuildingsCount || 0) > 0 &&
       ovAmbushHex &&
       ovAmbushHex.count > 0 &&
       !hideOverlay
     );
-    const drawUnitCurtainsNow = Boolean(unitCurtainsBuf && unitCurtainsBuf.count > 0 && !hideOverlay);
+    const drawUnitCurtainsNow = false;
     if (drawAmbushHexNow || drawUnitCurtainsNow) {
       const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
       gl.disable(gl.CULL_FACE);
@@ -19986,7 +20020,7 @@ export class Renderer3D {
         for (let ri = 0; ri < this._orderRings.length; ri++) {
           const ring = this._orderRings[ri];
           ring.age += dtMs;
-          if (ring.age >= ring.durationMs) continue;
+          if (ring.age >= ring.durationMs || ring.kind === 'attack') continue;
           const rp = clamp(ring.age / Math.max(1, ring.durationMs), 0, 1);
           const easeOut = 1 - (1 - rp) * (1 - rp);
           const rScale = ring.kind === 'attack'
@@ -20030,23 +20064,8 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Stage 5.3 Node 1A: Crisp static Variant D target ground hatching (diagonal red hatch + perimeter + 4 amber corners, 0 strobe, 0 new shaders, 0 GC!)
-    const ovAttack = this.cache._map.get('ov:attackTargets');
-    if (ovAttack && ovAttack.count > 0 && !hideOverlay) {
-      const attackAlpha = 0.92;
-      this._lastAttackPulseAlpha = attackAlpha;
-      gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(-1.6, -2.0);
-      gl.uniform1f(Ov.u.uAlpha, attackAlpha);
-      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
-      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
-      this._bindPbrAttribs(Ov, ovAttack);
-      gl.drawArrays(gl.TRIANGLES, 0, ovAttack.count);
-      gl.uniform1f(Ov.u.uAlpha, 1.0);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-    } else {
-      this._lastAttackPulseAlpha = 0;
-    }
+    // Stage 5.16d Node 2: Disabled red ground hatching under enemy targets!
+    this._lastAttackPulseAlpha = 0;
 
     // RC4.2: Render bright Fire / Threat Lines (`ПРОСТРЕЛЫ`) strictly ABOVE building roofs without z-clipping!
     const ovFireLines = this.cache._map.get('ov:fireLines');
@@ -20184,9 +20203,8 @@ export class Renderer3D {
         } else {
           ewBuf = this.cache._map.get('ov:ewGridPerimeter');
         }
-        // Stage 5.14 Node 2.2: Hide dashed EW zone perimeter on SquadCam streets (squadCamDashedClutterCount = 0),
-        // while preserving the clean grid-aligned EW perimeter in tactical Overview!
-        if (ewBuf && ewBuf.buf && ewBuf.count && !this.isSquadCamActive()) {
+        // Stage 5.16d Node 1: Hide red rectangular EW grid perimeter in Overview (leaves clean geometry & 26x29 class shields!)
+        if (false && ewBuf && ewBuf.buf && ewBuf.count && !this.isSquadCamActive()) {
           gl.enable(gl.POLYGON_OFFSET_FILL);
           gl.polygonOffset(-1.3, -1.7);
           gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
@@ -20377,20 +20395,7 @@ export class Renderer3D {
       }
     }
 
-    // 4. Key Mission Objectives (Spotted Enemy HQ Bunker / Strongpoint — strictly gated by valid spotting, 0 X-ray!)
-    const units = state.units || [];
-    for (let i = 0; i < units.length; i++) {
-      const u = units[i];
-      if (!u || !u.alive || u.team !== 'enemy') continue;
-      if (u.typeId !== 'hq_bunker' && (u.typeId !== 'for' || state.scenarioId === 'bakhmut_polygon')) continue;
-      const isSpottedObj = Boolean(
-        revealAll ||
-        u.spotted ||
-        (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
-      );
-      if (!isSpottedObj) continue;
-      addBeacon(u.x, u.y, 'objective', 0.98, 0.34, 0.16, '#fb7185', 3.35, 0.62, 2.2 + i * 0.77);
-    }
+    // Stage 5.16d Node 2: Do not emit pulsing red ground beacons under enemy units/fortifications (clean 26x29 shields only!)
 
     this._lastPoiBeaconCount = emitted;
   }
@@ -20981,7 +20986,9 @@ export class Renderer3D {
     let fxWriteIdx = 0;
     for (let i = 0; i < this._fx3d.length; i++) {
       const fx = this._fx3d[i];
-      fx.elapsed += dtMs;
+      if (fx._steppedFrame !== this._frameCounter) {
+        fx.elapsed += dtMs;
+      }
       if (fx.elapsed >= fx.duration) {
         // Stage 4B Node 2: Guarantee fiber-optic FPV contact detonation & fiber settling even on frame-step completion!
         if (fx.kind === 'fpv_dive' && fx.isFiber && !fx.impactTriggered) {
@@ -21534,36 +21541,18 @@ export class Renderer3D {
             if (!isSmokeCan) {
               s4b.grenadeArcActive = true;
               const floorY = targetGy;
-              if (flightP < 0.90) {
-                const uA = flightP / 0.90;
-                const uPrev = Math.max(0, (flightP - 0.03) / 0.90);
-                const hDist = 0.97;
-                gx = startGx + (targetGx - startGx) * (uA * hDist);
-                gz = startGz + (targetGz - startGz) * (uA * hDist);
-                gy = Math.max(floorY, startGy + (floorY - startGy) * uA + Math.sin(uA * Math.PI) * arcH);
-                const pxPrev = startGx + (targetGx - startGx) * (uPrev * hDist);
-                const pzPrev = startGz + (targetGz - startGz) * (uPrev * hDist);
-                const pyPrev = Math.max(floorY, startGy + (floorY - startGy) * uPrev + Math.sin(uPrev * Math.PI) * arcH);
-                gvx = (gx - pxPrev) * 22.0;
-                gvy = (gy - pyPrev) * 22.0;
-                gvz = (gz - pzPrev) * 22.0;
-              } else {
-                if (!fx.landedThud) {
-                  fx.landedThud = true;
-                  const bx1 = startGx + (targetGx - startGx) * 0.97;
-                  const bz1 = startGz + (targetGz - startGz) * 0.97;
-                  this.vfx?.spawnGrenadeBounceDust?.(bx1, floorY, bz1);
-                }
-                const slideU = clamp((flightP - 0.90) / 0.10, 0, 1);
-                const slideEase = 1.0 - (1.0 - slideU) * (1.0 - slideU);
-                const hFrac = 0.97 + 0.03 * slideEase;
-                gx = startGx + (targetGx - startGx) * hFrac;
-                gz = startGz + (targetGz - startGz) * hFrac;
-                gy = floorY;
-                gvx = (targetGx - startGx) * 0.14 * (1.0 - slideU);
-                gvy = 0.0;
-                gvz = (targetGz - startGz) * 0.14 * (1.0 - slideU);
-              }
+              // Stage 5.16d Node 3.1: Single smooth continuous parabolic arc from released hand to exact contact point (0 pre-pop bounce dust!)
+              const uA = flightP;
+              const uPrev = Math.max(0, flightP - 0.03);
+              gx = startGx + (targetGx - startGx) * uA;
+              gz = startGz + (targetGz - startGz) * uA;
+              gy = Math.max(floorY, startGy + (floorY - startGy) * uA + Math.sin(uA * Math.PI) * arcH);
+              const pxPrev = startGx + (targetGx - startGx) * uPrev;
+              const pzPrev = startGz + (targetGz - startGz) * uPrev;
+              const pyPrev = Math.max(floorY, startGy + (floorY - startGy) * uPrev + Math.sin(uPrev * Math.PI) * arcH);
+              gvx = (gx - pxPrev) * 22.0;
+              gvy = (gy - pyPrev) * 22.0;
+              gvz = (gz - pzPrev) * 22.0;
               if ((fx.bounceCount || 0) > 0 && this._stage516Telemetry) {
                 this._stage516Telemetry.grenadeRubberBounceCount += fx.bounceCount;
               }
@@ -21586,13 +21575,13 @@ export class Renderer3D {
             }
           }
           const camEye = this.camera?.eyePos;
-          if (!isSmokeCan && camEye && flightP > 0.001 && flightP < 0.90) {
+          if (!isSmokeCan && camEye && flightP > 0.001 && flightP < 1.0) {
             const dxCamH = gx - camEye[0];
             const dzCamH = gz - camEye[2];
             const dCamH = Math.hypot(dxCamH, dzCamH);
             if (dCamH < 1.50) {
               // Smoothly dip mid-flight arc below camera lens when throwing toward/past SquadCam eye (0 near-plane block, 0 endpoint drift!)
-              const endEnv = Math.sin((flightP / 0.90) * Math.PI);
+              const endEnv = Math.sin(flightP * Math.PI);
               const nearK = (1.0 - dCamH / 1.50) * endEnv;
               const safeCeilY = Math.max(targetGy, camEye[1] - 0.58);
               gy = lerp(gy, Math.min(gy, safeCeilY), clamp(nearK * 1.35, 0, 1));

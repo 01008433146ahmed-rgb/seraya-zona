@@ -3308,8 +3308,8 @@ export class Renderer {
     return Boolean(this.renderer3d?.isPreBattleFlyoverActive?.());
   }
 
-  registerPreStrikeTarget(snapshot, impactDelayMs = 460) {
-    this.renderer3d?.registerPreStrikeTarget?.(snapshot, impactDelayMs);
+  registerPreStrikeTarget(snapshot, impactDelayMs = 460, opts = null) {
+    this.renderer3d?.registerPreStrikeTarget?.(snapshot, impactDelayMs, opts);
   }
 
   triggerActionDuelCam(state, attacker, targetSnap, res = {}) {
@@ -3971,19 +3971,17 @@ export class Renderer {
         const penDelayMs = hasFixedImpact ? Math.round(fixedImpactMs * 0.55) : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.45) : 35);
         this.renderer3d?.spawnPenetrationSparks3D?.(ev.x, ev.y, ev.fromX, ev.fromY, ev.kind, penDelayMs);
       } else if (ev.type === 'crit_wounded') {
-        const cwDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.94) : 40);
+        const cwDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.crit_wounded_float', { n: ev.turns || 2 }), '#f87171', cwDelay, 2400);
       } else if (ev.type === 'bleeding_inflicted') {
-        const blDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.96) : 60);
-        this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.bleeding_float'), '#fb7185', blDelay + 60, 1900);
+        const blDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.bleeding_float'), '#fb7185', blDelay, 1900);
       } else if (ev.type === 'explosion') {
         if (isHqArtySalvo) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
-        if (!fpv3dActive) {
+        if (!fpv3dActive && !skipGenericProjectile) {
           const expDelayMs = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
-          if (!skipGenericProjectile) {
-            this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
-          }
+          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
           this.animations.push({
             kind: 'delayed_explosion',
             x: ev.x,
@@ -4041,16 +4039,16 @@ export class Renderer {
             elapsed: 0,
             duration: ev.killed ? 2100 : 1850
           });
-          // Live compact combat micro-reaction pill (strictly i18n RU/EN, non-overlapping slot)
+          // Live compact combat micro-reaction pill (strictly i18n RU/EN, non-overlapping vertical slot, synced to impact frame)
           if (ev.isCrit) {
-            this.spawnUnitReaction(ev.x, ev.y, 'crit', lang, delay + 55);
+            this.spawnUnitReaction(ev.x, ev.y, 'crit', lang, delay);
           } else if (ev.isRicochet) {
-            this.spawnUnitReaction(ev.x, ev.y, 'ricochet', lang, delay + 55);
+            this.spawnUnitReaction(ev.x, ev.y, 'ricochet', lang, delay);
           } else if (ev.coverSaved) {
-            this.spawnUnitReaction(ev.x, ev.y, 'cover_save', lang, delay + 55);
+            this.spawnUnitReaction(ev.x, ev.y, 'cover_save', lang, delay);
           }
         } else if (dmgVal <= 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
-          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay + 40);
+          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay);
         }
         if (isFpvDamage) {
           // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
@@ -4093,16 +4091,20 @@ export class Renderer {
         }
       } else if (ev.type === 'suppress') {
         if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-          this.spawnUnitReaction(ev.x, ev.y, 'suppressed', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.88) : 30);
+          const supDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+          this.spawnUnitReaction(ev.x, ev.y, 'suppressed', lang, supDelay);
         }
       } else if (ev.type === 'miss') {
         if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, projectileEndMs > 0 ? Math.round(projectileEndMs * 0.84) : 20);
+          const missDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+          this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, missDelay);
         }
       } else if (ev.type === 'concuss') {
-        this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', projectileEndMs * 0.9);
+        const concDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        this.spawnFloatingText(ev.x, ev.y, `${t(lang, 'status.concussed.name')}!`, '#fde047', concDelay);
       } else if (ev.type === 'wounded') {
-        this.spawnFloatingText(ev.x, ev.y, t(lang, 'status.wounded.badge', { turns: ev.timer || 4 }), '#ff5252', projectileEndMs * 0.95);
+        const wndDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        this.spawnFloatingText(ev.x, ev.y, t(lang, 'status.wounded.badge', { turns: ev.timer || 4 }), '#ff5252', wndDelay);
       } else if (ev.type === 'k9_warn') {
         const dogName = t(lang, ev.dogCallsignKey || 'attachment.k9_dog.callsign_patron');
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'attachment.k9_dog.warn_float', { dog: dogName }), '#fde047', 60);
@@ -4336,14 +4338,8 @@ export class Renderer {
         if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
       }
     }
-    if (hasSameTileDmg && entry.kind !== 'damage_hp') {
-      const minStagger = entry.kind === 'unit_reaction' ? 220 : 140;
-      if ((entry.delay || 0) < minStagger) {
-        const addDelay = minStagger - (entry.delay || 0);
-        entry.delay = minStagger;
-        entry.duration = (entry.duration || 1400) + addDelay;
-      }
-    }
+    // Stage 5.16d Node 3: Vertical slotOffsetPx + 2D AABB solver separate damage_hp & reactions cleanly on the SAME contact frame (0 time lag!)
+    entry.duration = Math.max(entry.duration || 1400, (entry.delay || 0) + 1250);
     // Strict density cap in eye-level SquadCam: max 2 simultaneous labels per tile, max 5 on screen
     const inSqCamCap = Boolean(this.renderer3d?.isSquadCamActive?.());
     if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp') {
@@ -5867,7 +5863,10 @@ export class Renderer {
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
-      if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (!u || u.embarkedInId != null) continue;
+      const visHpHold = uiState?.visualHpOverrides?.get?.(u.uid);
+      const effAlive = u.alive || Boolean(visHpHold?.holdPreImpact && (visHpHold.hp ?? 0) > 0);
+      if (!effAlive) continue;
       const vis =
         revealAll ||
         u.team === 'player' ||
@@ -5993,34 +5992,7 @@ export class Renderer {
         (u.entrenched || uiState.heldUnitIds?.has?.(u.uid))
       );
 
-      // Clean static 4-point target corner ticks strictly on actively targeted/hovered hostile vehicles
-      // (ZERO pulsing flat red ovals/ellipses cluttering the street or building bases!)
-      if (isEnemy && !isBldg && def?.chassis !== 'foot' && !uiState.cinemaDemoActive) {
-        const isAtkTarget = Boolean(
-          isHoveredUnit ||
-          (state.pendingCombat && state.pendingCombat.defenderId === u.uid) ||
-          (this.renderer3d?._fx3d || []).some((fx) => fx && fx.toX === u.x && fx.toY === u.y && fx.elapsed < fx.duration)
-        );
-        if (isAtkTarget) {
-          const enFeet = this.renderer3d.projectTileToScreen(state, projX, projY, 0.05);
-          if (enFeet && enFeet.visible) {
-            const erX = 24;
-            const erY = 12;
-            const tLen = 6;
-            ctx.save();
-            ctx.globalAlpha = satRevealAlpha;
-            ctx.strokeStyle = 'rgba(252, 165, 165, 0.84)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.moveTo(enFeet.x - erX - tLen, enFeet.y); ctx.lineTo(enFeet.x - erX + 2, enFeet.y);
-            ctx.moveTo(enFeet.x + erX - 2, enFeet.y);    ctx.lineTo(enFeet.x + erX + tLen, enFeet.y);
-            ctx.moveTo(enFeet.x, enFeet.y - erY - 3);    ctx.lineTo(enFeet.x, enFeet.y - erY + 2);
-            ctx.moveTo(enFeet.x, enFeet.y + erY - 2);    ctx.lineTo(enFeet.x, enFeet.y + erY + 3);
-            ctx.stroke();
-            ctx.restore();
-          }
-        }
-      }
+      // Stage 5.16d Node 2: Removed ground red target ticks under hostile vehicles!
 
       // Rooftop garrison cell rectangles (`drawGarrisonOutline`) & Step 6.3 occluded-enemy red rooftop diamonds removed
       // for clean architectural facades & roofs!
@@ -6154,7 +6126,7 @@ export class Renderer {
       );
       // Keep overhead markers completely free of idle status text pills (only show crit_wounded emergency)
       const statusChips = [];
-      if (u.critWounded && !uiState.cinemaDemoActive) {
+      if (u.critWounded && !visHpHold?.holdPreImpact && !uiState.cinemaDemoActive) {
         statusChips.push({
           text: t(lang, 'pill.crit_wounded', { n: u.critWoundTurns || 1 }),
           bg: 'rgba(127, 29, 29, 0.96)',
@@ -7968,48 +7940,9 @@ export class Renderer {
       }
     }
 
-    // 3. Projected Enemy Contact Reveal FX (deduplicated per unit/tile + pill routed through AABB plate solver!)
+    // Stage 5.16d Node 2: Drain contactReveals without drawing pulsing red ground ellipses under enemy units/buildings!
     if (this.contactReveals && this.contactReveals.length > 0) {
-      const nextContacts = [];
-      const seenContactUid = this._scratchContactUid;
-      const seenContactTile = this._scratchContactTile;
-      seenContactUid.clear();
-      seenContactTile.clear();
-      for (let i = 0; i < this.contactReveals.length; i++) {
-        const cr = this.contactReveals[i];
-        cr.elapsed += dtMs;
-        if (cr.elapsed >= cr.duration) continue;
-        const tileKey = `${cr.x},${cr.y}`;
-        if ((cr.uid != null && seenContactUid.has(cr.uid)) || seenContactTile.has(tileKey)) continue;
-        if (cr.uid != null) seenContactUid.add(cr.uid);
-        seenContactTile.add(tileKey);
-        nextContacts.push(cr);
-
-        const p = clamp(cr.elapsed / Math.max(1, cr.duration), 0, 1);
-        const fade = p < 0.14 ? (p / 0.14) : (p > 0.65 ? clamp((1 - p) / 0.35, 0, 1) : 1.0);
-        const groundPt = this.renderer3d.projectTileToScreen(state, cr.x, cr.y, 0.08);
-        if (!groundPt || !groundPt.visible) continue;
-
-        // Clean, lightweight tactical radar ping ring on the tile (ZERO huge overlapping "ОБНАРУЖЕНО!" text plates!)
-        const refX = this.renderer3d.projectTileToScreen(state, cr.x + 1, cr.y, 0.08);
-        const tilePx = refX && refX.visible ? clamp(Math.hypot(refX.x - groundPt.x, refX.y - groundPt.y), 22, 96) : 44;
-        ctx.save();
-        for (let ringIdx = 0; ringIdx < 2; ringIdx++) {
-          const cycle = ((cr.elapsed * 0.0011) + ringIdx * 0.5) % 1.0;
-          const rx = tilePx * (0.28 + cycle * 0.62);
-          const ry = rx * 0.54;
-          const ringAlpha = fade * (1 - cycle) * 0.72;
-          ctx.globalAlpha = ringAlpha;
-          ctx.strokeStyle = ringIdx === 0 ? '#f87171' : '#fca5a5';
-          ctx.lineWidth = 1.8 - cycle * 0.8;
-          ctx.beginPath();
-          ctx.ellipse(groundPt.x, groundPt.y, rx, ry, 0, 0, Math.PI * 2);
-          ctx.stroke();
-        }
-        ctx.restore();
-        uniqueContactRevealsRendered++;
-      }
-      this.contactReveals = nextContacts;
+      this.contactReveals.length = 0;
     }
 
     // 3a. Step 3.1/4 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card + Isolated Top EW Banner!
@@ -8394,18 +8327,6 @@ export class Renderer {
         if (!spTo || !spTo.visible) continue;
         ctx.save();
         ctx.globalAlpha = alpha;
-        // Pulsing crimson-amber intercept ring around halted squad
-        const ringR = 16 + p * 26;
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.arc(spTo.x, spTo.y, ringR, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.strokeStyle = '#fbbf24';
-        ctx.lineWidth = 1.4;
-        ctx.beginPath();
-        ctx.arc(spTo.x, spTo.y, Math.max(6, ringR * 0.62), 0, Math.PI * 2);
-        ctx.stroke();
 
         // Directional fire accent line + glowing dual-layer tracer + bright "ЗАСАДА!" shooter badge (RC3.6)
         if (spFrom && spFrom.visible && Math.hypot(spTo.x - spFrom.x, spTo.y - spFrom.y) > 8) {
@@ -9441,18 +9362,7 @@ export class Renderer {
         dashed: false
       });
     }
-    const liveAttackTiles2d = (hi.attack || []).filter((a) => {
-      if (!a) return false;
-      const en = getUnitAt(state, a.x, a.y);
-      return Boolean(en && en.alive && en.team !== 'player');
-    });
-    if (liveAttackTiles2d.length > 0) {
-      this._drawTileSetZone(ctx, state, liveAttackTiles2d, {
-        fill: `rgba(239, 36, 36, ${(0.34 + pulse * 0.24).toFixed(3)})`,
-        stroke: `rgba(255, 68, 52, ${(0.78 + pulse * 0.22).toFixed(3)})`,
-        lineWidth: 2.8
-      });
-    }
+    // Stage 5.16d Node 2: Disabled pulsing red ground pads under enemy units!
     if (sel2dHasAp && hi.recon?.length) {
       this._drawTileSetZone(ctx, state, hi.recon, {
         fill: 'rgba(0, 0, 0, 0)',
@@ -9557,11 +9467,7 @@ export class Renderer {
         ctx.lineTo(-hw * 0.42, hh * 0.42);
         ctx.stroke();
       } else if (hKind2d === 'attack') {
-        ctx.fillStyle = 'rgba(239, 68, 68, 0.20)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(255, 68, 68, 0.96)';
-        ctx.lineWidth = 2.2;
-        ctx.stroke();
+        // Stage 5.16d Node 2: No red tile highlight under hovered enemies!
       } else if (hKind2d === 'cover') {
         ctx.fillStyle = 'rgba(74, 168, 100, 0.19)';
         ctx.fill();
@@ -10737,21 +10643,7 @@ export class Renderer {
       }
     }
 
-    // Threatening enemies: compact ground rings only (ZERO converging arrows or webs across the map!)
-    if (Array.isArray(rel.threatenedBy)) {
-      ctx.save();
-      ctx.strokeStyle = 'rgba(248, 113, 113, 0.82)';
-      ctx.lineWidth = 1.8;
-      for (const item of rel.threatenedBy) {
-        const threat = item.unit || resolveUnit(state, item.attackerId || item.unitId || item.uid);
-        if (!threat || !threat.alive || (!threat.spotted && state.fog?.player?.[threat.y]?.[threat.x])) continue;
-        const tp = this._tileToWorld(state, threat.x, threat.y);
-        ctx.beginPath();
-        ctx.ellipse(tp.x, tp.y, 19, 9.5, 0, 0, Math.PI * 2);
-        ctx.stroke();
-      }
-      ctx.restore();
-    }
+    // Stage 5.16d Node 2: Removed red ground rings under threatening enemies!
   }
 
   _renderPriorityTarget(ctx, state, uiState, timeSec) {

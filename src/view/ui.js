@@ -5088,7 +5088,10 @@ export class UIManager {
     const allUnits = state.units || [];
     for (let i = 0; i < allUnits.length; i++) {
       const eu = allUnits[i];
-      if (!eu || !eu.alive) continue;
+      if (!eu) continue;
+      const visHold = uiState?.visualHpOverrides?.get?.(eu.uid);
+      const isVisAlive = eu.alive || Boolean(visHold?.holdPreImpact && (visHold.hp ?? 0) > 0);
+      if (!isVisAlive) continue;
       if (eu.team === 'enemy') {
         aliveEnemies++;
       } else if (eu.team === 'player' && eu.embarkedInId == null && !getUnitType(eu.typeId)?.staticObj) {

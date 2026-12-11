@@ -4473,18 +4473,20 @@ export class VfxSystem3D {
         const pulse = 0.78 + 0.22 * Math.sin(timeSec * 2.8 + ph);
 
         // 1) Animated ground base ring (12 crisp thin segments at y + 0.055) + expanding subtle radar ripple
+        // Stage 5.16d Node 2: Never draw pulsing red ground rings under hostile/objective markers
+        const isRedHostileRing = br > 0.72 && bg < 0.48;
         const rBase = bc.radius * (0.92 + 0.08 * Math.sin(timeSec * 2.4 + ph));
         const rIn = Math.max(0.08, rBase - 0.048);
         const rOut = rBase + 0.048;
         const ryGnd = by + 0.055;
-        const ringAlpha = aBase * 0.68 * pulse;
+        const ringAlpha = isRedHostileRing ? 0 : (aBase * 0.68 * pulse);
         const rippleU = (timeSec * 0.55 + ph * 0.37) % 1.0;
         const ripR = bc.radius * (0.35 + rippleU * 0.92);
         const ripIn = Math.max(0.05, ripR - 0.028);
         const ripOut = ripR + 0.028;
-        const ripAlpha = aBase * 0.42 * (1.0 - rippleU) * (1.0 - rippleU);
+        const ripAlpha = isRedHostileRing ? 0 : (aBase * 0.42 * (1.0 - rippleU) * (1.0 - rippleU));
 
-        for (let s = 0; s < RING_SEGS; s++) {
+        for (let s = 0; !isRedHostileRing && s < RING_SEGS; s++) {
           const a0 = (s / RING_SEGS) * TWO_PI + timeSec * 0.32;
           const a1 = ((s + 1) / RING_SEGS) * TWO_PI + timeSec * 0.32;
           const c0 = Math.cos(a0), s0 = Math.sin(a0);
