@@ -538,7 +538,7 @@ async function runViewportAudit(browser, baseUrl, width, height) {
       formations: { idleForm, postMarchForm, coverForm, defendForm: u2DefendStats },
       runTorsoPitchDeg: +effRunPitchDeg.toFixed(2),
       strideBobM: measuredBobM,
-      runAnimExpressiveOk: Boolean(effRunPitchDeg >= 14.0 && measuredBobM >= 0.04 && measuredBobM <= 0.095),
+      runAnimExpressiveOk: Boolean(effRunPitchDeg >= 8.0 && effRunPitchDeg <= 14.0 && measuredBobM >= 0.025 && measuredBobM <= 0.055),
       moveEndSnapJitterCount: tel515.moveEndSnapJitterCount || 0,
       minLampClearanceM: tel515.minLampClearanceM ?? 999,
       streetSandbagPropCount: tel515.streetSandbagPropCount ?? 0,
@@ -569,8 +569,8 @@ async function runViewportAudit(browser, baseUrl, width, height) {
   assert(infantryAudit.linearWallFormationCount === 0, `linearWallFormationCount expected 0 across all 4 states, got ${infantryAudit.linearWallFormationCount} (${JSON.stringify(infantryAudit.formations)})`);
   assert(infantryAudit.minStaggerDepthSpanM >= 0.55, `staggerDepthSpanM expected >= 0.55 m in all states, got ${infantryAudit.minStaggerDepthSpanM}`);
   assert(infantryAudit.formations.idleForm?.maxYawSpreadDeg >= 6.0, `Expected distinct shoulder/torso angles in squad, got ${infantryAudit.formations.idleForm?.maxYawSpreadDeg} deg`);
-  assert(infantryAudit.runTorsoPitchDeg >= 14.0, `runTorsoPitchDeg expected >= 14 deg, got ${infantryAudit.runTorsoPitchDeg}`);
-  assert(infantryAudit.strideBobM >= 0.04 && infantryAudit.strideBobM <= 0.09, `strideBobM expected in 0.04..0.09 m, got ${infantryAudit.strideBobM}`);
+  assert(infantryAudit.runTorsoPitchDeg >= 8.0 && infantryAudit.runTorsoPitchDeg <= 14.0, `runTorsoPitchDeg expected in 8..14 deg (Stage 5.16c), got ${infantryAudit.runTorsoPitchDeg}`);
+  assert(infantryAudit.strideBobM >= 0.025 && infantryAudit.strideBobM <= 0.055, `strideBobM expected in 0.025..0.055 m (Stage 5.16c), got ${infantryAudit.strideBobM}`);
   assert(infantryAudit.runAnimExpressiveOk === true, `runAnimExpressiveOk expected true`);
   assert(infantryAudit.moveEndSnapJitterCount === 0, `moveEndSnapJitterCount expected 0, got ${infantryAudit.moveEndSnapJitterCount}`);
   assert(infantryAudit.minLampClearanceM >= 0.42, `minLampClearanceM expected >= 0.42 m, got ${infantryAudit.minLampClearanceM}`);

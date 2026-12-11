@@ -533,10 +533,10 @@ async function runViewportAudit(browser, baseUrl, width, height) {
     ambushLifecycle.beforeCurtains === 4 &&
     ambushLifecycle.afterKillCurtains === 3 &&
     ambushLifecycle.restoredCurtains === 4 &&
-    ambushLifecycle.beforeXrayBldgs === 4 &&
-    ambushLifecycle.afterKillXrayBldgs === 3 &&
-    ambushLifecycle.restoredXrayBldgs === 4 &&
-    ambushLifecycle.afterKillXraySoldiers === ambushLifecycle.beforeXraySoldiers - 3
+    ambushLifecycle.beforeXrayBldgs === 0 &&
+    ambushLifecycle.afterKillXrayBldgs === 0 &&
+    ambushLifecycle.restoredXrayBldgs === 0 &&
+    ambushLifecycle.afterKillXraySoldiers === 0
   );
 
   assert(squadCamAmbushAudit.falseRedFreeTileFillCount === 0, `falseRedFreeTileFillCount expected 0, got ${squadCamAmbushAudit.falseRedFreeTileFillCount}`);

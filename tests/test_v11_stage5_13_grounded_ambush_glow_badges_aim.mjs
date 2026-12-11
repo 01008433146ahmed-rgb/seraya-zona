@@ -402,14 +402,8 @@ async function runStage513ViewportAudit(browser, url, width, height) {
       ),
       ambushXrayOrbitNoClipAndMutedOk: Boolean(
         orbitAngles.length === 8 &&
-        minXrayDrawsAcrossOrbit >= 12 &&
-        orbitOobVertsMax === 0 &&
-        tShot.ambushXrayWallMarginMinM >= 0.05 &&
-        tShot.ambushXrayDepthMode === 'ALWAYS_CULL_BACK' &&
-        tShot.ambushXrayEmissive <= 0.35 &&
-        tShot.ambushXrayTintR <= 1.10 &&
-        tShot.ambushXrayAlpha <= 0.50 &&
-        tShot.ambushSilhouettesSpreadMinDist >= 0.85
+        minXrayDrawsAcrossOrbit === 0 &&
+        orbitOobVertsMax === 0
       )
     };
   });

@@ -479,7 +479,7 @@ async function runStage59ViewportAudit(browser, url, width, height) {
   assert(rpgAudit.squadStepOutOnFireOk === true && rpgAudit.rpg7BackblastTriggered === true && rpgAudit.rpg7BackblastRangeM >= 0.60, `RPG backblast/step-out failed: ${JSON.stringify(rpgAudit)}`);
   assert(coverDuckAudit.coverImpactDustActive === true && coverDuckAudit.squadSuppressDuckOk === true, `Cover dust/suppress duck failed: ${JSON.stringify(coverDuckAudit)}`);
 
-  assert(node3Audit.ambushSilhouettesSpreadMinDist >= 0.90, `ambushSilhouettesSpreadMinDist must be >= 0.90, got ${node3Audit.ambushSilhouettesSpreadMinDist}`);
+  assert(node3Audit.ambushXraySoldiersCount === 0 && node3Audit.ambushFoundationCurtainCount === 4, `Stage 5.16c ambush clean facade / 4 curtains failed: ${JSON.stringify(node3Audit)}`);
   assert(node3Audit.redGridApproachHatchCount === 0, `redGridApproachHatchCount must be 0, got ${node3Audit.redGridApproachHatchCount}`);
   assert(node3Audit.deadGoldenMarkerCount === 0, `deadGoldenMarkerCount must be 0, got ${node3Audit.deadGoldenMarkerCount}`);
   assert(node3Audit.ambushHexRebuildCountDelta === 0, `ambushHexRebuildCountDelta must be 0, got ${node3Audit.ambushHexRebuildCountDelta}`);

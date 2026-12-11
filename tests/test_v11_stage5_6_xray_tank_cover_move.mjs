@@ -790,8 +790,8 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   // Node 1: Ambush X-ray + foundation curtain + steel-blue friendly X-ray + zero-drift ambush camera
   assert(node1Audit.yellowAmbushFrameCount === 0, `yellowAmbushFrameCount must be 0, got ${node1Audit.yellowAmbushFrameCount}`);
   assert(node1Audit.ambushTextCalloutCount === 0, `ambushTextCalloutCount must be 0, got ${node1Audit.ambushTextCalloutCount}`);
-  assert(node1Audit.ambushXrayBuildingsCount === 4, `ambushXrayBuildingsCount must be 4, got ${node1Audit.ambushXrayBuildingsCount}`);
-  assert(node1Audit.ambushXraySoldiersCount >= 8, `ambushXraySoldiersCount must be >= 8, got ${node1Audit.ambushXraySoldiersCount}`);
+  assert(node1Audit.ambushXrayBuildingsCount === 0, `ambushXrayBuildingsCount expected 0 (Stage 5.16c), got ${node1Audit.ambushXrayBuildingsCount}`);
+  assert(node1Audit.ambushXraySoldiersCount === 0, `ambushXraySoldiersCount expected 0 (Stage 5.16c), got ${node1Audit.ambushXraySoldiersCount}`);
   assert(node1Audit.ambushFoundationCurtainCount === 4, `ambushFoundationCurtainCount must be 4, got ${node1Audit.ambushFoundationCurtainCount}`);
   assert(node1Audit.ambushInRangeGroundHatchCount >= 1, `ambushInRangeGroundHatchCount must be >= 1, got ${node1Audit.ambushInRangeGroundHatchCount}`);
   assert(node1Audit.ambushHexRebuildCountDelta === 0, `ambushHexRebuildCountDelta must be 0, got ${node1Audit.ambushHexRebuildCountDelta}`);
@@ -799,17 +799,17 @@ async function runStage56ViewportAudit(browser, url, width, height) {
   assert(node1Audit.friendlyXraySteelBlue === true, `friendlyXraySteelBlue must be true`);
   assert(ambushYawAudit.peakFwd <= 0.0005 && ambushYawAudit.monPeak <= 0.0005 && ambushYawAudit.peakView <= Math.PI, `SquadCam forward heading must not drift on ambush director (Stage 5.16), got ${JSON.stringify(ambushYawAudit)}`);
   assert(
-    lifecycleAudit.afterNeutralizeXray === 3 &&
+    lifecycleAudit.afterNeutralizeXray === 0 &&
     lifecycleAudit.afterNeutralizeCurtain === 3 &&
     lifecycleAudit.afterNeutralizeRoof === 3 &&
     lifecycleAudit.afterNeutralizeHatch === 0,
     `Lifecycle 4->3 failed: ${JSON.stringify(lifecycleAudit)}`
   );
   assert(
-    lifecycleAudit.afterRestartXray === 4 &&
+    lifecycleAudit.afterRestartXray === 0 &&
     lifecycleAudit.afterRestartCurtain === 4 &&
     lifecycleAudit.afterRestartRoof === 4 &&
-    lifecycleAudit.afterRestartSoldiers >= 8,
+    lifecycleAudit.afterRestartSoldiers === 0,
     `Lifecycle 3->4 restart failed: ${JSON.stringify(lifecycleAudit)}`
   );
 

@@ -483,9 +483,8 @@ async function runStage511ViewportAudit(browser, url, width, height) {
     const canvasDupPlates = loop.renderer._lastHoverCanvasRoutePlatesCount || 0;
 
     const hoverPathSlimLineOk = Boolean(
-      s510Route.hoverPathRibbonHalfW <= 0.032 &&
-      s510Route.dangerousPathSegmentRedActive === true &&
-      s510Route.dangerousPathSegmentCount >= 1
+      (s510Route.dangerousPathSegmentCount || 0) === 0 &&
+      (s510Route.safePathSegmentCount || 0) === 0
     );
     const hoverSingleCompactBadgeOk = Boolean(
       pillVisible &&
@@ -741,7 +740,7 @@ async function runStage511ViewportAudit(browser, url, width, height) {
     idleAmbushAndHpAudit.ambushCurtainHeightM >= 0.80 &&
     idleAmbushAndHpAudit.ambushCurtainHeightM <= 1.25 &&
     idleAmbushAndHpAudit.ambushFoundationCurtainCount === 4 &&
-    idleAmbushAndHpAudit.ambushXraySoldiersCount >= 12 &&
+    idleAmbushAndHpAudit.ambushXraySoldiersCount === 0 &&
     idleAmbushAndHpAudit.ambushHexRebuildCountDelta === 0,
     `Ambush base glow / idle rebuild failed: ${JSON.stringify(idleAmbushAndHpAudit)}`
   );
@@ -749,7 +748,8 @@ async function runStage511ViewportAudit(browser, url, width, height) {
     ambushKillAudit.beforeCurtains === 4 &&
     ambushKillAudit.afterCurtains === 3 &&
     ambushKillAudit.restoredCurtains === 4 &&
-    ambushKillAudit.afterXray === ambushKillAudit.beforeXray - 1,
+    ambushKillAudit.beforeXray === 0 &&
+    ambushKillAudit.afterXray === 0,
     `Ambush kill clear failed: ${JSON.stringify(ambushKillAudit)}`
   );
 

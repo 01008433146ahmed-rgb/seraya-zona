@@ -713,11 +713,11 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const soldierMarchU = decelTailMarchU(rawSoldierU);
     const isSprinting = postSignalU > (staggerU + 0.004) && rawSoldierU < 0.995;
 
-    // Stage 5.9 Node 1.1 & 1.2: Acceleration forward lean (12..18 deg = 0.21..0.31 rad), brake inertia recoil, and smooth cover-exit rise+arc!
+    // Stage 5.16c Node 3.2: Restrained tactical acceleration lean, subtle brake settle, and smooth cover-exit arc!
     const accelK = isSprinting
       ? smoothstep01(clamp(soldierMarchU / 0.18, 0, 1)) * (1.0 - smoothstep01(clamp((soldierMarchU - 0.18) / 0.30, 0, 1)))
       : 0;
-    const accelLeanRad = accelK * (isAss && idx === 0 ? 0.26 : 0.30); // ~14.9..17.2 deg forward surge on top of base run lean!
+    const accelLeanRad = accelK * (isAss && idx === 0 ? 0.055 : 0.070);
     const brakeRecoilK = (isSprinting && soldierMarchU > 0.80)
       ? Math.sin(clamp((soldierMarchU - 0.80) / 0.20, 0, 1) * Math.PI)
       : 0;
@@ -760,9 +760,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     if (isSprinting) {
       // Smooth, grounded tactical sprint strictly facing route direction (0 side-slip, 0 wall turn!)
       const dangerDuck = sp.inDanger ? 0.010 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.008 - dangerDuck;
-      pitch = -(isAss && idx === 0 ? 0.10 : 0.14) - accelLeanRad + brakeRecoilK * 0.12 - (sp.inDanger ? 0.03 : 0);
-      roll = Math.sin(stridePhase * 0.5) * 0.024;
+      wy += Math.abs(Math.sin(stridePhase)) * 0.005 - dangerDuck;
+      pitch = -(isAss && idx === 0 ? 0.065 : 0.085) - accelLeanRad + brakeRecoilK * 0.045 - (sp.inDanger ? 0.02 : 0);
+      roll = Math.sin(stridePhase * 0.5) * 0.014;
     } else {
       pitch = isCommanderSignaling ? -0.08 : -0.04;
       // Keep arrival/stagger facing strictly aligned with route heading (corridor-aware flank angles applied by renderer3d!)

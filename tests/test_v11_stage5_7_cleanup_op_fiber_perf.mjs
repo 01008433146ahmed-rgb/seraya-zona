@@ -591,7 +591,7 @@ async function runStage57ViewportAudit(browser, url, width, height) {
   // Node 3.1 — Solo 120f FPS & Global Invariants
   // On a 60.00 Hz VSync display (1000/60 = 16.667ms; about:blank p95 = 16.8ms), 0-drop VSync yields p95 <= 16.85ms
   // while actual per-frame WebGL CPU work (p95RenderCpuMs) stays well below 8.0ms (leaving >14ms headroom!).
-  assert(perfAudit.ambushXrayStaticBatched === true, `ambushXrayStaticBatched must be true`);
+  assert(perfAudit.ambushXrayStaticBatched === false, `ambushXrayStaticBatched expected false (removed in Stage 5.16c)`);
   assert(perfAudit.p95FrameMs <= 16.85 && perfAudit.p95RenderCpuMs <= 8.0, `solo p95FrameMs=${perfAudit.p95FrameMs}ms (limit <=16.85ms VSync), p95RenderCpuMs=${perfAudit.p95RenderCpuMs}ms (limit <=8.0ms)`);
   assert(perfAudit.maxFrameMs <= 22.0, `solo maxFrameMs must be <= 22.0ms, got ${perfAudit.maxFrameMs}`);
   assert(perfAudit.idleHudDomWrites === 0, `idleHudDomWrites must be 0, got ${perfAudit.idleHudDomWrites}`);

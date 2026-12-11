@@ -516,7 +516,7 @@ async function runStage510ViewportAudit(browser, url, width, height) {
 
   assert(defenseAudit.u1Entrenched === true && defenseAudit.infantryDefenseSandbagRingCount === 0 && defenseAudit.infantryDefenseSteelBlueContourCount >= 1 && defenseAudit.infantryDefenseLowCrouchActive === true && defenseAudit.yellowGroundLineCount === 0, `Infantry defense clean check failed: ${JSON.stringify(defenseAudit)}`);
 
-  assert(previewAudit.dangerousPathSegmentRedActive === true && previewAudit.dangerousPathSegmentCount >= 1 && previewAudit.safePathDangerCnt === 0 && previewAudit.safePathTealCnt >= 1, `Danger/safe path preview failed: ${JSON.stringify(previewAudit)}`);
+  assert(previewAudit.dangerousPathSegmentCount === 0 && previewAudit.safePathDangerCnt === 0 && previewAudit.safePathTealCnt === 0, `Stage 5.16c clean road path preview failed: ${JSON.stringify(previewAudit)}`);
   assert(previewAudit.targetChevronDamagePreviewActive === true && previewAudit.opOverwatchMarkersDom >= 1 && previewAudit.hoverEyeDrift === 0, `Chevron damage preview / overwatch marker / hoverEyeDrift failed: ${JSON.stringify(previewAudit)}`);
   assert(compactAudit.ewDmgPreviewActive === true && compactAudit.ewBadgeVisibleCount >= 1, `EW hover chevron preview failed: ${JSON.stringify(compactAudit)}`);
   if (width === 1280 && height === 720) {

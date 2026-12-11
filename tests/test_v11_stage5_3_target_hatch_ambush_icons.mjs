@@ -596,14 +596,14 @@ async function runStage53ViewportAudit(browser, url, width, height) {
   assert(ambushWindowAudit.facadeGiantHexCount === 0, `facadeGiantHexCount must be 0, got ${ambushWindowAudit.facadeGiantHexCount}`);
   // Stage 5.6 sync: yellow window frames & DOM text plaques replaced by 2nd-floor red X-ray fighters + fading red foundation curtain
   assert(ambushWindowAudit.yellowAmbushFrameCount === 0 && ambushWindowAudit.calloutVisibleCount === 0, `Stage 5.6 ambush must have 0 yellow frames & 0 text callouts, got ${JSON.stringify(ambushWindowAudit)}`);
-  assert(ambushWindowAudit.ambushXrayBuildingsCount === 4 && ambushWindowAudit.ambushXraySoldiersCount >= 8 && ambushWindowAudit.ambushFoundationCurtainCount === 4, `Expected 4 ambush X-ray houses (>=8 soldiers) & 4 foundation curtains, got ${JSON.stringify(ambushWindowAudit)}`);
+  assert(ambushWindowAudit.ambushXrayBuildingsCount === 0 && ambushWindowAudit.ambushXraySoldiersCount === 0 && ambushWindowAudit.ambushFoundationCurtainCount === 4, `Expected 0 exterior ambush X-ray silhouettes (Stage 5.16c) & 4 foundation curtains, got ${JSON.stringify(ambushWindowAudit)}`);
   assert(ambushWindowAudit.ambushCalloutOverlap === 0, `Ambush callout overlapped HUD: ${ambushWindowAudit.ambushCalloutOverlap}`);
   assert(ambushPlaqueOtherLang.visibleCount === 0, `Stage 5.6 ambush text callouts must stay hidden across RU/EN switch, got ${JSON.stringify(ambushPlaqueOtherLang)}`);
 
-  assert(overviewAndLifecycle.roofInit === 4 && overviewAndLifecycle.winInit === 4 && overviewAndLifecycle.curtainInit === 4, `Expected 4 initial ambush roofs, X-ray houses & curtains, got ${overviewAndLifecycle.roofInit}/${overviewAndLifecycle.winInit}/${overviewAndLifecycle.curtainInit}`);
+  assert(overviewAndLifecycle.roofInit === 4 && overviewAndLifecycle.winInit === 0 && overviewAndLifecycle.curtainInit === 4, `Expected 4 initial ambush roofs & curtains (0 exterior X-ray), got ${overviewAndLifecycle.roofInit}/${overviewAndLifecycle.winInit}/${overviewAndLifecycle.curtainInit}`);
   assert(overviewAndLifecycle.roofStyle === 'corners_perimeter', `Expected roofStyle==='corners_perimeter', got ${overviewAndLifecycle.roofStyle}`);
-  assert(lifecycle.roofAfterNeutralize === 3 && lifecycle.winAfterNeutralize === 3 && lifecycle.curtainAfterNeutralize === 3, `Expected 4->3 on ambush neutralize, got roof=${lifecycle.roofAfterNeutralize}, xray=${lifecycle.winAfterNeutralize}, curtain=${lifecycle.curtainAfterNeutralize}`);
-  assert(lifecycle.roofAfterRestart === 4 && lifecycle.winAfterRestart === 4 && lifecycle.curtainAfterRestart === 4, `Expected 3->4 on restart, got roof=${lifecycle.roofAfterRestart}, xray=${lifecycle.winAfterRestart}, curtain=${lifecycle.curtainAfterRestart}`);
+  assert(lifecycle.roofAfterNeutralize === 3 && lifecycle.winAfterNeutralize === 0 && lifecycle.curtainAfterNeutralize === 3, `Expected 4->3 on ambush neutralize, got roof=${lifecycle.roofAfterNeutralize}, xray=${lifecycle.winAfterNeutralize}, curtain=${lifecycle.curtainAfterNeutralize}`);
+  assert(lifecycle.roofAfterRestart === 4 && lifecycle.winAfterRestart === 0 && lifecycle.curtainAfterRestart === 4, `Expected 3->4 on restart, got roof=${lifecycle.roofAfterRestart}, xray=${lifecycle.winAfterRestart}, curtain=${lifecycle.curtainAfterRestart}`);
   assert(overviewAndLifecycle.floatingObjectsCount === 0, `floatingObjectsCount must be 0, got ${overviewAndLifecycle.floatingObjectsCount}`);
 
   assert(overviewAndLifecycle.natoBoxIconCount === 0, `natoBoxIconCount must be 0, got ${overviewAndLifecycle.natoBoxIconCount}`);

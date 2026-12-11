@@ -737,20 +737,20 @@ async function runStage58ViewportAudit(browser, url, width, height) {
   // ═══════════════════════════════════════════════════════════════════════
   // Node 1.1: Ambush kill clears X-ray & foundation curtain (4 -> 3 -> 2 -> 4, 0 ghosts, 0 idle rebuilds)
   const ambushKillClearsXrayAndCurtain = Boolean(
-    ambushStep1.initAmbushBldgs === 4 &&
+    ambushStep1.initAmbushBldgs === 0 &&
     ambushStep1.initAmbushCurtains === 4 &&
-    ambushStep1.afterKill2Bldgs === 3 &&
+    ambushStep1.afterKill2Bldgs === 0 &&
     ambushStep1.afterKill2Curtains === 3 &&
-    ambushStep1.afterKill2OvXray < ambushStep1.initOvXrayCount &&
+    ambushStep1.afterKill2OvXray === 0 &&
     ambushStep1.afterKill2OvHex < ambushStep1.initOvHexCount &&
     ambushStep1.ghostAt45 === 0 &&
-    ambushStep2.afterKill1Bldgs === 2 &&
+    ambushStep2.afterKill1Bldgs === 0 &&
     ambushStep2.afterKill1Curtains === 2 &&
-    ambushStep2.afterKill1OvXray < ambushStep1.afterKill2OvXray &&
+    ambushStep2.afterKill1OvXray === 0 &&
     ambushStep2.afterKill1OvHex < ambushStep1.afterKill2OvHex &&
     ambushStep2.ghostAt16 === 0 &&
     ambushStep2.ambushHexRebuildCountDelta === 0 &&
-    ambushStep2.restartBldgs === 4 &&
+    ambushStep2.restartBldgs === 0 &&
     ambushStep2.restartCurtains === 4
   );
   assert(ambushKillClearsXrayAndCurtain, `ambushKillClearsXrayAndCurtain failed: step1=${JSON.stringify(ambushStep1)} step2=${JSON.stringify(ambushStep2)}`);

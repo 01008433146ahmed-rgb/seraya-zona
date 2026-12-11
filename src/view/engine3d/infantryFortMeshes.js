@@ -174,10 +174,10 @@ function buildAssaultRig(pal) {
   // Stage 5.8 Node 2.1 & 2.2: All 4 assault fighters in low bent-knee tactical half-crouch (~20% lower CoG),
   // staggered depth & spread sector yaw (+-16..21 deg, zero parallel rank), high-contrast olive-grey assault packs & clear rifle silhouettes!
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.38, z: -0.17, rot: -0.23, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
-    { name: 'storm_2',       x:  0.12, z:  0.26, rot: -0.32, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
-    { name: 'storm_3',       x: -0.13, z: -0.28, rot:  0.34, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
-    { name: 'storm_4',       x: -0.36, z:  0.15, rot:  0.25, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
+    { name: 'assault_wedge', x:  0.38, z: -0.17, rot: -0.215, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
+    { name: 'storm_2',       x:  0.12, z:  0.26, rot: -0.250, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
+    { name: 'storm_3',       x: -0.13, z: -0.28, rot:  0.270, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
+    { name: 'storm_4',       x: -0.36, z:  0.15, rot:  0.225, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
