@@ -852,31 +852,31 @@ export class VfxSystem3D {
     const nx = dirX / len;
     const ny = dirY / len;
     const nz = dirZ / len;
-    // 1. Blazing white-gold star core immediately readable across a dark street/window
+    // 1. Blazing white-gold star core immediately readable across a dark street/window (compact, zero alley overflow!)
     this._pushParticle({
       x, y, z,
       vx: nx * 0.55, vy: ny * 0.25 + 0.08, vz: nz * 0.55,
-      drag: 3.4, grav: 0,
-      age: 0, life: heavy ? 0.19 : 0.16,
-      size0: 0.44 * sc, size1: 1.48 * sc,
+      drag: 3.6, grav: 0,
+      age: 0, life: heavy ? 0.16 : 0.13,
+      size0: 0.24 * sc, size1: 0.62 * sc,
       rot: this._rnd() * 6.28, vrot: 3.6,
       quad: 2, additive: true, ribbon: false,
       r0: 1.0, g0: 0.97, b0: 0.78,
       r1: 1.0, g1: 0.46, b1: 0.08,
-      a0: 1.0, a1: 0.0
+      a0: 0.96, a1: 0.0
     });
-    // 2. Hot directional orange-crimson muzzle blast cone projecting toward the street
+    // 2. Hot directional orange-crimson muzzle blast cone localized at window/barrel
     this._pushParticle({
-      x: x + nx * 0.22, y: y + ny * 0.10, z: z + nz * 0.22,
-      vx: nx * 2.2, vy: ny * 0.6 + 0.12, vz: nz * 2.2,
-      drag: 4.0, grav: 0,
-      age: 0, life: heavy ? 0.16 : 0.135,
-      size0: 0.52 * sc, size1: 1.56 * sc,
+      x: x + nx * 0.16, y: y + ny * 0.08, z: z + nz * 0.16,
+      vx: nx * 1.9, vy: ny * 0.5 + 0.10, vz: nz * 1.9,
+      drag: 4.2, grav: 0,
+      age: 0, life: heavy ? 0.14 : 0.115,
+      size0: 0.28 * sc, size1: 0.68 * sc,
       rot: this._rnd() * 6.28, vrot: -4.2,
       quad: 1, additive: true, ribbon: false,
       r0: 1.0, g0: 0.62, b0: 0.14,
       r1: 0.96, g1: 0.20, b1: 0.04,
-      a0: 0.96, a1: 0.0
+      a0: 0.90, a1: 0.0
     });
     // 3. Sharp forward incandescent spark streaks from enemy muzzle brake
     const sparkN = heavy ? 13 : 9;

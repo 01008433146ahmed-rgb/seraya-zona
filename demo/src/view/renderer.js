@@ -3797,6 +3797,8 @@ export class Renderer {
     }
     if (this.renderer3d) {
       this.renderer3d._aimLineSuppressMs = this._aimLineSuppressMs;
+      this.renderer3d.cache?.deleteKey?.('ov:fireLines');
+      this.renderer3d._overlayFireLinesEmpty = true;
       this.renderer3d._overlaySig = '';
     }
   }
@@ -7065,9 +7067,25 @@ export class Renderer {
       let blockedTargetTooltipRendered = '';
       let hoverFireCardSnapshot = null;
       const hovTileNow = state.hoverTile;
+      let hasHoldPreImpactNow = false;
+      if (uiState?.visualHpOverrides && uiState.visualHpOverrides.size > 0) {
+        uiState.visualHpOverrides.forEach((ov) => {
+          if (ov && ov.holdPreImpact) hasHoldPreImpactNow = true;
+        });
+      }
+      const hasActiveFlightNow = Boolean(aimSuppressed2d || hasHoldPreImpactNow);
       for (let i = 0; i < blocked.length; i++) {
         const bg = blocked[i];
         if (!hovTileNow || bg.x !== hovTileNow.x || bg.y !== hovTileNow.y) continue;
+        if (bg.reason === 'already_acted') {
+          if (hasActiveFlightNow) continue;
+          const repClk = uiState?.repeatActedClickTile;
+          if (!repClk || repClk.uid !== sel?.uid || repClk.turn !== state.turn || repClk.x !== bg.x || repClk.y !== bg.y) {
+            continue;
+          }
+        } else if (hasActiveFlightNow && (bg.reason === 'no_ap' || bg.reason === 'no_ammo')) {
+          continue;
+        }
         const bgEnemy = getUnitAt(state, bg.x, bg.y);
         if (strictSquadLos && bgEnemy && bgEnemy.team !== 'player' && !hasDirectSquadLos(bgEnemy)) continue;
         const tTile = getTile(state, bg.x, bg.y);
