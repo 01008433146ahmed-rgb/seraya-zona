@@ -50,7 +50,7 @@ function smoothstep01(x) {
  */
 function decelTailMarchU(rawU) {
   const u = clamp(rawU, 0, 1);
-  const u0 = 0.80;
+  const u0 = 0.68;
   const m = 2.0 / (1.0 + u0);
   if (u <= u0) return m * u;
   const d = 1.0 - u;
@@ -643,39 +643,46 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   }
   if (hasTrench && trenchU >= 0.45) trenchDustDue = true;
 
-  // Open-ground combat formation slots vs Door Kickers 2 single-file narrow-passage column slots
-  // Stage 5.16b Node 1.1: 4-tier ragged tactical echelon (depth span >= 0.72m, non-collinear zig-zag lateral spread)
+  // Stage 5.16g Node 3.1–3.3: Wide two-flank staggered checkerboard echelon across BOTH open ground & urban street corridors!
+  // Each fighter follows his own parallel flank lane along sidewalks/curbs (ZERO collapse into a narrow center-road single-file chain!),
+  // smoothly funneling ONLY when approaching a doorway breach and easing directly into his dispersed destination slot.
   const openLatSlots = isAss
-    ? [-0.15, 0.22, -0.24, 0.14, 0.20]
-    : [-0.15, 0.22, -0.24, 0.14, -0.10];
+    ? [-0.36, 0.41, -0.43, 0.34, 0.38]
+    : [-0.35, 0.40, -0.42, 0.33, -0.26];
 
   const openBackOffsets = isAss
-    ? [0.36, 0.11, -0.13, -0.35, -0.42]
-    : [0.36, 0.11, -0.13, -0.35, -0.40];
+    ? [0.46, 0.16, -0.17, -0.45, -0.50]
+    : [0.45, 0.16, -0.17, -0.45, -0.49];
 
   const arriveLatSlots = isAss
-    ? [-0.17, 0.26, -0.28, 0.15, 0.20]
-    : [-0.16, 0.25, -0.27, 0.15, -0.10];
+    ? [-0.38, 0.44, -0.46, 0.36, 0.40]
+    : [-0.37, 0.43, -0.45, 0.35, -0.28];
 
   const arriveBackOffsets = isAss
-    ? [0.38, 0.12, -0.13, -0.36, -0.42]
-    : [0.37, 0.11, -0.13, -0.35, -0.40];
+    ? [0.47, 0.17, -0.18, -0.47, -0.50]
+    : [0.46, 0.16, -0.18, -0.46, -0.49];
 
-  const colLatSlots = [0.00, -0.032, 0.032, -0.028, 0.028];
-  const colBackOffsets = [0.46, 0.23, 0.00, -0.23, -0.46];
+  // Urban street corridor parallel flank lanes (keeps two-flank checkerboard echelon wide along left/right street curbs!)
+  const colLatSlots = isAss
+    ? [-0.33, 0.37, -0.39, 0.31, 0.34]
+    : [-0.32, 0.36, -0.38, 0.30, -0.24];
+  const colBackOffsets = [0.46, 0.16, -0.17, -0.46, -0.50];
 
   const centerSp = sampleSplinePoint(plan, marchU);
   const lastCp = plan.controlPoints[plan.controlPoints.length - 1];
   const destNarrow = typeof lastCp?.narrowFactor === 'number' ? lastCp.narrowFactor : 0;
   const rawNarrow = typeof centerSp?.narrowFactor === 'number' ? centerSp.narrowFactor : 0;
-  // Smoothly tighten into single-file column through alleys/breaches & fan back into combat spread on open/cover arrival!
   const startRampCol = smoothstep01(clamp(marchU / 0.12, 0, 1));
-  const arriveUnfold = marchU > 0.78 ? smoothstep01(clamp((marchU - 0.78) / 0.22, 0, 1)) : 0;
+  const arriveUnfold = marchU > 0.72 ? smoothstep01(clamp((marchU - 0.72) / 0.28, 0, 1)) : 0;
   const colBlend = clamp(
-    (rawNarrow * (1 - arriveUnfold) + (destNarrow * 0.35) * arriveUnfold) * (0.35 + 0.65 * startRampCol),
+    (rawNarrow * (1 - arriveUnfold) + (destNarrow * 0.25) * arriveUnfold) * (0.35 + 0.65 * startRampCol),
     0,
     1
   );
+  const destSlotsOpt = (!hasBreach && !hasTrench && opts?.destWorldSlots && opts.destWorldSlots.length >= 8)
+    ? opts.destWorldSlots
+    : null;
+  const destYawOpt = (!hasBreach && !hasTrench && Number.isFinite(opts?.destYaw)) ? opts.destYaw : null;
 
   // Threat / street watch angle when kneeling on overwatch
   let watchYawOffset = 0;
@@ -704,14 +711,15 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const staggerU = clamp(staggerSec / Math.max(0.30, marchDurationSec - COMMAND_SIGNAL_MS * 0.001), 0, 0.22);
     const staggeredMarchU = clamp((postSignalU - staggerU) / Math.max(0.25, 1.0 - staggerU), 0, 1);
 
-    // Follow spline sequentially in single-file column around tight alley corners / breaches without cutting into walls!
-    const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.80;
-    const arcTrailU = (colBlend > 0.05 && plan.totalWorldLen >= 0.6)
-      ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.34)
+    // Keep parallel two-flank spacing along route and decay any trail lag strictly to 0.000 at arrival (0 final-frame snap!)
+    const trailFadeOut = 1.0 - smoothstep01(clamp((staggeredMarchU - 0.62) / 0.38, 0, 1));
+    const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.22 * trailFadeOut;
+    const arcTrailU = (trailDist > 0.002 && plan.totalWorldLen >= 0.6)
+      ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.16)
       : 0;
-    const rawSoldierU = clamp(staggeredMarchU - arcTrailU * (1 - arriveUnfold * 0.85), 0, 1);
+    const rawSoldierU = clamp(staggeredMarchU - arcTrailU, 0, 1);
     const soldierMarchU = decelTailMarchU(rawSoldierU);
-    const isSprinting = postSignalU > (staggerU + 0.004) && rawSoldierU < 0.995;
+    const isSprinting = postSignalU > (staggerU + 0.004) && rawSoldierU < 0.998;
 
     // Stage 5.16c Node 3.2: Restrained tactical acceleration lean, subtle brake settle, and smooth cover-exit arc!
     const accelK = isSprinting
@@ -733,17 +741,35 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
 
     const alongOpenBase = openBackOffsets[idx] || 0;
     const alongOpen = alongOpenBase + ((arriveBackOffsets[idx] ?? alongOpenBase) - alongOpenBase) * arriveUnfold;
-    const alongCol = (colBackOffsets[idx] || 0) * (arcTrailU > 0.001 ? 0.22 : 1.0);
+    const alongCol = colBackOffsets[idx] || 0;
     const along = alongOpen * (1 - colBlend) + alongCol * colBlend;
-    const exitArcLat = exitArcEnv * ((idx % 2 === 0 ? -1 : 1) * 0.065) * (1 - colBlend);
+    const exitArcLat = exitArcEnv * ((idx % 2 === 0 ? -1 : 1) * 0.055) * (1 - colBlend * 0.5);
     const latOpenBase = openLatSlots[idx] || 0;
     const latOpen = latOpenBase + ((arriveLatSlots[idx] ?? latOpenBase) - latOpenBase) * arriveUnfold;
     const lat = latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat;
 
     let wx = sp.wx + fwdX * along + rightX * lat;
-    let wy = sp.wy + exitArcEnv * 0.022;
+    let wy = sp.wy + exitArcEnv * 0.020;
     let wz = sp.wz + fwdZ * along + rightZ * lat;
     let yaw = sp.yaw;
+    // Stage 5.16g Node 3.2: Smoothly dock each fighter along his own ease-out curve directly into his final standing slot!
+    if (destSlotsOpt && idx * 2 + 1 < destSlotsOpt.length) {
+      const dockK = smoothstep01(clamp((soldierMarchU - 0.58) / 0.42, 0, 1));
+      if (dockK > 0.001) {
+        const dstWx = destSlotsOpt[idx * 2];
+        const dstWz = destSlotsOpt[idx * 2 + 1];
+        if (Number.isFinite(dstWx) && Number.isFinite(dstWz)) {
+          wx += (dstWx - wx) * dockK;
+          wz += (dstWz - wz) * dockK;
+        }
+      }
+      if (destYawOpt !== null) {
+        const yawDockK = smoothstep01(clamp((soldierMarchU - 0.74) / 0.26, 0, 1));
+        if (yawDockK > 0.001) {
+          yaw = lerpAngle(yaw, destYawOpt, yawDockK);
+        }
+      }
+    }
     let pitch = 0; // rz in rig local (+X forward -> negative rz leans chest forward!)
     let roll = 0;
     let scale = 1.0;

@@ -113,10 +113,10 @@ function buildInfantryRig(pal) {
   hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
   const specs = [
-    { name: 'soldier_1', x:  0.37, z: -0.16, rot: -0.13, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
-    { name: 'soldier_2', x:  0.11, z:  0.25, rot: -0.30, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
-    { name: 'soldier_3', x: -0.13, z: -0.27, rot:  0.32, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
-    { name: 'soldier_4', x: -0.35, z:  0.15, rot:  0.19, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
+    { name: 'soldier_1', x:  0.46, z: -0.37, rot: -0.14, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
+    { name: 'soldier_2', x:  0.16, z:  0.43, rot: -0.28, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
+    { name: 'soldier_3', x: -0.18, z: -0.45, rot:  0.30, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
+    { name: 'soldier_4', x: -0.46, z:  0.35, rot:  0.18, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
@@ -174,10 +174,10 @@ function buildAssaultRig(pal) {
   // Stage 5.8 Node 2.1 & 2.2: All 4 assault fighters in low bent-knee tactical half-crouch (~20% lower CoG),
   // staggered depth & spread sector yaw (+-16..21 deg, zero parallel rank), high-contrast olive-grey assault packs & clear rifle silhouettes!
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.38, z: -0.17, rot: -0.215, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
-    { name: 'storm_2',       x:  0.12, z:  0.26, rot: -0.250, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
-    { name: 'storm_3',       x: -0.13, z: -0.28, rot:  0.270, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
-    { name: 'storm_4',       x: -0.36, z:  0.15, rot:  0.225, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
+    { name: 'assault_wedge', x:  0.47, z: -0.38, rot: -0.205, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
+    { name: 'storm_2',       x:  0.17, z:  0.44, rot: -0.245, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
+    { name: 'storm_3',       x: -0.18, z: -0.46, rot:  0.265, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
+    { name: 'storm_4',       x: -0.47, z:  0.36, rot:  0.215, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
@@ -224,10 +224,10 @@ function buildParatrooperRig(pal) {
   hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.34, 0.56, 0.08, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
   const parSpecs = [
-    { name: 'par_1', x:  0.36, z: -0.16, rot: -0.13, pose: 'kneel',          w: 'rifle', scale: 0.99, hp: -1,   combatCrouch: true },
-    { name: 'par_2', x:  0.11, z:  0.24, rot: -0.28, pose: 'crouch_flank_r', w: 'lmg',   scale: 0.99, hp: 0.25, combatCrouch: true },
-    { name: 'par_3', x: -0.13, z: -0.26, rot:  0.30, pose: 'crouch_flank_l', w: 'rifle', scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
-    { name: 'par_4', x: -0.35, z:  0.15, rot:  0.18, pose: 'rpg_shoulder',   w: 'rpg',   scale: 0.98, hp: 0.75, combatCrouch: true }
+    { name: 'par_1', x:  0.46, z: -0.37, rot: -0.13, pose: 'kneel',          w: 'rifle', scale: 0.99, hp: -1,   combatCrouch: true },
+    { name: 'par_2', x:  0.16, z:  0.42, rot: -0.27, pose: 'crouch_flank_r', w: 'lmg',   scale: 0.99, hp: 0.25, combatCrouch: true },
+    { name: 'par_3', x: -0.18, z: -0.44, rot:  0.29, pose: 'crouch_flank_l', w: 'rifle', scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'par_4', x: -0.46, z:  0.35, rot:  0.18, pose: 'rpg_shoulder',   w: 'rpg',   scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const parNodes = [];
   parSpecs.forEach((sp, idx) => {
@@ -277,10 +277,10 @@ function buildEngineerRig(pal) {
   hull.addSlopedEarthBerm(-0.16, 0.0, -0.08, 0.28, 0.52, 0.08, Math.PI * 0.65, Math.PI * 1.45, 8, EARTH_DARK);
 
   const engSpecs = [
-    { name: 'eng_1', x:  0.35, z: -0.15, rot: -0.12, pose: 'kneel',          w: 'detector', scale: 1.00, hp: -1,   combatCrouch: true },
-    { name: 'eng_2', x:  0.10, z:  0.23, rot: -0.26, pose: 'crouch_flank_r', w: 'rifle',    scale: 0.98, hp: 0.25, combatCrouch: true },
-    { name: 'eng_3', x: -0.13, z: -0.25, rot:  0.28, pose: 'crouch_flank_l', w: 'rifle',    scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
-    { name: 'eng_4', x: -0.34, z:  0.16, rot:  0.17, pose: 'kneel',          w: 'rifle',    scale: 0.98, hp: 0.75, combatCrouch: true }
+    { name: 'eng_1', x:  0.45, z: -0.36, rot: -0.12, pose: 'kneel',          w: 'detector', scale: 1.00, hp: -1,   combatCrouch: true },
+    { name: 'eng_2', x:  0.15, z:  0.41, rot: -0.25, pose: 'crouch_flank_r', w: 'rifle',    scale: 0.98, hp: 0.25, combatCrouch: true },
+    { name: 'eng_3', x: -0.18, z: -0.43, rot:  0.27, pose: 'crouch_flank_l', w: 'rifle',    scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'eng_4', x: -0.45, z:  0.34, rot:  0.17, pose: 'kneel',          w: 'rifle',    scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const engNodes = [];
   engSpecs.forEach((sp, idx) => {
