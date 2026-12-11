@@ -194,7 +194,7 @@ function buildAssaultRig(pal) {
     new RigNode3D('breach_kit', breachKit, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
   ], {
     sectorCenters: [[0.30, 0.24, -0.18], [0.18, 0.24, 0.28], [-0.18, 0.28, -0.34], [-0.28, 0.28, 0.10]],
-    boundsRadius: 0.68,
+    boundsRadius: 0.74,
     camDist: 3.3,
     camHeight: 1.45,
     squadFormation: stormSpecs.map((sp) => ({

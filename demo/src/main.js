@@ -12853,14 +12853,27 @@ export class GameLoop {
         if (Math.abs(dx) > 2 || Math.abs(dy) > 2) dragged = true;
         if (this.uiState.graphicsMode === '3d' && (e.buttons & 2) !== 0) {
           if (this.isSquadCamActive()) {
-            this._squadRmbOrbitAccum = (this._squadRmbOrbitAccum || 0) - dx * 0.0085;
-            if (Math.abs(this._squadRmbOrbitAccum) >= 0.36) {
-              const stepDir = this._squadRmbOrbitAccum > 0 ? 1 : -1;
+            const stepDelta = -dx * 0.0085;
+            if ((this._squadRmbOrbitAccum || 0) * stepDelta < 0) {
               this._squadRmbOrbitAccum = 0;
-              this.renderer?.stepSquadCamCardinal?.(stepDir);
+            }
+            this._squadRmbOrbitAccum = (this._squadRmbOrbitAccum || 0) + stepDelta;
+            if (Math.abs(this._squadRmbOrbitAccum) >= 0.42) {
+              const stepDir = this._squadRmbOrbitAccum > 0 ? 1 : -1;
+              const nowOrbMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              this._squadRmbOrbitAccum = 0;
+              if (
+                !this._lastSquadRmbStepAt ||
+                stepDir !== this._lastSquadRmbStepDir ||
+                (nowOrbMs - this._lastSquadRmbStepAt) >= 195
+              ) {
+                this._lastSquadRmbStepAt = nowOrbMs;
+                this._lastSquadRmbStepDir = stepDir;
+                this.renderer?.stepSquadCamCardinal?.(stepDir);
+              }
             }
           } else {
-            this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055);
+            this.renderer.orbit3D(-dx * 0.0075, dy * 0.0055, true);
           }
         } else if (!this.isSquadCamActive()) {
           this.renderer.panBy(-dx, -dy, this.state);

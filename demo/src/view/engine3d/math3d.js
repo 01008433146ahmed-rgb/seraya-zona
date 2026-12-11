@@ -950,6 +950,9 @@ export class TacticalCamera3D {
 
     this.goalX = clamp(this.goalX, minX, maxX);
     this.goalZ = clamp(this.goalZ, minZ, maxZ);
+    this._lastClampedGoalX = this.goalX;
+    this._lastClampedGoalZ = this.goalZ;
+    this._lastClampedGoalDist = this.goalDistance;
   }
 
   snapToGoal(viewportW = 1280, viewportH = 720) {
@@ -1605,10 +1608,18 @@ export class TacticalCamera3D {
     );
   }
 
-  orbitBy(deltaYaw, deltaPitch = 0) {
+  orbitBy(deltaYaw, deltaPitch = 0, directDrag = false) {
     this.goalYaw += deltaYaw;
     this.goalPitch = clamp(this.goalPitch + deltaPitch, SQUAD_EYE_PITCH_RAD, 1.15);
-    this._manualInputFrames = 4;
+    if (directDrag) {
+      this.yaw = this.goalYaw;
+      this.pitch = this.goalPitch;
+      this.velYaw = 0;
+      this.velPitch = 0;
+      this._manualInputFrames = 0;
+    } else {
+      this._manualInputFrames = 4;
+    }
   }
 
   setPitchPreset(mode) {
@@ -1820,7 +1831,13 @@ export class TacticalCamera3D {
       this._lastViewportW = viewportW;
       this._lastViewportH = viewportH;
     }
-    this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
+    if (
+      this.goalX !== this._lastClampedGoalX ||
+      this.goalZ !== this._lastClampedGoalZ ||
+      this.goalDistance !== this._lastClampedGoalDist
+    ) {
+      this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
+    }
     // Stage 5.12 Node 2.1: Guard against dt spikes (<= 33ms step) + critically damped spring smoothing
     // so programmatic pans, focus switches & post-shot returns accelerate/decelerate with zero frame-1 jerk,
     // while manual drag/wheel remains immediately responsive and idle hoverEyeDrift stays strictly 0!
