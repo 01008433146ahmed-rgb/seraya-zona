@@ -2327,7 +2327,21 @@ export class Renderer3D {
         this.camera.goalY = d.ty * 0.4;
         this.camera.goalZ = d.tz;
         this.camera.clampGoalToBattlefield?.(state.width, state.height, this.viewW, this.viewH);
+        this.camera.targetX = this.camera.goalX;
+        this.camera.targetY = this.camera.goalY;
+        this.camera.targetZ = this.camera.goalZ;
+      } else if (Array.isArray(d.startTarget) && d.startTarget.length >= 3) {
+        // Sync goal & target back to exact pre-duel target so return handoff has 0 secondary spring throw!
+        this.camera.goalX = d.startTarget[0];
+        this.camera.goalY = d.startTarget[1];
+        this.camera.goalZ = d.startTarget[2];
+        this.camera.targetX = d.startTarget[0];
+        this.camera.targetY = d.startTarget[1];
+        this.camera.targetZ = d.startTarget[2];
       }
+      this.camera.velX = 0;
+      this.camera.velY = 0;
+      this.camera.velZ = 0;
       this._duelCam = null;
       return { active: false };
     }
@@ -3313,6 +3327,9 @@ export class Renderer3D {
       const f = fxList[i];
       if (!f || f.elapsed >= f.duration) continue;
       if (
+        f.contactSync ||
+        f.kind === 'rpg_warhead' ||
+        f.kind === 'grenade_arc' ||
         f.kind === 'tracer' ||
         f.kind === 'arc_shell' ||
         f.kind === 'atgm_missile' ||
@@ -3531,6 +3548,8 @@ export class Renderer3D {
       ? Math.atan2(-centerDy, centerDx)
       : frontYaw;
 
+    const [uWx, uWy0, uWz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+    const uWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(uWx, uWz) : uWy0;
     const dirs = [
       { idx: 0, dx: 1, dy: 0, yaw: 0 },
       { idx: 1, dx: 0, dy: -1, yaw: Math.PI * 0.5 },
@@ -3545,6 +3564,27 @@ export class Renderer3D {
       const rem = this._remainingInBoundsTilesAlongCardinal(state, gx, gy, d.idx);
       const isVoid = this._isCardinalFacingOutOfBoundsVoidAt(state, gx, gy, team, d.idx);
       const adjWall = isWall(gx + d.dx, gy + d.dy);
+      const backWall = isWall(gx - d.dx, gy - d.dy);
+
+      // Stage 5.16f Node 1.3: Exact 3D AABB LOS check from candidate SquadCam eye -> squad center & forward street gap!
+      const candEyeX = uWx - d.dx * 2.75;
+      const candEyeY = uWy + 1.84;
+      const candEyeZ = uWz - d.dy * 2.75;
+      const eyeInBldg = this._isPointInAnyBuildingAABB(state, candEyeX, candEyeY, candEyeZ, 0.22, gx, gy);
+      const eyeRayBlocked = this._rayIntersectsBuildingAABBs(
+        state,
+        candEyeX, candEyeY, candEyeZ,
+        uWx, uWy + 0.72, uWz,
+        gx, gy, -999, -999,
+        0.05, false
+      );
+      const fwdRayBlocked = !inBuilding && this._rayIntersectsBuildingAABBs(
+        state,
+        uWx, uWy + 1.05, uWz,
+        uWx + d.dx * 2.40, uWy + 1.05, uWz + d.dy * 2.40,
+        gx, gy, -999, -999,
+        0.04, false
+      );
 
       let openRay = 0;
       let streetAhead = 0;
@@ -3566,13 +3606,18 @@ export class Renderer3D {
       } else if (isVoid) {
         score -= (rem === 1 ? 420 : 180);
       }
-      score += Math.min(rem, 6) * 0.78 + inwardAlign * 1.75;
+      score += Math.min(rem, 6) * 0.78 + inwardAlign * 2.35;
 
-      if (adjWall) {
-        score -= 65;
+      if (adjWall || fwdRayBlocked) {
+        score -= 195;
       } else {
-        score += openRay * 1.45 + streetAhead * 0.90;
-        if (!isWall(gx - d.dx, gy - d.dy)) score += 0.65;
+        score += 24.0 + openRay * 1.75 + streetAhead * 1.15;
+      }
+
+      if (eyeInBldg || eyeRayBlocked || backWall) {
+        score -= 150;
+      } else {
+        score += 18.0;
       }
 
       score += frontAlign * 4.60;
@@ -3589,7 +3634,7 @@ export class Renderer3D {
         }
       }
 
-      if (d.idx === pref && !isVoid && !adjWall) {
+      if (d.idx === pref && !isVoid && !adjWall && !eyeRayBlocked && !eyeInBldg) {
         score += 0.22;
       }
 
@@ -4360,6 +4405,321 @@ export class Renderer3D {
     );
   }
 
+  _getBuildingTopWorldY(b) {
+    if (!b) return 0;
+    const fs = b.facadeSpec;
+    const rs = fs?.roofSpec;
+    const topLocal = Math.max(b.fullHeight || 3.6, fs?.h || 0, rs?.yOff || 0, rs?.rimYOff || 0) + 0.26;
+    return (b.wy || 0) + topLocal;
+  }
+
+  _pointDistToBuildingXZ(b, wx, wz) {
+    if (!b) return Infinity;
+    const fs = b.facadeSpec;
+    const cxA = b.wx + (fs?.cxOff || 0);
+    const czA = b.wz + (fs?.czOff || 0);
+    const hwA = (fs?.w || 1.60) * 0.5;
+    const hdA = (fs?.d || 1.32) * 0.5;
+    const dxA = Math.max(0, Math.abs(wx - cxA) - hwA);
+    const dzA = Math.max(0, Math.abs(wz - czA) - hdA);
+    let dBest = Math.hypot(dxA, dzA);
+    const w2 = fs?.roofSpec?.wing2;
+    if (w2 && dBest > 0) {
+      const cxB = b.wx + (w2.cxOff || 0);
+      const czB = b.wz + (w2.czOff || 0);
+      const hwB = (w2.w || 0.88) * 0.5;
+      const hdB = (w2.d || 0.78) * 0.5;
+      const dxB = Math.max(0, Math.abs(wx - cxB) - hwB);
+      const dzB = Math.max(0, Math.abs(wz - czB) - hdB);
+      const dB = Math.hypot(dxB, dzB);
+      if (dB < dBest) dBest = dB;
+    }
+    return dBest;
+  }
+
+  _isPointInBuildingAABB(b, wx, wy, wz, padXZ = 0, padY = 0) {
+    if (!b) return false;
+    const minY = (b.wy || 0) - 0.35;
+    const maxY = this._getBuildingTopWorldY(b) + padY;
+    if (wy < minY || wy > maxY) return false;
+    const fs = b.facadeSpec;
+    const cxA = b.wx + (fs?.cxOff || 0);
+    const czA = b.wz + (fs?.czOff || 0);
+    const hwA = (fs?.w || 1.60) * 0.5 + padXZ;
+    const hdA = (fs?.d || 1.32) * 0.5 + padXZ;
+    if (Math.abs(wx - cxA) <= hwA && Math.abs(wz - czA) <= hdA) return true;
+    const w2 = fs?.roofSpec?.wing2;
+    if (w2) {
+      const w2Top = (b.wy || 0) + (w2.yOff || (b.fullHeight || 3.6) * 0.9) + 0.16 + padY;
+      if (wy <= w2Top) {
+        const cxB = b.wx + (w2.cxOff || 0);
+        const czB = b.wz + (w2.czOff || 0);
+        const hwB = (w2.w || 0.88) * 0.5 + padXZ;
+        const hdB = (w2.d || 0.78) * 0.5 + padXZ;
+        if (Math.abs(wx - cxB) <= hwB && Math.abs(wz - czB) <= hdB) return true;
+      }
+    }
+    return false;
+  }
+
+  _isPointInAnyBuildingAABB(state, wx, wy, wz, padXZ = 0, ignoreGx = -999, ignoreGy = -999) {
+    if (!this._buildingCutMap || this._buildingCutMap.size === 0) return false;
+    const S = TILE_WORLD_SIZE;
+    const gx0 = Math.floor(wx / S);
+    const gy0 = Math.floor(wz / S);
+    for (let dy = -1; dy <= 1; dy++) {
+      for (let dx = -1; dx <= 1; dx++) {
+        const tx = gx0 + dx;
+        const ty = gy0 + dy;
+        if (tx === ignoreGx && ty === ignoreGy) continue;
+        const b = this._buildingCutMap.get(`${tx},${ty}`);
+        if (b && this._isPointInBuildingAABB(b, wx, wy, wz, padXZ, 0)) return true;
+      }
+    }
+    return false;
+  }
+
+  _pushPointOutOfSingleBoxXZ(wx, wz, minX, maxX, minZ, maxZ, state, bGx, bGy, eyeVec) {
+    if (wx <= minX || wx >= maxX || wz <= minZ || wz >= maxZ) return false;
+    const grid = state?.grid;
+    const W = state?.width || 0;
+    const H = state?.height || 0;
+    const isOpenNeighbor = (nx, ny) => {
+      if (!grid || nx < 0 || ny < 0 || nx >= W || ny >= H) return false;
+      const cell = grid[ny]?.[nx];
+      const t = typeof cell === 'string' ? cell : cell?.type;
+      return t !== 'building' && t !== 'urban_block';
+    };
+    const dW = wx - minX;
+    const dE = maxX - wx;
+    const dN = wz - minZ;
+    const dS = maxZ - wz;
+    let bestAxis = -1;
+    let bestCost = Infinity;
+    const trySide = (axis, dist, open) => {
+      const cost = dist + (open ? 0 : 3.5);
+      if (cost < bestCost) {
+        bestCost = cost;
+        bestAxis = axis;
+      }
+    };
+    trySide(0, dW, isOpenNeighbor(bGx - 1, bGy));
+    trySide(1, dE, isOpenNeighbor(bGx + 1, bGy));
+    trySide(2, dN, isOpenNeighbor(bGx, bGy - 1));
+    trySide(3, dS, isOpenNeighbor(bGx, bGy + 1));
+    if (bestAxis === 0) eyeVec[0] = minX;
+    else if (bestAxis === 1) eyeVec[0] = maxX;
+    else if (bestAxis === 2) eyeVec[2] = minZ;
+    else if (bestAxis === 3) eyeVec[2] = maxZ;
+    return bestAxis >= 0;
+  }
+
+  _pushEyeOutsideBuildingAABBs(state, eyeVec, clearance = 0.38, lowStreetMode = true, skipCutBuildings = false) {
+    if (!eyeVec || !this._buildingCutMap || this._buildingCutMap.size === 0) return false;
+    const S = TILE_WORLD_SIZE;
+    let moved = false;
+    for (let pass = 0; pass < 2; pass++) {
+      const gx0 = Math.floor(eyeVec[0] / S);
+      const gy0 = Math.floor(eyeVec[2] / S);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const b = this._buildingCutMap.get(`${gx0 + dx},${gy0 + dy}`);
+          if (!b) continue;
+          if (skipCutBuildings && (b.currentCut || 0) >= 0.88) continue;
+          const topY = this._getBuildingTopWorldY(b) + clearance * 0.5;
+          if (eyeVec[1] > topY) continue;
+          if (!lowStreetMode && eyeVec[1] >= topY - 1.35 && this._isPointInBuildingAABB(b, eyeVec[0], eyeVec[1], eyeVec[2], clearance, clearance * 0.5)) {
+            eyeVec[1] = topY + 0.04;
+            moved = true;
+            continue;
+          }
+          const fs = b.facadeSpec;
+          const cxA = b.wx + (fs?.cxOff || 0);
+          const czA = b.wz + (fs?.czOff || 0);
+          const hwA = (fs?.w || 1.60) * 0.5 + clearance;
+          const hdA = (fs?.d || 1.32) * 0.5 + clearance;
+          if (this._pushPointOutOfSingleBoxXZ(eyeVec[0], eyeVec[2], cxA - hwA, cxA + hwA, czA - hdA, czA + hdA, state, b.gx, b.gy, eyeVec)) {
+            moved = true;
+          }
+          const w2 = fs?.roofSpec?.wing2;
+          if (w2) {
+            const cxB = b.wx + (w2.cxOff || 0);
+            const czB = b.wz + (w2.czOff || 0);
+            const hwB = (w2.w || 0.88) * 0.5 + clearance;
+            const hdB = (w2.d || 0.78) * 0.5 + clearance;
+            if (this._pushPointOutOfSingleBoxXZ(eyeVec[0], eyeVec[2], cxB - hwB, cxB + hwB, czB - hdB, czB + hdB, state, b.gx, b.gy, eyeVec)) {
+              moved = true;
+            }
+          }
+        }
+      }
+    }
+    const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(eyeVec[0], eyeVec[2]) : 0;
+    if (eyeVec[1] < gY + 1.24) {
+      eyeVec[1] = gY + 1.24;
+      moved = true;
+    }
+    return moved;
+  }
+
+  _segmentHitsAxisBox3D(x0, y0, z0, x1, y1, z1, minX, minY, minZ, maxX, maxY, maxZ, tMin0 = 0.02, tMax0 = 0.98) {
+    let tMin = tMin0;
+    let tMax = tMax0;
+    const dx = x1 - x0;
+    if (Math.abs(dx) < 1e-6) {
+      if (x0 < minX || x0 > maxX) return false;
+    } else {
+      let t1 = (minX - x0) / dx;
+      let t2 = (maxX - x0) / dx;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return false;
+    }
+    const dy = y1 - y0;
+    if (Math.abs(dy) < 1e-6) {
+      if (y0 < minY || y0 > maxY) return false;
+    } else {
+      let t1 = (minY - y0) / dy;
+      let t2 = (maxY - y0) / dy;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return false;
+    }
+    const dz = z1 - z0;
+    if (Math.abs(dz) < 1e-6) {
+      if (z0 < minZ || z0 > maxZ) return false;
+    } else {
+      let t1 = (minZ - z0) / dz;
+      let t2 = (maxZ - z0) / dz;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+      if (t1 > tMin) tMin = t1;
+      if (t2 < tMax) tMax = t2;
+      if (tMin > tMax) return false;
+    }
+    return tMax >= tMin;
+  }
+
+  _rayIntersectsBuildingAABBs(state, x0, y0, z0, x1, y1, z1, ignoreGxA = -999, ignoreGyA = -999, ignoreGxB = -999, ignoreGyB = -999, padXZ = 0.05, skipCutBuildings = false) {
+    const bldgs = this._buildings;
+    this._lastRayHitMaxRoofY = 0;
+    if (!Array.isArray(bldgs) || bldgs.length === 0) return false;
+    let hitAny = false;
+    let maxRoof = 0;
+    const minSegX = Math.min(x0, x1) - 1.25;
+    const maxSegX = Math.max(x0, x1) + 1.25;
+    const minSegZ = Math.min(z0, z1) - 1.25;
+    const maxSegZ = Math.max(z0, z1) + 1.25;
+    for (let i = 0; i < bldgs.length; i++) {
+      const b = bldgs[i];
+      if (!b) continue;
+      if ((b.gx === ignoreGxA && b.gy === ignoreGyA) || (b.gx === ignoreGxB && b.gy === ignoreGyB)) continue;
+      if (b.wx < minSegX || b.wx > maxSegX || b.wz < minSegZ || b.wz > maxSegZ) continue;
+      if (skipCutBuildings && (b.wantCut || (b.currentCut || 0) >= 0.75)) continue;
+      const minY = (b.wy || 0) - 0.25;
+      const topY = this._getBuildingTopWorldY(b);
+      const fs = b.facadeSpec;
+      const cxA = b.wx + (fs?.cxOff || 0);
+      const czA = b.wz + (fs?.czOff || 0);
+      const hwA = (fs?.w || 1.60) * 0.5 + padXZ;
+      const hdA = (fs?.d || 1.32) * 0.5 + padXZ;
+      let hitThis = this._segmentHitsAxisBox3D(x0, y0, z0, x1, y1, z1, cxA - hwA, minY, czA - hdA, cxA + hwA, topY, czA + hdA);
+      if (!hitThis && fs?.roofSpec?.wing2) {
+        const w2 = fs.roofSpec.wing2;
+        const cxB = b.wx + (w2.cxOff || 0);
+        const czB = b.wz + (w2.czOff || 0);
+        const hwB = (w2.w || 0.88) * 0.5 + padXZ;
+        const hdB = (w2.d || 0.78) * 0.5 + padXZ;
+        const topB = (b.wy || 0) + (w2.yOff || (b.fullHeight || 3.6) * 0.9) + 0.16;
+        hitThis = this._segmentHitsAxisBox3D(x0, y0, z0, x1, y1, z1, cxB - hwB, minY, czB - hdB, cxB + hwB, topB, czB + hdB);
+      }
+      if (hitThis) {
+        hitAny = true;
+        if (topY > maxRoof) maxRoof = topY;
+      }
+    }
+    this._lastRayHitMaxRoofY = maxRoof;
+    return hitAny;
+  }
+
+  ensureOverviewCameraClearUnitLos(state, u) {
+    if (!state || !u || !this.camera || this.isSquadCamActive()) return false;
+    if (!Array.isArray(this._buildings) || this._buildings.length === 0) return false;
+    const cutMode = this._lastRoofCutMode || 'auto';
+    if (cutMode === 'always_low') return false;
+    const tileHere = state.grid?.[u.y]?.[u.x];
+    const tHere = typeof tileHere === 'string' ? tileHere : tileHere?.type;
+    if (tHere === 'building' || tHere === 'urban_block') return false;
+
+    const [ux, uy0, uz] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+    const uy = (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, uz) : uy0) + 0.78;
+    const cam = this.camera;
+    const pitch = cam.goalPitch || cam.pitch || 0.72;
+    const dist = cam.goalDistance || cam.distance || 21.0;
+    const cosP = Math.cos(pitch);
+    const sinP = Math.sin(pitch);
+    const baseYaw = cam.goalYaw ?? cam.yaw ?? 0;
+    const S = TILE_WORLD_SIZE;
+
+    const isOccludedAtYaw = (candYaw) => {
+      const ex = cam.goalX + Math.sin(candYaw) * cosP * dist;
+      const ey = cam.goalY + sinP * dist;
+      const ez = cam.goalZ + Math.cos(candYaw) * cosP * dist;
+      const vx = ex - ux;
+      const vz = ez - uz;
+      const vLen = Math.hypot(vx, vz) || 1;
+      const dirX = vx / vLen;
+      const dirZ = vz / vLen;
+      for (let i = 0; i < this._buildings.length; i++) {
+        const b = this._buildings[i];
+        if (!b || (b.gx === u.x && b.gy === u.y)) continue;
+        if (cutMode !== 'full') {
+          const dxT = (b.wx - ux) / S;
+          const dzT = (b.wz - uz) / S;
+          const along = dxT * dirX + dzT * dirZ;
+          const perp = Math.abs(dxT * (-dirZ) + dzT * dirX);
+          if (along > 0.15 && along <= 2.25 && perp <= 1.25) continue;
+        }
+        const topY = this._getBuildingTopWorldY(b);
+        const fs = b.facadeSpec;
+        const cxA = b.wx + (fs?.cxOff || 0);
+        const czA = b.wz + (fs?.czOff || 0);
+        const hwA = (fs?.w || 1.60) * 0.5 + 0.04;
+        const hdA = (fs?.d || 1.32) * 0.5 + 0.04;
+        if (this._segmentHitsAxisBox3D(ex, ey, ez, ux, uy, uz, cxA - hwA, (b.wy || 0) - 0.2, czA - hdA, cxA + hwA, topY, czA + hdA)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
+    if (!isOccludedAtYaw(baseYaw)) return false;
+
+    const mapCx = ((state.width || 14) * S) * 0.5;
+    const mapCz = ((state.height || 12) * S) * 0.5;
+    // Prefer camera looking inward toward map center (eye on outer side, view ray inward) with minimal yaw turn
+    const inwardCamYaw = Math.atan2(ux - mapCx, uz - mapCz);
+    const steps = [1, -1, 2, -2, 3, -3, 4];
+    let bestYaw = null;
+    let bestScore = -Infinity;
+    for (let si = 0; si < steps.length; si++) {
+      const delta = steps[si] * (Math.PI * 0.25);
+      const candYaw = baseYaw + delta;
+      if (isOccludedAtYaw(candYaw)) continue;
+      const score = -Math.abs(delta) * 2.4 + Math.cos(candYaw - inwardCamYaw) * 1.1;
+      if (score > bestScore) {
+        bestScore = score;
+        bestYaw = candYaw;
+      }
+    }
+    if (bestYaw != null) {
+      cam.goalYaw = bestYaw;
+      return true;
+    }
+    return false;
+  }
+
   _markSquadOrbitBlockingBuildings(state, u, eyeX, eyeZ, ax, az) {
     if (!state || !u || !this._squadOrbitCutKeys) return;
     const S = TILE_WORLD_SIZE;
@@ -4417,6 +4777,18 @@ export class Renderer3D {
     addOccluderAt(eyeX + ed, eyeZ - ed, true);
     addOccluderAt(eyeX - ed, eyeZ + ed, true);
     addOccluderAt(eyeX - ed, eyeZ - ed, true);
+    if (this._buildingCutMap && this._buildingCutMap.size > 0) {
+      const eGx = Math.floor(eyeX / S);
+      const eGy = Math.floor(eyeZ / S);
+      for (let dy = -1; dy <= 1; dy++) {
+        for (let dx = -1; dx <= 1; dx++) {
+          const bNear = this._buildingCutMap.get(`${eGx + dx},${eGy + dy}`);
+          if (bNear && !(bNear.gx === u.x && bNear.gy === u.y) && this._pointDistToBuildingXZ(bNear, eyeX, eyeZ) < 0.56) {
+            this._squadOrbitCutKeys.add(bNear.gx * 1024 + bNear.gy);
+          }
+        }
+      }
+    }
 
     // 3. Detect concrete blocks / curbside barriers / vehicle wrecks / streetlamp poles intersecting the camera->squad ray!
     if (obsKeys && rLen > 0.1) {
@@ -4490,13 +4862,12 @@ export class Renderer3D {
           b.currentCut = 0.78;
         }
         if (instantGuard && isOrbitBlocked) {
-          // Immediately clear any building intersecting the camera->squad ray or lens halo so frame-0 NEVER clips into concrete!
-          const dxBox = Math.max(b.gx * S - eyeX, 0, eyeX - (b.gx + 1) * S);
-          const dzBox = Math.max(b.gy * S - eyeZ, 0, eyeZ - (b.gy + 1) * S);
-          if (Math.hypot(dxBox, dzBox) < 0.62) {
-            if (b.currentCut < 0.96) b.currentCut = 0.96;
-          } else if (b.currentCut < 0.86) {
-            b.currentCut = 0.86;
+          // Immediately snap cutaway to 1.0 when lens is near building AABB so near-plane clip NEVER leaves hanging sky strips!
+          const distAabb = this._pointDistToBuildingXZ(b, eyeX, eyeZ);
+          if (distAabb < 0.95) {
+            b.currentCut = 1.0;
+          } else if (b.currentCut < 0.88) {
+            b.currentCut = 0.88;
           }
         }
         const openLambda = (isEnteringBldg && !isOrbitBlocked && !isOwnGarrison) ? 10.5 : 22.0;
@@ -5348,6 +5719,152 @@ export class Renderer3D {
     return ev;
   }
 
+  _computeSafeDirectorCorridorPose(state, ev) {
+    const S = TILE_WORLD_SIZE;
+    const mapW = (state?.width || 14) * S;
+    const mapH = (state?.height || 12) * S;
+    const tx = ev.tgtWx;
+    const ty = ev.tgtWy + 0.68;
+    const tz = ev.tgtWz;
+    const ox = ev.origWx;
+    const oy = ev.origWy;
+    const oz = ev.origWz;
+    const lx = ox * 0.54 + tx * 0.46;
+    const ly = clamp(oy * 0.50 + ty * 0.50, ev.tgtWy + 0.72, ev.tgtWy + 2.35);
+    const lz = oz * 0.54 + tz * 0.46;
+
+    const sc = this._squadCam;
+    const hasLiveSc = Boolean(sc && sc.phase !== 'exiting' && Number.isFinite(sc.curEyeX));
+    const liveEx = ev.hasStartPose ? ev.startEyeX : (hasLiveSc ? sc.curEyeX : (this.camera?.eyePos?.[0] ?? (tx - 2.6)));
+    const liveEy = ev.hasStartPose ? ev.startEyeY : (hasLiveSc ? sc.curEyeY : (this.camera?.eyePos?.[1] ?? (ev.tgtWy + 1.80)));
+    const liveEz = ev.hasStartPose ? ev.startEyeZ : (hasLiveSc ? sc.curEyeZ : (this.camera?.eyePos?.[2] ?? tz));
+    const baseEyeY = clamp(hasLiveSc ? liveEy : (ev.tgtWy + 1.74), ev.tgtWy + 1.56, ev.tgtWy + 2.22);
+
+    const dx = ox - tx;
+    const dz = oz - tz;
+    const dist = Math.hypot(dx, dz) || 1;
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const sideX = -dirZ;
+    const sideZ = dirX;
+    const backDist = clamp(2.55 + Math.min(0.40, dist * 0.05), 2.30, 2.95);
+
+    const ldx = liveEx - tx;
+    const ldz = liveEz - tz;
+    const lLen = Math.hypot(ldx, ldz) || 1;
+    const lux = ldx / lLen;
+    const luz = ldz / lLen;
+    const lpx = -luz;
+    const lpz = lux;
+    const liveR = clamp(lLen, 2.15, 3.05);
+
+    const cand = this._scratchDirCand || (this._scratchDirCand = [0, 0, 0]);
+    const fromGx = Math.round(ev.fromX);
+    const fromGy = Math.round(ev.fromY);
+    let bestEx = liveEx;
+    let bestEy = baseEyeY;
+    let bestEz = liveEz;
+    let bestScore = -Infinity;
+
+    for (let ci = 0; ci < 15; ci++) {
+      let cx = liveEx;
+      let cz = liveEz;
+      if (ci === 0) {
+        cx = liveEx;
+        cz = liveEz;
+      } else if (ci === 1) {
+        cx = tx + lux * 2.55;
+        cz = tz + luz * 2.55;
+      } else if (ci === 2) {
+        cx = tx + lux * 2.10;
+        cz = tz + luz * 2.10;
+      } else if (ci === 3) {
+        cx = tx + lux * liveR + lpx * 0.42;
+        cz = tz + luz * liveR + lpz * 0.42;
+      } else if (ci === 4) {
+        cx = tx + lux * liveR - lpx * 0.42;
+        cz = tz + luz * liveR - lpz * 0.42;
+      } else if (ci >= 5 && ci <= 12) {
+        const ang = (ci - 5) * (Math.PI * 0.25);
+        cx = tx + Math.cos(ang) * 2.58;
+        cz = tz + Math.sin(ang) * 2.58;
+      } else if (ci === 13) {
+        cx = tx - dirX * backDist + sideX * 0.46;
+        cz = tz - dirZ * backDist + sideZ * 0.46;
+      } else {
+        cx = tx - dirX * backDist - sideX * 0.46;
+        cz = tz - dirZ * backDist - sideZ * 0.46;
+      }
+
+      cand[0] = clamp(cx, 0.65, Math.max(0.65, mapW - 0.65));
+      cand[1] = baseEyeY;
+      cand[2] = clamp(cz, 0.65, Math.max(0.65, mapH - 0.65));
+      this._pushEyeOutsideBuildingAABBs(state, cand, 0.40, true, false);
+      cand[0] = clamp(cand[0], 0.65, Math.max(0.65, mapW - 0.65));
+      cand[2] = clamp(cand[2], 0.65, Math.max(0.65, mapH - 0.65));
+
+      const ex = cand[0];
+      const ey = cand[1];
+      const ez = cand[2];
+      let score = 0;
+
+      if (this._isPointInAnyBuildingAABB(state, ex, ey, ez, 0.30)) {
+        score -= 520;
+      }
+      if (this._isSquadCamBlockedAt(state, ex, ey, ez, ev.toX, ev.toY, false)) {
+        score -= 300;
+      }
+
+      const dTgt = Math.hypot(ex - tx, ez - tz);
+      const dOrig = Math.hypot(ex - ox, ez - oz);
+      if (dTgt < 1.30) score -= 110;
+      else if (dTgt > 4.20) score -= (dTgt - 4.20) * 28;
+      if (dOrig < 1.15) score -= 120;
+
+      const hitSquad = this._rayIntersectsBuildingAABBs(state, ex, ey, ez, tx, ty, tz, ev.toX, ev.toY, -999, -999, 0.04, false);
+      const hitOrig = this._rayIntersectsBuildingAABBs(state, ex, ey, ez, ox, oy, oz, fromGx, fromGy, ev.toX, ev.toY, 0.03, false);
+      const pathDist = Math.hypot(ex - liveEx, ez - liveEz);
+      const hitPath = pathDist > 0.25 && this._rayIntersectsBuildingAABBs(state, liveEx, liveEy, liveEz, ex, ey, ez, -999, -999, -999, -999, 0.18, false);
+
+      score += hitSquad ? -145 : 120;
+      score += hitOrig ? -155 : 135;
+      score += hitPath ? -70 : 72;
+
+      const vlx = lx - ex, vly = ly - ey, vlz = lz - ez;
+      const vlLen = Math.hypot(vlx, vly, vlz) || 1;
+      const vtx = tx - ex, vty = ty - ey, vtz = tz - ez;
+      const vtLen = Math.hypot(vtx, vty, vtz) || 1;
+      const vox = ox - ex, voy = oy - ey, voz = oz - ez;
+      const voLen = Math.hypot(vox, voy, voz) || 1;
+      const cosTgt = (vlx * vtx + vly * vty + vlz * vtz) / (vlLen * vtLen);
+      const cosOrig = (vlx * vox + vly * voy + vlz * voz) / (vlLen * voLen);
+      const minCos = Math.min(cosTgt, cosOrig);
+      if (minCos >= 0.83) {
+        score += 88 + (minCos - 0.83) * 110;
+      } else if (minCos >= 0.72) {
+        score += 22;
+      } else {
+        score -= 185;
+      }
+
+      score -= pathDist * 13.5;
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestEx = ex;
+        bestEy = ey;
+        bestEz = ez;
+      }
+    }
+
+    ev.goalEyeX = bestEx;
+    ev.goalEyeY = bestEy;
+    ev.goalEyeZ = bestEz;
+    ev.goalLookX = lx;
+    ev.goalLookY = ly;
+    ev.goalLookZ = lz;
+  }
+
   _stepEnemyCombatDirector(state, uiState, dtMs) {
     this._lastUiState = uiState || this._lastUiState;
     if (!this._enemyDirectorActive && (!this._enemyDirectorQueue || this._enemyDirectorQueue.length === 0)) {
@@ -5393,21 +5910,12 @@ export class Renderer3D {
         this.slewTurretToward?.(ev.attackerUid, aimYaw, Math.min(340, ev.beat1Ms - 30));
         this._startHullSlewTo?.(ev.attackerUid, aimYaw, Math.min(340, ev.beat1Ms - 30));
       }
-      // Compute wall-safe SquadCam over-the-shoulder Beat 1 framing pose showing BOTH target squad & shooter/ambush window!
-      const dx = ev.origWx - ev.tgtWx;
-      const dz = ev.origWz - ev.tgtWz;
-      const dist = Math.hypot(dx, dz) || 1;
-      const dirX = dx / dist;
-      const dirZ = dz / dist;
-      const sideX = -dirZ;
-      const sideZ = dirX;
-      const backDist = clamp(2.55 + Math.min(0.45, dist * 0.05), 2.35, 3.05);
-      ev.goalEyeX = ev.tgtWx - dirX * backDist + sideX * 0.52;
-      ev.goalEyeY = ev.tgtWy + 1.68;
-      ev.goalEyeZ = ev.tgtWz - dirZ * backDist + sideZ * 0.52;
-      ev.goalLookX = ev.origWx * 0.62 + ev.tgtWx * 0.38;
-      ev.goalLookY = ev.origWy * 0.56 + (ev.tgtWy + 0.44) * 0.44;
-      ev.goalLookZ = ev.origWz * 0.62 + ev.tgtWz * 0.38;
+      if (this.storyMoveCam?.isActive?.()) {
+        this.storyMoveCam.reset();
+      }
+      // Stage 5.16f Node 1.2: Compute open-street-corridor SquadCam pose strictly outside all building AABBs
+      // with unobstructed sightlines to BOTH target squad & firing ambush facade/window (0 wall/roof collisions!).
+      this._computeSafeDirectorCorridorPose(state, ev);
       ev.ovStartX = this.camera?.targetX ?? ev.tgtWx;
       ev.ovStartZ = this.camera?.targetZ ?? ev.tgtWz;
       ev.ovGoalX = ev.origWx * 0.48 + ev.tgtWx * 0.52;
@@ -6320,19 +6828,34 @@ export class Renderer3D {
         this._squadCam._lastTileGx = u.x;
         this._squadCam._lastTileGy = u.y;
         this._stage515SquadSwitchForwardOk = true;
-      } else if (this._squadCam._lastTileGx !== u.x || this._squadCam._lastTileGy !== u.y) {
+      } else {
+        const tileMoved = (this._squadCam._lastTileGx !== u.x || this._squadCam._lastTileGy !== u.y);
         const uTileChk = state.grid?.[u.y]?.[u.x];
         const tChk = typeof uTileChk === 'string' ? uTileChk : uTileChk?.type;
         const inBldgNow = Boolean(tChk === 'building' || tChk === 'urban_block');
         const voidNow = this._isCardinalFacingOutOfBoundsVoid(state, u, baseKeepIdx);
         this._squadCam._lastTileGx = u.x;
         this._squadCam._lastTileGy = u.y;
-        if (inBldgNow || voidNow) {
+        let blindSelectNow = false;
+        if (!tileMoved && Math.abs(this._squadCam.yawOffset || 0) < 0.02 && Number.isFinite(this._squadCam.curEyeX)) {
+          const [uWxChk, uWyChk0, uWzChk] = tileToWorld3D(u.x, u.y, getElevation(state, u.x, u.y));
+          const uWyChk = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(uWxChk, uWzChk) : uWyChk0;
+          blindSelectNow =
+            this._isSquadCamYawFacingDeadWall(state, u, CARDINAL_YAWS[baseKeepIdx]) ||
+            this._rayIntersectsBuildingAABBs(
+              state,
+              this._squadCam.curEyeX, this._squadCam.curEyeY, this._squadCam.curEyeZ,
+              uWxChk, uWyChk + 0.72, uWzChk,
+              u.x, u.y, -999, -999,
+              0.04, true
+            );
+        }
+        if ((tileMoved && (inBldgNow || voidNow)) || blindSelectNow) {
           keepCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
             enteringBuilding: inBldgNow,
             preferredIdx: baseKeepIdx
           });
-          if (inBldgNow) this._stage515BuildingEnterInwardOk = true;
+          if (tileMoved && inBldgNow) this._stage515BuildingEnterInwardOk = true;
         }
       }
       const keepYaw = CARDINAL_YAWS[keepCardIdx];
@@ -6424,7 +6947,11 @@ export class Renderer3D {
         let sLy = canDirectGlide ? prevLookY : tLy;
         let sLz = canDirectGlide ? prevLookZ : tLz;
         const swDurMs = canDirectGlide ? Math.round(clamp(230 + swDist * 14, 230, 420)) : 0;
-        const swArcLift = canDirectGlide && swDist > 5.0 ? clamp((swDist - 5.0) * 0.14, 0, 1.85) : 0;
+        let swArcLift = canDirectGlide && swDist > 5.0 ? clamp((swDist - 5.0) * 0.14, 0, 1.85) : 0;
+        if (canDirectGlide && swDist > 1.8 && this._rayIntersectsBuildingAABBs(state, sEx, sEy, sEz, tEx, tEy, tEz, u.x, u.y, -999, -999, 0.16, true)) {
+          const roofClearLift = (this._lastRayHitMaxRoofY || 4.2) - Math.min(sEy, tEy) + 0.65;
+          swArcLift = Math.max(swArcLift, clamp(roofClearLift, 2.15, 5.60));
+        }
 
         this._squadCam.curEyeX = tEx;
         this._squadCam.curEyeY = tEy;
@@ -6798,7 +7325,7 @@ export class Renderer3D {
   triggerSquadCamShotHold(durationMs = 440, targetGx = null, targetGy = null) {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
-    const dur = clamp(Number(durationMs) || 440, 350, 500);
+    const dur = clamp(Number(durationMs) || 440, 350, 1450);
     sc.shotHoldMs = dur;
     sc.shotHoldDurMs = dur;
     if (Number.isFinite(targetGx) && Number.isFinite(targetGy) && this._lastState) {
@@ -7436,6 +7963,7 @@ export class Renderer3D {
           this._scratchSquadEye[0] = ix + shX;
           this._scratchSquadEye[1] = iy + shY;
           this._scratchSquadEye[2] = iz + shZ;
+          this._pushEyeOutsideBuildingAABBs(state, this._scratchSquadEye, 0.36, arcLiftY < 1.15, true);
           this._scratchSquadLook[0] = lerp(sc.switchFromLookX, sc.curLookX, sEase) + shX;
           this._scratchSquadLook[1] = lerp(sc.switchFromLookY, sc.curLookY, sEase) + shY * 0.45;
           this._scratchSquadLook[2] = lerp(sc.switchFromLookZ, sc.curLookZ, sEase) + shZ;
@@ -7477,7 +8005,8 @@ export class Renderer3D {
       if (mon.remainMs <= 0) mon.active = false;
     }
 
-    // Stage 5.16 Node 3.1: Monotonic cylindrical over-the-shoulder SquadCam framing during Three-Beat Director (0 whip, 0 snap/jerk, preserves Q/E!)
+    // Stage 5.16f Node 1.2: Open-corridor SquadCam framing during Three-Beat Director
+    // (strictly outside all building AABBs with >= 0.38m clearance, 0 wall/roof collisions, 0 snap/jerk!)
     const dirEv = this._enemyDirectorActive;
     if (dirEv && dirEv.started && dirEv.blend > 0.001) {
       const b = clamp(dirEv.blend, 0, 1);
@@ -7489,28 +8018,19 @@ export class Renderer3D {
       const look0Y = useChainedStart ? dirEv.startLookY : this._scratchSquadLook[1];
       const look0Z = useChainedStart ? dirEv.startLookZ : this._scratchSquadLook[2];
 
-      // 1) Smoothly orbit eye around target squad anchor (ax, az) at steady ~2.6m shoulder radius
-      const e0dx = eye0X - ax;
-      const e0dz = eye0Z - az;
-      const e1dx = dirEv.goalEyeX - ax;
-      const e1dz = dirEv.goalEyeZ - az;
-      const rE0 = Math.hypot(e0dx, e0dz) || 2.5;
-      const rE1 = Math.hypot(e1dx, e1dz) || 2.5;
-      const angE0 = Math.atan2(e0dz, e0dx);
-      let dAngE = Math.atan2(e1dz, e1dx) - angE0;
-      while (dAngE > Math.PI) dAngE -= Math.PI * 2;
-      while (dAngE < -Math.PI) dAngE += Math.PI * 2;
-      const rENow = lerp(rE0, rE1, b);
-      const angENow = angE0 + dAngE * b;
-      const eyeNowX = ax + Math.cos(angENow) * rENow;
-      const eyeNowY = lerp(eye0Y, dirEv.goalEyeY, b);
-      const eyeNowZ = az + Math.sin(angENow) * rENow;
+      // 1) Smooth corridor translation along the open street + hard per-frame AABB clearance clamp
+      this._scratchSquadEye[0] = lerp(eye0X, dirEv.goalEyeX, b);
+      this._scratchSquadEye[1] = lerp(eye0Y, dirEv.goalEyeY, b);
+      this._scratchSquadEye[2] = lerp(eye0Z, dirEv.goalEyeZ, b);
+      this._pushEyeOutsideBuildingAABBs(state, this._scratchSquadEye, 0.38, true, false);
+      const eyeNowX = this._scratchSquadEye[0];
+      const eyeNowZ = this._scratchSquadEye[2];
 
-      // 2) Smoothly slerp camera view yaw directly from yaw0 -> yaw1 so view yaw never whips through zero length!
+      // 2) Smoothly slerp camera view yaw from yaw0 -> yawGoal (evaluated from clamped eye so both squad & window stay framed!)
       const v0x = look0X - eye0X;
       const v0z = look0Z - eye0Z;
-      const v1x = dirEv.goalLookX - dirEv.goalEyeX;
-      const v1z = dirEv.goalLookZ - dirEv.goalEyeZ;
+      const v1x = dirEv.goalLookX - eyeNowX;
+      const v1z = dirEv.goalLookZ - eyeNowZ;
       const dist0 = Math.hypot(v0x, v0z) || 3.2;
       const dist1 = Math.hypot(v1x, v1z) || 3.2;
       const yaw0 = Math.atan2(-v0z, v0x);
@@ -7520,9 +8040,6 @@ export class Renderer3D {
       const yawViewNow = yaw0 + dYawView * b;
       const distNow = lerp(dist0, dist1, b);
 
-      this._scratchSquadEye[0] = eyeNowX;
-      this._scratchSquadEye[1] = eyeNowY;
-      this._scratchSquadEye[2] = eyeNowZ;
       this._scratchSquadLook[0] = eyeNowX + Math.cos(yawViewNow) * distNow;
       this._scratchSquadLook[1] = lerp(look0Y, dirEv.goalLookY, b);
       this._scratchSquadLook[2] = eyeNowZ - Math.sin(yawViewNow) * distNow;
@@ -8371,6 +8888,10 @@ export class Renderer3D {
           if (lp) lp._curFlicker = 0;
           continue;
         }
+        if (!Number.isFinite(lp.poleX) && Number.isFinite(lp.hostGx) && this.getBuildingCutawayFactor(lp.hostGx, lp.hostGy) > 0.05) {
+          lp._curFlicker = 0;
+          continue;
+        }
         const dx = lp.x - refX;
         const dz = lp.z - refZ;
         const dist = Math.hypot(dx, dz);
@@ -9159,7 +9680,12 @@ export class Renderer3D {
       soundEngine.playNearMissSnap();
     }
 
-    this.camera.applyCinematicPose(step.eye, step.look, step.up, step.fov, this.viewW, this.viewH);
+    const sEye = this._scratchStorySafeEye || (this._scratchStorySafeEye = [0, 0, 0]);
+    sEye[0] = step.eye[0];
+    sEye[1] = step.eye[1];
+    sEye[2] = step.eye[2];
+    this._pushEyeOutsideBuildingAABBs(this._lastState, sEye, 0.42, false, false);
+    this.camera.applyCinematicPose(sEye, step.look, step.up, step.fov, this.viewW, this.viewH);
     return step;
   }
 
@@ -12780,7 +13306,7 @@ export class Renderer3D {
         }
       }
       if (occUid < 0) continue;
-      const isCutOpen = (b.currentCut || 0) >= 0.12 ? 1 : 0;
+      const isCutOpen = (b.wantCut || (b.currentCut || 0) > 0.01) ? 1 : 0;
       sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + ((occUid + 1) * 13) + isCutOpen) | 0;
       if (!isCutOpen) activeBldgs++;
     }
@@ -12943,16 +13469,36 @@ export class Renderer3D {
     this._ambushFullPerimeterNoGapOk = true;
     this._ambushNeighborBleedCount = 0;
     this._ambushDoorwayBlockedCount = 0;
-    const emitTaperedWallGlowSpan = (bx0, bz0, bx1, bz1, mx0, mz0, mx1, mz1, tx0, tz0, tx1, tz1, baseYFallback, curtainH, midH) => {
+    const emitTaperedWallGlowSpan = (bx0, bz0, bx1, bz1, mx0, mz0, mx1, mz1, tx0, tz0, tx1, tz1, baseYFallback, yStartOff, midOff, topOff) => {
       if (Math.hypot(bx1 - bx0, bz1 - bz0) < 0.02) return;
-      const y0 = sampleY(bx0, bz0, baseYFallback) + 0.032;
-      const y1 = sampleY(bx1, bz1, baseYFallback) + 0.032;
-      emitFlatSeg(bx0, bz0, bx1, bz1, y0 + 0.002, y1 + 0.002, 0.015, foundationLineCol, 0.82, 0.82, false);
+      const gy0 = sampleY(bx0, bz0, baseYFallback);
+      const gy1 = sampleY(bx1, bz1, baseYFallback);
+      const yB0 = gy0 + yStartOff;
+      const yB1 = gy1 + yStartOff;
+      const yL0 = gy0 + yStartOff + 0.048;
+      const yL1 = gy1 + yStartOff + 0.048;
+      const yM0 = gy0 + midOff;
+      const yM1 = gy1 + midOff;
+      const yT0 = gy0 + topOff;
+      const yT1 = gy1 + topOff;
+      // Stage 5.16f Node 2: Strictly vertical coplanar plinth/wall glow bands (ZERO horizontal emitFlatSeg protruding onto sidewalk/road!)
       mb.addQuadAlpha(
-        [bx0, y0, bz0],
-        [bx1, y1, bz1],
-        [mx1, y1 + midH, mz1],
-        [mx0, y0 + midH, mz0],
+        [bx0, yB0, bz0],
+        [bx1, yB1, bz1],
+        [bx1, yL1, bz1],
+        [bx0, yL0, bz0],
+        foundationLineCol,
+        0.82,
+        0.82,
+        0.56,
+        0.56,
+        0
+      );
+      mb.addQuadAlpha(
+        [bx0, yL0, bz0],
+        [bx1, yL1, bz1],
+        [mx1, yM1, mz1],
+        [mx0, yM0, mz0],
         foundationCurtainLowCol,
         0.54,
         0.54,
@@ -12961,10 +13507,10 @@ export class Renderer3D {
         0
       );
       mb.addQuadAlpha(
-        [mx0, y0 + midH, mz0],
-        [mx1, y1 + midH, mz1],
-        [tx1, y1 + curtainH, tz1],
-        [tx0, y0 + curtainH, tz0],
+        [mx0, yM0, mz0],
+        [mx1, yM1, mz1],
+        [tx1, yT1, tz1],
+        [tx0, yT0, tz0],
         foundationCurtainHighCol,
         0.24,
         0.24,
@@ -12972,16 +13518,19 @@ export class Renderer3D {
         0.0,
         0
       );
-      segCount += 2;
+      segCount += 3;
     };
     const emitFoundationCurtain = (bObj, fcx, fcz, fw, fd, baseYFallback) => {
       const tileCx = bObj.wx;
       const tileCz = bObj.wz;
-      const padBot = bObj.variant === 1 ? 0.042 : 0.032;
-      const padMid = bObj.variant === 1 ? 0.041 : 0.018;
-      const padTop = 0.011;
-      const curtainH = AMBUSH_CURTAIN_H;
-      const midH = curtainH * 0.40;
+      // Tight 4 mm flush clearance against real plinth & vertical masonry (0 outward overhang onto sidewalks or streets!)
+      const isBrickPlinthV1 = Boolean(bObj.variant === 1 && !bObj.facadeSpec?.roofSpec?.wing2 && (fw >= 1.55));
+      const padBot = isBrickPlinthV1 ? 0.0435 : 0.004;
+      const padMid = 0.004;
+      const padTop = 0.004;
+      const yStartOff = isBrickPlinthV1 ? 0.024 : 0.064;
+      const midOff = isBrickPlinthV1 ? 0.284 : 0.420;
+      const topOff = AMBUSH_CURTAIN_H;
       const hasDoor = Boolean(bObj.hasDoorway);
       const doorCenterX = bObj.variant === 3 ? (tileCx - 0.36) : bObj.variant === 2 ? (tileCx + 0.38) : tileCx;
       const doorHalfGap = 0.34;
@@ -12989,7 +13538,7 @@ export class Renderer3D {
       // South wall (+Z outward normal -> walk West to East: xWest -> xEast!)
       const emitSouthWallWithDoorway = (xWb, xEb, zSb, xWm, xEm, zSm, xWt, xEt, zSt) => {
         if (!hasDoor) {
-          emitTaperedWallGlowSpan(xWb, zSb, xEb, zSb, xWm, zSm, xEm, zSm, xWt, zSt, xEt, zSt, baseYFallback, curtainH, midH);
+          emitTaperedWallGlowSpan(xWb, zSb, xEb, zSb, xWm, zSm, xEm, zSm, xWt, zSt, xEt, zSt, baseYFallback, yStartOff, midOff, topOff);
           return;
         }
         const dL = Math.max(xWb, Math.min(xEb, doorCenterX - doorHalfGap));
@@ -12997,17 +13546,17 @@ export class Renderer3D {
         if (dL - xWb > 0.025) {
           const dLm = Math.max(xWm, Math.min(xEm, dL));
           const dLt = Math.max(xWt, Math.min(xEt, dL));
-          emitTaperedWallGlowSpan(xWb, zSb, dL, zSb, xWm, zSm, dLm, zSm, xWt, zSt, dLt, zSt, baseYFallback, curtainH, midH);
+          emitTaperedWallGlowSpan(xWb, zSb, dL, zSb, xWm, zSm, dLm, zSm, xWt, zSt, dLt, zSt, baseYFallback, yStartOff, midOff, topOff);
         }
         if (xEb - dR > 0.025) {
           const dRm = Math.max(xWm, Math.min(xEm, dR));
           const dRt = Math.max(xWt, Math.min(xEt, dR));
-          emitTaperedWallGlowSpan(dR, zSb, xEb, zSb, dRm, zSm, xEm, zSm, dRt, zSt, xEt, zSt, baseYFallback, curtainH, midH);
+          emitTaperedWallGlowSpan(dR, zSb, xEb, zSb, dRm, zSm, xEm, zSm, dRt, zSt, xEt, zSt, baseYFallback, yStartOff, midOff, topOff);
         }
       };
 
       if (bObj.variant === 3 && bObj.facadeSpec?.roofSpec?.wing2) {
-        // Exact 8-segment L-shaped exterior wall contour (outward CCW normals, flush to main block & wing2, 0 alley spill!)
+        // Exact 8-segment L-shaped exterior wall contour (outward CCW normals, 4 mm flush to main block & wing2, 0 road spill!)
         const xWnB = tileCx - 0.83 - padBot, xWnM = tileCx - 0.83 - padMid, xWnT = tileCx - 0.83 - padTop;
         const xWsB = tileCx - 0.80 - padBot, xWsM = tileCx - 0.80 - padMid, xWsT = tileCx - 0.80 - padTop;
         const xEB  = tileCx + 0.59 + padBot, xEM  = tileCx + 0.59 + padMid, xET  = tileCx + 0.59 + padTop;
@@ -13015,14 +13564,14 @@ export class Renderer3D {
         const zNB  = tileCz - 0.62 - padBot, zNM  = tileCz - 0.62 - padMid, zNT  = tileCz - 0.62 - padTop;
         const zStB = tileCz + 0.18 + padBot, zStM = tileCz + 0.18 + padMid, zStT = tileCz + 0.18 + padTop;
         const zSB  = tileCz + 0.67 + padBot, zSM  = tileCz + 0.67 + padMid, zST  = tileCz + 0.67 + padTop;
-        emitTaperedWallGlowSpan(xEB, zNB, xWnB, zNB, xEM, zNM, xWnM, zNM, xET, zNT, xWnT, zNT, baseYFallback, curtainH, midH);       // North (-Z)
-        emitTaperedWallGlowSpan(xWnB, zNB, xWnB, zStB, xWnM, zNM, xWnM, zStM, xWnT, zNT, xWnT, zStT, baseYFallback, curtainH, midH); // NW (-X)
-        emitTaperedWallGlowSpan(xWnB, zStB, xWsB, zStB, xWnM, zStM, xWsM, zStM, xWnT, zStT, xWsT, zStT, baseYFallback, curtainH, midH); // West step (+Z)
-        emitTaperedWallGlowSpan(xWsB, zStB, xWsB, zSB, xWsM, zStM, xWsM, zSM, xWsT, zStT, xWsT, zST, baseYFallback, curtainH, midH); // SW (-X)
-        emitSouthWallWithDoorway(xWsB, xStB, zSB, xWsM, xStM, zSM, xWsT, xStT, zST);                                                  // South (+Z)
-        emitTaperedWallGlowSpan(xStB, zSB, xStB, zStB, xStM, zSM, xStM, zStM, xStT, zST, xStT, zStT, baseYFallback, curtainH, midH); // Inner East (+X)
-        emitTaperedWallGlowSpan(xStB, zStB, xEB, zStB, xStM, zStM, xEM, zStM, xStT, zStT, xET, zStT, baseYFallback, curtainH, midH); // Inner South (+Z)
-        emitTaperedWallGlowSpan(xEB, zStB, xEB, zNB, xEM, zStM, xEM, zNM, xET, zStT, xET, zNT, baseYFallback, curtainH, midH);       // NE (+X)
+        emitTaperedWallGlowSpan(xEB, zNB, xWnB, zNB, xEM, zNM, xWnM, zNM, xET, zNT, xWnT, zNT, baseYFallback, yStartOff, midOff, topOff);       // North (-Z)
+        emitTaperedWallGlowSpan(xWnB, zNB, xWnB, zStB, xWnM, zNM, xWnM, zStM, xWnT, zNT, xWnT, zStT, baseYFallback, yStartOff, midOff, topOff); // NW (-X)
+        emitTaperedWallGlowSpan(xWnB, zStB, xWsB, zStB, xWnM, zStM, xWsM, zStM, xWnT, zStT, xWsT, zStT, baseYFallback, yStartOff, midOff, topOff); // West step (+Z)
+        emitTaperedWallGlowSpan(xWsB, zStB, xWsB, zSB, xWsM, zStM, xWsM, zSM, xWsT, zStT, xWsT, zST, baseYFallback, yStartOff, midOff, topOff); // SW (-X)
+        emitSouthWallWithDoorway(xWsB, xStB, zSB, xWsM, xStM, zSM, xWsT, xStT, zST);                                                             // South (+Z)
+        emitTaperedWallGlowSpan(xStB, zSB, xStB, zStB, xStM, zSM, xStM, zStM, xStT, zST, xStT, zStT, baseYFallback, yStartOff, midOff, topOff); // Inner East (+X)
+        emitTaperedWallGlowSpan(xStB, zStB, xEB, zStB, xStM, zStM, xEM, zStM, xStT, zStT, xET, zStT, baseYFallback, yStartOff, midOff, topOff); // Inner South (+Z)
+        emitTaperedWallGlowSpan(xEB, zStB, xEB, zNB, xEM, zStM, xEM, zNM, xET, zStT, xET, zNT, baseYFallback, yStartOff, midOff, topOff);       // NE (+X)
         return;
       }
 
@@ -13033,10 +13582,10 @@ export class Renderer3D {
       const xWt = fcx - hw - padTop, xEt = fcx + hw + padTop, zNt = fcz - hd - padTop, zSt = fcz + hd + padTop;
 
       // Full 4-wall outward-CCW plinth glow hugging true wall contour (0 corner gaps, 0 road/alley spill!)
-      emitTaperedWallGlowSpan(xEb, zNb, xWb, zNb, xEm, zNm, xWm, zNm, xEt, zNt, xWt, zNt, baseYFallback, curtainH, midH); // North (-Z: E -> W)
-      emitTaperedWallGlowSpan(xWb, zNb, xWb, zSb, xWm, zNm, xWm, zSm, xWt, zNt, xWt, zSt, baseYFallback, curtainH, midH); // West  (-X: N -> S)
-      emitSouthWallWithDoorway(xWb, xEb, zSb, xWm, xEm, zSm, xWt, xEt, zSt);                                              // South (+Z: W -> E)
-      emitTaperedWallGlowSpan(xEb, zSb, xEb, zNb, xEm, zSm, xEm, zNm, xEt, zSt, xEt, zNt, baseYFallback, curtainH, midH); // East  (+X: S -> N)
+      emitTaperedWallGlowSpan(xEb, zNb, xWb, zNb, xEm, zNm, xWm, zNm, xEt, zNt, xWt, zNt, baseYFallback, yStartOff, midOff, topOff); // North (-Z: E -> W)
+      emitTaperedWallGlowSpan(xWb, zNb, xWb, zSb, xWm, zNm, xWm, zSm, xWt, zNt, xWt, zSt, baseYFallback, yStartOff, midOff, topOff); // West  (-X: N -> S)
+      emitSouthWallWithDoorway(xWb, xEb, zSb, xWm, xEm, zSm, xWt, xEt, zSt);                                                         // South (+Z: W -> E)
+      emitTaperedWallGlowSpan(xEb, zSb, xEb, zNb, xEm, zSm, xEm, zNm, xEt, zSt, xEt, zNt, baseYFallback, yStartOff, midOff, topOff); // East  (+X: S -> N)
     };
 
     // Preferred street faces: East (+X), South (+Z), West (-X), North (-Z)
@@ -13049,7 +13598,7 @@ export class Renderer3D {
 
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
-      if (!b || (b.currentCut || 0) >= 0.12) continue;
+      if (!b || b.wantCut || (b.currentCut || 0) > 0.01) continue;
       let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
@@ -13295,6 +13844,12 @@ export class Renderer3D {
 
       let wingAngle = 0;
       if (c.mode === 'perch') {
+        if (
+          c._perchKind === 'roof' &&
+          this.getBuildingCutawayFactor(Math.floor(c.homeX / TILE_WORLD_SIZE), Math.floor(c.homeZ / TILE_WORLD_SIZE)) > 0.05
+        ) {
+          continue;
+        }
         c.x = c.homeX;
         c.y = c.homeY;
         c.z = c.homeZ;
@@ -15676,14 +16231,6 @@ export class Renderer3D {
         console.warn('[Renderer3D] Overlay rebuild recovered safely:', ovErr);
       }
     }
-    try {
-      this._ensureAmbushHexBuffer(state, uiState);
-    } catch (ambErr) {
-      if (!this._lastAmbErrTs || performance.now() - this._lastAmbErrTs > 2000) {
-        this._lastAmbErrTs = performance.now();
-        console.warn('[Renderer3D] Ambush overlay rebuild recovered safely:', ambErr);
-      }
-    }
 
     // 2b. Smoothly update XCOM-style Building Cutaway heights around cursor, selected unit & camera ray!
     // Force full-height buildings during Pre-Battle Flyover, 44s Cinema Demo & FPV/Duel cams,
@@ -15794,6 +16341,16 @@ export class Renderer3D {
         else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       }
+      if (b.wantCut && this.camera?.eyePos) {
+        const camEx = this.camera.eyePos[0];
+        const camEy = this.camera.eyePos[1];
+        const camEz = this.camera.eyePos[2];
+        const nearCutDist = isSquadCamCutActive ? 0.95 : 2.35;
+        if (camEy < this._getBuildingTopWorldY(b) + 0.45 && this._pointDistToBuildingXZ(b, camEx, camEz) < nearCutDist) {
+          b.currentCut = 1.0;
+          b.currentHeight = BUILDING_CUTAWAY_HEIGHT;
+        }
+      }
       if (Math.abs(b.currentCut - prevCut) > 0.05) anyCutChanged = true;
     }
     let buildingXrayCount = 0;
@@ -15807,6 +16364,14 @@ export class Renderer3D {
     this._lastLocalWallCutCount = localWallCutCount;
     this._lastRoofCutMode = cutawayMode;
     if (anyCutChanged) this._overlaySig = '';
+    try {
+      this._ensureAmbushHexBuffer(state, uiState);
+    } catch (ambErr) {
+      if (!this._lastAmbErrTs || performance.now() - this._lastAmbErrTs > 2000) {
+        this._lastAmbErrTs = performance.now();
+        console.warn('[Renderer3D] Ambush overlay rebuild recovered safely:', ambErr);
+      }
+    }
 
     // Synchronize building fire & smoke anchors with cutaway height so NO fire/smoke ever floats in midair!
     for (let fi = 0; fi < this._fireAnchors.length; fi++) {
@@ -19281,6 +19846,11 @@ export class Renderer3D {
     }
 
     // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal, Furnished Cutaway Interior & Spotted-Enemy Window Illumination (0 GC, 0 new shaders!)
+    // Stage 5.16f Node 3: Disable cylindrical uOcclStart hole-punching on 3D buildings during tactical/SquadCam cutaway
+    // so near buildings NEVER leave outer vertical corner pilasters/ribs hanging over the sky or unoccluded ambush quads!
+    if (!forceFullBuildings) {
+      gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
+    }
     const squadObsForWin = (isSquadCamCutActive && this._squadCam?.unitId != null)
       ? (units.find((x) => x && x.alive && x.uid === this._squadCam.unitId) || sel)
       : sel;
@@ -19937,7 +20507,7 @@ export class Renderer3D {
       gl.enable(gl.CULL_FACE);
       gl.cullFace(gl.BACK);
       gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(-0.35, -0.6);
+      gl.polygonOffset(0.0, -1.5);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
       if (drawAmbushHexNow) {
@@ -20780,6 +21350,7 @@ export class Renderer3D {
       for (let li = 0; li < lamps.length; li++) {
         const lp = lamps[li];
         if (!lp || lp.broken) continue;
+        if (!Number.isFinite(lp.poleX) && Number.isFinite(lp.hostGx) && this.getBuildingCutawayFactor(lp.hostGx, lp.hostGy) > 0.05) continue;
         const d = Math.hypot(lp.x - refLx, lp.z - refLz);
         if (d < bestD) {
           bestD = d;

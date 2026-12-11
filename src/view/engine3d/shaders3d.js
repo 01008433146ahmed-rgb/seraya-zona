@@ -44,8 +44,7 @@ void main() {
   vCutRim = 0.0;
   if (uCutaway.y > 0.5) {
     float cutY = uCutaway.x;
-    vCutRim = smoothstep(cutY - 0.08, cutY + 0.005, pos.y);
-    pos.y = min(pos.y, cutY);
+    vCutRim = smoothstep(cutY - 0.075, cutY, pos.y);
   }
   vec4 wp = uModel * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
@@ -93,6 +92,7 @@ uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles
 uniform float uShadowTexel;
 uniform float uAlpha;
 uniform float uTime;
+uniform vec2 uCutaway;
 uniform float uCanyonShadow;
 uniform vec3 uRearZoneDim; // x = rearStartZ, y = rearEndZ, z = dimStrength (0..1)
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
@@ -232,6 +232,9 @@ void sampleTriplanarPBR(
 }
 
 void main() {
+  if (uCutaway.y > 0.5 && vLocalPos.y > uCutaway.x) {
+    discard;
+  }
   vec3 N = normalize(vNorm);
   vec3 L = normalize(uLightDir);
   vec3 V = normalize(uEyePos - vWorldPos);
