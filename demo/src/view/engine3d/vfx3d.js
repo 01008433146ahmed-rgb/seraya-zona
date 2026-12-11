@@ -4090,14 +4090,19 @@ export class VfxSystem3D {
       const fade = ch.age > ch.life * 0.72
         ? Math.max(0, 1 - (ch.age - ch.life * 0.72) / (ch.life * 0.28))
         : 1.0;
-      this._writeFacetedOctahedron(
-        this._alphaData, alphaRef,
-        ch.x, ch.y, ch.z,
-        ch.radius, ch.yaw, ch.pitch,
-        ch.sx, ch.sy, ch.sz,
-        ch.r, ch.g, ch.b,
-        0.95 * fade
-      );
+      const chipCamDistSq = eye
+        ? ((ch.x - eye[0]) * (ch.x - eye[0]) + (ch.y - eye[1]) * (ch.y - eye[1]) + (ch.z - eye[2]) * (ch.z - eye[2]))
+        : 999;
+      if (chipCamDistSq >= 1.10) {
+        this._writeFacetedOctahedron(
+          this._alphaData, alphaRef,
+          ch.x, ch.y, ch.z,
+          ch.radius, ch.yaw, ch.pitch,
+          ch.sx, ch.sy, ch.sz,
+          ch.r, ch.g, ch.b,
+          0.95 * fade
+        );
+      }
     }
     this._activeConcreteChipsCount = activeChips;
     this._landedConcreteChipsCount = landedChips;

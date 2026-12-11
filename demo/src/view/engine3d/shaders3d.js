@@ -131,7 +131,7 @@ float calcShadow(vec4 lp, float ndl) {
     for (int y = -1; y <= 1; y++) {
       vec2 uv = proj.xy + vec2(float(x), float(y)) * uShadowTexel;
       float mapD = unpackDepth(texture2D(uShadowMap, uv));
-      lit += (proj.z - bias <= mapD) ? 1.0 : 0.48;
+      lit += (proj.z - bias <= mapD) ? 1.0 : 0.28;
     }
   }
   return lit / 9.0;
@@ -143,7 +143,7 @@ float calcCloudShadow(vec2 xz, float t) {
   float c1 = sin(uv.x * 2.1 + cos(uv.y * 1.7));
   float c2 = cos(uv.x * 1.3 - uv.y * 2.4 + sin(uv.x * 0.9));
   float cloud = (c1 + c2) * 0.25 + 0.5;
-  return mix(0.88, 1.03, smoothstep(0.22, 0.78, cloud));
+  return mix(0.76, 1.04, smoothstep(0.22, 0.78, cloud));
 }
 
 // Subtle procedural surface micro-detail (eliminates flat plastic look on soil, concrete & steel)
@@ -266,20 +266,14 @@ void main() {
 
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
-  // Differentiate matte tactical cloth/vest (vMat.x <= 0.14), helmet dome, blued gunmetal (0.34..0.58),
-  // dry matte masonry walls (uMatHint < 0.5, vMat.x < 0.48), architectural glass/metal (uMatHint < 0.5, vMat.x >= 0.48),
-  // and damp slate street asphalt (wAsph) — 0 extra samplers!
+  // Differentiate matte tactical cloth/vest/helmet (vMat.x <= 0.14) vs blued dark gunmetal (0.34..0.58) on units — 0 extra samplers!
   float isMatteGear = step(0.5, uMatHint) * (1.0 - smoothstep(0.11, 0.23, vMat.x));
   float isGunMetal = step(0.5, uMatHint) * smoothstep(0.32, 0.48, vMat.x) * (1.0 - smoothstep(0.24, 0.40, dot(vCol, vec3(0.333))));
-  float isHelmetCrown = step(0.5, uMatHint) * smoothstep(0.68, 0.80, vLocalPos.y) * smoothstep(0.28, 0.82, N.y);
-  float isArchGlassMetal = (1.0 - step(0.5, uMatHint)) * smoothstep(0.46, 0.56, vMat.x) * (1.0 - smoothstep(0.84, 0.90, vMat.x));
-  float wallMatteMask = 0.0;
-  float roadAsphaltMask = 0.0;
   // Distant anti-shimmer filter for far building windows/roofs & road stripes (ZERO extra samplers!)
   float camDist = length(uEyePos - vWorldPos);
   float distAntiShimmer = smoothstep(20.0, 58.0, camDist);
 
-  // Textured PBR Albedo + Normal/Bump + Roughness Pipeline (Stage 5.17 Silver-Grey Material Separation!)
+  // Textured PBR Albedo + Normal/Bump + Roughness Pipeline (WARNO / Broken Arrow realistic materials!)
   if (uHasTextures > 0.5) {
     vec3 texC = vec3(1.0);
     vec3 bumpN = N;
@@ -295,49 +289,37 @@ void main() {
       vec3 matteMod = vec3(clothWeave * clothCavity) * mix(vec3(1.0), texC * 0.94, 0.26);
       albedo *= mix(steelMod, matteMod, isMatteGear);
       N = normalize(mix(N, bumpN, mix(0.52, 0.18, isMatteGear)));
-      float steelRough = mix(rough, texR, 0.68);
+      float steelRough = mix(rough, texR, 0.74);
       float matteRough = max(0.92, mix(0.91, texR, 0.14));
       rough = mix(steelRough, matteRough, isMatteGear);
-      // Helmet composite shell catches a tighter cold overcast specular highlight than Cordura cloth
-      rough = mix(rough, 0.44, isHelmetCrown * 0.72);
 
       // Realistic frontline dried mud & road splash caked onto lower hull & roadwheels (vLocalPos.y < 0.36)
       float mudNoise = sin(vLocalPos.x * 13.0 + vLocalPos.z * 11.0) * 0.5 + 0.5;
       float mudMask = smoothstep(0.36, 0.04, vLocalPos.y) * (0.42 + mudNoise * 0.46) * (1.0 - step(0.85, uEmissive));
-      albedo = mix(albedo, vec3(0.18, 0.17, 0.15), clamp(mudMask * mix(0.62, 0.38, isMatteGear), 0.0, 0.62));
+      albedo = mix(albedo, vec3(0.16, 0.14, 0.11), clamp(mudMask * mix(0.70, 0.44, isMatteGear), 0.0, 0.70));
       rough = mix(rough, 0.95, clamp(mudMask * 0.65, 0.0, 0.65));
-    } else if (isArchGlassMetal > 0.5) {
-      // Smooth recessed window glass & sheet-metal roof vents/flashings: keep planar normal & crisp low roughness!
-      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.40, texC, bumpN, texR);
-      albedo *= mix(vec3(1.0), texC * 1.04, 0.18);
-      N = normalize(mix(N, bumpN, 0.07 * (1.0 - distAntiShimmer)));
-      rough = clamp(mix(0.32, 0.14, smoothstep(0.50, 0.82, vMat.x)), 0.12, 0.36);
-    } else if (abs(N.y) < 0.45 && vMat.x >= 0.08) {
-      // Dry matte concrete, precast panel, plaster & brick walls: subtle architectural micro-grain (no noisy dark crack scribbles!), dry matte finish, soft plinth AO!
-      wallMatteMask = 1.0;
-      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.62, texC, bumpN, texR);
+    } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
+      // Vertical walls, concrete curbs, bridge piers, FBS blocks -> high-contrast tactile relief in near 2-3 tiles, smooth anti-shimmer at distance!
+      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.56, texC, bumpN, texR);
       float nearRelief = 1.0 - smoothstep(4.5, 16.0, camDist);
-      vec3 calmWallTex = mix(vec3(0.98), clamp(texC * 0.62 + vec3(0.38), 0.78, 1.08), 0.68);
-      vec3 smoothWallTex = mix(calmWallTex, vec3(0.99), distAntiShimmer * 0.78);
-      albedo *= mix(vec3(1.0), smoothWallTex, 0.36);
-      N = normalize(mix(N, bumpN, (0.20 + 0.08 * nearRelief) * (1.0 - distAntiShimmer * 0.82)));
-      rough = max(0.89, mix(mix(rough, texR, 0.55), 0.94, distAntiShimmer * 0.70));
-      float baseContactAo = smoothstep(0.48, 0.0, vWorldPos.y) * 0.14;
-      albedo *= (1.0 - baseContactAo);
+      vec3 crispWallTex = mix(texC * 1.12, (texC - 0.5) * 1.24 + 0.54, nearRelief * 0.65);
+      vec3 smoothWallTex = mix(crispWallTex, vec3(0.96), distAntiShimmer * 0.72);
+      albedo *= mix(vec3(1.0), smoothWallTex, 0.94);
+      N = normalize(mix(N, bumpN, (0.66 + 0.14 * nearRelief) * (1.0 - distAntiShimmer * 0.78)));
+      rough = mix(mix(rough, texR, 0.86), 0.92, distAntiShimmer * 0.68);
+      float baseGrime = smoothstep(0.68, 0.0, vWorldPos.y) * 0.38;
+      albedo *= (1.0 - baseGrime);
     } else {
-      // Smooth world-space organic splatting across Soil/Grass/Mud, Urban Concrete/Roofs & Damp Slate Asphalt (ZERO hard tile seams!)
+      // Smooth world-space organic splatting across Soil/Grass/Mud, Urban Concrete/Gravel & Wet Asphalt (ZERO hard tile seams!)
       float edgeN =
         (sin(vWorldPos.x * 2.4 + cos(vWorldPos.z * 2.1) * 1.3) +
          cos(vWorldPos.z * 4.3 - vWorldPos.x * 3.7) * 0.48) * 0.028;
       float m = clamp(vMat.x + edgeN, 0.0, 1.0);
 
-      // Smooth weights for concrete/courtyard/roof (around 0.10..0.18) and damp slate asphalt (around 0.26..0.44)
-      float wConc = smoothstep(0.085, 0.135, m) * (1.0 - smoothstep(0.190, 0.235, m));
+      // Smooth weights for concrete/courtyard (around 0.15) and wet asphalt (around 0.26..0.44)
+      float wConc = smoothstep(0.115, 0.148, m) * (1.0 - smoothstep(0.190, 0.235, m));
       float wAsph = smoothstep(0.205, 0.278, m) * (1.0 - smoothstep(0.46, 0.56, m));
       float wSoil = clamp(1.0 - max(wConc, wAsph), 0.0, 1.0);
-      roadAsphaltMask = wAsph * smoothstep(0.75, 0.95, N.y) * (1.0 - smoothstep(0.45, 0.85, vWorldPos.y));
-      // Horizontal concrete roofs & sidewalks stay dry matte to contrast with damp slate asphalt
-      wallMatteMask = clamp(wConc * smoothstep(0.45, 0.95, N.y) * smoothstep(0.35, 1.10, vWorldPos.y), 0.0, 1.0);
 
       vec3 blendTex = vec3(0.0);
       vec3 blendN = vec3(0.0);
@@ -377,29 +359,25 @@ void main() {
       bumpN = normalize(blendN / wTot);
       texR = blendR / wTot;
 
-      // Subtle slate-gravel shoulder transition along road/curb edges
-      float shoulderBand = smoothstep(0.08, 0.17, m) * (1.0 - smoothstep(0.22, 0.31, m)) * step(0.65, N.y) * (1.0 - smoothstep(0.35, 0.85, vWorldPos.y));
+      // Crushed gravel & damp mud shoulder dusting right along road/urban transition edges!
+      float shoulderBand = smoothstep(0.08, 0.17, m) * (1.0 - smoothstep(0.22, 0.31, m)) * step(0.65, N.y);
       float gritPatch = clamp(sin(vWorldPos.x * 7.8 + vWorldPos.z * 6.4) * 0.5 + 0.5, 0.0, 1.0);
-      vec3 gravelMud = mix(vec3(0.27, 0.28, 0.29), vec3(0.33, 0.34, 0.35), gritPatch);
-      albedo = mix(albedo, gravelMud, shoulderBand * 0.26);
+      vec3 gravelMud = mix(vec3(0.22, 0.20, 0.17), vec3(0.28, 0.27, 0.24), gritPatch);
+      albedo = mix(albedo, gravelMud, shoulderBand * 0.34);
 
-      vec3 calmGroundTex = clamp(texC * 0.66 + vec3(0.36), 0.76, 1.08);
-      vec3 smoothGroundTex = mix(calmGroundTex, vec3(0.98), distAntiShimmer * 0.68);
-      albedo *= mix(vec3(1.0), smoothGroundTex, 0.46);
-      // Close-up underfoot asphalt/concrete micro-aggregate relief in SquadCam (fades past 11m, 0 noisy black cracks!)
+      vec3 smoothGroundTex = mix(texC * 1.14, vec3(0.95), distAntiShimmer * 0.62);
+      albedo *= mix(vec3(1.0), smoothGroundTex, 0.91);
+      // Close-up underfoot asphalt/concrete micro-aggregate & faint tar-seam relief in SquadCam (fades past 11m, 0 extra samplers!)
       float nearGroundK = (1.0 - smoothstep(3.8, 11.5, camDist)) * step(0.80, N.y) * max(wAsph, wConc);
       if (nearGroundK > 0.01) {
         float gritFine = sin(vWorldPos.x * 29.0 + vWorldPos.z * 23.0) * cos(vWorldPos.z * 37.0 - vWorldPos.x * 19.0);
-        albedo *= (1.0 + gritFine * 0.024 * nearGroundK);
-        rough = clamp(rough + gritFine * 0.03 * nearGroundK, 0.08, 0.98);
+        float tarWiggle = abs(sin(vWorldPos.x * 3.1 + sin(vWorldPos.z * 4.7) * 0.55) * cos(vWorldPos.z * 2.9 - cos(vWorldPos.x * 4.3) * 0.45));
+        float fineCrack = 1.0 - smoothstep(0.0, 0.042, tarWiggle);
+        albedo *= (1.0 + gritFine * 0.045 * nearGroundK - fineCrack * 0.18 * nearGroundK);
+        rough = clamp(rough + (gritFine * 0.05 + fineCrack * 0.14) * nearGroundK, 0.08, 0.98);
       }
-      // Damp slate asphalt smoothness variation (subtle satin moisture without harsh mirror puddles!)
-      if (roadAsphaltMask > 0.01) {
-        float dampPatch = 0.5 + 0.5 * sin(vWorldPos.x * 0.55 + cos(vWorldPos.z * 0.48) * 1.7);
-        rough = mix(rough, mix(0.50, 0.32, dampPatch), roadAsphaltMask * 0.82);
-      }
-      N = normalize(mix(N, bumpN, mix(0.26, 0.18, roadAsphaltMask) * (1.0 - distAntiShimmer * 0.76)));
-      rough = mix(mix(rough, texR, mix(0.55, 0.30, roadAsphaltMask)), 0.90, distAntiShimmer * 0.48);
+      N = normalize(mix(N, bumpN, 0.56 * (1.0 - distAntiShimmer * 0.72)));
+      rough = mix(mix(rough, texR, 0.85), 0.92, distAntiShimmer * 0.58);
     }
   } else {
     albedo *= surfaceGrain(vWorldPos);
@@ -421,70 +399,50 @@ void main() {
   float clouds = calcCloudShadow(vWorldPos.xz, uTime);
   float sunVis = shadow * clouds;
 
-  // Stage 5.17 Node 1.1: 3-component silver-grey hemisphere + oblique key lighting:
-  //   1) Cool overcast-silver sky ambient from above (uSkyCol)
-  //   2) Soft neutral-warm concrete ground bounce from below (uGroundCol)
-  //   3) Oblique directional key light sculpting facades, window niches, roofs & armor silhouettes
-  float hemi = smoothstep(-0.92, 0.92, N.y);
-  float backFill = max(dot(N, normalize(vec3(-L.x, 0.46, -L.z))), 0.0) * 0.22;
-  vec3 ambient = mix(uGroundCol * 1.06, uSkyCol, hemi) + uSkyCol * backFill;
-  // Gentle lower-street canyon depth shading in SquadCam without crushing shadows into charcoal black
+  // Cold overcast frontline skylight + gentle bounced earth fill + soft grazing edge lift
+  float hemi = smoothstep(-0.95, 0.95, N.y);
+  float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * 0.19;
+  vec3 ambient = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
+  // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
+  // preserves readable cold steel-blue urban silhouettes (meanLuma ~34-40) with a hard non-black ambient floor (0 extra samplers!)
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
-    float canyonLow = smoothstep(5.2, 0.0, vWorldPos.y) * uCanyonShadow;
-    float canyonWall = 0.70 + 0.30 * (1.0 - abs(N.y));
-    float canyonDark = clamp(canyonLow * canyonWall * 0.24, 0.0, 0.24);
-    ambient *= mix(vec3(1.0), vec3(0.80, 0.84, 0.90), canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * 0.22, 0.0, 0.24));
+    float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
+    float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
+    float canyonDark = clamp(canyonLow * canyonWall * 0.68, 0.0, 0.68);
+    ambient *= mix(vec3(1.0), vec3(0.44, 0.53, 0.70), canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * 0.62, 0.0, 0.66));
   }
-  ambient = max(ambient, vec3(0.18, 0.20, 0.23));
+  ambient = max(ambient, vec3(0.032, 0.039, 0.052));
 
-  // Stage 5.17 Node 2.2: Surface interplay via roughness, tight cool specular & overcast-sky Fresnel sheen
-  float ndv = clamp(dot(N, V), 0.0, 1.0);
-  float smoothVal = clamp(1.0 - rough, 0.03, 0.94);
-  float matteSuppress = mix(1.0, 0.14, max(isMatteGear * (1.0 - isHelmetCrown * 0.75), wallMatteMask));
-  float specPow = mix(12.0, 74.0, smoothVal * smoothVal);
-  float specStrength = mix(0.035, 0.62, smoothVal) * matteSuppress;
-  float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * (0.30 + 0.70 * sunVis) * smoothstep(-0.08, 0.16, rawNdl);
-  vec3 coolSpecCol = mix(uLightCol, vec3(0.76, 0.82, 0.90), 0.58);
-  vec3 specTint = mix(coolSpecCol, coolSpecCol * (albedo * 2.1 + vec3(0.32)), max(isGunMetal, isHelmetCrown * 0.55) * 0.72);
-  float fresnel = pow(1.0 - ndv, 3.0);
+  // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
+  float smoothVal = clamp(1.0 - rough, 0.04, 0.95);
+  float specPow = mix(10.0, 68.0, smoothVal * smoothVal);
+  float specStrength = mix(0.045, 0.56, smoothVal) * mix(1.0, 0.10, isMatteGear);
+  float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * smoothstep(0.0, 0.14, ndl);
+  vec3 specTint = mix(uLightCol, uLightCol * (albedo * 2.5 + vec3(0.24)), isGunMetal * 0.74);
+  float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
+  float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
+  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34) * mix(1.0, 0.28, isMatteGear);
 
-  // Architectural glass & metal roof fixtures: crisp cool sky-specular glint + subtle Fresnel sky reflection
+  // Reflective dark rainwater puddles (explicit vMat.x > 0.86 OR wet asphalt spots where rough < 0.26)
+  // Muted mirror sheen catching twilight sky + all 4 live streetlights/flashlight (uDynPos0..3, 0 extra samplers!)
+  float texWetPuddle = smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint));
+  float isPuddle = max(smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y), texWetPuddle * 0.82);
   vec3 reflDir = reflect(-V, N);
-  vec3 glassMetalGlint = vec3(0.0);
-  if (isArchGlassMetal > 0.01) {
-    vec3 skyGlintDir = normalize(vec3(L.x * 0.65, 0.72, L.z * 0.65));
-    float skyGlint = pow(max(dot(reflDir, skyGlintDir), 0.0), 32.0) * 0.44 + fresnel * 0.28;
-    glassMetalGlint = mix(uSkyCol, vec3(0.78, 0.84, 0.92), 0.62) * (skyGlint * isArchGlassMetal);
-  }
-
-  // Slightly damp slate street asphalt: noble silvery overcast-sky Fresnel sheen at grazing camera angles (0 mirror puddles!)
-  vec3 asphaltFresnelCol = vec3(0.0);
-  if (roadAsphaltMask > 0.01) {
-    float asphGrazing = pow(1.0 - ndv, 2.40) * roadAsphaltMask;
-    float dampVar = 0.80 + 0.20 * sin(vWorldPos.x * 0.62 + cos(vWorldPos.z * 0.54) * 1.4);
-    vec3 silverOvercast = mix(uSkyCol * 1.02, vec3(0.68, 0.73, 0.79), 0.56);
-    float broadRoadGlint = pow(max(dot(N, H), 0.0), 14.0) * 0.13 * (0.35 + 0.65 * sunVis) * roadAsphaltMask;
-    asphaltFresnelCol = silverOvercast * (asphGrazing * 0.46 * dampVar + broadRoadGlint);
-  }
-
-  // Subtle wet curb/crater rainwater pockets (explicit vMat.x > 0.86 ONLY — zero mirror puddles across main street!)
-  float isPuddle = smoothstep(0.87, 0.96, vMat.x) * step(0.85, N.y) * (1.0 - step(0.5, uMatHint));
+  vec3 puddleSky = mix(uSkyCol * 0.72, uLightCol * 0.68, pow(max(dot(reflDir, L), 0.0), 12.0));
   if (isPuddle > 0.01) {
-    vec3 puddleSky = mix(uSkyCol * 0.78, vec3(0.58, 0.62, 0.68), 0.42);
-    puddleSky += addPuddleLampRefl(uDynPos0, uDynCol0, vWorldPos, reflDir) * 0.65;
-    puddleSky += addPuddleLampRefl(uDynPos1, uDynCol1, vWorldPos, reflDir) * 0.65;
-    puddleSky += addPuddleLampRefl(uDynPos2, uDynCol2, vWorldPos, reflDir) * 0.65;
-    puddleSky += addPuddleLampRefl(uDynPos3, uDynCol3, vWorldPos, reflDir) * 0.65;
-    albedo = mix(albedo, mix(albedo * 0.72, puddleSky, 0.28 + fresnel * 0.22), isPuddle);
+    puddleSky += addPuddleLampRefl(uDynPos0, uDynCol0, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos1, uDynCol1, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos2, uDynCol2, vWorldPos, reflDir);
+    puddleSky += addPuddleLampRefl(uDynPos3, uDynCol3, vWorldPos, reflDir);
+    // Keep wet puddle base dark & low-roughness so streetlight reflections stay crisp yet muted (never glaring silver!)
+    rough = mix(rough, 0.13, isPuddle * 0.85);
   }
+  albedo = mix(albedo, mix(albedo * 0.56, puddleSky, 0.36 + fresnel * 0.28), isPuddle);
 
-  float envRim = fresnel * (0.06 + smoothVal * 0.09) * (1.0 - step(0.5, uMatHint)) * (1.0 - wallMatteMask * 0.88);
-  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis)
-    + specTint * spec
-    + glassMetalGlint
-    + asphaltFresnelCol
-    + uSkyCol * envRim;
+  // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
+  vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));
+  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + specTint * spec + uSkyCol * rim + moonContour;
 
   // Add 4 dynamic frontline point lights (explosions, flashlight & muzzle flashes casting wet glints on puddles!)
   // Stage 3.6: Suppress warm yellow-orange point-light wash on matte soldier meshes (isMatteGear > 0.5) in ALL views
@@ -508,18 +466,25 @@ void main() {
   if (uEmissive > 0.01) {
     col = mix(col, albedo * (1.28 + uEmissive * 0.45), clamp(uEmissive, 0.0, 1.0));
   }
-  // Stage 5.17 Node 2.3: Delicate cool silvery Fresnel rim light on infantry & vehicles in BOTH SquadCam & Overview
-  // (strictly Fresnel-based, zero colored outlines, zero yellow wash -> yellowWoundTintCount = 0!)
-  float streetFogMode = smoothstep(34.0, 24.0, uFogEnd);
-  float rim = fresnel * 0.18;
-  if (uMatHint > 0.5) {
-    float unitEdge = pow(1.0 - ndv, 2.35);
-    float upperWeight = smoothstep(0.05, 0.54, vLocalPos.y);
-    float rimBackBias = 0.58 + 0.42 * clamp(dot(N, normalize(vec3(-L.x, 0.55, -L.z))), 0.0, 1.0);
-    vec3 coolSilverRim = mix(uSkyCol * 1.22, vec3(0.79, 0.85, 0.92), 0.68);
-    float rimAmt = (0.26 + 0.08 * streetFogMode) * (0.38 + 0.62 * upperWeight) * rimBackBias * mix(1.0, 0.80, isMatteGear);
-    col += coolSilverRim * (unitEdge * rimAmt);
-    rim = unitEdge * rimAmt;
+  // Natural backlit Fresnel silhouette separation + subtle lower-world doorway depth bounce (0 extra samplers!)
+  float streetFogMode = smoothstep(32.0, 24.0, uFogEnd);
+  if (streetFogMode > 0.01 && uMatHint < 0.5) {
+    float wallVert = smoothstep(0.35, 0.92, 1.0 - abs(N.y));
+    float doorwayPocket = smoothstep(2.4, 0.15, vWorldPos.y) * wallVert;
+    float pocketTone = 0.5 + 0.5 * sin(vWorldPos.x * 0.72 + vWorldPos.z * 0.58);
+    vec3 underBounce = mix(vec3(0.028, 0.046, 0.074), vec3(0.068, 0.042, 0.022), pocketTone * 0.65);
+    col += underBounce * (doorwayPocket * (0.20 + fresnel * 0.26) * streetFogMode);
+    // Subtle cold architectural rim contour on shadowed walls so urban geometry always reads cleanly without flare
+    col += vec3(0.004, 0.006, 0.010) * (wallVert * (0.28 + fresnel * 0.72) * streetFogMode);
+  }
+  if (uMatHint > 0.5 && streetFogMode > 0.01) {
+    float unitEdge = pow(1.0 - max(dot(N, V), 0.0), 2.5);
+    vec3 baseRimTone = mix(uSkyCol * 1.35, vec3(0.76, 0.84, 0.94), 0.42);
+    col += baseRimTone * (unitEdge * (0.16 + 0.10 * uCanyonShadow) * mix(1.0, 0.44, isMatteGear) * streetFogMode);
+    if (uEmissive > 0.16) {
+      vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
+      col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * mix(1.0, 0.58, isMatteGear) * streetFogMode);
+    }
   }
   // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
   float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);
@@ -537,25 +502,25 @@ void main() {
     col += vec3(1.35, 0.46, 0.08) * emberGlow;
   }
 
-  // Stage 5.17 Node 1.2: Pearl-Grey Aerial Perspective (replaces heavy dark/black depth darkening; 0 extra samplers!)
-  // - Near foreground street stays crisp & saturated without milky washout;
-  // - Mid and far city blocks step smoothly into calm pearl-silver atmospheric depth!
+  // Layered Dark Zone cold twilight depth haze in SquadCam (0 extra samplers!):
+  // - Near 2-3 tiles stay razor-sharp & high-contrast under tactical flashlight + sodium streetlamps;
+  // - Beyond 3-4 tiles the street softens into readable cold steel-blue dusk mist with towering 3-5 story silhouettes!
   float dist = length(uEyePos - vWorldPos);
   float rawFog = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 1.0);
-  float smoothAerial = rawFog * rawFog * (2.25 - 1.25 * rawFog);
-  float roofSilhouetteLift = smoothstep(3.2, 6.0, vWorldPos.y) * (1.0 - step(0.5, uMatHint)) * streetFogMode;
-  float canyonMistCap = mix(0.72, 0.80, uCanyonShadow) * (1.0 - roofSilhouetteLift * 0.14);
-  float overviewAerial = smoothAerial * 0.54;
-  float fogF = mix(overviewAerial, clamp(smoothAerial * canyonMistCap, 0.0, canyonMistCap), streetFogMode);
-  // Glowing streetlamp fixtures & direct-LOS combat silhouettes read crisply through mid-distance mist
-  fogF *= (1.0 - lampGlow * 0.62);
+  float viscousStreetFog = rawFog * rawFog * (2.05 - 1.05 * rawFog);
+  float roofSilhouetteLift = smoothstep(3.4, 6.2, vWorldPos.y) * (1.0 - step(0.5, uMatHint)) * streetFogMode;
+  float canyonMistCap = mix(0.86, 0.93, uCanyonShadow) * (1.0 - roofSilhouetteLift * 0.16);
+  float fogF = mix(min(rawFog, 0.24), clamp(viscousStreetFog * canyonMistCap, 0.0, canyonMistCap), streetFogMode);
+  // Glowing sodium streetlamps pierce cleanly through cold twilight haze
+  fogF *= (1.0 - lampGlow * 0.68);
+  // Direct-LOS combat silhouettes punch slightly cleaner through mid-alley haze without breaking !hasLos concealment
   float losUnitMistCut = step(0.5, uMatHint) * smoothstep(0.16, 0.34, uEmissive) * streetFogMode;
-  fogF *= (1.0 - losUnitMistCut * 0.42);
-  // Soft low pearl street mist ribbon beyond 3.5 tiles (never milky on near foreground!)
-  float lowMist = smoothstep(2.05, -0.10, vWorldPos.y)
-    * smoothstep(mix(11.5, 9.0, uCanyonShadow), mix(28.0, 21.0, uCanyonShadow), dist)
-    * mix(0.04, 0.16 + 0.06 * uCanyonShadow, streetFogMode);
-  float mistSwirl = 0.86 + 0.14 * sin(vWorldPos.x * 0.44 + uTime * 0.22 + cos(vWorldPos.z * 0.38));
+  fogF *= (1.0 - losUnitMistCut * 0.44);
+  // Dense ground-hugging lower mist blanket rolling beyond 2.5 tiles (thickest below y = 2.0m!)
+  float lowMist = smoothstep(1.95 + 0.45 * uCanyonShadow, -0.12, vWorldPos.y)
+    * smoothstep(mix(6.4, 4.6, uCanyonShadow), mix(21.0, 14.5, uCanyonShadow), dist)
+    * mix(0.035, 0.25 + 0.13 * uCanyonShadow, streetFogMode);
+  float mistSwirl = 0.80 + 0.20 * sin(vWorldPos.x * 0.44 + uTime * 0.24 + cos(vWorldPos.z * 0.38));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;
   if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0 && uMatHint < 0.5) {
@@ -602,19 +567,20 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else {
-    // Stage 5.17 Node 1.2: Calm pearl-grey aerial perspective with subtle silver horizon lift (0 extra samplers!)
-    vec3 pearlMistCol = mix(uFogCol, uFogCol * 1.05 + vec3(0.018, 0.022, 0.028), 0.50);
-    col = mix(col, pearlMistCol, clamp(lowMist * mistSwirl, 0.0, 0.18));
-    float horizonLift = smoothstep(-0.08, 0.36, -V.y);
-    vec3 horizonPearl = uFogCol * vec3(1.06, 1.07, 1.09) + vec3(0.020, 0.024, 0.030);
-    vec3 hazeCol = mix(uFogCol, horizonPearl, horizonLift * 0.46);
+    // True blue-steel twilight layered street mist with soft lightened horizon gradient (readable silhouettes, 0 extra samplers!)
+    vec3 streetMistCol = mix(uFogCol, uFogCol * 1.15 + vec3(0.014, 0.024, 0.040), 0.44);
+    col = mix(col, streetMistCol, clamp(lowMist * mistSwirl, 0.0, 0.24));
+    float sunAlign = pow(max(dot(-V, L), 0.0), 4.0);
+    float horizonLift = smoothstep(-0.08, 0.34, -V.y);
+    vec3 horizonSteel = uFogCol * vec3(1.20, 1.28, 1.42) + vec3(0.032, 0.052, 0.084);
+    vec3 hazeCol = mix(mix(uFogCol, horizonSteel, horizonLift * 0.58), uLightCol * 0.30, sunAlign * 0.20);
     col = mix(col, hazeCol, max(fogF, edgeMist * 0.97));
-    // Soft rear base-zone cool slate dimming in Overview (readable silver-slate tone, ZERO charcoal black crush!)
+    // Soft rear base-zone darkening gradient (strictly preserves readable dark-slate floor, never pitch black; 0 extra samplers!)
     if (uRearZoneDim.z > 0.001) {
       float rearT = smoothstep(uRearZoneDim.x, uRearZoneDim.y, vWorldPos.z);
-      float rearK = rearT * uRearZoneDim.z * mix(1.0, 0.20, step(0.5, uMatHint));
-      col = mix(col, max(uFogCol * 0.68, vec3(0.22, 0.24, 0.27)), rearK * 0.32);
-      col *= (1.0 - rearK * 0.12);
+      float rearK = rearT * uRearZoneDim.z * mix(1.0, 0.22, step(0.5, uMatHint));
+      col = mix(col, max(uFogCol * 0.44, vec3(0.040, 0.048, 0.062)), rearK * 0.44);
+      col *= (1.0 - rearK * 0.22);
     }
   }
 
@@ -769,7 +735,7 @@ void main() {
   }
 
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.54);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.42);
   vec3 col = mix(waterCol, uFogCol, fogF);
 
   if (uFlir > 1.5) {
@@ -871,7 +837,7 @@ void main() {
   vec3 col = tex.rgb * vCol * (ambient + uLightCol * ndl * 0.85);
 
   float dist = length(uEyePos - vWorldPos);
-  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.54);
+  float fogF = clamp((dist - uFogStart) / max(1.0, uFogEnd - uFogStart), 0.0, 0.42);
   col = mix(col, uFogCol, fogF);
 
   if (uFlir > 1.5) {
@@ -1050,14 +1016,13 @@ uniform float uFlir;
 uniform float uAnalogGlitch;
 uniform float uTime;
 
-// Stage 5.17 Node 1.1 & 1.3: Calm silver-grey soft-shoulder filmic tone mapping
-// Eliminates charcoal-black shadow crushes (crushedBlackPixelRatio <= 0.04) via a cool slate-steel shadow shelf
-// while smoothly compressing highlights into a calm silver-grey luminance corridor (0.26..0.52).
-vec3 silverFilmic(vec3 x) {
-  vec3 u = max(x, vec3(0.0));
-  vec3 mapped = (u * (1.72 * u + 0.78)) / (u * (1.64 * u + 0.88) + 0.54);
-  vec3 shadowFloor = vec3(0.088, 0.096, 0.108);
-  return clamp(shadowFloor + mapped * (vec3(1.0) - shadowFloor), 0.0, 1.0);
+vec3 acesFilm(vec3 x) {
+  float a = 2.51;
+  float b = 0.03;
+  float c = 2.43;
+  float d = 0.59;
+  float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
 }
 
 float linearizeDepth(float d) {
@@ -1103,26 +1068,26 @@ void main() {
           occ += smoothstep(0.06, 0.65, diff) * (1.0 - smoothstep(0.65, 1.35, diff));
         }
       }
-      float aoStrength = (uFlir > 0.5 && uFlir < 1.5) ? 0.34 : 0.36;
-      ao = clamp(1.0 - (occ / 8.0) * aoStrength, 0.72, 1.0);
+      float aoStrength = (uFlir > 0.5 && uFlir < 1.5) ? 0.34 : 0.54;
+      ao = clamp(1.0 - (occ / 8.0) * aoStrength, 0.48, 1.0);
     }
   }
 
   vec3 col = scene * ao;
   if (uFlir < 0.5) {
     col += bloom * uBloomStrength;
-    // Stage 5.17 Node 1.3: Soft-shoulder silver filmic curve + refined cool-silver shadow / neutral highlight balance
-    col = silverFilmic(col * 0.98);
+    // ACES Filmic Tone Mapping + Grim Frontline Color Grading (WARNO / Broken Arrow cold desaturation!)
+    col = acesFilm(col * 1.08);
     float luma = dot(col, vec3(0.299, 0.587, 0.114));
-    // Preserve noble tactical markers (matte green move cells, warm amber-crimson ambush glow, muzzle flashes & tracers) without acidity
-    float markerMask = clamp(max(col.r - col.b, col.g - col.b) * 2.1 - 0.18, 0.0, 1.0);
-    float sat = mix(0.84, 1.02, markerMask);
+    // Preserve fiery orange explosions/tracers while muting cartoon greens/blues!
+    float fireMask = clamp((col.r - col.b) * 2.2 - 0.35, 0.0, 1.0);
+    float sat = mix(0.76, 1.04, fireMask);
     col = mix(vec3(luma), col, sat);
-    // Calm cool-silver shadow shelf transitioning into neutral architectural silver-grey midtones
-    col *= mix(vec3(0.96, 0.98, 1.02), vec3(1.00, 1.00, 0.99), smoothstep(0.16, 0.68, luma));
-    // Gentle peripheral framing (never darkens corners into black!)
-    vec2 vig = (uv - 0.5) * 1.36;
-    float vAmt = clamp(1.0 - dot(vig, vig) * 0.10, 0.89, 1.0);
+    // Subtle cold steel-slate shadow tint
+    col *= mix(vec3(0.94, 0.97, 1.02), vec3(1.02, 1.00, 0.97), smoothstep(0.18, 0.72, luma));
+    // Subtle lens vignette focusing eye on the battlefield center
+    vec2 vig = (uv - 0.5) * 1.44;
+    float vAmt = clamp(1.0 - dot(vig, vig) * 0.22, 0.74, 1.0);
     col *= vAmt;
   } else if (uFlir > 1.5) {
     // High-Contrast Gen-3 Military Green Phosphor NVG (ПНВ ЗЕЛЁНЫЙ — crisp dark-emerald buildings/roads,

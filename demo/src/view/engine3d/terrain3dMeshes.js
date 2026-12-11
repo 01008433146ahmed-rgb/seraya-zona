@@ -41,14 +41,14 @@ function getBiomePalette(weather = 'clear') {
       snowCap: false
     };
   }
-  // Stage 5.17 Calm Overcast Frontline Palette: medium-dark slate asphalt, muted silver-ash soil/grass & leaden river
+  // Grim Eastern-Front Overcast Autumn Steppe (muted khaki-olive grass, raw dark chernozem, murky river!)
   return {
-    grass: [0.25, 0.27, 0.24],
-    dirt: [0.24, 0.22, 0.19],
-    mudBank: [0.20, 0.19, 0.17],
-    road: [0.192, 0.204, 0.224],
-    water: [0.085, 0.112, 0.118],
-    foliageTint: [1.08, 1.08, 1.02],
+    grass: [0.22, 0.24, 0.16],
+    dirt: [0.21, 0.17, 0.12],
+    mudBank: [0.16, 0.14, 0.10],
+    road: [0.17, 0.18, 0.20],
+    water: [0.065, 0.092, 0.084],
+    foliageTint: [1.14, 1.12, 1.02],
     snowCap: false
   };
 }
@@ -502,117 +502,30 @@ function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint,
   }
 }
 
-// ── Stage 5.17 Node 3: Architectural Multi-Story Buildings in Static VBO ──
-// (Stepped contact plinths, relieved window niches with cold silver-specular glass,
-//  inter-floor cornices & panel seams, 4-wall roof parapets + vents inside cutaway bounds,
-//  and 4 restrained architectural tones across neighboring houses — 0 extra draw calls!)
+// ── Detailed Soviet/Frontline Multi-Story Buildings (Deep Recessed Windows, Concrete Panels & Soot) ──
 
-const ARCH_BUILDING_TONES = Object.freeze([
-  Object.freeze({ id: 0, name: 'cool_light_concrete', wall: [0.54, 0.56, 0.59], trim: [0.46, 0.48, 0.51], plinth: [0.31, 0.33, 0.36] }),
-  Object.freeze({ id: 1, name: 'silvery_ash_panel',   wall: [0.47, 0.50, 0.54], trim: [0.40, 0.43, 0.47], plinth: [0.28, 0.30, 0.34] }),
-  Object.freeze({ id: 2, name: 'faded_warm_plaster',  wall: [0.55, 0.52, 0.47], trim: [0.46, 0.44, 0.40], plinth: [0.32, 0.31, 0.29] }),
-  Object.freeze({ id: 3, name: 'muted_smoky_brick',   wall: [0.45, 0.39, 0.38], trim: [0.48, 0.46, 0.44], plinth: [0.29, 0.28, 0.29] })
-]);
-
-function getArchBuildingTone(toneSeed = 0) {
-  const idx = ((toneSeed | 0) % 4 + 4) % 4;
-  return ARCH_BUILDING_TONES[idx];
-}
-
-function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0, warmWindowCtx = null, toneSeed = 0) {
+function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0, warmWindowCtx = null) {
   const snow = weather === 'winter_frost';
-  const deepDarkRoom = [0.055, 0.065, 0.080];
-  // Cold dark architectural window glass catching crisp silver specular highlights (spec = 0.74 -> isArchGlassMetal!)
-  const coldGlass = [0.10, 0.135, 0.175];
-  const archTone = getArchBuildingTone(toneSeed);
+  const deepDarkRoom = [0.025, 0.030, 0.038];
+  const coldGlass = [0.06, 0.085, 0.11];
   const qStyle = ((quarterSeed || 0) % 4 + 4) % 4;
-  const microVar = 0.97 + ((quarterSeed & 3) * 0.018);
-  const wallBase = [
-    Math.min(0.68, archTone.wall[0] * microVar),
-    Math.min(0.68, archTone.wall[1] * microVar),
-    Math.min(0.70, archTone.wall[2] * microVar)
-  ];
-  const trimCol = archTone.trim;
-  const plinthCol = archTone.plinth;
-  const plinthContactCol = shadeCol(plinthCol, 0.72);
+  // Subtle quarter-specific architectural palette shift (ochre / cool-slate / weathered-brick / industrial-ash)
+  const qTint = qStyle === 0
+    ? [1.04, 1.00, 0.92]
+    : qStyle === 1
+      ? [0.92, 0.97, 1.05]
+      : qStyle === 2
+        ? [1.05, 0.94, 0.90]
+        : [0.94, 0.95, 0.96];
+  const tintQ = (c) => [Math.min(1, c[0] * qTint[0]), Math.min(1, c[1] * qTint[1]), Math.min(1, c[2] * qTint[2])];
   const enemyGlowAmber = [0.86, 0.20, 0.14];
   const enemyGlowRed = [0.72, 0.13, 0.10];
-  const roofCol = snow ? [0.64, 0.67, 0.71] : [0.35, 0.37, 0.40];
-  const roofDeckDark = snow ? [0.58, 0.61, 0.65] : [0.30, 0.32, 0.35];
-  const frameCol = shadeCol(trimCol, 0.92);
-  const lintelCol = shadeCol(wallBase, 1.05);
-  const revealShadowCol = shadeCol(plinthCol, 0.68);
-  const metalCopingCol = [0.42, 0.45, 0.49];
-  const metalVentCol = [0.38, 0.41, 0.45];
+  const roofCol = snow ? [0.64, 0.67, 0.71] : [0.20, 0.21, 0.23];
+  const frameCol = [0.24, 0.25, 0.26];
+  const lintelCol = [0.30, 0.31, 0.32];
   let spawnedFire = false;
-  let recessedWindowCount = 0;
-  let corniceCount = 0;
 
-  // Helper: Stepped ground plinth/socle belt with dark sidewalk contact AO & upper water-table drip ledge
-  // Protrusion kept <= +0.022m per side (+0.044m total width/depth) so it stays strictly inside ov:ambushHex (pad = 0.044m -> 0 z-fighting!)
-  const emitArchitecturalPlinth = (px, pz, pw, pd, plinthH = 0.34) => {
-    // Sunken anti-slope foundation root (-0.24..+0.05) + dark sidewalk contact AO band
-    mb.addBox(px, baseY - 0.095, pz, pw + 0.036, 0.29, pd + 0.036, plinthContactCol, { spec: 0.11 });
-    mb.addBox(px, baseY + 0.032, pz, pw + 0.042, 0.064, pd + 0.042, plinthContactCol, { spec: 0.11 });
-    // Main granite/concrete socle belt (y = 0.064 .. plinthH)
-    const bodyH = Math.max(0.16, plinthH - 0.064);
-    mb.addBox(px, baseY + 0.064 + bodyH * 0.5, pz, pw + 0.038, bodyH, pd + 0.038, plinthCol, { spec: 0.13 });
-    // Beveled water-table / drip cap + subtle under-cap baked AO line
-    mb.addBox(px, baseY + plinthH - 0.010, pz, pw + 0.041, 0.016, pd + 0.041, plinthContactCol, { spec: 0.10 });
-    mb.addBeveledBox(px, baseY + plinthH + 0.016, pz, pw + 0.044, 0.032, pd + 0.044, trimCol, 0.008, { topCol: lintelCol, spec: 0.15 });
-  };
-
-  // Helper: Inter-floor horizontal belt cornices / precast slab seams with baked under-cornice contact AO
-  const emitInterFloorCornices = (px, yStart, pz, pw, winSpanH, pd, flCount, withVerticalSeams = false, colCount = 4) => {
-    const stepY = winSpanH / Math.max(1, flCount);
-    for (let fl = 1; fl < flCount; fl++) {
-      const cy = yStart + stepY * fl + 0.02;
-      // Baked under-cornice AO shadow strip
-      mb.addBox(px, cy - 0.020, pz, pw + 0.020, 0.018, pd + 0.020, shadeCol(wallBase, 0.58), { spec: 0.10 });
-      // Crisp horizontal concrete belt cornice
-      mb.addBeveledBox(px, cy + 0.006, pz, pw + 0.034, 0.032, pd + 0.034, lintelCol, 0.007, { topCol: shadeCol(lintelCol, 1.04), spec: 0.14 });
-      corniceCount++;
-    }
-    if (withVerticalSeams && colCount >= 2) {
-      const stepX = (pw * 0.80) / colCount;
-      const seamCol = shadeCol(wallBase, 0.72);
-      const seamH = Math.max(0.4, winSpanH - 0.06);
-      const seamY = yStart + winSpanH * 0.5;
-      for (let c = 1; c < colCount; c++) {
-        const sx = px - pw * 0.40 + stepX * c;
-        for (const side of [1, -1]) {
-          mb.addBox(sx, seamY, pz + side * (pd * 0.5 + 0.007), 0.016, seamH, 0.014, seamCol, { spec: 0.10 });
-        }
-      }
-    }
-  };
-
-  // Helper: 4-wall projecting perimeter roof parapet with galvanized metal coping & inner roof deck AO
-  const emitRoofPerimeterParapet = (px, deckTopY, pz, pw, pd, parapetH = 0.105, wallT = 0.064) => {
-    const outW = pw + 0.044;
-    const outD = pd + 0.044;
-    const parCol = shadeCol(wallBase, 0.86);
-    const parAoCol = shadeCol(plinthCol, 0.74);
-    // Under-eave exterior frieze AO line
-    mb.addBox(px, deckTopY - 0.022, pz, pw + 0.024, 0.020, pd + 0.024, parAoCol, { spec: 0.10 });
-    const py = deckTopY + parapetH * 0.5;
-    const capY = deckTopY + parapetH + 0.011;
-    // North & South parapet walls + galvanized sheet-metal coping (spec = 0.58 catches silver sky specular!)
-    for (const s of [-1, 1]) {
-      const wz = pz + s * (outD * 0.5 - wallT * 0.5);
-      mb.addBox(px, py, wz, outW, parapetH, wallT, parCol, { topCol: roofCol, spec: 0.14 });
-      mb.addBox(px, capY, wz, outW + 0.010, 0.022, wallT + 0.014, metalCopingCol, { spec: 0.58 });
-    }
-    // West & East parapet walls + galvanized coping
-    const sideSpanD = Math.max(0.12, outD - wallT * 2.0);
-    for (const s of [-1, 1]) {
-      const wx = px + s * (outW * 0.5 - wallT * 0.5);
-      mb.addBox(wx, py, pz, wallT, parapetH, sideSpanD, parCol, { topCol: roofCol, spec: 0.14 });
-      mb.addBox(wx, capY, pz, wallT + 0.014, 0.022, sideSpanD + 0.010, metalCopingCol, { spec: 0.58 });
-    }
-  };
-
-  // Deep relieved window niche helper: recessed dark reveal pocket + cold silver-specular glass + beveled lintel/sill/jambs + casement bars
+  // Deep recessed window niche helper: concrete lintel + sill + side jambs + dark room cavity + soot
   // Strictly ZERO flat acid-yellow lit windows on empty static buildings!
   const addWindowRows = (x, yStart, z, w, h, d, floors, cols, fireSeed) => {
     const stepY = h / Math.max(1, floors);
@@ -622,8 +535,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       for (let c = 0; c < cols; c++) {
         const ox = -w * 0.40 + stepX * (c + 0.5);
         const hash = fl * 7 + c * 13 + fireSeed;
-        const isBroken = isDamaged ? (hash % 3 === 0) : (hash % 6 === 0);
-        // Stage 3: 2–3 dim muted warm-amber upper-floor apartment windows (no bright neon, heat=0.36 below bloom threshold!)
+        const isBroken = isDamaged ? (hash % 3 === 0) : (hash % 5 === 0);
+        // Stage 3: 2–3 dim muted warm-amber upper-floor apartment windows (no bright neon, heat=0.38 below bloom threshold!)
         const wantDimWarmWin = Boolean(
           warmWindowCtx &&
           !isBroken &&
@@ -632,9 +545,8 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           !warmWindowCtx.usedOnThisBldg &&
           ((warmWindowCtx.gx * 5 + warmWindowCtx.gy * 11 + fl * 3 + c) % 7 === 0)
         );
-        const wCol = wantDimWarmWin ? [0.46, 0.33, 0.18] : (isBroken ? deepDarkRoom : coldGlass);
-        const heat = wantDimWarmWin ? 0.36 : 0.06;
-        const winSpec = wantDimWarmWin ? 0.48 : (isBroken ? 0.06 : 0.74);
+        const wCol = wantDimWarmWin ? [0.46, 0.32, 0.16] : (isBroken ? deepDarkRoom : coldGlass);
+        const heat = wantDimWarmWin ? 0.36 : 0.08;
         const ww = stepX * 0.58;
         const wh = stepY * 0.50;
         const isEnemyGlowBay = Boolean(winGlowMb && fl <= 2 && ((fl * 3 + c + fireSeed) % 3 !== 2));
@@ -651,29 +563,28 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
         }
 
         for (const side of [1, -1]) {
-          // Dark recessed reveal collar (>= 0.022m clear of base wall) + recessed cold specular glass pane
-          const fzReveal = z + side * (d * 0.5 + 0.022);
-          const fzGlass = z + side * (d * 0.5 + 0.033);
-          mb.addBox(x + ox, wy, fzReveal, ww + 0.024, wh + 0.022, 0.016, revealShadowCol, { spec: 0.08 });
-          mb.addBox(x + ox, wy, fzGlass, ww, wh, 0.014, wCol, { spec: winSpec, heat });
-          recessedWindowCount++;
+          // Strict >= 0.036 m Z-separation from base wall plane to eliminate facade Z-fighting at all camera distances!
+          const fz = z + side * (d * 0.5 + 0.036);
+          // Deep dark interior void / cold dusk glass (0.016 thick -> back face stays >= 0.028 m clear of wall)
+          mb.addBox(x + ox, wy, fz, ww, wh, 0.016, wCol, { spec: isBroken ? 0.04 : 0.54, heat });
           if (isEnemyGlowBay) {
             const gCol = ((fl + c) % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
-            winGlowMb.addBox(x + ox, wy, fzGlass + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.78 });
+            winGlowMb.addBox(x + ox, wy, fz + side * 0.012, ww * 0.90, wh * 0.88, 0.008, gCol, { spec: 0.08, heat: 0.78 });
           }
-          // Sculpted upper lintel + under-lintel soffit shadow + projecting sloped window sill
-          mb.addBeveledBox(x + ox, wy + wh * 0.55, fzGlass + side * 0.026, ww + 0.072, 0.040, 0.056, lintelCol, 0.010, { spec: 0.14 });
-          mb.addBeveledBox(x + ox, wy - wh * 0.55, fzGlass + side * 0.031, ww + 0.082, 0.038, 0.066, lintelCol, 0.010, { sideBotCol: revealShadowCol, spec: 0.18 });
-          // Deep side jambs + metallic-painted casement mullion & upper transom bar
-          mb.addBox(x + ox - ww * 0.52, wy, fzGlass + side * 0.022, 0.036, wh + 0.02, 0.048, frameCol, { spec: 0.14 });
-          mb.addBox(x + ox + ww * 0.52, wy, fzGlass + side * 0.022, 0.036, wh + 0.02, 0.048, frameCol, { spec: 0.14 });
+          // Protruding beveled concrete lintel & bottom sill casting clean soft depth around the opening!
+          mb.addBeveledBox(x + ox, wy + wh * 0.54, fz + side * 0.030, ww + 0.065, 0.038, 0.058, lintelCol, 0.010, { spec: 0.14 });
+          mb.addBeveledBox(x + ox, wy - wh * 0.54, fz + side * 0.034, ww + 0.075, 0.038, 0.066, frameCol, 0.010, { spec: 0.14 });
+          // Left & right protruding masonry jambs + center mullion bar (unless blown out)
+          mb.addBox(x + ox - ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
+          mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
           if (!isBroken) {
-            mb.addBox(x + ox, wy, fzGlass + side * 0.016, 0.016, wh * 0.96, 0.014, [0.30, 0.33, 0.36], { spec: 0.56 });
-            mb.addBox(x + ox, wy + wh * 0.18, fzGlass + side * 0.016, ww * 0.96, 0.014, 0.014, [0.30, 0.33, 0.36], { spec: 0.56 });
+            mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
           }
+          // Stage 5 Node 1A: Removed thin floating rectangular soot patch quads above broken windows (zero facade patch artifacts / zero z-fighting).
         }
         if (isBroken && !spawnedFire && fl >= 1 && (hash % 11 === 0) && fireAnchors) {
           spawnedFire = true;
+          // Thin curling dark window smoke wisp from shattered upper-floor openings (zero acid-yellow glow!)
           fireAnchors.push({
             x: x + ox,
             y: wy + 0.08,
@@ -685,227 +596,160 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           });
         }
       }
-      // Side facade windows with full 3D reveal, cold silver-specular glass & casement frames
+      // Side facade windows with concrete frames (strict >= 0.036 m separation from side walls!)
       const sideCols = Math.max(2, Math.floor(cols * 0.65));
       const stepZ = (d * 0.74) / sideCols;
       for (let c = 0; c < sideCols; c++) {
         const oz = -d * 0.37 + stepZ * (c + 0.5);
         const sWh = stepY * 0.48;
         const sWw = stepZ * 0.54;
-        const sBroken = isDamaged && ((fl + c + fireSeed) % 3 === 0);
         for (const xSide of [1, -1]) {
-          const fxReveal = x + xSide * (w * 0.5 + 0.022);
-          const fxGlass = x + xSide * (w * 0.5 + 0.033);
-          mb.addBox(fxReveal, wy, z + oz, 0.016, sWh + 0.022, sWw + 0.024, revealShadowCol, { spec: 0.08 });
-          mb.addBox(fxGlass, wy, z + oz, 0.014, sWh, sWw, sBroken ? deepDarkRoom : coldGlass, { spec: sBroken ? 0.06 : 0.74, heat: 0.06 });
-          recessedWindowCount++;
+          const fx = x + xSide * (w * 0.5 + 0.036);
+          mb.addBox(fx, wy, z + oz, 0.016, sWh, sWw, deepDarkRoom, { spec: 0.06, heat: 0.10 });
           if (winGlowMb && fl <= 2 && ((fl + c) % 2 === 0)) {
             const gCol = (fl % 2 === 0) ? enemyGlowAmber : enemyGlowRed;
-            winGlowMb.addBox(fxGlass + xSide * 0.012, wy, z + oz, 0.008, sWh * 0.88, sWw * 0.88, gCol, { spec: 0.08, heat: 0.92 });
+            winGlowMb.addBox(fx + xSide * 0.012, wy, z + oz, 0.008, sWh * 0.88, sWw * 0.88, gCol, { spec: 0.08, heat: 0.92 });
           }
-          mb.addBeveledBox(fxGlass + xSide * 0.028, wy - sWh * 0.54, z + oz, 0.060, 0.036, sWw + 0.064, lintelCol, 0.009, { sideBotCol: revealShadowCol, spec: 0.18 });
-          mb.addBeveledBox(fxGlass + xSide * 0.024, wy + sWh * 0.54, z + oz, 0.054, 0.036, sWw + 0.060, lintelCol, 0.009, { spec: 0.14 });
-          mb.addBox(fxGlass + xSide * 0.020, wy, z + oz - sWw * 0.52, 0.046, sWh + 0.02, 0.032, frameCol, { spec: 0.14 });
-          mb.addBox(fxGlass + xSide * 0.020, wy, z + oz + sWw * 0.52, 0.046, sWh + 0.02, 0.032, frameCol, { spec: 0.14 });
-          if (!sBroken) {
-            mb.addBox(fxGlass + xSide * 0.015, wy, z + oz, 0.014, sWh * 0.96, 0.016, [0.30, 0.33, 0.36], { spec: 0.56 });
-          }
+          // Complete 4-sided beveled window surround on side facades so street-corner SquadCam angles never show floating openings!
+          mb.addBeveledBox(fx + xSide * 0.028, wy - sWh * 0.53, z + oz, 0.056, 0.036, sWw + 0.056, frameCol, 0.009, { spec: 0.14 });
+          mb.addBeveledBox(fx + xSide * 0.026, wy + sWh * 0.53, z + oz, 0.052, 0.036, sWw + 0.056, lintelCol, 0.009, { spec: 0.14 });
+          mb.addBox(fx + xSide * 0.024, wy, z + oz - sWw * 0.51, 0.044, sWh, 0.030, frameCol, { spec: 0.14 });
+          mb.addBox(fx + xSide * 0.024, wy, z + oz + sWw * 0.51, 0.044, sWh, 0.030, frameCol, { spec: 0.14 });
         }
       }
     }
   };
 
   if (variant === 0) {
-    // ── Variant 0: 5-Story Precast Architectural Panel Residential Block ──
+    // ── Variant 0: Massive 5-Story Soviet Concrete Panel High-Rise (honest ~1.22u/floor vs 0.76u ~1.75m fighters!) ──
     const w = 1.60, d = 1.30, h = isDamaged ? 4.95 : 6.10;
-    const panel = wallBase;
-    const balcCol = shadeCol(trimCol, 0.96);
-    emitArchitecturalPlinth(cx, cz, w, d, 0.34);
-    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, panel, { topCol: roofDeckDark, spec: 0.12, heat: 0.08 });
-    // Corner pilasters framing the facade planes
+    const panel = tintQ([0.39, 0.40, 0.41]);
+    const balcCol = [0.33, 0.34, 0.36];
+    // Ground foundation skirt extending -0.26 below baseY so sloped terrain NEVER leaves floating corners!
+    mb.addBox(cx, baseY - 0.10, cz, w + 0.06, 0.34, d + 0.06, [0.22, 0.23, 0.24], { spec: 0.16 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, panel, { topCol: roofCol, spec: 0.16, heat: 0.09 });
+    // Soft beveled corner pilasters to break raw 90-degree facade seams at eye level
     const pilCol = shadeCol(panel, 0.90);
     for (const sx of [-1, 1]) {
       for (const sz of [-1, 1]) {
-        mb.addBeveledBox(cx + sx * (w * 0.5 - 0.010), baseY + h * 0.5, cz + sz * (d * 0.5 - 0.010), 0.088, h + 0.01, 0.088, pilCol, 0.016, { spec: 0.13 });
+        mb.addBeveledBox(cx + sx * (w * 0.5 - 0.012), baseY + h * 0.5, cz + sz * (d * 0.5 - 0.012), 0.092, h + 0.02, 0.092, pilCol, 0.018, { spec: 0.14 });
       }
     }
+    // Sculpted 3D Concrete Balconies (slab, dark shadow recess, weathered parapet & rusted steel rail)
     const floors = isDamaged ? 4 : 5;
-    emitInterFloorCornices(cx, baseY + 0.34, cz, w, h - 0.52, d, floors, true, 4);
-    // Sculpted 3D Concrete Balconies (slab, recessed shadow niche, parapet & painted steel rail)
     for (let fl = 1; fl < floors; fl++) {
       const by = baseY + (h / floors) * (fl + 0.18);
       for (const ox of [-0.40, 0.40]) {
         for (const side of [1, -1]) {
-          const bz = cz + side * (d * 0.5 + 0.105);
-          mb.addBox(cx + ox, by - 0.08, bz, 0.45, 0.058, 0.21, shadeCol(balcCol, 0.80), { spec: 0.13 });
-          mb.addBox(cx + ox, by + 0.08, cz + side * (d * 0.5 + 0.055), 0.39, 0.27, 0.09, revealShadowCol, { spec: 0.08 });
-          mb.addBox(cx + ox, by + 0.07, cz + side * (d * 0.5 + 0.195), 0.45, 0.25, 0.040, balcCol, { spec: 0.13 });
-          mb.addBox(cx + ox, by + 0.205, cz + side * (d * 0.5 + 0.195), 0.47, 0.026, 0.050, metalCopingCol, { spec: 0.56 });
+          const bz = cz + side * (d * 0.5 + 0.11);
+          mb.addBox(cx + ox, by - 0.08, bz, 0.46, 0.06, 0.22, shadeCol(balcCol, 0.84), { spec: 0.16 });
+          mb.addBox(cx + ox, by + 0.08, cz + side * (d * 0.5 + 0.06), 0.40, 0.28, 0.10, [0.05, 0.055, 0.065], { spec: 0.05 });
+          mb.addBox(cx + ox, by + 0.07, cz + side * (d * 0.5 + 0.20), 0.46, 0.26, 0.042, balcCol, { spec: 0.16 });
+          mb.addBox(cx + ox, by + 0.21, cz + side * (d * 0.5 + 0.20), 0.48, 0.028, 0.054, [0.19, 0.20, 0.22], { spec: 0.18 });
         }
       }
     }
     addWindowRows(cx, baseY + 0.34, cz, w, h - 0.52, d, floors, 4, 3);
-    // Flat roof slab top strictly at y = h + 0.125 (preserves garrison anchor (+0.22, -0.22) & crow perches!)
-    mb.addBox(cx, baseY + h + 0.0625, cz, w + 0.024, 0.125, d + 0.024, shadeCol(panel, 0.82), { topCol: roofDeckDark, spec: 0.13 });
-    emitRoofPerimeterParapet(cx, baseY + h + 0.125, cz, w, d, 0.095, 0.060);
-    // Neat rooftop elevator penthouse + galvanized sheet-metal ventilation shafts strictly inside cutaway bounds (|x| <= 0.56, |z| <= 0.44)!
-    mb.addBox(cx - 0.30, baseY + h + 0.31, cz - 0.10, 0.44, 0.37, 0.40, shadeCol(panel, 0.88), { topCol: roofCol, spec: 0.13 });
-    mb.addBox(cx - 0.30, baseY + h + 0.505, cz - 0.10, 0.47, 0.024, 0.43, metalCopingCol, { spec: 0.58 });
-    mb.addBox(cx - 0.075, baseY + h + 0.25, cz - 0.10, 0.018, 0.23, 0.16, metalVentCol, { spec: 0.54 });
-    mb.addBox(cx + 0.30, baseY + h + 0.215, cz + 0.24, 0.26, 0.18, 0.24, metalVentCol, { topCol: metalCopingCol, spec: 0.58 });
-    mb.addCylinder(cx - 0.38, baseY + h + 0.34, cz + 0.26, 0.055, 0.055, 0.24, 'y', 8, metalVentCol, { spec: 0.58 });
+    // Rooftop concrete parapet, elevator penthouse, HVAC ducts & aerials
+    // Right-rear rooftop zone (+0.04..+0.64, -0.46..+0.02) stays flat & clear for garrison emplacement!
+    mb.addBox(cx, baseY + h + 0.06, cz, w + 0.08, 0.13, d + 0.08, shadeCol(panel, 0.78), { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx - 0.32, baseY + h + 0.32, cz - 0.10, 0.50, 0.42, 0.46, shadeCol(panel, 0.84), { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx + 0.32, baseY + h + 0.18, cz + 0.26, 0.28, 0.18, 0.26, [0.27, 0.28, 0.30], { spec: 0.18 });
+    mb.addCylinder(cx - 0.44, baseY + h + 0.62, cz - 0.22, 0.018, 0.018, 0.95, 'y', 5, [0.30, 0.31, 0.33], { spec: 0.18 });
   } else if (variant === 1) {
-    // ── Variant 1: 3-Story Classical Residential Block with Cornice Frieze, Parapet & Mansard Deck ──
+    // ── Variant 1: 3-Story Weathered Brick Residential Block with Balconies, Flat Ridge Deck & Chimney ──
     const w = 1.60, d = 1.32, h = isDamaged ? 3.55 : 4.10;
-    const masonry = wallBase;
-    emitArchitecturalPlinth(cx, cz, w, d, 0.35);
-    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, masonry, { topCol: roofDeckDark, spec: 0.12, heat: 0.09 });
-    // Corner quoins/pilasters
-    const quoinCol = shadeCol(trimCol, 1.04);
-    for (const sx of [-1, 1]) {
-      for (const sz of [-1, 1]) {
-        mb.addBeveledBox(cx + sx * (w * 0.5 - 0.010), baseY + h * 0.5, cz + sz * (d * 0.5 - 0.010), 0.086, h + 0.01, 0.086, quoinCol, 0.015, { spec: 0.13 });
-      }
-    }
-    emitInterFloorCornices(cx, baseY + 0.36, cz, w, h - 0.54, d, 3, false, 4);
+    const brick = tintQ([0.38, 0.24, 0.19]);
+    const trim = [0.42, 0.40, 0.36];
+    mb.addBox(cx, baseY - 0.10, cz, w + 0.07, 0.34, d + 0.07, [0.24, 0.24, 0.25], { spec: 0.16 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, brick, { topCol: roofCol, spec: 0.15, heat: 0.10 });
+    mb.addBox(cx, baseY + 0.14, cz, w + 0.08, 0.28, d + 0.08, [0.27, 0.28, 0.29], { spec: 0.16 });
+    mb.addBox(cx, baseY + h - 0.05, cz, w + 0.11, 0.13, d + 0.11, trim, { topCol: roofCol, spec: 0.16 });
+    // Stage 5 Node 1A: Removed flat featureless uniform trim blocks over brick windows so masonry & ambush hexes stay clean!
     addWindowRows(cx, baseY + 0.36, cz, w, h - 0.54, d, 3, 4, 7);
-    // Projecting perimeter eave parapet around roof base + recessed mansard roof (top flat deck strictly at y = h + 0.35!)
-    emitRoofPerimeterParapet(cx, baseY + h, cz, w, d, 0.090, 0.058);
-    mb.addBox(cx, baseY + h + 0.175, cz, w * 0.90, 0.35, d * 0.88, snow ? [0.64, 0.67, 0.71] : shadeCol(roofDeckDark, 0.96), {
-      taperTopX: 0.72, taperTopZ: 0.62, topCol: roofCol, spec: 0.14
+    // Broad flat-topped mansard/slate roof (top flat deck at y = h + 0.35) so rooftop garrison sits 100% solid!
+    mb.addBox(cx, baseY + h + 0.19, cz, w * 0.96, 0.32, d * 0.94, snow ? [0.66, 0.69, 0.72] : [0.23, 0.20, 0.19], {
+      taperTopX: 0.68, taperTopZ: 0.58, topCol: roofCol, spec: 0.16
     });
-    // Masonry vent stack + galvanized hood strictly inside cutaway bounds (|x| <= 0.50, |z| <= 0.38, clear of (-0.10, 0.02) garrison!)
-    mb.addBox(cx + 0.34, baseY + h + 0.44, cz - 0.16, 0.18, 0.32, 0.18, shadeCol(masonry, 0.84), { topCol: trimCol, spec: 0.13 });
-    mb.addBox(cx + 0.34, baseY + h + 0.615, cz - 0.16, 0.21, 0.026, 0.21, metalCopingCol, { spec: 0.58 });
-    mb.addBox(cx - 0.34, baseY + h + 0.41, cz + 0.18, 0.16, 0.14, 0.16, metalVentCol, { topCol: metalCopingCol, spec: 0.58 });
+    mb.addBox(cx + 0.38, baseY + h + 0.42, cz - 0.14, 0.20, 0.38, 0.20, shadeCol(brick, 0.82), { spec: 0.16 });
   } else if (variant === 2) {
-    // ── Variant 2: Administrative / Civic-Industrial Hall with Recessed Clerestory Glazing & Roof Parapet ──
+    // ── Variant 2: Tall Industrial Steel/Concrete Factory Workshop with Sawtooth Wings & Smokestack ──
     const w = 1.68, d = 1.40, h = 3.25;
-    const wall = wallBase;
-    emitArchitecturalPlinth(cx, cz, w, d, 0.34);
-    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, wall, { topCol: roofDeckDark, spec: 0.13 });
-    // Structural pilasters & horizontal mezzanine cornice belt
-    for (const ox of [-0.79, -0.04, 0.79]) {
-      for (const side of [1, -1]) {
-        mb.addBeveledBox(cx + ox, baseY + h * 0.5, cz + side * (d * 0.5 + 0.012), 0.082, h - 0.04, 0.032, shadeCol(wall, 0.88), 0.010, { spec: 0.13 });
-      }
-    }
-    emitInterFloorCornices(cx, baseY + 0.36, cz, w, h - 0.52, d, 2, false, 3);
-    // Projecting perimeter roof parapet + twin clerestory skylights flanking solid center roof deck (top strictly at y = h + 0.20!)
-    emitRoofPerimeterParapet(cx, baseY + h, cz, w, d, 0.10, 0.060);
-    for (const ox of [-0.46, 0.46]) {
-      mb.addBox(cx + ox, baseY + h + 0.15, cz, 0.34, 0.26, d * 0.84, shadeCol(wall, 0.86), {
-        taperTopX: 0.32, shiftTopX: -0.06, topCol: metalCopingCol, spec: 0.24
+    const wall = [0.30, 0.32, 0.34];
+    const rust = [0.32, 0.21, 0.16];
+    mb.addBox(cx, baseY - 0.10, cz, w + 0.06, 0.32, d + 0.06, [0.20, 0.21, 0.22], { spec: 0.16 });
+    mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, wall, { topCol: roofCol, spec: 0.18 });
+    // Twin sawtooth skylights flanking a solid flat concrete center roof platform (top at y = h + 0.20)
+    for (const ox of [-0.50, 0.50]) {
+      mb.addBox(cx + ox, baseY + h + 0.18, cz, 0.38, 0.30, d * 0.94, shadeCol(wall, 0.82), {
+        taperTopX: 0.28, shiftTopX: -0.08, topCol: roofCol, spec: 0.17
       });
     }
-    mb.addBox(cx, baseY + h + 0.10, cz, 0.64, 0.20, 0.96, shadeCol(wall, 0.90), { topCol: roofCol, spec: 0.14 });
-    // Relieved ground & upper clerestory window bays on front, rear & side facades with cold silver-specular glass
-    const emitCivicBay = (bx, by, bz, bw, bh, isSide, dirSign, isDarkGate = false) => {
-      recessedWindowCount++;
-      if (!isSide) {
-        mb.addBox(bx, by, bz + dirSign * 0.022, bw + 0.028, bh + 0.024, 0.016, revealShadowCol, { spec: 0.08 });
-        mb.addBox(bx, by, bz + dirSign * 0.033, bw, bh, 0.014, isDarkGate ? [0.16, 0.18, 0.21] : coldGlass, { spec: isDarkGate ? 0.38 : 0.74 });
-        mb.addBeveledBox(bx, by + bh * 0.54, bz + dirSign * 0.056, bw + 0.072, 0.040, 0.052, lintelCol, 0.009, { spec: 0.14 });
-        if (!isDarkGate) {
-          mb.addBeveledBox(bx, by - bh * 0.54, bz + dirSign * 0.060, bw + 0.080, 0.036, 0.060, lintelCol, 0.009, { sideBotCol: revealShadowCol, spec: 0.18 });
-          mb.addBox(bx - bw * 0.18, by, bz + dirSign * 0.048, 0.016, bh * 0.96, 0.014, [0.30, 0.33, 0.36], { spec: 0.56 });
-          mb.addBox(bx + bw * 0.18, by, bz + dirSign * 0.048, 0.016, bh * 0.96, 0.014, [0.30, 0.33, 0.36], { spec: 0.56 });
-        }
-        mb.addBox(bx - bw * 0.52, by, bz + dirSign * 0.050, 0.036, bh + 0.02, 0.044, frameCol, { spec: 0.14 });
-        mb.addBox(bx + bw * 0.52, by, bz + dirSign * 0.050, 0.036, bh + 0.02, 0.044, frameCol, { spec: 0.14 });
-      } else {
-        mb.addBox(bx + dirSign * 0.022, by, bz, 0.016, bh + 0.024, bw + 0.028, revealShadowCol, { spec: 0.08 });
-        mb.addBox(bx + dirSign * 0.033, by, bz, 0.014, bh, bw, coldGlass, { spec: 0.74 });
-        mb.addBeveledBox(bx + dirSign * 0.056, by + bh * 0.54, bz, 0.052, 0.040, bw + 0.072, lintelCol, 0.009, { spec: 0.14 });
-        mb.addBeveledBox(bx + dirSign * 0.060, by - bh * 0.54, bz, 0.060, 0.036, bw + 0.080, lintelCol, 0.009, { sideBotCol: revealShadowCol, spec: 0.18 });
-        mb.addBox(bx + dirSign * 0.050, by, bz - bw * 0.52, 0.044, bh + 0.02, 0.036, frameCol, { spec: 0.14 });
-        mb.addBox(bx + dirSign * 0.050, by, bz + bw * 0.52, 0.044, bh + 0.02, 0.036, frameCol, { spec: 0.14 });
-        mb.addBox(bx + dirSign * 0.048, by, bz, 0.014, bh * 0.96, 0.016, [0.30, 0.33, 0.36], { spec: 0.56 });
-      }
-    };
-    emitCivicBay(cx - 0.34, baseY + 0.88, cz + d * 0.5, 0.56, 1.06, false, 1, true);
-    emitCivicBay(cx + 0.38, baseY + 2.22, cz + d * 0.5, 0.54, 0.52, false, 1, false);
-    emitCivicBay(cx - 0.34, baseY + 2.22, cz + d * 0.5, 0.54, 0.52, false, 1, false);
-    emitCivicBay(cx - 0.34, baseY + 2.22, cz - d * 0.5, 0.54, 0.52, false, -1, false);
-    emitCivicBay(cx + 0.38, baseY + 2.22, cz - d * 0.5, 0.54, 0.52, false, -1, false);
-    emitCivicBay(cx - 0.34, baseY + 1.04, cz - d * 0.5, 0.54, 0.52, false, -1, false);
-    emitCivicBay(cx + 0.38, baseY + 1.04, cz - d * 0.5, 0.54, 0.52, false, -1, false);
-    for (const xSide of [1, -1]) {
-      emitCivicBay(cx + xSide * (w * 0.5), baseY + 2.22, cz - 0.30, 0.46, 0.50, true, xSide, false);
-      emitCivicBay(cx + xSide * (w * 0.5), baseY + 2.22, cz + 0.30, 0.46, 0.50, true, xSide, false);
-      emitCivicBay(cx + xSide * (w * 0.5), baseY + 1.04, cz, 0.52, 0.50, true, xSide, false);
-    }
+    mb.addBox(cx, baseY + h + 0.10, cz, 0.64, 0.20, 0.96, shadeCol(wall, 0.88), { topCol: roofCol, spec: 0.17 });
+    // Tall industrial bay gate + high clerestory glazing matching new 3.25u factory elevation
+    mb.addBox(cx - 0.26, baseY + 0.68, cz + d * 0.5 + 0.042, 0.66, 1.36, 0.032, deepDarkRoom, { spec: 0.06 });
+    mb.addBox(cx + 0.38, baseY + 2.18, cz + d * 0.5 + 0.042, 0.56, 0.50, 0.032, coldGlass, { spec: 0.52 });
+    mb.addBox(cx - 0.26, baseY + 2.18, cz + d * 0.5 + 0.042, 0.56, 0.50, 0.032, coldGlass, { spec: 0.52 });
     if (winGlowMb) {
-      winGlowMb.addBox(cx + 0.38, baseY + 2.22, cz + d * 0.5 + 0.056, 0.50, 0.44, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
-      winGlowMb.addBox(cx - 0.34, baseY + 2.22, cz + d * 0.5 + 0.056, 0.50, 0.44, 0.010, enemyGlowRed, { spec: 0.08, heat: 0.90 });
-      winGlowMb.addBox(cx - 0.34, baseY + 0.96, cz + d * 0.5 + 0.056, 0.52, 0.58, 0.010, enemyGlowRed, { spec: 0.08, heat: 0.90 });
-      winGlowMb.addBox(cx + 0.12, baseY + 2.22, cz - d * 0.5 - 0.052, 0.64, 0.46, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
+      winGlowMb.addBox(cx + 0.38, baseY + 2.18, cz + d * 0.5 + 0.062, 0.52, 0.44, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
+      winGlowMb.addBox(cx - 0.26, baseY + 2.18, cz + d * 0.5 + 0.062, 0.52, 0.44, 0.010, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+      winGlowMb.addBox(cx - 0.26, baseY + 0.96, cz + d * 0.5 + 0.062, 0.56, 0.58, 0.010, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+      winGlowMb.addBox(cx + 0.12, baseY + 2.18, cz - d * 0.5 - 0.048, 0.68, 0.46, 0.010, enemyGlowAmber, { spec: 0.08, heat: 0.92 });
       for (const xSide of [1, -1]) {
-        winGlowMb.addBox(cx + xSide * (w * 0.5 + 0.050), baseY + 2.22, cz, 0.010, 0.46, 0.58, enemyGlowRed, { spec: 0.08, heat: 0.90 });
+        winGlowMb.addBox(cx + xSide * (w * 0.5 + 0.046), baseY + 2.18, cz, 0.010, 0.46, 0.62, enemyGlowRed, { spec: 0.08, heat: 0.90 });
       }
     }
-    // Compact steel exhaust flue & sheet-metal HVAC unit seated strictly inside cutaway footprint (|x| <= 0.56, |z| <= 0.46)!
-    mb.addCylinder(cx + 0.44, baseY + h + 0.62, cz - 0.36, 0.085, 0.115, 1.05, 'y', 9, metalVentCol, { spec: 0.52, heat: 0.24 });
-    mb.addCylinder(cx + 0.44, baseY + h + 1.06, cz - 0.36, 0.096, 0.100, 0.16, 'y', 9, metalCopingCol, { spec: 0.58 });
-    mb.addBox(cx - 0.22, baseY + h + 0.27, cz - 0.34, 0.24, 0.14, 0.22, metalVentCol, { topCol: metalCopingCol, spec: 0.58 });
+    mb.addCylinder(cx + 0.58, baseY + h + 1.05, cz - 0.42, 0.12, 0.20, 2.25, 'y', 9, rust, { spec: 0.17, heat: 0.42 });
+    mb.addCylinder(cx + 0.58, baseY + h + 1.85, cz - 0.42, 0.132, 0.138, 0.26, 'y', 9, [0.58, 0.20, 0.16], { spec: 0.16 });
+    // No ambient smokestack black column on intact factories at match start
   } else {
-    // ── Variant 3: 4-Story L-Shaped Corner Architectural Block + Stepped Plinth, Cornices & Parapets ──
+    // ── Variant 3: 4-Story L-Shaped Corner Concrete Quarter + Rooftop Parapet & Courtyard Barricade ──
     const h = isDamaged ? 4.10 : 4.95;
-    const conc = wallBase;
-    const wingH = h * 0.88;
-    // Stepped plinths on both L-wings (strictly <= +0.022m per side -> inside L-shaped ov:ambushHex pad = 0.044m!)
-    emitArchitecturalPlinth(cx - 0.12, cz - 0.22, 1.42, 0.80, 0.34);
-    emitArchitecturalPlinth(cx - 0.36, cz + 0.28, 0.88, 0.78, 0.34);
-    mb.addBox(cx - 0.12, baseY + h * 0.5, cz - 0.22, 1.42, h, 0.80, conc, { topCol: roofDeckDark, spec: 0.12 });
-    // Flat roof deck top strictly at y = h + 0.08 (preserves garrison anchor (-0.12, -0.22) & crow perches!)
-    mb.addBox(cx - 0.12, baseY + h + 0.04, cz - 0.22, 1.44, 0.08, 0.82, shadeCol(conc, 0.84), { topCol: roofDeckDark, spec: 0.13 });
-    emitRoofPerimeterParapet(cx - 0.12, baseY + h + 0.08, cz - 0.22, 1.42, 0.80, 0.085, 0.054);
-    mb.addBox(cx - 0.36, baseY + wingH * 0.5, cz + 0.28, 0.88, wingH, 0.78, shadeCol(conc, 0.95), { topCol: roofDeckDark, spec: 0.12 });
-    emitRoofPerimeterParapet(cx - 0.36, baseY + wingH, cz + 0.28, 0.88, 0.78, 0.080, 0.052);
-    emitInterFloorCornices(cx - 0.12, baseY + 0.34, cz - 0.22, 1.42, h - 0.52, 0.80, 4, true, 3);
-    emitInterFloorCornices(cx - 0.36, baseY + 0.34, cz + 0.28, 0.88, wingH - 0.50, 0.78, 3, false, 2);
+    const conc = tintQ([0.36, 0.37, 0.35]);
+    mb.addBox(cx - 0.12, baseY - 0.10, cz - 0.22, 1.48, 0.32, 0.86, [0.22, 0.23, 0.24], { spec: 0.16 });
+    mb.addBox(cx - 0.12, baseY + h * 0.5, cz - 0.22, 1.42, h, 0.80, conc, { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx - 0.12, baseY + h + 0.04, cz - 0.22, 1.46, 0.08, 0.84, shadeCol(conc, 0.80), { topCol: roofCol, spec: 0.16 });
+    mb.addBox(cx - 0.36, baseY + h * 0.44, cz + 0.28, 0.88, h * 0.88, 0.78, shadeCol(conc, 0.94), { topCol: roofCol, spec: 0.16 });
     addWindowRows(cx - 0.12, baseY + 0.34, cz - 0.22, 1.42, h - 0.52, 0.80, 4, 3, 11);
-    addWindowRows(cx - 0.36, baseY + 0.34, cz + 0.28, 0.88, wingH - 0.50, 0.78, 3, 2, 17);
-    // Compact rooftop vent shaft on wing2 & main wing corner (strictly inside cutaway footprint, clear of (-0.12, -0.22) garrison!)
-    mb.addBox(cx - 0.44, baseY + wingH + 0.10, cz + 0.26, 0.22, 0.18, 0.20, metalVentCol, { topCol: metalCopingCol, spec: 0.58 });
-    mb.addBox(cx + 0.32, baseY + h + 0.16, cz - 0.26, 0.20, 0.16, 0.18, metalVentCol, { topCol: metalCopingCol, spec: 0.58 });
-    mb.addBeveledBox(cx + 0.38, baseY + 0.09, cz + 0.42, 0.44, 0.18, 0.18, shadeCol(trimCol, 0.92), 0.014, { rotY: -0.52, spec: 0.13 });
+    mb.addBeveledBox(cx + 0.38, baseY + 0.09, cz + 0.42, 0.46, 0.18, 0.18, shadeCol(conc, 0.88), 0.014, { rotY: -0.52, spec: 0.14 });
   }
 
-  // Honest full-height ground-floor doorway entrance (~1.04u = ~2.4m tall) harmonized with building plinth & trim
+  // Honest full-height ground-floor doorway entrance (~1.04u = ~2.4m tall, clearly towering over ~0.76u / ~1.75m fighters!)
   const doorZ = variant === 2 ? cz + 0.70 : variant === 1 ? cz + 0.66 : variant === 3 ? cz + 0.67 : cz + 0.65;
   const doorX = variant === 3 ? cx - 0.36 : variant === 2 ? cx + 0.38 : cx;
-  const doorFrameCol = shadeCol(trimCol, 0.94);
-  const doorAccentCol = shadeCol(plinthCol, 0.96);
-  mb.addBox(doorX, baseY + 0.52, doorZ + 0.040, 0.54, 1.04, 0.032, [0.045, 0.052, 0.062], { spec: 0.06 });
-  mb.addBeveledBox(doorX, baseY + 1.07, doorZ + 0.066, 0.70, 0.088, 0.098, lintelCol, 0.015, { spec: 0.14 });
-  mb.addBeveledBox(doorX - 0.30, baseY + 0.52, doorZ + 0.060, 0.084, 1.04, 0.088, doorFrameCol, 0.014, { spec: 0.14 });
-  mb.addBeveledBox(doorX + 0.30, baseY + 0.52, doorZ + 0.060, 0.084, 1.04, 0.088, doorFrameCol, 0.014, { spec: 0.14 });
-  mb.addBeveledBox(doorX, baseY + 0.035, doorZ + 0.090, 0.64, 0.062, 0.140, plinthCol, 0.012, { topCol: doorAccentCol, spec: 0.14 });
-  mb.addBeveledBox(doorX, baseY + 1.12, doorZ + 0.086, 0.58, 0.030, 0.050, metalCopingCol, 0.006, { topCol: metalCopingCol, spec: 0.54 });
+  const doorFrameCol = [0.28, 0.31, 0.33];
+  const doorAccentCol = [0.25, 0.27, 0.28]; // Weathered concrete doorway threshold & lintel trim (no neon turquoise)
+  // Deep dark open doorway void (>= 0.038 m clear of facade wall!)
+  mb.addBox(doorX, baseY + 0.52, doorZ + 0.042, 0.54, 1.04, 0.034, [0.02, 0.025, 0.03], { spec: 0.04 });
+  // Protruding beveled concrete doorway surround (lintel + side jambs + smooth threshold step)
+  mb.addBeveledBox(doorX, baseY + 1.07, doorZ + 0.068, 0.70, 0.088, 0.102, doorFrameCol, 0.015, { spec: 0.15 });
+  mb.addBeveledBox(doorX - 0.30, baseY + 0.52, doorZ + 0.062, 0.084, 1.04, 0.090, doorFrameCol, 0.014, { spec: 0.15 });
+  mb.addBeveledBox(doorX + 0.30, baseY + 0.52, doorZ + 0.062, 0.084, 1.04, 0.090, doorFrameCol, 0.014, { spec: 0.15 });
+  // Low concrete threshold step + restrained turquoise-green tactical cover doorway strip
+  mb.addBeveledBox(doorX, baseY + 0.035, doorZ + 0.094, 0.64, 0.062, 0.145, [0.22, 0.27, 0.26], 0.012, { topCol: doorAccentCol, spec: 0.15 });
+  mb.addBeveledBox(doorX, baseY + 1.12, doorZ + 0.090, 0.58, 0.030, 0.052, doorAccentCol, 0.006, { topCol: doorAccentCol, spec: 0.20 });
 
+  // Quarter-specific street-level entrance canopies (Stage 5 Node 1A: removed parasitic flat shopfront sign slabs & flat breach wall squares!)
   if (qStyle === 0 || qStyle === 2) {
-    mb.addBeveledBox(doorX, baseY + 1.19, doorZ + 0.17, 0.80, 0.054, 0.28, shadeCol(trimCol, 0.90), 0.01, { topCol: metalCopingCol, spec: 0.24 });
+    // Concrete Soviet entryway visor canopy jutting out over the doorway
+    mb.addBeveledBox(doorX, baseY + 1.19, doorZ + 0.18, 0.82, 0.058, 0.30, [0.26, 0.28, 0.30], 0.01, { spec: 0.16 });
+  }
+  if (variant === 0 && (quarterSeed % 5 === 0)) {
+    // Iconic Soviet rooftop steel billboard frame on select corner high-rises (memorable skyline silhouette!)
+    const roofTop = baseY + (isDamaged ? 4.95 : 6.10) + 0.12;
+    mb.addBox(cx + 0.08, roofTop + 0.58, cz + 0.48, 1.12, 0.42, 0.04, [0.24, 0.26, 0.30], { spec: 0.20 });
+    mb.addCylinder(cx - 0.34, roofTop + 0.26, cz + 0.48, 0.02, 0.022, 0.54, 'y', 4, [0.20, 0.21, 0.23], { spec: 0.24 });
+    mb.addCylinder(cx + 0.50, roofTop + 0.26, cz + 0.48, 0.02, 0.022, 0.54, 'y', 4, [0.20, 0.21, 0.23], { spec: 0.24 });
   }
 
   if (isDamaged) {
+    // Strictly grounded street-level brick & concrete rubble chunks (zero flat wall patch squares!)
     for (let i = 0; i < 6; i++) {
-      const rx = cx + (rng() - 0.5) * 1.45;
-      const rz = cz + (rng() - 0.5) * 1.25;
-      mb.addBox(rx, baseY + 0.07, rz, 0.26, 0.14, 0.22, i % 2 === 0 ? shadeCol(wallBase, 0.76) : plinthCol, { rotY: rng() * 3, spec: 0.13 });
+      const rx = cx + (rng() - 0.5) * 1.55;
+      const rz = cz + (rng() - 0.5) * 1.35;
+      mb.addBox(rx, baseY + 0.07, rz, 0.28, 0.15, 0.24, i % 2 === 0 ? [0.34, 0.22, 0.18] : [0.28, 0.27, 0.26], { rotY: rng() * 3, spec: 0.15 });
     }
   }
-
-  return {
-    toneId: archTone.id,
-    toneName: archTone.name,
-    wallCol: wallBase,
-    hasPlinth: true,
-    recessedWindowCount,
-    corniceCount,
-    hasParapet: true,
-    roofEquipInsideCutaway: true
-  };
 }
 
 /**
@@ -1038,21 +882,20 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
  */
 function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
   const snow = weather === 'winter_frost';
-  const blindWall = variant % 2 === 0 ? [0.34, 0.36, 0.40] : [0.37, 0.36, 0.37];
-  const darkRib = [0.24, 0.26, 0.29];
-  const roofTar = snow ? [0.56, 0.60, 0.64] : [0.28, 0.30, 0.33];
-  const brickRubble = [0.38, 0.30, 0.28];
-  const concreteSlab = [0.39, 0.41, 0.43];
+  const blindWall = variant % 2 === 0 ? [0.21, 0.23, 0.26] : [0.24, 0.23, 0.24];
+  const darkRib = [0.14, 0.15, 0.18];
+  const roofTar = snow ? [0.56, 0.60, 0.64] : [0.15, 0.16, 0.18];
+  const brickRubble = [0.34, 0.20, 0.16];
+  const concreteSlab = [0.28, 0.29, 0.30];
 
   const w = variant === 2 ? 1.68 : 1.60;
   const d = variant === 2 ? 1.38 : 1.32;
   const h = variant === 0 ? 3.35 : variant === 1 ? 2.95 : variant === 2 ? 3.18 : 3.60;
 
   // Heavy sunken concrete plinth (zero floating corners)
-  mb.addBox(cx, baseY - 0.10, cz, w + 0.05, 0.34, d + 0.05, [0.23, 0.25, 0.28], { spec: 0.13 });
-  mb.addBox(cx, baseY + 0.17, cz, w + 0.04, 0.34, d + 0.04, [0.26, 0.28, 0.31], { spec: 0.13 });
+  mb.addBox(cx, baseY - 0.10, cz, w + 0.08, 0.34, d + 0.08, [0.15, 0.16, 0.18], { spec: 0.14 });
   // Monolithic sealed blind industrial body (NO windows, NO doorway!)
-  mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, blindWall, { topCol: roofTar, spec: 0.13, heat: 0.05 });
+  mb.addBox(cx, baseY + h * 0.5, cz, w, h, d, blindWall, { topCol: roofTar, spec: 0.14, heat: 0.05 });
 
   // Vertical concrete industrial buttress pilasters along front, back & side walls
   for (let i = -2; i <= 2; i++) {
@@ -1573,14 +1416,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     if (tType === 'crater') return shadeCol(pal.dirt, 0.84);
     if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol(pal.dirt, vHash * 0.92);
     if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') {
-      return isOpenSector ? shadeCol(pal.dirt, 0.98) : [0.33, 0.35, 0.37];
+      return isOpenSector ? shadeCol(pal.dirt, 0.98) : [0.22, 0.23, 0.24];
     }
-    if (tType === 'forest') return shadeCol(pal.grass, vHash * 0.88);
+    if (tType === 'forest') return shadeCol(pal.grass, vHash * 0.84);
     return shadeCol(pal.grass, vHash);
   };
 
   const tileMatSpec = (tType) => {
-    if (tType === 'road') return isOpenSector ? 0.08 : 0.33;
+    if (tType === 'road') return isOpenSector ? 0.08 : 0.30;
     if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return isOpenSector ? 0.09 : 0.15;
     return 0.06; // Raw Donbas soil / mud / autumn steppe grass
   };
@@ -1831,16 +1674,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const hCol = isOpenSector
     ? shadeCol(pal.grass, 0.95)
     : isBakhmutLike
-      ? [0.33, 0.35, 0.38]
-      : shadeCol(pal.grass, 0.90);
+      ? [0.150, 0.166, 0.186]
+      : shadeCol(pal.grass, 0.84);
   const midCol = isOpenSector
-    ? shadeCol(pal.grass, 0.92)
+    ? shadeCol(pal.grass, 0.88)
     : isBakhmutLike
-      ? [0.37, 0.39, 0.42]
-      : [pal.grass[0] * 0.80 + 0.09, pal.grass[1] * 0.82 + 0.09, pal.grass[2] * 0.86 + 0.10];
+      ? [0.138, 0.156, 0.180]
+      : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
-    ? [pal.grass[0] * 0.92 + 0.06, pal.grass[1] * 0.94 + 0.06, pal.grass[2] * 0.96 + 0.07]
-    : [0.41, 0.435, 0.468]; // Matches pearl-silver urban aerial perspective seamlessly!
+    ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
+    : [0.132, 0.154, 0.182]; // Matches dark twilight urban atmospheric fogCol seamlessly!
   const nearY = isOpenSector ? 0.02 : -0.02;
   const skirtY = isOpenSector ? -0.10 : -0.14;
   // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
@@ -1923,9 +1766,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Conceals bare map edges when orbiting 360° in ANY direction (including looking south behind starting squads).
   const horizonRng = makeRng3D(rngBase + 9187);
   if (isUrbanHorizon) {
-    const wallSilA = [0.38, 0.405, 0.438];
-    const wallSilB = [0.42, 0.445, 0.478];
-    const bermSil = [0.35, 0.375, 0.405];
+    const wallSilA = [0.135, 0.150, 0.174];
+    const wallSilB = [0.155, 0.168, 0.190];
+    const bermSil = [0.145, 0.158, 0.176];
     const baseSilY = -0.24;
     // Continuous low perimeter earthen/concrete haze berm wrapping all 4 edges (~3.8m outside playable map)
     const bermOff = 3.8;
@@ -1939,20 +1782,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       const isSouth = isHoriz && dirOut > 0;
       for (let i = 0; i < count; i++) {
         const frac = (i + 0.5) / count;
-        const along = -8.0 + frac * (spanLen + 16.0) + (horizonRng() - 0.5) * 1.8;
+        const along = -6.0 + frac * (spanLen + 12.0) + (horizonRng() - 0.5) * 1.6;
         const depthOut = isSouth
-          ? (16.0 + (i % 3) * 3.0 + horizonRng() * 2.2)
-          : (14.5 + (i % 3) * 3.4 + horizonRng() * 2.6);
-        const bw = 1.85 + horizonRng() * 1.15;
-        const bd = 1.55 + horizonRng() * 0.95;
+          ? (11.5 + (i % 3) * 2.4 + horizonRng() * 1.8)
+          : (8.4 + (i % 3) * 3.1 + horizonRng() * 2.2);
+        const bw = 3.2 + horizonRng() * 2.8;
+        const bd = 2.6 + horizonRng() * 2.0;
         const bh = isSouth
-          ? (1.8 + (i % 3) * 0.55 + horizonRng() * 0.55)
-          : (2.6 + (i % 4) * 0.85 + horizonRng() * 0.95);
+          ? (1.9 + (i % 3) * 0.65 + horizonRng() * 0.65)
+          : (3.4 + (i % 4) * 1.45 + horizonRng() * 1.6);
         const bx = isHoriz ? along : fixedCoord + dirOut * depthOut;
         const bz = isHoriz ? fixedCoord + dirOut * depthOut : along;
         const col = (i % 2 === 0) ? wallSilA : wallSilB;
         solid.addBox(bx, baseSilY + bh * 0.5, bz, isHoriz ? bw : bd, bh, isHoriz ? bd : bw, col, { spec: 0.07, heat: 0.05 });
-        solid.addBox(bx, baseSilY + bh + 0.06, bz, (isHoriz ? bw : bd) + 0.08, 0.12, (isHoriz ? bd : bw) + 0.08, shadeCol(col, 0.88), { spec: 0.08, heat: 0.04 });
       }
     };
     const countX = Math.max(8, Math.round(W * 0.72));
@@ -2227,36 +2069,33 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isType(gx + 1, gy, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy - 1, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
-        const shoulderCol = weather === 'winter_frost' ? [0.40, 0.42, 0.44] : [0.34, 0.35, 0.37];
-        // Stage 5.17 Node 2.1 & 2.2: Calm medium-dark damp slate asphalt (matId = 0.33 -> wAsph = 1.0 for grazing silver Fresnel sheen!)
-        // paired with clean lighter concrete curbs & subtle track variation (clearly darker than facades, never black tar!)
-        const roadTileVar = 0.97 + (((gx * 17 + gy * 29) % 5) * 0.015);
-        const calmAsphaltCol = [pal.road[0] * roadTileVar, pal.road[1] * roadTileVar, pal.road[2] * roadTileVar];
-        const rutDarkCol = [pal.road[0] * 0.84, pal.road[1] * 0.85, pal.road[2] * 0.87];
-        const rutSheenCol = [pal.road[0] * 0.92, pal.road[1] * 0.95, pal.road[2] * 0.99];
-        const edgeMarkCol = [0.42, 0.44, 0.46];
-        const frostRimCol = [0.54, 0.57, 0.61];
+        const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17];
+        // Stage 3: Calmed central asphalt & weathered road markings/zebra contrast + compressed road Y-stack (0.008..0.037)
+        // so green movement cells & dark soldier silhouettes read cleanly and scorches at yOffset <= 0.048m never float!
+        const calmAsphaltCol = [pal.road[0] * 0.90, pal.road[1] * 0.92, pal.road[2] * 0.94];
+        const edgeMarkCol = [0.31, 0.33, 0.34];
+        const frostRimCol = [0.51, 0.55, 0.60];
         const frostJitter = (((gx * 19 + gy * 31) % 5) - 2) * 0.012;
         const frostHalfW = 0.072 + ((gx * 7 + gy * 13) % 3) * 0.012;
 
         if (horiz || !vert) {
-          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.008, shoulderCol, 0.14);
-          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.33);
-          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.33);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.028, sampleGroundY, 0.033, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.028, sampleGroundY, 0.033, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.098, sampleGroundY, 0.034, rutDarkCol, 0.34);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.098, sampleGroundY, 0.034, rutDarkCol, 0.34);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.038, sampleGroundY, 0.036, rutSheenCol, 0.38);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.038, sampleGroundY, 0.036, rutSheenCol, 0.38);
+          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.008, shoulderCol, 0.08);
+          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.032, sampleGroundY, 0.035, [0.40, 0.41, 0.39], 0.15);
-            // Matte snow/frost rim along outer sidewalks/curbs ONLY
+            addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.032, sampleGroundY, 0.035, [0.34, 0.32, 0.22], 0.15);
+            // Matte snow/frost rim along outer sidewalks/curbs ONLY (central roadway stays dark!)
             if (!isType(gx, gy - 1, ['road', 'bridge'])) {
-              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz - (0.91 + frostJitter), cx + hs * 0.95, cz - (0.91 - frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.08);
+              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz - (0.91 + frostJitter), cx + hs * 0.95, cz - (0.91 - frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
             if (!isType(gx, gy + 1, ['road', 'bridge'])) {
-              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz + (0.91 - frostJitter), cx + hs * 0.95, cz + (0.91 + frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.08);
+              addConformingRoadQuad(snowRim, cx - hs * 0.95, cz + (0.91 - frostJitter), cx + hs * 0.95, cz + (0.91 + frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
           }
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 0))) {
@@ -2268,22 +2107,22 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
         if (vert) {
           const vertAsphY = isIntersection ? 0.021 : 0.018;
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.010, shoulderCol, 0.14);
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.33);
-          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.33);
-          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.028, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.028, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, rutDarkCol, 0.34);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, rutDarkCol, 0.34);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, rutSheenCol, 0.38);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, rutSheenCol, 0.38);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.010, shoulderCol, 0.08);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
+          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.032, sampleGroundY, vertAsphY + 0.017, [0.40, 0.41, 0.39], 0.15);
+            addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.032, sampleGroundY, vertAsphY + 0.017, [0.34, 0.32, 0.22], 0.15);
             if (!isType(gx - 1, gy, ['road', 'bridge'])) {
-              addConformingRoadQuad(snowRim, cx - (0.91 + frostJitter), cz - hs * 0.95, cx - (0.91 - frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.08);
+              addConformingRoadQuad(snowRim, cx - (0.91 + frostJitter), cz - hs * 0.95, cx - (0.91 - frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
             if (!isType(gx + 1, gy, ['road', 'bridge'])) {
-              addConformingRoadQuad(snowRim, cx + (0.91 - frostJitter), cz - hs * 0.95, cx + (0.91 + frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.08);
+              addConformingRoadQuad(snowRim, cx + (0.91 - frostJitter), cz - hs * 0.95, cx + (0.91 + frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
           }
           if (!isIntersection && (nearBridge || (!nearUrban && (gx + gy) % 2 === 1))) {
@@ -2566,23 +2405,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
         const bFires = [];
         let blockFullH = 2.95;
-        let archSpec = null;
-        const toneSeed = (gx * 3 + gy * 5 + variant * 2 + (tile.variant || 0)) >>> 0;
         if (isEnterable) {
           if (isOpenSector) {
             const stInfo = addSteppeBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb);
             if ((stInfo?.floors || 1) > maxBuildingFloorsObserved) {
               maxBuildingFloorsObserved = stInfo.floors || 1;
             }
-            archSpec = {
-              toneId: variant % 4,
-              toneName: variant % 2 === 0 ? 'faded_warm_plaster' : 'muted_smoky_brick',
-              hasPlinth: true,
-              recessedWindowCount: 4,
-              corniceCount: 1,
-              hasParapet: true,
-              roofEquipInsideCutaway: true
-            };
           } else {
             const quarterSeed = ((gx >> 1) * 7 + (gy >> 1) * 13 + rngBase) >>> 0;
             const warmWindowCtx = {
@@ -2595,7 +2423,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               worldCz: cz,
               usedOnThisBldg: false
             };
-            archSpec = addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed, warmWindowCtx, toneSeed);
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed, warmWindowCtx);
             const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
             if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
           }
@@ -2621,7 +2449,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const fullHeight = isEnterable
           ? (isOpenSector ? Math.max(1.35, (anchor?.y || 1.48) + 0.18) : Math.max(2.65, (anchor?.y || 3.8) + 0.35))
           : blockFullH;
-        const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable, archSpec?.wallCol || null);
+        const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
         // Stage 3: Matte grey-white frost/snow rim along building foundation curbs & low street ledges (strictly below cutaway plane -> 0 floating!)
         if (!isOpenSector) {
           const plinthRimY = topY + 0.034;
@@ -2662,9 +2490,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
                       wing2: { cxOff: -0.36, czOff: 0.28, w: 0.84, d: 0.74, yOff: (isDamaged ? 4.10 : 4.95) * 0.88 + 0.024 }
                     }
                   };
-        if (archSpec) {
-          facadeSpec.archSpec = archSpec;
-        }
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
@@ -2679,7 +2504,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           variant,
           isDamaged,
           facadeSpec,
-          archSpec,
           isEnterable,
           hasDoorway: isEnterable,
           hasInteriorPartitions: isEnterable,
@@ -3681,7 +3505,7 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
  *   - Impassable `urban_block` (isEnterable=false): completely sealed 4-wall dark industrial perimeter
  *     (ZERO doorway, ZERO rooms, ZERO green cover accent) filled with brick rubble & concrete blocks.
  */
-export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, customOuterCol = null) {
+export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true) {
   const mb = new MeshBuilder3D();
   const wallH = 0.45;
   const floorTopY = 0.10; // Exact walkable interior concrete slab top (matches showInteriorSquad & doorway step!)
@@ -3694,22 +3518,20 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, cu
   const hw = w * 0.5;
   const hd = d * 0.5;
 
-  // Weathered cut-concrete wall top cap harmonized with Stage 5.17 silver-slate palette
-  const slabTopCol = isEnterable ? [0.27, 0.29, 0.32] : [0.23, 0.25, 0.28];
-  // Dusty concrete interior floor vs rubble courtyard floor (triplanar uTex0 adds concrete grain!)
-  const floorCol = isEnterable ? [0.24, 0.25, 0.27] : [0.24, 0.24, 0.23];
-  const floorPatchDark = [0.19, 0.20, 0.22];
-  const floorPatchDust = [0.31, 0.30, 0.29];
-  // Outer wall facade matching building's 4-tone architectural palette vs blind industrial slate
+  // Dark weathered cut-concrete wall top cap (#2e333b)
+  const slabTopCol = isEnterable ? [0.185, 0.198, 0.218] : [0.15, 0.16, 0.18];
+  // Dusty gritty concrete interior floor vs rubble courtyard floor (triplanar uTex0 adds concrete grain!)
+  const floorCol = isEnterable ? [0.165, 0.172, 0.180] : [0.17, 0.165, 0.16];
+  const floorPatchDark = [0.125, 0.132, 0.142];
+  const floorPatchDust = [0.235, 0.228, 0.214];
+  // Outer wall facade matching building variant (brick vs panel concrete) vs dark blind industrial slate
   const outerCol = !isEnterable
-    ? [0.32, 0.34, 0.37]
-    : Array.isArray(customOuterCol)
-      ? customOuterCol
-      : variant === 1
-        ? [0.45, 0.39, 0.38]
-        : variant === 2
-          ? [0.47, 0.50, 0.54]
-          : [0.54, 0.56, 0.59];
+    ? [0.20, 0.21, 0.24]
+    : variant === 1
+      ? [0.38, 0.24, 0.18]
+      : variant === 2
+        ? [0.29, 0.31, 0.34]
+        : [0.35, 0.34, 0.32];
   const innerWallCol = [0.245, 0.250, 0.258];
   const columnCol = [0.215, 0.222, 0.232];
   const sandbagCol = [0.37, 0.33, 0.25];

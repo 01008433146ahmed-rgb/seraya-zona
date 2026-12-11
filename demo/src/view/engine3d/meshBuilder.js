@@ -733,52 +733,52 @@ export class MeshBuilder3D {
     // 2. Adult torso + plate carrier + pouches + pack + head/helmet/headset (exact Stage 5.4 proportions!)
     this.addSoldierTorso3D(pal, opts);
 
-    // 3. Athletic combat firing arm (+ shouldered AK / LMG / RPG-7 welded into right shoulder pocket, flared elbow!)
+    // 3. Compact tucked combat firing arm (+ shouldered AK / LMG / RPG-7 held close to chest/shoulder pocket, 0 chicken-wing flare!)
     if (!skipRightArm) {
       const rShX = -0.006 * s;
       const rShY = (shY - 0.010 + armLiftY) * s;
-      const rShZ = (shZ + 0.008) * s;
-      this.addBox(rShX, rShY - 0.006 * s, rShZ, 0.042 * s, 0.028 * s, 0.036 * s, p.plate, {
+      const rShZ = (shZ + 0.005) * s;
+      this.addBox(rShX, rShY - 0.006 * s, rShZ, 0.040 * s, 0.026 * s, 0.034 * s, p.plate, {
         taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
       });
       this.addEllipticalFrustum(
-        rShX + 0.016 * s, rShY - 0.072 * s, rShZ + 0.030 * s, 0.017 * s, 0.017 * s,
-        rShX, rShY - 0.004 * s, rShZ, 0.021 * s, 0.020 * s,
+        rShX + 0.014 * s, rShY - 0.068 * s, rShZ + 0.010 * s, 0.016 * s, 0.016 * s,
+        rShX, rShY - 0.004 * s, rShZ, 0.020 * s, 0.019 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       this.addEllipticalFrustum(
-        rShX + 0.082 * s, rShY - 0.036 * s, rShZ - 0.008 * s, 0.013 * s, 0.013 * s,
-        rShX + 0.016 * s, rShY - 0.072 * s, rShZ + 0.030 * s, 0.017 * s, 0.017 * s,
+        rShX + 0.076 * s, rShY - 0.032 * s, rShZ - 0.014 * s, 0.013 * s, 0.013 * s,
+        rShX + 0.014 * s, rShY - 0.068 * s, rShZ + 0.010 * s, 0.016 * s, 0.016 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
-      this.addBox(rShX + 0.084 * s, rShY - 0.034 * s, rShZ - 0.010 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+      this.addBox(rShX + 0.078 * s, rShY - 0.030 * s, rShZ - 0.015 * s, 0.020 * s, 0.019 * s, 0.017 * s, p.glove, {
         noTop: true, noBottom: true, spec: 0.06
       });
       if (weapon !== 'none') {
         // Buttstock welded tightly into right shoulder pocket while barrel aims cleanly forward along threat/fire sector
-        this.addCompactWeapon3D(weapon, rShX + 0.044 * s, rShY - 0.016 * s, rShZ - 0.012 * s, isRpg ? 0.0 : -0.025, s, p);
+        this.addCompactWeapon3D(weapon, rShX + 0.038 * s, rShY - 0.014 * s, rShZ - 0.016 * s, isRpg ? 0.0 : -0.020, s, p);
       }
     } else if (weapon !== 'none') {
-      // Grenade thrower holds carbine slung tightly across front-left chest while right arm executes full throw swing
-      this.addCompactWeapon3D('rifle', 0.046 * s, (shY - 0.072) * s, -0.024 * s, 0.34, s * 0.92, p);
+      // Grenade thrower holds carbine slung tightly across front-left chest while right arm executes throw swing
+      this.addCompactWeapon3D('rifle', 0.040 * s, (shY - 0.070) * s, -0.022 * s, 0.30, s * 0.90, p);
     }
 
-    // 4. Flared left support arm (+ pronounced shoulder pad + forward handguard grip / optional ballistic shield)
-    const lShX = 0.010 * s;
+    // 4. Tucked left support arm (+ compact shoulder pad + close forward handguard grip / optional ballistic shield)
+    const lShX = 0.008 * s;
     const lShY = (shY - 0.010 + armLiftY * 0.65) * s;
-    const lShZ = -(shZ + 0.008) * s;
-    this.addBox(lShX, lShY - 0.006 * s, lShZ, 0.042 * s, 0.028 * s, 0.036 * s, p.plate, {
+    const lShZ = -(shZ + 0.005) * s;
+    this.addBox(lShX, lShY - 0.006 * s, lShZ, 0.040 * s, 0.026 * s, 0.034 * s, p.plate, {
       taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
     });
     if (hasShield) {
       this.addEllipticalFrustum(
-        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.014 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.010 * s, 0.016 * s, 0.016 * s,
         lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       this.addEllipticalFrustum(
         lShX + 0.080 * s, lShY - 0.046 * s, lShZ + 0.032 * s, 0.013 * s, 0.013 * s,
-        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.014 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.016 * s, lShY - 0.074 * s, lShZ - 0.010 * s, 0.016 * s, 0.016 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       const shieldSteel = [0.076, 0.082, 0.090];
@@ -792,47 +792,47 @@ export class MeshBuilder3D {
       this.addBox(sx + 0.019 * s, sy + 0.102 * s, sz, 0.008 * s, 0.034 * s, 0.104 * s, shieldGlass, { spec: 0.74, heat: 0.28 });
     } else {
       this.addEllipticalFrustum(
-        lShX + 0.034 * s, lShY - 0.072 * s, lShZ - 0.022 * s, 0.016 * s, 0.016 * s,
-        lShX, lShY - 0.004 * s, lShZ, 0.020 * s, 0.019 * s,
+        lShX + 0.028 * s, lShY - 0.068 * s, lShZ - 0.004 * s, 0.015 * s, 0.015 * s,
+        lShX, lShY - 0.004 * s, lShZ, 0.019 * s, 0.018 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
       this.addEllipticalFrustum(
-        lShX + 0.134 * s, lShY - 0.024 * s, lShZ + 0.072 * s, 0.012 * s, 0.012 * s,
-        lShX + 0.034 * s, lShY - 0.072 * s, lShZ - 0.022 * s, 0.016 * s, 0.016 * s,
+        lShX + 0.118 * s, lShY - 0.022 * s, lShZ + 0.056 * s, 0.012 * s, 0.012 * s,
+        lShX + 0.028 * s, lShY - 0.068 * s, lShZ - 0.004 * s, 0.015 * s, 0.015 * s,
         0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
       );
-      this.addBox(lShX + 0.136 * s, lShY - 0.022 * s, lShZ + 0.076 * s, 0.022 * s, 0.020 * s, 0.018 * s, p.glove, {
+      this.addBox(lShX + 0.120 * s, lShY - 0.020 * s, lShZ + 0.058 * s, 0.020 * s, 0.019 * s, 0.017 * s, p.glove, {
         noTop: true, noBottom: true, spec: 0.06
       });
     }
   }
 
   /**
-   * Stage 5.16b Node 2.1: Articulated right throwing arm rooted at shoulder `[0, 0, 0]` for dedicated
-   * overhand grenade wind-up & release (`throwArmSwingDeg >= 55 deg`, cached static VBO, 0 extra rig nodes).
+   * Stage 5.16c Node 3.1: Anatomically proportioned bent right throwing arm rooted at shoulder `[0, 0, 0]`
+   * (zero stretched paddle limb or bloated hand block; compact realistic grenade tucked in palm).
    */
   addThrowerRightArm3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
     const p = this._resolveCompactSoldierPalette(pal, opts);
-    this.addBox(0, -0.004 * s, 0, 0.042 * s, 0.028 * s, 0.036 * s, p.plate, {
+    this.addBox(0, -0.004 * s, 0, 0.040 * s, 0.026 * s, 0.034 * s, p.plate, {
       taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
     });
     this.addEllipticalFrustum(
-      0.074 * s, 0.020 * s, 0.026 * s, 0.017 * s, 0.017 * s,
-      0.0, -0.002 * s, 0.0, 0.022 * s, 0.021 * s,
+      0.058 * s, 0.012 * s, 0.016 * s, 0.016 * s, 0.016 * s,
+      0.0, -0.002 * s, 0.0, 0.020 * s, 0.019 * s,
       0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
     );
     this.addEllipticalFrustum(
-      0.172 * s, 0.062 * s, 0.008 * s, 0.014 * s, 0.014 * s,
-      0.074 * s, 0.020 * s, 0.026 * s, 0.017 * s, 0.017 * s,
+      0.124 * s, 0.046 * s, 0.006 * s, 0.013 * s, 0.013 * s,
+      0.058 * s, 0.012 * s, 0.016 * s, 0.016 * s, 0.016 * s,
       0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
     );
-    this.addBox(0.178 * s, 0.064 * s, 0.006 * s, 0.024 * s, 0.022 * s, 0.020 * s, p.glove, {
+    this.addBox(0.128 * s, 0.048 * s, 0.005 * s, 0.020 * s, 0.018 * s, 0.017 * s, p.glove, {
       noTop: true, noBottom: true, spec: 0.06
     });
     if (opts.holdingGrenade) {
-      this.addCylinder(0.192 * s, 0.080 * s, 0.004 * s, 0.021 * s, 0.021 * s, 0.044 * s, 'y', 6, [0.23, 0.29, 0.19], { spec: 0.28, heat: 0.52 });
-      this.addCylinder(0.192 * s, 0.108 * s, 0.004 * s, 0.008 * s, 0.010 * s, 0.016 * s, 'y', 6, [0.46, 0.48, 0.46], { spec: 0.58 });
+      this.addCylinder(0.136 * s, 0.058 * s, 0.005 * s, 0.014 * s, 0.014 * s, 0.030 * s, 'y', 6, [0.24, 0.30, 0.20], { spec: 0.28, heat: 0.52 });
+      this.addCylinder(0.136 * s, 0.077 * s, 0.005 * s, 0.006 * s, 0.007 * s, 0.010 * s, 'y', 6, [0.48, 0.50, 0.48], { spec: 0.56 });
     }
   }
 
@@ -2491,16 +2491,16 @@ export class UnitRig3D {
         const suppressCrouchK = suppressK * stanceWeight * (1.0 - defenseKneelK * 0.65);
         const kneelK = (n.basePose === 'kneel' && downP <= 0.001) ? (1.0 - moveK) : 0.0;
         const stanceSplay = (isCrouchFlankR || isCrouchFlankL)
-          ? (0.20 * stanceWeight)
+          ? (0.058 * stanceWeight)
           : (isRpgShoulder
-              ? 0.17 * stanceWeight
-              : (kneelK > 0.01 ? 0.19 * kneelK : 0.16 * stanceWeight));
-        const lowCovBonus = anim.inLowCoverCrouch ? (0.10 * stanceWeight * (1.0 - defenseKneelK)) : 0.0;
+              ? 0.050 * stanceWeight
+              : (kneelK > 0.01 ? 0.054 * kneelK : 0.048 * stanceWeight));
+        const lowCovBonus = anim.inLowCoverCrouch ? (0.034 * stanceWeight * (1.0 - defenseKneelK)) : 0.0;
         const stanceLean = ((isCrouchFlankR || isCrouchFlankL)
-          ? (0.19 * stanceWeight)
+          ? (0.088 * stanceWeight)
           : (kneelK > 0.01
-              ? (0.24 * kneelK)
-              : (isRpgShoulder ? 0.16 * stanceWeight : 0.18 * stanceWeight))) + lowCovBonus + 0.11 * suppressCrouchK;
+              ? (0.104 * kneelK)
+              : (isRpgShoulder ? 0.076 * stanceWeight : 0.082 * stanceWeight))) + lowCovBonus + 0.085 * suppressCrouchK;
         // Corridor-aware flank yaw: tightened strictly onto target during any active shot/throw, or tightened forward in Defend!
         const passedFlankYaw = (anim.soldierFlankYaw && n.soldierIdx >= 0 && n.soldierIdx < anim.soldierFlankYaw.length)
           ? anim.soldierFlankYaw[n.soldierIdx]
@@ -2515,26 +2515,26 @@ export class UnitRig3D {
         const stanceYaw = indivShoulderOff;
         const altSign = (sIdx % 2 === 0) ? 1 : -1;
         const stanceStride = kneelK > 0.01
-          ? (n.combatCrouch ? (0.38 * kneelK) : (0.68 * kneelK))
+          ? (n.combatCrouch ? (0.15 * kneelK) : (0.34 * kneelK))
           : isCrouchFlankR
-            ? (0.25 * stanceWeight)
+            ? (0.125 * stanceWeight)
             : isCrouchFlankL
-              ? (-0.25 * stanceWeight)
+              ? (-0.125 * stanceWeight)
               : isRpgShoulder
-                ? (0.23 * stanceWeight)
-                : (altSign * 0.21 * stanceWeight);
+                ? (0.115 * stanceWeight)
+                : (altSign * 0.105 * stanceWeight);
         const rpgReadyK = isRpgShoulder ? stanceWeight : 0.0;
         const effHipY = n.hipY != null ? n.hipY : hipY0;
         let crouchHipDrop = 0;
         if (hasRigidLegs) {
           // Exact rigid-leg ground contact: lowest boot sole/knee stays strictly flush at y = 0.000 (0 sink, 0 floating!)
-          // Stage 5.16b Node 1.3: Deep kneeling "Defend" posture drops pelvis/helmet height >= 35% with rear knee on ground & barrels horizontal!
+          // Stage 5.16c Node 3.2: Compact collected kneeling "Defend" posture drops silhouette >= 25..31% without splayed doll legs!
           if (moveK <= 0.01) {
-            const extraLowCrouch = ((anim.inLowCoverCrouch ? 0.10 : 0.0) + 0.22 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK);
-            const stdAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.08 * crouchK + extraLowCrouch) * stanceWeight));
-            const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 0.92 * defenseKneelK;
-            const effAbsRx = stanceSplay * (1.0 - defenseKneelK) + 0.20 * defenseKneelK;
-            const effLegSy = (1.0 - 0.10 * suppressCrouchK) * (1.0 - 0.50 * defenseKneelK);
+            const extraLowCrouch = ((anim.inLowCoverCrouch ? 0.038 : 0.0) + 0.16 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK);
+            const stdAbsRz = Math.abs(stanceStride) + (kneelK > 0.01 ? 0.0 : ((0.035 * crouchK + extraLowCrouch) * stanceWeight));
+            const effAbsRz = stdAbsRz * (1.0 - defenseKneelK) + 0.52 * defenseKneelK;
+            const effAbsRx = stanceSplay * (1.0 - defenseKneelK) + 0.055 * defenseKneelK;
+            const effLegSy = (1.0 - 0.08 * suppressCrouchK) * (1.0 - 0.48 * defenseKneelK);
             const bootFootHalfX = 0.038;
             const bootHalfZ = 0.020;
             const lowestRelY =
@@ -2562,7 +2562,7 @@ export class UnitRig3D {
         const vRaw0 = Math.max(0, Math.min(1, (typeof sp?.vaultK === 'number' ? sp.vaultK : 0) / 0.28));
         const vBlend0 = vRaw0 * vRaw0 * (3 - 2 * vRaw0);
         const walkLegSwingRad = (downP <= 0.001 && moveK > 0.01)
-          ? Math.abs(Math.sin(stridePhase) * 0.82 * moveK * (1.0 - vBlend0))
+          ? Math.abs(Math.sin(stridePhase) * 0.46 * moveK * (1.0 - vBlend0))
           : 0.0;
 
         st.crouchK = crouchK;
@@ -2570,7 +2570,7 @@ export class UnitRig3D {
         st.defenseKneelK = defenseKneelK;
         st.suppressCrouchK = suppressCrouchK;
         st.extraLowCrouch = (moveK <= 0.01)
-          ? (((anim.inLowCoverCrouch ? 0.10 : 0.0) + 0.22 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK))
+          ? (((anim.inLowCoverCrouch ? 0.038 : 0.0) + 0.16 * suppressCrouchK) * stanceWeight * (1.0 - defenseKneelK))
           : 0.0;
         st.stanceSplay = stanceSplay;
         st.stanceLean = stanceLean;
@@ -2620,22 +2620,34 @@ export class UnitRig3D {
         st.stepOutK = stepOutK;
         st.stepOutSide = stepOutSide;
         st.isRpgStepOut = Boolean(sa && sa.kind === 'launch' && isActor);
-        // Stage 5.9 Node 1.3: Post-stop tactical role separation (point holds front, flankers fan 30..45 deg, rearguard checks rear 0.9..1.2s!)
+        // Stage 5.9 Node 1.3 + Stage 5.16c Node 3.2: Post-stop tactical role separation without permanent sideways rifle twist or pelvis kink!
+        // Whole soldier root pivots 82% of the check angle while torso leads by only 18% (0 unnatural shoulder/pelvis twist), then settles cleanly forward.
         let postStopRoleYaw = 0;
+        let postStopRoleActiveK = 0;
         let rearCheckActive = false;
         if (downP <= 0.001 && !isRunning && !sa && !anim.isEnemyIdle && typeof anim.postStopElapsedSec === 'number' && anim.postStopElapsedSec >= 0) {
           const ps = anim.postStopElapsedSec;
           const openFlanks = !anim.narrowCorridor;
-          const roleRamp = ps < 0.22 ? 0.0 : Math.min(1.0, (ps - 0.22) / 0.38);
-          const roleEase = roleRamp * roleRamp * (3 - 2 * roleRamp);
+          let roleEnv = 0;
+          if (ps >= 0.22 && ps < 0.60) {
+            const uF = (ps - 0.22) / 0.38;
+            roleEnv = uF * uF * (3 - 2 * uF);
+          } else if (ps >= 0.60 && ps < 1.30) {
+            roleEnv = 1.0;
+          } else if (ps >= 1.30 && ps < 1.80) {
+            const uFBack = (ps - 1.30) / 0.50;
+            roleEnv = 1.0 - uFBack * uFBack * (3 - 2 * uFBack);
+          }
           if (sIdx === 0) {
             postStopRoleYaw = 0.0; // Point/vanguard holds forward sector
           } else if (sIdx === 1 && openFlanks) {
-            postStopRoleYaw = -0.63 * stanceWeight * roleEase; // Right flanker sweeps ~36 deg smoothly after settle
+            postStopRoleYaw = -0.58 * stanceWeight * roleEnv; // Right flanker briefly checks ~33 deg sector then settles forward
+            postStopRoleActiveK = roleEnv;
           } else if (sIdx === 2 && openFlanks) {
-            postStopRoleYaw = 0.65 * stanceWeight * roleEase;  // Left flanker sweeps ~37 deg smoothly after settle
+            postStopRoleYaw = 0.60 * stanceWeight * roleEnv;  // Left flanker briefly checks ~34 deg sector then settles forward
+            postStopRoleActiveK = roleEnv;
           } else if (sIdx === 3) {
-            // Rearguard checks rear sector (~142 deg) after initial stop settle, then smoothly returns to front!
+            // Rearguard checks rear sector (~135 deg) with whole-body pivot after stop, then smoothly returns to front!
             let rk = 0;
             if (ps >= 0.22 && ps < 0.62) {
               const uR = (ps - 0.22) / 0.40;
@@ -2647,10 +2659,12 @@ export class UnitRig3D {
               rk = 1.0 - uBack * uBack * (3 - 2 * uBack);
             }
             if (rk > 0.05) rearCheckActive = true;
-            postStopRoleYaw = rk * 2.48 * stanceWeight;
+            postStopRoleYaw = rk * 2.36 * stanceWeight;
+            postStopRoleActiveK = rk;
           }
         }
         st.postStopRoleYaw = postStopRoleYaw;
+        st.postStopRoleActiveK = postStopRoleActiveK;
         st.rearCheckActive = rearCheckActive;
         // Stage 5.9 Node 2.3 + Stage 5.16 Node 1.2: Instinctive grounded duck on hit/incoming fire (ZERO yellow color tint!)
         st.duckK = (downP <= 0.001 && !isRunning && ((sa && sa.kind === 'flinch') || flinchK > 0.02)) ? flinchK : 0;
@@ -2675,10 +2689,10 @@ export class UnitRig3D {
           let pitchLive = (-0.14 * (st.vaultK || 0)) * vBlend + (-0.11 * (st.vaultPrepK || 0)) * sprintW;
           if (!sp.isSprinting && anim.squadAimDelta) yawLive += anim.squadAimDelta;
           if (moveK > 0.01 && sprintW > 0.005) {
-            // Stage 5.16b Node 1.2: Natural vertical weight-transfer stride bob (0.062m in 0.04..0.09m), fading C1-smoothly to 0 on settle/vault!
+            // Stage 5.16c Node 3.2: Restrained heavy tactical stride bob (0.038m in 0.025..0.055m), fading C1-smoothly to 0 on settle/vault!
             const bobWave = 0.5 - 0.5 * Math.cos(stridePhase * 2.0);
-            wyLive += bobWave * 0.062 * moveK * sprintW * sVal;
-            rollLive += Math.sin(stridePhase) * 0.048 * moveK * sprintW;
+            wyLive += bobWave * 0.038 * moveK * sprintW * sVal;
+            rollLive += Math.sin(stridePhase) * 0.018 * moveK * sprintW;
           }
           if (downP > 0.001) {
             const dropK = Math.min(1, downP / 0.45);
@@ -2711,8 +2725,12 @@ export class UnitRig3D {
           ? 0.98
           : (0.42 + 0.30 * defenseKneelK);
         if (alignK > 0.001) ry *= (1.0 - activeEngageAlign * alignK);
+        if (Math.abs(flankYawRad) > 0.001 && (st.postStopRoleActiveK || 0) < 0.99) {
+          ry = flankYawRad * 0.85 * (1.0 - (st.postStopRoleActiveK || 0));
+        }
         if (anim.squadAimDelta) ry += anim.squadAimDelta;
-        ry += flankYawRad + scanYaw;
+        const roleRootWeight = (1.0 - 0.85 * defenseKneelK);
+        ry += (st.postStopRoleYaw || 0) * 0.92 * roleRootWeight + scanYaw;
 
         if (anim.onBridge && n.colShift) {
           tx += n.colShift[0] * 0.45;
@@ -2752,12 +2770,12 @@ export class UnitRig3D {
           ty = targetHipY - hipY0 * Math.cos(rz);
           tx += hipY0 * Math.sin(rz) * 0.42;
         } else {
-          // Grounded vertical crouch drop + springy stride bounce (zero floor sink, zero wide lunge!)
+          // Grounded vertical crouch drop + heavy collected stride bob (zero floor sink, zero wide lunge!)
           ty -= crouchHipDrop;
           if (moveK > 0.01) {
             const bobWaveLocal = 0.5 - 0.5 * Math.cos(stridePhase * 2.0);
-            ty += bobWaveLocal * 0.062 * moveK;
-            rx += Math.sin(stridePhase) * 0.048 * moveK;
+            ty += bobWaveLocal * 0.038 * moveK;
+            rx += Math.sin(stridePhase) * 0.018 * moveK;
           }
           // Compact lunge stays strictly inside cylinder (<= 0.075u!)
           if (sa && sa.kind === 'lunge' && isActor) {
@@ -2805,33 +2823,33 @@ export class UnitRig3D {
           rz -= 0.14 * fU; // head & chest stay lifted slightly above asphalt
         } else {
           const dkT = st.defenseKneelK || 0;
-          ty += st.breath * 0.0038 * (1.0 - 0.5 * dkT) - 0.024 * dkT;
-          scY *= (1.0 + st.breath * 0.012) * (1.0 - 0.14 * dkT);
-          // Vertical tactical crouch tuck + baked combat stance forward lean + deep low kneeling defense brace (barrels aimed horizontally forward!)
-          rz -= (0.055 * st.crouchK + 0.095 * st.woundK + st.stanceLean) * (1.0 - 0.55 * dkT) + 0.36 * dkT + 0.16 * (st.vaultPrepK || 0);
-          ry += st.stanceYaw + (st.postStopRoleYaw || 0) * (1.0 - 0.85 * dkT);
-          rx += st.sideSign * 0.045 * st.woundK;
+          ty += st.breath * 0.0034 * (1.0 - 0.5 * dkT) - 0.032 * dkT;
+          scY *= (1.0 + st.breath * 0.010) * (1.0 - 0.08 * dkT);
+          // Restrained upright-ready combat stance + compact low kneeling Defense brace (0 unnatural shoulder/pelvis kink!)
+          rz -= (0.032 * st.crouchK + 0.075 * st.woundK + st.stanceLean) * (1.0 - 0.65 * dkT) + 0.145 * dkT + 0.10 * (st.vaultPrepK || 0);
+          ry += st.stanceYaw + (st.postStopRoleYaw || 0) * 0.08 * (1.0 - 0.85 * dkT);
+          rx += st.sideSign * 0.035 * st.woundK;
           if ((st.commandSignalK || 0) > 0.01) {
             // Commander raises chest/arm slightly to wave squad forward during 135ms pre-launch micro-pause!
-            rz += 0.14 * st.commandSignalK;
-            ry -= 0.18 * st.commandSignalK;
-            ty += 0.018 * st.commandSignalK;
+            rz += 0.10 * st.commandSignalK;
+            ry -= 0.14 * st.commandSignalK;
+            ty += 0.014 * st.commandSignalK;
           }
           // Enemy idle subtle weapon-check nod
           if (st.chkEnv > 0.005) {
-            rz -= 0.085 * st.chkEnv;
-            ry -= 0.08 * st.chkEnv;
+            rz -= 0.065 * st.chkEnv;
+            ry -= 0.06 * st.chkEnv;
           }
-          // Stage 5.16b Node 1.2: Expressive forward sprint pitch (>= 18 deg), synchronized chest/weapon counter-swing & stride pump!
+          // Stage 5.16c Node 3.2: Restrained tactical run forward pitch (10.5..12.5 deg inside 8..14 deg) & tight chest weapon carry!
           if (st.moveK > 0.01) {
             const runSin = Math.sin(st.stridePhase);
             const runCos = Math.cos(st.stridePhase);
             const pump2 = Math.sin(st.stridePhase * 2.0);
-            rz -= (0.325 + (st.accelLeanRad || 0) * 0.42 + pump2 * 0.058) * st.moveK;
-            rz += 0.11 * (st.brakeRecoilK || 0);
-            ry -= runSin * 0.178 * st.moveK;
-            rx += runSin * 0.084 * st.moveK;
-            tz += runCos * 0.016 * st.moveK;
+            rz -= (0.176 + (st.accelLeanRad || 0) * 0.24 + pump2 * 0.018) * st.moveK;
+            rz += 0.05 * (st.brakeRecoilK || 0);
+            ry -= runSin * 0.058 * st.moveK;
+            rx += runSin * 0.024 * st.moveK;
+            tz += runCos * 0.005 * st.moveK;
           }
           // Aim / Fire (Slot 1 А3) + Stage 5.9 step-out recoil kick back
           if (st.rifleWeldK > 0.005) {
@@ -3023,42 +3041,42 @@ export class UnitRig3D {
             rz += 0.56 * dU * (1 - fU) + 0.38 * fU + sign * 0.06 * fU;
           }
         } else if ((st.vaultK || 0) > 0.002 || st.moveK > 0.01) {
-          // Stage 5.16b Node 1.2: Expressive athletic run stride (high forward knee drive + strong rear boot push-off) & grounded ~0.27m barrier step-over!
+          // Stage 5.16c Node 3.2: Restrained heavy tactical run stride (no cartoon scissor-kick, no lateral splay) & grounded barrier step-over!
           const vRawL = Math.max(0, Math.min(1, (st.vaultK || 0) / 0.24));
           const vBlendL = vRawL * vRawL * (3 - 2 * vRawL);
           const sprintWL = 1.0 - vBlendL;
-          const asymMul = (st.woundK > 0.01 && sign < 0) ? (1.0 - 0.45 * st.woundK) : 1.0;
+          const asymMul = (st.woundK > 0.01 && sign < 0) ? (1.0 - 0.40 * st.woundK) : 1.0;
           const phS = Math.sin(st.stridePhase) * sign;
-          const swingAmp = phS >= 0 ? 0.84 : 0.70;
+          const swingAmp = phS >= 0 ? 0.48 : 0.42;
           const swingRz = st.moveK > 0.01 ? (phS * asymMul * swingAmp * st.moveK) : 0;
-          const kneeDriveLiftY = st.moveK > 0.01 ? (Math.max(0, phS) * 0.036 * st.moveK * sprintWL) : 0;
-          const kneeDriveFwdX = st.moveK > 0.01 ? (Math.max(0, phS) * 0.022 * st.moveK * sprintWL) : 0;
+          const kneeDriveLiftY = st.moveK > 0.01 ? (Math.max(0, phS) * 0.014 * st.moveK * sprintWL) : 0;
+          const kneeDriveFwdX = st.moveK > 0.01 ? (Math.max(0, phS) * 0.008 * st.moveK * sprintWL) : 0;
           const leadWave = Math.sin(st.vaultPhase * Math.PI);
           const trailWave = Math.sin(Math.max(0, st.vaultPhase - 0.16) * Math.PI);
-          const tuckRz = (sign > 0 ? (0.28 + 0.14 * leadWave) : (0.12 + 0.14 * trailWave)) * (st.vaultK || 0);
+          const tuckRz = (sign > 0 ? (0.24 + 0.12 * leadWave) : (0.10 + 0.12 * trailWave)) * (st.vaultK || 0);
           ty += kneeDriveLiftY;
           tx += kneeDriveFwdX;
           rz += swingRz * sprintWL + tuckRz * vBlendL;
-          rx -= sign * (0.045 * Math.max(0, phS) * st.moveK * sprintWL + 0.05 * (st.vaultK || 0) * vBlendL);
+          rx -= sign * (0.012 * Math.max(0, phS) * st.moveK * sprintWL + 0.025 * (st.vaultK || 0) * vBlendL);
         } else if (st.hasRigidLegs) {
-          // Stopped: smoothly settled into baked combat stance, pinned suppressed crouch, OR deep one-knee Defense brace (idleLegSwingRad === 0!)
+          // Stopped: smoothly settled into collected combat stance, pinned suppressed crouch, OR compact low Defense crouch (idleLegSwingRad === 0!)
           const dk = st.defenseKneelK || 0;
           const supK = st.suppressCrouchK || 0;
           const extraLow = st.extraLowCrouch || 0;
           const baseRz = st.kneelK > 0.01
             ? (sign * st.stanceStride)
-            : (sign * (st.stanceStride + 0.08 * st.crouchK + extraLow));
+            : (sign * (st.stanceStride + 0.035 * st.crouchK + extraLow));
           const baseRx = st.stanceSplay > 0.005 ? (-sign * st.stanceSplay) : 0;
           if (dk > 0.005) {
-            const kneelRz = sign > 0 ? 0.92 : -1.14;
-            const kneelRx = -sign * 0.20;
+            const kneelRz = sign > 0 ? 0.52 : -0.60;
+            const kneelRx = -sign * 0.055;
             rz += baseRz * (1.0 - dk) + kneelRz * dk;
             rx += baseRx * (1.0 - dk) + kneelRx * dk;
-            scY *= (1.0 - 0.10 * supK) * (1.0 - 0.50 * dk);
+            scY *= (1.0 - 0.08 * supK) * (1.0 - 0.48 * dk);
           } else {
             rz += baseRz;
             rx += baseRx;
-            if (supK > 0.005) scY *= (1.0 - 0.10 * supK);
+            if (supK > 0.005) scY *= (1.0 - 0.08 * supK);
           }
         } else {
           if (st.kneelK > 0.01) {
