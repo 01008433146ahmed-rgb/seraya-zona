@@ -1160,7 +1160,7 @@ export class GameLoop {
     const fullSnap = { ...snap, killed };
     const is3d = this.uiState.graphicsMode === '3d';
     const fpvActive = Boolean(this.renderer.renderer3d?.isFpvCamActive?.());
-    const blockSecondary = Boolean(this._autoBattle?.active) || shouldBlockSecondaryStrikeCam(attacker, {
+    const blockSecondary = Boolean(this._autoBattle?.active) || Boolean(opts?.suppressDuelCam) || shouldBlockSecondaryStrikeCam(attacker, {
       fpvCamActive: fpvActive,
       handledByInWorldFpv: Boolean(opts?.handledByInWorldFpv)
     });
@@ -1772,6 +1772,15 @@ export class GameLoop {
     if (r?.isDuelCamActive?.() || r3d?.isDuelCamActive?.() || r3d?._reelShotCam) return true;
     if (r?.isStoryMoveCamActive?.() || r3d?.isStoryMoveCamActive?.()) return true;
     if (r?.isCutawayActive?.() || r?.isPipCamActive?.()) return true;
+    if (r3d?.hasActiveOutgoingAttackFx?.()) return true;
+    if ((r3d?._squadCam?.shotHoldMs || 0) > 0) return true;
+    if (r3d?._enemyDirectorActive || (r3d?._enemyDirectorQueue?.length || 0) > 0) return true;
+    const vOvr = this.uiState?.visualHpOverrides;
+    if (vOvr && vOvr.size > 0) {
+      for (const entry of vOvr.values()) {
+        if (entry && entry.holdPreImpact) return true;
+      }
+    }
     return false;
   }
 
@@ -1789,10 +1798,12 @@ export class GameLoop {
     // Inside Bakhmut Polygon (Overview or SquadCam), never auto-hijack focus away from the player's chosen squad!
     if (isBakhmutPolygonScenario(s)) return;
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
-    const session = this._matchSession;
-    const settleMs = Math.max(280, Math.min(360, delayMs || 350));
     const afterMove = Boolean(opts?.afterMove);
     const afterAttack = Boolean(opts?.afterAttack);
+    // Stage 5.16f Node 1.1: Never auto-hijack an active SquadCam immediately after firing (eliminates post-RPG sideways camera throw!)
+    if (afterAttack && this.isSquadCamActive()) return;
+    const session = this._matchSession;
+    const settleMs = Math.max(280, Math.min(afterAttack ? 2400 : 360, delayMs || 350));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -3649,9 +3660,6 @@ export class GameLoop {
     this._clearUndo('undo.blocked_intel');
     this.ui.hideClickFeedback?.();
     this._clearAimLinesForShot(760);
-    if (this.isSquadCamActive()) {
-      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(460, targetX, targetY);
-    }
 
     const atkPan = this._tilePan(u.x, u.y);
     const hitPan = this._tilePan(targetX, targetY);
@@ -3665,9 +3673,14 @@ export class GameLoop {
       { attackerUid: u.uid, isWallBreach: true }
     );
     const impactMs = rpgFx?.impactDelayMs ?? 240;
+    if (this.isSquadCamActive()) {
+      this.renderer?.renderer3d?.triggerSquadCamShotHold?.(Math.max(460, impactMs + 200), targetX, targetY);
+    }
     soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
     this.renderer?.renderer3d?.spawnWallBreach3D?.(targetX, targetY, u.x, u.y, impactMs);
-    this.renderer?.triggerCameraShake?.(0.38, 195, impactMs);
+    if (!this.renderer?.renderer3d?.available) {
+      this.renderer?.triggerCameraShake?.(0.38, 195, impactMs);
+    }
     this.renderer?.scheduleMatchAudio?.(impactMs, () => {
       soundEngine.playExplosion(1.18, { pan: hitPan });
       soundEngine.playStructureCollapse(false, hitPan);
@@ -6522,24 +6535,34 @@ export class GameLoop {
         this.panToUnitWithRadius(u, [], false);
       }
       this._applyUnitCameraDistance(u);
+      if (!opts?.fromTactSync && !opts?.silent) {
+        this.renderer?.renderer3d?.ensureOverviewCameraClearUnitLos?.(this.state, u);
+      }
     }
     if (!opts?.skipHud) {
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
     }
     if (isBakhmutPolygonScenario(this.state)) {
-      const stayedInSquadCam = this._syncPolygonLabyrinthCamera({
-        silent: Boolean(opts?.silent),
-        preserveActiveSquadCam: wasInSquadCam && !opts?.allowExitSquadCam
-      });
-      // Guarantee camera & focus ALWAYS move onto u when switching in Overview or SquadCam!
-      if (!stayedInSquadCam && u && !opts?.noCamera) {
-        this.panToUnitWithRadius(u, [], false, { forceCenter: true });
-        this._applyUnitCameraDistance(u);
+      if (!opts?.noCamera) {
+        const stayedInSquadCam = this._syncPolygonLabyrinthCamera({
+          silent: Boolean(opts?.silent),
+          preserveActiveSquadCam: wasInSquadCam && !opts?.allowExitSquadCam
+        });
+        // Guarantee camera & focus ALWAYS move onto u when switching in Overview or SquadCam!
+        if (!stayedInSquadCam && u) {
+          this.panToUnitWithRadius(u, [], false, { forceCenter: true });
+          this._applyUnitCameraDistance(u);
+          if (!opts?.fromTactSync && !opts?.silent) {
+            this.renderer?.renderer3d?.ensureOverviewCameraClearUnitLos?.(this.state, u);
+          }
+        }
       }
     } else if (this.uiState.immersionCamMode) {
-      this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
-    } else if (wasInSquadCam || this.isSquadCamActive()) {
+      if (!opts?.noCamera) {
+        this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
+      }
+    } else if ((wasInSquadCam || this.isSquadCamActive()) && !opts?.noCamera) {
       if (u && u.alive && u.team === 'player') {
         this.uiState.squadCamActive = true;
         this.uiState.squadCamUnitId = u.uid;
@@ -8472,8 +8495,21 @@ export class GameLoop {
     if (res?.ok) {
       this._advanceOnboarding('attack_or_hq');
       this._processCombatAchievements(attacker, res);
-      // Keep squad & camera anchored in place after grenade throw (no camera jump to target tile!)
-      if (!isGrenadeAttack) {
+      // Keep squad & camera anchored in place after grenade throw or short-range RPG-7 (no secondary camera jump!)
+      const skipShortRpgFocus = Boolean(
+        activeAssWpnCore === 'rpg' && (
+          this.isSquadCamActive() ||
+          this.renderer?.renderer3d?.camera?.isTileInSafeDeadzone?.(
+            pending.tx,
+            pending.ty,
+            getElevation(this.state, pending.tx, pending.ty),
+            this.renderer.renderer3d.viewW,
+            this.renderer.renderer3d.viewH,
+            0.84
+          )
+        )
+      );
+      if (!isGrenadeAttack && !skipShortRpgFocus) {
         this._focusImpactZoneAfterAttack(pending.tx, pending.ty);
       }
       this._markTurnStep('strike');
@@ -8580,8 +8616,8 @@ export class GameLoop {
     }
     if (inSquadCamShot) {
       const holdMs = activeAssaultWeapon === 'rpg'
-        ? 460
-        : (attacker.typeId === 'tnk' || attacker.typeId === 'mor' || attacker.typeId === 'mrl' ? 480 : 440);
+        ? (isSyncedOrdnance3D ? 1180 : 460)
+        : (isSyncedOrdnance3D ? 1050 : (attacker.typeId === 'tnk' || attacker.typeId === 'mor' || attacker.typeId === 'mrl' ? 480 : 440));
       this.renderer?.renderer3d?.triggerSquadCamShotHold?.(holdMs, pending.tx, pending.ty);
     }
     let impactDelivered = false;
@@ -8720,11 +8756,12 @@ export class GameLoop {
             }
             r3dNow?.invalidateAmbushOverlays?.();
             this._triggerTerrainCollapses(res?.terrainChanges);
+            const has3dImpulse = Boolean(r3dNow?.available);
             if (fxMode === 'grenade') {
-              this.renderer?.triggerCameraShake?.(0.28, 165, 0);
+              if (!has3dImpulse) this.renderer?.triggerCameraShake?.(0.28, 165, 0);
               soundEngine.playExplosion(0.88, { pan: hitPan });
             } else {
-              this.renderer?.triggerCameraShake?.(0.38, 195, 0);
+              if (!has3dImpulse) this.renderer?.triggerCameraShake?.(0.38, 195, 0);
               soundEngine.playExplosion(1.18, { pan: hitPan });
             }
             if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || totalBonusDmg > 0 || (defenderBefore && !defenderBefore.alive))) {
@@ -8963,7 +9000,8 @@ export class GameLoop {
     this._triggerDuelOrSnapshot(attacker, preSnap, res, pending.tx, pending.ty, {
       handledByInWorldFpv: Boolean(pipSpec1?._usedInWorldFpv),
       preStrikeDelayMs: usedDemo3dPip ? 3200 : syncedGhostDelayMs,
-      suppressExplosion: isSyncedOrdnance3D
+      suppressExplosion: isSyncedOrdnance3D,
+      suppressDuelCam: isSyncedOrdnance3D
     });
     if (areaSnaps.length > 0) {
       this._registerAreaPreStrikeGhosts(

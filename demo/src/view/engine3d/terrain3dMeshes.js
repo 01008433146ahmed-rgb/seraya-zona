@@ -2450,46 +2450,75 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           ? (isOpenSector ? Math.max(1.35, (anchor?.y || 1.48) + 0.18) : Math.max(2.65, (anchor?.y || 3.8) + 0.35))
           : blockFullH;
         const cutawayData = buildBuildingCutawayPlanMesh(variant, isEnterable);
-        // Stage 3: Matte grey-white frost/snow rim along building foundation curbs & low street ledges (strictly below cutaway plane -> 0 floating!)
-        if (!isOpenSector) {
-          const plinthRimY = topY + 0.034;
-          const ledgeRimY = topY + 0.62;
-          const rimCol = [0.54, 0.58, 0.63];
-          snowRim.addBox(cx, plinthRimY, cz - 0.72, 1.66, 0.026, 0.12, rimCol, { spec: 0.08, heat: 0.02 });
-          snowRim.addBox(cx, plinthRimY, cz + 0.72, 1.66, 0.026, 0.12, rimCol, { spec: 0.08, heat: 0.02 });
-          snowRim.addBox(cx - 0.84, plinthRimY, cz, 0.12, 0.026, 1.34, rimCol, { spec: 0.08, heat: 0.02 });
-          snowRim.addBox(cx + 0.84, plinthRimY, cz, 0.12, 0.026, 1.34, rimCol, { spec: 0.08, heat: 0.02 });
-          snowRim.addBox(cx, ledgeRimY, cz - 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
-          snowRim.addBox(cx, ledgeRimY, cz + 0.68, 1.54, 0.022, 0.065, rimCol, { spec: 0.08, heat: 0.02 });
-        }
-        // Stage 3.6 + 5.1: Exact static facade & roof bounds matching addBuildingVariant (0 runtime GC!)
+        // Stage 3 + 5.16f: Matte grey-white frost/snow rim strictly at grounded plinth level (<= 0.034m, 0 floating above 0.45m cutaway!)
         const facadeSpec = !isEnterable
           ? {
-              cxOff: 0, czOff: 0, w: 1.66, d: 1.46, h: Math.max(2.2, blockFullH || 2.95), yStart: 0.40, winH: 1.90, floors: 2, cols: 3,
-              roofSpec: { cxOff: 0, czOff: 0, w: 1.62, d: 1.42, yOff: Math.max(2.2, blockFullH || 2.95) + 0.030 }
+              cxOff: 0, czOff: 0, w: variant === 2 ? 1.68 : 1.60, d: variant === 2 ? 1.38 : 1.32,
+              h: Math.max(2.2, blockFullH || 2.95), yStart: 0.40, winH: 1.90, floors: 2, cols: 3,
+              roofSpec: { cxOff: 0, czOff: 0, w: variant === 2 ? 1.68 : 1.60, d: variant === 2 ? 1.38 : 1.32, yOff: Math.max(2.2, blockFullH || 2.95) + 0.030 }
             }
-          : variant === 0
-            ? {
-                cxOff: 0, czOff: 0, w: 1.60, d: 1.30, h: isDamaged ? 4.95 : 6.10, yStart: 0.34, winH: (isDamaged ? 4.95 : 6.10) - 0.52, floors: isDamaged ? 4 : 5, cols: 4,
-                roofSpec: { cxOff: 0, czOff: 0, w: 1.60, d: 1.30, yOff: (isDamaged ? 4.95 : 6.10) + 0.146 }
-              }
-            : variant === 1
-              ? {
-                  cxOff: 0, czOff: 0, w: 1.60, d: 1.32, h: isDamaged ? 3.55 : 4.10, yStart: 0.36, winH: (isDamaged ? 3.55 : 4.10) - 0.54, floors: 3, cols: 4,
-                  roofSpec: { cxOff: 0, czOff: 0, w: 1.00, d: 0.68, yOff: (isDamaged ? 3.55 : 4.10) + 0.368, rimW: 1.66, rimD: 1.38, rimYOff: (isDamaged ? 3.55 : 4.10) + 0.036 }
-                }
-              : variant === 2
+          : isOpenSector
+            ? (variant === 0
                 ? {
-                    cxOff: 0, czOff: 0, w: 1.68, d: 1.40, h: 3.25, yStart: 1.65, winH: 1.05, floors: 1, cols: 2,
-                    roofSpec: { cxOff: 0, czOff: 0, w: 0.62, d: 0.94, yOff: 3.25 + 0.220, rimW: 1.62, rimD: 1.34, rimYOff: 3.25 + 0.348 }
+                    cxOff: 0, czOff: 0, w: 1.34, d: 1.04, h: isDamaged ? 1.14 : 1.30, yStart: 0.30, winH: (isDamaged ? 1.14 : 1.30) - 0.36, floors: 1, cols: 2,
+                    roofSpec: { cxOff: 0, czOff: 0, w: 1.34, d: 1.04, yOff: (isDamaged ? 1.14 : 1.30) + 0.35 }
                   }
-                : {
-                    cxOff: -0.12, czOff: -0.22, w: 1.42, d: 0.80, h: isDamaged ? 4.10 : 4.95, yStart: 0.34, winH: (isDamaged ? 4.10 : 4.95) - 0.52, floors: 4, cols: 3,
-                    roofSpec: {
-                      cxOff: -0.12, czOff: -0.22, w: 1.42, d: 0.80, yOff: (isDamaged ? 4.10 : 4.95) + 0.098,
-                      wing2: { cxOff: -0.36, czOff: 0.28, w: 0.84, d: 0.74, yOff: (isDamaged ? 4.10 : 4.95) * 0.88 + 0.024 }
+                : variant === 1
+                  ? {
+                      cxOff: 0, czOff: 0, w: 1.44, d: 1.12, h: isDamaged ? 2.05 : 2.38, yStart: 0.32, winH: (isDamaged ? 2.05 : 2.38) - 0.44, floors: 2, cols: 3,
+                      roofSpec: { cxOff: 0, czOff: 0, w: 1.44, d: 1.12, yOff: (isDamaged ? 2.05 : 2.38) + 0.34 }
                     }
-                  };
+                  : variant === 2
+                    ? {
+                        cxOff: 0, czOff: 0, w: 1.52, d: 1.10, h: isDamaged ? 1.30 : 1.48, yStart: 0.48, winH: 0.72, floors: 1, cols: 2,
+                        roofSpec: { cxOff: 0, czOff: 0, w: 1.52, d: 1.10, yOff: (isDamaged ? 1.30 : 1.48) + 0.32 }
+                      }
+                    : {
+                        cxOff: -0.14, czOff: -0.16, w: 1.22, d: 0.74, h: isDamaged ? 1.20 : 1.36, yStart: 0.30, winH: (isDamaged ? 1.20 : 1.36) - 0.36, floors: 1, cols: 2,
+                        roofSpec: {
+                          cxOff: -0.14, czOff: -0.16, w: 1.22, d: 0.74, yOff: (isDamaged ? 1.20 : 1.36) + 0.30,
+                          wing2: { cxOff: -0.38, czOff: 0.34, w: 0.70, d: 0.54, yOff: 1.13 }
+                        }
+                      })
+            : variant === 0
+              ? {
+                  cxOff: 0, czOff: 0, w: 1.60, d: 1.30, h: isDamaged ? 4.95 : 6.10, yStart: 0.34, winH: (isDamaged ? 4.95 : 6.10) - 0.52, floors: isDamaged ? 4 : 5, cols: 4,
+                  roofSpec: { cxOff: 0, czOff: 0, w: 1.60, d: 1.30, yOff: (isDamaged ? 4.95 : 6.10) + 0.146 }
+                }
+              : variant === 1
+                ? {
+                    cxOff: 0, czOff: 0, w: 1.60, d: 1.32, h: isDamaged ? 3.55 : 4.10, yStart: 0.36, winH: (isDamaged ? 3.55 : 4.10) - 0.54, floors: 3, cols: 4,
+                    roofSpec: { cxOff: 0, czOff: 0, w: 1.00, d: 0.68, yOff: (isDamaged ? 3.55 : 4.10) + 0.368, rimW: 1.66, rimD: 1.38, rimYOff: (isDamaged ? 3.55 : 4.10) + 0.036 }
+                  }
+                : variant === 2
+                  ? {
+                      cxOff: 0, czOff: 0, w: 1.68, d: 1.40, h: 3.25, yStart: 1.65, winH: 1.05, floors: 1, cols: 2,
+                      roofSpec: { cxOff: 0, czOff: 0, w: 0.62, d: 0.94, yOff: 3.25 + 0.220, rimW: 1.62, rimD: 1.34, rimYOff: 3.25 + 0.348 }
+                    }
+                  : {
+                      cxOff: -0.12, czOff: -0.22, w: 1.42, d: 0.80, h: isDamaged ? 4.10 : 4.95, yStart: 0.34, winH: (isDamaged ? 4.10 : 4.95) - 0.52, floors: 4, cols: 3,
+                      roofSpec: {
+                        cxOff: -0.12, czOff: -0.22, w: 1.42, d: 0.80, yOff: (isDamaged ? 4.10 : 4.95) + 0.098,
+                        wing2: { cxOff: -0.36, czOff: 0.28, w: 0.88, d: 0.78, yOff: (isDamaged ? 4.10 : 4.95) * 0.88 + 0.024 }
+                      }
+                    };
+        if (!isOpenSector) {
+          const plinthRimY = topY + 0.030;
+          const rimCol = [0.54, 0.58, 0.63];
+          if (isEnterable && variant === 3) {
+            snowRim.addBox(cx - 0.12, plinthRimY, cz - 0.63, 1.44, 0.024, 0.08, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx - 0.36, plinthRimY, cz + 0.68, 0.90, 0.024, 0.08, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx - 0.83, plinthRimY, cz + 0.02, 0.08, 0.024, 1.30, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx + 0.60, plinthRimY, cz - 0.22, 0.08, 0.024, 0.82, rimCol, { spec: 0.08, heat: 0.02 });
+          } else {
+            const rW = facadeSpec.w || 1.60;
+            const rD = facadeSpec.d || 1.32;
+            snowRim.addBox(cx, plinthRimY, cz - rD * 0.5 - 0.02, rW + 0.04, 0.024, 0.09, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx, plinthRimY, cz + rD * 0.5 + 0.02, rW + 0.04, 0.024, 0.09, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx - rW * 0.5 - 0.02, plinthRimY, cz, 0.09, 0.024, rD, rimCol, { spec: 0.08, heat: 0.02 });
+            snowRim.addBox(cx + rW * 0.5 + 0.02, plinthRimY, cz, 0.09, 0.024, rD, rimCol, { spec: 0.08, heat: 0.02 });
+          }
+        }
         buildings.push({
           key: `bldg:${gx},${gy}`,
           cutKey: `bldg_cut:${gx},${gy}`,
@@ -2508,7 +2537,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           hasDoorway: isEnterable,
           hasInteriorPartitions: isEnterable,
           isBlockedCourtyard: !isEnterable,
-          data: bMb.build(),
+          _bMb: bMb,
+          data: null,
           cutawayData,
           winGlowData: winGlowMb ? winGlowMb.build() : null
         });
@@ -2812,16 +2842,18 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     };
     const addAlleyWallSconce = (b, dirX, dirZ, isEmerg, isFlick) => {
       const mountY = b.wy + 2.42;
-      // Seat wall bracket strictly flush into the building's exact facade wall (handles Variant 3 L-shape offsets -> 0 floating gap!)
+      // Seat wall bracket strictly into the host building's own cutaway mesh so cutaway slices wall sconces cleanly (0 floating sky strips!)
       const [wallX, wallZ] = getBldgWallFaceXZ(b, dirX, dirZ);
       const lampX = wallX + dirX * 0.22;
       const lampZ = wallZ + dirZ * 0.22;
-      solid.addBox(wallX, mountY, wallZ, 0.09, 0.14, 0.09, [0.18, 0.19, 0.21], { spec: 0.24 });
-      solid.addCylinder((wallX + lampX) * 0.5, mountY + 0.02, (wallZ + lampZ) * 0.5, 0.015, 0.015, 0.24, dirX !== 0 ? 'x' : 'z', 5, [0.20, 0.21, 0.23], { spec: 0.26 });
-      solid.addBeveledBox(lampX, mountY + 0.04, lampZ, 0.15, 0.05, 0.15, [0.15, 0.16, 0.18], 0.01, { spec: 0.28 });
-      // Bake matte dark glass bulb globe so distant street corridors have 0 baked floating "star" dots;
-      // active glow & downward cone are rendered dynamically within strict distance cutoff for intact lamps only!
-      solid.addSmoothEllipsoid(lampX, mountY - 0.01, lampZ, 0.068, 0.044, 0.068, [0.24, 0.23, 0.22], { rings: 4, segs: 8, spec: 0.32, heat: 0.06 });
+      const hostMb = b._bMb || solid;
+      const ox = b._bMb ? b.wx : 0;
+      const oy = b._bMb ? b.wy : 0;
+      const oz = b._bMb ? b.wz : 0;
+      hostMb.addBox(wallX - ox, mountY - oy, wallZ - oz, 0.09, 0.14, 0.09, [0.18, 0.19, 0.21], { spec: 0.24 });
+      hostMb.addCylinder((wallX + lampX) * 0.5 - ox, mountY + 0.02 - oy, (wallZ + lampZ) * 0.5 - oz, 0.015, 0.015, 0.24, dirX !== 0 ? 'x' : 'z', 5, [0.20, 0.21, 0.23], { spec: 0.26 });
+      hostMb.addBeveledBox(lampX - ox, mountY + 0.04 - oy, lampZ - oz, 0.15, 0.05, 0.15, [0.15, 0.16, 0.18], 0.01, { spec: 0.28 });
+      hostMb.addSmoothEllipsoid(lampX - ox, mountY - 0.01 - oy, lampZ - oz, 0.068, 0.044, 0.068, [0.24, 0.23, 0.22], { rings: 4, segs: 8, spec: 0.32, heat: 0.06 });
       if (streetLamps.length < 32) {
         streetLamps.push({
           id: streetLamps.length,
@@ -2891,46 +2923,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addChemLight3D(kx, sampleGroundY(kx, kz) + (tileCur?.type === 'road' ? 0.068 : 0.008), kz, (hash % 7) * 0.45, (chemLightsPlaced % 3) === 2);
           chemLightsPlaced++;
         }
-        // Across-alley East-West facade span (2nd-3rd floor anchor height synced to exact facade planes)
-        if (leftB && rightB && (hash % 3 !== 0)) {
-          const maxH = Math.min(leftB.fullHeight || 3.6, rightB.fullHeight || 3.6);
-          const baseAnchorY = Math.max(2.85, Math.min(4.40, maxH * 0.64));
-          const [x0, zLBase] = getBldgWallFaceXZ(leftB, 1, 0);
-          const [x1, zRBase] = getBldgWallFaceXZ(rightB, -1, 0);
-          const strands = (hash % 2 === 0) ? 2 : 3;
-          for (let st = 0; st < strands; st++) {
-            const zOff = (st - (strands - 1) * 0.5) * 0.28 + ((hash % 7) - 3) * 0.03;
-            const y0 = leftB.wy + baseAnchorY - st * 0.14;
-            const y1 = rightB.wy + baseAnchorY - (strands - 1 - st) * 0.12;
-            const sag = 0.28 + st * 0.08 + ((hash + st) % 3) * 0.04;
-            addFacadeCatenary(x0, y0, zLBase + zOff, x1, y1, zRBase - zOff * 0.45, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
-          }
-        }
-        // Across-alley North-South facade span (2nd-3rd floor anchor height synced to exact facade planes)
-        if (northB && southB && (hash % 3 !== 1)) {
-          const maxH = Math.min(northB.fullHeight || 3.6, southB.fullHeight || 3.6);
-          const baseAnchorY = Math.max(2.85, Math.min(4.35, maxH * 0.63));
-          const [xNBase, z0] = getBldgWallFaceXZ(northB, 0, 1);
-          const [xSBase, z1] = getBldgWallFaceXZ(southB, 0, -1);
-          const strands = (hash % 2 === 1) ? 2 : 3;
-          for (let st = 0; st < strands; st++) {
-            const xOff = (st - (strands - 1) * 0.5) * 0.28 + ((hash % 5) - 2) * 0.04;
-            const y0 = northB.wy + baseAnchorY - st * 0.13;
-            const y1 = southB.wy + baseAnchorY - (strands - 1 - st) * 0.11;
-            const sag = 0.28 + st * 0.075 + ((hash + st) % 3) * 0.04;
-            addFacadeCatenary(xNBase + xOff, y0, z0, xSBase - xOff * 0.45, y1, z1, sag, st === 0 ? 0.012 : 0.009, st === 0 ? wireColDark : wireColSoot);
-          }
-        }
-        // Occasional diagonal corner-to-corner overhead guy-wire across open intersections
-        if (!leftB && !rightB && (hash % 4 === 0)) {
-          const nwB = bldgByCoord.get(`${gx - 1},${gy - 1}`);
-          const seB = bldgByCoord.get(`${gx + 1},${gy + 1}`);
-          if (nwB && seB) {
-            const maxH = Math.min(nwB.fullHeight || 3.2, seB.fullHeight || 3.2);
-            const hAnchor = Math.max(2.50, Math.min(3.75, maxH * 0.68));
-            addFacadeCatenary(nwB.wx + 0.66, nwB.wy + hAnchor, nwB.wz + 0.62, seB.wx - 0.66, seB.wy + hAnchor - 0.10, seB.wz - 0.62, 0.42, 0.011, wireColDark);
-          }
-        }
+        // Stage 5.16f Node 3: Keep overhead cables strictly on grounded street utility poles (`prop:streetWires`),
+        // omitting un-cuttable 2nd/3rd-floor facade-to-facade spans in `solid` that hung in mid-air when buildings cut away.
       }
     }
     // Keep rooftops free of high-altitude ember dots so distant building silhouettes stay clean against the night sky
@@ -3110,6 +3104,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
       if (bestX) emitPoleCatenarySpan(pA, bestX, true);
       if (bestZ) emitPoleCatenarySpan(pA, bestZ, false);
+    }
+  }
+
+  for (let bi = 0; bi < buildings.length; bi++) {
+    const b = buildings[bi];
+    if (b && b._bMb) {
+      b.data = b._bMb.build();
+      delete b._bMb;
     }
   }
 
