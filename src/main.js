@@ -4060,10 +4060,11 @@ export class GameLoop {
         }
       ], lang);
       soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(shooter.x, shooter.y) });
+      const roundedOwDmg = Math.max(0, Math.round(Number(dmg) || 0));
       this.renderer?.spawnFloatingText?.(
         movingEnemy.x,
         movingEnemy.y,
-        `${t(lang, 'pill.street_overwatch')} -${dmg}`,
+        roundedOwDmg > 0 ? `${t(lang, 'pill.street_overwatch')} -${roundedOwDmg}` : t(lang, 'pill.street_overwatch'),
         '#2dd4bf',
         110,
         1900
@@ -5394,30 +5395,37 @@ export class GameLoop {
       if (target?.team === 'player' && this.isSquadCamActive()) {
         this.ui?.registerOffscreenThreatAlert?.(fromX, fromY, { kind: 'ambush', ttlMs: 3800 });
       }
-      this.renderer?.spawnCombatEvents?.(
-        [
-          {
-            type: 'projectile',
-            warhead: wDef?.warhead || 'kinetic',
-            animType: wTypeId === 'atg' ? 'missile' : 'tracer',
-            spriteType: wDef?.spriteType || wTypeId,
-            fromX,
-            fromY,
-            toX,
-            toY,
-            team: watcher?.team || 'enemy'
-          },
-          {
-            type: 'damage',
-            unitId: target?.uid ?? ow.targetId,
-            x: toX,
-            y: toY,
-            amount: dmg,
-            killed
-          }
-        ],
-        lang
-      );
+      const owCombatEvents = [
+        {
+          type: 'projectile',
+          warhead: wDef?.warhead || 'kinetic',
+          animType: wTypeId === 'atg' ? 'missile' : 'tracer',
+          spriteType: wDef?.spriteType || wTypeId,
+          fromX,
+          fromY,
+          toX,
+          toY,
+          team: watcher?.team || 'enemy'
+        }
+      ];
+      if (dmg > 0 || killed) {
+        owCombatEvents.push({
+          type: 'damage',
+          unitId: target?.uid ?? ow.targetId,
+          x: toX,
+          y: toY,
+          amount: dmg,
+          killed
+        });
+      } else {
+        owCombatEvents.push({
+          type: 'miss',
+          unitId: target?.uid ?? ow.targetId,
+          x: toX,
+          y: toY
+        });
+      }
+      this.renderer?.spawnCombatEvents?.(owCombatEvents, lang);
       soundEngine.playShot(wDef?.warhead || 'kinetic', wDef?.spriteType || wTypeId, {
         pan: this._tilePan(ow.fromX ?? watcher?.x, ow.fromY ?? watcher?.y)
       });
@@ -5918,9 +5926,11 @@ export class GameLoop {
       if (finishFloaterShown || !this.state || res?.jammed) return;
       finishFloaterShown = true;
       const lang = this.state.lang || 'ru';
+      const roundedFpvDmg = Math.max(0, Math.round(Number(primaryDmg) || 0));
+      if (!killedNow && roundedFpvDmg <= 0) return;
       const txt = killedNow
         ? t(lang, 'fpv3d.result_killed_float')
-        : t(lang, 'fpv3d.result_dmg_float', { dmg: primaryDmg || Math.max(1, Math.round(aDef.damage || 25)), hp: remainingHp, maxHp: maxHpVal });
+        : t(lang, 'fpv3d.result_dmg_float', { dmg: roundedFpvDmg, hp: remainingHp, maxHp: maxHpVal });
       this.renderer?.spawnFloatingText?.(tx, ty, txt, killedNow ? '#f87171' : '#fbbf24', 0, 2250);
     };
 
@@ -7223,10 +7233,11 @@ export class GameLoop {
         Boolean(unit?.spotted || (fogP?.[ev.y]?.[ev.x] === 0 && unit?.concealedFor?.player !== true));
       if (!isVisible) continue;
       const uDef = getUnitType(ev.typeId);
-      if (ev.type === 'field_dressing' && (ev.healed || 0) > 0) {
+      const healedRounded = Math.round(Number(ev.healed) || 0);
+      if (ev.type === 'field_dressing' && healedRounded > 0) {
         const verbKind = getFieldRecoveryVerbKind(ev.typeId);
         const floatCol = verbKind === 'dressing' ? '#4ade80' : '#38bdf8';
-        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, floatCol, 0, 1700);
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} HP`, floatCol, 0, 1700);
         const hasCharges = ev.dressingsAfter != null && ev.maxDressings != null;
         const logKey =
           verbKind === 'maintenance'
@@ -7251,8 +7262,8 @@ export class GameLoop {
           },
           isTurningPoint: false
         });
-      } else if (ev.type === 'field_repair' && (ev.healed || 0) > 0) {
-        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${ev.healed} HP`, '#38bdf8', 0, 1700);
+      } else if (ev.type === 'field_repair' && healedRounded > 0) {
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} HP`, '#38bdf8', 0, 1700);
         this._pushCombatLog({
           x: ev.x,
           y: ev.y,
@@ -7354,7 +7365,12 @@ export class GameLoop {
       UnitManager.startTeamTurn(this.state, 'enemy');
       this._applyVeterancyUrbanStealth(this.state);
       if (this.state.lastTurnDamageEvents?.length) {
-        this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
+        const turnDmgEvs = this.state.lastTurnDamageEvents.filter(
+          (ev) => !ev || ev.type !== 'damage' || Math.round(Number(ev.amount ?? ev.damage ?? 0)) > 0
+        );
+        if (turnDmgEvs.length) {
+          this.renderer?.spawnCombatEvents(turnDmgEvs, this.state.lang);
+        }
       }
       if (!wasReserveTriggered && this.state.reserveTriggered) {
         const sp0 = this.state.reserveSpawnCoords?.[0] || { x: 0, y: 2 };
@@ -7652,7 +7668,12 @@ export class GameLoop {
       }
       this.renderer?.renderer3d?.vfx?.decayCraterEmbersOnTurn?.();
       if (this.state.lastTurnDamageEvents?.length) {
-        this.renderer?.spawnCombatEvents(this.state.lastTurnDamageEvents, this.state.lang);
+        const turnDmgEvs = this.state.lastTurnDamageEvents.filter(
+          (ev) => !ev || ev.type !== 'damage' || Math.round(Number(ev.amount ?? ev.damage ?? 0)) > 0
+        );
+        if (turnDmgEvs.length) {
+          this.renderer?.spawnCombatEvents(turnDmgEvs, this.state.lang);
+        }
       }
       resetHommHqTurnSlot(this.state);
       this._resetTurnStepTracker();
@@ -9877,8 +9898,8 @@ export class GameLoop {
               if (tgAmmoBat) {
                 this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
                 this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
-              } else if ((tg.hpRestored || 0) > 0) {
-                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${tg.hpRestored} HP`, '#4ade80', 0);
+              } else if (Math.round(Number(tg.hpRestored) || 0) > 0) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} HP`, '#4ade80', 0);
               }
               if (tg.woundedEvacuated) {
                 this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -10032,8 +10053,8 @@ export class GameLoop {
               if (tgAmmoBat) {
                 this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
                 this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
-              } else if ((tg.hpRestored || 0) > 0) {
-                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${tg.hpRestored} HP`, '#4ade80', 0);
+              } else if (Math.round(Number(tg.hpRestored) || 0) > 0) {
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} HP`, '#4ade80', 0);
               }
               if (tg.woundedEvacuated) {
                 this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -14663,11 +14684,11 @@ export class GameLoop {
                 arcLbl,
                 Math.round(760 / spd)
               );
-            } else if ((tg.hpRestored || 0) > 0) {
+            } else if (Math.round(Number(tg.hpRestored) || 0) > 0) {
               this.renderer?.spawnFloatingText?.(
                 tg.x,
                 tg.y,
-                `+${tg.hpRestored} HP`,
+                `+${Math.round(Number(tg.hpRestored) || 0)} HP`,
                 '#4ade80',
                 0,
                 Math.round(850 / spd)
