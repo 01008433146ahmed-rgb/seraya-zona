@@ -42,6 +42,9 @@ const COPY_ENTRIES = [
   { src: 'src/platform/vkplayBridge.js', dst: 'src/platform/vkplayBridge.js', isFile: true },
   { src: 'assets/audio/radio', dst: 'assets/audio/radio', isFile: false },
   { src: 'assets/audio/sfx', dst: 'assets/audio/sfx', isFile: false },
+  { src: 'assets/audio/ambience', dst: 'assets/audio/ambience', isFile: false },
+  { src: 'assets/audio/music', dst: 'assets/audio/music', isFile: false },
+  { src: 'assets/audio/voice', dst: 'assets/audio/voice', isFile: false },
   { src: 'assets/models', dst: 'assets/models', isFile: false },
   { src: 'vendor/three', dst: 'vendor/three', isFile: false },
   { src: 'vendor/three-quarks', dst: 'vendor/three-quarks', isFile: false }

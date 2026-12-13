@@ -565,6 +565,7 @@ export class GameLoop {
     }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
+    soundEngine.setMusicState?.('menu');
     this._startRenderLoop();
     // RC3 VK Play: resend VKWebAppInit postMessage once scene/menu is mounted inside iframe
     vkPlayBridge.notifySceneReady();
@@ -808,6 +809,7 @@ export class GameLoop {
     this.ui.updateHud(this.state, this.uiState);
     this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');
+    soundEngine.setMusicState?.('combat');
 
     // Auto-start slow cinematic Pre-Battle "Who's Who" Flyover in Campaign, Free Battle & Dev Auto-Battle!
     const wantAutoBattle = Boolean(launchConfig?.autoBattleDoctrine);
@@ -2015,6 +2017,7 @@ export class GameLoop {
     this._clearUndo('undo.blocked_empty');
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
+    soundEngine.setMusicState?.('menu');
   }
 
   toggleLanguage() {
@@ -2661,6 +2664,7 @@ export class GameLoop {
       this._recomputeHighlights();
       this.ui.updateHud(this.state, this.uiState);
       soundEngine.startAmbient(this.state.weather || 'clear');
+    soundEngine.setMusicState?.('combat');
       soundEngine.playAdvisorPtt();
       this.ui.announcePhase(this.state);
     } catch (_) {
@@ -4061,6 +4065,7 @@ export class GameLoop {
       ], lang);
       soundEngine.playAlert?.('ambush');
       soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(shooter.x, shooter.y), ambush: true });
+      soundEngine.playTacticalVoice?.('ambush');
       const roundedOwDmg = Math.max(0, Math.round(Number(dmg) || 0));
       this.renderer?.spawnFloatingText?.(
         movingEnemy.x,
@@ -6855,6 +6860,7 @@ export class GameLoop {
       const res = UnitManager.executeEngineerAction(this.state, su, su.x, su.y, actionId);
       if (res?.ok) {
         soundEngine.playTrenchDig(this._tilePan(su.x, su.y));
+      soundEngine.playTacticalVoice?.('defend');
       }
       setActionMode(this.state, 'normal');
       this._recomputeHighlights();
@@ -8788,8 +8794,10 @@ export class GameLoop {
           handledWeaponAudio = true;
           if (fxMode === 'grenade') {
             soundEngine.playGrenadeThrow?.(atkPan);
+            soundEngine.playTacticalVoice?.('grenade');
           } else {
             soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
+            soundEngine.playTacticalVoice?.('rpg');
           }
           let contactApplied = false;
           onOrdnanceContact = () => {
@@ -8881,16 +8889,19 @@ export class GameLoop {
         } else if (fxMode === 'grenade') {
           handledWeaponAudio = true;
           soundEngine.playGrenadeThrow?.(atkPan);
+          soundEngine.playTacticalVoice?.('grenade');
           this.renderer?.triggerCameraShake?.(0.28, 165, dedicatedImpactMs);
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan, kind: 'grenade' }));
         } else if (fxMode === 'rpg' || fxMode === 'manpads') {
           handledWeaponAudio = true;
           this.renderer?.triggerCameraShake?.(0.38, 195, dedicatedImpactMs);
           soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
+          soundEngine.playTacticalVoice?.('rpg');
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan, kind: 'rpg' }));
         } else if (fxMode === 'mg') {
           handledWeaponAudio = true;
           soundEngine.playShot('small_arms', 'ass', { pan: atkPan });
+          soundEngine.playTacticalVoice?.('fire');
           this.renderer?.scheduleMatchAudio?.(Math.max(120, dedicatedImpactMs || 178), () => soundEngine.playBulletImpact?.(hitPan));
         }
       }
@@ -9007,6 +9018,9 @@ export class GameLoop {
           }
           if (anyKill) {
             const clearedNow = this._checkSectorClearRitual(attacker, { deferTextOnly: specialRadioFired });
+      if (res?.killed || clearedNow) {
+        soundEngine.playTacticalVoice?.('kill');
+      }
             if (clearedNow && !specialRadioFired) specialRadioFired = true;
           }
           if (!specialRadioFired) {
@@ -9334,6 +9348,7 @@ export class GameLoop {
         this.uiState.guideArc3D = null;
         this.uiState.trainingBeamTile = null;
         setSelectedUnit(s, clickedUnit.uid);
+        if (clickedUnit.team === 'player') soundEngine.playTacticalVoice?.('select');
         soundEngine.playUiClick();
         this._recomputeHighlights();
         this._updateHoverContext();
@@ -9868,6 +9883,7 @@ export class GameLoop {
             this.ui.hideClickFeedback?.();
             soundEngine.playUiClick();
             setSelectedUnit(s, clickedUnit.uid);
+        if (clickedUnit.team === 'player') soundEngine.playTacticalVoice?.('select');
             setActionMode(s, 'normal');
             this._recomputeHighlights();
             this.ui.updateHud(s, this.uiState);
@@ -10802,6 +10818,7 @@ export class GameLoop {
               );
               const stepCount = Math.max(3, Math.min(4, (moveRes?.path?.length || 2) + 1));
               soundEngine.playSquadFootsteps(isGarrisonDest ? 'garrison' : 'street', this._tilePan(su.x, su.y), stepCount);
+        soundEngine.playTacticalVoice?.('move');
 
               // Smoothly orient stormtrooper hull toward a newly discovered direct-LOS enemy upon arrival (zero SquadCam jerk!)
               if (revealedN > 0) {
@@ -15307,6 +15324,7 @@ export class GameLoop {
           if (this.inGame && !this._bgPaused) {
             soundEngine.resumeAudio();
             soundEngine.playExplosion(boomScale, { pan: hitPan });
+            if (target?.team === 'player') soundEngine.playTacticalVoice?.('hit');
           }
         }, boomDelayMs);
       }
