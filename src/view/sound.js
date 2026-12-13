@@ -14,6 +14,22 @@ const EXPLOSION_LIMITER_THRESHOLD_DB = -3.5; // Hard -3.5 dBFS explosion bus cei
 const EXPLOSION_HPF_HZ = 65; // 65 Hz highpass filter on explosion bus removes sub-sonic rumble & distortion
 const DEFAULT_RADIO_VOLUME = 0.85; // Crisp radio speech clarity over -3.5 dBFS mastered blasts
 
+// Stage 3a: Relative URLs for mastered combat SFX (compatible with localhost, GitHub Pages /demo/, and VK Play)
+const COMBAT_SFX_URLS = {
+  ak_burst: './assets/audio/sfx/sfx_ak_burst.ogg',
+  ambush_alert: './assets/audio/sfx/sfx_ambush_alert.ogg',
+  ambush_burst: './assets/audio/sfx/sfx_ambush_burst.ogg',
+  bullet_impact: './assets/audio/sfx/sfx_bullet_impact.ogg',
+  grenade_blast: './assets/audio/sfx/sfx_grenade_blast.ogg',
+  grenade_throw: './assets/audio/sfx/sfx_grenade_throw.ogg',
+  rpg_impact: './assets/audio/sfx/sfx_rpg_impact.ogg',
+  rpg_launch: './assets/audio/sfx/sfx_rpg_launch.ogg',
+  squad_run_loop: './assets/audio/sfx/sfx_squad_run_loop.ogg',
+  stance_defend: './assets/audio/sfx/sfx_stance_defend.ogg',
+  ui_click: './assets/audio/sfx/sfx_ui_click.ogg',
+  ui_order: './assets/audio/sfx/sfx_ui_order.ogg'
+};
+
 function clampPan(pan) {
   const n = Number(pan);
   if (!Number.isFinite(n)) return 0;
@@ -81,7 +97,145 @@ export class SoundEngine {
     this.sfxCooldownMs = 95;
     this._sfxCooldowns = new Map();
 
+    // Stage 3a: Preloaded combat SFX AudioBuffer cache, polyphony limiter & visibility pause guard
+    this._sfxSampleBuffers = new Map();
+    this._sfxSampleLoading = new Map();
+    this._sfxActiveCounts = new Map();
+    this._sfxPreloadStarted = false;
+    this._sfxJitterSeq = 0;
+    this._visibilityBound = false;
+
     this._bindFirstGestureUnlock();
+    this._bindVisibilityPause();
+  }
+
+  /** @private */
+  _bindVisibilityPause() {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || this._visibilityBound) return;
+    this._visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.suspendForBackground();
+      } else {
+        this.resumeFromBackground();
+      }
+    });
+    window.addEventListener('blur', () => {
+      this.suspendForBackground();
+    });
+    window.addEventListener('focus', () => {
+      if (!document.hidden) {
+        this.resumeFromBackground();
+      }
+    });
+  }
+
+  /**
+   * Stage 3a: Non-blocking async preload & decode of all 12 mastered combat SFX AudioBuffers.
+   * Silently falls back to procedural synthesis if fetch/decode fails (0 console errors in headless/offline).
+   */
+  preloadCombatSfx() {
+    if (this._sfxPreloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this._sfxPreloadStarted = true;
+    const keys = Object.keys(COMBAT_SFX_URLS);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const url = COMBAT_SFX_URLS[key];
+      if (this._sfxSampleBuffers.has(key) || this._sfxSampleLoading.has(key)) continue;
+      const p = fetch(url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab || !this.ctx || typeof this.ctx.decodeAudioData !== 'function') return null;
+          return this.ctx.decodeAudioData(ab).catch(() => null);
+        })
+        .then((buf) => {
+          if (buf) this._sfxSampleBuffers.set(key, buf);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this._sfxSampleLoading.delete(key);
+        });
+      this._sfxSampleLoading.set(key, p);
+    }
+  }
+
+  /**
+   * Stage 3a: Play a preloaded combat SFX buffer with polyphony cap, cooldown gate,
+   * playbackRate micro-variation (±3–5%), stereo panning, and clean bus routing.
+   * Returns true if played, false if buffer is not yet decoded (caller falls back to procedural audio).
+   */
+  _playSfxSample(key, opts = {}) {
+    const buf = this._sfxSampleBuffers.get(key);
+    if (!buf) {
+      if (!this._sfxPreloadStarted && this.ctx) this.preloadCombatSfx();
+      return false;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const maxPoly = opts.maxPolyphony ?? 2;
+    const active = this._sfxActiveCounts.get(key) || 0;
+    if (active >= maxPoly) return true;
+
+    const now = ctx.currentTime;
+    const bus = opts.bus || this.sfxBus || this.masterGain || ctx.destination;
+    const out = (opts.pan !== undefined && opts.pan !== 0) ? this._panned(bus, opts.pan, now) : bus;
+    const trackSet = opts.trackSet || this._sfxNodes;
+
+    const src = this._track(ctx.createBufferSource(), trackSet);
+    src.buffer = buf;
+    if (opts.loop) src.loop = true;
+
+    const jitter = opts.rateJitter ?? 0.04;
+    if (jitter > 0) {
+      this._sfxJitterSeq = (this._sfxJitterSeq + 1) & 1023;
+      const norm = (((this._sfxJitterSeq * 37) % 17) - 8) / 8;
+      src.playbackRate.setValueAtTime(Math.max(0.75, Math.min(1.25, 1.0 + norm * jitter)), now);
+    }
+
+    const gainNode = ctx.createGain();
+    const targetGain = Math.max(0.01, Math.min(1.25, opts.gain ?? 0.72));
+    const fadeIn = opts.fadeInSec ?? 0;
+    if (fadeIn > 0.002) {
+      gainNode.gain.setValueAtTime(0.001, now);
+      gainNode.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
+    } else {
+      gainNode.gain.setValueAtTime(targetGain, now);
+    }
+
+    const playDur = opts.maxDurationSec
+      ? Math.min(buf.duration / (src.playbackRate.value || 1), opts.maxDurationSec)
+      : (opts.durationSec || (buf.duration / (src.playbackRate.value || 1)));
+    const fadeOut = opts.fadeOutSec ?? (opts.maxDurationSec ? 0.08 : 0);
+    if (fadeOut > 0.005 && playDur > fadeOut + 0.02) {
+      gainNode.gain.setValueAtTime(targetGain, now + playDur - fadeOut);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + playDur);
+    }
+
+    src.connect(gainNode);
+    gainNode.connect(out);
+    this._sfxActiveCounts.set(key, active + 1);
+    const prevOnEnded = src.onended;
+    src.onended = () => {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      if (typeof prevOnEnded === 'function') prevOnEnded();
+    };
+
+    try {
+      const offset = opts.offsetSec || 0;
+      if (opts.maxDurationSec || opts.durationSec) {
+        src.start(now, offset, Math.max(0.04, playDur));
+      } else {
+        src.start(now, offset);
+      }
+    } catch {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -391,6 +545,9 @@ export class SoundEngine {
     if (this.muted || this.audioMode === 'off' || this._bgSuspended) return null;
     if (!this.ctx) {
       if (!this.init()) return null;
+    }
+    if (this.ctx && !this._sfxPreloadStarted) {
+      this.preloadCombatSfx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -1384,6 +1541,20 @@ export class SoundEngine {
     }
     const ctx = this._ensureReady();
     if (!ctx) return true;
+    const stepDur = Math.max(0.42, Math.min(0.95, (Number(stepCount) || 4) * (isGarrison ? 0.14 : 0.125) + 0.12));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.sfxBus,
+      gain: isGarrison ? 0.36 : 0.44,
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 1,
+      durationSec: stepDur,
+      fadeInSec: 0.035,
+      fadeOutSec: 0.12,
+      loop: true
+    })) {
+      return true;
+    }
     try {
       const now = ctx.currentTime || 0;
       const baseOut = this.sfxBus || this.masterGain || ctx.destination;
@@ -1499,6 +1670,15 @@ export class SoundEngine {
     }
     const ctx = this._ensureReady();
     if (!ctx) return true;
+    if (kind === 'sector' && this._playSfxSample('ui_order', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.34,
+      pan,
+      rateJitter: 0.02,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
     try {
       const now = ctx.currentTime || 0;
       const baseOut = this.sfxBus || this.masterGain || ctx.destination;
@@ -3128,6 +3308,15 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const softUav = Boolean(opts && opts.softUav);
+    const isOrder = Boolean(opts && opts.order);
+    if (!softUav && this._playSfxSample(isOrder ? 'ui_order' : 'ui_click', {
+      bus: this.uiBus || this.sfxBus,
+      gain: isOrder ? 0.44 : 0.40,
+      rateJitter: 0.025,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const bus = this.uiBus || this.sfxBus;
 
@@ -3586,6 +3775,15 @@ export class SoundEngine {
     }
 
     if (spriteType === 'atg' || spriteType === 'atgm' || (warhead === 'top_attack' && spriteType !== 'usv')) {
+      if (this._playSfxSample('rpg_launch', {
+        bus: this.sfxBus,
+        gain: 0.80,
+        pan,
+        rateJitter: 0.035,
+        maxPolyphony: 2
+      })) {
+        return true;
+      }
       this._playAtgmLaunchAndBreach(now, pan);
       return true;
     }
@@ -3596,6 +3794,15 @@ export class SoundEngine {
       } else if (spriteType === 'apc' || spriteType === 'ifv') {
         this._playAutocannon30mm(now, pan);
       } else {
+        if (this._playSfxSample('rpg_launch', {
+          bus: this.sfxBus,
+          gain: 0.78,
+          pan,
+          rateJitter: 0.035,
+          maxPolyphony: 2
+        })) {
+          return true;
+        }
         this._playAtgmLaunchAndBreach(now, pan);
       }
       return true;
@@ -3606,10 +3813,83 @@ export class SoundEngine {
       return true;
     }
 
-    // Infantry / Assault / Sniper: crisp dry urban bursts with street wall reflection
+    // Infantry / Assault / Sniper: mastered AK or muffled ambush burst with ±4.5% playbackRate variation
+    const isAmbush = Boolean(opts && opts.ambush);
+    if (this._playSfxSample(isAmbush ? 'ambush_burst' : 'ak_burst', {
+      bus: this.sfxBus,
+      gain: isAmbush ? 0.76 : (spriteType === 'snp' ? 0.62 : 0.72),
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: spriteType === 'snp' ? 0.34 : 0.78,
+      fadeOutSec: 0.09
+    })) {
+      return true;
+    }
     const count = spriteType === 'tec' || spriteType === 'ass' ? 4 : (spriteType === 'snp' ? 1 : 3);
     this._playBurst(now, count, 0.056, spriteType === 'snp' ? 1780 : 1480, pan);
     return true;
+  }
+
+  /**
+   * Stage 3a: Mastered grenade throw cue with procedural click fallback.
+   */
+  playGrenadeThrow(pan = 0) {
+    if (!this._allowSfx('grenade_throw', 90)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('grenade_throw', {
+      bus: this.sfxBus,
+      gain: 0.72,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 0.90,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playUiClick();
+  }
+
+  /**
+   * Stage 3a: Mastered bullet impact / ricochet cue with procedural snap fallback.
+   */
+  playBulletImpact(pan = 0) {
+    if (!this._allowSfx('bullet_impact', 85)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.sfxBus,
+      gain: 0.56,
+      pan,
+      rateJitter: 0.05,
+      maxPolyphony: 2,
+      maxDurationSec: 0.75,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playNearMissSnap(pan);
+  }
+
+  /**
+   * Stage 3a: Mastered tactical defend / cover stance drop cue.
+   */
+  playStanceDefend(pan = 0) {
+    if (!this._allowSfx('stance_defend', 120)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    return this.playTrenchDig(pan);
   }
 
   /**
@@ -3622,6 +3902,23 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const s = Math.max(0.45, Math.min(2.2, Number(scale) || 1));
+    const kind = typeof opts === 'object' && opts ? opts.kind : '';
+    const sampleKey = kind === 'grenade'
+      ? 'grenade_blast'
+      : (kind === 'rpg' || s >= 1.05)
+        ? 'rpg_impact'
+        : (s >= 0.72 ? 'grenade_blast' : '');
+    if (sampleKey && this._playSfxSample(sampleKey, {
+      bus: this.impactBus || this.sfxBus,
+      gain: Math.min(0.95, 0.72 + s * 0.14),
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 2,
+      maxDurationSec: sampleKey === 'rpg_impact' ? 2.8 : 2.4,
+      fadeOutSec: 0.16
+    })) {
+      return true;
+    }
     this._playHeavyConcreteImpact(ctx.currentTime, s, pan);
     return true;
   }
@@ -3666,8 +3963,19 @@ export class SoundEngine {
    * Sapper Trench / Fortification: gritty canvas sandbag rustle & shovel earth scrape.
    */
   playTrenchDig(pan = 0) {
+    if (!this._allowSfx('trench_dig', 120)) return false;
     const ctx = this._ensureReady();
-    if (!ctx || !this.noiseBuffer) return false;
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    if (!this.noiseBuffer) return false;
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
@@ -3777,6 +4085,14 @@ export class SoundEngine {
     const now = ctx.currentTime;
     if (kind === 'jam') {
       this._playEmpZap(now, 0);
+      return true;
+    }
+    if ((kind === 'danger' || kind === 'ambush') && this._playSfxSample('ambush_alert', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.64,
+      rateJitter: 0.02,
+      maxPolyphony: 1
+    })) {
       return true;
     }
 
@@ -4341,8 +4657,21 @@ export class SoundEngine {
   playSquadSprintFoley(durationSec = 1.65) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
     const dur = Math.max(0.6, Math.min(2.4, durationSec));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.42,
+      rateJitter: 0.03,
+      maxPolyphony: 1,
+      durationSec: dur,
+      fadeInSec: 0.05,
+      fadeOutSec: 0.16,
+      loop: true,
+      trackSet: this._camNodes
+    })) {
+      return;
+    }
+    const now = ctx.currentTime;
     const steps = Math.max(3, Math.floor(dur / 0.195));
 
     for (let i = 0; i < steps; i++) {
@@ -4402,6 +4731,18 @@ export class SoundEngine {
     if (!this._allowSfx('near_miss_snap')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.52,
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: 0.68,
+      fadeOutSec: 0.08,
+      trackSet: this._camNodes
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.camBus, pan, now);
 
@@ -4439,6 +4780,17 @@ export class SoundEngine {
     if (!this._allowSfx('breach_grenade')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('grenade_blast', {
+      bus: this.impactBus || this.sfxBus,
+      gain: 0.78,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 2.2,
+      fadeOutSec: 0.14
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 

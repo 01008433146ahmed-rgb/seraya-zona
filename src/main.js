@@ -4059,7 +4059,8 @@ export class GameLoop {
           killed
         }
       ], lang);
-      soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(shooter.x, shooter.y) });
+      soundEngine.playAlert?.('ambush');
+      soundEngine.playShot('small_arms', 'ass', { pan: this._tilePan(shooter.x, shooter.y), ambush: true });
       const roundedOwDmg = Math.max(0, Math.round(Number(dmg) || 0));
       this.renderer?.spawnFloatingText?.(
         movingEnemy.x,
@@ -8786,7 +8787,7 @@ export class GameLoop {
           syncedContactHandled = true;
           handledWeaponAudio = true;
           if (fxMode === 'grenade') {
-            soundEngine.playUiClick?.();
+            soundEngine.playGrenadeThrow?.(atkPan);
           } else {
             soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
           }
@@ -8818,10 +8819,10 @@ export class GameLoop {
             const has3dImpulse = Boolean(r3dNow?.available);
             if (fxMode === 'grenade') {
               if (!has3dImpulse) this.renderer?.triggerCameraShake?.(0.28, 165, 0);
-              soundEngine.playExplosion(0.88, { pan: hitPan });
+              soundEngine.playExplosion(0.88, { pan: hitPan, kind: 'grenade' });
             } else {
               if (!has3dImpulse) this.renderer?.triggerCameraShake?.(0.38, 195, 0);
-              soundEngine.playExplosion(1.18, { pan: hitPan });
+              soundEngine.playExplosion(1.18, { pan: hitPan, kind: 'rpg' });
             }
             if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || totalBonusDmg > 0 || (defenderBefore && !defenderBefore.alive))) {
               this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
@@ -8879,18 +8880,18 @@ export class GameLoop {
           this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs + 140, onOrdnanceContact);
         } else if (fxMode === 'grenade') {
           handledWeaponAudio = true;
-          soundEngine.playUiClick?.();
+          soundEngine.playGrenadeThrow?.(atkPan);
           this.renderer?.triggerCameraShake?.(0.28, 165, dedicatedImpactMs);
-          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan }));
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(0.88, { pan: hitPan, kind: 'grenade' }));
         } else if (fxMode === 'rpg' || fxMode === 'manpads') {
           handledWeaponAudio = true;
           this.renderer?.triggerCameraShake?.(0.38, 195, dedicatedImpactMs);
           soundEngine.playShot('top_attack', 'atg', { pan: atkPan });
-          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan }));
+          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, () => soundEngine.playExplosion(1.18, { pan: hitPan, kind: 'rpg' }));
         } else if (fxMode === 'mg') {
           handledWeaponAudio = true;
           soundEngine.playShot('small_arms', 'ass', { pan: atkPan });
-          this.renderer?.scheduleMatchAudio?.(95, () => soundEngine.playShot('small_arms', 'ass', { pan: atkPan }));
+          this.renderer?.scheduleMatchAudio?.(Math.max(120, dedicatedImpactMs || 178), () => soundEngine.playBulletImpact?.(hitPan));
         }
       }
       if (!syncedContactHandled) {
