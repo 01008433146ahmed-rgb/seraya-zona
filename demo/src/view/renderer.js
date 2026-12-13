@@ -2928,11 +2928,12 @@ export class Renderer {
     }));
     this._hitMarkerTotalSpawned = 0;
     this._lastHitMarkerMeta = null;
-    // Pre-allocated flat 12-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
-    this._ftPlacedX = new Float32Array(12);
-    this._ftPlacedY = new Float32Array(12);
-    this._ftPlacedW = new Float32Array(12);
-    this._ftPlacedH = new Float32Array(12);
+    // Pre-allocated flat 16-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
+    this._ftPlacedX = new Float32Array(16);
+    this._ftPlacedY = new Float32Array(16);
+    this._ftPlacedW = new Float32Array(16);
+    this._ftPlacedH = new Float32Array(16);
+    this._ftOrderScratch = new Int32Array(16);
     this._lastFloatingOverlapCount = 0;
     this.weatherParticles = [];
     this._wrecks = [];
@@ -3022,11 +3023,12 @@ export class Renderer {
     }
     this._hitMarkerTotalSpawned = 0;
     this._lastHitMarkerMeta = null;
-    // Pre-allocated flat 12-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
-    this._ftPlacedX = new Float32Array(12);
-    this._ftPlacedY = new Float32Array(12);
-    this._ftPlacedW = new Float32Array(12);
-    this._ftPlacedH = new Float32Array(12);
+    // Pre-allocated flat 16-slot floating-text AABB anti-overlap buffers (zero per-frame GC in render()!)
+    this._ftPlacedX = new Float32Array(16);
+    this._ftPlacedY = new Float32Array(16);
+    this._ftPlacedW = new Float32Array(16);
+    this._ftPlacedH = new Float32Array(16);
+    this._ftOrderScratch = new Int32Array(16);
     this._lastFloatingOverlapCount = 0;
     this._wrecks = [];
     this._unitRecoils = [];
@@ -4009,7 +4011,8 @@ export class Renderer {
         if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive && !skipGenericProjectile) {
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', delay);
         }
-        const dmgVal = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        const rawDmg = Number(ev.amount ?? ev.damage ?? 0);
+        const dmgVal = Number.isFinite(rawDmg) ? Math.max(0, Math.round(rawDmg)) : 0;
         const hitUid = ev.unitId ?? ev.targetId ?? ev.uid ?? null;
         if (dmgVal > 0 && hitUid != null && !fpv3dActive) {
           this.renderer3d?.triggerUnitHitFeedback?.(hitUid, {
@@ -4053,12 +4056,9 @@ export class Renderer {
           this.spawnUnitReaction(ev.x, ev.y, ev.isRicochet ? 'ricochet' : 'miss', lang, delay);
         }
         if (isFpvDamage) {
-          // RC3.9: Dry tactical FPV hit feedback only (numeric HP popup already spawned above when dmgVal > 0)
-          if (!fpv3dActive && dmgVal <= 0) {
-            const dryTxt = ev.killed
-              ? t(lang, 'fpv3d.result_killed_float')
-              : t(lang, 'fpv3d.result_dmg_float', { dmg: 1 });
-            this.spawnFloatingText(ev.x, ev.y, dryTxt, ev.killed ? '#f87171' : '#fbbf24', delay, 2200);
+          // RC3.9: Dry tactical FPV kill feedback only when destroyed without numeric damage_hp popup (never emit 0/-0 HP)
+          if (!fpv3dActive && dmgVal <= 0 && ev.killed) {
+            this.spawnFloatingText(ev.x, ev.y, t(lang, 'fpv3d.result_killed_float'), '#f87171', delay, 2200);
           }
         } else if (rep) {
           if (dmgVal <= 0) {
@@ -4176,7 +4176,8 @@ export class Renderer {
           triggered: false,
           blocking: false
         });
-        const mineDmg = Math.max(0, Math.round(Number(ev.amount ?? ev.damage ?? 0)));
+        const rawMineDmg = Number(ev.amount ?? ev.damage ?? 0);
+        const mineDmg = Number.isFinite(rawMineDmg) ? Math.max(0, Math.round(rawMineDmg)) : 0;
         const hasPairedDmg = events.some((other) => other && other.type === 'damage' && other.x === ev.x && other.y === ev.y && (other.amount || other.damage || 0) > 0);
         if (mineDmg > 0 && !hasPairedDmg) {
           this._pushDedupedFloatingText({
@@ -4246,11 +4247,29 @@ export class Renderer {
     return this.renderer3d?.getSectorClearStats?.() || null;
   }
 
+  _isZeroHpPopupText(text) {
+    if (!text) return false;
+    const s = String(text).trim();
+    if (!s) return false;
+    if (/^[-−–+]?\s*0+(?:[.,]0+)?\s*HP(?:\s*✕)?$/i.test(s)) return true;
+    const dmgOnlyMatch = s.match(/^[-−–]\s*(\d+(?:[.,]\d+)?)\s*HP(?:\s*✕)?$/i);
+    if (dmgOnlyMatch) {
+      const val = Math.round(Number(dmgOnlyMatch[1].replace(',', '.')));
+      if (!Number.isFinite(val) || val <= 0) return true;
+    }
+    return false;
+  }
+
   _pushDedupedFloatingText(entry) {
     const gx = entry.gx ?? entry.x;
     const gy = entry.gy ?? entry.y;
     const cleanText = String(entry.text || '').trim();
-    if (!cleanText) return;
+    if (!cleanText || this._isZeroHpPopupText(cleanText)) return;
+    if (entry.kind === 'damage_hp') {
+      const hpMatch = cleanText.match(/[-−–]?\s*(\d+(?:[.,]\d+)?)\s*HP/i);
+      const hpVal = hpMatch ? Math.round(Number(hpMatch[1].replace(',', '.'))) : 0;
+      if (!Number.isFinite(hpVal) || hpVal <= 0) return;
+    }
     entry.text = cleanText;
     const prio =
       entry.kind === 'damage_hp'
@@ -4323,6 +4342,7 @@ export class Renderer {
 
     // 2. Deterministic vertical slot allocation + time staggering so damage, status & reactions
     //    NEVER overlap on the same or adjacent tiles (`<= 1`)!
+    const SLOT_STRIDE_PX = 36;
     let usedSlotsMask = 0;
     let hasSameTileDmg = false;
     let sameTileCount = 0;
@@ -4336,21 +4356,26 @@ export class Renderer {
         if (ex.kind === 'damage_hp') hasSameTileDmg = true;
       }
       if (Math.abs(exGx - gx) <= 1 && Math.abs(exGy - gy) <= 1) {
-        const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / 26);
+        const sIdx = Number.isFinite(ex.slotIdx) ? ex.slotIdx : Math.round((ex.slotOffsetPx || 0) / SLOT_STRIDE_PX);
         if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
       }
     }
-    // Stage 5.16d Node 3: Vertical slotOffsetPx + 2D AABB solver separate damage_hp & reactions cleanly on the SAME contact frame (0 time lag!)
+    // Stage 5.16d Node 3 + Step 2.2: Vertical slotOffsetPx (36px stride) + 2D screen-zone AABB solver separate ambush_intercept, damage_hp & reactions cleanly!
     entry.duration = Math.max(entry.duration || 1400, (entry.delay || 0) + 1250);
-    // Strict density cap in eye-level SquadCam: max 2 simultaneous labels per tile, max 5 on screen
+    // Strict density cap in eye-level SquadCam: preserve both ambush_intercept & damage_hp without evicting either
     const inSqCamCap = Boolean(this.renderer3d?.isSquadCamActive?.());
-    if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp') {
+    if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp' && entry.kind !== 'ambush_intercept') {
+      let evicted = false;
       for (let i = 0; i < this.floatingTexts.length; i++) {
         const ex = this.floatingTexts[i];
-        if (ex && (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy && ex.kind !== 'damage_hp') {
+        if (ex && (ex.gx ?? ex.x) === gx && (ex.gy ?? ex.y) === gy && ex.kind !== 'damage_hp' && ex.kind !== 'ambush_intercept') {
           this.floatingTexts.splice(i, 1);
+          evicted = true;
           break;
         }
+      }
+      if (!evicted && sameTileCount >= 3) {
+        return;
       }
     }
     if (inSqCamCap && this.floatingTexts.length >= 5) {
@@ -4364,12 +4389,12 @@ export class Renderer {
       }
       if (evictIdx >= 0) this.floatingTexts.splice(evictIdx, 1);
     }
-    let freeSlot = 0;
-    while (freeSlot < 5 && (usedSlotsMask & (1 << freeSlot)) !== 0) {
+    let freeSlot = entry.kind === 'ambush_intercept' ? 0 : 0;
+    while (freeSlot < 6 && (usedSlotsMask & (1 << freeSlot)) !== 0) {
       freeSlot++;
     }
     entry.slotIdx = freeSlot;
-    entry.slotOffsetPx = freeSlot * 28;
+    entry.slotOffsetPx = freeSlot * SLOT_STRIDE_PX;
     this.floatingTexts.push(entry);
   }
 
@@ -8426,6 +8451,11 @@ export class Renderer {
     // 3b. Step 6.1: Brief directional ambush-fire vector & intercept ring accent over 3D
     // Suppressed in SquadCam so NO crude "ЗАСАДА!" arrow/beam sticks out of walls (clean HUD status text only!)
     const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+    const pX = this._ftPlacedX;
+    const pY = this._ftPlacedY;
+    const pW = this._ftPlacedW;
+    const pH = this._ftPlacedH;
+    let placedN = 0;
     let ambushArrowDrawnInSquadCam = 0;
     if (Array.isArray(this._ambushCues) && this._ambushCues.length > 0) {
       const aliveCues = [];
@@ -8504,6 +8534,13 @@ export class Renderer {
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
           ctx.fillText(shooterBadge, spFrom.x, by + bth * 0.5 + 0.5);
+          if (placedN < pX.length) {
+            pX[placedN] = spFrom.x;
+            pY[placedN] = by + bth * 0.5;
+            pW[placedN] = btw;
+            pH[placedN] = bth;
+            placedN++;
+          }
         }
         ctx.restore();
       }
@@ -8511,52 +8548,110 @@ export class Renderer {
     }
     this._lastAmbushArrowDrawnInSquadCam = ambushArrowDrawnInSquadCam;
 
-    // 4. Projected Floating Damage & Breach Texts (zero-GC 2D AABB anti-overlap + SquadCam aim-center guard!)
+    // 4. Projected Floating Damage & Breach Texts (zero-GC 2D screen-zone anti-overlap + SquadCam aim-center guard!)
     const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
     const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
-    const pX = this._ftPlacedX;
-    const pY = this._ftPlacedY;
-    const pW = this._ftPlacedW;
-    const pH = this._ftPlacedH;
-    let placedN = 0;
     let overlapCountFrame = 0;
     const nextTexts = [];
+    const orderBuf = this._ftOrderScratch;
+    let readyN = 0;
     for (let i = 0; i < this.floatingTexts.length; i++) {
       const ft = this.floatingTexts[i];
+      if (!ft || this._isZeroHpPopupText(ft.text)) continue;
       ft.elapsed += dtMs;
       if (ft.elapsed >= ft.duration) continue;
       nextTexts.push(ft);
       if (ft.elapsed < (ft.delay || 0)) continue;
+      if (readyN < orderBuf.length) {
+        orderBuf[readyN++] = nextTexts.length - 1;
+      }
+    }
+    // Deterministic anchor-first ordering: ambush_intercept -> move_halt/ew_jam -> damage_hp -> reactions/other
+    // Guarantees "ПЕРЕХВАТ ЗАСАДЫ" holds a rock-solid anchor while "-HP" stacks cleanly >= 37px away even at 0..400ms spawn lag!
+    const kindOrderRank = (k) => (
+      k === 'ambush_intercept' ? 0
+        : (k === 'move_halt' || k === 'ew_jam_banner') ? 1
+          : k === 'damage_hp' ? 2
+            : 3
+    );
+    for (let oi = 1; oi < readyN; oi++) {
+      const curIdx = orderBuf[oi];
+      const curRank = kindOrderRank(nextTexts[curIdx].kind);
+      let oj = oi - 1;
+      while (oj >= 0 && kindOrderRank(nextTexts[orderBuf[oj]].kind) > curRank) {
+        orderBuf[oj + 1] = orderBuf[oj];
+        oj--;
+      }
+      orderBuf[oj + 1] = curIdx;
+    }
+    for (let ri = 0; ri < readyN; ri++) {
+      const ft = nextTexts[orderBuf[ri]];
       const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
       const fx = ft.x ?? ft.gx;
       const fy = ft.y ?? ft.gy;
+      let hasNearbyAmbushBanner = false;
+      if (ft.kind === 'damage_hp') {
+        for (let ai = 0; ai < readyN; ai++) {
+          const ao = nextTexts[orderBuf[ai]];
+          if (ao && ao !== ft && ao.kind === 'ambush_intercept' && Math.abs((ao.gx ?? ao.x) - fx) <= 2 && Math.abs((ao.gy ?? ao.y) - fy) <= 2) {
+            hasNearbyAmbushBanner = true;
+            break;
+          }
+        }
+      }
       const liftWorld =
         ft.kind === 'move_halt'
-          ? (2.25 + p * 0.45)
+          ? (2.22 + p * 0.65)
           : ft.kind === 'ambush_intercept'
-            ? (2.15 + p * 0.75)
-            : isSquadCamOverlay
-              ? (2.10 + p * 0.95)
-              : (1.75 + p * 1.15);
+            ? (2.05 + p * 0.72)
+            : hasNearbyAmbushBanner
+              ? (2.05 + p * 0.72)
+              : isSquadCamOverlay
+                ? (2.10 + p * 0.90)
+                : (1.75 + p * 1.05);
       const sp = this.renderer3d.projectTileToScreen(state, fx, fy, liftWorld);
       if (!sp || !sp.visible) continue;
-      const extraAmbushLift = ft.kind === 'move_halt' ? 30 : ft.kind === 'ambush_intercept' ? 24 : 0;
+      const extraAmbushLift = ft.kind === 'move_halt'
+        ? 34
+        : ft.kind === 'ambush_intercept'
+          ? 16
+          : hasNearbyAmbushBanner
+            ? 54
+            : 0;
       // In eye-level SquadCam, lift damage & suppression popups cleanly above the enemy silhouette & nameplate (0 overlap!)
       const extraSquadLift = isSquadCamOverlay
         ? (ft.kind === 'unit_reaction' ? 56 : ft.kind === 'damage_hp' ? 32 : 24)
         : 0;
-      // Estimate pill dimensions before placement so 2D AABB anti-overlap resolves collisions cleanly
-      const estW = ft.kind === 'damage_hp'
-        ? Math.max(54, (ft.text?.length || 4) * 8.4 + 16)
-        : ft.kind === 'unit_reaction'
-          ? Math.max(60, (ft.text?.length || 6) * 7.2 + 16)
-          : ft.large
-            ? Math.max(88, (ft.text?.length || 8) * 9.0 + 24)
-            : Math.max(60, (ft.text?.length || 6) * 8.2 + 12);
-      const estH = ft.kind === 'damage_hp' ? 22 : ft.kind === 'unit_reaction' ? 19 : ft.large ? 28 : 20;
+      // Measure exact pill dimensions once per popup lifetime so 2D AABB anti-overlap matches drawn rect 1:1
+      if (!ft._measuredW || ft._measuredText !== ft.text) {
+        if (ft.kind === 'damage_hp') {
+          ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
+          ft._measuredW = Math.ceil(ctx.measureText(ft.text).width + 14);
+          ft._measuredH = 22;
+        } else if (ft.kind === 'unit_reaction') {
+          ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+          ft._measuredW = Math.ceil(ctx.measureText(ft.text).width + 14);
+          ft._measuredH = 19;
+        } else if (ft.large) {
+          ctx.font = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept'
+            ? '900 14.5px system-ui, -apple-system, sans-serif'
+            : '800 16px system-ui, -apple-system, sans-serif';
+          ft._measuredW = Math.ceil(ctx.measureText(ft.text).width + 24);
+          ft._measuredH = ft.kind === 'move_halt' || ft.kind === 'ambush_intercept' ? 28 : 30;
+        } else {
+          ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
+          ft._measuredW = Math.ceil(ctx.measureText(ft.text).width + 12);
+          ft._measuredH = 20;
+        }
+        ft._measuredText = ft.text;
+      }
+      const estW = ft._measuredW;
+      const estH = ft._measuredH;
       const topSafeCeilY = 108;
+      const botSafeFloorY = Math.max(144, hudH - 124);
+      const slotLiftPx = hasNearbyAmbushBanner ? Math.max(0, (ft.slotOffsetPx || 0) - 36) : (ft.slotOffsetPx || 0);
       let drawX = clamp(sp.x, estW * 0.5 + 14, Math.max(estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14)));
-      let drawY = clamp(sp.y - (ft.slotOffsetPx || 0) - extraAmbushLift - extraSquadLift, topSafeCeilY, Math.max(132, hudH - 124));
+      let drawY = clamp(sp.y - slotLiftPx - extraAmbushLift - extraSquadLift, topSafeCeilY, botSafeFloorY);
       // Keep center aim reticle zone open in SquadCam (never cover enemy torso / crosshair)
       if (isSquadCamOverlay) {
         const aimCx = hudW * 0.5;
@@ -8565,21 +8660,33 @@ export class Renderer {
           drawY = Math.max(topSafeCeilY, aimCy - 50 - estH * 0.5);
         }
       }
-      // Resolve any screen-space overlap against already-placed labels in this frame (up to 4 passes)
-      for (let pass = 0; pass < 4 && placedN > 0; pass++) {
+      // Deterministic vertical separation (>= 36px Y in <= 90px / pill-width X zone) with top & bottom stack fallback
+      for (let pass = 0; pass < 6 && placedN > 0; pass++) {
         let hitAny = false;
         for (let pi = 0; pi < placedN; pi++) {
-          const minDx = (estW + pW[pi]) * 0.5 + 6;
-          const minDy = (estH + pH[pi]) * 0.5 + 5;
+          const minDx = Math.max(90, (estW + pW[pi]) * 0.5 + 8);
+          const minDy = Math.max(36, Math.ceil((estH + pH[pi]) * 0.5 + 12));
           if (Math.abs(drawX - pX[pi]) < minDx && Math.abs(drawY - pY[pi]) < minDy) {
             hitAny = true;
             const pushedY = pY[pi] - minDy;
             if (pushedY >= topSafeCeilY) {
               drawY = pushedY;
             } else {
-              // Top HUD edge reached -> offset laterally to clean open side
-              const dirSide = drawX >= pX[pi] ? 1 : -1;
-              drawX = clamp(pX[pi] + dirSide * minDx, estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14));
+              let maxBotY = pY[pi] + minDy;
+              for (let pj = 0; pj < placedN; pj++) {
+                const zDxJ = Math.max(90, (estW + pW[pj]) * 0.5 + 8);
+                if (Math.abs(drawX - pX[pj]) < zDxJ) {
+                  const mDyJ = Math.max(36, Math.ceil((estH + pH[pj]) * 0.5 + 12));
+                  if (pY[pj] + mDyJ > maxBotY) maxBotY = pY[pj] + mDyJ;
+                }
+              }
+              if (maxBotY <= botSafeFloorY) {
+                drawY = maxBotY;
+              } else {
+                const dirSide = drawX >= pX[pi] ? 1 : -1;
+                const latDx = (estW + pW[pi]) * 0.5 + 10;
+                drawX = clamp(pX[pi] + dirSide * latDx, estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14));
+              }
             }
             break;
           }
@@ -8592,7 +8699,7 @@ export class Renderer {
           overlapCountFrame++;
         }
       }
-      if (placedN < 12) {
+      if (placedN < pX.length) {
         pX[placedN] = drawX;
         pY[placedN] = drawY;
         pW[placedN] = estW;
@@ -11710,7 +11817,13 @@ export class Renderer {
 
   _updateAndRenderFloatingTexts(ctx, state, dtMs) {
     const next = [];
+    const pX = this._ftPlacedX;
+    const pY = this._ftPlacedY;
+    const pW = this._ftPlacedW;
+    const pH = this._ftPlacedH;
+    let placedN = 0;
     for (const ft of this.floatingTexts) {
+      if (!ft || this._isZeroHpPopupText(ft.text)) continue;
       if (ft.delay > 0) {
         ft.delay -= dtMs;
         next.push(ft);
@@ -11723,15 +11836,62 @@ export class Renderer {
       const p = this._tileToWorld(state, ft.gx, ft.gy);
       const lift = tNorm * (ft.kind === 'breach_tag' ? 22 : 28);
       const alpha = tNorm < 0.72 ? 1 : (1 - tNorm) / 0.28;
+      const slotY = ft.slotOffsetPx || 0;
 
       ctx.save();
       ctx.globalAlpha = clamp(alpha, 0, 1);
+      let tw = 64;
+      let bh = 20;
+      let baseCenterY = p.y - 28 - lift - slotY;
       if (ft.kind === 'ambush_intercept' || ft.kind === 'move_halt') {
         ctx.font = '900 11.5px system-ui, -apple-system, sans-serif';
-        const tw = ctx.measureText(ft.text).width + 18;
-        const bh = 22;
-        const bx = p.x - tw * 0.5;
-        const by = p.y - (ft.kind === 'move_halt' ? 58 : 54) - lift;
+        tw = Math.ceil(ctx.measureText(ft.text).width + 18);
+        bh = 22;
+        baseCenterY = p.y - (ft.kind === 'move_halt' ? 58 : 44) - lift;
+      } else if (ft.kind === 'damage_hp') {
+        ctx.font = '900 11.5px system-ui, -apple-system, sans-serif';
+        tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        bh = 20;
+        baseCenterY = p.y - 42 - lift - slotY;
+      } else if (ft.kind === 'unit_reaction') {
+        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+        tw = Math.ceil(ctx.measureText(ft.text).width + 12);
+        bh = 17;
+        baseCenterY = p.y - 36 - lift - slotY;
+      } else if (ft.kind === 'breach_tag') {
+        ctx.font = 'bold 9.5px monospace';
+        tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        bh = 17;
+        baseCenterY = p.y - 38 - lift - slotY;
+      } else {
+        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+        tw = Math.ceil(ctx.measureText(ft.text).width + 12);
+        bh = 18;
+      }
+      let drawY = baseCenterY;
+      for (let pass = 0; pass < 4 && placedN > 0; pass++) {
+        let hit = false;
+        for (let pi = 0; pi < placedN; pi++) {
+          const minDx = Math.max(90, (tw + pW[pi]) * 0.5 + 6);
+          const minDy = Math.max(32, Math.ceil((bh + pH[pi]) * 0.5 + 10));
+          if (Math.abs(p.x - pX[pi]) < minDx && Math.abs(drawY - pY[pi]) < minDy) {
+            drawY = pY[pi] - minDy;
+            hit = true;
+            break;
+          }
+        }
+        if (!hit) break;
+      }
+      if (placedN < pX.length) {
+        pX[placedN] = p.x;
+        pY[placedN] = drawY;
+        pW[placedN] = tw;
+        pH[placedN] = bh;
+        placedN++;
+      }
+      const bx = p.x - tw * 0.5;
+      const by = drawY - bh * 0.5;
+      if (ft.kind === 'ambush_intercept' || ft.kind === 'move_halt') {
         roundRectPath(ctx, bx, by, tw, bh, 4);
         ctx.fillStyle = ft.bgColor || 'rgba(127, 29, 29, 0.96)';
         ctx.fill();
@@ -11741,14 +11901,19 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+        ctx.fillText(ft.text, p.x, drawY + 0.5);
+      } else if (ft.kind === 'damage_hp') {
+        roundRectPath(ctx, bx, by, tw, bh, 4);
+        ctx.fillStyle = ft.bgColor || 'rgba(54, 12, 10, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || '#f97316';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = ft.color || '#fff1f2';
+        ctx.fillText(ft.text, p.x, drawY + 0.5);
       } else if (ft.kind === 'unit_reaction') {
-        const slotY = ft.slotOffsetPx || 0;
-        ctx.font = '800 10px system-ui, -apple-system, sans-serif';
-        const tw = Math.ceil(ctx.measureText(ft.text).width + 12);
-        const bh = 17;
-        const bx = p.x - tw * 0.5;
-        const by = p.y - 36 - lift - slotY;
         roundRectPath(ctx, bx, by, tw, bh, 4);
         ctx.fillStyle = ft.bgColor || 'rgba(15, 23, 36, 0.93)';
         ctx.fill();
@@ -11758,14 +11923,9 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+        ctx.fillText(ft.text, p.x, drawY + 0.5);
       } else if (ft.kind === 'breach_tag') {
         const isKill = ft.severity === 'kill';
-        ctx.font = 'bold 9.5px monospace';
-        const tw = ctx.measureText(ft.text).width + 14;
-        const bh = 17;
-        const bx = p.x - tw * 0.5;
-        const by = p.y - 38 - lift;
         roundRectPath(ctx, bx, by, tw, bh, 3);
         ctx.fillStyle = isKill ? 'rgba(54, 10, 14, 0.94)' : 'rgba(14, 18, 25, 0.94)';
         ctx.fill();
@@ -11775,14 +11935,14 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillStyle = isKill ? '#fecaca' : '#fde68a';
-        ctx.fillText(ft.text, p.x, by + bh * 0.5 + 0.5);
+        ctx.fillText(ft.text, p.x, drawY + 0.5);
       } else {
-        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
         ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
         ctx.fillStyle = 'rgba(0, 0, 0, 0.85)';
-        ctx.fillText(ft.text, p.x + 1, p.y - 28 - lift + 1);
+        ctx.fillText(ft.text, p.x + 1, drawY + 1);
         ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, p.x, p.y - 28 - lift);
+        ctx.fillText(ft.text, p.x, drawY);
       }
       ctx.restore();
 
