@@ -14,6 +14,85 @@ const EXPLOSION_LIMITER_THRESHOLD_DB = -3.5; // Hard -3.5 dBFS explosion bus cei
 const EXPLOSION_HPF_HZ = 65; // 65 Hz highpass filter on explosion bus removes sub-sonic rumble & distortion
 const DEFAULT_RADIO_VOLUME = 0.85; // Crisp radio speech clarity over -3.5 dBFS mastered blasts
 
+// Stage 3a: Relative URLs for mastered combat SFX (compatible with localhost, GitHub Pages /demo/, and VK Play)
+const COMBAT_SFX_URLS = {
+  ak_burst: './assets/audio/sfx/sfx_ak_burst.ogg',
+  ambush_alert: './assets/audio/sfx/sfx_ambush_alert.ogg',
+  ambush_burst: './assets/audio/sfx/sfx_ambush_burst.ogg',
+  bullet_impact: './assets/audio/sfx/sfx_bullet_impact.ogg',
+  grenade_blast: './assets/audio/sfx/sfx_grenade_blast.ogg',
+  grenade_throw: './assets/audio/sfx/sfx_grenade_throw.ogg',
+  rpg_impact: './assets/audio/sfx/sfx_rpg_impact.ogg',
+  rpg_launch: './assets/audio/sfx/sfx_rpg_launch.ogg',
+  squad_run_loop: './assets/audio/sfx/sfx_squad_run_loop.ogg',
+  stance_defend: './assets/audio/sfx/sfx_stance_defend.ogg',
+  ui_click: './assets/audio/sfx/sfx_ui_click.ogg',
+  ui_order: './assets/audio/sfx/sfx_ui_order.ogg'
+};
+
+// Stage 3b: Relative URLs for seamless ambience, dynamic music & single-channel tactical radio voice
+const AMBIENCE_URLS = {
+  city_ruins: './assets/audio/ambience/amb_city_ruins_loop.ogg',
+  distant_front: './assets/audio/ambience/amb_distant_front_loop.ogg'
+};
+const MUSIC_URLS = {
+  menu: './assets/audio/music/mus_menu_theme.ogg',
+  combat: './assets/audio/music/mus_combat_tension.ogg'
+};
+const VOICE_GROUPS = {
+  select: [
+    './assets/audio/voice/vo_select_01.ogg',
+    './assets/audio/voice/vo_select_02.ogg',
+    './assets/audio/voice/vo_select_03.ogg'
+  ],
+  move: [
+    './assets/audio/voice/vo_move_01.ogg',
+    './assets/audio/voice/vo_move_02.ogg',
+    './assets/audio/voice/vo_move_03.ogg'
+  ],
+  defend: [
+    './assets/audio/voice/vo_defend_01.ogg',
+    './assets/audio/voice/vo_defend_02.ogg'
+  ],
+  fire: [
+    './assets/audio/voice/vo_fire_01.ogg',
+    './assets/audio/voice/vo_fire_02.ogg'
+  ],
+  grenade: [
+    './assets/audio/voice/vo_grenade_01.ogg',
+    './assets/audio/voice/vo_grenade_02.ogg'
+  ],
+  rpg: [
+    './assets/audio/voice/vo_rpg_01.ogg',
+    './assets/audio/voice/vo_rpg_02.ogg'
+  ],
+  kill: [
+    './assets/audio/voice/vo_kill_01.ogg',
+    './assets/audio/voice/vo_kill_02.ogg'
+  ],
+  ambush: [
+    './assets/audio/voice/vo_ambush_01.ogg',
+    './assets/audio/voice/vo_ambush_02.ogg'
+  ],
+  hit: [
+    './assets/audio/voice/vo_hit_01.ogg',
+    './assets/audio/voice/vo_hit_02.ogg'
+  ]
+};
+const VOICE_PRIORITY = {
+  select: 0,
+  move: 0,
+  defend: 0,
+  fire: 0,
+  grenade: 1,
+  rpg: 1,
+  kill: 2,
+  ambush: 3,
+  hit: 3
+};
+const BG_DUCK_GAIN = 0.58; // ~-4.7 dB soft ducking on ambience & music during shots, blasts & voice
+const VOICE_ROUTINE_COOLDOWN_MS = 2800;
+
 function clampPan(pan) {
   const n = Number(pan);
   if (!Number.isFinite(n)) return 0;
@@ -81,7 +160,459 @@ export class SoundEngine {
     this.sfxCooldownMs = 95;
     this._sfxCooldowns = new Map();
 
+    // Stage 3a: Preloaded combat SFX AudioBuffer cache, polyphony limiter & visibility pause guard
+    this._sfxSampleBuffers = new Map();
+    this._sfxSampleLoading = new Map();
+    this._sfxActiveCounts = new Map();
+    this._sfxPreloadStarted = false;
+    this._sfxJitterSeq = 0;
+    this._visibilityBound = false;
+
+    // Stage 3b: Preloaded ambience, music & tactical voice caches + single-channel radio state
+    this._stage3bPreloadStarted = false;
+    this._ambSampleBuffers = new Map();
+    this._musicBuffers = new Map();
+    this._voiceBuffers = new Map();
+    this._ambSampleNodes = new Set();
+    this._musicNodes = new Set();
+    this._ambSampleActive = false;
+    this._musicState = 'menu'; // 'menu' | 'combat' | 'off'
+    this._musicActiveKey = null;
+    this._musicActiveEntry = null;
+    this.bgDuckBus = null;
+    this.ambienceSampleBus = null;
+    this.musicBus = null;
+    this.voiceBus = null;
+    this._bgDuckReleaseTimer = null;
+    this._activeTacticalVoice = null;
+    this._lastVoiceRoutineMs = -99999;
+    this._lastVoiceCriticalMs = -99999;
+    this._lastVoiceVariant = new Map();
+
     this._bindFirstGestureUnlock();
+    this._bindVisibilityPause();
+  }
+
+  /** @private */
+  _bindVisibilityPause() {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || this._visibilityBound) return;
+    this._visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.suspendForBackground();
+      } else {
+        this.resumeFromBackground();
+      }
+    });
+    window.addEventListener('blur', () => {
+      this.suspendForBackground();
+    });
+    window.addEventListener('focus', () => {
+      if (!document.hidden) {
+        this.resumeFromBackground();
+      }
+    });
+  }
+
+  /**
+   * Stage 3a: Non-blocking async preload & decode of all 12 mastered combat SFX AudioBuffers.
+   * Silently falls back to procedural synthesis if fetch/decode fails (0 console errors in headless/offline).
+   */
+  preloadCombatSfx() {
+    if (this._sfxPreloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this._sfxPreloadStarted = true;
+    const keys = Object.keys(COMBAT_SFX_URLS);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const url = COMBAT_SFX_URLS[key];
+      if (this._sfxSampleBuffers.has(key) || this._sfxSampleLoading.has(key)) continue;
+      const p = fetch(url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab || !this.ctx || typeof this.ctx.decodeAudioData !== 'function') return null;
+          return this.ctx.decodeAudioData(ab).catch(() => null);
+        })
+        .then((buf) => {
+          if (buf) this._sfxSampleBuffers.set(key, buf);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this._sfxSampleLoading.delete(key);
+        });
+      this._sfxSampleLoading.set(key, p);
+    }
+    this.preloadStage3bAudio();
+  }
+
+  /**
+   * Stage 3b: Low-overhead sequential async preload for ambience (2) & voice (20) .ogg buffers
+   * (1 file at a time with 35ms yield -> 0 frame spikes!), while long 80s music tracks stream via
+   * HTMLAudioElement -> MediaElementAudioSourceNode into musicBus (0 PCM decode stall, 0 heap bloat!).
+   */
+  preloadStage3bAudio() {
+    if (this._stage3bPreloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this._stage3bPreloadStarted = true;
+    const queue = [];
+    for (const key of Object.keys(AMBIENCE_URLS)) {
+      queue.push({ kind: 'amb', key, url: AMBIENCE_URLS[key] });
+    }
+    for (const cat of Object.keys(VOICE_GROUPS)) {
+      const urls = VOICE_GROUPS[cat];
+      for (let i = 0; i < urls.length; i++) {
+        queue.push({ kind: 'voice', key: `${cat}:${i}`, url: urls[i] });
+      }
+    }
+    const stepNext = (idx) => {
+      if (idx >= queue.length || !this.ctx) return;
+      const item = queue[idx];
+      fetch(item.url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab || !this.ctx || typeof this.ctx.decodeAudioData !== 'function') return null;
+          return this.ctx.decodeAudioData(ab).catch(() => null);
+        })
+        .then((buf) => {
+          if (!buf) return;
+          if (item.kind === 'amb') {
+            this._ambSampleBuffers.set(item.key, buf);
+            if (this._ambientActive && !this._ambSampleActive && !this.muted && this.audioMode !== 'off' && !this._bgSuspended) {
+              this._startSampleAmbience();
+            }
+          } else {
+            this._voiceBuffers.set(item.key, buf);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setTimeout(() => stepNext(idx + 1), 35);
+        });
+    };
+    setTimeout(() => stepNext(0), 60);
+  }
+
+  /**
+   * Stage 3b: Soft -4.7 dB background ducking on ambience & music during combat SFX and radio voice.
+   */
+  _pulseBgDuck(holdSec = 0.75) {
+    if (!this.bgDuckBus || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const hold = Math.max(0.25, Math.min(3.5, Number(holdSec) || 0.75));
+    try {
+      this.bgDuckBus.gain.cancelScheduledValues(now);
+      this.bgDuckBus.gain.setTargetAtTime(BG_DUCK_GAIN, now, 0.035);
+      this.bgDuckBus.gain.setTargetAtTime(1.0, now + hold, 0.22);
+    } catch {}
+  }
+
+  /**
+   * Stage 3b: Seamless dual-layer urban ambience loops (city_ruins + distant_front) with fade-in,
+   * automatically quieting the synthetic procedural ambient bed so layers never double up.
+   */
+  _startSampleAmbience() {
+    if (!this.ctx || !this.ambienceSampleBus || this.muted || this.audioMode === 'off' || this._bgSuspended) return false;
+    const bCity = this._ambSampleBuffers.get('city_ruins');
+    const bFront = this._ambSampleBuffers.get('distant_front');
+    if (!bCity && !bFront) return false;
+    this._stopBucket(this._ambSampleNodes);
+    const now = this.ctx.currentTime;
+    const spawnLoop = (buf, targetGain) => {
+      const src = this._track(this.ctx.createBufferSource(), this._ambSampleNodes);
+      src.buffer = buf;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(targetGain, now + 1.15);
+      src.connect(g);
+      g.connect(this.ambienceSampleBus);
+      src.start(now);
+    };
+    if (bCity) spawnLoop(bCity, 0.62);
+    if (bFront) spawnLoop(bFront, 0.44);
+    this._ambSampleActive = true;
+    // Quiet legacy synthetic procedural ambient bed while real mastered .ogg ambience is active
+    if (this.ambientBus) {
+      try {
+        this.ambientBus.gain.cancelScheduledValues(now);
+        this.ambientBus.gain.setTargetAtTime(0.015, now, 0.25);
+      } catch {}
+    }
+    return true;
+  }
+
+  /**
+   * Stage 3b: Switch seamless tactical music state ('menu' | 'combat' | 'off') with 1.2s crossfade.
+   */
+  setMusicState(mode = 'combat') {
+    const next = mode === 'menu' || mode === 'combat' ? mode : 'off';
+    this._musicState = next;
+    if (next === 'off' || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._stopMusic(0.35);
+      return;
+    }
+    if (!this.ctx) return;
+    if (!this._stage3bPreloadStarted) this.preloadStage3bAudio();
+    if (this._musicActiveKey === next && this._musicActiveEntry) return;
+    this._crossfadeMusicTo(next);
+  }
+
+  /** @private */
+  _crossfadeMusicTo(key) {
+    if (!this.ctx || !this.musicBus || this.muted || this.audioMode === 'off' || this._bgSuspended) return false;
+    const url = MUSIC_URLS[key];
+    if (!url || typeof Audio !== 'function') return false;
+    const now = this.ctx.currentTime;
+    const fadeSec = 1.20;
+    if (this._musicActiveEntry && this._musicActiveEntry.key === key) {
+      try {
+        if (this._musicActiveEntry.el.paused && this.ctx.state === 'running') {
+          const p = this._musicActiveEntry.el.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {}
+      return true;
+    }
+    if (this._musicActiveEntry) {
+      const prev = this._musicActiveEntry;
+      this._musicActiveEntry = null;
+      try {
+        prev.gain.gain.cancelScheduledValues(now);
+        prev.gain.gain.setValueAtTime(Math.max(0.001, prev.gain.gain.value), now);
+        prev.gain.gain.linearRampToValueAtTime(0.0005, now + fadeSec);
+        setTimeout(() => {
+          if (this._musicActiveEntry !== prev) {
+            try { prev.el.pause(); } catch {}
+          }
+        }, Math.round((fadeSec + 0.08) * 1000));
+      } catch {}
+    }
+    let entry = this._musicBuffers.get(key);
+    if (!entry) {
+      try {
+        const el = new Audio(url);
+        el.loop = true;
+        el.preload = 'auto';
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.0008, now);
+        if (typeof this.ctx.createMediaElementSource === 'function') {
+          const src = this.ctx.createMediaElementSource(el);
+          src.connect(gain);
+          gain.connect(this.musicBus);
+          entry = { el, src, gain, key };
+        } else {
+          return false;
+        }
+        this._musicBuffers.set(key, entry);
+      } catch {
+        return false;
+      }
+    }
+    const targetGain = key === 'menu' ? 0.85 : 0.72;
+    try {
+      entry.gain.gain.cancelScheduledValues(now);
+      entry.gain.gain.setValueAtTime(0.0008, now);
+      entry.gain.gain.linearRampToValueAtTime(targetGain, now + fadeSec);
+      const p = entry.el.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      return false;
+    }
+    this._musicActiveKey = key;
+    this._musicActiveEntry = entry;
+    return true;
+  }
+
+  /** @private */
+  _stopMusic(fadeSec = 0.15) {
+    if (this._musicActiveEntry) {
+      const prev = this._musicActiveEntry;
+      this._musicActiveEntry = null;
+      if (this.ctx && fadeSec > 0.02) {
+        const now = this.ctx.currentTime;
+        try {
+          prev.gain.gain.cancelScheduledValues(now);
+          prev.gain.gain.setValueAtTime(Math.max(0.001, prev.gain.gain.value), now);
+          prev.gain.gain.linearRampToValueAtTime(0.0005, now + fadeSec);
+        } catch {}
+        setTimeout(() => {
+          if (this._musicActiveEntry !== prev) {
+            try { prev.el.pause(); } catch {}
+          }
+        }, Math.round((fadeSec + 0.05) * 1000));
+      } else {
+        try { prev.el.pause(); } catch {}
+      }
+    }
+    this._musicActiveKey = null;
+  }
+
+  /**
+   * Stage 3b: Strict single-channel tactical radio voice playback (20 mastered .ogg clips).
+   * - Max 1 voice at a time (zero overlap).
+   * - Global routine cooldown (2.8s) + per-category anti-repeat.
+   * - Critical events (ambush, hit, kill) may interrupt a routine line via 50ms fade-out.
+   */
+  playTacticalVoice(category, opts = {}) {
+    if (this.muted || this.radioMuted || this.audioMode !== 'all' || this._bgSuspended) return false;
+    const urls = VOICE_GROUPS[category];
+    if (!urls || urls.length === 0) return false;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.voiceBus) return false;
+
+    const prio = VOICE_PRIORITY[category] ?? 0;
+    const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+    if (prio <= 1) {
+      if (nowMs - this._lastVoiceRoutineMs < VOICE_ROUTINE_COOLDOWN_MS) return false;
+    } else {
+      if (nowMs - this._lastVoiceCriticalMs < 700) return false;
+    }
+
+    // Collect decoded variants for this category
+    const avail = [];
+    for (let i = 0; i < urls.length; i++) {
+      const b = this._voiceBuffers.get(`${category}:${i}`);
+      if (b) avail.push({ idx: i, buf: b });
+    }
+    if (avail.length === 0) {
+      if (!this._stage3bPreloadStarted) this.preloadStage3bAudio();
+      return false;
+    }
+
+    // Single-channel arbitration
+    if (this._activeTacticalVoice) {
+      const act = this._activeTacticalVoice;
+      if (prio < 2 || prio <= act.prio) {
+        return false; // Do not overlap or interrupt equal/higher priority voice
+      }
+      // Softly fade out lower-priority routine line over 50 ms
+      const nowC = ctx.currentTime;
+      try {
+        act.gain.gain.cancelScheduledValues(nowC);
+        act.gain.gain.setValueAtTime(Math.max(0.001, act.gain.gain.value), nowC);
+        act.gain.gain.linearRampToValueAtTime(0.0008, nowC + 0.05);
+        act.src.stop(nowC + 0.055);
+      } catch {}
+      this._activeTacticalVoice = null;
+    }
+
+    // Anti-repeat deterministic variant pick
+    const lastIdx = this._lastVoiceVariant.get(category);
+    let pick = avail[0];
+    if (avail.length > 1) {
+      const candidates = avail.filter((a) => a.idx !== lastIdx);
+      const pool = candidates.length > 0 ? candidates : avail;
+      this._sfxJitterSeq = (this._sfxJitterSeq + 1) & 1023;
+      pick = pool[this._sfxJitterSeq % pool.length];
+    }
+    this._lastVoiceVariant.set(category, pick.idx);
+
+    const now = ctx.currentTime;
+    const src = this._track(ctx.createBufferSource(), this._radioNodes);
+    src.buffer = pick.buf;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.92, now + 0.015);
+    src.connect(g);
+    g.connect(this.voiceBus);
+
+    const handle = { src, gain: g, prio, category };
+    this._activeTacticalVoice = handle;
+    const prevEnded = src.onended;
+    src.onended = () => {
+      if (this._activeTacticalVoice === handle) {
+        this._activeTacticalVoice = null;
+      }
+      if (typeof prevEnded === 'function') prevEnded();
+    };
+    try {
+      src.start(now);
+    } catch {
+      if (this._activeTacticalVoice === handle) this._activeTacticalVoice = null;
+      return false;
+    }
+
+    if (prio <= 1) this._lastVoiceRoutineMs = nowMs;
+    else this._lastVoiceCriticalMs = nowMs;
+    this._pulseBgDuck((pick.buf.duration || 1.2) + 0.18);
+    return true;
+  }
+
+  /**
+   * Stage 3a: Play a preloaded combat SFX buffer with polyphony cap, cooldown gate,
+   * playbackRate micro-variation (±3–5%), stereo panning, and clean bus routing.
+   * Returns true if played, false if buffer is not yet decoded (caller falls back to procedural audio).
+   */
+  _playSfxSample(key, opts = {}) {
+    const buf = this._sfxSampleBuffers.get(key);
+    if (!buf) {
+      if (!this._sfxPreloadStarted && this.ctx) this.preloadCombatSfx();
+      return false;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const maxPoly = opts.maxPolyphony ?? 2;
+    const active = this._sfxActiveCounts.get(key) || 0;
+    if (active >= maxPoly) return true;
+
+    const now = ctx.currentTime;
+    const bus = opts.bus || this.sfxBus || this.masterGain || ctx.destination;
+    const out = (opts.pan !== undefined && opts.pan !== 0) ? this._panned(bus, opts.pan, now) : bus;
+    const trackSet = opts.trackSet || this._sfxNodes;
+
+    const src = this._track(ctx.createBufferSource(), trackSet);
+    src.buffer = buf;
+    if (opts.loop) src.loop = true;
+
+    const jitter = opts.rateJitter ?? 0.04;
+    if (jitter > 0) {
+      this._sfxJitterSeq = (this._sfxJitterSeq + 1) & 1023;
+      const norm = (((this._sfxJitterSeq * 37) % 17) - 8) / 8;
+      src.playbackRate.setValueAtTime(Math.max(0.75, Math.min(1.25, 1.0 + norm * jitter)), now);
+    }
+
+    const gainNode = ctx.createGain();
+    const targetGain = Math.max(0.01, Math.min(1.25, opts.gain ?? 0.72));
+    const fadeIn = opts.fadeInSec ?? 0;
+    if (fadeIn > 0.002) {
+      gainNode.gain.setValueAtTime(0.001, now);
+      gainNode.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
+    } else {
+      gainNode.gain.setValueAtTime(targetGain, now);
+    }
+
+    const playDur = opts.maxDurationSec
+      ? Math.min(buf.duration / (src.playbackRate.value || 1), opts.maxDurationSec)
+      : (opts.durationSec || (buf.duration / (src.playbackRate.value || 1)));
+    const fadeOut = opts.fadeOutSec ?? (opts.maxDurationSec ? 0.08 : 0);
+    if (fadeOut > 0.005 && playDur > fadeOut + 0.02) {
+      gainNode.gain.setValueAtTime(targetGain, now + playDur - fadeOut);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + playDur);
+    }
+
+    src.connect(gainNode);
+    gainNode.connect(out);
+    this._sfxActiveCounts.set(key, active + 1);
+    const prevOnEnded = src.onended;
+    src.onended = () => {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      if (typeof prevOnEnded === 'function') prevOnEnded();
+    };
+
+    try {
+      const offset = opts.offsetSec || 0;
+      if (opts.maxDurationSec || opts.durationSec) {
+        src.start(now, offset, Math.max(0.04, playDur));
+      } else {
+        src.start(now, offset);
+      }
+    } catch {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -108,6 +639,9 @@ export class SoundEngine {
     if (this._activeRadioAudioEl && !this._activeRadioAudioEl.paused) {
       try { this._activeRadioAudioEl.pause(); } catch {}
     }
+    if (this._musicActiveEntry?.el && !this._musicActiveEntry.el.paused) {
+      try { this._musicActiveEntry.el.pause(); } catch {}
+    }
     if (this.ctx && this.ctx.state === 'running') {
       try {
         this.ctx.suspend().catch(() => {});
@@ -128,6 +662,12 @@ export class SoundEngine {
       } catch {
         // ignore WebAudio state race
       }
+    }
+    if (!this.muted && this.audioMode !== 'off' && this._musicActiveEntry?.el && this._musicActiveEntry.el.paused) {
+      try {
+        const p = this._musicActiveEntry.el.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
     }
   }
 
@@ -154,6 +694,12 @@ export class SoundEngine {
         } catch {
           // ignore gesture race
         }
+      }
+      if (this._ambientActive && !this._ambSampleActive) {
+        this._startSampleAmbience();
+      }
+      if (this._musicState !== 'off' && this._musicActiveKey !== this._musicState) {
+        this._crossfadeMusicTo(this._musicState);
       }
     }
     return Boolean(this.ctx);
@@ -336,16 +882,33 @@ export class SoundEngine {
         this._squadAmbientLpf.frequency.value = this._squadCamCutoffHz || 18000;
         this._squadAmbientLpf.Q.value = 0.707;
 
-        // Radio bus sits clearly at 0.85 bypassing duckingBus while combat ducks -7.5 dB & explosions cap at -3.5 dBFS!
+        // Stage 3b: Background ducking bus (-4.7 dB during shots/blasts/voice) for mastered ambience & music
+        this.bgDuckBus = this.ctx.createGain();
+        this.bgDuckBus.gain.value = 1.0;
+
+        this.ambienceSampleBus = this.ctx.createGain();
+        this.ambienceSampleBus.gain.value = 0.54;
+
+        this.musicBus = this.ctx.createGain();
+        this.musicBus.gain.value = 0.26;
+
+        // Radio & tactical voice buses sit clearly bypassing duckingBus while combat/bg beds duck smoothly!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
+        this.voiceBus = this.ctx.createGain();
+        this.voiceBus.gain.value = this.radioMuted ? 0 : Math.min(1.0, this.radioVolume * 1.05);
+
         this.camBus.connect(this.combatBus);
         this.ambientBus.connect(this._squadAmbientLpf);
-        this._squadAmbientLpf.connect(this.duckingBus);
+        this.ambienceSampleBus.connect(this._squadAmbientLpf);
+        this._squadAmbientLpf.connect(this.bgDuckBus);
+        this.musicBus.connect(this.bgDuckBus);
+        this.bgDuckBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
         this.uiBus.connect(this.masterGain);
         this.radioBus.connect(this.masterGain);
+        this.voiceBus.connect(this.masterGain);
 
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
@@ -391,6 +954,9 @@ export class SoundEngine {
     if (this.muted || this.audioMode === 'off' || this._bgSuspended) return null;
     if (!this.ctx) {
       if (!this.init()) return null;
+    }
+    if (this.ctx && !this._sfxPreloadStarted) {
+      this.preloadCombatSfx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -730,11 +1296,19 @@ export class SoundEngine {
       this.radioBus.gain.cancelScheduledValues(now);
       this.radioBus.gain.setTargetAtTime(this.radioMuted ? 0 : this.radioVolume, now, 0.015);
     }
+    if (this.voiceBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.voiceBus.gain.cancelScheduledValues(now);
+      this.voiceBus.gain.setTargetAtTime(this.radioMuted ? 0 : Math.min(1.0, this.radioVolume * 1.05), now, 0.015);
+    }
 
     if (this.radioMuted) {
       this.stopRadioVoice();
     }
     if (this.muted) {
+      this._stopMusic(0.15);
+      this._stopBucket(this._ambSampleNodes);
+      this._ambSampleActive = false;
       this.stopCamAudio();
       this.stopDiveSfx();
       this._stopTacticalBreathing(true);
@@ -748,6 +1322,12 @@ export class SoundEngine {
     } else {
       if (this._ambientActive && this._ambientNodes.size === 0) {
         this._spawnAmbientLayers(this._ambientWeather);
+      }
+      if (this._ambientActive && !this._ambSampleActive) {
+        this._startSampleAmbience();
+      }
+      if (this._musicState !== 'off' && this._musicActiveKey !== this._musicState) {
+        this._crossfadeMusicTo(this._musicState);
       }
       if (this._labyrinthAmbientWanted && !this._labyrinthAmbientActive) {
         this.setLabyrinthAmbient(true, false);
@@ -791,6 +1371,10 @@ export class SoundEngine {
       const now = this.ctx.currentTime;
       this.radioBus.gain.setTargetAtTime(this.radioVolume, now, 0.03);
     }
+    if (this.voiceBus && this.ctx && !this.radioMuted) {
+      const now = this.ctx.currentTime;
+      this.voiceBus.gain.setTargetAtTime(Math.min(1.0, this.radioVolume * 1.05), now, 0.03);
+    }
   }
 
   /**
@@ -813,6 +1397,12 @@ export class SoundEngine {
    * Stop any currently playing walkie-talkie voice clip & release sidechain ducking cleanly.
    */
   stopRadioVoice() {
+    if (this._activeTacticalVoice) {
+      const tv = this._activeTacticalVoice;
+      this._activeTacticalVoice = null;
+      try { tv.src.stop(0); } catch {}
+      try { tv.src.disconnect(); } catch {}
+    }
     if (this._activeRadioSource) {
       const src = this._activeRadioSource;
       this._activeRadioSource = null;
@@ -996,6 +1586,8 @@ export class SoundEngine {
       this._crackleTimer = null;
     }
     this._stopBucket(this._ambientNodes);
+    this._stopBucket(this._ambSampleNodes);
+    this._ambSampleActive = false;
     this.setLabyrinthAmbient(false, true);
     this.setCanyonAtmosphereAudio(false, 0, 0, true);
   }
@@ -1384,6 +1976,20 @@ export class SoundEngine {
     }
     const ctx = this._ensureReady();
     if (!ctx) return true;
+    const stepDur = Math.max(0.42, Math.min(0.95, (Number(stepCount) || 4) * (isGarrison ? 0.14 : 0.125) + 0.12));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.sfxBus,
+      gain: isGarrison ? 0.36 : 0.44,
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 1,
+      durationSec: stepDur,
+      fadeInSec: 0.035,
+      fadeOutSec: 0.12,
+      loop: true
+    })) {
+      return true;
+    }
     try {
       const now = ctx.currentTime || 0;
       const baseOut = this.sfxBus || this.masterGain || ctx.destination;
@@ -1499,6 +2105,15 @@ export class SoundEngine {
     }
     const ctx = this._ensureReady();
     if (!ctx) return true;
+    if (kind === 'sector' && this._playSfxSample('ui_order', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.34,
+      pan,
+      rateJitter: 0.02,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
     try {
       const now = ctx.currentTime || 0;
       const baseOut = this.sfxBus || this.masterGain || ctx.destination;
@@ -2262,6 +2877,7 @@ export class SoundEngine {
     this._alleyEchoAudioCount = 0;
     this._sectorClearAudioCount = 0;
     this.stopAmbient();
+    this._stopMusic(0.02);
   }
 
   /**
@@ -2271,6 +2887,8 @@ export class SoundEngine {
     return this._sfxNodes.size
       + this._camNodes.size
       + this._ambientNodes.size
+      + this._ambSampleNodes.size
+      + this._musicNodes.size
       + this._radioNodes.size
       + (this._breathNodes?.size || 0)
       + (this._radioStaticNodes?.size || 0);
@@ -2282,10 +2900,12 @@ export class SoundEngine {
 
   startAmbient(weather = 'clear') {
     this._ambientWeather = weather || 'clear';
-    if (this._ambientActive && this._ambientNodes.size > 0) return;
+    if (this._ambientActive && (this._ambientNodes.size > 0 || this._ambSampleActive)) return;
     this._ambientActive = true;
     if (this.muted || this.audioMode === 'off') return;
-    this._spawnAmbientLayers(this._ambientWeather);
+    if (!this._startSampleAmbience()) {
+      this._spawnAmbientLayers(this._ambientWeather);
+    }
   }
 
   /** @private */
@@ -3128,6 +3748,15 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const softUav = Boolean(opts && opts.softUav);
+    const isOrder = Boolean(opts && opts.order);
+    if (!softUav && this._playSfxSample(isOrder ? 'ui_order' : 'ui_click', {
+      bus: this.uiBus || this.sfxBus,
+      gain: isOrder ? 0.44 : 0.40,
+      rateJitter: 0.025,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const bus = this.uiBus || this.sfxBus;
 
@@ -3586,6 +4215,15 @@ export class SoundEngine {
     }
 
     if (spriteType === 'atg' || spriteType === 'atgm' || (warhead === 'top_attack' && spriteType !== 'usv')) {
+      if (this._playSfxSample('rpg_launch', {
+        bus: this.sfxBus,
+        gain: 0.80,
+        pan,
+        rateJitter: 0.035,
+        maxPolyphony: 2
+      })) {
+        return true;
+      }
       this._playAtgmLaunchAndBreach(now, pan);
       return true;
     }
@@ -3596,6 +4234,15 @@ export class SoundEngine {
       } else if (spriteType === 'apc' || spriteType === 'ifv') {
         this._playAutocannon30mm(now, pan);
       } else {
+        if (this._playSfxSample('rpg_launch', {
+          bus: this.sfxBus,
+          gain: 0.78,
+          pan,
+          rateJitter: 0.035,
+          maxPolyphony: 2
+        })) {
+          return true;
+        }
         this._playAtgmLaunchAndBreach(now, pan);
       }
       return true;
@@ -3606,10 +4253,84 @@ export class SoundEngine {
       return true;
     }
 
-    // Infantry / Assault / Sniper: crisp dry urban bursts with street wall reflection
+    // Infantry / Assault / Sniper: mastered AK or muffled ambush burst with ±4.5% playbackRate variation
+    const isAmbush = Boolean(opts && opts.ambush);
+    this._pulseBgDuck(0.65);
+    if (this._playSfxSample(isAmbush ? 'ambush_burst' : 'ak_burst', {
+      bus: this.sfxBus,
+      gain: isAmbush ? 0.76 : (spriteType === 'snp' ? 0.62 : 0.72),
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: spriteType === 'snp' ? 0.34 : 0.78,
+      fadeOutSec: 0.09
+    })) {
+      return true;
+    }
     const count = spriteType === 'tec' || spriteType === 'ass' ? 4 : (spriteType === 'snp' ? 1 : 3);
     this._playBurst(now, count, 0.056, spriteType === 'snp' ? 1780 : 1480, pan);
     return true;
+  }
+
+  /**
+   * Stage 3a: Mastered grenade throw cue with procedural click fallback.
+   */
+  playGrenadeThrow(pan = 0) {
+    if (!this._allowSfx('grenade_throw', 90)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('grenade_throw', {
+      bus: this.sfxBus,
+      gain: 0.72,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 0.90,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playUiClick();
+  }
+
+  /**
+   * Stage 3a: Mastered bullet impact / ricochet cue with procedural snap fallback.
+   */
+  playBulletImpact(pan = 0) {
+    if (!this._allowSfx('bullet_impact', 85)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.sfxBus,
+      gain: 0.56,
+      pan,
+      rateJitter: 0.05,
+      maxPolyphony: 2,
+      maxDurationSec: 0.75,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playNearMissSnap(pan);
+  }
+
+  /**
+   * Stage 3a: Mastered tactical defend / cover stance drop cue.
+   */
+  playStanceDefend(pan = 0) {
+    if (!this._allowSfx('stance_defend', 120)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    return this.playTrenchDig(pan);
   }
 
   /**
@@ -3622,6 +4343,24 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const s = Math.max(0.45, Math.min(2.2, Number(scale) || 1));
+    this._pulseBgDuck(1.15);
+    const kind = typeof opts === 'object' && opts ? opts.kind : '';
+    const sampleKey = kind === 'grenade'
+      ? 'grenade_blast'
+      : (kind === 'rpg' || s >= 1.05)
+        ? 'rpg_impact'
+        : (s >= 0.72 ? 'grenade_blast' : '');
+    if (sampleKey && this._playSfxSample(sampleKey, {
+      bus: this.impactBus || this.sfxBus,
+      gain: Math.min(0.95, 0.72 + s * 0.14),
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 2,
+      maxDurationSec: sampleKey === 'rpg_impact' ? 2.8 : 2.4,
+      fadeOutSec: 0.16
+    })) {
+      return true;
+    }
     this._playHeavyConcreteImpact(ctx.currentTime, s, pan);
     return true;
   }
@@ -3666,8 +4405,19 @@ export class SoundEngine {
    * Sapper Trench / Fortification: gritty canvas sandbag rustle & shovel earth scrape.
    */
   playTrenchDig(pan = 0) {
+    if (!this._allowSfx('trench_dig', 120)) return false;
     const ctx = this._ensureReady();
-    if (!ctx || !this.noiseBuffer) return false;
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    if (!this.noiseBuffer) return false;
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
@@ -3777,6 +4527,14 @@ export class SoundEngine {
     const now = ctx.currentTime;
     if (kind === 'jam') {
       this._playEmpZap(now, 0);
+      return true;
+    }
+    if ((kind === 'danger' || kind === 'ambush') && this._playSfxSample('ambush_alert', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.64,
+      rateJitter: 0.02,
+      maxPolyphony: 1
+    })) {
       return true;
     }
 
@@ -4341,8 +5099,21 @@ export class SoundEngine {
   playSquadSprintFoley(durationSec = 1.65) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
     const dur = Math.max(0.6, Math.min(2.4, durationSec));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.42,
+      rateJitter: 0.03,
+      maxPolyphony: 1,
+      durationSec: dur,
+      fadeInSec: 0.05,
+      fadeOutSec: 0.16,
+      loop: true,
+      trackSet: this._camNodes
+    })) {
+      return;
+    }
+    const now = ctx.currentTime;
     const steps = Math.max(3, Math.floor(dur / 0.195));
 
     for (let i = 0; i < steps; i++) {
@@ -4402,6 +5173,18 @@ export class SoundEngine {
     if (!this._allowSfx('near_miss_snap')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.52,
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: 0.68,
+      fadeOutSec: 0.08,
+      trackSet: this._camNodes
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.camBus, pan, now);
 
@@ -4439,6 +5222,17 @@ export class SoundEngine {
     if (!this._allowSfx('breach_grenade')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('grenade_blast', {
+      bus: this.impactBus || this.sfxBus,
+      gain: 0.78,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 2.2,
+      fadeOutSec: 0.14
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 

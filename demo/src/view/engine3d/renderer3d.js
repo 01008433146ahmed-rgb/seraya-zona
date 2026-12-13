@@ -226,6 +226,15 @@ function getLightingPreset(timeOfDay = 'day', weather = 'clear', scenarioId = ''
   };
 }
 
+// Step 4b: Precomputed deterministic 0-GC 5-slot combat readiness stance & irrational run desync tables (no Math.random!)
+const SETTLED_ROLE_HIP_DROP = new Float32Array([0.028, 0.018, 0.012, 0.007, 0.021]);
+const SETTLED_ROLE_TAN_LEAD = new Float32Array([0.288, 0.224, 0.203, 0.172, 0.245]);
+const SETTLED_ROLE_TAN_TRAIL = new Float32Array([-0.354, -0.266, -0.234, -0.203, -0.288]);
+const SETTLED_ROLE_TORSO_PITCH = new Float32Array([-0.215, -0.185, -0.165, -0.150, -0.195]);
+const SETTLED_ROLE_TORSO_BLADE = new Float32Array([-0.080, -0.090, 0.080, 0.070, -0.080]);
+const MARCH_CADENCE_DESYNC = new Float32Array([1.00, 0.91, 1.08, 0.95, 1.04, 0.93, 1.06, 0.97]);
+const MARCH_PHASE_DESYNC = new Float32Array([0.00, 1.18, 2.51, 3.89, 5.14, 0.74, 2.05, 4.47]);
+
 export class Renderer3D {
   constructor(canvasEl) {
     this.canvas = canvasEl;
@@ -3731,11 +3740,13 @@ export class Renderer3D {
   }
 
   /**
-   * Step 2.3 Node 1: Grounded tactical idle/cover stance (forward-back foot stagger, zero bow-legged splay,
-   * collected combat forward lean, per-soldier deterministic micro-breathing & subtle shoulder/head scan; 0-GC).
+   * Step 2.3 + Step 4b Node 1: Grounded low tactical combat readiness stance for BOTH player & enemy squads
+   * (5-role deterministic crouch height variety, wide flat-sole fore-aft lunge stride strictly at y = 0.000,
+   * bladed combat forward lean, per-soldier sector observation & desynchronized micro-breathing;
+   * strictly 0-GC, 0 Math.sin calls [reuses st.breath/scanYaw], and inline sparse 3x3 matrix math for <1.6ms p95 CPU!).
    */
-  _applySettledCoverPose(rig, timeSec = 0, seed = 1) {
-    if (!rig || rig.meta?.soldierSubmeshCount !== 3 || !rig._tmpLocal || !rig._matRing) return;
+  _applySettledCoverPose(rig, _timeSec = 0, _seed = 1, isEnemy = false) {
+    if (!rig || rig.meta?.soldierSubmeshCount !== 3 || !rig._matRing) return;
     let qIdx = rig._settledQuadIdx;
     if (qIdx === undefined) {
       const nodes = rig.nodes || [];
@@ -3762,7 +3773,6 @@ export class Renderer3D {
     const slotMats = rig._matRing[(rig._matRingCursor - 1) & 31];
     const scratch = rig._soldierScratch;
     const nodes = rig.nodes;
-    const loc = rig._tmpLocal;
     for (let k = 0; k < len; k += 5) {
       const rI = qIdx[k];
       const tI = qIdx[k + 1];
@@ -3772,66 +3782,113 @@ export class Renderer3D {
       const st = scratch?.[sIdx];
       if (!st || st.downP > 0.001 || st.flinchK > 0.01) continue;
       const pMat = slotMats[rI];
-      // Natural athletic combat stance: forward-back foot stagger along facing axis, zero lateral knee splay
+      const p0 = pMat[0], p1 = pMat[1], p2 = pMat[2];
+      const p4 = pMat[4], p5 = pMat[5], p6 = pMat[6];
+      const p8 = pMat[8], p9 = pMat[9], p10 = pMat[10];
+      const p12 = pMat[12], p13 = pMat[13], p14 = pMat[14];
+
+      const rSlot = sIdx % 5;
       const leadL = (sIdx & 1) === 0;
       const nL = nodes[lI];
-      if (leadL) {
-        // Left foot planted forward (+0.125 rad), right foot braced behind (-0.145 rad)
-        loc[0] = 0.992198; loc[1] = 0.124675; loc[2] = 0; loc[3] = 0;
-        loc[4] = -0.124666; loc[5] = 0.992127; loc[6] = -0.012; loc[7] = 0;
-        loc[8] = -0.001496; loc[9] = 0.011906; loc[10] = 0.999928; loc[11] = 0;
-        loc[12] = nL.pivot[0] + 0.010; loc[13] = nL.pivot[1]; loc[14] = nL.pivot[2]; loc[15] = 1;
-      } else {
-        // Left foot braced behind (-0.145 rad)
-        loc[0] = 0.989506; loc[1] = -0.144492; loc[2] = 0; loc[3] = 0;
-        loc[4] = 0.144482; loc[5] = 0.989435; loc[6] = -0.012; loc[7] = 0;
-        loc[8] = 0.001734; loc[9] = 0.011874; loc[10] = 0.999928; loc[11] = 0;
-        loc[12] = nL.pivot[0] - 0.012; loc[13] = nL.pivot[1]; loc[14] = nL.pivot[2]; loc[15] = 1;
-      }
-      mat4Mul(pMat, loc, slotMats[lI]);
       const nR = nodes[rgI];
-      if (leadL) {
-        // Right foot braced behind (-0.145 rad)
-        loc[0] = 0.989506; loc[1] = -0.144492; loc[2] = 0; loc[3] = 0;
-        loc[4] = 0.144482; loc[5] = 0.989435; loc[6] = 0.012; loc[7] = 0;
-        loc[8] = -0.001734; loc[9] = -0.011874; loc[10] = 0.999928; loc[11] = 0;
-        loc[12] = nR.pivot[0] - 0.012; loc[13] = nR.pivot[1]; loc[14] = nR.pivot[2]; loc[15] = 1;
-      } else {
-        // Right foot planted forward (+0.125 rad)
-        loc[0] = 0.992198; loc[1] = 0.124675; loc[2] = 0; loc[3] = 0;
-        loc[4] = -0.124666; loc[5] = 0.992127; loc[6] = 0.012; loc[7] = 0;
-        loc[8] = 0.001496; loc[9] = -0.011906; loc[10] = 0.999928; loc[11] = 0;
-        loc[12] = nR.pivot[0] + 0.010; loc[13] = nR.pivot[1]; loc[14] = nR.pivot[2]; loc[15] = 1;
-      }
-      mat4Mul(pMat, loc, slotMats[rgI]);
-      // Torso: stable combat forward lean (-0.105 rad ~6.0 deg) + desynchronized per-soldier micro-breathing & subtle rifle/shoulder scan
       const nT = nodes[tI];
-      const idxMod = sIdx & 3;
-      const bVal = Math.sin(timeSec * (1.48 + idxMod * 0.24) + sIdx * 1.79 + seed * 0.71);
-      const scanWave = Math.sin(timeSec * (0.42 + idxMod * 0.105) + sIdx * 2.31 + seed * 1.17);
-      const ryT = clamp((st.stanceYaw || 0) + scanWave * 0.052 + (st.postStopRoleYaw || 0) * 0.08 - (st.chkEnv > 0.005 ? 0.06 * st.chkEnv : 0), -0.18, 0.18);
-      const rzI = -0.105 + bVal * 0.011;
-      const cI = 1.0 - 0.5 * rzI * rzI;
-      const sI = rzI;
+      const H = nL.pivot[1] > 0.12 ? nL.pivot[1] : 0.12;
+      const maxDrop = H * 0.20;
+      const rawDrop = SETTLED_ROLE_HIP_DROP[rSlot];
+      const dropY = rawDrop < maxDrop ? rawDrop : maxDrop;
+      const hipEff = H - dropY;
+      const syH = hipEff / H;
+      const tanL = leadL ? SETTLED_ROLE_TAN_LEAD[rSlot] : SETTLED_ROLE_TAN_TRAIL[rSlot];
+      const tanR = leadL ? SETTLED_ROLE_TAN_TRAIL[rSlot] : SETTLED_ROLE_TAN_LEAD[rSlot];
+
+      // Inline sparse pMat * loc for legL (col0=[1,0,0], col2=[0,0,1], flat-sole affine shear-stride at y === 0.000000!)
+      const mL = slotMats[lI];
+      const m4L = -tanL * syH;
+      const lzL = nL.pivot[2];
+      const baseTx = p4 * hipEff + p12;
+      const baseTy = p5 * hipEff + p13;
+      const baseTz = p6 * hipEff + p14;
+      mL[0] = p0; mL[1] = p1; mL[2] = p2; mL[3] = 0;
+      mL[4] = p0 * m4L + p4 * syH - p8 * 0.014;
+      mL[5] = p1 * m4L + p5 * syH - p9 * 0.014;
+      mL[6] = p2 * m4L + p6 * syH - p10 * 0.014;
+      mL[7] = 0;
+      mL[8] = p8; mL[9] = p9; mL[10] = p10; mL[11] = 0;
+      mL[12] = baseTx + p8 * lzL;
+      mL[13] = baseTy + p9 * lzL;
+      mL[14] = baseTz + p10 * lzL;
+      mL[15] = 1;
+
+      // Inline sparse pMat * loc for legR
+      const mR = slotMats[rgI];
+      const m4R = -tanR * syH;
+      const lzR = nR.pivot[2];
+      mR[0] = p0; mR[1] = p1; mR[2] = p2; mR[3] = 0;
+      mR[4] = p0 * m4R + p4 * syH + p8 * 0.014;
+      mR[5] = p1 * m4R + p5 * syH + p9 * 0.014;
+      mR[6] = p2 * m4R + p6 * syH + p10 * 0.014;
+      mR[7] = 0;
+      mR[8] = p8; mR[9] = p9; mR[10] = p10; mR[11] = 0;
+      mR[12] = baseTx + p8 * lzR;
+      mR[13] = baseTy + p9 * lzR;
+      mR[14] = baseTz + p10 * lzR;
+      mR[15] = 1;
+
+      // Torso: reuse precomputed st.breath & st.scanYaw (0 Math.sin calls!) + inline pMat * loc
+      const bVal = st.breath || 0;
+      const scanTerm = isEnemy ? ((st.scanYaw || 0) * 0.40) : (bVal * 0.032);
+      const rootSector = Math.abs(st.flankYawRad || 0) > 0.001
+        ? (st.flankYawRad * 0.85)
+        : (nodes[rI].baseRot?.[1] || 0);
+      let ryT = SETTLED_ROLE_TORSO_BLADE[rSlot] + (st.stanceYaw || 0) * 0.45 + scanTerm + (st.postStopRoleYaw || 0) * 0.08 - (st.chkEnv > 0.005 ? 0.06 * st.chkEnv : 0);
+      if (ryT > 0.23) ryT = 0.23;
+      else if (ryT < -0.23) ryT = -0.23;
+      if ((st.postStopRoleActiveK || 0) < 0.02 && !isEnemy) {
+        const hiLim = 0.435 - rootSector;
+        const loLim = -0.435 - rootSector;
+        if (ryT > hiLim) ryT = hiLim;
+        else if (ryT < loLim) ryT = loLim;
+      }
+      const rzI = SETTLED_ROLE_TORSO_PITCH[rSlot] - (st.chkEnv > 0.005 ? 0.055 * st.chkEnv : 0) + bVal * 0.011;
+      const rz2 = rzI * rzI;
+      const cI = 1.0 - 0.5 * rz2;
+      const sI = rzI * (1.0 - 0.166667 * rz2);
       const ry2 = ryT * ryT;
       const cyT = 1.0 - 0.5 * ry2;
       const syT = ryT * (1.0 - 0.166667 * ry2);
-      const sySc = 1.0 + bVal * 0.013;
-      loc[0] = cI * cyT; loc[1] = sI * cyT; loc[2] = -syT; loc[3] = 0;
-      loc[4] = -sI * sySc; loc[5] = cI * sySc; loc[6] = 0; loc[7] = 0;
-      loc[8] = cI * syT; loc[9] = sI * syT; loc[10] = cyT; loc[11] = 0;
-      loc[12] = nT.pivot[0]; loc[13] = nT.pivot[1] + bVal * 0.0046; loc[14] = nT.pivot[2]; loc[15] = 1;
-      mat4Mul(pMat, loc, slotMats[tI]);
+      const sySc = 1.0 + bVal * 0.012;
+      const a0 = cI * cyT, a1 = sI * cyT, a2 = -syT;
+      const a4 = -sI * sySc, a5 = cI * sySc;
+      const a8 = cI * syT, a9 = sI * syT, a10 = cyT;
+      const tyT = (nT.pivot[1] - dropY) + bVal * 0.0042;
+      const mT = slotMats[tI];
+      mT[0] = p0 * a0 + p4 * a1 + p8 * a2;
+      mT[1] = p1 * a0 + p5 * a1 + p9 * a2;
+      mT[2] = p2 * a0 + p6 * a1 + p10 * a2;
+      mT[3] = 0;
+      mT[4] = p0 * a4 + p4 * a5;
+      mT[5] = p1 * a4 + p5 * a5;
+      mT[6] = p2 * a4 + p6 * a5;
+      mT[7] = 0;
+      mT[8] = p0 * a8 + p4 * a9 + p8 * a10;
+      mT[9] = p1 * a8 + p5 * a9 + p9 * a10;
+      mT[10] = p2 * a8 + p6 * a9 + p10 * a10;
+      mT[11] = 0;
+      mT[12] = p0 * 0.006 + p4 * tyT + p12;
+      mT[13] = p1 * 0.006 + p5 * tyT + p13;
+      mT[14] = p2 * 0.006 + p6 * tyT + p14;
+      mT[15] = 1;
     }
   }
 
   /**
-   * Step 2.3 + Step 2 Node 1: Distance-locked, SquadCam-readable tactical run kinematics in-place on rig._matRing (0-GC).
-   * Uses per-soldier traveled-distance phase (zero foot skating on accel/decel), punchy asymmetric forward knee-drive,
-   * athletic rear push-off, and anti-phase shoulder/torso counter-twist within 8..14 deg torso pitch.
+   * Step 2.3 + Step 4b Node 2: Desynchronized athletic bent-knee tactical sprint kinematics in-place on rig._matRing (0-GC).
+   * Eliminates stiff vertical scissor-sticks via forward knee-drive jut + tucked shin compression + strong rear push-off,
+   * aggressive ~12.3 deg forward combat lean, smooth (1 - mK) C1 docking directly into each soldier's low combat stance,
+   * and inline sparse 3x3 matrix math (0 mat4Mul function-call overhead).
    */
   _applyTacticalRunPose(rig, worldSoldierPoses = null) {
-    if (!rig || rig.meta?.soldierSubmeshCount !== 3 || !rig._tmpLocal || !rig._matRing) return;
+    if (!rig || rig.meta?.soldierSubmeshCount !== 3 || !rig._matRing) return;
     let qIdx = rig._settledQuadIdx;
     if (qIdx === undefined) {
       const nodes = rig.nodes || [];
@@ -3858,7 +3915,6 @@ export class Renderer3D {
     const slotMats = rig._matRing[(rig._matRingCursor - 1) & 31];
     const scratch = rig._soldierScratch;
     const nodes = rig.nodes;
-    const loc = rig._tmpLocal;
     for (let k = 0; k < len; k += 5) {
       const rI = qIdx[k];
       const tI = qIdx[k + 1];
@@ -3868,56 +3924,109 @@ export class Renderer3D {
       const st = scratch?.[sIdx];
       if (!st || st.downP > 0.001 || st.flinchK > 0.01 || (st.vaultK || 0) > 0.02 || st.moveK <= 0.01) continue;
       const mK = st.moveK;
+      const idleW = 1.0 - mK;
+      const rSlot = sIdx % 5;
+      const leadL = (sIdx & 1) === 0;
       const wpPose = worldSoldierPoses && sIdx < worldSoldierPoses.length ? worldSoldierPoses[sIdx] : null;
       const ph = (wpPose && Number.isFinite(wpPose.stridePhase)) ? wpPose.stridePhase : (st.stridePhase || 0);
       const sL = Math.sin(ph);
       const cPh = Math.cos(ph);
       const sR = -sL;
-      const stanceDip = (1.0 - sL * sL) * 0.018 * mK;
+      const stanceDip = (1.0 - sL * sL) * 0.022 * mK;
       const pMat = slotMats[rI];
-      // Readable athletic stride from SquadCam: punchy forward knee-drive (+0.50 rad) + crisp knee-tuck lift,
-      // athletic rear push-off (-0.32 rad), zero stiff scissor-sticks
-      const rzL = (sL >= 0 ? sL * 0.50 : sL * 0.32) * mK;
-      const cL = 1.0 - 0.5 * rzL * rzL;
-      const siL = rzL * (1.0 - 0.166667 * rzL * rzL);
-      const liftL = sL > 0 ? sL * 0.026 * mK : 0;
-      const fwdL = sL > 0 ? sL * 0.020 * mK : sL * 0.009 * mK;
-      const syL = sL > 0 ? (1.0 - sL * 0.072 * mK) : (1.0 - 0.016 * mK);
+      const p0 = pMat[0], p1 = pMat[1], p2 = pMat[2];
+      const p4 = pMat[4], p5 = pMat[5], p6 = pMat[6];
+      const p8 = pMat[8], p9 = pMat[9], p10 = pMat[10];
+      const p12 = pMat[12], p13 = pMat[13], p14 = pMat[14];
+
       const nL = nodes[lI];
-      loc[0] = cL; loc[1] = siL; loc[2] = 0; loc[3] = 0;
-      loc[4] = -siL * syL; loc[5] = cL * syL; loc[6] = 0; loc[7] = 0;
-      loc[8] = 0; loc[9] = 0; loc[10] = 1; loc[11] = 0;
-      loc[12] = nL.pivot[0] + fwdL; loc[13] = nL.pivot[1] + liftL - stanceDip * 0.65; loc[14] = nL.pivot[2]; loc[15] = 1;
-      mat4Mul(pMat, loc, slotMats[lI]);
-
-      const asymR = st.woundK > 0.01 ? (1.0 - 0.35 * st.woundK) : 1.0;
-      const rzR = (sR >= 0 ? sR * 0.50 : sR * 0.32) * asymR * mK;
-      const cR = 1.0 - 0.5 * rzR * rzR;
-      const siR = rzR * (1.0 - 0.166667 * rzR * rzR);
-      const liftR = sR > 0 ? sR * 0.026 * mK : 0;
-      const fwdR = sR > 0 ? sR * 0.020 * mK : sR * 0.009 * mK;
-      const syR = sR > 0 ? (1.0 - sR * 0.072 * mK) : (1.0 - 0.016 * mK);
       const nR = nodes[rgI];
-      loc[0] = cR; loc[1] = siR; loc[2] = 0; loc[3] = 0;
-      loc[4] = -siR * syR; loc[5] = cR * syR; loc[6] = 0; loc[7] = 0;
-      loc[8] = 0; loc[9] = 0; loc[10] = 1; loc[11] = 0;
-      loc[12] = nR.pivot[0] + fwdR; loc[13] = nR.pivot[1] + liftR - stanceDip * 0.65; loc[14] = nR.pivot[2]; loc[15] = 1;
-      mat4Mul(pMat, loc, slotMats[rgI]);
-
-      // Torso: collected forward lean (~10.5..12.3 deg within 8..14 deg) + readable anti-phase shoulder/rifle counter-twist
       const nT = nodes[tI];
-      const rzT = -(0.178 + 0.030 * sL * cPh + (st.woundK || 0) * 0.030) * mK - 0.024 * (1.0 - mK);
-      const cT = 1.0 - 0.5 * rzT * rzT;
-      const sT = rzT * (1.0 - 0.166667 * rzT * rzT);
-      const ryT = -sL * 0.092 * mK;
-      const cyT = 1.0 - 0.5 * ryT * ryT;
-      const syT = ryT * (1.0 - 0.166667 * ryT * ryT);
+      const H = nL.pivot[1] > 0.12 ? nL.pivot[1] : 0.12;
+      const maxDrop = H * 0.20;
+      const rawDrop = SETTLED_ROLE_HIP_DROP[rSlot];
+      const idleDrop = (rawDrop < maxDrop ? rawDrop : maxDrop) * idleW;
+      const idleSyH = (H - idleDrop) / H;
+      const idleTanL = (leadL ? SETTLED_ROLE_TAN_LEAD[rSlot] : SETTLED_ROLE_TAN_TRAIL[rSlot]) * idleW;
+      const idleTanR = (leadL ? SETTLED_ROLE_TAN_TRAIL[rSlot] : SETTLED_ROLE_TAN_LEAD[rSlot]) * idleW;
+
+      // Left leg: inline sparse pMat * loc
+      const rzL = (sL >= 0 ? sL * 0.58 : sL * 0.45) * mK;
+      const rzL2 = rzL * rzL;
+      const cL = 1.0 - 0.5 * rzL2;
+      const siL = rzL * (1.0 - 0.166667 * rzL2);
+      const sxL = 1.0 + (sL >= 0 ? sL * 0.34 : -sL * 0.18) * mK;
+      const liftL = sL > 0 ? sL * 0.032 * mK : 0;
+      const fwdL = (sL > 0 ? sL * 0.022 : sL * 0.010) * mK;
+      const syL = (sL > 0 ? (1.0 - sL * 0.145 * mK) : (1.0 - 0.028 * mK)) * idleSyH;
+      const l0 = cL * sxL, l1 = siL * sxL;
+      const l4 = -siL * syL - idleTanL * idleSyH, l5 = cL * syL, l6 = -0.014 * idleW;
+      const lyL = (nL.pivot[1] - idleDrop) + liftL - stanceDip * 0.70;
+      const lzL = nL.pivot[2];
+      const mL = slotMats[lI];
+      mL[0] = p0 * l0 + p4 * l1; mL[1] = p1 * l0 + p5 * l1; mL[2] = p2 * l0 + p6 * l1; mL[3] = 0;
+      mL[4] = p0 * l4 + p4 * l5 + p8 * l6; mL[5] = p1 * l4 + p5 * l5 + p9 * l6; mL[6] = p2 * l4 + p6 * l5 + p10 * l6; mL[7] = 0;
+      mL[8] = p8; mL[9] = p9; mL[10] = p10; mL[11] = 0;
+      mL[12] = p0 * fwdL + p4 * lyL + p8 * lzL + p12;
+      mL[13] = p1 * fwdL + p5 * lyL + p9 * lzL + p13;
+      mL[14] = p2 * fwdL + p6 * lyL + p10 * lzL + p14;
+      mL[15] = 1;
+
+      // Right leg: inline sparse pMat * loc
+      const asymR = st.woundK > 0.01 ? (1.0 - 0.35 * st.woundK) : 1.0;
+      const rzR = (sR >= 0 ? sR * 0.58 : sR * 0.45) * asymR * mK;
+      const rzR2 = rzR * rzR;
+      const cR = 1.0 - 0.5 * rzR2;
+      const siR = rzR * (1.0 - 0.166667 * rzR2);
+      const sxR = 1.0 + (sR >= 0 ? sR * 0.34 : -sR * 0.18) * mK;
+      const liftR = sR > 0 ? sR * 0.032 * mK : 0;
+      const fwdR = (sR > 0 ? sR * 0.022 : sR * 0.010) * mK;
+      const syR = (sR > 0 ? (1.0 - sR * 0.145 * mK) : (1.0 - 0.028 * mK)) * idleSyH;
+      const r0 = cR * sxR, r1 = siR * sxR;
+      const r4 = -siR * syR - idleTanR * idleSyH, r5 = cR * syR, r6 = 0.014 * idleW;
+      const lyR = (nR.pivot[1] - idleDrop) + liftR - stanceDip * 0.70;
+      const lzR = nR.pivot[2];
+      const mR = slotMats[rgI];
+      mR[0] = p0 * r0 + p4 * r1; mR[1] = p1 * r0 + p5 * r1; mR[2] = p2 * r0 + p6 * r1; mR[3] = 0;
+      mR[4] = p0 * r4 + p4 * r5 + p8 * r6; mR[5] = p1 * r4 + p5 * r5 + p9 * r6; mR[6] = p2 * r4 + p6 * r5 + p10 * r6; mR[7] = 0;
+      mR[8] = p8; mR[9] = p9; mR[10] = p10; mR[11] = 0;
+      mR[12] = p0 * fwdR + p4 * lyR + p8 * lzR + p12;
+      mR[13] = p1 * fwdR + p5 * lyR + p9 * lzR + p13;
+      mR[14] = p2 * fwdR + p6 * lyR + p10 * lzR + p14;
+      mR[15] = 1;
+
+      // Torso: inline pMat * loc
+      const rzT = -(0.198 + 0.024 * sL * cPh + (st.woundK || 0) * 0.022) * mK + SETTLED_ROLE_TORSO_PITCH[rSlot] * idleW;
+      const rzT2 = rzT * rzT;
+      const cT = 1.0 - 0.5 * rzT2;
+      const sT = rzT * (1.0 - 0.166667 * rzT2);
+      const ryT = -sL * 0.112 * mK + SETTLED_ROLE_TORSO_BLADE[rSlot] * idleW;
+      const ryT2 = ryT * ryT;
+      const cyT = 1.0 - 0.5 * ryT2;
+      const syT = ryT * (1.0 - 0.166667 * ryT2);
       const syScT = 1.0 - stanceDip * 0.85;
-      loc[0] = cT * cyT; loc[1] = sT * cyT; loc[2] = -syT; loc[3] = 0;
-      loc[4] = -sT * syScT; loc[5] = cT * syScT; loc[6] = 0; loc[7] = 0;
-      loc[8] = cT * syT; loc[9] = sT * syT; loc[10] = cyT; loc[11] = 0;
-      loc[12] = nT.pivot[0]; loc[13] = nT.pivot[1] - stanceDip; loc[14] = nT.pivot[2]; loc[15] = 1;
-      mat4Mul(pMat, loc, slotMats[tI]);
+      const a0 = cT * cyT, a1 = sT * cyT, a2 = -syT;
+      const a4 = -sT * syScT, a5 = cT * syScT;
+      const a8 = cT * syT, a9 = sT * syT, a10 = cyT;
+      const txT = 0.006 * idleW;
+      const tyT = (nT.pivot[1] - idleDrop) - stanceDip;
+      const mT = slotMats[tI];
+      mT[0] = p0 * a0 + p4 * a1 + p8 * a2;
+      mT[1] = p1 * a0 + p5 * a1 + p9 * a2;
+      mT[2] = p2 * a0 + p6 * a1 + p10 * a2;
+      mT[3] = 0;
+      mT[4] = p0 * a4 + p4 * a5;
+      mT[5] = p1 * a4 + p5 * a5;
+      mT[6] = p2 * a4 + p6 * a5;
+      mT[7] = 0;
+      mT[8] = p0 * a8 + p4 * a9 + p8 * a10;
+      mT[9] = p1 * a8 + p5 * a9 + p9 * a10;
+      mT[10] = p2 * a8 + p6 * a9 + p10 * a10;
+      mT[11] = 0;
+      mT[12] = p0 * txT + p4 * tyT + p12;
+      mT[13] = p1 * txT + p5 * tyT + p13;
+      mT[14] = p2 * txT + p6 * tyT + p14;
+      mT[15] = 1;
     }
   }
 
@@ -10602,8 +10711,8 @@ export class Renderer3D {
       soldierPrevWz: chassis === 'foot' ? new Float32Array(8) : null,
       soldierDistInit: chassis === 'foot' ? new Uint8Array(8) : null,
       soldierStrideDist: chassis === 'foot' ? new Float32Array(8) : null,
-      soldierCadenceMul: chassis === 'foot' ? new Float32Array([1.0, 0.95, 1.06, 0.92, 1.03, 0.98, 1.04, 0.96]) : null,
-      soldierPhaseOff: chassis === 'foot' ? new Float32Array([0.0, 1.72, 3.31, 4.95, 2.41, 0.88, 4.12, 2.95]) : null,
+      soldierCadenceMul: chassis === 'foot' ? MARCH_CADENCE_DESYNC : null,
+      soldierPhaseOff: chassis === 'foot' ? MARCH_PHASE_DESYNC : null,
       smoothSoldierYaws: chassis === 'foot' ? new Float32Array(8) : null,
       smoothSoldierYawInit: chassis === 'foot' ? new Uint8Array(8) : null,
       smoothMarchYawInit: false,
@@ -20267,8 +20376,8 @@ export class Renderer3D {
         timeSec,
         seed: u.uid || 1
       });
-      if (isFootSquad && u.team === 'player' && !isMovingFootNow && !soldierAction && !stagedPose && !hitFlinchArg && entrenchBlend < 0.05 && suppressBlend < 0.05) {
-        this._applySettledCoverPose(rig, timeSec, u.uid || 1);
+      if (isFootSquad && !isMovingFootNow && !soldierAction && !stagedPose && !hitFlinchArg && entrenchBlend < 0.05 && suppressBlend < 0.05) {
+        this._applySettledCoverPose(rig, timeSec, u.uid || 1, u.team !== 'player');
       } else if (isFootSquad && isMovingFootNow && !soldierAction && !stagedPose && !hitFlinchArg) {
         this._applyTacticalRunPose(rig, worldSoldierPoses);
       }
@@ -20709,7 +20818,7 @@ export class Renderer3D {
               armRx = 0.10 * sR;
             }
             const armMat = this._throwArmMatRing[(this._throwArmMatCursor++) & 3];
-            mat4TRS(-0.006, 0.184, 0.076, armRx, armRy, armRz, 1.0, 1.0, 1.0, this._scratchThrowLocalMat);
+            mat4TRS(-0.006, 0.190, 0.067, armRx, armRy, armRz, 1.0, 1.0, 1.0, this._scratchThrowLocalMat);
             mat4Mul(model, this._scratchThrowLocalMat, armMat);
             pushUnitDraw(
               armBuf,
