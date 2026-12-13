@@ -291,7 +291,274 @@ try {
     allReports.push(await runMouseSweepForPose(`bakhmut_${tid}`));
   }
 
+  // ── 3. Real Screen-View Vector (screenYaw = atan2(lookX - eyeX, lookZ - eyeZ)) Tail-Reversal & Handoff Audit ──
+  async function runScreenYawOrbitAudit(label, actionFn, expectedSign) {
+    return await page.evaluate(async ({ fnBody, expSign }) => {
+      const loop = window.__gzLoop;
+      const r3d = loop.renderer.renderer3d;
+      const sc = r3d._squadCam;
+      const wrapPi = (a) => {
+        let x = a;
+        while (x > Math.PI) x -= Math.PI * 2;
+        while (x < -Math.PI) x += Math.PI * 2;
+        return x;
+      };
+      const samplePose = () => {
+        const ex = sc.curEyeX, ey = sc.curEyeY, ez = sc.curEyeZ;
+        const lx = sc.curLookX, ly = sc.curLookY, lz = sc.curLookZ;
+        const dx = lx - ex, dz = lz - ez;
+        const horiz = Math.max(1e-4, Math.hypot(dx, dz));
+        return {
+          ex, ey, ez,
+          screenYaw: Math.atan2(dx, dz),
+          pitchDeg: Math.atan2(ey - ly, horiz) * (180 / Math.PI),
+          orbitBusy: (sc.orbitDurationMs || 0) > 0 && (sc.orbitElapsedMs || 0) < sc.orbitDurationMs,
+          clips: r3d._squadCamWallClipFrames || 0
+        };
+      };
+      for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+      const clipBefore = r3d._squadCamWallClipFrames || 0;
+      const frames = [];
+      const t0 = performance.now();
+      let doneAt = -1;
+      const trigger = new Function('loop', 'r3d', 'sc', fnBody);
+      const triggerPromise = Promise.resolve(trigger(loop, r3d, sc));
+      frames.push({ t: 0, ...samplePose() });
+      while (performance.now() - t0 < 2200) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now() - t0;
+        const p = samplePose();
+        frames.push({ t: now, ...p });
+        if (!p.orbitBusy && now > 80) {
+          if (doneAt < 0) doneAt = now;
+          if (now - doneAt >= 360) break;
+        } else if (p.orbitBusy) {
+          doneAt = -1;
+        }
+      }
+      await triggerPromise;
+      // Determine net turn direction by integrating per-frame delta (unambiguous for 180°/270° turns!)
+      let netSign = expSign;
+      if (netSign === 0 && frames.length >= 2) {
+        let totalD = 0;
+        for (let i = 1; i < frames.length; i++) {
+          totalD += wrapPi(frames[i].screenYaw - frames[i - 1].screenYaw);
+        }
+        netSign = Math.abs(totalD) > 0.05 ? Math.sign(totalD) : 0;
+      }
+      let maxReversalDeg = 0;
+      let postStopEyeDrift = 0;
+      let postStopYawOsc = 0;
+      let postStopPitchOsc = 0;
+      let postBase = null;
+      for (let i = 1; i < frames.length; i++) {
+        const prev = frames[i - 1];
+        const cur = frames[i];
+        const dYawRad = wrapPi(cur.screenYaw - prev.screenYaw);
+        const dYawDeg = dYawRad * (180 / Math.PI);
+        if (netSign !== 0) {
+          // Any angular motion opposite to net turn direction is a reversal/bounce
+          const revDeg = -dYawDeg * netSign;
+          if (revDeg > maxReversalDeg) maxReversalDeg = revDeg;
+        } else {
+          const absDeg = Math.abs(dYawDeg);
+          if (absDeg > maxReversalDeg) maxReversalDeg = absDeg;
+        }
+        if (doneAt >= 0 && cur.t >= doneAt + 20) {
+          if (!postBase) {
+            postBase = cur;
+          } else {
+            const ed = Math.hypot(cur.ex - postBase.ex, cur.ey - postBase.ey, cur.ez - postBase.ez);
+            const yd = Math.abs(wrapPi(cur.screenYaw - postBase.screenYaw));
+            const pd = Math.abs(cur.pitchDeg - postBase.pitchDeg);
+            if (ed > postStopEyeDrift) postStopEyeDrift = ed;
+            if (yd > postStopYawOsc) postStopYawOsc = yd;
+            if (pd > postStopPitchOsc) postStopPitchOsc = pd;
+          }
+        }
+      }
+      const clipDelta = (r3d._squadCamWallClipFrames || 0) - clipBefore;
+      return {
+        frames: frames.length,
+        maxTailReversalDeg: +maxReversalDeg.toFixed(4),
+        postStopEyeDrift: +postStopEyeDrift.toFixed(6),
+        postStopYawOsc: +postStopYawOsc.toFixed(6),
+        postStopPitchOsc: +postStopPitchOsc.toFixed(4),
+        clipCount: clipDelta
+      };
+    }, { fnBody: actionFn, expSign: expectedSign });
+  }
+
+  // Return to Bakhmut Polygon for clean 90°/180°/wall/manual-release screenYaw audits
+  await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    loop.ui.renderTitleScreen();
+    loop.setImmersionCamMode(false, { immediate: true });
+    document.getElementById('menu-route-bakhmut')?.click();
+    const s = loop.state;
+    const s0 = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    s0.x = 5; s0.y = 8; s0.ap = 6;
+    loop.selectUnitById(s0.uid, { silent: true });
+    const sc = loop.renderer.renderer3d._squadCam;
+    if (sc) { sc.phase = 'active'; sc.elapsedMs = 500; sc.cardinalIdx = 0; sc.curForwardYaw = 0; sc.orbitDurationMs = 0; }
+  });
+
+  const orbitAudits = [];
+  orbitAudits.push({
+    label: 'turn_90_left',
+    ...(await runScreenYawOrbitAudit('turn_90_left', 'r3d.stepSquadCamCardinal(-1);', 0))
+  });
+  orbitAudits.push({
+    label: 'turn_90_right',
+    ...(await runScreenYawOrbitAudit('turn_90_right', 'r3d.stepSquadCamCardinal(1);', 0))
+  });
+  orbitAudits.push({
+    label: 'turn_180_chained',
+    ...(await runScreenYawOrbitAudit(
+      'turn_180_chained',
+      'r3d.stepSquadCamCardinal(1); return new Promise((res) => setTimeout(() => { r3d.stepSquadCamCardinal(1); res(); }, 65));',
+      0
+    ))
+  });
+  // Near wall / ruin tile where AABB/LOS cutaway activates
+  await page.evaluate(() => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const s0 = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    s0.x = 2; s0.y = 6; s0.ap = 6;
+    loop.selectUnitById(s0.uid, { silent: true });
+    const sc = loop.renderer.renderer3d._squadCam;
+    if (sc) { sc.phase = 'active'; sc.elapsedMs = 500; sc.orbitDurationMs = 0; }
+  });
+  orbitAudits.push({
+    label: 'turn_near_wall_ruin',
+    ...(await runScreenYawOrbitAudit('turn_near_wall_ruin', 'r3d.stepSquadCamCardinal(1);', 0))
+  });
+  // Manual orbit release (zero post-release drift / bounce)
+  orbitAudits.push({
+    label: 'manual_orbit_release',
+    ...(await runScreenYawOrbitAudit(
+      'manual_orbit_release',
+      'r3d.freezeManualCameraPoseOnRelease(loop.state, loop.uiState);',
+      0
+    ))
+  });
+
+  // ── 4. Step 1b: SquadCam Motion Smoothness & Asymmetric backDist Audit (Straight Facades + L-Turn Into Ruin) ──
+  async function runMarchCamSmoothAudit(label, pts, cardinalIdx) {
+    return await page.evaluate(async ({ pathPts, cIdx }) => {
+      const loop = window.__gzLoop;
+      const s = loop.state;
+      const r3d = loop.renderer.renderer3d;
+      const u = s.units.find((x) => x && x.alive && x.team === 'player' && x.typeId === 'ass');
+      if (!u) return { ok: false, reason: 'no_ass_unit' };
+      for (const o of s.units) {
+        if (o && o.alive && o.uid !== u.uid && pathPts.some((p) => p.x === o.x && p.y === o.y)) {
+          o.alive = false;
+        }
+      }
+      u.x = pathPts[0].x;
+      u.y = pathPts[0].y;
+      u.ap = 12;
+      u.acted = false;
+      loop.selectUnitById(u.uid, { silent: true });
+      loop.enterSquadCam?.(u.uid, { immediate: true });
+      const sc = r3d._squadCam;
+      const YAWS = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5];
+      if (sc) {
+        sc.phase = 'active';
+        sc.cardinalIdx = cIdx;
+        sc.orbitSector = cIdx;
+        sc.curForwardYaw = YAWS[cIdx];
+        sc.orbitDurationMs = 0;
+        sc.switchDurationMs = 0;
+        sc._lastTileGx = pathPts[0].x;
+        sc._lastTileGy = pathPts[0].y;
+        r3d.freezeManualCameraPoseOnRelease(s, loop.uiState);
+      }
+      for (let i = 0; i < 8; i++) await new Promise((r) => requestAnimationFrame(r));
+
+      const clipBefore = r3d._squadCamWallClipFrames || 0;
+      const endP = pathPts[pathPts.length - 1];
+      u.x = endP.x;
+      u.y = endP.y;
+      r3d.startUnitMarch3D(u, pathPts, 'foot', s, {});
+
+      const frames = [];
+      const aBuf = [0, 0, 0];
+      const t0 = performance.now();
+      let stopT = -1;
+      while (performance.now() - t0 < 6000) {
+        await new Promise((r) => requestAnimationFrame(r));
+        const now = performance.now() - t0;
+        const m = r3d._unitMarches.get(u.uid);
+        r3d._getSquadCamUnitWorldPos(s, u, aBuf);
+        const ex = sc.curEyeX, ey = sc.curEyeY, ez = sc.curEyeZ;
+        const bd = Number.isFinite(sc.curBackDist) ? sc.curBackDist : Math.hypot(ex - aBuf[0], ez - aBuf[2]);
+        const realBd = Math.hypot(ex - aBuf[0], ez - aBuf[2]);
+        if (!m && stopT < 0) stopT = now;
+        frames.push({ t: now, m: Boolean(m), ex, ey, ez, bd, realBd });
+        if (stopT > 0 && now - stopT >= 650) break;
+      }
+
+      let maxEyeStepM = 0;
+      let maxEyeAccelM = 0;
+      let maxDeltaBackDistM = 0;
+      let maxRealDeltaBackDistM = 0;
+      let postStopEyeDrift = 0;
+      let prevStep = 0;
+      let postBase = null;
+      for (let i = 1; i < frames.length; i++) {
+        const a = frames[i - 1];
+        const b = frames[i];
+        const dtMs = Math.max(8, b.t - a.t);
+        const norm16 = 16.67 / dtMs;
+        const step = Math.hypot(b.ex - a.ex, b.ez - a.ez) * norm16;
+        const acc = i >= 2 ? Math.abs(step - prevStep) : 0;
+        const dbd = Math.abs(b.bd - a.bd) * norm16;
+        const rdbd = Math.abs(b.realBd - a.realBd) * norm16;
+        if (step > maxEyeStepM) maxEyeStepM = step;
+        if (acc > maxEyeAccelM) maxEyeAccelM = acc;
+        if (dbd > maxDeltaBackDistM) maxDeltaBackDistM = dbd;
+        if (rdbd > maxRealDeltaBackDistM) maxRealDeltaBackDistM = rdbd;
+        prevStep = step;
+        if (stopT > 0 && b.t >= stopT + 420) {
+          if (!postBase) {
+            postBase = b;
+          } else {
+            const d = Math.hypot(b.ex - postBase.ex, b.ey - postBase.ey, b.ez - postBase.ez);
+            if (d > postStopEyeDrift) postStopEyeDrift = d;
+          }
+        }
+      }
+      const clipDelta = (r3d._squadCamWallClipFrames || 0) - clipBefore;
+      const voidCount = r3d.getStage515Telemetry?.()?.camOutOfBoundsVoidViewCount || 0;
+      return {
+        frames: frames.length,
+        maxEyeStepM: +maxEyeStepM.toFixed(4),
+        maxEyeAccelM: +maxEyeAccelM.toFixed(4),
+        maxDeltaBackDistM: +maxDeltaBackDistM.toFixed(4),
+        maxRealDeltaBackDistM: +maxRealDeltaBackDistM.toFixed(4),
+        postStopEyeDrift: +postStopEyeDrift.toFixed(6),
+        clipCount: clipDelta,
+        camOutOfBoundsVoidViewCount: voidCount
+      };
+    }, { pathPts: pts, cIdx: cardinalIdx });
+  }
+
+  const marchAudits = [];
+  marchAudits.push({
+    label: 'move_straight_facades',
+    ...(await runMarchCamSmoothAudit('move_straight_facades', [{ x: 3, y: 1 }, { x: 4, y: 1 }, { x: 5, y: 1 }, { x: 6, y: 1 }], 0))
+  });
+  marchAudits.push({
+    label: 'move_L_street_to_ruin',
+    ...(await runMarchCamSmoothAudit('move_L_street_to_ruin', [{ x: 2, y: 3 }, { x: 2, y: 2 }, { x: 2, y: 1 }, { x: 1, y: 1 }], 0))
+  });
+
   console.log('[MOUSE STATIC SWEEP REPORT]', JSON.stringify(allReports, null, 2));
+  console.log('[SCREEN YAW ORBIT AUDIT]', JSON.stringify(orbitAudits, null, 2));
+  console.log('[MARCH CAM SMOOTH AUDIT]', JSON.stringify(marchAudits, null, 2));
 
   const failed = allReports.filter((r) =>
     r.hoverEyeDrift > 0 ||
@@ -301,12 +568,32 @@ try {
     r.pickMisses.length > 0 ||
     r.pickedOkCount < 1
   );
+  const failedOrbits = orbitAudits.filter((o) =>
+    o.maxTailReversalDeg > 0.15 ||
+    o.postStopEyeDrift > 0 ||
+    o.postStopYawOsc > 0 ||
+    o.postStopPitchOsc > 0 ||
+    o.clipCount > 0
+  );
+  const failedMarches = marchAudits.filter((m) =>
+    m.maxEyeStepM > 0.14 ||
+    m.maxEyeAccelM > 0.045 ||
+    m.maxDeltaBackDistM > 0.045 ||
+    m.maxRealDeltaBackDistM > 0.12 ||
+    m.postStopEyeDrift > 0 ||
+    m.clipCount > 0 ||
+    m.camOutOfBoundsVoidViewCount > 0
+  );
 
-  if (failed.length > 0 || cdnHits > 0 || pageErrors.length > 0 || consoleErrors.length > 0) {
-    console.error('[MOUSE STATIC SWEEP FAILED]', { failed, cdnHits, pageErrors, consoleErrors });
+  if (failed.length > 0 || failedOrbits.length > 0 || failedMarches.length > 0 || cdnHits > 0 || pageErrors.length > 0 || consoleErrors.length > 0) {
+    console.error('[MOUSE STATIC SWEEP FAILED]', { failed, failedOrbits, failedMarches, cdnHits, pageErrors, consoleErrors });
     process.exitCode = 1;
   } else {
-    console.log(`[test_v11_mouse_static_sweep] 100% PASS — ${allReports.length} poses × ${CHAOTIC_MOUSE_PATH.length} chaotic cursor throws (${allReports.length * CHAOTIC_MOUSE_PATH.length} samples): hoverEyeDrift=0m, maxYawOsc=0rad, maxPitchOsc=0°, clipCount=0, pickMisses=[], 0 errors!`);
+    const worstRev = Math.max(...orbitAudits.map((o) => o.maxTailReversalDeg));
+    const worstStep = Math.max(...marchAudits.map((m) => m.maxEyeStepM));
+    const worstAccel = Math.max(...marchAudits.map((m) => m.maxEyeAccelM));
+    const worstBd = Math.max(...marchAudits.map((m) => m.maxDeltaBackDistM));
+    console.log(`[test_v11_mouse_static_sweep] 100% PASS — ${allReports.length} poses × ${CHAOTIC_MOUSE_PATH.length} cursor throws + ${orbitAudits.length} screenYaw audits (maxTailReversalDeg=${worstRev.toFixed(4)}° <= 0.15°) + ${marchAudits.length} march smooth audits (maxEyeStep=${worstStep.toFixed(4)}m, maxEyeAccel=${worstAccel.toFixed(4)}m, maxDeltaBackDist=${worstBd.toFixed(4)}m): hoverEyeDrift=0m, clipCount=0, 0 errors!`);
   }
 } finally {
   await browser.close();

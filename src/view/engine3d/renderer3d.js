@@ -3350,19 +3350,25 @@ export class Renderer3D {
     let uz = tz;
     const march = this._unitMarches.get(u.uid);
     if (march && Array.isArray(march.path) && march.path.length >= 2) {
-      const meta = this._lastRenderedUnitMeta.get(u.uid);
-      if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
-        ux = meta.wx;
-        uy = Number.isFinite(meta.wy) ? meta.wy : ty;
-        uz = meta.wz;
-      } else if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
-        ux = march.curWx;
-        uy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, march.curWz) : ty;
-        uz = march.curWz;
-      } else if (Number.isFinite(march.startWx) && Number.isFinite(march.startWz)) {
-        ux = march.startWx;
-        uy = Number.isFinite(march.startWy) ? march.startWy : ty;
-        uz = march.startWz;
+      if (Number.isFinite(march.camAnchorWx) && Number.isFinite(march.camAnchorWz)) {
+        ux = march.camAnchorWx;
+        uy = Number.isFinite(march.camAnchorWy) ? march.camAnchorWy : ty;
+        uz = march.camAnchorWz;
+      } else {
+        const meta = this._lastRenderedUnitMeta.get(u.uid);
+        if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
+          ux = meta.wx;
+          uy = Number.isFinite(meta.wy) ? meta.wy : ty;
+          uz = meta.wz;
+        } else if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+          ux = march.curWx;
+          uy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, march.curWz) : ty;
+          uz = march.curWz;
+        } else if (Number.isFinite(march.startWx) && Number.isFinite(march.startWz)) {
+          ux = march.startWx;
+          uy = Number.isFinite(march.startWy) ? march.startWy : ty;
+          uz = march.startWz;
+        }
       }
     } else {
       const tile = getTile(state, u.x, u.y);
@@ -3696,7 +3702,7 @@ export class Renderer3D {
     sc.orbitTargetYaw = nextYaw;
     sc.orbitDeltaYaw = dTurnIn;
     sc.orbitElapsedMs = 0;
-    sc.orbitDurationMs = 320;
+    sc.orbitDurationMs = 250;
     this._stage515InwardAutoTurnCount = (this._stage515InwardAutoTurnCount || 0) + 1;
     if (enteredBldg) this._stage515BuildingEnterInwardOk = true;
 
@@ -5238,11 +5244,17 @@ export class Renderer3D {
 
     const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
     const isPolygonMap = state?.scenarioId === 'bakhmut_polygon';
-    const uTile = getTile(state, u.x, u.y);
+    const isMarchingNowPose = Boolean(this._unitMarches?.has?.(u.uid));
+    const S_POSE = TILE_WORLD_SIZE;
+    const poseGx = isMarchingNowPose ? clamp(Math.floor(ux / S_POSE), 0, Math.max(0, (state.width || 1) - 1)) : u.x;
+    const poseGy = isMarchingNowPose ? clamp(Math.floor(uz / S_POSE), 0, Math.max(0, (state.height || 1) - 1)) : u.y;
+    const uTile = getTile(state, poseGx, poseGy);
     const isGarrisonTile = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
-    const groundTy = getElevation(state, u.x, u.y) * ELEV_WORLD_STEP;
+    const groundTy = isMarchingNowPose
+      ? (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, uz) : uy)
+      : (getElevation(state, u.x, u.y) * ELEV_WORLD_STEP);
     const baseRefY = isInfantryClass ? groundTy : uy;
-    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, baseRefY);
+    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, poseGx, poseGy, baseRefY);
     const roofCeilingY = isPolygonMap
       ? (groundTy + 1.76)
       : (isHeavyArmor || isLightArmor)
@@ -5320,15 +5332,13 @@ export class Renderer3D {
     outEye[2] = clampedWantZ;
 
     // Shallow forward horizon lookAt strictly aligned to current discrete 90° cardinal (fwdX, fwdZ):
-    // keeps ALL 4 fighters cleanly visible in the lower third above the bottom weapon HUD (pitch ~11..16° <= 22°),
-    // and dynamically pulls look closer/lower when alley walls or map bounds compress orbit standoff!
-    const effBackDist = Math.hypot(clampedWantX - ux, clampedWantZ - uz);
-    const tightStandK = isInfantryClass ? clamp((2.88 - effBackDist) / 0.85, 0, 1) : 0;
-    const alleyTightK = isInfantryClass ? Math.max(tightStandK, wallOnRay ? 0.52 : 0) : 0;
-    const lookFwd = isInfantryClass ? lerp(2.36, 1.58, alleyTightK) : 3.70;
-    const lookH = isInfantryClass ? lerp(0.62, 0.50, alleyTightK) : 1.02;
+    // Constant per-class framing (no binary wallOnRay lookFwd jumps!) scaled uniformly by mapFrac so
+    // (look - eye) horizontal screenYaw stays 100% monotonic across 90°/180° turns and keeps all 4 fighters above the bottom HUD.
+    const baseLookFwd = isInfantryClass ? 2.48 : 3.70;
+    const lookFwd = baseLookFwd * mapFrac;
+    const lookH = isInfantryClass ? 0.64 : 1.02;
     const lookX = ux + fwdX * lookFwd;
-    const lookY = clamp(groundTy + lookH, groundTy + 0.48, groundTy + 1.30);
+    const lookY = clamp(groundTy + lookH, groundTy + 0.54, groundTy + 1.30);
     const lookZ = uz + fwdZ * lookFwd;
 
     outLook[0] = lookX;
@@ -7291,6 +7301,11 @@ export class Renderer3D {
         aBuf[0] = 0; aBuf[1] = 1; aBuf[2] = 0;
         this._squadCam._prevAnchorX = ax;
         this._squadCam._prevAnchorZ = az;
+        this._squadCam.followAx = ax;
+        this._squadCam.followAz = az;
+        this._squadCam.followVx = 0;
+        this._squadCam.followVz = 0;
+        this._squadCam.curBackDist = NaN;
         // Sync 3D camera target coords immediately onto newly selected squad so telemetry & fallback never linger on old unit!
         if (this.camera) {
           this.camera.targetX = ax;
@@ -7416,6 +7431,11 @@ export class Renderer3D {
         aReBuf[0] = 0; aReBuf[1] = 1; aReBuf[2] = 0;
         this._squadCam._prevAnchorX = reAx;
         this._squadCam._prevAnchorZ = reAz;
+        this._squadCam.followAx = reAx;
+        this._squadCam.followAz = reAz;
+        this._squadCam.followVx = 0;
+        this._squadCam.followVz = 0;
+        this._squadCam.curBackDist = NaN;
         if (this.camera) {
           this.camera.targetX = reAx;
           this.camera.targetZ = reAz;
@@ -7602,12 +7622,14 @@ export class Renderer3D {
     sc.userCardinalPinned = true;
     sc.yawOffset = 0;
     sc.pitchOffset = 0;
+    sc.curPitchOffset = 0;
     sc.orbitHoldDir = 0;
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
     sc.orbitEdgeActive = false;
     sc.switchDurationMs = 0;
+    sc.switchArcLift = 0;
 
     // Stage 5.2 Node 1B: Smoothly synchronize active squad 3D models with manual Q/E camera cardinal,
     // EXCEPT when the squad is in Defend mode (F) — defending squads strictly hold their chosen sector!
@@ -7617,14 +7639,18 @@ export class Renderer3D {
     let dTurn = newCamYaw - liveYawNow;
     while (dTurn > Math.PI) dTurn -= Math.PI * 2;
     while (dTurn < -Math.PI) dTurn += Math.PI * 2;
-    if (Math.abs(Math.abs(dTurn) - Math.PI) < 0.02) {
+    if (Math.abs(Math.abs(dTurn) - Math.PI) < 0.05) {
       dTurn = (step >= 0 ? 1 : -1) * Math.PI;
+    } else if (step > 0 && dTurn < -Math.PI * 0.65) {
+      dTurn += Math.PI * 2;
+    } else if (step < 0 && dTurn > Math.PI * 0.65) {
+      dTurn -= Math.PI * 2;
     }
     sc.orbitFromYaw = liveYawNow;
     sc.orbitTargetYaw = newCamYaw;
     sc.orbitDeltaYaw = dTurn;
     sc.orbitElapsedMs = 0;
-    sc.orbitDurationMs = 360;
+    sc.orbitDurationMs = Math.abs(dTurn) > Math.PI * 0.75 ? 340 : 275;
     const st = this._lastState;
     const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
     if (activeU) {
@@ -7690,6 +7716,11 @@ export class Renderer3D {
         this._getSquadCamUnitWorldPos(state, u, aBuf);
         const ax = aBuf[0], az = aBuf[2];
         aBuf[0] = 0; aBuf[1] = 1; aBuf[2] = 0;
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
+        sc.curBackDist = Math.hypot(sc.curEyeX - ax, sc.curEyeZ - az);
         this._squadOrbitCutKeys?.clear?.();
         this._squadObstacleCutKeys?.clear?.();
         this._markSquadOrbitBlockingBuildings(state, u, sc.curEyeX, sc.curEyeZ, ax, az);
@@ -8024,6 +8055,11 @@ export class Renderer3D {
     sc.curLookZ = tLz;
     sc._prevAnchorX = ax;
     sc._prevAnchorZ = az;
+    sc.followAx = ax;
+    sc.followAz = az;
+    sc.followVx = 0;
+    sc.followVz = 0;
+    sc.curBackDist = Math.hypot(tEx - ax, tEz - az);
     sc.wallPullFrac = col.frac;
     sc.wallBlocked = col.hit;
     sc.wallMode = col.mode || 'clear';
@@ -8154,9 +8190,8 @@ export class Renderer3D {
       const orbStepMs = clamp(dtMs || 16, 1, 33);
       sc.orbitElapsedMs = Math.min(sc.orbitDurationMs, (sc.orbitElapsedMs || 0) + orbStepMs);
       const tp = clamp(sc.orbitElapsedMs / Math.max(1, sc.orbitDurationMs), 0, 1);
-      // C2 smootherstep with gentle exit deceleration (zero start/end jerk, zero overshoot)
-      const uSoft = tp * (1.24 - 0.24 * tp);
-      const tEase = uSoft * uSoft * uSoft * (uSoft * (uSoft * 6 - 15) + 10);
+      // Pure C2 quintic smootherstep (strictly monotonic velocity, zero overshoot, zero tail reversal)
+      const tEase = tp * tp * tp * (tp * (tp * 6 - 15) + 10);
       if (tp >= 1) {
         sc.orbitDurationMs = 0;
         sc.orbitElapsedMs = 0;
@@ -8244,20 +8279,19 @@ export class Renderer3D {
     let nextEyeY;
     let nextEyeZ;
 
-    if (isCrossMapJump) {
+    const isUnitMarchingNow = Boolean(this._unitMarches?.has?.(u.uid));
+    const isStationaryTeleport = Boolean(!isUnitMarchingNow && !isSwitchGlidingNow && anchorStepDist > 0.65);
+    if (isCrossMapJump || isStationaryTeleport || (isC2OrbitTurn && !isUnitMarchingNow)) {
       sc.curRadius = tgtRad;
+      sc.curBackDist = tgtRad;
+      sc.followAx = ax;
+      sc.followAz = az;
+      sc.followVx = 0;
+      sc.followVz = 0;
       nextEyeX = targetEyeX;
       nextEyeY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
       nextEyeZ = targetEyeZ;
-    } else if (isC2OrbitTurn) {
-      // Smooth C2 damped 90° orbit sweep (~215..235ms, zero overshoot) with height damping & safe wall/bounds clearance
-      sc.curRadius = tgtRad;
-      nextEyeX = targetEyeX;
-      nextEyeZ = targetEyeZ;
-      const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
-      const dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 13.5, dtSec);
-      nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
-    } else if (isOrbSpinning) {
+    } else if (isOrbSpinning && !isC2OrbitTurn) {
       const prevDx = prevEyeX - ax;
       const prevDz = prevEyeZ - az;
       const prevRad = Math.max(minBackStand, Number.isFinite(sc.curRadius) ? sc.curRadius : Math.hypot(prevDx, prevDz));
@@ -8270,37 +8304,77 @@ export class Renderer3D {
       nextEyeX = ax + Math.cos(nextAng) * nextRad;
       nextEyeZ = az + Math.sin(nextAng) * nextRad;
       sc.curRadius = nextRad;
+      sc.curBackDist = nextRad;
+      sc.followAx = ax;
+      sc.followAz = az;
+      sc.followVx = 0;
+      sc.followVz = 0;
       const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
       let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 12.0, dtSec);
       const dyStep = dampedY - prevEyeY;
       if (Math.abs(dyStep) > 0.06) dampedY = prevEyeY + Math.sign(dyStep) * 0.06;
       nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
     } else {
-      // Calm linear/damped position tracking following the moving squad with ZERO post-stop corner creep!
-      const isUnitMarchingNow = Boolean(this._unitMarches?.has?.(u.uid));
-      const trackRate = isUnitMarchingNow ? 21.0 : 18.0;
-      nextEyeX = damp(prevEyeX, targetEyeX, trackRate, dtSec);
-      nextEyeZ = damp(prevEyeZ, targetEyeZ, trackRate, dtSec);
-      const snapEps = (!isUnitMarchingNow && !isSwitchGlidingNow) ? 0.036 : 0.006;
-      if (Math.hypot(targetEyeX - nextEyeX, targetEyeZ - nextEyeZ) < snapEps) {
-        nextEyeX = targetEyeX;
-        nextEyeZ = targetEyeZ;
+      // Step 1b: Critically-damped 2nd-order anchor follow (zero overshoot, C1 start/stop, smooth L-corner glide)
+      // + decoupled asymmetric backDist damping (smooth corner/border pull-in, gentle return, 0-GC, hoverEyeDrift = 0).
+      if (!Number.isFinite(sc.followAx) || !Number.isFinite(sc.followAz)) {
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
       }
-      // Enforce strict minimum back standoff behind active squad center (NEVER collapse into first-person!)
-      const curDx = nextEyeX - ax;
-      const curDz = nextEyeZ - az;
-      const curR = Math.hypot(curDx, curDz);
-      if (curR < minBackStand) {
-        const pushScale = minBackStand / Math.max(0.001, curR);
-        nextEyeX = ax + (curR > 0.01 ? curDx * pushScale : (tgtDx / tgtRad) * minBackStand);
-        nextEyeZ = az + (curR > 0.01 ? curDz * pushScale : (tgtDz / tgtRad) * minBackStand);
+      const omega = isUnitMarchingNow ? 11.5 : 16.5;
+      const expW = Math.exp(-omega * dtSec);
+      const dxA = sc.followAx - ax;
+      const dzA = sc.followAz - az;
+      const tmpVx = (sc.followVx || 0) + omega * dxA;
+      const tmpVz = (sc.followVz || 0) + omega * dzA;
+      sc.followAx = ax + (dxA + tmpVx * dtSec) * expW;
+      sc.followAz = az + (dzA + tmpVz * dtSec) * expW;
+      sc.followVx = ((sc.followVx || 0) - omega * tmpVx * dtSec) * expW;
+      sc.followVz = ((sc.followVz || 0) - omega * tmpVz * dtSec) * expW;
+
+      const remDist = Math.hypot(sc.followAx - ax, sc.followAz - az);
+      const remVel = Math.hypot(sc.followVx, sc.followVz);
+      if (!isUnitMarchingNow && !isSwitchGlidingNow && remDist < 0.0035 && remVel < 0.035) {
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
       }
-      sc.curRadius = Math.max(minBackStand, Math.hypot(nextEyeX - ax, nextEyeZ - az));
+
+      const tgtBackDist = Math.max(minBackStand, tgtRad);
+      if (!Number.isFinite(sc.curBackDist)) {
+        sc.curBackDist = tgtBackDist;
+      } else {
+        const dBd = tgtBackDist - sc.curBackDist;
+        if (!isUnitMarchingNow && !isSwitchGlidingNow && Math.abs(dBd) < 0.002) {
+          sc.curBackDist = tgtBackDist;
+        } else {
+          // Asymmetric backDist damping: responsive pull-in (no clip), gentle pull-out (no zoom bounce!)
+          const dtScale = dtSec / 0.01667;
+          const bdRate = dBd < 0 ? 11.0 : 5.0;
+          const maxBdStep = dBd < 0
+            ? clamp(0.038 * dtScale, 0.016, 0.055)
+            : clamp(0.020 * dtScale, 0.009, 0.032);
+          const rawStep = dBd * (1.0 - Math.exp(-bdRate * dtSec));
+          sc.curBackDist = Math.max(minBackStand, sc.curBackDist + clamp(rawStep, -maxBdStep, maxBdStep));
+        }
+      }
+
+      const invTgtR = tgtRad > 1e-4 ? (1.0 / tgtRad) : 0;
+      nextEyeX = sc.followAx + tgtDx * invTgtR * sc.curBackDist;
+      nextEyeZ = sc.followAz + tgtDz * invTgtR * sc.curBackDist;
+      sc.curRadius = sc.curBackDist;
+
       const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
-      let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 12.0, dtSec);
+      let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 11.0, dtSec);
       const dyStep = dampedY - prevEyeY;
-      if (Math.abs(dyStep) > 0.06) dampedY = prevEyeY + Math.sign(dyStep) * 0.06;
+      if (Math.abs(dyStep) > 0.045) dampedY = prevEyeY + Math.sign(dyStep) * 0.045;
       nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
+      if (!isUnitMarchingNow && !isSwitchGlidingNow && Math.abs(clampedTgtY - nextEyeY) < 0.002) {
+        nextEyeY = clampedTgtY;
+      }
     }
 
     // Stage 3.5 Wall Cutaway: ALWAYS inspect the exact camera -> active squad visibility cone/ray (0 GC!)
@@ -8313,36 +8387,14 @@ export class Renderer3D {
     }
     this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
     this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
-    let turnLookPullK = 0;
     if ((isC2OrbitTurn || isOrbSpinning) && sc.phase === 'active') {
-      // Slice nearby foreground building facades via flat uCutaway FIRST so the camera does not jump over the squad
+      // Slice nearby foreground building facades via flat uCutaway so orbit arc keeps unified radius & monotonic screenYaw (0 pull-in bounce, 0 clip!)
       if (Array.isArray(this._buildings) && this._buildings.length > 0) {
         for (let bi = 0; bi < this._buildings.length; bi++) {
           const gRec = this._buildings[bi];
           if (!gRec) continue;
           if (this._pointDistToBuildingXZ(gRec, nextEyeX, nextEyeZ) < 1.32) {
             this._squadOrbitCutKeys.add(gRec.gx * 1024 + gRec.gy);
-          }
-        }
-      }
-      this._syncSquadOrbitBuildingCutaway(state, u, nextEyeX, nextEyeZ, dtSec, true);
-      if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.44, true)) {
-        const pullDx = nextEyeX - ax;
-        const pullDz = nextEyeZ - az;
-        const pullR = Math.hypot(pullDx, pullDz);
-        const minTurnR = Math.max(2.05, minBackStand * 0.95);
-        if (pullR > minTurnR + 0.05) {
-          for (let stepF = 0.92; stepF >= 0.72; stepF -= 0.06) {
-            const candR = Math.max(minTurnR, pullR * stepF);
-            const candX = ax + (pullDx / pullR) * candR;
-            const candZ = az + (pullDz / pullR) * candR;
-            if (!this._isSquadCamBlockedPadded(state, candX, nextEyeY, candZ, u.x, u.y, 0.36, true)) {
-              turnLookPullK = clamp(1.0 - candR / pullR, 0, 0.42);
-              nextEyeX = candX;
-              nextEyeZ = candZ;
-              sc.curRadius = candR;
-              break;
-            }
           }
         }
       }
@@ -8372,15 +8424,9 @@ export class Renderer3D {
     let nextLookX;
     let nextLookY = (isCrossMapJump || isC2OrbitTurn) ? targetLookY : damp(prevLookY, targetLookY, lookDampRate, dtSec);
     let nextLookZ;
-    if (isCrossMapJump || isDirectOrbit || isOrbSpinning || isC2OrbitTurn) {
-      if (turnLookPullK > 0.001) {
-        nextLookX = lerp(targetLookX, ax, turnLookPullK);
-        nextLookZ = lerp(targetLookZ, az, turnLookPullK);
-        nextLookY = lerp(targetLookY, groundYNow + 0.50, turnLookPullK * 0.6);
-      } else {
-        nextLookX = targetLookX;
-        nextLookZ = targetLookZ;
-      }
+    if (isCrossMapJump || isDirectOrbit || (isOrbSpinning && !isC2OrbitTurn) || (isC2OrbitTurn && !isUnitMarchingNow)) {
+      nextLookX = targetLookX;
+      nextLookZ = targetLookZ;
     } else {
       nextLookX = nextEyeX + (targetLookX - targetEyeX);
       nextLookZ = nextEyeZ + (targetLookZ - targetEyeZ);
@@ -10332,6 +10378,64 @@ export class Renderer3D {
         ]
       : null;
 
+    // Step 1b: Continuous visual camera anchor endpoints & corner-filleted polyline (0-GC in render)
+    // Anchored strictly on exact tile centers matching stationary _getSquadCamUnitWorldPos -> 0.000m handoff!
+    const [camStartWxM, camStartWyM, camStartWzM] = tileToWorld3D(startPtM.x, startPtM.y, getElevation(state, startPtM.x, startPtM.y));
+    const [camDestWxM, camDestWyM, camDestWzM] = tileToWorld3D(endPtM.x, endPtM.y, getElevation(state, endPtM.x, endPtM.y));
+    let camPathXM = null;
+    let camPathZM = null;
+    let camPathCumM = null;
+    let camPathTotalLenM = 0;
+    let camPathArcsM = null;
+    if (chassis === 'foot' && storyPlan?.valid && pts.length >= 2) {
+      const nPts = pts.length;
+      camPathXM = new Float32Array(nPts);
+      camPathZM = new Float32Array(nPts);
+      camPathCumM = new Float32Array(nPts);
+      for (let i = 0; i < nPts; i++) {
+        if (i === 0) {
+          camPathXM[i] = camStartWxM;
+          camPathZM[i] = camStartWzM;
+        } else if (i === nPts - 1) {
+          camPathXM[i] = camDestWxM;
+          camPathZM[i] = camDestWzM;
+        } else {
+          const [pwx, , pwz] = tileToWorld3D(pts[i].x, pts[i].y, getElevation(state, pts[i].x, pts[i].y));
+          camPathXM[i] = pwx;
+          camPathZM[i] = pwz;
+        }
+        if (i > 0) {
+          camPathTotalLenM += Math.hypot(camPathXM[i] - camPathXM[i - 1], camPathZM[i] - camPathZM[i - 1]);
+          camPathCumM[i] = camPathTotalLenM;
+        }
+      }
+      if (nPts >= 3 && camPathTotalLenM > 0.2) {
+        for (let ci = 1; ci < nPts - 1; ci++) {
+          const inDx = camPathXM[ci] - camPathXM[ci - 1];
+          const inDz = camPathZM[ci] - camPathZM[ci - 1];
+          const outDx = camPathXM[ci + 1] - camPathXM[ci];
+          const outDz = camPathZM[ci + 1] - camPathZM[ci];
+          const inLen = Math.hypot(inDx, inDz);
+          const outLen = Math.hypot(outDx, outDz);
+          if (inLen < 0.25 || outLen < 0.25) continue;
+          const dot = (inDx * outDx + inDz * outDz) / (inLen * outLen);
+          if (dot > 0.92) continue;
+          const fR = Math.min(0.85, inLen * 0.46, outLen * 0.46);
+          if (!camPathArcsM) camPathArcsM = [];
+          camPathArcsM.push({
+            sCenter: camPathCumM[ci],
+            sHalf: fR,
+            ax: camPathXM[ci] - (inDx / inLen) * fR,
+            az: camPathZM[ci] - (inDz / inLen) * fR,
+            cx: camPathXM[ci],
+            cz: camPathZM[ci],
+            bx: camPathXM[ci] + (outDx / outLen) * fR,
+            bz: camPathZM[ci] + (outDz / outLen) * fR
+          });
+        }
+      }
+    }
+
     this._unitMarches.set(unit.uid, {
       path: pts,
       typeId: tid,
@@ -10357,6 +10461,20 @@ export class Renderer3D {
       smoothSoldierYaws: chassis === 'foot' ? new Float32Array(8) : null,
       smoothSoldierYawInit: chassis === 'foot' ? new Uint8Array(8) : null,
       smoothMarchYawInit: false,
+      camStartWx: camStartWxM,
+      camStartWy: camStartWyM,
+      camStartWz: camStartWzM,
+      camDestWx: camDestWxM,
+      camDestWy: camDestWyM,
+      camDestWz: camDestWzM,
+      camAnchorWx: camStartWxM,
+      camAnchorWy: camStartWyM,
+      camAnchorWz: camStartWzM,
+      camPathX: camPathXM,
+      camPathZ: camPathZM,
+      camPathCum: camPathCumM,
+      camPathTotalLen: camPathTotalLenM,
+      camPathArcs: camPathArcsM,
       curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
@@ -18317,6 +18435,43 @@ export class Renderer3D {
                   sRecLive.prevTick[pi].valid = !dstP.hidden;
                 }
                 if (isTailTick) sRecLive.tailTracking = true;
+                // Step 1b: Unified continuous corner-filleted camera anchor (0-GC) for ALL foot marches —
+                // waits during 120ms hand-signal pause, accelerates/decelerates C1-smoothly, curves cleanly through L-turns
+                // into ruins/streets without prop-avoidance jitter, and docks at 0.000m of stationary root!
+                if (march.camPathX && march.camPathTotalLen > 0.05) {
+                  const sigU = clamp(120 / Math.max(450, march.durationMs || 1400), 0.04, 0.12);
+                  const linU = clamp((fullU - sigU) / Math.max(0.25, 1.0 - sigU), 0, 1);
+                  const camU = linU * linU * (3.0 - 2.0 * linU);
+                  const distS = camU * march.camPathTotalLen;
+                  const cum = march.camPathCum;
+                  const pX = march.camPathX;
+                  const pZ = march.camPathZ;
+                  let segI = 0;
+                  const lastSeg = pX.length - 2;
+                  while (segI < lastSeg && cum[segI + 1] < distS) segI++;
+                  const segLen = Math.max(1e-4, cum[segI + 1] - cum[segI]);
+                  const segF = clamp((distS - cum[segI]) / segLen, 0, 1);
+                  let cAx = pX[segI] + (pX[segI + 1] - pX[segI]) * segF;
+                  let cAz = pZ[segI] + (pZ[segI + 1] - pZ[segI]) * segF;
+                  const cArcsCam = march.camPathArcs;
+                  if (Array.isArray(cArcsCam)) {
+                    for (let ai = 0; ai < cArcsCam.length; ai++) {
+                      const arc = cArcsCam[ai];
+                      const sLo = arc.sCenter - arc.sHalf;
+                      const sHi = arc.sCenter + arc.sHalf;
+                      if (distS > sLo && distS < sHi) {
+                        const tA = clamp((distS - sLo) / Math.max(1e-4, sHi - sLo), 0, 1);
+                        const omA = 1.0 - tA;
+                        cAx = omA * omA * arc.ax + 2 * omA * tA * arc.cx + tA * tA * arc.bx;
+                        cAz = omA * omA * arc.az + 2 * omA * tA * arc.cz + tA * tA * arc.bz;
+                        break;
+                      }
+                    }
+                  }
+                  march.camAnchorWx = cAx;
+                  march.camAnchorWz = cAz;
+                  march.camAnchorWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cAx, cAz) : wy;
+                }
               } else {
                 marchMode = 'bound_pairs';
                 marchPhase = mt;
