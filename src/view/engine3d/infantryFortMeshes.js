@@ -45,14 +45,15 @@ function addAmmoCrate(b, cx, cy, cz, rotY = 0, col = CRATE_GREEN) {
 function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   const s = spec.scale ?? 1.0;
   const combatCrouch = Boolean(spec.combatCrouch);
-  const hipY = (combatCrouch ? 0.210 : COMPACT_SOLDIER_METRICS.hipY) * s;
-  const hipZ = (combatCrouch ? 0.052 : 0.048) * s;
+  const hipY = (combatCrouch ? (COMPACT_SOLDIER_METRICS.crouchHipY || 0.212) : COMPACT_SOLDIER_METRICS.hipY) * s;
+  const hipZ = (combatCrouch ? 0.046 : 0.042) * s;
   const weaponKind = spec.w || 'rifle';
 
   const torsoMb = new MeshBuilder3D();
   torsoMb.addSoldierUpperBody3D(pal, {
     scale: s,
     weapon: weaponKind,
+    roleIdx: idx,
     assaultBackpack: Boolean(spec.assaultBackpack),
     ballisticShield: Boolean(spec.ballisticShield)
   });
@@ -113,10 +114,10 @@ function buildInfantryRig(pal) {
   hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
   const specs = [
-    { name: 'soldier_1', x:  0.46, z: -0.37, rot: -0.14, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
-    { name: 'soldier_2', x:  0.16, z:  0.43, rot: -0.28, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
-    { name: 'soldier_3', x: -0.18, z: -0.45, rot:  0.30, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
-    { name: 'soldier_4', x: -0.46, z:  0.35, rot:  0.18, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
+    { name: 'soldier_1', x:  0.46, z: -0.37, rot: -0.15, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
+    { name: 'soldier_2', x:  0.16, z:  0.43, rot: -0.31, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
+    { name: 'soldier_3', x: -0.18, z: -0.45, rot:  0.33, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
+    { name: 'soldier_4', x: -0.46, z:  0.35, rot:  0.22, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
@@ -174,10 +175,10 @@ function buildAssaultRig(pal) {
   // Stage 5.8 Node 2.1 & 2.2: All 4 assault fighters in low bent-knee tactical half-crouch (~20% lower CoG),
   // staggered depth & spread sector yaw (+-16..21 deg, zero parallel rank), high-contrast olive-grey assault packs & clear rifle silhouettes!
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.47, z: -0.38, rot: -0.205, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
-    { name: 'storm_2',       x:  0.17, z:  0.44, rot: -0.245, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
-    { name: 'storm_3',       x: -0.18, z: -0.46, rot:  0.265, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
-    { name: 'storm_4',       x: -0.47, z:  0.36, rot:  0.215, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
+    { name: 'assault_wedge', x:  0.47, z: -0.38, rot: -0.185, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
+    { name: 'storm_2',       x:  0.17, z:  0.44, rot: -0.305, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
+    { name: 'storm_3',       x: -0.18, z: -0.46, rot:  0.325, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
+    { name: 'storm_4',       x: -0.47, z:  0.36, rot:  0.235, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
@@ -224,10 +225,10 @@ function buildParatrooperRig(pal) {
   hull.addSlopedEarthBerm(0.0, 0.0, 0.0, 0.34, 0.56, 0.08, -Math.PI * 0.45, Math.PI * 0.45, 10, EARTH_DARK);
 
   const parSpecs = [
-    { name: 'par_1', x:  0.46, z: -0.37, rot: -0.13, pose: 'kneel',          w: 'rifle', scale: 0.99, hp: -1,   combatCrouch: true },
-    { name: 'par_2', x:  0.16, z:  0.42, rot: -0.27, pose: 'crouch_flank_r', w: 'lmg',   scale: 0.99, hp: 0.25, combatCrouch: true },
-    { name: 'par_3', x: -0.18, z: -0.44, rot:  0.29, pose: 'crouch_flank_l', w: 'rifle', scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
-    { name: 'par_4', x: -0.46, z:  0.35, rot:  0.18, pose: 'rpg_shoulder',   w: 'rpg',   scale: 0.98, hp: 0.75, combatCrouch: true }
+    { name: 'par_1', x:  0.46, z: -0.37, rot: -0.15, pose: 'kneel',          w: 'rifle', scale: 0.99, hp: -1,   combatCrouch: true },
+    { name: 'par_2', x:  0.16, z:  0.42, rot: -0.30, pose: 'crouch_flank_r', w: 'lmg',   scale: 0.99, hp: 0.25, combatCrouch: true },
+    { name: 'par_3', x: -0.18, z: -0.44, rot:  0.32, pose: 'crouch_flank_l', w: 'rifle', scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'par_4', x: -0.46, z:  0.35, rot:  0.21, pose: 'rpg_shoulder',   w: 'rpg',   scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const parNodes = [];
   parSpecs.forEach((sp, idx) => {
@@ -277,10 +278,10 @@ function buildEngineerRig(pal) {
   hull.addSlopedEarthBerm(-0.16, 0.0, -0.08, 0.28, 0.52, 0.08, Math.PI * 0.65, Math.PI * 1.45, 8, EARTH_DARK);
 
   const engSpecs = [
-    { name: 'eng_1', x:  0.45, z: -0.36, rot: -0.12, pose: 'kneel',          w: 'detector', scale: 1.00, hp: -1,   combatCrouch: true },
-    { name: 'eng_2', x:  0.15, z:  0.41, rot: -0.25, pose: 'crouch_flank_r', w: 'rifle',    scale: 0.98, hp: 0.25, combatCrouch: true },
-    { name: 'eng_3', x: -0.18, z: -0.43, rot:  0.27, pose: 'crouch_flank_l', w: 'rifle',    scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
-    { name: 'eng_4', x: -0.45, z:  0.34, rot:  0.17, pose: 'kneel',          w: 'rifle',    scale: 0.98, hp: 0.75, combatCrouch: true }
+    { name: 'eng_1', x:  0.45, z: -0.36, rot: -0.15, pose: 'kneel',          w: 'detector', scale: 1.00, hp: -1,   combatCrouch: true },
+    { name: 'eng_2', x:  0.15, z:  0.41, rot: -0.29, pose: 'crouch_flank_r', w: 'rifle',    scale: 0.98, hp: 0.25, combatCrouch: true },
+    { name: 'eng_3', x: -0.18, z: -0.43, rot:  0.31, pose: 'crouch_flank_l', w: 'rifle',    scale: 0.98, hp: 0.50, assaultBackpack: true, combatCrouch: true },
+    { name: 'eng_4', x: -0.45, z:  0.34, rot:  0.20, pose: 'kneel',          w: 'rifle',    scale: 0.98, hp: 0.75, combatCrouch: true }
   ];
   const engNodes = [];
   engSpecs.forEach((sp, idx) => {
@@ -601,70 +602,71 @@ function addCrouchedCrewMemberParts(upperMb, legsMb, cx, cz, yaw, pal, opts = {}
   const skin = [0.58, 0.47, 0.39];
 
   // Legs (planted strictly flush at y = 0.0 -> minY = 0.000, drawn in separate `*_crew_legs` node for hidden-leg X-ray!)
-  const legOffZ = 0.072 * s;
-  const kneeY = 0.155 * s;
-  const hipY = 0.255 * s;
+  const legOffZ = 0.062 * s;
+  const kneeY = 0.158 * s;
+  const hipY = 0.262 * s;
   for (const side of [-1, 1]) {
     const lz = side * legOffZ;
     const isRearKnee = side === 1;
     const footX = isRearKnee ? -0.10 * s : 0.06 * s;
-    const kneeX = isRearKnee ? 0.01 * s : 0.12 * s;
+    const kneeX = isRearKnee ? 0.01 * s : 0.11 * s;
     // Combat boot grounded strictly at y = 0.0
-    const [bx, by, bz] = toL(footX, 0.032 * s, lz);
-    legsMb.addBox(bx, by, bz, 0.115 * s, 0.064 * s, 0.056 * s, boot, { rotY: yaw, spec: 0.06 });
+    const [bx, by, bz] = toL(footX, 0.028 * s, lz);
+    legsMb.addBox(bx, by, bz, 0.104 * s, 0.056 * s, 0.048 * s, boot, { rotY: yaw, spec: 0.06 });
     // Shin + knee pad
-    const pAnk = toL(footX, 0.058 * s, lz);
+    const pAnk = toL(footX, 0.052 * s, lz);
     const pKnee = toL(kneeX, kneeY, lz);
-    legsMb.addSmoothCapsule(pAnk, pKnee, 0.038 * s, 0.042 * s, 5, uniDark, { spec: 0.04, heat: 0.62 });
+    legsMb.addSmoothCapsule(pAnk, pKnee, 0.030 * s, 0.034 * s, 5, uniDark, { spec: 0.04, heat: 0.62 });
     // Thigh up to pelvis/hip
-    const pHip = toL(-0.02 * s, hipY, lz * 0.82);
-    legsMb.addSmoothCapsule(pKnee, pHip, 0.044 * s, 0.048 * s, 5, uni, { spec: 0.04, heat: 0.68 });
+    const pHip = toL(-0.02 * s, hipY, lz * 0.80);
+    legsMb.addSmoothCapsule(pKnee, pHip, 0.035 * s, 0.039 * s, 5, uni, { spec: 0.04, heat: 0.68 });
   }
   // Pelvis / belt bridging legs
   const [px, py, pz] = toL(-0.02 * s, hipY, 0);
-  legsMb.addBox(px, py, pz, 0.11 * s, 0.075 * s, 0.17 * s, uniDark, { rotY: yaw, spec: 0.04, heat: 0.68 });
+  legsMb.addBox(px, py, pz, 0.094 * s, 0.066 * s, 0.146 * s, uniDark, { rotY: yaw, spec: 0.04, heat: 0.68 });
 
-  // Upper body (torso + plate carrier + helmet + arms) in exposed upper node
-  const torsoY = 0.39 * s;
+  // Upper body (athletic V-taper torso + flush plate carrier + ~1:7.5 helmet + lean arms) in exposed upper node
+  const torsoY = 0.396 * s;
   const [tx, ty, tz] = toL(0.02 * s, torsoY, 0);
-  upperMb.addBeveledBox(tx, ty, tz, 0.145 * s, 0.225 * s, 0.195 * s, vest, 0.018 * s, {
+  upperMb.addBeveledBox(tx, ty, tz, 0.118 * s, 0.228 * s, 0.174 * s, vest, 0.016 * s, {
     rotY: yaw,
     rotZ: -0.18,
+    taperBotZ: 0.72,
     topCol: shadeCol(vest, 1.08),
     sideCol: vest,
     spec: 0.05,
     heat: 0.78
   });
-  // Rear assault pouch
-  const [pkX, pkY, pkZ] = toL(-0.07 * s, torsoY + 0.01 * s, 0);
-  upperMb.addBox(pkX, pkY, pkZ, 0.065 * s, 0.14 * s, 0.135 * s, uniDark, { rotY: yaw, rotZ: -0.16, spec: 0.05 });
+  // Flush rear assault pouch
+  const [pkX, pkY, pkZ] = toL(-0.058 * s, torsoY + 0.01 * s, 0);
+  upperMb.addBox(pkX, pkY, pkZ, 0.044 * s, 0.125 * s, 0.108 * s, uniDark, { rotY: yaw, rotZ: -0.16, spec: 0.05 });
 
-  // Smooth 12-segment rounded head + contoured tactical helmet + dark visor/goggles
-  const [hx, hy, hz] = toL(0.056 * s, 0.495 * s, 0);
-  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.32, {
+  // Smooth 12-segment rounded ~1:7.5 head + low-profile tactical helmet + dark visor/goggles
+  const [hx, hy, hz] = toL(0.052 * s, 0.498 * s, 0);
+  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.15, {
     balaclava: [0.082, 0.086, 0.090],
     helmet: helm,
     goggle: [0.052, 0.064, 0.076],
     headset: [0.088, 0.094, 0.096]
   }, { skipGoggles: Boolean(opts.fpvGoggles) });
   if (opts.fpvGoggles) {
-    // Chunky matte-dark FPV headset box + dual stub receiver antennas on helmet brow
-    const [gx, gy, gz] = toL(0.118 * s, 0.555 * s, 0);
-    upperMb.addBox(gx, gy, gz, 0.044 * s, 0.036 * s, 0.078 * s, [0.09, 0.10, 0.12], { rotY: yaw, spec: 0.26, heat: 0.46 });
-    const [a1x, a1y, a1z] = toL(0.125 * s, 0.592 * s, -0.024 * s);
-    const [a2x, a2y, a2z] = toL(0.125 * s, 0.592 * s,  0.024 * s);
-    upperMb.addCylinder(a1x, a1y, a1z, 0.004, 0.004, 0.044, 'y', 4, [0.42, 0.44, 0.46]);
-    upperMb.addCylinder(a2x, a2y, a2z, 0.004, 0.004, 0.044, 'y', 4, [0.42, 0.44, 0.46]);
+    // Matte-dark FPV headset box + dual stub receiver antennas on helmet brow
+    const [gx, gy, gz] = toL(0.106 * s, 0.542 * s, 0);
+    upperMb.addBox(gx, gy, gz, 0.038 * s, 0.032 * s, 0.068 * s, [0.09, 0.10, 0.12], { rotY: yaw, spec: 0.26, heat: 0.46 });
+    const [a1x, a1y, a1z] = toL(0.112 * s, 0.575 * s, -0.021 * s);
+    const [a2x, a2y, a2z] = toL(0.112 * s, 0.575 * s,  0.021 * s);
+    upperMb.addCylinder(a1x, a1y, a1z, 0.004, 0.004, 0.040, 'y', 4, [0.42, 0.44, 0.46]);
+    upperMb.addCylinder(a2x, a2y, a2z, 0.004, 0.004, 0.040, 'y', 4, [0.42, 0.44, 0.46]);
   }
 
-  // Arms reaching forward toward MG grips / RC controller / ammo box
+  // Lean arms reaching forward toward MG grips / RC controller / ammo box
   const reachX = opts.armReachX ?? 0.20;
   const reachY = opts.armReachY ?? 0.39;
-  const handSpread = opts.handSpread ?? 0.055;
+  const handSpread = opts.handSpread ?? 0.052;
   for (const side of [-1, 1]) {
-    const pSh = toL(0.03 * s, 0.47 * s, side * 0.105 * s);
+    const pSh = toL(0.03 * s, 0.474 * s, side * 0.094 * s);
     const pHd = toL(reachX * s, reachY * s, side * handSpread * s);
-    upperMb.addSmoothCapsule(pSh, pHd, 0.028 * s, 0.022 * s, 5, uni, { spec: 0.04, heat: 0.72 });
+    upperMb.addSmoothCapsule(pSh, pHd, 0.023 * s, 0.018 * s, 5, uni, { spec: 0.04, heat: 0.72 });
   }
   if (opts.holdController) {
     const [rx, ry, rz] = toL((reachX + 0.03) * s, (reachY - 0.01) * s, 0);
