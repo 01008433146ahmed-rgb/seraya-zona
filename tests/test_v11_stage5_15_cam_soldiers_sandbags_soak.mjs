@@ -807,6 +807,192 @@ async function runViewportAudit(browser, baseUrl, width, height) {
   assert(stage513Preservation.barrierStepOverOk === true, `barrierStepOverOk (~0.27m) failed: peakY=${stage513Preservation.barrierPeakY}`);
 
   // =========================================================================
+  // 5C. STEP 2 AUDIT: RUIN L-WALL / CRATER BYPASS & ASYNC START/YAW STAGGER
+  // =========================================================================
+  const step2InfantryAudit = await page.evaluate(async () => {
+    const loop = window.__gzLoop;
+    const s = loop.state;
+    const r3d = loop.renderer.renderer3d;
+    const u1 = s.units.find((u) => u && u.alive && u.uid === 1);
+    const isPassable = (gx, gy) => {
+      const tl = s.grid?.[gy]?.[gx];
+      return Boolean(tl && tl.type !== 'building' && tl.type !== 'urban_block' && tl.type !== 'water');
+    };
+
+    // Find a plain ruins tile approachable from North (gy-1) or West (gx-1) to exercise NW concrete L-wall bypass
+    let rDest = null;
+    let rPath = null;
+    for (let gy = 1; gy < s.height - 1 && !rPath; gy++) {
+      for (let gx = 1; gx < s.width - 1 && !rPath; gx++) {
+        const tl = s.grid?.[gy]?.[gx];
+        if (!tl || tl.type !== 'ruins' || tl.breachedWall) continue;
+        if (isPassable(gx, gy - 1) && isPassable(gx + 1, gy - 1)) {
+          rDest = { x: gx, y: gy };
+          rPath = [{ x: gx + 1, y: gy - 1 }, { x: gx, y: gy - 1 }, { x: gx, y: gy }];
+        } else if (isPassable(gx - 1, gy) && isPassable(gx - 1, gy - 1)) {
+          rDest = { x: gx, y: gy };
+          rPath = [{ x: gx - 1, y: gy - 1 }, { x: gx - 1, y: gy }, { x: gx, y: gy }];
+        } else if (isPassable(gx, gy - 1)) {
+          rDest = { x: gx, y: gy };
+          rPath = [{ x: gx, y: gy - 1 }, { x: gx, y: gy }];
+        } else if (isPassable(gx - 1, gy)) {
+          rDest = { x: gx, y: gy };
+          rPath = [{ x: gx - 1, y: gy }, { x: gx, y: gy }];
+        }
+      }
+    }
+
+    r3d.resetStage515MoveAndLampMetrics();
+    let bypassWaypoints = 0;
+    let staggerSpreadMs = 0;
+    let ruinCraterClipCount = 0;
+    let ruinLowWallClipCount = 0;
+    let staticCraterOverlapCount = 0;
+    let moveEndSnapJitterCount = 0;
+    const scList = Array.isArray(r3d._staticCraters) ? r3d._staticCraters : [];
+
+    // Helper: check all active static soldier positions of u1 (from _squadSoldierDiag) against all staticCraters (0.55 + 0.25 = 0.80m)
+    const checkActiveUnitStaticCraters = () => {
+      if (scList.length === 0) return 0;
+      let hits = 0;
+      const diag = Array.isArray(r3d._squadSoldierDiag) ? r3d._squadSoldierDiag : [];
+      for (let si = 0; si < diag.length; si++) {
+        const d = diag[si];
+        if (!d || !d.active || !Number.isFinite(d.wx) || !Number.isFinite(d.wz)) continue;
+        for (let ci = 0; ci < scList.length; ci++) {
+          const sc = scList[ci];
+          if (!sc) continue;
+          if (Math.hypot(d.wx - sc.x, d.wz - sc.z) < 0.79) hits++;
+        }
+      }
+      return hits;
+    };
+
+    const r = loop.renderer;
+    // 1) Check initial static slots of every alive foot squad near a staticCrater (start-of-battle check)
+    for (let ui = 0; ui < (s.units || []).length; ui++) {
+      const fu = s.units[ui];
+      if (!fu || !fu.alive || (fu.typeId !== 'inf' && fu.typeId !== 'ass' && fu.typeId !== 'par' && fu.typeId !== 'eng')) continue;
+      const cacheRec = r3d._staticSlotCache?.get(fu.uid);
+      if (!cacheRec) continue;
+      const fWx = (fu.x + 0.5) * 2.0;
+      const fWz = (fu.y + 0.5) * 2.0;
+      const fYaw = r3d._unitSquadBodyYaw?.get(fu.uid) ?? r3d._unitFacingYaw?.get(fu.uid) ?? 0;
+      const cR = Math.cos(fYaw);
+      const sR = Math.sin(fYaw);
+      for (let si = 0; si < 4; si++) {
+        const lx = cacheRec.offsets[si * 2];
+        const lz = cacheRec.offsets[si * 2 + 1];
+        const swx = fWx + (lx * cR + lz * sR);
+        const swz = fWz + (-lx * sR + lz * cR);
+        for (let ci = 0; ci < scList.length; ci++) {
+          const sc = scList[ci];
+          if (sc && Math.hypot(swx - sc.x, swz - sc.z) < 0.79) staticCraterOverlapCount++;
+        }
+      }
+    }
+
+    // 2) Blind-side entry into plain ruins (tests high L-walls + low transverse partition + North rebar slab + SW rubble)
+    if (rPath && rDest) {
+      u1.x = rDest.x;
+      u1.y = rDest.y;
+      u1.ap = 5;
+      u1.entrenched = false;
+      r3d.startUnitMarch3D(u1, rPath, 'foot', s);
+      const mR = r3d._unitMarches.get(u1.uid);
+      if (mR?.storyPlan?.bypassWaypointCount) bypassWaypoints += mR.storyPlan.bypassWaypointCount;
+      for (let st = 0; st < 110; st++) {
+        r._lastFrameMs = performance.now() - 16.67;
+        r.render(s, loop.uiState);
+      }
+      const tR = r3d.getStage515Telemetry();
+      ruinCraterClipCount += tR.ruinCraterClipCount || 0;
+      ruinLowWallClipCount += tR.ruinLowWallClipCount || 0;
+      moveEndSnapJitterCount += tR.moveEndSnapJitterCount || 0;
+      staggerSpreadMs = Math.max(staggerSpreadMs, tR.lastMarchStaggerSpreadMs || 0);
+      r3d._unitMarches.delete(u1.uid);
+    }
+
+    // 3) Static road crater pass + landing directly on crater tile to verify static slot crater avoidance (+0.25m rim)
+    let craterTested = false;
+    for (let ci = 0; ci < scList.length && !craterTested; ci++) {
+      const sc = scList[ci];
+      const cgx = sc?.gx;
+      const cgy = sc?.gy;
+      if (!Number.isInteger(cgx) || !Number.isInteger(cgy)) continue;
+      if (isPassable(cgx - 1, cgy) && isPassable(cgx, cgy) && isPassable(cgx + 1, cgy)) {
+        craterTested = true;
+        u1.x = cgx + 1;
+        u1.y = cgy;
+        r3d.startUnitMarch3D(u1, [{ x: cgx - 1, y: cgy }, { x: cgx, y: cgy }, { x: cgx + 1, y: cgy }], 'foot', s);
+        const mC = r3d._unitMarches.get(u1.uid);
+        if (mC?.storyPlan?.bypassWaypointCount) bypassWaypoints += mC.storyPlan.bypassWaypointCount;
+        for (let st = 0; st < 110; st++) {
+          r._lastFrameMs = performance.now() - 16.67;
+          r.render(s, loop.uiState);
+        }
+        // Now settle statically right on the crater tile itself and verify all 4 slots clear (0.55 + 0.25 = 0.80m)
+        u1.x = cgx;
+        u1.y = cgy;
+        r3d._unitMarches.delete(u1.uid);
+        for (let st = 0; st < 8; st++) {
+          r._lastFrameMs = performance.now() - 16.67;
+          r.render(s, loop.uiState);
+        }
+        staticCraterOverlapCount += checkActiveUnitStaticCraters();
+        const tC = r3d.getStage515Telemetry();
+        ruinCraterClipCount = tC.ruinCraterClipCount || 0;
+        ruinLowWallClipCount = tC.ruinLowWallClipCount || 0;
+        moveEndSnapJitterCount = tC.moveEndSnapJitterCount || 0;
+        staggerSpreadMs = Math.max(staggerSpreadMs, tC.lastMarchStaggerSpreadMs || 0);
+      } else if (isPassable(cgx, cgy - 1) && isPassable(cgx, cgy) && isPassable(cgx, cgy + 1)) {
+        craterTested = true;
+        u1.x = cgx;
+        u1.y = cgy + 1;
+        r3d.startUnitMarch3D(u1, [{ x: cgx, y: cgy - 1 }, { x: cgx, y: cgy }, { x: cgx, y: cgy + 1 }], 'foot', s);
+        const mC = r3d._unitMarches.get(u1.uid);
+        if (mC?.storyPlan?.bypassWaypointCount) bypassWaypoints += mC.storyPlan.bypassWaypointCount;
+        for (let st = 0; st < 110; st++) {
+          r._lastFrameMs = performance.now() - 16.67;
+          r.render(s, loop.uiState);
+        }
+        u1.x = cgx;
+        u1.y = cgy;
+        r3d._unitMarches.delete(u1.uid);
+        for (let st = 0; st < 8; st++) {
+          r._lastFrameMs = performance.now() - 16.67;
+          r.render(s, loop.uiState);
+        }
+        staticCraterOverlapCount += checkActiveUnitStaticCraters();
+        const tC = r3d.getStage515Telemetry();
+        ruinCraterClipCount = tC.ruinCraterClipCount || 0;
+        ruinLowWallClipCount = tC.ruinLowWallClipCount || 0;
+        moveEndSnapJitterCount = tC.moveEndSnapJitterCount || 0;
+        staggerSpreadMs = Math.max(staggerSpreadMs, tC.lastMarchStaggerSpreadMs || 0);
+      }
+    }
+
+    return {
+      ruinTested: Boolean(rPath),
+      craterTested,
+      bypassWaypoints,
+      ruinCraterClipCount,
+      ruinLowWallClipCount,
+      staticCraterOverlapCount,
+      staggerSpreadMs,
+      moveEndSnapJitterCount
+    };
+  });
+
+  assert(step2InfantryAudit.ruinTested === true, `step2InfantryAudit: no plain ruins tile found to audit`);
+  assert(step2InfantryAudit.ruinCraterClipCount === 0, `ruinCraterClipCount expected 0, got ${step2InfantryAudit.ruinCraterClipCount}`);
+  assert(step2InfantryAudit.ruinLowWallClipCount === 0, `ruinLowWallClipCount expected 0, got ${step2InfantryAudit.ruinLowWallClipCount}`);
+  assert(step2InfantryAudit.staticCraterOverlapCount === 0, `staticCraterOverlapCount expected 0, got ${step2InfantryAudit.staticCraterOverlapCount}`);
+  assert(step2InfantryAudit.bypassWaypoints >= 1, `bypassWaypoints expected >= 1, got ${step2InfantryAudit.bypassWaypoints}`);
+  assert(step2InfantryAudit.staggerSpreadMs >= 60 && step2InfantryAudit.staggerSpreadMs <= 165, `staggerSpreadMs expected 60..165 ms, got ${step2InfantryAudit.staggerSpreadMs}`);
+  assert(step2InfantryAudit.moveEndSnapJitterCount === 0, `step2InfantryAudit moveEndSnapJitterCount expected 0, got ${step2InfantryAudit.moveEndSnapJitterCount}`);
+
+  // =========================================================================
   // 6. 1280x720 EN CLEAN HUD, IDLE DOM WRITES = 0 & SOLO 120F PERFORMANCE BUDGET
   // =========================================================================
   const hudAndPerfAudit = await page.evaluate(async () => {
@@ -975,6 +1161,11 @@ async function runViewportAudit(browser, baseUrl, width, height) {
       maxFinalTickYawJumpDeg: lampAndStopAudit.maxFinalTickYawJumpDeg,
       ruinsVaultTriggered: stage513Preservation.ruinsVaultTriggered,
       barrierPeakY: stage513Preservation.barrierPeakY,
+      ruinCraterClipCount: step2InfantryAudit.ruinCraterClipCount,
+      ruinLowWallClipCount: step2InfantryAudit.ruinLowWallClipCount,
+      staticCraterOverlapCount: step2InfantryAudit.staticCraterOverlapCount,
+      ruinCraterBypassWaypoints: step2InfantryAudit.bypassWaypoints,
+      staggerSpreadMs: step2InfantryAudit.staggerSpreadMs,
       overviewReticleRingCount: overviewAndGeoAudit.overviewReticleRingCount,
       roofHighlightBleedCount: overviewAndGeoAudit.roofHighlightBleedCount,
       falseRedFreeTileFillCount: closeupAndStage514Audit.falseRedFreeTileFillCount,

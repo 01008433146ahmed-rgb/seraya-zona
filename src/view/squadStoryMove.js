@@ -327,7 +327,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
   // ALL ground units (vehicles AND infantry/stormtroopers) follow strict tile-center waypoints along passable streets/courtyards
   // so Catmull-Rom corner-cutting or wall-hug offsets NEVER drag squads through building geometry!
   const isStrictCenterWaypoints = isStrictCenterVehicle || isFoot;
-  const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block' || destType === 'ruins');
+  const isAssaultEntry = isFoot && (destType === 'building' || destType === 'urban_block');
   const isTrenchEntry = isFoot && (destType === 'trench' || destType === 'bunker');
   const startInBuilding = isFoot && firstTile && (firstTile.type === 'building' || firstTile.type === 'urban_block');
 
@@ -381,20 +381,61 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
       coverScore = 1.0;
     } else if (isStrictCenterWaypoints) {
       // Ground vehicles & infantry follow exact tile-center waypoints with ZERO lateral/diagonal corner-cutting through building AABBs!
-      // Stage 5.15 Node 2.3: For foot squads, steer local waypoint gently away from any streetlamp/utility pole axis (>= 0.42m clearance!).
+      // Stage 5.15 Node 2.3 + Step 2.1 Nodes 1 & 2: For foot squads, route plain ruins through the open East pocket
+      // (clearing NW high walls, North rebar slab, South-Center low transverse partition, and SW rubble) and skirt
+      // craters with +0.25m clearance beyond the ~0.55m visual rim (0.80m total).
       ox = 0;
       oz = 0;
-      if (isFoot && Array.isArray(opts.streetPoles) && opts.streetPoles.length > 0) {
-        for (let pi = 0; pi < opts.streetPoles.length; pi++) {
-          const pole = opts.streetPoles[pi];
-          if (!pole || Math.abs(pole.gx - cur.x) > 1 || Math.abs(pole.gy - cur.y) > 1) continue;
-          const pdx = (baseWx + ox) - pole.px;
-          const pdz = (baseWz + oz) - pole.pz;
-          const pd = Math.hypot(pdx, pdz);
-          if (pd < 0.72 && pd > 0.001) {
-            const push = (0.72 - pd) * 0.55;
-            ox = clamp(ox + (pdx / pd) * push, -0.32, 0.32);
-            oz = clamp(oz + (pdz / pd) * push, -0.32, 0.32);
+      if (isFoot) {
+        if (tType === 'ruins' && !tileHere?.breachedWall) {
+          // Open courtyard entry pocket is strictly on the East side (+X), clear of all 5 internal ruin obstacles
+          ox += 0.44;
+          oz += 0.02;
+        } else if (tType === 'crater') {
+          // Crater pit visual rim ~0.55m + 0.25m margin = 0.80m: skirt laterally around open side
+          const latX = -tanZ;
+          const latZ = tanX;
+          const pGx = Math.floor((baseWx + latX * 0.78) / TILE_WORLD_SIZE);
+          const pGy = Math.floor((baseWz + latZ * 0.78) / TILE_WORLD_SIZE);
+          const nGx = Math.floor((baseWx - latX * 0.78) / TILE_WORLD_SIZE);
+          const nGy = Math.floor((baseWz - latZ * 0.78) / TILE_WORLD_SIZE);
+          const tP = state ? getTile(state, pGx, pGy) : null;
+          const tN = state ? getTile(state, nGx, nGy) : null;
+          const okP = Boolean(tP && !URBAN_WALL_TYPES.has(tP.type) && tP.type !== 'water');
+          const okN = Boolean(tN && !URBAN_WALL_TYPES.has(tN.type) && tN.type !== 'water');
+          const side = (okP && !okN) ? 1 : (okN && !okP) ? -1 : (((cur.x + cur.y) & 1) === 0 ? 1 : -1);
+          ox = clamp(ox + latX * 0.76 * side, -0.78, 0.78);
+          oz = clamp(oz + latZ * 0.76 * side, -0.78, 0.78);
+        }
+        if (Array.isArray(opts.staticCraters) && opts.staticCraters.length > 0) {
+          for (let ci = 0; ci < opts.staticCraters.length; ci++) {
+            const sc = opts.staticCraters[ci];
+            if (!sc) continue;
+            const cdx = (baseWx + ox) - sc.x;
+            const cdz = (baseWz + oz) - sc.z;
+            const cd = Math.hypot(cdx, cdz);
+            if (cd < 0.84) {
+              const latX = -tanZ;
+              const latZ = tanX;
+              const side = (cdx * latX + cdz * latZ) >= 0 ? 1 : -1;
+              const push = (0.84 - cd) + 0.06;
+              ox = clamp(ox + latX * side * push, -0.76, 0.76);
+              oz = clamp(oz + latZ * side * push, -0.76, 0.76);
+            }
+          }
+        }
+        if (Array.isArray(opts.streetPoles) && opts.streetPoles.length > 0) {
+          for (let pi = 0; pi < opts.streetPoles.length; pi++) {
+            const pole = opts.streetPoles[pi];
+            if (!pole || Math.abs(pole.gx - cur.x) > 1 || Math.abs(pole.gy - cur.y) > 1) continue;
+            const pdx = (baseWx + ox) - pole.px;
+            const pdz = (baseWz + oz) - pole.pz;
+            const pd = Math.hypot(pdx, pdz);
+            if (pd < 0.72 && pd > 0.001) {
+              const push = (0.72 - pd) * 0.55;
+              ox = clamp(ox + (pdx / pd) * push, -0.36, 0.36);
+              oz = clamp(oz + (pdz / pd) * push, -0.36, 0.36);
+            }
           }
         }
       }
@@ -457,6 +498,139 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     });
   }
 
+  // Step 2.1 Nodes 1 & 2: Precompute 1-2 intermediate bypass waypoints ONCE at march start so foot squads enter
+  // plain ruins strictly via the open East/South-East opening (never through North rebar slab, West brick/concrete wall,
+  // or South-Center transverse partition) and skirt mid-segment road craters with +0.25m rim clearance (0-GC in render!).
+  let bypassWaypointCount = 0;
+  if (isFoot && state && controlPoints.length >= 2) {
+    const refined = [controlPoints[0]];
+    const cratersOpt = Array.isArray(opts.staticCraters) ? opts.staticCraters : null;
+    const isPassableWorld = (wxTest, wzTest) => {
+      const cgx = Math.floor(wxTest / TILE_WORLD_SIZE);
+      const cgy = Math.floor(wzTest / TILE_WORLD_SIZE);
+      const cTile = getTile(state, cgx, cgy);
+      return Boolean(cTile && !URBAN_WALL_TYPES.has(cTile.type) && cTile.type !== 'water');
+    };
+    const pushBypassPt = (refCp, candWx, candWz, nextCp, kind) => {
+      refined.push({
+        ...refCp,
+        wx: candWx,
+        wy: (refCp.wy + nextCp.wy) * 0.5,
+        wz: candWz,
+        ox: candWx - refCp.baseWx,
+        oz: candWz - refCp.baseWz,
+        yaw: Math.atan2(-(nextCp.wz - candWz), nextCp.wx - candWx),
+        coverKind: kind
+      });
+      bypassWaypointCount++;
+    };
+    for (let i = 0; i < controlPoints.length - 1; i++) {
+      const a = controlPoints[i];
+      const b = controlPoints[i + 1];
+      const tA = getTile(state, a.gx, a.gy);
+      const tB = getTile(state, b.gx, b.gy);
+      let inserted = false;
+
+      // 1) Plain ruin open-entry routing from ANY closed side (North, West, or South-Center partition)
+      const bPlainRuin = Boolean(tB && tB.type === 'ruins' && !tB.breachedWall);
+      const aPlainRuin = Boolean(tA && tA.type === 'ruins' && !tA.breachedWall);
+      if (bPlainRuin && (a.gy < b.gy || a.gx < b.gx || a.gy > b.gy)) {
+        if (a.gy < b.gy) {
+          // Entering from North (-Z): bypass North rebar slab & North high wall via open NE shoulder -> East entry
+          const c1x = b.baseWx + 0.58;
+          const c1z = b.baseWz - 0.62;
+          if (isPassableWorld(c1x, c1z)) {
+            pushBypassPt(b, c1x, c1z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        } else if (a.gy > b.gy) {
+          // Entering from South (+Z): skirt East of the South-Center low transverse partition (cx-0.14, cz+0.34)
+          const c1x = b.baseWx + 0.52;
+          const c1z = b.baseWz + 0.68;
+          if (isPassableWorld(c1x, c1z)) {
+            pushBypassPt(b, c1x, c1z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        } else if (a.gx < b.gx) {
+          // Entering from West (-X, blind wall): arc around outer South edge (or North edge) into open East pocket!
+          const s1x = b.baseWx - 0.42;
+          const s1z = b.baseWz + 0.88;
+          const s2x = b.baseWx + 0.54;
+          const s2z = b.baseWz + 0.62;
+          const n1x = b.baseWx - 0.42;
+          const n1z = b.baseWz - 0.88;
+          const n2x = b.baseWx + 0.56;
+          const n2z = b.baseWz - 0.58;
+          if (isPassableWorld(s1x, s1z) && isPassableWorld(s2x, s2z)) {
+            pushBypassPt(b, s1x, s1z, b, 'ruin_bypass');
+            pushBypassPt(b, s2x, s2z, b, 'ruin_bypass');
+            inserted = true;
+          } else if (isPassableWorld(n1x, n1z) && isPassableWorld(n2x, n2z)) {
+            pushBypassPt(b, n1x, n1z, b, 'ruin_bypass');
+            pushBypassPt(b, n2x, n2z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        }
+      } else if (aPlainRuin && (b.gy < a.gy || b.gx < a.gx || b.gy > a.gy)) {
+        if (b.gy < a.gy) {
+          const c1x = a.baseWx + 0.58;
+          const c1z = a.baseWz - 0.62;
+          if (isPassableWorld(c1x, c1z)) {
+            pushBypassPt(a, c1x, c1z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        } else if (b.gy > a.gy) {
+          const c1x = a.baseWx + 0.52;
+          const c1z = a.baseWz + 0.68;
+          if (isPassableWorld(c1x, c1z)) {
+            pushBypassPt(a, c1x, c1z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        } else if (b.gx < a.gx) {
+          const s2x = a.baseWx + 0.54;
+          const s2z = a.baseWz + 0.62;
+          const s1x = a.baseWx - 0.42;
+          const s1z = a.baseWz + 0.88;
+          if (isPassableWorld(s2x, s2z) && isPassableWorld(s1x, s1z)) {
+            pushBypassPt(a, s2x, s2z, b, 'ruin_bypass');
+            pushBypassPt(a, s1x, s1z, b, 'ruin_bypass');
+            inserted = true;
+          }
+        }
+      }
+
+      // 2) Mid-segment road crater skirt (+0.25m clearance beyond ~0.55m visual rim -> 0.84m bypass radius)
+      if (!inserted && cratersOpt && cratersOpt.length > 0) {
+        const midX = (a.wx + b.wx) * 0.5;
+        const midZ = (a.wz + b.wz) * 0.5;
+        const sdx = b.wx - a.wx;
+        const sdz = b.wz - a.wz;
+        const sLen = Math.hypot(sdx, sdz) || 1;
+        const latX = -sdz / sLen;
+        const latZ = sdx / sLen;
+        for (let ci = 0; ci < cratersOpt.length; ci++) {
+          const sc = cratersOpt[ci];
+          if (!sc) continue;
+          const dMid = Math.hypot(midX - sc.x, midZ - sc.z);
+          if (dMid < 0.78) {
+            const side = ((midX - sc.x) * latX + (midZ - sc.z) * latZ) >= 0 ? 1 : -1;
+            const candWx = sc.x + latX * side * 0.84;
+            const candWz = sc.z + latZ * side * 0.84;
+            if (isPassableWorld(candWx, candWz)) {
+              pushBypassPt(b, candWx, candWz, b, 'crater_bypass');
+              break;
+            }
+          }
+        }
+      }
+      refined.push(b);
+    }
+    if (bypassWaypointCount > 0) {
+      controlPoints.length = 0;
+      for (let ri = 0; ri < refined.length; ri++) controlPoints.push(refined[ri]);
+    }
+  }
+
   // Compute cumulative arc length
   let totalWorldLen = 0;
   controlPoints[0].cumLen = 0;
@@ -514,6 +688,7 @@ export function buildCoverHuggingSpline(state, path, unit = null, opts = {}) {
     chassis,
     team,
     strictCenterWaypoints: isStrictCenterWaypoints,
+    bypassWaypointCount,
     tilePath: pts,
     controlPoints,
     totalWorldLen: Math.max(0.01, totalWorldLen),
@@ -698,9 +873,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     watchYawOffset = clamp(shortestAngleDiff(enemyYaw, centerSp.yaw), -0.85, 0.85);
   }
 
-  // Stage 5.9 Node 1.1: Commander hand-signal micro-pause (135 ms, in 120..150 ms) followed by staggered launch (70..130 ms)
+  // Stage 5.9 Node 1.1 + Step 2 Node 1: Commander hand-signal micro-pause (135 ms) followed by organic staggered launch (0..156 ms)
   const COMMAND_SIGNAL_MS = 135;
-  const STAGGER_SEC = [0.0, 0.078, 0.106, 0.128, 0.145];
+  const STAGGER_SEC = [0.0, 0.048, 0.104, 0.156, 0.132];
   const marchDurationSec = Math.max(0.45, ((Number(opts?.durationMs) || 1400) * marchPortion) * 0.001);
   const commandSignalU = clamp((COMMAND_SIGNAL_MS * 0.001) / marchDurationSec, 0.06, 0.14);
   const lastActiveIdx = Math.max(0, Math.min(STAGGER_SEC.length - 1, (isAss ? Math.min(soldierCount, 4) : soldierCount) - 1));
@@ -750,9 +925,14 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     const alongCol = colBackOffsets[idx] || 0;
     const along = alongOpen * (1 - colBlend) + alongCol * colBlend;
     const exitArcLat = exitArcEnv * ((idx % 2 === 0 ? -1 : 1) * 0.055) * (1 - colBlend * 0.5);
+    // Step 2 Node 1: Subtle per-soldier organic lateral rhythm that breaks robotic 2x2 lockstep and decays cleanly to 0 at start/stop
+    const midWeaveEnv = Math.sin(clamp(soldierMarchU, 0, 1) * Math.PI);
+    const organicWeave = isSprinting
+      ? Math.sin(soldierMarchU * Math.PI * (2.2 + (idx % 3) * 0.45) + idx * 1.85) * 0.032 * midWeaveEnv * (1 - arriveUnfold)
+      : 0;
     const latOpenBase = openLatSlots[idx] || 0;
     const latOpen = latOpenBase + ((arriveLatSlots[idx] ?? latOpenBase) - latOpenBase) * arriveUnfold;
-    const lat = latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat;
+    const lat = latOpen * (1 - colBlend) + (colLatSlots[idx] || 0) * colBlend + exitArcLat + organicWeave;
 
     let wx = sp.wx + fwdX * along + rightX * lat;
     let wy = sp.wy + exitArcEnv * 0.020;
@@ -788,7 +968,9 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
         }
       }
       if (destYawOpt !== null) {
-        const yawDockK = smoothstep01(clamp((soldierMarchU - 0.74) / 0.26, 0, 1));
+        // Step 2 Node 1: Asynchronous staggered yaw docking (each soldier turns smoothly into sector without 4-man simultaneous snap)
+        const yawStart = 0.70 + (idx % 4) * 0.032;
+        const yawDockK = smoothstep01(clamp((soldierMarchU - yawStart) / Math.max(0.12, 0.98 - yawStart), 0, 1));
         if (yawDockK > 0.001) {
           yaw = lerpAngle(yaw, destYawOpt, yawDockK);
         }
