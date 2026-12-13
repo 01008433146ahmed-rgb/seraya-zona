@@ -3350,19 +3350,25 @@ export class Renderer3D {
     let uz = tz;
     const march = this._unitMarches.get(u.uid);
     if (march && Array.isArray(march.path) && march.path.length >= 2) {
-      const meta = this._lastRenderedUnitMeta.get(u.uid);
-      if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
-        ux = meta.wx;
-        uy = Number.isFinite(meta.wy) ? meta.wy : ty;
-        uz = meta.wz;
-      } else if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
-        ux = march.curWx;
-        uy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, march.curWz) : ty;
-        uz = march.curWz;
-      } else if (Number.isFinite(march.startWx) && Number.isFinite(march.startWz)) {
-        ux = march.startWx;
-        uy = Number.isFinite(march.startWy) ? march.startWy : ty;
-        uz = march.startWz;
+      if (Number.isFinite(march.camAnchorWx) && Number.isFinite(march.camAnchorWz)) {
+        ux = march.camAnchorWx;
+        uy = Number.isFinite(march.camAnchorWy) ? march.camAnchorWy : ty;
+        uz = march.camAnchorWz;
+      } else {
+        const meta = this._lastRenderedUnitMeta.get(u.uid);
+        if (meta && Number.isFinite(meta.wx) && Number.isFinite(meta.wz)) {
+          ux = meta.wx;
+          uy = Number.isFinite(meta.wy) ? meta.wy : ty;
+          uz = meta.wz;
+        } else if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+          ux = march.curWx;
+          uy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, march.curWz) : ty;
+          uz = march.curWz;
+        } else if (Number.isFinite(march.startWx) && Number.isFinite(march.startWz)) {
+          ux = march.startWx;
+          uy = Number.isFinite(march.startWy) ? march.startWy : ty;
+          uz = march.startWz;
+        }
       }
     } else {
       const tile = getTile(state, u.x, u.y);
@@ -3696,7 +3702,7 @@ export class Renderer3D {
     sc.orbitTargetYaw = nextYaw;
     sc.orbitDeltaYaw = dTurnIn;
     sc.orbitElapsedMs = 0;
-    sc.orbitDurationMs = 320;
+    sc.orbitDurationMs = 250;
     this._stage515InwardAutoTurnCount = (this._stage515InwardAutoTurnCount || 0) + 1;
     if (enteredBldg) this._stage515BuildingEnterInwardOk = true;
 
@@ -3798,30 +3804,33 @@ export class Renderer3D {
         loc[12] = nR.pivot[0] + 0.010; loc[13] = nR.pivot[1]; loc[14] = nR.pivot[2]; loc[15] = 1;
       }
       mat4Mul(pMat, loc, slotMats[rgI]);
-      // Torso: stable combat forward lean (-0.105 rad ~6.0 deg) + soft per-soldier micro-breathing & subtle shoulder/head scan
+      // Torso: stable combat forward lean (-0.105 rad ~6.0 deg) + desynchronized per-soldier micro-breathing & subtle rifle/shoulder scan
       const nT = nodes[tI];
       const idxMod = sIdx & 3;
-      const bVal = Math.sin(timeSec * (1.62 + idxMod * 0.19) + sIdx * 1.57 + seed * 0.71);
-      const scanWave = Math.sin(timeSec * (0.44 + idxMod * 0.085) + sIdx * 2.13 + seed * 1.17);
-      const ryT = clamp((st.stanceYaw || 0) + scanWave * 0.038 + (st.postStopRoleYaw || 0) * 0.08 - (st.chkEnv > 0.005 ? 0.06 * st.chkEnv : 0), -0.17, 0.17);
-      const cyT = Math.cos(ryT);
-      const syT = Math.sin(ryT);
-      const sySc = 1.0 + bVal * 0.011;
-      // rz = -0.105 (cos = 0.994493, sin = -0.104807), rx = 0
-      loc[0] = 0.994493 * cyT; loc[1] = -0.104807 * cyT; loc[2] = -syT; loc[3] = 0;
-      loc[4] = 0.104807 * sySc; loc[5] = 0.994493 * sySc; loc[6] = 0; loc[7] = 0;
-      loc[8] = 0.994493 * syT; loc[9] = -0.104807 * syT; loc[10] = cyT; loc[11] = 0;
-      loc[12] = nT.pivot[0]; loc[13] = nT.pivot[1] + bVal * 0.0042; loc[14] = nT.pivot[2]; loc[15] = 1;
+      const bVal = Math.sin(timeSec * (1.48 + idxMod * 0.24) + sIdx * 1.79 + seed * 0.71);
+      const scanWave = Math.sin(timeSec * (0.42 + idxMod * 0.105) + sIdx * 2.31 + seed * 1.17);
+      const ryT = clamp((st.stanceYaw || 0) + scanWave * 0.052 + (st.postStopRoleYaw || 0) * 0.08 - (st.chkEnv > 0.005 ? 0.06 * st.chkEnv : 0), -0.18, 0.18);
+      const rzI = -0.105 + bVal * 0.011;
+      const cI = 1.0 - 0.5 * rzI * rzI;
+      const sI = rzI;
+      const ry2 = ryT * ryT;
+      const cyT = 1.0 - 0.5 * ry2;
+      const syT = ryT * (1.0 - 0.166667 * ry2);
+      const sySc = 1.0 + bVal * 0.013;
+      loc[0] = cI * cyT; loc[1] = sI * cyT; loc[2] = -syT; loc[3] = 0;
+      loc[4] = -sI * sySc; loc[5] = cI * sySc; loc[6] = 0; loc[7] = 0;
+      loc[8] = cI * syT; loc[9] = sI * syT; loc[10] = cyT; loc[11] = 0;
+      loc[12] = nT.pivot[0]; loc[13] = nT.pivot[1] + bVal * 0.0046; loc[14] = nT.pivot[2]; loc[15] = 1;
       mat4Mul(pMat, loc, slotMats[tI]);
     }
   }
 
   /**
-   * Step 2.3 Node 1: Weighty, grounded tactical run kinematics in-place on rig._matRing (0-GC).
-   * Replaces stiff symmetric scissor-kicks with asymmetric forward knee-drive, compact rear push-off,
-   * subtle dynamic crouch/weight absorption, and locked chest weapon carry within 8..14 deg torso pitch.
+   * Step 2.3 + Step 2 Node 1: Distance-locked, SquadCam-readable tactical run kinematics in-place on rig._matRing (0-GC).
+   * Uses per-soldier traveled-distance phase (zero foot skating on accel/decel), punchy asymmetric forward knee-drive,
+   * athletic rear push-off, and anti-phase shoulder/torso counter-twist within 8..14 deg torso pitch.
    */
-  _applyTacticalRunPose(rig) {
+  _applyTacticalRunPose(rig, worldSoldierPoses = null) {
     if (!rig || rig.meta?.soldierSubmeshCount !== 3 || !rig._tmpLocal || !rig._matRing) return;
     let qIdx = rig._settledQuadIdx;
     if (qIdx === undefined) {
@@ -3859,20 +3868,21 @@ export class Renderer3D {
       const st = scratch?.[sIdx];
       if (!st || st.downP > 0.001 || st.flinchK > 0.01 || (st.vaultK || 0) > 0.02 || st.moveK <= 0.01) continue;
       const mK = st.moveK;
-      const ph = st.stridePhase || 0;
+      const wpPose = worldSoldierPoses && sIdx < worldSoldierPoses.length ? worldSoldierPoses[sIdx] : null;
+      const ph = (wpPose && Number.isFinite(wpPose.stridePhase)) ? wpPose.stridePhase : (st.stridePhase || 0);
       const sL = Math.sin(ph);
       const cPh = Math.cos(ph);
       const sR = -sL;
-      const stanceDip = (1.0 - sL * sL) * 0.016 * mK;
+      const stanceDip = (1.0 - sL * sL) * 0.018 * mK;
       const pMat = slotMats[rI];
-      // Asymmetric stride: purposeful forward drive (+0.39 rad) with subtle knee-tuck lift/compression,
-      // compact rear push-off (-0.25 rad) to eliminate stiff cartoon scissor-sticks
-      const rzL = (sL >= 0 ? sL * 0.39 : sL * 0.25) * mK;
+      // Readable athletic stride from SquadCam: punchy forward knee-drive (+0.50 rad) + crisp knee-tuck lift,
+      // athletic rear push-off (-0.32 rad), zero stiff scissor-sticks
+      const rzL = (sL >= 0 ? sL * 0.50 : sL * 0.32) * mK;
       const cL = 1.0 - 0.5 * rzL * rzL;
       const siL = rzL * (1.0 - 0.166667 * rzL * rzL);
-      const liftL = sL > 0 ? sL * 0.020 * mK : 0;
-      const fwdL = sL > 0 ? sL * 0.014 * mK : sL * 0.006 * mK;
-      const syL = sL > 0 ? (1.0 - sL * 0.062 * mK) : (1.0 - 0.014 * mK);
+      const liftL = sL > 0 ? sL * 0.026 * mK : 0;
+      const fwdL = sL > 0 ? sL * 0.020 * mK : sL * 0.009 * mK;
+      const syL = sL > 0 ? (1.0 - sL * 0.072 * mK) : (1.0 - 0.016 * mK);
       const nL = nodes[lI];
       loc[0] = cL; loc[1] = siL; loc[2] = 0; loc[3] = 0;
       loc[4] = -siL * syL; loc[5] = cL * syL; loc[6] = 0; loc[7] = 0;
@@ -3881,12 +3891,12 @@ export class Renderer3D {
       mat4Mul(pMat, loc, slotMats[lI]);
 
       const asymR = st.woundK > 0.01 ? (1.0 - 0.35 * st.woundK) : 1.0;
-      const rzR = (sR >= 0 ? sR * 0.39 : sR * 0.25) * asymR * mK;
+      const rzR = (sR >= 0 ? sR * 0.50 : sR * 0.32) * asymR * mK;
       const cR = 1.0 - 0.5 * rzR * rzR;
       const siR = rzR * (1.0 - 0.166667 * rzR * rzR);
-      const liftR = sR > 0 ? sR * 0.020 * mK : 0;
-      const fwdR = sR > 0 ? sR * 0.014 * mK : sR * 0.006 * mK;
-      const syR = sR > 0 ? (1.0 - sR * 0.062 * mK) : (1.0 - 0.014 * mK);
+      const liftR = sR > 0 ? sR * 0.026 * mK : 0;
+      const fwdR = sR > 0 ? sR * 0.020 * mK : sR * 0.009 * mK;
+      const syR = sR > 0 ? (1.0 - sR * 0.072 * mK) : (1.0 - 0.016 * mK);
       const nR = nodes[rgI];
       loc[0] = cR; loc[1] = siR; loc[2] = 0; loc[3] = 0;
       loc[4] = -siR * syR; loc[5] = cR * syR; loc[6] = 0; loc[7] = 0;
@@ -3894,14 +3904,14 @@ export class Renderer3D {
       loc[12] = nR.pivot[0] + fwdR; loc[13] = nR.pivot[1] + liftR - stanceDip * 0.65; loc[14] = nR.pivot[2]; loc[15] = 1;
       mat4Mul(pMat, loc, slotMats[rgI]);
 
-      // Torso: collected forward lean (~10.5..12.2 deg within 8..14 deg), tight chest rifle hold (minimal counter-twist/roll)
+      // Torso: collected forward lean (~10.5..12.3 deg within 8..14 deg) + readable anti-phase shoulder/rifle counter-twist
       const nT = nodes[tI];
-      const rzT = -(0.168 + 0.028 * sL * cPh + (st.woundK || 0) * 0.032) * mK - 0.025 * (1.0 - mK);
+      const rzT = -(0.178 + 0.030 * sL * cPh + (st.woundK || 0) * 0.030) * mK - 0.024 * (1.0 - mK);
       const cT = 1.0 - 0.5 * rzT * rzT;
       const sT = rzT * (1.0 - 0.166667 * rzT * rzT);
-      const ryT = -sL * 0.028 * mK;
+      const ryT = -sL * 0.092 * mK;
       const cyT = 1.0 - 0.5 * ryT * ryT;
-      const syT = ryT;
+      const syT = ryT * (1.0 - 0.166667 * ryT * ryT);
       const syScT = 1.0 - stanceDip * 0.85;
       loc[0] = cT * cyT; loc[1] = sT * cyT; loc[2] = -syT; loc[3] = 0;
       loc[4] = -sT * syScT; loc[5] = cT * syScT; loc[6] = 0; loc[7] = 0;
@@ -5238,11 +5248,17 @@ export class Renderer3D {
 
     const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
     const isPolygonMap = state?.scenarioId === 'bakhmut_polygon';
-    const uTile = getTile(state, u.x, u.y);
+    const isMarchingNowPose = Boolean(this._unitMarches?.has?.(u.uid));
+    const S_POSE = TILE_WORLD_SIZE;
+    const poseGx = isMarchingNowPose ? clamp(Math.floor(ux / S_POSE), 0, Math.max(0, (state.width || 1) - 1)) : u.x;
+    const poseGy = isMarchingNowPose ? clamp(Math.floor(uz / S_POSE), 0, Math.max(0, (state.height || 1) - 1)) : u.y;
+    const uTile = getTile(state, poseGx, poseGy);
     const isGarrisonTile = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
-    const groundTy = getElevation(state, u.x, u.y) * ELEV_WORLD_STEP;
+    const groundTy = isMarchingNowPose
+      ? (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ux, uz) : uy)
+      : (getElevation(state, u.x, u.y) * ELEV_WORLD_STEP);
     const baseRefY = isInfantryClass ? groundTy : uy;
-    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, u.x, u.y, baseRefY);
+    const maxAdjRoofY = this._computeMaxAdjacentRoofY(state, poseGx, poseGy, baseRefY);
     const roofCeilingY = isPolygonMap
       ? (groundTy + 1.76)
       : (isHeavyArmor || isLightArmor)
@@ -5320,15 +5336,13 @@ export class Renderer3D {
     outEye[2] = clampedWantZ;
 
     // Shallow forward horizon lookAt strictly aligned to current discrete 90° cardinal (fwdX, fwdZ):
-    // keeps ALL 4 fighters cleanly visible in the lower third above the bottom weapon HUD (pitch ~11..16° <= 22°),
-    // and dynamically pulls look closer/lower when alley walls or map bounds compress orbit standoff!
-    const effBackDist = Math.hypot(clampedWantX - ux, clampedWantZ - uz);
-    const tightStandK = isInfantryClass ? clamp((2.88 - effBackDist) / 0.85, 0, 1) : 0;
-    const alleyTightK = isInfantryClass ? Math.max(tightStandK, wallOnRay ? 0.52 : 0) : 0;
-    const lookFwd = isInfantryClass ? lerp(2.36, 1.58, alleyTightK) : 3.70;
-    const lookH = isInfantryClass ? lerp(0.62, 0.50, alleyTightK) : 1.02;
+    // Constant per-class framing (no binary wallOnRay lookFwd jumps!) scaled uniformly by mapFrac so
+    // (look - eye) horizontal screenYaw stays 100% monotonic across 90°/180° turns and keeps all 4 fighters above the bottom HUD.
+    const baseLookFwd = isInfantryClass ? 2.48 : 3.70;
+    const lookFwd = baseLookFwd * mapFrac;
+    const lookH = isInfantryClass ? 0.64 : 1.02;
     const lookX = ux + fwdX * lookFwd;
-    const lookY = clamp(groundTy + lookH, groundTy + 0.48, groundTy + 1.30);
+    const lookY = clamp(groundTy + lookH, groundTy + 0.54, groundTy + 1.30);
     const lookZ = uz + fwdZ * lookFwd;
 
     outLook[0] = lookX;
@@ -5751,6 +5765,10 @@ export class Renderer3D {
     this._moveEndSnapJitterCount = 0;
     this._maxFinalTickPosJumpM = 0;
     this._maxFinalTickYawJumpDeg = 0;
+    this._ruinCraterClipCount = 0;
+    this._ruinLowWallClipCount = 0;
+    this._ruinCraterBypassWaypointCount = 0;
+    this._lastMarchStaggerSpreadMs = 0;
   }
 
   getStage515Telemetry() {
@@ -5786,6 +5804,10 @@ export class Renderer3D {
       moveEndSnapJitterCount: this._moveEndSnapJitterCount || 0,
       maxFinalTickPosJumpM: +(this._maxFinalTickPosJumpM || 0).toFixed(4),
       maxFinalTickYawJumpDeg: +(this._maxFinalTickYawJumpDeg || 0).toFixed(2),
+      ruinCraterClipCount: this._ruinCraterClipCount || 0,
+      ruinLowWallClipCount: this._ruinLowWallClipCount || 0,
+      ruinCraterBypassWaypointCount: this._ruinCraterBypassWaypointCount || 0,
+      lastMarchStaggerSpreadMs: this._lastMarchStaggerSpreadMs || 0,
       vboCount: this.cache?._map?.size || 0
     };
   }
@@ -7291,6 +7313,11 @@ export class Renderer3D {
         aBuf[0] = 0; aBuf[1] = 1; aBuf[2] = 0;
         this._squadCam._prevAnchorX = ax;
         this._squadCam._prevAnchorZ = az;
+        this._squadCam.followAx = ax;
+        this._squadCam.followAz = az;
+        this._squadCam.followVx = 0;
+        this._squadCam.followVz = 0;
+        this._squadCam.curBackDist = NaN;
         // Sync 3D camera target coords immediately onto newly selected squad so telemetry & fallback never linger on old unit!
         if (this.camera) {
           this.camera.targetX = ax;
@@ -7416,6 +7443,11 @@ export class Renderer3D {
         aReBuf[0] = 0; aReBuf[1] = 1; aReBuf[2] = 0;
         this._squadCam._prevAnchorX = reAx;
         this._squadCam._prevAnchorZ = reAz;
+        this._squadCam.followAx = reAx;
+        this._squadCam.followAz = reAz;
+        this._squadCam.followVx = 0;
+        this._squadCam.followVz = 0;
+        this._squadCam.curBackDist = NaN;
         if (this.camera) {
           this.camera.targetX = reAx;
           this.camera.targetZ = reAz;
@@ -7602,12 +7634,14 @@ export class Renderer3D {
     sc.userCardinalPinned = true;
     sc.yawOffset = 0;
     sc.pitchOffset = 0;
+    sc.curPitchOffset = 0;
     sc.orbitHoldDir = 0;
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
     sc.orbitEdgeActive = false;
     sc.switchDurationMs = 0;
+    sc.switchArcLift = 0;
 
     // Stage 5.2 Node 1B: Smoothly synchronize active squad 3D models with manual Q/E camera cardinal,
     // EXCEPT when the squad is in Defend mode (F) — defending squads strictly hold their chosen sector!
@@ -7617,14 +7651,18 @@ export class Renderer3D {
     let dTurn = newCamYaw - liveYawNow;
     while (dTurn > Math.PI) dTurn -= Math.PI * 2;
     while (dTurn < -Math.PI) dTurn += Math.PI * 2;
-    if (Math.abs(Math.abs(dTurn) - Math.PI) < 0.02) {
+    if (Math.abs(Math.abs(dTurn) - Math.PI) < 0.05) {
       dTurn = (step >= 0 ? 1 : -1) * Math.PI;
+    } else if (step > 0 && dTurn < -Math.PI * 0.65) {
+      dTurn += Math.PI * 2;
+    } else if (step < 0 && dTurn > Math.PI * 0.65) {
+      dTurn -= Math.PI * 2;
     }
     sc.orbitFromYaw = liveYawNow;
     sc.orbitTargetYaw = newCamYaw;
     sc.orbitDeltaYaw = dTurn;
     sc.orbitElapsedMs = 0;
-    sc.orbitDurationMs = 360;
+    sc.orbitDurationMs = Math.abs(dTurn) > Math.PI * 0.75 ? 340 : 275;
     const st = this._lastState;
     const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
     if (activeU) {
@@ -7690,6 +7728,11 @@ export class Renderer3D {
         this._getSquadCamUnitWorldPos(state, u, aBuf);
         const ax = aBuf[0], az = aBuf[2];
         aBuf[0] = 0; aBuf[1] = 1; aBuf[2] = 0;
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
+        sc.curBackDist = Math.hypot(sc.curEyeX - ax, sc.curEyeZ - az);
         this._squadOrbitCutKeys?.clear?.();
         this._squadObstacleCutKeys?.clear?.();
         this._markSquadOrbitBlockingBuildings(state, u, sc.curEyeX, sc.curEyeZ, ax, az);
@@ -8024,6 +8067,11 @@ export class Renderer3D {
     sc.curLookZ = tLz;
     sc._prevAnchorX = ax;
     sc._prevAnchorZ = az;
+    sc.followAx = ax;
+    sc.followAz = az;
+    sc.followVx = 0;
+    sc.followVz = 0;
+    sc.curBackDist = Math.hypot(tEx - ax, tEz - az);
     sc.wallPullFrac = col.frac;
     sc.wallBlocked = col.hit;
     sc.wallMode = col.mode || 'clear';
@@ -8154,9 +8202,8 @@ export class Renderer3D {
       const orbStepMs = clamp(dtMs || 16, 1, 33);
       sc.orbitElapsedMs = Math.min(sc.orbitDurationMs, (sc.orbitElapsedMs || 0) + orbStepMs);
       const tp = clamp(sc.orbitElapsedMs / Math.max(1, sc.orbitDurationMs), 0, 1);
-      // C2 smootherstep with gentle exit deceleration (zero start/end jerk, zero overshoot)
-      const uSoft = tp * (1.24 - 0.24 * tp);
-      const tEase = uSoft * uSoft * uSoft * (uSoft * (uSoft * 6 - 15) + 10);
+      // Pure C2 quintic smootherstep (strictly monotonic velocity, zero overshoot, zero tail reversal)
+      const tEase = tp * tp * tp * (tp * (tp * 6 - 15) + 10);
       if (tp >= 1) {
         sc.orbitDurationMs = 0;
         sc.orbitElapsedMs = 0;
@@ -8244,20 +8291,19 @@ export class Renderer3D {
     let nextEyeY;
     let nextEyeZ;
 
-    if (isCrossMapJump) {
+    const isUnitMarchingNow = Boolean(this._unitMarches?.has?.(u.uid));
+    const isStationaryTeleport = Boolean(!isUnitMarchingNow && !isSwitchGlidingNow && anchorStepDist > 0.65);
+    if (isCrossMapJump || isStationaryTeleport || (isC2OrbitTurn && !isUnitMarchingNow)) {
       sc.curRadius = tgtRad;
+      sc.curBackDist = tgtRad;
+      sc.followAx = ax;
+      sc.followAz = az;
+      sc.followVx = 0;
+      sc.followVz = 0;
       nextEyeX = targetEyeX;
       nextEyeY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
       nextEyeZ = targetEyeZ;
-    } else if (isC2OrbitTurn) {
-      // Smooth C2 damped 90° orbit sweep (~215..235ms, zero overshoot) with height damping & safe wall/bounds clearance
-      sc.curRadius = tgtRad;
-      nextEyeX = targetEyeX;
-      nextEyeZ = targetEyeZ;
-      const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
-      const dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 13.5, dtSec);
-      nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
-    } else if (isOrbSpinning) {
+    } else if (isOrbSpinning && !isC2OrbitTurn) {
       const prevDx = prevEyeX - ax;
       const prevDz = prevEyeZ - az;
       const prevRad = Math.max(minBackStand, Number.isFinite(sc.curRadius) ? sc.curRadius : Math.hypot(prevDx, prevDz));
@@ -8270,37 +8316,77 @@ export class Renderer3D {
       nextEyeX = ax + Math.cos(nextAng) * nextRad;
       nextEyeZ = az + Math.sin(nextAng) * nextRad;
       sc.curRadius = nextRad;
+      sc.curBackDist = nextRad;
+      sc.followAx = ax;
+      sc.followAz = az;
+      sc.followVx = 0;
+      sc.followVz = 0;
       const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
       let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 12.0, dtSec);
       const dyStep = dampedY - prevEyeY;
       if (Math.abs(dyStep) > 0.06) dampedY = prevEyeY + Math.sign(dyStep) * 0.06;
       nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
     } else {
-      // Calm linear/damped position tracking following the moving squad with ZERO post-stop corner creep!
-      const isUnitMarchingNow = Boolean(this._unitMarches?.has?.(u.uid));
-      const trackRate = isUnitMarchingNow ? 21.0 : 18.0;
-      nextEyeX = damp(prevEyeX, targetEyeX, trackRate, dtSec);
-      nextEyeZ = damp(prevEyeZ, targetEyeZ, trackRate, dtSec);
-      const snapEps = (!isUnitMarchingNow && !isSwitchGlidingNow) ? 0.036 : 0.006;
-      if (Math.hypot(targetEyeX - nextEyeX, targetEyeZ - nextEyeZ) < snapEps) {
-        nextEyeX = targetEyeX;
-        nextEyeZ = targetEyeZ;
+      // Step 1b: Critically-damped 2nd-order anchor follow (zero overshoot, C1 start/stop, smooth L-corner glide)
+      // + decoupled asymmetric backDist damping (smooth corner/border pull-in, gentle return, 0-GC, hoverEyeDrift = 0).
+      if (!Number.isFinite(sc.followAx) || !Number.isFinite(sc.followAz)) {
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
       }
-      // Enforce strict minimum back standoff behind active squad center (NEVER collapse into first-person!)
-      const curDx = nextEyeX - ax;
-      const curDz = nextEyeZ - az;
-      const curR = Math.hypot(curDx, curDz);
-      if (curR < minBackStand) {
-        const pushScale = minBackStand / Math.max(0.001, curR);
-        nextEyeX = ax + (curR > 0.01 ? curDx * pushScale : (tgtDx / tgtRad) * minBackStand);
-        nextEyeZ = az + (curR > 0.01 ? curDz * pushScale : (tgtDz / tgtRad) * minBackStand);
+      const omega = isUnitMarchingNow ? 11.5 : 16.5;
+      const expW = Math.exp(-omega * dtSec);
+      const dxA = sc.followAx - ax;
+      const dzA = sc.followAz - az;
+      const tmpVx = (sc.followVx || 0) + omega * dxA;
+      const tmpVz = (sc.followVz || 0) + omega * dzA;
+      sc.followAx = ax + (dxA + tmpVx * dtSec) * expW;
+      sc.followAz = az + (dzA + tmpVz * dtSec) * expW;
+      sc.followVx = ((sc.followVx || 0) - omega * tmpVx * dtSec) * expW;
+      sc.followVz = ((sc.followVz || 0) - omega * tmpVz * dtSec) * expW;
+
+      const remDist = Math.hypot(sc.followAx - ax, sc.followAz - az);
+      const remVel = Math.hypot(sc.followVx, sc.followVz);
+      if (!isUnitMarchingNow && !isSwitchGlidingNow && remDist < 0.0035 && remVel < 0.035) {
+        sc.followAx = ax;
+        sc.followAz = az;
+        sc.followVx = 0;
+        sc.followVz = 0;
       }
-      sc.curRadius = Math.max(minBackStand, Math.hypot(nextEyeX - ax, nextEyeZ - az));
+
+      const tgtBackDist = Math.max(minBackStand, tgtRad);
+      if (!Number.isFinite(sc.curBackDist)) {
+        sc.curBackDist = tgtBackDist;
+      } else {
+        const dBd = tgtBackDist - sc.curBackDist;
+        if (!isUnitMarchingNow && !isSwitchGlidingNow && Math.abs(dBd) < 0.002) {
+          sc.curBackDist = tgtBackDist;
+        } else {
+          // Asymmetric backDist damping: responsive pull-in (no clip), gentle pull-out (no zoom bounce!)
+          const dtScale = dtSec / 0.01667;
+          const bdRate = dBd < 0 ? 11.0 : 5.0;
+          const maxBdStep = dBd < 0
+            ? clamp(0.038 * dtScale, 0.016, 0.055)
+            : clamp(0.020 * dtScale, 0.009, 0.032);
+          const rawStep = dBd * (1.0 - Math.exp(-bdRate * dtSec));
+          sc.curBackDist = Math.max(minBackStand, sc.curBackDist + clamp(rawStep, -maxBdStep, maxBdStep));
+        }
+      }
+
+      const invTgtR = tgtRad > 1e-4 ? (1.0 / tgtRad) : 0;
+      nextEyeX = sc.followAx + tgtDx * invTgtR * sc.curBackDist;
+      nextEyeZ = sc.followAz + tgtDz * invTgtR * sc.curBackDist;
+      sc.curRadius = sc.curBackDist;
+
       const clampedTgtY = clamp(targetEyeY, hardMinEyeY, hardMaxEyeY);
-      let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 12.0, dtSec);
+      let dampedY = damp(clamp(prevEyeY, hardMinEyeY, hardMaxEyeY), clampedTgtY, 11.0, dtSec);
       const dyStep = dampedY - prevEyeY;
-      if (Math.abs(dyStep) > 0.06) dampedY = prevEyeY + Math.sign(dyStep) * 0.06;
+      if (Math.abs(dyStep) > 0.045) dampedY = prevEyeY + Math.sign(dyStep) * 0.045;
       nextEyeY = clamp(dampedY, hardMinEyeY, hardMaxEyeY);
+      if (!isUnitMarchingNow && !isSwitchGlidingNow && Math.abs(clampedTgtY - nextEyeY) < 0.002) {
+        nextEyeY = clampedTgtY;
+      }
     }
 
     // Stage 3.5 Wall Cutaway: ALWAYS inspect the exact camera -> active squad visibility cone/ray (0 GC!)
@@ -8313,36 +8399,14 @@ export class Renderer3D {
     }
     this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
     this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
-    let turnLookPullK = 0;
     if ((isC2OrbitTurn || isOrbSpinning) && sc.phase === 'active') {
-      // Slice nearby foreground building facades via flat uCutaway FIRST so the camera does not jump over the squad
+      // Slice nearby foreground building facades via flat uCutaway so orbit arc keeps unified radius & monotonic screenYaw (0 pull-in bounce, 0 clip!)
       if (Array.isArray(this._buildings) && this._buildings.length > 0) {
         for (let bi = 0; bi < this._buildings.length; bi++) {
           const gRec = this._buildings[bi];
           if (!gRec) continue;
           if (this._pointDistToBuildingXZ(gRec, nextEyeX, nextEyeZ) < 1.32) {
             this._squadOrbitCutKeys.add(gRec.gx * 1024 + gRec.gy);
-          }
-        }
-      }
-      this._syncSquadOrbitBuildingCutaway(state, u, nextEyeX, nextEyeZ, dtSec, true);
-      if (this._isSquadCamBlockedPadded(state, nextEyeX, nextEyeY, nextEyeZ, u.x, u.y, 0.44, true)) {
-        const pullDx = nextEyeX - ax;
-        const pullDz = nextEyeZ - az;
-        const pullR = Math.hypot(pullDx, pullDz);
-        const minTurnR = Math.max(2.05, minBackStand * 0.95);
-        if (pullR > minTurnR + 0.05) {
-          for (let stepF = 0.92; stepF >= 0.72; stepF -= 0.06) {
-            const candR = Math.max(minTurnR, pullR * stepF);
-            const candX = ax + (pullDx / pullR) * candR;
-            const candZ = az + (pullDz / pullR) * candR;
-            if (!this._isSquadCamBlockedPadded(state, candX, nextEyeY, candZ, u.x, u.y, 0.36, true)) {
-              turnLookPullK = clamp(1.0 - candR / pullR, 0, 0.42);
-              nextEyeX = candX;
-              nextEyeZ = candZ;
-              sc.curRadius = candR;
-              break;
-            }
           }
         }
       }
@@ -8372,15 +8436,9 @@ export class Renderer3D {
     let nextLookX;
     let nextLookY = (isCrossMapJump || isC2OrbitTurn) ? targetLookY : damp(prevLookY, targetLookY, lookDampRate, dtSec);
     let nextLookZ;
-    if (isCrossMapJump || isDirectOrbit || isOrbSpinning || isC2OrbitTurn) {
-      if (turnLookPullK > 0.001) {
-        nextLookX = lerp(targetLookX, ax, turnLookPullK);
-        nextLookZ = lerp(targetLookZ, az, turnLookPullK);
-        nextLookY = lerp(targetLookY, groundYNow + 0.50, turnLookPullK * 0.6);
-      } else {
-        nextLookX = targetLookX;
-        nextLookZ = targetLookZ;
-      }
+    if (isCrossMapJump || isDirectOrbit || (isOrbSpinning && !isC2OrbitTurn) || (isC2OrbitTurn && !isUnitMarchingNow)) {
+      nextLookX = targetLookX;
+      nextLookZ = targetLookZ;
     } else {
       nextLookX = nextEyeX + (targetLookX - targetEyeX);
       nextLookZ = nextEyeZ + (targetLookZ - targetEyeZ);
@@ -9979,9 +10037,13 @@ export class Renderer3D {
           team: unit.team,
           threatMap: opts.threatMap || null,
           isPickupMove: Boolean(opts.isPickupMove),
-          streetPoles: this._streetPoles
+          streetPoles: this._streetPoles,
+          staticCraters: this._staticCraters
         })
       : null;
+    if (chassis === 'foot' && storyPlan?.bypassWaypointCount > 0) {
+      this._ruinCraterBypassWaypointCount = (this._ruinCraterBypassWaypointCount || 0) + storyPlan.bypassWaypointCount;
+    }
     if (chassis === 'foot') {
       const sRecReset = this._unitMoveSettleMap.get(unit.uid);
       if (sRecReset) {
@@ -10325,12 +10387,193 @@ export class Renderer3D {
     const soldierDelayMsM = chassis === 'foot'
       ? [
           0,
-          64 + ((uidSeed * 7) % 18),
-          98 + ((uidSeed * 11) % 20),
-          122 + ((uidSeed * 5) % 16),
-          136
+          44 + ((uidSeed * 7) % 16),
+          94 + ((uidSeed * 11) % 18),
+          138 + ((uidSeed * 5) % 18),
+          122
         ]
       : null;
+    if (soldierDelayMsM) {
+      this._lastMarchStaggerSpreadMs = Math.max(soldierDelayMsM[3] || 0, soldierDelayMsM[4] || 0);
+    }
+
+    // Step 2.1 Nodes 1 & 2: Precompute FULL ruin obstacle set (high L-walls + low transverse partition + North rebar slab
+    // + SW rubble mound + breached piers/gate) & craters (+0.25m rim margin) ONCE at march start (0 scene scans / 0-GC in render!)
+    let ruinCraterObstaclesM = null;
+    if (chassis === 'foot' && state && Array.isArray(state.grid)) {
+      const seenTiles = new Set();
+      for (let pi = 0; pi < pts.length; pi++) {
+        const p = pts[pi];
+        const tKey = p.y * 1024 + p.x;
+        if (seenTiles.has(tKey)) continue;
+        seenTiles.add(tKey);
+        const tl = state.grid?.[p.y]?.[p.x];
+        if (!tl) continue;
+        const [twx, , twz] = tileToWorld3D(p.x, p.y, getElevation(state, p.x, p.y));
+        if (tl.type === 'ruins') {
+          if (!ruinCraterObstaclesM) ruinCraterObstaclesM = [];
+          if (tl.breachedWall) {
+            ruinCraterObstaclesM.push(
+              { kind: 'box', lowWall: false, cx: twx - 0.72, cz: twz, hx: 0.20, hz: 0.34 },
+              { kind: 'box', lowWall: false, cx: twx + 0.72, cz: twz, hx: 0.20, hz: 0.32 },
+              { kind: 'box', lowWall: true,  cx: twx + 0.26, cz: twz + 0.44, hx: 0.28, hz: 0.36 }
+            );
+          } else {
+            // Complete addRuinsCluster + terrain3dMeshes:2553 geometry (high walls + low partition + rebar slab + SW rubble)
+            ruinCraterObstaclesM.push(
+              { kind: 'box', lowWall: false, cx: twx - 0.44, cz: twz - 0.42, hx: 0.40, hz: 0.11 },
+              { kind: 'box', lowWall: false, cx: twx - 0.74, cz: twz - 0.06, hx: 0.11, hz: 0.35 },
+              { kind: 'box', lowWall: true,  cx: twx - 0.14, cz: twz + 0.34, hx: 0.30, hz: 0.21 },
+              { kind: 'box', lowWall: true,  cx: twx - 0.18, cz: twz - 0.64, hx: 0.32, hz: 0.20 },
+              { kind: 'box', lowWall: true,  cx: twx - 0.50, cz: twz + 0.44, hx: 0.22, hz: 0.20 }
+            );
+          }
+        } else if (tl.type === 'crater') {
+          if (!ruinCraterObstaclesM) ruinCraterObstaclesM = [];
+          ruinCraterObstaclesM.push({ kind: 'circle', lowWall: false, cx: twx, cz: twz, r: 0.55 });
+        }
+      }
+      if (Array.isArray(this._staticCraters) && this._staticCraters.length > 0) {
+        for (let ci = 0; ci < this._staticCraters.length; ci++) {
+          const sc = this._staticCraters[ci];
+          if (!sc) continue;
+          let nearRoute = false;
+          for (let pi = 0; pi < pts.length; pi++) {
+            const p = pts[pi];
+            const twx = (p.x + 0.5) * TILE_WORLD_SIZE;
+            const twz = (p.y + 0.5) * TILE_WORLD_SIZE;
+            if (Math.hypot(sc.x - twx, sc.z - twz) < 1.85) {
+              nearRoute = true;
+              break;
+            }
+          }
+          if (nearRoute) {
+            if (!ruinCraterObstaclesM) ruinCraterObstaclesM = [];
+            // Precompute open-lane direction (from curb-offset crater toward tile center) so flankers never get squeezed into near building walls!
+            const cTwx = (sc.gx + 0.5) * TILE_WORLD_SIZE;
+            const cTwz = (sc.gy + 0.5) * TILE_WORLD_SIZE;
+            const oDx = cTwx - sc.x;
+            const oDz = cTwz - sc.z;
+            const oLen = Math.hypot(oDx, oDz);
+            ruinCraterObstaclesM.push({
+              kind: 'circle',
+              lowWall: false,
+              cx: sc.x,
+              cz: sc.z,
+              r: 0.55,
+              openX: oLen > 0.04 ? (oDx / oLen) : 0,
+              openZ: oLen > 0.04 ? (oDz / oLen) : 0
+            });
+          }
+        }
+      }
+      // Ensure precomputed final slots on ruin/crater tiles stay strictly outside ALL ruin walls/partitions & craters (+0.25m rim margin)
+      if (ruinCraterObstaclesM && destWorldSlotsM) {
+        const endWxC = (endPtM.x + 0.5) * TILE_WORLD_SIZE;
+        const endWzC = (endPtM.y + 0.5) * TILE_WORLD_SIZE;
+        for (let si = 0; si < 5; si++) {
+          let sx = destWorldSlotsM[si * 2];
+          let sz = destWorldSlotsM[si * 2 + 1];
+          if (!Number.isFinite(sx) || !Number.isFinite(sz) || (sx === 0 && sz === 0)) continue;
+          for (let pass = 0; pass < 2; pass++) {
+            for (let oi = 0; oi < ruinCraterObstaclesM.length; oi++) {
+              const ob = ruinCraterObstaclesM[oi];
+              const dxO = sx - ob.cx;
+              const dzO = sz - ob.cz;
+              if (ob.kind === 'box') {
+                const padB = ob.lowWall ? 0.22 : 0.24;
+                const ex = ob.hx + padB;
+                const ez = ob.hz + padB;
+                if (Math.abs(dxO) < ex && Math.abs(dzO) < ez) {
+                  const penX = ex - Math.abs(dxO);
+                  const penZ = ez - Math.abs(dzO);
+                  // For plain ruin internal walls/partitions, bias push toward open East (+X) pocket so squad stays cohesive
+                  if (ob.lowWall && sx >= ob.cx - 0.12 && penX <= penZ + 0.18) {
+                    sx = ob.cx + ex + 0.02;
+                  } else if (penX < penZ) {
+                    sx = ob.cx + (dxO >= 0 ? ex + 0.02 : -(ex + 0.02));
+                  } else {
+                    sz = ob.cz + (dzO >= 0 ? ez + 0.02 : -(ez + 0.02));
+                  }
+                }
+              } else {
+                const minR = ob.r + 0.26;
+                const d2 = dxO * dxO + dzO * dzO;
+                if (d2 < minR * minR) {
+                  const d = Math.sqrt(d2);
+                  const uxO = d > 1e-4 ? (dxO / d) : ((si & 1) === 0 ? -0.707 : 0.707);
+                  const uzO = d > 1e-4 ? (dzO / d) : (si < 2 ? 0.707 : -0.707);
+                  sx = ob.cx + uxO * (minR + 0.02);
+                  sz = ob.cz + uzO * (minR + 0.02);
+                }
+              }
+            }
+            sx = clamp(sx, endWxC - 0.84, endWxC + 0.84);
+            sz = clamp(sz, endWzC - 0.84, endWzC + 0.84);
+          }
+          destWorldSlotsM[si * 2] = sx;
+          destWorldSlotsM[si * 2 + 1] = sz;
+        }
+      }
+    }
+
+    // Step 1b: Continuous visual camera anchor endpoints & corner-filleted polyline (0-GC in render)
+    // Anchored strictly on exact tile centers matching stationary _getSquadCamUnitWorldPos -> 0.000m handoff!
+    const [camStartWxM, camStartWyM, camStartWzM] = tileToWorld3D(startPtM.x, startPtM.y, getElevation(state, startPtM.x, startPtM.y));
+    const [camDestWxM, camDestWyM, camDestWzM] = tileToWorld3D(endPtM.x, endPtM.y, getElevation(state, endPtM.x, endPtM.y));
+    let camPathXM = null;
+    let camPathZM = null;
+    let camPathCumM = null;
+    let camPathTotalLenM = 0;
+    let camPathArcsM = null;
+    if (chassis === 'foot' && storyPlan?.valid && pts.length >= 2) {
+      const nPts = pts.length;
+      camPathXM = new Float32Array(nPts);
+      camPathZM = new Float32Array(nPts);
+      camPathCumM = new Float32Array(nPts);
+      for (let i = 0; i < nPts; i++) {
+        if (i === 0) {
+          camPathXM[i] = camStartWxM;
+          camPathZM[i] = camStartWzM;
+        } else if (i === nPts - 1) {
+          camPathXM[i] = camDestWxM;
+          camPathZM[i] = camDestWzM;
+        } else {
+          const [pwx, , pwz] = tileToWorld3D(pts[i].x, pts[i].y, getElevation(state, pts[i].x, pts[i].y));
+          camPathXM[i] = pwx;
+          camPathZM[i] = pwz;
+        }
+        if (i > 0) {
+          camPathTotalLenM += Math.hypot(camPathXM[i] - camPathXM[i - 1], camPathZM[i] - camPathZM[i - 1]);
+          camPathCumM[i] = camPathTotalLenM;
+        }
+      }
+      if (nPts >= 3 && camPathTotalLenM > 0.2) {
+        for (let ci = 1; ci < nPts - 1; ci++) {
+          const inDx = camPathXM[ci] - camPathXM[ci - 1];
+          const inDz = camPathZM[ci] - camPathZM[ci - 1];
+          const outDx = camPathXM[ci + 1] - camPathXM[ci];
+          const outDz = camPathZM[ci + 1] - camPathZM[ci];
+          const inLen = Math.hypot(inDx, inDz);
+          const outLen = Math.hypot(outDx, outDz);
+          if (inLen < 0.25 || outLen < 0.25) continue;
+          const dot = (inDx * outDx + inDz * outDz) / (inLen * outLen);
+          if (dot > 0.92) continue;
+          const fR = Math.min(0.85, inLen * 0.46, outLen * 0.46);
+          if (!camPathArcsM) camPathArcsM = [];
+          camPathArcsM.push({
+            sCenter: camPathCumM[ci],
+            sHalf: fR,
+            ax: camPathXM[ci] - (inDx / inLen) * fR,
+            az: camPathZM[ci] - (inDz / inLen) * fR,
+            cx: camPathXM[ci],
+            cz: camPathZM[ci],
+            bx: camPathXM[ci] + (outDx / outLen) * fR,
+            bz: camPathZM[ci] + (outDz / outLen) * fR
+          });
+        }
+      }
+    }
 
     this._unitMarches.set(unit.uid, {
       path: pts,
@@ -10353,10 +10596,31 @@ export class Renderer3D {
       destHasCoverEdge: destHasCoverEdgeM,
       destInCover: destInCoverM,
       cornerArcs: cornerArcsM,
+      ruinCraterObstacles: ruinCraterObstaclesM,
       soldierDelayMs: soldierDelayMsM,
+      soldierPrevWx: chassis === 'foot' ? new Float32Array(8) : null,
+      soldierPrevWz: chassis === 'foot' ? new Float32Array(8) : null,
+      soldierDistInit: chassis === 'foot' ? new Uint8Array(8) : null,
+      soldierStrideDist: chassis === 'foot' ? new Float32Array(8) : null,
+      soldierCadenceMul: chassis === 'foot' ? new Float32Array([1.0, 0.95, 1.06, 0.92, 1.03, 0.98, 1.04, 0.96]) : null,
+      soldierPhaseOff: chassis === 'foot' ? new Float32Array([0.0, 1.72, 3.31, 4.95, 2.41, 0.88, 4.12, 2.95]) : null,
       smoothSoldierYaws: chassis === 'foot' ? new Float32Array(8) : null,
       smoothSoldierYawInit: chassis === 'foot' ? new Uint8Array(8) : null,
       smoothMarchYawInit: false,
+      camStartWx: camStartWxM,
+      camStartWy: camStartWyM,
+      camStartWz: camStartWzM,
+      camDestWx: camDestWxM,
+      camDestWy: camDestWyM,
+      camDestWz: camDestWzM,
+      camAnchorWx: camStartWxM,
+      camAnchorWy: camStartWyM,
+      camAnchorWz: camStartWzM,
+      camPathX: camPathXM,
+      camPathZ: camPathZM,
+      camPathCum: camPathCumM,
+      camPathTotalLen: camPathTotalLenM,
+      camPathArcs: camPathArcsM,
       curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
@@ -14009,6 +14273,8 @@ export class Renderer3D {
     }
     this._danglingCables = Array.isArray(danglingCables) ? danglingCables : [];
     this._fireAnchors = fireAnchors || [];
+    this._staticCraters = Array.isArray(stage3Anchors?.staticCraters) ? stage3Anchors.staticCraters : [];
+    if (this._staticSlotCache) this._staticSlotCache.clear();
     this._vehicleObstacles = Array.isArray(vehicleObstacles) ? vehicleObstacles : [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
     this.cache.upload('terrain:solid', solid);
@@ -17968,7 +18234,14 @@ export class Renderer3D {
                 const strideSpd = woundMarchK > 0.01 ? (9.2 * (1.0 - 0.34 * woundMarchK)) : 9.2;
                 const vZones = march.vaultZones;
                 const cArcs = march.cornerArcs;
+                const rcObs = march.ruinCraterObstacles;
                 const sDelays = march.soldierDelayMs;
+                const sPrevWx = march.soldierPrevWx;
+                const sPrevWz = march.soldierPrevWz;
+                const sDistInit = march.soldierDistInit;
+                const sStrideDist = march.soldierStrideDist;
+                const sCadMul = march.soldierCadenceMul;
+                const sPhOff = march.soldierPhaseOff;
                 const sYaws = march.smoothSoldierYaws;
                 const sYawInit = march.smoothSoldierYawInit;
                 const stagFadeT = clamp((fullU - 0.68) / 0.22, 0, 1);
@@ -17980,7 +18253,6 @@ export class Renderer3D {
                   if (!sp || sp.hidden) continue;
                   const delayMs = sDelays && pi < sDelays.length ? sDelays[pi] : 0;
                   const delayU = clamp(delayMs / marchDurSafe, 0, 0.14) * staggerFade;
-                  const sPhase = timeSec * strideSpd + pi * 1.63 + (u.uid || 1) * 0.57 + delayMs * 0.011;
                   const sMarchUEnv = typeof sp.soldierMarchU === 'number' ? sp.soldierMarchU : easedFullU;
                   const sRampUp = clamp((sMarchUEnv - delayU * 0.45) / 0.10, 0, 1);
                   const sRampDown = clamp((0.96 - sMarchUEnv) / 0.16, 0, 1);
@@ -18233,13 +18505,17 @@ export class Renderer3D {
                       }
                       const dstYaw = march.destSoldierYaws ? march.destSoldierYaws[pi] : march.postArrivalYaw;
                       if (Number.isFinite(dstYaw)) {
+                        // Step 2 Node 1: Asynchronous staggered yaw convergence into final cover facing
+                        const dockYawStartU = clamp(0.70 + (pi & 3) * 0.032 + delayU * 0.25, 0.70, 0.84);
+                        const dockYawRaw = clamp((fullU - dockYawStartU) / Math.max(0.08, 0.99 - dockYawStartU), 0, 1);
+                        const dockYawK = dockYawRaw * dockYawRaw * (3.0 - 2.0 * dockYawRaw);
                         let dDockY = dstYaw - (sp.yaw || 0);
                         while (dDockY > Math.PI) dDockY -= Math.PI * 2;
                         while (dDockY < -Math.PI) dDockY += Math.PI * 2;
                         const maxDockYawStep = fullU >= 0.90
                           ? clamp(5.2 * dtSec, 0.035, 0.105)
                           : clamp(8.5 * dtSec, 0.05, 0.16);
-                        const yStepDock = clamp(dDockY * dockK, -maxDockYawStep, maxDockYawStep);
+                        const yStepDock = clamp(dDockY * dockYawK, -maxDockYawStep, maxDockYawStep);
                         sp.yaw = (sp.yaw || 0) + yStepDock;
                         while (sp.yaw > Math.PI) sp.yaw -= Math.PI * 2;
                         while (sp.yaw <= -Math.PI) sp.yaw += Math.PI * 2;
@@ -18247,6 +18523,110 @@ export class Renderer3D {
                       }
                     }
                   }
+                  // Step 2.1 Nodes 1 & 2: Unified 2-pass 0-GC clamp around ALL ruin walls/partitions/slabs (+0.26m) & craters (+0.25m rim)
+                  // Runs AFTER wall-standoff & dockK for all fullU < 0.92 (smooth fade 0.84..0.92) + lamp pole guard so nothing pushes back in!
+                  if (rcObs && !sp.hidden && vaultBlend < 0.25 && fullU < 0.92) {
+                    const rcFade = fullU <= 0.84 ? 1.0 : clamp((0.92 - fullU) / 0.08, 0, 1);
+                    const rcW = sprintWeight * rcFade * rcFade * (3.0 - 2.0 * rcFade);
+                    if (rcW > 0.005) {
+                      let rcMoved = false;
+                      for (let pass = 0; pass < 2; pass++) {
+                        let anyHit = false;
+                        for (let oi = 0; oi < rcObs.length; oi++) {
+                          const ob = rcObs[oi];
+                          const dxO = sp.wx - ob.cx;
+                          const dzO = sp.wz - ob.cz;
+                          if (ob.kind === 'box') {
+                            const ex = ob.hx + 0.26;
+                            const ez = ob.hz + 0.26;
+                            if (Math.abs(dxO) < ex && Math.abs(dzO) < ez) {
+                              const penX = ex - Math.abs(dxO);
+                              const penZ = ez - Math.abs(dzO);
+                              if (ob.lowWall && sp.wx >= ob.cx - 0.10 && penX <= penZ + 0.16) {
+                                sp.wx = lerp(sp.wx, ob.cx + ex + 0.02, rcW);
+                              } else if (penX < penZ) {
+                                sp.wx = lerp(sp.wx, ob.cx + (dxO >= 0 ? ex + 0.02 : -(ex + 0.02)), rcW);
+                              } else {
+                                sp.wz = lerp(sp.wz, ob.cz + (dzO >= 0 ? ez + 0.02 : -(ez + 0.02)), rcW);
+                              }
+                              anyHit = true;
+                              rcMoved = true;
+                            }
+                          } else {
+                            const minR = ob.r + 0.26;
+                            const d2 = dxO * dxO + dzO * dzO;
+                            if (d2 < minR * minR) {
+                              const hasOpen = (ob.openX || 0) !== 0 || (ob.openZ || 0) !== 0;
+                              let uxO;
+                              let uzO;
+                              if (hasOpen && (dxO * ob.openX + dzO * ob.openZ) < 0.25) {
+                                uxO = ob.openX;
+                                uzO = ob.openZ;
+                              } else {
+                                const d = Math.sqrt(d2);
+                                uxO = d > 1e-4 ? (dxO / d) : (-mvZ);
+                                uzO = d > 1e-4 ? (dzO / d) : mvX;
+                              }
+                              sp.wx = lerp(sp.wx, ob.cx + uxO * (minR + 0.03), rcW);
+                              sp.wz = lerp(sp.wz, ob.cz + uzO * (minR + 0.03), rcW);
+                              anyHit = true;
+                              rcMoved = true;
+                            }
+                          }
+                        }
+                        if (!anyHit) break;
+                      }
+                      if (rcMoved) {
+                        if (this._enforceLampPoleClearance(sp.wx, sp.wz, 0.445, this._scratchLampPush)) {
+                          sp.wx = this._scratchLampPush[0];
+                          sp.wz = this._scratchLampPush[1];
+                        }
+                        if (typeof this._sampleGroundY === 'function') {
+                          sp.wy = this._sampleGroundY(sp.wx, sp.wz) + bestVaultLift;
+                        }
+                      }
+                    }
+                  }
+                  // Step 2.1 telemetry: check ALL ruin high walls, low partitions/slabs/rubble, and craters (+0.18m rim) during active march
+                  if (rcObs && u.team === 'player' && fullU > 0.06 && fullU < 0.86) {
+                    for (let oi = 0; oi < rcObs.length; oi++) {
+                      const ob = rcObs[oi];
+                      const dxO = sp.wx - ob.cx;
+                      const dzO = sp.wz - ob.cz;
+                      if (ob.kind === 'box') {
+                        if (Math.abs(dxO) < ob.hx + 0.08 && Math.abs(dzO) < ob.hz + 0.08) {
+                          if (ob.lowWall) {
+                            this._ruinLowWallClipCount = (this._ruinLowWallClipCount || 0) + 1;
+                          } else {
+                            this._ruinCraterClipCount = (this._ruinCraterClipCount || 0) + 1;
+                          }
+                          break;
+                        }
+                      } else if (dxO * dxO + dzO * dzO < (ob.r + 0.16) * (ob.r + 0.16)) {
+                        this._ruinCraterClipCount = (this._ruinCraterClipCount || 0) + 1;
+                        break;
+                      }
+                    }
+                  }
+                  // Step 2 Node 1: Per-soldier distance-locked stride phase (zero foot skating on accel/decel, 0-GC!)
+                  let sPhase;
+                  if (sPrevWx && sPrevWz && sDistInit && sStrideDist && pi < 8) {
+                    if (!sDistInit[pi]) {
+                      sPrevWx[pi] = sp.wx;
+                      sPrevWz[pi] = sp.wz;
+                      sDistInit[pi] = 1;
+                    } else {
+                      const dsStep = Math.hypot(sp.wx - sPrevWx[pi], sp.wz - sPrevWz[pi]);
+                      if (dsStep < 0.45) sStrideDist[pi] += dsStep;
+                      sPrevWx[pi] = sp.wx;
+                      sPrevWz[pi] = sp.wz;
+                    }
+                    const cadM = (sCadMul ? sCadMul[pi] : 1.0) * (woundMarchK > 0.01 ? (1.0 - 0.30 * woundMarchK) : 1.0);
+                    sPhase = sStrideDist[pi] * (7.8 * cadM) + (sPhOff ? sPhOff[pi] : pi * 1.63) + (u.uid || 1) * 0.53;
+                  } else {
+                    sPhase = timeSec * strideSpd + pi * 1.63 + (u.uid || 1) * 0.57 + delayMs * 0.011;
+                  }
+                  sp.stridePhase = sPhase;
                   if (sp.isSprinting) {
                     const stepAbs = Math.abs(Math.sin(sPhase));
                     const stepSin = Math.sin(sPhase);
@@ -18317,6 +18697,43 @@ export class Renderer3D {
                   sRecLive.prevTick[pi].valid = !dstP.hidden;
                 }
                 if (isTailTick) sRecLive.tailTracking = true;
+                // Step 1b: Unified continuous corner-filleted camera anchor (0-GC) for ALL foot marches —
+                // waits during 120ms hand-signal pause, accelerates/decelerates C1-smoothly, curves cleanly through L-turns
+                // into ruins/streets without prop-avoidance jitter, and docks at 0.000m of stationary root!
+                if (march.camPathX && march.camPathTotalLen > 0.05) {
+                  const sigU = clamp(120 / Math.max(450, march.durationMs || 1400), 0.04, 0.12);
+                  const linU = clamp((fullU - sigU) / Math.max(0.25, 1.0 - sigU), 0, 1);
+                  const camU = linU * linU * (3.0 - 2.0 * linU);
+                  const distS = camU * march.camPathTotalLen;
+                  const cum = march.camPathCum;
+                  const pX = march.camPathX;
+                  const pZ = march.camPathZ;
+                  let segI = 0;
+                  const lastSeg = pX.length - 2;
+                  while (segI < lastSeg && cum[segI + 1] < distS) segI++;
+                  const segLen = Math.max(1e-4, cum[segI + 1] - cum[segI]);
+                  const segF = clamp((distS - cum[segI]) / segLen, 0, 1);
+                  let cAx = pX[segI] + (pX[segI + 1] - pX[segI]) * segF;
+                  let cAz = pZ[segI] + (pZ[segI + 1] - pZ[segI]) * segF;
+                  const cArcsCam = march.camPathArcs;
+                  if (Array.isArray(cArcsCam)) {
+                    for (let ai = 0; ai < cArcsCam.length; ai++) {
+                      const arc = cArcsCam[ai];
+                      const sLo = arc.sCenter - arc.sHalf;
+                      const sHi = arc.sCenter + arc.sHalf;
+                      if (distS > sLo && distS < sHi) {
+                        const tA = clamp((distS - sLo) / Math.max(1e-4, sHi - sLo), 0, 1);
+                        const omA = 1.0 - tA;
+                        cAx = omA * omA * arc.ax + 2 * omA * tA * arc.cx + tA * tA * arc.bx;
+                        cAz = omA * omA * arc.az + 2 * omA * tA * arc.cz + tA * tA * arc.bz;
+                        break;
+                      }
+                    }
+                  }
+                  march.camAnchorWx = cAx;
+                  march.camAnchorWz = cAz;
+                  march.camAnchorWy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cAx, cAz) : wy;
+                }
               } else {
                 marchMode = 'bound_pairs';
                 marchPhase = mt;
@@ -19461,89 +19878,215 @@ export class Renderer3D {
           }
         }
         if (!isMovingFootNow && Array.isArray(rig.nodes)) {
+          // Step 2.1 Node 2: O(1) cached static slot clearance (0 extra per-frame scans in steady state!)
+          // Keeps ALL static player & enemy squad slots clear of streetlamps (>=0.42m), ruin walls/partitions, and road craters (+0.25m)!
+          if (!this._staticSlotCache) this._staticSlotCache = new Map();
+          const yawQ = Math.round(baseYaw * 50);
+          const edgeQ = Math.round(finalEdgeB * 20);
+          const covQ = Math.round(coverBlend * 20);
+          const edgeAct = coverEdgeSnapActiveNow ? 1 : 0;
+          const bldgAct = isBldgNow ? 1 : 0;
+          let sCache = this._staticSlotCache.get(u.uid);
+          const cacheHit = Boolean(
+            sCache &&
+            !stagedPose && !panPose &&
+            sCache.gx === u.x && sCache.gy === u.y &&
+            sCache.yawQ === yawQ && sCache.edgeQ === edgeQ &&
+            sCache.covQ === covQ && sCache.edgeAct === edgeAct && sCache.bldgAct === bldgAct
+          );
           const cRoot = Math.cos(baseYaw);
           const sRoot = Math.sin(baseYaw);
-          const cInv = Math.cos(-baseYaw);
-          const sInv = Math.sin(-baseYaw);
           const scXZ = Math.max(0.5, stanceScaleXZ || 1.0);
-          const canCheckPoles = Boolean(!stagedPose && !panPose && !isBldgNow && Array.isArray(this._streetPoles) && this._streetPoles.length > 0);
-          let maxSiSeen = -1;
-          let anyPoleAdjusted = false;
-          for (let niS = 0; niS < rig.nodes.length; niS++) {
-            const ndS = rig.nodes[niS];
-            if (!ndS || (ndS.animRole !== 'squad_soldier' && ndS.animRole !== 'shield_wedge')) continue;
-            const si = ndS.soldierIdx;
-            if (si < 0 || si * 2 + 1 >= this._scratchCoverEdgeOffsets.length) continue;
-            if (si > maxSiSeen) maxSiSeen = si;
-            const defLx = ndS.pivot[0] * (1.0 - 0.08 * coverBlend);
-            const defLz = ndS.pivot[2] * (1.0 - 0.14 * coverBlend);
-            let lx = coverEdgeSnapActiveNow
-              ? lerp(defLx, this._scratchCoverEdgeOffsets[si * 2], finalEdgeB)
-              : defLx;
-            let lz = coverEdgeSnapActiveNow
-              ? lerp(defLz, this._scratchCoverEdgeOffsets[si * 2 + 1], finalEdgeB)
-              : defLz;
-            if (canCheckPoles) {
-              let sWx = wx + (lx * cRoot + lz * sRoot) * scXZ;
-              let sWz = wz + (-lx * sRoot + lz * cRoot) * scXZ;
-              if (this._enforceLampPoleClearance(sWx, sWz, 0.455, this._scratchLampPush)) {
-                sWx = this._scratchLampPush[0];
-                sWz = this._scratchLampPush[1];
-                this._enforceInfantryWallStandoff(state, sWx, sWz, u.x, u.y, false, this._scratchWallPush, 0.0);
-                sWx = this._scratchWallPush[0];
-                sWz = this._scratchWallPush[1];
-                if (this._enforceLampPoleClearance(sWx, sWz, 0.445, this._scratchLampPush)) {
-                  sWx = this._scratchLampPush[0];
-                  sWz = this._scratchLampPush[1];
-                }
-                const relWx = (sWx - wx) / scXZ;
-                const relWz = (sWz - wz) / scXZ;
-                lx = clamp(relWx * cInv + relWz * sInv, -0.68, 0.68);
-                lz = clamp(-relWx * sInv + relWz * cInv, -0.68, 0.68);
-                anyPoleAdjusted = true;
+          if (cacheHit) {
+            const cOffs = sCache.offsets;
+            for (let oi = 0; oi < 10; oi++) this._scratchCoverEdgeOffsets[oi] = cOffs[oi];
+            customLocalSlotsActiveNow = sCache.customActive;
+          } else {
+            const cInv = Math.cos(-baseYaw);
+            const sInv = Math.sin(-baseYaw);
+            const canCheckPoles = Boolean(!stagedPose && !panPose && !isBldgNow && Array.isArray(this._streetPoles) && this._streetPoles.length > 0);
+            const canCheckStaticObs = Boolean(!stagedPose && !panPose && !isBldgNow);
+            // Collect tile-local ruin walls/partitions & nearby craters ONCE on cache miss
+            let locObs = null;
+            if (canCheckStaticObs) {
+              const tHereS = state.grid?.[u.y]?.[u.x];
+              if (tHereS && tHereS.type === 'ruins') {
+                const twx = (u.x + 0.5) * TILE_WORLD_SIZE;
+                const twz = (u.y + 0.5) * TILE_WORLD_SIZE;
+                locObs = tHereS.breachedWall
+                  ? [
+                      { kind: 'box', lowWall: false, cx: twx - 0.72, cz: twz, hx: 0.20, hz: 0.34 },
+                      { kind: 'box', lowWall: false, cx: twx + 0.72, cz: twz, hx: 0.20, hz: 0.32 },
+                      { kind: 'box', lowWall: true,  cx: twx + 0.26, cz: twz + 0.44, hx: 0.28, hz: 0.36 }
+                    ]
+                  : [
+                      { kind: 'box', lowWall: false, cx: twx - 0.44, cz: twz - 0.42, hx: 0.40, hz: 0.11 },
+                      { kind: 'box', lowWall: false, cx: twx - 0.74, cz: twz - 0.06, hx: 0.11, hz: 0.35 },
+                      { kind: 'box', lowWall: true,  cx: twx - 0.14, cz: twz + 0.34, hx: 0.30, hz: 0.21 },
+                      { kind: 'box', lowWall: true,  cx: twx - 0.18, cz: twz - 0.64, hx: 0.32, hz: 0.20 },
+                      { kind: 'box', lowWall: true,  cx: twx - 0.50, cz: twz + 0.44, hx: 0.22, hz: 0.20 }
+                    ];
+              } else if (tHereS && tHereS.type === 'crater') {
+                locObs = [{ kind: 'circle', lowWall: false, cx: (u.x + 0.5) * TILE_WORLD_SIZE, cz: (u.y + 0.5) * TILE_WORLD_SIZE, r: 0.55 }];
               }
-              if (this._scratchLampPush[2] < this._minLampClearanceObservedM) {
-                this._minLampClearanceObservedM = this._scratchLampPush[2];
-              }
-              if (this._scratchLampPush[2] < 0.42) {
-                this._lampPostCollisionCount++;
-              }
-            }
-            this._scratchCoverEdgeOffsets[si * 2] = lx;
-            this._scratchCoverEdgeOffsets[si * 2 + 1] = lz;
-          }
-          if (anyPoleAdjusted && maxSiSeen >= 1) {
-            // Preserve pairwise soldier separation >= 0.34m after pole repulsion while maintaining >= 0.44m pole clearance
-            for (let a = 0; a <= maxSiSeen; a++) {
-              for (let b = a + 1; b <= maxSiSeen; b++) {
-                const dxL = this._scratchCoverEdgeOffsets[b * 2] - this._scratchCoverEdgeOffsets[a * 2];
-                const dzL = this._scratchCoverEdgeOffsets[b * 2 + 1] - this._scratchCoverEdgeOffsets[a * 2 + 1];
-                const dL = Math.hypot(dxL, dzL);
-                if (dL < 0.34) {
-                  const uxL = dL > 1e-4 ? (dxL / dL) : 0.0;
-                  const uzL = dL > 1e-4 ? (dzL / dL) : 1.0;
-                  const pushHalf = (0.34 - dL) * 0.52;
-                  for (const [idxP, signP] of [[a, -1], [b, 1]]) {
-                    let candLx = clamp(this._scratchCoverEdgeOffsets[idxP * 2] + uxL * pushHalf * signP, -0.68, 0.68);
-                    let candLz = clamp(this._scratchCoverEdgeOffsets[idxP * 2 + 1] + uzL * pushHalf * signP, -0.68, 0.68);
-                    let cWx = wx + (candLx * cRoot + candLz * sRoot) * scXZ;
-                    let cWz = wz + (-candLx * sRoot + candLz * cRoot) * scXZ;
-                    if (this._enforceLampPoleClearance(cWx, cWz, 0.445, this._scratchLampPush)) {
-                      cWx = this._scratchLampPush[0];
-                      cWz = this._scratchLampPush[1];
-                      const rWx = (cWx - wx) / scXZ;
-                      const rWz = (cWz - wz) / scXZ;
-                      candLx = clamp(rWx * cInv + rWz * sInv, -0.68, 0.68);
-                      candLz = clamp(-rWx * sInv + rWz * cInv, -0.68, 0.68);
-                    }
-                    this._scratchCoverEdgeOffsets[idxP * 2] = candLx;
-                    this._scratchCoverEdgeOffsets[idxP * 2 + 1] = candLz;
+              if (Array.isArray(this._staticCraters) && this._staticCraters.length > 0) {
+                for (let ci = 0; ci < this._staticCraters.length; ci++) {
+                  const sc = this._staticCraters[ci];
+                  if (sc && Math.hypot(sc.x - wx, sc.z - wz) < 1.85) {
+                    if (!locObs) locObs = [];
+                    locObs.push({ kind: 'circle', lowWall: false, cx: sc.x, cz: sc.z, r: 0.55 });
                   }
                 }
               }
             }
+            let maxSiSeen = -1;
+            let anySlotAdjusted = false;
+            for (let niS = 0; niS < rig.nodes.length; niS++) {
+              const ndS = rig.nodes[niS];
+              if (!ndS || (ndS.animRole !== 'squad_soldier' && ndS.animRole !== 'shield_wedge')) continue;
+              const si = ndS.soldierIdx;
+              if (si < 0 || si * 2 + 1 >= this._scratchCoverEdgeOffsets.length) continue;
+              if (si > maxSiSeen) maxSiSeen = si;
+              const defLx = ndS.pivot[0] * (1.0 - 0.08 * coverBlend);
+              const defLz = ndS.pivot[2] * (1.0 - 0.14 * coverBlend);
+              let lx = coverEdgeSnapActiveNow
+                ? lerp(defLx, this._scratchCoverEdgeOffsets[si * 2], finalEdgeB)
+                : defLx;
+              let lz = coverEdgeSnapActiveNow
+                ? lerp(defLz, this._scratchCoverEdgeOffsets[si * 2 + 1], finalEdgeB)
+                : defLz;
+              let sWx = wx + (lx * cRoot + lz * sRoot) * scXZ;
+              let sWz = wz + (-lx * sRoot + lz * cRoot) * scXZ;
+              let slotMoved = false;
+              if (locObs) {
+                for (let pass = 0; pass < 2; pass++) {
+                  for (let oi = 0; oi < locObs.length; oi++) {
+                    const ob = locObs[oi];
+                    const dxO = sWx - ob.cx;
+                    const dzO = sWz - ob.cz;
+                    if (ob.kind === 'box') {
+                      const padB = ob.lowWall ? 0.22 : 0.24;
+                      const ex = ob.hx + padB;
+                      const ez = ob.hz + padB;
+                      if (Math.abs(dxO) < ex && Math.abs(dzO) < ez) {
+                        const penX = ex - Math.abs(dxO);
+                        const penZ = ez - Math.abs(dzO);
+                        if (ob.lowWall && sWx >= ob.cx - 0.12 && penX <= penZ + 0.18) {
+                          sWx = ob.cx + ex + 0.02;
+                        } else if (penX < penZ) {
+                          sWx = ob.cx + (dxO >= 0 ? ex + 0.02 : -(ex + 0.02));
+                        } else {
+                          sWz = ob.cz + (dzO >= 0 ? ez + 0.02 : -(ez + 0.02));
+                        }
+                        slotMoved = true;
+                      }
+                    } else {
+                      const minR = ob.r + 0.26;
+                      const d2 = dxO * dxO + dzO * dzO;
+                      if (d2 < minR * minR) {
+                        const d = Math.sqrt(d2);
+                        const uxO = d > 1e-4 ? (dxO / d) : ((si & 1) === 0 ? -0.707 : 0.707);
+                        const uzO = d > 1e-4 ? (dzO / d) : (si < 2 ? 0.707 : -0.707);
+                        sWx = ob.cx + uxO * (minR + 0.02);
+                        sWz = ob.cz + uzO * (minR + 0.02);
+                        slotMoved = true;
+                      }
+                    }
+                  }
+                }
+              }
+              if (canCheckPoles) {
+                if (this._enforceLampPoleClearance(sWx, sWz, 0.455, this._scratchLampPush)) {
+                  sWx = this._scratchLampPush[0];
+                  sWz = this._scratchLampPush[1];
+                  this._enforceInfantryWallStandoff(state, sWx, sWz, u.x, u.y, false, this._scratchWallPush, 0.0);
+                  sWx = this._scratchWallPush[0];
+                  sWz = this._scratchWallPush[1];
+                  if (this._enforceLampPoleClearance(sWx, sWz, 0.445, this._scratchLampPush)) {
+                    sWx = this._scratchLampPush[0];
+                    sWz = this._scratchLampPush[1];
+                  }
+                  slotMoved = true;
+                }
+                if (this._scratchLampPush[2] < this._minLampClearanceObservedM) {
+                  this._minLampClearanceObservedM = this._scratchLampPush[2];
+                }
+                if (this._scratchLampPush[2] < 0.42) {
+                  this._lampPostCollisionCount++;
+                }
+              }
+              if (slotMoved) {
+                const maxLim = locObs ? 0.84 : 0.68;
+                const relWx = (sWx - wx) / scXZ;
+                const relWz = (sWz - wz) / scXZ;
+                lx = clamp(relWx * cInv + relWz * sInv, -maxLim, maxLim);
+                lz = clamp(-relWx * sInv + relWz * cInv, -maxLim, maxLim);
+                anySlotAdjusted = true;
+              }
+              this._scratchCoverEdgeOffsets[si * 2] = lx;
+              this._scratchCoverEdgeOffsets[si * 2 + 1] = lz;
+            }
+            if (anySlotAdjusted && maxSiSeen >= 1) {
+              const maxLim = locObs ? 0.84 : 0.68;
+              // Preserve pairwise soldier separation >= 0.34m while keeping >= 0.44m pole clearance & >= 0.81m crater clearance
+              for (let a = 0; a <= maxSiSeen; a++) {
+                for (let b = a + 1; b <= maxSiSeen; b++) {
+                  const dxL = this._scratchCoverEdgeOffsets[b * 2] - this._scratchCoverEdgeOffsets[a * 2];
+                  const dzL = this._scratchCoverEdgeOffsets[b * 2 + 1] - this._scratchCoverEdgeOffsets[a * 2 + 1];
+                  const dL = Math.hypot(dxL, dzL);
+                  if (dL < 0.34) {
+                    const uxL = dL > 1e-4 ? (dxL / dL) : 0.0;
+                    const uzL = dL > 1e-4 ? (dzL / dL) : 1.0;
+                    const pushHalf = (0.34 - dL) * 0.52;
+                    for (const [idxP, signP] of [[a, -1], [b, 1]]) {
+                      let candLx = clamp(this._scratchCoverEdgeOffsets[idxP * 2] + uxL * pushHalf * signP, -maxLim, maxLim);
+                      let candLz = clamp(this._scratchCoverEdgeOffsets[idxP * 2 + 1] + uzL * pushHalf * signP, -maxLim, maxLim);
+                      let cWx = wx + (candLx * cRoot + candLz * sRoot) * scXZ;
+                      let cWz = wz + (-candLx * sRoot + candLz * cRoot) * scXZ;
+                      if (locObs) {
+                        for (let oi = 0; oi < locObs.length; oi++) {
+                          const ob = locObs[oi];
+                          if (ob.kind === 'circle') {
+                            const cdx = cWx - ob.cx;
+                            const cdz = cWz - ob.cz;
+                            const minR = ob.r + 0.26;
+                            const cd2 = cdx * cdx + cdz * cdz;
+                            if (cd2 < minR * minR) {
+                              const cd = Math.sqrt(cd2) || 1;
+                              cWx = ob.cx + (cdx / cd) * (minR + 0.02);
+                              cWz = ob.cz + (cdz / cd) * (minR + 0.02);
+                            }
+                          }
+                        }
+                      }
+                      if (canCheckPoles && this._enforceLampPoleClearance(cWx, cWz, 0.445, this._scratchLampPush)) {
+                        cWx = this._scratchLampPush[0];
+                        cWz = this._scratchLampPush[1];
+                      }
+                      const rWx = (cWx - wx) / scXZ;
+                      const rWz = (cWz - wz) / scXZ;
+                      candLx = clamp(rWx * cInv + rWz * sInv, -maxLim, maxLim);
+                      candLz = clamp(-rWx * sInv + rWz * cInv, -maxLim, maxLim);
+                      this._scratchCoverEdgeOffsets[idxP * 2] = candLx;
+                      this._scratchCoverEdgeOffsets[idxP * 2 + 1] = candLz;
+                    }
+                  }
+                }
+              }
+            }
+            customLocalSlotsActiveNow = coverEdgeSnapActiveNow || anySlotAdjusted;
+            if (!stagedPose && !panPose) {
+              if (!sCache) {
+                sCache = { gx: 0, gy: 0, yawQ: 0, edgeQ: 0, covQ: 0, edgeAct: 0, bldgAct: 0, customActive: false, offsets: new Float32Array(10) };
+                this._staticSlotCache.set(u.uid, sCache);
+              }
+              sCache.gx = u.x; sCache.gy = u.y;
+              sCache.yawQ = yawQ; sCache.edgeQ = edgeQ; sCache.covQ = covQ;
+              sCache.edgeAct = edgeAct; sCache.bldgAct = bldgAct;
+              sCache.customActive = customLocalSlotsActiveNow;
+              for (let oi = 0; oi < 10; oi++) sCache.offsets[oi] = this._scratchCoverEdgeOffsets[oi];
+            }
           }
-          customLocalSlotsActiveNow = coverEdgeSnapActiveNow || anyPoleAdjusted;
           if (!this._scratchSoldierGroundDy) {
             this._scratchSoldierGroundDy = new Float32Array(8);
           }
@@ -19634,7 +20177,8 @@ export class Renderer3D {
                 p.yaw = tYaw;
               } else {
                 allConverged = false;
-                const yStep = clamp(dYaw * (1.0 - Math.exp(-12.0 * frameDtSec)), -maxYawStep, maxYawStep);
+                const yawRateSi = 9.6 + (si & 3) * 1.35;
+                const yStep = clamp(dYaw * (1.0 - Math.exp(-yawRateSi * frameDtSec)), -maxYawStep, maxYawStep);
                 p.yaw += yStep;
               }
               p.pitch = damp(p.pitch || 0, 0, 14.0, frameDtSec);
@@ -19726,7 +20270,7 @@ export class Renderer3D {
       if (isFootSquad && u.team === 'player' && !isMovingFootNow && !soldierAction && !stagedPose && !hitFlinchArg && entrenchBlend < 0.05 && suppressBlend < 0.05) {
         this._applySettledCoverPose(rig, timeSec, u.uid || 1);
       } else if (isFootSquad && isMovingFootNow && !soldierAction && !stagedPose && !hitFlinchArg) {
-        this._applyTacticalRunPose(rig);
+        this._applyTacticalRunPose(rig, worldSoldierPoses);
       }
       if (isFootSquad && rig._soldierScratch) {
         const scCnt = Math.min(5, rig._soldierScratch.length);
