@@ -14480,6 +14480,8 @@ export class Renderer3D {
           wy: b.wy,
           wz: b.wz,
           fullHeight: b.fullHeight,
+          cullWy: b.wy + ((b.fullHeight || 3.6) > 6.6 ? 2.6 : 1.2),
+          cullR: (b.fullHeight || 3.6) > 6.6 ? 4.0 : 2.8,
           variant: b.variant ?? 0,
           isDamaged: Boolean(b.isDamaged),
           facadeSpec: b.facadeSpec || null,
@@ -21876,7 +21878,7 @@ export class Renderer3D {
         !shDynamic &&
         this._shadowMapValid &&
         sHash === this._lastShadowHash &&
-        (this._shadowIdleSkipCount || 0) < 59
+        (this._shadowIdleSkipCount || 0) < 180
       );
       if (canReuseShadow) {
         this._shadowIdleSkipCount = (this._shadowIdleSkipCount || 0) + 1;
@@ -21994,12 +21996,16 @@ export class Renderer3D {
     gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
-    // Bind 4 Live Dynamic Point Lights (glowing fires/explosions cast warm light onto adjacent apartment walls!)
-    for (let li = 0; li < 4; li++) {
-      const dl = dynLights[li];
-      gl.uniform4f(P.u[`uDynPos${li}`], dl.x, dl.y, dl.z, dl.r);
-      gl.uniform3f(P.u[`uDynCol${li}`], dl.cr, dl.cg, dl.cb);
-    }
+    // Bind 4 Live Dynamic Point Lights (0-GC unrolled uniform locations — zero per-frame template strings!)
+    const dl0 = dynLights[0], dl1 = dynLights[1], dl2 = dynLights[2], dl3 = dynLights[3];
+    gl.uniform4f(P.u.uDynPos0, dl0.x, dl0.y, dl0.z, dl0.r);
+    gl.uniform3f(P.u.uDynCol0, dl0.cr, dl0.cg, dl0.cb);
+    gl.uniform4f(P.u.uDynPos1, dl1.x, dl1.y, dl1.z, dl1.r);
+    gl.uniform3f(P.u.uDynCol1, dl1.cr, dl1.cg, dl1.cb);
+    gl.uniform4f(P.u.uDynPos2, dl2.x, dl2.y, dl2.z, dl2.r);
+    gl.uniform3f(P.u.uDynCol2, dl2.cr, dl2.cg, dl2.cb);
+    gl.uniform4f(P.u.uDynPos3, dl3.x, dl3.y, dl3.z, dl3.r);
+    gl.uniform3f(P.u.uDynCol3, dl3.cr, dl3.cg, dl3.cb);
 
     // CRITICAL WebGL2 Feedback Loop Guard: ALWAYS rebind TEXTURE0 away from sh.sceneTex
     // even when useShadow === false (e.g. WHOT FLIR thermal mode!), otherwise ANGLE rejects all pbrMain draws!
@@ -22073,9 +22079,17 @@ export class Renderer3D {
     // Stage 5.16f + Step 2.1: Unconditionally disable cylindrical uOcclStart hole-punching on 3D buildings
     // so near buildings NEVER leave outer vertical corner pilasters/ribs hanging over the sky!
     gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
-    const squadObsForWin = (isSquadCamCutActive && this._squadCam?.unitId != null)
-      ? (units.find((x) => x && x.alive && x.uid === this._squadCam.unitId) || sel)
-      : sel;
+    let squadObsForWin = sel;
+    if (isSquadCamCutActive && this._squadCam?.unitId != null && Array.isArray(units)) {
+      const targetUid = this._squadCam.unitId;
+      for (let ui = 0; ui < units.length; ui++) {
+        const cand = units[ui];
+        if (cand && cand.alive && cand.uid === targetUid) {
+          squadObsForWin = cand;
+          break;
+        }
+      }
+    }
     const strictWinLos = Boolean(
       (isSquadCamCutActive || uiState?.inLabyrinthQuarter) &&
       squadObsForWin &&
@@ -22086,13 +22100,18 @@ export class Renderer3D {
     // Stage 5.14 Node 1.3: Render opaque 3D buildings with true geometric Z-depth (ZERO positive polygonOffset!)
     // so steep mansard roofs & upper walls NEVER get pushed backward behind ground tile highlights!
     this._enemyWindowGlowCount = 0;
-    const enemyByCell = this._scratchEnemyByCell || (this._scratchEnemyByCell = new Map());
-    enemyByCell.clear();
+    const enemyStampArr = this._scratchEnemyCellStamp || (this._scratchEnemyCellStamp = new Int32Array(4096));
+    const enemyUnitArr = this._scratchEnemyCellUnits || (this._scratchEnemyCellUnits = new Array(4096));
+    const curEnemyStamp = (this._enemyCellStampSeq = ((this._enemyCellStampSeq || 0) + 1) | 0) || 1;
+    let liveEnemyCellCount = 0;
     if (!uiState.isPanorama && Array.isArray(units)) {
       for (let ui = 0; ui < units.length; ui++) {
         const eu = units[ui];
         if (eu && eu.alive && eu.team === 'enemy' && eu.embarkedInId == null && !activeGhostUids.has(eu.uid)) {
-          enemyByCell.set(eu.x * 1024 + eu.y, eu);
+          const cIdx = ((eu.y & 63) << 6) | (eu.x & 63);
+          enemyStampArr[cIdx] = curEnemyStamp;
+          enemyUnitArr[cIdx] = eu;
+          liveEnemyCellCount++;
         }
       }
     }
@@ -22110,10 +22129,11 @@ export class Renderer3D {
       const cutBuf = b.cutBuf || (b.cutKey ? this.cache._map.get(b.cutKey) : null);
       const fullBuf = b.fullBuf || this.cache._map.get(b.key);
       if (!fullBuf && !cutBuf) continue;
-      // Strict valid detection check for enemy-occupied window illumination (ZERO X-ray of fogged/concealed enemies!)
+      // Strict valid detection check for enemy-occupied window illumination (0-GC O(1) stamp lookup, ZERO Map.get!)
       let enemyGlowActive = false;
-      if (b.isEnterable && b.winGlowKey && enemyByCell.size > 0) {
-        const occ = enemyByCell.get(b.gx * 1024 + b.gy);
+      if (liveEnemyCellCount > 0 && b.isEnterable && b.winGlowKey) {
+        const bIdx = ((b.gy & 63) << 6) | (b.gx & 63);
+        const occ = enemyStampArr[bIdx] === curEnemyStamp ? enemyUnitArr[bIdx] : null;
         if (occ) {
           const validDet = revealAll || Boolean(occ.spotted) || (fog?.[b.gy]?.[b.gx] === 0 && occ.concealedFor?.player !== true);
           if (validDet) {
@@ -22129,7 +22149,7 @@ export class Renderer3D {
         sl.gx = b.gx;
         sl.gy = b.gy;
       }
-      if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.wy + 1.2, b.wz, 2.8)) continue;
+      if (!frustumIntersectsSphere(this.camera.frustum, b.wx, b.cullWy, b.wz, b.cullR)) continue;
       mat4Mul(this.camera.vpMat, b.model, mvp);
       gl.uniformMatrix4fv(P.u.uModel, false, b.model);
       gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
