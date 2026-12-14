@@ -3596,6 +3596,8 @@ export class UIManager {
   invalidateHud6aCache() {
     this._lastHud6aBlSig = '';
     this._lastHud6aTcSig = '';
+    this._lastHud6aTrSig = '';
+    this._lastHud6aTactSig = '';
     this._lastHud6aEndSig = '';
     this._lastHud6aWeaponsSig = '';
     this._lastAmbushCalloutsSig = '';
@@ -5140,26 +5142,30 @@ export class UIManager {
 
     // 2. Top-Right: 4 monochrome 1px buttons (Weather, Camera, Sound, Menu)
     this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
-    const camBtn = this._el('hud6a-btn-cam');
-    if (camBtn) {
-      const sqOn = Boolean(uiState?.squadCamActive);
-      camBtn.classList.toggle('is-active', sqOn);
-      camBtn.setAttribute('aria-pressed', sqOn ? 'true' : 'false');
-      const camLbl = this._el('hud6a-btn-cam-lbl');
-      if (camLbl) {
-        camLbl.textContent = t(lang, sqOn ? 'hud6a.cam_to_overview_lbl' : 'hud6a.cam_to_squad_lbl');
+    const sqOn = Boolean(uiState?.squadCamActive);
+    const trSig = `${lang}|${sqOn ? 1 : 0}`;
+    if (trSig !== this._lastHud6aTrSig) {
+      this._lastHud6aTrSig = trSig;
+      const camBtn = this._el('hud6a-btn-cam');
+      if (camBtn) {
+        camBtn.classList.toggle('is-active', sqOn);
+        camBtn.setAttribute('aria-pressed', sqOn ? 'true' : 'false');
+        const camLbl = this._el('hud6a-btn-cam-lbl');
+        if (camLbl) {
+          camLbl.textContent = t(lang, sqOn ? 'hud6a.cam_to_overview_lbl' : 'hud6a.cam_to_squad_lbl');
+        }
+        const camTip = t(lang, sqOn ? 'hud6a.cam_to_overview_tip' : 'hud6a.cam_to_squad_tip');
+        camBtn.setAttribute('title', camTip);
+        camBtn.setAttribute('aria-label', camTip);
       }
-      const camTip = t(lang, sqOn ? 'hud6a.cam_to_overview_tip' : 'hud6a.cam_to_squad_tip');
-      camBtn.setAttribute('title', camTip);
-      camBtn.setAttribute('aria-label', camTip);
+      const menuBtn = this._el('hud6a-btn-menu');
+      if (menuBtn) {
+        const mTip = t(lang, 'hud6a.menu_tip');
+        menuBtn.setAttribute('title', mTip);
+        menuBtn.setAttribute('aria-label', mTip);
+      }
     }
     this._syncHud6aSoundBtn(lang);
-    const menuBtn = this._el('hud6a-btn-menu');
-    if (menuBtn) {
-      const mTip = t(lang, 'hud6a.menu_tip');
-      menuBtn.setAttribute('title', mTip);
-      menuBtn.setAttribute('aria-label', mTip);
-    }
 
     // Resolve active player unit (keep selected even when 0 AP)
     let sel = getSelectedUnit(state);
@@ -5240,116 +5246,20 @@ export class UIManager {
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
-        stripWrap.innerHTML = '';
-        const roleIconSvg = (u, def) => {
+        const portraitKeyFor = (u, def) => {
           const tid = u.typeId;
-          if (tid === 'tnk') {
-            // Detailed T-72/T-80 MBT side profile: sloped glacis, low turret, 125mm barrel + bore evacuator, ERA, 6 roadwheels
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">' +
-              '<path d="M4 22.5 L7.5 18.5 H25.5 L29 22.5 L26.5 26 H6.5 Z" fill="currentColor" fill-opacity="0.28"/>' +
-              '<path d="M11 18.5 L12.8 14 H21.2 L23.5 18.5 Z" fill="currentColor" fill-opacity="0.40"/>' +
-              '<rect x="14" y="12.2" width="3.8" height="1.8" fill="currentColor" fill-opacity="0.5"/>' +
-              '<line x1="22.8" y1="15.8" x2="34.2" y2="14.6" stroke-width="2.1" stroke-linecap="square"/>' +
-              '<rect x="27.2" y="14.4" width="3.2" height="2.0" fill="currentColor"/>' +
-              '<rect x="6" y="22.5" width="21" height="3.8" rx="1.8" fill="currentColor" fill-opacity="0.18"/>' +
-              '<circle cx="8.5" cy="24.4" r="1.25" fill="currentColor"/><circle cx="12.1" cy="24.4" r="1.25" fill="currentColor"/><circle cx="15.7" cy="24.4" r="1.25" fill="currentColor"/><circle cx="19.3" cy="24.4" r="1.25" fill="currentColor"/><circle cx="22.9" cy="24.4" r="1.25" fill="currentColor"/><circle cx="25.5" cy="24.4" r="1.1" fill="currentColor"/>' +
-            '</svg>';
-          }
-          if (tid === 'ew' || tid === 'rer_station') {
-            // EW lattice antenna mast + directional signal waves
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
-              '<path d="M13 30 L18 11 L23 30 M14.8 24 H21.2 M16 18.5 H20 M10.5 30 H25.5" stroke-linejoin="round"/>' +
-              '<circle cx="18" cy="10.5" r="2.1" fill="currentColor"/>' +
-              '<path d="M12.5 7.5 C9.8 10 9.8 13.8 12.5 16.3 M23.5 7.5 C26.2 10 26.2 13.8 23.5 16.3"/>' +
-              '<path d="M8.8 5.2 C5.2 9.2 5.2 14.8 8.8 18.8 M27.2 5.2 C30.8 9.2 30.8 14.8 27.2 18.8" stroke-opacity="0.65"/>' +
-            '</svg>';
-          }
-          if (tid === 'apc' || tid === 'ifv' || (def?.chassis === 'wheeled' && tid !== 'supply_truck')) {
-            // Detailed BTR-82A 8-wheel armored carrier with 30mm autocannon turret
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" aria-hidden="true">' +
-              '<path d="M3.5 21.5 L6.5 16 H25.5 L31.5 19.5 L29.5 23 H5.5 Z" fill="currentColor" fill-opacity="0.28"/>' +
-              '<path d="M12.5 16 L14 12.4 H19.5 L21 16 Z" fill="currentColor" fill-opacity="0.42"/>' +
-              '<line x1="20.5" y1="13.8" x2="29.5" y2="12.6" stroke-width="1.8" stroke-linecap="square"/>' +
-              '<rect x="22" y="17.5" width="4" height="2.4" fill="currentColor" fill-opacity="0.35"/>' +
-              '<circle cx="8.5" cy="24.5" r="2.2" fill="currentColor" fill-opacity="0.30"/><circle cx="14.2" cy="24.5" r="2.2" fill="currentColor" fill-opacity="0.30"/><circle cx="20.2" cy="24.5" r="2.2" fill="currentColor" fill-opacity="0.30"/><circle cx="26.0" cy="24.5" r="2.2" fill="currentColor" fill-opacity="0.30"/>' +
-            '</svg>';
-          }
-          if (tid === 'mor' || tid === 'mrl') {
-            // Mortar on heavy baseplate & bipod tripod with elevation sight
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">' +
-              '<path d="M5 28.5 H22 L20 26.2 H7 Z" fill="currentColor" fill-opacity="0.45"/>' +
-              '<line x1="11.5" y1="26.5" x2="26.5" y2="8.5" stroke-width="3.6" stroke-linecap="square"/>' +
-              '<line x1="24.5" y1="6.8" x2="28.5" y2="10.2" stroke-width="1.4"/>' +
-              '<line x1="20.5" y1="16.5" x2="29.5" y2="28.5" stroke-width="1.7"/>' +
-              '<line x1="18.2" y1="19.2" x2="23.5" y2="28.5" stroke-width="1.5"/>' +
-              '<circle cx="19.5" cy="17.5" r="1.6" fill="currentColor"/>' +
-            '</svg>';
-          }
-          if (tid === 'fpv_fiber') {
-            // Fiber-Optic UAV (`БПЛА-ОПТ`): quadcopter + thin wavy fiber-optic tether descending underneath
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-              '<line x1="9" y1="8.5" x2="27" y2="21.5" stroke-width="1.75"/><line x1="27" y1="8.5" x2="9" y2="21.5" stroke-width="1.75"/>' +
-              '<rect x="13.8" y="11.2" width="8.4" height="7.6" rx="1.6" fill="currentColor" fill-opacity="0.44"/>' +
-              '<circle cx="18" cy="15" r="1.8" fill="currentColor"/>' +
-              '<ellipse cx="8.2" cy="7.6" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="27.8" cy="7.6" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="8.2" cy="22.2" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="27.8" cy="22.2" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
-              '<path d="M18 19.2 C15.2 22.0, 21.0 24.4, 17.6 27.4 C15.4 29.3, 19.6 31.2, 18.2 33.4" stroke-width="1.45" stroke-linecap="round"/>' +
-            '</svg>';
-          }
-          if (tid === 'fpv' || tid === 'bmb') {
-            // Standard FPV / UAV (`БПЛА`): clean quadcopter without optical tether
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
-              '<line x1="9" y1="10.5" x2="27" y2="25.5" stroke-width="1.8"/><line x1="27" y1="10.5" x2="9" y2="25.5" stroke-width="1.8"/>' +
-              '<rect x="13.5" y="13.5" width="9" height="9" rx="1.8" fill="currentColor" fill-opacity="0.42"/>' +
-              '<circle cx="18" cy="18" r="2.0" fill="currentColor"/>' +
-              '<ellipse cx="8.2" cy="9.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="27.8" cy="9.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="8.2" cy="26.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
-              '<ellipse cx="27.8" cy="26.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
-            '</svg>';
-          }
-          if (tid === 'rec' || tid === 'uav' || tid === 'hel') {
-            // Recon scout with binoculars & radio whip antenna
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
-              '<path d="M12.5 13 C12.5 9.2 14.8 7 18 7 C21.2 7 23.5 9.2 23.5 13 Z" fill="currentColor" fill-opacity="0.34"/>' +
-              '<rect x="13.5" y="13.2" width="3.8" height="3.0" rx="0.8" fill="currentColor" fill-opacity="0.55"/>' +
-              '<rect x="18.7" y="13.2" width="3.8" height="3.0" rx="0.8" fill="currentColor" fill-opacity="0.55"/>' +
-              '<path d="M7 29.5 L9.5 21.5 L14 19.5 H22 L26.5 21.5 L29 29.5 Z" fill="currentColor" fill-opacity="0.26"/>' +
-              '<line x1="25.5" y1="20.5" x2="29.5" y2="5.5" stroke-width="1.35"/>' +
-              '<circle cx="29.5" cy="5.5" r="1.2" fill="currentColor"/>' +
-            '</svg>';
-          }
-          if (tid === 'supply_truck') {
-            // Armored supply crate with reinforced straps & cross
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
-              '<rect x="6" y="10" width="24" height="19" rx="1.2" fill="currentColor" fill-opacity="0.24"/>' +
-              '<path d="M12.5 10 V7.2 H23.5 V10" stroke-width="1.5"/>' +
-              '<line x1="6" y1="14.2" x2="30" y2="14.2" stroke-opacity="0.7"/>' +
-              '<path d="M16.5 17.5 H19.5 V20.5 H22.5 V23.5 H19.5 V26.5 H16.5 V23.5 H13.5 V20.5 H16.5 Z" fill="currentColor" fill-opacity="0.75"/>' +
-            '</svg>';
-          }
-          if (tid === 'ass') {
-            // Stormtrooper with Ops-Core helmet, plate carrier & angled assault rifle
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">' +
-              '<path d="M11 13.5 C11 8.6 13.6 6 17.2 6 C20.8 6 23.4 8.6 23.4 13.5 Z" fill="currentColor" fill-opacity="0.38"/>' +
-              '<path d="M9.8 13.5 H24.6" stroke-width="1.7"/>' +
-              '<rect x="13" y="13.8" width="8.4" height="2.6" rx="0.6" fill="currentColor" fill-opacity="0.6"/>' +
-              '<path d="M6.2 30 L8.2 21.8 L13 19.6 H21.4 L26 21.8 L27.8 30 Z" fill="currentColor" fill-opacity="0.28"/>' +
-              '<path d="M14 22 L17.2 25 L20.4 22" stroke-width="1.6"/>' +
-              '<path d="M10.5 24.5 L27.5 14.5 L31.5 12.2" stroke-width="2.1" stroke-linecap="square"/>' +
-              '<line x1="21.5" y1="18.2" x2="23.2" y2="23.5" stroke-width="1.8"/>' +
-            '</svg>';
-          }
-          // Rifleman infantry silhouette with helmet & diagonal rifle
-          return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true">' +
-            '<path d="M12.5 13 C12.5 8.8 14.8 6.5 18 6.5 C21.2 6.5 23.5 8.8 23.5 13 Z" fill="currentColor" fill-opacity="0.34"/>' +
-            '<path d="M11.5 13 H24.5"/>' +
-            '<path d="M8 30 L10 21.5 L14.2 19.5 H21.8 L26 21.5 L28 30 Z" fill="currentColor" fill-opacity="0.24"/>' +
-            '<line x1="25" y1="8.5" x2="29.5" y2="25.5" stroke-width="1.9" stroke-linecap="square"/>' +
-            '<line x1="26.2" y1="14.5" x2="28.8" y2="13.8" stroke-width="1.4"/>' +
-          '</svg>';
+          if (tid === 'ass') return 'ass';
+          if (tid === 'inf') return 'inf';
+          if (tid === 'tnk') return 'tnk';
+          if (tid === 'apc' || tid === 'ifv') return 'apc';
+          if (tid === 'mor' || tid === 'mrl') return 'mor';
+          if (tid === 'fpv_fiber') return 'fpv_fiber';
+          if (tid === 'fpv' || tid === 'bmb' || tid === 'rec' || tid === 'uav' || tid === 'hel' || tid === 'aid') return 'fpv';
+          if (tid === 'ew' || tid === 'rer_station') return 'ew';
+          if (tid === 'supply_truck') return 'supply_truck';
+          if (def?.chassis === 'tracked') return 'tnk';
+          if (def?.chassis === 'wheeled') return 'apc';
+          return 'inf';
         };
         const roleLabelFor = (u) => {
           const tid = u.typeId;
@@ -5368,6 +5278,10 @@ export class UIManager {
           if (tid === 'atg') return t(lang, 'hud6a.role_atg');
           return t(lang, 'hud6a.role_inf');
         };
+        // Reconcile buttons & <img> elements in-place (ZERO <img> teardown/reload across turns, clicks, or idle frames!)
+        while (stripWrap.children.length > shown.length) {
+          stripWrap.removeChild(stripWrap.lastElementChild);
+        }
         for (let i = 0; i < shown.length; i++) {
           const { u, def, idx1 } = shown[i];
           const isSel = u.uid === selUid;
@@ -5376,7 +5290,6 @@ export class UIManager {
           const cHp = Math.max(0, Math.round(Number.isFinite(visCardHp) ? visCardHp : (u.hp ?? 0)));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
           const isWounded = hpPct < 80;
-          const hpCls = hpPct <= 45 ? ' is-low' : isWounded ? ' is-mid' : '';
           const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
@@ -5384,19 +5297,60 @@ export class UIManager {
           const shortRole = roleLabelFor(u);
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.id = `hud6a-squad-${i + 1}`;
-          btn.className = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
-          btn.dataset.uid = String(u.uid);
-          btn.dataset.ap = String(cAp);
-          btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
-          btn.setAttribute('title', `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
-          btn.innerHTML =
-            `<span class="hud6a-sq-role">${shortRole}</span>` +
-            roleIconSvg(u, def) +
-            `<span class="hud6a-sq-hp2" aria-hidden="true"><span class="hud6a-sq-hp2-fill${hpCls}" style="width:${hpPct}%"></span></span>`;
-          stripWrap.appendChild(btn);
+          const wantId = `hud6a-squad-${i + 1}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
+          const wantUid = String(u.uid);
+          const wantAp = String(cAp);
+          const wantPressed = isSel ? 'true' : 'false';
+          const wantTitle = `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
+          const wantSrc = `assets/ui/portraits/${portraitKeyFor(u, def)}.png`;
+
+          let btn = stripWrap.children[i];
+          let plaqueEl = null;
+          let imgEl = null;
+          if (!btn || btn.tagName !== 'BUTTON') {
+            const freshBtn = document.createElement('button');
+            freshBtn.type = 'button';
+            plaqueEl = document.createElement('span');
+            plaqueEl.className = 'hud6a-sq-plaque';
+            plaqueEl.setAttribute('aria-hidden', 'true');
+            imgEl = document.createElement('img');
+            imgEl.className = 'squad-portrait';
+            imgEl.draggable = false;
+            imgEl.alt = '';
+            freshBtn.appendChild(plaqueEl);
+            freshBtn.appendChild(imgEl);
+            if (btn) stripWrap.replaceChild(freshBtn, btn);
+            else stripWrap.appendChild(freshBtn);
+            btn = freshBtn;
+          } else {
+            plaqueEl = btn.querySelector('.hud6a-sq-plaque');
+            imgEl = btn.querySelector('img.squad-portrait');
+            if (!plaqueEl) {
+              plaqueEl = document.createElement('span');
+              plaqueEl.className = 'hud6a-sq-plaque';
+              plaqueEl.setAttribute('aria-hidden', 'true');
+              btn.insertBefore(plaqueEl, btn.firstChild);
+            }
+            if (!imgEl) {
+              imgEl = document.createElement('img');
+              imgEl.className = 'squad-portrait';
+              imgEl.draggable = false;
+              imgEl.alt = '';
+              btn.appendChild(imgEl);
+            }
+          }
+
+          if (btn.id !== wantId) btn.id = wantId;
+          if (btn.className !== wantCls) btn.className = wantCls;
+          if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
+          if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
+          if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
+          if (btn.getAttribute('aria-pressed') !== wantPressed) btn.setAttribute('aria-pressed', wantPressed);
+          if (btn.getAttribute('aria-label') !== shortRole) btn.setAttribute('aria-label', shortRole);
+          if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
+          if (plaqueEl.getAttribute('data-role') !== shortRole) plaqueEl.setAttribute('data-role', shortRole);
+          if (imgEl.getAttribute('src') !== wantSrc) imgEl.setAttribute('src', wantSrc);
         }
       }
     }
@@ -5445,7 +5399,9 @@ export class UIManager {
           const canUse = canPlayerAct && ch > 0 && cd === 0;
           btn.disabled = !canUse && !isActiveHq;
           btn.classList.toggle('is-active', isActiveHq);
+          btn.classList.toggle('is-ready', canUse && !isActiveHq);
           btn.classList.toggle('is-cd', cd > 0);
+          btn.classList.toggle('is-empty', ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.toggle('is-sat-ready', canUse);
           }
@@ -5491,26 +5447,31 @@ export class UIManager {
     // Stage 5.2 Node 2A: Sync compact top tactical compass strip (dirty-signature guarded)
     this.syncHud6aCompass(state, uiState, this._lastRenderer3d || null);
 
-    // 4. Bottom-Center Frameless Tactics directly left of Weapon Slot 1: F Defend & Tab Next Squad
-    const defBtn = this._el('hud6a-tact-defend');
-    const defLbl = this._el('hud6a-tact-defend-lbl');
-    if (defBtn && defLbl) {
-      const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
-      defLbl.textContent = t(lang, 'hud6a.defend');
-      defBtn.classList.toggle('is-active', isDefOn);
-      defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
-      const dTip = t(lang, 'hud6a.defend_tip');
-      defBtn.setAttribute('title', dTip);
-      defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [F]`);
-    }
-    const nextBtn = this._el('hud6a-next-squad');
-    const nextLbl = this._el('hud6a-next-squad-lbl');
-    if (nextBtn && nextLbl) {
-      nextLbl.textContent = t(lang, 'hud6a.next_squad');
-      nextBtn.disabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
-      const nTip = t(lang, 'hud6a.next_squad_tip');
-      nextBtn.setAttribute('title', nTip);
-      nextBtn.setAttribute('aria-label', `${t(lang, 'hud6a.next_squad')} [Tab]`);
+    // 4. Bottom-Center Frameless Tactics directly left of Squad Strip: F Defend & Tab Next (dirty-signature guarded)
+    const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
+    const nextDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
+    const tactSig = `${lang}|${isDefOn ? 1 : 0}|${nextDisabled ? 1 : 0}`;
+    if (tactSig !== this._lastHud6aTactSig) {
+      this._lastHud6aTactSig = tactSig;
+      const defBtn = this._el('hud6a-tact-defend');
+      const defLbl = this._el('hud6a-tact-defend-lbl');
+      if (defBtn && defLbl) {
+        defLbl.textContent = t(lang, 'hud6a.defend');
+        defBtn.classList.toggle('is-active', isDefOn);
+        defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
+        const dTip = t(lang, 'hud6a.defend_tip');
+        defBtn.setAttribute('title', dTip);
+        defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [F]`);
+      }
+      const nextBtn = this._el('hud6a-next-squad');
+      const nextLbl = this._el('hud6a-next-squad-lbl');
+      if (nextBtn && nextLbl) {
+        nextLbl.textContent = t(lang, 'hud6a.next_squad');
+        nextBtn.disabled = nextDisabled;
+        const nTip = t(lang, 'hud6a.next_squad_tip');
+        nextBtn.setAttribute('title', nTip);
+        nextBtn.setAttribute('aria-label', `${t(lang, 'hud6a.next_squad')} [Tab]`);
+      }
     }
 
     // 5. Bottom-Center: strictly 3 compact 1px weapon cards (1 Rifle, 2 Grenade, 3 RPG)

@@ -14608,11 +14608,11 @@ button, select {
   left: 16px;
   right: auto;
   bottom: auto;
-  width: 248px;
+  width: 252px;
   pointer-events: auto;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 5px;
   padding: 8px;
   background: rgba(14, 17, 22, 0.92);
   border: 1px solid rgba(168, 144, 94, 0.36);
@@ -14645,12 +14645,12 @@ button, select {
 .hud6a-hq-btn {
   position: relative;
   width: 100%;
-  height: 46px;
-  padding: 0 10px;
+  height: 48px;
+  padding: 0 9px 0 4px;
   border-radius: 0;
-  border: 1px solid rgba(148, 156, 168, 0.28);
-  background: rgba(20, 24, 30, 0.92);
-  color: #e6dfd1;
+  border: 1px solid rgba(148, 158, 172, 0.34);
+  background: rgba(20, 24, 30, 0.94);
+  color: #f2eee6;
   display: flex;
   flex-direction: row;
   align-items: center;
@@ -14661,7 +14661,38 @@ button, select {
 }
 .hud6a-hq-btn-sat {
   height: 50px;
-  padding: 0 9px 0 10px;
+  padding: 0 8px 0 4px;
+}
+.hud6a-hq-thumb {
+  width: 41px;
+  height: 41px;
+  flex: 0 0 41px;
+  border-radius: 3px;
+  overflow: hidden;
+  background: #10141a;
+  border: 1px solid rgba(132, 146, 164, 0.44);
+  box-sizing: border-box;
+  position: relative;
+  pointer-events: none;
+}
+.hud6a-hq-thumb .support-portrait {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  pointer-events: none;
+  user-select: none;
+  transition: filter 0.14s ease;
+}
+.hud6a-hq-btn.is-ready:not(.hud6a-hq-btn-sat) {
+  border-color: rgba(240, 180, 60, 0.68);
+  background: rgba(26, 28, 32, 0.95);
+  color: #f8f5ed;
+}
+.hud6a-hq-btn.is-ready .hud6a-hq-thumb,
+.hud6a-hq-btn.is-active .hud6a-hq-thumb,
+.hud6a-hq-btn-sat.is-sat-ready:not(:disabled) .hud6a-hq-thumb {
+  border-color: rgba(240, 180, 60, 0.88);
 }
 .hud6a-hq-text {
   display: flex;
@@ -14711,9 +14742,15 @@ button, select {
   color: #F0B43C;
 }
 .hud6a-hq-btn:hover:not(:disabled) {
-  border-color: rgba(240, 180, 60, 0.80);
-  background: rgba(22, 34, 50, 0.95);
+  border-color: rgba(240, 180, 60, 0.84);
+  background: rgba(26, 34, 46, 0.96);
   color: #ffffff;
+}
+.hud6a-hq-btn:hover:not(:disabled) .hud6a-hq-thumb {
+  border-color: #ffd166;
+}
+.hud6a-hq-btn:hover:not(:disabled) .support-portrait {
+  filter: brightness(1.07);
 }
 .hud6a-hq-btn-sat.is-sat-ready:hover:not(:disabled) {
   animation-play-state: paused;
@@ -14736,11 +14773,21 @@ button, select {
 }
 .hud6a-hq-btn:disabled {
   animation: none !important;
-  opacity: 0.42;
-  border-color: rgba(116, 134, 152, 0.24);
-  background: rgba(12, 17, 24, 0.80);
+  opacity: 1;
+  border-color: rgba(112, 126, 144, 0.32);
+  background: rgba(16, 20, 26, 0.90);
+  color: #bac3cf;
   box-shadow: none !important;
   cursor: not-allowed;
+}
+.hud6a-hq-btn:disabled .hud6a-hq-thumb {
+  border-color: rgba(96, 110, 126, 0.38);
+}
+.hud6a-hq-btn:disabled .support-portrait {
+  filter: grayscale(0.52) brightness(0.76);
+}
+.hud6a-hq-btn:disabled .hud6a-hq-sub {
+  color: #7d8796;
 }
 .hud6a-hq-ico {
   flex-shrink: 0;
@@ -14802,10 +14849,12 @@ button, select {
   color: #7c8591;
 }
 .hud6a-hq-btn.is-cd .hud6a-hq-cnt {
-  color: #e5a336;
+  color: #e2a53e;
+  border-color: rgba(226, 165, 62, 0.38);
 }
-.hud6a-hq-btn:disabled .hud6a-hq-cnt {
-  color: #7c8591;
+.hud6a-hq-btn:disabled:not(.is-cd) .hud6a-hq-cnt {
+  color: #9ba5b3;
+  border-color: rgba(124, 136, 152, 0.32);
 }
 .hud6a-sq-item {
   display: flex;
@@ -15028,33 +15077,86 @@ button, select {
 }
 
 /* ── DOCKED TACTICS COLUMN: [F] Defend & [Tab] Next Squad flush left of 14-Squad Tray ── */
-.hud6a-tactics-docked {
-  display: flex;
+#hud6a-tactics.hud6a-tactics-docked {
+  display: inline-flex;
   flex-direction: column;
   align-items: stretch;
-  justify-content: space-between;
-  gap: 4px;
-  height: 68px;
-  padding: 5px 8px;
-  background: rgba(16, 20, 26, 0.94);
-  border: 1px solid rgba(168, 144, 94, 0.34);
+  justify-content: center;
+  gap: 6px;
+  height: auto;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
   box-sizing: border-box;
   flex-shrink: 0;
 }
-.hud6a-tactics-docked .hud6a-tact-item {
-  height: 26px;
-  padding: 0 4px;
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item {
+  height: 24px;
+  padding: 0 8px 0 4px;
+  margin: 0;
   justify-content: flex-start;
-  gap: 6px;
+  align-items: center;
+  gap: 8px;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  color: #d6dde6;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  white-space: nowrap;
 }
-.squad-cam-mode .hud6a-tactics-docked {
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item:hover:not(:disabled) {
+  background: rgba(20, 25, 34, 0.70);
+  color: #ffffff;
+}
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item.is-active {
+  color: #F0B43C;
+}
+#hud6a-tactics.hud6a-tactics-docked .hud6a-key-mini,
+#hud6a-tactics.hud6a-tactics-docked .hud6a-key-mini.is-tab {
+  width: 35px;
+  min-width: 35px;
+  max-width: 35px;
+  flex: 0 0 35px;
+  height: 20px;
+  padding: 0;
+  box-sizing: border-box;
+  justify-content: center;
+  text-align: center;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(14, 18, 24, 0.58);
+  color: #e2e8f0;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item:hover:not(:disabled) .hud6a-key-mini {
+  border-color: rgba(255, 255, 255, 0.48);
+  background: rgba(26, 33, 44, 0.84);
+  color: #ffffff;
+}
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item.is-active .hud6a-key-mini {
+  border-color: #F0B43C;
+  background: rgba(240, 180, 60, 0.18);
+  color: #FFD275;
+}
+#hud6a-tactics.hud6a-tactics-docked .hud6a-tact-lbl {
+  text-transform: uppercase;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  line-height: 1;
+}
+.squad-cam-mode #hud6a-tactics.hud6a-tactics-docked {
   height: auto;
   flex-direction: row;
-  padding: 4px 8px;
+  align-items: center;
+  padding: 0;
   gap: 10px;
 }
 
-/* ── BOTTOM-CENTER: Contextual Weapon Dock above Docked [F]/[Tab] + Unified 14-Squad Tray ── */
+/* ── BOTTOM-CENTER: Contextual Weapon Dock above Frameless [F]/[Tab] + 3D-Portrait 14-Squad Strip ── */
 .hud6a-bc {
   position: absolute;
   left: 50%;
@@ -15064,88 +15166,145 @@ button, select {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
+  gap: 42px;
   max-width: calc(100vw - 240px);
 }
 .hud6a-base-row {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   max-width: 100%;
 }
 .hud6a-squad-strip {
   display: inline-flex;
   align-items: stretch;
-  gap: 0;
+  gap: 5px;
   flex-wrap: nowrap;
-  background: rgba(16, 20, 26, 0.94);
-  border: 1px solid rgba(168, 144, 94, 0.36);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.54);
-  overflow: hidden;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  overflow: visible;
 }
 .hud6a-sq-tile {
   position: relative;
-  width: 60px;
-  height: 68px;
-  min-height: 68px;
-  padding: 4px 1.5px 6px;
-  gap: 2px;
+  width: 66px;
+  height: 66px;
+  min-height: 66px;
+  padding: 0;
+  gap: 0;
   border-radius: 0;
-  border: none;
-  border-right: 1px solid rgba(148, 163, 184, 0.16);
-  background: transparent;
-  color: #e6dfd1;
+  border: 1px solid rgba(76, 88, 104, 0.84);
+  background: #10141a;
+  color: #F2F6FC;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  justify-content: space-between;
+  justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
   box-sizing: border-box;
-  transition: background 0.12s ease, color 0.12s ease, box-shadow 0.12s ease;
+  overflow: visible;
 }
-.hud6a-sq-tile:last-child {
-  border-right: none;
+.squad-portrait {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  pointer-events: none;
+  user-select: none;
 }
-.hud6a-sq-tile:hover {
-  background: rgba(34, 40, 48, 0.94);
-  color: #ffffff;
+.hud6a-sq-tile:hover:not(.is-selected) {
+  border-color: rgba(226, 234, 244, 0.88);
+  z-index: 6;
+}
+.hud6a-sq-tile:hover:not(.is-selected) .squad-portrait {
+  filter: brightness(1.12);
 }
 .hud6a-sq-tile.is-selected {
-  background: rgba(54, 41, 18, 0.96);
-  color: #ffe39b;
-  box-shadow: inset 0 0 0 1.6px #F0B43C, inset 0 0 14px rgba(240, 180, 60, 0.22);
+  border: 2px solid #F0B43C;
+  color: #FFB300;
+  z-index: 4;
+}
+.hud6a-sq-tile.is-selected::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 11px rgba(240, 180, 60, 0.40);
+  background: linear-gradient(to top, rgba(240, 174, 44, 0.28) 0%, rgba(240, 174, 44, 0.0) 40%);
+}
+.hud6a-sq-tile.is-wounded:not(.is-selected)::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: rgba(217, 56, 56, 0.85);
+  pointer-events: none;
   z-index: 2;
 }
-.hud6a-sq-tile.is-wounded:not(.is-selected) {
-  box-shadow: inset 0 2px 0 rgba(217, 56, 56, 0.72);
+.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) {
+  border-color: rgba(58, 66, 78, 0.56);
 }
-.hud6a-sq-tile.is-zero-ap:not(.is-selected) {
-  opacity: 0.50;
+.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) .squad-portrait {
+  filter: grayscale(0.88) brightness(0.56) contrast(0.92);
 }
-.hud6a-sq-role {
-  width: 100%;
+.hud6a-sq-plaque {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 7px);
+  transform: translateX(-50%);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 4px 12px;
+  background: rgba(20, 23, 28, 0.95);
+  border: 1.5px solid #F0B43C;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.72);
+  color: #F9EED2;
   font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-  font-size: 7.2px;
-  font-weight: 700;
-  letter-spacing: -0.015em;
-  line-height: 1.05;
-  text-align: center;
+  font-size: 13.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  line-height: 1.15;
   text-transform: uppercase;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #c2bbb0;
+  pointer-events: none;
+  z-index: 15;
 }
-.hud6a-sq-tile.is-selected .hud6a-sq-role {
-  color: #ffe39b;
+.hud6a-sq-plaque::before {
+  content: attr(data-role);
+}
+.hud6a-sq-plaque::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -5px;
+  width: 8px;
+  height: 8px;
+  background: rgba(20, 23, 28, 0.98);
+  border-right: 1.5px solid #F0B43C;
+  border-bottom: 1.5px solid #F0B43C;
+  transform: translateX(-50%) rotate(45deg);
+}
+.hud6a-sq-tile.is-selected .hud6a-sq-plaque,
+.hud6a-sq-tile:hover .hud6a-sq-plaque,
+.hud6a-sq-tile:focus-visible .hud6a-sq-plaque {
+  display: inline-flex;
+}
+.hud6a-sq-tile.is-selected .hud6a-sq-plaque {
+  color: #FFE4A3;
+}
+.hud6a-squad-strip:hover .hud6a-sq-tile.is-selected:not(:hover) .hud6a-sq-plaque {
+  display: none;
 }
 .hud6a-sq-tile-svg {
-  width: 34px;
-  height: 34px;
+  width: 43px;
+  height: 43px;
   display: block;
   flex-shrink: 0;
-  margin-bottom: 3px;
+  margin: 0;
 }
 .hud6a-sq-ap-txt {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
@@ -15404,7 +15563,7 @@ button, select {
   padding: 0 10px;
   box-sizing: border-box;
   border-radius: 0;
-  border: 1px solid #C89B42;
+  border: 1.4px solid #F0B43C;
   background: rgba(24, 27, 34, 0.94);
   color: #f8f4e8;
   font-family: var(--hud6a-font);
@@ -15689,7 +15848,7 @@ button, select {
     left: 12px;
     right: auto;
     bottom: auto;
-    width: 204px;
+    width: 212px;
     padding: 6px;
     gap: 4px;
   }
@@ -15706,13 +15865,19 @@ button, select {
     padding-bottom: 4px;
   }
   .hud6a-hq-btn {
-    height: 38px;
-    padding: 0 7px;
+    height: 40px;
+    padding: 0 6px 0 3px;
     gap: 7px;
   }
   .hud6a-hq-btn-sat {
-    height: 41px;
-    padding: 0 7px;
+    height: 42px;
+    padding: 0 6px 0 3px;
+  }
+  .hud6a-hq-thumb {
+    width: 33px;
+    height: 33px;
+    flex: 0 0 33px;
+    border-radius: 3px;
   }
   .hud6a-hq-ico,
   .hud6a-hq-ico-sat {
@@ -15725,7 +15890,8 @@ button, select {
     letter-spacing: 0.04em;
   }
   .hud6a-hq-sub {
-    font-size: 7.4px;
+    font-size: 7.3px;
+    letter-spacing: 0.04em;
   }
   .hud6a-hq-cnt,
   .hud6a-hq-sat-badge {
@@ -15741,39 +15907,55 @@ button, select {
   }
   .hud6a-bc {
     left: 44%;
+    gap: 38px;
     max-width: calc(100vw - 200px);
   }
-  .hud6a-tactics-docked {
-    height: 58px;
-    padding: 4px 6px;
-    gap: 3px;
+  .hud6a-base-row {
+    gap: 11px;
   }
-  .hud6a-tactics-docked .hud6a-tact-item {
+  #hud6a-tactics.hud6a-tactics-docked {
+    height: auto;
+    padding: 0;
+    gap: 5px;
+  }
+  #hud6a-tactics.hud6a-tactics-docked .hud6a-tact-item {
     height: 22px;
+    padding: 0 6px 0 3px;
+    font-size: 11px;
+    gap: 7px;
+  }
+  #hud6a-tactics.hud6a-tactics-docked .hud6a-key-mini,
+  #hud6a-tactics.hud6a-tactics-docked .hud6a-key-mini.is-tab {
+    width: 33px;
+    min-width: 33px;
+    max-width: 33px;
+    flex: 0 0 33px;
+    height: 18px;
     font-size: 10px;
-    gap: 4px;
   }
   .hud6a-sq-tile {
     width: 50px;
-    height: 58px;
-    min-height: 58px;
-    padding: 3px 1px 5px;
-    gap: 1.5px;
+    height: 50px;
+    min-height: 50px;
+    padding: 0;
+    gap: 0;
   }
-  .hud6a-sq-role {
-    font-size: 6.1px;
-    letter-spacing: -0.02em;
+  .hud6a-sq-plaque {
+    bottom: calc(100% + 6px);
+    padding: 3.5px 10px;
+    font-size: 13px;
+    letter-spacing: 0.07em;
   }
   .hud6a-sq-tile-svg {
-    width: 28px;
-    height: 28px;
-    margin-bottom: 2px;
+    width: 36px;
+    height: 36px;
+    margin: 0;
   }
   .hud6a-sq-ap-txt {
     font-size: 7.4px;
   }
   .hud6a-squad-strip {
-    gap: 0;
+    gap: 4px;
   }
   .hud6a-dossier {
     width: 276px;
@@ -15791,9 +15973,6 @@ button, select {
   }
   .hud6a-weapons {
     gap: 8px;
-  }
-  .hud6a-bc {
-    gap: 10px;
   }
   .hud6a-tactics {
     gap: 9px;

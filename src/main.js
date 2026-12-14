@@ -5760,7 +5760,7 @@ export class GameLoop {
   _triggerDemo3dReconPip(kind, opts = {}) {
     if (!this._isMain3dPipEnabled() || kind !== 'sat_recon') return false;
     const lang = this.state?.lang || 'ru';
-    const title = opts.title || t(lang, 'hq.hq_satellite.name');
+    const title = opts.title || t(lang, 'demo3d.pip_rassvet_title');
     const shotSpec = {
       attackerTypeId: 'sat_recon',
       attackerName: title,
@@ -9529,7 +9529,7 @@ export class GameLoop {
               tx: x,
               ty: y,
               detectedTargets: satTargets,
-              title: t(lang, 'hq.hq_satellite.name'),
+              title: t(lang, 'demo3d.pip_rassvet_title'),
               onImpact: finishSatReveal,
               onFinish: () => {
                 if (this._matchSession !== satSession || !this.state) return;

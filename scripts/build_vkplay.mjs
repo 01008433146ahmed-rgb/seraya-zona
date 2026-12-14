@@ -46,12 +46,14 @@ const COPY_ENTRIES = [
   { src: 'assets/audio/music', dst: 'assets/audio/music', isFile: false },
   { src: 'assets/audio/voice', dst: 'assets/audio/voice', isFile: false },
   { src: 'assets/models', dst: 'assets/models', isFile: false },
+  { src: 'assets/ui/portraits', dst: 'assets/ui/portraits', isFile: false },
+  { src: 'assets/ui/support', dst: 'assets/ui/support', isFile: false },
   { src: 'vendor/three', dst: 'vendor/three', isFile: false },
   { src: 'vendor/three-quarks', dst: 'vendor/three-quarks', isFile: false }
 ];
 
 const EXCLUDED_EXT_RE = /\.(map|ts|bak|tmp|md|mp4|webm|mov|avi|psd|log)$/i;
-const EXCLUDED_NAME_RE = /^(\.git|\.research|node_modules|scripts|tests?|Thumbs\.db|\.DS_Store|game\.backup\.html)$/i;
+const EXCLUDED_NAME_RE = /^(\.git|\.research|node_modules|scripts|tests?|portraits_raw|support_raw|Thumbs\.db|\.DS_Store|game\.backup\.html)$/i;
 
 function isAllowedProdFile(absPath) {
   const base = absPath.split(/[\\/]/).pop() || '';

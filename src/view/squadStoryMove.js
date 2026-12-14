@@ -1127,14 +1127,192 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
   };
 }
 
+// 0-GC scratch pose for exact tangent-aligned tank path & corner-fillet evaluation
+const _tnkFilletScratch = { wx: 0, wy: 0, wz: 0, yaw: 0 };
+
+function sampleTankFilletedPose(plan, driveU) {
+  const cps = plan?.controlPoints || [];
+  if (!cps.length) {
+    _tnkFilletScratch.wx = 0;
+    _tnkFilletScratch.wy = 0;
+    _tnkFilletScratch.wz = 0;
+    _tnkFilletScratch.yaw = 0;
+    return _tnkFilletScratch;
+  }
+  if (cps.length === 1) {
+    _tnkFilletScratch.wx = cps[0].wx;
+    _tnkFilletScratch.wy = cps[0].wy;
+    _tnkFilletScratch.wz = cps[0].wz;
+    _tnkFilletScratch.yaw = cps[0].yaw;
+    return _tnkFilletScratch;
+  }
+
+  const u = clamp(driveU, 0, 1);
+  const nSegs = cps.length - 1;
+  const f = u * nSegs;
+  const idx = Math.min(nSegs - 1, Math.floor(f));
+  const localT = clamp(f - idx, 0, 1);
+  const p1 = cps[idx];
+  const p2 = cps[idx + 1];
+  const dx1 = p2.wx - p1.wx;
+  const dz1 = p2.wz - p1.wz;
+  const segYaw = Math.hypot(dx1, dz1) > 1e-4 ? Math.atan2(-dz1, dx1) : p1.yaw;
+  const wFrac = 0.28; // 0.56m fillet on 2.0m road tiles: smooth 90° track arc strictly inside street corridor!
+
+  // Entering interior corner at p2 -> p3
+  if (idx < nSegs - 1 && localT > 1.0 - wFrac) {
+    const p3 = cps[idx + 2];
+    const dx2 = p3.wx - p2.wx;
+    const dz2 = p3.wz - p2.wz;
+    const nextYaw = Math.hypot(dx2, dz2) > 1e-4 ? Math.atan2(-dz2, dx2) : segYaw;
+    if (Math.abs(shortestAngleDiff(nextYaw, segYaw)) > 0.05) {
+      const ax = p1.wx + dx1 * (1.0 - wFrac);
+      const ay = p1.wy + (p2.wy - p1.wy) * (1.0 - wFrac);
+      const az = p1.wz + dz1 * (1.0 - wFrac);
+      const cx = p2.wx;
+      const cy = p2.wy;
+      const cz = p2.wz;
+      const dx = p2.wx + dx2 * wFrac;
+      const dy = p2.wy + (p3.wy - p2.wy) * wFrac;
+      const dz = p2.wz + dz2 * wFrac;
+      const bT = ((localT - (1.0 - wFrac)) / wFrac) * 0.5;
+      const om = 1.0 - bT;
+      _tnkFilletScratch.wx = om * om * ax + 2 * om * bT * cx + bT * bT * dx;
+      _tnkFilletScratch.wy = om * om * ay + 2 * om * bT * cy + bT * bT * dy;
+      _tnkFilletScratch.wz = om * om * az + 2 * om * bT * cz + bT * bT * dz;
+      const vx = 2 * om * (cx - ax) + 2 * bT * (dx - cx);
+      const vz = 2 * om * (cz - az) + 2 * bT * (dz - cz);
+      _tnkFilletScratch.yaw = Math.hypot(vx, vz) > 1e-4 ? Math.atan2(-vz, vx) : segYaw;
+      return _tnkFilletScratch;
+    }
+  }
+
+  // Exiting interior corner from p0 -> p1
+  if (idx > 0 && localT < wFrac) {
+    const p0 = cps[idx - 1];
+    const dx0 = p1.wx - p0.wx;
+    const dz0 = p1.wz - p0.wz;
+    const prevYaw = Math.hypot(dx0, dz0) > 1e-4 ? Math.atan2(-dz0, dx0) : segYaw;
+    if (Math.abs(shortestAngleDiff(segYaw, prevYaw)) > 0.05) {
+      const ax = p0.wx + dx0 * (1.0 - wFrac);
+      const ay = p0.wy + (p1.wy - p0.wy) * (1.0 - wFrac);
+      const az = p0.wz + dz0 * (1.0 - wFrac);
+      const cx = p1.wx;
+      const cy = p1.wy;
+      const cz = p1.wz;
+      const dx = p1.wx + dx1 * wFrac;
+      const dy = p1.wy + (p2.wy - p1.wy) * wFrac;
+      const dz = p1.wz + dz1 * wFrac;
+      const bT = 0.5 + (localT / wFrac) * 0.5;
+      const om = 1.0 - bT;
+      _tnkFilletScratch.wx = om * om * ax + 2 * om * bT * cx + bT * bT * dx;
+      _tnkFilletScratch.wy = om * om * ay + 2 * om * bT * cy + bT * bT * dy;
+      _tnkFilletScratch.wz = om * om * az + 2 * om * bT * cz + bT * bT * dz;
+      const vx = 2 * om * (cx - ax) + 2 * bT * (dx - cx);
+      const vz = 2 * om * (cz - az) + 2 * bT * (dz - cz);
+      _tnkFilletScratch.yaw = Math.hypot(vx, vz) > 1e-4 ? Math.atan2(-vz, vx) : segYaw;
+      return _tnkFilletScratch;
+    }
+  }
+
+  _tnkFilletScratch.wx = p1.wx + dx1 * localT;
+  _tnkFilletScratch.wy = p1.wy + (p2.wy - p1.wy) * localT;
+  _tnkFilletScratch.wz = p1.wz + dz1 * localT;
+  _tnkFilletScratch.yaw = segYaw;
+  return _tnkFilletScratch;
+}
+
 /**
  * Compute characteristic urban armor & rear-echelon vehicle kinematics along Cover-Hugging Spline:
- * - Tank/APC pre-aiming turret around corners ("нарезает угол"), black diesel blast, torsion brake dive.
+ * - Tank (`tnk`): in-place tracked pivot onto course before rolling, C1 corner-fillet tangent alignment (0° stern/sideways drift),
+ *   and barrel locked strictly forward along movement course.
+ * - APC/IFV pre-aiming turret around corners, black diesel blast, torsion brake dive.
  * - Supply/EW/Mortar heavy rut sway, tight blind-spot wall parking & 0.45s stabilizer/crate deployment.
  */
-export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYaw = 0) {
+export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYaw = 0, startHullYaw = null) {
   const u = clamp(fullU, 0, 1);
   const typeId = plan?.typeId || 'tnk';
+
+  if (typeId === 'tnk') {
+    const cps = plan?.controlPoints || [];
+    const seg0Yaw = cps.length >= 2
+      ? Math.atan2(-(cps[1].wz - cps[0].wz), cps[1].wx - cps[0].wx)
+      : (cps[0]?.yaw ?? curYaw);
+    const initHull = Number.isFinite(startHullYaw) ? startHullYaw : curYaw;
+    const initTurnAbs = Math.abs(shortestAngleDiff(seg0Yaw, initHull));
+    const pivotPortion = initTurnAbs > 0.05 ? clamp(0.10 + (initTurnAbs / Math.PI) * 0.16, 0.10, 0.26) : 0;
+    const driveEnd = 0.90;
+
+    let wx;
+    let wy;
+    let wz;
+    let hullYaw;
+    let pitch = 0;
+    let roll = 0;
+    let barrelPitch = 0;
+    let emitBlackDiesel = false;
+    let emitTrackDebris = false;
+    let wyBoost = 0;
+
+    if (u < pivotPortion && cps.length >= 1) {
+      // Pivot on tracks in place BEFORE translating so hull nose & muzzle point 100% forward when motion starts!
+      const pivP = smoothstep01(clamp(u / Math.max(0.01, pivotPortion), 0, 1));
+      wx = cps[0].wx;
+      wy = cps[0].wy;
+      wz = cps[0].wz;
+      hullYaw = lerpAngle(initHull, seg0Yaw, pivP);
+      roll = Math.sin(pivP * Math.PI) * clamp(-shortestAngleDiff(seg0Yaw, initHull) * 0.05, -0.06, 0.06);
+      wyBoost = Math.abs(Math.sin(timeSec * 15.0)) * 0.012;
+      emitBlackDiesel = true;
+    } else if (u <= driveEnd) {
+      const driveU = clamp((u - pivotPortion) / Math.max(0.01, driveEnd - pivotPortion), 0, 1);
+      const prevYaw = curYaw;
+      const tp = sampleTankFilletedPose(plan, driveU);
+      wx = tp.wx;
+      wy = tp.wy;
+      wz = tp.wz;
+      hullYaw = tp.yaw;
+      const turnRate = shortestAngleDiff(hullYaw, prevYaw);
+      if (driveU < 0.18) {
+        const lp = Math.sin((driveU / 0.18) * Math.PI);
+        pitch = lp * 0.085;
+        emitBlackDiesel = true;
+      } else {
+        pitch = Math.sin(timeSec * 13.5) * 0.022;
+        barrelPitch = Math.sin(timeSec * 13.5) * 0.012;
+      }
+      roll = clamp(-turnRate * 0.45, -0.09, 0.09) + Math.cos(timeSec * 10.2) * 0.018;
+      wyBoost = Math.abs(Math.sin(timeSec * 14.0)) * 0.020;
+      if (driveU > 0.12 && driveU < 0.92 && Math.sin(driveU * Math.PI * 5.0) > 0.72) {
+        emitTrackDebris = true;
+      }
+    } else {
+      const settleU = clamp((u - driveEnd) / Math.max(0.01, 1.0 - driveEnd), 0, 1);
+      const tp = sampleTankFilletedPose(plan, 1.0);
+      wx = tp.wx;
+      wy = tp.wy;
+      wz = tp.wz;
+      hullYaw = tp.yaw;
+      const dive = Math.sin(settleU * Math.PI) * (1 - settleU * 0.42);
+      pitch = -0.125 * dive;
+      barrelPitch = -0.085 * dive;
+    }
+
+    return {
+      wx,
+      wy: wy + wyBoost,
+      wz,
+      hullYaw,
+      turretWorldYaw: null,
+      pitch,
+      roll,
+      barrelPitch,
+      deployProgress: 0,
+      emitBlackDiesel,
+      emitTrackDebris
+    };
+  }
+
   const hasDeploy = plan?.isSupportDeploy;
   const drivePortion = hasDeploy ? 0.80 : 0.88; // Final 12–20% = heavy brake settle or equipment deployment!
   const driveU = clamp(u / drivePortion, 0, 1);

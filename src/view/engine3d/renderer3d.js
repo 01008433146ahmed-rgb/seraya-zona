@@ -2758,6 +2758,11 @@ export class Renderer3D {
    * never sideways into buildings or rear-first toward the opponent.
    */
   _computeFrontlineYaw(state, u) {
+    // Player tanks park strictly aligned North (+PI/2) down their street avenues at battle start
+    // rather than diagonally across asphalt toward unspotted enemies in Fog of War.
+    if (u?.typeId === 'tnk' && u?.team === 'player') {
+      return Math.PI * 0.5;
+    }
     const units = Array.isArray(state?.units) ? state.units : [];
     const oppTeam = u?.team === 'player' ? 'enemy' : 'player';
     let bestTarget = null;
@@ -2804,13 +2809,14 @@ export class Renderer3D {
       const targetYaw = Math.atan2(-(toY - fromY), toX - fromX);
       const isTurreted = ['tnk', 'apc', 'ifv', 'art', 'mrl', 'aa'].includes(meta.spriteType);
       if (isTurreted) {
+        const baseTurOff = meta.spriteType === 'tnk' ? 0.2182 : 0;
         const activeSlew = this._unitTurretSlew.get(uid);
         let curYaw = activeSlew
           ? activeSlew.curYaw ?? activeSlew.fromYaw
           : this._unitAimLock.has(uid)
             ? this._unitAimLock.get(uid)
             : this._unitLastHullYaw.has(uid)
-              ? this._unitLastHullYaw.get(uid) + (this._unitLastTurretYaw.get(uid) || 0)
+              ? this._unitLastHullYaw.get(uid) + (this._unitLastTurretYaw.has(uid) ? this._unitLastTurretYaw.get(uid) : -baseTurOff) + baseTurOff
               : this._unitAimYaw.has(uid)
                 ? this._unitAimYaw.get(uid)
                 : this._unitFacingYaw.has(uid)
@@ -7346,10 +7352,20 @@ export class Renderer3D {
       const isReEntering = this._squadCam.phase === 'exiting';
       let keepCardIdx = baseKeepIdx;
       if (switchedUnit || isReEntering) {
-        keepCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
-          context: 'switch',
-          preferredIdx: baseKeepIdx
-        });
+        if (u.typeId === 'tnk') {
+          const tnkHullYaw = this._unitFacingYaw.has(u.uid)
+            ? this._unitFacingYaw.get(u.uid)
+            : this._computeFrontlineYaw(state, u);
+          const tnkCard = ((Math.round((Number(tnkHullYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4;
+          keepCardIdx = this._isCardinalFacingOutOfBoundsVoid(state, u, tnkCard)
+            ? this._pickInwardForwardCardinalIdx(state, u, { context: 'switch', preferredIdx: tnkCard })
+            : tnkCard;
+        } else {
+          keepCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
+            context: 'switch',
+            preferredIdx: baseKeepIdx
+          });
+        }
         this._squadCam._lastTileGx = u.x;
         this._squadCam._lastTileGy = u.y;
         this._stage515SquadSwitchForwardOk = true;
@@ -7665,10 +7681,12 @@ export class Renderer3D {
     };
 
     const rawInitCardIdx = ((Math.round((Number(initYaw) || 0) / (Math.PI * 0.5)) % 4) + 4) % 4;
-    const initCardIdx = this._pickInwardForwardCardinalIdx(state, u, {
-      context: 'enter',
-      preferredIdx: rawInitCardIdx
-    });
+    const initCardIdx = (u.typeId === 'tnk' && !this._isCardinalFacingOutOfBoundsVoid(state, u, rawInitCardIdx))
+      ? rawInitCardIdx
+      : this._pickInwardForwardCardinalIdx(state, u, {
+          context: 'enter',
+          preferredIdx: rawInitCardIdx
+        });
     const snappedInitYaw = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][initCardIdx];
     const isInitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
     if (!isInitDefending) {
@@ -8344,6 +8362,9 @@ export class Renderer3D {
     const isExitingBldg = (sc._exitBldgGlideMs || 0) > 0;
 
     const isC2OrbitTurn = (sc.orbitDurationMs || 0) > 0;
+    const activeTnkMarch = (!isC2OrbitTurn && u.typeId === 'tnk' && this._unitMarches?.has?.(u.uid))
+      ? this._unitMarches.get(u.uid)
+      : null;
     let isOrbSpinning = false;
     if (isC2OrbitTurn) {
       const orbStepMs = clamp(dtMs || 16, 1, 33);
@@ -8358,6 +8379,20 @@ export class Renderer3D {
       } else {
         sc.curForwardYaw = (sc.orbitFromYaw ?? sc.curForwardYaw) + (sc.orbitDeltaYaw || 0) * tEase;
         isOrbSpinning = true;
+      }
+    } else if (activeTnkMarch && Number.isFinite(activeTnkMarch.curYaw)) {
+      // Keep SquadCam seated behind the tank's stern looking straight forward along the 125mm barrel during road marches & 90° turns
+      const liveTnkYaw = activeTnkMarch.curYaw;
+      const marchCardIdx = ((Math.round(liveTnkYaw / (Math.PI * 0.5)) % 4) + 4) % 4;
+      sc.cardinalIdx = marchCardIdx;
+      sc.orbitSector = marchCardIdx;
+      let dyawTnk = liveTnkYaw - sc.curForwardYaw;
+      while (dyawTnk > Math.PI) dyawTnk -= Math.PI * 2;
+      while (dyawTnk < -Math.PI) dyawTnk += Math.PI * 2;
+      if (Math.abs(dyawTnk) < 0.002) {
+        sc.curForwardYaw = liveTnkYaw;
+      } else {
+        sc.curForwardYaw += dyawTnk * (1 - Math.exp(-12.5 * dtSec));
       }
     } else {
       let dyaw = desiredYaw - sc.curForwardYaw;
@@ -10225,6 +10260,23 @@ export class Renderer3D {
     const alignedStartYaw = (startSp && (tid === 'supply_truck' || opts?.cinemaDemoActive))
       ? startSp.yaw
       : initYaw;
+    let startTurretRelRadM = 0;
+    if (tid === 'tnk' && !this._unitAimLock.has(unit.uid)) {
+      const prevBaseTurRad = 0.2182;
+      let prevWorldTur = alignedStartYaw;
+      if (this._unitTurretSlew.has(unit.uid)) {
+        prevWorldTur = this._unitTurretSlew.get(unit.uid).curYaw ?? alignedStartYaw;
+      } else if (this._unitAimYaw.has(unit.uid)) {
+        prevWorldTur = this._unitAimYaw.get(unit.uid);
+      } else if (this._unitLastHullYaw.has(unit.uid) && this._unitLastTurretYaw.has(unit.uid)) {
+        prevWorldTur = this._unitLastHullYaw.get(unit.uid) + this._unitLastTurretYaw.get(unit.uid) + prevBaseTurRad;
+      }
+      startTurretRelRadM = prevWorldTur - alignedStartYaw;
+      while (startTurretRelRadM > Math.PI) startTurretRelRadM -= Math.PI * 2;
+      while (startTurretRelRadM < -Math.PI) startTurretRelRadM += Math.PI * 2;
+      this._unitAimYaw.delete(unit.uid);
+      this._unitTurretSlew.delete(unit.uid);
+    }
     const startPtM = pts[0];
     const endPtM = pts[pts.length - 1];
     const startTileM = state?.grid?.[startPtM.y]?.[startPtM.x];
@@ -10233,7 +10285,7 @@ export class Renderer3D {
     const endIsBldgM = Boolean(endTileM && (endTileM.type === 'building' || endTileM.type === 'urban_block'));
     const enteringBuildingM = Boolean(chassis === 'foot' && endIsBldgM);
     const exitingBuildingM = Boolean(chassis === 'foot' && startIsBldgM && !endIsBldgM);
-    if (this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting' && state) {
+    if (tid !== 'tnk' && this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting' && state) {
       this.ensureSquadCamInwardOnTileChange(state, unit, this._lastUiState, endPtM.x, endPtM.y);
     }
     if (exitingBuildingM && this._squadCam && this._squadCam.unitId === unit.uid && this._squadCam.phase !== 'exiting') {
@@ -10778,6 +10830,8 @@ export class Renderer3D {
       camPathCum: camPathCumM,
       camPathTotalLen: camPathTotalLenM,
       camPathArcs: camPathArcsM,
+      startHullYaw: alignedStartYaw,
+      startTurretRelRad: startTurretRelRadM,
       curYaw: alignedStartYaw,
       curWx: startSp ? startSp.wx : undefined,
       curWy: startSp ? startSp.wy : undefined,
@@ -19087,7 +19141,7 @@ export class Renderer3D {
               }
             }
           } else {
-            const vk = computeVehicleStoryKinematics(march.storyPlan, fullU, dtSec, timeSec, march.curYaw);
+            const vk = computeVehicleStoryKinematics(march.storyPlan, fullU, dtSec, timeSec, march.curYaw, march.startHullYaw);
             wx = vk.wx;
             wy = vk.wy;
             wz = vk.wz;
@@ -19184,8 +19238,12 @@ export class Renderer3D {
           while (Number.isFinite(dYaw) && dYaw > Math.PI && dyGuard++ < 16) dYaw -= Math.PI * 2;
           while (Number.isFinite(dYaw) && dYaw < -Math.PI && dyGuard++ < 16) dYaw += Math.PI * 2;
           if (!Number.isFinite(dYaw)) dYaw = 0;
-          march.curYaw = (march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * 12.0, 0, 1);
-          march.segT += dtSec * march.speed;
+          if (u.typeId === 'tnk' && Math.abs(dYaw) > 0.08) {
+            march.curYaw = (march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * 14.0, 0, 1);
+          } else {
+            march.curYaw = u.typeId === 'tnk' ? targetYaw : ((march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * 12.0, 0, 1));
+            march.segT += dtSec * march.speed;
+          }
           let segGuard = 0;
           while (march.segT >= 1.0 && march.segIdx < march.path.length - 2 && segGuard++ < 64) {
             march.segT -= 1.0;
@@ -19438,9 +19496,11 @@ export class Renderer3D {
       // Turret tracking (Stage 5.6 Node 2A: MBT turret carries baked +12.5 deg baseRot; active aim subtracts it for dead-on fire!
       // Stage 5.7 Node 3.2: Smooth idle duty turret scan in [-11.8°, +11.8°] around base orientation with brief pauses at extremes, 0 GC!)
       const tnkBaseTurretRad = u.typeId === 'tnk' ? (rig.meta?.tankTurretYawOffsetRad || 0.2182) : 0;
+      const isPlayerTank = u.typeId === 'tnk' && u.team === 'player';
       let tnkIdleScanRad = 0;
       const isTnkDutyIdle = Boolean(
         u.typeId === 'tnk' &&
+        !isPlayerTank &&
         !stagedPose &&
         !u.entrenched &&
         !march &&
@@ -19472,9 +19532,9 @@ export class Renderer3D {
       let turretYaw = stagedPose
         ? Math.sin(timeSec * 0.72 + (u.uid || 1) * 1.4) * 0.24
         : u.entrenched
-          ? 0
+          ? -tnkBaseTurretRad
           : u.typeId === 'tnk'
-            ? tnkIdleScanRad
+            ? (isPlayerTank || march ? -tnkBaseTurretRad : tnkIdleScanRad)
             : Math.sin(timeSec * 0.55 + (u.uid || 1) * 1.7) * 0.14;
       const activeSlew = !stagedPose ? this._unitTurretSlew.get(u.uid) : null;
       if (activeSlew) {
@@ -19498,6 +19558,24 @@ export class Renderer3D {
         const lockedYaw = this._unitAimLock.get(u.uid);
         this._unitAimYaw.set(u.uid, lockedYaw);
         turretYaw = (lockedYaw - baseYaw) - tnkBaseTurretRad;
+        marchTurretSweep = 0;
+      } else if (u.typeId === 'tnk' && march) {
+        // Smoothly return barrel forward (0° to hull nose) at start of march and hold strictly forward along movement course
+        const retT = clamp((march.elapsed || 0) / 320, 0, 1);
+        const retS = retT * retT * (3 - 2 * retT);
+        const relRad = (march.startTurretRelRad || 0) * (1 - retS);
+        turretYaw = relRad - tnkBaseTurretRad;
+        marchTurretSweep = 0;
+      } else if (
+        !stagedPose &&
+        u.typeId === 'tnk' &&
+        state?.pendingCombat &&
+        state.pendingCombat.attackerId === u.uid &&
+        Number.isFinite(state.pendingCombat.tx) &&
+        Number.isFinite(state.pendingCombat.ty)
+      ) {
+        const pendYaw = Math.atan2(-(state.pendingCombat.ty - u.y), state.pendingCombat.tx - u.x);
+        turretYaw = (pendYaw - baseYaw) - tnkBaseTurretRad;
         marchTurretSweep = 0;
       } else {
         // Stage 3.6: Disable passive mouse-hover turret slew — 3D unit models rotate strictly on real actions!
