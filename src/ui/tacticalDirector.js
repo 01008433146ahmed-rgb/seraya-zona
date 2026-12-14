@@ -1022,9 +1022,9 @@ export function sortSquadsByTacticalPriority(units) {
       const sub = (id) => (id === 'ass' ? 0 : id === 'inf' ? 1 : 2);
       if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
     }
-    // Within Sappers & Supply tier, put Sappers (eng) before Supply Truck
+    // Within Sappers, EW & Supply tier, put Sappers (eng) -> EW/RER -> Supply Truck
     if (rankA === 4 && a.typeId !== b.typeId) {
-      const sub = (id) => (id === 'eng' ? 0 : id === 'supply_truck' ? 1 : 2);
+      const sub = (id) => (id === 'eng' ? 0 : (id === 'ew' || id === 'rer_station') ? 1 : id === 'supply_truck' ? 2 : 3);
       if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
     }
     return (a.uid || 0) - (b.uid || 0);
@@ -1076,6 +1076,24 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
         return visEnemies.some((e) => Math.abs(e.x - u.x) + Math.abs(e.y - u.y) <= 5) && getSquadTurnPriorityRank(u.typeId) <= 2;
       });
       if (inContact.length > 0) return inContact[0];
+    }
+  }
+
+  // On Turn 1 start of Bakhmut (3-echelon front), highlight Stormtrooper #2 on the central avenue (Card #2 in strip)
+  if (state && state.scenarioId === 'bakhmut' && (state.turn || 1) === 1) {
+    const freshAss = sorted.filter((u) => u.typeId === 'ass' && isSquadFreshFullAp(u));
+    if (freshAss.length >= 2) {
+      const midX = (state.width || 18) * 0.5;
+      let bestCentral = freshAss[0];
+      let bestDx = Math.abs(bestCentral.x - midX);
+      for (let i = 1; i < freshAss.length; i++) {
+        const dx = Math.abs(freshAss[i].x - midX);
+        if (dx < bestDx) {
+          bestDx = dx;
+          bestCentral = freshAss[i];
+        }
+      }
+      return bestCentral;
     }
   }
 

@@ -1740,13 +1740,14 @@ export const HQ_SUPPORT = Object.freeze({
 });
 
 export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
-  Object.freeze({ id: 'tnk', n: 2 }),
-  Object.freeze({ id: 'apc', n: 2 }),
-  Object.freeze({ id: 'ass', n: 2 }),
+  Object.freeze({ id: 'ass', n: 3 }),
   Object.freeze({ id: 'inf', n: 2 }),
+  Object.freeze({ id: 'tnk', n: 2 }),
+  Object.freeze({ id: 'apc', n: 1 }),
   Object.freeze({ id: 'mor', n: 2 }),
   Object.freeze({ id: 'fpv', n: 1 }),
-  Object.freeze({ id: 'fpv_fiber', n: 2 }),
+  Object.freeze({ id: 'fpv_fiber', n: 1 }),
+  Object.freeze({ id: 'ew', n: 1 }),
   Object.freeze({ id: 'supply_truck', n: 1 })
 ]);
 
@@ -2042,7 +2043,16 @@ export const DEFENSE_PRESETS = Object.freeze({
   })
 });
 
-export const FIELD_BENCH_PLAYER_ROSTER = BAKHMUT_PLAYER_ROSTER;
+export const FIELD_BENCH_PLAYER_ROSTER = Object.freeze([
+  Object.freeze({ id: 'tnk', n: 2 }),
+  Object.freeze({ id: 'apc', n: 2 }),
+  Object.freeze({ id: 'ass', n: 2 }),
+  Object.freeze({ id: 'inf', n: 2 }),
+  Object.freeze({ id: 'mor', n: 2 }),
+  Object.freeze({ id: 'fpv', n: 1 }),
+  Object.freeze({ id: 'fpv_fiber', n: 2 }),
+  Object.freeze({ id: 'supply_truck', n: 1 })
+]);
 
 export const FIELD_BENCH_ENEMY_ROSTER = Object.freeze([
   Object.freeze({ id: 'tnk', n: 1 }),

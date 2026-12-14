@@ -6213,14 +6213,14 @@ export class Renderer {
               ? 'aa'
               : (tidIcon === 'atg')
                 ? 'atgm'
-                : (tidIcon === 'apc' || tidIcon === 'ifv' || tidIcon === 'tec' || tidIcon === 'supply_truck' || def?.chassis === 'wheeled' || def?.chassis === 'tracked')
-                  ? 'apc'
-                  : (tidIcon === 'mor')
-                    ? 'mortar'
-                    : (tidIcon === 'for' || tidIcon === 'hq_bunker')
-                      ? 'fort'
-                      : (tidIcon === 'ew' || tidIcon === 'rer_station')
-                        ? 'ew'
+                : (tidIcon === 'ew' || tidIcon === 'rer_station')
+                  ? 'ew'
+                  : (tidIcon === 'apc' || tidIcon === 'ifv' || tidIcon === 'tec' || tidIcon === 'supply_truck' || def?.chassis === 'wheeled' || def?.chassis === 'tracked')
+                    ? 'apc'
+                    : (tidIcon === 'mor')
+                      ? 'mortar'
+                      : (tidIcon === 'for' || tidIcon === 'hq_bunker')
+                        ? 'fort'
                         : 'infantry';
       if (isEnemy && markerStats.enemyBadges.length > 0) {
         markerStats.enemyBadges[markerStats.enemyBadges.length - 1].iconClass = iconKind;

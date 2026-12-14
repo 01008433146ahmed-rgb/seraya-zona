@@ -19866,14 +19866,17 @@ export class Renderer3D {
       const ovInfantryScale = (isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
         ? 1.28
         : 1.0;
+      const ovEwScale = (u.typeId === 'ew' && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
+        ? 1.22
+        : 1.0;
       if (isFootUnit && u.team === 'player') {
         this._lastOverviewInfantryScale = ovInfantryScale;
       }
       // Compact articulated foot skeletons handle crouch strictly via two-segment leg IK (ZERO root tilt or root squash -> boots locked at y = 0.000!)
       const stanceDropY = isFootUnit ? 0 : (-0.105 * stanceCrouch);
       const stanceForwardPitch = isFootUnit ? 0 : (0.16 * stanceCrouch);
-      const stanceScaleXZ = isFootUnit ? (effScale * ovInfantryScale) : (effScale * (1.0 + 0.045 * stanceCrouch));
-      const stanceScaleY = isFootUnit ? (effScale * ovInfantryScale) : (effScale * (1.0 - 0.145 * stanceCrouch));
+      const stanceScaleXZ = isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 + 0.045 * stanceCrouch));
+      const stanceScaleY = isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 - 0.145 * stanceCrouch));
       const finalUnitY = wy + airLift + effSelLift + stanceDropY;
       // Track floating-object audit for grounded units (0 floating soldiers above asphalt or roof slab!)
       if (!stagedPose && !panPose && !march && airLift === 0 && !isBldgTile && typeof this._sampleGroundY === 'function') {
@@ -23009,7 +23012,7 @@ export class Renderer3D {
       if (Array.isArray(state.ewZones)) {
         for (let i = 0; i < state.ewZones.length; i++) {
           const z = state.ewZones[i];
-          if (!z || !z.active) continue;
+          if (!z || !z.active || z.team === 'player') continue;
           if (!revealAll && z.team !== 'player' && fog?.[z.y]?.[z.x] === 1) continue;
           addEwSource(z.x, z.y, z.radius || 3);
         }
@@ -23017,7 +23020,7 @@ export class Renderer3D {
       if (Array.isArray(state.units)) {
         for (let i = 0; i < state.units.length; i++) {
           const eu = state.units[i];
-          if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.typeId !== 'ew') continue;
+          if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.typeId !== 'ew' || eu.team === 'player') continue;
           if (!revealAll && eu.team !== 'player' && !eu.spotted && fog?.[eu.y]?.[eu.x] === 1) continue;
           const eDef = UNIT_TYPES[eu.typeId];
           addEwSource(eu.x, eu.y, eDef?.ewRadius || 3);

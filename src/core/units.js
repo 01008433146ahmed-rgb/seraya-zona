@@ -22,6 +22,7 @@ import {
   AI_DIFFICULTIES,
   OPERATION_DIFFICULTIES,
   getOperationDifficulty,
+  getCombatDifficulty,
   DRILL_CONFIG,
   DEFENSE_PRESETS,
   PROCEDURAL_DEFENSE_PRESETS,
@@ -1051,9 +1052,17 @@ function spawnTeamHqBunker(state, team) {
   if (!hqType) return null;
 
   const hub = (state.supplyNodes || []).find((n) => n.team === team && n.type === 'hub') || null;
-  // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied
+  // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied.
+  // On Bakhmut (18x14), anchor player HQ at rear fence row (9, 13) so the y=12 lateral road stays clear for 2nd-echelon armor.
+  const isBakhmutPlayerHq = state.scenarioId === 'bakhmut' && team === 'player' && state.height >= 14;
   const centerX = Math.floor(state.width / 2);
-  const centerY = team === 'player' ? state.height - 2 : 1;
+  const centerY = isBakhmutPlayerHq ? state.height - 1 : (team === 'player' ? state.height - 2 : 1);
+  if (isBakhmutPlayerHq) {
+    const hqRearTile = getTile(state, centerX, centerY);
+    if (hqRearTile && hqRearTile.type === 'crater') {
+      hqRearTile.type = 'grass';
+    }
+  }
   let pos = null;
 
   if (canPlaceOnTile(state, hqType, team, centerX, centerY)) {
@@ -1134,6 +1143,81 @@ function placeCuratedKyivForces(state, list, team) {
         const [sx, sy] = slots.shift();
         if (canPlaceOnTile(state, uType, team, sx, sy)) {
           state.units.push(createUnit(state, entry.id, team, sx, sy));
+          placed = true;
+        }
+      }
+      if (!placed) unplaced++;
+    }
+
+    if (unplaced > 0) {
+      remaining.push({ id: entry.id, n: unplaced });
+    }
+  }
+
+  return remaining;
+}
+
+function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = false, opDiff = null } = {}) {
+  const w = state.width;
+  const h = state.height;
+  if (w < 18 || h < 14) return list;
+
+  // 3-echelon full-width southern front deployment on Bakhmut (18x14, gx=0..17, gy=10..13):
+  //   1st Echelon (front line at first block corners, gy=10, left -> right):
+  //     ass #1 (2,10 left passage), inf #1 (5,10 left-center corner), ass #2 (10,10 central avenue, Turn-1 active),
+  //     inf #2 (12,10 right-center corner), ass #3 (15,10 right passage)
+  //   2nd Echelon (street axes behind infantry, gy=12):
+  //     apc (2,12 left street), tnk #1 (6,12 left-center avenue), tnk #2 (10,12 right-center avenue)
+  //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker isolated at (9,13)):
+  //     supply_truck (1,13), fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
+  const curated = {
+    ass: [[2, 10], [10, 10], [15, 10]],
+    inf: [[5, 10], [12, 10]],
+    tnk: [[6, 12], [10, 12]],
+    apc: [[2, 12]],
+    mor: [[7, 13], [11, 13]],
+    fpv: [[4, 13]],
+    fpv_fiber: [[16, 13]],
+    ew: [[13, 13]],
+    supply_truck: [[1, 13]]
+  };
+
+  const remaining = [];
+  for (const entry of list) {
+    const uType = getUnitType(entry.id);
+    if (!uType) continue;
+    const slots = curated[entry.id] ? [...curated[entry.id]] : [];
+    let unplaced = 0;
+
+    for (let i = 0; i < entry.n; i++) {
+      let placed = false;
+      while (slots.length > 0 && !placed) {
+        const [sx, sy] = slots.shift();
+        if (sy >= h - 3) {
+          const stTile = getTile(state, sx, sy);
+          if (stTile && stTile.type === 'crater') {
+            stTile.type = 'grass';
+          }
+        }
+        if (canPlaceOnTile(state, uType, 'player', sx, sy)) {
+          const u = createUnit(state, entry.id, 'player', sx, sy);
+          if (isProceduralEligible && opDiff && opDiff.id !== 'advantage') {
+            if (u.typeId === 'supply_truck' && Number.isFinite(opDiff.playerSupplyPool)) {
+              u.supplyPool = opDiff.playerSupplyPool;
+              u.maxSupplyPool = opDiff.playerSupplyPool;
+              u.resupplyCharges = opDiff.playerSupplyPool;
+              u.maxResupplyCharges = opDiff.playerSupplyPool;
+            }
+            if ((opDiff.playerAmmoDelta || 0) < 0 && typeof u.ammo === 'number' && u.ammo > 1) {
+              u.ammo = Math.max(1, u.ammo + opDiff.playerAmmoDelta);
+              u.maxAmmo = Math.max(1, u.ammo);
+            }
+            if ((opDiff.playerSmokeDelta || 0) < 0 && typeof u.smokeCharges === 'number' && u.smokeCharges > 1) {
+              u.smokeCharges = Math.max(1, u.smokeCharges + opDiff.playerSmokeDelta);
+              u.maxSmokeCharges = Math.max(1, u.smokeCharges);
+            }
+          }
+          state.units.push(u);
           placed = true;
         }
       }
@@ -1650,6 +1734,8 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   } else if (state.scenarioId === 'kyiv_highway_2022') {
     playerList = placeCuratedKyivForces(state, playerList, 'player');
     enemyList = placeCuratedKyivForces(state, enemyList, 'enemy');
+  } else if (state.scenarioId === 'bakhmut') {
+    playerList = placeCuratedBakhmutPlayerForces(state, playerList, { isProceduralEligible, opDiff });
   }
 
   for (const [team, rawList] of [
@@ -1746,15 +1832,23 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     }
   }
 
-  // Activate defending enemy EW dome at battle start (radius 4) so Turn-1 EW physics & hover telemetry are immediately live!
-  const enemyEwUnits = getAliveUnits(state, 'enemy').filter((u) => u.typeId === 'ew');
-  for (const ew of enemyEwUnits) {
+  // Activate EW domes at battle start (radius 4) symmetrically for enemy and allied EW stations
+  // so Turn-1 EW jamming physics (radio UAV jammed, fiber-optic UAV immune) are immediately live!
+  const allowAutoPlayerEw = !state.scenario?.isTutorial && !state.scenario?.isPuzzle;
+  const initialEwUnits = getAliveUnits(state).filter(
+    (u) => u.typeId === 'ew' && (u.team === 'enemy' || allowAutoPlayerEw)
+  );
+  for (const ew of initialEwUnits) {
     ew.ewActive = true;
-    const r = GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+    const ewDef = getUnitType(ew.typeId);
+    const baseR = ewDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+    const r = ew.team === 'enemy'
+      ? baseR + (getCombatDifficulty(state?.combatDifficulty).enemyEwRadiusBonus || 0)
+      : baseR;
     state.ewZones.push({
       unitUid: ew.uid,
       unitId: ew.uid,
-      team: 'enemy',
+      team: ew.team,
       x: ew.x,
       y: ew.y,
       radius: r,
@@ -2129,7 +2223,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
 
     if (unit.ewActive && Array.isArray(state.ewZones)) {
-      const ewZone = state.ewZones.find((z) => z.unitId === unit.uid);
+      const ewZone = state.ewZones.find((z) => z && (z.unitId === unit.uid || z.unitUid === unit.uid));
       if (ewZone) {
         ewZone.x = unit.x;
         ewZone.y = unit.y;
@@ -2694,7 +2788,7 @@ export function swapUnits(state, unitA, unitB) {
       u.entrenched = true;
     }
     if (u.ewActive && Array.isArray(state.ewZones)) {
-      const ewZone = state.ewZones.find((z) => z.unitId === u.uid);
+      const ewZone = state.ewZones.find((z) => z && (z.unitId === u.uid || z.unitUid === u.uid));
       if (ewZone) {
         ewZone.x = u.x;
         ewZone.y = u.y;
@@ -4094,11 +4188,33 @@ export function startTeamTurn(state, team) {
       (f) => f && !(f.team === team && curTurn >= (f.expiresTurn ?? curTurn))
     );
   }
+  const sustainPassivePlayerEw =
+    team === 'player' &&
+    !state.scenario?.isTutorial &&
+    !state.scenario?.isPuzzle;
   for (const u of getAliveUnits(state)) {
     // Every turn transition refreshes reactive Overwatch quota (1 shot per enemy turn)
     u.overwatchUsedThisTurn = false;
     if (u.team === team) {
-      u.ewActive = false;
+      if (sustainPassivePlayerEw && u.typeId === 'ew' && (u.battery == null || u.battery > 0)) {
+        u.ewActive = true;
+        const ewDef = getUnitType(u.typeId);
+        const r = ewDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+        if (!Array.isArray(state.ewZones)) state.ewZones = [];
+        state.ewZones.push({
+          unitUid: u.uid,
+          unitId: u.uid,
+          team: 'player',
+          x: u.x,
+          y: u.y,
+          radius: r,
+          turn: state.turn || 1,
+          turnsLeft: 2,
+          active: true
+        });
+      } else {
+        u.ewActive = false;
+      }
       u.swappedThisTurn = false;
       if ((state.turn || 1) >= 2 && !getUnitType(u.typeId)?.staticObj) {
         // Cleanly clear previous-turn «Оборона» / active overwatch stance at the start of the team's new turn

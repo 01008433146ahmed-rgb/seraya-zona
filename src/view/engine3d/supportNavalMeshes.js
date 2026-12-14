@@ -20,16 +20,18 @@ const WHITE_SAT = [0.92, 0.94, 0.96];
 //   - Smoothly rotating parabolic dish + sector jammer antenna head (`animRole: 'radar'`)
 //   - Low field diesel generator + 3 rugged military power/battery cases beside tripod
 
-function buildEwStationRig(pal) {
-  const OLIVE_DARK = [0.16, 0.19, 0.14];
-  const OLIVE_MID = [0.22, 0.26, 0.19];
-  const OLIVE_CASE = [0.26, 0.29, 0.22];
+function buildEwStationRig(pal, faction = 'red') {
+  const isAllied = faction === 'blue';
+  const OLIVE_DARK = isAllied ? (pal?.era || [0.18, 0.23, 0.19]) : [0.16, 0.19, 0.14];
+  const OLIVE_MID = isAllied ? (pal?.hull || [0.23, 0.28, 0.24]) : [0.22, 0.26, 0.19];
+  const OLIVE_CASE = isAllied ? (pal?.hullLight || [0.29, 0.35, 0.30]) : [0.26, 0.29, 0.22];
+  const CASE_BAND = isAllied ? (pal?.iff || [0.16, 0.56, 0.84]) : OLIVE_DARK;
   const STEEL_DARK = [0.14, 0.15, 0.17];
-  const STEEL_MID = [0.28, 0.30, 0.33];
-  const STEEL_LIGHT = [0.38, 0.41, 0.45];
+  const STEEL_MID = isAllied ? [0.31, 0.34, 0.38] : [0.28, 0.30, 0.33];
+  const STEEL_LIGHT = isAllied ? [0.43, 0.47, 0.52] : [0.38, 0.41, 0.45];
   const RUBBER_FOOT = [0.07, 0.075, 0.08];
   const CABLE_DARK = [0.09, 0.095, 0.10];
-  const DISH_FACE = [0.34, 0.37, 0.39];
+  const DISH_FACE = isAllied ? [0.45, 0.50, 0.55] : [0.34, 0.37, 0.39];
 
   const hull = new MeshBuilder3D();
 
@@ -99,7 +101,7 @@ function buildEwStationRig(pal) {
   const powerCases = new MeshBuilder3D();
   // Case #1: large olive power-pack trunk
   powerCases.addBeveledBox(0.38, 0.10, -0.26, 0.30, 0.20, 0.20, OLIVE_CASE, 0.014, { rotY: -0.35, spec: 0.24, heat: 0.42 });
-  powerCases.addBox(0.38, 0.18, -0.26, 0.31, 0.022, 0.21, OLIVE_DARK, { rotY: -0.35, spec: 0.28 });
+  powerCases.addBox(0.38, 0.18, -0.26, 0.31, 0.022, 0.21, CASE_BAND, { rotY: -0.35, spec: 0.28 });
   powerCases.addBox(0.38, 0.12, -0.155, 0.08, 0.04, 0.018, STEEL_LIGHT, { rotY: -0.35, spec: 0.46 });
   // Case #2: compact dark-steel battery case stacked beside Case #1
   powerCases.addBeveledBox(0.14, 0.075, -0.44, 0.24, 0.15, 0.17, OLIVE_DARK, 0.012, { rotY: 0.18, spec: 0.26, heat: 0.46 });

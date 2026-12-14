@@ -5174,13 +5174,46 @@ export class UIManager {
       blWrap.innerHTML = '';
     }
     if (stripWrap) {
+      const stripClassRank = (tid) => {
+        switch (tid) {
+          case 'ass': return 0;
+          case 'inf': return 1;
+          case 'tnk': return 2;
+          case 'apc':
+          case 'ifv': return 3;
+          case 'atg': return 4;
+          case 'eng':
+          case 'par': return 5;
+          case 'mor': return 6;
+          case 'mrl': return 7;
+          case 'fpv':
+          case 'bmb': return 8;
+          case 'fpv_fiber': return 9;
+          case 'rec':
+          case 'uav':
+          case 'hel': return 10;
+          case 'ew':
+          case 'rer_station': return 11;
+          case 'supply_truck': return 12;
+          default: return 20;
+        }
+      };
       const mobileSquads = [];
       for (let i = 0; i < allUnits.length; i++) {
         const pu = allUnits[i];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
         const pDef = getUnitType(pu.typeId);
         if (pDef?.staticObj) continue;
-        mobileSquads.push({ u: pu, def: pDef, idx1: mobileSquads.length + 1 });
+        mobileSquads.push({ u: pu, def: pDef, idx1: 0 });
+      }
+      mobileSquads.sort((a, b) => {
+        const ra = stripClassRank(a.u.typeId);
+        const rb = stripClassRank(b.u.typeId);
+        if (ra !== rb) return ra - rb;
+        return (a.u.uid || 0) - (b.u.uid || 0);
+      });
+      for (let i = 0; i < mobileSquads.length; i++) {
+        mobileSquads[i].idx1 = i + 1;
       }
       const inSqCamStrip = Boolean(uiState?.squadCamActive);
       let shown = mobileSquads;
@@ -5220,6 +5253,15 @@ export class UIManager {
               '<rect x="27.2" y="14.4" width="3.2" height="2.0" fill="currentColor"/>' +
               '<rect x="6" y="22.5" width="21" height="3.8" rx="1.8" fill="currentColor" fill-opacity="0.18"/>' +
               '<circle cx="8.5" cy="24.4" r="1.25" fill="currentColor"/><circle cx="12.1" cy="24.4" r="1.25" fill="currentColor"/><circle cx="15.7" cy="24.4" r="1.25" fill="currentColor"/><circle cx="19.3" cy="24.4" r="1.25" fill="currentColor"/><circle cx="22.9" cy="24.4" r="1.25" fill="currentColor"/><circle cx="25.5" cy="24.4" r="1.1" fill="currentColor"/>' +
+            '</svg>';
+          }
+          if (tid === 'ew' || tid === 'rer_station') {
+            // EW lattice antenna mast + directional signal waves
+            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
+              '<path d="M13 30 L18 11 L23 30 M14.8 24 H21.2 M16 18.5 H20 M10.5 30 H25.5" stroke-linejoin="round"/>' +
+              '<circle cx="18" cy="10.5" r="2.1" fill="currentColor"/>' +
+              '<path d="M12.5 7.5 C9.8 10 9.8 13.8 12.5 16.3 M23.5 7.5 C26.2 10 26.2 13.8 23.5 16.3"/>' +
+              '<path d="M8.8 5.2 C5.2 9.2 5.2 14.8 8.8 18.8 M27.2 5.2 C30.8 9.2 30.8 14.8 27.2 18.8" stroke-opacity="0.65"/>' +
             '</svg>';
           }
           if (tid === 'apc' || tid === 'ifv' || (def?.chassis === 'wheeled' && tid !== 'supply_truck')) {
@@ -5266,15 +5308,6 @@ export class UIManager {
               '<ellipse cx="27.8" cy="9.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
               '<ellipse cx="8.2" cy="26.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
               '<ellipse cx="27.8" cy="26.5" rx="4.2" ry="2.2" fill="currentColor" fill-opacity="0.18"/>' +
-            '</svg>';
-          }
-          if (tid === 'ew' || tid === 'rer_station') {
-            // EW lattice antenna mast + directional signal waves
-            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true">' +
-              '<path d="M13 30 L18 11 L23 30 M14.8 24 H21.2 M16 18.5 H20 M10.5 30 H25.5" stroke-linejoin="round"/>' +
-              '<circle cx="18" cy="10.5" r="2.1" fill="currentColor"/>' +
-              '<path d="M12.5 7.5 C9.8 10 9.8 13.8 12.5 16.3 M23.5 7.5 C26.2 10 26.2 13.8 23.5 16.3"/>' +
-              '<path d="M8.8 5.2 C5.2 9.2 5.2 14.8 8.8 18.8 M27.2 5.2 C30.8 9.2 30.8 14.8 27.2 18.8" stroke-opacity="0.65"/>' +
             '</svg>';
           }
           if (tid === 'rec' || tid === 'uav' || tid === 'hel') {
@@ -5537,7 +5570,8 @@ export class UIManager {
     this._hud6aWeaponTargets.lang = lang;
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
-    const showWeaponDock = Boolean(uiState?.squadCamActive || totalReadyTargets > 0);
+    const selCanAttack = Boolean(sel && (getUnitType(sel.typeId)?.damage || 0) > 0);
+    const showWeaponDock = Boolean(selCanAttack && (uiState?.squadCamActive || totalReadyTargets > 0));
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}`;
 
