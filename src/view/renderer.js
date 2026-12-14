@@ -3337,7 +3337,7 @@ export class Renderer {
   resetCamera3D(state, immediate = false) {
     this._tiltPreset = 'std';
     if (state && this.renderer3d?.camera) {
-      if (state.scenarioId === 'free_battle') {
+      if (state.scenarioId === 'free_battle' || state.scenarioId === 'bakhmut') {
         this.renderer3d.camera.userCameraDistance = null;
         this.renderer3d.camera.alignToFullFrontOverview(state, immediate, this.viewW || 1280, this.viewH || 720);
         return;
@@ -6141,15 +6141,20 @@ export class Renderer {
       }
 
       const isFocusUnit = isSel || isHoveredUnit;
+      const isBakhmutGraphiteAlly = Boolean(!isEnemy && state.scenarioId !== 'bakhmut_polygon');
+      const isAllyReadyAp = Boolean(!isEnemy && !def?.staticObj && (u.ap || 0) > 0 && !isEntrenchedAlly);
+      const isAllyExhaustedOrDef = Boolean(!isEnemy && !def?.staticObj && !isAllyReadyAp);
       // Unified minimalist overhead markers across ALL units (allies & enemies, Overview & SquadCam):
-      // compact monochrome class icon badge + slim 3px HP bar (ZERO massive text boxes, diamonds, triangles, or dots!)
+      // compact class icon badge + crisp 3px red HP bar directly under badge (ZERO dots/circles!)
       const isCompactOverviewEnemy = true;
-      const bw = isHqUnit ? 34 : (isSel ? 30 : 24);
+      const bw = isHqUnit ? 32 : (isBakhmutGraphiteAlly ? 28 : (isSel ? 30 : 24));
       const bx = Math.round(sp.x - bw * 0.5);
       const by = Math.round(sp.y - 4);
       if (dimOtherAlly) {
         markerStats.dimmedAllyBadges++;
-        markerStats.dimmedAllyAlpha = unitExhausted ? 0.44 : 0.84;
+        markerStats.dimmedAllyAlpha = isBakhmutGraphiteAlly
+          ? (isAllyExhaustedOrDef ? 0.66 : 1.0)
+          : (unitExhausted ? 0.44 : 0.84);
       }
       if (hasSelectedAlly && !isEnemy && !isSel && isHoveredUnit) {
         markerStats.hoveredAllyRestored = true;
@@ -6160,9 +6165,11 @@ export class Renderer {
       if (unitExhausted && !isSel) {
         markerStats.exhaustedDimmedBadges = (markerStats.exhaustedDimmedBadges || 0) + 1;
       }
-      const allyBadgeAlpha = (isSel || isHoveredUnit || isHqUnit)
-        ? 1.0
-        : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)));
+      const allyBadgeAlpha = isBakhmutGraphiteAlly
+        ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
+        : ((isSel || isHoveredUnit || isHqUnit)
+          ? 1.0
+          : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))));
 
       // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
       const vetRec = (!isEnemy && u.alive && uiState.unitVeterancy?.get?.(u.uid)) || null;
@@ -6185,10 +6192,13 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = 26;
-      const tagH = isEnemy ? 29 : 19;
+      const tagW = isBakhmutGraphiteAlly ? 28 : 26;
+      const tagH = isEnemy ? 29 : (isBakhmutGraphiteAlly ? 25 : 19);
       const tagX = Math.round(sp.x - tagW * 0.5);
       const tagY = by - tagH - 2;
+      if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
+        markerStats.bakhmutGraphiteAllyBadgesCount = (markerStats.bakhmutGraphiteAllyBadgesCount || 0) + 1;
+      }
 
       // Stage 5.14 Node 3.2: Distinct tactical silhouette per unit class (ONLY `tnk` uses tank silhouette -> duplicateTankIconCount = 0;
       // all infantry/ambush divisions share unified helmeted soldier icon -> infantryIconsConsistentOk = true!).
@@ -6397,16 +6407,80 @@ export class Renderer {
               c.lineWidth = isFocusUnit ? 1.55 : 1.25;
               c.fill();
               c.stroke();
+            } else if (isBakhmutGraphiteAlly) {
+              // Stage 2.1l Node 1: Strict dark-graphite & bronze-gold tactical allied badge in tone with dark city
+              // (active amber-gold + ▼ pointer / ready graphite+bronze #A8905E / exhausted muted graphite #5C574D)
+              if (isSel) {
+                const badgePulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4);
+                roundRectPath(c, tagX - 2.2, tagY - 2.2, tagW + 4.4, tagH + 4.4, 3.8);
+                c.strokeStyle = `rgba(240, 180, 60, ${(0.46 + 0.26 * badgePulse).toFixed(2)})`;
+                c.lineWidth = 1.5;
+                c.stroke();
+                const ptrTipY = statusStackTopY - 3.0;
+                c.beginPath();
+                c.moveTo(icx - 4.6, ptrTipY - 5.0);
+                c.lineTo(icx + 4.6, ptrTipY - 5.0);
+                c.lineTo(icx, ptrTipY);
+                c.closePath();
+                c.fillStyle = `rgba(240, 180, 60, ${(0.84 + 0.16 * badgePulse).toFixed(2)})`;
+                c.strokeStyle = 'rgba(8, 10, 12, 0.94)';
+                c.lineWidth = 1.0;
+                c.fill();
+                c.stroke();
+              }
+              // Thin dark outer rim for crisp separation from dark asphalt & green move cells
+              roundRectPath(c, tagX - 1.0, tagY - 1.0, tagW + 2.0, tagH + 2.0, 3.4);
+              c.strokeStyle = 'rgba(5, 8, 12, 0.92)';
+              c.lineWidth = 1.8;
+              c.stroke();
+              roundRectPath(c, tagX, tagY, tagW, tagH, 2.8);
+              c.fillStyle = isSel
+                ? 'rgba(42, 33, 18, 0.96)'
+                : (isAllyReadyAp ? 'rgba(20, 23, 28, 0.94)' : 'rgba(22, 24, 28, 0.86)');
+              c.strokeStyle = isSel
+                ? '#F0B43C'
+                : (isAllyReadyAp ? (isHoveredUnit ? '#D4B97E' : '#A8905E') : '#5C574D');
+              c.lineWidth = isSel ? 2.1 : (isAllyReadyAp ? 1.4 : 1.1);
+              c.fill();
+              c.stroke();
             } else {
+              const isBakhmutActiveBadge = Boolean(isSel && state.scenarioId !== 'bakhmut_polygon');
+              if (isBakhmutActiveBadge) {
+                const badgePulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4);
+                // Calm outer warm-amber rectangular tactical frame + crisp downward pointer chevron strictly on active unit!
+                roundRectPath(c, tagX - 2.0, tagY - 2.0, tagW + 4.0, tagH + 4.0, 3.5);
+                c.strokeStyle = `rgba(240, 180, 60, ${(0.42 + 0.24 * badgePulse).toFixed(2)})`;
+                c.lineWidth = 1.45;
+                c.stroke();
+                const ptrTipY = statusStackTopY - 3.0;
+                c.beginPath();
+                c.moveTo(icx - 4.4, ptrTipY - 4.6);
+                c.lineTo(icx + 4.4, ptrTipY - 4.6);
+                c.lineTo(icx, ptrTipY);
+                c.closePath();
+                c.fillStyle = `rgba(240, 180, 60, ${(0.78 + 0.22 * badgePulse).toFixed(2)})`;
+                c.strokeStyle = 'rgba(12, 16, 22, 0.92)';
+                c.lineWidth = 1.0;
+                c.fill();
+                c.stroke();
+              }
               roundRectPath(c, tagX, tagY, tagW, tagH, 3);
-              c.fillStyle = isSel ? 'rgba(30, 25, 15, 0.94)' : 'rgba(14, 21, 18, 0.88)';
-              c.strokeStyle = isSel ? 'rgba(224, 174, 66, 0.96)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.92)' : 'rgba(122, 162, 134, 0.76)');
-              c.lineWidth = isSel ? 1.4 : 1.05;
+              c.fillStyle = isBakhmutActiveBadge
+                ? 'rgba(42, 30, 10, 0.96)'
+                : (isSel ? 'rgba(30, 25, 15, 0.94)' : 'rgba(14, 21, 18, 0.88)');
+              c.strokeStyle = isBakhmutActiveBadge
+                ? '#F0B43C'
+                : (isSel ? 'rgba(224, 174, 66, 0.96)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.92)' : 'rgba(122, 162, 134, 0.76)'));
+              c.lineWidth = isBakhmutActiveBadge ? 2.15 : (isSel ? 1.4 : 1.05);
               c.fill();
               c.stroke();
             }
 
-            const icoCol = isEnemy ? '#f1f5f9' : (isSel ? '#fef3c7' : '#e2eee4');
+            const icoCol = isEnemy
+              ? '#f1f5f9'
+              : (isBakhmutGraphiteAlly
+                ? (isSel ? '#FFE39B' : (isAllyReadyAp ? '#E8DFC8' : '#989388'))
+                : (isSel ? '#fef3c7' : '#e2eee4'));
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
             c.lineWidth = 1.25;
@@ -6492,7 +6566,7 @@ export class Renderer {
                 c.lineTo(icx + 6.4 + off * 0.42, icy - 4.4 + off * 0.56);
                 c.stroke();
               }
-            } else if (iconKind === 'apc') {
+            } else if (iconKind === 'apc' && !(isBakhmutGraphiteAlly && tidIcon === 'supply_truck')) {
               // APC / BTR / Support Truck: flat-roofed wheeled transport hull with 3 equal wheels (NO tank main cannon!)
               c.beginPath();
               c.moveTo(icx - 7.6, icy + 3.4);
@@ -6597,8 +6671,17 @@ export class Renderer {
               c.beginPath();
               c.arc(icx + 0.4, icy - 1.5, 6.0, -Math.PI * 0.40, Math.PI * 0.20);
               c.stroke();
+            } else if (isBakhmutGraphiteAlly && tidIcon === 'supply_truck') {
+              // Supply truck: unmistakable tactical ammo/med supply crate with bold cross
+              roundRectPath(c, icx - 6.2, icy - 4.4, 12.4, 9.6, 1.4);
+              c.lineWidth = 1.45;
+              c.stroke();
+              c.beginPath();
+              c.moveTo(icx - 3.2, icy + 0.4); c.lineTo(icx + 3.2, icy + 0.4);
+              c.moveTo(icx, icy - 2.8); c.lineTo(icx, icy + 3.6);
+              c.stroke();
             } else {
-              // Infantry / Assault / Ambush: unmistakable combat soldier in helmet silhouette (zero NATO cross/box!)
+              // Infantry / Assault / Ambush: authentic combat soldier in helmet silhouette (zero swapped icons!)
               // Kevlar combat helmet dome + front visor lip
               c.beginPath();
               c.arc(icx, icy - 2.3, 3.6, Math.PI * 1.05, -0.05);
@@ -6618,6 +6701,23 @@ export class Renderer {
               c.quadraticCurveTo(icx + 5.0, icy + 2.2, icx + 5.6, icy + 5.6);
               c.closePath();
               c.fill();
+            }
+            if (isBakhmutGraphiteAlly && isEntrenchedAlly) {
+              // Compact tactical defend shield badge in top-right corner of defending allied unit
+              const sx = tagX + tagW - 3.2;
+              const sy = tagY + 1.2;
+              c.beginPath();
+              c.moveTo(sx - 3.6, sy);
+              c.lineTo(sx + 3.6, sy);
+              c.lineTo(sx + 3.6, sy + 4.4);
+              c.lineTo(sx, sy + 7.4);
+              c.lineTo(sx - 3.6, sy + 4.4);
+              c.closePath();
+              c.fillStyle = isSel ? '#F0B43C' : '#C8AE74';
+              c.strokeStyle = 'rgba(8, 10, 12, 0.94)';
+              c.lineWidth = 1.0;
+              c.fill();
+              c.stroke();
             }
             if (isEnemy && show2dHpBar) {
               // Compact red chevron inside lower shield V strictly on hover / weapon aim / damaged (matches DOM shield chevron!)
@@ -6648,11 +6748,21 @@ export class Renderer {
             const visHpP = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
             const hpFrac = clamp((Number.isFinite(visHpP) ? visHpP : (u.hp || 0)) / Math.max(1, u.maxHp || 100), 0, 1);
             const hpW = Math.round(bw * hpFrac);
-            // Slim neat 3px HP bar under compact monochrome class icon
-            c.fillStyle = 'rgba(6, 8, 14, 0.86)';
+            // Slim crisp 3px horizontal red HP bar directly under badge (ZERO dots/circles!)
+            c.fillStyle = 'rgba(8, 10, 12, 0.92)';
             c.fillRect(bx - 1, by, bw + 2, 5);
-            c.fillStyle = unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a');
+            if (isSel && state.scenarioId !== 'bakhmut_polygon') {
+              c.strokeStyle = 'rgba(240, 180, 60, 0.88)';
+              c.lineWidth = 1.0;
+              c.strokeRect(bx - 1.5, by - 0.5, bw + 3, 6);
+            }
+            c.fillStyle = isBakhmutGraphiteAlly
+              ? (isAllyExhaustedOrDef ? '#9E3A3A' : '#D93838')
+              : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
             c.fillRect(bx, by + 1, hpW, 3);
+            if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
+              markerStats.allyRedHpBarsCount = (markerStats.allyRedHpBarsCount || 0) + 1;
+            }
             c.restore();
           }
 
@@ -6825,7 +6935,8 @@ export class Renderer {
           normLabel === normFullTag ||
           (normBaseTag.length >= 2 && normLabel.startsWith(normBaseTag)) ||
           isEquivDuplicate;
-        if (!isDuplicateName) {
+        const suppressOverviewBakhmutPlate = Boolean(state.scenarioId === 'bakhmut' && !this.renderer3d?.isSquadCamActive?.());
+        if (!isDuplicateName && !suppressOverviewBakhmutPlate) {
           ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
           const tw = Math.ceil(ctx.measureText(label).width + 16);
           const th = 22;
@@ -7924,7 +8035,8 @@ export class Renderer {
       const bObj = this.renderer3d?._buildings?.find((it) => it && it.gx === inaccBldg.x && it.gy === inaccBldg.y);
       const liftY = bObj ? Math.min((bObj.fullHeight || 1.9) + 0.25, 2.45) : 1.75;
       const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
-      if (bPt && bPt.visible) {
+      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut' && !this.renderer3d?.isSquadCamActive?.());
+      if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
         const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
         const isAllyBldg = inaccBldg.kind === 'building_ally';
         if (isAllyBldg) allyOccupiedTooltipRendered = reasonTxt;
@@ -7961,7 +8073,8 @@ export class Renderer {
       isInBounds(state, blkTile.x, blkTile.y)
     ) {
       const bPt = this.renderer3d.projectTileToScreen(state, blkTile.x, blkTile.y, 0.72);
-      if (bPt && bPt.visible) {
+      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut' && !this.renderer3d?.isSquadCamActive?.());
+      if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
         const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked', blkTile.params || {});
         const isAllyOcc = blkTile.kind === 'ally_occupied';
         if (isAllyOcc) allyOccupiedTooltipRendered = blkTxt;

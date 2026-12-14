@@ -1129,6 +1129,38 @@ export class TacticalCamera3D {
       };
     }
 
+    if (state?.scenarioId === 'bakhmut') {
+      // Stage 2.1b (v1.2-unified-3d): Low-angle (~24°) full 18x14 Bakhmut tactical overview with comfortable 4-side HUD margins
+      this.userCameraDistance = null;
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const targetGxB = (w - 1) * 0.5;
+      const targetGyB = (h - 1) * 0.5 + 0.85;
+      const gxI = clamp(Math.round(targetGxB), 0, w - 1);
+      const gyI = clamp(Math.round(targetGyB), 0, h - 1);
+      const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+      const bakhmutDist = 34.5;
+      const bakhmutPitch = 0.72;
+      this.homeTargetGx = targetGxB;
+      this.homeTargetGy = targetGyB;
+      this.homeElev = elevB || 0.2;
+      this.homeYaw = 0;
+      this.homePitch = bakhmutPitch;
+      this.homeDistance = bakhmutDist;
+      this.goalYaw = 0;
+      this.goalPitch = bakhmutPitch;
+      this.goalDistance = bakhmutDist;
+      this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+      if (immediate) this.snapToGoal(vw, vh);
+      return {
+        targetGx: this.homeTargetGx,
+        targetGy: this.homeTargetGy,
+        yaw: this.homeYaw,
+        pitch: this.homePitch,
+        distance: this.homeDistance
+      };
+    }
+
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
     let overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
@@ -1233,6 +1265,40 @@ export class TacticalCamera3D {
    */
   alignToFront(state, immediate = false, viewportW = 900, viewportH = 720) {
     this.setMapBounds(state?.width, state?.height);
+    if (state?.scenarioId === 'bakhmut') {
+      // Stage 2.1b (v1.2-unified-3d): Low-angle (~24°) full 18x14 Bakhmut tactical overview with comfortable 4-side HUD margins
+      const w = state?.width || 18;
+      const h = state?.height || 14;
+      this.userCameraDistance = null;
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const targetGxB = (w - 1) * 0.5;
+      const targetGyB = (h - 1) * 0.5 + 0.85;
+      const gxI = clamp(Math.round(targetGxB), 0, w - 1);
+      const gyI = clamp(Math.round(targetGyB), 0, h - 1);
+      const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+      const bakhmutDist = 34.5;
+      const bakhmutPitch = 0.72;
+      this.homeTargetGx = targetGxB;
+      this.homeTargetGy = targetGyB;
+      this.homeElev = elevB || 0.2;
+      this.homeYaw = 0;
+      this.homePitch = bakhmutPitch;
+      this.homeDistance = bakhmutDist;
+      this.goalYaw = 0;
+      this.goalPitch = bakhmutPitch;
+      this.goalDistance = bakhmutDist;
+      this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+      if (immediate) this.snapToGoal(vw, vh);
+      return {
+        targetGx: this.homeTargetGx,
+        targetGy: this.homeTargetGy,
+        yaw: this.homeYaw,
+        pitch: this.homePitch,
+        distance: this.homeDistance
+      };
+    }
+
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     this.homeTargetGx = pose.targetGx;
     this.homeTargetGy = pose.targetGy;

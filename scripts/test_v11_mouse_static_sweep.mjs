@@ -192,11 +192,12 @@ try {
     const loop = window.__gzLoop;
     loop.ui.renderTitleScreen();
     loop.setImmersionCamMode(false, { immediate: true });
-    document.getElementById('menu-route-bakhmut')?.click();
+    loop.ui.handlers.onQuickStartCampaign('bakhmut_polygon');
     const s = loop.state;
     const s0 = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
     s0.x = 2; s0.y = 8; s0.ap = 6;
     loop.selectUnitById(s0.uid, { silent: true });
+    loop.enterSquadCam(s0.uid, { silent: true });
     if (loop.renderer?.renderer3d?._squadCam) {
       loop.renderer.renderer3d._squadCam.phase = 'active';
       loop.renderer.renderer3d._squadCam.elapsedMs = 500;
@@ -394,11 +395,12 @@ try {
     const loop = window.__gzLoop;
     loop.ui.renderTitleScreen();
     loop.setImmersionCamMode(false, { immediate: true });
-    document.getElementById('menu-route-bakhmut')?.click();
+    loop.ui.handlers.onQuickStartCampaign('bakhmut_polygon');
     const s = loop.state;
     const s0 = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
     s0.x = 5; s0.y = 8; s0.ap = 6;
     loop.selectUnitById(s0.uid, { silent: true });
+    loop.enterSquadCam(s0.uid, { silent: true });
     const sc = loop.renderer.renderer3d._squadCam;
     if (sc) { sc.phase = 'active'; sc.elapsedMs = 500; sc.cardinalIdx = 0; sc.curForwardYaw = 0; sc.orbitDurationMs = 0; }
   });

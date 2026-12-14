@@ -30,7 +30,7 @@
         <header class="fp-brand-block aaa-brand-block">
           <h1 id="title-heading" class="fp-steel-logo">СЕРАЯ ЗОНА</h1>
           <div class="fp-logo-rule" aria-hidden="true"></div>
-          <div class="fp-subtitle aaa-subtitle" id="title-subtitle">2026 · ДЕМО-ПОЛИГОН ШТУРМА</div>
+          <div class="fp-subtitle aaa-subtitle" id="title-subtitle">2026 · ТАКТИЧЕСКИЙ 3D СИМУЛЯТОР</div>
         </header>
 
         <nav class="aaa-menu-nav" id="newbie-hero" aria-label="Главное меню">
@@ -38,29 +38,29 @@
             <span class="aaa-primary-title" id="menu-continue-label">ПРОДОЛЖИТЬ</span>
           </button>
 
-          <button class="aaa-menu-item aaa-menu-primary aaa-cta-solid" id="menu-route-bakhmut" data-demo-polygon-cta="1" type="button">
-            <span class="aaa-primary-title" id="menu-campaign-label">ИГРАТЬ · ПОЛИГОН ШТУРМА</span>
-            <span class="aaa-primary-sub" id="menu-campaign-sub">БАХМУТ · 3D ШТУРМ КВАРТАЛА</span>
+          <button class="aaa-menu-item aaa-menu-primary aaa-cta-solid" id="menu-route-bakhmut" type="button">
+            <span class="aaa-primary-title" id="menu-campaign-label">ИГРАТЬ · БАХМУТ</span>
+            <span class="aaa-primary-sub" id="menu-campaign-sub">3D ТАКТИЧЕСКИЙ БОЙ · ВСЕ ВОЙСКА</span>
           </button>
 
-          <div class="aaa-nav-divider hidden" aria-hidden="true"></div>
+          <div class="aaa-nav-divider" aria-hidden="true"></div>
 
-          <button class="aaa-menu-item hidden" id="menu-mode-briefing" type="button" aria-hidden="true">
+          <button class="aaa-menu-item" id="menu-mode-briefing" type="button">
             <span id="menu-briefing-label">СЦЕНАРИИ</span>
           </button>
-          <button class="aaa-menu-item hidden" id="hero-start-tut1-btn" type="button" aria-hidden="true">
+          <button class="aaa-menu-item" id="hero-start-tut1-btn" type="button">
             <span id="menu-training-label">ОБУЧЕНИЕ</span>
           </button>
-          <button class="aaa-menu-item hidden" id="menu-mode-hangar" type="button" aria-hidden="true">
+          <button class="aaa-menu-item" id="menu-mode-hangar" type="button">
             <span id="menu-hangar-label">АНГАР ТЕХНИКИ</span>
           </button>
           <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button" aria-hidden="true">
             <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
           </button>
-          <button class="aaa-menu-item hidden" id="menu-settings-btn" type="button" aria-hidden="true">
+          <button class="aaa-menu-item" id="menu-settings-btn" type="button">
             <span id="menu-settings-label">НАСТРОЙКИ</span>
           </button>
-          <button class="aaa-menu-item aaa-menu-ach-btn hidden" id="menu-achievements-btn" type="button" aria-hidden="true">
+          <button class="aaa-menu-item aaa-menu-ach-btn" id="menu-achievements-btn" type="button">
             <span id="menu-achievements-label">ДОСТИЖЕНИЯ</span>
             <span class="aaa-ach-pill" id="menu-achievements-count">0/7</span>
           </button>
@@ -656,7 +656,53 @@
             <canvas id="impact-cutaway-canvas" width="490" height="204"></canvas>
           </div>
           <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
-            <!-- Top-Left: Compact Turn & Targets Counter in 1px Amber Corner Brackets -->
+            <!-- Top-Left Corner: Large Tactical HQ / Support Panel (Overview only, auto-hidden in SquadCam) -->
+            <aside id="hud6a-hq" class="hud6a-hq hud-hq-support hidden" data-hud-id="hud-hq-support" role="toolbar" aria-label="HQ Support">
+              <div id="hud6a-hq-title" class="hud6a-hq-title">ШТАБ / ПОДДЕРЖКА</div>
+              <button id="hud6a-hq-sat" class="hud6a-hq-btn hud6a-hq-btn-sat is-sat-ready" data-hq="hq_satellite" type="button" aria-pressed="false">
+                <svg class="hud6a-hq-ico hud6a-hq-ico-sat" viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M4.2 9.4 A6.2 6.2 0 0 0 13.0 18.2 Z" />
+                  <line x1="8.6" y1="13.8" x2="12.4" y2="10.0" />
+                  <circle cx="13.1" cy="9.3" r="1.15" fill="currentColor" stroke="none" />
+                  <path d="M12.6 5.8 A4.8 4.8 0 0 1 16.6 9.8" />
+                  <path d="M12.2 3.1 A7.8 7.8 0 0 1 19.1 10.0" />
+                  <path d="M4.8 18.4 L7.3 15.3 L9.8 18.4" />
+                </svg>
+                <span class="hud6a-hq-text">
+                  <span id="hud6a-hq-sat-lbl" class="hud6a-hq-lbl">СПУТНИК</span>
+                  <span id="hud6a-hq-sat-sub" class="hud6a-hq-sub">РАЗВЕДКА · ГОТОВО</span>
+                </span>
+                <span class="hud6a-hq-dot" aria-hidden="true"></span>
+                <span id="hud6a-hq-sat-cnt" class="hud6a-hq-cnt hud6a-hq-sat-badge">4/4</span>
+              </button>
+              <button id="hud6a-hq-art" class="hud6a-hq-btn" data-hq="hq_artillery" type="button" aria-pressed="false">
+                <svg class="hud6a-hq-ico" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="6.8" y1="12.2" x2="17.2" y2="4.6" />
+                  <path d="M5.4 10.0 L9.4 13.6" />
+                  <circle cx="6.2" cy="14.6" r="2.6" />
+                  <line x1="2.2" y1="17.2" x2="5.0" y2="16.2" />
+                </svg>
+                <span class="hud6a-hq-text">
+                  <span id="hud6a-hq-art-lbl" class="hud6a-hq-lbl">АРТИЛЛЕРИЯ</span>
+                  <span id="hud6a-hq-art-sub" class="hud6a-hq-sub">ОБСТРЕЛ · ГОТОВО</span>
+                </span>
+                <span id="hud6a-hq-art-cnt" class="hud6a-hq-cnt">1</span>
+              </button>
+              <button id="hud6a-hq-msl" class="hud6a-hq-btn" data-hq="hq_missile" type="button" aria-pressed="false">
+                <svg class="hud6a-hq-ico" viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M16.8 3.2 C13.4 3.6 10.2 5.6 7.4 8.4 L5.4 10.4 L9.6 14.6 L11.6 12.6 C14.4 9.8 16.4 6.6 16.8 3.2 Z" />
+                  <path d="M6.4 9.4 L3.2 9.6 L4.6 12.0" />
+                  <path d="M10.6 13.6 L10.4 16.8 L8.0 15.4" />
+                  <line x1="4.4" y1="15.6" x2="2.6" y2="17.4" />
+                </svg>
+                <span class="hud6a-hq-text">
+                  <span id="hud6a-hq-msl-lbl" class="hud6a-hq-lbl">РАКЕТА</span>
+                  <span id="hud6a-hq-msl-sub" class="hud6a-hq-sub">УДАР · ГОТОВО</span>
+                </span>
+                <span id="hud6a-hq-msl-cnt" class="hud6a-hq-cnt">1</span>
+              </button>
+            </aside>
+
             <!-- Top-Center: Unified Defilade Allies vs Enemies + Turn Bar (No Duplicate Top-Left Counter) -->
             <div id="hud6a-tc" class="hud6a-tc" role="status" aria-live="polite">
               <span class="hud6a-brk hud6a-brk-tl" aria-hidden="true"></span>
@@ -743,11 +789,13 @@
                   <rect x="12.2" y="14.6" width="1.3" height="1.3" />
                 </svg>
               </button>
-              <button id="hud6a-btn-cam" class="hud6a-ico-btn" type="button" aria-pressed="false">
+              <button id="hud6a-btn-cam" class="hud6a-ico-btn hud6a-cam-toggle" type="button" aria-pressed="false">
                 <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
                   <rect x="2.5" y="5.5" width="10.5" height="9" />
                   <path d="M13 8.5 L17.5 6 V14 L13 11.5" />
                 </svg>
+                <span class="hud6a-cam-lbl" id="hud6a-btn-cam-lbl">ОТРЯД</span>
+                <kbd class="hud6a-cam-kbd">V</kbd>
               </button>
               <button id="hud6a-btn-sound" class="hud6a-ico-btn" type="button" aria-pressed="false">
                 <svg class="hud6a-ico-snd-on" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
@@ -778,22 +826,12 @@
               <canvas id="hud6a-minimap-cv" class="hud6a-minimap-cv" width="168" height="124"></canvas>
             </div>
 
-            <!-- Bottom-Left: All 4 Corner-Tucked Clickable Squad Cards (Always Clickable Even at 0 AP) -->
-            <nav id="hud6a-bl" class="hud6a-bl" aria-label="Squads"></nav>
+            <!-- Legacy Bottom-Left container (hidden in v1.2-unified-3d; squads moved to bottom center strip) -->
+            <nav id="hud6a-bl" class="hud6a-bl hidden" aria-hidden="true"></nav>
 
-            <!-- Bottom-Center: Frameless Tactics (F Defend, Tab Next Squad) Left of 3 1px Weapon Cards -->
+            <!-- Bottom-Center: Contextual Weapon Dock (SquadCam / Contact only) above Docked [F]/[Tab] + Unified 14-Squad Tray -->
             <div id="hud6a-bc" class="hud6a-bc" role="toolbar" aria-label="Tactics and Weapons">
-              <div id="hud6a-tactics" class="hud6a-tactics">
-                <button id="hud6a-tact-defend" class="hud6a-tact-item" type="button" aria-pressed="false">
-                  <span class="hud6a-key-mini">F</span>
-                  <span id="hud6a-tact-defend-lbl" class="hud6a-tact-lbl">Оборона</span>
-                </button>
-                <button id="hud6a-next-squad" class="hud6a-tact-item" type="button">
-                  <span class="hud6a-key-mini is-tab">Tab</span>
-                  <span id="hud6a-next-squad-lbl" class="hud6a-tact-lbl">Следующий отряд</span>
-                </button>
-              </div>
-              <div id="hud6a-weapons" class="hud6a-weapons" role="radiogroup" aria-label="Weapons">
+              <div id="hud6a-weapons" class="hud6a-weapons hidden" role="radiogroup" aria-label="Weapons">
                 <button id="hud6a-w-mg" class="hud6a-wcard is-active" data-weapon="mg" data-slot="1" type="button" aria-pressed="true">
                   <div class="hud6a-wcard-top">
                     <span class="hud6a-wkey">1</span>
@@ -851,11 +889,24 @@
                   </div>
                 </button>
               </div>
+              <div id="hud6a-base-row" class="hud6a-base-row">
+                <div id="hud6a-tactics" class="hud6a-tactics hud6a-tactics-docked">
+                  <button id="hud6a-tact-defend" class="hud6a-tact-item" type="button" aria-pressed="false">
+                    <span class="hud6a-key-mini">F</span>
+                    <span id="hud6a-tact-defend-lbl" class="hud6a-tact-lbl">Оборона</span>
+                  </button>
+                  <button id="hud6a-next-squad" class="hud6a-tact-item" type="button">
+                    <span class="hud6a-key-mini is-tab">Tab</span>
+                    <span id="hud6a-next-squad-lbl" class="hud6a-tact-lbl">Следующий</span>
+                  </button>
+                </div>
+                <nav id="hud6a-squad-strip" class="hud6a-squad-strip" aria-label="Squads"></nav>
+              </div>
             </div>
 
-            <!-- Bottom-Right: Prominent Tactical Brick-Red End Turn Control with 1px Border & Key Hint -->
+            <!-- Bottom-Right Corner: Clean End Turn Control ONLY -->
             <div id="hud6a-br" class="hud6a-br">
-              <button id="hud6a-end-turn" class="hud6a-end-turn" type="button">
+              <button id="hud6a-end-turn" class="hud6a-end-turn hud-end-turn" data-hud-id="hud-end-turn" type="button">
                 <span id="hud6a-end-turn-lbl" class="hud6a-end-lbl">КОНЕЦ ХОДА</span>
                 <span id="hud6a-end-turn-key" class="hud6a-end-key">Enter</span>
               </button>

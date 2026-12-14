@@ -504,8 +504,8 @@ function addShoreReedsCards3D(foliage, solid, x0, z0, x1, z1, getY, count, tint,
 
 // ── Detailed Soviet/Frontline Multi-Story Buildings (Deep Recessed Windows, Concrete Panels & Soot) ──
 
-function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0, warmWindowCtx = null) {
-  const snow = weather === 'winter_frost';
+function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng, fireAnchors, winGlowMb = null, quarterSeed = 0, warmWindowCtx = null, isBakhmutDark = false) {
+  const snow = weather === 'winter_frost' && !isBakhmutDark;
   const deepDarkRoom = [0.025, 0.030, 0.038];
   const coldGlass = [0.06, 0.085, 0.11];
   const qStyle = ((quarterSeed || 0) % 4 + 4) % 4;
@@ -517,12 +517,17 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       : qStyle === 2
         ? [1.05, 0.94, 0.90]
         : [0.94, 0.95, 0.96];
-  const tintQ = (c) => [Math.min(1, c[0] * qTint[0]), Math.min(1, c[1] * qTint[1]), Math.min(1, c[2] * qTint[2])];
+  const wallDarkScale = isBakhmutDark ? 0.86 : 1.0;
+  const tintQ = (c) => [
+    Math.min(1, c[0] * qTint[0] * wallDarkScale),
+    Math.min(1, c[1] * qTint[1] * wallDarkScale),
+    Math.min(1, c[2] * qTint[2] * wallDarkScale)
+  ];
   const enemyGlowAmber = [0.86, 0.20, 0.14];
   const enemyGlowRed = [0.72, 0.13, 0.10];
-  const roofCol = snow ? [0.64, 0.67, 0.71] : [0.20, 0.21, 0.23];
-  const frameCol = [0.24, 0.25, 0.26];
-  const lintelCol = [0.30, 0.31, 0.32];
+  const roofCol = snow ? [0.64, 0.67, 0.71] : (isBakhmutDark ? [0.116, 0.122, 0.136] : [0.20, 0.21, 0.23]);
+  const frameCol = isBakhmutDark ? [0.19, 0.20, 0.22] : [0.24, 0.25, 0.26];
+  const lintelCol = isBakhmutDark ? [0.24, 0.25, 0.27] : [0.30, 0.31, 0.32];
   let spawnedFire = false;
 
   // Deep recessed window niche helper: concrete lintel + sill + side jambs + dark room cavity + soot
@@ -668,7 +673,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
     // Stage 5 Node 1A: Removed flat featureless uniform trim blocks over brick windows so masonry & ambush hexes stay clean!
     addWindowRows(cx, baseY + 0.36, cz, w, h - 0.54, d, 3, 4, 7);
     // Broad flat-topped mansard/slate roof (top flat deck at y = h + 0.35) so rooftop garrison sits 100% solid!
-    mb.addBox(cx, baseY + h + 0.19, cz, w * 0.96, 0.32, d * 0.94, snow ? [0.66, 0.69, 0.72] : [0.23, 0.20, 0.19], {
+    mb.addBox(cx, baseY + h + 0.19, cz, w * 0.96, 0.32, d * 0.94, snow ? [0.66, 0.69, 0.72] : (isBakhmutDark ? [0.142, 0.126, 0.122] : [0.23, 0.20, 0.19]), {
       taperTopX: 0.68, taperTopZ: 0.58, topCol: roofCol, spec: 0.16
     });
     mb.addBox(cx + 0.38, baseY + h + 0.42, cz - 0.14, 0.20, 0.38, 0.20, shadeCol(brick, 0.82), { spec: 0.16 });
@@ -880,13 +885,15 @@ function addSteppeBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged
  *   - Sealed brick/concrete rubble barricade across front yard + heavy flat tar roof with vents
  *   - ZERO turquoise/green cover accents
  */
-function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng) {
-  const snow = weather === 'winter_frost';
-  const blindWall = variant % 2 === 0 ? [0.21, 0.23, 0.26] : [0.24, 0.23, 0.24];
-  const darkRib = [0.14, 0.15, 0.18];
-  const roofTar = snow ? [0.56, 0.60, 0.64] : [0.15, 0.16, 0.18];
-  const brickRubble = [0.34, 0.20, 0.16];
-  const concreteSlab = [0.28, 0.29, 0.30];
+function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng, isBakhmutDark = false) {
+  const snow = weather === 'winter_frost' && !isBakhmutDark;
+  const blindWall = isBakhmutDark
+    ? (variant % 2 === 0 ? [0.175, 0.192, 0.218] : [0.200, 0.192, 0.202])
+    : (variant % 2 === 0 ? [0.21, 0.23, 0.26] : [0.24, 0.23, 0.24]);
+  const darkRib = isBakhmutDark ? [0.11, 0.12, 0.145] : [0.14, 0.15, 0.18];
+  const roofTar = snow ? [0.56, 0.60, 0.64] : (isBakhmutDark ? [0.096, 0.104, 0.118] : [0.15, 0.16, 0.18]);
+  const brickRubble = isBakhmutDark ? [0.27, 0.16, 0.13] : [0.34, 0.20, 0.16];
+  const concreteSlab = isBakhmutDark ? [0.20, 0.21, 0.22] : [0.28, 0.29, 0.30];
 
   const w = variant === 2 ? 1.68 : 1.60;
   const d = variant === 2 ? 1.38 : 1.32;
@@ -1409,8 +1416,19 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const gridWetMask = new Uint8Array(NX * NZ);
   const gridNorm = new Float32Array(NX * NZ * 3);
 
+  const isBakhmutMainGround = state.scenarioId === 'bakhmut';
   const tileBaseColor = (tType, gx, gy) => {
     const vHash = 0.90 + (((gx * 73 + gy * 151 + rngBase) & 255) / 255) * 0.20;
+    if (isBakhmutMainGround) {
+      // Stage 2.1e: Darkened wet graphite asphalt, concrete foundation pads & damp soot-darkened Donbas earth (~30-38% darker)
+      if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return [0.095, 0.088, 0.078];
+      if (tType === 'road') return shadeCol([0.086, 0.092, 0.104], vHash);
+      if (tType === 'crater') return shadeCol([0.072, 0.068, 0.064], vHash);
+      if (tType === 'trench' || tType === 'minefield' || tType === 'bunker') return shadeCol([0.084, 0.078, 0.072], vHash);
+      if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return shadeCol([0.112, 0.118, 0.126], vHash);
+      if (tType === 'forest') return shadeCol([0.064, 0.070, 0.065], vHash);
+      return shadeCol([0.076, 0.080, 0.077], vHash);
+    }
     if (tType === 'water' || tType === 'bridge' || tType === 'pontoon') return pal.mudBank;
     if (tType === 'road') return isOpenSector ? shadeCol(pal.dirt, 1.08) : pal.road;
     if (tType === 'crater') return shadeCol(pal.dirt, 0.84);
@@ -1423,6 +1441,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   };
 
   const tileMatSpec = (tType) => {
+    if (isBakhmutMainGround) {
+      // Keep roads/pads >= 0.33 (pure wet asphalt/concrete in PBR_FRAG above shoulderBand) and soil <= 0.04 (below shoulderBand!)
+      if (tType === 'road') return 0.36;
+      if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return 0.33;
+      return 0.04;
+    }
     if (tType === 'road') return isOpenSector ? 0.08 : 0.30;
     if (tType === 'building' || tType === 'urban_block' || tType === 'ruins') return isOpenSector ? 0.09 : 0.15;
     return 0.06; // Raw Donbas soil / mud / autumn steppe grass
@@ -1663,8 +1687,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   // Covers full zoom 46..90 & 4-corner pan with ZERO black void drop-off (0 extra draw calls / 0 new samplers).
   const mapW = W * S;
   const mapH = H * S;
+  const isBakhmutMain = state.scenarioId === 'bakhmut';
   const isBakhmutLike =
-    state.scenarioId === 'bakhmut' ||
+    isBakhmutMain ||
     state.scenarioId === 'bakhmut_polygon' ||
     state.scenarioId === 'avdiivka' ||
     state.scenarioId === 'mariupol';
@@ -1673,19 +1698,25 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   const pad = isOpenSector ? 540 : 520;
   const hCol = isOpenSector
     ? shadeCol(pal.grass, 0.95)
-    : isBakhmutLike
-      ? [0.150, 0.166, 0.186]
-      : shadeCol(pal.grass, 0.84);
+    : isBakhmutMain
+      ? [0.044, 0.050, 0.066]
+      : isBakhmutLike
+        ? [0.150, 0.166, 0.186]
+        : shadeCol(pal.grass, 0.84);
   const midCol = isOpenSector
     ? shadeCol(pal.grass, 0.88)
-    : isBakhmutLike
-      ? [0.138, 0.156, 0.180]
-      : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
+    : isBakhmutMain
+      ? [0.038, 0.045, 0.062]
+      : isBakhmutLike
+        ? [0.138, 0.156, 0.180]
+        : [pal.grass[0] * 0.56 + 0.072, pal.grass[1] * 0.58 + 0.082, pal.grass[2] * 0.62 + 0.094];
   const farCol = isOpenSector
     ? [pal.grass[0] * 0.88 + 0.03, pal.grass[1] * 0.90 + 0.03, pal.grass[2] * 0.94 + 0.04]
-    : [0.132, 0.154, 0.182]; // Matches dark twilight urban atmospheric fogCol seamlessly!
-  const nearY = isOpenSector ? 0.02 : -0.02;
-  const skirtY = isOpenSector ? -0.10 : -0.14;
+    : isBakhmutMain
+      ? [0.035, 0.043, 0.063]
+      : [0.132, 0.154, 0.182]; // Matches dark twilight urban atmospheric fogCol seamlessly!
+  const nearY = isOpenSector ? 0.02 : (isBakhmutMain ? 0.0 : -0.02);
+  const skirtY = isOpenSector ? -0.10 : (isBakhmutMain ? -0.04 : -0.14);
   // Helper guaranteeing upward (+Y) face normal so sunlight illuminates horizon skirt & outskirts seamlessly!
   const addUpwardQuad = (p0, p1, p2, p3, col, spec, heat) => {
     const ux = p1[0] - p0[0], uz = p1[2] - p0[2];
@@ -1764,8 +1795,508 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   // Step 1/2: 360° Perimeter Twilight Backdrop & Fog-Shrouded Skyline Ring (0 new draw calls, 0 new shaders, 0 GC!)
   // Conceals bare map edges when orbiting 360° in ANY direction (including looking south behind starting squads).
+  let outerTexturedBuildingsCount = 0;
+  let outerBuildingMaxWidthM = 0;
+  let outerBuildingMinFloors = 99;
+  let outerBuildingMaxFloors = 0;
+  let southOuterMaxHeightM = 0;
+  let southOuterLowBuildingsCount = 0;
+  const outerBuildingsSides = { north: 0, south: 0, west: 0, east: 0 };
+  let perimeterFenceTriangles = 0;
   const horizonRng = makeRng3D(rngBase + 9187);
-  if (isUrbanHorizon) {
+  if (isUrbanHorizon && isBakhmutMain) {
+    // Stage 2.1e:
+    // 1) Real looped 5-9 story Soviet panel apartment blocks on ALL 4 sides (North, West, East & South rear behind fence)
+    //    in strict native 1-tile scale (1.60 x 1.30m corpus sections, individual apartment windows, balconies, entrance canopies,
+    //    parapets & elevator penthouses) using the native triplanar Soviet concrete panel PBR atlas (spec=0.16, 0 giant blocks, 0 stripes!).
+    // 2) Dark graphite outer asphalt street & courtyard microdistrict grid continuing radial & ring avenues on all 4 sides.
+    // 3) Slimmed physical PO-2 concrete plinth + angled steel Y-posts + barbed wire / Егоза coils (~1800-2400 triangles).
+    const fogTwilight = [0.035, 0.043, 0.063];
+    const outerYardCol = [0.050, 0.054, 0.062];
+    const outerCurbCol = [0.084, 0.089, 0.100];
+    const outerAsphCol = [0.062, 0.068, 0.080];
+    const outerExtent = 16.0;
+
+    // 4-side dark courtyard microdistrict ground pads around [0..mapW] x [0..mapH]
+    addUpwardQuad([-outerExtent, 0.004, -outerExtent], [mapW + outerExtent, 0.004, -outerExtent], [mapW + outerExtent, 0.004, -0.04], [-outerExtent, 0.004, -0.04], outerYardCol, 0.04, 0.02);
+    addUpwardQuad([-outerExtent, 0.004, mapH + 0.04], [mapW + outerExtent, 0.004, mapH + 0.04], [mapW + outerExtent, 0.004, mapH + outerExtent], [-outerExtent, 0.004, mapH + outerExtent], outerYardCol, 0.04, 0.02);
+    addUpwardQuad([-outerExtent, 0.004, -0.04], [-0.04, 0.004, -0.04], [-0.04, 0.004, mapH + 0.04], [-outerExtent, 0.004, mapH + 0.04], outerYardCol, 0.04, 0.02);
+    addUpwardQuad([mapW + 0.04, 0.004, -0.04], [mapW + outerExtent, 0.004, -0.04], [mapW + outerExtent, 0.004, mapH + 0.04], [mapW + 0.04, 0.004, mapH + 0.04], outerYardCol, 0.04, 0.02);
+
+    const emitOuterRoadStrip = (x0, z0, x1, z1, isHoriz, yBase = 0.010) => {
+      if (isHoriz) {
+        addUpwardQuad([x0, yBase, z0 - 0.88], [x1, yBase, z0 - 0.88], [x1, yBase, z0 + 0.88], [x0, yBase, z0 + 0.88], outerCurbCol, 0.33, 0.03);
+        addUpwardQuad([x0, yBase + 0.004, z0 - 0.64], [x1, yBase + 0.004, z0 - 0.64], [x1, yBase + 0.004, z0 + 0.64], [x0, yBase + 0.004, z0 + 0.64], outerAsphCol, 0.36, 0.03);
+      } else {
+        addUpwardQuad([x0 - 0.88, yBase, z0], [x0 + 0.88, yBase, z0], [x0 + 0.88, yBase, z1], [x0 - 0.88, yBase, z1], outerCurbCol, 0.33, 0.03);
+        addUpwardQuad([x0 - 0.64, yBase + 0.004, z0], [x0 + 0.64, yBase + 0.004, z0], [x0 + 0.64, yBase + 0.004, z1], [x0 - 0.64, yBase + 0.004, z1], outerAsphCol, 0.36, 0.03);
+      }
+    };
+
+    // Continue every internal perimeter road outward across the outer city blocks (all 4 sides)
+    const roadColsN = new Set();
+    const roadColsS = new Set();
+    const roadRowsW = new Set();
+    const roadRowsE = new Set();
+    for (let gx = 0; gx < W; gx++) {
+      const wx = (gx + 0.5) * S;
+      if (state.grid[0]?.[gx]?.type === 'road') {
+        roadColsN.add(gx);
+        emitOuterRoadStrip(wx, -outerExtent, wx, -0.02, false, 0.011);
+      }
+      if (state.grid[H - 1]?.[gx]?.type === 'road') {
+        roadColsS.add(gx);
+        emitOuterRoadStrip(wx, mapH + 0.02, wx, mapH + outerExtent, false, 0.011);
+      }
+    }
+    for (let gy = 0; gy < H; gy++) {
+      const wz = (gy + 0.5) * S;
+      if (state.grid[gy]?.[0]?.type === 'road') {
+        roadRowsW.add(gy);
+        emitOuterRoadStrip(-outerExtent, wz, -0.02, wz, true, 0.011);
+      }
+      if (state.grid[gy]?.[W - 1]?.type === 'road') {
+        roadRowsE.add(gy);
+        emitOuterRoadStrip(mapW + 0.02, wz, mapW + outerExtent, wz, true, 0.011);
+      }
+    }
+    // Looped microdistrict ring streets between Ring 0 and Ring 1 on all 4 sides (incl. South low-rise garage/depot service lanes!)
+    emitOuterRoadStrip(-outerExtent, -5.0, mapW + outerExtent, -5.0, true, 0.009);
+    emitOuterRoadStrip(-outerExtent, -10.2, mapW + outerExtent, -10.2, true, 0.009);
+    emitOuterRoadStrip(-outerExtent, mapH + 1.55, mapW + outerExtent, mapH + 1.55, true, 0.009);
+    emitOuterRoadStrip(-outerExtent, mapH + 5.35, mapW + outerExtent, mapH + 5.35, true, 0.009);
+    emitOuterRoadStrip(-5.0, -outerExtent, -5.0, mapH + outerExtent, false, 0.009);
+    emitOuterRoadStrip(-10.2, -outerExtent, -10.2, mapH + outerExtent, false, 0.009);
+    emitOuterRoadStrip(mapW + 5.0, -outerExtent, mapW + 5.0, mapH + outerExtent, false, 0.009);
+    emitOuterRoadStrip(mapW + 10.2, -outerExtent, mapW + 10.2, mapH + outerExtent, false, 0.009);
+
+    // Quarter facade palettes matching internal addBuildingVariant()
+    const outerPanelPalettes = [
+      [0.39, 0.40, 0.42], // Soviet concrete panel
+      [0.36, 0.38, 0.41], // Cold slate panel
+      [0.37, 0.25, 0.20], // Weathered Soviet brick/panel
+      [0.38, 0.37, 0.34]  // Ochre concrete quarter
+    ];
+    const mixToFog = (col, fogK) => [
+      col[0] * (1 - fogK) + fogTwilight[0] * fogK,
+      col[1] * (1 - fogK) + fogTwilight[1] * fogK,
+      col[2] * (1 - fogK) + fogTwilight[2] * fogK
+    ];
+    const pushWallWinQuad = (x0, y0, z0, x1, y1, z1, nx, ny, nz, col, spec, heat) => {
+      // Two triangles with explicit outward face normal
+      if (Math.abs(nz) > 0.5) {
+        if (nz > 0) {
+          solid.pushVertex(x0, y0, z0, 0, 0, 1, col, spec, heat);
+          solid.pushVertex(x1, y0, z0, 0, 0, 1, col, spec, heat);
+          solid.pushVertex(x1, y1, z0, 0, 0, 1, col, spec, heat);
+          solid.pushVertex(x0, y0, z0, 0, 0, 1, col, spec, heat);
+          solid.pushVertex(x1, y1, z0, 0, 0, 1, col, spec, heat);
+          solid.pushVertex(x0, y1, z0, 0, 0, 1, col, spec, heat);
+        } else {
+          solid.pushVertex(x1, y0, z0, 0, 0, -1, col, spec, heat);
+          solid.pushVertex(x0, y0, z0, 0, 0, -1, col, spec, heat);
+          solid.pushVertex(x0, y1, z0, 0, 0, -1, col, spec, heat);
+          solid.pushVertex(x1, y0, z0, 0, 0, -1, col, spec, heat);
+          solid.pushVertex(x0, y1, z0, 0, 0, -1, col, spec, heat);
+          solid.pushVertex(x1, y1, z0, 0, 0, -1, col, spec, heat);
+        }
+      } else if (nx > 0) {
+        solid.pushVertex(x0, y0, z1, 1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y0, z0, 1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z0, 1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y0, z1, 1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z0, 1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z1, 1, 0, 0, col, spec, heat);
+      } else {
+        solid.pushVertex(x0, y0, z0, -1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y0, z1, -1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z1, -1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y0, z0, -1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z1, -1, 0, 0, col, spec, heat);
+        solid.pushVertex(x0, y1, z0, -1, 0, 0, col, spec, heat);
+      }
+    };
+
+    const emitOuterPanelHouse = (bx, bz, rot90, floorsRaw, ringIdx, seedIdx, sideKey) => {
+      const floors = Math.max(5, Math.min(9, Math.round(floorsRaw)));
+      const w = rot90 ? 1.30 : 1.60;
+      const d = rot90 ? 1.60 : 1.30;
+      const h = 0.34 + floors * 0.96; // 5.14m (5-story) .. 8.98m (9-story), exact native floor scale!
+      const dim = ringIdx === 0
+        ? (0.48 + (seedIdx % 3) * 0.04) // 0.48..0.56
+        : (0.42 + (seedIdx % 2) * 0.03); // 0.42..0.45
+      const fogBlend = ringIdx === 0 ? 0.04 : 0.24;
+      const basePal = outerPanelPalettes[seedIdx % outerPanelPalettes.length];
+      const wallCol = mixToFog(shadeCol(basePal, dim), fogBlend);
+      const plinthCol = mixToFog(shadeCol(basePal, dim * 0.56), fogBlend);
+      const parapetCol = mixToFog(shadeCol(basePal, dim * 0.76), fogBlend);
+      const balcCol = mixToFog(shadeCol([0.33, 0.34, 0.36], dim * 0.88), fogBlend);
+      const roofCol = mixToFog([0.082, 0.088, 0.102], fogBlend);
+      const winVoid = mixToFog([0.016, 0.020, 0.028], fogBlend * 0.5);
+      const winGlass = mixToFog([0.032, 0.046, 0.064], fogBlend * 0.5);
+      const baseY = -0.04;
+
+      // 1. Grounded plinth + native 1.60x1.30 panel corpus (spec=0.16 activates native uTex0/uNorm0 concrete panel atlas!)
+      solid.addBox(bx, baseY - 0.08, bz, w + 0.06, 0.28, d + 0.06, plinthCol, { spec: 0.15, heat: 0.03 });
+      solid.addBox(bx, baseY + h * 0.5, bz, w, h, d, wallCol, { topCol: roofCol, spec: 0.16, heat: 0.05 });
+      // 2. Rooftop parapet & elevator machine-room penthouse
+      solid.addBox(bx, baseY + h + 0.06, bz, w + 0.07, 0.12, d + 0.07, parapetCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+      const phOx = rot90 ? -0.08 : -0.26;
+      const phOz = rot90 ? -0.26 : -0.08;
+      solid.addBox(bx + phOx, baseY + h + 0.28, bz + phOz, 0.44, 0.34, 0.42, parapetCol, { topCol: roofCol, spec: 0.15, heat: 0.04 });
+
+      // 3. Ground-floor Soviet concrete entrance doorway + visor canopy facing street
+      const faceSign = sideKey === 'south' ? -1 : 1;
+      if (!rot90) {
+        const dz = bz + faceSign * (d * 0.5 + 0.032);
+        pushWallWinQuad(bx - 0.22, baseY + 0.04, dz, bx + 0.22, baseY + 0.88, dz, 0, 0, faceSign, winVoid, 0.06, 0.02);
+        solid.addBox(bx, baseY + 0.94, bz + faceSign * (d * 0.5 + 0.12), 0.64, 0.055, 0.22, parapetCol, { spec: 0.15 });
+      } else {
+        const dxSign = sideKey === 'east' ? -1 : 1;
+        const dx = bx + dxSign * (w * 0.5 + 0.032);
+        pushWallWinQuad(dx, baseY + 0.04, bz - 0.22, dx, baseY + 0.88, bz + 0.22, dxSign, 0, 0, winVoid, 0.06, 0.02);
+        solid.addBox(bx + dxSign * (w * 0.5 + 0.12), baseY + 0.94, bz, 0.22, 0.055, 0.64, parapetCol, { spec: 0.15 });
+      }
+
+      // 4. Protruding 3D Soviet balcony shafts (2 vertical loggia columns on primary street facade — 2 boxes total per house!)
+      const loggiaH = Math.max(1.2, h - 1.28);
+      const loggiaCy = baseY + 0.98 + loggiaH * 0.5;
+      if (!rot90) {
+        const bzBalc = bz + faceSign * (d * 0.5 + 0.09);
+        solid.addBox(bx - 0.40, loggiaCy, bzBalc, 0.38, loggiaH, 0.15, balcCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+        solid.addBox(bx + 0.40, loggiaCy, bzBalc, 0.38, loggiaH, 0.15, balcCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+      } else {
+        const dxSign = sideKey === 'east' ? -1 : 1;
+        const bxBalc = bx + dxSign * (w * 0.5 + 0.09);
+        solid.addBox(bxBalc, loggiaCy, bz - 0.40, 0.15, loggiaH, 0.38, balcCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+        solid.addBox(bxBalc, loggiaCy, bz + 0.40, 0.15, loggiaH, 0.38, balcCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+      }
+
+      // 5. Individual rectangular apartment windows on all 4 facades (ZERO horizontal stripes!)
+      const colsZ = rot90 ? 3 : 4;
+      const colsX = rot90 ? 4 : 2;
+      const winSpanY = h - 0.48;
+      const stepY = winSpanY / floors;
+      const wh = stepY * 0.48;
+      const stepFront = (w * 0.80) / colsZ;
+      const wwFront = stepFront * 0.54;
+      const stepSide = (d * 0.76) / colsX;
+      const wwSide = stepSide * 0.54;
+      for (let fl = 0; fl < floors; fl++) {
+        const wy0 = baseY + 0.30 + stepY * (fl + 0.26);
+        const wy1 = wy0 + wh;
+        for (let ci = 0; ci < colsZ; ci++) {
+          const ox = -w * 0.40 + stepFront * (ci + 0.5);
+          const whash = (fl * 7 + ci * 13 + seedIdx * 5) % 11;
+          const colW = whash % 3 === 0 ? winVoid : winGlass;
+          const spW = whash % 3 === 0 ? 0.06 : 0.44;
+          const offOutZ = (!rot90 && (ci === 0 || ci === colsZ - 1) && fl >= 1) ? 0.175 : 0.032;
+          pushWallWinQuad(bx + ox - wwFront * 0.5, wy0, bz + (d * 0.5 + (faceSign > 0 ? offOutZ : 0.032)), bx + ox + wwFront * 0.5, wy1, bz + (d * 0.5 + (faceSign > 0 ? offOutZ : 0.032)), 0, 0, 1, colW, spW, 0.04);
+          pushWallWinQuad(bx + ox - wwFront * 0.5, wy0, bz - (d * 0.5 + (faceSign < 0 ? offOutZ : 0.032)), bx + ox + wwFront * 0.5, wy1, bz - (d * 0.5 + (faceSign < 0 ? offOutZ : 0.032)), 0, 0, -1, colW, spW, 0.04);
+        }
+        for (let ci = 0; ci < colsX; ci++) {
+          const oz = -d * 0.38 + stepSide * (ci + 0.5);
+          const whash = (fl * 5 + ci * 11 + seedIdx * 3) % 9;
+          const colW = whash % 2 === 0 ? winVoid : winGlass;
+          const dxSign = sideKey === 'east' ? -1 : 1;
+          const offOutX = (rot90 && (ci === 0 || ci === colsX - 1) && fl >= 1) ? 0.175 : 0.032;
+          pushWallWinQuad(bx + (w * 0.5 + (dxSign > 0 ? offOutX : 0.032)), wy0, bz + oz - wwSide * 0.5, bx + (w * 0.5 + (dxSign > 0 ? offOutX : 0.032)), wy1, bz + oz + wwSide * 0.5, 1, 0, 0, colW, 0.18, 0.04);
+          pushWallWinQuad(bx - (w * 0.5 + (dxSign < 0 ? offOutX : 0.032)), wy0, bz + oz - wwSide * 0.5, bx - (w * 0.5 + (dxSign < 0 ? offOutX : 0.032)), wy1, bz + oz + wwSide * 0.5, -1, 0, 0, colW, 0.18, 0.04);
+        }
+      }
+
+      outerTexturedBuildingsCount++;
+      if (sideKey && outerBuildingsSides[sideKey] != null) outerBuildingsSides[sideKey]++;
+      const maxDim = Math.max(w, d);
+      if (maxDim > outerBuildingMaxWidthM) outerBuildingMaxWidthM = maxDim;
+      if (floors < outerBuildingMinFloors) outerBuildingMinFloors = floors;
+      if (floors > outerBuildingMaxFloors) outerBuildingMaxFloors = floors;
+    };
+
+    const floorPattern = [5, 7, 5, 9, 6, 8, 5, 9, 7];
+
+    // North side (2 rings of 5-9 story Soviet panel houses across gx = -3..W+2, skipping continued roads & courtyard gaps)
+    for (let gx = -3; gx <= W + 2; gx++) {
+      if (roadColsN.has(gx)) continue;
+      const wx = (gx + 0.5) * S;
+      const hSeed = ((gx + 16) * 7 + 3) >>> 0;
+      if (hSeed % 4 !== 3) {
+        const fl0 = floorPattern[hSeed % floorPattern.length];
+        const zJitter = ((hSeed % 3) - 1) * 0.22;
+        emitOuterPanelHouse(wx, -2.55 + zJitter, (hSeed % 5 === 0), fl0, 0, hSeed, 'north');
+      }
+      const hSeed2 = ((gx + 20) * 11 + 5) >>> 0;
+      if (hSeed2 % 4 !== 2) {
+        const fl1 = floorPattern[(hSeed2 + 3) % floorPattern.length];
+        const zJitter2 = ((hSeed2 % 3) - 1) * 0.28;
+        emitOuterPanelHouse(wx, -7.60 + zJitter2, (hSeed2 % 6 === 0), Math.max(6, fl1), 1, hSeed2 + 7, 'north');
+      }
+    }
+
+    // Stage 2.1zh Node 2: Low 1-story Soviet outer rear structures along South edge (garages ГСК, low warehouses/depots,
+    // utility substations — strictly <= 2.4m top world Y so zero southern player squads are ever occluded in Overview!).
+    const emitOuterSouthLowBuilding = (bx, bz, kind, ringIdx, seedIdx) => {
+      const dim = ringIdx === 0
+        ? (0.47 + (seedIdx % 3) * 0.04) // 0.47..0.55
+        : (0.42 + (seedIdx % 2) * 0.03); // 0.42..0.45
+      const fogBlend = ringIdx === 0 ? 0.04 : 0.22;
+      const basePal = outerPanelPalettes[(seedIdx + kind) % outerPanelPalettes.length];
+      const wallCol = mixToFog(shadeCol(basePal, dim), fogBlend);
+      const plinthCol = mixToFog(shadeCol(basePal, dim * 0.56), fogBlend);
+      const trimCol = mixToFog(shadeCol(basePal, dim * 0.76), fogBlend);
+      const roofCol = mixToFog([0.078, 0.084, 0.098], fogBlend);
+      const gateCol = mixToFog([0.045, 0.052, 0.064], fogBlend * 0.6);
+      const winVoid = mixToFog([0.018, 0.024, 0.034], fogBlend * 0.5);
+      const baseY = -0.04;
+
+      let w = 1.60;
+      let d = 1.24;
+      let wallH = 1.68;
+      let maxTopY = 0;
+
+      if (kind === 0) {
+        // Paired 1-story Soviet brick/concrete garage cooperative bays (ГСК, maxTopY = 1.73m <= 2.40m)
+        w = 1.60;
+        d = 1.24;
+        wallH = 1.68;
+        solid.addBox(bx, baseY - 0.06, bz, w + 0.06, 0.22, d + 0.06, plinthCol, { spec: 0.15, heat: 0.03 });
+        solid.addBox(bx, baseY + wallH * 0.5, bz, w, wallH, d, wallCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+        solid.addBox(bx, baseY + wallH + 0.045, bz - 0.02, w + 0.06, 0.09, d + 0.08, trimCol, { topCol: roofCol, spec: 0.16, heat: 0.03 });
+        maxTopY = baseY + wallH + 0.09; // 1.73m
+        const fz = bz - (d * 0.5 + 0.028);
+        pushWallWinQuad(bx - 0.64, baseY + 0.04, fz, bx - 0.10, baseY + 1.32, fz, 0, 0, -1, gateCol, 0.28, 0.03);
+        pushWallWinQuad(bx + 0.10, baseY + 0.04, fz, bx + 0.64, baseY + 1.32, fz, 0, 0, -1, gateCol, 0.28, 0.03);
+      } else if (kind === 1) {
+        // Low 1-story Soviet concrete/brick warehouse / depot shed (Склад/Хозблок, maxTopY = 2.24m <= 2.40m)
+        w = 1.60;
+        d = 1.34;
+        wallH = 2.04;
+        solid.addBox(bx, baseY - 0.06, bz, w + 0.06, 0.24, d + 0.06, plinthCol, { spec: 0.15, heat: 0.03 });
+        solid.addBox(bx, baseY + wallH * 0.5, bz, w, wallH, d, wallCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+        solid.addBox(bx, baseY + wallH + 0.05, bz, w + 0.06, 0.10, d + 0.06, trimCol, { topCol: roofCol, spec: 0.16, heat: 0.03 });
+        solid.addBox(bx + 0.26, baseY + wallH + 0.17, bz + 0.08, 0.36, 0.14, 0.32, trimCol, { topCol: roofCol, spec: 0.15, heat: 0.03 });
+        maxTopY = baseY + wallH + 0.24; // 2.24m
+        const fz = bz - (d * 0.5 + 0.028);
+        const bzBack = bz + (d * 0.5 + 0.028);
+        pushWallWinQuad(bx - 0.44, baseY + 0.04, fz, bx + 0.18, baseY + 1.44, fz, 0, 0, -1, gateCol, 0.26, 0.03);
+        for (let wi = 0; wi < 3; wi++) {
+          const wx0 = bx - 0.58 + wi * 0.44;
+          pushWallWinQuad(wx0, baseY + 1.56, fz, wx0 + 0.28, baseY + 1.82, fz, 0, 0, -1, winVoid, 0.36, 0.04);
+          pushWallWinQuad(wx0, baseY + 1.56, bzBack, wx0 + 0.28, baseY + 1.82, bzBack, 0, 0, 1, winVoid, 0.36, 0.04);
+        }
+      } else {
+        // 1-story Soviet courtyard transformer substation / utility workshop (ТП, maxTopY = 1.94m <= 2.40m)
+        w = 1.38;
+        d = 1.16;
+        wallH = 1.88;
+        solid.addBox(bx, baseY - 0.06, bz, w + 0.06, 0.22, d + 0.06, plinthCol, { spec: 0.15, heat: 0.03 });
+        solid.addBox(bx, baseY + wallH * 0.5, bz, w, wallH, d, wallCol, { topCol: roofCol, spec: 0.16, heat: 0.04 });
+        solid.addBox(bx, baseY + wallH + 0.05, bz, w + 0.08, 0.10, d + 0.08, trimCol, { topCol: roofCol, spec: 0.16, heat: 0.03 });
+        maxTopY = baseY + wallH + 0.10; // 1.94m
+        const fz = bz - (d * 0.5 + 0.028);
+        pushWallWinQuad(bx - 0.24, baseY + 0.04, fz, bx + 0.24, baseY + 1.42, fz, 0, 0, -1, gateCol, 0.28, 0.03);
+        pushWallWinQuad(bx - 0.52, baseY + 1.18, fz, bx - 0.32, baseY + 1.56, fz, 0, 0, -1, winVoid, 0.12, 0.02);
+        pushWallWinQuad(bx + 0.32, baseY + 1.18, fz, bx + 0.52, baseY + 1.56, fz, 0, 0, -1, winVoid, 0.12, 0.02);
+      }
+
+      outerTexturedBuildingsCount++;
+      southOuterLowBuildingsCount++;
+      outerBuildingsSides.south++;
+      const maxDim = Math.max(w, d);
+      if (maxDim > outerBuildingMaxWidthM) outerBuildingMaxWidthM = maxDim;
+      if (maxTopY > southOuterMaxHeightM) southOuterMaxHeightM = maxTopY;
+    };
+
+    // South rear side: strictly 1-story low urban structures (garages, warehouses, utility sheds <= 2.24m <= 2.40m!)
+    // along two service-lane rows behind the PO-2 south fence so 100% of southern player squads stay crystal-clear!
+    for (let gx = -3; gx <= W + 2; gx++) {
+      if (roadColsS.has(gx)) continue;
+      const wx = (gx + 0.5) * S;
+      const sSeed = ((gx + 19) * 13 + 9) >>> 0;
+      if (sSeed % 5 !== 4) {
+        const kind0 = (sSeed % 4 === 0) ? 1 : (sSeed % 4 === 3 ? 2 : 0);
+        const zS0 = mapH + 3.45 + ((sSeed % 3) - 1) * 0.14;
+        emitOuterSouthLowBuilding(wx, zS0, kind0, 0, sSeed + 13);
+      }
+      const sSeed2 = ((gx + 23) * 9 + 4) >>> 0;
+      if (sSeed2 % 4 !== 3) {
+        const kind1 = (sSeed2 % 3 === 0) ? 1 : (sSeed2 % 3 === 1 ? 0 : 2);
+        const zS1 = mapH + 7.25 + ((sSeed2 % 3) - 1) * 0.18;
+        emitOuterSouthLowBuilding(wx, zS1, kind1, 1, sSeed2 + 21);
+      }
+    }
+
+    // West & East flanks (2 rings each of 5-9 story Soviet panel houses strictly within gy = -1..H-1, keeping z < mapH clear!)
+    for (let gy = -1; gy < H; gy++) {
+      const wz = (gy + 0.5) * S;
+      if (!roadRowsW.has(gy)) {
+        const wSeed = ((gy + 11) * 9 + 7) >>> 0;
+        if (wSeed % 4 !== 3) {
+          emitOuterPanelHouse(-2.55 + ((wSeed % 3) - 1) * 0.20, wz, (wSeed % 3 !== 0), floorPattern[wSeed % floorPattern.length], 0, wSeed + 31, 'west');
+        }
+        const wSeed2 = ((gy + 15) * 13 + 2) >>> 0;
+        if (wSeed2 % 3 !== 1) {
+          emitOuterPanelHouse(-7.60 + ((wSeed2 % 3) - 1) * 0.24, wz, (wSeed2 % 2 === 0), Math.max(6, floorPattern[(wSeed2 + 4) % floorPattern.length]), 1, wSeed2 + 37, 'west');
+        }
+      }
+      if (!roadRowsE.has(gy)) {
+        const eSeed = ((gy + 13) * 11 + 5) >>> 0;
+        if (eSeed % 4 !== 2) {
+          emitOuterPanelHouse(mapW + 2.55 + ((eSeed % 3) - 1) * 0.20, wz, (eSeed % 3 !== 0), floorPattern[(eSeed + 1) % floorPattern.length], 0, eSeed + 43, 'east');
+        }
+        const eSeed2 = ((gy + 17) * 7 + 8) >>> 0;
+        if (eSeed2 % 3 !== 2) {
+          emitOuterPanelHouse(mapW + 7.60 + ((eSeed2 % 3) - 1) * 0.24, wz, (eSeed2 % 2 === 0), Math.max(6, floorPattern[(eSeed2 + 5) % floorPattern.length]), 1, eSeed2 + 51, 'east');
+        }
+      }
+    }
+
+    // ── Optimized Physical PO-2 Concrete Plinth + Angled Steel Y-Posts + Barbed Wire / Егоза (~1800-2400 tris!) ──
+    const preFenceVerts = (solid.data?.length || 0) / 11;
+    const concreteCol = [0.165, 0.180, 0.198];
+    const concreteTop = [0.195, 0.212, 0.232];
+    const postCol = [0.135, 0.160, 0.188];
+    const wireColA = [0.39, 0.46, 0.52]; // #647684 muted cold steel
+    const wireColB = [0.48, 0.55, 0.61]; // #7A8D9C cold steel highlight
+    const fOff = 0.14;
+    const plinthH = 0.94;
+    const postH = 1.62;
+
+    const emitFenceEdgeRun = (countTiles, fixedCoord, isHoriz, outSign, isGateFn) => {
+      let runStart = -1;
+      const flushSpan = (sIdx, eIdx) => {
+        if (sIdx < 0 || eIdx <= sIdx) return;
+        const c0 = sIdx * S;
+        const c1 = eIdx * S;
+        const mid = (c0 + c1) * 0.5;
+        const spanLen = c1 - c0;
+        const cx = isHoriz ? mid : fixedCoord;
+        const cz = isHoriz ? fixedCoord : mid;
+        // Merged continuous PO-2 concrete plinth (with concreteTop coping) + 2 taut cold-steel barbed-wire strands + post-to-post Егоза coils
+        solid.addBox(cx, plinthH * 0.5, cz, isHoriz ? spanLen : 0.15, plinthH, isHoriz ? 0.15 : spanLen, concreteCol, { topCol: concreteTop, spec: 0.14 });
+        const wireShift = outSign * 0.06;
+        for (let si = 0; si < 2; si++) {
+          const wy = 1.16 + si * 0.42;
+          const wOff = wireShift * (si * 0.65);
+          const wCol = si === 1 ? wireColB : wireColA;
+          solid.addBox(
+            isHoriz ? cx : cx + wOff,
+            wy,
+            isHoriz ? cz + wOff : cz,
+            isHoriz ? spanLen : 0.030,
+            0.028,
+            isHoriz ? 0.030 : spanLen,
+            wCol,
+            { spec: 0.36, heat: 0.03 }
+          );
+        }
+        // Low-poly diamond-tilted concertina (Егоза) coils spanning cleanly between 2-tile steel Y-posts (~2100 total fence tris!)
+        const spanTiles = eIdx - sIdx;
+        const coilCount = Math.max(1, Math.ceil(spanTiles * 0.5));
+        const coilStep = spanLen / coilCount;
+        const coilLen = Math.min(1.74, coilStep * 0.86);
+        for (let ci = 0; ci < coilCount; ci++) {
+          const mc = c0 + (ci + 0.5) * coilStep;
+          if (isHoriz) {
+            solid.addBox(mc, 1.38, cz + wireShift * 0.45, coilLen, 0.21, 0.21, (ci & 1) === 0 ? wireColB : wireColA, { rotX: 0.785, spec: 0.38 });
+          } else {
+            solid.addBox(cx + wireShift * 0.45, 1.38, mc, 0.21, 0.21, coilLen, (ci & 1) === 0 ? wireColB : wireColA, { rotZ: 0.785, spec: 0.38 });
+          }
+        }
+      };
+
+      for (let ti = 0; ti < countTiles; ti++) {
+        if (isGateFn(ti)) {
+          flushSpan(runStart, ti);
+          runStart = -1;
+          const g0 = ti * S;
+          const g1 = (ti + 1) * S;
+          if (isHoriz) {
+            solid.addBox(g0 + 0.32, 0.28, fixedCoord, 0.56, 0.56, 0.30, concreteCol, { topCol: concreteTop, spec: 0.14 });
+            solid.addBox(g1 - 0.32, 0.28, fixedCoord, 0.56, 0.56, 0.30, concreteCol, { topCol: concreteTop, spec: 0.14 });
+          } else {
+            solid.addBox(fixedCoord, 0.28, g0 + 0.32, 0.30, 0.56, 0.56, concreteCol, { topCol: concreteTop, spec: 0.14 });
+            solid.addBox(fixedCoord, 0.28, g1 - 0.32, 0.30, 0.56, 0.56, concreteCol, { topCol: concreteTop, spec: 0.14 });
+          }
+        } else if (runStart < 0) {
+          runStart = ti;
+        }
+      }
+      flushSpan(runStart, countTiles);
+    };
+
+    const emitSteelYPost = (px, pz, isHoriz, outSign, isCorner) => {
+      const pw = isCorner ? 0.15 : 0.10;
+      solid.addBox(px, postH * 0.5, pz, pw, postH, pw, postCol, { spec: 0.28 });
+      // Angled top Y-arm bracket supporting barbed wire
+      const armShift = outSign * 0.08;
+      if (isHoriz) {
+        solid.addBox(px, postH + 0.10, pz + armShift, 0.08, 0.28, 0.08, postCol, { rotX: outSign * 0.52, spec: 0.28 });
+      } else {
+        solid.addBox(px + armShift, postH + 0.10, pz, 0.08, 0.28, 0.08, postCol, { rotZ: -outSign * 0.52, spec: 0.28 });
+      }
+    };
+
+    emitFenceEdgeRun(W, -fOff, true, -1, (gx) => roadColsN.has(gx));
+    emitFenceEdgeRun(W, mapH + fOff, true, 1, (gx) => roadColsS.has(gx));
+    emitFenceEdgeRun(H, -fOff, false, -1, (gy) => roadRowsW.has(gy));
+    emitFenceEdgeRun(H, mapW + fOff, false, 1, (gy) => roadRowsE.has(gy));
+
+    for (let gx = 0; gx <= W; gx += 2) {
+      const isCorner = gx === 0 || gx === W;
+      emitSteelYPost(gx * S, -fOff, true, -1, isCorner);
+      emitSteelYPost(gx * S, mapH + fOff, true, 1, isCorner);
+    }
+    for (let gy = 2; gy < H; gy += 2) {
+      emitSteelYPost(-fOff, gy * S, false, -1, false);
+      emitSteelYPost(mapW + fOff, gy * S, false, 1, false);
+    }
+    perimeterFenceTriangles = Math.round((((solid.data?.length || 0) / 11) - preFenceVerts) / 3);
+
+    // Keep restrained neutral cold-steel ground contour (#5A7382) flush outside the concrete plinth
+    const lineCol = [0.155, 0.195, 0.222];
+    const brkCol = [0.215, 0.270, 0.308];
+    const py = 0.045;
+    const lw = 0.09;
+    const off = 0.08;
+    // 4 thin perimeter lines
+    addUpwardQuad([-off, py, -off], [mapW + off, py, -off], [mapW + off, py, -off + lw], [-off, py, -off + lw], lineCol, 0.08, 0.04);
+    addUpwardQuad([-off, py, mapH + off - lw], [mapW + off, py, mapH + off - lw], [mapW + off, py, mapH + off], [-off, py, mapH + off], lineCol, 0.08, 0.04);
+    addUpwardQuad([-off, py, -off], [-off + lw, py, -off], [-off + lw, py, mapH + off], [-off, py, mapH + off], lineCol, 0.08, 0.04);
+    addUpwardQuad([mapW + off - lw, py, -off], [mapW + off, py, -off], [mapW + off, py, mapH + off], [mapW + off - lw, py, mapH + off], lineCol, 0.08, 0.04);
+    // 4 subtle corner brackets (┌ ┐ └ ┘)
+    const bl = 1.9;
+    const bwT = 0.15;
+    const pyB = 0.052;
+    const corners = [
+      [-off, -off, 1, 1],
+      [mapW + off, -off, -1, 1],
+      [-off, mapH + off, 1, -1],
+      [mapW + off, mapH + off, -1, -1]
+    ];
+    for (let ci = 0; ci < corners.length; ci++) {
+      const [cx, cz, sx, sz] = corners[ci];
+      const hx0 = Math.min(cx, cx + sx * bl), hx1 = Math.max(cx, cx + sx * bl);
+      const hz0 = Math.min(cz, cz + sz * bwT), hz1 = Math.max(cz, cz + sz * bwT);
+      addUpwardQuad([hx0, pyB, hz0], [hx1, pyB, hz0], [hx1, pyB, hz1], [hx0, pyB, hz1], brkCol, 0.10, 0.05);
+      const vx0 = Math.min(cx, cx + sx * bwT), vx1 = Math.max(cx, cx + sx * bwT);
+      const vz0 = Math.min(cz, cz + sz * bl), vz1 = Math.max(cz, cz + sz * bl);
+      addUpwardQuad([vx0, pyB, vz0], [vx1, pyB, vz0], [vx1, pyB, vz1], [vx0, pyB, vz1], brkCol, 0.10, 0.05);
+    }
+    // Micro-tick marks every 2 tiles along N/S/W/E perimeter
+    const tickLen = 0.36;
+    const tickW = 0.06;
+    for (let tx = 2; tx < W; tx += 2) {
+      const wxT = tx * S;
+      addUpwardQuad([wxT - tickW * 0.5, pyB, -off - tickLen], [wxT + tickW * 0.5, pyB, -off - tickLen], [wxT + tickW * 0.5, pyB, -off], [wxT - tickW * 0.5, pyB, -off], brkCol, 0.08, 0.04);
+      addUpwardQuad([wxT - tickW * 0.5, pyB, mapH + off], [wxT + tickW * 0.5, pyB, mapH + off], [wxT + tickW * 0.5, pyB, mapH + off + tickLen], [wxT - tickW * 0.5, pyB, mapH + off + tickLen], brkCol, 0.08, 0.04);
+    }
+    for (let tz = 2; tz < H; tz += 2) {
+      const wzT = tz * S;
+      addUpwardQuad([-off - tickLen, pyB, wzT - tickW * 0.5], [-off, pyB, wzT - tickW * 0.5], [-off, pyB, wzT + tickW * 0.5], [-off - tickLen, pyB, wzT + tickW * 0.5], brkCol, 0.08, 0.04);
+      addUpwardQuad([mapW + off, pyB, wzT - tickW * 0.5], [mapW + off + tickLen, pyB, wzT - tickW * 0.5], [mapW + off + tickLen, pyB, wzT + tickW * 0.5], [mapW + off, pyB, wzT + tickW * 0.5], brkCol, 0.08, 0.04);
+    }
+  } else if (isUrbanHorizon) {
     const wallSilA = [0.135, 0.150, 0.174];
     const wallSilB = [0.155, 0.168, 0.190];
     const bermSil = [0.145, 0.158, 0.176];
@@ -2069,32 +2600,45 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           isType(gx + 1, gy, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy - 1, ['building', 'urban_block', 'ruins']) ||
           isType(gx, gy + 1, ['building', 'urban_block', 'ruins']);
-        const shoulderCol = weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17];
-        // Stage 3: Calmed central asphalt & weathered road markings/zebra contrast + compressed road Y-stack (0.008..0.037)
+        const shoulderCol = isBakhmutMain
+          ? [0.106, 0.112, 0.122]
+          : (weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17]);
+        const shoulderSpec = isBakhmutMain ? 0.33 : 0.08;
+        // Stage 3 + Stage 2.1e: Darkened wet graphite asphalt & weathered road markings on bakhmut (~30-35% darker)
         // so green movement cells & dark soldier silhouettes read cleanly and scorches at yOffset <= 0.048m never float!
-        const calmAsphaltCol = [pal.road[0] * 0.90, pal.road[1] * 0.92, pal.road[2] * 0.94];
-        const edgeMarkCol = [0.31, 0.33, 0.34];
+        const calmAsphaltCol = isBakhmutMain
+          ? [0.076, 0.082, 0.094]
+          : [pal.road[0] * 0.90, pal.road[1] * 0.92, pal.road[2] * 0.94];
+        const calmAsphaltSpec = isBakhmutMain ? 0.36 : 0.22;
+        const edgeMarkCol = isBakhmutMain ? [0.175, 0.185, 0.196] : [0.31, 0.33, 0.34];
+        const edgeMarkSpec = isBakhmutMain ? 0.33 : 0.14;
+        const rutDarkCol = isBakhmutMain ? [0.054, 0.058, 0.066] : [0.13, 0.13, 0.14];
+        const rutDarkSpec = isBakhmutMain ? 0.38 : 0.24;
+        const rutWetCol = isBakhmutMain ? [0.060, 0.074, 0.090] : [0.12, 0.15, 0.18];
+        const centerLineCol = isBakhmutMain ? [0.205, 0.195, 0.140] : [0.34, 0.32, 0.22];
+        const centerLineSpec = isBakhmutMain ? 0.33 : 0.15;
+        const zebraStripeCol = isBakhmutMain ? [0.175, 0.182, 0.192] : [0.30, 0.31, 0.32];
         const frostRimCol = [0.51, 0.55, 0.60];
         const frostJitter = (((gx * 19 + gy * 31) % 5) - 2) * 0.012;
         const frostHalfW = 0.072 + ((gx * 7 + gy * 13) % 3) * 0.012;
 
         if (horiz || !vert) {
-          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.008, shoulderCol, 0.08);
-          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
-          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, 0.22);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
-          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.098, sampleGroundY, 0.034, [0.13, 0.13, 0.14], 0.24);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
-          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.038, sampleGroundY, 0.036, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx - hs, cz, cx + hs, cz, 0.94, sampleGroundY, 0.008, shoulderCol, shoulderSpec);
+          addConformingRoadQuad(solid, cx - hs, cz, cx, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, calmAsphaltSpec);
+          addConformingRoadQuad(solid, cx, cz, cx + hs, cz, 0.68, sampleGroundY, 0.018, calmAsphaltCol, calmAsphaltSpec);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz - 0.56, cx + hs * 0.96, cz - 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, edgeMarkSpec);
+          addConformingRoadQuad(solid, cx - hs * 0.96, cz + 0.56, cx + hs * 0.96, cz + 0.56, 0.024, sampleGroundY, 0.033, edgeMarkCol, edgeMarkSpec);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz - 0.30, cx + hs * 0.94, cz - 0.30, 0.098, sampleGroundY, 0.034, rutDarkCol, rutDarkSpec);
+          addConformingRoadQuad(solid, cx - hs * 0.94, cz + 0.30, cx + hs * 0.94, cz + 0.30, 0.098, sampleGroundY, 0.034, rutDarkCol, rutDarkSpec);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz - 0.30, cx + hs * 0.88, cz - 0.30, 0.038, sampleGroundY, 0.036, rutWetCol, 0.36);
+          addConformingRoadQuad(solid, cx - hs * 0.88, cz + 0.30, cx + hs * 0.88, cz + 0.30, 0.038, sampleGroundY, 0.036, rutWetCol, 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.032, sampleGroundY, 0.035, [0.34, 0.32, 0.22], 0.15);
-            // Matte snow/frost rim along outer sidewalks/curbs ONLY (central roadway stays dark!)
-            if (!isType(gx, gy - 1, ['road', 'bridge'])) {
+            addConformingRoadQuad(solid, cx - 0.36, cz, cx + 0.36, cz, 0.032, sampleGroundY, 0.035, centerLineCol, centerLineSpec);
+            // Matte snow/frost rim along outer sidewalks/curbs ONLY (omitted on dark damp Bakhmut!)
+            if (!isBakhmutMain && !isType(gx, gy - 1, ['road', 'bridge'])) {
               addConformingRoadQuad(snowRim, cx - hs * 0.95, cz - (0.91 + frostJitter), cx + hs * 0.95, cz - (0.91 - frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
-            if (!isType(gx, gy + 1, ['road', 'bridge'])) {
+            if (!isBakhmutMain && !isType(gx, gy + 1, ['road', 'bridge'])) {
               addConformingRoadQuad(snowRim, cx - hs * 0.95, cz + (0.91 - frostJitter), cx + hs * 0.95, cz + (0.91 + frostJitter), frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
           }
@@ -2107,21 +2651,21 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
         if (vert) {
           const vertAsphY = isIntersection ? 0.021 : 0.018;
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.010, shoulderCol, 0.08);
-          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
-          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, 0.22);
-          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, 0.14);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, [0.13, 0.13, 0.14], 0.24);
-          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
-          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, [0.12, 0.15, 0.18], 0.36);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz + hs, 0.94, sampleGroundY, 0.010, shoulderCol, shoulderSpec);
+          addConformingRoadQuad(solid, cx, cz - hs, cx, cz, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, calmAsphaltSpec);
+          addConformingRoadQuad(solid, cx, cz, cx, cz + hs, 0.68, sampleGroundY, vertAsphY, calmAsphaltCol, calmAsphaltSpec);
+          addConformingRoadQuad(solid, cx - 0.56, cz - hs * 0.96, cx - 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, edgeMarkSpec);
+          addConformingRoadQuad(solid, cx + 0.56, cz - hs * 0.96, cx + 0.56, cz + hs * 0.96, 0.024, sampleGroundY, vertAsphY + 0.015, edgeMarkCol, edgeMarkSpec);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.94, cx - 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, rutDarkCol, rutDarkSpec);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.94, cx + 0.30, cz + hs * 0.94, 0.098, sampleGroundY, vertAsphY + 0.016, rutDarkCol, rutDarkSpec);
+          addConformingRoadQuad(solid, cx - 0.30, cz - hs * 0.88, cx - 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, rutWetCol, 0.36);
+          addConformingRoadQuad(solid, cx + 0.30, cz - hs * 0.88, cx + 0.30, cz + hs * 0.88, 0.038, sampleGroundY, vertAsphY + 0.018, rutWetCol, 0.36);
           if (!isIntersection) {
-            addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.032, sampleGroundY, vertAsphY + 0.017, [0.34, 0.32, 0.22], 0.15);
-            if (!isType(gx - 1, gy, ['road', 'bridge'])) {
+            addConformingRoadQuad(solid, cx, cz - 0.36, cx, cz + 0.36, 0.032, sampleGroundY, vertAsphY + 0.017, centerLineCol, centerLineSpec);
+            if (!isBakhmutMain && !isType(gx - 1, gy, ['road', 'bridge'])) {
               addConformingRoadQuad(snowRim, cx - (0.91 + frostJitter), cz - hs * 0.95, cx - (0.91 - frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
-            if (!isType(gx + 1, gy, ['road', 'bridge'])) {
+            if (!isBakhmutMain && !isType(gx + 1, gy, ['road', 'bridge'])) {
               addConformingRoadQuad(snowRim, cx + (0.91 - frostJitter), cz - hs * 0.95, cx + (0.91 + frostJitter), cz + hs * 0.95, frostHalfW, sampleGroundY, 0.025, frostRimCol, 0.06);
             }
           }
@@ -2150,9 +2694,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         if (nearUrban && (isIntersection || (gx + gy) % 4 === 0)) {
           for (let s = -0.36; s <= 0.37; s += 0.18) {
             if (vert) {
-              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.042, sampleGroundY, 0.037, [0.30, 0.31, 0.32], 0.14);
+              addConformingRoadQuad(solid, cx + s, cz - 0.84, cx + s, cz - 0.58, 0.042, sampleGroundY, 0.037, zebraStripeCol, edgeMarkSpec);
             } else {
-              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.042, sampleGroundY, 0.037, [0.30, 0.31, 0.32], 0.14);
+              addConformingRoadQuad(solid, cx - 0.84, cz + s, cx - 0.58, cz + s, 0.042, sampleGroundY, 0.037, zebraStripeCol, edgeMarkSpec);
             }
           }
         }
@@ -2423,12 +2967,12 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               worldCz: cz,
               usedOnThisBldg: false
             };
-            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed, warmWindowCtx);
+            addBuildingVariant(bMb, 0, 0, 0, variant, weather, isDamaged, rng, bFires, winGlowMb, quarterSeed, warmWindowCtx, isBakhmutMain);
             const urbFloors = variant === 0 ? (isDamaged ? 4 : 5) : variant === 1 ? 3 : variant === 2 ? 2 : 4;
             if (urbFloors > maxBuildingFloorsObserved) maxBuildingFloorsObserved = urbFloors;
           }
         } else {
-          blockFullH = addUrbanBlockVariant(bMb, 0, 0, 0, variant, weather, rng) || 2.95;
+          blockFullH = addUrbanBlockVariant(bMb, 0, 0, 0, variant, weather, rng, isBakhmutMain) || 2.95;
         }
         for (let fi = 0; fi < bFires.length; fi++) {
           const bf = bFires[fi];
@@ -2502,7 +3046,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
                         wing2: { cxOff: -0.36, czOff: 0.28, w: 0.88, d: 0.78, yOff: (isDamaged ? 4.10 : 4.95) * 0.88 + 0.024 }
                       }
                     };
-        if (!isOpenSector) {
+        if (!isOpenSector && !isBakhmutMain) {
           const plinthRimY = topY + 0.030;
           const rimCol = [0.54, 0.58, 0.63];
           if (isEnterable && variant === 3) {
@@ -3146,6 +3690,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       maxBuildingFloors: maxBuildingFloorsObserved,
       hasContinuousSteppeGrid: isOpenSector,
       decorativeFlagsCount,
+      outerTexturedBuildingsCount,
+      outerBuildingsSides,
+      outerBuildingMaxWidthM: +outerBuildingMaxWidthM.toFixed(2),
+      outerBuildingMinFloors: outerBuildingMinFloors <= 20 ? outerBuildingMinFloors : 0,
+      outerBuildingMaxFloors,
+      southOuterLowBuildingsCount,
+      southOuterMaxHeightM: +southOuterMaxHeightM.toFixed(2),
+      perimeterFenceTriangles,
       overheadWireCount,
       wireSpansCount,
       floatingWiresCount,

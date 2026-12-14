@@ -69,7 +69,7 @@ try {
     const { t } = await import('./src/i18n.js');
 
     loop.ui.renderTitleScreen();
-    document.getElementById('menu-route-bakhmut')?.click();
+    loop.ui.handlers.onQuickStartCampaign('bakhmut_polygon');
 
     const s = loop.state;
     const r = loop.renderer;
@@ -276,7 +276,7 @@ try {
         memTurn10 = readMemSample();
       }
 
-      // 2. Enter SquadCam inside polygon street if not already inside
+      // 2. Move squad into polygon street, verify NO forced auto-dive on Turn 1, then manually toggle SquadCam
       if (sq1.y >= 9) {
         const targetEntry = { x: sq1.x, y: 8 };
         if (s.grid[targetEntry.y]?.[targetEntry.x] && !s.units.some((o) => o && o.alive && o.x === targetEntry.x && o.y === targetEntry.y)) {
@@ -286,6 +286,18 @@ try {
           pump(14, 36);
           visitedTiles.add(`${sq1.x},${sq1.y}`);
         }
+      }
+      if (turnIdx === 1) {
+        if (r3d.isSquadCamActive()) {
+          failures.push('turn1:unexpected_auto_squadcam_dive');
+        }
+        const camBtn = document.getElementById('hud6a-btn-cam');
+        if (camBtn) camBtn.click();
+        else loop.enterSquadCam?.(sq1.uid, { silent: true });
+        pump(6, 36);
+      } else if (!r3d.isSquadCamActive()) {
+        loop.enterSquadCam?.(sq1.uid, { silent: true });
+        pump(4, 36);
       }
       if (r3d._squadCam && r3d._squadCam.phase !== 'active' && r3d.isSquadCamActive()) {
         r3d._squadCam.phase = 'active';
