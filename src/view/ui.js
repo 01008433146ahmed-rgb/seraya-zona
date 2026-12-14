@@ -5243,8 +5243,21 @@ export class UIManager {
               '<circle cx="19.5" cy="17.5" r="1.6" fill="currentColor"/>' +
             '</svg>';
           }
-          if (tid === 'fpv' || tid === 'fpv_fiber' || tid === 'bmb') {
-            // Tactical quadcopter UAV: fuselage + camera pod + 4 swept arms + rotor discs
+          if (tid === 'fpv_fiber') {
+            // Fiber-Optic UAV (`БПЛА-ОПТ`): quadcopter + thin wavy fiber-optic tether descending underneath
+            return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
+              '<line x1="9" y1="8.5" x2="27" y2="21.5" stroke-width="1.75"/><line x1="27" y1="8.5" x2="9" y2="21.5" stroke-width="1.75"/>' +
+              '<rect x="13.8" y="11.2" width="8.4" height="7.6" rx="1.6" fill="currentColor" fill-opacity="0.44"/>' +
+              '<circle cx="18" cy="15" r="1.8" fill="currentColor"/>' +
+              '<ellipse cx="8.2" cy="7.6" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
+              '<ellipse cx="27.8" cy="7.6" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
+              '<ellipse cx="8.2" cy="22.2" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
+              '<ellipse cx="27.8" cy="22.2" rx="4.0" ry="2.0" fill="currentColor" fill-opacity="0.18"/>' +
+              '<path d="M18 19.2 C15.2 22.0, 21.0 24.4, 17.6 27.4 C15.4 29.3, 19.6 31.2, 18.2 33.4" stroke-width="1.45" stroke-linecap="round"/>' +
+            '</svg>';
+          }
+          if (tid === 'fpv' || tid === 'bmb') {
+            // Standard FPV / UAV (`БПЛА`): clean quadcopter without optical tether
             return '<svg class="hud6a-sq-tile-svg" viewBox="0 0 36 36" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">' +
               '<line x1="9" y1="10.5" x2="27" y2="25.5" stroke-width="1.8"/><line x1="27" y1="10.5" x2="9" y2="25.5" stroke-width="1.8"/>' +
               '<rect x="13.5" y="13.5" width="9" height="9" rx="1.8" fill="currentColor" fill-opacity="0.42"/>' +
@@ -5305,21 +5318,22 @@ export class UIManager {
             '<line x1="26.2" y1="14.5" x2="28.8" y2="13.8" stroke-width="1.4"/>' +
           '</svg>';
         };
-        const roleLabelFor = (u, idx1) => {
+        const roleLabelFor = (u) => {
           const tid = u.typeId;
-          if (tid === 'ass') return `${t(lang, 'hud6a.role_ass')}-${idx1}`;
-          if (tid === 'inf') return `${t(lang, 'hud6a.role_inf')}-${idx1}`;
+          if (tid === 'ass') return t(lang, 'hud6a.role_ass');
+          if (tid === 'inf') return t(lang, 'hud6a.role_inf');
           if (tid === 'tnk') return t(lang, 'hud6a.role_tnk');
           if (tid === 'apc' || tid === 'ifv') return t(lang, 'hud6a.role_apc');
           if (tid === 'mor') return t(lang, 'hud6a.role_mor');
           if (tid === 'mrl') return t(lang, 'hud6a.role_mrl');
-          if (tid === 'fpv' || tid === 'fpv_fiber' || tid === 'bmb') return t(lang, 'hud6a.role_fpv');
+          if (tid === 'fpv_fiber') return t(lang, 'hud6a.role_fpv_fiber');
+          if (tid === 'fpv' || tid === 'bmb') return t(lang, 'hud6a.role_fpv');
           if (tid === 'ew' || tid === 'rer_station') return t(lang, 'hud6a.role_ew');
           if (tid === 'rec' || tid === 'uav' || tid === 'hel') return t(lang, 'hud6a.role_rec');
           if (tid === 'supply_truck') return t(lang, 'hud6a.role_sup');
           if (tid === 'eng') return t(lang, 'hud6a.role_eng');
           if (tid === 'atg') return t(lang, 'hud6a.role_atg');
-          return t(lang, 'hud6a.squad_unit', { n: idx1 });
+          return t(lang, 'hud6a.role_inf');
         };
         for (let i = 0; i < shown.length; i++) {
           const { u, def, idx1 } = shown[i];
@@ -5334,7 +5348,7 @@ export class UIManager {
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
           const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
-          const shortRole = roleLabelFor(u, idx1);
+          const shortRole = roleLabelFor(u);
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const btn = document.createElement('button');
@@ -5348,7 +5362,6 @@ export class UIManager {
           btn.innerHTML =
             `<span class="hud6a-sq-role">${shortRole}</span>` +
             roleIconSvg(u, def) +
-            `<span class="hud6a-sq-ap-txt">${cAp} ${apShort}</span>` +
             `<span class="hud6a-sq-hp2" aria-hidden="true"><span class="hud6a-sq-hp2-fill${hpCls}" style="width:${hpPct}%"></span></span>`;
           stripWrap.appendChild(btn);
         }

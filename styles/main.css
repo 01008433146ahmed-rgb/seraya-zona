@@ -14620,8 +14620,11 @@ button, select {
   box-sizing: border-box;
 }
 #game-screen.hud-6a:not(.squad-cam-hud-active) #radio-comms-banner {
-  left: 278px !important;
-  top: 14px !important;
+  left: 50% !important;
+  right: auto !important;
+  top: 100px !important;
+  transform: translateX(-50%) !important;
+  max-width: 440px !important;
 }
 .hud6a-hq.hidden,
 .squad-cam-mode .hud6a-hq {
@@ -15138,10 +15141,11 @@ button, select {
   color: #ffe39b;
 }
 .hud6a-sq-tile-svg {
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   display: block;
   flex-shrink: 0;
+  margin-bottom: 3px;
 }
 .hud6a-sq-ap-txt {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
@@ -15690,9 +15694,11 @@ button, select {
     gap: 4px;
   }
   #game-screen.hud-6a:not(.squad-cam-hud-active) #radio-comms-banner {
-    left: 12px !important;
-    top: 180px !important;
-    max-width: 260px !important;
+    left: 50% !important;
+    right: auto !important;
+    top: 96px !important;
+    transform: translateX(-50%) !important;
+    max-width: 360px !important;
   }
   .hud6a-hq-title {
     font-size: 9px;
@@ -15758,8 +15764,9 @@ button, select {
     font-size: 6.8px;
   }
   .hud6a-sq-tile-svg {
-    width: 24px;
-    height: 24px;
+    width: 28px;
+    height: 28px;
+    margin-bottom: 2px;
   }
   .hud6a-sq-ap-txt {
     font-size: 7.4px;

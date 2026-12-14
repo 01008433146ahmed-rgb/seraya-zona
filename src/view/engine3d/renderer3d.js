@@ -19856,7 +19856,8 @@ export class Renderer3D {
       const effScale = gScale * selPulseScale;
       const inSqGroundLock = Boolean(squadStep.active && !squadStep.exiting);
       const effSelLift = inSqGroundLock ? 0 : selPulseLift;
-      const isFootUnit = def?.chassis === 'foot';
+      const isMobileUavCrew = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
+      const isFootUnit = def?.chassis === 'foot' || isMobileUavCrew;
       // Stage 2.1l Node 1: Softly boost 3D infantry/stormtrooper figure scale strictly in Bakhmut Overview (~1.28x)
       // so individual soldiers read clearly from overviewDist = 34.5; in SquadCam strictly 1.0x with zero distortion!
       const inSqCamScaleNow = Boolean(this._squadCam && this._squadCam.phase !== 'off');
@@ -19957,7 +19958,7 @@ export class Renderer3D {
       let squadAimDelta = 0;
       let squadAimAlign = 0;
       let yawLockedIdle = false;
-      const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
+      const isFootSquad = Boolean((def?.chassis === 'foot' || isMobileUavCrew) && !def?.staticObj);
       if (isFootSquad && !stagedPose && !panPose) {
         // Stage 3.6: Complete soldier model staticity — NEVER rotate 3D soldiers toward mouse cursor in ANY mode!
         // Soldiers rotate strictly on real actions: movement, firing/grenade/RPG/knife, or Defend (F)!
@@ -20956,7 +20957,7 @@ export class Renderer3D {
           }
         }
         const isArmoredVehicleChassis = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
-        const isFootChassisNode = def?.chassis === 'foot';
+        const isFootChassisNode = def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
         const charred = !isFootChassisNode && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
         const isBakhmutOvFootContrast =
           state.scenarioId === 'bakhmut' &&

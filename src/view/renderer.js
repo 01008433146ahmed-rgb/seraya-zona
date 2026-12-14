@@ -6504,9 +6504,11 @@ export class Renderer {
                 c.stroke();
               }
               if (tidIcon === 'fpv_fiber') {
-                // Subtle optical-fiber tether tail
+                // Distinct wavy optical-fiber tether descending cleanly beneath quadcopter (`БПЛА-ОПТ`)
+                c.lineWidth = 1.25;
                 c.beginPath();
-                c.moveTo(icx, icy + 2.4); c.lineTo(icx, icy + 6.4);
+                c.moveTo(icx, icy + 2.4);
+                c.bezierCurveTo(icx - 2.4, icy + 4.0, icx + 2.4, icy + 5.6, icx - 0.6, icy + 8.0);
                 c.stroke();
               }
             } else if (iconKind === 'tank') {
