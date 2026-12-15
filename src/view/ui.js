@@ -5224,7 +5224,25 @@ export class UIManager {
       const inSqCamStrip = Boolean(uiState?.squadCamActive);
       let shown = mobileSquads;
       if (inSqCamStrip && sel) {
-        shown = mobileSquads.filter(({ u }) => u.uid === sel.uid || Math.max(Math.abs(u.x - sel.x), Math.abs(u.y - sel.y)) <= 5);
+        // Stage 2.7b Node 3.1: Unified compact 4-card SquadCam strip across ALL classes (including tank under "125-мм пушка"):
+        // always keep selected squad + up to 3 closest mobile allies (preferring ready AP > 0 on ties), sorted in canonical strip order.
+        const maxSqCards = 4;
+        if (mobileSquads.length > maxSqCards) {
+          const pickedSet = new Set([sel.uid]);
+          const others = [];
+          for (let oi = 0; oi < mobileSquads.length; oi++) {
+            const item = mobileSquads[oi];
+            if (item.u.uid === sel.uid) continue;
+            const chebD = Math.max(Math.abs(item.u.x - sel.x), Math.abs(item.u.y - sel.y));
+            const zeroApPen = Math.floor((item.u.ap || 0) + 1e-6) > 0 ? 0 : 1;
+            others.push({ item, chebD, zeroApPen });
+          }
+          others.sort((a, b) => (a.chebD - b.chebD) || (a.zeroApPen - b.zeroApPen) || (a.item.idx1 - b.item.idx1));
+          for (let pi = 0; pi < others.length && pickedSet.size < maxSqCards; pi++) {
+            pickedSet.add(others[pi].item.u.uid);
+          }
+          shown = mobileSquads.filter(({ u }) => pickedSet.has(u.uid));
+        }
       } else if (shown.length > 14) {
         // Keep selected squad guaranteed visible within the compact 14-icon baseline strip
         const selIdx = sel ? shown.findIndex(({ u }) => u.uid === sel.uid) : -1;
@@ -5278,9 +5296,13 @@ export class UIManager {
           if (tid === 'atg') return t(lang, 'hud6a.role_atg');
           return t(lang, 'hud6a.role_inf');
         };
-        // Reconcile buttons & <img> elements in-place (ZERO <img> teardown/reload across turns, clicks, or idle frames!)
-        while (stripWrap.children.length > shown.length) {
-          stripWrap.removeChild(stripWrap.lastElementChild);
+        // Persistent per-uid button & <img> pool (ZERO <img> teardown/reload across Overview <-> SquadCam, turns, clicks, or idle frames!)
+        if (!this._hud6aCardByUid) this._hud6aCardByUid = new Map();
+        if (this._hud6aCardByUid.size > 48) {
+          const keepUids = new Set(mobileSquads.map((m) => m.u.uid));
+          for (const k of this._hud6aCardByUid.keys()) {
+            if (!keepUids.has(k)) this._hud6aCardByUid.delete(k);
+          }
         }
         for (let i = 0; i < shown.length; i++) {
           const { u, def, idx1 } = shown[i];
@@ -5306,52 +5328,29 @@ export class UIManager {
           const wantPlaque = `${shortRole} · ${cAp}/${mAp} ${apShort}`;
           const wantSrc = `assets/ui/portraits/${portraitKeyFor(u, def)}.png`;
 
-          let btn = stripWrap.children[i];
-          let plaqueEl = null;
-          let imgEl = null;
-          let apBarEl = null;
-          if (!btn || btn.tagName !== 'BUTTON') {
+          let rec = this._hud6aCardByUid.get(u.uid);
+          if (!rec) {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
-            plaqueEl = document.createElement('span');
+            const plaqueEl = document.createElement('span');
             plaqueEl.className = 'hud6a-sq-plaque';
             plaqueEl.setAttribute('aria-hidden', 'true');
-            imgEl = document.createElement('img');
+            const imgEl = document.createElement('img');
             imgEl.className = 'squad-portrait';
             imgEl.draggable = false;
             imgEl.alt = '';
-            apBarEl = document.createElement('span');
+            const apBarEl = document.createElement('span');
             apBarEl.className = 'hud6a-sq-apbar';
             apBarEl.setAttribute('aria-hidden', 'true');
             freshBtn.appendChild(plaqueEl);
             freshBtn.appendChild(imgEl);
             freshBtn.appendChild(apBarEl);
-            if (btn) stripWrap.replaceChild(freshBtn, btn);
-            else stripWrap.appendChild(freshBtn);
-            btn = freshBtn;
-          } else {
-            plaqueEl = btn.querySelector('.hud6a-sq-plaque');
-            imgEl = btn.querySelector('img.squad-portrait');
-            apBarEl = btn.querySelector('.hud6a-sq-apbar');
-            if (!plaqueEl) {
-              plaqueEl = document.createElement('span');
-              plaqueEl.className = 'hud6a-sq-plaque';
-              plaqueEl.setAttribute('aria-hidden', 'true');
-              btn.insertBefore(plaqueEl, btn.firstChild);
-            }
-            if (!imgEl) {
-              imgEl = document.createElement('img');
-              imgEl.className = 'squad-portrait';
-              imgEl.draggable = false;
-              imgEl.alt = '';
-              btn.appendChild(imgEl);
-            }
-            if (!apBarEl) {
-              apBarEl = document.createElement('span');
-              apBarEl.className = 'hud6a-sq-apbar';
-              apBarEl.setAttribute('aria-hidden', 'true');
-              btn.appendChild(apBarEl);
-            }
+            rec = { btn: freshBtn, plaqueEl, imgEl, apBarEl };
+            this._hud6aCardByUid.set(u.uid, rec);
+          }
+          const { btn, plaqueEl, imgEl, apBarEl } = rec;
+          if (stripWrap.children[i] !== btn) {
+            stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
 
           if (btn.id !== wantId) btn.id = wantId;
@@ -5381,6 +5380,9 @@ export class UIManager {
             const segCls = si < cAp ? 'hud6a-sq-apseg is-on' : 'hud6a-sq-apseg';
             if (segEl.className !== segCls) segEl.className = segCls;
           }
+        }
+        while (stripWrap.children.length > shown.length) {
+          stripWrap.removeChild(stripWrap.lastElementChild);
         }
       }
     }

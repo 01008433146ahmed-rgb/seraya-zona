@@ -5971,6 +5971,91 @@ export class Renderer {
     };
     markerStats.losHiddenEnemies = 0;
 
+    // Stage 2.7b Node 2: Signature-cached 0-GC SquadCam allied badge occlusion & rear-distance attenuation
+    // (Overview remains 100% untouched at full contrast; active unit, spotted enemies & ambushes stay strictly 1.0!).
+    const vwSquadBadge = Math.max(1, ctx.canvas.width / (this.dpr || 1));
+    const vhSquadBadge = Math.max(1, ctx.canvas.height / (this.dpr || 1));
+    const badgeAudit = this._lastSquadCamBadgeAudit || (this._lastSquadCamBadgeAudit = {
+      isSquadCam: false,
+      activeAlpha: 1,
+      enemyCount: 0,
+      minEnemyAlpha: 1,
+      nearLosCount: 0,
+      nearLosAlpha: 0,
+      occludedOrFarCount: 0,
+      maxOccludedOrFarAlpha: 0,
+      overviewReadyAllyCount: 0,
+      overviewMinReadyAllyAlpha: 1
+    });
+    badgeAudit.isSquadCam = Boolean(isSquadCamNow);
+    badgeAudit.activeAlpha = 1;
+    badgeAudit.enemyCount = 0;
+    badgeAudit.minEnemyAlpha = 1;
+    badgeAudit.nearLosCount = 0;
+    badgeAudit.nearLosAlpha = 0;
+    badgeAudit.occludedOrFarCount = 0;
+    badgeAudit.maxOccludedOrFarAlpha = 0;
+    badgeAudit.overviewReadyAllyCount = 0;
+    badgeAudit.overviewMinReadyAllyAlpha = 1;
+
+    if (isSquadCamNow && !uiState?.cinemaDemoActive && this.renderer3d?.camera?.eyePos) {
+      if (!this._sqCamAllyAlphaArr) this._sqCamAllyAlphaArr = new Float32Array(256);
+      const camEyeB = this.renderer3d.camera.eyePos;
+      const cQx = Math.round((camEyeB[0] || 0) * 4) | 0;
+      const cQz = Math.round((camEyeB[2] || 0) * 4) | 0;
+      const cutCntB = (this.renderer3d._squadOrbitCutKeys ? this.renderer3d._squadOrbitCutKeys.size : 0) | 0;
+      let allyPosHash = 0;
+      for (let ui = 0; ui < units.length; ui++) {
+        const au = units[ui];
+        if (au && au.alive && au.team === 'player') {
+          allyPosHash = ((allyPosHash * 31) + ((au.uid & 63) << 8) + ((au.x & 31) << 3) + (au.y & 31)) | 0;
+        }
+      }
+      const selSig = sel ? (((sel.uid & 255) << 12) | ((sel.x & 63) << 6) | (sel.y & 63)) : -1;
+      const sigA = (((cQx & 2047) << 20) | ((cQz & 2047) << 8) | (cutCntB & 255)) | 0;
+      const sigB = (allyPosHash ^ (selSig * 2654435761)) | 0;
+      if (sigA !== this._lastSqCamAllySigA || sigB !== this._lastSqCamAllySigB) {
+        this._lastSqCamAllySigA = sigA;
+        this._lastSqCamAllySigB = sigB;
+        this._sqCamAllyAlphaArr.fill(0.20);
+        const camEx = camEyeB[0] || 0;
+        const camEz = camEyeB[2] || 0;
+        const gW = state.width || 18;
+        const gH = state.height || 14;
+        for (let ui = 0; ui < units.length; ui++) {
+          const au = units[ui];
+          if (!au || !au.alive || au.team !== 'player' || (sel && au.uid === sel.uid)) continue;
+          const cheb = sel ? Math.max(Math.abs(au.x - sel.x), Math.abs(au.y - sel.y)) : 0;
+          let occluded = false;
+          if (cheb < 3 && Array.isArray(state.grid)) {
+            const uWx = (au.x + 0.5) * 2.0;
+            const uWz = (au.y + 0.5) * 2.0;
+            for (let s = 1; s <= 6; s++) {
+              const tRay = s / 7;
+              const rx = camEx + (uWx - camEx) * tRay;
+              const rz = camEz + (uWz - camEz) * tRay;
+              const rgx = Math.floor(rx * 0.5);
+              const rgy = Math.floor(rz * 0.5);
+              if (rgx < 0 || rgy < 0 || rgx >= gW || rgy >= gH) continue;
+              if (rgx === au.x && rgy === au.y) continue;
+              const rType = state.grid[rgy]?.[rgx]?.type;
+              if (rType === 'building' || rType === 'urban_block' || rType === 'bunker') {
+                const cutF = this.renderer3d.getBuildingCutawayFactor?.(rgx, rgy) || 0;
+                if (cutF < 0.45) {
+                  occluded = true;
+                  break;
+                }
+              }
+            }
+          }
+          // Occluded behind buildings/walls OR far/rear echelon (>= 3 tiles) -> 0.20; near direct LOS (1-2 tiles) -> 0.68
+          if (au.uid >= 0 && au.uid < 256) {
+            this._sqCamAllyAlphaArr[au.uid] = (occluded || cheb >= 3) ? 0.20 : 0.68;
+          }
+        }
+      }
+    }
+
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || u.embarkedInId != null) continue;
@@ -6048,6 +6133,10 @@ export class Renderer {
 
       const isEnemy = u.team !== 'player';
       const isSel = sel && sel.uid === u.uid;
+      // In SquadCam, do not clamp off-viewport peripheral allies into a vertical stack along the screen margins
+      if (isSquadCamNow && !isEnemy && !isSel && !uiState.cinemaDemoActive) {
+        if (sp.x < -10 || sp.x > vwSquadBadge + 10 || sp.y < -10 || sp.y > vhSquadBadge + 10) continue;
+      }
       const tagKey = `unit_tag.${u.typeId}`;
       const rawTag = t(lang, tagKey);
       const baseClassTag = rawTag && rawTag !== tagKey ? rawTag : String(u.typeId || '').toUpperCase().slice(0, 4);
@@ -6165,11 +6254,38 @@ export class Renderer {
       if (unitExhausted && !isSel) {
         markerStats.exhaustedDimmedBadges = (markerStats.exhaustedDimmedBadges || 0) + 1;
       }
-      const allyBadgeAlpha = isBakhmutGraphiteAlly
-        ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
-        : ((isSel || isHoveredUnit || isHqUnit)
-          ? 1.0
-          : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))));
+      const sqCamAllyCachedAlpha = (isSquadCamNow && !uiState.cinemaDemoActive && !isEnemy && !isSel && !isHoveredUnit)
+        ? ((this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256) ? this._sqCamAllyAlphaArr[u.uid] : 0.20)
+        : null;
+      const allyBadgeAlpha = sqCamAllyCachedAlpha !== null
+        ? sqCamAllyCachedAlpha
+        : (isBakhmutGraphiteAlly
+          ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
+          : ((isSel || isHoveredUnit || isHqUnit)
+            ? 1.0
+            : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)))));
+      const allyBadgeScale = sqCamAllyCachedAlpha !== null
+        ? (sqCamAllyCachedAlpha <= 0.25 ? 0.86 : 0.95)
+        : 1.0;
+      if (!uiState.cinemaDemoActive) {
+        if (isEnemy) {
+          badgeAudit.enemyCount++;
+          if (1.0 < badgeAudit.minEnemyAlpha) badgeAudit.minEnemyAlpha = 1.0;
+        } else if (isSel) {
+          badgeAudit.activeAlpha = 1.0;
+        } else if (isSquadCamNow && sqCamAllyCachedAlpha !== null) {
+          if (sqCamAllyCachedAlpha <= 0.25) {
+            badgeAudit.occludedOrFarCount++;
+            if (allyBadgeAlpha > badgeAudit.maxOccludedOrFarAlpha) badgeAudit.maxOccludedOrFarAlpha = allyBadgeAlpha;
+          } else {
+            badgeAudit.nearLosCount++;
+            badgeAudit.nearLosAlpha = allyBadgeAlpha;
+          }
+        } else if (!isSquadCamNow && isAllyReadyAp) {
+          badgeAudit.overviewReadyAllyCount++;
+          if (allyBadgeAlpha < badgeAudit.overviewMinReadyAllyAlpha) badgeAudit.overviewMinReadyAllyAlpha = allyBadgeAlpha;
+        }
+      }
 
       // Unified compact unit marker typography & sizing across ALL units (allies and enemies match cleanly)
       const vetRec = (!isEnemy && u.alive && uiState.unitVeterancy?.get?.(u.uid)) || null;
@@ -6394,6 +6510,11 @@ export class Renderer {
             // (matches DOM .hud6a-tank-badge 26x29px 1:1 across MBT, OP, Fiber, EW & Ambush houses!)
             const icx = sp.x;
             const icy = isEnemy ? (tagY + 11.2) : (tagY + tagH * 0.5);
+            if (!isEnemy && allyBadgeScale < 0.999) {
+              c.translate(icx, icy);
+              c.scale(allyBadgeScale, allyBadgeScale);
+              c.translate(-icx, -icy);
+            }
             if (isEnemy) {
               c.beginPath();
               c.moveTo(tagX + 2.2, tagY + 2.2);

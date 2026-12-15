@@ -1821,7 +1821,7 @@ export class GameLoop {
     return newlyFound.length;
   }
 
-  _isActionCameraOrProjectileBusy(originUnitId = null) {
+  _isActionCameraOrProjectileBusy(originUnitId = null, opts = null) {
     if (this._demo3dCtrl?.isActive?.()) return true;
     const r = this.renderer;
     const r3d = r?.renderer3d;
@@ -1833,9 +1833,20 @@ export class GameLoop {
     if ((r3d?._squadCam?.shotHoldMs || 0) > 0) return true;
     if (r3d?._enemyDirectorActive || (r3d?._enemyDirectorQueue?.length || 0) > 0) return true;
     if (originUnitId != null && r3d) {
-      if (r3d._unitMarches?.has?.(originUnitId)) return true;
-      const actAnim = r3d._unitActionAnims?.get?.(originUnitId);
-      if (actAnim && actAnim.kind !== 'defend') return true;
+      const m = r3d._unitMarches?.get?.(originUnitId);
+      if (m) {
+        if (opts?.afterMove) {
+          // Vehicle translation finishes at u = 0.90 (remaining 10% is stationary brake rock); foot finishes at u = 0.97
+          const stopFrac = m.isVeh ? 0.90 : 0.97;
+          if ((m.elapsed || 0) < Math.max(1, m.durationMs || 1) * stopFrac) return true;
+        } else {
+          return true;
+        }
+      }
+      if (!opts?.afterMove) {
+        const actAnim = r3d._unitActionAnims?.get?.(originUnitId);
+        if (actAnim && actAnim.kind !== 'defend') return true;
+      }
     }
     const vOvr = this.uiState?.visualHpOverrides;
     if (vOvr && vOvr.size > 0) {
@@ -1890,8 +1901,11 @@ export class GameLoop {
     if (afterAttack && this.isSquadCamActive()) return;
     const session = this._matchSession;
     const isBakhmut = s.scenarioId === 'bakhmut';
+    const origForDelay = getUnitById(s, originUnitId);
+    const origDefForDelay = origForDelay ? getUnitType(origForDelay.typeId) : null;
+    const isOrigVeh = Boolean(origDefForDelay && (origDefForDelay.chassis === 'tracked' || origDefForDelay.chassis === 'wheeled'));
     const settleMs = isBakhmut
-      ? Math.max(300, Math.min(350, delayMs || 320))
+      ? (afterMove ? 420 : Math.max(300, Math.min(350, delayMs || 320)))
       : Math.max(280, Math.min(afterAttack ? 2400 : 360, delayMs || 350));
     let waitedForActionCam = false;
 
@@ -1902,14 +1916,17 @@ export class GameLoop {
       const cur = this.state;
       if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
       if (cur.pendingCombat) return;
-      if (this._isActionCameraOrProjectileBusy(originUnitId)) {
+      if (this._isActionCameraOrProjectileBusy(originUnitId, { afterMove })) {
         waitedForActionCam = true;
-        this._autoCycleTimer = setTimeout(attemptSwitch, 100);
+        this._autoCycleTimer = setTimeout(attemptSwitch, 45);
         return;
       }
       if (waitedForActionCam) {
         waitedForActionCam = false;
-        this._autoCycleTimer = setTimeout(attemptSwitch, isBakhmut ? 320 : 120);
+        const postBusyPauseMs = isBakhmut
+          ? (afterMove ? (isOrigVeh ? 390 : 430) : 320)
+          : 120;
+        this._autoCycleTimer = setTimeout(attemptSwitch, postBusyPauseMs);
         return;
       }
       if (cur.selectedUnitId !== originUnitId) return;
@@ -1918,7 +1935,8 @@ export class GameLoop {
       // Stage 2.1i Node 2: On Bakhmut, once the active squad's action animation finishes and AP === 0,
       // cyclically hand focus to the next free friendly squad (AP > 0, not defending) with smooth Overview follow.
       if (cur.scenarioId === 'bakhmut') {
-        if (orig && orig.alive && (orig.ap || 0) > 0) return;
+        const isOrigHeldOrDef = Boolean(orig && (orig.entrenched || this._heldUnitIdsThisTurn?.has(orig.uid)));
+        if (orig && orig.alive && (orig.ap || 0) > 0 && !isOrigHeldOrDef) return;
         const nextFree = this._findNextCyclicFreePlayerSquad(cur, originUnitId);
         if (!nextFree) {
           this.uiState.readySquadCount = 0;
@@ -6692,10 +6710,6 @@ export class GameLoop {
         this.renderer?.renderer3d?.ensureOverviewCameraClearUnitLos?.(this.state, u);
       }
     }
-    if (!opts?.skipHud) {
-      this._updateHoverContext();
-      this.ui.updateHud(this.state, this.uiState);
-    }
     const sqCamActiveOrWas = Boolean(wasInSquadCam || this.isSquadCamActive());
     if (isBakhmutPolygonScenario(this.state)) {
       if (!opts?.noCamera || sqCamActiveOrWas) {
@@ -6728,6 +6742,9 @@ export class GameLoop {
       if (!opts?.noCamera) {
         this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
       }
+    }
+    if (!opts?.skipHud) {
+      this._updateHoverContext();
     }
     // Always invalidate 3D tactical overlay sig, HUD AP cache & keep green move grid freshly computed after camera sync!
     if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
