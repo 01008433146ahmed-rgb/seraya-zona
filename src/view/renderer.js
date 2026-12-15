@@ -6093,6 +6093,43 @@ export class Renderer {
           if (!markerStats.iconTypesCovered.includes(ik)) {
             markerStats.iconTypesCovered.push(ik);
           }
+          // Stage 2.9a Node 2.1: Draw crisp vertical red stem + ground-center anchor dot under Overview DOM enemy shields
+          const domSatAlpha = this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0;
+          if (!isSquadCamNow && domSatAlpha >= 0.20) {
+            const domLive = this.renderer3d.getUnitLiveTilePos?.(u.uid);
+            const domPx = domLive ? domLive.x : u.x;
+            const domPy = domLive ? domLive.y : u.y;
+            const domLift = u.typeId === 'ew' ? 1.32 : (u.typeId === 'fpv_fiber' ? 1.12 : (u.typeId === 'for' ? 0.92 : 1.02));
+            const domTopSp = this.renderer3d.projectTileToScreen(state, domPx, domPy, domLift);
+            const domGndSp = this.renderer3d.projectTileToScreen(state, domPx, domPy, 0.03);
+            if (domTopSp && domTopSp.visible && domGndSp && domGndSp.visible && domGndSp.y > domTopSp.y + 2) {
+              ctx.save();
+              ctx.globalAlpha = domSatAlpha;
+              ctx.strokeStyle = 'rgba(5, 10, 14, 0.86)';
+              ctx.lineWidth = 2.4;
+              ctx.beginPath();
+              ctx.moveTo(domGndSp.x, domTopSp.y - 1);
+              ctx.lineTo(domGndSp.x, domGndSp.y);
+              ctx.stroke();
+              ctx.strokeStyle = 'rgba(255, 74, 74, 0.84)';
+              ctx.lineWidth = 1.25;
+              ctx.beginPath();
+              ctx.moveTo(domGndSp.x, domTopSp.y - 1);
+              ctx.lineTo(domGndSp.x, domGndSp.y);
+              ctx.stroke();
+              ctx.beginPath();
+              ctx.arc(domGndSp.x, domGndSp.y, 2.3, 0, Math.PI * 2);
+              ctx.fillStyle = '#FF4A4A';
+              ctx.strokeStyle = 'rgba(5, 10, 14, 0.92)';
+              ctx.lineWidth = 1.0;
+              ctx.fill();
+              ctx.stroke();
+              ctx.restore();
+              markerStats.overviewStemCount = (markerStats.overviewStemCount || 0) + 1;
+              markerStats.enemyStemColor = '#FF4A4A';
+              markerStats.stemOk = true;
+            }
+          }
         }
         continue;
       }
@@ -6123,13 +6160,24 @@ export class Renderer {
       const bCut = (isBldg && tile.type !== 'ruins')
         ? (this.renderer3d.getBuildingCutawayFactor?.(u.x, u.y) || 0)
         : 0;
-      const liftY = isBldg
-        ? (tile.type === 'ruins' ? 1.65 : (3.05 + (1.35 - 3.05) * bCut))
-        : def?.chassis === 'air_high' ? 2.75 : def?.chassis === 'air_low' ? 2.0 : 1.48;
+      const isSelPre = Boolean(sel && sel.uid === u.uid);
+      const isVehChassis = Boolean(def && (def.chassis === 'tracked' || def.chassis === 'wheeled'));
+      // Stage 2.9a Node 2.1: Lower badge world anchors close to figures/vehicles (eliminates floating over neighbor roofs
+      // in Overview and eliminates forward "in front of squad" perspective drift in low-angle SquadCam)
+      const liftY = isSquadCamNow
+        ? (isBldg
+          ? (tile.type === 'ruins' ? 1.04 : (2.05 + (0.94 - 2.05) * bCut))
+          : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.42 : (isSelPre ? (isVehChassis ? 0.88 : 0.78) : (isVehChassis ? 1.00 : 0.90)))
+        : (isBldg
+          ? (tile.type === 'ruins' ? 1.12 : (2.15 + (0.98 - 2.15) * bCut))
+          : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.38 : (isVehChassis ? 1.04 : 0.94));
       const projX = livePos ? livePos.x : u.x;
       const projY = livePos ? livePos.y : u.y;
       const sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
       if (!sp || !sp.visible) continue;
+      const groundSp = (!isSquadCamNow && !uiState.cinemaDemoActive)
+        ? this.renderer3d.projectTileToScreen(state, projX, projY, 0.03)
+        : null;
 
       const isEnemy = u.team !== 'player';
       const isSel = sel && sel.uid === u.uid;
@@ -6466,7 +6514,7 @@ export class Renderer {
         priority: isHoveredUnit ? 96 : (isSel ? 95 : (isHqUnit ? 92 : (isEnemy ? 88 : (unitExhausted ? 76 : 84)))),
         zOrder: isSel || isHoveredUnit ? 14 : (isHqUnit ? 12 : 10),
         canHide: !isSel && !isHoveredUnit && !isEnemy && !isHqUnit,
-        maxShift: isCompactOverviewEnemy ? 76 : 52,
+        maxShift: isSquadCamNow ? (!isEnemy ? (isSel ? 0 : 16) : 34) : 30,
         x: plateLeft,
         y: plateTop,
         w: plateW,
@@ -6474,10 +6522,46 @@ export class Renderer {
         draw: (c, rx, ry, shiftDist) => {
           const ox = rx - plateLeft;
           const oy = ry - plateTop;
-          if (shiftDist > 4 && !uiState.cinemaDemoActive) {
+          if (!isSquadCamNow && groundSp && groundSp.visible && !uiState.cinemaDemoActive) {
+            // Stage 2.9a Node 2.1: Thin vertical stem-pin + center-cell anchor dot in Overview
+            const stemTopX = Math.abs(ox) <= 3.5 ? groundSp.x : (rx + plateW * 0.5);
+            const stemTopY = (isEnemy ? (tagY + tagH - 2.0) : (by + 4.5)) + oy;
+            if (groundSp.y > stemTopY + 1.5 || Math.abs(stemTopX - groundSp.x) > 3.5) {
+              c.save();
+              if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
+              const stemCol = isEnemy
+                ? 'rgba(255, 74, 74, 0.84)'
+                : (isSel ? 'rgba(103, 249, 212, 0.96)' : (isAllyReadyAp ? 'rgba(46, 230, 166, 0.82)' : 'rgba(67, 118, 114, 0.68)'));
+              const dotCol = isEnemy ? '#FF4A4A' : (isSel ? '#67F9D4' : '#2EE6A6');
+              c.strokeStyle = 'rgba(4, 9, 13, 0.86)';
+              c.lineWidth = isSel ? 2.6 : 2.2;
+              c.beginPath();
+              c.moveTo(stemTopX, stemTopY);
+              c.lineTo(groundSp.x, groundSp.y);
+              c.stroke();
+              c.strokeStyle = stemCol;
+              c.lineWidth = isSel ? 1.55 : 1.25;
+              c.beginPath();
+              c.moveTo(stemTopX, stemTopY);
+              c.lineTo(groundSp.x, groundSp.y);
+              c.stroke();
+              c.beginPath();
+              c.arc(groundSp.x, groundSp.y, isFocusUnit ? 2.6 : 2.1, 0, Math.PI * 2);
+              c.fillStyle = dotCol;
+              c.strokeStyle = 'rgba(4, 9, 13, 0.94)';
+              c.lineWidth = 1.0;
+              c.fill();
+              c.stroke();
+              c.restore();
+              markerStats.overviewStemCount = (markerStats.overviewStemCount || 0) + 1;
+              if (isEnemy) markerStats.enemyStemColor = '#FF4A4A';
+              else markerStats.allyStemColor = '#2EE6A6';
+              markerStats.stemOk = true;
+            }
+          } else if (shiftDist > 4 && !uiState.cinemaDemoActive) {
             c.save();
             if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
-            c.strokeStyle = isEnemy ? 'rgba(248, 113, 113, 0.72)' : (isSel ? 'rgba(250, 204, 21, 0.95)' : 'rgba(94, 234, 212, 0.56)');
+            c.strokeStyle = isEnemy ? 'rgba(255, 74, 74, 0.76)' : (isSel ? 'rgba(103, 249, 212, 0.95)' : 'rgba(46, 230, 166, 0.64)');
             c.lineWidth = isSel ? 1.8 : 1.25;
             c.beginPath();
             c.moveTo(rx + plateW * 0.5, ry + plateH);
@@ -6523,19 +6607,20 @@ export class Renderer {
               c.lineTo(icx, tagY + tagH - 2.2);
               c.lineTo(tagX + 2.2, tagY + 17.4);
               c.closePath();
-              c.fillStyle = isFocusUnit ? 'rgba(32, 24, 28, 0.96)' : 'rgba(23, 28, 34, 0.92)';
-              c.strokeStyle = isFocusUnit ? '#ff554d' : '#e0312b';
-              c.lineWidth = isFocusUnit ? 1.55 : 1.25;
+              c.fillStyle = isFocusUnit ? 'rgba(32, 20, 24, 0.96)' : 'rgba(22, 24, 30, 0.93)';
+              c.strokeStyle = isFocusUnit ? '#FF4A4A' : '#e0312b';
+              c.lineWidth = isFocusUnit ? 1.6 : 1.3;
               c.fill();
               c.stroke();
+              markerStats.enemyBadgeStrokeColor = isFocusUnit ? '#FF4A4A' : '#e0312b';
             } else if (isBakhmutGraphiteAlly) {
-              // Stage 2.1l Node 1: Strict dark-graphite & bronze-gold tactical allied badge in tone with dark city
-              // (active amber-gold + ▼ pointer / ready graphite+bronze #A8905E / exhausted muted graphite #5C574D)
+              // Stage 2.9a Node 1: High-contrast cool teal/emerald tactical allied badge over dark backing
+              // (active bright mint-teal #67F9D4 + ▼ pointer / ready cool teal #2EE6A6 / exhausted muted slate-teal #3F585A)
               if (isSel) {
                 const badgePulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4);
                 roundRectPath(c, tagX - 2.2, tagY - 2.2, tagW + 4.4, tagH + 4.4, 3.8);
-                c.strokeStyle = `rgba(240, 180, 60, ${(0.46 + 0.26 * badgePulse).toFixed(2)})`;
-                c.lineWidth = 1.5;
+                c.strokeStyle = `rgba(56, 217, 192, ${(0.48 + 0.28 * badgePulse).toFixed(2)})`;
+                c.lineWidth = 1.55;
                 c.stroke();
                 const ptrTipY = statusStackTopY - 3.0;
                 c.beginPath();
@@ -6543,34 +6628,36 @@ export class Renderer {
                 c.lineTo(icx + 4.6, ptrTipY - 5.0);
                 c.lineTo(icx, ptrTipY);
                 c.closePath();
-                c.fillStyle = `rgba(240, 180, 60, ${(0.84 + 0.16 * badgePulse).toFixed(2)})`;
-                c.strokeStyle = 'rgba(8, 10, 12, 0.94)';
+                c.fillStyle = `rgba(103, 249, 212, ${(0.86 + 0.14 * badgePulse).toFixed(2)})`;
+                c.strokeStyle = 'rgba(5, 11, 14, 0.95)';
                 c.lineWidth = 1.0;
                 c.fill();
                 c.stroke();
               }
-              // Thin dark outer rim for crisp separation from dark asphalt & green move cells
+              // Thin dark outer rim for crisp separation from grey asphalt, facades & orange threat lanes
               roundRectPath(c, tagX - 1.0, tagY - 1.0, tagW + 2.0, tagH + 2.0, 3.4);
-              c.strokeStyle = 'rgba(5, 8, 12, 0.92)';
-              c.lineWidth = 1.8;
+              c.strokeStyle = 'rgba(4, 9, 12, 0.94)';
+              c.lineWidth = 1.85;
               c.stroke();
               roundRectPath(c, tagX, tagY, tagW, tagH, 2.8);
               c.fillStyle = isSel
-                ? 'rgba(42, 33, 18, 0.96)'
-                : (isAllyReadyAp ? 'rgba(20, 23, 28, 0.94)' : 'rgba(22, 24, 28, 0.86)');
-              c.strokeStyle = isSel
-                ? '#F0B43C'
-                : (isAllyReadyAp ? (isHoveredUnit ? '#D4B97E' : '#A8905E') : '#5C574D');
-              c.lineWidth = isSel ? 2.1 : (isAllyReadyAp ? 1.4 : 1.1);
+                ? 'rgba(10, 36, 33, 0.96)'
+                : (isAllyReadyAp ? 'rgba(11, 24, 27, 0.95)' : 'rgba(16, 22, 25, 0.86)');
+              const allyStroke = isSel
+                ? '#67F9D4'
+                : (isAllyReadyAp ? (isHoveredUnit ? '#38D9C0' : '#2EE6A6') : (isEntrenchedAlly ? '#2A9D8F' : '#435B5D'));
+              c.strokeStyle = allyStroke;
+              c.lineWidth = isSel ? 2.15 : (isAllyReadyAp ? 1.5 : 1.15);
               c.fill();
               c.stroke();
+              if (isSel) markerStats.allyActiveStrokeColor = allyStroke;
+              else if (isAllyReadyAp) markerStats.allyBadgeStrokeColor = allyStroke;
             } else {
               const isBakhmutActiveBadge = Boolean(isSel && state.scenarioId !== 'bakhmut_polygon');
-              if (isBakhmutActiveBadge) {
+              if (isBakhmutActiveBadge || isSel) {
                 const badgePulse = 0.5 + 0.5 * Math.sin(timeSec * 2.4);
-                // Calm outer warm-amber rectangular tactical frame + crisp downward pointer chevron strictly on active unit!
                 roundRectPath(c, tagX - 2.0, tagY - 2.0, tagW + 4.0, tagH + 4.0, 3.5);
-                c.strokeStyle = `rgba(240, 180, 60, ${(0.42 + 0.24 * badgePulse).toFixed(2)})`;
+                c.strokeStyle = `rgba(56, 217, 192, ${(0.44 + 0.26 * badgePulse).toFixed(2)})`;
                 c.lineWidth = 1.45;
                 c.stroke();
                 const ptrTipY = statusStackTopY - 3.0;
@@ -6579,29 +6666,28 @@ export class Renderer {
                 c.lineTo(icx + 4.4, ptrTipY - 4.6);
                 c.lineTo(icx, ptrTipY);
                 c.closePath();
-                c.fillStyle = `rgba(240, 180, 60, ${(0.78 + 0.22 * badgePulse).toFixed(2)})`;
-                c.strokeStyle = 'rgba(12, 16, 22, 0.92)';
+                c.fillStyle = `rgba(103, 249, 212, ${(0.82 + 0.18 * badgePulse).toFixed(2)})`;
+                c.strokeStyle = 'rgba(5, 11, 14, 0.94)';
                 c.lineWidth = 1.0;
                 c.fill();
                 c.stroke();
               }
               roundRectPath(c, tagX, tagY, tagW, tagH, 3);
-              c.fillStyle = isBakhmutActiveBadge
-                ? 'rgba(42, 30, 10, 0.96)'
-                : (isSel ? 'rgba(30, 25, 15, 0.94)' : 'rgba(14, 21, 18, 0.88)');
-              c.strokeStyle = isBakhmutActiveBadge
-                ? '#F0B43C'
-                : (isSel ? 'rgba(224, 174, 66, 0.96)' : (isFocusUnit ? 'rgba(166, 206, 174, 0.92)' : 'rgba(122, 162, 134, 0.76)'));
-              c.lineWidth = isBakhmutActiveBadge ? 2.15 : (isSel ? 1.4 : 1.05);
+              c.fillStyle = isSel ? 'rgba(10, 36, 33, 0.95)' : 'rgba(11, 24, 27, 0.92)';
+              const polyAllyStroke = isSel ? '#67F9D4' : (isFocusUnit ? '#38D9C0' : '#2EE6A6');
+              c.strokeStyle = polyAllyStroke;
+              c.lineWidth = isSel ? 2.1 : 1.35;
               c.fill();
               c.stroke();
+              if (isSel) markerStats.allyActiveStrokeColor = polyAllyStroke;
+              else markerStats.allyBadgeStrokeColor = polyAllyStroke;
             }
 
             const icoCol = isEnemy
               ? '#f1f5f9'
               : (isBakhmutGraphiteAlly
-                ? (isSel ? '#FFE39B' : (isAllyReadyAp ? '#E8DFC8' : '#989388'))
-                : (isSel ? '#fef3c7' : '#e2eee4'));
+                ? (isSel ? '#E2FEF6' : (isAllyReadyAp ? '#B8F8E4' : '#7E999B'))
+                : (isSel ? '#E2FEF6' : '#B8F8E4'));
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
             c.lineWidth = 1.25;
@@ -6836,8 +6922,8 @@ export class Renderer {
               c.lineTo(sx, sy + 7.4);
               c.lineTo(sx - 3.6, sy + 4.4);
               c.closePath();
-              c.fillStyle = isSel ? '#F0B43C' : '#C8AE74';
-              c.strokeStyle = 'rgba(8, 10, 12, 0.94)';
+              c.fillStyle = isSel ? '#67F9D4' : '#38D9C0';
+              c.strokeStyle = 'rgba(5, 11, 14, 0.95)';
               c.lineWidth = 1.0;
               c.fill();
               c.stroke();
@@ -6913,17 +6999,17 @@ export class Renderer {
             const visHpP = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
             const hpFrac = clamp((Number.isFinite(visHpP) ? visHpP : (u.hp || 0)) / Math.max(1, u.maxHp || 100), 0, 1);
             const hpW = Math.round(bw * hpFrac);
-            // Slim crisp 3px horizontal red HP bar directly under badge (ZERO dots/circles!)
-            c.fillStyle = 'rgba(8, 10, 12, 0.92)';
+            // Slim crisp 3px horizontal teal/emerald HP bar directly under allied badge (separates cleanly from red enemies!)
+            c.fillStyle = 'rgba(6, 12, 15, 0.94)';
             c.fillRect(bx - 1, by, bw + 2, 5);
             if (isSel && state.scenarioId !== 'bakhmut_polygon') {
-              c.strokeStyle = 'rgba(240, 180, 60, 0.88)';
+              c.strokeStyle = 'rgba(103, 249, 212, 0.90)';
               c.lineWidth = 1.0;
               c.strokeRect(bx - 1.5, by - 0.5, bw + 3, 6);
             }
             c.fillStyle = isBakhmutGraphiteAlly
-              ? (isAllyExhaustedOrDef ? '#9E3A3A' : '#D93838')
-              : (unitExhausted ? '#94a3b8' : (hpFrac > 0.45 ? '#34d399' : '#d4a23a'));
+              ? (isAllyExhaustedOrDef ? '#218F74' : (hpFrac > 0.35 ? '#2EE6A6' : '#38D9C0'))
+              : (unitExhausted ? '#648387' : (hpFrac > 0.35 ? '#2EE6A6' : '#38D9C0'));
             c.fillRect(bx, by + 1, hpW, 3);
             if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
               markerStats.allyRedHpBarsCount = (markerStats.allyRedHpBarsCount || 0) + 1;

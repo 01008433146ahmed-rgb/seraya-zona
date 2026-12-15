@@ -1483,7 +1483,7 @@ export class GameLoop {
         if (nextFree) {
           this.selectUnitById(nextFree.uid, { fromAutoSwitch: true });
         }
-      }, 320);
+      }, 480);
       return true;
     }
 
@@ -1898,16 +1898,18 @@ export class GameLoop {
     if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
     const afterMove = Boolean(opts?.afterMove);
     const afterAttack = Boolean(opts?.afterAttack);
-    // Stage 5.16f Node 1.1: Never auto-hijack an active SquadCam immediately after firing (eliminates post-RPG sideways camera throw!)
-    if (afterAttack && this.isSquadCamActive()) return;
     const session = this._matchSession;
     const isBakhmut = s.scenarioId === 'bakhmut';
     const origForDelay = getUnitById(s, originUnitId);
+    const isOrigHeldAtCall = Boolean(origForDelay && (origForDelay.entrenched || this._heldUnitIdsThisTurn?.has(origForDelay.uid)));
+    // Stage 2.9a Node 3: Keep SquadCam steady while the shooter still has AP > 0; once AP drops to 0 (or one-shot drone is consumed),
+    // wait for all projectile/explosion/intercept VFX to complete and pause ~480-520ms before switching to the next ready combat squad.
+    if (afterAttack && this.isSquadCamActive() && origForDelay && origForDelay.alive && (origForDelay.ap || 0) > 0 && !isOrigHeldAtCall) return;
     const origDefForDelay = origForDelay ? getUnitType(origForDelay.typeId) : null;
     const isOrigVeh = Boolean(origDefForDelay && (origDefForDelay.chassis === 'tracked' || origDefForDelay.chassis === 'wheeled'));
     const settleMs = isBakhmut
-      ? (afterMove ? 420 : Math.max(300, Math.min(350, delayMs || 320)))
-      : Math.max(280, Math.min(afterAttack ? 2400 : 360, delayMs || 350));
+      ? (afterMove ? 450 : (afterAttack ? Math.max(480, Math.min(600, delayMs || 500)) : Math.max(450, Math.min(560, delayMs || 460))))
+      : Math.max(320, Math.min(afterAttack ? 2400 : 480, delayMs || 450));
     let waitedForActionCam = false;
 
     const attemptSwitch = () => {
@@ -1925,14 +1927,14 @@ export class GameLoop {
       if (waitedForActionCam) {
         waitedForActionCam = false;
         const postBusyPauseMs = isBakhmut
-          ? (afterMove ? (isOrigVeh ? 390 : 430) : 320)
-          : 120;
+          ? (afterMove ? (isOrigVeh ? 450 : 460) : (afterAttack ? 500 : 450))
+          : (afterAttack ? 460 : 160);
         this._autoCycleTimer = setTimeout(attemptSwitch, postBusyPauseMs);
         return;
       }
-      if (cur.selectedUnitId !== originUnitId) return;
-
       const orig = getUnitById(cur, originUnitId);
+      const origConsumed = Boolean(!orig || !orig.alive || (orig.hp || 0) <= 0);
+      if (cur.selectedUnitId !== originUnitId && !(cur.selectedUnitId == null && origConsumed)) return;
       // Stage 2.1i Node 2: On Bakhmut, once the active squad's action animation finishes and AP === 0,
       // cyclically hand focus to the next free friendly squad (AP > 0, not defending) with smooth Overview follow.
       if (cur.scenarioId === 'bakhmut') {
@@ -2427,6 +2429,7 @@ export class GameLoop {
       actMode === 'hq_satellite' ||
       actMode === 'hq_artillery' ||
       actMode === 'hq_missile' ||
+      actMode === 'hq_resupply' ||
       actMode === 'smoke' ||
       actMode === 'paratroop';
 
@@ -5958,9 +5961,9 @@ export class GameLoop {
             this.uiState.autoCycleUnit !== false &&
             this.state &&
             !this.state.over &&
-            this.state.selectedUnitId === attacker.uid
+            (this.state.selectedUnitId === attacker.uid || (this.state.selectedUnitId == null && (!attacker.alive || (attacker.hp || 0) <= 0)))
           ) {
-            this._scheduleAutoNextSquad(attacker.uid, 160);
+            this._scheduleAutoNextSquad(attacker.uid, 480, { afterAttack: true });
           }
         }
       };
@@ -6051,9 +6054,9 @@ export class GameLoop {
         if (
           this.uiState.autoCycleUnit !== false &&
           (aDef.id === 'fpv' || aDef.id === 'fpv_fiber') &&
-          this.state?.selectedUnitId === attacker.uid
+          (this.state?.selectedUnitId === attacker.uid || (this.state?.selectedUnitId == null && (!attacker.alive || (attacker.hp || 0) <= 0)))
         ) {
-          this._scheduleAutoNextSquad(attacker.uid, 200);
+          this._scheduleAutoNextSquad(attacker.uid, 480, { afterAttack: true });
         }
       },
       onHitZone: (zone) => {
@@ -9276,8 +9279,8 @@ export class GameLoop {
       } else {
         this._finishMatch();
       }
-    } else if (!isGrenadeAttack) {
-      const nextDelayMs = (inSquadCamShot || lastImpactDelayMs > 0) ? Math.max(460, lastImpactDelayMs + 420) : 350;
+    } else {
+      const nextDelayMs = (inSquadCamShot || lastImpactDelayMs > 0) ? Math.max(480, lastImpactDelayMs + 480) : 480;
       this._scheduleAutoNextSquad(attacker.uid, nextDelayMs, { afterAttack: true });
     }
   }
@@ -10759,7 +10762,7 @@ export class GameLoop {
               this._finishMatch();
             }
           } else {
-            this._scheduleAutoNextSquad(su.uid, 420, { afterAttack: true });
+            this._scheduleAutoNextSquad(su.uid, 480, { afterAttack: true });
           }
           return;
         }
@@ -11056,8 +11059,8 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else if (!this.isSquadCamActive() || (s.scenarioId === 'bakhmut' && (su.ap || 0) <= 0 && !moveRes.ambushApZeroed)) {
-          this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
+        else if (!this.isSquadCamActive() || (s.scenarioId === 'bakhmut' && (su.ap || 0) <= 0)) {
+          this._scheduleAutoNextSquad(su.uid, moveRes.ambushApZeroed ? 500 : 450, { afterMove: !moveRes.ambushApZeroed });
         }
         return;
       }
@@ -11178,7 +11181,7 @@ export class GameLoop {
             this._finishMatch();
           }
         } else {
-          this._scheduleAutoNextSquad(su.uid, 420, { afterAttack: true });
+          this._scheduleAutoNextSquad(su.uid, 480, { afterAttack: true });
         }
         return;
       }

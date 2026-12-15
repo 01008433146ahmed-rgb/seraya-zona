@@ -5343,7 +5343,7 @@ export class UIManager {
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap' : ''}${isDefending ? ' is-defending' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';

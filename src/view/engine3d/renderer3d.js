@@ -713,6 +713,11 @@ export class Renderer3D {
     this._ewGridPerimEmpty = true;
     this._ewGridEdgeCount = 0;
     this._ewGridNonAxisEdgeCount = 0;
+    this._overviewHoverCutKeys = new Set();
+    this._overviewHoverWasCutKeys = new Set();
+    this._lastOvHoverCutSigA = -999999;
+    this._lastOvHoverCutSigB = -999999;
+    this._overviewCutawayActiveCount = 0;
     this._ewDashedRingCount = 0;
     this._ewDomeCount = 0;
     this._hoverMoveArrowHiddenOnWeaponAim = false;
@@ -5810,6 +5815,14 @@ export class Renderer3D {
 
   getEnemyEwAnchors() {
     return this._enemyEwAnchors || [];
+  }
+
+  getOverviewCutawayStats() {
+    return {
+      hoverTargetCount: this._overviewHoverCutKeys ? this._overviewHoverCutKeys.size : 0,
+      cutawayActiveCount: this._overviewCutawayActiveCount || 0,
+      totalBuildingXrayCount: this._lastBuildingXrayCount || 0
+    };
   }
 
   _isTileUnderEnemyIntercept(state, gx, gy) {
@@ -14375,21 +14388,41 @@ export class Renderer3D {
 
     // Priority C: Allow compact silhouette pick on elevated enemies, airborne drones, building garrisons,
     // AND when inside low-angle Squad Cam / Immersion mode, also include adjacent ground allies for reliable 360° click/swap!
+    // Stage 2.9a Node 2.2: In Overview (`!inSquadCam`), NEVER let a foreground building's garrison/ground AABB hijack
+    // a ground-cell hover or click behind that building (only floating airborne drones keep 3D silhouette pick in normal Overview).
     const inSquadCam = this.isSquadCamActive();
     const selUnitPick = getSelectedUnit(state);
-    const elevatedCandidates = visibleUnits.filter((u) => {
-      if (u.team !== 'player') return true;
-      if (inSquadCam && selUnitPick && u.uid === selUnitPick.uid) return false;
-      if (inSquadCam && selUnitPick && u.uid !== selUnitPick.uid) {
-        const cheb = Math.max(Math.abs(u.x - selUnitPick.x), Math.abs(u.y - selUnitPick.y));
-        if (cheb <= 2) return true;
-      }
-      if (u.typeId === 'supply_truck') return false;
-      const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb';
-      const uTile = getTile(state, u.x, u.y);
-      const isBldg = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
-      return isAir || isBldg;
-    });
+    const isAreaOrStrikeAim = Boolean(
+      !inSquadCam && (
+        (state.activeActionMode && state.activeActionMode !== 'normal') ||
+        (selUnitPick && (
+          selUnitPick.typeId === 'fpv' ||
+          selUnitPick.typeId === 'fpv_fiber' ||
+          selUnitPick.typeId === 'mor' ||
+          selUnitPick.typeId === 'art' ||
+          selUnitPick.typeId === 'mrl' ||
+          selUnitPick.typeId === 'bmb'
+        ))
+      )
+    );
+    const elevatedCandidates = (hasGround && isAreaOrStrikeAim)
+      ? []
+      : visibleUnits.filter((u) => {
+          const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb';
+          if (!inSquadCam && hasGround) {
+            return isAir;
+          }
+          if (u.team !== 'player') return true;
+          if (inSquadCam && selUnitPick && u.uid === selUnitPick.uid) return false;
+          if (inSquadCam && selUnitPick && u.uid !== selUnitPick.uid) {
+            const cheb = Math.max(Math.abs(u.x - selUnitPick.x), Math.abs(u.y - selUnitPick.y));
+            if (cheb <= 2) return true;
+          }
+          if (u.typeId === 'supply_truck') return false;
+          const uTile = getTile(state, u.x, u.y);
+          const isBldg = Boolean(uTile && (uTile.type === 'building' || uTile.type === 'urban_block'));
+          return isAir || isBldg;
+        });
 
     if (elevatedCandidates.length > 0 && !opts?.terrainOnly) {
       const aabbOpts = opts
@@ -18197,6 +18230,79 @@ export class Renderer3D {
       dirRightX = dirEx + (fnx * cos22 - fnz * sin22) * coneLen;
       dirRightZ = dirEz + (fnx * sin22 + fnz * cos22) * coneLen;
     }
+    // Stage 2.9a Node 2.2: Zero-shader, 0-GC Overview camera->hoverTile ray occluding-building cutaway
+    // (recomputed ONLY when hoverTile or camera eye pose changes; inactive in SquadCam and when hoverTile is null)
+    if (forceFullBuildings || isSquadCamCutActive || !hoverForCut || !Number.isFinite(hoverForCut.x) || !Number.isFinite(hoverForCut.y) || !this.camera?.eyePos) {
+      if (this._overviewHoverCutKeys.size > 0) {
+        this._overviewHoverCutKeys.clear();
+        this._lastOvHoverCutSigA = -999999;
+      }
+      if (forceFullBuildings || isSquadCamCutActive) {
+        this._overviewHoverWasCutKeys.clear();
+      }
+    } else {
+      const hx = hoverForCut.x | 0;
+      const hy = hoverForCut.y | 0;
+      let hasVisOccAtHov = 0;
+      for (let vi = 0; vi < visibleUnitsForCut.length; vi++) {
+        const vu = visibleUnitsForCut[vi];
+        if (vu.x === hx && vu.y === hy) {
+          hasVisOccAtHov = 1;
+          break;
+        }
+      }
+      const ovEye = this.camera.eyePos;
+      const eQx = Math.round((ovEye[0] || 0) * 4) | 0;
+      const eQy = Math.round((ovEye[1] || 0) * 4) | 0;
+      const eQz = Math.round((ovEye[2] || 0) * 4) | 0;
+      const ovSigA = (((hx & 255) << 9) | ((hy & 255) << 1) | hasVisOccAtHov) | 0;
+      const ovSigB = (((eQx & 1023) << 20) | ((eQy & 1023) << 10) | (eQz & 1023)) | 0;
+      if (ovSigA !== this._lastOvHoverCutSigA || ovSigB !== this._lastOvHoverCutSigB) {
+        this._lastOvHoverCutSigA = ovSigA;
+        this._lastOvHoverCutSigB = ovSigB;
+        this._overviewHoverCutKeys.clear();
+        const tx = (hx + 0.5) * TILE_WORLD_SIZE;
+        const tz = (hy + 0.5) * TILE_WORLD_SIZE;
+        const ty = this._surfaceY(state, tx, tz, 0.0);
+        const ex = ovEye[0];
+        const ey = ovEye[1];
+        const ez = ovEye[2];
+        const rdx = tx - ex;
+        const rdy = (ty + 0.24) - ey;
+        const rdz = tz - ez;
+        const invDx = Math.abs(rdx) > 1e-6 ? (1.0 / rdx) : 1e9;
+        const invDy = Math.abs(rdy) > 1e-6 ? (1.0 / rdy) : 1e9;
+        const invDz = Math.abs(rdz) > 1e-6 ? (1.0 / rdz) : 1e9;
+        const halfSpan = TILE_WORLD_SIZE * 0.62;
+        for (let bi = 0; bi < this._buildings.length; bi++) {
+          const b = this._buildings[bi];
+          if (!b || (b.fullHeight || 0) <= BUILDING_CUTAWAY_HEIGHT + 0.15) continue;
+          if (b.gx === hx && b.gy === hy) {
+            if (hasVisOccAtHov) this._overviewHoverCutKeys.add(b.gx * 1024 + b.gy);
+            continue;
+          }
+          const t1 = (b.wx - halfSpan - ex) * invDx;
+          const t2 = (b.wx + halfSpan - ex) * invDx;
+          let tMin = t1 < t2 ? t1 : t2;
+          let tMax = t1 > t2 ? t1 : t2;
+          const ty1 = (b.wy - ey) * invDy;
+          const ty2 = (b.wy + b.fullHeight + 0.28 - ey) * invDy;
+          const tyMin = ty1 < ty2 ? ty1 : ty2;
+          const tyMax = ty1 > ty2 ? ty1 : ty2;
+          if (tyMin > tMin) tMin = tyMin;
+          if (tyMax < tMax) tMax = tyMax;
+          const tz1 = (b.wz - halfSpan - ez) * invDz;
+          const tz2 = (b.wz + halfSpan - ez) * invDz;
+          const tzMin = tz1 < tz2 ? tz1 : tz2;
+          const tzMax = tz1 > tz2 ? tz1 : tz2;
+          if (tzMin > tMin) tMin = tzMin;
+          if (tzMax < tMax) tMax = tzMax;
+          if (tMax >= 0.01 && tMax >= tMin && tMin < 0.985) {
+            this._overviewHoverCutKeys.add(b.gx * 1024 + b.gy);
+          }
+        }
+      }
+    }
     for (let bi = 0; bi < this._buildings.length; bi++) {
       const b = this._buildings[bi];
       const prevCut = b.currentCut;
@@ -18265,12 +18371,19 @@ export class Renderer3D {
         cutCtx.cameraEye = this.camera?.eyePos || null;
         cutCtx.visibleUnits = visibleUnitsForCut;
         const tgt = computeBuildingCutawayTarget(b, cutCtx);
-        b.wantCut = tgt.cutFactor > 0.5;
+        const bKey = b.gx * 1024 + b.gy;
+        const ovHoverCut = !isSquadCamCutActive && !forceFullBuildings && this._overviewHoverCutKeys.has(bKey);
+        if (ovHoverCut) this._overviewHoverWasCutKeys.add(bKey);
+        const effCutTarget = ovHoverCut ? 1.0 : tgt.cutFactor;
+        b.wantCut = effCutTarget > 0.5;
         if (cutawayMode === 'auto' && b.wantCut) localWallCutCount++;
-        const cutLambda = tgt.cutFactor > b.currentCut ? 14.0 : 12.5;
-        b.currentCut = damp(b.currentCut, tgt.cutFactor, cutLambda, cutDtSec);
-        if (b.currentCut < 0.003 && tgt.cutFactor === 0) b.currentCut = 0;
-        else if (b.currentCut > 0.997 && tgt.cutFactor === 1) b.currentCut = 1;
+        const cutLambda = effCutTarget > b.currentCut ? 14.0 : 12.5;
+        b.currentCut = damp(b.currentCut, effCutTarget, cutLambda, cutDtSec);
+        if (b.currentCut < 0.003 && effCutTarget === 0) b.currentCut = 0;
+        else if (b.currentCut > 0.997 && effCutTarget === 1) b.currentCut = 1;
+        if (!ovHoverCut && this._overviewHoverWasCutKeys.has(bKey) && (b.currentCut <= 0.005 || tgt.cutFactor > 0.5)) {
+          this._overviewHoverWasCutKeys.delete(bKey);
+        }
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       }
       if (isDirNearConeCut && !(activeDirEvCut.fromWindow && b.gx === dirIgnoreGx && b.gy === dirIgnoreGy)) {
@@ -18300,9 +18413,18 @@ export class Renderer3D {
       if (Math.abs(b.currentCut - prevCut) > 0.05) anyCutChanged = true;
     }
     let buildingXrayCount = 0;
+    let ovCutActiveCount = 0;
     for (let bi = 0; bi < this._buildings.length; bi++) {
-      if ((this._buildings[bi]?.currentCut || 0) > 0.01) buildingXrayCount++;
+      const bRec = this._buildings[bi];
+      const cVal = bRec?.currentCut || 0;
+      if (cVal > 0.01) {
+        buildingXrayCount++;
+        if (!isSquadCamCutActive && this._overviewHoverWasCutKeys.has(bRec.gx * 1024 + bRec.gy)) {
+          ovCutActiveCount++;
+        }
+      }
     }
+    this._overviewCutawayActiveCount = ovCutActiveCount;
     if (!uiState.cinemaDemoActive && !fpvStep.active && !flyStep.active && (occlStart?.[3] || 0) > 0.01) {
       buildingXrayCount++;
     }
@@ -19858,7 +19980,7 @@ export class Renderer3D {
         tSlot.wx = wx;
         tSlot.wy = wy;
         tSlot.wz = wz;
-        tSlot.badgeWy = wy + 1.18;
+        tSlot.badgeWy = wy + (isSquadCamCutActive ? 1.12 : 1.02);
         tSlot.baseYaw = cleanBaseYaw;
         tSlot.hp = effUnitHp ?? (u.hp ?? 0);
         tSlot.maxHp = u.maxHp || 112;
@@ -19885,7 +20007,7 @@ export class Renderer3D {
         oSlot.wx = wx;
         oSlot.wy = wy;
         oSlot.wz = wz;
-        oSlot.badgeWy = wy + 1.04;
+        oSlot.badgeWy = wy + (isSquadCamCutActive ? 1.00 : 0.92);
         oSlot.baseYaw = cleanBaseYaw;
         oSlot.hp = effUnitHp ?? (u.hp ?? 0);
         oSlot.maxHp = u.maxHp || 90;
@@ -19908,7 +20030,7 @@ export class Renderer3D {
         fSlot.wx = wx;
         fSlot.wy = wy;
         fSlot.wz = wz;
-        fSlot.badgeWy = wy + 1.26;
+        fSlot.badgeWy = wy + (isSquadCamCutActive ? 1.20 : 1.12);
         fSlot.baseYaw = cleanBaseYaw;
         fSlot.hp = effUnitHp ?? (u.hp ?? 0);
         fSlot.maxHp = u.maxHp || 75;
@@ -19931,7 +20053,7 @@ export class Renderer3D {
         eSlot.wx = wx;
         eSlot.wy = wy;
         eSlot.wz = wz;
-        eSlot.badgeWy = wy + 1.56;
+        eSlot.badgeWy = wy + (isSquadCamCutActive ? 1.44 : 1.32);
         eSlot.baseYaw = cleanBaseYaw;
         eSlot.hp = effUnitHp ?? (u.hp ?? 0);
         eSlot.maxHp = u.maxHp || 65;

@@ -14927,13 +14927,15 @@ button, select {
 .hud6a-squad-card.is-defending:not(.is-selected) {
   border-left-color: #7ca886;
 }
-.hud6a-squad-card.is-zero-ap:not(.is-selected) {
-  border-left-color: #525a66;
-  border-color: rgba(148, 163, 184, 0.18);
-  opacity: 0.78;
+.hud6a-squad-card.is-zero-ap:not(.is-selected):not(:hover),
+.hud6a-squad-card.is-spent:not(.is-selected):not(:hover) {
+  border-left-color: #464f5b;
+  border-color: rgba(84, 94, 108, 0.34);
+  opacity: 0.40;
 }
-.hud6a-squad-card.is-zero-ap:hover {
-  opacity: 0.96;
+.hud6a-squad-card.is-zero-ap:hover:not(.is-selected),
+.hud6a-squad-card.is-spent:hover:not(.is-selected) {
+  opacity: 0.72;
 }
 .hud6a-sq-portrait {
   position: relative;
@@ -15244,11 +15246,39 @@ button, select {
   pointer-events: none;
   z-index: 2;
 }
-.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) {
-  border-color: rgba(58, 66, 78, 0.56);
+.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover),
+.hud6a-sq-tile.is-spent:not(.is-selected):not(:hover) {
+  opacity: 0.40;
+  background: #090c10;
+  border-color: rgba(84, 94, 108, 0.36);
 }
-.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) .squad-portrait {
-  filter: grayscale(0.88) brightness(0.56) contrast(0.92);
+.hud6a-sq-tile.is-zero-ap:hover:not(.is-selected),
+.hud6a-sq-tile.is-spent:hover:not(.is-selected) {
+  opacity: 0.72;
+  border-color: rgba(132, 146, 164, 0.62);
+}
+.hud6a-sq-tile.is-zero-ap:hover:not(.is-selected) .squad-portrait,
+.hud6a-sq-tile.is-spent:hover:not(.is-selected) .squad-portrait {
+  filter: none;
+  opacity: 0.86;
+}
+.hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) .squad-portrait,
+.hud6a-sq-tile.is-spent:not(.is-selected):not(:hover) .squad-portrait {
+  filter: none;
+  opacity: 0.76;
+}
+.hud6a-sq-tile.is-zero-ap:not(.is-selected)::after,
+.hud6a-sq-tile.is-spent:not(.is-selected)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: rgba(18, 23, 30, 0.42);
+  z-index: 1;
+}
+.hud6a-sq-tile.is-zero-ap.is-selected .squad-portrait,
+.hud6a-sq-tile.is-spent.is-selected .squad-portrait {
+  opacity: 0.62;
 }
 .hud6a-sq-apbar {
   position: absolute;
@@ -15276,8 +15306,9 @@ button, select {
 .hud6a-sq-tile.is-selected .hud6a-sq-apseg.is-on {
   background: #F0B43C;
 }
-.hud6a-sq-tile.is-zero-ap .hud6a-sq-apseg {
-  background: rgba(74, 82, 94, 0.38);
+.hud6a-sq-tile.is-zero-ap .hud6a-sq-apseg,
+.hud6a-sq-tile.is-spent .hud6a-sq-apseg {
+  background: rgba(62, 70, 82, 0.30);
 }
 .hud6a-sq-plaque {
   position: absolute;
