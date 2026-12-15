@@ -5388,6 +5388,43 @@ export class Renderer3D {
     return maxRoofY;
   }
 
+  /**
+   * Stage 2.9b Node 3.2: Zero-GC 3D unit/vehicle hull clearance check.
+   * Ensures the SquadCam eye never flies inside a tank/APC/soldier mesh during squad switches or tight rear stances.
+   */
+  _computeUnitMeshClearanceY(state, wx, wz, curY, excludeUid = null) {
+    const units = state?.units;
+    if (!Array.isArray(units) || units.length === 0) return curY;
+    const S = TILE_WORLD_SIZE;
+    let outY = curY;
+    for (let i = 0; i < units.length; i++) {
+      const ou = units[i];
+      if (!ou || !ou.alive || ou.embarkedInId != null) continue;
+      if (excludeUid != null && ou.uid === excludeUid) continue;
+      const d = UNIT_TYPES[ou.typeId];
+      const isVeh = Boolean(d && (d.chassis === 'tracked' || d.chassis === 'wheeled'));
+      const safeR = isVeh ? 1.48 : 0.88;
+      const owx = (ou.x + 0.5) * S;
+      const owz = (ou.y + 0.5) * S;
+      const dx = wx - owx;
+      const dz = wz - owz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq >= safeR * safeR) continue;
+      const dist = Math.sqrt(dSq);
+      const baseG = typeof this._sampleGroundY === 'function'
+        ? this._sampleGroundY(owx, owz)
+        : (getElevation(state, ou.x, ou.y) * ELEV_WORLD_STEP);
+      const topClearY = baseG + (isVeh ? 2.68 : 1.92);
+      if (topClearY > outY) {
+        const kRaw = clamp((safeR - dist) / Math.max(0.25, safeR * 0.55), 0, 1);
+        const k = kRaw * kRaw * (3 - 2 * kRaw);
+        const lifted = lerp(outY, topClearY, k);
+        if (lifted > outY) outY = lifted;
+      }
+    }
+    return outY;
+  }
+
   _computeSquadCamTargetPose(state, u, yaw, uiState, outEye, outLook) {
     const def = UNIT_TYPES[u.typeId];
     const isHeavyArmor = u.typeId === 'tnk' || u.typeId === 'mrl' || u.typeId === 'art' || u.typeId === 'aa';
@@ -5432,11 +5469,12 @@ export class Renderer3D {
     const pitchCamBoost = pitchOff > 0 ? pitchOff * 1.45 : pitchOff * 0.78;
     const effectiveRoofCap = Math.min(2.35, (roofCeilingY - baseRefY) + Math.max(0, pitchOff) * 1.55);
 
-    // Stage 2.7b Node 1.1: Adaptive narrow-street corridor framing for tanks & armored vehicles (0-GC grid probe):
-    // Centers shoulder & pulls backDist smoothly inside 1-tile urban streets so flanking walls never eat half the frame.
+    // Stage 2.7b Node 1.1 + Stage 2.9b Node 3.1: Adaptive narrow-street & wall-corner clearance
+    // for tanks, armored vehicles, and mortar crews (`mor`) so adjacent walls/corners never jam the SquadCam lens.
+    const isMortarCrew = u.typeId === 'mor' || u.typeId === 'atg';
     let armorStreetTight = 0;
     let armorSideBias = 1.0;
-    if (isArmor && !isPolygonMap && Array.isArray(state.grid)) {
+    if ((isArmor || isMortarCrew) && !isPolygonMap && Array.isArray(state.grid)) {
       const checkBldgAtWorld = (wxC, wzC) => {
         const gxC = Math.floor(wxC / S_POSE);
         const gyC = Math.floor(wzC / S_POSE);
@@ -5448,7 +5486,7 @@ export class Renderer3D {
         checkBldgAtWorld(ux - fwdX * 2.2 + rightX * 1.45, uz - fwdZ * 2.2 + rightZ * 1.45);
       const leftBlocked = checkBldgAtWorld(ux - rightX * 1.55, uz - rightZ * 1.55) ||
         checkBldgAtWorld(ux - fwdX * 2.2 - rightX * 1.45, uz - fwdZ * 2.2 - rightZ * 1.45);
-      const rearClose = checkBldgAtWorld(ux - fwdX * 3.3, uz - fwdZ * 3.3);
+      const rearClose = checkBldgAtWorld(ux - fwdX * 3.1, uz - fwdZ * 3.1);
       if (rightBlocked && leftBlocked) {
         armorStreetTight = 1.0;
         armorSideBias = 0.0;
@@ -5465,12 +5503,19 @@ export class Renderer3D {
     const rawArmorBack = isHeavyArmor
       ? lerp(3.95, 3.32, armorStreetTight)
       : lerp(3.85, 3.25, armorStreetTight);
-    const baseBackDist = isArmor ? rawArmorBack : (isInfantryClass ? (isPolygonMap ? 2.92 : 2.95) : 3.65);
-    const baseCamHeight = isHeavyArmor ? 2.22 : (isLightArmor ? 2.15 : (isInfantryClass ? (isGarrisonTile ? 1.72 : 1.66) : 2.05));
+    const rawMortarBack = lerp(2.95, 2.38, armorStreetTight);
+    const baseBackDist = isArmor ? rawArmorBack : (isMortarCrew && !isPolygonMap ? rawMortarBack : (isInfantryClass ? (isPolygonMap ? 2.92 : 2.95) : 3.65));
+    const baseCamHeight = isHeavyArmor
+      ? 2.22
+      : (isLightArmor
+        ? 2.15
+        : (isMortarCrew && !isPolygonMap
+          ? lerp(1.74, 1.94, armorStreetTight)
+          : (isInfantryClass ? (isGarrisonTile ? 1.72 : 1.66) : 2.05)));
     const backDist = Math.max(MIN_BACK_DIST, baseBackDist + zoomOff * (isPolygonMap ? 0.48 : 1.75));
     const rawShoulder = isArmor
       ? (0.38 * armorSideBias)
-      : (isInfantryClass ? 0.36 : 0.52);
+      : (isMortarCrew && !isPolygonMap ? (0.32 * armorSideBias) : (isInfantryClass ? 0.36 : 0.52));
     const scForShoulder = this._squadCam;
     let shoulderRight = rawShoulder;
     if (isArmor && scForShoulder && scForShoulder.unitId === u.uid && Number.isFinite(scForShoulder._curArmorShoulder)) {
@@ -5510,10 +5555,10 @@ export class Renderer3D {
       return clamp(tMax, minFrac, 1.0);
     };
 
-    // Hard SquadCam height ceiling (<= 1.80m infantry, strictly <= 2.25m armor): calm steady eye height without vertical bounces!
-    const squadMaxEyeY = groundTy + (isInfantryClass ? (isGarrisonTile ? 1.80 : 1.78) : 2.25);
+    // Hard SquadCam height ceiling (<= 1.80m infantry, <= 2.02m mortar near walls, strictly <= 2.25m armor)
+    const squadMaxEyeY = groundTy + (isMortarCrew && !isPolygonMap ? 2.02 : (isInfantryClass ? (isGarrisonTile ? 1.80 : 1.78) : 2.25));
     const squadMinEyeY = groundTy + (isInfantryClass ? 1.32 : 1.58);
-    const finalEyeY = clamp(wantEyeY, squadMinEyeY, squadMaxEyeY);
+    let finalEyeY = clamp(wantEyeY, squadMinEyeY, squadMaxEyeY);
 
     const mapFrac = clampRayToMap(ux, uz, wantEyeX, wantEyeZ);
     let clampedWantX = ux + (wantEyeX - ux) * mapFrac;
@@ -5534,6 +5579,18 @@ export class Renderer3D {
       }
       clampedWantX = clamp(clampedWantX, mapMinX, mapMaxX);
       clampedWantZ = clamp(clampedWantZ, mapMinZ, mapMaxZ);
+    }
+    if (isMortarCrew && !isPolygonMap) {
+      const mEyeBuf = this._scratchMortarEyeBuf || (this._scratchMortarEyeBuf = [0, 0, 0]);
+      mEyeBuf[0] = clampedWantX;
+      mEyeBuf[1] = finalEyeY;
+      mEyeBuf[2] = clampedWantZ;
+      this._pushEyeOutsideBuildingAABBs(state, mEyeBuf, 0.44, true, false);
+      clampedWantX = hasPo2Fence ? clamp(mEyeBuf[0], mapMinX, mapMaxX) : mEyeBuf[0];
+      clampedWantZ = hasPo2Fence ? clamp(mEyeBuf[2], mapMinZ, mapMaxZ) : mEyeBuf[2];
+    }
+    if (!isPolygonMap) {
+      finalEyeY = this._computeUnitMeshClearanceY(state, clampedWantX, clampedWantZ, finalEyeY, u.uid);
     }
 
     // Probe whether any wall/building/barrier/pole sits on the eye->squad ray (triggers Wall Cutaway instead of 0.78m first-person squeeze!)
@@ -6163,6 +6220,7 @@ export class Renderer3D {
       tgtWy: tGroundY,
       tgtWz: twz,
       heavy: Boolean(spec.heavy),
+      isIndirectImpact: Boolean(spec.isIndirectImpact),
       attackerTypeId: spec.attackerTypeId || 'inf',
       damage: Math.max(0, Number(spec.damage) || 0),
       hpBefore: spec.hpBefore ?? null,
@@ -6200,6 +6258,10 @@ export class Renderer3D {
       ovStartZ: 0,
       ovGoalX: (orig.wx * 0.48 + twx * 0.52),
       ovGoalZ: (orig.wz * 0.48 + twz * 0.52),
+      ovStartDist: 0,
+      ovGoalDist: 0,
+      ovZoomed: false,
+      ovShooterVisible: false,
       windowOriginVisible: false,
       onFire: typeof spec.onFire === 'function' ? spec.onFire : null,
       onImpactSync: typeof spec.onImpactSync === 'function' ? spec.onImpactSync : null
@@ -6512,10 +6574,34 @@ export class Renderer3D {
       while (dYawFixed < -Math.PI) dYawFixed += Math.PI * 2;
       ev.deltaYaw = dYawFixed;
       ev.hasReleasePose = false;
+      // Stage 2.9b Node 2: Overview AI strike framing — focus midpoint when shooter is visible & near,
+      // or strictly on the impact tile when shooter is hidden in fog / mortar / UAV (never pan into fog!),
+      // and smoothly zoom in to a crisp readable combat distance without clipping rooftops.
+      const attU = ev.attackerUid != null ? (state?.units || []).find((u) => u && u.uid === ev.attackerUid) : null;
+      const shooterVisible = Boolean(
+        !ev.isIndirectImpact &&
+        ev.attackerTypeId !== 'mor' &&
+        ev.attackerTypeId !== 'fpv' &&
+        ev.attackerTypeId !== 'fpv_fiber' &&
+        attU &&
+        (attU.spotted || (state?.fog?.player?.[ev.fromY]?.[ev.fromX] === 0 && attU.concealedFor?.player !== true))
+      );
+      const pairSpan = shooterVisible ? Math.hypot(ev.origWx - ev.tgtWx, ev.origWz - ev.tgtWz) : 0;
+      ev.ovShooterVisible = shooterVisible;
       ev.ovStartX = this.camera?.targetX ?? ev.tgtWx;
       ev.ovStartZ = this.camera?.targetZ ?? ev.tgtWz;
-      ev.ovGoalX = ev.origWx * 0.48 + ev.tgtWx * 0.52;
-      ev.ovGoalZ = ev.origWz * 0.48 + ev.tgtWz * 0.52;
+      if (shooterVisible && pairSpan <= 14.0) {
+        ev.ovGoalX = ev.origWx * 0.42 + ev.tgtWx * 0.58;
+        ev.ovGoalZ = ev.origWz * 0.42 + ev.tgtWz * 0.58;
+      } else {
+        ev.ovGoalX = ev.tgtWx;
+        ev.ovGoalZ = ev.tgtWz;
+      }
+      const curOvDist = Number.isFinite(this.camera?.distance) ? this.camera.distance : 16.5;
+      ev.ovStartDist = curOvDist;
+      const desiredOvDist = clamp(shooterVisible ? (10.8 + pairSpan * 0.48) : 11.2, 10.6, 15.6);
+      ev.ovGoalDist = Math.min(curOvDist, desiredOvDist);
+      ev.ovZoomed = ev.ovGoalDist < (curOvDist - 0.15);
       // Reset step-delta tracker so frame 0 seeds directly from the live active camera vectors (0 initial vector mismatch!)
       this._dirPrevEye[0] = NaN;
       this._dirPrevEye[1] = NaN;
@@ -6550,6 +6636,10 @@ export class Renderer3D {
       const gzNow = lerp(ev.ovStartZ, ev.ovGoalZ, ev.blend);
       this.camera.targetX = this.camera.goalX = gxNow;
       this.camera.targetZ = this.camera.goalZ = gzNow;
+      if (ev.ovZoomed) {
+        const distNow = lerp(ev.ovStartDist, ev.ovGoalDist, ev.blend);
+        this.camera.distance = this.camera.goalDistance = distNow;
+      }
     }
 
     // Beat 2 (t1 .. t2): Muzzle/window flash + fast readable tracer/shell + synchronous HP drop & flinch at arrival
@@ -6629,6 +6719,16 @@ export class Renderer3D {
           beat3Ms: ev.beat3Ms,
           totalMs: Math.round(ev.elapsedMs)
         };
+        if (!this.isSquadCamActive()) {
+          this._stage516Telemetry.lastOverviewStrikeFocus = {
+            gx: +ev.ovGoalX.toFixed(2),
+            gz: +ev.ovGoalZ.toFixed(2),
+            startDist: +ev.ovStartDist.toFixed(2),
+            goalDist: +ev.ovGoalDist.toFixed(2),
+            zoomed: Boolean(ev.ovZoomed),
+            shooterVisible: Boolean(ev.ovShooterVisible)
+          };
+        }
       }
       if (this._enemyDirectorQueue.length > 0) {
         const nextEv = this._enemyDirectorQueue[0];
@@ -7608,8 +7708,20 @@ export class Renderer3D {
         let sLy = canDirectGlide ? prevLookY : tLy;
         let sLz = canDirectGlide ? prevLookZ : tLz;
         const swDurMs = canDirectGlide ? Math.round(clamp(240 + swDist * 14, 240, 420)) : 0;
-        // Stage 5.16g + Step 2.1: Strictly flat street-level glide (swArcLift = 0) with instant 1.35m lens & eye->look ray cutaways!
-        const swArcLift = 0;
+        // Stage 2.9b Node 3.2: Flat glide on clear streets, gentle protective overhead arc ONLY when the
+        // switch chord intersects a live vehicle/unit hull so the lens NEVER clips a black hull for 1 frame!
+        let swArcLift = 0;
+        if (canDirectGlide && state?.scenarioId !== 'bakhmut_polygon') {
+          for (let si = 1; si <= 5; si++) {
+            const f = si / 6;
+            const px = lerp(sEx, tEx, f);
+            const py = lerp(sEy, tEy, f);
+            const pz = lerp(sEz, tEz, f);
+            const clrY = this._computeUnitMeshClearanceY(state, px, pz, py, null);
+            const needLift = clrY - py;
+            if (needLift > swArcLift) swArcLift = Math.min(1.45, needLift);
+          }
+        }
         if (Array.isArray(this._buildings) && this._buildings.length > 0) {
           for (let bi = 0; bi < this._buildings.length; bi++) {
             const bSw = this._buildings[bi];
@@ -8839,6 +8951,9 @@ export class Renderer3D {
         }
         const swFloorY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(ix, iz) : ay;
         if (iy < swFloorY + 1.32) iy = swFloorY + 1.32;
+        if (state?.scenarioId !== 'bakhmut_polygon') {
+          iy = this._computeUnitMeshClearanceY(state, ix, iz, iy, null);
+        }
         if (sp >= 1) {
           sc.switchDurationMs = 0;
           sc.switchArcLift = 0;

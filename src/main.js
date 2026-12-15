@@ -7517,7 +7517,18 @@ export class GameLoop {
           (ev) => !ev || ev.type !== 'damage' || Math.round(Number(ev.amount ?? ev.damage ?? 0)) > 0
         );
         if (turnDmgEvs.length) {
+          const fastMortarCheck = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+          const impactEv = turnDmgEvs.find((ev) => ev && Number.isFinite(ev.x) && Number.isFinite(ev.y));
+          if (impactEv && !wasSquadCamBeforeTurn && !this.isSquadCamActive() && !fastMortarCheck) {
+            this.renderer?.glideTo?.(this.state, impactEv.x, impactEv.y, 340);
+            if (cam3dBeforeTurn && Number.isFinite(cam3dBeforeTurn.goalDistance)) {
+              cam3dBeforeTurn.goalDistance = Math.min(cam3dBeforeTurn.goalDistance, 11.6);
+            }
+          }
           this.renderer?.spawnCombatEvents(turnDmgEvs, this.state.lang);
+          if (impactEv && !wasSquadCamBeforeTurn && !this.isSquadCamActive() && !fastMortarCheck) {
+            await sleep(460);
+          }
         }
       }
       if (!wasReserveTriggered && this.state.reserveTriggered) {
@@ -7825,7 +7836,18 @@ export class GameLoop {
           (ev) => !ev || ev.type !== 'damage' || Math.round(Number(ev.amount ?? ev.damage ?? 0)) > 0
         );
         if (turnDmgEvs.length) {
+          const fastMortarCheck = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+          const impactEv = turnDmgEvs.find((ev) => ev && Number.isFinite(ev.x) && Number.isFinite(ev.y));
+          if (impactEv && !wasSquadCamBeforeTurn && !this.isSquadCamActive() && !fastMortarCheck) {
+            this.renderer?.glideTo?.(this.state, impactEv.x, impactEv.y, 340);
+            if (cam3dBeforeTurn && Number.isFinite(cam3dBeforeTurn.goalDistance)) {
+              cam3dBeforeTurn.goalDistance = Math.min(cam3dBeforeTurn.goalDistance, 11.6);
+            }
+          }
           this.renderer?.spawnCombatEvents(turnDmgEvs, this.state.lang);
+          if (impactEv && !wasSquadCamBeforeTurn && !this.isSquadCamActive() && !fastMortarCheck) {
+            await sleep(460);
+          }
         }
       }
       resetHommHqTurnSlot(this.state);
@@ -7848,6 +7870,9 @@ export class GameLoop {
         this.ui.hideCombatPreview?.();
       }
       this._forceCloseAiStepAnims();
+      if (!wasSquadCamBeforeTurn && !this.isSquadCamActive() && cam3dBeforeTurn && Number.isFinite(savedPlayerZoomDist)) {
+        cam3dBeforeTurn.goalDistance = savedPlayerZoomDist;
+      }
       if (Array.isArray(this.renderer?.animations)) {
         this.renderer.animations.length = 0;
       }
