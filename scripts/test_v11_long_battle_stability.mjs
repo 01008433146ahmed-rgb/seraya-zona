@@ -147,7 +147,7 @@ try {
     const pTnk = ensureUnitOfType('player', 'tnk', 5, 10, { hp: 320 });
     const pApc = ensureUnitOfType('player', 'apc', 6, 10, { hp: 240 });
     const pFpv = ensureUnitOfType('player', 'fpv_fiber', 2, 11, { hp: 80 });
-    const pAtg = ensureUnitOfType('player', 'atg', 4, 10, { hp: 140 });
+    const pAtg = ensureUnitOfType('player', 'atg', 4, 10, { hp: 260 });
     // Ensure resilient enemy roster + aerial hel target for MANPADS so battle runs a full 8 turns cleanly
     const eHel = ensureUnitOfType('enemy', 'hel', 5, 6, { hp: 260 });
     const eInf = ensureUnitOfType('enemy', 'inf', 4, 6, { hp: 340 });

@@ -4518,8 +4518,20 @@ export class UIManager {
     const prev = previewAttack(state, sel, enemy.x, enemy.y, opts);
     const dmg = Math.max(0, Math.round(prev?.expectedDamage || prev?.damage || 0));
     if (dmg <= 0) return null;
-    const hpAfter = Math.max(0, (enemy.hp || 0) - dmg);
-    return { uid: enemy.uid, dmg, hpAfter, kill: hpAfter <= 0 };
+    const hpBefore = enemy.hp || 0;
+    const hpAfter = Math.max(0, hpBefore - dmg);
+    return {
+      uid: enemy.uid,
+      dmg,
+      predictedDmg: dmg,
+      hpBefore,
+      hpAfter,
+      expectedHpAfter: hpAfter,
+      kill: hpAfter <= 0,
+      hitArc: prev?.hitArc || null,
+      flankHit: Boolean(prev?.flankHit),
+      rearHit: Boolean(prev?.rearHit)
+    };
   }
 
   /**
@@ -5095,7 +5107,13 @@ export class UIManager {
     }
 
     // 1. Top-Center Unified Bar: Live Ally Pips vs Enemy Pips + Turn Number (No Duplicate Top-Left Counter)
-    const turnStr = String(Math.max(1, state.turn || 1)).padStart(2, '0');
+    const curTurnNum = Math.max(1, state.turn || 1);
+    const turnStr = String(curTurnNum).padStart(2, '0');
+    const vcMaxTurns = !state.disableTurnLimit
+      ? (Number.isFinite(state.scenario?.victoryCondition?.maxTurns)
+        ? state.scenario.victoryCondition.maxTurns
+        : (Number.isFinite(state.maxTurns) ? state.maxTurns : null))
+      : null;
     let aliveAllies = 0;
     let aliveEnemies = 0;
     const allUnits = state.units || [];
@@ -5111,12 +5129,16 @@ export class UIManager {
         aliveAllies++;
       }
     }
-    const turnEl = this._el('hud6a-turn-txt');
-    if (turnEl) turnEl.textContent = t(lang, 'hud6a.turn_fmt', { turn: turnStr });
 
-    const tcSig = `${lang}|${aliveAllies}|${aliveEnemies}`;
+    const tcSig = `${lang}|${curTurnNum}|${vcMaxTurns ?? 0}|${aliveAllies}|${aliveEnemies}`;
     if (tcSig !== this._lastHud6aTcSig) {
       this._lastHud6aTcSig = tcSig;
+      const turnEl = this._el('hud6a-turn-txt');
+      if (turnEl) {
+        turnEl.textContent = vcMaxTurns !== null
+          ? t(lang, 'hud6a.turn_limit_fmt', { turn: curTurnNum, max: vcMaxTurns })
+          : t(lang, 'hud6a.turn_fmt', { turn: turnStr });
+      }
       const aWrap = this._el('hud6a-tc-allies');
       const eWrap = this._el('hud6a-tc-enemies');
       const aPips = this._el('hud6a-tc-allies-pips');

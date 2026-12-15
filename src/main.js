@@ -7794,6 +7794,11 @@ export class GameLoop {
       this.state.activeTeam = 'player';
       setPhase(this.state, 0);
       UnitManager.startTeamTurn(this.state, 'player');
+      CombatSystem.checkVictory(this.state);
+      if (this.state.over) {
+        this._handleGameOver();
+        return;
+      }
       // Stage 5.8 Node 1.2: Preserve proving-ground open-tile visibility on Turn 2+ (matching applyBakhmutPolygonLayout)
       // while leaving untouched ambush houses' `spotted`/`ambushRevealed` false so un-triggered ambushes still intercept!
       if (isBakhmutPolygonScenario(this.state) && this.state.fog?.player) {

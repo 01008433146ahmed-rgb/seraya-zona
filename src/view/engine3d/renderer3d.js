@@ -15886,7 +15886,23 @@ export class Renderer3D {
       activeAssaultWpnOv === 'rpg' ||
       activeAssaultWpnOv === 'knife'
     );
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    let telegraphSig = 0;
+    const pendTgs = !isDemoClean && Array.isArray(state.pendingTelegraphs) ? state.pendingTelegraphs : null;
+    if (pendTgs && pendTgs.length > 0) {
+      for (let ti = 0; ti < pendTgs.length; ti++) {
+        const tg = pendTgs[ti];
+        if (tg) telegraphSig = Math.imul(telegraphSig ^ (((tg.tx & 0x3f) << 16) | ((tg.ty & 0x3f) << 10) | ((tg.sourceUid & 0xff) << 2) | 1), 16777619);
+      }
+    }
+    const armLanes = !isDemoClean && Array.isArray(state.armorFireLanes) ? state.armorFireLanes : null;
+    if (armLanes && armLanes.length > 0) {
+      for (let li = 0; li < armLanes.length; li++) {
+        const ln = armLanes[li];
+        if (ln) telegraphSig = Math.imul(telegraphSig ^ (((ln.fromX & 0x3f) << 18) | ((ln.fromY & 0x3f) << 12) | ((ln.tiles?.length || 0) << 6) | (ln.sourceUid & 0x3f)), 16777619);
+      }
+    }
+    telegraphSig = telegraphSig >>> 0;
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${inSqCamOv ? 1 : 0}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -16084,6 +16100,67 @@ export class Renderer3D {
     if (!hideAimLines && Array.isArray(uiState.reconHoverTiles) && uiState.reconHoverTiles.length > 0) {
       reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, uiState.reconHoverTiles, [0.24, 0.90, 1.0], 0.022, false);
     }
+
+    // 0c. Stage 2.8c Node 2: 1-Turn-Ahead Threat Telegraphs (Enemy Mortar Impact Zone & Spotted Ambush Armor Street Fire Lane)
+    //     Appended strictly into cached `groundBatch` (0 new shaders, 0 new textures, 0-GC in render()!).
+    let tgMortarZones = 0;
+    let tgMortarTiles = 0;
+    let tgArmorLanes = 0;
+    let tgArmorLaneTiles = 0;
+    if (pendTgs && pendTgs.length > 0) {
+      const mColCenter = [1.0, 0.24, 0.10];
+      const mColSplash = [1.0, 0.44, 0.12];
+      const mColEdge = [1.0, 0.36, 0.12];
+      for (let ti = 0; ti < pendTgs.length; ti++) {
+        const tg = pendTgs[ti];
+        if (!tg || !Array.isArray(tg.impactTiles) || tg.impactTiles.length === 0) continue;
+        tgMortarZones++;
+        appendTileSetPerimeter(groundBatch, tg.impactTiles, mColEdge, 0.028, false);
+        for (let k = 0; k < tg.impactTiles.length; k++) {
+          const it = tg.impactTiles[k];
+          if (!isInBounds(state, it.x, it.y)) continue;
+          tgMortarTiles++;
+          const [wx, wy, wz] = tileToWorld3D(it.x, it.y, getElevation(state, it.x, it.y));
+          groundBatch.appendBuilder(
+            buildTileOverlayQuad(
+              wx,
+              wy + 0.026,
+              wz,
+              S * 0.90,
+              it.isCenter ? mColCenter : mColSplash,
+              it.isCenter ? 1 : 0,
+              it.isCenter ? 0.28 : 0.16,
+              0.94
+            )
+          );
+        }
+      }
+    }
+    if (armLanes && armLanes.length > 0) {
+      const laneEdgeCol = [0.96, 0.30, 0.18];
+      const laneFillCol = [0.94, 0.26, 0.16];
+      for (let li = 0; li < armLanes.length; li++) {
+        const ln = armLanes[li];
+        if (!ln || !Array.isArray(ln.tiles) || ln.tiles.length === 0) continue;
+        tgArmorLanes++;
+        appendTileSetPerimeter(groundBatch, ln.tiles, laneEdgeCol, 0.022, true);
+        for (let k = 0; k < ln.tiles.length; k++) {
+          const lt = ln.tiles[k];
+          if (!isInBounds(state, lt.x, lt.y)) continue;
+          tgArmorLaneTiles++;
+          const [wx, wy, wz] = tileToWorld3D(lt.x, lt.y, getElevation(state, lt.x, lt.y));
+          groundBatch.appendBuilder(
+            buildTileOverlayQuad(wx, wy + 0.024, wz, S * 0.86, laneFillCol, 0, 0.13, 0.72)
+          );
+        }
+      }
+    }
+    this._lastTelegraphCounts = {
+      mortarZones: tgMortarZones,
+      mortarTiles: tgMortarTiles,
+      armorLanes: tgArmorLanes,
+      armorLaneTiles: tgArmorLaneTiles
+    };
 
     // 1. Depth-tested ground movement zone (never bleeds through adjacent 3D building facades!):
     //    Step 4: For Recon Drone (`rec`/`uav`), replace half-city solid grid with clean outer flight perimeter + cursor tile highlight!

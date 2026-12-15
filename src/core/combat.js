@@ -333,6 +333,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
     target.overwatch ||
     target.overwatchReady ||
     target.entrenched ||
+    target.ambushPosture ||
     (target.concealedFor && (target.concealedFor.player || target.concealedFor.enemy))
   );
   let ambushBroken = false;
@@ -342,9 +343,13 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
     target.overwatchUsedThisTurn = true;
     target.ambushRevealed = true;
     target.entrenched = false;
+    target.ambushPosture = false;
     if (target.concealedFor) {
       target.concealedFor.player = false;
       target.concealedFor.enemy = false;
+    }
+    if (Array.isArray(state.pendingTelegraphs) && state.pendingTelegraphs.length > 0) {
+      state.pendingTelegraphs = state.pendingTelegraphs.filter((tg) => tg && tg.sourceUid !== targetUid);
     }
     if (wasAmbushOrOverwatch) {
       ambushBroken = true;
@@ -1439,20 +1444,23 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     : unitType.damage;
   const effectiveCounterMult = isAssRpgVsArmor ? 1.0 : counterMult;
 
-  const vehicleArcInfo = (target && warhead.id !== 'top_attack')
+  const vehicleArcInfo = target
     ? computeVehicleHitArc(attacker, target, tx, ty)
     : { hitArc: null, flankHit: false, rearHit: false, angleDeg: null };
   let v2RoleMult = 1.0;
   let v2ArcMult = 1.0;
   let v2ForceRifleVsTankCap = false;
   let v2ForceSuppressInf = false;
+  let v2ExactTankDamage = null;
   if (isV2 && target && targetType && !targetType.staticObj) {
-    if (vehicleArcInfo.hitArc === 'front') {
-      v2ArcMult = BAKHMUT_TACTICAL_V2.FRONT_ARMOR_MULT;
-    } else if (vehicleArcInfo.hitArc === 'flank') {
-      v2ArcMult = BAKHMUT_TACTICAL_V2.FLANK_ARMOR_MULT;
-    } else if (vehicleArcInfo.hitArc === 'rear') {
-      v2ArcMult = BAKHMUT_TACTICAL_V2.REAR_ARMOR_MULT;
+    if (warhead.id !== 'top_attack') {
+      if (vehicleArcInfo.hitArc === 'front') {
+        v2ArcMult = BAKHMUT_TACTICAL_V2.FRONT_ARMOR_MULT;
+      } else if (vehicleArcInfo.hitArc === 'flank') {
+        v2ArcMult = BAKHMUT_TACTICAL_V2.FLANK_ARMOR_MULT;
+      } else if (vehicleArcInfo.hitArc === 'rear') {
+        v2ArcMult = BAKHMUT_TACTICAL_V2.REAR_ARMOR_MULT;
+      }
     }
     const isInfRifle = Boolean(
       (unitType.id === 'inf' || unitType.id === 'par' || (unitType.id === 'ass' && (!opts?.weaponMode || opts.weaponMode === 'mg'))) &&
@@ -1460,6 +1468,32 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     );
     if (isInfRifle && targetType.id === 'tnk' && vehicleArcInfo.hitArc === 'front') {
       v2ForceRifleVsTankCap = true;
+    }
+    // Stage 2.8c Node 1: Calibrated Tank TTK on Bakhmut (maxHp = 100):
+    //   - Front hits hold 2-3 shots (~35-48 HP, ZERO frontal one-shots)
+    //   - Flank / Rear hits apply +50% (1.50x -> ~69-75 HP)
+    if (targetType.id === 'tnk') {
+      const isSideOrRear = vehicleArcInfo.flankHit || vehicleArcInfo.rearHit;
+      const sideMult = vehicleArcInfo.rearHit
+        ? BAKHMUT_TACTICAL_V2.REAR_ARMOR_MULT
+        : BAKHMUT_TACTICAL_V2.FLANK_ARMOR_MULT;
+      if (unitType.id === 'tnk') {
+        v2ExactTankDamage = isSideOrRear
+          ? Math.round(BAKHMUT_TACTICAL_V2.TANK_VS_TANK_BASE_DMG * sideMult)
+          : BAKHMUT_TACTICAL_V2.TANK_VS_TANK_FRONT_DMG;
+      } else if (unitType.id === 'fpv') {
+        v2ExactTankDamage = isSideOrRear
+          ? Math.round(BAKHMUT_TACTICAL_V2.FPV_VS_TANK_BASE_DMG * sideMult)
+          : BAKHMUT_TACTICAL_V2.FPV_VS_TANK_FRONT_DMG;
+      } else if (unitType.id === 'fpv_fiber') {
+        v2ExactTankDamage = isSideOrRear
+          ? Math.round(BAKHMUT_TACTICAL_V2.FPV_FIBER_VS_TANK_BASE_DMG * sideMult)
+          : BAKHMUT_TACTICAL_V2.FPV_FIBER_VS_TANK_FRONT_DMG;
+      } else if (isAssRpgVsArmor) {
+        v2ExactTankDamage = isSideOrRear
+          ? Math.round(BAKHMUT_TACTICAL_V2.RPG_VS_TANK_BASE_DMG * sideMult)
+          : BAKHMUT_TACTICAL_V2.RPG_VS_TANK_FRONT_DMG;
+      }
     }
     if (unitType.id === 'apc') {
       if (targetType.category === 'infantry' || targetType.chassis === 'foot') {
@@ -1515,18 +1549,31 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
   let expectedDamage = dmgRange.expectedDamage;
   let minDamage = dmgRange.minDamage;
   let maxDamage = dmgRange.maxDamage;
+  if (v2ExactTankDamage !== null) {
+    expectedDamage = v2ExactTankDamage;
+    minDamage = v2ExactTankDamage;
+    maxDamage = v2ExactTankDamage;
+  } else if (isV2 && unitType.id === 'apc' && targetType?.id === 'tnk' && vehicleArcInfo.hitArc === 'front') {
+    const apcCap = BAKHMUT_TACTICAL_V2.APC_VS_TANK_FRONT_MAX_DMG ?? 8;
+    expectedDamage = Math.min(apcCap, Math.max(1, expectedDamage));
+    minDamage = expectedDamage;
+    maxDamage = expectedDamage;
+  }
   if (v2ForceRifleVsTankCap) {
     const cap = BAKHMUT_TACTICAL_V2.RIFLE_VS_TANK_FRONT_MAX_DMG ?? 1;
     expectedDamage = Math.min(cap, Math.max(0, expectedDamage));
-    minDamage = 0;
+    minDamage = isV2 ? expectedDamage : 0;
     maxDamage = Math.min(cap, Math.max(0, maxDamage));
   }
   if (isAssGrenadeVsHeavyArmor) {
     const gMin = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MIN_DMG || 10;
     const gMax = GAME_CONSTANTS.ASSAULT_GRENADE_TANK_MAX_DMG || 14;
     expectedDamage = Math.max(gMin, Math.min(gMax, expectedDamage));
-    minDamage = Math.max(gMin, Math.min(gMax, minDamage));
-    maxDamage = Math.max(minDamage, Math.min(gMax, maxDamage));
+    minDamage = isV2 ? expectedDamage : Math.max(gMin, Math.min(gMax, minDamage));
+    maxDamage = isV2 ? expectedDamage : Math.max(minDamage, Math.min(gMax, maxDamage));
+  } else if (isV2) {
+    minDamage = expectedDamage;
+    maxDamage = expectedDamage;
   }
 
   const hitStatusMult =
@@ -1543,20 +1590,22 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
       : attacker.moraleState === 'shaken'
         ? 0.92
         : 1.0;
-  const hitChance = Number(
-    Math.max(
-      0.42,
-      Math.min(
-        0.99,
-        0.95 *
-          weatherMult *
-          (1 - effectiveCover * 0.25) *
-          hitStatusMult *
-          moraleHitMult *
-          (1 - trenchEwJamChance * 0.35)
-      )
-    ).toFixed(2)
-  );
+  const hitChance = isV2
+    ? 1.0
+    : Number(
+      Math.max(
+        0.42,
+        Math.min(
+          0.99,
+          0.95 *
+            weatherMult *
+            (1 - effectiveCover * 0.25) *
+            hitStatusMult *
+            moraleHitMult *
+            (1 - trenchEwJamChance * 0.35)
+        )
+      ).toFixed(2)
+    );
 
   let suppressChance = 0;
   if (target && !hasTrait(target, 'iron_commander') && !targetType?.staticObj) {
@@ -1633,6 +1682,8 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     tx,
     ty,
     expectedDamage,
+    predictedDmg: expectedDamage,
+    expectedHpAfter: target ? Math.max(0, (target.hp || 0) - expectedDamage) : null,
     minDamage,
     maxDamage,
     hitChance,
@@ -2002,13 +2053,15 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
 
   const primaryTargetPre = getUnitAt(state, tx, ty);
   const primaryTargetPreType = primaryTargetPre ? getTypeDef(primaryTargetPre) : null;
-  let primaryDamage = clampRolledDamageToPreview(
-    resolveRollDamage(state, preview.expectedDamage),
-    unitType,
-    primaryTargetPreType,
-    preview,
-    opts
-  );
+  let primaryDamage = isBakhmutTacticalV2(state)
+    ? preview.expectedDamage
+    : clampRolledDamageToPreview(
+      resolveRollDamage(state, preview.expectedDamage),
+      unitType,
+      primaryTargetPreType,
+      preview,
+      opts
+    );
   // Anti-Fog-Oneshot Column Protection: unseen fire from black fog never deletes a full-HP combat unit in 1 shot,
   // EXCEPT precision `fpv_fiber` strikes and counter-battery strikes onto `cbSignatures` bearings!
   const isPrecisionOrCbStrike =
@@ -3644,10 +3697,10 @@ export function checkVictory(state) {
     over = true;
     winner = 'enemy';
     winReasonKey = 'summary.defeat_elim';
-  } else if (maxTurnLimit !== null && state.turn > maxTurnLimit) {
+  } else if (maxTurnLimit !== null && !state.disableTurnLimit && state.turn > maxTurnLimit) {
     over = true;
     winner = 'enemy';
-    winReasonKey = 'summary.defeat_elim';
+    winReasonKey = isBakhmutTacticalV2(state) ? 'summary.defeat_turn_limit' : 'summary.defeat_elim';
   } else {
     // Pure core anti-drag defense collapse rule (prevents 4-5 empty fog-hunting turns when enemy has no combat threats left)
     if (
@@ -4193,6 +4246,137 @@ export function canKnifeCutFiber(state, attacker, tx, ty) {
   return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
 }
 
+export function scheduleMortarTelegraph(state, mortarUnit, tx, ty) {
+  if (!state || !mortarUnit || !mortarUnit.alive || mortarUnit.typeId !== 'mor') {
+    return { ok: false, reasonKey: 'hud.ready', telegraph: null };
+  }
+  const preview = previewAttack(state, mortarUnit, tx, ty);
+  if (!preview.valid) {
+    return {
+      ok: false,
+      canAttack: false,
+      blockedReason: preview.blockedReason || null,
+      reasonKey: preview.reasonKey,
+      telegraph: null
+    };
+  }
+  mortarUnit.ap = 0;
+  mortarUnit.acted = true;
+  mortarUnit.didActionThisTurn = true;
+  if (mortarUnit.ammo !== null && mortarUnit.ammo !== undefined) {
+    mortarUnit.ammo = Math.max(0, mortarUnit.ammo - 1);
+  }
+  if (!Array.isArray(state.pendingTelegraphs)) state.pendingTelegraphs = [];
+  state.pendingTelegraphs = state.pendingTelegraphs.filter((tg) => tg && tg.sourceUid !== mortarUnit.uid);
+  const curTurn = state.turn || 1;
+  const radius = BAKHMUT_TACTICAL_V2.MORTAR_TELEGRAPH_RADIUS ?? 1;
+  const impactTiles = [{ x: tx, y: ty, isCenter: true }];
+  for (let dy = -radius; dy <= radius; dy++) {
+    for (let dx = -radius; dx <= radius; dx++) {
+      if (dx === 0 && dy === 0) continue;
+      if (Math.abs(dx) + Math.abs(dy) > radius) continue;
+      const nx = tx + dx;
+      const ny = ty + dy;
+      if (isInBounds(state, nx, ny)) {
+        impactTiles.push({ x: nx, y: ny, isCenter: false });
+      }
+    }
+  }
+  const telegraph = {
+    id: curTurn * 1000 + mortarUnit.uid,
+    kind: 'mortar_salvo',
+    team: mortarUnit.team,
+    sourceUid: mortarUnit.uid,
+    fromX: mortarUnit.x,
+    fromY: mortarUnit.y,
+    tx,
+    ty,
+    radius,
+    impactTiles,
+    scheduledTurn: curTurn,
+    resolvesOnTurn: curTurn + 1
+  };
+  state.pendingTelegraphs.push(telegraph);
+  addSummaryEvent(state, 'summary.mortar_telegraph_set', { x: tx, y: ty }, mortarUnit.team);
+  UnitManager.syncUnitTacticalStatuses?.(state);
+  return {
+    ok: true,
+    telegraph,
+    events: [{ type: 'mortar_telegraph', sourceUid: mortarUnit.uid, fromX: mortarUnit.x, fromY: mortarUnit.y, x: tx, y: ty, radius }]
+  };
+}
+
+export function resolvePendingTelegraphs(state, team = 'enemy') {
+  if (!state || !Array.isArray(state.pendingTelegraphs) || state.pendingTelegraphs.length === 0) {
+    return { resolvedCount: 0, cancelledCount: 0, totalDamage: 0, killedIds: [], suppressedIds: [], events: [] };
+  }
+  const curTurn = state.turn || 1;
+  const remaining = [];
+  const events = [];
+  const killedIds = [];
+  const suppressedIds = [];
+  let resolvedCount = 0;
+  let cancelledCount = 0;
+  let totalDamage = 0;
+
+  for (let i = 0; i < state.pendingTelegraphs.length; i++) {
+    const tg = state.pendingTelegraphs[i];
+    if (!tg) continue;
+    if (tg.team !== team) {
+      remaining.push(tg);
+      continue;
+    }
+    const src = getUnitById(state, tg.sourceUid);
+    const srcBroken = !src || !src.alive || src.critWounded || src.suppressed || src.status === 'suppressed' || src.status === 'concussed';
+    if (srcBroken) {
+      cancelledCount += 1;
+      continue;
+    }
+    if (curTurn < (tg.resolvesOnTurn ?? (tg.scheduledTurn + 1))) {
+      remaining.push(tg);
+      continue;
+    }
+    resolvedCount += 1;
+    const uType = getTypeDef(src) || getUnitType('mor');
+    const warhead = WARHEADS[uType?.warhead || 'he_area'] || WARHEADS.he_area;
+    events.push({
+      type: 'projectile',
+      attackerId: src.uid,
+      warhead: 'he_area',
+      animType: warhead.animType,
+      spriteType: 'mor',
+      fromX: src.x,
+      fromY: src.y,
+      toX: tg.tx,
+      toY: tg.ty,
+      team
+    });
+    const tiles = Array.isArray(tg.impactTiles) && tg.impactTiles.length > 0
+      ? tg.impactTiles
+      : [{ x: tg.tx, y: tg.ty, isCenter: true }];
+    for (let ti = 0; ti < tiles.length; ti++) {
+      const it = tiles[ti];
+      if (!isInBounds(state, it.x, it.y)) continue;
+      events.push({ type: 'explosion', x: it.x, y: it.y, scale: it.isCenter ? 1.2 : 0.85, warhead: 'he_area' });
+      const victim = getUnitAt(state, it.x, it.y);
+      if (!victim || !victim.alive || victim.team === team) continue;
+      const vType = getTypeDef(victim);
+      const vTile = getTile(state, it.x, it.y);
+      const cov = vTile ? (TERRAIN[vTile.type]?.cover || 0) : 0;
+      const rawBase = (uType?.damage || 38) * (it.isCenter ? 1.0 : (GAME_CONSTANTS.AOE_SPLASH_MULT || 0.5)) * (1 - cov * 0.45);
+      const dmg = computeIndirectArmorDamageRange(uType, vType, rawBase, { isSplash: !it.isCenter }).expectedDamage;
+      const hitRes = applyDamageToUnit(state, src, victim, dmg, warhead, it.isCenter ? 0.85 : 0.45, events, killedIds, suppressedIds);
+      totalDamage += hitRes.amount;
+    }
+    addSummaryEvent(state, 'summary.mortar_telegraph_hit', { x: tg.tx, y: tg.ty }, team);
+  }
+  state.pendingTelegraphs = remaining;
+  UnitManager.syncUnitTacticalStatuses?.(state);
+  MapEngine.updateFog?.(state);
+  checkVictory(state);
+  return { resolvedCount, cancelledCount, totalDamage, killedIds, suppressedIds, events };
+}
+
 export const CombatSystem = Object.freeze({
   unitBypassesLos,
   isTargetJammedByEw,
@@ -4228,6 +4412,9 @@ export const CombatSystem = Object.freeze({
   isHqCommsOnline,
   computeVehicleHitArc,
   isTileSpottedForTeam,
+  scheduleMortarTelegraph,
+  resolvePendingTelegraphs,
+  syncArmorFireLanes: UnitManager.syncArmorFireLanes,
   getHqResupplyTargets,
   canUseHqSupport,
   executeHqSupport,

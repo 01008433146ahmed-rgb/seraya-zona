@@ -30,7 +30,9 @@ import {
   getUnitType,
   getScenarioDefaultRoster,
   unitHasThermal,
-  BAKHMUT_AMMO_PROFILE
+  BAKHMUT_AMMO_PROFILE,
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2
 } from './config.js';
 import {
   createInitialState,
@@ -455,6 +457,10 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     suppressed: false,
     suppressedTurns: 0,
     suppressedApPenalty: 0,
+    stationaryTurns: 0,
+    turnStartX: x,
+    turnStartY: y,
+    ambushPosture: false,
     facingYaw: team === 'enemy' ? -Math.PI / 2 : Math.PI / 2,
     overwatch: false,
     overwatchUsedThisTurn: false,
@@ -2028,6 +2034,77 @@ export function syncUnitTacticalStatuses(state) {
     u.overwatchReady = owReady;
     u.overwatch = owReady;
   }
+  syncArmorFireLanes(state);
+}
+
+export function syncArmorFireLanes(state) {
+  if (!state) return [];
+  if (!isBakhmutTacticalV2(state)) {
+    state.armorFireLanes = [];
+    return state.armorFireLanes;
+  }
+  const lanes = [];
+  const units = state.units || [];
+  const pFog = state.fog?.player;
+  const curTurn = state.turn || 1;
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (!u || !u.alive || u.embarkedInId != null || u.team !== 'enemy') continue;
+    if (u.typeId !== 'tnk' && u.typeId !== 'apc' && u.typeId !== 'ifv') continue;
+    const isSupp = u.suppressed || u.status === 'suppressed' || u.status === 'concussed';
+    if (isSupp) continue;
+    const inAmbushDefend = Boolean(u.entrenched || u.ambushPosture || u.overwatch || u.overwatchReady);
+    if (!inAmbushDefend) continue;
+    const fogVis = Array.isArray(pFog) ? pFog[u.y]?.[u.x] === 0 : true;
+    const spotTileVis = Array.isArray(state.spottedTiles) && state.spottedTiles.some((st) => (
+      st && st.team === 'player' && (st.expiresTurn == null || st.expiresTurn >= curTurn) &&
+      (Math.abs(st.x - u.x) + Math.abs(st.y - u.y)) <= (st.radius ?? 0)
+    ));
+    const isVisibleToPlayer = Boolean(u.spotted || spotTileVis || (fogVis && u.concealedFor?.player !== true));
+    if (!isVisibleToPlayer) continue;
+
+    const uDef = getUnitType(u.typeId);
+    const maxR = Math.max(3, uDef?.range || (u.typeId === 'tnk' ? 5 : 4));
+    const yaw = Number.isFinite(u.facingYaw) ? u.facingYaw : -Math.PI / 2;
+    const fx = Math.cos(yaw);
+    const fy = -Math.sin(yaw);
+    const dirX = Math.abs(fx) >= 0.38 ? Math.sign(fx) : 0;
+    const dirY = Math.abs(fy) >= 0.38 ? Math.sign(fy) : (dirX === 0 ? 1 : 0);
+    const tiles = [];
+    for (let ty = Math.max(0, u.y - maxR); ty <= Math.min(state.height - 1, u.y + maxR); ty++) {
+      for (let tx = Math.max(0, u.x - maxR); tx <= Math.min(state.width - 1, u.x + maxR); tx++) {
+        if (tx === u.x && ty === u.y) continue;
+        const dist = Math.abs(tx - u.x) + Math.abs(ty - u.y);
+        if (dist < 1 || dist > maxR) continue;
+        const vx = tx - u.x;
+        const vy = ty - u.y;
+        const vLen = Math.hypot(vx, vy);
+        if (vLen < 1e-6) continue;
+        const dot = (fx * vx + fy * vy) / vLen;
+        // Narrow tactical street corridor (~+-26 deg around barrel facing)
+        if (dot < 0.895) continue;
+        const tl = state.grid?.[ty]?.[tx];
+        if (!tl || tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'water') continue;
+        if (typeof MapEngine?.hasLos === 'function' && !MapEngine.hasLos(state, u.x, u.y, tx, ty)) continue;
+        tiles.push({ x: tx, y: ty, dist });
+      }
+    }
+    if (tiles.length > 0) {
+      tiles.sort((a, b) => a.dist - b.dist || a.y - b.y || a.x - b.x);
+      lanes.push({
+        sourceUid: u.uid,
+        typeId: u.typeId,
+        fromX: u.x,
+        fromY: u.y,
+        dirX,
+        dirY,
+        facingYaw: yaw,
+        tiles
+      });
+    }
+  }
+  state.armorFireLanes = lanes;
+  return lanes;
 }
 
 /**
@@ -2243,6 +2320,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     unit.moved = true;
     unit.didActionThisTurn = true;
     unit.entrenched = false;
+    unit.ambushPosture = false;
+    unit.stationaryTurns = 0;
     walkedPath.push({ x: step.x, y: step.y });
 
     if (!isTileOccupiedByOther(step.x, step.y)) {
@@ -4647,6 +4726,28 @@ export function startTeamTurn(state, team) {
     // Step 2 Scarcity: supply_truck cargo (`supplyPool = 6`) is strictly finite for the entire battle (no infinite HQ refill)!
   }
 
+  // Track stationary consecutive turns for player squads (anti-turtle zeroing-in rule on bakhmut)
+  if (isBakhmutTacticalV2(state) && team === 'enemy') {
+    for (const pu of state.units || []) {
+      if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+      const pDef = getUnitType(pu.typeId);
+      if (!pDef || pDef.staticObj) continue;
+      if (pu.turnStartX === pu.x && pu.turnStartY === pu.y && !pu.moved) {
+        pu.stationaryTurns = (pu.stationaryTurns || 0) + 1;
+      } else {
+        pu.stationaryTurns = 0;
+      }
+      pu.turnStartX = pu.x;
+      pu.turnStartY = pu.y;
+    }
+  } else if (team === 'player') {
+    for (const pu of state.units || []) {
+      if (!pu || !pu.alive || pu.team !== 'player') continue;
+      pu.turnStartX = pu.x;
+      pu.turnStartY = pu.y;
+    }
+  }
+
   // Turn-start automatic resupply within 1-2 tiles of HQ (free) or Supply Truck (consumes 1 cargo from finite supplyPool)
   const resupplyR = GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2;
   const teamHqUnit = teamUnits.find((u) => u.typeId === 'hq_bunker' && u.alive);
@@ -5589,6 +5690,7 @@ export const UnitManager = Object.freeze({
   spawnScenarioForces,
   checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
+  syncArmorFireLanes,
   moveUnit,
   canSwapUnits,
   swapUnits,

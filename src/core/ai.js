@@ -9,6 +9,8 @@ import {
   TERRAIN,
   WARHEADS,
   HQ_SUPPORT,
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2,
   getUnitType,
   getCombatDifficulty
 } from './config.js';
@@ -510,6 +512,17 @@ function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
   if (targetType.id === 'rer_station' || targetType.id === 'mrl' || targetType.id === 'atg') score += 95;
   if (targetType.id === 'tnk' && ['fpv', 'fpv_fiber', 'atg', 'aid'].includes(attType?.id)) score += 120;
 
+  // Stage 2.8c Node 3: Zeroing-in rule ("пристрелка") — player units camped >= 2 consecutive turns
+  // on the same spotted tile receive top fire priority from enemy mortars & FPV drones!
+  if (
+    isBakhmutTacticalV2(state) &&
+    (attType?.id === 'mor' || attType?.id === 'fpv' || attType?.id === 'fpv_fiber' || attType?.category === 'drone') &&
+    (target.stationaryTurns || 0) >= (BAKHMUT_TACTICAL_V2.ZEROED_IN_MIN_TURNS || 2) &&
+    CombatSystem.isTileSpottedForTeam(state, team, target.x, target.y)
+  ) {
+    score += (BAKHMUT_TACTICAL_V2.ZEROED_IN_SCORE_BONUS || 380) + Math.min(3, (target.stationaryTurns || 2) - 1) * 90;
+  }
+
   if (Array.isArray(preview.aoeCoords) && preview.aoeCoords.length > 0) {
     for (const c of preview.aoeCoords) {
       const sp = getUnitAt(state, c.x, c.y);
@@ -592,6 +605,13 @@ export function findBestFireTarget(state, team, unit, diff, ownUnits) {
   }
 
   if (!candidates.length) return null;
+
+  if (isBakhmutTacticalV2(state)) {
+    candidates.sort(
+      (a, b) => scoreHardTarget(state, team, unit, b, ownUnits) - scoreHardTarget(state, team, unit, a, ownUnits)
+    );
+    return candidates[0];
+  }
 
   if (state.aiDifficulty === 'easy' && !cDiff.focusFireOverride) {
     candidates.sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y));
@@ -754,7 +774,9 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         const d = manhattanDist(x, y, allAliveOpps[oi].x, allAliveOpps[oi].y);
         if (d < minOppD) minOppD = d;
       }
-      if (minOppD < 4) return -10000;
+      const minSafeRear = isBakhmutTacticalV2(state) ? 5 : 4;
+      if (minOppD < minSafeRear) return -10000;
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && y > 3) return -10000;
       if ((unitType.id === 'supply_truck' || unitType.id === 'fpv_fiber') && terrain.isRoad && threat > 0) {
         return -10000;
       }
@@ -763,6 +785,44 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
           if (y > ownFrontMaxY) return -10000;
         } else {
           if (y < ownFrontMinY) return -10000;
+        }
+      }
+    }
+
+    // Stage 2.8c Node 3: Role-Based Bakhmut AI Positioning (Flank Ambush Houses + Street Armor Sightlines)
+    if (isBakhmutTacticalV2(state) && team === 'enemy') {
+      const tt = tile?.type || 'grass';
+      if (unitType.id === 'ass' || unitType.id === 'inf') {
+        if (tt === 'building' || tt === 'bunker') score += 195;
+        else if (tt === 'ruins' || tt === 'trench') score += 115;
+        else if (tt === 'road') score -= 165;
+        if (x <= 6 || x >= 11) score += 45;
+        if (y >= 2 && y <= 8) score += 35;
+        else if (y >= 10) score -= 220;
+      } else if (unitType.id === 'tnk' || unitType.id === 'apc') {
+        // Hold central street / crossroad fire lanes without clumping or rushing point-blank into RPG ambushes
+        if (y > 7) score -= (y - 7) * 140;
+        if (tt === 'road') score += 95;
+        if (x >= 5 && x <= 12) score += 55;
+        // Count clear southward street sightline tiles
+        let southSight = 0;
+        for (let sy = y + 1; sy <= Math.min(state.height - 1, y + (maxRange || 4)); sy++) {
+          const st = getTile(state, x, sy);
+          if (!st || st.type === 'building' || st.type === 'urban_block') break;
+          southSight++;
+        }
+        score += southSight * 28;
+        for (let oi = 0; oi < allAliveOpps.length; oi++) {
+          const opp = allAliveOpps[oi];
+          if ((opp.typeId === 'ass' || opp.typeId === 'atg') && manhattanDist(x, y, opp.x, opp.y) <= 2) {
+            score -= 240;
+          }
+        }
+        for (let ai = 0; ai < ownUnits.length; ai++) {
+          const al = ownUnits[ai];
+          if (al.uid !== unit.uid && (al.typeId === 'tnk' || al.typeId === 'apc') && manhattanDist(x, y, al.x, al.y) < 2) {
+            score -= 130;
+          }
         }
       }
     }
@@ -866,8 +926,22 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
 }
 
 function runStage0(state, q, diff) {
-  if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
   const team = q.team || 'enemy';
+  if (!q._telegraphsResolvedThisTurn) {
+    q._telegraphsResolvedThisTurn = true;
+    const tgRes = CombatSystem.resolvePendingTelegraphs?.(state, team);
+    if (tgRes && tgRes.resolvedCount > 0) {
+      q.summary.attackCount = (q.summary.attackCount || 0) + tgRes.resolvedCount;
+      q.summary.attackDamage = (q.summary.attackDamage || 0) + (tgRes.totalDamage || 0);
+      return {
+        type: 'telegraph_strike',
+        unitId: null,
+        events: tgRes.events || [],
+        summaryKey: 'summary.mortar_telegraph_hit'
+      };
+    }
+  }
+  if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
 
   const cDiff = getCombatDiff(state, team);
   const maxHqPerTurn = cDiff.hqMaxActionsPerTurn || 1;
@@ -1202,6 +1276,22 @@ function runStage1(state, q, diff, budget = null) {
 
     const launchX = unit.x;
     const launchY = unit.y;
+    if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.typeId === 'mor') {
+      const tgSet = CombatSystem.scheduleMortarTelegraph(state, unit, targetItem.x, targetItem.y);
+      if (tgSet?.ok) {
+        q.processedMove.push(uid);
+        return {
+          type: 'mortar_telegraph',
+          unitId: uid,
+          fromX: launchX,
+          fromY: launchY,
+          toX: targetItem.x,
+          toY: targetItem.y,
+          events: tgSet.events || [],
+          summaryKey: 'summary.mortar_telegraph_set'
+        };
+      }
+    }
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
     if (res?.ok) {
       q.summary.attackCount += 1;
@@ -1326,6 +1416,20 @@ function runStage2(state, q, diff, budget = null) {
 
     const dest = chooseMoveDestination(state, team, unit, reachable, diff, threatMap, knownOpps, ownUnits);
     if (!dest || (dest.x === unit.x && dest.y === unit.y)) {
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && !unit.acted) {
+        const holdTile = getTile(state, unit.x, unit.y);
+        const holdCover = holdTile && (holdTile.type === 'building' || holdTile.type === 'ruins' || holdTile.type === 'bunker' || holdTile.type === 'trench');
+        if ((uType.id === 'ass' || uType.id === 'inf') && holdCover) {
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        } else if (uType.id === 'tnk' || uType.id === 'apc') {
+          unit.facingYaw = -Math.PI / 2;
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        }
+      }
       if (budget && --budget.remaining <= 0) {
         budget.yielded = true;
         return null;
@@ -1338,6 +1442,20 @@ function runStage2(state, q, diff, budget = null) {
     const destPath = dest.path || MapEngine.reconstructPathFromReachable?.(reachable, dest.key) || null;
     const moveRes = UnitManager.moveUnit?.(state, unit, dest.x, dest.y, destPath);
     if (moveRes?.ok) {
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.alive && !unit.acted) {
+        const endTile = getTile(state, unit.x, unit.y);
+        const endCover = endTile && (endTile.type === 'building' || endTile.type === 'ruins' || endTile.type === 'bunker' || endTile.type === 'trench');
+        if ((uType.id === 'ass' || uType.id === 'inf') && endCover) {
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        } else if (uType.id === 'tnk' || uType.id === 'apc') {
+          unit.facingYaw = -Math.PI / 2;
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        }
+      }
       q._stage2Opps = null;
       q.summary.moveCount += 1;
       const events = [];
@@ -1406,6 +1524,22 @@ function runStage2bFire(state, q, diff, budget = null) {
 
     const launchX = unit.x;
     const launchY = unit.y;
+    if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.typeId === 'mor') {
+      const tgSet = CombatSystem.scheduleMortarTelegraph(state, unit, targetItem.x, targetItem.y);
+      if (tgSet?.ok) {
+        q.processedMove.push(uid);
+        return {
+          type: 'mortar_telegraph',
+          unitId: uid,
+          fromX: launchX,
+          fromY: launchY,
+          toX: targetItem.x,
+          toY: targetItem.y,
+          events: tgSet.events || [],
+          summaryKey: 'summary.mortar_telegraph_set'
+        };
+      }
+    }
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
     if (res?.ok) {
       q.summary.attackCount += 1;

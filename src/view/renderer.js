@@ -6862,6 +6862,48 @@ export class Renderer {
               c.closePath();
               c.fill();
               c.restore();
+              // Stage 2.8c Node 1: Pulsing guaranteed HP damage slice directly on hovered enemy HP bar!
+              const hovAvailBar = (isHoveredUnit && Array.isArray(uiState?.targetCallouts?.available))
+                ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
+                : null;
+              if (hovAvailBar && (hovAvailBar.expectedDamage || 0) > 0) {
+                const maxHpE = Math.max(1, u.maxHp || 100);
+                const curHpE = clamp(Number.isFinite(visHpE) ? visHpE : (u.hp || 0), 0, maxHpE);
+                const dmgE = Math.max(0, Math.round(hovAvailBar.predictedDmg ?? hovAvailBar.expectedDamage ?? 0));
+                const afterHpE = Math.max(0, curHpE - dmgE);
+                const isKillSlice = afterHpE <= 0;
+                const remW = Math.round(bw * (afterHpE / maxHpE));
+                const sliceW = Math.max(2, Math.round(bw * (curHpE / maxHpE)) - remW);
+                const slicePulse = 0.36 + 0.64 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
+                c.save();
+                c.fillStyle = 'rgba(8, 10, 12, 0.94)';
+                c.fillRect(bx - 1, by, bw + 2, 5);
+                if (remW > 0) {
+                  c.fillStyle = '#dc2626';
+                  c.fillRect(bx, by + 1, remW, 3);
+                }
+                c.globalAlpha *= slicePulse;
+                c.fillStyle = isKillSlice ? '#fde047' : '#fb923c';
+                c.fillRect(bx + remW, by + 1, Math.min(bw - remW, sliceW), 3);
+                c.restore();
+                if (isKillSlice) {
+                  c.save();
+                  c.strokeStyle = 'rgba(250, 204, 21, 0.92)';
+                  c.lineWidth = 1.0;
+                  c.strokeRect(bx - 1.5, by - 0.5, bw + 3, 6);
+                  c.restore();
+                }
+                this._lastHoveredEnemyHpSlice = {
+                  uid: u.uid,
+                  hpBefore: curHpE,
+                  hpAfter: afterHpE,
+                  dmg: dmgE,
+                  lethal: isKillSlice,
+                  hitArc: hovAvailBar.hitArc || null,
+                  flankHit: Boolean(hovAvailBar.flankHit),
+                  rearHit: Boolean(hovAvailBar.rearHit)
+                };
+              }
             }
             c.restore();
           }
@@ -7394,6 +7436,7 @@ export class Renderer {
     let instantReachableCount = 0;
     let sprintHoverArcCount = 0;
     let hoveredTargetDamagePlatesCount = 0;
+    this._lastHoveredEnemyHpSlice = null;
     if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over && callouts) {
       const avail = Array.isArray(callouts.available) ? callouts.available : [];
       const blocked = Array.isArray(callouts.blocked) ? callouts.blocked : [];
@@ -7617,6 +7660,10 @@ export class Renderer {
       if (hovAvail) {
         const sp = this.renderer3d.projectTileToScreen(state, hovAvail.x, hovAvail.y, 1.5);
         if (sp && sp.visible) {
+          const arcTag = hovAvail.flankHit
+            ? t(lang, 'target.arc_flank')
+            : (hovAvail.rearHit ? t(lang, 'target.arc_rear') : '');
+          const arcPrefix = arcTag ? `[${arcTag}] ` : '';
           const weaponPrefix = hovAvail.weaponLabelKey ? `[${t(lang, hovAvail.weaponLabelKey)}] ` : '';
           const trophyPrefix = hovAvail.trophyBoosted ? `[${t(lang, 'target.trophy_tag')}] ` : '';
           const spotPrefix = hovAvail.spotterDesignated
@@ -7685,12 +7732,27 @@ export class Renderer {
             keyEffect = t(lang, 'target.eff_cover', { cov: hovAvail.coverPct });
           }
 
-          const coreStat = keyEffect
-            ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
-            : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance });
-          const line1 = `${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
+          if (arcTag && accentBorder === '#fb7185') {
+            accentBorder = '#facc15';
+          }
+          const exactDmg = Math.max(0, Math.round(hovAvail.predictedDmg ?? hovAvail.expectedDamage ?? 0));
+          const curDefHp = hovDefUnit ? Math.max(0, Math.round(hovDefUnit.hp || 0)) : null;
+          const afterDefHp = curDefHp !== null ? Math.max(0, curDefHp - exactDmg) : null;
+          const isBakhmutExact = state.scenarioId === 'bakhmut' && curDefHp !== null;
+          const coreStat = isBakhmutExact
+            ? `−${exactDmg} HP (${curDefHp} → ${afterDefHp})${keyEffect ? ` · ${keyEffect}` : ''}`
+            : (keyEffect
+              ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
+              : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance }));
+          const line1 = `${arcPrefix}${weaponPrefix}${trophyPrefix}${spotPrefix}${guardPrefix}${coreStat}`;
           hoverFireCardSnapshot = {
-            expectedDamage: hovAvail.expectedDamage,
+            expectedDamage: exactDmg,
+            predictedDmg: exactDmg,
+            expectedHpAfter: afterDefHp,
+            hitArc: hovAvail.hitArc || null,
+            flankHit: Boolean(hovAvail.flankHit),
+            rearHit: Boolean(hovAvail.rearHit),
+            arcTag,
             hitChance: hovAvail.hitChance,
             coverPct: hovAvail.coverPct,
             penetration: hovAvail.penetration || null,
@@ -7713,8 +7775,24 @@ export class Renderer {
             accentBorder,
             cw,
             ch,
-            targetUid: hovDefUnit?.uid ?? null
+            targetUid: hovDefUnit?.uid ?? null,
+            domShieldHpSlice: (hovDefUnit && ['tnk', 'for', 'fpv_fiber', 'ew'].includes(hovDefUnit.typeId) && exactDmg > 0)
+              ? {
+                uid: hovDefUnit.uid,
+                hpBefore: curDefHp ?? (hovDefUnit.hp || 0),
+                hpAfter: afterDefHp ?? Math.max(0, (hovDefUnit.hp || 0) - exactDmg),
+                maxHp: Math.max(1, hovDefUnit.maxHp || 100),
+                dmg: exactDmg,
+                lethal: (afterDefHp ?? Math.max(0, (hovDefUnit.hp || 0) - exactDmg)) <= 0,
+                hitArc: hovAvail.hitArc || null,
+                flankHit: Boolean(hovAvail.flankHit),
+                rearHit: Boolean(hovAvail.rearHit)
+              }
+              : null
           };
+          if (hoverFireCardSpec.domShieldHpSlice) {
+            this._lastHoveredEnemyHpSlice = hoverFireCardSpec.domShieldHpSlice;
+          }
           hoveredTargetDamagePlatesCount += 1;
         }
       }
@@ -8483,7 +8561,25 @@ export class Renderer {
       ctx.fillStyle = '#fef08a';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      ctx.fillText(line1, cx0 + 11, cy0 + ch * 0.5 + 0.5, cw - 20);
+      ctx.fillText(line1, cx0 + 11, cy0 + ch * 0.5 - (hoverFireCardSpec.domShieldHpSlice ? 1.5 : -0.5), cw - 20);
+      if (hoverFireCardSpec.domShieldHpSlice) {
+        const hs = hoverFireCardSpec.domShieldHpSlice;
+        const barW = Math.max(28, cw - 22);
+        const barX = cx0 + 11;
+        const barY = cy0 + ch - 4.5;
+        const remW = Math.round(barW * (hs.hpAfter / hs.maxHp));
+        const sliceW = Math.max(2, Math.round(barW * (hs.hpBefore / hs.maxHp)) - remW);
+        const pulseA = 0.36 + 0.64 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
+        ctx.fillStyle = 'rgba(8, 10, 12, 0.94)';
+        ctx.fillRect(barX, barY, barW, 3);
+        if (remW > 0) {
+          ctx.fillStyle = '#dc2626';
+          ctx.fillRect(barX, barY + 0.5, remW, 2);
+        }
+        ctx.globalAlpha = pulseA;
+        ctx.fillStyle = hs.lethal ? '#fde047' : '#fb923c';
+        ctx.fillRect(barX + remW, barY + 0.5, Math.min(barW - remW, sliceW), 2);
+      }
       ctx.restore();
       drawnPlateRects.push(hoverCardRect);
     }

@@ -320,6 +320,8 @@ export function createInitialState(options = {}) {
     // Persistent Battlefield Memory & Operation Stage Progression
     wrecks: [],
     cutSupplyConvoys: [],
+    pendingTelegraphs: [],
+    armorFireLanes: [],
     operationStage: 1,
     stageHistory: [],
 
@@ -467,6 +469,8 @@ export function deserializeState(json) {
   parsed.initialEnemyCombatCount = Number.isFinite(parsed.initialEnemyCombatCount) ? parsed.initialEnemyCombatCount : 0;
   parsed.wrecks = Array.isArray(parsed.wrecks) ? parsed.wrecks : [];
   parsed.cutSupplyConvoys = Array.isArray(parsed.cutSupplyConvoys) ? parsed.cutSupplyConvoys : [];
+  parsed.pendingTelegraphs = Array.isArray(parsed.pendingTelegraphs) ? parsed.pendingTelegraphs : [];
+  parsed.armorFireLanes = Array.isArray(parsed.armorFireLanes) ? parsed.armorFireLanes : [];
   parsed.operationStage = Number.isFinite(parsed.operationStage) ? parsed.operationStage : 1;
   parsed.stageHistory = Array.isArray(parsed.stageHistory) ? parsed.stageHistory : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];

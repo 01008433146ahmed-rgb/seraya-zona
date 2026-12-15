@@ -1776,10 +1776,20 @@ export const BAKHMUT_AMMO_PROFILE = Object.freeze({
 });
 
 export const BAKHMUT_TACTICAL_V2 = Object.freeze({
+  TURN_LIMIT: 12,
   FRONT_ARMOR_MULT: 0.70,
   FLANK_ARMOR_MULT: 1.50,
   REAR_ARMOR_MULT: 1.50,
   RIFLE_VS_TANK_FRONT_MAX_DMG: 1,
+  TANK_VS_TANK_BASE_DMG: 48,
+  TANK_VS_TANK_FRONT_DMG: 42,
+  FPV_VS_TANK_BASE_DMG: 46,
+  FPV_VS_TANK_FRONT_DMG: 40,
+  FPV_FIBER_VS_TANK_BASE_DMG: 50,
+  FPV_FIBER_VS_TANK_FRONT_DMG: 44,
+  RPG_VS_TANK_BASE_DMG: 48,
+  RPG_VS_TANK_FRONT_DMG: 48,
+  APC_VS_TANK_FRONT_MAX_DMG: 8,
   APC_VS_INF_OPEN_MULT: 1.38,
   APC_VS_INF_LIGHT_COVER_MULT: 1.18,
   APC_VS_INF_HEAVY_COVER_MULT: 0.58,
@@ -1788,7 +1798,10 @@ export const BAKHMUT_TACTICAL_V2 = Object.freeze({
   TANK_VS_ARMOR_MULT: 1.20,
   TANK_VS_FORT_MULT: 1.25,
   RPG_AMBUSH_ARMOR_HP_FRAC: 0.45,
-  RPG_AMBUSH_MAX_RANGE: 3
+  RPG_AMBUSH_MAX_RANGE: 3,
+  MORTAR_TELEGRAPH_RADIUS: 1,
+  ZEROED_IN_MIN_TURNS: 2,
+  ZEROED_IN_SCORE_BONUS: 380
 });
 
 export function isBakhmutTacticalV2(state) {
@@ -2236,7 +2249,7 @@ export const SCENARIOS = Object.freeze([
     objKey: 'scenario.bakhmut.obj',
     tipsKey: 'scenario.bakhmut.tips',
     lessonKey: 'scenario.bakhmut.lesson',
-    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    victoryCondition: Object.freeze({ type: 'eliminate_all', maxTurns: 12 }),
     supplyHubs: Object.freeze([
       Object.freeze({ team: 'player', x: 9, y: 12, radius: 5 }),
       Object.freeze({ team: 'enemy', x: 9, y: 1, radius: 5 })
