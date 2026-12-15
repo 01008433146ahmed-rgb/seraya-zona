@@ -1775,6 +1775,26 @@ export const BAKHMUT_AMMO_PROFILE = Object.freeze({
   fpv_fiber: Object.freeze({ ammo: 2 })
 });
 
+export const BAKHMUT_TACTICAL_V2 = Object.freeze({
+  FRONT_ARMOR_MULT: 0.70,
+  FLANK_ARMOR_MULT: 1.50,
+  REAR_ARMOR_MULT: 1.50,
+  RIFLE_VS_TANK_FRONT_MAX_DMG: 1,
+  APC_VS_INF_OPEN_MULT: 1.38,
+  APC_VS_INF_LIGHT_COVER_MULT: 1.18,
+  APC_VS_INF_HEAVY_COVER_MULT: 0.58,
+  APC_VS_TANK_FRONT_MULT: 0.14,
+  APC_SUPPRESS_AP_PENALTY: 2,
+  TANK_VS_ARMOR_MULT: 1.20,
+  TANK_VS_FORT_MULT: 1.25,
+  RPG_AMBUSH_ARMOR_HP_FRAC: 0.45,
+  RPG_AMBUSH_MAX_RANGE: 3
+});
+
+export function isBakhmutTacticalV2(state) {
+  return Boolean(state && state.scenarioId === 'bakhmut');
+}
+
 export const OPERATION_DIFFICULTY_IDS = Object.freeze(['advantage', 'parity', 'minority']);
 
 export const OPERATION_DIFFICULTIES = Object.freeze({

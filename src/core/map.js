@@ -15,7 +15,9 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
-  unitHasThermal
+  unitHasThermal,
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2
 } from './config.js';
 import {
   nextRand,
@@ -1793,11 +1795,24 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
   const units = state.units;
   const threats = [];
 
+  const isV2 = isBakhmutTacticalV2(state);
+  const movingIsArmor = Boolean((mType?.armor || 0) > 0 || movingUnit.typeId === 'tnk' || movingUnit.typeId === 'apc' || movingUnit.typeId === 'ifv');
   for (let i = 0; i < units.length; i++) {
     const w = units[i];
     if (!w || !w.alive || w.team !== enemyTeam || w.embarkedInId != null) continue;
-    if (!canWatcherOverwatchTarget(w.typeId, movingUnit.typeId, mType?.armor || 0)) continue;
     const dist = Math.abs(w.x - gx) + Math.abs(w.y - gy);
+    const wTile = state.grid[w.y]?.[w.x];
+    const inBuildingCover = Boolean(wTile && (wTile.type === 'building' || wTile.type === 'ruins' || wTile.type === 'bunker'));
+    const canRpgBuildingAmbush = Boolean(
+      isV2 &&
+      movingIsArmor &&
+      inBuildingCover &&
+      (
+        (w.typeId === 'ass' && (w.rpgAmmo ?? 1) > 0 && dist <= (BAKHMUT_TACTICAL_V2.RPG_AMBUSH_MAX_RANGE || 3)) ||
+        (w.typeId === 'atg' && dist <= maxOwRange)
+      )
+    );
+    if (!canRpgBuildingAmbush && !canWatcherOverwatchTarget(w.typeId, movingUnit.typeId, mType?.armor || 0)) continue;
     if (dist < 1 || dist > maxOwRange) continue;
     if (!isOverwatchUnitReady(state, w)) continue;
     if (opts.visibleOnly) {
@@ -1814,7 +1829,13 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
     if ((mType?.armor || 0) > 0 && w.typeId === 'atg') {
       armorFactor = 1.25;
     }
-    const damage = Math.max(1, Math.round((wType?.damage || 20) * dmgMult * armorFactor));
+    let damage = Math.max(1, Math.round((wType?.damage || 20) * dmgMult * armorFactor));
+    let apPenalty = GAME_CONSTANTS.OVERWATCH_AP_PENALTY || 1;
+    if (canRpgBuildingAmbush) {
+      const maxHp = Math.max(1, movingUnit.maxHp || mType?.hp || 100);
+      damage = Math.max(30, Math.round(maxHp * (BAKHMUT_TACTICAL_V2.RPG_AMBUSH_ARMOR_HP_FRAC || 0.45)));
+      apPenalty = 99;
+    }
     threats.push({
       watcherId: w.uid,
       typeId: w.typeId,
@@ -1822,7 +1843,8 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
       y: w.y,
       dist,
       damage,
-      apPenalty: GAME_CONSTANTS.OVERWATCH_AP_PENALTY || 1
+      apPenalty,
+      isRpgAmbush: canRpgBuildingAmbush
     });
   }
 

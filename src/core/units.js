@@ -453,6 +453,9 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     didActionThisTurn: false,
     swappedThisTurn: false,
     suppressed: false,
+    suppressedTurns: 0,
+    suppressedApPenalty: 0,
+    facingYaw: team === 'enemy' ? -Math.PI / 2 : Math.PI / 2,
     overwatch: false,
     overwatchUsedThisTurn: false,
     overwatchReady: false,
@@ -2228,6 +2231,11 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
     apLeft = Math.max(0, Math.round((apLeft - stepCost) * 100) / 100);
 
+    const moveDx = step.x - prevX;
+    const moveDy = step.y - prevY;
+    if (moveDx !== 0 || moveDy !== 0) {
+      unit.facingYaw = Math.atan2(-moveDy, moveDx);
+    }
     unit.x = step.x;
     unit.y = step.y;
     prevX = step.x;
@@ -2380,7 +2388,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
               spotterUnitId: unit.uid ?? null
             });
           }
-          if (watcher.ammo !== null && watcher.ammo !== undefined) {
+          if (thr.isRpgAmbush && watcher.maxRpgAmmo != null) {
+            watcher.rpgAmmo = Math.max(0, (watcher.rpgAmmo ?? 0) - 1);
+          } else if (watcher.ammo !== null && watcher.ammo !== undefined) {
             watcher.ammo = Math.max(0, watcher.ammo - 1);
           }
 
@@ -2389,7 +2399,12 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           const apPen = thr.apPenalty || 1;
           unit.hp = Math.max(0, unit.hp - rawDmg);
           const dmg = Math.max(0, hpBefore - unit.hp);
-          apLeft = Math.max(0, Math.round((apLeft - apPen) * 100) / 100);
+          if (thr.isRpgAmbush) {
+            apLeft = 0;
+            unit.ap = 0;
+          } else {
+            apLeft = Math.max(0, Math.round((apLeft - apPen) * 100) / 100);
+          }
           overwatchTriggered = true;
           overwatchDamage += dmg;
 
@@ -2434,6 +2449,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             hpAfter: unit.hp,
             apLost: apPen,
             wasHidden: watcherWasHidden,
+            isRpgAmbush: Boolean(thr.isRpgAmbush),
+            hitArc: thr.isRpgAmbush ? 'flank' : null,
+            flankHit: Boolean(thr.isRpgAmbush),
             killed: owKilled
           });
 
@@ -2448,8 +2466,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             watcher.team
           );
 
-          if (owKilled) {
-            haltReason = watcherWasHidden ? 'ambush' : 'suppressed';
+          if (owKilled || thr.isRpgAmbush) {
+            haltReason = (watcherWasHidden || thr.isRpgAmbush) ? 'ambush' : 'suppressed';
             break;
           }
         }
@@ -4457,7 +4475,22 @@ export function startTeamTurn(state, team) {
     }
 
     // Process temporary suppressed / concussed / immobilized lifecycle
-    if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
+    let consumeSuppressedTurnsPenalty = 0;
+    if ((unit.suppressedTurns || 0) > 0) {
+      consumeSuppressedTurnsPenalty = unit.suppressedApPenalty || GAME_CONSTANTS.SUPPRESSED_AP_PENALTY || 2;
+      unit.suppressedTurns = Math.max(0, (unit.suppressedTurns || 0) - 1);
+      if (unit.suppressedTurns === 0) {
+        unit.suppressedApPenalty = 0;
+        if (unit.status === 'suppressed') {
+          unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+        }
+        unit.suppressed = false;
+        delete unit._recoverTurn;
+      } else {
+        unit.status = 'suppressed';
+        unit.suppressed = true;
+      }
+    } else if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
       if (unit._recoverTurn && state.turn >= unit._recoverTurn) {
         unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
         unit.suppressed = false;
@@ -4490,7 +4523,12 @@ export function startTeamTurn(state, team) {
 
     // Reset action points with tactical penalties
     let nextAp = unit.maxAp;
-    if (unit.status === 'suppressed') {
+    if (consumeSuppressedTurnsPenalty > 0) {
+      nextAp = Math.max(
+        unit.maxAp > 0 ? 1 : 0,
+        nextAp - consumeSuppressedTurnsPenalty
+      );
+    } else if (unit.status === 'suppressed') {
       nextAp = Math.max(
         unit.maxAp > 0 ? 1 : 0,
         nextAp - GAME_CONSTANTS.SUPPRESSED_AP_PENALTY

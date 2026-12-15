@@ -2665,6 +2665,22 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null, w
       adviceKey: 'click.no_ammo_a'
     };
   }
+  if (preview?.blockedReason === 'needs_spot' || rk === 'fail.needs_spot') {
+    return {
+      reason: 'needs_spot',
+      reasonParams: {},
+      titleKey: 'fail.needs_spot',
+      adviceKey: 'cbar.prompt.hq_satellite'
+    };
+  }
+  if (preview?.blockedReason === 'ew_jammed' || rk === 'fail.ew_jammed') {
+    return {
+      reason: 'ew_jammed',
+      reasonParams: {},
+      titleKey: 'fail.ew_jammed',
+      adviceKey: 'combat.jammed_warning'
+    };
+  }
   if (dist < minR || rk === 'fail.too_close' || rk.includes('min_range')) {
     return {
       reason: 'too_close',

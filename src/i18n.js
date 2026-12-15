@@ -633,6 +633,9 @@ export const I18N = {
     'fail.too_far': 'ДАЛЕКО: {dist}/{max}',
     'fail.too_close': 'БЛИЗКО: {dist}/{min}',
     'fail.no_los': 'ПЕРЕКРЫТ ОБЗОР',
+    'fail.needs_spot': 'НУЖЕН ЗАСВЕТ ЦЕЛИ',
+    'fail.ew_jammed': 'ПОДАВЛЕНО РЭБ',
+    'summary.ambush_broken': 'Засада сорвана: {unit}',
     'fail.already_acted': 'УЖЕ АТАКОВАЛ',
     'fail.no_weapon': 'НЕТ ОРУЖИЯ',
 
@@ -3485,6 +3488,9 @@ export const I18N = {
     'fail.too_far': 'TOO FAR: {dist}/{max}',
     'fail.too_close': 'TOO CLOSE: {dist}/{min}',
     'fail.no_los': 'NO LOS',
+    'fail.needs_spot': 'TARGET NOT SPOTTED',
+    'fail.ew_jammed': 'JAMMED BY EW',
+    'summary.ambush_broken': 'Ambush broken: {unit}',
     'fail.already_acted': 'ALREADY ACTED',
     'fail.no_weapon': 'NO WEAPON',
 
