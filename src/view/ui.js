@@ -5303,11 +5303,13 @@ export class UIManager {
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
           const wantTitle = `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
+          const wantPlaque = `${shortRole} · ${cAp}/${mAp} ${apShort}`;
           const wantSrc = `assets/ui/portraits/${portraitKeyFor(u, def)}.png`;
 
           let btn = stripWrap.children[i];
           let plaqueEl = null;
           let imgEl = null;
+          let apBarEl = null;
           if (!btn || btn.tagName !== 'BUTTON') {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
@@ -5318,14 +5320,19 @@ export class UIManager {
             imgEl.className = 'squad-portrait';
             imgEl.draggable = false;
             imgEl.alt = '';
+            apBarEl = document.createElement('span');
+            apBarEl.className = 'hud6a-sq-apbar';
+            apBarEl.setAttribute('aria-hidden', 'true');
             freshBtn.appendChild(plaqueEl);
             freshBtn.appendChild(imgEl);
+            freshBtn.appendChild(apBarEl);
             if (btn) stripWrap.replaceChild(freshBtn, btn);
             else stripWrap.appendChild(freshBtn);
             btn = freshBtn;
           } else {
             plaqueEl = btn.querySelector('.hud6a-sq-plaque');
             imgEl = btn.querySelector('img.squad-portrait');
+            apBarEl = btn.querySelector('.hud6a-sq-apbar');
             if (!plaqueEl) {
               plaqueEl = document.createElement('span');
               plaqueEl.className = 'hud6a-sq-plaque';
@@ -5339,18 +5346,41 @@ export class UIManager {
               imgEl.alt = '';
               btn.appendChild(imgEl);
             }
+            if (!apBarEl) {
+              apBarEl = document.createElement('span');
+              apBarEl.className = 'hud6a-sq-apbar';
+              apBarEl.setAttribute('aria-hidden', 'true');
+              btn.appendChild(apBarEl);
+            }
           }
 
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
           if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
+          if (btn.dataset.maxAp !== String(mAp)) btn.dataset.maxAp = String(mAp);
           if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
           if (btn.getAttribute('aria-pressed') !== wantPressed) btn.setAttribute('aria-pressed', wantPressed);
-          if (btn.getAttribute('aria-label') !== shortRole) btn.setAttribute('aria-label', shortRole);
+          if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
-          if (plaqueEl.getAttribute('data-role') !== shortRole) plaqueEl.setAttribute('data-role', shortRole);
+          if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
           if (imgEl.getAttribute('src') !== wantSrc) imgEl.setAttribute('src', wantSrc);
+
+          // In-place reconciliation of slim AP pips along bottom inner edge (0-GC, 0 idle DOM churn)
+          const segCount = Math.max(1, Math.min(8, mAp));
+          while (apBarEl.children.length > segCount) {
+            apBarEl.removeChild(apBarEl.lastElementChild);
+          }
+          while (apBarEl.children.length < segCount) {
+            const seg = document.createElement('span');
+            seg.className = 'hud6a-sq-apseg';
+            apBarEl.appendChild(seg);
+          }
+          for (let si = 0; si < segCount; si++) {
+            const segEl = apBarEl.children[si];
+            const segCls = si < cAp ? 'hud6a-sq-apseg is-on' : 'hud6a-sq-apseg';
+            if (segEl.className !== segCls) segEl.className = segCls;
+          }
         }
       }
     }
@@ -5488,11 +5518,29 @@ export class UIManager {
     if (uiState && activeW !== rawActiveW) {
       uiState.assaultWeaponMode = activeW;
     }
-    const ammoStr = sel && sel.ammo != null
-      ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
-      : '∞';
+    const primaryProfileFor = (u) => {
+      const tid = u?.typeId || '';
+      if (tid === 'tnk') return { key: 'tank_gun', lbl: 'hud6a.w_tank_gun', tip: 'hud6a.w_tank_gun_tip', svg: '<path d="M5 13.5 H19 L22 9.5 H31 L33 11.5 H51"/><rect x="50" y="9.8" width="3.5" height="3.4"/><path d="M8 13.5 L6 16.5 H29 L27 13.5"/><line x1="15" y1="9.5" x2="21" y2="9.5"/>' };
+      if (tid === 'apc' || tid === 'ifv') return { key: 'autocannon', lbl: 'hud6a.w_autocannon', tip: 'hud6a.w_autocannon_tip', svg: '<path d="M7 13 H22 L25 9.5 H33 V12.5 H52"/><path d="M9 13 L7 16.5 H29 L27 13"/><line x1="33" y1="10.5" x2="49" y2="10.5"/><line x1="17" y1="9.5" x2="22" y2="7.2"/>' };
+      if (tid === 'mor') return { key: 'mortar', lbl: 'hud6a.w_mortar', tip: 'hud6a.w_mortar_tip', svg: '<line x1="16" y1="16" x2="38" y2="4.5" stroke-width="2.1"/><line x1="27" y1="10.5" x2="22" y2="16.8"/><line x1="29" y1="9.6" x2="35" y2="16.8"/><path d="M11 16.8 H21"/>' };
+      if (tid === 'mrl') return { key: 'mlrs', lbl: 'hud6a.w_mlrs', tip: 'hud6a.w_mlrs_tip', svg: '<path d="M12 14.5 L38 5.5 L41 11 L15 17 Z"/><line x1="14" y1="12.5" x2="39" y2="4"/><line x1="17" y1="16.8" x2="42" y2="16.8"/>' };
+      if (tid === 'fpv') return { key: 'fpv', lbl: 'hud6a.w_fpv', tip: 'hud6a.w_fpv_tip', svg: '<line x1="15" y1="7" x2="41" y2="14"/><line x1="41" y1="7" x2="15" y2="14"/><rect x="24" y="8" width="8" height="5"/><ellipse cx="14" cy="6.5" rx="4.5" ry="1.3"/><ellipse cx="42" cy="6.5" rx="4.5" ry="1.3"/><path d="M23 4.5 Q28 1.5 33 4.5" stroke-dasharray="2 1.5"/>' };
+      if (tid === 'fpv_fiber') return { key: 'fpv_fiber', lbl: 'hud6a.w_fpv_fiber', tip: 'hud6a.w_fpv_fiber_tip', svg: '<line x1="14" y1="6.5" x2="38" y2="13.5"/><line x1="38" y1="6.5" x2="14" y2="13.5"/><rect x="22" y="7.5" width="8" height="5"/><rect x="23.5" y="13" width="5" height="3.2"/><path d="M28.5 15.5 C34 17.5 41 16.5 49 14.5"/><ellipse cx="13" cy="6" rx="4" ry="1.2"/><ellipse cx="39" cy="6" rx="4" ry="1.2"/>' };
+      if (tid === 'ew' || tid === 'rer_station') return { key: 'ew', lbl: 'hud6a.w_ew', tip: 'hud6a.w_ew_tip', svg: '<line x1="28" y1="5" x2="28" y2="17"/><path d="M21 17 H35"/><path d="M23 8.5 A7 7 0 0 0 23 13.5"/><path d="M33 8.5 A7 7 0 0 1 33 13.5"/><path d="M18.5 6 A11 11 0 0 0 18.5 16"/><path d="M37.5 6 A11 11 0 0 1 37.5 16"/>' };
+      if (tid === 'supply_truck') return { key: 'supply', lbl: 'hud6a.w_supply', tip: 'hud6a.w_supply_tip', svg: '<rect x="16" y="6" width="24" height="11"/><line x1="16" y1="9.5" x2="40" y2="9.5"/><line x1="28" y1="11.2" x2="28" y2="15.2"/><line x1="25.5" y1="13.2" x2="30.5" y2="13.2"/>' };
+      if (tid === 'atg') return { key: 'atgm', lbl: 'hud6a.w_atgm', tip: 'hud6a.w_atgm_tip', svg: '<rect x="10" y="6.5" width="34" height="4.2"/><line x1="24" y1="10.7" x2="18" y2="17"/><line x1="29" y1="10.7" x2="35" y2="17"/><line x1="26.5" y1="10.7" x2="26.5" y2="17"/>' };
+      if (tid === 'rec' || tid === 'uav') return { key: 'recon', lbl: 'hud6a.w_recon', tip: 'hud6a.w_recon_tip', svg: '<path d="M8 12 L26 9.5 L48 11 L26 12.5 Z"/><path d="M21 4.5 L31 15.5"/>' };
+      return { key: 'rifle', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', svg: '<path d="M3 10.5 H13 L15.5 7.5 H35 L37.5 8.8 H52"/><path d="M3 10.5 L2 15.5 H8.5 L12 10.5"/><path d="M19 10.5 L17.5 16.5 H21.8 L23 10.5"/><path d="M27.5 10.5 L30.2 17.5 H33.5 L31.2 10.5"/><line x1="20" y1="7.5" x2="20" y2="5"/><line x1="25" y1="7.5" x2="25" y2="5"/><line x1="45" y1="8.8" x2="45" y2="6"/>' };
+    };
+    const primaryWpn = primaryProfileFor(sel);
+    const isSupportDockUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station' || sel.typeId === 'supply_truck'));
+    const ammoStr = sel && sel.typeId === 'supply_truck'
+      ? `${Math.max(0, sel.resupplyCharges ?? 0)}/${Math.max(1, getUnitType('supply_truck')?.resupplyCharges ?? 3)}`
+      : (sel && sel.ammo != null
+        ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
+        : '∞');
     const weaponDefs = [
-      { id: 'mg', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip' },
+      { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, svg: primaryWpn.svg, profileKey: primaryWpn.key },
       { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip' },
       { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip' }
     ];
@@ -5508,12 +5556,19 @@ export class UIManager {
       !uiState?.aiRunning
     );
     const slotChecks = [];
-    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}`;
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
-      const wChk = canUnitUseWeaponSlot(state, sel, wd.id);
+      let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
+      if (wd.id === 'mg' && isSupportDockUnit) {
+        const supCost = sel.typeId === 'supply_truck' ? (GAME_CONSTANTS.RESUPPLY_AP_COST || 1) : 0;
+        const supOk = sel.typeId === 'supply_truck'
+          ? Boolean(canQueryTargets && (sel.ap || 0) >= supCost && (sel.resupplyCharges ?? 0) > 0)
+          : Boolean(sel && sel.alive);
+        wChk = { ok: supOk, cost: supCost };
+      }
       let tgtCount = 0;
-      if (canQueryTargets && wChk.ok) {
+      if (canQueryTargets && wChk.ok && !isSupportDockUnit) {
         const wOpts = sel.typeId === 'ass' ? { weaponMode: wd.id } : null;
         const validTgs = getValidAttackTargets(state, sel, wOpts) || [];
         for (let ti = 0; ti < validTgs.length; ti++) {
@@ -5531,7 +5586,7 @@ export class UIManager {
     this._hud6aWeaponTargets.lang = lang;
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
-    const selCanAttack = Boolean(sel && (getUnitType(sel.typeId)?.damage || 0) > 0);
+    const selCanAttack = Boolean(sel && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
     const showWeaponDock = Boolean(selCanAttack && (uiState?.squadCamActive || totalReadyTargets > 0));
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}`;
@@ -5542,6 +5597,11 @@ export class UIManager {
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
+      }
+      const mgSvgEl = this._el('hud6a-w-mg-svg');
+      if (mgSvgEl && this._lastHud6aMgSvgKey !== primaryWpn.key) {
+        this._lastHud6aMgSvgKey = primaryWpn.key;
+        mgSvgEl.innerHTML = primaryWpn.svg;
       }
       for (let wi = 0; wi < slotChecks.length; wi++) {
         const { wd, wChk, tgtCount } = slotChecks[wi];
@@ -5557,6 +5617,7 @@ export class UIManager {
         card.disabled = !wChk.ok;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
+        if (wd.profileKey) card.dataset.weaponProfile = wd.profileKey;
         card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
         card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
         card.setAttribute('title', t(lang, wd.tip));
@@ -10227,7 +10288,9 @@ export class UIManager {
     const stopBubble = (el) => {
       if (!el) return;
       el.addEventListener('mousedown', (e) => e.stopPropagation());
+      el.addEventListener('mouseup', (e) => e.stopPropagation());
       el.addEventListener('pointerdown', (e) => e.stopPropagation());
+      el.addEventListener('pointerup', (e) => e.stopPropagation());
     };
     stopBubble(this._el('hud6a-tc'));
     stopBubble(this._el('hud6a-tr'));
@@ -10298,6 +10361,7 @@ export class UIManager {
 
     // Bottom-Center Squad Strip: delegated click listener (selection + context-menu dossier)
     this._el('hud6a-squad-strip')?.addEventListener('click', (e) => {
+      e.preventDefault();
       e.stopPropagation();
       const card = e.target?.closest?.('.hud6a-sq-tile');
       if (!card) return;
@@ -10305,7 +10369,7 @@ export class UIManager {
       if (!Number.isFinite(uid)) return;
       card.blur?.();
       this.handlers.onUiClick?.();
-      this.handlers.onSelectUnit?.(uid, { forceCenter: true });
+      this.handlers.onSelectUnit?.(uid, { forceCenter: true, fromSquadStrip: true });
     });
     this._el('hud6a-squad-strip')?.addEventListener('contextmenu', (e) => {
       const card = e.target?.closest?.('.hud6a-sq-tile');

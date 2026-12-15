@@ -6714,17 +6714,20 @@ export class GameLoop {
           }
         }
       }
-    } else if (this.uiState.immersionCamMode) {
-      if (!opts?.noCamera || sqCamActiveOrWas) {
+    } else if (sqCamActiveOrWas && !opts?.allowExitSquadCam) {
+      if (this.uiState.immersionCamMode) {
         this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
       }
-    } else if (sqCamActiveOrWas) {
       if (u && u.alive && u.team === 'player') {
         this.uiState.squadCamActive = true;
         this.uiState.squadCamUnitId = u.uid;
         this.renderer?.enterSquadCam?.(this.state, u.uid, this.uiState);
       }
       this._evaluateSquadCamRadioDispatch();
+    } else if (this.uiState.immersionCamMode) {
+      if (!opts?.noCamera) {
+        this._syncImmersionCameraForContext({ silent: Boolean(opts?.silent) });
+      }
     }
     // Always invalidate 3D tactical overlay sig, HUD AP cache & keep green move grid freshly computed after camera sync!
     if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
@@ -10981,7 +10984,9 @@ export class GameLoop {
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) this._finishMatch();
-        else if (!this.isSquadCamActive()) this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
+        else if (!this.isSquadCamActive() || (s.scenarioId === 'bakhmut' && (su.ap || 0) <= 0 && !moveRes.ambushApZeroed)) {
+          this._scheduleAutoNextSquad(su.uid, 350, { afterMove: !moveRes.ambushApZeroed });
+        }
         return;
       }
     }

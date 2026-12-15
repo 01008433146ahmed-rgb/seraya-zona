@@ -15250,6 +15250,35 @@ button, select {
 .hud6a-sq-tile.is-zero-ap:not(.is-selected):not(:hover) .squad-portrait {
   filter: grayscale(0.88) brightness(0.56) contrast(0.92);
 }
+.hud6a-sq-apbar {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 4px;
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 1px;
+  background: rgba(8, 11, 16, 0.78);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 3;
+}
+.hud6a-sq-apseg {
+  flex: 1 1 0;
+  height: 100%;
+  background: rgba(88, 98, 112, 0.52);
+}
+.hud6a-sq-apseg.is-on {
+  background: #b8cf72;
+}
+.hud6a-sq-tile.is-selected .hud6a-sq-apseg.is-on {
+  background: #F0B43C;
+}
+.hud6a-sq-tile.is-zero-ap .hud6a-sq-apseg {
+  background: rgba(74, 82, 94, 0.38);
+}
 .hud6a-sq-plaque {
   position: absolute;
   left: 50%;
@@ -15939,6 +15968,10 @@ button, select {
     min-height: 50px;
     padding: 0;
     gap: 0;
+  }
+  .hud6a-sq-apbar {
+    height: 2.5px;
+    gap: 1.5px;
   }
   .hud6a-sq-plaque {
     bottom: calc(100% + 6px);

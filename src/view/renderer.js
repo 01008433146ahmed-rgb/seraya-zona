@@ -7019,13 +7019,42 @@ export class Renderer {
         const inRange = (gx, gy) =>
           isInBounds(state, gx, gy) && (Math.abs(gx - sx0) + Math.abs(gy - sy0)) <= maxR;
         const hs = 0.49;
-        ctx.strokeStyle = sel.typeId === 'fpv_fiber' ? 'rgba(56, 189, 248, 0.88)' : 'rgba(251, 146, 60, 0.88)';
-        ctx.lineWidth = 2.0;
-        ctx.setLineDash([7, 4]);
+        const isFiberFpv = sel.typeId === 'fpv_fiber';
+        // Stage 2.7a Node 2.3: Unified restrained tactical orange-red (#D96B43) for both fpv and fpv_fiber,
+        // differentiated cleanly by contour style (dashed for radio fpv, thin solid for fiber-optic fpv_fiber) + ultra-light tint.
+        ctx.fillStyle = 'rgba(217, 107, 67, 0.045)';
+        ctx.strokeStyle = 'rgba(217, 107, 67, 0.88)';
+        ctx.lineWidth = isFiberFpv ? 1.65 : 2.0;
+        ctx.setLineDash(isFiberFpv ? [] : [7, 4]);
+        this._lastFpvZoneStyle = {
+          typeId: sel.typeId,
+          color: '#D96B43',
+          dashed: !isFiberFpv,
+          lineWidth: isFiberFpv ? 1.65 : 2.0,
+          fillAlpha: 0.045
+        };
         const minX = Math.max(0, sx0 - maxR);
         const maxX = Math.min(mapW - 1, sx0 + maxR);
         const minY = Math.max(0, sy0 - maxR);
         const maxY = Math.min(mapH - 1, sy0 + maxR);
+        // Subtle translucent interior wash (no heavy blue fill)
+        ctx.beginPath();
+        for (let gy = minY; gy <= maxY; gy++) {
+          for (let gx = minX; gx <= maxX; gx++) {
+            if (!inRange(gx, gy)) continue;
+            const c0 = this.renderer3d.projectTileToScreen(state, gx - hs, gy - hs, 0.06);
+            const c1 = this.renderer3d.projectTileToScreen(state, gx + hs, gy - hs, 0.06);
+            const c2 = this.renderer3d.projectTileToScreen(state, gx + hs, gy + hs, 0.06);
+            const c3 = this.renderer3d.projectTileToScreen(state, gx - hs, gy + hs, 0.06);
+            if (!c0?.visible || !c1?.visible || !c2?.visible || !c3?.visible) continue;
+            ctx.moveTo(c0.x, c0.y);
+            ctx.lineTo(c1.x, c1.y);
+            ctx.lineTo(c2.x, c2.y);
+            ctx.lineTo(c3.x, c3.y);
+            ctx.closePath();
+          }
+        }
+        ctx.fill();
         ctx.beginPath();
         for (let gy = minY; gy <= maxY; gy++) {
           for (let gx = minX; gx <= maxX; gx++) {
@@ -9619,12 +9648,13 @@ export class Renderer {
     }
 
     if (sel2dHasAp && hi.fpvRange?.length) {
+      const isFiber2d = sel2d?.typeId === 'fpv_fiber';
       this._drawTileSetZone(ctx, state, hi.fpvRange, {
-        fill: 'rgba(0, 0, 0, 0)',
-        stroke: 'rgba(251, 146, 60, 0.58)',
-        lineWidth: 1.2,
-        dashed: true,
-        dashPattern: [5, 4]
+        fill: 'rgba(217, 107, 67, 0.045)',
+        stroke: 'rgba(217, 107, 67, 0.84)',
+        lineWidth: isFiber2d ? 1.5 : 1.9,
+        dashed: !isFiber2d,
+        dashPattern: [7, 4]
       });
     }
     const calmMoves = sel2dHasAp ? (hi.move || []).filter((m) => {

@@ -240,8 +240,14 @@ try {
         animalCount: spawnStats.animalCount,
         ambientAnimalsCount: spawnStats.ambientAnimalsCount ?? spawnStats.animalCount,
         ambientAnimalDrawCalls: spawnStats.ambientAnimalDrawCalls ?? 0,
+        baseGridIntrusionCount: spawnStats.baseGridIntrusionCount ?? 0,
         civilianCount: spawnStats.civilianCount
       },
+      baseGridIntrusionCount: Math.max(
+        spawnStats.baseGridIntrusionCount ?? 0,
+        afterWalkStats.baseGridIntrusionCount ?? 0,
+        afterResetStreet.baseGridIntrusionCount ?? 0
+      ),
       afterWalkAnimalCount: afterWalkStats.ambientAnimalsCount ?? afterWalkStats.animalCount,
       pickMisses,
       fleeReaction: {
@@ -271,6 +277,7 @@ try {
 
   check(report.spawnStats.ambientAnimalsCount === 0 && report.spawnStats.animalCount === 0, `ambientAnimalsCount=${report.spawnStats.ambientAnimalsCount} !== 0`);
   check(report.spawnStats.ambientAnimalDrawCalls === 0 && !report.animalMeshCached, `animal drawCalls=${report.spawnStats.ambientAnimalDrawCalls}, meshCached=${report.animalMeshCached}`);
+  check(report.baseGridIntrusionCount === 0, `baseGridIntrusionCount=${report.baseGridIntrusionCount} !== 0`);
   check(report.afterWalkAnimalCount === 0, `afterWalkAnimalCount=${report.afterWalkAnimalCount} !== 0`);
   check(report.spawnStats.civilianCount >= 2 && report.spawnStats.civilianCount <= 4, `civilianCount=${report.spawnStats.civilianCount} not in 2..4`);
   check(!report.anyStreetLifeInStateUnits, 'street life leaked into state.units');

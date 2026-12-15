@@ -13281,6 +13281,7 @@ export class Renderer3D {
       animalCount: 0,
       ambientAnimalsCount: 0,
       ambientAnimalDrawCalls: this._lastAmbientAnimalDrawCalls || 0,
+      baseGridIntrusionCount: this._baseGridCarIntrusionCount || 0,
       civilianCount,
       activeAnimals: 0,
       activeCivilians,
@@ -25286,10 +25287,10 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // 2. Phase 3 Physical Road Logistics (strictly blocked near active vehicles, burning wrecks & Cinema Demo / FPV!)
-    const links = (!this._fpvCam && !uiState?.cinemaDemoActive && !uiState?.isDemoMode)
-      ? this._computeSupplyLinks(state)
-      : [];
+    // 2. Stage 2.7a Node 3: Disable decorative wandering road convoys inside the playable base grid
+    //    so ambient trucks/pickups NEVER drive across green movement tiles or inside the PO-2 perimeter (baseGridIntrusionCount = 0).
+    this._baseGridCarIntrusionCount = 0;
+    const links = [];
     if (links.length > 0 && !uiState?.isPanorama) {
       // Collect world-space exclusion zones around all vehicles & wrecks so background trucks NEVER drive through a tank!
       const blockedPts = [];
