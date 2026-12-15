@@ -1736,6 +1736,21 @@ export const HQ_SUPPORT = Object.freeze({
     warhead: 'top_attack',
     actionMode: 'hq_missile',
     ignoresCover: true
+  }),
+  hq_resupply: Object.freeze({
+    id: 'hq_resupply',
+    nameKey: 'hq.hq_resupply.name',
+    descKey: 'hq.hq_resupply.desc',
+    phase: 2,
+    cooldown: 3,
+    initialCooldown: 0,
+    initialCharges: 99,
+    unlimited: true,
+    radius: 0,
+    damage: 0,
+    warhead: 'recon',
+    actionMode: 'hq_resupply',
+    targetsAllies: true
   })
 });
 
@@ -1747,9 +1762,18 @@ export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
   Object.freeze({ id: 'mor', n: 2 }),
   Object.freeze({ id: 'fpv', n: 1 }),
   Object.freeze({ id: 'fpv_fiber', n: 1 }),
-  Object.freeze({ id: 'ew', n: 1 }),
-  Object.freeze({ id: 'supply_truck', n: 1 })
+  Object.freeze({ id: 'ew', n: 1 })
 ]);
+
+export const BAKHMUT_AMMO_PROFILE = Object.freeze({
+  ass: Object.freeze({ ammo: null, grenadeAmmo: 2, rpgAmmo: 2 }),
+  inf: Object.freeze({ ammo: null, grenadeAmmo: 2, rpgAmmo: null }),
+  mor: Object.freeze({ ammo: 3 }),
+  tnk: Object.freeze({ ammo: 3 }),
+  apc: Object.freeze({ ammo: 3 }),
+  fpv: Object.freeze({ ammo: 3 }),
+  fpv_fiber: Object.freeze({ ammo: 2 })
+});
 
 export const OPERATION_DIFFICULTY_IDS = Object.freeze(['advantage', 'parity', 'minority']);
 

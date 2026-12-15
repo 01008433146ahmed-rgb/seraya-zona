@@ -32,6 +32,7 @@ export const ACTION_MODES = Object.freeze([
   'hq_satellite',
   'hq_artillery',
   'hq_missile',
+  'hq_resupply',
   'paratroop',
   'embark',
   'engineer_trench',

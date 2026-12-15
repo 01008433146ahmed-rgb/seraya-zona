@@ -925,7 +925,23 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
       reasonParams: { cur: attacker.ap, need: GAME_CONSTANTS.ATTACK_AP_COST }
     };
   }
-  if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) {
+  if (opts?.weaponMode === 'grenade') {
+    if (attacker.maxGrenadeAmmo != null && (attacker.grenadeAmmo ?? 0) <= 0) {
+      return {
+        ...invalidBase,
+        reasonKey: 'fail.no_ammo',
+        reasonParams: { cur: 0, max: attacker.maxGrenadeAmmo }
+      };
+    }
+  } else if (opts?.weaponMode === 'rpg') {
+    if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) <= 0) {
+      return {
+        ...invalidBase,
+        reasonKey: 'fail.no_ammo',
+        reasonParams: { cur: 0, max: attacker.maxRpgAmmo }
+      };
+    }
+  } else if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) {
     return {
       ...invalidBase,
       reasonKey: 'fail.no_ammo',
@@ -1642,7 +1658,11 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
   }
 
   const prevAmmo = attacker.ammo ?? null;
-  if (attacker.ammo !== null && attacker.ammo !== undefined) {
+  if (opts?.weaponMode === 'grenade' && attacker.maxGrenadeAmmo != null) {
+    attacker.grenadeAmmo = Math.max(0, (attacker.grenadeAmmo ?? 0) - 1);
+  } else if (opts?.weaponMode === 'rpg' && attacker.maxRpgAmmo != null) {
+    attacker.rpgAmmo = Math.max(0, (attacker.rpgAmmo ?? 0) - 1);
+  } else if (attacker.ammo !== null && attacker.ammo !== undefined) {
     attacker.ammo = Math.max(0, attacker.ammo - 1);
   }
   if (attacker.battery !== null && attacker.battery !== undefined) {
@@ -2130,6 +2150,7 @@ export function canRpgBreachTile(state, attacker, tx, ty) {
   if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null) return false;
   if (attacker.acted || attacker.attacked || (attacker.ap || 0) <= 0) return false;
   if (attacker.typeId !== 'ass' && attacker.typeId !== 'atg') return false;
+  if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) <= 0) return false;
   if (!isInBounds(state, tx, ty)) return false;
   const tile = getTile(state, tx, ty);
   if (!tile) return false;
@@ -2166,7 +2187,9 @@ export function resolveRpgWallBreach(state, attacker, tx, ty) {
   attacker.ap = Math.max(0, (attacker.ap || 1) - 1);
   attacker.acted = true;
   attacker.attacked = true;
-  if (typeof attacker.ammo === 'number' && attacker.ammo > 0) {
+  if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) > 0) {
+    attacker.rpgAmmo = Math.max(0, (attacker.rpgAmmo ?? 0) - 1);
+  } else if (typeof attacker.ammo === 'number' && attacker.ammo > 0) {
     attacker.ammo = Math.max(0, attacker.ammo - 1);
   }
 
@@ -2599,6 +2622,11 @@ export function isHqCommsOnline(state, team) {
  * @param {string} supportId
  * @returns {boolean}
  */
+export function getHqResupplyTargets(state, team = 'player') {
+  if (!state || !Array.isArray(state.units)) return [];
+  return getAliveUnits(state, team).filter((u) => UnitManager.unitNeedsAmmoResupply?.(u));
+}
+
 export function canUseHqSupport(state, team, supportId) {
   if (!state || state.over) return false;
   if (state.activeTeam !== team) return false;
@@ -2606,7 +2634,7 @@ export function canUseHqSupport(state, team, supportId) {
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return false;
-  if (slot.charges <= 0) return false;
+  if (!def.unlimited && slot.charges <= 0) return false;
   if ((slot.cooldownLeft || 0) > 0) return false;
   return true;
 }
@@ -2639,8 +2667,39 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return fail;
-  if (slot.charges <= 0) return fail;
+  if (!def.unlimited && slot.charges <= 0) return fail;
   if ((slot.cooldownLeft || 0) > 0) return { ...fail, reasonKey: 'hq.cooldown' };
+
+  // Off-map HQ Ammo Drop (`hq_resupply`): requires a live friendly unit with spent ammo (ammo < maxAmmo).
+  // Never wastes cooldown or charges if clicked on a full-ammo unit or empty tile!
+  if (supportId === 'hq_resupply') {
+    const ally = getUnitAt(state, tx, ty);
+    if (!ally || !ally.alive || ally.team !== team || !UnitManager.unitNeedsAmmoResupply?.(ally)) {
+      return { ...fail, reasonKey: 'hq.resupply_full' };
+    }
+    if (!def.unlimited) slot.charges -= 1;
+    slot.cooldownLeft = slot.maxCooldown ?? def.cooldown;
+    if (state.stats && team === 'player') {
+      state.stats.playerHqOrders = (state.stats.playerHqOrders || 0) + 1;
+    }
+    const refill = UnitManager.refillUnitAmmoFull(ally);
+    UnitManager.syncUnitTacticalStatuses?.(state);
+    return {
+      ok: true,
+      reasonKey: null,
+      supportId,
+      resuppliedUnitId: getUid(ally),
+      refill,
+      intercepted: false,
+      damageDealt: 0,
+      killedIds: [],
+      suppressedIds: [],
+      revealedCount: 0,
+      spottedUnitIds: [],
+      events: [{ type: 'resupply', x: tx, y: ty, unitId: getUid(ally) }],
+      terrainChanges: []
+    };
+  }
 
   const isCbZoneTarget = hasCbSignatureAt(state, team, tx, ty);
 
@@ -2666,7 +2725,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
     }
   }
 
-  slot.charges -= 1;
+  if (!def.unlimited) slot.charges -= 1;
   slot.cooldownLeft = slot.maxCooldown ?? def.cooldown;
   if (state.stats && team === 'player') {
     state.stats.playerHqOrders = (state.stats.playerHqOrders || 0) + 1;
@@ -3949,6 +4008,7 @@ export const CombatSystem = Object.freeze({
   hasHqAirDefenseCover,
   hasLiveSpotterForZone,
   isHqCommsOnline,
+  getHqResupplyTargets,
   canUseHqSupport,
   executeHqSupport,
   getUnitRelationships,

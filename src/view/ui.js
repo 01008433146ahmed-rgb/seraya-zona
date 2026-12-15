@@ -4,6 +4,7 @@
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js';
+import { isPassiveUntouchedEw } from '../core/units.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
@@ -5395,7 +5396,8 @@ export class UIManager {
       const hqDefs = [
         { id: 'hq_satellite', elId: 'hud6a-hq-sat', lblKey: 'hud6a.hq_sat', subKey: 'hud6a.hq_sat_sub', tipKey: 'hud6a.hq_sat_tip' },
         { id: 'hq_artillery', elId: 'hud6a-hq-art', lblKey: 'hud6a.hq_art', subKey: 'hud6a.hq_art_sub', tipKey: 'hud6a.hq_art_tip' },
-        { id: 'hq_missile', elId: 'hud6a-hq-msl', lblKey: 'hud6a.hq_msl', subKey: 'hud6a.hq_msl_sub', tipKey: 'hud6a.hq_msl_tip' }
+        { id: 'hq_missile', elId: 'hud6a-hq-msl', lblKey: 'hud6a.hq_msl', subKey: 'hud6a.hq_msl_sub', tipKey: 'hud6a.hq_msl_tip' },
+        { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
       const hqSigParts = [
@@ -5427,13 +5429,14 @@ export class UIManager {
           const cd = Math.max(0, st.cooldownLeft || 0);
           const btn = this._el(hd.elId);
           if (!btn) continue;
+          const isUnlimited = Boolean(HQ_SUPPORT?.[hd.id]?.unlimited);
           const isActiveHq = state.activeActionMode === hd.id;
-          const canUse = canPlayerAct && ch > 0 && cd === 0;
+          const canUse = canPlayerAct && (isUnlimited || ch > 0) && cd === 0;
           btn.disabled = !canUse && !isActiveHq;
           btn.classList.toggle('is-active', isActiveHq);
           btn.classList.toggle('is-ready', canUse && !isActiveHq);
           btn.classList.toggle('is-cd', cd > 0);
-          btn.classList.toggle('is-empty', ch === 0 && cd === 0);
+          btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.toggle('is-sat-ready', canUse);
           }
@@ -5454,13 +5457,15 @@ export class UIManager {
             } else {
               subEl.textContent = cd > 0
                 ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
-                : (ch > 0 ? `${baseSub} · ${readyLbl}` : emptyLbl);
+                : ((isUnlimited || ch > 0) ? `${baseSub} · ${readyLbl}` : emptyLbl);
             }
           }
           if (cntEl) {
             if (hd.id === 'hq_satellite') {
               const maxSatCh = Math.max(ch, st.maxCharges || HQ_SUPPORT?.hq_satellite?.initialCharges || 4);
               cntEl.textContent = cd > 0 ? `${cd}t` : `${ch}/${maxSatCh}`;
+            } else if (isUnlimited) {
+              cntEl.textContent = cd > 0 ? `${cd}t` : '∞';
             } else {
               cntEl.textContent = cd > 0 ? `${cd}t` : String(ch);
             }
@@ -5541,10 +5546,16 @@ export class UIManager {
       : (sel && sel.ammo != null
         ? `${Math.max(0, sel.ammo)}/${Math.max(1, sel.maxAmmo ?? sel.ammo)}`
         : '∞');
+    const grenadeAmmoStr = sel && sel.maxGrenadeAmmo != null
+      ? `${Math.max(0, sel.grenadeAmmo ?? 0)}/${Math.max(1, sel.maxGrenadeAmmo)}`
+      : ammoStr;
+    const rpgAmmoStr = sel && sel.maxRpgAmmo != null
+      ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${Math.max(1, sel.maxRpgAmmo)}`
+      : ammoStr;
     const weaponDefs = [
-      { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, svg: primaryWpn.svg, profileKey: primaryWpn.key },
-      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip' },
-      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip' }
+      { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, svg: primaryWpn.svg, profileKey: primaryWpn.key, ammoText: ammoStr },
+      { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', ammoText: grenadeAmmoStr },
+      { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', ammoText: rpgAmmoStr }
     ];
     if (!this._hud6aWeaponTargets) {
       this._hud6aWeaponTargets = { mg: 0, grenade: 0, rpg: 0, lang, domWriteCount: 0 };
@@ -5558,7 +5569,7 @@ export class UIManager {
       !uiState?.aiRunning
     );
     const slotChecks = [];
-    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}`;
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
       let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
@@ -5633,7 +5644,7 @@ export class UIManager {
         const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
         if (lblEl) lblEl.textContent = t(lang, wd.lbl);
         if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
-        if (ammoEl) ammoEl.textContent = ammoStr;
+        if (ammoEl) ammoEl.textContent = wd.ammoText ?? ammoStr;
       }
     }
 
@@ -5646,6 +5657,7 @@ export class UIManager {
         const pu = allUnits[i];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
         if (getUnitType(pu.typeId)?.staticObj) continue;
+        if (isPassiveUntouchedEw(pu)) continue;
         mobileCount++;
         if (Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
       }

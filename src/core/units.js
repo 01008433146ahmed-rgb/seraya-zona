@@ -29,7 +29,8 @@ import {
   getUnitDrillPips,
   getUnitType,
   getScenarioDefaultRoster,
-  unitHasThermal
+  unitHasThermal,
+  BAKHMUT_AMMO_PROFILE
 } from './config.js';
 import {
   createInitialState,
@@ -403,6 +404,10 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     maxAp: baseAp,
     ammo: uType.ammo,
     maxAmmo: uType.ammo,
+    grenadeAmmo: uType.id === 'ass' ? 2 : null,
+    maxGrenadeAmmo: uType.id === 'ass' ? 2 : null,
+    rpgAmmo: uType.id === 'ass' ? 2 : null,
+    maxRpgAmmo: uType.id === 'ass' ? 2 : null,
     battery: baseBattery,
     maxBattery: baseBattery,
     smokeCharges: uType.smokeCharges ?? null,
@@ -1169,7 +1174,7 @@ function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = f
   //   2nd Echelon (street axes behind infantry, gy=12):
   //     apc (2,12 left street), tnk #1 (6,12 left-center avenue), tnk #2 (10,12 right-center avenue)
   //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker isolated at (9,13)):
-  //     supply_truck (1,13), fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
+  //     fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
   const curated = {
     ass: [[2, 10], [10, 10], [15, 10]],
     inf: [[5, 10], [12, 10]],
@@ -1178,8 +1183,7 @@ function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = f
     mor: [[7, 13], [11, 13]],
     fpv: [[4, 13]],
     fpv_fiber: [[16, 13]],
-    ew: [[13, 13]],
-    supply_truck: [[1, 13]]
+    ew: [[13, 13]]
   };
 
   const remaining = [];
@@ -1201,6 +1205,21 @@ function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = f
         }
         if (canPlaceOnTile(state, uType, 'player', sx, sy)) {
           const u = createUnit(state, entry.id, 'player', sx, sy);
+          const ammoProf = BAKHMUT_AMMO_PROFILE[u.typeId];
+          if (ammoProf) {
+            if ('ammo' in ammoProf) {
+              u.ammo = ammoProf.ammo;
+              u.maxAmmo = ammoProf.ammo;
+            }
+            if ('grenadeAmmo' in ammoProf) {
+              u.grenadeAmmo = ammoProf.grenadeAmmo;
+              u.maxGrenadeAmmo = ammoProf.grenadeAmmo;
+            }
+            if ('rpgAmmo' in ammoProf) {
+              u.rpgAmmo = ammoProf.rpgAmmo;
+              u.maxRpgAmmo = ammoProf.rpgAmmo;
+            }
+          }
           if (isProceduralEligible && opDiff && opDiff.id !== 'advantage') {
             if (u.typeId === 'supply_truck' && Number.isFinite(opDiff.playerSupplyPool)) {
               u.supplyPool = opDiff.playerSupplyPool;
@@ -3209,6 +3228,14 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (targetUnit.maxAmmo !== null && targetUnit.ammo < targetUnit.maxAmmo) {
     ammoRestored = targetUnit.maxAmmo - targetUnit.ammo;
     targetUnit.ammo = targetUnit.maxAmmo;
+  }
+  if (targetUnit.maxGrenadeAmmo != null && (targetUnit.grenadeAmmo ?? 0) < targetUnit.maxGrenadeAmmo) {
+    ammoRestored += targetUnit.maxGrenadeAmmo - (targetUnit.grenadeAmmo ?? 0);
+    targetUnit.grenadeAmmo = targetUnit.maxGrenadeAmmo;
+  }
+  if (targetUnit.maxRpgAmmo != null && (targetUnit.rpgAmmo ?? 0) < targetUnit.maxRpgAmmo) {
+    ammoRestored += targetUnit.maxRpgAmmo - (targetUnit.rpgAmmo ?? 0);
+    targetUnit.rpgAmmo = targetUnit.maxRpgAmmo;
   }
   if (targetUnit.maxBattery !== null && targetUnit.battery < targetUnit.maxBattery) {
     batteryRestored = targetUnit.maxBattery - targetUnit.battery;
@@ -5472,6 +5499,48 @@ export function createScenarioBattle(options = {}) {
   return state;
 }
 
+export function unitNeedsAmmoResupply(unit) {
+  if (!unit || !unit.alive || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  if (unit.maxAmmo != null && unit.maxAmmo > 0 && (unit.ammo ?? 0) < unit.maxAmmo) return true;
+  if (unit.maxGrenadeAmmo != null && unit.maxGrenadeAmmo > 0 && (unit.grenadeAmmo ?? 0) < unit.maxGrenadeAmmo) return true;
+  if (unit.maxRpgAmmo != null && unit.maxRpgAmmo > 0 && (unit.rpgAmmo ?? 0) < unit.maxRpgAmmo) return true;
+  return false;
+}
+
+export function refillUnitAmmoFull(unit) {
+  if (!unit || !unit.alive) return { restored: 0, main: 0, grenade: 0, rpg: 0, battery: 0 };
+  let main = 0;
+  let grenade = 0;
+  let rpg = 0;
+  let battery = 0;
+  if (unit.maxAmmo != null && unit.maxAmmo > 0 && (unit.ammo ?? 0) < unit.maxAmmo) {
+    main = unit.maxAmmo - (unit.ammo ?? 0);
+    unit.ammo = unit.maxAmmo;
+  }
+  if (unit.maxGrenadeAmmo != null && unit.maxGrenadeAmmo > 0 && (unit.grenadeAmmo ?? 0) < unit.maxGrenadeAmmo) {
+    grenade = unit.maxGrenadeAmmo - (unit.grenadeAmmo ?? 0);
+    unit.grenadeAmmo = unit.maxGrenadeAmmo;
+  }
+  if (unit.maxRpgAmmo != null && unit.maxRpgAmmo > 0 && (unit.rpgAmmo ?? 0) < unit.maxRpgAmmo) {
+    rpg = unit.maxRpgAmmo - (unit.rpgAmmo ?? 0);
+    unit.rpgAmmo = unit.maxRpgAmmo;
+  }
+  if (unit.maxBattery != null && unit.maxBattery > 0 && (unit.battery ?? 0) < unit.maxBattery) {
+    battery = unit.maxBattery - (unit.battery ?? 0);
+    unit.battery = unit.maxBattery;
+  }
+  return { restored: main + grenade + rpg + battery, main, grenade, rpg, battery };
+}
+
+export function isPassiveUntouchedEw(unit) {
+  if (!unit || !unit.alive || unit.typeId !== 'ew') return false;
+  const ap = Number(unit.ap) || 0;
+  const maxAp = Number(unit.maxAp) || 0;
+  return maxAp > 0 && ap >= maxAp - 1e-6 && !unit.moved && !unit.acted && !unit.didActionThisTurn;
+}
+
 export const UnitManager = Object.freeze({
   createScenarioBattle,
   applyVeteranRosterCarryover,
@@ -5491,6 +5560,9 @@ export const UnitManager = Object.freeze({
   disembarkUnit,
   resupplyUnit,
   resupplyArea,
+  unitNeedsAmmoResupply,
+  refillUnitAmmoFull,
+  isPassiveUntouchedEw,
   awardXp,
   executeDrill,
   advanceBridgeheadStage,

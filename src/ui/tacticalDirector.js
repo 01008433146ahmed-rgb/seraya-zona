@@ -824,6 +824,7 @@ export function getUnitActionPromptKey(state, unit) {
   if (mode === 'hq_satellite') return 'cbar.prompt.hq_satellite';
   if (mode === 'hq_artillery') return 'cbar.prompt.hq_artillery';
   if (mode === 'hq_missile') return 'cbar.prompt.hq_missile';
+  if (mode === 'hq_resupply') return 'cbar.prompt.hq_resupply';
   if (!unit || !unit.alive) return null;
   switch (unit.typeId) {
     case 'rec':
@@ -2611,7 +2612,15 @@ export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
   if (ap < cost - 1e-6) {
     return { ok: false, cost, reason: 'no_ap', left };
   }
-  if (unit.ammo != null && unit.ammo <= 0) {
+  if (weaponMode === 'grenade') {
+    if (unit.maxGrenadeAmmo != null && (unit.grenadeAmmo ?? 0) <= 0) {
+      return { ok: false, cost, reason: 'no_ammo', left };
+    }
+  } else if (weaponMode === 'rpg') {
+    if (unit.maxRpgAmmo != null && (unit.rpgAmmo ?? 0) <= 0) {
+      return { ok: false, cost, reason: 'no_ammo', left };
+    }
+  } else if (unit.ammo != null && unit.ammo <= 0) {
     return { ok: false, cost, reason: 'no_ammo', left };
   }
   return { ok: true, cost, reason: null, left };

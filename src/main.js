@@ -35,7 +35,7 @@ import {
   evaluateSecondaryObjective
 } from './core/state.js';
 import { MapEngine } from './core/map.js';
-import { UnitManager } from './core/units.js';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js';
 import { CombatSystem } from './core/combat.js';
 import { AIController } from './core/ai.js';
 import { Renderer } from './view/renderer.js';
@@ -1446,7 +1446,7 @@ export class GameLoop {
           if (!readyPool.length) {
             readyPool = getAliveUnits(cur, 'player').filter((cand) => {
               if (!cand || !cand.alive || cand.uid === defOriginUid || cand.embarkedInId != null) return false;
-              if (cand.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
+              if (cand.typeId === 'supply_truck' || isPassiveUntouchedEw(cand) || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
               const d = getUnitType(cand.typeId);
               return Boolean(d && !d.staticObj && (cand.ap || 0) > 0);
             });
@@ -1503,7 +1503,7 @@ export class GameLoop {
     if (!ready.length) {
       ready = getAliveUnits(s, 'player').filter((cand) => {
         if (!cand || !cand.alive || cand.uid === u.uid || cand.embarkedInId != null) return false;
-        if (cand.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
+        if (cand.typeId === 'supply_truck' || isPassiveUntouchedEw(cand) || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
         const d = getUnitType(cand.typeId);
         return Boolean(d && !d.staticObj && (cand.ap || 0) > 0);
       });
@@ -1875,6 +1875,7 @@ export class GameLoop {
       const cand = allMobile[(startIdx + step) % n];
       if (!cand || cand.uid === originUnitId) continue;
       if ((cand.ap || 0) <= 0) continue;
+      if (isPassiveUntouchedEw(cand)) continue;
       if (cand.entrenched || this._heldUnitIdsThisTurn?.has(cand.uid)) continue;
       return cand;
     }
@@ -1990,7 +1991,7 @@ export class GameLoop {
         };
         ready = getAliveUnits(cur, 'player').filter((u) => {
           if (!u || !u.alive || u.uid === originUnitId || u.embarkedInId != null) return false;
-          if (u.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
+          if (u.typeId === 'supply_truck' || isPassiveUntouchedEw(u) || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
           const d = getUnitType(u.typeId);
           return Boolean(d && !d.staticObj && (u.ap || 0) > 0 && hasMeaningfulActions(cur, u, ctxReady));
         });
@@ -2919,7 +2920,7 @@ export class GameLoop {
       return;
     }
     const actMode = this.state.activeActionMode || 'normal';
-    const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile';
+    const isHqMode = actMode === 'hq_satellite' || actMode === 'hq_artillery' || actMode === 'hq_missile' || actMode === 'hq_resupply';
     if (isHqMode) {
       this.uiState.spotterAimMode = false;
       if (this.isSquadCamActive()) {
@@ -6564,7 +6565,7 @@ export class GameLoop {
       if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
     }
     if (s.activeActionMode && s.activeActionMode !== 'normal') {
-      const isHqActMode = s.activeActionMode === 'hq_satellite' || s.activeActionMode === 'hq_artillery' || s.activeActionMode === 'hq_missile';
+      const isHqActMode = s.activeActionMode === 'hq_satellite' || s.activeActionMode === 'hq_artillery' || s.activeActionMode === 'hq_missile' || s.activeActionMode === 'hq_resupply';
       if (!isHqActMode) {
         const suModeChk = getSelectedUnit(s);
         if (!suModeChk || !suModeChk.alive || suModeChk.team !== 'player' || (suModeChk.ap || 0) <= 0) {
@@ -6774,7 +6775,9 @@ export class GameLoop {
     const allMobileAlive = (this.state.units || []).filter(
       (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
     );
-    if (allMobileAlive.length === 0) {
+    const nonPassiveMobile = allMobileAlive.filter((u) => !isPassiveUntouchedEw(u));
+    const cyclePool = nonPassiveMobile.length > 0 ? nonPassiveMobile : allMobileAlive;
+    if (cyclePool.length === 0) {
       this._recomputeHighlights();
       if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
       this._updateHoverContext();
@@ -6783,8 +6786,8 @@ export class GameLoop {
     }
 
     const curUid = this.state.selectedUnitId;
-    const curIdx = allMobileAlive.findIndex((u) => u.uid === curUid);
-    const nextUnit = allMobileAlive[(curIdx + 1) % allMobileAlive.length];
+    const curIdx = cyclePool.findIndex((u) => u.uid === curUid);
+    const nextUnit = cyclePool[(curIdx + 1) % cyclePool.length];
     if (!nextUnit) return;
 
     if (!this._tabVisitedThisTurn) this._tabVisitedThisTurn = new Set();
@@ -6860,6 +6863,17 @@ export class GameLoop {
       return;
     }
     if (!this._canUseHq(supportId)) return;
+    if (supportId === 'hq_resupply') {
+      const eligible = CombatSystem.getHqResupplyTargets(this.state, 'player');
+      if (eligible.length === 0) {
+        soundEngine.playUiClick();
+        const lang = this.state.lang || 'ru';
+        this.ui.showClickFeedback?.(null, null, t(lang, 'hq.resupply_none'), '', 'warn');
+        this._recomputeHighlights();
+        this.ui.updateHud(this.state, this.uiState);
+        return;
+      }
+    }
     // Remember the active unit before switching to HQ support so we auto-return after 1.1s!
     if (this.state.selectedUnitId != null) {
       this._prevSelectedUnitIdBeforeHq = this.state.selectedUnitId;
@@ -7188,7 +7202,7 @@ export class GameLoop {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return [];
     return getAliveUnits(this.state, 'player').filter((u) => {
       if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
-      if (u.typeId === 'supply_truck' || u.autoMode || shouldSkipSupplyTruckInQueue(this.state, u)) return false;
+      if (u.typeId === 'supply_truck' || isPassiveUntouchedEw(u) || u.autoMode || shouldSkipSupplyTruckInQueue(this.state, u)) return false;
       const def = getUnitType(u.typeId);
       if (!def || def.staticObj || u.embarkedInId != null) return false;
       if ((u.ap || 0) < 1 || u.acted) return false;
@@ -9452,6 +9466,42 @@ export class GameLoop {
       return;
     }
 
+    // 1a. HQ Off-Map Ammo Drop (`hq_resupply`): click a highlighted friendly squad with spent ammo
+    if (mode === 'hq_resupply') {
+      const lang = s.lang || 'ru';
+      if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && unitNeedsAmmoResupply(clickedUnit)) {
+        const res = CombatSystem.executeHqSupport(s, 'player', 'hq_resupply', x, y);
+        if (res?.ok) {
+          consumeHommHqOrder(s, 'hq_resupply');
+          if (clickedUnit.typeId === 'ass' && this.uiState.assaultSpecialAmmo) {
+            this.uiState.assaultSpecialAmmo.set(clickedUnit.uid, {
+              grenade: clickedUnit.grenadeAmmo ?? 2,
+              rpg: clickedUnit.rpgAmmo ?? 2
+            });
+          }
+          soundEngine.playResupply?.();
+          this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.hq_resupplied'), 'green', 1700);
+          const uName = t(lang, getUnitType(clickedUnit.typeId)?.nameKey || clickedUnit.typeId);
+          this._pushCombatLog({ x, y, kind: 'heal', key: 'log.ev.hq_resupply', params: { unit: uName } });
+          setActionMode(s, 'normal');
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+          this.ui?.invalidateHud6aCache?.();
+          this.ui.updateHud(s, this.uiState);
+          return;
+        }
+      }
+      soundEngine.playUiClick();
+      this.ui.showClickFeedback?.(x, y, t(lang, 'hq.resupply_full'), '', 'warn');
+      setActionMode(s, 'normal');
+      this._recomputeHighlights();
+      this._updateHoverContext();
+      this.ui?.invalidateHud6aCache?.();
+      this.ui.updateHud(s, this.uiState);
+      return;
+    }
+
     // 1. HQ Off-Map Support Modes
     if (mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile') {
       // If player manually clicks their OWN friendly squad on the map while HQ targeting is armed
@@ -11396,6 +11446,12 @@ export class GameLoop {
       this._computeGuideStep();
       return;
     }
+    if (mode === 'hq_resupply') {
+      const targets = CombatSystem.getHqResupplyTargets(s, 'player');
+      s.highlights.resupply = targets.map((u) => ({ x: u.x, y: u.y }));
+      this._computeGuideStep();
+      return;
+    }
 
     const su = getSelectedUnit(s);
     if (!su || !su.alive || su.team !== 'player') {
@@ -11860,7 +11916,7 @@ export class GameLoop {
   _computeGuideStep(force = false) {
     const s = this.state;
     const mode = s?.activeActionMode || 'normal';
-    const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile';
+    const isHqTargeting = mode === 'hq_satellite' || mode === 'hq_artillery' || mode === 'hq_missile' || mode === 'hq_resupply';
     const allowed = force || this.uiState.guideEnabled !== false || this.uiState.guideOnDemand;
     if (!allowed || !s || s.over || s.activeTeam !== 'player') {
       this.uiState.guideStep = null;
@@ -13473,6 +13529,11 @@ export class GameLoop {
         e.preventDefault();
         if (isSquadClassHot) this.triggerSquadClassSlot(3);
         else this.toggleHqMode('hq_missile');
+        return;
+      }
+      if (e.code === 'Digit4' && !isSquadClassHot) {
+        e.preventDefault();
+        this.toggleHqMode('hq_resupply');
         return;
       }
     }
