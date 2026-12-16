@@ -261,6 +261,7 @@ export class GameLoop {
       animSpeed: saved.animSpeed === 1.5 || saved.animSpeed === 2 ? saved.animSpeed : 1,
       buildingCutawayMode: saved.buildingCutawayMode || 'auto',
       roofCutMode: saved.buildingCutawayMode || 'auto',
+      globalCutawayActive: (saved.buildingCutawayMode || 'auto') === 'always_low',
       squadCamActive: false,
       stage3Weather: 'snow',
       assaultWeaponMode: 'mg',
@@ -472,6 +473,7 @@ export class GameLoop {
         this.ui.updateHud(this.state, this.uiState);
       },
       onToggleSquadCam: () => this.toggleSquadCam(),
+      onToggleGlobalCutaway: () => this.toggleGlobalBuildingCutaway(),
       onCycleStage3Weather: () => this.cycleStage3Weather(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
@@ -593,6 +595,9 @@ export class GameLoop {
     this._demoMode = isDemoLaunch;
     this.stopAutoBattle({ keepDoctrine: true });
     this.uiState.squadCamActive = false;
+    this.uiState.globalCutawayActive = false;
+    this.uiState.buildingCutawayMode = 'auto';
+    this.uiState.roofCutMode = 'auto';
     this.uiState.stage3Weather = 'snow';
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
@@ -1025,10 +1030,33 @@ export class GameLoop {
     const next = order[(order.indexOf(cur) + 1) % order.length];
     this.uiState.buildingCutawayMode = next;
     this.uiState.roofCutMode = next;
+    this.uiState.globalCutawayActive = next === 'always_low';
     this.profile = updateSavedSettings({ buildingCutawayMode: next });
     soundEngine.playUiClick();
     if (this.state) this.ui.updateHud(this.state, this.uiState);
     return next;
+  }
+
+  toggleGlobalBuildingCutaway(forceVal = null) {
+    const cur = Boolean(
+      this.uiState.globalCutawayActive ||
+      this.uiState.buildingCutawayMode === 'always_low' ||
+      this.uiState.roofCutMode === 'always_low'
+    );
+    const nextOn = typeof forceVal === 'boolean' ? forceVal : !cur;
+    const nextMode = nextOn ? 'always_low' : 'auto';
+    this.uiState.globalCutawayActive = nextOn;
+    this.uiState.buildingCutawayMode = nextMode;
+    this.uiState.roofCutMode = nextMode;
+    if (this.renderer?.renderer3d) {
+      this.renderer.renderer3d._overlaySig = '';
+    }
+    soundEngine.playUiClick();
+    if (this.state) {
+      this.ui?.invalidateHud6aCache?.();
+      this.ui.updateHud(this.state, this.uiState);
+    }
+    return nextOn;
   }
 
   _syncSettingsModalState() {
@@ -1353,7 +1381,9 @@ export class GameLoop {
 
     this._cancelAutoCycleTimer();
     if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
-    this.renderer?.spawnSquadCallout?.(u.x, u.y, t(s.lang || 'ru', 'callout.overwatch'), 'overwatch', 1450);
+    if (s.scenarioId !== 'bakhmut') {
+      this.renderer?.spawnSquadCallout?.(u.x, u.y, t(s.lang || 'ru', 'callout.overwatch'), 'overwatch', 1450);
+    }
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
     if (!this._heldUnitIdsThisTurn) this._heldUnitIdsThisTurn = new Set();
     this._heldUnitIdsThisTurn.add(u.uid);
@@ -1420,7 +1450,7 @@ export class GameLoop {
         u.x,
         u.y,
         t(s.lang || 'ru', 'hud.hold_position_float'),
-        '#38bdf8',
+        s.scenarioId === 'bakhmut' ? '#F5B942' : '#38bdf8',
         0
       );
     }
@@ -6227,29 +6257,23 @@ export class GameLoop {
       ? (Number.isFinite(cam3d.userCameraDistance) ? cam3d.userCameraDistance : cam3d.goalDistance)
       : null;
     const lockedPitch = cam3d ? cam3d.goalPitch : null;
-    // Stage 2.1i Node 1: In Bakhmut Overview, smoothly track the selected squad horizontally (left/right flanks)
-    // and northward (advancing into urban blocks) while strictly preserving the southern clamp targetGy <= 7.35
-    // (goalZ <= 15.70m) so selecting southern units never pulls the camera back into the southern rear!
+    // Stage 2.12a Node 3.2: In Bakhmut Overview, smoothly center camera focus onto the selected active unit
+    // without jerking zoom/pitch and without auto-jumping into SquadCam (overviewCenterErrM <= 1.2, autoSquadCamJumpCount = 0).
     const isBakhmutOverview = this.state.scenarioId === 'bakhmut';
-    const bakhmutMaxSouthGy = Number.isFinite(cam3d?.homeTargetGy) ? cam3d.homeTargetGy : 7.35;
-    const bakhmutMaxSouthZ = (bakhmutMaxSouthGy + 0.5) * 2.0;
     if (isBakhmutOverview && (!Array.isArray(extraTiles) || extraTiles.length === 0)) {
       if (cam3d) {
-        const mapW = this.state.width || 18;
-        const homeGx = Number.isFinite(cam3d.homeTargetGx) ? cam3d.homeTargetGx : (mapW - 1) * 0.5;
-        const curOverviewDist = Number.isFinite(lockedDist) ? lockedDist : (cam3d.goalDistance || 34.5);
-        const leadX = curOverviewDist >= 25.0 ? 0.52 : 0.78;
-        const edgePadX = curOverviewDist >= 25.0 ? 4.2 : 2.5;
-        const desiredGx = Math.max(edgePadX, Math.min((mapW - 1) - edgePadX, homeGx + (unit.x - homeGx) * leadX));
-        const northDelta = Math.max(0, bakhmutMaxSouthGy - unit.y);
-        const leadNorth = curOverviewDist >= 25.0 ? 0.62 : 0.80;
-        const desiredGy = Math.min(bakhmutMaxSouthGy, Math.max(2.6, bakhmutMaxSouthGy - northDelta * leadNorth));
-        cam3d.goalX = (desiredGx + 0.5) * 2.0;
-        cam3d.goalZ = Math.min(bakhmutMaxSouthZ, (desiredGy + 0.5) * 2.0);
-        cam3d.clampGoalToBattlefield?.();
-        if (cam3d.goalZ > bakhmutMaxSouthZ) cam3d.goalZ = bakhmutMaxSouthZ;
+        const mapW = Math.max(2, this.state.width || 18);
+        const mapH = Math.max(2, this.state.height || 14);
+        const rawGoalX = (unit.x + 0.5) * 2.0;
+        const rawGoalZ = (unit.y + 0.5) * 2.0;
+        const uElev = getElevation(this.state, unit.x, unit.y) || 0;
+        cam3d.bypassBoundsClamp = true;
+        cam3d.goalX = Math.max(1.0, Math.min(mapW * 2.0 - 1.0, rawGoalX));
+        cam3d.goalY = uElev * 0.55 * 0.35;
+        cam3d.goalZ = Math.max(1.0, Math.min((mapH - 1.05) * 2.0, rawGoalZ - 0.85));
         if (immediate) {
           cam3d.targetX = cam3d.goalX;
+          cam3d.targetY = cam3d.goalY;
           cam3d.targetZ = cam3d.goalZ;
         }
         if (Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
@@ -6296,9 +6320,16 @@ export class GameLoop {
       cam3d?.restoreUserCameraDistance?.();
     }
     this._applyUnitCameraDistance(unit);
-    if (isBakhmutOverview && cam3d && cam3d.goalZ > bakhmutMaxSouthZ) {
-      cam3d.goalZ = bakhmutMaxSouthZ;
-      if (immediate) cam3d.targetZ = bakhmutMaxSouthZ;
+    if (isBakhmutOverview && cam3d) {
+      const mapW = Math.max(2, this.state.width || 18);
+      const mapH = Math.max(2, this.state.height || 14);
+      cam3d.bypassBoundsClamp = true;
+      cam3d.goalX = Math.max(1.0, Math.min(mapW * 2.0 - 1.0, cam3d.goalX));
+      cam3d.goalZ = Math.max(1.0, Math.min(mapH * 2.0 - 1.0, cam3d.goalZ));
+      if (immediate) {
+        cam3d.targetX = cam3d.goalX;
+        cam3d.targetZ = cam3d.goalZ;
+      }
     }
   }
 
@@ -13647,6 +13678,11 @@ export class GameLoop {
       } else {
         this.toggleSquadCam();
       }
+      return;
+    }
+    if (e.code === 'KeyB' && !e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && this.uiState.graphicsMode === '3d') {
+      e.preventDefault();
+      this.toggleGlobalBuildingCutaway();
       return;
     }
     if (e.code === 'KeyX' && !e.ctrlKey && !e.altKey && !e.metaKey && this.uiState.graphicsMode === '3d') {

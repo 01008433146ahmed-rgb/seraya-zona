@@ -14579,6 +14579,18 @@ button, select {
   border: 1px solid currentColor;
   opacity: 0.78;
 }
+.hud6a-ico-btn.hud6a-cutaway-toggle.is-squad-override {
+  opacity: 0.72;
+}
+@media (max-width: 1320px) {
+  .hud6a-tr {
+    gap: 5px;
+  }
+  .hud6a-tr .hud6a-ico-btn.hud6a-cam-toggle {
+    padding: 0 7px;
+    gap: 5px;
+  }
+}
 
 /* ── BOTTOM-LEFT: Legacy vertical squad list hidden in v1.2-unified-3d ── */
 .hud6a-bl {

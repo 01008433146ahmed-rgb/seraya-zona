@@ -5163,10 +5163,11 @@ export class UIManager {
       }
     }
 
-    // 2. Top-Right: 4 monochrome 1px buttons (Weather, Camera, Sound, Menu)
+    // 2. Top-Right: monochrome 1px buttons (Weather, Camera, Cutaway, Sound, Menu)
     this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
     const sqOn = Boolean(uiState?.squadCamActive);
-    const trSig = `${lang}|${sqOn ? 1 : 0}`;
+    const cutOn = Boolean(uiState?.globalCutawayActive || uiState?.buildingCutawayMode === 'always_low' || uiState?.roofCutMode === 'always_low');
+    const trSig = `${lang}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}`;
     if (trSig !== this._lastHud6aTrSig) {
       this._lastHud6aTrSig = trSig;
       const camBtn = this._el('hud6a-btn-cam');
@@ -5180,6 +5181,19 @@ export class UIManager {
         const camTip = t(lang, sqOn ? 'hud6a.cam_to_overview_tip' : 'hud6a.cam_to_squad_tip');
         camBtn.setAttribute('title', camTip);
         camBtn.setAttribute('aria-label', camTip);
+      }
+      const cutBtn = this._el('hud6a-btn-cutaway');
+      if (cutBtn) {
+        cutBtn.classList.toggle('is-active', cutOn);
+        cutBtn.classList.toggle('is-squad-override', sqOn);
+        cutBtn.setAttribute('aria-pressed', cutOn ? 'true' : 'false');
+        const cutLbl = this._el('hud6a-btn-cutaway-lbl');
+        if (cutLbl) {
+          cutLbl.textContent = t(lang, 'hud6a.cutaway_lbl');
+        }
+        const cutTip = t(lang, 'hud6a.cutaway_tip');
+        cutBtn.setAttribute('title', cutTip);
+        cutBtn.setAttribute('aria-label', cutTip);
       }
       const menuBtn = this._el('hud6a-btn-menu');
       if (menuBtn) {
@@ -10494,6 +10508,12 @@ export class UIManager {
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onToggleSquadCam?.();
+    });
+    this._el('hud6a-btn-cutaway')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleGlobalCutaway?.();
     });
     this._el('hud6a-btn-sound')?.addEventListener('click', (e) => {
       e.stopPropagation();
