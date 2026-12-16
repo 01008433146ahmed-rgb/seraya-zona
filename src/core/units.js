@@ -2018,10 +2018,12 @@ export function syncUnitTacticalStatuses(state) {
       !uDefOw.abilities?.includes('indirect') &&
       (tid === 'inf' || tid === 'ass' || tid === 'atg' || tid === 'tnk' || (u.entrenched && (tid === 'apc' || tid === 'ifv')))
     );
+    const isV2DefendArmor = Boolean(
+      isBakhmutTacticalV2(state) && u.entrenched && (tid === 'tnk' || tid === 'apc')
+    );
     if (
       !isSupp &&
-      !u.spotted &&
-      !u.ambushRevealed &&
+      (isV2DefendArmor || (!u.spotted && !u.ambushRevealed)) &&
       !u.overwatchUsedThisTurn &&
       isDirectOwType &&
       (u.ammo === null || u.ammo === undefined || u.ammo > 0)
@@ -2035,6 +2037,22 @@ export function syncUnitTacticalStatuses(state) {
     u.overwatch = owReady;
   }
   syncArmorFireLanes(state);
+}
+
+/**
+ * Stage 2.10a Node 2.1: Pure defend/overwatch activation eligibility rule.
+ * Under Bakhmut tacticalRulesV2, armor (`tnk`, `apc`) can explicitly activate [F] Defend / overwatch
+ * with >= 1 AP remaining; non-bakhmut scenarios (e.g. `kyiv_highway_2022`) keep exact baseline behavior.
+ */
+export function canUnitActivateDefend(state, unit) {
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  const ap = Number(unit.ap || 0);
+  if (isBakhmutTacticalV2(state) && (unit.typeId === 'tnk' || unit.typeId === 'apc')) {
+    return ap >= 1 - 1e-6;
+  }
+  return ap > 1e-6;
 }
 
 export function syncArmorFireLanes(state) {
@@ -5690,6 +5708,7 @@ export const UnitManager = Object.freeze({
   spawnScenarioForces,
   checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
+  canUnitActivateDefend,
   syncArmorFireLanes,
   moveUnit,
   canSwapUnits,

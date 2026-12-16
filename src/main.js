@@ -1337,7 +1337,7 @@ export class GameLoop {
       return true;
     }
 
-    if ((u.ap || 0) <= 0) return false;
+    if (!UnitManager.canUnitActivateDefend(s, u)) return false;
     if (s.pendingCombat) {
       s.pendingCombat = null;
       this.ui.hideCombatPreview?.();
@@ -1425,65 +1425,24 @@ export class GameLoop {
       );
     }
 
-    // In SquadCam on the active squad: hold camera steady during the 460ms defensive crouch-in (so immediate F-cancel
-    // works with 0 anchor drift), then smoothly glide to the next actionable squad without any intermediate overhead frame!
+    // Stage 2.10a Node 2.2: Unified reliable post-Defend auto-switch (both SquadCam & Overview):
+    // delegates to `_scheduleAutoNextSquad` so it cleanly waits for any active animation (never drops on busy!)
+    // and advances strictly in canonical bottom-strip card order without skips, jumps, or sticking on 0 AP.
     if (inSquadCamForUnit) {
       this._recomputeHighlights();
       this._restorePlayerTurnHudAndInputs();
       this.ui.updateHud(s, this.uiState);
-      if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active) {
-        const defSession = this._matchSession;
-        const defOriginUid = u.uid;
-        this._autoCycleTimer = setTimeout(() => {
-          this._autoCycleTimer = null;
-          if (!this.inGame || this._matchSession !== defSession || !this.state || this.aiRunning) return;
-          const cur = this.state;
-          if (cur.over || cur.activeTeam !== 'player' || cur.selectedUnitId !== defOriginUid) return;
-          const origU = getUnitById(cur, defOriginUid);
-          if (!origU || !origU.entrenched || (origU.ap || 0) > 0) return;
-          if (this._isActionCameraOrProjectileBusy(defOriginUid)) return;
-          let readyPool = this._getActionablePlayerSquads(cur).filter((cand) => cand.uid !== defOriginUid);
-          if (!readyPool.length) {
-            readyPool = getAliveUnits(cur, 'player').filter((cand) => {
-              if (!cand || !cand.alive || cand.uid === defOriginUid || cand.embarkedInId != null) return false;
-              if (cand.typeId === 'supply_truck' || isPassiveUntouchedEw(cand) || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
-              const d = getUnitType(cand.typeId);
-              return Boolean(d && !d.staticObj && (cand.ap || 0) > 0);
-            });
-          }
-          if (readyPool.length > 0) {
-            const nextSq = pickNextPrioritySquad(cur, readyPool, defOriginUid, this._tabVisitedThisTurn);
-            if (nextSq) {
-              this.selectUnitById(nextSq.uid, { fromAutoSwitch: true });
-            }
-          }
-        }, 520);
+      if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active && !isBakhmutPolygonScenario(s)) {
+        this._scheduleAutoNextSquad(u.uid, 500, { afterDefend: true });
       }
       return true;
     }
 
-    // Stage 2.1i Node 2: In Overview on standard scenarios (including bakhmut), pause ~320ms so the player
-    // clearly reads the Defend posture and 0 AP, then cyclically switch to the next free squad with AP > 0.
     if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active && !isBakhmutPolygonScenario(s)) {
       this._recomputeHighlights();
       this._restorePlayerTurnHudAndInputs();
       this.ui.updateHud(s, this.uiState);
-      const defSession = this._matchSession;
-      const defOriginUid = u.uid;
-      this._autoCycleTimer = setTimeout(() => {
-        this._autoCycleTimer = null;
-        if (!this.inGame || this._matchSession !== defSession || !this.state || this.aiRunning || this._autoBattle?.active) return;
-        const cur = this.state;
-        if (cur.over || cur.activeTeam !== 'player' || (cur.activeActionMode || 'normal') !== 'normal') return;
-        if (cur.pendingCombat || cur.selectedUnitId !== defOriginUid) return;
-        const origU = getUnitById(cur, defOriginUid);
-        if (!origU || !origU.entrenched || (origU.ap || 0) > 0) return;
-        if (this._isActionCameraOrProjectileBusy(defOriginUid)) return;
-        const nextFree = this._findNextCyclicFreePlayerSquad(cur, defOriginUid);
-        if (nextFree) {
-          this.selectUnitById(nextFree.uid, { fromAutoSwitch: true });
-        }
-      }, 480);
+      this._scheduleAutoNextSquad(u.uid, 480, { afterDefend: true });
       return true;
     }
 
@@ -1858,15 +1817,45 @@ export class GameLoop {
   }
 
   /**
-   * Stage 2.1i Node 2: Cyclically pick the next alive friendly mobile squad with AP > 0
-   * and NOT currently defending/held, starting immediately after `originUnitId` in squad order.
-   * Returns `null` if no free friendly squad with AP > 0 remains (never disturbs defending squads).
+   * Stage 2.10a Node 2.2: Cyclically pick the next alive friendly mobile squad with AP > 0
+   * and NOT currently defending/held, strictly in canonical bottom-strip card order starting after `originUnitId`.
+   * Skips passive untouched EW (`isPassiveUntouchedEw`), while a manually moved EW that reaches 0 AP advances cleanly!
    */
   _findNextCyclicFreePlayerSquad(state, originUnitId) {
     if (!state || !Array.isArray(state.units)) return null;
+    const stripClassRank = (tid) => {
+      switch (tid) {
+        case 'ass': return 0;
+        case 'inf': return 1;
+        case 'tnk': return 2;
+        case 'apc':
+        case 'ifv': return 3;
+        case 'atg': return 4;
+        case 'eng':
+        case 'par': return 5;
+        case 'mor': return 6;
+        case 'mrl': return 7;
+        case 'fpv':
+        case 'bmb': return 8;
+        case 'fpv_fiber': return 9;
+        case 'rec':
+        case 'uav':
+        case 'hel': return 10;
+        case 'ew':
+        case 'rer_station': return 11;
+        case 'supply_truck': return 12;
+        default: return 20;
+      }
+    };
     const allMobile = state.units.filter(
       (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
     );
+    allMobile.sort((a, b) => {
+      const ra = stripClassRank(a.typeId);
+      const rb = stripClassRank(b.typeId);
+      if (ra !== rb) return ra - rb;
+      return (a.uid || 0) - (b.uid || 0);
+    });
     const n = allMobile.length;
     if (n <= 1) return null;
     const curIdx = allMobile.findIndex((u) => u.uid === originUnitId);
@@ -3596,6 +3585,27 @@ export class GameLoop {
    * Stage 2 (v1.2-unified-3d): NEVER auto-enters or auto-exits SquadCam on y <= 9 / y >= 10.
    * Only syncs vignette, ambient, and active squad follow when the player is already manually in SquadCam.
    */
+  /**
+   * Stage 2.10b Node 2: Mortar & rear/support echelon units stay in Overview on selection
+   * (card click, map click, Tab, or auto-switch) without unsolicited SquadCam jumps.
+   * Manual SquadCam toggle via [V] / camera button remains 100% available.
+   */
+  _isRearOverviewOnlyUnit(u) {
+    if (!u) return false;
+    const tid = u.typeId;
+    return (
+      tid === 'mor' ||
+      tid === 'mrl' ||
+      tid === 'ew' ||
+      tid === 'fpv' ||
+      tid === 'fpv_fiber' ||
+      tid === 'rer_station' ||
+      tid === 'supply_truck' ||
+      tid === 'uav' ||
+      tid === 'rec'
+    );
+  }
+
   _syncPolygonLabyrinthCamera(opts = {}) {
     const s = this.state;
     if (!s || !isBakhmutPolygonScenario(s) || s.over || s.activeTeam !== 'player' || this.uiState.graphicsMode !== '3d') {
@@ -3605,6 +3615,10 @@ export class GameLoop {
     const hasAlivePlayerSel = Boolean(su && su.alive && su.team === 'player');
     const inside = Boolean(hasAlivePlayerSel && isInsidePolygonQuarter(s, su.x, su.y));
     const sqActive = Boolean(this.isSquadCamActive());
+    if (sqActive && hasAlivePlayerSel && this._isRearOverviewOnlyUnit(su)) {
+      this.exitSquadCam(false, { silent: Boolean(opts?.silent) });
+      return false;
+    }
     this.uiState.inLabyrinthQuarter = Boolean(sqActive && inside);
     if (sqActive && hasAlivePlayerSel) {
       if (this.renderer?.getSquadCamTelemetry?.()?.unitId !== su.uid || this.uiState.squadCamUnitId !== su.uid) {
@@ -5345,6 +5359,16 @@ export class GameLoop {
         ? Math.max(0, Math.round(ow.hpBefore - ow.hpAfter))
         : Math.max(0, Math.round(ow.damage || 0));
       const hpAfterEv = ow.hpAfter != null ? ow.hpAfter : (target?.hp ?? 0);
+      const hpBefOw = Number.isFinite(ow.hpBefore) ? ow.hpBefore : ((target?.hp ?? 0) + dmg);
+      if (target && target.uid != null && dmg > 0) {
+        if (!this.uiState.recentDamageFlashes) this.uiState.recentDamageFlashes = new Map();
+        this.uiState.recentDamageFlashes.set(target.uid, {
+          hpBefore: hpBefOw,
+          hpAfter: hpAfterEv,
+          dmg,
+          expiresAtMs: (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 2200
+        });
+      }
       const killed = ow.killed != null
         ? Boolean(ow.killed)
         : Boolean(target && (!target.alive || hpAfterEv <= 0));
@@ -6715,7 +6739,20 @@ export class GameLoop {
       }
     }
     const sqCamActiveOrWas = Boolean(wasInSquadCam || this.isSquadCamActive());
-    if (isBakhmutPolygonScenario(this.state)) {
+    const isRearOvOnly = Boolean(u && u.team === 'player' && this._isRearOverviewOnlyUnit(u));
+    if (isRearOvOnly) {
+      // Stage 2.10b Node 2: Never auto-jump into SquadCam for mortar/EW/FPV/rear support units;
+      // if currently in SquadCam, return smoothly to Overview and focus on the unit.
+      if (sqCamActiveOrWas) {
+        this.exitSquadCam(false, { silent: Boolean(opts?.silent) });
+      }
+      if (u && !opts?.noCamera) {
+        this.panToUnitWithRadius(u, [], false, { forceCenter: !opts?.fromAutoSwitch, softFocus: Boolean(opts?.fromAutoSwitch) });
+        if (!opts?.fromAutoSwitch) {
+          this._applyUnitCameraDistance(u);
+        }
+      }
+    } else if (isBakhmutPolygonScenario(this.state)) {
       if (!opts?.noCamera || sqCamActiveOrWas) {
         const stayedInSquadCam = this._syncPolygonLabyrinthCamera({
           silent: Boolean(opts?.silent),

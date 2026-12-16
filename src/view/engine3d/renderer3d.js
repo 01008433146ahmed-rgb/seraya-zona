@@ -575,10 +575,14 @@ export class Renderer3D {
     this._contactLosEnemyTint = [1.03, 1.03, 1.04];
     this._contactLosEnemyArmorTint = [0.92, 0.95, 0.98];
     this._defaultUnitTint = [1, 1, 1];
-    this._bakhmutOverviewAssaultTint = [1.32, 1.27, 1.16];
-    this._bakhmutOverviewInfantryTint = [1.26, 1.22, 1.12];
+    this._bakhmutOverviewAssaultTint = [1.82, 1.88, 1.94];
+    this._bakhmutOverviewInfantryTint = [1.72, 1.78, 1.85];
+    this._footShadowTint = [0.06, 0.07, 0.09];
+    this._footShadowMatPool = Array.from({ length: 64 }, () => new Float32Array(16));
+    this._footShadowMatCursor = 0;
     this._allyGroundCornerBracketCount = 0;
     this._lastOverviewInfantryScale = 1.0;
+    this._lastOverviewInfantryVisibleCount = 0;
     this._charredUnitTint = [0.40, 0.38, 0.36];
     this._roofEnemyTint = [1.03, 1.02, 1.03];
     this._roofAllyTint = [0.98, 1.06, 1.12];
@@ -1553,6 +1557,24 @@ export class Renderer3D {
       shockRing.addQuad(p0, p1, p2, p3, [0.48, 0.44, 0.38], 0.08, 0.45);
     }
     this.cache.upload('prim:shock_ring', shockRing.build());
+
+    // Stage 2.10v Node 2.2: Compact dark contact shadow disc under infantry boots in Overview (0 new shaders/textures, 0-GC!)
+    const footShadow = new MeshBuilder3D();
+    const fSegs = 12;
+    const fRad = 0.27;
+    const fCol = [0.02, 0.024, 0.030];
+    for (let i = 0; i < fSegs; i++) {
+      const a0 = (i / fSegs) * Math.PI * 2;
+      const a1 = ((i + 1) / fSegs) * Math.PI * 2;
+      footShadow.addQuad(
+        [0, 0, 0],
+        [Math.cos(a0) * fRad, 0, Math.sin(a0) * fRad],
+        [Math.cos(a1) * fRad, 0, Math.sin(a1) * fRad],
+        [0, 0, 0],
+        fCol, 0.0, 0.96
+      );
+    }
+    this.cache.upload('prim:foot_contact_shadow', footShadow.build());
 
     // Pre-warm pulse ring overlay VBOs at init so first combat click never triggers lazy gl.bufferData!
     for (const [kind, col] of [['move', [0.24, 0.96, 0.56]], ['attack', [0.94, 0.20, 0.18]], ['select', [0.24, 0.82, 0.70]]]) {
@@ -6676,8 +6698,18 @@ export class Renderer3D {
 
     if (ev.elapsedMs >= t1 + ev.impactTravelMs && !ev.impactFired) {
       ev.impactFired = true;
-      if (uiState?.visualHpOverrides && ev.targetUid != null) {
-        uiState.visualHpOverrides.delete(ev.targetUid);
+      const usImp = uiState || this._lastUiState;
+      if (usImp?.visualHpOverrides && ev.targetUid != null) {
+        usImp.visualHpOverrides.delete(ev.targetUid);
+      }
+      if (usImp && ev.targetUid != null && Number.isFinite(ev.hpBefore) && ev.damage > 0) {
+        if (!usImp.recentDamageFlashes) usImp.recentDamageFlashes = new Map();
+        usImp.recentDamageFlashes.set(ev.targetUid, {
+          hpBefore: ev.hpBefore,
+          hpAfter: Number.isFinite(ev.hpAfter) ? ev.hpAfter : Math.max(0, ev.hpBefore - ev.damage),
+          dmg: ev.damage,
+          expiresAtMs: (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 2200
+        });
       }
       if (ev.targetUid != null) {
         this.triggerUnitHitFeedback(ev.targetUid, {
@@ -16110,11 +16142,11 @@ export class Renderer3D {
           const [wx, wy, wz] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
           // RC4.2: Softer, breathable Steppe obstacle hatching — still unmistakably readable without visual noise!
           if (hardBlocked) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.95, 0.28, 0.26], 2, 0.30, 0.68, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.92, [0.64, 0.24, 0.20], 0, 0.055, 0.44, sampleOverlayY));
           } else if (selIsVehicle) {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.94, 0.38, 0.24], 2, 0.22, 0.56, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.64, 0.28, 0.22], 0, 0.045, 0.38, sampleOverlayY));
           } else {
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.90, 0.52, 0.22], 2, 0.14, 0.40, sampleOverlayY));
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy, wz, S * 0.90, [0.62, 0.32, 0.22], 0, 0.035, 0.32, sampleOverlayY));
           }
         }
       }
@@ -16285,20 +16317,21 @@ export class Renderer3D {
       }
     }
     if (armLanes && armLanes.length > 0) {
-      const laneEdgeCol = [0.96, 0.30, 0.18];
-      const laneFillCol = [0.94, 0.26, 0.16];
+      // Stage 2.11a Node 2.2: Muted dark terracotta thin contour on armor fire lanes (0 neon saturation!)
+      const laneEdgeCol = [0.68, 0.28, 0.22];
+      const laneFillCol = [0.64, 0.26, 0.20];
       for (let li = 0; li < armLanes.length; li++) {
         const ln = armLanes[li];
         if (!ln || !Array.isArray(ln.tiles) || ln.tiles.length === 0) continue;
         tgArmorLanes++;
-        appendTileSetPerimeter(groundBatch, ln.tiles, laneEdgeCol, 0.022, true);
+        appendTileSetPerimeter(groundBatch, ln.tiles, laneEdgeCol, 0.022, true, 0.044, 0.52);
         for (let k = 0; k < ln.tiles.length; k++) {
           const lt = ln.tiles[k];
           if (!isInBounds(state, lt.x, lt.y)) continue;
           tgArmorLaneTiles++;
           const [wx, wy, wz] = tileToWorld3D(lt.x, lt.y, getElevation(state, lt.x, lt.y));
           groundBatch.appendBuilder(
-            buildTileOverlayQuad(wx, wy + 0.024, wz, S * 0.86, laneFillCol, 0, 0.13, 0.72)
+            buildTileOverlayQuad(wx, wy + 0.024, wz, S * 0.88, laneFillCol, 0, 0.045, 0.36)
           );
         }
       }
@@ -16324,17 +16357,33 @@ export class Renderer3D {
     this._reachableHighlightMinY = 0.032;
     this._reachableHighlightMaxY = 0.035;
     this._reachableHighlightMaxHalfExtentM = 0.465 * S;
-    if ((selHasAp || actMode === 'paratroop') && !isHqMode) {
+    this._lastFireLaneOverlayStyle = { fillAlpha: 0.045, borderAlpha: 0.36, muted: true };
+    this._bakhmutMoveCellTelemetry = {
+      innerMoveGridLinesCount: 0,
+      squadCamGreenGridCount: 0,
+      outerPerimeterEdgesCount: 0,
+      perimeterVisible: false,
+      perimeterThickWorld: 0.064,
+      openFillAlpha: 0,
+      coverFillAlpha: 0,
+      openBorderAlpha: 0,
+      coverBorderAlpha: 0,
+      cornerTicksEnabled: false
+    };
+    if ((selHasAp || actMode === 'paratroop') && !isHqMode && !selMarchingOv) {
       if (isReconDroneSelected && actMode !== 'paratroop') {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
-        reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, flightPts, REACH_GREEN_COVER, 0.018, false);
-        if (hov && mv.some((m) => m.x === hov.x && m.y === hov.y)) {
+        const perimCol = state.scenarioId === 'bakhmut' ? [0.70, 0.80, 0.88] : REACH_GREEN_COVER;
+        reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, flightPts, perimCol, 0.036, false, 0.062, 0.84);
+        this._bakhmutMoveCellTelemetry.outerPerimeterEdgesCount = reconPerimeterEdgesDrawn;
+        this._bakhmutMoveCellTelemetry.perimeterVisible = reconPerimeterEdgesDrawn > 0;
+        if (hov && state.scenarioId !== 'bakhmut' && mv.some((m) => m.x === hov.x && m.y === hov.y)) {
           const [hwx, hwy, hwz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
           groundBatch.appendBuilder(
             buildTileOverlayQuad(hwx, hwy + 0.032, hwz, S * 0.90, REACH_GREEN_HOVER, 0, 0.16, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.048, !isSteppeMap)
           );
         }
-      } else if (inSqCamOv) {
+      } else if (inSqCamOv && state.scenarioId !== 'bakhmut') {
         // In SquadCam: clean matte-green flat cell highlights without scattered outer dashed perimeter clutter
         for (let i = 0; i < mv.length; i++) {
           const m = mv[i];
@@ -16369,8 +16418,48 @@ export class Renderer3D {
         }
       } else {
         const isBakhmutOvMove = state.scenarioId === 'bakhmut';
-        const ovMoveBaseY = isBakhmutOvMove ? 0.039 : 0.032;
-        const ovMoveHovY = isBakhmutOvMove ? 0.041 : 0.034;
+        const ovMoveBaseY = isBakhmutOvMove ? 0.034 : 0.032;
+        const ovMoveHovY = isBakhmutOvMove ? 0.036 : 0.034;
+        if (isBakhmutOvMove) {
+          // Stage 2.11a Node 1.1: Confident readable cool steel-grey outer perimeter in BOTH Overview & SquadCam
+          // (thick ~0.064 world units + dark grounding backing, ZERO green cell grid, ZERO tile fills, hidden during movement!)
+          const movePerimPts = [];
+          if (sel && sel.alive) movePerimPts.push({ x: sel.x, y: sel.y });
+          const OV_MOVE_BACK_DARK = [0.05, 0.08, 0.11];
+          const OV_MOVE_PERIM_STEEL = [0.70, 0.80, 0.88];
+          for (let i = 0; i < mv.length; i++) {
+            const m = mv[i];
+            if (!m || m.smartTier === 'forbidden') continue;
+            const occUnit = getUnitAt(state, m.x, m.y);
+            if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
+            movePerimPts.push(m);
+            stepGridTileCount++;
+            if (m.canMineAfterMove) {
+              const elev = getElevation(state, m.x, m.y);
+              const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
+              groundBatch.appendBuilder(
+                buildTileOverlayQuad(wx, wy + 0.033, wz, S * 0.76, REACH_GREEN_HOVER, 0, 0.04, 0.68, null, 0.036, true)
+              );
+            }
+          }
+          let outerPerimeterEdgesCount = 0;
+          if (movePerimPts.length > 0) {
+            appendTileSetPerimeter(groundBatch, movePerimPts, OV_MOVE_BACK_DARK, 0.034, false, 0.096, 0.44);
+            outerPerimeterEdgesCount = appendTileSetPerimeter(groundBatch, movePerimPts, OV_MOVE_PERIM_STEEL, 0.037, false, 0.064, 0.86);
+          }
+          this._bakhmutMoveCellTelemetry = {
+            innerMoveGridLinesCount: 0,
+            squadCamGreenGridCount: 0,
+            outerPerimeterEdgesCount,
+            perimeterVisible: outerPerimeterEdgesCount > 0,
+            perimeterThickWorld: 0.064,
+            openFillAlpha: 0,
+            coverFillAlpha: 0,
+            openBorderAlpha: 0,
+            coverBorderAlpha: 0,
+            cornerTicksEnabled: false
+          };
+        } else {
         for (let i = 0; i < mv.length; i++) {
           const m = mv[i];
           if (!m || m.smartTier === 'forbidden') continue;
@@ -16386,15 +16475,6 @@ export class Renderer3D {
           const tileSpan = isEnterableCover ? S * 0.89 : S * 0.92;
           stepGridTileCount++;
           const isCoverCell = m.smartTier === 'emerald_cover' || isEnterableCover;
-          if (isBakhmutOvMove) {
-            this._bakhmutMoveCellTelemetry = {
-              openFillAlpha: 0.038,
-              coverFillAlpha: 0.045,
-              openBorderAlpha: 0.48,
-              coverBorderAlpha: 0.52,
-              cornerTicksEnabled: true
-            };
-          }
           if (isCoverCell) {
             const covCol = isHovThis ? REACH_GREEN_HOVER : REACH_GREEN_COVER;
             groundBatch.appendBuilder(
@@ -16405,10 +16485,10 @@ export class Renderer3D {
                 tileSpan,
                 covCol,
                 0,
-                isHovThis ? (isBakhmutOvMove ? 0.10 : 0.17) : (isBakhmutOvMove ? 0.045 : 0.11),
-                isHovThis ? (isBakhmutOvMove ? 0.78 : 0.74) : (isBakhmutOvMove ? 0.52 : 0.44),
+                isHovThis ? 0.17 : 0.11,
+                isHovThis ? 0.74 : 0.44,
                 isSteppeMap ? sampleOverlayYHigh : null,
-                isHovThis ? (isBakhmutOvMove ? 0.046 : 0.058) : (isBakhmutOvMove ? 0.034 : 0.044),
+                isHovThis ? 0.058 : 0.044,
                 !isSteppeMap
               )
             );
@@ -16422,39 +16502,20 @@ export class Renderer3D {
                 tileSpan,
                 openCol,
                 0,
-                isHovThis ? (isBakhmutOvMove ? 0.09 : 0.16) : (isBakhmutOvMove ? 0.038 : 0.09),
-                isHovThis ? (isBakhmutOvMove ? 0.74 : 0.72) : (isBakhmutOvMove ? 0.48 : 0.38),
+                isHovThis ? 0.16 : 0.09,
+                isHovThis ? 0.72 : 0.38,
                 isSteppeMap ? sampleOverlayYHigh : null,
-                isHovThis ? (isBakhmutOvMove ? 0.044 : 0.056) : (isBakhmutOvMove ? 0.032 : 0.040),
+                isHovThis ? 0.056 : 0.040,
                 !isSteppeMap
               )
             );
-          }
-          if (isBakhmutOvMove) {
-            // Stage 2.1zh Node 1.1: Crisp short corner L-accents along each reachable cell perimeter (0 new draw calls, 0-GC)
-            const cCol = isHovThis ? REACH_GREEN_HOVER : (isCoverCell ? REACH_GREEN_COVER : REACH_GREEN_OPEN);
-            const cAlpha = isHovThis ? 0.88 : (isCoverCell ? 0.68 : 0.64);
-            const hC = tileSpan * 0.5;
-            const armL = 0.21;
-            const armW = 0.042;
-            const yc = wy + (isHovThis ? ovMoveHovY : ovMoveBaseY) + 0.0028;
-            const addMoveTick = (x0, z0, x1, z1) => {
-              groundBatch.addQuad([x0, yc, z1], [x1, yc, z1], [x1, yc, z0], [x0, yc, z0], cCol, 0, cAlpha);
-            };
-            addMoveTick(wx - hC, wz - hC, wx - hC + armL, wz - hC + armW);
-            addMoveTick(wx - hC, wz - hC + armW, wx - hC + armW, wz - hC + armL);
-            addMoveTick(wx + hC - armL, wz - hC, wx + hC, wz - hC + armW);
-            addMoveTick(wx + hC - armW, wz - hC + armW, wx + hC, wz - hC + armL);
-            addMoveTick(wx - hC, wz + hC - armW, wx - hC + armL, wz + hC);
-            addMoveTick(wx - hC, wz + hC - armL, wx - hC + armW, wz + hC - armW);
-            addMoveTick(wx + hC - armL, wz + hC - armW, wx + hC, wz + hC);
-            addMoveTick(wx + hC - armW, wz + hC - armL, wx + hC, wz + hC - armW);
           }
           if (m.canMineAfterMove) {
             groundBatch.appendBuilder(
               buildTileOverlayQuad(wx, wy + 0.033, wz, S * 0.76, REACH_GREEN_HOVER, 0, 0.04, 0.68, isSteppeMap ? sampleOverlayYHigh : null, 0.036, !isSteppeMap)
             );
           }
+        }
         }
       }
     }
@@ -17370,15 +17431,19 @@ export class Renderer3D {
       } else if (hoverKind === 'attack') {
         // Stage 5.16d Node 2: ZERO red ground pad under hovered enemies/buildings!
       } else if (hoverKind === 'cover') {
-        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
-        groundBatch.appendBuilder(
-          buildTileOverlayQuad(wx, hy, wz, S * 0.91, [0.35, 0.74, 0.44], 0, inSqCamOv ? 0.12 : 0.17, inSqCamOv ? 0.66 : 0.80, isSteppeMap ? sampleOverlayYHigh : null, inSqCamOv ? 0.048 : 0.058, !isSteppeMap)
-        );
+        if (!(state.scenarioId === 'bakhmut' && !inSqCamOv)) {
+          const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
+          groundBatch.appendBuilder(
+            buildTileOverlayQuad(wx, hy, wz, S * 0.91, [0.35, 0.74, 0.44], 0, inSqCamOv ? 0.12 : 0.17, inSqCamOv ? 0.66 : 0.80, isSteppeMap ? sampleOverlayYHigh : null, inSqCamOv ? 0.048 : 0.058, !isSteppeMap)
+          );
+        }
       } else if (hoverKind === 'move') {
-        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
-        groundBatch.appendBuilder(
-          buildTileOverlayQuad(wx, hy, wz, S * 0.91, REACH_GREEN_HOVER, 0, inSqCamOv ? 0.11 : 0.16, inSqCamOv ? 0.64 : 0.78, isSteppeMap ? sampleOverlayYHigh : null, inSqCamOv ? 0.046 : 0.056, !isSteppeMap)
-        );
+        if (!(state.scenarioId === 'bakhmut' && !inSqCamOv)) {
+          const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
+          groundBatch.appendBuilder(
+            buildTileOverlayQuad(wx, hy, wz, S * 0.91, REACH_GREEN_HOVER, 0, inSqCamOv ? 0.11 : 0.16, inSqCamOv ? 0.64 : 0.78, isSteppeMap ? sampleOverlayYHigh : null, inSqCamOv ? 0.046 : 0.056, !isSteppeMap)
+          );
+        }
       } else if (hoverKind === 'unreachable') {
         if (!inSqCamOv) {
           // Stage 5.14 Node 2.1: Neutral subtle slate border on out-of-range free tiles (ZERO false red slab on free streets/houses!)
@@ -18717,6 +18782,8 @@ export class Renderer3D {
     this._lastVisibleGarrisonIds.clear();
     this._lastRenderedUnitMeta.clear();
     this._lastRenderInfantryPositions.length = 0;
+    this._lastOverviewInfantryVisibleCount = 0;
+    this._footShadowMatCursor = 0;
     let menuUnitCarpetCount = 0;
     const demoFpvBdaActive = Boolean(this._fpvCam && this._fpvCam.isDemo);
     const demoBdaTx = demoFpvBdaActive ? this._fpvCam.toX : -999;
@@ -20425,17 +20492,20 @@ export class Renderer3D {
       const effSelLift = inSqGroundLock ? 0 : selPulseLift;
       const isMobileUavCrew = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
       const isFootUnit = def?.chassis === 'foot' || isMobileUavCrew;
-      // Stage 2.1l Node 1: Softly boost 3D infantry/stormtrooper figure scale strictly in Bakhmut Overview (~1.28x)
-      // so individual soldiers read clearly from overviewDist = 34.5; in SquadCam strictly 1.0x with zero distortion!
+      // Stage 2.10v Node 2.2: Boost 3D infantry/stormtrooper figure scale strictly in Bakhmut Overview (1.60x, in 1.55..1.65x)
+      // so individual soldiers read unmistakably inside the compact ring; in SquadCam strictly 1.0x with zero distortion!
       const inSqCamScaleNow = Boolean(this._squadCam && this._squadCam.phase !== 'off');
       const ovInfantryScale = (isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
-        ? 1.28
+        ? 1.60
         : 1.0;
       const ovEwScale = (u.typeId === 'ew' && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
         ? 1.22
         : 1.0;
       if (isFootUnit && u.team === 'player') {
         this._lastOverviewInfantryScale = ovInfantryScale;
+      }
+      if (isFootUnit && !inSqCamScaleNow && !stagedPose && !panPose) {
+        this._lastOverviewInfantryVisibleCount++;
       }
       // Compact articulated foot skeletons handle crouch strictly via two-segment leg IK (ZERO root tilt or root squash -> boots locked at y = 0.000!)
       const stanceDropY = isFootUnit ? 0 : (-0.105 * stanceCrouch);
@@ -21163,8 +21233,37 @@ export class Renderer3D {
       rigOpts.worldSoldierPoses = worldSoldierPoses;
       rigOpts.soldierGroundDy = (!isMovingFootNow && isFootSquad) ? this._scratchSoldierGroundDy : null;
       rigOpts.soldierFlankYaw = isFootSquad ? this._scratchFlankYaws : null;
-      rigOpts.soldierCoverOffsets = isFootSquad ? this._scratchCoverEdgeOffsets : null;
-      rigOpts.soldierCoverOffsetsActive = customLocalSlotsActiveNow || coverEdgeSnapActiveNow;
+      // Stage 2.10v Node 2.2: Compact infantry formation strictly in Bakhmut Overview so all soldiers stand tightly
+      // inside the inner segmented tactical ring (~35-45% radius) without altering SquadCam cover spread or minLampClearanceM!
+      let activeSoldierOffsets = isFootSquad ? this._scratchCoverEdgeOffsets : null;
+      let activeSoldierOffsetsFlag = customLocalSlotsActiveNow || coverEdgeSnapActiveNow;
+      if (
+        isFootSquad &&
+        state.scenarioId === 'bakhmut' &&
+        !inSqCamScaleNow &&
+        !stagedPose &&
+        !panPose &&
+        !isMovingFootNow &&
+        !worldSoldierPoses &&
+        !isBldgRoofCover
+      ) {
+        const ovCompact = this._scratchOvCompactOffsets || (this._scratchOvCompactOffsets = new Float32Array(10));
+        const hasBaseOff = customLocalSlotsActiveNow || coverEdgeSnapActiveNow;
+        for (let niC = 0; niC < rig.nodes.length; niC++) {
+          const ndC = rig.nodes[niC];
+          if (!ndC || (ndC.animRole !== 'squad_soldier' && ndC.animRole !== 'shield_wedge')) continue;
+          const siC = ndC.soldierIdx;
+          if (siC < 0 || siC * 2 + 1 >= ovCompact.length) continue;
+          const bxC = hasBaseOff ? this._scratchCoverEdgeOffsets[siC * 2] : (ndC.pivot ? ndC.pivot[0] : 0);
+          const bzC = hasBaseOff ? this._scratchCoverEdgeOffsets[siC * 2 + 1] : (ndC.pivot ? ndC.pivot[2] : 0);
+          ovCompact[siC * 2] = clamp(bxC * 0.36, -0.20, 0.20);
+          ovCompact[siC * 2 + 1] = clamp(bzC * 0.36, -0.20, 0.20);
+        }
+        activeSoldierOffsets = ovCompact;
+        activeSoldierOffsetsFlag = true;
+      }
+      rigOpts.soldierCoverOffsets = activeSoldierOffsets;
+      rigOpts.soldierCoverOffsetsActive = activeSoldierOffsetsFlag;
       rigOpts.soldierAction = soldierAction;
       rigOpts.woundedRatio = woundedRatio;
       rigOpts.hitFlinch = hitFlinchArg;
@@ -21580,7 +21679,11 @@ export class Renderer3D {
           ? 0.0
           : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
-            : (isRoofGarrisonFoot ? 0.16 : 0.0);
+            : isRoofGarrisonFoot
+              ? 0.16
+              : isBakhmutOvFootContrast
+                ? (u.typeId === 'ass' ? 0.14 : 0.11)
+                : 0.0;
         const unitEmissive = (!isFootChassisNode && hitFlashK > 0.01)
           ? Math.min(0.12, baseEmissive + hitFlashK * 0.06)
           : baseEmissive;
@@ -21649,6 +21752,20 @@ export class Renderer3D {
           isEnemyFortCrewLegs,
           isEnemyFortCrewLegs ? (u.typeId === 'for' ? 'op' : (u.typeId === 'fpv_fiber' ? 'fiber' : '')) : ''
         );
+        if (
+          isBakhmutOvFootContrast &&
+          node.animRole === 'squad_soldier' &&
+          !isBldgRoofCover &&
+          airLift === 0 &&
+          this._footShadowMatCursor < this._footShadowMatPool.length
+        ) {
+          const footShadowBuf = this.cache.get('prim:foot_contact_shadow');
+          if (footShadowBuf) {
+            const sm = this._footShadowMatPool[this._footShadowMatCursor++];
+            mat4TRS(model[12], finalUnitY + 0.018, model[14], 0, 0, 0, 1.0, 1.0, 1.0, sm);
+            pushUnitDraw(footShadowBuf, sm, null, this._footShadowTint, unitSatAlpha, 0.0, false, false, false, '');
+          }
+        }
         pushShadowDraw(buf, model);
         renderedNodesForUnit++;
         // Stage 5.16b Node 2.1: Articulated right throwing arm on active grenade thrower (wind-up +56 deg back -> -36 deg forward = 92 deg swing!)
@@ -23419,7 +23536,7 @@ export class Renderer3D {
       selAmberTel.ringDrawnCount = 0;
       selAmberTel.selectedPulseRingCount = 0;
       selAmberTel.squareFrameDrawnCount = 0;
-      if (!isSquadCamCutActive && !uiState.isPanorama && state.scenarioId !== 'bakhmut_polygon') {
+      if (!isSquadCamCutActive && !uiState.isPanorama && state.scenarioId !== 'bakhmut_polygon' && state.scenarioId !== 'bakhmut') {
         const isHqSelMode = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
         const selPulseUnit = !isHqSelMode ? getSelectedUnit(state) : null;
         if (selPulseUnit && selPulseUnit.alive && selPulseUnit.team === 'player' && selPulseUnit.embarkedInId == null) {

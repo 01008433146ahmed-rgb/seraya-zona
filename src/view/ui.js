@@ -5417,9 +5417,9 @@ export class UIManager {
       const hasHqDefsInState = Object.keys(hqPlayer).length > 0;
       const hqDefs = [
         { id: 'hq_satellite', elId: 'hud6a-hq-sat', lblKey: 'hud6a.hq_sat', subKey: 'hud6a.hq_sat_sub', tipKey: 'hud6a.hq_sat_tip' },
-        { id: 'hq_artillery', elId: 'hud6a-hq-art', lblKey: 'hud6a.hq_art', subKey: 'hud6a.hq_art_sub', tipKey: 'hud6a.hq_art_tip' },
+        { id: 'hq_artillery', elId: 'hud6a-hq-art', lblKey: 'hud6a.hq_art_short', subKey: 'hud6a.hq_art_sub', tipKey: 'hud6a.hq_art_tip' },
         { id: 'hq_missile', elId: 'hud6a-hq-msl', lblKey: 'hud6a.hq_msl', subKey: 'hud6a.hq_msl_sub', tipKey: 'hud6a.hq_msl_tip' },
-        { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
+        { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
       const hqSigParts = [
@@ -5438,10 +5438,10 @@ export class UIManager {
       const hqSig = hqSigParts.join('|');
       if (hqSig !== this._lastHud6aHqSig) {
         this._lastHud6aHqSig = hqSig;
-        const hideHq = Boolean(uiState?.squadCamActive || !hasHqDefsInState || state.scenarioId === BAKHMUT_POLYGON_ID);
+        const hideHq = Boolean(!hasHqDefsInState || state.scenarioId === BAKHMUT_POLYGON_ID);
         hqRail.classList.toggle('hidden', hideHq);
         const hqTitleEl = this._el('hud6a-hq-title');
-        if (hqTitleEl) hqTitleEl.textContent = t(lang, 'hud6a.hq_title');
+        if (hqTitleEl) hqTitleEl.textContent = t(lang, 'hud6a.support_title');
         const readyLbl = t(lang, 'hud6a.hq_ready');
         const emptyLbl = t(lang, 'hud6a.hq_empty');
         for (let hi = 0; hi < hqDefs.length; hi++) {
@@ -5508,28 +5508,75 @@ export class UIManager {
 
     // 4. Bottom-Center Frameless Tactics directly left of Squad Strip: F Defend & Tab Next (dirty-signature guarded)
     const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
-    const nextDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
-    const tactSig = `${lang}|${isDefOn ? 1 : 0}|${nextDisabled ? 1 : 0}`;
+    const canDefendNow = Boolean(
+      !uiState?.aiRunning && state.activeTeam === 'player' && !state.over &&
+      (isDefOn || UnitManager.canUnitActivateDefend?.(state, sel))
+    );
+    const selRoleText = (() => {
+      if (!sel) return '';
+      const tid = sel.typeId;
+      if (tid === 'ass') return t(lang, 'hud6a.role_ass');
+      if (tid === 'tnk') return t(lang, 'hud6a.role_tnk');
+      if (tid === 'apc' || tid === 'ifv') return t(lang, 'hud6a.role_apc');
+      if (tid === 'mor') return t(lang, 'hud6a.role_mor');
+      if (tid === 'mrl') return t(lang, 'hud6a.role_mrl');
+      if (tid === 'fpv_fiber') return t(lang, 'hud6a.role_fpv_fiber');
+      if (tid === 'fpv' || tid === 'bmb') return t(lang, 'hud6a.role_fpv');
+      if (tid === 'ew' || tid === 'rer_station') return t(lang, 'hud6a.role_ew');
+      if (tid === 'rec' || tid === 'uav' || tid === 'hel') return t(lang, 'hud6a.role_rec');
+      if (tid === 'supply_truck') return t(lang, 'hud6a.role_sup');
+      if (tid === 'eng') return t(lang, 'hud6a.role_eng');
+      if (tid === 'atg') return t(lang, 'hud6a.role_atg');
+      return t(lang, 'hud6a.role_inf');
+    })();
+    const selCurAp = sel ? Math.max(0, Math.round(sel.ap || 0)) : 0;
+    const selMaxAp = sel ? Math.max(1, Math.round(sel.maxAp || getUnitType(sel.typeId)?.ap || 1)) : 1;
+    const selApText = sel ? `${selCurAp}/${selMaxAp} ${apShort}` : '';
+    const selDefUc = sel ? getUnitType(sel.typeId) : null;
+    const selCurHp = sel ? Math.max(0, Math.round(sel.hp || 0)) : 0;
+    const selMaxHp = sel ? Math.max(1, Math.round(sel.maxHp || selDefUc?.hp || 100)) : 100;
+    const showOrderBlock = Boolean(sel && sel.alive && sel.team === 'player');
+    const tactSig = `${lang}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selCurAp}/${selMaxAp}|${selCurHp}/${selMaxHp}`;
     if (tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
+      const unitCardEl = this._el('hud6a-unit-card');
+      if (unitCardEl) unitCardEl.classList.toggle('hidden', !showOrderBlock);
+      const ordersGroupEl = this._el('hud6a-orders-group');
+      if (ordersGroupEl) ordersGroupEl.classList.toggle('hidden', !showOrderBlock);
+      const ordersTitleEl = this._el('hud6a-orders-title');
+      if (ordersTitleEl) {
+        const ordTitle = t(lang, 'hud6a.orders_title');
+        if (ordersTitleEl.textContent !== ordTitle) ordersTitleEl.textContent = ordTitle;
+      }
+      const ucRoleEl = this._el('hud6a-uc-role');
+      if (ucRoleEl && ucRoleEl.textContent !== selRoleText) ucRoleEl.textContent = selRoleText;
+      const ucApEl = this._el('hud6a-uc-ap');
+      if (ucApEl && ucApEl.textContent !== selApText) ucApEl.textContent = selApText;
+      const ucApBar = this._el('hud6a-uc-apbar');
+      if (ucApBar) {
+        const segCount = Math.max(1, Math.min(8, selMaxAp));
+        while (ucApBar.children.length > segCount) ucApBar.removeChild(ucApBar.lastElementChild);
+        while (ucApBar.children.length < segCount) {
+          const seg = document.createElement('span');
+          seg.className = 'hud6a-uc-apseg';
+          ucApBar.appendChild(seg);
+        }
+        for (let si = 0; si < segCount; si++) {
+          const segEl = ucApBar.children[si];
+          const cls = si < selCurAp ? 'hud6a-uc-apseg is-on' : 'hud6a-uc-apseg';
+          if (segEl.className !== cls) segEl.className = cls;
+        }
+      }
       const defBtn = this._el('hud6a-tact-defend');
       const defLbl = this._el('hud6a-tact-defend-lbl');
       if (defBtn && defLbl) {
         defLbl.textContent = t(lang, 'hud6a.defend');
+        defBtn.disabled = !canDefendNow;
         defBtn.classList.toggle('is-active', isDefOn);
         defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
         const dTip = t(lang, 'hud6a.defend_tip');
         defBtn.setAttribute('title', dTip);
         defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [F]`);
-      }
-      const nextBtn = this._el('hud6a-next-squad');
-      const nextLbl = this._el('hud6a-next-squad-lbl');
-      if (nextBtn && nextLbl) {
-        nextLbl.textContent = t(lang, 'hud6a.next_squad');
-        nextBtn.disabled = nextDisabled;
-        const nTip = t(lang, 'hud6a.next_squad_tip');
-        nextBtn.setAttribute('title', nTip);
-        nextBtn.setAttribute('aria-label', `${t(lang, 'hud6a.next_squad')} [Tab]`);
       }
     }
 
@@ -5622,7 +5669,13 @@ export class UIManager {
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
     const selCanAttack = Boolean(sel && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
-    const showWeaponDock = Boolean(selCanAttack && (uiState?.squadCamActive || totalReadyTargets > 0));
+    const showWeaponDock = Boolean(
+      selCanAttack && (
+        uiState?.squadCamActive ||
+        totalReadyTargets > 0 ||
+        (state.scenarioId === 'bakhmut' && state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive)
+      )
+    );
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}`;
 
@@ -5633,11 +5686,20 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
+      // Update compact tile SVG + short tile label for primary weapon slot #1
       const mgSvgEl = this._el('hud6a-w-mg-svg');
       if (mgSvgEl && this._lastHud6aMgSvgKey !== primaryWpn.key) {
         this._lastHud6aMgSvgKey = primaryWpn.key;
+        mgSvgEl.setAttribute('viewBox', '0 0 56 20');
         mgSvgEl.innerHTML = primaryWpn.svg;
       }
+      const shortPrimaryLblKey = (key) => {
+        if (key === 'tank_gun' || key === 'autocannon') return 'hud6a.w_short_gun';
+        if (key === 'mortar') return 'hud6a.w_short_mor';
+        if (key === 'fpv' || key === 'fpv_fiber') return 'hud6a.w_short_fpv';
+        if (key === 'ew') return 'hud6a.w_short_ew';
+        return primaryWpn.lbl;
+      };
       for (let wi = 0; wi < slotChecks.length; wi++) {
         const { wd, wChk, tgtCount } = slotChecks[wi];
         const card = this._el(`hud6a-w-${wd.id}`);
@@ -5646,9 +5708,11 @@ export class UIManager {
         card.classList.toggle('hidden', hideNonAssSlot);
         const isAct = activeW === wd.id;
         const isReadyTarget = Boolean(wChk.ok && tgtCount >= 1);
+        const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', isAct);
         card.classList.toggle('is-no-ap', !wChk.ok);
         card.classList.toggle('is-target-ready', isReadyTarget);
+        card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
         card.disabled = !wChk.ok;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
@@ -5664,9 +5728,58 @@ export class UIManager {
         const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
         const apEl = this._el(`hud6a-w-${wd.id}-ap`);
         const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
-        if (lblEl) lblEl.textContent = t(lang, wd.lbl);
+        if (lblEl) lblEl.textContent = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
         if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
-        if (ammoEl) ammoEl.textContent = wd.ammoText ?? ammoStr;
+        if (ammoEl) ammoEl.textContent = ammoVal;
+      }
+      // Sync Active Unit Card middle weapon display & bottom real engine stats (0 fake stats, dirty-guarded!)
+      const activeSlotObj = slotChecks.find((sc) => sc.wd.id === activeW) || slotChecks[0];
+      if (activeSlotObj && sel) {
+        const ucWpnName = this._el('hud6a-uc-wpn-name');
+        const ucCost = this._el('hud6a-uc-cost');
+        const ucAmmo = this._el('hud6a-uc-ammo');
+        const ucSvg = this._el('hud6a-uc-svg');
+        const ucStats = this._el('hud6a-uc-stats');
+        if (ucWpnName) ucWpnName.textContent = t(lang, activeSlotObj.wd.lbl);
+        if (ucCost) ucCost.textContent = `${activeSlotObj.wChk.cost} ${apShort}`;
+        if (ucAmmo) ucAmmo.textContent = activeSlotObj.wd.ammoText ?? ammoStr;
+        const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
+        if (ucSvg && this._lastHud6aUcSvgKey !== ucSvgKey) {
+          this._lastHud6aUcSvgKey = ucSvgKey;
+          if (activeW === 'grenade') {
+            ucSvg.setAttribute('viewBox', '0 0 28 20');
+            ucSvg.innerHTML = '<rect x="9" y="6.8" width="9" height="10.6" rx="3.2"/><path d="M11.6 6.8 V3.6 H15.4 V6.8"/><path d="M15.4 4.2 H19.6 L21.2 8.2"/><circle cx="9.2" cy="4.2" r="1.7"/><line x1="9.6" y1="11.8" x2="17.4" y2="11.8"/>';
+          } else if (activeW === 'rpg') {
+            ucSvg.setAttribute('viewBox', '0 0 56 20');
+            ucSvg.innerHTML = '<path d="M3 7.2 L8 9 H37 L44 5.8 L53 10 L44 14.2 L37 11 H8 L3 12.8 Z"/><line x1="19" y1="11" x2="17.5" y2="16.5"/><line x1="28" y1="11" x2="26.5" y2="15.8"/><rect x="23" y="5.5" width="5" height="3.5"/>';
+          } else {
+            ucSvg.setAttribute('viewBox', '0 0 56 20');
+            ucSvg.innerHTML = primaryWpn.svg;
+          }
+        }
+        if (ucStats) {
+          const sDef = getUnitType(sel.typeId);
+          const sHp = Math.max(0, Math.round(sel.hp || 0));
+          const sMaxHp = Math.max(1, Math.round(sel.maxHp || sDef?.hp || 100));
+          const sDmg = activeW === 'grenade'
+            ? (GAME_CONSTANTS.GRENADE_DAMAGE || 38)
+            : activeW === 'rpg'
+              ? (GAME_CONSTANTS.RPG_DAMAGE || 55)
+              : (sDef?.damage || 0);
+          const sRng = activeW === 'grenade'
+            ? 2
+            : activeW === 'rpg'
+              ? 3
+              : (sDef?.range || sDef?.ewRadius || 0);
+          const sArm = sDef?.armor || 0;
+          const parts = [];
+          if (sDmg > 0) parts.push(`${t(lang, 'hud6a.stat_dmg')} ${sDmg}`);
+          if (sRng > 0) parts.push(`${t(lang, 'hud6a.stat_rng')} ${sRng}`);
+          if (sArm > 0) parts.push(`${t(lang, 'hud6a.stat_arm')} ${sArm}`);
+          parts.push(`${t(lang, 'hud6a.stat_hp')} ${sHp}/${sMaxHp}`);
+          const statsStr = parts.join(' · ');
+          if (ucStats.textContent !== statsStr) ucStats.textContent = statsStr;
+        }
       }
     }
 
