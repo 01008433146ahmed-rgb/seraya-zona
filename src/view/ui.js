@@ -3873,12 +3873,15 @@ export class UIManager {
     // 1. Blit cached static map layout
     ctx.drawImage(this._minimapBgCanvas, 0, 0);
 
-    // 2. Subtle unexplored fog dim
-    const fog = state.fog;
-    if (Array.isArray(fog)) {
-      ctx.fillStyle = 'rgba(8, 10, 14, 0.42)';
+    // 2. Subtle unexplored fog dim (Stage 2.12v Node 1: read state.fog.player 2D grid properly!)
+    const fogGrid = Array.isArray(state.fog)
+      ? state.fog
+      : (Array.isArray(state.fog?.player) ? state.fog.player : null);
+    const revealAll = Boolean(uiState?.revealAll);
+    if (fogGrid && !revealAll) {
+      ctx.fillStyle = 'rgba(8, 10, 14, 0.46)';
       for (let gy = 0; gy < gh; gy++) {
-        const fRow = fog[gy];
+        const fRow = fogGrid[gy];
         if (!fRow) continue;
         for (let gx = 0; gx < gw; gx++) {
           if (fRow[gx] === 1) {
@@ -3888,16 +3891,30 @@ export class UIManager {
       }
     }
 
-    // 3. Live markers: allies (tactical blue, selected amber ring) & visible enemies (red diamond)
+    // 3. Live markers: allies (tactical blue, selected amber ring) & strictly spotted/visible enemies (red diamond)
     const selUid = state.selectedUnitId;
     const allUnits = state.units || [];
+    let allyDotsDrawn = 0;
+    let visibleEnemyDotsDrawn = 0;
+    let hiddenEnemyDotsSkipped = 0;
     for (let i = 0; i < allUnits.length; i++) {
       const u = allUnits[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
-      if (u.team === 'enemy' && Array.isArray(fog) && fog[u.y]?.[u.x] === 1) continue;
+      if (u.team !== 'player') {
+        const isEnemyVisibleOnMinimap = Boolean(
+          revealAll ||
+          u.spotted ||
+          (fogGrid && fogGrid[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)
+        );
+        if (!isEnemyVisibleOnMinimap) {
+          hiddenEnemyDotsSkipped++;
+          continue;
+        }
+      }
       const cx = (u.x + 0.5) * cellW;
       const cy = (u.y + 0.5) * cellH;
       if (u.team === 'player') {
+        allyDotsDrawn++;
         const isSel = u.uid === selUid;
         if (isSel) {
           ctx.strokeStyle = '#d99b38';
@@ -3911,6 +3928,7 @@ export class UIManager {
         ctx.arc(cx, cy, 2.7, 0, Math.PI * 2);
         ctx.fill();
       } else {
+        visibleEnemyDotsDrawn++;
         ctx.fillStyle = '#d94842';
         ctx.beginPath();
         ctx.moveTo(cx, cy - 3.1);
@@ -3921,6 +3939,10 @@ export class UIManager {
         ctx.fill();
       }
     }
+    const mmStats = this._lastMinimapStats || (this._lastMinimapStats = { allyDotsDrawn: 0, visibleEnemyDotsDrawn: 0, hiddenEnemyDotsSkipped: 0 });
+    mmStats.allyDotsDrawn = allyDotsDrawn;
+    mmStats.visibleEnemyDotsDrawn = visibleEnemyDotsDrawn;
+    mmStats.hiddenEnemyDotsSkipped = hiddenEnemyDotsSkipped;
 
     // 4. Camera focus frame / center reticle
     const cam = renderer3d?.camera;
@@ -5220,10 +5242,16 @@ export class UIManager {
     }
     this._syncHud6aSoundBtn(lang);
 
-    // Resolve active player unit (keep selected even when 0 AP)
+    // Resolve active player unit (keep selected even when 0 AP or during AI turn so bottom HUD never shifts!)
     let sel = getSelectedUnit(state);
-    if (!sel || !sel.alive || sel.team !== 'player') {
-      sel = allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) || null;
+    if (sel && sel.alive && sel.team === 'player') {
+      this._lastSelectedPlayerUid = sel.uid;
+    } else {
+      sel = (this._lastSelectedPlayerUid != null
+        ? allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.uid === this._lastSelectedPlayerUid && pu.embarkedInId == null)
+        : null) ||
+        allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) ||
+        null;
     }
 
     // 3. Bottom-Center Compact Squad Icon Strip (replaces tall left sheet in Overview; in SquadCam filtered to sel + allies <= 5 tiles)
@@ -5716,19 +5744,24 @@ export class UIManager {
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
     const selCanAttack = Boolean(sel && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
+    const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
     const showWeaponDock = Boolean(
       selCanAttack && (
         uiState?.squadCamActive ||
         totalReadyTargets > 0 ||
-        (state.scenarioId === 'bakhmut' && state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive)
+        (state.scenarioId === 'bakhmut' && !state.over && !uiState?.cinemaDemoActive)
       )
     );
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
-    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}`;
+    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
       this._lastHud6aWeaponsSig = weaponsSig;
       this._hud6aWeaponTargets.domWriteCount++;
+      const baseRowEl = this._el('hud6a-base-row');
+      if (baseRowEl) {
+        baseRowEl.classList.toggle('is-ai-turn-locked', isAiTurnLocked);
+      }
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
@@ -5789,14 +5822,15 @@ export class UIManager {
           (wd.id === 'mg' && sel && (sel.typeId === 'mor' || sel.typeId === 'mrl' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb'))
         );
         const isDirectWeapon = !isManualAreaWeapon && !isSupportDockUnit;
-        const isReadyTarget = Boolean(wChk.ok && tgtCount >= 1);
+        const isReadyTarget = Boolean(canQueryTargets && wChk.ok && tgtCount >= 1);
         const isExplicitManualAim = Boolean(
+          canQueryTargets &&
           wChk.ok &&
           isManualAreaWeapon &&
           ((wd.id === 'grenade' && activeW === 'grenade') ||
             (sel && expAimUid === sel.uid && expAimSlot === wd.id))
         );
-        const isNoTargetDirect = Boolean(isDirectWeapon && (!wChk.ok || tgtCount === 0));
+        const isNoTargetDirect = Boolean(isDirectWeapon && (!canQueryTargets || !wChk.ok || tgtCount === 0));
         // Stage 2.12b Node 1: Honest weapon readiness highlighting!
         // Direct weapons NEVER show false gold when 0 valid targets are in range; area/indirect weapons NEVER show false idle gold
         // and only light up gold when a target is in range OR the player explicitly clicks them for manual area aiming.
@@ -5804,13 +5838,13 @@ export class UIManager {
         const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', showGoldActive);
         card.classList.toggle('is-selected-slot', isAct);
-        card.classList.toggle('is-no-ap', !wChk.ok);
+        card.classList.toggle('is-no-ap', !wChk.ok || !canQueryTargets);
         card.classList.toggle('is-no-target', isNoTargetDirect);
         card.classList.toggle('is-area-weapon', isManualAreaWeapon);
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = !wChk.ok;
+        card.disabled = !wChk.ok || !canQueryTargets;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');

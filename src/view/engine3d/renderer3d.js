@@ -17146,6 +17146,76 @@ export class Renderer3D {
       }
       return emittedSegments;
     };
+    // Stage 2.12v Node 2.1: Subtle flat steel-grey interior cell grid edges inside the movement perimeter
+    // (strictly rebuilt on reach-set signature change, 0-GC in render(), 0 extra draw calls / shaders!).
+    const appendFlatInnerMoveGrid = (targetBatch, tilesList, col, flatY = 0.156, insetD = 0.22, width = 0.024, edgeAlpha = 0.34) => {
+      if (!Array.isArray(tilesList) || tilesList.length < 2) return 0;
+      const gW = Math.max(1, state.width || 18);
+      const gH = Math.max(1, state.height || 14);
+      const gSize = gW * gH;
+      if (!this._scratchFlatPerimGrid || this._scratchFlatPerimGrid.length < gSize) {
+        this._scratchFlatPerimGrid = new Uint8Array(gSize);
+      }
+      const inSet = this._scratchFlatPerimGrid;
+      inSet.fill(0, 0, gSize);
+      for (let i = 0; i < tilesList.length; i++) {
+        const pt = tilesList[i];
+        if (!pt) continue;
+        const gx = pt.x | 0;
+        const gy = pt.y | 0;
+        if (gx >= 0 && gx < gW && gy >= 0 && gy < gH) inSet[gy * gW + gx] = 1;
+      }
+      const hasCell = (cx, cy) => cx >= 0 && cx < gW && cy >= 0 && cy < gH && inSet[cy * gW + cx] === 1;
+      const hw = width * 0.5;
+      let segCount = 0;
+      for (let gy = 0; gy < gH; gy++) {
+        const rOff = gy * gW;
+        for (let gx = 0; gx < gW; gx++) {
+          if (!inSet[rOff + gx]) continue;
+          // Shared vertical edge with East neighbor (gx+1, gy)
+          if (gx + 1 < gW && inSet[rOff + gx + 1]) {
+            const xEdge = (gx + 1) * S;
+            const trimN = (!hasCell(gx, gy - 1) || !hasCell(gx + 1, gy - 1)) ? insetD : 0;
+            const trimS = (!hasCell(gx, gy + 1) || !hasCell(gx + 1, gy + 1)) ? insetD : 0;
+            const z0 = gy * S + trimN;
+            const z1 = (gy + 1) * S - trimS;
+            if (z1 - z0 > 0.06) {
+              targetBatch.addQuad(
+                [xEdge - hw, flatY, z0],
+                [xEdge - hw, flatY, z1],
+                [xEdge + hw, flatY, z1],
+                [xEdge + hw, flatY, z0],
+                col,
+                0,
+                edgeAlpha
+              );
+              segCount++;
+            }
+          }
+          // Shared horizontal edge with South neighbor (gx, gy+1)
+          if (gy + 1 < gH && inSet[(gy + 1) * gW + gx]) {
+            const zEdge = (gy + 1) * S;
+            const trimW = (!hasCell(gx - 1, gy) || !hasCell(gx - 1, gy + 1)) ? insetD : 0;
+            const trimE = (!hasCell(gx + 1, gy) || !hasCell(gx + 1, gy + 1)) ? insetD : 0;
+            const x0 = gx * S + trimW;
+            const x1 = (gx + 1) * S - trimE;
+            if (x1 - x0 > 0.06) {
+              targetBatch.addQuad(
+                [x0, flatY, zEdge - hw],
+                [x1, flatY, zEdge - hw],
+                [x1, flatY, zEdge + hw],
+                [x0, flatY, zEdge + hw],
+                col,
+                0,
+                edgeAlpha
+              );
+              segCount++;
+            }
+          }
+        }
+      }
+      return segCount;
+    };
 
     // 0. Special Ability Ground Range Envelope (Recon UAV / Designator / RER / Supply Truck / Sappers)
     //    Step 4: For Recon UAV / Designator, draw ONLY a clean outer perimeter contour on groundBatch
@@ -17295,8 +17365,11 @@ export class Renderer3D {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
         if (state.scenarioId === 'bakhmut') {
           const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + 0.158;
+          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.66, 0.75, 0.84], flatRecY - 0.002, 0.22, 0.024, 0.34);
           appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.05, 0.08, 0.11], flatRecY - 0.001, 0.22, 0.104, 0.48);
           reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.72, 0.81, 0.90], flatRecY, 0.22, 0.066, 0.88);
+          this._bakhmutMoveCellTelemetry.innerMoveGridLinesCount = innerRecGridSegs;
+          this._bakhmutMoveCellTelemetry.moveInnerGridSegmentsCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.outerPerimeterEdgesCount = reconPerimeterEdgesDrawn;
           this._bakhmutMoveCellTelemetry.perimeterVisible = reconPerimeterEdgesDrawn > 0;
           this._bakhmutMoveCellTelemetry.movePerimeterBrokenCornersCount = lastFlatPerimBrokenCorners;
@@ -17423,16 +17496,20 @@ export class Renderer3D {
           }
           const OV_MOVE_BACK_DARK = [0.05, 0.08, 0.11];
           const OV_MOVE_PERIM_STEEL = [0.74, 0.82, 0.90];
+          const OV_MOVE_INNER_GRID_STEEL = [0.66, 0.75, 0.84];
           const flatMovePerimY = 0.158;
           let outerPerimeterEdgesCount = 0;
+          let moveInnerGridSegmentsCount = 0;
           lastFlatPerimBrokenCorners = 0;
           if (movePerimPts.length > 0) {
+            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.024, 0.34);
             appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.106, 0.50);
             lastFlatPerimBrokenCorners = 0;
             outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.068, 0.90);
           }
           this._bakhmutMoveCellTelemetry = {
-            innerMoveGridLinesCount: 0,
+            innerMoveGridLinesCount: moveInnerGridSegmentsCount,
+            moveInnerGridSegmentsCount,
             squadCamGreenGridCount: 0,
             outerPerimeterEdgesCount,
             perimeterVisible: outerPerimeterEdgesCount > 0,

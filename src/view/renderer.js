@@ -6067,6 +6067,9 @@ export class Renderer {
     markerStats.orangeUnitZoneFrameCount = 0;
     markerStats.uniformFriendlyMarkerShape = true;
     markerStats.activeUnitMarkerGold = false;
+    markerStats.activeRingColorIsWhite = false;
+    markerStats.activeUnitUnderGlowVisible = false;
+    markerStats.hpBarWidthRatioToIcon = 0;
     if (
       state.scenarioId === 'bakhmut' &&
       !isSquadCamNow &&
@@ -6409,15 +6412,46 @@ export class Renderer {
             ctx.save();
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
+            // Stage 2.12v Node 2.2: Soft warm golden-amber radial underglow directly beneath the unit on the ground plane
+            // (fades cleanly before the outer white ring; automatically hidden during unit movement!).
+            let minOX = outX[0], maxOX = outX[0], minOY = outY[0], maxOY = outY[0];
+            for (let k = 1; k < N_RING; k++) {
+              if (outX[k] < minOX) minOX = outX[k];
+              if (outX[k] > maxOX) maxOX = outX[k];
+              if (outY[k] < minOY) minOY = outY[k];
+              if (outY[k] > maxOY) maxOY = outY[k];
+            }
+            const glowCx = (minOX + maxOX) * 0.5;
+            const glowCy = (minOY + maxOY) * 0.5;
+            const glowRx = Math.max(8, (maxOX - minOX) * 0.45);
+            const glowRy = Math.max(4, (maxOY - minOY) * 0.45);
+            ctx.save();
+            ctx.translate(glowCx, glowCy);
+            ctx.scale(glowRx * 0.96, glowRy * 0.96);
+            if (!this._cachedUnderGlowGrad || this._cachedUnderGlowCtx !== ctx) {
+              const g = ctx.createRadialGradient(0, 0, 0.06, 0, 0, 1.0);
+              g.addColorStop(0.0, 'rgba(255, 198, 76, 0.34)');
+              g.addColorStop(0.46, 'rgba(245, 166, 48, 0.16)');
+              g.addColorStop(0.82, 'rgba(230, 140, 36, 0.04)');
+              g.addColorStop(1.0, 'rgba(230, 140, 36, 0.0)');
+              this._cachedUnderGlowGrad = g;
+              this._cachedUnderGlowCtx = ctx;
+            }
+            ctx.fillStyle = this._cachedUnderGlowGrad;
+            ctx.beginPath();
+            ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+
             const traceOuterRing = () => {
               ctx.beginPath();
               ctx.moveTo(outX[0], outY[0]);
               for (let k = 1; k < N_RING; k++) ctx.lineTo(outX[k], outY[k]);
               ctx.closePath();
             };
-            // Warm golden luminous halo + dark contrast grounding rim (ZERO inner plate fill!)
-            ctx.strokeStyle = 'rgba(245, 185, 66, 0.28)';
-            ctx.lineWidth = 3.6;
+            // Cool-white luminous halo + dark contrast grounding rim
+            ctx.strokeStyle = 'rgba(232, 238, 245, 0.24)';
+            ctx.lineWidth = 3.2;
             traceOuterRing();
             ctx.stroke();
 
@@ -6426,14 +6460,14 @@ export class Renderer {
             traceOuterRing();
             ctx.stroke();
 
-            // Crisp warm-gold solid outer ring (#F5B942)
-            ctx.strokeStyle = 'rgba(245, 185, 66, 0.96)';
+            // Stage 2.12v Node 2.2: Crisp WHITE solid outer tactical ring (#FFFFFF / #E8EEF5)
+            ctx.strokeStyle = 'rgba(248, 251, 255, 0.96)';
             ctx.lineWidth = 1.5;
             traceOuterRing();
             ctx.stroke();
 
-            // Inner segmented ring (4 clean arcs with gaps on the same flat plane)
-            ctx.strokeStyle = 'rgba(253, 224, 138, 0.80)';
+            // Inner segmented white ring (4 clean arcs with gaps on the same flat plane)
+            ctx.strokeStyle = 'rgba(232, 238, 245, 0.80)';
             ctx.lineWidth = 1.05;
             for (let q = 0; q < 4; q++) {
               const kStart = q * 9 + 1;
@@ -6462,7 +6496,7 @@ export class Renderer {
               const sx1 = ((vp[0] * wx1 + vp[8] * wz1 + wyTerm0) / cw1 * 0.5 + 0.5) * vwR;
               const sy1 = (0.5 - (vp[1] * wx1 + vp[9] * wz1 + wyTerm1) / cw1 * 0.5) * vhR;
               if (sy1 < minRingScreenY) minRingScreenY = sy1;
-              ctx.strokeStyle = isAxial ? 'rgba(255, 238, 186, 0.96)' : 'rgba(245, 185, 66, 0.88)';
+              ctx.strokeStyle = isAxial ? 'rgba(255, 255, 255, 0.96)' : 'rgba(232, 238, 245, 0.86)';
               ctx.lineWidth = isAxial ? 1.35 : 1.05;
               ctx.beginPath();
               ctx.moveTo(sx0, sy0);
@@ -6477,7 +6511,9 @@ export class Renderer {
             markerStats.activeTacticalRingWorldRadiusM = outerR;
             markerStats.activeTacticalRingInnerRadiusM = +innerR.toFixed(3);
             markerStats.activeTacticalRingFlatY = +flatRingY.toFixed(4);
-            markerStats.activeTacticalRingColor = '#F5B942';
+            markerStats.activeTacticalRingColor = '#FFFFFF';
+            markerStats.activeRingColorIsWhite = true;
+            markerStats.activeUnitUnderGlowVisible = true;
             markerStats.tankRingClearsHull = isHeavyTankRing ? (outerR >= 1.50 && innerR >= 1.26) : true;
             markerStats.activeTacticalRingMeta = this._activeRingMetaConst || (this._activeRingMetaConst = Object.freeze({
               outerSolid: true,
@@ -6486,7 +6522,8 @@ export class Renderer {
               diagTicks: 4,
               halo: true,
               flatWorldPlane: true,
-              accentGold: '#F5B942',
+              ringColor: '#FFFFFF',
+              underGlowWarm: true,
               innerPlateAlpha: 0
             }));
           }
@@ -7144,26 +7181,29 @@ export class Renderer {
                 const dmgE = Math.max(0, Math.round(hovAvailBar.predictedDmg ?? hovAvailBar.expectedDamage ?? 0));
                 const afterHpE = Math.max(0, curHpE - dmgE);
                 const isKillSlice = afterHpE <= 0;
-                const remW = Math.round(bw * (afterHpE / maxHpE));
-                const curW = Math.round(bw * (curHpE / maxHpE));
+                const eBarW = 22;
+                const eBarX = Math.round(sp.x - eBarW * 0.5);
+                const eFillMax = eBarW - 2;
+                const remW = Math.round(eFillMax * (afterHpE / maxHpE));
+                const curW = Math.round(eFillMax * (curHpE / maxHpE));
                 const sliceW = Math.max(2, curW - remW);
                 const slicePulse = 0.36 + 0.64 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
                 c.save();
                 c.fillStyle = 'rgba(8, 10, 12, 0.94)';
-                c.fillRect(bx - 1, by, bw + 2, 5);
+                c.fillRect(eBarX, by, eBarW, 4);
                 if (remW > 0) {
                   c.fillStyle = '#dc2626';
-                  c.fillRect(bx, by + 1, remW, 3);
+                  c.fillRect(eBarX + 1, by + 1, remW, 2);
                 }
                 c.globalAlpha *= slicePulse;
                 c.fillStyle = isKillSlice ? '#fde047' : '#fb923c';
-                c.fillRect(bx + remW, by + 1, Math.min(bw - remW, sliceW), 3);
+                c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, sliceW), 2);
                 c.restore();
                 if (isKillSlice) {
                   c.save();
                   c.strokeStyle = 'rgba(250, 204, 21, 0.92)';
                   c.lineWidth = 1.0;
-                  c.strokeRect(bx - 1.5, by - 0.5, bw + 3, 6);
+                  c.strokeRect(eBarX + 0.5, by + 0.5, eBarW - 1, 3);
                   c.restore();
                 }
                 this._lastHoveredEnemyHpSlice = {
@@ -7177,21 +7217,24 @@ export class Renderer {
                   rearHit: Boolean(hovAvailBar.rearHit)
                 };
               } else if (curHpE < maxHpE || isHoveredUnit) {
-                const remW = Math.round(bw * (curHpE / maxHpE));
+                const eBarW = 22;
+                const eBarX = Math.round(sp.x - eBarW * 0.5);
+                const eFillMax = eBarW - 2;
+                const remW = Math.round(eFillMax * (curHpE / maxHpE));
                 c.save();
                 c.fillStyle = 'rgba(8, 10, 12, 0.94)';
-                c.fillRect(bx - 1, by, bw + 2, 5);
+                c.fillRect(eBarX, by, eBarW, 4);
                 if (remW > 0) {
                   c.fillStyle = '#dc2626';
-                  c.fillRect(bx, by + 1, remW, 3);
+                  c.fillRect(eBarX + 1, by + 1, remW, 2);
                 }
                 if (hasFlashE) {
-                  const befW = Math.round(bw * (Math.min(maxHpE, dmgFlashE.hpBefore) / maxHpE));
+                  const befW = Math.round(eFillMax * (Math.min(maxHpE, dmgFlashE.hpBefore) / maxHpE));
                   const lostW = Math.max(2, befW - remW);
                   const slicePulse = 0.32 + 0.68 * (0.5 + 0.5 * Math.sin(timeSec * 10.0));
                   c.globalAlpha *= slicePulse;
                   c.fillStyle = '#fb923c';
-                  c.fillRect(bx + remW, by + 1, Math.min(bw - remW, lostW), 3);
+                  c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, lostW), 2);
                 }
                 c.restore();
               }
@@ -7205,35 +7248,45 @@ export class Renderer {
             const maxHpP = Math.max(1, u.maxHp || 100);
             const curHpP = clamp((activePreImpactP && Number.isFinite(visHpHold?.hp)) ? visHpHold.hp : (u.hp || 0), 0, maxHpP);
             const hpFrac = clamp(curHpP / maxHpP, 0, 1);
-            const hpW = Math.round(bw * hpFrac);
+            // Stage 2.12v Node 3.1: HP bar strictly flush with icon plaque width (hpBarWidthRatioToIcon <= 1.00, zero overhanging whiskers!)
+            const iconPlaqueW = Math.round(tagW * allyBadgeScale);
+            const hpBarOuterW = Math.max(18, Math.min(28, iconPlaqueW));
+            const hpBarOuterX = Math.round(sp.x - hpBarOuterW * 0.5);
+            const hpFillMaxW = Math.max(2, hpBarOuterW - 2);
+            const hpW = Math.round(hpFillMaxW * hpFrac);
             const nowMsP = performance.now();
             const dmgFlashP = uiState?.recentDamageFlashes?.get?.(u.uid);
             const hasFlashP = Boolean(dmgFlashP && dmgFlashP.expiresAtMs > nowMsP && curHpP < dmgFlashP.hpBefore);
-            // Stage 2.10a Node 1.2 + 1.4: Crisp white HP bar under charcoal allied badge + honest lost-HP flash after ambush!
             c.fillStyle = 'rgba(8, 10, 14, 0.94)';
-            c.fillRect(bx - 1, by, bw + 2, 5);
+            c.fillRect(hpBarOuterX, by, hpBarOuterW, 4);
             if (isSel && state.scenarioId !== 'bakhmut_polygon') {
               c.strokeStyle = '#F5B942';
-              c.lineWidth = 1.15;
-              c.strokeRect(bx - 1.5, by - 0.5, bw + 3, 6);
+              c.lineWidth = 1.0;
+              c.strokeRect(hpBarOuterX + 0.5, by + 0.5, hpBarOuterW - 1, 3);
             }
             if (hpW > 0) {
               c.fillStyle = isAllyExhaustedOrDef ? '#94A3B8' : '#F8FAFC';
-              c.fillRect(bx, by + 1, hpW, 3);
+              c.fillRect(hpBarOuterX + 1, by + 1, hpW, 2);
             }
             let flashLostPct = 0;
             if (hasFlashP) {
               const befFrac = clamp(dmgFlashP.hpBefore / maxHpP, 0, 1);
-              const befW = Math.round(bw * befFrac);
+              const befW = Math.round(hpFillMaxW * befFrac);
               const lostW = Math.max(2, befW - hpW);
               const slicePulse = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(timeSec * 10.5));
               c.globalAlpha *= slicePulse;
               c.fillStyle = '#EF4444';
-              c.fillRect(bx + hpW, by + 1, Math.min(bw - hpW, lostW), 3);
+              c.fillRect(hpBarOuterX + 1 + hpW, by + 1, Math.min(hpFillMaxW - hpW, lostW), 2);
               flashLostPct = Math.round(((Math.min(maxHpP, dmgFlashP.hpBefore) - curHpP) / maxHpP) * 100);
             }
             if (!uiState.cinemaDemoActive) {
               markerStats.allyHpBarColor = '#F8FAFC';
+              markerStats.hpBarOuterWidthPx = hpBarOuterW;
+              markerStats.iconPlaqueWidthPx = iconPlaqueW;
+              const ratioNow = +(hpBarOuterW / Math.max(1, iconPlaqueW)).toFixed(3);
+              if (ratioNow > (markerStats.hpBarWidthRatioToIcon || 0)) {
+                markerStats.hpBarWidthRatioToIcon = ratioNow;
+              }
               if (curHpP < maxHpP || hasFlashP) {
                 this._lastUnitHpBarAudit = {
                   uid: u.uid,
