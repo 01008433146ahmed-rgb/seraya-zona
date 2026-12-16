@@ -6072,11 +6072,22 @@ export class Renderer {
     ) {
       const actModeHov = state.activeActionMode || 'normal';
       const isHqHov = actModeHov === 'hq_satellite' || actModeHov === 'hq_artillery' || actModeHov === 'hq_missile' || actModeHov === 'hq_resupply';
+      const isWeaponAimHov = Boolean(
+        actModeHov === 'fire_mode' ||
+        actModeHov === 'fpv_launch' ||
+        uiState.weaponSelectActive ||
+        uiState.hoverWeaponPreview ||
+        (sel.typeId === 'ass' && (
+          uiState.assaultWeaponMode === 'grenade' ||
+          uiState.assaultWeaponMode === 'rpg' ||
+          uiState.assaultWeaponMode === 'knife'
+        ))
+      );
       const hx = state.hoverTile.x;
       const hy = state.hoverTile.y;
       const mvList = state.highlights?.move;
       let isReachableHov = false;
-      if (!isHqHov && Array.isArray(mvList) && !(sel.x === hx && sel.y === hy)) {
+      if (!isHqHov && !isWeaponAimHov && Array.isArray(mvList) && !(sel.x === hx && sel.y === hy)) {
         for (let mi = 0; mi < mvList.length; mi++) {
           const m = mvList[mi];
           if (m && m.x === hx && m.y === hy && m.smartTier !== 'forbidden') {
@@ -7389,9 +7400,19 @@ export class Renderer {
     markerStats.hoverBuildingBaseContourVisible = false;
     let enterableBuildingMarkersCount = 0;
     const isSelMovingForBldg = Boolean(sel && this.renderer3d?._unitMarches?.has?.(sel.uid));
+    const isSelWeaponAimForBldg = Boolean(
+      uiState.weaponSelectActive ||
+      uiState.hoverWeaponPreview ||
+      (sel && sel.typeId === 'ass' && (
+        uiState.assaultWeaponMode === 'grenade' ||
+        uiState.assaultWeaponMode === 'rpg' ||
+        uiState.assaultWeaponMode === 'knife'
+      ))
+    );
     if (
       isSelInfantryForCover &&
       !isSelMovingForBldg &&
+      !isSelWeaponAimForBldg &&
       state.hoverTile &&
       isInBounds(state, state.hoverTile.x, state.hoverTile.y) &&
       Array.isArray(state.highlights?.move) &&

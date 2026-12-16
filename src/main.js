@@ -3274,8 +3274,36 @@ export class GameLoop {
       }
     }
     this.uiState.assaultWeaponMode = valid;
-    this.uiState.weaponSelectActive = !opts?.clearExplicit;
+    this.uiState.weaponSelectActive = valid !== 'mg' && !opts?.clearExplicit;
     this._clearRecommendedWeaponSlot();
+    if (this.state && (valid === 'grenade' || valid === 'rpg')) {
+      const hovNow = this.state.hoverTile;
+      let keepInitialHover = false;
+      if (
+        hovNow &&
+        !this._pointerOverHudOverlay &&
+        su &&
+        su.alive &&
+        isInBounds(this.state, hovNow.x, hovNow.y) &&
+        !(hovNow.x === su.x && hovNow.y === su.y)
+      ) {
+        const effR = CombatSystem.getEffectiveAttackRange(this.state, su, { weaponMode: valid });
+        const maxR = effR?.maxRange || (valid === 'rpg' ? 3 : 2);
+        const minR = effR?.minRange || 1;
+        const dHov = MapEngine.manhattanDist(su.x, su.y, hovNow.x, hovNow.y);
+        const losBlocker = MapEngine.findLosBlocker?.(this.state, su.x, su.y, hovNow.x, hovNow.y) || null;
+        const losOk = !losBlocker && MapEngine.hasLos(this.state, su.x, su.y, hovNow.x, hovNow.y);
+        const occU = getUnitAt(this.state, hovNow.x, hovNow.y);
+        const allyOcc = Boolean(occU && occU.alive && occU.team === 'player');
+        const tlObj = getTile(this.state, hovNow.x, hovNow.y);
+        const solidBlind = Boolean(tlObj && tlObj.type === 'urban_block' && !(valid === 'rpg' && CombatSystem.canRpgBreachTile?.(this.state, su, hovNow.x, hovNow.y)));
+        keepInitialHover = dHov >= minR && dHov <= maxR && losOk && !allyOcc && !solidBlind;
+      }
+      if (!keepInitialHover) {
+        this._lastHoverKey = '';
+        setHoverTile(this.state, null);
+      }
+    }
     if (!opts?.silent) {
       this.uiState.lastWeaponSelectId = valid;
       this.uiState.lastWeaponSelectTs = Date.now();
@@ -6505,8 +6533,10 @@ export class GameLoop {
 
     if (!nextU) return false;
     this.selectUnitById(nextU.uid, { noCamera: true, fromTactSync: true });
-    this.panToUnitWithRadius(nextU, [], false, { forceCenter: true });
-    this._applyUnitCameraDistance(nextU);
+    if (s.scenarioId !== 'bakhmut') {
+      this.panToUnitWithRadius(nextU, [], false, { forceCenter: true });
+      this._applyUnitCameraDistance(nextU);
+    }
     this._updateHoverContext();
     this.ui.updateHud(s, this.uiState);
     return true;
@@ -6921,12 +6951,33 @@ export class GameLoop {
     this.uiState.attackRangeGrid = null;
     this.uiState.hoverAttackRangeGrid = null;
     this.uiState.hoverFireLine = null;
+    this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverApPreview = null;
     this.uiState.hoverPath = null;
     this.uiState.hommStepTrail = null;
+    this.uiState.trainingBeamTile = null;
+    this.uiState.guideArc3D = null;
+    this._lastHoverKey = '';
+    setHoverTile(this.state, null);
     setActionMode(this.state, def.actionMode);
     if (this.isSquadCamActive()) {
       this.exitSquadCam(false);
+    } else {
+      const cam3d = this.renderer?.renderer3d?.camera;
+      if (cam3d) {
+        cam3d.goalX = cam3d.targetX;
+        cam3d.goalY = cam3d.targetY;
+        cam3d.goalZ = cam3d.targetZ;
+        cam3d.goalDistance = cam3d.distance;
+        cam3d.goalPitch = cam3d.pitch;
+        cam3d.goalYaw = cam3d.yaw;
+        cam3d.velX = 0;
+        cam3d.velY = 0;
+        cam3d.velZ = 0;
+        cam3d.velDist = 0;
+        cam3d.velPitch = 0;
+        cam3d.velYaw = 0;
+      }
     }
     soundEngine.playRadioClick();
     // Preserve Advisor guide ONLY if it is recommending THIS exact HQ support action!
@@ -6934,7 +6985,8 @@ export class GameLoop {
       this.uiState.guideOnDemand = false;
     }
     this._recomputeHighlights();
-    // Step 4: NEVER jerk or pan camera when arming a left-panel HQ strike/satellite button!
+    this._updateHoverContext();
+    // Step 4: NEVER jerk or pan camera when arming a left-panel/bottom-row HQ strike/satellite button!
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -12343,7 +12395,14 @@ export class GameLoop {
       this.uiState.hoveredEnemy = null;
       this.uiState.hoverAttackRangeGrid = null;
       this.uiState.hoverOverwatchThreats = null;
-    this.uiState.weaponSelectActive = false;
+    const suForWpnNoHov = s ? getSelectedUnit(s) : null;
+    this.uiState.weaponSelectActive = Boolean(
+      suForWpnNoHov &&
+      suForWpnNoHov.alive &&
+      suForWpnNoHov.team === 'player' &&
+      suForWpnNoHov.typeId === 'ass' &&
+      (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
+    );
       this.uiState.hoverIncomingFireFan = null;
       this.uiState.hoverArmorShieldProvider = null;
       this.uiState.hoverReachableMove = false;
@@ -12377,7 +12436,13 @@ export class GameLoop {
     this.uiState.reconHoverTiles = null;
     this.uiState.reconHoverInfo = null;
     this.uiState.hoverOverwatchThreats = null;
-    this.uiState.weaponSelectActive = false;
+    this.uiState.weaponSelectActive = Boolean(
+      su &&
+      su.alive &&
+      su.team === 'player' &&
+      su.typeId === 'ass' &&
+      (this.uiState.assaultWeaponMode === 'grenade' || this.uiState.assaultWeaponMode === 'rpg' || this.uiState.assaultWeaponMode === 'knife')
+    );
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverArmorShieldProvider = null;
     this.uiState.hoverReachableMove = false;
@@ -12476,23 +12541,29 @@ export class GameLoop {
         activeWpnPreviewMode === 'rpg' &&
         CombatSystem.canRpgBreachTile?.(s, su, x, y)
       );
+      const isAllyOccupied = Boolean(hu && hu.alive && hu.team === 'player' && hu.uid !== su.uid);
       const isEmptySolidWall = Boolean(
         !hasEnemyTarget &&
         !isRpgBreachable &&
         targetTileObj &&
-        (targetTileObj.type === 'building' || targetTileObj.type === 'urban_block')
+        (
+          targetTileObj.type === 'urban_block' ||
+          (activeWpnPreviewMode !== 'grenade' && targetTileObj.type === 'building' && !pvCore?.valid)
+        )
       );
       const rangeOk = dist >= minRange && dist <= maxRange;
       const coreValidForTile = hasEnemyTarget
         ? Boolean(coreExec?.valid && pvCore?.valid)
-        : Boolean(rangeOk && losOk && !isEmptySolidWall && pvCore?.reasonKey !== 'fail.too_far' && pvCore?.reasonKey !== 'fail.no_los' && pvCore?.reasonKey !== 'fail.no_ammo');
+        : Boolean(rangeOk && losOk && !isAllyOccupied && !isEmptySolidWall && pvCore?.reasonKey !== 'fail.too_far' && pvCore?.reasonKey !== 'fail.no_los' && pvCore?.reasonKey !== 'fail.no_ammo');
       const isValidPreview = Boolean(coreValidForTile && hasEnoughAp);
       let blockReason = null;
       let blockerX = -1;
       let blockerY = -1;
       let hasBlocker = false;
       if (!isValidPreview) {
-        if (!losOk || pvCore?.reasonKey === 'fail.no_los') {
+        if (isAllyOccupied) {
+          blockReason = 'ally_occupied';
+        } else if (!losOk || pvCore?.reasonKey === 'fail.no_los') {
           blockReason = 'los_blocked';
           if (losBlocker && Number.isFinite(losBlocker.x) && Number.isFinite(losBlocker.y)) {
             blockerX = losBlocker.x;
@@ -12757,9 +12828,14 @@ export class GameLoop {
           this.uiState.assaultWeaponMode === 'knife'
         );
         this.uiState.hoverPath = weaponAimSuppressesPath ? null : (pathRes?.path || null);
+        if (weaponAimSuppressesPath) {
+          this.uiState.coverMagnetTile = null;
+          this.uiState.hommStepTrail = null;
+          this.uiState.hoverAttackRangeGrid = null;
+        }
         // Pre-click blueprint telemetry: Full Incoming Fire Fan, path-synced Overwatch danger, AP deduction preview & Armor Shielding link!
-        this.uiState.hoverReachableMove = reach.smartTier !== 'forbidden';
-        this.uiState.hoverSprintNoFire = Boolean(reach.isSprintNoFire);
+        this.uiState.hoverReachableMove = !weaponAimSuppressesPath && reach.smartTier !== 'forbidden';
+        this.uiState.hoverSprintNoFire = !weaponAimSuppressesPath && Boolean(reach.isSprintNoFire);
         const fullMovePath = Array.isArray(pathRes?.path) && pathRes.path.length >= 2
           ? pathRes.path
           : [{ x: su.x, y: su.y }, { x, y }];
@@ -12775,7 +12851,7 @@ export class GameLoop {
         }
         const curApNow = Math.max(0, Math.floor(su.ap || 0));
         const nextApNow = Math.max(0, Math.floor(reach.apAfter != null ? reach.apAfter : ((su.ap || 0) - (reach.cost || 0))));
-        this.uiState.hoverApPreview = reach.smartTier !== 'forbidden'
+        this.uiState.hoverApPreview = (!weaponAimSuppressesPath && reach.smartTier !== 'forbidden')
           ? {
             cur: curApNow,
             next: nextApNow,
@@ -13138,8 +13214,30 @@ export class GameLoop {
       }
     });
 
+    // Clear stale map hoverTile whenever pointer enters interactive HUD panels overlaying the canvas
+    if (typeof document !== 'undefined' && !this._hudOverlayHoverBound) {
+      this._hudOverlayHoverBound = true;
+      const clearMapHoverForHud = () => {
+        this._pointerOverHudOverlay = true;
+        if (this.state && this.state.hoverTile) {
+          this._lastHoverKey = '';
+          setHoverTile(this.state, null);
+          this._updateHoverContext();
+          this.ui?.updateHoverWarning?.(0, 0, '');
+        }
+      };
+      for (const hudId of ['hud6a-bc', 'hud6a-br', 'hud6a-tr', 'hud6a-tc', 'hud6a-minimap']) {
+        const el = document.getElementById(hudId);
+        if (el) {
+          el.addEventListener('pointerenter', clearMapHoverForHud);
+          el.addEventListener('mousemove', clearMapHoverForHud);
+        }
+      }
+    }
+
     canvas.addEventListener('mousemove', (e) => {
       if (!this.state || !this.renderer) return;
+      this._pointerOverHudOverlay = false;
       if (dragging) {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
