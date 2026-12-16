@@ -15190,11 +15190,11 @@ button, select {
   gap: 10px;
 }
 
-/* Node 1: Active Selected Unit Card (Charcoal-steel 1px border + warm gold accent, flush bottom baseline!) */
+/* Node 1: Active Selected Unit Card (Charcoal-steel 1px border + warm gold accent, enlarged SVG silhouette in 2.12b) */
 .hud6a-unit-card {
-  width: 244px;
-  height: 74px;
-  padding: 5px 8px 4px;
+  width: 260px;
+  height: 78px;
+  padding: 4px 8px 3px;
   box-sizing: border-box;
   background: rgba(13, 16, 21, 0.94);
   border: 1px solid rgba(148, 163, 184, 0.28);
@@ -15214,14 +15214,28 @@ button, select {
   justify-content: space-between;
   gap: 6px;
   line-height: 1;
+  min-width: 0;
+}
+.hud6a-uc-id-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
 }
 .hud6a-uc-role {
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 800;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #F0B43C;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+.hud6a-uc-sep {
+  font-size: 9.5px;
+  color: rgba(148, 163, 184, 0.55);
+  flex-shrink: 0;
 }
 .hud6a-uc-ap-wrap {
   display: inline-flex;
@@ -15231,7 +15245,7 @@ button, select {
 }
 .hud6a-uc-ap {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 800;
   color: #E2E8F0;
   white-space: nowrap;
@@ -15242,7 +15256,7 @@ button, select {
   gap: 2px;
 }
 .hud6a-uc-apseg {
-  width: 8px;
+  width: 7px;
   height: 5px;
   background: rgba(148, 163, 184, 0.22);
   border: 1px solid rgba(148, 163, 184, 0.16);
@@ -15257,34 +15271,42 @@ button, select {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 2px 0;
+  height: 36px;
+  padding: 1px 0;
   border-top: 1px solid rgba(148, 163, 184, 0.14);
   border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  box-sizing: border-box;
 }
 .hud6a-uc-wpn-col {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  justify-content: center;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .hud6a-uc-wpn-name {
-  font-size: 11px;
+  font-size: 9.5px;
   font-weight: 700;
-  color: #F1F5F9;
+  color: #CBD5E1;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .hud6a-uc-svg {
-  height: 17px;
-  width: auto;
-  max-width: 54px;
-  color: #CBD5E1;
+  width: 120px;
+  height: 34px;
+  max-width: 136px;
+  color: #E2E8F0;
   display: block;
   flex-shrink: 0;
 }
 .hud6a-uc-cost-col {
   display: inline-flex;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 1px;
+  line-height: 1.05;
   flex-shrink: 0;
   white-space: nowrap;
 }
@@ -15296,17 +15318,19 @@ button, select {
 }
 .hud6a-uc-ammo {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 800;
   color: #F0B43C;
 }
 .hud6a-uc-stats {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
-  font-size: 9.5px;
+  font-size: 9.2px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.02em;
   color: #94A3B8;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.15;
 }
 
@@ -15398,11 +15422,34 @@ button, select {
 }
 .hud6a-sq-action.is-active,
 #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-active,
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-target-ready,
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-manual-aim,
 #hud6a-tact-defend.hud6a-sq-action.is-active,
 #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-active {
   border: 1px solid #E5A336;
   background: rgba(229, 163, 54, 0.16);
   color: #FFF3D1;
+}
+/* Stage 2.12b Node 1: Direct weapon without valid targets in range stays calm muted slate (ZERO false gold!) */
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) {
+  border: 1px solid rgba(148, 163, 184, 0.20);
+  background: rgba(15, 19, 25, 0.80);
+  color: rgba(154, 166, 182, 0.72);
+}
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-svg,
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-lbl,
+#hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-cnt {
+  opacity: 0.68;
+}
+/* Stage 2.12b Node 1: Ready [F] Defense and Resupply hold calm warm gold readiness accent when applicable */
+#hud6a-tact-defend.hud6a-sq-action.is-ready:not(:disabled):not(.is-active),
+#hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-sup-ready:not(:disabled):not(.is-active) {
+  border: 1px solid #E5A336;
+  background: rgba(38, 28, 12, 0.90);
+  color: #FFF1CC;
+}
+#hud6a-tact-defend.hud6a-sq-action.is-ready:not(:disabled) .hud6a-tile-key {
+  color: #FFD275;
 }
 #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action.is-sat-ready:not(:disabled):not(.is-active) {
   border: 1px solid #E5A024;
@@ -16321,37 +16368,56 @@ button, select {
     max-width: calc(100vw - 154px);
   }
   .hud6a-base-row {
-    gap: 6px;
+    gap: 5px;
   }
   .hud6a-unit-card {
-    width: 176px;
-    height: 62px;
-    padding: 3px 5px 3px;
+    width: 188px;
+    height: 64px;
+    padding: 3px 5px 2px;
+  }
+  .hud6a-uc-top {
+    gap: 3px;
+  }
+  .hud6a-uc-id-wrap {
+    gap: 2px;
   }
   .hud6a-uc-role {
-    font-size: 9px;
-    letter-spacing: 0.05em;
+    font-size: 8.4px;
+    letter-spacing: 0.03em;
+  }
+  .hud6a-uc-sep {
+    font-size: 7.5px;
   }
   .hud6a-uc-ap {
-    font-size: 8.5px;
+    font-size: 8px;
+  }
+  .hud6a-uc-ap-wrap {
+    gap: 3px;
   }
   .hud6a-uc-apseg {
-    width: 6px;
+    width: 4.5px;
     height: 4px;
   }
+  .hud6a-uc-mid {
+    height: 26px;
+    gap: 4px;
+    padding: 1px 0;
+  }
   .hud6a-uc-wpn-name {
-    font-size: 9.5px;
+    font-size: 8px;
+    max-width: 72px;
   }
   .hud6a-uc-svg {
-    height: 13px;
-    max-width: 34px;
+    width: 82px;
+    height: 24px;
+    max-width: 86px;
   }
   .hud6a-uc-cost,
   .hud6a-uc-ammo {
-    font-size: 8.5px;
+    font-size: 8.2px;
   }
   .hud6a-uc-stats {
-    font-size: 8px;
+    font-size: 7.8px;
     letter-spacing: 0.01em;
   }
   .hud6a-tile-group-hdr {
@@ -16454,7 +16520,7 @@ button, select {
     font-size: 7.4px;
   }
   .hud6a-squad-strip {
-    gap: 4px;
+    gap: 3px;
   }
   .hud6a-dossier {
     width: 276px;
@@ -16485,6 +16551,12 @@ button, select {
     width: 312px;
     top: 42px;
   }
+  .hud6a-enemy-turn-banner {
+    top: 84px;
+    height: 24px;
+    padding: 0 12px;
+    font-size: 10.5px;
+  }
   .hud6a-edge-threat.is-bottom {
     bottom: 92px;
   }
@@ -16504,6 +16576,50 @@ button, select {
 }
 
 /* ═══ Stage 5.2 Node 2A: Compact Top Tactical Compass Strip ═══ */
+/* Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (zero box-shadow, opacity-only dot pulse) */
+@keyframes hud6aEtbPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.28; }
+}
+.hud6a-enemy-turn-banner {
+  position: absolute;
+  top: 86px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 26px;
+  padding: 0 14px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(24, 13, 15, 0.94);
+  border: 1px solid rgba(224, 72, 64, 0.78);
+  color: #FEE2E2;
+  font-family: var(--hud6a-font);
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 44;
+}
+.hud6a-enemy-turn-banner.hidden {
+  display: none !important;
+}
+.hud6a-etb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #EF4444;
+  animation: hud6aEtbPulse 1.15s ease-in-out infinite;
+  flex-shrink: 0;
+}
+.hud6a-etb-lbl {
+  line-height: 1;
+}
+
 .hud6a-compass {
   position: absolute;
   top: 44px;

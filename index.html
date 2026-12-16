@@ -695,6 +695,12 @@
               </div>
             </div>
 
+            <!-- Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (zero overlap with compass/top-bar, 0 idle DOM writes) -->
+            <div id="hud6a-enemy-turn-banner" class="hud6a-enemy-turn-banner hidden" role="status" aria-live="assertive">
+              <span class="hud6a-etb-dot" aria-hidden="true"></span>
+              <span id="hud6a-enemy-turn-lbl" class="hud6a-etb-lbl">ХОД ПРОТИВНИКА</span>
+            </div>
+
             <!-- Stage 5.2 Node 2B: Event-Driven Offscreen Threat Edge Markers (Left / Right / Rear, Auto-Fade & Dismiss on Q/E) -->
             <div id="hud6a-edge-threats" class="hud6a-edge-threats" aria-hidden="true">
               <div id="hud6a-threat-left" class="hud6a-edge-threat is-left" data-side="left">
@@ -796,10 +802,14 @@
             <!-- Stage 2.11b-HUD: Unified Single-Baseline Bottom Row ([Unit Card] + [ПРИКАЗЫ] + [ПОДДЕРЖКА] + [13 Portraits]) -->
             <div id="hud6a-bc" class="hud6a-bc" role="toolbar" aria-label="Unit Card, Orders, Support and Squads">
               <div id="hud6a-base-row" class="hud6a-base-row">
-                <!-- Node 1: Active Selected Unit Card (Bottom-Left) -->
+                <!-- Node 1: Active Selected Unit Card (Bottom-Left, enlarged weapon silhouette in 2.12b) -->
                 <section id="hud6a-unit-card" class="hud6a-unit-card" aria-label="Selected Unit">
                   <div class="hud6a-uc-top">
-                    <span id="hud6a-uc-role" class="hud6a-uc-role">ШТУРМОВИК</span>
+                    <span class="hud6a-uc-id-wrap">
+                      <span id="hud6a-uc-role" class="hud6a-uc-role">ШТУРМОВИК</span>
+                      <span class="hud6a-uc-sep" aria-hidden="true">·</span>
+                      <span id="hud6a-uc-wpn-name" class="hud6a-uc-wpn-name">Автомат</span>
+                    </span>
                     <span class="hud6a-uc-ap-wrap">
                       <span id="hud6a-uc-ap" class="hud6a-uc-ap">4/5 ОД</span>
                       <span id="hud6a-uc-apbar" class="hud6a-uc-apbar" aria-hidden="true"></span>
@@ -807,12 +817,15 @@
                   </div>
                   <div class="hud6a-uc-mid">
                     <div class="hud6a-uc-wpn-col">
-                      <span id="hud6a-uc-wpn-name" class="hud6a-uc-wpn-name">Автомат</span>
-                      <svg id="hud6a-uc-svg" class="hud6a-uc-svg" viewBox="0 0 64 22" width="60" height="20" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
-                        <path d="M4 11.5 H15 L18 8 H40 L43 9.5 H59" />
-                        <path d="M4 11.5 L3 17 H10 L14 11.5" />
-                        <path d="M22 11.5 L20.5 18 H25 L26.5 11.5" />
-                        <path d="M31 11.5 L34 19 H37.5 L35 11.5" />
+                      <svg id="hud6a-uc-svg" class="hud6a-uc-svg" viewBox="0 0 120 34" width="120" height="34" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                        <path d="M5 17 H26 L31 11.5 H75 L80 14 H114" />
+                        <path d="M5 17 L3 26 H17 L24 17" />
+                        <path d="M39 17 L36 27.5 H45 L47.5 17" />
+                        <path d="M58 17 L63.5 30 H70.5 L66 17" />
+                        <line x1="42" y1="11.5" x2="42" y2="7" />
+                        <line x1="53" y1="11.5" x2="53" y2="7" />
+                        <line x1="98" y1="14" x2="98" y2="8.5" />
+                        <line x1="80" y1="16.5" x2="108" y2="16.5" />
                       </svg>
                     </div>
                     <div class="hud6a-uc-cost-col">
@@ -828,7 +841,7 @@
                   <div id="hud6a-orders-title" class="hud6a-tile-group-hdr">ПРИКАЗЫ</div>
                   <div class="hud6a-tile-row">
                     <div id="hud6a-weapons" class="hud6a-weapons hidden" role="radiogroup" aria-label="Weapons">
-                      <button id="hud6a-w-mg" class="hud6a-wcard hud6a-sq-action is-active is-infinite-ammo" data-weapon="mg" data-slot="1" type="button" aria-pressed="true">
+                      <button id="hud6a-w-mg" class="hud6a-wcard hud6a-sq-action is-infinite-ammo" data-weapon="mg" data-slot="1" type="button" aria-pressed="false">
                         <span class="hud6a-tile-key">1</span>
                         <span id="hud6a-w-mg-ammo" class="hud6a-tile-cnt">∞</span>
                         <span id="hud6a-w-mg-tgt" class="hud6a-wtgt hidden" aria-hidden="true"></span>

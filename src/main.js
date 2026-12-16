@@ -1463,7 +1463,7 @@ export class GameLoop {
       this._restorePlayerTurnHudAndInputs();
       this.ui.updateHud(s, this.uiState);
       if (this.uiState.autoCycleUnit !== false && !this._autoBattle?.active && !isBakhmutPolygonScenario(s)) {
-        this._scheduleAutoNextSquad(u.uid, 500, { afterDefend: true });
+        this._scheduleAutoNextSquad(u.uid, 300, { afterDefend: true });
       }
       return true;
     }
@@ -1472,7 +1472,7 @@ export class GameLoop {
       this._recomputeHighlights();
       this._restorePlayerTurnHudAndInputs();
       this.ui.updateHud(s, this.uiState);
-      this._scheduleAutoNextSquad(u.uid, 480, { afterDefend: true });
+      this._scheduleAutoNextSquad(u.uid, 300, { afterDefend: true });
       return true;
     }
 
@@ -1927,7 +1927,7 @@ export class GameLoop {
     const origDefForDelay = origForDelay ? getUnitType(origForDelay.typeId) : null;
     const isOrigVeh = Boolean(origDefForDelay && (origDefForDelay.chassis === 'tracked' || origDefForDelay.chassis === 'wheeled'));
     const settleMs = isBakhmut
-      ? (afterMove ? 450 : (afterAttack ? Math.max(480, Math.min(600, delayMs || 500)) : Math.max(450, Math.min(560, delayMs || 460))))
+      ? (afterMove ? 300 : (afterAttack ? Math.max(300, Math.min(350, delayMs || 320)) : Math.max(260, Math.min(340, delayMs || 300))))
       : Math.max(320, Math.min(afterAttack ? 2400 : 480, delayMs || 450));
     let waitedForActionCam = false;
 
@@ -1946,7 +1946,7 @@ export class GameLoop {
       if (waitedForActionCam) {
         waitedForActionCam = false;
         const postBusyPauseMs = isBakhmut
-          ? (afterMove ? (isOrigVeh ? 450 : 460) : (afterAttack ? 500 : 450))
+          ? (afterMove ? (isOrigVeh ? 290 : 300) : (afterAttack ? 330 : 290))
           : (afterAttack ? 460 : 160);
         this._autoCycleTimer = setTimeout(attemptSwitch, postBusyPauseMs);
         return;
@@ -3305,6 +3305,13 @@ export class GameLoop {
     }
     this.uiState.assaultWeaponMode = valid;
     this.uiState.weaponSelectActive = valid !== 'mg' && !opts?.clearExplicit;
+    if (!opts?.silent && !opts?.clearExplicit && su) {
+      this.uiState.weaponExplicitUid = su.uid;
+      this.uiState.weaponExplicitSlot = valid;
+    } else if (opts?.clearExplicit) {
+      this.uiState.weaponExplicitUid = null;
+      this.uiState.weaponExplicitSlot = null;
+    }
     this._clearRecommendedWeaponSlot();
     if (this.state && (valid === 'grenade' || valid === 'rpg')) {
       const hovNow = this.state.hoverTile;
@@ -6751,6 +6758,8 @@ export class GameLoop {
     if (u && (u.uid !== prevSelId || u.typeId !== 'ass' || (u.ap || 0) <= 0)) {
       this.uiState.assaultWeaponMode = 'mg';
       this.uiState.weaponSelectActive = false;
+      this.uiState.weaponExplicitUid = null;
+      this.uiState.weaponExplicitSlot = null;
       if (u.uid !== prevSelId) this.uiState.classSubMode = null;
     }
     // Release any lingering post-shot camera hold immediately when switching to another squad

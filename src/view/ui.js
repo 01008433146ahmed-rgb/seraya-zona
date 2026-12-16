@@ -5163,6 +5163,22 @@ export class UIManager {
       }
     }
 
+    // 1b. Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (dirty-signature guarded, 0 idle DOM writes)
+    const showEnemyTurnBanner = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
+    const etbSig = `${lang}|${showEnemyTurnBanner ? 1 : 0}`;
+    if (etbSig !== this._lastHud6aEnemyBannerSig) {
+      this._lastHud6aEnemyBannerSig = etbSig;
+      const etbEl = this._el('hud6a-enemy-turn-banner');
+      if (etbEl) {
+        etbEl.classList.toggle('hidden', !showEnemyTurnBanner);
+        const etbLbl = this._el('hud6a-enemy-turn-lbl');
+        if (etbLbl) {
+          const wantTxt = t(lang, 'hud6a.enemy_turn');
+          if (etbLbl.textContent !== wantTxt) etbLbl.textContent = wantTxt;
+        }
+      }
+    }
+
     // 2. Top-Right: monochrome 1px buttons (Weather, Camera, Cutaway, Sound, Menu)
     this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
     const sqOn = Boolean(uiState?.squadCamActive);
@@ -5436,12 +5452,24 @@ export class UIManager {
         { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
+      let anyNeedsResupply = false;
+      for (let ui = 0; ui < allUnits.length; ui++) {
+        const pu = allUnits[ui];
+        if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        if ((pu.maxAmmo != null && (pu.ammo ?? pu.maxAmmo) < pu.maxAmmo) ||
+            (pu.maxGrenadeAmmo != null && (pu.grenadeAmmo ?? pu.maxGrenadeAmmo) < pu.maxGrenadeAmmo) ||
+            (pu.maxRpgAmmo != null && (pu.rpgAmmo ?? pu.maxRpgAmmo) < pu.maxRpgAmmo)) {
+          anyNeedsResupply = true;
+          break;
+        }
+      }
       const hqSigParts = [
         lang,
         uiState?.squadCamActive ? '1' : '0',
         state.activeActionMode || 'normal',
         canPlayerAct ? '1' : '0',
-        hasHqDefsInState ? '1' : '0'
+        hasHqDefsInState ? '1' : '0',
+        anyNeedsResupply ? '1' : '0'
       ];
       for (let hi = 0; hi < hqDefs.length; hi++) {
         const st = hqPlayer[hqDefs[hi].id] || {};
@@ -5475,6 +5503,8 @@ export class UIManager {
           btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.toggle('is-sat-ready', canUse);
+          } else if (hd.id === 'hq_resupply') {
+            btn.classList.toggle('is-sup-ready', canUse && anyNeedsResupply);
           }
           btn.setAttribute('aria-pressed', isActiveHq ? 'true' : 'false');
           const tip = t(lang, hd.tipKey);
@@ -5587,6 +5617,7 @@ export class UIManager {
         defLbl.textContent = t(lang, 'hud6a.defend');
         defBtn.disabled = !canDefendNow;
         defBtn.classList.toggle('is-active', isDefOn);
+        defBtn.classList.toggle('is-ready', Boolean(canDefendNow && !isDefOn));
         defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
         const dTip = t(lang, 'hud6a.defend_tip');
         defBtn.setAttribute('title', dTip);
@@ -5651,8 +5682,10 @@ export class UIManager {
       !state.over &&
       !uiState?.aiRunning
     );
+    const expAimUid = uiState?.weaponExplicitUid ?? -1;
+    const expAimSlot = uiState?.weaponExplicitSlot || '';
     const slotChecks = [];
-    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
       let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
@@ -5714,6 +5747,36 @@ export class UIManager {
         if (key === 'ew') return 'hud6a.w_short_ew';
         return primaryWpn.lbl;
       };
+      const unitCardSvgFor = (key) => {
+        switch (key) {
+          case 'tank_gun':
+            return '<path d="M8 23 H36 L43 13 H66 L72 17 H112"/><rect x="108" y="14.2" width="7" height="5.6"/><path d="M13 23 L8 30 H62 L57 23"/><circle cx="19" cy="27.2" r="2.1"/><circle cx="30" cy="27.2" r="2.1"/><circle cx="41" cy="27.2" r="2.1"/><circle cx="52" cy="27.2" r="2.1"/><line x1="46" y1="13" x2="62" y2="13"/><line x1="54" y1="13" x2="54" y2="7.5"/><line x1="72" y1="19.5" x2="106" y2="19.5"/>';
+          case 'autocannon':
+            return '<path d="M10 22 H40 L46 13.5 H66 V18 H113"/><path d="M14 22 L10 29 H61 L57 22"/><circle cx="20" cy="27.5" r="2.6"/><circle cx="33" cy="27.5" r="2.6"/><circle cx="46" cy="27.5" r="2.6"/><circle cx="56" cy="27.5" r="2.6"/><line x1="66" y1="15.2" x2="108" y2="15.2"/><line x1="49" y1="13.5" x2="57" y2="8"/>';
+          case 'mortar':
+            return '<line x1="34" y1="27.5" x2="82" y2="5.5" stroke-width="3.2"/><path d="M23 29.5 H46" stroke-width="2.2"/><line x1="58" y1="16.5" x2="46" y2="29.5"/><line x1="61" y1="15" x2="75" y2="29.5"/><line x1="50" y1="24" x2="70" y2="24"/><circle cx="84.5" cy="4.8" r="2"/>';
+          case 'mlrs':
+            return '<path d="M20 24.5 L80 6 L86 15.5 L26 28.5 Z"/><line x1="24" y1="20.5" x2="82" y2="3.5"/><line x1="28" y1="29.5" x2="90" y2="29.5"/><circle cx="38" cy="28" r="2.5"/><circle cx="72" cy="28" r="2.5"/>';
+          case 'fpv':
+            return '<line x1="26" y1="11" x2="94" y2="25"/><line x1="94" y1="11" x2="26" y2="25"/><rect x="49" y="13" width="22" height="10"/><ellipse cx="24" cy="9.5" rx="11" ry="2.6"/><ellipse cx="96" cy="9.5" rx="11" ry="2.6"/><ellipse cx="24" cy="26" rx="9" ry="2.2"/><ellipse cx="96" cy="26" rx="9" ry="2.2"/><path d="M47 7.5 Q60 1.5 73 7.5" stroke-dasharray="3 2.5"/>';
+          case 'fpv_fiber':
+            return '<line x1="22" y1="10" x2="84" y2="24"/><line x1="84" y1="10" x2="22" y2="24"/><rect x="43" y="12" width="20" height="9.5"/><rect x="46" y="22" width="14" height="6"/><path d="M60 26 C74 31 92 29 112 24"/><ellipse cx="20" cy="9" rx="10" ry="2.4"/><ellipse cx="86" cy="9" rx="10" ry="2.4"/>';
+          case 'ew':
+            return '<line x1="60" y1="6" x2="60" y2="30" stroke-width="2"/><path d="M42 30 H78"/><path d="M49 11.5 A13 13 0 0 0 49 23.5"/><path d="M71 11.5 A13 13 0 0 1 71 23.5"/><path d="M38 7 A21 21 0 0 0 38 28"/><path d="M82 7 A21 21 0 0 1 82 28"/><circle cx="60" cy="7" r="2.2"/>';
+          case 'supply':
+            return '<rect x="26" y="9" width="68" height="19"/><line x1="26" y1="15.5" x2="94" y2="15.5"/><line x1="60" y1="18.5" x2="60" y2="25.5"/><line x1="55.5" y1="22" x2="64.5" y2="22"/>';
+          case 'atgm':
+            return '<rect x="16" y="10" width="76" height="8"/><path d="M92 10 L106 14 L92 18"/><line x1="52" y1="18" x2="36" y2="30"/><line x1="62" y1="18" x2="78" y2="30"/><line x1="57" y1="18" x2="57" y2="30"/><rect x="46" y="5" width="12" height="5"/>';
+          case 'recon':
+            return '<path d="M12 20 L54 14.5 L108 18 L54 21.5 Z"/><path d="M44 5 L68 29"/>';
+          case 'grenade':
+            return '<rect x="48" y="11" width="20" height="20" rx="6.5"/><path d="M53.5 11 V5.5 H62.5 V11"/><path d="M62.5 6.8 H72 L76 15"/><circle cx="48.5" cy="6.8" r="3"/><line x1="49" y1="18" x2="67" y2="18"/><line x1="49" y1="24" x2="67" y2="24"/><line x1="58" y1="12" x2="58" y2="30"/>';
+          case 'rpg':
+            return '<path d="M5 12.5 L16 15.5 H78 L93 9.5 L114 17 L93 24.5 L78 18.5 H16 L5 21.5 Z"/><line x1="40" y1="18.5" x2="37" y2="29"/><line x1="58" y1="18.5" x2="55" y2="28"/><rect x="48" y="9" width="11" height="6.5"/>';
+          default:
+            return '<path d="M5 17 H26 L31 11.5 H75 L80 14 H114"/><path d="M5 17 L3 26 H17 L24 17"/><path d="M39 17 L36 27.5 H45 L47.5 17"/><path d="M58 17 L63.5 30 H70.5 L66 17"/><line x1="42" y1="11.5" x2="42" y2="7"/><line x1="53" y1="11.5" x2="53" y2="7"/><line x1="98" y1="14" x2="98" y2="8.5"/><line x1="80" y1="16.5" x2="108" y2="16.5"/>';
+        }
+      };
       for (let wi = 0; wi < slotChecks.length; wi++) {
         const { wd, wChk, tgtCount } = slotChecks[wi];
         const card = this._el(`hud6a-w-${wd.id}`);
@@ -5721,17 +5784,39 @@ export class UIManager {
         const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
         const isAct = activeW === wd.id;
+        const isManualAreaWeapon = Boolean(
+          wd.id === 'grenade' ||
+          (wd.id === 'mg' && sel && (sel.typeId === 'mor' || sel.typeId === 'mrl' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb'))
+        );
+        const isDirectWeapon = !isManualAreaWeapon && !isSupportDockUnit;
         const isReadyTarget = Boolean(wChk.ok && tgtCount >= 1);
+        const isExplicitManualAim = Boolean(
+          wChk.ok &&
+          isManualAreaWeapon &&
+          ((wd.id === 'grenade' && activeW === 'grenade') ||
+            (sel && expAimUid === sel.uid && expAimSlot === wd.id))
+        );
+        const isNoTargetDirect = Boolean(isDirectWeapon && (!wChk.ok || tgtCount === 0));
+        // Stage 2.12b Node 1: Honest weapon readiness highlighting!
+        // Direct weapons NEVER show false gold when 0 valid targets are in range; area/indirect weapons NEVER show false idle gold
+        // and only light up gold when a target is in range OR the player explicitly clicks them for manual area aiming.
+        const showGoldActive = Boolean(isReadyTarget || isExplicitManualAim);
         const ammoVal = wd.ammoText ?? ammoStr;
-        card.classList.toggle('is-active', isAct);
+        card.classList.toggle('is-active', showGoldActive);
+        card.classList.toggle('is-selected-slot', isAct);
         card.classList.toggle('is-no-ap', !wChk.ok);
+        card.classList.toggle('is-no-target', isNoTargetDirect);
+        card.classList.toggle('is-area-weapon', isManualAreaWeapon);
+        card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
         card.disabled = !wChk.ok;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
+        card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
+        card.dataset.hasTargets = tgtCount > 0 ? '1' : '0';
         if (wd.profileKey) card.dataset.weaponProfile = wd.profileKey;
-        card.setAttribute('aria-pressed', isAct ? 'true' : 'false');
+        card.setAttribute('aria-pressed', showGoldActive ? 'true' : 'false');
         card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
         card.setAttribute('title', t(lang, wd.tip));
         const tgtEl = this._el(`hud6a-w-${wd.id}-tgt`);
@@ -5760,16 +5845,8 @@ export class UIManager {
         const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
         if (ucSvg && this._lastHud6aUcSvgKey !== ucSvgKey) {
           this._lastHud6aUcSvgKey = ucSvgKey;
-          if (activeW === 'grenade') {
-            ucSvg.setAttribute('viewBox', '0 0 28 20');
-            ucSvg.innerHTML = '<rect x="9" y="6.8" width="9" height="10.6" rx="3.2"/><path d="M11.6 6.8 V3.6 H15.4 V6.8"/><path d="M15.4 4.2 H19.6 L21.2 8.2"/><circle cx="9.2" cy="4.2" r="1.7"/><line x1="9.6" y1="11.8" x2="17.4" y2="11.8"/>';
-          } else if (activeW === 'rpg') {
-            ucSvg.setAttribute('viewBox', '0 0 56 20');
-            ucSvg.innerHTML = '<path d="M3 7.2 L8 9 H37 L44 5.8 L53 10 L44 14.2 L37 11 H8 L3 12.8 Z"/><line x1="19" y1="11" x2="17.5" y2="16.5"/><line x1="28" y1="11" x2="26.5" y2="15.8"/><rect x="23" y="5.5" width="5" height="3.5"/>';
-          } else {
-            ucSvg.setAttribute('viewBox', '0 0 56 20');
-            ucSvg.innerHTML = primaryWpn.svg;
-          }
+          ucSvg.setAttribute('viewBox', '0 0 120 34');
+          ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
         }
         if (ucStats) {
           const sDef = getUnitType(sel.typeId);
@@ -5808,7 +5885,8 @@ export class UIManager {
         if (getUnitType(pu.typeId)?.staticObj) continue;
         if (isPassiveUntouchedEw(pu)) continue;
         mobileCount++;
-        if (Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
+        const isHeldOrDef = Boolean(pu.entrenched || uiState?.heldUnitIds?.has?.(pu.uid));
+        if (!isHeldOrDef && Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
       }
       const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
       const isTurnReady = !isDisabled && mobileCount > 0 && readyApCount === 0;
