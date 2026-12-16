@@ -15196,11 +15196,12 @@ button, select {
   pointer-events: none;
 }
 
-/* Node 1 & 2.12v Node 3.3: Raised Active Selected Unit Card (~122px on 1080p, flush bottom baseline!) */
+/* Node 1 & 2.12v Node 3.3 + 2.12g Node 2.2: Raised Active Selected Unit Card + symmetric right spacing (0 drift!) */
 .hud6a-unit-card {
   width: 268px;
   height: 122px;
   padding: 8px 10px 7px;
+  margin-right: 50px;
   box-sizing: border-box;
   background: rgba(13, 16, 21, 0.94);
   border: 1px solid rgba(148, 163, 184, 0.28);
@@ -15361,6 +15362,9 @@ button, select {
   gap: 4px;
   flex-shrink: 0;
 }
+#hud6a-hq.hud6a-tile-group {
+  margin-right: 50px !important;
+}
 .hud6a-tile-group.hidden {
   display: none !important;
 }
@@ -15391,7 +15395,7 @@ button, select {
   margin-bottom: 1px;
 }
 
-/* Unified Square Icon Action Tiles (54x54 on 1080p) */
+/* Unified Square Icon Action Tiles (54x54 on 1080p, vertically centered icon+label in 2.12g) */
 .hud6a-sq-action,
 #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
 #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
@@ -15401,7 +15405,7 @@ button, select {
   min-width: 54px;
   height: 54px;
   min-height: 54px;
-  padding: 4px 2px 3px;
+  padding: 9px 2px 4px;
   box-sizing: border-box;
   border-radius: 0;
   border: 1px solid rgba(148, 163, 184, 0.28);
@@ -15410,8 +15414,8 @@ button, select {
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-end;
-  gap: 2px;
+  justify-content: center;
+  gap: 4px;
   cursor: pointer;
   flex-shrink: 0;
   transition: border-color 0.12s ease, background 0.12s ease;
@@ -15498,8 +15502,8 @@ button, select {
 }
 .hud6a-tile-svg {
   width: 24px;
-  height: 15px;
-  margin-top: 8px;
+  height: 16px;
+  margin-top: 2px;
   display: block;
   flex-shrink: 0;
   color: currentColor;
@@ -16380,6 +16384,10 @@ button, select {
     width: 188px;
     height: 98px;
     padding: 5px 6px 5px;
+    margin-right: 14px;
+  }
+  #hud6a-hq.hud6a-tile-group {
+    margin-right: 14px !important;
   }
   .hud6a-uc-top {
     gap: 3px;
@@ -16446,7 +16454,8 @@ button, select {
     min-width: 40px;
     height: 46px;
     min-height: 46px;
-    padding: 2px 1px 2px;
+    padding: 7px 1px 3px;
+    gap: 3px;
   }
   .hud6a-tile-key {
     font-size: 7.5px;
@@ -16460,8 +16469,8 @@ button, select {
   }
   .hud6a-tile-svg {
     width: 18px;
-    height: 12px;
-    margin-top: 7px;
+    height: 13px;
+    margin-top: 2px;
   }
   .hud6a-tile-lbl {
     font-size: 6.5px;
@@ -16503,7 +16512,7 @@ button, select {
     font-size: 10px;
   }
   .hud6a-sq-tile {
-    width: 40px;
+    width: 39px;
     height: 46px;
     min-height: 46px;
     padding: 0;
@@ -16528,7 +16537,7 @@ button, select {
     font-size: 7.4px;
   }
   .hud6a-squad-strip {
-    gap: 3px;
+    gap: 2px;
   }
   .hud6a-dossier {
     width: 276px;
@@ -16558,9 +16567,10 @@ button, select {
   .hud6a-compass {
     width: 312px;
     top: 42px;
+    height: 21px;
   }
   .hud6a-enemy-turn-banner {
-    top: 84px;
+    top: 69px;
     height: 24px;
     padding: 0 12px;
     font-size: 10.5px;
@@ -16591,7 +16601,7 @@ button, select {
 }
 .hud6a-enemy-turn-banner {
   position: absolute;
-  top: 86px;
+  top: 72px;
   left: 50%;
   transform: translateX(-50%);
   height: 26px;
@@ -16634,7 +16644,7 @@ button, select {
   left: 50%;
   transform: translateX(-50%);
   width: 368px;
-  height: 36px;
+  height: 22px;
   pointer-events: none;
   overflow: hidden;
   background: rgba(14, 16, 20, 0.74);

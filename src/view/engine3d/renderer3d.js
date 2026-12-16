@@ -17365,13 +17365,19 @@ export class Renderer3D {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
         if (state.scenarioId === 'bakhmut') {
           const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + 0.158;
-          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.66, 0.75, 0.84], flatRecY - 0.002, 0.22, 0.024, 0.34);
-          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.05, 0.08, 0.11], flatRecY - 0.001, 0.22, 0.104, 0.48);
-          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.72, 0.81, 0.90], flatRecY, 0.22, 0.066, 0.88);
+          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.64, 0.74, 0.84], flatRecY - 0.002, 0.22, 0.028, 0.56);
+          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.07, 0.10], flatRecY - 0.001, 0.22, 0.104, 0.42);
+          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.46, 0.56, 0.66], flatRecY, 0.22, 0.066, 0.72);
           this._bakhmutMoveCellTelemetry.innerMoveGridLinesCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.moveInnerGridSegmentsCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.outerPerimeterEdgesCount = reconPerimeterEdgesDrawn;
           this._bakhmutMoveCellTelemetry.perimeterVisible = reconPerimeterEdgesDrawn > 0;
+          this._bakhmutMoveCellTelemetry.outerPerimeterColor = [0.46, 0.56, 0.66];
+          this._bakhmutMoveCellTelemetry.outerPerimeterAlpha = 0.72;
+          this._bakhmutMoveCellTelemetry.outerPerimeterMuted = true;
+          this._bakhmutMoveCellTelemetry.innerGridColor = [0.64, 0.74, 0.84];
+          this._bakhmutMoveCellTelemetry.innerGridAlpha = 0.56;
+          this._bakhmutMoveCellTelemetry.innerGridContrastImproved = true;
           this._bakhmutMoveCellTelemetry.movePerimeterBrokenCornersCount = lastFlatPerimBrokenCorners;
           this._bakhmutMoveCellTelemetry.movePerimeterHillSpikeCount = 0;
         } else {
@@ -17494,18 +17500,20 @@ export class Renderer3D {
               }
             }
           }
-          const OV_MOVE_BACK_DARK = [0.05, 0.08, 0.11];
-          const OV_MOVE_PERIM_STEEL = [0.74, 0.82, 0.90];
-          const OV_MOVE_INNER_GRID_STEEL = [0.66, 0.75, 0.84];
+          // Stage 2.12g Node 1: Rebalanced move zone contrast — calm muted steel-blue outer perimeter
+          // paired with clearer, brighter interior cell grid lines (0 extra draw calls / shaders / GC!).
+          const OV_MOVE_BACK_DARK = [0.04, 0.07, 0.10];
+          const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
+          const OV_MOVE_INNER_GRID_STEEL = [0.64, 0.74, 0.84];
           const flatMovePerimY = 0.158;
           let outerPerimeterEdgesCount = 0;
           let moveInnerGridSegmentsCount = 0;
           lastFlatPerimBrokenCorners = 0;
           if (movePerimPts.length > 0) {
-            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.024, 0.34);
-            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.106, 0.50);
+            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.028, 0.56);
+            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.106, 0.42);
             lastFlatPerimBrokenCorners = 0;
-            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.068, 0.90);
+            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.068, 0.72);
           }
           this._bakhmutMoveCellTelemetry = {
             innerMoveGridLinesCount: moveInnerGridSegmentsCount,
@@ -17515,6 +17523,12 @@ export class Renderer3D {
             perimeterVisible: outerPerimeterEdgesCount > 0,
             perimeterThickWorld: 0.068,
             flatPerimY: flatMovePerimY,
+            outerPerimeterColor: OV_MOVE_PERIM_STEEL,
+            outerPerimeterAlpha: 0.72,
+            outerPerimeterMuted: true,
+            innerGridColor: OV_MOVE_INNER_GRID_STEEL,
+            innerGridAlpha: 0.56,
+            innerGridContrastImproved: true,
             movePerimeterBrokenCornersCount: lastFlatPerimBrokenCorners,
             movePerimeterHillSpikeCount: 0,
             openFillAlpha: 0,
