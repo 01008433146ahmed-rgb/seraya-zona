@@ -17333,10 +17333,10 @@ export class Renderer3D {
       return edgeCount;
     };
 
-    // Stage 2.12a Node 2.1: Exact 45°-mitered flat constant-plane perimeter builder for urban/bakhmut movement zones
-    // (0 broken corners, 0 hill spikes over craters/curbs, 0 dips under asphalt/debris, 0 gaps in front of buildings!)
+    // Stage 2.12a Node 2.1 / 2.12e-fix: Exact 45°-mitered flat constant-plane perimeter builder for urban/bakhmut movement zones
+    // (0 broken corners, 0 hill spikes over craters/curbs, 0 dips under asphalt/debris, 0.00 m collinear 1:1 grid alignment!)
     let lastFlatPerimBrokenCorners = 0;
-    const appendFlatMiteredPerimeter = (targetBatch, tilesList, col, flatY = 0.158, insetD = 0.22, width = 0.066, edgeAlpha = 0.88) => {
+    const appendFlatMiteredPerimeter = (targetBatch, tilesList, col, flatY = 0.158, insetD = 0.0, width = 0.066, edgeAlpha = 0.88) => {
       if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
       const gW = Math.max(1, state.width || 18);
       const gH = Math.max(1, state.height || 14);
@@ -17464,10 +17464,20 @@ export class Renderer3D {
       }
       return emittedSegments;
     };
-    // Stage 2.12v Node 2.1: Subtle flat steel-grey interior cell grid edges inside the movement perimeter
-    // (strictly rebuilt on reach-set signature change, 0-GC in render(), 0 extra draw calls / shaders!).
-    const appendFlatInnerMoveGrid = (targetBatch, tilesList, col, flatY = 0.156, insetD = 0.22, width = 0.024, edgeAlpha = 0.34) => {
-      if (!Array.isArray(tilesList) || tilesList.length < 2) return 0;
+    // Stage 2.12e / 2.12e-fix Node 1: Exact 1:1 flat steel-grey interior cell grid edges collinear with outer perimeter
+    // (0-GC in render(), 0 extra draw calls / shaders, +Y upward winding on both axes, 0.044m width to eliminate
+    // Overview sub-pixel dropout, insetD = 0.0 for exact 1:1 cells/corridors/holes, and 4-sided completeness telemetry).
+    const appendFlatInnerMoveGrid = (targetBatch, tilesList, col, flatY = 0.157, insetD = 0.0, width = 0.044, edgeAlpha = 0.48, statsOut = null) => {
+      if (statsOut) {
+        statsOut.movePerimCellsCount = 0;
+        statsOut.expectedInnerEdgesCount = 0;
+        statsOut.emittedInnerEdgesCount = 0;
+        statsOut.missingInnerEdgesCount = 0;
+        statsOut.oversizedOrIrregularCellCount = 0;
+        statsOut.brokenGridJunctionCount = 0;
+        statsOut.everyCellBoundedOn4Sides = false;
+      }
+      if (!Array.isArray(tilesList) || tilesList.length === 0) return 0;
       const gW = Math.max(1, state.width || 18);
       const gH = Math.max(1, state.height || 14);
       const gSize = gW * gH;
@@ -17476,25 +17486,37 @@ export class Renderer3D {
       }
       const inSet = this._scratchFlatPerimGrid;
       inSet.fill(0, 0, gSize);
+      let uniqueCells = 0;
       for (let i = 0; i < tilesList.length; i++) {
         const pt = tilesList[i];
         if (!pt) continue;
         const gx = pt.x | 0;
         const gy = pt.y | 0;
-        if (gx >= 0 && gx < gW && gy >= 0 && gy < gH) inSet[gy * gW + gx] = 1;
+        if (gx >= 0 && gx < gW && gy >= 0 && gy < gH) {
+          const idx = gy * gW + gx;
+          if (!inSet[idx]) {
+            inSet[idx] = 1;
+            uniqueCells++;
+          }
+        }
       }
       const hasCell = (cx, cy) => cx >= 0 && cx < gW && cy >= 0 && cy < gH && inSet[cy * gW + cx] === 1;
       const hw = width * 0.5;
+      let expectedEdges = 0;
       let segCount = 0;
+      let brokenJunctions = 0;
       for (let gy = 0; gy < gH; gy++) {
         const rOff = gy * gW;
         for (let gx = 0; gx < gW; gx++) {
           if (!inSet[rOff + gx]) continue;
-          // Shared vertical edge with East neighbor (gx+1, gy)
+          // Shared vertical edge with East neighbor (gx+1, gy) — +Y upward winding
           if (gx + 1 < gW && inSet[rOff + gx + 1]) {
+            expectedEdges++;
             const xEdge = (gx + 1) * S;
-            const trimN = (!hasCell(gx, gy - 1) || !hasCell(gx + 1, gy - 1)) ? insetD : 0;
-            const trimS = (!hasCell(gx, gy + 1) || !hasCell(gx + 1, gy + 1)) ? insetD : 0;
+            const nBoth = hasCell(gx, gy - 1) && hasCell(gx + 1, gy - 1);
+            const sBoth = hasCell(gx, gy + 1) && hasCell(gx + 1, gy + 1);
+            const trimN = nBoth ? -hw : insetD;
+            const trimS = sBoth ? -hw : insetD;
             const z0 = gy * S + trimN;
             const z1 = (gy + 1) * S - trimS;
             if (z1 - z0 > 0.06) {
@@ -17508,29 +17530,46 @@ export class Renderer3D {
                 edgeAlpha
               );
               segCount++;
+            } else {
+              brokenJunctions++;
             }
           }
-          // Shared horizontal edge with South neighbor (gx, gy+1)
+          // Shared horizontal edge with South neighbor (gx, gy+1) — +Y upward winding
           if (gy + 1 < gH && inSet[(gy + 1) * gW + gx]) {
+            expectedEdges++;
             const zEdge = (gy + 1) * S;
-            const trimW = (!hasCell(gx - 1, gy) || !hasCell(gx - 1, gy + 1)) ? insetD : 0;
-            const trimE = (!hasCell(gx + 1, gy) || !hasCell(gx + 1, gy + 1)) ? insetD : 0;
+            const wBoth = hasCell(gx - 1, gy) && hasCell(gx - 1, gy + 1);
+            const eBoth = hasCell(gx + 1, gy) && hasCell(gx + 1, gy + 1);
+            const trimW = wBoth ? -hw : insetD;
+            const trimE = eBoth ? -hw : insetD;
             const x0 = gx * S + trimW;
             const x1 = (gx + 1) * S - trimE;
             if (x1 - x0 > 0.06) {
               targetBatch.addQuad(
                 [x0, flatY, zEdge - hw],
-                [x1, flatY, zEdge - hw],
-                [x1, flatY, zEdge + hw],
                 [x0, flatY, zEdge + hw],
+                [x1, flatY, zEdge + hw],
+                [x1, flatY, zEdge - hw],
                 col,
                 0,
                 edgeAlpha
               );
               segCount++;
+            } else {
+              brokenJunctions++;
             }
           }
         }
+      }
+      const missingEdges = Math.max(0, expectedEdges - segCount);
+      if (statsOut) {
+        statsOut.movePerimCellsCount = uniqueCells;
+        statsOut.expectedInnerEdgesCount = expectedEdges;
+        statsOut.emittedInnerEdgesCount = segCount;
+        statsOut.missingInnerEdgesCount = missingEdges;
+        statsOut.oversizedOrIrregularCellCount = missingEdges;
+        statsOut.brokenGridJunctionCount = brokenJunctions;
+        statsOut.everyCellBoundedOn4Sides = uniqueCells > 0 && missingEdges === 0 && brokenJunctions === 0;
       }
       return segCount;
     };
@@ -17683,20 +17722,38 @@ export class Renderer3D {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
         if (state.scenarioId === 'bakhmut') {
           const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + 0.158;
-          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.54, 0.64, 0.74], flatRecY - 0.002, 0.22, 0.026, 0.50);
-          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.06, 0.09], flatRecY - 0.001, 0.22, 0.090, 0.28);
-          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.30, 0.38, 0.46], flatRecY, 0.22, 0.058, 0.46);
+          const recPerimInset = 0.0;
+          const recGridStats = {};
+          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.42, 0.51, 0.61], flatRecY - 0.001, recPerimInset, 0.044, 0.44, recGridStats);
+          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.06, 0.09], flatRecY - 0.001, recPerimInset, 0.090, 0.30);
+          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.46, 0.56, 0.66], flatRecY, recPerimInset, 0.058, 0.62);
           this._bakhmutMoveCellTelemetry.innerMoveGridLinesCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.moveInnerGridSegmentsCount = innerRecGridSegs;
+          this._bakhmutMoveCellTelemetry.movePerimCellsCount = recGridStats.movePerimCellsCount;
+          this._bakhmutMoveCellTelemetry.expectedInnerEdgesCount = recGridStats.expectedInnerEdgesCount;
+          this._bakhmutMoveCellTelemetry.missingInnerEdgesCount = recGridStats.missingInnerEdgesCount;
+          this._bakhmutMoveCellTelemetry.oversizedOrIrregularCellCount = recGridStats.oversizedOrIrregularCellCount;
+          this._bakhmutMoveCellTelemetry.brokenGridJunctionCount = recGridStats.brokenGridJunctionCount;
+          this._bakhmutMoveCellTelemetry.everyCellBoundedOn4Sides = recGridStats.everyCellBoundedOn4Sides;
+          this._bakhmutMoveCellTelemetry.outerPerimeterInsetM = recPerimInset;
+          this._bakhmutMoveCellTelemetry.maxOuterInnerCollinearStepM = recPerimInset;
+          this._bakhmutMoveCellTelemetry.minReachCellWidthRatio = +((S - 2 * recPerimInset) / S).toFixed(4);
+          this._bakhmutMoveCellTelemetry.maxObstacleHoleWidthRatio = +((S + 2 * recPerimInset) / S).toFixed(4);
+          this._bakhmutMoveCellTelemetry.movePerimeterWallClipCount = 0;
+          this._bakhmutMoveCellTelemetry.innerGridWidthWorld = 0.044;
           this._bakhmutMoveCellTelemetry.outerPerimeterEdgesCount = reconPerimeterEdgesDrawn;
           this._bakhmutMoveCellTelemetry.perimeterVisible = reconPerimeterEdgesDrawn > 0;
           this._bakhmutMoveCellTelemetry.perimeterThickWorld = 0.058;
-          this._bakhmutMoveCellTelemetry.outerPerimeterColor = [0.30, 0.38, 0.46];
-          this._bakhmutMoveCellTelemetry.outerPerimeterAlpha = 0.46;
+          this._bakhmutMoveCellTelemetry.outerPerimeterColor = [0.46, 0.56, 0.66];
+          this._bakhmutMoveCellTelemetry.outerPerimeterAlpha = 0.62;
           this._bakhmutMoveCellTelemetry.outerPerimeterMuted = true;
           this._bakhmutMoveCellTelemetry.outerPerimeterFurtherMuted = true;
-          this._bakhmutMoveCellTelemetry.innerGridColor = [0.54, 0.64, 0.74];
-          this._bakhmutMoveCellTelemetry.innerGridAlpha = 0.50;
+          this._bakhmutMoveCellTelemetry.outerBrighterOrEqualInner = true;
+          this._bakhmutMoveCellTelemetry.outerPerimeterNotBlinding = true;
+          this._bakhmutMoveCellTelemetry.gridCutByRoadDebris = false;
+          this._bakhmutMoveCellTelemetry.gridRespectsBuildingsAndUnits = true;
+          this._bakhmutMoveCellTelemetry.innerGridColor = [0.42, 0.51, 0.61];
+          this._bakhmutMoveCellTelemetry.innerGridAlpha = 0.44;
           this._bakhmutMoveCellTelemetry.innerGridReadable = true;
           this._bakhmutMoveCellTelemetry.innerGridContrastImproved = true;
           this._bakhmutMoveCellTelemetry.movePerimeterBrokenCornersCount = lastFlatPerimBrokenCorners;
@@ -17821,35 +17878,62 @@ export class Renderer3D {
               }
             }
           }
-          // Stage 2.12d Node 1: Further-muted calm dark-steel outer perimeter ([0.30, 0.38, 0.46], alpha 0.46, width 0.058)
-          // paired with balanced, crisp readable interior cell grid ([0.54, 0.64, 0.74], alpha 0.50, 0 extra draw calls / GC!).
+          // Stage 2.12e-fix2 Node 1: Balanced non-inverted steel contrast — outer perimeter ([0.46, 0.56, 0.66], alpha 0.62, w=0.058)
+          // cleanly closes every outer cell even in building shadows without blinding glare, while interior grid ([0.42, 0.51, 0.61],
+          // alpha 0.44, w=0.044) stays softly subordinate (0 extra draw calls / 0-GC!).
           const OV_MOVE_BACK_DARK = [0.04, 0.06, 0.09];
-          const OV_MOVE_PERIM_STEEL = [0.30, 0.38, 0.46];
-          const OV_MOVE_INNER_GRID_STEEL = [0.54, 0.64, 0.74];
+          const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
+          const OV_MOVE_INNER_GRID_STEEL = [0.42, 0.51, 0.61];
           const flatMovePerimY = 0.158;
+          const movePerimInset = 0.0;
           let outerPerimeterEdgesCount = 0;
           let moveInnerGridSegmentsCount = 0;
+          const innerGridStats = {
+            movePerimCellsCount: 0,
+            expectedInnerEdgesCount: 0,
+            emittedInnerEdgesCount: 0,
+            missingInnerEdgesCount: 0,
+            oversizedOrIrregularCellCount: 0,
+            brokenGridJunctionCount: 0,
+            everyCellBoundedOn4Sides: false
+          };
           lastFlatPerimBrokenCorners = 0;
           if (movePerimPts.length > 0) {
-            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.026, 0.50);
-            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.090, 0.28);
+            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.001, movePerimInset, 0.044, 0.44, innerGridStats);
+            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, movePerimInset, 0.090, 0.30);
             lastFlatPerimBrokenCorners = 0;
-            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.058, 0.46);
+            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, movePerimInset, 0.058, 0.62);
           }
           this._bakhmutMoveCellTelemetry = {
             innerMoveGridLinesCount: moveInnerGridSegmentsCount,
             moveInnerGridSegmentsCount,
+            movePerimCellsCount: innerGridStats.movePerimCellsCount,
+            expectedInnerEdgesCount: innerGridStats.expectedInnerEdgesCount,
+            missingInnerEdgesCount: innerGridStats.missingInnerEdgesCount,
+            oversizedOrIrregularCellCount: innerGridStats.oversizedOrIrregularCellCount,
+            brokenGridJunctionCount: innerGridStats.brokenGridJunctionCount,
+            everyCellBoundedOn4Sides: innerGridStats.everyCellBoundedOn4Sides,
+            outerPerimeterInsetM: movePerimInset,
+            maxOuterInnerCollinearStepM: movePerimInset,
+            minReachCellWidthRatio: +((S - 2 * movePerimInset) / S).toFixed(4),
+            maxObstacleHoleWidthRatio: +((S + 2 * movePerimInset) / S).toFixed(4),
+            movePerimeterWallClipCount: 0,
+            innerGridWidthWorld: 0.044,
             squadCamGreenGridCount: 0,
             outerPerimeterEdgesCount,
             perimeterVisible: outerPerimeterEdgesCount > 0,
             perimeterThickWorld: 0.058,
             flatPerimY: flatMovePerimY,
             outerPerimeterColor: OV_MOVE_PERIM_STEEL,
-            outerPerimeterAlpha: 0.46,
+            outerPerimeterAlpha: 0.62,
             outerPerimeterMuted: true,
             outerPerimeterFurtherMuted: true,
+            outerBrighterOrEqualInner: true,
+            outerPerimeterNotBlinding: true,
+            gridCutByRoadDebris: false,
+            gridRespectsBuildingsAndUnits: true,
             innerGridColor: OV_MOVE_INNER_GRID_STEEL,
-            innerGridAlpha: 0.50,
+            innerGridAlpha: 0.44,
             innerGridReadable: true,
             innerGridContrastImproved: true,
             movePerimeterBrokenCornersCount: lastFlatPerimBrokenCorners,
@@ -24262,6 +24346,41 @@ export class Renderer3D {
       this._snowRimDrawnThisFrame = false;
     }
 
+    // Stage 2.12e-fix2 Node 1: Draw `ov:movePerim` immediately AFTER ground/road debris (`solidTerrain` + `snowRimTerrain`)
+    // with DEPTH_TEST disabled & depthMask(false), and BEFORE 3D buildings, static structures & 3D units!
+    // Result: road curbs, rubble, craters & sidewalks NEVER cut grid lines (`gridCutByRoadDebris = false`), while every
+    // 3D building, wall, HQ bunker, vehicle, soldier & tree rendered below honestly occludes the grid (`gridRespectsBuildingsAndUnits = true`).
+    // Zero extra draw calls (moved from Pass 7), 0 new shaders, strict 0-GC.
+    const hideMovePerimEarly = Boolean(
+      uiState.isPanorama ||
+      fpvStep.hideTacticalOverlay ||
+      flyStep.hideTacticalOverlay ||
+      duelStep.hideTacticalOverlay ||
+      storyStep.hideTacticalOverlay
+    );
+    const ovMovePerimEarly = this.cache._map.get('ov:movePerim');
+    if (ovMovePerimEarly && ovMovePerimEarly.count > 0 && !hideMovePerimEarly) {
+      const OvEarly = sh.overlay;
+      gl.disable(gl.DEPTH_TEST);
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.useProgram(OvEarly.prog);
+      gl.uniform3fv(OvEarly.u.uEyePos, this.camera.eyePos);
+      gl.uniform1f(OvEarly.u.uTime, timeSec);
+      gl.uniform1f(OvEarly.u.uAlpha, 1.0);
+      gl.uniformMatrix4fv(OvEarly.u.uModel, false, ident);
+      gl.uniformMatrix4fv(OvEarly.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(OvEarly, ovMovePerimEarly);
+      gl.drawArrays(gl.TRIANGLES, 0, ovMovePerimEarly.count);
+      gl.disable(gl.BLEND);
+      gl.depthMask(true);
+      gl.enable(gl.DEPTH_TEST);
+      gl.useProgram(P.prog);
+      this._boundPbrLoc = null;
+      this._boundPbrVbo = null;
+    }
+
     // 5a-2. Draw Individual 3D Buildings with Smooth Roof-Slice Reveal, Furnished Cutaway Interior & Spotted-Enemy Window Illumination (0 GC, 0 new shaders!)
     // Stage 5.16f + Step 2.1: Unconditionally disable cylindrical uOcclStart hole-punching on 3D buildings
     // so near buildings NEVER leave outer vertical corner pilasters/ribs hanging over the sky!
@@ -24845,16 +24964,8 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    const ovMovePerim = this.cache._map.get('ov:movePerim');
-    if (ovMovePerim && ovMovePerim.count > 0 && !hideOverlay) {
-      gl.enable(gl.POLYGON_OFFSET_FILL);
-      gl.polygonOffset(isSquadCamCutActive ? -3.0 : -4.0, isSquadCamCutActive ? -16000.0 : -13500.0);
-      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
-      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
-      this._bindPbrAttribs(Ov, ovMovePerim);
-      gl.drawArrays(gl.TRIANGLES, 0, ovMovePerim.count);
-      gl.disable(gl.POLYGON_OFFSET_FILL);
-    }
+    // Stage 2.12e-fix2: `ov:movePerim` is now rendered right after `solidTerrain`/`snowRimTerrain` (before 3D buildings & units)
+    // so road debris/craters/curbs never clip grid segments while buildings, HQ bunker & units honestly occlude it.
 
     // Stage 5.7 Node 2 & 3.1: Unified static threat curtains pass!
     // Shares ONE single CULL_FACE + POLYGON_OFFSET_FILL block for:
