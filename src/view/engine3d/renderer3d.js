@@ -15688,6 +15688,324 @@ export class Renderer3D {
         }
       }
     }
+
+    // ═══ Stage 2.12d Node 2: Rare deterministic warm lit windows STRICTLY on outer background buildings outside PO-2 fence ═══
+    // (1 static VBO, 1 draw call, 0 new shaders/textures, 0 PointLights, 0 Math.random(), playableZoneLitWindowsCount === 0!)
+    this.cache.deleteKey('prop:outerLitWindows');
+    this._outerLitWindowsTelemetry = {
+      outerLitWindowsCount: 0,
+      outerCandidateWindowsCount: 0,
+      litRatioPct: 0,
+      playableZoneLitWindowsCount: 0
+    };
+    if (solid && solid.length >= 66 && state.scenarioId !== 'free_battle') {
+      const mapW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
+      const mapH = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
+      const fencePad = 0.42;
+      const seedSalt = (((state.rngSeed || 150) & 0xffff) * 2654435761) >>> 0;
+      const litMb = new MeshBuilder3D();
+      let candCount = 0;
+      let litCount = 0;
+      let playableLeaks = 0;
+      // Scan triangle pairs (stride 11 floats/vertex => 33 floats/triangle, 66 floats/quad)
+      const nFloats = solid.length;
+      for (let ti = 0; ti + 65 < nFloats; ti += 33) {
+        const nx0 = solid[ti + 3], ny0 = solid[ti + 4], nz0 = solid[ti + 5];
+        if (Math.abs(ny0) > 0.02) continue;
+        const isXFace = Math.abs(nx0) > 0.96 && Math.abs(nz0) < 0.04;
+        const isZFace = Math.abs(nz0) > 0.96 && Math.abs(nx0) < 0.04;
+        if (!isXFace && !isZFace) continue;
+        // Dark outer window pane color check (winVoid / winGlass in terrain3dMeshes)
+        const r0 = solid[ti + 6], g0 = solid[ti + 7], b0 = solid[ti + 8];
+        if (r0 > 0.088 || g0 > 0.098 || b0 > 0.115) continue;
+        // Verify next triangle T+1 forms the matching half of the same coplanar window quad
+        const t2 = ti + 33;
+        if (Math.abs(solid[t2 + 3] - nx0) > 0.02 || Math.abs(solid[t2 + 4] - ny0) > 0.02 || Math.abs(solid[t2 + 5] - nz0) > 0.02) continue;
+        if (Math.abs(solid[t2 + 6] - r0) > 0.01 || Math.abs(solid[t2 + 8] - b0) > 0.01) continue;
+
+        let minX = Infinity, maxX = -Infinity;
+        let minY = Infinity, maxY = -Infinity;
+        let minZ = Infinity, maxZ = -Infinity;
+        for (let vk = 0; vk < 6; vk++) {
+          const base = ti + vk * 11;
+          const vx = solid[base], vy = solid[base + 1], vz = solid[base + 2];
+          if (vx < minX) minX = vx;
+          if (vx > maxX) maxX = vx;
+          if (vy < minY) minY = vy;
+          if (vy > maxY) maxY = vy;
+          if (vz < minZ) minZ = vz;
+          if (vz > maxZ) maxZ = vz;
+        }
+        // Skip ground-level doorways (minY < 0.48m) and non-window dimensions
+        if (minY < 0.48) continue;
+        const spanY = maxY - minY;
+        const spanHoriz = isZFace ? (maxX - minX) : (maxZ - minZ);
+        const planeSpread = isZFace ? (maxZ - minZ) : (maxX - minX);
+        if (planeSpread > 0.004 || spanHoriz < 0.16 || spanHoriz > 0.36 || spanY < 0.20 || spanY > 0.50) continue;
+
+        // STRICT outside-PO-2-fence check: 100% of the window must lie outside playable [0..mapW] x [0..mapH]!
+        const outWest = maxX < -fencePad;
+        const outEast = minX > mapW + fencePad;
+        const outNorth = maxZ < -fencePad;
+        const outSouth = minZ > mapH + fencePad;
+        if (!outWest && !outEast && !outNorth && !outSouth) {
+          ti += 33; // consume quad
+          continue;
+        }
+        // Only consider facades facing inward or obliquely visible to the camera
+        const cx = (minX + maxX) * 0.5;
+        const cy = (minY + maxY) * 0.5;
+        const cz = (minZ + maxZ) * 0.5;
+        const facingArena =
+          (outNorth && (nz0 > 0.5 || Math.abs(nx0) > 0.5)) ||
+          (outWest && (nx0 > 0.5 || nz0 > 0.5)) ||
+          (outEast && (nx0 < -0.5 || nz0 > 0.5)) ||
+          (outSouth && nz0 < -0.5);
+        ti += 33; // consume quad
+        if (!facingArena) continue;
+
+        candCount++;
+        let wh = (((Math.round(cx * 25) * 73856093) ^ (Math.round(cy * 25) * 19349663) ^ (Math.round(cz * 25) * 83492791) ^ seedSalt) >>> 0);
+        wh = Math.imul(wh ^ (wh >>> 16), 0x45d9f3b) >>> 0;
+        wh = Math.imul(wh ^ (wh >>> 16), 0x45d9f3b) >>> 0;
+        // Light ~7.5% (within 5-9%) of visible outer apartment windows
+        if ((wh % 1000) >= 75) continue;
+
+        // Muted warm dim amber / sodium palette (#B87E36 .. #D49B4B after PBR uEmissive=0.68)
+        const toneT = ((wh >>> 10) & 255) / 255;
+        const brightVar = 0.84 + (((wh >>> 18) & 127) / 127) * 0.22;
+        const baseR = lerp(0.58, 0.70, toneT) * brightVar;
+        const baseG = lerp(0.39, 0.49, toneT) * brightVar;
+        const baseB = lerp(0.16, 0.22, toneT) * brightVar;
+        const colBot = [baseR * 1.03, baseG * 1.02, baseB * 1.00];
+        const colTop = [baseR * 0.82, baseG * 0.79, baseB * 0.74];
+
+        // Inset slightly inside window frame and offset +0.016m along outward normal (0 Z-fighting, 0 floating!)
+        const insH = 0.014;
+        const insV = 0.014;
+        const nOff = 0.016;
+        const y0 = minY + insV;
+        const y1 = maxY - insV;
+        if (isZFace) {
+          const x0 = minX + insH;
+          const x1 = maxX - insH;
+          const pz = cz + nz0 * nOff;
+          if (pz >= -0.05 && pz <= mapH + 0.05 && x1 >= -0.05 && x0 <= mapW + 0.05) { playableLeaks++; continue; }
+          if (nz0 > 0) {
+            litMb.pushVertex(x0, y0, pz, 0, 0, 1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x1, y0, pz, 0, 0, 1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x1, y1, pz, 0, 0, 1, colTop, 0.22, 0.12);
+            litMb.pushVertex(x0, y0, pz, 0, 0, 1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x1, y1, pz, 0, 0, 1, colTop, 0.22, 0.12);
+            litMb.pushVertex(x0, y1, pz, 0, 0, 1, colTop, 0.22, 0.12);
+          } else {
+            litMb.pushVertex(x1, y0, pz, 0, 0, -1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x0, y0, pz, 0, 0, -1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x0, y1, pz, 0, 0, -1, colTop, 0.22, 0.12);
+            litMb.pushVertex(x1, y0, pz, 0, 0, -1, colBot, 0.22, 0.12);
+            litMb.pushVertex(x0, y1, pz, 0, 0, -1, colTop, 0.22, 0.12);
+            litMb.pushVertex(x1, y1, pz, 0, 0, -1, colTop, 0.22, 0.12);
+          }
+        } else {
+          const z0 = minZ + insH;
+          const z1 = maxZ - insH;
+          const px = cx + nx0 * nOff;
+          if (px >= -0.05 && px <= mapW + 0.05 && z1 >= -0.05 && z0 <= mapH + 0.05) { playableLeaks++; continue; }
+          if (nx0 > 0) {
+            litMb.pushVertex(px, y0, z1, 1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y0, z0, 1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z0, 1, 0, 0, colTop, 0.22, 0.12);
+            litMb.pushVertex(px, y0, z1, 1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z0, 1, 0, 0, colTop, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z1, 1, 0, 0, colTop, 0.22, 0.12);
+          } else {
+            litMb.pushVertex(px, y0, z0, -1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y0, z1, -1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z1, -1, 0, 0, colTop, 0.22, 0.12);
+            litMb.pushVertex(px, y0, z0, -1, 0, 0, colBot, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z1, -1, 0, 0, colTop, 0.22, 0.12);
+            litMb.pushVertex(px, y1, z0, -1, 0, 0, colTop, 0.22, 0.12);
+          }
+        }
+        litCount++;
+      }
+      const litArr = litMb.build();
+      if (litArr && litArr.length > 0) {
+        this.cache.upload('prop:outerLitWindows', litArr);
+      }
+      this._outerLitWindowsTelemetry = {
+        outerLitWindowsCount: litCount,
+        outerCandidateWindowsCount: candCount,
+        litRatioPct: candCount > 0 ? +((litCount / candCount) * 100).toFixed(2) : 0,
+        playableZoneLitWindowsCount: playableLeaks
+      };
+    }
+
+    // ═══ Stage 2.12d Node 3: Static overhead power lines / street cables between upper building facades ═══
+    // (1 static VBO, 1 draw call, >= 4.55m ground clearance, auto-hidden when global cutaway СРЕЗ [B] is ON!)
+    this.cache.deleteKey('prop:buildingOverheadWires');
+    this._overheadWiresTotalCount = 0;
+    this._overheadWiresDrawnThisFrame = 0;
+    this._overheadWiresHiddenOnCutaway = false;
+    this._overheadWiresTelemetry = {
+      overheadWiresCount: 0,
+      spansCount: 0,
+      minWireHeightM: 0,
+      maxWireHeightM: 0
+    };
+    if (this._buildings.length >= 2 && state.scenarioId !== 'free_battle') {
+      const ovWireMb = new MeshBuilder3D();
+      const wireColMain = [0.22, 0.26, 0.31];
+      const wireColSub = [0.18, 0.22, 0.27];
+      const bracketCol = [0.13, 0.15, 0.18];
+      const wireSeed = (((state.rngSeed || 150) & 0xffff) * 1103515245 + 12345) >>> 0;
+      const tallByCoord = new Map();
+      for (let i = 0; i < this._buildings.length; i++) {
+        const b = this._buildings[i];
+        if (!b) continue;
+        const topY = (b.wy || 0) + (b.fullHeight || 0);
+        if (topY >= 5.10) tallByCoord.set(`${b.gx},${b.gy}`, { b, topY });
+      }
+      let wireCnt = 0;
+      let spanCnt = 0;
+      let minWireY = Infinity;
+      let maxWireY = -Infinity;
+      const emitCatenaryCable = (x0, y0, z0, x1, y1, z1, sagM, radiusM, col) => {
+        const segs = 5;
+        for (let s = 0; s < segs; s++) {
+          const t0 = s / segs;
+          const t1 = (s + 1) / segs;
+          const ay = Math.max(4.55, lerp(y0, y1, t0) - Math.sin(t0 * Math.PI) * sagM);
+          const by = Math.max(4.55, lerp(y0, y1, t1) - Math.sin(t1 * Math.PI) * sagM);
+          if (ay < minWireY) minWireY = ay;
+          if (by < minWireY) minWireY = by;
+          if (ay > maxWireY) maxWireY = ay;
+          if (by > maxWireY) maxWireY = by;
+          const ax = lerp(x0, x1, t0);
+          const az = lerp(z0, z1, t0);
+          const bx = lerp(x0, x1, t1);
+          const bz = lerp(z0, z1, t1);
+          const segLen = Math.hypot(bx - ax, by - ay, bz - az);
+          if (segLen < 0.02) continue;
+          const pitch = Math.atan2(by - ay, Math.hypot(bx - ax, bz - az));
+          const wYaw = Math.atan2(-(bz - az), bx - ax);
+          ovWireMb.addCylinder(
+            (ax + bx) * 0.5,
+            (ay + by) * 0.5,
+            (az + bz) * 0.5,
+            radiusM,
+            radiusM,
+            segLen + 0.014,
+            'x',
+            4,
+            col,
+            { rotY: wYaw, rotZ: pitch, spec: 0.34 }
+          );
+        }
+        wireCnt++;
+      };
+      const seenPairs = new Set();
+      for (const recA of tallByCoord.values()) {
+        const bA = recA.b;
+        // Candidate street-crossing offsets (East, South, and slight street-intersection diagonals)
+        const dirs = [
+          [2, 0], [3, 0], [4, 0],
+          [0, 2], [0, 3], [0, 4],
+          [2, 1], [3, 1], [-2, 1], [1, 2], [1, 3]
+        ];
+        for (let di = 0; di < dirs.length; di++) {
+          const dx = dirs[di][0], dy = dirs[di][1];
+          const gxB = bA.gx + dx, gyB = bA.gy + dy;
+          const recB = tallByCoord.get(`${gxB},${gyB}`);
+          if (!recB) continue;
+          const bB = recB.b;
+          const pKey = bA.gx < bB.gx || (bA.gx === bB.gx && bA.gy < bB.gy)
+            ? `${bA.gx},${bA.gy}->${bB.gx},${bB.gy}`
+            : `${bB.gx},${bB.gy}->${bA.gx},${bA.gy}`;
+          if (seenPairs.has(pKey)) continue;
+
+          // Ensure all intermediate tiles are open street/yard (zero cables cutting through intermediate buildings!)
+          const steps = Math.max(Math.abs(dx), Math.abs(dy));
+          let blockedMid = false;
+          let hasRoadMid = false;
+          for (let st = 1; st < steps; st++) {
+            const mx = Math.round(bA.gx + (dx * st) / steps);
+            const my = Math.round(bA.gy + (dy * st) / steps);
+            if (this._buildingCutMap.has(`${mx},${my}`)) {
+              blockedMid = true;
+              break;
+            }
+            const mType = state.grid?.[my]?.[mx]?.type;
+            if (mType === 'road' || mType === 'bridge') hasRoadMid = true;
+          }
+          if (blockedMid || !hasRoadMid) continue;
+          seenPairs.add(pKey);
+
+          let ph = (((bA.gx * 73 + bA.gy * 131 + bB.gx * 59 + bB.gy * 97) ^ wireSeed) >>> 0);
+          ph = Math.imul(ph ^ (ph >>> 15), 0x2c1b3c6d) >>> 0;
+          // Deterministically keep ~68% of road-crossing upper-facade spans for organic urban density
+          if ((ph % 100) >= 68) continue;
+
+          const fsA = bA.facadeSpec || { cxOff: 0, czOff: 0, w: 1.60, d: 1.32 };
+          const fsB = bB.facadeSpec || { cxOff: 0, czOff: 0, w: 1.60, d: 1.32 };
+          const cxA = bA.wx + (fsA.cxOff || 0), czA = bA.wz + (fsA.czOff || 0);
+          const cxB = bB.wx + (fsB.cxOff || 0), czB = bB.wz + (fsB.czOff || 0);
+          const hwA = (fsA.w || 1.60) * 0.5, hdA = (fsA.d || 1.32) * 0.5;
+          const hwB = (fsB.w || 1.60) * 0.5, hdB = (fsB.d || 1.32) * 0.5;
+
+          const dirX = cxB - cxA, dirZ = czB - czA;
+          const dirLen = Math.hypot(dirX, dirZ) || 1;
+          const ux = dirX / dirLen, uz = dirZ / dirLen;
+          // Anchor flush onto the facing exterior wall of building A and building B
+          const pushWallPt = (cx, cz, hw, hd, sx, sz) => {
+            const tx = Math.abs(sx) > 1e-4 ? hw / Math.abs(sx) : 999;
+            const tz = Math.abs(sz) > 1e-4 ? hd / Math.abs(sz) : 999;
+            const tHit = Math.min(tx, tz);
+            return [cx + sx * tHit, cz + sz * tHit];
+          };
+          const [ax0, az0] = pushWallPt(cxA, czA, hwA, hdA, ux, uz);
+          const [bx0, bz0] = pushWallPt(cxB, czB, hwB, hdB, -ux, -uz);
+          const spanLen = Math.hypot(bx0 - ax0, bz0 - az0);
+          if (spanLen < 1.6 || spanLen > 9.2) continue;
+
+          const yAnchorA = clamp(recA.topY - 0.38 - ((ph % 3) * 0.14), 5.05, 6.35);
+          const yAnchorB = clamp(recB.topY - 0.38 - (((ph >>> 3) % 3) * 0.14), 5.05, 6.35);
+          const sagBase = clamp(spanLen * 0.056, 0.22, 0.42);
+          // Flush dark steel wall insulator brackets
+          ovWireMb.addBox(ax0, yAnchorA, az0, 0.09, 0.07, 0.09, bracketCol, { spec: 0.22 });
+          ovWireMb.addBox(bx0, yAnchorB, bz0, 0.09, 0.07, 0.09, bracketCol, { spec: 0.22 });
+          emitCatenaryCable(ax0, yAnchorA, az0, bx0, yAnchorB, bz0, sagBase, 0.0155, wireColMain);
+          // Paired secondary feeder line slightly offset on main orthogonal crossings
+          if ((dx === 0 || dy === 0) && ((ph >>> 6) % 3) !== 0) {
+            const perpX = -uz * 0.20, perpZ = ux * 0.20;
+            emitCatenaryCable(
+              ax0 + perpX,
+              Math.max(4.92, yAnchorA - 0.22),
+              az0 + perpZ,
+              bx0 + perpX,
+              Math.max(4.92, yAnchorB - 0.22),
+              bz0 + perpZ,
+              sagBase * 1.08,
+              0.0125,
+              wireColSub
+            );
+          }
+          spanCnt++;
+        }
+      }
+      const ovWiresArr = ovWireMb.build();
+      if (ovWiresArr && ovWiresArr.length > 0) {
+        this.cache.upload('prop:buildingOverheadWires', ovWiresArr);
+      }
+      this._overheadWiresTotalCount = wireCnt;
+      this._overheadWiresTelemetry = {
+        overheadWiresCount: wireCnt,
+        spansCount: spanCnt,
+        minWireHeightM: Number.isFinite(minWireY) ? +minWireY.toFixed(3) : 0,
+        maxWireHeightM: Number.isFinite(maxWireY) ? +maxWireY.toFixed(3) : 0
+      };
+    }
+
     this._initCrowFlock(state, wirePerchAnchors);
     this._staticFloatingObjectsCount = this._auditStaticFloatingMeshes(state, this._buildings, this._streetLamps);
     this._fpvObstacles = [
@@ -17365,18 +17683,21 @@ export class Renderer3D {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
         if (state.scenarioId === 'bakhmut') {
           const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + 0.158;
-          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.64, 0.74, 0.84], flatRecY - 0.002, 0.22, 0.028, 0.56);
-          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.07, 0.10], flatRecY - 0.001, 0.22, 0.104, 0.42);
-          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.46, 0.56, 0.66], flatRecY, 0.22, 0.066, 0.72);
+          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.54, 0.64, 0.74], flatRecY - 0.002, 0.22, 0.026, 0.50);
+          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.06, 0.09], flatRecY - 0.001, 0.22, 0.090, 0.28);
+          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.30, 0.38, 0.46], flatRecY, 0.22, 0.058, 0.46);
           this._bakhmutMoveCellTelemetry.innerMoveGridLinesCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.moveInnerGridSegmentsCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.outerPerimeterEdgesCount = reconPerimeterEdgesDrawn;
           this._bakhmutMoveCellTelemetry.perimeterVisible = reconPerimeterEdgesDrawn > 0;
-          this._bakhmutMoveCellTelemetry.outerPerimeterColor = [0.46, 0.56, 0.66];
-          this._bakhmutMoveCellTelemetry.outerPerimeterAlpha = 0.72;
+          this._bakhmutMoveCellTelemetry.perimeterThickWorld = 0.058;
+          this._bakhmutMoveCellTelemetry.outerPerimeterColor = [0.30, 0.38, 0.46];
+          this._bakhmutMoveCellTelemetry.outerPerimeterAlpha = 0.46;
           this._bakhmutMoveCellTelemetry.outerPerimeterMuted = true;
-          this._bakhmutMoveCellTelemetry.innerGridColor = [0.64, 0.74, 0.84];
-          this._bakhmutMoveCellTelemetry.innerGridAlpha = 0.56;
+          this._bakhmutMoveCellTelemetry.outerPerimeterFurtherMuted = true;
+          this._bakhmutMoveCellTelemetry.innerGridColor = [0.54, 0.64, 0.74];
+          this._bakhmutMoveCellTelemetry.innerGridAlpha = 0.50;
+          this._bakhmutMoveCellTelemetry.innerGridReadable = true;
           this._bakhmutMoveCellTelemetry.innerGridContrastImproved = true;
           this._bakhmutMoveCellTelemetry.movePerimeterBrokenCornersCount = lastFlatPerimBrokenCorners;
           this._bakhmutMoveCellTelemetry.movePerimeterHillSpikeCount = 0;
@@ -17500,20 +17821,20 @@ export class Renderer3D {
               }
             }
           }
-          // Stage 2.12g Node 1: Rebalanced move zone contrast — calm muted steel-blue outer perimeter
-          // paired with clearer, brighter interior cell grid lines (0 extra draw calls / shaders / GC!).
-          const OV_MOVE_BACK_DARK = [0.04, 0.07, 0.10];
-          const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
-          const OV_MOVE_INNER_GRID_STEEL = [0.64, 0.74, 0.84];
+          // Stage 2.12d Node 1: Further-muted calm dark-steel outer perimeter ([0.30, 0.38, 0.46], alpha 0.46, width 0.058)
+          // paired with balanced, crisp readable interior cell grid ([0.54, 0.64, 0.74], alpha 0.50, 0 extra draw calls / GC!).
+          const OV_MOVE_BACK_DARK = [0.04, 0.06, 0.09];
+          const OV_MOVE_PERIM_STEEL = [0.30, 0.38, 0.46];
+          const OV_MOVE_INNER_GRID_STEEL = [0.54, 0.64, 0.74];
           const flatMovePerimY = 0.158;
           let outerPerimeterEdgesCount = 0;
           let moveInnerGridSegmentsCount = 0;
           lastFlatPerimBrokenCorners = 0;
           if (movePerimPts.length > 0) {
-            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.028, 0.56);
-            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.106, 0.42);
+            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.002, 0.22, 0.026, 0.50);
+            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, 0.22, 0.090, 0.28);
             lastFlatPerimBrokenCorners = 0;
-            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.068, 0.72);
+            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, 0.22, 0.058, 0.46);
           }
           this._bakhmutMoveCellTelemetry = {
             innerMoveGridLinesCount: moveInnerGridSegmentsCount,
@@ -17521,13 +17842,15 @@ export class Renderer3D {
             squadCamGreenGridCount: 0,
             outerPerimeterEdgesCount,
             perimeterVisible: outerPerimeterEdgesCount > 0,
-            perimeterThickWorld: 0.068,
+            perimeterThickWorld: 0.058,
             flatPerimY: flatMovePerimY,
             outerPerimeterColor: OV_MOVE_PERIM_STEEL,
-            outerPerimeterAlpha: 0.72,
+            outerPerimeterAlpha: 0.46,
             outerPerimeterMuted: true,
+            outerPerimeterFurtherMuted: true,
             innerGridColor: OV_MOVE_INNER_GRID_STEEL,
-            innerGridAlpha: 0.56,
+            innerGridAlpha: 0.50,
+            innerGridReadable: true,
             innerGridContrastImproved: true,
             movePerimeterBrokenCornersCount: lastFlatPerimBrokenCorners,
             movePerimeterHillSpikeCount: 0,
@@ -23896,6 +24219,37 @@ export class Renderer3D {
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, streetWiresBuf);
       gl.drawArrays(gl.TRIANGLES, 0, streetWiresBuf.count);
+    }
+    // Stage 2.12d Node 2: Draw single static cached VBO for rare warm lit outer-city windows outside PO-2 fence (0 PointLights, 0 new shaders, 0 GC!)
+    const outerLitWinsBuf = this.cache._map.get('prop:outerLitWindows');
+    if (outerLitWinsBuf && outerLitWinsBuf.count > 0) {
+      gl.uniform1f(P.u.uMatHint, 1.0);
+      gl.uniform1f(P.u.uEmissive, 0.68);
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, outerLitWinsBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, outerLitWinsBuf.count);
+      gl.uniform1f(P.u.uEmissive, 0.0);
+      gl.uniform1f(P.u.uMatHint, 0.0);
+    }
+    // Stage 2.12d Node 3: Draw single static cached VBO for upper building-to-building overhead power lines;
+    // cleanly hidden whenever global cutaway СРЕЗ [B] is active so wires NEVER float in mid-air above sliced 1-story buildings!
+    const isGlobalCutawayNow = Boolean(
+      uiState?.globalCutawayActive ||
+      uiState?.buildingCutawayMode === 'always_low' ||
+      uiState?.roofCutMode === 'always_low'
+    );
+    const bldgWiresBuf = this.cache._map.get('prop:buildingOverheadWires');
+    if (bldgWiresBuf && bldgWiresBuf.count > 0 && !isGlobalCutawayNow) {
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, bldgWiresBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, bldgWiresBuf.count);
+      this._overheadWiresDrawnThisFrame = this._overheadWiresTotalCount || 0;
+      this._overheadWiresHiddenOnCutaway = false;
+    } else {
+      this._overheadWiresDrawnThisFrame = 0;
+      this._overheadWiresHiddenOnCutaway = Boolean(isGlobalCutawayNow && (this._overheadWiresTotalCount || 0) > 0);
     }
     const snowRimTerrain = this.cache._map.get('terrain:snowRim');
     if ((this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {
