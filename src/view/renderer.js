@@ -5603,10 +5603,10 @@ export class Renderer {
     // Clean circular matte tactical emblem (replaces NATO square box!)
     ctx.beginPath();
     ctx.arc(cx, cy, sz * 0.52, 0, Math.PI * 2);
-    ctx.fillStyle = isSel ? 'rgba(20, 34, 48, 0.96)' : 'rgba(9, 15, 22, 0.90)';
+    ctx.fillStyle = isSel ? 'rgba(18, 24, 32, 0.96)' : 'rgba(9, 15, 22, 0.90)';
     ctx.fill();
-    ctx.strokeStyle = isSel ? '#facc15' : (isPlayer ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)');
-    ctx.lineWidth = isSel ? 1.45 : 1.05;
+    ctx.strokeStyle = isSel ? '#E2E8F0' : (isPlayer ? 'rgba(56, 189, 248, 0.85)' : 'rgba(239, 68, 68, 0.88)');
+    ctx.lineWidth = isSel ? 1.25 : 1.05;
     ctx.stroke();
 
     const fg = isPlayer ? '#e8f4ff' : '#fecaca';
@@ -6456,36 +6456,9 @@ export class Renderer {
             ctx.save();
             ctx.lineJoin = 'round';
             ctx.lineCap = 'round';
-            // Stage 2.12v Node 2.2: Soft warm golden-amber radial underglow directly beneath the unit on the ground plane
-            // (fades cleanly before the outer white ring; automatically hidden during unit movement!).
-            let minOX = outX[0], maxOX = outX[0], minOY = outY[0], maxOY = outY[0];
-            for (let k = 1; k < N_RING; k++) {
-              if (outX[k] < minOX) minOX = outX[k];
-              if (outX[k] > maxOX) maxOX = outX[k];
-              if (outY[k] < minOY) minOY = outY[k];
-              if (outY[k] > maxOY) maxOY = outY[k];
-            }
-            const glowCx = (minOX + maxOX) * 0.5;
-            const glowCy = (minOY + maxOY) * 0.5;
-            const glowRx = Math.max(8, (maxOX - minOX) * 0.45);
-            const glowRy = Math.max(4, (maxOY - minOY) * 0.45);
-            ctx.save();
-            ctx.translate(glowCx, glowCy);
-            ctx.scale(glowRx * 0.96, glowRy * 0.96);
-            if (!this._cachedUnderGlowGrad || this._cachedUnderGlowCtx !== ctx) {
-              const g = ctx.createRadialGradient(0, 0, 0.06, 0, 0, 1.0);
-              g.addColorStop(0.0, 'rgba(255, 198, 76, 0.34)');
-              g.addColorStop(0.46, 'rgba(245, 166, 48, 0.16)');
-              g.addColorStop(0.82, 'rgba(230, 140, 36, 0.04)');
-              g.addColorStop(1.0, 'rgba(230, 140, 36, 0.0)');
-              this._cachedUnderGlowGrad = g;
-              this._cachedUnderGlowCtx = ctx;
-            }
-            ctx.fillStyle = this._cachedUnderGlowGrad;
-            ctx.beginPath();
-            ctx.arc(0, 0, 1.0, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.restore();
+            // Stage 2.13b Node 3: Muddy 2D radial amber fill removed so 3D soldier figures & wet asphalt stay 100% crystal-clear
+            // (flat ground-plane contact rim glow is rendered directly on the 3D asphalt surface beneath unit boots/tracks in renderer3d.js;
+            // outerR = 1.58 / 1.44 / 1.24 / 0.98 white selection ring radius preserved 1:1!).
 
             const traceOuterRing = () => {
               ctx.beginPath();
@@ -6672,7 +6645,7 @@ export class Renderer {
       const tagW = isBakhmutGraphiteAlly ? 28 : 26;
       const tagH = isEnemy ? 29 : (isBakhmutGraphiteAlly ? 25 : 19);
       const tagX = Math.round(sp.x - tagW * 0.5);
-      const tagY = by - tagH - 2;
+      const tagY = isEnemy ? (by - tagH - 2) : (by - tagH);
       if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
         markerStats.bakhmutGraphiteAllyBadgesCount = (markerStats.bakhmutGraphiteAllyBadgesCount || 0) + 1;
       }
@@ -6786,7 +6759,6 @@ export class Renderer {
         leftCandidates.push(tagX);
         rightCandidates.push(tagX + tagW);
         topCandidates.push(tagY);
-        if (isSel && !isEnemy) topCandidates.push(statusStackTopY - 18);
         if (!isEnemy && !def?.staticObj && !compactDimAlly) bottomCandidates.push(by + 17);
       }
       for (let ci = 0; ci < laidOutChips.length; ci++) {
@@ -6796,7 +6768,7 @@ export class Renderer {
         topCandidates.push(lc.y);
       }
       if (drillPips.totalPips > 0 && !uiState.cinemaDemoActive) {
-        topCandidates.push(statusStackTopY - (isSel && !isEnemy ? 26 : 10));
+        topCandidates.push(statusStackTopY - 10);
       }
       if (icoSz > 0) leftCandidates.push(Math.round(bx - icoSz - 4));
       if (fl) bottomCandidates.push(by + 12);
@@ -6882,49 +6854,30 @@ export class Renderer {
               c.stroke();
               markerStats.enemyBadgeStrokeColor = isFocusUnit ? '#FF4A4A' : '#e0312b';
             } else {
-              // Stage 2.12a Node 1.1: Active selected unit marker instantly highlighted in warm gold (#F5B942);
-              // unselected friendly markers keep strict uniform charcoal-white style with thin blue/steel left stripe.
-              if (isSel) {
-                const ptrTipY = statusStackTopY - 2.6;
-                c.beginPath();
-                c.moveTo(icx - 4.8, ptrTipY - 5.4);
-                c.lineTo(icx + 4.8, ptrTipY - 5.4);
-                c.lineTo(icx, ptrTipY);
-                c.closePath();
-                c.fillStyle = '#F5B942';
-                c.strokeStyle = 'rgba(8, 10, 14, 0.96)';
-                c.lineWidth = 1.1;
-                c.fill();
-                c.stroke();
-
-                roundRectPath(c, tagX - 1.5, tagY - 1.5, tagW + 3.0, tagH + 3.0, 3.4);
-                c.strokeStyle = 'rgba(245, 185, 66, 0.34)';
-                c.lineWidth = 2.4;
-                c.stroke();
-              }
+              // Stage 2.13b Node 3: Unified clean dark allied class badge without yellow selection frame or top yellow triangle
+              // (crisp 1px cool-white contour on selected unit, uniform blue-steel left stripe, 0 yellow pixels!).
               roundRectPath(c, tagX - 0.8, tagY - 0.8, tagW + 1.6, tagH + 1.6, 3.0);
               c.strokeStyle = 'rgba(6, 8, 12, 0.95)';
               c.lineWidth = 1.6;
               c.stroke();
               roundRectPath(c, tagX, tagY, tagW, tagH, 2.4);
               c.fillStyle = isSel
-                ? 'rgba(26, 23, 17, 0.98)'
+                ? 'rgba(18, 22, 28, 0.96)'
                 : (isAllyReadyAp ? 'rgba(16, 18, 22, 0.94)' : 'rgba(16, 18, 22, 0.84)');
               const allyStroke = isSel
-                ? '#F5B942'
+                ? '#E2E8F0'
                 : (isAllyReadyAp ? (isHoveredUnit ? '#CBD5E1' : '#586472') : '#38404A');
               c.strokeStyle = allyStroke;
-              c.lineWidth = isSel ? 1.85 : (isAllyReadyAp ? 1.2 : 1.0);
+              c.lineWidth = isSel ? 1.15 : (isAllyReadyAp ? 1.2 : 1.0);
               c.fill();
               c.stroke();
-              // Warm gold left stripe on active unit; thin blue/steel accent stripe on unselected allies
-              const stripeCol = isSel ? '#F5B942' : (isAllyReadyAp ? '#4B82C4' : '#3B4D61');
+              const stripeCol = isSel ? '#60A5FA' : (isAllyReadyAp ? '#4B82C4' : '#3B4D61');
               c.fillStyle = stripeCol;
-              c.fillRect(tagX + 0.8, tagY + 1.6, isSel ? 2.6 : 2.2, tagH - 3.2);
+              c.fillRect(tagX + 0.8, tagY + 1.6, 2.2, tagH - 3.2);
               if (isSel) {
                 markerStats.allyActiveStrokeColor = allyStroke;
                 markerStats.allyLeftStripeColor = stripeCol;
-                markerStats.activeUnitMarkerGold = true;
+                markerStats.activeUnitMarkerGold = false;
               } else if (isAllyReadyAp) {
                 markerStats.allyBadgeStrokeColor = allyStroke;
                 markerStats.allyLeftStripeColor = stripeCol;
@@ -7310,13 +7263,14 @@ export class Renderer {
             const nowMsP = performance.now();
             const dmgFlashP = uiState?.recentDamageFlashes?.get?.(u.uid);
             const hasFlashP = Boolean(dmgFlashP && dmgFlashP.expiresAtMs > nowMsP && curHpP < dmgFlashP.hpBefore);
-            c.fillStyle = 'rgba(8, 10, 14, 0.94)';
+            // Stage 2.13b-fix Node 3: Dock HP bar flush against lower edge of allied tactical badge with crisp dark #0B1018 frame (0 yellow!)
+            c.fillStyle = '#0B1018';
+            c.fillRect(hpBarOuterX - 1, by - 1, hpBarOuterW + 2, 6);
+            c.fillStyle = 'rgba(11, 16, 24, 0.98)';
             c.fillRect(hpBarOuterX, by, hpBarOuterW, 4);
-            if (isSel && state.scenarioId !== 'bakhmut_polygon') {
-              c.strokeStyle = '#F5B942';
-              c.lineWidth = 1.0;
-              c.strokeRect(hpBarOuterX + 0.5, by + 0.5, hpBarOuterW - 1, 3);
-            }
+            c.strokeStyle = '#0B1018';
+            c.lineWidth = 1.0;
+            c.strokeRect(hpBarOuterX - 0.5, by - 0.5, hpBarOuterW + 1, 5);
             if (hpW > 0) {
               c.fillStyle = isAllyExhaustedOrDef ? '#94A3B8' : '#F8FAFC';
               c.fillRect(hpBarOuterX + 1, by + 1, hpW, 2);
@@ -7544,7 +7498,7 @@ export class Renderer {
             alpha: 0.96,
             text: label,
             bg: 'rgba(11, 16, 22, 0.95)',
-            border: u.team === 'player' ? (isSel ? '#E2A028' : 'rgba(56, 189, 248, 0.85)') : 'rgba(239, 68, 68, 0.88)',
+            border: u.team === 'player' ? (isSel ? '#E2E8F0' : 'rgba(56, 189, 248, 0.85)') : 'rgba(239, 68, 68, 0.88)',
             fg: u.team === 'player' ? '#ffffff' : '#fecaca',
             font: 'bold 13px system-ui, -apple-system, sans-serif'
           });
@@ -7611,7 +7565,7 @@ export class Renderer {
       const hxB = state.hoverTile.x;
       const hyB = state.hoverTile.y;
       const hTileB = getTile(state, hxB, hyB);
-      if (hTileB && (hTileB.type === 'building' || hTileB.type === 'ruins') && !getUnitAt(state, hxB, hyB)) {
+      if (state.scenarioId !== 'bakhmut' && hTileB && (hTileB.type === 'building' || hTileB.type === 'ruins') && !getUnitAt(state, hxB, hyB)) {
         let isReachableBldg = false;
         const moves = state.highlights.move;
         for (let mi = 0; mi < moves.length; mi++) {
@@ -8680,7 +8634,7 @@ export class Renderer {
       const bObj = this.renderer3d?._buildings?.find((it) => it && it.gx === inaccBldg.x && it.gy === inaccBldg.y);
       const liftY = bObj ? Math.min((bObj.fullHeight || 1.9) + 0.25, 2.45) : 1.75;
       const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
-      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut' && !this.renderer3d?.isSquadCamActive?.());
+      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut');
       if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
         const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
         const isAllyBldg = inaccBldg.kind === 'building_ally';
@@ -8718,7 +8672,7 @@ export class Renderer {
       isInBounds(state, blkTile.x, blkTile.y)
     ) {
       const bPt = this.renderer3d.projectTileToScreen(state, blkTile.x, blkTile.y, 0.72);
-      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut' && !this.renderer3d?.isSquadCamActive?.());
+      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut');
       if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
         const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked', blkTile.params || {});
         const isAllyOcc = blkTile.kind === 'ally_occupied';

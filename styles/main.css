@@ -14371,6 +14371,23 @@ button, select {
 #game-screen.hud-6a #click-feedback-toast.is-below-mode-banner {
   top: 112px !important;
 }
+#game-screen.hud-6a #hover-warn-pill:not(.is-tile-anchor) {
+  position: absolute !important;
+  top: 80px !important;
+  left: 50% !important;
+  right: auto !important;
+  bottom: auto !important;
+  transform: translateX(-50%) !important;
+  z-index: 45 !important;
+  pointer-events: none !important;
+}
+#game-screen.hud-6a #hover-warn-pill.is-tile-anchor {
+  position: absolute !important;
+  right: auto !important;
+  bottom: auto !important;
+  z-index: 44 !important;
+  pointer-events: none !important;
+}
 
 #game-screen.hud-6a #game-body {
   flex: 1 1 auto;
@@ -16691,7 +16708,8 @@ button, select {
   .hud6a-enemy-turn-banner,
   #game-screen.hud-6a #mode-banner,
   #game-screen.hud-6a #enemy-turn-banner,
-  #game-screen.hud-6a #click-feedback-toast {
+  #game-screen.hud-6a #click-feedback-toast,
+  #game-screen.hud-6a #hover-warn-pill:not(.is-tile-anchor) {
     top: 77px !important;
   }
   #game-screen.hud-6a #click-feedback-toast.is-below-mode-banner {

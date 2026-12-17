@@ -13294,7 +13294,7 @@ export class GameLoop {
     // (clear AP cost e.g. "2 ОД" / "2 AP", plus ONE muted crimson warning icon when passing through intercept — zero yellow triangle, zero duplicate plaques!)
     if (su && su.alive && s.activeTeam === 'player') {
       const suDef = getUnitType(su.typeId);
-      const projTile = this.renderer?.renderer3d?.projectTileToScreen?.(s, x, y, 0.35);
+      const projTile = this.renderer?.renderer3d?.projectTileToScreen?.(s, x, y, 0.05);
       const sx = (projTile && projTile.visible) ? Math.round(projTile.x) : (this._lastHoverScreen?.x ?? 200);
       const sy = (projTile && projTile.visible) ? Math.round(projTile.y) : (this._lastHoverScreen?.y ?? 180);
       const hs = this.uiState.hoverSafety;
@@ -13321,23 +13321,33 @@ export class GameLoop {
         (Array.isArray(this.uiState.hoverOverwatchThreats) && this.uiState.hoverOverwatchThreats.length > 0) ||
         pathUnderIntercept
       );
+      const inaccHov = this.uiState.hoverInaccessibleBuilding;
+      const blkHov = this.uiState.hoverBlockedTile;
+      const hoverRefusalTxt = (inaccHov && inaccHov.x === x && inaccHov.y === y && inaccHov.textKey)
+        ? t(s.lang, inaccHov.textKey, inaccHov.params || {})
+        : (blkHov && blkHov.x === x && blkHov.y === y && blkHov.kind !== 'ally_occupied')
+          ? t(s.lang, blkHov.reasonKey || 'hover.tile_blocked', blkHov.params || {})
+          : '';
       this.uiState._cursorApPillActive = false;
       this.uiState._cursorApPillDanger = false;
       if (radioAttackJammed) {
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_attack'), 'ew', { dangerIcon: false });
+        this.ui.updateHoverWarning(0, 0, t(s.lang, 'warn.ew_attack'), 'ew', { dangerIcon: false, anchorAtTile: false });
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
-        this.ui.updateHoverWarning(sx, sy, t(s.lang, 'warn.ew_dome'), 'ew', { dangerIcon: false });
-      } else if (showCursorAp) {
+        this.ui.updateHoverWarning(0, 0, t(s.lang, 'warn.ew_dome'), 'ew', { dangerIcon: false, anchorAtTile: false });
+      } else if (showCursorAp && projTile && projTile.visible) {
         const displayCost = Number.isInteger(routeApCost) ? routeApCost : Number(routeApCost.toFixed(1));
         const pillText = t(s.lang, 'telemetry.move_cost_hint', { cost: displayCost });
-        // Stage 5.14 Node 3.1: Unified strict dark-matte neutral tactical badge for all AP costs (1/2/4 AP);
-        // intercept danger adds strictly the single restrained red icon inside the same neutral badge!
+        // Stage 2.13b-fix3 Node 3: Short AP price pill ("1–5 ОД") anchored strictly above the projected 3D tile center (0 cursor jitter!)
         const pillTone = 'ap';
-        this.ui.updateHoverWarning(sx, sy, pillText, pillTone, { dangerIcon: routeDangerous });
+        this.ui.updateHoverWarning(sx, sy, pillText, pillTone, { dangerIcon: routeDangerous, anchorAtTile: true });
         this.uiState._cursorApPillActive = true;
         this.uiState._cursorApPillText = pillText;
         this.uiState._cursorApPillTone = pillTone;
         this.uiState._cursorApPillDanger = routeDangerous;
+      } else if (hoverRefusalTxt) {
+        // Stage 2.13b-fix3 Node 3: All hover refusal/blocked messages go strictly to the fixed top slot below the compass!
+        this.uiState._cursorApPillText = '';
+        this.ui.updateHoverWarning(0, 0, hoverRefusalTxt, 'danger', { dangerIcon: false, anchorAtTile: false });
       } else {
         this.uiState._cursorApPillText = '';
         this.ui.updateHoverWarning(0, 0, '');

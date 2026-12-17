@@ -325,6 +325,14 @@ export class UIManager {
       const pEl = this._el('praise-toast');
       if (pEl) pEl.classList.add('hidden');
     }
+    if (keepId !== 'hover-warn-pill') {
+      const hp = this._el('hover-warn-pill');
+      if (hp && !hp.classList.contains('hidden')) {
+        hp.classList.add('hidden');
+        this._hoverPillLastSig = 'hidden';
+        if (this._hoverPillState) this._hoverPillState.visible = false;
+      }
+    }
     if (keepId !== 'click-feedback-toast') {
       if (this._clickToastTimer) {
         clearTimeout(this._clickToastTimer);
@@ -634,7 +642,7 @@ export class UIManager {
     this._el('click-feedback-toast')?.classList.add('hidden');
   }
 
-  updateHoverWarning(screenX, screenY, text = '', tone = 'danger', opts = null) {
+  updateHoverWarning(_screenX, _screenY, text = '', tone = 'danger', opts = null) {
     const pill = this._el('hover-warn-pill');
     const wrap = this._el('cv-wrap');
     if (!pill || !wrap) return;
@@ -647,7 +655,12 @@ export class UIManager {
     });
     const cleanText = text ? String(text).replace(/⚠/g, '').trim() : '';
     const dangerIcon = Boolean(opts?.dangerIcon);
-    if (!cleanText && !dangerIcon) {
+    const competingTopBannerVisible = Boolean(
+      !this._el('click-feedback-toast')?.classList.contains('hidden') ||
+      !this._el('mode-banner')?.classList.contains('hidden') ||
+      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden')
+    );
+    if ((!cleanText && !dangerIcon) || competingTopBannerVisible) {
       if (this._hoverPillLastSig !== 'hidden') {
         pill.classList.add('hidden');
         this._hoverPillLastSig = 'hidden';
@@ -673,23 +686,37 @@ export class UIManager {
       this._hoverPillLbl = pill.querySelector('.hwp-lbl');
       this._hoverPillInit = true;
     }
+    // Stage 2.13b-fix3 Node 3: Split mode strictly:
+    //   - Short AP price pill ("1–5 ОД") with `opts.anchorAtTile === true`: anchored cleanly above projected 3D tile center (0 cursor jitter!)
+    //   - ALL refusal / warning / EW / blocked texts: strictly fixed centered top slot below compass (top: 80px on 1080p / 77px on 720p, left: 50%)!
+    const anchorAtTile = Boolean(opts?.anchorAtTile && Number.isFinite(_screenX) && Number.isFinite(_screenY));
     const wrapW = wrap.clientWidth || 1280;
     const wrapH = wrap.clientHeight || 720;
-    const estW = Math.max(46, cleanText.length * 7 + (dangerIcon ? 26 : 16));
-    const estH = 22;
-    const minSafeTop = wrapH <= 760 ? 77 : 80;
-    const maxSafeRight = (screenY ?? 180) < 260 ? wrapW - estW - 220 : wrapW - estW - 10;
-    const left = Math.round(Math.max(14, Math.min(Math.max(14, maxSafeRight), (screenX ?? wrapW * 0.5) + 14)));
-    const top = Math.round(Math.max(minSafeTop, Math.min(wrapH - estH - 96, (screenY ?? 180) - estH - 14)));
-    const sig = `vis|${cleanText}|${tone}|${dangerIcon ? 1 : 0}|${left}|${top}`;
+    const minSafeTop = wrapH <= 760 ? 84 : 88;
+    const tileLeft = anchorAtTile ? Math.round(Math.max(44, Math.min(wrapW - 44, _screenX))) : 0;
+    const tileTop = anchorAtTile ? Math.round(Math.max(minSafeTop, Math.min(wrapH - 104, _screenY - 28))) : 0;
+    const sig = anchorAtTile
+      ? `tile|${cleanText}|${tone}|${dangerIcon ? 1 : 0}|${tileLeft}|${tileTop}`
+      : `top|${cleanText}|${tone}|${dangerIcon ? 1 : 0}`;
     if (sig === this._hoverPillLastSig) return;
     this._hoverPillLastSig = sig;
     if (this._hoverPillLbl) this._hoverPillLbl.textContent = cleanText;
     if (this._hoverPillIco) this._hoverPillIco.classList.toggle('hidden', !dangerIcon);
-    pill.className = `tone-${tone}${dangerIcon ? ' has-danger-ico' : ''}`;
+    pill.className = `tone-${tone}${dangerIcon ? ' has-danger-ico' : ''}${anchorAtTile ? ' is-tile-anchor' : ''}`;
     pill.classList.remove('hidden');
-    pill.style.left = `${left}px`;
-    pill.style.top = `${top}px`;
+    if (anchorAtTile) {
+      pill.style.left = `${tileLeft}px`;
+      pill.style.top = `${tileTop}px`;
+      pill.style.right = '';
+      pill.style.bottom = '';
+      pill.style.transform = 'translateX(-50%)';
+    } else {
+      pill.style.left = '';
+      pill.style.right = '';
+      pill.style.top = '';
+      pill.style.bottom = '';
+      pill.style.transform = '';
+    }
     st.visible = true;
     st.text = cleanText;
     st.tone = tone;
