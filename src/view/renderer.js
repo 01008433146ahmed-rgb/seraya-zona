@@ -7685,33 +7685,7 @@ export class Renderer {
             c.restore();
           }
 
-          if (fl) {
-            const fy = by + 6.5;
-            const totalW = bw;
-            const walkW = fl.hasMana ? Math.floor(totalW * 0.50) - 1 : totalW;
-            const manaW = fl.hasMana ? totalW - walkW - 2 : 0;
-            // Soft pill backdrop for AP / BK bar so indicators integrate smoothly into 3D scene
-            c.fillStyle = 'rgba(8, 13, 21, 0.74)';
-            roundRectPath(c, bx - 1.5, fy - 0.5, totalW + 3, 5.6, 2.5);
-            c.fill();
-            const wSegW = Math.max(2, (walkW - (fl.maxWalk - 1)) / fl.maxWalk);
-            for (let s = 0; s < fl.maxWalk; s++) {
-              const sxSeg = bx + s * (wSegW + 1);
-              c.fillStyle = s < fl.curWalk ? '#34d399' : 'rgba(51, 65, 85, 0.55)';
-              roundRectPath(c, sxSeg, fy + 0.6, wSegW, 3.4, 1.4);
-              c.fill();
-            }
-            if (fl.hasMana && fl.maxMana > 0) {
-              const mx0 = bx + walkW + 2;
-              const mSegW = Math.max(2, (manaW - (fl.maxMana - 1)) / fl.maxMana);
-              for (let s = 0; s < fl.maxMana; s++) {
-                const sxSeg = mx0 + s * (mSegW + 1);
-                c.fillStyle = s < fl.curMana ? '#38bdf8' : 'rgba(30, 58, 138, 0.45)';
-                roundRectPath(c, sxSeg, fy + 0.6, mSegW, 3.4, 1.4);
-                c.fill();
-              }
-            }
-          }
+          // Stage 2.15a-fix Node 2: Removed legacy blue mana/armor bar under unit HP so vehicles show ONLY honest curHp/maxHp!
 
           if (uArts.attackArtifact || uArts.defenseArtifact) {
             let ax = bx + bw + 5;
@@ -8262,6 +8236,9 @@ export class Renderer {
           'target.blocked_range';
         const bTxt = t(lang, rKey, bg.reasonParams || {});
         blockedTargetTooltipRendered = bTxt;
+        // Stage 2.15a Node 3: Never duplicate 2D-Canvas refusal plate while DOM #click-feedback-toast is visible!
+        const domToastOpen = typeof document !== 'undefined' && !document.getElementById('click-feedback-toast')?.classList.contains('hidden');
+        if (domToastOpen) continue;
         const isEw = bg.reason === 'ew_blocked';
         const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
         const isRangeOrLos = bg.reason === 'out_of_range' || bg.reason === 'too_close' || bg.reason === 'no_los';
@@ -9896,12 +9873,22 @@ export class Renderer {
         ctx.textBaseline = 'middle';
         ctx.fillText(ft.text, drawX, drawY + 0.5);
       } else {
-        ctx.font = 'bold 15px system-ui, -apple-system, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillStyle = 'rgba(0,0,0,0.75)';
-        ctx.fillText(ft.text, drawX + 1, drawY + 1);
+        // Stage 2.15a Node 3: Render floating status pills ("ОБОРОНА ✓" / "DEFENSE ✓" etc.) on compact dark #0B1018 badge with 1px border
+        ctx.font = '800 12.5px system-ui, -apple-system, sans-serif';
+        const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
+        const th = 22;
+        ctx.fillStyle = ft.bgColor || 'rgba(11, 16, 24, 0.90)';
+        ctx.beginPath();
+        if (ctx.roundRect) ctx.roundRect(drawX - tw * 0.5, drawY - th * 0.5, tw, th, 4);
+        else ctx.rect(drawX - tw * 0.5, drawY - th * 0.5, tw, th);
+        ctx.fill();
+        ctx.strokeStyle = ft.borderColor || ft.color || 'rgba(245, 185, 66, 0.78)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
         ctx.fillStyle = ft.color || '#fef08a';
-        ctx.fillText(ft.text, drawX, drawY);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(ft.text, drawX, drawY + 0.5);
       }
       ctx.restore();
     }

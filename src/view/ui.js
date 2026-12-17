@@ -575,8 +575,17 @@ export class UIManager {
     const wrap = this._el('cv-wrap');
     if (!wrap) return;
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
-    // Single-banner coordinator: dismiss competing toasts/radio banners so banners NEVER stack!
+    // Single-banner coordinator: dismiss competing toasts/radio banners AND top hover-warn-pill so banners NEVER stack!
     this.dismissCompetingBanners('click-feedback-toast');
+    const hovPill = this._el('hover-warn-pill');
+    if (hovPill && !hovPill.classList.contains('hidden')) {
+      hovPill.classList.add('hidden');
+      this._hoverPillLastSig = 'hidden';
+      if (this._hoverPillState) {
+        this._hoverPillState.visible = false;
+        this._hoverPillState.text = '';
+      }
+    }
     const dur = Math.max(900, Math.min(4200, Number(durationMs) || 2100));
     if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
       if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
@@ -5257,25 +5266,26 @@ export class UIManager {
       const inSqCamStrip = Boolean(uiState?.squadCamActive);
       let shown = mobileSquads;
       if (inSqCamStrip && sel) {
-        // Stage 2.7b Node 3.1: Unified compact 4-card SquadCam strip across ALL classes (including tank under "125-мм пушка"):
-        // always keep selected squad + up to 3 closest mobile allies (preferring ready AP > 0 on ties), sorted in canonical strip order.
+        // Stage 2.15a Node 1: In SquadCam keep selected squad + ONLY close-range frontline combat neighbors (Chebyshev <= 3),
+        // strictly excluding rear fire-support/EW/UAV crews (mor, art, mrl, ew, uav, fpv, etc.) unless selected directly.
+        const REAR_SUPPORT_SET = new Set(['mor', 'mrl', 'art', 'ew', 'rer_station', 'uav', 'fpv', 'fpv_fiber', 'rec', 'bmb', 'aid', 'supply_truck']);
         const maxSqCards = 4;
-        if (mobileSquads.length > maxSqCards) {
-          const pickedSet = new Set([sel.uid]);
-          const others = [];
-          for (let oi = 0; oi < mobileSquads.length; oi++) {
-            const item = mobileSquads[oi];
-            if (item.u.uid === sel.uid) continue;
-            const chebD = Math.max(Math.abs(item.u.x - sel.x), Math.abs(item.u.y - sel.y));
-            const zeroApPen = Math.floor((item.u.ap || 0) + 1e-6) > 0 ? 0 : 1;
-            others.push({ item, chebD, zeroApPen });
-          }
-          others.sort((a, b) => (a.chebD - b.chebD) || (a.zeroApPen - b.zeroApPen) || (a.item.idx1 - b.item.idx1));
-          for (let pi = 0; pi < others.length && pickedSet.size < maxSqCards; pi++) {
-            pickedSet.add(others[pi].item.u.uid);
-          }
-          shown = mobileSquads.filter(({ u }) => pickedSet.has(u.uid));
+        const pickedSet = new Set([sel.uid]);
+        const others = [];
+        for (let oi = 0; oi < mobileSquads.length; oi++) {
+          const item = mobileSquads[oi];
+          if (item.u.uid === sel.uid) continue;
+          if (REAR_SUPPORT_SET.has(String(item.u.typeId || '').toLowerCase())) continue;
+          const chebD = Math.max(Math.abs(item.u.x - sel.x), Math.abs(item.u.y - sel.y));
+          if (chebD > 3) continue;
+          const zeroApPen = Math.floor((item.u.ap || 0) + 1e-6) > 0 ? 0 : 1;
+          others.push({ item, chebD, zeroApPen });
         }
+        others.sort((a, b) => (a.chebD - b.chebD) || (a.zeroApPen - b.zeroApPen) || (a.item.idx1 - b.item.idx1));
+        for (let pi = 0; pi < others.length && pickedSet.size < maxSqCards; pi++) {
+          pickedSet.add(others[pi].item.u.uid);
+        }
+        shown = mobileSquads.filter(({ u }) => pickedSet.has(u.uid));
       } else if (shown.length > 14) {
         // Keep selected squad guaranteed visible within the compact 14-icon baseline strip
         const selIdx = sel ? shown.findIndex(({ u }) => u.uid === sel.uid) : -1;
@@ -5494,15 +5504,19 @@ export class UIManager {
           const isUnlimited = Boolean(HQ_SUPPORT?.[hd.id]?.unlimited);
           const isActiveHq = state.activeActionMode === hd.id;
           const canUse = canPlayerAct && (isUnlimited || ch > 0) && cd === 0 && (hd.id !== 'hq_resupply' || anyNeedsResupply);
-          btn.disabled = !canUse && !isActiveHq;
+          const isVisDisabled = !canUse && !isActiveHq;
+          // Stage 2.15a Node 2: Keep click events alive via .is-disabled + aria-disabled so clicking dimmed buttons shows localized refusal reason!
+          btn.disabled = false;
+          btn.classList.toggle('is-disabled', isVisDisabled);
+          btn.setAttribute('aria-disabled', isVisDisabled ? 'true' : 'false');
           btn.classList.toggle('is-active', isActiveHq);
           btn.classList.toggle('is-ready', canUse && !isActiveHq);
           btn.classList.toggle('is-cd', cd > 0);
           btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
-            btn.classList.toggle('is-sat-ready', canUse);
+            btn.classList.remove('is-sat-ready');
           } else if (hd.id === 'hq_resupply') {
-            btn.classList.toggle('is-sup-ready', canUse && anyNeedsResupply);
+            btn.classList.remove('is-sup-ready');
           }
           btn.setAttribute('aria-pressed', isActiveHq ? 'true' : 'false');
           const tip = t(lang, hd.tipKey);
@@ -5529,13 +5543,14 @@ export class UIManager {
             }
           }
           if (cntEl) {
+            const cdUnit = lang === 'ru' ? 'х' : 't';
             if (hd.id === 'hq_satellite') {
               const maxSatCh = Math.max(ch, st.maxCharges || HQ_SUPPORT?.hq_satellite?.initialCharges || 4);
-              cntEl.textContent = cd > 0 ? `${cd}t` : `${ch}/${maxSatCh}`;
+              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : `${ch}/${maxSatCh}`;
             } else if (isUnlimited) {
-              cntEl.textContent = cd > 0 ? `${cd}t` : '∞';
+              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : '∞';
             } else {
-              cntEl.textContent = cd > 0 ? `${cd}t` : String(ch);
+              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : String(ch);
             }
           }
         }
@@ -5711,6 +5726,14 @@ export class UIManager {
           const tg = validTgs[ti];
           const eu = getUnitAt(state, tg.x, tg.y);
           if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
+            // Stage 2.15a Node 2: Strictly exclude fogged enemies and unrevealed building ambushes from "ЦЕЛЬ N" count!
+            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
+            const isHiddenAmbushOrFog = !eu.spotted && (
+              fogTile === 1 ||
+              eu.concealedFor?.player === true ||
+              (eu.ambushMode && !eu.ambushRevealed)
+            );
+            if (isHiddenAmbushOrFog) continue;
             tgtCount++;
           }
         }
@@ -5850,12 +5873,12 @@ export class UIManager {
             (sel && expAimUid === sel.uid && expAimSlot === wd.id))
         );
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
-        // Stage 2.12b Node 1 + 2.13a Node 1: Honest weapon readiness highlighting & strict AP/ammo/battery lock!
-        // Disabled/low-AP tiles NEVER light up active/bright; hidden non-assault slots stay disabled & unfocusable.
-        const showGoldActive = Boolean(!isCardDisabled && (isReadyTarget || isExplicitManualAim));
+        // Stage 2.15a Node 2: Amber active border ONLY when explicitly aiming (isExplicitManualAim); ready targets keep clean steel frame + white icon!
+        const showGoldActive = Boolean(!isCardDisabled && isExplicitManualAim);
         const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', showGoldActive);
         card.classList.toggle('is-selected-slot', isAct);
+        card.classList.toggle('is-disabled', isCardDisabled || isNoTargetDirect);
         card.classList.toggle('is-no-ap', !wChk.ok || !canQueryTargets);
         card.classList.toggle('is-no-target', isNoTargetDirect);
         card.classList.toggle('is-area-weapon', isManualAreaWeapon);
@@ -5879,7 +5902,8 @@ export class UIManager {
         if (tgtEl) {
           tgtEl.classList.toggle('hidden', !isReadyTarget);
           tgtEl.classList.remove('is-no-battery');
-          tgtEl.textContent = isReadyTarget ? t(lang, 'hud6a.w_target_fmt', { n: tgtCount }) : '';
+          // Stage 2.15a-fix Node 3: Compact target counter "⌖1" (zero wide orange "ЦЕЛЬ: 1" pill overlapping hotkeys/ammo!)
+          tgtEl.textContent = isReadyTarget ? `⌖${tgtCount}` : '';
         }
         const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
         const apEl = this._el(`hud6a-w-${wd.id}-ap`);
@@ -10720,11 +10744,11 @@ export class UIManager {
         this.toggleSquadDossier(uid);
       }
     });
-    // Left Rail HQ Support Panel: delegated click listener
+    // Left Rail HQ Support Panel: delegated click listener (allow .is-disabled clicks through so toggleHqMode emits localized refusal!)
     this._el('hud6a-hq')?.addEventListener('click', (e) => {
       e.stopPropagation();
       const btn = e.target?.closest?.('.hud6a-hq-btn');
-      if (!btn || btn.disabled) return;
+      if (!btn) return;
       const hqId = btn.dataset.hq;
       if (!hqId) return;
       btn.blur?.();

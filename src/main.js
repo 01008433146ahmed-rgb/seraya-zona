@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, SUPPORTED_LANGS } from './i18n.js';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -7057,7 +7058,22 @@ export class GameLoop {
       this.cancelActionMode();
       return;
     }
-    if (!this._canUseHq(supportId)) return;
+    if (!this._canUseHq(supportId)) {
+      // Stage 2.15a Node 2: Clicking a dimmed/unavailable HQ button emits a clear localized reason in the single top slot!
+      const lang = this.state.lang || 'ru';
+      const hqSt = this.state.hqSupport?.player?.[supportId] || {};
+      const cd = Math.max(0, hqSt.cooldownLeft || 0);
+      const ch = Math.max(0, hqSt.charges || 0);
+      soundEngine.playUiClick?.();
+      if (cd > 0) {
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.hq_cd_refusal', { n: cd }), '', 'warn', 2200);
+      } else if (supportId === 'hq_resupply') {
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.hq_sup_full'), '', 'warn', 2200);
+      } else if (!def.unlimited && ch <= 0) {
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.hq_no_charges'), '', 'warn', 2200);
+      }
+      return;
+    }
     if (supportId === 'hq_resupply') {
       const eligible = CombatSystem.getHqResupplyTargets(this.state, 'player');
       if (eligible.length === 0) {
@@ -8236,7 +8252,12 @@ export class GameLoop {
           setActionMode(this.state, 'normal');
           this._selectTurnStartSquad(this.state);
           try {
+            // Stage 2.15a Node 3: Clear stale previous-turn refusal banners on Turn 2+ start and refresh hover with restored AP!
+            this.ui?.hideClickFeedback?.();
+            this.ui?.updateHoverWarning?.(0, 0, '');
+            this._lastHoverKey = '';
             this._recomputeHighlights();
+            this._updateHoverContext();
             this._restorePlayerTurnHudAndInputs();
             this.ui.updateHud(this.state, this.uiState);
           } catch (_) {}
@@ -9779,7 +9800,15 @@ export class GameLoop {
           }
           soundEngine.playResupply?.();
           this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.hq_resupplied'), 'green', 1700);
-          const uName = t(lang, getUnitType(clickedUnit.typeId)?.nameKey || clickedUnit.typeId);
+          const csKey = getCallsignKeyForType(clickedUnit.typeId);
+          const sameGroup = (s.units || [])
+            .filter((pu) => pu && pu.alive && pu.team === 'player' && !getUnitType(pu.typeId)?.staticObj && getCallsignKeyForType(pu.typeId) === csKey)
+            .sort((a, b) => (a.uid || 0) - (b.uid || 0));
+          const csIdx1 = Math.max(1, sameGroup.findIndex((pu) => pu.uid === clickedUnit.uid) + 1);
+          const csBase = t(lang, csKey);
+          const csTag = sameGroup.length > 1 ? `${csBase}-${csIdx1}` : csBase;
+          const uClass = t(lang, getUnitType(clickedUnit.typeId)?.nameKey || clickedUnit.typeId);
+          const uName = `${csTag} (${uClass})`;
           this.ui?.showClickFeedback?.(null, null, t(lang, 'log.ev.hq_resupply', { unit: uName }), '', 'ok', 2200);
           this._pushCombatLog({ x, y, kind: 'heal', key: 'log.ev.hq_resupply', params: { unit: uName } });
           this.uiState.abilityZone = null;
