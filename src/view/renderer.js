@@ -5826,6 +5826,8 @@ export class Renderer {
       visibleEnemies: 0,
       visibleEnemiesInBuildings: 0,
       visibleAllies: 0,
+      squadCamAlliedBadgesCount: 0,
+      overviewAlliedBadgesCount: 0,
       enemyBadges: [],
       allyTankAmbushPills: 0,
       holdingPositionBadgesCount: 0,
@@ -6573,6 +6575,15 @@ export class Renderer {
       }
 
       // Stage 2.12a Node 1.2: Removed blue dashed ground circle under units in Defense (blueDefenseRingCount = 0).
+      // Stage 2.12z Node 3: In SquadCam, hide floating overhead badges (class icon + HP bar) for ALL allied squads
+      // (including active squad — info is in bottom HUD card & strip) so badges never project onto the street/white reticle;
+      // preserve enemy shields/ambush icons in SquadCam and ALL allied/enemy badges in Overview!
+      if (isSquadCamNow && !isEnemy) {
+        continue;
+      }
+      if (!isSquadCamNow && !isEnemy) {
+        markerStats.overviewAlliedBadgesCount++;
+      }
 
       const isFocusUnit = isSel || isHoveredUnit;
       const isBakhmutGraphiteAlly = Boolean(!isEnemy && state.scenarioId !== 'bakhmut_polygon');
@@ -8832,34 +8843,67 @@ export class Renderer {
     }
 
     // 3a. Step 3.1/4 Unified Deterministic 2D Plate AABB Collision Resolution + Z-Top Hover Fire Card + Isolated Top EW Banner!
-    const fixedObstacles = [];
+    // Stage 2.12z Node 1: Cache DOM getBoundingClientRect() obstacles (refreshed on resize, pill visibility flip, or 350ms TTL)
+    // to eliminate forced synchronous layout reflows on every 60fps frame during SquadCam hover & AI turn!
+    let fixedObstacles = [];
     let victoryPillClearOfCmdBar = true;
     let lowestTopPillBottomCanvasY = 44;
     let victoryPillBottomCanvasY = 44;
     if (typeof document !== 'undefined' && this.canvas) {
-      const cvRect = this.canvas.getBoundingClientRect();
-      const cmdEl = document.getElementById('cmd-bar');
-      const cmdRect = cmdEl ? cmdEl.getBoundingClientRect() : null;
-      const domPillIds = ['victory-progress-pill', 'op-stage-pill', 'hover-warn-pill'];
+      const domPillIds = this._domPillIdsConst || (this._domPillIdsConst = ['victory-progress-pill', 'op-stage-pill', 'hover-warn-pill']);
+      let visMask = 0;
       for (let di = 0; di < domPillIds.length; di++) {
         const el = document.getElementById(domPillIds[di]);
-        if (!el || el.classList.contains('hidden')) continue;
-        const r = el.getBoundingClientRect();
-        if (r.width <= 0 || r.height <= 0) continue;
-        const relBottom = Math.ceil(r.bottom - cvRect.top);
-        if (relBottom > lowestTopPillBottomCanvasY) lowestTopPillBottomCanvasY = relBottom;
-        if (domPillIds[di] === 'victory-progress-pill') {
-          victoryPillBottomCanvasY = relBottom;
-          if (cmdRect && cmdRect.height > 0) {
-            victoryPillClearOfCmdBar = r.top >= cmdRect.bottom - 1;
+        if (el && !el.classList.contains('hidden')) visMask |= (1 << di);
+      }
+      const nowObsMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const cache = this._fixedObsCache;
+      if (
+        cache &&
+        cache.viewW === this.viewW &&
+        cache.viewH === this.viewH &&
+        cache.visMask === visMask &&
+        (nowObsMs - cache.ts) < 350
+      ) {
+        fixedObstacles = cache.fixedObstacles;
+        victoryPillClearOfCmdBar = cache.victoryPillClearOfCmdBar;
+        lowestTopPillBottomCanvasY = cache.lowestTopPillBottomCanvasY;
+        victoryPillBottomCanvasY = cache.victoryPillBottomCanvasY;
+      } else {
+        const cvRect = this.canvas.getBoundingClientRect();
+        const cmdEl = document.getElementById('cmd-bar');
+        const cmdRect = cmdEl ? cmdEl.getBoundingClientRect() : null;
+        for (let di = 0; di < domPillIds.length; di++) {
+          if ((visMask & (1 << di)) === 0) continue;
+          const el = document.getElementById(domPillIds[di]);
+          if (!el) continue;
+          const r = el.getBoundingClientRect();
+          if (r.width <= 0 || r.height <= 0) continue;
+          const relBottom = Math.ceil(r.bottom - cvRect.top);
+          if (relBottom > lowestTopPillBottomCanvasY) lowestTopPillBottomCanvasY = relBottom;
+          if (domPillIds[di] === 'victory-progress-pill') {
+            victoryPillBottomCanvasY = relBottom;
+            if (cmdRect && cmdRect.height > 0) {
+              victoryPillClearOfCmdBar = r.top >= cmdRect.bottom - 1;
+            }
           }
+          fixedObstacles.push({
+            x: Math.floor(r.left - cvRect.left - 4),
+            y: Math.floor(r.top - cvRect.top - 4),
+            w: Math.ceil(r.width + 8),
+            h: Math.ceil(r.height + 8)
+          });
         }
-        fixedObstacles.push({
-          x: Math.floor(r.left - cvRect.left - 4),
-          y: Math.floor(r.top - cvRect.top - 4),
-          w: Math.ceil(r.width + 8),
-          h: Math.ceil(r.height + 8)
-        });
+        this._fixedObsCache = {
+          viewW: this.viewW,
+          viewH: this.viewH,
+          visMask,
+          ts: nowObsMs,
+          fixedObstacles,
+          victoryPillClearOfCmdBar,
+          lowestTopPillBottomCanvasY,
+          victoryPillBottomCanvasY
+        };
       }
     }
 
@@ -9127,16 +9171,19 @@ export class Renderer {
         const mx = (p0.x + p1.x) * 0.5;
         const my = Math.min(p0.y, p1.y) - 48;
         ctx.save();
-        ctx.globalAlpha = p > 0.78 ? (1 - p) / 0.22 : 0.95;
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 3.2;
+        const arcAlpha = p > 0.78 ? (1 - p) / 0.22 : 0.95;
         ctx.setLineDash([7, 5]);
         ctx.lineDashOffset = -arc.elapsed * 0.06;
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.75)';
-        ctx.shadowBlur = 10;
+        // Stage 2.12z-fix: Zero-shadowBlur soft halo + core stroke (eliminates first-use Skia GPU blur shader stall)
+        ctx.globalAlpha = arcAlpha * 0.28;
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 8.4;
         ctx.beginPath();
         ctx.moveTo(p0.x, p0.y);
         ctx.quadraticCurveTo(mx, my, p1.x, p1.y);
+        ctx.stroke();
+        ctx.globalAlpha = arcAlpha;
+        ctx.lineWidth = 3.2;
         ctx.stroke();
         ctx.restore();
       }
@@ -9157,21 +9204,27 @@ export class Renderer {
           ? Math.max(48, Math.hypot(edgeSp.x - cSp.x, edgeSp.y - cSp.y))
           : 150;
         ctx.save();
-        ctx.shadowColor = 'rgba(255, 215, 0, 0.92)';
-        ctx.shadowBlur = 16;
-        // Primary expanding #FFD700 orbital radar sweep ring
-        ctx.strokeStyle = `rgba(255, 215, 0, ${(0.98 * alpha).toFixed(3)})`;
-        ctx.lineWidth = 3.4;
+        // Stage 2.12z-fix: Replace ctx.shadowBlur = 16 (which stalled Chromium Skia GPU pipeline for ~133.3 ms on first HQ scan)
+        // with zero-blur layered golden halo + crisp core strokes (full visual richness, 0 GPU blur stall).
+        // Primary expanding #FFD700 orbital radar sweep ring (soft halo + core)
         ctx.beginPath();
         ctx.ellipse(cSp.x, cSp.y, maxR * p, maxR * 0.54 * p, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(255, 215, 0, ${(0.28 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 9.5;
+        ctx.stroke();
+        ctx.strokeStyle = `rgba(255, 215, 0, ${(0.98 * alpha).toFixed(3)})`;
+        ctx.lineWidth = 3.4;
         ctx.stroke();
         // Warm golden inner echo ring
         const p2 = Math.max(0, p - 0.16);
         if (p2 > 0) {
-          ctx.strokeStyle = `rgba(255, 240, 138, ${(0.82 * alpha).toFixed(3)})`;
-          ctx.lineWidth = 2.0;
           ctx.beginPath();
           ctx.ellipse(cSp.x, cSp.y, maxR * p2, maxR * 0.54 * p2, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 240, 138, ${(0.24 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 6.0;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 240, 138, ${(0.82 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 2.0;
           ctx.stroke();
         }
         // Contrasting golden orbital pass streak + glowing satellite marker flying across sector
@@ -12244,23 +12297,27 @@ export class Renderer {
         const maxR = (a.radius || 4) * TILE_W * 0.5;
         ctx.save();
         if (a.isSatellite) {
-          // Bright golden (#FFD700) Spy Satellite orbital sweep with warm glow & contrasting gold trail
+          // Bright golden (#FFD700) Spy Satellite orbital sweep with warm layered glow (zero shadowBlur GPU stall)
           const alpha = Math.max(0, 1 - p);
-          ctx.shadowColor = 'rgba(255, 215, 0, 0.85)';
-          ctx.shadowBlur = 14;
-          // Outer golden ring
-          ctx.strokeStyle = `rgba(255, 215, 0, ${(0.96 * alpha).toFixed(3)})`;
-          ctx.lineWidth = 3.2;
+          // Outer golden ring (soft halo + core)
           ctx.beginPath();
           ctx.ellipse(c.x, c.y, maxR * p, maxR * 0.5 * p, 0, 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(255, 215, 0, ${(0.26 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 8.8;
+          ctx.stroke();
+          ctx.strokeStyle = `rgba(255, 215, 0, ${(0.96 * alpha).toFixed(3)})`;
+          ctx.lineWidth = 3.2;
           ctx.stroke();
           // Secondary inner warm gold echo ring
           const p2 = Math.max(0, p - 0.16);
           if (p2 > 0) {
-            ctx.strokeStyle = `rgba(255, 236, 130, ${(0.78 * alpha).toFixed(3)})`;
-            ctx.lineWidth = 1.8;
             ctx.beginPath();
             ctx.ellipse(c.x, c.y, maxR * p2, maxR * 0.5 * p2, 0, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(255, 236, 130, ${(0.22 * alpha).toFixed(3)})`;
+            ctx.lineWidth = 5.4;
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(255, 236, 130, ${(0.78 * alpha).toFixed(3)})`;
+            ctx.lineWidth = 1.8;
             ctx.stroke();
           }
           // Vertical golden orbital beam + contrasting crosshair lock at scan center

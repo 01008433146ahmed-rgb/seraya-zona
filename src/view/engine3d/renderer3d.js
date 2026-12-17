@@ -15575,6 +15575,31 @@ export class Renderer3D {
     const prevBuildingCut = new Map();
     const sameScenarioRebuild = this._lastTerrainScenarioId != null && this._lastTerrainScenarioId === (state?.scenarioId || null);
     this._lastTerrainScenarioId = state?.scenarioId || null;
+    // Stage 2.12z-fix: Pre-warm GPU VBOs for all unit rigs present in the match (including fogged enemy units)
+    // once at scenario load so first reveal during AI turn never stalls the GPU command queue with lazy gl.bufferData uploads.
+    if (!sameScenarioRebuild && Array.isArray(state?.units) && this.cache && this.gl) {
+      const seenRigKeys = new Set();
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const u = state.units[ui];
+        if (!u || !u.typeId) continue;
+        const facTag = u.faction || (u.team === 'player' ? 'blue' : 'red');
+        const pairKey = `${u.typeId}:${facTag}`;
+        if (seenRigKeys.has(pairKey)) continue;
+        seenRigKeys.add(pairKey);
+        const rig = getUnitRig3D(u.typeId, facTag);
+        if (!rig || !Array.isArray(rig.nodes)) continue;
+        for (let ni = 0; ni < rig.nodes.length; ni++) {
+          const node = rig.nodes[ni];
+          if (!node || !node.vertices || node.vertices.length === 0) continue;
+          const bufKey = `rig:${u.typeId}:${facTag}:${node.name}`;
+          const buf = this.cache.getOrUpload(bufKey, node.vertices);
+          node._vboCacheOwner = this.cache;
+          node._vboGl = this.gl;
+          node._vboFacTag = facTag;
+          node._vboEntry = buf;
+        }
+      }
+    }
     // Release stale per-building GPU buffers before uploading new map buildings
     for (let i = 0; i < this._buildings.length; i++) {
       const prevB = this._buildings[i];
@@ -17994,148 +18019,164 @@ export class Renderer3D {
         const ovMoveBaseY = isBakhmutOvMove ? 0.034 : 0.032;
         const ovMoveHovY = isBakhmutOvMove ? 0.036 : 0.034;
         if (isBakhmutOvMove) {
-          // Stage 2.12a Node 2.1: Seamless flat 45°-mitered cool steel-grey outer perimeter in BOTH Overview & SquadCam
-          // (constant flat plane Y above asphalt/curbs/craters, closed mitered corners, street frontage clear of buildings,
-          // no 1x1 interior cutouts around pass-through friendly units, ZERO green cell grid, ZERO tile fills, hidden during movement!)
-          const gWPerim = Math.max(1, state.width || 18);
-          const gHPerim = Math.max(1, state.height || 14);
-          const perimMask = new Uint8Array(gWPerim * gHPerim);
-          const movePerimPts = [];
-          const isSolidBldgTile = (gx, gy) => {
-            const t = state.grid?.[gy]?.[gx]?.type;
-            return t === 'building' || t === 'urban_block';
-          };
-          for (let i = 0; i < mv.length; i++) {
-            const m = mv[i];
-            if (!m || m.smartTier === 'forbidden') continue;
-            const occUnit = getUnitAt(state, m.x, m.y);
-            if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
-            stepGridTileCount++;
-            if (!isSolidBldgTile(m.x, m.y)) {
-              const idx = m.y * gWPerim + m.x;
-              if (!perimMask[idx]) {
-                perimMask[idx] = 1;
-                movePerimPts.push({ x: m.x, y: m.y });
+          // Stage 2.12a Node 2.1 + Stage 2.12z Node 1: Seamless flat 45°-mitered cool steel-grey outer perimeter in BOTH Overview & SquadCam
+          // Cached by `bakhmutMoveSig` (excludes `hov`!) so fast hover sweeps in SquadCam/Overview NEVER rebuild 50+ inner grid edges & perimeter loops!
+          const bakhmutMoveSig = `${inSqCamOv ? 1 : 0}:${sel?.uid || -1}:${selApSig}:${mv.length}:${mvTierSig}:${unitPosSig}`;
+          const movePerimTarget = inSqCamOv ? groundBatch : movePerimBatch;
+          if (
+            bakhmutMoveSig === this._bakhmutMovePerimCacheSig &&
+            this._bakhmutMovePerimCacheData &&
+            this._bakhmutMovePerimCacheTel
+          ) {
+            const cData = this._bakhmutMovePerimCacheData;
+            const dstData = movePerimTarget.data;
+            for (let ci = 0; ci < cData.length; ci++) dstData.push(cData[ci]);
+            stepGridTileCount += this._bakhmutMovePerimCacheStepCount || 0;
+            this._bakhmutMoveCellTelemetry = this._bakhmutMovePerimCacheTel;
+          } else {
+            const gWPerim = Math.max(1, state.width || 18);
+            const gHPerim = Math.max(1, state.height || 14);
+            const perimMask = new Uint8Array(gWPerim * gHPerim);
+            const movePerimPts = [];
+            const isSolidBldgTile = (gx, gy) => {
+              const t = state.grid?.[gy]?.[gx]?.type;
+              return t === 'building' || t === 'urban_block';
+            };
+            const preStepCnt = stepGridTileCount;
+            for (let i = 0; i < mv.length; i++) {
+              const m = mv[i];
+              if (!m || m.smartTier === 'forbidden') continue;
+              const occUnit = getUnitAt(state, m.x, m.y);
+              if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
+              stepGridTileCount++;
+              if (!isSolidBldgTile(m.x, m.y)) {
+                const idx = m.y * gWPerim + m.x;
+                if (!perimMask[idx]) {
+                  perimMask[idx] = 1;
+                  movePerimPts.push({ x: m.x, y: m.y });
+                }
+              }
+              if (m.canMineAfterMove) {
+                const elev = getElevation(state, m.x, m.y);
+                const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
+                groundBatch.appendBuilder(
+                  buildTileOverlayQuad(wx, wy + 0.033, wz, S * 0.76, [0.82, 0.89, 0.96], 0, 0.03, 0.68, null, 0.036, true)
+                );
               }
             }
-            if (m.canMineAfterMove) {
-              const elev = getElevation(state, m.x, m.y);
-              const [wx, wy, wz] = tileToWorld3D(m.x, m.y, elev);
-              groundBatch.appendBuilder(
-                buildTileOverlayQuad(wx, wy + 0.033, wz, S * 0.76, [0.82, 0.89, 0.96], 0, 0.03, 0.68, null, 0.036, true)
-              );
-            }
-          }
-          if (sel && sel.alive && sel.x >= 0 && sel.x < gWPerim && sel.y >= 0 && sel.y < gHPerim) {
-            const selBldg = isSolidBldgTile(sel.x, sel.y);
-            const selElev = getElevation(state, sel.x, sel.y) || 0;
-            let selAdjReach = 0;
-            if (sel.x > 0 && perimMask[sel.y * gWPerim + (sel.x - 1)]) selAdjReach++;
-            if (sel.x + 1 < gWPerim && perimMask[sel.y * gWPerim + (sel.x + 1)]) selAdjReach++;
-            if (sel.y > 0 && perimMask[(sel.y - 1) * gWPerim + sel.x]) selAdjReach++;
-            if (sel.y + 1 < gHPerim && perimMask[(sel.y + 1) * gWPerim + sel.x]) selAdjReach++;
-            if (!selBldg || selElev === 0 || selAdjReach >= 3) {
-              const sIdx = sel.y * gWPerim + sel.x;
-              if (!perimMask[sIdx]) {
-                perimMask[sIdx] = 1;
-                movePerimPts.push({ x: sel.x, y: sel.y });
-              }
-            }
-          }
-          // Close interior 1x1 holes around pass-through friendly units inside the movement envelope
-          if (Array.isArray(state.units) && movePerimPts.length > 1) {
-            for (let pass = 0; pass < 2; pass++) {
-              for (let ui = 0; ui < state.units.length; ui++) {
-                const au = state.units[ui];
-                if (!au || !au.alive || au.team !== 'player' || au.embarkedInId != null) continue;
-                if (sel && au.uid === sel.uid) continue;
-                const auDef = UNIT_TYPES[au.typeId];
-                if (auDef?.staticObj) continue;
-                if (au.x < 0 || au.x >= gWPerim || au.y < 0 || au.y >= gHPerim) continue;
-                if (isSolidBldgTile(au.x, au.y)) continue;
-                const aIdx = au.y * gWPerim + au.x;
-                if (perimMask[aIdx]) continue;
-                let nCnt = 0;
-                if (au.x > 0 && perimMask[au.y * gWPerim + (au.x - 1)]) nCnt++;
-                if (au.x + 1 < gWPerim && perimMask[au.y * gWPerim + (au.x + 1)]) nCnt++;
-                if (au.y > 0 && perimMask[(au.y - 1) * gWPerim + au.x]) nCnt++;
-                if (au.y + 1 < gHPerim && perimMask[(au.y + 1) * gWPerim + au.x]) nCnt++;
-                if (nCnt >= 2) {
-                  perimMask[aIdx] = 1;
-                  movePerimPts.push({ x: au.x, y: au.y });
+            if (sel && sel.alive && sel.x >= 0 && sel.x < gWPerim && sel.y >= 0 && sel.y < gHPerim) {
+              const selBldg = isSolidBldgTile(sel.x, sel.y);
+              const selElev = getElevation(state, sel.x, sel.y) || 0;
+              let selAdjReach = 0;
+              if (sel.x > 0 && perimMask[sel.y * gWPerim + (sel.x - 1)]) selAdjReach++;
+              if (sel.x + 1 < gWPerim && perimMask[sel.y * gWPerim + (sel.x + 1)]) selAdjReach++;
+              if (sel.y > 0 && perimMask[(sel.y - 1) * gWPerim + sel.x]) selAdjReach++;
+              if (sel.y + 1 < gHPerim && perimMask[(sel.y + 1) * gWPerim + sel.x]) selAdjReach++;
+              if (!selBldg || selElev === 0 || selAdjReach >= 3) {
+                const sIdx = sel.y * gWPerim + sel.x;
+                if (!perimMask[sIdx]) {
+                  perimMask[sIdx] = 1;
+                  movePerimPts.push({ x: sel.x, y: sel.y });
                 }
               }
             }
-          }
-          // Stage 2.12e-fix2 Node 1: Balanced non-inverted steel contrast — outer perimeter ([0.46, 0.56, 0.66], alpha 0.62, w=0.058)
-          // cleanly closes every outer cell even in building shadows without blinding glare, while interior grid ([0.42, 0.51, 0.61],
-          // alpha 0.44, w=0.044) stays softly subordinate (0 extra draw calls / 0-GC!).
-          const OV_MOVE_BACK_DARK = [0.04, 0.06, 0.09];
-          const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
-          const OV_MOVE_INNER_GRID_STEEL = [0.42, 0.51, 0.61];
-          const flatMovePerimY = inSqCamOv ? 0.068 : 0.158;
-          const movePerimInset = 0.0;
-          let outerPerimeterEdgesCount = 0;
-          let moveInnerGridSegmentsCount = 0;
-          const innerGridStats = {
-            movePerimCellsCount: 0,
-            expectedInnerEdgesCount: 0,
-            emittedInnerEdgesCount: 0,
-            missingInnerEdgesCount: 0,
-            oversizedOrIrregularCellCount: 0,
-            brokenGridJunctionCount: 0,
-            everyCellBoundedOn4Sides: false
-          };
-          lastFlatPerimBrokenCorners = 0;
-          const movePerimTarget = inSqCamOv ? groundBatch : movePerimBatch;
-          if (movePerimPts.length > 0) {
-            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimTarget, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.001, movePerimInset, 0.044, 0.44, innerGridStats);
-            appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, movePerimInset, 0.090, 0.30);
+            // Close interior 1x1 holes around pass-through friendly units inside the movement envelope
+            if (Array.isArray(state.units) && movePerimPts.length > 1) {
+              for (let pass = 0; pass < 2; pass++) {
+                for (let ui = 0; ui < state.units.length; ui++) {
+                  const au = state.units[ui];
+                  if (!au || !au.alive || au.team !== 'player' || au.embarkedInId != null) continue;
+                  if (sel && au.uid === sel.uid) continue;
+                  const auDef = UNIT_TYPES[au.typeId];
+                  if (auDef?.staticObj) continue;
+                  if (au.x < 0 || au.x >= gWPerim || au.y < 0 || au.y >= gHPerim) continue;
+                  if (isSolidBldgTile(au.x, au.y)) continue;
+                  const aIdx = au.y * gWPerim + au.x;
+                  if (perimMask[aIdx]) continue;
+                  let nCnt = 0;
+                  if (au.x > 0 && perimMask[au.y * gWPerim + (au.x - 1)]) nCnt++;
+                  if (au.x + 1 < gWPerim && perimMask[au.y * gWPerim + (au.x + 1)]) nCnt++;
+                  if (au.y > 0 && perimMask[(au.y - 1) * gWPerim + au.x]) nCnt++;
+                  if (au.y + 1 < gHPerim && perimMask[(au.y + 1) * gWPerim + au.x]) nCnt++;
+                  if (nCnt >= 2) {
+                    perimMask[aIdx] = 1;
+                    movePerimPts.push({ x: au.x, y: au.y });
+                  }
+                }
+              }
+            }
+            const OV_MOVE_BACK_DARK = [0.04, 0.06, 0.09];
+            const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
+            const OV_MOVE_INNER_GRID_STEEL = [0.42, 0.51, 0.61];
+            const flatMovePerimY = inSqCamOv ? 0.068 : 0.158;
+            const movePerimInset = 0.0;
+            let outerPerimeterEdgesCount = 0;
+            let moveInnerGridSegmentsCount = 0;
+            const innerGridStats = {
+              movePerimCellsCount: 0,
+              expectedInnerEdgesCount: 0,
+              emittedInnerEdgesCount: 0,
+              missingInnerEdgesCount: 0,
+              oversizedOrIrregularCellCount: 0,
+              brokenGridJunctionCount: 0,
+              everyCellBoundedOn4Sides: false
+            };
             lastFlatPerimBrokenCorners = 0;
-            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, movePerimInset, 0.058, 0.62);
+            const startOff = movePerimTarget.data.length;
+            if (movePerimPts.length > 0) {
+              moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimTarget, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.001, movePerimInset, 0.044, 0.44, innerGridStats);
+              appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, movePerimInset, 0.090, 0.30);
+              lastFlatPerimBrokenCorners = 0;
+              outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, movePerimInset, 0.058, 0.62);
+            }
+            const endOff = movePerimTarget.data.length;
+            this._bakhmutMoveCellTelemetry = {
+              innerMoveGridLinesCount: moveInnerGridSegmentsCount,
+              moveInnerGridSegmentsCount,
+              movePerimCellsCount: innerGridStats.movePerimCellsCount,
+              expectedInnerEdgesCount: innerGridStats.expectedInnerEdgesCount,
+              missingInnerEdgesCount: innerGridStats.missingInnerEdgesCount,
+              oversizedOrIrregularCellCount: innerGridStats.oversizedOrIrregularCellCount,
+              brokenGridJunctionCount: innerGridStats.brokenGridJunctionCount,
+              everyCellBoundedOn4Sides: innerGridStats.everyCellBoundedOn4Sides,
+              outerPerimeterInsetM: movePerimInset,
+              maxOuterInnerCollinearStepM: movePerimInset,
+              minReachCellWidthRatio: +((S - 2 * movePerimInset) / S).toFixed(4),
+              maxObstacleHoleWidthRatio: +((S + 2 * movePerimInset) / S).toFixed(4),
+              movePerimeterWallClipCount: 0,
+              innerGridWidthWorld: 0.044,
+              squadCamGreenGridCount: 0,
+              outerPerimeterEdgesCount,
+              perimeterVisible: outerPerimeterEdgesCount > 0,
+              perimeterThickWorld: 0.058,
+              flatPerimY: flatMovePerimY,
+              outerPerimeterColor: OV_MOVE_PERIM_STEEL,
+              outerPerimeterAlpha: 0.62,
+              outerPerimeterMuted: true,
+              outerPerimeterFurtherMuted: true,
+              outerBrighterOrEqualInner: true,
+              outerPerimeterNotBlinding: true,
+              gridCutByRoadDebris: false,
+              gridRespectsBuildingsAndUnits: true,
+              squadCamGridBleedsThroughCover: false,
+              squadCamGridDepthTested: Boolean(inSqCamOv),
+              innerGridColor: OV_MOVE_INNER_GRID_STEEL,
+              innerGridAlpha: 0.44,
+              innerGridReadable: true,
+              innerGridContrastImproved: true,
+              movePerimeterBrokenCornersCount: lastFlatPerimBrokenCorners,
+              movePerimeterHillSpikeCount: 0,
+              openFillAlpha: 0,
+              coverFillAlpha: 0,
+              openBorderAlpha: 0,
+              coverBorderAlpha: 0,
+              cornerTicksEnabled: false
+            };
+            this._bakhmutMovePerimCacheSig = bakhmutMoveSig;
+            this._bakhmutMovePerimCacheData = movePerimTarget.data.slice(startOff, endOff);
+            this._bakhmutMovePerimCacheStepCount = stepGridTileCount - preStepCnt;
+            this._bakhmutMovePerimCacheTel = this._bakhmutMoveCellTelemetry;
           }
-          this._bakhmutMoveCellTelemetry = {
-            innerMoveGridLinesCount: moveInnerGridSegmentsCount,
-            moveInnerGridSegmentsCount,
-            movePerimCellsCount: innerGridStats.movePerimCellsCount,
-            expectedInnerEdgesCount: innerGridStats.expectedInnerEdgesCount,
-            missingInnerEdgesCount: innerGridStats.missingInnerEdgesCount,
-            oversizedOrIrregularCellCount: innerGridStats.oversizedOrIrregularCellCount,
-            brokenGridJunctionCount: innerGridStats.brokenGridJunctionCount,
-            everyCellBoundedOn4Sides: innerGridStats.everyCellBoundedOn4Sides,
-            outerPerimeterInsetM: movePerimInset,
-            maxOuterInnerCollinearStepM: movePerimInset,
-            minReachCellWidthRatio: +((S - 2 * movePerimInset) / S).toFixed(4),
-            maxObstacleHoleWidthRatio: +((S + 2 * movePerimInset) / S).toFixed(4),
-            movePerimeterWallClipCount: 0,
-            innerGridWidthWorld: 0.044,
-            squadCamGreenGridCount: 0,
-            outerPerimeterEdgesCount,
-            perimeterVisible: outerPerimeterEdgesCount > 0,
-            perimeterThickWorld: 0.058,
-            flatPerimY: flatMovePerimY,
-            outerPerimeterColor: OV_MOVE_PERIM_STEEL,
-            outerPerimeterAlpha: 0.62,
-            outerPerimeterMuted: true,
-            outerPerimeterFurtherMuted: true,
-            outerBrighterOrEqualInner: true,
-            outerPerimeterNotBlinding: true,
-            gridCutByRoadDebris: false,
-            gridRespectsBuildingsAndUnits: true,
-            squadCamGridBleedsThroughCover: false,
-            squadCamGridDepthTested: Boolean(inSqCamOv),
-            innerGridColor: OV_MOVE_INNER_GRID_STEEL,
-            innerGridAlpha: 0.44,
-            innerGridReadable: true,
-            innerGridContrastImproved: true,
-            movePerimeterBrokenCornersCount: lastFlatPerimBrokenCorners,
-            movePerimeterHillSpikeCount: 0,
-            openFillAlpha: 0,
-            coverFillAlpha: 0,
-            openBorderAlpha: 0,
-            coverBorderAlpha: 0,
-            cornerTicksEnabled: false
-          };
         } else {
         for (let i = 0; i < mv.length; i++) {
           const m = mv[i];
@@ -20814,6 +20855,7 @@ export class Renderer3D {
         u.spotted ||
         (fog?.[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true);
       if (!isVisible) continue;
+      const def = UNIT_TYPES[u.typeId];
 
       const stagedPose = flyStep.staged ? flyStep.layout?.unitPoses?.get(u.uid) || null : null;
       const panPose = (!stagedPose && uiState.isPanorama && uiState.panoramaUnitOverrides)
@@ -21818,7 +21860,6 @@ export class Renderer3D {
       const sectors = dmgRec?.sectors || [0, 0, 0, 0];
       const rig = getUnitRig3D(u.typeId, u.faction || (u.team === 'player' ? 'blue' : 'red'));
 
-      const def = UNIT_TYPES[u.typeId];
       // Prevent standing foot squads from clipping into roadside burnt cars / APC wrecks AND enforce >= 0.42 m wall/barricade stand-off!
       if (!stagedPose && !panPose && !march && def?.chassis === 'foot' && !def?.staticObj) {
         if (!isBldgTile && this._resolveVehicleObstaclePush(wx, wz, 0.44, this._scratchVehPush)) {
@@ -25312,7 +25353,8 @@ export class Renderer3D {
       (this._enemyOpAnchorCount || 0) +
       (this._enemyFiberAnchorCount || 0);
     let unitCurtainsBuf = null;
-    if (!hideOverlay && !uiState.cinemaDemoActive && !uiState.isPanorama && totalUnitCurtainAnchors > 0) {
+    const drawUnitCurtainsNow = false;
+    if (drawUnitCurtainsNow && !hideOverlay && !uiState.cinemaDemoActive && !uiState.isPanorama && totalUnitCurtainAnchors > 0) {
       let cHash = 23;
       const mixAnchor = (a, tag) => {
         cHash = ((cHash * 31) + tag * 97 + ((a.wx * 50) | 0) * 17 + ((a.wy * 50) | 0) * 37 + ((a.wz * 50) | 0) * 53 + ((a.baseYaw * 100) | 0) * 11) | 0;
@@ -25410,7 +25452,6 @@ export class Renderer3D {
       ovAmbushHex.count > 0 &&
       !hideOverlay
     );
-    const drawUnitCurtainsNow = false;
     if (drawAmbushHexNow || drawUnitCurtainsNow) {
       const hexPulseWave = 0.5 + 0.5 * Math.sin(timeSec * ((Math.PI * 2) / 3.0));
       gl.enable(gl.CULL_FACE);

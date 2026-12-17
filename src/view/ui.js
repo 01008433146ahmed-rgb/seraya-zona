@@ -5362,9 +5362,11 @@ export class UIManager {
       for (let ui = 0; ui < allUnits.length; ui++) {
         const pu = allUnits[ui];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
-        if ((pu.maxAmmo != null && (pu.ammo ?? pu.maxAmmo) < pu.maxAmmo) ||
-            (pu.maxGrenadeAmmo != null && (pu.grenadeAmmo ?? pu.maxGrenadeAmmo) < pu.maxGrenadeAmmo) ||
-            (pu.maxRpgAmmo != null && (pu.rpgAmmo ?? pu.maxRpgAmmo) < pu.maxRpgAmmo)) {
+        const pDef = getUnitType(pu.typeId);
+        if (!pDef || pDef.staticObj) continue;
+        if ((pu.maxAmmo != null && pu.maxAmmo > 0 && (pu.ammo ?? 0) < pu.maxAmmo) ||
+            (pu.maxGrenadeAmmo != null && pu.maxGrenadeAmmo > 0 && (pu.grenadeAmmo ?? 0) < pu.maxGrenadeAmmo) ||
+            (pu.maxRpgAmmo != null && pu.maxRpgAmmo > 0 && (pu.rpgAmmo ?? 0) < pu.maxRpgAmmo)) {
           anyNeedsResupply = true;
           break;
         }
@@ -5401,7 +5403,7 @@ export class UIManager {
           if (!btn) continue;
           const isUnlimited = Boolean(HQ_SUPPORT?.[hd.id]?.unlimited);
           const isActiveHq = state.activeActionMode === hd.id;
-          const canUse = canPlayerAct && (isUnlimited || ch > 0) && cd === 0;
+          const canUse = canPlayerAct && (isUnlimited || ch > 0) && cd === 0 && (hd.id !== 'hq_resupply' || anyNeedsResupply);
           btn.disabled = !canUse && !isActiveHq;
           btn.classList.toggle('is-active', isActiveHq);
           btn.classList.toggle('is-ready', canUse && !isActiveHq);
@@ -5426,6 +5428,10 @@ export class UIManager {
               subEl.textContent = cd > 0
                 ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
                 : (ch > 0 ? baseSub : emptyLbl);
+            } else if (hd.id === 'hq_resupply') {
+              subEl.textContent = cd > 0
+                ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
+                : (anyNeedsResupply && (isUnlimited || ch > 0) ? `${baseSub} · ${readyLbl}` : baseSub);
             } else {
               subEl.textContent = cd > 0
                 ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`

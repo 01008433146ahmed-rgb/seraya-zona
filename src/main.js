@@ -7827,7 +7827,8 @@ export class GameLoop {
                 // Throttle full DOM HUD rebuilds during AI turn to eliminate micro-stutters!
                 const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 const isMajorEvent = act.type === 'fire' || act.type === 'hq' || Boolean(act.overwatchTriggered);
-                if (isMajorEvent || nowMs - lastHudUpdateMs >= 260) {
+                const hudThrottleMs = isVisibleToPlayer ? 280 : 650;
+                if (isMajorEvent || nowMs - lastHudUpdateMs >= hudThrottleMs) {
                   lastHudUpdateMs = nowMs;
                   this.ui.updateHud(this.state, this.uiState);
                 }
@@ -8675,7 +8676,11 @@ export class GameLoop {
       if (act.supportId === 'hq_artillery') {
         // RC3.5: Enemy HQ artillery plays synchronized 5-burst cascade & SFX ONLY (zero friendly radio voice!)
         this.renderer?.triggerHqArtillerySalvo?.(act.toX, act.toY, { count: 5, firstDelayMs: 60 });
-        soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 5, firstImpactDelaySec: 0.06 });
+        setTimeout(() => {
+          if (this.inGame && !this._bgPaused) {
+            soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 5, firstImpactDelaySec: 0.04 });
+          }
+        }, 16);
         this.renderer?.showTacticalAlert(
           t(lang, 'alert.enemy_hq_arty', { sector }),
           'danger',
@@ -13314,7 +13319,13 @@ export class GameLoop {
         return;
       }
 
-      const rect = canvas.getBoundingClientRect();
+      const nowRectMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      let rect = this._cachedCanvasRect;
+      if (!rect || (nowRectMs - (this._cachedCanvasRectTs || 0)) > 250) {
+        rect = canvas.getBoundingClientRect();
+        this._cachedCanvasRect = rect;
+        this._cachedCanvasRectTs = nowRectMs;
+      }
       const sx = e.clientX - rect.left;
       const sy = e.clientY - rect.top;
       // Mouse cursor & screen-edge movement NEVER drifts SquadCam yaw!
@@ -13331,15 +13342,23 @@ export class GameLoop {
         return;
       }
       this._lastHoverScreen = { x: sx, y: sy };
-      const tile = this._resolveAdviceAwareTile(sx, sy, true);
-      const key = tile ? `${tile.x},${tile.y}` : '';
-      if (key !== this._lastHoverKey) {
-        this._lastHoverKey = key;
-        setHoverTile(this.state, tile);
-        this._updateHoverContext();
-        this.ui.updateHud(this.state, this.uiState);
-      } else if (this.uiState.hoverSafety && (!this.uiState.hoverSafety.safe || this.uiState.hoverSafety.ewDanger)) {
-        this._updateHoverContext();
+      // Stage 2.12z Node 1: Coalesce high-frequency mousemove raycast + hover context + HUD updates to 1x per animation frame
+      // (and never re-run full _updateHoverContext on every pixel when tile key has not changed!).
+      this._pendingHoverPt = { sx, sy };
+      if (!this._hoverMoveRafId) {
+        this._hoverMoveRafId = requestAnimationFrame(() => {
+          this._hoverMoveRafId = 0;
+          const pt = this._pendingHoverPt;
+          if (!pt || !this.state || !this.renderer || this._pointerOverHudOverlay) return;
+          const tile = this._resolveAdviceAwareTile(pt.sx, pt.sy, true);
+          const key = tile ? `${tile.x},${tile.y}` : '';
+          if (key !== this._lastHoverKey) {
+            this._lastHoverKey = key;
+            setHoverTile(this.state, tile);
+            this._updateHoverContext();
+            this.ui.updateHud(this.state, this.uiState);
+          }
+        });
       }
     });
 
@@ -13361,6 +13380,11 @@ export class GameLoop {
 
     canvas.addEventListener('mouseleave', () => {
       dragging = false;
+      if (this._hoverMoveRafId) {
+        cancelAnimationFrame(this._hoverMoveRafId);
+        this._hoverMoveRafId = 0;
+      }
+      this._pendingHoverPt = null;
       if (dragged) {
         if (dragResetTimer) clearTimeout(dragResetTimer);
         dragResetTimer = setTimeout(() => {
