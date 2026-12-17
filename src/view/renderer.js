@@ -8,6 +8,7 @@ import {
   GAME_CONSTANTS,
   TERRAIN,
   UNIT_TYPES,
+  HQ_SUPPORT,
   FACTIONS,
   WEATHER,
   TIME_OF_DAY,
@@ -6021,7 +6022,7 @@ export class Renderer {
       if (sigA !== this._lastSqCamAllySigA || sigB !== this._lastSqCamAllySigB) {
         this._lastSqCamAllySigA = sigA;
         this._lastSqCamAllySigB = sigB;
-        this._sqCamAllyAlphaArr.fill(0.20);
+        this._sqCamAllyAlphaArr.fill(0.0);
         const camEx = camEyeB[0] || 0;
         const camEz = camEyeB[2] || 0;
         const gW = state.width || 18;
@@ -6029,19 +6030,23 @@ export class Renderer {
         for (let ui = 0; ui < units.length; ui++) {
           const au = units[ui];
           if (!au || !au.alive || au.team !== 'player' || (sel && au.uid === sel.uid)) continue;
+          const auDef = UNIT_TYPES[au.typeId];
+          if (auDef?.staticObj) continue;
           const cheb = sel ? Math.max(Math.abs(au.x - sel.x), Math.abs(au.y - sel.y)) : 0;
-          let occluded = false;
-          if (cheb < 3 && Array.isArray(state.grid)) {
+          let occluded = cheb > 5;
+          if (!occluded && Array.isArray(state.grid)) {
             const uWx = (au.x + 0.5) * 2.0;
             const uWz = (au.y + 0.5) * 2.0;
-            for (let s = 1; s <= 6; s++) {
-              const tRay = s / 7;
+            const raySteps = Math.max(6, Math.min(12, cheb * 2 + 2));
+            for (let s = 1; s < raySteps; s++) {
+              const tRay = s / raySteps;
               const rx = camEx + (uWx - camEx) * tRay;
               const rz = camEz + (uWz - camEz) * tRay;
               const rgx = Math.floor(rx * 0.5);
               const rgy = Math.floor(rz * 0.5);
               if (rgx < 0 || rgy < 0 || rgx >= gW || rgy >= gH) continue;
               if (rgx === au.x && rgy === au.y) continue;
+              if (sel && rgx === sel.x && rgy === sel.y) continue;
               const rType = state.grid[rgy]?.[rgx]?.type;
               if (rType === 'building' || rType === 'urban_block' || rType === 'bunker') {
                 const cutF = this.renderer3d.getBuildingCutawayFactor?.(rgx, rgy) || 0;
@@ -6052,9 +6057,10 @@ export class Renderer {
               }
             }
           }
-          // Occluded behind buildings/walls OR far/rear echelon (>= 3 tiles) -> 0.20; near direct LOS (1-2 tiles) -> 0.68
+          // Stage 2.13c Node 3: Show calm neighbor-ally micro-marker (alpha 0.82) ONLY for live unoccluded
+          // allies within tactical street/flank vicinity (<= 5 tiles); hide occluded behind capital blocks (0.0).
           if (au.uid >= 0 && au.uid < 256) {
-            this._sqCamAllyAlphaArr[au.uid] = (occluded || cheb >= 3) ? 0.20 : 0.68;
+            this._sqCamAllyAlphaArr[au.uid] = occluded ? 0.0 : 0.82;
           }
         }
       }
@@ -6074,6 +6080,115 @@ export class Renderer {
     markerStats.postMoveZeroApRingFlashCount = this._postMoveZeroApRingFlashCount || 0;
     markerStats.ringSuppressedZeroApOrDone = false;
     markerStats.hpBarWidthRatioToIcon = 0;
+    markerStats.squadCamSelfUnitMarkerCount = 0;
+    markerStats.squadCamNeighborAllyMarkersCount = 0;
+    markerStats.squadCamAimFadedNeighborCount = 0;
+    markerStats.telegraphLabeledBadgesCount = 0;
+    const splashPreviewArr = this._scratchSplashPreviewEnemies || (this._scratchSplashPreviewEnemies = []);
+    splashPreviewArr.length = 0;
+    markerStats.splashPreviewEnemies = splashPreviewArr;
+    const fullHpRatiosArr = this._scratchFullHpRatios || (this._scratchFullHpRatios = []);
+    fullHpRatiosArr.length = 0;
+    markerStats.enemyFullHpBarFillRatios = fullHpRatiosArr;
+
+    // Stage 2.13c Node 3: Pre-project hovered tile center in SquadCam for 72px aim-fade of neighbor-ally micro-markers (0-GC)
+    let hovAimFadeX = -99999;
+    let hovAimFadeY = -99999;
+    if (isSquadCamNow && state.hoverTile && isInBounds(state, state.hoverTile.x, state.hoverTile.y) && typeof this.renderer3d?.projectTileToScreen === 'function') {
+      const hsFade = this.renderer3d.projectTileToScreen(state, state.hoverTile.x, state.hoverTile.y, 0.08);
+      if (hsFade) {
+        hovAimFadeX = hsFade.x;
+        hovAimFadeY = hsFade.y;
+      }
+    }
+
+    // Stage 2.13c Node 2: Compute active AOE splash preview spec ONCE per frame (strictly READ-ONLY from core rules)
+    const activeSplashSpec = this._scratchActiveSplashSpec || (this._scratchActiveSplashSpec = {
+      active: false,
+      cx: -1,
+      cy: -1,
+      radius: 0,
+      metric: 'manhattan',
+      centerDmg: 0,
+      splashMult: 0.5,
+      source: ''
+    });
+    activeSplashSpec.active = false;
+    if (
+      state.activeTeam === 'player' &&
+      !uiState.aiRunning &&
+      !uiState.cinemaDemoActive &&
+      state.hoverTile &&
+      isInBounds(state, state.hoverTile.x, state.hoverTile.y)
+    ) {
+      const actModeSp = state.activeActionMode || 'normal';
+      const hxSp = state.hoverTile.x;
+      const hySp = state.hoverTile.y;
+      if (actModeSp === 'hq_artillery') {
+        const hqArtyDef = HQ_SUPPORT.hq_artillery || {};
+        activeSplashSpec.active = true;
+        activeSplashSpec.cx = hxSp;
+        activeSplashSpec.cy = hySp;
+        activeSplashSpec.radius = hqArtyDef.radius ?? 1;
+        activeSplashSpec.metric = 'chebyshev';
+        activeSplashSpec.centerDmg = hqArtyDef.damage || 60;
+        activeSplashSpec.splashMult = GAME_CONSTANTS.AOE_SPLASH_MULT || 0.5;
+        activeSplashSpec.source = 'hq_artillery';
+      } else if (actModeSp === 'hq_missile') {
+        const hqMisDef = HQ_SUPPORT.hq_missile || {};
+        activeSplashSpec.active = true;
+        activeSplashSpec.cx = hxSp;
+        activeSplashSpec.cy = hySp;
+        activeSplashSpec.radius = 0;
+        activeSplashSpec.metric = 'manhattan';
+        activeSplashSpec.centerDmg = hqMisDef.damage || 95;
+        activeSplashSpec.splashMult = 0;
+        activeSplashSpec.source = 'hq_missile';
+      } else if (sel && sel.alive && sel.team === 'player' && (sel.ap || 0) > 0) {
+        const selDefSp = UNIT_TYPES[sel.typeId];
+        const flSp = uiState.fireLine || null;
+        const isGrenadeAimSp = Boolean(sel.typeId === 'ass' && uiState.assaultWeaponMode === 'grenade');
+        const isIndirectUnitSp = Boolean(sel.typeId === 'mor' || sel.typeId === 'art' || sel.typeId === 'mrl' || (selDefSp?.aoe || 0) > 0);
+        const splashRSp = isGrenadeAimSp
+          ? Math.max(0, Number(flSp?.aoeRadius || 0))
+          : (isIndirectUnitSp ? Math.max(1, Number(flSp?.aoeRadius || selDefSp?.aoe || 1)) : 0);
+        if (splashRSp > 0) {
+          let isValidSplashHover = Boolean(flSp && flSp.toX === hxSp && flSp.toY === hySp && flSp.status === 'ready');
+          if (!isValidSplashHover && Array.isArray(state.highlights?.attack)) {
+            for (let ai = 0; ai < state.highlights.attack.length; ai++) {
+              const aTile = state.highlights.attack[ai];
+              if (aTile && aTile.x === hxSp && aTile.y === hySp) {
+                isValidSplashHover = true;
+                break;
+              }
+            }
+          }
+          if (!isValidSplashHover && isIndirectUnitSp && sel.ammo !== 0) {
+            const dSelHov = Math.abs(sel.x - hxSp) + Math.abs(sel.y - hySp);
+            const minRSp = selDefSp?.minRange || 0;
+            const maxRSp = selDefSp?.range || 6;
+            if (dSelHov >= minRSp && dSelHov <= maxRSp) {
+              isValidSplashHover = true;
+            }
+          }
+          if (isValidSplashHover) {
+            const directAvailSp = Array.isArray(uiState?.targetCallouts?.available)
+              ? uiState.targetCallouts.available.find((a) => a && a.x === hxSp && a.y === hySp)
+              : null;
+            activeSplashSpec.active = true;
+            activeSplashSpec.cx = hxSp;
+            activeSplashSpec.cy = hySp;
+            activeSplashSpec.radius = splashRSp;
+            activeSplashSpec.metric = 'manhattan';
+            activeSplashSpec.centerDmg = Math.max(1, Math.round(
+              directAvailSp?.predictedDmg ?? directAvailSp?.expectedDamage ?? selDefSp?.damage ?? 38
+            ));
+            activeSplashSpec.splashMult = GAME_CONSTANTS.AOE_SPLASH_MULT || 0.5;
+            activeSplashSpec.source = isGrenadeAimSp ? 'grenade' : (sel.typeId || 'mor');
+          }
+        }
+      }
+    }
     if (
       state.scenarioId === 'bakhmut' &&
       !isSquadCamNow &&
@@ -6212,7 +6327,117 @@ export class Renderer {
           if (!markerStats.iconTypesCovered.includes(ik)) {
             markerStats.iconTypesCovered.push(ik);
           }
-          // Stage 2.10a Node 1.1: No vertical pin/stem lines under badges (clean lowered badges only)
+          // Stage 2.13c Node 1 & Node 2: Draw honest curHp/maxHp HP bar + 3-zone damage-slice preview (-XX / УБИТ)
+          // directly docked beneath DOM-shield enemies (`tnk`, `for`, `fpv_fiber`, `ew`) for BOTH direct hover & AOE splash!
+          const domLiftY = u.typeId === 'tnk' ? (isSquadCamNow ? 1.48 : 1.72) : (isSquadCamNow ? 1.38 : 1.62);
+          const domSp = this.renderer3d.projectTileToScreen(state, u.x, u.y, domLiftY);
+          if (domSp && domSp.visible) {
+            const maxHpD = Math.max(1, u.maxHp || u.hp || 100);
+            const visHpD = uiState?.visualHpOverrides?.get?.(u.uid);
+            const holdPreImpactD = Boolean(visHpD && visHpD.holdPreImpact && Number.isFinite(visHpD.hp));
+            const curHpD = clamp(holdPreImpactD ? visHpD.hp : (u.hp || 0), 0, maxHpD);
+            const hpFracD = clamp(curHpD / maxHpD, 0, 1);
+            const eBarW = 24;
+            const eBarX = Math.round(domSp.x - eBarW * 0.5);
+            const eBarY = Math.round(domSp.y + 15);
+            const eFillMax = eBarW - 2;
+            const curW = Math.round(eFillMax * hpFracD);
+            if (curHpD >= maxHpD) {
+              fullHpRatiosArr.push({
+                uid: u.uid,
+                typeId: u.typeId,
+                hp: curHpD,
+                maxHp: maxHpD,
+                curW,
+                eFillMax,
+                fillRatio: +(curW / Math.max(1, eFillMax)).toFixed(4)
+              });
+            }
+            const isHovDom = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+            const hovAvailDom = (isHovDom && Array.isArray(uiState?.targetCallouts?.available))
+              ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
+              : null;
+            let previewDmgD = hovAvailDom ? Math.max(0, Math.round(hovAvailDom.predictedDmg ?? hovAvailDom.expectedDamage ?? 0)) : 0;
+            let isSplashDom = false;
+            let isEpicDom = false;
+            if (activeSplashSpec.active) {
+              const sdx = Math.abs(u.x - activeSplashSpec.cx);
+              const sdy = Math.abs(u.y - activeSplashSpec.cy);
+              const sDist = activeSplashSpec.metric === 'chebyshev' ? Math.max(sdx, sdy) : (sdx + sdy);
+              if (sDist <= activeSplashSpec.radius) {
+                isSplashDom = true;
+                isEpicDom = (sdx === 0 && sdy === 0);
+                if (previewDmgD <= 0) {
+                  const dTile = getTile(state, u.x, u.y);
+                  const covD = dTile ? (TERRAIN[dTile.type]?.cover || 0) : 0;
+                  const distMultD = isEpicDom ? 1.0 : (sDist >= 2 ? 0.32 : (activeSplashSpec.splashMult || 0.5));
+                  previewDmgD = Math.max(1, Math.round(activeSplashSpec.centerDmg * distMultD * (1 - covD * 0.45)));
+                }
+              }
+            }
+            ctx.save();
+            if (previewDmgD > 0) {
+              const afterHpD = Math.max(0, curHpD - previewDmgD);
+              const afterFracD = clamp(afterHpD / maxHpD, 0, hpFracD);
+              const isKillD = afterHpD <= 0;
+              const remW = Math.round(eFillMax * afterFracD);
+              const sliceW = Math.max(curW > 0 ? 2 : 0, curW - remW);
+              const pulseD = 0.64 + 0.36 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
+              ctx.fillStyle = '#0B1018';
+              ctx.fillRect(eBarX - 1, eBarY - 1, eBarW + 2, 7);
+              ctx.fillStyle = 'rgba(11, 16, 24, 0.98)';
+              ctx.fillRect(eBarX, eBarY, eBarW, 5);
+              if (remW > 0) {
+                ctx.fillStyle = '#dc2626';
+                ctx.fillRect(eBarX + 1, eBarY + 1, remW, 3);
+              }
+              if (sliceW > 0) {
+                ctx.save();
+                ctx.globalAlpha *= pulseD;
+                ctx.fillStyle = isKillD ? '#fde047' : '#fb923c';
+                ctx.fillRect(eBarX + 1 + remW, eBarY + 1, Math.min(eFillMax - remW, sliceW), 3);
+                ctx.restore();
+              }
+              if (remW > 0 && remW < curW) {
+                ctx.fillStyle = '#FFFFFF';
+                ctx.fillRect(eBarX + 1 + remW, eBarY + 1, 1, 3);
+              }
+              const badgeTxtD = isKillD ? t(lang, 'badge.kia_short') : `-${previewDmgD}`;
+              ctx.font = '800 9.5px system-ui, -apple-system, sans-serif';
+              const twD = Math.ceil(ctx.measureText(badgeTxtD).width);
+              const pwD = Math.max(24, twD + 8);
+              const phD = 14;
+              const pxD = Math.round(domSp.x + 16);
+              const pyD = Math.round(domSp.y - 8);
+              roundRectPath(ctx, pxD, pyD, pwD, phD, 2.5);
+              ctx.fillStyle = 'rgba(11, 16, 24, 0.95)';
+              ctx.fill();
+              ctx.strokeStyle = isKillD ? '#facc15' : '#fb923c';
+              ctx.lineWidth = 1.0;
+              ctx.stroke();
+              ctx.fillStyle = isKillD ? '#fef08a' : '#fed7aa';
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+              ctx.fillText(badgeTxtD, pxD + pwD * 0.5, pyD + phD * 0.5 + 0.5);
+              if (isSplashDom) {
+                splashPreviewArr.push({
+                  uid: u.uid, x: u.x, y: u.y,
+                  hpBefore: curHpD, hpAfter: afterHpD, maxHp: maxHpD,
+                  dmg: previewDmgD, lethal: isKillD, isSplash: true, isEpicenter: isEpicDom
+                });
+              }
+            } else {
+              ctx.fillStyle = '#0B1018';
+              ctx.fillRect(eBarX - 1, eBarY - 1, eBarW + 2, 6);
+              ctx.fillStyle = 'rgba(11, 16, 24, 0.98)';
+              ctx.fillRect(eBarX, eBarY, eBarW, 4);
+              if (curW > 0) {
+                ctx.fillStyle = '#dc2626';
+                ctx.fillRect(eBarX + 1, eBarY + 1, curW, 2);
+              }
+            }
+            ctx.restore();
+          }
         }
         continue;
       }
@@ -6547,12 +6772,29 @@ export class Renderer {
         }
       }
 
-      // Stage 2.12a Node 1.2: Removed blue dashed ground circle under units in Defense (blueDefenseRingCount = 0).
-      // Stage 2.12z Node 3: In SquadCam, hide floating overhead badges (class icon + HP bar) for ALL allied squads
-      // (including active squad — info is in bottom HUD card & strip) so badges never project onto the street/white reticle;
-      // preserve enemy shields/ambush icons in SquadCam and ALL allied/enemy badges in Overview!
+      // Stage 2.13c Node 3: In SquadCam, STRICTLY ZERO markers over the active selected squad (`squadCamSelfUnitMarkerCount = 0`),
+      // and hide occluded/far allies; show calm 78% micro-markers over visible neighbor allies in frame (auto-faded <= 0.18 near aim reticle).
+      let isSquadCamNeighborMicro = false;
+      let squadCamNeighborAlpha = 0.82;
       if (isSquadCamNow && !isEnemy) {
-        continue;
+        const isSelfSq = Boolean(isSel || (sel && u.uid === sel.uid));
+        const sqVisAlpha = (!isSelfSq && !def?.staticObj && this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256)
+          ? this._sqCamAllyAlphaArr[u.uid]
+          : 0;
+        if (isSelfSq || sqVisAlpha <= 0.05) {
+          continue;
+        }
+        isSquadCamNeighborMicro = true;
+        squadCamNeighborAlpha = sqVisAlpha;
+        if (hovAimFadeX > -90000) {
+          const distAimPx = Math.hypot(sp.x - hovAimFadeX, sp.y - hovAimFadeY);
+          const isHovSameTile = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
+          if (distAimPx <= 72 || isHovSameTile) {
+            squadCamNeighborAlpha = 0.16;
+            markerStats.squadCamAimFadedNeighborCount++;
+          }
+        }
+        markerStats.squadCamNeighborAllyMarkersCount++;
       }
       if (!isSquadCamNow && !isEnemy) {
         markerStats.overviewAlliedBadgesCount++;
@@ -6591,16 +6833,20 @@ export class Renderer {
       const sqCamAllyCachedAlpha = (isSquadCamNow && !uiState.cinemaDemoActive && !isEnemy && !isSel && !isHoveredUnit)
         ? ((this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256) ? this._sqCamAllyAlphaArr[u.uid] : 0.20)
         : null;
-      const allyBadgeAlpha = sqCamAllyCachedAlpha !== null
-        ? sqCamAllyCachedAlpha
-        : (isBakhmutGraphiteAlly
-          ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
-          : ((isSel || isHoveredUnit || isHqUnit)
-            ? 1.0
-            : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0)))));
-      const allyBadgeScale = sqCamAllyCachedAlpha !== null
-        ? (sqCamAllyCachedAlpha <= 0.25 ? 0.86 : 0.95)
-        : 1.0;
+      const allyBadgeAlpha = isSquadCamNeighborMicro
+        ? squadCamNeighborAlpha
+        : (sqCamAllyCachedAlpha !== null
+          ? sqCamAllyCachedAlpha
+          : (isBakhmutGraphiteAlly
+            ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
+            : ((isSel || isHoveredUnit || isHqUnit)
+              ? 1.0
+              : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))));
+      const allyBadgeScale = isSquadCamNeighborMicro
+        ? 0.78
+        : (sqCamAllyCachedAlpha !== null
+          ? (sqCamAllyCachedAlpha <= 0.25 ? 0.86 : 0.95)
+          : 1.0);
       if (!uiState.cinemaDemoActive) {
         if (isEnemy) {
           badgeAudit.enemyCount++;
@@ -6814,19 +7060,9 @@ export class Renderer {
           c.translate(ox, oy);
           if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
 
-          // Stage 5.11 Node 3 + Stage 5.13 Node 3.1: Hide permanent red HP bar/chevron on uninjured enemies in idle;
-          // reveal strictly on hover, active weapon selection (1/2/3), or damage!
-          const show2dHpBar = !isEnemy ||
-            isHoveredUnit ||
-            ((u.maxHp || 0) > 0 && (u.hp || 0) < (u.maxHp || 0)) ||
-            Boolean(
-              state.activeTeam === 'player' && !uiState?.aiRunning && (
-                uiState?.weaponSelectActive ||
-                uiState?.assaultWeaponMode === 'grenade' ||
-                uiState?.assaultWeaponMode === 'rpg' ||
-                uiState?.assaultWeaponMode === 'knife'
-              )
-            );
+          // Stage 2.13c Node 1: Honest HP bar (curHp / maxHp) ALWAYS shown on every visible enemy & ally
+          // so full-HP heavy tanks (e.g. 113/113 or 270/270) render 100% full width with zero artificial gap!
+          const show2dHpBar = true;
 
           if (!uiState.cinemaDemoActive) {
             c.save();
@@ -6861,14 +7097,18 @@ export class Renderer {
               c.lineWidth = 1.6;
               c.stroke();
               roundRectPath(c, tagX, tagY, tagW, tagH, 2.4);
-              c.fillStyle = isSel
-                ? 'rgba(18, 22, 28, 0.96)'
-                : (isAllyReadyAp ? 'rgba(16, 18, 22, 0.94)' : 'rgba(16, 18, 22, 0.84)');
-              const allyStroke = isSel
-                ? '#E2E8F0'
-                : (isAllyReadyAp ? (isHoveredUnit ? '#CBD5E1' : '#586472') : '#38404A');
+              c.fillStyle = isSquadCamNeighborMicro
+                ? 'rgba(11, 16, 24, 0.96)'
+                : (isSel
+                  ? 'rgba(18, 22, 28, 0.96)'
+                  : (isAllyReadyAp ? 'rgba(16, 18, 22, 0.94)' : 'rgba(16, 18, 22, 0.84)'));
+              const allyStroke = isSquadCamNeighborMicro
+                ? '#CBD5E1'
+                : (isSel
+                  ? '#E2E8F0'
+                  : (isAllyReadyAp ? (isHoveredUnit ? '#CBD5E1' : '#586472') : '#38404A'));
               c.strokeStyle = allyStroke;
-              c.lineWidth = isSel ? 1.15 : (isAllyReadyAp ? 1.2 : 1.0);
+              c.lineWidth = isSquadCamNeighborMicro ? 1.0 : (isSel ? 1.15 : (isAllyReadyAp ? 1.2 : 1.0));
               c.fill();
               c.stroke();
               const stripeCol = isSel ? '#60A5FA' : (isAllyReadyAp ? '#4B82C4' : '#3B4D61');
@@ -7155,9 +7395,10 @@ export class Renderer {
               markerStats.garrisonCoverBadgesCount = (markerStats.garrisonCoverBadgesCount || 0) + 1;
             }
             if (isEnemy && show2dHpBar) {
-              // Compact red chevron inside lower shield V + honest red HP bar on damaged/hovered enemy
+              // Stage 2.13c Node 1 & Node 2: Honest curHp/maxHp bar + 3-zone high-contrast damage-slice preview (-XX / УБИТ)
+              // for BOTH direct target hover AND all visible enemies inside active AOE splash radius (0 fog leaks!).
               const activePreImpactE = Boolean(visHpHold?.holdPreImpact || this.renderer3d?.hasActiveEnemyDirector?.());
-              const maxHpE = Math.max(1, u.maxHp || 100);
+              const maxHpE = Math.max(1, u.maxHp || u.hp || 100);
               const curHpE = clamp((activePreImpactE && Number.isFinite(visHpHold?.hp)) ? visHpHold.hp : (u.hp || 0), 0, maxHpE);
               const hpFrac = clamp(curHpE / maxHpE, 0, 1);
               const blinkPulse = (isHoveredUnit && (uiState?.weaponSelectActive || uiState?.assaultWeaponMode === 'rpg' || uiState?.assaultWeaponMode === 'grenade' || uiState?.assaultWeaponMode === 'knife'))
@@ -7176,71 +7417,154 @@ export class Renderer {
               c.closePath();
               c.fill();
               c.restore();
-              // Stage 2.8c + 2.10a Node 1.4: Honest red HP bar + pulsing guaranteed HP damage slice
+
               const hovAvailBar = (isHoveredUnit && Array.isArray(uiState?.targetCallouts?.available))
                 ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
                 : null;
+              let previewDmgE = hovAvailBar ? Math.max(0, Math.round(hovAvailBar.predictedDmg ?? hovAvailBar.expectedDamage ?? 0)) : 0;
+              let isSplashPreviewHit = false;
+              let isSplashEpicenter = false;
+              if (activeSplashSpec.active) {
+                const sdx = Math.abs(u.x - activeSplashSpec.cx);
+                const sdy = Math.abs(u.y - activeSplashSpec.cy);
+                const sDist = activeSplashSpec.metric === 'chebyshev' ? Math.max(sdx, sdy) : (sdx + sdy);
+                if (sDist <= activeSplashSpec.radius) {
+                  isSplashPreviewHit = true;
+                  isSplashEpicenter = (sdx === 0 && sdy === 0);
+                  if (previewDmgE <= 0) {
+                    if (isSplashEpicenter) {
+                      if (sel && activeSplashSpec.source !== 'hq_artillery' && activeSplashSpec.source !== 'hq_missile') {
+                        const pvCenter = CombatSystem.previewAttack(state, sel, u.x, u.y);
+                        previewDmgE = Math.max(1, Math.round(pvCenter?.expectedDamage || activeSplashSpec.centerDmg));
+                      } else {
+                        const covC = tile ? (TERRAIN[tile.type]?.cover || 0) : 0;
+                        const covScaleC = activeSplashSpec.source === 'hq_missile' ? 0.16 : 0.45;
+                        previewDmgE = Math.max(1, Math.round(activeSplashSpec.centerDmg * (1 - covC * covScaleC)));
+                      }
+                    } else {
+                      const distMult = sDist >= 2 ? 0.32 : (activeSplashSpec.splashMult || 0.5);
+                      const covS = tile ? (TERRAIN[tile.type]?.cover || 0) : 0;
+                      previewDmgE = Math.max(1, Math.round(activeSplashSpec.centerDmg * distMult * (1 - covS * 0.45)));
+                    }
+                  }
+                }
+              }
+
               const nowMsE = performance.now();
               const dmgFlashE = uiState?.recentDamageFlashes?.get?.(u.uid);
               const hasFlashE = Boolean(dmgFlashE && dmgFlashE.expiresAtMs > nowMsE && curHpE < dmgFlashE.hpBefore);
-              if (hovAvailBar && (hovAvailBar.expectedDamage || 0) > 0) {
-                const dmgE = Math.max(0, Math.round(hovAvailBar.predictedDmg ?? hovAvailBar.expectedDamage ?? 0));
-                const afterHpE = Math.max(0, curHpE - dmgE);
+              const eBarW = 24;
+              const eBarX = Math.round(sp.x - eBarW * 0.5);
+              const eFillMax = eBarW - 2;
+              const curW = Math.round(eFillMax * hpFrac);
+
+              if (curHpE >= maxHpE && !uiState.cinemaDemoActive) {
+                fullHpRatiosArr.push({
+                  uid: u.uid,
+                  typeId: u.typeId,
+                  hp: curHpE,
+                  maxHp: maxHpE,
+                  curW,
+                  eFillMax,
+                  fillRatio: +(curW / Math.max(1, eFillMax)).toFixed(4)
+                });
+              }
+
+              if (previewDmgE > 0) {
+                const afterHpE = Math.max(0, curHpE - previewDmgE);
+                const afterRatio = clamp(afterHpE / maxHpE, 0, hpFrac);
                 const isKillSlice = afterHpE <= 0;
-                const eBarW = 22;
-                const eBarX = Math.round(sp.x - eBarW * 0.5);
-                const eFillMax = eBarW - 2;
-                const remW = Math.round(eFillMax * (afterHpE / maxHpE));
-                const curW = Math.round(eFillMax * (curHpE / maxHpE));
-                const sliceW = Math.max(2, curW - remW);
-                const slicePulse = 0.36 + 0.64 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
+                const remW = Math.round(eFillMax * afterRatio);
+                const sliceW = Math.max(curW > 0 ? 2 : 0, curW - remW);
+                const slicePulse = 0.64 + 0.36 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
                 c.save();
-                c.fillStyle = 'rgba(8, 10, 12, 0.94)';
-                c.fillRect(eBarX, by, eBarW, 4);
+                // Zone c (already lost HP curRatio..1.0): dark #0B1018 backing
+                c.fillStyle = '#0B1018';
+                c.fillRect(eBarX - 1, by - 1, eBarW + 2, 7);
+                c.fillStyle = 'rgba(11, 16, 24, 0.98)';
+                c.fillRect(eBarX, by, eBarW, 5);
+                // Zone a (remaining HP 0..afterRatio): solid faction red
                 if (remW > 0) {
                   c.fillStyle = '#dc2626';
-                  c.fillRect(eBarX + 1, by + 1, remW, 2);
+                  c.fillRect(eBarX + 1, by + 1, remW, 3);
                 }
-                c.globalAlpha *= slicePulse;
-                c.fillStyle = isKillSlice ? '#fde047' : '#fb923c';
-                c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, sliceW), 2);
-                c.restore();
-                if (isKillSlice) {
+                // Zone b (predicted damage slice afterRatio..curRatio): high-contrast pulsing amber/gold
+                if (sliceW > 0) {
                   c.save();
-                  c.strokeStyle = 'rgba(250, 204, 21, 0.92)';
-                  c.lineWidth = 1.0;
-                  c.strokeRect(eBarX + 0.5, by + 0.5, eBarW - 1, 3);
+                  c.globalAlpha *= slicePulse;
+                  c.fillStyle = isKillSlice ? '#fde047' : '#fb923c';
+                  c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, sliceW), 3);
                   c.restore();
                 }
-                this._lastHoveredEnemyHpSlice = {
+                // Crisp 1px vertical separator tick at afterRatio boundary
+                if (remW > 0 && remW < curW) {
+                  c.fillStyle = '#FFFFFF';
+                  c.fillRect(eBarX + 1 + remW, by + 1, 1, 3);
+                }
+                if (isKillSlice) {
+                  c.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+                  c.lineWidth = 1.0;
+                  c.strokeRect(eBarX + 0.5, by + 0.5, eBarW - 1, 4);
+                }
+                // Compact readable damage micro-badge ("-XX" or "УБИТ"/"KIA") on #0B1018 beside shield (0 overlap with icon)
+                const dmgBadgeTxt = isKillSlice ? t(lang, 'badge.kia_short') : `-${previewDmgE}`;
+                c.font = '800 9.5px system-ui, -apple-system, sans-serif';
+                const dmgTxtW = Math.ceil(c.measureText(dmgBadgeTxt).width);
+                const dmgPillW = Math.max(24, dmgTxtW + 8);
+                const dmgPillH = 14;
+                const dmgPillX = Math.round(tagX + tagW + 3);
+                const dmgPillY = Math.round(tagY + 4);
+                roundRectPath(c, dmgPillX, dmgPillY, dmgPillW, dmgPillH, 2.5);
+                c.fillStyle = 'rgba(11, 16, 24, 0.95)';
+                c.fill();
+                c.strokeStyle = isKillSlice ? '#facc15' : '#fb923c';
+                c.lineWidth = 1.0;
+                c.stroke();
+                c.fillStyle = isKillSlice ? '#fef08a' : '#fed7aa';
+                c.textAlign = 'center';
+                c.textBaseline = 'middle';
+                c.fillText(dmgBadgeTxt, dmgPillX + dmgPillW * 0.5, dmgPillY + dmgPillH * 0.5 + 0.5);
+                c.restore();
+
+                const sliceRec = {
                   uid: u.uid,
+                  x: u.x,
+                  y: u.y,
                   hpBefore: curHpE,
                   hpAfter: afterHpE,
-                  dmg: dmgE,
+                  maxHp: maxHpE,
+                  dmg: previewDmgE,
                   lethal: isKillSlice,
-                  hitArc: hovAvailBar.hitArc || null,
-                  flankHit: Boolean(hovAvailBar.flankHit),
-                  rearHit: Boolean(hovAvailBar.rearHit)
+                  isSplash: isSplashPreviewHit,
+                  isEpicenter: isSplashEpicenter || isHoveredUnit,
+                  hitArc: hovAvailBar?.hitArc || null,
+                  flankHit: Boolean(hovAvailBar?.flankHit),
+                  rearHit: Boolean(hovAvailBar?.rearHit)
                 };
-              } else if (curHpE < maxHpE || isHoveredUnit) {
-                const eBarW = 22;
-                const eBarX = Math.round(sp.x - eBarW * 0.5);
-                const eFillMax = eBarW - 2;
-                const remW = Math.round(eFillMax * (curHpE / maxHpE));
+                if (isHoveredUnit || isSplashEpicenter) {
+                  this._lastHoveredEnemyHpSlice = sliceRec;
+                }
+                if (isSplashPreviewHit) {
+                  splashPreviewArr.push(sliceRec);
+                }
+              } else {
+                // Honest enemy HP bar docked under shield (100% full width on full-HP units!)
                 c.save();
-                c.fillStyle = 'rgba(8, 10, 12, 0.94)';
+                c.fillStyle = '#0B1018';
+                c.fillRect(eBarX - 1, by - 1, eBarW + 2, 6);
+                c.fillStyle = 'rgba(11, 16, 24, 0.98)';
                 c.fillRect(eBarX, by, eBarW, 4);
-                if (remW > 0) {
+                if (curW > 0) {
                   c.fillStyle = '#dc2626';
-                  c.fillRect(eBarX + 1, by + 1, remW, 2);
+                  c.fillRect(eBarX + 1, by + 1, curW, 2);
                 }
                 if (hasFlashE) {
                   const befW = Math.round(eFillMax * (Math.min(maxHpE, dmgFlashE.hpBefore) / maxHpE));
-                  const lostW = Math.max(2, befW - remW);
+                  const lostW = Math.max(2, befW - curW);
                   const slicePulse = 0.32 + 0.68 * (0.5 + 0.5 * Math.sin(timeSec * 10.0));
                   c.globalAlpha *= slicePulse;
                   c.fillStyle = '#fb923c';
-                  c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, lostW), 2);
+                  c.fillRect(eBarX + 1 + curW, by + 1, Math.min(eFillMax - curW, lostW), 2);
                 }
                 c.restore();
               }
@@ -7524,6 +7848,37 @@ export class Renderer {
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
     //   - Occupied building in move radius: compact "ЗАНЯТО" / "OCCUPIED" status badge
     //   - Impassable blocks / ruins: ZERO entry highlight or icon
+    // Stage 2.13c Node 3: Localized dark threat badge ("АРТУДАР" / "ARTY STRIKE") over pending artillery/mortar telegraphs
+    if (!uiState.cinemaDemoActive && Array.isArray(state.pendingTelegraphs) && state.pendingTelegraphs.length > 0 && typeof this.renderer3d?.projectTileToScreen === 'function') {
+      const artyTxt = t(lang, 'badge.arty_strike');
+      ctx.save();
+      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      const artyTw = Math.ceil(ctx.measureText(artyTxt).width) + 12;
+      const artyTh = 17;
+      for (let ti = 0; ti < state.pendingTelegraphs.length; ti++) {
+        const tg = state.pendingTelegraphs[ti];
+        if (!tg || !Array.isArray(tg.impactTiles) || tg.impactTiles.length === 0) continue;
+        const centerTile = tg.impactTiles.find((it) => it && it.isCenter) || tg.impactTiles[0];
+        if (!centerTile || !isInBounds(state, centerTile.x, centerTile.y)) continue;
+        const tSp = this.renderer3d.projectTileToScreen(state, centerTile.x, centerTile.y, 0.24);
+        if (!tSp) continue;
+        const bxT = Math.round(tSp.x - artyTw * 0.5);
+        const byT = Math.round(tSp.y - artyTh * 0.5);
+        roundRectPath(ctx, bxT, byT, artyTw, artyTh, 3);
+        ctx.fillStyle = 'rgba(11, 16, 24, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = '#f97316';
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = '#fed7aa';
+        ctx.fillText(artyTxt, tSp.x, tSp.y + 0.5);
+        markerStats.telegraphLabeledBadgesCount++;
+      }
+      ctx.restore();
+    }
+
     const selDefForBldg = sel ? (UNIT_TYPES[sel.typeId] || getUnitType(sel.typeId)) : null;
     const isSelInfantryForCover = Boolean(
       sel &&
@@ -8981,6 +9336,11 @@ export class Renderer {
         ctx.globalAlpha = pulseA;
         ctx.fillStyle = hs.lethal ? '#fde047' : '#fb923c';
         ctx.fillRect(barX + remW, barY + 0.5, Math.min(barW - remW, sliceW), 2);
+        if (remW > 0 && remW < barW) {
+          ctx.globalAlpha = 1.0;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.fillRect(barX + remW, barY + 0.5, 1, 2);
+        }
       }
       ctx.restore();
       drawnPlateRects.push(hoverCardRect);

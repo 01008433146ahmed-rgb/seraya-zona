@@ -8601,11 +8601,14 @@ export class Renderer3D {
       sc.orbitDeltaViewYaw = 0;
     }
     if (activeU) {
+      const activeDefOrb = UNIT_TYPES[activeU.typeId];
+      const isVehicleOrb = Boolean(activeDefOrb && (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled'));
       const isDefending = Boolean(
         activeU.entrenched ||
         this._unitActionAnims?.get?.(activeU.uid)?.kind === 'defend'
       );
-      if (!isDefending) {
+      // Stage 2.13d Node 1: Never overwrite vehicle hull heading from SquadCam orbit rotation (only foot squads turn with camera look!)
+      if (!isDefending && !isVehicleOrb) {
         this._unitFacingYaw.set(activeU.uid, newCamYaw);
         this._unitSquadTargetYaw.set(activeU.uid, newCamYaw);
         this._unitPostMoveYawLock.set(activeU.uid, newCamYaw);
@@ -11360,23 +11363,31 @@ export class Renderer3D {
       : clamp(650 + segCount * 280, 900, 2000);
 
     const startSp = storyPlan?.valid ? sampleSplinePoint(storyPlan, 0) : null;
-    const alignedStartYaw = (startSp && (tid === 'supply_truck' || opts?.cinemaDemoActive))
-      ? startSp.yaw
+    const seg0YawDirect = pts.length >= 2
+      ? Math.atan2(-(pts[1].y - pts[0].y), pts[1].x - pts[0].x)
+      : initYaw;
+    const alignedStartYaw = (startSp && (tid === 'supply_truck' || tid === 'apc' || tid === 'ifv' || tid === 'tec' || opts?.cinemaDemoActive))
+      ? (Number.isFinite(startSp.yaw) ? startSp.yaw : seg0YawDirect)
       : initYaw;
     let startTurretRelRadM = 0;
-    if (tid === 'tnk' && !this._unitAimLock.has(unit.uid)) {
-      const prevBaseTurRad = 0.2182;
-      let prevWorldTur = alignedStartYaw;
-      if (this._unitTurretSlew.has(unit.uid)) {
-        prevWorldTur = this._unitTurretSlew.get(unit.uid).curYaw ?? alignedStartYaw;
-      } else if (this._unitAimYaw.has(unit.uid)) {
-        prevWorldTur = this._unitAimYaw.get(unit.uid);
-      } else if (this._unitLastHullYaw.has(unit.uid) && this._unitLastTurretYaw.has(unit.uid)) {
-        prevWorldTur = this._unitLastHullYaw.get(unit.uid) + this._unitLastTurretYaw.get(unit.uid) + prevBaseTurRad;
+    if (isVeh) {
+      // Stage 2.13d Node 1: Clear stale aim lock/slew whenever ANY mobile vehicle starts marching so barrel never locks backward!
+      this._unitAimLock.delete(unit.uid);
+      this._unitHullSlew.delete(unit.uid);
+      if (tid === 'tnk' || tid === 'apc' || tid === 'ifv') {
+        const prevBaseTurRad = tid === 'tnk' ? 0.2182 : 0;
+        let prevWorldTur = alignedStartYaw;
+        if (this._unitTurretSlew.has(unit.uid)) {
+          prevWorldTur = this._unitTurretSlew.get(unit.uid).curYaw ?? alignedStartYaw;
+        } else if (this._unitAimYaw.has(unit.uid)) {
+          prevWorldTur = this._unitAimYaw.get(unit.uid);
+        } else if (this._unitLastHullYaw.has(unit.uid) && this._unitLastTurretYaw.has(unit.uid)) {
+          prevWorldTur = this._unitLastHullYaw.get(unit.uid) + this._unitLastTurretYaw.get(unit.uid) + prevBaseTurRad;
+        }
+        startTurretRelRadM = prevWorldTur - alignedStartYaw;
+        while (startTurretRelRadM > Math.PI) startTurretRelRadM -= Math.PI * 2;
+        while (startTurretRelRadM < -Math.PI) startTurretRelRadM += Math.PI * 2;
       }
-      startTurretRelRadM = prevWorldTur - alignedStartYaw;
-      while (startTurretRelRadM > Math.PI) startTurretRelRadM -= Math.PI * 2;
-      while (startTurretRelRadM < -Math.PI) startTurretRelRadM += Math.PI * 2;
       this._unitAimYaw.delete(unit.uid);
       this._unitTurretSlew.delete(unit.uid);
     }
@@ -17344,7 +17355,7 @@ export class Renderer3D {
         if (!sm || !isInBounds(state, sm.x, sm.y)) continue;
         const [wx, , wz] = tileToWorld3D(sm.x, sm.y, getElevation(state, sm.x, sm.y));
         const y0 = this._surfaceY(state, wx, wz, 0.032);
-        aiBatch.appendBuilder(buildTileOverlayQuad(wx, y0, wz, S * 0.94, [0.76, 0.82, 0.88], 1, 0.24, 0.72));
+        aiBatch.appendBuilder(buildTileOverlayQuad(wx, y0, wz, S * 0.94, [0.76, 0.82, 0.88], 0, 0.12, 0.28));
       }
       this._overlayBatchEmpty = aiBatch.vertexCount <= 0;
       if (aiBatch.vertexCount > 0) this.cache.upload('ov:batch', aiBatch.build());
@@ -17581,6 +17592,7 @@ export class Renderer3D {
     const activePickups = Array.isArray(uiState.tacticalPickups) ? uiState.tacticalPickups.filter((p) => p && !p.collected) : [];
 
     const groundBatch = new MeshBuilder3D();
+    const groundVehGuardBatch = new MeshBuilder3D();
     const movePerimBatch = new MeshBuilder3D();
     const movePerimSouthBatch = new MeshBuilder3D();
     const movePerimHqGuardBatch = new MeshBuilder3D();
@@ -17752,9 +17764,9 @@ export class Renderer3D {
       const slen = Math.hypot(sdx, sdy, sdz);
       if (slen < 1e-4) return;
       const ux = sdx / slen, uy = sdy / slen, uz = sdz / slen;
-      // Endpoint A view-perpendicular vector
+      // Endpoint A view-perpendicular vector (Stage 2.13c-fix Node 2: near-plane distance floor >= 1.2m prevents slab bloat!)
       const vAx = ovCamEyeX - ax, vAy = ovCamEyeY - ay, vAz = ovCamEyeZ - az;
-      const distA = Math.max(0.4, Math.hypot(vAx, vAy, vAz));
+      const distA = Math.max(1.2, Math.hypot(vAx, vAy, vAz));
       let pAx = uy * vAz - uz * vAy;
       let pAy = uz * vAx - ux * vAz;
       let pAz = ux * vAy - uy * vAx;
@@ -17762,7 +17774,7 @@ export class Renderer3D {
       pAx /= pALen; pAy /= pALen; pAz /= pALen;
       // Endpoint B view-perpendicular vector
       const vBx = ovCamEyeX - bx, vBy = ovCamEyeY - by, vBz = ovCamEyeZ - bz;
-      const distB = Math.max(0.4, Math.hypot(vBx, vBy, vBz));
+      const distB = Math.max(1.2, Math.hypot(vBx, vBy, vBz));
       let pBx = uy * vBz - uz * vBy;
       let pBy = uz * vBx - ux * vBz;
       let pBz = ux * vBy - uy * vBx;
@@ -17891,6 +17903,240 @@ export class Renderer3D {
         const eStart = (ci === 0) ? extEndPx : 0.0;
         const eEnd = (ci === cuts.length - 2) ? extEndPx : 0.0;
         emitAaRibbonSeg(dst, ax, flatY, az, bx, flatY, bz, col, edgeAlpha, rCorePx, rOuterPx, 0, eStart, eEnd);
+      }
+    };
+
+    // Stage 2.13c-fix Node 3: Reusable flat Float32Array AABB buffer (`_sqOccluderBoxes`, 6 floats/box, 0-GC)
+    // for all live vehicles/guns/HQ dugout + static wrecks/concrete blocks so SquadCam homothety NEVER pulls
+    // ground lines in front of black rubber BTR tires, tank tracks, or burnt car hulls (`btrTireLineBleedPixels = 0`)!
+    if (!this._sqOccluderBoxes || this._sqOccluderBoxes.length < 256 * 6) {
+      this._sqOccluderBoxes = new Float32Array(256 * 6);
+    }
+    const sqOcc = this._sqOccluderBoxes;
+    let sqOccCount = 0;
+    if (inSqCamOv) {
+      const pushSqOcc = (minX, minY, minZ, maxX, maxY, maxZ) => {
+        if (sqOccCount >= 256) return;
+        const off = sqOccCount * 6;
+        sqOcc[off] = minX; sqOcc[off + 1] = minY; sqOcc[off + 2] = minZ;
+        sqOcc[off + 3] = maxX; sqOcc[off + 4] = maxY; sqOcc[off + 5] = maxZ;
+        sqOccCount++;
+      };
+      if (Array.isArray(state.units)) {
+        for (let ui = 0; ui < state.units.length; ui++) {
+          const u = state.units[ui];
+          if (!u || !u.alive || u.embarkedInId != null) continue;
+          const tid = u.typeId;
+          let hx = 0, hz = 0, topY = 0;
+          if (tid === 'tnk') { hx = 1.06; hz = 1.06; topY = 1.68; }
+          else if (tid === 'apc' || tid === 'ifv' || tid === 'tec' || tid === 'supply_truck') { hx = 1.04; hz = 1.04; topY = 1.58; }
+          else if (tid === 'hq_bunker') { hx = 1.20; hz = 1.20; topY = 2.25; }
+          else if (tid === 'mor' || tid === 'art' || tid === 'mrl' || tid === 'ew' || tid === 'rer_station' || tid === 'aa') { hx = 0.78; hz = 0.78; topY = 1.28; }
+          else continue;
+          const liveP = this.getUnitLiveTilePos?.(u.uid);
+          const uCx = ((liveP ? liveP.x : u.x) + 0.5) * S;
+          const uCz = ((liveP ? liveP.y : u.y) + 0.5) * S;
+          const uBaseY = (getElevation(state, u.x, u.y) || 0) * ELEV_WORLD_STEP;
+          pushSqOcc(uCx - hx, uBaseY + 0.06, uCz - hz, uCx + hx, uBaseY + topY, uCz + hz);
+        }
+      }
+      if (Array.isArray(this._vehicleObstacles)) {
+        for (let vi = 0; vi < this._vehicleObstacles.length; vi++) {
+          const vo = this._vehicleObstacles[vi];
+          if (!vo || !Number.isFinite(vo.wx) || !Number.isFinite(vo.wz)) continue;
+          const vr = (vo.radius || 0.58) + 0.16;
+          const vBaseY = this._sampleGroundY ? this._sampleGroundY(vo.wx, vo.wz) : 0;
+          pushSqOcc(vo.wx - vr, vBaseY + 0.06, vo.wz - vr, vo.wx + vr, vBaseY + 1.48, vo.wz + vr);
+        }
+      }
+    }
+    this._sqOccluderBoxesCount = sqOccCount;
+    const tVertSqEst = clamp(0.32 / Math.max(0.65, ovCamEyeY - 0.045), 0.0, 0.22);
+    const distTgtSqEst = this.camera?.target
+      ? Math.hypot(ovCamEyeX - this.camera.target[0], ovCamEyeY - this.camera.target[1], ovCamEyeZ - this.camera.target[2])
+      : 5.5;
+    const kSqEst = Math.min(tVertSqEst, 1.75 / Math.max(2.0, distTgtSqEst));
+    const isNearAnySqOcc = (ax, az, bx, bz) => {
+      if (sqOccCount === 0) return false;
+      const sMinX = Math.min(ax, bx) - 2.2;
+      const sMaxX = Math.max(ax, bx) + 2.2;
+      const sMinZ = Math.min(az, bz) - 2.2;
+      const sMaxZ = Math.max(az, bz) + 2.2;
+      for (let oi = 0; oi < sqOccCount; oi++) {
+        const off = oi * 6;
+        if (sqOcc[off + 3] >= sMinX && sqOcc[off] <= sMaxX && sqOcc[off + 5] >= sMinZ && sqOcc[off + 2] <= sMaxZ) {
+          return true;
+        }
+      }
+      return false;
+    };
+    // Returns clamped Euclidean shift toward camEye (< 0 means no occlusion -> use full groundBatch homothety!)
+    const querySqOccShift = (mx, my, mz) => {
+      const dxE = ovCamEyeX - mx, dyE = ovCamEyeY - my, dzE = ovCamEyeZ - mz;
+      const dE = Math.hypot(dxE, dyE, dzE) || 1;
+      const fullShift = kSqEst * dE;
+      const invD = 1.0 / dE;
+      const rdx = dxE * invD, rdy = dyE * invD, rdz = dzE * invD;
+      let hitMin = fullShift + 1.0;
+      for (let oi = 0; oi < sqOccCount; oi++) {
+        const off = oi * 6;
+        const bMinX = sqOcc[off], bMinY = sqOcc[off + 1], bMinZ = sqOcc[off + 2];
+        const bMaxX = sqOcc[off + 3], bMaxY = sqOcc[off + 4], bMaxZ = sqOcc[off + 5];
+        if (mx >= bMinX && mx <= bMaxX && mz >= bMinZ && mz <= bMaxZ && my <= bMaxY) {
+          return 0.0;
+        }
+        let tmin = 0.0, tmax = fullShift;
+        if (Math.abs(rdx) < 1e-6) { if (mx < bMinX || mx > bMaxX) continue; }
+        else {
+          let t1 = (bMinX - mx) / rdx, t2 = (bMaxX - mx) / rdx;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (Math.abs(rdy) < 1e-6) { if (my < bMinY || my > bMaxY) continue; }
+        else {
+          let t1 = (bMinY - my) / rdy, t2 = (bMaxY - my) / rdy;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (Math.abs(rdz) < 1e-6) { if (mz < bMinZ || mz > bMaxZ) continue; }
+        else {
+          let t1 = (bMinZ - mz) / rdz, t2 = (bMaxZ - mz) / rdz;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tmin) tmin = t1; if (t2 < tmax) tmax = t2;
+          if (tmin > tmax) continue;
+        }
+        if (tmin < hitMin) hitMin = tmin;
+      }
+      if (hitMin <= fullShift) return Math.max(0.0, hitMin - 0.08);
+      return -1.0;
+    };
+    const emitSqRibbonOccl = (ax, ay, az, bx, by, bz, col, alpha, rCorePx, rOuterPx, extStart = 0, extEnd = 0) => {
+      if (!isNearAnySqOcc(ax, az, bx, bz)) {
+        emitAaRibbonSeg(groundBatch, ax, ay, az, bx, by, bz, col, alpha, rCorePx, rOuterPx, 0, extStart, extEnd);
+        return;
+      }
+      const segLen = Math.hypot(bx - ax, bz - az);
+      const nSub = Math.min(24, Math.max(2, Math.ceil(segLen / 0.18)));
+      for (let si = 0; si < nSub; si++) {
+        const ta = si / nSub;
+        const tb = (si + 1) / nSub;
+        const tm = (ta + tb) * 0.5;
+        const p0x = ax + (bx - ax) * ta, p0y = ay + (by - ay) * ta, p0z = az + (bz - az) * ta;
+        const p1x = ax + (bx - ax) * tb, p1y = ay + (by - ay) * tb, p1z = az + (bz - az) * tb;
+        const mx = ax + (bx - ax) * tm, my = ay + (by - ay) * tm, mz = az + (bz - az) * tm;
+        const eS = si === 0 ? extStart : 0;
+        const eE = si === nSub - 1 ? extEnd : 0;
+        const clampShift = querySqOccShift(mx, my, mz);
+        if (clampShift < 0.0) {
+          emitAaRibbonSeg(groundBatch, p0x, p0y, p0z, p1x, p1y, p1z, col, alpha, rCorePx, rOuterPx, 0, eS, eE);
+        } else if (clampShift <= 0.001) {
+          emitAaRibbonSeg(groundVehGuardBatch, p0x, p0y, p0z, p1x, p1y, p1z, col, alpha, rCorePx, rOuterPx, 0, eS, eE);
+        } else {
+          const d0 = Math.hypot(ovCamEyeX - p0x, ovCamEyeY - p0y, ovCamEyeZ - p0z) || 1;
+          const d1 = Math.hypot(ovCamEyeX - p1x, ovCamEyeY - p1y, ovCamEyeZ - p1z) || 1;
+          const f0 = clampShift / d0, f1 = clampShift / d1;
+          emitAaRibbonSeg(
+            groundVehGuardBatch,
+            p0x + (ovCamEyeX - p0x) * f0, p0y + (ovCamEyeY - p0y) * f0, p0z + (ovCamEyeZ - p0z) * f0,
+            p1x + (ovCamEyeX - p1x) * f1, p1y + (ovCamEyeY - p1y) * f1, p1z + (ovCamEyeZ - p1z) * f1,
+            col, alpha, rCorePx, rOuterPx, 0, eS, eE
+          );
+        }
+      }
+    };
+
+    // Stage 2.13c / 2.13c-fix Node 1: Unified AA gl.TRIANGLES full S×S cell-grid emitter for AOE splash & "АРТУДАР"
+    // (0 gl.LINES draw calls, movePerimInset = 0.000m, ALL 4 N/S/E/W sides of every tile deduplicated, bright red-orange epicenter priority!)
+    this._glLinesSplashDrawCalls = 0;
+    this._unlabeledRedCrossQuadsCount = 0;
+    this._splashAaRibbonSegmentsCount = 0;
+    this._splashInternalEdgesEmitted = 0;
+    this._telegraphInternalEdgesEmitted = 0;
+    const emitAaSegAdaptive = (x0, z0, x1, z1, yFlat, col, alpha, isOuter = true, customCorePx = 0, customOuterPx = 0) => {
+      const gW = Math.max(1, state.width || 18);
+      const gH = Math.max(1, state.height || 14);
+      if (inSqCamOv) {
+        const rCore = customCorePx > 0 ? customCorePx : (isOuter ? 0.72 : 0.60);
+        const rOuter = customOuterPx > 0 ? customOuterPx : (isOuter ? 1.65 : 1.48);
+        const ext = isOuter ? 0.68 : 0.0;
+        emitSqRibbonOccl(x0, yFlat, z0, x1, yFlat, z1, col, alpha, rCore, rOuter, ext, ext);
+      } else {
+        emitOvQuad3Band(null, null, null, null, x0, z0, x1, z1, yFlat, col, alpha, movePerimBatch, movePerimSouthBatch, movePerimHqGuardBatch, gW, gH, isOuter);
+      }
+      this._splashAaRibbonSegmentsCount++;
+    };
+    const emitAaSplashZone = (tilesList, cxTile, cyTile, colCenter, colOuter, colInner, showCrosshair = true, isTelegraph = false) => {
+      if (!Array.isArray(tilesList) || tilesList.length === 0) return;
+      const gW = Math.max(1, state.width || 18);
+      const gH = Math.max(1, state.height || 14);
+      const gSize = gW * gH;
+      if (!this._scratchSplashSet || this._scratchSplashSet.length < gSize) {
+        this._scratchSplashSet = new Uint8Array(gSize);
+      }
+      const spSet = this._scratchSplashSet;
+      spSet.fill(0, 0, gSize);
+      for (let i = 0; i < tilesList.length; i++) {
+        const pt = tilesList[i];
+        if (!pt) continue;
+        const gx = pt.x | 0, gy = pt.y | 0;
+        if (gx >= 0 && gx < gW && gy >= 0 && gy < gH) spSet[gy * gW + gx] = 1;
+      }
+      const edgeSeen = new Set();
+      const emitTileEdge = (gx0, gy0, gx1, gy1, yFlat, col, alpha, isOuter, rC = 0, rO = 0, isInternal = false) => {
+        const a = gy0 * (gW + 1) + gx0;
+        const b = gy1 * (gW + 1) + gx1;
+        const key = a < b ? `${a}_${b}` : `${b}_${a}`;
+        if (edgeSeen.has(key)) return;
+        edgeSeen.add(key);
+        emitAaSegAdaptive(gx0 * S, gy0 * S, gx1 * S, gy1 * S, yFlat, col, alpha, isOuter, rC, rO);
+        if (isInternal) {
+          if (isTelegraph) this._telegraphInternalEdgesEmitted++;
+          else this._splashInternalEdgesEmitted++;
+        }
+      };
+      // 1. Epicenter cell (cxTile, cyTile) takes STRICT priority over adjacent splash cell edges (4 closed S×S sides, inset = 0.000m!)
+      if (isInBounds(state, cxTile, cyTile)) {
+        const ey = getElevation(state, cxTile, cyTile) * ELEV_WORLD_STEP + 0.046;
+        const epicCol = colCenter || [1.0, 0.42, 0.22];
+        const hasN_e = cyTile > 0 && spSet[(cyTile - 1) * gW + cxTile] === 1;
+        const hasS_e = cyTile + 1 < gH && spSet[(cyTile + 1) * gW + cxTile] === 1;
+        const hasW_e = cxTile > 0 && spSet[cyTile * gW + (cxTile - 1)] === 1;
+        const hasE_e = cxTile + 1 < gW && spSet[cyTile * gW + (cxTile + 1)] === 1;
+        emitTileEdge(cxTile, cyTile, cxTile + 1, cyTile, ey, epicCol, 0.96, true, 0.72, 1.65, hasN_e);
+        emitTileEdge(cxTile, cyTile + 1, cxTile + 1, cyTile + 1, ey, epicCol, 0.96, true, 0.72, 1.65, hasS_e);
+        emitTileEdge(cxTile, cyTile, cxTile, cyTile + 1, ey, epicCol, 0.96, true, 0.72, 1.65, hasW_e);
+        emitTileEdge(cxTile + 1, cyTile, cxTile + 1, cyTile + 1, ey, epicCol, 0.96, true, 0.72, 1.65, hasE_e);
+        const epicTileObj = getTile(state, cxTile, cyTile);
+        const isTallEpicBldg = Boolean(epicTileObj && (epicTileObj.type === 'building' || epicTileObj.type === 'urban_block'));
+        if (showCrosshair && !isTallEpicBldg) {
+          const mcx = (cxTile + 0.5) * S;
+          const mcz = (cyTile + 0.5) * S;
+          const rIn = 0.14, rOut = 0.36;
+          emitAaSegAdaptive(mcx - rOut, mcz, mcx - rIn, mcz, ey + 0.002, epicCol, 0.94, false, 0.62, 1.48);
+          emitAaSegAdaptive(mcx + rIn, mcz, mcx + rOut, mcz, ey + 0.002, epicCol, 0.94, false, 0.62, 1.48);
+          emitAaSegAdaptive(mcx, mcz - rOut, mcx, mcz - rIn, ey + 0.002, epicCol, 0.94, false, 0.62, 1.48);
+          emitAaSegAdaptive(mcx, mcz + rIn, mcx, mcz + rOut, ey + 0.002, epicCol, 0.94, false, 0.62, 1.48);
+        }
+      }
+      // 2. Full deduplicated S×S cell grid (ALL 4 sides — both outer perimeter AND internal cell dividers!) for every tile in zone
+      const ambCol = colOuter || [0.96, 0.73, 0.26];
+      const divCol = colInner || ambCol;
+      for (let i = 0; i < tilesList.length; i++) {
+        const pt = tilesList[i];
+        if (!pt) continue;
+        const gx = pt.x | 0, gy = pt.y | 0;
+        if (gx < 0 || gx >= gW || gy < 0 || gy >= gH) continue;
+        const baseY = getElevation(state, gx, gy) * ELEV_WORLD_STEP + 0.045;
+        const hasN = gy > 0 && spSet[(gy - 1) * gW + gx] === 1;
+        const hasS = gy + 1 < gH && spSet[(gy + 1) * gW + gx] === 1;
+        const hasW = gx > 0 && spSet[gy * gW + (gx - 1)] === 1;
+        const hasE = gx + 1 < gW && spSet[gy * gW + (gx + 1)] === 1;
+        emitTileEdge(gx, gy, gx + 1, gy, baseY, hasN ? divCol : ambCol, hasN ? 0.74 : 0.86, !hasN, 0.60, 1.48, hasN);
+        emitTileEdge(gx, gy + 1, gx + 1, gy + 1, baseY, hasS ? divCol : ambCol, hasS ? 0.74 : 0.86, !hasS, 0.60, 1.48, hasS);
+        emitTileEdge(gx, gy, gx, gy + 1, baseY, hasW ? divCol : ambCol, hasW ? 0.74 : 0.86, !hasW, 0.60, 1.48, hasW);
+        emitTileEdge(gx + 1, gy, gx + 1, gy + 1, baseY, hasE ? divCol : ambCol, hasE ? 0.74 : 0.86, !hasE, 0.60, 1.48, hasE);
       }
     };
 
@@ -18225,10 +18471,10 @@ export class Renderer3D {
           const xEdge = vx * S;
           const yFlat = sampleFlatSqY(xEdge, (z0 + z1) * 0.5);
           if (leftIn && rightIn) {
-            emitAaRibbonSeg(targetBatch, xEdge, yFlat, z0, xEdge, yFlat, z1, innerCol, innerA, 0.58, 1.46, 0, 0, 0);
+            emitSqRibbonOccl(xEdge, yFlat, z0, xEdge, yFlat, z1, innerCol, innerA, 0.58, 1.46, 0, 0);
             innerCount++;
           } else {
-            emitAaRibbonSeg(targetBatch, xEdge, yFlat, z0, xEdge, yFlat, z1, outerCol, outerA, 0.64, 1.54, 0, 0.64, 0.64);
+            emitSqRibbonOccl(xEdge, yFlat, z0, xEdge, yFlat, z1, outerCol, outerA, 0.64, 1.54, 0.64, 0.64);
             outerCount++;
           }
         }
@@ -18244,10 +18490,10 @@ export class Renderer3D {
           const x1 = (gx + 1) * S;
           const yFlat = sampleFlatSqY((x0 + x1) * 0.5, zEdge);
           if (topIn && botIn) {
-            emitAaRibbonSeg(targetBatch, x0, yFlat, zEdge, x1, yFlat, zEdge, innerCol, innerA, 0.58, 1.46, 0, 0, 0);
+            emitSqRibbonOccl(x0, yFlat, zEdge, x1, yFlat, zEdge, innerCol, innerA, 0.58, 1.46, 0, 0);
             innerCount++;
           } else {
-            emitAaRibbonSeg(targetBatch, x0, yFlat, zEdge, x1, yFlat, zEdge, outerCol, outerA, 0.64, 1.54, 0, 0.64, 0.64);
+            emitSqRibbonOccl(x0, yFlat, zEdge, x1, yFlat, zEdge, outerCol, outerA, 0.64, 1.54, 0.64, 0.64);
             outerCount++;
           }
         }
@@ -18325,32 +18571,17 @@ export class Renderer3D {
     let tgArmorLanes = 0;
     let tgArmorLaneTiles = 0;
     if (pendTgs && pendTgs.length > 0) {
-      const mColCenter = [1.0, 0.24, 0.10];
-      const mColSplash = [1.0, 0.44, 0.12];
-      const mColEdge = [1.0, 0.36, 0.12];
+      // Stage 2.13c Node 3: Clean AA gl.TRIANGLES contour for artillery/mortar telegraphs (paired with "АРТУДАР" badge in renderer.js; 0 unlabeled red-cross mode=1 quads!)
+      const mColCenter = [1.0, 0.30, 0.12];
+      const mColOuter = [0.96, 0.56, 0.14];
+      const mColInner = [0.90, 0.48, 0.14];
       for (let ti = 0; ti < pendTgs.length; ti++) {
         const tg = pendTgs[ti];
         if (!tg || !Array.isArray(tg.impactTiles) || tg.impactTiles.length === 0) continue;
         tgMortarZones++;
-        appendTileSetPerimeter(groundBatch, tg.impactTiles, mColEdge, 0.028, false);
-        for (let k = 0; k < tg.impactTiles.length; k++) {
-          const it = tg.impactTiles[k];
-          if (!isInBounds(state, it.x, it.y)) continue;
-          tgMortarTiles++;
-          const [wx, wy, wz] = tileToWorld3D(it.x, it.y, getElevation(state, it.x, it.y));
-          groundBatch.appendBuilder(
-            buildTileOverlayQuad(
-              wx,
-              wy + 0.026,
-              wz,
-              S * 0.90,
-              it.isCenter ? mColCenter : mColSplash,
-              it.isCenter ? 1 : 0,
-              it.isCenter ? 0.28 : 0.16,
-              0.94
-            )
-          );
-        }
+        tgMortarTiles += tg.impactTiles.length;
+        const cTile = tg.impactTiles.find((it) => it && it.isCenter) || tg.impactTiles[0];
+        emitAaSplashZone(tg.impactTiles, cTile.x, cTile.y, mColCenter, mColOuter, mColInner, true, true);
       }
     }
     if (armLanes && armLanes.length > 0) {
@@ -18815,12 +19046,11 @@ export class Renderer3D {
       }
       const hqSpec = buildHqArtilleryPreviewSpec(state, hov, actMode);
       if (hqSpec.arcCount === 1 && hqSpec.arc) {
-        for (let i = 0; i < hqSpec.impactTiles.length; i++) {
-          const it = hqSpec.impactTiles[i];
-          const [ix, iy, iz] = tileToWorld3D(it.x, it.y, getElevation(state, it.x, it.y));
-          const col = it.isCenter ? [1.0, 0.24, 0.14] : [0.98, 0.54, 0.14];
-          batch.appendBuilder(buildTileOverlayQuad(ix, iy + 0.022, iz, S * 0.98, col, it.isCenter ? 0 : 1, it.isCenter ? 0.34 : 0.18, 0.96));
-        }
+        // Stage 2.13c Node 2: Crisp AA gl.TRIANGLES splash contour for HQ Artillery / Missile (0 mode=1 diagonal stripes, 0 solid asphalt mud!)
+        const hqCenterTile = hqSpec.impactTiles.find((it) => it && it.isCenter) || hov;
+        const colC = actMode === 'hq_missile' ? [1.0, 0.28, 0.18] : [1.0, 0.34, 0.14];
+        const colO = actMode === 'hq_missile' ? [1.0, 0.36, 0.20] : [0.96, 0.62, 0.16];
+        emitAaSplashZone(hqSpec.impactTiles, hqCenterTile.x, hqCenterTile.y, colC, colO, [0.92, 0.56, 0.14], true);
         const [fx, fy, fz] = tileToWorld3D(hqSpec.arc.from.x, hqSpec.arc.from.y, getElevation(state, hqSpec.arc.from.x, hqSpec.arc.from.y));
         const [tx, ty, tz] = tileToWorld3D(hqSpec.arc.to.x, hqSpec.arc.to.y, getElevation(state, hqSpec.arc.to.x, hqSpec.arc.to.y));
         const dH = Math.hypot(hqSpec.arc.to.x - hqSpec.arc.from.x, hqSpec.arc.to.y - hqSpec.arc.from.y);
@@ -18964,8 +19194,11 @@ export class Renderer3D {
           }
         }
         // Direct weapons (MG / Rifle / RPG-7) emit ZERO 3D aim lines: target shield chevron blink + hover pill carry all feedback!
-        // High-contrast elevated ground splash-radius perimeter contour + hot impact ring for mortar / indirect artillery
-        const splashR = isIndirectArty ? Math.max(1, Number(fireLine.aoeRadius || sDef?.aoe || 1)) : 0;
+        // Stage 2.13c Node 2: Crisp AA gl.TRIANGLES splash-radius perimeter contour + epicenter crosshair for mortar / artillery / grenade
+        // (0 gl.LINES, 0 dirty mode=1 diagonal fills, HQ-roof-safe in Overview & h_clear=0.32m in SquadCam!)
+        const splashR = isIndirectArty
+          ? Math.max(1, Number(fireLine.aoeRadius || sDef?.aoe || 1))
+          : (fireLine.aoeRadius > 0 ? Number(fireLine.aoeRadius) : 0);
         if (splashR > 0) {
           const splashTiles = this._scratchSplashTiles;
           splashTiles.length = 0;
@@ -18980,36 +19213,70 @@ export class Renderer3D {
             }
           }
           if (splashTiles.length > 0) {
-            indirectSplashContourWidth = 0.102;
-            for (let si = 0; si < splashTiles.length; si++) {
-              const st = splashTiles[si];
-              const isEpicenter = st.x === fireLine.toX && st.y === fireLine.toY;
-              const [swx, , swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-              const swy = this._surfaceY(state, swx, swz, isEpicenter ? 0.052 : 0.044);
-              if (isEpicenter) {
-                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy - 0.004, swz, S * 1.02, [0.22, 0.04, 0.01], 0, 0.24, 0.95, isSteppeMap ? sampleOverlayY : null, 0.165));
-                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy, swz, S * 0.98, [1.0, 0.30, 0.08], 0, 0.36, 1.0, isSteppeMap ? sampleOverlayYHigh : null, 0.135));
-                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy + 0.008, swz, S * 0.64, [1.0, 0.90, 0.22], 1, 0.12, 0.98, isSteppeMap ? sampleOverlayYHigh : null, 0.088));
-              } else {
-                groundBatch.appendBuilder(buildTileOverlayQuad(swx, swy, swz, S * 0.94, [1.0, 0.56, 0.12], 1, 0.16, 0.72, isSteppeMap ? sampleOverlayYHigh : null, 0.064));
-              }
+            indirectSplashContourWidth = 0.066;
+            emitAaSplashZone(
+              splashTiles,
+              fireLine.toX,
+              fireLine.toY,
+              [1.0, 0.34, 0.14],
+              [0.96, 0.62, 0.16],
+              [0.92, 0.56, 0.14],
+              true
+            );
+            indirectSplashTilesCount = splashTiles.length;
+          }
+        }
+      }
+    }
+    // Stage 2.13c Node 2: Also show AA mortar/artillery splash radius when hovering ANY in-range tile (even empty street tiles!)
+    if (
+      indirectSplashTilesCount === 0 &&
+      !isHqMode &&
+      sel && sel.alive && sel.team === 'player' &&
+      (sel.ap || 0) > 0 &&
+      sel.ammo !== 0 &&
+      state.activeTeam === 'player' &&
+      !uiState.aiRunning &&
+      hov && isInBounds(state, hov.x, hov.y)
+    ) {
+      const sDefHov = UNIT_TYPES[sel.typeId];
+      const isIndirectUnitHov = Boolean(sel.typeId === 'mor' || sel.typeId === 'mortar' || sel.typeId === 'art' || sel.typeId === 'mrl' || (sDefHov?.aoe || 0) > 0);
+      if (isIndirectUnitHov) {
+        const dHov = Math.abs(sel.x - hov.x) + Math.abs(sel.y - hov.y);
+        const minRH = sDefHov?.minRange || 0;
+        const maxRH = sDefHov?.range || 6;
+        if (dHov >= minRH && dHov <= maxRH) {
+          const splashRH = Math.max(1, Number(sDefHov?.aoe || 1));
+          const splashTiles = this._scratchSplashTiles;
+          splashTiles.length = 0;
+          for (let dy = -splashRH; dy <= splashRH; dy++) {
+            for (let dx = -splashRH; dx <= splashRH; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) > splashRH) continue;
+              const gx = hov.x + dx;
+              const gy = hov.y + dy;
+              if (isInBounds(state, gx, gy)) splashTiles.push({ x: gx, y: gy });
             }
-            // Double-contrast bold outer blast perimeter strictly above urban roads
-            appendTileSetPerimeter(groundBatch, splashTiles, [0.22, 0.04, 0.01], 0.042, false, 0.155);
-            appendTileSetPerimeter(groundBatch, splashTiles, [1.0, 0.68, 0.12], 0.050, false, 0.102);
+          }
+          if (splashTiles.length > 0) {
+            indirectSplashContourWidth = 0.066;
+            emitAaSplashZone(
+              splashTiles,
+              hov.x,
+              hov.y,
+              [1.0, 0.34, 0.14],
+              [0.96, 0.62, 0.16],
+              [0.92, 0.56, 0.14],
+              true
+            );
             indirectSplashTilesCount = splashTiles.length;
           }
         }
       }
     }
 
-    // 2b-bis. Step 4: Glowing orange-amber breach reticle bracket when aiming RPG at destructible wall / locked gate (0 new shaders!)
+    // 2b-bis. Stage 2.13c Node 3: Clean AA corner-bracket contour when aiming RPG at destructible wall / gate (0 red X-cross bars!)
     if (hRpgBreach && isInBounds(state, hRpgBreach.x, hRpgBreach.y)) {
-      const [bwx, , bwz] = tileToWorld3D(hRpgBreach.x, hRpgBreach.y, getElevation(state, hRpgBreach.x, hRpgBreach.y));
-      const bwy = this._surfaceY(state, bwx, bwz, 0.055);
-      groundBatch.appendBuilder(buildTileOverlayQuad(bwx, bwy, bwz, S * 0.96, [1.0, 0.44, 0.08], 0, 0.30, 0.96, isSteppeMap ? sampleOverlayYHigh : null, 0.115));
-      groundBatch.addBox(bwx, bwy + 0.02, bwz, S * 0.72, 0.012, 0.070, [1.0, 0.62, 0.14], { rotY: Math.PI * 0.25, heat: 0.85 });
-      groundBatch.addBox(bwx, bwy + 0.02, bwz, S * 0.72, 0.012, 0.070, [1.0, 0.62, 0.14], { rotY: -Math.PI * 0.25, heat: 0.85 });
+      emitAaSplashZone([{ x: hRpgBreach.x, y: hRpgBreach.y }], hRpgBreach.x, hRpgBreach.y, [1.0, 0.48, 0.14], [1.0, 0.48, 0.14], null, false);
     }
 
     // 2c. Stage 3.5: Soft vertex-gradient red enemy firing sectors (Сектора прострела врага) STRICTLY on move-hover or aim-hover!
@@ -19312,7 +19579,7 @@ export class Renderer3D {
       for (let i = 0; i < smHl.length; i++) {
         const pt = smHl[i];
         const [wx, wy, wz] = tileToWorld3D(pt.x, pt.y, getElevation(state, pt.x, pt.y));
-        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.68, 0.80, 0.92], 1, 0.14, 0.78));
+        batch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.68, 0.80, 0.92], 0, 0.12, 0.72));
       }
     }
     if (smHov.length > 0 && actMode === 'smoke') {
@@ -19753,9 +20020,20 @@ export class Renderer3D {
         this._squadCamHoverReticleTelemetry.tileHalfM = +(S * 0.5).toFixed(3);
       };
 
-      const canShowSqMoveReticle = Boolean(inSqCamOv && !selMarchingOv && !selNoActionOv && !isSelfTile);
+      const isCombatAimOrHq = Boolean(
+        isHqMode ||
+        isWeaponAimOv ||
+        activeAssaultWpnOv === 'grenade' ||
+        activeAssaultWpnOv === 'rpg' ||
+        activeAssaultWpnOv === 'knife' ||
+        (fireLine && fireLine.status === 'ready')
+      );
+      const canShowSqMoveReticle = Boolean(inSqCamOv && !isCombatAimOrHq && !selMarchingOv && !selNoActionOv && !isSelfTile);
       const suppressBakhmutOvHoverBox = Boolean(state.scenarioId === 'bakhmut' && !inSqCamOv);
-      if (isTallObstacleHov) {
+      if (isCombatAimOrHq) {
+        // Stage 2.13c-fix Node 2: During combat aiming / grenade / mortar / HQ strike, suppress white move/swap/HQ hover frames
+        // (eliminates thick ~30px white L-slab under near-plane BTR wheels; only AA splash contour & epicenter mark render!).
+      } else if (isTallObstacleHov) {
         // Restrained flat base contour strictly inside tile boundaries (fillAlpha=0, 0 overflow, 0 green/blue shift!)
         const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
         const outSz = S * 0.92;
@@ -19770,8 +20048,7 @@ export class Renderer3D {
           blockedHoverOutlineDrawn = true;
         }
       } else if (hoverKind === 'hq') {
-        const hy = getAboveFogY(hov.x, hov.y, 0.16);
-        batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
+        // Stage 2.13c-fix Node 2: Suppressed thick white fixed-width world quad (HQ modes draw crisp AA contours!).
       } else if (hoverKind === 'swap') {
         const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
         if (canShowSqMoveReticle) {
@@ -19832,9 +20109,13 @@ export class Renderer3D {
           );
         }
       } else if (!uiState?.hoverWeaponPreview) {
-        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.032;
+        const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.045;
         if (inSqCamOv) {
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.90, [0.64, 0.68, 0.72], 0, 0.0, 0.26, isSteppeMap ? sampleOverlayYHigh : null, 0.032, !isSteppeMap));
+          const hx0 = hov.x * S, hx1 = (hov.x + 1) * S, hz0 = hov.y * S, hz1 = (hov.y + 1) * S;
+          emitSqRibbonOccl(hx0, hy, hz0, hx1, hy, hz0, [0.64, 0.68, 0.72], 0.28, 0.56, 1.44, 0, 0);
+          emitSqRibbonOccl(hx1, hy, hz0, hx1, hy, hz1, [0.64, 0.68, 0.72], 0.28, 0.56, 1.44, 0, 0);
+          emitSqRibbonOccl(hx1, hy, hz1, hx0, hy, hz1, [0.64, 0.68, 0.72], 0.28, 0.56, 1.44, 0, 0);
+          emitSqRibbonOccl(hx0, hy, hz1, hx0, hy, hz0, [0.64, 0.68, 0.72], 0.28, 0.56, 1.44, 0, 0);
         } else if (isSteppeMap) {
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.92, [0.06, 0.06, 0.05], 0, 0.10, 0.78, sampleOverlayY, 0.11));
           groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy + 0.004, wz, S * 0.90, [0.72, 0.80, 0.76], 0, 0.14, 0.88, sampleOverlayYHigh, 0.08));
@@ -19903,20 +20184,16 @@ export class Renderer3D {
           }
         }
       } else if (actMode === 'hq_artillery') {
-        const artCol = [0.98, 0.56, 0.14];
+        const artyTiles = this._scratchSplashTiles;
+        artyTiles.length = 0;
         for (let gy = Math.max(0, hov.y - 1); gy <= Math.min(state.height - 1, hov.y + 1); gy++) {
           for (let gx = Math.max(0, hov.x - 1); gx <= Math.min(state.width - 1, hov.x + 1); gx++) {
-            const [wx, , wz] = tileToWorld3D(gx, gy, 0);
-            const ay = getAboveFogY(gx, gy, 0.16);
-            const isCenter = gx === hov.x && gy === hov.y;
-            batch.appendBuilder(buildTileOverlayQuad(wx, ay + (isCenter ? 0.04 : 0), wz, S * 0.98, artCol, isCenter ? 0 : 1, isCenter ? 0.36 : 0.22, 0.96));
+            artyTiles.push({ x: gx, y: gy });
           }
         }
+        emitAaSplashZone(artyTiles, hov.x, hov.y, [1.0, 0.34, 0.14], [0.96, 0.62, 0.16], [0.92, 0.56, 0.14], true);
       } else if (actMode === 'hq_missile') {
-        const misCol = [0.98, 0.24, 0.24];
-        const [wx, , wz] = tileToWorld3D(hov.x, hov.y, 0);
-        const ay = getAboveFogY(hov.x, hov.y, 0.18);
-        batch.appendBuilder(buildTileOverlayQuad(wx, ay + 0.04, wz, S * 0.98, misCol, 0, 0.40, 1.0));
+        emitAaSplashZone([{ x: hov.x, y: hov.y }], hov.x, hov.y, [1.0, 0.28, 0.18], [1.0, 0.36, 0.20], null, true);
       }
     }
 
@@ -20031,6 +20308,10 @@ export class Renderer3D {
     this._overlayGroundEmpty = !builtGround || builtGround.length <= 0;
     if (builtGround && builtGround.length > 0) this.cache.upload('ov:ground', builtGround);
     else this.cache.deleteKey('ov:ground');
+
+    const builtGroundVehGuard = groundVehGuardBatch.vertexCount > 0 ? groundVehGuardBatch.build() : null;
+    if (builtGroundVehGuard && builtGroundVehGuard.length > 0) this.cache.upload('ov:groundVehGuard', builtGroundVehGuard);
+    else this.cache.deleteKey('ov:groundVehGuard');
 
     const builtMovePerim = movePerimBatch.vertexCount > 0 ? movePerimBatch.build() : null;
     this._overlayMovePerimEmpty = !builtMovePerim || builtMovePerim.length <= 0;
@@ -22229,6 +22510,12 @@ export class Renderer3D {
                 this._unitParkOffsets.set(u.uid, { x: u.x, y: u.y, ox: lastCp.ox, oz: lastCp.oz });
               }
               if (march.isVeh) {
+                // Stage 2.13d Node 1: Commit exact final forward marchYaw on arrival (0° snap-back on stop!)
+                this._unitFacingYaw.set(u.uid, marchYaw);
+                this._unitLastHullYaw.set(u.uid, marchYaw);
+                this._unitHullSlew.delete(u.uid);
+                this._unitAimLock.delete(u.uid);
+                this._unitAimYaw.delete(u.uid);
                 // Trigger elastic whip-antenna forward/back spring oscillation on armor braking stop!
                 this._unitAntennaImpulse.set(u.uid, 1.05);
               }
@@ -22570,17 +22857,17 @@ export class Renderer3D {
           this._unitTurretSlew.delete(u.uid);
           this._unitAimYaw.set(u.uid, activeSlew.toYaw);
         }
+      } else if ((u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') && march) {
+        // Stage 2.13d Node 1: During march, ALWAYS hold turret & gun barrel strictly forward along hull nose (0° relative, takes priority over stale aimLock!)
+        const retT = clamp((march.elapsed || 0) / 240, 0, 1);
+        const retS = retT * retT * (3 - 2 * retT);
+        const relRad = (march.startTurretRelRad || 0) * (1 - retS);
+        turretYaw = relRad - tnkBaseTurretRad;
+        marchTurretSweep = 0;
       } else if (this._unitAimLock.has(u.uid)) {
         const lockedYaw = this._unitAimLock.get(u.uid);
         this._unitAimYaw.set(u.uid, lockedYaw);
         turretYaw = (lockedYaw - baseYaw) - tnkBaseTurretRad;
-        marchTurretSweep = 0;
-      } else if (u.typeId === 'tnk' && march) {
-        // Smoothly return barrel forward (0° to hull nose) at start of march and hold strictly forward along movement course
-        const retT = clamp((march.elapsed || 0) / 320, 0, 1);
-        const retS = retT * retT * (3 - 2 * retT);
-        const relRad = (march.startTurretRelRad || 0) * (1 - retS);
-        turretYaw = relRad - tnkBaseTurretRad;
         marchTurretSweep = 0;
       } else if (
         !stagedPose &&
@@ -22897,6 +23184,21 @@ export class Renderer3D {
         this._unitLastTurretYaw.set(u.uid, turretYaw);
         if (def && (def.chassis === 'tracked' || def.chassis === 'wheeled')) {
           this._tileLastHullYaw.set(`${u.x},${u.y}`, baseYaw);
+          if (!this._unitWorldOrientation) this._unitWorldOrientation = new Map();
+          let ori = this._unitWorldOrientation.get(u.uid);
+          if (!ori) { ori = {}; this._unitWorldOrientation.set(u.uid, ori); }
+          const muzzleWorldYaw = cleanBaseYaw + turretYaw + tnkBaseTurretRad;
+          const hFx = Math.cos(cleanBaseYaw), hFz = -Math.sin(cleanBaseYaw);
+          const mFx = Math.cos(muzzleWorldYaw), mFz = -Math.sin(muzzleWorldYaw);
+          ori.wx = wx; ori.wy = wy; ori.wz = wz;
+          ori.hullYaw = cleanBaseYaw;
+          ori.muzzleYaw = muzzleWorldYaw;
+          ori.hullFwdX = hFx; ori.hullFwdZ = hFz;
+          ori.muzzleFwdX = mFx; ori.muzzleFwdZ = mFz;
+          ori.hullNoseX = wx + hFx * 0.95; ori.hullNoseZ = wz + hFz * 0.95;
+          ori.hullRearX = wx - hFx * 0.95; ori.hullRearZ = wz - hFz * 0.95;
+          ori.muzzleTipX = wx + mFx * 1.70; ori.muzzleTipZ = wz + mFz * 1.70;
+          ori.marching = Boolean(march);
         }
       }
       // Per-unit damage hit feedback: ~125ms emissive flash + damped recoil/shake jolt returning strictly to origin
@@ -25249,7 +25551,7 @@ export class Renderer3D {
       this._overheadWiresHiddenOnCutaway = Boolean(isGlobalCutawayNow && (this._overheadWiresTotalCount || 0) > 0);
     }
     const snowRimTerrain = this.cache._map.get('terrain:snowRim');
-    if ((this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {
+    if (!isGlobalCutawayNow && (this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, snowRimTerrain);
@@ -25376,7 +25678,7 @@ export class Renderer3D {
 
     // 5b. Draw 3D Garrison Fortifications + Stage 5.3 Fortified Ambush Firing Windows (existing PBR shader, 0 new samplers, 0 GC!)
     const ovAmbushSolid = this.cache._map.get('ov:ambushWindowSolid');
-    if (ovAmbushSolid && ovAmbushSolid.count > 0 && !uiState.isPanorama && !uiState.cinemaDemoActive) {
+    if (!isGlobalCutawayNow && ovAmbushSolid && ovAmbushSolid.count > 0 && !uiState.isPanorama && !uiState.cinemaDemoActive) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, ovAmbushSolid);
@@ -26067,6 +26369,15 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
+    // Stage 2.13c-fix Node 3: Vehicle/tire-occluded SquadCam sub-segments render with ZERO extra homothety (`ident`),
+    // so hardware gl.DEPTH_TEST of black rubber BTR tires, tank tracks & burnt wrecks cleanly occludes lines (`btrTireLineBleedPixels = 0`)!
+    const ovGroundVehGuard = isSquadCamCutActive ? this.cache._map.get('ov:groundVehGuard') : null;
+    if (ovGroundVehGuard && ovGroundVehGuard.count > 0 && !hideOverlay) {
+      gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
+      gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(Ov, ovGroundVehGuard);
+      gl.drawArrays(gl.TRIANGLES, 0, ovGroundVehGuard.count);
+    }
 
     // Stage 2.12zh Node 2.2: In Overview (`!isSquadCamCutActive`), `ov:movePerim` renders right after `solidTerrain`
     // (preserving 2.12e-fix2 100% unbroken 1:1 grid). In SquadCam (`isSquadCamCutActive`), `movePerim` geometry is fused
@@ -26175,6 +26486,7 @@ export class Renderer3D {
     }
     // Stage 5.16d Node 1 & 2: Overview disables red plaques on buildings & right cells; SquadCam keeps rich dark-crimson ambush house glow!
     const drawAmbushHexNow = Boolean(
+      !isGlobalCutawayNow &&
       this.isSquadCamActive() &&
       !this._ambushHexEmpty &&
       (this._ambushHexBuildingsCount || 0) > 0 &&

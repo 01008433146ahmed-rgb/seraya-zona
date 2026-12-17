@@ -7658,6 +7658,13 @@ export class GameLoop {
       this.state.pendingCombat = null;
       this.ui.hideCombatPreview?.();
     }
+    // Stage 2.13d Node 3: Immediately clear active aiming, splash contours, and stale refusal banners on Frame 0 of End Turn!
+    this._clearAimLinesForShot(400);
+    this.uiState.assaultWeaponMode = 'mg';
+    this.renderer?.clearTacticalAlert?.();
+    this.ui.hideTacticalAlertBanner?.();
+    setActionMode(this.state, 'normal');
+    clearHighlights(this.state);
     const sessionAtEntry = this._matchSession;
     this._endTurnInFlight = true;
     this._advanceOnboarding('end_turn');
@@ -8869,6 +8876,7 @@ export class GameLoop {
    * when an attack order is issued so no targeting line ever hangs on the battlefield during slew or shell flight.
    */
   _clearAimLinesForShot(suppressMs = 600) {
+    this.uiState.fireLine = null;
     this.uiState.hoverFireLine = null;
     this.uiState.hoverWeaponPreview = null;
     this.uiState.hoverLosBlocker = null;
@@ -8877,8 +8885,11 @@ export class GameLoop {
     this.uiState.hoveredEnemy = null;
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
+    this.uiState.targetCallouts = null;
     this.uiState.weaponSelectActive = false;
     this.uiState.hoverReachableMove = false;
+    this.renderer?.clearTacticalAlert?.();
+    this.ui?.hideTacticalAlertBanner?.();
     this.renderer?.suppressAimLines?.(suppressMs);
   }
 
@@ -8955,7 +8966,11 @@ export class GameLoop {
       this.renderer?.renderer3d?.available && (
         activeAssWpnCore === 'grenade' ||
         activeAssWpnCore === 'rpg' ||
-        (!activeAssWpnCore && attacker.typeId === 'atg' && isAirTargetPre)
+        attacker.typeId === 'mor' ||
+        attacker.typeId === 'art' ||
+        attacker.typeId === 'mrl' ||
+        attacker.typeId === 'tnk' ||
+        attacker.typeId === 'atg'
       )
     );
     const res = CombatSystem.resolveAttack(
@@ -9336,6 +9351,19 @@ export class GameLoop {
         combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang, spawnOpts) || combatTiming1;
         lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs != null ? dedicatedImpactMs : (combatTiming1.impactDelayMs || 0));
         this.renderer?.suppressAimLines?.(Math.max(420, lastImpactDelayMs + 140));
+        // Stage 2.13d Node 2: Release pre-impact visual HP hold strictly at exact projectile impact frame for mor/art/mrl/tnk/atg!
+        if (isSyncedOrdnance3D && preHoldEntries.length > 0) {
+          const relMs = Math.max(120, Math.round(combatTiming1.impactDelayMs || lastImpactDelayMs || 520));
+          this.renderer?.scheduleMatchAudio?.(relMs, () => {
+            if (this._matchSession !== matchSessionAtShot || !this.state) return;
+            for (let hi = 0; hi < preHoldEntries.length; hi++) {
+              this.uiState?.visualHpOverrides?.delete?.(preHoldEntries[hi].uid);
+            }
+            this.renderer?.renderer3d?.invalidateAmbushOverlays?.();
+            this.ui?.invalidateHud6aCache?.();
+            this.ui?.updateHud(this.state, this.uiState);
+          });
+        }
       }
       if (use3dPip1) {
         this._playDemo3dImpactAudio(def, res, hitPan, meta);
@@ -11552,7 +11580,7 @@ export class GameLoop {
     // Unified strict-priority denial reason shared 1:1 with hover tooltip (no false "too far" at 0 AP & zero duplicate floating+toast spam!)
     const activeWpnMode = su?.typeId === 'ass' ? (this.uiState.assaultWeaponMode || 'mg') : 'mg';
     const denial = getAttackDenialReason(s, su, x, y, preview, activeWpnMode);
-    if (hasOutgoingFlight && (denial.reason === 'already_acted' || denial.reason === 'no_ap')) {
+    if (hasOutgoingFlight) {
       return;
     }
     if (!hasOutgoingFlight && denial.reason === 'already_acted' && su) {
