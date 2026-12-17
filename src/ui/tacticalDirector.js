@@ -1056,7 +1056,8 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
   }
 
   const groundStrike = pool.filter((u) => !isReconType(u.typeId));
-  const candidates = groundStrike.length > 0 ? groundStrike : pool;
+  const vanguardCombat = groundStrike.filter((u) => u.typeId !== 'ew' && u.typeId !== 'rer_station' && u.typeId !== 'supply_truck');
+  const candidates = vanguardCombat.length > 0 ? vanguardCombat : (groundStrike.length > 0 ? groundStrike : pool);
   const sorted = sortSquadsByTacticalPriority(candidates);
 
   if (state && groundStrike.length > 0) {
@@ -2623,6 +2624,9 @@ export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
   } else if (unit.ammo != null && unit.ammo <= 0) {
     return { ok: false, cost, reason: 'no_ammo', left };
   }
+  if (unit.maxBattery != null && unit.maxBattery > 0 && (unit.battery ?? 0) <= 0) {
+    return { ok: false, cost, reason: 'no_battery', left };
+  }
   return { ok: true, cost, reason: null, left };
 }
 
@@ -2657,11 +2661,19 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null, w
       adviceKey: 'click.no_ap_fire_a'
     };
   }
-  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || (attacker?.maxBattery > 0 && (attacker?.battery || 0) <= 0) || rk === 'fail.no_ammo' || rk === 'fail.no_battery') {
+  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || rk === 'fail.no_ammo') {
     return {
       reason: 'no_ammo',
       reasonParams: {},
       titleKey: 'click.no_ammo_t',
+      adviceKey: 'click.no_ammo_a'
+    };
+  }
+  if ((attacker?.maxBattery > 0 && (attacker?.battery || 0) <= 0) || rk === 'fail.no_battery') {
+    return {
+      reason: 'no_battery',
+      reasonParams: {},
+      titleKey: 'target.blocked_battery',
       adviceKey: 'click.no_ammo_a'
     };
   }
@@ -2991,6 +3003,28 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         blockerKind: denial.blockerKind || null
       });
     }
+  }
+
+  if (attacker && attacker.maxBattery != null && attacker.maxBattery > 0 && (attacker.battery ?? 0) <= 0) {
+    blocked.push({
+      uid: attacker.uid,
+      x: attacker.x,
+      y: attacker.y,
+      typeId: attacker.typeId,
+      available: false,
+      expectedDamage: 0,
+      minDamage: 0,
+      maxDamage: 0,
+      hitChance: 0,
+      coverPct: 0,
+      isLethal: false,
+      jammed: false,
+      ewStatus: 'clear',
+      reason: 'no_battery',
+      reasonParams: {},
+      blocker: null,
+      blockerKind: null
+    });
   }
 
   // Also include active counter-battery signatures (`cbSignatures`) if reachable by selected artillery/drone!

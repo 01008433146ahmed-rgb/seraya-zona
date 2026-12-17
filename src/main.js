@@ -512,6 +512,26 @@ export class GameLoop {
     });
 
     this._bindCanvasInput(canvas);
+    // Stage 2.13a-fix Node 3: Route showTacticalAlert on HUD-6A strictly into the centered DOM banner below #hud6a-compass
+    // (`top: 80px` on 1080p / `77px` on 720p -> `compassBannerOverlapPx === 0`, zero Canvas y=46 compass overlap!).
+    if (this.renderer && typeof this.renderer.showTacticalAlert === 'function' && !this.renderer._hud6aAlertWrapped) {
+      const origAlert = this.renderer.showTacticalAlert.bind(this.renderer);
+      const origClear = this.renderer.clearTacticalAlert?.bind(this.renderer);
+      this.renderer._hud6aAlertWrapped = true;
+      this.renderer.showTacticalAlert = (text, severity = 'danger', durationMs = 2600, opts = {}) => {
+        const gs = typeof document !== 'undefined' ? document.getElementById('game-screen') : null;
+        if (gs && gs.classList.contains('hud-6a') && this.ui?.showTacticalAlertBanner) {
+          this.renderer._tacticalAlert = null;
+          this.ui.showTacticalAlertBanner(text, severity, durationMs, opts);
+          return;
+        }
+        return origAlert(text, severity, durationMs, opts);
+      };
+      this.renderer.clearTacticalAlert = () => {
+        if (origClear) origClear();
+        this.ui?.hideClickFeedback?.();
+      };
+    }
     const trackAbilityHover = (el) => {
       if (!el) return;
       el.addEventListener('mouseenter', () => { this._pointerOverAbilityBar = true; });
@@ -1365,7 +1385,12 @@ export class GameLoop {
       return true;
     }
 
-    if (!UnitManager.canUnitActivateDefend(s, u)) return false;
+    if (!UnitManager.canUnitActivateDefend(s, u)) {
+      const lang = s.lang || 'ru';
+      soundEngine.playAlert('warn');
+      this.renderer?.showTacticalAlert?.(t(lang, 'click.no_ap_t'), 'warn', 1800);
+      return false;
+    }
     if (s.pendingCombat) {
       s.pendingCombat = null;
       this.ui.hideCombatPreview?.();
@@ -1492,7 +1517,7 @@ export class GameLoop {
     if (!ready.length) {
       ready = getAliveUnits(s, 'player').filter((cand) => {
         if (!cand || !cand.alive || cand.uid === u.uid || cand.embarkedInId != null) return false;
-        if (cand.typeId === 'supply_truck' || isPassiveUntouchedEw(cand) || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
+        if (cand.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(cand.uid)) return false;
         const d = getUnitType(cand.typeId);
         return Boolean(d && !d.staticObj && (cand.ap || 0) > 0);
       });
@@ -1894,7 +1919,7 @@ export class GameLoop {
       const cand = allMobile[(startIdx + step) % n];
       if (!cand || cand.uid === originUnitId) continue;
       if ((cand.ap || 0) <= 0) continue;
-      if (isPassiveUntouchedEw(cand)) continue;
+      // Stage 2.13a Node 2: Alive EW (РЭБ) with AP > 0 is included in auto-cycle order!
       if (cand.entrenched || this._heldUnitIdsThisTurn?.has(cand.uid)) continue;
       return cand;
     }
@@ -2012,7 +2037,7 @@ export class GameLoop {
         };
         ready = getAliveUnits(cur, 'player').filter((u) => {
           if (!u || !u.alive || u.uid === originUnitId || u.embarkedInId != null) return false;
-          if (u.typeId === 'supply_truck' || isPassiveUntouchedEw(u) || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
+          if (u.typeId === 'supply_truck' || this._heldUnitIdsThisTurn?.has(u.uid)) return false;
           const d = getUnitType(u.typeId);
           return Boolean(d && !d.staticObj && (u.ap || 0) > 0 && hasMeaningfulActions(cur, u, ctxReady));
         });
@@ -2448,9 +2473,38 @@ export class GameLoop {
       actMode === 'hq_satellite' ||
       actMode === 'hq_artillery' ||
       actMode === 'hq_missile' ||
-      actMode === 'hq_resupply' ||
       actMode === 'smoke' ||
       actMode === 'paratroop';
+
+    // Stage 2.13a-fix Node 1: In `hq_resupply` unit-targeting mode, prioritize 3D projected screen hit & 2D badge hit
+    // on eligible friendly squads so clicking a soldier's 3D body on canvas never misses onto the ground tile behind them!
+    if (actMode === 'hq_resupply') {
+      const eligible = CombatSystem.getHqResupplyTargets(s, 'player') || [];
+      let bestU = null;
+      let bestD = 46;
+      for (let i = 0; i < eligible.length; i++) {
+        const eu = eligible[i];
+        if (!eu || !eu.alive) continue;
+        const p0 = this.renderer.projectTileToScreen?.(s, eu.x, eu.y, 0.15);
+        const p1 = this.renderer.projectTileToScreen?.(s, eu.x, eu.y, 1.05);
+        const p2 = this.renderer.projectTileToScreen?.(s, eu.x, eu.y, 1.85);
+        for (const p of [p0, p1, p2]) {
+          if (!p || !p.visible) continue;
+          const d = Math.hypot(sx - p.x, sy - p.y);
+          if (d < bestD) {
+            bestD = d;
+            bestU = eu;
+          }
+        }
+      }
+      if (bestU) {
+        return { x: bestU.x, y: bestU.y, uid: bestU.uid, fromResupplySnap: true };
+      }
+      const plateHitSup = this.renderer.pickUnitPlateAt?.(sx, sy, { pad: isHover ? 2 : 8 });
+      if (plateHitSup && isInBounds(s, plateHitSup.x, plateHitSup.y)) {
+        return { x: plateHitSup.x, y: plateHitSup.y, uid: plateHitSup.uid, fromPlate: true };
+      }
+    }
 
     const adv = this._getActiveAdviceTarget(s);
     const rayOpts = adv?.armed ? { priorityTile: adv.target } : null;
@@ -2491,8 +2545,15 @@ export class GameLoop {
           s.selectedUnitId != null &&
           s.selectedUnitId !== plateHit.uid
         );
+        const isAlreadySelectedSelfPlate = Boolean(
+          s.selectedUnitId != null &&
+          plateHit.uid === s.selectedUnitId &&
+          rawTile &&
+          (rawTile.x !== plateHit.x || rawTile.y !== plateHit.y)
+        );
         const allowPlate =
           !isSupplyDistraction &&
+          !isAlreadySelectedSelfPlate &&
           (
             !adv?.armed ||
             !adv?.target ||
@@ -3294,13 +3355,29 @@ export class GameLoop {
   setAssaultWeaponMode(mode, opts = {}) {
     const valid = mode === 'grenade' || mode === 'rpg' || mode === 'knife' ? mode : 'mg';
     const su = this.state ? getSelectedUnit(this.state) : null;
-    if (this.state && su && su.alive && su.team === 'player' && (valid === 'grenade' || valid === 'rpg')) {
-      const chk = canUnitUseWeaponSlot(this.state, su, valid);
-      if (!chk.ok && !opts?.force) {
-        if (!opts?.silent) soundEngine.playAlert('warn');
-        this.ui?.invalidateHud6aCache?.();
-        this.ui.updateHud(this.state, this.uiState);
+    if (this.state && su && su.alive && su.team === 'player' && !opts?.force) {
+      if ((valid === 'grenade' || valid === 'rpg') && su.typeId !== 'ass') {
         return this.uiState.assaultWeaponMode || 'mg';
+      }
+      const isSupportDock = su.typeId === 'ew' || su.typeId === 'rer_station' || su.typeId === 'supply_truck';
+      const outOfBat = Boolean(su.maxBattery != null && su.maxBattery > 0 && (su.battery ?? 0) <= 0);
+      if (valid === 'grenade' || valid === 'rpg' || (valid === 'mg' && !isSupportDock && !opts?.clearExplicit)) {
+        const chk = canUnitUseWeaponSlot(this.state, su, valid);
+        if (!chk.ok || outOfBat) {
+          if (!opts?.silent) {
+            soundEngine.playAlert('warn');
+            const lang = this.state.lang || 'ru';
+            const msg = outOfBat
+              ? t(lang, 'fail.no_battery')
+              : (chk.reason === 'no_ammo'
+                ? t(lang, 'target.blocked_ammo')
+                : t(lang, 'click.no_ap_fire_t', { need: chk.cost }));
+            this.renderer?.showTacticalAlert?.(msg, 'warn', 1800);
+          }
+          this.ui?.invalidateHud6aCache?.();
+          this.ui.updateHud(this.state, this.uiState);
+          return this.uiState.assaultWeaponMode || 'mg';
+        }
       }
     }
     this.uiState.assaultWeaponMode = valid;
@@ -6683,6 +6760,13 @@ export class GameLoop {
 
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
+    if (this.state.activeActionMode === 'hq_resupply' && opts?.fromSquadStrip) {
+      const supCand = getUnitById(this.state, uid);
+      if (supCand && supCand.alive && supCand.team === 'player' && unitNeedsAmmoResupply(supCand)) {
+        this._handleMapClick(supCand.x, supCand.y, null, null);
+        return;
+      }
+    }
     const wasInSquadCam = this.isSquadCamActive();
     this._sanitizePlayerInputLocks({ allowInterruptVfx: true });
     this.renderer?.renderer3d?.clearTransientCameraLocks?.();
@@ -6880,13 +6964,12 @@ export class GameLoop {
     this._cancelAutoCycleTimer();
     this.renderer?.resetSquadCamOrbit?.();
 
-    // Deterministic ordered list of ALL alive mobile player squads (matches bottom-left cards 1 -> 2 -> 3 -> 4 -> 1).
+    // Deterministic ordered list of ALL alive mobile player squads (INCLUDING EW / РЭБ).
     // NEVER hangs or aborts at 0 AP — guarantees full cycle through all alive squads on Tab / «Следующий отряд»!
     const allMobileAlive = (this.state.units || []).filter(
       (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj
     );
-    const nonPassiveMobile = allMobileAlive.filter((u) => !isPassiveUntouchedEw(u));
-    const cyclePool = nonPassiveMobile.length > 0 ? nonPassiveMobile : allMobileAlive;
+    const cyclePool = allMobileAlive;
     if (cyclePool.length === 0) {
       this._recomputeHighlights();
       if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
@@ -6939,9 +7022,11 @@ export class GameLoop {
     setActionMode(this.state, 'normal');
     this.uiState.guideOnDemand = false;
     this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.abilityZone = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
     this._updateHoverContext();
+    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
     this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -7001,7 +7086,8 @@ export class GameLoop {
     setHoverTile(this.state, null);
     setActionMode(this.state, def.actionMode);
     if (this.isSquadCamActive()) {
-      this.exitSquadCam(false);
+      // Stage 2.13a-fix Node 1B: Instant clean transition from SquadCam to Overview when arming ПОДВОЗ / HQ support!
+      this.exitSquadCam(true);
     } else {
       const cam3d = this.renderer?.renderer3d?.camera;
       if (cam3d) {
@@ -7019,6 +7105,7 @@ export class GameLoop {
         cam3d.velYaw = 0;
       }
     }
+    this.ui?.hideClickFeedback?.();
     soundEngine.playRadioClick();
     // Preserve Advisor guide ONLY if it is recommending THIS exact HQ support action!
     if (!hadGuide || (prevGuideStep && prevGuideStep.kind !== supportId)) {
@@ -7026,6 +7113,8 @@ export class GameLoop {
     }
     this._recomputeHighlights();
     this._updateHoverContext();
+    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+    this.ui?.invalidateHud6aCache?.();
     // Step 4: NEVER jerk or pan camera when arming a left-panel/bottom-row HQ strike/satellite button!
     this.ui.updateHud(this.state, this.uiState);
   }
@@ -7334,7 +7423,7 @@ export class GameLoop {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return [];
     return getAliveUnits(this.state, 'player').filter((u) => {
       if (this._heldUnitIdsThisTurn?.has(u.uid)) return false;
-      if (u.typeId === 'supply_truck' || isPassiveUntouchedEw(u) || u.autoMode || shouldSkipSupplyTruckInQueue(this.state, u)) return false;
+      if (u.typeId === 'supply_truck' || u.autoMode || shouldSkipSupplyTruckInQueue(this.state, u)) return false;
       const def = getUnitType(u.typeId);
       if (!def || def.staticObj || u.embarkedInId != null) return false;
       if ((u.ap || 0) < 1 || u.acted) return false;
@@ -8010,15 +8099,20 @@ export class GameLoop {
       this._resetRoundTactConveyor();
       this.renderer?.renderer3d?.clearTransientCameraLocks?.();
       setActionMode(this.state, 'normal');
-      const preferredStartUid = prevSelectedUidBeforeTurn ?? prevSquadCamUid;
+      // Stage 2.13a-fix Node 2B: Always start a new player turn on a frontline vanguard combat squad (never rear EW/support!);
+      // only preserve previous selection if the player ended turn actively inside SquadCam on a combat squad.
+      const preferredStartUid = wasSquadCamBeforeTurn ? (prevSquadCamUid ?? prevSelectedUidBeforeTurn) : null;
       const prevSqUnit = preferredStartUid != null
         ? getUnitById(this.state, preferredStartUid)
         : null;
+      const isRearSupportType = (tid) => tid === 'ew' || tid === 'rer_station' || tid === 'supply_truck';
       const canRestorePrevSquad = Boolean(
+        wasSquadCamBeforeTurn &&
         prevSqUnit &&
         prevSqUnit.alive &&
         !prevSqUnit.critWounded &&
         prevSqUnit.team === 'player' &&
+        !isRearSupportType(prevSqUnit.typeId) &&
         (prevSqUnit.ap || 0) > 0
       );
       if (canRestorePrevSquad) {
@@ -8034,8 +8128,16 @@ export class GameLoop {
       handedBackToPlayer = true;
 
       let leadSquad = getSelectedUnit(this.state);
-      if (!leadSquad || !leadSquad.alive || leadSquad.critWounded || leadSquad.team !== 'player' || (leadSquad.ap || 0) <= 0) {
-        leadSquad = (this.state.units || []).find((u) => u && u.alive && !u.critWounded && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0)
+      if (
+        !leadSquad ||
+        !leadSquad.alive ||
+        leadSquad.critWounded ||
+        leadSquad.team !== 'player' ||
+        (leadSquad.ap || 0) <= 0 ||
+        (isRearSupportType(leadSquad.typeId) && (this.state.units || []).some((u) => u && u.alive && !u.critWounded && u.team === 'player' && !getUnitType(u.typeId)?.staticObj && !isRearSupportType(u.typeId) && (u.ap || 0) > 0))
+      ) {
+        leadSquad = (this.state.units || []).find((u) => u && u.alive && !u.critWounded && u.team === 'player' && !getUnitType(u.typeId)?.staticObj && !isRearSupportType(u.typeId) && (u.ap || 0) > 0)
+          || (this.state.units || []).find((u) => u && u.alive && !u.critWounded && u.team === 'player' && u.typeId !== 'hq_bunker' && (u.ap || 0) > 0)
           || (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker')
           || (this.state.units || []).find((u) => u && u.alive && u.team === 'player')
           || null;
@@ -9649,7 +9751,9 @@ export class GameLoop {
           soundEngine.playResupply?.();
           this.renderer?.spawnSquadCallout?.(x, y, t(lang, 'callout.hq_resupplied'), 'green', 1700);
           const uName = t(lang, getUnitType(clickedUnit.typeId)?.nameKey || clickedUnit.typeId);
+          this.ui?.showClickFeedback?.(null, null, t(lang, 'log.ev.hq_resupply', { unit: uName }), '', 'ok', 2200);
           this._pushCombatLog({ x, y, kind: 'heal', key: 'log.ev.hq_resupply', params: { unit: uName } });
+          this.uiState.abilityZone = null;
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this._updateHoverContext();
@@ -9659,13 +9763,12 @@ export class GameLoop {
           return;
         }
       }
-      soundEngine.playUiClick();
-      this.ui.showClickFeedback?.(x, y, t(lang, 'hq.resupply_full'), '', 'warn');
-      setActionMode(s, 'normal');
-      this._recomputeHighlights();
-      this._updateHoverContext();
-      this.ui?.invalidateHud6aCache?.();
-      this.ui.updateHud(s, this.uiState);
+      // Keep `hq_resupply` armed on a stray click (only second click on ПОДВОЗ, Esc, Cancel, or RMB cancels mode!)
+      soundEngine.playAlert('warn');
+      const hintMsg = clickedUnit && clickedUnit.alive && clickedUnit.team === 'player'
+        ? t(lang, 'hq.resupply_full')
+        : t(lang, 'cbar.prompt.hq_resupply');
+      this.ui?.showClickFeedback?.(null, null, hintMsg, '', 'warn', 1900);
       return;
     }
 
@@ -11484,24 +11587,34 @@ export class GameLoop {
     const s = this.state;
     const lang = s.lang;
     soundEngine.playAlert('warn');
+    const emitDenial = (title, advice, tone = 'warn') => {
+      this.ui.showClickFeedback(screenX, screenY, title, advice, tone);
+      // Stage 2.13a Node 3: Zero silent click denials in HUD-6A (Canvas 2D feedback: 0 DOM writes, 0 HUD overlap!)
+      this.renderer?.spawnFloatingText?.(x, y, title, tone === 'info' ? '#93c5fd' : '#fbbf24', 0, 1450);
+      this.renderer?.showTacticalAlert?.(title, tone === 'info' ? 'warn' : 'warn', 2000);
+    };
     if (suDef?.staticObj) {
-      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
+      emitDenial(t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
       return;
     }
     if ((su.ap || 0) < 1) {
-      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
+      emitDenial(t(lang, 'click.no_ap_t'), t(lang, 'click.no_ap_a'), 'info');
       return;
     }
     const tile = getTile(s, x, y);
     if (!tile) return;
 
+    const occUnit = getUnitAt(s, x, y);
+    if (occUnit && occUnit.alive && occUnit.uid !== su.uid) {
+      emitDenial(t(lang, 'click.impassable_t'), t(lang, 'click.impassable_a'), 'warn');
+      return;
+    }
+
     // Honest building / urban_block diagnosis using src/core/ passability truth (never lies about "Vehicles" for Infantry/Sappers!)
     if (tile.type === 'building' || tile.type === 'urban_block') {
       const diag = diagnoseBuildingClick(s, su, x, y);
       if (diag) {
-        this.ui.showClickFeedback(
-          screenX,
-          screenY,
+        emitDenial(
           t(lang, diag.titleKey, diag.params || {}),
           t(lang, diag.adviceKey, diag.params || {}),
           diag.level || 'warn'
@@ -11511,23 +11624,26 @@ export class GameLoop {
     }
 
     if (fogged && (s.highlights?.move?.length || 0) > 0 && !Number.isFinite(MapEngine.getMoveCost(s, su, x, y))) {
-      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
+      emitDenial(t(lang, 'click.fog_t'), t(lang, 'click.fog_a'), 'info');
       return;
     }
     const moveCost = MapEngine.getMoveCost(s, su, x, y);
+    const isSmokedHere = Boolean(MapEngine.isTileSmoked?.(s, x, y));
     if (!Number.isFinite(moveCost)) {
       if (tile.type === 'water') {
-        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_water_t'), t(lang, 'click.impassable_water_a'), 'warn');
+        emitDenial(t(lang, 'click.impassable_water_t'), t(lang, 'click.impassable_water_a'), 'warn');
+      } else if (isSmokedHere && (suDef?.chassis === 'tracked' || suDef?.chassis === 'wheeled')) {
+        emitDenial(t(lang, 'click.smoke_blocked_t'), t(lang, 'click.impassable_a'), 'warn');
       } else {
-        this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.impassable_t'), t(lang, 'click.impassable_a'), 'warn');
+        emitDenial(t(lang, 'click.impassable_t'), t(lang, 'click.impassable_a'), 'warn');
       }
       return;
     }
     if (fogged) {
-      this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
+      emitDenial(t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
       return;
     }
-    this.ui.showClickFeedback(screenX, screenY, t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
+    emitDenial(t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
   }
 
   _recomputeHighlights() {
@@ -11615,7 +11731,16 @@ export class GameLoop {
     }
     if (mode === 'hq_resupply') {
       const targets = CombatSystem.getHqResupplyTargets(s, 'player');
-      s.highlights.resupply = targets.map((u) => ({ x: u.x, y: u.y }));
+      const coords = targets.map((u) => ({ x: u.x, y: u.y }));
+      s.highlights.resupply = coords;
+      this.uiState.abilityZone = {
+        kind: 'resupply',
+        castRange: 99,
+        tiles: [],
+        borderTiles: [],
+        targetTiles: coords,
+        needyAllies: targets.map((u) => ({ uid: u.uid, x: u.x, y: u.y }))
+      };
       this._computeGuideStep();
       return;
     }

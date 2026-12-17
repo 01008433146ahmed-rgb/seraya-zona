@@ -7945,6 +7945,7 @@ export class Renderer {
           bg.reason === 'already_acted' ? 'target.blocked_acted' :
           bg.reason === 'no_ap' ? 'target.blocked_ap' :
           bg.reason === 'no_ammo' ? 'target.blocked_ammo' :
+          bg.reason === 'no_battery' ? 'target.blocked_battery' :
           bg.reason === 'too_close' ? 'target.blocked_close' :
           bg.reason === 'out_of_range' ? 'target.blocked_range' :
           bg.reason === 'no_los' ? noLosKey :

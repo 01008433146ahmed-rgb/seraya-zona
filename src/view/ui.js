@@ -555,12 +555,11 @@ export class UIManager {
   /**
    * Show friendly cursor-anchored "Talking Click" feedback (title + concrete next step).
    */
-  showClickFeedback(screenX, screenY, title, advice = '', tone = 'warn') {
+  showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100) {
     const toast = this._el('click-feedback-toast');
     if (!toast) return;
-    // Suppress legacy bulky top text banner ("Отряд уже выполнил задачу в этом ходе" / EN) & HUD-6A top clutter!
-    const gs = this._el('game-screen');
-    if (gs?.classList.contains('hud-6a') || /выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(String(title || ''))) {
+    // Suppress noisy legacy "squad already completed task this turn" banner while keeping genuine denial & tactical alerts visible below compass!
+    if (/выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(String(title || ''))) {
       toast.classList.add('hidden');
       return;
     }
@@ -569,30 +568,62 @@ export class UIManager {
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
     // Single-banner coordinator: dismiss competing toasts/radio banners so banners NEVER stack!
     this.dismissCompetingBanners('click-feedback-toast');
+    const dur = Math.max(900, Math.min(4200, Number(durationMs) || 2100));
     if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
       if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
       this._clickToastTimer = setTimeout(() => {
         toast.classList.add('hidden');
-      }, 1900);
+      }, dur);
       return;
     }
     this._lastClickFeedbackKey = nextKey;
-    this._el('cft-title').textContent = title || '';
-    this._el('cft-advice').textContent = advice || '';
-    toast.className = `tone-${tone}`;
+    const titleEl = this._el('cft-title');
+    const advEl = this._el('cft-advice');
+    if (titleEl) titleEl.textContent = title || '';
+    if (advEl) {
+      advEl.textContent = advice || '';
+      advEl.classList.toggle('hidden', !advice);
+    }
+    const modeBannerOpen = Boolean(
+      !this._el('mode-banner')?.classList.contains('hidden') ||
+      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden')
+    );
+    toast.className = modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`;
     toast.classList.remove('hidden');
 
-    // Compact single-line safe top zone strictly under #cmd-bar — NEVER overlaps enemy badges or #center-ability-bar!
-    toast.style.left = '50%';
-    toast.style.top = '46px';
-    toast.style.bottom = 'auto';
-    toast.style.transform = 'translateX(-50%)';
-    toast.style.maxWidth = 'min(520px, calc(100% - 28px))';
+    // Stage 2.13a-fix Node 3: Single fixed centered slot strictly below compass (CSS top: 80px on 1080p / 77px on 720p; ZERO left/right jumping!)
+    toast.style.left = '';
+    toast.style.right = '';
+    toast.style.top = '';
+    toast.style.bottom = '';
+    toast.style.transform = '';
+    toast.style.maxWidth = '';
 
     if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
     this._clickToastTimer = setTimeout(() => {
       toast.classList.add('hidden');
-    }, 1900);
+    }, dur);
+  }
+
+  /**
+   * Stage 2.13a-fix Node 3: Render tactical alerts inside the single fixed centered DOM banner strictly below #hud6a-compass
+   * (`bannerRect.top >= compassRect.bottom + 14`, `compassBannerOverlapPx === 0`).
+   */
+  showTacticalAlertBanner(text, severity = 'danger', durationMs = 2400, opts = {}) {
+    if (!text) return false;
+    const clean = opts?.preserveCoords
+      ? String(text).trim()
+      : String(text)
+          .replace(/\s*(?:по\s+квадрату|at|over)\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/gi, '')
+          .replace(/\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/g, '')
+          .trim();
+    if (!clean) return false;
+    if (/выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(clean)) {
+      return false;
+    }
+    const tone = severity === 'intercept' || severity === 'info' ? 'info' : severity === 'warn' ? 'warn' : 'danger';
+    this.showClickFeedback(null, null, clean, '', tone, Math.min(Number(durationMs) || 2400, opts?.maxDurationMs || 3200));
+    return true;
   }
 
   hideClickFeedback() {
@@ -646,8 +677,10 @@ export class UIManager {
     const wrapH = wrap.clientHeight || 720;
     const estW = Math.max(46, cleanText.length * 7 + (dangerIcon ? 26 : 16));
     const estH = 22;
-    const left = Math.round(Math.max(10, Math.min(wrapW - estW - 10, (screenX ?? 200) + 14)));
-    const top = Math.round(Math.max(48, Math.min(wrapH - estH - 48, (screenY ?? 180) - estH - 14)));
+    const minSafeTop = wrapH <= 760 ? 77 : 80;
+    const maxSafeRight = (screenY ?? 180) < 260 ? wrapW - estW - 220 : wrapW - estW - 10;
+    const left = Math.round(Math.max(14, Math.min(Math.max(14, maxSafeRight), (screenX ?? wrapW * 0.5) + 14)));
+    const top = Math.round(Math.max(minSafeTop, Math.min(wrapH - estH - 96, (screenY ?? 180) - estH - 14)));
     const sig = `vis|${cleanText}|${tone}|${dangerIcon ? 1 : 0}|${left}|${top}`;
     if (sig === this._hoverPillLastSig) return;
     this._hoverPillLastSig = sig;
@@ -5212,14 +5245,16 @@ export class UIManager {
         }
       }
       const selUid = sel ? sel.uid : -1;
-      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
+      const isResupplyArm = state.activeActionMode === 'hq_resupply';
+      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
         const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
         const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (u.hp ?? 0)));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
         const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}`;
+        const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${supCandF}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -5275,11 +5310,12 @@ export class UIManager {
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
           const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
+          const isResupplyCand = Boolean(isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u));
           const shortRole = roleLabelFor(u);
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
@@ -5362,11 +5398,7 @@ export class UIManager {
       for (let ui = 0; ui < allUnits.length; ui++) {
         const pu = allUnits[ui];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
-        const pDef = getUnitType(pu.typeId);
-        if (!pDef || pDef.staticObj) continue;
-        if ((pu.maxAmmo != null && pu.maxAmmo > 0 && (pu.ammo ?? 0) < pu.maxAmmo) ||
-            (pu.maxGrenadeAmmo != null && pu.maxGrenadeAmmo > 0 && (pu.grenadeAmmo ?? 0) < pu.maxGrenadeAmmo) ||
-            (pu.maxRpgAmmo != null && pu.maxRpgAmmo > 0 && (pu.rpgAmmo ?? 0) < pu.maxRpgAmmo)) {
+        if (UnitManager.unitNeedsAmmoResupply?.(pu)) {
           anyNeedsResupply = true;
           break;
         }
@@ -5492,7 +5524,7 @@ export class UIManager {
     const selCurHp = sel ? Math.max(0, Math.round(sel.hp || 0)) : 0;
     const selMaxHp = sel ? Math.max(1, Math.round(sel.maxHp || selDefUc?.hp || 100)) : 100;
     const showOrderBlock = Boolean(sel && sel.alive && sel.team === 'player');
-    const tactSig = `${lang}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selCurAp}/${selMaxAp}|${selCurHp}/${selMaxHp}`;
+    const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selCurAp}/${selMaxAp}|${selCurHp}/${selMaxHp}`;
     if (tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
       const unitCardEl = this._el('hud6a-unit-card');
@@ -5597,7 +5629,9 @@ export class UIManager {
     const expAimUid = uiState?.weaponExplicitUid ?? -1;
     const expAimSlot = uiState?.weaponExplicitSlot || '';
     const slotChecks = [];
-    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
+    const selBatVal = sel && sel.maxBattery != null && sel.maxBattery > 0 ? Math.max(0, Math.round(sel.battery ?? 0)) : -1;
+    const selOutOfBattery = Boolean(sel && sel.maxBattery != null && sel.maxBattery > 0 && (sel.battery ?? 0) <= 0);
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.floor((sel.ap || 0) * 10) : -1}|${sel?.acted ? 1 : 0}|${selBatVal}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
       let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
@@ -5605,8 +5639,11 @@ export class UIManager {
         const supCost = sel.typeId === 'supply_truck' ? (GAME_CONSTANTS.RESUPPLY_AP_COST || 1) : 0;
         const supOk = sel.typeId === 'supply_truck'
           ? Boolean(canQueryTargets && (sel.ap || 0) >= supCost && (sel.resupplyCharges ?? 0) > 0)
-          : Boolean(sel && sel.alive);
-        wChk = { ok: supOk, cost: supCost };
+          : Boolean(sel && sel.alive && !selOutOfBattery);
+        wChk = { ok: supOk, cost: supCost, reason: selOutOfBattery ? 'no_battery' : null };
+      } else if (selOutOfBattery && wChk.ok) {
+        // Stage 2.13a Node 3: Respect depleted drone battery honestly on weapon tile (never show as ready when battery === 0)
+        wChk = { ok: false, cost: wChk.cost, reason: 'no_battery', left: wChk.left };
       }
       let tgtCount = 0;
       if (canQueryTargets && wChk.ok && !isSupportDockUnit) {
@@ -5622,9 +5659,20 @@ export class UIManager {
       }
       this._hud6aWeaponTargets[wd.id] = tgtCount;
       slotChecks.push({ wd, wChk, tgtCount });
-      weaponsSig += `|${wd.id}:${wChk.ok ? 1 : 0}:${wChk.cost}:${tgtCount}`;
+      weaponsSig += `|${wd.id}:${wChk.ok ? 1 : 0}:${wChk.reason || ''}:${wChk.cost}:${tgtCount}`;
     }
     this._hud6aWeaponTargets.lang = lang;
+
+    const selDefForStatus = sel ? getUnitType(sel.typeId) : null;
+    const selHasBattery = Boolean(sel && sel.maxBattery != null && sel.maxBattery > 0);
+    const selCurBat = selHasBattery ? Math.max(0, Math.round(sel.battery ?? 0)) : -1;
+    const selInEnemyEwDome = Boolean(
+      sel &&
+      selDefForStatus?.controlLink === 'radio' &&
+      Array.isArray(state.ewZones) &&
+      state.ewZones.some((z) => z && z.team !== sel.team && Math.hypot((z.x ?? 0) - sel.x, (z.y ?? 0) - sel.y) <= (z.radius ?? 4))
+    );
+    const selDroneOutSupply = Boolean(selHasBattery && selDefForStatus?.category === 'drone' && sel.inSupply === false);
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
     const selCanAttack = Boolean(sel && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
@@ -5637,7 +5685,7 @@ export class UIManager {
       )
     );
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
-    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}`;
+    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
       this._lastHud6aWeaponsSig = weaponsSig;
@@ -5700,25 +5748,24 @@ export class UIManager {
         if (!card) continue;
         const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
-        const isAct = activeW === wd.id;
+        const isCardDisabled = Boolean(hideNonAssSlot || !wChk.ok || !canQueryTargets);
+        const isAct = activeW === wd.id && !isCardDisabled;
         const isManualAreaWeapon = Boolean(
           wd.id === 'grenade' ||
           (wd.id === 'mg' && sel && (sel.typeId === 'mor' || sel.typeId === 'mrl' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb'))
         );
         const isDirectWeapon = !isManualAreaWeapon && !isSupportDockUnit;
-        const isReadyTarget = Boolean(canQueryTargets && wChk.ok && tgtCount >= 1);
+        const isReadyTarget = Boolean(!isCardDisabled && tgtCount >= 1);
         const isExplicitManualAim = Boolean(
-          canQueryTargets &&
-          wChk.ok &&
+          !isCardDisabled &&
           isManualAreaWeapon &&
           ((wd.id === 'grenade' && activeW === 'grenade') ||
             (sel && expAimUid === sel.uid && expAimSlot === wd.id))
         );
-        const isNoTargetDirect = Boolean(isDirectWeapon && (!canQueryTargets || !wChk.ok || tgtCount === 0));
-        // Stage 2.12b Node 1: Honest weapon readiness highlighting!
-        // Direct weapons NEVER show false gold when 0 valid targets are in range; area/indirect weapons NEVER show false idle gold
-        // and only light up gold when a target is in range OR the player explicitly clicks them for manual area aiming.
-        const showGoldActive = Boolean(isReadyTarget || isExplicitManualAim);
+        const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
+        // Stage 2.12b Node 1 + 2.13a Node 1: Honest weapon readiness highlighting & strict AP/ammo/battery lock!
+        // Disabled/low-AP tiles NEVER light up active/bright; hidden non-assault slots stay disabled & unfocusable.
+        const showGoldActive = Boolean(!isCardDisabled && (isReadyTarget || isExplicitManualAim));
         const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', showGoldActive);
         card.classList.toggle('is-selected-slot', isAct);
@@ -5728,28 +5775,37 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = !wChk.ok || !canQueryTargets;
+        card.disabled = isCardDisabled;
+        card.tabIndex = hideNonAssSlot ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
         card.dataset.hasTargets = tgtCount > 0 ? '1' : '0';
         if (wd.profileKey) card.dataset.weaponProfile = wd.profileKey;
         card.setAttribute('aria-pressed', showGoldActive ? 'true' : 'false');
-        card.setAttribute('aria-disabled', wChk.ok ? 'false' : 'true');
-        card.setAttribute('title', t(lang, wd.tip));
+        card.setAttribute('aria-disabled', isCardDisabled ? 'true' : 'false');
+        const tipText = wChk.reason === 'no_battery'
+          ? `${t(lang, wd.tip)} — ${t(lang, 'target.blocked_battery')}`
+          : t(lang, wd.tip);
+        card.setAttribute('title', tipText);
         const tgtEl = this._el(`hud6a-w-${wd.id}-tgt`);
         if (tgtEl) {
           tgtEl.classList.toggle('hidden', !isReadyTarget);
+          tgtEl.classList.remove('is-no-battery');
           tgtEl.textContent = isReadyTarget ? t(lang, 'hud6a.w_target_fmt', { n: tgtCount }) : '';
         }
         const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
         const apEl = this._el(`hud6a-w-${wd.id}-ap`);
         const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
+        const isNoBatCounter = Boolean(wChk.reason === 'no_battery');
         if (lblEl) lblEl.textContent = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
         if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
-        if (ammoEl) ammoEl.textContent = ammoVal;
+        if (ammoEl) {
+          ammoEl.textContent = isNoBatCounter ? '⚡0' : ammoVal;
+          ammoEl.classList.toggle('is-no-battery', isNoBatCounter);
+        }
       }
-      // Sync Active Unit Card middle weapon display & bottom real engine stats (0 fake stats, dirty-guarded!)
+      // Sync Active Unit Card middle weapon display, compact drone status badge & bottom numeric stats (0 ellipsis, dirty-guarded!)
       const activeSlotObj = slotChecks.find((sc) => sc.wd.id === activeW) || slotChecks[0];
       if (activeSlotObj && sel) {
         const ucWpnName = this._el('hud6a-uc-wpn-name');
@@ -5766,8 +5822,34 @@ export class UIManager {
           ucSvg.setAttribute('viewBox', '0 0 120 34');
           ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
         }
+        // Stage 2.13a-fix2 Node 1: Dedicated compact drone status badge inside .hud6a-uc-cost-col (strictly for drones with battery / EW jam, NEVER for infantry/armor!)
+        let ucBadge = this._ucStatusBadgeEl || document.getElementById('hud6a-uc-status-badge');
+        if (!ucBadge && ucCost?.parentElement) {
+          ucBadge = document.createElement('span');
+          ucBadge.id = 'hud6a-uc-status-badge';
+          ucBadge.className = 'hud6a-uc-status-badge hidden';
+          ucCost.parentElement.insertBefore(ucBadge, ucCost);
+          this._ucStatusBadgeEl = ucBadge;
+        }
+        if (ucBadge) {
+          let badgeText = '';
+          let badgeTone = '';
+          if (selHasBattery && selCurBat <= 0) {
+            badgeText = t(lang, 'target.blocked_battery');
+            badgeTone = 'is-danger';
+          } else if (selInEnemyEwDome) {
+            badgeText = t(lang, 'hud6a.status_ew_jam');
+            badgeTone = 'is-ew';
+          } else if (selDroneOutSupply) {
+            badgeText = t(lang, 'hud6a.status_no_supply');
+            badgeTone = 'is-warn';
+          }
+          const badgeCls = badgeText ? `hud6a-uc-status-badge ${badgeTone}` : 'hud6a-uc-status-badge hidden';
+          if (ucBadge.className !== badgeCls) ucBadge.className = badgeCls;
+          if (ucBadge.textContent !== badgeText) ucBadge.textContent = badgeText;
+        }
         if (ucStats) {
-          const sDef = getUnitType(sel.typeId);
+          const sDef = selDefForStatus || getUnitType(sel.typeId);
           const sHp = Math.max(0, Math.round(sel.hp || 0));
           const sMaxHp = Math.max(1, Math.round(sel.maxHp || sDef?.hp || 100));
           const sDmg = activeW === 'grenade'
@@ -5785,6 +5867,9 @@ export class UIManager {
           if (sDmg > 0) parts.push(`${t(lang, 'hud6a.stat_dmg')} ${sDmg}`);
           if (sRng > 0) parts.push(`${t(lang, 'hud6a.stat_rng')} ${sRng}`);
           if (sArm > 0) parts.push(`${t(lang, 'hud6a.stat_arm')} ${sArm}`);
+          if (selHasBattery) {
+            parts.push(`⚡${selCurBat}/${sel.maxBattery}`);
+          }
           parts.push(`${t(lang, 'hud6a.stat_hp')} ${sHp}/${sMaxHp}`);
           const statsStr = parts.join(' · ');
           if (ucStats.textContent !== statsStr) ucStats.textContent = statsStr;
@@ -5792,7 +5877,9 @@ export class UIManager {
       }
     }
 
-    // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & calm all-0-AP highlight (zero per-frame DOM churn!)
+    // 6. Bottom-Right: Prominent brick-red End Turn control with 1px white border, key badge & honest all-units-done CSS pulse (0 idle DOM churn!)
+    // Stage 2.13a Node 2: Unified check across ALL alive allied mobile units (INCLUDING EW/РЭБ and UAV/FPV).
+    // End Turn NEVER turns red or pulses while EW, UAV, or any other allied unit still has available AP/actions!
     const endBtn = this._el('hud6a-end-turn');
     if (endBtn) {
       let mobileCount = 0;
@@ -5801,9 +5888,8 @@ export class UIManager {
         const pu = allUnits[i];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
         if (getUnitType(pu.typeId)?.staticObj) continue;
-        if (isPassiveUntouchedEw(pu)) continue;
         mobileCount++;
-        const isHeldOrDef = Boolean(pu.entrenched || uiState?.heldUnitIds?.has?.(pu.uid));
+        const isHeldOrDef = Boolean(pu.entrenched || uiState?.heldUnitIds?.has?.(pu.uid) || pu.critWounded);
         if (!isHeldOrDef && Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
       }
       const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
@@ -10583,6 +10669,7 @@ export class UIManager {
     // Bottom-Center frameless tactics: F Defend & Tab Next Squad
     this._el('hud6a-tact-defend')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (e.currentTarget.disabled) return;
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onSquadDockDefend?.();
@@ -10598,6 +10685,7 @@ export class UIManager {
     for (const mode of ['mg', 'grenade', 'rpg']) {
       this._el(`hud6a-w-${mode}`)?.addEventListener('click', (e) => {
         e.stopPropagation();
+        if (e.currentTarget.disabled) return;
         e.currentTarget.blur?.();
         this.handlers.onUiClick?.();
         this.handlers.onSelectAssaultWeapon?.(mode);
