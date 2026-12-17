@@ -7658,7 +7658,8 @@ export class GameLoop {
       this.state.pendingCombat = null;
       this.ui.hideCombatPreview?.();
     }
-    // Stage 2.13d Node 3: Immediately clear active aiming, splash contours, and stale refusal banners on Frame 0 of End Turn!
+    // Stage 2.13d Node 3 + 2.14 Node 3: Immediately clear hoverTile, active aiming, splash contours, and stale refusal banners on Frame 0 of End Turn!
+    this.state.hoverTile = null;
     this._clearAimLinesForShot(400);
     this.uiState.assaultWeaponMode = 'mg';
     this.renderer?.clearTacticalAlert?.();

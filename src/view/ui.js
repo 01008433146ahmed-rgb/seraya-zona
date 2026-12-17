@@ -3,6 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js';
 import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js';
 import { isPassiveUntouchedEw } from '../core/units.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
@@ -5237,8 +5238,21 @@ export class UIManager {
         if (ra !== rb) return ra - rb;
         return (a.u.uid || 0) - (b.u.uid || 0);
       });
+      // Stage 2.14 Node 2: Compute per-callsign-group counts & 1-based index across mobileSquads (0 duplicate callsigns!)
+      const csTotals = new Map();
+      for (let i = 0; i < mobileSquads.length; i++) {
+        const csKey = getCallsignKeyForType(mobileSquads[i].u.typeId);
+        csTotals.set(csKey, (csTotals.get(csKey) || 0) + 1);
+      }
+      const csCursor = new Map();
       for (let i = 0; i < mobileSquads.length; i++) {
         mobileSquads[i].idx1 = i + 1;
+        const csKey = getCallsignKeyForType(mobileSquads[i].u.typeId);
+        const cIdx = (csCursor.get(csKey) || 0) + 1;
+        csCursor.set(csKey, cIdx);
+        mobileSquads[i].csKey = csKey;
+        mobileSquads[i].csIdx1 = cIdx;
+        mobileSquads[i].csTotal = csTotals.get(csKey) || 1;
       }
       const inSqCamStrip = Boolean(uiState?.squadCamActive);
       let shown = mobileSquads;
@@ -5317,7 +5331,7 @@ export class UIManager {
           if (tid === 'atg') return t(lang, 'hud6a.role_atg');
           return t(lang, 'hud6a.role_inf');
         };
-        // Persistent per-uid button & <img> pool (ZERO <img> teardown/reload across Overview <-> SquadCam, turns, clicks, or idle frames!)
+        // Stage 2.14 Node 2: Persistent per-uid CAD 3/4 Blueprint SVG card pool (ZERO raster <img>, ZERO idle DOM writes!)
         if (!this._hud6aCardByUid) this._hud6aCardByUid = new Map();
         if (this._hud6aCardByUid.size > 48) {
           const keepUids = new Set(mobileSquads.map((m) => m.u.uid));
@@ -5326,7 +5340,7 @@ export class UIManager {
           }
         }
         for (let i = 0; i < shown.length; i++) {
-          const { u, def, idx1 } = shown[i];
+          const { u, def, idx1, csKey, csIdx1, csTotal } = shown[i];
           const isSel = u.uid === selUid;
           const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
           const visCardHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
@@ -5339,38 +5353,60 @@ export class UIManager {
           const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
           const isResupplyCand = Boolean(isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u));
           const shortRole = roleLabelFor(u);
+          const csPrefix = t(lang, csKey || getCallsignKeyForType(u.typeId));
+          const callsignText = (csTotal || 1) > 1 ? `${csPrefix}-${csIdx1 || 1}` : csPrefix;
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
-          const wantTitle = `${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
-          const wantPlaque = `${shortRole} · ${cAp}/${mAp} ${apShort}`;
-          const wantSrc = `assets/ui/portraits/${portraitKeyFor(u, def)}.png`;
+          const wantTitle = `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
+          const wantPlaque = `${callsignText} · ${cAp}/${mAp} ${apShort}`;
+          const wantBpKind = getRosterBlueprintKind(u.typeId, csIdx1 || 1);
+          const wantBpKey = wantBpKind;
+          const wantHpWidth = `${hpPct}%`;
 
           let rec = this._hud6aCardByUid.get(u.uid);
-          if (!rec) {
+          if (!rec || !rec.bpImgEl) {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
             const plaqueEl = document.createElement('span');
             plaqueEl.className = 'hud6a-sq-plaque';
             plaqueEl.setAttribute('aria-hidden', 'true');
-            const imgEl = document.createElement('img');
-            imgEl.className = 'squad-portrait';
-            imgEl.draggable = false;
-            imgEl.alt = '';
-            const apBarEl = document.createElement('span');
-            apBarEl.className = 'hud6a-sq-apbar';
-            apBarEl.setAttribute('aria-hidden', 'true');
+            const topEl = document.createElement('span');
+            topEl.className = 'hud6a-bp-top';
+            const csEl = document.createElement('span');
+            csEl.className = 'hud6a-bp-cs';
+            const apIndEl = document.createElement('span');
+            apIndEl.className = 'hud6a-bp-ap-dot';
+            apIndEl.setAttribute('aria-hidden', 'true');
+            topEl.appendChild(csEl);
+            topEl.appendChild(apIndEl);
+            const bpArtEl = document.createElement('span');
+            bpArtEl.className = 'hud6a-bp-art';
+            bpArtEl.setAttribute('aria-hidden', 'true');
+            const bpImgEl = document.createElement('img');
+            bpImgEl.className = 'hud6a-bp-img';
+            bpImgEl.alt = '';
+            bpImgEl.draggable = false;
+            bpImgEl.decoding = 'async';
+            bpArtEl.appendChild(bpImgEl);
+            const hpTrackEl = document.createElement('span');
+            hpTrackEl.className = 'hud6a-bp-hp';
+            hpTrackEl.setAttribute('aria-hidden', 'true');
+            const hpFillEl = document.createElement('span');
+            hpFillEl.className = 'hud6a-bp-hp-fill';
+            hpTrackEl.appendChild(hpFillEl);
             freshBtn.appendChild(plaqueEl);
-            freshBtn.appendChild(imgEl);
-            freshBtn.appendChild(apBarEl);
-            rec = { btn: freshBtn, plaqueEl, imgEl, apBarEl };
+            freshBtn.appendChild(topEl);
+            freshBtn.appendChild(bpArtEl);
+            freshBtn.appendChild(hpTrackEl);
+            rec = { btn: freshBtn, plaqueEl, csEl, apIndEl, bpArtEl, bpImgEl, hpFillEl, lastBpKey: '' };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, imgEl, apBarEl } = rec;
+          const { btn, plaqueEl, csEl, apIndEl, bpImgEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -5381,27 +5417,22 @@ export class UIManager {
           if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
           if (btn.dataset.maxAp !== String(mAp)) btn.dataset.maxAp = String(mAp);
           if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
+          if (btn.dataset.callsign !== callsignText) btn.dataset.callsign = callsignText;
+          if (btn.dataset.bpKind !== wantBpKind) btn.dataset.bpKind = wantBpKind;
           if (btn.getAttribute('aria-pressed') !== wantPressed) btn.setAttribute('aria-pressed', wantPressed);
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
-          if (imgEl.getAttribute('src') !== wantSrc) imgEl.setAttribute('src', wantSrc);
-
-          // In-place reconciliation of slim AP pips along bottom inner edge (0-GC, 0 idle DOM churn)
-          const segCount = Math.max(1, Math.min(8, mAp));
-          while (apBarEl.children.length > segCount) {
-            apBarEl.removeChild(apBarEl.lastElementChild);
+          if (csEl.textContent !== callsignText) csEl.textContent = callsignText;
+          const wantApCls = `hud6a-bp-ap-dot${isZeroAp ? ' is-empty' : (isDefending ? ' is-def' : '')}`;
+          if (apIndEl.className !== wantApCls) apIndEl.className = wantApCls;
+          if (rec.lastBpKey !== wantBpKey) {
+            rec.lastBpKey = wantBpKey;
+            bpImgEl.src = getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
           }
-          while (apBarEl.children.length < segCount) {
-            const seg = document.createElement('span');
-            seg.className = 'hud6a-sq-apseg';
-            apBarEl.appendChild(seg);
-          }
-          for (let si = 0; si < segCount; si++) {
-            const segEl = apBarEl.children[si];
-            const segCls = si < cAp ? 'hud6a-sq-apseg is-on' : 'hud6a-sq-apseg';
-            if (segEl.className !== segCls) segEl.className = segCls;
-          }
+          if (hpFillEl.style.width !== wantHpWidth) hpFillEl.style.width = wantHpWidth;
+          const wantHpCls = `hud6a-bp-hp-fill${hpPct <= 35 ? ' is-crit' : (hpPct < 75 ? ' is-mid' : '')}`;
+          if (hpFillEl.className !== wantHpCls) hpFillEl.className = wantHpCls;
         }
         while (stripWrap.children.length > shown.length) {
           stripWrap.removeChild(stripWrap.lastElementChild);
@@ -5725,12 +5756,41 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
-      // Update compact tile SVG + short tile label for primary weapon slot #1
+      // Stage 2.14-fix Node 3: Upgrade static Orders & HQ Support icons once to crisp 28x28 white technical SVGs
+      if (!this._hud6aActionIconsUpgraded) {
+        this._hud6aActionIconsUpgraded = true;
+        const iconMap = [
+          ['hud6a-w-grenade', 'grenade'],
+          ['hud6a-w-rpg', 'rpg'],
+          ['hud6a-tact-defend', 'defend'],
+          ['hud6a-hq-sat', 'hq_satellite'],
+          ['hud6a-hq-art', 'hq_artillery'],
+          ['hud6a-hq-msl', 'hq_missile'],
+          ['hud6a-hq-sup', 'hq_resupply'],
+        ];
+        for (let ii = 0; ii < iconMap.length; ii++) {
+          const btnEl = this._el(iconMap[ii][0]);
+          const svgEl = btnEl?.querySelector?.('svg');
+          if (svgEl) {
+            svgEl.setAttribute('viewBox', '0 0 28 28');
+            svgEl.setAttribute('fill', 'none');
+            svgEl.setAttribute('stroke', 'currentColor');
+            svgEl.setAttribute('stroke-linecap', 'round');
+            svgEl.setAttribute('stroke-linejoin', 'round');
+            svgEl.innerHTML = getActionIconInnerSvg(iconMap[ii][1]);
+          }
+        }
+      }
+      // Update compact tile SVG + short tile label for primary weapon slot #1 (28x28 crisp technical icon)
       const mgSvgEl = this._el('hud6a-w-mg-svg');
       if (mgSvgEl && this._lastHud6aMgSvgKey !== primaryWpn.key) {
         this._lastHud6aMgSvgKey = primaryWpn.key;
-        mgSvgEl.setAttribute('viewBox', '0 0 56 20');
-        mgSvgEl.innerHTML = primaryWpn.svg;
+        mgSvgEl.setAttribute('viewBox', '0 0 28 28');
+        mgSvgEl.setAttribute('fill', 'none');
+        mgSvgEl.setAttribute('stroke', 'currentColor');
+        mgSvgEl.setAttribute('stroke-linecap', 'round');
+        mgSvgEl.setAttribute('stroke-linejoin', 'round');
+        mgSvgEl.innerHTML = getActionIconInnerSvg(primaryWpn.key);
       }
       const shortPrimaryLblKey = (key) => {
         if (key === 'tank_gun' || key === 'autocannon') return 'hud6a.w_short_gun';

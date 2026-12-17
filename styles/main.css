@@ -15264,11 +15264,11 @@ button, select {
 /* Node 1 & 2.12v Node 3.3 + 2.12g Node 2.2: Raised Active Selected Unit Card + symmetric right spacing (0 drift!) */
 .hud6a-unit-card {
   width: 268px;
-  height: 122px;
-  padding: 8px 10px 7px;
-  margin-right: 50px;
+  height: 104px;
+  padding: 7px 10px 6px;
+  margin-right: 14px;
   box-sizing: border-box;
-  background: rgba(13, 16, 21, 0.94);
+  background: rgba(11, 16, 24, 0.95);
   border: 1px solid rgba(148, 163, 184, 0.28);
   border-top: 1.5px solid rgba(240, 180, 60, 0.62);
   display: flex;
@@ -15456,14 +15456,14 @@ button, select {
   flex-shrink: 0;
 }
 #hud6a-hq.hud6a-tile-group {
-  margin-right: 50px !important;
+  margin-right: 14px !important;
 }
 .hud6a-tile-group.hidden {
   display: none !important;
 }
 .hud6a-tile-group-hdr {
   font-family: 'Consolas', 'JetBrains Mono', monospace;
-  font-size: 9px;
+  font-size: 8.5px;
   font-weight: 800;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -15481,34 +15481,34 @@ button, select {
 }
 .hud6a-group-div {
   width: 1px;
-  height: 52px;
+  height: 70px;
   background: rgba(148, 163, 184, 0.22);
   flex-shrink: 0;
   align-self: flex-end;
-  margin-bottom: 1px;
+  margin-bottom: 2px;
 }
 
-/* Unified Square Icon Action Tiles (54x54 on 1080p, vertically centered icon+label in 2.12g) */
+/* Stage 2.14 Node 1 & Node 3: Unified Instrument Belt Action Tiles (56x74px @ 1080p, aligned flush with roster & End Turn!) */
 .hud6a-sq-action,
 #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
 #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
 #hud6a-tact-defend.hud6a-sq-action {
   position: relative;
-  width: 54px;
-  min-width: 54px;
-  height: 54px;
-  min-height: 54px;
-  padding: 9px 2px 4px;
+  width: 56px;
+  min-width: 56px;
+  height: 74px;
+  min-height: 74px;
+  padding: 14px 2px 5px;
   box-sizing: border-box;
   border-radius: 0;
-  border: 1px solid rgba(148, 163, 184, 0.28);
-  background: rgba(15, 19, 25, 0.92);
-  color: #D6DDE6;
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  background: #0B1018;
+  color: #E2E8F0;
   display: inline-flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 3px;
   cursor: pointer;
   flex-shrink: 0;
   transition: border-color 0.12s ease, background 0.12s ease;
@@ -15597,15 +15597,15 @@ button, select {
   color: #FFD275;
 }
 .hud6a-tile-svg {
-  width: 24px;
-  height: 16px;
+  width: 28px;
+  height: 22px;
   margin-top: 2px;
   display: block;
   flex-shrink: 0;
   color: currentColor;
 }
 .hud6a-tile-lbl {
-  font-size: 7.5px;
+  font-size: 7.8px;
   font-weight: 800;
   letter-spacing: 0.03em;
   text-transform: uppercase;
@@ -15615,8 +15615,8 @@ button, select {
 }
 .hud6a-base-row {
   display: inline-flex;
-  align-items: center;
-  gap: 12px;
+  align-items: flex-end;
+  gap: 8px;
   max-width: 100%;
 }
 .hud6a-squad-strip {
@@ -15628,26 +15628,105 @@ button, select {
   border: none;
   box-shadow: none;
   overflow: visible;
+  min-width: 0;
 }
+/* Stage 2.14 Node 2: CAD 3/4 Blueprint Roster Cards (66x74px @ 1080p, #0B1018 micro-grid, zero raster portraits!) */
 .hud6a-sq-tile {
   position: relative;
-  width: 56px;
-  height: 54px;
-  min-height: 54px;
-  padding: 0;
+  width: 66px;
+  height: 74px;
+  min-height: 74px;
+  padding: 3px 3px 5px;
   gap: 0;
   border-radius: 0;
-  border: 1px solid rgba(76, 88, 104, 0.84);
-  background: #10141a;
-  color: #F2F6FC;
+  border: 1px solid rgba(100, 116, 139, 0.58);
+  background-color: #0B1018;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 8px 8px;
+  color: #E2E8F0;
   display: inline-flex;
   flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  align-items: stretch;
+  justify-content: space-between;
   cursor: pointer;
   flex-shrink: 0;
   box-sizing: border-box;
   overflow: visible;
+}
+.hud6a-bp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0 1px;
+  line-height: 1;
+  pointer-events: none;
+  z-index: 2;
+}
+.hud6a-bp-cs {
+  font-family: 'Consolas', 'JetBrains Mono', monospace;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  color: #E2E8F0;
+  white-space: nowrap;
+}
+.hud6a-sq-tile.is-selected .hud6a-bp-cs {
+  color: #F5B942;
+}
+.hud6a-bp-ap {
+  font-family: 'Consolas', 'JetBrains Mono', monospace;
+  font-size: 7.5px;
+  font-weight: 700;
+  color: #93C5FD;
+  white-space: nowrap;
+}
+.hud6a-bp-ap.is-empty {
+  color: #64748B;
+}
+.hud6a-bp-ap.is-def {
+  color: #F5B942;
+}
+.hud6a-bp-art {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+}
+.hud6a-bp-svg {
+  width: 100%;
+  height: 100%;
+  max-height: 52px;
+  display: block;
+}
+.hud6a-bp-hp {
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  height: 3px;
+  background: rgba(6, 9, 14, 0.92);
+  border: 1px solid rgba(51, 65, 85, 0.45);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 3;
+}
+.hud6a-bp-hp-fill {
+  display: block;
+  height: 100%;
+  background: #4ADE80;
+  transition: width 0.16s ease;
+}
+.hud6a-bp-hp-fill.is-mid {
+  background: #F59E0B;
+}
+.hud6a-bp-hp-fill.is-crit {
+  background: #EF4444;
 }
 .squad-portrait {
   width: 100%;
@@ -16138,7 +16217,7 @@ button, select {
   pointer-events: auto;
   width: 100%;
   min-width: 168px;
-  height: 54px;
+  height: 74px;
   padding: 0 10px;
   box-sizing: border-box;
   border-radius: 0;
@@ -16673,7 +16752,58 @@ button, select {
     font-size: 7.4px;
   }
   .hud6a-squad-strip {
-    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
+    gap: 4px;
+  }
+  .hud6a-squad-strip::-webkit-scrollbar {
+    display: none;
+  }
+  .hud6a-sq-tile {
+    width: 54px;
+    height: 62px;
+    min-height: 62px;
+    padding: 2px 2px 4px;
+  }
+  .hud6a-bp-cs {
+    font-size: 7.5px;
+  }
+  .hud6a-bp-ap {
+    font-size: 6.8px;
+  }
+  .hud6a-bp-svg {
+    max-height: 42px;
+  }
+  .hud6a-sq-action,
+  #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
+  #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
+  #hud6a-tact-defend.hud6a-sq-action {
+    width: 44px;
+    min-width: 44px;
+    height: 62px;
+    min-height: 62px;
+    padding: 12px 1px 4px;
+  }
+  .hud6a-tile-svg {
+    width: 22px;
+    height: 18px;
+  }
+  .hud6a-tile-lbl {
+    font-size: 6.8px;
+  }
+  .hud6a-unit-card {
+    width: 224px;
+    height: 92px;
+    margin-right: 6px;
+  }
+  #hud6a-hq.hud6a-tile-group {
+    margin-right: 6px !important;
+  }
+  .hud6a-base-row {
+    gap: 5px;
+    width: 100%;
   }
   .hud6a-dossier {
     width: 276px;
@@ -16690,7 +16820,7 @@ button, select {
   .hud6a-end-turn {
     width: 100%;
     min-width: 140px;
-    height: 46px;
+    height: 62px;
     padding: 0 8px;
     font-size: 10.5px;
     letter-spacing: 0.05em;
@@ -17106,4 +17236,396 @@ button, select {
 }
 .hud6a-tank-badge.has-overwatch .hud6a-ow-mark {
   opacity: 0.92;
+}
+
+/* ═══ Stage 2.14-fix: Approved CAD Blueprint HUD Shelf, Airy Gaps, 23.jpeg Sprites & Crisp 28px Action Icons ═══ */
+#hud-6a::after {
+  content: '';
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 84px;
+  background: rgba(8, 12, 18, 0.88);
+  border-top: 1px solid rgba(148, 163, 184, 0.20);
+  pointer-events: none;
+  z-index: 1;
+}
+#hud-6a .hud6a-bc {
+  left: 10px;
+  bottom: 8px;
+  width: calc(100vw - 10px - 12px - 162px);
+  max-width: calc(100vw - 184px);
+  z-index: 5;
+}
+#hud-6a .hud6a-base-row {
+  display: flex;
+  align-items: flex-end !important;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+}
+#hud-6a .hud6a-unit-card {
+  width: 264px;
+  min-width: 264px;
+  height: 104px;
+  margin-right: 32px;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 6;
+}
+#hud-6a .hud6a-tile-group-hdr,
+#hud-6a .hud6a-group-div {
+  display: none !important;
+}
+#hud-6a #hud6a-orders-group.hud6a-tile-group {
+  margin-right: 14px !important;
+  gap: 0;
+}
+#hud-6a #hud6a-hq.hud6a-tile-group {
+  margin-right: 0 !important;
+  gap: 0;
+}
+#hud-6a .hud6a-tile-row {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+#hud-6a #hud6a-weapons {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 6px;
+}
+#hud-6a .hud6a-sq-action,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
+#hud-6a #hud6a-tact-defend.hud6a-sq-action {
+  width: 52px;
+  min-width: 52px;
+  height: 68px;
+  min-height: 68px;
+  padding: 13px 2px 5px;
+  border: 1px solid rgba(148, 163, 184, 0.32);
+  background: #0B1018;
+  color: #F1F5F9;
+  justify-content: space-between;
+  gap: 2px;
+}
+#hud-6a .hud6a-tile-key {
+  top: 3px;
+  left: 4px;
+  font-size: 8.5px;
+  color: #94A3B8;
+}
+#hud-6a .hud6a-tile-cnt {
+  top: 3px;
+  right: 4px;
+  font-size: 8.5px;
+  color: #CBD5E1;
+}
+#hud-6a .hud6a-tile-svg {
+  width: 28px;
+  height: 28px;
+  margin-top: 2px;
+  color: #F1F5F9;
+  opacity: 0.94;
+}
+#hud-6a .hud6a-tile-lbl {
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #CBD5E1;
+}
+#hud-6a .hud6a-sq-action.is-active .hud6a-tile-lbl,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-active .hud6a-tile-lbl,
+#hud-6a #hud6a-tact-defend.hud6a-sq-action.is-ready:not(:disabled) .hud6a-tile-lbl,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-sat-ready:not(:disabled) .hud6a-tile-lbl {
+  color: #FFFFFF;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) {
+  border-color: rgba(148, 163, 184, 0.30);
+  background: #0B1018;
+  color: #E2E8F0;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-svg {
+  opacity: 0.90;
+  color: #E2E8F0;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-lbl,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready) .hud6a-tile-cnt {
+  opacity: 0.86;
+}
+#hud-6a .hud6a-sq-action:disabled,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action:disabled {
+  opacity: 1;
+  background: rgba(11, 16, 24, 0.82);
+  border-color: rgba(148, 163, 184, 0.22);
+  color: #CBD5E1;
+}
+#hud-6a .hud6a-sq-action:disabled .hud6a-tile-svg,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action:disabled .hud6a-tile-svg {
+  opacity: 0.72;
+  color: #E2E8F0;
+}
+#hud-6a .hud6a-sq-action:disabled .hud6a-tile-lbl,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action:disabled .hud6a-tile-lbl {
+  opacity: 0.66;
+  color: #94A3B8;
+}
+#hud-6a .hud6a-sq-action:disabled .hud6a-tile-cnt,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action:disabled .hud6a-tile-cnt {
+  opacity: 0.72;
+}
+
+/* Roster Strip: centered in airy window between ПОДДЕРЖКА and КОНЕЦ ХОДА on 1080p */
+#hud-6a .hud6a-squad-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  padding: 0 36px;
+  box-sizing: border-box;
+  overflow: visible;
+}
+#hud-6a .hud6a-sq-tile {
+  width: 56px;
+  min-width: 56px;
+  height: 68px;
+  min-height: 68px;
+  padding: 3px 3px 6px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background-color: #0B1018;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.08) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.08) 1px, transparent 1px);
+  background-size: 8px 8px;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+#hud-6a .hud6a-sq-tile.is-selected {
+  border: 2px solid #F5B942;
+  background-color: #0E1622;
+}
+#hud-6a .hud6a-sq-tile.is-zero-ap:not(.is-selected) {
+  opacity: 0.54;
+}
+#hud-6a .hud6a-bp-top {
+  padding: 0 1px;
+  min-height: 10px;
+}
+#hud-6a .hud6a-bp-cs {
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  color: #E2E8F0;
+}
+#hud-6a .hud6a-sq-tile.is-selected .hud6a-bp-cs {
+  color: #F5B942;
+}
+#hud-6a .hud6a-bp-ap-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #60A5FA;
+  flex-shrink: 0;
+}
+#hud-6a .hud6a-bp-ap-dot.is-def {
+  background: #F5B942;
+}
+#hud-6a .hud6a-bp-ap-dot.is-empty {
+  background: rgba(100, 116, 139, 0.45);
+}
+#hud-6a .hud6a-bp-art {
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 0 1px;
+  overflow: hidden;
+}
+#hud-6a .hud6a-bp-img {
+  width: 100%;
+  height: 100%;
+  max-width: 48px;
+  max-height: 48px;
+  object-fit: contain;
+  display: block;
+  pointer-events: none;
+  user-select: none;
+}
+#hud-6a .hud6a-bp-hp {
+  left: 3px;
+  right: 3px;
+  bottom: 3px;
+  height: 3px;
+  border: none;
+  background: rgba(15, 23, 42, 0.92);
+}
+
+/* End Turn Button: flush 68px height with right belt */
+#hud-6a .hud6a-br {
+  right: 12px;
+  bottom: 8px;
+  width: 162px;
+  z-index: 5;
+}
+#hud-6a #hud6a-end-turn {
+  width: 162px;
+  min-width: 162px;
+  height: 68px;
+  min-height: 68px;
+  box-sizing: border-box;
+}
+
+/* Stage 2.14-fix2 Responsive 1280x720: All 13 roster cards in 1 clean row, ZERO scroll, ZERO clipping, ZERO :has() */
+@media (max-width: 1440px) {
+  #hud-6a::after {
+    height: 62px;
+  }
+  #hud-6a .hud6a-bc {
+    left: 8px;
+    bottom: 6px;
+    width: calc(100vw - 8px - 8px - 116px);
+    max-width: calc(100vw - 132px);
+  }
+  #hud-6a .hud6a-unit-card {
+    width: 192px;
+    min-width: 192px;
+    height: 74px;
+    margin-right: 14px;
+    padding: 4px 6px 4px;
+  }
+  #hud-6a .hud6a-uc-top {
+    gap: 2px;
+  }
+  #hud-6a .hud6a-uc-role {
+    font-size: 9px;
+  }
+  #hud-6a .hud6a-uc-wpn-name {
+    font-size: 8.2px;
+    max-width: 68px;
+  }
+  #hud-6a .hud6a-uc-ap {
+    font-size: 8.2px;
+  }
+  #hud-6a .hud6a-uc-mid {
+    height: 34px;
+    padding: 1px 0;
+    gap: 4px;
+  }
+  #hud-6a .hud6a-uc-svg {
+    width: 86px;
+    height: 26px;
+    max-width: 92px;
+  }
+  #hud-6a .hud6a-uc-cost {
+    font-size: 8.2px;
+  }
+  #hud-6a .hud6a-uc-ammo {
+    font-size: 9.5px;
+  }
+  #hud-6a .hud6a-uc-stats {
+    font-size: 8.2px;
+    line-height: 1.1;
+  }
+  #hud-6a #hud6a-orders-group.hud6a-tile-group {
+    margin-right: 10px !important;
+  }
+  #hud-6a #hud6a-hq.hud6a-tile-group {
+    margin-right: 0 !important;
+  }
+  #hud-6a .hud6a-tile-row,
+  #hud-6a #hud6a-weapons {
+    gap: 4px;
+  }
+  #hud-6a .hud6a-sq-action,
+  #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
+  #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
+  #hud-6a #hud6a-tact-defend.hud6a-sq-action {
+    width: 38px;
+    min-width: 38px;
+    height: 50px;
+    min-height: 50px;
+    padding: 9px 1px 3px;
+    gap: 1px;
+  }
+  #hud-6a .hud6a-tile-key {
+    top: 2px;
+    left: 2px;
+    font-size: 7px;
+  }
+  #hud-6a .hud6a-tile-cnt {
+    top: 2px;
+    right: 2px;
+    font-size: 7px;
+  }
+  #hud-6a .hud6a-tile-svg {
+    width: 20px;
+    height: 20px;
+    margin-top: 1px;
+  }
+  #hud-6a .hud6a-tile-lbl {
+    font-size: 6.8px;
+    letter-spacing: 0;
+  }
+  #hud-6a .hud6a-squad-strip {
+    justify-content: center;
+    overflow: visible;
+    gap: 4px;
+    padding: 0 18px;
+  }
+  #hud-6a .hud6a-sq-tile {
+    width: 39px;
+    min-width: 39px;
+    height: 50px;
+    min-height: 50px;
+    padding: 2px 2px 4px;
+  }
+  #hud-6a .hud6a-bp-top {
+    min-height: 8px;
+    padding: 0;
+  }
+  #hud-6a .hud6a-bp-cs {
+    font-size: 7.5px;
+    letter-spacing: 0;
+  }
+  #hud-6a .hud6a-bp-ap-dot {
+    width: 3px;
+    height: 3px;
+  }
+  #hud-6a .hud6a-bp-img {
+    max-width: 34px;
+    max-height: 32px;
+  }
+  #hud-6a .hud6a-bp-hp {
+    left: 2px;
+    right: 2px;
+    bottom: 2px;
+    height: 2.5px;
+  }
+  #hud-6a .hud6a-br {
+    right: 8px;
+    bottom: 6px;
+    width: 116px;
+  }
+  #hud-6a #hud6a-end-turn {
+    width: 116px;
+    min-width: 116px;
+    height: 50px;
+    min-height: 50px;
+    padding: 0 6px;
+    gap: 4px;
+    font-size: 9.5px;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+  }
+  #hud-6a #hud6a-end-turn .hud6a-key-cap,
+  #hud-6a #hud6a-end-turn kbd {
+    font-size: 7.5px;
+    padding: 1px 3px;
+  }
 }
