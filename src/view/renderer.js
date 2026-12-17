@@ -6069,12 +6069,20 @@ export class Renderer {
     markerStats.activeUnitMarkerGold = false;
     markerStats.activeRingColorIsWhite = false;
     markerStats.activeUnitUnderGlowVisible = false;
+    markerStats.postMoveZeroApRingFlashCount = this._postMoveZeroApRingFlashCount || 0;
+    markerStats.ringSuppressedZeroApOrDone = false;
     markerStats.hpBarWidthRatioToIcon = 0;
     if (
       state.scenarioId === 'bakhmut' &&
       !isSquadCamNow &&
       !uiState.cinemaDemoActive &&
       sel && sel.alive && sel.team === 'player' &&
+      (sel.ap || 0) > 0 &&
+      !sel.entrenched &&
+      !uiState.heldUnitIds?.has?.(sel.uid) &&
+      !this.renderer3d?._unitMarches?.has?.(sel.uid) &&
+      state.activeTeam === 'player' &&
+      !uiState.aiRunning &&
       state.hoverTile &&
       isInBounds(state, state.hoverTile.x, state.hoverTile.y)
     ) {
@@ -6333,12 +6341,46 @@ export class Renderer {
       this._lastRoofRectFramesDrawn = 0;
       this._lastFacadeRedOverlayDraws = 0;
 
-      // Stage 2.11a Node 1.2 + Stage 2.12a Node 1.1: Flat 3D-projected warm-gold tactical ring under active unit
-      // (class-scaled radius clearing tank hull/turret, constant flat ground plane Y with 0 tilt on debris/infantry,
-      // 0-GC scratch buffers, and immediately hidden during any movement/transit!).
+      // Stage 2.11a Node 1.2 + Stage 2.12a Node 1.1 + Stage 2.12zh Node 1: Flat 3D-projected tactical white ring + warm underglow
+      // strictly under an actionable active unit at rest (class-scaled radius clearing tank hull/turret, constant flat ground plane Y,
+      // 0-GC scratch buffers, and 100% suppressed during movement, at 0 AP, in Defense/completed turn, or while auto-next timer is pending!).
       let activeRingTopY = null;
-      const isSelMovingNow = Boolean(isMarchingNow || this.renderer3d?._unitMarches?.has?.(u.uid));
-      if (isSel && !isEnemy && !isSquadCamNow && !uiState.cinemaDemoActive && !def?.staticObj && !isSelMovingNow) {
+      let shouldDrawSelRing = false;
+      if (isSel && !isEnemy && !def?.staticObj) {
+        const isSelMovingNow = Boolean(
+          isMarchingNow ||
+          this.renderer3d?._unitMarches?.has?.(u.uid) ||
+          this.renderer3d?.storyMoveCam?.isActive?.()
+        );
+        const isSelZeroAp = (u.ap || 0) <= 0;
+        const isSelDefendingOrDone = Boolean(
+          isEntrenchedAlly ||
+          u.defending ||
+          u.actedAll
+        );
+        const isAutoNextForSpentUnit = Boolean(
+          uiState.autoCyclePending ||
+          uiState.autoSwitchPending ||
+          ((isSelZeroAp || isSelDefendingOrDone) &&
+            typeof window !== 'undefined' &&
+            window.__gzLoop?._autoCycleTimer != null)
+        );
+        if (isSelZeroAp || isSelDefendingOrDone || isAutoNextForSpentUnit) {
+          markerStats.ringSuppressedZeroApOrDone = true;
+        }
+        shouldDrawSelRing = Boolean(
+          !isSquadCamNow &&
+          !uiState.cinemaDemoActive &&
+          !isSelMovingNow &&
+          !isSelZeroAp &&
+          !isSelDefendingOrDone &&
+          !isAutoNextForSpentUnit &&
+          state.activeTeam === 'player' &&
+          !uiState.aiRunning &&
+          !state.over
+        );
+      }
+      if (shouldDrawSelRing) {
         const vp = this.renderer3d?.camera?.vpMat;
         const vwR = this.renderer3d?.viewW || this.viewW;
         const vhR = this.renderer3d?.viewH || this.viewH;

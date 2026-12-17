@@ -3670,11 +3670,11 @@ export class Renderer3D {
       // so rear-row units (e.g. Mortar y=13) never test candEye against out-of-bounds decorative background cubes!
       const hasPo2Cand = state?.scenarioId !== 'bakhmut_polygon';
       const candEyeX = hasPo2Cand
-        ? clamp(uWx - d.dx * 2.75, 0.55, Math.max(1.2, W * TILE_WORLD_SIZE - 0.55))
+        ? clamp(uWx - d.dx * 2.75, 0.64, Math.max(1.2, W * TILE_WORLD_SIZE - 0.64))
         : (uWx - d.dx * 2.75);
       const candEyeY = uWy + 1.84;
       const candEyeZ = hasPo2Cand
-        ? clamp(uWz - d.dy * 2.75, 0.55, Math.max(1.2, H * TILE_WORLD_SIZE - 0.55))
+        ? clamp(uWz - d.dy * 2.75, 0.64, Math.max(1.2, H * TILE_WORLD_SIZE - 0.64))
         : (uWz - d.dy * 2.75);
       let poleOnCandRay = false;
       const checkCandRayList = (list, usePx) => {
@@ -5771,7 +5771,7 @@ export class Renderer3D {
     // Stage 2.7b Node 1.2 + Stage 2.11v Node 2 + Stage 2.12a-fix Node 2: Hard inner PO-2 concrete fence, pole & barbed-wire camera barrier on `bakhmut`
     const S_MAP = TILE_WORLD_SIZE;
     const hasPo2Fence = state?.scenarioId === 'bakhmut';
-    const po2Inset = (hasPo2Fence && u.typeId === 'mor') ? 0.46 : 0.56;
+    const po2Inset = (hasPo2Fence && u.typeId === 'mor') ? 0.48 : 0.64;
     const mapMinX = hasPo2Fence ? po2Inset : -1.45;
     const mapMaxX = (state.width || 14) * S_MAP + (hasPo2Fence ? -po2Inset : 1.45);
     const mapMinZ = hasPo2Fence ? po2Inset : -1.45;
@@ -5950,7 +5950,7 @@ export class Renderer3D {
           }
         }
         if (Array.isArray(this._outskirtsTreeTrunks)) {
-          const trunkClearM = isRearFenceMortar ? 0.39 : 0.42;
+          const trunkClearM = isRearFenceMortar ? 0.54 : 0.42;
           for (let ti = 0; ti < this._outskirtsTreeTrunks.length; ti++) {
             const tr = this._outskirtsTreeTrunks[ti];
             if (tr) deflectSightlinePole(tr.px, tr.pz, trunkClearM);
@@ -9360,7 +9360,7 @@ export class Renderer3D {
     const hardMaxEyeY = groundYNow + (isInfUnitNow ? (isSquadInsideBldg ? 1.80 : 1.78) : 2.25);
     const hardMinEyeY = groundYNow + (u.typeId === 'mor' ? 1.24 : (isInfUnitNow ? 1.32 : 1.58));
     const hasPo2FenceUpd = state?.scenarioId === 'bakhmut';
-    const po2InsetUpd = (hasPo2FenceUpd && u.typeId === 'mor') ? 0.46 : 0.56;
+    const po2InsetUpd = (hasPo2FenceUpd && u.typeId === 'mor') ? 0.48 : 0.64;
     const fenceMinX = hasPo2FenceUpd ? po2InsetUpd : -1.45;
     const fenceMaxX = (state.width || 14) * TILE_WORLD_SIZE + (hasPo2FenceUpd ? -po2InsetUpd : 1.45);
     const fenceMinZ = hasPo2FenceUpd ? po2InsetUpd : -1.45;
@@ -9628,9 +9628,17 @@ export class Renderer3D {
       const diveArcDip = Math.sin(p * Math.PI) * Math.min(1.4, Math.abs(sc.fromEyeY - sc.curEyeY) * 0.11);
       const rawDiveY = lerp(sc.fromEyeY, sc.curEyeY, tEase) - diveArcDip;
       const safeDiveY = Math.max(sc.curEyeY - 0.10, rawDiveY);
-      this._scratchSquadEye[0] = lerp(sc.fromEyeX, sc.curEyeX, tEase) + sh[0];
+      let entEx = lerp(sc.fromEyeX, sc.curEyeX, tEase) + sh[0];
+      let entEz = lerp(sc.fromEyeZ, sc.curEyeZ, tEase) + sh[2];
+      if (hasPo2FenceUpd && p > 0.45) {
+        const fClampK = clamp((p - 0.45) / 0.30, 0, 1);
+        const fSmooth = fClampK * fClampK * (3 - 2 * fClampK);
+        entEx = lerp(entEx, clamp(entEx, fenceMinX, fenceMaxX), fSmooth);
+        entEz = lerp(entEz, clamp(entEz, fenceMinZ, fenceMaxZ), fSmooth);
+      }
+      this._scratchSquadEye[0] = entEx;
       this._scratchSquadEye[1] = safeDiveY + sh[1];
-      this._scratchSquadEye[2] = lerp(sc.fromEyeZ, sc.curEyeZ, tEase) + sh[2];
+      this._scratchSquadEye[2] = entEz;
       this._scratchSquadLook[0] = lerp(sc.fromLookX, sc.curLookX, tEase) + sh[0] * 0.5;
       this._scratchSquadLook[1] = lerp(sc.fromLookY, sc.curLookY, tEase) + sh[1] * 0.5;
       this._scratchSquadLook[2] = lerp(sc.fromLookZ, sc.curLookZ, tEase) + sh[2] * 0.5;
@@ -9903,6 +9911,45 @@ export class Renderer3D {
       this._dirPrevEye[1] = eyNow;
       this._dirPrevEye[2] = ezNow;
       this._dirPrevYaw = yawNow;
+    }
+
+    // Stage 2.12zh Node 2.1: Final geometric PO-2 inner-perimeter frustum guard (0-GC, zero rotation jump, clears 0.423m near-plane corner sphere at 0..360°!)
+    if (hasPo2FenceUpd && (sc.phase === 'active' || this._scratchSquadEye[1] < groundYNow + 2.35)) {
+      const preClampX = this._scratchSquadEye[0];
+      const preClampZ = this._scratchSquadEye[2];
+      const clX = clamp(preClampX, fenceMinX, fenceMaxX);
+      const clZ = clamp(preClampZ, fenceMinZ, fenceMaxZ);
+      const dClX = clX - preClampX;
+      const dClZ = clZ - preClampZ;
+      if (dClX !== 0 || dClZ !== 0) {
+        this._scratchSquadEye[0] = clX;
+        this._scratchSquadEye[2] = clZ;
+        this._scratchSquadLook[0] += dClX;
+        this._scratchSquadLook[2] += dClZ;
+      }
+      const mapWWorld = (state.width || 18) * TILE_WORLD_SIZE;
+      const mapHWorld = (state.height || 14) * TILE_WORLD_SIZE;
+      // Inner face of continuous PO-2 concrete plinth sits at -0.065 / map+0.065; gate pillars at +0.01 / map-0.01
+      const minDistSlab = Math.min(
+        this._scratchSquadEye[0] + 0.065,
+        (mapWWorld + 0.065) - this._scratchSquadEye[0],
+        this._scratchSquadEye[2] + 0.065,
+        (mapHWorld + 0.065) - this._scratchSquadEye[2]
+      );
+      if (minDistSlab < 0.43 && sc.phase === 'active') {
+        this._squadCamFenceClipCount = (this._squadCamFenceClipCount || 0) + 1;
+      }
+      if (!this._squadCamFenceTelemetry) {
+        this._squadCamFenceTelemetry = {
+          squadCamFenceClipCount: 0,
+          cameraWallClipCount: 0,
+          minDistToPo2SlabM: 99,
+          nearCornerRadiusM: 0.423
+        };
+      }
+      this._squadCamFenceTelemetry.squadCamFenceClipCount = this._squadCamFenceClipCount || 0;
+      this._squadCamFenceTelemetry.cameraWallClipCount = this._squadCamWallClipFrames || 0;
+      this._squadCamFenceTelemetry.minDistToPo2SlabM = +minDistSlab.toFixed(3);
     }
 
     this.camera.applyCinematicPose(
@@ -15552,10 +15599,12 @@ export class Renderer3D {
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
     this._streetPoles = Array.isArray(streetPoles) ? streetPoles : [];
     this._outskirtsTreeTrunks = [];
+    const strippedEmplacementTrunks = [];
     {
       const gWT = state.width || 18;
       const gHT = state.height || 14;
       const rngBaseT = ((state.rngSeed || 1337) & 0xffff) + gWT * 31 + gHT * 97;
+      const stripUnitTiles = state.scenarioId === 'bakhmut' && Array.isArray(state.units);
       let charredCnt = 0;
       for (let gy = 0; gy < gHT && charredCnt < 8; gy++) {
         for (let gx = 0; gx < gWT && charredCnt < 8; gx++) {
@@ -15566,7 +15615,12 @@ export class Renderer3D {
           if ((th % 4) !== 0) continue;
           const px = (gx + 0.5) * TILE_WORLD_SIZE + ((th % 5) - 2) * 0.22;
           const pz = (gy + 0.5) * TILE_WORLD_SIZE + (((th >> 3) % 5) - 2) * 0.22;
-          this._outskirtsTreeTrunks.push({ gx, gy, px, pz, kind: 'charred_trunk' });
+          const onUnitEmplacement = stripUnitTiles && state.units.some((u0) => u0 && u0.alive && u0.x === gx && u0.y === gy);
+          if (onUnitEmplacement) {
+            strippedEmplacementTrunks.push({ gx, gy, px, pz });
+          } else {
+            this._outskirtsTreeTrunks.push({ gx, gy, px, pz, kind: 'charred_trunk' });
+          }
           charredCnt++;
         }
       }
@@ -15622,7 +15676,129 @@ export class Renderer3D {
     if (this._staticSlotCache) this._staticSlotCache.clear();
     this._vehicleObstacles = Array.isArray(vehicleObstacles) ? vehicleObstacles : [];
     this._lastTerrainVisualMeta = terrainVisualMeta || null;
-    this.cache.upload('terrain:solid', solid);
+    // Stage 2.12zh-fix Node 2: Strip the 45°-tilted 1.74x0.21x0.21m `spec=0.38` boxes along the PO-2 fence top
+    // (which PBR_FRAG triplanar-textured as floating concrete beams in mid-air!) and replace with a clean 3rd taut
+    // matte-steel (`spec=0.24 < 0.33`) barbed-wire strand between the steel Y-posts (`floatingFenceBeamsCount = 0`).
+    let finalSolid = solid;
+    if (state.scenarioId === 'bakhmut' && solid && solid.length >= 33) {
+      const mapWFence = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
+      const mapHFence = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
+      const fOffFence = 0.14;
+      const isStrippedEmplacementTreeTri = (ti0, mx0, mz0, sp, ht) => {
+        if (strippedEmplacementTrunks.length === 0) return false;
+        if (Math.abs(ht - 0.14) >= 0.005) return false;
+        if (Math.abs(sp - 0.06) >= 0.005 && Math.abs(sp - 0.042) >= 0.005) return false;
+        const r0 = solid[ti0 + 6], g0 = solid[ti0 + 7], b0 = solid[ti0 + 8];
+        const isCharCol =
+          (Math.abs(r0 - 0.11) < 0.004 && Math.abs(g0 - 0.10) < 0.004 && Math.abs(b0 - 0.095) < 0.004) ||
+          (Math.abs(r0 - 0.0946) < 0.004 && Math.abs(g0 - 0.086) < 0.004 && Math.abs(b0 - 0.0817) < 0.004);
+        if (!isCharCol) return false;
+        for (let k = 0; k < strippedEmplacementTrunks.length; k++) {
+          const st = strippedEmplacementTrunks[k];
+          const dx = mx0 - st.px, dz = mz0 - st.pz;
+          if (dx * dx + dz * dz < 0.65 * 0.65) return true;
+        }
+        return false;
+      };
+      let removedBeamTris = 0;
+      let removedEmplacementTreeTris = 0;
+      let lowerWireTris = 0;
+      for (let ti = 0; ti + 32 < solid.length; ti += 33) {
+        const mx = (solid[ti] + solid[ti + 11] + solid[ti + 22]) / 3;
+        const my = (solid[ti + 1] + solid[ti + 12] + solid[ti + 23]) / 3;
+        const mz = (solid[ti + 2] + solid[ti + 13] + solid[ti + 24]) / 3;
+        const sp0 = solid[ti + 9];
+        const ht0 = solid[ti + 10];
+        if (isStrippedEmplacementTreeTri(ti, mx, mz, sp0, ht0)) {
+          removedEmplacementTreeTris++;
+          continue;
+        }
+        const onRim =
+          Math.abs(mx + fOffFence) < 0.36 ||
+          Math.abs(mx - (mapWFence + fOffFence)) < 0.36 ||
+          Math.abs(mz + fOffFence) < 0.36 ||
+          Math.abs(mz - (mapHFence + fOffFence)) < 0.36;
+        if (!onRim) continue;
+        // Note: addBox() emits bottom quad with `spec * 0.5` (0.38 * 0.5 = 0.19, heat = 0.12; wire has 0.36 * 0.5 = 0.18, heat = 0.03)
+        const isFloatingBeamTri = my > 1.18 && my < 1.58 && (
+          Math.abs(sp0 - 0.38) < 0.006 ||
+          (Math.abs(sp0 - 0.19) < 0.006 && Math.abs(ht0 - 0.12) < 0.006)
+        );
+        const isLowerWireTri = my > 1.08 && my < 1.30 && Math.abs(ht0 - 0.03) < 0.006 && (
+          Math.abs(sp0 - 0.36) < 0.006 || Math.abs(sp0 - 0.18) < 0.006
+        );
+        if (isFloatingBeamTri) {
+          removedBeamTris++;
+        } else if (isLowerWireTri) {
+          lowerWireTris++;
+        }
+      }
+      if (removedBeamTris > 0 || removedEmplacementTreeTris > 0) {
+        const outLen = solid.length - (removedBeamTris + removedEmplacementTreeTris) * 33 + lowerWireTris * 33;
+        const cleaned = new Float32Array(outLen);
+        let wp = 0;
+        let remainingFloatingBeams = 0;
+        for (let ti = 0; ti + 32 < solid.length; ti += 33) {
+          const mx = (solid[ti] + solid[ti + 11] + solid[ti + 22]) / 3;
+          const my = (solid[ti + 1] + solid[ti + 12] + solid[ti + 23]) / 3;
+          const mz = (solid[ti + 2] + solid[ti + 13] + solid[ti + 24]) / 3;
+          const sp0 = solid[ti + 9];
+          const ht0 = solid[ti + 10];
+          if (isStrippedEmplacementTreeTri(ti, mx, mz, sp0, ht0)) {
+            continue;
+          }
+          const onRim =
+            Math.abs(mx + fOffFence) < 0.36 ||
+            Math.abs(mx - (mapWFence + fOffFence)) < 0.36 ||
+            Math.abs(mz + fOffFence) < 0.36 ||
+            Math.abs(mz - (mapHFence + fOffFence)) < 0.36;
+          const isFloatingBeamTri = onRim && my > 1.18 && my < 1.58 && (
+            Math.abs(sp0 - 0.38) < 0.006 ||
+            (Math.abs(sp0 - 0.19) < 0.006 && Math.abs(ht0 - 0.12) < 0.006)
+          );
+          if (isFloatingBeamTri) {
+            continue;
+          }
+          for (let k = 0; k < 33; k++) cleaned[wp + k] = solid[ti + k];
+          const isWireTri = onRim && my > 1.08 && my < 1.68 && Math.abs(ht0 - 0.03) < 0.006 && (
+            Math.abs(sp0 - 0.36) < 0.006 || Math.abs(sp0 - 0.18) < 0.006
+          );
+          if (isWireTri) {
+            // Matte cold steel spec (0.24 < 0.33) prevents triplanar asphalt/concrete mapping on thin barbed wire
+            const newSp = sp0 < 0.25 ? 0.14 : 0.24;
+            cleaned[wp + 9] = newSp;
+            cleaned[wp + 20] = newSp;
+            cleaned[wp + 31] = newSp;
+            wp += 33;
+            if (my < 1.30) {
+              // Clone lower 1.16m taut wire strand (all 6 faces!) to y = 1.37m middle strand
+              for (let k = 0; k < 33; k++) cleaned[wp + k] = cleaned[wp - 33 + k];
+              cleaned[wp + 1] += 0.21;
+              cleaned[wp + 12] += 0.21;
+              cleaned[wp + 23] += 0.21;
+              wp += 33;
+            }
+          } else {
+            if (isFloatingBeamTri) remainingFloatingBeams++;
+            wp += 33;
+          }
+        }
+        finalSolid = wp === cleaned.length ? cleaned : cleaned.subarray(0, wp);
+        this._po2FenceCleanTelemetry = {
+          floatingFenceBeamsCount: remainingFloatingBeams,
+          removedFloatingBeamTris: removedBeamTris,
+          removedEmplacementTreeTris,
+          middleWireStrandTrisAdded: lowerWireTris
+        };
+      } else {
+        this._po2FenceCleanTelemetry = {
+          floatingFenceBeamsCount: 0,
+          removedFloatingBeamTris: 0,
+          middleWireStrandTrisAdded: 0
+        };
+      }
+    }
+    this.cache.upload('terrain:solid', finalSolid);
     if (streetWires && streetWires.length > 0) this.cache.upload('prop:streetWires', streetWires);
     else this.cache.deleteKey('prop:streetWires');
     if (snowRim && snowRim.length > 0) this.cache.upload('terrain:snowRim', snowRim);
@@ -17222,6 +17398,8 @@ export class Renderer3D {
     let reconPerimeterEdgesDrawn = 0;
     let blockedHoverOutlineDrawn = false;
     let hqSatSolidFillTiles = 0;
+    let sqReticleFloatStart = -1;
+    let sqReticleFloatEnd = -1;
 
     const isReconDroneSelected = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
     const isSteppeMap = state.scenarioId === 'free_battle';
@@ -17692,7 +17870,16 @@ export class Renderer3D {
 
     // 1. Depth-tested ground movement zone (never bleeds through adjacent 3D building facades!):
     //    Step 4: For Recon Drone (`rec`/`uav`), replace half-city solid grid with clean outer flight perimeter + cursor tile highlight!
-    const selHasAp = Boolean(!isHqMode && sel && sel.alive && (sel.ap || 0) > 0);
+    const selHasAp = Boolean(
+      !isHqMode &&
+      sel &&
+      sel.alive &&
+      (sel.ap || 0) > 0 &&
+      !selNoActionOv &&
+      state.activeTeam === 'player' &&
+      !uiState.aiRunning &&
+      !state.over
+    );
     // Stage 5.14 Node 1.2 & 1.3: Single calm matte tactical green palette (zero green->cyan/blue shifts!)
     // constrained strictly to flat base geometry at y = baseY + 0.032..0.034 (within 0.028..0.036) & exact cell inset.
     const REACH_GREEN_OPEN = state.scenarioId === 'bakhmut' ? [0.25, 0.65, 0.36] : [0.23, 0.56, 0.32];
@@ -17721,12 +17908,14 @@ export class Renderer3D {
       if (isReconDroneSelected && actMode !== 'paratroop') {
         const flightPts = sel && sel.alive ? [...mv, { x: sel.x, y: sel.y }] : mv;
         if (state.scenarioId === 'bakhmut') {
-          const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + 0.158;
+          const flatRecBase = inSqCamOv ? 0.068 : 0.158;
+          const flatRecY = (getElevation(state, sel?.x || 0, sel?.y || 0) || 0) * ELEV_WORLD_STEP + flatRecBase;
           const recPerimInset = 0.0;
           const recGridStats = {};
-          const innerRecGridSegs = appendFlatInnerMoveGrid(movePerimBatch, flightPts, [0.42, 0.51, 0.61], flatRecY - 0.001, recPerimInset, 0.044, 0.44, recGridStats);
-          appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.04, 0.06, 0.09], flatRecY - 0.001, recPerimInset, 0.090, 0.30);
-          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(movePerimBatch, flightPts, [0.46, 0.56, 0.66], flatRecY, recPerimInset, 0.058, 0.62);
+          const recPerimTarget = inSqCamOv ? groundBatch : movePerimBatch;
+          const innerRecGridSegs = appendFlatInnerMoveGrid(recPerimTarget, flightPts, [0.42, 0.51, 0.61], flatRecY - 0.001, recPerimInset, 0.044, 0.44, recGridStats);
+          appendFlatMiteredPerimeter(recPerimTarget, flightPts, [0.04, 0.06, 0.09], flatRecY - 0.001, recPerimInset, 0.090, 0.30);
+          reconPerimeterEdgesDrawn += appendFlatMiteredPerimeter(recPerimTarget, flightPts, [0.46, 0.56, 0.66], flatRecY, recPerimInset, 0.058, 0.62);
           this._bakhmutMoveCellTelemetry.innerMoveGridLinesCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.moveInnerGridSegmentsCount = innerRecGridSegs;
           this._bakhmutMoveCellTelemetry.movePerimCellsCount = recGridStats.movePerimCellsCount;
@@ -17884,7 +18073,7 @@ export class Renderer3D {
           const OV_MOVE_BACK_DARK = [0.04, 0.06, 0.09];
           const OV_MOVE_PERIM_STEEL = [0.46, 0.56, 0.66];
           const OV_MOVE_INNER_GRID_STEEL = [0.42, 0.51, 0.61];
-          const flatMovePerimY = 0.158;
+          const flatMovePerimY = inSqCamOv ? 0.068 : 0.158;
           const movePerimInset = 0.0;
           let outerPerimeterEdgesCount = 0;
           let moveInnerGridSegmentsCount = 0;
@@ -17898,11 +18087,12 @@ export class Renderer3D {
             everyCellBoundedOn4Sides: false
           };
           lastFlatPerimBrokenCorners = 0;
+          const movePerimTarget = inSqCamOv ? groundBatch : movePerimBatch;
           if (movePerimPts.length > 0) {
-            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimBatch, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.001, movePerimInset, 0.044, 0.44, innerGridStats);
-            appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, movePerimInset, 0.090, 0.30);
+            moveInnerGridSegmentsCount = appendFlatInnerMoveGrid(movePerimTarget, movePerimPts, OV_MOVE_INNER_GRID_STEEL, flatMovePerimY - 0.001, movePerimInset, 0.044, 0.44, innerGridStats);
+            appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_BACK_DARK, flatMovePerimY - 0.001, movePerimInset, 0.090, 0.30);
             lastFlatPerimBrokenCorners = 0;
-            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimBatch, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, movePerimInset, 0.058, 0.62);
+            outerPerimeterEdgesCount = appendFlatMiteredPerimeter(movePerimTarget, movePerimPts, OV_MOVE_PERIM_STEEL, flatMovePerimY, movePerimInset, 0.058, 0.62);
           }
           this._bakhmutMoveCellTelemetry = {
             innerMoveGridLinesCount: moveInnerGridSegmentsCount,
@@ -17932,6 +18122,8 @@ export class Renderer3D {
             outerPerimeterNotBlinding: true,
             gridCutByRoadDebris: false,
             gridRespectsBuildingsAndUnits: true,
+            squadCamGridBleedsThroughCover: false,
+            squadCamGridDepthTested: Boolean(inSqCamOv),
             innerGridColor: OV_MOVE_INNER_GRID_STEEL,
             innerGridAlpha: 0.44,
             innerGridReadable: true,
@@ -18885,14 +19077,129 @@ export class Renderer3D {
       );
       const SQ_HOVER_STEEL_WHITE = [0.86, 0.91, 0.97];
       const useSteelWhiteHover = Boolean(inSqCamOv || state.scenarioId === 'bakhmut');
-      const sqHoverY = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + (state.scenarioId === 'bakhmut' ? 0.156 : 0.034);
+      const baseHovElevY = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP;
+      let sqHoverY = baseHovElevY + (state.scenarioId === 'bakhmut' ? 0.156 : 0.034);
+      if (inSqCamOv) {
+        let maxCellRutY = baseHovElevY;
+        if (typeof this._sampleGroundY === 'function') {
+          for (let oz = -1; oz <= 1; oz++) {
+            for (let ox = -1; ox <= 1; ox++) {
+              const sySample = this._sampleGroundY(wx + ox * 0.74, wz + oz * 0.74);
+              if (Number.isFinite(sySample) && sySample > maxCellRutY) maxCellRutY = sySample;
+            }
+          }
+        }
+        sqHoverY = Math.max(baseHovElevY + 0.128, maxCellRutY + 0.060);
+      }
+      if (!this._squadCamHoverReticleTelemetry) {
+        this._squadCamHoverReticleTelemetry = {
+          squadCamHoverTargetReticleVisible: false,
+          squadCamHoverTargetAnimated: false,
+          tileX: -1,
+          tileY: -1,
+          flatY: 0,
+          reticleColorRgb: [0.88, 0.92, 0.96],
+          strokeWidthM: 0.056,
+          backingAlpha: 0.46,
+          maxHalfExtentM: 0,
+          tileHalfM: S * 0.5,
+          respectsDepthTest: true
+        };
+      }
+      this._squadCamHoverReticleTelemetry.squadCamHoverTargetReticleVisible = false;
+      this._squadCamHoverReticleTelemetry.squadCamHoverTargetAnimated = false;
+      this._squadCamHoverReticleTelemetry.tileX = -1;
+      this._squadCamHoverReticleTelemetry.tileY = -1;
+      this._squadCamHoverReticleTelemetry.flatY = 0;
+
+      // Stage 2.12zh-fix2 Node 1: Refined thin tactical cool-white animated 3D ground move-target reticle in SquadCam
+      // (0 new shaders, 0 VBO rebuilds on idle hover, 0-GC, DEPTH_TEST honest behind FBS blocks/sandbags/buildings while
+      // elevated above wet asphalt ruts/puddles at sqHoverY >= 0.128m with subtle dark backing & mode=4 breathing pulse).
+      const appendSquadCamAnimatedMoveReticle = (cx0, y0, cz0, bldgOutlineOnly) => {
+        sqReticleFloatStart = groundBatch.data.length;
+        const backCol = [0.015, 0.020, 0.030];
+        const whiteBase = [0.64, 0.68, 0.72];
+        const whitePip = [0.68, 0.72, 0.76];
+        const backAlpha = 0.46;
+        const addSeg = (xA, zA, xB, zB, yL, wL, cL, mL, aL) => {
+          const dxS = xB - xA;
+          const dzS = zB - zA;
+          const lenS = Math.hypot(dxS, dzS) || 1;
+          const pxS = (-dzS / lenS) * (wL * 0.5);
+          const pzS = (dxS / lenS) * (wL * 0.5);
+          groundBatch.addQuad(
+            [xA - pxS, yL, zA - pzS],
+            [xA + pxS, yL, zA + pzS],
+            [xB + pxS, yL, zB + pzS],
+            [xB - pxS, yL, zB - pzS],
+            cL,
+            mL,
+            aL
+          );
+        };
+        const addReticleStroke = (xA, zA, xB, zB, wStroke, wOutline) => {
+          addSeg(xA, zA, xB, zB, y0 - 0.0015, wOutline, backCol, 0, backAlpha);
+          addSeg(xA, zA, xB, zB, y0, wStroke, whiteBase, 4.0, 0.80);
+        };
+        const cHalf = bldgOutlineOnly ? Math.min(S * 0.455, 0.91) : Math.min(S * 0.365, 0.73);
+        const arm = bldgOutlineOnly ? 0.40 : 0.38;
+        const wBrk = 0.056;
+        const wBack = 0.088;
+        for (let sxC = -1; sxC <= 1; sxC += 2) {
+          for (let szC = -1; szC <= 1; szC += 2) {
+            const kx = cx0 + sxC * cHalf;
+            const kz = cz0 + szC * cHalf;
+            addReticleStroke(kx + sxC * (wBrk * 0.48), kz, kx - sxC * arm, kz, wBrk, wBack);
+            addReticleStroke(kx, kz + szC * (wBrk * 0.48), kx, kz - szC * arm, wBrk, wBack);
+          }
+        }
+        if (!bldgOutlineOnly) {
+          const N_RET = 16;
+          const rMid = 0.30;
+          for (let ri = 0; ri < N_RET; ri++) {
+            const a0 = (ri / N_RET) * Math.PI * 2;
+            const a1 = ((ri + 1) / N_RET) * Math.PI * 2;
+            const rx0 = cx0 + Math.cos(a0) * rMid;
+            const rz0 = cz0 + Math.sin(a0) * rMid;
+            const rx1 = cx0 + Math.cos(a1) * rMid;
+            const rz1 = cz0 + Math.sin(a1) * rMid;
+            addReticleStroke(rx0, rz0, rx1, rz1, 0.044, 0.072);
+          }
+          for (let ti = 0; ti < 4; ti++) {
+            const angT = ti * Math.PI * 0.5;
+            const caT = Math.cos(angT);
+            const saT = Math.sin(angT);
+            addReticleStroke(cx0 + caT * 0.33, cz0 + saT * 0.33, cx0 + caT * 0.49, cz0 + saT * 0.49, 0.040, 0.068);
+          }
+          const pr = 0.056;
+          const prB = 0.080;
+          groundBatch.addQuad([cx0, y0 - 0.0015, cz0 - prB], [cx0 - prB, y0 - 0.0015, cz0], [cx0, y0 - 0.0015, cz0 + prB], [cx0 + prB, y0 - 0.0015, cz0], backCol, 0, 0.48);
+          groundBatch.addQuad([cx0, y0, cz0 - pr], [cx0 - pr, y0, cz0], [cx0, y0, cz0 + pr], [cx0 + pr, y0, cz0], whitePip, 4.0, 0.82);
+        }
+        sqReticleFloatEnd = groundBatch.data.length;
+        this._squadCamHoverReticleTelemetry.squadCamHoverTargetReticleVisible = true;
+        this._squadCamHoverReticleTelemetry.squadCamHoverTargetAnimated = true;
+        this._squadCamHoverReticleTelemetry.tileX = hov.x;
+        this._squadCamHoverReticleTelemetry.tileY = hov.y;
+        this._squadCamHoverReticleTelemetry.flatY = +y0.toFixed(4);
+        this._squadCamHoverReticleTelemetry.strokeWidthM = wBrk;
+        this._squadCamHoverReticleTelemetry.backingAlpha = backAlpha;
+        this._squadCamHoverReticleTelemetry.maxHalfExtentM = +(cHalf + wBrk * 0.5).toFixed(3);
+        this._squadCamHoverReticleTelemetry.tileHalfM = +(S * 0.5).toFixed(3);
+      };
+
+      const canShowSqMoveReticle = Boolean(inSqCamOv && !selMarchingOv && !selNoActionOv && !isSelfTile);
       if (isTallObstacleHov) {
         // Restrained flat base contour strictly inside tile boundaries (fillAlpha=0, 0 overflow, 0 green/blue shift!)
         const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
         const outSz = S * 0.92;
         if (hoverKind === 'cover' || hoverKind === 'move' || hoverKind === 'swap') {
-          const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : REACH_GREEN_HOVER;
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, hCol, 0, 0.0, useSteelWhiteHover ? 0.82 : 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.042, !isSteppeMap));
+          if (canShowSqMoveReticle) {
+            appendSquadCamAnimatedMoveReticle(wx, hy, wz, true);
+          } else {
+            const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : REACH_GREEN_HOVER;
+            groundBatch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, outSz, hCol, 0, 0.0, useSteelWhiteHover ? 0.82 : 0.62, isSteppeMap ? sampleOverlayYHigh : null, 0.042, !isSteppeMap));
+          }
         } else if (hoverKind === 'blocked') {
           blockedHoverOutlineDrawn = true;
         }
@@ -18901,10 +19208,14 @@ export class Renderer3D {
         batch.appendBuilder(buildTileOverlayQuad(wx, hy, wz, S * 0.94, [0.95, 0.97, 1.0], 0, 0.12, 0.85));
       } else if (hoverKind === 'swap') {
         const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
-        const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : [0.34, 0.70, 0.44];
-        groundBatch.appendBuilder(
-          buildTileOverlayQuad(wx, hy, wz, S * 0.91, hCol, 0, useSteelWhiteHover ? 0.025 : (inSqCamOv ? 0.10 : 0.17), useSteelWhiteHover ? 0.82 : (inSqCamOv ? 0.62 : 0.82), isSteppeMap ? sampleOverlayYHigh : null, 0.046, !isSteppeMap)
-        );
+        if (canShowSqMoveReticle) {
+          appendSquadCamAnimatedMoveReticle(wx, hy, wz, false);
+        } else {
+          const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : [0.34, 0.70, 0.44];
+          groundBatch.appendBuilder(
+            buildTileOverlayQuad(wx, hy, wz, S * 0.91, hCol, 0, useSteelWhiteHover ? 0.025 : (inSqCamOv ? 0.10 : 0.17), useSteelWhiteHover ? 0.82 : (inSqCamOv ? 0.62 : 0.82), isSteppeMap ? sampleOverlayYHigh : null, 0.046, !isSteppeMap)
+          );
+        }
       } else if (hoverKind === 'swap_blocked') {
         if (!inSqCamOv) {
           const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
@@ -18925,18 +19236,26 @@ export class Renderer3D {
       } else if (hoverKind === 'cover') {
         if (!(state.scenarioId === 'bakhmut' && !inSqCamOv)) {
           const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
-          const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : [0.35, 0.74, 0.44];
-          groundBatch.appendBuilder(
-            buildTileOverlayQuad(wx, hy, wz, S * 0.90, hCol, 0, useSteelWhiteHover ? 0.022 : 0.17, useSteelWhiteHover ? 0.86 : 0.80, isSteppeMap ? sampleOverlayYHigh : null, useSteelWhiteHover ? 0.044 : 0.058, !isSteppeMap)
-          );
+          if (canShowSqMoveReticle) {
+            appendSquadCamAnimatedMoveReticle(wx, hy, wz, false);
+          } else {
+            const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : [0.35, 0.74, 0.44];
+            groundBatch.appendBuilder(
+              buildTileOverlayQuad(wx, hy, wz, S * 0.90, hCol, 0, useSteelWhiteHover ? 0.022 : 0.17, useSteelWhiteHover ? 0.86 : 0.80, isSteppeMap ? sampleOverlayYHigh : null, useSteelWhiteHover ? 0.044 : 0.058, !isSteppeMap)
+            );
+          }
         }
       } else if (hoverKind === 'move') {
         if (!(state.scenarioId === 'bakhmut' && !inSqCamOv)) {
           const hy = useSteelWhiteHover ? sqHoverY : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033);
-          const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : REACH_GREEN_HOVER;
-          groundBatch.appendBuilder(
-            buildTileOverlayQuad(wx, hy, wz, S * 0.90, hCol, 0, useSteelWhiteHover ? 0.022 : 0.16, useSteelWhiteHover ? 0.86 : 0.78, isSteppeMap ? sampleOverlayYHigh : null, useSteelWhiteHover ? 0.044 : 0.056, !isSteppeMap)
-          );
+          if (canShowSqMoveReticle) {
+            appendSquadCamAnimatedMoveReticle(wx, hy, wz, false);
+          } else {
+            const hCol = useSteelWhiteHover ? SQ_HOVER_STEEL_WHITE : REACH_GREEN_HOVER;
+            groundBatch.appendBuilder(
+              buildTileOverlayQuad(wx, hy, wz, S * 0.90, hCol, 0, useSteelWhiteHover ? 0.022 : 0.16, useSteelWhiteHover ? 0.86 : 0.78, isSteppeMap ? sampleOverlayYHigh : null, useSteelWhiteHover ? 0.044 : 0.056, !isSteppeMap)
+            );
+          }
         }
       } else if (hoverKind === 'unreachable') {
         if (!inSqCamOv) {
@@ -18960,6 +19279,12 @@ export class Renderer3D {
     } else {
       this._lastHoverFeedback = { x: -1, y: -1, kind: 'none' };
       this._lastSquadCamAsphaltHoverCount = 0;
+      if (this._squadCamHoverReticleTelemetry) {
+        this._squadCamHoverReticleTelemetry.squadCamHoverTargetReticleVisible = false;
+        this._squadCamHoverReticleTelemetry.squadCamHoverTargetAnimated = false;
+        this._squadCamHoverReticleTelemetry.tileX = -1;
+        this._squadCamHoverReticleTelemetry.tileY = -1;
+      }
     }
 
     // 6b. Live HQ Support Hover Radius Preview STRICTLY ABOVE FOG OF WAR!
@@ -19119,11 +19444,13 @@ export class Renderer3D {
 
     // 8c. RC4.5: All map pickups/caches & yellow ground pads removed.
 
-    // Stage 5.7 Node 1.3: Honest vertex-color scan of built ground overlays for any yellow lines/contours!
-    const countYellowVerts = (arr) => {
+    // Stage 5.7 Node 1.3: Honest vertex-color scan of built ground overlays for any yellow lines/contours
+    // (excluding the intentional Stage 2.12zh-fix tactical amber SquadCam hover reticle slice).
+    const countYellowVerts = (arr, skipStart = -1, skipEnd = -1) => {
       if (!arr || !arr.length) return 0;
       let yCnt = 0;
       for (let vi = 0; vi < arr.length; vi += 11) {
+        if (skipStart >= 0 && vi >= skipStart && vi < skipEnd) continue;
         const cr = arr[vi + 6];
         const cg = arr[vi + 7];
         const cb = arr[vi + 8];
@@ -19146,11 +19473,12 @@ export class Renderer3D {
 
     if (this._bakhmutMoveCellTelemetry && builtMovePerim && builtMovePerim.length > 0) {
       let minPY = Infinity, maxPY = -Infinity, hillSpikes = 0;
+      const expectedFlatY = this._bakhmutMoveCellTelemetry.flatPerimY ?? (inSqCamOv ? 0.068 : 0.158);
       for (let vi = 0; vi < builtMovePerim.length; vi += 11) {
         const py = builtMovePerim[vi + 1];
         if (py < minPY) minPY = py;
         if (py > maxPY) maxPY = py;
-        if (Math.abs(py - 0.158) > 0.004) hillSpikes++;
+        if (Math.abs(py - expectedFlatY) > 0.004) hillSpikes++;
       }
       this._bakhmutMoveCellTelemetry.movePerimeterHillSpikeCount = hillSpikes;
       this._bakhmutMoveCellTelemetry.perimeterYSpreadM = +(maxPY - minPY).toFixed(4);
@@ -19179,7 +19507,7 @@ export class Renderer3D {
     if (builtAttack && builtAttack.length > 0) this.cache.upload('ov:attackTargets', builtAttack);
     else this.cache.deleteKey('ov:attackTargets');
 
-    const yellowGroundLineCount = countYellowVerts(builtGround) + countYellowVerts(builtAttack);
+    const yellowGroundLineCount = countYellowVerts(builtGround, sqReticleFloatStart, sqReticleFloatEnd) + countYellowVerts(builtAttack);
     this._lastYellowGroundLineCount = yellowGroundLineCount;
 
     this._lastOverlayCounts = {
@@ -24288,6 +24616,11 @@ export class Renderer3D {
     const mvp = this._scratchMainMvp;
 
     // 5a. Draw Batched Solid Terrain, Bridges & Roads (uMatHint = 0.0 -> Concrete/Asphalt/Soil triplanar)
+    // Stage 2.12zh Node 2.1: Never punch cylindrical uOcclStart holes into `solidTerrain` on `bakhmut` SquadCam,
+    // so the PO-2 concrete perimeter plinth & Y-posts beneath barbed wire NEVER dissolve over dark outer void!
+    if (isSquadCamCutActive && state.scenarioId === 'bakhmut') {
+      gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
+    }
     gl.uniform1f(P.u.uMatHint, 0.0);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
     if (solidTerrain && solidTerrain.count > 0) {
@@ -24358,8 +24691,8 @@ export class Renderer3D {
       duelStep.hideTacticalOverlay ||
       storyStep.hideTacticalOverlay
     );
-    const ovMovePerimEarly = this.cache._map.get('ov:movePerim');
-    if (ovMovePerimEarly && ovMovePerimEarly.count > 0 && !hideMovePerimEarly) {
+    const ovMovePerimEarly = (!isSquadCamCutActive && !hideMovePerimEarly) ? this.cache._map.get('ov:movePerim') : null;
+    if (ovMovePerimEarly && ovMovePerimEarly.count > 0) {
       const OvEarly = sh.overlay;
       gl.disable(gl.DEPTH_TEST);
       gl.depthMask(false);
@@ -24964,8 +25297,10 @@ export class Renderer3D {
       gl.disable(gl.POLYGON_OFFSET_FILL);
     }
 
-    // Stage 2.12e-fix2: `ov:movePerim` is now rendered right after `solidTerrain`/`snowRimTerrain` (before 3D buildings & units)
-    // so road debris/craters/curbs never clip grid segments while buildings, HQ bunker & units honestly occlude it.
+    // Stage 2.12zh Node 2.2: In Overview (`!isSquadCamCutActive`), `ov:movePerim` renders right after `solidTerrain`
+    // (preserving 2.12e-fix2 100% unbroken 1:1 grid). In SquadCam (`isSquadCamCutActive`), `movePerim` geometry is fused
+    // directly into `ov:ground` above (0 extra draw calls / 0 extra VBO binds!) with gl.DEPTH_TEST (gl.LEQUAL) so FBS
+    // concrete blocks, sandbags, barricades, hedgehogs, buildings & PO-2 fence honestly occlude it!
 
     // Stage 5.7 Node 2 & 3.1: Unified static threat curtains pass!
     // Shares ONE single CULL_FACE + POLYGON_OFFSET_FILL block for:
