@@ -4,25 +4,40 @@
  * Zero external requests; all assets live locally in assets/ui/blueprints/*.png.
  */
 
-export function getRosterBlueprintKind(typeId, classIndex1 = 1) {
+export function getRosterBlueprintKind(typeId, classIndex1 = 1, unitMeta = null) {
   const tid = String(typeId || '').toLowerCase();
   const isEven = (classIndex1 % 2) === 0;
+  const metaBlob = unitMeta
+    ? `${unitMeta.subType || ''} ${unitMeta.weapon || ''} ${unitMeta.name || ''}`.toLowerCase()
+    : '';
   if (tid === 'ass' || tid === 'inf' || tid === 'par' || tid === 'eng' || tid === 'sni' || tid === 'atg' || tid === 'infantry' || tid === 'assault') {
     return isEven ? 'ass_kneel' : 'ass_stand';
   }
   if (tid === 'tnk' || tid === 'tank' || tid === 'mbt') return 'tnk';
   if (tid === 'apc' || tid === 'ifv' || tid === 'btr' || tid === 'supply_truck' || tid === 'tec' || tid === 'technical') return 'apc';
   if (tid === 'mor' || tid === 'mortar' || tid === 'mrl' || tid === 'art' || tid === 'artillery') return 'mor';
-  if (tid === 'rec' || tid === 'uav' || tid === 'uav_recon' || tid === 'drone_recon') return 'uav_wing';
-  if (tid === 'fpv' || tid === 'fpv_fiber' || tid === 'bmb' || tid === 'aid' || tid === 'uav_fpv' || tid === 'kamikaze') {
-    return tid === 'fpv' && !isEven ? 'uav_wing' : 'uav_quad';
+  // Stage 2.15c Node 1.2: All FPV / quadcopter drones ALWAYS map to uav_quad.png; uav_wing.png is strictly for fixed-wing recon UAVs.
+  if (
+    tid === 'fpv' ||
+    tid === 'fpv_fiber' ||
+    tid === 'bmb' ||
+    tid === 'aid' ||
+    tid === 'uav_fpv' ||
+    tid === 'kamikaze' ||
+    tid.includes('fpv') ||
+    tid.includes('quad') ||
+    metaBlob.includes('fpv') ||
+    metaBlob.includes('quad')
+  ) {
+    return 'uav_quad';
   }
+  if (tid === 'rec' || tid === 'uav' || tid === 'uav_recon' || tid === 'drone_recon') return 'uav_wing';
   if (tid === 'ew' || tid === 'rer_station' || tid === 'jammer') return 'ew';
   return isEven ? 'ass_kneel' : 'ass_stand';
 }
 
-export function getRosterBlueprintSpriteUrl(typeId, classIndex1 = 1) {
-  const kind = getRosterBlueprintKind(typeId, classIndex1);
+export function getRosterBlueprintSpriteUrl(typeId, classIndex1 = 1, unitMeta = null) {
+  const kind = getRosterBlueprintKind(typeId, classIndex1, unitMeta);
   return `assets/ui/blueprints/${kind}.png`;
 }
 

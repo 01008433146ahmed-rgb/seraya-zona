@@ -3191,6 +3191,7 @@ export class GameLoop {
       }
     }
     if (!targetUnit) return false;
+    this._manualSquadCamRearUid = this._isRearOverviewOnlyUnit(targetUnit) ? targetUnit.uid : null;
     const wasAlreadyInSquadCam = this.isSquadCamActive();
     const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
@@ -3225,6 +3226,7 @@ export class GameLoop {
 
   exitSquadCam(immediate = false, opts = {}) {
     this._cancelAutoCycleTimer();
+    this._manualSquadCamRearUid = null;
     const wasActive = this.isSquadCamActive() || Boolean(this.renderer?.renderer3d?.isSquadCamEngaged?.());
     this.uiState.squadCamActive = false;
     this.uiState.squadCamUnitId = null;
@@ -3251,7 +3253,7 @@ export class GameLoop {
     if (opts?.manual && this.state?.scenarioId === 'bakhmut') {
       const scSaved = this.renderer?.renderer3d?._squadCam?.savedCam;
       const camHome = this.renderer?.renderer3d?.camera;
-      if (scSaved && camHome && scSaved.userCameraDistance == null) {
+      if (scSaved && camHome && scSaved.userCameraDistance == null && !Number.isFinite(scSaved.goalDistance)) {
         const homeGx = Number.isFinite(camHome.homeTargetGx) ? camHome.homeTargetGx : ((this.state.width || 18) - 1) * 0.5;
         const homeGy = Number.isFinite(camHome.homeTargetGy) ? camHome.homeTargetGy : 7.35;
         const homeX = (homeGx + 0.5) * 2.0;
@@ -3740,12 +3742,8 @@ export class GameLoop {
       tid === 'mor' ||
       tid === 'mrl' ||
       tid === 'ew' ||
-      tid === 'fpv' ||
-      tid === 'fpv_fiber' ||
       tid === 'rer_station' ||
-      tid === 'supply_truck' ||
-      tid === 'uav' ||
-      tid === 'rec'
+      tid === 'supply_truck'
     );
   }
 
@@ -3758,7 +3756,7 @@ export class GameLoop {
     const hasAlivePlayerSel = Boolean(su && su.alive && su.team === 'player');
     const inside = Boolean(hasAlivePlayerSel && isInsidePolygonQuarter(s, su.x, su.y));
     const sqActive = Boolean(this.isSquadCamActive());
-    if (sqActive && hasAlivePlayerSel && this._isRearOverviewOnlyUnit(su)) {
+    if (sqActive && hasAlivePlayerSel && this._isRearOverviewOnlyUnit(su) && this._manualSquadCamRearUid !== su.uid) {
       this.exitSquadCam(false, { silent: Boolean(opts?.silent) });
       return false;
     }
@@ -4791,27 +4789,78 @@ export class GameLoop {
     return this._lastMoveAck ? { ...this._lastMoveAck } : null;
   }
 
+  _isHqStrikeCamLocked() {
+    if (!this._hqStrikeCamLock) return false;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (nowMs >= this._hqStrikeCamLock.untilMs) {
+      this._hqStrikeCamLock = null;
+      return false;
+    }
+    return true;
+  }
+
+  _clearHqStrikeCamLock() {
+    this._hqStrikeCamLock = null;
+  }
+
   /**
-   * Smoothly pan the tactical camera onto an HQ artillery / cruise-missile target tile
-   * if it currently lies off-center, keeping all 5 salvo bursts & craters framed cleanly
-   * without introducing camera-shake drift.
+   * Stage 2.15b Node 1: Smoothly pan 3D Overview camera so world tile (gx, gy) projects
+   * into the optical center of the free map viewport ABOVE the bottom HUD
+   * (`screenX ≈ 0.50 * viewW`, `screenY ≈ 0.45 * viewH`), strictly preserving current zoom & pitch.
+   */
+  _focusOverviewOnTileOptical(state, gx, gy, immediate = false, centerHeightOff = 0.45, screenUpBias = 0.092) {
+    if (!state || !this.renderer || !Number.isFinite(gx) || !Number.isFinite(gy)) return false;
+    if (this.isSquadCamActive()) return false;
+    const cam3d = this.renderer.renderer3d?.camera || null;
+    if (!cam3d) {
+      this.renderer.centerOn?.(state, gx, gy, immediate);
+      return true;
+    }
+    const mapW = Math.max(2, state.width || 18);
+    const mapH = Math.max(2, state.height || 14);
+    const ix = Math.max(0, Math.min(mapW - 1, Math.round(gx)));
+    const iy = Math.max(0, Math.min(mapH - 1, Math.round(gy)));
+    const uElev = isInBounds(state, ix, iy) ? (getElevation(state, ix, iy) || 0) : 0;
+    const rawGoalX = (gx + 0.5) * 2.0;
+    const rawGoalZ = (gy + 0.5) * 2.0;
+    const lockedDist = Number.isFinite(cam3d.userCameraDistance)
+      ? cam3d.userCameraDistance
+      : (Number.isFinite(cam3d.goalDistance) ? cam3d.goalDistance : (cam3d.distance || 24.0));
+    const lockedPitch = Number.isFinite(cam3d.goalPitch) ? cam3d.goalPitch : (cam3d.pitch || 0.72);
+    const yawNow = cam3d.goalYaw ?? cam3d.yaw ?? 0;
+    const tanHalf = Math.tan(((cam3d.fovDeg || 42) * 0.5) * (Math.PI / 180));
+    const sinP = Math.max(0.35, Math.sin(lockedPitch));
+    const hudOpticalShift = (screenUpBias * lockedDist * tanHalf) / sinP;
+    const optGoalX = rawGoalX + Math.sin(yawNow) * hudOpticalShift;
+    const optGoalZ = rawGoalZ + Math.cos(yawNow) * hudOpticalShift;
+
+    cam3d.bypassBoundsClamp = true;
+    cam3d.goalX = Math.max(1.6, Math.min(mapW * 2.0 - 1.6, optGoalX));
+    cam3d.goalY = uElev * 0.55 + centerHeightOff;
+    cam3d.goalZ = Math.max(1.8, Math.min(mapH * 2.0 + 1.15, optGoalZ));
+    cam3d.goalDistance = lockedDist;
+    cam3d.goalPitch = lockedPitch;
+    if (immediate) {
+      cam3d.targetX = cam3d.goalX;
+      cam3d.targetY = cam3d.goalY;
+      cam3d.targetZ = cam3d.goalZ;
+      cam3d.distance = lockedDist;
+      cam3d.pitch = lockedPitch;
+      cam3d.velX = 0;
+      cam3d.velY = 0;
+      cam3d.velZ = 0;
+      cam3d.velDist = 0;
+    }
+    return true;
+  }
+
+  /**
+   * Smoothly pan the tactical camera onto an HQ artillery / cruise-missile target tile,
+   * locking optical center on the strike epicenter so all 5 salvo bursts & craters stay centered.
    */
   _ensureTileFramedForHqImpact(state, x, y) {
     if (!state || !this.renderer || !Number.isFinite(x) || !Number.isFinite(y)) return false;
-    const r3d = this.renderer.renderer3d;
-    if (r3d && typeof r3d.projectTileToScreen === 'function') {
-      const w = r3d.viewW || this.renderer.viewW || 1280;
-      const h = r3d.viewH || this.renderer.viewH || 720;
-      const p = r3d.projectTileToScreen(state, x, y, 0.5);
-      const wellFramed = Boolean(
-        p && p.visible &&
-        p.x >= w * 0.24 && p.x <= w * 0.76 &&
-        p.y >= h * 0.22 && p.y <= h * 0.76
-      );
-      if (wellFramed) return false;
-    }
-    this.renderer.centerOn?.(state, x, y, false);
-    return true;
+    return this._focusOverviewOnTileOptical(state, x, y, false, 0.45, 0.088);
   }
 
   /**
@@ -6337,30 +6386,25 @@ export class GameLoop {
   panToUnitWithRadius(unit, extraTiles = [], immediate = false, opts = {}) {
     if (!this.state || !unit || !unit.alive) return;
     if (this.isSquadCamActive()) return;
+    if (this._isHqStrikeCamLocked() && !opts?.fromSquadStrip && !opts?.manualOverrideHqLock) {
+      return;
+    }
+    if (opts?.fromSquadStrip || opts?.manualOverrideHqLock) {
+      this._clearHqStrikeCamLock();
+    }
     const cam3d = this.renderer?.renderer3d?.camera || null;
     const lockedDist = cam3d
       ? (Number.isFinite(cam3d.userCameraDistance) ? cam3d.userCameraDistance : cam3d.goalDistance)
       : null;
     const lockedPitch = cam3d ? cam3d.goalPitch : null;
-    // Stage 2.12a Node 3.2: In Bakhmut Overview, smoothly center camera focus onto the selected active unit
-    // without jerking zoom/pitch and without auto-jumping into SquadCam (overviewCenterErrM <= 1.2, autoSquadCamJumpCount = 0).
+    // Stage 2.15b Node 1.1: In Overview, smoothly center camera focus onto the selected active unit's 3D optical center
+    // ABOVE the bottom HUD (`screenX ≈ 0.50 * viewW`, `screenY ≈ 0.45 * viewH`) without jerking zoom/pitch.
     const isBakhmutOverview = this.state.scenarioId === 'bakhmut';
-    if (isBakhmutOverview && (!Array.isArray(extraTiles) || extraTiles.length === 0)) {
+    if ((isBakhmutOverview || opts?.forceCenter) && (!Array.isArray(extraTiles) || extraTiles.length === 0)) {
       if (cam3d) {
-        const mapW = Math.max(2, this.state.width || 18);
-        const mapH = Math.max(2, this.state.height || 14);
-        const rawGoalX = (unit.x + 0.5) * 2.0;
-        const rawGoalZ = (unit.y + 0.5) * 2.0;
-        const uElev = getElevation(this.state, unit.x, unit.y) || 0;
-        cam3d.bypassBoundsClamp = true;
-        cam3d.goalX = Math.max(1.0, Math.min(mapW * 2.0 - 1.0, rawGoalX));
-        cam3d.goalY = uElev * 0.55 * 0.35;
-        cam3d.goalZ = Math.max(1.0, Math.min((mapH - 1.05) * 2.0, rawGoalZ - 0.85));
-        if (immediate) {
-          cam3d.targetX = cam3d.goalX;
-          cam3d.targetY = cam3d.goalY;
-          cam3d.targetZ = cam3d.goalZ;
-        }
+        const uDef = getUnitType(unit.typeId);
+        const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+        this._focusOverviewOnTileOptical(this.state, unit.x, unit.y, immediate, centerH, 0.092);
         if (Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
         if (Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
       }
@@ -6474,7 +6518,17 @@ export class GameLoop {
     if (this.isSquadCamActive()) return;
     const cam3d = this.renderer?.renderer3d?.camera;
     if (!cam3d || !this.state || !unit) return;
-    if (unit.typeId === 'mor' || unit.typeId === 'mortar') {
+    // Stage 2.15b Node 1.3: Strictly preserve current tactical zoom on Bakhmut and for all mortars/UAVs
+    // (never auto-yank zoom out to 36.0 after ПОДВОЗ resupply or squad switch!).
+    if (
+      this.state.scenarioId === 'bakhmut' ||
+      unit.typeId === 'mor' ||
+      unit.typeId === 'mortar' ||
+      unit.typeId === 'fpv' ||
+      unit.typeId === 'fpv_fiber' ||
+      unit.typeId === 'uav' ||
+      unit.typeId === 'rec'
+    ) {
       return;
     }
     if (!this._isRangedOverviewUnit(unit)) {
@@ -6532,10 +6586,12 @@ export class GameLoop {
   _scheduleCameraReturnToUnit(unitId, delayMs = 900) {
     this._cancelHqReturnTimer();
     if (unitId == null || !this.inGame || !this.state) return;
+    if (this._isHqStrikeCamLocked()) return;
     const session = this._matchSession;
     const tryReturn = () => {
       this._hqReturnTimer = null;
       if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
+      if (this._isHqStrikeCamLocked()) return;
       if (this._demo3dCtrl?.isActive?.()) {
         this._hqReturnTimer = setTimeout(tryReturn, 100);
         return;
@@ -6557,10 +6613,16 @@ export class GameLoop {
   _scheduleHqReturnToPrevUnit(prevUid, delayMs = 900) {
     this._cancelHqReturnTimer();
     if (prevUid == null || !this.inGame || !this.state) return;
+    if (this._isHqStrikeCamLocked()) return;
     const session = this._matchSession;
-    this._hqReturnTimer = setTimeout(() => {
+    const tryHqReturn = () => {
       this._hqReturnTimer = null;
       if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
+      if (this._isHqStrikeCamLocked()) return;
+      if (this._demo3dCtrl?.isActive?.() || this.uiState?.executingHqId === 'hq_artillery' || this.uiState?.executingHqId === 'hq_missile') {
+        this._hqReturnTimer = setTimeout(tryHqReturn, 120);
+        return;
+      }
       const s = this.state;
       if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
       const prevU = getUnitById(s, prevUid);
@@ -6574,7 +6636,8 @@ export class GameLoop {
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
-    }, Math.max(200, delayMs));
+    };
+    this._hqReturnTimer = setTimeout(tryHqReturn, Math.max(200, delayMs));
   }
 
   /**
@@ -6769,6 +6832,12 @@ export class GameLoop {
       }
     }
     const wasInSquadCam = this.isSquadCamActive();
+    if (!opts?.fromAutoSwitch && !opts?.fromTactSync && !opts?.fromGuide) {
+      this._clearHqStrikeCamLock();
+    }
+    if (this._manualSquadCamRearUid != null && this._manualSquadCamRearUid !== uid) {
+      this._manualSquadCamRearUid = null;
+    }
     this._sanitizePlayerInputLocks({ allowInterruptVfx: true });
     this.renderer?.renderer3d?.clearTransientCameraLocks?.();
     this.uiState.spotterAimMode = false;
@@ -7074,9 +7143,10 @@ export class GameLoop {
       }
       return;
     }
+    let resupplyEligibleTargets = null;
     if (supportId === 'hq_resupply') {
-      const eligible = CombatSystem.getHqResupplyTargets(this.state, 'player');
-      if (eligible.length === 0) {
+      resupplyEligibleTargets = CombatSystem.getHqResupplyTargets(this.state, 'player');
+      if (resupplyEligibleTargets.length === 0) {
         soundEngine.playUiClick();
         const lang = this.state.lang || 'ru';
         this.ui.showClickFeedback?.(null, null, t(lang, 'hq.resupply_none'), '', 'warn');
@@ -7085,7 +7155,8 @@ export class GameLoop {
         return;
       }
     }
-    // Remember the active unit before switching to HQ support so we auto-return after 1.1s!
+    this._clearHqStrikeCamLock();
+    // Remember the active unit before switching to HQ support so we auto-return after Satellite!
     if (this.state.selectedUnitId != null) {
       this._prevSelectedUnitIdBeforeHq = this.state.selectedUnitId;
     }
@@ -7101,24 +7172,59 @@ export class GameLoop {
     this._lastHoverKey = '';
     setHoverTile(this.state, null);
     setActionMode(this.state, def.actionMode);
+    const cam3d = this.renderer?.renderer3d?.camera || null;
     if (this.isSquadCamActive()) {
-      // Stage 2.13a-fix Node 1B: Instant clean transition from SquadCam to Overview when arming ПОДВОЗ / HQ support!
+      // Stage 2.13a-fix Node 1B + Stage 2.15b Node 1.3: Instant clean transition from SquadCam to comfortable tactical Overview!
       this.exitSquadCam(true);
-    } else {
-      const cam3d = this.renderer?.renderer3d?.camera;
-      if (cam3d) {
-        cam3d.goalX = cam3d.targetX;
-        cam3d.goalY = cam3d.targetY;
-        cam3d.goalZ = cam3d.targetZ;
-        cam3d.goalDistance = cam3d.distance;
-        cam3d.goalPitch = cam3d.pitch;
-        cam3d.goalYaw = cam3d.yaw;
-        cam3d.velX = 0;
-        cam3d.velY = 0;
-        cam3d.velZ = 0;
+      if (cam3d && supportId === 'hq_resupply' && cam3d.userCameraDistance == null && (cam3d.goalDistance || 34.5) > 25.5) {
+        cam3d.distance = 21.5;
+        cam3d.goalDistance = 21.5;
+        cam3d.pitch = 0.70;
+        cam3d.goalPitch = 0.70;
         cam3d.velDist = 0;
         cam3d.velPitch = 0;
-        cam3d.velYaw = 0;
+      }
+    } else if (cam3d) {
+      cam3d.goalX = cam3d.targetX;
+      cam3d.goalY = cam3d.targetY;
+      cam3d.goalZ = cam3d.targetZ;
+      cam3d.goalDistance = cam3d.distance;
+      cam3d.goalPitch = cam3d.pitch;
+      cam3d.goalYaw = cam3d.yaw;
+      cam3d.velX = 0;
+      cam3d.velY = 0;
+      cam3d.velZ = 0;
+      cam3d.velDist = 0;
+      cam3d.velPitch = 0;
+      cam3d.velYaw = 0;
+    }
+    // Stage 2.15b Node 1.3: On arming ПОДВОЗ (`hq_resupply`), smoothly pan Overview (preserving current zoom!)
+    // onto the eligible needy allied squad closest to HQ (or onto `hq_bunker` itself if none).
+    if (supportId === 'hq_resupply') {
+      const hqBunker = (this.state.units || []).find(
+        (u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker'
+      ) || null;
+      const refX = hqBunker ? hqBunker.x : ((this.state.width || 16) - 1) * 0.5;
+      const refY = hqBunker ? hqBunker.y : Math.max(0, (this.state.height || 12) - 1);
+      let focusTile = hqBunker ? { x: hqBunker.x, y: hqBunker.y } : null;
+      if (Array.isArray(resupplyEligibleTargets) && resupplyEligibleTargets.length > 0) {
+        let bestU = null;
+        let bestD2 = Infinity;
+        for (let i = 0; i < resupplyEligibleTargets.length; i++) {
+          const eu = resupplyEligibleTargets[i];
+          if (!eu || !Number.isFinite(eu.x) || !Number.isFinite(eu.y)) continue;
+          const dx = eu.x - refX;
+          const dy = eu.y - refY;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < bestD2) {
+            bestD2 = d2;
+            bestU = eu;
+          }
+        }
+        if (bestU) focusTile = { x: bestU.x, y: bestU.y };
+      }
+      if (focusTile) {
+        this._focusOverviewOnTileOptical(this.state, focusTile.x, focusTile.y, false, 0.45, 0.092);
       }
     }
     this.ui?.hideClickFeedback?.();
@@ -7131,7 +7237,6 @@ export class GameLoop {
     this._updateHoverContext();
     if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
     this.ui?.invalidateHud6aCache?.();
-    // Step 4: NEVER jerk or pan camera when arming a left-panel/bottom-row HQ strike/satellite button!
     this.ui.updateHud(this.state, this.uiState);
   }
 
@@ -7915,25 +8020,44 @@ export class GameLoop {
                 this.ui.updateHud(this.state, this.uiState);
               } else {
                 if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
-                  // Smooth combat framing: for fire exchanges hold a single calm midpoint frame covering
-                  // both shooter and target instead of jerking back and forth between tiles!
-                  let camX = fx;
-                  let camY = fy;
-                  let needsPan = !this.renderer?.isTileInCentralDeadzone?.(this.state, fx, fy, 0.64);
-                  if (act.type === 'fire' && act.fromX != null && act.fromY != null && act.toX != null && act.toY != null) {
-                    const fromIn = this.renderer?.isTileInCentralDeadzone?.(this.state, act.fromX, act.fromY, 0.74);
-                    const toIn = this.renderer?.isTileInCentralDeadzone?.(this.state, act.toX, act.toY, 0.74);
-                    if (fromIn && toIn) {
-                      needsPan = false;
-                    } else {
-                      camX = act.fromX * 0.42 + act.toX * 0.58;
-                      camY = act.fromY * 0.42 + act.toY * 0.58;
-                      needsPan = true;
+                  // Stage 2.15b Node 3.1: Fog-safe AI combat framing — NEVER blend unspotted/fogged shooter coordinates,
+                  // keep visible target/impact centered in `[0.26..0.74]*W x [0.24..0.68]*H`, and notify 3D ray cutaway!
+                  const shooterTileVis = Boolean(
+                    actUnit &&
+                    act.fromX != null &&
+                    act.fromY != null &&
+                    (actUnit.spotted || (!this.state.fog?.player?.[act.fromY]?.[act.fromX] && actUnit.concealedFor?.player !== true))
+                  );
+                  let camX = act.toX ?? fx;
+                  let camY = act.toY ?? fy;
+                  let needsPan = !this.renderer?.isTileInCentralDeadzone?.(this.state, camX, camY, 0.44);
+                  if (act.type === 'fire' && shooterTileVis && act.toX != null && act.toY != null) {
+                    const spanTiles = Math.hypot(act.fromX - act.toX, act.fromY - act.toY);
+                    if (spanTiles <= 4.5) {
+                      camX = act.fromX * 0.18 + act.toX * 0.82;
+                      camY = act.fromY * 0.18 + act.toY * 0.82;
                     }
+                    needsPan = true;
+                  } else if (act.type === 'fire' || act.type === 'hq') {
+                    needsPan = true;
+                  }
+                  if (act.type === 'fire' || act.type === 'hq') {
+                    this.renderer?.renderer3d?.notifyAiVisibleCombatFocus?.(
+                      this.state,
+                      act.toX ?? fx,
+                      act.toY ?? fy,
+                      shooterTileVis ? act.fromX : null,
+                      shooterTileVis ? act.fromY : null,
+                      act.type === 'hq' ? 1150 : 950
+                    );
                   }
                   if (needsPan && !wasSquadCamBeforeTurn && !this.isSquadCamActive()) {
-                    const glideDur = act.type === 'fire' || act.type === 'hq' ? 380 : 320;
-                    this.renderer?.glideTo(this.state, camX, camY, glideDur);
+                    if (this.uiState?.graphicsMode === '3d') {
+                      this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.55, 0.085);
+                    } else {
+                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 380 : 320;
+                      this.renderer?.glideTo(this.state, camX, camY, glideDur);
+                    }
                   }
                 }
                 this._playStepEffects(act);
@@ -9789,8 +9913,17 @@ export class GameLoop {
     if (mode === 'hq_resupply') {
       const lang = s.lang || 'ru';
       if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && unitNeedsAmmoResupply(clickedUnit)) {
+        const cam3dRes = this.renderer?.renderer3d?.camera || null;
+        const keepResDist = cam3dRes ? cam3dRes.distance : null;
+        const keepResGoalDist = cam3dRes ? cam3dRes.goalDistance : null;
+        const keepResUserDist = cam3dRes ? cam3dRes.userCameraDistance : null;
+        const keepResPitch = cam3dRes ? cam3dRes.pitch : null;
+        const keepResGoalPitch = cam3dRes ? cam3dRes.goalPitch : null;
         const res = CombatSystem.executeHqSupport(s, 'player', 'hq_resupply', x, y);
         if (res?.ok) {
+          this._cancelHqReturnTimer();
+          this._cancelAutoCycleTimer();
+          this._prevSelectedUnitIdBeforeHq = null;
           consumeHommHqOrder(s, 'hq_resupply');
           if (clickedUnit.typeId === 'ass' && this.uiState.assaultSpecialAmmo) {
             this.uiState.assaultSpecialAmmo.set(clickedUnit.uid, {
@@ -9815,6 +9948,15 @@ export class GameLoop {
           setActionMode(s, 'normal');
           this._recomputeHighlights();
           this._updateHoverContext();
+          if (cam3dRes) {
+            if (Number.isFinite(keepResDist)) cam3dRes.distance = keepResDist;
+            if (Number.isFinite(keepResGoalDist)) cam3dRes.goalDistance = keepResGoalDist;
+            cam3dRes.userCameraDistance = keepResUserDist;
+            if (Number.isFinite(keepResPitch)) cam3dRes.pitch = keepResPitch;
+            if (Number.isFinite(keepResGoalPitch)) cam3dRes.goalPitch = keepResGoalPitch;
+            cam3dRes.velDist = 0;
+            cam3dRes.velPitch = 0;
+          }
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
           this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(s, this.uiState);
@@ -9978,7 +10120,12 @@ export class GameLoop {
               }
             }
           }
-          // Smoothly pan tactical camera onto HQ strike target if off-center so salvo bursts & craters stay in frame
+          // Stage 2.15b Node 1.2: Lock camera focus on HQ strike epicenter from click confirmation through flight,
+          // all 5 artillery bursts / missile detonation, and +500ms post-impact (`artyCameraSnapBackFrames === 0`).
+          this._cancelHqReturnTimer();
+          this._cancelAutoCycleTimer();
+          const hqNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          this._hqStrikeCamLock = { x, y, untilMs: hqNowMs + 5400 };
           this._ensureTileFramedForHqImpact(s, x, y);
           const hqPan = this._tilePan(x, y);
           const hqSession = this._matchSession;
@@ -9989,6 +10136,9 @@ export class GameLoop {
           const deliverHqStrikeImpact = (meta = null) => {
             if (hqImpactDone || this._matchSession !== hqSession || !this.state) return;
             hqImpactDone = true;
+            const impNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+            const salvoSpanMs = mode === 'hq_artillery' ? ((deferredHqPip ? 0 : 60) + 4 * 145) : 0;
+            this._hqStrikeCamLock = { x, y, untilMs: impNowMs + salvoSpanMs + 620 };
             this._ensureTileFramedForHqImpact(this.state, x, y);
             this._flushDemo3dPreStrikeGhosts();
             this._triggerTerrainCollapses(res?.terrainChanges);
@@ -10121,9 +10271,8 @@ export class GameLoop {
             if (!deferredHqPip) {
               this._focusNextActionableUnitAfterSatellite(returnUid);
             }
-          } else if (returnUid != null) {
-            this._scheduleHqReturnToPrevUnit(returnUid, 900);
           }
+          // Stage 2.15b Node 1.2: For `hq_artillery` and `hq_missile`, NEVER snap camera back to previous unit!
         }
       } else if (res?.reasonKey) {
         soundEngine.playAlert('warn');

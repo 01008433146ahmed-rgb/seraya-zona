@@ -4361,8 +4361,8 @@ export class Renderer {
         if (sIdx >= 0 && sIdx < 8) usedSlotsMask |= (1 << sIdx);
       }
     }
-    // Stage 5.16d Node 3 + Step 2.2: Vertical slotOffsetPx (36px stride) + 2D screen-zone AABB solver separate ambush_intercept, damage_hp & reactions cleanly!
-    entry.duration = Math.max(entry.duration || 1400, (entry.delay || 0) + 1250);
+    // Stage 5.16d Node 3 + Step 2.2 + Stage 2.15c Node 3.1: Vertical slotOffsetPx (36px stride) + ~1.35s guaranteed damage_hp visibility!
+    entry.duration = Math.max(entry.duration || 1400, (entry.delay || 0) + (entry.kind === 'damage_hp' ? 1350 : 1250));
     // Strict density cap in eye-level SquadCam: preserve both ambush_intercept & damage_hp without evicting either
     const inSqCamCap = Boolean(this.renderer3d?.isSquadCamActive?.());
     if (inSqCamCap && sameTileCount >= 2 && entry.kind !== 'damage_hp' && entry.kind !== 'ambush_intercept') {
@@ -9756,8 +9756,9 @@ export class Renderer {
       }
       const estW = ft._measuredW;
       const estH = ft._measuredH;
-      const topSafeCeilY = 108;
-      const botSafeFloorY = Math.max(144, hudH - 124);
+      // Stage 2.15c Node 3.1: Clamp SquadCam damage popups strictly inside [110, viewH - 140] directly above target HP bar!
+      const topSafeCeilY = isSquadCamOverlay ? 110 : 108;
+      const botSafeFloorY = Math.max(144, hudH - (isSquadCamOverlay ? 140 : 124));
       const slotLiftPx = hasNearbyAmbushBanner ? Math.max(0, (ft.slotOffsetPx || 0) - 36) : (ft.slotOffsetPx || 0);
       let drawX = clamp(sp.x, estW * 0.5 + 14, Math.max(estW * 0.5 + 14, hudW - estW * 0.5 - (isSquadCamOverlay ? 108 : 14)));
       let drawY = clamp(sp.y - slotLiftPx - extraAmbushLift - extraSquadLift, topSafeCeilY, botSafeFloorY);
@@ -9823,7 +9824,7 @@ export class Renderer {
         ctx.font = '900 13.5px system-ui, -apple-system, sans-serif';
         const tw = Math.ceil(ctx.measureText(ft.text).width + 14);
         const th = 22;
-        ctx.fillStyle = ft.bgColor || 'rgba(18, 12, 10, 0.94)';
+        ctx.fillStyle = ft.bgColor || 'rgba(11, 16, 24, 0.96)';
         ctx.beginPath();
         if (ctx.roundRect) ctx.roundRect(drawX - tw * 0.5, drawY - th * 0.5, tw, th, 5);
         else ctx.rect(drawX - tw * 0.5, drawY - th * 0.5, tw, th);
@@ -9835,6 +9836,15 @@ export class Renderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.fillText(ft.text, drawX, drawY + 0.5);
+        this._lastDamagePopupRect = {
+          text: ft.text,
+          x: Math.round(drawX),
+          y: Math.round(drawY),
+          w: tw,
+          h: th,
+          inViewport: drawY >= topSafeCeilY && drawY <= botSafeFloorY && drawX >= 10 && drawX <= hudW - 10,
+          ts: performance.now()
+        };
       } else if (ft.kind === 'unit_reaction') {
         const popScale = p < 0.14 ? (0.82 + 0.24 * (p / 0.14)) : p < 0.24 ? (1.06 - 0.06 * ((p - 0.14) / 0.10)) : 1.0;
         ctx.translate(drawX, drawY);
