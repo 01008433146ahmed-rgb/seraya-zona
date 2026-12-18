@@ -4619,37 +4619,46 @@ export function startTeamTurn(state, team) {
     }
 
     // Reset action points with tactical penalties
+    // Stage 2.16a Node 1: Every alive non-incapacitated mobile squad guarantees minTurnStartAp = min(2, maxAp)
+    // at the start of its own turn even after heavy ambush / suppression so squads can always retreat to cover (0/4 paralysis fixed!).
+    const minTurnStartAp = (!uType?.staticObj && (unit.maxAp || 0) > 0) ? Math.min(2, unit.maxAp) : 0;
+    const hadSuppressionAtTurnStart = Boolean(
+      consumeSuppressedTurnsPenalty > 0 ||
+      unit.status === 'suppressed' ||
+      unit.status === 'concussed' ||
+      unit.suppressed
+    );
     let nextAp = unit.maxAp;
     if (consumeSuppressedTurnsPenalty > 0) {
       nextAp = Math.max(
-        unit.maxAp > 0 ? 1 : 0,
+        minTurnStartAp,
         nextAp - consumeSuppressedTurnsPenalty
       );
     } else if (unit.status === 'suppressed') {
       nextAp = Math.max(
-        unit.maxAp > 0 ? 1 : 0,
+        minTurnStartAp,
         nextAp - GAME_CONSTANTS.SUPPRESSED_AP_PENALTY
       );
     } else if (unit.status === 'concussed') {
       nextAp = Math.max(
-        unit.maxAp > 0 ? 1 : 0,
+        minTurnStartAp,
         nextAp - GAME_CONSTANTS.CONCUSSED_AP_PENALTY
       );
     }
     if (unit.hasWounded && unit.maxAp > 0) {
-      nextAp = Math.max(1, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
+      nextAp = Math.max(minTurnStartAp, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
     }
     if (!unit.inSupply && unit.maxAp > 0) {
       const supplyPenalty =
         unit.status === 'exhausted' || (unit.outOfSupplyTurns || 0) >= 2
           ? (GAME_CONSTANTS.EXHAUSTED_AP_PENALTY || 2)
           : GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY;
-      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but non-suppressed combat squads
-      // with maxAp >= 3 still retain 2 AP so they can fire in place instead of freezing permanently at enemy HQ!
-      const minFloor =
-        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded
-          ? 2
-          : 1;
+      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but mobile squads
+      // always retain at least minTurnStartAp so they never freeze permanently at 0 AP!
+      const minFloor = Math.max(
+        minTurnStartAp,
+        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded ? 2 : 1
+      );
       nextAp = Math.max(minFloor, nextAp - supplyPenalty);
     }
     if (unit.status === 'immobilized') {
@@ -4676,11 +4685,16 @@ export function startTeamTurn(state, team) {
       if (!unit.suppressed && unit.status !== 'suppressed' && unit.status !== 'concussed') moraleDelta += 4;
       if (moraleDelta > 0) adjustUnitMorale(state, unit, moraleDelta);
       else adjustUnitMorale(state, unit, 0);
-      if (unit.moraleState === 'broken' && nextAp > 1) {
-        nextAp = Math.max(1, nextAp - 1);
+      if (unit.moraleState === 'broken' && nextAp > minTurnStartAp) {
+        nextAp = Math.max(minTurnStartAp, nextAp - 1);
       }
     }
 
+    if (minTurnStartAp > 0 && nextAp < minTurnStartAp) {
+      nextAp = minTurnStartAp;
+    }
+    unit.turnStartSuppressed = hadSuppressionAtTurnStart;
+    unit.turnStartApPenalty = Math.max(0, (unit.maxAp || 0) - nextAp);
     unit.ap = nextAp;
     // Phase 4: Automatic Drill & Entrench on Skip Turn without Moving!
     // Frontline player ground squads that hold position without moving/acting conduct field cohesion & dig in (+25% drill).

@@ -12505,7 +12505,7 @@ button, select {
 }
 
 /* Compact 3-mode Assault street weapon selector inside #center-ability-bar (Squad Cam + `ass`) */
-#game-screen #center-ability-bar:has(#assault-weapon-bar) {
+#game-screen #center-ability-bar.has-assault-weapons {
   flex-wrap: wrap !important;
   row-gap: 4px !important;
   justify-content: flex-start !important;
@@ -16221,9 +16221,10 @@ button, select {
   padding: 0 10px;
   box-sizing: border-box;
   border-radius: 0;
-  border: 1.4px solid #F0B43C;
-  background: rgba(24, 27, 34, 0.94);
-  color: #f8f4e8;
+  border: 1px solid rgba(148, 163, 184, 0.38);
+  background: #0B1018;
+  color: #E2E8F0;
+  -webkit-font-smoothing: antialiased;
   font-family: var(--hud6a-font);
   font-size: 12px;
   font-weight: 800;
@@ -16242,27 +16243,16 @@ button, select {
   background: #2d3440;
   border-color: rgba(214, 224, 236, 0.84);
 }
-@keyframes hud6aEndTurnPulse {
-  0%, 100% {
-    background: #96352f;
-    border-color: rgba(245, 206, 128, 0.96);
-    box-shadow: 0 0 0 2px rgba(220, 68, 55, 0.34), 0 4px 16px rgba(0, 0, 0, 0.52);
-  }
-  50% {
-    background: #b53f38;
-    border-color: #fde6b4;
-    box-shadow: 0 0 0 4px rgba(239, 68, 68, 0.56), 0 0 18px rgba(220, 68, 55, 0.48), 0 4px 16px rgba(0, 0, 0, 0.52);
-  }
-}
+/* Stage 2.16a Node 3.3: Calm dark-steel End Turn button in ALL states (0 red / 0 amber fill or alarm pulse!) */
 .hud6a-end-turn.is-turn-ready:not(:disabled) {
-  background: #96352f;
-  border-color: rgba(245, 206, 128, 0.96);
-  box-shadow: 0 0 0 2px rgba(220, 68, 55, 0.34), 0 4px 16px rgba(0, 0, 0, 0.52);
-  animation: hud6aEndTurnPulse 1.75s ease-in-out infinite;
+  background: #0B1018;
+  border-color: rgba(226, 232, 240, 0.72);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.44);
+  animation: none;
 }
 .hud6a-end-turn.is-turn-ready:hover:not(:disabled) {
-  background: #ab3d36;
-  border-color: #fde6b4;
+  background: rgba(22, 30, 42, 0.96);
+  border-color: rgba(241, 245, 249, 0.88);
 }
 .hud6a-end-turn:disabled {
   opacity: 0.45;
@@ -17481,7 +17471,7 @@ button, select {
   box-sizing: border-box;
 }
 
-/* Stage 2.14-fix2 Responsive 1280x720: All 13 roster cards in 1 clean row, ZERO scroll, ZERO clipping, ZERO :has() */
+/* Stage 2.14-fix2 Responsive 1280x720: All 13 roster cards in 1 clean row, ZERO scroll, ZERO clipping, ZERO relational pseudo-selectors */
 @media (max-width: 1440px) {
   #hud-6a::after {
     height: 62px;
@@ -17747,17 +17737,41 @@ button, select {
   opacity: 1;
 }
 
-/* End Turn Button: neutral steel border (ZERO permanent amber frame or top amber highlight!) */
+/* End Turn Button: calm dark steel in ALL states (ZERO red alarm fill, ZERO amber border!) */
+#hud-6a #hud6a-end-turn,
 #hud-6a #hud6a-end-turn:not(.is-turn-ready) {
   background: #0B1018 !important;
   border: 1px solid rgba(148, 163, 184, 0.38) !important;
   box-shadow: none !important;
   color: #E2E8F0 !important;
+  animation: none !important;
 }
+#hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled) {
+  background: #0B1018 !important;
+  border: 1px solid rgba(226, 232, 240, 0.72) !important;
+  box-shadow: none !important;
+  color: #F8FAFC !important;
+  animation: none !important;
+}
+#hud-6a #hud6a-end-turn:hover:not(:disabled),
 #hud-6a #hud6a-end-turn:not(.is-turn-ready):hover:not(:disabled) {
   border-color: #CBD5E1 !important;
   background: rgba(22, 30, 42, 0.96) !important;
   color: #FFFFFF !important;
+}
+/* Passive EW Dome tile: calm muted steel-cyan always-on indicator (not a bright unspent shot button!) */
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-ew-passive {
+  background: rgba(11, 20, 28, 0.92) !important;
+  border-color: rgba(56, 189, 248, 0.42) !important;
+  color: #94B8C8 !important;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-ew-passive .hud6a-tile-svg {
+  color: #67E8F9 !important;
+  opacity: 0.82 !important;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-ew-passive .hud6a-tile-lbl {
+  color: #BAE6FD !important;
+  opacity: 0.88 !important;
 }
 #hud-6a #hud6a-end-turn::before,
 #hud-6a #hud6a-end-turn::after {
@@ -17832,5 +17846,115 @@ button, select {
     height: 9px !important;
     line-height: 8px !important;
     font-size: 6.8px !important;
+  }
+}
+
+/* ═══ Stage 2.16b: HQ Roster Mute, Clickable Dimmed Grenade (0 Targets), & Zero-Overlap Unit Card Suppression Chip ═══ */
+#hud-6a .hud6a-sq-tile.is-selected.is-hq-muted {
+  border: 1px solid rgba(148, 163, 184, 0.42);
+  background-color: #0B1018;
+  box-shadow: none;
+}
+#hud-6a .hud6a-sq-tile.is-selected.is-hq-muted .hud6a-bp-cs {
+  color: #CBD5E1;
+}
+#hud-6a .hud6a-sq-tile.is-resupply-target {
+  outline: 1.5px solid #2DD4BF;
+  outline-offset: -1.5px;
+  box-shadow: none;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(.is-no-ap) {
+  cursor: pointer;
+}
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-target-ready):not(.is-active) .hud6a-tile-key {
+  color: #64748B;
+  opacity: 0.74;
+}
+
+/* Clean dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg` (0 overlap with right-hand `2 ОД` / `∞`!) */
+#hud-6a .hud6a-uc-wpn-col.has-status-chip {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+}
+#hud-6a .hud6a-uc-status-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 14px;
+  padding: 0 5px;
+  box-sizing: border-box;
+  font-family: var(--hud6a-font);
+  font-size: 8.2px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1;
+  white-space: nowrap;
+  border-radius: 2px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  color: #F5B942;
+  background: rgba(245, 185, 66, 0.12);
+  border: 1px solid rgba(245, 185, 66, 0.45);
+}
+#hud-6a .hud6a-uc-status-badge.is-warn {
+  color: #F5B942;
+  background: rgba(245, 185, 66, 0.12);
+  border-color: rgba(245, 185, 66, 0.45);
+}
+#hud-6a .hud6a-uc-status-badge.is-danger {
+  color: #FCA5A5;
+  background: rgba(239, 68, 68, 0.14);
+  border-color: rgba(248, 113, 113, 0.48);
+}
+#hud-6a .hud6a-uc-status-badge.is-ew {
+  color: #E879F9;
+  background: rgba(217, 70, 239, 0.14);
+  border-color: rgba(232, 121, 249, 0.48);
+}
+#hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
+  width: 116px;
+  height: 28px;
+  max-width: 100%;
+}
+@media (max-width: 1440px) {
+  #hud-6a .hud6a-unit-card {
+    height: 82px;
+    padding: 4px 6px 4px;
+  }
+  #hud-6a .hud6a-uc-id-wrap {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  #hud-6a .hud6a-uc-role {
+    font-size: 8.4px;
+    letter-spacing: 0.02em;
+  }
+  #hud-6a .hud6a-uc-wpn-name {
+    font-size: 7.8px;
+    max-width: 52px;
+  }
+  #hud-6a .hud6a-uc-ap {
+    font-size: 8px;
+  }
+  #hud-6a .hud6a-uc-apseg {
+    width: 4px;
+    height: 4px;
+  }
+  #hud-6a .hud6a-uc-mid {
+    height: 42px;
+    padding: 2px 0;
+    gap: 5px;
+  }
+  #hud-6a .hud6a-uc-status-badge {
+    height: 13px;
+    padding: 0 4px;
+    font-size: 7.5px;
+  }
+  #hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
+    width: 78px;
+    height: 19px;
+    max-width: 100%;
   }
 }

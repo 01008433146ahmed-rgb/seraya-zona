@@ -6595,8 +6595,10 @@ export class Renderer {
         if (isSelZeroAp || isSelDefendingOrDone || isAutoNextForSpentUnit) {
           markerStats.ringSuppressedZeroApOrDone = true;
         }
+        const isHqModeForSelRing = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
         shouldDrawSelRing = Boolean(
           !isSquadCamNow &&
+          !isHqModeForSelRing &&
           !uiState.cinemaDemoActive &&
           !isSelMovingNow &&
           !isSelZeroAp &&
@@ -6606,6 +6608,7 @@ export class Renderer {
           !uiState.aiRunning &&
           !state.over
         );
+        this._lastSelRingDrawnInHqMode = Boolean(isHqModeForSelRing && shouldDrawSelRing);
       }
       if (shouldDrawSelRing) {
         const vp = this.renderer3d?.camera?.vpMat;
@@ -7350,34 +7353,8 @@ export class Renderer {
               c.closePath();
               c.fill();
             }
-            if (!isEnemy && (isEntrenchedAlly || isCoverTile)) {
-              // Stage 2.12a Node 1.2: Compact dark-steel / warm-gold shield badge on unit marker (0 blue dirt!)
-              const sx = tagX + tagW - 3.2;
-              const sy = tagY + 1.0;
-              c.beginPath();
-              c.moveTo(sx - 3.7, sy);
-              c.lineTo(sx + 3.7, sy);
-              c.lineTo(sx + 3.7, sy + 4.5);
-              c.lineTo(sx, sy + 7.6);
-              c.lineTo(sx - 3.7, sy + 4.5);
-              c.closePath();
-              c.fillStyle = isEntrenchedAlly ? '#1C2128' : '#28303A';
-              c.strokeStyle = isEntrenchedAlly ? '#F5B942' : '#CBD5E1';
-              c.lineWidth = 1.1;
-              c.fill();
-              c.stroke();
-              if (isEntrenchedAlly) {
-                c.strokeStyle = '#F5B942';
-                c.lineWidth = 0.95;
-                c.beginPath();
-                c.moveTo(sx, sy + 1.6);
-                c.lineTo(sx, sy + 5.6);
-                c.stroke();
-              }
-              if (!uiState.cinemaDemoActive) {
-                markerStats.garrisonCoverBadgesCount = (markerStats.garrisonCoverBadgesCount || 0) + 1;
-              }
-            }
+            // Stage 2.16c Node 2.1: Removed unexplained top-right corner yellow dot/micro-shield from allied overhead shields
+            // so every unit shield displays only its clean white class icon and HP bar (unitShieldCornerYellowDotPixels = 0).
             if (isEnemy && isBldg && tile.type !== 'ruins' && !uiState.cinemaDemoActive) {
               // Compact red ambush/garrison corner triangle on spotted enemy inside building (0 roof bleed!)
               const ax = tagX + tagW - 3.0;
@@ -7822,18 +7799,29 @@ export class Renderer {
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
     //   - Occupied building in move radius: compact "ЗАНЯТО" / "OCCUPIED" status badge
     //   - Impassable blocks / ruins: ZERO entry highlight or icon
-    // Stage 2.13c Node 3: Localized dark threat badge ("АРТУДАР" / "ARTY STRIKE") over pending artillery/mortar telegraphs
-    if (!uiState.cinemaDemoActive && Array.isArray(state.pendingTelegraphs) && state.pendingTelegraphs.length > 0 && typeof this.renderer3d?.projectTileToScreen === 'function') {
-      const artyTxt = t(lang, 'badge.arty_strike');
+    this._canvasFloatingRefusalPillsDrawn = 0;
+    // Stage 2.16c Node 2.2: Unmistakable dark red-bordered danger label ("ОПАСНО: АРТУДАР ВРАГА" / "DANGER: ENEMY ARTILLERY")
+    // in Overview only (strictly hidden during SquadCam and during any HQ support mode like ПОДВОЗ!).
+    const isHqModeForTg = Boolean(
+      state.activeActionMode === 'hq_resupply' ||
+      state.activeActionMode === 'hq_satellite' ||
+      state.activeActionMode === 'hq_recon' ||
+      state.activeActionMode === 'hq_artillery' ||
+      state.activeActionMode === 'hq_missile'
+    );
+    const curTurnForTg = state.turn || 1;
+    if (!this.renderer3d?.isSquadCamActive?.() && !isHqModeForTg && !uiState.cinemaDemoActive && Array.isArray(state.pendingTelegraphs) && state.pendingTelegraphs.length > 0 && typeof this.renderer3d?.projectTileToScreen === 'function') {
+      const artyTxt = t(lang, 'badge.arty_strike_danger');
       ctx.save();
-      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+      ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      const artyTw = Math.ceil(ctx.measureText(artyTxt).width) + 12;
-      const artyTh = 17;
+      const artyTw = Math.ceil(ctx.measureText(artyTxt).width) + 14;
+      const artyTh = 19;
       for (let ti = 0; ti < state.pendingTelegraphs.length; ti++) {
         const tg = state.pendingTelegraphs[ti];
         if (!tg || !Array.isArray(tg.impactTiles) || tg.impactTiles.length === 0) continue;
+        if (Number.isFinite(tg.impactTurn) && tg.impactTurn < curTurnForTg) continue;
         const centerTile = tg.impactTiles.find((it) => it && it.isCenter) || tg.impactTiles[0];
         if (!centerTile || !isInBounds(state, centerTile.x, centerTile.y)) continue;
         const tSp = this.renderer3d.projectTileToScreen(state, centerTile.x, centerTile.y, 0.24);
@@ -7841,12 +7829,12 @@ export class Renderer {
         const bxT = Math.round(tSp.x - artyTw * 0.5);
         const byT = Math.round(tSp.y - artyTh * 0.5);
         roundRectPath(ctx, bxT, byT, artyTw, artyTh, 3);
-        ctx.fillStyle = 'rgba(11, 16, 24, 0.94)';
+        ctx.fillStyle = '#0B1018';
         ctx.fill();
-        ctx.strokeStyle = '#f97316';
-        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = '#EF4444';
+        ctx.lineWidth = 1.3;
         ctx.stroke();
-        ctx.fillStyle = '#fed7aa';
+        ctx.fillStyle = '#FEE2E2';
         ctx.fillText(artyTxt, tSp.x, tSp.y + 0.5);
         markerStats.telegraphLabeledBadgesCount++;
       }
@@ -7965,7 +7953,7 @@ export class Renderer {
     ) {
       const fromSp = this.renderer3d.projectTileToScreen(state, sel.x, sel.y, 1.45);
       const toSp = this.renderer3d.projectTileToScreen(state, rhi.tx, rhi.ty, 0.72);
-      if (toSp && toSp.visible) {
+      if (fromSp && fromSp.visible && toSp && toSp.visible) {
         reconHoverStatus = rhi.status;
         reconHoverFogCount = rhi.fogRevealCount || 0;
         const isReveal = rhi.status === 'reveal_fog';
@@ -8027,28 +8015,30 @@ export class Renderer {
           : isOutOfRange
             ? t(lang, 'recon.hover_out_of_range')
             : t(lang, 'recon.hover_already_revealed');
-        ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
-        const rlw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reconHoverLabel).width + 18));
-        const rlh = 22;
-        pushTextPlate({
-          id: `recon_hover_aim_${rhi.tx}_${rhi.ty}`,
-          kind: 'recon_hover_aim',
-          priority: 106,
-          zOrder: 30,
-          canHide: false,
-          x: clamp(Math.round(toSp.x - rlw * 0.5), 10, Math.max(10, this.viewW - rlw - 10)),
-          y: clamp(Math.round(toSp.y - ry - rlh - 6), 54, Math.max(54, this.viewH - rlh - 46)),
-          w: rlw,
-          h: rlh,
-          alpha: 0.98,
-          radius: 5,
-          lineWidth: 1.8,
-          text: reconHoverLabel,
-          bg: ringBg,
-          border: lineColor,
-          fg: ringFg,
-          font: '800 11.5px system-ui, -apple-system, sans-serif'
-        });
+        if (isReveal) {
+          ctx.font = '800 11.5px system-ui, -apple-system, sans-serif';
+          const rlw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reconHoverLabel).width + 18));
+          const rlh = 22;
+          pushTextPlate({
+            id: `recon_hover_aim_${rhi.tx}_${rhi.ty}`,
+            kind: 'recon_hover_aim',
+            priority: 106,
+            zOrder: 30,
+            canHide: false,
+            x: clamp(Math.round(toSp.x - rlw * 0.5), 10, Math.max(10, this.viewW - rlw - 10)),
+            y: clamp(Math.round(toSp.y - ry - rlh - 6), 54, Math.max(54, this.viewH - rlh - 46)),
+            w: rlw,
+            h: rlh,
+            alpha: 0.98,
+            radius: 5,
+            lineWidth: 1.8,
+            text: reconHoverLabel,
+            bg: ringBg,
+            border: lineColor,
+            fg: ringFg,
+            font: '800 11.5px system-ui, -apple-system, sans-serif'
+          });
+        }
       }
     }
 
@@ -8093,35 +8083,67 @@ export class Renderer {
       }
     }
 
-    // 1a-sup. Blue "НУЖЕН БК" markers over allies needing resupply whenever Supply Truck is selected!
+    // 1a-sup. Blue "НУЖЕН БК" markers over allies needing resupply whenever Supply Truck is selected,
+    //         AND compact dark `#0B1018` `+БК` badge with thin `#2DD4BF` border during HQ `ПОДВОЗ` (`hq_resupply`)!
     if (!uiState.cinemaDemoActive && state.activeTeam === 'player' && !state.over) {
-      const selU = getSelectedUnit(state);
-      const azSup = uiState.abilityZone;
-      if (selU && selU.alive && selU.typeId === 'supply_truck' && azSup?.kind === 'resupply' && Array.isArray(azSup.needyAllies)) {
-        const needLbl = t(lang, 'supply.needs_ammo_badge');
-        ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
-        const nw = Math.ceil(ctx.measureText(needLbl).width + 16);
-        const nh = 21;
-        for (let i = 0; i < azSup.needyAllies.length; i++) {
-          const na = azSup.needyAllies[i];
-          const sp = this.renderer3d.projectTileToScreen(state, na.x, na.y, 2.05);
+      if (state.activeActionMode === 'hq_resupply' && Array.isArray(state.highlights?.resupply) && state.highlights.resupply.length > 0) {
+        const podvozLbl = t(lang, 'hud6a.podvoz_plus_ammo');
+        ctx.font = '800 10.5px system-ui, -apple-system, sans-serif';
+        const pw = Math.ceil(ctx.measureText(podvozLbl).width + 12);
+        const ph = 18;
+        for (let i = 0; i < state.highlights.resupply.length; i++) {
+          const rt = state.highlights.resupply[i];
+          if (!rt || !isInBounds(state, rt.x, rt.y)) continue;
+          const sp = this.renderer3d.projectTileToScreen(state, rt.x, rt.y, 1.92);
           if (!sp || !sp.visible) continue;
           pushTextPlate({
-            id: `needs_ammo_${na.x}_${na.y}`,
-            kind: 'needs_ammo',
-            priority: 92 - i,
-            zOrder: 22,
-            x: sp.x - nw * 0.5,
-            y: sp.y - nh * 0.5,
-            w: nw,
-            h: nh,
+            id: `podvoz_plus_ammo_${rt.x}_${rt.y}`,
+            kind: 'podvoz_plus_ammo',
+            priority: 95 - i,
+            zOrder: 24,
+            x: sp.x - pw * 0.5,
+            y: sp.y - ph * 0.5,
+            w: pw,
+            h: ph,
             alpha: 0.96,
-            text: needLbl,
-            bg: 'rgba(12, 42, 72, 0.95)',
-            border: '#38bdf8',
-            fg: '#e0f2fe',
-            font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+            radius: 4,
+            lineWidth: 1.1,
+            text: podvozLbl,
+            bg: '#0B1018',
+            border: '#2DD4BF',
+            fg: '#2DD4BF',
+            font: '800 10.5px system-ui, -apple-system, sans-serif'
           });
+        }
+      } else {
+        const selU = getSelectedUnit(state);
+        const azSup = uiState.abilityZone;
+        if (selU && selU.alive && selU.typeId === 'supply_truck' && azSup?.kind === 'resupply' && Array.isArray(azSup.needyAllies)) {
+          const needLbl = t(lang, 'supply.needs_ammo_badge');
+          ctx.font = 'bold 11.5px system-ui, -apple-system, sans-serif';
+          const nw = Math.ceil(ctx.measureText(needLbl).width + 16);
+          const nh = 21;
+          for (let i = 0; i < azSup.needyAllies.length; i++) {
+            const na = azSup.needyAllies[i];
+            const sp = this.renderer3d.projectTileToScreen(state, na.x, na.y, 2.05);
+            if (!sp || !sp.visible) continue;
+            pushTextPlate({
+              id: `needs_ammo_${na.x}_${na.y}`,
+              kind: 'needs_ammo',
+              priority: 92 - i,
+              zOrder: 22,
+              x: sp.x - nw * 0.5,
+              y: sp.y - nh * 0.5,
+              w: nw,
+              h: nh,
+              alpha: 0.96,
+              text: needLbl,
+              bg: 'rgba(12, 42, 72, 0.95)',
+              border: '#38bdf8',
+              fg: '#e0f2fe',
+              font: 'bold 11.5px system-ui, -apple-system, sans-serif'
+            });
+          }
         }
       }
     }
@@ -8236,39 +8258,9 @@ export class Renderer {
           'target.blocked_range';
         const bTxt = t(lang, rKey, bg.reasonParams || {});
         blockedTargetTooltipRendered = bTxt;
-        // Stage 2.15a Node 3: Never duplicate 2D-Canvas refusal plate while DOM #click-feedback-toast is visible!
-        const domToastOpen = typeof document !== 'undefined' && !document.getElementById('click-feedback-toast')?.classList.contains('hidden');
-        if (domToastOpen) continue;
-        const isEw = bg.reason === 'ew_blocked';
-        const isApOrActed = bg.reason === 'already_acted' || bg.reason === 'no_ap' || bg.reason === 'no_ammo';
-        const isRangeOrLos = bg.reason === 'out_of_range' || bg.reason === 'too_close' || bg.reason === 'no_los';
-        const blkFont = '700 10px system-ui, -apple-system, sans-serif';
-        ctx.font = blkFont;
-        const bw2 = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(bTxt).width + 12));
-        const bh2 = 17;
-        pushTextPlate({
-          id: `target_blocked_${bg.x}_${bg.y}`,
-          kind: 'target_blocked',
-          priority: 94,
-          zOrder: 28,
-          canHide: false,
-          x: clamp(Math.round(sp.x - bw2 * 0.5), 10, this.viewW - bw2 - 10),
-          y: clamp(Math.round(sp.y - bh2 - 14), 52, this.viewH - bh2 - 44),
-          w: bw2,
-          h: bh2,
-          alpha: 0.96,
-          radius: 4,
-          lineWidth: isRangeOrLos ? 1.5 : 1.2,
-          text: bTxt,
-          bg: isEw
-            ? 'rgba(59, 25, 74, 0.96)'
-            : (isRangeOrLos
-              ? 'rgba(67, 20, 7, 0.97)'
-              : (isApOrActed ? 'rgba(69, 26, 3, 0.96)' : 'rgba(15, 23, 34, 0.94)')),
-          border: isEw ? '#e879f9' : (isRangeOrLos ? '#fb923c' : (isApOrActed ? '#f59e0b' : '#94a3b8')),
-          fg: isEw ? '#fae8ff' : (isRangeOrLos ? '#fff7ed' : (isApOrActed ? '#fef3c7' : '#e2e8f0')),
-          font: blkFont
-        });
+        // Stage 2.16b Node 3.2: All refusal/blocked messages render STRICTLY in the single top DOM slot under the compass!
+        // Zero floating 2D-Canvas refusal plates over cursor tiles (canvasFloatingRefusalPillsDrawn === 0).
+        continue;
       }
 
       // Step 3.1 Move-and-Fire Preview: compact target availability badges ONLY (ZERO long dashed fan lines across rooftops!)
@@ -8966,33 +8958,12 @@ export class Renderer {
       const bObj = this.renderer3d?._buildings?.find((it) => it && it.gx === inaccBldg.x && it.gy === inaccBldg.y);
       const liftY = bObj ? Math.min((bObj.fullHeight || 1.9) + 0.25, 2.45) : 1.75;
       const bPt = this.renderer3d.projectTileToScreen(state, inaccBldg.x, inaccBldg.y, liftY);
-      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut');
-      if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
+      if (bPt && bPt.visible) {
         const reasonTxt = t(lang, inaccBldg.textKey, inaccBldg.params || {});
         const isAllyBldg = inaccBldg.kind === 'building_ally';
         if (isAllyBldg) allyOccupiedTooltipRendered = reasonTxt;
         else inaccessibleBuildingTooltipRendered = reasonTxt;
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-        const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(reasonTxt).width + 20));
-        const bh = 22;
-        pushTextPlate({
-          id: `inacc_bldg_${inaccBldg.x}_${inaccBldg.y}`,
-          kind: isAllyBldg ? 'ally_occupied' : 'inaccessible_bldg',
-          priority: isAllyBldg ? 98 : 91,
-          zOrder: isAllyBldg ? 30 : 27,
-          canHide: !isAllyBldg,
-          x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
-          y: clamp(Math.round(bPt.y - bh * 0.5), 54, this.viewH - bh - 44),
-          w: bw,
-          h: bh,
-          radius: 5,
-          lineWidth: 1.4,
-          text: reasonTxt,
-          bg: isAllyBldg ? 'rgba(12, 32, 54, 0.95)' : 'rgba(42, 18, 12, 0.94)',
-          border: isAllyBldg ? '#38bdf8' : (inaccBldg.kind === 'urban_block_sealed' ? '#f87171' : '#f59e0b'),
-          fg: isAllyBldg ? '#e0f2fe' : (inaccBldg.kind === 'urban_block_sealed' ? '#fee2e2' : '#fef3c7'),
-          font: '800 11px system-ui, -apple-system, sans-serif'
-        });
+        // Stage 2.16b Node 3.2: Suppressed floating 2D-Canvas inaccessible-building refusal plate (single top DOM pill only!).
       }
     }
 
@@ -9004,34 +8975,12 @@ export class Renderer {
       isInBounds(state, blkTile.x, blkTile.y)
     ) {
       const bPt = this.renderer3d.projectTileToScreen(state, blkTile.x, blkTile.y, 0.72);
-      const suppressOverviewBldgPlate = Boolean(state.scenarioId === 'bakhmut');
-      if (bPt && bPt.visible && !suppressOverviewBldgPlate) {
+      if (bPt && bPt.visible) {
         const blkTxt = t(lang, blkTile.reasonKey || 'hover.tile_blocked', blkTile.params || {});
         const isAllyOcc = blkTile.kind === 'ally_occupied';
         if (isAllyOcc) allyOccupiedTooltipRendered = blkTxt;
         else blockedTileTooltipRendered = blkTxt;
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-        const bw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(blkTxt).width + 18));
-        const bh = 21;
-        pushTextPlate({
-          id: `blocked_tile_${blkTile.x}_${blkTile.y}`,
-          kind: isAllyOcc ? 'ally_occupied' : 'blocked_tile',
-          priority: isAllyOcc ? 98 : 91,
-          zOrder: isAllyOcc ? 30 : 27,
-          canHide: !isAllyOcc,
-          maxShift: 44,
-          x: clamp(Math.round(bPt.x - bw * 0.5), 10, this.viewW - bw - 10),
-          y: clamp(Math.round(bPt.y - bh - 10), 54, this.viewH - bh - 44),
-          w: bw,
-          h: bh,
-          radius: 5,
-          lineWidth: 1.5,
-          text: blkTxt,
-          bg: isAllyOcc ? 'rgba(12, 32, 54, 0.95)' : 'rgba(92, 12, 18, 0.95)',
-          border: isAllyOcc ? '#38bdf8' : '#f87171',
-          fg: isAllyOcc ? '#e0f2fe' : '#fee2e2',
-          font: '800 11px system-ui, -apple-system, sans-serif'
-        });
+        // Stage 2.16b Node 3.2: Suppressed floating 2D-Canvas blocked-tile refusal plate (single top DOM pill only!).
       }
     }
 
@@ -9099,28 +9048,7 @@ export class Renderer {
           x: swapRefusal.x,
           y: swapRefusal.y
         };
-        ctx.font = '800 11px system-ui, -apple-system, sans-serif';
-        const rw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(refTxt).width + 20));
-        const rh = 22;
-        pushTextPlate({
-          id: `swap_refusal_${swapRefusal.x}_${swapRefusal.y}`,
-          kind: 'swap_refusal',
-          priority: 99,
-          zOrder: 31,
-          canHide: false,
-          maxShift: 44,
-          x: clamp(Math.round(rPt.x - rw * 0.5), 10, this.viewW - rw - 10),
-          y: clamp(Math.round(rPt.y - rh - 12), 54, this.viewH - rh - 44),
-          w: rw,
-          h: rh,
-          radius: 5,
-          lineWidth: 1.5,
-          text: refTxt,
-          bg: 'rgba(46, 22, 12, 0.96)',
-          border: '#f59e0b',
-          fg: '#fef3c7',
-          font: '800 11px system-ui, -apple-system, sans-serif'
-        });
+        // Stage 2.16b Node 3.2: Suppressed floating 2D-Canvas swap-refusal plate (single top DOM pill only!).
       }
     }
 
@@ -13901,6 +13829,17 @@ export class Renderer {
 
   clearTacticalAlert() {
     this._tacticalAlert = null;
+  }
+
+  /**
+   * Stage 2.16c Node 2.3: Purge any lingering golden satellite recon_wave animations & 3D reveal wave
+   * so pressing КОНЕЦ ХОДА never flashes a residual yellow РАССВЕТ circle.
+   */
+  clearReconWaveAnimations() {
+    if (Array.isArray(this.animations) && this.animations.length > 0) {
+      this.animations = this.animations.filter((a) => !a || a.kind !== 'recon_wave');
+    }
+    this.renderer3d?.clearSatelliteRevealWave?.();
   }
 
   _renderTacticalAlert(ctx, W, H, dtMs, timeSec) {

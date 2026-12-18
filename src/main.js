@@ -1469,7 +1469,6 @@ export class GameLoop {
     soundEngine.playUiClick();
     if (recPreviewBeforeHold?.reason === 'no_truck') {
       const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
-      this.renderer?.spawnFloatingText?.(u.x, u.y, noTruckTxt, '#fbbf24', 0, 1900);
       this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
     } else {
       this.renderer?.spawnFloatingText?.(
@@ -2480,7 +2479,7 @@ export class GameLoop {
     // Stage 2.13a-fix Node 1: In `hq_resupply` unit-targeting mode, prioritize 3D projected screen hit & 2D badge hit
     // on eligible friendly squads so clicking a soldier's 3D body on canvas never misses onto the ground tile behind them!
     if (actMode === 'hq_resupply') {
-      const eligible = CombatSystem.getHqResupplyTargets(s, 'player') || [];
+      const eligible = (CombatSystem.getHqResupplyTargets(s, 'player') || []).filter((u) => u && this._isWithinHqResupplyZone(s, u.x, u.y));
       let bestU = null;
       let bestD = 46;
       for (let i = 0; i < eligible.length; i++) {
@@ -3363,6 +3362,28 @@ export class GameLoop {
         return this.uiState.assaultWeaponMode || 'mg';
       }
       const isSupportDock = su.typeId === 'ew' || su.typeId === 'rer_station' || su.typeId === 'supply_truck';
+      // Stage 2.16b Node 3.1: Clicking an already-armed manual weapon tile (`2 ГРАНАТА` / `3 РПГ` / explicit `1 АВТОМАТ`) toggles it back OFF cleanly!
+      if (!opts?.clearExplicit && !opts?.silent) {
+        if ((valid === 'grenade' || valid === 'rpg') && this.uiState.assaultWeaponMode === valid && this.uiState.weaponSelectActive) {
+          soundEngine.playUiClick();
+          this.uiState.hoverWeaponPreview = null;
+          return this.setAssaultWeaponMode('mg', { clearExplicit: true });
+        }
+        if (valid === 'mg' && !isSupportDock && this.uiState.weaponExplicitUid === su.uid && this.uiState.weaponExplicitSlot === 'mg') {
+          soundEngine.playUiClick();
+          this.uiState.hoverWeaponPreview = null;
+          return this.setAssaultWeaponMode('mg', { clearExplicit: true });
+        }
+      }
+      // Stage 2.16a Node 2.2: Clicking passive EW Dome tile shows a calm informational status toast (NEVER a refusal error!)
+      if (valid === 'mg' && (su.typeId === 'ew' || su.typeId === 'rer_station') && !opts?.clearExplicit) {
+        if (!opts?.silent) {
+          soundEngine.playUiClick();
+          const lang = this.state.lang || 'ru';
+          this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.ew_passive_toast'), '', 'info', 2200);
+        }
+        return this.uiState.assaultWeaponMode || 'mg';
+      }
       const outOfBat = Boolean(su.maxBattery != null && su.maxBattery > 0 && (su.battery ?? 0) <= 0);
       if (valid === 'grenade' || valid === 'rpg' || (valid === 'mg' && !isSupportDock && !opts?.clearExplicit)) {
         const chk = canUnitUseWeaponSlot(this.state, su, valid);
@@ -3375,7 +3396,7 @@ export class GameLoop {
               : (chk.reason === 'no_ammo'
                 ? t(lang, 'target.blocked_ammo')
                 : t(lang, 'click.no_ap_fire_t', { need: chk.cost }));
-            this.renderer?.showTacticalAlert?.(msg, 'warn', 1800);
+            this.ui?.showClickFeedback?.(null, null, msg, '', 'warn', 1900);
           }
           this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(this.state, this.uiState);
@@ -3916,7 +3937,7 @@ export class GameLoop {
       }
       if ((pool.rpg || 0) <= 0) {
         soundEngine.playAlert('warn');
-        this.renderer?.spawnFloatingText?.(u.x, u.y, t(lang, 'combat.rpg_no_ammo'), '#f59e0b', 0, 1600);
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'combat.rpg_no_ammo'), '', 'warn', 1800);
         return { ok: false, reason: 'no_rpg_ammo' };
       }
       pool.rpg = Math.max(0, (pool.rpg || 0) - 1);
@@ -6610,30 +6631,40 @@ export class GameLoop {
     this._hqReturnTimer = setTimeout(tryReturn, Math.max(200, delayMs));
   }
 
-  _scheduleHqReturnToPrevUnit(prevUid, delayMs = 900) {
+  _scheduleHqReturnToPrevUnit(prevUid, delayMs = 900, opts = null) {
     this._cancelHqReturnTimer();
-    if (prevUid == null || !this.inGame || !this.state) return;
-    if (this._isHqStrikeCamLocked()) return;
+    if (!this.inGame || !this.state) return;
+    const allowDuringLockWait = Boolean(opts?.allowDuringLockWait);
+    if (!allowDuringLockWait && this._isHqStrikeCamLocked()) return;
     const session = this._matchSession;
     const tryHqReturn = () => {
       this._hqReturnTimer = null;
       if (!this.inGame || this._matchSession !== session || !this.state || this.aiRunning) return;
-      if (this._isHqStrikeCamLocked()) return;
+      if (this._isHqStrikeCamLocked()) {
+        if (allowDuringLockWait) {
+          this._hqReturnTimer = setTimeout(tryHqReturn, 120);
+        }
+        return;
+      }
       if (this._demo3dCtrl?.isActive?.() || this.uiState?.executingHqId === 'hq_artillery' || this.uiState?.executingHqId === 'hq_missile') {
         this._hqReturnTimer = setTimeout(tryHqReturn, 120);
         return;
       }
       const s = this.state;
       if (s.over || s.activeTeam !== 'player' || (s.activeActionMode || 'normal') !== 'normal') return;
-      const prevU = getUnitById(s, prevUid);
-      if (!prevU || !prevU.alive || prevU.team !== 'player' || prevU.embarkedInId != null) return;
-      setSelectedUnit(s, prevU.uid);
+      const prevU = prevUid != null ? getUnitById(s, prevUid) : null;
+      const prevReady = Boolean(prevU && prevU.alive && prevU.team === 'player' && prevU.embarkedInId == null && (prevU.ap || 0) > 0);
+      const fallbackReady = !prevReady
+        ? (s.units || []).find((u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && !getUnitType(u.typeId)?.staticObj && (u.ap || 0) > 0)
+        : null;
+      const targetU = prevReady ? prevU : (fallbackReady || (prevU && prevU.alive && prevU.team === 'player' && prevU.embarkedInId == null ? prevU : null));
+      if (!targetU) return;
+      setSelectedUnit(s, targetU.uid);
       this._recomputeHighlights();
       if (s.scenarioId !== 'bakhmut') {
-        this.renderer?.centerOn?.(s, prevU.x, prevU.y, false);
+        this.renderer?.centerOn?.(s, targetU.x, targetU.y, false);
       }
-      this.panToUnitWithRadius(prevU, [], false, { forceCenter: true });
-      this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
+      this.panToUnitWithRadius(targetU, [], false, { forceCenter: true, preserveZoom: true });
       this._updateHoverContext();
       this.ui.updateHud(s, this.uiState);
     };
@@ -6822,14 +6853,26 @@ export class GameLoop {
     }
   }
 
+  _getPlayerHqBase(s = this.state) {
+    if (!s || !Array.isArray(s.units)) return null;
+    return s.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'hq_bunker' || getUnitType(u.typeId)?.isHq)) || null;
+  }
+
+  _isWithinHqResupplyZone(s = this.state, x, y) {
+    const hqBase = this._getPlayerHqBase(s);
+    if (!hqBase) return true;
+    return Math.hypot(x - hqBase.x, y - hqBase.y) <= 4.05;
+  }
+
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
-    if (this.state.activeActionMode === 'hq_resupply' && opts?.fromSquadStrip) {
-      const supCand = getUnitById(this.state, uid);
-      if (supCand && supCand.alive && supCand.team === 'player' && unitNeedsAmmoResupply(supCand)) {
-        this._handleMapClick(supCand.x, supCand.y, null, null);
-        return;
-      }
+    // Stage 2.16b Node 2.1: Clicking a roster squad card during ANY `hq_*` mode cleanly exits `hq_*` -> `normal`
+    // and restores normal selection highlight on that squad!
+    if (this.state.activeActionMode && this.state.activeActionMode.startsWith('hq_') && opts?.fromSquadStrip) {
+      setActionMode(this.state, 'normal');
+      this.uiState.abilityZone = null;
+      this.ui?.hideClickFeedback?.();
+      this.ui?.updateHoverWarning?.(0, 0, '');
     }
     const wasInSquadCam = this.isSquadCamActive();
     if (!opts?.fromAutoSwitch && !opts?.fromTactSync && !opts?.fromGuide) {
@@ -7779,11 +7822,17 @@ export class GameLoop {
       this.state.pendingCombat = null;
       this.ui.hideCombatPreview?.();
     }
-    // Stage 2.13d Node 3 + 2.14 Node 3: Immediately clear hoverTile, active aiming, splash contours, and stale refusal banners on Frame 0 of End Turn!
+    // Stage 2.13d Node 3 + 2.14 Node 3 + 2.16c Node 2.3: Immediately clear hoverTile, active aiming, splash contours,
+    // stale refusal banners, residual РАССВЕТ recon_wave circles, and expired telegraphs on Frame 0 of End Turn!
     this.state.hoverTile = null;
     this._clearAimLinesForShot(400);
     this.uiState.assaultWeaponMode = 'mg';
     this.renderer?.clearTacticalAlert?.();
+    this.renderer?.clearReconWaveAnimations?.();
+    if (Array.isArray(this.state.pendingTelegraphs) && this.state.pendingTelegraphs.length > 0) {
+      const curT = this.state.turn || 1;
+      this.state.pendingTelegraphs = this.state.pendingTelegraphs.filter((tg) => tg && (!Number.isFinite(tg.impactTurn) || tg.impactTurn >= curT));
+    }
     this.ui.hideTacticalAlertBanner?.();
     setActionMode(this.state, 'normal');
     clearHighlights(this.state);
@@ -9909,9 +9958,14 @@ export class GameLoop {
       return;
     }
 
-    // 1a. HQ Off-Map Ammo Drop (`hq_resupply`): click a highlighted friendly squad with spent ammo
+    // 1a. HQ Off-Map Ammo Drop (`hq_resupply`): click a highlighted friendly squad with spent ammo within 4-tile HQ zone
     if (mode === 'hq_resupply') {
       const lang = s.lang || 'ru';
+      if (!this._isWithinHqResupplyZone(s, x, y)) {
+        soundEngine.playAlert('warn');
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hq.resupply_out_of_range'), '', 'warn', 2100);
+        return;
+      }
       if (clickedUnit && clickedUnit.alive && clickedUnit.team === 'player' && unitNeedsAmmoResupply(clickedUnit)) {
         const cam3dRes = this.renderer?.renderer3d?.camera || null;
         const keepResDist = cam3dRes ? cam3dRes.distance : null;
@@ -10028,6 +10082,9 @@ export class GameLoop {
           if (this._matchSession !== sessAtLaunch || !this.state) return;
           if (this.uiState.executingHqId === mode) {
             this.uiState.executingHqId = null;
+            if (mode === 'hq_satellite') {
+              this.renderer?.clearReconWaveAnimations?.();
+            }
             this.ui.updateHud(this.state, this.uiState);
           }
         };
@@ -10120,10 +10177,13 @@ export class GameLoop {
               }
             }
           }
-          // Stage 2.15b Node 1.2: Lock camera focus on HQ strike epicenter from click confirmation through flight,
-          // all 5 artillery bursts / missile detonation, and +500ms post-impact (`artyCameraSnapBackFrames === 0`).
+          // Stage 2.15b Node 1.2 + 2.16a Node 2.4: Lock camera focus on HQ strike epicenter through flight,
+          // all 5 artillery bursts / missile detonation, and +650ms post-impact (`artyCameraSnapBackFramesDuringStrike === 0`),
+          // then smoothly return Overview camera (preserving current zoom!) back to active squad with AP > 0!
+          const prevSelUidForHq = s.selectedUnitId;
           this._cancelHqReturnTimer();
           this._cancelAutoCycleTimer();
+          this.ui?.updateHoverWarning?.(0, 0, '');
           const hqNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
           this._hqStrikeCamLock = { x, y, untilMs: hqNowMs + 5400 };
           this._ensureTileFramedForHqImpact(s, x, y);
@@ -10138,8 +10198,9 @@ export class GameLoop {
             hqImpactDone = true;
             const impNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
             const salvoSpanMs = mode === 'hq_artillery' ? ((deferredHqPip ? 0 : 60) + 4 * 145) : 0;
-            this._hqStrikeCamLock = { x, y, untilMs: impNowMs + salvoSpanMs + 620 };
+            this._hqStrikeCamLock = { x, y, untilMs: impNowMs + salvoSpanMs + 650 };
             this._ensureTileFramedForHqImpact(this.state, x, y);
+            this._scheduleHqReturnToPrevUnit(prevSelUidForHq, salvoSpanMs + 700, { allowDuringLockWait: true });
             this._flushDemo3dPreStrikeGhosts();
             this._triggerTerrainCollapses(res?.terrainChanges);
             if (mode === 'hq_artillery') {
@@ -10276,8 +10337,7 @@ export class GameLoop {
         }
       } else if (res?.reasonKey) {
         soundEngine.playAlert('warn');
-        this.renderer?.spawnFloatingText(x, y, t(lang, res.reasonKey), '#ff6b6b', 0);
-        this.renderer?.showTacticalAlert(t(lang, res.reasonKey), 'warn', 3200);
+        this.ui?.showClickFeedback?.(screenX, screenY, t(lang, res.reasonKey), '', 'warn', 2200);
       }
       return;
     }
@@ -10315,12 +10375,13 @@ export class GameLoop {
             const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
             if ((s.highlights?.attack?.length || 0) === 0) {
               soundEngine.playAlert('warn');
-              this.renderer?.spawnFloatingText(
-                x,
-                y,
+              this.ui?.showClickFeedback?.(
+                screenX,
+                screenY,
                 t(lang, 'fpv.no_targets_in_range', { max: rangeInfo.maxRange }),
-                '#fbbf24',
-                0
+                '',
+                'warn',
+                1900
               );
             } else {
               this.cancelActionMode();
@@ -10354,7 +10415,7 @@ export class GameLoop {
             return;
           } else if (gate.reasonKey) {
             soundEngine.playAlert('warn');
-            this.renderer?.spawnFloatingText(x, y, t(lang, gate.reasonKey, gate.reasonParams || {}), '#ff6b6b', 0);
+            this.ui?.showClickFeedback?.(screenX, screenY, t(lang, gate.reasonKey, gate.reasonParams || {}), '', 'warn', 1900);
             return;
           }
         } else if (!isFpvSquad && (validHit || targetVisible)) {
@@ -10383,7 +10444,7 @@ export class GameLoop {
             return;
           } else if (gate.reasonKey) {
             soundEngine.playAlert('warn');
-            this.renderer?.spawnFloatingText(x, y, t(lang, gate.reasonKey, gate.reasonParams || {}), '#ff6b6b', 0);
+            this.ui?.showClickFeedback?.(screenX, screenY, t(lang, gate.reasonKey, gate.reasonParams || {}), '', 'warn', 1900);
             return;
           }
         } else if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive && clickedUnit.uid !== su.uid) {
@@ -10393,12 +10454,13 @@ export class GameLoop {
           const rangeInfo = CombatSystem.getEffectiveAttackRange(s, su);
           if ((s.highlights?.attack?.length || 0) === 0) {
             soundEngine.playAlert('warn');
-            this.renderer?.spawnFloatingText(
-              x,
-              y,
+            this.ui?.showClickFeedback?.(
+              screenX,
+              screenY,
               t(lang, 'fpv.no_targets_in_range', { max: rangeInfo.maxRange }),
-              '#fbbf24',
-              0
+              '',
+              'warn',
+              1900
             );
           } else {
             this.cancelActionMode();
@@ -10907,7 +10969,6 @@ export class GameLoop {
       const knifeRes = this.executeAssaultKnifeCut(su.uid, x, y);
       if (!knifeRes?.ok) {
         soundEngine.playAlert('warn');
-        this.renderer?.spawnFloatingText?.(x, y, t(lang, 'weapon_hint.knife_fiber_only_short'), '#fbbf24', 0, 1500);
         this.ui.showClickFeedback(
           screenX,
           screenY,
@@ -10957,13 +11018,27 @@ export class GameLoop {
 
     // 4. FREE TURN — Direct Attack on Enemy (or explicit plain-language refusal feedback!)
     const isFpvNormal = su.typeId === 'fpv' || su.typeId === 'fpv_fiber';
+    const isIndirectUnitClick = Boolean(
+      su.typeId === 'mor' || su.typeId === 'mortar' || su.typeId === 'art' || su.typeId === 'mrl' || suDef?.abilities?.includes('indirect')
+    );
+    const isExplicitMortarAimClick = Boolean(
+      mode === 'fire_mode' ||
+      (this.uiState.weaponExplicitUid === su.uid && this.uiState.weaponExplicitSlot === 'mg')
+    );
+    // Stage 2.16a Node 2.1: In normal mode without explicit `1 МИНОМЁТ` aim, empty street tiles are STRICTLY for movement (never ground-fire!)
+    const suppressEmptyIndirectGroundFire = Boolean(
+      isIndirectUnitClick &&
+      mode === 'normal' &&
+      !isExplicitMortarAimClick &&
+      !targetEnemy
+    );
     const isEmptyReachableForFpv = Boolean(
       isFpvNormal &&
       !targetEnemy &&
       (su.ap || 0) > 0 &&
       (s.highlights?.move || []).some((m) => m.x === x && m.y === y)
     );
-    const validHit = isEmptyReachableForFpv
+    const validHit = (isEmptyReachableForFpv || suppressEmptyIndirectGroundFire)
       ? null
       : (s.highlights?.attack || []).find((tg) => tg.x === x && tg.y === y);
     if (validHit || targetVisible) {
@@ -11284,7 +11359,6 @@ export class GameLoop {
         const reasonKey = echelonGuard.reason === 'too_close_to_fog'
           ? 'smart_hq.block_fog'
           : 'smart_hq.block_frontline';
-        this.renderer?.spawnFloatingText?.(x, y, t(lang, 'smart_hq.block_short'), '#f87171', 0);
         this.ui.showClickFeedback?.(
           screenX,
           screenY,
@@ -11795,10 +11869,9 @@ export class GameLoop {
     const lang = s.lang;
     soundEngine.playAlert('warn');
     const emitDenial = (title, advice, tone = 'warn') => {
+      // Stage 2.16b Node 3.2: Route ALL movement/terrain denials STRICTLY to the single top DOM slot under the compass!
+      // Zero duplicate 2D-Canvas floating refusal pills over the hovered map tile (canvasFloatingRefusalPillsDrawn === 0).
       this.ui.showClickFeedback(screenX, screenY, title, advice, tone);
-      // Stage 2.13a Node 3: Zero silent click denials in HUD-6A (Canvas 2D feedback: 0 DOM writes, 0 HUD overlap!)
-      this.renderer?.spawnFloatingText?.(x, y, title, tone === 'info' ? '#93c5fd' : '#fbbf24', 0, 1450);
-      this.renderer?.showTacticalAlert?.(title, tone === 'info' ? 'warn' : 'warn', 2000);
     };
     if (suDef?.staticObj) {
       emitDenial(t(lang, 'click.static_t'), t(lang, 'click.static_a'), 'info');
@@ -11937,12 +12010,12 @@ export class GameLoop {
       return;
     }
     if (mode === 'hq_resupply') {
-      const targets = CombatSystem.getHqResupplyTargets(s, 'player');
+      const targets = (CombatSystem.getHqResupplyTargets(s, 'player') || []).filter((u) => u && this._isWithinHqResupplyZone(s, u.x, u.y));
       const coords = targets.map((u) => ({ x: u.x, y: u.y }));
       s.highlights.resupply = coords;
       this.uiState.abilityZone = {
         kind: 'resupply',
-        castRange: 99,
+        castRange: 4,
         tiles: [],
         borderTiles: [],
         targetTiles: coords,
@@ -12995,10 +13068,15 @@ export class GameLoop {
         suDef?.category === 'artillery' ||
         suDef?.abilities?.includes('indirect')
       );
+      const isExplicitIndirectAimHover = Boolean(
+        s.activeActionMode === 'fire_mode' ||
+        (this.uiState.weaponExplicitUid === su.uid && this.uiState.weaponExplicitSlot === 'mg')
+      );
+      // Stage 2.16a Node 2.1: Empty road tiles in `normal` mode NEVER arm mortar splash/fire unless `1 МИНОМЁТ` is explicitly activated!
       const isValidIndirectTile = Boolean(
         isIndirectArty &&
         !isVisibleEnemy &&
-        (s.activeActionMode === 'fire_mode' || (s.highlights?.attack || []).some((a) => a.x === x && a.y === y))
+        isExplicitIndirectAimHover
       );
       if (isVisibleEnemy || isValidIndirectTile) {
         const hoverWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
@@ -13537,7 +13615,23 @@ export class GameLoop {
           : '';
       this.uiState._cursorApPillActive = false;
       this.uiState._cursorApPillDanger = false;
-      if (radioAttackJammed) {
+      // Stage 2.16a Node 3.2: Total silence for hover step/refusal pills during HQ strike cam lock, HQ modes, projectile flight, marches & enemy turn!
+      const suppressHoverPillNow = Boolean(
+        this.aiRunning ||
+        s.activeTeam !== 'player' ||
+        this._isHqStrikeCamLocked() ||
+        this.uiState?.executingHqId ||
+        s.activeActionMode === 'hq_resupply' ||
+        s.activeActionMode === 'hq_artillery' ||
+        s.activeActionMode === 'hq_missile' ||
+        s.activeActionMode === 'hq_satellite' ||
+        this.renderer?.renderer3d?.hasActiveOutgoingAttackFx?.() ||
+        (su && this.renderer?.renderer3d?._unitMarches?.has?.(su.uid))
+      );
+      if (suppressHoverPillNow) {
+        this.uiState._cursorApPillText = '';
+        this.ui.updateHoverWarning(0, 0, '');
+      } else if (radioAttackJammed) {
         this.ui.updateHoverWarning(0, 0, t(s.lang, 'warn.ew_attack'), 'ew', { dangerIcon: false, anchorAtTile: false });
       } else if (this.uiState.beginnerMode && hs?.ewDanger) {
         this.ui.updateHoverWarning(0, 0, t(s.lang, 'warn.ew_dome'), 'ew', { dangerIcon: false, anchorAtTile: false });

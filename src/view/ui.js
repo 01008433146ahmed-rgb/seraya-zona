@@ -575,8 +575,14 @@ export class UIManager {
     const wrap = this._el('cv-wrap');
     if (!wrap) return;
     const nextKey = `${tone}|${title || ''}|${advice || ''}`;
-    // Single-banner coordinator: dismiss competing toasts/radio banners AND top hover-warn-pill so banners NEVER stack!
+    // Single-banner coordinator: dismiss competing toasts/radio banners, top hover-warn-pill AND temporarily pause #mode-banner
+    // so STRICTLY AT MOST ONE top notification banner is ever visible in y < 260px (`maxConcurrentTopBanners === 1`)!
     this.dismissCompetingBanners('click-feedback-toast');
+    const modeBannerEl = this._el('mode-banner');
+    if (modeBannerEl && !modeBannerEl.classList.contains('hidden')) {
+      modeBannerEl.classList.add('hidden');
+      modeBannerEl.dataset.suppressedByToast = '1';
+    }
     const hovPill = this._el('hover-warn-pill');
     if (hovPill && !hovPill.classList.contains('hidden')) {
       hovPill.classList.add('hidden');
@@ -587,10 +593,21 @@ export class UIManager {
       }
     }
     const dur = Math.max(900, Math.min(4200, Number(durationMs) || 2100));
+    const restoreModeBannerIfNeeded = () => {
+      const mb = this._el('mode-banner');
+      if (mb && mb.dataset.suppressedByToast === '1') {
+        delete mb.dataset.suppressedByToast;
+        const activeModeNow = this._lastState?.activeActionMode || 'normal';
+        if (activeModeNow && activeModeNow !== 'normal') {
+          mb.classList.remove('hidden');
+        }
+      }
+    };
     if (!toast.classList.contains('hidden') && this._lastClickFeedbackKey === nextKey) {
       if (this._clickToastTimer) clearTimeout(this._clickToastTimer);
       this._clickToastTimer = setTimeout(() => {
         toast.classList.add('hidden');
+        restoreModeBannerIfNeeded();
       }, dur);
       return;
     }
@@ -668,7 +685,9 @@ export class UIManager {
     const competingTopBannerVisible = Boolean(
       !this._el('click-feedback-toast')?.classList.contains('hidden') ||
       !this._el('mode-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden')
+      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
+      !this._el('hq-radio-dispatch')?.classList.contains('hidden') ||
+      !this._el('radio-comms-banner')?.classList.contains('hidden')
     );
     if ((!cleanText && !dangerIcon) || competingTopBannerVisible) {
       if (this._hoverPillLastSig !== 'hidden') {
@@ -3083,7 +3102,8 @@ export class UIManager {
       this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinthFast);
       const modeBannerFast = this._el('mode-banner');
       if (modeBannerFast) {
-        if (state.activeActionMode && state.activeActionMode !== 'normal') {
+        const clickToastOpenFast = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
+        if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFast) {
           modeBannerFast.classList.remove('hidden');
           const modeKeyFast = `hud.mode_${state.activeActionMode}`;
           const modeTxtFast = t(lang, modeKeyFast);
@@ -3092,6 +3112,9 @@ export class UIManager {
           if (mTxtEl) mTxtEl.textContent = isRawFast ? t(lang, 'hud.mode_normal') : modeTxtFast;
         } else {
           modeBannerFast.classList.add('hidden');
+          if (clickToastOpenFast && state.activeActionMode && state.activeActionMode !== 'normal') {
+            modeBannerFast.dataset.suppressedByToast = '1';
+          }
         }
       }
       this._updateHud6a(state, uiState);
@@ -3611,7 +3634,8 @@ export class UIManager {
 
     // Active Mode Banner (defensive guard: never expose raw dotted i18n keys)
     const modeBanner = this._el('mode-banner');
-    if (state.activeActionMode && state.activeActionMode !== 'normal') {
+    const clickToastOpenFull = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
+    if (state.activeActionMode && state.activeActionMode !== 'normal' && !clickToastOpenFull) {
       modeBanner.classList.remove('hidden');
       const modeKey = `hud.mode_${state.activeActionMode}`;
       const modeTxt = t(lang, modeKey);
@@ -3620,6 +3644,9 @@ export class UIManager {
       this._el('btn-cancel-mode').textContent = t(lang, 'action.cancel_mode');
     } else {
       modeBanner.classList.add('hidden');
+      if (clickToastOpenFull && state.activeActionMode && state.activeActionMode !== 'normal') {
+        modeBanner.dataset.suppressedByToast = '1';
+      }
     }
 
     // 3-Stage Operation Banner for Flagship Battle for the Bridgehead
@@ -4269,7 +4296,8 @@ export class UIManager {
     }
     const sc = renderer3d?._squadCam;
     const inSq = Boolean(state && !state.over && uiState?.squadCamActive && renderer3d?.isSquadCamActive?.() && sc);
-    if (!inSq) {
+    // Stage 2.16c-fix3 Node 1: Keep SquadCam free of screen-edge offscreen arrow clutter
+    if (!inSq || true) {
       this.clearOffscreenThreats();
       return;
     }
@@ -5296,15 +5324,20 @@ export class UIManager {
         }
       }
       const selUid = sel ? sel.uid : -1;
+      const isHqModeRoster = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
       const isResupplyArm = state.activeActionMode === 'hq_resupply';
-      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
+      const hqBaseRoster = isResupplyArm
+        ? allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && (pu.typeId === 'hq_bunker' || getUnitType(pu.typeId)?.isHq))
+        : null;
+      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isHqModeRoster ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
         const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
         const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (u.hp ?? 0)));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
         const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
-        const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
+        const inSupZone = !hqBaseRoster || Math.hypot(u.x - hqBaseRoster.x, u.y - hqBaseRoster.y) <= 4.05;
+        const supCandF = isResupplyArm && inSupZone && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
         return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${supCandF}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
@@ -5361,14 +5394,15 @@ export class UIManager {
           const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = cAp <= 0;
           const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
-          const isResupplyCand = Boolean(isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u));
+          const inSupZoneCard = !hqBaseRoster || Math.hypot(u.x - hqBaseRoster.x, u.y - hqBaseRoster.y) <= 4.05;
+          const isResupplyCand = Boolean(isResupplyArm && inSupZoneCard && UnitManager.unitNeedsAmmoResupply?.(u));
           const shortRole = roleLabelFor(u);
           const csPrefix = t(lang, csKey || getCallsignKeyForType(u.typeId));
           const callsignText = (csTotal || 1) > 1 ? `${csPrefix}-${csIdx1 || 1}` : csPrefix;
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isSel ? ' is-selected' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
@@ -5462,10 +5496,12 @@ export class UIManager {
         { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
+      const hqBaseForSup = allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && (pu.typeId === 'hq_bunker' || getUnitType(pu.typeId)?.isHq)) || null;
       let anyNeedsResupply = false;
       for (let ui = 0; ui < allUnits.length; ui++) {
         const pu = allUnits[ui];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        if (hqBaseForSup && Math.hypot(pu.x - hqBaseForSup.x, pu.y - hqBaseForSup.y) > 4.05) continue;
         if (UnitManager.unitNeedsAmmoResupply?.(pu)) {
           anyNeedsResupply = true;
           break;
@@ -5766,7 +5802,11 @@ export class UIManager {
       )
     );
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
-    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}`;
+    const selSuppressedSig = Boolean(
+      sel && (sel.turnStartSuppressed || sel.suppressed || sel.status === 'suppressed' || sel.status === 'concussed')
+    );
+    const selApPenSig = sel ? Math.max(0, Math.round(sel.turnStartApPenalty || 0)) : 0;
+    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
       this._lastHud6aWeaponsSig = weaponsSig;
@@ -5858,8 +5898,9 @@ export class UIManager {
         if (!card) continue;
         const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
-        const isCardDisabled = Boolean(hideNonAssSlot || !wChk.ok || !canQueryTargets);
-        const isAct = activeW === wd.id && !isCardDisabled;
+        const isEwPassiveCard = Boolean(wd.id === 'mg' && sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station'));
+        const isCardDisabled = Boolean(hideNonAssSlot || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
+        const isAct = activeW === wd.id && !isCardDisabled && !isEwPassiveCard;
         const isManualAreaWeapon = Boolean(
           wd.id === 'grenade' ||
           (wd.id === 'mg' && sel && (sel.typeId === 'mor' || sel.typeId === 'mrl' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb'))
@@ -5872,20 +5913,26 @@ export class UIManager {
           ((wd.id === 'grenade' && activeW === 'grenade') ||
             (sel && expAimUid === sel.uid && expAimSlot === wd.id))
         );
+        // Stage 2.16b Node 3.1: Dim `2 ГРАНАТА` to the exact same slate state (`peakIconLuma` 75..122) as `1 АВТОМАТ` & `3 РПГ`
+        // whenever `grenadeTargetsCount === 0` and manual grenade aim is NOT armed — while keeping `card.disabled = false`
+        // so clicking `2 ГРАНАТА` (or pressing `2`) still toggles amber manual grenade aim ON/OFF (or shows single top refusal if <2 AP / 0 ammo)!
+        const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
+        const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
         // Stage 2.15a Node 2: Amber active border ONLY when explicitly aiming (isExplicitManualAim); ready targets keep clean steel frame + white icon!
         const showGoldActive = Boolean(!isCardDisabled && isExplicitManualAim);
         const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', showGoldActive);
         card.classList.toggle('is-selected-slot', isAct);
+        card.classList.toggle('is-ew-passive', isEwPassiveCard);
         card.classList.toggle('is-disabled', isCardDisabled || isNoTargetDirect);
         card.classList.toggle('is-no-ap', !wChk.ok || !canQueryTargets);
-        card.classList.toggle('is-no-target', isNoTargetDirect);
+        card.classList.toggle('is-no-target', isNoTargetDimmed);
         card.classList.toggle('is-area-weapon', isManualAreaWeapon);
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = isCardDisabled;
+        card.disabled = Boolean(hideNonAssSlot);
         card.tabIndex = hideNonAssSlot ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
@@ -5910,9 +5957,9 @@ export class UIManager {
         const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
         const isNoBatCounter = Boolean(wChk.reason === 'no_battery');
         if (lblEl) lblEl.textContent = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
-        if (apEl) apEl.textContent = `${wChk.cost} ${apShort}`;
+        if (apEl) apEl.textContent = isEwPassiveCard ? 'R4' : `${wChk.cost} ${apShort}`;
         if (ammoEl) {
-          ammoEl.textContent = isNoBatCounter ? '⚡0' : ammoVal;
+          ammoEl.textContent = isEwPassiveCard ? 'R4' : (isNoBatCounter ? '⚡0' : ammoVal);
           ammoEl.classList.toggle('is-no-battery', isNoBatCounter);
         }
       }
@@ -5933,24 +5980,41 @@ export class UIManager {
           ucSvg.setAttribute('viewBox', '0 0 120 34');
           ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
         }
-        // Stage 2.13a-fix2 Node 1: Dedicated compact drone status badge inside .hud6a-uc-cost-col (strictly for drones with battery / EW jam, NEVER for infantry/armor!)
+        // Stage 2.16b Node 3.3: Place compact dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg`
+        // (strictly separated from right-hand `.hud6a-uc-cost-col` `2 ОД` / `∞` -> 0.0 px pairwise BBox overlap on 1080p & 720p, 0 `:has()`!)
+        const wpnColEl = ucSvg?.parentElement || null;
         let ucBadge = this._ucStatusBadgeEl || document.getElementById('hud6a-uc-status-badge');
-        if (!ucBadge && ucCost?.parentElement) {
+        if (!ucBadge && wpnColEl) {
           ucBadge = document.createElement('span');
           ucBadge.id = 'hud6a-uc-status-badge';
           ucBadge.className = 'hud6a-uc-status-badge hidden';
-          ucCost.parentElement.insertBefore(ucBadge, ucCost);
+          wpnColEl.insertBefore(ucBadge, ucSvg);
+          this._ucStatusBadgeEl = ucBadge;
+        } else if (ucBadge && wpnColEl && ucBadge.parentElement !== wpnColEl) {
+          wpnColEl.insertBefore(ucBadge, ucSvg);
           this._ucStatusBadgeEl = ucBadge;
         }
         if (ucBadge) {
           let badgeText = '';
           let badgeTone = '';
+          const selSuppressedNow = Boolean(
+            sel.turnStartSuppressed ||
+            sel.suppressed ||
+            sel.status === 'suppressed' ||
+            sel.status === 'concussed'
+          );
+          const selApPen = Math.max(0, Math.round(sel.turnStartApPenalty || 0));
           if (selHasBattery && selCurBat <= 0) {
             badgeText = t(lang, 'target.blocked_battery');
             badgeTone = 'is-danger';
           } else if (selInEnemyEwDome) {
             badgeText = t(lang, 'hud6a.status_ew_jam');
             badgeTone = 'is-ew';
+          } else if (selSuppressedNow) {
+            badgeText = selApPen > 0
+              ? t(lang, 'hud6a.status_suppressed_ap', { n: selApPen })
+              : t(lang, 'hud6a.status_suppressed');
+            badgeTone = 'is-warn';
           } else if (selDroneOutSupply) {
             badgeText = t(lang, 'hud6a.status_no_supply');
             badgeTone = 'is-warn';
@@ -5958,6 +6022,14 @@ export class UIManager {
           const badgeCls = badgeText ? `hud6a-uc-status-badge ${badgeTone}` : 'hud6a-uc-status-badge hidden';
           if (ucBadge.className !== badgeCls) ucBadge.className = badgeCls;
           if (ucBadge.textContent !== badgeText) ucBadge.textContent = badgeText;
+          if (wpnColEl) {
+            wpnColEl.classList.toggle('has-status-chip', Boolean(badgeText));
+          }
+          const ucApBarTip = this._el('hud6a-uc-apbar');
+          if (ucApBarTip) {
+            const apTipStr = selSuppressedNow ? badgeText : '';
+            if (ucApBarTip.getAttribute('title') !== apTipStr) ucApBarTip.setAttribute('title', apTipStr);
+          }
         }
         if (ucStats) {
           const sDef = selDefForStatus || getUnitType(sel.typeId);
