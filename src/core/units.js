@@ -22,13 +22,17 @@ import {
   AI_DIFFICULTIES,
   OPERATION_DIFFICULTIES,
   getOperationDifficulty,
+  getCombatDifficulty,
   DRILL_CONFIG,
   DEFENSE_PRESETS,
   PROCEDURAL_DEFENSE_PRESETS,
   getUnitDrillPips,
   getUnitType,
   getScenarioDefaultRoster,
-  unitHasThermal
+  unitHasThermal,
+  BAKHMUT_AMMO_PROFILE,
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2
 } from './config.js';
 import {
   createInitialState,
@@ -40,7 +44,9 @@ import {
   getUnitAt,
   getAliveUnits,
   addSummaryEvent,
-  syncTimeOfDay
+  syncTimeOfDay,
+  syncAshStormState,
+  initSecondaryObjective
 } from './state.js';
 import { MapEngine, manhattanDist } from './map.js';
 
@@ -396,10 +402,16 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     alive: true,
     hp: maxHp,
     maxHp,
+    fiberOptic: Boolean(uType.fiberOptic || uType.controlLink === 'fiber_optic'),
+    ewImmune: Boolean(uType.ewImmune || uType.controlLink === 'fiber_optic' || uType.abilities?.includes('ew_immune')),
     ap: baseAp,
     maxAp: baseAp,
     ammo: uType.ammo,
     maxAmmo: uType.ammo,
+    grenadeAmmo: uType.id === 'ass' ? 2 : null,
+    maxGrenadeAmmo: uType.id === 'ass' ? 2 : null,
+    rpgAmmo: uType.id === 'ass' ? 2 : null,
+    maxRpgAmmo: uType.id === 'ass' ? 2 : null,
     battery: baseBattery,
     maxBattery: baseBattery,
     smokeCharges: uType.smokeCharges ?? null,
@@ -416,6 +428,19 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     hasWounded: false,
     woundedTimer: 0,
     woundedEvacuatedCount: 0,
+    bleeding: false,
+    bleedDamage: 0,
+    critWounded: false,
+    critWoundTurns: 0,
+    morale: 100,
+    moraleState: 'steady',
+    fireVectorsThisTurn: [],
+    sandbagCharges: uType.id === 'eng' ? 3 : (uType.chassis === 'foot' && !uType.staticObj ? 2 : 0),
+    maxSandbagCharges: uType.id === 'eng' ? 3 : (uType.chassis === 'foot' && !uType.staticObj ? 2 : 0),
+    apMineCharges: uType.id === 'eng' ? 3 : (['inf', 'ass', 'par'].includes(uType.id) ? 1 : 0),
+    maxApMineCharges: uType.id === 'eng' ? 3 : (['inf', 'ass', 'par'].includes(uType.id) ? 1 : 0),
+    bandageCharges: (uType.chassis === 'foot' && !uType.staticObj) ? 2 : 0,
+    maxBandageCharges: (uType.chassis === 'foot' && !uType.staticObj) ? 2 : 0,
     attachments: [],
     callsignKey: options.callsignKey || null,
     callsignNum: Number.isFinite(options.callsignNum) ? options.callsignNum : 0,
@@ -430,7 +455,15 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     acted: false,
     moved: false,
     didActionThisTurn: false,
+    swappedThisTurn: false,
     suppressed: false,
+    suppressedTurns: 0,
+    suppressedApPenalty: 0,
+    stationaryTurns: 0,
+    turnStartX: x,
+    turnStartY: y,
+    ambushPosture: false,
+    facingYaw: team === 'enemy' ? -Math.PI / 2 : Math.PI / 2,
     overwatch: false,
     overwatchUsedThisTurn: false,
     overwatchReady: false,
@@ -1035,9 +1068,17 @@ function spawnTeamHqBunker(state, team) {
   if (!hqType) return null;
 
   const hub = (state.supplyNodes || []).find((n) => n.team === team && n.type === 'hub') || null;
-  // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied
+  // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied.
+  // On Bakhmut (18x14), anchor player HQ at rear fence row (9, 13) so the y=12 lateral road stays clear for 2nd-echelon armor.
+  const isBakhmutPlayerHq = state.scenarioId === 'bakhmut' && team === 'player' && state.height >= 14;
   const centerX = Math.floor(state.width / 2);
-  const centerY = team === 'player' ? state.height - 2 : 1;
+  const centerY = isBakhmutPlayerHq ? state.height - 1 : (team === 'player' ? state.height - 2 : 1);
+  if (isBakhmutPlayerHq) {
+    const hqRearTile = getTile(state, centerX, centerY);
+    if (hqRearTile && hqRearTile.type === 'crater') {
+      hqRearTile.type = 'grass';
+    }
+  }
   let pos = null;
 
   if (canPlaceOnTile(state, hqType, team, centerX, centerY)) {
@@ -1118,6 +1159,95 @@ function placeCuratedKyivForces(state, list, team) {
         const [sx, sy] = slots.shift();
         if (canPlaceOnTile(state, uType, team, sx, sy)) {
           state.units.push(createUnit(state, entry.id, team, sx, sy));
+          placed = true;
+        }
+      }
+      if (!placed) unplaced++;
+    }
+
+    if (unplaced > 0) {
+      remaining.push({ id: entry.id, n: unplaced });
+    }
+  }
+
+  return remaining;
+}
+
+function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = false, opDiff = null } = {}) {
+  const w = state.width;
+  const h = state.height;
+  if (w < 18 || h < 14) return list;
+
+  // 3-echelon full-width southern front deployment on Bakhmut (18x14, gx=0..17, gy=10..13):
+  //   1st Echelon (front line at first block corners, gy=10, left -> right):
+  //     ass #1 (2,10 left passage), inf #1 (5,10 left-center corner), ass #2 (10,10 central avenue, Turn-1 active),
+  //     inf #2 (12,10 right-center corner), ass #3 (15,10 right passage)
+  //   2nd Echelon (street axes behind infantry, gy=12):
+  //     apc (2,12 left street), tnk #1 (6,12 left-center avenue), tnk #2 (10,12 right-center avenue)
+  //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker isolated at (9,13)):
+  //     fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
+  const curated = {
+    ass: [[2, 10], [10, 10], [15, 10]],
+    inf: [[5, 10], [12, 10]],
+    tnk: [[6, 12], [10, 12]],
+    apc: [[2, 12]],
+    mor: [[7, 13], [11, 13]],
+    fpv: [[4, 13]],
+    fpv_fiber: [[16, 13]],
+    ew: [[13, 13]]
+  };
+
+  const remaining = [];
+  for (const entry of list) {
+    const uType = getUnitType(entry.id);
+    if (!uType) continue;
+    const slots = curated[entry.id] ? [...curated[entry.id]] : [];
+    let unplaced = 0;
+
+    for (let i = 0; i < entry.n; i++) {
+      let placed = false;
+      while (slots.length > 0 && !placed) {
+        const [sx, sy] = slots.shift();
+        if (sy >= h - 3) {
+          const stTile = getTile(state, sx, sy);
+          if (stTile && stTile.type === 'crater') {
+            stTile.type = 'grass';
+          }
+        }
+        if (canPlaceOnTile(state, uType, 'player', sx, sy)) {
+          const u = createUnit(state, entry.id, 'player', sx, sy);
+          const ammoProf = BAKHMUT_AMMO_PROFILE[u.typeId];
+          if (ammoProf) {
+            if ('ammo' in ammoProf) {
+              u.ammo = ammoProf.ammo;
+              u.maxAmmo = ammoProf.ammo;
+            }
+            if ('grenadeAmmo' in ammoProf) {
+              u.grenadeAmmo = ammoProf.grenadeAmmo;
+              u.maxGrenadeAmmo = ammoProf.grenadeAmmo;
+            }
+            if ('rpgAmmo' in ammoProf) {
+              u.rpgAmmo = ammoProf.rpgAmmo;
+              u.maxRpgAmmo = ammoProf.rpgAmmo;
+            }
+          }
+          if (isProceduralEligible && opDiff && opDiff.id !== 'advantage') {
+            if (u.typeId === 'supply_truck' && Number.isFinite(opDiff.playerSupplyPool)) {
+              u.supplyPool = opDiff.playerSupplyPool;
+              u.maxSupplyPool = opDiff.playerSupplyPool;
+              u.resupplyCharges = opDiff.playerSupplyPool;
+              u.maxResupplyCharges = opDiff.playerSupplyPool;
+            }
+            if ((opDiff.playerAmmoDelta || 0) < 0 && typeof u.ammo === 'number' && u.ammo > 1) {
+              u.ammo = Math.max(1, u.ammo + opDiff.playerAmmoDelta);
+              u.maxAmmo = Math.max(1, u.ammo);
+            }
+            if ((opDiff.playerSmokeDelta || 0) < 0 && typeof u.smokeCharges === 'number' && u.smokeCharges > 1) {
+              u.smokeCharges = Math.max(1, u.smokeCharges + opDiff.playerSmokeDelta);
+              u.maxSmokeCharges = Math.max(1, u.smokeCharges);
+            }
+          }
+          state.units.push(u);
           placed = true;
         }
       }
@@ -1634,6 +1764,8 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
   } else if (state.scenarioId === 'kyiv_highway_2022') {
     playerList = placeCuratedKyivForces(state, playerList, 'player');
     enemyList = placeCuratedKyivForces(state, enemyList, 'enemy');
+  } else if (state.scenarioId === 'bakhmut') {
+    playerList = placeCuratedBakhmutPlayerForces(state, playerList, { isProceduralEligible, opDiff });
   }
 
   for (const [team, rawList] of [
@@ -1730,15 +1862,23 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     }
   }
 
-  // Activate defending enemy EW dome at battle start (radius 4) so Turn-1 EW physics & hover telemetry are immediately live!
-  const enemyEwUnits = getAliveUnits(state, 'enemy').filter((u) => u.typeId === 'ew');
-  for (const ew of enemyEwUnits) {
+  // Activate EW domes at battle start (radius 4) symmetrically for enemy and allied EW stations
+  // so Turn-1 EW jamming physics (radio UAV jammed, fiber-optic UAV immune) are immediately live!
+  const allowAutoPlayerEw = !state.scenario?.isTutorial && !state.scenario?.isPuzzle;
+  const initialEwUnits = getAliveUnits(state).filter(
+    (u) => u.typeId === 'ew' && (u.team === 'enemy' || allowAutoPlayerEw)
+  );
+  for (const ew of initialEwUnits) {
     ew.ewActive = true;
-    const r = GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+    const ewDef = getUnitType(ew.typeId);
+    const baseR = ewDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+    const r = ew.team === 'enemy'
+      ? baseR + (getCombatDifficulty(state?.combatDifficulty).enemyEwRadiusBonus || 0)
+      : baseR;
     state.ewZones.push({
       unitUid: ew.uid,
       unitId: ew.uid,
-      team: 'enemy',
+      team: ew.team,
       x: ew.x,
       y: ew.y,
       radius: r,
@@ -1880,10 +2020,12 @@ export function syncUnitTacticalStatuses(state) {
       !uDefOw.abilities?.includes('indirect') &&
       (tid === 'inf' || tid === 'ass' || tid === 'atg' || tid === 'tnk' || (u.entrenched && (tid === 'apc' || tid === 'ifv')))
     );
+    const isV2DefendArmor = Boolean(
+      isBakhmutTacticalV2(state) && u.entrenched && (tid === 'tnk' || tid === 'apc')
+    );
     if (
       !isSupp &&
-      !u.spotted &&
-      !u.ambushRevealed &&
+      (isV2DefendArmor || (!u.spotted && !u.ambushRevealed)) &&
       !u.overwatchUsedThisTurn &&
       isDirectOwType &&
       (u.ammo === null || u.ammo === undefined || u.ammo > 0)
@@ -1896,6 +2038,93 @@ export function syncUnitTacticalStatuses(state) {
     u.overwatchReady = owReady;
     u.overwatch = owReady;
   }
+  syncArmorFireLanes(state);
+}
+
+/**
+ * Stage 2.10a Node 2.1: Pure defend/overwatch activation eligibility rule.
+ * Under Bakhmut tacticalRulesV2, armor (`tnk`, `apc`) can explicitly activate [F] Defend / overwatch
+ * with >= 1 AP remaining; non-bakhmut scenarios (e.g. `kyiv_highway_2022`) keep exact baseline behavior.
+ */
+export function canUnitActivateDefend(state, unit) {
+  if (!state || !unit || !unit.alive || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  const ap = Number(unit.ap || 0);
+  if (isBakhmutTacticalV2(state) && (unit.typeId === 'tnk' || unit.typeId === 'apc')) {
+    return ap >= 1 - 1e-6;
+  }
+  return ap > 1e-6;
+}
+
+export function syncArmorFireLanes(state) {
+  if (!state) return [];
+  if (!isBakhmutTacticalV2(state)) {
+    state.armorFireLanes = [];
+    return state.armorFireLanes;
+  }
+  const lanes = [];
+  const units = state.units || [];
+  const pFog = state.fog?.player;
+  const curTurn = state.turn || 1;
+  for (let i = 0; i < units.length; i++) {
+    const u = units[i];
+    if (!u || !u.alive || u.embarkedInId != null || u.team !== 'enemy') continue;
+    if (u.typeId !== 'tnk' && u.typeId !== 'apc' && u.typeId !== 'ifv') continue;
+    const isSupp = u.suppressed || u.status === 'suppressed' || u.status === 'concussed';
+    if (isSupp) continue;
+    const inAmbushDefend = Boolean(u.entrenched || u.ambushPosture || u.overwatch || u.overwatchReady);
+    if (!inAmbushDefend) continue;
+    const fogVis = Array.isArray(pFog) ? pFog[u.y]?.[u.x] === 0 : true;
+    const spotTileVis = Array.isArray(state.spottedTiles) && state.spottedTiles.some((st) => (
+      st && st.team === 'player' && (st.expiresTurn == null || st.expiresTurn >= curTurn) &&
+      (Math.abs(st.x - u.x) + Math.abs(st.y - u.y)) <= (st.radius ?? 0)
+    ));
+    const isVisibleToPlayer = Boolean(u.spotted || spotTileVis || (fogVis && u.concealedFor?.player !== true));
+    if (!isVisibleToPlayer) continue;
+
+    const uDef = getUnitType(u.typeId);
+    const maxR = Math.max(3, uDef?.range || (u.typeId === 'tnk' ? 5 : 4));
+    const yaw = Number.isFinite(u.facingYaw) ? u.facingYaw : -Math.PI / 2;
+    const fx = Math.cos(yaw);
+    const fy = -Math.sin(yaw);
+    const dirX = Math.abs(fx) >= 0.38 ? Math.sign(fx) : 0;
+    const dirY = Math.abs(fy) >= 0.38 ? Math.sign(fy) : (dirX === 0 ? 1 : 0);
+    const tiles = [];
+    for (let ty = Math.max(0, u.y - maxR); ty <= Math.min(state.height - 1, u.y + maxR); ty++) {
+      for (let tx = Math.max(0, u.x - maxR); tx <= Math.min(state.width - 1, u.x + maxR); tx++) {
+        if (tx === u.x && ty === u.y) continue;
+        const dist = Math.abs(tx - u.x) + Math.abs(ty - u.y);
+        if (dist < 1 || dist > maxR) continue;
+        const vx = tx - u.x;
+        const vy = ty - u.y;
+        const vLen = Math.hypot(vx, vy);
+        if (vLen < 1e-6) continue;
+        const dot = (fx * vx + fy * vy) / vLen;
+        // Narrow tactical street corridor (~+-26 deg around barrel facing)
+        if (dot < 0.895) continue;
+        const tl = state.grid?.[ty]?.[tx];
+        if (!tl || tl.type === 'building' || tl.type === 'urban_block' || tl.type === 'water') continue;
+        if (typeof MapEngine?.hasLos === 'function' && !MapEngine.hasLos(state, u.x, u.y, tx, ty)) continue;
+        tiles.push({ x: tx, y: ty, dist });
+      }
+    }
+    if (tiles.length > 0) {
+      tiles.sort((a, b) => a.dist - b.dist || a.y - b.y || a.x - b.x);
+      lanes.push({
+        sourceUid: u.uid,
+        typeId: u.typeId,
+        fromX: u.x,
+        fromY: u.y,
+        dirX,
+        dirY,
+        facingYaw: yaw,
+        tiles
+      });
+    }
+  }
+  state.armorFireLanes = lanes;
+  return lanes;
 }
 
 /**
@@ -1948,6 +2177,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   const destOcc = getUnitAt(state, tx, ty);
   if (destOcc && destOcc.uid !== unit.uid) return fail('hud.mode_normal');
 
+  const moveBudget = MapEngine.getRemainingMoveApBudget(unit);
+  if (moveBudget <= 0) return fail('click.no_ap_t');
+
   let pathResult = null;
   let precompStepCosts = null;
   if (Array.isArray(pathOverride) && pathOverride.length >= 2) {
@@ -1965,7 +2197,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           validOverride = false;
           break;
         }
-        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y);
+        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y, null, Math.max(0, moveBudget - totalOverrideCost));
         if (!Number.isFinite(sc)) {
           validOverride = false;
           break;
@@ -1973,19 +2205,24 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
         scArr[pi] = sc;
         totalOverrideCost = Math.round((totalOverrideCost + sc) * 100) / 100;
       }
-      if (validOverride && totalOverrideCost <= unit.ap + 1e-6) {
+      if (validOverride && totalOverrideCost <= moveBudget + 1e-6) {
         pathResult = { reachable: true, cost: totalOverrideCost, path: pathOverride };
         precompStepCosts = scArr;
       }
     }
     if (!pathResult) {
       const fullCheck = MapEngine.findPath(state, unit, tx, ty);
-      if (fullCheck.reachable && fullCheck.cost <= unit.ap + 1e-6) {
+      if (fullCheck.reachable && fullCheck.cost <= moveBudget + 1e-6) {
         pathResult = { reachable: true, cost: fullCheck.cost, path: fullCheck.path };
       }
     }
   } else {
-    pathResult = MapEngine.findPath(state, unit, tx, ty);
+    const foundPath = MapEngine.findPath(state, unit, tx, ty);
+    if (foundPath && foundPath.reachable && foundPath.cost <= moveBudget + 1e-6) {
+      pathResult = foundPath;
+    } else {
+      pathResult = { reachable: false, cost: foundPath?.cost ?? Infinity, path: [] };
+    }
   }
 
   // Turn 1 airborne paradrop fallback when target is unreachable by foot or outside AP
@@ -2024,6 +2261,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
 
   const startAp = unit.ap;
   let apLeft = unit.ap;
+  let moveBudgetLeft = moveBudget;
   const chassis = CHASSIS[uType?.chassis || 'foot'];
   const walkedPath = [];
   let mineTriggered = false;
@@ -2089,16 +2327,22 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       break;
     }
 
-    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y);
+    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y, null, moveBudgetLeft);
     const curSharedWithAlly = isTileOccupiedByOther(unit.x, unit.y);
-    if (!curSharedWithAlly && apLeft + 1e-6 < stepCost) {
+    if (!curSharedWithAlly && (apLeft + 1e-6 < stepCost || moveBudgetLeft + 1e-6 < stepCost)) {
       if (overwatchTriggered && !haltReason) {
         haltReason = overwatchFromHidden ? 'ambush' : 'suppressed';
       }
       break;
     }
     apLeft = Math.max(0, Math.round((apLeft - stepCost) * 100) / 100);
+    moveBudgetLeft = Math.max(0, Math.round((moveBudgetLeft - stepCost) * 100) / 100);
 
+    const moveDx = step.x - prevX;
+    const moveDy = step.y - prevY;
+    if (moveDx !== 0 || moveDy !== 0) {
+      unit.facingYaw = Math.atan2(-moveDy, moveDx);
+    }
     unit.x = step.x;
     unit.y = step.y;
     prevX = step.x;
@@ -2106,6 +2350,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     unit.moved = true;
     unit.didActionThisTurn = true;
     unit.entrenched = false;
+    unit.ambushPosture = false;
+    unit.stationaryTurns = 0;
     walkedPath.push({ x: step.x, y: step.y });
 
     if (!isTileOccupiedByOther(step.x, step.y)) {
@@ -2113,7 +2359,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
 
     if (unit.ewActive && Array.isArray(state.ewZones)) {
-      const ewZone = state.ewZones.find((z) => z.unitId === unit.uid);
+      const ewZone = state.ewZones.find((z) => z && (z.unitId === unit.uid || z.unitUid === unit.uid));
       if (ewZone) {
         ewZone.x = unit.x;
         ewZone.y = unit.y;
@@ -2156,6 +2402,52 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       break;
     }
 
+    // Step 5: Anti-Personnel Field Mine trigger (hidden from enemy until stepped on: deals damage + suppression + morale shock!)
+    if (
+      !chassis?.isAir &&
+      tile &&
+      tile.apMineOwner &&
+      tile.apMineOwner !== unit.team
+    ) {
+      const apDmg = Math.max(12, Math.round(tile.apMineDamage || 32));
+      unit.hp = Math.max(0, unit.hp - apDmg);
+      tile.apMineOwner = null;
+      tile.apMineDetectedBy = [];
+      tile.scorched = true;
+      state.stats.minesTriggered = (state.stats.minesTriggered || 0) + 1;
+      mineTriggered = true;
+      mineDamage += apDmg;
+      haltReason = 'mine_hit';
+      unit.status = 'suppressed';
+      unit.suppressed = true;
+      unit._recoverTurn = (state.turn || 1) + 1;
+      adjustUnitMorale(state, unit, -15);
+      addSummaryEvent(
+        state,
+        'summary.ap_mine_hit',
+        { unit: uType.nameKey, unitKey: uType.nameKey, damage: apDmg },
+        unit.team
+      );
+      if (unit.hp <= 0) {
+        if (unit.team === 'player' && uType?.chassis === 'foot' && !uType?.staticObj && !unit.critWounded) {
+          unit.hp = 1;
+          unit.alive = true;
+          unit.critWounded = true;
+          unit.critWoundTurns = 2;
+          unit.bleeding = false;
+          unit.ap = 0;
+          unit.acted = true;
+          unit.status = 'immobilized';
+          addSummaryEvent(state, 'summary.crit_wounded', { unit: uType.nameKey, unitKey: uType.nameKey }, unit.team);
+        } else {
+          unit.alive = false;
+          killed = true;
+          handleCarrierDestroyedCargo(state, unit);
+        }
+      }
+      break;
+    }
+
     // Automatic Cover Overwatch: unsuppressed enemy inf/ass/atg in cover fires 1 reactive shot/turn
     // (50% weapon damage & -1 AP) when a ground unit steps onto an open unsmoked, unshielded tile within <=4 tiles & LOS.
     if (unit.alive && !killed && !chassis?.isAir && !chassis?.isNaval) {
@@ -2178,7 +2470,36 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           watcher.didActionThisTurn = true;
           watcher.overwatchReady = false;
           watcher.overwatch = false;
-          if (watcher.ammo !== null && watcher.ammo !== undefined) {
+          // Stage 5.8 Node 1.2: Firing an ambush/overwatch shot immediately exposes the shooter's tile
+          // for the current AND next turn so the ambushed squad can retaliate with Rifle/Grenade/RPG!
+          watcher.spotted = true;
+          watcher.ambushRevealed = true;
+          if (!watcher.concealedFor) watcher.concealedFor = { player: false, enemy: false };
+          watcher.concealedFor[unit.team] = false;
+          if (teamFogGrid?.[watcher.y]) {
+            teamFogGrid[watcher.y][watcher.x] = 0;
+          }
+          if (!Array.isArray(state.spottedTiles)) state.spottedTiles = [];
+          const owExpTurn = (state.turn || 1) + 1;
+          const existingOwSpot = state.spottedTiles.find(
+            (st) => st && st.team === unit.team && st.x === watcher.x && st.y === watcher.y && st.source === 'ambush_fire'
+          );
+          if (existingOwSpot) {
+            existingOwSpot.expiresTurn = Math.max(existingOwSpot.expiresTurn || owExpTurn, owExpTurn);
+          } else {
+            state.spottedTiles.push({
+              x: watcher.x,
+              y: watcher.y,
+              radius: 0,
+              team: unit.team,
+              expiresTurn: owExpTurn,
+              source: 'ambush_fire',
+              spotterUnitId: unit.uid ?? null
+            });
+          }
+          if (thr.isRpgAmbush && watcher.maxRpgAmmo != null) {
+            watcher.rpgAmmo = Math.max(0, (watcher.rpgAmmo ?? 0) - 1);
+          } else if (watcher.ammo !== null && watcher.ammo !== undefined) {
             watcher.ammo = Math.max(0, watcher.ammo - 1);
           }
 
@@ -2187,9 +2508,17 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           const apPen = thr.apPenalty || 1;
           unit.hp = Math.max(0, unit.hp - rawDmg);
           const dmg = Math.max(0, hpBefore - unit.hp);
-          apLeft = Math.max(0, Math.round((apLeft - apPen) * 100) / 100);
+          if (thr.isRpgAmbush) {
+            apLeft = 0;
+            unit.ap = 0;
+          } else {
+            apLeft = Math.max(0, Math.round((apLeft - apPen) * 100) / 100);
+          }
           overwatchTriggered = true;
           overwatchDamage += dmg;
+          if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
+            unit.infantryMoveLockedThisTurn = true;
+          }
 
           if (state.stats) {
             state.stats.overwatchShots = (state.stats.overwatchShots || 0) + 1;
@@ -2232,6 +2561,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             hpAfter: unit.hp,
             apLost: apPen,
             wasHidden: watcherWasHidden,
+            isRpgAmbush: Boolean(thr.isRpgAmbush),
+            hitArc: thr.isRpgAmbush ? 'flank' : null,
+            flankHit: Boolean(thr.isRpgAmbush),
             killed: owKilled
           });
 
@@ -2246,8 +2578,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
             watcher.team
           );
 
-          if (owKilled) {
-            haltReason = watcherWasHidden ? 'ambush' : 'suppressed';
+          if (owKilled || thr.isRpgAmbush) {
+            haltReason = (watcherWasHidden || thr.isRpgAmbush) ? 'ambush' : 'suppressed';
             break;
           }
         }
@@ -2287,6 +2619,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       }
       if (spottedAmbush) {
         haltReason = 'ambush';
+        if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
+          unit.infantryMoveLockedThisTurn = true;
+        }
         break;
       }
     }
@@ -2311,6 +2646,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   unit.ap = apLeft;
   trimUnusableFractionalAp(state, unit);
   const actualCost = Math.max(0, Math.round((startAp - unit.ap) * 100) / 100);
+  unit.moveApSpentThisTurn = Math.round(((Number(unit.moveApSpentThisTurn) || 0) + actualCost) * 100) / 100;
 
   // Mud thaw bogging roll if surviving unit ended on non-road ground
   if (unit.alive && !killed && !mineTriggered && state.weather === 'mud_thaw') {
@@ -2386,50 +2722,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   }
   updateRerBearings(state);
   MapEngine.updateFogForMovedUnit(state, unit);
-  // Keep moving unit's concealment up-to-date for opposing observers without repainting opponent's static fog grid
-  if (unit.alive && unit.embarkedInId === null) {
-    const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
-    const tileNow = getTile(state, unit.x, unit.y);
-    const rawCovC = tileNow ? (TERRAIN[tileNow.type]?.concealment ?? 0) : 0;
-    const covC = tileNow?.felledTrees ? Math.max(0, rawCovC - 1) : rawCovC;
-    const uStealth = uType?.signature?.stealth ?? 3;
-    const isFootInForest = Boolean(tileNow?.type === 'forest' && !tileNow.felledTrees && uType?.chassis === 'foot');
-    const isNightNow = (state.timeOfDay || 'day') === 'night';
-    const hideDist = isNightNow ? 1 : 2;
-    const canStealthHere = isFootInForest || (covC >= (isNightNow ? 1 : 2) && uStealth >= (isNightNow ? 4 : 5));
-    if (!unit.concealedFor) unit.concealedFor = { player: false, enemy: false };
-    if (!canStealthHere || uType?.staticObj) {
-      unit.concealedFor[oppTeam] = false;
-    } else {
-      const inOppSpottedZone = (state.spottedTiles || []).some(
-        (sz) => sz && sz.team === oppTeam && manhattanDist(sz.x, sz.y, unit.x, unit.y) <= sz.radius
-      );
-      let exposedByOpp = inOppSpottedZone;
-      if (!exposedByOpp) {
-        for (let oi = 0; oi < unitsArr.length; oi++) {
-          const ou = unitsArr[oi];
-          if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId !== null) continue;
-          const dOpp = Math.abs(ou.x - unit.x) + Math.abs(ou.y - unit.y);
-          if (dOpp <= hideDist) {
-            exposedByOpp = true;
-            break;
-          }
-          const oDef = getUnitType(ou.typeId);
-          if ((oDef?.category === 'recon' || oDef?.abilities?.includes('recon_drone')) && dOpp <= (oDef.vision || 4)) {
-            exposedByOpp = true;
-            break;
-          }
-        }
-      }
-      if (!exposedByOpp) {
-        // Entering forest / deep concealment unspotted clears stale open-ground spotted flag
-        unit.spotted = false;
-        unit.concealedFor[oppTeam] = true;
-      } else {
-        unit.concealedFor[oppTeam] = false;
-      }
-    }
-  }
+  _refreshUnitConcealmentAfterMove(state, unit, uType);
   updateIntelContacts(state);
   syncUnitTacticalStatuses(state);
 
@@ -2471,6 +2764,235 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     killed,
     evacuated,
     hqCaptured
+  };
+}
+
+function _refreshUnitConcealmentAfterMove(state, unit, uType) {
+  if (!state || !unit || !unit.alive || unit.embarkedInId !== null) return;
+  const oppTeam = unit.team === 'player' ? 'enemy' : 'player';
+  const tileNow = getTile(state, unit.x, unit.y);
+  const rawCovC = tileNow ? (TERRAIN[tileNow.type]?.concealment ?? 0) : 0;
+  const covC = tileNow?.felledTrees ? Math.max(0, rawCovC - 1) : rawCovC;
+  const uStealth = uType?.signature?.stealth ?? 3;
+  const isFootInForest = Boolean(tileNow?.type === 'forest' && !tileNow.felledTrees && uType?.chassis === 'foot');
+  const isNightNow = (state.timeOfDay || 'day') === 'night';
+  const hideDist = isNightNow ? 1 : 2;
+  const canStealthHere = isFootInForest || (covC >= (isNightNow ? 1 : 2) && uStealth >= (isNightNow ? 4 : 5));
+  if (!unit.concealedFor) unit.concealedFor = { player: false, enemy: false };
+  if (!canStealthHere || uType?.staticObj) {
+    unit.concealedFor[oppTeam] = false;
+    return;
+  }
+  const inOppSpottedZone = (state.spottedTiles || []).some(
+    (sz) => sz && sz.team === oppTeam && manhattanDist(sz.x, sz.y, unit.x, unit.y) <= sz.radius
+  );
+  let exposedByOpp = inOppSpottedZone;
+  if (!exposedByOpp) {
+    const unitsArr = state.units || [];
+    for (let oi = 0; oi < unitsArr.length; oi++) {
+      const ou = unitsArr[oi];
+      if (!ou || !ou.alive || ou.team !== oppTeam || ou.embarkedInId !== null) continue;
+      const dOpp = Math.abs(ou.x - unit.x) + Math.abs(ou.y - unit.y);
+      if (dOpp <= hideDist) {
+        exposedByOpp = true;
+        break;
+      }
+      const oDef = getUnitType(ou.typeId);
+      if ((oDef?.category === 'recon' || oDef?.abilities?.includes('recon_drone')) && dOpp <= (oDef.vision || 4)) {
+        exposedByOpp = true;
+        break;
+      }
+    }
+  }
+  if (!exposedByOpp) {
+    unit.spotted = false;
+    unit.concealedFor[oppTeam] = true;
+  } else {
+    unit.concealedFor[oppTeam] = false;
+  }
+}
+
+/**
+ * Pure validator for adjacent friendly unit rotation (position swap).
+ * Checks team parity, alive/non-embarked/non-static/non-immobilized status, 8-way adjacency
+ * (orthogonal or diagonal: Chebyshev distance === 1), mutual tile passability via MapEngine.getStepCost,
+ * and sufficient AP for both units' step costs.
+ * @param {object} state
+ * @param {object} unitA
+ * @param {object} unitB
+ * @returns {{ ok: boolean, reason: string|null, reasonKey: string|null, costA: number, costB: number }}
+ */
+export function canSwapUnits(state, unitA, unitB) {
+  if (!state || !unitA || !unitB || !unitA.alive || !unitB.alive) {
+    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
+  }
+  if (unitA.uid === unitB.uid || unitA.team !== unitB.team) {
+    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
+  }
+  if (unitA.embarkedInId !== null || unitB.embarkedInId !== null) {
+    return { ok: false, reason: 'embarked', reasonKey: 'swap.err_embarked', costA: Infinity, costB: Infinity };
+  }
+  const defA = getUnitType(unitA.typeId);
+  const defB = getUnitType(unitB.typeId);
+  if (
+    !defA || !defB ||
+    defA.staticObj || defB.staticObj ||
+    (unitA.maxAp || 0) <= 0 || (unitB.maxAp || 0) <= 0
+  ) {
+    return { ok: false, reason: 'static', reasonKey: 'swap.err_static', costA: Infinity, costB: Infinity };
+  }
+  if (unitA.status === 'immobilized' || unitB.status === 'immobilized') {
+    return { ok: false, reason: 'immobilized', reasonKey: 'swap.err_immobilized', costA: Infinity, costB: Infinity };
+  }
+  if (unitA.swappedThisTurn || unitB.swappedThisTurn) {
+    return { ok: false, reason: 'already_swapped', reasonKey: 'swap.err_already_swapped', costA: Infinity, costB: Infinity };
+  }
+  if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
+    return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
+  }
+  const chebDist = Math.max(Math.abs(unitA.x - unitB.x), Math.abs(unitA.y - unitB.y));
+  if (chebDist !== 1) {
+    return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA: Infinity, costB: Infinity };
+  }
+
+  const costA = MapEngine.getStepCost(state, unitA, unitA.x, unitA.y, unitB.x, unitB.y);
+  const costB = MapEngine.getStepCost(state, unitB, unitB.x, unitB.y, unitA.x, unitA.y);
+  if (!Number.isFinite(costA) || !Number.isFinite(costB)) {
+    return { ok: false, reason: 'impassable', reasonKey: 'swap.err_impassable', costA, costB };
+  }
+  if ((unitA.ap || 0) + 1e-6 < costA || (unitB.ap || 0) + 1e-6 < costB) {
+    return { ok: false, reason: 'no_ap', reasonKey: 'swap.err_no_ap', costA, costB };
+  }
+
+  return { ok: true, reason: null, reasonKey: null, costA, costB };
+}
+
+/**
+ * Pure deterministic rotation (atomic position swap) between two adjacent friendly units.
+ * Safely updates coordinates, AP, building/ruins garrison auto-cover, EW zones, supply, fog of war,
+ * concealment, RER bearings, and tactical statuses without ever leaving two units on one tile.
+ * @param {object} state
+ * @param {object} unitA
+ * @param {object} unitB
+ * @returns {object}
+ */
+export function swapUnits(state, unitA, unitB) {
+  const check = canSwapUnits(state, unitA, unitB);
+  if (!check.ok) {
+    return {
+      ok: false,
+      reason: check.reason,
+      reasonKey: check.reasonKey,
+      unitAId: unitA?.uid ?? null,
+      unitBId: unitB?.uid ?? null,
+      costA: check.costA,
+      costB: check.costB,
+      fromA: null,
+      toA: null,
+      fromB: null,
+      toB: null,
+      pathA: [],
+      pathB: []
+    };
+  }
+
+  const ax = unitA.x;
+  const ay = unitA.y;
+  const bx = unitB.x;
+  const by = unitB.y;
+  const costA = check.costA;
+  const costB = check.costB;
+  const defA = getUnitType(unitA.typeId);
+  const defB = getUnitType(unitB.typeId);
+
+  // Atomic coordinate exchange (never leaves duplicate tile occupancy)
+  unitA.x = bx;
+  unitA.y = by;
+  unitB.x = ax;
+  unitB.y = ay;
+
+  // Exact AP deduction for each unit's step onto partner's tile
+  unitA.ap = Math.max(0, Math.round(((unitA.ap || 0) - costA) * 100) / 100);
+  unitB.ap = Math.max(0, Math.round(((unitB.ap || 0) - costB) * 100) / 100);
+
+  unitA.moved = true;
+  unitA.didActionThisTurn = true;
+  unitA.swappedThisTurn = true;
+  unitA.entrenched = false;
+
+  unitB.moved = true;
+  unitB.didActionThisTurn = true;
+  unitB.swappedThisTurn = true;
+  unitB.entrenched = false;
+
+  const pair = [
+    [unitA, defA],
+    [unitB, defB]
+  ];
+  for (let i = 0; i < pair.length; i++) {
+    const u = pair[i][0];
+    const def = pair[i][1];
+    const finalTile = getTile(state, u.x, u.y);
+    if (
+      finalTile &&
+      (finalTile.type === 'building' || finalTile.type === 'ruins') &&
+      (u.typeId === 'inf' || u.typeId === 'ass' || def?.category === 'infantry')
+    ) {
+      u.entrenched = true;
+    }
+    if (u.ewActive && Array.isArray(state.ewZones)) {
+      const ewZone = state.ewZones.find((z) => z && (z.unitId === u.uid || z.unitUid === u.uid));
+      if (ewZone) {
+        ewZone.x = u.x;
+        ewZone.y = u.y;
+      }
+    }
+    if (u.hasWounded) {
+      tryAutoEvacuateWounded(state, u);
+    }
+    if (u.typeId === 'supply_truck' || u.typeId === 'apc' || u.typeId === 'hel') {
+      checkAdjacentEvacuationsForCarrier(state, u);
+    }
+    if (u.typeId === 'eng' || (Array.isArray(u.attachments) && u.attachments.length > 0)) {
+      detectNearbyMines(state, u.team);
+    }
+    if (u.typeId === 'supply_truck' || u.typeId === 'hq_bunker') {
+      MapEngine.updateSupplyLines(state, u.team);
+    } else {
+      MapEngine.updateUnitSupplyQuick(state, u);
+    }
+    MapEngine.updateFogForMovedUnit(state, u);
+    _refreshUnitConcealmentAfterMove(state, u, def);
+  }
+
+  updateRerBearings(state);
+  updateIntelContacts(state);
+  syncUnitTacticalStatuses(state);
+
+  addSummaryEvent(
+    state,
+    'summary.units_swapped',
+    {
+      unitA: defA?.nameKey || unitA.typeId,
+      unitB: defB?.nameKey || unitB.typeId
+    },
+    unitA.team
+  );
+
+  return {
+    ok: true,
+    reason: null,
+    reasonKey: null,
+    unitAId: unitA.uid,
+    unitBId: unitB.uid,
+    costA,
+    costB,
+    fromA: { x: ax, y: ay },
+    toA: { x: bx, y: by },
+    fromB: { x: bx, y: by },
+    toB: { x: ax, y: ay },
+    pathA: [{ x: ax, y: ay }, { x: bx, y: by }],
+    pathB: [{ x: bx, y: by }, { x: ax, y: ay }]
   };
 }
 
@@ -2840,6 +3362,14 @@ export function resupplyUnit(state, truckUnit, targetUnit) {
   if (targetUnit.maxAmmo !== null && targetUnit.ammo < targetUnit.maxAmmo) {
     ammoRestored = targetUnit.maxAmmo - targetUnit.ammo;
     targetUnit.ammo = targetUnit.maxAmmo;
+  }
+  if (targetUnit.maxGrenadeAmmo != null && (targetUnit.grenadeAmmo ?? 0) < targetUnit.maxGrenadeAmmo) {
+    ammoRestored += targetUnit.maxGrenadeAmmo - (targetUnit.grenadeAmmo ?? 0);
+    targetUnit.grenadeAmmo = targetUnit.maxGrenadeAmmo;
+  }
+  if (targetUnit.maxRpgAmmo != null && (targetUnit.rpgAmmo ?? 0) < targetUnit.maxRpgAmmo) {
+    ammoRestored += targetUnit.maxRpgAmmo - (targetUnit.rpgAmmo ?? 0);
+    targetUnit.rpgAmmo = targetUnit.maxRpgAmmo;
   }
   if (targetUnit.maxBattery !== null && targetUnit.battery < targetUnit.maxBattery) {
     batteryRestored = targetUnit.maxBattery - targetUnit.battery;
@@ -3772,6 +4302,14 @@ export function startTeamTurn(state, team) {
     const timeDef = TIME_OF_DAY[timeSync.next] || TIME_OF_DAY.day;
     addSummaryEvent(state, 'summary.time_changed', { time: timeDef.nameKey, timeKey: timeDef.nameKey }, 'player');
   }
+  const stormSync = syncAshStormState(state);
+  if (stormSync.changed && team === 'player') {
+    if (stormSync.next.phase === 'warning') {
+      addSummaryEvent(state, 'summary.ash_storm_warning', { turns: stormSync.next.turnsUntil }, 'player');
+    } else if (stormSync.next.phase === 'active') {
+      addSummaryEvent(state, 'summary.ash_storm_active', { turns: stormSync.next.turnsRemaining }, 'player');
+    }
+  }
 
   // Decrement HQ support cooldowns starting from Turn 2 (preserve initial Turn-1 cooldowns on Arty/Missile!)
   if ((state.turn || 1) > 1) {
@@ -3795,7 +4333,7 @@ export function startTeamTurn(state, team) {
     const curTurnCb = state.turn || 1;
     state.cbSignatures = state.cbSignatures.filter((sig) => sig && curTurnCb <= (sig.expiresTurn ?? curTurnCb));
   }
-  // Expire this team's smoke screens after 1 full round
+  // Expire this team's smoke screens & illumination flares after their 2-turn duration
   let smokeExpired = false;
   if (Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0) {
     const curTurn = state.turn || 1;
@@ -3805,13 +4343,52 @@ export function startTeamTurn(state, team) {
     );
     smokeExpired = state.smokeTiles.length !== prevLen;
   }
+  if (Array.isArray(state.flareTiles) && state.flareTiles.length > 0) {
+    const curTurn = state.turn || 1;
+    state.flareTiles = state.flareTiles.filter(
+      (f) => f && !(f.team === team && curTurn >= (f.expiresTurn ?? curTurn))
+    );
+  }
+  const sustainPassivePlayerEw =
+    team === 'player' &&
+    !state.scenario?.isTutorial &&
+    !state.scenario?.isPuzzle;
   for (const u of getAliveUnits(state)) {
     // Every turn transition refreshes reactive Overwatch quota (1 shot per enemy turn)
     u.overwatchUsedThisTurn = false;
     if (u.team === team) {
-      u.ewActive = false;
+      if (sustainPassivePlayerEw && u.typeId === 'ew' && (u.battery == null || u.battery > 0)) {
+        u.ewActive = true;
+        const ewDef = getUnitType(u.typeId);
+        const r = ewDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+        if (!Array.isArray(state.ewZones)) state.ewZones = [];
+        state.ewZones.push({
+          unitUid: u.uid,
+          unitId: u.uid,
+          team: 'player',
+          x: u.x,
+          y: u.y,
+          radius: r,
+          turn: state.turn || 1,
+          turnsLeft: 2,
+          active: true
+        });
+      } else {
+        u.ewActive = false;
+      }
+      u.swappedThisTurn = false;
+      if ((state.turn || 1) >= 2 && !getUnitType(u.typeId)?.staticObj) {
+        // Cleanly clear previous-turn «Оборона» / active overwatch stance at the start of the team's new turn
+        u.entrenched = false;
+        u.overwatchReady = false;
+        u.overwatch = false;
+        u.ambushMode = false;
+      }
       if ((state.turn || 1) > 1 && (u.smokeCooldown || 0) > 0) {
         u.smokeCooldown = Math.max(0, u.smokeCooldown - 1);
+      }
+      if ((state.turn || 1) > 1 && (u.flareCooldown || 0) > 0) {
+        u.flareCooldown = Math.max(0, u.flareCooldown - 1);
       }
     }
   }
@@ -3882,6 +4459,91 @@ export function startTeamTurn(state, team) {
       }
     }
 
+    // Clear per-turn crossfire incoming fire vectors at start of team turn
+    unit.fireVectorsThisTurn = [];
+
+    // Step 5: Critical Wound 2-turn stabilization countdown (player infantry incapacitated until stabilized by adjacent ally!)
+    if (unit.critWounded) {
+      unit.critWoundTurns = Math.max(0, (unit.critWoundTurns ?? 2) - 1);
+      if (unit.critWoundTurns <= 0) {
+        unit.hp = 0;
+        unit.alive = false;
+        unit.critWounded = false;
+        state.lastTurnDamageEvents.push({
+          type: 'damage',
+          x: unit.x,
+          y: unit.y,
+          amount: 1,
+          killed: true,
+          targetId: unit.uid,
+          reason: 'crit_wound_expired'
+        });
+        addSummaryEvent(
+          state,
+          'summary.crit_wound_lost',
+          { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId },
+          unit.team
+        );
+        // Nearby allies suffer morale shock on losing a critically wounded squadmate
+        for (const ally of state.units) {
+          if (!ally || !ally.alive || ally.uid === unit.uid || ally.team !== unit.team) continue;
+          if (Math.abs(ally.x - unit.x) + Math.abs(ally.y - unit.y) <= 3) {
+            adjustUnitMorale(state, ally, -18);
+          }
+        }
+        handleCarrierDestroyedCargo(state, unit);
+        continue;
+      }
+      unit.ap = 0;
+      unit.acted = true;
+      unit.moved = true;
+      unit.status = 'immobilized';
+      unit.suppressed = true;
+      continue;
+    }
+
+    // Step 5: Active Bleeding tick at turn start (stopped by Bandage action for 1 AP)
+    if (unit.bleeding && !uType?.staticObj) {
+      const bTick = Math.max(6, Math.round(unit.bleedDamage || Math.round(unit.maxHp * 0.10)));
+      unit.hp = Math.max(0, unit.hp - bTick);
+      state.lastTurnDamageEvents.push({
+        type: 'damage',
+        x: unit.x,
+        y: unit.y,
+        amount: bTick,
+        killed: unit.hp <= 0,
+        targetId: unit.uid,
+        reason: 'bleeding_tick'
+      });
+      addSummaryEvent(
+        state,
+        'summary.bleed_tick',
+        { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId, damage: bTick },
+        unit.team
+      );
+      adjustUnitMorale(state, unit, -5);
+      if (unit.hp <= 0) {
+        if (unit.team === 'player' && uType?.chassis === 'foot' && !unit.critWounded) {
+          unit.hp = 1;
+          unit.critWounded = true;
+          unit.critWoundTurns = 2;
+          unit.bleeding = false;
+          unit.bleedDamage = 0;
+          unit.ap = 0;
+          unit.acted = true;
+          unit.moved = true;
+          unit.status = 'immobilized';
+          unit.suppressed = true;
+          addSummaryEvent(state, 'summary.crit_wounded', { unit: uType?.nameKey || unit.typeId, unitKey: uType?.nameKey || unit.typeId }, unit.team);
+          continue;
+        }
+        unit.alive = false;
+        unit.bleeding = false;
+        handleCarrierDestroyedCargo(state, unit);
+        continue;
+      }
+    }
+
     // Golden Hour ("300-e") evacuation check & timer countdown
     if (unit.hasWounded) {
       const evacRes = tryAutoEvacuateWounded(state, unit);
@@ -3929,7 +4591,22 @@ export function startTeamTurn(state, team) {
     }
 
     // Process temporary suppressed / concussed / immobilized lifecycle
-    if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
+    let consumeSuppressedTurnsPenalty = 0;
+    if ((unit.suppressedTurns || 0) > 0) {
+      consumeSuppressedTurnsPenalty = unit.suppressedApPenalty || GAME_CONSTANTS.SUPPRESSED_AP_PENALTY || 2;
+      unit.suppressedTurns = Math.max(0, (unit.suppressedTurns || 0) - 1);
+      if (unit.suppressedTurns === 0) {
+        unit.suppressedApPenalty = 0;
+        if (unit.status === 'suppressed') {
+          unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+        }
+        unit.suppressed = false;
+        delete unit._recoverTurn;
+      } else {
+        unit.status = 'suppressed';
+        unit.suppressed = true;
+      }
+    } else if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
       if (unit._recoverTurn && state.turn >= unit._recoverTurn) {
         unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
         unit.suppressed = false;
@@ -3961,32 +4638,46 @@ export function startTeamTurn(state, team) {
     }
 
     // Reset action points with tactical penalties
+    // Stage 2.16a Node 1: Every alive non-incapacitated mobile squad guarantees minTurnStartAp = min(2, maxAp)
+    // at the start of its own turn even after heavy ambush / suppression so squads can always retreat to cover (0/4 paralysis fixed!).
+    const minTurnStartAp = (!uType?.staticObj && (unit.maxAp || 0) > 0) ? Math.min(2, unit.maxAp) : 0;
+    const hadSuppressionAtTurnStart = Boolean(
+      consumeSuppressedTurnsPenalty > 0 ||
+      unit.status === 'suppressed' ||
+      unit.status === 'concussed' ||
+      unit.suppressed
+    );
     let nextAp = unit.maxAp;
-    if (unit.status === 'suppressed') {
+    if (consumeSuppressedTurnsPenalty > 0) {
       nextAp = Math.max(
-        unit.maxAp > 0 ? 1 : 0,
+        minTurnStartAp,
+        nextAp - consumeSuppressedTurnsPenalty
+      );
+    } else if (unit.status === 'suppressed') {
+      nextAp = Math.max(
+        minTurnStartAp,
         nextAp - GAME_CONSTANTS.SUPPRESSED_AP_PENALTY
       );
     } else if (unit.status === 'concussed') {
       nextAp = Math.max(
-        unit.maxAp > 0 ? 1 : 0,
+        minTurnStartAp,
         nextAp - GAME_CONSTANTS.CONCUSSED_AP_PENALTY
       );
     }
     if (unit.hasWounded && unit.maxAp > 0) {
-      nextAp = Math.max(1, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
+      nextAp = Math.max(minTurnStartAp, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
     }
     if (!unit.inSupply && unit.maxAp > 0) {
       const supplyPenalty =
         unit.status === 'exhausted' || (unit.outOfSupplyTurns || 0) >= 2
           ? (GAME_CONSTANTS.EXHAUSTED_AP_PENALTY || 2)
           : GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY;
-      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but non-suppressed combat squads
-      // with maxAp >= 3 still retain 2 AP so they can fire in place instead of freezing permanently at enemy HQ!
-      const minFloor =
-        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded
-          ? 2
-          : 1;
+      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but mobile squads
+      // always retain at least minTurnStartAp so they never freeze permanently at 0 AP!
+      const minFloor = Math.max(
+        minTurnStartAp,
+        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded ? 2 : 1
+      );
       nextAp = Math.max(minFloor, nextAp - supplyPenalty);
     }
     if (unit.status === 'immobilized') {
@@ -3994,6 +4685,35 @@ export function startTeamTurn(state, team) {
       nextAp = Math.min(nextAp, unit.maxAp);
     }
 
+    // Step 5: Squad Morale turn-start recovery (cover + allied proximity) & broken-morale AP penalty
+    if (!uType?.staticObj && !uType?.oneShot && uType?.chassis !== 'air_low' && uType?.chassis !== 'air_high') {
+      const mTile = getTile(state, unit.x, unit.y);
+      const inCoverHere = Boolean(
+        unit.entrenched ||
+        mTile?.hasSandbags ||
+        (mTile && ['building', 'ruins', 'trench', 'bunker', 'barricade'].includes(mTile.type))
+      );
+      let nearAllies = 0;
+      for (const ally of state.units) {
+        if (!ally || !ally.alive || ally.critWounded || ally.uid === unit.uid || ally.team !== unit.team) continue;
+        if (Math.abs(ally.x - unit.x) + Math.abs(ally.y - unit.y) <= 2) nearAllies++;
+      }
+      let moraleDelta = 0;
+      if (inCoverHere) moraleDelta += 8;
+      if (nearAllies > 0) moraleDelta += Math.min(12, nearAllies * 6);
+      if (!unit.suppressed && unit.status !== 'suppressed' && unit.status !== 'concussed') moraleDelta += 4;
+      if (moraleDelta > 0) adjustUnitMorale(state, unit, moraleDelta);
+      else adjustUnitMorale(state, unit, 0);
+      if (unit.moraleState === 'broken' && nextAp > minTurnStartAp) {
+        nextAp = Math.max(minTurnStartAp, nextAp - 1);
+      }
+    }
+
+    if (minTurnStartAp > 0 && nextAp < minTurnStartAp) {
+      nextAp = minTurnStartAp;
+    }
+    unit.turnStartSuppressed = hadSuppressionAtTurnStart;
+    unit.turnStartApPenalty = Math.max(0, (unit.maxAp || 0) - nextAp);
     unit.ap = nextAp;
     // Phase 4: Automatic Drill & Entrench on Skip Turn without Moving!
     // Frontline player ground squads that hold position without moving/acting conduct field cohesion & dig in (+25% drill).
@@ -4016,7 +4736,6 @@ export function startTeamTurn(state, team) {
       const prevDrill = unit.drill || 0;
       const prevPips = getUnitDrillPips(unit).totalPips;
       unit.drill = Math.min(100, prevDrill + DRILL_CONFIG.SKIP_TURN_GAIN);
-      unit.entrenched = true;
       const newPips = getUnitDrillPips(unit).totalPips;
       if (newPips > prevPips) {
         addSummaryEvent(
@@ -4029,7 +4748,10 @@ export function startTeamTurn(state, team) {
     }
 
     unit.acted = false;
+    unit.attacked = false;
     unit.moved = false;
+    unit.moveApSpentThisTurn = 0;
+    unit.infantryMoveLockedThisTurn = false;
     unit.drilledThisTurn = false;
 
     // UAV / electronic battery drain & recharge
@@ -4055,6 +4777,28 @@ export function startTeamTurn(state, team) {
     }
 
     // Step 2 Scarcity: supply_truck cargo (`supplyPool = 6`) is strictly finite for the entire battle (no infinite HQ refill)!
+  }
+
+  // Track stationary consecutive turns for player squads (anti-turtle zeroing-in rule on bakhmut)
+  if (isBakhmutTacticalV2(state) && team === 'enemy') {
+    for (const pu of state.units || []) {
+      if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+      const pDef = getUnitType(pu.typeId);
+      if (!pDef || pDef.staticObj) continue;
+      if (pu.turnStartX === pu.x && pu.turnStartY === pu.y && !pu.moved) {
+        pu.stationaryTurns = (pu.stationaryTurns || 0) + 1;
+      } else {
+        pu.stationaryTurns = 0;
+      }
+      pu.turnStartX = pu.x;
+      pu.turnStartY = pu.y;
+    }
+  } else if (team === 'player') {
+    for (const pu of state.units || []) {
+      if (!pu || !pu.alive || pu.team !== 'player') continue;
+      pu.turnStartX = pu.x;
+      pu.turnStartY = pu.y;
+    }
   }
 
   // Turn-start automatic resupply within 1-2 tiles of HQ (free) or Supply Truck (consumes 1 cargo from finite supplyPool)
@@ -4304,7 +5048,143 @@ export function executeEngineerAction(state, unit, tx, ty, mode) {
     return { ok: true, reasonKey: null, mode, tx, ty, repairedUnitId: target.uid };
   }
 
+  // Step 5: Hell Let Loose Field Engineering — Sandbag Cover & Anti-Personnel Mine (1 AP, limited charges)
+  if (mode === 'engineer_sandbag' || mode === 'engineer_ap_mine') {
+    const chk = canPlaceFieldEngineering(state, unit, tx, ty, mode);
+    if (!chk.ok) return { ok: false, reasonKey: chk.reasonKey || 'hud.mode_normal' };
+    if (mode === 'engineer_sandbag') {
+      tile.hasSandbags = true;
+      tile.sandbagOwner = unit.team;
+      tile.sandbagHp = 45;
+      tile.sandbagYaw = (tx === unit.x && ty === unit.y)
+        ? (unit.team === 'player' ? Math.PI * 0.5 : -Math.PI * 0.5)
+        : Math.atan2(-(ty - unit.y), tx - unit.x);
+      unit.sandbagCharges = Math.max(0, (unit.sandbagCharges || 1) - 1);
+      unit.ap = Math.max(0, unit.ap - 1);
+      unit.acted = true;
+      unit.didActionThisTurn = true;
+      adjustUnitMorale(state, unit, 4);
+      addSummaryEvent(state, 'summary.sandbags_built', { x: tx, y: ty }, unit.team);
+      return { ok: true, reasonKey: null, mode, tx, ty, placed: 'sandbags' };
+    }
+    tile.apMineOwner = unit.team;
+    tile.apMineDetectedBy = [unit.team];
+    tile.apMineDamage = 32;
+    unit.apMineCharges = Math.max(0, (unit.apMineCharges || 1) - 1);
+    unit.ap = Math.max(0, unit.ap - 1);
+    unit.acted = true;
+    unit.didActionThisTurn = true;
+    state.stats.minesLaid = (state.stats.minesLaid || 0) + 1;
+    addSummaryEvent(state, 'summary.ap_mine_laid', { x: tx, y: ty }, unit.team);
+    return { ok: true, reasonKey: null, mode, tx, ty, placed: 'ap_mine' };
+  }
+
   return { ok: false, reasonKey: 'hud.mode_normal' };
+}
+
+/**
+ * Pure deterministic morale clamp & state sync (`steady` >= 70 | `shaken` 40..69 | `broken` < 40).
+ */
+export function adjustUnitMorale(state, unit, delta = 0) {
+  if (!unit) return 100;
+  const cur = Number.isFinite(unit.morale) ? unit.morale : 100;
+  const next = Math.max(0, Math.min(100, Math.round(cur + (delta || 0))));
+  unit.morale = next;
+  unit.moraleState = next >= 70 ? 'steady' : next >= 40 ? 'shaken' : 'broken';
+  return next;
+}
+
+/**
+ * Pure deterministic validator for Field Engineering placement (`engineer_sandbag` | `engineer_ap_mine`).
+ * Drives both 3D green/red preview ribbon and actual execution (1 AP, own or adjacent passable tile).
+ */
+export function canPlaceFieldEngineering(state, unit, tx, ty, mode) {
+  if (!state || !unit || !unit.alive || unit.critWounded || unit.embarkedInId != null) {
+    return { ok: false, reasonKey: 'hud.select_unit' };
+  }
+  if ((unit.ap || 0) < 1 || unit.acted) {
+    return { ok: false, reasonKey: 'hud.no_ap' };
+  }
+  if (!isInBounds(state, tx, ty)) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const dist = Math.abs(unit.x - tx) + Math.abs(unit.y - ty);
+  if (dist > 1) return { ok: false, reasonKey: 'fail.too_far' };
+  const tile = getTile(state, tx, ty);
+  if (!tile) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const validGround = ['grass', 'road', 'crater', 'ruins', 'trench', 'forest'].includes(tile.type);
+  if (!validGround) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const occ = getUnitAt(state, tx, ty);
+  if (occ && occ.uid !== unit.uid) return { ok: false, reasonKey: 'hud.mode_normal' };
+
+  if (mode === 'engineer_sandbag') {
+    if ((unit.sandbagCharges || 0) <= 0) return { ok: false, reasonKey: 'combat.no_sandbags' };
+    if (tile.hasSandbags || tile.type === 'barricade' || tile.type === 'minefield') {
+      return { ok: false, reasonKey: 'hud.mode_normal' };
+    }
+    return { ok: true, reasonKey: null };
+  }
+  if (mode === 'engineer_ap_mine') {
+    if ((unit.apMineCharges || 0) <= 0) return { ok: false, reasonKey: 'combat.no_ap_mines' };
+    if (tile.apMineOwner || tile.type === 'minefield') {
+      return { ok: false, reasonKey: 'hud.mode_normal' };
+    }
+    return { ok: true, reasonKey: null };
+  }
+  return { ok: false, reasonKey: 'hud.mode_normal' };
+}
+
+/**
+ * Step 5: Stop active bleeding via Field Bandage (1 AP, restores +6 HP and +6 morale).
+ */
+export function executeFieldBandage(state, unit) {
+  if (!state || !unit || !unit.alive || unit.critWounded) return { ok: false, reasonKey: 'hud.select_unit' };
+  if (!unit.bleeding) return { ok: false, reasonKey: 'hud.ready' };
+  if ((unit.ap || 0) < 1) return { ok: false, reasonKey: 'hud.no_ap' };
+  if (typeof unit.bandageCharges === 'number' && unit.bandageCharges <= 0) {
+    return { ok: false, reasonKey: 'combat.no_bandages' };
+  }
+  unit.bleeding = false;
+  unit.bleedDamage = 0;
+  if (typeof unit.bandageCharges === 'number') {
+    unit.bandageCharges = Math.max(0, unit.bandageCharges - 1);
+  }
+  const heal = Math.min(6, Math.max(0, (unit.maxHp || 100) - (unit.hp || 0)));
+  unit.hp = Math.min(unit.maxHp || 100, (unit.hp || 1) + heal);
+  unit.ap = Math.max(0, unit.ap - 1);
+  unit.didActionThisTurn = true;
+  adjustUnitMorale(state, unit, 6);
+  addSummaryEvent(state, 'summary.bandaged', { unit: getUnitType(unit.typeId)?.nameKey || unit.typeId }, unit.team);
+  return { ok: true, reasonKey: null, healed: heal, unitId: unit.uid };
+}
+
+/**
+ * Step 5: Stabilize an adjacent critically wounded allied squad before its 2-turn timer expires (1 AP).
+ */
+export function executeFieldStabilize(state, medic, tx, ty) {
+  if (!state || !medic || !medic.alive || medic.critWounded) return { ok: false, reasonKey: 'hud.select_unit' };
+  if ((medic.ap || 0) < 1) return { ok: false, reasonKey: 'hud.no_ap' };
+  if (!isInBounds(state, tx, ty)) return { ok: false, reasonKey: 'hud.mode_normal' };
+  const dist = Math.abs(medic.x - tx) + Math.abs(medic.y - ty);
+  if (dist !== 1) return { ok: false, reasonKey: 'fail.too_far' };
+  const target = getUnitAt(state, tx, ty);
+  if (!target || !target.alive || target.team !== medic.team || !target.critWounded) {
+    return { ok: false, reasonKey: 'hud.mode_normal' };
+  }
+  target.critWounded = false;
+  target.critWoundTurns = 0;
+  target.bleeding = false;
+  target.bleedDamage = 0;
+  const restoredHp = Math.max(15, Math.round((target.maxHp || 100) * 0.25));
+  target.hp = Math.min(target.maxHp || 100, restoredHp);
+  target.status = 'suppressed';
+  target.suppressed = true;
+  target._recoverTurn = (state.turn || 1) + 1;
+  medic.ap = Math.max(0, medic.ap - 1);
+  medic.acted = true;
+  medic.didActionThisTurn = true;
+  adjustUnitMorale(state, medic, 12);
+  adjustUnitMorale(state, target, 18);
+  addSummaryEvent(state, 'summary.stabilized', { unit: getUnitType(target.typeId)?.nameKey || target.typeId }, medic.team);
+  return { ok: true, reasonKey: null, targetId: target.uid, restoredHp };
 }
 
 export function executeDrill(state, unit) {
@@ -4634,6 +5514,114 @@ export function checkAndTriggerMobileReserve(state) {
  * @param {object} [options]
  * @returns {object}
  */
+/**
+ * Pure deterministic veteran carryover: applies saved meta-roster veterans onto newly spawned player squads.
+ * Matches by exact `typeId` first, then by `category` (excluding supply_truck/hq_bunker cross-class).
+ */
+export function applyVeteranRosterCarryover(state, veteranRoster = []) {
+  if (!state || !Array.isArray(veteranRoster) || veteranRoster.length === 0) return 0;
+  if (state.scenario?.isTutorial || state.scenario?.isPuzzle || state.scenarioId === 'training_ground') {
+    return 0;
+  }
+
+  const playerUnits = (state.units || []).filter(
+    (u) => u && u.alive && u.team === 'player' && u.typeId !== 'hq_bunker'
+  );
+  if (!playerUnits.length) return 0;
+
+  const usedRosterIdx = [];
+  const usedCallsigns = [];
+  let appliedCount = 0;
+
+  const assignEntry = (unit, entry, idx) => {
+    usedRosterIdx.push(idx);
+    if (entry.callsignKey) {
+      const baseTag = entry.callsignNum >= 2 ? `${entry.callsignKey}#${entry.callsignNum}` : entry.callsignKey;
+      if (!usedCallsigns.includes(baseTag)) {
+        unit.callsignKey = entry.callsignKey;
+        unit.callsignNum = entry.callsignNum || 0;
+        usedCallsigns.push(baseTag);
+      }
+    }
+    unit.xp = Math.max(unit.xp || 0, Math.floor(Number(entry.xp) || 0));
+    unit.kills = Math.max(unit.kills || 0, Math.floor(Number(entry.kills) || 0));
+    let calcRank = Math.max(unit.veteranRank || 0, Math.floor(Number(entry.veteranRank) || 0));
+    let xpRank = 0;
+    for (const threshold of GAME_CONSTANTS.VETERAN_XP_THRESHOLDS) {
+      if (unit.xp >= threshold) xpRank++;
+    }
+    calcRank = Math.max(calcRank, xpRank);
+    const vetThreshold = GAME_CONSTANTS.VETERAN_KILL_THRESHOLD || 2;
+    unit.isVeteran = Boolean(unit.isVeteran || entry.isVeteran || unit.kills >= vetThreshold || calcRank >= 1);
+    if (unit.isVeteran && calcRank < 1) calcRank = 1;
+    unit.veteranRank = calcRank;
+
+    if (!Array.isArray(unit.traits)) unit.traits = [];
+    if (Array.isArray(entry.traits)) {
+      for (const trId of entry.traits) {
+        const tDef = VETERAN_TRAITS[trId];
+        if (!tDef || unit.traits.includes(trId)) continue;
+        if (unit.traits.length >= (GAME_CONSTANTS.MAX_TRAITS_PER_UNIT || 3)) break;
+        unit.traits.push(trId);
+        if (trId === 'iron_commander' && tDef.maxHpMult) {
+          const bonusHp = Math.round(unit.maxHp * (tDef.maxHpMult - 1));
+          unit.maxHp += bonusHp;
+          unit.hp = Math.min(unit.maxHp, unit.hp + bonusHp);
+        }
+      }
+    }
+    unit.carriedOverVeteran = true;
+    appliedCount += 1;
+  };
+
+  // Pass 1: exact typeId match
+  for (let ui = 0; ui < playerUnits.length; ui++) {
+    const unit = playerUnits[ui];
+    for (let ri = 0; ri < veteranRoster.length; ri++) {
+      if (usedRosterIdx.includes(ri)) continue;
+      const entry = veteranRoster[ri];
+      if (entry && entry.typeId === unit.typeId) {
+        assignEntry(unit, entry, ri);
+        break;
+      }
+    }
+  }
+
+  // Pass 2: same category fallback (except supply_truck)
+  for (let ui = 0; ui < playerUnits.length; ui++) {
+    const unit = playerUnits[ui];
+    if (unit.carriedOverVeteran || unit.typeId === 'supply_truck') continue;
+    const uType = getUnitType(unit.typeId);
+    const cat = uType?.category || null;
+    if (!cat) continue;
+    for (let ri = 0; ri < veteranRoster.length; ri++) {
+      if (usedRosterIdx.includes(ri)) continue;
+      const entry = veteranRoster[ri];
+      if (!entry || entry.typeId === 'supply_truck') continue;
+      const eType = getUnitType(entry.typeId);
+      const eCat = entry.category || eType?.category || null;
+      if (eCat === cat) {
+        assignEntry(unit, entry, ri);
+        break;
+      }
+    }
+  }
+
+  // Re-sync used callsign registry on state so no subsequent unit duplicates a carried-over callsign
+  state._usedSquadCallsigns = [];
+  for (let i = 0; i < playerUnits.length; i++) {
+    const u = playerUnits[i];
+    if (u.callsignKey) {
+      const tag = u.callsignNum >= 2 ? `${u.callsignKey}#${u.callsignNum}` : u.callsignKey;
+      if (!state._usedSquadCallsigns.includes(tag)) {
+        state._usedSquadCallsigns.push(tag);
+      }
+    }
+  }
+
+  return appliedCount;
+}
+
 export function createScenarioBattle(options = {}) {
   const scenarioId = options.scenarioId || 'bakhmut';
   const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
@@ -4647,6 +5635,8 @@ export function createScenarioBattle(options = {}) {
   const state = createInitialState({
     scenarioId,
     operationDifficulty,
+    combatDifficulty: options.combatDifficulty || 'standard',
+    secondaryObjectiveId: options.secondaryObjectiveId || null,
     aiDifficulty: resolvedAiDifficulty,
     hqSupplyBudget: options.hqSupplyBudget,
     weather: options.weather,
@@ -4691,12 +5681,61 @@ export function createScenarioBattle(options = {}) {
     lockEnemyRoster: Boolean(Array.isArray(options.enemySelection) && options.enemySelection.length > 0)
   });
 
+  if (Array.isArray(options.veteranRoster) && options.veteranRoster.length > 0) {
+    applyVeteranRosterCarryover(state, options.veteranRoster);
+  }
+
+  initSecondaryObjective(state, options.secondaryObjectiveId || null);
+
   startTeamTurn(state, 'player');
   return state;
 }
 
+export function unitNeedsAmmoResupply(unit) {
+  if (!unit || !unit.alive || unit.embarkedInId != null) return false;
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+  if (unit.maxAmmo != null && unit.maxAmmo > 0 && (unit.ammo ?? 0) < unit.maxAmmo) return true;
+  if (unit.maxGrenadeAmmo != null && unit.maxGrenadeAmmo > 0 && (unit.grenadeAmmo ?? 0) < unit.maxGrenadeAmmo) return true;
+  if (unit.maxRpgAmmo != null && unit.maxRpgAmmo > 0 && (unit.rpgAmmo ?? 0) < unit.maxRpgAmmo) return true;
+  return false;
+}
+
+export function refillUnitAmmoFull(unit) {
+  if (!unit || !unit.alive) return { restored: 0, main: 0, grenade: 0, rpg: 0, battery: 0 };
+  let main = 0;
+  let grenade = 0;
+  let rpg = 0;
+  let battery = 0;
+  if (unit.maxAmmo != null && unit.maxAmmo > 0 && (unit.ammo ?? 0) < unit.maxAmmo) {
+    main = unit.maxAmmo - (unit.ammo ?? 0);
+    unit.ammo = unit.maxAmmo;
+  }
+  if (unit.maxGrenadeAmmo != null && unit.maxGrenadeAmmo > 0 && (unit.grenadeAmmo ?? 0) < unit.maxGrenadeAmmo) {
+    grenade = unit.maxGrenadeAmmo - (unit.grenadeAmmo ?? 0);
+    unit.grenadeAmmo = unit.maxGrenadeAmmo;
+  }
+  if (unit.maxRpgAmmo != null && unit.maxRpgAmmo > 0 && (unit.rpgAmmo ?? 0) < unit.maxRpgAmmo) {
+    rpg = unit.maxRpgAmmo - (unit.rpgAmmo ?? 0);
+    unit.rpgAmmo = unit.maxRpgAmmo;
+  }
+  if (unit.maxBattery != null && unit.maxBattery > 0 && (unit.battery ?? 0) < unit.maxBattery) {
+    battery = unit.maxBattery - (unit.battery ?? 0);
+    unit.battery = unit.maxBattery;
+  }
+  return { restored: main + grenade + rpg + battery, main, grenade, rpg, battery };
+}
+
+export function isPassiveUntouchedEw(unit) {
+  if (!unit || !unit.alive || unit.typeId !== 'ew') return false;
+  const ap = Number(unit.ap) || 0;
+  const maxAp = Number(unit.maxAp) || 0;
+  return maxAp > 0 && ap >= maxAp - 1e-6 && !unit.moved && !unit.acted && !unit.didActionThisTurn;
+}
+
 export const UnitManager = Object.freeze({
   createScenarioBattle,
+  applyVeteranRosterCarryover,
   applyOperationDifficultyToRosters,
   createUnit,
   assignUnitCallsign,
@@ -4704,13 +5743,20 @@ export const UnitManager = Object.freeze({
   spawnScenarioForces,
   checkAndTriggerMobileReserve,
   syncUnitTacticalStatuses,
+  canUnitActivateDefend,
+  syncArmorFireLanes,
   moveUnit,
+  canSwapUnits,
+  swapUnits,
   trimUnusableFractionalAp,
   deployParatrooper,
   embarkUnit,
   disembarkUnit,
   resupplyUnit,
   resupplyArea,
+  unitNeedsAmmoResupply,
+  refillUnitAmmoFull,
+  isPassiveUntouchedEw,
   awardXp,
   executeDrill,
   advanceBridgeheadStage,
@@ -4721,6 +5767,10 @@ export const UnitManager = Object.freeze({
   endTeamTurn,
   startTeamTurn,
   executeEngineerAction,
+  canPlaceFieldEngineering,
+  executeFieldBandage,
+  executeFieldStabilize,
+  adjustUnitMorale,
   detectNearbyMines,
   generateCommanderPool,
   rerollCommanderPool,

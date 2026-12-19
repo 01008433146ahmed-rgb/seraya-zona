@@ -4,7 +4,7 @@
 // Cruise Missiles, Recon Satellites, Attack Helicopters & Heavy Bombers.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerUnitRigBuilder } from './unitCatalog3d.js';
 
 const DARK_METAL = [0.12, 0.13, 0.15];
@@ -26,9 +26,11 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   const base = new MeshBuilder3D();
   // Natural crescent earthen foxhole berm blending smoothly into battlefield soil
   base.addSlopedEarthBerm(-0.08, 0.0, -0.04, 0.42, 0.84, 0.16, Math.PI * 0.45, Math.PI * 1.65, 12, [0.21, 0.17, 0.12]);
-  // Interlocking rounded sandbags protecting operators
-  base.addSandbagRow(-0.56, 0.0, 0.44, 0.50, 0.44, 5, 2, SANDBAG, 0.054);
-  base.addSandbagRow(0.50, 0.0, 0.44, 0.56, -0.22, 3, 2, SANDBAG, 0.054);
+  // Clean low concrete curb blocks protecting operators (0 street sandbags!)
+  const concCurb = [0.34, 0.35, 0.34];
+  const concBase = [0.25, 0.26, 0.26];
+  base.addBeveledBox(-0.04, 0.085, 0.44, 0.88, 0.17, 0.15, concCurb, 0.014, { sideBotCol: concBase, spec: 0.12 });
+  base.addBeveledBox(0.52, 0.085, 0.10, 0.15, 0.17, 0.52, concCurb, 0.014, { sideBotCol: concBase, spec: 0.12 });
 
   // Two sculpted modern UAV operators leaning forward over RC transmitter / rugged tablet
   base.addSoldier3D(0.18, 0.0, 0.14, -0.35, pal, { scale: 0.96, pose: 'fpv_op' });
@@ -107,72 +109,377 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
   ];
 }
 
-// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter (Contoured Tapered Carbon Frame,
-//           Smooth Nose Camera, Sculpted Lathe PG-7V Warhead & Motion-Blur Rotor Discs!) ──
+// ── 1 & 2. Realistic 7"-10" Frontline FPV Quadcopter & Stage 5.7 Variant 3 Fiber-Optic FPV Crew ──
+// Compact low concrete-block & sandbag cover with sloped matte dark-olive-grey canopy on 4 slender dark corner posts
+// (completely open on all 4 sides for 360° visibility!), strictly 2 crouched operators (pilot in FPV goggles + loader at spool rack),
+// separate `fiber_crew_legs` sub-mesh for matte crimson X-ray strictly on hidden legs behind blocks/sandbags,
+// front launch crate-pedestal with hovering dark FPV drone (~0.40m above crate, spinning dark rotor discs + gentle sinusoidal bob),
+// and natural 5-segment matte-grey fiber thread connecting drone to spool rack (0 glow, 0 neon, 0 GC).
 
-function buildFpvRig(pal, isFiber = false) {
-  const nodes = buildUavCrewBaseNodes(pal, isFiber ? 'fpv_fiber' : 'fpv');
+function addFiberCrouchedOperator(upperMb, legsMb, cx, cz, yaw, pal, opts = {}) {
+  const s = opts.scale ?? 0.94;
+  const c = Math.cos(yaw);
+  const sn = Math.sin(yaw);
+  const toL = (lx, ly, lz) => [cx + lx * c + lz * sn, ly, cz - lx * sn + lz * c];
 
-  const drone = new MeshBuilder3D();
-  // Contoured tapered carbon X-frame arms (smooth capsules radiating from central fuselage deck)
-  const armTips = [[0.195, 0.195], [-0.195, 0.195], [0.195, -0.195], [-0.195, -0.195]];
-  for (const [mx, mz] of armTips) {
-    drone.addSmoothCapsule([mx * 0.22, 0.0, mz * 0.22], [mx, 0.008, mz], 0.014, 0.009, 6, CARBON, { spec: 0.40, heat: 0.46 });
-    // Brushless motor bell housing
-    drone.addCylinder(mx, 0.022, mz, 0.022, 0.024, 0.032, 'y', 10, DARK_METAL, { spec: 0.55, heat: 0.94 });
+  const uni = pal.uniform || [0.18, 0.20, 0.15];
+  const uniDark = shadeCol(uni, 0.78);
+  const vest = shadeCol(uni, 0.70);
+  const helm = pal.helmet || [0.11, 0.13, 0.10];
+  const boot = [0.055, 0.058, 0.062];
+  const skin = [0.58, 0.47, 0.39];
+
+  // Legs strictly grounded at y = 0.0 -> minY = 0.000
+  const legOffZ = 0.060 * s;
+  const kneeY = 0.152 * s;
+  const hipY = 0.248 * s;
+  for (const side of [-1, 1]) {
+    const lz = side * legOffZ;
+    const isRear = side === 1;
+    const footX = isRear ? -0.10 * s : 0.06 * s;
+    const kneeX = isRear ? 0.01 * s : 0.105 * s;
+    const [bx, by, bz] = toL(footX, 0.027 * s, lz);
+    legsMb.addBox(bx, by, bz, 0.102 * s, 0.054 * s, 0.046 * s, boot, { rotY: yaw, spec: 0.06 });
+    legsMb.addSmoothCapsule(toL(footX, 0.050 * s, lz), toL(kneeX, kneeY, lz), 0.029 * s, 0.033 * s, 5, uniDark, { spec: 0.04, heat: 0.62 });
+    legsMb.addSmoothCapsule(toL(kneeX, kneeY, lz), toL(-0.02 * s, hipY, lz * 0.80), 0.034 * s, 0.038 * s, 5, uni, { spec: 0.04, heat: 0.68 });
   }
-  // Dual streamlined carbon deck plates + protective side camera cage plates
-  drone.addBeveledBox(0, 0.010, 0, 0.21, 0.012, 0.092, CARBON, 0.005, { spec: 0.38 });
-  drone.addBeveledBox(-0.01, 0.044, 0, 0.18, 0.010, 0.082, CARBON, 0.004, { spec: 0.38 });
-  // Smoothly sculpted top-mounted 6S LiPo battery pack + black velcro straps
-  drone.addSmoothEllipsoid(-0.02, 0.072, 0, 0.082, 0.028, 0.038, [0.13, 0.14, 0.16], { rings: 5, segs: 8, spec: 0.30, heat: 0.82 });
-  drone.addBox( 0.01, 0.072, 0, 0.014, 0.056, 0.074, [0.05, 0.05, 0.06]);
-  drone.addBox(-0.05, 0.072, 0, 0.014, 0.056, 0.074, [0.05, 0.05, 0.06]);
-  // Rounded nose FPV camera pod + dark glass wide-angle lens
-  drone.addSmoothEllipsoid(0.105, 0.032, 0, 0.024, 0.022, 0.022, DARK_METAL, { rings: 5, segs: 8, spec: 0.65, heat: 0.65 });
-  drone.addSmoothEllipsoid(0.125, 0.032, 0, 0.008, 0.015, 0.015, GLASS, { rings: 4, segs: 8, spec: 0.92 });
-  if (isFiber) {
-    // Smooth cylindrical fiber-optic canister tube mounted aft
-    const tubeProf = [[-0.08, 0.022], [-0.06, 0.036], [0.06, 0.036], [0.075, 0.020]];
-    drone.addLathe(-0.15, 0.034, 0, tubeProf, 'x', 10, [0.18, 0.44, 0.56], { spec: 0.52, heat: 0.42 });
-  } else {
-    drone.addSmoothCapsule([-0.10, 0.04, 0], [-0.17, 0.11, 0], 0.004, 0.004, 5, DARK_METAL);
-    drone.addSmoothEllipsoid(-0.17, 0.115, 0, 0.014, 0.014, 0.014, [0.22, 0.24, 0.26], { rings: 4, segs: 6 });
+  const [px, py, pz] = toL(-0.02 * s, hipY, 0);
+  legsMb.addBox(px, py, pz, 0.090 * s, 0.064 * s, 0.142 * s, uniDark, { rotY: yaw, spec: 0.04, heat: 0.68 });
+
+  // Upper athletic V-taper torso + ~1:7.5 helmet + FPV goggles + lean arms
+  const torsoY = 0.376 * s;
+  const [tx, ty, tz] = toL(0.02 * s, torsoY, 0);
+  upperMb.addBeveledBox(tx, ty, tz, 0.114 * s, 0.218 * s, 0.168 * s, vest, 0.015 * s, {
+    rotY: yaw,
+    rotZ: -0.20,
+    taperBotZ: 0.72,
+    topCol: shadeCol(vest, 1.08),
+    sideCol: vest,
+    spec: 0.05,
+    heat: 0.78
+  });
+  const [hx, hy, hz] = toL(0.054 * s, 0.472 * s, 0);
+  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.12, {
+    balaclava: [0.082, 0.086, 0.090],
+    helmet: helm,
+    goggle: [0.052, 0.064, 0.076],
+    headset: [0.088, 0.094, 0.096]
+  }, { skipGoggles: Boolean(opts.fpvGoggles) });
+  if (opts.fpvGoggles) {
+    const [gx, gy, gz] = toL(0.104 * s, 0.514 * s, 0);
+    upperMb.addBox(gx, gy, gz, 0.038 * s, 0.032 * s, 0.068 * s, [0.09, 0.10, 0.12], { rotY: yaw, spec: 0.26, heat: 0.44 });
+    const [a1x, a1y, a1z] = toL(0.110 * s, 0.546 * s, -0.021 * s);
+    const [a2x, a2y, a2z] = toL(0.110 * s, 0.546 * s,  0.021 * s);
+    upperMb.addCylinder(a1x, a1y, a1z, 0.004, 0.004, 0.040, 'y', 4, [0.44, 0.46, 0.48]);
+    upperMb.addCylinder(a2x, a2y, a2z, 0.004, 0.004, 0.040, 'y', 4, [0.44, 0.46, 0.48]);
   }
-  // Sculpted Lathe PG-7V HEAT warhead slung underneath (copper piezo nose, tapered olive cone, tail tube & fins!)
-  const pg7Prof = [
-    [-0.18, 0.012, [0.18, 0.20, 0.16]],
-    [-0.09, 0.015, [0.21, 0.25, 0.16]],
-    [-0.02, 0.038, [0.23, 0.27, 0.17]],
-    [ 0.05, 0.038, [0.23, 0.27, 0.17]],
-    [ 0.14, 0.014, [0.54, 0.33, 0.16]],
-    [ 0.19, 0.004, [0.64, 0.42, 0.20]]
+  const reachX = opts.armReachX ?? 0.20;
+  const reachY = opts.armReachY ?? 0.35;
+  for (const side of [-1, 1]) {
+    upperMb.addSmoothCapsule(
+      toL(0.03 * s, 0.448 * s, side * 0.090 * s),
+      toL(reachX * s, reachY * s, side * 0.048 * s),
+      0.022 * s,
+      0.017 * s,
+      5,
+      uni,
+      { spec: 0.04, heat: 0.72 }
+    );
+  }
+  if (opts.holdController) {
+    const [rx, ry, rz] = toL((reachX + 0.025) * s, (reachY - 0.008) * s, 0);
+    upperMb.addBeveledBox(rx, ry, rz, 0.072 * s, 0.032 * s, 0.112 * s, [0.12, 0.13, 0.15], 0.006, { rotY: yaw, rotZ: 0.26, spec: 0.22 });
+  }
+}
+
+function buildFiberFpvCrewRig(pal) {
+  const hull = new MeshBuilder3D();
+  const concCol = [0.35, 0.36, 0.35];
+  const concDark = [0.25, 0.26, 0.26];
+  const bagCol = [0.40, 0.36, 0.28];
+  const canopyCol = [0.18, 0.20, 0.18]; // Matte dark olive-grey canopy (zero neon!)
+  const postCol = [0.09, 0.10, 0.11];
+  const crateCol = [0.20, 0.24, 0.17];
+  const crewPal = {
+    ...pal,
+    uniform: [0.18, 0.21, 0.15],
+    helmet: [0.11, 0.13, 0.10]
+  };
+
+  // 1. Compact low perimeter cover of concrete blocks & sandbags (flush at y = 0.0, low ~0.24m so canopy stays 100% open on all 4 sides!)
+  // Rear-left & flank concrete blocks (front opening at +X kept wide open for launch crate & 360° visibility!)
+  hull.addBeveledBox(-0.56, 0.11, -0.18, 0.18, 0.22, 0.46, concCol, 0.014, { topCol: shadeCol(concCol, 1.06), sideBotCol: concDark, spec: 0.10 });
+  hull.addBeveledBox(-0.56, 0.11,  0.26, 0.18, 0.22, 0.36, concDark, 0.014, { topCol: concCol, spec: 0.10 });
+  hull.addBeveledBox(-0.18, 0.10, -0.48, 0.56, 0.20, 0.16, concCol, 0.014, { topCol: shadeCol(concCol, 1.05), sideBotCol: concDark, spec: 0.10 });
+  hull.addBeveledBox(-0.18, 0.10,  0.48, 0.56, 0.20, 0.16, concCol, 0.014, { topCol: shadeCol(concCol, 1.05), sideBotCol: concDark, spec: 0.10 });
+  // Stepped low concrete curb caps along flank/rear corners + front-corner concrete blocks (leaving central front launch opening clean, 0 street sandbags!)
+  hull.addBeveledBox(-0.56, 0.245, 0.0, 0.14, 0.07, 0.68, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox(-0.14, 0.225, -0.48, 0.50, 0.06, 0.13, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox(-0.14, 0.225,  0.48, 0.50, 0.06, 0.13, shadeCol(concCol, 0.94), 0.010, { spec: 0.10 });
+  hull.addBeveledBox( 0.28, 0.075, -0.36, 0.16, 0.15, 0.22, concDark, 0.012, { rotY: -0.45, topCol: concCol, spec: 0.10 });
+  hull.addBeveledBox( 0.28, 0.075,  0.36, 0.16, 0.15, 0.22, concDark, 0.012, { rotY:  0.45, topCol: concCol, spec: 0.10 });
+
+  // 2. Front launch crate-pedestal ("ящик-подставка") seated flush at y = 0.0 at front opening [0.48, 0.0, 0.0] (top = 0.16m)
+  hull.addBeveledBox(0.48, 0.075, 0.0, 0.34, 0.15, 0.30, crateCol, 0.014, { topCol: shadeCol(crateCol, 1.12), spec: 0.14, heat: 0.24 });
+  hull.addBox(0.48, 0.154, 0.0, 0.36, 0.014, 0.32, shadeCol(crateCol, 0.80), { spec: 0.16 });
+  hull.addBox(0.48, 0.080, 0.0, 0.032, 0.156, 0.315, DARK_METAL, { spec: 0.38 });
+
+  // 3. Sloped matte dark-olive-grey open canopy ("навес") on 4 slender dark corner posts (100% open on all 4 sides!)
+  const canopy = new MeshBuilder3D();
+  const postCoords = [
+    [-0.50, -0.42, 0.78],
+    [-0.50,  0.42, 0.78],
+    [ 0.24, -0.42, 0.90],
+    [ 0.24,  0.42, 0.90]
   ];
-  drone.addLathe(0.01, -0.048, 0, pg7Prof, 'x', 12, [0.22, 0.26, 0.17], { spec: 0.44, heat: 0.54 });
-  // Contact detonator wire whiskers at nose + stabilizing tail fins
-  drone.addSmoothCapsule([0.18, -0.046,  0.008], [0.24, -0.036,  0.022], 0.0025, 0.002, 4, [0.64, 0.65, 0.68]);
-  drone.addSmoothCapsule([0.18, -0.046, -0.008], [0.24, -0.036, -0.022], 0.0025, 0.002, 4, [0.64, 0.65, 0.68]);
-  drone.addBox(-0.16, -0.048, 0, 0.055, 0.052, 0.006, DARK_METAL);
-  drone.addBox(-0.16, -0.048, 0, 0.055, 0.006, 0.052, DARK_METAL);
+  for (const [px, pz, ph] of postCoords) {
+    canopy.addCylinder(px, ph * 0.5, pz, 0.015, 0.017, ph, 'y', 5, postCol, { spec: 0.28 });
+  }
+  // Thin perimeter eaves frame + sloped matte roof sheet (front +X higher at 0.90m, rear -X lower at 0.78m -> rotZ = +0.16 rad!)
+  canopy.addBeveledBox(-0.13, 0.85, 0.0, 0.86, 0.028, 0.94, canopyCol, 0.008, {
+    rotZ: 0.16,
+    topCol: shadeCol(canopyCol, 1.14),
+    sideCol: shadeCol(canopyCol, 0.82),
+    spec: 0.08,
+    heat: 0.12
+  });
+  // Subtle dark cross-purlins under canopy edge for crisp structural read on 360° orbit
+  canopy.addBox(-0.13, 0.83, -0.42, 0.76, 0.020, 0.022, postCol, { rotZ: 0.16, spec: 0.26 });
+  canopy.addBox(-0.13, 0.83,  0.42, 0.76, 0.020, 0.022, postCol, { rotZ: 0.16, spec: 0.26 });
 
-  // Soft translucent-look motion-blur rotor discs + subtle dual blade glint
+  // 4. Strictly 2 crouched operators inside under the open canopy (NO extra soldiers at front wall!):
+  //    - Operator 1: Pilot in FPV goggles holding RC controller at [-0.16, 0, 0.18]
+  //    - Operator 2: Loader crouched beside cylindrical fiber-optic spool rack at [-0.14, 0, -0.18]
+  //    Legs separated in `fiber_crew_legs` (`xrayEnemyLegs: true`) for matte crimson X-ray strictly on hidden legs!
+  const crewUpper = new MeshBuilder3D();
+  const crewLegs = new MeshBuilder3D();
+  addFiberCrouchedOperator(crewUpper, crewLegs, -0.18, 0.19, -0.22, crewPal, {
+    scale: 0.95,
+    fpvGoggles: true,
+    holdController: true,
+    armReachX: 0.20,
+    armReachY: 0.35
+  });
+  addFiberCrouchedOperator(crewUpper, crewLegs, -0.14, -0.19, 0.42, crewPal, {
+    scale: 0.93,
+    fpvGoggles: false,
+    holdController: false,
+    armReachX: 0.18,
+    armReachY: 0.31
+  });
+
+  // 5. Cylindrical fiber-optic spool rack ("стойка с катушками оптоволокна") flush at y = 0.0 at [0.06, 0.0, -0.24]
+  const spool = new MeshBuilder3D();
+  // Dark steel rack base & twin side uprights flush at y = 0.0
+  spool.addBox(0.06, 0.022, -0.24, 0.26, 0.044, 0.24, postCol, { spec: 0.24 });
+  spool.addBox(0.06, 0.19, -0.35, 0.032, 0.34, 0.026, DARK_METAL, { spec: 0.34 });
+  spool.addBox(0.06, 0.19, -0.13, 0.032, 0.34, 0.026, DARK_METAL, { spec: 0.34 });
+  // Two stacked matte-grey cylindrical fiber-optic spool drums (lower + upper payout drum, ZERO neon cyan!)
+  const spoolProf = [
+    [-0.092, 0.088, [0.22, 0.23, 0.24]],
+    [-0.075, 0.072, [0.46, 0.48, 0.50]],
+    [ 0.075, 0.072, [0.46, 0.48, 0.50]],
+    [ 0.092, 0.088, [0.22, 0.23, 0.24]]
+  ];
+  spool.addLathe(0.06, 0.135, -0.24, spoolProf, 'x', 10, [0.46, 0.48, 0.50], { rotY: Math.PI * 0.5, spec: 0.28, heat: 0.24 });
+  spool.addLathe(0.06, 0.285, -0.24, spoolProf, 'x', 10, [0.50, 0.52, 0.54], { rotY: Math.PI * 0.5, spec: 0.28, heat: 0.24 });
+
+  // 6. Dark low-poly FPV quadcopter raised in launch/ready hover (~0.40m above the front crate top: y = 0.16 + 0.40 = 0.56m!)
+  const drone = new MeshBuilder3D();
+  const armTips = [[0.185, 0.185], [-0.185, 0.185], [0.185, -0.185], [-0.185, -0.185]];
+  for (const [mx, mz] of armTips) {
+    drone.addSmoothCapsule([mx * 0.20, 0.0, mz * 0.20], [mx, 0.008, mz], 0.013, 0.009, 5, CARBON, { spec: 0.32, heat: 0.46 });
+    drone.addCylinder(mx, 0.022, mz, 0.021, 0.023, 0.030, 'y', 8, DARK_METAL, { spec: 0.44, heat: 0.90 });
+  }
+  drone.addBeveledBox(0, 0.010, 0, 0.20, 0.012, 0.088, CARBON, 0.004, { spec: 0.30 });
+  drone.addBeveledBox(-0.01, 0.042, 0, 0.17, 0.010, 0.078, CARBON, 0.004, { spec: 0.30 });
+  // Top LiPo battery + nose FPV camera
+  drone.addBox(-0.02, 0.068, 0, 0.13, 0.038, 0.062, [0.12, 0.13, 0.14], { spec: 0.22, heat: 0.78 });
+  drone.addBox(0.105, 0.030, 0, 0.036, 0.032, 0.034, DARK_METAL, { spec: 0.48, heat: 0.60 });
+  // Aft matte-dark cylindrical fiber-optic payout canister (matte grey-slate, no neon!)
+  drone.addCylinder(-0.13, 0.030, 0, 0.028, 0.030, 0.13, 'x', 8, [0.22, 0.24, 0.26], { spec: 0.30, heat: 0.36 });
+  // Underslung PG-7V warhead
+  const pg7Prof = [
+    [-0.15, 0.011, [0.18, 0.20, 0.16]],
+    [-0.07, 0.014, [0.20, 0.24, 0.16]],
+    [-0.01, 0.034, [0.22, 0.25, 0.17]],
+    [ 0.05, 0.034, [0.22, 0.25, 0.17]],
+    [ 0.13, 0.013, [0.42, 0.28, 0.16]],
+    [ 0.17, 0.004, [0.48, 0.32, 0.18]]
+  ];
+  drone.addLathe(0.01, -0.044, 0, pg7Prof, 'x', 8, [0.21, 0.24, 0.17], { spec: 0.32, heat: 0.50 });
+
+  // Dark matte spinning rotor discs + crisp dark blades (`animRole: 'rotor'`)
+  const rotors = new MeshBuilder3D();
+  const darkRotorDisc = [0.13, 0.14, 0.16];
+  const darkRotorBlade = [0.20, 0.22, 0.24];
+  for (const [mx, mz] of armTips) {
+    rotors.addCylinder(mx, 0, mz, 0.115, 0.115, 0.003, 'y', 12, darkRotorDisc, { spec: 0.28 });
+    rotors.addBox(mx, 0.003, mz, 0.215, 0.003, 0.016, darkRotorBlade, { spec: 0.32 });
+    rotors.addBox(mx, 0.003, mz, 0.016, 0.003, 0.215, darkRotorBlade, { spec: 0.32 });
+  }
+
+  return new UnitRig3D('fpv_fiber', [
+    new RigNode3D('hull', hull),
+    new RigNode3D('fiber_canopy', canopy, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('fiber_crew_upper', crewUpper, { parent: 'hull' }),
+    new RigNode3D('fiber_crew_legs', crewLegs, { parent: 'hull', xrayEnemyLegs: true }),
+    new RigNode3D('fiber_spool', spool, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.48, 0.56, 0.0], animRole: 'hover', hoverAmp: 0.035, sectorIdx: 2 }),
+    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.040, 0], animRole: 'rotor' })
+  ], {
+    sectorCenters: [[-0.13, 0.85, 0.0], [0.06, 0.22, -0.24], [0.48, 0.56, 0.0], [-0.56, 0.12, 0.0]],
+    boundsRadius: 0.94,
+    camDist: 3.4,
+    camHeight: 1.5,
+    fpvCrewReady: true,
+    fiberVariant3Active: true,
+    fiberCrewCount: 2,
+    fiberCanopyOpen4Sides: true,
+    fiberThreadSegments: 5,
+    fiberDroneCrateTopY: 0.16,
+    fiberDroneHoverBaseY: 0.56,
+    spoolFeedLocal: [0.06, 0.31, -0.24],
+    droneFiberAnchorLocal: [-0.14, 0.025, 0.0]
+  });
+}
+
+/**
+ * Stage 2.2 Node 1: Mobile 2-man foot UAV / Fiber-UAV team on standard articulated infantry
+ * march/turn kinematics (ZERO stationary canopies, nets, crates, sandbags, berms, or ground props!).
+ *   - Soldier 1: UAV operator with rugged tablet/controller & compact backpack whip antenna
+ *   - Soldier 2: Security cover rifleman with assault rifle
+ *   - Compact hovering quadcopter (~0.40m wingspan) smoothly following the team
+ *   - Fiber-UAV (`isFiber`): compact aft spool canister + thin matte-grey optical tether descending from drone
+ */
+function buildMobileUavCrewRig(pal, isFiber = false) {
+  const s = 1.0;
+  const hipY = COMPACT_SOLDIER_METRICS.hipY * s;
+  const hipZ = 0.042 * s;
+  const nodes = [new RigNode3D('hull', new Float32Array(0))];
+
+  const crewSpecs = [
+    { name: 'soldier_1', x: -0.20, z: -0.22, rot:  0.14, isOperator: true,  w: 'rifle', hp: -1,   col: [-0.14, -0.14] },
+    { name: 'soldier_2', x:  0.22, z:  0.22, rot: -0.20, isOperator: false, w: 'rifle', hp: 0.45, col: [ 0.14,  0.14] }
+  ];
+
+  for (let idx = 0; idx < crewSpecs.length; idx++) {
+    const sp = crewSpecs[idx];
+    const torsoMb = new MeshBuilder3D();
+    torsoMb.addSoldierUpperBody3D(pal, {
+      scale: s,
+      weapon: sp.isOperator ? 'none' : sp.w,
+      roleIdx: idx,
+      assaultBackpack: sp.isOperator
+    });
+    if (sp.isOperator) {
+      // Rugged tablet/RC controller held forward + slim backpack whip antenna
+      torsoMb.addBeveledBox(0.145 * s, 0.155 * s, 0.0, 0.068 * s, 0.022 * s, 0.112 * s, [0.12, 0.14, 0.16], 0.005, {
+        rotZ: 0.34,
+        spec: 0.28,
+        heat: 0.42
+      });
+      torsoMb.addBox(0.148 * s, 0.167 * s, 0.0, 0.048 * s, 0.006 * s, 0.088 * s, [0.20, 0.34, 0.42], {
+        rotZ: 0.34,
+        spec: 0.55,
+        heat: 0.55
+      });
+      // Compact vertical radio whip antenna rising from operator backpack
+      torsoMb.addCylinder(-0.115 * s, 0.365 * s, -0.055 * s, 0.004, 0.0025, 0.28 * s, 'y', 5, [0.36, 0.38, 0.42], { spec: 0.40 });
+      if (isFiber) {
+        // Compact hip/pack matte-grey fiber-optic spool drum on operator's pack
+        torsoMb.addCylinder(-0.118 * s, 0.145 * s, 0.052 * s, 0.036 * s, 0.036 * s, 0.064 * s, 'z', 8, [0.46, 0.48, 0.52], { spec: 0.32 });
+      }
+    }
+
+    const legLMb = new MeshBuilder3D();
+    legLMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch: false });
+    const legRMb = new MeshBuilder3D();
+    legRMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch: false });
+
+    const common = { minHpRatio: sp.hp, soldierIdx: idx, basePose: 'stand', flankSide: 0, hipY, combatCrouch: false, weaponKind: sp.w };
+    nodes.push(new RigNode3D(sp.name, new Float32Array(0), {
+      parent: 'hull',
+      pivot: [sp.x, 0.0, sp.z],
+      baseRot: [0, sp.rot, 0],
+      animRole: 'squad_soldier',
+      colShift: sp.col,
+      ...common
+    }));
+    nodes.push(new RigNode3D(`${sp.name}_torso`, torsoMb, {
+      parent: sp.name,
+      pivot: [0, hipY, 0],
+      animRole: 'soldier_torso',
+      submeshPart: 'torso',
+      ...common
+    }));
+    nodes.push(new RigNode3D(`${sp.name}_leg_l`, legLMb, {
+      parent: sp.name,
+      pivot: [0, hipY, -hipZ],
+      animRole: 'soldier_leg_l',
+      submeshPart: 'legL',
+      ...common
+    }));
+    nodes.push(new RigNode3D(`${sp.name}_leg_r`, legRMb, {
+      parent: sp.name,
+      pivot: [0, hipY, hipZ],
+      animRole: 'soldier_leg_r',
+      submeshPart: 'legR',
+      ...common
+    }));
+  }
+
+  // Compact realistic ~0.40m quadcopter hovering cleanly above the 2-man operator team
+  const drone = new MeshBuilder3D();
+  const armTips = [[0.115, 0.115], [-0.115, 0.115], [0.115, -0.115], [-0.115, -0.115]];
+  for (const [mx, mz] of armTips) {
+    drone.addSmoothCapsule([mx * 0.22, 0.0, mz * 0.22], [mx, 0.005, mz], 0.0085, 0.006, 5, CARBON, { spec: 0.36, heat: 0.44 });
+    drone.addCylinder(mx, 0.014, mz, 0.014, 0.015, 0.020, 'y', 8, DARK_METAL, { spec: 0.48, heat: 0.88 });
+  }
+  drone.addBeveledBox(0, 0.006, 0, 0.125, 0.008, 0.056, CARBON, 0.003, { spec: 0.34 });
+  drone.addBeveledBox(-0.006, 0.028, 0, 0.108, 0.007, 0.050, CARBON, 0.003, { spec: 0.34 });
+  // Compact top LiPo battery + nose FPV camera
+  drone.addBox(-0.012, 0.044, 0, 0.082, 0.024, 0.040, [0.13, 0.14, 0.16], { spec: 0.24, heat: 0.78 });
+  drone.addBox(0.066, 0.020, 0, 0.022, 0.020, 0.022, DARK_METAL, { spec: 0.50, heat: 0.58 });
+  if (isFiber) {
+    // Compact aft cylindrical fiber-optic payout canister + thin subtle optical fiber filament descending toward operator
+    drone.addCylinder(-0.082, 0.018, 0, 0.019, 0.021, 0.086, 'x', 8, [0.36, 0.40, 0.44], { spec: 0.38, heat: 0.34 });
+    drone.addSmoothCapsule([-0.085, 0.004, 0.0], [-0.145, -0.22, -0.06], 0.0028, 0.0025, 4, [0.58, 0.62, 0.68], { spec: 0.50 });
+    drone.addSmoothCapsule([-0.145, -0.22, -0.06], [-0.195, -0.44, -0.14], 0.0025, 0.0022, 4, [0.52, 0.56, 0.62], { spec: 0.45 });
+  } else {
+    // Compact VTX rear antenna mast
+    drone.addSmoothCapsule([-0.060, 0.024, 0], [-0.105, 0.072, 0], 0.003, 0.0025, 4, DARK_METAL);
+  }
+  // Compact underslung PG-7V warhead scaled to 0.40m airframe
+  drone.addCylinder(0.005, -0.026, 0, 0.014, 0.020, 0.16, 'x', 8, [0.22, 0.25, 0.17], { spec: 0.36, heat: 0.46 });
+
   const rotors = new MeshBuilder3D();
   for (const [mx, mz] of armTips) {
-    rotors.addCylinder(mx, 0, mz, 0.122, 0.122, 0.0035, 'y', 16, ROTOR_BLUR, { spec: 0.48 });
-    rotors.addBox(mx, 0.0025, mz, 0.225, 0.0025, 0.013, [0.38, 0.40, 0.44], { spec: 0.55 });
+    rotors.addCylinder(mx, 0, mz, 0.072, 0.072, 0.0025, 'y', 10, ROTOR_BLUR, { spec: 0.42 });
+    rotors.addBox(mx, 0.002, mz, 0.132, 0.002, 0.010, [0.34, 0.36, 0.40], { spec: 0.48 });
   }
 
   nodes.push(
-    new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.08, 1.08, 0.02], animRole: 'hover', sectorIdx: 2 }),
-    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.042, 0], animRole: 'rotor' })
+    new RigNode3D('drone_body', drone, { parent: 'hull', pivot: [0.02, 0.96, 0.0], animRole: 'hover', hoverAmp: 0.032, sectorIdx: 2 }),
+    new RigNode3D('drone_rotors', rotors, { parent: 'drone_body', pivot: [0, 0.026, 0], animRole: 'rotor' })
   );
 
   return new UnitRig3D(isFiber ? 'fpv_fiber' : 'fpv', nodes, {
-    sectorCenters: [[-0.18, 0.62, -0.1], [0.46, 0.56, -0.2], [0.08, 1.08, 0.02], [-0.36, 0.16, -0.45]],
-    boundsRadius: 1.18,
-    camDist: 3.7,
-    camHeight: 1.6
+    sectorCenters: [[-0.20, 0.35, -0.22], [0.22, 0.35, 0.22], [0.02, 0.96, 0.0], [0.0, 0.20, 0.0]],
+    boundsRadius: 0.68,
+    camDist: 3.3,
+    camHeight: 1.45,
+    fpvCrewReady: true,
+    mobileUavFootTeam: true,
+    droneWingspanM: 0.37,
+    hasStationaryCanopy: false,
+    soldierSubmeshCount: 3,
+    soldierSubmeshParts: ['torso', 'legL', 'legR']
   });
+}
+
+function buildFpvRig(pal, isFiber = false) {
+  return buildMobileUavCrewRig(pal, isFiber);
 }
 
 // ── 3. Autonomous AI Loitering Munition ("Ланцет" — Smooth Lathe Fuselage + Airfoil Double X-Wings!) ──

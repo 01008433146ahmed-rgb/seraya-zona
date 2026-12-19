@@ -824,6 +824,7 @@ export function getUnitActionPromptKey(state, unit) {
   if (mode === 'hq_satellite') return 'cbar.prompt.hq_satellite';
   if (mode === 'hq_artillery') return 'cbar.prompt.hq_artillery';
   if (mode === 'hq_missile') return 'cbar.prompt.hq_missile';
+  if (mode === 'hq_resupply') return 'cbar.prompt.hq_resupply';
   if (!unit || !unit.alive) return null;
   switch (unit.typeId) {
     case 'rec':
@@ -1022,9 +1023,9 @@ export function sortSquadsByTacticalPriority(units) {
       const sub = (id) => (id === 'ass' ? 0 : id === 'inf' ? 1 : 2);
       if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
     }
-    // Within Sappers & Supply tier, put Sappers (eng) before Supply Truck
+    // Within Sappers, EW & Supply tier, put Sappers (eng) -> EW/RER -> Supply Truck
     if (rankA === 4 && a.typeId !== b.typeId) {
-      const sub = (id) => (id === 'eng' ? 0 : id === 'supply_truck' ? 1 : 2);
+      const sub = (id) => (id === 'eng' ? 0 : (id === 'ew' || id === 'rer_station') ? 1 : id === 'supply_truck' ? 2 : 3);
       if (sub(a.typeId) !== sub(b.typeId)) return sub(a.typeId) - sub(b.typeId);
     }
     return (a.uid || 0) - (b.uid || 0);
@@ -1055,7 +1056,8 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
   }
 
   const groundStrike = pool.filter((u) => !isReconType(u.typeId));
-  const candidates = groundStrike.length > 0 ? groundStrike : pool;
+  const vanguardCombat = groundStrike.filter((u) => u.typeId !== 'ew' && u.typeId !== 'rer_station' && u.typeId !== 'supply_truck');
+  const candidates = vanguardCombat.length > 0 ? vanguardCombat : (groundStrike.length > 0 ? groundStrike : pool);
   const sorted = sortSquadsByTacticalPriority(candidates);
 
   if (state && groundStrike.length > 0) {
@@ -1076,6 +1078,24 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
         return visEnemies.some((e) => Math.abs(e.x - u.x) + Math.abs(e.y - u.y) <= 5) && getSquadTurnPriorityRank(u.typeId) <= 2;
       });
       if (inContact.length > 0) return inContact[0];
+    }
+  }
+
+  // On Turn 1 start of Bakhmut (3-echelon front), highlight Stormtrooper #2 on the central avenue (Card #2 in strip)
+  if (state && state.scenarioId === 'bakhmut' && (state.turn || 1) === 1) {
+    const freshAss = sorted.filter((u) => u.typeId === 'ass' && isSquadFreshFullAp(u));
+    if (freshAss.length >= 2) {
+      const midX = (state.width || 18) * 0.5;
+      let bestCentral = freshAss[0];
+      let bestDx = Math.abs(bestCentral.x - midX);
+      for (let i = 1; i < freshAss.length; i++) {
+        const dx = Math.abs(freshAss[i].x - midX);
+        if (dx < bestDx) {
+          bestDx = dx;
+          bestCentral = freshAss[i];
+        }
+      }
+      return bestCentral;
     }
   }
 
@@ -1683,8 +1703,8 @@ export function diagnoseBuildingClick(state, unit, x, y) {
     };
   }
 
-  // Foot / UAV crew clicking a real enterable `building` (src/core/ permits entry, cost = 2 AP + elev)
-  if (tile.type === 'building' && terrain?.footPassable && !chassis?.isVehicle) {
+  // Foot / UAV crew clicking a passable `building` or climbable `urban_block` barricade (src/core/ permits entry at 2-3 AP)
+  if ((tile.type === 'building' || tile.type === 'urban_block') && terrain?.footPassable && !chassis?.isVehicle) {
     const occ = getUnitAt(state, x, y);
     if (occ && occ.uid !== unit.uid) {
       if (occ.team !== unit.team) {
@@ -2011,6 +2031,73 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   }
 
   const isInfantryOrSapper = ['eng', 'inf', 'ass', 'par', 'atg'].includes(unit.typeId);
+
+  // Step 5: Contextual Bandage (ONLY when bleeding) & Stabilize (ONLY when adjacent ally is critically wounded) — 0 idle HUD clutter!
+  if (unit.bleeding && !unit.critWounded) {
+    const hasApB = rawAp >= 1 - 1e-6;
+    const hasChargesB = unit.bandageCharges == null || unit.bandageCharges > 0;
+    specs.push({
+      id: 'field_bandage',
+      labelKey: 'cbar.field_bandage',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'H',
+      disabled: !hasApB || !hasChargesB,
+      shortfall: !hasApB ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-bandage',
+      active: false
+    });
+  }
+  const hasAdjCritAlly = Boolean(
+    isInfantryOrSapper &&
+    !unit.critWounded &&
+    (state.units || []).some((a) => a && a.alive && a.critWounded && a.team === unit.team && a.uid !== unit.uid && Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) === 1)
+  );
+  if (hasAdjCritAlly) {
+    const hasApSt = rawAp >= 1 - 1e-6;
+    specs.push({
+      id: 'field_stabilize',
+      labelKey: 'cbar.field_stabilize',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'H',
+      disabled: !hasApSt,
+      shortfall: !hasApSt ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-stabilize',
+      active: state.activeActionMode === 'field_stabilize'
+    });
+  }
+
+  // Step 5: Field Engineering (Sandbags & AP Mines — shown in tactical overview bar or on sapper `eng`; also accessible via [B]/[M] hotkeys!)
+  const showFieldEngBtns = Boolean(!uiState?.squadCamActive || unit.typeId === 'eng');
+  if (showFieldEngBtns && isInfantryOrSapper && (unit.sandbagCharges || 0) > 0 && !unit.critWounded) {
+    const hasApSb = rawAp >= 1 - 1e-6 && !unit.acted;
+    specs.push({
+      id: 'engineer_sandbag',
+      labelKey: 'cbar.field_sandbag',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'B',
+      disabled: !hasApSb,
+      shortfall: !hasApSb ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-sandbag',
+      active: state.activeActionMode === 'engineer_sandbag'
+    });
+  }
+  if (showFieldEngBtns && isInfantryOrSapper && (unit.apMineCharges || 0) > 0 && !unit.critWounded) {
+    const hasApAm = rawAp >= 1 - 1e-6 && !unit.acted;
+    specs.push({
+      id: 'engineer_ap_mine',
+      labelKey: 'cbar.field_ap_mine',
+      apCost: 1,
+      allAp: false,
+      hotkeyBadge: 'M',
+      disabled: !hasApAm,
+      shortfall: !hasApAm ? { need: 1, left: curAp } : null,
+      cls: 'cbar-btn-ap-mine',
+      active: state.activeActionMode === 'engineer_ap_mine'
+    });
+  }
 
   // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
   if (ab.includes('lay_mine')) {
@@ -2497,15 +2584,63 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
 }
 
 /**
+ * Single source of truth for real combat action AP cost per weapon slot (`mg`, `grenade`, `rpg`)
+ * for the active unit. Shared 1:1 across HUD badges, slot selection, attack/breach checks, and denial toasts.
+ */
+export function getWeaponActionApCost(state, unit, weaponMode = 'mg') {
+  const baseAttackAp = Math.max(1, Number(GAME_CONSTANTS.ATTACK_AP_COST) || 2);
+  const uDef = unit ? getUnitType(unit.typeId) : null;
+  const unitBaseAp = Math.max(baseAttackAp, Number(uDef?.attackApCost) || baseAttackAp);
+  const m = weaponMode === 'grenade' || weaponMode === 'rpg' ? weaponMode : 'mg';
+  if (unit && unit.typeId === 'ass') {
+    if (m === 'rpg') return Math.max(3, unitBaseAp + 1); // Heavy anti-armor / wall-breach rocket: 3 AP
+    if (m === 'grenade') return unitBaseAp; // Close-quarters frag grenade: 2 AP
+    return unitBaseAp; // Rifle burst: 2 AP
+  }
+  return unitBaseAp;
+}
+
+export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
+  const cost = getWeaponActionApCost(state, unit, weaponMode);
+  if (!unit || !unit.alive || unit.critWounded) {
+    return { ok: false, cost, reason: 'unavailable', left: 0 };
+  }
+  const ap = Math.max(0, Number(unit.ap) || 0);
+  const left = Math.max(0, Math.floor(ap + 1e-6));
+  if (unit.acted || unit.attacked) {
+    return { ok: false, cost, reason: 'already_acted', left };
+  }
+  if (ap < cost - 1e-6) {
+    return { ok: false, cost, reason: 'no_ap', left };
+  }
+  if (weaponMode === 'grenade') {
+    if (unit.maxGrenadeAmmo != null && (unit.grenadeAmmo ?? 0) <= 0) {
+      return { ok: false, cost, reason: 'no_ammo', left };
+    }
+  } else if (weaponMode === 'rpg') {
+    if (unit.maxRpgAmmo != null && (unit.rpgAmmo ?? 0) <= 0) {
+      return { ok: false, cost, reason: 'no_ammo', left };
+    }
+  } else if (unit.ammo != null && unit.ammo <= 0) {
+    return { ok: false, cost, reason: 'no_ammo', left };
+  }
+  if (unit.maxBattery != null && unit.maxBattery > 0 && (unit.battery ?? 0) <= 0) {
+    return { ok: false, cost, reason: 'no_battery', left };
+  }
+  return { ok: true, cost, reason: null, left };
+}
+
+/**
  * Unified attack-denial reason with strict priority (shared by hover callouts AND click error toast):
  *   1. already_acted -> 2. no_ap -> 3. no_ammo -> 4. too_close -> 5. out_of_range -> 6. no_los -> 7. ew_blocked
  */
-export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
+export function getAttackDenialReason(state, attacker, tx, ty, preview = null, weaponMode = 'mg') {
   const aDef = attacker ? getUnitType(attacker.typeId) : null;
-  const rangeInfo = attacker && state ? CombatSystem.getEffectiveAttackRange(state, attacker) : null;
+  const wpnOpts = attacker?.typeId === 'ass' ? { weaponMode } : null;
+  const rangeInfo = attacker && state ? CombatSystem.getEffectiveAttackRange(state, attacker, wpnOpts) : null;
   const minR = rangeInfo?.minRange ?? aDef?.minRange ?? 1;
   const maxR = rangeInfo?.maxRange ?? aDef?.range ?? 1;
-  const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
+  const fireApCost = getWeaponActionApCost(state, attacker, weaponMode);
   const dist = attacker ? Math.abs((attacker.x || 0) - tx) + Math.abs((attacker.y || 0) - ty) : 0;
   const rk = String(preview?.reasonKey || '');
   const jammed = Boolean(preview?.jammed && aDef?.controlLink === 'radio');
@@ -2526,12 +2661,36 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null) {
       adviceKey: 'click.no_ap_fire_a'
     };
   }
-  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || (attacker?.maxBattery > 0 && (attacker?.battery || 0) <= 0) || rk === 'fail.no_ammo' || rk === 'fail.no_battery') {
+  if ((attacker?.maxAmmo > 0 && (attacker?.ammo || 0) <= 0) || rk === 'fail.no_ammo') {
     return {
       reason: 'no_ammo',
       reasonParams: {},
       titleKey: 'click.no_ammo_t',
       adviceKey: 'click.no_ammo_a'
+    };
+  }
+  if ((attacker?.maxBattery > 0 && (attacker?.battery || 0) <= 0) || rk === 'fail.no_battery') {
+    return {
+      reason: 'no_battery',
+      reasonParams: {},
+      titleKey: 'target.blocked_battery',
+      adviceKey: 'click.no_ammo_a'
+    };
+  }
+  if (preview?.blockedReason === 'needs_spot' || rk === 'fail.needs_spot') {
+    return {
+      reason: 'needs_spot',
+      reasonParams: {},
+      titleKey: 'fail.needs_spot',
+      adviceKey: 'cbar.prompt.hq_satellite'
+    };
+  }
+  if (preview?.blockedReason === 'ew_jammed' || rk === 'fail.ew_jammed') {
+    return {
+      reason: 'ew_jammed',
+      reasonParams: {},
+      titleKey: 'fail.ew_jammed',
+      adviceKey: 'combat.jammed_warning'
     };
   }
   if (dist < minR || rk === 'fail.too_close' || rk.includes('min_range')) {
@@ -2746,7 +2905,9 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
   if (!aDef || ((aDef.damage || 0) <= 0 && aDef.category !== 'drone')) return empty;
 
   const bonusFn = typeof opts.computeArtifactBonusFn === 'function' ? opts.computeArtifactBonusFn : null;
-  const validList = CombatSystem.getValidAttackTargets(state, attacker) || [];
+  const weaponMode = attacker.typeId === 'ass' ? (opts?.weaponMode || 'mg') : 'mg';
+  const wpnOpts = attacker.typeId === 'ass' ? { weaponMode } : null;
+  const validList = CombatSystem.getValidAttackTargets(state, attacker, wpnOpts) || [];
   const validSet = new Set(validList.map((tg) => `${tg.x},${tg.y}`));
   const seenCoords = new Set();
 
@@ -2764,7 +2925,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
 
   for (const e of visibleEnemies) {
     seenCoords.add(`${e.x},${e.y}`);
-    const preview = CombatSystem.previewAttack(state, attacker, e.x, e.y);
+    const preview = CombatSystem.previewAttack(state, attacker, e.x, e.y, wpnOpts);
     const inValid = validSet.has(`${e.x},${e.y}`);
     const ewStatus = resolveEwStatus(e.x, e.y, preview);
 
@@ -2801,20 +2962,27 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         typeId: e.typeId,
         available: true,
         expectedDamage: expDmg,
+        predictedDmg: expDmg,
+        expectedHpAfter: Math.max(0, (e.hp || 0) - expDmg),
         minDamage: Math.round((preview.minDamage ?? expDmg * 0.85)),
         maxDamage: Math.round((preview.maxDamage ?? expDmg * 1.15)),
         hitChance,
         coverPct,
         isLethal: Boolean(preview.isLethal || expDmg >= (e.hp || 1)),
+        hitArc: preview.hitArc || null,
+        flankHit: Boolean(preview.flankHit),
+        rearHit: Boolean(preview.rearHit),
         jammed: Boolean(preview.jammed),
         ewPierce: Boolean(preview.ewPierce || ewStatus === 'pierce'),
         ewJamChance: preview.ewJamChance || (ewStatus === 'jam_risk' ? 0.85 : 0),
         ewStatus,
+        penetration: preview.penetration || null,
+        crossfire: preview.crossfire || null,
         reason: null,
         reasonParams: {}
       });
     } else {
-      const denial = getAttackDenialReason(state, attacker, e.x, e.y, preview);
+      const denial = getAttackDenialReason(state, attacker, e.x, e.y, preview, weaponMode);
       blocked.push({
         uid: e.uid,
         x: e.x,
@@ -2835,6 +3003,28 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
         blockerKind: denial.blockerKind || null
       });
     }
+  }
+
+  if (attacker && attacker.maxBattery != null && attacker.maxBattery > 0 && (attacker.battery ?? 0) <= 0) {
+    blocked.push({
+      uid: attacker.uid,
+      x: attacker.x,
+      y: attacker.y,
+      typeId: attacker.typeId,
+      available: false,
+      expectedDamage: 0,
+      minDamage: 0,
+      maxDamage: 0,
+      hitChance: 0,
+      coverPct: 0,
+      isLethal: false,
+      jammed: false,
+      ewStatus: 'clear',
+      reason: 'no_battery',
+      reasonParams: {},
+      blocker: null,
+      blockerKind: null
+    });
   }
 
   // Also include active counter-battery signatures (`cbSignatures`) if reachable by selected artillery/drone!
@@ -2882,7 +3072,7 @@ export function computeAttackTargetCallouts(state, attacker, opts = {}) {
  * and returns visible enemies reachable from `origin` so the renderer can draw live sightlines
  * and "Can hit from here!" badges before the player commits the move.
  */
-export function computeAttackRangeGrid(state, unit, fromPos = null) {
+export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null) {
   if (!state || !unit || !unit.alive || unit.team !== 'player' || state.over) return null;
   if (fromPos && (unit.acted || unit.attacked)) return null;
   const def = getUnitType(unit.typeId);
@@ -2891,7 +3081,8 @@ export function computeAttackRangeGrid(state, unit, fromPos = null) {
   const isCombat = (def.damage || 0) > 0 && (def.range || 0) > 0;
   if (!isCombat) return null;
 
-  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, unit) || {};
+  const wpnOpts = (unit.typeId === 'ass' && opts?.weaponMode) ? { weaponMode: opts.weaponMode } : null;
+  const rangeInfo = CombatSystem.getEffectiveAttackRange(state, unit, wpnOpts) || {};
   const minRange = Math.max(1, rangeInfo.minRange ?? def.minRange ?? 1);
   const maxRange = Math.min(12, rangeInfo.maxRange ?? def.range ?? 0);
   if (maxRange <= 0) return null;

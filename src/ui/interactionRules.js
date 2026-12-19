@@ -230,11 +230,9 @@ export function getUnitSpecialAbilityZone(state, unit) {
       if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
       const dDef = getUnitType(a.typeId);
       if (!dDef || dDef.staticObj) continue;
-      const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && (a.ammo ?? a.maxAmmo) < a.maxAmmo;
-      const lowBat = a.maxBattery != null && a.maxBattery > 0 && (a.battery ?? a.maxBattery) < a.maxBattery;
-      const statusNeed = a.status === 'out_of_supply' || a.status === 'exhausted' || a.status === 'immobilized';
-      const damagedVeh = ['tnk', 'apc', 'ifv', 'mrl', 'ew'].includes(a.typeId) && (a.hp || 0) < Math.floor((a.maxHp || 1) * (GAME_CONSTANTS.IDLE_RECOVERY_CAP_RATIO ?? 0.80));
-      if (lowAmmo || lowBat || statusNeed || a.hasWounded || damagedVeh) {
+      // Stage 2.7a Node 2.2: Show "НУЖЕН БК" / "NEED AMMO" strictly on allies with actually spent ammo (ammo < maxAmmo)
+      const lowAmmo = a.maxAmmo != null && a.maxAmmo > 0 && a.ammo != null && a.ammo < a.maxAmmo;
+      if (lowAmmo) {
         needyAllies.push({ x: a.x, y: a.y, uid: a.uid });
       }
     }

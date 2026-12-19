@@ -6,6 +6,7 @@
 import {
   GAME_CONSTANTS,
   IDLE_DRESSING_TYPES,
+  ASH_STORM_CONFIG,
   HQ_SUPPORT,
   PHASES,
   WEATHER,
@@ -13,7 +14,12 @@ import {
   FACTIONS,
   AI_DIFFICULTIES,
   OPERATION_DIFFICULTIES,
+  COMBAT_DIFFICULTIES,
+  SECONDARY_OBJECTIVES,
   getOperationDifficulty,
+  getCombatDifficulty,
+  getSecondaryObjectiveDef,
+  getDefaultSecondaryObjectiveForScenario,
   getScenarioById,
   getTimeOfDayForTurn
 } from './config.js';
@@ -26,6 +32,7 @@ export const ACTION_MODES = Object.freeze([
   'hq_satellite',
   'hq_artillery',
   'hq_missile',
+  'hq_resupply',
   'paratroop',
   'embark',
   'engineer_trench',
@@ -35,8 +42,13 @@ export const ACTION_MODES = Object.freeze([
   'engineer_disarm',
   'engineer_repair',
   'engineer_pontoon',
+  'engineer_sandbag',
+  'engineer_ap_mine',
+  'field_bandage',
+  'field_stabilize',
   'drill_entrench',
   'smoke',
+  'flare',
   'repair',
   'resupply'
 ]);
@@ -67,8 +79,11 @@ export function nextRandInt(state, min, max) {
   return lo + Math.floor(nextRand(state) * (hi - lo + 1));
 }
 
-function createTeamHqSupport(scenario = null, team = 'player') {
+function createTeamHqSupport(scenario = null, team = 'player', combatDifficulty = 'standard') {
   const support = {};
+  const cDiff = team === 'enemy' ? getCombatDifficulty(combatDifficulty) : null;
+  const cdDelta = cDiff ? (cDiff.hqCooldownDelta || 0) : 0;
+  const extraCharges = cDiff ? (cDiff.hqExtraCharges || 0) : 0;
   for (const [id, def] of Object.entries(HQ_SUPPORT)) {
     let startCd = def.initialCooldown ?? 0;
     if (team === 'player' && id === 'hq_missile') {
@@ -78,11 +93,16 @@ function createTeamHqSupport(scenario = null, team = 'player') {
         startCd = 0;
       }
     }
+    const maxCd = team === 'enemy' ? Math.max(1, (def.cooldown ?? 1) + cdDelta) : def.cooldown;
+    const initCd = team === 'enemy' ? Math.max(0, startCd + cdDelta) : startCd;
+    const initCharges = Number.isFinite(def.initialCharges)
+      ? def.initialCharges + extraCharges
+      : def.initialCharges;
     support[id] = {
       id,
-      charges: def.initialCharges,
-      cooldownLeft: startCd,
-      maxCooldown: def.cooldown
+      charges: initCharges,
+      cooldownLeft: initCd,
+      maxCooldown: maxCd
     };
   }
   return support;
@@ -176,6 +196,10 @@ export function createInitialState(options = {}) {
     : 'advantage';
   const opDiffDef = getOperationDifficulty(operationDifficulty);
 
+  const combatDifficulty = COMBAT_DIFFICULTIES[options.combatDifficulty]
+    ? options.combatDifficulty
+    : 'standard';
+
   const aiDifficulty = AI_DIFFICULTIES[options.aiDifficulty]
     ? options.aiDifficulty
     : (opDiffDef.aiDifficulty || 'medium');
@@ -219,6 +243,7 @@ export function createInitialState(options = {}) {
     width,
     height,
     weather: weatherId,
+    ashStorm: computeAshStormForTurn(1),
     timeOfDay: TIME_OF_DAY[options.timeOfDay]
       ? options.timeOfDay
       : (scenario?.defaultTimeOfDay && TIME_OF_DAY[scenario.defaultTimeOfDay]
@@ -228,6 +253,19 @@ export function createInitialState(options = {}) {
     aiFaction,
     aiDifficulty,
     operationDifficulty,
+    combatDifficulty,
+    secondaryObjective: {
+      id: SECONDARY_OBJECTIVES[options.secondaryObjectiveId]
+        ? options.secondaryObjectiveId
+        : getDefaultSecondaryObjectiveForScenario(scenario ? scenario.id : (options.scenarioId || 'free_battle')),
+      status: 'in_progress',
+      targetTurns: 10,
+      targetIds: [],
+      targetCount: 0,
+      progressCount: 0,
+      hasPlayerHq: false,
+      hqIntact: true
+    },
     hqSupplyBudget,
     reserveLossRatio,
     budget: options.budget ?? scenario?.budget ?? GAME_CONSTANTS.DEFAULT_BUDGET,
@@ -266,6 +304,7 @@ export function createInitialState(options = {}) {
     supplyNodes,
     ewZones: [],
     smokeTiles: [],
+    flareTiles: [],
     rerBearings: [],
     cbSignatures: [],
     intelContacts: [],
@@ -281,13 +320,15 @@ export function createInitialState(options = {}) {
     // Persistent Battlefield Memory & Operation Stage Progression
     wrecks: [],
     cutSupplyConvoys: [],
+    pendingTelegraphs: [],
+    armorFireLanes: [],
     operationStage: 1,
     stageHistory: [],
 
-    // Off-map Command Assets (100% symmetrical pool for Player & AI)
+    // Off-map Command Assets (100% symmetrical pool for Player & AI on Standard; scaled for AI on Veteran/Hardcore)
     hqSupport: {
-      player: createTeamHqSupport(scenario, 'player'),
-      ai: createTeamHqSupport(scenario, 'enemy')
+      player: createTeamHqSupport(scenario, 'player', 'standard'),
+      ai: createTeamHqSupport(scenario, 'enemy', combatDifficulty)
     },
 
     // Selection & UI Interaction State
@@ -301,7 +342,8 @@ export function createInitialState(options = {}) {
       recon: [],
       engineer: [],
       resupply: [],
-      smoke: []
+      smoke: [],
+      flare: []
     },
 
     // Match Outcome & Telemetry
@@ -397,12 +439,27 @@ export function deserializeState(json) {
   parsed.supplyNodes = Array.isArray(parsed.supplyNodes) ? parsed.supplyNodes : [];
   parsed.ewZones = Array.isArray(parsed.ewZones) ? parsed.ewZones : [];
   parsed.smokeTiles = Array.isArray(parsed.smokeTiles) ? parsed.smokeTiles : [];
+  parsed.flareTiles = Array.isArray(parsed.flareTiles) ? parsed.flareTiles : [];
   parsed.rerBearings = Array.isArray(parsed.rerBearings) ? parsed.rerBearings : [];
   parsed.cbSignatures = Array.isArray(parsed.cbSignatures) ? parsed.cbSignatures : [];
   parsed.intelContacts = Array.isArray(parsed.intelContacts) ? parsed.intelContacts : [];
   parsed.defensePresetMode = parsed.defensePresetMode || 'auto';
   parsed.defensePreset = parsed.defensePreset || 'etalon';
   parsed.operationDifficulty = OPERATION_DIFFICULTIES[parsed.operationDifficulty] ? parsed.operationDifficulty : 'advantage';
+  parsed.combatDifficulty = COMBAT_DIFFICULTIES[parsed.combatDifficulty] ? parsed.combatDifficulty : 'standard';
+  if (!parsed.secondaryObjective || !SECONDARY_OBJECTIVES[parsed.secondaryObjective.id]) {
+    const defSecId = getDefaultSecondaryObjectiveForScenario(parsed.scenarioId || 'free_battle');
+    parsed.secondaryObjective = {
+      id: defSecId,
+      status: 'in_progress',
+      targetTurns: SECONDARY_OBJECTIVES.blitzkrieg.turnLimitsByScenario?.[parsed.scenarioId] || 10,
+      targetIds: [],
+      targetCount: 0,
+      progressCount: 0,
+      hasPlayerHq: false,
+      hqIntact: true
+    };
+  }
   const parsedOpDiff = getOperationDifficulty(parsed.operationDifficulty);
   parsed.hqSupplyBudget = Number.isFinite(parsed.hqSupplyBudget) ? parsed.hqSupplyBudget : (parsedOpDiff.hqSupplyBudget ?? 150);
   parsed.reserveLossRatio = Number.isFinite(parsed.reserveLossRatio) ? parsed.reserveLossRatio : (parsedOpDiff.reserveLossRatio ?? GAME_CONSTANTS.RESERVE_LOSS_TRIGGER_RATIO ?? 0.45);
@@ -412,6 +469,8 @@ export function deserializeState(json) {
   parsed.initialEnemyCombatCount = Number.isFinite(parsed.initialEnemyCombatCount) ? parsed.initialEnemyCombatCount : 0;
   parsed.wrecks = Array.isArray(parsed.wrecks) ? parsed.wrecks : [];
   parsed.cutSupplyConvoys = Array.isArray(parsed.cutSupplyConvoys) ? parsed.cutSupplyConvoys : [];
+  parsed.pendingTelegraphs = Array.isArray(parsed.pendingTelegraphs) ? parsed.pendingTelegraphs : [];
+  parsed.armorFireLanes = Array.isArray(parsed.armorFireLanes) ? parsed.armorFireLanes : [];
   parsed.operationStage = Number.isFinite(parsed.operationStage) ? parsed.operationStage : 1;
   parsed.stageHistory = Array.isArray(parsed.stageHistory) ? parsed.stageHistory : [];
   parsed.spottedTiles = Array.isArray(parsed.spottedTiles) ? parsed.spottedTiles : [];
@@ -577,7 +636,8 @@ export function clearHighlights(state) {
     engineer: [],
     resupply: [],
     fpvRange: [],
-    smoke: []
+    smoke: [],
+    flare: []
   };
 }
 
@@ -592,6 +652,152 @@ export function addSummaryEvent(state, key, params = {}, team = state.activeTeam
 
 export function clearTurnSummary(state) {
   state.turnSummary = [];
+}
+
+/**
+ * Initialize or re-bind the optional tactical Secondary Objective for a match.
+ * 100% deterministic and JSON-serializable.
+ */
+export function initSecondaryObjective(state, objectiveId = null) {
+  if (!state) return null;
+  const scId = state.scenarioId || state.scenario?.id || 'free_battle';
+  const id = SECONDARY_OBJECTIVES[objectiveId]
+    ? objectiveId
+    : (SECONDARY_OBJECTIVES[state.secondaryObjective?.id]
+      ? state.secondaryObjective.id
+      : getDefaultSecondaryObjectiveForScenario(scId));
+
+  const blitzDef = getSecondaryObjectiveDef('blitzkrieg');
+  const targetTurns = blitzDef.turnLimitsByScenario?.[scId] || blitzDef.defaultTurnLimit || 10;
+
+  const cleanDef = getSecondaryObjectiveDef('clean_sweep');
+  const prioritySet = cleanDef.priorityTypes || ['mor', 'mrl', 'ew', 'rer_station', 'hq_bunker'];
+  const enemies = (state.units || []).filter((u) => u && u.team === 'enemy' && u.alive);
+  let targets = enemies.filter((u) => prioritySet.includes(u.typeId));
+  if (targets.length === 0) {
+    targets = enemies.slice(0, Math.min(2, enemies.length));
+  }
+  const targetIds = targets.map((u) => u.uid);
+  const hasPlayerHq = (state.units || []).some((u) => u && u.team === 'player' && u.typeId === 'hq_bunker' && u.alive);
+
+  state.secondaryObjective = {
+    id,
+    status: 'in_progress',
+    targetTurns,
+    targetIds,
+    targetCount: targetIds.length,
+    progressCount: 0,
+    hasPlayerHq,
+    hqIntact: true
+  };
+  return evaluateSecondaryObjective(state);
+}
+
+/**
+ * Evaluate and update state.secondaryObjective.status ('in_progress' | 'completed' | 'failed').
+ */
+export function evaluateSecondaryObjective(state) {
+  if (!state || !state.secondaryObjective) return null;
+  const sec = state.secondaryObjective;
+  const id = SECONDARY_OBJECTIVES[sec.id] ? sec.id : 'no_losses';
+  const playerUnits = (state.units || []).filter((u) => u && u.team === 'player');
+  const deadPlayerCount = playerUnits.filter((u) => !u.alive).length;
+  const statLosses = Math.max(deadPlayerCount, state.stats?.enemyKills || 0);
+
+  if (id === 'no_losses') {
+    sec.progressCount = statLosses;
+    if (statLosses > 0) {
+      sec.status = 'failed';
+    } else if (state.over) {
+      sec.status = state.winner === 'player' ? 'completed' : 'failed';
+    } else {
+      sec.status = 'in_progress';
+    }
+    return sec;
+  }
+
+  if (id === 'blitzkrieg') {
+    const curTurn = state.turn || 1;
+    const limit = sec.targetTurns || 10;
+    sec.progressCount = curTurn;
+    if (curTurn > limit) {
+      sec.status = 'failed';
+    } else if (state.over) {
+      sec.status = state.winner === 'player' ? 'completed' : 'failed';
+    } else {
+      sec.status = 'in_progress';
+    }
+    return sec;
+  }
+
+  // clean_sweep: destroy priority enemy support/artillery/HQ targets while keeping own HQ intact (if present)
+  const playerHq = playerUnits.find((u) => u.typeId === 'hq_bunker');
+  const hqIntact = !sec.hasPlayerHq || Boolean(playerHq && playerHq.alive);
+  sec.hqIntact = hqIntact;
+
+  const tIds = Array.isArray(sec.targetIds) ? sec.targetIds : [];
+  let destroyed = 0;
+  for (let i = 0; i < tIds.length; i++) {
+    const u = getUnitById(state, tIds[i]);
+    if (!u || !u.alive) destroyed += 1;
+  }
+  sec.progressCount = destroyed;
+  sec.targetCount = tIds.length;
+
+  if (!hqIntact) {
+    sec.status = 'failed';
+  } else if (tIds.length > 0 && destroyed >= tIds.length) {
+    sec.status = 'completed';
+  } else if (state.over) {
+    sec.status = state.winner === 'player' && tIds.length === 0 ? 'completed' : 'failed';
+  } else {
+    sec.status = 'in_progress';
+  }
+  return sec;
+}
+
+export function computeAshStormForTurn(turn = 1) {
+  const t = Math.max(1, Math.floor(Number(turn) || 1));
+  const cycle = ASH_STORM_CONFIG.CYCLE_TURNS || 5;
+  const activeStart = ASH_STORM_CONFIG.ACTIVE_START ?? 3;
+  const warnOffset = ASH_STORM_CONFIG.WARNING_OFFSET ?? 2;
+  const pos = (t - 1) % cycle;
+  if (pos >= activeStart) {
+    return {
+      cycleTurns: cycle,
+      phase: 'active',
+      turnsUntil: 0,
+      turnsRemaining: Math.max(1, cycle - pos),
+      visionPenalty: ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2,
+      intensity: 1.0
+    };
+  }
+  if (pos === warnOffset) {
+    return {
+      cycleTurns: cycle,
+      phase: 'warning',
+      turnsUntil: 1,
+      turnsRemaining: 0,
+      visionPenalty: 0,
+      intensity: 0.35
+    };
+  }
+  return {
+    cycleTurns: cycle,
+    phase: 'calm',
+    turnsUntil: Math.max(1, activeStart - pos),
+    turnsRemaining: 0,
+    visionPenalty: 0,
+    intensity: 0.0
+  };
+}
+
+export function syncAshStormState(state) {
+  if (!state) return { changed: false, prevPhase: 'calm', next: computeAshStormForTurn(1) };
+  const prevPhase = state.ashStorm?.phase || 'calm';
+  const next = computeAshStormForTurn(state.turn || 1);
+  state.ashStorm = next;
+  return { changed: prevPhase !== next.phase, prevPhase, next };
 }
 
 export const GameState = Object.freeze({
@@ -616,5 +822,9 @@ export const GameState = Object.freeze({
   clearHighlights,
   addSummaryEvent,
   clearTurnSummary,
-  syncTimeOfDay
+  syncTimeOfDay,
+  computeAshStormForTurn,
+  syncAshStormState,
+  initSecondaryObjective,
+  evaluateSecondaryObjective
 });

@@ -9,7 +9,10 @@ import {
   TERRAIN,
   WARHEADS,
   HQ_SUPPORT,
-  getUnitType
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2,
+  getUnitType,
+  getCombatDifficulty
 } from './config.js';
 import {
   isInBounds,
@@ -37,8 +40,23 @@ function manhattanDist(x1, y1, x2, y2) {
   return Math.abs(x1 - x2) + Math.abs(y1 - y2);
 }
 
-function getDifficultyProfile(state) {
-  return AI_DIFFICULTIES[state?.aiDifficulty] || AI_DIFFICULTIES.medium;
+function getCombatDiff(state, team = 'enemy') {
+  if (team !== 'enemy') return getCombatDifficulty('standard');
+  return getCombatDifficulty(state?.combatDifficulty);
+}
+
+function getDifficultyProfile(state, team = 'enemy') {
+  const base = AI_DIFFICULTIES[state?.aiDifficulty] || AI_DIFFICULTIES.medium;
+  const cDiff = getCombatDiff(state, team);
+  if (!cDiff || !cDiff.focusFireOverride) return base;
+  return {
+    ...base,
+    usesRecon: true,
+    usesEw: true,
+    buildsFortifications: true,
+    usesHqSupport: true,
+    focusFire: true
+  };
 }
 
 function getOppTeam(team) {
@@ -132,6 +150,7 @@ function createEmptyQueue(turn, team = 'enemy') {
     hqSupportUsedThisTurn: false,
     processedRecon: [],
     processedEw: [],
+    processedSmoke: [],
     processedFire: [],
     processedPostMoveFire: [],
     processedResupply: [],
@@ -222,12 +241,159 @@ function chooseReconCoordinates(state, team, unit, radius) {
   return bestCoord || focal;
 }
 
-function chooseHqArtilleryTarget(state, knownPlayers, team = 'enemy') {
+/**
+ * Deterministic Anti-Clumping cluster scanner: finds 2+ opposing squads grouped within `radius` (Chebyshev).
+ */
+export function findOpponentClusters(state, team = 'enemy', radius = 1, knownOppsOverride = null) {
+  if (!state) return [];
+  const opps = Array.isArray(knownOppsOverride)
+    ? knownOppsOverride.filter((u) => u && u.alive && u.embarkedInId == null)
+    : getKnownOpponents(state, team, true);
+  if (opps.length < 2) return [];
+
+  const r = Math.max(1, Number(radius) || 1);
+  const candidateKeys = [];
+  const seenKey = Object.create(null);
+  const addCand = (cx, cy) => {
+    if (!isInBounds(state, cx, cy)) return;
+    const k = `${cx},${cy}`;
+    if (seenKey[k]) return;
+    seenKey[k] = true;
+    candidateKeys.push({ x: cx, y: cy });
+  };
+
+  for (let i = 0; i < opps.length; i++) {
+    const u = opps[i];
+    addCand(u.x, u.y);
+    for (let j = i + 1; j < opps.length; j++) {
+      const v = opps[j];
+      if (Math.max(Math.abs(u.x - v.x), Math.abs(u.y - v.y)) <= r * 2) {
+        addCand(Math.round((u.x + v.x) / 2), Math.round((u.y + v.y) / 2));
+      }
+    }
+  }
+
+  const clusters = [];
+  for (let ci = 0; ci < candidateKeys.length; ci++) {
+    const c = candidateKeys[ci];
+    const unitIds = [];
+    let totalCost = 0;
+    for (let oi = 0; oi < opps.length; oi++) {
+      const u = opps[oi];
+      if (Math.abs(u.x - c.x) <= r && Math.abs(u.y - c.y) <= r) {
+        unitIds.push(getUid(u));
+        totalCost += getTypeDef(u)?.cost || 2;
+      }
+    }
+    if (unitIds.length >= 2) {
+      clusters.push({
+        x: c.x,
+        y: c.y,
+        count: unitIds.length,
+        unitIds,
+        totalCost
+      });
+    }
+  }
+
+  clusters.sort(
+    (a, b) =>
+      (b.count - a.count) ||
+      (b.totalCost - a.totalCost) ||
+      (a.y - b.y) ||
+      (a.x - b.x)
+  );
+  return clusters;
+}
+
+/**
+ * Evaluate Anti-Clumping priority bonus for striking coordinate (targetX, targetY).
+ * Penalizes clumped opponent formations with strong weight for AoE artillery/mortars, HQ strikes, and FPV drones.
+ */
+export function evaluateAntiClumpingBonus(state, team, attacker, targetX, targetY, preview = null) {
+  if (!state) return { clusterCount: 0, bonus: 0 };
+  const oppTeam = getOppTeam(team);
+  const attType = getTypeDef(attacker);
+  const cDiff = getCombatDiff(state, team);
+  const minUnits = cDiff.antiClumpMinUnits || 2;
+  const weight = cDiff.antiClumpWeight || 1.0;
+
+  const hitUids = Object.create(null);
+  let clusterCount = 0;
+  const countUnit = (u) => {
+    if (!u || !u.alive || u.team !== oppTeam || u.embarkedInId != null) return;
+    const id = String(getUid(u));
+    if (hitUids[id]) return;
+    hitUids[id] = true;
+    clusterCount += 1;
+  };
+
+  if (Array.isArray(preview?.aoeCoords) && preview.aoeCoords.length > 0) {
+    countUnit(getUnitAt(state, targetX, targetY));
+    for (let i = 0; i < preview.aoeCoords.length; i++) {
+      const c = preview.aoeCoords[i];
+      countUnit(getUnitAt(state, c.x, c.y));
+    }
+  }
+
+  // Also inspect immediate Chebyshev neighborhood (radius = max(1, attType.aoe)) for clumped formations
+  const scanR = Math.max(1, attType?.aoe || 0);
+  const oppAlive = getAliveUnits(state, oppTeam);
+  for (let i = 0; i < oppAlive.length; i++) {
+    const u = oppAlive[i];
+    if (u.embarkedInId != null) continue;
+    if (Math.abs(u.x - targetX) <= scanR && Math.abs(u.y - targetY) <= scanR) {
+      countUnit(u);
+    }
+  }
+
+  if (clusterCount < minUnits) {
+    return { clusterCount, bonus: 0 };
+  }
+
+  const extraTargets = clusterCount - 1;
+  const isAoE = Boolean((attType?.aoe || 0) > 0 || attType?.category === 'artillery');
+  const isFpvOrDrone = Boolean(
+    attType &&
+    (['fpv', 'fpv_fiber', 'bmb', 'aid'].includes(attType.id) || attType.category === 'drone')
+  );
+
+  let baseBonus = 45;
+  if (isAoE) {
+    baseBonus = cDiff.antiClumpArtilleryBonus || 180;
+  } else if (isFpvOrDrone) {
+    baseBonus = cDiff.antiClumpFpvBonus || 90;
+  }
+
+  const bonus = Math.round(extraTargets * baseBonus * weight);
+  return { clusterCount, bonus };
+}
+
+export function chooseHqArtilleryTarget(state, knownPlayers, team = 'enemy') {
   if (!knownPlayers.length) return null;
+  const cDiff = getCombatDiff(state, team);
+  const minCluster = cDiff.antiClumpMinUnits || 2;
+  const hqClumpBonus = cDiff.antiClumpHqBonus || 130;
+  const clumpWeight = cDiff.antiClumpWeight || 1.0;
+
   let best = null;
   let bestScore = -Infinity;
 
-  for (const center of knownPlayers) {
+  // Candidate centers: every known player tile + cluster midpoints for 2+ adjacent squads
+  const centers = [];
+  const seen = Object.create(null);
+  const pushCenter = (cx, cy) => {
+    if (!isInBounds(state, cx, cy)) return;
+    const k = `${cx},${cy}`;
+    if (seen[k]) return;
+    seen[k] = true;
+    centers.push({ x: cx, y: cy });
+  };
+  for (const p of knownPlayers) pushCenter(p.x, p.y);
+  const clusters = findOpponentClusters(state, team, 1, knownPlayers);
+  for (const cl of clusters) pushCenter(cl.x, cl.y);
+
+  for (const center of centers) {
     // Symmetrical rule: HQ Artillery requires a LIVE spotter (Recon UAV or friendly troops — Satellite alone is NOT enough!)
     if (!CombatSystem.hasLiveSpotterForZone(state, team, center.x, center.y, 1)) continue;
 
@@ -246,27 +412,32 @@ function chooseHqArtilleryTarget(state, knownPlayers, team = 'enemy') {
         }
       }
     }
+    if (hits >= minCluster) {
+      score += Math.round((hits - 1) * hqClumpBonus * clumpWeight);
+    }
     // Fire HQ Artillery at clusters of 2+ spotted player squads OR fortified high-rise buildings (60% -> 25% ruins + concussion!)
-    if (hits >= 2 || hitsBuilding) {
+    if (hits >= minCluster || hitsBuilding) {
       if (score > bestScore) {
         bestScore = score;
-        best = { x: center.x, y: center.y, score };
+        best = { x: center.x, y: center.y, score, hits };
       }
     }
   }
   return best;
 }
 
-function chooseHqMissileTarget(state, knownPlayers, team = 'enemy') {
+export function chooseHqMissileTarget(state, knownPlayers, team = 'enemy') {
   if (!knownPlayers.length) return null;
   const oppTeam = getOppTeam(team);
+  const cDiff = getCombatDiff(state, team);
+  const threshold = cDiff.hqMissileThreshold || 100;
   let best = null;
   let bestScore = -Infinity;
 
   for (const p of knownPlayers) {
     const pType = getTypeDef(p);
     const shielded = CombatSystem.hasAirDefenseCover(state, p.x, p.y, oppTeam, getUid(p));
-    // Never throw away our 1 cruise missile into active mobile Air Defense / EW interception (90% blocked)!
+    // Never throw away our cruise missile into active mobile Air Defense / EW interception (90% blocked)!
     if (shielded) continue;
 
     let score = (pType?.cost || 2) * 24;
@@ -276,14 +447,25 @@ function chooseHqMissileTarget(state, knownPlayers, team = 'enemy') {
     else if (pType?.id === 'tnk') score += 95;
     else if (pType?.id === 'hq_bunker') score += p.hp <= 95 ? 240 : 105;
     else if (pType?.id === 'atg' || pType?.id === 'fpv' || pType?.id === 'fpv_fiber') score += 80;
-    if (p.hp <= 115 && p.hp >= 30) score += 35;
+    if (p.hp <= 115 && p.hp >= 30) score += Math.round(35 * (cDiff.finisherBonusMult || 1));
+
+    // Anti-Clumping awareness: prioritize priority target sitting inside a dense player cluster
+    let nearbyCount = 0;
+    for (const o of knownPlayers) {
+      if (getUid(o) !== getUid(p) && Math.abs(o.x - p.x) <= 1 && Math.abs(o.y - p.y) <= 1) {
+        nearbyCount += 1;
+      }
+    }
+    if (nearbyCount > 0) {
+      score += Math.round(nearbyCount * (cDiff.antiClumpHqBonus || 130) * 0.65 * (cDiff.antiClumpWeight || 1));
+    }
 
     if (score > bestScore) {
       bestScore = score;
       best = { x: p.x, y: p.y, score };
     }
   }
-  return best && best.score >= 100 ? best : null;
+  return best && best.score >= threshold ? best : null;
 }
 
 function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
@@ -292,18 +474,28 @@ function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
   const target = targetItem.targetId ? getUnitAt(state, targetItem.x, targetItem.y) : null;
   const targetType = getTypeDef(target);
   const preview = targetItem.preview;
+  const cDiff = getCombatDiff(state, team);
+  const finisherMult = cDiff.finisherBonusMult || 1.0;
 
-  let score = preview.expectedDamage;
+  let score = preview.expectedDamage * (cDiff.aiAggression || 1.0);
+  const antiClump = evaluateAntiClumpingBonus(state, team, attacker, targetItem.x, targetItem.y, preview);
+  score += antiClump.bonus;
+
   if (!target || !targetType) {
-    return score * 0.5;
+    return score * 0.5 + antiClump.bonus * 0.5;
   }
 
   const attCost = Math.max(1, attType?.cost || 1);
   const defCost = Math.max(1, targetType.cost || 1);
 
   score += (defCost / attCost) * 45;
-  if (preview.isLethal) score += 600;
-  score += (1 - target.hp / Math.max(1, target.maxHp)) * 160;
+  if (preview.isLethal) score += Math.round(600 * finisherMult);
+  const missingHpRatio = 1 - target.hp / Math.max(1, target.maxHp);
+  score += Math.round(missingHpRatio * 160 * finisherMult);
+  // Extra focus-fire finish bonus on Veteran / Hardcore for wounded squads below 60% HP
+  if (finisherMult > 1.05 && missingHpRatio >= 0.4) {
+    score += Math.round(110 * finisherMult);
+  }
 
   if (attType?.counters?.strongAgainst?.includes(targetType.id)) {
     score += 80;
@@ -319,6 +511,17 @@ function scoreHardTarget(state, team, attacker, targetItem, ownUnits) {
   if (targetType.id === 'supply_truck') score += 140;
   if (targetType.id === 'rer_station' || targetType.id === 'mrl' || targetType.id === 'atg') score += 95;
   if (targetType.id === 'tnk' && ['fpv', 'fpv_fiber', 'atg', 'aid'].includes(attType?.id)) score += 120;
+
+  // Stage 2.8c Node 3: Zeroing-in rule ("пристрелка") — player units camped >= 2 consecutive turns
+  // on the same spotted tile receive top fire priority from enemy mortars & FPV drones!
+  if (
+    isBakhmutTacticalV2(state) &&
+    (attType?.id === 'mor' || attType?.id === 'fpv' || attType?.id === 'fpv_fiber' || attType?.category === 'drone') &&
+    (target.stationaryTurns || 0) >= (BAKHMUT_TACTICAL_V2.ZEROED_IN_MIN_TURNS || 2) &&
+    CombatSystem.isTileSpottedForTeam(state, team, target.x, target.y)
+  ) {
+    score += (BAKHMUT_TACTICAL_V2.ZEROED_IN_SCORE_BONUS || 380) + Math.min(3, (target.stationaryTurns || 2) - 1) * 90;
+  }
 
   if (Array.isArray(preview.aoeCoords) && preview.aoeCoords.length > 0) {
     for (const c of preview.aoeCoords) {
@@ -340,19 +543,40 @@ function getFireOrderPriority(unit) {
   return 3;
 }
 
-function findBestFireTarget(state, team, unit, diff, ownUnits) {
+export function findBestFireTarget(state, team, unit, diff, ownUnits) {
   const validTargets = CombatSystem.getValidAttackTargets(state, unit);
   let candidates = validTargets;
+  const cDiff = getCombatDiff(state, team);
+  const unitType = getTypeDef(unit);
 
-  if (state.aiDifficulty !== 'easy') {
+  if (state.aiDifficulty !== 'easy' || cDiff.focusFireOverride) {
     candidates = validTargets.filter(
       (t) => t.preview && (!t.preview.jammed || (t.preview.ewJamChance || 0) < 0.5) && t.preview.expectedDamage > 0
     );
   }
 
+  // Anti-Clumping: AoE artillery/mortars also evaluate cluster centers (including empty midpoint tiles between 2+ clumped units!)
+  if (unitType && unitType.aoe > 0) {
+    const clusters = findOpponentClusters(state, team, Math.max(1, unitType.aoe));
+    for (let ci = 0; ci < clusters.length; ci++) {
+      const cl = clusters[ci];
+      const exists = candidates.some((c) => c.x === cl.x && c.y === cl.y);
+      if (exists) continue;
+      const prev = CombatSystem.previewAttack(state, unit, cl.x, cl.y);
+      if (prev.valid && !prev.jammed) {
+        const occ = getUnitAt(state, cl.x, cl.y);
+        candidates.push({
+          x: cl.x,
+          y: cl.y,
+          targetId: occ && occ.team !== team ? getUid(occ) : null,
+          preview: prev
+        });
+      }
+    }
+  }
+
   // Artillery (`mor`, `mrl`) can shell opposing counter-battery signatures (`cbSignatures`) through fog!
   if (!candidates.length) {
-    const unitType = getTypeDef(unit);
     if (unitType && unitType.aoe > 0 && Array.isArray(state.cbSignatures)) {
       const curTurn = state.turn || 1;
       for (const sig of state.cbSignatures) {
@@ -365,9 +589,8 @@ function findBestFireTarget(state, team, unit, diff, ownUnits) {
     }
   }
 
-  // Hard AI can also shell detected RER bearings with indirect / AOE artillery
-  if (!candidates.length && diff.focusFire) {
-    const unitType = getTypeDef(unit);
+  // Hard / Veteran / Hardcore AI can also shell detected RER bearings with indirect / AOE artillery
+  if (!candidates.length && (diff?.focusFire || cDiff.focusFireOverride)) {
     if (unitType && unitType.aoe > 0) {
       const bearings = (state.rerBearings || []).filter((b) => b && b.team === team);
       for (const b of bearings) {
@@ -383,15 +606,24 @@ function findBestFireTarget(state, team, unit, diff, ownUnits) {
 
   if (!candidates.length) return null;
 
-  if (state.aiDifficulty === 'easy') {
+  if (isBakhmutTacticalV2(state)) {
+    candidates.sort(
+      (a, b) => scoreHardTarget(state, team, unit, b, ownUnits) - scoreHardTarget(state, team, unit, a, ownUnits)
+    );
+    return candidates[0];
+  }
+
+  if (state.aiDifficulty === 'easy' && !cDiff.focusFireOverride) {
     candidates.sort((a, b) => manhattanDist(unit.x, unit.y, a.x, a.y) - manhattanDist(unit.x, unit.y, b.x, b.y));
     return candidates[0];
   }
 
-  if (state.aiDifficulty === 'medium') {
+  if (state.aiDifficulty === 'medium' && !cDiff.focusFireOverride) {
     candidates.sort((a, b) => {
-      const sa = a.preview.expectedDamage + (a.preview.isLethal ? 300 : 0);
-      const sb = b.preview.expectedDamage + (b.preview.isLethal ? 300 : 0);
+      const ca = evaluateAntiClumpingBonus(state, team, unit, a.x, a.y, a.preview).bonus;
+      const cb = evaluateAntiClumpingBonus(state, team, unit, b.x, b.y, b.preview).bonus;
+      const sa = a.preview.expectedDamage + (a.preview.isLethal ? 300 : 0) + ca;
+      const sb = b.preview.expectedDamage + (b.preview.isLethal ? 300 : 0) + cb;
       return sb - sa;
     });
     return candidates[0];
@@ -542,7 +774,9 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         const d = manhattanDist(x, y, allAliveOpps[oi].x, allAliveOpps[oi].y);
         if (d < minOppD) minOppD = d;
       }
-      if (minOppD < 4) return -10000;
+      const minSafeRear = isBakhmutTacticalV2(state) ? 5 : 4;
+      if (minOppD < minSafeRear) return -10000;
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && y > 3) return -10000;
       if ((unitType.id === 'supply_truck' || unitType.id === 'fpv_fiber') && terrain.isRoad && threat > 0) {
         return -10000;
       }
@@ -551,6 +785,44 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
           if (y > ownFrontMaxY) return -10000;
         } else {
           if (y < ownFrontMinY) return -10000;
+        }
+      }
+    }
+
+    // Stage 2.8c Node 3: Role-Based Bakhmut AI Positioning (Flank Ambush Houses + Street Armor Sightlines)
+    if (isBakhmutTacticalV2(state) && team === 'enemy') {
+      const tt = tile?.type || 'grass';
+      if (unitType.id === 'ass' || unitType.id === 'inf') {
+        if (tt === 'building' || tt === 'bunker') score += 195;
+        else if (tt === 'ruins' || tt === 'trench') score += 115;
+        else if (tt === 'road') score -= 165;
+        if (x <= 6 || x >= 11) score += 45;
+        if (y >= 2 && y <= 8) score += 35;
+        else if (y >= 10) score -= 220;
+      } else if (unitType.id === 'tnk' || unitType.id === 'apc') {
+        // Hold central street / crossroad fire lanes without clumping or rushing point-blank into RPG ambushes
+        if (y > 7) score -= (y - 7) * 140;
+        if (tt === 'road') score += 95;
+        if (x >= 5 && x <= 12) score += 55;
+        // Count clear southward street sightline tiles
+        let southSight = 0;
+        for (let sy = y + 1; sy <= Math.min(state.height - 1, y + (maxRange || 4)); sy++) {
+          const st = getTile(state, x, sy);
+          if (!st || st.type === 'building' || st.type === 'urban_block') break;
+          southSight++;
+        }
+        score += southSight * 28;
+        for (let oi = 0; oi < allAliveOpps.length; oi++) {
+          const opp = allAliveOpps[oi];
+          if ((opp.typeId === 'ass' || opp.typeId === 'atg') && manhattanDist(x, y, opp.x, opp.y) <= 2) {
+            score -= 240;
+          }
+        }
+        for (let ai = 0; ai < ownUnits.length; ai++) {
+          const al = ownUnits[ai];
+          if (al.uid !== unit.uid && (al.typeId === 'tnk' || al.typeId === 'apc') && manhattanDist(x, y, al.x, al.y) < 2) {
+            score -= 130;
+          }
         }
       }
     }
@@ -573,13 +845,24 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
     }
 
     if (unitType.id === 'ew' && allyTarget) {
+      const cDiffMv = getCombatDiff(state, team);
       const dArmor = manhattanDist(x, y, allyTarget.x, allyTarget.y);
       score -= dArmor * 14;
+      if ((cDiffMv.ewClusterPriority || 1) > 1.05 && knownOpps.length >= 2) {
+        const cl = findOpponentClusters(state, team, 1, knownOpps)[0];
+        if (cl) {
+          const dCluster = manhattanDist(x, y, cl.x, cl.y);
+          const ewR = (unitType.ewRadius || 4) + (cDiffMv.enemyEwRadiusBonus || 0);
+          score -= Math.abs(dCluster - ewR) * 8 * cDiffMv.ewClusterPriority;
+        }
+      }
       score -= threat * 1.6;
       score += cover * 45;
       return score;
     }
 
+    const cDiffMv = getCombatDiff(state, team);
+    const aggr = cDiffMv.aiAggression || 1.0;
     const dTarget = manhattanDist(x, y, nearestEnemy.x, nearestEnemy.y);
     if (isStandOff || isSupport) {
       const idealDist = unitType.id === 'rer_station' ? 6 : Math.max(3, (maxRange || 5) - 1);
@@ -593,15 +876,15 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         score += cover * 85 - threat * 1.8 + dTarget * 4;
       } else if (knownOpps.length === 0 && !isBacklineAnchor && !isSupport) {
         // Actively advance through fog into contact rather than camping in rear buildings
-        score -= Math.abs(dTarget - idealDist) * 24;
+        score -= Math.abs(dTarget - idealDist) * (24 * aggr);
         score += cover * 22;
         score += elev * 6;
-        score -= threat * (unitType.category === 'armor' ? 0.35 : 0.85);
+        score -= threat * ((unitType.category === 'armor' ? 0.35 : 0.85) / aggr);
       } else {
-        score -= Math.abs(dTarget - idealDist) * 12;
+        score -= Math.abs(dTarget - idealDist) * (12 * aggr);
         score += cover * 55;
         score += elev * 8;
-        score -= threat * (unitType.category === 'armor' ? 0.45 : 1.1);
+        score -= threat * ((unitType.category === 'armor' ? 0.45 : 1.1) / aggr);
       }
 
       if (teamEwZones.length > 0) {
@@ -643,13 +926,28 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
 }
 
 function runStage0(state, q, diff) {
-  if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
   const team = q.team || 'enemy';
+  if (!q._telegraphsResolvedThisTurn) {
+    q._telegraphsResolvedThisTurn = true;
+    const tgRes = CombatSystem.resolvePendingTelegraphs?.(state, team);
+    if (tgRes && tgRes.resolvedCount > 0) {
+      q.summary.attackCount = (q.summary.attackCount || 0) + tgRes.resolvedCount;
+      q.summary.attackDamage = (q.summary.attackDamage || 0) + (tgRes.totalDamage || 0);
+      return {
+        type: 'telegraph_strike',
+        unitId: null,
+        events: tgRes.events || [],
+        summaryKey: 'summary.mortar_telegraph_hit'
+      };
+    }
+  }
+  if (!diff.usesRecon && !diff.usesEw && !diff.usesHqSupport) return null;
 
+  const cDiff = getCombatDiff(state, team);
+  const maxHqPerTurn = cDiff.hqMaxActionsPerTurn || 1;
   if (
     diff.usesHqSupport &&
-    !q.hqSupportUsedThisTurn &&
-    (q.summary?.hqCount || 0) < 1 &&
+    (q.summary?.hqCount || 0) < maxHqPerTurn &&
     !q.hqSatelliteUsed &&
     CombatSystem.canUseHqSupport(state, team, 'hq_satellite')
   ) {
@@ -658,9 +956,11 @@ function runStage0(state, q, diff) {
     if (coord) {
       const res = CombatSystem.executeHqSupport(state, team, 'hq_satellite', coord.x, coord.y);
       if (res?.ok) {
-        q.hqSupportUsedThisTurn = true;
-        q.hqStrikeUsed = true;
         q.summary.hqCount += 1;
+        if (q.summary.hqCount >= maxHqPerTurn) {
+          q.hqSupportUsedThisTurn = true;
+          q.hqStrikeUsed = true;
+        }
         return {
           type: 'hq',
           supportId: 'hq_satellite',
@@ -754,11 +1054,59 @@ function runStage0(state, q, diff) {
     }
   }
 
+  // Defensive Smoke Countermeasure (lower threshold on Veteran / Hardcore -> immediate smoke screen for wounded/threatened squads)
+  if ((diff.usesEw || diff.focusFire) && CombatSystem.canUseSmoke && CombatSystem.executeSmoke) {
+    if (!Array.isArray(q.processedSmoke)) q.processedSmoke = [];
+    const smokeThreshold = cDiff.smokeCounterThreshold ?? 0.35;
+    const knownOpps = getKnownOpponents(state, team, true);
+    if (knownOpps.length > 0) {
+      for (const unit of ownUnits) {
+        const uid = getUid(unit);
+        if (q.processedSmoke.includes(uid)) continue;
+        if (!CombatSystem.canUseSmoke(state, unit)) continue;
+        q.processedSmoke.push(uid);
+
+        const smRange = CombatSystem.getSmokeRange?.(state, unit);
+        if (!smRange) continue;
+        // Find most vulnerable friendly squad within smoke range whose HP ratio <= smokeThreshold
+        let protectTarget = null;
+        let lowestRatio = smokeThreshold + 1e-6;
+        for (const ally of ownUnits) {
+          const d = manhattanDist(unit.x, unit.y, ally.x, ally.y);
+          if (d < smRange.minRange || d > smRange.maxRange) continue;
+          const ratio = (ally.hp || 0) / Math.max(1, ally.maxHp || 100);
+          const nearEnemy = knownOpps.some((e) => manhattanDist(ally.x, ally.y, e.x, e.y) <= 6);
+          if (nearEnemy && ratio <= lowestRatio) {
+            lowestRatio = ratio;
+            protectTarget = ally;
+          }
+        }
+        if (protectTarget) {
+          const res = CombatSystem.executeSmoke(state, unit, protectTarget.x, protectTarget.y);
+          if (res?.ok) {
+            return {
+              type: 'smoke',
+              unitId: uid,
+              fromX: unit.x,
+              fromY: unit.y,
+              toX: protectTarget.x,
+              toY: protectTarget.y,
+              events: res.events || [],
+              summaryKey: 'summary.smoke_deployed'
+            };
+          }
+        }
+      }
+    }
+  }
+
   return null;
 }
 
 function runStage1(state, q, diff, budget = null) {
   const team = q.team || 'enemy';
+  const cDiff = getCombatDiff(state, team);
+  const maxHqPerTurn = cDiff.hqMaxActionsPerTurn || 1;
   const knownOpps = q._stage1Opps || (q._stage1Opps = getKnownOpponents(state, team, true));
   const ownUnits = [];
   for (let i = 0; i < state.units.length; i++) {
@@ -768,8 +1116,7 @@ function runStage1(state, q, diff, budget = null) {
 
   if (
     diff.usesHqSupport &&
-    !q.hqSupportUsedThisTurn &&
-    (q.summary?.hqCount || 0) < 1 &&
+    (q.summary?.hqCount || 0) < maxHqPerTurn &&
     !q.hqStrikeUsed &&
     knownOpps.length > 0
   ) {
@@ -779,9 +1126,11 @@ function runStage1(state, q, diff, budget = null) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_missile', missileTarget.x, missileTarget.y);
         if (res?.ok) {
-          q.hqSupportUsedThisTurn = true;
-          q.hqSatelliteUsed = true;
           q.summary.hqCount += 1;
+          if (q.summary.hqCount >= maxHqPerTurn) {
+            q.hqSupportUsedThisTurn = true;
+            q.hqSatelliteUsed = true;
+          }
           return {
             type: 'hq',
             supportId: 'hq_missile',
@@ -797,15 +1146,17 @@ function runStage1(state, q, diff, budget = null) {
         }
       }
     }
-    if (!q.hqSupportUsedThisTurn && (q.summary?.hqCount || 0) < 1 && CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
+    if ((q.summary?.hqCount || 0) < maxHqPerTurn && CombatSystem.canUseHqSupport(state, team, 'hq_artillery')) {
       const artyTarget = chooseHqArtilleryTarget(state, knownOpps, team);
       if (artyTarget) {
         q.hqStrikeUsed = true;
         const res = CombatSystem.executeHqSupport(state, team, 'hq_artillery', artyTarget.x, artyTarget.y);
         if (res?.ok) {
-          q.hqSupportUsedThisTurn = true;
-          q.hqSatelliteUsed = true;
           q.summary.hqCount += 1;
+          if (q.summary.hqCount >= maxHqPerTurn) {
+            q.hqSupportUsedThisTurn = true;
+            q.hqSatelliteUsed = true;
+          }
           return {
             type: 'hq',
             supportId: 'hq_artillery',
@@ -925,6 +1276,22 @@ function runStage1(state, q, diff, budget = null) {
 
     const launchX = unit.x;
     const launchY = unit.y;
+    if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.typeId === 'mor') {
+      const tgSet = CombatSystem.scheduleMortarTelegraph(state, unit, targetItem.x, targetItem.y);
+      if (tgSet?.ok) {
+        q.processedMove.push(uid);
+        return {
+          type: 'mortar_telegraph',
+          unitId: uid,
+          fromX: launchX,
+          fromY: launchY,
+          toX: targetItem.x,
+          toY: targetItem.y,
+          events: tgSet.events || [],
+          summaryKey: 'summary.mortar_telegraph_set'
+        };
+      }
+    }
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
     if (res?.ok) {
       q.summary.attackCount += 1;
@@ -1049,6 +1416,20 @@ function runStage2(state, q, diff, budget = null) {
 
     const dest = chooseMoveDestination(state, team, unit, reachable, diff, threatMap, knownOpps, ownUnits);
     if (!dest || (dest.x === unit.x && dest.y === unit.y)) {
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && !unit.acted) {
+        const holdTile = getTile(state, unit.x, unit.y);
+        const holdCover = holdTile && (holdTile.type === 'building' || holdTile.type === 'ruins' || holdTile.type === 'bunker' || holdTile.type === 'trench');
+        if ((uType.id === 'ass' || uType.id === 'inf') && holdCover) {
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        } else if (uType.id === 'tnk' || uType.id === 'apc') {
+          unit.facingYaw = -Math.PI / 2;
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        }
+      }
       if (budget && --budget.remaining <= 0) {
         budget.yielded = true;
         return null;
@@ -1061,6 +1442,20 @@ function runStage2(state, q, diff, budget = null) {
     const destPath = dest.path || MapEngine.reconstructPathFromReachable?.(reachable, dest.key) || null;
     const moveRes = UnitManager.moveUnit?.(state, unit, dest.x, dest.y, destPath);
     if (moveRes?.ok) {
+      if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.alive && !unit.acted) {
+        const endTile = getTile(state, unit.x, unit.y);
+        const endCover = endTile && (endTile.type === 'building' || endTile.type === 'ruins' || endTile.type === 'bunker' || endTile.type === 'trench');
+        if ((uType.id === 'ass' || uType.id === 'inf') && endCover) {
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        } else if (uType.id === 'tnk' || uType.id === 'apc') {
+          unit.facingYaw = -Math.PI / 2;
+          unit.entrenched = true;
+          unit.ambushPosture = true;
+          UnitManager.syncUnitTacticalStatuses?.(state);
+        }
+      }
       q._stage2Opps = null;
       q.summary.moveCount += 1;
       const events = [];
@@ -1129,6 +1524,22 @@ function runStage2bFire(state, q, diff, budget = null) {
 
     const launchX = unit.x;
     const launchY = unit.y;
+    if (isBakhmutTacticalV2(state) && team === 'enemy' && unit.typeId === 'mor') {
+      const tgSet = CombatSystem.scheduleMortarTelegraph(state, unit, targetItem.x, targetItem.y);
+      if (tgSet?.ok) {
+        q.processedMove.push(uid);
+        return {
+          type: 'mortar_telegraph',
+          unitId: uid,
+          fromX: launchX,
+          fromY: launchY,
+          toX: targetItem.x,
+          toY: targetItem.y,
+          events: tgSet.events || [],
+          summaryKey: 'summary.mortar_telegraph_set'
+        };
+      }
+    }
     const res = CombatSystem.resolveAttack(state, unit, targetItem.x, targetItem.y);
     if (res?.ok) {
       q.summary.attackCount += 1;
@@ -1348,7 +1759,7 @@ export function executeNextAiAction(state, teamOverride = null, opts = null) {
     return { done: true, action: null, yielded: false };
   }
 
-  const diff = getDifficultyProfile(state);
+  const diff = getDifficultyProfile(state, targetTeam);
   const stageHandlers = [runStage0, runStage1, runStage2, runStage2bFire, runStage3];
   const maxPerTick = opts && Number.isFinite(opts.maxUnitsPerTick) && opts.maxUnitsPerTick > 0
     ? opts.maxUnitsPerTick
@@ -4424,5 +4835,10 @@ export const AIController = Object.freeze({
   getAutoSupplyPriority,
   buildTruckDistanceFieldToTarget,
   planCoreAutoSupplyTurn,
-  planCoreAutoSupplyRoute
+  planCoreAutoSupplyRoute,
+  findOpponentClusters,
+  evaluateAntiClumpingBonus,
+  findBestFireTarget,
+  chooseHqArtilleryTarget,
+  chooseHqMissileTarget
 });

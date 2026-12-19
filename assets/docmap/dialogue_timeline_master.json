@@ -1,0 +1,2226 @@
+{
+  "meta": {
+    "engine": "qwen3-tts",
+    "model_id": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+    "dtype": "torch.float16",
+    "attn_implementation": "sdpa",
+    "seed": 20261121,
+    "fps": 60,
+    "load_time_sec": 6.18,
+    "synthesis_time_sec": 705.826,
+    "rtf": 5.934,
+    "peak_vram_mb": 5222.0,
+    "fallback_reason": null,
+    "audio_probe": {
+      "codec": "pcm_s16le",
+      "sample_rate": 24000,
+      "channels": 1,
+      "duration_sec": 118.95,
+      "size_bytes": 5709678,
+      "tool": "ffprobe"
+    },
+    "loudness": {
+      "normalized": true,
+      "mean_volume_db": -14.5,
+      "max_volume_db": -1.5
+    },
+    "alignment": {
+      "method": "rms_vad_syllable",
+      "aligned_words": 220,
+      "cues_count": 10,
+      "elapsed_sec": 7.338,
+      "peak_vram_mb": 0.0
+    }
+  },
+  "acts": [
+    {
+      "act": 1,
+      "title": "Рельеф и Северный рубеж",
+      "start_sec": 0.0,
+      "end_sec": 22.76,
+      "frame_start_60fps": 0,
+      "frame_end_60fps": 1366,
+      "utterances": 2
+    },
+    {
+      "act": 2,
+      "title": "Каркас энергосети 60-500 кВ",
+      "start_sec": 22.76,
+      "end_sec": 46.4,
+      "frame_start_60fps": 1366,
+      "frame_end_60fps": 2784,
+      "utterances": 2
+    },
+    {
+      "act": 3,
+      "title": "Серая зона, РЛС и кинетика",
+      "start_sec": 46.4,
+      "end_sec": 68.16,
+      "frame_start_60fps": 2784,
+      "frame_end_60fps": 4090,
+      "utterances": 2
+    },
+    {
+      "act": 4,
+      "title": "Каскадный сбой энергоузла",
+      "start_sec": 68.16,
+      "end_sec": 98.45,
+      "frame_start_60fps": 4090,
+      "frame_end_60fps": 5907,
+      "utterances": 3
+    },
+    {
+      "act": 5,
+      "title": "Аналитическая сводка",
+      "start_sec": 98.45,
+      "end_sec": 118.95,
+      "frame_start_60fps": 5907,
+      "frame_end_60fps": 7137,
+      "utterances": 2
+    }
+  ],
+  "utterances": [
+    {
+      "index": 0,
+      "act": 1,
+      "act_title": "Рельеф и Северный рубеж",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Спокойный документальный баритон, уверенная подача",
+      "text": "К исходу первых суток северный подступ к Днепру превратился в узкий тактический коридор вдоль крутого правого берега.",
+      "display_text": "К исходу первых суток северный подступ к Днепру превратился в узкий тактический коридор вдоль крутого правого берега.",
+      "spoken_text": "К исходу первых суток северный подступ к Днепру превратился в узкий тактический коридор вдоль крутого правого берега.",
+      "cues": [
+        {
+          "cue_id": "intro_relief",
+          "char_ratio": 0.0,
+          "time_sec": 0.06,
+          "frame_60fps": 4
+        }
+      ],
+      "seed": 20261121,
+      "start_sec": 0.0,
+      "end_sec": 10.1,
+      "duration_sec": 10.1,
+      "pause_after_sec": 0.6,
+      "frame_start_60fps": 0,
+      "frame_end_60fps": 606,
+      "synth_elapsed_sec": 47.417,
+      "words": [
+        {
+          "word": "К",
+          "start_sec": 0.06,
+          "end_sec": 0.355,
+          "frame_start_60fps": 4,
+          "frame_end_60fps": 21,
+          "score": 0.82
+        },
+        {
+          "word": "исходу",
+          "start_sec": 0.355,
+          "end_sec": 1.0869,
+          "frame_start_60fps": 21,
+          "frame_end_60fps": 65,
+          "score": 0.82
+        },
+        {
+          "word": "первых",
+          "start_sec": 1.0869,
+          "end_sec": 1.6004,
+          "frame_start_60fps": 65,
+          "frame_end_60fps": 96,
+          "score": 0.82
+        },
+        {
+          "word": "суток",
+          "start_sec": 1.6004,
+          "end_sec": 2.1139,
+          "frame_start_60fps": 96,
+          "frame_end_60fps": 127,
+          "score": 0.82
+        },
+        {
+          "word": "северный",
+          "start_sec": 2.1139,
+          "end_sec": 2.8459,
+          "frame_start_60fps": 127,
+          "frame_end_60fps": 171,
+          "score": 0.82
+        },
+        {
+          "word": "подступ",
+          "start_sec": 2.8459,
+          "end_sec": 3.3593,
+          "frame_start_60fps": 171,
+          "frame_end_60fps": 202,
+          "score": 0.82
+        },
+        {
+          "word": "к",
+          "start_sec": 3.3593,
+          "end_sec": 3.6543,
+          "frame_start_60fps": 202,
+          "frame_end_60fps": 219,
+          "score": 0.82
+        },
+        {
+          "word": "Днепру",
+          "start_sec": 3.6543,
+          "end_sec": 4.1678,
+          "frame_start_60fps": 219,
+          "frame_end_60fps": 250,
+          "score": 0.82
+        },
+        {
+          "word": "превратился",
+          "start_sec": 4.1678,
+          "end_sec": 5.1182,
+          "frame_start_60fps": 250,
+          "frame_end_60fps": 307,
+          "score": 0.82
+        },
+        {
+          "word": "в",
+          "start_sec": 5.1182,
+          "end_sec": 5.4132,
+          "frame_start_60fps": 307,
+          "frame_end_60fps": 325,
+          "score": 0.82
+        },
+        {
+          "word": "узкий",
+          "start_sec": 5.4132,
+          "end_sec": 5.9267,
+          "frame_start_60fps": 325,
+          "frame_end_60fps": 356,
+          "score": 0.82
+        },
+        {
+          "word": "тактический",
+          "start_sec": 5.9267,
+          "end_sec": 6.8771,
+          "frame_start_60fps": 356,
+          "frame_end_60fps": 413,
+          "score": 0.82
+        },
+        {
+          "word": "коридор",
+          "start_sec": 6.8771,
+          "end_sec": 7.6091,
+          "frame_start_60fps": 413,
+          "frame_end_60fps": 457,
+          "score": 0.82
+        },
+        {
+          "word": "вдоль",
+          "start_sec": 7.6091,
+          "end_sec": 7.9041,
+          "frame_start_60fps": 457,
+          "frame_end_60fps": 474,
+          "score": 0.82
+        },
+        {
+          "word": "крутого",
+          "start_sec": 7.9041,
+          "end_sec": 8.6361,
+          "frame_start_60fps": 474,
+          "frame_end_60fps": 518,
+          "score": 0.82
+        },
+        {
+          "word": "правого",
+          "start_sec": 8.6361,
+          "end_sec": 9.368,
+          "frame_start_60fps": 518,
+          "frame_end_60fps": 562,
+          "score": 0.82
+        },
+        {
+          "word": "берега.",
+          "start_sec": 9.368,
+          "end_sec": 10.1,
+          "frame_start_60fps": 562,
+          "frame_end_60fps": 606,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 1,
+      "act": 1,
+      "act_title": "Рельеф и Северный рубеж",
+      "speaker": "Speaker_B",
+      "voice": "Ryan",
+      "style": "Собранный штабной аналитик, чёткая дикция",
+      "text": "Перепад высот от поймы до плато у Вышгорода превышает 110 м, а изолинии рельефа задают естественные рубежи обороны и зоны радиогоризонта.",
+      "display_text": "Перепад высот от поймы до плато у Вышгорода превышает 110 м, а изолинии рельефа задают естественные рубежи обороны и зоны радиогоризонта.",
+      "spoken_text": "Перепад высот от поймы до плато у Вышгорода превышает сто десять метров, а изолинии рельефа задают естественные рубежи обороны и зоны радиогоризонта.",
+      "cues": [],
+      "seed": 20261218,
+      "start_sec": 10.7,
+      "end_sec": 21.96,
+      "duration_sec": 11.26,
+      "pause_after_sec": 0.8,
+      "frame_start_60fps": 642,
+      "frame_end_60fps": 1318,
+      "synth_elapsed_sec": 53.135,
+      "words": [
+        {
+          "word": "Перепад",
+          "start_sec": 10.8,
+          "end_sec": 11.3874,
+          "frame_start_60fps": 648,
+          "frame_end_60fps": 683,
+          "score": 0.82
+        },
+        {
+          "word": "высот",
+          "start_sec": 11.3874,
+          "end_sec": 11.7994,
+          "frame_start_60fps": 683,
+          "frame_end_60fps": 708,
+          "score": 0.82
+        },
+        {
+          "word": "от",
+          "start_sec": 11.7994,
+          "end_sec": 12.0361,
+          "frame_start_60fps": 708,
+          "frame_end_60fps": 722,
+          "score": 0.82
+        },
+        {
+          "word": "поймы",
+          "start_sec": 12.0361,
+          "end_sec": 12.4481,
+          "frame_start_60fps": 722,
+          "frame_end_60fps": 747,
+          "score": 0.82
+        },
+        {
+          "word": "до",
+          "start_sec": 12.4481,
+          "end_sec": 12.6848,
+          "frame_start_60fps": 747,
+          "frame_end_60fps": 761,
+          "score": 0.82
+        },
+        {
+          "word": "плато",
+          "start_sec": 12.6848,
+          "end_sec": 13.0969,
+          "frame_start_60fps": 761,
+          "frame_end_60fps": 786,
+          "score": 0.82
+        },
+        {
+          "word": "у",
+          "start_sec": 13.0969,
+          "end_sec": 13.3336,
+          "frame_start_60fps": 786,
+          "frame_end_60fps": 800,
+          "score": 0.82
+        },
+        {
+          "word": "Вышгорода",
+          "start_sec": 13.3336,
+          "end_sec": 14.0963,
+          "frame_start_60fps": 800,
+          "frame_end_60fps": 846,
+          "score": 0.82
+        },
+        {
+          "word": "превышает",
+          "start_sec": 14.0963,
+          "end_sec": 14.859,
+          "frame_start_60fps": 846,
+          "frame_end_60fps": 892,
+          "score": 0.82
+        },
+        {
+          "word": "110",
+          "start_sec": 14.859,
+          "end_sec": 15.1483,
+          "frame_start_60fps": 892,
+          "frame_end_60fps": 909,
+          "score": 0.82
+        },
+        {
+          "word": "м,",
+          "start_sec": 15.1483,
+          "end_sec": 15.385,
+          "frame_start_60fps": 909,
+          "frame_end_60fps": 923,
+          "score": 0.82
+        },
+        {
+          "word": "а",
+          "start_sec": 15.385,
+          "end_sec": 15.6217,
+          "frame_start_60fps": 923,
+          "frame_end_60fps": 937,
+          "score": 0.82
+        },
+        {
+          "word": "изолинии",
+          "start_sec": 15.6217,
+          "end_sec": 16.5597,
+          "frame_start_60fps": 937,
+          "frame_end_60fps": 994,
+          "score": 0.82
+        },
+        {
+          "word": "рельефа",
+          "start_sec": 16.5597,
+          "end_sec": 17.1471,
+          "frame_start_60fps": 994,
+          "frame_end_60fps": 1029,
+          "score": 0.82
+        },
+        {
+          "word": "задают",
+          "start_sec": 17.1471,
+          "end_sec": 17.7345,
+          "frame_start_60fps": 1029,
+          "frame_end_60fps": 1064,
+          "score": 0.82
+        },
+        {
+          "word": "естественные",
+          "start_sec": 17.7345,
+          "end_sec": 18.6725,
+          "frame_start_60fps": 1064,
+          "frame_end_60fps": 1120,
+          "score": 0.82
+        },
+        {
+          "word": "рубежи",
+          "start_sec": 18.6725,
+          "end_sec": 19.2599,
+          "frame_start_60fps": 1120,
+          "frame_end_60fps": 1156,
+          "score": 0.82
+        },
+        {
+          "word": "обороны",
+          "start_sec": 19.2599,
+          "end_sec": 20.0226,
+          "frame_start_60fps": 1156,
+          "frame_end_60fps": 1201,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 20.0226,
+          "end_sec": 20.2593,
+          "frame_start_60fps": 1201,
+          "frame_end_60fps": 1216,
+          "score": 0.82
+        },
+        {
+          "word": "зоны",
+          "start_sec": 20.2593,
+          "end_sec": 20.6713,
+          "frame_start_60fps": 1216,
+          "frame_end_60fps": 1240,
+          "score": 0.82
+        },
+        {
+          "word": "радиогоризонта.",
+          "start_sec": 20.6713,
+          "end_sec": 21.96,
+          "frame_start_60fps": 1240,
+          "frame_end_60fps": 1318,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 2,
+      "act": 2,
+      "act_title": "Каркас энергосети 60-500 кВ",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Уверенный аналитический тон",
+      "text": "Поверх этого рельефа натянут энергетический каркас региона: магистральные ЛЭП 330–750 кВ, распределительные линии 150 кВ и резервные кабели 60 кВ.",
+      "display_text": "Поверх этого рельефа натянут энергетический каркас региона: магистральные ЛЭП 330–750 кВ, распределительные линии 150 кВ и резервные кабели 60 кВ.",
+      "spoken_text": "Поверх этого рельефа натянут энергетический каркас региона: магистральные лэп триста тридцать — семьсот пятьдесят киловольт, распределительные линии ста пятидесяти киловольт и резервные кабели шестьдесят киловольт.",
+      "cues": [
+        {
+          "cue_id": "grid_pulse",
+          "char_ratio": 0.0,
+          "time_sec": 22.82,
+          "frame_60fps": 1369
+        }
+      ],
+      "seed": 20261315,
+      "start_sec": 22.76,
+      "end_sec": 34.0,
+      "duration_sec": 11.24,
+      "pause_after_sec": 0.5,
+      "frame_start_60fps": 1366,
+      "frame_end_60fps": 2040,
+      "synth_elapsed_sec": 65.274,
+      "words": [
+        {
+          "word": "Поверх",
+          "start_sec": 22.82,
+          "end_sec": 23.2514,
+          "frame_start_60fps": 1369,
+          "frame_end_60fps": 1395,
+          "score": 0.82
+        },
+        {
+          "word": "этого",
+          "start_sec": 23.2514,
+          "end_sec": 23.8664,
+          "frame_start_60fps": 1395,
+          "frame_end_60fps": 1432,
+          "score": 0.82
+        },
+        {
+          "word": "рельефа",
+          "start_sec": 23.8664,
+          "end_sec": 24.4814,
+          "frame_start_60fps": 1432,
+          "frame_end_60fps": 1469,
+          "score": 0.82
+        },
+        {
+          "word": "натянут",
+          "start_sec": 24.4814,
+          "end_sec": 25.0964,
+          "frame_start_60fps": 1469,
+          "frame_end_60fps": 1506,
+          "score": 0.82
+        },
+        {
+          "word": "энергетический",
+          "start_sec": 25.0964,
+          "end_sec": 26.2621,
+          "frame_start_60fps": 1506,
+          "frame_end_60fps": 1576,
+          "score": 0.82
+        },
+        {
+          "word": "каркас",
+          "start_sec": 26.2621,
+          "end_sec": 26.6935,
+          "frame_start_60fps": 1576,
+          "frame_end_60fps": 1602,
+          "score": 0.82
+        },
+        {
+          "word": "региона:",
+          "start_sec": 26.6935,
+          "end_sec": 27.4921,
+          "frame_start_60fps": 1602,
+          "frame_end_60fps": 1650,
+          "score": 0.82
+        },
+        {
+          "word": "магистральные",
+          "start_sec": 27.4921,
+          "end_sec": 28.4743,
+          "frame_start_60fps": 1650,
+          "frame_end_60fps": 1708,
+          "score": 0.82
+        },
+        {
+          "word": "ЛЭП",
+          "start_sec": 28.4743,
+          "end_sec": 28.7221,
+          "frame_start_60fps": 1708,
+          "frame_end_60fps": 1723,
+          "score": 0.82
+        },
+        {
+          "word": "330–750",
+          "start_sec": 28.7221,
+          "end_sec": 29.025,
+          "frame_start_60fps": 1723,
+          "frame_end_60fps": 1741,
+          "score": 0.82
+        },
+        {
+          "word": "кВ,",
+          "start_sec": 29.025,
+          "end_sec": 29.2728,
+          "frame_start_60fps": 1741,
+          "frame_end_60fps": 1756,
+          "score": 0.82
+        },
+        {
+          "word": "распределительные",
+          "start_sec": 29.2728,
+          "end_sec": 30.6221,
+          "frame_start_60fps": 1756,
+          "frame_end_60fps": 1837,
+          "score": 0.82
+        },
+        {
+          "word": "линии",
+          "start_sec": 30.6221,
+          "end_sec": 31.2371,
+          "frame_start_60fps": 1837,
+          "frame_end_60fps": 1874,
+          "score": 0.82
+        },
+        {
+          "word": "150",
+          "start_sec": 31.2371,
+          "end_sec": 31.54,
+          "frame_start_60fps": 1874,
+          "frame_end_60fps": 1892,
+          "score": 0.82
+        },
+        {
+          "word": "кВ",
+          "start_sec": 31.54,
+          "end_sec": 31.7879,
+          "frame_start_60fps": 1892,
+          "frame_end_60fps": 1907,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 31.7879,
+          "end_sec": 32.0357,
+          "frame_start_60fps": 1907,
+          "frame_end_60fps": 1922,
+          "score": 0.82
+        },
+        {
+          "word": "резервные",
+          "start_sec": 32.0357,
+          "end_sec": 32.8343,
+          "frame_start_60fps": 1922,
+          "frame_end_60fps": 1970,
+          "score": 0.82
+        },
+        {
+          "word": "кабели",
+          "start_sec": 32.8343,
+          "end_sec": 33.4493,
+          "frame_start_60fps": 1970,
+          "frame_end_60fps": 2007,
+          "score": 0.82
+        },
+        {
+          "word": "60",
+          "start_sec": 33.4493,
+          "end_sec": 33.7522,
+          "frame_start_60fps": 2007,
+          "frame_end_60fps": 2025,
+          "score": 0.82
+        },
+        {
+          "word": "кВ.",
+          "start_sec": 33.7522,
+          "end_sec": 34.0,
+          "frame_start_60fps": 2025,
+          "frame_end_60fps": 2040,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 3,
+      "act": 2,
+      "act_title": "Каркас энергосети 60-500 кВ",
+      "speaker": "Speaker_B",
+      "voice": "Ryan",
+      "style": "Деловой технический доклад",
+      "text": "При наведении тактической лупы на узел ПС 150 Оболонь-Транзит и ОРУ Киевской ТЭЦ-6 отчётливо видны горизонтали через 10 м и плотное схождение кабельных вводов.",
+      "display_text": "При наведении тактической лупы на узел ПС 150 Оболонь-Транзит и ОРУ Киевской ТЭЦ-6 отчётливо видны горизонтали через 10 м и плотное схождение кабельных вводов.",
+      "spoken_text": "При наведении тактической лупы на узел подстанция сто пятьдесят Оболонь-Транзит и о-эр-у Киевской тэц шесть отчётливо видны горизонтали через десять метров и плотное схождение кабельных вводов.",
+      "cues": [
+        {
+          "cue_id": "lens_on",
+          "char_ratio": 0.0,
+          "time_sec": 34.54,
+          "frame_60fps": 2072
+        }
+      ],
+      "seed": 20261412,
+      "start_sec": 34.5,
+      "end_sec": 45.7,
+      "duration_sec": 11.2,
+      "pause_after_sec": 0.7,
+      "frame_start_60fps": 2070,
+      "frame_end_60fps": 2742,
+      "synth_elapsed_sec": 79.917,
+      "words": [
+        {
+          "word": "При",
+          "start_sec": 34.54,
+          "end_sec": 34.7672,
+          "frame_start_60fps": 2072,
+          "frame_end_60fps": 2086,
+          "score": 0.82
+        },
+        {
+          "word": "наведении",
+          "start_sec": 34.7672,
+          "end_sec": 35.6678,
+          "frame_start_60fps": 2086,
+          "frame_end_60fps": 2140,
+          "score": 0.82
+        },
+        {
+          "word": "тактической",
+          "start_sec": 35.6678,
+          "end_sec": 36.4,
+          "frame_start_60fps": 2140,
+          "frame_end_60fps": 2184,
+          "score": 0.82
+        },
+        {
+          "word": "лупы",
+          "start_sec": 36.4,
+          "end_sec": 36.7956,
+          "frame_start_60fps": 2184,
+          "frame_end_60fps": 2208,
+          "score": 0.82
+        },
+        {
+          "word": "на",
+          "start_sec": 36.7956,
+          "end_sec": 37.0228,
+          "frame_start_60fps": 2208,
+          "frame_end_60fps": 2221,
+          "score": 0.82
+        },
+        {
+          "word": "узел",
+          "start_sec": 37.0228,
+          "end_sec": 37.4184,
+          "frame_start_60fps": 2221,
+          "frame_end_60fps": 2245,
+          "score": 0.82
+        },
+        {
+          "word": "ПС",
+          "start_sec": 37.4184,
+          "end_sec": 37.6456,
+          "frame_start_60fps": 2245,
+          "frame_end_60fps": 2259,
+          "score": 0.82
+        },
+        {
+          "word": "150",
+          "start_sec": 37.6456,
+          "end_sec": 37.9233,
+          "frame_start_60fps": 2259,
+          "frame_end_60fps": 2275,
+          "score": 0.82
+        },
+        {
+          "word": "Оболонь-Транзит",
+          "start_sec": 37.9233,
+          "end_sec": 38.8239,
+          "frame_start_60fps": 2275,
+          "frame_end_60fps": 2329,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 38.8239,
+          "end_sec": 39.0511,
+          "frame_start_60fps": 2329,
+          "frame_end_60fps": 2343,
+          "score": 0.82
+        },
+        {
+          "word": "ОРУ",
+          "start_sec": 39.0511,
+          "end_sec": 39.4467,
+          "frame_start_60fps": 2343,
+          "frame_end_60fps": 2367,
+          "score": 0.82
+        },
+        {
+          "word": "Киевской",
+          "start_sec": 39.4467,
+          "end_sec": 40.0106,
+          "frame_start_60fps": 2367,
+          "frame_end_60fps": 2401,
+          "score": 0.82
+        },
+        {
+          "word": "ТЭЦ-6",
+          "start_sec": 40.0106,
+          "end_sec": 40.2883,
+          "frame_start_60fps": 2401,
+          "frame_end_60fps": 2417,
+          "score": 0.82
+        },
+        {
+          "word": "отчётливо",
+          "start_sec": 40.2883,
+          "end_sec": 41.0205,
+          "frame_start_60fps": 2417,
+          "frame_end_60fps": 2461,
+          "score": 0.82
+        },
+        {
+          "word": "видны",
+          "start_sec": 41.0205,
+          "end_sec": 41.4161,
+          "frame_start_60fps": 2461,
+          "frame_end_60fps": 2485,
+          "score": 0.82
+        },
+        {
+          "word": "горизонтали",
+          "start_sec": 41.4161,
+          "end_sec": 42.3167,
+          "frame_start_60fps": 2485,
+          "frame_end_60fps": 2539,
+          "score": 0.82
+        },
+        {
+          "word": "через",
+          "start_sec": 42.3167,
+          "end_sec": 42.7122,
+          "frame_start_60fps": 2539,
+          "frame_end_60fps": 2563,
+          "score": 0.82
+        },
+        {
+          "word": "10",
+          "start_sec": 42.7122,
+          "end_sec": 42.99,
+          "frame_start_60fps": 2563,
+          "frame_end_60fps": 2579,
+          "score": 0.82
+        },
+        {
+          "word": "м",
+          "start_sec": 42.99,
+          "end_sec": 43.2172,
+          "frame_start_60fps": 2579,
+          "frame_end_60fps": 2593,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 43.2172,
+          "end_sec": 43.4444,
+          "frame_start_60fps": 2593,
+          "frame_end_60fps": 2607,
+          "score": 0.82
+        },
+        {
+          "word": "плотное",
+          "start_sec": 43.4444,
+          "end_sec": 44.0083,
+          "frame_start_60fps": 2607,
+          "frame_end_60fps": 2640,
+          "score": 0.82
+        },
+        {
+          "word": "схождение",
+          "start_sec": 44.0083,
+          "end_sec": 44.7405,
+          "frame_start_60fps": 2640,
+          "frame_end_60fps": 2684,
+          "score": 0.82
+        },
+        {
+          "word": "кабельных",
+          "start_sec": 44.7405,
+          "end_sec": 45.3044,
+          "frame_start_60fps": 2684,
+          "frame_end_60fps": 2718,
+          "score": 0.82
+        },
+        {
+          "word": "вводов.",
+          "start_sec": 45.3044,
+          "end_sec": 45.7,
+          "frame_start_60fps": 2718,
+          "frame_end_60fps": 2742,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 4,
+      "act": 3,
+      "act_title": "Серая зона, РЛС и кинетика",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Напряжённый документальный ритм",
+      "text": "С развёртыванием серой зоны линия соприкосновения деформируется вдоль поймы Ирпеня, формируя буфер глубиной до 12 км.",
+      "display_text": "С развёртыванием серой зоны линия соприкосновения деформируется вдоль поймы Ирпеня, формируя буфер глубиной до 12 км.",
+      "spoken_text": "С развёртыванием серой зоны линия соприкосновения деформируется вдоль поймы Ирпеня, формируя буфер глубиной до двенадцати километров.",
+      "cues": [
+        {
+          "cue_id": "frontline_deploy",
+          "char_ratio": 0.0,
+          "time_sec": 46.44,
+          "frame_60fps": 2786
+        }
+      ],
+      "seed": 20261509,
+      "start_sec": 46.4,
+      "end_sec": 55.62,
+      "duration_sec": 9.22,
+      "pause_after_sec": 0.5,
+      "frame_start_60fps": 2784,
+      "frame_end_60fps": 3337,
+      "synth_elapsed_sec": 88.315,
+      "words": [
+        {
+          "word": "С",
+          "start_sec": 46.44,
+          "end_sec": 46.6835,
+          "frame_start_60fps": 2786,
+          "frame_end_60fps": 2801,
+          "score": 0.82
+        },
+        {
+          "word": "развёртыванием",
+          "start_sec": 46.6835,
+          "end_sec": 47.8287,
+          "frame_start_60fps": 2801,
+          "frame_end_60fps": 2870,
+          "score": 0.82
+        },
+        {
+          "word": "серой",
+          "start_sec": 47.8287,
+          "end_sec": 48.2526,
+          "frame_start_60fps": 2870,
+          "frame_end_60fps": 2895,
+          "score": 0.82
+        },
+        {
+          "word": "зоны",
+          "start_sec": 48.2526,
+          "end_sec": 48.6764,
+          "frame_start_60fps": 2895,
+          "frame_end_60fps": 2921,
+          "score": 0.82
+        },
+        {
+          "word": "линия",
+          "start_sec": 48.6764,
+          "end_sec": 49.2806,
+          "frame_start_60fps": 2921,
+          "frame_end_60fps": 2957,
+          "score": 0.82
+        },
+        {
+          "word": "соприкосновения",
+          "start_sec": 49.2806,
+          "end_sec": 50.6062,
+          "frame_start_60fps": 2957,
+          "frame_end_60fps": 3036,
+          "score": 0.82
+        },
+        {
+          "word": "деформируется",
+          "start_sec": 50.6062,
+          "end_sec": 51.7514,
+          "frame_start_60fps": 3036,
+          "frame_end_60fps": 3105,
+          "score": 0.82
+        },
+        {
+          "word": "вдоль",
+          "start_sec": 51.7514,
+          "end_sec": 51.9949,
+          "frame_start_60fps": 3105,
+          "frame_end_60fps": 3120,
+          "score": 0.82
+        },
+        {
+          "word": "поймы",
+          "start_sec": 51.9949,
+          "end_sec": 52.4187,
+          "frame_start_60fps": 3120,
+          "frame_end_60fps": 3145,
+          "score": 0.82
+        },
+        {
+          "word": "Ирпеня,",
+          "start_sec": 52.4187,
+          "end_sec": 53.0229,
+          "frame_start_60fps": 3145,
+          "frame_end_60fps": 3181,
+          "score": 0.82
+        },
+        {
+          "word": "формируя",
+          "start_sec": 53.0229,
+          "end_sec": 53.8074,
+          "frame_start_60fps": 3181,
+          "frame_end_60fps": 3228,
+          "score": 0.82
+        },
+        {
+          "word": "буфер",
+          "start_sec": 53.8074,
+          "end_sec": 54.2313,
+          "frame_start_60fps": 3228,
+          "frame_end_60fps": 3254,
+          "score": 0.82
+        },
+        {
+          "word": "глубиной",
+          "start_sec": 54.2313,
+          "end_sec": 54.8355,
+          "frame_start_60fps": 3254,
+          "frame_end_60fps": 3290,
+          "score": 0.82
+        },
+        {
+          "word": "до",
+          "start_sec": 54.8355,
+          "end_sec": 55.0789,
+          "frame_start_60fps": 3290,
+          "frame_end_60fps": 3305,
+          "score": 0.82
+        },
+        {
+          "word": "12",
+          "start_sec": 55.0789,
+          "end_sec": 55.3765,
+          "frame_start_60fps": 3305,
+          "frame_end_60fps": 3323,
+          "score": 0.82
+        },
+        {
+          "word": "км.",
+          "start_sec": 55.3765,
+          "end_sec": 55.62,
+          "frame_start_60fps": 3323,
+          "frame_end_60fps": 3337,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 5,
+      "act": 3,
+      "act_title": "Серая зона, РЛС и кинетика",
+      "speaker": "Speaker_B",
+      "voice": "Ryan",
+      "style": "Чёткий оперативный комментарий",
+      "text": "Зона прямой видимости РЛС с высоты мачты 45 м перекрывает открытое плато, но глубокие овраги на западе остаются в радиолокационной тени — именно по ним идут низковысотные БПЛА и ударные траектории.",
+      "display_text": "Зона прямой видимости РЛС с высоты мачты 45 м перекрывает открытое плато, но глубокие овраги на западе остаются в радиолокационной тени — именно по ним идут низковысотные БПЛА и ударные траектории.",
+      "spoken_text": "Зона прямой видимости эр-эл-эс с высоты мачты сорок пять метров перекрывает открытое плато, но глубокие овраги на западе остаются в радиолокационной тени — именно по ним идут низковысотные бэ-пэ-эл-а и ударные траектории.",
+      "cues": [
+        {
+          "cue_id": "radar_viewshed",
+          "char_ratio": 0.0,
+          "time_sec": 56.18,
+          "frame_60fps": 3371
+        },
+        {
+          "cue_id": "kinetic_launch",
+          "char_ratio": 0.7766,
+          "time_sec": 64.4408,
+          "frame_60fps": 3866
+        }
+      ],
+      "seed": 20261606,
+      "start_sec": 56.12,
+      "end_sec": 67.36,
+      "duration_sec": 11.24,
+      "pause_after_sec": 0.8,
+      "frame_start_60fps": 3367,
+      "frame_end_60fps": 4042,
+      "synth_elapsed_sec": 73.506,
+      "words": [
+        {
+          "word": "Зона",
+          "start_sec": 56.18,
+          "end_sec": 56.4682,
+          "frame_start_60fps": 3371,
+          "frame_end_60fps": 3388,
+          "score": 0.82
+        },
+        {
+          "word": "прямой",
+          "start_sec": 56.4682,
+          "end_sec": 56.7565,
+          "frame_start_60fps": 3388,
+          "frame_end_60fps": 3405,
+          "score": 0.82
+        },
+        {
+          "word": "видимости",
+          "start_sec": 56.7565,
+          "end_sec": 57.29,
+          "frame_start_60fps": 3405,
+          "frame_end_60fps": 3437,
+          "score": 0.82
+        },
+        {
+          "word": "РЛС",
+          "start_sec": 57.29,
+          "end_sec": 57.4556,
+          "frame_start_60fps": 3437,
+          "frame_end_60fps": 3447,
+          "score": 0.82
+        },
+        {
+          "word": "с",
+          "start_sec": 57.4556,
+          "end_sec": 57.6212,
+          "frame_start_60fps": 3447,
+          "frame_end_60fps": 3457,
+          "score": 0.82
+        },
+        {
+          "word": "высоты",
+          "start_sec": 57.6212,
+          "end_sec": 58.0321,
+          "frame_start_60fps": 3457,
+          "frame_end_60fps": 3482,
+          "score": 0.82
+        },
+        {
+          "word": "мачты",
+          "start_sec": 58.0321,
+          "end_sec": 58.3203,
+          "frame_start_60fps": 3482,
+          "frame_end_60fps": 3499,
+          "score": 0.82
+        },
+        {
+          "word": "45",
+          "start_sec": 58.3203,
+          "end_sec": 58.5227,
+          "frame_start_60fps": 3499,
+          "frame_end_60fps": 3511,
+          "score": 0.82
+        },
+        {
+          "word": "м",
+          "start_sec": 58.5227,
+          "end_sec": 58.6883,
+          "frame_start_60fps": 3511,
+          "frame_end_60fps": 3521,
+          "score": 0.82
+        },
+        {
+          "word": "перекрывает",
+          "start_sec": 58.6883,
+          "end_sec": 59.3445,
+          "frame_start_60fps": 3521,
+          "frame_end_60fps": 3561,
+          "score": 0.82
+        },
+        {
+          "word": "открытое",
+          "start_sec": 59.3445,
+          "end_sec": 59.878,
+          "frame_start_60fps": 3561,
+          "frame_end_60fps": 3593,
+          "score": 0.82
+        },
+        {
+          "word": "плато,",
+          "start_sec": 59.878,
+          "end_sec": 60.1663,
+          "frame_start_60fps": 3593,
+          "frame_end_60fps": 3610,
+          "score": 0.82
+        },
+        {
+          "word": "но",
+          "start_sec": 60.1663,
+          "end_sec": 60.3319,
+          "frame_start_60fps": 3610,
+          "frame_end_60fps": 3620,
+          "score": 0.82
+        },
+        {
+          "word": "глубокие",
+          "start_sec": 60.3319,
+          "end_sec": 60.8654,
+          "frame_start_60fps": 3620,
+          "frame_end_60fps": 3652,
+          "score": 0.82
+        },
+        {
+          "word": "овраги",
+          "start_sec": 60.8654,
+          "end_sec": 61.2763,
+          "frame_start_60fps": 3652,
+          "frame_end_60fps": 3677,
+          "score": 0.82
+        },
+        {
+          "word": "на",
+          "start_sec": 61.2763,
+          "end_sec": 61.4419,
+          "frame_start_60fps": 3677,
+          "frame_end_60fps": 3687,
+          "score": 0.82
+        },
+        {
+          "word": "западе",
+          "start_sec": 61.4419,
+          "end_sec": 61.8528,
+          "frame_start_60fps": 3687,
+          "frame_end_60fps": 3711,
+          "score": 0.82
+        },
+        {
+          "word": "остаются",
+          "start_sec": 61.8528,
+          "end_sec": 62.3863,
+          "frame_start_60fps": 3711,
+          "frame_end_60fps": 3743,
+          "score": 0.82
+        },
+        {
+          "word": "в",
+          "start_sec": 62.3863,
+          "end_sec": 62.5519,
+          "frame_start_60fps": 3743,
+          "frame_end_60fps": 3753,
+          "score": 0.82
+        },
+        {
+          "word": "радиолокационной",
+          "start_sec": 62.5519,
+          "end_sec": 63.5761,
+          "frame_start_60fps": 3753,
+          "frame_end_60fps": 3815,
+          "score": 0.82
+        },
+        {
+          "word": "тени",
+          "start_sec": 63.5761,
+          "end_sec": 63.8643,
+          "frame_start_60fps": 3815,
+          "frame_end_60fps": 3832,
+          "score": 0.82
+        },
+        {
+          "word": "—",
+          "start_sec": 63.8643,
+          "end_sec": 64.0299,
+          "frame_start_60fps": 3832,
+          "frame_end_60fps": 3842,
+          "score": 0.82
+        },
+        {
+          "word": "именно",
+          "start_sec": 64.0299,
+          "end_sec": 64.4408,
+          "frame_start_60fps": 3842,
+          "frame_end_60fps": 3866,
+          "score": 0.82
+        },
+        {
+          "word": "по",
+          "start_sec": 64.4408,
+          "end_sec": 64.6064,
+          "frame_start_60fps": 3866,
+          "frame_end_60fps": 3876,
+          "score": 0.82
+        },
+        {
+          "word": "ним",
+          "start_sec": 64.6064,
+          "end_sec": 64.772,
+          "frame_start_60fps": 3876,
+          "frame_end_60fps": 3886,
+          "score": 0.82
+        },
+        {
+          "word": "идут",
+          "start_sec": 64.772,
+          "end_sec": 65.0602,
+          "frame_start_60fps": 3886,
+          "frame_end_60fps": 3904,
+          "score": 0.82
+        },
+        {
+          "word": "низковысотные",
+          "start_sec": 65.0602,
+          "end_sec": 65.8391,
+          "frame_start_60fps": 3904,
+          "frame_end_60fps": 3950,
+          "score": 0.82
+        },
+        {
+          "word": "БПЛА",
+          "start_sec": 65.8391,
+          "end_sec": 66.0047,
+          "frame_start_60fps": 3950,
+          "frame_end_60fps": 3960,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 66.0047,
+          "end_sec": 66.1702,
+          "frame_start_60fps": 3960,
+          "frame_end_60fps": 3970,
+          "score": 0.82
+        },
+        {
+          "word": "ударные",
+          "start_sec": 66.1702,
+          "end_sec": 66.7038,
+          "frame_start_60fps": 3970,
+          "frame_end_60fps": 4002,
+          "score": 0.82
+        },
+        {
+          "word": "траектории.",
+          "start_sec": 66.7038,
+          "end_sec": 67.36,
+          "frame_start_60fps": 4002,
+          "frame_end_60fps": 4042,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 6,
+      "act": 4,
+      "act_title": "Каскадный сбой энергоузла",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Драматичная сдержанная интонация",
+      "text": "В четвёртой фазе сценария фиксируется точечный удар по распределительному контуру северного энергокольца.",
+      "display_text": "В четвёртой фазе сценария фиксируется точечный удар по распределительному контуру северного энергокольца.",
+      "spoken_text": "В четвёртой фазе сценария фиксируется точечный удар по распределительному контуру северного энергокольца.",
+      "cues": [],
+      "seed": 20261703,
+      "start_sec": 68.16,
+      "end_sec": 74.57,
+      "duration_sec": 6.41,
+      "pause_after_sec": 0.4,
+      "frame_start_60fps": 4090,
+      "frame_end_60fps": 4474,
+      "synth_elapsed_sec": 52.661,
+      "words": [
+        {
+          "word": "В",
+          "start_sec": 68.22,
+          "end_sec": 68.3953,
+          "frame_start_60fps": 4093,
+          "frame_end_60fps": 4104,
+          "score": 0.82
+        },
+        {
+          "word": "четвёртой",
+          "start_sec": 68.3953,
+          "end_sec": 68.8304,
+          "frame_start_60fps": 4104,
+          "frame_end_60fps": 4130,
+          "score": 0.82
+        },
+        {
+          "word": "фазе",
+          "start_sec": 68.8304,
+          "end_sec": 69.1355,
+          "frame_start_60fps": 4130,
+          "frame_end_60fps": 4148,
+          "score": 0.82
+        },
+        {
+          "word": "сценария",
+          "start_sec": 69.1355,
+          "end_sec": 69.7005,
+          "frame_start_60fps": 4148,
+          "frame_end_60fps": 4182,
+          "score": 0.82
+        },
+        {
+          "word": "фиксируется",
+          "start_sec": 69.7005,
+          "end_sec": 70.3952,
+          "frame_start_60fps": 4182,
+          "frame_end_60fps": 4224,
+          "score": 0.82
+        },
+        {
+          "word": "точечный",
+          "start_sec": 70.3952,
+          "end_sec": 70.8303,
+          "frame_start_60fps": 4224,
+          "frame_end_60fps": 4250,
+          "score": 0.82
+        },
+        {
+          "word": "удар",
+          "start_sec": 70.8303,
+          "end_sec": 71.1355,
+          "frame_start_60fps": 4250,
+          "frame_end_60fps": 4268,
+          "score": 0.82
+        },
+        {
+          "word": "по",
+          "start_sec": 71.1355,
+          "end_sec": 71.3108,
+          "frame_start_60fps": 4268,
+          "frame_end_60fps": 4279,
+          "score": 0.82
+        },
+        {
+          "word": "распределительному",
+          "start_sec": 71.3108,
+          "end_sec": 72.2653,
+          "frame_start_60fps": 4279,
+          "frame_end_60fps": 4336,
+          "score": 0.82
+        },
+        {
+          "word": "контуру",
+          "start_sec": 72.2653,
+          "end_sec": 72.7003,
+          "frame_start_60fps": 4336,
+          "frame_end_60fps": 4362,
+          "score": 0.82
+        },
+        {
+          "word": "северного",
+          "start_sec": 72.7003,
+          "end_sec": 73.2652,
+          "frame_start_60fps": 4362,
+          "frame_end_60fps": 4396,
+          "score": 0.82
+        },
+        {
+          "word": "энергокольца.",
+          "start_sec": 73.2652,
+          "end_sec": 73.96,
+          "frame_start_60fps": 4396,
+          "frame_end_60fps": 4438,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 7,
+      "act": 4,
+      "act_title": "Каскадный сбой энергоузла",
+      "speaker": "Speaker_B",
+      "voice": "Ryan",
+      "style": "Тревожный, но собранный доклад",
+      "text": "Зафиксировано поражение ключевой подстанции ПС 330 Северная! Каскадное отключение мгновенно гасит отходящие линии 150 и 60 кВ, формируя сектор блэкаута мощностью свыше 420 МВт.",
+      "display_text": "Зафиксировано поражение ключевой подстанции ПС 330 Северная! Каскадное отключение мгновенно гасит отходящие линии 150 и 60 кВ, формируя сектор блэкаута мощностью свыше 420 МВт.",
+      "spoken_text": "Зафиксировано поражение ключевой подстанции триста тридцать Северная! Каскадное отключение мгновенно гасит отходящие линии ста пятидесяти и шестьдесят киловольт, формируя сектор блэкаута мощностью свыше четырёхсот двадцати мегаватт.",
+      "cues": [
+        {
+          "cue_id": "substation_hit",
+          "char_ratio": 0.0,
+          "time_sec": 74.99,
+          "frame_60fps": 4499
+        },
+        {
+          "cue_id": "blackout_cascade",
+          "char_ratio": 0.3523,
+          "time_sec": 79.4561,
+          "frame_60fps": 4767
+        }
+      ],
+      "seed": 20261800,
+      "start_sec": 74.97,
+      "end_sec": 85.99,
+      "duration_sec": 11.02,
+      "pause_after_sec": 0.6,
+      "frame_start_60fps": 4498,
+      "frame_end_60fps": 5159,
+      "synth_elapsed_sec": 73.471,
+      "words": [
+        {
+          "word": "Зафиксировано",
+          "start_sec": 74.99,
+          "end_sec": 75.9019,
+          "frame_start_60fps": 4499,
+          "frame_end_60fps": 4554,
+          "score": 0.82
+        },
+        {
+          "word": "поражение",
+          "start_sec": 75.9019,
+          "end_sec": 76.6702,
+          "frame_start_60fps": 4554,
+          "frame_end_60fps": 4600,
+          "score": 0.82
+        },
+        {
+          "word": "ключевой",
+          "start_sec": 76.6702,
+          "end_sec": 77.1512,
+          "frame_start_60fps": 4600,
+          "frame_end_60fps": 4629,
+          "score": 0.82
+        },
+        {
+          "word": "подстанции",
+          "start_sec": 77.1512,
+          "end_sec": 77.7759,
+          "frame_start_60fps": 4629,
+          "frame_end_60fps": 4667,
+          "score": 0.82
+        },
+        {
+          "word": "ПС",
+          "start_sec": 77.7759,
+          "end_sec": 77.9698,
+          "frame_start_60fps": 4667,
+          "frame_end_60fps": 4678,
+          "score": 0.82
+        },
+        {
+          "word": "330",
+          "start_sec": 77.9698,
+          "end_sec": 78.2067,
+          "frame_start_60fps": 4678,
+          "frame_end_60fps": 4692,
+          "score": 0.82
+        },
+        {
+          "word": "Северная!",
+          "start_sec": 78.2067,
+          "end_sec": 78.8314,
+          "frame_start_60fps": 4692,
+          "frame_end_60fps": 4730,
+          "score": 0.82
+        },
+        {
+          "word": "Каскадное",
+          "start_sec": 78.8314,
+          "end_sec": 79.4561,
+          "frame_start_60fps": 4730,
+          "frame_end_60fps": 4767,
+          "score": 0.82
+        },
+        {
+          "word": "отключение",
+          "start_sec": 79.4561,
+          "end_sec": 80.2243,
+          "frame_start_60fps": 4767,
+          "frame_end_60fps": 4813,
+          "score": 0.82
+        },
+        {
+          "word": "мгновенно",
+          "start_sec": 80.2243,
+          "end_sec": 80.7054,
+          "frame_start_60fps": 4813,
+          "frame_end_60fps": 4842,
+          "score": 0.82
+        },
+        {
+          "word": "гасит",
+          "start_sec": 80.7054,
+          "end_sec": 81.0429,
+          "frame_start_60fps": 4842,
+          "frame_end_60fps": 4863,
+          "score": 0.82
+        },
+        {
+          "word": "отходящие",
+          "start_sec": 81.0429,
+          "end_sec": 81.8111,
+          "frame_start_60fps": 4863,
+          "frame_end_60fps": 4909,
+          "score": 0.82
+        },
+        {
+          "word": "линии",
+          "start_sec": 81.8111,
+          "end_sec": 82.2922,
+          "frame_start_60fps": 4909,
+          "frame_end_60fps": 4938,
+          "score": 0.82
+        },
+        {
+          "word": "150",
+          "start_sec": 82.2922,
+          "end_sec": 82.5292,
+          "frame_start_60fps": 4938,
+          "frame_end_60fps": 4952,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 82.5292,
+          "end_sec": 82.723,
+          "frame_start_60fps": 4952,
+          "frame_end_60fps": 4963,
+          "score": 0.82
+        },
+        {
+          "word": "60",
+          "start_sec": 82.723,
+          "end_sec": 82.96,
+          "frame_start_60fps": 4963,
+          "frame_end_60fps": 4978,
+          "score": 0.82
+        },
+        {
+          "word": "кВ,",
+          "start_sec": 82.96,
+          "end_sec": 83.1538,
+          "frame_start_60fps": 4978,
+          "frame_end_60fps": 4989,
+          "score": 0.82
+        },
+        {
+          "word": "формируя",
+          "start_sec": 83.1538,
+          "end_sec": 83.7785,
+          "frame_start_60fps": 4989,
+          "frame_end_60fps": 5027,
+          "score": 0.82
+        },
+        {
+          "word": "сектор",
+          "start_sec": 83.7785,
+          "end_sec": 84.116,
+          "frame_start_60fps": 5027,
+          "frame_end_60fps": 5047,
+          "score": 0.82
+        },
+        {
+          "word": "блэкаута",
+          "start_sec": 84.116,
+          "end_sec": 84.7407,
+          "frame_start_60fps": 5047,
+          "frame_end_60fps": 5084,
+          "score": 0.82
+        },
+        {
+          "word": "мощностью",
+          "start_sec": 84.7407,
+          "end_sec": 85.2217,
+          "frame_start_60fps": 5084,
+          "frame_end_60fps": 5113,
+          "score": 0.82
+        },
+        {
+          "word": "свыше",
+          "start_sec": 85.2217,
+          "end_sec": 85.5592,
+          "frame_start_60fps": 5113,
+          "frame_end_60fps": 5134,
+          "score": 0.82
+        },
+        {
+          "word": "420",
+          "start_sec": 85.5592,
+          "end_sec": 85.7961,
+          "frame_start_60fps": 5134,
+          "frame_end_60fps": 5148,
+          "score": 0.82
+        },
+        {
+          "word": "МВт.",
+          "start_sec": 85.7961,
+          "end_sec": 85.99,
+          "frame_start_60fps": 5148,
+          "frame_end_60fps": 5159,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 8,
+      "act": 4,
+      "act_title": "Каскадный сбой энергоузла",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Уверенная аналитическая подача",
+      "text": "В течение нескольких секунд автоматика ПВО и диспетчеры перебрасывают резервную нагрузку через обходную магистраль 500 кВ от Броварской подстанции и ТЭЦ-5.",
+      "display_text": "В течение нескольких секунд автоматика ПВО и диспетчеры перебрасывают резервную нагрузку через обходную магистраль 500 кВ от Броварской подстанции и ТЭЦ-5.",
+      "spoken_text": "В течение нескольких секунд автоматика пэ-вэ-о и диспетчеры перебрасывают резервную нагрузку через обходную магистраль пятьсот киловольт от Броварской подстанции и тэц пять.",
+      "cues": [
+        {
+          "cue_id": "reserve_reroute",
+          "char_ratio": 0.0,
+          "time_sec": 86.63,
+          "frame_60fps": 5198
+        }
+      ],
+      "seed": 20261897,
+      "start_sec": 86.59,
+      "end_sec": 97.75,
+      "duration_sec": 11.16,
+      "pause_after_sec": 0.7,
+      "frame_start_60fps": 5195,
+      "frame_end_60fps": 5865,
+      "synth_elapsed_sec": 75.026,
+      "words": [
+        {
+          "word": "В",
+          "start_sec": 86.63,
+          "end_sec": 86.8685,
+          "frame_start_60fps": 5198,
+          "frame_end_60fps": 5212,
+          "score": 0.82
+        },
+        {
+          "word": "течение",
+          "start_sec": 86.8685,
+          "end_sec": 87.6369,
+          "frame_start_60fps": 5212,
+          "frame_end_60fps": 5258,
+          "score": 0.82
+        },
+        {
+          "word": "нескольких",
+          "start_sec": 87.6369,
+          "end_sec": 88.2287,
+          "frame_start_60fps": 5258,
+          "frame_end_60fps": 5294,
+          "score": 0.82
+        },
+        {
+          "word": "секунд",
+          "start_sec": 88.2287,
+          "end_sec": 88.6438,
+          "frame_start_60fps": 5294,
+          "frame_end_60fps": 5319,
+          "score": 0.82
+        },
+        {
+          "word": "автоматика",
+          "start_sec": 88.6438,
+          "end_sec": 89.5889,
+          "frame_start_60fps": 5319,
+          "frame_end_60fps": 5375,
+          "score": 0.82
+        },
+        {
+          "word": "ПВО",
+          "start_sec": 89.5889,
+          "end_sec": 89.8273,
+          "frame_start_60fps": 5375,
+          "frame_end_60fps": 5390,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 89.8273,
+          "end_sec": 90.0658,
+          "frame_start_60fps": 5390,
+          "frame_end_60fps": 5404,
+          "score": 0.82
+        },
+        {
+          "word": "диспетчеры",
+          "start_sec": 90.0658,
+          "end_sec": 90.8342,
+          "frame_start_60fps": 5404,
+          "frame_end_60fps": 5450,
+          "score": 0.82
+        },
+        {
+          "word": "перебрасывают",
+          "start_sec": 90.8342,
+          "end_sec": 91.9559,
+          "frame_start_60fps": 5450,
+          "frame_end_60fps": 5517,
+          "score": 0.82
+        },
+        {
+          "word": "резервную",
+          "start_sec": 91.9559,
+          "end_sec": 92.7244,
+          "frame_start_60fps": 5517,
+          "frame_end_60fps": 5563,
+          "score": 0.82
+        },
+        {
+          "word": "нагрузку",
+          "start_sec": 92.7244,
+          "end_sec": 93.3161,
+          "frame_start_60fps": 5563,
+          "frame_end_60fps": 5599,
+          "score": 0.82
+        },
+        {
+          "word": "через",
+          "start_sec": 93.3161,
+          "end_sec": 93.7313,
+          "frame_start_60fps": 5599,
+          "frame_end_60fps": 5624,
+          "score": 0.82
+        },
+        {
+          "word": "обходную",
+          "start_sec": 93.7313,
+          "end_sec": 94.4997,
+          "frame_start_60fps": 5624,
+          "frame_end_60fps": 5670,
+          "score": 0.82
+        },
+        {
+          "word": "магистраль",
+          "start_sec": 94.4997,
+          "end_sec": 95.0914,
+          "frame_start_60fps": 5670,
+          "frame_end_60fps": 5705,
+          "score": 0.82
+        },
+        {
+          "word": "500",
+          "start_sec": 95.0914,
+          "end_sec": 95.3829,
+          "frame_start_60fps": 5705,
+          "frame_end_60fps": 5723,
+          "score": 0.82
+        },
+        {
+          "word": "кВ",
+          "start_sec": 95.3829,
+          "end_sec": 95.6214,
+          "frame_start_60fps": 5723,
+          "frame_end_60fps": 5737,
+          "score": 0.82
+        },
+        {
+          "word": "от",
+          "start_sec": 95.6214,
+          "end_sec": 95.8599,
+          "frame_start_60fps": 5737,
+          "frame_end_60fps": 5752,
+          "score": 0.82
+        },
+        {
+          "word": "Броварской",
+          "start_sec": 95.8599,
+          "end_sec": 96.4516,
+          "frame_start_60fps": 5752,
+          "frame_end_60fps": 5787,
+          "score": 0.82
+        },
+        {
+          "word": "подстанции",
+          "start_sec": 96.4516,
+          "end_sec": 97.2201,
+          "frame_start_60fps": 5787,
+          "frame_end_60fps": 5833,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 97.2201,
+          "end_sec": 97.4585,
+          "frame_start_60fps": 5833,
+          "frame_end_60fps": 5848,
+          "score": 0.82
+        },
+        {
+          "word": "ТЭЦ-5.",
+          "start_sec": 97.4585,
+          "end_sec": 97.75,
+          "frame_start_60fps": 5848,
+          "frame_end_60fps": 5865,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 9,
+      "act": 5,
+      "act_title": "Аналитическая сводка",
+      "speaker": "Speaker_B",
+      "voice": "Ryan",
+      "style": "Спокойный итоговый разбор",
+      "text": "На общем отъезде камеры spatial-hash движок разводит более 40 тактических выносок объектов ПС, ЛЭП, РЭБ и ЗРК без единого перекрытия плашек.",
+      "display_text": "На общем отъезде камеры spatial-hash движок разводит более 40 тактических выносок объектов ПС, ЛЭП, РЭБ и ЗРК без единого перекрытия плашек.",
+      "spoken_text": "На общем отъезде камеры spatial-hash движок разводит более сорока тактических выносок объектов подстанция, лэп, рэб и зэ-эр-ка без единого перекрытия плашек.",
+      "cues": [
+        {
+          "cue_id": "telemetry_outro",
+          "char_ratio": 0.0,
+          "time_sec": 98.49,
+          "frame_60fps": 5909
+        }
+      ],
+      "seed": 20261994,
+      "start_sec": 98.45,
+      "end_sec": 109.59,
+      "duration_sec": 11.14,
+      "pause_after_sec": 0.5,
+      "frame_start_60fps": 5907,
+      "frame_end_60fps": 6575,
+      "synth_elapsed_sec": 56.123,
+      "words": [
+        {
+          "word": "На",
+          "start_sec": 98.49,
+          "end_sec": 98.7545,
+          "frame_start_60fps": 5909,
+          "frame_end_60fps": 5925,
+          "score": 0.82
+        },
+        {
+          "word": "общем",
+          "start_sec": 98.7545,
+          "end_sec": 99.215,
+          "frame_start_60fps": 5925,
+          "frame_end_60fps": 5953,
+          "score": 0.82
+        },
+        {
+          "word": "отъезде",
+          "start_sec": 99.215,
+          "end_sec": 99.8714,
+          "frame_start_60fps": 5953,
+          "frame_end_60fps": 5992,
+          "score": 0.82
+        },
+        {
+          "word": "камеры",
+          "start_sec": 99.8714,
+          "end_sec": 100.5278,
+          "frame_start_60fps": 5992,
+          "frame_end_60fps": 6032,
+          "score": 0.82
+        },
+        {
+          "word": "spatial-hash",
+          "start_sec": 100.5278,
+          "end_sec": 101.3801,
+          "frame_start_60fps": 6032,
+          "frame_end_60fps": 6083,
+          "score": 0.82
+        },
+        {
+          "word": "движок",
+          "start_sec": 101.3801,
+          "end_sec": 101.8406,
+          "frame_start_60fps": 6083,
+          "frame_end_60fps": 6110,
+          "score": 0.82
+        },
+        {
+          "word": "разводит",
+          "start_sec": 101.8406,
+          "end_sec": 102.497,
+          "frame_start_60fps": 6110,
+          "frame_end_60fps": 6150,
+          "score": 0.82
+        },
+        {
+          "word": "более",
+          "start_sec": 102.497,
+          "end_sec": 103.1534,
+          "frame_start_60fps": 6150,
+          "frame_end_60fps": 6189,
+          "score": 0.82
+        },
+        {
+          "word": "40",
+          "start_sec": 103.1534,
+          "end_sec": 103.4767,
+          "frame_start_60fps": 6189,
+          "frame_end_60fps": 6209,
+          "score": 0.82
+        },
+        {
+          "word": "тактических",
+          "start_sec": 103.4767,
+          "end_sec": 104.329,
+          "frame_start_60fps": 6209,
+          "frame_end_60fps": 6260,
+          "score": 0.82
+        },
+        {
+          "word": "выносок",
+          "start_sec": 104.329,
+          "end_sec": 104.9854,
+          "frame_start_60fps": 6260,
+          "frame_end_60fps": 6299,
+          "score": 0.82
+        },
+        {
+          "word": "объектов",
+          "start_sec": 104.9854,
+          "end_sec": 105.6418,
+          "frame_start_60fps": 6299,
+          "frame_end_60fps": 6339,
+          "score": 0.82
+        },
+        {
+          "word": "ПС,",
+          "start_sec": 105.6418,
+          "end_sec": 105.9063,
+          "frame_start_60fps": 6339,
+          "frame_end_60fps": 6354,
+          "score": 0.82
+        },
+        {
+          "word": "ЛЭП,",
+          "start_sec": 105.9063,
+          "end_sec": 106.1708,
+          "frame_start_60fps": 6354,
+          "frame_end_60fps": 6370,
+          "score": 0.82
+        },
+        {
+          "word": "РЭБ",
+          "start_sec": 106.1708,
+          "end_sec": 106.4354,
+          "frame_start_60fps": 6370,
+          "frame_end_60fps": 6386,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 106.4354,
+          "end_sec": 106.6999,
+          "frame_start_60fps": 6386,
+          "frame_end_60fps": 6402,
+          "score": 0.82
+        },
+        {
+          "word": "ЗРК",
+          "start_sec": 106.6999,
+          "end_sec": 106.9644,
+          "frame_start_60fps": 6402,
+          "frame_end_60fps": 6418,
+          "score": 0.82
+        },
+        {
+          "word": "без",
+          "start_sec": 106.9644,
+          "end_sec": 107.2289,
+          "frame_start_60fps": 6418,
+          "frame_end_60fps": 6434,
+          "score": 0.82
+        },
+        {
+          "word": "единого",
+          "start_sec": 107.2289,
+          "end_sec": 108.0813,
+          "frame_start_60fps": 6434,
+          "frame_end_60fps": 6485,
+          "score": 0.82
+        },
+        {
+          "word": "перекрытия",
+          "start_sec": 108.0813,
+          "end_sec": 109.1295,
+          "frame_start_60fps": 6485,
+          "frame_end_60fps": 6548,
+          "score": 0.82
+        },
+        {
+          "word": "плашек.",
+          "start_sec": 109.1295,
+          "end_sec": 109.59,
+          "frame_start_60fps": 6548,
+          "frame_end_60fps": 6575,
+          "score": 0.82
+        }
+      ]
+    },
+    {
+      "index": 10,
+      "act": 5,
+      "act_title": "Аналитическая сводка",
+      "speaker": "Speaker_A",
+      "voice": "Uncle_Fu",
+      "style": "Весомый документальный финал",
+      "text": "Синхронный контроль рельефа, энергетики и радиолокационного поля определяет устойчивость всего контура Серой Зоны.",
+      "display_text": "Синхронный контроль рельефа, энергетики и радиолокационного поля определяет устойчивость всего контура Серой Зоны.",
+      "spoken_text": "Синхронный контроль рельефа, энергетики и радиолокационного поля определяет устойчивость всего контура Серой Зоны.",
+      "cues": [],
+      "seed": 20262091,
+      "start_sec": 110.09,
+      "end_sec": 118.15,
+      "duration_sec": 8.06,
+      "pause_after_sec": 0.8,
+      "frame_start_60fps": 6605,
+      "frame_end_60fps": 7089,
+      "synth_elapsed_sec": 40.61,
+      "words": [
+        {
+          "word": "Синхронный",
+          "start_sec": 110.17,
+          "end_sec": 110.728,
+          "frame_start_60fps": 6610,
+          "frame_end_60fps": 6644,
+          "score": 0.82
+        },
+        {
+          "word": "контроль",
+          "start_sec": 110.728,
+          "end_sec": 111.1194,
+          "frame_start_60fps": 6644,
+          "frame_end_60fps": 6667,
+          "score": 0.82
+        },
+        {
+          "word": "рельефа,",
+          "start_sec": 111.1194,
+          "end_sec": 111.6774,
+          "frame_start_60fps": 6667,
+          "frame_end_60fps": 6701,
+          "score": 0.82
+        },
+        {
+          "word": "энергетики",
+          "start_sec": 111.6774,
+          "end_sec": 112.5685,
+          "frame_start_60fps": 6701,
+          "frame_end_60fps": 6754,
+          "score": 0.82
+        },
+        {
+          "word": "и",
+          "start_sec": 112.5685,
+          "end_sec": 112.7933,
+          "frame_start_60fps": 6754,
+          "frame_end_60fps": 6768,
+          "score": 0.82
+        },
+        {
+          "word": "радиолокационного",
+          "start_sec": 112.7933,
+          "end_sec": 114.3507,
+          "frame_start_60fps": 6768,
+          "frame_end_60fps": 6861,
+          "score": 0.82
+        },
+        {
+          "word": "поля",
+          "start_sec": 114.3507,
+          "end_sec": 114.7421,
+          "frame_start_60fps": 6861,
+          "frame_end_60fps": 6885,
+          "score": 0.82
+        },
+        {
+          "word": "определяет",
+          "start_sec": 114.7421,
+          "end_sec": 115.6332,
+          "frame_start_60fps": 6885,
+          "frame_end_60fps": 6938,
+          "score": 0.82
+        },
+        {
+          "word": "устойчивость",
+          "start_sec": 115.6332,
+          "end_sec": 116.3578,
+          "frame_start_60fps": 6938,
+          "frame_end_60fps": 6981,
+          "score": 0.82
+        },
+        {
+          "word": "всего",
+          "start_sec": 116.3578,
+          "end_sec": 116.7492,
+          "frame_start_60fps": 6981,
+          "frame_end_60fps": 7005,
+          "score": 0.82
+        },
+        {
+          "word": "контура",
+          "start_sec": 116.7492,
+          "end_sec": 117.3072,
+          "frame_start_60fps": 7005,
+          "frame_end_60fps": 7038,
+          "score": 0.82
+        },
+        {
+          "word": "Серой",
+          "start_sec": 117.3072,
+          "end_sec": 117.6986,
+          "frame_start_60fps": 7038,
+          "frame_end_60fps": 7062,
+          "score": 0.82
+        },
+        {
+          "word": "Зоны.",
+          "start_sec": 117.6986,
+          "end_sec": 118.09,
+          "frame_start_60fps": 7062,
+          "frame_end_60fps": 7085,
+          "score": 0.82
+        }
+      ]
+    }
+  ],
+  "cues": [
+    {
+      "cue_id": "intro_relief",
+      "act": 1,
+      "speaker": "Speaker_A",
+      "time_sec": 0.06,
+      "frame_60fps": 4
+    },
+    {
+      "cue_id": "grid_pulse",
+      "act": 2,
+      "speaker": "Speaker_A",
+      "time_sec": 22.82,
+      "frame_60fps": 1369
+    },
+    {
+      "cue_id": "lens_on",
+      "act": 2,
+      "speaker": "Speaker_B",
+      "time_sec": 34.54,
+      "frame_60fps": 2072
+    },
+    {
+      "cue_id": "frontline_deploy",
+      "act": 3,
+      "speaker": "Speaker_A",
+      "time_sec": 46.44,
+      "frame_60fps": 2786
+    },
+    {
+      "cue_id": "radar_viewshed",
+      "act": 3,
+      "speaker": "Speaker_B",
+      "time_sec": 56.18,
+      "frame_60fps": 3371
+    },
+    {
+      "cue_id": "kinetic_launch",
+      "act": 3,
+      "speaker": "Speaker_B",
+      "time_sec": 64.4408,
+      "frame_60fps": 3866
+    },
+    {
+      "cue_id": "substation_hit",
+      "act": 4,
+      "speaker": "Speaker_B",
+      "time_sec": 74.99,
+      "frame_60fps": 4499
+    },
+    {
+      "cue_id": "blackout_cascade",
+      "act": 4,
+      "speaker": "Speaker_B",
+      "time_sec": 79.4561,
+      "frame_60fps": 4767
+    },
+    {
+      "cue_id": "reserve_reroute",
+      "act": 4,
+      "speaker": "Speaker_A",
+      "time_sec": 86.63,
+      "frame_60fps": 5198
+    },
+    {
+      "cue_id": "telemetry_outro",
+      "act": 5,
+      "speaker": "Speaker_B",
+      "time_sec": 98.49,
+      "frame_60fps": 5909
+    }
+  ]
+}

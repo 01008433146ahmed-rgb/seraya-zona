@@ -1,0 +1,702 @@
+{
+  "type": "FeatureCollection",
+  "metadata": {
+    "source": "offline-deterministic-fallback",
+    "generated_at": "2026-11-21T19:06:29Z",
+    "echelons_kv": [
+      60,
+      150,
+      300,
+      500
+    ],
+    "feature_count": 22
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "id": "line_750_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.31206,
+            50.4704
+          ],
+          [
+            30.40077,
+            50.47232
+          ],
+          [
+            30.45948,
+            50.49624
+          ],
+          [
+            30.55122,
+            50.51876
+          ],
+          [
+            30.66696,
+            50.51528
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 750 кВ Магистраль Запад–Север",
+        "voltage_raw": "750000",
+        "voltage_kv": 750.0,
+        "echelon_kv": 500,
+        "echelon": "500kV+",
+        "color": "#ff2a55",
+        "line_width": 3.6,
+        "priority": 100
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_500_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.66696,
+            50.51528
+          ],
+          [
+            30.71199,
+            50.4866
+          ],
+          [
+            30.72702,
+            50.47992
+          ],
+          [
+            30.7041,
+            50.45348
+          ],
+          [
+            30.70518,
+            50.40104
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 500 кВ Кольцо Восток",
+        "voltage_raw": "500000",
+        "voltage_kv": 500.0,
+        "echelon_kv": 500,
+        "echelon": "500kV+",
+        "color": "#ff2a55",
+        "line_width": 3.6,
+        "priority": 100
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_330_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.4977,
+            50.54792
+          ],
+          [
+            30.49359,
+            50.51108
+          ],
+          [
+            30.45948,
+            50.49624
+          ],
+          [
+            30.47478,
+            50.49836
+          ],
+          [
+            30.51408,
+            50.47448
+          ],
+          [
+            30.55638,
+            50.40908
+          ],
+          [
+            30.56868,
+            50.36568
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 330 кВ ГЭС–Северная–Юг",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 80
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_330_2",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.31206,
+            50.4704
+          ],
+          [
+            30.34617,
+            50.43696
+          ],
+          [
+            30.35028,
+            50.42552
+          ],
+          [
+            30.44748,
+            50.4086
+          ],
+          [
+            30.56868,
+            50.36568
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 330 кВ Транзит Запад–Юг",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 80
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_150_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.35028,
+            50.42552
+          ],
+          [
+            30.44718,
+            50.439
+          ],
+          [
+            30.51408,
+            50.47448
+          ],
+          [
+            30.60855,
+            50.4902
+          ],
+          [
+            30.72702,
+            50.47992
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 150 кВ Ирпень–Оболонь",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 60
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "cable_150_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.51408,
+            50.47448
+          ],
+          [
+            30.57276,
+            50.4322
+          ],
+          [
+            30.60144,
+            50.41192
+          ],
+          [
+            30.57306,
+            50.4018
+          ],
+          [
+            30.56868,
+            50.36568
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "cable",
+        "name": "КЛ 150 кВ Подземный ввод Центр",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 60
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "cable_150_2",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.60144,
+            50.41192
+          ],
+          [
+            30.66831,
+            50.39548
+          ],
+          [
+            30.70518,
+            50.40104
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "cable",
+        "name": "КЛ 150 кВ Восточный фидер",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 60
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_60_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.31206,
+            50.4704
+          ],
+          [
+            30.35982,
+            50.48456
+          ],
+          [
+            30.37758,
+            50.52072
+          ],
+          [
+            30.42564,
+            50.54732
+          ],
+          [
+            30.4977,
+            50.54792
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 60 кВ Гостомельский луч",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 40
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "line_60_2",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.4977,
+            50.54792
+          ],
+          [
+            30.54,
+            50.52468
+          ],
+          [
+            30.5523,
+            50.52344
+          ],
+          [
+            30.59763,
+            50.53236
+          ],
+          [
+            30.66696,
+            50.51528
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "line",
+        "name": "ВЛ 60 кВ Прибрежная цепь",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 40
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "cable_60_1",
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            30.37758,
+            50.52072
+          ],
+          [
+            30.43353,
+            50.49748
+          ],
+          [
+            30.45948,
+            50.49624
+          ],
+          [
+            30.49389,
+            50.52284
+          ],
+          [
+            30.5523,
+            50.52344
+          ]
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "cable",
+        "name": "КЛ 60 кВ Резервная перемычка",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 40
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "plant_1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.66696,
+          50.51528
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "plant",
+        "name": "Киевская ТЭЦ-6 (Генерация)",
+        "voltage_raw": "500000",
+        "voltage_kv": 500.0,
+        "echelon_kv": 500,
+        "echelon": "500kV+",
+        "color": "#ff2a55",
+        "line_width": 3.6,
+        "priority": 125
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "plant_2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.4977,
+          50.54792
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "plant",
+        "name": "Киевская ГЭС (Вышгород)",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 105
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "plant_3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.56868,
+          50.36568
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "plant",
+        "name": "ТЭЦ-5 (Южный узел)",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 105
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_1",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.31206,
+          50.4704
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 750/330 Киевская",
+        "voltage_raw": "750000",
+        "voltage_kv": 750.0,
+        "echelon_kv": 500,
+        "echelon": "500kV+",
+        "color": "#ff2a55",
+        "line_width": 3.6,
+        "priority": 115
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_2",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.45948,
+          50.49624
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 330 Северная",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 95
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_3",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.72702,
+          50.47992
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 330 Броварская",
+        "voltage_raw": "330000",
+        "voltage_kv": 330.0,
+        "echelon_kv": 300,
+        "echelon": "300kV",
+        "color": "#ff7b00",
+        "line_width": 2.8,
+        "priority": 95
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_4",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.35028,
+          50.42552
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 150 Ирпень-Запад",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 75
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_5",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.51408,
+          50.47448
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 150 Оболонь-Транзит",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 75
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_6",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.70518,
+          50.40104
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 150 Борисполь-Узел",
+        "voltage_raw": "150000",
+        "voltage_kv": 150.0,
+        "echelon_kv": 150,
+        "echelon": "150kV",
+        "color": "#f5c400",
+        "line_width": 2.0,
+        "priority": 75
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_7",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.37758,
+          50.52072
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 60 Гостомель-Распред",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 55
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_8",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.5523,
+          50.52344
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 60 Вышгород-Берег",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 55
+      }
+    },
+    {
+      "type": "Feature",
+      "id": "sub_9",
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          30.60144,
+          50.41192
+        ]
+      },
+      "properties": {
+        "osm_id": null,
+        "power": "substation",
+        "name": "ПС 60 Южный-Кабель",
+        "voltage_raw": "60000",
+        "voltage_kv": 60.0,
+        "echelon_kv": 60,
+        "echelon": "60kV",
+        "color": "#38bdf8",
+        "line_width": 1.3,
+        "priority": 55
+      }
+    }
+  ]
+}

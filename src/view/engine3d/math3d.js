@@ -381,11 +381,12 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
 
   const sel = ctx.selectedUnit || null;
   const eye = ctx.cameraEye || null;
+  const squadCamActive = Boolean(ctx.squadCamActive);
   const isGroundSelected = ctx.isGroundSelected != null
     ? Boolean(ctx.isGroundSelected)
     : Boolean(sel && sel.alive && sel.team === 'player' && !AIR_OR_STATIC_NO_CUT_TYPES.has(sel.typeId));
 
-  if (!isGroundSelected || !sel || !bldg || !eye) {
+  if ((!isGroundSelected && !squadCamActive) || !sel || !bldg || !eye) {
     return { cutFactor: 0, targetHeight: fullH, reason: 'monolithic' };
   }
 
@@ -413,6 +414,29 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
     return along > 0.15 && along <= maxAheadTiles && perp <= maxSideTiles;
   };
 
+  if (squadCamActive) {
+    // Squad Cam / Immersion Mode universal facade cutaway (0 new shaders):
+    // 1) Own garrison building always cuts cleanly so squad inside building/ruins is 100% visible
+    if (bldg.gx === sel.x && bldg.gy === sel.y) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_garrison' };
+    }
+    const tx = (sel.x + 0.5) * S;
+    const tz = (sel.y + 0.5) * S;
+    const vx = eye[0] - tx;
+    const vz = eye[2] - tz;
+    const eyeDistTiles = Math.hypot(vx, vz) / S;
+    // 2) Any building directly between camera eye and selected unit
+    if (isInFrontCone(sel.x, sel.y, Math.max(2.6, eyeDistTiles + 0.55), 1.35)) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_occluder' };
+    }
+    // 3) All 8 immediate neighbor buildings around the selected squad (cheb <= 1) cut cleanly so every
+    //    adjacent cell (road, intersection, building corner, courtyard, garrison) is open and 360°-clickable
+    const cheb = Math.max(Math.abs(bldg.gx - sel.x), Math.abs(bldg.gy - sel.y));
+    if (cheb <= 1) {
+      return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'squad_cam_neighbor' };
+    }
+  }
+
   // 1. Local camera-side cone (1–2 tiles) in front of the selected ground squad
   if (isInFrontCone(sel.x, sel.y, 2.25, 1.25)) {
     return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_unit' };
@@ -421,7 +445,7 @@ export function computeBuildingCutawayTarget(bldg, ctx = {}) {
   // 2. Local camera-side cone (1–2 tiles) in front of hovered cell when hovering near the tactical sector
   const hov = ctx.hoverTile || null;
   if (hov && Number.isFinite(hov.x) && Number.isFinite(hov.y)) {
-    if (isInFrontCone(hov.x, hov.y, 2.05, 1.05)) {
+    if (isInFrontCone(hov.x, hov.y, squadCamActive ? 2.25 : 2.05, squadCamActive ? 1.15 : 1.05)) {
       return { cutFactor: 1, targetHeight: BUILDING_CUTAWAY_HEIGHT, reason: 'local_front_cut_hover' };
     }
   }
@@ -840,13 +864,22 @@ export class TacticalCamera3D {
     this.homePitch = this.pitch;
     this.homeDistance = this.distance;
 
-    // Goal targets for smooth damped spring interpolation
+    // Goal targets for smooth critically damped spring interpolation (0 overshoot, dt-spike safe)
     this.goalX = this.targetX;
     this.goalY = this.targetY;
     this.goalZ = this.targetZ;
     this.goalYaw = this.yaw;
     this.goalPitch = this.pitch;
     this.goalDistance = this.distance;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.velDist = 0;
+    this._manualInputFrames = 0;
+    this._lastStepDist = 0;
+    this._maxTransitionStepDist = 0;
     // Preserved player wheel/button zoom distance: NEVER reset on squad switch, Tab, or action-cam return!
     this.userCameraDistance = null;
     this.mapW = 18;
@@ -897,8 +930,8 @@ export class TacticalCamera3D {
     const worldHalfSouth = absCosY * southHalf + absSinY * latHalf;
 
     // Pin viewport edges cleanly inside the outer city blocks so the bare skirt never dominates frame,
-    // while keeping extreme flank squads (FPV Fiber, right-flank APC) comfortably accessible!
-    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.50);
+    // while keeping extreme flank squads (ШТУРМ-1 / ШТУРМ-4, FPV Fiber, right-flank APC) genuinely focusable!
+    const marginX = clamp(Math.max(S * 2.15, worldHalfX * 0.72), S * 2.15, worldW * 0.30);
     let minX = marginX;
     let maxX = worldW - marginX;
     if (minX > maxX) {
@@ -917,6 +950,9 @@ export class TacticalCamera3D {
 
     this.goalX = clamp(this.goalX, minX, maxX);
     this.goalZ = clamp(this.goalZ, minZ, maxZ);
+    this._lastClampedGoalX = this.goalX;
+    this._lastClampedGoalZ = this.goalZ;
+    this._lastClampedGoalDist = this.goalDistance;
   }
 
   snapToGoal(viewportW = 1280, viewportH = 720) {
@@ -955,6 +991,12 @@ export class TacticalCamera3D {
     this.goalYaw = this.yaw;
     this.goalPitch = this.pitch;
     this.goalDistance = this.distance;
+    this.velX = 0;
+    this.velY = 0;
+    this.velZ = 0;
+    this.velYaw = 0;
+    this.velPitch = 0;
+    this.velDist = 0;
   }
 
   /**
@@ -1087,6 +1129,38 @@ export class TacticalCamera3D {
       };
     }
 
+    if (state?.scenarioId === 'bakhmut') {
+      // Stage 2.1b (v1.2-unified-3d): Low-angle (~24°) full 18x14 Bakhmut tactical overview with comfortable 4-side HUD margins
+      this.userCameraDistance = null;
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const targetGxB = (w - 1) * 0.5;
+      const targetGyB = (h - 1) * 0.5 + 0.85;
+      const gxI = clamp(Math.round(targetGxB), 0, w - 1);
+      const gyI = clamp(Math.round(targetGyB), 0, h - 1);
+      const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+      const bakhmutDist = 34.5;
+      const bakhmutPitch = 0.72;
+      this.homeTargetGx = targetGxB;
+      this.homeTargetGy = targetGyB;
+      this.homeElev = elevB || 0.2;
+      this.homeYaw = 0;
+      this.homePitch = bakhmutPitch;
+      this.homeDistance = bakhmutDist;
+      this.goalYaw = 0;
+      this.goalPitch = bakhmutPitch;
+      this.goalDistance = bakhmutDist;
+      this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+      if (immediate) this.snapToGoal(vw, vh);
+      return {
+        targetGx: this.homeTargetGx,
+        targetGy: this.homeTargetGy,
+        yaw: this.homeYaw,
+        pitch: this.homePitch,
+        distance: this.homeDistance
+      };
+    }
+
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     const mapSpan = Math.hypot(w, h) * TILE_WORLD_SIZE;
     let overviewDist = clamp(Math.max(pose.distance * 1.04, mapSpan * 0.43), AUTO_ZOOM_MIN_DIST, 42.0);
@@ -1191,6 +1265,40 @@ export class TacticalCamera3D {
    */
   alignToFront(state, immediate = false, viewportW = 900, viewportH = 720) {
     this.setMapBounds(state?.width, state?.height);
+    if (state?.scenarioId === 'bakhmut') {
+      // Stage 2.1b (v1.2-unified-3d): Low-angle (~24°) full 18x14 Bakhmut tactical overview with comfortable 4-side HUD margins
+      const w = state?.width || 18;
+      const h = state?.height || 14;
+      this.userCameraDistance = null;
+      const vw = Math.max(320, viewportW || this._lastViewportW || 1280);
+      const vh = Math.max(240, viewportH || this._lastViewportH || 720);
+      const targetGxB = (w - 1) * 0.5;
+      const targetGyB = (h - 1) * 0.5 + 0.85;
+      const gxI = clamp(Math.round(targetGxB), 0, w - 1);
+      const gyI = clamp(Math.round(targetGyB), 0, h - 1);
+      const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+      const bakhmutDist = 34.5;
+      const bakhmutPitch = 0.72;
+      this.homeTargetGx = targetGxB;
+      this.homeTargetGy = targetGyB;
+      this.homeElev = elevB || 0.2;
+      this.homeYaw = 0;
+      this.homePitch = bakhmutPitch;
+      this.homeDistance = bakhmutDist;
+      this.goalYaw = 0;
+      this.goalPitch = bakhmutPitch;
+      this.goalDistance = bakhmutDist;
+      this.centerOnTile(this.homeTargetGx, this.homeTargetGy, this.homeElev, false);
+      if (immediate) this.snapToGoal(vw, vh);
+      return {
+        targetGx: this.homeTargetGx,
+        targetGy: this.homeTargetGy,
+        yaw: this.homeYaw,
+        pitch: this.homePitch,
+        distance: this.homeDistance
+      };
+    }
+
     const pose = computeFrontCameraPose(state, viewportW, viewportH);
     this.homeTargetGx = pose.targetGx;
     this.homeTargetGy = pose.targetGy;
@@ -1469,17 +1577,84 @@ export class TacticalCamera3D {
   }
 
   /**
-   * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & External Slow-Mo Payoff
-   * without touching the tactical camera's saved goal state!
+   * Stage 2: Apply transient FOV punch (10–15% optical zoom-in) & exact screen-pixel micro-shake (2–4 px)
+   * without touching eyePos, yaw, pitch, or distance (0 anchor drift, 0 yaw drift, 0 wall clipping, 0 GC!).
    */
-  applyCinematicPose(eye, lookTarget, up, fovDeg, viewportW, viewportH) {
-    this.eyePos = [eye[0], eye[1], eye[2]];
-    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective((fovDeg || 64) * DEG2RAD, aspect, 0.14, 150, this.projMat);
+  setShotImpulseOffsets(fovZoomFrac = 0, shakePxX = 0, shakePxY = 0) {
+    this._shotFovZoomFrac = clamp(Number(fovZoomFrac) || 0, 0, 0.22);
+    this._shotShakePxX = clamp(Number(shakePxX) || 0, -6.0, 6.0);
+    this._shotShakePxY = clamp(Number(shakePxY) || 0, -6.0, 6.0);
+  }
+
+  clearShotImpulseOffsets() {
+    this._shotFovZoomFrac = 0;
+    this._shotShakePxX = 0;
+    this._shotShakePxY = 0;
+  }
+
+  /**
+   * Stage 3: Override view/proj/vp/frustum for real-time In-World 3D FPV Strike Cam & Squad Over-the-Shoulder Cam
+   * without touching the tactical camera's saved goal state! (Zero per-frame array allocations.)
+   */
+  applyCinematicPose(eye, lookTarget, up, fovDeg, viewportW, viewportH, near = 0.14, far = 150) {
+    if (!this.eyePos || this.eyePos.length < 3) this.eyePos = [0, 0, 0];
+    this.eyePos[0] = eye[0];
+    this.eyePos[1] = eye[1];
+    this.eyePos[2] = eye[2];
+    const vw = Math.max(1, viewportW);
+    const vh = Math.max(1, viewportH);
+    const aspect = Math.max(0.1, vw / vh);
+    const baseFov = fovDeg || 64;
+    const effFov = baseFov * (1 - (this._shotFovZoomFrac || 0));
+    this._baseFovDeg = baseFov;
+    this._effectiveFovDeg = effFov;
+    mat4Perspective(effFov * DEG2RAD, aspect, near, far, this.projMat);
+    const spx = this._shotShakePxX || 0;
+    const spy = this._shotShakePxY || 0;
+    if (spx !== 0 || spy !== 0) {
+      this.projMat[8] += (spx * 2) / vw;
+      this.projMat[9] += (spy * 2) / vh;
+    }
     mat4LookAt(this.eyePos, lookTarget, up || [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
     this.frustum = extractFrustumPlanes(this.vpMat);
+  }
+
+  /**
+   * Advance transient damped shake offset without modifying tactical goal/target/yaw/pitch/distance.
+   * Returns reusable internal 3-element shake offset array (zero allocations).
+   */
+  stepShakeOnly(dtSec) {
+    if (!this._shakeOffset || this._shakeOffset.length < 3) this._shakeOffset = [0, 0, 0];
+    const dt = clamp(dtSec || 0.016, 0.001, 0.08);
+    if ((this._shakeTrauma || 0) > 0.0005 && (this._shakeDuration || 0) > 0) {
+      if ((dtSec || 0) > 0) {
+        this._shakeElapsed = (this._shakeElapsed || 0) + dt;
+        this._shakePhase = (this._shakePhase || 0) + dt * 44.0;
+      }
+      if (this._shakeElapsed >= this._shakeDuration) {
+        this._shakeTrauma = 0;
+        this._shakeElapsed = 0;
+        this._shakeDuration = 0;
+        this._shakeOffset[0] = 0;
+        this._shakeOffset[1] = 0;
+        this._shakeOffset[2] = 0;
+      } else {
+        const remain = clamp(1 - this._shakeElapsed / this._shakeDuration, 0, 1);
+        const decay = remain * remain;
+        const amp = this._shakeTrauma * decay * 0.24;
+        const ph = this._shakePhase || 0;
+        this._shakeOffset[0] = (Math.sin(ph * 1.13) + 0.45 * Math.sin(ph * 2.41 + 1.1)) * amp * 0.85;
+        this._shakeOffset[1] = (Math.cos(ph * 1.37 + 0.7) + 0.40 * Math.sin(ph * 2.89 + 2.3)) * amp * 0.65;
+        this._shakeOffset[2] = Math.sin(ph * 0.91 + 1.9) * amp * 0.45;
+      }
+    } else {
+      this._shakeOffset[0] = 0;
+      this._shakeOffset[1] = 0;
+      this._shakeOffset[2] = 0;
+    }
+    return this._shakeOffset;
   }
 
   resetView(centerGx, centerGy, immediate = false, state = null) {
@@ -1499,9 +1674,18 @@ export class TacticalCamera3D {
     );
   }
 
-  orbitBy(deltaYaw, deltaPitch = 0) {
+  orbitBy(deltaYaw, deltaPitch = 0, directDrag = false) {
     this.goalYaw += deltaYaw;
     this.goalPitch = clamp(this.goalPitch + deltaPitch, SQUAD_EYE_PITCH_RAD, 1.15);
+    if (directDrag) {
+      this.yaw = this.goalYaw;
+      this.pitch = this.goalPitch;
+      this.velYaw = 0;
+      this.velPitch = 0;
+      this._manualInputFrames = 0;
+    } else {
+      this._manualInputFrames = 4;
+    }
   }
 
   setPitchPreset(mode) {
@@ -1523,6 +1707,7 @@ export class TacticalCamera3D {
     this.goalDistance = clamp(this.goalDistance / factor, 6.2, MAX_TACTICAL_DIST);
     this.goalPitch = computeZoomLinkedPitch(this.goalDistance);
     this.userCameraDistance = this.goalDistance;
+    this._manualInputFrames = 4;
     this.clampGoalToBattlefield(this.mapW, this.mapH);
   }
 
@@ -1672,7 +1857,39 @@ export class TacticalCamera3D {
     const fwdZ = -cosY;
     this.goalX += (dxPx * rightX - dyPx * fwdX) * scale;
     this.goalZ += (dxPx * rightZ - dyPx * fwdZ) * scale;
+    this._manualInputFrames = 4;
     this.clampGoalToBattlefield(mapW, mapH);
+  }
+
+  /**
+   * Trigger damped trauma-based camera shake without mutating goal/target/yaw/pitch/distance.
+   * Guarantees zero drift after decay and zero conflict with manual player orbit/zoom/pan.
+   * @param {number} [intensity=0.55] - Normalized trauma intensity (0.0..1.25)
+   * @param {number} [durationMs=320] - Decay duration in milliseconds
+   */
+  triggerShake(intensity = 0.55, durationMs = 320) {
+    const clamped = clamp(Number(intensity) || 0, 0, 1.25);
+    if (clamped <= 0.001) return;
+    const durSec = clamp((Number(durationMs) || 320) / 1000, 0.08, 1.2);
+    const curRemaining = Math.max(0, (this._shakeDuration || 0) - (this._shakeElapsed || 0));
+    const curEff = (this._shakeTrauma || 0) * (this._shakeDuration > 0 ? clamp(curRemaining / this._shakeDuration, 0, 1) : 0);
+    this._shakeTrauma = Math.max(curEff, clamped);
+    this._shakeDuration = Math.max(curRemaining, durSec);
+    this._shakeElapsed = 0;
+    if (!Number.isFinite(this._shakePhase)) this._shakePhase = 0;
+    this._shakeCount = (this._shakeCount || 0) + 1;
+  }
+
+  clearShake() {
+    this._shakeTrauma = 0;
+    this._shakeElapsed = 0;
+    this._shakeDuration = 0;
+    this._shakeOffset = [0, 0, 0];
+  }
+
+  resetTransitionStepTelemetry() {
+    this._lastStepDist = 0;
+    this._maxTransitionStepDist = 0;
   }
 
   update(dtSec, viewportW, viewportH) {
@@ -1680,29 +1897,119 @@ export class TacticalCamera3D {
       this._lastViewportW = viewportW;
       this._lastViewportH = viewportH;
     }
-    this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
-    const dt = clamp(dtSec || 0.016, 0.001, 0.08);
-    // Smooth wargame camera damping (eliminates abrupt snap-jerks on FPV switch & combat tracking)
-    const posLambda = 6.8;
-    const angleLambda = 8.4;
-    const distLambda = 7.4;
-    this.targetX = damp(this.targetX, this.goalX, posLambda, dt);
-    this.targetY = damp(this.targetY, this.goalY, posLambda, dt);
-    this.targetZ = damp(this.targetZ, this.goalZ, posLambda, dt);
-    this.yaw = dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
-    this.pitch = damp(this.pitch, this.goalPitch, angleLambda, dt);
-    this.distance = damp(this.distance, this.goalDistance, distLambda, dt);
+    if (
+      this.goalX !== this._lastClampedGoalX ||
+      this.goalZ !== this._lastClampedGoalZ ||
+      this.goalDistance !== this._lastClampedGoalDist
+    ) {
+      this.clampGoalToBattlefield(this.mapW, this.mapH, viewportW || this._lastViewportW, viewportH || this._lastViewportH);
+    }
+    // Stage 5.12 Node 2.1: Guard against dt spikes (<= 33ms step) + critically damped spring smoothing
+    // so programmatic pans, focus switches & post-shot returns accelerate/decelerate with zero frame-1 jerk,
+    // while manual drag/wheel remains immediately responsive and idle hoverEyeDrift stays strictly 0!
+    const rawDt = dtSec || 0;
+    const prevTargetX = this.targetX;
+    const prevTargetY = this.targetY;
+    const prevTargetZ = this.targetZ;
+    if (rawDt > 0) {
+      const dt = clamp(rawDt, 0.001, 0.033);
+      const isManual = (this._manualInputFrames || 0) > 0;
+      if (isManual) this._manualInputFrames--;
+      const posOmega = isManual ? 20.0 : 9.4;
+      const distOmega = isManual ? 18.0 : 9.2;
+      const angleLambda = isManual ? 18.0 : 9.0;
+
+      const stepSpring = (cur, goal, vel, omega) => {
+        const dx = cur - goal;
+        if (Math.abs(dx) < 0.0005) {
+          return [goal, 0];
+        }
+        // Prevent any stale velocity from pushing away from goal if target was externally snapped or reversed
+        const safeVel = (dx * vel > 0) ? 0 : vel;
+        const exp = Math.exp(-omega * dt);
+        const tmp = safeVel + omega * dx;
+        let next = goal + (dx + tmp * dt) * exp;
+        let nextVel = (safeVel - tmp * omega * dt) * exp;
+        if (Math.abs(next - goal) < 0.0005) {
+          next = goal;
+          nextVel = 0;
+        }
+        return [next, nextVel];
+      };
+
+      const sx = stepSpring(this.targetX, this.goalX, this.velX || 0, posOmega);
+      const sy = stepSpring(this.targetY, this.goalY, this.velY || 0, posOmega);
+      const sz = stepSpring(this.targetZ, this.goalZ, this.velZ || 0, posOmega);
+      const sd = stepSpring(this.distance, this.goalDistance, this.velDist || 0, distOmega);
+      this.targetX = sx[0]; this.velX = sx[1];
+      this.targetY = sy[0]; this.velY = sy[1];
+      this.targetZ = sz[0]; this.velZ = sz[1];
+      this.distance = sd[0]; this.velDist = sd[1];
+
+      this.yaw = Math.abs(this.goalYaw - this.yaw) < 0.0002 ? this.goalYaw : dampAngle(this.yaw, this.goalYaw, angleLambda, dt);
+      this.pitch = Math.abs(this.goalPitch - this.pitch) < 0.0002 ? this.goalPitch : damp(this.pitch, this.goalPitch, angleLambda, dt);
+
+      const stepDist = Math.hypot(this.targetX - prevTargetX, this.targetY - prevTargetY, this.targetZ - prevTargetZ);
+      this._lastStepDist = stepDist;
+      if (stepDist > (this._maxTransitionStepDist || 0)) {
+        this._maxTransitionStepDist = stepDist;
+      }
+    }
+    const dt = clamp(dtSec || 0.016, 0.001, 0.033);
+
+    // Damped trauma camera shake offset (strictly transient view offset -> ZERO drift on completion!)
+    let shX = 0;
+    let shY = 0;
+    let shZ = 0;
+    if ((this._shakeTrauma || 0) > 0.0005 && (this._shakeDuration || 0) > 0) {
+      if ((dtSec || 0) > 0) {
+        this._shakeElapsed = (this._shakeElapsed || 0) + dt;
+        this._shakePhase = (this._shakePhase || 0) + dt * 44.0;
+      }
+      if (this._shakeElapsed >= this._shakeDuration) {
+        this._shakeTrauma = 0;
+        this._shakeElapsed = 0;
+        this._shakeDuration = 0;
+      } else {
+        const remain = clamp(1 - this._shakeElapsed / this._shakeDuration, 0, 1);
+        const decay = remain * remain; // quadratic damped trauma envelope
+        const distScale = clamp(this.distance * 0.022, 0.22, 0.92);
+        const amp = this._shakeTrauma * decay * distScale;
+        const ph = this._shakePhase || 0;
+        const localRight = (Math.sin(ph * 1.13) + 0.45 * Math.sin(ph * 2.41 + 1.1)) * amp * 0.85;
+        const localUp = (Math.cos(ph * 1.37 + 0.7) + 0.40 * Math.sin(ph * 2.89 + 2.3)) * amp * 0.65;
+        const localFwd = Math.sin(ph * 0.91 + 1.9) * amp * 0.35;
+        const cosY = Math.cos(this.yaw);
+        const sinY = Math.sin(this.yaw);
+        shX = cosY * localRight - sinY * localFwd;
+        shY = localUp;
+        shZ = -sinY * localRight - cosY * localFwd;
+      }
+    }
+    this._shakeOffset = [shX, shY, shZ];
 
     const cosP = Math.cos(this.pitch);
     const sinP = Math.sin(this.pitch);
-    const ex = this.targetX + Math.sin(this.yaw) * cosP * this.distance;
-    const ey = this.targetY + sinP * this.distance;
-    const ez = this.targetZ + Math.cos(this.yaw) * cosP * this.distance;
+    const ex = this.targetX + Math.sin(this.yaw) * cosP * this.distance + shX;
+    const ey = this.targetY + sinP * this.distance + shY;
+    const ez = this.targetZ + Math.cos(this.yaw) * cosP * this.distance + shZ;
     this.eyePos = [ex, ey, ez];
 
-    const aspect = Math.max(0.1, viewportW / Math.max(1, viewportH));
-    mat4Perspective(this.fovDeg * DEG2RAD, aspect, this.near || 1.5, this.far || 450, this.projMat);
-    mat4LookAt(this.eyePos, [this.targetX, this.targetY, this.targetZ], [0, 1, 0], this.viewMat);
+    const vw = Math.max(1, viewportW || this._lastViewportW || 1280);
+    const vh = Math.max(1, viewportH || this._lastViewportH || 720);
+    const aspect = Math.max(0.1, vw / vh);
+    const baseFov = this.fovDeg || 42;
+    const effFov = baseFov * (1 - (this._shotFovZoomFrac || 0));
+    this._baseFovDeg = baseFov;
+    this._effectiveFovDeg = effFov;
+    mat4Perspective(effFov * DEG2RAD, aspect, this.near || 1.5, this.far || 450, this.projMat);
+    const spx = this._shotShakePxX || 0;
+    const spy = this._shotShakePxY || 0;
+    if (spx !== 0 || spy !== 0) {
+      this.projMat[8] += (spx * 2) / vw;
+      this.projMat[9] += (spy * 2) / vh;
+    }
+    mat4LookAt(this.eyePos, [this.targetX + shX * 0.82, this.targetY + shY * 0.75, this.targetZ + shZ * 0.82], [0, 1, 0], this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
     this.frustum = extractFrustumPlanes(this.vpMat);
@@ -1843,22 +2150,23 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
   const maxZ = H * TILE_WORLD_SIZE;
   const o = ray.origin;
   const d = ray.dir;
+  const sampleY = typeof opts?.sampleGroundY === 'function'
+    ? opts.sampleGroundY
+    : (wx, wz) => sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
 
   // 1. Exact continuous terrain surface intersection (ray-march + 8x binary search refinement)
   let groundHit = null;
   const boardIv = rayIntersectsAABBInterval(ray, 0, -1.2, 0, maxX, 7.5, maxZ);
   if (boardIv) {
-    const dt = 0.22;
+    const dt = 0.12;
     let prevT = boardIv.tEnter;
-    let prevDiff = (o[1] + d[1] * prevT) - sampleTerrainHeightWorld(
-      state,
+    let prevDiff = (o[1] + d[1] * prevT) - sampleY(
       o[0] + d[0] * prevT,
-      o[2] + d[2] * prevT,
-      getElevationFn
+      o[2] + d[2] * prevT
     );
 
     // If ray enters the board AABB already below surface, step slightly inward
-    if (prevDiff <= 0) {
+    if (prevDiff <= 0.008) {
       const wx = o[0] + d[0] * prevT;
       const wz = o[2] + d[2] * prevT;
       const gx = clamp(Math.floor(wx / TILE_WORLD_SIZE), 0, W - 1);
@@ -1870,9 +2178,9 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
         const wx = o[0] + d[0] * tc;
         const wy = o[1] + d[1] * tc;
         const wz = o[2] + d[2] * tc;
-        const surfY = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+        const surfY = sampleY(wx, wz);
         const diff = wy - surfY;
-        if (diff <= 0) {
+        if (diff <= 0.008) {
           // 8-iteration binary search refinement -> < 0.001 world-unit surface accuracy!
           let lo = prevT;
           let hi = tc;
@@ -1881,7 +2189,7 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
             const mWx = o[0] + d[0] * mid;
             const mWy = o[1] + d[1] * mid;
             const mWz = o[2] + d[2] * mid;
-            const mSurf = sampleTerrainHeightWorld(state, mWx, mWz, getElevationFn);
+            const mSurf = sampleY(mWx, mWz);
             if (mWy > mSurf) lo = mid;
             else hi = mid;
           }
@@ -1926,7 +2234,7 @@ export function raycastBattlefield(ray, state, getElevationFn, getUnitsFn = null
       if (u.team === 'player' && u.typeId === 'supply_truck') continue;
       const wx = (u.x + 0.5) * TILE_WORLD_SIZE;
       const wz = (u.y + 0.5) * TILE_WORLD_SIZE;
-      const wy = sampleTerrainHeightWorld(state, wx, wz, getElevationFn);
+      const wy = sampleY(wx, wz);
       const isEnemy = u.team !== 'player';
       const isAir = u.typeId === 'uav' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'bmb' || u.typeId === 'lancet' || u.typeId === 'heli' || u.typeId === 'awacs';
       const halfXZ = isEnemy ? 0.46 : 0.28;

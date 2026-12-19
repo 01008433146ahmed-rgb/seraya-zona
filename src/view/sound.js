@@ -14,6 +14,85 @@ const EXPLOSION_LIMITER_THRESHOLD_DB = -3.5; // Hard -3.5 dBFS explosion bus cei
 const EXPLOSION_HPF_HZ = 65; // 65 Hz highpass filter on explosion bus removes sub-sonic rumble & distortion
 const DEFAULT_RADIO_VOLUME = 0.85; // Crisp radio speech clarity over -3.5 dBFS mastered blasts
 
+// Stage 3a: Relative URLs for mastered combat SFX (compatible with localhost, GitHub Pages /demo/, and VK Play)
+const COMBAT_SFX_URLS = {
+  ak_burst: './assets/audio/sfx/sfx_ak_burst.ogg',
+  ambush_alert: './assets/audio/sfx/sfx_ambush_alert.ogg',
+  ambush_burst: './assets/audio/sfx/sfx_ambush_burst.ogg',
+  bullet_impact: './assets/audio/sfx/sfx_bullet_impact.ogg',
+  grenade_blast: './assets/audio/sfx/sfx_grenade_blast.ogg',
+  grenade_throw: './assets/audio/sfx/sfx_grenade_throw.ogg',
+  rpg_impact: './assets/audio/sfx/sfx_rpg_impact.ogg',
+  rpg_launch: './assets/audio/sfx/sfx_rpg_launch.ogg',
+  squad_run_loop: './assets/audio/sfx/sfx_squad_run_loop.ogg',
+  stance_defend: './assets/audio/sfx/sfx_stance_defend.ogg',
+  ui_click: './assets/audio/sfx/sfx_ui_click.ogg',
+  ui_order: './assets/audio/sfx/sfx_ui_order.ogg'
+};
+
+// Stage 3b: Relative URLs for seamless ambience, dynamic music & single-channel tactical radio voice
+const AMBIENCE_URLS = {
+  city_ruins: './assets/audio/ambience/amb_city_ruins_loop.ogg',
+  distant_front: './assets/audio/ambience/amb_distant_front_loop.ogg'
+};
+const MUSIC_URLS = {
+  menu: './assets/audio/music/mus_menu_theme.ogg',
+  combat: './assets/audio/music/mus_combat_tension.ogg'
+};
+const VOICE_GROUPS = {
+  select: [
+    './assets/audio/voice/vo_select_01.ogg',
+    './assets/audio/voice/vo_select_02.ogg',
+    './assets/audio/voice/vo_select_03.ogg'
+  ],
+  move: [
+    './assets/audio/voice/vo_move_01.ogg',
+    './assets/audio/voice/vo_move_02.ogg',
+    './assets/audio/voice/vo_move_03.ogg'
+  ],
+  defend: [
+    './assets/audio/voice/vo_defend_01.ogg',
+    './assets/audio/voice/vo_defend_02.ogg'
+  ],
+  fire: [
+    './assets/audio/voice/vo_fire_01.ogg',
+    './assets/audio/voice/vo_fire_02.ogg'
+  ],
+  grenade: [
+    './assets/audio/voice/vo_grenade_01.ogg',
+    './assets/audio/voice/vo_grenade_02.ogg'
+  ],
+  rpg: [
+    './assets/audio/voice/vo_rpg_01.ogg',
+    './assets/audio/voice/vo_rpg_02.ogg'
+  ],
+  kill: [
+    './assets/audio/voice/vo_kill_01.ogg',
+    './assets/audio/voice/vo_kill_02.ogg'
+  ],
+  ambush: [
+    './assets/audio/voice/vo_ambush_01.ogg',
+    './assets/audio/voice/vo_ambush_02.ogg'
+  ],
+  hit: [
+    './assets/audio/voice/vo_hit_01.ogg',
+    './assets/audio/voice/vo_hit_02.ogg'
+  ]
+};
+const VOICE_PRIORITY = {
+  select: 0,
+  move: 0,
+  defend: 0,
+  fire: 0,
+  grenade: 1,
+  rpg: 1,
+  kill: 2,
+  ambush: 3,
+  hit: 3
+};
+const BG_DUCK_GAIN = 0.58; // ~-4.7 dB soft ducking on ambience & music during shots, blasts & voice
+const VOICE_ROUTINE_COOLDOWN_MS = 2800;
+
 function clampPan(pan) {
   const n = Number(pan);
   if (!Number.isFinite(n)) return 0;
@@ -48,6 +127,10 @@ export class SoundEngine {
     this._tankSlapConvolver = null;
     this._tankSlapSend = null;
     this._artillerySalvoSeed = 0;
+    this._squadAmbientLpf = null;
+    this._squadCamFilterActive = false;
+    this._squadCamCutoffHz = 18000;
+    this._squadCamAmbientGainScale = 1.0;
 
     this.muted = false;
     this.radioMuted = false;
@@ -77,7 +160,459 @@ export class SoundEngine {
     this.sfxCooldownMs = 95;
     this._sfxCooldowns = new Map();
 
+    // Stage 3a: Preloaded combat SFX AudioBuffer cache, polyphony limiter & visibility pause guard
+    this._sfxSampleBuffers = new Map();
+    this._sfxSampleLoading = new Map();
+    this._sfxActiveCounts = new Map();
+    this._sfxPreloadStarted = false;
+    this._sfxJitterSeq = 0;
+    this._visibilityBound = false;
+
+    // Stage 3b: Preloaded ambience, music & tactical voice caches + single-channel radio state
+    this._stage3bPreloadStarted = false;
+    this._ambSampleBuffers = new Map();
+    this._musicBuffers = new Map();
+    this._voiceBuffers = new Map();
+    this._ambSampleNodes = new Set();
+    this._musicNodes = new Set();
+    this._ambSampleActive = false;
+    this._musicState = 'menu'; // 'menu' | 'combat' | 'off'
+    this._musicActiveKey = null;
+    this._musicActiveEntry = null;
+    this.bgDuckBus = null;
+    this.ambienceSampleBus = null;
+    this.musicBus = null;
+    this.voiceBus = null;
+    this._bgDuckReleaseTimer = null;
+    this._activeTacticalVoice = null;
+    this._lastVoiceRoutineMs = -99999;
+    this._lastVoiceCriticalMs = -99999;
+    this._lastVoiceVariant = new Map();
+
     this._bindFirstGestureUnlock();
+    this._bindVisibilityPause();
+  }
+
+  /** @private */
+  _bindVisibilityPause() {
+    if (typeof window === 'undefined' || typeof document === 'undefined' || this._visibilityBound) return;
+    this._visibilityBound = true;
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.suspendForBackground();
+      } else {
+        this.resumeFromBackground();
+      }
+    });
+    window.addEventListener('blur', () => {
+      this.suspendForBackground();
+    });
+    window.addEventListener('focus', () => {
+      if (!document.hidden) {
+        this.resumeFromBackground();
+      }
+    });
+  }
+
+  /**
+   * Stage 3a: Non-blocking async preload & decode of all 12 mastered combat SFX AudioBuffers.
+   * Silently falls back to procedural synthesis if fetch/decode fails (0 console errors in headless/offline).
+   */
+  preloadCombatSfx() {
+    if (this._sfxPreloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this._sfxPreloadStarted = true;
+    const keys = Object.keys(COMBAT_SFX_URLS);
+    for (let i = 0; i < keys.length; i++) {
+      const key = keys[i];
+      const url = COMBAT_SFX_URLS[key];
+      if (this._sfxSampleBuffers.has(key) || this._sfxSampleLoading.has(key)) continue;
+      const p = fetch(url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab || !this.ctx || typeof this.ctx.decodeAudioData !== 'function') return null;
+          return this.ctx.decodeAudioData(ab).catch(() => null);
+        })
+        .then((buf) => {
+          if (buf) this._sfxSampleBuffers.set(key, buf);
+        })
+        .catch(() => {})
+        .finally(() => {
+          this._sfxSampleLoading.delete(key);
+        });
+      this._sfxSampleLoading.set(key, p);
+    }
+    this.preloadStage3bAudio();
+  }
+
+  /**
+   * Stage 3b: Low-overhead sequential async preload for ambience (2) & voice (20) .ogg buffers
+   * (1 file at a time with 35ms yield -> 0 frame spikes!), while long 80s music tracks stream via
+   * HTMLAudioElement -> MediaElementAudioSourceNode into musicBus (0 PCM decode stall, 0 heap bloat!).
+   */
+  preloadStage3bAudio() {
+    if (this._stage3bPreloadStarted || !this.ctx || typeof fetch !== 'function') return;
+    this._stage3bPreloadStarted = true;
+    const queue = [];
+    for (const key of Object.keys(AMBIENCE_URLS)) {
+      queue.push({ kind: 'amb', key, url: AMBIENCE_URLS[key] });
+    }
+    for (const cat of Object.keys(VOICE_GROUPS)) {
+      const urls = VOICE_GROUPS[cat];
+      for (let i = 0; i < urls.length; i++) {
+        queue.push({ kind: 'voice', key: `${cat}:${i}`, url: urls[i] });
+      }
+    }
+    const stepNext = (idx) => {
+      if (idx >= queue.length || !this.ctx) return;
+      const item = queue[idx];
+      fetch(item.url)
+        .then((res) => (res && res.ok ? res.arrayBuffer() : null))
+        .then((ab) => {
+          if (!ab || !this.ctx || typeof this.ctx.decodeAudioData !== 'function') return null;
+          return this.ctx.decodeAudioData(ab).catch(() => null);
+        })
+        .then((buf) => {
+          if (!buf) return;
+          if (item.kind === 'amb') {
+            this._ambSampleBuffers.set(item.key, buf);
+            if (this._ambientActive && !this._ambSampleActive && !this.muted && this.audioMode !== 'off' && !this._bgSuspended) {
+              this._startSampleAmbience();
+            }
+          } else {
+            this._voiceBuffers.set(item.key, buf);
+          }
+        })
+        .catch(() => {})
+        .finally(() => {
+          setTimeout(() => stepNext(idx + 1), 35);
+        });
+    };
+    setTimeout(() => stepNext(0), 60);
+  }
+
+  /**
+   * Stage 3b: Soft -4.7 dB background ducking on ambience & music during combat SFX and radio voice.
+   */
+  _pulseBgDuck(holdSec = 0.75) {
+    if (!this.bgDuckBus || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const hold = Math.max(0.25, Math.min(3.5, Number(holdSec) || 0.75));
+    try {
+      this.bgDuckBus.gain.cancelScheduledValues(now);
+      this.bgDuckBus.gain.setTargetAtTime(BG_DUCK_GAIN, now, 0.035);
+      this.bgDuckBus.gain.setTargetAtTime(1.0, now + hold, 0.22);
+    } catch {}
+  }
+
+  /**
+   * Stage 3b: Seamless dual-layer urban ambience loops (city_ruins + distant_front) with fade-in,
+   * automatically quieting the synthetic procedural ambient bed so layers never double up.
+   */
+  _startSampleAmbience() {
+    if (!this.ctx || !this.ambienceSampleBus || this.muted || this.audioMode === 'off' || this._bgSuspended) return false;
+    const bCity = this._ambSampleBuffers.get('city_ruins');
+    const bFront = this._ambSampleBuffers.get('distant_front');
+    if (!bCity && !bFront) return false;
+    this._stopBucket(this._ambSampleNodes);
+    const now = this.ctx.currentTime;
+    const spawnLoop = (buf, targetGain) => {
+      const src = this._track(this.ctx.createBufferSource(), this._ambSampleNodes);
+      src.buffer = buf;
+      src.loop = true;
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(targetGain, now + 1.15);
+      src.connect(g);
+      g.connect(this.ambienceSampleBus);
+      src.start(now);
+    };
+    if (bCity) spawnLoop(bCity, 0.62);
+    if (bFront) spawnLoop(bFront, 0.44);
+    this._ambSampleActive = true;
+    // Quiet legacy synthetic procedural ambient bed while real mastered .ogg ambience is active
+    if (this.ambientBus) {
+      try {
+        this.ambientBus.gain.cancelScheduledValues(now);
+        this.ambientBus.gain.setTargetAtTime(0.015, now, 0.25);
+      } catch {}
+    }
+    return true;
+  }
+
+  /**
+   * Stage 3b: Switch seamless tactical music state ('menu' | 'combat' | 'off') with 1.2s crossfade.
+   */
+  setMusicState(mode = 'combat') {
+    const next = mode === 'menu' || mode === 'combat' ? mode : 'off';
+    this._musicState = next;
+    if (next === 'off' || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._stopMusic(0.35);
+      return;
+    }
+    if (!this.ctx) return;
+    if (!this._stage3bPreloadStarted) this.preloadStage3bAudio();
+    if (this._musicActiveKey === next && this._musicActiveEntry) return;
+    this._crossfadeMusicTo(next);
+  }
+
+  /** @private */
+  _crossfadeMusicTo(key) {
+    if (!this.ctx || !this.musicBus || this.muted || this.audioMode === 'off' || this._bgSuspended) return false;
+    const url = MUSIC_URLS[key];
+    if (!url || typeof Audio !== 'function') return false;
+    const now = this.ctx.currentTime;
+    const fadeSec = 1.20;
+    if (this._musicActiveEntry && this._musicActiveEntry.key === key) {
+      try {
+        if (this._musicActiveEntry.el.paused && this.ctx.state === 'running') {
+          const p = this._musicActiveEntry.el.play();
+          if (p && typeof p.catch === 'function') p.catch(() => {});
+        }
+      } catch {}
+      return true;
+    }
+    if (this._musicActiveEntry) {
+      const prev = this._musicActiveEntry;
+      this._musicActiveEntry = null;
+      try {
+        prev.gain.gain.cancelScheduledValues(now);
+        prev.gain.gain.setValueAtTime(Math.max(0.001, prev.gain.gain.value), now);
+        prev.gain.gain.linearRampToValueAtTime(0.0005, now + fadeSec);
+        setTimeout(() => {
+          if (this._musicActiveEntry !== prev) {
+            try { prev.el.pause(); } catch {}
+          }
+        }, Math.round((fadeSec + 0.08) * 1000));
+      } catch {}
+    }
+    let entry = this._musicBuffers.get(key);
+    if (!entry) {
+      try {
+        const el = new Audio(url);
+        el.loop = true;
+        el.preload = 'auto';
+        const gain = this.ctx.createGain();
+        gain.gain.setValueAtTime(0.0008, now);
+        if (typeof this.ctx.createMediaElementSource === 'function') {
+          const src = this.ctx.createMediaElementSource(el);
+          src.connect(gain);
+          gain.connect(this.musicBus);
+          entry = { el, src, gain, key };
+        } else {
+          return false;
+        }
+        this._musicBuffers.set(key, entry);
+      } catch {
+        return false;
+      }
+    }
+    const targetGain = key === 'menu' ? 0.85 : 0.72;
+    try {
+      entry.gain.gain.cancelScheduledValues(now);
+      entry.gain.gain.setValueAtTime(0.0008, now);
+      entry.gain.gain.linearRampToValueAtTime(targetGain, now + fadeSec);
+      const p = entry.el.play();
+      if (p && typeof p.catch === 'function') p.catch(() => {});
+    } catch {
+      return false;
+    }
+    this._musicActiveKey = key;
+    this._musicActiveEntry = entry;
+    return true;
+  }
+
+  /** @private */
+  _stopMusic(fadeSec = 0.15) {
+    if (this._musicActiveEntry) {
+      const prev = this._musicActiveEntry;
+      this._musicActiveEntry = null;
+      if (this.ctx && fadeSec > 0.02) {
+        const now = this.ctx.currentTime;
+        try {
+          prev.gain.gain.cancelScheduledValues(now);
+          prev.gain.gain.setValueAtTime(Math.max(0.001, prev.gain.gain.value), now);
+          prev.gain.gain.linearRampToValueAtTime(0.0005, now + fadeSec);
+        } catch {}
+        setTimeout(() => {
+          if (this._musicActiveEntry !== prev) {
+            try { prev.el.pause(); } catch {}
+          }
+        }, Math.round((fadeSec + 0.05) * 1000));
+      } else {
+        try { prev.el.pause(); } catch {}
+      }
+    }
+    this._musicActiveKey = null;
+  }
+
+  /**
+   * Stage 3b: Strict single-channel tactical radio voice playback (20 mastered .ogg clips).
+   * - Max 1 voice at a time (zero overlap).
+   * - Global routine cooldown (2.8s) + per-category anti-repeat.
+   * - Critical events (ambush, hit, kill) may interrupt a routine line via 50ms fade-out.
+   */
+  playTacticalVoice(category, opts = {}) {
+    if (this.muted || this.radioMuted || this.audioMode !== 'all' || this._bgSuspended) return false;
+    const urls = VOICE_GROUPS[category];
+    if (!urls || urls.length === 0) return false;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.voiceBus) return false;
+
+    const prio = VOICE_PRIORITY[category] ?? 0;
+    const nowMs = (typeof performance !== 'undefined' && typeof performance.now === 'function') ? performance.now() : Date.now();
+    if (prio <= 1) {
+      if (nowMs - this._lastVoiceRoutineMs < VOICE_ROUTINE_COOLDOWN_MS) return false;
+    } else {
+      if (nowMs - this._lastVoiceCriticalMs < 700) return false;
+    }
+
+    // Collect decoded variants for this category
+    const avail = [];
+    for (let i = 0; i < urls.length; i++) {
+      const b = this._voiceBuffers.get(`${category}:${i}`);
+      if (b) avail.push({ idx: i, buf: b });
+    }
+    if (avail.length === 0) {
+      if (!this._stage3bPreloadStarted) this.preloadStage3bAudio();
+      return false;
+    }
+
+    // Single-channel arbitration
+    if (this._activeTacticalVoice) {
+      const act = this._activeTacticalVoice;
+      if (prio < 2 || prio <= act.prio) {
+        return false; // Do not overlap or interrupt equal/higher priority voice
+      }
+      // Softly fade out lower-priority routine line over 50 ms
+      const nowC = ctx.currentTime;
+      try {
+        act.gain.gain.cancelScheduledValues(nowC);
+        act.gain.gain.setValueAtTime(Math.max(0.001, act.gain.gain.value), nowC);
+        act.gain.gain.linearRampToValueAtTime(0.0008, nowC + 0.05);
+        act.src.stop(nowC + 0.055);
+      } catch {}
+      this._activeTacticalVoice = null;
+    }
+
+    // Anti-repeat deterministic variant pick
+    const lastIdx = this._lastVoiceVariant.get(category);
+    let pick = avail[0];
+    if (avail.length > 1) {
+      const candidates = avail.filter((a) => a.idx !== lastIdx);
+      const pool = candidates.length > 0 ? candidates : avail;
+      this._sfxJitterSeq = (this._sfxJitterSeq + 1) & 1023;
+      pick = pool[this._sfxJitterSeq % pool.length];
+    }
+    this._lastVoiceVariant.set(category, pick.idx);
+
+    const now = ctx.currentTime;
+    const src = this._track(ctx.createBufferSource(), this._radioNodes);
+    src.buffer = pick.buf;
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, now);
+    g.gain.linearRampToValueAtTime(0.92, now + 0.015);
+    src.connect(g);
+    g.connect(this.voiceBus);
+
+    const handle = { src, gain: g, prio, category };
+    this._activeTacticalVoice = handle;
+    const prevEnded = src.onended;
+    src.onended = () => {
+      if (this._activeTacticalVoice === handle) {
+        this._activeTacticalVoice = null;
+      }
+      if (typeof prevEnded === 'function') prevEnded();
+    };
+    try {
+      src.start(now);
+    } catch {
+      if (this._activeTacticalVoice === handle) this._activeTacticalVoice = null;
+      return false;
+    }
+
+    if (prio <= 1) this._lastVoiceRoutineMs = nowMs;
+    else this._lastVoiceCriticalMs = nowMs;
+    this._pulseBgDuck((pick.buf.duration || 1.2) + 0.18);
+    return true;
+  }
+
+  /**
+   * Stage 3a: Play a preloaded combat SFX buffer with polyphony cap, cooldown gate,
+   * playbackRate micro-variation (±3–5%), stereo panning, and clean bus routing.
+   * Returns true if played, false if buffer is not yet decoded (caller falls back to procedural audio).
+   */
+  _playSfxSample(key, opts = {}) {
+    const buf = this._sfxSampleBuffers.get(key);
+    if (!buf) {
+      if (!this._sfxPreloadStarted && this.ctx) this.preloadCombatSfx();
+      return false;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    const maxPoly = opts.maxPolyphony ?? 2;
+    const active = this._sfxActiveCounts.get(key) || 0;
+    if (active >= maxPoly) return true;
+
+    const now = ctx.currentTime;
+    const bus = opts.bus || this.sfxBus || this.masterGain || ctx.destination;
+    const out = (opts.pan !== undefined && opts.pan !== 0) ? this._panned(bus, opts.pan, now) : bus;
+    const trackSet = opts.trackSet || this._sfxNodes;
+
+    const src = this._track(ctx.createBufferSource(), trackSet);
+    src.buffer = buf;
+    if (opts.loop) src.loop = true;
+
+    const jitter = opts.rateJitter ?? 0.04;
+    if (jitter > 0) {
+      this._sfxJitterSeq = (this._sfxJitterSeq + 1) & 1023;
+      const norm = (((this._sfxJitterSeq * 37) % 17) - 8) / 8;
+      src.playbackRate.setValueAtTime(Math.max(0.75, Math.min(1.25, 1.0 + norm * jitter)), now);
+    }
+
+    const gainNode = ctx.createGain();
+    const targetGain = Math.max(0.01, Math.min(1.25, opts.gain ?? 0.72));
+    const fadeIn = opts.fadeInSec ?? 0;
+    if (fadeIn > 0.002) {
+      gainNode.gain.setValueAtTime(0.001, now);
+      gainNode.gain.linearRampToValueAtTime(targetGain, now + fadeIn);
+    } else {
+      gainNode.gain.setValueAtTime(targetGain, now);
+    }
+
+    const playDur = opts.maxDurationSec
+      ? Math.min(buf.duration / (src.playbackRate.value || 1), opts.maxDurationSec)
+      : (opts.durationSec || (buf.duration / (src.playbackRate.value || 1)));
+    const fadeOut = opts.fadeOutSec ?? (opts.maxDurationSec ? 0.08 : 0);
+    if (fadeOut > 0.005 && playDur > fadeOut + 0.02) {
+      gainNode.gain.setValueAtTime(targetGain, now + playDur - fadeOut);
+      gainNode.gain.exponentialRampToValueAtTime(0.001, now + playDur);
+    }
+
+    src.connect(gainNode);
+    gainNode.connect(out);
+    this._sfxActiveCounts.set(key, active + 1);
+    const prevOnEnded = src.onended;
+    src.onended = () => {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      if (typeof prevOnEnded === 'function') prevOnEnded();
+    };
+
+    try {
+      const offset = opts.offsetSec || 0;
+      if (opts.maxDurationSec || opts.durationSec) {
+        src.start(now, offset, Math.max(0.04, playDur));
+      } else {
+        src.start(now, offset);
+      }
+    } catch {
+      const cur = this._sfxActiveCounts.get(key) || 0;
+      if (cur <= 1) this._sfxActiveCounts.delete(key);
+      else this._sfxActiveCounts.set(key, cur - 1);
+      return false;
+    }
+    return true;
   }
 
   /**
@@ -104,6 +639,9 @@ export class SoundEngine {
     if (this._activeRadioAudioEl && !this._activeRadioAudioEl.paused) {
       try { this._activeRadioAudioEl.pause(); } catch {}
     }
+    if (this._musicActiveEntry?.el && !this._musicActiveEntry.el.paused) {
+      try { this._musicActiveEntry.el.pause(); } catch {}
+    }
     if (this.ctx && this.ctx.state === 'running') {
       try {
         this.ctx.suspend().catch(() => {});
@@ -124,6 +662,12 @@ export class SoundEngine {
       } catch {
         // ignore WebAudio state race
       }
+    }
+    if (!this.muted && this.audioMode !== 'off' && this._musicActiveEntry?.el && this._musicActiveEntry.el.paused) {
+      try {
+        const p = this._musicActiveEntry.el.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      } catch {}
     }
   }
 
@@ -150,6 +694,12 @@ export class SoundEngine {
         } catch {
           // ignore gesture race
         }
+      }
+      if (this._ambientActive && !this._ambSampleActive) {
+        this._startSampleAmbience();
+      }
+      if (this._musicState !== 'off' && this._musicActiveKey !== this._musicState) {
+        this._crossfadeMusicTo(this._musicState);
       }
     }
     return Boolean(this.ctx);
@@ -324,17 +874,41 @@ export class SoundEngine {
         this.uiBus.gain.value = 0.45;
 
         this.ambientBus = this.ctx.createGain();
-        this.ambientBus.gain.value = AMBIENT_BED_GAIN;
+        this.ambientBus.gain.value = AMBIENT_BED_GAIN * (this._squadCamAmbientGainScale || 1.0);
 
-        // Radio bus sits clearly at 0.85 bypassing duckingBus while combat ducks -7.5 dB & explosions cap at -3.5 dBFS!
+        // Squad Cam ("lower-world") ambient low-pass filter: muffles distant background ambience while close gunshots & radio stay crisp
+        this._squadAmbientLpf = this.ctx.createBiquadFilter();
+        this._squadAmbientLpf.type = 'lowpass';
+        this._squadAmbientLpf.frequency.value = this._squadCamCutoffHz || 18000;
+        this._squadAmbientLpf.Q.value = 0.707;
+
+        // Stage 3b: Background ducking bus (-4.7 dB during shots/blasts/voice) for mastered ambience & music
+        this.bgDuckBus = this.ctx.createGain();
+        this.bgDuckBus.gain.value = 1.0;
+
+        this.ambienceSampleBus = this.ctx.createGain();
+        this.ambienceSampleBus.gain.value = 0.54;
+
+        this.musicBus = this.ctx.createGain();
+        this.musicBus.gain.value = 0.26;
+
+        // Radio & tactical voice buses sit clearly bypassing duckingBus while combat/bg beds duck smoothly!
         this.radioBus = this.ctx.createGain();
         this.radioBus.gain.value = this.radioMuted ? 0 : this.radioVolume;
 
+        this.voiceBus = this.ctx.createGain();
+        this.voiceBus.gain.value = this.radioMuted ? 0 : Math.min(1.0, this.radioVolume * 1.05);
+
         this.camBus.connect(this.combatBus);
-        this.ambientBus.connect(this.duckingBus);
+        this.ambientBus.connect(this._squadAmbientLpf);
+        this.ambienceSampleBus.connect(this._squadAmbientLpf);
+        this._squadAmbientLpf.connect(this.bgDuckBus);
+        this.musicBus.connect(this.bgDuckBus);
+        this.bgDuckBus.connect(this.duckingBus);
         this.duckingBus.connect(this.masterGain);
         this.uiBus.connect(this.masterGain);
         this.radioBus.connect(this.masterGain);
+        this.voiceBus.connect(this.masterGain);
 
         if (typeof this.ctx.createDynamicsCompressor === 'function') {
           const comp = this.ctx.createDynamicsCompressor();
@@ -380,6 +954,9 @@ export class SoundEngine {
     if (this.muted || this.audioMode === 'off' || this._bgSuspended) return null;
     if (!this.ctx) {
       if (!this.init()) return null;
+    }
+    if (this.ctx && !this._sfxPreloadStarted) {
+      this.preloadCombatSfx();
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -719,14 +1296,52 @@ export class SoundEngine {
       this.radioBus.gain.cancelScheduledValues(now);
       this.radioBus.gain.setTargetAtTime(this.radioMuted ? 0 : this.radioVolume, now, 0.015);
     }
+    if (this.voiceBus && this.ctx) {
+      const now = this.ctx.currentTime;
+      this.voiceBus.gain.cancelScheduledValues(now);
+      this.voiceBus.gain.setTargetAtTime(this.radioMuted ? 0 : Math.min(1.0, this.radioVolume * 1.05), now, 0.015);
+    }
 
     if (this.radioMuted) {
       this.stopRadioVoice();
     }
     if (this.muted) {
+      this._stopMusic(0.15);
+      this._stopBucket(this._ambSampleNodes);
+      this._ambSampleActive = false;
       this.stopCamAudio();
-    } else if (this._ambientActive && this._ambientNodes.size === 0) {
-      this._spawnAmbientLayers(this._ambientWeather);
+      this.stopDiveSfx();
+      this._stopTacticalBreathing(true);
+      this._stopProximityRadioStatic(true);
+      if (this._labyrinthAmbientActive) {
+        this._labyrinthAmbientActive = false;
+        this._stopBucket(this._labyrinthNodes);
+        this._labyrinthGain = null;
+        this._canyonWindLpf = null;
+      }
+    } else {
+      if (this._ambientActive && this._ambientNodes.size === 0) {
+        this._spawnAmbientLayers(this._ambientWeather);
+      }
+      if (this._ambientActive && !this._ambSampleActive) {
+        this._startSampleAmbience();
+      }
+      if (this._musicState !== 'off' && this._musicActiveKey !== this._musicState) {
+        this._crossfadeMusicTo(this._musicState);
+      }
+      if (this._labyrinthAmbientWanted && !this._labyrinthAmbientActive) {
+        this.setLabyrinthAmbient(true, false);
+      }
+      if (this._canyonAudioActive && !this._breathingActive) {
+        this.setCanyonAtmosphereAudio(
+          true,
+          this._canyonFactorAudio || 0,
+          this._canyonStressLevel || 0,
+          false,
+          this._radioStaticThreatWanted || 0,
+          this._radioStaticEnemyDist ?? null
+        );
+      }
     }
     return this.audioMode;
   }
@@ -756,6 +1371,10 @@ export class SoundEngine {
       const now = this.ctx.currentTime;
       this.radioBus.gain.setTargetAtTime(this.radioVolume, now, 0.03);
     }
+    if (this.voiceBus && this.ctx && !this.radioMuted) {
+      const now = this.ctx.currentTime;
+      this.voiceBus.gain.setTargetAtTime(Math.min(1.0, this.radioVolume * 1.05), now, 0.03);
+    }
   }
 
   /**
@@ -778,6 +1397,12 @@ export class SoundEngine {
    * Stop any currently playing walkie-talkie voice clip & release sidechain ducking cleanly.
    */
   stopRadioVoice() {
+    if (this._activeTacticalVoice) {
+      const tv = this._activeTacticalVoice;
+      this._activeTacticalVoice = null;
+      try { tv.src.stop(0); } catch {}
+      try { tv.src.disconnect(); } catch {}
+    }
     if (this._activeRadioSource) {
       const src = this._activeRadioSource;
       this._activeRadioSource = null;
@@ -956,7 +1581,1279 @@ export class SoundEngine {
       clearTimeout(this._rumbleTimer);
       this._rumbleTimer = null;
     }
+    if (this._crackleTimer) {
+      clearTimeout(this._crackleTimer);
+      this._crackleTimer = null;
+    }
     this._stopBucket(this._ambientNodes);
+    this._stopBucket(this._ambSampleNodes);
+    this._ambSampleActive = false;
+    this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true);
+  }
+
+  /**
+   * Procedural eerie immersion-dive transition SFX (~1.05s, 100% Web Audio API, cdnHits=0):
+   *  - Low sub-hum drop (86 Hz -> 54 Hz)
+   *  - Muffled metallic / subterranean dissonant resonance (214 Hz + 337 Hz through resonant BPF)
+   *  - Filtered ashen-air downward whoosh
+   * Strictly respects mute/audioMode and handles headless/locked AudioContext without console errors.
+   */
+  playSquadCamDiveSfx() {
+    if (!this._diveSfxNodes) this._diveSfxNodes = new Set();
+    if (this.muted || this.audioMode === 'off') {
+      this._diveSfxBlockedByMuteCount = (this._diveSfxBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.masterGain || ctx.destination;
+      // Cut any overlapping previous dive tail cleanly
+      this._stopBucket(this._diveSfxNodes);
+
+      // Master dive envelope (~1.08s smooth ominous decay)
+      const diveBus = ctx.createGain();
+      diveBus.gain.setValueAtTime(0.0001, now);
+      diveBus.gain.linearRampToValueAtTime(0.28, now + 0.065);
+      diveBus.gain.exponentialRampToValueAtTime(0.0001, now + 1.08);
+      diveBus.connect(out);
+
+      // Layer A: Low sub-hum (86 Hz -> 54 Hz, 50-90 Hz ominous drop)
+      const subLpf = ctx.createBiquadFilter();
+      subLpf.type = 'lowpass';
+      subLpf.frequency.setValueAtTime(165, now);
+      subLpf.frequency.exponentialRampToValueAtTime(92, now + 1.02);
+      subLpf.connect(diveBus);
+
+      const subOsc = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      subOsc.type = 'sine';
+      subOsc.frequency.setValueAtTime(86, now);
+      subOsc.frequency.exponentialRampToValueAtTime(54, now + 0.96);
+      const subGain = ctx.createGain();
+      subGain.gain.setValueAtTime(0.68, now);
+      subOsc.connect(subGain).connect(subLpf);
+      subOsc.start(now);
+      subOsc.stop(now + 1.10);
+
+      const subHarm = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      subHarm.type = 'triangle';
+      subHarm.frequency.setValueAtTime(72, now);
+      subHarm.frequency.exponentialRampToValueAtTime(51, now + 0.92);
+      const subHarmG = ctx.createGain();
+      subHarmG.gain.setValueAtTime(0.24, now);
+      subHarm.connect(subHarmG).connect(subLpf);
+      subHarm.start(now);
+      subHarm.stop(now + 1.08);
+
+      // Layer B: Muffled metallic / subterranean resonance (detuned ominous partials)
+      const metalBp = ctx.createBiquadFilter();
+      metalBp.type = 'bandpass';
+      metalBp.frequency.setValueAtTime(320, now);
+      metalBp.frequency.exponentialRampToValueAtTime(185, now + 1.04);
+      metalBp.Q.setValueAtTime(5.5, now);
+      const metalGain = ctx.createGain();
+      metalGain.gain.setValueAtTime(0.0001, now);
+      metalGain.gain.linearRampToValueAtTime(0.22, now + 0.14);
+      metalGain.gain.exponentialRampToValueAtTime(0.0001, now + 1.08);
+      metalBp.connect(metalGain).connect(diveBus);
+
+      const m1 = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      m1.type = 'sine';
+      m1.frequency.setValueAtTime(214, now);
+      m1.frequency.exponentialRampToValueAtTime(178, now + 1.04);
+      m1.connect(metalBp);
+      m1.start(now);
+      m1.stop(now + 1.10);
+
+      const m2 = this._track(ctx.createOscillator(), this._diveSfxNodes);
+      m2.type = 'triangle';
+      m2.frequency.setValueAtTime(337, now);
+      m2.frequency.exponentialRampToValueAtTime(292, now + 1.04);
+      const m2G = ctx.createGain();
+      m2G.gain.setValueAtTime(0.42, now);
+      m2.connect(m2G).connect(metalBp);
+      m2.start(now);
+      m2.stop(now + 1.10);
+
+      // Layer C: Filtered ashen-air downward plunge whoosh (~0.44s)
+      if (this.noiseBuffer) {
+        const wSrc = this._track(ctx.createBufferSource(), this._diveSfxNodes);
+        wSrc.buffer = this.noiseBuffer;
+        const wBp = ctx.createBiquadFilter();
+        wBp.type = 'bandpass';
+        wBp.frequency.setValueAtTime(920, now);
+        wBp.frequency.exponentialRampToValueAtTime(220, now + 0.42);
+        wBp.Q.setValueAtTime(1.8, now);
+        const wEnv = ctx.createGain();
+        wEnv.gain.setValueAtTime(0.0001, now);
+        wEnv.gain.linearRampToValueAtTime(0.32, now + 0.055);
+        wEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.45);
+        wSrc.connect(wBp).connect(wEnv).connect(diveBus);
+        wSrc.start(now);
+        wSrc.stop(now + 0.48);
+      }
+
+      this._diveSfxCount = (this._diveSfxCount || 0) + 1;
+      this._lastDiveSfxDurationSec = 1.08;
+      return true;
+    } catch {
+      // Never throw or spam errors in headless/locked AudioContext environments
+      return false;
+    }
+  }
+
+  stopDiveSfx() {
+    if (this._diveSfxNodes) {
+      this._stopBucket(this._diveSfxNodes);
+    }
+  }
+
+  /**
+   * Procedural Silent Hill / urban labyrinth tense ambient:
+   * low ominous sub-drone (46 Hz + 69 Hz) + muffled concrete-alley wind & ashen breeze swept by a slow LFO.
+   * Smoothly fades in inside urban quarter SquadCam and fades out on top overview / menu / resetMatch.
+   */
+  setLabyrinthAmbient(active, immediate = false) {
+    const on = Boolean(active);
+    this._labyrinthAmbientWanted = on;
+    if (!this._labyrinthNodes) this._labyrinthNodes = new Set();
+    if (!on) {
+      this._labyrinthAmbientActive = false;
+      if (this._labyrinthGain && this.ctx) {
+        try {
+          const now = this.ctx.currentTime || 0;
+          this._labyrinthGain.gain.cancelScheduledValues?.(now);
+          if (immediate) {
+            this._labyrinthGain.gain.setValueAtTime(0.0001, now);
+            this._stopBucket(this._labyrinthNodes);
+            this._labyrinthGain = null;
+          } else {
+            this._labyrinthGain.gain.setTargetAtTime(0.0001, now, 0.16);
+          }
+        } catch {
+          this._stopBucket(this._labyrinthNodes);
+          this._labyrinthGain = null;
+        }
+      } else if (immediate) {
+        this._stopBucket(this._labyrinthNodes);
+        this._labyrinthGain = null;
+      }
+      return this.getSquadCamAudioState();
+    }
+    if (this.muted || this.audioMode === 'off') {
+      this._labyrinthAmbientActive = false;
+      return this.getSquadCamAudioState();
+    }
+    this._labyrinthAmbientActive = true;
+    const ctx = this._ensureReady();
+    if (!ctx) return this.getSquadCamAudioState();
+    const now = ctx.currentTime || 0;
+    try {
+      if (!this._labyrinthGain || this._labyrinthNodes.size === 0) {
+        this._stopBucket(this._labyrinthNodes);
+        const bus = ctx.createGain();
+        bus.gain.setValueAtTime(0.0001, now);
+        bus.connect(this.masterGain || ctx.destination);
+        this._labyrinthGain = bus;
+
+        // Low ominous sub-drone (46 Hz sine + 69 Hz triangle -> 155 Hz LPF)
+        const droneLpf = ctx.createBiquadFilter();
+        droneLpf.type = 'lowpass';
+        droneLpf.frequency.setValueAtTime(155, now);
+        droneLpf.connect(bus);
+
+        const osc1 = this._track(ctx.createOscillator(), this._labyrinthNodes);
+        osc1.type = 'sine';
+        osc1.frequency.setValueAtTime(46, now);
+        const g1 = ctx.createGain();
+        g1.gain.setValueAtTime(0.32, now);
+        osc1.connect(g1).connect(droneLpf);
+        osc1.start(now);
+
+        const osc2 = this._track(ctx.createOscillator(), this._labyrinthNodes);
+        osc2.type = 'triangle';
+        osc2.frequency.setValueAtTime(69.5, now);
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.14, now);
+        osc2.connect(g2).connect(droneLpf);
+        osc2.start(now);
+
+        // Muffled wind whistling through broken concrete openings (routed through _canyonWindLpf for viscous canyon silence!)
+        if (this.noiseBuffer) {
+          const canyonWindLpf = ctx.createBiquadFilter();
+          canyonWindLpf.type = 'lowpass';
+          canyonWindLpf.frequency.setValueAtTime(this._canyonWindCutoffHz || 1600, now);
+          canyonWindLpf.Q.setValueAtTime(0.72, now);
+          canyonWindLpf.connect(bus);
+          this._canyonWindLpf = canyonWindLpf;
+
+          const wSrc = this._track(ctx.createBufferSource(), this._labyrinthNodes);
+          wSrc.buffer = this.noiseBuffer;
+          wSrc.loop = true;
+          const wBp = ctx.createBiquadFilter();
+          wBp.type = 'bandpass';
+          wBp.frequency.setValueAtTime(300, now);
+          wBp.Q.setValueAtTime(2.6, now);
+          const lfo = this._track(ctx.createOscillator(), this._labyrinthNodes);
+          lfo.type = 'sine';
+          lfo.frequency.setValueAtTime(0.13, now);
+          const lfoG = ctx.createGain();
+          lfoG.gain.setValueAtTime(115, now);
+          lfo.connect(lfoG).connect(wBp.frequency);
+          lfo.start(now);
+
+          const wGain = ctx.createGain();
+          wGain.gain.setValueAtTime(0.22, now);
+          // Slow organic "breathing" of empty concrete alleys (0.075 Hz subtle swell, tracked in _labyrinthNodes)
+          const breathLfo = this._track(ctx.createOscillator(), this._labyrinthNodes);
+          breathLfo.type = 'sine';
+          breathLfo.frequency.setValueAtTime(0.075, now);
+          const breathDepth = ctx.createGain();
+          breathDepth.gain.setValueAtTime(0.065, now);
+          breathLfo.connect(breathDepth).connect(wGain.gain);
+          breathLfo.start(now);
+
+          wSrc.connect(wBp).connect(wGain).connect(canyonWindLpf);
+          wSrc.start(now);
+
+          // Soft high-muffled ash breeze texture (zero external audio files)
+          const ashSrc = this._track(ctx.createBufferSource(), this._labyrinthNodes);
+          ashSrc.buffer = this.noiseBuffer;
+          ashSrc.loop = true;
+          const ashBp = ctx.createBiquadFilter();
+          ashBp.type = 'bandpass';
+          ashBp.frequency.setValueAtTime(680, now);
+          ashBp.Q.setValueAtTime(1.4, now);
+          const ashGain = ctx.createGain();
+          ashGain.gain.setValueAtTime(0.075, now);
+          ashSrc.connect(ashBp).connect(ashGain).connect(canyonWindLpf);
+          ashSrc.start(now);
+        }
+      }
+      this._labyrinthGain.gain.cancelScheduledValues?.(now);
+      if (immediate) this._labyrinthGain.gain.setValueAtTime(0.16, now);
+      else this._labyrinthGain.gain.setTargetAtTime(0.16, now, 0.24);
+    } catch {
+      // ignore WebAudio scheduling edge cases in headless contexts
+    }
+    return this.getSquadCamAudioState();
+  }
+
+  /**
+   * Distant muffled horizon rumble triggered 1–1.5s after a horizon fog flash in SquadCam.
+   */
+  scheduleDistantHorizonRumble(delayMs = 1200) {
+    this._horizonRumbleCount = (this._horizonRumbleCount || 0) + 1;
+    const wait = Math.max(0, Math.round(Number(delayMs) || 1200));
+    const timerId = setTimeout(() => {
+      this._timers.delete(timerId);
+      if (this.muted || this.audioMode === 'off' || !this._squadCamFilterActive) return;
+      const ctx = this._ensureReady();
+      if (!ctx || !this.noiseBuffer) return;
+      try {
+        const now = ctx.currentTime || 0;
+        const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+        src.buffer = this.noiseBuffer;
+        src.loop = true;
+        const lpf = ctx.createBiquadFilter();
+        lpf.type = 'lowpass';
+        lpf.frequency.setValueAtTime(64, now);
+        lpf.frequency.exponentialRampToValueAtTime(34, now + 1.45);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, now);
+        env.gain.linearRampToValueAtTime(0.14, now + 0.18);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 1.55);
+        src.connect(lpf).connect(env).connect(this.masterGain || ctx.destination);
+        src.start(now);
+        src.stop(now + 1.6);
+      } catch {
+        // ignore headless WebAudio errors
+      }
+    }, wait);
+    this._timers.add(timerId);
+    return this._horizonRumbleCount;
+  }
+
+  /**
+   * Crisp close-quarters metallic knife slash + fiber-optic snap + brief FPV rotor power-down whine (0 external assets).
+   */
+  playKnifeCut(pan = 0) {
+    if (this.muted || this.audioMode === 'off') return;
+    const ctx = this._ensureReady();
+    if (!ctx) return;
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.85, Math.min(0.85, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      // 1. Sharp metallic blade whoosh + fiber-optic sever crackle
+      if (this.noiseBuffer) {
+        const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+        src.buffer = this.noiseBuffer;
+        const hp = ctx.createBiquadFilter();
+        hp.type = 'bandpass';
+        hp.frequency.setValueAtTime(3200, now);
+        hp.frequency.exponentialRampToValueAtTime(1050, now + 0.068);
+        hp.Q.setValueAtTime(2.6, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.001, now);
+        env.gain.linearRampToValueAtTime(0.28, now + 0.007);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.078);
+        src.connect(hp).connect(env).connect(out);
+        src.start(now);
+        src.stop(now + 0.088);
+
+        // Crisp electric fiber-snap spark at +24ms
+        const snap = this._track(ctx.createBufferSource(), this._sfxNodes);
+        snap.buffer = this.noiseBuffer;
+        const snapHp = ctx.createBiquadFilter();
+        snapHp.type = 'highpass';
+        snapHp.frequency.setValueAtTime(4200, now + 0.024);
+        const snapEnv = ctx.createGain();
+        snapEnv.gain.setValueAtTime(0.001, now + 0.024);
+        snapEnv.gain.linearRampToValueAtTime(0.18, now + 0.03);
+        snapEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.072);
+        snap.connect(snapHp).connect(snapEnv).connect(out);
+        snap.start(now + 0.024);
+        snap.stop(now + 0.08);
+      }
+      // 2. Clean steel impact ping
+      const ping = this._track(ctx.createOscillator(), this._sfxNodes);
+      ping.type = 'triangle';
+      ping.frequency.setValueAtTime(1820, now + 0.01);
+      ping.frequency.exponentialRampToValueAtTime(760, now + 0.078);
+      const pEnv = ctx.createGain();
+      pEnv.gain.setValueAtTime(0.001, now + 0.01);
+      pEnv.gain.linearRampToValueAtTime(0.13, now + 0.018);
+      pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.088);
+      ping.connect(pEnv).connect(out);
+      ping.start(now + 0.01);
+      ping.stop(now + 0.098);
+      // 3. Brief descending FPV rotor power-down drop (unmistakable close-quarters drone intercept confirmation!)
+      const drop = this._track(ctx.createOscillator(), this._sfxNodes);
+      drop.type = 'sawtooth';
+      drop.frequency.setValueAtTime(880, now + 0.028);
+      drop.frequency.exponentialRampToValueAtTime(155, now + 0.21);
+      const dropLp = ctx.createBiquadFilter();
+      dropLp.type = 'lowpass';
+      dropLp.frequency.setValueAtTime(1600, now + 0.028);
+      dropLp.frequency.exponentialRampToValueAtTime(360, now + 0.21);
+      const dEnv = ctx.createGain();
+      dEnv.gain.setValueAtTime(0.001, now + 0.028);
+      dEnv.gain.linearRampToValueAtTime(0.075, now + 0.042);
+      dEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.22);
+      drop.connect(dropLp).connect(dEnv).connect(out);
+      drop.start(now + 0.028);
+      drop.stop(now + 0.23);
+    } catch {
+      // ignore headless WebAudio errors
+    }
+  }
+
+  /**
+   * Short muted tactical footsteps cadence for assault/foot squads moving in SquadCam (0 external assets).
+   * - kind === 'street': crisp asphalt/broken-brick grit crunch + muted heel tap (3-4 steps over ~0.42-0.52s)
+   * - kind === 'garrison': heavier muffled boot thumps + subtle hollow concrete room resonance
+   * All scheduled nodes are tracked in `this._sfxNodes` for instant cancellation in stopTransientSfx()/stopAll().
+   */
+  playSquadFootsteps(kind = 'street', pan = 0, stepCount = 4) {
+    const isGarrison = kind === 'garrison';
+    if (this.muted || this.audioMode === 'off') {
+      this._footstepBlockedByMuteCount = (this._footstepBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._footstepCount = (this._footstepCount || 0) + 1;
+    this._lastFootstepKind = isGarrison ? 'garrison' : 'street';
+    if (isGarrison) {
+      this._garrisonStepCount = (this._garrisonStepCount || 0) + 1;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    const stepDur = Math.max(0.42, Math.min(0.95, (Number(stepCount) || 4) * (isGarrison ? 0.14 : 0.125) + 0.12));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.sfxBus,
+      gain: isGarrison ? 0.36 : 0.44,
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 1,
+      durationSec: stepDur,
+      fadeInSec: 0.035,
+      fadeOutSec: 0.12,
+      loop: true
+    })) {
+      return true;
+    }
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.78, Math.min(0.78, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+
+      const nSteps = Math.max(3, Math.min(4, Math.round(Number(stepCount) || 4)));
+      const baseInterval = isGarrison ? 0.135 : 0.122;
+      const cadenceOffsets = [0.0, baseInterval, baseInterval * 2.04, baseInterval * 3.1];
+
+      for (let i = 0; i < nSteps; i++) {
+        const t0 = now + cadenceOffsets[i];
+        const alt = i % 2 === 0 ? 1.0 : 0.88; // Subtle left/right boot alternation
+        const fade = i === nSteps - 1 ? 0.82 : 1.0;
+
+        if (isGarrison) {
+          // 1. Muffled heavy boot thump on concrete floor
+          const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+          thud.type = 'triangle';
+          thud.frequency.setValueAtTime(92 * alt, t0);
+          thud.frequency.exponentialRampToValueAtTime(41, t0 + 0.056);
+          const thudLp = ctx.createBiquadFilter();
+          thudLp.type = 'lowpass';
+          thudLp.frequency.setValueAtTime(240, t0);
+          const thudEnv = ctx.createGain();
+          thudEnv.gain.setValueAtTime(0.0008, t0);
+          thudEnv.gain.linearRampToValueAtTime(0.068 * alt * fade, t0 + 0.008);
+          thudEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.066);
+          thud.connect(thudLp).connect(thudEnv).connect(out);
+          thud.start(t0);
+          thud.stop(t0 + 0.072);
+
+          // 2. Dusty concrete scuff + 3. Subtle hollow indoor room resonance (+16ms)
+          if (this.noiseBuffer) {
+            const scuff = this._track(ctx.createBufferSource(), this._sfxNodes);
+            scuff.buffer = this.noiseBuffer;
+            const scuffBp = ctx.createBiquadFilter();
+            scuffBp.type = 'bandpass';
+            scuffBp.frequency.setValueAtTime(760 + (i % 2) * 140, t0);
+            scuffBp.Q.setValueAtTime(1.4, t0);
+            const scuffEnv = ctx.createGain();
+            scuffEnv.gain.setValueAtTime(0.0008, t0);
+            scuffEnv.gain.linearRampToValueAtTime(0.032 * alt * fade, t0 + 0.009);
+            scuffEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.052);
+            scuff.connect(scuffBp).connect(scuffEnv).connect(out);
+            scuff.start(t0, (i * 0.09) % 0.4, 0.06);
+
+            const room = this._track(ctx.createBufferSource(), this._sfxNodes);
+            room.buffer = this.noiseBuffer;
+            const roomBp = ctx.createBiquadFilter();
+            roomBp.type = 'bandpass';
+            roomBp.frequency.setValueAtTime(285 + (i % 2) * 48, t0 + 0.016);
+            roomBp.Q.setValueAtTime(3.2, t0 + 0.016);
+            const roomEnv = ctx.createGain();
+            roomEnv.gain.setValueAtTime(0.0006, t0 + 0.016);
+            roomEnv.gain.linearRampToValueAtTime(0.024 * fade, t0 + 0.032);
+            roomEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.132);
+            room.connect(roomBp).connect(roomEnv).connect(out);
+            room.start(t0 + 0.016, (0.17 + i * 0.11) % 0.4, 0.125);
+          }
+        } else {
+          // 1. Crisp muted asphalt / broken-brick rubble crunch
+          if (this.noiseBuffer) {
+            const grit = this._track(ctx.createBufferSource(), this._sfxNodes);
+            grit.buffer = this.noiseBuffer;
+            const gritBp = ctx.createBiquadFilter();
+            gritBp.type = 'bandpass';
+            gritBp.frequency.setValueAtTime(1580 + (i % 2) * 340, t0);
+            gritBp.frequency.exponentialRampToValueAtTime(980, t0 + 0.044);
+            gritBp.Q.setValueAtTime(1.55, t0);
+            const gritEnv = ctx.createGain();
+            gritEnv.gain.setValueAtTime(0.0008, t0);
+            gritEnv.gain.linearRampToValueAtTime(0.048 * alt * fade, t0 + 0.006);
+            gritEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.048);
+            grit.connect(gritBp).connect(gritEnv).connect(out);
+            grit.start(t0, (i * 0.13) % 0.4, 0.055);
+          }
+          // 2. Subtle rubber-sole heel impact
+          const heel = this._track(ctx.createOscillator(), this._sfxNodes);
+          heel.type = 'sine';
+          heel.frequency.setValueAtTime(118 * alt, t0);
+          heel.frequency.exponentialRampToValueAtTime(56, t0 + 0.034);
+          const heelEnv = ctx.createGain();
+          heelEnv.gain.setValueAtTime(0.0008, t0);
+          heelEnv.gain.linearRampToValueAtTime(0.036 * alt * fade, t0 + 0.005);
+          heelEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.038);
+          heel.connect(heelEnv).connect(out);
+          heel.start(t0);
+          heel.stop(t0 + 0.044);
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Subtle, dry tactical radio micro-click on first direct-LOS contact or sector/squad switch in SquadCam (0 external assets).
+   * Strictly bound to mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playContactFocusTick(pan = 0, kind = 'contact') {
+    if (this.muted || this.audioMode === 'off') return false;
+    if (kind === 'sector') {
+      this._sectorTickCount = (this._sectorTickCount || 0) + 1;
+    } else {
+      this._contactFocusTickCount = (this._contactFocusTickCount || 0) + 1;
+    }
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    if (kind === 'sector' && this._playSfxSample('ui_order', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.34,
+      pan,
+      rateJitter: 0.02,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.72, Math.min(0.72, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      // 1. Muffled radio squelch micro-click (~32ms)
+      if (this.noiseBuffer) {
+        const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+        sq.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(kind === 'contact' ? 2150 : 1650, now);
+        bp.Q.setValueAtTime(2.8, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0008, now);
+        env.gain.linearRampToValueAtTime(kind === 'contact' ? 0.042 : 0.026, now + 0.004);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+        sq.connect(bp).connect(env).connect(out);
+        sq.start(now, 0.05, 0.04);
+      }
+      // 2. Subtle muted double-pip tone ONLY for direct-LOS first contact (restrained, non-arcade)
+      if (kind === 'contact') {
+        const pip = this._track(ctx.createOscillator(), this._sfxNodes);
+        pip.type = 'sine';
+        pip.frequency.setValueAtTime(1180, now + 0.012);
+        pip.frequency.exponentialRampToValueAtTime(920, now + 0.068);
+        const pEnv = ctx.createGain();
+        pEnv.gain.setValueAtTime(0.0006, now + 0.012);
+        pEnv.gain.linearRampToValueAtTime(0.028, now + 0.018);
+        pEnv.gain.exponentialRampToValueAtTime(0.0001, now + 0.075);
+        pip.connect(pEnv).connect(out);
+        pip.start(now + 0.012);
+        pip.stop(now + 0.082);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * «Эхо переулка»: muffled wall-occluded stereo footsteps behind a solid urban wall (0 external assets).
+   * Strictly gated on mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playAlleyEchoFootsteps(pan = 0, distTiles = 1.5) {
+    if (this.muted || this.audioMode === 'off') return false;
+    this._alleyEchoAudioCount = (this._alleyEchoAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const baseOut = this.sfxBus || this.masterGain || ctx.destination;
+      let out = baseOut;
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panner = ctx.createStereoPanner();
+        panner.pan.setValueAtTime(Math.max(-0.82, Math.min(0.82, Number(pan) || 0)), now);
+        panner.connect(baseOut);
+        out = panner;
+      }
+      const distGain = distTiles <= 1.2 ? 1.0 : 0.78;
+      // 3 muted gravel/concrete footfalls behind masonry wall (warm lowpass occlusion 420-520 Hz)
+      const offsets = [0.0, 0.19, 0.38];
+      for (let i = 0; i < offsets.length; i++) {
+        const t0 = now + offsets[i];
+        if (this.noiseBuffer) {
+          const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+          src.buffer = this.noiseBuffer;
+          const lp = ctx.createBiquadFilter();
+          lp.type = 'lowpass';
+          lp.frequency.setValueAtTime(420 + (i % 2) * 85, t0);
+          lp.Q.setValueAtTime(1.35, t0);
+          const env = ctx.createGain();
+          const peak = (0.068 - i * 0.008) * distGain;
+          env.gain.setValueAtTime(0.0006, t0);
+          env.gain.linearRampToValueAtTime(peak, t0 + 0.018);
+          env.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.115);
+          src.connect(lp).connect(env).connect(out);
+          src.start(t0, 0.12 + i * 0.19, 0.13);
+        }
+        const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(84 - i * 4, t0);
+        thud.frequency.exponentialRampToValueAtTime(46, t0 + 0.09);
+        const tEnv = ctx.createGain();
+        tEnv.gain.setValueAtTime(0.0005, t0);
+        tEnv.gain.linearRampToValueAtTime(0.038 * distGain, t0 + 0.012);
+        tEnv.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.095);
+        thud.connect(tEnv).connect(out);
+        thud.start(t0);
+        thud.stop(t0 + 0.105);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Micro-ritual «Сектор чист» / Sector Clear: dry tactical radio squelch + crisp ascending double-pip (0 external assets).
+   * Strictly gated on mute & tracked in `this._sfxNodes` for instant cleanup on resetMatch()/stopAll().
+   */
+  playSectorClearChirp() {
+    if (this.muted || this.audioMode === 'off') return false;
+    this._sectorClearAudioCount = (this._sectorClearAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const out = this.sfxBus || this.masterGain || ctx.destination;
+      // 1. Dry radio squelch burst (~34ms)
+      if (this.noiseBuffer) {
+        const sq = this._track(ctx.createBufferSource(), this._sfxNodes);
+        sq.buffer = this.noiseBuffer;
+        const bp = ctx.createBiquadFilter();
+        bp.type = 'bandpass';
+        bp.frequency.setValueAtTime(1950, now);
+        bp.Q.setValueAtTime(2.6, now);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0006, now);
+        env.gain.linearRampToValueAtTime(0.036, now + 0.005);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + 0.036);
+        sq.connect(bp).connect(env).connect(out);
+        sq.start(now, 0.08, 0.042);
+      }
+      // 2. Crisp restrained tactical clear double-chirp (960 Hz -> 1220 Hz)
+      const tones = [
+        { t: 0.022, f0: 960, f1: 980, dur: 0.055 },
+        { t: 0.092, f0: 1220, f1: 1250, dur: 0.068 }
+      ];
+      for (let i = 0; i < tones.length; i++) {
+        const tn = tones[i];
+        const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(tn.f0, now + tn.t);
+        osc.frequency.exponentialRampToValueAtTime(tn.f1, now + tn.t + tn.dur);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0005, now + tn.t);
+        env.gain.linearRampToValueAtTime(0.028, now + tn.t + 0.008);
+        env.gain.exponentialRampToValueAtTime(0.0001, now + tn.t + tn.dur);
+        osc.connect(env).connect(out);
+        osc.start(now + tn.t);
+        osc.stop(now + tn.t + tn.dur + 0.01);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Toggle "lower-world" Squad Cam audio atmosphere:
+   * applies a gentle low-pass filter (780 Hz) & attenuation to distant/ambient layers & urban reverb tails,
+   * while keeping close gunshots (sfxBus) and tactical radio (radioBus) crisp and clear.
+   */
+  setSquadCamFilter(active, immediate = false) {
+    const on = Boolean(active);
+    const targetHz = on ? 780 : 18000;
+    const targetAmbScale = on ? 0.62 : 1.0;
+    const targetRevSend = on ? 0.68 : 1.0;
+    this._squadCamFilterActive = on;
+    this._squadCamCutoffHz = targetHz;
+    this._squadCamAmbientGainScale = targetAmbScale;
+
+    if (!this.ctx) return this.getSquadCamAudioState();
+    const now = this.ctx.currentTime || 0;
+    const tau = immediate ? 0.005 : 0.14;
+    try {
+      if (this._squadAmbientLpf?.frequency) {
+        this._squadAmbientLpf.frequency.cancelScheduledValues?.(now);
+        if (immediate) this._squadAmbientLpf.frequency.setValueAtTime(targetHz, now);
+        else this._squadAmbientLpf.frequency.setTargetAtTime(targetHz, now, tau);
+      }
+      if (this.ambientBus?.gain) {
+        const gVal = AMBIENT_BED_GAIN * targetAmbScale;
+        this.ambientBus.gain.cancelScheduledValues?.(now);
+        if (immediate) this.ambientBus.gain.setValueAtTime(gVal, now);
+        else this.ambientBus.gain.setTargetAtTime(gVal, now, tau);
+      }
+      if (this._urbanReverbSend?.gain) {
+        this._urbanReverbSend.gain.cancelScheduledValues?.(now);
+        if (immediate) this._urbanReverbSend.gain.setValueAtTime(targetRevSend, now);
+        else this._urbanReverbSend.gain.setTargetAtTime(targetRevSend, now, tau);
+      }
+    } catch {
+      // ignore WebAudio scheduling edge cases in headless contexts
+    }
+    return this.getSquadCamAudioState();
+  }
+
+  getSquadCamAudioState() {
+    return {
+      active: Boolean(this._squadCamFilterActive),
+      cutoffHz: this._squadCamCutoffHz || 18000,
+      ambientGainScale: this._squadCamAmbientGainScale ?? 1.0,
+      nodeReady: Boolean(this._squadAmbientLpf),
+      labyrinthAmbientActive: Boolean(this._labyrinthAmbientActive),
+      labyrinthAmbientWanted: Boolean(this._labyrinthAmbientWanted),
+      horizonRumbleCount: this._horizonRumbleCount || 0,
+      diveSfxCount: this._diveSfxCount || 0,
+      diveSfxBlockedByMuteCount: this._diveSfxBlockedByMuteCount || 0,
+      lastDiveSfxDurationSec: this._lastDiveSfxDurationSec || 0,
+      footstepCount: this._footstepCount || 0,
+      garrisonStepCount: this._garrisonStepCount || 0,
+      footstepBlockedByMuteCount: this._footstepBlockedByMuteCount || 0,
+      lastFootstepKind: this._lastFootstepKind || null,
+      contactFocusTickCount: this._contactFocusTickCount || 0,
+      sectorTickCount: this._sectorTickCount || 0,
+      canyonSilenceActive: Boolean(this._canyonSilenceActive),
+      canyonWindCutoffHz: this._canyonWindCutoffHz || 1600,
+      breathingActive: Boolean(this._breathingActive && !this.muted && this.audioMode !== 'off'),
+      breathBpm: this._canyonAudioActive ? (this._breathBpm || 15.0) : 0,
+      breathStressLevel: this._canyonStressLevel || 0,
+      breathCycleCount: this._breathCycleCount || 0,
+      breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
+      radioStaticActive: Boolean(this._radioStaticActive && !this.muted && this.audioMode !== 'off'),
+      radioStaticLevel: +(this._radioStaticLevel || 0).toFixed(3),
+      radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
+      radioStaticBurstCount: this._radioStaticBurstCount || 0,
+      radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
+      weaponSwapAudioCount: this._weaponSwapAudioCount || 0,
+      weaponSwapBlockedByMuteCount: this._weaponSwapBlockedByMuteCount || 0,
+      lastWeaponSwapKind: this._lastWeaponSwapKind || null,
+      muted: Boolean(this.muted || this.audioMode === 'off')
+    };
+  }
+
+  /**
+   * Procedural tactical weapon-swap SFX (~140ms, 100% Web Audio API, cdnHits=0, strictly respects mute):
+   * - 'mg' / 'cannon' / 'autocannon': crisp metallic bolt rack double-click
+   * - 'grenade' / 'smoke': dull tactical pouch thud + safety-pin metallic tick
+   * - 'rpg' / 'manpads': heavy hollow launcher tube clunk + sight latch click
+   * - 'knife': dry steel blade draw shimmer ring
+   */
+  playWeaponSwap(weaponKind = 'mg', pan = 0) {
+    const kind = String(weaponKind || 'mg');
+    this._lastWeaponSwapKind = kind;
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._weaponSwapBlockedByMuteCount = (this._weaponSwapBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._weaponSwapAudioCount = (this._weaponSwapAudioCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const dest = this.sfxBus || this.masterGain || ctx.destination;
+      const panner = typeof ctx.createStereoPanner === 'function' ? ctx.createStereoPanner() : null;
+      if (panner) {
+        panner.pan.setValueAtTime(Math.max(-0.8, Math.min(0.8, Number(pan) || 0)), now);
+        panner.connect(dest);
+      }
+      const out = panner || dest;
+
+      if (kind === 'knife') {
+        // Dry steel blade draw ring (high-Q metallic dual harmonic sweep + subtle scabbard hiss)
+        const o1 = this._track(ctx.createOscillator(), this._sfxNodes);
+        const o2 = this._track(ctx.createOscillator(), this._sfxNodes);
+        o1.type = 'triangle';
+        o2.type = 'sine';
+        o1.frequency.setValueAtTime(3250, now);
+        o1.frequency.exponentialRampToValueAtTime(4180, now + 0.095);
+        o2.frequency.setValueAtTime(4920, now);
+        o2.frequency.exponentialRampToValueAtTime(5640, now + 0.11);
+        const g = ctx.createGain();
+        g.gain.setValueAtTime(0.0001, now);
+        g.gain.linearRampToValueAtTime(0.095, now + 0.012);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + 0.13);
+        o1.connect(g);
+        o2.connect(g);
+        g.connect(out);
+        o1.start(now); o1.stop(now + 0.14);
+        o2.start(now); o2.stop(now + 0.14);
+      } else if (kind === 'rpg' || kind === 'manpads') {
+        // Heavy hollow metal launcher tube clunk + mechanical latch snap
+        const body = this._track(ctx.createOscillator(), this._sfxNodes);
+        body.type = 'triangle';
+        body.frequency.setValueAtTime(215, now);
+        body.frequency.exponentialRampToValueAtTime(118, now + 0.085);
+        const bg = ctx.createGain();
+        bg.gain.setValueAtTime(0.0001, now);
+        bg.gain.linearRampToValueAtTime(0.24, now + 0.008);
+        bg.gain.exponentialRampToValueAtTime(0.0001, now + 0.105);
+        body.connect(bg).connect(out);
+        body.start(now); body.stop(now + 0.115);
+
+        const latch = this._track(ctx.createOscillator(), this._sfxNodes);
+        latch.type = 'square';
+        latch.frequency.setValueAtTime(880, now + 0.062);
+        latch.frequency.exponentialRampToValueAtTime(520, now + 0.092);
+        const lg = ctx.createGain();
+        lg.gain.setValueAtTime(0.0001, now + 0.062);
+        lg.gain.linearRampToValueAtTime(0.085, now + 0.068);
+        lg.gain.exponentialRampToValueAtTime(0.0001, now + 0.102);
+        latch.connect(lg).connect(out);
+        latch.start(now + 0.062); latch.stop(now + 0.11);
+      } else if (kind === 'grenade' || kind === 'smoke') {
+        // Dull pouch/canister clack + metallic safety-pin tick
+        const thud = this._track(ctx.createOscillator(), this._sfxNodes);
+        thud.type = 'sine';
+        thud.frequency.setValueAtTime(480, now);
+        thud.frequency.exponentialRampToValueAtTime(240, now + 0.055);
+        const tg = ctx.createGain();
+        tg.gain.setValueAtTime(0.0001, now);
+        tg.gain.linearRampToValueAtTime(0.16, now + 0.006);
+        tg.gain.exponentialRampToValueAtTime(0.0001, now + 0.062);
+        thud.connect(tg).connect(out);
+        thud.start(now); thud.stop(now + 0.07);
+
+        const pin = this._track(ctx.createOscillator(), this._sfxNodes);
+        pin.type = 'triangle';
+        pin.frequency.setValueAtTime(2680, now + 0.044);
+        pin.frequency.exponentialRampToValueAtTime(1920, now + 0.078);
+        const pg = ctx.createGain();
+        pg.gain.setValueAtTime(0.0001, now + 0.044);
+        pg.gain.linearRampToValueAtTime(0.09, now + 0.049);
+        pg.gain.exponentialRampToValueAtTime(0.0001, now + 0.088);
+        pin.connect(pg).connect(out);
+        pin.start(now + 0.044); pin.stop(now + 0.095);
+      } else {
+        // MG / Rifle / Cannon / Autocannon: crisp metallic bolt-rack double-click
+        const b1 = this._track(ctx.createOscillator(), this._sfxNodes);
+        b1.type = 'square';
+        b1.frequency.setValueAtTime(1950, now);
+        b1.frequency.exponentialRampToValueAtTime(1120, now + 0.032);
+        const g1 = ctx.createGain();
+        g1.gain.setValueAtTime(0.0001, now);
+        g1.gain.linearRampToValueAtTime(0.09, now + 0.005);
+        g1.gain.exponentialRampToValueAtTime(0.0001, now + 0.038);
+        b1.connect(g1).connect(out);
+        b1.start(now); b1.stop(now + 0.042);
+
+        const b2 = this._track(ctx.createOscillator(), this._sfxNodes);
+        b2.type = 'triangle';
+        b2.frequency.setValueAtTime(1420, now + 0.056);
+        b2.frequency.exponentialRampToValueAtTime(760, now + 0.098);
+        const g2 = ctx.createGain();
+        g2.gain.setValueAtTime(0.0001, now + 0.056);
+        g2.gain.linearRampToValueAtTime(0.12, now + 0.062);
+        g2.gain.exponentialRampToValueAtTime(0.0001, now + 0.108);
+        b2.connect(g2).connect(out);
+        b2.start(now + 0.056); b2.stop(now + 0.115);
+
+        if (this.noiseBuffer) {
+          const ns = this._track(ctx.createBufferSource(), this._sfxNodes);
+          ns.buffer = this.noiseBuffer;
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2400, now + 0.045);
+          bp.Q.setValueAtTime(2.5, now + 0.045);
+          const ng = ctx.createGain();
+          ng.gain.setValueAtTime(0.0001, now + 0.045);
+          ng.gain.linearRampToValueAtTime(0.075, now + 0.054);
+          ng.gain.exponentialRampToValueAtTime(0.0001, now + 0.095);
+          ns.connect(bp).connect(ng).connect(out);
+          ns.start(now + 0.045); ns.stop(now + 0.10);
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
+   * Acoustic contrast in narrow stone canyons ("viscous silence" wind LPF)
+   * + procedural quiet tactical soldier breathing + Silent Hill proximity radio static (100% Web Audio API, cdnHits=0).
+   * Calm silence: ~15 breaths/min; combat stress: ~24-28 breaths/min.
+   * Proximity radio static: wakes softly when an alive enemy is within 1-2 tiles (even behind solid walls, zero fog reveal),
+   * intensifies at 1 tile vs 2 tiles, and fades to 0 when no enemy is within 2 tiles.
+   * Strictly bound to mute, exitSquadCam(), stopAll(), and resetMatch().
+   */
+  setCanyonAtmosphereAudio(active, canyonFactor = 0, stressLevel = 0, immediate = false, proximityThreat = 0, enemyDist = null) {
+    const on = Boolean(active);
+    const cf = Math.max(0, Math.min(1, Number(canyonFactor) || 0));
+    const stress = Math.max(0, Math.min(1, Number(stressLevel) || 0));
+    const threat = on ? Math.max(0, Math.min(1, Number(proximityThreat) || 0)) : 0;
+    const silenceOn = on && cf > 0.45;
+    const canyonNorm = silenceOn ? Math.min(1, (cf - 0.45) / 0.55) : 0;
+    const targetWindHz = silenceOn ? Math.round(620 - 280 * canyonNorm) : 1600;
+    const targetBpm = on ? +(15.0 + 13.0 * stress).toFixed(1) : 0;
+
+    this._canyonAudioActive = on;
+    this._canyonFactorAudio = +cf.toFixed(3);
+    this._canyonStressLevel = +stress.toFixed(3);
+    this._canyonSilenceActive = silenceOn;
+    this._canyonWindCutoffHz = targetWindHz;
+    this._breathBpm = targetBpm;
+    this._radioStaticThreatWanted = +threat.toFixed(3);
+    this._radioStaticEnemyDist = (on && threat > 0.05 && Number.isFinite(enemyDist)) ? enemyDist : null;
+
+    if (!this._breathNodes) this._breathNodes = new Set();
+    if (!this._radioStaticNodes) this._radioStaticNodes = new Set();
+
+    // Smoothly muffle canyon wind into acoustic "vacuum" before ambush without altering setSquadCamFilter's 780 Hz bus!
+    if (this.ctx) {
+      const now = this.ctx.currentTime || 0;
+      const tau = immediate ? 0.008 : 0.22;
+      try {
+        if (this._canyonWindLpf?.frequency) {
+          this._canyonWindLpf.frequency.cancelScheduledValues?.(now);
+          if (immediate) this._canyonWindLpf.frequency.setValueAtTime(targetWindHz, now);
+          else this._canyonWindLpf.frequency.setTargetAtTime(targetWindHz, now, tau);
+        }
+        if (this._labyrinthGain?.gain && this._labyrinthAmbientActive) {
+          const targetLabGain = silenceOn ? (0.16 * (1.0 - 0.24 * canyonNorm)) : 0.16;
+          this._labyrinthGain.gain.cancelScheduledValues?.(now);
+          if (immediate) this._labyrinthGain.gain.setValueAtTime(targetLabGain, now);
+          else this._labyrinthGain.gain.setTargetAtTime(targetLabGain, now, tau);
+        }
+      } catch {
+        // ignore headless WebAudio scheduling edge cases
+      }
+    }
+
+    if (!on) {
+      this._stopTacticalBreathing(immediate);
+      this._stopProximityRadioStatic(immediate);
+      return this.getCanyonAudioState();
+    }
+
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathBlockedByMuteCount = (this._breathBlockedByMuteCount || 0) + 1;
+      if (threat > 0.05) {
+        this._radioStaticBlockedByMuteCount = (this._radioStaticBlockedByMuteCount || 0) + 1;
+      }
+      this._stopTacticalBreathing(true);
+      this._stopProximityRadioStatic(true);
+      return this.getCanyonAudioState();
+    }
+
+    const wasBreathing = Boolean(this._breathingActive);
+    this._breathingActive = true;
+    if (!wasBreathing || !this._breathTimer) {
+      this._scheduleNextBreathCycle(140);
+    }
+
+    // Silent Hill proximity radio static (active ONLY when an enemy is within 1-2 tiles)
+    this._updateProximityRadioStatic(threat, immediate);
+    return this.getCanyonAudioState();
+  }
+
+  _updateProximityRadioStatic(threat, immediate = false) {
+    const level = Math.max(0, Math.min(1, Number(threat) || 0));
+    if (level <= 0.05 || !this._canyonAudioActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._stopProximityRadioStatic(immediate);
+      return;
+    }
+    const wasActive = Boolean(this._radioStaticActive);
+    this._radioStaticActive = true;
+    this._radioStaticLevel = +level.toFixed(3);
+
+    const ctx = this._ensureReady();
+    if (ctx && this.noiseBuffer) {
+      const now = ctx.currentTime || 0;
+      const targetGain = 0.012 + level * 0.028; // quiet analog hiss at 2 tiles -> stronger anxious crackle at 1 tile
+      try {
+        if (!this._radioStaticGain || this._radioStaticNodes.size === 0) {
+          this._stopBucket(this._radioStaticNodes);
+          const bus = ctx.createGain();
+          bus.gain.setValueAtTime(0.0001, now);
+          bus.connect(this.masterGain || ctx.destination);
+          this._radioStaticGain = bus;
+
+          const src = this._track(ctx.createBufferSource(), this._radioStaticNodes);
+          src.buffer = this.noiseBuffer;
+          src.loop = true;
+
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(920, now);
+
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(2150, now);
+          bp.Q.setValueAtTime(1.85, now);
+
+          // Uneven analog signal-drop modulation (subtle radio carrier flutter)
+          const lfo = this._track(ctx.createOscillator(), this._radioStaticNodes);
+          lfo.type = 'triangle';
+          lfo.frequency.setValueAtTime(1.8 + level * 2.4, now);
+          const lfoGain = ctx.createGain();
+          lfoGain.gain.setValueAtTime(0.28, now);
+          const modGain = ctx.createGain();
+          modGain.gain.setValueAtTime(0.72, now);
+          lfo.connect(lfoGain).connect(modGain.gain);
+          lfo.start(now);
+
+          src.connect(hp).connect(bp).connect(modGain).connect(bus);
+          src.start(now);
+        }
+        this._radioStaticGain.gain.cancelScheduledValues?.(now);
+        if (immediate) this._radioStaticGain.gain.setValueAtTime(targetGain, now);
+        else this._radioStaticGain.gain.setTargetAtTime(targetGain, now, 0.16);
+      } catch {
+        // ignore headless WebAudio edge cases
+      }
+    }
+
+    if (!wasActive || !this._radioStaticTimer) {
+      this._scheduleNextRadioStaticBurst(110);
+    }
+  }
+
+  _stopProximityRadioStatic(immediate = false) {
+    this._radioStaticActive = false;
+    this._radioStaticLevel = 0;
+    if (this._radioStaticTimer) {
+      clearTimeout(this._radioStaticTimer);
+      this._radioStaticTimer = null;
+    }
+    if (this._radioStaticGain && this.ctx) {
+      const now = this.ctx.currentTime || 0;
+      try {
+        this._radioStaticGain.gain.cancelScheduledValues?.(now);
+        if (immediate) {
+          this._radioStaticGain.gain.setValueAtTime(0.0001, now);
+        } else {
+          this._radioStaticGain.gain.setTargetAtTime(0.0001, now, 0.08);
+        }
+      } catch {
+        // ignore
+      }
+    }
+    if (this._radioStaticNodes) {
+      this._stopBucket(this._radioStaticNodes);
+    }
+    this._radioStaticGain = null;
+  }
+
+  _scheduleNextRadioStaticBurst(delayMs = null) {
+    if (this._radioStaticTimer) {
+      clearTimeout(this._radioStaticTimer);
+      this._radioStaticTimer = null;
+    }
+    if (!this._canyonAudioActive || !this._radioStaticActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._radioStaticActive = false;
+      return;
+    }
+    const lvl = Math.max(0.1, Math.min(1, this._radioStaticLevel || 0.5));
+    const baseMs = Math.round(1350 - lvl * 780); // ~920ms at 2 tiles, ~570ms at 1 tile
+    const jitter = ((this._radioStaticBurstCount || 0) * 137) % 260;
+    const waitMs = delayMs != null ? Math.max(30, Math.round(delayMs)) : (baseMs + jitter);
+    this._radioStaticTimer = setTimeout(() => {
+      this._radioStaticTimer = null;
+      if (!this._canyonAudioActive || !this._radioStaticActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+        this._radioStaticActive = false;
+        return;
+      }
+      this._playRadioStaticCrackle();
+      this._scheduleNextRadioStaticBurst();
+    }, waitMs);
+  }
+
+  _playRadioStaticCrackle() {
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._radioStaticBlockedByMuteCount = (this._radioStaticBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._radioStaticBurstCount = (this._radioStaticBurstCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const lvl = Math.max(0.1, Math.min(1, this._radioStaticLevel || 0.5));
+      const dur = 0.024 + lvl * 0.036;
+      const out = this.masterGain || ctx.destination;
+
+      const src = this._track(ctx.createBufferSource(), this._radioStaticNodes);
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1750 + ((this._radioStaticBurstCount * 313) % 1400), now);
+      bp.Q.setValueAtTime(2.6, now);
+      const g = ctx.createGain();
+      const peak = 0.018 + lvl * 0.034;
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(peak, now + 0.006);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+      src.connect(bp).connect(g).connect(out);
+      src.start(now);
+      src.stop(now + dur + 0.015);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _stopTacticalBreathing(_immediate = false) {
+    this._breathingActive = false;
+    if (this._breathTimer) {
+      clearTimeout(this._breathTimer);
+      this._breathTimer = null;
+    }
+    if (this._breathNodes) {
+      this._stopBucket(this._breathNodes);
+    }
+  }
+
+  _scheduleNextBreathCycle(delayMs = null) {
+    if (this._breathTimer) {
+      clearTimeout(this._breathTimer);
+      this._breathTimer = null;
+    }
+    if (!this._canyonAudioActive || !this._breathingActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathingActive = false;
+      return;
+    }
+    const bpm = Math.max(12, Math.min(32, this._breathBpm || 15.0));
+    const cycleMs = Math.round(60000 / bpm);
+    const waitMs = delayMs != null ? Math.max(25, Math.round(delayMs)) : cycleMs;
+    this._breathTimer = setTimeout(() => {
+      this._breathTimer = null;
+      if (!this._canyonAudioActive || !this._breathingActive || this.muted || this.audioMode === 'off' || this._bgSuspended) {
+        this._breathingActive = false;
+        return;
+      }
+      this._playProceduralBreathCycle();
+      this._scheduleNextBreathCycle();
+    }, waitMs);
+  }
+
+  _playProceduralBreathCycle() {
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._breathBlockedByMuteCount = (this._breathBlockedByMuteCount || 0) + 1;
+      return false;
+    }
+    this._breathCycleCount = (this._breathCycleCount || 0) + 1;
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer) return true;
+    try {
+      const now = ctx.currentTime || 0;
+      const stress = Math.max(0, Math.min(1, this._canyonStressLevel || 0));
+      const bpm = Math.max(12, Math.min(32, this._breathBpm || 15.0));
+      const cycleSec = 60.0 / bpm;
+      const inhaleDur = Math.min(1.15, Math.max(0.42, cycleSec * 0.34));
+      const pauseDur = Math.min(0.28, Math.max(0.08, cycleSec * 0.08));
+      const exhaleDur = Math.min(1.45, Math.max(0.48, cycleSec * 0.42));
+      const baseGain = 0.024 + stress * 0.026;
+      const out = this.masterGain || ctx.destination;
+
+      // Soft organic inhale (bandpass-filtered air noise)
+      const inSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+      inSrc.buffer = this.noiseBuffer;
+      const inBp = ctx.createBiquadFilter();
+      inBp.type = 'bandpass';
+      inBp.frequency.setValueAtTime(560 + stress * 240, now);
+      inBp.Q.setValueAtTime(2.4 + stress * 0.5, now);
+      const inGain = ctx.createGain();
+      inGain.gain.setValueAtTime(0.0001, now);
+      inGain.gain.linearRampToValueAtTime(baseGain * 0.85, now + inhaleDur * 0.48);
+      inGain.gain.exponentialRampToValueAtTime(0.0001, now + inhaleDur);
+      inSrc.connect(inBp).connect(inGain).connect(out);
+      inSrc.start(now);
+      inSrc.stop(now + inhaleDur + 0.03);
+
+      // Warm quiet exhale (slightly lower formant)
+      const exStart = now + inhaleDur + pauseDur;
+      const exSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+      exSrc.buffer = this.noiseBuffer;
+      const exBp = ctx.createBiquadFilter();
+      exBp.type = 'bandpass';
+      exBp.frequency.setValueAtTime(430 + stress * 190, exStart);
+      exBp.frequency.exponentialRampToValueAtTime(320 + stress * 120, exStart + exhaleDur);
+      exBp.Q.setValueAtTime(2.1, exStart);
+      const exGain = ctx.createGain();
+      exGain.gain.setValueAtTime(0.0001, exStart);
+      exGain.gain.linearRampToValueAtTime(baseGain, exStart + exhaleDur * 0.24);
+      exGain.gain.exponentialRampToValueAtTime(0.0001, exStart + exhaleDur);
+      exSrc.connect(exBp).connect(exGain).connect(out);
+      exSrc.start(exStart);
+      exSrc.stop(exStart + exhaleDur + 0.04);
+
+      // Rare subtle tactical fabric/rig creak every 4th breath cycle (0 external files!)
+      if ((this._breathCycleCount % 4) === 0) {
+        const rustleAt = now + inhaleDur * 0.35;
+        const rSrc = this._track(ctx.createBufferSource(), this._breathNodes);
+        rSrc.buffer = this.noiseBuffer;
+        const rBp = ctx.createBiquadFilter();
+        rBp.type = 'bandpass';
+        rBp.frequency.setValueAtTime(1380, rustleAt);
+        rBp.Q.setValueAtTime(3.2, rustleAt);
+        const rGain = ctx.createGain();
+        rGain.gain.setValueAtTime(0.0001, rustleAt);
+        rGain.gain.linearRampToValueAtTime(0.011 + stress * 0.006, rustleAt + 0.025);
+        rGain.gain.exponentialRampToValueAtTime(0.0001, rustleAt + 0.095);
+        rSrc.connect(rBp).connect(rGain).connect(out);
+        rSrc.start(rustleAt);
+        rSrc.stop(rustleAt + 0.11);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  getCanyonAudioState() {
+    return {
+      active: Boolean(this._canyonAudioActive),
+      canyonFactor: this._canyonFactorAudio || 0,
+      silenceFilterActive: Boolean(this._canyonSilenceActive),
+      windCutoffHz: this._canyonWindCutoffHz || 1600,
+      breathingActive: Boolean(this._breathingActive && !this.muted && this.audioMode !== 'off'),
+      stressLevel: this._canyonStressLevel || 0,
+      breathBpm: this._canyonAudioActive ? (this._breathBpm || 15.0) : 0,
+      breathCycleCount: this._breathCycleCount || 0,
+      breathBlockedByMuteCount: this._breathBlockedByMuteCount || 0,
+      radioStaticActive: Boolean(this._radioStaticActive && !this.muted && this.audioMode !== 'off'),
+      radioStaticLevel: +(this._radioStaticLevel || 0).toFixed(3),
+      radioStaticEnemyDist: this._radioStaticEnemyDist ?? null,
+      radioStaticBurstCount: this._radioStaticBurstCount || 0,
+      radioStaticBlockedByMuteCount: this._radioStaticBlockedByMuteCount || 0,
+      weaponSwapAudioCount: this._weaponSwapAudioCount || 0,
+      weaponSwapBlockedByMuteCount: this._weaponSwapBlockedByMuteCount || 0,
+      lastWeaponSwapKind: this._lastWeaponSwapKind || null,
+      muted: Boolean(this.muted || this.audioMode === 'off')
+    };
+  }
+
+  /**
+   * Immediately cut scheduled transient combat/salvo SFX without stopping ambient or UI readiness.
+   * Called on resetMatch() / scenario switch so in-flight artillery cascades never bleed into the next match.
+   */
+  stopTransientSfx() {
+    for (const id of this._timers) clearTimeout(id);
+    this._timers.clear();
+    this._stopBucket(this._sfxNodes);
+    this.stopDiveSfx();
+    this.setSquadCamFilter(false, true);
+    this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
+    this._breathCycleCount = 0;
+    this._radioStaticBurstCount = 0;
+    this._weaponSwapAudioCount = 0;
+    this._alleyEchoAudioCount = 0;
+    this._sectorClearAudioCount = 0;
   }
 
   /**
@@ -968,15 +2865,33 @@ export class SoundEngine {
     this._sfxCooldowns.clear();
     this.stopRadioVoice();
     this.stopCamAudio();
+    this.stopDiveSfx();
     this._stopBucket(this._sfxNodes);
+    this.setSquadCamFilter(false, true);
+    this.setLabyrinthAmbient(false, true);
+    this.setCanyonAtmosphereAudio(false, 0, 0, true, 0, null);
+    this._breathCycleCount = 0;
+    this._radioStaticBurstCount = 0;
+    this._weaponSwapAudioCount = 0;
+    this._horizonRumbleCount = 0;
+    this._alleyEchoAudioCount = 0;
+    this._sectorClearAudioCount = 0;
     this.stopAmbient();
+    this._stopMusic(0.02);
   }
 
   /**
    * Diagnostic count of live scheduled audio nodes.
    */
   getActiveNodeCount() {
-    return this._sfxNodes.size + this._camNodes.size + this._ambientNodes.size + this._radioNodes.size;
+    return this._sfxNodes.size
+      + this._camNodes.size
+      + this._ambientNodes.size
+      + this._ambSampleNodes.size
+      + this._musicNodes.size
+      + this._radioNodes.size
+      + (this._breathNodes?.size || 0)
+      + (this._radioStaticNodes?.size || 0);
   }
 
   // ═══════════════════════════════════════════════════════════════════════
@@ -985,10 +2900,12 @@ export class SoundEngine {
 
   startAmbient(weather = 'clear') {
     this._ambientWeather = weather || 'clear';
-    if (this._ambientActive && this._ambientNodes.size > 0) return;
+    if (this._ambientActive && (this._ambientNodes.size > 0 || this._ambSampleActive)) return;
     this._ambientActive = true;
     if (this.muted || this.audioMode === 'off') return;
-    this._spawnAmbientLayers(this._ambientWeather);
+    if (!this._startSampleAmbience()) {
+      this._spawnAmbientLayers(this._ambientWeather);
+    }
   }
 
   /** @private */
@@ -999,6 +2916,10 @@ export class SoundEngine {
     if (this._rumbleTimer) {
       clearTimeout(this._rumbleTimer);
       this._rumbleTimer = null;
+    }
+    if (this._crackleTimer) {
+      clearTimeout(this._crackleTimer);
+      this._crackleTimer = null;
     }
 
     const now = ctx.currentTime;
@@ -1067,6 +2988,68 @@ export class SoundEngine {
       }, nextMs);
     };
     scheduleRumble();
+
+    // Layer D: Barely-audible night streetlamp electrical ballast hum (100 Hz + 200 Hz soft LPF, cdnHits=0!)
+    const humOsc1 = this._track(ctx.createOscillator(), this._ambientNodes);
+    const humOsc2 = this._track(ctx.createOscillator(), this._ambientNodes);
+    const humLp = ctx.createBiquadFilter();
+    const humGain = ctx.createGain();
+    humOsc1.type = 'sine';
+    humOsc1.frequency.value = 100;
+    humOsc2.type = 'triangle';
+    humOsc2.frequency.value = 200;
+    humLp.type = 'lowpass';
+    humLp.frequency.value = 260;
+    humGain.gain.setValueAtTime(0.0001, now);
+    humGain.gain.linearRampToValueAtTime(0.0075, now + 1.2);
+    humOsc1.connect(humLp);
+    humOsc2.connect(humLp);
+    humLp.connect(humGain);
+    humGain.connect(this.ambientBus);
+    humOsc1.start(now);
+    humOsc2.start(now);
+
+    // Layer E: Rare subtle ember/barrel fire crackle pops in night city (strictly respects Mute!)
+    const scheduleCrackle = () => {
+      if (!this._ambientActive) return;
+      const nextMs = 2800 + Math.random() * 3800;
+      this._crackleTimer = setTimeout(() => {
+        this._crackleTimer = null;
+        if (!this._ambientActive) return;
+        if (!this.muted && this.audioMode !== 'off' && !this._bgSuspended) {
+          this._playSoftFireCrackle((Math.random() * 1.2) - 0.6);
+        }
+        scheduleCrackle();
+      }, nextMs);
+    };
+    scheduleCrackle();
+  }
+
+  /** @private Subtle short procedural wood/barrel ember crackle pop (zero external assets). */
+  _playSoftFireCrackle(pan = 0) {
+    const ctx = this._ensureReady();
+    if (!ctx || !this.noiseBuffer || this.muted || this.audioMode === 'off' || this._bgSuspended) return;
+    const now = ctx.currentTime;
+    const pops = 1 + (Math.random() < 0.45 ? 1 : 0);
+    for (let i = 0; i < pops; i++) {
+      const t0 = now + i * (0.045 + Math.random() * 0.07);
+      const dur = 0.018 + Math.random() * 0.016;
+      const src = this._track(ctx.createBufferSource(), this._ambientNodes);
+      src.buffer = this.noiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.value = 1900 + Math.random() * 1600;
+      bp.Q.value = 3.2;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.linearRampToValueAtTime(0.014, t0 + 0.003);
+      g.gain.exponentialRampToValueAtTime(0.0004, t0 + dur);
+      const out = this._panned(this.ambientBus, pan, t0);
+      src.connect(bp);
+      bp.connect(g);
+      g.connect(out);
+      src.start(t0, Math.random() * Math.max(0.1, (this.noiseBuffer.duration || 1.0) - 0.05), dur + 0.01);
+    }
   }
 
   /** @private */
@@ -1439,33 +3422,33 @@ export class SoundEngine {
    * Dense 4-layer 152mm howitzer battery salvo with organic pitch (±4–7%) & interval jitter,
    * in-memory ConvolverNode urban canyon roll, and delayed heavy concrete target impacts.
    */
-  playHqArtillerySalvo({ pan = 0, count = 4 } = {}) {
+  playHqArtillerySalvo({ pan = 0, count = 5, firstImpactDelaySec = 0.06, stepScheduleSec = null } = {}) {
     const ctx = this._ensureReady();
     if (!ctx) return false;
     const now = ctx.currentTime;
-    const shells = Math.max(3, Math.min(6, Math.round(Number(count) || 4)));
-    const offsets = [-0.46, 0.28, -0.20, 0.48, -0.34, 0.36];
-    // Deterministic organic pitch spread (±4–7%) and non-metronomic battery barrel intervals
+    const shells = Math.max(4, Math.min(6, Math.round(Number(count) || 5)));
+    const offsets = [-0.42, 0.28, -0.22, 0.44, -0.32, 0.36];
+    // Deterministic organic pitch spread (±4–7%) and synchronized 140–160ms burst cascade cadence
     const pitchTable = [0.942, 1.056, 0.964, 1.044, 0.935, 1.062];
-    const stepGaps = [0.0, 0.235, 0.295, 0.215, 0.275, 0.245];
-    const gainTable = [1.0, 0.95, 1.04, 0.97, 0.93, 1.01];
+    const defaultSchedule = [0.0, 0.140, 0.295, 0.440, 0.600, 0.755];
+    const schedule = Array.isArray(stepScheduleSec) && stepScheduleSec.length >= shells
+      ? stepScheduleSec
+      : defaultSchedule;
+    const gainTable = [1.0, 0.94, 1.04, 0.92, 0.98, 1.01];
     const rot = (this._artillerySalvoSeed++) % pitchTable.length;
+    const baseDelay = Math.max(0.01, Number(firstImpactDelaySec) || 0.06);
 
-    let cursor = now;
     for (let i = 0; i < shells; i++) {
       const idx = (i + rot) % pitchTable.length;
-      if (i > 0) {
-        cursor += stepGaps[idx];
-      }
-      const fireAt = cursor;
+      const relImpact = Number(schedule[i] ?? (i * 0.15));
+      const impactAt = now + baseDelay + relImpact;
+      const fireAt = Math.max(now, impactAt - 0.055);
       const pitchMul = pitchTable[idx];
       const gainScale = gainTable[idx];
       const shellPan = clampPan(pan + (offsets[i % offsets.length] || 0));
       const noiseOff = 0.13 + i * 0.29;
-      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale, noiseOff);
-      // Delayed concrete detonation cascade on target sector (organic staggered flight time)
-      const flightSec = 0.44 + (idx % 3) * 0.045;
-      this._playHeavyConcreteImpact(fireAt + flightSec, 1.48, shellPan);
+      this._playArtilleryBarrelShot(fireAt, shellPan, pitchMul, gainScale * 0.78, noiseOff);
+      this._playHeavyConcreteImpact(impactAt, 1.48 * gainScale, shellPan);
     }
     return true;
   }
@@ -1765,6 +3748,15 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const softUav = Boolean(opts && opts.softUav);
+    const isOrder = Boolean(opts && opts.order);
+    if (!softUav && this._playSfxSample(isOrder ? 'ui_order' : 'ui_click', {
+      bus: this.uiBus || this.sfxBus,
+      gain: isOrder ? 0.44 : 0.40,
+      rateJitter: 0.025,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const bus = this.uiBus || this.sfxBus;
 
@@ -2054,6 +4046,78 @@ export class SoundEngine {
     osc2.stop(now + 0.46);
   }
 
+  /**
+   * Procedural FPV drone terminal approach sound (Web Audio API, zero external assets):
+   *  - Multi-motor detuned brushless whine rising during approach ramp
+   *  - Characteristic Doppler pitch drop right before detonation + clean cut on contact
+   *  - Strictly obeys muted / audioMode / masterVolume / first-gesture AudioContext unlock
+   */
+  playFpvApproach({ isFiber = false, durationSec = 1.55, pan = 0 } = {}) {
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+
+    const now = ctx.currentTime;
+    const dur = Math.max(0.55, Math.min(3.4, Number(durationSec) || 1.55));
+    const peakAt = now + dur * 0.78;
+    const endAt = now + dur;
+    const out = this._panned(this.sfxBus, pan * 0.65, now);
+
+    // 4-motor brushless harmonics: 3 detuned saws + high whine harmonic
+    const baseStart = isFiber ? 470 : 410;
+    const basePeak = isFiber ? 1680 : 1480;
+    const baseDoppler = isFiber ? 1240 : 1090; // subtle Doppler drop right before impact
+
+    const detunes = [-22, 0, 24];
+    for (let i = 0; i < detunes.length; i++) {
+      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+      const bp = ctx.createBiquadFilter();
+      const gain = ctx.createGain();
+
+      osc.type = i === 1 ? 'triangle' : 'sawtooth';
+      osc.detune.value = detunes[i];
+      osc.frequency.setValueAtTime(baseStart, now);
+      osc.frequency.exponentialRampToValueAtTime(basePeak, peakAt);
+      osc.frequency.exponentialRampToValueAtTime(baseDoppler, endAt);
+
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(baseStart * 2.0, now);
+      bp.frequency.exponentialRampToValueAtTime(basePeak * 1.45, peakAt);
+      bp.frequency.exponentialRampToValueAtTime(baseDoppler * 1.28, endAt);
+      bp.Q.value = isFiber ? 2.9 : 2.2;
+
+      const peakVol = (isFiber ? 0.056 : 0.068) * (i === 1 ? 0.85 : 1.0);
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.exponentialRampToValueAtTime(peakVol * 0.45, now + Math.min(0.18, dur * 0.2));
+      gain.gain.exponentialRampToValueAtTime(peakVol, peakAt);
+      gain.gain.linearRampToValueAtTime(peakVol * 0.92, Math.max(peakAt + 0.02, endAt - 0.025));
+      gain.gain.exponentialRampToValueAtTime(0.0005, endAt);
+
+      osc.connect(bp);
+      bp.connect(gain);
+      gain.connect(out);
+      osc.start(now);
+      osc.stop(endAt + 0.02);
+    }
+
+    // Quadrotor prop-blade chop modulation accelerating through the dive
+    const chopOsc = this._track(ctx.createOscillator(), this._sfxNodes);
+    const chopGain = ctx.createGain();
+    chopOsc.type = 'square';
+    chopOsc.frequency.setValueAtTime(38, now);
+    chopOsc.frequency.linearRampToValueAtTime(84, peakAt);
+    chopOsc.frequency.linearRampToValueAtTime(66, endAt);
+    chopGain.gain.setValueAtTime(0.001, now);
+    chopGain.gain.linearRampToValueAtTime(0.015, peakAt);
+    chopGain.gain.exponentialRampToValueAtTime(0.0005, endAt);
+    chopOsc.connect(chopGain);
+    chopGain.connect(out);
+    chopOsc.start(now);
+    chopOsc.stop(endAt + 0.02);
+
+    this._fpvApproachCount = (this._fpvApproachCount || 0) + 1;
+    return true;
+  }
+
   playDrone(isFiber = false, pan = 0) {
     const ctx = this._ensureReady();
     if (!ctx) return;
@@ -2115,12 +4179,10 @@ export class SoundEngine {
     const now = ctx.currentTime;
 
     if (spriteType === 'fpv_fiber') {
-      this.playDrone(true, pan);
-      return true;
+      return this.playFpvApproach({ isFiber: true, durationSec: 1.55, pan });
     }
     if (spriteType === 'fpv' || spriteType === 'bmb' || spriteType === 'aid') {
-      this.playDrone(false, pan);
-      return true;
+      return this.playFpvApproach({ isFiber: false, durationSec: 1.55, pan });
     }
 
     if (spriteType === 'bal' || spriteType === 'crm' || spriteType === 'sbm') {
@@ -2153,6 +4215,15 @@ export class SoundEngine {
     }
 
     if (spriteType === 'atg' || spriteType === 'atgm' || (warhead === 'top_attack' && spriteType !== 'usv')) {
+      if (this._playSfxSample('rpg_launch', {
+        bus: this.sfxBus,
+        gain: 0.80,
+        pan,
+        rateJitter: 0.035,
+        maxPolyphony: 2
+      })) {
+        return true;
+      }
       this._playAtgmLaunchAndBreach(now, pan);
       return true;
     }
@@ -2163,6 +4234,15 @@ export class SoundEngine {
       } else if (spriteType === 'apc' || spriteType === 'ifv') {
         this._playAutocannon30mm(now, pan);
       } else {
+        if (this._playSfxSample('rpg_launch', {
+          bus: this.sfxBus,
+          gain: 0.78,
+          pan,
+          rateJitter: 0.035,
+          maxPolyphony: 2
+        })) {
+          return true;
+        }
         this._playAtgmLaunchAndBreach(now, pan);
       }
       return true;
@@ -2173,10 +4253,84 @@ export class SoundEngine {
       return true;
     }
 
-    // Infantry / Assault / Sniper: crisp dry urban bursts with street wall reflection
+    // Infantry / Assault / Sniper: mastered AK or muffled ambush burst with ±4.5% playbackRate variation
+    const isAmbush = Boolean(opts && opts.ambush);
+    this._pulseBgDuck(0.65);
+    if (this._playSfxSample(isAmbush ? 'ambush_burst' : 'ak_burst', {
+      bus: this.sfxBus,
+      gain: isAmbush ? 0.76 : (spriteType === 'snp' ? 0.62 : 0.72),
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: spriteType === 'snp' ? 0.34 : 0.78,
+      fadeOutSec: 0.09
+    })) {
+      return true;
+    }
     const count = spriteType === 'tec' || spriteType === 'ass' ? 4 : (spriteType === 'snp' ? 1 : 3);
     this._playBurst(now, count, 0.056, spriteType === 'snp' ? 1780 : 1480, pan);
     return true;
+  }
+
+  /**
+   * Stage 3a: Mastered grenade throw cue with procedural click fallback.
+   */
+  playGrenadeThrow(pan = 0) {
+    if (!this._allowSfx('grenade_throw', 90)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('grenade_throw', {
+      bus: this.sfxBus,
+      gain: 0.72,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 0.90,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playUiClick();
+  }
+
+  /**
+   * Stage 3a: Mastered bullet impact / ricochet cue with procedural snap fallback.
+   */
+  playBulletImpact(pan = 0) {
+    if (!this._allowSfx('bullet_impact', 85)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.sfxBus,
+      gain: 0.56,
+      pan,
+      rateJitter: 0.05,
+      maxPolyphony: 2,
+      maxDurationSec: 0.75,
+      fadeOutSec: 0.08
+    })) {
+      return true;
+    }
+    return this.playNearMissSnap(pan);
+  }
+
+  /**
+   * Stage 3a: Mastered tactical defend / cover stance drop cue.
+   */
+  playStanceDefend(pan = 0) {
+    if (!this._allowSfx('stance_defend', 120)) return false;
+    const ctx = this._ensureReady();
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    return this.playTrenchDig(pan);
   }
 
   /**
@@ -2189,6 +4343,24 @@ export class SoundEngine {
     if (!ctx) return false;
 
     const s = Math.max(0.45, Math.min(2.2, Number(scale) || 1));
+    this._pulseBgDuck(1.15);
+    const kind = typeof opts === 'object' && opts ? opts.kind : '';
+    const sampleKey = kind === 'grenade'
+      ? 'grenade_blast'
+      : (kind === 'rpg' || s >= 1.05)
+        ? 'rpg_impact'
+        : (s >= 0.72 ? 'grenade_blast' : '');
+    if (sampleKey && this._playSfxSample(sampleKey, {
+      bus: this.impactBus || this.sfxBus,
+      gain: Math.min(0.95, 0.72 + s * 0.14),
+      pan,
+      rateJitter: 0.035,
+      maxPolyphony: 2,
+      maxDurationSec: sampleKey === 'rpg_impact' ? 2.8 : 2.4,
+      fadeOutSec: 0.16
+    })) {
+      return true;
+    }
     this._playHeavyConcreteImpact(ctx.currentTime, s, pan);
     return true;
   }
@@ -2233,8 +4405,19 @@ export class SoundEngine {
    * Sapper Trench / Fortification: gritty canvas sandbag rustle & shovel earth scrape.
    */
   playTrenchDig(pan = 0) {
+    if (!this._allowSfx('trench_dig', 120)) return false;
     const ctx = this._ensureReady();
-    if (!ctx || !this.noiseBuffer) return false;
+    if (!ctx) return false;
+    if (this._playSfxSample('stance_defend', {
+      bus: this.sfxBus,
+      gain: 0.68,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2
+    })) {
+      return true;
+    }
+    if (!this.noiseBuffer) return false;
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
@@ -2344,6 +4527,15 @@ export class SoundEngine {
     const now = ctx.currentTime;
     if (kind === 'jam') {
       this._playEmpZap(now, 0);
+      return true;
+    }
+    if ((kind === 'danger' || kind === 'ambush') && this._playSfxSample('ambush_alert', {
+      bus: this.uiBus || this.sfxBus,
+      gain: 0.64,
+      rateJitter: 0.02,
+      maxPolyphony: 1
+    })) {
+      this._ambushAlarmPlayCount = (this._ambushAlarmPlayCount || 0) + 1;
       return true;
     }
 
@@ -2908,8 +5100,21 @@ export class SoundEngine {
   playSquadSprintFoley(durationSec = 1.65) {
     const ctx = this._ensureReady();
     if (!ctx || !this.noiseBuffer) return;
-    const now = ctx.currentTime;
     const dur = Math.max(0.6, Math.min(2.4, durationSec));
+    if (this._playSfxSample('squad_run_loop', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.42,
+      rateJitter: 0.03,
+      maxPolyphony: 1,
+      durationSec: dur,
+      fadeInSec: 0.05,
+      fadeOutSec: 0.16,
+      loop: true,
+      trackSet: this._camNodes
+    })) {
+      return;
+    }
+    const now = ctx.currentTime;
     const steps = Math.max(3, Math.floor(dur / 0.195));
 
     for (let i = 0; i < steps; i++) {
@@ -2969,6 +5174,18 @@ export class SoundEngine {
     if (!this._allowSfx('near_miss_snap')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('bullet_impact', {
+      bus: this.camBus || this.sfxBus,
+      gain: 0.52,
+      pan,
+      rateJitter: 0.045,
+      maxPolyphony: 2,
+      maxDurationSec: 0.68,
+      fadeOutSec: 0.08,
+      trackSet: this._camNodes
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.camBus, pan, now);
 
@@ -3006,6 +5223,17 @@ export class SoundEngine {
     if (!this._allowSfx('breach_grenade')) return false;
     const ctx = this._ensureReady();
     if (!ctx) return false;
+    if (this._playSfxSample('grenade_blast', {
+      bus: this.impactBus || this.sfxBus,
+      gain: 0.78,
+      pan,
+      rateJitter: 0.03,
+      maxPolyphony: 2,
+      maxDurationSec: 2.2,
+      fadeOutSec: 0.14
+    })) {
+      return true;
+    }
     const now = ctx.currentTime;
     const out = this._panned(this.sfxBus, pan, now);
 
@@ -3095,6 +5323,81 @@ export class SoundEngine {
       lid.stop(now + 0.27);
     }
     this.playSupply(pan);
+  }
+
+  /**
+   * Procedural heavy folded-paper map rustle SFX (Silent Hill 2 handheld document inspection).
+   * Strictly Web Audio API (cdnHits = 0), strictly respects mute / audioMode === 'off'.
+   */
+  playPaperMapRustleSfx(action = 'open') {
+    const isClose = action === 'close';
+    if (this.muted || this.audioMode === 'off' || this._bgSuspended) {
+      this._paperRustleBlockedByMuteCount = (this._paperRustleBlockedByMuteCount || 0) + 1;
+      return { played: false, muted: true, action };
+    }
+    this._paperRustleCount = (this._paperRustleCount || 0) + 1;
+    this._lastPaperRustleAction = action;
+    const ctx = this._ensureReady();
+    if (!ctx) return { played: true, muted: false, action, unlocked: false };
+    const now = ctx.currentTime || 0;
+    const out = this.sfxBus || this.masterGain || ctx.destination;
+    try {
+      if (this.noiseBuffer) {
+        // 3 staggered crinkling bandpass noise sweeps mimicking thick unfolded/folded map parchment
+        const layers = isClose
+          ? [
+              { delay: 0.00, dur: 0.11, f0: 1950, f1: 1120, q: 2.2, peak: 0.13 },
+              { delay: 0.06, dur: 0.12, f0: 1450, f1: 780,  q: 1.9, peak: 0.10 }
+            ]
+          : [
+              { delay: 0.00, dur: 0.12, f0: 1180, f1: 2350, q: 2.1, peak: 0.14 },
+              { delay: 0.075, dur: 0.14, f0: 2100, f1: 1420, q: 2.4, peak: 0.16 },
+              { delay: 0.155, dur: 0.13, f0: 1620, f1: 2680, q: 2.0, peak: 0.11 }
+            ];
+        for (let i = 0; i < layers.length; i++) {
+          const L = layers[i];
+          const src = this._track(ctx.createBufferSource(), this._sfxNodes);
+          src.buffer = this.noiseBuffer;
+          const hp = ctx.createBiquadFilter();
+          hp.type = 'highpass';
+          hp.frequency.setValueAtTime(520, now + L.delay);
+          const bp = ctx.createBiquadFilter();
+          bp.type = 'bandpass';
+          bp.frequency.setValueAtTime(L.f0, now + L.delay);
+          bp.frequency.exponentialRampToValueAtTime(L.f1, now + L.delay + L.dur);
+          bp.Q.setValueAtTime(L.q, now + L.delay);
+          const g = ctx.createGain();
+          g.gain.setValueAtTime(0.0001, now + L.delay);
+          g.gain.linearRampToValueAtTime(L.peak, now + L.delay + 0.022);
+          g.gain.exponentialRampToValueAtTime(0.0008, now + L.delay + L.dur);
+          src.connect(hp).connect(bp).connect(g).connect(out);
+          src.start(now + L.delay, (i * 0.37) % 1.2, L.dur + 0.02);
+        }
+      }
+      // Subtle muffled crease-fold tap (low body snap of stiff paper stock)
+      const osc = this._track(ctx.createOscillator(), this._sfxNodes);
+      osc.type = 'triangle';
+      const tapT = now + (isClose ? 0.04 : 0.09);
+      osc.frequency.setValueAtTime(isClose ? 215 : 265, tapT);
+      osc.frequency.exponentialRampToValueAtTime(98, tapT + 0.055);
+      const og = ctx.createGain();
+      og.gain.setValueAtTime(0.0001, tapT);
+      og.gain.linearRampToValueAtTime(0.045, tapT + 0.009);
+      og.gain.exponentialRampToValueAtTime(0.0008, tapT + 0.062);
+      osc.connect(og).connect(out);
+      osc.start(tapT);
+      osc.stop(tapT + 0.07);
+    } catch {}
+    return { played: true, muted: false, action };
+  }
+
+  getPaperMapAudioState() {
+    return {
+      muted: Boolean(this.muted || this.audioMode === 'off'),
+      playCount: this._paperRustleCount || 0,
+      blockedByMuteCount: this._paperRustleBlockedByMuteCount || 0,
+      lastAction: this._lastPaperRustleAction || null
+    };
   }
 }
 

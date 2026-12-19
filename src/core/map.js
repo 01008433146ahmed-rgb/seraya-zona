@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  ASH_STORM_CONFIG,
   TERRAIN,
   CHASSIS,
   WEATHER,
@@ -14,7 +15,9 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
-  unitHasThermal
+  unitHasThermal,
+  BAKHMUT_TACTICAL_V2,
+  isBakhmutTacticalV2
 } from './config.js';
 import {
   nextRand,
@@ -1179,7 +1182,7 @@ function buildOccupancyGrid(state, unitTeam, selfUid = null, targetBuf = null) {
   return occ;
 }
 
-export function getMoveCost(state, unit, x, y, occGrid = null) {
+export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = null) {
   if (!unit || !isInBounds(state, x, y)) return Infinity;
 
   const uType = getUnitType(unit.typeId);
@@ -1222,14 +1225,21 @@ export function getMoveCost(state, unit, x, y, occGrid = null) {
   }
 
   if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
-  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'water' || tile.type === 'urban_block')) {
+  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker')) {
     return Infinity;
   }
   if (chassisId === 'wheeled' && terrain.wheeledPassable === false) return Infinity;
   if (!chassis.isVehicle && !terrain.footPassable) return Infinity;
 
   if (terrain.isRoad) {
-    return chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
+    const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
+    if (tile.hasBarricade) {
+      return chassis.isVehicle ? Infinity : Math.max(2, roadBase + 1);
+    }
+    if (tile.hasWreck) {
+      return roadBase + (chassis.isVehicle ? 2 : 1);
+    }
+    return roadBase;
   }
 
   let baseCost = chassis.isVehicle
@@ -1240,17 +1250,30 @@ export function getMoveCost(state, unit, x, y, occGrid = null) {
   if (chassis.isVehicle && terrain.vehicleMovePenalty) {
     baseCost += terrain.vehicleMovePenalty;
   }
+  if (tile.hasWreck) {
+    baseCost += chassis.isVehicle ? 2 : 1;
+  }
 
   let mult = 1.0;
   if (chassisId === 'wheeled') mult = weather.wheeledOffroadMult ?? 1.0;
   else if (chassisId === 'tracked') mult = weather.trackedOffroadMult ?? 1.0;
   else mult = weather.footOffroadMult ?? 1.0;
 
-  return Math.round(baseCost * mult * 100) / 100;
+  let finalCost = Math.round(baseCost * mult * 100) / 100;
+  // Heavy barricade / breached wall climb (`urban_block`): foot squads can scramble over using >= 2 AP
+  // (burns 3 AP normally, or full remaining AP when 2 <= remAp < 3; vehicles remain strictly blocked).
+  if (!chassis.isVehicle && terrain.heavyClimb) {
+    const minClimb = terrain.footClimbMinAp || 2;
+    const remAp = remApOverride != null ? remApOverride : getRemainingMoveApBudget(unit);
+    if (remAp >= minClimb - 1e-4 && remAp < finalCost) {
+      finalCost = Math.round(remAp * 100) / 100;
+    }
+  }
+  return finalCost;
 }
 
-export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null) {
-  const base = getMoveCost(state, unit, toX, toY, occGrid);
+export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null, remApOverride = null) {
+  const base = getMoveCost(state, unit, toX, toY, occGrid, remApOverride);
   if (!Number.isFinite(base)) return Infinity;
 
   const uType = getUnitType(unit.typeId);
@@ -1258,7 +1281,7 @@ export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null)
   const tile = getTile(state, toX, toY);
   const terrain = tile ? TERRAIN[tile.type] : null;
 
-  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building') {
+  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building' || tile?.type === 'urban_block') {
     return base;
   }
 
@@ -1355,7 +1378,8 @@ export function findPath(state, unit, tx, ty) {
       const nKey = ny * width + nx;
       if (closed[nKey]) continue;
 
-      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny, occGrid);
+      const remAtStep = Math.max(0, (unit.ap || 0) - cur.g);
+      const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny, occGrid, remAtStep);
       if (!Number.isFinite(stepCost)) continue;
 
       const tentativeG = Math.round((cur.g + stepCost) * 100) / 100;
@@ -1383,12 +1407,35 @@ export function findPath(state, unit, tx, ty) {
  * @param {object} unit
  * @returns {Array<{ x: number, y: number, cost: number, path: Array<{ x: number, y: number }> }>}
  */
+/**
+ * Stage 2.22 Node 1: Cumulative 3-AP foot move budget for rifle/assault infantry (`ass`, `inf`).
+ * Allows split movement (1+1+1 or 2+1 up to 3 AP total) while reserving remaining AP for combat/defend.
+ * Armor (`tnk`, `apc`), drones (`fpv`, `fpv_fiber`, `uav`), mortars (`mor`), and rear `ew` keep full `unit.ap`.
+ */
+export function isInfantry3ApMoveBudgetUnit(unit) {
+  return Boolean(unit && (unit.typeId === 'ass' || unit.typeId === 'inf'));
+}
+
+export function getRemainingMoveApBudget(unit) {
+  if (!unit || !unit.alive || unit.status === 'immobilized') return 0;
+  const ap = Math.max(0, Number(unit.ap) || 0);
+  if (ap <= 0) return 0;
+  if (!isInfantry3ApMoveBudgetUnit(unit)) return ap;
+  if (unit.infantryMoveLockedThisTurn || unit.attacked || unit.ambushPosture) {
+    return 0;
+  }
+  const spent = Math.max(0, Number(unit.moveApSpentThisTurn) || 0);
+  return Math.min(ap, Math.max(0, Math.round((3 - spent) * 100) / 100));
+}
+
 export function getReachableTiles(state, unit, opts = null) {
   if (!unit || !unit.alive || unit.status === 'immobilized' || unit.ap <= 0) {
     return [];
   }
   const uType = getUnitType(unit.typeId);
   if (uType?.staticObj) return [];
+  const moveBudget = getRemainingMoveApBudget(unit);
+  if (moveBudget <= 0) return [];
 
   const includePath = opts?.includePath !== false;
   const width = state.width;
@@ -1407,7 +1454,7 @@ export function getReachableTiles(state, unit, opts = null) {
   let qLen = 1;
   qKey[0] = startKey;
   qCost[0] = 0;
-  const maxApLim = unit.ap + 1e-4;
+  const maxApLim = moveBudget + 1e-4;
   const grid = state.grid;
   const elevGrid = state.elevation;
   const chassisId = uType?.chassis || unit.chassis || 'foot';
@@ -1479,22 +1526,29 @@ export function getReachableTiles(state, unit, opts = null) {
           if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
           stepCost = terrain.iceMoveCost || 2;
         } else if (isVehicle) {
-          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'urban_block') continue;
+          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'urban_block' || tile.type === 'bunker') continue;
           if (isWheeled && terrain.wheeledPassable === false) continue;
           if (terrain.isRoad) {
-            stepCost = vehRoadCost;
+            stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
           } else {
-            const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0)) * offroadMult;
+            const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0) + (tile.hasWreck ? 2 : 0)) * offroadMult;
             const eDiff = (elevGrid[ny][nx] ?? 0) - curElev;
             stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
           }
         } else {
           if (!terrain.footPassable) continue;
           if (terrain.isRoad) {
-            stepCost = footRoadCost;
+            stepCost = tile.hasBarricade ? Math.max(2, footRoadCost + 1) : (footRoadCost + (tile.hasWreck ? 1 : 0));
           } else {
-            const base = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) * offroadMult;
-            const eDiff = tile.type === 'building' ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
+            const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) + (tile.hasWreck ? 1 : 0);
+            let base = Math.round(rawBase * offroadMult * 100) / 100;
+            if (terrain.heavyClimb) {
+              const remAp = moveBudget - curCost;
+              const minClimb = terrain.footClimbMinAp || 2;
+              if (remAp < minClimb - 1e-4) continue;
+              if (remAp < base) base = Math.round(remAp * 100) / 100;
+            }
+            const eDiff = (tile.type === 'building' || tile.type === 'urban_block') ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
             stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
           }
         }
@@ -1531,7 +1585,7 @@ export function getReachableTiles(state, unit, opts = null) {
   const results = [];
   const hasKey = canParadrop ? _reachHasKey : null;
   if (hasKey) hasKey.fill(0, 0, size);
-  const maxStepRad = Math.ceil(unit.ap) + 1;
+  const maxStepRad = Math.ceil(moveBudget) + 1;
   const minGy = Math.max(0, unit.y - maxStepRad);
   const maxGy = Math.min(height - 1, unit.y + maxStepRad);
   const minGx = Math.max(0, unit.x - maxStepRad);
@@ -1659,7 +1713,27 @@ export function isTileSmoked(state, x, y) {
   const curTurn = state.turn || 1;
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
-    if (s && s.x === x && s.y === y && (s.expiresTurn ?? curTurn) >= curTurn) {
+    if (s && s.x === x && s.y === y && (s.expiresTurn ?? (curTurn + 1)) > curTurn) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Returns true if tile (x, y) is currently illuminated by an active illumination flare
+ * (radius 2 tiles, removing dusk/night/ash-storm visibility penalty & enemy concealment).
+ */
+export function isTileIlluminatedByFlare(state, x, y, team = null) {
+  const list = state?.flareTiles;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  const curTurn = state.turn || 1;
+  for (let i = 0; i < list.length; i++) {
+    const f = list[i];
+    if (!f || (f.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+    if (team && f.team && f.team !== team) continue;
+    const rad = f.radius ?? (GAME_CONSTANTS.FLARE_RADIUS || 2);
+    if (Math.max(Math.abs(f.x - x), Math.abs(f.y - y)) <= rad) {
       return true;
     }
   }
@@ -1744,11 +1818,24 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
   const units = state.units;
   const threats = [];
 
+  const isV2 = isBakhmutTacticalV2(state);
+  const movingIsArmor = Boolean((mType?.armor || 0) > 0 || movingUnit.typeId === 'tnk' || movingUnit.typeId === 'apc' || movingUnit.typeId === 'ifv');
   for (let i = 0; i < units.length; i++) {
     const w = units[i];
     if (!w || !w.alive || w.team !== enemyTeam || w.embarkedInId != null) continue;
-    if (!canWatcherOverwatchTarget(w.typeId, movingUnit.typeId, mType?.armor || 0)) continue;
     const dist = Math.abs(w.x - gx) + Math.abs(w.y - gy);
+    const wTile = state.grid[w.y]?.[w.x];
+    const inBuildingCover = Boolean(wTile && (wTile.type === 'building' || wTile.type === 'ruins' || wTile.type === 'bunker'));
+    const canRpgBuildingAmbush = Boolean(
+      isV2 &&
+      movingIsArmor &&
+      inBuildingCover &&
+      (
+        (w.typeId === 'ass' && (w.rpgAmmo ?? 1) > 0 && dist <= (BAKHMUT_TACTICAL_V2.RPG_AMBUSH_MAX_RANGE || 3)) ||
+        (w.typeId === 'atg' && dist <= maxOwRange)
+      )
+    );
+    if (!canRpgBuildingAmbush && !canWatcherOverwatchTarget(w.typeId, movingUnit.typeId, mType?.armor || 0)) continue;
     if (dist < 1 || dist > maxOwRange) continue;
     if (!isOverwatchUnitReady(state, w)) continue;
     if (opts.visibleOnly) {
@@ -1765,7 +1852,13 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
     if ((mType?.armor || 0) > 0 && w.typeId === 'atg') {
       armorFactor = 1.25;
     }
-    const damage = Math.max(1, Math.round((wType?.damage || 20) * dmgMult * armorFactor));
+    let damage = Math.max(1, Math.round((wType?.damage || 20) * dmgMult * armorFactor));
+    let apPenalty = GAME_CONSTANTS.OVERWATCH_AP_PENALTY || 1;
+    if (canRpgBuildingAmbush) {
+      const maxHp = Math.max(1, movingUnit.maxHp || mType?.hp || 100);
+      damage = Math.max(30, Math.round(maxHp * (BAKHMUT_TACTICAL_V2.RPG_AMBUSH_ARMOR_HP_FRAC || 0.45)));
+      apPenalty = 99;
+    }
     threats.push({
       watcherId: w.uid,
       typeId: w.typeId,
@@ -1773,7 +1866,8 @@ export function getOverwatchThreatsForTile(state, movingUnit, gx, gy, opts = {})
       y: w.y,
       dist,
       damage,
-      apPenalty: GAME_CONSTANTS.OVERWATCH_AP_PENALTY || 1
+      apPenalty,
+      isRpgAmbush: canRpgBuildingAmbush
     });
   }
 
@@ -2019,6 +2113,159 @@ export function findLosBlocker(state, x1, y1, x2, y2) {
       const blk = classifyBlockerAt(cx, cy, tHit);
       if (blk) return blk;
     }
+  }
+
+  return null;
+}
+
+/**
+ * Pure deterministic passage tightness classifier (`0..1`) for Door Kickers 2 dynamic squad column formation.
+ * Returns `1.0` in narrow wall-flanked alleys, breached walls, barricades & bridges, `0.52..0.78` hugging a wall/wreck,
+ * and `0.0` on open streets/courtyards so squads smoothly tighten into single-file columns and fan back out.
+ */
+export function computePassageTightness(state, gx, gy, dirX = 1, dirZ = 0) {
+  if (!state || !state.grid || !isInBounds(state, gx, gy)) return 0;
+  const tile = state.grid[gy]?.[gx];
+  if (!tile) return 0;
+
+  // Moving through a blown-out wall breach, barricade, bridge, or trench always demands tight single-file column!
+  if (tile.breachedWall || tile.type === 'bridge' || tile.type === 'pontoon' || tile.type === 'barricade' || tile.hasBarricade) {
+    return 1.0;
+  }
+
+  // Orthogonal lateral neighbors relative to travel direction
+  const len = Math.hypot(dirX, dirZ) || 1;
+  const perpX = Math.round(-dirZ / len);
+  const perpY = Math.round(dirX / len);
+
+  const classifyFlank = (fx, fy) => {
+    if (!isInBounds(state, fx, fy)) return 2;
+    const nt = state.grid[fy]?.[fx];
+    if (!nt) return 2;
+    if (nt.type === 'building' || nt.type === 'urban_block' || nt.type === 'bunker' || nt.type === 'water') return 2;
+    if (nt.type === 'ruins' || nt.type === 'barricade' || nt.hasBarricade || nt.hasWreck) return 1;
+    return 0;
+  };
+
+  let sideA = classifyFlank(gx + perpX, gy + perpY);
+  let sideB = classifyFlank(gx - perpX, gy - perpY);
+
+  // Also check cardinal squeeze (N/S or E/W walls pinching a narrow gap)
+  const nsWall = (classifyFlank(gx, gy - 1) >= 2 && classifyFlank(gx, gy + 1) >= 2);
+  const ewWall = (classifyFlank(gx - 1, gy) >= 2 && classifyFlank(gx + 1, gy) >= 2);
+  if (nsWall || ewWall) return 1.0;
+
+  // Current tile has rubble/wreck/trench tightening usable lane width
+  const selfTight = (tile.type === 'ruins' || tile.type === 'trench' || tile.hasWreck) ? 0.68 : 0;
+
+  if (sideA >= 2 && sideB >= 2) return 1.0;
+  if ((sideA >= 2 && sideB >= 1) || (sideB >= 2 && sideA >= 1)) return Math.max(selfTight, 0.84);
+  if (sideA >= 2 || sideB >= 2) return Math.max(selfTight, 0.56);
+  if (sideA >= 1 && sideB >= 1) return Math.max(selfTight, 0.62);
+  return selfTight;
+}
+
+/**
+ * Pure deterministic ray-check for penetrable obstacles (vehicle wrecks, live vehicles/trucks, light barricades)
+ * along a direct-fire line from (x1, y1) to (x2, y2). Mirrors `hasLos` DDA traversal.
+ * Returns `null` if line is completely unobstructed, or `{ x, y, kind: 'wreck' | 'vehicle' | 'barricade', isIntermediate }`.
+ */
+export function findFirePenetrationObstacle(state, x1, y1, x2, y2, attackerUid = null, targetUid = null) {
+  if (!state || !state.grid || !isInBounds(state, x1, y1) || !isInBounds(state, x2, y2)) return null;
+  const dx = Math.abs(x2 - x1);
+  const dy = Math.abs(y2 - y1);
+  if (dx + dy < 2) return null;
+
+  const grid = state.grid;
+  const wrecks = Array.isArray(state.wrecks) ? state.wrecks : null;
+  const units = Array.isArray(state.units) ? state.units : null;
+
+  const hasWreckAt = (gx, gy) => {
+    const t = grid[gy]?.[gx];
+    if (t?.hasWreck) return true;
+    if (wrecks) {
+      for (let i = 0; i < wrecks.length; i++) {
+        const w = wrecks[i];
+        if (w && w.x === gx && w.y === gy) return true;
+      }
+    }
+    return false;
+  };
+
+  const hasVehicleAt = (gx, gy) => {
+    if (!units) return false;
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (u.x !== gx || u.y !== gy) continue;
+      if (attackerUid != null && u.uid === attackerUid) continue;
+      if (targetUid != null && u.uid === targetUid) continue;
+      const ut = getUnitType(u.typeId);
+      if (ut && (ut.chassis === 'wheeled' || ut.chassis === 'tracked')) return true;
+    }
+    return false;
+  };
+
+  const inspectIntermediate = (gx, gy) => {
+    if ((gx === x1 && gy === y1) || (gx === x2 && gy === y2)) return null;
+    if (hasWreckAt(gx, gy)) return { x: gx, y: gy, kind: 'wreck', isIntermediate: true };
+    if (hasVehicleAt(gx, gy)) return { x: gx, y: gy, kind: 'vehicle', isIntermediate: true };
+    const t = grid[gy]?.[gx];
+    if (t && (t.type === 'barricade' || t.hasBarricade || t.type === 'ruins')) {
+      return { x: gx, y: gy, kind: 'barricade', isIntermediate: true };
+    }
+    return null;
+  };
+
+  const sx = x2 > x1 ? 1 : (x2 < x1 ? -1 : 0);
+  const sy = y2 > y1 ? 1 : (y2 < y1 ? -1 : 0);
+  let cx = x1;
+  let cy = y1;
+  const tDeltaX = dx > 0 ? 1 / dx : Infinity;
+  const tDeltaY = dy > 0 ? 1 / dy : Infinity;
+  let tMaxX = dx > 0 ? 0.5 / dx : Infinity;
+  let tMaxY = dy > 0 ? 0.5 / dy : Infinity;
+  const EPS = 1e-6;
+  const maxIter = (dx + dy) * 2 + 4;
+
+  for (let iter = 0; iter < maxIter; iter++) {
+    if (cx === x2 && cy === y2) break;
+    if (Math.abs(tMaxX - tMaxY) < EPS) {
+      const nx = cx + sx;
+      const ny = cy + sy;
+      const hitA = inspectIntermediate(nx, cy);
+      if (hitA) return hitA;
+      const hitB = inspectIntermediate(cx, ny);
+      if (hitB) return hitB;
+      cx = nx;
+      cy = ny;
+      tMaxX += tDeltaX;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const hitC = inspectIntermediate(cx, cy);
+      if (hitC) return hitC;
+    } else if (tMaxX < tMaxY) {
+      cx += sx;
+      tMaxX += tDeltaX;
+      if (cx === x2 && cy === y2) break;
+      const hit = inspectIntermediate(cx, cy);
+      if (hit) return hit;
+    } else {
+      cy += sy;
+      tMaxY += tDeltaY;
+      if (cx === x2 && cy === y2) break;
+      const hit = inspectIntermediate(cx, cy);
+      if (hit) return hit;
+    }
+  }
+
+  // If no intermediate blocker, check if target tile itself has a vehicle wreck or barricade cover being penetrated
+  if (hasWreckAt(x2, y2)) {
+    return { x: x2, y: y2, kind: 'wreck', isIntermediate: false };
+  }
+  const destTile = grid[y2]?.[x2];
+  if (destTile && (destTile.type === 'barricade' || destTile.hasBarricade)) {
+    return { x: x2, y: y2, kind: 'barricade', isIntermediate: false };
   }
 
   return null;
@@ -2712,8 +2959,16 @@ export function updateFog(state, onlyTeam = null) {
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-      const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+      const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+      const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit =
         uType?.category === 'recon' ||
         uType?.abilities?.includes('recon_drone') ||
@@ -2731,8 +2986,16 @@ export function updateFog(state, onlyTeam = null) {
       const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
       const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
       const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-      const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-      const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+      const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+      const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+      const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+      const stormPenalty = stormActive
+        ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+        : 0;
+      const effectiveVision = Math.max(
+        ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+        Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+      );
       const isReconUnit = Boolean(hasThermal && isNight);
 
       paintFogClear(
@@ -2744,6 +3007,23 @@ export function updateFog(state, onlyTeam = null) {
         unit,
         isReconUnit
       );
+    }
+
+    // Step 11/12: Active illumination flares clear fog & neutralize dusk/ash-storm penalty within radius 2
+    const activeFlares = Array.isArray(state.flareTiles) ? state.flareTiles : [];
+    const curTurnFog = state.turn || 1;
+    for (let fi = 0; fi < activeFlares.length; fi++) {
+      const fl = activeFlares[fi];
+      if (!fl || fl.team !== team || (fl.expiresTurn ?? (curTurnFog + 1)) <= curTurnFog) continue;
+      const rad = fl.radius ?? (GAME_CONSTANTS.FLARE_RADIUS || 2);
+      for (let dy = -rad; dy <= rad; dy++) {
+        for (let dx = -rad; dx <= rad; dx++) {
+          const nx = fl.x + dx;
+          const ny = fl.y + dy;
+          if (!isInBounds(state, nx, ny)) continue;
+          fogGrid[ny][nx] = 0;
+        }
+      }
     }
 
     // Update enemy concealment in forests/buildings based on enemy stealth vs closest observer
@@ -2775,11 +3055,13 @@ export function updateFog(state, onlyTeam = null) {
       const inSpottedZone = (state.spottedTiles || []).some(
         (s) => s.team === team && manhattanDist(s.x, s.y, enemy.x, enemy.y) <= s.radius
       );
-      if (inSpottedZone) {
+      const inFlareZone = isTileIlluminatedByFlare(state, enemy.x, enemy.y, team);
+      if (inSpottedZone || inFlareZone) {
         enemy.concealedFor[team] = false;
         enemy.ambushRevealed = true;
         enemy.overwatchReady = false;
         enemy.overwatch = false;
+        if (inFlareZone) fogGrid[enemy.y][enemy.x] = 0;
         continue;
       }
 
@@ -2919,8 +3201,16 @@ export function updateFogForMovedUnit(state, unit) {
   const thermalBonus = hasThermal && isLowLight ? (timeDef.thermalVisionBonus || 0) : 0;
   const drillVisionBonus = getUnitDrillPips(unit).firePip ? (DRILL_CONFIG.FIRE_VISION_BONUS || 1) : 0;
   const baseVision = (uType?.vision || 3) + visionBonus + elevBonus + buildingVisionBonus + thermalBonus + drillVisionBonus;
-  const timeVisionMult = hasThermal ? 1.0 : (timeDef.visionMult ?? 1.0);
-  const effectiveVision = Math.max(2, Math.round(baseVision * visionMult * timeVisionMult));
+  const inOwnFlare = isTileIlluminatedByFlare(state, unit.x, unit.y, team);
+  const timeVisionMult = (hasThermal || inOwnFlare) ? 1.0 : (timeDef.visionMult ?? 1.0);
+  const stormActive = state.ashStorm?.phase === 'active' && !inOwnFlare;
+  const stormPenalty = stormActive
+    ? (baseVision >= 6 ? (ASH_STORM_CONFIG.VISION_PENALTY_LONG || 3) : (ASH_STORM_CONFIG.VISION_PENALTY_BASE || 2))
+    : 0;
+  const effectiveVision = Math.max(
+    ASH_STORM_CONFIG.MIN_EFFECTIVE_VISION || 2,
+    Math.round(baseVision * visionMult * timeVisionMult) - stormPenalty
+  );
   const isReconUnit = Boolean(
     uType?.category === 'recon' ||
     uType?.abilities?.includes('recon_drone') ||
@@ -3025,9 +3315,12 @@ export const MapEngine = Object.freeze({
   getMoveCost,
   getStepCost,
   findPath,
+  isInfantry3ApMoveBudgetUnit,
+  getRemainingMoveApBudget,
   getReachableTiles,
   reconstructPathFromReachable,
   isTileSmoked,
+  isTileIlluminatedByFlare,
   isUnitInTacticalContact,
   canWatcherOverwatchTarget,
   isArmorShieldedAt,
@@ -3036,6 +3329,8 @@ export const MapEngine = Object.freeze({
   getOverwatchThreatsForPath,
   hasLos,
   findLosBlocker,
+  computePassageTightness,
+  findFirePenetrationObstacle,
   applyTerrainDamage,
   getSupplyParams,
   getTruckHqDistance,

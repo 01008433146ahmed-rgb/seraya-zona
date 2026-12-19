@@ -1013,7 +1013,7 @@ export function createOpticOverlay(canvas) {
 
     const padX = width * 0.055;
     const padY = height * 0.11;
-    drawTxt('SAT-PASS // LEO-07 SAR+EO', padX, padY);
+    drawTxt('RASSVET // LEO-07 SAR+EO', padX, padY);
     drawTxt(`ALT ${Math.round(altKm)} KM  RES ${resM.toFixed(2)}M/PX`, padX, padY + fs * 1.45);
     const satStatus = revealedTargets > 0
       ? `● CONTACTS: ${revealedTargets}`

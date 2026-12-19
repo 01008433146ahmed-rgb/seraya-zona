@@ -19,7 +19,8 @@ import { CombatSystem } from '../core/combat.js';
 export const HQ_ORDER_COSTS = {
   hq_satellite: 15,
   hq_artillery: 45,
-  hq_missile: 65
+  hq_missile: 65,
+  hq_resupply: 0
 };
 
 export const HQ_SUPPLY_PER_TURN = 0;
@@ -97,6 +98,9 @@ export function isHommHqAllowedInTact(supportId, tactOpts = null) {
 export function canIssueHommHqOrder(state, supportId, tactOpts = null) {
   if (!state || state.activeTeam !== 'player' || state.over) return false;
   if (!isHommHqAllowedInTact(supportId, tactOpts)) return false;
+  if (supportId === 'hq_resupply') {
+    return CombatSystem.canUseHqSupport(state, 'player', supportId);
+  }
   const rec = getHommHqState(state);
   if (rec.ordersLeft < 1) return false;
   const cost = getHqOrderCost(supportId);
@@ -109,6 +113,9 @@ export function canIssueHommHqOrder(state, supportId, tactOpts = null) {
  */
 export function consumeHommHqOrder(state, supportId) {
   const rec = getHommHqState(state);
+  if (supportId === 'hq_resupply') {
+    return { ...rec, spent: 0 };
+  }
   const cost = getHqOrderCost(supportId);
   rec.ordersLeft = Math.max(0, rec.ordersLeft - 1);
   rec.supplyPoints = Math.max(0, rec.supplyPoints - cost);

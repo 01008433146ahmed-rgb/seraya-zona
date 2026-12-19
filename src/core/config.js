@@ -28,6 +28,11 @@ export const GAME_CONSTANTS = Object.freeze({
   SMOKE_AP_COST: 1,
   SMOKE_COOLDOWN: 2,
   SMOKE_RADIUS: 1,
+  SMOKE_DURATION_TURNS: 2,
+  FLARE_AP_COST: 1,
+  FLARE_COOLDOWN: 1,
+  FLARE_RADIUS: 2,
+  FLARE_DURATION_TURNS: 2,
 
   // Tactical Close-Combat & Mobility Rules (Step 1 / 1.5 / 2 Core)
   OVERWATCH_RANGE: 4,
@@ -41,6 +46,11 @@ export const GAME_CONSTANTS = Object.freeze({
   MORTAR_VS_TANK_MAX_DMG: 11,
   MORTAR_VS_APC_MIN_DMG: 18,
   MORTAR_VS_APC_MAX_DMG: 25,
+  ASSAULT_GRENADE_MAX_RANGE: 2,
+  ASSAULT_RPG_MAX_RANGE: 3,
+  ASSAULT_RPG_ARMOR_DAMAGE: 60,
+  ASSAULT_GRENADE_TANK_MIN_DMG: 10,
+  ASSAULT_GRENADE_TANK_MAX_DMG: 14,
   VEHICLE_ROAD_COST: 1,
   VEHICLE_OPEN_COST: 3,
   EW_DOME_RADIUS: 4,
@@ -114,6 +124,16 @@ export const GAME_CONSTANTS = Object.freeze({
 });
 
 export const IDLE_DRESSING_TYPES = Object.freeze(['inf', 'ass', 'fpv', 'fpv_fiber']);
+
+export const ASH_STORM_CONFIG = Object.freeze({
+  CYCLE_TURNS: 5,
+  WARNING_OFFSET: 2,
+  ACTIVE_START: 3,
+  ACTIVE_DURATION: 2,
+  VISION_PENALTY_BASE: 2,
+  VISION_PENALTY_LONG: 3,
+  MIN_EFFECTIVE_VISION: 2
+});
 
 export const DRILL_CONFIG = Object.freeze({
   ACTION_GAIN: 35,
@@ -683,12 +703,17 @@ export const TERRAIN = Object.freeze({
     id: 'urban_block',
     nameKey: 'terrain.urban_block.name',
     descKey: 'terrain.urban_block.desc',
-    cover: 0,
-    moveCost: 99,
-    concealment: 0,
+    cover: 0.55,
+    moveCost: 3,
+    footMoveCost: 3,
+    footClimbMinAp: 2,
+    heavyClimb: true,
+    isHeavyObstacle: true,
+    concealment: 2,
     blocksLos: true,
     vehiclePassable: false,
-    footPassable: false,
+    wheeledPassable: false,
+    footPassable: true,
     navalPassable: false,
     isRoad: false,
     destructible: false,
@@ -705,6 +730,8 @@ export const TERRAIN = Object.freeze({
     descKey: 'terrain.building.desc',
     cover: 0.70,
     moveCost: 2,
+    footMoveCost: 2,
+    isHeavyObstacle: true,
     concealment: 3,
     blocksLos: true,
     vehiclePassable: false,
@@ -726,7 +753,10 @@ export const TERRAIN = Object.freeze({
     bonusKey: 'terrain.ruins.bonus',
     cover: 0.65,
     moveCost: 2,
-    footMoveCost: 1,
+    footMoveCost: 2,
+    footClimbMinAp: 2,
+    heavyClimb: true,
+    isHeavyObstacle: true,
     concealment: 1,
     blocksLos: false,
     vehiclePassable: false,
@@ -741,6 +771,32 @@ export const TERRAIN = Object.freeze({
     baseHeight: 0,
     visionBonus: 0,
     minimapColor: '#4a4a3a'
+  }),
+  barricade: Object.freeze({
+    id: 'barricade',
+    nameKey: 'terrain.barricade.name',
+    descKey: 'terrain.barricade.desc',
+    bonusKey: 'terrain.barricade.bonus',
+    cover: 0.55,
+    moveCost: 2,
+    footMoveCost: 2,
+    footClimbMinAp: 2,
+    heavyClimb: true,
+    isHeavyObstacle: true,
+    concealment: 1,
+    blocksLos: false,
+    vehiclePassable: false,
+    wheeledPassable: false,
+    footPassable: true,
+    navalPassable: false,
+    isRoad: false,
+    destructible: true,
+    hp: 90,
+    degradesTo: 'ruins',
+    mineDamage: 0,
+    baseHeight: 0,
+    visionBonus: 0,
+    minimapColor: '#6b6352'
   }),
   crater: Object.freeze({
     id: 'crater',
@@ -791,7 +847,9 @@ export const TERRAIN = Object.freeze({
     nameKey: 'terrain.bunker.name',
     descKey: 'terrain.bunker.desc',
     cover: 0.65,
-    moveCost: 1,
+    moveCost: 2,
+    footMoveCost: 2,
+    isHeavyObstacle: true,
     concealment: 3,
     blocksLos: true,
     vehiclePassable: false,
@@ -980,7 +1038,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 75,
     ap: 5,
-    range: 2,
+    range: 3,
     minRange: 1,
     damage: 36,
     aoe: 0,
@@ -1064,8 +1122,11 @@ export const UNIT_TYPES = Object.freeze({
     vision: 4,
     chassis: 'uav_crew',
     controlLink: 'radio',
+    fiberOptic: false,
+    ewImmune: false,
+    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 8, stealth: 5 }),
-    ammo: 3,
+    ammo: 1,
     battery: 4,
     warhead: 'top_attack',
     spriteType: 'fpv',
@@ -1089,8 +1150,11 @@ export const UNIT_TYPES = Object.freeze({
     vision: 3,
     chassis: 'uav_crew',
     controlLink: 'fiber_optic',
+    fiberOptic: true,
+    ewImmune: true,
+    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 0, stealth: 7 }),
-    ammo: 2,
+    ammo: 1,
     battery: 3,
     warhead: 'top_attack',
     spriteType: 'fpv_fiber',
@@ -1315,7 +1379,7 @@ export const UNIT_TYPES = Object.freeze({
     faction: 'both',
     category: 'armor',
     cost: 8,
-    hp: 265,
+    hp: 100,
     ap: 5,
     range: 5,
     minRange: 1,
@@ -1678,19 +1742,78 @@ export const HQ_SUPPORT = Object.freeze({
     warhead: 'top_attack',
     actionMode: 'hq_missile',
     ignoresCover: true
+  }),
+  hq_resupply: Object.freeze({
+    id: 'hq_resupply',
+    nameKey: 'hq.hq_resupply.name',
+    descKey: 'hq.hq_resupply.desc',
+    phase: 2,
+    cooldown: 3,
+    initialCooldown: 0,
+    initialCharges: 99,
+    unlimited: true,
+    range: 28,
+    radius: 0,
+    damage: 0,
+    warhead: 'recon',
+    actionMode: 'hq_resupply',
+    targetsAllies: true
   })
 });
 
 export const BAKHMUT_PLAYER_ROSTER = Object.freeze([
-  Object.freeze({ id: 'tnk', n: 2 }),
-  Object.freeze({ id: 'apc', n: 2 }),
-  Object.freeze({ id: 'ass', n: 2 }),
+  Object.freeze({ id: 'ass', n: 3 }),
   Object.freeze({ id: 'inf', n: 2 }),
+  Object.freeze({ id: 'tnk', n: 2 }),
+  Object.freeze({ id: 'apc', n: 1 }),
   Object.freeze({ id: 'mor', n: 2 }),
   Object.freeze({ id: 'fpv', n: 1 }),
-  Object.freeze({ id: 'fpv_fiber', n: 2 }),
-  Object.freeze({ id: 'supply_truck', n: 1 })
+  Object.freeze({ id: 'fpv_fiber', n: 1 }),
+  Object.freeze({ id: 'ew', n: 1 })
 ]);
+
+export const BAKHMUT_AMMO_PROFILE = Object.freeze({
+  ass: Object.freeze({ ammo: null, grenadeAmmo: 2, rpgAmmo: 2 }),
+  inf: Object.freeze({ ammo: null, grenadeAmmo: 2, rpgAmmo: null }),
+  mor: Object.freeze({ ammo: 3 }),
+  tnk: Object.freeze({ ammo: 3 }),
+  apc: Object.freeze({ ammo: 3 }),
+  fpv: Object.freeze({ ammo: 1 }),
+  fpv_fiber: Object.freeze({ ammo: 1 })
+});
+
+export const BAKHMUT_TACTICAL_V2 = Object.freeze({
+  TURN_LIMIT: 12,
+  FRONT_ARMOR_MULT: 0.70,
+  FLANK_ARMOR_MULT: 1.50,
+  REAR_ARMOR_MULT: 1.50,
+  RIFLE_VS_TANK_FRONT_MAX_DMG: 1,
+  TANK_VS_TANK_BASE_DMG: 48,
+  TANK_VS_TANK_FRONT_DMG: 42,
+  FPV_VS_TANK_BASE_DMG: 46,
+  FPV_VS_TANK_FRONT_DMG: 40,
+  FPV_FIBER_VS_TANK_BASE_DMG: 50,
+  FPV_FIBER_VS_TANK_FRONT_DMG: 44,
+  RPG_VS_TANK_BASE_DMG: 48,
+  RPG_VS_TANK_FRONT_DMG: 48,
+  APC_VS_TANK_FRONT_MAX_DMG: 8,
+  APC_VS_INF_OPEN_MULT: 1.38,
+  APC_VS_INF_LIGHT_COVER_MULT: 1.18,
+  APC_VS_INF_HEAVY_COVER_MULT: 0.58,
+  APC_VS_TANK_FRONT_MULT: 0.14,
+  APC_SUPPRESS_AP_PENALTY: 2,
+  TANK_VS_ARMOR_MULT: 1.20,
+  TANK_VS_FORT_MULT: 1.25,
+  RPG_AMBUSH_ARMOR_HP_FRAC: 0.45,
+  RPG_AMBUSH_MAX_RANGE: 3,
+  MORTAR_TELEGRAPH_RADIUS: 1,
+  ZEROED_IN_MIN_TURNS: 2,
+  ZEROED_IN_SCORE_BONUS: 380
+});
+
+export function isBakhmutTacticalV2(state) {
+  return Boolean(state && state.scenarioId === 'bakhmut');
+}
 
 export const OPERATION_DIFFICULTY_IDS = Object.freeze(['advantage', 'parity', 'minority']);
 
@@ -1773,6 +1896,129 @@ export const OPERATION_DIFFICULTIES = Object.freeze({
 
 export function getOperationDifficulty(id) {
   return OPERATION_DIFFICULTIES[id] || OPERATION_DIFFICULTIES.advantage;
+}
+
+export const COMBAT_DIFFICULTY_IDS = Object.freeze(['standard', 'veteran', 'hardcore']);
+
+export const COMBAT_DIFFICULTIES = Object.freeze({
+  standard: Object.freeze({
+    id: 'standard',
+    nameKey: 'cdiff.standard.name',
+    shortKey: 'cdiff.standard.short',
+    descKey: 'cdiff.standard.desc',
+    aiAggression: 1.0,
+    finisherBonusMult: 1.0,
+    focusFireOverride: false,
+    hqCooldownDelta: 0,
+    hqExtraCharges: 0,
+    enemyEwRadiusBonus: 0,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 1.0,
+    antiClumpArtilleryBonus: 180,
+    antiClumpFpvBonus: 90,
+    antiClumpHqBonus: 130,
+    smokeCounterThreshold: 0.35,
+    ewClusterPriority: 1.0,
+    hqMissileThreshold: 100,
+    hqMaxActionsPerTurn: 1
+  }),
+  veteran: Object.freeze({
+    id: 'veteran',
+    nameKey: 'cdiff.veteran.name',
+    shortKey: 'cdiff.veteran.short',
+    descKey: 'cdiff.veteran.desc',
+    aiAggression: 1.28,
+    finisherBonusMult: 1.65,
+    focusFireOverride: true,
+    hqCooldownDelta: -1,
+    hqExtraCharges: 1,
+    enemyEwRadiusBonus: 0,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 1.75,
+    antiClumpArtilleryBonus: 340,
+    antiClumpFpvBonus: 175,
+    antiClumpHqBonus: 260,
+    smokeCounterThreshold: 0.58,
+    ewClusterPriority: 1.6,
+    hqMissileThreshold: 78,
+    hqMaxActionsPerTurn: 1
+  }),
+  hardcore: Object.freeze({
+    id: 'hardcore',
+    nameKey: 'cdiff.hardcore.name',
+    shortKey: 'cdiff.hardcore.short',
+    descKey: 'cdiff.hardcore.desc',
+    aiAggression: 1.55,
+    finisherBonusMult: 2.35,
+    focusFireOverride: true,
+    hqCooldownDelta: -2,
+    hqExtraCharges: 2,
+    enemyEwRadiusBonus: 1,
+    antiClumpMinUnits: 2,
+    antiClumpWeight: 2.5,
+    antiClumpArtilleryBonus: 540,
+    antiClumpFpvBonus: 270,
+    antiClumpHqBonus: 400,
+    smokeCounterThreshold: 0.80,
+    ewClusterPriority: 2.3,
+    hqMissileThreshold: 55,
+    hqMaxActionsPerTurn: 2
+  })
+});
+
+export function getCombatDifficulty(id) {
+  return COMBAT_DIFFICULTIES[id] || COMBAT_DIFFICULTIES.standard;
+}
+
+export const SECONDARY_OBJECTIVE_IDS = Object.freeze(['no_losses', 'blitzkrieg', 'clean_sweep']);
+
+export const SECONDARY_OBJECTIVES = Object.freeze({
+  no_losses: Object.freeze({
+    id: 'no_losses',
+    nameKey: 'secobj.no_losses.name',
+    shortKey: 'secobj.no_losses.short',
+    descKey: 'secobj.no_losses.desc'
+  }),
+  blitzkrieg: Object.freeze({
+    id: 'blitzkrieg',
+    nameKey: 'secobj.blitzkrieg.name',
+    shortKey: 'secobj.blitzkrieg.short',
+    descKey: 'secobj.blitzkrieg.desc',
+    defaultTurnLimit: 10,
+    turnLimitsByScenario: Object.freeze({
+      bakhmut: 10,
+      free_battle: 10,
+      avdiivka: 12,
+      dnipro: 12,
+      mariupol: 12,
+      trench_defense: 10,
+      bridgehead_2026: 12
+    })
+  }),
+  clean_sweep: Object.freeze({
+    id: 'clean_sweep',
+    nameKey: 'secobj.clean_sweep.name',
+    shortKey: 'secobj.clean_sweep.short',
+    descKey: 'secobj.clean_sweep.desc',
+    priorityTypes: Object.freeze(['mor', 'mrl', 'ew', 'rer_station', 'hq_bunker'])
+  })
+});
+
+export function getSecondaryObjectiveDef(id) {
+  return SECONDARY_OBJECTIVES[id] || SECONDARY_OBJECTIVES.no_losses;
+}
+
+export function getDefaultSecondaryObjectiveForScenario(scenarioId) {
+  const map = {
+    bakhmut: 'no_losses',
+    free_battle: 'blitzkrieg',
+    avdiivka: 'clean_sweep',
+    dnipro: 'blitzkrieg',
+    mariupol: 'no_losses',
+    trench_defense: 'clean_sweep',
+    bridgehead_2026: 'blitzkrieg'
+  };
+  return map[scenarioId] || 'no_losses';
 }
 
 export const PROCEDURAL_DEFENSE_PRESETS = Object.freeze([
@@ -1861,7 +2107,16 @@ export const DEFENSE_PRESETS = Object.freeze({
   })
 });
 
-export const FIELD_BENCH_PLAYER_ROSTER = BAKHMUT_PLAYER_ROSTER;
+export const FIELD_BENCH_PLAYER_ROSTER = Object.freeze([
+  Object.freeze({ id: 'tnk', n: 2 }),
+  Object.freeze({ id: 'apc', n: 2 }),
+  Object.freeze({ id: 'ass', n: 2 }),
+  Object.freeze({ id: 'inf', n: 2 }),
+  Object.freeze({ id: 'mor', n: 2 }),
+  Object.freeze({ id: 'fpv', n: 1 }),
+  Object.freeze({ id: 'fpv_fiber', n: 2 }),
+  Object.freeze({ id: 'supply_truck', n: 1 })
+]);
 
 export const FIELD_BENCH_ENEMY_ROSTER = Object.freeze([
   Object.freeze({ id: 'tnk', n: 1 }),
@@ -2001,7 +2256,7 @@ export const SCENARIOS = Object.freeze([
     objKey: 'scenario.bakhmut.obj',
     tipsKey: 'scenario.bakhmut.tips',
     lessonKey: 'scenario.bakhmut.lesson',
-    victoryCondition: Object.freeze({ type: 'eliminate_all' }),
+    victoryCondition: Object.freeze({ type: 'eliminate_all', maxTurns: 12 }),
     supplyHubs: Object.freeze([
       Object.freeze({ team: 'player', x: 9, y: 12, radius: 5 }),
       Object.freeze({ team: 'enemy', x: 9, y: 1, radius: 5 })

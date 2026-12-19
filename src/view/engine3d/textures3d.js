@@ -200,7 +200,7 @@ function buildMaterialTextures512() {
   }
   const armorNorm = bakeNormalTile512(T, hBuf, rBuf, 3.4);
 
-  // ── 2. CONCRETE PANELS, CRACKS, WEATHERED BRICK & WAR DAMAGE SOOT ──
+  // ── 2. CONCRETE PANELS, ARCHITECTURAL JOINTS, EDGE SPALLS & RARE HAIRLINE CRACKS (Step 2b) ──
   const concreteAlbedo = new Uint8Array(T * T * 4);
   for (let y = 0; y < T; y++) {
     const v = y / T;
@@ -208,53 +208,112 @@ function buildMaterialTextures512() {
     for (let x = 0; x < T; x++) {
       const u = x / T;
       const grain = tileFbm(u, v, 32, 3, 307);
+      const micro = tileNoise(u, v, 128, 331);
       const stain = tileFbm(u, v, 6, 3, 353);
-      const drip = tileFbm(u * 4.0, v * 0.5, 8, 2, 389);
+      const drip = tileFbm(u * 6.0, v * 0.5, 8, 2, 389);
+      const peelMask = tileFbm(u, v, 4, 3, 401);
 
       // Prefab Soviet concrete panel joints (128x128 grid -> 100% periodic seamless!)
       const px = x & 127;
       const py = y & 127;
-      const isJointX = px < 3 || px > 125;
-      const isJointY = py < 3 || py > 125 || (py >= 63 && py <= 65);
-      const isJoint = isJointX || isJointY;
-      // Subtle horizontal masonry/formwork ribbing inside concrete panels
+      const distX = px < 64 ? px : 127 - px;
+      const distY = py < 64 ? py : 127 - py;
+      const edgeDist = distX < distY ? distX : distY;
+      const isPrimaryJoint = distX < 2 || distY < 2;
+      const isSubSeam = !isPrimaryJoint && (py === 63 || py === 64);
+      const isJoint = isPrimaryJoint || isSubSeam;
+      // Subtle horizontal formwork ribbing inside concrete panels
       const course = (y & 15) < 2 ? 0.94 : 1.0;
 
-      // Cracks & shell shrapnel pockmarks
-      const crk = Math.abs(tileFbm(u, v, 10, 3, 419) - 0.5);
-      const isCrack = crk < 0.015 && stain > 0.40;
+      // Localized chipped plaster & exposed brick courses STRICTLY along panel seams & corners (no mid-panel blobs!)
+      const nearCorner = distX < 18 && distY < 18;
+      const nearSeam = edgeDist < 10 || Math.abs(py - 64) < 7;
+      const isEdgeBrickChip = !isJoint && (
+        (nearCorner && peelMask > 0.50 && stain > 0.36) ||
+        (nearSeam && peelMask > 0.62 && stain > 0.42)
+      );
+      const brickRow = (y >> 3) & 1;
+      const bx = (x + brickRow * 10) % 20;
+      const by = y & 7;
+      const isMortar = bx < 2 || by < 2;
+      const brickTintNoise = hash2(((x + brickRow * 10) / 20) | 0, y >> 3, 433);
+
+      // Fine localized edge/corner spall chips (no meandering fBm worm loops!)
       const pit = tileNoise(u, v, 48, 461);
-      const isSpall = pit > 0.962;
+      const isSpall = !isJoint && edgeDist < 14 && pit > 0.946;
 
-      // Damp rain streaks & scorch soot darkening below upper joints
+      // Vertical damp rain streaks & rust oxide runoff below horizontal slab joints / sills
       const localPy = py & 63;
-      const waterStain = localPy < 22 && drip > 0.55 ? (1 - localPy / 22) * (drip - 0.55) * 1.55 : 0;
+      const waterStain = localPy < 40 && drip > 0.48 ? (1 - localPy / 40) * (drip - 0.48) * 1.85 : 0;
+      const rustRunoff = localPy < 15 && drip > 0.64 && (px > 18 && px < 110)
+        ? (1 - localPy / 15) * (drip - 0.64) * 2.15
+        : 0;
 
-      let lum = (0.86 + (grain - 0.5) * 0.26 - (stain - 0.5) * 0.22) * course;
-      let r = lum * 1.01, g = lum * 1.00, b = lum * 0.97;
-      let h = 0.54 + (grain - 0.5) * 0.26;
-      let rough = 0.86 + (grain - 0.5) * 0.14;
+      // Subtle recessed dark louver/vent shadow band inside every 2nd panel for architectural depth
+      const isRecessedFrame = (px >= 24 && px <= 44 && py >= 16 && py <= 38) && ((x >> 7) ^ (y >> 7)) & 1;
+      const isFrameEdge = isRecessedFrame && (px <= 26 || px >= 42 || py <= 18 || py >= 36);
 
-      if (isJoint) {
-        r *= 0.42; g *= 0.42; b *= 0.43;
-        h = 0.10;
-        rough = 0.96;
+      // Grounded dark concrete base tone (matches original mean luma without dark worm blotches)
+      let lum = (0.81 + (grain - 0.5) * 0.26 + (micro - 0.5) * 0.08 - (stain - 0.5) * 0.24) * course;
+      let r = lum * 1.00, g = lum * 0.99, b = lum * 0.96;
+      let h = 0.54 + (grain - 0.5) * 0.22 + (micro - 0.5) * 0.05;
+      let rough = 0.87 + (grain - 0.5) * 0.13;
+
+      if (isEdgeBrickChip) {
+        const edgeBoost = peelMask < 0.56 ? 1.06 : 1.0;
+        if (isMortar) {
+          r = 0.40; g = 0.39; b = 0.37;
+          h = 0.28;
+          rough = 0.96;
+        } else {
+          const bt = 0.70 + (brickTintNoise - 0.5) * 0.24;
+          r = clamp01(0.74 * bt * edgeBoost);
+          g = clamp01(0.49 * bt * edgeBoost);
+          b = clamp01(0.40 * bt * edgeBoost);
+          h = 0.44 + (grain - 0.5) * 0.14;
+          rough = 0.91;
+        }
       }
-      if (isCrack) {
-        r *= 0.36; g *= 0.36; b *= 0.37;
-        h = 0.06;
-        rough = 0.98;
+      if (isRecessedFrame) {
+        if (isFrameEdge) {
+          r *= 0.56; g *= 0.54; b *= 0.52;
+          h = 0.70;
+          rough = 0.80;
+        } else {
+          const diagPane = Math.abs((px - 24) - (py - 16)) < 2;
+          r *= diagPane ? 0.44 : 0.22;
+          g *= diagPane ? 0.44 : 0.24;
+          b *= diagPane ? 0.46 : 0.26;
+          h = diagPane ? 0.32 : 0.08;
+          rough = diagPane ? 0.48 : 0.94;
+        }
+      }
+      if (isPrimaryJoint) {
+        r *= 0.46; g *= 0.46; b *= 0.48;
+        h = 0.16;
+        rough = 0.96;
+      } else if (isSubSeam) {
+        r *= 0.66; g *= 0.66; b *= 0.68;
+        h = 0.34;
+        rough = 0.93;
       }
       if (isSpall) {
-        r *= 0.66; g *= 0.64; b *= 0.61;
-        h = 0.22;
+        r *= 0.64; g *= 0.62; b *= 0.60;
+        h = 0.26;
         rough = 0.95;
       }
       if (waterStain > 0.02) {
         const k = clamp01(waterStain);
-        r *= 1 - k * 0.50;
+        r *= 1 - k * 0.52;
         g *= 1 - k * 0.51;
-        b *= 1 - k * 0.52;
+        b *= 1 - k * 0.50;
+        rough = Math.max(0.54, rough - k * 0.20);
+      }
+      if (rustRunoff > 0.02) {
+        const rk = clamp01(rustRunoff);
+        r = r * (1 - rk * 0.42) + 0.50 * rk * 0.42;
+        g = g * (1 - rk * 0.55) + 0.23 * rk * 0.55;
+        b = b * (1 - rk * 0.64) + 0.12 * rk * 0.64;
       }
 
       const idx = (row + x) * 4;
@@ -266,9 +325,51 @@ function buildMaterialTextures512() {
       rBuf[row + x] = rough;
     }
   }
-  const concreteNorm = bakeNormalTile512(T, hBuf, rBuf, 4.4);
 
-  // ── 3. WET FRONTLINE ASPHALT — AGGREGATE, TAR PATCHES, CRACKS & DAMP SHEEN ──
+  // Rare, razor-thin (1 px) straight angular stress micro-cracks anchored strictly at panel joints/corners (0 loops/worms!)
+  const drawHairlineCrack = (x0, y0, dx1, dy1, len1, dx2, dy2, len2) => {
+    const traceSeg = (sx, sy, dx, dy, steps, fadeStart) => {
+      const n = Math.max(1, Math.round(steps));
+      for (let i = 0; i <= n; i++) {
+        const ix = (Math.round(sx + dx * i) & (T - 1));
+        const iy = (Math.round(sy + dy * i) & (T - 1));
+        const pIdx = iy * T + ix;
+        const cIdx = pIdx * 4;
+        const t = i / n;
+        const atten = fadeStart + (1 - fadeStart) * (1 - t);
+        const dark = 1.0 - 0.34 * atten;
+        concreteAlbedo[cIdx]     = clampByte(concreteAlbedo[cIdx] * dark);
+        concreteAlbedo[cIdx + 1] = clampByte(concreteAlbedo[cIdx + 1] * dark);
+        concreteAlbedo[cIdx + 2] = clampByte(concreteAlbedo[cIdx + 2] * (dark + 0.01));
+        hBuf[pIdx] = Math.max(0.10, hBuf[pIdx] - 0.16 * atten);
+        rBuf[pIdx] = Math.min(0.98, rBuf[pIdx] + 0.08 * atten);
+      }
+      return [sx + dx * n, sy + dy * n];
+    };
+    const [mx, my] = traceSeg(x0, y0, dx1, dy1, len1, 0.55);
+    if (len2 > 0) traceSeg(mx, my, dx2, dy2, len2, 0.15);
+  };
+  const hairlineSpecs = [
+    [2, 2, 0.72, 0.69, 16, 0.32, 0.95, 10],
+    [125, 2, -0.68, 0.73, 14, -0.25, 0.97, 9],
+    [130, 64, 0.88, 0.47, 15, 0.45, 0.89, 8],
+    [254, 126, -0.78, -0.62, 13, -0.92, -0.39, 9],
+    [258, 258, 0.62, 0.78, 17, 0.20, 0.98, 10],
+    [382, 192, -0.85, 0.52, 14, -0.35, 0.94, 8],
+    [386, 386, 0.76, 0.65, 15, 0.38, 0.92, 9],
+    [509, 320, -0.74, -0.67, 14, -0.95, -0.31, 8],
+    [44, 38, 0.70, 0.71, 13, 0.25, 0.97, 7],
+    [172, 166, 0.66, 0.75, 12, 0.92, 0.38, 7],
+    [300, 294, 0.78, 0.62, 13, 0.28, 0.96, 8],
+    [428, 422, 0.72, 0.69, 12, 0.90, 0.44, 7]
+  ];
+  for (let hi = 0; hi < hairlineSpecs.length; hi++) {
+    const s = hairlineSpecs[hi];
+    drawHairlineCrack(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
+  }
+  const concreteNorm = bakeNormalTile512(T, hBuf, rBuf, 3.6);
+
+  // ── 3. WET FRONTLINE ASPHALT — SHARP CRACKS, CURB BRICK RUBBLE & GLOSSY RAINWATER PUDDLES (TLoU2 + SH2) ──
   const asphaltAlbedo = new Uint8Array(T * T * 4);
   for (let y = 0; y < T; y++) {
     const v = y / T;
@@ -276,35 +377,63 @@ function buildMaterialTextures512() {
     for (let x = 0; x < T; x++) {
       const u = x / T;
       const grit = tileFbm(u, v, 64, 3, 503);
+      const microGrit = tileNoise(u, v, 128, 521);
       const patch = tileFbm(u, v, 4, 3, 547);
-      const wet = tileFbm(u, v, 6, 3, 593);
-      const crk = Math.abs(tileFbm(u, v, 8, 3, 617) - 0.5);
+      const wet = tileFbm(u, v, 5, 3, 593);
+      const crk1 = Math.abs(tileFbm(u, v, 8, 3, 617) - 0.5);
+      const crk2 = Math.abs(tileFbm(u * 2.0, v * 2.0, 10, 2, 641) - 0.5);
+      const rubbleNoise = tileNoise(u, v, 64, 659);
 
-      let lum = 0.78 + (grit - 0.5) * 0.30;
-      let r = lum * 0.98, g = lum * 0.99, b = lum * 1.02;
-      let h = 0.52 + (grit - 0.5) * 0.34;
-      let rough = 0.78 + (grit - 0.5) * 0.16;
+      let lum = 0.74 + (grit - 0.5) * 0.34 + (microGrit - 0.5) * 0.10;
+      let r = lum * 0.96, g = lum * 0.98, b = lum * 1.03;
+      let h = 0.52 + (grit - 0.5) * 0.36 + (microGrit - 0.5) * 0.08;
+      let rough = 0.80 + (grit - 0.5) * 0.16;
 
-      if (patch > 0.62) {
-        const pk = clamp01((patch - 0.62) * 4.0);
-        r *= 1 - pk * 0.28;
-        g *= 1 - pk * 0.28;
-        b *= 1 - pk * 0.26;
+      // Dark repaired tar patches
+      if (patch > 0.60) {
+        const pk = clamp01((patch - 0.60) * 3.8);
+        r *= 1 - pk * 0.30;
+        g *= 1 - pk * 0.30;
+        b *= 1 - pk * 0.27;
         h += pk * 0.08;
-        rough -= pk * 0.16;
+        rough -= pk * 0.18;
       }
-      if (crk < 0.017) {
-        r *= 0.32; g *= 0.32; b *= 0.33;
-        h = 0.06;
-        rough = 0.95;
+      // Broken brick & concrete rubble scattered near curb edges (u near 0 or 1)
+      const nearCurb = u < 0.13 || u > 0.87;
+      if (nearCurb && rubbleNoise > 0.82 && wet < 0.54) {
+        const isBrickChip = rubbleNoise > 0.91;
+        if (isBrickChip) {
+          r = 0.58; g = 0.34; b = 0.26;
+        } else {
+          r = 0.56; g = 0.54; b = 0.50;
+        }
+        h = 0.74 + (rubbleNoise - 0.82) * 0.9;
+        rough = 0.94;
       }
-      if (wet > 0.58) {
-        const wk = clamp01((wet - 0.58) * 3.2);
-        r *= 1 - wk * 0.22;
-        g *= 1 - wk * 0.21;
-        b *= 1 - wk * 0.18;
-        rough = Math.max(0.14, rough - wk * 0.58);
-        h = h * (1 - wk * 0.6) + 0.45 * (wk * 0.6);
+      // High-contrast branching asphalt cracks
+      if (crk1 < 0.019 || (crk2 < 0.011 && patch < 0.55)) {
+        r *= 0.24; g *= 0.24; b *= 0.26;
+        h = 0.04;
+        rough = 0.96;
+      } else if (crk1 < 0.028) {
+        r *= 1.08; g *= 1.08; b *= 1.06;
+        h += 0.04;
+      }
+      // Glossy rainwater puddles (low roughness 0.07..0.15 + flat water normal -> vivid flashlight & gunfire glints!)
+      if (wet > 0.54) {
+        const wk = clamp01((wet - 0.54) * 3.6);
+        r *= 1 - wk * 0.30;
+        g *= 1 - wk * 0.28;
+        b *= 1 - wk * 0.23;
+        rough = Math.max(0.07, rough - wk * 0.72);
+        h = h * (1 - wk * 0.82) + 0.44 * (wk * 0.82);
+      } else if (wet > 0.48) {
+        // Damp dark halo ringing each rainwater puddle
+        const dk = (wet - 0.48) / 0.06;
+        r *= 1 - dk * 0.14;
+        g *= 1 - dk * 0.14;
+        b *= 1 - dk * 0.12;
+        rough = Math.max(0.32, rough - dk * 0.26);
       }
 
       const idx = (row + x) * 4;
@@ -316,7 +445,7 @@ function buildMaterialTextures512() {
       rBuf[row + x] = rough;
     }
   }
-  const asphaltNorm = bakeNormalTile512(T, hBuf, rBuf, 3.8);
+  const asphaltNorm = bakeNormalTile512(T, hBuf, rBuf, 4.5);
 
   // ── 4. RAW DONBAS SOIL, DEAD AUTUMN STUBBLE, CLUMPS & WET CLAY ──
   const soilAlbedo = new Uint8Array(T * T * 4);
