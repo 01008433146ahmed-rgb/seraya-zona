@@ -11,8 +11,8 @@
 //   dense upward propellant plume + heavy baseplate dust shockwave ring!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=222c';
-import { registerUnit } from './registry.js?v=222c';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223b';
+import { registerUnit } from './registry.js?v=223b';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -25,7 +25,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=222c';
+} from '../scene/geomUtils.js?v=223b';
 
 export function createMortarUnit(materials, ctx) {
   const group = new THREE.Group();
