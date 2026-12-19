@@ -6095,7 +6095,7 @@ button, select {
 
 /* Combat Log ("Журнал боя") */
 #combat-log-wrap {
-  width: 320px;
+  width: 376px;
 }
 .cl-toggle-btn {
   font-size: 13.5px !important;
@@ -11863,7 +11863,7 @@ button, select {
   top: 222px;
   right: auto;
   bottom: auto;
-  width: 320px;
+  width: 376px;
   z-index: 54;
   display: flex;
   flex-direction: column;
@@ -11926,9 +11926,8 @@ button, select {
   font-weight: 700;
   color: #e2e8f0;
   text-transform: uppercase;
-  letter-spacing: 0.07em;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  letter-spacing: 0.05em;
+  flex-shrink: 0;
   white-space: nowrap;
 }
 
@@ -17957,4 +17956,322 @@ button, select {
     height: 19px;
     max-width: 100%;
   }
+}
+
+/* ═══ Stage 2.17b Node 3: Exhausted 0-AP Cards Stay Dimmed Even When Selected + Amber Lit End Turn (ZERO relational pseudo-selectors!) ═══ */
+#hud-6a .hud6a-sq-tile.is-exhausted,
+#hud-6a .hud6a-sq-tile.is-zero-ap,
+#hud-6a .hud6a-sq-tile.is-exhausted.is-selected,
+#hud-6a .hud6a-sq-tile.is-zero-ap.is-selected {
+  background-color: #070A0F !important;
+  border: 1px solid rgba(100, 116, 139, 0.22) !important;
+  box-shadow: none !important;
+  opacity: 1 !important;
+}
+#hud-6a .hud6a-sq-tile.is-exhausted.is-selected,
+#hud-6a .hud6a-sq-tile.is-zero-ap.is-selected {
+  border: 1px solid rgba(245, 185, 66, 0.42) !important;
+}
+#hud-6a .hud6a-sq-tile.is-exhausted::after,
+#hud-6a .hud6a-sq-tile.is-zero-ap::after,
+#hud-6a .hud6a-sq-tile.is-exhausted.is-selected::after,
+#hud-6a .hud6a-sq-tile.is-zero-ap.is-selected::after {
+  display: none !important;
+}
+#hud-6a .hud6a-sq-tile.is-exhausted .hud6a-bp-img,
+#hud-6a .hud6a-sq-tile.is-zero-ap .hud6a-bp-img,
+#hud-6a .hud6a-sq-tile.is-exhausted.is-selected .hud6a-bp-img,
+#hud-6a .hud6a-sq-tile.is-zero-ap.is-selected .hud6a-bp-img {
+  opacity: 0.38 !important;
+  filter: saturate(0.15) brightness(0.62) !important;
+}
+#hud-6a .hud6a-sq-tile.is-exhausted .hud6a-bp-cs,
+#hud-6a .hud6a-sq-tile.is-zero-ap .hud6a-bp-cs,
+#hud-6a .hud6a-sq-tile.is-exhausted.is-selected .hud6a-bp-cs,
+#hud-6a .hud6a-sq-tile.is-zero-ap.is-selected .hud6a-bp-cs {
+  color: #64748B !important;
+  opacity: 0.72 !important;
+}
+#hud-6a .hud6a-sq-tile.is-exhausted .hud6a-bp-hp,
+#hud-6a .hud6a-sq-tile.is-zero-ap .hud6a-bp-hp {
+  opacity: 0.48 !important;
+}
+
+#hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled) {
+  background: rgba(245, 185, 66, 0.20) !important;
+  border: 1.5px solid #F5B942 !important;
+  box-shadow: 0 0 14px rgba(245, 185, 66, 0.30) !important;
+  color: #FFFBEB !important;
+  animation: none !important;
+}
+#hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled) .hud6a-key-cap,
+#hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled) kbd {
+  border-color: rgba(245, 185, 66, 0.72) !important;
+  color: #FEF3C7 !important;
+  background: rgba(245, 185, 66, 0.22) !important;
+}
+#hud-6a #hud6a-end-turn.is-turn-ready:hover:not(:disabled) {
+  background: rgba(245, 185, 66, 0.28) !important;
+  border-color: #FCD34D !important;
+  box-shadow: 0 0 18px rgba(245, 185, 66, 0.42) !important;
+  color: #FFFFFF !important;
+}
+
+/* Stage 2.17b-fix Node 3: Safe-Area clamp for edge-threat markers (strictly clear of top-right controls, minimap & bottom HUD) */
+#hud-6a .hud6a-edge-threat.is-right {
+  top: var(--hud6a-safe-right-y, 56%) !important;
+  right: 12px !important;
+}
+#hud-6a .hud6a-edge-threat.is-left {
+  left: 12px !important;
+}
+#hud-6a .hud6a-edge-threat.is-bottom {
+  bottom: var(--hud6a-safe-bottom, 108px) !important;
+}
+
+/* ═══ Stage 2.19e Node 3.3: Single [V] Toggle (hide duplicate top-right #hud6a-btn-cam; #hud6a-immersion-pill is the unified switcher) ═══ */
+#hud-6a #hud6a-btn-cam {
+  display: none !important;
+}
+
+/* ═══ Stage 2.18b Node 2: Disabled Rear-Support SquadCam Toggle + Tactical Urban Immersion Pill (#hud6a-immersion-pill) ═══ */
+.hud6a-ico-btn.hud6a-cam-toggle.is-disabled,
+.hud6a-ico-btn.hud6a-cam-toggle:disabled {
+  opacity: 0.44;
+  color: #64748B;
+  border-color: rgba(100, 116, 139, 0.22);
+  background: rgba(11, 16, 24, 0.68);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+.hud6a-ico-btn.hud6a-cam-toggle.is-disabled:hover,
+.hud6a-ico-btn.hud6a-cam-toggle:disabled:hover {
+  color: #64748B;
+  border-color: rgba(100, 116, 139, 0.22);
+  background: rgba(11, 16, 24, 0.68);
+}
+
+#hud-6a .hud6a-immersion-pill {
+  position: absolute;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  height: 26px;
+  padding: 0 11px;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  pointer-events: auto;
+  cursor: pointer;
+  z-index: 44;
+  border-radius: 0;
+  border: 1px solid rgba(245, 185, 66, 0.48);
+  background-color: #0B1018;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.07) 1px, transparent 1px);
+  background-size: 8px 8px;
+  color: #F1F5F9;
+  font-family: 'Consolas', 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
+}
+#hud-6a .hud6a-immersion-pill.hidden {
+  display: none !important;
+}
+#hud-6a .hud6a-immersion-pill:hover {
+  border-color: #F5B942;
+  background-color: #111926;
+  color: #FFFFFF;
+}
+#hud-6a .hud6a-immersion-pill.is-active {
+  border-color: #F5B942;
+  background-color: rgba(26, 22, 14, 0.94);
+  color: #FDE68A;
+}
+#hud-6a .hud6a-imm-ico {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #F5B942;
+  flex-shrink: 0;
+}
+#hud-6a .hud6a-imm-lbl {
+  line-height: 1;
+}
+#hud-6a .hud6a-imm-kbd {
+  font-family: 'Consolas', 'JetBrains Mono', monospace;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border: 1px solid rgba(245, 185, 66, 0.55);
+  background: rgba(245, 185, 66, 0.12);
+  color: #FDE68A;
+}
+@media (max-width: 1440px) {
+  #hud-6a .hud6a-immersion-pill {
+    top: 67px;
+    height: 24px;
+    padding: 0 9px;
+    gap: 6px;
+    font-size: 9.8px;
+  }
+  #hud-6a .hud6a-imm-kbd {
+    font-size: 8.4px;
+    padding: 1.5px 3.5px;
+  }
+}
+
+/* Stage 2.19b: Field Resupply ammo badges, Assault vs Infantry & Fiber-Optic UAV-2 badges, CAD left-card blueprints */
+#hud-6a .hud6a-sq-ammo-badge {
+  position: absolute;
+  left: 3px;
+  bottom: 8px;
+  z-index: 4;
+  padding: 1px 3.5px;
+  border-radius: 2px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  line-height: 1.1;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#hud-6a .hud6a-sq-ammo-badge.is-spent {
+  background: rgba(28, 22, 10, 0.92);
+  border: 1px solid rgba(245, 185, 66, 0.82);
+  color: #FDE68A;
+}
+#hud-6a .hud6a-sq-ammo-badge.is-empty {
+  background: rgba(48, 12, 14, 0.94);
+  border: 1px solid rgba(248, 113, 113, 0.88);
+  color: #FCA5A5;
+}
+#hud-6a .hud6a-bp-card.is-fiber-optic .hud6a-bp-cs {
+  color: #67E8F9;
+}
+#hud-6a .hud6a-bp-card.is-assault-class::after {
+  content: '▲';
+  position: absolute;
+  right: 3px;
+  bottom: 8px;
+  z-index: 4;
+  font-size: 7.5px;
+  line-height: 1;
+  color: rgba(226, 232, 240, 0.72);
+  pointer-events: none;
+}
+#hud-6a .hud6a-bp-card.is-resupply-target {
+  border-color: rgba(74, 222, 128, 0.95) !important;
+  box-shadow: 0 0 0 1px rgba(74, 222, 128, 0.55), 0 0 12px rgba(74, 222, 128, 0.35) !important;
+  opacity: 1 !important;
+  filter: none !important;
+}
+#hud-6a .hud6a-bp-card.is-resupply-full {
+  opacity: 0.42 !important;
+  filter: saturate(0.45) !important;
+}
+#hud-6a .hud6a-sq-fiber-badge {
+  position: absolute;
+  left: 3px;
+  top: 17px;
+  z-index: 4;
+  padding: 0.5px 3.5px;
+  border-radius: 2px;
+  font-size: 7.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  line-height: 1.1;
+  background: rgba(8, 36, 52, 0.92);
+  border: 1px solid rgba(56, 189, 248, 0.78);
+  color: #67E8F9;
+  pointer-events: none;
+  white-space: nowrap;
+}
+#hud-6a .hud6a-sq-fiber-badge.hidden {
+  display: none !important;
+}
+/* Stage 2.21 Node 1.1: Fixed 13-slot roster — dead/expended unit cards stay in place with crisp ПУСК / СБИТ / ПОТЕРЯН stamp */
+#hud-6a .hud6a-bp-card.is-dead-slot {
+  opacity: 0.46;
+  border-color: rgba(100, 116, 139, 0.36);
+  background: rgba(10, 14, 20, 0.86);
+  box-shadow: none;
+  filter: grayscale(0.45);
+}
+#hud-6a .hud6a-bp-card.is-dead-slot:hover {
+  opacity: 0.68;
+  border-color: rgba(148, 163, 184, 0.55);
+}
+#hud-6a .hud6a-bp-card.is-dead-slot .hud6a-bp-ap-dot {
+  opacity: 0.25;
+}
+#hud-6a .hud6a-bp-card.is-dead-slot .hud6a-sq-fiber-badge {
+  filter: grayscale(1);
+  opacity: 0.45;
+  background: rgba(51, 65, 85, 0.78);
+  border-color: rgba(148, 163, 184, 0.40);
+  color: #94a3b8;
+}
+#hud-6a .hud6a-sq-dead-stamp {
+  position: absolute;
+  left: 3px;
+  right: 3px;
+  bottom: 7px;
+  z-index: 5;
+  padding: 1px 2px;
+  border-radius: 2px;
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
+  text-align: center;
+  text-transform: uppercase;
+  pointer-events: none;
+}
+#hud-6a .hud6a-sq-dead-stamp.is-expended {
+  background: rgba(30, 41, 59, 0.92);
+  border: 1px solid rgba(217, 155, 58, 0.72);
+  color: #f3c669;
+}
+#hud-6a .hud6a-sq-dead-stamp.is-lost {
+  background: rgba(58, 16, 20, 0.94);
+  border: 1px solid rgba(220, 68, 68, 0.76);
+  color: #fca5a5;
+}
+#hud-6a .hud6a-sq-dead-stamp.hidden {
+  display: none !important;
+}
+#hud-6a .hud6a-wc-cad-img {
+  display: block;
+  width: 126px;
+  height: 46px;
+  min-height: 44px;
+  object-fit: contain;
+  margin: 0 auto;
+  filter: brightness(1.14) contrast(1.08);
+  pointer-events: none;
+  user-select: none;
+}
+#hud-6a .hud6a-wc-cad-img.hidden {
+  display: none !important;
+}
+#hud-6a .hud6a-uc-status-badge {
+  font-size: 8.5px;
+  padding: 1px 5px;
+  line-height: 1.15;
+  margin-bottom: 1px;
+}
+#hud-6a .hud6a-uc-status-badge.is-fiber {
+  border-color: rgba(56, 189, 248, 0.72);
+  background: rgba(8, 34, 48, 0.92);
+  color: #7DD3FC;
 }

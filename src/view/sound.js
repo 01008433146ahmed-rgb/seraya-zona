@@ -4535,6 +4535,7 @@ export class SoundEngine {
       rateJitter: 0.02,
       maxPolyphony: 1
     })) {
+      this._ambushAlarmPlayCount = (this._ambushAlarmPlayCount || 0) + 1;
       return true;
     }
 

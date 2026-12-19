@@ -1122,8 +1122,11 @@ export const UNIT_TYPES = Object.freeze({
     vision: 4,
     chassis: 'uav_crew',
     controlLink: 'radio',
+    fiberOptic: false,
+    ewImmune: false,
+    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 8, stealth: 5 }),
-    ammo: 3,
+    ammo: 1,
     battery: 4,
     warhead: 'top_attack',
     spriteType: 'fpv',
@@ -1147,8 +1150,11 @@ export const UNIT_TYPES = Object.freeze({
     vision: 3,
     chassis: 'uav_crew',
     controlLink: 'fiber_optic',
+    fiberOptic: true,
+    ewImmune: true,
+    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 0, stealth: 7 }),
-    ammo: 2,
+    ammo: 1,
     battery: 3,
     warhead: 'top_attack',
     spriteType: 'fpv_fiber',
@@ -1746,6 +1752,7 @@ export const HQ_SUPPORT = Object.freeze({
     initialCooldown: 0,
     initialCharges: 99,
     unlimited: true,
+    range: 28,
     radius: 0,
     damage: 0,
     warhead: 'recon',
@@ -1771,8 +1778,8 @@ export const BAKHMUT_AMMO_PROFILE = Object.freeze({
   mor: Object.freeze({ ammo: 3 }),
   tnk: Object.freeze({ ammo: 3 }),
   apc: Object.freeze({ ammo: 3 }),
-  fpv: Object.freeze({ ammo: 3 }),
-  fpv_fiber: Object.freeze({ ammo: 2 })
+  fpv: Object.freeze({ ammo: 1 }),
+  fpv_fiber: Object.freeze({ ammo: 1 })
 });
 
 export const BAKHMUT_TACTICAL_V2 = Object.freeze({

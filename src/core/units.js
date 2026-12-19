@@ -402,6 +402,8 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     alive: true,
     hp: maxHp,
     maxHp,
+    fiberOptic: Boolean(uType.fiberOptic || uType.controlLink === 'fiber_optic'),
+    ewImmune: Boolean(uType.ewImmune || uType.controlLink === 'fiber_optic' || uType.abilities?.includes('ew_immune')),
     ap: baseAp,
     maxAp: baseAp,
     ammo: uType.ammo,
@@ -2175,6 +2177,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   const destOcc = getUnitAt(state, tx, ty);
   if (destOcc && destOcc.uid !== unit.uid) return fail('hud.mode_normal');
 
+  const moveBudget = MapEngine.getRemainingMoveApBudget(unit);
+  if (moveBudget <= 0) return fail('click.no_ap_t');
+
   let pathResult = null;
   let precompStepCosts = null;
   if (Array.isArray(pathOverride) && pathOverride.length >= 2) {
@@ -2192,7 +2197,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           validOverride = false;
           break;
         }
-        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y, null, Math.max(0, (unit.ap || 0) - totalOverrideCost));
+        const sc = MapEngine.getStepCost(state, unit, prev.x, prev.y, cur.x, cur.y, null, Math.max(0, moveBudget - totalOverrideCost));
         if (!Number.isFinite(sc)) {
           validOverride = false;
           break;
@@ -2200,19 +2205,24 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
         scArr[pi] = sc;
         totalOverrideCost = Math.round((totalOverrideCost + sc) * 100) / 100;
       }
-      if (validOverride && totalOverrideCost <= unit.ap + 1e-6) {
+      if (validOverride && totalOverrideCost <= moveBudget + 1e-6) {
         pathResult = { reachable: true, cost: totalOverrideCost, path: pathOverride };
         precompStepCosts = scArr;
       }
     }
     if (!pathResult) {
       const fullCheck = MapEngine.findPath(state, unit, tx, ty);
-      if (fullCheck.reachable && fullCheck.cost <= unit.ap + 1e-6) {
+      if (fullCheck.reachable && fullCheck.cost <= moveBudget + 1e-6) {
         pathResult = { reachable: true, cost: fullCheck.cost, path: fullCheck.path };
       }
     }
   } else {
-    pathResult = MapEngine.findPath(state, unit, tx, ty);
+    const foundPath = MapEngine.findPath(state, unit, tx, ty);
+    if (foundPath && foundPath.reachable && foundPath.cost <= moveBudget + 1e-6) {
+      pathResult = foundPath;
+    } else {
+      pathResult = { reachable: false, cost: foundPath?.cost ?? Infinity, path: [] };
+    }
   }
 
   // Turn 1 airborne paradrop fallback when target is unreachable by foot or outside AP
@@ -2251,6 +2261,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
 
   const startAp = unit.ap;
   let apLeft = unit.ap;
+  let moveBudgetLeft = moveBudget;
   const chassis = CHASSIS[uType?.chassis || 'foot'];
   const walkedPath = [];
   let mineTriggered = false;
@@ -2316,15 +2327,16 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       break;
     }
 
-    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y, null, apLeft);
+    const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y, null, moveBudgetLeft);
     const curSharedWithAlly = isTileOccupiedByOther(unit.x, unit.y);
-    if (!curSharedWithAlly && apLeft + 1e-6 < stepCost) {
+    if (!curSharedWithAlly && (apLeft + 1e-6 < stepCost || moveBudgetLeft + 1e-6 < stepCost)) {
       if (overwatchTriggered && !haltReason) {
         haltReason = overwatchFromHidden ? 'ambush' : 'suppressed';
       }
       break;
     }
     apLeft = Math.max(0, Math.round((apLeft - stepCost) * 100) / 100);
+    moveBudgetLeft = Math.max(0, Math.round((moveBudgetLeft - stepCost) * 100) / 100);
 
     const moveDx = step.x - prevX;
     const moveDy = step.y - prevY;
@@ -2504,6 +2516,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           }
           overwatchTriggered = true;
           overwatchDamage += dmg;
+          if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
+            unit.infantryMoveLockedThisTurn = true;
+          }
 
           if (state.stats) {
             state.stats.overwatchShots = (state.stats.overwatchShots || 0) + 1;
@@ -2604,6 +2619,9 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       }
       if (spottedAmbush) {
         haltReason = 'ambush';
+        if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
+          unit.infantryMoveLockedThisTurn = true;
+        }
         break;
       }
     }
@@ -2628,6 +2646,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
   unit.ap = apLeft;
   trimUnusableFractionalAp(state, unit);
   const actualCost = Math.max(0, Math.round((startAp - unit.ap) * 100) / 100);
+  unit.moveApSpentThisTurn = Math.round(((Number(unit.moveApSpentThisTurn) || 0) + actualCost) * 100) / 100;
 
   // Mud thaw bogging roll if surviving unit ended on non-road ground
   if (unit.alive && !killed && !mineTriggered && state.weather === 'mud_thaw') {
@@ -4731,6 +4750,8 @@ export function startTeamTurn(state, team) {
     unit.acted = false;
     unit.attacked = false;
     unit.moved = false;
+    unit.moveApSpentThisTurn = 0;
+    unit.infantryMoveLockedThisTurn = false;
     unit.drilledThisTurn = false;
 
     // UAV / electronic battery drain & recharge

@@ -769,7 +769,9 @@ export function isTargetJammedByEw(state, attacker, tx, ty) {
 
   const unitType = getTypeDef(attacker);
   if (!unitType) return empty;
-  if (unitType.abilities?.includes('ew_immune')) return empty;
+  if (attacker.fiberOptic || attacker.ewImmune || unitType.fiberOptic || unitType.ewImmune || unitType.abilities?.includes('ew_immune')) {
+    return empty;
+  }
 
   const link = CONTROL_LINKS[unitType.controlLink];
   if (!link || link.jamImmune) return empty;
@@ -795,17 +797,28 @@ export function isTargetJammedByEw(state, attacker, tx, ty) {
 
     if (unitType.controlLink === 'radio') {
       if (dTarget <= radius || dAttacker <= radius) {
+        if (attacker.team === 'player') ew.detectedByPlayer = true;
         return { jammed: true, ewUnitId: ownerUid, ewX: ew.x, ewY: ew.y, ewRadius: radius, reasonKey: 'combat.jammed_warning' };
       }
     } else if (unitType.controlLink === 'autonomous') {
       const coreRadius = Math.max(1, Math.floor(radius * 0.45));
       if (dTarget <= coreRadius) {
+        if (attacker.team === 'player') ew.detectedByPlayer = true;
         return { jammed: true, ewUnitId: ownerUid, ewX: ew.x, ewY: ew.y, ewRadius: radius, reasonKey: 'combat.jammed_warning' };
       }
     }
   }
 
   return empty;
+}
+
+/**
+ * Pure check whether a radio-controlled unit is currently standing inside an active enemy EW dome.
+ * Fiber-optic (`fpv_fiber` / `fiberOptic: true`) and crewed units are ALWAYS immune (`jammed: false`).
+ */
+export function isUnitJammedByEnemyEw(state, unit) {
+  if (!state || !unit || !unit.alive) return { jammed: false, ewUnitId: null, reasonKey: null };
+  return isTargetJammedByEw(state, unit, unit.x, unit.y);
 }
 
 /**
@@ -1878,6 +1891,7 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
   attacker.ap = 0;
   attacker.acted = true;
   attacker.didActionThisTurn = true;
+  attacker.infantryMoveLockedThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);
 
   if (state.stats) {
@@ -2448,6 +2462,7 @@ export function resolveRpgWallBreach(state, attacker, tx, ty) {
   attacker.ap = Math.max(0, (attacker.ap || 1) - 1);
   attacker.acted = true;
   attacker.attacked = true;
+  attacker.infantryMoveLockedThisTurn = true;
   if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) > 0) {
     attacker.rpgAmmo = Math.max(0, (attacker.rpgAmmo ?? 0) - 1);
   } else if (typeof attacker.ammo === 'number' && attacker.ammo > 0) {
@@ -4002,6 +4017,7 @@ export function executeSmoke(state, unit, tx, ty) {
   unit.acted = true;
   unit.didActionThisTurn = true;
   unit.smokeCooldown = GAME_CONSTANTS.SMOKE_COOLDOWN || 2;
+  unit.infantryMoveLockedThisTurn = true;
   if (typeof unit.smokeCharges === 'number') {
     unit.smokeCharges = Math.max(0, unit.smokeCharges - 1);
   }
@@ -4416,6 +4432,7 @@ export const CombatSystem = Object.freeze({
   resolvePendingTelegraphs,
   syncArmorFireLanes: UnitManager.syncArmorFireLanes,
   getHqResupplyTargets,
+  isUnitJammedByEnemyEw,
   canUseHqSupport,
   executeHqSupport,
   getUnitRelationships,

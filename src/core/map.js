@@ -1264,7 +1264,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
   // (burns 3 AP normally, or full remaining AP when 2 <= remAp < 3; vehicles remain strictly blocked).
   if (!chassis.isVehicle && terrain.heavyClimb) {
     const minClimb = terrain.footClimbMinAp || 2;
-    const remAp = remApOverride != null ? remApOverride : (unit.ap || 0);
+    const remAp = remApOverride != null ? remApOverride : getRemainingMoveApBudget(unit);
     if (remAp >= minClimb - 1e-4 && remAp < finalCost) {
       finalCost = Math.round(remAp * 100) / 100;
     }
@@ -1407,12 +1407,35 @@ export function findPath(state, unit, tx, ty) {
  * @param {object} unit
  * @returns {Array<{ x: number, y: number, cost: number, path: Array<{ x: number, y: number }> }>}
  */
+/**
+ * Stage 2.22 Node 1: Cumulative 3-AP foot move budget for rifle/assault infantry (`ass`, `inf`).
+ * Allows split movement (1+1+1 or 2+1 up to 3 AP total) while reserving remaining AP for combat/defend.
+ * Armor (`tnk`, `apc`), drones (`fpv`, `fpv_fiber`, `uav`), mortars (`mor`), and rear `ew` keep full `unit.ap`.
+ */
+export function isInfantry3ApMoveBudgetUnit(unit) {
+  return Boolean(unit && (unit.typeId === 'ass' || unit.typeId === 'inf'));
+}
+
+export function getRemainingMoveApBudget(unit) {
+  if (!unit || !unit.alive || unit.status === 'immobilized') return 0;
+  const ap = Math.max(0, Number(unit.ap) || 0);
+  if (ap <= 0) return 0;
+  if (!isInfantry3ApMoveBudgetUnit(unit)) return ap;
+  if (unit.infantryMoveLockedThisTurn || unit.attacked || unit.ambushPosture) {
+    return 0;
+  }
+  const spent = Math.max(0, Number(unit.moveApSpentThisTurn) || 0);
+  return Math.min(ap, Math.max(0, Math.round((3 - spent) * 100) / 100));
+}
+
 export function getReachableTiles(state, unit, opts = null) {
   if (!unit || !unit.alive || unit.status === 'immobilized' || unit.ap <= 0) {
     return [];
   }
   const uType = getUnitType(unit.typeId);
   if (uType?.staticObj) return [];
+  const moveBudget = getRemainingMoveApBudget(unit);
+  if (moveBudget <= 0) return [];
 
   const includePath = opts?.includePath !== false;
   const width = state.width;
@@ -1431,7 +1454,7 @@ export function getReachableTiles(state, unit, opts = null) {
   let qLen = 1;
   qKey[0] = startKey;
   qCost[0] = 0;
-  const maxApLim = unit.ap + 1e-4;
+  const maxApLim = moveBudget + 1e-4;
   const grid = state.grid;
   const elevGrid = state.elevation;
   const chassisId = uType?.chassis || unit.chassis || 'foot';
@@ -1520,7 +1543,7 @@ export function getReachableTiles(state, unit, opts = null) {
             const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) + (tile.hasWreck ? 1 : 0);
             let base = Math.round(rawBase * offroadMult * 100) / 100;
             if (terrain.heavyClimb) {
-              const remAp = unit.ap - curCost;
+              const remAp = moveBudget - curCost;
               const minClimb = terrain.footClimbMinAp || 2;
               if (remAp < minClimb - 1e-4) continue;
               if (remAp < base) base = Math.round(remAp * 100) / 100;
@@ -1562,7 +1585,7 @@ export function getReachableTiles(state, unit, opts = null) {
   const results = [];
   const hasKey = canParadrop ? _reachHasKey : null;
   if (hasKey) hasKey.fill(0, 0, size);
-  const maxStepRad = Math.ceil(unit.ap) + 1;
+  const maxStepRad = Math.ceil(moveBudget) + 1;
   const minGy = Math.max(0, unit.y - maxStepRad);
   const maxGy = Math.min(height - 1, unit.y + maxStepRad);
   const minGx = Math.max(0, unit.x - maxStepRad);
@@ -3292,6 +3315,8 @@ export const MapEngine = Object.freeze({
   getMoveCost,
   getStepCost,
   findPath,
+  isInfantry3ApMoveBudgetUnit,
+  getRemainingMoveApBudget,
   getReachableTiles,
   reconstructPathFromReachable,
   isTileSmoked,

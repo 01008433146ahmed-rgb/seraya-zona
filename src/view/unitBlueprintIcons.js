@@ -6,12 +6,15 @@
 
 export function getRosterBlueprintKind(typeId, classIndex1 = 1, unitMeta = null) {
   const tid = String(typeId || '').toLowerCase();
-  const isEven = (classIndex1 % 2) === 0;
   const metaBlob = unitMeta
     ? `${unitMeta.subType || ''} ${unitMeta.weapon || ''} ${unitMeta.name || ''}`.toLowerCase()
     : '';
-  if (tid === 'ass' || tid === 'inf' || tid === 'par' || tid === 'eng' || tid === 'sni' || tid === 'atg' || tid === 'infantry' || tid === 'assault') {
-    return isEven ? 'ass_kneel' : 'ass_stand';
+  // Stage 2.19b Node 3.1: Strict class-locked silhouettes (0 index/uid alternation!):
+  //   - Assault (`ass` / `assault`, ШТ-1..3) ALWAYS gets dynamic assault stance (`ass_stand`).
+  //   - Line Infantry (`inf` / `infantry` / `par` / `eng` / `sni` / `atg`, ПХ-1..2) ALWAYS gets kneeling rifleman (`ass_kneel`).
+  if (tid === 'ass' || tid === 'assault') return 'ass_stand';
+  if (tid === 'inf' || tid === 'infantry' || tid === 'par' || tid === 'eng' || tid === 'sni' || tid === 'atg') {
+    return 'ass_kneel';
   }
   if (tid === 'tnk' || tid === 'tank' || tid === 'mbt') return 'tnk';
   if (tid === 'apc' || tid === 'ifv' || tid === 'btr' || tid === 'supply_truck' || tid === 'tec' || tid === 'technical') return 'apc';
@@ -33,7 +36,7 @@ export function getRosterBlueprintKind(typeId, classIndex1 = 1, unitMeta = null)
   }
   if (tid === 'rec' || tid === 'uav' || tid === 'uav_recon' || tid === 'drone_recon') return 'uav_wing';
   if (tid === 'ew' || tid === 'rer_station' || tid === 'jammer') return 'ew';
-  return isEven ? 'ass_kneel' : 'ass_stand';
+  return 'ass_kneel';
 }
 
 export function getRosterBlueprintSpriteUrl(typeId, classIndex1 = 1, unitMeta = null) {

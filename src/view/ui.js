@@ -371,6 +371,11 @@ export class UIManager {
     return active;
   }
 
+  _isBlockedSpamToastText(text) {
+    if (!text) return false;
+    return /выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)|включена\s+рэб|купол\s+рэб|ew\s+(?:dome|active|enabled|on)|радиус\s+\d+\s*кл|нажмите\s+на\s+юнита\s+в\s+здании|click\s+(?:the\s+)?unit\s+in\s+(?:the\s+)?building|unit\s+in\s+building/i.test(String(text));
+  }
+
   /**
    * Stage 4: Warm human encouragement toast after successful actions in Simple UI mode!
    */
@@ -378,7 +383,7 @@ export class UIManager {
     const el = this._el('praise-toast');
     const icoEl = this._el('praise-ico');
     const txtEl = this._el('praise-txt');
-    if (!el || !txtEl || !text) return;
+    if (!el || !txtEl || !text || this._isBlockedSpamToastText(text)) return;
     this.dismissCompetingBanners('praise-toast');
     if (icoEl) icoEl.textContent = icon;
     txtEl.textContent = text;
@@ -567,14 +572,16 @@ export class UIManager {
   showClickFeedback(_screenX, _screenY, title, advice = '', tone = 'warn', durationMs = 2100) {
     const toast = this._el('click-feedback-toast');
     if (!toast) return;
-    // Suppress noisy legacy "squad already completed task this turn" banner while keeping genuine denial & tactical alerts visible below compass!
-    if (/выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(String(title || ''))) {
+    // Stage 2.21 Node 1.3: Hard low-level DOM-sink filter blocking EW radius & "unit in building" spam toasts!
+    if (this._isBlockedSpamToastText(title) || this._isBlockedSpamToastText(advice)) {
       toast.classList.add('hidden');
       return;
     }
     const wrap = this._el('cv-wrap');
     if (!wrap) return;
-    const nextKey = `${tone}|${title || ''}|${advice || ''}`;
+    const isTutorialToast = Boolean(this._lastState?.scenario?.isTutorial);
+    const effAdvice = isTutorialToast ? (advice || '') : '';
+    const nextKey = `${tone}|${title || ''}|${effAdvice}`;
     // Single-banner coordinator: dismiss competing toasts/radio banners, top hover-warn-pill AND temporarily pause #mode-banner
     // so STRICTLY AT MOST ONE top notification banner is ever visible in y < 260px (`maxConcurrentTopBanners === 1`)!
     this.dismissCompetingBanners('click-feedback-toast');
@@ -616,12 +623,13 @@ export class UIManager {
     const advEl = this._el('cft-advice');
     if (titleEl) titleEl.textContent = title || '';
     if (advEl) {
-      advEl.textContent = advice || '';
-      advEl.classList.toggle('hidden', !advice);
+      advEl.textContent = effAdvice;
+      advEl.classList.toggle('hidden', !effAdvice);
     }
     const modeBannerOpen = Boolean(
       !this._el('mode-banner')?.classList.contains('hidden') ||
-      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden')
+      !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden') ||
+      !this._el('hud6a-immersion-pill')?.classList.contains('hidden')
     );
     toast.className = modeBannerOpen ? `tone-${tone} is-below-mode-banner` : `tone-${tone}`;
     toast.classList.remove('hidden');
@@ -653,7 +661,7 @@ export class UIManager {
           .replace(/\s*[\(\[]\s*\d+\s*,\s*\d+\s*[\)\]]/g, '')
           .trim();
     if (!clean) return false;
-    if (/выполнил\s+задачу|already\s+(?:acted|completed|finished|spent)/i.test(clean)) {
+    if (this._isBlockedSpamToastText(clean)) {
       return false;
     }
     const tone = severity === 'intercept' || severity === 'info' ? 'info' : severity === 'warn' ? 'warn' : 'danger';
@@ -681,6 +689,15 @@ export class UIManager {
       hasYellowTriangle: false
     });
     const cleanText = text ? String(text).replace(/⚠/g, '').trim() : '';
+    if (this._isBlockedSpamToastText(cleanText)) {
+      if (this._hoverPillLastSig !== 'hidden') {
+        pill.classList.add('hidden');
+        this._hoverPillLastSig = 'hidden';
+        st.visible = false;
+        st.text = '';
+      }
+      return;
+    }
     const dangerIcon = Boolean(opts?.dangerIcon);
     const competingTopBannerVisible = Boolean(
       !this._el('click-feedback-toast')?.classList.contains('hidden') ||
@@ -3099,7 +3116,9 @@ export class UIManager {
       if (!squadHudOnFast && uiState) uiState.squadRosterOpen = false;
       gameScreen.classList.toggle('squad-cam-mode', squadHudOnFast);
       gameScreen.classList.toggle('squad-roster-open', Boolean(squadHudOnFast && uiState.squadRosterOpen));
-      this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinthFast);
+      const scUnitFast = state?.units?.find((x) => x && x.alive && x.uid === (uiState?.squadCamUnitId ?? state?.selectedUnitId));
+      const isUavVigFast = Boolean(scUnitFast && ['uav', 'rec', 'fpv', 'fpv_fiber', 'bmb', 'hel', 'aid'].includes(scUnitFast.typeId));
+      this.setSquadCamVignette(Boolean(uiState.squadCamActive && !isUavVigFast), Boolean(inLabyrinthFast && !isUavVigFast));
       const modeBannerFast = this._el('mode-banner');
       if (modeBannerFast) {
         const clickToastOpenFast = Boolean(!this._el('click-feedback-toast')?.classList.contains('hidden'));
@@ -3496,7 +3515,9 @@ export class UIManager {
       gsSquadEl.classList.toggle('squad-cam-mode', squadHudOn);
       gsSquadEl.classList.toggle('squad-roster-open', Boolean(squadHudOn && uiState.squadRosterOpen));
     }
-    this.setSquadCamVignette(Boolean(uiState.squadCamActive), inLabyrinth);
+    const scUnitVig = state?.units?.find((x) => x && x.alive && x.uid === (uiState?.squadCamUnitId ?? state?.selectedUnitId));
+    const isUavVig = Boolean(scUnitVig && ['uav', 'rec', 'fpv', 'fpv_fiber', 'bmb', 'hel', 'aid'].includes(scUnitVig.typeId));
+    this.setSquadCamVignette(Boolean(uiState.squadCamActive && !isUavVig), Boolean(inLabyrinth && !isUavVig));
     this._renderSquadTopLeftCorner(state, uiState);
     this._renderAssaultWeaponDock(state, uiState);
     this._renderSquadHqBeacon(state, uiState);
@@ -4280,7 +4301,73 @@ export class UIManager {
     }
   }
 
+  _getEdgeThreatSafeArea(force = false) {
+    if (typeof window === 'undefined' || typeof document === 'undefined') {
+      return { top: 64, bottom: 600, left: 12, right: 1268, minimapLeft: 1080, minimapBottom: 220 };
+    }
+    const vw = window.innerWidth || 1920;
+    const vh = window.innerHeight || 1080;
+    const mmEl = this._el('hud6a-minimap');
+    const mmVis = Boolean(mmEl && !mmEl.classList.contains('hidden'));
+    const cache = this._edgeThreatSafeAreaCache;
+    if (!force && cache && cache.vw === vw && cache.vh === vh && cache.mmVis === mmVis) {
+      return cache;
+    }
+    let topSafe = 58;
+    let bottomSafe = vh - 104;
+    let minimapLeft = vw - 12;
+    let minimapBottom = topSafe;
+    const topIds = ['hud6a-top-bar', 'hud6a-tr'];
+    for (let i = 0; i < topIds.length; i++) {
+      const el = this._el(topIds[i]);
+      if (!el || el.classList.contains('hidden')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.bottom + 10 > topSafe) {
+        topSafe = Math.ceil(r.bottom + 10);
+      }
+    }
+    if (mmVis && mmEl) {
+      const mr = mmEl.getBoundingClientRect();
+      if (mr.width > 0 && mr.height > 0) {
+        minimapLeft = Math.floor(mr.left - 10);
+        minimapBottom = Math.ceil(mr.bottom + 10);
+      }
+    }
+    const botIds = ['hud6a-bc', 'hud6a-br'];
+    for (let i = 0; i < botIds.length; i++) {
+      const el = this._el(botIds[i]);
+      if (!el || el.classList.contains('hidden')) continue;
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && r.top > 120 && r.top - 10 < bottomSafe) {
+        bottomSafe = Math.floor(r.top - 10);
+      }
+    }
+    const area = {
+      vw,
+      vh,
+      mmVis,
+      top: topSafe,
+      bottom: Math.max(topSafe + 48, bottomSafe),
+      left: 12,
+      right: Math.max(80, vw - 12),
+      minimapLeft,
+      minimapBottom
+    };
+    this._edgeThreatSafeAreaCache = area;
+    // Push safe-area CSS custom properties onto #hud-6a once per resize / minimap toggle (0 per-frame layout thrashing!)
+    const rootEl = this._el('hud-6a');
+    if (rootEl) {
+      rootEl.style.setProperty('--hud6a-safe-top', `${area.top}px`);
+      rootEl.style.setProperty('--hud6a-safe-bottom', `${Math.max(12, vh - area.bottom)}px`);
+      rootEl.style.setProperty('--hud6a-safe-right-y', `${Math.max(area.minimapBottom + 18, Math.round((area.top + area.bottom) * 0.5))}px`);
+    }
+    return area;
+  }
+
   syncHud6aEdgeThreats(state, uiState = {}, renderer3d = null, nowMs = (typeof performance !== 'undefined' ? performance.now() : Date.now())) {
+    if (typeof window !== 'undefined' && (!this._edgeThreatSafeAreaCache || this._edgeThreatSafeAreaCache.vw !== window.innerWidth || this._edgeThreatSafeAreaCache.vh !== window.innerHeight)) {
+      this._getEdgeThreatSafeArea(true);
+    }
     if (!this._hasActiveOffscreenThreat) {
       if (this._edgeThreatSig && this._edgeThreatSig !== 'empty') {
         this._edgeThreatSig = 'empty';
@@ -5177,17 +5264,51 @@ export class UIManager {
       }
     }
 
+    // Resolve active player unit first so Top-Right SquadCam lock & Urban Immersion Pill reflect live unit capability
+    let sel = getSelectedUnit(state);
+    if (sel && sel.alive && sel.team === 'player') {
+      this._lastSelectedPlayerUid = sel.uid;
+    } else {
+      sel = (this._lastSelectedPlayerUid != null
+        ? allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.uid === this._lastSelectedPlayerUid && pu.embarkedInId == null)
+        : null) ||
+        allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) ||
+        null;
+    }
+    const isRearSupportNoSq = Boolean(
+      !sel ||
+      sel.typeId === 'ew' ||
+      sel.typeId === 'rer_station' ||
+      sel.typeId === 'mor' ||
+      sel.typeId === 'mortar' ||
+      sel.typeId === 'mrl' ||
+      sel.typeId === 'mlrs' ||
+      sel.typeId === 'art' ||
+      sel.typeId === 'supply_truck' ||
+      sel.typeId === 'hq_bunker' ||
+      sel.typeId === 'fpv' ||
+      sel.typeId === 'fpv_fiber' ||
+      sel.typeId === 'uav' ||
+      sel.typeId === 'rec' ||
+      getUnitType(sel.typeId)?.staticObj
+    );
+
     // 2. Top-Right: monochrome 1px buttons (Weather, Camera, Cutaway, Sound, Menu)
     this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
     const sqOn = Boolean(uiState?.squadCamActive);
+    const camDisabled = Boolean(isRearSupportNoSq && !sqOn);
     const cutOn = Boolean(uiState?.globalCutawayActive || uiState?.buildingCutawayMode === 'always_low' || uiState?.roofCutMode === 'always_low');
-    const trSig = `${lang}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}`;
+    const trSig = `${lang}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${camDisabled ? 1 : 0}`;
     if (trSig !== this._lastHud6aTrSig) {
       this._lastHud6aTrSig = trSig;
       const camBtn = this._el('hud6a-btn-cam');
       if (camBtn) {
-        camBtn.classList.toggle('is-active', sqOn);
-        camBtn.setAttribute('aria-pressed', sqOn ? 'true' : 'false');
+        camBtn.dataset.role = 'hud6a-btn-squadcam';
+        camBtn.disabled = camDisabled;
+        camBtn.classList.toggle('is-disabled', camDisabled);
+        camBtn.setAttribute('aria-disabled', camDisabled ? 'true' : 'false');
+        camBtn.classList.toggle('is-active', sqOn && !camDisabled);
+        camBtn.setAttribute('aria-pressed', sqOn && !camDisabled ? 'true' : 'false');
         const camLbl = this._el('hud6a-btn-cam-lbl');
         if (camLbl) {
           camLbl.textContent = t(lang, sqOn ? 'hud6a.cam_to_overview_lbl' : 'hud6a.cam_to_squad_lbl');
@@ -5218,16 +5339,72 @@ export class UIManager {
     }
     this._syncHud6aSoundBtn(lang);
 
-    // Resolve active player unit (keep selected even when 0 AP or during AI turn so bottom HUD never shifts!)
-    let sel = getSelectedUnit(state);
-    if (sel && sel.alive && sel.team === 'player') {
-      this._lastSelectedPlayerUid = sel.uid;
-    } else {
-      sel = (this._lastSelectedPlayerUid != null
-        ? allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.uid === this._lastSelectedPlayerUid && pu.embarkedInId == null)
-        : null) ||
-        allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && pu.embarkedInId == null && !getUnitType(pu.typeId)?.staticObj) ||
-        null;
+    // 2b. Stage 2.19e Node 3.3: Unified Single Tactical `[V]` Toggle Pill (`#hud6a-immersion-pill`) cleanly below #hud6a-compass.
+    // Shown for ALL mobile combat units (`!isRearSupportNoSq`: ШТ/ПХ/ТНК/БТР/БПЛА) across the entire map; hidden for rear-support РЭБ/МН.
+    const inUrbanQuarterNow = Boolean(sel && !isRearSupportNoSq);
+    const showImmersionPill = Boolean(
+      !state.over &&
+      state.activeTeam === 'player' &&
+      !uiState?.aiRunning &&
+      !uiState?.cinemaDemoActive &&
+      !uiState?.flyoverActive &&
+      (state.activeActionMode || 'normal') === 'normal' &&
+      inUrbanQuarterNow
+    );
+    const immSig = `${lang}|${showImmersionPill ? 1 : 0}|${sqOn ? 1 : 0}`;
+    if (immSig !== this._lastHud6aImmPillSig) {
+      this._lastHud6aImmPillSig = immSig;
+      let immBtn = this._el('hud6a-immersion-pill');
+      if (!immBtn && showImmersionPill) {
+        const hudLayer = this._el('hud-6a');
+        if (hudLayer && typeof document !== 'undefined') {
+          immBtn = document.createElement('button');
+          immBtn.id = 'hud6a-immersion-pill';
+          immBtn.type = 'button';
+          immBtn.className = 'hud6a-immersion-pill hidden';
+          immBtn.innerHTML =
+            '<span class="hud6a-imm-ico" aria-hidden="true">' +
+              '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round">' +
+                '<circle cx="8" cy="8" r="4.6"/><circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>' +
+                '<line x1="8" y1="1.1" x2="8" y2="3.1"/><line x1="8" y1="12.9" x2="8" y2="14.9"/>' +
+                '<line x1="1.1" y1="8" x2="3.1" y2="8"/><line x1="12.9" y1="8" x2="14.9" y2="8"/>' +
+              '</svg>' +
+            '</span>' +
+            '<span id="hud6a-immersion-pill-lbl" class="hud6a-imm-lbl"></span>' +
+            '<kbd class="hud6a-imm-kbd">V</kbd>';
+          immBtn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            immBtn.blur?.();
+            this.handlers.onUiClick?.();
+            this.handlers.onToggleSquadCam?.();
+          });
+          hudLayer.appendChild(immBtn);
+          this._elCache?.set?.('hud6a-immersion-pill', immBtn);
+        }
+      }
+      if (immBtn) {
+        immBtn.classList.toggle('hidden', !showImmersionPill);
+        immBtn.classList.toggle('is-active', sqOn);
+        immBtn.setAttribute('aria-pressed', sqOn ? 'true' : 'false');
+        if (showImmersionPill) {
+          const immLbl = this._el('hud6a-immersion-pill-lbl') || immBtn.querySelector('.hud6a-imm-lbl');
+          const wantLbl = t(lang, sqOn ? 'hud6a.cam_to_overview_lbl' : 'cam3d.squad_cam_btn');
+          if (immLbl && immLbl.textContent !== wantLbl) immLbl.textContent = wantLbl;
+          const wantTip = t(lang, sqOn ? 'hud6a.cam_to_overview_tip' : 'hud6a.cam_to_squad_tip');
+          immBtn.setAttribute('title', wantTip);
+          immBtn.setAttribute('aria-label', wantTip);
+        }
+      }
+      const cftOpen = this._el('click-feedback-toast');
+      if (cftOpen && !cftOpen.classList.contains('hidden')) {
+        const stackBelow = Boolean(
+          showImmersionPill ||
+          !this._el('mode-banner')?.classList.contains('hidden') ||
+          !this._el('hud6a-enemy-turn-banner')?.classList.contains('hidden')
+        );
+        cftOpen.classList.toggle('is-below-mode-banner', stackBelow);
+      }
     }
 
     // 3. Bottom-Center Compact Squad Icon Strip (replaces tall left sheet in Overview; in SquadCam filtered to sel + allies <= 5 tiles)
@@ -5264,7 +5441,8 @@ export class UIManager {
       const mobileSquads = [];
       for (let i = 0; i < allUnits.length; i++) {
         const pu = allUnits[i];
-        if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        // Stage 2.21 Node 1.1: Keep ALL starting mobile player units (fixed 13 slots on bakhmut) in the roster even after loss/FPV launch!
+        if (!pu || pu.team !== 'player' || pu.embarkedInId != null) continue;
         const pDef = getUnitType(pu.typeId);
         if (pDef?.staticObj) continue;
         mobileSquads.push({ u: pu, def: pDef, idx1: 0 });
@@ -5292,29 +5470,10 @@ export class UIManager {
         mobileSquads[i].csTotal = csTotals.get(csKey) || 1;
       }
       const inSqCamStrip = Boolean(uiState?.squadCamActive);
+      // Stage 2.18a Node 3.1: Show ALL alive player units in `#hud6a-squad-strip` in SquadCam in the exact same full composition
+      // and fixed order as Overview (`squadCamRosterCardsCount === overviewRosterCardsCount === 13`, 0 proximity truncation!)
       let shown = mobileSquads;
-      if (inSqCamStrip && sel) {
-        // Stage 2.15a Node 1: In SquadCam keep selected squad + ONLY close-range frontline combat neighbors (Chebyshev <= 3),
-        // strictly excluding rear fire-support/EW/UAV crews (mor, art, mrl, ew, uav, fpv, etc.) unless selected directly.
-        const REAR_SUPPORT_SET = new Set(['mor', 'mrl', 'art', 'ew', 'rer_station', 'uav', 'fpv', 'fpv_fiber', 'rec', 'bmb', 'aid', 'supply_truck']);
-        const maxSqCards = 4;
-        const pickedSet = new Set([sel.uid]);
-        const others = [];
-        for (let oi = 0; oi < mobileSquads.length; oi++) {
-          const item = mobileSquads[oi];
-          if (item.u.uid === sel.uid) continue;
-          if (REAR_SUPPORT_SET.has(String(item.u.typeId || '').toLowerCase())) continue;
-          const chebD = Math.max(Math.abs(item.u.x - sel.x), Math.abs(item.u.y - sel.y));
-          if (chebD > 3) continue;
-          const zeroApPen = Math.floor((item.u.ap || 0) + 1e-6) > 0 ? 0 : 1;
-          others.push({ item, chebD, zeroApPen });
-        }
-        others.sort((a, b) => (a.chebD - b.chebD) || (a.zeroApPen - b.zeroApPen) || (a.item.idx1 - b.item.idx1));
-        for (let pi = 0; pi < others.length && pickedSet.size < maxSqCards; pi++) {
-          pickedSet.add(others[pi].item.u.uid);
-        }
-        shown = mobileSquads.filter(({ u }) => pickedSet.has(u.uid));
-      } else if (shown.length > 14) {
+      if (shown.length > 14) {
         // Keep selected squad guaranteed visible within the compact 14-icon baseline strip
         const selIdx = sel ? shown.findIndex(({ u }) => u.uid === sel.uid) : -1;
         if (selIdx >= 14) {
@@ -5326,9 +5485,27 @@ export class UIManager {
       const selUid = sel ? sel.uid : -1;
       const isHqModeRoster = Boolean(state.activeActionMode && state.activeActionMode.startsWith('hq_'));
       const isResupplyArm = state.activeActionMode === 'hq_resupply';
-      const hqBaseRoster = isResupplyArm
-        ? allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && (pu.typeId === 'hq_bunker' || getUnitType(pu.typeId)?.isHq))
-        : null;
+      const computeCardAmmoState = (u) => {
+        if (!u || !u.alive) return { spent: false, empty: false, label: '' };
+        const hasMain = u.maxAmmo != null && u.maxAmmo > 0;
+        const hasGren = u.maxGrenadeAmmo != null && u.maxGrenadeAmmo > 0;
+        const hasRpg = u.maxRpgAmmo != null && u.maxRpgAmmo > 0;
+        const mainCur = hasMain ? Math.max(0, Math.round(u.ammo ?? 0)) : null;
+        const grenCur = hasGren ? Math.max(0, Math.round(u.grenadeAmmo ?? 0)) : null;
+        const rpgCur = hasRpg ? Math.max(0, Math.round(u.rpgAmmo ?? 0)) : null;
+        const mainSpent = hasMain && mainCur < u.maxAmmo;
+        const specSpent = (hasGren && grenCur < u.maxGrenadeAmmo) || (hasRpg && rpgCur < u.maxRpgAmmo);
+        if (!mainSpent && !specSpent) return { spent: false, empty: false, label: '' };
+        const ammoShort = t(lang, 'hud6a.ammo_short');
+        const ammoEmpty = t(lang, 'hud6a.ammo_empty');
+        if (hasMain) {
+          if (mainCur <= 0) return { spent: true, empty: true, label: ammoEmpty };
+          return { spent: true, empty: false, label: `${ammoShort} ${mainCur}/${u.maxAmmo}` };
+        }
+        const allSpecEmpty = (!hasGren || grenCur <= 0) && (!hasRpg || rpgCur <= 0);
+        if (allSpecEmpty) return { spent: true, empty: true, label: ammoEmpty };
+        return { spent: true, empty: false, label: ammoShort };
+      };
       const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isHqModeRoster ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
         const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
@@ -5336,9 +5513,11 @@ export class UIManager {
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
         const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
-        const inSupZone = !hqBaseRoster || Math.hypot(u.x - hqBaseRoster.x, u.y - hqBaseRoster.y) <= 4.05;
-        const supCandF = isResupplyArm && inSupZone && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${supCandF}`;
+        // Stage 2.19b Node 2.1: Full-map field ПОДВОЗ БК (no 4-tile HQ tether!)
+        const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
+        const aSt = computeCardAmmoState(u);
+        const deadKind = (!u.alive || cHp <= 0) ? (u._expendedBySelfFpv ? 1 : (def?.category === 'drone' ? 2 : 3)) : 0;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${supCandF}:${aSt.label}:${deadKind}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -5384,36 +5563,56 @@ export class UIManager {
         }
         for (let i = 0; i < shown.length; i++) {
           const { u, def, idx1, csKey, csIdx1, csTotal } = shown[i];
-          const isSel = u.uid === selUid;
           const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
           const visCardHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
           const cHp = Math.max(0, Math.round(Number.isFinite(visCardHp) ? visCardHp : (u.hp ?? 0)));
           const hpPct = Math.max(0, Math.min(100, Math.round((cHp / mHp) * 100)));
-          const isWounded = hpPct < 80;
+          const isDeadCard = Boolean(!u.alive || cHp <= 0);
+          const isDroneCard = Boolean(def?.category === 'drone' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'uav' || u.typeId === 'rec' || u.typeId === 'bmb');
+          const deadStatusKey = isDeadCard ? (u._expendedBySelfFpv ? 'expended' : (isDroneCard ? 'shot_down' : 'lost')) : '';
+          const deadStampTxt = deadStatusKey === 'expended'
+            ? (lang === 'en' ? 'LAUNCH' : 'ПУСК')
+            : deadStatusKey === 'shot_down'
+              ? (lang === 'en' ? 'DOWN' : 'СБИТ')
+              : deadStatusKey === 'lost'
+                ? (lang === 'en' ? 'LOST' : 'ПОТЕРЯН')
+                : '';
+          const isSel = !isDeadCard && u.uid === selUid;
+          const effHpPct = isDeadCard ? 0 : hpPct;
+          const isWounded = !isDeadCard && effHpPct < 80;
           const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
-          const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
-          const isZeroAp = cAp <= 0;
-          const isDefending = Boolean(u.entrenched || uiState?.heldUnitIds?.has?.(u.uid));
-          const inSupZoneCard = !hqBaseRoster || Math.hypot(u.x - hqBaseRoster.x, u.y - hqBaseRoster.y) <= 4.05;
-          const isResupplyCand = Boolean(isResupplyArm && inSupZoneCard && UnitManager.unitNeedsAmmoResupply?.(u));
+          const cAp = isDeadCard ? 0 : Math.max(0, Math.floor((u.ap || 0) + 1e-6));
+          const isZeroAp = isDeadCard || cAp <= 0;
+          const isOutOfBatCard = Boolean(!isDeadCard && u.maxBattery != null && u.maxBattery > 0 && (u.battery ?? 0) <= 0);
+          const isExhaustedCard = Boolean(isDeadCard || isZeroAp || isOutOfBatCard);
+          const isDefending = Boolean(!isDeadCard && (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)));
+          const isResupplyCand = Boolean(!isDeadCard && isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u));
+          const isResupplyFullMuted = Boolean(!isDeadCard && isResupplyArm && !isResupplyCand);
+          const ammoSt = isDeadCard ? { spent: false, empty: false, label: '' } : computeCardAmmoState(u);
+          const isFiberDroneCard = Boolean(u.fiberOptic || u.typeId === 'fpv_fiber');
+          const isAssaultClassCard = u.typeId === 'ass';
           const shortRole = roleLabelFor(u);
           const csPrefix = t(lang, csKey || getCallsignKeyForType(u.typeId));
+          // Stage 2.19c Node 2.2: Keep top-row callsign concise (`БПЛА-2`) so it NEVER overlaps the top-right AP dot;
+          // render `ОПТ` as a dedicated compact cyan micro-badge inside the card blueprint area!
           const callsignText = (csTotal || 1) > 1 ? `${csPrefix}-${csIdx1 || 1}` : csPrefix;
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isFiberDroneCard ? ' is-fiber-optic' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
-          const wantTitle = `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
-          const wantPlaque = `${callsignText} · ${cAp}/${mAp} ${apShort}`;
+          const wantTitle = isDeadCard
+            ? `${callsignText} · ${deadStampTxt}`
+            : `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
+          const wantPlaque = isDeadCard ? `${callsignText} · ${deadStampTxt}` : `${callsignText} · ${cAp}/${mAp} ${apShort}`;
           const wantBpKind = getRosterBlueprintKind(u.typeId, csIdx1 || 1);
           const wantBpKey = wantBpKind;
-          const wantHpWidth = `${hpPct}%`;
+          const wantHpWidth = `${effHpPct}%`;
 
           let rec = this._hud6aCardByUid.get(u.uid);
-          if (!rec || !rec.bpImgEl) {
+          if (!rec || !rec.bpImgEl || !rec.ammoBadgeEl || !rec.deadStampEl) {
             const freshBtn = document.createElement('button');
             freshBtn.type = 'button';
             const plaqueEl = document.createElement('span');
@@ -5437,6 +5636,15 @@ export class UIManager {
             bpImgEl.draggable = false;
             bpImgEl.decoding = 'async';
             bpArtEl.appendChild(bpImgEl);
+            const ammoBadgeEl = document.createElement('span');
+            ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
+            ammoBadgeEl.setAttribute('aria-hidden', 'true');
+            const fiberBadgeEl = document.createElement('span');
+            fiberBadgeEl.className = 'hud6a-sq-fiber-badge hidden';
+            fiberBadgeEl.setAttribute('aria-hidden', 'true');
+            const deadStampEl = document.createElement('span');
+            deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
+            deadStampEl.setAttribute('aria-hidden', 'true');
             const hpTrackEl = document.createElement('span');
             hpTrackEl.className = 'hud6a-bp-hp';
             hpTrackEl.setAttribute('aria-hidden', 'true');
@@ -5446,11 +5654,14 @@ export class UIManager {
             freshBtn.appendChild(plaqueEl);
             freshBtn.appendChild(topEl);
             freshBtn.appendChild(bpArtEl);
+            freshBtn.appendChild(ammoBadgeEl);
+            freshBtn.appendChild(fiberBadgeEl);
+            freshBtn.appendChild(deadStampEl);
             freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, apIndEl, bpArtEl, bpImgEl, hpFillEl, lastBpKey: '' };
+            rec = { btn: freshBtn, plaqueEl, csEl, apIndEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, apIndEl, bpImgEl, hpFillEl } = rec;
+          const { btn, plaqueEl, csEl, apIndEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -5458,16 +5669,37 @@ export class UIManager {
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
+          if (btn.dataset.deadStatus !== deadStatusKey) btn.dataset.deadStatus = deadStatusKey;
           if (btn.dataset.ap !== wantAp) btn.dataset.ap = wantAp;
           if (btn.dataset.maxAp !== String(mAp)) btn.dataset.maxAp = String(mAp);
           if (btn.dataset.role !== shortRole) btn.dataset.role = shortRole;
           if (btn.dataset.callsign !== callsignText) btn.dataset.callsign = callsignText;
           if (btn.dataset.bpKind !== wantBpKind) btn.dataset.bpKind = wantBpKind;
+          if (btn.dataset.fiberOptic !== (isFiberDroneCard ? '1' : '0')) btn.dataset.fiberOptic = isFiberDroneCard ? '1' : '0';
+          if (btn.dataset.unitClass !== u.typeId) btn.dataset.unitClass = u.typeId;
           if (btn.getAttribute('aria-pressed') !== wantPressed) btn.setAttribute('aria-pressed', wantPressed);
           if (btn.getAttribute('aria-label') !== wantPlaque) btn.setAttribute('aria-label', wantPlaque);
           if (btn.getAttribute('title') !== wantTitle) btn.setAttribute('title', wantTitle);
           if (plaqueEl.getAttribute('data-role') !== wantPlaque) plaqueEl.setAttribute('data-role', wantPlaque);
           if (csEl.textContent !== callsignText) csEl.textContent = callsignText;
+          const wantAmmoCls = ammoSt.spent
+            ? `hud6a-sq-ammo-badge${ammoSt.empty ? ' is-empty' : ' is-spent'}`
+            : 'hud6a-sq-ammo-badge hidden';
+          if (ammoBadgeEl.className !== wantAmmoCls) ammoBadgeEl.className = wantAmmoCls;
+          if (ammoBadgeEl.textContent !== ammoSt.label) ammoBadgeEl.textContent = ammoSt.label;
+          if (deadStampEl) {
+            const wantDeadCls = isDeadCard
+              ? `hud6a-sq-dead-stamp${deadStatusKey === 'expended' ? ' is-expended' : ' is-lost'}`
+              : 'hud6a-sq-dead-stamp hidden';
+            if (deadStampEl.className !== wantDeadCls) deadStampEl.className = wantDeadCls;
+            if (deadStampEl.textContent !== deadStampTxt) deadStampEl.textContent = deadStampTxt;
+          }
+          if (fiberBadgeEl) {
+            const wantFiberCls = isFiberDroneCard ? 'hud6a-sq-fiber-badge' : 'hud6a-sq-fiber-badge hidden';
+            const wantFiberTxt = isFiberDroneCard ? t(lang, 'hud6a.fiber_opt_tag') : '';
+            if (fiberBadgeEl.className !== wantFiberCls) fiberBadgeEl.className = wantFiberCls;
+            if (fiberBadgeEl.textContent !== wantFiberTxt) fiberBadgeEl.textContent = wantFiberTxt;
+          }
           const wantApCls = `hud6a-bp-ap-dot${isZeroAp ? ' is-empty' : (isDefending ? ' is-def' : '')}`;
           if (apIndEl.className !== wantApCls) apIndEl.className = wantApCls;
           if (rec.lastBpKey !== wantBpKey) {
@@ -5496,12 +5728,10 @@ export class UIManager {
         { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
-      const hqBaseForSup = allUnits.find((pu) => pu && pu.alive && pu.team === 'player' && (pu.typeId === 'hq_bunker' || getUnitType(pu.typeId)?.isHq)) || null;
       let anyNeedsResupply = false;
       for (let ui = 0; ui < allUnits.length; ui++) {
         const pu = allUnits[ui];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
-        if (hqBaseForSup && Math.hypot(pu.x - hqBaseForSup.x, pu.y - hqBaseForSup.y) > 4.05) continue;
         if (UnitManager.unitNeedsAmmoResupply?.(pu)) {
           anyNeedsResupply = true;
           break;
@@ -5667,11 +5897,17 @@ export class UIManager {
       const defBtn = this._el('hud6a-tact-defend');
       const defLbl = this._el('hud6a-tact-defend-lbl');
       if (defBtn && defLbl) {
+        // Stage 2.19b Node 1.2 + Stage 2.19c Node 1.2: Hide infantry ОБОРОНА stance button for ALL aerial UAV/FPV drones
+        // AND passive EW/RER stations (`uavDefenseButtonCount === 0`, `ewPassiveOrderButtonsCount === 0`)!
+        const isHideDefendSel = Boolean(
+          sel && ['fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'].includes(sel.typeId)
+        );
+        defBtn.classList.toggle('hidden', isHideDefendSel);
         defLbl.textContent = t(lang, 'hud6a.defend');
-        defBtn.disabled = !canDefendNow;
-        defBtn.classList.toggle('is-active', isDefOn);
-        defBtn.classList.toggle('is-ready', Boolean(canDefendNow && !isDefOn));
-        defBtn.setAttribute('aria-pressed', isDefOn ? 'true' : 'false');
+        defBtn.disabled = isHideDefendSel || !canDefendNow;
+        defBtn.classList.toggle('is-active', !isHideDefendSel && isDefOn);
+        defBtn.classList.toggle('is-ready', Boolean(!isHideDefendSel && canDefendNow && !isDefOn));
+        defBtn.setAttribute('aria-pressed', !isHideDefendSel && isDefOn ? 'true' : 'false');
         const dTip = t(lang, 'hud6a.defend_tip');
         defBtn.setAttribute('title', dTip);
         defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [F]`);
@@ -5758,6 +5994,7 @@ export class UIManager {
       if (canQueryTargets && wChk.ok && !isSupportDockUnit) {
         const wOpts = sel.typeId === 'ass' ? { weaponMode: wd.id } : null;
         const validTgs = getValidAttackTargets(state, sel, wOpts) || [];
+        const countedUids = new Set();
         for (let ti = 0; ti < validTgs.length; ti++) {
           const tg = validTgs[ti];
           const eu = getUnitAt(state, tg.x, tg.y);
@@ -5770,7 +6007,34 @@ export class UIManager {
               (eu.ambushMode && !eu.ambushRevealed)
             );
             if (isHiddenAmbushOrFog) continue;
-            tgtCount++;
+            if (!countedUids.has(eu.uid)) {
+              countedUids.add(eu.uid);
+              tgtCount++;
+            }
+          }
+        }
+        // Stage 2.17b Node 1.2: Ensure revealed active enemy ambush buildings within Grenade (<=2) / RPG (<=3) range
+        // are always reflected in the `⌖N` badge even when garrisoned inside a building tile!
+        if (sel.typeId === 'ass' && (wd.id === 'grenade' || wd.id === 'rpg')) {
+          const maxR = wd.id === 'grenade' ? 2 : 3;
+          for (let ui2 = 0; ui2 < allUnits.length; ui2++) {
+            const eu = allUnits[ui2];
+            if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+            if (countedUids.has(eu.uid)) continue;
+            const dMan = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
+            if (dMan < 1 || dMan > maxR) continue;
+            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
+            const isRevealedAmbush = Boolean(
+              (eu.ambushMode && eu.ambushRevealed) ||
+              eu.spotted ||
+              (fogTile === 0 && eu.concealedFor?.player !== true)
+            );
+            if (!isRevealedAmbush) continue;
+            const eTile = state.grid?.[eu.y]?.[eu.x];
+            if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'bunker')) {
+              countedUids.add(eu.uid);
+              tgtCount++;
+            }
           }
         }
       }
@@ -5792,9 +6056,11 @@ export class UIManager {
     const selDroneOutSupply = Boolean(selHasBattery && selDefForStatus?.category === 'drone' && sel.inSupply === false);
 
     const totalReadyTargets = slotChecks.reduce((acc, sc) => acc + sc.tgtCount, 0);
-    const selCanAttack = Boolean(sel && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
+    const isEwSelectedUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station'));
+    const selCanAttack = Boolean(sel && !isEwSelectedUnit && ((getUnitType(sel.typeId)?.damage || 0) > 0 || isSupportDockUnit));
     const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
     const showWeaponDock = Boolean(
+      !isEwSelectedUnit &&
       selCanAttack && (
         uiState?.squadCamActive ||
         totalReadyTargets > 0 ||
@@ -5896,10 +6162,13 @@ export class UIManager {
         const { wd, wChk, tgtCount } = slotChecks[wi];
         const card = this._el(`hud6a-w-${wd.id}`);
         if (!card) continue;
-        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
-        card.classList.toggle('hidden', hideNonAssSlot);
         const isEwPassiveCard = Boolean(wd.id === 'mg' && sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station'));
-        const isCardDisabled = Boolean(hideNonAssSlot || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
+        const isRadioJammedFpvCard = Boolean(
+          wd.id === 'mg' && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
+        );
+        const hideNonAssSlot = Boolean((!isAssUnit && wd.id !== 'mg') || isEwPassiveCard);
+        card.classList.toggle('hidden', hideNonAssSlot);
+        const isCardDisabled = Boolean(hideNonAssSlot || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
         const isAct = activeW === wd.id && !isCardDisabled && !isEwPassiveCard;
         const isManualAreaWeapon = Boolean(
           wd.id === 'grenade' ||
@@ -5975,10 +6244,51 @@ export class UIManager {
         if (ucCost) ucCost.textContent = `${activeSlotObj.wChk.cost} ${apShort}`;
         if (ucAmmo) ucAmmo.textContent = activeSlotObj.wd.ammoText ?? ammoStr;
         const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
-        if (ucSvg && this._lastHud6aUcSvgKey !== ucSvgKey) {
-          this._lastHud6aUcSvgKey = ucSvgKey;
-          ucSvg.setAttribute('viewBox', '0 0 120 34');
-          ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
+        // Stage 2.19b Node 3.3: Replace crude stick-figure platform SVGs (`ew`, `fpv`, `fpv_fiber`, `mortar`, `tank_gun`, `autocannon`, `recon`)
+        // in the bottom-left unit card with crisp local CAD blueprint art (`assets/ui/blueprints/*.png`, 0 external CDN!).
+        const cadBlueprintMap = {
+          ew: 'assets/ui/blueprints/ew.png',
+          fpv: 'assets/ui/blueprints/uav_quad.png',
+          fpv_fiber: 'assets/ui/blueprints/uav_quad.png',
+          recon: 'assets/ui/blueprints/uav_wing.png',
+          mortar: 'assets/ui/blueprints/mor.png',
+          tank_gun: 'assets/ui/blueprints/tnk.png',
+          autocannon: 'assets/ui/blueprints/apc.png'
+        };
+        const cadUrl = cadBlueprintMap[ucSvgKey] || null;
+        const wpnColForCad = ucSvg?.parentElement || null;
+        let ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
+        if (!ucCadImg && wpnColForCad && ucSvg) {
+          ucCadImg = document.createElement('img');
+          ucCadImg.id = 'hud6a-uc-cad-img';
+          ucCadImg.className = 'hud6a-wc-cad-img hidden';
+          ucCadImg.alt = '';
+          ucCadImg.draggable = false;
+          ucCadImg.decoding = 'async';
+          wpnColForCad.insertBefore(ucCadImg, ucSvg.nextSibling);
+          this._ucCadImgEl = ucCadImg;
+        }
+        if (cadUrl && ucCadImg && ucSvg) {
+          ucSvg.classList.add('hidden');
+          ucCadImg.classList.remove('hidden');
+          ucCadImg.dataset.cadBlueprint = '1';
+          ucCadImg.dataset.cadKey = ucSvgKey;
+          if (this._lastHud6aUcCadUrl !== cadUrl) {
+            this._lastHud6aUcCadUrl = cadUrl;
+            ucCadImg.src = cadUrl;
+          }
+          this._lastHud6aUcSvgKey = '';
+        } else if (ucSvg) {
+          ucSvg.classList.remove('hidden');
+          if (ucCadImg) {
+            ucCadImg.classList.add('hidden');
+            ucCadImg.dataset.cadBlueprint = '0';
+          }
+          if (this._lastHud6aUcSvgKey !== ucSvgKey) {
+            this._lastHud6aUcSvgKey = ucSvgKey;
+            ucSvg.setAttribute('viewBox', '0 0 120 34');
+            ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
+          }
         }
         // Stage 2.16b Node 3.3: Place compact dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg`
         // (strictly separated from right-hand `.hud6a-uc-cost-col` `2 ОД` / `∞` -> 0.0 px pairwise BBox overlap on 1080p & 720p, 0 `:has()`!)
@@ -6004,9 +6314,13 @@ export class UIManager {
             sel.status === 'concussed'
           );
           const selApPen = Math.max(0, Math.round(sel.turnStartApPenalty || 0));
+          const isSelFiberImmune = Boolean(sel.fiberOptic || sel.ewImmune || sel.typeId === 'fpv_fiber');
           if (selHasBattery && selCurBat <= 0) {
             badgeText = t(lang, 'target.blocked_battery');
             badgeTone = 'is-danger';
+          } else if (isSelFiberImmune) {
+            badgeText = t(lang, 'hud6a.fiber_ew_immune');
+            badgeTone = 'is-fiber';
           } else if (selInEnemyEwDome) {
             badgeText = t(lang, 'hud6a.status_ew_jam');
             badgeTone = 'is-ew';
@@ -6070,8 +6384,29 @@ export class UIManager {
       for (let i = 0; i < allUnits.length; i++) {
         const pu = allUnits[i];
         if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
-        if (getUnitType(pu.typeId)?.staticObj) continue;
+        const puDef = getUnitType(pu.typeId);
+        if (puDef?.staticObj) continue;
         mobileCount++;
+        // Stage 2.17b Node 3.3: Passive EW/RER stations on position, depleted-battery drones, and EW-jammed radio drones
+        // do NOT block `КОНЕЦ ХОДА` from lighting up amber once all active combat squads are spent!
+        if (pu.typeId === 'ew' || pu.typeId === 'rer_station') continue;
+        if (pu.maxBattery != null && pu.maxBattery > 0 && (pu.battery ?? 0) <= 0) continue;
+        const isRadioJammedDrone = Boolean(
+          !pu.fiberOptic &&
+          !pu.ewImmune &&
+          puDef?.controlLink === 'radio' &&
+          Array.isArray(state.ewZones) &&
+          state.ewZones.some((z) => {
+            if (!z || z.active === false || z.team === pu.team) return false;
+            const ownerUid = z.unitUid ?? z.unitId ?? null;
+            if (ownerUid != null) {
+              const owner = allUnits.find((ou) => ou && (ou.uid === ownerUid || ou.id === ownerUid));
+              if (owner && !owner.alive) return false;
+            }
+            return (Math.abs((z.x ?? 0) - pu.x) + Math.abs((z.y ?? 0) - pu.y)) <= (z.radius ?? 4);
+          })
+        );
+        if (isRadioJammedDrone) continue;
         const isHeldOrDef = Boolean(pu.entrenched || uiState?.heldUnitIds?.has?.(pu.uid) || pu.critWounded);
         if (!isHeldOrDef && Math.floor((pu.ap || 0) + 1e-6) > 0) readyApCount++;
       }
@@ -7832,6 +8167,10 @@ export class UIManager {
     const box = this._el('hq-radio-dispatch');
     const txt = this._el('hq-radio-dispatch-text');
     if (!box || !txt) return false;
+    if (this._isBlockedSpamToastText(text)) {
+      box.classList.add('hidden');
+      return false;
+    }
     this.dismissCompetingBanners('hq-radio-dispatch');
     txt.textContent = String(text || '');
     box.classList.remove('hidden', 'src-hq', 'src-recon', 'src-rer');
@@ -10770,6 +11109,7 @@ export class UIManager {
     });
     this._el('hud6a-btn-cam')?.addEventListener('click', (e) => {
       e.stopPropagation();
+      if (e.currentTarget.disabled || e.currentTarget.classList.contains('is-disabled')) return;
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onToggleSquadCam?.();
