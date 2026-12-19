@@ -1983,7 +1983,7 @@ export class GameLoop {
     const session = this._matchSession;
     const isBakhmut = s.scenarioId === 'bakhmut';
     const origForDelay = getUnitById(s, originUnitId);
-    const isOrigHeldAtCall = Boolean(origForDelay && (origForDelay.entrenched || this._heldUnitIdsThisTurn?.has(origForDelay.uid)));
+    const isOrigHeldAtCall = Boolean(origForDelay && this._heldUnitIdsThisTurn?.has(origForDelay.uid));
     // Stage 2.9a Node 3: Keep SquadCam steady while the shooter still has AP > 0; once AP drops to 0 (or one-shot drone is consumed),
     // wait for all projectile/explosion/intercept VFX to complete and pause ~480-520ms before switching to the next ready combat squad.
     if (afterAttack && this.isSquadCamActive() && origForDelay && origForDelay.alive && (origForDelay.ap || 0) > 0 && !isOrigHeldAtCall) return;
@@ -2020,7 +2020,7 @@ export class GameLoop {
       // Stage 2.1i Node 2: On Bakhmut, once the active squad's action animation finishes and AP === 0,
       // cyclically hand focus to the next free friendly squad (AP > 0, not defending) with smooth Overview follow.
       if (cur.scenarioId === 'bakhmut') {
-        const isOrigHeldOrDef = Boolean(orig && (orig.entrenched || this._heldUnitIdsThisTurn?.has(orig.uid)));
+        const isOrigHeldOrDef = Boolean(orig && this._heldUnitIdsThisTurn?.has(orig.uid));
         if (orig && orig.alive && (orig.ap || 0) > 0 && !isOrigHeldOrDef) return;
         const nextFree = this._findNextCyclicFreePlayerSquad(cur, originUnitId);
         if (!nextFree) {

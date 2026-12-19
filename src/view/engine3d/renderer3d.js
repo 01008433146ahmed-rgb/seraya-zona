@@ -18078,6 +18078,64 @@ export class Renderer3D {
         obsData.set(extraBackdropFloats, oWp);
         oWp += extraObsLen;
       }
+      // Stage 2.22c Node 2.1: Unified CCW roof-winding & non-black nocturnal tone pass across ALL outer/far-flank backdrop roofs
+      // (both flat AND pitched/gabled roofs in terrain3dMeshes outer blocks AND extraBackdropFloats horizon high-rises) so ZERO #000000 triangular holes appear when panning!
+      for (let oi = 0; oi + 32 < oWp; oi += 33) {
+        const oy0 = obsData[oi + 1], oy1 = obsData[oi + 12], oy2 = obsData[oi + 23];
+        const isFlatRoof = oy0 > 1.5 && Math.abs(oy0 - oy1) < 0.06 && Math.abs(oy0 - oy2) < 0.06;
+        const ox0 = obsData[oi], oz0 = obsData[oi + 2];
+        const ox1 = obsData[oi + 11], oz1 = obsData[oi + 13];
+        const ox2 = obsData[oi + 22], oz2 = obsData[oi + 24];
+        const cxO = (ox0 + ox1 + ox2) / 3.0;
+        const czO = (oz0 + oz1 + oz2) / 3.0;
+        const isOuterRoof = cxO < -0.05 || czO < -0.05 || cxO > mapWWorldSt + 0.05 || czO > mapHWorldSt + 0.05;
+        let isPitchedOuterRoof = false;
+        if (!isFlatRoof && isOuterRoof && oy0 > 2.2 && oy1 > 2.2 && oy2 > 2.2) {
+          const e1x = ox1 - ox0, e1y = oy1 - oy0, e1z = oz1 - oz0;
+          const e2x = ox2 - ox0, e2y = oy2 - oy0, e2z = oz2 - oz0;
+          const gnx = e1y * e2z - e1z * e2y;
+          const gny = e1z * e2x - e1x * e2z;
+          const gnz = e1x * e2y - e1y * e2x;
+          const gLen = Math.hypot(gnx, gny, gnz) || 1.0;
+          if (Math.abs(gny) > 0.30 * gLen) {
+            isPitchedOuterRoof = true;
+            if (gny < 0) {
+              for (let f = 0; f < 11; f++) {
+                const tmp = obsData[oi + 11 + f];
+                obsData[oi + 11 + f] = obsData[oi + 22 + f];
+                obsData[oi + 22 + f] = tmp;
+              }
+            }
+          }
+        }
+        if (isFlatRoof) {
+          const crossY = (oz1 - oz0) * (ox2 - ox0) - (ox1 - ox0) * (oz2 - oz0);
+          if (crossY < 0) {
+            for (let f = 0; f < 11; f++) {
+              const tmp = obsData[oi + 11 + f];
+              obsData[oi + 11 + f] = obsData[oi + 22 + f];
+              obsData[oi + 22 + f] = tmp;
+            }
+          }
+        }
+        if (isFlatRoof || isPitchedOuterRoof) {
+          for (let vk = 0; vk < 33; vk += 11) {
+            if (isFlatRoof) {
+              obsData[oi + vk + 3] = 0.0;
+              obsData[oi + vk + 4] = 1.0;
+              obsData[oi + vk + 5] = 0.0;
+            } else if (obsData[oi + vk + 4] < 0.45) {
+              obsData[oi + vk + 4] = 0.65;
+            }
+            if (isOuterRoof) {
+              obsData[oi + vk + 6] = Math.max(0.042, obsData[oi + vk + 6]);
+              obsData[oi + vk + 7] = Math.max(0.048, obsData[oi + vk + 7]);
+              obsData[oi + vk + 8] = Math.max(0.060, obsData[oi + vk + 8]);
+              obsData[oi + vk + 9] = 0.02;
+            }
+          }
+        }
+      }
       if (groundData.length > 0) this.cache.upload('terrain:solidGround', groundData);
       else this.cache.deleteKey('terrain:solidGround');
       if (obsData.length > 0) {
@@ -18150,6 +18208,22 @@ export class Renderer3D {
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
         if (!b.data || b.data.length === 0) continue;
+        // Stage 2.22c Node 2.1: Guarantee CCW upward-facing winding on all building roofs (zero back-face-culled #000000 roof holes!)
+        for (let bi = 0; bi + 32 < b.data.length; bi += 33) {
+          const by0 = b.data[bi + 1], by1 = b.data[bi + 12], by2 = b.data[bi + 23];
+          if (by0 > 1.5 && Math.abs(by0 - by1) < 0.05 && Math.abs(by0 - by2) < 0.05) {
+            const bx0 = b.data[bi], bz0 = b.data[bi + 2];
+            const bx1 = b.data[bi + 11], bz1 = b.data[bi + 13];
+            const bx2 = b.data[bi + 22], bz2 = b.data[bi + 24];
+            if ((bz1 - bz0) * (bx2 - bx0) - (bx1 - bx0) * (bz2 - bz0) < 0) {
+              for (let f = 0; f < 11; f++) {
+                const tmp = b.data[bi + 11 + f];
+                b.data[bi + 11 + f] = b.data[bi + 22 + f];
+                b.data[bi + 22 + f] = tmp;
+              }
+            }
+          }
+        }
         const fullBufUploaded = this.cache.upload(b.key, b.data);
         const cutKey = b.cutKey || `bldg_cut:${b.gx},${b.gy}`;
         let cutBufUploaded = null;
@@ -20374,7 +20448,7 @@ export class Renderer3D {
       sel.alive &&
       sel.team === 'player' &&
       !isHqMode &&
-      ((sel.ap || 0) <= 0 || Boolean(sel.entrenched) || uiState.heldUnitIds?.has?.(sel.uid))
+      ((sel.ap || 0) <= 0 || uiState.heldUnitIds?.has?.(sel.uid) || Boolean(sel.entrenched && mv.length === 0 && at.length === 0))
     );
     const fireLine = (isHqMode || hideAimLines || selNoActionOv) ? null : (uiState.hoverFireLine || null);
     const flBlk = fireLine?.blockerTile || null;
@@ -21830,7 +21904,10 @@ export class Renderer3D {
           }
           const baseM = this._scratchTransitBaseM;
           baseM.set(inSetGrid.subarray(0, gSizeGrid), 0);
-          const maxApBudget = Math.max(0, Number(sel.ap) || 0);
+          const isInf3ApSel = Boolean(sel && (sel.typeId === 'ass' || sel.typeId === 'inf'));
+          const maxApBudget = isInf3ApSel
+            ? (sel.infantryMoveLockedThisTurn ? 0 : Math.min(Math.max(0, Number(sel.ap) || 0), Math.max(0, 3 - (Number(sel.moveApSpentThisTurn) || 0))))
+            : Math.max(0, Number(sel.ap) || 0);
           const maxManhRad = Math.ceil(maxApBudget) + 1;
           const selDefMove = UNIT_TYPES[sel.typeId];
           const isFootSel = !selDefMove || selDefMove.chassis === 'foot';
@@ -25600,14 +25677,19 @@ export class Renderer3D {
                 while (march.curYaw <= -Math.PI) march.curYaw += Math.PI * 2;
               }
               marchYaw = march.curYaw;
-              if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
-                const sDx = wx - march.curWx, sDz = wz - march.curWz;
-                const sLen = Math.hypot(sDx, sDz);
-                if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+              if (!march.arrivingSettle) {
+                if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+                  const sDx = wx - march.curWx, sDz = wz - march.curWz;
+                  const sLen = Math.hypot(sDx, sDz);
+                  if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+                }
+                march.curWx = wx;
+                march.curWy = wy;
+                march.curWz = wz;
+              } else {
+                wx = march.curWx;
+                wz = march.curWz;
               }
-              march.curWx = wx;
-              march.curWy = wy;
-              march.curWz = wz;
               this._unitFacingYaw.set(u.uid, marchYaw);
               this._unitLastMoveYaw.set(u.uid, marchYaw);
 
@@ -26158,9 +26240,11 @@ export class Renderer3D {
             const destTileWzF = (u.y + 0.5) * TILE_WORLD_SIZE;
             let footArrivalDone = fullU >= 1.0;
             if (footArrivalDone && Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+              march.arrivingSettle = true;
+              march.settleElapsedMs = (march.settleElapsedMs || 0) + marchStepDtMs;
               const rDxF = destTileWxF - march.curWx, rDzF = destTileWzF - march.curWz;
               const rLenF = Math.hypot(rDxF, rDzF);
-              if (rLenF > 0.24) {
+              if (rLenF > 0.24 && march.settleElapsedMs < 240) {
                 const rKF = 0.24 / rLenF;
                 march.curWx += rDxF * rKF;
                 march.curWz += rDzF * rKF;
@@ -26230,14 +26314,19 @@ export class Renderer3D {
             marchRoll = vk.roll;
             marchBarrelPitch = vk.barrelPitch;
             marchDeployProgress = vk.deployProgress;
-            if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
-              const sDx = wx - march.curWx, sDz = wz - march.curWz;
-              const sLen = Math.hypot(sDx, sDz);
-              if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+            if (!march.arrivingSettle) {
+              if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+                const sDx = wx - march.curWx, sDz = wz - march.curWz;
+                const sLen = Math.hypot(sDx, sDz);
+                if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+              }
+              march.curWx = wx;
+              march.curWy = wy;
+              march.curWz = wz;
+            } else {
+              wx = march.curWx;
+              wz = march.curWz;
             }
-            march.curWx = wx;
-            march.curWy = wy;
-            march.curWz = wz;
             march.camAnchorWx = wx;
             march.camAnchorWy = wy;
             march.camAnchorWz = wz;
@@ -26305,9 +26394,11 @@ export class Renderer3D {
             const destTileWzV = (u.y + 0.5) * TILE_WORLD_SIZE;
             let vehArrivalDone = fullU >= 1.0;
             if (vehArrivalDone && Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+              march.arrivingSettle = true;
+              march.settleElapsedMs = (march.settleElapsedMs || 0) + marchStepDtMs;
               const rDxV = destTileWxV - march.curWx, rDzV = destTileWzV - march.curWz;
               const rLenV = Math.hypot(rDxV, rDzV);
-              if (rLenV > 0.24) {
+              if (rLenV > 0.24 && march.settleElapsedMs < 240) {
                 const rKV = 0.24 / rLenV;
                 march.curWx += rDxV * rKV;
                 march.curWz += rDzV * rKV;
@@ -26407,14 +26498,19 @@ export class Renderer3D {
             wx = ax2 + (bx2 - ax2) * tSeg;
             wy = ay2 + (by2 - ay2) * tSeg;
             wz = az2 + (bz2 - az2) * tSeg;
-            if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
-              const sDx = wx - march.curWx, sDz = wz - march.curWz;
-              const sLen = Math.hypot(sDx, sDz);
-              if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+            if (!march.arrivingSettle) {
+              if (Number.isFinite(march.curWx) && Number.isFinite(march.curWz)) {
+                const sDx = wx - march.curWx, sDz = wz - march.curWz;
+                const sLen = Math.hypot(sDx, sDz);
+                if (sLen > 0.26) { const sK = 0.26 / sLen; wx = march.curWx + sDx * sK; wz = march.curWz + sDz * sK; }
+              }
+              march.curWx = wx;
+              march.curWy = wy;
+              march.curWz = wz;
+            } else {
+              wx = march.curWx;
+              wz = march.curWz;
             }
-            march.curWx = wx;
-            march.curWy = wy;
-            march.curWz = wz;
             march.camAnchorWx = wx;
             march.camAnchorWy = wy;
             march.camAnchorWz = wz;
