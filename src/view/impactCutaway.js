@@ -5,15 +5,15 @@
 // ZERO ctx.filter, ZERO shadowBlur, ZERO getImageData/putImageData (< 1.2ms).
 // ═══════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES } from '../core/config.js';
-import { t } from '../i18n.js';
+import { UNIT_TYPES } from '../core/config.js?v=222c';
+import { t } from '../i18n.js?v=222c';
 import {
   NODE_DAMAGED,
   NODE_DESTROYED,
   drawDamageSilhouetteDiagram
-} from './damageModel.js';
-import { soundEngine } from './sound.js';
-import { webglStrikeEngine } from './webglStrikeEngine.js';
+} from './damageModel.js?v=222c';
+import { soundEngine } from './sound.js?v=222c';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=222c';
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));

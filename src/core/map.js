@@ -18,7 +18,7 @@ import {
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js';
+} from './config.js?v=222c';
 import {
   nextRand,
   nextRandInt,
@@ -28,7 +28,7 @@ import {
   getUnitById,
   getUnitAt,
   getAliveUnits
-} from './state.js';
+} from './state.js?v=222c';
 
 export const ISO_ELEVATION_PX = 8;
 

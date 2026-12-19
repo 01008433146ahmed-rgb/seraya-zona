@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js';
-import { isPassiveUntouchedEw } from '../core/units.js';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js';
-import { titleDiorama3d } from './titleDiorama3d.js';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=222c';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=222c';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=222c';
+import { isPassiveUntouchedEw } from '../core/units.js?v=222c';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=222c';
+import { titleDiorama3d } from './titleDiorama3d.js?v=222c';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=222c';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+} from '../ui/tacticalDirector.js?v=222c';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=222c';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js';
+} from '../ui/battleBriefingGuide.js?v=222c';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js';
+} from './damageModel.js?v=222c';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js';
+} from '../core/config.js?v=222c';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js';
-import { UnitManager } from '../core/units.js';
-import { hasLos } from '../core/map.js';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
-import { drawUnitThumbnail } from './renderer.js';
+} from '../core/state.js?v=222c';
+import { UnitManager } from '../core/units.js?v=222c';
+import { hasLos } from '../core/map.js?v=222c';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=222c';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=222c';
+import { drawUnitThumbnail } from './renderer.js?v=222c';
 
 // Demo sub-game menu exposes strictly the 1-click Assault Proving Ground
 const ALL_MAIN_SCENARIOS = [BAKHMUT_POLYGON_SCENARIO];
@@ -138,11 +138,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js';
+} from './glossary.js?v=222c';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js';
+} from './metaProgression.js?v=222c';
 
 const UNIT_CATEGORIES = [
   'all',

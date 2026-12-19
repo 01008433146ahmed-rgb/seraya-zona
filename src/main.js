@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=222c';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=222c';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js';
+} from './core/config.js?v=222c';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js';
-import { MapEngine } from './core/map.js';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js';
-import { CombatSystem } from './core/combat.js';
-import { AIController } from './core/ai.js';
-import { Renderer } from './view/renderer.js';
-import { CompositeHudRecorder } from './view/compositeRecorder.js';
-import { soundEngine } from './view/sound.js';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js';
-import { UIManager } from './view/ui.js';
-import { damageTracker } from './view/damageModel.js';
+} from './core/state.js?v=222c';
+import { MapEngine } from './core/map.js?v=222c';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=222c';
+import { CombatSystem } from './core/combat.js?v=222c';
+import { AIController } from './core/ai.js?v=222c';
+import { Renderer } from './view/renderer.js?v=222c';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=222c';
+import { soundEngine } from './view/sound.js?v=222c';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=222c';
+import { UIManager } from './view/ui.js?v=222c';
+import { damageTracker } from './view/damageModel.js?v=222c';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js';
-import { hangar3d } from './view/hangar3d.js';
-import { titleDiorama3d } from './view/titleDiorama3d.js';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
+} from './view/metaProgression.js?v=222c';
+import { hangar3d } from './view/hangar3d.js?v=222c';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=222c';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=222c';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js';
+} from './ui/interactionRules.js?v=222c';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js';
+} from './ui/hommLoopHud.js?v=222c';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js';
+} from './ui/tacticalPickups.js?v=222c';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=222c';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
+} from './ui/tacticalDirector.js?v=222c';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=222c';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js';
+} from './view/demoDirector.js?v=222c';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
+} from './view/storage.js?v=222c';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=222c';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js';
+} from './data/bakhmutPolygon.js?v=222c';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -1983,7 +1983,7 @@ export class GameLoop {
     const session = this._matchSession;
     const isBakhmut = s.scenarioId === 'bakhmut';
     const origForDelay = getUnitById(s, originUnitId);
-    const isOrigHeldAtCall = Boolean(origForDelay && (origForDelay.entrenched || this._heldUnitIdsThisTurn?.has(origForDelay.uid)));
+    const isOrigHeldAtCall = Boolean(origForDelay && this._heldUnitIdsThisTurn?.has(origForDelay.uid));
     // Stage 2.9a Node 3: Keep SquadCam steady while the shooter still has AP > 0; once AP drops to 0 (or one-shot drone is consumed),
     // wait for all projectile/explosion/intercept VFX to complete and pause ~480-520ms before switching to the next ready combat squad.
     if (afterAttack && this.isSquadCamActive() && origForDelay && origForDelay.alive && (origForDelay.ap || 0) > 0 && !isOrigHeldAtCall) return;
@@ -2020,7 +2020,7 @@ export class GameLoop {
       // Stage 2.1i Node 2: On Bakhmut, once the active squad's action animation finishes and AP === 0,
       // cyclically hand focus to the next free friendly squad (AP > 0, not defending) with smooth Overview follow.
       if (cur.scenarioId === 'bakhmut') {
-        const isOrigHeldOrDef = Boolean(orig && (orig.entrenched || this._heldUnitIdsThisTurn?.has(orig.uid)));
+        const isOrigHeldOrDef = Boolean(orig && this._heldUnitIdsThisTurn?.has(orig.uid));
         if (orig && orig.alive && (orig.ap || 0) > 0 && !isOrigHeldOrDef) return;
         const nextFree = this._findNextCyclicFreePlayerSquad(cur, originUnitId);
         if (!nextFree) {
@@ -5937,7 +5937,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=222c')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
