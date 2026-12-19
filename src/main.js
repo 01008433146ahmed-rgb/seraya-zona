@@ -478,6 +478,8 @@ export class GameLoop {
       },
       onToggleSquadCam: () => this.toggleSquadCam(),
       onToggleGlobalCutaway: () => this.toggleGlobalBuildingCutaway(),
+      onRotateCamera: (dir) => this.rotateCameraStep(dir),
+      onZoomCamera: (factor) => this.zoomCameraStep(factor),
       onCycleStage3Weather: () => this.cycleStage3Weather(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
@@ -3371,12 +3373,43 @@ export class GameLoop {
     if (this.isSquadCamActive()) {
       return this.exitSquadCam(false, { manual: true });
     }
-    const sel = this.state ? getSelectedUnit(this.state) : null;
+    let sel = this.state ? getSelectedUnit(this.state) : null;
+    if ((!sel || !sel.alive || sel.team !== 'player') && this.state?.units) {
+      const firstCombat = this.state.units.find(
+        (u) => u && u.alive && u.team === 'player' && u.embarkedInId == null && !this._isRearOverviewOnlyUnit(u)
+      );
+      if (firstCombat) {
+        this.selectUnit(firstCombat.uid, false);
+        sel = firstCombat;
+      }
+    }
     if (!sel || !sel.alive || sel.team !== 'player' || this._isRearOverviewOnlyUnit(sel)) {
       return false;
     }
     this._immersionManualOverrideUid = null;
     return this.enterSquadCam(sel.uid);
+  }
+
+  rotateCameraStep(dir = 1) {
+    if (!this.inGame || this.uiState.graphicsMode !== '3d') return false;
+    const step = dir < 0 ? -1 : 1;
+    this.clearHoverOnCameraRotate();
+    if (this.isSquadCamActive()) {
+      this.renderer?.stepSquadCamCardinal?.(step);
+    } else {
+      this.renderer?.orbit3D?.(step < 0 ? -0.22 : 0.22, 0);
+    }
+    return true;
+  }
+
+  zoomCameraStep(factor = 1.15) {
+    if (!this.inGame || !this.renderer) return false;
+    if (this.isSquadCamActive()) return false;
+    const rect = this.renderer.canvas?.getBoundingClientRect?.();
+    const cx = rect ? rect.width * 0.5 : 640;
+    const cy = rect ? rect.height * 0.5 : 360;
+    this.renderer.zoomBy?.(factor, cx, cy, this.state);
+    return true;
   }
 
   getStage3Weather() {
@@ -14696,42 +14729,32 @@ export class GameLoop {
     }
     if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
       const selHot = getSelectedUnit(this.state);
-      const isSquadClassHot = Boolean(
-        selHot &&
-        selHot.alive &&
-        selHot.team === 'player' &&
-        (selHot.typeId === 'ass' ||
-          (this.isSquadCamActive() &&
-            (selHot.typeId === 'inf' ||
-              selHot.typeId === 'tnk' ||
-              selHot.typeId === 'apc' ||
-              selHot.typeId === 'ifv' ||
-              selHot.typeId === 'tec' ||
-              selHot.typeId === 'fpv' ||
-              selHot.typeId === 'fpv_fiber')))
-      );
-      if (e.code === 'Digit1') {
+      const hasSelPlayer = Boolean(selHot && selHot.alive && selHot.team === 'player');
+      if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
         e.preventDefault();
-        if (isSquadClassHot) this.triggerSquadClassSlot(1);
-        else this.toggleHqMode('hq_satellite');
-        return;
-      }
-      if (e.code === 'Digit2') {
-        e.preventDefault();
-        if (isSquadClassHot) this.triggerSquadClassSlot(2);
-        else this.toggleHqMode('hq_artillery');
-        return;
-      }
-      if (e.code === 'Digit3') {
-        e.preventDefault();
-        if (isSquadClassHot) this.triggerSquadClassSlot(3);
-        else this.toggleHqMode('hq_missile');
-        return;
-      }
-      if (e.code === 'Digit4' && !isSquadClassHot) {
-        e.preventDefault();
-        this.toggleHqMode('hq_resupply');
-        return;
+        const slotIdx = Number(e.code.slice(-1));
+        if (hasSelPlayer) {
+          if (slotIdx === 4) {
+            const defBtn = document.getElementById('hud6a-tact-defend');
+            if (defBtn && !defBtn.classList.contains('hidden') && !defBtn.disabled) {
+              defBtn.click();
+            }
+            return;
+          }
+          const slotIds = ['hud6a-w-mg', 'hud6a-w-grenade', 'hud6a-w-rpg'];
+          const wBtn = document.getElementById(slotIds[slotIdx - 1]);
+          if (wBtn && !wBtn.classList.contains('hidden') && !wBtn.disabled) {
+            const mode = wBtn.dataset?.weapon;
+            if (mode === 'mg' || mode === 'grenade' || mode === 'rpg') {
+              this.setAssaultWeaponMode(mode);
+            } else {
+              this.triggerSquadClassSlot(slotIdx);
+            }
+          } else if (slotIdx === 1) {
+            this.triggerSquadClassSlot(1);
+          }
+          return;
+        }
       }
     }
     if (e.code === 'Space') {
