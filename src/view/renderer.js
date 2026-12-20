@@ -9272,9 +9272,21 @@ export class Renderer {
 
     // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge OR concise refusal reason with RU/EN parity)
     this._lastSwapTooltipRendered = null;
-    const swapTarget = !hovOccludedByWall2D && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+    this._lastVisibleSwapBadgesCount = 0;
+    const selSwapGuard = getSelectedUnit(state);
+    const rawSwapTarget = !hovOccludedByWall2D && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverSwapTarget
       : null;
+    const occSwapGuard = rawSwapTarget ? getUnitAt(state, rawSwapTarget.x, rawSwapTarget.y) : null;
+    const swapTarget = (
+      rawSwapTarget &&
+      selSwapGuard &&
+      !selSwapGuard.rotatedThisTurn &&
+      !selSwapGuard.swappedThisTurn &&
+      occSwapGuard &&
+      !occSwapGuard.rotatedThisTurn &&
+      !occSwapGuard.swappedThisTurn
+    ) ? rawSwapTarget : null;
     const swapRefusal = !hovOccludedByWall2D && !swapTarget && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverSwapRefusal
       : null;
@@ -9293,6 +9305,7 @@ export class Renderer {
           costB: swapTarget.costB ?? 1
         });
         this._lastSwapTooltipRendered = { kind: 'swap', text: swapTxt, reason: null, x: swapTarget.x, y: swapTarget.y };
+        this._lastVisibleSwapBadgesCount = 1;
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const sw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(swapTxt).width + 20));
         const sh = 22;

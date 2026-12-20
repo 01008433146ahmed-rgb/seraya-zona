@@ -5000,7 +5000,7 @@ export class GameLoop {
    * into the optical center of the free map viewport ABOVE the bottom HUD
    * (`screenX ≈ 0.50 * viewW`, `screenY ≈ 0.45 * viewH`), strictly preserving current zoom & pitch.
    */
-  _focusOverviewOnTileOptical(state, gx, gy, immediate = false, centerHeightOff = 0.45, screenUpBias = 0.092) {
+  _focusOverviewOnTileOptical(state, gx, gy, immediate = false, centerHeightOff = 0.45, screenUpBias = 0.092, glideMs = 540) {
     if (!state || !this.renderer || !Number.isFinite(gx) || !Number.isFinite(gy)) return false;
     if (this.isSquadCamActive()) return false;
     const cam3d = this.renderer.renderer3d?.camera || null;
@@ -5052,7 +5052,7 @@ export class GameLoop {
     } else if (typeof this.renderer?.renderer3d?.startSmoothOverviewGlide === 'function') {
       const glideDist = Math.hypot(clampedGoalX - (cam3d.targetX || 0), clampedGoalZ - (cam3d.targetZ || 0));
       if (glideDist > 0.35) {
-        this.renderer.renderer3d.startSmoothOverviewGlide(clampedGoalX, clampedGoalY, clampedGoalZ, lockedDist, lockedPitch, 540);
+        this.renderer.renderer3d.startSmoothOverviewGlide(clampedGoalX, clampedGoalY, clampedGoalZ, lockedDist, lockedPitch, glideMs);
       }
     }
     return true;
@@ -8217,7 +8217,9 @@ export class GameLoop {
       fowCameraPanCount: 0,
       visibleStrikeHoldsMs: [],
       visibleMoveCalmHeldCount: 0,
-      visibleMovePanCount: 0
+      visibleMovePanCount: 0,
+      strikeScreenSamples: [],
+      maxCameraDriftDuringInFrameMarchM: 0
     };
     const prevSelectedUidBeforeTurn =
       this.state.selectedUnitId ??
@@ -8429,6 +8431,24 @@ export class GameLoop {
                   hpAfter: hpAftVal,
                   killed: Boolean(dmgEv?.killed || (tgtDir && (!tgtDir.alive || tgtDir.hp <= 0))),
                   onFire: () => {
+                    const r3dS = this.renderer?.renderer3d;
+                    if (r3dS?.projectTileToScreen && this._lastEnemyTurnTelemetry) {
+                      const spT = r3dS.projectTileToScreen(this.state, act.toX, act.toY, 0.35);
+                      if (spT && spT.visible) {
+                        const vw = r3dS.viewW || 1920;
+                        const vh = r3dS.viewH || 1080;
+                        this._lastEnemyTurnTelemetry.strikeScreenSamples.push({
+                          attackerUid: actUnit.uid,
+                          targetUid: tgtDir?.uid ?? null,
+                          targetTypeId: tgtDir?.typeId ?? null,
+                          toX: act.toX,
+                          toY: act.toY,
+                          xNorm: +(spT.x / vw).toFixed(4),
+                          yNorm: +(spT.y / vh).toFixed(4),
+                          via: 'director'
+                        });
+                      }
+                    }
                     this._fireDeferredAiCombatVisuals(act);
                   },
                   onImpactSync: () => {
@@ -8455,48 +8475,63 @@ export class GameLoop {
                 lastHudUpdateMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 this.ui.updateHud(this.state, this.uiState);
               } else {
+                let calmMoveCamAnchor = null;
                 if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
-                  // Stage 2.15b Node 3.1 + Stage 2.19a Node 3.1: Deliberate readable AI pacing —
-                  // frame midpoint between acting enemy & attacked squad FIRST and wait ~360ms for camera settle BEFORE firing!
+                  // Stage 2.23k Node 3: Strict split between narrow combat strike centering (`[0.38..0.62] x [0.36..0.62]`)
+                  // and wide calm maneuver hold (`[0.24..0.76] x [0.24..0.74]`) with 0 per-step camera drift!
                   const shooterTileVis = Boolean(
                     actUnit &&
                     act.fromX != null &&
                     act.fromY != null &&
                     (actUnit.spotted || (!this.state.fog?.player?.[act.fromY]?.[act.fromX] && actUnit.concealedFor?.player !== true))
                   );
-                  const isInComfortableFrame = (tx, ty) => {
+                  const projectNorm = (tx, ty) => {
                     const r3dC = this.renderer?.renderer3d;
-                    if (!r3dC?.projectTileToScreen || tx == null || ty == null) return false;
+                    if (!r3dC?.projectTileToScreen || tx == null || ty == null) return null;
                     const spC = r3dC.projectTileToScreen(this.state, tx, ty, 0.35);
-                    if (!spC || !spC.visible) return false;
+                    if (!spC || !spC.visible) return null;
                     const vw = r3dC.viewW || 1920;
                     const vh = r3dC.viewH || 1080;
-                    const xn = spC.x / vw;
-                    const yn = spC.y / vh;
-                    return xn >= 0.22 && xn <= 0.78 && yn >= 0.22 && yn <= 0.76;
+                    return { xn: spC.x / vw, yn: spC.y / vh };
+                  };
+                  const isInStrikeCenterFrame = (tx, ty) => {
+                    const p = projectNorm(tx, ty);
+                    return Boolean(p && p.xn >= 0.38 && p.xn <= 0.62 && p.yn >= 0.36 && p.yn <= 0.62);
+                  };
+                  const isInCalmMoveFrame = (tx, ty) => {
+                    const p = projectNorm(tx, ty);
+                    return Boolean(p && p.xn >= 0.24 && p.xn <= 0.76 && p.yn >= 0.24 && p.yn <= 0.74);
                   };
                   let camX = act.toX ?? fx;
                   let camY = act.toY ?? fy;
-                  let needsPan = !isInComfortableFrame(camX, camY);
-                  if (act.type === 'fire' && shooterTileVis && act.toX != null && act.toY != null) {
-                    const spanTiles = Math.hypot(act.fromX - act.toX, act.fromY - act.toY);
-                    if (spanTiles <= 6.5) {
-                      camX = act.fromX * 0.45 + act.toX * 0.55;
-                      camY = act.fromY * 0.45 + act.toY * 0.55;
+                  let needsPan = !isInStrikeCenterFrame(camX, camY);
+                  if (act.type === 'fire') {
+                    if (shooterTileVis && act.fromX != null && act.fromY != null && act.toX != null && act.toY != null) {
+                      const spanTiles = Math.hypot(act.fromX - act.toX, act.fromY - act.toY);
+                      if (spanTiles <= 7.5) {
+                        camX = act.fromX * 0.42 + act.toX * 0.58;
+                        camY = act.fromY * 0.42 + act.toY * 0.58;
+                      }
                     }
-                    needsPan = !isInComfortableFrame(camX, camY);
+                    needsPan = !isInStrikeCenterFrame(camX, camY) || !isInStrikeCenterFrame(act.toX ?? camX, act.toY ?? camY);
                   } else if (act.type === 'move') {
-                    // Stage 2.23i Node 2.2: Calm maneuver observation — hold camera completely still when moving enemy
-                    // is already inside [0.22..0.78] x [0.22..0.76] frame (0 micro-jitter pans per step!)
-                    const startInFrame = isInComfortableFrame(act.fromX ?? camX, act.fromY ?? camY);
-                    const endInFrame = isInComfortableFrame(camX, camY);
+                    // Calm maneuver observation: hold camera completely immobile inside `[0.24..0.76] x [0.24..0.74]`;
+                    // otherwise perform ONE smooth proactive pan to the midpoint of the visible route segment.
+                    const startInFrame = isInCalmMoveFrame(act.fromX ?? camX, act.fromY ?? camY);
+                    const endInFrame = isInCalmMoveFrame(camX, camY);
                     needsPan = !(startInFrame && endInFrame);
+                    if (needsPan && act.fromX != null && act.fromY != null) {
+                      camX = (act.fromX + camX) * 0.5;
+                      camY = (act.fromY + camY) * 0.5;
+                    } else if (!needsPan && cam3dBeforeTurn) {
+                      calmMoveCamAnchor = { x: cam3dBeforeTurn.targetX, z: cam3dBeforeTurn.targetZ };
+                    }
                     if (this._lastEnemyTurnTelemetry) {
                       if (needsPan) this._lastEnemyTurnTelemetry.visibleMovePanCount++;
                       else this._lastEnemyTurnTelemetry.visibleMoveCalmHeldCount++;
                     }
                   } else if (act.type === 'hq') {
-                    needsPan = !isInComfortableFrame(camX, camY);
+                    needsPan = !isInStrikeCenterFrame(camX, camY);
                   }
                   if (act.type === 'fire' || act.type === 'hq') {
                     this.renderer?.renderer3d?.notifyAiVisibleCombatFocus?.(
@@ -8524,21 +8559,45 @@ export class GameLoop {
                       act._marchAlreadyStarted = true;
                     }
                     if (this.uiState?.graphicsMode === '3d') {
-                      this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.55, 0.085);
+                      const glideDurMs = (act.type === 'fire' || act.type === 'hq') ? 340 : 360;
+                      this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.45, 0.045, glideDurMs);
                     } else {
-                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 340 : 340;
+                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 340 : 360;
                       this.renderer?.glideTo(this.state, camX, camY, glideDur);
                     }
                     if (!fastTestNow) {
                       const moveWaitMs = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2)
-                        ? Math.round(Math.max(220, Math.min(920, (act.path.length - 1) * 160)))
-                        : (act.type === 'move' ? 240 : 340);
+                        ? Math.round(Math.max(240, Math.min(920, (act.path.length - 1) * 160)))
+                        : (act.type === 'move' ? 380 : 380);
                       await sleep(moveWaitMs);
+                    }
+                  }
+                  if ((act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
+                    const pT = projectNorm(act.toX ?? fx, act.toY ?? fy);
+                    if (pT) {
+                      this._lastEnemyTurnTelemetry.strikeScreenSamples.push({
+                        attackerUid: actUnit?.uid ?? null,
+                        targetUid: null,
+                        toX: act.toX ?? fx,
+                        toY: act.toY ?? fy,
+                        xNorm: +pT.xn.toFixed(4),
+                        yNorm: +pT.yn.toFixed(4),
+                        via: 'overview'
+                      });
                     }
                   }
                 }
                 const beatStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 this._playStepEffects(act);
+                if (calmMoveCamAnchor && cam3dBeforeTurn && this._lastEnemyTurnTelemetry) {
+                  const driftM = Math.hypot(
+                    (cam3dBeforeTurn.targetX || 0) - calmMoveCamAnchor.x,
+                    (cam3dBeforeTurn.targetZ || 0) - calmMoveCamAnchor.z
+                  );
+                  if (driftM > this._lastEnemyTurnTelemetry.maxCameraDriftDuringInFrameMarchM) {
+                    this._lastEnemyTurnTelemetry.maxCameraDriftDuringInFrameMarchM = +driftM.toFixed(4);
+                  }
+                }
                 if (this._lastEnemyTurnTelemetry) {
                   this._lastEnemyTurnTelemetry.actions.push({
                     type: act.type,
@@ -10470,7 +10529,10 @@ export class GameLoop {
     }
 
     soundEngine.playUiClick();
-    this.renderer?.spawnFloatingText?.(uA.x, uA.y, t(lang, 'swap.done_float'), '#2dd4bf', 60, 1250);
+    // Stage 2.23k Node 1: Do NOT spawn a lingering teal `⇄ РОТАЦИЯ` floating pill over rotated units
+    // (dual shoulder-pass arc animation + SFX confirm the swap; prevents stale badge after rotation!).
+    this.uiState.hoverSwapTarget = null;
+    this.uiState.hoverSwapRefusal = null;
 
     // Keep unitA selected so squadCam (if active) glides smoothly with it without exiting or breaking
     if (s.selectedUnitId !== uA.uid) {
@@ -11458,6 +11520,8 @@ export class GameLoop {
           const swapRes = this.swapAdjacentUnits(su, clickedUnit);
           if (swapRes?.ok) return;
         } else if (swapCheck.reason === 'already_swapped') {
+          this.uiState.hoverSwapTarget = null;
+          this.uiState.hoverSwapRefusal = null;
           soundEngine.playUiError?.();
           this.renderer?.showTacticalAlert?.(t(s.lang || 'ru', 'swap.err_once_per_turn'), 'warn', 2400);
           return;
@@ -12855,6 +12919,21 @@ export class GameLoop {
     });
     const reachable = annotated;
     s.highlights.move = reachable;
+    // Stage 2.23k Node 1: Explicitly populate `highlights.swap` strictly with adjacent allies that pass `canSwapUnits`
+    // (0 entries when `su.rotatedThisTurn || ally.rotatedThisTurn`).
+    const swapHl = [];
+    if (su && su.alive && !su.rotatedThisTurn && !su.swappedThisTurn && Array.isArray(s.units)) {
+      for (let ui = 0; ui < s.units.length; ui++) {
+        const ally = s.units[ui];
+        if (!ally || !ally.alive || ally.team !== su.team || ally.uid === su.uid || ally.embarkedInId != null) continue;
+        if (ally.rotatedThisTurn || ally.swappedThisTurn) continue;
+        if (Math.max(Math.abs(su.x - ally.x), Math.abs(su.y - ally.y)) !== 1) continue;
+        if (UnitManager.canSwapUnits(s, su, ally)?.ok) {
+          swapHl.push({ x: ally.x, y: ally.y, unitId: ally.uid });
+        }
+      }
+    }
+    s.highlights.swap = swapHl;
     const costMap = {};
     for (const item of reachable) {
       costMap[`${item.x},${item.y}`] = item.cost;

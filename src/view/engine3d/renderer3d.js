@@ -8221,17 +8221,18 @@ export class Renderer3D {
       ev.ovShooterVisible = shooterVisible;
       ev.ovStartX = this.camera?.targetX ?? ev.tgtWx;
       ev.ovStartZ = this.camera?.targetZ ?? ev.tgtWz;
-      // Stage 2.15b Node 3.1: Anchor Overview framing primarily on the attacked squad / visible impact point
-      // with optical bottom-HUD offset so impact & `-HP` stay centered in `[0.26..0.74]*W x [0.24..0.68]*H`!
-      const rawFocusX = (shooterVisible && pairSpan <= 9.0) ? (ev.origWx * 0.16 + ev.tgtWx * 0.84) : ev.tgtWx;
-      const rawFocusZ = (shooterVisible && pairSpan <= 9.0) ? (ev.origWz * 0.16 + ev.tgtWz * 0.84) : ev.tgtWz;
-      const curOvDist = Number.isFinite(this.camera?.distance) ? this.camera.distance : 18.5;
-      const curOvPitch = Number.isFinite(this.camera?.pitch) ? this.camera.pitch : 0.72;
+      // Stage 2.23k Node 3: Center visible enemy strikes strictly on `0.42 * attacker + 0.58 * target`
+      // (or `target` for hidden/indirect attacks) with optical HUD offset, without old pre-outskirts edge clamping
+      // so flank engagements (e.g. left-flank ШТ-1) frame strictly in `[0.38..0.62] x [0.36..0.62]`!
+      const rawFocusX = (shooterVisible && pairSpan <= 11.0) ? (ev.origWx * 0.42 + ev.tgtWx * 0.58) : ev.tgtWx;
+      const rawFocusZ = (shooterVisible && pairSpan <= 11.0) ? (ev.origWz * 0.42 + ev.tgtWz * 0.58) : ev.tgtWz;
+      const curOvDist = Number.isFinite(this.camera?.distance) ? this.camera.distance : 22.4;
+      const curOvPitch = Number.isFinite(this.camera?.pitch) ? this.camera.pitch : 0.74;
       const curOvYaw = this.camera?.yaw ?? 0;
       ev.ovStartDist = curOvDist;
       ev.ovStartPitch = curOvPitch;
-      // Stage 2.21b Node 3.2: Keep steady tactical Overview altitude strictly inside [19.5..23.5m] during AI turn (no 11.6m wall dive, no 34.5m stratosphere!)
-      const desiredOvDist = clamp(shooterVisible ? (19.8 + pairSpan * 0.30) : 20.8, 19.5, 23.5);
+      // Stage 2.21b Node 3.2: Keep steady tactical Overview altitude strictly inside [19.5..23.5m] during AI turn
+      const desiredOvDist = clamp(shooterVisible ? (20.2 + pairSpan * 0.28) : 21.2, 19.5, 23.5);
       ev.ovGoalDist = desiredOvDist;
       ev.ovZoomed = Math.abs(ev.ovGoalDist - curOvDist) > 0.20;
       // Elevate pitch when any tall building sits south/along camera sightline to target (`aiEventOccludedByBuildingCount === 0`)
@@ -8243,37 +8244,16 @@ export class Renderer3D {
       );
       ev.ovGoalPitch = rayHasBldg ? Math.max(curOvPitch, 0.84) : Math.max(curOvPitch, 0.74);
       const tanHalfOv = Math.tan(((this.camera?.fovDeg || 42) * 0.5) * (Math.PI / 180));
-      const hudShiftOv = (0.088 * ev.ovGoalDist * tanHalfOv) / Math.max(0.38, Math.sin(ev.ovGoalPitch));
+      const hudShiftOv = (0.045 * ev.ovGoalDist * tanHalfOv) / Math.max(0.38, Math.sin(ev.ovGoalPitch));
       ev.ovGoalX = rawFocusX + Math.sin(curOvYaw) * hudShiftOv;
       ev.ovGoalZ = rawFocusZ + Math.cos(curOvYaw) * hudShiftOv;
-      // Stage 2.16c Node 3: Clamp AI Enemy-Turn Overview focus strictly inside Bakhmut N/S/W/E frustum bounds
-      // so north-sector combat never exposes bare grey backdrop boxes beyond the north PO-2 fence!
-      if (state.scenarioId === 'bakhmut') {
-        const W_b = Math.max(8, state.width || 18);
-        const H_b = Math.max(8, state.height || 14);
-        const worldW_b = W_b * TILE_WORLD_SIZE;
-        const worldH_b = H_b * TILE_WORLD_SIZE;
-        const effVh_b = Math.max(240, this.gl?.drawingBufferHeight || this.canvas?.height || 1080);
-        const aspect_b = clamp((this.gl?.drawingBufferWidth || this.canvas?.width || 1920) / effVh_b, 0.9, 2.4);
-        const kSouthNdc_b = (effVh_b < 820 ? 0.808 : 0.822) * tanHalfOv;
-        const clampBuf = this._scratchBakhmutOvClamp || (this._scratchBakhmutOvClamp = [0, 0]);
-        this._clampBakhmutOverviewPair(
-          ev.ovGoalX,
-          ev.ovGoalZ,
-          ev.ovGoalDist,
-          ev.ovGoalPitch,
-          curOvYaw,
-          worldW_b,
-          worldH_b,
-          worldH_b + 0.14,
-          aspect_b,
-          tanHalfOv,
-          kSouthNdc_b,
-          clampBuf
-        );
-        ev.ovGoalX = clampBuf[0];
-        ev.ovGoalZ = clampBuf[1];
-      }
+      // Soft sector clamp (78m outskirts surround all 4 sides since 2.23ж, so flank targets center freely!)
+      const W_b = Math.max(8, state.width || 18);
+      const H_b = Math.max(8, state.height || 14);
+      const worldW_b = W_b * TILE_WORLD_SIZE;
+      const worldH_b = H_b * TILE_WORLD_SIZE;
+      ev.ovGoalX = clamp(ev.ovGoalX, 0.5, worldW_b - 0.5);
+      ev.ovGoalZ = clamp(ev.ovGoalZ, 0.5, worldH_b - 0.5);
       this.notifyAiVisibleCombatFocus(
         state,
         ev.toX,
@@ -23026,10 +23006,10 @@ export class Renderer3D {
       for (let ui = 0; ui < unitsListAll.length; ui++) {
         const u = unitsListAll[ui];
         if (!u || !u.alive || u.embarkedInId != null) continue;
-        unitsPosHash = (Math.imul(unitsPosHash, 131) + ((u.uid & 255) << 12) + ((u.x & 63) << 6) + (u.y & 63) + (u.team === 'player' ? 1 : 2)) | 0;
+        unitsPosHash = (Math.imul(unitsPosHash, 131) + ((u.uid & 255) << 12) + ((u.x & 63) << 6) + (u.y & 63) + (u.team === 'player' ? 1 : 2) + ((u.rotatedThisTurn || u.swappedThisTurn) ? 16 : 0)) | 0;
       }
       const swapList = Array.isArray(state.highlights?.swap) ? state.highlights.swap : [];
-      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${mv.length}|${swapList.length}|${unitsPosHash}`;
+      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${sel && (sel.rotatedThisTurn || sel.swappedThisTurn) ? 1 : 0}|${mv.length}|${swapList.length}|${unitsPosHash}`;
       let uniqueMoveCells = 0;
       const canReusePerimMask = Boolean(
         perimMaskCacheKey === this._lastPerimMaskCacheKey &&
@@ -23070,13 +23050,21 @@ export class Renderer3D {
           inSetGrid[sIdx] = 1;
 
           // Stage 2.16c-fix2 + Stage 2.17b Node 2.3: Zero-GC bounded-radius Dijkstra on pre-allocated typed arrays!
+          // Stage 2.23k Node 1: Never include an adjacent/friendly unit tile in `inSetGrid` or `inSetPerim`
+          // when rotation between `sel` and that ally is blocked by `rotatedThisTurn`!
+          const isBlockedRotatedAllyAt = (cx, cy) => {
+            if (!sel || sel.team !== 'player') return false;
+            const occ = getUnitAt(state, cx, cy);
+            if (!occ || !occ.alive || occ.team !== sel.team || occ.uid === sel.uid || occ.embarkedInId != null) return false;
+            return Boolean(sel.rotatedThisTurn || sel.swappedThisTurn || occ.rotatedThisTurn || occ.swappedThisTurn);
+          };
           const swapMask = this._scratchTransitSwapMask;
           swapMask.fill(0, 0, gSizeGrid);
           for (let si = 0; si < swapList.length; si++) {
             const sp = swapList[si];
             if (sp && Number.isFinite(sp.x) && Number.isFinite(sp.y)) {
               const sx = sp.x | 0, sy = sp.y | 0;
-              if (sx >= 0 && sx < gWGrid && sy >= 0 && sy < gHGrid) {
+              if (sx >= 0 && sx < gWGrid && sy >= 0 && sy < gHGrid && !isBlockedRotatedAllyAt(sx, sy)) {
                 swapMask[sy * gWGrid + sx] = 1;
                 inSetGrid[sy * gWGrid + sx] = 1;
               }
@@ -23157,6 +23145,8 @@ export class Renderer3D {
             const aIdx = ay * gWGrid + ax;
             if (inSetGrid[aIdx] === 1) continue;
             if (stepCostAt(ax, ay) >= 999) continue;
+            // Stage 2.23k Node 1: Strictly exclude rotated allies (`rotatedThisTurn`) from move perimeter!
+            if (sel.rotatedThisTurn || sel.swappedThisTurn || u.rotatedThisTurn || u.swappedThisTurn) continue;
             // Stage 2.19c Node 3.1: Include non-swap ally tile ONLY when strictly surrounded on ALL 4 sides (`cnt === 4`)
             // so boundary non-swap allies (like ТНК-1 behind-left of ШТ-2 on Turn 1) NEVER create a protruding white perimeter ear!
             let includeAlly = swapMask[aIdx] === 1;
@@ -23204,6 +23194,12 @@ export class Renderer3D {
               !UNIT_TYPES[occ.typeId]?.staticObj
             );
           };
+          const isBlockedRotatedAllyPerim = (cx, cy) => {
+            if (!sel || sel.team !== 'player') return false;
+            const occ = getUnitAt(state, cx, cy);
+            if (!occ || !occ.alive || occ.team !== sel.team || occ.uid === sel.uid || occ.embarkedInId != null) return false;
+            return Boolean(sel.rotatedThisTurn || sel.swappedThisTurn || occ.rotatedThisTurn || occ.swappedThisTurn);
+          };
           // Pass 1: Add strictly bridged/enclosed transit mobile units into `baseMask` (`inSetPerim`)
           for (let gy = 0; gy < gHGrid; gy++) {
             const rOff = gy * gWGrid;
@@ -23211,6 +23207,7 @@ export class Renderer3D {
               const idx = rOff + gx;
               if (inSetPerim[idx] === 1 || isSolidBuildingOrWater(gx, gy)) continue;
               if (!hasLiveMobileUnitAt(gx, gy)) continue;
+              if (isBlockedRotatedAllyPerim(gx, gy)) continue;
               const nIn = gy > 0 && inSetGrid[(gy - 1) * gWGrid + gx] === 1;
               const sIn = gy + 1 < gHGrid && inSetGrid[(gy + 1) * gWGrid + gx] === 1;
               const wIn = gx > 0 && inSetGrid[rOff + (gx - 1)] === 1;
@@ -23263,7 +23260,7 @@ export class Renderer3D {
                   const cIdx = islQ[k];
                   const cx = cIdx % gWGrid;
                   const cy = (cIdx / gWGrid) | 0;
-                  if (!isSolidBuildingOrWater(cx, cy)) {
+                  if (!isSolidBuildingOrWater(cx, cy) && !isBlockedRotatedAllyPerim(cx, cy)) {
                     inSetPerim[cIdx] = 1;
                   }
                 }
@@ -35637,35 +35634,45 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 2.23i Node 3.1: Lazy one-time pre-allocation of unit icosahedron template + single dynamic VBO
-   * for volumetric 3D tactical smoke clouds (0 per-frame allocations, 0 new shaders, 1 draw call when active!).
+   * Stage 2.23k Node 2: Lazy one-time pre-allocation of smooth subdivided icosphere (subdivision=1, 80 tris/puff,
+   * dome-smoothed vertex normals) + single dynamic VBO partitioned into 3 opacity shells (core / mid / veil)
+   * for soft ground-hugging night tactical smoke (0 per-frame allocations, 0 new shaders, 3 sub-range draws from 1 VBO).
    */
   _ensureVolumetricSmoke3DBuffer() {
     if (this._smoke3dVbo && this._smoke3dCpuBuf && this._smoke3dIcoVerts) return true;
     const gl = this.gl;
     if (!gl) return false;
     const phi = (1 + Math.sqrt(5)) * 0.5;
+    const norm3 = (x, y, z) => {
+      const l = Math.hypot(x, y, z) || 1;
+      return [x / l, y / l, z / l];
+    };
     const rawV = [
       [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
       [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
       [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1]
-    ].map(([x, y, z]) => {
-      const l = Math.hypot(x, y, z) || 1;
-      return [x / l, y / l, z / l];
-    });
-    const faces = [
+    ].map(([x, y, z]) => norm3(x, y, z));
+    const baseFaces = [
       [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
       [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
       [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
       [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
     ];
-    // 20 tris * 3 verts = 60 verts, 6 floats per vert [px, py, pz, nx, ny, nz]
-    const ico = new Float32Array(faces.length * 3 * 6);
-    let p = 0;
-    for (let fi = 0; fi < faces.length; fi++) {
-      const f = faces[fi];
+    // 1x midpoint subdivision: 20 * 4 = 80 smooth tris (240 verts) per puff
+    const subTris = [];
+    for (let fi = 0; fi < baseFaces.length; fi++) {
+      const f = baseFaces[fi];
       const a = rawV[f[0]], b = rawV[f[1]], c = rawV[f[2]];
-      // Verify outward CCW winding (dot(cross(b-a, c-a), a+b+c) > 0)
+      const ab = norm3(a[0] + b[0], a[1] + b[1], a[2] + b[2]);
+      const bc = norm3(b[0] + c[0], b[1] + c[1], b[2] + c[2]);
+      const ca = norm3(c[0] + a[0], c[1] + a[1], c[2] + a[2]);
+      subTris.push([a, ab, ca], [b, bc, ab], [c, ca, bc], [ab, bc, ca]);
+    }
+    // 80 tris * 3 verts = 240 verts, 6 floats per vert [px, py, pz, nx, ny, nz]
+    const ico = new Float32Array(subTris.length * 3 * 6);
+    let p = 0;
+    for (let ti = 0; ti < subTris.length; ti++) {
+      const [a, b, c] = subTris[ti];
       const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
       const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
       const gnx = uy * vz - uz * vy, gny = uz * vx - ux * vz, gnz = ux * vy - uy * vx;
@@ -35673,34 +35680,79 @@ export class Renderer3D {
       const tri = dotOut >= 0 ? [a, b, c] : [a, c, b];
       for (let vi = 0; vi < 3; vi++) {
         const v = tri[vi];
+        // Soft dome-biased vertex normals eliminate faceted seams & dark crease lines between overlapping puffs
+        const nDome = norm3(v[0], v[1] * 1.35 + 0.30, v[2]);
         ico[p++] = v[0]; ico[p++] = v[1]; ico[p++] = v[2];
-        ico[p++] = v[0]; ico[p++] = v[1]; ico[p++] = v[2]; // smooth unit sphere normal!
+        ico[p++] = nDome[0]; ico[p++] = nDome[1]; ico[p++] = nDome[2];
       }
     }
-    // 14 layered overlapping puffs per smoked tile (radius ~1.15..1.35m, height 0.16..2.15m)
-    this._smoke3dPuffSpec = [
-      // Base dark-ash anchor ring (4 puffs, y = 0.26..0.52m)
-      { ox: -0.46, oy: 0.34, oz: -0.42, rx: 0.68, ry: 0.42, rz: 0.64, r: 0.18, g: 0.19, b: 0.22, ph: 0.2 },
-      { ox:  0.48, oy: 0.32, oz: -0.36, rx: 0.64, ry: 0.40, rz: 0.68, r: 0.17, g: 0.18, b: 0.21, ph: 1.5 },
-      { ox: -0.38, oy: 0.36, oz:  0.46, rx: 0.66, ry: 0.44, rz: 0.62, r: 0.19, g: 0.20, b: 0.23, ph: 2.8 },
-      { ox:  0.42, oy: 0.34, oz:  0.44, rx: 0.68, ry: 0.42, rz: 0.66, r: 0.18, g: 0.19, b: 0.22, ph: 4.1 },
-      // Mid dense billowing body (6 puffs, y = 0.78..1.36m)
-      { ox:  0.00, oy: 0.88, oz:  0.00, rx: 0.84, ry: 0.68, rz: 0.84, r: 0.27, g: 0.29, b: 0.34, ph: 0.7 },
-      { ox: -0.58, oy: 0.92, oz:  0.08, rx: 0.72, ry: 0.58, rz: 0.70, r: 0.25, g: 0.27, b: 0.32, ph: 1.9 },
-      { ox:  0.60, oy: 0.96, oz: -0.06, rx: 0.70, ry: 0.60, rz: 0.72, r: 0.26, g: 0.28, b: 0.33, ph: 3.1 },
-      { ox:  0.08, oy: 1.02, oz: -0.58, rx: 0.72, ry: 0.58, rz: 0.68, r: 0.28, g: 0.30, b: 0.35, ph: 4.4 },
-      { ox: -0.06, oy: 0.98, oz:  0.60, rx: 0.70, ry: 0.60, rz: 0.72, r: 0.26, g: 0.28, b: 0.33, ph: 5.5 },
-      { ox:  0.28, oy: 1.28, oz:  0.26, rx: 0.68, ry: 0.56, rz: 0.68, r: 0.32, g: 0.35, b: 0.40, ph: 2.3 },
-      // Upper cool slate-grey billowing crown (4 puffs, y = 1.50..2.08m)
-      { ox: -0.26, oy: 1.54, oz: -0.22, rx: 0.64, ry: 0.52, rz: 0.62, r: 0.37, g: 0.40, b: 0.46, ph: 0.9 },
-      { ox:  0.30, oy: 1.62, oz: -0.18, rx: 0.62, ry: 0.50, rz: 0.64, r: 0.39, g: 0.42, b: 0.48, ph: 2.4 },
-      { ox: -0.18, oy: 1.68, oz:  0.28, rx: 0.60, ry: 0.50, rz: 0.60, r: 0.38, g: 0.41, b: 0.47, ph: 3.9 },
-      { ox:  0.04, oy: 1.88, oz:  0.02, rx: 0.56, ry: 0.44, rz: 0.56, r: 0.41, g: 0.44, b: 0.50, ph: 5.1 }
+    // 20 wide ground-hugging puffs grouped into 3 translucent layers (radius 1.45..1.85m, height 0.06..1.55m)
+    // Night-balanced slate-ash albedo under uEmissive <= 0.07 so patch luma lands cleanly in [54..72] (delta +12..+24)
+    this._smoke3dLayers = [
+      {
+        alpha: 0.52,
+        emissive: 0.07,
+        puffs: [
+          // Layer 0: Core near asphalt (6 wide flattened puffs, y ~ 0.24..0.72m)
+          { ox:  0.00, oy: 0.44, oz:  0.00, rx: 0.96, ry: 0.48, rz: 0.94, r: 0.44, g: 0.46, b: 0.51, ph: 0.3 },
+          { ox: -0.46, oy: 0.34, oz: -0.34, rx: 0.86, ry: 0.42, rz: 0.84, r: 0.42, g: 0.44, b: 0.49, ph: 1.4 },
+          { ox:  0.48, oy: 0.32, oz: -0.30, rx: 0.84, ry: 0.40, rz: 0.88, r: 0.43, g: 0.45, b: 0.50, ph: 2.6 },
+          { ox: -0.38, oy: 0.36, oz:  0.44, rx: 0.88, ry: 0.44, rz: 0.82, r: 0.42, g: 0.44, b: 0.49, ph: 3.8 },
+          { ox:  0.42, oy: 0.34, oz:  0.42, rx: 0.86, ry: 0.42, rz: 0.86, r: 0.44, g: 0.46, b: 0.51, ph: 4.9 },
+          { ox:  0.04, oy: 0.68, oz: -0.06, rx: 0.82, ry: 0.44, rz: 0.80, r: 0.47, g: 0.50, b: 0.55, ph: 5.7 }
+        ]
+      },
+      {
+        alpha: 0.30,
+        emissive: 0.06,
+        puffs: [
+          // Layer 1: Mid billowing body (7 puffs, spread r_xz ~ 1.15..1.50m, y ~ 0.38..1.18m)
+          { ox: -0.78, oy: 0.48, oz:  0.06, rx: 0.78, ry: 0.44, rz: 0.76, r: 0.52, g: 0.55, b: 0.60, ph: 0.8 },
+          { ox:  0.80, oy: 0.46, oz: -0.08, rx: 0.76, ry: 0.42, rz: 0.78, r: 0.51, g: 0.54, b: 0.59, ph: 1.9 },
+          { ox:  0.08, oy: 0.50, oz: -0.78, rx: 0.76, ry: 0.44, rz: 0.74, r: 0.53, g: 0.56, b: 0.61, ph: 3.1 },
+          { ox: -0.10, oy: 0.48, oz:  0.80, rx: 0.78, ry: 0.42, rz: 0.76, r: 0.52, g: 0.55, b: 0.60, ph: 4.2 },
+          { ox: -0.44, oy: 0.86, oz:  0.34, rx: 0.74, ry: 0.46, rz: 0.72, r: 0.55, g: 0.58, b: 0.63, ph: 2.2 },
+          { ox:  0.46, oy: 0.90, oz: -0.28, rx: 0.72, ry: 0.46, rz: 0.74, r: 0.56, g: 0.59, b: 0.64, ph: 5.1 },
+          { ox: -0.04, oy: 1.06, oz:  0.04, rx: 0.76, ry: 0.44, rz: 0.74, r: 0.57, g: 0.60, b: 0.65, ph: 1.1 }
+        ]
+      },
+      {
+        alpha: 0.14,
+        emissive: 0.04,
+        puffs: [
+          // Layer 2: Soft outer trailing veil (7 wide low puffs reaching 1.55..1.85m laterally & 1.50m crest)
+          { ox: -1.04, oy: 0.30, oz: -0.46, rx: 0.82, ry: 0.34, rz: 0.78, r: 0.56, g: 0.59, b: 0.64, ph: 0.5 },
+          { ox:  1.06, oy: 0.28, oz:  0.42, rx: 0.80, ry: 0.34, rz: 0.80, r: 0.55, g: 0.58, b: 0.63, ph: 1.7 },
+          { ox: -0.48, oy: 0.32, oz:  1.04, rx: 0.80, ry: 0.36, rz: 0.76, r: 0.56, g: 0.59, b: 0.64, ph: 2.9 },
+          { ox:  0.52, oy: 0.30, oz: -1.02, rx: 0.78, ry: 0.34, rz: 0.80, r: 0.57, g: 0.60, b: 0.65, ph: 4.0 },
+          { ox: -0.58, oy: 0.92, oz: -0.48, rx: 0.76, ry: 0.42, rz: 0.74, r: 0.58, g: 0.61, b: 0.66, ph: 5.3 },
+          { ox:  0.56, oy: 0.96, oz:  0.46, rx: 0.74, ry: 0.42, rz: 0.76, r: 0.59, g: 0.62, b: 0.67, ph: 3.4 },
+          { ox:  0.02, oy: 1.24, oz: -0.04, rx: 0.84, ry: 0.36, rz: 0.82, r: 0.60, g: 0.63, b: 0.68, ph: 6.0 }
+        ]
+      }
     ];
+    let puffsPerTile = 0;
+    let maxRadM = 0;
+    for (let li = 0; li < this._smoke3dLayers.length; li++) {
+      const lp = this._smoke3dLayers[li].puffs;
+      puffsPerTile += lp.length;
+      for (let pi = 0; pi < lp.length; pi++) {
+        const pf = lp[pi];
+        const reach = Math.hypot(pf.ox, pf.oz) + Math.max(pf.rx, pf.rz);
+        if (reach > maxRadM) maxRadM = reach;
+      }
+    }
+    this._smoke3dHorizRadiusM = maxRadM;
     this._smoke3dIcoVerts = ico;
+    this._smoke3dVertsPerPuff = subTris.length * 3;
     this._smoke3dMaxTiles = 16;
-    const maxVerts = this._smoke3dMaxTiles * this._smoke3dPuffSpec.length * 60;
+    const maxVerts = this._smoke3dMaxTiles * puffsPerTile * this._smoke3dVertsPerPuff;
     this._smoke3dCpuBuf = new Float32Array(maxVerts * VERTEX_FLOATS);
+    this._smoke3dLayerRanges = [
+      { first: 0, count: 0 },
+      { first: 0, count: 0 },
+      { first: 0, count: 0 }
+    ];
     const vbo = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
     gl.bufferData(gl.ARRAY_BUFFER, this._smoke3dCpuBuf.byteLength, gl.DYNAMIC_DRAW);
@@ -35710,8 +35762,10 @@ export class Renderer3D {
 
   _renderVolumetricSmoke3D(state, P, ident, timeSec) {
     this._lastSmoke3dDrawCalls = 0;
+    this._lastSmoke3dShellDrawCalls = 0;
     this._lastSmoke3dTriangles = 0;
     this._lastActiveSmokeZonesCount = 0;
+    this._lastSmoke3dSmoothNormals = true;
     const smList = state?.smokeTiles;
     if (!Array.isArray(smList) || smList.length === 0) return;
     const curTurn = state.turn || 1;
@@ -35728,51 +35782,63 @@ export class Renderer3D {
 
     const gl = this.gl;
     const ico = this._smoke3dIcoVerts;
-    const puffs = this._smoke3dPuffSpec;
+    const layers = this._smoke3dLayers;
+    const ranges = this._smoke3dLayerRanges;
     const buf = this._smoke3dCpuBuf;
     const maxTiles = this._smoke3dMaxTiles;
     let wp = 0;
-    let usedTiles = 0;
 
-    for (let si = 0; si < smList.length && usedTiles < maxTiles; si++) {
-      const st = smList[si];
-      if (!st || (st.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
-      if (st.turnsLeft !== undefined && st.turnsLeft <= 0) continue;
-      usedTiles++;
-      const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-      const tSeed = st.x * 1.37 + st.y * 2.13;
-      for (let pi = 0; pi < puffs.length; pi++) {
-        const pf = puffs[pi];
-        const ph = tSeed + pf.ph;
-        const driftX = Math.sin(timeSec * 0.42 + ph) * 0.11;
-        const driftZ = Math.cos(timeSec * 0.36 + ph * 1.17) * 0.11;
-        const bobY = Math.sin(timeSec * 0.58 + ph) * 0.045;
-        const breath = 1.0 + Math.sin(timeSec * 0.65 + ph * 0.9) * 0.055;
-        const cx = swx + pf.ox + driftX;
-        const cy = swy + pf.oy + bobY;
-        const cz = swz + pf.oz + driftZ;
-        const rx = pf.rx * breath;
-        const ry = pf.ry * breath;
-        const rz = pf.rz * breath;
-        const cr = pf.r, cg = pf.g, cb = pf.b;
-        for (let vi = 0; vi < ico.length; vi += 6) {
-          const vx = ico[vi], vy = ico[vi + 1], vz = ico[vi + 2];
-          // Soft vertical gradient within each puff (darker underside, cool grey crown)
-          const grad = 0.86 + (vy * 0.5 + 0.5) * 0.24;
-          buf[wp++] = cx + vx * rx;
-          buf[wp++] = cy + vy * ry;
-          buf[wp++] = cz + vz * rz;
-          buf[wp++] = ico[vi + 3];
-          buf[wp++] = ico[vi + 4];
-          buf[wp++] = ico[vi + 5];
-          buf[wp++] = cr * grad;
-          buf[wp++] = cg * grad;
-          buf[wp++] = cb * grad;
-          buf[wp++] = 0.04; // matte smoke specular
-          buf[wp++] = 0.01; // cold thermal signature
+    // Pack all 3 layers contiguously into the single pre-allocated VBO (core -> mid -> outer veil)
+    for (let li = 0; li < layers.length; li++) {
+      const puffs = layers[li].puffs;
+      const firstVert = Math.floor(wp / VERTEX_FLOATS);
+      let usedTiles = 0;
+      for (let si = 0; si < smList.length && usedTiles < maxTiles; si++) {
+        const st = smList[si];
+        if (!st || (st.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+        if (st.turnsLeft !== undefined && st.turnsLeft <= 0) continue;
+        usedTiles++;
+        const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+        const tSeed = st.x * 1.37 + st.y * 2.13;
+        for (let pi = 0; pi < puffs.length; pi++) {
+          const pf = puffs[pi];
+          const ph = tSeed + pf.ph;
+          const dirSign = (pi & 1) ? 1 : -1;
+          const driftX = Math.sin(timeSec * 0.34 * dirSign + ph) * 0.13;
+          const driftZ = Math.cos(timeSec * 0.29 + ph * 1.19) * 0.13;
+          const bobY = Math.sin(timeSec * 0.46 + ph) * 0.035;
+          const breath = 1.0 + Math.sin(timeSec * 0.52 + ph * 0.85) * 0.045;
+          const cx = swx + pf.ox + driftX;
+          const cy = swy + pf.oy + bobY;
+          const cz = swz + pf.oz + driftZ;
+          const rx = pf.rx * breath;
+          const ry = pf.ry * breath;
+          const rz = pf.rz * breath;
+          const cr = pf.r, cg = pf.g, cb = pf.b;
+          for (let vi = 0; vi < ico.length; vi += 6) {
+            const vx = ico[vi], vy = ico[vi + 1], vz = ico[vi + 2];
+            // Gentle vertical shading gradient (soft ash base -> cool slate crown, never pure white)
+            const grad = 0.84 + (vy * 0.5 + 0.5) * 0.22;
+            const py = cy + vy * ry;
+            buf[wp++] = cx + vx * rx;
+            buf[wp++] = py < swy + 0.05 ? (swy + 0.05) : py;
+            buf[wp++] = cz + vz * rz;
+            buf[wp++] = ico[vi + 3];
+            buf[wp++] = ico[vi + 4];
+            buf[wp++] = ico[vi + 5];
+            buf[wp++] = cr * grad;
+            buf[wp++] = cg * grad;
+            buf[wp++] = cb * grad;
+            buf[wp++] = 0.02; // ultra-matte smoke specular
+            buf[wp++] = 0.01; // cold thermal signature
+          }
         }
       }
+      const endVert = Math.floor(wp / VERTEX_FLOATS);
+      ranges[li].first = firstVert;
+      ranges[li].count = endVert - firstVert;
     }
+
     const totalVerts = Math.floor(wp / VERTEX_FLOATS);
     if (totalVerts <= 0) return;
 
@@ -35789,15 +35855,23 @@ export class Renderer3D {
     gl.uniformMatrix4fv(P.u.uModel, false, ident);
     gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
-    gl.uniform1f(P.u.uAlpha, 0.78);
-    gl.uniform1f(P.u.uEmissive, 0.26);
     this._bindPbrAttribs(P, this._smoke3dVbo);
-    gl.drawArrays(gl.TRIANGLES, 0, totalVerts);
+
+    let draws = 0;
+    for (let li = 0; li < layers.length; li++) {
+      const rg = ranges[li];
+      if (rg.count <= 0) continue;
+      gl.uniform1f(P.u.uAlpha, layers[li].alpha);
+      gl.uniform1f(P.u.uEmissive, layers[li].emissive);
+      gl.drawArrays(gl.TRIANGLES, rg.first, rg.count);
+      draws++;
+    }
     gl.depthMask(true);
     gl.uniform1f(P.u.uAlpha, 1.0);
     gl.uniform1f(P.u.uEmissive, 0.0);
 
-    this._lastSmoke3dDrawCalls = 1;
+    this._lastSmoke3dDrawCalls = draws;
+    this._lastSmoke3dShellDrawCalls = draws;
     this._lastSmoke3dTriangles = Math.floor(totalVerts / 3);
   }
 }
