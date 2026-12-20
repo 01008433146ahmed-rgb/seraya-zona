@@ -365,6 +365,8 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
     this._streetPoles = [];
+    this._streetObstacleFootprints = [];
+    this._streetObsQuantSet = new Set();
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -1902,6 +1904,8 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
     this._streetPoles = [];
+    this._streetObstacleFootprints = [];
+    this._streetObsQuantSet = new Set();
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -8221,18 +8225,22 @@ export class Renderer3D {
       ev.ovShooterVisible = shooterVisible;
       ev.ovStartX = this.camera?.targetX ?? ev.tgtWx;
       ev.ovStartZ = this.camera?.targetZ ?? ev.tgtWz;
-      // Stage 2.23k Node 3: Center visible enemy strikes strictly on `0.42 * attacker + 0.58 * target`
-      // (or `target` for hidden/indirect attacks) with optical HUD offset, without old pre-outskirts edge clamping
-      // so flank engagements (e.g. left-flank ШТ-1) frame strictly in `[0.38..0.62] x [0.36..0.62]`!
-      const rawFocusX = (shooterVisible && pairSpan <= 11.0) ? (ev.origWx * 0.42 + ev.tgtWx * 0.58) : ev.tgtWx;
-      const rawFocusZ = (shooterVisible && pairSpan <= 11.0) ? (ev.origWz * 0.42 + ev.tgtWz * 0.58) : ev.tgtWz;
+      // Stage 2.23l Node 2.2: Clamp offset from attacked squad to <= 3.8m so target always lands inside [0.38..0.62] x [0.36..0.62]
+      const dAx = ev.origWx - ev.tgtWx;
+      const dAz = ev.origWz - ev.tgtWz;
+      const rawOffX = dAx * 0.42;
+      const rawOffZ = dAz * 0.42;
+      const offLen = Math.hypot(rawOffX, rawOffZ);
+      const offScale = offLen > 3.8 ? (3.8 / offLen) : 1.0;
+      const rawFocusX = shooterVisible ? (ev.tgtWx + rawOffX * offScale) : ev.tgtWx;
+      const rawFocusZ = shooterVisible ? (ev.tgtWz + rawOffZ * offScale) : ev.tgtWz;
       const curOvDist = Number.isFinite(this.camera?.distance) ? this.camera.distance : 22.4;
       const curOvPitch = Number.isFinite(this.camera?.pitch) ? this.camera.pitch : 0.74;
       const curOvYaw = this.camera?.yaw ?? 0;
       ev.ovStartDist = curOvDist;
       ev.ovStartPitch = curOvPitch;
-      // Stage 2.21b Node 3.2: Keep steady tactical Overview altitude strictly inside [19.5..23.5m] during AI turn
-      const desiredOvDist = clamp(shooterVisible ? (20.2 + pairSpan * 0.28) : 21.2, 19.5, 23.5);
+      // Return to tactical 22.4m if player zoomed in closely (< 21.5m) before End Turn
+      const desiredOvDist = curOvDist < 21.5 ? 22.4 : clamp(shooterVisible ? (21.6 + pairSpan * 0.22) : 22.4, 21.5, 23.5);
       ev.ovGoalDist = desiredOvDist;
       ev.ovZoomed = Math.abs(ev.ovGoalDist - curOvDist) > 0.20;
       // Elevate pitch when any tall building sits south/along camera sightline to target (`aiEventOccludedByBuildingCount === 0`)
@@ -13957,6 +13965,8 @@ export class Renderer3D {
     this._emergencyLightActiveCount = 0;
     this._streetLamps = [];
     this._streetPoles = [];
+    this._streetObstacleFootprints = [];
+    this._streetObsQuantSet = new Set();
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -17936,6 +17946,15 @@ export class Renderer3D {
           isObs = true;
         }
         if (isObs) {
+          if (!outOfPlayable && !isSolidBldgTile && maxRelY > 0.16) {
+            if (!this._streetObstacleFootprints) this._streetObstacleFootprints = [];
+            if (!this._streetObsQuantSet) this._streetObsQuantSet = new Set();
+            const qKey = `${Math.round(cxT / 0.30)},${Math.round(czT / 0.30)}`;
+            if (!this._streetObsQuantSet.has(qKey)) {
+              this._streetObsQuantSet.add(qKey);
+              this._streetObstacleFootprints.push({ x: cxT, z: czT });
+            }
+          }
           if (isBakhmutSt && !outOfPlayable && maxRelY > 0.14 && nPolesSt > 0 && isInsideStreetPoleCyl(cxT, czT)) {
             isObsMask[triIdx] = 5;
             poleTriCount++;
@@ -21761,6 +21780,15 @@ export class Renderer3D {
     }
     telegraphSig = telegraphSig >>> 0;
     const globalCutSig = (uiState.globalCutawayActive || uiState.buildingCutawayMode === 'always_low' || uiState.roofCutMode === 'always_low') ? 1 : 0;
+    let autoCulledBuildingsBitmask = 0;
+    if (!globalCutSig && inSqCamOv && Array.isArray(this._buildings)) {
+      for (let bi = 0; bi < this._buildings.length; bi++) {
+        const b = this._buildings[bi];
+        if (b && !b.isOutskirts && (b.currentCut || 0) > 0.5) {
+          autoCulledBuildingsBitmask = Math.imul(autoCulledBuildingsBitmask ^ (((b.gx & 63) << 6) | (b.gy & 63) | 1), 16777619) >>> 0;
+        }
+      }
+    }
     let cutReachBldgSig = 0;
     if (this._buildingCutMap && mv.length > 0) {
       for (let mi = 0; mi < mv.length; mi++) {
@@ -21773,9 +21801,9 @@ export class Renderer3D {
     }
     const aiRunSig = (state.activeTeam !== 'player' || uiState.aiRunning) ? 1 : 0;
     // Stage 2.16c-fix Node 2: VBO is 100% independent of camera eye/orientation (ZERO camEyeSig in sig!)
-    // so panning in Overview or rotating 360° in SquadCam NEVER rebuilds the ground grid VBO or introduces parallax!
+    // Stage 2.23l Node 1.2: Include discrete `autoCulledBuildingsBitmask` (changes ONLY when a building crosses currentCut > 0.5 in SquadCam).
     const selMoveBudgetSig = sel ? `${sel.x},${sel.y}:${sel.moveApSpentThisTurn || 0}:${sel.infantryMoveLockedThisTurn ? 1 : 0}` : '';
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${autoCulledBuildingsBitmask}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -23009,7 +23037,7 @@ export class Renderer3D {
         unitsPosHash = (Math.imul(unitsPosHash, 131) + ((u.uid & 255) << 12) + ((u.x & 63) << 6) + (u.y & 63) + (u.team === 'player' ? 1 : 2) + ((u.rotatedThisTurn || u.swappedThisTurn) ? 16 : 0)) | 0;
       }
       const swapList = Array.isArray(state.highlights?.swap) ? state.highlights.swap : [];
-      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${sel && (sel.rotatedThisTurn || sel.swappedThisTurn) ? 1 : 0}|${mv.length}|${swapList.length}|${unitsPosHash}`;
+      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${sel && (sel.rotatedThisTurn || sel.swappedThisTurn) ? 1 : 0}|${autoCulledBuildingsBitmask}|${mv.length}|${swapList.length}|${unitsPosHash}`;
       let uniqueMoveCells = 0;
       const canReusePerimMask = Boolean(
         perimMaskCacheKey === this._lastPerimMaskCacheKey &&
@@ -23770,15 +23798,17 @@ export class Renderer3D {
           });
         }
 
-        // 3. Pass C (Stage 2.23h Node 2.2): Tactical Building Entry Threshold Markers (`▲`) on Reachable Building Street Faces
-        //    - Drawn ONLY for infantry (`chassis === 'foot'`, strictly 0 for armor/vehicles!)
-        //    - On shared interior street-to-building faces (`T_s ∈ R, T_b ∈ R`), draws a compact 0.48m sidewalk bracket
-        //      with 0.08m inward shoulders + crisp inward-pointing chevron `▲` (`0` double rails, >= 0.24m from corners!)
-        //    - On exterior street-to-building faces (`T_s ∉ R, T_b ∈ R`), attaches ONLY the small inward chevron `▲`
-        //      without duplicating the outer `ov:movePerim` ribbon!
+        // 3. Pass C (Stage 2.23l Node 1): Unified 2D Local-Frame Tactical Building Entry Thresholds (`▲`)
+        //    - Congruent flat (s, t) template at single street-sampled flatY (`twistedOrInvertedThresholdTrisCount === 0`, `maxGlyphDimDiffM < 0.001`)
+        //    - Skips buildings auto-culled by SquadCam rear capsule (`!globalCutSig && inSqCamOv && bRec.currentCut > 0.5`)
+        //    - Enforces >= 0.36m clearance along full bracket span `s ∈ [-0.25..+0.25]` against hedgehogs, blocks, sandbags, poles & wrecks!
         const buildingEntryThresholds = [];
         const selDefThresh = sel ? UNIT_TYPES[sel.typeId] : null;
         const canEnterBldgs = Boolean(sel && sel.alive && selDefThresh?.chassis === 'foot');
+        let twistedOrInvertedThresholdTrisCount = 0;
+        let maxThresholdGlyphDimDiffM = 0;
+        let propAndHedgehogOverlapCount = 0;
+        let thresholdsOnAutoCulledCount = 0;
         if (canEnterBldgs) {
           const threshCol = [0.95, 0.99, 1.0];
           const threshAlpha = 0.94;
@@ -23788,36 +23818,62 @@ export class Renderer3D {
             [0, 1],
             [-1, 0]
           ];
-          const emitFlatTriUp = (pA, pB, pC, col, alpha) => {
+          // Emit a single triangle with verified upward CCW normal `((B - A) x (C - A)).y > 0` (`N = (0, +1, 0)`)
+          const emitFlatTriCCW = (pA, pB, pC, col, alpha) => {
             const crossUp = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2]);
-            if (crossUp >= 0) {
-              moveGridTarget.addQuadAlpha(pA, pB, pC, pC, col, alpha, alpha, alpha, alpha, 0);
-            } else {
+            if (crossUp <= 1e-7) {
+              twistedOrInvertedThresholdTrisCount++;
               moveGridTarget.addQuadAlpha(pA, pC, pB, pB, col, alpha, alpha, alpha, alpha, 0);
+            } else {
+              moveGridTarget.addQuadAlpha(pA, pB, pC, pC, col, alpha, alpha, alpha, alpha, 0);
             }
+          };
+          const emitLocalRectCCW = (P, s0, s1, t0, t1, col, alpha) => {
+            const p00 = P(s0, t0);
+            const p10 = P(s1, t0);
+            const p11 = P(s1, t1);
+            const p01 = P(s0, t1);
+            // In right-handed (X, Y, Z) with tanVec = (-inZ, inX): (p00, p10, p11) & (p00, p11, p01) have exact N = (0, +1, 0)
+            emitFlatTriCCW(p00, p10, p11, col, alpha);
+            emitFlatTriCCW(p00, p11, p01, col, alpha);
           };
           const selWxT = (sel.x + 0.5) * S;
           const selWzT = (sel.y + 0.5) * S;
           const polesT = Array.isArray(this._streetPoles) ? this._streetPoles : [];
           const vehsT = Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles : [];
-          const isThreshClearOfProps = (txW, tzW) => {
+          const obsFootT = Array.isArray(this._streetObstacleFootprints) ? this._streetObstacleFootprints : [];
+          const isPointClearOfAllProps = (txW, tzW) => {
             for (let pi = 0; pi < polesT.length; pi++) {
               const p = polesT[pi];
-              if (p && Math.hypot(txW - p.px, tzW - p.pz) < 0.32) return false;
+              if (p && Math.hypot(txW - p.px, tzW - p.pz) < 0.36) return false;
             }
             for (let vi = 0; vi < vehsT.length; vi++) {
               const v = vehsT[vi];
-              if (v && Math.hypot(txW - v.wx, tzW - v.wz) < (Math.max(v.halfW || 0.45, v.halfD || 0.45) + 0.28)) return false;
+              if (v && Math.hypot(txW - v.wx, tzW - v.wz) < (Math.max(v.halfW || 0.45, v.halfD || 0.45) + 0.36)) return false;
+            }
+            for (let oi = 0; oi < obsFootT.length; oi++) {
+              const ob = obsFootT[oi];
+              if (ob && Math.hypot(txW - ob.x, tzW - ob.z) < 0.36) return false;
             }
             return true;
           };
-          let propOverlapThresholdsCount = 0;
+          const isSpanClearOfAllProps = (cxW, czW, tanX, tanZ) => (
+            isPointClearOfAllProps(cxW, czW) &&
+            isPointClearOfAllProps(cxW - tanX * 0.25, czW - tanZ * 0.25) &&
+            isPointClearOfAllProps(cxW + tanX * 0.25, czW + tanZ * 0.25)
+          );
+          const REF_BAR_W = 0.46;
+          const REF_CHEV_H = 0.14;
           for (let gy = 0; gy < gHGrid; gy++) {
             const rOff = gy * gWGrid;
             for (let gx = 0; gx < gWGrid; gx++) {
               if (inSetPerim[rOff + gx] !== 1 || !isBldgTileAt(gx, gy)) continue;
-              // Stage 2.23i Node 3.2: Emit AT MOST ONE tactical entry threshold `▲` per reachable building cell:
-              // pick the single best open street face closest to the selected squad and >= 0.28m clear of street props!
+              // Stage 2.23l Node 1.2: Hide entry threshold on buildings auto-culled by SquadCam rear capsule when [B] is OFF
+              const bCutRec = this.getBuildingCutRec(gx, gy);
+              const isAutoCulledInSqCam = Boolean(!globalCutSig && inSqCamOv && bCutRec && (bCutRec.currentCut || 0) > 0.5);
+              if (isAutoCulledInSqCam) continue;
+
+              // Pick the single best open street face closest to the selected squad and >= 0.36m clear of hedgehogs/blocks/poles
               let bestCand = null;
               let bestScore = Infinity;
               for (let di = 0; di < 4; di++) {
@@ -23833,14 +23889,17 @@ export class Renderer3D {
                 const outOff = plinthOv + 0.13;
                 const baseCx = (gx + 0.5) * S + dx * (S * 0.5 + outOff);
                 const baseCz = (gy + 0.5) * S + dy * (S * 0.5 + outOff);
-                const tx = -dy, tz = dx;
+                const inX = -dx, inZ = -dy;
+                const tanX = -inZ, tanZ = inX;
                 let cx = baseCx, cz = baseCz;
-                let propClear = isThreshClearOfProps(cx, cz);
+                let propClear = isSpanClearOfAllProps(cx, cz, tanX, tanZ);
                 if (!propClear) {
-                  for (const sh of [0.34, -0.34]) {
-                    if (isThreshClearOfProps(baseCx + tx * sh, baseCz + tz * sh)) {
-                      cx = baseCx + tx * sh;
-                      cz = baseCz + tz * sh;
+                  for (const sh of [0.14, -0.14, 0.20, -0.20]) {
+                    const scx = baseCx + tanX * sh;
+                    const scz = baseCz + tanZ * sh;
+                    if (isSpanClearOfAllProps(scx, scz, tanX, tanZ)) {
+                      cx = scx;
+                      cz = scz;
                       propClear = true;
                       break;
                     }
@@ -23851,33 +23910,45 @@ export class Renderer3D {
                 const score = dToSel + (isSharedInteriorFace ? 0 : 1.8);
                 if (score < bestScore) {
                   bestScore = score;
-                  bestCand = { dx, dy, sx, sy, cx, cz, tx, tz, isSharedInteriorFace };
+                  bestCand = { dx, dy, sx, sy, cx, cz, inX, inZ, tanX, tanZ, isSharedInteriorFace };
                 }
               }
               if (!bestCand) continue;
-              const { dx, dy, sx, sy, cx, cz, tx, tz, isSharedInteriorFace } = bestCand;
-              const inX = -dx, inZ = -dy;
-              const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : 0;
-              const yT = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
-              if (!isThreshClearOfProps(cx, cz)) propOverlapThresholdsCount++;
+              const { sx, sy, cx, cz, inX, inZ, tanX, tanZ, isSharedInteriorFace } = bestCand;
+              // Sample street ground ONCE 0.22m outside plinth so every vertex of this glyph shares a single horizontal flatY!
+              const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx - inX * 0.22, cz - inZ * 0.22) : 0;
+              const flatY = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
+              if (!isSpanClearOfAllProps(cx, cz, tanX, tanZ)) propAndHedgehogOverlapCount++;
+              if (!globalCutSig && inSqCamOv && bCutRec && (bCutRec.currentCut || 0) > 0.5) thresholdsOnAutoCulledCount++;
+
+              const P = (s, t) => [
+                cx + tanX * s + inX * t,
+                flatY,
+                cz + tanZ * s + inZ * t
+              ];
 
               if (isSharedInteriorFace) {
-                const halfBar = 0.24;
-                const barThick = 0.024;
-                const b0x = cx - tx * halfBar, b0z = cz - tz * halfBar;
-                const b1x = cx + tx * halfBar, b1z = cz + tz * halfBar;
-                emitFlatGridQuad(moveGridTarget, b0x, b0z, b1x, b1z, yT, barThick, threshCol, threshAlpha, 0.0);
-                const shLen = 0.085;
-                emitFlatGridQuad(moveGridTarget, b0x, b0z, b0x + inX * shLen, b0z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
-                emitFlatGridQuad(moveGridTarget, b1x, b1z, b1x + inX * shLen, b1z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+                const halfBar = 0.23; // 0.46m total width
+                const barHalfT = 0.022;
+                const shW = 0.044;
+                const shLen = 0.070;
+                // 3 congruent non-twisted rectangles (main bar + left shoulder + right shoulder)
+                emitLocalRectCCW(P, -halfBar, halfBar, -barHalfT, barHalfT, threshCol, threshAlpha);
+                emitLocalRectCCW(P, -halfBar, -halfBar + shW, barHalfT, barHalfT + shLen, threshCol, threshAlpha);
+                emitLocalRectCCW(P, halfBar - shW, halfBar, barHalfT, barHalfT + shLen, threshCol, threshAlpha);
               }
-              const chevBaseHalf = 0.125;
-              const chevDepth = 0.145;
-              const baseOff = isSharedInteriorFace ? 0.015 : 0.025;
-              const pTip = [cx + inX * (baseOff + chevDepth), yT + 0.004, cz + inZ * (baseOff + chevDepth)];
-              const pL = [cx + inX * baseOff - tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff - tz * chevBaseHalf];
-              const pR = [cx + inX * baseOff + tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff + tz * chevBaseHalf];
-              emitFlatTriUp(pL, pR, pTip, threshCol, threshAlpha);
+              const chevHalfW = 0.120;
+              const tBase = isSharedInteriorFace ? 0.030 : 0.025;
+              const tTip = tBase + REF_CHEV_H;
+              const pL = P(-chevHalfW, tBase);
+              const pR = P(chevHalfW, tBase);
+              const pTip = P(0, tTip);
+              emitFlatTriCCW(pL, pR, pTip, threshCol, threshAlpha);
+
+              const barSpanM = Math.hypot(P(0.23, 0)[0] - P(-0.23, 0)[0], P(0.23, 0)[2] - P(-0.23, 0)[2]);
+              const chevHeightM = Math.hypot(pTip[0] - (pL[0] + pR[0]) * 0.5, pTip[2] - (pL[2] + pR[2]) * 0.5);
+              const dimDiff = Math.max(Math.abs(barSpanM - REF_BAR_W), Math.abs(chevHeightM - REF_CHEV_H));
+              if (dimDiff > maxThresholdGlyphDimDiffM) maxThresholdGlyphDimDiffM = dimDiff;
 
               buildingEntryThresholds.push({
                 bldgGx: gx,
@@ -23885,7 +23956,7 @@ export class Renderer3D {
                 streetGx: sx,
                 streetGy: sy,
                 wx: +cx.toFixed(3),
-                wy: +yT.toFixed(3),
+                wy: +flatY.toFixed(3),
                 wz: +cz.toFixed(3),
                 dirX: inX,
                 dirZ: inZ,
@@ -23893,13 +23964,22 @@ export class Renderer3D {
               });
             }
           }
-          this._lastPropOverlapThresholdsCount = propOverlapThresholdsCount;
         }
+        this._lastPropOverlapThresholdsCount = propAndHedgehogOverlapCount;
+        this._lastPropAndHedgehogOverlapCount = propAndHedgehogOverlapCount;
+        this._lastTwistedOrInvertedThresholdTrisCount = twistedOrInvertedThresholdTrisCount;
+        this._lastMaxThresholdGlyphDimDiffM = +maxThresholdGlyphDimDiffM.toFixed(6);
+        this._lastThresholdsOnAutoCulledCount = thresholdsOnAutoCulledCount;
         this._lastBuildingEntryThresholds = buildingEntryThresholds;
         this._lastCutawayInteriorPerimVerticesCount = cutawayInteriorPerimVerticesCount;
       } else {
         this._lastBuildingEntryThresholds = [];
         this._lastCutawayInteriorPerimVerticesCount = 0;
+        this._lastPropOverlapThresholdsCount = 0;
+        this._lastPropAndHedgehogOverlapCount = 0;
+        this._lastTwistedOrInvertedThresholdTrisCount = 0;
+        this._lastMaxThresholdGlyphDimDiffM = 0;
+        this._lastThresholdsOnAutoCulledCount = 0;
       }
 
       // Verify 100% exterior closure & topological single-loop Jordan invariants of `ov:movePerim`
@@ -35690,44 +35770,44 @@ export class Renderer3D {
     // Night-balanced slate-ash albedo under uEmissive <= 0.07 so patch luma lands cleanly in [54..72] (delta +12..+24)
     this._smoke3dLayers = [
       {
-        alpha: 0.52,
-        emissive: 0.07,
+        alpha: 0.38,
+        emissive: 0.035,
         puffs: [
-          // Layer 0: Core near asphalt (6 wide flattened puffs, y ~ 0.24..0.72m)
-          { ox:  0.00, oy: 0.44, oz:  0.00, rx: 0.96, ry: 0.48, rz: 0.94, r: 0.44, g: 0.46, b: 0.51, ph: 0.3 },
-          { ox: -0.46, oy: 0.34, oz: -0.34, rx: 0.86, ry: 0.42, rz: 0.84, r: 0.42, g: 0.44, b: 0.49, ph: 1.4 },
-          { ox:  0.48, oy: 0.32, oz: -0.30, rx: 0.84, ry: 0.40, rz: 0.88, r: 0.43, g: 0.45, b: 0.50, ph: 2.6 },
-          { ox: -0.38, oy: 0.36, oz:  0.44, rx: 0.88, ry: 0.44, rz: 0.82, r: 0.42, g: 0.44, b: 0.49, ph: 3.8 },
-          { ox:  0.42, oy: 0.34, oz:  0.42, rx: 0.86, ry: 0.42, rz: 0.86, r: 0.44, g: 0.46, b: 0.51, ph: 4.9 },
-          { ox:  0.04, oy: 0.68, oz: -0.06, rx: 0.82, ry: 0.44, rz: 0.80, r: 0.47, g: 0.50, b: 0.55, ph: 5.7 }
+          // Layer 0: Core hugging asphalt (min bottom <= groundY + 0.02m, scaleY ~ 0.66..0.76 for dense street-level SquadCam curtain!)
+          { ox:  0.00, oy: 0.56, oz:  0.00, rx: 0.96, ry: 0.66, rz: 0.94, r: 0.22, g: 0.24, b: 0.27, ph: 0.3 },
+          { ox: -0.46, oy: 0.46, oz: -0.34, rx: 0.86, ry: 0.58, rz: 0.84, r: 0.21, g: 0.23, b: 0.26, ph: 1.4 },
+          { ox:  0.48, oy: 0.44, oz: -0.30, rx: 0.84, ry: 0.56, rz: 0.88, r: 0.21, g: 0.23, b: 0.26, ph: 2.6 },
+          { ox: -0.38, oy: 0.48, oz:  0.44, rx: 0.88, ry: 0.60, rz: 0.82, r: 0.21, g: 0.23, b: 0.26, ph: 3.8 },
+          { ox:  0.42, oy: 0.46, oz:  0.42, rx: 0.86, ry: 0.58, rz: 0.86, r: 0.22, g: 0.24, b: 0.27, ph: 4.9 },
+          { ox:  0.04, oy: 0.84, oz: -0.06, rx: 0.82, ry: 0.62, rz: 0.80, r: 0.24, g: 0.26, b: 0.29, ph: 5.7 }
         ]
       },
       {
-        alpha: 0.30,
-        emissive: 0.06,
+        alpha: 0.20,
+        emissive: 0.025,
         puffs: [
-          // Layer 1: Mid billowing body (7 puffs, spread r_xz ~ 1.15..1.50m, y ~ 0.38..1.18m)
-          { ox: -0.78, oy: 0.48, oz:  0.06, rx: 0.78, ry: 0.44, rz: 0.76, r: 0.52, g: 0.55, b: 0.60, ph: 0.8 },
-          { ox:  0.80, oy: 0.46, oz: -0.08, rx: 0.76, ry: 0.42, rz: 0.78, r: 0.51, g: 0.54, b: 0.59, ph: 1.9 },
-          { ox:  0.08, oy: 0.50, oz: -0.78, rx: 0.76, ry: 0.44, rz: 0.74, r: 0.53, g: 0.56, b: 0.61, ph: 3.1 },
-          { ox: -0.10, oy: 0.48, oz:  0.80, rx: 0.78, ry: 0.42, rz: 0.76, r: 0.52, g: 0.55, b: 0.60, ph: 4.2 },
-          { ox: -0.44, oy: 0.86, oz:  0.34, rx: 0.74, ry: 0.46, rz: 0.72, r: 0.55, g: 0.58, b: 0.63, ph: 2.2 },
-          { ox:  0.46, oy: 0.90, oz: -0.28, rx: 0.72, ry: 0.46, rz: 0.74, r: 0.56, g: 0.59, b: 0.64, ph: 5.1 },
-          { ox: -0.04, oy: 1.06, oz:  0.04, rx: 0.76, ry: 0.44, rz: 0.74, r: 0.57, g: 0.60, b: 0.65, ph: 1.1 }
+          // Layer 1: Mid billowing body (7 puffs, spread r_xz ~ 1.15..1.50m, crest ~1.62..1.76m)
+          { ox: -0.78, oy: 0.60, oz:  0.06, rx: 0.78, ry: 0.62, rz: 0.76, r: 0.26, g: 0.28, b: 0.32, ph: 0.8 },
+          { ox:  0.80, oy: 0.58, oz: -0.08, rx: 0.76, ry: 0.60, rz: 0.78, r: 0.25, g: 0.27, b: 0.31, ph: 1.9 },
+          { ox:  0.08, oy: 0.62, oz: -0.78, rx: 0.76, ry: 0.62, rz: 0.74, r: 0.26, g: 0.28, b: 0.32, ph: 3.1 },
+          { ox: -0.10, oy: 0.60, oz:  0.80, rx: 0.78, ry: 0.60, rz: 0.76, r: 0.26, g: 0.28, b: 0.32, ph: 4.2 },
+          { ox: -0.44, oy: 1.02, oz:  0.34, rx: 0.74, ry: 0.64, rz: 0.72, r: 0.28, g: 0.30, b: 0.34, ph: 2.2 },
+          { ox:  0.46, oy: 1.06, oz: -0.28, rx: 0.72, ry: 0.64, rz: 0.74, r: 0.28, g: 0.30, b: 0.34, ph: 5.1 },
+          { ox: -0.04, oy: 1.22, oz:  0.04, rx: 0.76, ry: 0.58, rz: 0.74, r: 0.29, g: 0.31, b: 0.35, ph: 1.1 }
         ]
       },
       {
-        alpha: 0.14,
-        emissive: 0.04,
+        alpha: 0.09,
+        emissive: 0.015,
         puffs: [
-          // Layer 2: Soft outer trailing veil (7 wide low puffs reaching 1.55..1.85m laterally & 1.50m crest)
-          { ox: -1.04, oy: 0.30, oz: -0.46, rx: 0.82, ry: 0.34, rz: 0.78, r: 0.56, g: 0.59, b: 0.64, ph: 0.5 },
-          { ox:  1.06, oy: 0.28, oz:  0.42, rx: 0.80, ry: 0.34, rz: 0.80, r: 0.55, g: 0.58, b: 0.63, ph: 1.7 },
-          { ox: -0.48, oy: 0.32, oz:  1.04, rx: 0.80, ry: 0.36, rz: 0.76, r: 0.56, g: 0.59, b: 0.64, ph: 2.9 },
-          { ox:  0.52, oy: 0.30, oz: -1.02, rx: 0.78, ry: 0.34, rz: 0.80, r: 0.57, g: 0.60, b: 0.65, ph: 4.0 },
-          { ox: -0.58, oy: 0.92, oz: -0.48, rx: 0.76, ry: 0.42, rz: 0.74, r: 0.58, g: 0.61, b: 0.66, ph: 5.3 },
-          { ox:  0.56, oy: 0.96, oz:  0.46, rx: 0.74, ry: 0.42, rz: 0.76, r: 0.59, g: 0.62, b: 0.67, ph: 3.4 },
-          { ox:  0.02, oy: 1.24, oz: -0.04, rx: 0.84, ry: 0.36, rz: 0.82, r: 0.60, g: 0.63, b: 0.68, ph: 6.0 }
+          // Layer 2: Soft outer trailing veil (7 wide low puffs reaching 1.55..1.85m laterally & ~1.76m crest)
+          { ox: -1.04, oy: 0.36, oz: -0.46, rx: 0.82, ry: 0.44, rz: 0.78, r: 0.28, g: 0.30, b: 0.34, ph: 0.5 },
+          { ox:  1.06, oy: 0.34, oz:  0.42, rx: 0.80, ry: 0.44, rz: 0.80, r: 0.27, g: 0.29, b: 0.33, ph: 1.7 },
+          { ox: -0.48, oy: 0.38, oz:  1.04, rx: 0.80, ry: 0.46, rz: 0.76, r: 0.28, g: 0.30, b: 0.34, ph: 2.9 },
+          { ox:  0.52, oy: 0.36, oz: -1.02, rx: 0.78, ry: 0.44, rz: 0.80, r: 0.29, g: 0.31, b: 0.35, ph: 4.0 },
+          { ox: -0.58, oy: 1.06, oz: -0.48, rx: 0.76, ry: 0.56, rz: 0.74, r: 0.30, g: 0.32, b: 0.36, ph: 5.3 },
+          { ox:  0.56, oy: 1.10, oz:  0.46, rx: 0.74, ry: 0.56, rz: 0.76, r: 0.30, g: 0.32, b: 0.36, ph: 3.4 },
+          { ox:  0.02, oy: 1.36, oz: -0.04, rx: 0.84, ry: 0.44, rz: 0.82, r: 0.31, g: 0.33, b: 0.37, ph: 6.0 }
         ]
       }
     ];
@@ -35821,7 +35901,7 @@ export class Renderer3D {
             const grad = 0.84 + (vy * 0.5 + 0.5) * 0.22;
             const py = cy + vy * ry;
             buf[wp++] = cx + vx * rx;
-            buf[wp++] = py < swy + 0.05 ? (swy + 0.05) : py;
+            buf[wp++] = py < swy + 0.015 ? (swy + 0.015) : py;
             buf[wp++] = cz + vz * rz;
             buf[wp++] = ico[vi + 3];
             buf[wp++] = ico[vi + 4];
