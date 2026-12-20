@@ -18443,18 +18443,20 @@ button, select {
 
 /* Section 3: [Q] ◄ Camera Rotate ► [E] */
 #hud-6a .hud6a-dock-rotate {
-  padding: 2px 6px;
-  gap: 5px;
+  padding: 2px 7px;
+  gap: 6px;
 }
 #hud-6a .hud6a-dock-subbtn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-  height: 28px;
-  padding: 0 6px;
-  border: 1px solid rgba(148, 163, 184, 0.25);
-  background: rgba(11, 15, 20, 0.72);
+  gap: 4px;
+  min-width: 38px;
+  min-height: 28px;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid rgba(148, 163, 184, 0.34);
+  background: rgba(11, 15, 20, 0.78);
   color: #e2e8f0;
   font-family: inherit;
   cursor: pointer;
@@ -18466,7 +18468,7 @@ button, select {
   color: #f0b43c;
 }
 #hud-6a .hud6a-dock-tri {
-  font-size: 9px;
+  font-size: 9.5px;
   line-height: 1;
   color: #d99b26;
 }
@@ -18476,12 +18478,12 @@ button, select {
   align-items: center;
   justify-content: center;
   gap: 2px;
-  padding: 0 3px;
-  color: #b7c4d4;
+  padding: 0 4px;
+  color: #dbe4ee;
 }
 #hud-6a .hud6a-dock-rot-mid .hud6a-dock-lbl {
-  font-size: 8.5px;
-  letter-spacing: 0.05em;
+  font-size: 9.5px;
+  letter-spacing: 0.055em;
 }
 #hud-6a .hud6a-dock-arc-svg {
   color: #d99b26;
@@ -18670,11 +18672,14 @@ button, select {
     padding: 0 3px;
   }
   #hud-6a .hud6a-dock-subbtn {
-    height: 22px;
-    padding: 0 4px;
+    min-width: 30px;
+    min-height: 24px;
+    height: 25px;
+    padding: 0 5px;
+    gap: 3px;
   }
   #hud-6a .hud6a-dock-rot-mid .hud6a-dock-lbl {
-    font-size: 7.4px;
+    font-size: 8.2px;
   }
   #hud-6a .hud6a-dock-zoom-btn {
     width: 20px;
@@ -18687,7 +18692,7 @@ button, select {
   }
   #hud-6a #hud6a-end-turn,
   #hud-6a #hud6a-end-turn:not(.is-turn-ready) {
-    padding: 4px 5px;
+    padding: 4px 4px;
     gap: 3px;
   }
   #hud-6a .hud6a-end-lbl {
@@ -18702,7 +18707,8 @@ button, select {
     padding: 1px 3px;
   }
   #hud-6a .hud6a-end-meta {
-    font-size: 7.2px;
+    font-size: 6.7px;
+    letter-spacing: 0;
     padding-top: 2px;
   }
 }

@@ -317,6 +317,7 @@ export class GameLoop {
       onboarding: { active: false, step: 0, coverTile: null },
       canUseHq: (id) => this._canUseHq(id)
     };
+    this._lockDarkNightPreset();
 
     this._battleGuideShownThisMatch = false;
 
@@ -480,7 +481,6 @@ export class GameLoop {
       onToggleGlobalCutaway: () => this.toggleGlobalBuildingCutaway(),
       onRotateCamera: (dir) => this.rotateCameraStep(dir),
       onZoomCamera: (factor) => this.zoomCameraStep(factor),
-      onCycleStage3Weather: () => this.cycleStage3Weather(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
       onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
@@ -624,7 +624,7 @@ export class GameLoop {
     this.uiState.globalCutawayActive = false;
     this.uiState.buildingCutawayMode = 'auto';
     this.uiState.roofCutMode = 'auto';
-    this.uiState.stage3Weather = 'snow';
+    this._lockDarkNightPreset();
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
     this.uiState.hoverWeaponPreview = null;
@@ -3412,22 +3412,37 @@ export class GameLoop {
     return true;
   }
 
-  getStage3Weather() {
-    return this.renderer?.getStage3Weather?.() || this.uiState?.stage3Weather || 'snow';
+  _lockDarkNightPreset() {
+    if (typeof localStorage !== 'undefined') {
+      const legacyKeys = [
+        'gz_stage3_weather',
+        'gz_weather_preset',
+        'gz_lighting_preset',
+        'gz_time_of_day',
+        'stage3Weather',
+        'weatherPreset',
+        'lightingPreset',
+        'timeOfDay'
+      ];
+      for (let i = 0; i < legacyKeys.length; i++) {
+        try { localStorage.removeItem(legacyKeys[i]); } catch {}
+      }
+    }
+    if (this.uiState) this.uiState.stage3Weather = 'snow';
+    this.renderer?.setStage3Weather?.('snow');
+    return 'snow';
   }
 
-  setStage3Weather(preset = 'snow') {
-    const next = this.renderer?.setStage3Weather?.(preset) || 'snow';
-    if (this.uiState) this.uiState.stage3Weather = next;
-    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
-    return next;
+  getStage3Weather() {
+    return 'snow';
+  }
+
+  setStage3Weather(_preset = 'snow') {
+    return this._lockDarkNightPreset();
   }
 
   cycleStage3Weather() {
-    const next = this.renderer?.cycleStage3Weather?.() || 'snow';
-    if (this.uiState) this.uiState.stage3Weather = next;
-    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
-    return next;
+    return this._lockDarkNightPreset();
   }
 
   getSquadCamAudioState() {
