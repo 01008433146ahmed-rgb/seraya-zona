@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223c';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223c';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223c';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223c';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223c';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223c';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223d';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223d';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223d';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223d';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223d';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223d';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223c';
-import { ShaderSuite3D } from './shaders3d.js?v=223c';
-import { TextureSuite3D } from './textures3d.js?v=223c';
-import { VfxSystem3D } from './vfx3d.js?v=223c';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223c';
+} from './math3d.js?v=223d';
+import { ShaderSuite3D } from './shaders3d.js?v=223d';
+import { TextureSuite3D } from './textures3d.js?v=223d';
+import { VfxSystem3D } from './vfx3d.js?v=223d';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223d';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223c';
-import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223c';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223c';
-import { soundEngine } from '../sound.js?v=223c';
+} from './terrain3dMeshes.js?v=223d';
+import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223d';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223d';
+import { soundEngine } from '../sound.js?v=223d';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223c';
+} from '../squadStoryMove.js?v=223d';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -6253,7 +6253,7 @@ export class Renderer3D {
     const rightX = -fwdZ;
     const rightZ = fwdX;
 
-    const zoomOff = clamp(this._squadCam?.zoomOffset || 0, 0, 1);
+    const zoomOff = clamp(this._squadCam?.zoomOffset ?? 0, -0.50, 1.00);
     const isPolygonMap = state?.scenarioId === 'bakhmut_polygon';
     const isMarchingNowPose = Boolean(this._unitMarches?.has?.(u.uid));
     const S_POSE = TILE_WORLD_SIZE;
@@ -6279,11 +6279,11 @@ export class Renderer3D {
       let uavLookZ = clamp(rawLookZ, lookMargin, Math.max(lookMargin, worldHUav - lookMargin));
       const uavLookY = groundTy + 0.65;
 
-      const baseHorizBack = 6.8 + zoomOff * 0.60; // 6.8..7.4 m
-      const totalHorizSpan = baseHorizBack + lookFwdUav; // ~13.6 m -> atan2(-9.80, 13.6) = -35.8° (in -34..-38°!)
+      const baseHorizBack = 6.8 + zoomOff * 1.45; // 6.08..8.25 m
+      const totalHorizSpan = baseHorizBack + lookFwdUav;
       let uavEyeX = uavLookX - fwdX * totalHorizSpan;
       let uavEyeZ = uavLookZ - fwdZ * totalHorizSpan;
-      let uavEyeY = groundTy + 10.45 + zoomOff * 0.55; // 10.45..11.00 m (strictly inside [9.0, 12.5] m!)
+      let uavEyeY = groundTy + 10.45 + zoomOff * 0.95; // 9.98..11.40 m (strictly inside [9.2, 12.2] m!)
 
       this._uavTallCutKeys = this._uavTallCutKeys || new Set();
       this._uavTallCutKeys.clear();
@@ -6550,12 +6550,12 @@ export class Renderer3D {
     const pitchCamBoost = pitchOff > 0 ? pitchOff * 0.35 : pitchOff * 0.25;
 
     const openDefaultBack = isArmor
-      ? ((isHeavyArmor ? 4.55 : 4.35) + zoomOff * 0.40)
+      ? ((isHeavyArmor ? 4.55 : 4.35) + zoomOff * 1.65)
       : (isMortarCrew && !isPolygonMap
-        ? (3.10 + zoomOff * 0.45)
+        ? (3.10 + zoomOff * 1.40)
         : (isInfantryClass
-          ? ((isPolygonMap ? 3.52 : 3.68) + zoomOff * 0.16)
-          : (3.55 + zoomOff * 0.35)));
+          ? ((isPolygonMap ? 3.52 : 3.68) + zoomOff * 1.60)
+          : (3.55 + zoomOff * 1.50)));
     // Stage 2.21 Node 3.1: NEVER shorten backDist by rear building collision (rear buildings within 2.70m are full-culled!)
     // so ALL 4 live soldiers remain completely inside frame above the bottom HUD across all 360 deg angles!
     let friendlyArmorAheadLift = 0;
@@ -9618,7 +9618,9 @@ export class Renderer3D {
         this._squadCam.orbitEdgeDwellMs = 0;
         this._squadCam.orbitEdgeStrength = 0;
         this._squadCam.orbitEdgeActive = false;
-        this._squadCam.zoomOffset = 0;
+        this._squadCam.zoomOffset = Number.isFinite(this._squadCam.zoomOffset) ? this._squadCam.zoomOffset : 0;
+        this._squadCam.goalZoomOffset = Number.isFinite(this._squadCam.goalZoomOffset) ? this._squadCam.goalZoomOffset : this._squadCam.zoomOffset;
+        this._squadCam.zoomTimerMs = 0;
         this._squadCam.shotHoldMs = 0;
         this._squadCam.hasShotHoldTarget = false;
         this._squadCam.lastSideSign = 0;
@@ -9998,6 +10000,8 @@ export class Renderer3D {
       orbitEdgeStrength: 0,
       orbitEdgeActive: false,
       zoomOffset: 0,
+      goalZoomOffset: 0,
+      zoomTimerMs: 0,
       shotHoldMs: 0,
       hasShotHoldTarget: false,
       roofCeilingY: col.roofCeilingY || (this._scratchSquadEye[1] + 0.5),
@@ -10027,18 +10031,24 @@ export class Renderer3D {
   }
 
   /**
-   * Adjust wheel/button zoom while inside Squad Cam (capped strictly at building roof ceiling — never satellite altitude).
-   * Preserves saved tactical camera untouched so exit still restores with maxDrift = 0!
+   * Stage 2.23d Node 2: Smooth exponential zoom inside SquadCam ([-0.50 .. +1.00] street corridor).
+   * Never switches camera mode; settles in ~135ms with 0 residual drift after 260ms.
    */
   adjustSquadCamZoom(factor) {
     const sc = this._squadCam;
     if (!sc || sc.phase === 'exiting') return false;
     const f = Number(factor) || 1;
-    if (f < 1) {
-      sc.zoomOffset = clamp((sc.zoomOffset || 0) + 0.18, 0, 1);
-    } else if (f > 1) {
-      sc.zoomOffset = clamp((sc.zoomOffset || 0) - 0.18, 0, 1);
-    }
+    if (Math.abs(f - 1) < 1e-4) return false;
+    const MIN_SQ_ZOOM = -0.50;
+    const MAX_SQ_ZOOM = 1.00;
+    const curGoal = Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0);
+    const mag = clamp((Math.abs(Math.log(Math.max(0.2, f))) / Math.log(1.095)) * 0.22, 0.08, 0.25);
+    const nextGoal = f < 1
+      ? clamp(curGoal + mag, MIN_SQ_ZOOM, MAX_SQ_ZOOM)
+      : clamp(curGoal - mag, MIN_SQ_ZOOM, MAX_SQ_ZOOM);
+    if (Math.abs(nextGoal - curGoal) < 1e-4) return false;
+    sc.goalZoomOffset = nextGoal;
+    sc.zoomTimerMs = 260;
     return true;
   }
 
@@ -10094,6 +10104,20 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
+    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
+    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
+    sc.goalZoomOffset = sqGoalZoom;
+    if ((sc.zoomTimerMs || 0) > 0) {
+      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
+      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
+      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
+        sc.zoomOffset = sqGoalZoom;
+      } else {
+        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
+      }
+    } else {
+      sc.zoomOffset = sqGoalZoom;
+    }
     sc.orbitEdgeActive = false;
     sc.switchDurationMs = 0;
     sc.switchArcLift = 0;
@@ -10288,6 +10312,20 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
+    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
+    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
+    sc.goalZoomOffset = sqGoalZoom;
+    if ((sc.zoomTimerMs || 0) > 0) {
+      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
+      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
+      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
+        sc.zoomOffset = sqGoalZoom;
+      } else {
+        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
+      }
+    } else {
+      sc.zoomOffset = sqGoalZoom;
+    }
     sc.orbitEdgeActive = false;
     return false;
   }
@@ -10356,8 +10394,24 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
+    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
+    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
+    sc.goalZoomOffset = sqGoalZoom;
+    if ((sc.zoomTimerMs || 0) > 0) {
+      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
+      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
+      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
+        sc.zoomOffset = sqGoalZoom;
+      } else {
+        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
+      }
+    } else {
+      sc.zoomOffset = sqGoalZoom;
+    }
     sc.orbitEdgeActive = false;
     sc.zoomOffset = 0;
+    sc.goalZoomOffset = 0;
+    sc.zoomTimerMs = 0;
     sc.lastSideSign = 0;
     return true;
   }
@@ -10384,35 +10438,139 @@ export class Renderer3D {
     return true;
   }
 
+  getOverviewZoomBounds(state = this._lastState) {
+    if (state?.scenarioId === 'bakhmut') {
+      // maxDist = 27.5m keeps all 4 cardinal rotations (0/90/180/270 deg) strictly inside lit outer apartment blocks;
+      // startDist = 22.4m (~18.5% closer) provides 3 smooth zoom-out steps to max and 6+ zoom-in steps to street courtyard!
+      return { minDist: 11.50, startDist: 22.40, maxDist: 27.50 };
+    }
+    return { minDist: 9.50, startDist: 27.00, maxDist: 44.00 };
+  }
+
+  getCameraZoomLimitState(state = this._lastState) {
+    const sc = this._squadCam;
+    if (sc && sc.phase !== 'exiting') {
+      const gz = Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0);
+      return {
+        mode: 'squad',
+        atMin: gz <= -0.50 + 0.008,
+        atMax: gz >= 1.00 - 0.008,
+        curDist: Number(sc.curBackDist || 3.68),
+        goalDist: gz,
+        minDist: -0.50,
+        maxDist: 1.00
+      };
+    }
+    const b = this.getOverviewZoomBounds(state);
+    const gd = Number.isFinite(this.camera?.goalDistance)
+      ? this.camera.goalDistance
+      : (this.camera?.distance || b.startDist);
+    return {
+      mode: 'overview',
+      atMin: gd <= b.minDist + 0.04,
+      atMax: gd >= b.maxDist - 0.04,
+      curDist: Number(this.camera?.distance || gd),
+      goalDist: Number(gd),
+      minDist: b.minDist,
+      maxDist: b.maxDist
+    };
+  }
+
+  applyScenarioInitialOverviewPose(state = this._lastState, immediate = false) {
+    const cam = this.camera;
+    if (!cam || !state || state.scenarioId !== 'bakhmut') return false;
+    const b = this.getOverviewZoomBounds(state);
+    const w = Math.max(8, state.width || 18);
+    const h = Math.max(8, state.height || 14);
+    const sel = getSelectedUnit(state);
+    let focusGx = (w - 1) * 0.5;
+    let focusGy = (h - 1) * 0.5 + 1.15;
+    if (sel && sel.alive && sel.team === 'player') {
+      focusGx = lerp(focusGx, sel.x, 0.58);
+      focusGy = lerp(focusGy, sel.y, 0.58);
+    }
+    const gxI = clamp(Math.round(focusGx), 0, w - 1);
+    const gyI = clamp(Math.round(focusGy), 0, h - 1);
+    const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+    const [wx, wy, wz] = tileToWorld3D(focusGx, focusGy, elevB);
+    cam.homeDistance = b.startDist;
+    cam.homePitch = 0.72;
+    cam.userCameraDistance = b.startDist;
+    cam.goalDistance = b.startDist;
+    cam.goalPitch = 0.72;
+    cam.goalYaw = 0;
+    cam.goalX = wx;
+    cam.goalY = wy * 0.4;
+    cam.goalZ = wz;
+    this._overviewZoomTimerMs = 0;
+    this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, Boolean(immediate));
+    if (immediate) {
+      cam.targetX = cam.goalX;
+      cam.targetY = cam.goalY;
+      cam.targetZ = cam.goalZ;
+      cam.yaw = cam.goalYaw;
+      cam.pitch = cam.goalPitch;
+      cam.distance = cam.goalDistance;
+      cam.velX = 0; cam.velY = 0; cam.velZ = 0;
+      cam.velYaw = 0; cam.velPitch = 0; cam.velDist = 0;
+      cam.update(0, this.viewW || 1920, this.viewH || 1080);
+    }
+    return true;
+  }
+
   /**
-   * Stage 2.18b Node 2.1: Pure Overview wheel zoom down to `minOverviewDist = 8.5 m` (`<= 9.5 m`)
-   * with smooth focus pull toward cursor/active squad and ZERO automatic SquadCam switching!
+   * Stage 2.23d Node 2: Pure Overview zoom strictly inside [minDist .. maxDist] (NEVER switches to SquadCam!),
+   * with ~135ms exponential smoothing (0 drift by 260ms), centered dock zoom (0 lateral drift),
+   * and capped wheel lateral pull (<= 15% on zoom-in, 0% on zoom-out, keeping active squad inside working frame).
    */
-  zoomOverviewAtCursor(factor, anchorX = null, anchorY = null, state = this._lastState) {
+  zoomOverviewAtCursor(factor, anchorX = null, anchorY = null, state = this._lastState, opts = null) {
     const cam = this.camera;
     if (!cam || this.isSquadCamActive()) return false;
     const f = Number(factor) || 1;
     if (Math.abs(f - 1) < 1e-4) return false;
-    const MIN_OVERVIEW_ZOOM_DIST = 8.5;
-    const MAX_OVERVIEW_ZOOM_DIST = 122.0;
-    const prevDist = Number.isFinite(cam.goalDistance) ? cam.goalDistance : (cam.distance || 27.0);
+    const bounds = this.getOverviewZoomBounds(state);
+    const MIN_OVERVIEW_ZOOM_DIST = bounds.minDist;
+    const MAX_OVERVIEW_ZOOM_DIST = bounds.maxDist;
+    const prevDist = clamp(
+      Number.isFinite(cam.goalDistance) ? cam.goalDistance : (cam.distance || bounds.startDist),
+      MIN_OVERVIEW_ZOOM_DIST,
+      MAX_OVERVIEW_ZOOM_DIST
+    );
     const nextDist = clamp(prevDist / f, MIN_OVERVIEW_ZOOM_DIST, MAX_OVERVIEW_ZOOM_DIST);
-    cam.setUserCameraDistance(nextDist);
-    // Keep crisp elevated tactical top-down angle (>= 37.2° = 0.65 rad) even at close 8.5m zoom so it never flattens into street view!
-    if (nextDist < 18.0) {
-      const closeTopDownBoost = ((18.0 - nextDist) / 9.5) * 0.11;
-      cam.goalPitch = clamp((cam.goalPitch || 0.62) + closeTopDownBoost, 0.65, 0.88);
-    }
-    cam._manualInputFrames = 4;
+    if (Math.abs(nextDist - prevDist) < 1e-4) return false;
 
-    if (f > 1.0 && nextDist < prevDist - 0.01 && state) {
+    cam.userCameraDistance = nextDist;
+    cam.goalDistance = nextDist;
+    if (state?.scenarioId === 'bakhmut') {
+      if (nextDist < 18.0) {
+        const closeT = clamp((18.0 - nextDist) / Math.max(1.0, 18.0 - MIN_OVERVIEW_ZOOM_DIST), 0, 1);
+        cam.goalPitch = lerp(0.72, 0.77, closeT);
+      } else if (nextDist > 22.4) {
+        const wideT = clamp((nextDist - 22.4) / Math.max(1.0, MAX_OVERVIEW_ZOOM_DIST - 22.4), 0, 1);
+        cam.goalPitch = lerp(0.72, 0.80, wideT);
+      } else {
+        cam.goalPitch = 0.72;
+      }
+    } else {
+      cam.setUserCameraDistance(nextDist);
+      if (nextDist < 18.0) {
+        const closeTopDownBoost = ((18.0 - nextDist) / 9.5) * 0.11;
+        cam.goalPitch = clamp((cam.goalPitch || 0.62) + closeTopDownBoost, 0.65, 0.88);
+      }
+    }
+    this._overviewZoomTimerMs = 260;
+    cam._manualInputFrames = 10;
+
+    const fromDock = Boolean(opts?.fromDock);
+    // Wheel zoom-in ONLY: cap cursor pull <= 15% per step (0% on dock zoom, 0% on zoom-out!) and protect selected squad in frame!
+    if (!fromDock && f > 1.0 && nextDist < prevDist - 0.01 && state && Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
       const vw = Math.max(320, this.viewW || 1920);
       const vh = Math.max(240, this.viewH || 1080);
       const worldW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
       const worldH = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
       let focusWx = NaN;
       let focusWz = NaN;
-      if (Number.isFinite(anchorX) && Number.isFinite(anchorY) && cam.invVpMat && cam.eyePos) {
+      if (cam.invVpMat && cam.eyePos) {
         const ndcX = (anchorX / vw) * 2.0 - 1.0;
         const ndcY = 1.0 - (anchorY / vh) * 2.0;
         const iv = cam.invVpMat;
@@ -10429,23 +10587,66 @@ export class Renderer3D {
             const planeY = Number.isFinite(cam.goalY) ? cam.goalY : 0;
             const tHit = (planeY - ey) / dy;
             if (tHit > 0 && tHit < 260) {
-              focusWx = clamp(ex + (fx - ex) * tHit, 1.0, worldW - 1.0);
-              focusWz = clamp(ez + (fz - ez) * tHit, 1.0, worldH - 1.0);
+              focusWx = clamp(ex + (fx - ex) * tHit, 2.0, worldW - 2.0);
+              focusWz = clamp(ez + (fz - ez) * tHit, 2.0, worldH - 2.0);
             }
           }
         }
       }
-      if (!Number.isFinite(focusWx) || !Number.isFinite(focusWz)) {
-        const selU = getSelectedUnit(state);
-        if (selU && selU.alive) {
-          focusWx = (selU.x + 0.5) * TILE_WORLD_SIZE;
-          focusWz = (selU.y + 0.5) * TILE_WORLD_SIZE;
-        }
-      }
       if (Number.isFinite(focusWx) && Number.isFinite(focusWz)) {
-        const pullK = clamp((1.0 - (nextDist / Math.max(1, prevDist))) * 1.85, 0.14, 0.28);
-        cam.goalX = lerp(cam.goalX, focusWx, pullK);
-        cam.goalZ = lerp(cam.goalZ, focusWz, pullK);
+        const pullK = clamp((1.0 - (nextDist / Math.max(1, prevDist))) * 1.25, 0.04, 0.145);
+        let stepDx = (focusWx - cam.goalX) * pullK;
+        let stepDz = (focusWz - cam.goalZ) * pullK;
+        const stepLen = Math.hypot(stepDx, stepDz);
+        if (stepLen > 1.45) {
+          const sCap = 1.45 / stepLen;
+          stepDx *= sCap;
+          stepDz *= sCap;
+        }
+        // Keep active selected player squad inside working viewport box [0.15..0.85]*vw x [0.16..0.75]*vh
+        const selU = getSelectedUnit(state);
+        if (selU && selU.alive && selU.team === 'player' && typeof cam._buildCandidateVp === 'function') {
+          const selElev = getElevation(state, selU.x, selU.y);
+          const [swx, swy, swz] = tileToWorld3D(selU.x, selU.y, selElev);
+          const yawNow = cam.goalYaw ?? cam.yaw ?? 0;
+          const pitchNow = cam.goalPitch ?? cam.pitch ?? 0.72;
+          const projectSelAt = (gxC, gzC, distC) => {
+            const vpC = cam._buildCandidateVp(gxC, cam.goalY || 0, gzC, yawNow, pitchNow, distC, vw, vh);
+            const cxP = vpC[0] * swx + vpC[4] * (swy + 0.35) + vpC[8] * swz + vpC[12];
+            const cyP = vpC[1] * swx + vpC[5] * (swy + 0.35) + vpC[9] * swz + vpC[13];
+            const cwP = vpC[3] * swx + vpC[7] * (swy + 0.35) + vpC[11] * swz + vpC[15];
+            if (cwP <= 0.001) return null;
+            return {
+              x: ((cxP / cwP) * 0.5 + 0.5) * vw,
+              y: (0.5 - (cyP / cwP) * 0.5) * vh
+            };
+          };
+          const spPrev = projectSelAt(cam.goalX, cam.goalZ, prevDist);
+          const wasInWorkArea = Boolean(
+            spPrev &&
+            spPrev.x >= vw * 0.10 && spPrev.x <= vw * 0.90 &&
+            spPrev.y >= vh * 0.12 && spPrev.y <= vh * 0.80
+          );
+          if (wasInWorkArea) {
+            let allowScale = 1.0;
+            for (let tryK = 0; tryK < 5; tryK++) {
+              const spCand = projectSelAt(cam.goalX + stepDx * allowScale, cam.goalZ + stepDz * allowScale, nextDist);
+              if (
+                spCand &&
+                spCand.x >= vw * 0.16 && spCand.x <= vw * 0.84 &&
+                spCand.y >= vh * 0.17 && spCand.y <= vh * 0.74
+              ) {
+                break;
+              }
+              allowScale *= 0.45;
+              if (tryK === 4) allowScale = 0.0;
+            }
+            stepDx *= allowScale;
+            stepDz *= allowScale;
+          }
+        }
+        cam.goalX += stepDx;
+        cam.goalZ += stepDz;
       }
     }
 
@@ -10458,25 +10659,21 @@ export class Renderer3D {
   }
 
   _clampBakhmutOverviewPair(inX, inZ, dist0, pitch0, yaw0, worldW, worldH, zFenceSouth, aspect, tanHalfFov, kSouthNdc, outBuf) {
-    // Stage 2.15c Node 1.1 + Stage 2.16c Node 3 + Stage 2.18b Node 2.1 & 2.4:
-    // - Zoom-aware East/West lateral X clamp so wide panorama never flies past outer nocturnal apartment blocks while close zoom reaches gx=0..W-1
-    // - Close-zoom North relaxation (`dEff < 24 m` -> `minZ` down to `1.35 m` / `y = 0.67`) so northern squads (`y = 0..3`) can be deeply inspected from above!
     const pEff = clamp(Number.isFinite(pitch0) ? pitch0 : 0.74, 0.36, 1.32);
-    const dEff = Math.max(8.5, Number.isFinite(dist0) ? dist0 : 20.5);
+    const dEff = clamp(Number.isFinite(dist0) ? dist0 : 22.4, 11.5, 27.5);
     const tanHalfEff = Number.isFinite(tanHalfFov) ? tanHalfFov : 0.384;
     const aspectEff = clamp(Number.isFinite(aspect) ? aspect : 1.778, 1.0, 2.4);
     const halfVisW = dEff * tanHalfEff * aspectEff;
-    // Stage 2.19e Node 3.2: Relax lateral X clamp by ~4.0m so squads on far-left (`tileX=0..1`) & far-right streets
-    // center comfortably inside `[0.38, 0.62]` screen X while outer nocturnal city blocks keep `eastWestOverviewVoidPixels === 0`!
     const latMargin = dEff <= 20.0
       ? 0.5
       : clamp(0.5 + Math.max(0, halfVisW - 15.0) * 0.30, 0.5, worldW * 0.14);
-    const minX = Math.min(worldW * 0.5, latMargin);
-    const maxX = Math.max(minX, worldW - latMargin);
+    const baseMinX = Math.min(worldW * 0.5, latMargin);
+    const baseMaxX = Math.max(baseMinX, worldW - latMargin);
     const kEff = Math.max(0.08, Number.isFinite(kSouthNdc) ? kSouthNdc : (0.822 * tanHalfEff));
     const betaSouth = Math.min(1.48, pEff + Math.atan(kEff));
     const dSouthRay = dEff * Math.max(0.05, Math.cos(pEff) - Math.sin(pEff) / Math.tan(betaSouth));
-    const yawCos = Math.max(0.35, Math.abs(Math.cos(Number.isFinite(yaw0) ? yaw0 : 0)));
+    const yawVal = Number.isFinite(yaw0) ? yaw0 : 0;
+    const yawCos = Math.max(0.35, Math.abs(Math.cos(yawVal)));
     const rawMaxZ = Math.min(worldH - 2.0, zFenceSouth - dSouthRay * yawCos - 0.25);
     const kNorthEff = Math.max(0.08, 0.99 * tanHalfEff);
     const betaNorth = Math.max(0.18, pEff - Math.atan(kNorthEff));
@@ -10486,26 +10683,44 @@ export class Renderer3D {
     const minZRay = zNorthBackdropLimit + dNorthRay * yawCos;
     const closeNorthT = clamp((24.0 - dEff) / 13.5, 0, 1);
     const effNorthMin = lerp(Math.max(minZFloor, minZRay), 1.35, closeNorthT);
-    const minZ = Math.min(rawMaxZ, effNorthMin);
-    const maxZ = Math.max(minZ, rawMaxZ);
+    const baseMinZ = Math.min(rawMaxZ, effNorthMin);
+    const baseMaxZ = Math.max(baseMinZ, rawMaxZ);
+
+    // Stage 2.23d Node 2.2: Yaw-invariant 360° safe box at wide zoom-out & rotated cardinal views (90/180/270 deg)
+    // so ALL 4 orientations keep corners inside the lit 5-9 story outer apartment blocks [-16..52] x [-16..44] (0 black void!).
+    const wideT = clamp((dEff - 22.6) / 4.9, 0, 1);
+    const rotT = clamp((1.0 - Math.cos(yawVal)) * 0.85, 0, 1);
+    const boxBlend = Math.max(wideT, rotT);
+    const halfSpan360X = lerp(Math.max(4.4, worldW * 0.5 - 3.2), 4.4, wideT);
+    const halfSpan360Z = lerp(Math.max(3.4, worldH * 0.5 - 3.0), 3.4, wideT);
+    const min360X = worldW * 0.5 - halfSpan360X;
+    const max360X = worldW * 0.5 + halfSpan360X;
+    const min360Z = worldH * 0.5 - halfSpan360Z;
+    const max360Z = worldH * 0.5 + halfSpan360Z;
+
+    const minX = lerp(baseMinX, min360X, boxBlend);
+    const maxX = Math.max(minX, lerp(baseMaxX, max360X, boxBlend));
+    const minZ = lerp(baseMinZ, min360Z, boxBlend);
+    const maxZ = Math.max(minZ, lerp(baseMaxZ, max360Z, boxBlend));
     outBuf[0] = clamp(inX, minX, maxX);
     outBuf[1] = clamp(inZ, minZ, maxZ);
   }
 
   /**
-   * Stage 2.12a-fix Node 1: Hard playable frustum bounds clamp for Bakhmut Overview camera (0-GC).
-   * Keeps the South PO-2 fence seated right above the bottom HUD (overviewSouthOutsideRatio <= 0.10),
-   * prevents lateral flyout into outer decorative apartment blocks on extreme West/East selections,
-   * and keeps the northern frontline & selected unit (golden ring + badge) 100% visible above the bottom HUD.
+   * Stage 2.12a-fix Node 1 + Stage 2.23d Node 2.2: Hard playable frustum bounds clamp for Bakhmut Overview camera (0-GC).
    */
   _clampBakhmutOverviewBounds(state, vw = 1920, vh = 1080, snapTarget = false) {
     const cam = this.camera;
     if (!cam || !state || state.scenarioId !== 'bakhmut') return;
-    if (Number.isFinite(cam.goalDistance) && cam.goalDistance < 8.5) cam.goalDistance = 8.5;
-    if (Number.isFinite(cam.distance) && cam.distance < 8.5) cam.distance = 8.5;
-    if (Number.isFinite(cam.userCameraDistance) && cam.userCameraDistance < 8.5) cam.userCameraDistance = 8.5;
-    if ((cam.goalDistance || 27) < 18.0 && Number.isFinite(cam.goalPitch) && cam.goalPitch < 0.65) {
-      cam.goalPitch = 0.65;
+    const b = this.getOverviewZoomBounds(state);
+    if (Number.isFinite(cam.goalDistance)) cam.goalDistance = clamp(cam.goalDistance, b.minDist, b.maxDist);
+    if (Number.isFinite(cam.distance)) cam.distance = clamp(cam.distance, b.minDist, b.maxDist);
+    if (Number.isFinite(cam.userCameraDistance)) cam.userCameraDistance = clamp(cam.userCameraDistance, b.minDist, b.maxDist);
+    if ((cam.goalDistance || b.startDist) < 18.0 && Number.isFinite(cam.goalPitch) && cam.goalPitch < 0.68) {
+      cam.goalPitch = 0.68;
+    } else if ((cam.goalDistance || b.startDist) > 22.4 && Number.isFinite(cam.goalPitch)) {
+      const widePitchFloor = lerp(0.72, 0.80, clamp(((cam.goalDistance || b.startDist) - 22.4) / Math.max(1.0, b.maxDist - 22.4), 0, 1));
+      if (cam.goalPitch < widePitchFloor) cam.goalPitch = widePitchFloor;
     }
     const W = Math.max(8, state.width || 18);
     const H = Math.max(8, state.height || 14);
@@ -10918,6 +11133,20 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
+    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
+    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
+    sc.goalZoomOffset = sqGoalZoom;
+    if ((sc.zoomTimerMs || 0) > 0) {
+      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
+      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
+      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
+        sc.zoomOffset = sqGoalZoom;
+      } else {
+        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
+      }
+    } else {
+      sc.zoomOffset = sqGoalZoom;
+    }
     sc.orbitEdgeActive = false;
     sc.orbitHoldDir = 0;
     sc.curPitchOffset = 0;
@@ -11182,12 +11411,17 @@ export class Renderer3D {
       }
 
       const tgtBackDist = Math.max(minBackStand, tgtRad);
+      const isSqZoomSettling = (sc.zoomTimerMs || 0) > 0;
       if (!Number.isFinite(sc.curBackDist)) {
         sc.curBackDist = tgtBackDist;
       } else {
         const dBd = tgtBackDist - sc.curBackDist;
-        if (!isUnitMarchingNow && !isSwitchGlidingNow && Math.abs(dBd) < 0.004) {
+        if (!isUnitMarchingNow && !isSwitchGlidingNow && (Math.abs(dBd) < 0.003 || (!isSqZoomSettling && Math.abs(sc.goalZoomOffset - sc.zoomOffset) < 1e-4 && Math.abs(dBd) < 0.006))) {
           sc.curBackDist = tgtBackDist;
+        } else if (isSqZoomSettling && !isUnitMarchingNow && !isSwitchGlidingNow) {
+          const zK = 1.0 - Math.exp(-Math.max(0.001, dtSec) / 0.045);
+          sc.curBackDist = Math.max(minBackStand, sc.curBackDist + dBd * zK);
+          if (Math.abs(tgtBackDist - sc.curBackDist) < 0.002) sc.curBackDist = tgtBackDist;
         } else {
           // Stage 2.19g Node 3: Crisp asymmetric backDist convergence (no sluggish 80-frame creep after corner turns!)
           const dtScale = dtSec / 0.01667;
@@ -11260,8 +11494,9 @@ export class Renderer3D {
         this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
       }
     }
-    if ((isC2OrbitTurn || isOrbSpinning || isDirectOrbit || isSwitchGlidingNow || sc.phase === 'entering') && Array.isArray(this._buildings) && this._buildings.length > 0) {
-      // Stage 2.18b Node 1.2: Slice ONLY rear-hemisphere foreground buildings within <= 1.45m of nextEye (NEVER slice front target buildings ahead!)
+    if (!isUavSquadNow && Array.isArray(this._buildings) && this._buildings.length > 0) {
+      // Stage 2.18b Node 1.2 + Stage 2.23d Node 2.2: Slice ONLY rear-hemisphere foreground buildings within <= 1.45m of nextEye
+      // (including wide SquadCam zoom-out station, NEVER slicing front target buildings ahead!)
       const eCutGx = Math.floor(nextEyeX / TILE_WORLD_SIZE);
       const eCutGy = Math.floor(nextEyeZ / TILE_WORLD_SIZE);
       const fwdSpinX = Math.cos(sc.curForwardYaw || 0);
@@ -21904,10 +22139,7 @@ export class Renderer3D {
           }
           const baseM = this._scratchTransitBaseM;
           baseM.set(inSetGrid.subarray(0, gSizeGrid), 0);
-          const isInf3ApSel = Boolean(sel && (sel.typeId === 'ass' || sel.typeId === 'inf'));
-          const maxApBudget = isInf3ApSel
-            ? (sel.infantryMoveLockedThisTurn ? 0 : Math.min(Math.max(0, Number(sel.ap) || 0), Math.max(0, 3 - (Number(sel.moveApSpentThisTurn) || 0))))
-            : Math.max(0, Number(sel.ap) || 0);
+          const maxApBudget = Math.max(0, Number(sel.ap) || 0);
           const maxManhRad = Math.ceil(maxApBudget) + 1;
           const selDefMove = UNIT_TYPES[sel.typeId];
           const isFootSel = !selDefMove || selDefMove.chassis === 'foot';
@@ -24566,6 +24798,27 @@ export class Renderer3D {
       if (uiState?.aiRunning && !this.isSquadCamActive() && this.camera) {
         this.camera.goalDistance = clamp(this.camera.goalDistance, 19.5, 23.5);
         this.camera.distance = clamp(this.camera.distance, 19.5, 23.5);
+      }
+      // Stage 2.23d Node 2.3: ~135ms exponential Overview zoom smoothing (tau = 45ms) + hard zero-drift lock <= 260ms!
+      if ((this._overviewZoomTimerMs || 0) > 0 && this.camera && !this._ovSmoothGlide?.active) {
+        this._overviewZoomTimerMs = Math.max(0, (this._overviewZoomTimerMs || 0) - stepDtMs);
+        const zK = 1.0 - Math.exp(-Math.max(1, stepDtMs) / 45.0);
+        const camZ = this.camera;
+        if (this._overviewZoomTimerMs <= 0) {
+          camZ.distance = camZ.goalDistance;
+          camZ.pitch = camZ.goalPitch;
+          camZ.targetX = camZ.goalX;
+          camZ.targetZ = camZ.goalZ;
+        } else {
+          camZ.distance = Math.abs(camZ.goalDistance - camZ.distance) < 0.0015 ? camZ.goalDistance : (camZ.distance + (camZ.goalDistance - camZ.distance) * zK);
+          camZ.pitch = Math.abs(camZ.goalPitch - camZ.pitch) < 0.0004 ? camZ.goalPitch : (camZ.pitch + (camZ.goalPitch - camZ.pitch) * zK);
+          camZ.targetX = Math.abs(camZ.goalX - camZ.targetX) < 0.0015 ? camZ.goalX : (camZ.targetX + (camZ.goalX - camZ.targetX) * zK);
+          camZ.targetZ = Math.abs(camZ.goalZ - camZ.targetZ) < 0.0015 ? camZ.goalZ : (camZ.targetZ + (camZ.goalZ - camZ.targetZ) * zK);
+        }
+        camZ.velDist = 0;
+        camZ.velPitch = 0;
+        camZ.velX = 0;
+        camZ.velZ = 0;
       }
       this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
       if (this._enemyDirectorActive && this._enemyDirectorActive.started && this.camera?.eyePos) {

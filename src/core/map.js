@@ -18,7 +18,7 @@ import {
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js?v=223c';
+} from './config.js?v=223d';
 import {
   nextRand,
   nextRandInt,
@@ -28,7 +28,7 @@ import {
   getUnitById,
   getUnitAt,
   getAliveUnits
-} from './state.js?v=223c';
+} from './state.js?v=223d';
 
 export const ISO_ELEVATION_PX = 8;
 
@@ -1408,24 +1408,21 @@ export function findPath(state, unit, tx, ty) {
  * @returns {Array<{ x: number, y: number, cost: number, path: Array<{ x: number, y: number }> }>}
  */
 /**
- * Stage 2.22 Node 1: Cumulative 3-AP foot move budget for rifle/assault infantry (`ass`, `inf`).
- * Allows split movement (1+1+1 or 2+1 up to 3 AP total) while reserving remaining AP for combat/defend.
- * Armor (`tnk`, `apc`), drones (`fpv`, `fpv_fiber`, `uav`), mortars (`mor`), and rear `ew` keep full `unit.ap`.
+ * Stage 2.23d Node 1: Full foot march AP budget restored (up to full `unit.ap` / 5 AP).
+ * `isInfantry3ApMoveBudgetUnit` returns `false` and `getRemainingMoveApBudget` returns full remaining `unit.ap`
+ * (0 when dead, immobilized, or locked in `ambushPosture`), preserving 100% pure deterministic core rules.
  */
 export function isInfantry3ApMoveBudgetUnit(unit) {
-  return Boolean(unit && (unit.typeId === 'ass' || unit.typeId === 'inf'));
+  void unit;
+  return false;
 }
 
 export function getRemainingMoveApBudget(unit) {
   if (!unit || !unit.alive || unit.status === 'immobilized') return 0;
   const ap = Math.max(0, Number(unit.ap) || 0);
   if (ap <= 0) return 0;
-  if (!isInfantry3ApMoveBudgetUnit(unit)) return ap;
-  if (unit.infantryMoveLockedThisTurn || unit.attacked || unit.ambushPosture) {
-    return 0;
-  }
-  const spent = Math.max(0, Number(unit.moveApSpentThisTurn) || 0);
-  return Math.min(ap, Math.max(0, Math.round((3 - spent) * 100) / 100));
+  if (unit.ambushPosture) return 0;
+  return ap;
 }
 
 export function getReachableTiles(state, unit, opts = null) {

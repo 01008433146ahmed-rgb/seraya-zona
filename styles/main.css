@@ -18514,14 +18514,38 @@ button, select {
   cursor: pointer;
   transition: border-color 0.14s ease, background-color 0.14s ease, color 0.14s ease;
 }
-#hud-6a .hud6a-dock-zoom-btn:hover:not(:disabled) {
+#hud-6a .hud6a-dock-zoom-btn:hover:not(:disabled):not(.is-at-limit) {
   border-color: #d99b26;
   background: rgba(217, 155, 38, 0.18);
   color: #f0b43c;
 }
-#hud-6a .hud6a-dock-zoom-btn:disabled {
-  opacity: 0.38;
-  cursor: not-allowed;
+#hud-6a .hud6a-dock-zoom-btn:disabled,
+#hud-6a .hud6a-dock-zoom-btn.is-at-limit,
+#hud-6a .hud6a-dock-zoom-btn[aria-disabled="true"] {
+  opacity: 0.36;
+  color: #64748b;
+  border-color: rgba(100, 116, 139, 0.24);
+  background: rgba(11, 15, 20, 0.52);
+  cursor: default;
+  box-shadow: none;
+}
+
+/* Stage 2.23d Node 1.3: Calm muted style for turn-exhausted roster cards (readable HP & name, clickable for manual inspect) */
+#hud-6a .hud6a-squad-card.is-turn-done:not(.is-dead-slot):not(.is-selected) {
+  opacity: 0.68;
+  border-color: rgba(100, 116, 139, 0.34);
+  background: linear-gradient(180deg, rgba(13, 18, 25, 0.90) 0%, rgba(9, 13, 18, 0.94) 100%);
+  box-shadow: none;
+}
+#hud-6a .hud6a-squad-card.is-turn-done:not(.is-dead-slot) .hud6a-bp-img {
+  filter: saturate(0.45) brightness(0.76);
+}
+#hud-6a .hud6a-squad-card.is-turn-done:not(.is-dead-slot):not(.is-selected) .hud6a-bp-cs {
+  color: #94a3b8;
+}
+#hud-6a .hud6a-squad-card.is-turn-done:not(.is-dead-slot).is-selected {
+  opacity: 0.92;
+  border-color: #d99b26;
 }
 
 /* Push enemy turn banner & click toast cleanly below new top camera dock */
