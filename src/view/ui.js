@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223b';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223b';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=223b';
-import { isPassiveUntouchedEw } from '../core/units.js?v=223b';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223b';
-import { titleDiorama3d } from './titleDiorama3d.js?v=223b';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223b';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223c';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223c';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js?v=223c';
+import { isPassiveUntouchedEw } from '../core/units.js?v=223c';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223c';
+import { titleDiorama3d } from './titleDiorama3d.js?v=223c';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223c';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=223b';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223b';
+} from '../ui/tacticalDirector.js?v=223c';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223c';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=223b';
+} from '../ui/battleBriefingGuide.js?v=223c';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=223b';
+} from './damageModel.js?v=223c';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=223b';
+} from '../core/config.js?v=223c';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=223b';
-import { UnitManager } from '../core/units.js?v=223b';
-import { hasLos } from '../core/map.js?v=223b';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223b';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223b';
-import { drawUnitThumbnail } from './renderer.js?v=223b';
+} from '../core/state.js?v=223c';
+import { UnitManager } from '../core/units.js?v=223c';
+import { hasLos } from '../core/map.js?v=223c';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223c';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223c';
+import { drawUnitThumbnail } from './renderer.js?v=223c';
 
 // Demo sub-game menu exposes strictly the 1-click Assault Proving Ground
 const ALL_MAIN_SCENARIOS = [BAKHMUT_POLYGON_SCENARIO];
@@ -138,11 +138,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=223b';
+} from './glossary.js?v=223c';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=223b';
+} from './metaProgression.js?v=223c';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -5294,7 +5294,7 @@ export class UIManager {
     );
 
     // 2. Top-Right: monochrome 1px buttons (Weather, Camera, Cutaway, Sound, Menu)
-    this._syncHud6aWeatherBtn(lang, uiState?.stage3Weather || 'snow');
+    // Stage 2.23c: Dark nocturnal lighting is locked (no weather/light toggle in HUD)
     const sqOn = Boolean(uiState?.squadCamActive);
     const camDisabled = Boolean(isRearSupportNoSq && !sqOn);
     const cutOn = Boolean(uiState?.globalCutawayActive || uiState?.buildingCutawayMode === 'always_low' || uiState?.roofCutMode === 'always_low');
@@ -6459,24 +6459,6 @@ export class UIManager {
     sndBtn.setAttribute('aria-label', tip);
     sndBtn.querySelector('.hud6a-ico-snd-on')?.classList.toggle('hidden', isMuted);
     sndBtn.querySelector('.hud6a-ico-snd-off')?.classList.toggle('hidden', !isMuted);
-  }
-
-  _syncHud6aWeatherBtn(lang = this.lang || 'ru', weather = 'snow') {
-    const wxBtn = this._el('hud6a-btn-weather');
-    if (!wxBtn) return;
-    const wx = (weather === 'moonlit' || weather === 'ash' || weather === 'snow') ? weather : 'snow';
-    wxBtn.dataset.weather = wx;
-    const tipKey = wx === 'moonlit'
-      ? 'hud6a.weather_moonlit'
-      : wx === 'ash'
-        ? 'hud6a.weather_ash'
-        : 'hud6a.weather_snow';
-    const tip = t(lang, tipKey);
-    wxBtn.setAttribute('title', tip);
-    wxBtn.setAttribute('aria-label', tip);
-    wxBtn.querySelector('.hud6a-ico-wx-snow')?.classList.toggle('hidden', wx !== 'snow');
-    wxBtn.querySelector('.hud6a-ico-wx-moonlit')?.classList.toggle('hidden', wx !== 'moonlit');
-    wxBtn.querySelector('.hud6a-ico-wx-ash')?.classList.toggle('hidden', wx !== 'ash');
   }
 
   _renderOnboarding(state, uiState = {}) {
@@ -11115,14 +11097,7 @@ export class UIManager {
       });
     }
 
-    // Top-Right 4 monochrome icon buttons
-    this._el('hud6a-btn-weather')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      e.currentTarget.blur?.();
-      this.handlers.onUiClick?.();
-      const nextWx = this.handlers.onCycleStage3Weather?.() || 'snow';
-      this._syncHud6aWeatherBtn(this.lang, nextWx);
-    });
+    // Top-Right monochrome utility icon buttons (Sound, Menu)
     this._el('hud6a-btn-cam')?.addEventListener('click', (e) => {
       e.stopPropagation();
       if (e.currentTarget.disabled || e.currentTarget.classList.contains('is-disabled')) return;

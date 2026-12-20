@@ -10,43 +10,43 @@
 // - Emits idempotent `onImpact` (and immediately flushes on skip/preempt/stop).
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../vendor/three/three.module.min.js?v=223b';
-import { t } from '../../i18n.js?v=223b';
-import { UNITS_BY_ID } from './unitsManifest.js?v=223b';
-import { createPBRForge } from './materials/pbrForge.js?v=223b';
-import { buildProceduralEnvironment } from './scene/envSky.js?v=223b';
-import { createDiorama } from './scene/diorama.js?v=223b';
-import { createFXSystem } from './scene/fxSystem.js?v=223b';
-import { createOpticOverlay } from './scene/opticOverlay.js?v=223b';
+import * as THREE from '../../../vendor/three/three.module.min.js?v=223c';
+import { t } from '../../i18n.js?v=223c';
+import { UNITS_BY_ID } from './unitsManifest.js?v=223c';
+import { createPBRForge } from './materials/pbrForge.js?v=223c';
+import { buildProceduralEnvironment } from './scene/envSky.js?v=223c';
+import { createDiorama } from './scene/diorama.js?v=223c';
+import { createFXSystem } from './scene/fxSystem.js?v=223c';
+import { createOpticOverlay } from './scene/opticOverlay.js?v=223c';
 import {
   getProceduralSmokeTexture,
   getRotorBlurTexture,
   getContactShadowTexture
-} from './scene/smokeSystem.js?v=223b';
-import { getUnitBuilder } from './units/registry.js?v=223b';
+} from './scene/smokeSystem.js?v=223c';
+import { getUnitBuilder } from './units/registry.js?v=223c';
 
 // Register all 19 combat unit builders + 2 HQ recon builders
-import './units/mor.js?v=223b';
-import './units/fpv_fiber.js?v=223b';
-import './units/tnk.js?v=223b';
-import './units/ass.js?v=223b';
-import './units/apc.js?v=223b';
-import './units/mrl.js?v=223b';
-import './units/atg.js?v=223b';
-import './units/par.js?v=223b';
-import './units/inf.js?v=223b';
-import './units/tec.js?v=223b';
-import './units/fpv.js?v=223b';
-import './units/bmb.js?v=223b';
-import './units/aid.js?v=223b';
-import './units/eng.js?v=223b';
-import './units/hel.js?v=223b';
-import './units/crm.js?v=223b';
-import './units/bal.js?v=223b';
-import './units/sbm.js?v=223b';
-import './units/usv.js?v=223b';
-import './units/recon_uav.js?v=223b';
-import './units/sat_recon.js?v=223b';
+import './units/mor.js?v=223c';
+import './units/fpv_fiber.js?v=223c';
+import './units/tnk.js?v=223c';
+import './units/ass.js?v=223c';
+import './units/apc.js?v=223c';
+import './units/mrl.js?v=223c';
+import './units/atg.js?v=223c';
+import './units/par.js?v=223c';
+import './units/inf.js?v=223c';
+import './units/tec.js?v=223c';
+import './units/fpv.js?v=223c';
+import './units/bmb.js?v=223c';
+import './units/aid.js?v=223c';
+import './units/eng.js?v=223c';
+import './units/hel.js?v=223c';
+import './units/crm.js?v=223c';
+import './units/bal.js?v=223c';
+import './units/sbm.js?v=223c';
+import './units/usv.js?v=223c';
+import './units/recon_uav.js?v=223c';
+import './units/sat_recon.js?v=223c';
 
 const MIN_RUN_SEC = 2.5;
 const MAX_RUN_SEC = 3.5;

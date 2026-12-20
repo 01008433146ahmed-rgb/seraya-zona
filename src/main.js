@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223b';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223b';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223c';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223c';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223b';
+} from './core/config.js?v=223c';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223b';
-import { MapEngine } from './core/map.js?v=223b';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223b';
-import { CombatSystem } from './core/combat.js?v=223b';
-import { AIController } from './core/ai.js?v=223b';
-import { Renderer } from './view/renderer.js?v=223b';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223b';
-import { soundEngine } from './view/sound.js?v=223b';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223b';
-import { UIManager } from './view/ui.js?v=223b';
-import { damageTracker } from './view/damageModel.js?v=223b';
+} from './core/state.js?v=223c';
+import { MapEngine } from './core/map.js?v=223c';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223c';
+import { CombatSystem } from './core/combat.js?v=223c';
+import { AIController } from './core/ai.js?v=223c';
+import { Renderer } from './view/renderer.js?v=223c';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223c';
+import { soundEngine } from './view/sound.js?v=223c';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223c';
+import { UIManager } from './view/ui.js?v=223c';
+import { damageTracker } from './view/damageModel.js?v=223c';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223b';
-import { hangar3d } from './view/hangar3d.js?v=223b';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223b';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223b';
+} from './view/metaProgression.js?v=223c';
+import { hangar3d } from './view/hangar3d.js?v=223c';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223c';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223c';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223b';
+} from './ui/interactionRules.js?v=223c';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223b';
+} from './ui/hommLoopHud.js?v=223c';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223b';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223b';
+} from './ui/tacticalPickups.js?v=223c';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223c';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223b';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223b';
+} from './ui/tacticalDirector.js?v=223c';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223c';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223b';
+} from './view/demoDirector.js?v=223c';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223b';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223b';
+} from './view/storage.js?v=223c';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223c';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223b';
+} from './data/bakhmutPolygon.js?v=223c';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -317,6 +317,7 @@ export class GameLoop {
       onboarding: { active: false, step: 0, coverTile: null },
       canUseHq: (id) => this._canUseHq(id)
     };
+    this._lockDarkNightPreset();
 
     this._battleGuideShownThisMatch = false;
 
@@ -480,7 +481,6 @@ export class GameLoop {
       onToggleGlobalCutaway: () => this.toggleGlobalBuildingCutaway(),
       onRotateCamera: (dir) => this.rotateCameraStep(dir),
       onZoomCamera: (factor) => this.zoomCameraStep(factor),
-      onCycleStage3Weather: () => this.cycleStage3Weather(),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
       onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
@@ -624,7 +624,7 @@ export class GameLoop {
     this.uiState.globalCutawayActive = false;
     this.uiState.buildingCutawayMode = 'auto';
     this.uiState.roofCutMode = 'auto';
-    this.uiState.stage3Weather = 'snow';
+    this._lockDarkNightPreset();
     this.uiState.assaultWeaponMode = 'mg';
     this.uiState.weaponSelectActive = false;
     this.uiState.hoverWeaponPreview = null;
@@ -3412,22 +3412,37 @@ export class GameLoop {
     return true;
   }
 
-  getStage3Weather() {
-    return this.renderer?.getStage3Weather?.() || this.uiState?.stage3Weather || 'snow';
+  _lockDarkNightPreset() {
+    if (typeof localStorage !== 'undefined') {
+      const legacyKeys = [
+        'gz_stage3_weather',
+        'gz_weather_preset',
+        'gz_lighting_preset',
+        'gz_time_of_day',
+        'stage3Weather',
+        'weatherPreset',
+        'lightingPreset',
+        'timeOfDay'
+      ];
+      for (let i = 0; i < legacyKeys.length; i++) {
+        try { localStorage.removeItem(legacyKeys[i]); } catch {}
+      }
+    }
+    if (this.uiState) this.uiState.stage3Weather = 'snow';
+    this.renderer?.setStage3Weather?.('snow');
+    return 'snow';
   }
 
-  setStage3Weather(preset = 'snow') {
-    const next = this.renderer?.setStage3Weather?.(preset) || 'snow';
-    if (this.uiState) this.uiState.stage3Weather = next;
-    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
-    return next;
+  getStage3Weather() {
+    return 'snow';
+  }
+
+  setStage3Weather(_preset = 'snow') {
+    return this._lockDarkNightPreset();
   }
 
   cycleStage3Weather() {
-    const next = this.renderer?.cycleStage3Weather?.() || 'snow';
-    if (this.uiState) this.uiState.stage3Weather = next;
-    if (this.state) this.ui?.updateHud?.(this.state, this.uiState);
-    return next;
+    return this._lockDarkNightPreset();
   }
 
   getSquadCamAudioState() {
@@ -5970,7 +5985,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223b')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223c')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();

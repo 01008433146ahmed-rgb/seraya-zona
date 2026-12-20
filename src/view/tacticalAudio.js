@@ -11,7 +11,7 @@
 //   - Autoplay-policy safe in headless browsers & VK Play pause guards
 // ═══════════════════════════════════════════════════════════════════════
 
-import { getSafeLocalStorage } from '../platform/vkplayBridge.js?v=223b';
+import { getSafeLocalStorage } from '../platform/vkplayBridge.js?v=223c';
 
 const STORAGE_KEY = 'gz2026_audio_buses_v2';
 
