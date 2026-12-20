@@ -1911,11 +1911,12 @@ export class GameLoop {
     if (s.over || s.activeTeam !== 'player') return;
     this._pendingAutoAdvance = {
       originUnitId,
-      delayMs: Math.max(240, Math.min(320, Number(delayMs) || 260)),
+      delayMs: Math.max(220, Math.min(320, Number(delayMs) || 260)),
       afterMove: Boolean(opts?.afterMove),
       afterDefend: Boolean(opts?.afterDefend),
       afterHqResupply: Boolean(opts?.afterHqResupply),
       resuppliedUnitId: opts?.resuppliedUnitId ?? null,
+      prevSelectedUnitId: opts?.prevSelectedUnitId ?? null,
       idleSinceMs: 0,
       session: this._matchSession
     };
@@ -1942,12 +1943,15 @@ export class GameLoop {
       this._turnEndPullbackDone = false;
       return false;
     }
-    this.uiState.readySquadCount = 0;
-    this.ui?.invalidateHud6aCache?.();
-    this.ui?.updateHud?.(cur, this.uiState);
-    if (this._turnEndPullbackDone) return false;
+    if (this._turnEndPullbackDone) {
+      this.uiState.readySquadCount = 0;
+      this.ui?.invalidateHud6aCache?.();
+      this.ui?.updateHud?.(cur, this.uiState);
+      return false;
+    }
     this._turnEndPullbackDone = true;
-    if (this.isSquadCamActive()) {
+    this.uiState.readySquadCount = 0;
+    if (this.isSquadCamActive() || this.uiState.squadCamActive) {
       this.uiState.squadCamActive = false;
       this.uiState.squadCamUnitId = null;
       soundEngine.setSquadCamFilter?.(false, false);
@@ -1956,6 +1960,10 @@ export class GameLoop {
       this.ui?.setSquadCamVignette?.(false, false);
     }
     this.renderer?.renderer3d?.startTurnEndCentralPullback?.(cur, 620);
+    // Stage 2.23f Node 3.3: Refresh HUD AFTER clearing squadCamActive & starting pullback so #hud6a-cam-mode-btn
+    // immediately syncs from "ОБЗОР СЕКТОРА / НАЗАД К КАРТЕ" -> "ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ"!
+    this.ui?.invalidateHud6aCache?.();
+    this.ui?.updateHud?.(cur, this.uiState);
     return true;
   }
 
@@ -1987,7 +1995,10 @@ export class GameLoop {
 
     this._pendingAutoAdvance = null;
 
-    // Special path: after HQ ПОДВОЗ БК
+    // Stage 2.23f Node 3.2: Strict 3-step focus rule after HQ ПОДВОЗ БК:
+    //   a) if resupplied unit U can act -> select U & smoothly center camera on U;
+    //   b) else if previous active unit S can act -> select/keep S & smoothly center camera on S;
+    //   c) else -> switch & smoothly center camera on next ready alive squad (or run turn-end pullback if all done).
     if (req.afterHqResupply) {
       const resU = req.resuppliedUnitId != null ? getUnitById(cur, req.resuppliedUnitId) : null;
       if (resU && resU.alive && (resU.hp ?? 0) > 0 && !this.isUnitExhaustedForTurn(resU)) {
@@ -1995,7 +2006,13 @@ export class GameLoop {
         this.selectUnitById(resU.uid, { fromAutoSwitch: true, forceCenter: true });
         return;
       }
-      const nextFreeRes = this._findNextCyclicFreePlayerSquad(cur, req.resuppliedUnitId ?? cur.selectedUnitId);
+      const prevS = req.prevSelectedUnitId != null ? getUnitById(cur, req.prevSelectedUnitId) : null;
+      if (prevS && prevS.alive && (prevS.hp ?? 0) > 0 && !this.isUnitExhaustedForTurn(prevS)) {
+        this._turnEndPullbackDone = false;
+        this.selectUnitById(prevS.uid, { fromAutoSwitch: true, forceCenter: true });
+        return;
+      }
+      const nextFreeRes = this._findNextCyclicFreePlayerSquad(cur, req.resuppliedUnitId ?? req.prevSelectedUnitId ?? cur.selectedUnitId);
       if (nextFreeRes) {
         this._turnEndPullbackDone = false;
         this.selectUnitById(nextFreeRes.uid, { fromAutoSwitch: true, forceCenter: true });
@@ -7069,9 +7086,14 @@ export class GameLoop {
         setActionMode(this.state, 'normal');
         this._recomputeHighlights();
         this._updateHoverContext();
+        const prevSelBeforeResupply = this.state.selectedUnitId;
         this.ui?.invalidateHud6aCache?.();
         this.ui?.updateHud?.(this.state, this.uiState);
-        this._scheduleAutoNextSquad(preCand.uid, 260, { afterHqResupply: true, resuppliedUnitId: preCand.uid });
+        this._scheduleAutoNextSquad(preCand.uid, 240, {
+          afterHqResupply: true,
+          resuppliedUnitId: preCand.uid,
+          prevSelectedUnitId: prevSelBeforeResupply
+        });
         return;
       }
     }
@@ -10439,10 +10461,15 @@ export class GameLoop {
             cam3dRes.velDist = 0;
             cam3dRes.velPitch = 0;
           }
+          const prevSelBeforeResupplyMap = s.selectedUnitId;
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
           this.ui?.invalidateHud6aCache?.();
           this.ui.updateHud(s, this.uiState);
-          this._scheduleAutoNextSquad(clickedUnit.uid, 260, { afterHqResupply: true, resuppliedUnitId: clickedUnit.uid });
+          this._scheduleAutoNextSquad(clickedUnit.uid, 240, {
+            afterHqResupply: true,
+            resuppliedUnitId: clickedUnit.uid,
+            prevSelectedUnitId: prevSelBeforeResupplyMap
+          });
           return;
         }
       }

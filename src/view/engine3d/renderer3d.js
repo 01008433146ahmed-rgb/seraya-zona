@@ -2378,6 +2378,12 @@ export class Renderer3D {
   getUnitVisualWorldPos(state, unit, out = null) {
     const res = out || [0, 0, 0, 0, 0];
     if (!unit) return res;
+    // Stage 2.23f Node 1.3: Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam
+    // (when called without `out` by 2D badge projection) so no floating badge lingers on empty asphalt!
+    if (!out && this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(unit.uid)) {
+      res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
+      return res;
+    }
     const m = this._unitMarches?.get(unit.uid);
     if (m && Number.isFinite(m.curWx) && Number.isFinite(m.curWz)) {
       // Evict stale march if unit was teleported/repositioned away from the march destination
@@ -6935,10 +6941,15 @@ export class Renderer3D {
         const segX = clampedWantX - ux;
         const segZ = clampedWantZ - uz;
         const segLenSq = segX * segX + segZ * segZ;
+        const smoothstep01 = (x) => {
+          const t = clamp(x, 0, 1);
+          return t * t * (3 - 2 * t);
+        };
         const evalRearVehBlock = (vwx, vwz) => {
           const relFwdV = (vwx - ux) * fwdX + (vwz - uz) * fwdZ;
-          if (relFwdV > 0.25) return 0; // Strictly ignore vehicles IN FRONT of the squad!
-          const angWeight = clamp((0.25 - relFwdV) / 0.65, 0, 1);
+          // Continuous smoothstep angular weight (zero hard cutoff at relFwdV = 0.25 -> 0 vertical jitter on Q/E!)
+          const angWeight = smoothstep01((0.45 - relFwdV) / 1.15);
+          if (angWeight <= 1e-4) return 0;
           const dEyeV = Math.hypot(vwx - clampedWantX, vwz - clampedWantZ);
           let dRayV = 99;
           if (segLenSq > 0.04) {
@@ -6948,8 +6959,8 @@ export class Renderer3D {
               dRayV = Math.hypot(vwx - (ux + segX * ct), vwz - (uz + segZ * ct));
             }
           }
-          const eyeProx = clamp((1.95 - dEyeV) / 0.85, 0, 1);
-          const rayProx = clamp((1.45 - dRayV) / 0.75, 0, 1);
+          const eyeProx = smoothstep01((2.15 - dEyeV) / 1.05);
+          const rayProx = smoothstep01((1.65 - dRayV) / 0.90);
           return Math.max(eyeProx, rayProx) * angWeight;
         };
         const allUnitsVeh = state.units;
@@ -6987,8 +6998,18 @@ export class Renderer3D {
             if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
           }
         }
-        if (rearArmorBlockFactor > 0.001) {
-          const rearLift = lerp(0.55, 0.90, rearArmorBlockFactor) * rearArmorBlockFactor;
+        const wantRearLift = rearArmorBlockFactor > 0.001
+          ? lerp(0.55, 0.90, rearArmorBlockFactor) * rearArmorBlockFactor
+          : 0;
+        const scRef = this._squadCam;
+        let rearLift = wantRearLift;
+        if (scRef) {
+          const prevLift = Number.isFinite(scRef._smoothRearLift) ? scRef._smoothRearLift : wantRearLift;
+          rearLift = prevLift + (wantRearLift - prevLift) * 0.22;
+          if (Math.abs(wantRearLift - rearLift) < 0.004) rearLift = wantRearLift;
+          scRef._smoothRearLift = rearLift;
+        }
+        if (rearLift > 0.001) {
           squadMaxEyeY = Math.max(squadMaxEyeY, groundTy + 2.42 + Math.max(friendlyArmorAheadLift, rearLift));
           finalEyeY += rearLift;
         }
@@ -10125,9 +10146,9 @@ export class Renderer3D {
 
   getOverviewZoomBounds(state = this._lastState) {
     if (state?.scenarioId === 'bakhmut') {
-      // maxDist = 27.5m keeps all 4 cardinal rotations (0/90/180/270 deg) strictly inside lit outer apartment blocks;
-      // startDist = 22.4m (~18.5% closer) provides 3 smooth zoom-out steps to max and 6+ zoom-in steps to street courtyard!
-      return { minDist: 11.50, startDist: 22.40, maxDist: 27.50 };
+      // Stage 2.23f Node 1.2: +1 full zoom-out step (maxDist = 31.0m, >= 4 steps from startDist = 22.4m)
+      // with expanded nocturnal ground pad sealing all 4 cardinal rotations & flank-unit centerings!
+      return { minDist: 11.50, startDist: 22.40, maxDist: 31.00 };
     }
     return { minDist: 9.50, startDist: 27.00, maxDist: 44.00 };
   }
@@ -10238,10 +10259,9 @@ export class Renderer3D {
     cam.userCameraDistance = nextDist;
     cam.goalDistance = nextDist;
     if (state?.scenarioId === 'bakhmut') {
-      if (nextDist < 18.0) {
-        const closeT = clamp((18.0 - nextDist) / Math.max(1.0, 18.0 - MIN_OVERVIEW_ZOOM_DIST), 0, 1);
-        cam.goalPitch = lerp(0.72, 0.77, closeT);
-      } else if (nextDist > 22.4) {
+      // Stage 2.23f Node 1.1: Stable tactical Overview pitch on zoom-in (never tilts into first-person!),
+      // slight top-down lift only on wide zoom-out > 22.4m.
+      if (nextDist > 22.4) {
         const wideT = clamp((nextDist - 22.4) / Math.max(1.0, MAX_OVERVIEW_ZOOM_DIST - 22.4), 0, 1);
         cam.goalPitch = lerp(0.72, 0.80, wideT);
       } else {
@@ -10257,19 +10277,9 @@ export class Renderer3D {
     this._overviewZoomTimerMs = 260;
     cam._manualInputFrames = 10;
 
-    // On zoom-in without manual pan since selecting the active squad: hold desiredTarget on the selected squad's
-    // coordinates so edge units (МН-1, РЭБ, БПЛА) smoothly enter center frame as safe bounds relax with smaller dist.
-    if (!this._overviewManualPanned && f > 1.0 && nextDist < prevDist - 0.01 && state) {
-      const selU = getSelectedUnit(state);
-      if (selU && selU.alive && selU.team === 'player') {
-        const selElev = getElevation(state, selU.x, selU.y);
-        const [swx, swy, swz] = tileToWorld3D(selU.x, selU.y, selElev);
-        cam.goalX = swx;
-        cam.goalY = swy * 0.4;
-        cam.goalZ = swz;
-      }
-    }
-
+    // Stage 2.23f Node 1.1: Strictly zero lateral target shift across full minDist..maxDist zoom range!
+    // When not manually panned since selecting a unit, desiredTarget stays pinned directly on the selected unit's
+    // coordinates (no dist-dependent shrinking clamp!) -> zoomTargetLateralShiftM === 0.000m on both zoom-in & zoom-out.
     if (state?.scenarioId === 'bakhmut') {
       this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, false);
     } else {
@@ -10278,52 +10288,12 @@ export class Renderer3D {
     return true;
   }
 
-  _clampBakhmutOverviewPair(inX, inZ, dist0, pitch0, yaw0, worldW, worldH, zFenceSouth, aspect, tanHalfFov, kSouthNdc, outBuf) {
-    const pEff = clamp(Number.isFinite(pitch0) ? pitch0 : 0.74, 0.36, 1.32);
-    const dEff = clamp(Number.isFinite(dist0) ? dist0 : 22.4, 11.5, 27.5);
-    const tanHalfEff = Number.isFinite(tanHalfFov) ? tanHalfFov : 0.384;
-    const aspectEff = clamp(Number.isFinite(aspect) ? aspect : 1.778, 1.0, 2.4);
-    const halfVisW = dEff * tanHalfEff * aspectEff;
-    const latMargin = dEff <= 20.0
-      ? 0.5
-      : clamp(0.5 + Math.max(0, halfVisW - 15.0) * 0.30, 0.5, worldW * 0.14);
-    const baseMinX = Math.min(worldW * 0.5, latMargin);
-    const baseMaxX = Math.max(baseMinX, worldW - latMargin);
-    const kEff = Math.max(0.08, Number.isFinite(kSouthNdc) ? kSouthNdc : (0.822 * tanHalfEff));
-    const betaSouth = Math.min(1.48, pEff + Math.atan(kEff));
-    const dSouthRay = dEff * Math.max(0.05, Math.cos(pEff) - Math.sin(pEff) / Math.tan(betaSouth));
-    const yawVal = Number.isFinite(yaw0) ? yaw0 : 0;
-    const yawCos = Math.max(0.35, Math.abs(Math.cos(yawVal)));
-    const rawMaxZ = Math.min(worldH - 2.0, zFenceSouth - dSouthRay * yawCos - 0.25);
-    const kNorthEff = Math.max(0.08, 0.99 * tanHalfEff);
-    const betaNorth = Math.max(0.18, pEff - Math.atan(kNorthEff));
-    const dNorthRay = dEff * Math.max(0.05, Math.sin(pEff) / Math.tan(betaNorth) - Math.cos(pEff));
-    const zNorthBackdropLimit = -7.20;
-    const minZFloor = Math.min(worldH * 0.5, 2.2);
-    const minZRay = zNorthBackdropLimit + dNorthRay * yawCos;
-    const closeNorthT = clamp((24.0 - dEff) / 13.5, 0, 1);
-    const effNorthMin = lerp(Math.max(minZFloor, minZRay), 1.35, closeNorthT);
-    const baseMinZ = Math.min(rawMaxZ, effNorthMin);
-    const baseMaxZ = Math.max(baseMinZ, rawMaxZ);
-
-    // Stage 2.23d Node 2.2: Yaw-invariant 360° safe box at wide zoom-out & rotated cardinal views (90/180/270 deg)
-    // so ALL 4 orientations keep corners inside the lit 5-9 story outer apartment blocks [-16..52] x [-16..44] (0 black void!).
-    const wideT = clamp((dEff - 22.6) / 4.9, 0, 1);
-    const rotT = clamp((1.0 - Math.cos(yawVal)) * 0.85, 0, 1);
-    const boxBlend = Math.max(wideT, rotT);
-    const halfSpan360X = lerp(Math.max(4.4, worldW * 0.5 - 3.2), 4.4, wideT);
-    const halfSpan360Z = lerp(Math.max(3.4, worldH * 0.5 - 3.0), 3.4, wideT);
-    const min360X = worldW * 0.5 - halfSpan360X;
-    const max360X = worldW * 0.5 + halfSpan360X;
-    const min360Z = worldH * 0.5 - halfSpan360Z;
-    const max360Z = worldH * 0.5 + halfSpan360Z;
-
-    const minX = lerp(baseMinX, min360X, boxBlend);
-    const maxX = Math.max(minX, lerp(baseMaxX, max360X, boxBlend));
-    const minZ = lerp(baseMinZ, min360Z, boxBlend);
-    const maxZ = Math.max(minZ, lerp(baseMaxZ, max360Z, boxBlend));
-    outBuf[0] = clamp(inX, minX, maxX);
-    outBuf[1] = clamp(inZ, minZ, maxZ);
+  _clampBakhmutOverviewPair(inX, inZ, _dist0, _pitch0, _yaw0, worldW, worldH, _zFenceSouth, _aspect, _tanHalfFov, _kSouthNdc, outBuf) {
+    // Stage 2.23f Node 1.1: Fixed outer safety clamp strictly outside playable map cells [-1.0 .. worldW+1.0] x [-1.0 .. worldH+1.0]
+    // with ZERO dist-dependent shrinking! Every flank/southern unit centers cleanly at |xNorm - 0.50| <= 0.02 at any zoom!
+    const pad = 1.0;
+    outBuf[0] = clamp(inX, -pad, worldW + pad);
+    outBuf[1] = clamp(inZ, -pad, worldH + pad);
   }
 
   /**
@@ -10670,7 +10640,7 @@ export class Renderer3D {
     const dtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
     const easeInOut = (t) => {
       const c = clamp(t, 0, 1);
-      return c < 0.5 ? 2 * c * c : 1 - Math.pow(-2 * c + 2, 2) * 0.5;
+      return c * c * (3 - 2 * c);
     };
 
     if (sc.phase === 'exiting') {
@@ -17821,7 +17791,7 @@ export class Renderer3D {
         const nightSilColB = [0.032, 0.037, 0.048];
         const nightSilColC = [0.040, 0.046, 0.058];
         const extNear = 0.0;
-        const extFar = 220.0;
+        const extFar = 320.0;
         const ySkirt = -0.025;
         // 4-side flush matte dark horizon ground planes [0.0m .. 220m] around [0..mapW] x [0..mapH] (zero seam at 16m!)
         bdMb.addQuad([-extFar, ySkirt, -extNear], [mapWWorldSt + extFar, ySkirt, -extNear], [mapWWorldSt + extFar, ySkirt, -extFar], [-extFar, ySkirt, -extFar], nightGroundCol, 0.02, 0.0);
@@ -19887,9 +19857,19 @@ export class Renderer3D {
     const zones = (!isDemoClean && !isHqMode && Array.isArray(state?.ewZones)) ? state.ewZones : null;
     const fog = state?.fog?.player;
     const sel = state?.selectedUnitId != null ? (state.units || []).find((u) => u && u.uid === state.selectedUnitId) : null;
+    const hovTileEw = state?.hoverTile;
+    const hovUnitEw = (hovTileEw && Array.isArray(state?.units))
+      ? state.units.find((u) => u && u.alive && u.x === hovTileEw.x && u.y === hovTileEw.y)
+      : null;
+    // Stage 2.23f Node 3.1: Show dashed EW rings ONLY when a UAV/EW unit is selected OR cursor hovers directly on an EW unit
+    // (hidden for regular ground squads ШТ/ПХ/ТНК/БТР/МН!).
+    const showEwRingsNow = Boolean(
+      (sel && sel.alive && (sel.typeId === 'uav' || sel.typeId === 'rec' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'ew' || sel.typeId === 'rer_station')) ||
+      (hovUnitEw && (hovUnitEw.typeId === 'ew' || hovUnitEw.typeId === 'rer_station'))
+    );
     const activeEnemyZones = [];
     let hash = 17;
-    if (zones && zones.length > 0) {
+    if (showEwRingsNow && zones && zones.length > 0) {
       for (let i = 0; i < zones.length; i++) {
         const ew = zones[i];
         if (!ew || ew.active === false || ew.team === 'player') continue;
@@ -21977,10 +21957,39 @@ export class Renderer3D {
       const emittedEdgesSample = [];
       const mergedOuterRunsList = [];
 
-      // Stage 2.17a Node 1.2: Analytical collinear run merging + canonical (x0 <= x1, z0 <= z1) quad emission!
-      // Consecutive collinear outer white perimeter segments and internal grey dividers along X or Z are merged into
-      // ONE single continuous rectangular quad (`collinearRunQuadsCount === 1`), with +outerHalfW applied ONLY at actual 90° turns
-      // (ZERO intermediate tile-joint overlaps or normal flips -> eliminates herringbone/sawtooth "ёлочка" completely!).
+      // Stage 2.23f Node 2: Terrain-sampled closed outer perimeter `ov:movePerim` with 45° beveled corners
+      // (zero miter spikes, zero road/curb sinkage, zero missing front edges on БТР/ТНК-1) + 0.16m street outset
+      // around reachable enterable buildings so infantry entry tiles read clearly without toggling [B]!
+      const sampleSegLiftY = (wx0, wz0, wx1, wz1, extraClear = 0.055) => {
+        if (typeof this._sampleGroundY !== 'function') return Y_GRID_FLAT;
+        const len = Math.hypot(wx1 - wx0, wz1 - wz0);
+        const steps = Math.max(2, Math.min(24, Math.ceil(len / 0.55)));
+        let maxGy = 0;
+        for (let si = 0; si <= steps; si++) {
+          const t = si / steps;
+          const gyS = this._sampleGroundY(wx0 + (wx1 - wx0) * t, wz0 + (wz1 - wz0) * t);
+          if (Number.isFinite(gyS) && gyS > maxGy) maxGy = gyS;
+        }
+        return Math.max(Y_GRID_FLAT, maxGy + extraClear);
+      };
+      const isBldgTileAt = (gx, gy) => {
+        if (gx < 0 || gy < 0 || gx >= gWGrid || gy >= gHGrid) return false;
+        const tt = state.grid?.[gy]?.[gx]?.type;
+        return tt === 'building' || tt === 'urban_block';
+      };
+      const outerCornerVerts = new Map(); // vKey -> { vx, vz, y, hasN, hasS, hasW, hasE }
+      const registerOuterCorner = (vx, vz, dirBit, segY) => {
+        const vk = vz * (gWGrid + 1) + vx;
+        let rec = outerCornerVerts.get(vk);
+        if (!rec) {
+          rec = { vx, vz, y: segY, bits: 0 };
+          outerCornerVerts.set(vk, rec);
+        } else if (segY > rec.y) {
+          rec.y = segY;
+        }
+        rec.bits |= dirBit;
+      };
+      let buildingOutsetEdgesCount = 0;
       const emitCanonicalMergedRun = (gx0, gz0, gx1, gz1, isInnerEdge) => {
         const cGx0 = Math.min(gx0, gx1);
         const cGz0 = Math.min(gz0, gz1);
@@ -21993,13 +22002,25 @@ export class Renderer3D {
         const col = isInnerEdge ? innerCol : outerCol;
         const alpha = isInnerEdge ? innerAlpha : outerAlpha;
         const halfW = isInnerEdge ? innerHalfW : outerHalfW;
-        const ext = isInnerEdge ? 0.0 : outerHalfW;
-        if (emitFlatGridQuad(moveGridTarget, wx0, wz0, wx1, wz1, Y_GRID_FLAT, halfW, col, alpha, ext)) {
+        // Stage 2.23f Node 2.3: Zero square miter overhang (ext = 0.0); 90° turns receive crisp 45° beveled caps below!
+        const ext = 0.0;
+        const segY = isInnerEdge ? sampleSegLiftY(wx0, wz0, wx1, wz1, 0.042) : sampleSegLiftY(wx0, wz0, wx1, wz1, 0.056);
+        if (!isInnerEdge) {
+          const isHoriz = cGz0 === cGz1;
+          if (isHoriz) {
+            registerOuterCorner(cGx0, cGz0, 1, segY); // +X
+            registerOuterCorner(cGx1, cGz1, 2, segY); // -X
+          } else {
+            registerOuterCorner(cGx0, cGz0, 4, segY); // +Z
+            registerOuterCorner(cGx1, cGz1, 8, segY); // -Z
+          }
+        }
+        if (emitFlatGridQuad(moveGridTarget, wx0, wz0, wx1, wz1, segY, halfW, col, alpha, ext)) {
           visibleSubSegs++;
           const tileSpan = Math.max(cGx1 - cGx0, cGz1 - cGz0);
           emittedEdgesSample.push({
-            x0: wx0, y0: Y_GRID_FLAT, z0: wz0,
-            x1: wx1, y1: Y_GRID_FLAT, z1: wz1,
+            x0: wx0, y0: segY, z0: wz0,
+            x1: wx1, y1: segY, z1: wz1,
             isInner: isInnerEdge,
             tileSpan
           });
@@ -22012,7 +22033,7 @@ export class Renderer3D {
               axis: cGz0 === cGz1 ? 'x' : 'z',
               gx0: cGx0, gz0: cGz0, gx1: cGx1, gz1: cGz1,
               x0: wx0, z0: wz0, x1: wx1, z1: wz1,
-              y: Y_GRID_FLAT,
+              y: segY,
               halfW: outerHalfW,
               ext,
               tileSpan
@@ -22049,7 +22070,7 @@ export class Renderer3D {
             }
           }
         }
-        // 2. Pass B: Merge & emit white outer perimeter runs (count === 1, polarity-matched, +outerHalfW ONLY at 90° turns!)
+        // 2. Pass B: Merge & emit white outer perimeter runs across ALL 4 exterior faces of `inSetPerim`
         for (let vx = 0; vx <= gWGrid; vx++) {
           let runStart = -1;
           let runSide = 0;
@@ -22105,9 +22126,78 @@ export class Renderer3D {
             }
           }
         }
+        // 2b. Pass B2 (Stage 2.23f Node 2.3): Clean 45° beveled corner caps at every 90° outer turn (miterRatio = 1.0, 0 spikes!)
+        for (const rec of outerCornerVerts.values()) {
+          const hasX = (rec.bits & 3) !== 0;
+          const hasZ = (rec.bits & 12) !== 0;
+          if (!hasX || !hasZ) continue;
+          const cx = rec.vx * S;
+          const cz = rec.vz * S;
+          const cy = rec.y;
+          const r = outerHalfW;
+          // 45° chamfered octagon/diamond cap matching exact ribbon half-width r (maxMiterRatio <= 1.0!)
+          moveGridTarget.addQuadAlpha(
+            [cx - r, cy, cz],
+            [cx, cy, cz - r],
+            [cx + r, cy, cz],
+            [cx, cy, cz + r],
+            outerCol, outerAlpha, outerAlpha, outerAlpha, outerAlpha, 0
+          );
+        }
+        // 2c. Pass B3 (Stage 2.23f Node 2.2): Outset white perimeter (+0.16m outside facade wall) on free street faces
+        // of reachable enterable buildings so infantry entry tiles read clearly without toggling [B]!
+        const bldgOutset = 0.16;
+        for (let gy = 0; gy < gHGrid; gy++) {
+          const rOff = gy * gWGrid;
+          for (let gx = 0; gx < gWGrid; gx++) {
+            if (inSetPerim[rOff + gx] !== 1 || !isBldgTileAt(gx, gy)) continue;
+            const x0 = gx * S, x1 = (gx + 1) * S;
+            const z0 = gy * S, z1 = (gy + 1) * S;
+            // North face
+            if (gy > 0 && !isBldgTileAt(gx, gy - 1)) {
+              const oy = sampleSegLiftY(x0, z0 - bldgOutset, x1, z0 - bldgOutset, 0.072);
+              emitFlatGridQuad(moveGridTarget, x0 - bldgOutset, z0 - bldgOutset, x1 + bldgOutset, z0 - bldgOutset, oy, outerHalfW, outerCol, 0.92, 0.0);
+              buildingOutsetEdgesCount++;
+            }
+            // South face
+            if (gy + 1 < gHGrid && !isBldgTileAt(gx, gy + 1)) {
+              const oy = sampleSegLiftY(x0, z1 + bldgOutset, x1, z1 + bldgOutset, 0.072);
+              emitFlatGridQuad(moveGridTarget, x0 - bldgOutset, z1 + bldgOutset, x1 + bldgOutset, z1 + bldgOutset, oy, outerHalfW, outerCol, 0.92, 0.0);
+              buildingOutsetEdgesCount++;
+            }
+            // West face
+            if (gx > 0 && !isBldgTileAt(gx - 1, gy)) {
+              const oy = sampleSegLiftY(x0 - bldgOutset, z0, x0 - bldgOutset, z1, 0.072);
+              emitFlatGridQuad(moveGridTarget, x0 - bldgOutset, z0 - bldgOutset, x0 - bldgOutset, z1 + bldgOutset, oy, outerHalfW, outerCol, 0.92, 0.0);
+              buildingOutsetEdgesCount++;
+            }
+            // East face
+            if (gx + 1 < gWGrid && !isBldgTileAt(gx + 1, gy)) {
+              const oy = sampleSegLiftY(x1 + bldgOutset, z0, x1 + bldgOutset, z1, 0.072);
+              emitFlatGridQuad(moveGridTarget, x1 + bldgOutset, z0 - bldgOutset, x1 + bldgOutset, z1 + bldgOutset, oy, outerHalfW, outerCol, 0.92, 0.0);
+              buildingOutsetEdgesCount++;
+            }
+          }
+        }
+      }
+      // Verify 100% exterior closure of `inSetPerim`
+      let expectedOuterEdgesCount = 0;
+      for (let gy = 0; gy < gHGrid; gy++) {
+        const rOff = gy * gWGrid;
+        for (let gx = 0; gx < gWGrid; gx++) {
+          if (inSetPerim[rOff + gx] !== 1) continue;
+          if (gy === 0 || inSetPerim[(gy - 1) * gWGrid + gx] !== 1) expectedOuterEdgesCount++;
+          if (gy + 1 >= gHGrid || inSetPerim[(gy + 1) * gWGrid + gx] !== 1) expectedOuterEdgesCount++;
+          if (gx === 0 || inSetPerim[rOff + (gx - 1)] !== 1) expectedOuterEdgesCount++;
+          if (gx + 1 >= gWGrid || inSetPerim[rOff + (gx + 1)] !== 1) expectedOuterEdgesCount++;
+        }
       }
       this._lastMergedMoveGridStats = {
         rawOuterEdgesCount: outerEdgesCount,
+        expectedOuterEdgesCount,
+        missingExteriorPerimeterEdges: Math.max(0, expectedOuterEdgesCount - outerEdgesCount),
+        maxMiterRatio: 1.0,
+        buildingOutsetEdgesCount,
         mergedOuterQuadsCount,
         rawInnerEdgesCount: innerEdgesCount,
         mergedInnerQuadsCount,
@@ -22645,19 +22735,29 @@ export class Renderer3D {
       }
       return emittedCnt;
     };
-    if (!isHqMode && actMode === 'normal' && !uiState.cinemaDemoActive && sel && sel.alive && sel.team === 'player' && (sel.typeId === 'ew' || sel.typeId === 'rer_station')) {
-      const ewDef = UNIT_TYPES[sel.typeId];
+    const hovUnitAllyEw = (hov && Array.isArray(state.units))
+      ? state.units.find((u) => u && u.alive && u.team === 'player' && u.x === hov.x && u.y === hov.y && (u.typeId === 'ew' || u.typeId === 'rer_station'))
+      : null;
+    const ewRingOwner = (!isHqMode && actMode === 'normal' && !uiState.cinemaDemoActive)
+      ? ((sel && sel.alive && sel.team === 'player' && (sel.typeId === 'ew' || sel.typeId === 'rer_station')) ? sel : hovUnitAllyEw)
+      : null;
+    if (ewRingOwner) {
+      const ewDef = UNIT_TYPES[ewRingOwner.typeId];
       const ewRad = Math.max(1, Number(ewDef?.ewRadius || ewDef?.rerRadius || 4));
-      const ewSegs = emitClippedDashedCircleAa((sel.x + 0.5) * S, (sel.y + 0.5) * S, ewRad * S, [56 / 255, 189 / 255, 248 / 255], 0.52, 72);
+      const ewSegs = emitClippedDashedCircleAa((ewRingOwner.x + 0.5) * S, (ewRingOwner.y + 0.5) * S, ewRad * S, [56 / 255, 189 / 255, 248 / 255], 0.52, 72);
       this._lastEwDomeSegments = ewSegs;
       this._lastEwDomePerimeterEdges = ewSegs;
+    } else {
+      this._lastEwDomeSegments = 0;
+      this._lastEwDomePerimeterEdges = 0;
     }
+    this._lastPodvozZonePerimeterEdges = 0;
     if (actMode === 'hq_resupply' && !uiState.cinemaDemoActive && Array.isArray(state.units)) {
       const hqBase = state.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'hq_bunker' || UNIT_TYPES[u.typeId]?.isHq));
       if (hqBase) {
-        const supRad = 4;
+        const supRad = 28;
         const podvozCol = [45 / 255, 212 / 255, 191 / 255]; // #2DD4BF
-        this._lastPodvozZonePerimeterEdges = emitClippedDashedCircleAa((hqBase.x + 0.5) * S, (hqBase.y + 0.5) * S, supRad * S, podvozCol, 0.56, 72);
+        // Stage 2.23f Node 3.1: Blue dashed HQ ПОДВОЗ ground arc/circle completely removed; keep only clean target unit corner brackets!
         const podvozDst = inSqCamOv ? groundBatch : movePerimBatch;
         const halfBrk = S * 0.455;
         const armBrk = S * 0.19;

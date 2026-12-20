@@ -4911,6 +4911,7 @@ export class UIManager {
       for (let i = 0; i < anchors.length; i++) {
         const a = anchors[i];
         if (!a || !a.active || (a.hp || 0) <= 0) continue;
+        if (renderer3d._squadCam && renderer3d._squadCam.phase !== 'exiting' && renderer3d._squadHiddenRearUnitIds?.has?.(a.uid)) continue;
         const cw = m[3] * a.wx + m[7] * a.badgeWy + m[11] * a.wz + m[15];
         if (cw <= 0.05) continue;
         const cx = m[0] * a.wx + m[4] * a.badgeWy + m[8] * a.wz + m[12];
