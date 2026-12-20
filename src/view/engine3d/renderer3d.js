@@ -23799,62 +23799,104 @@ export class Renderer3D {
               moveGridTarget.addQuadAlpha(pA, pC, pB, pB, col, alpha, alpha, alpha, alpha, 0);
             }
           };
+          const selWxT = (sel.x + 0.5) * S;
+          const selWzT = (sel.y + 0.5) * S;
+          const polesT = Array.isArray(this._streetPoles) ? this._streetPoles : [];
+          const vehsT = Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles : [];
+          const isThreshClearOfProps = (txW, tzW) => {
+            for (let pi = 0; pi < polesT.length; pi++) {
+              const p = polesT[pi];
+              if (p && Math.hypot(txW - p.px, tzW - p.pz) < 0.32) return false;
+            }
+            for (let vi = 0; vi < vehsT.length; vi++) {
+              const v = vehsT[vi];
+              if (v && Math.hypot(txW - v.wx, tzW - v.wz) < (Math.max(v.halfW || 0.45, v.halfD || 0.45) + 0.28)) return false;
+            }
+            return true;
+          };
+          let propOverlapThresholdsCount = 0;
           for (let gy = 0; gy < gHGrid; gy++) {
             const rOff = gy * gWGrid;
             for (let gx = 0; gx < gWGrid; gx++) {
               if (inSetPerim[rOff + gx] !== 1 || !isBldgTileAt(gx, gy)) continue;
+              // Stage 2.23i Node 3.2: Emit AT MOST ONE tactical entry threshold `▲` per reachable building cell:
+              // pick the single best open street face closest to the selected squad and >= 0.28m clear of street props!
+              let bestCand = null;
+              let bestScore = Infinity;
               for (let di = 0; di < 4; di++) {
                 const dx = cardDirs[di][0];
                 const dy = cardDirs[di][1];
                 const sx = gx + dx;
                 const sy = gy + dy;
                 if (!isInPlayableGrid(sx, sy) || isBldgTileAt(sx, sy)) continue;
+                const sTile = state.grid?.[sy]?.[sx];
+                if (sTile && (sTile.hasBarricade || sTile.type === 'barricade')) continue;
                 const isSharedInteriorFace = inSetPerim[sy * gWGrid + sx] === 1;
                 const plinthOv = getBuildingPlinthOverhang(gx, gy, dx, dy);
                 const outOff = plinthOv + 0.13;
-                const cx = (gx + 0.5) * S + dx * (S * 0.5 + outOff);
-                const cz = (gy + 0.5) * S + dy * (S * 0.5 + outOff);
-                // Tangent vector along the street face & inward vector into the reachable building
+                const baseCx = (gx + 0.5) * S + dx * (S * 0.5 + outOff);
+                const baseCz = (gy + 0.5) * S + dy * (S * 0.5 + outOff);
                 const tx = -dy, tz = dx;
-                const inX = -dx, inZ = -dy;
-                const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : 0;
-                const yT = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
-
-                if (isSharedInteriorFace) {
-                  // Compact centered 0.48m bracket bar (`±0.24m`) + two 0.08m inward shoulders (zero double rails!)
-                  const halfBar = 0.24;
-                  const barThick = 0.024;
-                  const b0x = cx - tx * halfBar, b0z = cz - tz * halfBar;
-                  const b1x = cx + tx * halfBar, b1z = cz + tz * halfBar;
-                  emitFlatGridQuad(moveGridTarget, b0x, b0z, b1x, b1z, yT, barThick, threshCol, threshAlpha, 0.0);
-                  const shLen = 0.085;
-                  emitFlatGridQuad(moveGridTarget, b0x, b0z, b0x + inX * shLen, b0z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
-                  emitFlatGridQuad(moveGridTarget, b1x, b1z, b1x + inX * shLen, b1z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+                let cx = baseCx, cz = baseCz;
+                let propClear = isThreshClearOfProps(cx, cz);
+                if (!propClear) {
+                  for (const sh of [0.34, -0.34]) {
+                    if (isThreshClearOfProps(baseCx + tx * sh, baseCz + tz * sh)) {
+                      cx = baseCx + tx * sh;
+                      cz = baseCz + tz * sh;
+                      propClear = true;
+                      break;
+                    }
+                  }
                 }
-                // Crisp inward-pointing chevron arrow `▲` (base width 0.24m, depth 0.14m) pointing into building!
-                const chevBaseHalf = 0.125;
-                const chevDepth = 0.145;
-                const baseOff = isSharedInteriorFace ? 0.015 : 0.025;
-                const pTip = [cx + inX * (baseOff + chevDepth), yT + 0.004, cz + inZ * (baseOff + chevDepth)];
-                const pL = [cx + inX * baseOff - tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff - tz * chevBaseHalf];
-                const pR = [cx + inX * baseOff + tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff + tz * chevBaseHalf];
-                emitFlatTriUp(pL, pR, pTip, threshCol, threshAlpha);
-
-                buildingEntryThresholds.push({
-                  bldgGx: gx,
-                  bldgGy: gy,
-                  streetGx: sx,
-                  streetGy: sy,
-                  wx: +cx.toFixed(3),
-                  wy: +yT.toFixed(3),
-                  wz: +cz.toFixed(3),
-                  dirX: inX,
-                  dirZ: inZ,
-                  isSharedInteriorFace
-                });
+                if (!propClear) continue;
+                const dToSel = Math.hypot(cx - selWxT, cz - selWzT);
+                const score = dToSel + (isSharedInteriorFace ? 0 : 1.8);
+                if (score < bestScore) {
+                  bestScore = score;
+                  bestCand = { dx, dy, sx, sy, cx, cz, tx, tz, isSharedInteriorFace };
+                }
               }
+              if (!bestCand) continue;
+              const { dx, dy, sx, sy, cx, cz, tx, tz, isSharedInteriorFace } = bestCand;
+              const inX = -dx, inZ = -dy;
+              const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : 0;
+              const yT = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
+              if (!isThreshClearOfProps(cx, cz)) propOverlapThresholdsCount++;
+
+              if (isSharedInteriorFace) {
+                const halfBar = 0.24;
+                const barThick = 0.024;
+                const b0x = cx - tx * halfBar, b0z = cz - tz * halfBar;
+                const b1x = cx + tx * halfBar, b1z = cz + tz * halfBar;
+                emitFlatGridQuad(moveGridTarget, b0x, b0z, b1x, b1z, yT, barThick, threshCol, threshAlpha, 0.0);
+                const shLen = 0.085;
+                emitFlatGridQuad(moveGridTarget, b0x, b0z, b0x + inX * shLen, b0z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+                emitFlatGridQuad(moveGridTarget, b1x, b1z, b1x + inX * shLen, b1z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+              }
+              const chevBaseHalf = 0.125;
+              const chevDepth = 0.145;
+              const baseOff = isSharedInteriorFace ? 0.015 : 0.025;
+              const pTip = [cx + inX * (baseOff + chevDepth), yT + 0.004, cz + inZ * (baseOff + chevDepth)];
+              const pL = [cx + inX * baseOff - tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff - tz * chevBaseHalf];
+              const pR = [cx + inX * baseOff + tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff + tz * chevBaseHalf];
+              emitFlatTriUp(pL, pR, pTip, threshCol, threshAlpha);
+
+              buildingEntryThresholds.push({
+                bldgGx: gx,
+                bldgGy: gy,
+                streetGx: sx,
+                streetGy: sy,
+                wx: +cx.toFixed(3),
+                wy: +yT.toFixed(3),
+                wz: +cz.toFixed(3),
+                dirX: inX,
+                dirZ: inZ,
+                isSharedInteriorFace
+              });
             }
           }
+          this._lastPropOverlapThresholdsCount = propOverlapThresholdsCount;
         }
         this._lastBuildingEntryThresholds = buildingEntryThresholds;
         this._lastCutawayInteriorPerimVerticesCount = cutawayInteriorPerimVerticesCount;
@@ -26766,7 +26808,7 @@ export class Renderer3D {
           cameraEye: null,
           visibleUnits: null
         });
-        cutCtx.mode = isSquadCamCutActive ? 'auto' : cutawayMode;
+        cutCtx.mode = (isSquadCamCutActive || b.isOutskirts) ? 'auto' : cutawayMode;
         cutCtx.squadCamActive = isSquadCamCutActive;
         cutCtx.wasCut = b.wantCut;
         cutCtx.hoverTile = hoverForCut;
@@ -31058,44 +31100,8 @@ export class Renderer3D {
 
     // RC4.5: 3D Weapon Caches & pickup crates removed from all maps.
 
-    // Dense multi-layered asymmetric volumetric tactical smoke screen (0.14..2.68m height -> ~3.0m crown, 0 GC pooled!)
+    // Stage 2.23i Node 3.1: Flat smoke sprite billboards replaced by single-VBO volumetric 3D icosahedron cloud (`_renderVolumetricSmoke3D`)
     this._activeSmokeTileBillboards = 0;
-    if (this.vfx && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && Array.isArray(this._smokeTileSlots)) {
-      const curTurnSmoke = state.turn || 1;
-      const puffLayout = this._smokeTilePuffLayout;
-      const slotPool = this._smokeTileSlots;
-      let slotIdx = 0;
-      for (let si = 0; si < state.smokeTiles.length && slotIdx < slotPool.length; si++) {
-        const st = state.smokeTiles[si];
-        if (!st || (st.expiresTurn ?? (curTurnSmoke + 1)) <= curTurnSmoke) continue;
-        if (st.turnsLeft !== undefined && st.turnsLeft <= 0) continue;
-        const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
-        const tileSeed = st.x * 1.37 + st.y * 2.13;
-        for (let k = 0; k < puffLayout.length && slotIdx < slotPool.length; k++) {
-          const pl = puffLayout[k];
-          const dw = pl.dw || 0.14;
-          const driftX = Math.sin(timeSec * 0.36 + tileSeed + pl.ph) * dw + Math.sin(timeSec * 0.18 + pl.ph) * (dw * 0.55);
-          const driftZ = Math.cos(timeSec * 0.32 + tileSeed + pl.ph * 1.25) * dw;
-          const bobY = Math.sin(timeSec * 0.52 + tileSeed + pl.ph) * 0.045;
-          const rot = timeSec * pl.spd + tileSeed + pl.ph;
-          const shade = pl.sh ?? (0.58 + (k % 4) * 0.03);
-          const slot = slotPool[slotIdx++];
-          slot.x = swx + pl.ox + driftX;
-          slot.y = swy + pl.oy + bobY;
-          slot.z = swz + pl.oz + driftZ;
-          slot.size = pl.sz;
-          slot.quadIdx = 0;
-          slot.r = shade * 0.90;
-          slot.g = shade * 1.00;
-          slot.b = Math.min(1.0, shade * 1.12);
-          slot.a = pl.a;
-          slot.rot = rot;
-          slot.additive = false;
-          this.vfx.pushPooledBillboard(slot);
-        }
-      }
-      this._activeSmokeTileBillboards = slotIdx;
-    }
 
     if (this._pickupScenes.length > 0) {
       const zeroScars = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
@@ -31803,21 +31809,15 @@ export class Renderer3D {
     this._lastNearCameraGhostOverlayTriangles = nearCameraGhostOverlayTriangles;
     this._lastSquadCamCutawayGhostShellDrawCalls = 0;
     setCutaway2f(99.0, 0.0);
-    // Stage 2.23g Node 2.2: Batched VBO sub-range rendering for the 18 near-flank cuttable outskirts buildings (`isOutskirts: true`)
-    // -> 1 single gl.drawArrays call when uncut or global [B] is ON, 2..3 contiguous sub-range calls when 1..3 flank blocks are sliced!
+    // Stage 2.23i Node 3.2: Isolate `isOutskirts: true` buildings from global [B] cutaway!
+    // Outskirts buildings remain full-height 3D when [B] is toggled, slicing ONLY on automatic camera sightline occlusion.
     const outCutFullBuf = this.cache._map.get('terrain:outskirtsCuttableFull');
     const outCutPlinthBuf = this.cache._map.get('terrain:outskirtsCuttablePlinth');
     const outCutRecs = this._outskirtsCuttableRecords;
     if (outCutFullBuf && outCutFullBuf.count > 0 && Array.isArray(outCutRecs) && outCutRecs.length > 0) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
-      if (isGlobalCutawayNow) {
-        if (outCutPlinthBuf && outCutPlinthBuf.count > 0) {
-          this._bindPbrAttribs(P, outCutPlinthBuf);
-          gl.drawArrays(gl.TRIANGLES, 0, outCutPlinthBuf.count);
-          this._lastOutskirtsDrawCalls++;
-        }
-      } else {
+      {
         let anyOutCut = false;
         let anyOutPlinthNeeded = false;
         for (let oi = 0; oi < outCutRecs.length; oi++) {
@@ -32527,6 +32527,9 @@ export class Renderer3D {
     }
 
     // 7. 3D Tactical Markup + Volumetric Violet 3D EW Jammer Domes Pass
+    // Stage 2.23i Node 3.1: Single-VBO zero-GC volumetric 3D tactical smoke cloud (existing PBR shader, 0 new samplers!)
+    this._renderVolumetricSmoke3D(state, P, ident, timeSec);
+
     // Step 3.1: Explicitly re-assert DEPTH_TEST (LEQUAL) so step grids & routes on the ground
     // are honestly occluded by 3D building facades instead of bleeding over roofs!
     const Ov = sh.overlay;
@@ -35631,5 +35634,170 @@ export class Renderer3D {
 
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  /**
+   * Stage 2.23i Node 3.1: Lazy one-time pre-allocation of unit icosahedron template + single dynamic VBO
+   * for volumetric 3D tactical smoke clouds (0 per-frame allocations, 0 new shaders, 1 draw call when active!).
+   */
+  _ensureVolumetricSmoke3DBuffer() {
+    if (this._smoke3dVbo && this._smoke3dCpuBuf && this._smoke3dIcoVerts) return true;
+    const gl = this.gl;
+    if (!gl) return false;
+    const phi = (1 + Math.sqrt(5)) * 0.5;
+    const rawV = [
+      [-1, phi, 0], [1, phi, 0], [-1, -phi, 0], [1, -phi, 0],
+      [0, -1, phi], [0, 1, phi], [0, -1, -phi], [0, 1, -phi],
+      [phi, 0, -1], [phi, 0, 1], [-phi, 0, -1], [-phi, 0, 1]
+    ].map(([x, y, z]) => {
+      const l = Math.hypot(x, y, z) || 1;
+      return [x / l, y / l, z / l];
+    });
+    const faces = [
+      [0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11],
+      [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8],
+      [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9],
+      [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]
+    ];
+    // 20 tris * 3 verts = 60 verts, 6 floats per vert [px, py, pz, nx, ny, nz]
+    const ico = new Float32Array(faces.length * 3 * 6);
+    let p = 0;
+    for (let fi = 0; fi < faces.length; fi++) {
+      const f = faces[fi];
+      const a = rawV[f[0]], b = rawV[f[1]], c = rawV[f[2]];
+      // Verify outward CCW winding (dot(cross(b-a, c-a), a+b+c) > 0)
+      const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+      const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+      const gnx = uy * vz - uz * vy, gny = uz * vx - ux * vz, gnz = ux * vy - uy * vx;
+      const dotOut = gnx * (a[0] + b[0] + c[0]) + gny * (a[1] + b[1] + c[1]) + gnz * (a[2] + b[2] + c[2]);
+      const tri = dotOut >= 0 ? [a, b, c] : [a, c, b];
+      for (let vi = 0; vi < 3; vi++) {
+        const v = tri[vi];
+        ico[p++] = v[0]; ico[p++] = v[1]; ico[p++] = v[2];
+        ico[p++] = v[0]; ico[p++] = v[1]; ico[p++] = v[2]; // smooth unit sphere normal!
+      }
+    }
+    // 14 layered overlapping puffs per smoked tile (radius ~1.15..1.35m, height 0.16..2.15m)
+    this._smoke3dPuffSpec = [
+      // Base dark-ash anchor ring (4 puffs, y = 0.26..0.52m)
+      { ox: -0.46, oy: 0.34, oz: -0.42, rx: 0.68, ry: 0.42, rz: 0.64, r: 0.18, g: 0.19, b: 0.22, ph: 0.2 },
+      { ox:  0.48, oy: 0.32, oz: -0.36, rx: 0.64, ry: 0.40, rz: 0.68, r: 0.17, g: 0.18, b: 0.21, ph: 1.5 },
+      { ox: -0.38, oy: 0.36, oz:  0.46, rx: 0.66, ry: 0.44, rz: 0.62, r: 0.19, g: 0.20, b: 0.23, ph: 2.8 },
+      { ox:  0.42, oy: 0.34, oz:  0.44, rx: 0.68, ry: 0.42, rz: 0.66, r: 0.18, g: 0.19, b: 0.22, ph: 4.1 },
+      // Mid dense billowing body (6 puffs, y = 0.78..1.36m)
+      { ox:  0.00, oy: 0.88, oz:  0.00, rx: 0.84, ry: 0.68, rz: 0.84, r: 0.27, g: 0.29, b: 0.34, ph: 0.7 },
+      { ox: -0.58, oy: 0.92, oz:  0.08, rx: 0.72, ry: 0.58, rz: 0.70, r: 0.25, g: 0.27, b: 0.32, ph: 1.9 },
+      { ox:  0.60, oy: 0.96, oz: -0.06, rx: 0.70, ry: 0.60, rz: 0.72, r: 0.26, g: 0.28, b: 0.33, ph: 3.1 },
+      { ox:  0.08, oy: 1.02, oz: -0.58, rx: 0.72, ry: 0.58, rz: 0.68, r: 0.28, g: 0.30, b: 0.35, ph: 4.4 },
+      { ox: -0.06, oy: 0.98, oz:  0.60, rx: 0.70, ry: 0.60, rz: 0.72, r: 0.26, g: 0.28, b: 0.33, ph: 5.5 },
+      { ox:  0.28, oy: 1.28, oz:  0.26, rx: 0.68, ry: 0.56, rz: 0.68, r: 0.32, g: 0.35, b: 0.40, ph: 2.3 },
+      // Upper cool slate-grey billowing crown (4 puffs, y = 1.50..2.08m)
+      { ox: -0.26, oy: 1.54, oz: -0.22, rx: 0.64, ry: 0.52, rz: 0.62, r: 0.37, g: 0.40, b: 0.46, ph: 0.9 },
+      { ox:  0.30, oy: 1.62, oz: -0.18, rx: 0.62, ry: 0.50, rz: 0.64, r: 0.39, g: 0.42, b: 0.48, ph: 2.4 },
+      { ox: -0.18, oy: 1.68, oz:  0.28, rx: 0.60, ry: 0.50, rz: 0.60, r: 0.38, g: 0.41, b: 0.47, ph: 3.9 },
+      { ox:  0.04, oy: 1.88, oz:  0.02, rx: 0.56, ry: 0.44, rz: 0.56, r: 0.41, g: 0.44, b: 0.50, ph: 5.1 }
+    ];
+    this._smoke3dIcoVerts = ico;
+    this._smoke3dMaxTiles = 16;
+    const maxVerts = this._smoke3dMaxTiles * this._smoke3dPuffSpec.length * 60;
+    this._smoke3dCpuBuf = new Float32Array(maxVerts * VERTEX_FLOATS);
+    const vbo = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bufferData(gl.ARRAY_BUFFER, this._smoke3dCpuBuf.byteLength, gl.DYNAMIC_DRAW);
+    this._smoke3dVbo = { vbo, buf: vbo, buffer: vbo, count: 0 };
+    return true;
+  }
+
+  _renderVolumetricSmoke3D(state, P, ident, timeSec) {
+    this._lastSmoke3dDrawCalls = 0;
+    this._lastSmoke3dTriangles = 0;
+    this._lastActiveSmokeZonesCount = 0;
+    const smList = state?.smokeTiles;
+    if (!Array.isArray(smList) || smList.length === 0) return;
+    const curTurn = state.turn || 1;
+    let activeTiles = 0;
+    for (let i = 0; i < smList.length; i++) {
+      const st = smList[i];
+      if (!st || (st.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+      if (st.turnsLeft !== undefined && st.turnsLeft <= 0) continue;
+      activeTiles++;
+    }
+    this._lastActiveSmokeZonesCount = activeTiles;
+    if (activeTiles === 0) return;
+    if (!this._ensureVolumetricSmoke3DBuffer()) return;
+
+    const gl = this.gl;
+    const ico = this._smoke3dIcoVerts;
+    const puffs = this._smoke3dPuffSpec;
+    const buf = this._smoke3dCpuBuf;
+    const maxTiles = this._smoke3dMaxTiles;
+    let wp = 0;
+    let usedTiles = 0;
+
+    for (let si = 0; si < smList.length && usedTiles < maxTiles; si++) {
+      const st = smList[si];
+      if (!st || (st.expiresTurn ?? (curTurn + 1)) <= curTurn) continue;
+      if (st.turnsLeft !== undefined && st.turnsLeft <= 0) continue;
+      usedTiles++;
+      const [swx, swy, swz] = tileToWorld3D(st.x, st.y, getElevation(state, st.x, st.y));
+      const tSeed = st.x * 1.37 + st.y * 2.13;
+      for (let pi = 0; pi < puffs.length; pi++) {
+        const pf = puffs[pi];
+        const ph = tSeed + pf.ph;
+        const driftX = Math.sin(timeSec * 0.42 + ph) * 0.11;
+        const driftZ = Math.cos(timeSec * 0.36 + ph * 1.17) * 0.11;
+        const bobY = Math.sin(timeSec * 0.58 + ph) * 0.045;
+        const breath = 1.0 + Math.sin(timeSec * 0.65 + ph * 0.9) * 0.055;
+        const cx = swx + pf.ox + driftX;
+        const cy = swy + pf.oy + bobY;
+        const cz = swz + pf.oz + driftZ;
+        const rx = pf.rx * breath;
+        const ry = pf.ry * breath;
+        const rz = pf.rz * breath;
+        const cr = pf.r, cg = pf.g, cb = pf.b;
+        for (let vi = 0; vi < ico.length; vi += 6) {
+          const vx = ico[vi], vy = ico[vi + 1], vz = ico[vi + 2];
+          // Soft vertical gradient within each puff (darker underside, cool grey crown)
+          const grad = 0.86 + (vy * 0.5 + 0.5) * 0.24;
+          buf[wp++] = cx + vx * rx;
+          buf[wp++] = cy + vy * ry;
+          buf[wp++] = cz + vz * rz;
+          buf[wp++] = ico[vi + 3];
+          buf[wp++] = ico[vi + 4];
+          buf[wp++] = ico[vi + 5];
+          buf[wp++] = cr * grad;
+          buf[wp++] = cg * grad;
+          buf[wp++] = cb * grad;
+          buf[wp++] = 0.04; // matte smoke specular
+          buf[wp++] = 0.01; // cold thermal signature
+        }
+      }
+    }
+    const totalVerts = Math.floor(wp / VERTEX_FLOATS);
+    if (totalVerts <= 0) return;
+
+    this._smoke3dVbo.count = totalVerts;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this._smoke3dVbo.vbo);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, buf.subarray(0, wp));
+
+    gl.useProgram(P.prog);
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+    gl.depthMask(false);
+    gl.uniformMatrix4fv(P.u.uModel, false, ident);
+    gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+    gl.uniform3f(P.u.uTint, 1, 1, 1);
+    gl.uniform1f(P.u.uAlpha, 0.78);
+    gl.uniform1f(P.u.uEmissive, 0.26);
+    this._bindPbrAttribs(P, this._smoke3dVbo);
+    gl.drawArrays(gl.TRIANGLES, 0, totalVerts);
+    gl.depthMask(true);
+    gl.uniform1f(P.u.uAlpha, 1.0);
+    gl.uniform1f(P.u.uEmissive, 0.0);
+
+    this._lastSmoke3dDrawCalls = 1;
+    this._lastSmoke3dTriangles = Math.floor(totalVerts / 3);
   }
 }

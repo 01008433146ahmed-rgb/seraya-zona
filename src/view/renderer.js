@@ -8928,8 +8928,8 @@ export class Renderer {
     // enemy tank/APC badges NEVER get pushed upward on long stems when selecting radio/fiber FPV!)
     let ewHoverTooltipRendered = '';
     let ewHoverKind = null;
-    // Stage 2.19c Node 3.2: Subtle tactical label `ДЫМ · СКРЫТИЕ` centered above active smoke cloud(s)
-    if (!uiState.cinemaDemoActive && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && this.renderer3d?.projectTileToScreen) {
+    // Stage 2.23i Node 3.1: Text label `ДЫМ · СКРЫТИЕ` on map completely removed (replaced by volumetric 3D smoke cloud)
+    if (false && !uiState.cinemaDemoActive && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && this.renderer3d?.projectTileToScreen) {
       let sxSum = 0, sySum = 0, sCnt = 0;
       for (let si = 0; si < state.smokeTiles.length; si++) {
         const st = state.smokeTiles[si];
