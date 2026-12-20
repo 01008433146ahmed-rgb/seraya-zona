@@ -18758,3 +18758,23 @@ button, select {
     padding-top: 2px;
   }
 }
+
+/* ═══ Stage 2.23f Node 3.4: Always stack transient toasts/warnings strictly BELOW #hud6a-cam-dock (>= 12px gap on 1080p & 720p) ═══ */
+#game-screen.hud-6a #click-feedback-toast,
+#game-screen.hud-6a #click-feedback-toast.is-below-mode-banner,
+#game-screen.hud-6a #praise-toast,
+#game-screen.hud-6a #radio-comms-banner,
+#game-screen.hud-6a #hq-radio-dispatch,
+#game-screen.hud-6a #hover-warn-pill:not(.is-tile-anchor) {
+  top: 132px !important;
+}
+@media (max-width: 1440px) {
+  #game-screen.hud-6a #click-feedback-toast,
+  #game-screen.hud-6a #click-feedback-toast.is-below-mode-banner,
+  #game-screen.hud-6a #praise-toast,
+  #game-screen.hud-6a #radio-comms-banner,
+  #game-screen.hud-6a #hq-radio-dispatch,
+  #game-screen.hud-6a #hover-warn-pill:not(.is-tile-anchor) {
+    top: 118px !important;
+  }
+}
