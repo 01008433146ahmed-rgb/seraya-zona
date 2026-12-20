@@ -181,11 +181,11 @@ export function isUnitExhaustedForTurn(state, unit, uiState = null) {
     return false;
   }
 
-  // (c) Available combat actions / shots / abilities against real valid targets on remaining AP
+  // (c) Available personal actions [1..4] of the squad itself (STRICTLY excluding global HQ abilities РАССВЕТ/АРТА/РАКЕТА/ПОДВОЗ!)
   if (ap > 1e-6 && !isOutOfBattery && !unit.critWounded && !isAlreadyDefending) {
     const isRadioJammed = Boolean(isUnitJammedByEnemyEw?.(state, unit)?.jammed);
     const isSupportNoWeapon = unit.typeId === 'ew' || unit.typeId === 'rer_station' || unit.typeId === 'supply_truck';
-    if (!isSupportNoWeapon && !isRadioJammed) {
+    if (!isSupportNoWeapon && !isRadioJammed && !unit.acted && !unit.attacked && !unit.attackedThisTurn) {
       const slots = unit.typeId === 'ass' ? ['mg', 'grenade', 'rpg'] : ['mg'];
       const allUnits = state.units || [];
       for (let si = 0; si < slots.length; si++) {

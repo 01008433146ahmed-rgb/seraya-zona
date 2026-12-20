@@ -2249,16 +2249,23 @@ export class Renderer3D {
    * Register a live pre-strike snapshot of an enemy unit BEFORE core damage removes it,
    * guaranteeing the live 3D enemy model stays visible until the exact millisecond of detonation!
    */
-  startSmoothOverviewGlide(toX, toY, toZ, toDist = null, toPitch = null, durationMs = 540) {
+  startSmoothOverviewGlide(toX, toY, toZ, toDist = null, toPitch = null, durationMs = 540, toYaw = null) {
     if (!this.camera) return false;
     const fx = Number.isFinite(this.camera.targetX) ? this.camera.targetX : toX;
     const fz = Number.isFinite(this.camera.targetZ) ? this.camera.targetZ : toZ;
     const distM = Math.hypot(toX - fx, toZ - fz);
     const adaptiveDur = distM > 16 ? Math.max(durationMs || 540, 590) : (durationMs || 540);
+    let fromYaw = Number.isFinite(this.camera.yaw) ? this.camera.yaw : 0;
+    let deltaYaw = 0;
+    if (Number.isFinite(toYaw)) {
+      deltaYaw = toYaw - fromYaw;
+      while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
+      while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+    }
     this._ovSmoothGlide = {
       active: true,
       elapsedMs: 0,
-      durationMs: clamp(adaptiveDur, 360, 620),
+      durationMs: clamp(adaptiveDur, 360, 680),
       fromX: fx,
       fromY: Number.isFinite(this.camera.targetY) ? this.camera.targetY : toY,
       fromZ: fz,
@@ -2268,9 +2275,88 @@ export class Renderer3D {
       fromDist: Number.isFinite(this.camera.distance) ? this.camera.distance : null,
       toDist: Number.isFinite(toDist) ? toDist : null,
       fromPitch: Number.isFinite(this.camera.pitch) ? this.camera.pitch : null,
-      toPitch: Number.isFinite(toPitch) ? toPitch : null
+      toPitch: Number.isFinite(toPitch) ? toPitch : null,
+      fromYaw: Number.isFinite(toYaw) ? fromYaw : null,
+      toYaw: Number.isFinite(toYaw) ? (fromYaw + deltaYaw) : null
     };
     return true;
+  }
+
+  /**
+   * Stage 2.23e Node 3.4: Smooth ~620ms pullback from ANY camera mode (including rotated SquadCam on a flank
+   * or zoomed/rotated Overview) into the initial central Overview framing of the sector (yaw = 0°, startDist = 22.40m).
+   */
+  startTurnEndCentralPullback(state = this._lastState, durationMs = 620) {
+    const cam = this.camera;
+    if (!cam || !state) return false;
+    const b = this.getOverviewZoomBounds(state);
+    const w = Math.max(8, state.width || 18);
+    const h = Math.max(8, state.height || 14);
+    const focusGx = (w - 1) * 0.5;
+    const focusGy = state.scenarioId === 'bakhmut' ? ((h - 1) * 0.5 + 1.15) : ((h - 1) * 0.5);
+    const gxI = clamp(Math.round(focusGx), 0, w - 1);
+    const gyI = clamp(Math.round(focusGy), 0, h - 1);
+    const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
+    const [wxRaw, wyRaw, wzRaw] = tileToWorld3D(focusGx, focusGy, elevB);
+    const targetDist = b.startDist;
+    const targetPitch = state.scenarioId === 'bakhmut' ? 0.72 : (cam.homePitch || 0.72);
+    const targetYaw = 0;
+    let toX = wxRaw;
+    let toZ = wzRaw;
+    const toY = wyRaw * 0.4;
+    if (state.scenarioId === 'bakhmut') {
+      const worldW = w * TILE_WORLD_SIZE;
+      const worldH = h * TILE_WORLD_SIZE;
+      const zFenceSouth = worldH + 2.38;
+      const aspect = (this.viewW || 1920) / Math.max(1, this.viewH || 1080);
+      const tanHalfFov = Math.tan(((cam.fovDeg || 42) * Math.PI / 180) * 0.5);
+      const pairBuf = this._scratchBakhmutPair || (this._scratchBakhmutPair = [0, 0]);
+      this._clampBakhmutOverviewPair(toX, toZ, targetDist, targetPitch, targetYaw, worldW, worldH, zFenceSouth, aspect, tanHalfFov, 0.822 * tanHalfFov, pairBuf);
+      toX = pairBuf[0];
+      toZ = pairBuf[1];
+    }
+    this._overviewManualPanned = false;
+    this._overviewZoomTimerMs = 0;
+    cam.userCameraDistance = targetDist;
+    const sc = this._squadCam;
+    if (sc && sc.phase !== 'exiting') {
+      const horiz = targetDist * Math.cos(targetPitch);
+      const eyeX = toX + Math.sin(targetYaw) * horiz;
+      const eyeY = toY + targetDist * Math.sin(targetPitch);
+      const eyeZ = toZ + Math.cos(targetYaw) * horiz;
+      sc.savedCam = {
+        ...(sc.savedCam || {}),
+        targetX: toX,
+        targetY: toY,
+        targetZ: toZ,
+        goalX: toX,
+        goalY: toY,
+        goalZ: toZ,
+        yaw: targetYaw,
+        goalYaw: targetYaw,
+        pitch: targetPitch,
+        goalPitch: targetPitch,
+        distance: targetDist,
+        goalDistance: targetDist,
+        userCameraDistance: targetDist,
+        fovDeg: cam.fovDeg || 42,
+        eyeX,
+        eyeY,
+        eyeZ
+      };
+      this.exitSquadCam(false);
+      if (this._squadCam) {
+        this._squadCam.transitionMs = clamp(durationMs || 620, 460, 700);
+      }
+      return true;
+    }
+    cam.goalX = toX;
+    cam.goalY = toY;
+    cam.goalZ = toZ;
+    cam.goalDistance = targetDist;
+    cam.goalPitch = targetPitch;
+    cam.goalYaw = targetYaw;
+    return this.startSmoothOverviewGlide(toX, toY, toZ, targetDist, targetPitch, durationMs, targetYaw);
   }
 
   cancelSmoothOverviewGlide() {
@@ -5618,9 +5704,13 @@ export class Renderer3D {
     if (!this._squadNearCameraFullCullKeys) this._squadNearCameraFullCullKeys = new Set();
     if (!this._prevSquadCutKeys) this._prevSquadCutKeys = new Set();
     if (!this._prevSquadFullCullKeys) this._prevSquadFullCullKeys = new Set();
+    if (!this._squadHiddenRearUnitIds) this._squadHiddenRearUnitIds = new Set();
+    if (!this._squadHiddenRearWreckTiles) this._squadHiddenRearWreckTiles = new Set();
     const prevCutKeys = this._prevSquadCutKeys;
     const prevFullKeys = this._prevSquadFullCullKeys;
     this._squadNearCameraFullCullKeys.clear();
+    this._squadHiddenRearUnitIds.clear();
+    this._squadHiddenRearWreckTiles.clear();
     const S = TILE_WORLD_SIZE;
     const w = state.width || 0;
     const h = state.height || 0;
@@ -5704,12 +5794,12 @@ export class Renderer3D {
           }
         }
       }
-      const armorAheadMode = (this._lastFriendlyArmorAheadLift || 0) > 0;
-      const vwCut = this.viewW || 1920;
-      const vhCut = this.viewH || 1080;
-      const bandX0 = vwCut * 0.20, bandX1 = vwCut * 0.80;
-      const bandY0 = vhCut * 0.18, bandY1 = vhCut * 0.56;
-      const bandArea = Math.max(1, (bandX1 - bandX0) * (bandY1 - bandY0));
+      // Stage 2.23e Node 2.3: Expand rear-building cutaway capsule from eye to (target - 0.85m)
+      // with transverse half-width 1.78m (in [1.65..1.90m]) so rear walls/corners NEVER block the lens,
+      // while buildings BEYOND the squad across the street remain intact without manual [B]!
+      const capLen = Math.max(0.15, rLen - 0.85);
+      const capEndX = eyeX - rdx * invLen * capLen;
+      const capEndZ = eyeZ - rdz * invLen * capLen;
       for (let bi = 0; bi < this._buildings.length; bi++) {
         const bNear = this._buildings[bi];
         if (!bNear || (bNear.gx === u.x && bNear.gy === u.y)) continue;
@@ -5717,72 +5807,17 @@ export class Renderer3D {
         if (Math.abs(bNear.wz - eyeZ) > 9.5 && Math.abs(bNear.wz - az) > 8.5) continue;
         const bNearKey = bNear.gx * 1024 + bNear.gy;
         const relFwdB = (bNear.wx - ax) * fwdCutX + (bNear.wz - az) * fwdCutZ;
-        const onSightRay = this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, ax, az, 0.32);
+        const onSightRay = this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, ax, az, 0.34);
+        const inRearSightCapsule = (relFwdB <= 0.45) && this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, capEndX, capEndZ, 1.78);
         const distToEye = this._pointDistToBuildingXZ(bNear, eyeX, eyeZ);
         const wasCut = prevCutKeys.has(bNearKey);
         const wasFull = prevFullKeys.has(bNearKey);
-        // Stage 2.21 Node 3.1: Full-cull rear-hemisphere buildings within 2.70m of camEye (hysteresis 3.25m) so full backDist NEVER clips!
-        const enterRearCut = onSightRay || (relFwdB <= 0.45 && distToEye <= 2.70);
-        const stayRearCut = wasCut && (onSightRay || (relFwdB <= 1.07 && distToEye <= 3.25));
-        // Stage 2.21b Node 2.1: Closest 2D AABB facade-point cutaway for non-ambush buildings (`height > 1.8m`):
-        // - Standard SquadCam: faceDist <= 4.85m, |angle| <= 54 deg (hysteresis +0.65m / +10 deg)
-        // - Look-over friendly armor (`friendlyArmorAheadLift > 0`): faceDist <= 6.50m, |angle| <= 46 deg (hysteresis +0.65m / +10 deg)
-        // - Screen-space central aiming band overlap > 28% for front non-ambush buildings within faceDist <= 5.6m
-        const hasAmbushHere = this._scratchAmbushTileKeys.has(bNearKey);
-        let enterFrontBlindCut = false;
-        let stayFrontBlindCut = false;
-        if (!hasAmbushHere && (bNear.fullHeight || 0) > 1.8) {
-          const hxB = (bNear.facadeSpec?.w || 1.84) * 0.5;
-          const hzB = (bNear.facadeSpec?.d || 1.84) * 0.5;
-          const bCx = bNear.wx + (bNear.facadeSpec?.cxOff || 0);
-          const bCz = bNear.wz + (bNear.facadeSpec?.czOff || 0);
-          const clX = clamp(ax, bCx - hxB, bCx + hxB);
-          const clZ = clamp(az, bCz - hzB, bCz + hzB);
-          const fDx = clX - ax;
-          const fDz = clZ - az;
-          const faceDist = Math.hypot(fDx, fDz);
-          const relFwdFace = fDx * fwdCutX + fDz * fwdCutZ;
-          const cosAngFace = faceDist > 0.01 ? (relFwdFace / faceDist) : 1.0;
-          const enterDistLim = armorAheadMode ? 6.50 : 4.85;
-          const enterCosLim = armorAheadMode ? 0.6947 : 0.5878; // cos(46 deg) vs cos(54 deg)
-          const stayDistLim = enterDistLim + 0.65;
-          const stayCosLim = armorAheadMode ? 0.5592 : 0.4384; // cos(56 deg) vs cos(64 deg)
-          enterFrontBlindCut = relFwdFace > -0.35 && faceDist <= enterDistLim && cosAngFace >= enterCosLim;
-          stayFrontBlindCut = wasCut && relFwdFace > -0.45 && faceDist <= stayDistLim && cosAngFace >= stayCosLim;
-          if (!enterFrontBlindCut && !stayFrontBlindCut && relFwdFace > 0.15 && faceDist <= 5.6 && this.camera?.projectToScreen) {
-            const wy0 = bNear.wy || 0;
-            const wy1 = wy0 + (bNear.fullHeight || 4.0);
-            let minSx = 1e9, maxSx = -1e9, minSy = 1e9, maxSy = -1e9, anyVis = false;
-            const cxs = [bCx - hxB, bCx + hxB];
-            const czs = [bCz - hzB, bCz + hzB];
-            const cys = [wy0 + 0.5, wy1];
-            for (let ix = 0; ix < 2; ix++) {
-              for (let iz = 0; iz < 2; iz++) {
-                for (let iy = 0; iy < 2; iy++) {
-                  const spB = this.camera.projectToScreen(cxs[ix], cys[iy], czs[iz], vwCut, vhCut);
-                  if (spB && spB.visible !== false && spB.inFront !== false) {
-                    anyVis = true;
-                    if (spB.x < minSx) minSx = spB.x;
-                    if (spB.x > maxSx) maxSx = spB.x;
-                    if (spB.y < minSy) minSy = spB.y;
-                    if (spB.y > maxSy) maxSy = spB.y;
-                  }
-                }
-              }
-            }
-            if (anyVis) {
-              const ovW = Math.max(0, Math.min(maxSx, bandX1) - Math.max(minSx, bandX0));
-              const ovH = Math.max(0, Math.min(maxSy, bandY1) - Math.max(minSy, bandY0));
-              if ((ovW * ovH) / bandArea > 0.28) {
-                enterFrontBlindCut = true;
-              }
-            }
-          }
-        }
-        if (enterRearCut || stayRearCut || enterFrontBlindCut || stayFrontBlindCut) {
+        const enterRearCut = onSightRay || inRearSightCapsule || (relFwdB <= 0.45 && distToEye <= 2.70);
+        const stayRearCut = wasCut && (onSightRay || inRearSightCapsule || (relFwdB <= 0.85 && distToEye <= 3.15));
+        if (enterRearCut || stayRearCut) {
           this._squadOrbitCutKeys.add(bNearKey);
-          const enterFull = onSightRay || (relFwdB <= 0.45 && distToEye <= 2.70);
-          const stayFull = wasFull && (onSightRay || (relFwdB <= 1.07 && distToEye <= 3.25));
+          const enterFull = onSightRay || inRearSightCapsule || (relFwdB <= 0.45 && distToEye <= 2.70);
+          const stayFull = wasFull && (onSightRay || inRearSightCapsule || (relFwdB <= 0.85 && distToEye <= 3.15));
           if (enterFull || stayFull) {
             this._squadNearCameraFullCullKeys.add(bNearKey);
           }
@@ -5793,6 +5828,97 @@ export class Renderer3D {
     for (const kC of this._squadOrbitCutKeys) prevCutKeys.add(kC);
     prevFullKeys.clear();
     for (const kF of this._squadNearCameraFullCullKeys) prevFullKeys.add(kF);
+
+    // Stage 2.23e Node 2.2: Hide ONLY rear-corridor vehicles/wrecks behind an infantry squad (eye -> target corridor or <= 1.75m from eye),
+    // NEVER hiding any vehicle IN FRONT of the squad in the forward look sector!
+    const isInfantryCut = Boolean(
+      u &&
+      !this._isUavSquadCamUnit(u) &&
+      (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor')
+    );
+    if (isInfantryCut && rLen > 0.25) {
+      const lenSqVeh = rLen * rLen;
+      const unitsCut = state.units;
+      if (Array.isArray(unitsCut)) {
+        for (let ui = 0; ui < unitsCut.length; ui++) {
+          const vu = unitsCut[ui];
+          if (!vu || !vu.alive || vu.uid === u.uid || vu.embarkedInId != null) continue;
+          const vDef = UNIT_TYPES[vu.typeId];
+          const isVeh = Boolean(
+            vDef?.chassis === 'tracked' ||
+            vDef?.chassis === 'wheeled' ||
+            vu.typeId === 'tnk' || vu.typeId === 'apc' || vu.typeId === 'ifv' ||
+            vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa' || vu.typeId === 'supply_truck'
+          );
+          if (!isVeh) continue;
+          const vwx = (vu.x + 0.5) * S;
+          const vwz = (vu.y + 0.5) * S;
+          const relFwdV = (vwx - ax) * fwdCutX + (vwz - az) * fwdCutZ;
+          if (relFwdV > 0.25) continue; // Strictly keep vehicles IN FRONT of the squad visible!
+          const dEyeSq = (vwx - eyeX) * (vwx - eyeX) + (vwz - eyeZ) * (vwz - eyeZ);
+          const projT = ((vwx - ax) * rdx + (vwz - az) * rdz) / lenSqVeh;
+          let inRearCorridor = dEyeSq <= 1.75 * 1.75;
+          if (!inRearCorridor && projT >= 0.08 && projT <= 1.15) {
+            const ct = clamp(projT, 0, 1);
+            const cx = ax + rdx * ct;
+            const cz = az + rdz * ct;
+            const dRaySq = (vwx - cx) * (vwx - cx) + (vwz - cz) * (vwz - cz);
+            if (dRaySq <= 1.30 * 1.30) inRearCorridor = true;
+          }
+          if (inRearCorridor) {
+            this._squadHiddenRearUnitIds.add(vu.uid);
+          }
+        }
+      }
+      const pWrecksCut = state.wrecks;
+      if (Array.isArray(pWrecksCut)) {
+        for (let wi = 0; wi < pWrecksCut.length; wi++) {
+          const wr = pWrecksCut[wi];
+          if (!wr) continue;
+          const vwx = (wr.x + 0.5) * S;
+          const vwz = (wr.y + 0.5) * S;
+          const relFwdV = (vwx - ax) * fwdCutX + (vwz - az) * fwdCutZ;
+          if (relFwdV > 0.25) continue;
+          const dEyeSq = (vwx - eyeX) * (vwx - eyeX) + (vwz - eyeZ) * (vwz - eyeZ);
+          const projT = ((vwx - ax) * rdx + (vwz - az) * rdz) / lenSqVeh;
+          let inRearCorridor = dEyeSq <= 1.75 * 1.75;
+          if (!inRearCorridor && projT >= 0.08 && projT <= 1.15) {
+            const ct = clamp(projT, 0, 1);
+            const cx = ax + rdx * ct;
+            const cz = az + rdz * ct;
+            const dRaySq = (vwx - cx) * (vwx - cx) + (vwz - cz) * (vwz - cz);
+            if (dRaySq <= 1.30 * 1.30) inRearCorridor = true;
+          }
+          if (inRearCorridor) {
+            this._squadHiddenRearWreckTiles.add(wr.x * 1024 + wr.y);
+          }
+        }
+      }
+      const bWrecksCut = this._burntWrecks;
+      if (Array.isArray(bWrecksCut)) {
+        for (let wi = 0; wi < bWrecksCut.length; wi++) {
+          const wr = bWrecksCut[wi];
+          if (!wr) continue;
+          const vwx = (wr.x + 0.5) * S;
+          const vwz = (wr.y + 0.5) * S;
+          const relFwdV = (vwx - ax) * fwdCutX + (vwz - az) * fwdCutZ;
+          if (relFwdV > 0.25) continue;
+          const dEyeSq = (vwx - eyeX) * (vwx - eyeX) + (vwz - eyeZ) * (vwz - eyeZ);
+          const projT = ((vwx - ax) * rdx + (vwz - az) * rdz) / lenSqVeh;
+          let inRearCorridor = dEyeSq <= 1.75 * 1.75;
+          if (!inRearCorridor && projT >= 0.08 && projT <= 1.15) {
+            const ct = clamp(projT, 0, 1);
+            const cx = ax + rdx * ct;
+            const cz = az + rdz * ct;
+            const dRaySq = (vwx - cx) * (vwx - cx) + (vwz - cz) * (vwz - cz);
+            if (dRaySq <= 1.30 * 1.30) inRearCorridor = true;
+          }
+          if (inRearCorridor) {
+            this._squadHiddenRearWreckTiles.add(wr.x * 1024 + wr.y);
+          }
+        }
+      }
+    }
 
     // 3. Detect concrete blocks / curbside barriers / vehicle wrecks / streetlamp poles intersecting the camera->squad ray!
     if (obsKeys && rLen > 0.1) {
@@ -5904,10 +6030,10 @@ export class Renderer3D {
           b.currentCut = 0.78;
         }
         if (instantGuard && isOrbitBlocked) {
-          // Stage 2.18b Node 1.2: Immediately snap rear-hemisphere cutaway to 1.0 within <= 1.48m of camEye
-          // so turning sideways in a narrow alley has strictly 0 rear-wall screen occlusion on the very same frame!
+          // Stage 2.23e Node 2.3: Immediately snap any rear-capsule full-culled building to 1.0
+          // so rotating Q/E near walls has strictly 0 brick wall occlusion and 0 floating upper-floor strips!
           const distAabb = this._pointDistToBuildingXZ(b, eyeX, eyeZ);
-          if (distAabb <= 1.48) {
+          if (this._squadNearCameraFullCullKeys?.has?.(bKey) || distAabb <= 1.48) {
             b.currentCut = 1.0;
           } else if (b.currentCut < 0.92) {
             b.currentCut = 0.92;
@@ -6594,7 +6720,7 @@ export class Renderer3D {
         ? Math.min(clamp(rightClearAtBack - 0.32, 0.0, 0.30), 0.30)
         : Math.min(clamp(rightClearAtBack - 0.34, 0.0, 0.24), 0.24));
     const squadMinEyeY = groundTy + (isArmor ? 2.18 : 1.58);
-    const squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isInfantryClass ? (2.42 + friendlyArmorAheadLift) : 2.52));
+    let squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isInfantryClass ? (2.42 + friendlyArmorAheadLift) : 2.52));
     const baseCamHeight = isArmor
       ? (lerp(isHeavyArmor ? 2.52 : 2.42, 2.48, pullT) + zoomOff * 0.20)
       : (isInfantryClass
@@ -6799,494 +6925,95 @@ export class Renderer3D {
       appliedLatSlideZ += (mEyeBuf[2] - beforePoleZ);
       clampedWantX = hasPo2Fence ? clamp(mEyeBuf[0], mapMinX, mapMaxX) : mEyeBuf[0];
       clampedWantZ = hasPo2Fence ? clamp(mEyeBuf[2], mapMinZ, mapMaxZ) : mEyeBuf[2];
-      // Stage 2.17b Node 2.2 + Stage 2.18a Node 1.2: Full Friendly/Enemy Tank & BTR Hull + Turret (+0.50m) AND
-      // Oriented Gun Barrel Capsule (length ~ 2.45m from turret center, clearance radius 0.42m) Avoidance from Frame 0!
-      // Rejects/penalizes any shoulder candidate where hull/turret OR gun barrel intersects the 3D visibility cone to ANY soldier
-      // of our squad OR projects into our squad's screen box (`x: 0.26..0.74 W, y: 0.48..0.88 H`), placing the camera cleanly
-      // onto an unobstructed side / front-side diagonal shoulder (`friendlyTankOrBarrelBlocksSquad === false`).
-      const nearbyVehs = this._scratchSquadCamVehs || (this._scratchSquadCamVehs = []);
-      nearbyVehs.length = 0;
-      const allUnitsVeh = friendlyArmorAheadLift > 0 ? [] : (state.units || []);
-      for (let vi = 0; vi < allUnitsVeh.length; vi++) {
-        const vu = allUnitsVeh[vi];
-        if (!vu || !vu.alive || vu.uid === u.uid || vu.embarkedInId != null) continue;
-        const vDef = UNIT_TYPES[vu.typeId];
-        const isVehHull = Boolean(
-          vDef?.chassis === 'tracked' ||
-          vDef?.chassis === 'wheeled' ||
-          vu.typeId === 'tnk' || vu.typeId === 'apc' || vu.typeId === 'ifv' ||
-          vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa' || vu.typeId === 'supply_truck'
-        );
-        if (!isVehHull) continue;
-        const vwx = (vu.x + 0.5) * S_POSE;
-        const vwz = (vu.y + 0.5) * S_POSE;
-        // Stage 2.21 Node 3.1: Only avoid vehicles physically adjacent (<= 2.45m) so distant tanks NEVER pull camera closer & clip soldiers!
-        if (Math.hypot(vwx - ux, vwz - uz) > 2.45) continue;
-        const vGy = this.sampleWalkableTileGroundY(state, vu.x, vu.y);
-        const isHeavyV = vu.typeId === 'tnk' || vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa';
-        const hasLongBarrel = vu.typeId === 'tnk' || vu.typeId === 'art' || vu.typeId === 'apc' || vu.typeId === 'ifv';
-        const oriRec = this._unitWorldOrientation?.get?.(vu.uid) || null;
-        const defaultHullYaw = this._unitLastHullYaw?.get?.(vu.uid)
-          ?? this._unitFacingYaw?.get?.(vu.uid)
-          ?? (vu.team === 'enemy' ? -Math.PI * 0.5 : Math.PI * 0.5);
-        const relTurretYaw = this._unitLastTurretYaw?.get?.(vu.uid) || 0;
-        const baseTurretOff = vu.typeId === 'tnk' ? 0.2182 : 0;
-        let muzYaw = Number.isFinite(oriRec?.muzzleYaw)
-          ? oriRec.muzzleYaw
-          : (defaultHullYaw + relTurretYaw + baseTurretOff);
-        // Friendly idle MBT muzzle safety: if this friendly tank stands directly behind active infantry squad u (1 tile away),
-        // match the +0.48 rad muzzle-discipline slew away from allied backs!
-        if (
-          vu.team === u.team &&
-          vu.typeId === 'tnk' &&
-          isInfantryClass &&
-          !this._unitMarches?.has?.(vu.uid) &&
-          !this._unitAimLock?.has?.(vu.uid)
-        ) {
-          const rawMuz = defaultHullYaw + relTurretYaw + baseTurretOff;
-          const rawMfx = Math.cos(rawMuz);
-          const rawMfz = -Math.sin(rawMuz);
-          if (Math.hypot(ux - (vwx + rawMfx * 2.0), uz - (vwz + rawMfz * 2.0)) < 1.35) {
-            muzYaw = rawMuz + 1.22;
+      // Stage 2.23e Node 2.2: NEVER push infantry SquadCam forward into soldiers' backs when adjacent to ТНК/БТР/wrecks!
+      // Instead, keep full horizontal framing distance (>= 2.65m), smoothly elevate eye.y (+0.55..0.95m with smooth
+      // angular blend so Q/E rotation has 0 jump), and hide ONLY the rear-corridor occluding vehicle mesh via
+      // `_squadHiddenRearUnitIds` / `_squadHiddenRearWreckTiles` (never affecting vehicles IN FRONT of the squad!).
+      vehLookAheadMode = 0;
+      let rearArmorBlockFactor = 0;
+      if (isInfantryClass) {
+        const segX = clampedWantX - ux;
+        const segZ = clampedWantZ - uz;
+        const segLenSq = segX * segX + segZ * segZ;
+        const evalRearVehBlock = (vwx, vwz) => {
+          const relFwdV = (vwx - ux) * fwdX + (vwz - uz) * fwdZ;
+          if (relFwdV > 0.25) return 0; // Strictly ignore vehicles IN FRONT of the squad!
+          const angWeight = clamp((0.25 - relFwdV) / 0.65, 0, 1);
+          const dEyeV = Math.hypot(vwx - clampedWantX, vwz - clampedWantZ);
+          let dRayV = 99;
+          if (segLenSq > 0.04) {
+            const projT = ((vwx - ux) * segX + (vwz - uz) * segZ) / segLenSq;
+            if (projT >= 0.05 && projT <= 1.15) {
+              const ct = clamp(projT, 0, 1);
+              dRayV = Math.hypot(vwx - (ux + segX * ct), vwz - (uz + segZ * ct));
+            }
+          }
+          const eyeProx = clamp((1.95 - dEyeV) / 0.85, 0, 1);
+          const rayProx = clamp((1.45 - dRayV) / 0.75, 0, 1);
+          return Math.max(eyeProx, rayProx) * angWeight;
+        };
+        const allUnitsVeh = state.units;
+        if (Array.isArray(allUnitsVeh)) {
+          for (let vi = 0; vi < allUnitsVeh.length; vi++) {
+            const vu = allUnitsVeh[vi];
+            if (!vu || !vu.alive || vu.uid === u.uid || vu.embarkedInId != null) continue;
+            const vDef = UNIT_TYPES[vu.typeId];
+            const isVehHull = Boolean(
+              vDef?.chassis === 'tracked' ||
+              vDef?.chassis === 'wheeled' ||
+              vu.typeId === 'tnk' || vu.typeId === 'apc' || vu.typeId === 'ifv' ||
+              vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa' || vu.typeId === 'supply_truck'
+            );
+            if (!isVehHull) continue;
+            const blk = evalRearVehBlock((vu.x + 0.5) * S_POSE, (vu.y + 0.5) * S_POSE);
+            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
           }
         }
-        const bFx = Math.cos(muzYaw);
-        const bFz = -Math.sin(muzYaw);
-        const barrelLen = !hasLongBarrel ? 0.0 : (vu.typeId === 'tnk' || vu.typeId === 'art' ? 2.45 : 1.55);
-        const barrelY = vGy + (isHeavyV ? 1.14 : 1.02);
-        nearbyVehs.push({
-          uid: vu.uid,
-          team: vu.team,
-          cx: vwx,
-          cz: vwz,
-          minY: vGy,
-          hx: isHeavyV ? 0.94 : 0.80,
-          hz: isHeavyV ? 0.94 : 0.80,
-          maxY: vGy + (isHeavyV ? 1.62 : 1.38),
-          hasBarrel: barrelLen > 0.1,
-          barrelLen,
-          barrelR: 0.42,
-          bx0: vwx,
-          by0: barrelY,
-          bz0: vwz,
-          bx1: vwx + bFx * barrelLen,
-          by1: barrelY + 0.04,
-          bz1: vwz + bFz * barrelLen
-        });
-      }
-      vehLookAheadMode = 0; // 0 = normal, 1 = rear-side shoulder, 2 = pure-side / front-side diagonal, 3/4 = close in-lane shoulder
-      if (nearbyVehs.length > 0 && isInfantryClass && !isSidewaysCorridor) {
-        const VEH_CLEAR_M = 0.50;
-        const BARREL_CLEAR_R = 0.42;
-        const WALL_CLEAR_M = 0.30;
-        const bListV = Array.isArray(this._buildings) ? this._buildings : [];
-        const aspectCand = Math.max(1.2, (this.viewW || 1920) / Math.max(1, this.viewH || 1080));
-        const tanHalfFovY = Math.tan(29 * Math.PI / 180); // FOV = 58 deg
-        const tanHalfFovX = tanHalfFovY * aspectCand;
-        const distToVehBoxXZ = (px, pz, v) => {
-          const dx = Math.max(0, Math.abs(px - v.cx) - v.hx);
-          const dz = Math.max(0, Math.abs(pz - v.cz) - v.hz);
-          if (dx === 0 && dz === 0) {
-            return -Math.min(v.hx - Math.abs(px - v.cx), v.hz - Math.abs(pz - v.cz));
-          }
-          return Math.hypot(dx, dz);
-        };
-        const distPointToSeg3D = (px, py, pz, ax0, ay0, az0, bx0, by0, bz0) => {
-          const abx = bx0 - ax0, aby = by0 - ay0, abz = bz0 - az0;
-          const lenSq = abx * abx + aby * aby + abz * abz;
-          if (lenSq < 1e-6) return Math.hypot(px - ax0, py - ay0, pz - az0);
-          const t = clamp(((px - ax0) * abx + (py - ay0) * aby + (pz - az0) * abz) / lenSq, 0, 1);
-          return Math.hypot(px - (ax0 + abx * t), py - (ay0 + aby * t), pz - (az0 + abz * t));
-        };
-        // Closest 3D distance between camera->soldier ray segment [A -> B] (clamped to tRay in [0.02, 0.96]) and barrel segment [C -> D]
-        const rayHitsBarrelCapsule3D = (ax0, ay0, az0, bx0, by0, bz0, cx0, cy0, cz0, dx0, dy0, dz0, rad) => {
-          const uxR = bx0 - ax0, uyR = by0 - ay0, uzR = bz0 - az0;
-          const vxR = dx0 - cx0, vyR = dy0 - cy0, vzR = dz0 - cz0;
-          const wxR = ax0 - cx0, wyR = ay0 - cy0, wzR = az0 - cz0;
-          const a = uxR * uxR + uyR * uyR + uzR * uzR;
-          const b = uxR * vxR + uyR * vyR + uzR * vzR;
-          const c = vxR * vxR + vyR * vyR + vzR * vzR;
-          const d = uxR * wxR + uyR * wyR + uzR * wzR;
-          const e = vxR * wxR + vyR * wyR + vzR * wzR;
-          const denom = a * c - b * b;
-          let sC = 0, tC = 0;
-          if (denom > 1e-6) {
-            sC = clamp((b * e - c * d) / denom, 0.02, 0.96);
-          } else {
-            sC = 0.5;
-          }
-          tC = c > 1e-6 ? clamp((b * sC + e) / c, 0, 1) : 0;
-          sC = a > 1e-6 ? clamp((b * tC - d) / a, 0.02, 0.96) : 0.5;
-          tC = c > 1e-6 ? clamp((b * sC + e) / c, 0, 1) : 0;
-          const px = ax0 + uxR * sC - (cx0 + vxR * tC);
-          const py = ay0 + uyR * sC - (cy0 + vyR * tC);
-          const pz = az0 + uzR * sC - (cz0 + vzR * tC);
-          return (px * px + py * py + pz * pz) < (rad * rad);
-        };
-        const segHitsBoxXZ = (ax0, az0, bx0, bz0, cxB, czB, hxB, hzB, pad = 0.10) => {
-          const minX = cxB - (hxB + pad), maxX = cxB + (hxB + pad);
-          const minZ = czB - (hzB + pad), maxZ = czB + (hzB + pad);
-          const rdx = bx0 - ax0, rdz = bz0 - az0;
-          let tMin = 0.0, tMax = 1.0;
-          if (Math.abs(rdx) < 1e-6) {
-            if (ax0 < minX || ax0 > maxX) return false;
-          } else {
-            let t1 = (minX - ax0) / rdx, t2 = (maxX - ax0) / rdx;
-            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-            if (t1 > tMin) tMin = t1;
-            if (t2 < tMax) tMax = t2;
-            if (tMin > tMax) return false;
-          }
-          if (Math.abs(rdz) < 1e-6) {
-            if (az0 < minZ || az0 > maxZ) return false;
-          } else {
-            let t1 = (minZ - az0) / rdz, t2 = (maxZ - az0) / rdz;
-            if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-            if (t1 > tMin) tMin = t1;
-            if (t2 < tMax) tMax = t2;
-            if (tMin > tMax) return false;
-          }
-          return tMax >= 0.02 && tMin <= 0.96;
-        };
-        const computeCandLook = (ex, ez, fOffHint, outL) => {
-          const toUnitX = ux - ex;
-          const toUnitZ = uz - ez;
-          const toUnitLen = Math.hypot(toUnitX, toUnitZ) || 1;
-          const isInLaneClose = toUnitLen < 1.48;
-          const isCloseShoulder = toUnitLen < 1.85;
-          const isSideOrFront = fOffHint >= -1.25 || isCloseShoulder;
-          const wUnit = isInLaneClose ? 0.68 : (isCloseShoulder ? 0.86 : (isSideOrFront ? 0.80 : 0.68));
-          const wFwd = 1.0 - wUnit;
-          const aimDirX = (toUnitX / toUnitLen) * wUnit + fwdX * wFwd;
-          const aimDirZ = (toUnitZ / toUnitLen) * wUnit + fwdZ * wFwd;
-          const aimLen = Math.hypot(aimDirX, aimDirZ) || 1;
-          const effLookD = isInLaneClose ? 2.45 : (isCloseShoulder ? 2.95 : (isSideOrFront ? 3.25 : 3.65));
-          outL[0] = ux + (aimDirX / aimLen) * effLookD;
-          outL[1] = groundTy + (isInLaneClose ? 0.52 : (isCloseShoulder ? 0.68 : (isSideOrFront ? 0.86 : 0.96)));
-          outL[2] = uz + (aimDirZ / aimLen) * effLookD;
-        };
-        const candLookScratch = this._scratchCandVehLook || (this._scratchCandVehLook = [0, 0, 0]);
-        const evalWallClearance = (ex, ez, lx, lz) => {
-          let minWall = 99;
-          let sideHits = 0;
-          let bldgBlocksSquad = 0;
-          let bldgBlocksStreet = false;
-          let poleBlocked = false;
-          const gxEye = Math.floor(ex / S_POSE);
-          const gyEye = Math.floor(ez / S_POSE);
-          const eyeTileType = state.grid?.[gyEye]?.[gxEye]?.type;
-          let inRuinsTile = Boolean((gxEye !== u.x || gyEye !== u.y) && (eyeTileType === 'ruins' || eyeTileType === 'barricade'));
-          if (!inRuinsTile) {
-            for (let rdy = -1; rdy <= 1; rdy++) {
-              for (let rdx = -1; rdx <= 1; rdx++) {
-                const rgx = u.x + rdx, rgy = u.y + rdy;
-                if (rgx === u.x && rgy === u.y) continue;
-                const rtt = state.grid?.[rgy]?.[rgx]?.type;
-                if (rtt === 'ruins' || rtt === 'barricade') {
-                  const rcx = (rgx + 0.5) * S_POSE, rcz = (rgy + 0.5) * S_POSE;
-                  if (segHitsBoxXZ(ex, ez, ux, uz, rcx, rcz, 0.82, 0.82, 0.04)) {
-                    inRuinsTile = true;
-                  }
-                }
-              }
-            }
-          }
-          const vYaw = Math.atan2(-(lz - ez), lx - ex);
-          const angL = vYaw + 0.35; // +20 deg
-          const angR = vYaw - 0.35; // -20 deg
-          const lEx = ex + Math.cos(angL) * 2.5, lEz = ez - Math.sin(angL) * 2.5;
-          const rEx = ex + Math.cos(angR) * 2.5, rEz = ez - Math.sin(angR) * 2.5;
-          const streetFwdX = ux + fwdX * 2.2, streetFwdZ = uz + fwdZ * 2.2;
-          for (let bi = 0; bi < bListV.length; bi++) {
-            const b = bListV[bi];
-            if (!b || (b.fullHeight || 0) <= BUILDING_CUTAWAY_HEIGHT + 0.2) continue;
-            if (b.gx === u.x && b.gy === u.y) continue;
-            const isSlicedLow = (b.currentCut || 0) >= 0.85;
-            const hxB = ((b.facadeSpec?.w || 1.72) * 0.5);
-            const hzB = ((b.facadeSpec?.d || 1.72) * 0.5);
-            const cxB = b.wx + (b.facadeSpec?.cxOff || 0);
-            const czB = b.wz + (b.facadeSpec?.czOff || 0);
-            if (Math.abs(ex - cxB) > 6.0 || Math.abs(ez - czB) > 6.0) continue;
-            const dx = Math.max(0, Math.abs(ex - cxB) - hxB);
-            const dz = Math.max(0, Math.abs(ez - czB) - hzB);
-            const dW = (dx === 0 && dz === 0)
-              ? -Math.min(hxB - Math.abs(ex - cxB), hzB - Math.abs(ez - czB))
-              : Math.hypot(dx, dz);
-            if (dW < minWall) minWall = dW;
-            if (!isSlicedLow) {
-              if (segHitsBoxXZ(ex, ez, ux, uz, cxB, czB, hxB, hzB, 0.08)) bldgBlocksSquad += 2;
-              if (segHitsBoxXZ(ex, ez, ux - 0.32, uz - 0.32, cxB, czB, hxB, hzB, 0.05)) bldgBlocksSquad++;
-              if (segHitsBoxXZ(ex, ez, ux + 0.32, uz + 0.32, cxB, czB, hxB, hzB, 0.05)) bldgBlocksSquad++;
-              if (
-                segHitsBoxXZ(ex, ez, lx, lz, cxB, czB, hxB, hzB, 0.04) ||
-                segHitsBoxXZ(ex, ez, streetFwdX, streetFwdZ, cxB, czB, hxB, hzB, 0.04)
-              ) {
-                bldgBlocksStreet = true;
-              }
-            }
-            if (segHitsBoxXZ(ex, ez, lEx, lEz, cxB, czB, hxB, hzB, 0.04)) sideHits++;
-            if (segHitsBoxXZ(ex, ez, rEx, rEz, cxB, czB, hxB, hzB, 0.04)) sideHits++;
-          }
-          if (Array.isArray(this._streetPoles)) {
-            for (let pi = 0; pi < this._streetPoles.length; pi++) {
-              const p = this._streetPoles[pi];
-              if (!p) continue;
-              if (Math.hypot(p.px - ex, p.pz - ez) < 0.65 || segHitsBoxXZ(ex, ez, ux, uz, p.px, p.pz, 0.26, 0.26, 0.06)) {
-                poleBlocked = true;
-                break;
-              }
-            }
-          }
-          return { minWall, sideHits, bldgBlocksSquad, bldgBlocksStreet, inRuinsTile, poleBlocked };
-        };
-        // 5 representative 3D points on our squad (center + 4 soldier corners)
-        const sqSampleOffsets = [
-          [0.0, 0.82, 0.0],
-          [-0.34, 0.76, -0.34],
-          [0.34, 0.76, -0.34],
-          [-0.34, 0.76, 0.34],
-          [0.34, 0.76, 0.34]
-        ];
-        const evalCandidate = (ex, ez, lx, ly, lz) => {
-          let minCl = 99;
-          let minBarrelCl = 99;
-          let losBlocked = false;
-          let barrelConeBlocked = false;
-          let screenBoxBlocked = false;
-          // Build candidate camera basis (F, R, U) for exact screen-space box test [0.26..0.74 W, 0.48..0.88 H]
-          let fvx = lx - ex, fvy = ly - finalEyeY, fvz = lz - ez;
-          const fLen = Math.hypot(fvx, fvy, fvz) || 1;
-          fvx /= fLen; fvy /= fLen; fvz /= fLen;
-          let rvx = -fvz, rvz = fvx;
-          const rLen = Math.hypot(rvx, rvz) || 1;
-          rvx /= rLen; rvz /= rLen;
-          const uvx = -rvz * fvy;
-          const uvy = rvz * fvx - rvx * fvz;
-          const uvz = rvx * fvy;
-          const projectCand = (px, py, pz) => {
-            const dx = px - ex, dy = py - finalEyeY, dz = pz - ez;
-            const zc = dx * fvx + dy * fvy + dz * fvz;
-            if (zc <= 0.18) return null;
-            const xc = dx * rvx + dz * rvz;
-            const yc = dx * uvx + dy * uvy + dz * uvz;
-            const sx = 0.5 + 0.5 * (xc / (zc * tanHalfFovX));
-            const sy = 0.5 - 0.5 * (yc / (zc * tanHalfFovY));
-            return { sx, sy, zc };
-          };
-          const sqProj = projectCand(ux, groundTy + 0.75, uz);
-          const sqSx = sqProj ? sqProj.sx : -1;
-          const sqSy = sqProj ? sqProj.sy : -1;
-          const sqZc = sqProj ? sqProj.zc : 0;
-
-          for (let vi = 0; vi < nearbyVehs.length; vi++) {
-            const v = nearbyVehs[vi];
-            const d = distToVehBoxXZ(ex, ez, v);
-            if (d < minCl) minCl = d;
-            if (v.hasBarrel) {
-              const db = distPointToSeg3D(ex, finalEyeY, ez, v.bx0, v.by0, v.bz0, v.bx1, v.by1, v.bz1);
-              if (db < minBarrelCl) minBarrelCl = db;
-            }
-            // Test 3D visibility cone from candidate eye to all 5 soldier points of our squad
-            for (let si = 0; si < sqSampleOffsets.length; si++) {
-              const so = sqSampleOffsets[si];
-              const txS = ux + so[0], tyS = groundTy + so[1], tzS = uz + so[2];
-              if (segHitsBoxXZ(ex, ez, txS, tzS, v.cx, v.cz, v.hx, v.hz, 0.18)) {
-                losBlocked = true;
-              }
-              if (v.hasBarrel && rayHitsBarrelCapsule3D(ex, finalEyeY, ez, txS, tyS, tzS, v.bx0, v.by0, v.bz0, v.bx1, v.by1, v.bz1, BARREL_CLEAR_R)) {
-                barrelConeBlocked = true;
-              }
-            }
-            // Test 2D screen-space projection of foreground/co-depth hull/turret & barrel capsule against [0.14..0.86 W, 0.38..0.94 H]
-            if (sqProj) {
-              const testScreenPt = (px, py, pz) => {
-                const pr = projectCand(px, py, pz);
-                if (!pr) return false;
-                if (pr.zc <= sqZc + 0.55 && pr.sx >= 0.14 && pr.sx <= 0.86 && pr.sy >= 0.38 && pr.sy <= 0.94) {
-                  return true;
-                }
-                return false;
-              };
-              if (
-                testScreenPt(v.cx, v.minY + 0.85, v.cz) ||
-                testScreenPt(v.cx, v.maxY - 0.10, v.cz) ||
-                testScreenPt(v.cx - v.hx * 0.85, v.minY + 0.90, v.cz - v.hz * 0.85) ||
-                testScreenPt(v.cx + v.hx * 0.85, v.minY + 0.90, v.cz - v.hz * 0.85) ||
-                testScreenPt(v.cx - v.hx * 0.85, v.minY + 0.90, v.cz + v.hz * 0.85) ||
-                testScreenPt(v.cx + v.hx * 0.85, v.minY + 0.90, v.cz + v.hz * 0.85)
-              ) {
-                screenBoxBlocked = true;
-              }
-              if (!screenBoxBlocked && v.hasBarrel) {
-                for (let bs = 1; bs <= 5; bs++) {
-                  const ft = bs / 5;
-                  const bpx = lerp(v.bx0, v.bx1, ft);
-                  const bpy = lerp(v.by0, v.by1, ft);
-                  const bpz = lerp(v.bz0, v.bz1, ft);
-                  if (testScreenPt(bpx, bpy, bpz)) {
-                    screenBoxBlocked = true;
-                    break;
-                  }
-                }
-              }
-            }
-          }
-          const wc = evalWallClearance(ex, ez, lx, lz);
-          return {
-            minCl,
-            minBarrelCl,
-            losBlocked,
-            barrelConeBlocked,
-            screenBoxBlocked,
-            minWall: wc.minWall,
-            sideHits: wc.sideHits,
-            bldgBlocksSquad: wc.bldgBlocksSquad,
-            bldgBlocksStreet: wc.bldgBlocksStreet,
-            inRuinsTile: wc.inRuinsTile,
-            poleBlocked: wc.poleBlocked,
-            sqSx,
-            sqSy
-          };
-        };
-        const baseLookX0 = ux + fwdX * (isInfantryClass ? 2.48 : 3.12) + appliedLatSlideX;
-        const baseLookY0 = clamp(groundTy + (isInfantryClass ? 0.64 : 0.96), groundTy + 0.54, groundTy + 1.30);
-        const baseLookZ0 = uz + fwdZ * (isInfantryClass ? 2.48 : 3.12) + appliedLatSlideZ;
-        const curEv = evalCandidate(clampedWantX, clampedWantZ, baseLookX0, baseLookY0, baseLookZ0);
-        let chosenEv = curEv;
-        // Stage 2.18b Node 1: Trigger shoulder-shift ONLY when a vehicle hull or gun barrel genuinely blocks the squad!
-        // Never hijack userYaw along the street merely because a corridor wall or pole is close when no vehicle is blocking!
-        if (
-          curEv.minCl < VEH_CLEAR_M ||
-          curEv.minBarrelCl < BARREL_CLEAR_R + 0.10 ||
-          curEv.losBlocked ||
-          curEv.barrelConeBlocked ||
-          curEv.screenBoxBlocked
-        ) {
-          const isTileSolidBldg = (wxC, wzC) => {
-            const gxC = Math.floor(wxC / S_POSE), gyC = Math.floor(wzC / S_POSE);
-            if (gxC < 0 || gyC < 0 || gxC >= (state.width || 1) || gyC >= (state.height || 1)) return true;
-            const tt = state.grid?.[gyC]?.[gxC]?.type;
-            return tt === 'building' || tt === 'urban_block';
-          };
-          // Symmetric in-lane, rear-side, pure lateral, AND front-side diagonal shoulders so a south tank + its 2.45m north barrel
-          // AND adjacent 4-story buildings are bypassed cleanly onto an open street shoulder (`friendlyTankOrBarrelBlocksSquad === false`)!
-          const candOffsets = [
-            [-1.02,  0.80], [-1.02, -0.80],
-            [-0.88,  0.84], [-0.88, -0.84],
-            [-0.72,  0.86], [-0.72, -0.86],
-            [-1.05,  1.25], [-1.05, -1.25],
-            [-0.75,  1.30], [-0.75, -1.30],
-            [-0.45,  1.35], [-0.45, -1.35],
-            [-1.05,  1.55], [-1.05, -1.55],
-            [-0.65,  1.65], [-0.65, -1.65],
-            [-0.25,  1.65], [-0.25, -1.65],
-            [ 0.15,  1.55], [ 0.15, -1.55],
-            [ 0.55,  1.55], [ 0.55, -1.55],
-            [-1.95,  1.65], [-1.95, -1.65],
-            [-1.55,  1.85], [-1.55, -1.85],
-            [-1.15,  1.95], [-1.15, -1.95],
-            [-0.75,  2.05], [-0.75, -2.05],
-            [-0.35,  2.15], [-0.35, -2.15],
-            [ 0.05,  2.15], [ 0.05, -2.15],
-            [ 0.45,  2.05], [ 0.45, -2.05],
-            [ 0.85,  1.95], [ 0.85, -1.95],
-            [ 1.15,  1.85], [ 1.15, -1.85],
-            [-2.25,  1.55], [-2.25, -1.55],
-            [-2.55,  1.65], [-2.55, -1.65],
-            [-0.55,  2.40], [-0.55, -2.40],
-            [ 0.35,  2.35], [ 0.35, -2.35],
-            [-1.45,  2.25], [-1.45, -2.25]
-          ];
-          const scoreEv = (ev, fOff, rOff) => {
-            let scV = 0;
-            if (ev.bldgBlocksSquad > 0) scV -= 820 * ev.bldgBlocksSquad;
-            if (ev.bldgBlocksStreet) scV -= 520;
-            if (ev.inRuinsTile) scV -= 340;
-            if (ev.losBlocked) scV -= 650;
-            if (ev.barrelConeBlocked) scV -= 620;
-            if (ev.screenBoxBlocked) scV -= 580;
-            if (ev.poleBlocked) scV -= 220;
-            if (ev.minCl < VEH_CLEAR_M) scV -= 240 + (VEH_CLEAR_M - ev.minCl) * 110;
-            else scV += Math.min(ev.minCl, 1.35) * 18;
-            if (ev.minBarrelCl < BARREL_CLEAR_R + 0.08) scV -= 240 + (BARREL_CLEAR_R + 0.08 - ev.minBarrelCl) * 110;
-            else scV += Math.min(ev.minBarrelCl, 1.35) * 12;
-            if (ev.minWall < WALL_CLEAR_M) scV -= 170 + (WALL_CLEAR_M - ev.minWall) * 70;
-            else scV += Math.min(ev.minWall, 2.0) * 14;
-            if (ev.sqSx < 0.30 || ev.sqSx > 0.70) scV -= 160;
-            else scV -= Math.abs(ev.sqSx - 0.50) * 28;
-            if (ev.sqSy < 0.58 || ev.sqSy > 0.80) scV -= 180;
-            else scV -= Math.abs(ev.sqSy - 0.67) * 34;
-            scV -= ev.sideHits * 45;
-            scV -= Math.abs(rOff) * 2.2;
-            if (fOff > 0.25) scV -= fOff * 8.0;
-            return scV;
-          };
-          let bestX = clampedWantX, bestZ = clampedWantZ;
-          let bestFOff = -backDist;
-          let bestScore = scoreEv(curEv, -backDist, shoulderRight);
-          for (let ci = 0; ci < candOffsets.length; ci++) {
-            const fOff = candOffsets[ci][0];
-            const rOff = candOffsets[ci][1];
-            let cx0 = ux + fwdX * fOff + rightX * rOff;
-            let cz0 = uz + fwdZ * fOff + rightZ * rOff;
-            if (hasPo2Fence) {
-              cx0 = clamp(cx0, mapMinX, mapMaxX);
-              cz0 = clamp(cz0, mapMinZ, mapMaxZ);
-            }
-            if (isTileSolidBldg(cx0, cz0)) continue;
-            const distFromUnit = Math.hypot(cx0 - ux, cz0 - uz);
-            if (distFromUnit < 1.12) continue;
-            computeCandLook(cx0, cz0, fOff, candLookScratch);
-            const ev = evalCandidate(cx0, cz0, candLookScratch[0], candLookScratch[1], candLookScratch[2]);
-            const scV = scoreEv(ev, fOff, rOff);
-            if (scV > bestScore) {
-              bestScore = scV;
-              bestX = cx0;
-              bestZ = cz0;
-              bestFOff = fOff;
-              chosenEv = ev;
-              vehAvoidShifted = true;
-            }
-          }
-          if (vehAvoidShifted) {
-            clampedWantX = bestX;
-            clampedWantZ = bestZ;
-            const chosenDist = Math.hypot(bestX - ux, bestZ - uz);
-            vehLookAheadMode = chosenDist < 1.48 ? 4 : (chosenDist < 1.85 ? 3 : (bestFOff >= -1.25 ? 2 : 1));
-            if (chosenDist < 1.48) {
-              finalEyeY = Math.min(groundTy + 2.48, finalEyeY + 0.36);
-            } else if (chosenDist < 1.85) {
-              finalEyeY = Math.min(groundTy + 2.52, finalEyeY + 0.24);
-            }
-            appliedLatSlideX = 0;
-            appliedLatSlideZ = 0;
+        const pWrecksVeh = state.wrecks;
+        if (Array.isArray(pWrecksVeh)) {
+          for (let wi = 0; wi < pWrecksVeh.length; wi++) {
+            const wr = pWrecksVeh[wi];
+            if (!wr) continue;
+            const blk = evalRearVehBlock((wr.x + 0.5) * S_POSE, (wr.y + 0.5) * S_POSE);
+            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
           }
         }
-        this._lastSquadCamVehAvoidTelemetry = {
-          vehAvoidShifted,
-          minHullClearM: +chosenEv.minCl.toFixed(3),
-          minBarrelClearM: +chosenEv.minBarrelCl.toFixed(3),
-          losBlocked: Boolean(chosenEv.losBlocked),
-          barrelConeBlocked: Boolean(chosenEv.barrelConeBlocked),
-          screenBoxBlocked: Boolean(chosenEv.screenBoxBlocked),
-          friendlyTankOrBarrelBlocksSquad: Boolean(chosenEv.losBlocked || chosenEv.barrelConeBlocked || chosenEv.screenBoxBlocked),
-          squadScreenXRatio: +chosenEv.sqSx.toFixed(3),
-          squadScreenYRatio: +chosenEv.sqSy.toFixed(3)
-        };
-      } else {
-        this._lastSquadCamVehAvoidTelemetry = {
-          vehAvoidShifted: false,
-          minHullClearM: 99,
-          minBarrelClearM: 99,
-          losBlocked: false,
-          barrelConeBlocked: false,
-          screenBoxBlocked: false,
-          friendlyTankOrBarrelBlocksSquad: false,
-          squadScreenXRatio: 0.5,
-          squadScreenYRatio: 0.68
-        };
+        const bWrecksVeh = this._burntWrecks;
+        if (Array.isArray(bWrecksVeh)) {
+          for (let wi = 0; wi < bWrecksVeh.length; wi++) {
+            const wr = bWrecksVeh[wi];
+            if (!wr) continue;
+            const blk = evalRearVehBlock((wr.x + 0.5) * S_POSE, (wr.y + 0.5) * S_POSE);
+            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
+          }
+        }
+        if (rearArmorBlockFactor > 0.001) {
+          const rearLift = lerp(0.55, 0.90, rearArmorBlockFactor) * rearArmorBlockFactor;
+          squadMaxEyeY = Math.max(squadMaxEyeY, groundTy + 2.42 + Math.max(friendlyArmorAheadLift, rearLift));
+          finalEyeY += rearLift;
+        }
       }
-      if (!isArmor) {
+      const vehTel = this._lastSquadCamVehAvoidTelemetry || (this._lastSquadCamVehAvoidTelemetry = {
+        vehAvoidShifted: false,
+        minHullClearM: 99,
+        minBarrelClearM: 99,
+        losBlocked: false,
+        barrelConeBlocked: false,
+        screenBoxBlocked: false,
+        friendlyTankOrBarrelBlocksSquad: false,
+        squadScreenXRatio: 0.5,
+        squadScreenYRatio: 0.68
+      });
+      vehTel.vehAvoidShifted = false;
+      vehTel.minHullClearM = 99;
+      vehTel.minBarrelClearM = 99;
+      vehTel.losBlocked = false;
+      vehTel.barrelConeBlocked = false;
+      vehTel.screenBoxBlocked = false;
+      vehTel.friendlyTankOrBarrelBlocksSquad = false;
+      vehTel.squadScreenXRatio = 0.5;
+      vehTel.squadScreenYRatio = 0.68;
+      if (!isArmor && !isInfantryClass) {
         finalEyeY = this._computeUnitMeshClearanceY(state, clampedWantX, clampedWantZ, finalEyeY, u.uid, squadMaxEyeY);
       }
       if (isRearFenceMortar) {
@@ -10461,6 +10188,7 @@ export class Renderer3D {
     cam.goalY = wy * 0.4;
     cam.goalZ = wz;
     this._overviewZoomTimerMs = 0;
+    this._overviewManualPanned = false;
     this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, Boolean(immediate));
     if (immediate) {
       cam.targetX = cam.goalX;
@@ -10476,12 +10204,22 @@ export class Renderer3D {
     return true;
   }
 
+  markOverviewManualPan(isManual = true) {
+    this._overviewManualPanned = Boolean(isManual);
+  }
+
   /**
-   * Stage 2.23d Node 2: Pure Overview zoom strictly inside [minDist .. maxDist] (NEVER switches to SquadCam!),
-   * with ~135ms exponential smoothing (0 drift by 260ms), centered dock zoom (0 lateral drift),
-   * and capped wheel lateral pull (<= 15% on zoom-in, 0% on zoom-out, keeping active squad inside working frame).
+   * Stage 2.23e Node 1: Strictly axial Overview zoom inside [minDist .. maxDist] (NEVER switches to SquadCam!),
+   * 100% independent of mouse cursor (clientX/clientY) on both zoom-in and zoom-out (0% lateral cursor pull).
+   * - If player has a selected alive squad and did NOT manually pan since selecting it: zoom-in tracks the selected
+   *   squad's world target (clamped symmetrically to safe map bounds for current dist) so southern-edge units
+   *   (МН-1, РЭБ, БПЛА) smoothly glide to screen center as bounds open up.
+   * - If player manually panned away: wheel and +/- zoom strictly axially into current center target (0 lateral drift).
    */
   zoomOverviewAtCursor(factor, anchorX = null, anchorY = null, state = this._lastState, opts = null) {
+    void anchorX;
+    void anchorY;
+    void opts;
     const cam = this.camera;
     if (!cam || this.isSquadCamActive()) return false;
     const f = Number(factor) || 1;
@@ -10519,92 +10257,16 @@ export class Renderer3D {
     this._overviewZoomTimerMs = 260;
     cam._manualInputFrames = 10;
 
-    const fromDock = Boolean(opts?.fromDock);
-    // Wheel zoom-in ONLY: cap cursor pull <= 15% per step (0% on dock zoom, 0% on zoom-out!) and protect selected squad in frame!
-    if (!fromDock && f > 1.0 && nextDist < prevDist - 0.01 && state && Number.isFinite(anchorX) && Number.isFinite(anchorY)) {
-      const vw = Math.max(320, this.viewW || 1920);
-      const vh = Math.max(240, this.viewH || 1080);
-      const worldW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
-      const worldH = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
-      let focusWx = NaN;
-      let focusWz = NaN;
-      if (cam.invVpMat && cam.eyePos) {
-        const ndcX = (anchorX / vw) * 2.0 - 1.0;
-        const ndcY = 1.0 - (anchorY / vh) * 2.0;
-        const iv = cam.invVpMat;
-        const fw = iv[3] * ndcX + iv[7] * ndcY + iv[11] * 1.0 + iv[15];
-        if (Math.abs(fw) > 1e-6) {
-          const fx = (iv[0] * ndcX + iv[4] * ndcY + iv[8] + iv[12]) / fw;
-          const fy = (iv[1] * ndcX + iv[5] * ndcY + iv[9] + iv[13]) / fw;
-          const fz = (iv[2] * ndcX + iv[6] * ndcY + iv[10] + iv[14]) / fw;
-          const ex = cam.eyePos[0];
-          const ey = cam.eyePos[1];
-          const ez = cam.eyePos[2];
-          const dy = fy - ey;
-          if (dy < -1e-4) {
-            const planeY = Number.isFinite(cam.goalY) ? cam.goalY : 0;
-            const tHit = (planeY - ey) / dy;
-            if (tHit > 0 && tHit < 260) {
-              focusWx = clamp(ex + (fx - ex) * tHit, 2.0, worldW - 2.0);
-              focusWz = clamp(ez + (fz - ez) * tHit, 2.0, worldH - 2.0);
-            }
-          }
-        }
-      }
-      if (Number.isFinite(focusWx) && Number.isFinite(focusWz)) {
-        const pullK = clamp((1.0 - (nextDist / Math.max(1, prevDist))) * 1.25, 0.04, 0.145);
-        let stepDx = (focusWx - cam.goalX) * pullK;
-        let stepDz = (focusWz - cam.goalZ) * pullK;
-        const stepLen = Math.hypot(stepDx, stepDz);
-        if (stepLen > 1.45) {
-          const sCap = 1.45 / stepLen;
-          stepDx *= sCap;
-          stepDz *= sCap;
-        }
-        // Keep active selected player squad inside working viewport box [0.15..0.85]*vw x [0.16..0.75]*vh
-        const selU = getSelectedUnit(state);
-        if (selU && selU.alive && selU.team === 'player' && typeof cam._buildCandidateVp === 'function') {
-          const selElev = getElevation(state, selU.x, selU.y);
-          const [swx, swy, swz] = tileToWorld3D(selU.x, selU.y, selElev);
-          const yawNow = cam.goalYaw ?? cam.yaw ?? 0;
-          const pitchNow = cam.goalPitch ?? cam.pitch ?? 0.72;
-          const projectSelAt = (gxC, gzC, distC) => {
-            const vpC = cam._buildCandidateVp(gxC, cam.goalY || 0, gzC, yawNow, pitchNow, distC, vw, vh);
-            const cxP = vpC[0] * swx + vpC[4] * (swy + 0.35) + vpC[8] * swz + vpC[12];
-            const cyP = vpC[1] * swx + vpC[5] * (swy + 0.35) + vpC[9] * swz + vpC[13];
-            const cwP = vpC[3] * swx + vpC[7] * (swy + 0.35) + vpC[11] * swz + vpC[15];
-            if (cwP <= 0.001) return null;
-            return {
-              x: ((cxP / cwP) * 0.5 + 0.5) * vw,
-              y: (0.5 - (cyP / cwP) * 0.5) * vh
-            };
-          };
-          const spPrev = projectSelAt(cam.goalX, cam.goalZ, prevDist);
-          const wasInWorkArea = Boolean(
-            spPrev &&
-            spPrev.x >= vw * 0.10 && spPrev.x <= vw * 0.90 &&
-            spPrev.y >= vh * 0.12 && spPrev.y <= vh * 0.80
-          );
-          if (wasInWorkArea) {
-            let allowScale = 1.0;
-            for (let tryK = 0; tryK < 5; tryK++) {
-              const spCand = projectSelAt(cam.goalX + stepDx * allowScale, cam.goalZ + stepDz * allowScale, nextDist);
-              if (
-                spCand &&
-                spCand.x >= vw * 0.16 && spCand.x <= vw * 0.84 &&
-                spCand.y >= vh * 0.17 && spCand.y <= vh * 0.74
-              ) {
-                break;
-              }
-              allowScale *= 0.45;
-              if (tryK === 4) allowScale = 0.0;
-            }
-            stepDx *= allowScale;
-            stepDz *= allowScale;
-          }
-        }
-        cam.goalX += stepDx;
-        cam.goalZ += stepDz;
+    // On zoom-in without manual pan since selecting the active squad: hold desiredTarget on the selected squad's
+    // coordinates so edge units (МН-1, РЭБ, БПЛА) smoothly enter center frame as safe bounds relax with smaller dist.
+    if (!this._overviewManualPanned && f > 1.0 && nextDist < prevDist - 0.01 && state) {
+      const selU = getSelectedUnit(state);
+      if (selU && selU.alive && selU.team === 'player') {
+        const selElev = getElevation(state, selU.x, selU.y);
+        const [swx, swy, swz] = tileToWorld3D(selU.x, selU.y, selElev);
+        cam.goalX = swx;
+        cam.goalY = swy * 0.4;
+        cam.goalZ = swz;
       }
     }
 
@@ -10824,6 +10486,8 @@ export class Renderer3D {
       this._squadOrbitCutKeys?.clear?.();
       this._squadNearCameraFullCullKeys?.clear?.();
       this._squadObstacleCutKeys?.clear?.();
+      this._squadHiddenRearUnitIds?.clear?.();
+      this._squadHiddenRearWreckTiles?.clear?.();
       this._squadOrbitActiveCutCount = 0;
       this._squadObstacleRayHitCount = 0;
       this._squadCamOcclActive = false;
@@ -11018,6 +10682,8 @@ export class Renderer3D {
         this._squadOrbitCutKeys?.clear?.();
         this._squadNearCameraFullCullKeys?.clear?.();
         this._squadObstacleCutKeys?.clear?.();
+        this._squadHiddenRearUnitIds?.clear?.();
+        this._squadHiddenRearWreckTiles?.clear?.();
         this._squadOrbitActiveCutCount = 0;
         this._squadObstacleRayHitCount = 0;
         this._squadCamOcclActive = false;
@@ -11043,6 +10709,8 @@ export class Renderer3D {
       if (sc.curEyeY >= 9.5) {
         this._squadOrbitCutKeys?.clear?.();
         this._squadNearCameraFullCullKeys?.clear?.();
+        this._squadHiddenRearUnitIds?.clear?.();
+        this._squadHiddenRearWreckTiles?.clear?.();
       }
       const fov = lerp(54, saved.fovDeg || 42, u);
       this.camera.applyCinematicPose(
@@ -24743,9 +24411,26 @@ export class Renderer3D {
           this.camera.distance = lerp(g.fromDist, g.toDist, easeG);
           this.camera.goalDistance = this.camera.distance;
         }
-        this.camera.velX = 0; this.camera.velY = 0; this.camera.velZ = 0; this.camera.velDist = 0;
+        if (Number.isFinite(g.fromPitch) && Number.isFinite(g.toPitch)) {
+          this.camera.pitch = lerp(g.fromPitch, g.toPitch, easeG);
+          this.camera.goalPitch = this.camera.pitch;
+        }
+        if (Number.isFinite(g.fromYaw) && Number.isFinite(g.toYaw)) {
+          this.camera.yaw = lerp(g.fromYaw, g.toYaw, easeG);
+          this.camera.goalYaw = this.camera.yaw;
+        }
+        this.camera.velX = 0; this.camera.velY = 0; this.camera.velZ = 0; this.camera.velDist = 0; this.camera.velYaw = 0; this.camera.velPitch = 0;
         if (uG >= 1.0) {
           this.camera.goalX = g.toX; this.camera.goalY = g.toY; this.camera.goalZ = g.toZ;
+          if (Number.isFinite(g.toDist)) { this.camera.distance = g.toDist; this.camera.goalDistance = g.toDist; }
+          if (Number.isFinite(g.toPitch)) { this.camera.pitch = g.toPitch; this.camera.goalPitch = g.toPitch; }
+          if (Number.isFinite(g.toYaw)) {
+            let finalY = g.toYaw;
+            while (finalY > Math.PI) finalY -= Math.PI * 2;
+            while (finalY < -Math.PI) finalY += Math.PI * 2;
+            this.camera.yaw = finalY;
+            this.camera.goalYaw = finalY;
+          }
           this._ovSmoothGlide.active = false;
         }
       }
@@ -25706,6 +25391,7 @@ export class Renderer3D {
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
+      if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(u.uid)) continue;
       if (activeGhostUids.has(u.uid)) continue;
       // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
       if (flyStep.hideEnemies && u.team !== 'player') continue;
@@ -29247,6 +28933,7 @@ export class Renderer3D {
         const w = persistentWrecks[wi];
         if (!w || !isInBounds(state, w.x, w.y)) continue;
         persistentWreckTiles.add(`${w.x},${w.y}`);
+        if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearWreckTiles?.size > 0 && this._squadHiddenRearWreckTiles.has(w.x * 1024 + w.y)) continue;
         // Never show a burnt wreck BEFORE its live pre-strike ghost has detonated!
         if (activeGhostTiles.has(`${w.x},${w.y}`)) continue;
         if (!revealAll && fog?.[w.y]?.[w.x] === 1) continue;
@@ -29261,6 +28948,7 @@ export class Renderer3D {
           : coldZeroScars;
         const [wwx, wwyRaw, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wwx, wwz) : wwyRaw;
+        if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearWreckTiles?.size > 0 && this._squadHiddenRearWreckTiles.has(w.x * 1024 + w.y)) continue;
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId || 'tnk', w.faction || 'red');
         // Inherit exact hull heading (rotation.y) of the live vehicle at the moment of destruction (ZERO jump!)
@@ -29389,6 +29077,7 @@ export class Renderer3D {
           : coldZeroScars;
         const [wwx, wwyRaw, wwz] = tileToWorld3D(w.x, w.y, getElevation(state, w.x, w.y));
         const wwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wwx, wwz) : wwyRaw;
+        if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearWreckTiles?.size > 0 && this._squadHiddenRearWreckTiles.has(w.x * 1024 + w.y)) continue;
         if (!frustumIntersectsSphere(this.camera.frustum, wwx, wwy + 0.5, wwz, 2.2)) continue;
         const wRig = getUnitRig3D(w.typeId, w.faction);
         const wRoot = mat4TRS(wwx, wwy - 0.03, wwz, 0.05, w.yaw || 0, -0.04, 0.96, 0.76, 0.96);
