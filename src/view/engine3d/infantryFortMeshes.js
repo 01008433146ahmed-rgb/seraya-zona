@@ -5,8 +5,8 @@
 // sandbags, Hesco gabions, weapon rigs, ammo crates & 4-sector destruction.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=223d';
-import { registerUnitRigBuilder } from './unitCatalog3d.js?v=223d';
+import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=223e';
+import { registerUnitRigBuilder } from './unitCatalog3d.js?v=223e';
 
 const DARK_METAL = [0.12, 0.13, 0.15];
 const GUN_STEEL = [0.20, 0.22, 0.24];

@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223d';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223d';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=223d';
-import { isPassiveUntouchedEw } from '../core/units.js?v=223d';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223d';
-import { titleDiorama3d } from './titleDiorama3d.js?v=223d';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223d';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223e';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223e';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=223e';
+import { isPassiveUntouchedEw } from '../core/units.js?v=223e';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223e';
+import { titleDiorama3d } from './titleDiorama3d.js?v=223e';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223e';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=223d';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223d';
+} from '../ui/tacticalDirector.js?v=223e';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223e';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=223d';
+} from '../ui/battleBriefingGuide.js?v=223e';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=223d';
+} from './damageModel.js?v=223e';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=223d';
+} from '../core/config.js?v=223e';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=223d';
-import { UnitManager } from '../core/units.js?v=223d';
-import { hasLos, getReachableTiles } from '../core/map.js?v=223d';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223d';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223d';
-import { drawUnitThumbnail } from './renderer.js?v=223d';
+} from '../core/state.js?v=223e';
+import { UnitManager } from '../core/units.js?v=223e';
+import { hasLos, getReachableTiles } from '../core/map.js?v=223e';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223e';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223e';
+import { drawUnitThumbnail } from './renderer.js?v=223e';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -181,11 +181,11 @@ export function isUnitExhaustedForTurn(state, unit, uiState = null) {
     return false;
   }
 
-  // (c) Available combat actions / shots / abilities against real valid targets on remaining AP
+  // (c) Available personal actions [1..4] of the squad itself (STRICTLY excluding global HQ abilities РАССВЕТ/АРТА/РАКЕТА/ПОДВОЗ!)
   if (ap > 1e-6 && !isOutOfBattery && !unit.critWounded && !isAlreadyDefending) {
     const isRadioJammed = Boolean(isUnitJammedByEnemyEw?.(state, unit)?.jammed);
     const isSupportNoWeapon = unit.typeId === 'ew' || unit.typeId === 'rer_station' || unit.typeId === 'supply_truck';
-    if (!isSupportNoWeapon && !isRadioJammed) {
+    if (!isSupportNoWeapon && !isRadioJammed && !unit.acted && !unit.attacked && !unit.attackedThisTurn) {
       const slots = unit.typeId === 'ass' ? ['mg', 'grenade', 'rpg'] : ['mg'];
       const allUnits = state.units || [];
       for (let si = 0; si < slots.length; si++) {
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=223d';
+} from './glossary.js?v=223e';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=223d';
+} from './metaProgression.js?v=223e';
 
 const UNIT_CATEGORIES = [
   'all',

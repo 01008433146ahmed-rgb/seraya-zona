@@ -18587,6 +18587,7 @@ button, select {
 
 #hud-6a #hud6a-end-turn,
 #hud-6a #hud6a-end-turn:not(.is-turn-ready) {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: stretch;
@@ -18599,9 +18600,30 @@ button, select {
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.52), 0 0 14px rgba(217, 155, 38, 0.26), inset 0 1px 0 rgba(240, 180, 60, 0.35) !important;
 }
 #hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled) {
-  border-color: #f0b43c !important;
-  background: linear-gradient(180deg, rgba(96, 65, 16, 0.98) 0%, rgba(42, 28, 8, 0.98) 100%) !important;
-  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55), 0 0 22px rgba(240, 180, 60, 0.45), inset 0 1px 0 rgba(255, 224, 140, 0.48) !important;
+  border-color: #ffd166 !important;
+  background: linear-gradient(180deg, rgba(142, 96, 20, 0.98) 0%, rgba(74, 48, 10, 0.98) 58%, rgba(46, 30, 7, 0.99) 100%) !important;
+  color: #fffaf0 !important;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.55), 0 0 18px rgba(245, 185, 66, 0.52), inset 0 1px 0 rgba(255, 232, 166, 0.65) !important;
+}
+#hud-6a #hud6a-end-turn.is-turn-ready:not(:disabled)::after {
+  content: "";
+  display: block !important;
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  border: 1.5px solid rgba(255, 209, 102, 0.88);
+  box-shadow: 0 0 22px rgba(245, 185, 66, 0.72), inset 0 0 10px rgba(255, 209, 102, 0.34);
+  pointer-events: none;
+  will-change: opacity;
+  animation: hud6aEndTurnGoldPulse 1.6s ease-in-out infinite;
+}
+@keyframes hud6aEndTurnGoldPulse {
+  0%, 100% {
+    opacity: 0.32;
+  }
+  50% {
+    opacity: 0.96;
+  }
 }
 #hud-6a #hud6a-end-turn:hover:not(:disabled) {
   border-color: #f0b43c !important;
