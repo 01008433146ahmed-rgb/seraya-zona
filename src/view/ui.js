@@ -4,7 +4,7 @@
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack } from '../core/combat.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
 import { isPassiveUntouchedEw } from '../core/units.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
@@ -85,10 +85,202 @@ import {
   evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
-import { hasLos } from '../core/map.js';
+import { hasLos, getReachableTiles } from '../core/map.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
 import { drawUnitThumbnail } from './renderer.js';
+
+const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
+  'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
+]);
+
+export function getRosterStripClassRank(tid) {
+  switch (tid) {
+    case 'ass': return 0;
+    case 'inf': return 1;
+    case 'tnk': return 2;
+    case 'apc':
+    case 'ifv': return 3;
+    case 'atg': return 4;
+    case 'eng':
+    case 'par': return 5;
+    case 'mor': return 6;
+    case 'mrl': return 7;
+    case 'fpv':
+    case 'bmb': return 8;
+    case 'fpv_fiber': return 9;
+    case 'rec':
+    case 'uav':
+    case 'hel': return 10;
+    case 'ew':
+    case 'rer_station': return 11;
+    case 'supply_truck': return 12;
+    default: return 20;
+  }
+}
+
+export function getOrderedRosterPlayerUnits(state, { aliveOnly = true } = {}) {
+  if (!state || !Array.isArray(state.units)) return [];
+  const list = [];
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i];
+    if (!u || u.team !== 'player' || u.embarkedInId != null) continue;
+    if (aliveOnly && (!u.alive || (u.hp ?? 0) <= 0)) continue;
+    const def = getUnitType(u.typeId);
+    if (def?.staticObj) continue;
+    list.push(u);
+  }
+  list.sort((a, b) => {
+    const ra = getRosterStripClassRank(a.typeId);
+    const rb = getRosterStripClassRank(b.typeId);
+    if (ra !== rb) return ra - rb;
+    return (a.uid || 0) - (b.uid || 0);
+  });
+  return list;
+}
+
+/**
+ * Stage 2.23d Node 1.2: Strict 3-condition turn-exhausted predicate for alive allied squads.
+ * Returns `true` ONLY when an alive allied mobile squad simultaneously satisfies:
+ *   a) 0 reachable movement tiles on remaining AP (`reachableMoveTilesCount === 0`);
+ *   b) cannot enter `[4] ОБОРОНА` (already defending, insufficient AP, or class does not support defend stance);
+ *   c) 0 available combat actions / shots / abilities against real valid targets on remaining AP.
+ */
+export function isUnitExhaustedForTurn(state, unit, uiState = null) {
+  if (!state || !unit || !unit.alive || (unit.hp ?? 0) <= 0 || unit.team !== 'player' || unit.embarkedInId != null) {
+    return false;
+  }
+  const def = getUnitType(unit.typeId);
+  if (!def || def.staticObj) return false;
+
+  const ap = Math.max(0, Number(unit.ap) || 0);
+  const isOutOfBattery = Boolean(unit.maxBattery != null && unit.maxBattery > 0 && (unit.battery ?? 0) <= 0);
+
+  // (a) Reachable movement tiles on remaining AP
+  if (ap > 1e-6 && !isOutOfBattery && !unit.critWounded) {
+    const reachable = getReachableTiles(state, unit, { includePath: false });
+    if (Array.isArray(reachable) && reachable.length > 0) {
+      return false;
+    }
+  }
+
+  // (b) Can activate [4] ОБОРОНА stance
+  const isAlreadyDefending = Boolean(
+    unit.entrenched ||
+    unit.ambushPosture ||
+    uiState?.heldUnitIds?.has?.(unit.uid)
+  );
+  const supportsDefendStance = !NO_DEFEND_STANCE_UNIT_TYPES.has(unit.typeId);
+  if (
+    !isAlreadyDefending &&
+    supportsDefendStance &&
+    !isOutOfBattery &&
+    !unit.critWounded &&
+    UnitManager.canUnitActivateDefend?.(state, unit)
+  ) {
+    return false;
+  }
+
+  // (c) Available combat actions / shots / abilities against real valid targets on remaining AP
+  if (ap > 1e-6 && !isOutOfBattery && !unit.critWounded && !isAlreadyDefending) {
+    const isRadioJammed = Boolean(isUnitJammedByEnemyEw?.(state, unit)?.jammed);
+    const isSupportNoWeapon = unit.typeId === 'ew' || unit.typeId === 'rer_station' || unit.typeId === 'supply_truck';
+    if (!isSupportNoWeapon && !isRadioJammed) {
+      const slots = unit.typeId === 'ass' ? ['mg', 'grenade', 'rpg'] : ['mg'];
+      const allUnits = state.units || [];
+      for (let si = 0; si < slots.length; si++) {
+        const slotId = slots[si];
+        const wChk = canUnitUseWeaponSlot(state, unit, slotId);
+        if (!wChk || !wChk.ok) continue;
+        const wOpts = unit.typeId === 'ass' ? { weaponMode: slotId } : null;
+        const validTgs = getValidAttackTargets(state, unit, wOpts) || [];
+        for (let ti = 0; ti < validTgs.length; ti++) {
+          const tg = validTgs[ti];
+          const eu = getUnitAt(state, tg.x, tg.y);
+          if (eu && eu.alive && (eu.hp || 0) > 0 && eu.team !== 'player') {
+            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
+            const isHiddenAmbushOrFog = !eu.spotted && (
+              fogTile === 1 ||
+              eu.concealedFor?.player === true ||
+              (eu.ambushMode && !eu.ambushRevealed)
+            );
+            if (!isHiddenAmbushOrFog) return false;
+          }
+        }
+        if (unit.typeId === 'ass' && (slotId === 'grenade' || slotId === 'rpg')) {
+          const maxR = slotId === 'grenade' ? 2 : 3;
+          for (let ui2 = 0; ui2 < allUnits.length; ui2++) {
+            const eu = allUnits[ui2];
+            if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+            const dMan = Math.abs(eu.x - unit.x) + Math.abs(eu.y - unit.y);
+            if (dMan < 1 || dMan > maxR) continue;
+            const fogTile = state.fog?.player?.[eu.y]?.[eu.x];
+            const isRevealedAmbush = Boolean(
+              (eu.ambushMode && eu.ambushRevealed) ||
+              eu.spotted ||
+              (fogTile === 0 && eu.concealedFor?.player !== true)
+            );
+            if (!isRevealedAmbush) continue;
+            const eTile = state.grid?.[eu.y]?.[eu.x];
+            if (eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'bunker')) {
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    const ab = def.abilities || [];
+    if (
+      !unit.acted &&
+      !isRadioJammed &&
+      (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
+      ap >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6
+    ) {
+      const fogGrid = state.fog?.player;
+      let hasFogTile = false;
+      if (Array.isArray(fogGrid)) {
+        for (let fy = 0; fy < fogGrid.length && !hasFogTile; fy++) {
+          const row = fogGrid[fy];
+          if (!row) continue;
+          for (let fx = 0; fx < row.length; fx++) {
+            if (row[fx] === 1) { hasFogTile = true; break; }
+          }
+        }
+      }
+      if (hasFogTile) return false;
+    }
+
+    if (
+      unit.typeId === 'supply_truck' &&
+      ap >= (GAME_CONSTANTS.RESUPPLY_AP_COST || 1) - 1e-6 &&
+      (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0
+    ) {
+      const supR = Math.max(2, def.supplyRadius || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2);
+      const allies = getAliveUnits(state, 'player');
+      for (let i = 0; i < allies.length; i++) {
+        const a = allies[i];
+        if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
+        if (Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) > supR) continue;
+        const needsAmmo = a.maxAmmo != null && (a.ammo ?? a.maxAmmo) < a.maxAmmo;
+        const needsBat = a.maxBattery != null && (a.battery ?? a.maxBattery) < a.maxBattery;
+        const needsHp = (a.hp || 0) < (a.maxHp || 1);
+        if (needsAmmo || needsBat || needsHp || a.inSupply === false) return false;
+      }
+    }
+
+    if (!unit.acted && ap >= 1 - 1e-6 && ['inf', 'ass', 'par', 'eng'].includes(unit.typeId)) {
+      const allies = getAliveUnits(state, 'player');
+      for (let i = 0; i < allies.length; i++) {
+        const a = allies[i];
+        if (!a || !a.alive || a.uid === unit.uid || !a.critWounded) continue;
+        if (Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) === 1) return false;
+      }
+    }
+  }
+
+  return true;
+}
 
 // Demo sub-game menu exposes strictly the 1-click Assault Proving Ground
 const ALL_MAIN_SCENARIOS = [BAKHMUT_POLYGON_SCENARIO];
@@ -5349,7 +5541,8 @@ export class UIManager {
       !uiState?.flyoverActive
     );
     const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
-    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}`;
+    const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
+    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
     if (dockSig !== this._lastHud6aCamDockSig) {
       this._lastHud6aCamDockSig = dockSig;
       const dockWrap = this._el('hud6a-cam-dock');
@@ -5365,7 +5558,7 @@ export class UIManager {
         const dCutLbl = this._el('hud6a-dock-cutaway-lbl');
         if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.dock_cutaway');
       }
-      const dImmBtn = this._el('hud6a-dock-immersion');
+      const dImmBtn = this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion');
       if (dImmBtn) {
         dImmBtn.disabled = immBtnDisabled;
         dImmBtn.classList.toggle('is-disabled', immBtnDisabled);
@@ -5386,16 +5579,17 @@ export class UIManager {
       if (dRotR) dRotR.setAttribute('title', t(lang, 'hud6a.dock_rot_right_tip'));
       const dZoomLbl = this._el('hud6a-dock-zoom-lbl');
       if (dZoomLbl) dZoomLbl.textContent = t(lang, 'hud6a.dock_zoom');
-      const dZoomOut = this._el('hud6a-dock-zoom-out');
-      const dZoomIn = this._el('hud6a-dock-zoom-in');
+      const dZoomOut = this._el('hud6a-cam-zoom-out') || this._el('hud6a-dock-zoom-out');
+      const dZoomIn = this._el('hud6a-cam-zoom-in') || this._el('hud6a-dock-zoom-in');
       if (dZoomOut) {
-        dZoomOut.disabled = sqOn;
+        dZoomOut.disabled = false;
         dZoomOut.setAttribute('title', t(lang, 'hud6a.dock_zoom_out_tip'));
       }
       if (dZoomIn) {
-        dZoomIn.disabled = sqOn;
+        dZoomIn.disabled = false;
         dZoomIn.setAttribute('title', t(lang, 'hud6a.dock_zoom_in_tip'));
       }
+      this.syncCamDockZoomLimits(zoomLimits);
       const cftOpen = this._el('click-feedback-toast');
       if (cftOpen && !cftOpen.classList.contains('hidden')) {
         const stackBelow = Boolean(
@@ -5506,18 +5700,20 @@ export class UIManager {
         if (allSpecEmpty) return { spent: true, empty: true, label: ammoEmpty };
         return { spent: true, empty: false, label: ammoShort };
       };
-      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isHqModeRoster ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }) => {
+      const shownTurnDone = shown.map(({ u }) => Boolean(u.alive && (u.hp ?? 0) > 0 && isUnitExhaustedForTurn(state, u, uiState)));
+      const blSig = `${lang}|${inSqCamStrip ? 1 : 0}|${isHqModeRoster ? 1 : 0}|${isResupplyArm ? 1 : 0}|${selUid}|` + shown.map(({ u, def, idx1 }, sIdx) => {
         const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
         const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
         const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (u.hp ?? 0)));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
         const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
+        const doneF = shownTurnDone[sIdx] ? 1 : 0;
         // Stage 2.19b Node 2.1: Full-map field ПОДВОЗ БК (no 4-tile HQ tether!)
         const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
         const aSt = computeCardAmmoState(u);
         const deadKind = (!u.alive || cHp <= 0) ? (u._expendedBySelfFpv ? 1 : (def?.category === 'drone' ? 2 : 3)) : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${supCandF}:${aSt.label}:${deadKind}`;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -5584,7 +5780,8 @@ export class UIManager {
           const cAp = isDeadCard ? 0 : Math.max(0, Math.floor((u.ap || 0) + 1e-6));
           const isZeroAp = isDeadCard || cAp <= 0;
           const isOutOfBatCard = Boolean(!isDeadCard && u.maxBattery != null && u.maxBattery > 0 && (u.battery ?? 0) <= 0);
-          const isExhaustedCard = Boolean(isDeadCard || isZeroAp || isOutOfBatCard);
+          const isTurnDoneCard = Boolean(!isDeadCard && shownTurnDone[i]);
+          const isExhaustedCard = Boolean(isDeadCard || isZeroAp || isOutOfBatCard || isTurnDoneCard);
           const isDefending = Boolean(!isDeadCard && (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)));
           const isResupplyCand = Boolean(!isDeadCard && isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u));
           const isResupplyFullMuted = Boolean(!isDeadCard && isResupplyArm && !isResupplyCand);
@@ -5599,7 +5796,7 @@ export class UIManager {
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isFiberDroneCard ? ' is-fiber-optic' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isFiberDroneCard ? ' is-fiber-optic' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
@@ -6380,43 +6577,22 @@ export class UIManager {
     const endBtn = this._el('hud6a-end-turn');
     if (endBtn) {
       let mobileCount = 0;
-      let readyApCount = 0;
+      let unexhaustedCount = 0;
       let totalReadyApSum = 0;
       for (let i = 0; i < allUnits.length; i++) {
         const pu = allUnits[i];
-        if (!pu || !pu.alive || pu.team !== 'player' || pu.embarkedInId != null) continue;
+        if (!pu || !pu.alive || (pu.hp ?? 0) <= 0 || pu.team !== 'player' || pu.embarkedInId != null) continue;
         const puDef = getUnitType(pu.typeId);
         if (puDef?.staticObj) continue;
         mobileCount++;
-        // Stage 2.17b Node 3.3: Passive EW/RER stations on position, depleted-battery drones, and EW-jammed radio drones
-        // do NOT block `КОНЕЦ ХОДА` from lighting up amber once all active combat squads are spent!
-        if (pu.typeId === 'ew' || pu.typeId === 'rer_station') continue;
-        if (pu.maxBattery != null && pu.maxBattery > 0 && (pu.battery ?? 0) <= 0) continue;
-        const isRadioJammedDrone = Boolean(
-          !pu.fiberOptic &&
-          !pu.ewImmune &&
-          puDef?.controlLink === 'radio' &&
-          Array.isArray(state.ewZones) &&
-          state.ewZones.some((z) => {
-            if (!z || z.active === false || z.team === pu.team) return false;
-            const ownerUid = z.unitUid ?? z.unitId ?? null;
-            if (ownerUid != null) {
-              const owner = allUnits.find((ou) => ou && (ou.uid === ownerUid || ou.id === ownerUid));
-              if (owner && !owner.alive) return false;
-            }
-            return (Math.abs((z.x ?? 0) - pu.x) + Math.abs((z.y ?? 0) - pu.y)) <= (z.radius ?? 4);
-          })
-        );
-        if (isRadioJammedDrone) continue;
-        const isHeldOrDef = Boolean(pu.entrenched || uiState?.heldUnitIds?.has?.(pu.uid) || pu.critWounded);
-        const unitApInt = Math.max(0, Math.floor((pu.ap || 0) + 1e-6));
-        if (!isHeldOrDef && unitApInt > 0) {
-          readyApCount++;
-          totalReadyApSum += unitApInt;
+        const exhaustedNow = isUnitExhaustedForTurn(state, pu, uiState);
+        if (!exhaustedNow) {
+          unexhaustedCount++;
+          totalReadyApSum += Math.max(0, Math.floor((pu.ap || 0) + 1e-6));
         }
       }
       const isDisabled = Boolean(uiState?.aiRunning || state.activeTeam !== 'player' || state.over);
-      const isTurnReady = !isDisabled && mobileCount > 0 && readyApCount === 0;
+      const isTurnReady = !isDisabled && mobileCount > 0 && unexhaustedCount === 0;
       const curTurn = Math.max(1, Number(state.turn || 1));
       const maxTurns = Math.max(curTurn, Number(state.scenario?.turnLimit || state.turnLimit || 12));
       const isCompactVw = typeof window !== 'undefined' && window.innerWidth <= 1440;
@@ -6445,6 +6621,22 @@ export class UIManager {
         endBtn.disabled = isDisabled;
         endBtn.classList.toggle('is-turn-ready', isTurnReady);
       }
+    }
+  }
+
+  syncCamDockZoomLimits(zoomLimits = null) {
+    const lim = zoomLimits || this._lastRenderer3d?.getCameraZoomLimitState?.() || { atMin: false, atMax: false };
+    const dZoomOut = this._el('hud6a-cam-zoom-out') || this._el('hud6a-dock-zoom-out');
+    const dZoomIn = this._el('hud6a-cam-zoom-in') || this._el('hud6a-dock-zoom-in');
+    if (dZoomOut) {
+      dZoomOut.disabled = false;
+      dZoomOut.classList.toggle('is-at-limit', Boolean(lim.atMax));
+      dZoomOut.setAttribute('aria-disabled', lim.atMax ? 'true' : 'false');
+    }
+    if (dZoomIn) {
+      dZoomIn.disabled = false;
+      dZoomIn.classList.toggle('is-at-limit', Boolean(lim.atMin));
+      dZoomIn.setAttribute('aria-disabled', lim.atMin ? 'true' : 'false');
     }
   }
 
@@ -11120,7 +11312,7 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleGlobalCutaway?.();
     });
-    this._el('hud6a-dock-immersion')?.addEventListener('click', (e) => {
+    (this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion'))?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       if (e.currentTarget.disabled || e.currentTarget.classList.contains('is-disabled')) return;
@@ -11142,22 +11334,63 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onRotateCamera?.(1);
     });
-    this._el('hud6a-dock-zoom-out')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.currentTarget.disabled) return;
-      e.currentTarget.blur?.();
-      this.handlers.onUiClick?.();
-      this.handlers.onZoomCamera?.(0.84);
-    });
-    this._el('hud6a-dock-zoom-in')?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      if (e.currentTarget.disabled) return;
-      e.currentTarget.blur?.();
-      this.handlers.onUiClick?.();
-      this.handlers.onZoomCamera?.(1.19);
-    });
+    const bindDockZoomHoldBtn = (btnEl, stepFactor, holdFactor) => {
+      if (!btnEl) return;
+      let holdDelayId = null;
+      let holdTickId = null;
+      let handledByPointerDown = false;
+      const stopHold = () => {
+        if (holdDelayId) { clearTimeout(holdDelayId); holdDelayId = null; }
+        if (holdTickId) { clearInterval(holdTickId); holdTickId = null; }
+      };
+      const isAtLimit = () => Boolean(
+        btnEl.disabled ||
+        btnEl.classList.contains('is-at-limit') ||
+        btnEl.getAttribute('aria-disabled') === 'true'
+      );
+      btnEl.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        stopHold();
+        if (isAtLimit()) {
+          handledByPointerDown = true;
+          return;
+        }
+        handledByPointerDown = true;
+        this.handlers.onUiClick?.();
+        this.handlers.onZoomCamera?.(stepFactor, { fromDock: true });
+        holdDelayId = setTimeout(() => {
+          holdDelayId = null;
+          holdTickId = setInterval(() => {
+            if (isAtLimit()) {
+              stopHold();
+              return;
+            }
+            this.handlers.onZoomCamera?.(holdFactor, { fromDock: true, fromHold: true });
+          }, 80);
+        }, 230);
+      });
+      btnEl.addEventListener('pointerup', stopHold);
+      btnEl.addEventListener('pointercancel', stopHold);
+      btnEl.addEventListener('pointerleave', stopHold);
+      btnEl.addEventListener('blur', stopHold);
+      btnEl.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        stopHold();
+        btnEl.blur?.();
+        if (handledByPointerDown) {
+          handledByPointerDown = false;
+          return;
+        }
+        if (isAtLimit()) return;
+        this.handlers.onUiClick?.();
+        this.handlers.onZoomCamera?.(stepFactor, { fromDock: true });
+      });
+    };
+    bindDockZoomHoldBtn(this._el('hud6a-cam-zoom-out') || this._el('hud6a-dock-zoom-out'), 1 / 1.095, 1 / 1.052);
+    bindDockZoomHoldBtn(this._el('hud6a-cam-zoom-in') || this._el('hud6a-dock-zoom-in'), 1.095, 1.052);
     this._el('hud6a-btn-sound')?.addEventListener('click', (e) => {
       e.stopPropagation();
       e.currentTarget.blur?.();
