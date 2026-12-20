@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223h';
+} from '../core/config.js?v=223i';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223h';
+} from '../core/state.js?v=223i';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223h';
-import { CombatSystem } from '../core/combat.js?v=223h';
-import { t } from '../i18n.js?v=223h';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223h';
-import { hdAtlas } from './hdAssets.js?v=223h';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223h';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223h';
+} from '../core/map.js?v=223i';
+import { CombatSystem } from '../core/combat.js?v=223i';
+import { t } from '../i18n.js?v=223i';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223i';
+import { hdAtlas } from './hdAssets.js?v=223i';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223i';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223i';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223h';
-import { impactCutaway } from './impactCutaway.js?v=223h';
-import { soundEngine } from './sound.js?v=223h';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223h';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223h';
+} from './damageModel.js?v=223i';
+import { impactCutaway } from './impactCutaway.js?v=223i';
+import { soundEngine } from './sound.js?v=223i';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223i';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223i';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -8928,8 +8928,8 @@ export class Renderer {
     // enemy tank/APC badges NEVER get pushed upward on long stems when selecting radio/fiber FPV!)
     let ewHoverTooltipRendered = '';
     let ewHoverKind = null;
-    // Stage 2.19c Node 3.2: Subtle tactical label `ДЫМ · СКРЫТИЕ` centered above active smoke cloud(s)
-    if (!uiState.cinemaDemoActive && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && this.renderer3d?.projectTileToScreen) {
+    // Stage 2.23i Node 3.1: Text label `ДЫМ · СКРЫТИЕ` on map completely removed (replaced by volumetric 3D smoke cloud)
+    if (false && !uiState.cinemaDemoActive && Array.isArray(state.smokeTiles) && state.smokeTiles.length > 0 && this.renderer3d?.projectTileToScreen) {
       let sxSum = 0, sySum = 0, sCnt = 0;
       for (let si = 0; si < state.smokeTiles.length; si++) {
         const st = state.smokeTiles[si];

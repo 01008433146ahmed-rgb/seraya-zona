@@ -9,8 +9,8 @@
 //   locking tight green neural target box onto the armored target wreck!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223h';
-import { registerUnit } from './registry.js?v=223h';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223i';
+import { registerUnit } from './registry.js?v=223i';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -20,8 +20,8 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223h';
-import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=223h';
+} from '../scene/geomUtils.js?v=223i';
+import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=223i';
 
 export function createAiDroneUnit(materials, ctx) {
   const group = new THREE.Group();

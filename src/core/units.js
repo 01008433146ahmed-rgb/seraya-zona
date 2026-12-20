@@ -33,7 +33,7 @@ import {
   BAKHMUT_AMMO_PROFILE,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js?v=223h';
+} from './config.js?v=223i';
 import {
   createInitialState,
   nextRand,
@@ -47,8 +47,8 @@ import {
   syncTimeOfDay,
   syncAshStormState,
   initSecondaryObjective
-} from './state.js?v=223h';
-import { MapEngine, manhattanDist } from './map.js?v=223h';
+} from './state.js?v=223i';
+import { MapEngine, manhattanDist } from './map.js?v=223i';
 
 const CARDINAL_DIRS = Object.freeze([
   [0, -1],
@@ -456,6 +456,7 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     moved: false,
     didActionThisTurn: false,
     swappedThisTurn: false,
+    rotatedThisTurn: false,
     suppressed: false,
     suppressedTurns: 0,
     suppressedApPenalty: 0,
@@ -1323,7 +1324,7 @@ export function evacuateWounded(state, unit, source = 'medevac') {
     unit.drill = Math.max(0, Math.round((unit.drill || 0) - dil));
   }
   if (unit.status === 'concussed') {
-    unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+    unit.status = 'combat_ready';
     unit.suppressed = false;
     delete unit._recoverTurn;
   }
@@ -2844,8 +2845,8 @@ export function canSwapUnits(state, unitA, unitB) {
   if (unitA.status === 'immobilized' || unitB.status === 'immobilized') {
     return { ok: false, reason: 'immobilized', reasonKey: 'swap.err_immobilized', costA: Infinity, costB: Infinity };
   }
-  if (unitA.swappedThisTurn || unitB.swappedThisTurn) {
-    return { ok: false, reason: 'already_swapped', reasonKey: 'swap.err_already_swapped', costA: Infinity, costB: Infinity };
+  if (unitA.rotatedThisTurn || unitB.rotatedThisTurn || unitA.swappedThisTurn || unitB.swappedThisTurn) {
+    return { ok: false, reason: 'already_swapped', reasonKey: 'swap.err_once_per_turn', costA: Infinity, costB: Infinity };
   }
   if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
@@ -2918,11 +2919,13 @@ export function swapUnits(state, unitA, unitB) {
   unitA.moved = true;
   unitA.didActionThisTurn = true;
   unitA.swappedThisTurn = true;
+  unitA.rotatedThisTurn = true;
   unitA.entrenched = false;
 
   unitB.moved = true;
   unitB.didActionThisTurn = true;
   unitB.swappedThisTurn = true;
+  unitB.rotatedThisTurn = true;
   unitB.entrenched = false;
 
   const pair = [
@@ -4377,6 +4380,7 @@ export function startTeamTurn(state, team) {
         u.ewActive = false;
       }
       u.swappedThisTurn = false;
+      u.rotatedThisTurn = false;
       if ((state.turn || 1) >= 2 && !getUnitType(u.typeId)?.staticObj) {
         // Cleanly clear previous-turn «Оборона» / active overwatch stance at the start of the team's new turn
         u.entrenched = false;
@@ -4598,7 +4602,7 @@ export function startTeamTurn(state, team) {
       if (unit.suppressedTurns === 0) {
         unit.suppressedApPenalty = 0;
         if (unit.status === 'suppressed') {
-          unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+          unit.status = 'combat_ready';
         }
         unit.suppressed = false;
         delete unit._recoverTurn;
@@ -4608,7 +4612,7 @@ export function startTeamTurn(state, team) {
       }
     } else if (unit.status === 'suppressed' || unit.status === 'concussed' || unit.status === 'immobilized') {
       if (unit._recoverTurn && state.turn >= unit._recoverTurn) {
-        unit.status = unit.inSupply ? 'combat_ready' : 'out_of_supply';
+        unit.status = 'combat_ready';
         unit.suppressed = false;
         delete unit._recoverTurn;
       } else if (!unit._recoverTurn) {
@@ -4617,24 +4621,10 @@ export function startTeamTurn(state, team) {
     }
     unit.suppressed = unit.status === 'suppressed' || unit.status === 'concussed';
 
-    // Track consecutive turns out of supply -> Turn 1: Out of Supply (-1 AP), Turn 2+: Exhausted (-2 AP + combat penalties)
-    const isExemptFromSupply = Boolean(uType?.staticObj || uType?.isHq || uType?.chassis === 'air_high' || unit.embarkedInId !== null);
-    if (!isExemptFromSupply) {
-      if (unit.inSupply) {
-        unit.outOfSupplyTurns = 0;
-        if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
-          unit.status = 'combat_ready';
-        }
-      } else {
-        unit.outOfSupplyTurns = (unit.outOfSupplyTurns || 0) + 1;
-        if (unit.outOfSupplyTurns >= 2) {
-          if (unit.status === 'combat_ready' || unit.status === 'out_of_supply') {
-            unit.status = 'exhausted';
-          }
-        } else if (unit.status === 'combat_ready') {
-          unit.status = 'out_of_supply';
-        }
-      }
+    // Stage 2.23i Node 1.1: HQ supply radius never inflicts an AP penalty or out_of_supply/exhausted status
+    unit.outOfSupplyTurns = 0;
+    if (unit.status === 'out_of_supply' || unit.status === 'exhausted') {
+      unit.status = 'combat_ready';
     }
 
     // Reset action points with tactical penalties
@@ -4667,19 +4657,7 @@ export function startTeamTurn(state, team) {
     if (unit.hasWounded && unit.maxAp > 0) {
       nextAp = Math.max(minTurnStartAp, nextAp - (GAME_CONSTANTS.WOUNDED_AP_PENALTY || 1));
     }
-    if (!unit.inSupply && unit.maxAp > 0) {
-      const supplyPenalty =
-        unit.status === 'exhausted' || (unit.outOfSupplyTurns || 0) >= 2
-          ? (GAME_CONSTANTS.EXHAUSTED_AP_PENALTY || 2)
-          : GAME_CONSTANTS.OUT_OF_SUPPLY_AP_PENALTY;
-      // Exhaustion severely cuts mobility & combat output (-22% dmg, -15% hit), but mobile squads
-      // always retain at least minTurnStartAp so they never freeze permanently at 0 AP!
-      const minFloor = Math.max(
-        minTurnStartAp,
-        unit.maxAp >= 3 && unit.status !== 'suppressed' && unit.status !== 'concussed' && !unit.hasWounded ? 2 : 1
-      );
-      nextAp = Math.max(minFloor, nextAp - supplyPenalty);
-    }
+    // Stage 2.23i Node 1.1: HQ supply-radius `-1 AP` penalty completely removed (all mobile units start with full maxAp unless suppressed/wounded)
     if (unit.status === 'immobilized') {
       // Immobilized units cannot move (0 move tiles) but keep limited turret/fire AP if applicable
       nextAp = Math.min(nextAp, unit.maxAp);

@@ -13,7 +13,7 @@ import {
   isBakhmutTacticalV2,
   getUnitType,
   getCombatDifficulty
-} from './config.js?v=223h';
+} from './config.js?v=223i';
 import {
   isInBounds,
   getTile,
@@ -22,10 +22,10 @@ import {
   getUnitById,
   getAliveUnits,
   addSummaryEvent
-} from './state.js?v=223h';
-import { MapEngine } from './map.js?v=223h';
-import { UnitManager } from './units.js?v=223h';
-import { CombatSystem } from './combat.js?v=223h';
+} from './state.js?v=223i';
+import { MapEngine } from './map.js?v=223i';
+import { UnitManager } from './units.js?v=223i';
+import { CombatSystem } from './combat.js?v=223i';
 
 function getUid(unit) {
   return unit ? (unit.uid ?? unit.id) : null;
@@ -977,6 +977,7 @@ function runStage0(state, q, diff) {
   }
 
   const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  ownUnits.sort((a, b) => (a.x - b.x) || (a.y - b.y) || (getUid(a) - getUid(b)));
 
   if (diff.usesRecon) {
     for (const unit of ownUnits) {
@@ -1113,6 +1114,8 @@ function runStage1(state, q, diff, budget = null) {
     const u = state.units[i];
     if (u && u.alive && u.team === team && u.embarkedInId == null) ownUnits.push(u);
   }
+  // Stage 2.23i Node 2.1: Deterministic West-to-East front-wave order (x -> y -> uid) for Phase 1 Static Contact Strikes
+  ownUnits.sort((a, b) => (a.x - b.x) || (a.y - b.y) || (getUid(a) - getUid(b)));
 
   if (
     diff.usesHqSupport &&
@@ -1368,6 +1371,8 @@ function runStage2(state, q, diff, budget = null) {
     const u = state.units[i];
     if (u && u.alive && u.team === team && u.embarkedInId == null) ownUnits.push(u);
   }
+  // Stage 2.23i Node 2.1: Deterministic West-to-East front-wave order (x -> y -> uid) for Phase 2 Maneuver
+  ownUnits.sort((a, b) => (a.x - b.x) || (a.y - b.y) || (getUid(a) - getUid(b)));
   let knownOpps = q._stage2Opps || null;
   let threatMap = state.aiDifficulty === 'easy' ? null : (q._threatMap || null);
   if (state.aiDifficulty !== 'easy' && !threatMap) {
@@ -1485,6 +1490,7 @@ function runStage2(state, q, diff, budget = null) {
 function runStage2bFire(state, q, diff, budget = null) {
   const team = q.team || 'enemy';
   const ownUnits = getAliveUnits(state, team).filter((u) => u.embarkedInId == null);
+  ownUnits.sort((a, b) => (a.x - b.x) || (a.y - b.y) || (getUid(a) - getUid(b)));
   const knownOpps = getKnownOpponents(state, team, true);
   if (knownOpps.length === 0) return null;
 
@@ -1770,6 +1776,9 @@ export function executeNextAiAction(state, teamOverride = null, opts = null) {
     const budget = maxPerTick ? { remaining: maxPerTick, yielded: false } : null;
     const action = stageHandlers[q.stage](state, q, diff, budget);
     if (action) {
+      if (action.aiPhase == null) {
+        action.aiPhase = q.stage <= 1 ? 1 : 2;
+      }
       q.stepCount += 1;
       CombatSystem.checkVictory(state);
       return { done: false, action, yielded: false };

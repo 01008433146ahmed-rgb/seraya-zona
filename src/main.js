@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223h';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223h';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223i';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223i';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223h';
+} from './core/config.js?v=223i';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223h';
-import { MapEngine } from './core/map.js?v=223h';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223h';
-import { CombatSystem } from './core/combat.js?v=223h';
-import { AIController } from './core/ai.js?v=223h';
-import { Renderer } from './view/renderer.js?v=223h';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223h';
-import { soundEngine } from './view/sound.js?v=223h';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223h';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223h';
-import { damageTracker } from './view/damageModel.js?v=223h';
+} from './core/state.js?v=223i';
+import { MapEngine } from './core/map.js?v=223i';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223i';
+import { CombatSystem } from './core/combat.js?v=223i';
+import { AIController } from './core/ai.js?v=223i';
+import { Renderer } from './view/renderer.js?v=223i';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223i';
+import { soundEngine } from './view/sound.js?v=223i';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223i';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223i';
+import { damageTracker } from './view/damageModel.js?v=223i';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223h';
-import { hangar3d } from './view/hangar3d.js?v=223h';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223h';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223h';
+} from './view/metaProgression.js?v=223i';
+import { hangar3d } from './view/hangar3d.js?v=223i';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223i';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223i';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223h';
+} from './ui/interactionRules.js?v=223i';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223h';
+} from './ui/hommLoopHud.js?v=223i';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223h';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223h';
+} from './ui/tacticalPickups.js?v=223i';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223i';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223h';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223h';
+} from './ui/tacticalDirector.js?v=223i';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223i';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223h';
+} from './view/demoDirector.js?v=223i';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223h';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223h';
+} from './view/storage.js?v=223i';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223i';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223h';
+} from './data/bakhmutPolygon.js?v=223i';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -5996,7 +5996,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223h')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223i')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -8199,19 +8199,35 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     const wasSquadCamBeforeTurn = this.isSquadCamActive();
+    // Stage 2.23i Node 2.2: If player ended turn inside SquadCam, smoothly exit into tactical Overview (yaw=0°, dist=22.4m)
+    // and sync #hud6a-cam-mode-btn to `ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ` immediately (~240ms)!
+    if (wasSquadCamBeforeTurn) {
+      this.exitSquadCam(false, { silent: true });
+      const camExit3d = this.renderer?.renderer3d?.camera;
+      if (camExit3d) {
+        camExit3d.goalYaw = 0;
+        camExit3d.goalDistance = 22.4;
+      }
+      this.ui?.updateHud?.(this.state, this.uiState);
+    }
+    this._lastEnemyTurnTelemetry = {
+      turn: this.state?.turn || 1,
+      exitedSquadCamToOverview: wasSquadCamBeforeTurn,
+      actions: [],
+      fowCameraPanCount: 0,
+      visibleStrikeHoldsMs: [],
+      visibleMoveCalmHeldCount: 0,
+      visibleMovePanCount: 0
+    };
     const prevSelectedUidBeforeTurn =
       this.state.selectedUnitId ??
       this._lastExplicitSelectedUid ??
-      (wasSquadCamBeforeTurn ? (this.renderer?.getSquadCamTelemetry?.()?.unitId ?? this.uiState.squadCamUnitId ?? null) : null);
-    const prevSquadCamUid = wasSquadCamBeforeTurn
-      ? (prevSelectedUidBeforeTurn ?? this.renderer?.getSquadCamTelemetry?.()?.unitId ?? this.uiState.squadCamUnitId ?? null)
-      : null;
+      null;
+    const prevSquadCamUid = null;
     this.state.activeTeam = 'enemy';
     // RC3.5: Strictly silence friendly radio commands during Enemy Turn (weapons & explosions only!)
     radioQueue.clearAllForEnemyTurn?.();
-    if (!wasSquadCamBeforeTurn) {
-      setSelectedUnit(this.state, null);
-    }
+    setSelectedUnit(this.state, null);
     setActionMode(this.state, 'normal');
     clearHighlights(this.state);
     clearTurnSummary(this.state);
@@ -8448,18 +8464,39 @@ export class GameLoop {
                     act.fromY != null &&
                     (actUnit.spotted || (!this.state.fog?.player?.[act.fromY]?.[act.fromX] && actUnit.concealedFor?.player !== true))
                   );
+                  const isInComfortableFrame = (tx, ty) => {
+                    const r3dC = this.renderer?.renderer3d;
+                    if (!r3dC?.projectTileToScreen || tx == null || ty == null) return false;
+                    const spC = r3dC.projectTileToScreen(this.state, tx, ty, 0.35);
+                    if (!spC || !spC.visible) return false;
+                    const vw = r3dC.viewW || 1920;
+                    const vh = r3dC.viewH || 1080;
+                    const xn = spC.x / vw;
+                    const yn = spC.y / vh;
+                    return xn >= 0.22 && xn <= 0.78 && yn >= 0.22 && yn <= 0.76;
+                  };
                   let camX = act.toX ?? fx;
                   let camY = act.toY ?? fy;
-                  let needsPan = !this.renderer?.isTileInCentralDeadzone?.(this.state, camX, camY, 0.44);
+                  let needsPan = !isInComfortableFrame(camX, camY);
                   if (act.type === 'fire' && shooterTileVis && act.toX != null && act.toY != null) {
                     const spanTiles = Math.hypot(act.fromX - act.toX, act.fromY - act.toY);
-                    if (spanTiles <= 6.0) {
-                      camX = act.fromX * 0.42 + act.toX * 0.58;
-                      camY = act.fromY * 0.42 + act.toY * 0.58;
+                    if (spanTiles <= 6.5) {
+                      camX = act.fromX * 0.45 + act.toX * 0.55;
+                      camY = act.fromY * 0.45 + act.toY * 0.55;
                     }
-                    needsPan = true;
-                  } else if (act.type === 'fire' || act.type === 'hq' || act.type === 'move') {
-                    needsPan = true;
+                    needsPan = !isInComfortableFrame(camX, camY);
+                  } else if (act.type === 'move') {
+                    // Stage 2.23i Node 2.2: Calm maneuver observation — hold camera completely still when moving enemy
+                    // is already inside [0.22..0.78] x [0.22..0.76] frame (0 micro-jitter pans per step!)
+                    const startInFrame = isInComfortableFrame(act.fromX ?? camX, act.fromY ?? camY);
+                    const endInFrame = isInComfortableFrame(camX, camY);
+                    needsPan = !(startInFrame && endInFrame);
+                    if (this._lastEnemyTurnTelemetry) {
+                      if (needsPan) this._lastEnemyTurnTelemetry.visibleMovePanCount++;
+                      else this._lastEnemyTurnTelemetry.visibleMoveCalmHeldCount++;
+                    }
+                  } else if (act.type === 'hq') {
+                    needsPan = !isInComfortableFrame(camX, camY);
                   }
                   if (act.type === 'fire' || act.type === 'hq') {
                     this.renderer?.renderer3d?.notifyAiVisibleCombatFocus?.(
@@ -8468,15 +8505,13 @@ export class GameLoop {
                       act.toY ?? fy,
                       shooterTileVis ? act.fromX : null,
                       shooterTileVis ? act.fromY : null,
-                      act.type === 'hq' ? 1200 : 1050
+                      act.type === 'hq' ? 1100 : 920
                     );
                   }
-                  if (needsPan && !wasSquadCamBeforeTurn && !this.isSquadCamActive()) {
+                  if (needsPan && !this.isSquadCamActive()) {
                     if (cam3dBeforeTurn) {
-                      cam3dBeforeTurn.goalDistance = Math.max(19.5, Math.min(23.5, Number(cam3dBeforeTurn.goalDistance) || 21.5));
+                      cam3dBeforeTurn.goalDistance = Math.max(19.5, Math.min(23.5, Number(cam3dBeforeTurn.goalDistance) || 22.4));
                     }
-                    // Stage 2.21b Node 3.1: For visible AI moves, start continuous 3D march IMMEDIATELY BEFORE panning/sleeping
-                    // so the enemy unit NEVER teleports to destination for 320ms before snapping back to start!
                     if (act.type === 'move' && actUnit && act.fromX != null && act.toX != null && !act._marchAlreadyStarted) {
                       const mvPathEarly = Array.isArray(act.path) && act.path.length >= 2
                         ? act.path
@@ -8491,19 +8526,31 @@ export class GameLoop {
                     if (this.uiState?.graphicsMode === '3d') {
                       this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.55, 0.085);
                     } else {
-                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 380 : 320;
+                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 340 : 340;
                       this.renderer?.glideTo(this.state, camX, camY, glideDur);
                     }
                     if (!fastTestNow) {
                       const moveWaitMs = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2)
-                        ? Math.round(Math.max(290, Math.min(1450, (act.path.length - 1) * 285)))
-                        : (act.type === 'move' ? 300 : 380);
+                        ? Math.round(Math.max(220, Math.min(920, (act.path.length - 1) * 160)))
+                        : (act.type === 'move' ? 240 : 340);
                       await sleep(moveWaitMs);
                     }
                   }
                 }
                 const beatStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 this._playStepEffects(act);
+                if (this._lastEnemyTurnTelemetry) {
+                  this._lastEnemyTurnTelemetry.actions.push({
+                    type: act.type,
+                    aiPhase: act.aiPhase ?? 2,
+                    unitId: act.unitId ?? null,
+                    fromX: act.fromX ?? null,
+                    fromY: act.fromY ?? null,
+                    toX: act.toX ?? null,
+                    toY: act.toY ?? null,
+                    visible: isVisibleToPlayer
+                  });
+                }
                 if (isVisibleToPlayer && !fastTestNow) {
                   if (!Array.isArray(this._lastAiTurnBeats)) this._lastAiTurnBeats = [];
                   this._lastAiTurnBeats.push({
@@ -8531,13 +8578,28 @@ export class GameLoop {
               this._forceCloseAiStepAnims();
             }
             const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-            // Stage 2.19a Node 3.1: Deliberate readable pacing — skip dead-air for fogged hidden actions (16ms),
-            // give every visible enemy combat beat >= 900ms total (>= 680ms post-fire read pause + 380ms pre-pan)!
+            // Stage 2.23i Node 2.2: Strict FoW batching (4ms for invisible rear actions -> <= 350ms total!),
+            // clear 840ms hold on visible strikes, smooth ~160ms/tile pacing on visible moves.
             const rawWait = !isVisibleToPlayer
-              ? 16
-              : (usedThreeBeatDirector ? 1180 : (act.type === 'hq' ? 920 : act.type === 'fire' ? 760 : 640));
+              ? 4
+              : (usedThreeBeatDirector ? 920 : (act.type === 'hq' ? 880 : act.type === 'fire' ? 840 : 260));
             const aiWatchdog = abSpd < 1 ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / abSpd) : AI_UNIT_STEP_WATCHDOG_MS;
             const waitMs = fastTestNow ? 2 : Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
+            if (isVisibleToPlayer && !fastTestNow && (act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
+              this._lastEnemyTurnTelemetry.visibleStrikeHoldsMs.push(waitMs);
+            }
+            if (usedThreeBeatDirector && this._lastEnemyTurnTelemetry) {
+              this._lastEnemyTurnTelemetry.actions.push({
+                type: act.type,
+                aiPhase: act.aiPhase ?? 1,
+                unitId: act.unitId ?? null,
+                fromX: act.fromX ?? null,
+                fromY: act.fromY ?? null,
+                toX: act.toX ?? null,
+                toY: act.toY ?? null,
+                visible: true
+              });
+            }
             await sleep(waitMs);
             if (isVisibleToPlayer && !fastTestNow && Array.isArray(this._lastAiTurnBeats) && this._lastAiTurnBeats.length > 0) {
               const lastB = this._lastAiTurnBeats[this._lastAiTurnBeats.length - 1];
@@ -8779,7 +8841,7 @@ export class GameLoop {
         if (this.renderer?.renderer3d) {
           this.renderer.renderer3d._overlaySig = '';
         }
-        if ((wasSquadCamBeforeTurn || this.isSquadCamActive()) && leadSquad && this.uiState.graphicsMode === '3d') {
+        if (this.isSquadCamActive() && leadSquad && this.uiState.graphicsMode === '3d') {
           const isPoly = isBakhmutPolygonScenario(this.state);
           const insideQuarterNow = !isPoly || isInsidePolygonQuarter(this.state, leadSquad.x, leadSquad.y);
           this.uiState.squadCamActive = true;
@@ -11395,6 +11457,10 @@ export class GameLoop {
         if (swapCheck.ok) {
           const swapRes = this.swapAdjacentUnits(su, clickedUnit);
           if (swapRes?.ok) return;
+        } else if (swapCheck.reason === 'already_swapped') {
+          soundEngine.playUiError?.();
+          this.renderer?.showTacticalAlert?.(t(s.lang || 'ru', 'swap.err_once_per_turn'), 'warn', 2400);
+          return;
         }
       }
       this.uiState.activeIntelContact = null;
