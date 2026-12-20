@@ -10104,20 +10104,6 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
-    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
-    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
-    sc.goalZoomOffset = sqGoalZoom;
-    if ((sc.zoomTimerMs || 0) > 0) {
-      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
-      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
-      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
-        sc.zoomOffset = sqGoalZoom;
-      } else {
-        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
-      }
-    } else {
-      sc.zoomOffset = sqGoalZoom;
-    }
     sc.orbitEdgeActive = false;
     sc.switchDurationMs = 0;
     sc.switchArcLift = 0;
@@ -10312,20 +10298,6 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
-    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
-    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
-    sc.goalZoomOffset = sqGoalZoom;
-    if ((sc.zoomTimerMs || 0) > 0) {
-      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
-      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
-      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
-        sc.zoomOffset = sqGoalZoom;
-      } else {
-        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
-      }
-    } else {
-      sc.zoomOffset = sqGoalZoom;
-    }
     sc.orbitEdgeActive = false;
     return false;
   }
@@ -10394,20 +10366,6 @@ export class Renderer3D {
     sc.orbitEdgeDir = 0;
     sc.orbitEdgeDwellMs = 0;
     sc.orbitEdgeStrength = 0;
-    // Stage 2.23d Node 2.3: ~135ms exponential SquadCam zoom smoothing (tau = 45ms) + exact zero-drift snap <= 260ms!
-    const sqGoalZoom = clamp(Number.isFinite(sc.goalZoomOffset) ? sc.goalZoomOffset : (sc.zoomOffset || 0), -0.50, 1.00);
-    sc.goalZoomOffset = sqGoalZoom;
-    if ((sc.zoomTimerMs || 0) > 0) {
-      sc.zoomTimerMs = Math.max(0, (sc.zoomTimerMs || 0) - dtMs);
-      const dzOff = sqGoalZoom - (sc.zoomOffset || 0);
-      if (Math.abs(dzOff) < 0.0008 || sc.zoomTimerMs <= 0) {
-        sc.zoomOffset = sqGoalZoom;
-      } else {
-        sc.zoomOffset = (sc.zoomOffset || 0) + dzOff * (1.0 - Math.exp(-Math.max(1, dtMs) / 45.0));
-      }
-    } else {
-      sc.zoomOffset = sqGoalZoom;
-    }
     sc.orbitEdgeActive = false;
     sc.zoomOffset = 0;
     sc.goalZoomOffset = 0;
