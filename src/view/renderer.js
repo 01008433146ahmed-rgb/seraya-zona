@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223i';
+} from '../core/config.js?v=223j';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223i';
+} from '../core/state.js?v=223j';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223i';
-import { CombatSystem } from '../core/combat.js?v=223i';
-import { t } from '../i18n.js?v=223i';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223i';
-import { hdAtlas } from './hdAssets.js?v=223i';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223i';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223i';
+} from '../core/map.js?v=223j';
+import { CombatSystem } from '../core/combat.js?v=223j';
+import { t } from '../i18n.js?v=223j';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223j';
+import { hdAtlas } from './hdAssets.js?v=223j';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223j';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223j';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223i';
-import { impactCutaway } from './impactCutaway.js?v=223i';
-import { soundEngine } from './sound.js?v=223i';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223i';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223i';
+} from './damageModel.js?v=223j';
+import { impactCutaway } from './impactCutaway.js?v=223j';
+import { soundEngine } from './sound.js?v=223j';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223j';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223j';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -9272,9 +9272,21 @@ export class Renderer {
 
     // 2e-ter. Adjacent Friendly Squad Swap Hover Plate (turquoise/gold badge OR concise refusal reason with RU/EN parity)
     this._lastSwapTooltipRendered = null;
-    const swapTarget = !hovOccludedByWall2D && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
+    this._lastVisibleSwapBadgesCount = 0;
+    const selSwapGuard = getSelectedUnit(state);
+    const rawSwapTarget = !hovOccludedByWall2D && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverSwapTarget
       : null;
+    const occSwapGuard = rawSwapTarget ? getUnitAt(state, rawSwapTarget.x, rawSwapTarget.y) : null;
+    const swapTarget = (
+      rawSwapTarget &&
+      selSwapGuard &&
+      !selSwapGuard.rotatedThisTurn &&
+      !selSwapGuard.swappedThisTurn &&
+      occSwapGuard &&
+      !occSwapGuard.rotatedThisTurn &&
+      !occSwapGuard.swappedThisTurn
+    ) ? rawSwapTarget : null;
     const swapRefusal = !hovOccludedByWall2D && !swapTarget && !isAutoOrDemo && !uiState.isPanorama && state.activeTeam === 'player' && !state.over && (state.activeActionMode || 'normal') === 'normal'
       ? uiState.hoverSwapRefusal
       : null;
@@ -9293,6 +9305,7 @@ export class Renderer {
           costB: swapTarget.costB ?? 1
         });
         this._lastSwapTooltipRendered = { kind: 'swap', text: swapTxt, reason: null, x: swapTarget.x, y: swapTarget.y };
+        this._lastVisibleSwapBadgesCount = 1;
         ctx.font = '800 11px system-ui, -apple-system, sans-serif';
         const sw = Math.min(this.viewW - 24, Math.ceil(ctx.measureText(swapTxt).width + 20));
         const sh = 22;
