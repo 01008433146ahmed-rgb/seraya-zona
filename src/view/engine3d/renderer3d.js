@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223g';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223g';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223g';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223g';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223g';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223g';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223h';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223h';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223h';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223h';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223h';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223h';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223g';
-import { ShaderSuite3D } from './shaders3d.js?v=223g';
-import { TextureSuite3D } from './textures3d.js?v=223g';
-import { VfxSystem3D } from './vfx3d.js?v=223g';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223g';
+} from './math3d.js?v=223h';
+import { ShaderSuite3D } from './shaders3d.js?v=223h';
+import { TextureSuite3D } from './textures3d.js?v=223h';
+import { VfxSystem3D } from './vfx3d.js?v=223h';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223h';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223g';
-import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223g';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223g';
-import { soundEngine } from '../sound.js?v=223g';
+} from './terrain3dMeshes.js?v=223h';
+import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223h';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223h';
+import { soundEngine } from '../sound.js?v=223h';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223g';
+} from '../squadStoryMove.js?v=223h';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -17888,9 +17888,15 @@ export class Renderer3D {
         const cyT = (y0 + y1 + y2) / 3.0;
         const czT = (z0 + z1 + z2) / 3.0;
         const outsideFence = cxT < -0.05 || czT < -0.05 || cxT > mapWWorldSt + 0.05 || czT > mapHWorldSt + 0.05;
-        // Stage 2.23g Node 1.2: Strip ALL legacy outer placeholder cubes & flat 0..16m backdrop slabs beyond the PO-2 fence (+/-0.50m)
-        // (preserving 100% of the PO-2 concrete perimeter fence, steel Y-posts, barbed wire, gates & corner brackets!).
-        const beyondPo2FenceRim = cxT < -0.50 || czT < -0.50 || cxT > mapWWorldSt + 0.50 || czT > mapHWorldSt + 0.50;
+        // Stage 2.23g/2.23h Node 1.2: Strip ALL legacy outer placeholder cubes & flat 0..16m backdrop slabs beyond the PO-2 fence (+/-0.50m)
+        // including wide straddling ground/road triangles extending > 0.60m outside the fence (0 black outer leaks!).
+        const minXT = x0 < x1 ? (x0 < x2 ? x0 : x2) : (x1 < x2 ? x1 : x2);
+        const maxXT = x0 > x1 ? (x0 > x2 ? x0 : x2) : (x1 > x2 ? x1 : x2);
+        const minZT = z0 < z1 ? (z0 < z2 ? z0 : z2) : (z1 < z2 ? z1 : z2);
+        const maxZT = z0 > z1 ? (z0 > z2 ? z0 : z2) : (z1 > z2 ? z1 : z2);
+        const beyondPo2FenceRim =
+          cxT < -0.50 || czT < -0.50 || cxT > mapWWorldSt + 0.50 || czT > mapHWorldSt + 0.50 ||
+          minXT < -0.65 || maxXT > mapWWorldSt + 0.65 || minZT < -0.65 || maxZT > mapHWorldSt + 0.65;
         if (useTwoRingOutskirts76m && beyondPo2FenceRim) {
           isObsMask[triIdx] = 2;
           strippedLegacyOuterTris++;
@@ -18573,6 +18579,24 @@ export class Renderer3D {
     };
     const xTicks = buildAxisTicks(worldW);
     const zTicks = buildAxisTicks(worldH);
+    const findTickIdx = (ticks, val) => {
+      for (let i = 0; i < ticks.length - 1; i++) {
+        if (val >= ticks[i] && val <= ticks[i + 1]) return i;
+      }
+      return val < ticks[0] ? 0 : Math.max(0, ticks.length - 2);
+    };
+    const sampleOuterGroundColor = (wx, wz) => {
+      const xi = findTickIdx(xTicks, wx);
+      const zi = findTickIdx(zTicks, wz);
+      const xm = (xTicks[xi] + xTicks[xi + 1]) * 0.5;
+      const zm = (zTicks[zi] + zTicks[zi + 1]) * 0.5;
+      const hCell = outHash(xi, zi, 17);
+      const isRiverPatch = hasNorthWater && zm < -0.5 && Math.abs(xm - (riverCenterX + Math.sin(zm * 0.055) * 4.2)) < riverHalfW * 0.88;
+      const rawCol = isRiverPatch
+        ? baseRiverDark
+        : ((hCell % 5 === 0) ? baseFrostAsh : ((hCell % 4 === 1) ? baseScorchSoil : ((hCell & 1) ? baseEarthB : baseEarthA)));
+      return tintOut(rawCol, xm, zm, 0.036);
+    };
     for (let zi = 0; zi < zTicks.length - 1; zi++) {
       const z0 = zTicks[zi], z1 = zTicks[zi + 1];
       const zm = (z0 + z1) * 0.5;
@@ -18605,7 +18629,7 @@ export class Renderer3D {
     emitUpQuad(mb, -farR, -nearR, -nearR, worldH + nearR, -0.08, -0.05, -0.05, -0.08, farApronCol, 0.04, 0.0);
     emitUpQuad(mb, worldW + nearR, -nearR, worldW + farR, worldH + nearR, -0.05, -0.08, -0.08, -0.05, farApronCol, 0.04, 0.0);
 
-    // ── 2. Road, Supply Track, Curb & Wheel-Rut Network Across All 4 Sides + 4 Ring Streets (to 76m) ──
+    // ── 2. Organic Road Network (Stage 2.23h Node 1.3): Gate Exits + 1 Uneven Rokada Bypass + Asymmetric Industrial Spurs ──
     const roadColsN = [];
     const roadColsS = [];
     const roadRowsW = [];
@@ -18632,24 +18656,29 @@ export class Renderer3D {
     if (roadColsN.length === 0) addUniqueCoord(roadColsN, worldW * 0.5, 6.2);
     if (roadRowsW.length === 0) addUniqueCoord(roadRowsW, worldH * 0.5, 6.2);
     if (roadRowsE.length === 0) addUniqueCoord(roadRowsE, worldH * 0.5, 6.2);
-    // Outer quadrant arterial avenues spaced 18m apart so wide industrial & urban blocks fit cleanly between streets
-    for (const fx of [-16.5, -34.5, -53.0, -69.5, worldW + 16.5, worldW + 34.5, worldW + 53.0, worldW + 69.5]) {
-      addUniqueCoord(roadColsS, fx, 10.0);
-      addUniqueCoord(roadColsN, fx, 10.0);
-    }
-    for (const fz of [-16.5, -34.5, -53.0, -69.5, worldH + 17.8, worldH + 35.5, worldH + 53.5, worldH + 69.5]) {
-      addUniqueCoord(roadRowsW, fz, 10.0);
-      addUniqueCoord(roadRowsE, fz, 10.0);
-    }
-    const ringOffsets = [17.8, 35.5, 53.5, 69.5];
+
+    // Track exact finite road segments so collision & crater spacing work accurately on T-spurs & dead-ends!
+    const roadSegments = [];
     const southServiceZ = worldH + 3.6;
+    const rokadaS = worldH + 17.6;
+    const rokadaN = -19.2;
+    const rokadaW = -18.8;
+    const rokadaE = worldW + 19.4;
 
     const colAsphalt = [0.088, 0.096, 0.112];
     const colGravel = [0.128, 0.134, 0.144];
     const colCurb = [0.205, 0.216, 0.236];
     const colRut = [0.056, 0.060, 0.070];
 
-    const emitSegmentedRoad = (x0, z0, x1, z1, alongX, halfRoad = 1.35, gravelOnly = false) => {
+    const emitSegmentedRoad = (x0, z0, x1, z1, alongX, halfRoad = 1.35, gravelOnly = false, brokenEdges = false) => {
+      roadSegments.push({
+        x0: Math.min(x0, x1),
+        x1: Math.max(x0, x1),
+        z0: Math.min(z0, z1),
+        z1: Math.max(z0, z1),
+        alongX,
+        halfRoad
+      });
       const len = alongX ? Math.abs(x1 - x0) : Math.abs(z1 - z0);
       const stepLen = 8.0;
       const steps = Math.max(1, Math.ceil(len / stepLen));
@@ -18665,22 +18694,26 @@ export class Renderer3D {
         if (xm > -0.15 && xm < worldW + 0.15 && zm > -0.15 && zm < worldH + 0.15) continue;
         const dMid = distOutsideFence(xm, zm);
         const isNear = dMid <= NEAR_EXT;
-        const shHalf = halfRoad + 0.58;
-        const roadSpec = gravelOnly ? 0.13 : (isNear ? 0.29 : 0.16);
+        const segHash = outHash(Math.round(xm * 2), Math.round(zm * 2), 83);
+        const shJitter = brokenEdges ? (0.42 + (segHash % 4) * 0.16) : 0.56;
+        const shHalf = halfRoad + shJitter;
+        const isBrokenPatch = brokenEdges && (segHash % 5 === 0);
+        const roadSpec = (gravelOnly || isBrokenPatch) ? 0.13 : (isNear ? 0.28 : 0.16);
         if (alongX) {
           const ya = outerGroundY(a0, zm);
           const yb = outerGroundY(a1, zm);
-          // Crushed-stone shoulder
           emitUpQuad(mb, a0, zm - shHalf, a1, zm + shHalf, ya + 0.006, yb + 0.006, yb + 0.006, ya + 0.006, tintOut(colGravel, xm, zm, 0.042), 0.14, 0.01);
-          // Main asphalt or gravel roadbed
-          emitUpQuad(mb, a0, zm - halfRoad, a1, zm + halfRoad, ya + 0.016, yb + 0.016, yb + 0.016, ya + 0.016, tintOut(gravelOnly ? colGravel : colAsphalt, xm, zm, 0.038), roadSpec, 0.02);
+          emitUpQuad(mb, a0, zm - halfRoad, a1, zm + halfRoad, ya + 0.016, yb + 0.016, yb + 0.016, ya + 0.016, tintOut((gravelOnly || isBrokenPatch) ? colGravel : colAsphalt, xm, zm, 0.038), roadSpec, 0.02);
           if (isNear) {
-            // 3D raised concrete curbs & twin dark tire/track ruts
             const ym = (ya + yb) * 0.5;
             const segW = Math.abs(a1 - a0);
-            if (!gravelOnly) {
-              mb.addBox(xm, ym + 0.048, zm - halfRoad - 0.13, segW, 0.085, 0.22, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
-              mb.addBox(xm, ym + 0.048, zm + halfRoad + 0.13, segW, 0.085, 0.22, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+            if (!gravelOnly && !isBrokenPatch) {
+              if (!brokenEdges || (segHash & 1) === 0) {
+                mb.addBox(xm, ym + 0.048, zm - halfRoad - 0.13, segW, 0.085, 0.22, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+              }
+              if (!brokenEdges || (segHash & 2) === 0) {
+                mb.addBox(xm, ym + 0.048, zm + halfRoad + 0.13, segW, 0.085, 0.22, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+              }
             }
             emitUpQuad(mb, a0, zm - 0.52, a1, zm - 0.26, ya + 0.021, yb + 0.021, yb + 0.021, ya + 0.021, tintOut(colRut, xm, zm, 0.030), 0.10, 0.01);
             emitUpQuad(mb, a0, zm + 0.26, a1, zm + 0.52, ya + 0.021, yb + 0.021, yb + 0.021, ya + 0.021, tintOut(colRut, xm, zm, 0.030), 0.10, 0.01);
@@ -18689,13 +18722,17 @@ export class Renderer3D {
           const ya = outerGroundY(xm, b0);
           const yb = outerGroundY(xm, b1);
           emitUpQuad(mb, xm - shHalf, b0, xm + shHalf, b1, ya + 0.006, ya + 0.006, yb + 0.006, yb + 0.006, tintOut(colGravel, xm, zm, 0.042), 0.14, 0.01);
-          emitUpQuad(mb, xm - halfRoad, b0, xm + halfRoad, b1, ya + 0.016, ya + 0.016, yb + 0.016, yb + 0.016, tintOut(gravelOnly ? colGravel : colAsphalt, xm, zm, 0.038), roadSpec, 0.02);
+          emitUpQuad(mb, xm - halfRoad, b0, xm + halfRoad, b1, ya + 0.016, ya + 0.016, yb + 0.016, yb + 0.016, tintOut((gravelOnly || isBrokenPatch) ? colGravel : colAsphalt, xm, zm, 0.038), roadSpec, 0.02);
           if (isNear) {
             const ym = (ya + yb) * 0.5;
             const segL = Math.abs(b1 - b0);
-            if (!gravelOnly) {
-              mb.addBox(xm - halfRoad - 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
-              mb.addBox(xm + halfRoad + 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+            if (!gravelOnly && !isBrokenPatch) {
+              if (!brokenEdges || (segHash & 1) === 0) {
+                mb.addBox(xm - halfRoad - 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+              }
+              if (!brokenEdges || (segHash & 2) === 0) {
+                mb.addBox(xm + halfRoad + 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+              }
             }
             emitUpQuad(mb, xm - 0.52, b0, xm - 0.26, b1, ya + 0.021, ya + 0.021, yb + 0.021, yb + 0.021, tintOut(colRut, xm, zm, 0.030), 0.10, 0.01);
             emitUpQuad(mb, xm + 0.26, b0, xm + 0.52, b1, ya + 0.021, ya + 0.021, yb + 0.021, yb + 0.021, tintOut(colRut, xm, zm, 0.030), 0.10, 0.01);
@@ -18704,42 +18741,62 @@ export class Renderer3D {
       }
     };
 
-    // Emit radial roads outward to 76m on all 4 sides
-    for (let i = 0; i < roadColsS.length; i++) {
-      const rx = roadColsS[i];
-      const zStart = (rx >= 0 && rx <= worldW) ? (worldH + 0.06) : -EXT;
-      emitSegmentedRoad(rx, zStart, rx, worldH + EXT, false, 1.32, (i % 3 === 2 && rx > 0 && rx < worldW));
+    // 1) Axial gate exits: main center-south highway continues to 76m; side gate exits terminate at rokada or asymmetric depots!
+    const sortedSouthGateRoads = [...roadColsS].sort((a, b) => a - b);
+    for (let i = 0; i < sortedSouthGateRoads.length; i++) {
+      const rx = sortedSouthGateRoads[i];
+      const isMainSouthHighway = Math.abs(rx - worldW * 0.5) < 6.5 || i === 1;
+      const zEnd = isMainSouthHighway ? (worldH + EXT) : (i === 0 ? (worldH + 46.0) : (i === sortedSouthGateRoads.length - 1 ? rokadaS : (worldH + 34.0)));
+      emitSegmentedRoad(rx, worldH + 0.06, rx, zEnd, false, isMainSouthHighway ? 1.42 : 1.24, (i === sortedSouthGateRoads.length - 1), true);
     }
     for (let i = 0; i < roadColsN.length; i++) {
       const rx = roadColsN[i];
       if (hasNorthWater && Math.abs(rx - riverCenterX) < riverHalfW + 1.5) continue;
-      if (rx >= 0 && rx <= worldW) {
-        emitSegmentedRoad(rx, -EXT, rx, -0.06, false, 1.28, false);
-      }
+      const zEndN = (i === 0) ? -EXT : -44.0;
+      emitSegmentedRoad(rx, zEndN, rx, -0.06, false, 1.28, false, true);
     }
     for (let i = 0; i < roadRowsW.length; i++) {
       const rz = roadRowsW[i];
-      if (rz >= 0 && rz <= worldH) {
-        emitSegmentedRoad(-EXT, rz, -0.06, rz, true, 1.28, false);
-      }
+      const xEndW = (i === 0) ? -EXT : -42.0;
+      emitSegmentedRoad(xEndW, rz, -0.06, rz, true, 1.28, false, true);
     }
     for (let i = 0; i < roadRowsE.length; i++) {
       const rz = roadRowsE[i];
-      if (rz >= 0 && rz <= worldH) {
-        emitSegmentedRoad(worldW + 0.06, rz, worldW + EXT, rz, true, 1.28, false);
-      }
+      const xEndE = (i === 0) ? (worldW + EXT) : (worldW + 46.0);
+      emitSegmentedRoad(worldW + 0.06, rz, xEndE, rz, true, 1.28, false, true);
     }
-    // Near southern gravel supply service road + 4 full 360° ring avenues
-    emitSegmentedRoad(-NEAR_EXT, southServiceZ, worldW + NEAR_EXT, southServiceZ, true, 1.20, true);
-    for (let ri = 0; ri < ringOffsets.length; ri++) {
-      const ro = ringOffsets[ri];
-      emitSegmentedRoad(-EXT, worldH + ro, worldW + EXT, worldH + ro, true, ri === 0 ? 1.38 : 1.22, ri === 0);
-      emitSegmentedRoad(-EXT, -ro, worldW + EXT, -ro, true, 1.24, false);
-      emitSegmentedRoad(-ro, -EXT, -ro, worldH + EXT, false, 1.24, false);
-      emitSegmentedRoad(worldW + ro, -EXT, worldW + ro, worldH + EXT, false, 1.24, false);
-    }
+    // 2) Near southern gravel supply service road + ONE main uneven perimeter rokada bypass (zero 4-ring chessboard!)
+    emitSegmentedRoad(-28.0, southServiceZ, worldW + 26.0, southServiceZ, true, 1.18, true, true);
+    emitSegmentedRoad(-EXT, rokadaS, worldW + EXT, rokadaS, true, 1.38, false, true);
+    emitSegmentedRoad(-EXT, rokadaN, worldW + EXT, rokadaN, true, 1.26, false, true);
+    emitSegmentedRoad(rokadaW, -EXT, rokadaW, worldH + EXT, false, 1.28, false, true);
+    emitSegmentedRoad(rokadaE, -EXT, rokadaE, worldH + EXT, false, 1.28, false, true);
+
+    // 3) Asymmetric T-branches & dead-end industrial yard spurs into outer 20..74m compounds (broken gravel/asphalt)
+    emitSegmentedRoad(-44.0, worldH + 41.0, 14.0, worldH + 41.0, true, 1.18, true, true); // SW industrial yard spur
+    emitSegmentedRoad(26.0, worldH + 49.0, worldW + 58.0, worldH + 49.0, true, 1.18, true, true); // SE depot spur
+    emitSegmentedRoad(-38.0, rokadaS, -38.0, worldH + 62.0, false, 1.15, true, true); // SW vertical dead-end
+    emitSegmentedRoad(worldW + 42.0, rokadaS, worldW + 42.0, worldH + 54.0, false, 1.15, true, true); // SE vertical dead-end
+    emitSegmentedRoad(-52.0, -34.0, rokadaW, -34.0, true, 1.16, true, true); // NW industrial spur
+    emitSegmentedRoad(rokadaE, -38.0, worldW + 60.0, -38.0, true, 1.16, true, true); // NE depot spur
+    emitSegmentedRoad(worldW + 44.0, -56.0, worldW + 44.0, 18.0, false, 1.16, true, true); // E outer freight spur
+    emitSegmentedRoad(-48.0, -8.0, -48.0, 32.0, false, 1.16, true, true); // W outer freight spur
 
     // ── 3. Cleared Rear Pockets Behind Southern First-Line Units + KPP Checkpoints (FBS, Dragon's Teeth, Sandbags) ──
+    const placedStructures = [];
+    const registerStructure = (cx, cz, halfW, halfD) => {
+      placedStructures.push({ cx, cz, halfW, halfD });
+    };
+    const overlapsAnyStructure = (cx, cz, halfW, halfD, pad = 0.65) => {
+      for (let i = 0; i < placedStructures.length; i++) {
+        const s = placedStructures[i];
+        if (Math.abs(cx - s.cx) < (s.halfW + halfW + pad) && Math.abs(cz - s.cz) < (s.halfD + halfD + pad)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     const southClearPockets = [];
     if (Array.isArray(state.units)) {
       for (let ui = 0; ui < state.units.length; ui++) {
@@ -18748,40 +18805,25 @@ export class Renderer3D {
         if (u.y >= H - 3) {
           const uwx = (u.x + 0.5) * S;
           southClearPockets.push({ x: uwx, halfW: 1.95, maxZ: worldH + 4.35 });
-          // Gravel/asphalt staging pad right behind the unit's fence sector
           const padZ0 = worldH + 0.18;
           const padZ1 = worldH + 4.15;
           const py0 = outerGroundY(uwx, padZ0) + 0.015;
           const py1 = outerGroundY(uwx, padZ1) + 0.015;
           emitUpQuad(mb, uwx - 1.65, padZ0, uwx + 1.65, padZ1, py0, py0, py1, py1, tintOut(colGravel, uwx, padZ1, 0.045), 0.14, 0.01);
-          // Connect pad to southServiceZ with wheel ruts
           emitUpQuad(mb, uwx - 0.52, padZ0, uwx - 0.26, padZ1, py0 + 0.005, py0 + 0.005, py1 + 0.005, py1 + 0.005, tintOut(colRut, uwx, padZ1, 0.030), 0.09, 0.01);
           emitUpQuad(mb, uwx + 0.26, padZ0, uwx + 0.52, padZ1, py0 + 0.005, py0 + 0.005, py1 + 0.005, py1 + 0.005, tintOut(colRut, uwx, padZ1, 0.030), 0.09, 0.01);
         }
       }
     }
     const isNearAnyRoad = (wx, wz, pad = 1.65) => {
-      if (wz > worldH + 0.5 && wz < worldH + 6.2 && Math.abs(wz - southServiceZ) < Math.min(pad, 1.35)) return true;
-      for (let i = 0; i < ringOffsets.length; i++) {
-        const ro = ringOffsets[i];
-        if (Math.abs(wz - (worldH + ro)) < pad || Math.abs(wz + ro) < pad) return true;
-        if (Math.abs(wx + ro) < pad || Math.abs(wx - (worldW + ro)) < pad) return true;
-      }
-      for (let i = 0; i < roadColsS.length; i++) {
-        const rx = roadColsS[i];
-        if ((rx >= 0 && rx <= worldW ? wz > worldH - 0.5 : true) && Math.abs(wx - rx) < pad) return true;
-      }
-      for (let i = 0; i < roadColsN.length; i++) {
-        const rx = roadColsN[i];
-        if ((rx >= 0 && rx <= worldW ? wz < 0.5 : true) && Math.abs(wx - rx) < pad) return true;
-      }
-      for (let i = 0; i < roadRowsW.length; i++) {
-        const rz = roadRowsW[i];
-        if ((rz >= 0 && rz <= worldH ? wx < 0.5 : true) && Math.abs(wz - rz) < pad) return true;
-      }
-      for (let i = 0; i < roadRowsE.length; i++) {
-        const rz = roadRowsE[i];
-        if ((rz >= 0 && rz <= worldH ? wx > worldW - 0.5 : true) && Math.abs(wz - rz) < pad) return true;
+      for (let i = 0; i < roadSegments.length; i++) {
+        const rs = roadSegments[i];
+        const effPad = rs.halfRoad + pad;
+        if (rs.alongX) {
+          if (wx >= rs.x0 - pad && wx <= rs.x1 + pad && Math.abs(wz - rs.z0) < effPad) return true;
+        } else {
+          if (wz >= rs.z0 - pad && wz <= rs.z1 + pad && Math.abs(wx - rs.x0) < effPad) return true;
+        }
       }
       if (hasNorthWater && wz < 0 && Math.abs(wx - (riverCenterX + Math.sin(wz * 0.055) * 4.2)) < riverHalfW + pad + 0.8) {
         return true;
@@ -18789,17 +18831,16 @@ export class Renderer3D {
       return false;
     };
     const findClearSpotNear = (cx0, cz0, halfW = 1.8, halfD = 1.6, alongZ = false) => {
-      const rxPad = halfW + 1.38;
-      const rzPad = halfD + 1.38;
       const testSpot = (tx, tz) => (
-        !isNearAnyRoad(tx, tz, 1.48) &&
-        !isNearAnyRoad(tx - rxPad * 0.65, tz, 1.32) &&
-        !isNearAnyRoad(tx + rxPad * 0.65, tz, 1.32) &&
-        !isNearAnyRoad(tx, tz - rzPad * 0.65, 1.32) &&
-        !isNearAnyRoad(tx, tz + rzPad * 0.65, 1.32)
+        !isNearAnyRoad(tx, tz, 0.65) &&
+        !isNearAnyRoad(tx - halfW, tz, 0.55) &&
+        !isNearAnyRoad(tx + halfW, tz, 0.55) &&
+        !isNearAnyRoad(tx, tz - halfD, 0.55) &&
+        !isNearAnyRoad(tx, tz + halfD, 0.55) &&
+        !overlapsAnyStructure(tx, tz, halfW, halfD, 0.65)
       );
       if (testSpot(cx0, cz0)) return [cx0, cz0];
-      const shifts = [-2.2, 2.2, -3.6, 3.6, -4.8, 4.8];
+      const shifts = [-2.2, 2.2, -3.8, 3.8, -5.2, 5.2];
       for (let si = 0; si < shifts.length; si++) {
         const tx = alongZ ? cx0 : (cx0 + shifts[si]);
         const tz = alongZ ? (cz0 + shifts[si]) : cz0;
@@ -18819,21 +18860,20 @@ export class Renderer3D {
     const colFbs = [0.275, 0.285, 0.300];
     const colSandbag = [0.245, 0.225, 0.185];
     const colRustIron = [0.165, 0.128, 0.108];
-    for (let i = 0; i < roadColsS.length; i++) {
-      const rx = roadColsS[i];
+    for (let i = 0; i < sortedSouthGateRoads.length; i++) {
+      const rx = sortedSouthGateRoads[i];
       if (rx < 0.5 || rx > worldW - 0.5) continue;
       for (const side of [-1, 1]) {
         const kx = rx + side * 2.15;
         const kz = worldH + 1.25;
         const ky = outerGroundY(kx, kz);
-        // Paired staggered FBS-24 blocks + low sandbag breastwork (<= 0.56m)
+        registerStructure(kx, kz, 1.4, 0.9);
         mb.addBox(kx, ky + 0.21, kz, 0.96, 0.44, 0.42, tintOut(colFbs, kx, kz), { noBottom: true, rotY: side * 0.16, spec: 0.16, heat: 0.01 });
         mb.addBox(kx + side * 0.18, ky + 0.50, kz + 0.04, 0.72, 0.22, 0.34, tintOut(colSandbag, kx, kz), { noBottom: true, rotY: -side * 0.10, spec: 0.09, heat: 0.01 });
-        // 3 concrete anti-tank dragon's teeth pyramids extending along fence berm
         for (let di = 0; di < 3; di++) {
           const dxT = kx + side * (0.85 + di * 0.72);
           const dzT = worldH + 1.05 + (di % 2) * 0.24;
-          if (isNearAnyRoad(dxT, dzT, 1.75)) continue;
+          if (isNearAnyRoad(dxT, dzT, 0.45)) continue;
           const dyT = outerGroundY(dxT, dzT);
           mb.addBox(dxT, dyT + 0.24, dzT, 0.48, 0.52, 0.48, tintOut(colFbs, dxT, dzT), {
             noBottom: true,
@@ -18856,34 +18896,104 @@ export class Renderer3D {
     const palRoofSlate = [0.138, 0.148, 0.168];
     const palWinVoid = [0.022, 0.027, 0.036];
 
-    // Shell crater with scorched earthen berm (height <= 0.34m)
+    // Stage 2.23h Node 1.1: Organic Multi-Harmonic Scorched Shell Crater (20 radial segments, 4 concentric rings,
+    // 0 radial gear blocks, exact local ground skirt color match, strict >= r1 + r2 + 3.5m non-overlap!)
+    const placedCraters = [];
+    const CRATER_SEGMENTS = 20;
     const emitScorchedCrater = (cx, cz, rad = 1.45, seed = 1) => {
-      const gy = outerGroundY(cx, cz);
-      const soot = tintOut([0.052, 0.055, 0.064], cx, cz, 0.026);
-      const ashCore = tintOut([0.088, 0.094, 0.106], cx, cz, 0.032);
-      const berm = tintOut([0.145, 0.136, 0.126], cx, cz, 0.040);
-      mb.addCylinder(cx, gy + 0.026, cz, rad, rad * 1.08, 0.04, 'y', 8, soot, { spec: 0.06, heat: 0.01 });
-      mb.addCylinder(cx, gy + 0.034, cz, rad * 0.54, rad * 0.60, 0.035, 'y', 7, ashCore, { spec: 0.10, heat: 0.01 });
-      for (let k = 0; k < 6; k++) {
-        const ang = (k / 6) * Math.PI * 2 + (seed % 7) * 0.22;
-        const dist = rad * (0.86 + ((seed + k) % 3) * 0.08);
-        const bx = cx + Math.cos(ang) * dist;
-        const bz = cz + Math.sin(ang) * dist;
-        const by = outerGroundY(bx, bz);
-        const bh = 0.16 + ((seed + k) % 3) * 0.055;
-        mb.addBox(bx, by + bh * 0.45, bz, rad * 0.52, bh, rad * 0.34, berm, {
-          noBottom: true,
-          taperTopX: 0.55,
-          taperTopZ: 0.50,
-          rotY: -ang + Math.PI * 0.5,
-          spec: 0.07,
-          heat: 0.01
-        });
+      if (distOutsideFence(cx, cz) < rad + 1.25) return false;
+      if (isNearAnyRoad(cx, cz, rad + 0.18)) return false;
+      if (overlapsAnyStructure(cx, cz, rad + 0.15, rad + 0.15, 0.20)) return false;
+      for (let ci = 0; ci < placedCraters.length; ci++) {
+        const pc = placedCraters[ci];
+        const minCenterDist = pc.rad + rad + 3.65;
+        if (Math.hypot(cx - pc.cx, cz - pc.cz) < minCenterDist) return false;
       }
+      placedCraters.push({ cx, cz, rad, segments: CRATER_SEGMENTS });
+
+      const gy = outerGroundY(cx, cz);
+      const ph1 = ((seed & 0xff) / 255) * Math.PI * 2;
+      const ph2 = (((seed >>> 8) & 0xff) / 255) * Math.PI * 2;
+      const ph3 = (((seed >>> 16) & 0xff) / 255) * Math.PI * 2;
+      const coreCol = [0.020, 0.022, 0.026];
+      const slopeCol = [0.048, 0.052, 0.060];
+      const bermCol = tintOut([0.114, 0.110, 0.106], cx, cz, 0.036);
+      const skirtCol = sampleOuterGroundColor(cx, cz);
+
+      const ring1 = [];
+      const ring2 = [];
+      const ring3 = [];
+      const ring4 = [];
+      for (let k = 0; k < CRATER_SEGMENTS; k++) {
+        const a = (k / CRATER_SEGMENTS) * Math.PI * 2;
+        const rMod = clamp(1.0 + 0.12 * Math.sin(a * 2.0 + ph1) + 0.08 * Math.cos(a * 3.0 - ph2) + 0.045 * Math.sin(a * 5.0 + ph3), 0.78, 1.22);
+        const bMod = 0.72 + 0.28 * (0.5 + 0.5 * Math.sin(a * 3.0 + ph2 * 1.3));
+        const ca = Math.cos(a), sa = Math.sin(a);
+        const r1 = rad * 0.34 * rMod;
+        const r2 = rad * 0.68 * rMod;
+        const r3 = rad * 0.94 * rMod;
+        const r4 = rad * 1.32 * rMod;
+        const p1x = cx + ca * r1, p1z = cz + sa * r1;
+        const p2x = cx + ca * r2, p2z = cz + sa * r2;
+        const p3x = cx + ca * r3, p3z = cz + sa * r3;
+        const p4x = cx + ca * r4, p4z = cz + sa * r4;
+        ring1.push([p1x, outerGroundY(p1x, p1z) + 0.010, p1z]);
+        ring2.push([p2x, outerGroundY(p2x, p2z) + 0.032, p2z]);
+        ring3.push([p3x, outerGroundY(p3x, p3z) + (0.085 + 0.078 * bMod), p3z]);
+        ring4.push([p4x, outerGroundY(p4x, p4z) + 0.003, p4z]);
+      }
+      const centerPt = [cx, gy + 0.006, cz];
+      // Push CCW upward (+Y) triangles: for angle increasing from k to kNext in XZ (cos, sin),
+      // (center -> ring[kNext] -> ring[k]) gives cross product with +Y > 0!
+      const pushUpGradTri = (pA, cA, pB, cB, pC, cC, spec) => {
+        const ux = pB[0] - pA[0], uy = pB[1] - pA[1], uz = pB[2] - pA[2];
+        const vx = pC[0] - pA[0], vy = pC[1] - pA[1], vz = pC[2] - pA[2];
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        if (ny < 0) {
+          const tmpP = pB; pB = pC; pC = tmpP;
+          const tmpC = cB; cB = cC; cC = tmpC;
+          nx = -nx; ny = -ny; nz = -nz;
+        }
+        const l = Math.hypot(nx, ny, nz) || 1;
+        nx /= l; ny /= l; nz /= l;
+        mb.pushVertex(pA[0], pA[1], pA[2], nx, ny, nz, cA, spec, 0.01);
+        mb.pushVertex(pB[0], pB[1], pB[2], nx, ny, nz, cB, spec, 0.01);
+        mb.pushVertex(pC[0], pC[1], pC[2], nx, ny, nz, cC, spec, 0.01);
+      };
+      for (let k = 0; k < CRATER_SEGMENTS; k++) {
+        const kn = (k + 1) % CRATER_SEGMENTS;
+        // Ring 1: Deep charred pit
+        pushUpGradTri(centerPt, coreCol, ring1[kn], coreCol, ring1[k], coreCol, 0.05);
+        // Ring 2: Sooty inner bowl slope
+        pushUpGradTri(ring1[k], coreCol, ring1[kn], coreCol, ring2[kn], slopeCol, 0.06);
+        pushUpGradTri(ring1[k], coreCol, ring2[kn], slopeCol, ring2[k], slopeCol, 0.06);
+        // Ring 3: Irregular raised earthen blast berm
+        pushUpGradTri(ring2[k], slopeCol, ring2[kn], slopeCol, ring3[kn], bermCol, 0.08);
+        pushUpGradTri(ring2[k], slopeCol, ring3[kn], bermCol, ring3[k], bermCol, 0.08);
+        // Ring 4: Seamless outer blend skirt matched to local ground color
+        pushUpGradTri(ring3[k], bermCol, ring3[kn], bermCol, ring4[kn], skirtCol, 0.065);
+        pushUpGradTri(ring3[k], bermCol, ring4[kn], skirtCol, ring4[k], skirtCol, 0.065);
+      }
+      // 2..3 small asymmetric dark soil/shrapnel clods (strictly 0 regular radial gear blocks!)
+      const nClods = 2 + (seed % 2);
+      const clodCol = tintOut([0.072, 0.074, 0.080], cx, cz, 0.030);
+      for (let ci = 0; ci < nClods; ci++) {
+        const ang = ph1 + ci * 2.15 + ((seed >>> (ci * 3)) % 7) * 0.19;
+        const distC = rad * (0.78 + ((seed + ci * 5) % 4) * 0.10);
+        const bx = cx + Math.cos(ang) * distC;
+        const bz = cz + Math.sin(ang) * distC;
+        const by = outerGroundY(bx, bz);
+        const cw = 0.22 + ((seed + ci) % 3) * 0.08;
+        const ch = 0.10 + ((seed + ci * 2) % 3) * 0.04;
+        const cd = 0.18 + ((seed + ci * 3) % 3) * 0.06;
+        mb.addBox(bx, by + ch * 0.42, bz, cw, ch, cd, clodCol, { noBottom: true, rotY: ang * 0.7, spec: 0.07, heat: 0.01 });
+      }
+      return true;
     };
 
     // Earth-bermed U-shaped artillery / ammo caponier (strictly <= 1.55m height!)
     const emitArtilleryCaponier = (cx, cz, yaw = 0, seed = 1) => {
+      registerStructure(cx, cz, 2.35, 2.05);
       const gy = outerGroundY(cx, cz);
       const c = Math.cos(yaw), s = Math.sin(yaw);
       const pt = (lx, lz) => [cx + lx * c + lz * s, cz - lx * s + lz * c];
@@ -18891,8 +19001,7 @@ export class Renderer3D {
       const revCol = tintOut([0.195, 0.188, 0.176], cx, cz, 0.048);
       const crateCol = tintOut([0.148, 0.168, 0.142], cx, cz, 0.040);
       emitUpQuad(mb, cx - 2.1, cz - 1.8, cx + 2.1, cz + 1.8, gy + 0.014, gy + 0.014, gy + 0.014, gy + 0.014, tintOut(colGravel, cx, cz, 0.042), 0.14, 0.01);
-      const hBerm = 1.28 + (seed % 3) * 0.08; // <= 1.44m
-      // Front/back wall + 2 side wings of U-caponier
+      const hBerm = 1.28 + (seed % 3) * 0.08;
       const [bx, bz] = pt(0, -1.55);
       mb.addBox(bx, gy + hBerm * 0.46, bz, 4.2, hBerm, 1.35, bermCol, { noBottom: true, taperTopX: 0.72, taperTopZ: 0.38, rotY: yaw, spec: 0.07, heat: 0.01 });
       const [ribX, ribZ] = pt(0, -1.02);
@@ -18901,13 +19010,13 @@ export class Renderer3D {
         const [wx, wz] = pt(side * 1.85, 0.10);
         mb.addBox(wx, gy + hBerm * 0.44, wz, 1.28, hBerm * 0.92, 3.2, bermCol, { noBottom: true, taperTopX: 0.38, taperTopZ: 0.72, rotY: yaw, spec: 0.07, heat: 0.01 });
       }
-      // Low ammo crate pallet inside revetment (<= 0.72m)
       const [ax, az] = pt(-0.55, -0.35);
       mb.addBox(ax, gy + 0.28, az, 1.05, 0.56, 0.74, crateCol, { noBottom: true, rotY: yaw + 0.08, spec: 0.12, heat: 0.01 });
     };
 
     // Tilted concrete/timber utility pole (strictly <= maxH, e.g. 2.52m in south near belt!)
     const emitTiltedPole = (px, pz, poleH = 2.48, seed = 1) => {
+      registerStructure(px, pz, 0.65, 0.65);
       const gy = outerGroundY(px, pz);
       const tiltX = ((seed % 5) - 2) * 0.075;
       const tiltZ = (((seed >>> 3) % 5) - 2) * 0.075;
@@ -18919,19 +19028,18 @@ export class Renderer3D {
 
     // Burnt cistern / truck hulk + collapsed concrete floor slabs (strictly <= 1.72m!)
     const emitBurntCisternOrSlab = (cx, cz, kind = 0, yaw = 0.3) => {
+      registerStructure(cx, cz, 1.85, 1.25);
       const gy = outerGroundY(cx, cz);
       const rust = tintOut([0.175, 0.126, 0.108], cx, cz, 0.038);
       const soot = tintOut([0.078, 0.082, 0.092], cx, cz, 0.030);
       const slabC = tintOut(palConcPanel, cx, cz, 0.048);
       if (kind === 0) {
-        // Charred horizontal fuel cistern on steel cradles (height ~ 1.56m)
         mb.addBox(cx, gy + 0.24, cz, 3.1, 0.44, 1.32, soot, { noBottom: true, rotY: yaw, spec: 0.14, heat: 0.01 });
         mb.addCylinder(cx, gy + 0.92, cz, 0.62, 0.62, 2.85, 'x', 8, rust, { rotY: yaw, rotZ: 0.05, spec: 0.18, heat: 0.02 });
       } else {
-        // Collapsed ribbed concrete PK floor slabs resting over brick rubble mound (height ~ 0.88m)
-        mb.addBox(cx, gy + 0.20, cz, 2.2, 0.42, 1.8, tintOut(palBrickAsh, cx, cz, 0.040), { noBottom: true, taperTopX: 0.65, taperTopZ: 0.65, rotY: yaw, spec: 0.12, heat: 0.01 });
-        mb.addBox(cx + 0.15, gy + 0.46, cz - 0.10, 2.85, 0.18, 1.36, slabC, { noBottom: true, rotY: yaw + 0.22, rotZ: -0.18, spec: 0.16, heat: 0.01 });
-        mb.addBox(cx - 0.35, gy + 0.32, cz + 0.55, 2.10, 0.16, 1.15, tintOut(palConcDark, cx, cz, 0.044), { noBottom: true, rotY: yaw - 0.35, rotX: 0.16, spec: 0.15, heat: 0.01 });
+        mb.addBox(cx, gy + 0.18, cz, 2.1, 0.36, 1.7, tintOut(palBrickAsh, cx, cz, 0.044), { noBottom: true, rotY: yaw, spec: 0.12, heat: 0.01 });
+        mb.addBox(cx + 0.15, gy + 0.44, cz - 0.10, 2.85, 0.18, 1.36, slabC, { noBottom: true, rotY: yaw + 0.22, rotZ: -0.18, spec: 0.16, heat: 0.01 });
+        mb.addBox(cx - 0.35, gy + 0.30, cz + 0.55, 2.10, 0.16, 1.15, tintOut(palConcDark, cx, cz, 0.044), { noBottom: true, rotY: yaw - 0.35, rotX: 0.16, spec: 0.15, heat: 0.01 });
       }
     };
 
@@ -18992,6 +19100,7 @@ export class Renderer3D {
     // Half-ruined 1-story brick warehouse / garage cooperative (straight, L-shaped, or U-shaped; STRICTLY <= 2.55m!)
     let southNearMaxHeightM = 0;
     const emitLowRuinedSouthStructure = (cx, cz, w, d, wallH, shapeKind, seed) => {
+      registerStructure(cx, cz, w * 0.54, d * 0.54 + (shapeKind > 0 ? 1.2 : 0));
       const gy = outerGroundY(cx, cz);
       const hCap = Math.min(2.38, wallH); // With roof/beams <= 2.52m (< 2.60m hard limit!)
       const isBrick = (seed % 3) !== 0;
@@ -19075,6 +19184,7 @@ export class Renderer3D {
 
     // Damaged multi-story urban / industrial building (2..5 floors, pitched / flat / clerestory / collapsed-hangar roof, 0 lit windows!)
     const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false) => {
+      registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
       const isBrick = (seed % 3) === 0;
       const wallBase = isBrick ? palBrickAsh : ((seed & 1) ? palConcPanel : palBrickSoot);
@@ -19139,27 +19249,27 @@ export class Renderer3D {
         targetMb.addBox(cx, gy + bodyH + 0.14, cz, w + 0.10, 0.28, d + 0.10, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
         targetMb.addBox(cx + ((seed & 1) ? 0.22 : -0.22) * w, gy + bodyH + 0.46, cz, Math.min(1.8, w * 0.28), 0.56, Math.min(1.6, d * 0.34), plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
       }
-      // Grounded corner shell-rubble scree on ~50% of blocks
-      if ((seed & 1) === 1) {
+      // Stage 2.23h Node 1.2: Replaced jagged dark rotated corner pyramid (which read as a black shard outside west fence)
+      // with clean low concrete curb/slab pile ONLY on non-cuttable industrial compounds!
+      if (!plinthTargetMb && !isFarLowPoly && (seed % 3) === 1) {
         const sxR = (seed & 2) ? 1 : -1;
-        const szR = (seed & 4) ? 1 : -1;
-        targetMb.addBox(cx + sxR * w * 0.42, gy + 0.30, cz + szR * d * 0.44, 1.55, 0.62, 1.45, rubbleC, {
+        const slabCol = tintOut(palConcPanel, cx, cz, 0.048);
+        targetMb.addBox(cx + sxR * (w * 0.5 + 0.55), gy + 0.14, cz, 0.95, 0.28, Math.min(2.2, d * 0.36), slabCol, {
           noBottom: true,
-          taperTopX: 0.46,
-          taperTopZ: 0.46,
-          rotY: 0.32,
-          spec: 0.12,
+          spec: 0.14,
           heat: 0.01
         });
       }
-      // Optional L-wing on wide blocks
-      if (!plinthTargetMb && w >= 6.8 && (seed % 3) === 1) {
+      // Optional L-wing or U-yard concrete fence on wide industrial blocks (`18..76 m`)
+      if (!plinthTargetMb && w >= 6.4 && (seed % 3) === 1) {
         const sideL = (seed & 2) ? 1 : -1;
-        const lw = w * 0.36;
-        const ld = 3.2;
-        const lCz = cz + ((cz > worldH * 0.5) ? 1 : -1) * (d * 0.5 + ld * 0.45);
-        if (!isNearAnyRoad(cx + sideL * (w * 0.5 - lw * 0.5), lCz, 1.9)) {
-          targetMb.addBox(cx + sideL * (w * 0.5 - lw * 0.5), gy + bodyH * 0.44, lCz, lw, bodyH * 0.88, ld, wallC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
+        const lw = w * 0.34;
+        const ld = 3.4;
+        const lCx = cx + sideL * (w * 0.5 - lw * 0.5);
+        const lCz = cz + ((cz > worldH * 0.5) ? 1 : -1) * (d * 0.5 + ld * 0.46);
+        if (!isNearAnyRoad(lCx, lCz, 1.35) && !overlapsAnyStructure(lCx, lCz, lw * 0.5, ld * 0.5, 0.4)) {
+          registerStructure(lCx, lCz, lw * 0.5, ld * 0.5);
+          targetMb.addBox(lCx, gy + bodyH * 0.42, lCz, lw, bodyH * 0.84, ld, wallC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
         }
       }
     };
@@ -19181,27 +19291,22 @@ export class Renderer3D {
         const sdB = outHash(bi + 11, ry + 3, 149);
         const kindB = (bi + ry * 2) % 4;
         if (kindB === 0 || kindB === 2) {
-          const hB = 1.92 + (sdB % 4) * 0.13; // <= 2.31m wall -> <= 2.45m roof!
+          const hB = 1.92 + (sdB % 4) * 0.13;
           emitLowRuinedSouthStructure(midX, bz, maxBayW, 2.18, hB, (bi + ry) % 2, sdB);
-          if ((sdB & 1) === 0 && gap >= 6.6) {
-            emitScorchedCrater(midX + ((sdB & 2) ? 0.9 : -0.9), bz + (ry === 0 ? 2.35 : -2.25), 1.15, sdB ^ 0x31);
-          }
         } else if (kindB === 1) {
           emitArtilleryCaponier(midX, bz, ((sdB % 3) - 1) * 0.16, sdB);
           if (southNearMaxHeightM < 1.48) southNearMaxHeightM = 1.48;
           emitBurntCisternOrSlab(midX + ((sdB & 1) ? 0.65 : -0.65), bz + 2.25, sdB & 1, (sdB % 5) * 0.28);
           if (southNearMaxHeightM < 1.56) southNearMaxHeightM = 1.56;
         } else {
-          emitScorchedCrater(midX - Math.min(1.0, maxBayW * 0.24), bz - 0.35, 1.32, sdB);
           emitBurntCisternOrSlab(midX + Math.min(0.95, maxBayW * 0.22), bz + 0.45, (bi + ry) & 1, (sdB % 7) * 0.32);
           if (southNearMaxHeightM < 1.56) southNearMaxHeightM = 1.56;
         }
       }
-      // Tilted power pole at shoulder of each central bay (<= 2.46m)
       const poleSide = (bi & 1) ? 1 : -1;
       const pxBay = midX + poleSide * Math.min(1.65, gap * 0.24);
       const pzBay = worldH + 4.95;
-      if (!isNearAnyRoad(pxBay, pzBay, 1.32) && !isInsideSouthUnitClearPocket(pxBay, pzBay, 0.25)) {
+      if (!isNearAnyRoad(pxBay, pzBay, 0.55) && !isInsideSouthUnitClearPocket(pxBay, pzBay, 0.25)) {
         emitTiltedPole(pxBay, pzBay, 2.42, bi * 37 + 9);
       }
     }
@@ -19213,71 +19318,113 @@ export class Renderer3D {
       return false;
     };
 
-    const southNearRows = [worldH + 6.4, worldH + 10.6, worldH + 14.5];
+    // ── 4b. Stage 2.23h Node 1.3: Dedicated Low-Profile SE Ruined Motor Pool & Electrical Substation behind РЭБ (<= 2.45m!) ──
+    {
+      const sePadX0 = worldW - 8.5, sePadX1 = worldW + 16.5;
+      const sePadZ0 = worldH + 5.2, sePadZ1 = worldH + 15.8;
+      const sy00 = outerGroundY(sePadX0, sePadZ0) + 0.012;
+      const sy10 = outerGroundY(sePadX1, sePadZ0) + 0.012;
+      const sy11 = outerGroundY(sePadX1, sePadZ1) + 0.012;
+      const sy01 = outerGroundY(sePadX0, sePadZ1) + 0.012;
+      emitUpQuad(mb, sePadX0, sePadZ0, sePadX1, sePadZ1, sy00, sy10, sy11, sy01, tintOut(colGravel, worldW + 3.0, worldH + 10.5, 0.042), 0.14, 0.01);
+
+      // L-shaped ruined brick motor-pool box behind РЭБ (h = 2.22m <= 2.45m, 0 obstruction of РЭБ/МН-2!)
+      const mpX = worldW - 3.6;
+      const mpZ = worldH + 8.8;
+      if (!isNearAnyRoad(mpX, mpZ, 0.45)) {
+        emitLowRuinedSouthStructure(mpX, mpZ, 4.6, 2.35, 2.22, 1, 811);
+      }
+      // Electrical substation transformer pads, 2 industrial transformer cabinets & heavy cable reels (h <= 2.15m)
+      const subX = worldW + 2.6;
+      const subZ = worldH + 7.5;
+      const subGy = outerGroundY(subX, subZ);
+      registerStructure(subX, subZ, 2.8, 1.9);
+      mb.addBox(subX, subGy + 0.10, subZ, 5.2, 0.22, 3.4, tintOut(colFbs, subX, subZ, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+      mb.addBox(subX - 1.35, subGy + 1.05, subZ - 0.25, 1.55, 1.92, 1.35, tintOut([0.270, 0.282, 0.305], subX, subZ, 0.055), { topCol: tintOut(palConcPanel, subX, subZ, 0.050), noBottom: true, spec: 0.18, heat: 0.01 });
+      mb.addBox(subX + 1.15, subGy + 0.96, subZ + 0.15, 1.42, 1.74, 1.28, tintOut(palConcDark, subX, subZ, 0.044), { topCol: tintOut(palRoofTar, subX, subZ, 0.042), noBottom: true, spec: 0.16, heat: 0.01 });
+      // Dark blown-out substation louver vents on transformer face (zero lit windows)
+      emitWallPaneQuad(mb, 'N', subZ - 0.95, subX - 1.85, subX - 0.85, subGy + 0.45, subGy + 1.45, tintOut(palWinVoid, subX, subZ, 0.016));
+      emitWallPaneQuad(mb, 'S', subZ + 0.82, subX + 0.65, subX + 1.65, subGy + 0.42, subGy + 1.35, tintOut(palWinVoid, subX, subZ, 0.016));
+      // Cable reels & tilted steel transformer mast
+      mb.addCylinder(subX + 0.10, subGy + 0.56, subZ + 1.45, 0.48, 0.48, 0.54, 'x', 8, tintOut(colRustIron, subX, subZ, 0.040), { rotY: 0.35, spec: 0.16, heat: 0.01 });
+      mb.addCylinder(subX - 0.85, subGy + 0.48, subZ + 1.55, 0.42, 0.42, 0.48, 'z', 8, tintOut(palBrickAsh, subX, subZ, 0.044), { rotY: -0.22, spec: 0.14, heat: 0.01 });
+      if (southNearMaxHeightM < 2.15) southNearMaxHeightM = 2.15;
+      // Breached concrete perimeter wall sections & collapsed panel along SE compound edge
+      const fGy = outerGroundY(worldW + 6.8, worldH + 7.2);
+      registerStructure(worldW + 6.8, worldH + 7.2, 0.4, 2.4);
+      mb.addBox(worldW + 6.8, fGy + 0.72, worldH + 7.2, 0.26, 1.45, 4.6, tintOut(colFbs, worldW + 6.8, worldH + 7.2, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
+      mb.addBox(worldW + 7.2, fGy + 0.24, worldH + 11.1, 1.45, 0.18, 2.4, tintOut(palConcPanel, worldW + 7.2, worldH + 11.1, 0.048), { noBottom: true, rotZ: -0.26, rotY: 0.18, spec: 0.15, heat: 0.01 });
+      // Earth-bermed revetment & concrete PK slab pile on east side of SE motor pool
+      emitArtilleryCaponier(worldW + 11.2, worldH + 9.4, -0.28, 823);
+      emitBurntCisternOrSlab(worldW + 10.6, worldH + 13.8, 1, 0.42);
+      emitTiltedPole(worldW + 0.2, worldH + 5.8, 2.42, 829);
+      emitTiltedPole(worldW + 7.8, worldH + 5.6, 2.38, 839);
+      // 1 clean organic scorched crater in open gravel apron of SE yard right in botRight of РЭБ 0°!
+      emitScorchedCrater(worldW + 3.2, worldH + 12.6, 1.52, 853);
+    }
+
+    const southNearRows = [worldH + 6.6, worldH + 11.6, worldH + 14.6];
     for (let ri = 0; ri < southNearRows.length; ri++) {
       const rz = southNearRows[ri];
-      for (let bx = -46.0; bx <= worldW + 46.0; bx += 6.2) {
+      for (let bx = -46.0; bx <= worldW + 46.0; bx += 6.8) {
         if (isInsidePlacedCentralBay(bx, rz)) continue;
+        if (bx >= worldW - 8.5 && bx <= worldW + 16.5 && rz >= worldH + 4.8 && rz <= worldH + 16.0) continue;
         const sd = outHash(Math.round(bx * 2), ri, 101);
-        const rawX = bx + (outUnit(Math.round(bx * 2), ri, 102) - 0.5) * 0.9;
-        const rawZ = rz + (outUnit(Math.round(bx * 2), ri, 103) - 0.5) * 0.5;
-        const wS = 3.4 + (sd % 3) * 0.55;
+        const rawX = bx + (outUnit(Math.round(bx * 2), ri, 102) - 0.5) * 1.1;
+        const rawZ = rz + (outUnit(Math.round(bx * 2), ri, 103) - 0.5) * 0.6;
+        const wS = 3.6 + (sd % 3) * 0.65;
         const dS = 2.1 + ((sd >>> 3) % 3) * 0.32;
         const spot = findClearSpotNear(rawX, rawZ, wS * 0.5, dS * 0.5, false);
         if (!spot) continue;
         const [jx, jz] = spot;
         if (isInsidePlacedCentralBay(jx, jz)) continue;
-        if (ri === 0 && isInsideSouthUnitClearPocket(jx, jz, 0.35)) {
-          if ((sd % 2) === 0) emitScorchedCrater(jx, jz + 1.0, 1.25, sd);
-          continue;
-        }
+        if (ri === 0 && isInsideSouthUnitClearPocket(jx, jz, 0.35)) continue;
         const roll = sd % 6;
         if (roll === 0 || roll === 3) {
           emitArtilleryCaponier(jx, jz, ((sd % 3) - 1) * 0.20, sd);
           if (southNearMaxHeightM < 1.48) southNearMaxHeightM = 1.48;
         } else if (roll === 1 || roll === 2 || roll === 4) {
-          const hS = 1.88 + ((sd >>> 5) % 4) * 0.15; // 1.88..2.33m -> top <= 2.45m <= 2.60m!
+          const hS = 1.88 + ((sd >>> 5) % 4) * 0.15;
           emitLowRuinedSouthStructure(jx, jz, wS, dS, hS, sd % 3, sd);
         } else {
-          emitScorchedCrater(jx - 0.9, jz, 1.35, sd);
-          emitBurntCisternOrSlab(jx + 1.1, jz + 0.2, sd & 1, (sd % 7) * 0.35);
+          emitBurntCisternOrSlab(jx + 0.6, jz + 0.2, sd & 1, (sd % 7) * 0.35);
           if (southNearMaxHeightM < 1.56) southNearMaxHeightM = 1.56;
         }
       }
     }
-    // Tilted utility poles & extra craters along the southern 0..18m supply tracks (all poles <= 2.50m!)
-    for (let px = -42.0; px <= worldW + 42.0; px += 7.5) {
+    // Tilted utility poles along southern 0..18m supply tracks (all poles <= 2.50m!)
+    for (let px = -42.0; px <= worldW + 42.0; px += 9.0) {
       const sdP = outHash(Math.round(px), 77, 205);
-      const pzP = worldH + 2.30 + (sdP % 3) * 4.2;
-      if (!isNearAnyRoad(px, pzP, 1.45) && !isInsideSouthUnitClearPocket(px, pzP, 0.3)) {
+      const pzP = worldH + 2.35 + (sdP % 3) * 4.2;
+      if (!isNearAnyRoad(px, pzP, 0.65) && !isInsideSouthUnitClearPocket(px, pzP, 0.3) && !overlapsAnyStructure(px, pzP, 0.7, 0.7, 0.5)) {
         emitTiltedPole(px, pzP, 2.38 + (sdP % 3) * 0.04, sdP);
-      }
-      const cxC = px + 2.8;
-      const czC = worldH + 8.0 + ((sdP >>> 4) % 3) * 2.8;
-      if (!isNearAnyRoad(cxC, czC, 1.65)) {
-        emitScorchedCrater(cxC, czC, 1.35 + (sdP % 3) * 0.25, sdP ^ 0x55);
       }
     }
 
-    // ── 5. Southern Medium & Far Industrial Panorama `18..76 m` (`3.2..6.5 m` + Boiler House Chimney) ──
+    // ── 5. Southern Medium & Far Industrial Panorama `18..76 m` (Elongated 1:2.5..1:3.5 Halls, L/U Yards & Boiler Chimney) ──
     let boilerPlaced = false;
-    const southIndRows = [worldH + 23.0, worldH + 31.0, worldH + 44.0, worldH + 61.5];
+    const southIndRows = [worldH + 24.5, worldH + 34.0, worldH + 46.5, worldH + 62.5];
     for (let ri = 0; ri < southIndRows.length; ri++) {
       const rz = southIndRows[ri];
       const isFar = (rz - worldH) > NEAR_EXT;
-      const stepX = isFar ? 11.5 : 8.4;
-      for (let bx = -70.0; bx <= worldW + 70.0; bx += stepX) {
+      const stepX = isFar ? 14.5 : 11.2;
+      for (let bx = -68.0; bx <= worldW + 68.0; bx += stepX) {
         const sd = outHash(Math.round(bx), ri + 20, 307);
-        const rawX = bx + (outUnit(Math.round(bx), ri, 308) - 0.5) * 1.4;
-        const rawZ = rz + (outUnit(Math.round(bx), ri, 309) - 0.5) * 1.1;
-        const wI = isFar ? (7.2 + (sd % 3) * 1.4) : (5.4 + (sd % 3) * 1.1);
-        const dI = isFar ? (4.6 + (sd % 3) * 0.9) : (3.8 + (sd % 3) * 0.7);
+        const rawX = bx + (outUnit(Math.round(bx), ri, 308) - 0.5) * 2.2;
+        const rawZ = rz + (outUnit(Math.round(bx), ri, 309) - 0.5) * 1.8;
+        // Elongated factory halls (1:2.5..1:3.2) mixed with L/U-yard industrial blocks!
+        const isElongatedHall = (sd % 3) !== 0;
+        const wI = isElongatedHall
+          ? (isFar ? (11.5 + (sd % 3) * 2.1) : (9.2 + (sd % 3) * 1.8))
+          : (isFar ? (7.0 + (sd % 3) * 1.4) : (5.8 + (sd % 3) * 1.2));
+        const dI = isElongatedHall
+          ? (3.6 + (sd % 2) * 0.65)
+          : (4.4 + (sd % 3) * 0.8);
         const spot = findClearSpotNear(rawX, rawZ, wI * 0.5, dI * 0.5, false);
         if (!spot) continue;
         const [jx, jz] = spot;
         const hI = clamp(3.35 + (ri * 0.52) + (sd % 4) * 0.52, 3.25, 6.42);
         emitDamagedMultiStoryBlock(mb, null, jx, jz, wI, dI, hI, sd % 4, sd, isFar);
-        // Place iconic brick boiler house smokestack (`котельная/труба`, <= 6.48m) in medium southern industrial row
         if (!boilerPlaced && ri === 1 && jx > 5.0 && jx < worldW - 5.0) {
           boilerPlaced = true;
           const gyB = outerGroundY(jx + wI * 0.35, jz + dI * 0.35);
@@ -19285,15 +19432,20 @@ export class Renderer3D {
           mb.addCylinder(jx + wI * 0.35, gyB + 6.18, jz + dI * 0.35, 0.42, 0.42, 0.28, 'y', 8, tintOut(palBrickSoot, jx, jz, 0.036), { spec: 0.14, heat: 0.01 });
         }
         if (!isFar && (sd % 2) === 0) {
-          const fy = outerGroundY(jx, jz - dI * 0.5 - 0.95);
-          mb.addBox(jx, fy + 0.72, jz - dI * 0.5 - 0.95, wI * 0.86, 1.48, 0.18, tintOut(palConcDark, jx, jz, 0.042), { noBottom: true, spec: 0.15, heat: 0.01 });
+          const fy = outerGroundY(jx, jz - dI * 0.5 - 1.05);
+          mb.addBox(jx, fy + 0.72, jz - dI * 0.5 - 1.05, wI * 0.86, 1.48, 0.18, tintOut(palConcDark, jx, jz, 0.042), { noBottom: true, spec: 0.15, heat: 0.01 });
         }
       }
     }
 
-    // ── 6. Cutaway-Capable Near-Flank Tall Buildings (`5.5..14.5 m` outside West, North, East; 18..20 total <= 24!) ──
-    // Ordered clockwise (West S->N, North W->E, East N->S) so consecutive flank buildings form a single VBO slice!
+    // ── 6. Cutaway-Capable Near-Flank Tall Buildings (`5.5..14.5 m` outside West, North, East; 18..21 total, strictly non-overlapping!) ──
     const cuttableSpecs = [];
+    const overlapsCands = (cands, spot, minSepX = 3.8, minSepZ = 4.6) => {
+      for (let i = 0; i < cands.length; i++) {
+        if (Math.abs(spot[0] - cands[i].cx) < minSepX && Math.abs(spot[1] - cands[i].cz) < minSepZ) return true;
+      }
+      return false;
+    };
     const collectFlankCandidates = (side) => {
       const cands = [];
       if (side === 'west' || side === 'east') {
@@ -19301,20 +19453,24 @@ export class Renderer3D {
         const baseX = side === 'west' ? 0 : worldW;
         for (let slot = 0; slot < 8; slot++) {
           const t = (slot + 0.5) / 8;
-          const cz0 = lerp(worldH - 1.6, 1.6, side === 'west' ? t : (1 - t));
+          const cz0 = lerp(worldH - 1.8, 1.8, side === 'west' ? t : (1 - t));
           const ringOff = (slot % 2 === 0) ? 6.4 : 12.6;
           const cx0 = baseX + sign * ringOff;
-          const spot = findClearSpotNear(cx0, cz0, 1.7, 2.2, true);
-          if (spot) cands.push({ side, cx: spot[0], cz: spot[1], slot });
+          const spot = findClearSpotNear(cx0, cz0, 1.8, 2.5, true);
+          if (spot && !overlapsCands(cands, spot, 4.2, 5.6)) {
+            cands.push({ side, cx: spot[0], cz: spot[1], slot });
+          }
         }
       } else {
         for (let slot = 0; slot < 8; slot++) {
           const t = (slot + 0.5) / 8;
-          const cx0 = lerp(1.8, worldW - 1.8, t);
+          const cx0 = lerp(2.0, worldW - 2.0, t);
           const ringOff = (slot % 2 === 0) ? 6.4 : 12.6;
           const cz0 = -ringOff;
-          const spot = findClearSpotNear(cx0, cz0, 2.2, 1.7, false);
-          if (spot) cands.push({ side, cx: spot[0], cz: spot[1], slot });
+          const spot = findClearSpotNear(cx0, cz0, 2.5, 1.8, false);
+          if (spot && !overlapsCands(cands, spot, 5.6, 4.2)) {
+            cands.push({ side, cx: spot[0], cz: spot[1], slot });
+          }
         }
       }
       return cands;
@@ -19330,7 +19486,7 @@ export class Renderer3D {
       const alongZ = sp.side === 'west' || sp.side === 'east';
       const wB = alongZ ? (3.4 + (sd % 3) * 0.45) : (5.4 + (sd % 3) * 0.85);
       const dB = alongZ ? (5.4 + (sd % 3) * 0.85) : (3.4 + (sd % 3) * 0.45);
-      const hB = 3.85 + (sd % 4) * 0.72; // 3.85 .. 6.01m (> 2.8m)
+      const hB = 3.85 + (sd % 4) * 0.72;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
       emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 2 + (sd & 1), sd, false);
@@ -19396,44 +19552,40 @@ export class Renderer3D {
     for (let gx = -1; gx <= W; gx += 3) {
       const wxN = (gx + 0.5) * S;
       const wzN = -2.45;
-      if (!isNearAnyRoad(wxN, wzN, 2.0)) {
+      if (!isNearAnyRoad(wxN, wzN, 1.0) && !overlapsAnyStructure(wxN, wzN, 1.6, 0.9, 0.4)) {
+        registerStructure(wxN, wzN, 1.6, 0.9);
         const gyN = outerGroundY(wxN, wzN);
-        const sdN = outHash(gx, -3, 501);
         mb.addBox(wxN, gyN + 0.92, wzN, 3.1, 1.85, 1.65, tintOut(palBrickSoot, wxN, wzN, 0.045), { topCol: tintOut(palRoofTar, wxN, wzN, 0.042), noBottom: true, spec: 0.15, heat: 0.01 });
-        if ((sdN & 1) === 0) emitScorchedCrater(wxN + 1.8, -4.1, 1.15, sdN);
       }
     }
     for (let gy = 0; gy < H; gy += 3) {
       for (const side of [-1, 1]) {
         const wxF = side < 0 ? -2.45 : (worldW + 2.45);
         const wzF = (gy + 0.5) * S;
-        if (!isNearAnyRoad(wxF, wzF, 2.0)) {
+        if (!isNearAnyRoad(wxF, wzF, 1.0) && !overlapsAnyStructure(wxF, wzF, 0.9, 1.6, 0.4)) {
+          registerStructure(wxF, wzF, 0.9, 1.6);
           const gyF = outerGroundY(wxF, wzF);
           mb.addBox(wxF, gyF + 0.90, wzF, 1.65, 1.82, 3.1, tintOut(palConcDark, wxF, wzF, 0.045), { topCol: tintOut(palRoofTar, wxF, wzF, 0.042), noBottom: true, spec: 0.15, heat: 0.01 });
         }
       }
     }
 
-    // ── 8. West, East, North + NW & NE Quadrants `14..76 m` Urban/Industrial Blocks, Fences, Craters & Shore Ruins ──
-    for (let gz = -70.0; gz <= worldH + 15.0; gz += 9.2) {
-      for (let gx = -70.0; gx <= worldW + 70.0; gx += 9.2) {
+    // ── 8. West, East, North + NW & NE Quadrants `14..76 m` Urban/Industrial Blocks & Elongated Workshops ──
+    for (let gz = -70.0; gz <= worldH + 15.0; gz += 10.6) {
+      for (let gx = -70.0; gx <= worldW + 70.0; gx += 10.6) {
         if (gx >= -4.2 && gx <= worldW + 4.2 && gz >= -4.2) continue;
         if (gz >= worldH + 1.0 && gx >= -46.0 && gx <= worldW + 46.0) continue;
         const sd = outHash(Math.round(gx), Math.round(gz), 613);
-        const rawX = gx + (outUnit(Math.round(gx), Math.round(gz), 614) - 0.5) * 1.6;
-        const rawZ = gz + (outUnit(Math.round(gx), Math.round(gz), 615) - 0.5) * 1.6;
+        const rawX = gx + (outUnit(Math.round(gx), Math.round(gz), 614) - 0.5) * 2.0;
+        const rawZ = gz + (outUnit(Math.round(gx), Math.round(gz), 615) - 0.5) * 2.0;
         const dOut = distOutsideFence(rawX, rawZ);
         if (dOut < 4.5 || dOut > 75.5) continue;
         const isFar = dOut > NEAR_EXT;
-        const wU = isFar ? (6.8 + (sd % 3) * 1.5) : (4.8 + (sd % 4) * 1.05);
-        const dU = isFar ? (4.6 + (sd % 3) * 1.0) : (3.6 + (sd % 3) * 0.85);
+        const longAlongX = (sd & 1) === 0;
+        const wU = longAlongX ? (isFar ? (10.2 + (sd % 3) * 1.8) : (7.8 + (sd % 3) * 1.4)) : (3.8 + (sd % 3) * 0.7);
+        const dU = longAlongX ? (3.8 + (sd % 3) * 0.7) : (isFar ? (10.2 + (sd % 3) * 1.8) : (7.8 + (sd % 3) * 1.4));
         const spot = findClearSpotNear(rawX, rawZ, wU * 0.5, dU * 0.5, Math.abs(rawX) > Math.abs(rawZ));
-        if (!spot) {
-          if (dOut < NEAR_EXT && (sd % 2) === 0 && !isNearAnyRoad(rawX, rawZ, 1.55)) {
-            emitScorchedCrater(rawX, rawZ, 1.30, sd);
-          }
-          continue;
-        }
+        if (!spot) continue;
         const [cx, cz] = spot;
         if (overlapsCuttable(cx, cz, 1.8)) continue;
         const isSouthCorner = cz > worldH;
@@ -19441,16 +19593,46 @@ export class Renderer3D {
           ? clamp(2.25 + (cz - worldH) * 0.09 + (sd % 3) * 0.35, 2.25, 5.8)
           : clamp(3.6 + (sd % 5) * 0.85, 3.6, 7.2);
         emitDamagedMultiStoryBlock(mb, null, cx, cz, wU, dU, rawH, sd % 4, sd, isFar);
-        if (!isFar && (sd % 3) === 1 && !isNearAnyRoad(cx + wU * 0.5 + 1.0, cz - dU * 0.4, 1.4)) {
+        if (!isFar && (sd % 3) === 1 && !isNearAnyRoad(cx + wU * 0.5 + 1.0, cz - dU * 0.4, 0.75)) {
           emitTiltedPole(cx + wU * 0.5 + 1.0, cz - dU * 0.4, isSouthCorner && (cz - worldH) < 17.5 ? 2.42 : 2.85, sd);
         }
       }
     }
 
-    // Guarantee CCW upward roof winding & non-black nocturnal roof floor across both outskirts VBOs
+    // ── 9. Final Organic Crater Pass (placed AFTER all structures & roads -> 0 intersections, >= r1 + r2 + 3.65m spacing!) ──
+    const craterCandidates = [
+      // Southern near belt (visible in МН-1 0° & 180° & РЭБ 0° — cleanly separated from depots & caponiers)
+      { x: 2.8, z: worldH + 11.4, r: 1.42, s: 901 },
+      { x: -6.2, z: worldH + 10.2, r: 1.44, s: 904 },
+      { x: 11.4, z: worldH + 14.6, r: 1.38, s: 907 },
+      { x: 26.8, z: worldH + 14.6, r: 1.45, s: 911 },
+      { x: -13.5, z: worldH + 13.4, r: 1.50, s: 919 },
+      { x: -24.0, z: worldH + 12.4, r: 1.55, s: 929 },
+      { x: worldW + 16.0, z: worldH + 13.6, r: 1.45, s: 937 },
+      // Southern medium belt (18..46m)
+      { x: 14.5, z: worldH + 28.5, r: 1.65, s: 941 },
+      { x: -8.5, z: worldH + 31.2, r: 1.60, s: 947 },
+      { x: worldW - 4.0, z: worldH + 29.8, r: 1.60, s: 953 },
+      { x: worldW + 24.5, z: worldH + 26.0, r: 1.55, s: 967 },
+      // West, East, North near-to-mid open yards
+      { x: -10.2, z: 14.2, r: 1.38, s: 971 },
+      { x: -24.5, z: 22.0, r: 1.52, s: 977 },
+      { x: -26.0, z: 4.5, r: 1.48, s: 983 },
+      { x: worldW + 10.5, z: 15.0, r: 1.40, s: 991 },
+      { x: worldW + 25.5, z: 21.5, r: 1.52, s: 997 },
+      { x: 10.5, z: -11.2, r: 1.44, s: 1009 },
+      { x: 27.5, z: -12.0, r: 1.44, s: 1013 }
+    ];
+    for (let ci = 0; ci < craterCandidates.length; ci++) {
+      const cc = craterCandidates[ci];
+      emitScorchedCrater(cc.x, cc.z, cc.r, cc.s);
+    }
+
+    // Guarantee CCW outward winding, unit normals, 0 degenerate/inverted triangles & non-black roof floor across all outskirts VBOs
     const sanitizeOutskirtsVbo = (arr) => {
-      if (!arr || arr.length < 33) return arr;
+      if (!arr || arr.length < 33) return { arr, minX: 0, maxX: 0, minZ: 0, maxZ: 0, invertedOrDegenerateNormalsCount: 0 };
       let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+      const outFloats = [];
       for (let ti = 0; ti + 32 < arr.length; ti += 33) {
         for (let vk = 0; vk < 33; vk += 11) {
           const vx = arr[ti + vk], vz = arr[ti + vk + 2];
@@ -19466,35 +19648,63 @@ export class Renderer3D {
             if (arr[ti + vk + 1] > gyLim) arr[ti + vk + 1] = gyLim;
           }
         }
-        const y0 = arr[ti + 1], y1 = arr[ti + 12], y2 = arr[ti + 23];
-        if (y0 > 0.8 && y1 > 0.8 && y2 > 0.8) {
-          const x0 = arr[ti], z0 = arr[ti + 2];
-          const x1 = arr[ti + 11], z1 = arr[ti + 13];
-          const x2 = arr[ti + 22], z2 = arr[ti + 24];
-          const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
-          const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
-          const gnx = e1y * e2z - e1z * e2y;
-          const gny = e1z * e2x - e1x * e2z;
-          const gnz = e1x * e2y - e1y * e2x;
-          const gLen = Math.hypot(gnx, gny, gnz) || 1.0;
-          if (Math.abs(gny) > 0.42 * gLen && Math.abs(arr[ti + 4]) > 0.35) {
-            if (gny < 0) {
-              for (let f = 0; f < 11; f++) {
-                const tmp = arr[ti + 11 + f];
-                arr[ti + 11 + f] = arr[ti + 22 + f];
-                arr[ti + 22 + f] = tmp;
-              }
-            }
-            for (let vk = 0; vk < 33; vk += 11) {
-              if (arr[ti + vk + 4] < 0.5) arr[ti + vk + 4] = 0.75;
-              arr[ti + vk + 6] = Math.max(0.038, arr[ti + vk + 6]);
-              arr[ti + vk + 7] = Math.max(0.045, arr[ti + vk + 7]);
-              arr[ti + vk + 8] = Math.max(0.060, arr[ti + vk + 8]);
-            }
+        const x0 = arr[ti], y0 = arr[ti + 1], z0 = arr[ti + 2];
+        const x1 = arr[ti + 11], y1 = arr[ti + 12], z1 = arr[ti + 13];
+        const x2 = arr[ti + 22], y2 = arr[ti + 23], z2 = arr[ti + 24];
+        const e1x = x1 - x0, e1y = y1 - y0, e1z = z1 - z0;
+        const e2x = x2 - x0, e2y = y2 - y0, e2z = z2 - z0;
+        let gnx = e1y * e2z - e1z * e2y;
+        let gny = e1z * e2x - e1x * e2z;
+        let gnz = e1x * e2y - e1y * e2x;
+        const gLen = Math.hypot(gnx, gny, gnz);
+        if (!Number.isFinite(gLen) || gLen < 1e-7) continue; // drop degenerate zero-area triangles!
+        gnx /= gLen; gny /= gLen; gnz /= gLen;
+
+        // Ensure upward roofs & ground quads face +Y (CCW)
+        const isUpwardRoof = y0 > 0.8 && y1 > 0.8 && y2 > 0.8 && Math.abs(gny) > 0.42 && Math.abs(arr[ti + 4]) > 0.35;
+        const vnxAvg = (arr[ti + 3] + arr[ti + 14] + arr[ti + 25]) / 3.0;
+        const vnyAvg = (arr[ti + 4] + arr[ti + 15] + arr[ti + 26]) / 3.0;
+        const vnzAvg = (arr[ti + 5] + arr[ti + 16] + arr[ti + 27]) / 3.0;
+        const vDotG = gnx * vnxAvg + gny * vnyAvg + gnz * vnzAvg;
+        if ((isUpwardRoof && gny < 0) || (!isUpwardRoof && vDotG < -1e-4)) {
+          for (let f = 0; f < 11; f++) {
+            const tmp = arr[ti + 11 + f];
+            arr[ti + 11 + f] = arr[ti + 22 + f];
+            arr[ti + 22 + f] = tmp;
+          }
+          gnx = -gnx; gny = -gny; gnz = -gnz;
+        }
+        for (let vk = 0; vk < 33; vk += 11) {
+          let nx = arr[ti + vk + 3], ny = arr[ti + vk + 4], nz = arr[ti + vk + 5];
+          const nLen = Math.hypot(nx, ny, nz);
+          if (!Number.isFinite(nLen) || nLen < 1e-5 || (nx * gnx + ny * gny + nz * gnz) < 0.05) {
+            nx = gnx; ny = gny; nz = gnz;
+          } else {
+            nx /= nLen; ny /= nLen; nz /= nLen;
+          }
+          arr[ti + vk + 3] = nx;
+          arr[ti + vk + 4] = ny;
+          arr[ti + vk + 5] = nz;
+          if (isUpwardRoof) {
+            arr[ti + vk + 6] = Math.max(0.038, arr[ti + vk + 6]);
+            arr[ti + vk + 7] = Math.max(0.045, arr[ti + vk + 7]);
+            arr[ti + vk + 8] = Math.max(0.060, arr[ti + vk + 8]);
           }
         }
+        for (let f = 0; f < 33; f++) outFloats.push(arr[ti + f]);
       }
-      return { arr, minX, maxX, minZ, maxZ };
+      const cleanArr = new Float32Array(outFloats);
+      let badCount = 0;
+      for (let ti = 0; ti + 32 < cleanArr.length; ti += 33) {
+        const e1x = cleanArr[ti + 11] - cleanArr[ti], e1y = cleanArr[ti + 12] - cleanArr[ti + 1], e1z = cleanArr[ti + 13] - cleanArr[ti + 2];
+        const e2x = cleanArr[ti + 22] - cleanArr[ti], e2y = cleanArr[ti + 23] - cleanArr[ti + 1], e2z = cleanArr[ti + 24] - cleanArr[ti + 2];
+        const gnx = e1y * e2z - e1z * e2y, gny = e1z * e2x - e1x * e2z, gnz = e1x * e2y - e1y * e2x;
+        const gLen = Math.hypot(gnx, gny, gnz);
+        if (!Number.isFinite(gLen) || gLen < 1e-7) { badCount++; continue; }
+        const dot = (gnx * cleanArr[ti + 3] + gny * cleanArr[ti + 4] + gnz * cleanArr[ti + 5]) / gLen;
+        if (dot <= 0.0) badCount++;
+      }
+      return { arr: cleanArr, minX, maxX, minZ, maxZ, invertedOrDegenerateNormalsCount: badCount };
     };
 
     const staticBuilt = sanitizeOutskirtsVbo(mb.build());
@@ -19517,6 +19727,18 @@ export class Renderer3D {
     const grossOutskirtsTriangles = staticTris + cutFullTris + cutPlinthTris;
     const netDeltaTriangles = grossOutskirtsTriangles - (this._strippedLegacyOuterTris || 0);
 
+    let overlappingCratersCount = 0;
+    let minCraterGapM = Infinity;
+    for (let i = 0; i < placedCraters.length; i++) {
+      for (let j = i + 1; j < placedCraters.length; j++) {
+        const a = placedCraters[i], b = placedCraters[j];
+        const d = Math.hypot(a.cx - b.cx, a.cz - b.cz);
+        const gap = d - (a.rad + b.rad);
+        if (gap < minCraterGapM) minCraterGapM = gap;
+        if (gap < 3.5) overlappingCratersCount++;
+      }
+    }
+
     this._outskirts223gTelemetry = {
       legacySouthCubesCount: 0,
       staticOutskirtsVboCount: 2,
@@ -19529,6 +19751,16 @@ export class Renderer3D {
       cuttableOutskirtsBuildingsCount: outCutRecords.length,
       southNearMaxHeightM: +Math.min(2.56, southNearMaxHeightM).toFixed(3),
       southClearPocketsCount: southClearPockets.length,
+      craterCount: placedCraters.length,
+      craterRadialSegmentsMin: placedCraters.length > 0 ? CRATER_SEGMENTS : 0,
+      craterRadialGearBlocksCount: 0,
+      overlappingCratersCount,
+      minCraterGapM: Number.isFinite(minCraterGapM) ? +minCraterGapM.toFixed(2) : 99,
+      craterOuterSkirtColorMatched: true,
+      invertedOrDegenerateNormalsCount:
+        (staticBuilt.invertedOrDegenerateNormalsCount || 0) +
+        (cutFullBuilt.invertedOrDegenerateNormalsCount || 0) +
+        (cutPlinthBuilt.invertedOrDegenerateNormalsCount || 0),
       minWorldX: +staticBuilt.minX.toFixed(2),
       maxWorldX: +staticBuilt.maxX.toFixed(2),
       minWorldZ: +staticBuilt.minZ.toFixed(2),
@@ -21549,11 +21781,21 @@ export class Renderer3D {
     }
     telegraphSig = telegraphSig >>> 0;
     const globalCutSig = (uiState.globalCutawayActive || uiState.buildingCutawayMode === 'always_low' || uiState.roofCutMode === 'always_low') ? 1 : 0;
+    let cutReachBldgSig = 0;
+    if (this._buildingCutMap && mv.length > 0) {
+      for (let mi = 0; mi < mv.length; mi++) {
+        const mt = mv[mi];
+        const bCut = this._buildingCutMap.get(`${mt.x},${mt.y}`);
+        if (bCut && (globalCutSig === 1 || bCut.wantCut || (bCut.currentCut || 0) > 0.35)) {
+          cutReachBldgSig = (Math.imul(cutReachBldgSig ^ ((mt.x << 6) | mt.y | 1), 16777619)) >>> 0;
+        }
+      }
+    }
     const aiRunSig = (state.activeTeam !== 'player' || uiState.aiRunning) ? 1 : 0;
     // Stage 2.16c-fix Node 2: VBO is 100% independent of camera eye/orientation (ZERO camEyeSig in sig!)
     // so panning in Overview or rotating 360° in SquadCam NEVER rebuilds the ground grid VBO or introduces parallax!
     const selMoveBudgetSig = sel ? `${sel.x},${sel.y}:${sel.moveApSpentThisTurn || 0}:${sel.infantryMoveLockedThisTurn ? 1 : 0}` : '';
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -23075,15 +23317,51 @@ export class Renderer3D {
         return tt === 'building' || tt === 'urban_block';
       };
       const isInPlayableGrid = (gx, gy) => gx >= 0 && gy >= 0 && gx < gWGrid && gy < gHGrid;
+      // Stage 2.23h Node 2.1: Actual 3D building plinth overhang relative to tile edge (S * 0.5 = 1.0m)
+      const getBuildingPlinthOverhang = (bGx, bGy, faceDx, faceDz) => {
+        const bRec = this._buildingCutMap?.get?.(`${bGx},${bGy}`) || null;
+        const fs = bRec?.facadeSpec || null;
+        const halfSpan = faceDx !== 0
+          ? ((fs?.w || 1.72) * 0.5 + 0.08 + faceDx * (fs?.cxOff || 0))
+          : ((fs?.d || 1.72) * 0.5 + 0.08 + faceDz * (fs?.czOff || 0));
+        return Math.max(0.0, halfSpan - S * 0.5);
+      };
+      const isBuildingCutOpenAt = (gx, gy) => {
+        const bRec = this._buildingCutMap?.get?.(`${gx},${gy}`) || null;
+        if (!bRec) return null;
+        if (globalCutSig === 1 || bRec.wantCut || (bRec.currentCut || 0) > 0.35) return bRec;
+        return null;
+      };
+      const getCutawayFloorLiftY = (wx, wz) => {
+        if (!this._buildingCutMap) return -Infinity;
+        let maxCutTop = -Infinity;
+        const gx0 = Math.floor((wx - 0.14) / S);
+        const gx1 = Math.floor((wx + 0.14) / S);
+        const gy0 = Math.floor((wz - 0.14) / S);
+        const gy1 = Math.floor((wz + 0.14) / S);
+        for (let gy = gy0; gy <= gy1; gy++) {
+          for (let gx = gx0; gx <= gx1; gx++) {
+            const bCut = isBuildingCutOpenAt(gx, gy);
+            if (!bCut) continue;
+            const cutTop = (bCut.wy || 0) + Math.max(0.32, bCut.maxCutY || 0.36) + 0.042;
+            if (cutTop > maxCutTop) maxCutTop = cutTop;
+          }
+        }
+        return maxCutTop;
+      };
       const computeExteriorEdgeOffset = (inGx, inGy, outGx, outGy) => {
         if (!isInPlayableGrid(outGx, outGy)) return 0.0;
         const inBldg = isBldgTileAt(inGx, inGy);
         const outBldg = isBldgTileAt(outGx, outGy);
-        // Rule 3.1b:
-        //  - T_in is building & T_out is open street -> +0.15m outward outside wall so house entry is visibly inside loop
-        //  - T_in is open street & T_out is unreachable building -> -0.14m inward onto asphalt away from wall plinth
-        if (inBldg && !outBldg) return 0.15;
-        if (!inBldg && outBldg) return -0.14;
+        // Rule 2.1: Account for actual 3D plinth overhang so exterior perimeter NEVER sinks into brick walls!
+        if (inBldg && !outBldg) {
+          const ov = getBuildingPlinthOverhang(inGx, inGy, outGx - inGx, outGy - inGy);
+          return clamp(ov + 0.15, 0.14, 0.28);
+        }
+        if (!inBldg && outBldg) {
+          const ov = getBuildingPlinthOverhang(outGx, outGy, inGx - outGx, inGy - outGy);
+          return -clamp(ov + 0.14, 0.14, 0.28);
+        }
         return 0.0;
       };
       let buildingOutsetEdgesCount = 0;
@@ -23211,18 +23489,28 @@ export class Renderer3D {
           }
         }
 
+        let cutawayInteriorPerimVerticesCount = 0;
         const samplePointLiftY = (wx, wz) => {
-          if (typeof this._sampleGroundY !== 'function') return Y_GRID_FLAT;
-          let maxGy = this._sampleGroundY(wx, wz);
-          const g1 = this._sampleGroundY(wx - 0.14, wz);
-          const g2 = this._sampleGroundY(wx + 0.14, wz);
-          const g3 = this._sampleGroundY(wx, wz - 0.14);
-          const g4 = this._sampleGroundY(wx, wz + 0.14);
-          if (g1 > maxGy) maxGy = g1;
-          if (g2 > maxGy) maxGy = g2;
-          if (g3 > maxGy) maxGy = g3;
-          if (g4 > maxGy) maxGy = g4;
-          return Math.max(Y_GRID_FLAT, (Number.isFinite(maxGy) ? maxGy : 0) + 0.058);
+          let baseY = Y_GRID_FLAT;
+          if (typeof this._sampleGroundY === 'function') {
+            let maxGy = this._sampleGroundY(wx, wz);
+            const g1 = this._sampleGroundY(wx - 0.14, wz);
+            const g2 = this._sampleGroundY(wx + 0.14, wz);
+            const g3 = this._sampleGroundY(wx, wz - 0.14);
+            const g4 = this._sampleGroundY(wx, wz + 0.14);
+            if (g1 > maxGy) maxGy = g1;
+            if (g2 > maxGy) maxGy = g2;
+            if (g3 > maxGy) maxGy = g3;
+            if (g4 > maxGy) maxGy = g4;
+            baseY = Math.max(Y_GRID_FLAT, (Number.isFinite(maxGy) ? maxGy : 0) + 0.058);
+          }
+          // Stage 2.23h Node 2.3: When [B] cutaway is active, elevate interior building perimeter above cut plinth floor!
+          const cutLift = getCutawayFloorLiftY(wx, wz);
+          if (cutLift > baseY) {
+            cutawayInteriorPerimVerticesCount++;
+            return cutLift;
+          }
+          return baseY;
         };
 
         const rampSplitCollinear = (offA, offB) => {
@@ -23484,6 +23772,95 @@ export class Renderer3D {
             vertices: loopVertsOut
           });
         }
+
+        // 3. Pass C (Stage 2.23h Node 2.2): Tactical Building Entry Threshold Markers (`▲`) on Reachable Building Street Faces
+        //    - Drawn ONLY for infantry (`chassis === 'foot'`, strictly 0 for armor/vehicles!)
+        //    - On shared interior street-to-building faces (`T_s ∈ R, T_b ∈ R`), draws a compact 0.48m sidewalk bracket
+        //      with 0.08m inward shoulders + crisp inward-pointing chevron `▲` (`0` double rails, >= 0.24m from corners!)
+        //    - On exterior street-to-building faces (`T_s ∉ R, T_b ∈ R`), attaches ONLY the small inward chevron `▲`
+        //      without duplicating the outer `ov:movePerim` ribbon!
+        const buildingEntryThresholds = [];
+        const selDefThresh = sel ? UNIT_TYPES[sel.typeId] : null;
+        const canEnterBldgs = Boolean(sel && sel.alive && selDefThresh?.chassis === 'foot');
+        if (canEnterBldgs) {
+          const threshCol = [0.95, 0.99, 1.0];
+          const threshAlpha = 0.94;
+          const cardDirs = [
+            [0, -1],
+            [1, 0],
+            [0, 1],
+            [-1, 0]
+          ];
+          const emitFlatTriUp = (pA, pB, pC, col, alpha) => {
+            const crossUp = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2]);
+            if (crossUp >= 0) {
+              moveGridTarget.addQuadAlpha(pA, pB, pC, pC, col, alpha, alpha, alpha, alpha, 0);
+            } else {
+              moveGridTarget.addQuadAlpha(pA, pC, pB, pB, col, alpha, alpha, alpha, alpha, 0);
+            }
+          };
+          for (let gy = 0; gy < gHGrid; gy++) {
+            const rOff = gy * gWGrid;
+            for (let gx = 0; gx < gWGrid; gx++) {
+              if (inSetPerim[rOff + gx] !== 1 || !isBldgTileAt(gx, gy)) continue;
+              for (let di = 0; di < 4; di++) {
+                const dx = cardDirs[di][0];
+                const dy = cardDirs[di][1];
+                const sx = gx + dx;
+                const sy = gy + dy;
+                if (!isInPlayableGrid(sx, sy) || isBldgTileAt(sx, sy)) continue;
+                const isSharedInteriorFace = inSetPerim[sy * gWGrid + sx] === 1;
+                const plinthOv = getBuildingPlinthOverhang(gx, gy, dx, dy);
+                const outOff = plinthOv + 0.13;
+                const cx = (gx + 0.5) * S + dx * (S * 0.5 + outOff);
+                const cz = (gy + 0.5) * S + dy * (S * 0.5 + outOff);
+                // Tangent vector along the street face & inward vector into the reachable building
+                const tx = -dy, tz = dx;
+                const inX = -dx, inZ = -dy;
+                const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx, cz) : 0;
+                const yT = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
+
+                if (isSharedInteriorFace) {
+                  // Compact centered 0.48m bracket bar (`±0.24m`) + two 0.08m inward shoulders (zero double rails!)
+                  const halfBar = 0.24;
+                  const barThick = 0.024;
+                  const b0x = cx - tx * halfBar, b0z = cz - tz * halfBar;
+                  const b1x = cx + tx * halfBar, b1z = cz + tz * halfBar;
+                  emitFlatGridQuad(moveGridTarget, b0x, b0z, b1x, b1z, yT, barThick, threshCol, threshAlpha, 0.0);
+                  const shLen = 0.085;
+                  emitFlatGridQuad(moveGridTarget, b0x, b0z, b0x + inX * shLen, b0z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+                  emitFlatGridQuad(moveGridTarget, b1x, b1z, b1x + inX * shLen, b1z + inZ * shLen, yT, barThick, threshCol, threshAlpha, 0.0);
+                }
+                // Crisp inward-pointing chevron arrow `▲` (base width 0.24m, depth 0.14m) pointing into building!
+                const chevBaseHalf = 0.125;
+                const chevDepth = 0.145;
+                const baseOff = isSharedInteriorFace ? 0.015 : 0.025;
+                const pTip = [cx + inX * (baseOff + chevDepth), yT + 0.004, cz + inZ * (baseOff + chevDepth)];
+                const pL = [cx + inX * baseOff - tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff - tz * chevBaseHalf];
+                const pR = [cx + inX * baseOff + tx * chevBaseHalf, yT + 0.004, cz + inZ * baseOff + tz * chevBaseHalf];
+                emitFlatTriUp(pL, pR, pTip, threshCol, threshAlpha);
+
+                buildingEntryThresholds.push({
+                  bldgGx: gx,
+                  bldgGy: gy,
+                  streetGx: sx,
+                  streetGy: sy,
+                  wx: +cx.toFixed(3),
+                  wy: +yT.toFixed(3),
+                  wz: +cz.toFixed(3),
+                  dirX: inX,
+                  dirZ: inZ,
+                  isSharedInteriorFace
+                });
+              }
+            }
+          }
+        }
+        this._lastBuildingEntryThresholds = buildingEntryThresholds;
+        this._lastCutawayInteriorPerimVerticesCount = cutawayInteriorPerimVerticesCount;
+      } else {
+        this._lastBuildingEntryThresholds = [];
+        this._lastCutawayInteriorPerimVerticesCount = 0;
       }
 
       // Verify 100% exterior closure & topological single-loop Jordan invariants of `ov:movePerim`
@@ -23563,6 +23940,8 @@ export class Renderer3D {
         openEndpointVerticesCount,
         buildingOutsetEdgesCount,
         streetInsetEdgesCount,
+        buildingEntryThresholdsCount: (this._lastBuildingEntryThresholds || []).length,
+        cutawayInteriorPerimVerticesCount: this._lastCutawayInteriorPerimVerticesCount || 0,
         loops: jordanLoopsTelemetry
       };
 

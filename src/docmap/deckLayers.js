@@ -18,7 +18,7 @@ import {
   TripsLayer,
   MaskExtension,
   PathStyleExtension
-} from '../../vendor/deckgl/deckgl-maplibre.bundle.mjs?v=223g';
+} from '../../vendor/deckgl/deckgl-maplibre.bundle.mjs?v=223h';
 
 export { MapLibreOverlay };
 
