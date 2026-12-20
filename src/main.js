@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223j';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223j';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223k';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223k';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223j';
+} from './core/config.js?v=223k';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223j';
-import { MapEngine } from './core/map.js?v=223j';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223j';
-import { CombatSystem } from './core/combat.js?v=223j';
-import { AIController } from './core/ai.js?v=223j';
-import { Renderer } from './view/renderer.js?v=223j';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223j';
-import { soundEngine } from './view/sound.js?v=223j';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223j';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223j';
-import { damageTracker } from './view/damageModel.js?v=223j';
+} from './core/state.js?v=223k';
+import { MapEngine } from './core/map.js?v=223k';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223k';
+import { CombatSystem } from './core/combat.js?v=223k';
+import { AIController } from './core/ai.js?v=223k';
+import { Renderer } from './view/renderer.js?v=223k';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223k';
+import { soundEngine } from './view/sound.js?v=223k';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223k';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223k';
+import { damageTracker } from './view/damageModel.js?v=223k';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223j';
-import { hangar3d } from './view/hangar3d.js?v=223j';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223j';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223j';
+} from './view/metaProgression.js?v=223k';
+import { hangar3d } from './view/hangar3d.js?v=223k';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223k';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223k';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223j';
+} from './ui/interactionRules.js?v=223k';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223j';
+} from './ui/hommLoopHud.js?v=223k';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223j';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223j';
+} from './ui/tacticalPickups.js?v=223k';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223k';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223j';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223j';
+} from './ui/tacticalDirector.js?v=223k';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223k';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223j';
+} from './view/demoDirector.js?v=223k';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223j';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223j';
+} from './view/storage.js?v=223k';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223k';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223j';
+} from './data/bakhmutPolygon.js?v=223k';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -5996,7 +5996,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223j')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223k')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -8199,8 +8199,9 @@ export class GameLoop {
     this.aiRunning = true;
     this.uiState.aiRunning = true;
     const wasSquadCamBeforeTurn = this.isSquadCamActive();
-    // Stage 2.23i Node 2.2: If player ended turn inside SquadCam, smoothly exit into tactical Overview (yaw=0°, dist=22.4m)
-    // and sync #hud6a-cam-mode-btn to `ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ` immediately (~240ms)!
+    // Stage 2.23l Node 2.2: Immediately cancel any active turn-end pullback / old smooth overview glide
+    // and ensure tactical Overview starts at >= 22.4m (yaw=0°) when zoomed in or exiting SquadCam!
+    this.renderer?.renderer3d?.cancelSmoothOverviewGlide?.();
     if (wasSquadCamBeforeTurn) {
       this.exitSquadCam(false, { silent: true });
       const camExit3d = this.renderer?.renderer3d?.camera;
@@ -8209,9 +8210,18 @@ export class GameLoop {
         camExit3d.goalDistance = 22.4;
       }
       this.ui?.updateHud?.(this.state, this.uiState);
+    } else {
+      const camOv3d = this.renderer?.renderer3d?.camera;
+      if (camOv3d) {
+        if ((camOv3d.distance ?? 22.4) < 21.5 || (camOv3d.goalDistance ?? 22.4) < 21.5) {
+          camOv3d.goalDistance = 22.4;
+        }
+        camOv3d.goalYaw = 0;
+      }
     }
     this._lastEnemyTurnTelemetry = {
       turn: this.state?.turn || 1,
+      currentAiPhase: 0,
       exitedSquadCamToOverview: wasSquadCamBeforeTurn,
       actions: [],
       fowCameraPanCount: 0,
@@ -8432,12 +8442,16 @@ export class GameLoop {
                   killed: Boolean(dmgEv?.killed || (tgtDir && (!tgtDir.alive || tgtDir.hp <= 0))),
                   onFire: () => {
                     const r3dS = this.renderer?.renderer3d;
+                    if (this._lastEnemyTurnTelemetry) {
+                      this._lastEnemyTurnTelemetry.currentAiPhase = act.aiPhase ?? 1;
+                    }
                     if (r3dS?.projectTileToScreen && this._lastEnemyTurnTelemetry) {
                       const spT = r3dS.projectTileToScreen(this.state, act.toX, act.toY, 0.35);
                       if (spT && spT.visible) {
                         const vw = r3dS.viewW || 1920;
                         const vh = r3dS.viewH || 1080;
                         this._lastEnemyTurnTelemetry.strikeScreenSamples.push({
+                          aiPhase: act.aiPhase ?? 1,
                           attackerUid: actUnit.uid,
                           targetUid: tgtDir?.uid ?? null,
                           targetTypeId: tgtDir?.typeId ?? null,
@@ -8476,6 +8490,9 @@ export class GameLoop {
                 this.ui.updateHud(this.state, this.uiState);
               } else {
                 let calmMoveCamAnchor = null;
+                if (this._lastEnemyTurnTelemetry) {
+                  this._lastEnemyTurnTelemetry.currentAiPhase = act.aiPhase ?? (act.type === 'fire' || act.type === 'hq' ? 1 : 2);
+                }
                 if (isVisibleToPlayer && fx !== undefined && fy !== undefined) {
                   // Stage 2.23k Node 3: Strict split between narrow combat strike centering (`[0.38..0.62] x [0.36..0.62]`)
                   // and wide calm maneuver hold (`[0.24..0.76] x [0.24..0.74]`) with 0 per-step camera drift!
@@ -8507,11 +8524,13 @@ export class GameLoop {
                   let needsPan = !isInStrikeCenterFrame(camX, camY);
                   if (act.type === 'fire') {
                     if (shooterTileVis && act.fromX != null && act.fromY != null && act.toX != null && act.toY != null) {
-                      const spanTiles = Math.hypot(act.fromX - act.toX, act.fromY - act.toY);
-                      if (spanTiles <= 7.5) {
-                        camX = act.fromX * 0.42 + act.toX * 0.58;
-                        camY = act.fromY * 0.42 + act.toY * 0.58;
-                      }
+                      // Stage 2.23l Node 2.2: Clamp offset from targetPos to <= 3.8m (1.9 tiles) so attacked squad stays centered!
+                      const offX = (act.fromX - act.toX) * 0.42;
+                      const offY = (act.fromY - act.toY) * 0.42;
+                      const offLenT = Math.hypot(offX, offY);
+                      const scaleT = offLenT > 1.9 ? (1.9 / offLenT) : 1.0;
+                      camX = act.toX + offX * scaleT;
+                      camY = act.toY + offY * scaleT;
                     }
                     needsPan = !isInStrikeCenterFrame(camX, camY) || !isInStrikeCenterFrame(act.toX ?? camX, act.toY ?? camY);
                   } else if (act.type === 'move') {
@@ -8545,7 +8564,9 @@ export class GameLoop {
                   }
                   if (needsPan && !this.isSquadCamActive()) {
                     if (cam3dBeforeTurn) {
-                      cam3dBeforeTurn.goalDistance = Math.max(19.5, Math.min(23.5, Number(cam3dBeforeTurn.goalDistance) || 22.4));
+                      const curD = Number(cam3dBeforeTurn.goalDistance) || 22.4;
+                      cam3dBeforeTurn.goalDistance = curD < 21.5 ? 22.4 : Math.max(21.5, Math.min(23.5, curD));
+                      cam3dBeforeTurn.goalYaw = 0;
                     }
                     if (act.type === 'move' && actUnit && act.fromX != null && act.toX != null && !act._marchAlreadyStarted) {
                       const mvPathEarly = Array.isArray(act.path) && act.path.length >= 2
@@ -8576,6 +8597,7 @@ export class GameLoop {
                     const pT = projectNorm(act.toX ?? fx, act.toY ?? fy);
                     if (pT) {
                       this._lastEnemyTurnTelemetry.strikeScreenSamples.push({
+                        aiPhase: act.aiPhase ?? 1,
                         attackerUid: actUnit?.uid ?? null,
                         targetUid: null,
                         toX: act.toX ?? fx,
