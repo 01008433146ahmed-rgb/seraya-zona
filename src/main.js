@@ -1959,7 +1959,18 @@ export class GameLoop {
       this.ui?.clearSquadCamFocusPulse?.();
       this.ui?.setSquadCamVignette?.(false, false);
     }
-    this.renderer?.renderer3d?.startTurnEndCentralPullback?.(cur, 620);
+    // Stage 2.23g Node 3.2: Decouple turn-end central pullback from left-flank ШТ-1 and lock onto exact symmetric
+    // sector center over the main avenue & HQ (targetX = 21.0m, targetZ = 20.0m, yaw = 0°, dist = 22.40m).
+    const worldW = Math.max(8, cur.width || 21) * 2.0;
+    const worldH = Math.max(8, cur.height || 18) * 2.0;
+    const symTargetX = cur.scenarioId === 'bakhmut' ? 21.0 : (worldW * 0.5);
+    const symTargetZ = cur.scenarioId === 'bakhmut' ? 20.0 : (worldH * 0.5);
+    this.renderer?.renderer3d?.startTurnEndCentralPullback?.(cur, 620, {
+      targetX: symTargetX,
+      targetZ: symTargetZ,
+      yaw: 0,
+      dist: 22.40
+    });
     // Stage 2.23f Node 3.3: Refresh HUD AFTER clearing squadCamActive & starting pullback so #hud6a-cam-mode-btn
     // immediately syncs from "ОБЗОР СЕКТОРА / НАЗАД К КАРТЕ" -> "ВИД ОТ ОТРЯДА / ПОГРУЖЕНИЕ"!
     this.ui?.invalidateHud6aCache?.();
@@ -2024,6 +2035,10 @@ export class GameLoop {
 
     const orig = getUnitById(cur, req.originUnitId);
     const origConsumed = Boolean(!orig || !orig.alive || (orig.hp || 0) <= 0);
+    if (this._areAllPlayerSquadsExhausted(cur)) {
+      this._triggerTurnEndCentralPullbackIfAllDone(cur);
+      return;
+    }
     if (cur.selectedUnitId !== req.originUnitId && !(cur.selectedUnitId == null && origConsumed)) return;
 
     // Strict turn-exhausted gate: switch ONLY if unit is expended/dead OR truly exhausted
@@ -2452,6 +2467,11 @@ export class GameLoop {
   _resolveAdviceAwareTile(sx, sy, isHover = false) {
     const s = this.state;
     if (!s || !this.renderer) return null;
+    // Stage 2.23g Node 2.1: Complete mouse/hover/click isolation for non-playable 76m outskirts beyond the PO-2 fence!
+    const r3dIso = this.renderer.renderer3d;
+    if (this.uiState?.graphicsMode !== '2d' && r3dIso?.available && r3dIso.isScreenPointOutsidePlayableSector?.(s, sx, sy)) {
+      return null;
+    }
     const actMode = s.activeActionMode || 'normal';
     const isGroundAreaMode =
       actMode === 'hq_satellite' ||
@@ -3342,10 +3362,33 @@ export class GameLoop {
     } else {
       const r3d = this.renderer?.renderer3d;
       if (r3d?.camera) {
+        const cam = r3d.camera;
         const qStep = Math.PI * 0.5;
-        const curQ = Math.round((r3d.camera.goalYaw || 0) / qStep);
-        r3d.camera.goalYaw = (curQ + step) * qStep;
-        r3d.camera._manualInputFrames = 14;
+        const prevGoalYaw = Number.isFinite(cam.goalYaw) ? cam.goalYaw : (cam.yaw || 0);
+        const curQ = Math.round(prevGoalYaw / qStep);
+        const nextGoalYaw = (curQ + step) * qStep;
+        cam.goalYaw = nextGoalYaw;
+        // Stage 2.23g Node 2.2: Rotate any forward HUD-framing offset around the selected squad so the squad
+        // stays dead-center horizontally (`|xNorm - 0.50| === 0.000`) across all 4 cardinal angles (0°, 90°, 180°, 270°)!
+        const selU = this.state ? getSelectedUnit(this.state) : null;
+        if (
+          selU &&
+          selU.alive &&
+          selU.team === 'player' &&
+          !r3d._overviewManualPanned &&
+          !this._turnEndPullbackDone
+        ) {
+          const uWx = (selU.x + 0.5) * 2.0;
+          const uWz = (selU.y + 0.5) * 2.0;
+          const dx0 = (Number.isFinite(cam.goalX) ? cam.goalX : cam.targetX) - uWx;
+          const dz0 = (Number.isFinite(cam.goalZ) ? cam.goalZ : cam.targetZ) - uWz;
+          if (Math.hypot(dx0, dz0) <= 3.6) {
+            const fwdBias = -(dx0 * Math.sin(prevGoalYaw) + dz0 * Math.cos(prevGoalYaw));
+            cam.goalX = uWx - Math.sin(nextGoalYaw) * fwdBias;
+            cam.goalZ = uWz - Math.cos(nextGoalYaw) * fwdBias;
+          }
+        }
+        cam._manualInputFrames = 14;
         if (this.state?.scenarioId === 'bakhmut') {
           r3d._clampBakhmutOverviewBounds?.(this.state, r3d.viewW || 1920, r3d.viewH || 1080, false);
         }
@@ -7231,7 +7274,10 @@ export class GameLoop {
     }
     this._recomputeHighlights();
     const switchedSelUnit = Boolean(u && u.uid !== prevSelId);
-    if (u && !opts?.noCamera && !this.isSquadCamActive()) {
+    const blockBgPanAfterTurnEnd = Boolean(
+      this._turnEndPullbackDone && (opts?.fromTactSync || opts?.fromAutoSwitch || opts?.fromGuide)
+    );
+    if (u && !opts?.noCamera && !blockBgPanAfterTurnEnd && !this.isSquadCamActive()) {
       const useSoftFocus = Boolean(opts?.softFocus && !opts?.forceCenter);
       if (opts?.forceCenter || opts?.fromAutoSwitch) {
         this.panToUnitWithRadius(u, [], false, { forceCenter: true });
