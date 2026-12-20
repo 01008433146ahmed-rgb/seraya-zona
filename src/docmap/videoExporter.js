@@ -15,7 +15,7 @@ import {
   BufferTarget,
   CanvasSource,
   QUALITY_HIGH
-} from '../../vendor/mediabunny/mediabunny.min.mjs?v=223f';
+} from '../../vendor/mediabunny/mediabunny.min.mjs?v=223g';
 
 function waitMapRender(map) {
   return new Promise((resolve) => {
