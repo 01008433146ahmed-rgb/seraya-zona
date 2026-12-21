@@ -10,8 +10,8 @@
 //   warhead, violent simultaneous rear backblast & booster streak!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223t';
-import { registerUnit } from './registry.js?v=223t';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223u';
+import { registerUnit } from './registry.js?v=223u';
 import {
   makeBeveledPlate,
   makeLathe,
@@ -20,7 +20,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223t';
+} from '../scene/geomUtils.js?v=223u';
 
 export function createEngineerUnit(materials, ctx) {
   const group = new THREE.Group();
