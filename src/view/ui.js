@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224b';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=224b';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224b';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224b';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224b';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224b';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224b';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224c';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=224c';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224c';
+import { isPassiveUntouchedEw } from '../core/units.js?v=224c';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224c';
+import { titleDiorama3d } from './titleDiorama3d.js?v=224c';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224c';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=224b';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224b';
+} from '../ui/tacticalDirector.js?v=224c';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224c';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=224b';
+} from '../ui/battleBriefingGuide.js?v=224c';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224b';
+} from './damageModel.js?v=224c';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224b';
+} from '../core/config.js?v=224c';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224b';
-import { UnitManager } from '../core/units.js?v=224b';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224b';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224b';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224b';
-import { drawUnitThumbnail } from './renderer.js?v=224b';
+} from '../core/state.js?v=224c';
+import { UnitManager } from '../core/units.js?v=224c';
+import { hasLos, getReachableTiles } from '../core/map.js?v=224c';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224c';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224c';
+import { drawUnitThumbnail } from './renderer.js?v=224c';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224b';
+} from './glossary.js?v=224c';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224b';
+} from './metaProgression.js?v=224c';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -5843,11 +5843,7 @@ export class UIManager {
             topEl.className = 'hud6a-bp-top';
             const csEl = document.createElement('span');
             csEl.className = 'hud6a-bp-cs';
-            const apIndEl = document.createElement('span');
-            apIndEl.className = 'hud6a-bp-ap-dot';
-            apIndEl.setAttribute('aria-hidden', 'true');
             topEl.appendChild(csEl);
-            topEl.appendChild(apIndEl);
             const bpArtEl = document.createElement('span');
             bpArtEl.className = 'hud6a-bp-art';
             bpArtEl.setAttribute('aria-hidden', 'true');
@@ -5879,10 +5875,10 @@ export class UIManager {
             freshBtn.appendChild(fiberBadgeEl);
             freshBtn.appendChild(deadStampEl);
             freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, apIndEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
+            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, apIndEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -5921,8 +5917,6 @@ export class UIManager {
             if (fiberBadgeEl.className !== wantFiberCls) fiberBadgeEl.className = wantFiberCls;
             if (fiberBadgeEl.textContent !== wantFiberTxt) fiberBadgeEl.textContent = wantFiberTxt;
           }
-          const wantApCls = `hud6a-bp-ap-dot${isZeroAp ? ' is-empty' : (isDefending ? ' is-def' : '')}`;
-          if (apIndEl.className !== wantApCls) apIndEl.className = wantApCls;
           if (rec.lastBpKey !== wantBpKey) {
             rec.lastBpKey = wantBpKey;
             bpImgEl.src = getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);

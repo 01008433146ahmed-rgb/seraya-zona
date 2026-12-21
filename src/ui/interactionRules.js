@@ -8,10 +8,10 @@
 // Pure presentation/UI helper layer (ZERO edits to src/core/).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { GAME_CONSTANTS, getUnitType } from '../core/config.js?v=224b';
-import { getTile, getUnitAt, getUnitById, getAliveUnits, isInBounds } from '../core/state.js?v=224b';
-import { MapEngine } from '../core/map.js?v=224b';
-import { CombatSystem } from '../core/combat.js?v=224b';
+import { GAME_CONSTANTS, getUnitType } from '../core/config.js?v=224c';
+import { getTile, getUnitAt, getUnitById, getAliveUnits, isInBounds } from '../core/state.js?v=224c';
+import { MapEngine } from '../core/map.js?v=224c';
+import { CombatSystem } from '../core/combat.js?v=224c';
 
 export function getReconCastRange(state, unit) {
   if (!unit) return 0;
