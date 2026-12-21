@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223m';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223m';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223m';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223m';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223m';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223m';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223n';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223n';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223n';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223n';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223n';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223n';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223m';
-import { ShaderSuite3D } from './shaders3d.js?v=223m';
-import { TextureSuite3D } from './textures3d.js?v=223m';
-import { VfxSystem3D } from './vfx3d.js?v=223m';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223m';
+} from './math3d.js?v=223n';
+import { ShaderSuite3D } from './shaders3d.js?v=223n';
+import { TextureSuite3D } from './textures3d.js?v=223n';
+import { VfxSystem3D } from './vfx3d.js?v=223n';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223n';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223m';
-import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223m';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223m';
-import { soundEngine } from '../sound.js?v=223m';
+} from './terrain3dMeshes.js?v=223n';
+import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223n';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223n';
+import { soundEngine } from '../sound.js?v=223n';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223m';
+} from '../squadStoryMove.js?v=223n';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -19139,7 +19139,7 @@ export class Renderer3D {
       }
     };
 
-    // Dense regular grid of recessed dark window openings on every floor + rare muted warm/amber lit windows (3-6%) in `prop:outerLitWindows`
+    // Dense regular grid of recessed dark window openings on every floor + natural residential clusters (13-18% density) in `prop:outerLitWindows`
     const emitSovietWindowGridOnBox = (targetMb, litTargetMb, bx, baseY, bz, w, bodyH, d, floors, colsX, colsZ, seed, withRecessFrame = true) => {
       const voidC = tintOut(palWinVoid, bx, bz, 0.014);
       const glassC = tintOut(palWinGlass, bx, bz, 0.018);
@@ -19148,8 +19148,15 @@ export class Renderer3D {
       const usableH = Math.max(0.9, bodyH - plinthTop - 0.14);
       const floorStep = usableH / Math.max(1, floors);
       const winH = clamp(floorStep * 0.50, 0.38, 0.60);
-      const vigLit = lerp(0.62, 0.96, clamp((vignetteAt(bx, bz) - 0.24) / 0.56, 0, 1));
+      const vigLit = lerp(0.68, 1.00, clamp((vignetteAt(bx, bz) - 0.20) / 0.58, 0, 1));
       const isStrictlyOutsidePlayable = (wx, wz) => (wx < -0.25 || wx > worldW + 0.25 || wz < -0.25 || wz > worldH + 0.25);
+      // Warm night residential palette: deep amber, soft tungsten, dusty curtain-orange, muted sodium
+      const richWarmTones = [
+        [0.95, 0.60, 0.22],
+        [0.98, 0.74, 0.34],
+        [0.82, 0.46, 0.18],
+        [0.90, 0.66, 0.28]
+      ];
 
       const emitFaceGrid = (face, faceCoordRecess, faceCoordPane, spanLen, centerAlong, nCols, faceSalt) => {
         if (nCols < 1 || spanLen < 1.8) return;
@@ -19157,11 +19164,20 @@ export class Renderer3D {
         const effSpan = Math.max(0.8, spanLen - margin * 2);
         const stepU = effSpan / nCols;
         const hw = clamp(stepU * 0.52, 0.19, 0.31);
+        // Camera-facing facades in Overview & flank sweeps: +Z ('S') on N/W/E buildings, +X ('E') on W, -X ('W') on E, -Z ('N') on S
+        const isCameraFacingFace =
+          (bz < 0 && face === 'S') ||
+          (bx < 0 && (face === 'E' || face === 'S')) ||
+          (bx > worldW && (face === 'W' || face === 'S')) ||
+          (bz > worldH && face === 'N');
+        const baseLitThresh = isCameraFacingFace ? 31 : 16; // ~15.5-17.5% global with apartment pairing
+
         for (let f = 0; f < floors; f++) {
           const wy = baseY + plinthTop + (f + 0.52) * floorStep;
           const y0 = wy - winH * 0.5;
           const y1 = wy + winH * 0.5;
           if (y1 > baseY + bodyH - 0.12) continue;
+          let prevLitToneIdx = -1;
           for (let c = 0; c < nCols; c++) {
             const uMid = centerAlong - effSpan * 0.5 + (c + 0.5) * stepU;
             const u0 = uMid - hw;
@@ -19171,22 +19187,23 @@ export class Renderer3D {
             }
             const wxSample = (face === 'N' || face === 'S') ? uMid : faceCoordPane;
             const wzSample = (face === 'N' || face === 'S') ? faceCoordPane : uMid;
-            const canLight = Boolean(litTargetMb && y0 >= 0.44 && isStrictlyOutsidePlayable(wxSample, wzSample));
+            const isDamagedTopCorner = floors >= 3 && f === floors - 1 && (c === 0 || c === nCols - 1);
+            const canLight = Boolean(litTargetMb && !isDamagedTopCorner && y0 >= 0.44 && isStrictlyOutsidePlayable(wxSample, wzSample));
             const wHash = outHash((seed * 31 + f * 17 + c * 13) | 0, Math.round(uMid * 4 + wy * 4), faceSalt);
             if (litTargetMb) outerCandidateWindowsCount++;
-            const isInwardVisibleFace =
-              (bx < 0 && face === 'E') ||
-              (bx > worldW && face === 'W') ||
-              (bz < 0 && face === 'S') ||
-              (bz > worldH && face === 'N');
-            const litThresh = isInwardVisibleFace ? 13 : 6; // Global average ~4.5% (squarely inside 3..6%)
-            if (canLight && (wHash % 200) < litThresh) {
-              const tone = warmWindowTones[(wHash >>> 8) % warmWindowTones.length];
-              const litCol = [tone[0] * vigLit, tone[1] * vigLit, tone[2] * vigLit];
-              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.004 : -0.004), u0, u1, y0, y1, litCol, 0.22, 0.12);
+            const primaryLit = canLight && (wHash % 200) < baseLitThresh;
+            const pairedLit = !primaryLit && canLight && prevLitToneIdx >= 0 && ((wHash >>> 12) % 100) < 26;
+            if (primaryLit || pairedLit) {
+              const toneIdx = pairedLit ? prevLitToneIdx : ((wHash >>> 8) % richWarmTones.length);
+              const tone = richWarmTones[toneIdx];
+              const roomDim = pairedLit ? 0.88 : (0.86 + ((wHash >>> 16) % 5) * 0.045);
+              const litCol = [tone[0] * vigLit * roomDim, tone[1] * vigLit * roomDim, tone[2] * vigLit * roomDim];
+              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.004 : -0.004), u0, u1, y0, y1, litCol, 0.22, 0.14);
               outerLitWindowsCount++;
+              prevLitToneIdx = pairedLit ? -1 : toneIdx; // Limit clusters to 1-2 adjacent apartment windows
               if (!isStrictlyOutsidePlayable(wxSample, wzSample)) playableZoneLitWindowsCount++;
             } else {
+              prevLitToneIdx = -1;
               const darkC = ((wHash >>> 4) % 3 === 0) ? voidC : glassC;
               const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.04 : 0.20;
               emitWallPaneQuad(targetMb, face, faceCoordPane, u0, u1, y0, y1, darkC, darkSpec, 0.0);
@@ -19195,10 +19212,14 @@ export class Renderer3D {
         }
       };
 
-      emitFaceGrid('N', bz - d * 0.5 - 0.014, bz - d * 0.5 - 0.024, w, bx, colsX, 701);
-      emitFaceGrid('S', bz + d * 0.5 + 0.014, bz + d * 0.5 + 0.024, w, bx, colsX, 709);
-      emitFaceGrid('W', bx - w * 0.5 - 0.014, bx - w * 0.5 - 0.024, d, bz, colsZ, 719);
-      emitFaceGrid('E', bx + w * 0.5 + 0.014, bx + w * 0.5 + 0.024, d, bz, colsZ, 727);
+      const skipFarBackN = !withRecessFrame && bz < -8.0;
+      const skipFarBackS = !withRecessFrame && bz > worldH + 8.0;
+      const skipFarBackW = !withRecessFrame && bx < -8.0;
+      const skipFarBackE = !withRecessFrame && bx > worldW + 8.0;
+      if (!skipFarBackN) emitFaceGrid('N', bz - d * 0.5 - 0.014, bz - d * 0.5 - 0.024, w, bx, colsX, 701);
+      if (!skipFarBackS) emitFaceGrid('S', bz + d * 0.5 + 0.014, bz + d * 0.5 + 0.024, w, bx, colsX, 709);
+      if (!skipFarBackW) emitFaceGrid('W', bx - w * 0.5 - 0.014, bx - w * 0.5 - 0.024, d, bz, colsZ, 719);
+      if (!skipFarBackE) emitFaceGrid('E', bx + w * 0.5 + 0.014, bx + w * 0.5 + 0.024, d, bz, colsZ, 727);
     };
 
     // Half-ruined 1-story brick warehouse / garage cooperative (straight, L-shaped, or U-shaped; STRICTLY <= 2.55m!)
@@ -19385,9 +19406,10 @@ export class Renderer3D {
         }
       }
 
-      // Dense regular recessed dark window grid on all 4 facades + 3-6% muted warm/amber lit windows
-      const colsX = clamp(Math.round((w - 0.52) / 0.96), 3, 11);
-      const colsZ = clamp(Math.round((d - 0.52) / 0.96), 3, 11);
+      // Dense regular recessed dark window grid on all 4 facades + 13-18% warm lit windows
+      const winPitch = (dOut > 15.0 && !plinthTargetMb) ? 1.38 : 0.96;
+      const colsX = clamp(Math.round((w - 0.52) / winPitch), 3, 11);
+      const colsZ = clamp(Math.round((d - 0.52) / winPitch), 3, 11);
       emitSovietWindowGridOnBox(
         targetMb,
         isIndustrialClerestory ? null : litTargetMb,
@@ -19401,7 +19423,7 @@ export class Renderer3D {
         colsX,
         colsZ,
         seed,
-        dOut <= 28.0 || Boolean(plinthTargetMb)
+        Boolean(plinthTargetMb)
       );
 
       if (isIndustrialClerestory) {
@@ -19484,7 +19506,7 @@ export class Renderer3D {
           const wingFloors = Math.max(2, floors - 1);
           targetMb.addBox(lCx, gy + wingH * 0.5, lCz, lw, wingH, ld, wallAltC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
           targetMb.addBox(lCx, gy + wingH + 0.11, lCz, lw + 0.08, 0.22, ld + 0.08, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-          emitSovietWindowGridOnBox(targetMb, litTargetMb, lCx, gy, lCz, lw, wingH, ld, wingFloors, 2, 3, seed ^ 97, dOut <= 28.0);
+          emitSovietWindowGridOnBox(targetMb, litTargetMb, lCx, gy, lCz, lw, wingH, ld, wingFloors, 2, 3, seed ^ 97, Boolean(plinthTargetMb));
         }
       }
     };
@@ -19564,11 +19586,36 @@ export class Renderer3D {
       mb.addCylinder(subX + 0.10, subGy + 0.56, subZ + 1.45, 0.48, 0.48, 0.54, 'x', 8, tintOut(colRustIron, subX, subZ, 0.040), { rotY: 0.35, spec: 0.16, heat: 0.01 });
       mb.addCylinder(subX - 0.85, subGy + 0.48, subZ + 1.55, 0.42, 0.42, 0.48, 'z', 8, tintOut(palBrickAsh, subX, subZ, 0.044), { rotY: -0.22, spec: 0.14, heat: 0.01 });
       if (southNearMaxHeightM < 2.15) southNearMaxHeightM = 2.15;
-      // Breached concrete perimeter wall sections & collapsed panel along SE compound edge
+      // Stage 2.23o Node 3: Volumetric L-shaped ruined substation compound wall with rhythmic concrete pilasters (0.40x0.40m),
+      // breached gap with fallen concrete slab + debris mound, and low dark-brick control booth (h <= 2.18m, 0 thin cardboard slabs!)
       const fGy = outerGroundY(worldW + 6.8, worldH + 7.2);
-      registerStructure(worldW + 6.8, worldH + 7.2, 0.4, 2.4);
-      mb.addBox(worldW + 6.8, fGy + 0.72, worldH + 7.2, 0.26, 1.45, 4.6, tintOut(colFbs, worldW + 6.8, worldH + 7.2, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
-      mb.addBox(worldW + 7.2, fGy + 0.24, worldH + 11.1, 1.45, 0.18, 2.4, tintOut(palConcPanel, worldW + 7.2, worldH + 11.1, 0.048), { noBottom: true, rotZ: -0.26, rotY: 0.18, spec: 0.15, heat: 0.01 });
+      const yardWallC = tintOut(palConcDark, worldW + 6.8, worldH + 7.2, 0.036);
+      const yardPillarC = tintOut(palPanelSlate, worldW + 6.8, worldH + 7.2, 0.034);
+      const yardRoofC = tintOut(palRoofTar, worldW + 6.4, worldH + 11.2, 0.036);
+      const yardBrickC = tintOut(palBrickSoot, worldW + 6.4, worldH + 11.2, 0.036);
+      const yardRubbleC = tintOut(palBrickAsh, worldW + 6.8, worldH + 10.4, 0.038);
+      registerStructure(worldW + 6.6, worldH + 8.6, 1.8, 3.6);
+      // North L-return wall (1.85m bay) + corner pilaster + East sectional wall (2 bays with 3 rhythmic 0.42x0.42m pilasters)
+      mb.addBox(worldW + 5.85, fGy + 0.68, worldH + 5.75, 1.90, 1.36, 0.36, yardWallC, { topCol: yardPillarC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 4.92, fGy + 0.76, worldH + 5.75, 0.42, 1.52, 0.42, yardPillarC, { topCol: yardRoofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.80, fGy + 0.78, worldH + 5.75, 0.44, 1.56, 0.44, yardPillarC, { topCol: yardRoofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.80, fGy + 0.68, worldH + 6.75, 0.36, 1.36, 1.80, yardWallC, { topCol: yardPillarC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.80, fGy + 0.76, worldH + 7.72, 0.42, 1.52, 0.42, yardPillarC, { topCol: yardRoofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.80, fGy + 0.56, worldH + 8.62, 0.36, 1.12, 1.65, yardWallC, { topCol: yardRubbleC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.80, fGy + 0.64, worldH + 9.48, 0.42, 1.28, 0.42, yardPillarC, { topCol: yardRubbleC, noBottom: true, spec: 0.15, heat: 0.01 });
+      // Breach gap with fallen concrete fence panel & broken-brick debris scree on ground
+      mb.addBox(worldW + 7.25, fGy + 0.22, worldH + 10.55, 1.38, 0.22, 1.95, yardWallC, { noBottom: true, rotZ: -0.22, rotY: 0.24, spec: 0.15, heat: 0.01 });
+      mb.addBox(worldW + 6.75, fGy + 0.24, worldH + 10.25, 1.55, 0.48, 1.65, yardRubbleC, { noBottom: true, taperTopX: 0.44, taperTopZ: 0.44, rotY: -0.18, spec: 0.12, heat: 0.01 });
+      // Low dark-brick substation control booth (`диспетчерская будка`, h = 2.12m <= 2.40m, 0 lit windows)
+      const boothX = worldW + 5.75;
+      const boothZ = worldH + 12.15;
+      const boothGy = outerGroundY(boothX, boothZ);
+      mb.addBox(boothX, boothGy + 0.12, boothZ, 2.74, 0.26, 2.24, yardWallC, { noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(boothX, boothGy + 1.02, boothZ, 2.58, 1.96, 2.08, yardBrickC, { topCol: yardRoofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      mb.addBox(boothX, boothGy + 2.06, boothZ, 2.72, 0.14, 2.22, yardPillarC, { topCol: yardRoofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      emitWallPaneQuad(mb, 'N', boothZ - 1.06, boothX - 0.88, boothX - 0.18, boothGy + 0.10, boothGy + 1.48, tintOut(palWinVoid, boothX, boothZ, 0.014));
+      emitWallPaneQuad(mb, 'N', boothZ - 1.06, boothX + 0.18, boothX + 0.92, boothGy + 0.92, boothGy + 1.56, tintOut(palWinVoid, boothX, boothZ, 0.014));
+      if (southNearMaxHeightM < 2.16) southNearMaxHeightM = 2.16;
       // Earth-bermed revetment & concrete PK slab pile on east side of SE motor pool
       emitArtilleryCaponier(worldW + 11.2, worldH + 9.4, -0.28, 823);
       emitBurntCisternOrSlab(worldW + 10.6, worldH + 13.8, 1, 0.42);
@@ -19647,8 +19694,16 @@ export class Renderer3D {
           mb.addCylinder(jx + wI * 0.35, gyB + 6.18, jz + dI * 0.35, 0.42, 0.42, 0.28, 'y', 8, tintOut(palBrickSoot, jx, jz, 0.036), { spec: 0.14, heat: 0.01 });
         }
         if (!isFar && (sd % 2) === 0) {
-          const fy = outerGroundY(jx, jz - dI * 0.5 - 1.05);
-          mb.addBox(jx, fy + 0.72, jz - dI * 0.5 - 1.05, wI * 0.86, 1.48, 0.18, tintOut(palConcDark, jx, jz, 0.042), { noBottom: true, spec: 0.15, heat: 0.01 });
+          // Volumetric buttressed industrial compound wall (0.36m thick + 0.42x0.42m pilasters, 0 thin cardboard slabs!)
+          const wallLen = Math.min(5.2, wI * 0.72);
+          const wzF = jz - dI * 0.5 - 1.05;
+          const fy = outerGroundY(jx, wzF);
+          const fWallC = tintOut(palConcDark, jx, wzF, 0.038);
+          const fPilC = tintOut(palPanelSlate, jx, wzF, 0.036);
+          mb.addBox(jx, fy + 0.70, wzF, wallLen, 1.40, 0.36, fWallC, { topCol: fPilC, noBottom: true, spec: 0.15, heat: 0.01 });
+          for (const pxOff of [-wallLen * 0.5, 0, wallLen * 0.5]) {
+            mb.addBox(jx + pxOff, fy + 0.76, wzF, 0.42, 1.52, 0.42, fPilC, { noBottom: true, spec: 0.15, heat: 0.01 });
+          }
         }
       }
     }
@@ -20031,6 +20086,7 @@ export class Renderer3D {
     this._outskirts223gTelemetry = {
       legacySouthCubesCount: 0,
       peakedGableOutskirtsCutBuildingsCount: 0,
+      thinFreestandingSlabsCount: 0,
       outerLitWindowsCount,
       outerLitWindowsTrisCount: outerLitWindowsTris,
       outerLitRatioPct: litRatioPct,
@@ -24265,7 +24321,10 @@ export class Renderer3D {
       }
       const existingPerimEntry = this.cache?._map?.get('ov:movePerim');
       if (existingPerimEntry) existingPerimEntry.count = 0;
+      const existingGridEntry = this.cache?._map?.get('terrain:grid');
+      if (existingGridEntry) existingGridEntry.count = 0;
       this._lastMoveGridVertsSnapshot = new Float32Array(0);
+      this._lastTerrainGridVertsSnapshot = new Float32Array(0);
       this._overlayMovePerimEmpty = true;
       reusedMovePerimVbo = true;
     }
@@ -32261,11 +32320,14 @@ export class Renderer3D {
       gl.drawArrays(gl.TRIANGLES, 0, g.buf.count);
     }
 
-    // 5b-bis. Draw Static HQ Dugout (`hq_bunker`): writes `0x00` on depth-pass so HQ bunker/berm NEVER occludes `ov:movePerim` or `terrain:grid`!
+    // 5b-bis. Stage 2.23o Node 1.2: Draw Static HQ Dugout (`hq_bunker`) writing bit `0x02` (`UNIT_OCCLUDER`) on depth-pass:
+    // - `terrain:grid` draws where `(stencil & 0x03) === 0` -> 0 grey grid lines leak across HQ blue tarp/sandbag roof!
+    // - Overview `ov:movePerim` draws where `(stencil & 0x01) === 0` -> 100% unbroken white south border behind HQ!
+    // - SquadCam `ov:movePerim` draws where `(stencil & 0x03) === 0` -> massive HQ bunker naturally occludes ground lines behind it!
     if (hasHardwareStencil) {
       gl.enable(gl.STENCIL_TEST);
       gl.stencilMask(0xFF);
-      gl.stencilFunc(gl.ALWAYS, 0x00, 0xFF);
+      gl.stencilFunc(gl.ALWAYS, 0x02, 0xFF);
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     }
     let anyStaticStructDrawn = false;
@@ -36248,8 +36310,14 @@ export class Renderer3D {
     const selTileSig = (isSquadCam && sel && sel.alive) ? (((sel.y & 255) << 8) | (sel.x & 255)) : -1;
     const topoSeq = this._activePerimTopologySeq || 0;
 
+    const hasActivePerim = Boolean(
+      this._hasActivePerimUnitEdges &&
+      (this._activeMovePerimLoopsCount || 0) > 0 &&
+      this._activePerimGridW === gW &&
+      this._activePerimGridH === gH
+    );
     const prevState = this._flatLinesLastCamState;
-    if (prevState && !forceNow && !this._flatLinesForceRefresh && this.cache._map.has('terrain:grid')) {
+    if (prevState && !forceNow && !this._flatLinesForceRefresh && (this.cache._map.has('terrain:grid') || !hasActivePerim)) {
       const dCam = Math.hypot(ex - prevState.ex, ey - prevState.ey, ez - prevState.ez);
       const dotFwd = fwdX * prevState.fwdX + fwdY * prevState.fwdY + fwdZ * prevState.fwdZ;
       if (
@@ -36304,12 +36372,6 @@ export class Renderer3D {
     const kGridHwZ = this._flatKnotGridHwZ;
     const kGridAlpha = this._flatKnotGridAlpha;
 
-    const hasActivePerim = Boolean(
-      this._hasActivePerimUnitEdges &&
-      (this._activeMovePerimLoopsCount || 0) > 0 &&
-      this._activePerimGridW === gW &&
-      this._activePerimGridH === gH
-    );
     const inSetMask = hasActivePerim ? this._activeInSetPerimMask : null;
     const perimEdgeMask = hasActivePerim ? this._activePerimUnitEdgeMask : null;
 
@@ -36333,39 +36395,8 @@ export class Renderer3D {
         kPerimHwZ[ki] = clamp(0.5 * 2.6 * pxWorld / foreZ, 0.036, maxPerimHalf);
         kGridHwX[ki] = clamp(0.5 * 1.95 * pxWorld / foreX, 0.024, maxGridHalf);
         kGridHwZ[ki] = clamp(0.5 * 1.95 * pxWorld / foreZ, 0.024, maxGridHalf);
-
-        if (isSquadCam) {
-          let minTileDist = 999.0;
-          if (inSetMask) {
-            for (let gy = 0; gy < gH; gy++) {
-              const rM = gy * gW;
-              for (let gx = 0; gx < gW; gx++) {
-                if (inSetMask[rM + gx] !== 1) continue;
-                const dtx = kx < gx ? (gx - kx) : (kx > gx + 1 ? (kx - (gx + 1)) : 0);
-                const dtz = kz < gy ? (gy - kz) : (kz > gy + 1 ? (kz - (gy + 1)) : 0);
-                const d = Math.hypot(dtx, dtz);
-                if (d < minTileDist) {
-                  minTileDist = d;
-                  if (d <= 0.0) break;
-                }
-              }
-              if (minTileDist <= 0.0) break;
-            }
-            kGridAlpha[ki] = minTileDist <= 0.001
-              ? 0.36
-              : (0.32 * clamp(1.0 - minTileDist / 1.5, 0.0, 1.0));
-          } else if (sel && sel.alive) {
-            const dtx = kx < sel.x ? (sel.x - kx) : (kx > sel.x + 1 ? (kx - (sel.x + 1)) : 0);
-            const dtz = kz < sel.y ? (sel.y - kz) : (kz > sel.y + 1 ? (kz - (sel.y + 1)) : 0);
-            const d = Math.hypot(dtx, dtz);
-            kGridAlpha[ki] = 0.34 * clamp(1.0 - d / 2.2, 0.0, 1.0);
-          } else {
-            kGridAlpha[ki] = 0.0;
-          }
-        } else {
-          // Overview: calm crisp tactical street grid all the way to the farthest northern city blocks
-          kGridAlpha[ki] = clamp(0.28 + 0.08 * clamp((dist3D - 20.0) / 22.0, 0.0, 1.0), 0.28, 0.36);
-        }
+        // Stage 2.23o Node 1.1: `terrain:grid` draws strictly inside active `inSetPerim` (0 outside tails in Overview & SquadCam!)
+        kGridAlpha[ki] = hasActivePerim ? 0.36 : 0.0;
       }
     }
 
@@ -36457,7 +36488,7 @@ export class Renderer3D {
     this._lastMoveGridVertsSnapshot = pBuf.subarray(0, wpPerim);
     this._overlayMovePerimEmpty = wpPerim <= 0;
 
-    // ── 2) Update `terrain:grid` Dynamic VBO on constant `Y_FLAT_GRID` across `[0..worldW] x [0..worldH]` ──
+    // ── 2) Stage 2.23o Node 1.1: Update `terrain:grid` Dynamic VBO strictly INSIDE active `inSetPerim` (`A ∈ inSetPerim && B ∈ inSetPerim`) ──
     const totalUnitEdges = gW * (gH + 1) + (gW + 1) * gH;
     const baseVertOff = gW * (gH + 1);
     if (!this._scratchGridActiveMask || this._scratchGridActiveMask.length < totalUnitEdges) {
@@ -36473,6 +36504,12 @@ export class Renderer3D {
     const gBuf = this._flatGridCpuBuf;
     let wpGrid = 0;
 
+    if (!hasActivePerim || !inSetMask) {
+      this._uploadDynamicCacheSubData('terrain:grid', gBuf, 0);
+      this._lastTerrainGridVertsSnapshot = gBuf.subarray(0, 0);
+      return;
+    }
+
     const isUncutBldgAt = (cx, cy) => {
       if (globalCutSig === 1) return false;
       if (cx < 0 || cy < 0 || cx >= gW || cy >= gH) return false;
@@ -36484,48 +36521,35 @@ export class Renderer3D {
       return state.grid?.[cy]?.[cx]?.type === 'water';
     };
 
-    // Determine active `terrain:grid` unit edges (skip internal uncut-building seams, water-water seams, and active `ov:movePerim` edges!)
-    for (let vz = 0; vz <= gH; vz++) {
+    // Emit internal grey cell divider ONLY when BOTH adjacent cells belong to active `inSetPerim` (`A ∈ inSetPerim && B ∈ inSetPerim`, 0 outside segments!)
+    for (let vz = 1; vz < gH; vz++) {
+      const rN = (vz - 1) * gW;
+      const rS = vz * gW;
       for (let gx = 0; gx < gW; gx++) {
+        if (inSetMask[rN + gx] !== 1 || inSetMask[rS + gx] !== 1) continue;
         const eIdx = vz * gW + gx;
         if (perimEdgeMask && perimEdgeMask[eIdx] === 1) continue;
-        const nIn = vz > 0;
-        const sIn = vz < gH;
-        const nBldg = nIn && isUncutBldgAt(gx, vz - 1);
-        const sBldg = sIn && isUncutBldgAt(gx, vz);
-        if ((nIn ? nBldg : true) && (sIn ? sBldg : true)) continue;
-        const nWat = nIn && isWaterAt(gx, vz - 1);
-        const sWat = sIn && isWaterAt(gx, vz);
-        if ((nIn ? nWat : true) && (sIn ? sWat : true)) continue;
-        const k0 = vz * (gW + 1) + gx;
-        const k1 = k0 + 1;
-        if (kGridAlpha[k0] <= 0.003 && kGridAlpha[k1] <= 0.003) continue;
+        if (isUncutBldgAt(gx, vz - 1) && isUncutBldgAt(gx, vz)) continue;
+        if (isWaterAt(gx, vz - 1) && isWaterAt(gx, vz)) continue;
         gridMask[eIdx] = 1;
       }
     }
     for (let gy = 0; gy < gH; gy++) {
-      for (let vx = 0; vx <= gW; vx++) {
+      const rM = gy * gW;
+      for (let vx = 1; vx < gW; vx++) {
+        if (inSetMask[rM + (vx - 1)] !== 1 || inSetMask[rM + vx] !== 1) continue;
         const eIdx = baseVertOff + gy * (gW + 1) + vx;
         if (perimEdgeMask && perimEdgeMask[eIdx] === 1) continue;
-        const wIn = vx > 0;
-        const eIn = vx < gW;
-        const wBldg = wIn && isUncutBldgAt(vx - 1, gy);
-        const eBldg = eIn && isUncutBldgAt(vx, gy);
-        if ((wIn ? wBldg : true) && (eIn ? eBldg : true)) continue;
-        const wWat = wIn && isWaterAt(vx - 1, gy);
-        const eWat = eIn && isWaterAt(vx, gy);
-        if ((wIn ? wWat : true) && (eIn ? eWat : true)) continue;
-        const k0 = gy * (gW + 1) + vx;
-        const k1 = (gy + 1) * (gW + 1) + vx;
-        if (kGridAlpha[k0] <= 0.003 && kGridAlpha[k1] <= 0.003) continue;
+        if (isUncutBldgAt(vx - 1, gy) && isUncutBldgAt(vx, gy)) continue;
+        if (isWaterAt(vx - 1, gy) && isWaterAt(vx, gy)) continue;
         gridMask[eIdx] = 1;
       }
     }
 
     const gCr = 144 / 255, gCg = 162 / 255, gCb = 186 / 255;
 
-    // Emit horizontal `terrain:grid` unit quads (extending L-corners by hwX where vertical grid meets end, trimming against perpendicular `ov:movePerim`)
-    for (let vz = 0; vz <= gH; vz++) {
+    // Emit horizontal inner `terrain:grid` dividers (trimmed strictly at `ov:movePerim` boundary centerline, 0 protrusion outside white perimeter!)
+    for (let vz = 1; vz < gH; vz++) {
       const zC = vz * S;
       for (let gx = 0; gx < gW; gx++) {
         const eIdx = vz * gW + gx;
@@ -36534,17 +36558,12 @@ export class Renderer3D {
         const k1 = k0 + 1;
         const hw0 = kGridHwZ[k0];
         const hw1 = kGridHwZ[k1];
-        const isInnerReach = Boolean(
-          inSetMask && vz > 0 && vz < gH &&
-          inSetMask[(vz - 1) * gW + gx] === 1 &&
-          inSetMask[vz * gW + gx] === 1
-        );
-        const a0 = isInnerReach ? 0.36 : kGridAlpha[k0];
-        const a1 = isInnerReach ? 0.36 : kGridAlpha[k1];
+        const a0 = 0.36;
+        const a1 = 0.36;
 
         let x0 = gx * S;
         let x1 = (gx + 1) * S;
-        // Left endpoint `(gx, vz)`: trim if meeting vertical `ov:movePerim`, or close L-corner if no left horiz edge & has vertical grid edge
+        // Left endpoint `(gx, vz)`: trim cleanly inside vertical `ov:movePerim` at T-junction (never protrude past `gx * S`!)
         const perimVertL = Boolean(
           perimEdgeMask && (
             (vz > 0 && perimEdgeMask[baseVertOff + (vz - 1) * (gW + 1) + gx] === 1) ||
@@ -36554,7 +36573,7 @@ export class Renderer3D {
         const hasLeftHz = gx > 0 && gridMask[vz * gW + (gx - 1)] === 1;
         const hasVertGridL = (vz > 0 && gridMask[baseVertOff + (vz - 1) * (gW + 1) + gx] === 1) ||
                              (vz < gH && gridMask[baseVertOff + vz * (gW + 1) + gx] === 1);
-        if (perimVertL) x0 += kPerimHwX[k0] * 0.85;
+        if (perimVertL) x0 += kPerimHwX[k0] * 0.45;
         else if (!hasLeftHz && hasVertGridL) x0 -= kGridHwX[k0];
 
         // Right endpoint `(gx + 1, vz)`
@@ -36567,7 +36586,7 @@ export class Renderer3D {
         const hasRightHz = gx + 1 < gW && gridMask[vz * gW + (gx + 1)] === 1;
         const hasVertGridR = (vz > 0 && gridMask[baseVertOff + (vz - 1) * (gW + 1) + (gx + 1)] === 1) ||
                              (vz < gH && gridMask[baseVertOff + vz * (gW + 1) + (gx + 1)] === 1);
-        if (perimVertR) x1 -= kPerimHwX[k1] * 0.85;
+        if (perimVertR) x1 -= kPerimHwX[k1] * 0.45;
         else if (!hasRightHz && hasVertGridR) x1 += kGridHwX[k1];
 
         if (x1 - x0 <= 0.04) continue;
@@ -36583,9 +36602,9 @@ export class Renderer3D {
       }
     }
 
-    // Emit vertical `terrain:grid` unit quads (butt-joining flush against horizontal `terrain:grid` & `ov:movePerim` ribbons so 0 crossing double-alpha!)
+    // Emit vertical inner `terrain:grid` dividers (butt-joining flush against horizontal `terrain:grid` & trimmed cleanly at `ov:movePerim` T-junctions!)
     for (let gy = 0; gy < gH; gy++) {
-      for (let vx = 0; vx <= gW; vx++) {
+      for (let vx = 1; vx < gW; vx++) {
         const eIdx = baseVertOff + gy * (gW + 1) + vx;
         if (gridMask[eIdx] !== 1) continue;
         const xC = vx * S;
@@ -36593,13 +36612,8 @@ export class Renderer3D {
         const k1 = (gy + 1) * (gW + 1) + vx;
         const hw0 = kGridHwX[k0];
         const hw1 = kGridHwX[k1];
-        const isInnerReach = Boolean(
-          inSetMask && vx > 0 && vx < gW &&
-          inSetMask[gy * gW + (vx - 1)] === 1 &&
-          inSetMask[gy * gW + vx] === 1
-        );
-        const a0 = isInnerReach ? 0.36 : kGridAlpha[k0];
-        const a1 = isInnerReach ? 0.36 : kGridAlpha[k1];
+        const a0 = 0.36;
+        const a1 = 0.36;
 
         let z0 = gy * S;
         let z1 = (gy + 1) * S;
@@ -36611,7 +36625,7 @@ export class Renderer3D {
         );
         const gridHzTop = (vx > 0 && gridMask[gy * gW + (vx - 1)] === 1) ||
                           (vx < gW && gridMask[gy * gW + vx] === 1);
-        if (perimHzTop) z0 += kPerimHwZ[k0] * 0.85;
+        if (perimHzTop) z0 += kPerimHwZ[k0] * 0.45;
         else if (gridHzTop) z0 += kGridHwZ[k0];
 
         const perimHzBot = Boolean(
@@ -36622,7 +36636,7 @@ export class Renderer3D {
         );
         const gridHzBot = (vx > 0 && gridMask[(gy + 1) * gW + (vx - 1)] === 1) ||
                           (vx < gW && gridMask[(gy + 1) * gW + vx] === 1);
-        if (perimHzBot) z1 -= kPerimHwZ[k1] * 0.85;
+        if (perimHzBot) z1 -= kPerimHwZ[k1] * 0.45;
         else if (gridHzBot) z1 -= kGridHwZ[k1];
 
         if (z1 - z0 <= 0.04) continue;

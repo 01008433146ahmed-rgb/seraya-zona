@@ -9,8 +9,8 @@
 // - Fixed camera framing down the ruined urban corridor (ZERO barren desert!)
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223m';
-import { registerUnit } from './registry.js?v=223m';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223n';
+import { registerUnit } from './registry.js?v=223n';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223m';
+} from '../scene/geomUtils.js?v=223n';
 
 export function createBallisticUnit(materials, ctx) {
   const group = new THREE.Group();

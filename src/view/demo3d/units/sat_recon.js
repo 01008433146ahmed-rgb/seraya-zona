@@ -5,9 +5,9 @@
 // crisp orbital telemetry overlay!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223m';
-import { registerUnit } from './registry.js?v=223m';
-import { clamp01, lerp, smooth01 } from '../scene/geomUtils.js?v=223m';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223n';
+import { registerUnit } from './registry.js?v=223n';
+import { clamp01, lerp, smooth01 } from '../scene/geomUtils.js?v=223n';
 
 function createSatReconUnit() {
   const group = new THREE.Group();
