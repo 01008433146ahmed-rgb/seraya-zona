@@ -850,24 +850,25 @@
             <!-- Stage 2.11b-HUD: Unified Single-Baseline Bottom Row ([Unit Card] + [ПРИКАЗЫ] + [ПОДДЕРЖКА] + [13 Portraits]) -->
             <div id="hud6a-bc" class="hud6a-bc" role="toolbar" aria-label="Unit Card, Orders, Support and Squads">
               <div id="hud6a-base-row" class="hud6a-base-row">
-                <!-- Node 1: Active Selected Unit Card (Stage 2.24e: clean 3-tier layout, full-width centered CAD blueprint, honest weapon-only stats) -->
-                <section id="hud6a-unit-card" class="hud6a-unit-card" aria-label="Selected Unit">
+                <!-- Node 1: Active Selected Unit Card (Stage 2.24f: centered uppercase weapon title, full-width monochrome CAD blueprint, honest damage bar + meters/tiles range) -->
+                <section id="hud6a-unit-card" class="hud6a-unit-card" aria-label="Selected Weapon">
                   <div class="hud6a-uc-top">
-                    <span class="hud6a-uc-id-wrap">
-                      <span id="hud6a-uc-role" class="hud6a-uc-role">ШТУРМОВИК</span>
-                      <span class="hud6a-uc-sep" aria-hidden="true">·</span>
-                      <span id="hud6a-uc-wpn-name" class="hud6a-uc-wpn-name">Автомат</span>
-                    </span>
-                    <span class="hud6a-uc-ap-wrap">
-                      <span id="hud6a-uc-ap" class="hud6a-uc-ap">5/5 ОД</span>
-                    </span>
+                    <span id="hud6a-uc-wpn-name" class="hud6a-uc-wpn-name">АВТОМАТ</span>
                   </div>
                   <div class="hud6a-uc-mid">
                     <div class="hud6a-uc-wpn-col">
                       <svg id="hud6a-uc-svg" class="hud6a-uc-svg" viewBox="0 0 240 48" preserveAspectRatio="xMidYMid meet" fill="none" stroke="currentColor" stroke-width="1" aria-hidden="true"></svg>
                     </div>
                   </div>
-                  <div id="hud6a-uc-stats" class="hud6a-uc-stats">УРОН 36 · ДАЛ 2</div>
+                  <div id="hud6a-uc-stats" class="hud6a-uc-stats">
+                    <span class="hud6a-uc-dmg-grp">
+                      <span id="hud6a-uc-dmg-lbl" class="hud6a-uc-dmg-lbl">УРОН 36</span>
+                      <span id="hud6a-uc-dmg-bar" class="hud6a-uc-dmg-bar" aria-hidden="true">
+                        <span class="hud6a-uc-seg is-filled"></span><span class="hud6a-uc-seg is-filled"></span><span class="hud6a-uc-seg"></span><span class="hud6a-uc-seg"></span><span class="hud6a-uc-seg"></span>
+                      </span>
+                    </span>
+                    <span id="hud6a-uc-rng-lbl" class="hud6a-uc-rng-lbl">40 М (2 КЛ.)</span>
+                  </div>
                 </section>
 
                 <!-- Node 2: Frameless Square Icon Tiles — ПРИКАЗЫ (ZERO outer group border!) -->
