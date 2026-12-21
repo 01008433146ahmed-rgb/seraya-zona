@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223r';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223r';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223r';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223r';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223r';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223r';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223s';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223s';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223s';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223s';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223s';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223s';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223r';
-import { ShaderSuite3D } from './shaders3d.js?v=223r';
-import { TextureSuite3D } from './textures3d.js?v=223r';
-import { VfxSystem3D } from './vfx3d.js?v=223r';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223r';
+} from './math3d.js?v=223s';
+import { ShaderSuite3D } from './shaders3d.js?v=223s';
+import { TextureSuite3D } from './textures3d.js?v=223s';
+import { VfxSystem3D } from './vfx3d.js?v=223s';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223s';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223r';
-import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223r';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223r';
-import { soundEngine } from '../sound.js?v=223r';
+} from './terrain3dMeshes.js?v=223s';
+import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223s';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223s';
+import { soundEngine } from '../sound.js?v=223s';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223r';
+} from '../squadStoryMove.js?v=223s';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -3892,7 +3892,7 @@ export class Renderer3D {
       });
       this._selectPulseCount++;
     }
-    if (tile && Number.isFinite(tile.x) && Number.isFinite(tile.y) && mode !== 'attack') {
+    if (tile && Number.isFinite(tile.x) && Number.isFinite(tile.y) && mode === 'move') {
       if (this._orderRings.length >= 6) {
         this._orderRings.shift();
       }
@@ -3901,9 +3901,27 @@ export class Renderer3D {
         y: tile.y,
         kind: mode,
         age: 0,
-        durationMs: mode === 'select' ? 320 : 360
+        durationMs: 360
       });
     }
+  }
+
+  /**
+   * Read-only telemetry for the ground double selection ring (`ov:selectedDoubleRing3D`).
+   */
+  getSelectionRingDiagnostics() {
+    const m = this._lastSelRing3DMeta;
+    return {
+      drawn: Boolean(this._lastSelRing3DDrawn),
+      uid: m ? m.uid : null,
+      typeId: m ? m.typeId : null,
+      outerRadiusM: m ? m.outerR : 0,
+      innerRadiusM: m ? m.innerR : 0,
+      tickOuterRadiusM: m ? m.tickOuterR : 0,
+      flatY: m ? m.flatY : (this._flatGridY ?? 0.024),
+      transientOrderRingsCount: this._orderRings ? this._orderRings.length : 0,
+      isSquadCamActive: Boolean(this.isSquadCamActive())
+    };
   }
 
   /**
@@ -33725,9 +33743,17 @@ export class Renderer3D {
     const ovEnemyEwDome = ((!isSquadCamCutActive || Boolean(this._squadCam?.isUav)) && !isHqActMode)
       ? this.cache._map.get('ov:enemyEwDome')
       : null;
-    const selGlowU = (!isSquadCamCutActive && !hideOverlay && !uiState.cinemaDemoActive && !uiState.isPanorama && !isHqActMode && state.activeTeam === 'player' && !uiState.aiRunning && !state.over)
+    const isSquadCamRingHidden = Boolean(this.isSquadCamActive());
+    const selGlowU = (!isSquadCamRingHidden && !hideOverlay && !uiState.cinemaDemoActive && !uiState.isPanorama && !isHqActMode && state.activeTeam === 'player' && !uiState.aiRunning && !state.over)
       ? sel
       : null;
+    const isSelSpentForRing = Boolean(
+      selGlowU && (
+        (selGlowU.ap || 0) <= 0 ||
+        selGlowU.defending ||
+        selGlowU.actedAll
+      )
+    );
     const showSelAsphaltGlow = Boolean(
       selGlowU &&
       selGlowU.alive &&
@@ -33735,6 +33761,7 @@ export class Renderer3D {
       selGlowU.embarkedInId == null &&
       selGlowU.typeId !== 'hq_bunker' &&
       !UNIT_TYPES[selGlowU.typeId]?.staticObj &&
+      !isSelSpentForRing &&
       !(this._unitMarches && this._unitMarches.has(selGlowU.uid))
     );
 
@@ -33833,7 +33860,7 @@ export class Renderer3D {
             const ux = Math.cos(ang), uz = Math.sin(ang);
             const nx = -uz, nz = ux;
             const rInT = 0.94;
-            const rOutT = 1.10;
+            const rOutT = 1.055;
             const hwBg = 0.036;
             const hwFg = 0.022;
             rmb.addQuadAlpha(
@@ -33853,8 +33880,7 @@ export class Renderer3D {
           }
           doubleRingBuf = this.cache.upload('ov:selectedDoubleRing3D', rmb.build());
         }
-        const hideSelRingInVGlide = Boolean(this._squadCam && (this.camera?.eyePos?.[1] ?? 0) < 10.5);
-        if (doubleRingBuf && doubleRingBuf.count > 0 && !hideSelRingInVGlide) {
+        if (doubleRingBuf && doubleRingBuf.count > 0) {
           const sDef = UNIT_TYPES[selGlowU.typeId];
           const isVehCh = sDef?.chassis === 'wheeled' || sDef?.chassis === 'tracked';
           const isHeavyTankR = selGlowU.typeId === 'tnk' || selGlowU.typeId === 'mrl' || selGlowU.typeId === 'art' || selGlowU.typeId === 'aa';
@@ -33866,7 +33892,8 @@ export class Renderer3D {
             selGlowU.typeId === 'fpv' || selGlowU.typeId === 'fpv_fiber' || selGlowU.typeId === 'rec' || selGlowU.typeId === 'uav' || selGlowU.typeId === 'atg' ||
             sDef?.chassis === 'air_low' || sDef?.chassis === 'air_high'
           );
-          const outerR = isHeavyTankR ? 1.54 : (isMedVehR ? 1.40 : (isCrewOrDroneR ? 1.04 : 0.86));
+          // Stage 2.23u: Strictly constant in-cell selection ring radius (<= 0.94 m for ALL classes, zero shrink/expand from frame 0)
+          const outerR = isHeavyTankR ? 0.92 : (isMedVehR ? 0.88 : (isCrewOrDroneR ? 0.84 : 0.80));
           const glowY = this._flatGridY ?? Math.fround(0.024);
           const gcx = (selGlowU.x + 0.5) * TILE_WORLD_SIZE;
           const gcz = (selGlowU.y + 0.5) * TILE_WORLD_SIZE;
@@ -33883,15 +33910,17 @@ export class Renderer3D {
           gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
           gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
           this._lastSelRing3DDrawn = true;
-          this._lastSelRing3DMeta = {
-            uid: selGlowU.uid,
-            x: selGlowU.x,
-            y: selGlowU.y,
-            outerR,
-            innerR: +(outerR * 0.835).toFixed(3),
-            tickOuterR: +(outerR * 1.10).toFixed(3),
-            flatY: glowY
-          };
+          const meta = this._lastSelRing3DMeta || (this._lastSelRing3DMeta = {
+            uid: null, typeId: null, x: 0, y: 0, outerR: 0, innerR: 0, tickOuterR: 0, flatY: 0
+          });
+          meta.uid = selGlowU.uid;
+          meta.typeId = selGlowU.typeId;
+          meta.x = selGlowU.x;
+          meta.y = selGlowU.y;
+          meta.outerR = outerR;
+          meta.innerR = +(outerR * 0.835).toFixed(4);
+          meta.tickOuterR = +(outerR * 1.055).toFixed(4);
+          meta.flatY = glowY;
         }
       }
 
