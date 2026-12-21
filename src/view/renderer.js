@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223y';
+} from '../core/config.js?v=223z';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223y';
+} from '../core/state.js?v=223z';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223y';
-import { CombatSystem } from '../core/combat.js?v=223y';
-import { t } from '../i18n.js?v=223y';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223y';
-import { hdAtlas } from './hdAssets.js?v=223y';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223y';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223y';
+} from '../core/map.js?v=223z';
+import { CombatSystem } from '../core/combat.js?v=223z';
+import { t } from '../i18n.js?v=223z';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223z';
+import { hdAtlas } from './hdAssets.js?v=223z';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223z';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223z';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223y';
-import { impactCutaway } from './impactCutaway.js?v=223y';
-import { soundEngine } from './sound.js?v=223y';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223y';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223y';
+} from './damageModel.js?v=223z';
+import { impactCutaway } from './impactCutaway.js?v=223z';
+import { soundEngine } from './sound.js?v=223z';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223z';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223z';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32

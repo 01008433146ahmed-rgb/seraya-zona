@@ -3,8 +3,8 @@
 // Pure presentation/controller scenario module (ZERO edits to src/core/).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { createUnit, syncUnitTacticalStatuses } from '../core/units.js?v=223y';
-import { MapEngine } from '../core/map.js?v=223y';
+import { createUnit, syncUnitTacticalStatuses } from '../core/units.js?v=223z';
+import { MapEngine } from '../core/map.js?v=223z';
 
 export const BAKHMUT_POLYGON_ID = 'bakhmut_polygon';
 export const BAKHMUT_POLYGON_WIDTH = 14;
