@@ -6102,7 +6102,8 @@ export class UIManager {
         { id: 'hq_missile', elId: 'hud6a-hq-msl', lblKey: 'hud6a.hq_msl', subKey: 'hud6a.hq_msl_sub', tipKey: 'hud6a.hq_msl_tip' },
         { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
-      const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning;
+      const isAutoBattleLock = Boolean(uiState?.autoBattleActive);
+      const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !isAutoBattleLock;
       let anyNeedsResupply = false;
       for (let ui = 0; ui < allUnits.length; ui++) {
         const pu = allUnits[ui];
@@ -6211,7 +6212,7 @@ export class UIManager {
     // 4. Bottom-Center Frameless Tactics directly left of Squad Strip: F Defend & Tab Next (dirty-signature guarded)
     const isDefOn = Boolean(sel && (uiState?.heldUnitIds?.has?.(sel.uid) || (sel.entrenched && (sel.ap || 0) <= 0)));
     const canDefendNow = Boolean(
-      !uiState?.aiRunning && state.activeTeam === 'player' && !state.over &&
+      !uiState?.aiRunning && !uiState?.autoBattleActive && state.activeTeam === 'player' && !state.over &&
       (isDefOn || UnitManager.canUnitActivateDefend?.(state, sel))
     );
     const selRoleText = (() => {
@@ -6265,7 +6266,9 @@ export class UIManager {
         defBtn.classList.toggle('hidden', isHideDefendSel);
         defLbl.textContent = t(lang, 'hud6a.defend');
         defBtn.disabled = isHideDefendSel || !canDefendNow;
-        defBtn.classList.toggle('is-active', !isHideDefendSel && isDefOn);
+        defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || !canDefendNow));
+        defBtn.setAttribute('aria-disabled', (isHideDefendSel || !canDefendNow) ? 'true' : 'false');
+        defBtn.classList.toggle('is-active', !isHideDefendSel && !defBtn.disabled && isDefOn);
         defBtn.classList.toggle('is-ready', Boolean(!isHideDefendSel && canDefendNow && !isDefOn));
         defBtn.setAttribute('aria-pressed', !isHideDefendSel && isDefOn ? 'true' : 'false');
         const dTip = t(lang, 'hud6a.defend_tip');
@@ -6329,14 +6332,15 @@ export class UIManager {
       sel.team === 'player' &&
       state.activeTeam === 'player' &&
       !state.over &&
-      !uiState?.aiRunning
+      !uiState?.aiRunning &&
+      !uiState?.autoBattleActive
     );
     const expAimUid = uiState?.weaponExplicitUid ?? -1;
     const expAimSlot = uiState?.weaponExplicitSlot || '';
     const slotChecks = [];
     const selBatVal = sel && sel.maxBattery != null && sel.maxBattery > 0 ? Math.max(0, Math.round(sel.battery ?? 0)) : -1;
     const selOutOfBattery = Boolean(sel && sel.maxBattery != null && sel.maxBattery > 0 && (sel.battery ?? 0) <= 0);
-    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.floor((sel.ap || 0) * 10) : -1}|${sel?.acted ? 1 : 0}|${selBatVal}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
+    let weaponsSig = `${lang}|${sel ? sel.uid : -1}|${primaryWpn.key}|${canQueryTargets ? 1 : 0}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.floor((sel.ap || 0) * 10) : -1}|${sel?.acted ? 1 : 0}|${selBatVal}|${activeW}|${expAimUid}:${expAimSlot}|${ammoStr}|${grenadeAmmoStr}|${rpgAmmoStr}`;
     for (let wi = 0; wi < weaponDefs.length; wi++) {
       const wd = weaponDefs[wi];
       let wChk = canUnitUseWeaponSlot(state, sel, wd.id);
@@ -6448,7 +6452,7 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
-      // Stage 2.14-fix Node 3: Upgrade static Orders & HQ Support icons once to crisp 28x28 white technical SVGs
+      // Stage 2.26 (?v=226a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
       if (!this._hud6aActionIconsUpgraded) {
         this._hud6aActionIconsUpgraded = true;
         const iconMap = [
@@ -6464,7 +6468,7 @@ export class UIManager {
           const btnEl = this._el(iconMap[ii][0]);
           const svgEl = btnEl?.querySelector?.('svg');
           if (svgEl) {
-            svgEl.setAttribute('viewBox', '0 0 28 28');
+            svgEl.setAttribute('viewBox', '0 0 40 40');
             svgEl.setAttribute('fill', 'none');
             svgEl.setAttribute('stroke', 'currentColor');
             svgEl.setAttribute('stroke-linecap', 'round');
@@ -6473,11 +6477,11 @@ export class UIManager {
           }
         }
       }
-      // Update compact tile SVG + short tile label for primary weapon slot #1 (28x28 crisp technical icon)
+      // Update compact tile SVG + short tile label for primary weapon slot #1 (40x40 two-layer CAD icon)
       const mgSvgEl = this._el('hud6a-w-mg-svg');
       if (mgSvgEl && this._lastHud6aMgSvgKey !== primaryWpn.key) {
         this._lastHud6aMgSvgKey = primaryWpn.key;
-        mgSvgEl.setAttribute('viewBox', '0 0 28 28');
+        mgSvgEl.setAttribute('viewBox', '0 0 40 40');
         mgSvgEl.setAttribute('fill', 'none');
         mgSvgEl.setAttribute('stroke', 'currentColor');
         mgSvgEl.setAttribute('stroke-linecap', 'round');
@@ -6485,7 +6489,8 @@ export class UIManager {
         mgSvgEl.innerHTML = getActionIconInnerSvg(primaryWpn.key);
       }
       const shortPrimaryLblKey = (key) => {
-        if (key === 'tank_gun' || key === 'autocannon') return 'hud6a.w_short_gun';
+        if (key === 'tank_gun') return 'hud6a.w_short_gun';
+        if (key === 'autocannon') return 'hud6a.w_short_ac';
         if (key === 'mortar') return 'hud6a.w_short_mor';
         if (key === 'fpv' || key === 'fpv_fiber') return 'hud6a.w_short_fpv';
         if (key === 'ew') return 'hud6a.w_short_ew';
@@ -6551,13 +6556,14 @@ export class UIManager {
         const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
         const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
-        // Stage 2.15a Node 2: Amber active border ONLY when explicitly aiming (isExplicitManualAim); ready targets keep clean steel frame + white icon!
-        const showGoldActive = Boolean(!isCardDisabled && isExplicitManualAim);
+        // Stage 2.26 (?v=226a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
+        // truly unavailable slots (0 ammo, insufficient AP, 0 battery, jammed, enemy turn, AutoBattle) show matte neutral grey (.is-disabled)!
+        const showGoldActive = Boolean(!isCardDisabled && (isAct || isExplicitManualAim));
         const ammoVal = wd.ammoText ?? ammoStr;
         card.classList.toggle('is-active', showGoldActive);
         card.classList.toggle('is-selected-slot', isAct);
         card.classList.toggle('is-ew-passive', isEwPassiveCard);
-        card.classList.toggle('is-disabled', isCardDisabled || isNoTargetDirect);
+        card.classList.toggle('is-disabled', isCardDisabled);
         card.classList.toggle('is-no-ap', !wChk.ok || !canQueryTargets);
         card.classList.toggle('is-no-target', isNoTargetDimmed);
         card.classList.toggle('is-area-weapon', isManualAreaWeapon);
