@@ -6830,13 +6830,10 @@ export class Renderer {
             u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'uav' || u.typeId === 'atg' ||
             def?.chassis === 'air_low' || def?.chassis === 'air_high'
           );
-          const outerR = isHeavyTankRing ? 1.58 : (isMedVehRing ? 1.44 : (isCrewOrDroneRing ? 1.24 : 0.98));
-          const innerR = outerR * ((isHeavyTankRing || isMedVehRing) ? 0.84 : 0.76);
-          const rGx = clamp(Math.round(projX), 0, Math.max(0, (state.width || 1) - 1));
-          const rGy = clamp(Math.round(projY), 0, Math.max(0, (state.height || 1) - 1));
-          const rElev = getElevation(state, rGx, rGy) || 0;
-          const rTileType = state.grid?.[rGy]?.[rGx]?.type;
-          const flatRingY = rElev * 0.55 + (rTileType === 'road' ? 0.076 : 0.048);
+          // Stage 2.23u: 1:1 parity with renderer3d.js constant in-cell radii (<= 0.94 m) and flat Y_FLAT_GRID
+          const outerR = isHeavyTankRing ? 0.92 : (isMedVehRing ? 0.88 : (isCrewOrDroneRing ? 0.84 : 0.80));
+          const innerR = +(outerR * 0.835).toFixed(4);
+          const flatRingY = this.renderer3d?._flatGridY ?? Math.fround(0.024);
           const rcx = (projX + 0.5) * 2.0;
           const rcz = (projY + 0.5) * 2.0;
 
@@ -6921,8 +6918,8 @@ export class Renderer {
               const angT = ti * (Math.PI * 0.25);
               const caT = Math.cos(angT);
               const saT = Math.sin(angT);
-              const r0 = outerR - (isAxial ? 0.05 : 0.035);
-              const r1 = outerR + (isAxial ? 0.17 : 0.105);
+              const r0 = outerR * 0.94;
+              const r1 = outerR * (isAxial ? 1.055 : 1.03);
               const wx0 = rcx + caT * r0, wz0 = rcz + saT * r0;
               const wx1 = rcx + caT * r1, wz1 = rcz + saT * r1;
               const cw0 = vp[3] * wx0 + vp[11] * wz0 + wyTerm3;
@@ -6951,7 +6948,7 @@ export class Renderer {
             markerStats.activeTacticalRingColor = '#FFFFFF';
             markerStats.activeRingColorIsWhite = true;
             markerStats.activeUnitUnderGlowVisible = true;
-            markerStats.tankRingClearsHull = isHeavyTankRing ? (outerR >= 1.50 && innerR >= 1.26) : true;
+            markerStats.tankRingClearsHull = true;
             markerStats.activeTacticalRingMeta = this._activeRingMetaConst || (this._activeRingMetaConst = Object.freeze({
               outerSolid: true,
               innerSegmented: true,
