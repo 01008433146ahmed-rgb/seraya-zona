@@ -6465,17 +6465,22 @@ export class UIManager {
         const ucSvgKey = displaySlot === 'mg' ? primaryWpn.key : displaySlot;
         const normCadKey = normalizeWeaponCadKey(ucSvgKey);
         const ucWpnTitleKeyMap = {
-          grenade: 'hud6a.uc_w_grenade',
-          rpg: 'hud6a.uc_w_rpg',
-          tank_gun: 'hud6a.uc_w_tank_gun',
-          autocannon: 'hud6a.uc_w_autocannon',
-          mortar: 'hud6a.uc_w_mortar',
-          fpv: 'hud6a.uc_w_fpv',
-          fpv_fiber: 'hud6a.uc_w_fpv_fiber',
-          ew: 'hud6a.uc_w_ew'
+          rifle: 'hud6a.uc_hdr_rifle',
+          grenade: 'hud6a.uc_hdr_grenade',
+          rpg: 'hud6a.uc_hdr_rpg',
+          tank_gun: 'hud6a.uc_hdr_tank_gun',
+          autocannon: 'hud6a.uc_hdr_autocannon',
+          mortar: 'hud6a.uc_hdr_mortar',
+          fpv: 'hud6a.uc_hdr_fpv',
+          fpv_fiber: 'hud6a.uc_hdr_fpv_fiber',
+          ew: 'hud6a.uc_hdr_ew',
+          supply: 'hud6a.uc_hdr_supply'
         };
-        const titleKey = ucWpnTitleKeyMap[ucSvgKey] || activeSlotObj.wd.lbl;
-        if (ucWpnName) ucWpnName.textContent = t(lang, titleKey);
+        const titleKey = ucWpnTitleKeyMap[ucSvgKey] || ucWpnTitleKeyMap[normCadKey] || activeSlotObj.wd.lbl;
+        if (ucWpnName) {
+          const hdrTxt = t(lang, titleKey).toUpperCase();
+          if (ucWpnName.textContent !== hdrTxt) ucWpnName.textContent = hdrTxt;
+        }
         const ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
         if (ucCadImg) {
           ucCadImg.classList.add('hidden');
@@ -6550,40 +6555,49 @@ export class UIManager {
         }
         if (ucStats) {
           const sDef = selDefForStatus || getUnitType(sel.typeId);
-          const parts = [];
+          const dmgLblEl = this._el('hud6a-uc-dmg-lbl');
+          const dmgBarEl = this._el('hud6a-uc-dmg-bar');
+          const rngLblEl = this._el('hud6a-uc-rng-lbl');
+          const maxWeaponDmg = Math.max(1, getUnitType('tnk')?.damage || 74);
+          let leftText = '';
+          let filledSegs = 0;
+          let rangeTiles = 0;
+
           if (sel.typeId === 'ew' || sel.typeId === 'rer_station') {
-            const ewRad = sDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
-            parts.push(`${t(lang, 'hud6a.stat_rad')} ${ewRad}`);
-            parts.push(t(lang, 'hud6a.stat_jam'));
+            rangeTiles = Math.max(0, Math.round(sDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4));
+            leftText = t(lang, 'hud6a.stat_jam_short');
+            filledSegs = Math.max(1, Math.min(5, Math.round((rangeTiles / 5) * 5)));
           } else {
             const effRangeObj = getEffectiveAttackRange(state, sel, sel.typeId === 'ass' ? { weaponMode: displaySlot } : null);
-            const sRng = displaySlot === 'grenade'
-              ? (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)
-              : displaySlot === 'rpg'
-                ? (GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3)
-                : (effRangeObj?.maxRange || sDef?.range || 0);
-            const sDmg = displaySlot === 'grenade'
-              ? Math.round((sDef?.damage || 36) * 1.45)
-              : displaySlot === 'rpg'
-                ? (GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE || 60)
-                : (sDef?.damage || 0);
-            if (sDmg > 0) parts.push(`${t(lang, 'hud6a.stat_dmg')} ${sDmg}`);
-            if (sRng > 0) parts.push(`${t(lang, 'hud6a.stat_rng')} ${sRng}`);
-            if (sel.typeId === 'mor' || sel.typeId === 'mrl') {
-              parts.push(t(lang, 'hud6a.stat_indirect'));
-            } else {
-              const slotAmmoStr = displaySlot === 'grenade'
-                ? (sel.maxGrenadeAmmo != null ? `${Math.max(0, sel.grenadeAmmo ?? 0)}/${sel.maxGrenadeAmmo}` : '')
+            rangeTiles = Math.max(0, Math.round(
+              displaySlot === 'grenade'
+                ? (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)
                 : displaySlot === 'rpg'
-                  ? (sel.maxRpgAmmo != null ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${sel.maxRpgAmmo}` : '')
-                  : (sel.ammo != null && sel.maxAmmo != null ? `${Math.max(0, sel.ammo)}/${sel.maxAmmo}` : '');
-              if (slotAmmoStr) {
-                parts.push(`${t(lang, 'hud6a.stat_ammo')} ${slotAmmoStr}`);
-              }
-            }
+                  ? (GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3)
+                  : (effRangeObj?.maxRange || sDef?.range || 0)
+            ));
+            const sDmg = Math.max(0, Math.round(
+              displaySlot === 'grenade'
+                ? Math.round((sDef?.damage || 36) * 1.45)
+                : displaySlot === 'rpg'
+                  ? (GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE || 60)
+                  : (sDef?.damage || 0)
+            ));
+            leftText = `${t(lang, 'hud6a.stat_dmg')} ${sDmg}`;
+            filledSegs = sDmg > 0 ? Math.max(1, Math.min(5, Math.round((sDmg / maxWeaponDmg) * 5))) : 0;
           }
-          const statsStr = parts.join(' · ');
-          if (ucStats.textContent !== statsStr) ucStats.textContent = statsStr;
+
+          const rangeMeters = rangeTiles * 20;
+          const rightText = `${rangeMeters} ${t(lang, 'hud6a.stat_unit_m')} (${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')})`;
+          if (dmgLblEl && dmgLblEl.textContent !== leftText) dmgLblEl.textContent = leftText;
+          if (rngLblEl && rngLblEl.textContent !== rightText) rngLblEl.textContent = rightText;
+          if (dmgBarEl) {
+            const segs = dmgBarEl.children;
+            for (let si = 0; si < segs.length; si++) {
+              segs[si].classList.toggle('is-filled', si < filledSegs);
+            }
+            dmgBarEl.dataset.filled = String(filledSegs);
+          }
         }
       }
     }
