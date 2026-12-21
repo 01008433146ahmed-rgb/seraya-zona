@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223s';
+} from '../core/config.js?v=223t';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223s';
+} from '../core/state.js?v=223t';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223s';
-import { CombatSystem } from '../core/combat.js?v=223s';
-import { t } from '../i18n.js?v=223s';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223s';
-import { hdAtlas } from './hdAssets.js?v=223s';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223s';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223s';
+} from '../core/map.js?v=223t';
+import { CombatSystem } from '../core/combat.js?v=223t';
+import { t } from '../i18n.js?v=223t';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223t';
+import { hdAtlas } from './hdAssets.js?v=223t';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223t';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223t';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223s';
-import { impactCutaway } from './impactCutaway.js?v=223s';
-import { soundEngine } from './sound.js?v=223s';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223s';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223s';
+} from './damageModel.js?v=223t';
+import { impactCutaway } from './impactCutaway.js?v=223t';
+import { soundEngine } from './sound.js?v=223t';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223t';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223t';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -6970,9 +6970,13 @@ export class Renderer {
       let squadCamNeighborAlpha = 0.82;
       if (isSquadCamNow && !isEnemy) {
         const isSelfSq = Boolean(isSel || (sel && u.uid === sel.uid));
-        const sqVisAlpha = (!isSelfSq && !def?.staticObj && this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256)
-          ? this._sqCamAllyAlphaArr[u.uid]
-          : 0;
+        const sqVisAlpha = isSelfSq
+          ? 0
+          : isHqUnit
+            ? (this.renderer3d?.getHqBadgeAlpha?.(u.uid) ?? 1.0)
+            : ((!def?.staticObj && this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256)
+              ? this._sqCamAllyAlphaArr[u.uid]
+              : 0);
         if (isSelfSq || sqVisAlpha <= 0.05) {
           continue;
         }
@@ -7025,6 +7029,7 @@ export class Renderer {
       const sqCamAllyCachedAlpha = (isSquadCamNow && !uiState.cinemaDemoActive && !isEnemy && !isSel && !isHoveredUnit)
         ? ((this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256) ? this._sqCamAllyAlphaArr[u.uid] : 0.20)
         : null;
+      const hqBadgeFadeMul = isHqUnit ? (this.renderer3d?.getHqBadgeAlpha?.(u.uid) ?? 1.0) : 1.0;
       const allyBadgeAlpha = (isSquadCamNeighborMicro
         ? squadCamNeighborAlpha
         : (sqCamAllyCachedAlpha !== null
@@ -7033,7 +7038,7 @@ export class Renderer {
             ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
             : ((isSel || isHoveredUnit || isHqUnit)
               ? 1.0
-              : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))))) * squadCamAllyFogAlpha;
+              : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))))) * squadCamAllyFogAlpha * (isSquadCamNeighborMicro ? 1.0 : hqBadgeFadeMul);
       const allyBadgeScale = isSquadCamNeighborMicro
         ? 0.78
         : (sqCamAllyCachedAlpha !== null

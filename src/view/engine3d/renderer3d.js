@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223s';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223s';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223s';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223s';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223s';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223s';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223t';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223t';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223t';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223t';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223t';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223t';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223s';
-import { ShaderSuite3D } from './shaders3d.js?v=223s';
-import { TextureSuite3D } from './textures3d.js?v=223s';
-import { VfxSystem3D } from './vfx3d.js?v=223s';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223s';
+} from './math3d.js?v=223t';
+import { ShaderSuite3D } from './shaders3d.js?v=223t';
+import { TextureSuite3D } from './textures3d.js?v=223t';
+import { VfxSystem3D } from './vfx3d.js?v=223t';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223t';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223s';
-import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223s';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223s';
-import { soundEngine } from '../sound.js?v=223s';
+} from './terrain3dMeshes.js?v=223t';
+import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223t';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223t';
+import { soundEngine } from '../sound.js?v=223t';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223s';
+} from '../squadStoryMove.js?v=223t';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -2597,10 +2597,10 @@ export class Renderer3D {
   getUnitVisualWorldPos(state, unit, out = null) {
     const res = out || [0, 0, 0, 0, 0];
     if (!unit) return res;
-    // Stage 2.23f Node 1.3 + Stage 2.23t Node 2.2: Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam
-    // AND hide `hq_bunker` 2D badge when HQ bunker is dissolved (`hqAlpha <= 0.08`) so no floating badge lingers on empty asphalt!
+    // Stage 2.23f Node 1.3 + Stage 2.23f-fix (2.23u/2.23f): Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam;
+    // for `hq_bunker`, only cull visual position when fully dissolved (`hqAlpha <= 0.02`), while renderer.js smoothly fades `[Ш]` via getHqBadgeAlpha().
     if (!out && unit.typeId === 'hq_bunker' && this._hqAlphaMap?.has?.(unit.uid)) {
-      if (this._hqAlphaMap.get(unit.uid) <= 0.08) {
+      if (this._hqAlphaMap.get(unit.uid) <= 0.02) {
         res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
         return res;
       }
@@ -11636,11 +11636,24 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 2.23t Node 2.2: Zero-GC smooth 2-pass HQ bunker dissolution solver (`hqAlpha in [0.0 .. 1.0]`):
-   * - In SquadCam: if `eye` is within `2.45m` of `hq_bunker` AABB OR sight capsule `eye -> selectedUnitCenter`
-   *   intersects `hq_bunker` AABB, smoothly drives `targetHqAlpha -> 0.0` (`1 - exp(-dt * 9.5)`, `maxSingleFrameHqAlphaJump <= 0.16`).
-   * - In Overview at close zoom (`dist < 17.0m`): if 3D ray `eye -> selectedUnitCenter` passes through upper `hq_bunker` AABB,
-   *   smoothly dims `hq_bunker` to `targetHqAlpha = 0.22`; at normal zoom (`dist >= 19.0m`), `targetHqAlpha = 1.0`.
+   * Smooth 2D `[Ш]` badge opacity for `hq_bunker` (`smoothstep(0.15, 0.55, currentHqAlpha)`),
+   * preventing any abrupt 1-frame blink on SquadCam entry/exit.
+   */
+  getHqBadgeAlpha(uid) {
+    if (uid == null || !this._hqAlphaMap || !this._hqAlphaMap.has(uid)) return 1.0;
+    const a = this._hqAlphaMap.get(uid);
+    const t = clamp((a - 0.15) / 0.40, 0.0, 1.0);
+    return t * t * (3.0 - 2.0 * t);
+  }
+
+  /**
+   * Stage 2.23f (223t): Strictly local, geometry-driven smooth 2-pass HQ bunker dissolution solver (`hqAlpha in [0.0 .. 1.0]`):
+   * - ZERO global SquadCam / exit / zoom-distance alpha resets.
+   * - Compact world `HQ_AABB` strictly around the 3D bunker (2.48 x 2.44 x 2.38 m) and inset `HQ_OCCLUDE_AABB` (-0.18 m sides).
+   * - `alphaLens`: `dEye = distPointToAABB3D(eye, HQ_AABB)` -> `dEye < 1.55 m ? smoothstep(0.45, 1.55, dEye) : 1.0`.
+   * - `alphaRay`: STRICTLY finite 3D segment `P(t) = eye + t * (unitAim - eye)` for `t in [0.08, 0.90]` vs `HQ_OCCLUDE_AABB`
+   *   (`dSeg >= 0.45 m -> 1.0`, else smoothstep from floor `0.0` in SquadCam/near, `0.22` in close Overview `< 17.0 m`, `1.0` at `>= 18.5 m`).
+   * - Symmetric exponential smoothing `1 - exp(-dt * 10.0)` in BOTH directions (zero 1-frame jumps).
    */
   _updateHqBunkerAlpha(state, uiState, isSquadCamCutActive, effDtMs) {
     if (!this._hqAlphaMap) this._hqAlphaMap = new Map();
@@ -11665,12 +11678,13 @@ export class Renderer3D {
     }
     const S = TILE_WORLD_SIZE;
     const dtS = clamp((Number(effDtMs) || 16) * 0.001, 0.001, 0.033);
-    const blendK = 1.0 - Math.exp(-dtS * 9.5);
+    const blendK = 1.0 - Math.exp(-dtS * 10.0);
     const smooth01 = (e0, e1, val) => {
       const t = clamp((val - e0) / Math.max(1e-5, e1 - e0), 0, 1);
       return t * t * (3 - 2 * t);
     };
-    const sc = isSquadCamCutActive ? this._squadCam : null;
+    const isSqActiveNow = Boolean(this.isSquadCamActive());
+    const sc = this._squadCam && this._squadCam.phase !== 'off' ? this._squadCam : null;
     let activeUnit = null;
     if (sc && sc.unitId != null) {
       for (let ui = 0; ui < units.length; ui++) {
@@ -11680,7 +11694,8 @@ export class Renderer3D {
           break;
         }
       }
-    } else {
+    }
+    if (!activeUnit) {
       activeUnit = getSelectedUnit(state);
     }
     const eyeArr = this.camera?.eyePos;
@@ -11689,74 +11704,113 @@ export class Renderer3D {
     const ez = Number.isFinite(eyeArr?.[2]) ? eyeArr[2] : (Number.isFinite(sc?.curEyeZ) ? sc.curEyeZ : 0);
     const camDist = Number(this.camera?.distance || this.camera?.goalDistance || 22.4);
 
+    // Exact 3D slab test + dense finite-segment distance to AABB (`t in [0.08, 0.90]`, zero GC)
+    const distFiniteSegToAabb = (ax0, ay0, az0, bx0, by0, bz0, mnX, mnY, mnZ, mxX, mxY, mxZ) => {
+      const dx = bx0 - ax0;
+      const dy = by0 - ay0;
+      const dz = bz0 - az0;
+      // Analytical slab intersection check on [0, 1]
+      let tMin = 0.0;
+      let tMax = 1.0;
+      if (Math.abs(dx) < 1e-7) {
+        if (ax0 < mnX || ax0 > mxX) tMax = -1.0;
+      } else {
+        const inv = 1.0 / dx;
+        let t1 = (mnX - ax0) * inv;
+        let t2 = (mxX - ax0) * inv;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+      }
+      if (tMin <= tMax) {
+        if (Math.abs(dy) < 1e-7) {
+          if (ay0 < mnY || ay0 > mxY) tMax = -1.0;
+        } else {
+          const inv = 1.0 / dy;
+          let t1 = (mnY - ay0) * inv;
+          let t2 = (mxY - ay0) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+        }
+      }
+      if (tMin <= tMax) {
+        if (Math.abs(dz) < 1e-7) {
+          if (az0 < mnZ || az0 > mxZ) tMax = -1.0;
+        } else {
+          const inv = 1.0 / dz;
+          let t1 = (mnZ - az0) * inv;
+          let t2 = (mxZ - az0) * inv;
+          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+          if (t1 > tMin) tMin = t1;
+          if (t2 < tMax) tMax = t2;
+        }
+      }
+      if (tMin <= tMax && tMax >= 0.0 && tMin <= 1.0) return 0.0;
+      let best = 999.0;
+      const N = 24;
+      for (let s = 0; s <= N; s++) {
+        const u = s / N;
+        const px = ax0 + dx * u;
+        const py = ay0 + dy * u;
+        const pz = az0 + dz * u;
+        const ox = Math.max(0.0, mnX - px, px - mxX);
+        const oy = Math.max(0.0, mnY - py, py - mxY);
+        const oz = Math.max(0.0, mnZ - pz, pz - mxZ);
+        const d = Math.hypot(ox, oy, oz);
+        if (d < best) best = d;
+      }
+      return best;
+    };
+
     for (let i = 0; i < units.length; i++) {
       const hu = units[i];
       if (!hu || !hu.alive || hu.typeId !== 'hq_bunker') continue;
       const hCx = (hu.x + 0.5) * S;
       const hCz = (hu.y + 0.5) * S;
       const hGy = (getElevation(state, hu.x, hu.y) || 0) * ELEV_WORLD_STEP;
-      const minX = hCx - 1.24, maxX = hCx + 1.24;
-      const minZ = hCz - 1.22, maxZ = hCz + 1.22;
+      // Compact world HQ_AABB strictly enclosing the 3D bunker sandbags + roof tarp (2.12 x 2.08 x 2.38 m)
+      const minX = hCx - 1.06, maxX = hCx + 1.06;
+      const minZ = hCz - 1.04, maxZ = hCz + 1.04;
       const minY = hGy, maxY = hGy + 2.38;
+      // Inner occlusion box HQ_OCCLUDE_AABB inset by 0.18 m on sides
+      const occMinX = minX + 0.18, occMaxX = maxX - 0.18;
+      const occMinZ = minZ + 0.18, occMaxZ = maxZ - 0.18;
 
-      let targetA = 1.0;
-      let distEyeBox = 99.0;
+      // (a) Lens proximity to HQ_AABB: fade ONLY if eye actually approaches sandbags (< 0.68 m, clear of adjacent street lanes!)
+      const dxE = Math.max(0.0, minX - ex, ex - maxX);
+      const dyE = Math.max(0.0, minY - ey, ey - maxY);
+      const dzE = Math.max(0.0, minZ - ez, ez - maxZ);
+      const distEyeBox = Math.hypot(dxE, dyE, dzE);
+      const alphaLens = distEyeBox < 0.68 ? smooth01(0.15, 0.68, distEyeBox) : 1.0;
+
+      // (b) Physical occlusion of selected unit along strictly finite segment t in [0.08, 0.90]
+      let alphaRay = 1.0;
       let minRayBox = 99.0;
-
-      if (isSquadCamCutActive && activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
-        const dxE = Math.max(0.0, minX - ex, ex - maxX);
-        const dyE = Math.max(0.0, minY - ey, ey - maxY);
-        const dzE = Math.max(0.0, minZ - ez, ez - maxZ);
-        distEyeBox = Math.hypot(dxE, dyE, dzE);
-        const alphaEye = smooth01(2.45, 3.60, distEyeBox);
-
+      if (activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
         const uPos = this.getUnitVisualWorldPos(state, activeUnit, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
         const ux = Number.isFinite(uPos[0]) && uPos[0] < 1e5 ? uPos[0] : ((activeUnit.x + 0.5) * S);
-        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.62;
+        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.85;
         const uz = Number.isFinite(uPos[2]) && uPos[2] < 1e5 ? uPos[2] : ((activeUnit.y + 0.5) * S);
         const rdx = ux - ex;
         const rdy = uy - ey;
         const rdz = uz - ez;
-        for (let s = 1; s <= 14; s++) {
-          const t = (s / 15) * 0.96;
-          const px = ex + rdx * t;
-          const py = ey + rdy * t;
-          const pz = ez + rdz * t;
-          const bx = Math.max(0.0, minX - px, px - maxX);
-          const by = Math.max(0.0, minY - py, py - maxY);
-          const bz = Math.max(0.0, minZ - pz, pz - maxZ);
-          const dSeg = Math.hypot(bx, by, bz);
-          if (dSeg < minRayBox) minRayBox = dSeg;
-        }
-        const alphaRay = smooth01(0.56, 1.48, minRayBox);
-        targetA = clamp(Math.min(alphaEye, alphaRay), 0.0, 1.0);
-      } else if (!isSquadCamCutActive && camDist < 19.0 && activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
-        const uPos = this.getUnitVisualWorldPos(state, activeUnit, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
-        const ux = Number.isFinite(uPos[0]) && uPos[0] < 1e5 ? uPos[0] : ((activeUnit.x + 0.5) * S);
-        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.45;
-        const uz = Number.isFinite(uPos[2]) && uPos[2] < 1e5 ? uPos[2] : ((activeUnit.y + 0.5) * S);
-        const rdx = ux - ex;
-        const rdy = uy - ey;
-        const rdz = uz - ez;
-        const upperMinY = hGy + 0.38;
-        const upperMaxY = hGy + 2.38;
-        for (let s = 1; s <= 16; s++) {
-          const t = 0.05 + (s / 16) * 0.92;
-          const px = ex + rdx * t;
-          const py = ey + rdy * t;
-          const pz = ez + rdz * t;
-          const bx = Math.max(0.0, minX - px, px - maxX);
-          const by = Math.max(0.0, upperMinY - py, py - upperMaxY);
-          const bz = Math.max(0.0, minZ - pz, pz - maxZ);
-          const dSeg = Math.hypot(bx, by, bz);
-          if (dSeg < minRayBox) minRayBox = dSeg;
-        }
-        if (minRayBox <= 0.42) {
-          const rayW = 1.0 - smooth01(0.12, 0.42, minRayBox);
-          const zoomW = 1.0 - smooth01(17.0, 19.0, camDist);
-          targetA = lerp(1.0, 0.22, rayW * zoomW);
+        const p0x = ex + rdx * 0.08, p0y = ey + rdy * 0.08, p0z = ez + rdz * 0.08;
+        const p1x = ex + rdx * 0.90, p1y = ey + rdy * 0.90, p1z = ez + rdz * 0.90;
+        minRayBox = distFiniteSegToAabb(p0x, p0y, p0z, p1x, p1y, p1z, occMinX, minY, occMinZ, occMaxX, maxY, occMaxZ);
+        if (minRayBox < 0.45) {
+          let minFloor = 1.0;
+          if (isSqActiveNow || distEyeBox < 6.0) {
+            minFloor = 0.0;
+          } else if (camDist < 18.5) {
+            const zoomW = 1.0 - smooth01(17.0, 18.5, camDist);
+            minFloor = lerp(1.0, 0.22, zoomW);
+          }
+          alphaRay = lerp(minFloor, 1.0, smooth01(0.0, 0.45, minRayBox));
         }
       }
+
+      const targetA = clamp(Math.min(alphaLens, alphaRay), 0.0, 1.0);
 
       const prevA = this._hqAlphaMap.has(hu.uid) ? this._hqAlphaMap.get(hu.uid) : 1.0;
       const diffA = targetA - prevA;
@@ -11764,8 +11818,8 @@ export class Renderer3D {
       if (Math.abs(diffA) < 0.004) {
         curA = targetA;
       } else {
-        const rawStep = diffA * blendK + Math.sign(diffA) * Math.min(Math.abs(diffA), 0.36 * dtS);
-        const stepDelta = clamp(rawStep, -0.145, 0.145);
+        const rawStep = diffA * blendK;
+        const stepDelta = clamp(rawStep, -0.15, 0.15);
         curA = clamp(prevA + stepDelta, 0.0, 1.0);
         if (Math.abs(targetA - curA) < 0.004) curA = targetA;
       }
@@ -11776,7 +11830,7 @@ export class Renderer3D {
       if (curA < tel.minHqAlphaObserved) {
         tel.minHqAlphaObserved = +curA.toFixed(4);
       }
-      if (isSquadCamCutActive && sc?.phase === 'active' && curA > 0.02) {
+      if (isSqActiveNow && curA > 0.02) {
         const sbDx = Math.max(0.0, (hCx - 1.05) - ex, ex - (hCx + 1.05));
         const sbDy = Math.max(0.0, hGy - ey, ey - (hGy + 1.92));
         const sbDz = Math.max(0.0, (hCz - 1.02) - ez, ez - (hCz + 1.02));
@@ -33271,7 +33325,8 @@ export class Renderer3D {
             break;
           }
         }
-        const writeTwoPassStencil = Boolean(hasHardwareStencil && vehPassAlpha >= 0.85);
+        const isTwoPassHq = Boolean(this._hqAlphaMap && this._hqAlphaMap.has(vUid));
+        const writeTwoPassStencil = Boolean(hasHardwareStencil && vehPassAlpha >= (isTwoPassHq ? 0.20 : 0.85));
         if (writeTwoPassStencil) {
           gl.enable(gl.STENCIL_TEST);
           gl.stencilMask(0xFF);

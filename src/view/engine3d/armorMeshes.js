@@ -6,8 +6,8 @@
 // removable armor nodes, realistic FLIR thermal heat maps & faction IFF trim.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=223s';
-import { registerUnitRigBuilder } from './unitCatalog3d.js?v=223s';
+import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=223t';
+import { registerUnitRigBuilder } from './unitCatalog3d.js?v=223t';
 
 const DARK_METAL = [0.13, 0.14, 0.16];
 const GUN_STEEL = [0.21, 0.23, 0.25];

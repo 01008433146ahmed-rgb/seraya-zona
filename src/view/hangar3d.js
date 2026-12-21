@@ -9,8 +9,8 @@
 //    with live toggleable 3D EW Jammer Truck + Translucent Violet EW Dome!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { UNIT_LIST, UNIT_TYPES } from '../core/config.js?v=223s';
-import { t } from '../i18n.js?v=223s';
+import { UNIT_LIST, UNIT_TYPES } from '../core/config.js?v=223t';
+import { t } from '../i18n.js?v=223t';
 import {
   mat4Identity,
   mat4Mul,
@@ -18,7 +18,7 @@ import {
   mat4LookAt,
   mat4TRS,
   clamp
-} from './engine3d/math3d.js?v=223s';
+} from './engine3d/math3d.js?v=223t';
 
 function projectWorldToScreen(wx, wy, wz, vp, viewW, viewH) {
   const cx = vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12];
@@ -39,11 +39,11 @@ import {
   VERTEX_FLOATS,
   VERTEX_STRIDE,
   makeRng3D
-} from './engine3d/meshBuilder.js?v=223s';
-import { getUnitRig3D } from './engine3d/unitCatalog3d.js?v=223s';
-import { buildMatchupHtml } from './glossary.js?v=223s';
-import { NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=223s';
-import { soundEngine } from './sound.js?v=223s';
+} from './engine3d/meshBuilder.js?v=223t';
+import { getUnitRig3D } from './engine3d/unitCatalog3d.js?v=223t';
+import { buildMatchupHtml } from './glossary.js?v=223t';
+import { NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=223t';
+import { soundEngine } from './sound.js?v=223t';
 
 const PRECISION_HEADER = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;

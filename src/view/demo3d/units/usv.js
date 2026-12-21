@@ -9,8 +9,8 @@
 //   brass horns racing at 84 km/h into the target -> 300kg detonation + cut!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223s';
-import { registerUnit } from './registry.js?v=223s';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223t';
+import { registerUnit } from './registry.js?v=223t';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223s';
+} from '../scene/geomUtils.js?v=223t';
 
 export function createUsvUnit(materials, ctx) {
   const group = new THREE.Group();
