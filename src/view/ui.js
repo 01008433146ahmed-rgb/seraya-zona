@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224e';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
 import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224e';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224e';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224e';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224e';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224e';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224e';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
+import { isPassiveUntouchedEw } from '../core/units.js';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js';
+import { titleDiorama3d } from './titleDiorama3d.js';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=224e';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224e';
+} from '../ui/tacticalDirector.js';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=224e';
+} from '../ui/battleBriefingGuide.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224e';
+} from './damageModel.js';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224e';
+} from '../core/config.js';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224e';
-import { UnitManager } from '../core/units.js?v=224e';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224e';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224e';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224e';
-import { drawUnitThumbnail } from './renderer.js?v=224e';
+} from '../core/state.js';
+import { UnitManager } from '../core/units.js';
+import { hasLos, getReachableTiles } from '../core/map.js';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
+import { drawUnitThumbnail } from './renderer.js';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224e';
+} from './glossary.js';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224e';
+} from './metaProgression.js';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -6488,7 +6488,7 @@ export class UIManager {
           ucSvg.dataset.cadWeapon = normCadKey;
           if (this._lastHud6aUcSvgKey !== normCadKey) {
             this._lastHud6aUcSvgKey = normCadKey;
-            ucSvg.setAttribute('viewBox', '0 0 220 56');
+            ucSvg.setAttribute('viewBox', '0 0 240 48');
             ucSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
             ucSvg.innerHTML = getWeaponCadBlueprintSvg(normCadKey);
           }

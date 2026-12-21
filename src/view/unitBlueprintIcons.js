@@ -133,80 +133,34 @@ export function getActionIconInnerSvg(iconKey) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
-   Stage 2.24b (?v=224e): Detailed Engineering CAD Weapon & Munition Blueprints
-   on Millimeter Coordinate Grid (`viewBox="0 0 220 56"`, `#121518` + `#ffffff` / `#a0e0ff`).
-   Strictly 0 vehicle/human silhouettes — pure ordnance, barrels, warheads & arrays.
+   Stage 2.24b-fix (?v=224e): Full-Width Monochrome White-Steel Engineering CAD
+   Weapon & Munition Blueprints (`viewBox="0 0 240 48"`, transparent background).
+   - Coordinate grid is rendered seamlessly on 100% of `#hud6a-unit-card` via CSS
+     (zero black side boxes, zero embedded opaque rects).
+   - Strictly monochrome white-steel palette (`#E8EEF2` / `#AEB6BF` / `#8E969F`),
+     ZERO blue/cyan dimension lines, arrows, ticks, or dots.
+   - Strictly 0 vehicle/human silhouettes — pure ordnance, barrels, warheads & arrays.
    Cached once per weapon key -> 0 per-frame allocations.
    ═══════════════════════════════════════════════════════════════════════════════ */
 
-const CAD_W = '#ffffff';
-const CAD_C = 'rgba(160, 224, 255, 0.86)';
-const CAD_CDIM = 'rgba(160, 224, 255, 0.62)';
-const CAD_CAXIS = 'rgba(160, 224, 255, 0.44)';
+const CAD_W = '#E8EEF2';
+const CAD_M = '#AEB6BF';
+const CAD_D = '#8E969F';
 
-function _ln(x1, y1, x2, y2, col = CAD_W, sw = 0.9, dash = '') {
-  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+function _ln(x1, y1, x2, y2, col = CAD_W, sw = 1.0, op = 0.94, dash = '') {
+  return `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
-function _rc(x, y, w, h, col = CAD_W, sw = 0.9, rx = 0, fill = 'none') {
-  return `<rect x="${x}" y="${y}" width="${w}" height="${h}"${rx ? ` rx="${rx}"` : ''} fill="${fill}" stroke="${col}" stroke-width="${sw}"/>`;
+function _rc(x, y, w, h, col = CAD_W, sw = 1.0, op = 0.94, rx = 0) {
+  return `<rect x="${x}" y="${y}" width="${w}" height="${h}"${rx ? ` rx="${rx}"` : ''} fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"/>`;
 }
-function _ci(cx, cy, r, col = CAD_W, sw = 0.8, fill = 'none', dash = '') {
-  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="${fill}" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+function _ci(cx, cy, r, col = CAD_W, sw = 0.9, op = 0.92, dash = '') {
+  return `<circle cx="${cx}" cy="${cy}" r="${r}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
-function _el(cx, cy, rx, ry, col = CAD_W, sw = 0.8, dash = '') {
-  return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
+function _el(cx, cy, rx, ry, col = CAD_W, sw = 0.9, op = 0.92, dash = '') {
+  return `<ellipse cx="${cx}" cy="${cy}" rx="${rx}" ry="${ry}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
-function _pth(d, col = CAD_W, sw = 0.95, fill = 'none', dash = '') {
-  return `<path d="${d}" fill="${fill}" stroke="${col}" stroke-width="${sw}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
-}
-function _dimH(x1, x2, y, extY1, extY2) {
-  const s = [];
-  s.push(_ln(x1, extY1, x1, y + (y < extY1 ? -1.8 : 1.8), CAD_CDIM, 0.5));
-  s.push(_ln(x2, extY2, x2, y + (y < extY2 ? -1.8 : 1.8), CAD_CDIM, 0.5));
-  s.push(_ln(x1, y, x2, y, CAD_CDIM, 0.55));
-  s.push(_ln(x1, y, x1 + 3.2, y - 1.3, CAD_C, 0.6));
-  s.push(_ln(x1, y, x1 + 3.2, y + 1.3, CAD_C, 0.6));
-  s.push(_ln(x2, y, x2 - 3.2, y - 1.3, CAD_C, 0.6));
-  s.push(_ln(x2, y, x2 - 3.2, y + 1.3, CAD_C, 0.6));
-  const mid = +((x1 + x2) * 0.5).toFixed(1);
-  s.push(_ln(mid, y - 1.5, mid, y + 1.5, CAD_CDIM, 0.5));
-  return s.join('');
-}
-function _dimV(x, y1, y2, extX1, extX2) {
-  const s = [];
-  s.push(_ln(extX1, y1, x + (x < extX1 ? -1.8 : 1.8), y1, CAD_CDIM, 0.5));
-  s.push(_ln(extX2, y2, x + (x < extX2 ? -1.8 : 1.8), y2, CAD_CDIM, 0.5));
-  s.push(_ln(x, y1, x, y2, CAD_CDIM, 0.55));
-  s.push(_ln(x, y1, x - 1.2, y1 + 2.8, CAD_C, 0.6));
-  s.push(_ln(x, y1, x + 1.2, y1 + 2.8, CAD_C, 0.6));
-  s.push(_ln(x, y2, x - 1.2, y2 - 2.8, CAD_C, 0.6));
-  s.push(_ln(x, y2, x + 1.2, y2 - 2.8, CAD_C, 0.6));
-  return s.join('');
-}
-
-let _cachedGridLayer = '';
-function _getCadGridLayer() {
-  if (_cachedGridLayer) return _cachedGridLayer;
-  const g = [];
-  g.push('<g class="cad-grid-layer" data-cad-grid="1">');
-  g.push('<rect x="0.5" y="0.5" width="219" height="55" rx="1.5" fill="#121518" stroke="rgba(160, 224, 255, 0.18)" stroke-width="0.8"/>');
-  for (let x = 5; x < 220; x += 5) {
-    const major = x % 20 === 0;
-    g.push(_ln(x, 1, x, 55, major ? 'rgba(160, 224, 255, 0.10)' : 'rgba(160, 224, 255, 0.055)', major ? 0.55 : 0.4));
-  }
-  for (let y = 5; y < 56; y += 5) {
-    const major = y % 20 === 0;
-    g.push(_ln(1, y, 219, y, major ? 'rgba(160, 224, 255, 0.10)' : 'rgba(160, 224, 255, 0.055)', major ? 0.55 : 0.4));
-  }
-  // Corner CAD registration brackets & ruler calibration ticks
-  g.push(_pth('M3 9 V3 H9 M211 3 H217 V9 M3 47 V53 H9 M211 53 H217 V47', 'rgba(160, 224, 255, 0.46)', 0.7));
-  for (let x = 20; x <= 200; x += 20) {
-    g.push(_ln(x, 1, x, 3.2, 'rgba(160, 224, 255, 0.34)', 0.55));
-    g.push(_ln(x, 52.8, x, 55, 'rgba(160, 224, 255, 0.34)', 0.55));
-  }
-  g.push('</g>');
-  _cachedGridLayer = g.join('');
-  return _cachedGridLayer;
+function _pth(d, col = CAD_W, sw = 1.05, op = 0.94, dash = '') {
+  return `<path d="${d}" fill="none" stroke="${col}" stroke-width="${sw}" stroke-opacity="${op}"${dash ? ` stroke-dasharray="${dash}"` : ''}/>`;
 }
 
 export function normalizeWeaponCadKey(rawKey) {
@@ -225,586 +179,453 @@ export function normalizeWeaponCadKey(rawKey) {
 
 function _buildAk74mCad() {
   const p = [];
-  // Bore & receiver axis
-  p.push(_ln(8, 21.5, 213, 21.5, CAD_CAXIS, 0.5, '6 2 1.3 2'));
-  // 1. Folding polymer buttstock (x=14..58)
-  p.push(_pth('M14 21.5 L14 35.5 L18 36.2 L55 27.5 L57.5 26.2 L57.5 20.5 L48 20.8 Z', CAD_W, 1.05));
-  p.push(_ln(14, 21.5, 16.5, 21.5, CAD_W, 0.9));
-  p.push(_ln(16.2, 22, 16.2, 35.6, CAD_C, 0.65));
-  for (let sy = 23.5; sy <= 34.5; sy += 2.2) p.push(_ln(14, +sy.toFixed(1), 16.2, +sy.toFixed(1), CAD_C, 0.55));
-  // Stock lightening recess + technical hatching + sling swivel + hinge pin
-  p.push(_pth('M22 23.5 L47 22.8 L46 26.8 L22 31.2 Z', CAD_C, 0.6));
-  for (let hx = 24; hx <= 44; hx += 3.3) p.push(_ln(+hx.toFixed(1), 23.4, +(hx - 2.4).toFixed(1), 29.2, CAD_CDIM, 0.45));
-  p.push(_rc(20, 32.8, 4.5, 2.4, CAD_C, 0.6, 0.8));
-  p.push(_ci(56.2, 21.8, 1.2, CAD_C, 0.6));
-  p.push(_ci(56.2, 25.4, 1.0, CAD_C, 0.6));
-  // 2. Stamped receiver & ribbed dust cover (x=58..116)
-  p.push(_pth('M58 20.2 L62 16.4 H113 L116 19.4 V26.8 H58 Z', CAD_W, 1.08));
-  p.push(_ln(59, 20.4, 115.5, 20.4, CAD_C, 0.65));
-  p.push(_rc(56.3, 18.2, 1.8, 2.0, CAD_W, 0.75));
-  // Dust cover stiffening ribs & magazine dimple
-  for (const rx of [68, 76, 84, 92]) {
-    p.push(_ln(rx, 17.5, rx + 4.5, 17.5, CAD_C, 0.6));
-    p.push(_ln(rx, 18.9, rx + 4.5, 18.9, CAD_C, 0.5));
+  // 1. Folding polymer buttstock (x=8..58)
+  p.push(_pth('M8 14.5 L8 31.0 L13 31.8 L56 21.8 L59 20.4 L59 13.8 L48 14.0 Z', CAD_W, 1.15, 0.96));
+  p.push(_ln(10.8, 15.0, 10.8, 31.2, CAD_M, 0.7, 0.65));
+  for (let sy = 16.5; sy <= 29.8; sy += 2.2) p.push(_ln(8, +sy.toFixed(1), 10.8, +sy.toFixed(1), CAD_M, 0.6, 0.6));
+  p.push(_pth('M17 16.8 L48 16.0 L47 20.8 L17 26.2 Z', CAD_M, 0.65, 0.6));
+  for (let hx = 19.5; hx <= 45; hx += 3.6) p.push(_ln(+hx.toFixed(1), 16.8, +(hx - 2.6).toFixed(1), 24.4, CAD_D, 0.5, 0.48));
+  p.push(_rc(15, 28.0, 5.0, 2.6, CAD_M, 0.65, 0.6, 0.8));
+  p.push(_ci(57.2, 15.2, 1.3, CAD_M, 0.65, 0.65));
+  p.push(_ci(57.2, 19.4, 1.1, CAD_M, 0.65, 0.65));
+  // 2. Stamped steel receiver & ribbed dust cover (x=59..126)
+  p.push(_pth('M59 13.5 L63.5 9.2 H122 L126 12.6 V21.2 H59 Z', CAD_W, 1.15, 0.96));
+  p.push(_ln(60, 13.8, 125.5, 13.8, CAD_M, 0.7, 0.62));
+  p.push(_rc(57.0, 11.2, 2.0, 2.2, CAD_W, 0.85, 0.92));
+  for (const rx of [70, 79, 88, 97, 106]) {
+    p.push(_ln(rx, 10.4, rx + 5.2, 10.4, CAD_M, 0.65, 0.62));
+    p.push(_ln(rx, 12.0, rx + 5.2, 12.0, CAD_D, 0.55, 0.5));
   }
-  p.push(_el(101, 23.8, 5.2, 1.5, CAD_C, 0.55));
-  // Bolt carrier, charging handle, fire selector & rivets
-  p.push(_pth('M94 18.2 H112 V20.2 H94 Z', CAD_C, 0.65));
-  p.push(_pth('M105 18.8 L108.5 16.6 H111.5 L109.5 19.6', CAD_W, 0.9));
-  p.push(_pth('M74 22.4 L96 21.8 L97 23.3 L74 23.8 Z', CAD_C, 0.65));
-  p.push(_ci(74.5, 23.1, 1.3, CAD_W, 0.7));
-  for (const [rvx, rvy] of [[61.5, 22.2], [61.5, 25.2], [82, 25.3], [111.5, 22.0], [111.5, 25.2]]) {
-    p.push(_ci(rvx, rvy, 0.7, CAD_C, 0.55));
+  p.push(_el(108, 17.8, 6.0, 1.7, CAD_M, 0.6, 0.58));
+  p.push(_pth('M100 11.4 H121 V13.6 H100 Z', CAD_M, 0.7, 0.62));
+  p.push(_pth('M113 12.0 L117 9.4 H120.5 L118 12.8', CAD_W, 0.95, 0.94));
+  p.push(_pth('M77 16.0 L102 15.4 L103 17.0 L77 17.6 Z', CAD_M, 0.7, 0.62));
+  p.push(_ci(77.6, 16.8, 1.4, CAD_W, 0.75, 0.9));
+  for (const [rvx, rvy] of [[63, 15.8], [63, 19.4], [87, 19.4], [120, 15.8], [120, 19.4]]) {
+    p.push(_ci(rvx, rvy, 0.75, CAD_M, 0.6, 0.6));
   }
-  // 3. Pistol grip & trigger group (x=62..88)
-  p.push(_pth('M64 26.8 L58.5 43.8 L66.8 45.2 L72.5 26.8', CAD_W, 1.0));
-  for (let gy = 29; gy <= 42; gy += 2.1) {
-    const dx = (gy - 27) * 0.34;
-    p.push(_ln(+(65.2 - dx).toFixed(1), gy, +(70.4 - dx).toFixed(1), gy + 0.6, CAD_C, 0.5));
+  // 3. Pistol grip & trigger guard (x=62..94)
+  p.push(_pth('M66 21.2 L59.5 40.5 L68.8 42.0 L75.5 21.2', CAD_W, 1.1, 0.95));
+  for (let gy = 23.5; gy <= 39.0; gy += 2.4) {
+    const dx = (gy - 21.2) * 0.34;
+    p.push(_ln(+(67.2 - dx).toFixed(1), gy, +(73.2 - dx).toFixed(1), gy + 0.6, CAD_M, 0.55, 0.52));
   }
-  p.push(_pth('M72.5 26.8 L74 33.2 H84.5 L86 26.8', CAD_W, 0.85));
-  p.push(_pth('M78.5 27.2 Q77.2 30.5 79.8 32.2', CAD_W, 0.9));
-  p.push(_ln(86.2, 26.8, 87.2, 29.8, CAD_W, 0.85));
-  // 4. Curved 30-round 5.45mm magazine with ribs (x=88..116, y=26.8..50)
-  p.push(_pth('M88.5 26.8 C90 35.5 95.5 44.2 103.5 50.2 L113.2 47.4 C105.6 41.8 100.8 34.2 99.5 26.8 Z', CAD_W, 1.05));
-  p.push(_ln(102.5, 50.4, 114.2, 47.1, CAD_W, 0.95));
+  p.push(_pth('M75.5 21.2 L77.2 28.5 H89.5 L91.2 21.2', CAD_W, 0.92, 0.92));
+  p.push(_pth('M82.5 21.6 Q81.0 25.4 84.0 27.4', CAD_W, 0.95, 0.92));
+  p.push(_ln(91.5, 21.2, 92.8, 24.8, CAD_W, 0.9, 0.92));
+  // 4. Curved 30-round 5.45mm magazine (x=94..125, y=21.2..45.2)
+  p.push(_pth('M94.5 21.2 C96.2 30.8 102.5 39.8 111.5 45.2 L122.2 42.0 C113.8 36.2 108.4 28.8 106.8 21.2 Z', CAD_W, 1.12, 0.96));
+  p.push(_ln(110.4, 45.4, 123.4, 41.7, CAD_W, 1.0, 0.95));
   for (let mi = 0; mi < 6; mi++) {
     const t = (mi + 1) / 7;
-    const xL = +(89.8 + t * 13.2).toFixed(1);
-    const yL = +(27.6 + t * 20.4).toFixed(1);
-    p.push(_ln(xL, yL, +(xL + 7.8).toFixed(1), +(yL - 2.1).toFixed(1), CAD_C, 0.55));
+    const xL = +(96.0 + t * 14.5).toFixed(1);
+    const yL = +(22.2 + t * 20.4).toFixed(1);
+    p.push(_ln(xL, yL, +(xL + 8.8).toFixed(1), +(yL - 2.3).toFixed(1), CAD_M, 0.6, 0.58));
   }
-  p.push(_ci(107.8, 45.2, 0.75, CAD_C, 0.55));
-  // 5. Rear sight block, corrugated gas tube & ribbed handguard (x=116..156)
-  p.push(_pth('M116 19.2 L118 14.5 H127.5 L129 17.6 H116', CAD_W, 0.95));
-  p.push(_ln(117, 14.2, 128.5, 13.6, CAD_W, 0.9));
-  p.push(_rc(122.5, 12.8, 2.6, 1.8, CAD_C, 0.6));
-  // Gas tube + lower polymer handguard
-  p.push(_pth('M128.5 16.6 H154.5 L156 18.2 V19.8 H128.5 Z', CAD_W, 0.9));
-  for (const vx of [133, 138, 143, 148]) p.push(_ln(vx, 17.2, vx + 2.5, 19.2, CAD_C, 0.55));
-  p.push(_pth('M116 20.2 H155.5 L156.5 25.4 L152 26.6 H118.5 L116 25.2 Z', CAD_W, 1.0));
-  p.push(_rc(155.2, 19.5, 2.2, 6.2, CAD_C, 0.65));
-  for (let rx = 122; rx <= 149; rx += 4.5) p.push(_ln(rx, 21.2, rx, 25.6, CAD_C, 0.55));
-  // 6. Barrel, 45° gas block, cleaning rod, front sight tower & AK-74 DTK muzzle brake (x=157..206)
-  p.push(_rc(157.4, 20.4, 36.6, 2.3, CAD_W, 0.95));
-  p.push(_pth('M157.4 20.4 L160.5 16.2 H166.5 L168.5 20.4', CAD_W, 0.95));
-  p.push(_pth('M162 22.7 V25.2 H166.5 V22.7', CAD_C, 0.65));
-  p.push(_ln(157.4, 24.0, 191.5, 24.0, CAD_C, 0.65)); // cleaning rod
-  // Front sight A-tower
-  p.push(_pth('M186.5 20.4 L188.5 11.2 H192.5 L193.8 20.4', CAD_W, 1.0));
-  p.push(_ln(190.5, 11.2, 190.5, 15.8, CAD_C, 0.65));
-  p.push(_ln(189.2, 13.8, 191.8, 13.8, CAD_C, 0.55));
-  // Slotted 2-chamber DTK muzzle brake (x=194..206)
-  p.push(_rc(194, 19.5, 12.2, 4.1, CAD_W, 1.02, 0.5));
-  p.push(_rc(197.2, 20.3, 2.4, 2.5, CAD_C, 0.6));
-  p.push(_rc(201.4, 20.3, 2.6, 2.5, CAD_C, 0.6));
-  p.push(_ln(196, 19.5, 196, 23.6, CAD_C, 0.6));
-  p.push(_ln(204.8, 19.5, 204.8, 23.6, CAD_C, 0.6));
-  // 7. CAD Dimension callouts
-  p.push(_dimH(14, 206.2, 6.5, 19.5, 18.0));
-  p.push(_dimH(157.4, 206.2, 33.5, 25.0, 25.0));
-  p.push(_dimV(8.5, 16.4, 45.2, 58, 58));
+  // 5. Rear sight block, gas tube & ribbed handguard (x=126..172)
+  p.push(_pth('M126 12.6 L128.5 7.4 H139 L141 11.0 H126', CAD_W, 1.02, 0.94));
+  p.push(_ln(127.5, 7.0, 140.5, 6.4, CAD_W, 0.95, 0.94));
+  p.push(_rc(133.5, 5.4, 3.0, 2.0, CAD_M, 0.65, 0.62));
+  p.push(_pth('M140.5 9.8 H170 L172 11.6 V13.4 H140.5 Z', CAD_W, 0.95, 0.94));
+  for (const vx of [145, 151, 157, 163]) p.push(_ln(vx, 10.4, vx + 3.0, 12.8, CAD_M, 0.55, 0.55));
+  p.push(_pth('M126 13.8 H171 L172.5 19.8 L167.5 21.2 H129 L126 19.6 Z', CAD_W, 1.08, 0.95));
+  p.push(_rc(170.8, 13.0, 2.6, 7.2, CAD_M, 0.7, 0.62));
+  for (let rx = 132; rx <= 165; rx += 5.2) p.push(_ln(rx, 15.0, rx, 20.0, CAD_M, 0.58, 0.55));
+  // 6. Barrel, 45° gas block, cleaning rod, front sight tower & AK-74 DTK muzzle brake (x=173..232)
+  p.push(_rc(173.4, 14.0, 44.0, 2.6, CAD_W, 1.02, 0.95));
+  p.push(_pth('M173.4 14.0 L177 9.2 H184 L186.5 14.0', CAD_W, 1.0, 0.95));
+  p.push(_pth('M179 16.6 V19.6 H184 V16.6', CAD_M, 0.7, 0.62));
+  p.push(_ln(173.4, 18.2, 214.5, 18.2, CAD_M, 0.7, 0.62)); // cleaning rod
+  p.push(_pth('M209 14.0 L211.5 3.6 H216 L217.5 14.0', CAD_W, 1.08, 0.96)); // front sight A-tower
+  p.push(_ln(213.6, 3.6, 213.6, 8.8, CAD_M, 0.7, 0.62));
+  p.push(_ln(212.0, 6.6, 215.2, 6.6, CAD_M, 0.6, 0.6));
+  // Two-chamber slotted DTK muzzle brake (x=217.5..232.5)
+  p.push(_rc(217.5, 13.0, 15.0, 4.6, CAD_W, 1.1, 0.96, 0.5));
+  p.push(_rc(221.2, 13.9, 3.0, 2.8, CAD_M, 0.65, 0.62));
+  p.push(_rc(226.4, 13.9, 3.2, 2.8, CAD_M, 0.65, 0.62));
+  p.push(_ln(219.8, 13.0, 219.8, 17.6, CAD_M, 0.65, 0.62));
+  p.push(_ln(230.6, 13.0, 230.6, 17.6, CAD_M, 0.65, 0.62));
   return p.join('');
 }
 
 function _buildGrenadeF1Cad() {
   const p = [];
-  // Left view: F-1 elevation profile with UZRGM fuze (cx=84, cy=32)
-  p.push(_ln(84, 3, 84, 52, CAD_CAXIS, 0.5, '5 2 1.2 2'));
-  p.push(_ln(58, 32.5, 114, 32.5, CAD_CAXIS, 0.5, '5 2 1.2 2'));
-  // Serrated cast-iron pineapple body outline & fragmentation bosses
-  p.push(_el(84, 33, 14.8, 16.2, CAD_W, 1.12));
-  p.push(_el(84, 33, 12.6, 14.0, CAD_C, 0.5, '2.5 2'));
-  // Horizontal fragmentation grooves (4 latitude bands)
-  for (const gy of [22.5, 28.0, 33.5, 39.0, 44.2]) {
-    const dy = (gy - 33) / 16.2;
-    const hw = Math.sqrt(Math.max(0, 1 - dy * dy)) * 14.6;
-    p.push(_ln(+(84 - hw).toFixed(1), gy, +(84 + hw).toFixed(1), gy, CAD_C, 0.65));
+  // Wide dual-projection CAD sheet (x=18..224):
+  // Left (x=18..118): Diagonal ~42° F-1 Fragmentation Grenade with UZRGM fuze, spoon & pull ring
+  p.push('<g transform="translate(46 27) scale(0.92) rotate(42)">');
+  p.push(_el(0, 4, 14.8, 17.5, CAD_W, 1.18, 0.96));
+  p.push(_el(0, 4, 12.6, 15.2, CAD_D, 0.55, 0.48, '2.5 2'));
+  for (const gy of [-7.5, -2.0, 3.5, 9.0, 14.5]) {
+    const dy = (gy - 4) / 17.5;
+    const hw = Math.sqrt(Math.max(0, 1 - dy * dy)) * 14.5;
+    p.push(_ln(+(-hw).toFixed(1), gy, +hw.toFixed(1), gy, CAD_M, 0.68, 0.62));
   }
-  // Longitudinal curved meridian grooves (5 meridians)
   for (const off of [-9.5, -4.8, 0, 4.8, 9.5]) {
-    p.push(_pth(`M${+(84 + off * 0.45).toFixed(1)} 17.2 Q${+(84 + off * 1.15).toFixed(1)} 33 ${+(84 + off * 0.45).toFixed(1)} 48.8`, CAD_C, 0.6));
+    p.push(_pth(`M${+(off * 0.45).toFixed(1)} -13.2 Q${+(off * 1.15).toFixed(1)} 4 ${+(off * 0.45).toFixed(1)} 21.2`, CAD_M, 0.65, 0.6));
   }
-  // Serration notches on left & right silhouettes
-  for (const ny of [22.5, 28.0, 33.5, 39.0]) {
-    p.push(_ln(68.2, ny - 0.8, 70.2, ny, CAD_W, 0.75));
-    p.push(_ln(99.8, ny - 0.8, 97.8, ny, CAD_W, 0.75));
+  for (const ny of [-7.5, -2.0, 3.5, 9.0]) {
+    p.push(_ln(-15.8, ny - 0.8, -13.6, ny, CAD_W, 0.85, 0.9));
+    p.push(_ln(15.8, ny - 0.8, 13.6, ny, CAD_W, 0.85, 0.9));
   }
-  // Neck & UZRGM fuze assembly + striker collar + safety spoon + pin ring
-  p.push(_rc(79.2, 13.8, 9.6, 3.4, CAD_W, 0.95));
-  p.push(_rc(80.6, 6.2, 6.8, 7.6, CAD_W, 0.95));
-  p.push(_rc(78.8, 9.2, 10.4, 2.0, CAD_C, 0.65));
-  p.push(_ln(82, 4.6, 86, 4.6, CAD_W, 0.9));
-  p.push(_ln(82, 4.6, 82, 6.2, CAD_W, 0.85));
-  p.push(_ln(86, 4.6, 86, 6.2, CAD_W, 0.85));
-  // Curved safety lever (spoon) hugging right contour
-  p.push(_pth('M86 5.2 H95.5 L104.5 14.5 L108.5 34.5 L105.5 39.5 L103.5 38.2 L105.8 33.8 L102 15.6 L94 7.4 H87.4', CAD_W, 0.98));
-  // Safety cotter pin & double pull ring on left
-  p.push(_ln(74, 8.2, 88.5, 8.2, CAD_C, 0.7));
-  p.push(_ci(70.5, 9.6, 5.2, CAD_W, 0.95));
-  p.push(_ci(70.5, 9.6, 3.9, CAD_C, 0.55));
+  // Neck & UZRGM fuze + safety lever (spoon) + cotter pin & double pull ring
+  p.push(_rc(-4.8, -16.8, 9.6, 3.6, CAD_W, 1.0, 0.95));
+  p.push(_rc(-3.4, -24.8, 6.8, 8.0, CAD_W, 1.0, 0.95));
+  p.push(_rc(-5.2, -21.5, 10.4, 2.2, CAD_M, 0.7, 0.65));
+  p.push(_ln(-2.0, -26.4, 2.0, -26.4, CAD_W, 0.95, 0.94));
+  p.push(_pth('M2.2 -25.8 H12.0 L21.0 -16.0 L25.2 4.5 L22.0 10.2 L19.8 8.8 L22.2 4.0 L18.4 -14.8 L10.4 -23.4 H3.4', CAD_W, 1.05, 0.96));
+  p.push(_ln(-10.5, -22.8, 4.5, -22.8, CAD_M, 0.75, 0.68));
+  p.push(_ci(-14.2, -21.4, 5.4, CAD_W, 1.0, 0.95));
+  p.push(_ci(-14.2, -21.4, 4.0, CAD_M, 0.6, 0.6));
+  p.push('</g>');
 
-  // Right view: Cross-section fragmentation plan view (cx=166, cy=29, r=16)
-  p.push(_ln(144, 29, 188, 29, CAD_CAXIS, 0.5, '4 2 1.2 2'));
-  p.push(_ln(166, 7, 166, 51, CAD_CAXIS, 0.5, '4 2 1.2 2'));
-  p.push(_ci(166, 29, 16.0, CAD_W, 1.05));
-  p.push(_ci(166, 29, 11.2, CAD_C, 0.7));
-  p.push(_ci(166, 29, 4.0, CAD_W, 0.85));
-  p.push(_ci(166, 29, 2.2, CAD_C, 0.6));
-  // 8 radial fragmentation grooves & cast-iron wall hatching
-  for (let a = 0; a < 8; a++) {
-    const rad = (a * Math.PI) / 4;
-    const c = Math.cos(rad), s = Math.sin(rad);
-    p.push(_ln(+(166 + c * 11.2).toFixed(1), +(29 + s * 11.2).toFixed(1), +(166 + c * 16.8).toFixed(1), +(29 + s * 16.8).toFixed(1), CAD_W, 0.75));
-    const rad2 = rad + Math.PI / 8;
-    const c2 = Math.cos(rad2), s2 = Math.sin(rad2);
-    p.push(_ln(+(166 + c2 * 11.6).toFixed(1), +(29 + s2 * 11.6).toFixed(1), +(166 + c2 * 15.6).toFixed(1), +(29 + s2 * 15.6).toFixed(1), CAD_CDIM, 0.45));
+  // Right (x=126..224): Large Horizontal Longitudinal Section Cutaway of F-1 & UZRGM Striker Assembly
+  // Cast-iron segmented outer shell + inner TNT cavity + central detonator sleeve + striker spring
+  p.push(_pth('M130 24 C130 12.5 144 6.5 162 6.5 C177 6.5 190 11.5 195 19.0 H214 V29.0 H195 C190 36.5 177 41.5 162 41.5 C144 41.5 130 35.5 130 24 Z', CAD_W, 1.15, 0.96));
+  p.push(_pth('M138 24 C138 15.8 148 11.2 162 11.2 C174 11.2 184 14.8 188 20.4 V27.6 C184 33.2 174 36.8 162 36.8 C148 36.8 138 32.2 138 24 Z', CAD_M, 0.78, 0.68));
+  // External cast-iron fragmentation grooves along top & bottom of longitudinal cutaway
+  for (const gx of [144, 153, 162, 171, 180]) {
+    p.push(_ln(gx, 6.8, gx, 11.4, CAD_W, 0.85, 0.88));
+    p.push(_ln(gx, 36.6, gx, 41.2, CAD_W, 0.85, 0.88));
+    p.push(_ln(gx + 4.5, 11.8, gx + 1.5, 20.5, CAD_D, 0.48, 0.45));
+    p.push(_ln(gx + 4.5, 27.5, gx + 1.5, 36.2, CAD_D, 0.48, 0.45));
   }
-  // Explosive charge cross-hatching inside cavity
-  for (const off of [-6, -3, 3, 6]) {
-    p.push(_ln(158, 29 + off, 174, 29 + off, CAD_CDIM, 0.42, '2 2'));
-  }
-  // Dimension lines
-  p.push(_dimV(46, 4.6, 49.2, 78, 76));
-  p.push(_dimH(69.2, 98.8, 52.2, 40, 40));
-  p.push(_dimH(150, 182, 8.2, 22, 22));
+  // Central detonator tube & striker spring inside UZRGM neck
+  p.push(_rc(150, 21.4, 46, 5.2, CAD_W, 0.95, 0.92));
+  p.push(_rc(195, 17.2, 4.2, 13.6, CAD_W, 0.95, 0.94)); // threaded boss
+  p.push(_rc(214, 20.4, 4.5, 7.2, CAD_W, 0.95, 0.94)); // striker cap
+  for (let sx = 199.5; sx <= 212; sx += 2.4) p.push(_ln(+sx.toFixed(1), 21.4, +(sx + 1.2).toFixed(1), 26.6, CAD_M, 0.62, 0.6));
+  // Pull ring & horizontal lever profile on right cutaway
+  p.push(_ci(221, 14.5, 4.5, CAD_W, 0.95, 0.94));
+  p.push(_ci(221, 14.5, 3.2, CAD_M, 0.55, 0.58));
+  p.push(_pth('M216 28.8 L206 38.0 L176 42.5', CAD_W, 0.95, 0.92));
   return p.join('');
 }
 
 function _buildRpg7Cad() {
   const p = [];
-  // Bore centerline
-  p.push(_ln(8, 23, 212, 23, CAD_CAXIS, 0.5, '6 2 1.3 2'));
-  // 1. PG-7VL 93mm over-caliber HEAT warhead loaded in muzzle (x=13..82)
-  p.push(_rc(13, 21.8, 7.5, 2.4, CAD_W, 0.9)); // VP-7M piezo nose fuze
-  p.push(_ln(11, 23, 13, 23, CAD_W, 1.0));
-  p.push(_pth('M20.5 21.4 L45 12.6 H54.5 L70 20.4 H82 V25.6 H70 L54.5 33.4 H45 L20.5 24.6 Z', CAD_W, 1.08));
-  // Internal shaped-charge copper Monroe cone liner (cyan cutaway!)
-  p.push(_pth('M45.5 13.4 L28.5 23 L45.5 32.6', CAD_C, 0.75, 'none', '2.5 1.5'));
-  p.push(_pth('M48.5 13.4 L32 23 L48.5 32.6', CAD_CDIM, 0.55));
-  p.push(_ln(45, 12.6, 45, 33.4, CAD_C, 0.65));
-  p.push(_ln(54.5, 12.6, 54.5, 33.4, CAD_C, 0.65));
-  for (let hx = 47; hx <= 53; hx += 2) p.push(_ln(hx, 13.5, hx, 32.5, CAD_CDIM, 0.42));
-  // Stabilizer collar & jet nozzle rings on PG-7 tail
-  for (const tx of [72, 75, 78]) p.push(_ln(tx, 20.4, tx, 25.6, CAD_C, 0.6));
-  // 2. RPG-7V launcher barrel, blast chamber, wooden heat shield & Venturi nozzle (x=82..206)
-  p.push(_rc(82, 19.4, 3.2, 7.2, CAD_W, 0.95)); // muzzle collar
-  p.push(_rc(85.2, 20.2, 48.8, 5.6, CAD_W, 1.02)); // forward 40mm barrel
-  // Expanded blast chamber + heat shield (x=134..172)
-  p.push(_pth('M134 20.2 L139 18.4 H168 L173 20.2 V25.8 L168 27.6 H139 L134 25.8 Z', CAD_W, 1.05));
-  for (const bx of [141, 153, 165]) {
-    p.push(_rc(bx, 17.8, 2.2, 10.4, CAD_C, 0.65));
-  }
-  for (let wx = 144.5; wx <= 163; wx += 3.2) p.push(_ln(+wx.toFixed(1), 19.2, +(wx - 1.5).toFixed(1), 26.8, CAD_CDIM, 0.45));
-  // Rear tube & flared Venturi exhaust bell (x=173..206)
-  p.push(_rc(173, 20.2, 20, 5.6, CAD_W, 1.0));
-  p.push(_pth('M193 20.2 L204.5 15.8 V30.2 L193 25.8 Z', CAD_W, 1.08));
-  p.push(_rc(204.5, 15.2, 2.0, 15.6, CAD_W, 0.95));
-  for (let vy = 17.5; vy <= 28.5; vy += 2.2) p.push(_ln(195, 23, 204.2, +vy.toFixed(1), CAD_CDIM, 0.45));
-  // 3. PGO-7V optical sight + iron sights + twin grips & trigger mechanism
-  p.push(_pth('M87 20.2 L88.5 13.5 H91.5 L92.5 20.2', CAD_W, 0.85)); // front iron sight
-  p.push(_pth('M146 18.4 V14.2 H149.5 V18.4', CAD_W, 0.85)); // rear sight leaf
-  // PGO-7V scope on dovetail bracket
-  p.push(_pth('M116 20.2 L118 14.5 H125 L126.5 20.2', CAD_C, 0.7));
-  p.push(_rc(111, 9.2, 18.5, 5.3, CAD_W, 0.95, 0.8));
-  p.push(_rc(108.2, 9.8, 2.8, 4.1, CAD_C, 0.65));
-  p.push(_rc(129.5, 8.8, 3.2, 6.1, CAD_C, 0.65));
-  p.push(_rc(118.5, 7.2, 3.6, 2.0, CAD_C, 0.6));
-  p.push(_ln(114, 11.8, 126, 11.8, CAD_C, 0.5));
-  // Front trigger grip & hammer + rear steadying grip
-  p.push(_pth('M97 25.8 L93.5 44.5 L100.5 45.6 L104.2 25.8', CAD_W, 0.98));
-  for (let gy = 29; gy <= 42; gy += 2.5) p.push(_ln(95.5, gy, 101.5, gy + 0.5, CAD_C, 0.5));
-  p.push(_pth('M104.2 25.8 L105.5 31.8 H113.5 L114.5 25.8', CAD_W, 0.85));
-  p.push(_pth('M108.5 26.2 Q107.5 29.2 109.8 30.8', CAD_W, 0.85));
-  p.push(_pth('M95.5 25.8 L93.2 28.2 L95.8 29.2', CAD_C, 0.65)); // hammer spur
-  p.push(_pth('M127.5 25.8 L124.8 43.8 L131.2 44.8 L134.2 25.8', CAD_W, 0.95));
-  for (let gy = 29; gy <= 41; gy += 2.5) p.push(_ln(126.5, gy, 132.0, gy + 0.5, CAD_C, 0.5));
-  // Dimension lines
-  p.push(_dimH(13, 206.5, 50.5, 34, 31));
-  p.push(_dimH(13, 82, 5.2, 12, 18));
-  p.push(_dimV(7.2, 12.6, 33.4, 44, 44));
+  // Full-width RPG-7V launcher with loaded PG-7VL warhead (x=8..232, y=4..44)
+  // 1. PG-7VL 93mm over-caliber HEAT warhead (x=8..88)
+  p.push(_rc(10, 20.4, 8.5, 2.8, CAD_W, 1.0, 0.95)); // piezo nose fuze
+  p.push(_ln(7.5, 21.8, 10, 21.8, CAD_W, 1.1, 0.96));
+  p.push(_pth('M18.5 20.0 L47 9.6 H58 L76 18.8 H89 V24.8 H76 L58 34.0 H47 L18.5 23.6 Z', CAD_W, 1.18, 0.96));
+  // Internal shaped-charge cone cutaway (monochrome steel!)
+  p.push(_pth('M47.5 10.6 L28 21.8 L47.5 33.0', CAD_M, 0.78, 0.66, '2.8 1.6'));
+  p.push(_pth('M51.0 10.6 L32 21.8 L51.0 33.0', CAD_D, 0.55, 0.5));
+  p.push(_ln(47, 9.6, 47, 34.0, CAD_M, 0.7, 0.62));
+  p.push(_ln(58, 9.6, 58, 34.0, CAD_M, 0.7, 0.62));
+  for (let hx = 49.5; hx <= 56.5; hx += 2.2) p.push(_ln(+hx.toFixed(1), 10.6, +hx.toFixed(1), 33.0, CAD_D, 0.48, 0.45));
+  for (const tx of [78, 81.5, 85]) p.push(_ln(tx, 18.8, tx, 24.8, CAD_M, 0.65, 0.6));
+  // 2. Launcher tube, heat shield & flared Venturi nozzle (x=89..232)
+  p.push(_rc(89, 17.6, 3.6, 8.4, CAD_W, 1.05, 0.95));
+  p.push(_rc(92.6, 18.6, 55.4, 6.4, CAD_W, 1.1, 0.96));
+  // Blast chamber + wooden heat shield + 3 steel bands (x=148..192)
+  p.push(_pth('M148 18.6 L154 16.4 H187 L193 18.6 V25.0 L187 27.2 H154 L148 25.0 Z', CAD_W, 1.15, 0.96));
+  for (const bx of [156, 170, 184]) p.push(_rc(bx, 15.8, 2.5, 12.0, CAD_M, 0.72, 0.65));
+  for (let wx = 160; wx <= 182; wx += 3.5) p.push(_ln(+wx.toFixed(1), 17.4, +(wx - 1.8).toFixed(1), 26.2, CAD_D, 0.48, 0.46));
+  // Rear tube & Venturi bell (x=193..232)
+  p.push(_rc(193, 18.6, 23, 6.4, CAD_W, 1.08, 0.95));
+  p.push(_pth('M216 18.6 L229.5 13.4 V30.2 L216 25.0 Z', CAD_W, 1.15, 0.96));
+  p.push(_rc(229.5, 12.6, 2.5, 18.4, CAD_W, 1.05, 0.96));
+  for (let vy = 15.2; vy <= 28.4; vy += 2.6) p.push(_ln(218, 21.8, 229.0, +vy.toFixed(1), CAD_D, 0.48, 0.46));
+  // 3. PGO-7V optical sight + backup iron sights + dual grips
+  p.push(_pth('M95 18.6 L96.8 11.0 H100.2 L101.5 18.6', CAD_W, 0.92, 0.92));
+  p.push(_pth('M162 16.4 V11.6 H166 V16.4', CAD_W, 0.92, 0.92));
+  p.push(_pth('M127 18.6 L129.5 12.0 H137.5 L139.2 18.6', CAD_M, 0.75, 0.65));
+  p.push(_rc(121.5, 6.0, 21.0, 6.0, CAD_W, 1.02, 0.95, 0.8));
+  p.push(_rc(118.2, 6.8, 3.3, 4.4, CAD_M, 0.7, 0.65));
+  p.push(_rc(142.5, 5.5, 3.6, 7.0, CAD_M, 0.7, 0.65));
+  p.push(_rc(130, 3.8, 4.2, 2.2, CAD_M, 0.65, 0.62));
+  // Front trigger grip & rear steadying grip
+  p.push(_pth('M106 25.0 L102 43.2 L110 44.4 L114.2 25.0', CAD_W, 1.08, 0.95));
+  for (let gy = 28; gy <= 41; gy += 2.6) p.push(_ln(104.2, gy, 111.0, gy + 0.5, CAD_M, 0.55, 0.55));
+  p.push(_pth('M114.2 25.0 L115.6 31.6 H124.8 L126.0 25.0', CAD_W, 0.92, 0.92));
+  p.push(_pth('M119.2 25.4 Q118.0 28.8 120.6 30.6', CAD_W, 0.92, 0.92));
+  p.push(_pth('M140.5 25.0 L137.5 42.6 L144.8 43.8 L148.2 25.0', CAD_W, 1.05, 0.95));
+  for (let gy = 28; gy <= 40; gy += 2.6) p.push(_ln(139.2, gy, 145.6, gy + 0.5, CAD_M, 0.55, 0.55));
   return p.join('');
 }
 
 function _build125mmShellCad() {
   const p = [];
-  // Common 125mm bore axis (STRICTLY 0 tank hull/turret/tracks!)
-  p.push(_ln(6, 28, 214, 28, CAD_CAXIS, 0.5, '6 2 1.3 2'));
-
-  // 1. Left: 125mm 2A46M smoothbore muzzle cutaway section (x=10..48)
-  p.push(_pth('M10 15.5 L12.5 19.5 L9.5 24 L12 28 L9.5 32.5 L12.5 36.5 L10 40.5', CAD_C, 0.65)); // break line
-  p.push(_rc(11, 16.8, 35, 4.2, CAD_W, 0.98)); // upper barrel wall
-  p.push(_rc(11, 35.0, 35, 4.2, CAD_W, 0.98)); // lower barrel wall
-  p.push(_ln(46, 21.0, 46, 35.0, CAD_W, 0.95)); // muzzle face
-  p.push(_rc(43.2, 15.6, 3.6, 24.8, CAD_C, 0.7)); // muzzle collar & MRS boss
-  p.push(_rc(40.5, 12.6, 4.5, 3.0, CAD_W, 0.85)); // muzzle reference sensor
-  for (let hx = 13; hx <= 41; hx += 3.5) {
-    p.push(_ln(hx, 16.8, hx + 2.6, 21.0, CAD_C, 0.5));
-    p.push(_ln(hx, 35.0, hx + 2.6, 39.2, CAD_C, 0.5));
+  // Full-width 125mm 3VOF36 separate-loading tank round + 2A46M muzzle cutaway (x=8..232, ZERO tank silhouette!)
+  // 1. Left: 125mm 2A46M smoothbore muzzle section cutaway (x=8..52)
+  p.push(_pth('M8 10.5 L11 15.2 L7.5 20 L10.5 24 L7.5 28.5 L11 33.2 L8 37.8', CAD_M, 0.72, 0.65));
+  p.push(_rc(9.5, 11.8, 40.5, 4.8, CAD_W, 1.08, 0.95));
+  p.push(_rc(9.5, 31.4, 40.5, 4.8, CAD_W, 1.08, 0.95));
+  p.push(_ln(50, 16.6, 50, 31.4, CAD_W, 1.02, 0.95));
+  p.push(_rc(46.8, 10.4, 4.2, 27.2, CAD_M, 0.75, 0.65));
+  p.push(_rc(43.5, 6.8, 5.2, 3.6, CAD_W, 0.95, 0.94)); // MRS bracket
+  for (let hx = 12; hx <= 44; hx += 4.0) {
+    p.push(_ln(hx, 11.8, hx + 3.0, 16.6, CAD_M, 0.55, 0.55));
+    p.push(_ln(hx, 31.4, hx + 3.0, 36.2, CAD_M, 0.55, 0.55));
   }
 
-  // 2. Center: 4Zh40 Separate-Loading Propellant Charge Case (x=56..108)
-  p.push(_rc(55.5, 17.6, 3.8, 20.8, CAD_W, 1.05)); // brass stub base flange
-  p.push(_rc(53.8, 25.5, 1.7, 5.0, CAD_C, 0.7)); // primer boss
-  p.push(_rc(59.3, 19.0, 46.5, 18.0, CAD_W, 1.02, 0.8)); // combustible charge case
-  p.push(_ln(102.5, 19.0, 102.5, 37.0, CAD_C, 0.65));
-  p.push(_pth('M105.8 19.6 C108.6 22 108.6 34 105.8 36.4', CAD_W, 0.9));
-  // Internal tubular propellant grain bundle hatching
-  for (let py = 21.5; py <= 34.5; py += 2.6) {
-    p.push(_ln(62, +py.toFixed(1), 100, +py.toFixed(1), CAD_CDIM, 0.48, '5 2'));
-  }
-  for (const cx of [70, 82, 94]) p.push(_ln(cx, 19.0, cx, 37.0, CAD_C, 0.55));
+  // 2. Center: 4Zh40 Propellant Charge Case (x=60..120)
+  p.push(_rc(60, 12.6, 4.5, 22.8, CAD_W, 1.12, 0.96)); // brass stub base
+  p.push(_rc(58.0, 21.2, 2.0, 5.6, CAD_M, 0.75, 0.68)); // primer boss
+  p.push(_rc(64.5, 14.2, 53.5, 19.6, CAD_W, 1.1, 0.96, 0.8)); // combustible case
+  p.push(_ln(114, 14.2, 114, 33.8, CAD_M, 0.7, 0.62));
+  p.push(_pth('M118 14.8 C121.2 17.5 121.2 30.5 118 33.2', CAD_W, 0.98, 0.94));
+  for (let py = 16.8; py <= 31.2; py += 2.8) p.push(_ln(67.5, +py.toFixed(1), 111.5, +py.toFixed(1), CAD_D, 0.52, 0.5, '6 2'));
+  for (const cx of [77, 91, 105]) p.push(_ln(cx, 14.2, cx, 33.8, CAD_M, 0.6, 0.58));
 
-  // 3. Right: 125mm 3OF26 Fin-Stabilized HE-FRAG Projectile (x=116..207)
-  // Tail fin hub & 4 stabilizer blades
-  p.push(_rc(118, 25.2, 18, 5.6, CAD_W, 0.95));
-  p.push(_pth('M118 25.2 L115.5 16.4 H123.5 L131 25.2', CAD_W, 0.95));
-  p.push(_pth('M118 30.8 L115.5 39.6 H123.5 L131 30.8', CAD_W, 0.95));
-  p.push(_ln(117.5, 19.5, 127, 25.2, CAD_C, 0.55));
-  p.push(_ln(117.5, 36.5, 127, 30.8, CAD_C, 0.55));
-  p.push(_ln(116, 28, 134, 28, CAD_W, 0.75)); // horizontal fin blade edge
-  // Boat-tail, copper driving/obturating bands & cylindrical steel shell body
-  p.push(_pth('M136 25.2 L141 19.2 H175 C186 19.2 195.5 22.8 200.5 25.8 L206.5 26.8 V29.2 L200.5 30.2 C195.5 33.2 186 36.8 175 36.8 H141 L136 30.8 Z', CAD_W, 1.1));
-  // Driving bands (x=143..148)
-  p.push(_rc(143, 18.5, 2.2, 19.0, CAD_C, 0.7));
-  p.push(_rc(146.5, 18.5, 2.2, 19.0, CAD_C, 0.7));
-  // Internal A-IX-2 explosive cavity & booster cutaway (cyan dashed)
-  p.push(_pth('M150.5 21.4 H174.5 C183 21.4 190.5 24.0 194.5 26.2 V29.8 C190.5 32.0 183 34.6 174.5 34.6 H150.5 Z', CAD_C, 0.65, 'none', '3 1.8'));
-  for (let sx = 154; sx <= 174; sx += 4) p.push(_ln(sx, 21.8, sx - 2.5, 34.2, CAD_CDIM, 0.42));
-  // V-429 point-detonating nose fuze collar & wrench slot
-  p.push(_ln(194.5, 23.0, 194.5, 33.0, CAD_C, 0.65));
-  p.push(_ln(200.5, 25.8, 200.5, 30.2, CAD_W, 0.8));
-
-  // Dimension lines (caliber & separate-loading lengths)
-  p.push(_dimH(55.5, 107.8, 7.2, 17, 19));
-  p.push(_dimH(115.5, 206.5, 7.2, 16, 25));
-  p.push(_dimH(11, 206.5, 49.5, 40, 31));
-  p.push(_dimV(212, 19.2, 36.8, 178, 178));
+  // 3. Right: 125mm 3OF26 Fin-Stabilized HE-FRAG Projectile (x=128..232)
+  p.push(_rc(131, 20.8, 20.5, 6.4, CAD_W, 1.05, 0.95)); // tail fin hub
+  p.push(_pth('M131 20.8 L128 11.0 H137.5 L146 20.8', CAD_W, 1.05, 0.95));
+  p.push(_pth('M131 27.2 L128 37.0 H137.5 L146 27.2', CAD_W, 1.05, 0.95));
+  p.push(_ln(130.5, 14.4, 141.5, 20.8, CAD_M, 0.62, 0.6));
+  p.push(_ln(130.5, 33.6, 141.5, 27.2, CAD_M, 0.62, 0.6));
+  p.push(_ln(128.5, 24.0, 149.5, 24.0, CAD_W, 0.85, 0.9));
+  // Boat-tail, driving bands, cylindrical body, ogive & V-429 fuze
+  p.push(_pth('M151.5 20.8 L157.5 14.2 H196 C209 14.2 219.5 18.2 225.5 21.6 L232 22.8 V25.2 L225.5 26.4 C219.5 29.8 209 33.8 196 33.8 H157.5 L151.5 27.2 Z', CAD_W, 1.18, 0.96));
+  p.push(_rc(160, 13.4, 2.6, 21.2, CAD_M, 0.75, 0.68));
+  p.push(_rc(164, 13.4, 2.6, 21.2, CAD_M, 0.75, 0.68));
+  p.push(_pth('M168.5 16.6 H195.5 C205.5 16.6 214 19.6 218.5 22.0 V26.0 C214 28.4 205.5 31.4 195.5 31.4 H168.5 Z', CAD_M, 0.7, 0.62, '3.2 1.8'));
+  for (let sx = 172; sx <= 196; sx += 4.5) p.push(_ln(sx, 17.0, sx - 2.8, 31.0, CAD_D, 0.46, 0.45));
+  p.push(_ln(218.5, 18.4, 218.5, 29.6, CAD_M, 0.72, 0.65));
+  p.push(_ln(225.5, 21.6, 225.5, 26.4, CAD_W, 0.9, 0.92));
   return p.join('');
 }
 
 function _buildAutocannon2A72Cad() {
   const p = [];
-  // Bore axis (STRICTLY 0 APC/BTR wheels or hull!)
-  p.push(_ln(8, 22, 213, 22, CAD_CAXIS, 0.5, '6 2 1.3 2'));
+  // Full-width 30mm 2A72 autocannon + 30x165mm linked ammo belt (x=8..232, ZERO APC silhouette!)
+  // 1. Heavy milled receiver, buffer & dual-belt feed block (x=8..82)
+  p.push(_rc(13, 10.6, 67, 15.2, CAD_W, 1.15, 0.96, 0.6));
+  p.push(_rc(8.0, 13.8, 5.0, 8.8, CAD_W, 1.02, 0.95));
+  p.push(_ln(17.5, 10.6, 17.5, 25.8, CAD_M, 0.65, 0.6));
+  p.push(_rc(21, 13.2, 28, 4.8, CAD_M, 0.68, 0.62));
+  p.push(_rc(29, 25.8, 21, 6.4, CAD_W, 0.98, 0.94));
+  p.push(_ci(24.5, 22.2, 1.4, CAD_M, 0.65, 0.62));
+  p.push(_ci(45.5, 22.2, 1.4, CAD_M, 0.65, 0.62));
+  p.push(_rc(54, 7.6, 23, 19.4, CAD_W, 1.08, 0.95)); // dual-feed housing
+  p.push(_ci(61, 13.2, 2.5, CAD_M, 0.7, 0.65));
+  p.push(_ci(70, 13.2, 2.5, CAD_M, 0.7, 0.65));
+  p.push(_ln(54, 18.2, 77, 18.2, CAD_M, 0.65, 0.6));
 
-  // 1. Milled 2A72 receiver, dual-feed shuttle & trunnion cradle (x=14..78)
-  p.push(_rc(18, 15.2, 58, 13.6, CAD_W, 1.08, 0.6));
-  p.push(_rc(13.5, 18.0, 4.5, 8.0, CAD_W, 0.95)); // rear hydraulic buffer
-  p.push(_ln(22, 15.2, 22, 28.8, CAD_C, 0.6));
-  p.push(_rc(25, 17.6, 24, 4.2, CAD_C, 0.6)); // bolt carrier guide slot
-  p.push(_rc(32, 28.8, 18, 5.8, CAD_W, 0.9)); // solenoid sear & trigger unit
-  p.push(_ci(28, 25.5, 1.3, CAD_C, 0.6));
-  p.push(_ci(46, 25.5, 1.3, CAD_C, 0.6));
-  // Dual-belt feed selector block (x=53..74)
-  p.push(_rc(53, 12.6, 20, 17.2, CAD_W, 1.0));
-  p.push(_ci(59, 17.5, 2.2, CAD_C, 0.65));
-  p.push(_ci(67, 17.5, 2.2, CAD_C, 0.65));
-  p.push(_ln(53, 21.8, 73, 21.8, CAD_C, 0.6));
+  // 2. Coaxial recoil return spring shroud (x=80..122)
+  p.push(_rc(80, 13.4, 40, 9.6, CAD_W, 1.05, 0.95));
+  for (let cx = 82.8; cx <= 117.2; cx += 3.2) p.push(_ln(+cx.toFixed(1), 13.8, +(cx + 1.6).toFixed(1), 22.6, CAD_M, 0.62, 0.6));
+  p.push(_rc(120, 12.2, 3.8, 12.0, CAD_W, 1.02, 0.95));
 
-  // 2. Coaxial recoil return spring shroud around breech end of barrel (x=76..112)
-  p.push(_rc(76, 17.8, 34, 8.4, CAD_W, 0.98));
-  for (let cx = 78.5; cx <= 107.5; cx += 2.9) {
-    p.push(_ln(+cx.toFixed(1), 18.2, +(cx + 1.4).toFixed(1), 25.8, CAD_C, 0.55));
-  }
-  p.push(_rc(110, 16.8, 3.2, 10.4, CAD_W, 0.95)); // front trunnion collar
+  // 3. Long slender 30mm fluted barrel + support collar + slotted muzzle brake (x=124..232)
+  p.push(_rc(123.8, 16.2, 92.2, 4.0, CAD_W, 1.1, 0.96));
+  p.push(_rc(152, 14.8, 5.0, 6.8, CAD_M, 0.75, 0.65));
+  p.push(_ln(128, 17.4, 213, 17.4, CAD_M, 0.5, 0.52));
+  p.push(_ln(128, 19.0, 213, 19.0, CAD_M, 0.5, 0.52));
+  for (let bx = 126; bx <= 148; bx += 2.8) p.push(_ln(+bx.toFixed(1), 16.2, +bx.toFixed(1), 20.2, CAD_D, 0.5, 0.48));
+  // Slotted 30mm muzzle brake (x=216..232.5)
+  p.push(_pth('M216 15.0 H230.8 L232.5 16.2 V20.2 L230.8 21.4 H216 Z', CAD_W, 1.12, 0.96));
+  for (const mx of [219.5, 223.8, 228.0]) p.push(_rc(mx, 16.0, 2.2, 4.4, CAD_M, 0.68, 0.65));
 
-  // 3. Long slender 30mm barrel + barrel support clamp + cooling/fluting ribs + slotted muzzle brake (x=113..207)
-  p.push(_rc(113.2, 20.3, 79.8, 3.4, CAD_W, 1.02));
-  p.push(_rc(138, 19.0, 4.2, 6.0, CAD_C, 0.7)); // barrel guide collar
-  p.push(_ln(118, 21.3, 190, 21.3, CAD_C, 0.45)); // barrel fluting line
-  p.push(_ln(118, 22.7, 190, 22.7, CAD_C, 0.45)); // lower barrel fluting line
-  for (let bx = 116; bx <= 134; bx += 2.5) p.push(_ln(bx, 20.3, bx, 23.7, CAD_CDIM, 0.45)); // breech cooling fins
-  // Slotted 30mm muzzle brake (x=193..207)
-  p.push(_pth('M193 19.2 H205.5 L207 20.2 V23.8 L205.5 24.8 H193 Z', CAD_W, 1.05));
-  for (const mx of [196, 199.5, 203]) p.push(_rc(mx, 20.1, 1.8, 3.8, CAD_C, 0.6));
-
-  // 4. Linked 30x165mm ammunition belt feeding into receiver (5 detailed rounds, x=52..90, y=29..51)
-  p.push(_pth('M57 29.8 C57 38 64 44 76 47', CAD_C, 0.6, 'none', '2 1.5'));
+  // 4. Linked 30x165mm ammunition belt (5 cartridges feeding into receiver, x=56..102, y=27..45)
   const rounds = [
-    [55, 32.5],
-    [57.5, 37.0],
-    [61.5, 41.2],
-    [67.0, 44.8],
-    [73.5, 47.6]
+    [57, 29.0],
+    [60.5, 33.2],
+    [65.5, 37.0],
+    [71.5, 40.4],
+    [78.5, 43.2]
   ];
-  for (let i = 0; i < rounds.length; i++) {
-    const [rx, ry] = rounds[i];
-    // Brass case + link clip + bottleneck + 30mm AP/HEI projectile cone
-    p.push(_rc(rx, ry - 1.5, 11.5, 3.0, CAD_W, 0.8));
-    p.push(_rc(rx + 3.8, ry - 1.9, 3.4, 3.8, CAD_C, 0.6));
-    p.push(_pth(`M${rx + 11.5} ${+(ry - 1.4).toFixed(1)} L${rx + 14} ${+(ry - 1.0).toFixed(1)} L${rx + 19.5} ${ry} L${rx + 14} ${+(ry + 1.0).toFixed(1)} L${rx + 11.5} ${+(ry + 1.4).toFixed(1)}`, CAD_W, 0.8));
-    p.push(_ln(rx + 0.8, ry - 1.5, rx + 0.8, ry + 1.5, CAD_C, 0.55));
+  for (const [rx, ry] of rounds) {
+    p.push(_rc(rx, ry - 1.6, 13.0, 3.2, CAD_W, 0.88, 0.92));
+    p.push(_rc(rx + 4.2, ry - 2.0, 3.8, 4.0, CAD_M, 0.65, 0.62));
+    p.push(_pth(`M${rx + 13.0} ${+(ry - 1.5).toFixed(1)} L${rx + 16.0} ${+(ry - 1.0).toFixed(1)} L${rx + 22.0} ${ry} L${rx + 16.0} ${+(ry + 1.0).toFixed(1)} L${rx + 13.0} ${+(ry + 1.5).toFixed(1)}`, CAD_W, 0.88, 0.92));
+    p.push(_ln(rx + 1.0, ry - 1.6, rx + 1.0, ry + 1.6, CAD_M, 0.58, 0.58));
   }
-
-  // Dimension lines
-  p.push(_dimH(13.5, 207, 6.2, 17, 18));
-  p.push(_dimH(113.2, 207, 33.5, 25, 26));
-  p.push(_dimV(8.5, 12.6, 34.6, 52, 32));
   return p.join('');
 }
 
 function _buildMortar82mmCad() {
   const p = [];
-  // STRICTLY 0 human/crew silhouettes!
-  // Left Panel (x=12..114): Large Detailed Profile of 82mm O-832DU Finned Mortar Bomb
-  p.push(_ln(10, 27, 116, 27, CAD_CAXIS, 0.5, '5 2 1.2 2'));
-  // Stabilizer tail fins & perforated ignition boom (x=15..48)
-  p.push(_rc(17, 25.0, 31, 4.0, CAD_W, 0.92));
-  p.push(_pth('M17 25.0 L15 16.5 H28 L34 25.0', CAD_W, 0.98));
-  p.push(_pth('M17 29.0 L15 37.5 H28 L34 29.0', CAD_W, 0.98));
-  p.push(_ln(16, 20.5, 31, 25.0, CAD_C, 0.55));
-  p.push(_ln(16, 33.5, 31, 29.0, CAD_C, 0.55));
-  p.push(_ln(15, 27.0, 33, 27.0, CAD_W, 0.75));
-  // Vent holes & supplementary ring propellant increments on tail boom
-  for (const vx of [36.5, 40.5, 44.5]) {
-    p.push(_ci(vx, 27, 0.85, CAD_C, 0.55));
-    p.push(_rc(vx - 1.0, 22.8, 2.0, 8.4, CAD_C, 0.55, 0.5));
-  }
-  // Teardrop 82mm cast-iron fragmentation body + gas-check bourrelet rings + M-6 nose fuze (x=48..111)
-  p.push(_pth('M48 25.0 C55 18.2 66 15.6 77 15.6 C87 15.6 96 19.2 101.5 24.2 L109.5 25.4 L111.5 27 L109.5 28.6 L101.5 29.8 C96 34.8 87 38.4 77 38.4 C66 38.4 55 35.8 48 29.0 Z', CAD_W, 1.1));
-  // 4 machined gas-check obturating grooves at max diameter
-  for (const gx of [73, 75.2, 77.4, 79.6]) p.push(_ln(gx, 15.7, gx, 38.3, CAD_C, 0.6));
-  // Internal TNT cavity cutaway + M-6 fuze collar
-  p.push(_pth('M55 24.5 C61 19.8 70 18.2 78 18.2 C86 18.2 93 20.8 97.5 24.6 V29.4 C93 33.2 86 35.8 78 35.8 C70 35.8 61 34.2 55 29.5 Z', CAD_C, 0.6, 'none', '3 1.8'));
-  p.push(_ln(101.5, 24.2, 101.5, 29.8, CAD_W, 0.85));
-  p.push(_ln(106.5, 24.9, 106.5, 29.1, CAD_C, 0.65));
-  for (let hx = 60; hx <= 90; hx += 6) p.push(_ln(hx, 18.6, hx - 3, 35.4, CAD_CDIM, 0.4));
-
-  // Center CAD sheet divider
-  p.push(_ln(122, 5, 122, 51, 'rgba(160, 224, 255, 0.22)', 0.55, '2 2'));
-
-  // Right Panel (x=130..208): 82mm 2B14 "Podnos" Mortar Tube, Bipod & Baseplate Schematic
-  // Stamped circular baseplate with ground spades
-  p.push(_pth('M131 47.5 L136 44.5 H153 L158 47.5 Z', CAD_W, 1.0));
-  p.push(_ln(129, 47.5, 206, 47.5, CAD_CDIM, 0.55));
-  p.push(_ln(135, 47.5, 133.5, 50.2, CAD_C, 0.65));
-  p.push(_ln(144.5, 47.5, 144.5, 50.5, CAD_C, 0.65));
-  p.push(_ln(154, 47.5, 155.5, 50.2, CAD_C, 0.65));
-  p.push(_ci(144.5, 44.2, 2.2, CAD_W, 0.85)); // ball socket
-  // Inclined 82mm mortar barrel ((144.5,44) -> (191,8))
-  p.push(_pth('M143 42.6 L188.5 7.2 L192.2 11.4 L146.7 46.8 Z', CAD_W, 1.08));
-  p.push(_ln(141, 46.8, 195, 4.8, CAD_CAXIS, 0.5, '5 2 1.2 2'));
-  p.push(_el(190.4, 9.3, 1.6, 2.9, CAD_C, 0.7)); // muzzle ring
-  // Barrel clamp collar, shock absorbers, traverse mechanism & MPM-44M optical sight
-  p.push(_pth('M169 21.6 L173.2 26.4', CAD_W, 1.1));
-  p.push(_rc(165.5, 16.5, 5.0, 4.4, CAD_C, 0.7)); // MPM-44M sight
-  p.push(_ln(171.5, 24.5, 177.5, 28.5, CAD_C, 0.75)); // shock absorber
-  // Bipod legs, elevation screw & cross chain
-  p.push(_ln(177.5, 28.5, 165, 47.5, CAD_W, 0.98));
-  p.push(_ln(177.5, 28.5, 196, 47.5, CAD_W, 0.98));
-  p.push(_ln(177.5, 28.5, 180.5, 43.5, CAD_C, 0.65)); // elevation screw column
-  p.push(_ln(169.5, 40.5, 189.2, 40.5, CAD_C, 0.55, '2 1.5')); // bipod chain
-  // Elevation sector arc + degree ticks + traverse handwheel + shock-spring coils
-  p.push(_pth('M168 47.5 A23 23 0 0 0 162.5 32.8', CAD_C, 0.6, 'none', '2.5 1.8'));
-  for (let ti = 0; ti < 6; ti++) {
-    const ang = (-0.2 - ti * 0.12);
-    const rx1 = +(145 + Math.cos(ang) * 21.5).toFixed(1);
-    const ry1 = +(47.5 + Math.sin(ang) * 21.5).toFixed(1);
-    const rx2 = +(145 + Math.cos(ang) * 24.0).toFixed(1);
-    const ry2 = +(47.5 + Math.sin(ang) * 24.0).toFixed(1);
-    p.push(_ln(rx1, ry1, rx2, ry2, CAD_CDIM, 0.5));
-  }
-  p.push(_ci(181.2, 34.0, 2.1, CAD_C, 0.6)); // traverse handwheel
-  for (let ci = 0; ci < 7; ci++) {
-    const sx = +(153 + ci * 2.5).toFixed(1);
-    const sy = +(34.8 - ci * 1.95).toFixed(1);
-    p.push(_ln(sx, sy, +(sx + 2.2).toFixed(1), +(sy + 2.6).toFixed(1), CAD_CDIM, 0.45)); // barrel cooling bands
-  }
+  // Full-width 82mm mortar bomb + 2B14 tube/bipod/baseplate (x=8..232, ZERO human silhouettes!)
+  // Left Panel (x=8..126): Large 82mm O-832DU Fin-Stabilized Mortar Bomb
+  p.push(_rc(11, 21.8, 36, 4.4, CAD_W, 1.0, 0.95)); // perforated tail boom
+  p.push(_pth('M11 21.8 L8.5 11.8 H24 L31.5 21.8', CAD_W, 1.08, 0.96));
+  p.push(_pth('M11 26.2 L8.5 36.2 H24 L31.5 26.2', CAD_W, 1.08, 0.96));
+  p.push(_ln(10, 16.4, 28, 21.8, CAD_M, 0.62, 0.6));
+  p.push(_ln(10, 31.6, 28, 26.2, CAD_M, 0.62, 0.6));
+  p.push(_ln(8.5, 24.0, 30.5, 24.0, CAD_W, 0.85, 0.92));
   for (let fi = 0; fi < 5; fi++) {
-    const fx = +(18 + fi * 3.2).toFixed(1);
-    p.push(_ln(fx, 16.5, fx, 25.0, CAD_CDIM, 0.42)); // upper fin stiffeners
-    p.push(_ln(fx, 29.0, fx, 37.5, CAD_CDIM, 0.42)); // lower fin stiffeners
+    const fx = +(12 + fi * 3.6).toFixed(1);
+    p.push(_ln(fx, 12.0, fx, 21.8, CAD_D, 0.48, 0.45));
+    p.push(_ln(fx, 26.2, fx, 36.0, CAD_D, 0.48, 0.45));
   }
+  for (const vx of [34, 38.5, 43]) {
+    p.push(_ci(vx, 24.0, 0.95, CAD_M, 0.6, 0.6));
+    p.push(_rc(vx - 1.1, 19.2, 2.2, 9.6, CAD_M, 0.6, 0.58, 0.5));
+  }
+  // Teardrop cast-iron fragmentation body + gas-check grooves + M-6 nose fuze (x=47..124)
+  p.push(_pth('M47 21.8 C55 13.8 68 10.8 81 10.8 C93 10.8 104 15.0 111 20.8 L121 22.2 L124 24.0 L121 25.8 L111 27.2 C104 33.0 93 37.2 81 37.2 C68 37.2 55 34.2 47 26.2 Z', CAD_W, 1.18, 0.96));
+  for (const gx of [77, 79.6, 82.2, 84.8]) p.push(_ln(gx, 11.0, gx, 37.0, CAD_M, 0.68, 0.64));
+  p.push(_pth('M55 21.4 C62 15.8 73 13.8 82.5 13.8 C92 13.8 100.5 16.8 106 21.2 V26.8 C100.5 31.2 92 34.2 82.5 34.2 C73 34.2 62 32.2 55 26.6 Z', CAD_M, 0.68, 0.6, '3.2 1.8'));
+  p.push(_ln(111, 20.8, 111, 27.2, CAD_W, 0.95, 0.94));
+  p.push(_ln(117.5, 21.6, 117.5, 26.4, CAD_M, 0.7, 0.65));
+  for (let hx = 61; hx <= 98; hx += 6.2) p.push(_ln(+hx.toFixed(1), 14.2, +(hx - 3.2).toFixed(1), 33.8, CAD_D, 0.45, 0.45));
 
-  // Dimension lines
-  p.push(_dimH(15, 111.5, 7.2, 16, 25));
-  p.push(_dimV(8, 15.6, 38.4, 72, 72));
-  p.push(_dimV(204, 7.2, 47.5, 191, 196));
+  // Right Panel (x=140..232): 82mm 2B14 Mortar Tube, Bipod & Baseplate
+  p.push(_pth('M142 43.2 L148 39.8 H168 L174 43.2 Z', CAD_W, 1.08, 0.95));
+  p.push(_ln(140, 43.2, 232, 43.2, CAD_D, 0.6, 0.52));
+  p.push(_ln(147, 43.2, 145.5, 46.0, CAD_M, 0.7, 0.62));
+  p.push(_ln(158, 43.2, 158, 46.2, CAD_M, 0.7, 0.62));
+  p.push(_ln(169, 43.2, 170.5, 46.0, CAD_M, 0.7, 0.62));
+  p.push(_ci(158, 39.4, 2.5, CAD_W, 0.92, 0.94));
+  // Inclined barrel ((158,39) -> (214,4.5))
+  p.push(_pth('M156 37.8 L211 4.2 L215.2 8.8 L160.2 42.4 Z', CAD_W, 1.15, 0.96));
+  p.push(_el(213.2, 6.5, 1.8, 3.2, CAD_M, 0.75, 0.68));
+  for (let ci = 0; ci < 7; ci++) {
+    const sx = +(166 + ci * 3.0).toFixed(1);
+    const sy = +(31.8 - ci * 1.85).toFixed(1);
+    p.push(_ln(sx, sy, +(sx + 2.4).toFixed(1), +(sy + 2.8).toFixed(1), CAD_D, 0.48, 0.48));
+  }
+  p.push(_rc(182.5, 13.4, 5.8, 4.8, CAD_M, 0.75, 0.68)); // MPM-44M sight
+  p.push(_ln(189.5, 21.0, 196.5, 25.0, CAD_M, 0.82, 0.68));
+  p.push(_ln(196.5, 25.0, 181, 43.2, CAD_W, 1.08, 0.95));
+  p.push(_ln(196.5, 25.0, 218, 43.2, CAD_W, 1.08, 0.95));
+  p.push(_ln(196.5, 25.0, 200, 39.5, CAD_M, 0.7, 0.62));
+  p.push(_ln(186.5, 36.8, 210.5, 36.8, CAD_M, 0.6, 0.58, '2.5 1.5'));
+  p.push(_ci(201, 30.2, 2.3, CAD_M, 0.65, 0.62));
   return p.join('');
 }
 
 function _buildFpvDroneCad(isFiberOptic = false) {
   const p = [];
-  // STRICTLY 0 human/operator silhouettes! 3/4 Tactical Strike FPV Quadcopter + Underslung PG-7V Warhead
-  p.push(_ln(22, 24, 198, 24, CAD_CAXIS, 0.45, '5 2 1.2 2'));
-  p.push(_ln(110, 4, 110, 52, CAD_CAXIS, 0.45, '5 2 1.2 2'));
-
-  // 1. 4 Carbon X-frame arms & 4 Brushless motors + propellers + rotor tip-path envelopes
+  // Wide 3/4 Strike FPV Quadcopter + Underslung PG-7V Warhead (x=14..226, ZERO operator silhouettes!)
   const motors = [
-    { x: 48, y: 14, rx: 22, ry: 5.0 },  // front-left
-    { x: 158, y: 12, rx: 21, ry: 4.8 }, // rear-left
-    { x: 60, y: 31, rx: 23, ry: 5.4 },  // front-right
-    { x: 172, y: 29, rx: 22, ry: 5.2 }  // rear-right
+    { x: 44, y: 12, rx: 28, ry: 5.8 },  // front-left
+    { x: 180, y: 10, rx: 27, ry: 5.5 }, // rear-left
+    { x: 58, y: 30, rx: 29, ry: 6.0 },  // front-right
+    { x: 196, y: 28, rx: 28, ry: 5.8 }  // rear-right
   ];
-  // Carbon arms from central stack (108, 21)
-  p.push(_pth('M96 19.5 L48 14 L50 16.2 L98 22', CAD_W, 0.95));
-  p.push(_pth('M120 19.0 L158 12 L159 14.2 L121 21.2', CAD_W, 0.95));
-  p.push(_pth('M98 22.8 L60 31 L63 32.6 L102 24.5', CAD_W, 1.0));
-  p.push(_pth('M120 22.5 L172 29 L170 31.2 L118 24.6', CAD_W, 1.0));
+  // 4 wide carbon X-frame arms
+  p.push(_pth('M102 18.0 L44 12 L46 14.6 L104 20.8', CAD_W, 1.05, 0.95));
+  p.push(_pth('M132 17.4 L180 10 L181 12.6 L133 20.0', CAD_W, 1.05, 0.95));
+  p.push(_pth('M104 21.8 L58 30 L61 32.0 L108 23.8', CAD_W, 1.08, 0.96));
+  p.push(_pth('M132 21.4 L196 28 L194 30.6 L130 23.8', CAD_W, 1.08, 0.96));
 
   for (const m of motors) {
-    // Rotor disc envelope (cyan dashed ellipse) + inner hub ring + stator spokes
-    p.push(_el(m.x, m.y - 2.2, m.rx, m.ry, CAD_C, 0.6, '3 2'));
-    p.push(_el(m.x, m.y - 2.2, +(m.rx * 0.45).toFixed(1), +(m.ry * 0.45).toFixed(1), CAD_CDIM, 0.42, '1.5 2'));
-    // Motor bell & stator windings
-    p.push(_rc(m.x - 3.6, m.y - 2.0, 7.2, 4.2, CAD_W, 0.9, 0.6));
-    p.push(_ln(m.x - 1.8, m.y - 2.0, m.x - 1.8, m.y + 2.2, CAD_C, 0.5));
-    p.push(_ln(m.x + 1.8, m.y - 2.0, m.x + 1.8, m.y + 2.2, CAD_C, 0.5));
-    p.push(_ln(m.x, m.y - 4.4, m.x, m.y - 2.0, CAD_W, 0.9));
-    // Swept 2-blade propeller
-    p.push(_pth(`M${m.x - m.rx + 2} ${+(m.y - 2.6).toFixed(1)} Q${m.x - 7} ${+(m.y - 5.2).toFixed(1)} ${m.x} ${+(m.y - 2.3).toFixed(1)} Q${m.x + 7} ${+(m.y + 0.4).toFixed(1)} ${m.x + m.rx - 2} ${+(m.y - 1.8).toFixed(1)}`, CAD_W, 0.85));
-    p.push(_ci(m.x, m.y - 2.3, 1.1, CAD_C, 0.6));
+    p.push(_el(m.x, m.y - 2.2, m.rx, m.ry, CAD_M, 0.65, 0.6, '3.5 2.2'));
+    p.push(_el(m.x, m.y - 2.2, +(m.rx * 0.44).toFixed(1), +(m.ry * 0.44).toFixed(1), CAD_D, 0.48, 0.45, '1.8 2'));
+    p.push(_rc(m.x - 4.2, m.y - 2.0, 8.4, 4.6, CAD_W, 0.98, 0.94, 0.6));
+    p.push(_ln(m.x - 2.0, m.y - 2.0, m.x - 2.0, m.y + 2.6, CAD_M, 0.55, 0.58));
+    p.push(_ln(m.x + 2.0, m.y - 2.0, m.x + 2.0, m.y + 2.6, CAD_M, 0.55, 0.58));
+    p.push(_ln(m.x, m.y - 4.8, m.x, m.y - 2.0, CAD_W, 0.95, 0.94));
+    p.push(_pth(`M${m.x - m.rx + 2} ${+(m.y - 2.6).toFixed(1)} Q${m.x - 9} ${+(m.y - 5.6).toFixed(1)} ${m.x} ${+(m.y - 2.3).toFixed(1)} Q${m.x + 9} ${+(m.y + 0.6).toFixed(1)} ${m.x + m.rx - 2} ${+(m.y - 1.8).toFixed(1)}`, CAD_W, 0.95, 0.94));
+    p.push(_ci(m.x, m.y - 2.3, 1.3, CAD_M, 0.65, 0.65));
   }
-  // Arm ESC wiring harness ticks along 4 arms
   for (let ai = 1; ai <= 4; ai++) {
     const t = ai / 5;
-    p.push(_ln(+(96 - t * 44).toFixed(1), +(19.5 - t * 5).toFixed(1), +(97 - t * 44).toFixed(1), +(21.5 - t * 5).toFixed(1), CAD_CDIM, 0.48));
-    p.push(_ln(+(120 + t * 34).toFixed(1), +(19.0 - t * 6).toFixed(1), +(121 + t * 34).toFixed(1), +(21.0 - t * 6).toFixed(1), CAD_CDIM, 0.48));
+    p.push(_ln(+(102 - t * 54).toFixed(1), +(18.0 - t * 5.6).toFixed(1), +(103 - t * 54).toFixed(1), +(20.2 - t * 5.6).toFixed(1), CAD_D, 0.52, 0.5));
+    p.push(_ln(+(132 + t * 44).toFixed(1), +(17.4 - t * 6.8).toFixed(1), +(133 + t * 44).toFixed(1), +(19.6 - t * 6.8).toFixed(1), CAD_D, 0.52, 0.5));
   }
 
-  // 2. Central carbon sandwich frame, FC stack, top LiPo battery & front FPV gimbal camera
-  p.push(_pth('M92 18.8 L125 17.6 L130 22.5 L97 23.8 Z', CAD_W, 1.05));
-  p.push(_pth('M92 23.2 L125 22.0 L130 26.5 L97 27.8 Z', CAD_W, 0.95));
-  for (const sx of [95, 106, 117, 126]) p.push(_ln(sx, 19, sx, 26.5, CAD_C, 0.6));
-  // Top LiPo battery pack + strap + XT60 lead
-  p.push(_pth('M99 12.6 L121 11.8 L124 17.6 L102 18.4 Z', CAD_W, 0.95));
-  p.push(_ln(109, 12.1, 111.5, 18.1, CAD_C, 0.7));
-  p.push(_ln(115, 11.9, 117.5, 17.9, CAD_C, 0.7));
-  p.push(_pth('M123 14.5 C128 13 129 17 125 19.5', CAD_C, 0.6));
-  // Front FPV camera + lens cone
-  p.push(_rc(88.5, 19.4, 5.2, 4.8, CAD_W, 0.95));
-  p.push(_rc(85.5, 20.4, 3.0, 2.8, CAD_C, 0.75));
-  p.push(_ln(85, 21.2, 74, 17.5, CAD_CDIM, 0.45, '2 2'));
-  p.push(_ln(85, 22.4, 74, 25.5, CAD_CDIM, 0.45, '2 2'));
-  // Rear VTX RHCP lollipop antenna (or fiber-optic spool on БПЛА-2!)
-  p.push(_ln(126, 18.2, 136, 6.5, CAD_W, 0.9));
-  p.push(_ci(137, 5.5, 2.0, CAD_C, 0.75));
+  // Central carbon sandwich deck, FC stack, top LiPo battery & front FPV camera
+  p.push(_pth('M98 17.2 L138 15.8 L144 21.4 L104 22.8 Z', CAD_W, 1.15, 0.96));
+  p.push(_pth('M98 22.2 L138 20.8 L144 26.0 L104 27.4 Z', CAD_W, 1.05, 0.95));
+  for (const sx of [102, 114, 126, 138]) p.push(_ln(sx, 17.4, sx, 26.0, CAD_M, 0.65, 0.62));
+  p.push(_pth('M106 10.2 L132 9.2 L136 15.8 L110 16.8 Z', CAD_W, 1.02, 0.95));
+  p.push(_ln(118, 9.6, 121, 16.4, CAD_M, 0.72, 0.65));
+  p.push(_ln(125, 9.4, 128, 16.2, CAD_M, 0.72, 0.65));
+  // Front camera
+  p.push(_rc(93.5, 18.0, 6.2, 5.4, CAD_W, 1.02, 0.95));
+  p.push(_rc(90.0, 19.2, 3.5, 3.2, CAD_M, 0.8, 0.68));
+  // Rear VTX antenna (+ fiber-optic micro-spool on БПЛА-2)
+  p.push(_ln(139, 16.6, 151, 4.2, CAD_W, 0.98, 0.94));
+  p.push(_ci(152.2, 3.4, 2.2, CAD_M, 0.8, 0.68));
   if (isFiberOptic) {
-    // Underslung rear cylindrical fiber-optic micro-spool + paying-out filament
-    p.push(_rc(127, 27.5, 18, 6.2, CAD_C, 0.85, 1.0));
-    for (let fx = 130; fx <= 142; fx += 2.4) p.push(_ln(fx, 27.6, fx, 33.6, CAD_CDIM, 0.5));
-    p.push(_pth('M145 30.6 C160 32 178 39 204 36', CAD_C, 0.75));
+    p.push(_rc(140, 26.6, 22, 7.2, CAD_M, 0.9, 0.78, 1.0));
+    for (let fx = 143.5; fx <= 158.5; fx += 2.8) p.push(_ln(+fx.toFixed(1), 26.8, +fx.toFixed(1), 33.6, CAD_D, 0.55, 0.52));
+    p.push(_pth('M162 30.2 C180 31.8 200 40.0 226 36.8', CAD_M, 0.82, 0.72));
   }
 
-  // 3. Underslung PG-7V Cumulative Warhead + Mounting Straps + Nose Contact Fuze Whiskers (x=62..128, y=28..45)
-  p.push(_ln(98, 26.8, 98, 39.8, CAD_C, 0.75)); // front clamp strap
-  p.push(_ln(116, 26.2, 116, 38.2, CAD_C, 0.75)); // rear clamp strap
-  p.push(_pth('M72 36.2 L91 29.8 H102 L119 33.5 H127 V37.8 H119 L102 42.6 H91 Z', CAD_W, 1.08));
-  p.push(_pth('M91 30.5 L78 36.2 L91 41.9', CAD_C, 0.65, 'none', '2.5 1.5')); // internal HEAT cone
-  p.push(_ln(91, 29.8, 91, 42.6, CAD_C, 0.6));
-  p.push(_ln(102, 29.8, 102, 42.6, CAD_C, 0.6));
-  // Nose piezo probe & twin contact-wire loop whiskers
-  p.push(_ln(64, 36.2, 72, 36.2, CAD_W, 0.95));
-  p.push(_el(63.5, 34.0, 2.8, 1.8, CAD_C, 0.7));
-  p.push(_el(63.5, 38.4, 2.8, 1.8, CAD_C, 0.7));
-
-  // Dimension lines
-  p.push(_dimH(26, 194, 50.5, 18, 33));
-  p.push(_dimV(16, 9.0, 42.6, 42, 88));
+  // Underslung PG-7V cumulative warhead + mounting straps + nose contact whiskers
+  p.push(_ln(106, 26.2, 106, 40.8, CAD_M, 0.8, 0.68));
+  p.push(_ln(126, 25.6, 126, 39.2, CAD_M, 0.8, 0.68));
+  p.push(_pth('M74 36.8 L97 29.6 H110 L130 33.8 H140 V38.6 H130 L110 44.0 H97 Z', CAD_W, 1.18, 0.96));
+  p.push(_pth('M97 30.5 L81 36.8 L97 43.1', CAD_M, 0.7, 0.62, '2.8 1.6'));
+  p.push(_ln(97, 29.6, 97, 44.0, CAD_M, 0.68, 0.62));
+  p.push(_ln(110, 29.6, 110, 44.0, CAD_M, 0.68, 0.62));
+  p.push(_ln(64, 36.8, 74, 36.8, CAD_W, 1.05, 0.95));
+  p.push(_el(63.2, 34.4, 3.2, 2.0, CAD_M, 0.75, 0.68));
+  p.push(_el(63.2, 39.2, 3.2, 2.0, CAD_M, 0.75, 0.68));
   return p.join('');
 }
 
 function _buildEwArrayCad() {
   const p = [];
-  // STRICTLY 0 vehicle/truck silhouettes! Pure Directional EW Phased-Array + Yagi Boom + RF Lobes
-  // 1. Pedestal mounting flange, pan-tilt azimuth/elevation gimbal & armored RF transceiver unit (x=24..82, y=28..50)
-  p.push(_rc(44, 47.2, 34, 2.6, CAD_W, 1.0)); // mounting baseplate flange (no wheels/chassis!)
-  p.push(_ln(48, 45.8, 48, 49.8, CAD_C, 0.65));
-  p.push(_ln(74, 45.8, 74, 49.8, CAD_C, 0.65));
-  p.push(_rc(54, 42.5, 14, 4.7, CAD_W, 0.95)); // azimuth turntable collar
-  p.push(_pth('M57 42.5 L59 26.5 H65 L67 42.5', CAD_W, 1.0)); // gimbal yoke mast
-  p.push(_ci(62, 26.5, 3.2, CAD_W, 0.95)); // elevation pivot hub
-  p.push(_ci(62, 26.5, 1.2, CAD_C, 0.65));
-  p.push(_pth('M54 29.5 A9.5 9.5 0 0 0 69.5 32.5', CAD_C, 0.6, 'none', '2 1.5')); // elevation gear arc
-  // Armored RF amplifier junction box with heatsink fins + braided coax feeder loop
-  p.push(_rc(24, 32.5, 24, 14.5, CAD_W, 0.98, 0.8));
-  for (let fx = 27; fx <= 45; fx += 3) p.push(_ln(fx, 34.5, fx, 45.0, CAD_C, 0.55));
-  p.push(_rc(28, 29.8, 5, 2.7, CAD_C, 0.65));
-  p.push(_pth('M48 37.5 C55 37.5 54 22 65 21.5', CAD_C, 0.8)); // coax feed cable
+  // Full-width directional EW phased-array + multi-element Yagi boom + monochrome RF arcs (x=12..228, ZERO vehicle silhouettes!)
+  // 1. Armored RF transceiver junction box + gimbal mount pedestal (x=12..82, y=22..45)
+  p.push(_rc(12, 27.5, 29, 16.5, CAD_W, 1.08, 0.95, 0.8)); // RF amp unit
+  for (let fx = 15.5; fx <= 37.5; fx += 3.6) p.push(_ln(+fx.toFixed(1), 29.6, +fx.toFixed(1), 41.8, CAD_M, 0.6, 0.58));
+  p.push(_rc(17, 24.4, 6.2, 3.1, CAD_M, 0.72, 0.65));
+  p.push(_rc(44, 41.6, 38, 2.8, CAD_W, 1.08, 0.95)); // mounting baseplate flange
+  p.push(_rc(55, 36.4, 16, 5.2, CAD_W, 1.02, 0.95)); // azimuth turntable collar
+  for (let gx = 57; gx <= 69; gx += 2.4) p.push(_ln(+gx.toFixed(1), 36.4, +gx.toFixed(1), 38.8, CAD_M, 0.55, 0.58));
+  p.push(_pth('M58.5 36.4 L60.5 21.2 H67.5 L69.5 36.4', CAD_W, 1.08, 0.95)); // gimbal mast
+  p.push(_ci(64, 21.2, 3.5, CAD_W, 1.02, 0.95));
+  p.push(_ci(64, 21.2, 1.3, CAD_M, 0.7, 0.65));
+  p.push(_pth('M41 33.2 C50 33.2 49 17.5 64 17.0', CAD_M, 0.85, 0.68)); // braided coax feed
 
-  // 2. Directional Planar MIMO Patch Emitter Panel + Multi-Element Log-Periodic/Yagi Boom (x=48..148, y=9..33)
-  // Inclined main waveguide boom ((48,29.5) -> (146,14.5))
-  p.push(_ln(46, 29.8, 208, 5.0, CAD_CAXIS, 0.5, '6 2 1.3 2'));
-  p.push(_pth('M48 28.4 L145.5 13.5 L146.2 16.0 L48.7 30.9 Z', CAD_W, 1.05));
-  // Planar phased-array patch emitter box near hub + 3x3 microstrip dipole elements
-  p.push(_pth('M64 16.8 L92 12.6 L95 25.4 L67 29.6 Z', CAD_W, 1.0));
-  p.push(_ln(73.5, 15.4, 76.5, 28.2, CAD_C, 0.55));
-  p.push(_ln(83.0, 14.0, 86.0, 26.8, CAD_C, 0.55));
-  p.push(_ln(65.5, 23.2, 93.5, 19.0, CAD_C, 0.55));
-  for (const [px, py] of [[69.5, 19.2], [79.0, 17.8], [88.2, 16.4], [71.0, 25.4], [80.5, 24.0], [89.8, 22.6]]) {
-    p.push(_rc(px - 1.6, py - 1.2, 3.2, 2.4, CAD_CDIM, 0.48));
-    p.push(_ci(px, py, 0.45, CAD_C, 0.45));
+  // 2. Planar MIMO phased-array panel + multi-element Yagi boom (x=48..162, y=7..32)
+  p.push(_pth('M48 25.0 L160 11.2 L160.8 14.0 L48.8 27.8 Z', CAD_W, 1.15, 0.96));
+  p.push(_pth('M66 13.0 L98 9.0 L101 23.0 L69 27.0 Z', CAD_W, 1.08, 0.95)); // patch emitter box
+  p.push(_ln(77, 11.6, 80, 25.6, CAD_M, 0.62, 0.6));
+  p.push(_ln(87.5, 10.3, 90.5, 24.3, CAD_M, 0.62, 0.6));
+  p.push(_ln(67.5, 20.0, 99.5, 16.0, CAD_M, 0.62, 0.6));
+  for (const [px, py] of [[72.5, 15.6], [83.2, 14.2], [93.5, 13.0], [74.0, 22.4], [84.8, 21.0], [95.0, 19.8]]) {
+    p.push(_rc(px - 1.8, py - 1.3, 3.6, 2.6, CAD_D, 0.52, 0.5));
+    p.push(_ci(px, py, 0.5, CAD_M, 0.5, 0.55));
   }
-  // Azimuth vernier graduation ticks on turntable collar & elevation arc ticks
-  for (let gx = 55.5; gx <= 66.5; gx += 2.2) p.push(_ln(+gx.toFixed(1), 42.5, +gx.toFixed(1), 44.6, CAD_C, 0.5));
-  for (let ri = 0; ri < 6; ri++) {
-    const rx = +(154 + ri * 8.5).toFixed(1);
-    const ry = +(13.5 - ri * 1.3).toFixed(1);
-    p.push(_ln(rx, +(ry - 1.6).toFixed(1), rx, +(ry + 1.6).toFixed(1), CAD_CDIM, 0.48)); // range/dBi ticks along beam axis
-  }
-  // Rear reflector dipole + 7 graduated Yagi director elements perpendicular to boom
   const yagi = [
-    [52, 29.0, 14.5],
-    [99, 21.8, 11.8],
-    [107, 20.6, 10.6],
-    [115, 19.4, 9.5],
-    [123, 18.1, 8.5],
-    [131, 16.9, 7.6],
-    [138.5, 15.8, 6.8],
-    [145, 14.8, 6.0]
+    [52, 25.8, 15.2],
+    [106, 19.2, 12.6],
+    [115, 18.0, 11.4],
+    [124, 16.9, 10.2],
+    [133, 15.8, 9.2],
+    [142, 14.6, 8.2],
+    [151, 13.5, 7.2],
+    [159.5, 12.5, 6.4]
   ];
   for (const [bx, by, halfLen] of yagi) {
-    // Perpendicular to (-15.3 deg) boom: dx = -sin*L, dy = cos*L (sin ~ -0.151, cos ~ 0.988)
-    const dx = +(halfLen * 0.152).toFixed(1);
-    const dy = +(halfLen * 0.988).toFixed(1);
-    p.push(_ln(+(bx - dx).toFixed(1), +(by - dy).toFixed(1), +(bx + dx).toFixed(1), +(by + dy).toFixed(1), CAD_W, 0.92));
-    p.push(_ci(bx, by, 0.9, CAD_C, 0.55));
+    const dx = +(halfLen * 0.122).toFixed(1);
+    const dy = +(halfLen * 0.992).toFixed(1);
+    p.push(_ln(+(bx - dx).toFixed(1), +(by - dy).toFixed(1), +(bx + dx).toFixed(1), +(by + dy).toFixed(1), CAD_W, 1.0, 0.95));
+    p.push(_ci(bx, by, 1.0, CAD_M, 0.6, 0.6));
   }
 
-  // 3. Conical RF Jamming Beam Envelope, Wavefront Arcs & Carrier Modulation Sine (x=148..208)
-  p.push(_ln(146, 14.8, 206, 2.8, CAD_CDIM, 0.5, '3 2'));
-  p.push(_ln(146, 14.8, 206, 26.5, CAD_CDIM, 0.5, '3 2'));
+  // 3. Conical monochrome RF jamming wavefront arcs & carrier waveform (x=162..230)
+  p.push(_ln(160.5, 12.5, 228, 3.2, CAD_D, 0.55, 0.48, '3.5 2.2'));
+  p.push(_ln(160.5, 12.5, 228, 28.5, CAD_D, 0.55, 0.48, '3.5 2.2'));
   for (let wi = 0; wi < 5; wi++) {
-    const r = 12 + wi * 11;
-    const yTop = +(14.8 - r * 0.22).toFixed(1);
-    const yBot = +(14.8 + r * 0.20).toFixed(1);
-    const xArc = +(146 + r * 0.96).toFixed(1);
-    p.push(_pth(`M${+(xArc - 2.2).toFixed(1)} ${yTop} A${r} ${r} 0 0 1 ${xArc} ${yBot}`, CAD_C, wi % 2 === 0 ? 0.85 : 0.6));
+    const r = 13 + wi * 12.5;
+    const yTop = +(12.5 - r * 0.16).toFixed(1);
+    const yBot = +(12.5 + r * 0.24).toFixed(1);
+    const xArc = +(160.5 + r * 0.96).toFixed(1);
+    p.push(_pth(`M${+(xArc - 2.4).toFixed(1)} ${yTop} A${r} ${r} 0 0 1 ${xArc} ${yBot}`, wi % 2 === 0 ? CAD_W : CAD_M, wi % 2 === 0 ? 0.95 : 0.72, wi % 2 === 0 ? 0.88 : 0.62));
   }
-  // High-frequency jamming carrier waveform along beam axis
-  p.push(_pth('M150 14.2 Q154 10.2 158 13.0 T166 11.8 T174 10.5 T182 9.3 T190 8.1 T198 6.8', CAD_W, 0.72));
-
-  // Dimension lines
-  p.push(_dimH(24, 146, 52.0, 47.5, 22));
-  p.push(_dimV(14, 12.6, 49.8, 50, 44));
+  p.push(_pth('M165 12.4 Q170 8.0 175 11.4 T185 10.6 T195 9.8 T205 9.0 T215 8.2 T225 7.4', CAD_W, 0.82, 0.88));
   return p.join('');
 }
 
 function _buildSupplyCrateCad() {
   const p = [];
-  p.push(_ln(16, 28, 204, 28, CAD_CAXIS, 0.45, '5 2 1.2 2'));
-  p.push(_rc(44, 13, 132, 29, CAD_W, 1.08, 1.0));
-  p.push(_rc(41, 11, 138, 4.5, CAD_W, 0.95));
-  p.push(_ln(44, 21, 176, 21, CAD_C, 0.6));
-  p.push(_ln(44, 36, 176, 36, CAD_C, 0.6));
-  for (const lx of [64, 110, 156]) {
-    p.push(_rc(lx - 4, 14.5, 8, 8.5, CAD_W, 0.85));
-    p.push(_ci(lx, 18.8, 1.4, CAD_C, 0.6));
+  p.push(_rc(34, 9, 172, 30, CAD_W, 1.12, 0.96, 1.0));
+  p.push(_rc(30, 7, 180, 5.0, CAD_W, 1.02, 0.95));
+  p.push(_ln(34, 18, 206, 18, CAD_M, 0.68, 0.62));
+  p.push(_ln(34, 32, 206, 32, CAD_M, 0.68, 0.62));
+  for (const lx of [60, 120, 180]) {
+    p.push(_rc(lx - 5, 11.5, 10, 9.0, CAD_W, 0.92, 0.94));
+    p.push(_ci(lx, 16.0, 1.6, CAD_M, 0.65, 0.62));
   }
-  for (let rx = 52; rx <= 168; rx += 8) p.push(_ln(rx, 23, rx, 34, CAD_CDIM, 0.5));
-  for (const px of [48, 84, 128, 164]) p.push(_rc(px, 42, 10, 3.5, CAD_W, 0.85));
-  p.push(_pth('M36 27 H44 M176 27 H184', CAD_W, 0.95));
-  p.push(_dimH(41, 179, 6.2, 11, 11));
-  p.push(_dimV(26, 11, 45.5, 41, 48));
+  for (let rx = 44; rx <= 196; rx += 9) p.push(_ln(rx, 20, rx, 30, CAD_D, 0.55, 0.5));
+  for (const px of [40, 88, 142, 188]) p.push(_rc(px, 39, 12, 4.0, CAD_W, 0.92, 0.94));
   return p.join('');
 }
 
 const _WEAPON_CAD_CACHE = Object.create(null);
 
 /**
- * Returns full inner SVG markup (`viewBox="0 0 220 56"`) for the bottom-left Weapon Card:
- * dark `#121518` millimeter coordinate CAD grid + intricate `#ffffff`/`#a0e0ff` technical drawing.
+ * Returns full inner SVG markup (`viewBox="0 0 240 48"`, transparent background) for `#hud6a-unit-card`:
+ * strictly monochrome white-steel CAD linework (`#E8EEF2` / `#AEB6BF` / `#8E969F`), 0 blue pixels, 0 opaque side boxes.
  */
 export function getWeaponCadBlueprintSvg(weaponKey) {
   const norm = normalizeWeaponCadKey(weaponKey);
@@ -843,7 +664,7 @@ export function getWeaponCadBlueprintSvg(weaponKey) {
       wpn = _buildAk74mCad();
       break;
   }
-  const full = `${_getCadGridLayer()}<g class="cad-wpn-layer" data-cad-weapon="${norm}" stroke-linecap="round" stroke-linejoin="round">${wpn}</g>`;
+  const full = `<g class="cad-wpn-layer" data-cad-weapon="${norm}" stroke-linecap="round" stroke-linejoin="round">${wpn}</g>`;
   _WEAPON_CAD_CACHE[norm] = full;
   return full;
 }
