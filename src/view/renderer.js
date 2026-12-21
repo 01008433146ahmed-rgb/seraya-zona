@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223x';
+} from '../core/config.js?v=223y';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223x';
+} from '../core/state.js?v=223y';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223x';
-import { CombatSystem } from '../core/combat.js?v=223x';
-import { t } from '../i18n.js?v=223x';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223x';
-import { hdAtlas } from './hdAssets.js?v=223x';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223x';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223x';
+} from '../core/map.js?v=223y';
+import { CombatSystem } from '../core/combat.js?v=223y';
+import { t } from '../i18n.js?v=223y';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223y';
+import { hdAtlas } from './hdAssets.js?v=223y';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223y';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223y';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223x';
-import { impactCutaway } from './impactCutaway.js?v=223x';
-import { soundEngine } from './sound.js?v=223x';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223x';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223x';
+} from './damageModel.js?v=223y';
+import { impactCutaway } from './impactCutaway.js?v=223y';
+import { soundEngine } from './sound.js?v=223y';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223y';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223y';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -6159,6 +6159,7 @@ export class Renderer {
     markerStats.ringSuppressedZeroApOrDone = false;
     markerStats.hpBarWidthRatioToIcon = 0;
     markerStats.mapOverheadHpBarsDrawnCount = 0;
+    markerStats.leftWhiteStripeDrawCallsCount = 0;
     markerStats.squadCamSelfUnitMarkerCount = 0;
     markerStats.squadCamNeighborAllyMarkersCount = 0;
     markerStats.squadCamAimFadedNeighborCount = 0;
@@ -7265,7 +7266,7 @@ export class Renderer {
             c.save();
             // Stage 5.13 Node 3.1: Unified compact 26x29 dark-graphite pentagonal shield for ALL 2D enemy units
             // (matches DOM .hud6a-tank-badge 26x29px 1:1 across MBT, OP, Fiber, EW & Ambush houses!)
-            const icx = sp.x;
+            const icx = tagX + tagW * 0.5;
             const icy = isEnemy ? (tagY + 11.2) : (tagY + tagH * 0.5);
             if (!isEnemy && allyBadgeScale < 0.999) {
               c.translate(icx, icy);
@@ -7289,11 +7290,11 @@ export class Renderer {
             } else {
               // Stage 2.17b-fix Node 1.1: Unified calm dark-steel shield for ALL allied units (selected & unselected);
               // active selection highlight in Overview is strictly the large white double ground circle (0 yellow shield border/chevron!).
-              roundRectPath(c, tagX - 0.8, tagY - 0.8, tagW + 1.6, tagH + 1.6, 3.0);
+              roundRectPath(c, tagX - 0.5, tagY - 0.5, tagW + 1.0, tagH + 1.0, 3.0);
               c.strokeStyle = 'rgba(6, 8, 12, 0.95)';
               c.lineWidth = 1.6;
               c.stroke();
-              roundRectPath(c, tagX, tagY, tagW, tagH, 2.4);
+              roundRectPath(c, tagX + 0.5, tagY + 0.5, tagW - 1.0, tagH - 1.0, 2.4);
               c.fillStyle = isSquadCamNeighborMicro
                 ? 'rgba(11, 16, 24, 0.96)'
                 : (isAllyReadyAp ? 'rgba(15, 18, 23, 0.94)' : 'rgba(15, 18, 23, 0.84)');
@@ -7304,17 +7305,15 @@ export class Renderer {
               c.lineWidth = isSquadCamNeighborMicro ? 1.0 : 1.1;
               c.fill();
               c.stroke();
-              // Stage 2.20b Node 3: Strict monochrome silver-steel left stripe on allied map shields (0 blue/cyan pixels!)
-              const stripeCol = isAllyReadyAp ? '#CBD5E1' : '#64748B';
-              c.fillStyle = stripeCol;
-              c.fillRect(tagX + 0.8, tagY + 1.8, 2.0, tagH - 3.6);
+              // Stage 2.23y: Uniform closed 4-sided grey border on all allied & HQ overhead map badges
+              // (left vertical white/silver accent stripe removed across all states: normal, selected, hover, defend, partial AP/HP).
               markerStats.allyBadgeStrokeColor = 'rgba(148, 163, 184, 0.42)';
+              markerStats.allyLeftStripeColor = null;
               if (isSel) {
                 markerStats.allyActiveStrokeColor = 'rgba(148, 163, 184, 0.42)';
                 markerStats.activeUnitMarkerGold = false;
                 markerStats.allyActiveDownChevron = false;
               }
-              if (isAllyReadyAp) markerStats.allyLeftStripeColor = stripeCol;
             }
 
             const icoCol = isEnemy
