@@ -8,16 +8,16 @@
 //     the Supply Truck is NEVER sent to burn in the center of Bakhmut!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES, TERRAIN, getUnitType } from '../core/config.js?v=224d';
-import { getAliveUnits, getTile, getUnitAt, getUnitById, isInBounds } from '../core/state.js?v=224d';
-import { MapEngine } from '../core/map.js?v=224d';
-import { CombatSystem } from '../core/combat.js?v=224d';
+import { UNIT_TYPES, TERRAIN, getUnitType } from '../core/config.js?v=224e';
+import { getAliveUnits, getTile, getUnitAt, getUnitById, isInBounds } from '../core/state.js?v=224e';
+import { MapEngine } from '../core/map.js?v=224e';
+import { CombatSystem } from '../core/combat.js?v=224e';
 import {
   isSquadFreshFullAp,
   sortSquadsByTacticalPriority,
   getSquadTurnPriorityRank,
   shouldSkipSupplyTruckInQueue
-} from '../ui/tacticalDirector.js?v=224d';
+} from '../ui/tacticalDirector.js?v=224e';
 
 export const REAR_ECHELON_TYPES = Object.freeze(
   new Set(['supply_truck', 'ew', 'rer_station', 'hq_bunker'])

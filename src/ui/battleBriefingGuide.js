@@ -3,11 +3,11 @@
 // Pure presentation/UI layer module (ZERO src/core/ edits, ZERO emoji — strict tactical SVG)
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { isArmyAmmoFull } from './tacticalDirector.js?v=224d';
-import { getAliveUnits, getTile } from '../core/state.js?v=224d';
-import { getUnitType } from '../core/config.js?v=224d';
-import { CombatSystem } from '../core/combat.js?v=224d';
-import { t } from '../i18n.js?v=224d';
+import { isArmyAmmoFull } from './tacticalDirector.js?v=224e';
+import { getAliveUnits, getTile } from '../core/state.js?v=224e';
+import { getUnitType } from '../core/config.js?v=224e';
+import { CombatSystem } from '../core/combat.js?v=224e';
+import { t } from '../i18n.js?v=224e';
 
 const EYES_TYPES = new Set(['rec', 'uav', 'sat', 'rer_station']);
 const SHIELD_TYPES = new Set(['tnk', 'apc', 'ifv', 'tec', 'ass', 'inf', 'par', 'eng', 'hel']);

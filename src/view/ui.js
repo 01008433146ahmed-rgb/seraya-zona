@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224d';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224d';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224d';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224d';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224d';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224d';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224d';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224e';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224e';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224e';
+import { isPassiveUntouchedEw } from '../core/units.js?v=224e';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224e';
+import { titleDiorama3d } from './titleDiorama3d.js?v=224e';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224e';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=224d';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224d';
+} from '../ui/tacticalDirector.js?v=224e';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224e';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=224d';
+} from '../ui/battleBriefingGuide.js?v=224e';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224d';
+} from './damageModel.js?v=224e';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224d';
+} from '../core/config.js?v=224e';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224d';
-import { UnitManager } from '../core/units.js?v=224d';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224d';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224d';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224d';
-import { drawUnitThumbnail } from './renderer.js?v=224d';
+} from '../core/state.js?v=224e';
+import { UnitManager } from '../core/units.js?v=224e';
+import { hasLos, getReachableTiles } from '../core/map.js?v=224e';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224e';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224e';
+import { drawUnitThumbnail } from './renderer.js?v=224e';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224d';
+} from './glossary.js?v=224e';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224d';
+} from './metaProgression.js?v=224e';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -6094,21 +6094,6 @@ export class UIManager {
       if (ucRoleEl && ucRoleEl.textContent !== selRoleText) ucRoleEl.textContent = selRoleText;
       const ucApEl = this._el('hud6a-uc-ap');
       if (ucApEl && ucApEl.textContent !== selApText) ucApEl.textContent = selApText;
-      const ucApBar = this._el('hud6a-uc-apbar');
-      if (ucApBar) {
-        const segCount = Math.max(1, Math.min(8, selMaxAp));
-        while (ucApBar.children.length > segCount) ucApBar.removeChild(ucApBar.lastElementChild);
-        while (ucApBar.children.length < segCount) {
-          const seg = document.createElement('span');
-          seg.className = 'hud6a-uc-apseg';
-          ucApBar.appendChild(seg);
-        }
-        for (let si = 0; si < segCount; si++) {
-          const segEl = ucApBar.children[si];
-          const cls = si < selCurAp ? 'hud6a-uc-apseg is-on' : 'hud6a-uc-apseg';
-          if (segEl.className !== cls) segEl.className = cls;
-        }
-      }
       const defBtn = this._el('hud6a-tact-defend');
       const defLbl = this._el('hud6a-tact-defend-lbl');
       if (defBtn && defLbl) {
@@ -6287,7 +6272,10 @@ export class UIManager {
       sel && (sel.turnStartSuppressed || sel.suppressed || sel.status === 'suppressed' || sel.status === 'concussed')
     );
     const selApPenSig = sel ? Math.max(0, Math.round(sel.turnStartApPenalty || 0)) : 0;
-    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}`;
+    const hoveredSlot = (sel && sel.typeId === 'ass' && (this._hoveredWeaponSlot === 'mg' || this._hoveredWeaponSlot === 'grenade' || this._hoveredWeaponSlot === 'rpg'))
+      ? this._hoveredWeaponSlot
+      : null;
+    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}|hws:${hoveredSlot || ''}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
       this._lastHud6aWeaponsSig = weaponsSig;
@@ -6447,19 +6435,47 @@ export class UIManager {
           ammoEl.classList.toggle('is-no-battery', isNoBatCounter);
         }
       }
-      // Sync Active Unit Card middle weapon display, compact drone status badge & bottom numeric stats (0 ellipsis, dirty-guarded!)
-      const activeSlotObj = slotChecks.find((sc) => sc.wd.id === activeW) || slotChecks[0];
+      // Bind one-time hover preview listeners on weapon slot buttons (mg / grenade / rpg)
+      if (!this._hud6aWpnHoverBound) {
+        this._hud6aWpnHoverBound = true;
+        for (const slotId of ['mg', 'grenade', 'rpg']) {
+          const slotBtn = this._el(`hud6a-w-${slotId}`);
+          if (!slotBtn) continue;
+          slotBtn.addEventListener('mouseenter', () => {
+            if (this._hoveredWeaponSlot !== slotId) {
+              this._hoveredWeaponSlot = slotId;
+              if (this._lastState) this.updateHud(this._lastState, this._lastUiState || {});
+            }
+          });
+          slotBtn.addEventListener('mouseleave', () => {
+            if (this._hoveredWeaponSlot === slotId) {
+              this._hoveredWeaponSlot = null;
+              if (this._lastState) this.updateHud(this._lastState, this._lastUiState || {});
+            }
+          });
+        }
+      }
+      // Sync Active Unit Card middle weapon CAD blueprint & honest weapon-only stats (Stage 2.24e: ZERO HP, ZERO duplicate AP!)
+      const displaySlot = hoveredSlot || activeW;
+      const activeSlotObj = slotChecks.find((sc) => sc.wd.id === displaySlot) || slotChecks[0];
       if (activeSlotObj && sel) {
         const ucWpnName = this._el('hud6a-uc-wpn-name');
-        const ucCost = this._el('hud6a-uc-cost');
-        const ucAmmo = this._el('hud6a-uc-ammo');
         const ucSvg = this._el('hud6a-uc-svg');
         const ucStats = this._el('hud6a-uc-stats');
-        if (ucWpnName) ucWpnName.textContent = t(lang, activeSlotObj.wd.lbl);
-        if (ucCost) ucCost.textContent = `${activeSlotObj.wChk.cost} ${apShort}`;
-        if (ucAmmo) ucAmmo.textContent = activeSlotObj.wd.ammoText ?? ammoStr;
-        const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
+        const ucSvgKey = displaySlot === 'mg' ? primaryWpn.key : displaySlot;
         const normCadKey = normalizeWeaponCadKey(ucSvgKey);
+        const ucWpnTitleKeyMap = {
+          grenade: 'hud6a.uc_w_grenade',
+          rpg: 'hud6a.uc_w_rpg',
+          tank_gun: 'hud6a.uc_w_tank_gun',
+          autocannon: 'hud6a.uc_w_autocannon',
+          mortar: 'hud6a.uc_w_mortar',
+          fpv: 'hud6a.uc_w_fpv',
+          fpv_fiber: 'hud6a.uc_w_fpv_fiber',
+          ew: 'hud6a.uc_w_ew'
+        };
+        const titleKey = ucWpnTitleKeyMap[ucSvgKey] || activeSlotObj.wd.lbl;
+        if (ucWpnName) ucWpnName.textContent = t(lang, titleKey);
         const ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
         if (ucCadImg) {
           ucCadImg.classList.add('hidden');
@@ -6534,27 +6550,38 @@ export class UIManager {
         }
         if (ucStats) {
           const sDef = selDefForStatus || getUnitType(sel.typeId);
-          const sHp = Math.max(0, Math.round(sel.hp || 0));
-          const sMaxHp = Math.max(1, Math.round(sel.maxHp || sDef?.hp || 100));
-          const sDmg = activeW === 'grenade'
-            ? (GAME_CONSTANTS.GRENADE_DAMAGE || 38)
-            : activeW === 'rpg'
-              ? (GAME_CONSTANTS.RPG_DAMAGE || 55)
-              : (sDef?.damage || 0);
-          const sRng = activeW === 'grenade'
-            ? 2
-            : activeW === 'rpg'
-              ? 3
-              : (sDef?.range || sDef?.ewRadius || 0);
-          const sArm = sDef?.armor || 0;
           const parts = [];
-          if (sDmg > 0) parts.push(`${t(lang, 'hud6a.stat_dmg')} ${sDmg}`);
-          if (sRng > 0) parts.push(`${t(lang, 'hud6a.stat_rng')} ${sRng}`);
-          if (sArm > 0) parts.push(`${t(lang, 'hud6a.stat_arm')} ${sArm}`);
-          if (selHasBattery) {
-            parts.push(`⚡${selCurBat}/${sel.maxBattery}`);
+          if (sel.typeId === 'ew' || sel.typeId === 'rer_station') {
+            const ewRad = sDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+            parts.push(`${t(lang, 'hud6a.stat_rad')} ${ewRad}`);
+            parts.push(t(lang, 'hud6a.stat_jam'));
+          } else {
+            const effRangeObj = getEffectiveAttackRange(state, sel, sel.typeId === 'ass' ? { weaponMode: displaySlot } : null);
+            const sRng = displaySlot === 'grenade'
+              ? (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)
+              : displaySlot === 'rpg'
+                ? (GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3)
+                : (effRangeObj?.maxRange || sDef?.range || 0);
+            const sDmg = displaySlot === 'grenade'
+              ? Math.round((sDef?.damage || 36) * 1.45)
+              : displaySlot === 'rpg'
+                ? (GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE || 60)
+                : (sDef?.damage || 0);
+            if (sDmg > 0) parts.push(`${t(lang, 'hud6a.stat_dmg')} ${sDmg}`);
+            if (sRng > 0) parts.push(`${t(lang, 'hud6a.stat_rng')} ${sRng}`);
+            if (sel.typeId === 'mor' || sel.typeId === 'mrl') {
+              parts.push(t(lang, 'hud6a.stat_indirect'));
+            } else {
+              const slotAmmoStr = displaySlot === 'grenade'
+                ? (sel.maxGrenadeAmmo != null ? `${Math.max(0, sel.grenadeAmmo ?? 0)}/${sel.maxGrenadeAmmo}` : '')
+                : displaySlot === 'rpg'
+                  ? (sel.maxRpgAmmo != null ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${sel.maxRpgAmmo}` : '')
+                  : (sel.ammo != null && sel.maxAmmo != null ? `${Math.max(0, sel.ammo)}/${sel.maxAmmo}` : '');
+              if (slotAmmoStr) {
+                parts.push(`${t(lang, 'hud6a.stat_ammo')} ${slotAmmoStr}`);
+              }
+            }
           }
-          parts.push(`${t(lang, 'hud6a.stat_hp')} ${sHp}/${sMaxHp}`);
           const statsStr = parts.join(' · ');
           if (ucStats.textContent !== statsStr) ucStats.textContent = statsStr;
         }

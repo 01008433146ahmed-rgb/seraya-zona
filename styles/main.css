@@ -18862,10 +18862,22 @@ button, select {
   pointer-events: none;
 }
 
-/* ═══ Stage 2.24b-wpn (?v=224d): Detailed CAD Weapon & Munition Blueprint Window inside #hud6a-unit-card ═══ */
+/* ═══ Stage 2.24b-wpn (?v=224e) + 2.24e: Centered Full-Width CAD Weapon Blueprint Window & Clean Weapon-Only Stats ═══ */
+#hud-6a .hud6a-uc-mid {
+  justify-content: center;
+  gap: 0;
+}
+#hud-6a .hud6a-uc-wpn-col {
+  width: 100%;
+  align-items: center;
+  justify-content: center;
+}
+#hud-6a .hud6a-uc-wpn-col.has-status-chip {
+  align-items: center;
+}
 #hud-6a .hud6a-uc-svg {
   width: 100%;
-  max-width: 196px;
+  max-width: 100%;
   height: 48px;
   display: block;
   border-radius: 2px;
@@ -18874,8 +18886,16 @@ button, select {
 }
 #hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
   width: 100%;
-  max-width: 196px;
+  max-width: 100%;
   height: 32px;
+}
+#hud-6a .hud6a-uc-stats {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: center;
+  width: 100%;
+  box-sizing: border-box;
 }
 #hud-6a .hud6a-wc-cad-img {
   display: none !important;
@@ -18883,12 +18903,16 @@ button, select {
 @media (max-width: 1440px) {
   #hud-6a .hud6a-uc-svg {
     width: 100%;
-    max-width: 138px;
+    max-width: 100%;
     height: 35px;
   }
   #hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
     width: 100%;
-    max-width: 138px;
+    max-width: 100%;
     height: 22px;
+  }
+  #hud-6a .hud6a-uc-stats {
+    font-size: 7.8px;
+    letter-spacing: 0.01em;
   }
 }

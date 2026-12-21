@@ -10,8 +10,8 @@
 //   violent simultaneous rear backblast + corkscrew spiral smoke trail!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=224d';
-import { registerUnit } from './registry.js?v=224d';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=224e';
+import { registerUnit } from './registry.js?v=224e';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -22,7 +22,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=224d';
+} from '../scene/geomUtils.js?v=224e';
 
 export function createAtgmUnit(materials, ctx) {
   const group = new THREE.Group();

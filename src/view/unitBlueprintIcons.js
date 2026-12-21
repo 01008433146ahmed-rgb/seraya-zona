@@ -133,7 +133,7 @@ export function getActionIconInnerSvg(iconKey) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
-   Stage 2.24b (?v=224d): Detailed Engineering CAD Weapon & Munition Blueprints
+   Stage 2.24b (?v=224e): Detailed Engineering CAD Weapon & Munition Blueprints
    on Millimeter Coordinate Grid (`viewBox="0 0 220 56"`, `#121518` + `#ffffff` / `#a0e0ff`).
    Strictly 0 vehicle/human silhouettes — pure ordnance, barrels, warheads & arrays.
    Cached once per weapon key -> 0 per-frame allocations.
