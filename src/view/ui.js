@@ -6587,8 +6587,9 @@ export class UIManager {
             filledSegs = sDmg > 0 ? Math.max(1, Math.min(5, Math.round((sDmg / maxWeaponDmg) * 5))) : 0;
           }
 
-          const rangeMeters = rangeTiles * 20;
-          const rightText = `${rangeMeters} ${t(lang, 'hud6a.stat_unit_m')} (${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')})`;
+          const isEwRange = sel.typeId === 'ew' || sel.typeId === 'rer_station';
+          const rngPrefix = t(lang, isEwRange ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
+          const rightText = `${rngPrefix} ${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')}`;
           if (dmgLblEl && dmgLblEl.textContent !== leftText) dmgLblEl.textContent = leftText;
           if (rngLblEl && rngLblEl.textContent !== rightText) rngLblEl.textContent = rightText;
           if (dmgBarEl) {
