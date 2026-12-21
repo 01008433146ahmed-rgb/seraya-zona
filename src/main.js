@@ -9502,15 +9502,6 @@ export class GameLoop {
         (this.state.fog?.player?.[fromY]?.[fromX] || !att.spotted);
       if (fromFog && act.toX != null && act.toY != null) {
         const dirKey = this._getCompassDirKey(fromX, fromY, act.toX, act.toY);
-        const lang = this.state.lang || 'ru';
-        const dirText = t(lang, dirKey);
-        this.renderer?.spawnIncomingBearing({
-          fromX,
-          fromY,
-          toX: act.toX,
-          toY: act.toY,
-          label: t(lang, 'log.bearing_prefix', { dir: dirText })
-        });
         const tDef = tgt ? getUnitType(tgt.typeId) : null;
         this._pushCombatLog({
           x: act.toX,
