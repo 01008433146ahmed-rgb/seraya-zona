@@ -9060,8 +9060,9 @@ export class Renderer3D {
     return Boolean(UNIT_TYPES[tid]?.staticObj);
   }
 
-  enterSquadCam(state, unitId = null, uiState = null) {
+  enterSquadCam(state, unitId = null, uiState = null, opts = null) {
     if (!state || !this.camera) return false;
+    const allowRearSupport = Boolean(opts?.allowRearSupport);
     this.cancelSmoothOverviewGlide();
     this.clearTransientCameraLocks();
     const pickUnit = (uid) => {
@@ -9071,11 +9072,11 @@ export class Renderer3D {
       }
       const sel = getSelectedUnit(state);
       if (sel && sel.alive && sel.team === 'player') return sel;
-      return (state.units || []).find((u) => u && u.alive && u.team === 'player' && !this._isRearSupportNoSquadCamUnit(u))
+      return (state.units || []).find((u) => u && u.alive && u.team === 'player' && (allowRearSupport || !this._isRearSupportNoSquadCamUnit(u)))
         || null;
     };
     const u = pickUnit(unitId);
-    if (!u || this._isRearSupportNoSquadCamUnit(u)) return false;
+    if (!u || u.typeId === 'hq_bunker' || (!allowRearSupport && this._isRearSupportNoSquadCamUnit(u))) return false;
 
     // If entering/switching to a squad stationed inside a building, immediately snap that building's cutaway open
     // so the squad is 100% visible on frame 0 (zero hidden-behind-wall frames on squad switch!).
@@ -9188,6 +9189,7 @@ export class Renderer3D {
         }
       }
       this._squadCam.unitId = u.uid;
+      this._squadCam.allowRearSupport = allowRearSupport;
       if (uiState) uiState.squadCamUnitId = u.uid;
       this._squadCam._lastPitchRad = null;
       this._squadCam.cardinalIdx = keepCardIdx;
@@ -9601,7 +9603,8 @@ export class Renderer3D {
     this._squadCam = {
       phase: skipRearTankDive ? 'active' : 'entering',
       unitId: u.uid,
-      transitionMs: skipRearTankDive ? 0 : 410,
+      allowRearSupport,
+      transitionMs: skipRearTankDive ? 0 : (Number.isFinite(opts?.transitionMs) ? Math.max(0, opts.transitionMs) : 410),
       elapsedMs: skipRearTankDive ? 410 : 0,
       diveLandingShakeFired: skipRearTankDive,
       divePulseElapsedMs: 0,
@@ -10199,6 +10202,82 @@ export class Renderer3D {
     return true;
   }
 
+  /**
+   * Stage 2.23p: Smooth axial Overview zoom/yaw controller for Auto-Battle Rule 1 inspection (0-GC, exact optical center).
+   */
+  setOverviewInspectionPose(targetDist, state = this._lastState, opts = null) {
+    const cam = this.camera;
+    if (!cam || this.isSquadCamActive()) return false;
+    const sp = this._ensureOvSpring();
+    if (!sp.active) this._syncOverviewAnchorFromCurrentCamera(true);
+    const bounds = this.getOverviewZoomBounds(state);
+    const nextDist = clamp(Number(targetDist) || bounds.startDist, bounds.minDist, bounds.maxDist);
+    let nextPitch = sp.goalPitch;
+    if (state?.scenarioId === 'bakhmut') {
+      if (nextDist > 22.4) {
+        const wideT = clamp((nextDist - 22.4) / Math.max(1.0, bounds.maxDist - 22.4), 0, 1);
+        nextPitch = lerp(0.72, 0.80, wideT);
+      } else {
+        nextPitch = 0.72;
+      }
+    }
+    const sel = state ? getSelectedUnit(state) : null;
+    if (sel && sel.alive && sel.team === 'player') {
+      const uDef = UNIT_TYPES[sel.typeId];
+      const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+      const uElev = isInBounds(state, sel.x, sel.y) ? (getElevation(state, sel.x, sel.y) || 0) : 0;
+      sp.goalAx = (sel.x + 0.5) * TILE_WORLD_SIZE;
+      sp.goalAy = uElev * 0.55 + centerH;
+      sp.goalAz = (sel.y + 0.5) * TILE_WORLD_SIZE;
+      sp.followUnitId = sel.uid;
+      this._overviewManualPanned = false;
+    }
+    if (opts && Number.isFinite(opts.yaw)) {
+      sp.goalYaw = opts.yaw;
+      cam.goalYaw = opts.yaw;
+      sp.lastAppliedGoalYaw = opts.yaw;
+    }
+    sp.goalDist = nextDist;
+    sp.goalPitch = nextPitch;
+    cam.userCameraDistance = nextDist;
+    cam.goalDistance = nextDist;
+    cam.goalPitch = nextPitch;
+    const tgt = this._computeOverviewOpticalTarget(
+      sp.goalAx, sp.goalAy, sp.goalAz, sp.goalDist, sp.goalPitch, sp.goalYaw, sp.screenUpBias, this._scratchOvOptTarget
+    );
+    cam.goalX = tgt[0];
+    cam.goalY = tgt[1];
+    cam.goalZ = tgt[2];
+    sp.lastAppliedGoalX = cam.goalX;
+    sp.lastAppliedGoalZ = cam.goalZ;
+    sp.lastAppliedGoalDist = cam.goalDistance;
+    sp.lastAppliedGoalPitch = cam.goalPitch;
+    return true;
+  }
+
+  /**
+   * Stage 2.23p: Continuous smooth SquadCam yaw controller for Auto-Battle Rule 2 (360° orbit without 90° jumps).
+   */
+  setSquadCamContinuousYaw(yawRad) {
+    const sc = this._squadCam;
+    if (!sc || sc.phase === 'exiting' || !Number.isFinite(yawRad)) return false;
+    let w = yawRad;
+    while (w > Math.PI) w -= Math.PI * 2;
+    while (w <= -Math.PI) w += Math.PI * 2;
+    sc.orbitDurationMs = 0;
+    sc.orbitElapsedMs = 0;
+    sc.freeYaw = w;
+    sc.curForwardYaw = w;
+    sc.cardinalIdx = ((Math.round(w / (Math.PI * 0.5)) % 4) + 4) % 4;
+    sc.orbitSector = sc.cardinalIdx;
+    return true;
+  }
+
+  getSquadCamYawRad() {
+    const sc = this._squadCam;
+    return (sc && sc.phase !== 'exiting' && Number.isFinite(sc.curForwardYaw)) ? sc.curForwardYaw : null;
+  }
+
   _clampBakhmutOverviewPair(inX, inZ, _dist0, _pitch0, _yaw0, worldW, worldH, _zFenceSouth, _aspect, _tanHalfFov, _kSouthNdc, outBuf) {
     // Stage 2.23m Node 2.1 & 2.2: Wide 4.5m optical-offset safety margin (backed by 76m 360° outskirts)
     // so flank & border units (`ШТ-2`, `БПЛА-2`, `МН-1`, `БТР`, `ШТ-1`) center at exact `(0.500, 0.454)` on all 4 cardinal angles!
@@ -10622,16 +10701,16 @@ export class Renderer3D {
       sc.hasShotHoldTarget = false;
       if (this.storyMoveCam?.isActive?.()) this.storyMoveCam.reset();
       if (this._duelCam) this.skipDuelCam();
-      if (this._isRearSupportNoSquadCamUnit(sel)) {
+      if (!sc.allowRearSupport && this._isRearSupportNoSquadCamUnit(sel)) {
         this.exitSquadCam(false);
         this._onSquadCamAutoExit?.();
         return this._updateSquadCam(state, uiState, 0);
       }
-      this.enterSquadCam(state, sel.uid, uiState);
+      this.enterSquadCam(state, sel.uid, uiState, { allowRearSupport: Boolean(sc.allowRearSupport) });
       if (uiState) uiState.squadCamUnitId = sc.unitId;
     }
     const u = (state.units || []).find((x) => x && x.alive && x.team === 'player' && x.uid === sc.unitId) || null;
-    if (!u || this._isRearSupportNoSquadCamUnit(u)) {
+    if (!u || (!sc.allowRearSupport && this._isRearSupportNoSquadCamUnit(u))) {
       // Tracked squad was destroyed or is rear support -> smoothly return to tactical overview & sync HUD!
       this.exitSquadCam(false);
       if (this._onSquadCamAutoExit) {

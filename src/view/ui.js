@@ -3627,10 +3627,11 @@ export class UIManager {
       if (abDocSel.value !== abCurDoc.id) abDocSel.value = abCurDoc.id;
     }
 
-    // Compact top-right Auto-Battle Viewer Pill
+    // Compact top-right Auto-Battle Viewer Pill (hidden in HUD-6a where #hud6a-autobattle-btn lives in #hud6a-cam-dock)
     const abPill = this._el('autobattle-hud-pill');
     if (abPill) {
-      abPill.classList.toggle('hidden', !abActive);
+      const isHud6aMode = Boolean(gsEl?.classList?.contains('hud-6a'));
+      abPill.classList.toggle('hidden', !abActive || isHud6aMode);
       abPill.classList.toggle('is-paused', Boolean(uiState.autoBattlePaused));
       if (abActive) {
         const actionTxt = uiState.autoBattlePaused
@@ -5542,8 +5543,9 @@ export class UIManager {
       !uiState?.flyoverActive
     );
     const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
+    const autoOn = Boolean(uiState?.autoBattleActive);
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
-    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
+    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${autoOn ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
     if (dockSig !== this._lastHud6aCamDockSig) {
       this._lastHud6aCamDockSig = dockSig;
       const dockWrap = this._el('hud6a-cam-dock');
@@ -5589,6 +5591,16 @@ export class UIManager {
       if (dZoomIn) {
         dZoomIn.disabled = false;
         dZoomIn.setAttribute('title', t(lang, 'hud6a.dock_zoom_in_tip'));
+      }
+      const dAutoBtn = this._el('hud6a-autobattle-btn');
+      if (dAutoBtn) {
+        dAutoBtn.classList.toggle('is-active', autoOn);
+        dAutoBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
+        dAutoBtn.setAttribute('title', t(lang, 'hud6a.dock_autobattle_tip'));
+        const dAutoLbl = this._el('hud6a-autobattle-lbl');
+        if (dAutoLbl) {
+          dAutoLbl.textContent = t(lang, autoOn ? 'hud6a.dock_autobattle_on' : 'hud6a.dock_autobattle_off');
+        }
       }
       this.syncCamDockZoomLimits(zoomLimits);
       const cftOpen = this._el('click-feedback-toast');
@@ -11334,6 +11346,13 @@ export class UIManager {
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onRotateCamera?.(1);
+    });
+    this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattle?.();
     });
     const bindDockZoomHoldBtn = (btnEl, stepFactor, holdFactor) => {
       if (!btnEl) return;
