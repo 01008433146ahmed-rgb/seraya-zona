@@ -12,10 +12,10 @@
 import {
   createSharedDemSource,
   attachTerrainAndContourLayers
-} from './terrainContours.js?v=224e';
-import { TacticalCalloutLayer } from './tacticalCallouts.js?v=224e';
-import { TacticalMagnifierLens } from './tacticalLens.js?v=224e';
-import { DeterministicMapVideoExporter } from './videoExporter.js?v=224e';
+} from './terrainContours.js?v=224f';
+import { TacticalCalloutLayer } from './tacticalCallouts.js?v=224f';
+import { TacticalMagnifierLens } from './tacticalLens.js?v=224f';
+import { DeterministicMapVideoExporter } from './videoExporter.js?v=224f';
 
 const maplibregl = window.maplibregl;
 const mlcontour = window.mlcontour;

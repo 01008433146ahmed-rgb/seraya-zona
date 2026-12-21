@@ -133,7 +133,7 @@ export function getActionIconInnerSvg(iconKey) {
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
-   Stage 2.24b-fix (?v=224e): Full-Width Monochrome White-Steel Engineering CAD
+   Stage 2.24b-fix (?v=224f): Full-Width Monochrome White-Steel Engineering CAD
    Weapon & Munition Blueprints (`viewBox="0 0 240 48"`, transparent background).
    - Coordinate grid is rendered seamlessly on 100% of `#hud6a-unit-card` via CSS
      (zero black side boxes, zero embedded opaque rects).

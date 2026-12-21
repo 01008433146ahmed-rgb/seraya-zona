@@ -4,8 +4,8 @@
 // ZERO state mutations, deterministic vector mapping, strict HP sync).
 // ═══════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES } from '../core/config.js?v=224e';
-import { t } from '../i18n.js?v=224e';
+import { UNIT_TYPES } from '../core/config.js?v=224f';
+import { t } from '../i18n.js?v=224f';
 
 export const NODE_INTACT = 0;
 export const NODE_DAMAGED = 1;

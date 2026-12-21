@@ -17,10 +17,10 @@
 //                (>= 6 tiles from EVERY map edge!) through active EW dome into smoking turning tank!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getTile, getUnitById, getAliveUnits, isInBounds } from '../core/state.js?v=224e';
-import { getUnitType } from '../core/config.js?v=224e';
-import { MapEngine } from '../core/map.js?v=224e';
-import { clamp, lerp } from './engine3d/math3d.js?v=224e';
+import { getTile, getUnitById, getAliveUnits, isInBounds } from '../core/state.js?v=224f';
+import { getUnitType } from '../core/config.js?v=224f';
+import { MapEngine } from '../core/map.js?v=224f';
+import { clamp, lerp } from './engine3d/math3d.js?v=224f';
 
 export const DEMO_LOOP_SEC = 37.2;
 export const DEMO_FADE_SEC = 0.40;
