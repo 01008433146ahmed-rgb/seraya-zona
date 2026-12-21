@@ -2160,6 +2160,15 @@ export class Renderer3D {
     this._pickupScenes = [];
     this._hitStopRemainingMs = 0;
     this._mortarLoadAnims.clear();
+    this._unitMortarFireAnims?.clear?.();
+    this._hqAlphaMap?.clear?.();
+    if (this._hqFadeTelemetry) {
+      this._hqFadeTelemetry.currentHqAlpha = 1.0;
+      this._hqFadeTelemetry.targetHqAlpha = 1.0;
+      this._hqFadeTelemetry.minHqAlphaObserved = 1.0;
+      this._hqFadeTelemetry.maxSingleFrameHqAlphaJump = 0.0;
+      this._hqFadeTelemetry.hqSandbagClipFramesCount = 0;
+    }
     this._mrlRockAnims.clear();
     this._unitStrideTrack.clear();
     this._prevAliveFootMap.clear();
@@ -2588,8 +2597,14 @@ export class Renderer3D {
   getUnitVisualWorldPos(state, unit, out = null) {
     const res = out || [0, 0, 0, 0, 0];
     if (!unit) return res;
-    // Stage 2.23f Node 1.3: Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam
-    // (when called without `out` by 2D badge projection) so no floating badge lingers on empty asphalt!
+    // Stage 2.23f Node 1.3 + Stage 2.23t Node 2.2: Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam
+    // AND hide `hq_bunker` 2D badge when HQ bunker is dissolved (`hqAlpha <= 0.08`) so no floating badge lingers on empty asphalt!
+    if (!out && unit.typeId === 'hq_bunker' && this._hqAlphaMap?.has?.(unit.uid)) {
+      if (this._hqAlphaMap.get(unit.uid) <= 0.08) {
+        res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
+        return res;
+      }
+    }
     if (!out && this._squadCam && this._squadCam.phase !== 'exiting') {
       const fadeA = this._squadVehAlphaMap?.has?.(unit.uid) ? this._squadVehAlphaMap.get(unit.uid) : 1.0;
       if (fadeA < 0.65 || (this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(unit.uid))) {
@@ -3416,8 +3431,9 @@ export class Renderer3D {
       const fireLen = Math.hypot(dxFire, dzFire) || 1;
       const isHeavyArmorGun = meta.spriteType === 'tnk' || meta.spriteType === 'art' || meta.spriteType === 'mrl';
       const isMediumVehicleGun = meta.spriteType === 'apc' || meta.spriteType === 'ifv' || meta.spriteType === 'aa';
-      recoilKickTiles = isHeavyArmorGun ? 0.17 : isMediumVehicleGun ? 0.145 : 0.045;
-      recoilDurationMs = isHeavyArmorGun ? 310 : isMediumVehicleGun ? 275 : 220;
+      const isMortarTubeShot = meta.spriteType === 'mor' || meta.spriteType === 'mortar';
+      recoilKickTiles = isHeavyArmorGun ? 0.17 : isMediumVehicleGun ? 0.145 : isMortarTubeShot ? 0.0 : 0.045;
+      recoilDurationMs = isHeavyArmorGun ? 310 : isMediumVehicleGun ? 275 : isMortarTubeShot ? 320 : 220;
       this._unitRecoil.set(uid, {
         amt: isHeavyArmorGun ? 0.44 : isMediumVehicleGun ? 0.30 : 0.22,
         age: -slewMs,
@@ -3459,32 +3475,49 @@ export class Renderer3D {
       } else if ((isAtgm || isManpadsShot) && uid != null) {
         this.triggerUnitActionAnim(uid, 'launch', fromX, fromY, toX, toY, 260, { activeIdx: 0, upAim: isManpadsShot });
       }
-      if (meta.spriteType === 'mor' && this.vfx) {
+      let morStartOffX = 0, morStartOffY = 0, morStartOffZ = 0;
+      if (meta.spriteType === 'mor') {
+        this.triggerMortarFireRecoil3D(uid, fromX, fromY, toX, toY, 320, slewMs);
         const [mwx, , mwz] = tileToWorld3D(fromX, fromY, 0);
         const mwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(mwx, mwz) : 0;
-        const mDx = toX - fromX;
-        const mDz = toY - fromY;
-        const mLen = Math.hypot(mDx, mDz) || 1;
-        this.vfx.spawnMortarMuzzleBurst(
-          mwx, mwy, mwz, mDx / mLen, mDz / mLen,
-          this._windVec?.vx || 0, this._windVec?.vz || 0
-        );
-        // Stage 2.15c Node 3.2: Instant Frame-0 bright mortar muzzle flash + expanding baseplate dust/smoke ring!
-        this._pushBlastFlash(mwx, mwy + 0.88, mwz, 5.4, 1.55, 220, 0, false, false, true);
-        this.vfx.spawnShockwaveDust?.(mwx, mwy + 0.05, mwz, 0.92);
-        this._lastMortarFlightTelemetry = {
-          active: true,
-          muzzleFlashFired: true,
-          tracerVisible: false,
-          fromX,
-          fromY,
-          toX,
-          toY,
-          p: 0,
-          frame: this._frameCounter
-        };
+        const mMeta = uid != null ? this._lastRenderedUnitMeta?.get?.(uid) : null;
+        const mYaw = Number.isFinite(mMeta?.baseYaw) ? mMeta.baseYaw : Math.atan2(-(toY - fromY), toX - fromX);
+        const cMy = Math.cos(mYaw);
+        const sMy = -Math.sin(mYaw);
+        // Exact 3D 63° 2B14 barrel muzzle mouth `[+0.414, +1.152, 0.0]` & baseplate `[-0.14, +0.05, 0.0]`
+        morStartOffX = cMy * 0.414;
+        morStartOffY = 1.15;
+        morStartOffZ = sMy * 0.414;
+        if (this.vfx) {
+          this.vfx.spawnMortarMuzzleBurst(
+            mwx, mwy, mwz, cMy, sMy,
+            this._windVec?.vx || 0, this._windVec?.vz || 0
+          );
+          this.vfx.spawnMortarBaseplateBlast?.(
+            mwx - cMy * 0.14, mwy, mwz - sMy * 0.14, cMy, sMy,
+            this._windVec?.vx || 0, this._windVec?.vz || 0
+          );
+          // Stage 2.15c Node 3.2 + Stage 2.23t Node 1: Instant bright 82-mm muzzle flash at barrel mouth + baseplate shock dust ring!
+          this._pushBlastFlash(mwx + morStartOffX, mwy + morStartOffY, mwz + morStartOffZ, 4.8, 1.35, 210, 0, false, false, true);
+          this.vfx.spawnShockwaveDust?.(mwx - cMy * 0.14, mwy + 0.04, mwz - sMy * 0.14, 0.88);
+          if (this._lastMortarRecoilTelemetry) {
+            this._lastMortarRecoilTelemetry.muzzleFlashFired = true;
+            this._lastMortarRecoilTelemetry.gasRingFired = true;
+          }
+          this._lastMortarFlightTelemetry = {
+            active: true,
+            muzzleFlashFired: true,
+            tracerVisible: false,
+            fromX,
+            fromY,
+            toX,
+            toY,
+            p: 0,
+            frame: this._frameCounter
+          };
+        }
       }
-      if (kind !== 'fpv_dive') {
+      if (kind !== 'fpv_dive' && meta.spriteType !== 'mor' && meta.spriteType !== 'mortar') {
         const flashCount = isSmallArms ? 3 : isAutocannon ? 2 : 1;
         for (let f = 0; f < flashCount; f++) {
           this._pushFx3d({
@@ -3531,9 +3564,9 @@ export class Renderer3D {
           spoolX: isFpvFiberFire ? fpvSpoolX : undefined,
           spoolY: isFpvFiberFire ? fpvSpoolY : undefined,
           spoolZ: isFpvFiberFire ? fpvSpoolZ : undefined,
-          startOffX: isFpvFiberFire ? fpvStartOffX : undefined,
-          startOffY: isFpvFiberFire ? 0.96 : undefined,
-          startOffZ: isFpvFiberFire ? fpvStartOffZ : undefined,
+          startOffX: isFpvFiberFire ? fpvStartOffX : (meta.spriteType === 'mor' ? morStartOffX : undefined),
+          startOffY: isFpvFiberFire ? 0.96 : (meta.spriteType === 'mor' ? morStartOffY : undefined),
+          startOffZ: isFpvFiberFire ? fpvStartOffZ : (meta.spriteType === 'mor' ? morStartOffZ : undefined),
           impactTriggered: false,
           syncedWithPip: Boolean(meta.syncedWithPip),
           heavy: isHeavy,
@@ -6621,7 +6654,7 @@ export class Renderer3D {
     const isHeavyArmor = !isUavClass && (u.typeId === 'tnk' || u.typeId === 'mrl' || u.typeId === 'art' || u.typeId === 'aa');
     const isLightArmor = !isUavClass && !isHeavyArmor && (def?.chassis === 'tracked' || def?.chassis === 'wheeled');
     const isArmor = isHeavyArmor || isLightArmor;
-    const isUavGroundCrew = !isUavClass && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber');
+    const isUavGroundCrew = !isUavClass && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar');
     const isInfantryClass = !isUavClass && (isUavGroundCrew || u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor');
     const anchor = this._scratchSquadUp; // temporary reuse only inside this helper
     this._getSquadCamUnitWorldPos(state, u, anchor);
@@ -8942,19 +8975,79 @@ export class Renderer3D {
     return { ok: true, durationMs, attackerUid };
   }
 
-  spawnMortarFireFx3D(state, fromX, fromY, toX, toY) {
-    if (!this.vfx || fromX == null || fromY == null) return false;
+  triggerMortarFireRecoil3D(uid, fromX = null, fromY = null, toX = null, toY = null, durationMs = 320, delayMs = 0) {
+    let resolvedUid = uid;
+    if (resolvedUid == null && fromX != null && fromY != null && this._lastState?.units) {
+      const found = this._lastState.units.find(
+        (u) => u && u.alive && (u.typeId === 'mor' || u.typeId === 'mortar') && u.x === Math.round(fromX) && u.y === Math.round(fromY)
+      );
+      if (found) resolvedUid = found.uid;
+    }
+    if (!this._unitMortarFireAnims) this._unitMortarFireAnims = new Map();
+    if (!this._lastMortarRecoilTelemetry) {
+      this._lastMortarRecoilTelemetry = {
+        count: 0,
+        lastUid: -1,
+        maxBarrelRecoilDisplacementM: 0,
+        lastAxialDisplacementM: 0,
+        loaderDuckTriggered: false,
+        muzzleFlashFired: false,
+        gasRingFired: false
+      };
+    }
+    if (resolvedUid != null) {
+      const dur = clamp(Number(durationMs) || 320, 220, 520);
+      this._unitMortarFireAnims.set(resolvedUid, {
+        elapsed: -Math.max(0, Number(delayMs) || 0),
+        duration: dur,
+        fromX,
+        fromY,
+        toX,
+        toY
+      });
+      if (fromX != null && toX != null && (toX !== fromX || toY !== fromY)) {
+        const aimYaw = Math.atan2(-(toY - fromY), toX - fromX);
+        const isSqActive = Boolean(this._squadCam && this._squadCam.phase !== 'exiting' && this._squadCam.unitId === resolvedUid);
+        if (!isSqActive) this._unitFacingYaw.set(resolvedUid, aimYaw);
+        this._unitAimYaw.set(resolvedUid, aimYaw);
+      }
+      this._lastMortarRecoilTelemetry.count++;
+      this._lastMortarRecoilTelemetry.lastUid = resolvedUid;
+      this._lastMortarRecoilTelemetry.loaderDuckTriggered = true;
+    }
+    return resolvedUid != null;
+  }
+
+  spawnMortarFireFx3D(state, fromX, fromY, toX, toY, opts = null) {
+    const stRef = state || this._lastState;
+    if (fromX == null || fromY == null) return false;
+    const resolvedUid = opts?.uid ??
+      (stRef?.units?.find?.((u) => u && u.alive && (u.typeId === 'mor' || u.typeId === 'mortar') && u.x === Math.round(fromX) && u.y === Math.round(fromY))?.uid ?? null);
+    this.triggerMortarFireRecoil3D(resolvedUid, fromX, fromY, toX, toY, 320, 0);
+    if (!this.vfx) return resolvedUid != null;
     const [mwx, , mwz] = tileToWorld3D(fromX, fromY, 0);
     const mwy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(mwx, mwz) : 0;
     const tx = toX ?? fromX;
-    const ty = toY ?? (fromY + 2);
+    const ty = toY ?? (fromY - 2);
     const dx = tx - fromX;
     const dz = ty - fromY;
     const len = Math.hypot(dx, dz) || 1;
-    this.vfx.spawnMortarBaseplateBlast(
-      mwx, mwy, mwz, dx / len, dz / len,
+    const dirX = dx / len;
+    const dirZ = dz / len;
+    this.vfx.spawnMortarMuzzleBurst?.(
+      mwx, mwy, mwz, dirX, dirZ,
       this._windVec?.vx || 0, this._windVec?.vz || 0
     );
+    this.vfx.spawnMortarBaseplateBlast(
+      mwx, mwy, mwz, dirX, dirZ,
+      this._windVec?.vx || 0, this._windVec?.vz || 0
+    );
+    this._pushBlastFlash(mwx + dirX * 0.41, mwy + 1.15, mwz + dirZ * 0.41, 5.6, 1.62, 230, 0, false, false, true);
+    this.vfx.spawnShockwaveDust?.(mwx - dirX * 0.12, mwy + 0.05, mwz - dirZ * 0.12, 0.96);
+    if (this._lastMortarRecoilTelemetry) {
+      this._lastMortarRecoilTelemetry.muzzleFlashFired = true;
+      this._lastMortarRecoilTelemetry.gasRingFired = true;
+    }
     return true;
   }
 
@@ -9053,8 +9146,6 @@ export class Renderer3D {
     if (
       tid === 'ew' ||
       tid === 'rer_station' ||
-      tid === 'mor' ||
-      tid === 'mortar' ||
       tid === 'mrl' ||
       tid === 'mlrs' ||
       tid === 'art' ||
@@ -9179,7 +9270,11 @@ export class Renderer3D {
         }
       }
       const keepYaw = preserveExactUserYaw ? existingFreeYaw : CARDINAL_YAWS[keepCardIdx];
-      const isUnitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
+      const isUnitDefending = Boolean(
+        u.entrenched ||
+        this._unitActionAnims?.get?.(u.uid)?.kind === 'defend' ||
+        u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar'
+      );
       if ((switchedUnit || isReEntering || keepCardIdx !== baseKeepIdx) && !isUnitDefending) {
         const curBody = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
         const bodyInvalid = !Number.isFinite(curBody) ||
@@ -9578,7 +9673,7 @@ export class Renderer3D {
         });
     const snappedInitYaw = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][initCardIdx];
     const isInitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
-    const isStationedUavCrewInit = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
+    const isStationedUavCrewInit = u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar';
     if (!isInitDefending && !isStationedUavCrewInit) {
       const curBodyInit = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
       const bodyInitWall = !Number.isFinite(curBodyInit) || this._isSquadCamYawFacingDeadWall(state, u, curBodyInit);
@@ -9801,7 +9896,7 @@ export class Renderer3D {
       const activeDefOrb = UNIT_TYPES[activeU.typeId];
       const isVehicleOrb = Boolean(
         activeDefOrb &&
-        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber')
+        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber' || activeU.typeId === 'mor' || activeU.typeId === 'mortar')
       );
       const isDefending = Boolean(
         activeU.entrenched ||
@@ -9850,7 +9945,7 @@ export class Renderer3D {
       const activeDefOrb = UNIT_TYPES[activeU.typeId];
       const isVehicleOrb = Boolean(
         activeDefOrb &&
-        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber')
+        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber' || activeU.typeId === 'mor' || activeU.typeId === 'mortar')
       );
       const isDefending = Boolean(
         activeU.entrenched ||
@@ -10882,7 +10977,7 @@ export class Renderer3D {
       !isUavSquadNow &&
       (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDefUpd?.chassis === 'tracked' || uDefUpd?.chassis === 'wheeled')
     );
-    const isUavGroundCrewNow = Boolean(!isUavSquadNow && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
+    const isUavGroundCrewNow = Boolean(!isUavSquadNow && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar'));
     const isInfUnitNow = Boolean(!isUavSquadNow && !isArmorUnitNow);
     const groundYNow = this.sampleWalkableTileGroundY(state, u.x, u.y);
     // Stage 2.18b Node 1.2 + Stage 2.23s Node 2:
@@ -11520,6 +11615,185 @@ export class Renderer3D {
       this._scratchSquadLook[2]
     );
     return { active: true, exiting: false, hideTacticalOverlay: false };
+  }
+
+  /**
+   * Stage 2.23t Node 2.2: Zero-GC smooth 2-pass HQ bunker dissolution solver (`hqAlpha in [0.0 .. 1.0]`):
+   * - In SquadCam: if `eye` is within `2.45m` of `hq_bunker` AABB OR sight capsule `eye -> selectedUnitCenter`
+   *   intersects `hq_bunker` AABB, smoothly drives `targetHqAlpha -> 0.0` (`1 - exp(-dt * 9.5)`, `maxSingleFrameHqAlphaJump <= 0.16`).
+   * - In Overview at close zoom (`dist < 17.0m`): if 3D ray `eye -> selectedUnitCenter` passes through upper `hq_bunker` AABB,
+   *   smoothly dims `hq_bunker` to `targetHqAlpha = 0.22`; at normal zoom (`dist >= 19.0m`), `targetHqAlpha = 1.0`.
+   */
+  _updateHqBunkerAlpha(state, uiState, isSquadCamCutActive, effDtMs) {
+    if (!this._hqAlphaMap) this._hqAlphaMap = new Map();
+    if (!this._hqFadeTelemetry) {
+      this._hqFadeTelemetry = {
+        currentHqAlpha: 1.0,
+        targetHqAlpha: 1.0,
+        minHqAlphaObserved: 1.0,
+        maxSingleFrameHqAlphaJump: 0.0,
+        hqSandbagClipFramesCount: 0,
+        eyeDistToHqAabbM: 99.0,
+        rayDistToHqAabbM: 99.0
+      };
+    }
+    const tel = this._hqFadeTelemetry;
+    const units = state?.units;
+    if (!Array.isArray(units) || uiState?.isPanorama || uiState?.cinemaDemoActive) {
+      if (this._hqAlphaMap.size > 0) this._hqAlphaMap.clear();
+      tel.currentHqAlpha = 1.0;
+      tel.targetHqAlpha = 1.0;
+      return;
+    }
+    const S = TILE_WORLD_SIZE;
+    const dtS = clamp((Number(effDtMs) || 16) * 0.001, 0.001, 0.033);
+    const blendK = 1.0 - Math.exp(-dtS * 9.5);
+    const smooth01 = (e0, e1, val) => {
+      const t = clamp((val - e0) / Math.max(1e-5, e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
+    const sc = isSquadCamCutActive ? this._squadCam : null;
+    let activeUnit = null;
+    if (sc && sc.unitId != null) {
+      for (let ui = 0; ui < units.length; ui++) {
+        const cand = units[ui];
+        if (cand && cand.alive && cand.uid === sc.unitId) {
+          activeUnit = cand;
+          break;
+        }
+      }
+    } else {
+      activeUnit = getSelectedUnit(state);
+    }
+    const eyeArr = this.camera?.eyePos;
+    const ex = Number.isFinite(eyeArr?.[0]) ? eyeArr[0] : (Number.isFinite(sc?.curEyeX) ? sc.curEyeX : 0);
+    const ey = Number.isFinite(eyeArr?.[1]) ? eyeArr[1] : (Number.isFinite(sc?.curEyeY) ? sc.curEyeY : 12);
+    const ez = Number.isFinite(eyeArr?.[2]) ? eyeArr[2] : (Number.isFinite(sc?.curEyeZ) ? sc.curEyeZ : 0);
+    const camDist = Number(this.camera?.distance || this.camera?.goalDistance || 22.4);
+
+    for (let i = 0; i < units.length; i++) {
+      const hu = units[i];
+      if (!hu || !hu.alive || hu.typeId !== 'hq_bunker') continue;
+      const hCx = (hu.x + 0.5) * S;
+      const hCz = (hu.y + 0.5) * S;
+      const hGy = (getElevation(state, hu.x, hu.y) || 0) * ELEV_WORLD_STEP;
+      const minX = hCx - 1.24, maxX = hCx + 1.24;
+      const minZ = hCz - 1.22, maxZ = hCz + 1.22;
+      const minY = hGy, maxY = hGy + 2.38;
+
+      let targetA = 1.0;
+      let distEyeBox = 99.0;
+      let minRayBox = 99.0;
+
+      if (isSquadCamCutActive && activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
+        const dxE = Math.max(0.0, minX - ex, ex - maxX);
+        const dyE = Math.max(0.0, minY - ey, ey - maxY);
+        const dzE = Math.max(0.0, minZ - ez, ez - maxZ);
+        distEyeBox = Math.hypot(dxE, dyE, dzE);
+        const alphaEye = smooth01(2.45, 3.60, distEyeBox);
+
+        const uPos = this.getUnitVisualWorldPos(state, activeUnit, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
+        const ux = Number.isFinite(uPos[0]) && uPos[0] < 1e5 ? uPos[0] : ((activeUnit.x + 0.5) * S);
+        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.62;
+        const uz = Number.isFinite(uPos[2]) && uPos[2] < 1e5 ? uPos[2] : ((activeUnit.y + 0.5) * S);
+        const rdx = ux - ex;
+        const rdy = uy - ey;
+        const rdz = uz - ez;
+        for (let s = 1; s <= 14; s++) {
+          const t = (s / 15) * 0.96;
+          const px = ex + rdx * t;
+          const py = ey + rdy * t;
+          const pz = ez + rdz * t;
+          const bx = Math.max(0.0, minX - px, px - maxX);
+          const by = Math.max(0.0, minY - py, py - maxY);
+          const bz = Math.max(0.0, minZ - pz, pz - maxZ);
+          const dSeg = Math.hypot(bx, by, bz);
+          if (dSeg < minRayBox) minRayBox = dSeg;
+        }
+        const alphaRay = smooth01(0.56, 1.48, minRayBox);
+        targetA = clamp(Math.min(alphaEye, alphaRay), 0.0, 1.0);
+      } else if (!isSquadCamCutActive && camDist < 19.0 && activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
+        const uPos = this.getUnitVisualWorldPos(state, activeUnit, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
+        const ux = Number.isFinite(uPos[0]) && uPos[0] < 1e5 ? uPos[0] : ((activeUnit.x + 0.5) * S);
+        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.45;
+        const uz = Number.isFinite(uPos[2]) && uPos[2] < 1e5 ? uPos[2] : ((activeUnit.y + 0.5) * S);
+        const rdx = ux - ex;
+        const rdy = uy - ey;
+        const rdz = uz - ez;
+        const upperMinY = hGy + 0.38;
+        const upperMaxY = hGy + 2.38;
+        for (let s = 1; s <= 16; s++) {
+          const t = 0.05 + (s / 16) * 0.92;
+          const px = ex + rdx * t;
+          const py = ey + rdy * t;
+          const pz = ez + rdz * t;
+          const bx = Math.max(0.0, minX - px, px - maxX);
+          const by = Math.max(0.0, upperMinY - py, py - upperMaxY);
+          const bz = Math.max(0.0, minZ - pz, pz - maxZ);
+          const dSeg = Math.hypot(bx, by, bz);
+          if (dSeg < minRayBox) minRayBox = dSeg;
+        }
+        if (minRayBox <= 0.42) {
+          const rayW = 1.0 - smooth01(0.12, 0.42, minRayBox);
+          const zoomW = 1.0 - smooth01(17.0, 19.0, camDist);
+          targetA = lerp(1.0, 0.22, rayW * zoomW);
+        }
+      }
+
+      const prevA = this._hqAlphaMap.has(hu.uid) ? this._hqAlphaMap.get(hu.uid) : 1.0;
+      const diffA = targetA - prevA;
+      let curA;
+      if (Math.abs(diffA) < 0.004) {
+        curA = targetA;
+      } else {
+        const rawStep = diffA * blendK + Math.sign(diffA) * Math.min(Math.abs(diffA), 0.36 * dtS);
+        const stepDelta = clamp(rawStep, -0.145, 0.145);
+        curA = clamp(prevA + stepDelta, 0.0, 1.0);
+        if (Math.abs(targetA - curA) < 0.004) curA = targetA;
+      }
+      const jumpNow = Math.abs(curA - prevA);
+      if (jumpNow > tel.maxSingleFrameHqAlphaJump) {
+        tel.maxSingleFrameHqAlphaJump = +jumpNow.toFixed(4);
+      }
+      if (curA < tel.minHqAlphaObserved) {
+        tel.minHqAlphaObserved = +curA.toFixed(4);
+      }
+      if (isSquadCamCutActive && sc?.phase === 'active' && curA > 0.02) {
+        const sbDx = Math.max(0.0, (hCx - 1.05) - ex, ex - (hCx + 1.05));
+        const sbDy = Math.max(0.0, hGy - ey, ey - (hGy + 1.92));
+        const sbDz = Math.max(0.0, (hCz - 1.02) - ez, ez - (hCz + 1.02));
+        if (Math.hypot(sbDx, sbDy, sbDz) < 0.28) {
+          tel.hqSandbagClipFramesCount++;
+        }
+      }
+      this._hqAlphaMap.set(hu.uid, curA);
+      if (hu.team === 'player') {
+        tel.currentHqAlpha = +curA.toFixed(4);
+        tel.targetHqAlpha = +targetA.toFixed(4);
+        tel.eyeDistToHqAabbM = +distEyeBox.toFixed(3);
+        tel.rayDistToHqAabbM = +minRayBox.toFixed(3);
+      }
+    }
+  }
+
+  resetHqFadeTelemetry() {
+    if (!this._hqFadeTelemetry) {
+      this._hqFadeTelemetry = {
+        currentHqAlpha: 1.0,
+        targetHqAlpha: 1.0,
+        minHqAlphaObserved: 1.0,
+        maxSingleFrameHqAlphaJump: 0.0,
+        hqSandbagClipFramesCount: 0,
+        eyeDistToHqAabbM: 99.0,
+        rayDistToHqAabbM: 99.0
+      };
+    } else {
+      const cur = this._hqFadeTelemetry.currentHqAlpha ?? 1.0;
+      this._hqFadeTelemetry.minHqAlphaObserved = cur;
+      this._hqFadeTelemetry.maxSingleFrameHqAlphaJump = 0.0;
+      this._hqFadeTelemetry.hqSandbagClipFramesCount = 0;
+    }
+    return this._hqFadeTelemetry;
   }
 
   getRearZoneDimTelemetry() {
@@ -13843,6 +14117,15 @@ export class Renderer3D {
     this._unitMarches.clear();
     this._pickupScenes = [];
     this._mortarLoadAnims.clear();
+    this._unitMortarFireAnims?.clear?.();
+    this._hqAlphaMap?.clear?.();
+    if (this._hqFadeTelemetry) {
+      this._hqFadeTelemetry.currentHqAlpha = 1.0;
+      this._hqFadeTelemetry.targetHqAlpha = 1.0;
+      this._hqFadeTelemetry.minHqAlphaObserved = 1.0;
+      this._hqFadeTelemetry.maxSingleFrameHqAlphaJump = 0.0;
+      this._hqFadeTelemetry.hqSandbagClipFramesCount = 0;
+    }
     this._mrlRockAnims.clear();
     this._unitStrideTrack.clear();
     this._prevAliveFootMap.clear();
@@ -27729,18 +28012,22 @@ export class Renderer3D {
       }
       this._lastSeenUnitsLen = units.length;
     }
+    this._updateHqBunkerAlpha(state, uiState, isSquadCamCutActive, effDtMs);
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
-      const sqVehAlphaNow = (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadVehAlphaMap?.has?.(u.uid))
-        ? this._squadVehAlphaMap.get(u.uid)
-        : 1.0;
+      const isHqBunkerUnit = u.typeId === 'hq_bunker';
+      const sqVehAlphaNow = isHqBunkerUnit
+        ? (this._hqAlphaMap?.has?.(u.uid) ? this._hqAlphaMap.get(u.uid) : 1.0)
+        : ((this._squadCam && this._squadCam.phase !== 'exiting' && this._squadVehAlphaMap?.has?.(u.uid))
+          ? this._squadVehAlphaMap.get(u.uid)
+          : 1.0);
       if (sqVehAlphaNow <= 0.02) {
         this._curUnitTwoPassVehUid = -1;
         this._curUnitTwoPassVehAlpha = 1.0;
         continue;
       }
-      if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(u.uid)) {
+      if (!isHqBunkerUnit && this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(u.uid)) {
         this._curUnitTwoPassVehUid = -1;
         this._curUnitTwoPassVehAlpha = 1.0;
         continue;
@@ -29214,7 +29501,7 @@ export class Renderer3D {
         : (def?.chassis === 'air_high' ? 2.15 :
           def?.chassis === 'air_low' ? 1.25 :
           def?.chassis === 'naval' ? -0.14 :
-          (def?.chassis === 'foot' || def?.chassis === 'uav_crew' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') ? 0.0 : 0.02);
+          (def?.chassis === 'foot' || def?.chassis === 'uav_crew' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar') ? 0.0 : 0.02);
 
       const isOnBridge = Boolean(
         (march && (getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'bridge' ||
@@ -29507,11 +29794,13 @@ export class Renderer3D {
       const inSqGroundLock = Boolean(squadStep.active && !squadStep.exiting);
       const effSelLift = inSqGroundLock ? 0 : selPulseLift;
       const isMobileUavCrew = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
-      const isFootUnit = def?.chassis === 'foot' || isMobileUavCrew;
-      // Stage 2.10v Node 2.2 + Stage 2.23s Node 1: Boost 3D compact infantry scale in Bakhmut Overview (1.60x);
-      // tactical 2-man FPV operator crews (`fpv`, `fpv_fiber`) are built at true 1:1 world-meter scale (1.0x in both Overview & SquadCam)!
+      const isMobileMortarCrew = u.typeId === 'mor' || u.typeId === 'mortar';
+      const isTacticalSpecialCrew = isMobileUavCrew || isMobileMortarCrew;
+      const isFootUnit = def?.chassis === 'foot' || isTacticalSpecialCrew;
+      // Stage 2.10v Node 2.2 + Stage 2.23s/2.23t Node 1: Boost 3D compact infantry scale in Bakhmut Overview (1.60x);
+      // tactical 2-man FPV & 82-mm 2B14 mortar crews (`fpv`, `fpv_fiber`, `mor`) are built at true 1:1 world-meter scale (1.0x in both Overview & SquadCam)!
       const inSqCamScaleNow = Boolean(this._squadCam && this._squadCam.phase !== 'off');
-      const ovInfantryScale = (!isMobileUavCrew && isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
+      const ovInfantryScale = (!isTacticalSpecialCrew && isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
         ? 1.60
         : 1.0;
       const ovEwScale = (u.typeId === 'ew' && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
@@ -29614,7 +29903,7 @@ export class Renderer3D {
       let squadAimDelta = 0;
       let squadAimAlign = 0;
       let yawLockedIdle = false;
-      const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
+      const isFootSquad = Boolean(def?.chassis === 'foot' && !isMobileMortarCrew && !def?.staticObj);
       if (isFootSquad && !stagedPose && !panPose) {
         // Stage 3.6: Complete soldier model staticity — NEVER rotate 3D soldiers toward mouse cursor in ANY mode!
         // Soldiers rotate strictly on real actions: movement, firing/grenade/RPG/knife, or Defend (F)!
@@ -30452,6 +30741,150 @@ export class Renderer3D {
           }
         }
       }
+      // Stage 2.23t Node 1: Zero-GC live micro-breathing & elastic 82-mm 2B14 firing recoil + loader duck kinematics
+      let morFireDuckingNow = false;
+      if (isMobileMortarCrew && directSlotMats && Array.isArray(rig.nodes)) {
+        const mSeed = (u.uid || 1) * 1.53;
+        const moveBobM = march ? (Math.abs(Math.sin(timeSec * 10.8 + mSeed)) * 0.028) : 0.0;
+        let recoilEnvM = 0.0;
+        let axialRecoilM = 0.0;
+        let duckEnvM = 0.0;
+        const mFire = this._unitMortarFireAnims?.get?.(u.uid) || null;
+        if (mFire) {
+          mFire.elapsed += effDtMs;
+          if (mFire.elapsed >= mFire.duration) {
+            this._unitMortarFireAnims.delete(u.uid);
+          } else if (mFire.elapsed >= 0) {
+            const pF = clamp(mFire.elapsed / Math.max(1, mFire.duration), 0, 1);
+            recoilEnvM = pF < 0.16
+              ? (pF / 0.16)
+              : (Math.pow(1.0 - (pF - 0.16) / 0.84, 2.0) * (1.0 + 0.25 * Math.sin(((pF - 0.16) / 0.84) * Math.PI)));
+            axialRecoilM = 0.095 * clamp(recoilEnvM, 0, 1.04);
+            duckEnvM = pF < 0.14
+              ? (pF / 0.14)
+              : Math.pow(1.0 - (pF - 0.14) / 0.86, 1.45);
+            morFireDuckingNow = pF < 0.90;
+            if (this._lastMortarRecoilTelemetry) {
+              this._lastMortarRecoilTelemetry.lastAxialDisplacementM = +axialRecoilM.toFixed(4);
+              if (axialRecoilM > this._lastMortarRecoilTelemetry.maxBarrelRecoilDisplacementM) {
+                this._lastMortarRecoilTelemetry.maxBarrelRecoilDisplacementM = +axialRecoilM.toFixed(4);
+              }
+            }
+          }
+        }
+        const tmpMorLocal = this._scratchThrowLocalMat;
+        const COS_63 = Math.cos(1.0996);
+        const SIN_63 = Math.sin(1.0996);
+        for (let mni = 0; mni < rig.nodes.length; mni++) {
+          const mnd = rig.nodes[mni];
+          if (!mnd) continue;
+          const pIdxM = rig._parentIdx ? rig._parentIdx[mni] : -1;
+          const pMatM = pIdxM >= 0 ? directSlotMats[pIdxM] : rootMat;
+          if (mnd.name === 'mortar_tube') {
+            mat4TRS(
+              mnd.pivot[0] - COS_63 * axialRecoilM,
+              mnd.pivot[1] - SIN_63 * axialRecoilM,
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1],
+              mnd.baseRot[2] - recoilEnvM * 0.022,
+              1.0,
+              1.0,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_bipod') {
+            mat4TRS(
+              mnd.pivot[0] - 0.015 * recoilEnvM,
+              mnd.pivot[1] - 0.024 * recoilEnvM,
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1],
+              mnd.baseRot[2] - 0.026 * recoilEnvM,
+              1.0,
+              1.0 - 0.018 * recoilEnvM,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_sight') {
+            mat4TRS(
+              mnd.pivot[0],
+              mnd.pivot[1],
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1],
+              mnd.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_baseplate') {
+            mat4TRS(
+              mnd.pivot[0],
+              mnd.pivot[1] - 0.014 * recoilEnvM,
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1],
+              mnd.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_gunner_torso') {
+            const brG = Math.sin(timeSec * 1.92 + mSeed);
+            const swG = Math.sin(timeSec * 0.74 + mSeed * 0.8);
+            mat4TRS(
+              mnd.pivot[0] - 0.018 * duckEnvM,
+              mnd.pivot[1] + brG * 0.0045 - 0.025 * duckEnvM + moveBobM,
+              mnd.pivot[2],
+              mnd.baseRot[0] + swG * 0.010,
+              mnd.baseRot[1] + swG * 0.020,
+              mnd.baseRot[2] + brG * 0.018 - 0.09 * duckEnvM,
+              1.0,
+              1.0 + brG * 0.007,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_loader_torso') {
+            const brL = Math.sin(timeSec * 1.76 + mSeed + 1.9);
+            const swL = Math.sin(timeSec * 0.68 + mSeed + 1.1);
+            mat4TRS(
+              mnd.pivot[0] - 0.055 * duckEnvM,
+              mnd.pivot[1] + brL * 0.0044 - 0.078 * duckEnvM + moveBobM,
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1] + swL * 0.024 - 0.14 * duckEnvM,
+              mnd.baseRot[2] + brL * 0.018 - 0.34 * duckEnvM,
+              1.0,
+              1.0 + brL * 0.007,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          } else if (mnd.name === 'mortar_arms_loaded' || mnd.name === 'mortar_bomb_hand' || mnd.name === 'mortar_arms_empty') {
+            mat4TRS(
+              mnd.pivot[0],
+              mnd.pivot[1],
+              mnd.pivot[2],
+              mnd.baseRot[0],
+              mnd.baseRot[1],
+              mnd.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpMorLocal
+            );
+            mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
+          }
+        }
+      }
       if (nodeMats && isFootSquad && rig._soldierScratch) {
         const scCnt = Math.min(5, rig._soldierScratch.length);
         let maxSwingNow = 0;
@@ -30539,7 +30972,7 @@ export class Renderer3D {
         (u.typeId === 'rec' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'aid' || u.typeId === 'bmb')
       );
       // Stage 5.15 Node 2.2: Mobile foot squads stand directly on urban streets/cover without static diorama stakes/sandbags!
-      if (def?.chassis === 'foot' && !def?.staticObj && (uiState.isPanorama || !(this._lastTerrainVisualMeta?.isOpenSector))) {
+      if (isFootSquad && (uiState.isPanorama || !(this._lastTerrainVisualMeta?.isOpenSector))) {
         hideSquadStaticGear = true;
       }
       const leadPoseHidden = Boolean(
@@ -30683,6 +31116,13 @@ export class Renderer3D {
         if (isUavDroneHiddenOnStand && (node.name === 'drone_body' || node.name === 'drone_rotors')) {
           continue;
         }
+        // Stage 2.23t Node 1: Mortar ammo visibility (`ammo > 0` shows finned 82-mm rounds in crate & loader's hands; `ammo === 0` or shot duck lowers hands to empty tray)!
+        if (isMobileMortarCrew) {
+          const mortarHasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+          if (!mortarHasAmmo && node.name === 'mortar_ammo_bombs') continue;
+          if ((!mortarHasAmmo || morFireDuckingNow) && (node.name === 'mortar_arms_loaded' || node.name === 'mortar_bomb_hand')) continue;
+          if (mortarHasAmmo && !morFireDuckingNow && node.name === 'mortar_arms_empty') continue;
+        }
         let meshSourceNode = node;
         let customBufOverride = null;
         const unitFac = (u.faction === 'red' || u.team === 'enemy') ? 'red' : 'blue';
@@ -30794,7 +31234,7 @@ export class Renderer3D {
           !(this._squadCam && this._squadCam.phase !== 'off') &&
           u.team === 'player' &&
           def?.chassis === 'foot';
-        if (isMobileUavCrew && !this._uavCrewTacticalTintSq) {
+        if (isTacticalSpecialCrew && !this._uavCrewTacticalTintSq) {
           this._uavCrewTacticalTintSq = [1.48, 1.54, 1.62];
           this._uavCrewTacticalTintOv = [1.42, 1.48, 1.54];
         }
@@ -30859,7 +31299,7 @@ export class Renderer3D {
           ? this._charredUnitTint
           : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? this._contactLosEnemyArmorTint : this._contactLosEnemyTint)
-            : isMobileUavCrew
+            : isTacticalSpecialCrew
               ? (isSquadCamCutActive ? this._uavCrewTacticalTintSq : this._uavCrewTacticalTintOv)
               : isSquadCamSelectedOwnFoot
                 ? (isInRuinOrCoverSq ? this._squadCamSelectedRuinFootRimTint : this._squadCamSelectedFootRimTint)
@@ -30913,6 +31353,8 @@ export class Renderer3D {
           ? 0.0
           : isMobileUavCrew
             ? (node.name === 'gcs_screen' ? 0.13 : 0.075)
+            : isMobileMortarCrew
+              ? 0.072
             : enemyInDirectPolygonContact
               ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
               : isSquadCamSelectedOwnFoot
@@ -30995,9 +31437,7 @@ export class Renderer3D {
           Boolean(isAlliedInfantrySilhouetteNode && state.selectedUnitId === u.uid),
           isEnemyFortCrewLegs,
           isEnemyFortCrewLegs ? (u.typeId === 'for' ? 'op' : (u.typeId === 'fpv_fiber' ? 'fiber' : '')) : '',
-          Boolean(def?.staticObj || u.typeId === 'hq_bunker')
-            ? true
-            : (u.typeId === 'mor' ? 'no_stencil' : false)
+          Boolean((def?.staticObj || u.typeId === 'hq_bunker') && this._curUnitTwoPassVehUid < 0)
         );
         if (
           isBakhmutOvFootContrast &&
@@ -32023,7 +32463,7 @@ export class Renderer3D {
           const rgtOz = fwdOx;
           const sTileObs = state.grid?.[sGy]?.[sGx];
           const onRuinOrBldg = Boolean(sTileObs && (sTileObs.type === 'building' || sTileObs.type === 'ruins' || sTileObs.type === 'bunker' || sTileObs.type === 'barricade' || sTileObs.hasBarricade));
-          const isFootSelObs = UNIT_TYPES[sel.typeId]?.chassis === 'foot' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber';
+          const isFootSelObs = UNIT_TYPES[sel.typeId]?.chassis === 'foot' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'mor' || sel.typeId === 'mortar';
           const ownTileCurbY = sqGyObs + 0.12;
           const radSq = onRuinOrBldg ? (3.30 * 3.30) : (1.90 * 1.90);
           for (let ti = 0; ti < dst.length; ti += 33) {
@@ -37029,6 +37469,73 @@ export class Renderer3D {
       perUnit
     };
   }
+
+  /**
+   * Stage 2.23t: Diagnostics helper for 3D 82-mm 2B14 "Podnos" mortar crews (`mor`), axial firing recoil,
+   * and smooth 2-pass `hq_bunker` dissolution (`hqAlpha in [0.0 .. 1.0]`).
+   */
+  getMortarAndHqFadeDiagnostics(state = this._lastState) {
+    const morRig = getUnitRig3D('mor', 'blue');
+    const morNodes = Array.isArray(morRig?.nodes) ? morRig.nodes.map((n) => n.name) : [];
+    const recTel = this._lastMortarRecoilTelemetry || {
+      count: 0,
+      lastUid: -1,
+      maxBarrelRecoilDisplacementM: 0,
+      lastAxialDisplacementM: 0,
+      loaderDuckTriggered: false,
+      muzzleFlashFired: false,
+      gasRingFired: false
+    };
+    const hqTel = this._hqFadeTelemetry || {
+      currentHqAlpha: 1.0,
+      targetHqAlpha: 1.0,
+      minHqAlphaObserved: 1.0,
+      maxSingleFrameHqAlphaJump: 0.0,
+      hqSandbagClipFramesCount: 0,
+      eyeDistToHqAabbM: 99.0,
+      rayDistToHqAabbM: 99.0
+    };
+    const perMortar = [];
+    const units = Array.isArray(state?.units) ? state.units : [];
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || (u.typeId !== 'mor' && u.typeId !== 'mortar')) continue;
+      const hasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+      const fireRec = this._unitMortarFireAnims?.get?.(u.uid) || null;
+      perMortar.push({
+        uid: u.uid,
+        typeId: u.typeId,
+        team: u.team,
+        x: u.x,
+        y: u.y,
+        ammo: u.ammo,
+        bombsVisibleInCrateAndHands: Boolean(hasAmmo),
+        recoilActive: Boolean(fireRec)
+      });
+    }
+    return {
+      mortarCrewTrisCount: morRig?.totalTriangles || 0,
+      mortarCrewCount: morRig?.meta?.crewCount || 0,
+      mortarNodeNames: morNodes,
+      hasBaseplateAndParapet: morNodes.includes('mortar_baseplate') && morNodes.includes('mortar_parapet'),
+      hasTubeBipodAndSight: morNodes.includes('mortar_tube') && morNodes.includes('mortar_bipod') && morNodes.includes('mortar_sight'),
+      hasTwoManCrewAndAmmoCrate: morNodes.includes('mortar_gunner') && morNodes.includes('mortar_loader') && morNodes.includes('mortar_ammo_crate') && morNodes.includes('mortar_ammo_bombs'),
+      mortarBarrelRecoilDisplacementM: recTel.maxBarrelRecoilDisplacementM || 0,
+      lastAxialDisplacementM: recTel.lastAxialDisplacementM || 0,
+      mortarRecoilTriggerCount: recTel.count || 0,
+      loaderDuckTriggered: Boolean(recTel.loaderDuckTriggered),
+      muzzleFlashFired: Boolean(recTel.muzzleFlashFired),
+      gasRingFired: Boolean(recTel.gasRingFired),
+      currentHqAlpha: hqTel.currentHqAlpha,
+      targetHqAlpha: hqTel.targetHqAlpha,
+      minHqAlphaObserved: hqTel.minHqAlphaObserved,
+      maxSingleFrameHqAlphaJump: hqTel.maxSingleFrameHqAlphaJump,
+      hqSandbagClipFramesCount: hqTel.hqSandbagClipFramesCount,
+      eyeDistToHqAabbM: hqTel.eyeDistToHqAabbM,
+      rayDistToHqAabbM: hqTel.rayDistToHqAabbM,
+      perMortar
+    };
+  }
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -37371,7 +37878,366 @@ function buildTacticalFpvOperatorCrewRig3D(pal, faction = 'blue', isFiber = fals
   });
 }
 
-// Ensure lazy catalog registration runs first before overriding `fpv` and `fpv_fiber` with tactical 2-operator rigs!
+// Ensure lazy catalog registration runs first before overriding `fpv`, `fpv_fiber`, and `mor` with tactical 2-man rigs!
 getUnitRig3D('fpv', 'blue');
 registerUnitRigBuilder('fpv', (pal, fac) => buildTacticalFpvOperatorCrewRig3D(pal, fac, false));
 registerUnitRigBuilder('fpv_fiber', (pal, fac) => buildTacticalFpvOperatorCrewRig3D(pal, fac, true));
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Stage 2.23t Node 1: High-Detail 3D 82-mm 2B14 "Podnos" Mortar Crew (`mor`)
+// Circular Ribbed Baseplate, 4-Sandbag Front Parapet, 1.22m 63° Finned Barrel,
+// Splayed Bipod w/ Twin Shock Absorbers & MPM-44M Optical Sight, 2-Man Armored
+// Crew (Kneeling Gunner #1 + Crouching Loader #2 w/ 82-mm Finned O-832DU Round),
+// Open Wooden-Olive Ammo Crate w/ 3 Finned Rounds + 2 Propellant Canisters.
+// Built once into static VBOs on standard PBR unit shader (`shaders3d = 14/15`, stencil `0x02`, 0 GC!).
+// ═══════════════════════════════════════════════════════════════════════════
+
+function addSculpted82mmMortarBombO832(mb, cx, cy, cz, rotZ = 0, rotY = 0, rotX = 0) {
+  const BOMB_OLIVE = [0.20, 0.25, 0.15];
+  const BOMB_BAND = [0.29, 0.33, 0.22];
+  const FUZE_BRASS = [0.72, 0.56, 0.22];
+  const FIN_STEEL = [0.14, 0.155, 0.17];
+  const CHARGE_RING = [0.58, 0.48, 0.30];
+  // Lathe profile along +X (total length ~0.35m, max diameter 82mm -> r = 0.041m)
+  const prof = [
+    [-0.170, 0.011, FIN_STEEL],
+    [-0.085, 0.013, FIN_STEEL],
+    [-0.040, 0.025, BOMB_OLIVE],
+    [ 0.015, 0.041, BOMB_OLIVE],
+    [ 0.065, 0.041, BOMB_BAND],
+    [ 0.115, 0.029, BOMB_OLIVE],
+    [ 0.150, 0.015, FUZE_BRASS],
+    [ 0.180, 0.005, FUZE_BRASS]
+  ];
+  mb.addLathe(cx, cy, cz, prof, 'x', 10, BOMB_OLIVE, { rotX, rotY, rotZ, spec: 0.34, heat: 0.48 });
+  const cZ = Math.cos(rotZ), sZ = Math.sin(rotZ);
+  const cY = Math.cos(rotY), sY = Math.sin(rotY);
+  const xform = (lx, ly, lz) => {
+    const x1 = lx * cZ - ly * sZ;
+    const y1 = lx * sZ + ly * cZ;
+    return [
+      cx + x1 * cY + lz * sY,
+      cy + y1,
+      cz - x1 * sY + lz * cY
+    ];
+  };
+  // Incremental horseshoe propellant rings around tail boom
+  for (const rx of [-0.078, -0.060]) {
+    const [px, py, pz] = xform(rx, 0, 0);
+    mb.addCylinder(px, py, pz, 0.019, 0.019, 0.012, 'x', 8, CHARGE_RING, { rotY, rotZ, spec: 0.18 });
+  }
+  // 6 stamped tail stabilizer fins
+  for (let fi = 0; fi < 3; fi++) {
+    const fa = (fi / 3) * Math.PI + rotX;
+    const [fx, fy, fz] = xform(-0.135, 0, 0);
+    mb.addBox(fx, fy, fz, 0.068, 0.070, 0.005, FIN_STEEL, { rotX: fa, rotY, rotZ, spec: 0.46 });
+  }
+}
+
+function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
+  const isAllied = faction !== 'red';
+  const UNIFORM_JACKET = isAllied ? [0.18, 0.22, 0.17] : [0.21, 0.20, 0.15];
+  const UNIFORM_PANTS = isAllied ? [0.15, 0.18, 0.14] : [0.17, 0.17, 0.13];
+  const PLATE_VEST = isAllied ? [0.25, 0.28, 0.21] : [0.27, 0.25, 0.19];
+  const POUCH_COL = isAllied ? [0.20, 0.23, 0.17] : [0.22, 0.21, 0.16];
+  const HELMET_COL = isAllied ? [0.14, 0.17, 0.14] : [0.16, 0.16, 0.13];
+  const BOOT_DARK = [0.072, 0.076, 0.082];
+  const KNEE_PAD = [0.095, 0.102, 0.112];
+  const GLOVE_DARK = [0.085, 0.090, 0.098];
+  const SKIN_MUTED = [0.50, 0.39, 0.32];
+  const IFF_BAND = isAllied ? (pal?.iff || [0.16, 0.54, 0.84]) : (pal?.iff || [0.76, 0.22, 0.20]);
+
+  const BLUED_STEEL = [0.105, 0.118, 0.132];
+  const BARREL_OLIVE = [0.155, 0.190, 0.145];
+  const STEEL_MID = [0.25, 0.28, 0.32];
+  const CHROME_ROD = [0.46, 0.50, 0.54];
+  const BORE_BLACK = [0.025, 0.028, 0.032];
+  const BURLAP_BAG = [0.24, 0.23, 0.18];
+  const BURLAP_DARK = [0.19, 0.185, 0.145];
+  const CRATE_OLIVE_WOOD = [0.20, 0.23, 0.15];
+  const CRATE_INNER_WOOD = [0.30, 0.24, 0.15];
+  const TARP_DARK = [0.12, 0.14, 0.115];
+  const OPTIC_TEAL = [0.15, 0.42, 0.44];
+  const DIAL_BRASS = [0.64, 0.48, 0.20];
+
+  // ── 1. Massive Circular Ribbed Baseplate (`mortar_baseplate`, minY = 0.000) ──
+  const baseplate = new MeshBuilder3D();
+  const bx = -0.14, bz = 0.0;
+  baseplate.addCylinder(bx, 0.014, bz, 0.265, 0.245, 0.028, 'y', 16, BLUED_STEEL, { spec: 0.34, heat: 0.32 });
+  baseplate.addCylinder(bx, 0.034, bz, 0.215, 0.175, 0.024, 'y', 14, BARREL_OLIVE, { spec: 0.28, heat: 0.34 });
+  // Central forged ball-socket cup (`шаровая пята`) + locking cap ring
+  baseplate.addCylinder(bx, 0.056, bz, 0.072, 0.064, 0.044, 'y', 12, BLUED_STEEL, { spec: 0.42, heat: 0.38 });
+  // 6 welded radial stiffening ribs + outer ground spades & carry handles
+  for (let ri = 0; ri < 6; ri++) {
+    const a = (ri / 6) * Math.PI * 2 + 0.26;
+    const rx = bx + Math.cos(a) * 0.155;
+    const rz = bz + Math.sin(a) * 0.155;
+    baseplate.addBox(rx, 0.032, rz, 0.175, 0.034, 0.022, BLUED_STEEL, { rotY: -a, spec: 0.38 });
+    if (ri % 2 === 0) {
+      baseplate.addBox(bx + Math.cos(a) * 0.248, 0.016, bz + Math.sin(a) * 0.248, 0.034, 0.032, 0.076, STEEL_MID, { rotY: -a, spec: 0.42 });
+    }
+  }
+
+  // ── 2. Semicircular Front Parapet of 4 Sculpted Sandbags (`mortar_parapet`) ──
+  const parapet = new MeshBuilder3D();
+  const bagSpecs = [
+    { x: 0.48, y: 0.058, z: -0.25, ry:  0.34, col: BURLAP_BAG },
+    { x: 0.52, y: 0.058, z:  0.22, ry: -0.32, col: BURLAP_DARK },
+    { x: 0.55, y: 0.056, z: -0.01, ry:  0.04, col: BURLAP_BAG },
+    { x: 0.50, y: 0.158, z: -0.02, ry: -0.08, col: BURLAP_DARK }
+  ];
+  for (let bi = 0; bi < bagSpecs.length; bi++) {
+    const bs = bagSpecs[bi];
+    parapet.addBeveledBox(bs.x, bs.y, bs.z, 0.21, 0.112, 0.42, bs.col, 0.034, { rotY: bs.ry, spec: 0.06, heat: 0.18 });
+    parapet.addCylinder(bs.x, bs.y + 0.004, bs.z + 0.20, 0.028, 0.018, 0.045, 'z', 6, BURLAP_DARK, { rotY: bs.ry, spec: 0.05 });
+  }
+
+  // ── 3. 82-mm 2B14 Mortar Barrel (`mortar_tube`, length = 1.22m, elevation = 63° = 1.0996 rad) ──
+  const tube = new MeshBuilder3D();
+  // Breech ball + thickened breech cap (`казённик`, 0.00 .. 0.18m)
+  tube.addSmoothEllipsoid(0.0, 0.0, 0.0, 0.044, 0.044, 0.044, STEEL_MID, { rings: 5, segs: 10, spec: 0.48, heat: 0.62 });
+  tube.addCylinder(0.095, 0.0, 0.0, 0.056, 0.054, 0.17, 'x', 12, BLUED_STEEL, { spec: 0.38, heat: 0.68 });
+  // Main 82-mm smoothbore barrel tube (0.16 .. 1.22m)
+  tube.addCylinder(0.69, 0.0, 0.0, 0.045, 0.045, 1.06, 'x', 14, BARREL_OLIVE, { spec: 0.32, heat: 0.64 });
+  // 8 machined radial cooling fins in the lower third (`x = 0.20 .. 0.44m`)
+  for (let fi = 0; fi < 8; fi++) {
+    tube.addCylinder(0.20 + fi * 0.034, 0.0, 0.0, 0.055, 0.055, 0.014, 'x', 12, BLUED_STEEL, { spec: 0.44, heat: 0.74 });
+  }
+  // Center clamping collar yoke (`хомут-обойма` at x = 0.68m) + shock-absorber trunnions
+  tube.addCylinder(0.68, 0.0, 0.0, 0.058, 0.058, 0.068, 'x', 12, BLUED_STEEL, { spec: 0.42, heat: 0.58 });
+  tube.addBox(0.68, -0.052, 0.0, 0.052, 0.044, 0.135, BLUED_STEEL, { spec: 0.40 });
+  tube.addCylinder(0.68, 0.064, 0.0, 0.012, 0.012, 0.056, 'z', 6, STEEL_MID, { spec: 0.52 });
+  // White vertical aiming index line along upper face of barrel + reinforced muzzle crown + dark 82-mm bore
+  tube.addBox(0.86, 0.046, 0.0, 0.56, 0.005, 0.010, [0.54, 0.56, 0.54], { spec: 0.18 });
+  tube.addCylinder(1.202, 0.0, 0.0, 0.051, 0.051, 0.036, 'x', 14, STEEL_MID, { spec: 0.48, heat: 0.70 });
+  tube.addCylinder(1.217, 0.0, 0.0, 0.038, 0.038, 0.010, 'x', 12, BORE_BLACK, { spec: 0.04, heat: 0.85 });
+
+  // ── 4. Bipod Carriage (`mortar_bipod`) w/ Splayed Legs, Twin Shock Absorbers & Screw Mechanisms ──
+  const bipod = new MeshBuilder3D();
+  // Ground spades + splayed tubular bipod legs converging to elevating gearbox at [0.25, 0.45, 0.0]
+  for (const sideZ of [-1, 1]) {
+    const fz = sideZ * 0.31;
+    bipod.addBox(0.32, 0.014, fz, 0.078, 0.028, 0.082, BLUED_STEEL, { rotY: sideZ * 0.18, spec: 0.36 });
+    bipod.addSmoothCapsule([0.32, 0.024, fz], [0.25, 0.45, sideZ * 0.036], 0.019, 0.017, 6, BARREL_OLIVE, { spec: 0.32 });
+  }
+  // Cross-brace tie rod & spring tensioner between bipod legs
+  bipod.addSmoothCapsule([0.29, 0.21, -0.18], [0.29, 0.21, 0.18], 0.010, 0.010, 5, STEEL_MID, { spec: 0.42 });
+  bipod.addCylinder(0.29, 0.21, 0.0, 0.017, 0.017, 0.09, 'z', 8, BLUED_STEEL, { spec: 0.38 });
+  // Elevating screw housing + threaded elevating spindle + lower crank handle
+  bipod.addCylinder(0.245, 0.46, 0.0, 0.030, 0.034, 0.16, 'y', 10, BARREL_OLIVE, { spec: 0.34 });
+  bipod.addCylinder(0.232, 0.555, 0.0, 0.014, 0.014, 0.11, 'y', 8, CHROME_ROD, { rotZ: 0.16, spec: 0.58 });
+  bipod.addCylinder(0.245, 0.37, -0.045, 0.034, 0.034, 0.014, 'z', 8, STEEL_MID, { spec: 0.48 }); // elevating handwheel
+  // Traversing screw yoke + left traversing handwheel
+  bipod.addBeveledBox(0.215, 0.585, 0.0, 0.048, 0.046, 0.21, BLUED_STEEL, 0.008, { spec: 0.40 });
+  bipod.addCylinder(0.215, 0.585, -0.128, 0.038, 0.038, 0.014, 'z', 10, STEEL_MID, { spec: 0.52 });
+  bipod.addCylinder(0.215, 0.615, -0.142, 0.008, 0.008, 0.036, 'z', 6, GLOVE_DARK, { spec: 0.20 });
+  // Twin cylindrical hydraulic shock absorbers (`два цилиндра амортизаторов`) connecting yoke to barrel collar [0.169, 0.671, ±0.054]
+  for (const sz of [-0.054, 0.054]) {
+    bipod.addSmoothCapsule([0.215, 0.59, sz], [0.188, 0.642, sz], 0.018, 0.018, 6, BARREL_OLIVE, { spec: 0.36 });
+    bipod.addSmoothCapsule([0.188, 0.642, sz], [0.169, 0.672, sz], 0.011, 0.011, 6, CHROME_ROD, { spec: 0.62 });
+  }
+
+  // ── 5. Side-Mounted MPM-44M Optical Mortar Sight (`mortar_sight`, pivot [0.185, 0.665, -0.135]) ──
+  const sight = new MeshBuilder3D();
+  sight.addBox(0.0, -0.02, 0.045, 0.034, 0.032, 0.095, BLUED_STEEL, { spec: 0.40 }); // dovetail mount arm
+  sight.addBeveledBox(0.0, 0.015, 0.0, 0.058, 0.068, 0.054, BLUED_STEEL, 0.008, { spec: 0.38 }); // sight main body
+  // Deflection & elevation micrometer drums w/ brass Vernier scales
+  sight.addCylinder(0.0, 0.018, -0.034, 0.022, 0.022, 0.024, 'z', 10, DIAL_BRASS, { spec: 0.56 });
+  sight.addCylinder(-0.032, 0.038, 0.0, 0.020, 0.020, 0.022, 'x', 10, DIAL_BRASS, { spec: 0.56 });
+  // Periscopic collimator column + forward objective lens + rear rubber eyepiece facing Gunner #1
+  sight.addCylinder(0.008, 0.072, -0.006, 0.016, 0.018, 0.068, 'y', 8, BLUED_STEEL, { spec: 0.38 });
+  sight.addBeveledBox(0.014, 0.106, -0.006, 0.062, 0.034, 0.034, BLUED_STEEL, 0.006, { spec: 0.42 });
+  sight.addCylinder(0.047, 0.106, -0.006, 0.012, 0.012, 0.008, 'x', 8, OPTIC_TEAL, { spec: 0.65 });
+  sight.addCylinder(-0.022, 0.104, -0.006, 0.014, 0.011, 0.024, 'x', 8, BOOT_DARK, { spec: 0.14 });
+
+  // ── 6. Crew #1 — Gunner (`Наводчик`, left of sight on one knee, hands on handwheels, eye at MPM-44M) ──
+  const gunnerLegs = new MeshBuilder3D();
+  // Right leg planted forward, boot flat at y = 0.000
+  gunnerLegs.addBox(0.15, 0.032, 0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
+  gunnerLegs.addSmoothCapsule([0.12, 0.06, 0.09], [0.15, 0.34, 0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
+  gunnerLegs.addBeveledBox(0.175, 0.34, 0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
+  gunnerLegs.addSmoothCapsule([0.14, 0.35, 0.09], [-0.02, 0.44, 0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  // Left knee on ground pad at y = 0.000 + rear boot braced behind
+  gunnerLegs.addBeveledBox(0.05, 0.038, -0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
+  gunnerLegs.addSmoothCapsule([0.04, 0.06, -0.095], [-0.02, 0.43, -0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  gunnerLegs.addSmoothCapsule([0.03, 0.055, -0.095], [-0.23, 0.065, -0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
+  gunnerLegs.addBox(-0.26, 0.062, -0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
+  gunnerLegs.addBeveledBox(-0.01, 0.44, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: BLUED_STEEL, spec: 0.06, heat: 0.78 });
+
+  const gunnerTorso = new MeshBuilder3D();
+  gunnerTorso.addBeveledBox(0.04, 0.19, 0.0, 0.19, 0.34, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.20, spec: 0.05, heat: 0.84 });
+  gunnerTorso.addBeveledBox(0.055, 0.20, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.20, spec: 0.08, heat: 0.65 });
+  for (let pi = -1; pi <= 1; pi++) {
+    gunnerTorso.addBeveledBox(0.165, 0.14, pi * 0.068, 0.046, 0.094, 0.056, POUCH_COL, 0.008, { rotZ: -0.20, spec: 0.07 });
+  }
+  gunnerTorso.addBeveledBox(-0.075, 0.21, 0.0, 0.082, 0.21, 0.18, POUCH_COL, 0.014, { rotZ: -0.20, spec: 0.07 });
+  // Slung compact AKS-74U carbine across back
+  gunnerTorso.addBox(-0.105, 0.22, -0.02, 0.042, 0.30, 0.064, BLUED_STEEL, { rotX: -0.46, rotZ: 0.16, spec: 0.36 });
+  gunnerTorso.addCylinder(-0.122, 0.37, -0.11, 0.011, 0.012, 0.20, 'y', 6, STEEL_MID, { rotX: -0.46, rotZ: 0.16, spec: 0.44 });
+  // Head leaned toward MPM-44M eyepiece + ballistic helmet + ear-cup headset (crown ~1.10m)
+  gunnerTorso.addCylinder(0.08, 0.385, 0.01, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
+  gunnerTorso.addSmoothEllipsoid(0.105, 0.475, 0.02, 0.090, 0.100, 0.085, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
+  gunnerTorso.addSmoothEllipsoid(0.100, 0.542, 0.02, 0.112, 0.108, 0.106, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
+  gunnerTorso.addCylinder(0.095, 0.485, -0.084, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
+  gunnerTorso.addCylinder(0.095, 0.485,  0.122, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
+  // Both arms + IFF band reaching onto traversing & elevating handwheels
+  gunnerTorso.addSmoothCapsule([0.05, 0.30, -0.155], [0.19, 0.20, -0.115], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  gunnerTorso.addCylinder(0.105, 0.255, -0.142, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotZ: -0.35, spec: 0.10 });
+  gunnerTorso.addSmoothCapsule([0.19, 0.20, -0.115], [0.34, 0.15, 0.03], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  gunnerTorso.addBeveledBox(0.355, 0.145, 0.042, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+
+  gunnerTorso.addSmoothCapsule([0.05, 0.30, 0.155], [0.20, 0.17, 0.17], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  gunnerTorso.addSmoothCapsule([0.20, 0.17, 0.17], [0.35, 0.05, 0.13], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  gunnerTorso.addBeveledBox(0.365, 0.045, 0.125, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+
+  // ── 7. Crew #2 — Loader (`Заряжающий`, right-front in low half-crouch near muzzle, holding 82-mm O-832DU round) ──
+  const loaderLegs = new MeshBuilder3D();
+  // Wide athletic low half-crouch: both boots planted flat at y = 0.000
+  loaderLegs.addBox( 0.13, 0.032, -0.11, 0.19, 0.064, 0.082, BOOT_DARK, { rotY: -0.12, spec: 0.10 });
+  loaderLegs.addBox(-0.07, 0.032,  0.12, 0.19, 0.064, 0.082, BOOT_DARK, { rotY:  0.16, spec: 0.10 });
+  loaderLegs.addSmoothCapsule([0.10, 0.06, -0.11], [0.16, 0.31, -0.11], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
+  loaderLegs.addBeveledBox(0.185, 0.31, -0.11, 0.042, 0.076, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
+  loaderLegs.addSmoothCapsule([0.15, 0.32, -0.11], [-0.01, 0.49, -0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+
+  loaderLegs.addSmoothCapsule([-0.08, 0.06, 0.12], [0.03, 0.30, 0.12], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
+  loaderLegs.addBeveledBox(0.055, 0.30, 0.12, 0.042, 0.076, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
+  loaderLegs.addSmoothCapsule([0.02, 0.31, 0.12], [-0.02, 0.48, 0.085], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  loaderLegs.addBeveledBox(-0.01, 0.49, 0.0, 0.175, 0.11, 0.255, UNIFORM_PANTS, 0.016, { topCol: BLUED_STEEL, spec: 0.06, heat: 0.78 });
+
+  const loaderTorso = new MeshBuilder3D();
+  loaderTorso.addBeveledBox(0.035, 0.195, 0.0, 0.19, 0.345, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.15, spec: 0.05, heat: 0.84 });
+  loaderTorso.addBeveledBox(0.05, 0.205, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.15, spec: 0.08, heat: 0.65 });
+  for (let pi = -1; pi <= 1; pi += 2) {
+    loaderTorso.addBeveledBox(0.158, 0.145, pi * 0.062, 0.048, 0.096, 0.058, POUCH_COL, 0.008, { rotZ: -0.15, spec: 0.07 });
+  }
+  loaderTorso.addBeveledBox(-0.08, 0.20, 0.0, 0.078, 0.20, 0.18, POUCH_COL, 0.014, { rotZ: -0.15, spec: 0.07 });
+  // Head & ballistic helmet w/ goggles pushed up on brow & ear protection (crown ~1.18m)
+  loaderTorso.addCylinder(0.065, 0.395, 0.0, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
+  loaderTorso.addSmoothEllipsoid(0.088, 0.488, 0.0, 0.090, 0.102, 0.085, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
+  loaderTorso.addSmoothEllipsoid(0.080, 0.556, 0.0, 0.112, 0.108, 0.106, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
+  loaderTorso.addBeveledBox(0.175, 0.575, 0.0, 0.044, 0.044, 0.142, BOOT_DARK, 0.008, { rotZ: -0.12, spec: 0.24 });
+  loaderTorso.addCylinder(0.076, 0.495, -0.104, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
+  loaderTorso.addCylinder(0.076, 0.495,  0.104, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
+
+  // Arms when `ammo > 0` (raised holding 82-mm finned O-832DU mortar bomb poised at the muzzle)
+  const loaderArmsLoaded = new MeshBuilder3D();
+  loaderArmsLoaded.addSmoothCapsule([0.045, 0.31, -0.158], [0.19, 0.35, -0.135], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  loaderArmsLoaded.addSmoothCapsule([0.19, 0.35, -0.135], [0.32, 0.52, -0.055], 0.039, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  loaderArmsLoaded.addBeveledBox(0.335, 0.535, -0.045, 0.052, 0.046, 0.046, GLOVE_DARK, 0.008, { spec: 0.10 });
+
+  loaderArmsLoaded.addSmoothCapsule([0.045, 0.31, 0.158], [0.18, 0.28, 0.145], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  loaderArmsLoaded.addCylinder(0.105, 0.295, 0.152, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotZ: 0.22, spec: 0.10 });
+  loaderArmsLoaded.addSmoothCapsule([0.18, 0.28, 0.145], [0.27, 0.38, 0.048], 0.039, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  loaderArmsLoaded.addBeveledBox(0.285, 0.39, 0.038, 0.052, 0.046, 0.046, GLOVE_DARK, 0.008, { spec: 0.10 });
+
+  // Detailed 82-mm Finned Mortar Bomb O-832DU held between loader's hands (`mortar_bomb_hand`)
+  const bombInHand = new MeshBuilder3D();
+  addSculpted82mmMortarBombO832(bombInHand, 0.315, 0.48, -0.005, 1.05, 0.0, 0.22);
+
+  // Arms when `ammo === 0` or ducking clear of muzzle blast (`mortar_arms_empty`, lowered toward ammo tray)
+  const loaderArmsEmpty = new MeshBuilder3D();
+  for (const side of [-1, 1]) {
+    loaderArmsEmpty.addSmoothCapsule([0.045, 0.30, side * 0.158], [0.11, 0.15, side * 0.165], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+    if (side > 0) {
+      loaderArmsEmpty.addCylinder(0.075, 0.23, side * 0.162, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotX: 0.12, spec: 0.10 });
+    }
+    loaderArmsEmpty.addSmoothCapsule([0.11, 0.15, side * 0.165], [0.18, 0.04, side * 0.12], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+    loaderArmsEmpty.addBeveledBox(0.19, 0.03, side * 0.115, 0.050, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+  }
+
+  // ── 8. Ammunition Layout on Tarpaulin (`mortar_ammo_crate` + `mortar_ammo_bombs`) ──
+  const crate = new MeshBuilder3D();
+  const cx = -0.22, cz = 0.62;
+  // Dark olive canvas ground tarpaulin (`брезент`)
+  crate.addBox(cx + 0.04, 0.006, cz, 0.68, 0.012, 0.44, TARP_DARK, { rotY: -0.08, spec: 0.04 });
+  // Open wooden-olive military ammo crate (`ящик БК`) w/ inner wooden cradle dividers & steel corner clasps
+  crate.addBeveledBox(cx, 0.068, cz - 0.02, 0.46, 0.116, 0.30, CRATE_OLIVE_WOOD, 0.010, { spec: 0.12, heat: 0.24 });
+  crate.addBox(cx, 0.092, cz - 0.02, 0.41, 0.072, 0.25, CRATE_INNER_WOOD, { spec: 0.08 });
+  crate.addBox(cx - 0.12, 0.088, cz - 0.02, 0.024, 0.064, 0.24, CRATE_OLIVE_WOOD, { spec: 0.10 });
+  crate.addBox(cx + 0.12, 0.088, cz - 0.02, 0.024, 0.064, 0.24, CRATE_OLIVE_WOOD, { spec: 0.10 });
+  for (const sxC of [-0.225, 0.225]) {
+    crate.addBox(cx + sxC, 0.072, cz - 0.02, 0.016, 0.11, 0.306, BLUED_STEEL, { spec: 0.32 });
+  }
+  // Hinged slatted wooden lid folded open behind crate (`z + 0.17`)
+  crate.addBeveledBox(cx, 0.168, cz + 0.155, 0.46, 0.024, 0.27, CRATE_OLIVE_WOOD, 0.006, { rotX: 1.18, spec: 0.12 });
+  // Two sealed cylindrical propellant-charge canisters (`два герметичных пенала вышибных зарядов`)
+  crate.addCylinder(cx + 0.32, 0.095, cz - 0.07, 0.044, 0.044, 0.175, 'y', 10, BARREL_OLIVE, { spec: 0.26 });
+  crate.addCylinder(cx + 0.32, 0.188, cz - 0.07, 0.047, 0.047, 0.022, 'y', 10, BLUED_STEEL, { spec: 0.38 });
+  crate.addCylinder(cx + 0.34, 0.088, cz + 0.05, 0.042, 0.042, 0.162, 'y', 10, BLUED_STEEL, { spec: 0.30 });
+  crate.addCylinder(cx + 0.34, 0.174, cz + 0.05, 0.045, 0.045, 0.020, 'y', 10, DIAL_BRASS, { spec: 0.46 });
+
+  // 3 visible finned 82-mm O-832DU mortar rounds inside open crate tray (shown when `ammo > 0`)
+  const crateBombs = new MeshBuilder3D();
+  for (let bi = 0; bi < 3; bi++) {
+    addSculpted82mmMortarBombO832(crateBombs, cx, 0.118, (cz - 0.095) + bi * 0.076, 0.0, 0.0, bi * 0.52);
+  }
+
+  const nodes = [
+    new RigNode3D('hull', new Float32Array(0)),
+    new RigNode3D('mortar_baseplate', baseplate, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 0 }),
+    new RigNode3D('mortar_parapet', parapet, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 3 }),
+    new RigNode3D('mortar_tube', tube, {
+      parent: 'hull',
+      pivot: [-0.14, 0.065, 0.0],
+      baseRot: [0, 0, 1.0996],
+      sectorIdx: 0
+    }),
+    new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 1 }),
+    new RigNode3D('mortar_sight', sight, {
+      parent: 'mortar_bipod',
+      pivot: [0.185, 0.665, -0.135],
+      sectorIdx: 1
+    }),
+    new RigNode3D('mortar_gunner', gunnerLegs, {
+      parent: 'hull',
+      pivot: [-0.14, 0.0, -0.40],
+      baseRot: [0, -0.42, 0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_gunner_torso', gunnerTorso, {
+      parent: 'mortar_gunner',
+      pivot: [0.0, 0.45, 0.0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_loader', loaderLegs, {
+      parent: 'hull',
+      pivot: [0.18, 0.0, 0.42],
+      baseRot: [0, 0.92, 0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_loader_torso', loaderTorso, {
+      parent: 'mortar_loader',
+      pivot: [0.0, 0.48, 0.0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_arms_loaded', loaderArmsLoaded, {
+      parent: 'mortar_loader_torso',
+      pivot: [0.0, 0.0, 0.0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_bomb_hand', bombInHand, {
+      parent: 'mortar_loader_torso',
+      pivot: [0.0, 0.0, 0.0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_arms_empty', loaderArmsEmpty, {
+      parent: 'mortar_loader_torso',
+      pivot: [0.0, 0.0, 0.0],
+      sectorIdx: 2
+    }),
+    new RigNode3D('mortar_ammo_crate', crate, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 3 }),
+    new RigNode3D('mortar_ammo_bombs', crateBombs, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 3 })
+  ];
+
+  return new UnitRig3D('mor', nodes, {
+    sectorCenters: [[-0.04, 0.45, 0.0], [0.22, 0.56, -0.06], [0.02, 0.58, 0.0], [0.16, 0.14, 0.32]],
+    boundsRadius: 0.78,
+    camDist: 3.62,
+    camHeight: 1.98,
+    crewCount: 2,
+    isTactical82mm2B14MortarCrew: true
+  });
+}
+
+getUnitRig3D('mor', 'blue');
+registerUnitRigBuilder('mor', (pal, fac) => buildTactical82mm2B14MortarRig3D(pal, fac));
