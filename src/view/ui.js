@@ -6488,7 +6488,7 @@ export class UIManager {
           ucSvg.dataset.cadWeapon = normCadKey;
           if (this._lastHud6aUcSvgKey !== normCadKey) {
             this._lastHud6aUcSvgKey = normCadKey;
-            ucSvg.setAttribute('viewBox', '0 0 220 56');
+            ucSvg.setAttribute('viewBox', '0 0 240 48');
             ucSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
             ucSvg.innerHTML = getWeaponCadBlueprintSvg(normCadKey);
           }
