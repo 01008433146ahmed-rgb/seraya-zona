@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223v';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223v';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=223v';
-import { isPassiveUntouchedEw } from '../core/units.js?v=223v';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223v';
-import { titleDiorama3d } from './titleDiorama3d.js?v=223v';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223v';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
+import { isPassiveUntouchedEw } from '../core/units.js';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js';
+import { titleDiorama3d } from './titleDiorama3d.js';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=223v';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223v';
+} from '../ui/tacticalDirector.js';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=223v';
+} from '../ui/battleBriefingGuide.js';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=223v';
+} from './damageModel.js';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=223v';
+} from '../core/config.js';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=223v';
-import { UnitManager } from '../core/units.js?v=223v';
-import { hasLos, getReachableTiles } from '../core/map.js?v=223v';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223v';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223v';
-import { drawUnitThumbnail } from './renderer.js?v=223v';
+} from '../core/state.js';
+import { UnitManager } from '../core/units.js';
+import { hasLos, getReachableTiles } from '../core/map.js';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
+import { drawUnitThumbnail } from './renderer.js';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=223v';
+} from './glossary.js';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=223v';
+} from './metaProgression.js';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -4080,7 +4080,7 @@ export class UIManager {
    * Static sector terrain/buildings layout is cached on an offscreen 2D canvas and rebuilt only on map/breach changes.
    * Visible in Overview mode and automatically hidden in SquadCam immersion mode.
    */
-  syncHud6aMinimap(state, uiState = {}, renderer3d = null) {
+  syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
     const cv = this._el('hud6a-minimap-cv');
     if (!wrap || !cv || !state || !state.grid) return;
@@ -4093,16 +4093,28 @@ export class UIManager {
     }
 
     const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-    const hideMap = Boolean(
-      isSquadCamNow ||
+    const sqBlend = typeof renderer3d?.getSquadBlend === 'function'
+      ? renderer3d.getSquadBlend()
+      : (isSquadCamNow ? 1.0 : 0.0);
+    const hardHide = Boolean(
       uiState?.cinemaDemoActive ||
       uiState?.isPanorama ||
       state.over
     );
+    const mapAlpha = hardHide ? 0.0 : Math.max(0.0, Math.min(1.0, 1.0 - sqBlend));
+    const hideMap = mapAlpha <= 0.01;
     if (wrap.classList.contains('hidden') !== hideMap) {
       wrap.classList.toggle('hidden', hideMap);
     }
-    if (hideMap) return;
+    const nextOp = hideMap ? '' : (mapAlpha >= 0.995 ? '' : mapAlpha.toFixed(3));
+    if (wrap.style.opacity !== nextOp) {
+      wrap.style.opacity = nextOp;
+    }
+    const nextPe = (!hideMap && mapAlpha < 0.5) ? 'none' : '';
+    if (wrap.style.pointerEvents !== nextPe) {
+      wrap.style.pointerEvents = nextPe;
+    }
+    if (hideMap || opacityOnly) return;
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const ctx = this._minimapCtx || (this._minimapCtx = cv.getContext('2d'));

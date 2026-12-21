@@ -10,8 +10,8 @@
 //   sharp recoil climb, spinning brass casings, flash-hider star & smoke wisp!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223v';
-import { registerUnit } from './registry.js?v=223v';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223w';
+import { registerUnit } from './registry.js?v=223w';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223v';
+} from '../scene/geomUtils.js?v=223w';
 
 export function createInfantryUnit(materials, ctx) {
   const group = new THREE.Group();

@@ -11,10 +11,10 @@
 //      stands exposed in the starting spawn stack!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { GAME_CONSTANTS, UNIT_TYPES, getUnitType } from '../core/config.js?v=223v';
-import { getTile, getUnitAt, getAliveUnits, isInBounds } from '../core/state.js?v=223v';
-import { MapEngine } from '../core/map.js?v=223v';
-import { CombatSystem } from '../core/combat.js?v=223v';
+import { GAME_CONSTANTS, UNIT_TYPES, getUnitType } from '../core/config.js?v=223w';
+import { getTile, getUnitAt, getAliveUnits, isInBounds } from '../core/state.js?v=223w';
+import { MapEngine } from '../core/map.js?v=223w';
+import { CombatSystem } from '../core/combat.js?v=223w';
 
 export const HQ_ORDER_COSTS = {
   hq_satellite: 15,

@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223v';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223v';
+import { t, SUPPORTED_LANGS } from './i18n.js';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223v';
+} from './core/config.js';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223v';
-import { MapEngine } from './core/map.js?v=223v';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223v';
-import { CombatSystem } from './core/combat.js?v=223v';
-import { AIController } from './core/ai.js?v=223v';
-import { Renderer } from './view/renderer.js?v=223v';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223v';
-import { soundEngine } from './view/sound.js?v=223v';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223v';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223v';
-import { damageTracker } from './view/damageModel.js?v=223v';
+} from './core/state.js';
+import { MapEngine } from './core/map.js';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js';
+import { CombatSystem } from './core/combat.js';
+import { AIController } from './core/ai.js';
+import { Renderer } from './view/renderer.js';
+import { CompositeHudRecorder } from './view/compositeRecorder.js';
+import { soundEngine } from './view/sound.js';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js';
+import { damageTracker } from './view/damageModel.js';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223v';
-import { hangar3d } from './view/hangar3d.js?v=223v';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223v';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223v';
+} from './view/metaProgression.js';
+import { hangar3d } from './view/hangar3d.js';
+import { titleDiorama3d } from './view/titleDiorama3d.js';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223v';
+} from './ui/interactionRules.js';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223v';
+} from './ui/hommLoopHud.js';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223v';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223v';
+} from './ui/tacticalPickups.js';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223v';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223v';
+} from './ui/tacticalDirector.js';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223v';
+} from './view/demoDirector.js';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223v';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223v';
+} from './view/storage.js';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223v';
+} from './data/bakhmutPolygon.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -3226,6 +3226,7 @@ export class GameLoop {
     let targetUnit = uid != null
       ? (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid) || null
       : getSelectedUnit(this.state);
+    const prevSelUid = this.state?.selectedUnitId ?? null;
     if (!targetUnit || !targetUnit.alive || targetUnit.team !== 'player') {
       targetUnit = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && !this._isRearOverviewOnlyUnit(u))
         || null;
@@ -3263,24 +3264,32 @@ export class GameLoop {
     );
     const isUavSqCam = Boolean(this.renderer?.renderer3d?._isUavSquadCamUnit?.(targetUnit));
     this.uiState.inLabyrinthQuarter = isLabyrinthIn && !isUavSqCam;
-    soundEngine.resumeAudio?.();
-    soundEngine.setSquadCamFilter(true, false);
-    soundEngine.setLabyrinthAmbient(isLabyrinthIn && !isUavSqCam, false);
-    this._syncCanyonAtmosphereAudio(false);
-    if (!wasAlreadyInSquadCam && !opts?.noDiveSfx) {
-      soundEngine.playSquadCamDiveSfx?.();
+    // Defer WebAudio graph unlock/filter transitions off the click frame (0ms click lag!)
+    const wantDiveSfx = !wasAlreadyInSquadCam && !opts?.noDiveSfx;
+    const wantRadioClick = !opts?.silent;
+    const wantLabAmb = isLabyrinthIn && !isUavSqCam;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        soundEngine.resumeAudio?.();
+        soundEngine.setSquadCamFilter(true, false);
+        soundEngine.setLabyrinthAmbient(wantLabAmb, false);
+        this._syncCanyonAtmosphereAudio(false);
+        if (wantDiveSfx) soundEngine.playSquadCamDiveSfx?.();
+        if (wantRadioClick) soundEngine.playRadioClick();
+      });
     }
     this.ui?.setSquadCamVignette?.(!isUavSqCam, isLabyrinthIn && !isUavSqCam);
     this.ui?.noteSquadHudActivity?.();
-    this._recomputeHighlights();
-    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
-    this._updateHoverContext();
-    if (!opts?.silent) {
-      soundEngine.playRadioClick();
+    if (targetUnit.uid !== prevSelUid) {
+      this._recomputeHighlights();
     }
-    this.ui.updateHud(this.state, this.uiState);
-    if (!wasAlreadyInSquadCam) {
-      this.renderer?.resize?.();
+    this._updateHoverContext();
+    if (!wasAlreadyInSquadCam && targetUnit.uid === prevSelUid && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (this.state && this.ui) this.ui.updateHud(this.state, this.uiState);
+      });
+    } else {
+      this.ui.updateHud(this.state, this.uiState);
     }
     this._evaluateSquadCamRadioDispatch();
     return true;
@@ -3354,20 +3363,16 @@ export class GameLoop {
     if (this.renderer) {
       this.renderer.exitSquadCam(immediate);
     }
-    if (wasActive && this.state && selExit && selExit.alive && selExit.team === 'player') {
-      this.panToUnitWithRadius(selExit, [], Boolean(immediate), { forceCenter: true, manualOverrideHqLock: true });
+    if (wasActive && immediate && this.state && selExit && selExit.alive && selExit.team === 'player') {
+      this.panToUnitWithRadius(selExit, [], true, { forceCenter: true, manualOverrideHqLock: true });
     }
     if (wasActive && !immediate) {
       soundEngine.playRadioClick();
     }
     if (this.state) {
-      this._recomputeHighlights();
-      if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+      if (immediate) this._recomputeHighlights();
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
-      if (wasActive) {
-        this.renderer?.resize?.();
-      }
     }
     return wasActive;
   }
@@ -6015,7 +6020,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223v')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -18343,9 +18348,13 @@ export class GameLoop {
           this.renderer.render(this.state, this.uiState);
           if (this.ui) {
             this.ui._lastRenderer3d = this.renderer?.renderer3d || null;
-            if (nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
-              this._lastMinimapSyncMs = nowTs;
-              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d);
+            const isModeTransNow = Boolean(this.renderer?.renderer3d?.isCameraModeTransitioning?.());
+            if (isModeTransNow || nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
+              if (!isModeTransNow) this._lastMinimapSyncMs = nowTs;
+              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d, isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) < 66));
+              if (isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) >= 66)) {
+                this._lastMinimapSyncMs = nowTs;
+              }
             }
             this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);
