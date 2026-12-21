@@ -6572,13 +6572,15 @@ export class Renderer {
       const isVehChassis = Boolean(def && (def.chassis === 'tracked' || def.chassis === 'wheeled'));
       // Stage 2.9a Node 2.1: Lower badge world anchors close to figures/vehicles (eliminates floating over neighbor roofs
       // in Overview and eliminates forward "in front of squad" perspective drift in low-angle SquadCam)
-      const liftY = isSquadCamNow
-        ? (isBldg
-          ? (tile.type === 'ruins' ? 1.04 : (2.05 + (0.94 - 2.05) * bCut))
-          : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.42 : (isSelPre ? (isVehChassis ? 0.88 : 0.78) : (isVehChassis ? 1.00 : 0.90)))
-        : (isBldg
-          ? (tile.type === 'ruins' ? 1.12 : (2.15 + (0.98 - 2.15) * bCut))
-          : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.38 : (isVehChassis ? 1.04 : 0.94));
+      const liftY = u.typeId === 'hq_bunker'
+        ? 1.42
+        : isSquadCamNow
+          ? (isBldg
+            ? (tile.type === 'ruins' ? 1.04 : (2.05 + (0.94 - 2.05) * bCut))
+            : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.42 : (isSelPre ? (isVehChassis ? 0.88 : 0.78) : (isVehChassis ? 1.00 : 0.90)))
+          : (isBldg
+            ? (tile.type === 'ruins' ? 1.12 : (2.15 + (0.98 - 2.15) * bCut))
+            : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.38 : (isVehChassis ? 1.04 : 0.94));
       const projX = visPos ? visPos[3] : (livePos ? livePos.x : u.x);
       const projY = visPos ? visPos[4] : (livePos ? livePos.y : u.y);
       const sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
@@ -6616,7 +6618,21 @@ export class Renderer {
       let squadCamAllyFogAlpha = 1.0;
       if (isSquadCamNow && !isEnemy && !isSel && !uiState.cinemaDemoActive) {
         if (sp.x < -10 || sp.x > vwSquadBadge + 10 || sp.y < -10 || sp.y > vhSquadBadge + 10) continue;
-        if (!isHighUavSquadCam && this.renderer3d?.camera?.eyePos) {
+        if (u.typeId === 'hq_bunker') {
+          // Stage 2.23c (223v): Never cull `[=]` HQ badge by 9.2m radius during SquadCam or Overview<->SquadCam fly-in/fly-out;
+          // only hide behind solid uncut 4-story building walls when settled at low street height (`eye.y < 3.2m`).
+          const eyeHq = this.renderer3d?.camera?.eyePos;
+          if (!isHighUavSquadCam && eyeHq && (eyeHq[1] || 10) < 3.2) {
+            const uWx = (projX + 0.5) * 2.0;
+            const uWz = (projY + 0.5) * 2.0;
+            const uGy = typeof this.renderer3d._sampleGroundY === 'function'
+              ? this.renderer3d._sampleGroundY(uWx, uWz)
+              : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
+            if (this.renderer3d.isWorldPointOccludedBySolidBuilding?.(state, uWx, uGy + 1.26, uWz, Math.round(projX), Math.round(projY))) {
+              continue;
+            }
+          }
+        } else if (!isHighUavSquadCam && this.renderer3d?.camera?.eyePos) {
           const eye3 = this.renderer3d.camera.eyePos;
           const uWx = (projX + 0.5) * 2.0;
           const uWz = (projY + 0.5) * 2.0;
