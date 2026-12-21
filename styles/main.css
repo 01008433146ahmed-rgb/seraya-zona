@@ -18862,7 +18862,7 @@ button, select {
   pointer-events: none;
 }
 
-/* ═══ Stage 2.24b-fix (?v=224f): Full-Card Seamless CAD Grid (0 black side boxes) & Transparent Full-Width Monochrome Blueprints ═══ */
+/* ═══ Stage 2.24b-fix (?v=224g): Full-Card Seamless CAD Grid (0 black side boxes) & Transparent Full-Width Monochrome Blueprints ═══ */
 #hud-6a .hud6a-unit-card {
   background-color: rgba(16, 18, 21, 0.86);
   background-image:

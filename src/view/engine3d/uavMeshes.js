@@ -4,8 +4,8 @@
 // Cruise Missiles, Recon Satellites, Attack Helicopters & Heavy Bombers.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=224f';
-import { registerUnitRigBuilder } from './unitCatalog3d.js?v=224f';
+import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=224g';
+import { registerUnitRigBuilder } from './unitCatalog3d.js?v=224g';
 
 const DARK_METAL = [0.12, 0.13, 0.15];
 const GUN_STEEL = [0.19, 0.21, 0.23];

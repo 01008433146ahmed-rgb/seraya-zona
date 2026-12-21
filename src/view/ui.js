@@ -2,12 +2,12 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224f';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224f';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
-import { isPassiveUntouchedEw } from '../core/units.js';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js';
-import { titleDiorama3d } from './titleDiorama3d.js';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224g';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224g';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224g';
+import { isPassiveUntouchedEw } from '../core/units.js?v=224g';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224g';
+import { titleDiorama3d } from './titleDiorama3d.js?v=224g';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
 import {
   buildCenterAbilityBarSpecs,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js';
+} from './damageModel.js?v=224g';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js';
+} from '../core/config.js?v=224g';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js';
-import { UnitManager } from '../core/units.js';
-import { hasLos, getReachableTiles } from '../core/map.js';
+} from '../core/state.js?v=224g';
+import { UnitManager } from '../core/units.js?v=224g';
+import { hasLos, getReachableTiles } from '../core/map.js?v=224g';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
-import { drawUnitThumbnail } from './renderer.js';
+import { drawUnitThumbnail } from './renderer.js?v=224g';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js';
+} from './glossary.js?v=224g';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js';
+} from './metaProgression.js?v=224g';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -6587,8 +6587,9 @@ export class UIManager {
             filledSegs = sDmg > 0 ? Math.max(1, Math.min(5, Math.round((sDmg / maxWeaponDmg) * 5))) : 0;
           }
 
-          const rangeMeters = rangeTiles * 20;
-          const rightText = `${rangeMeters} ${t(lang, 'hud6a.stat_unit_m')} (${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')})`;
+          const isEwRange = sel.typeId === 'ew' || sel.typeId === 'rer_station';
+          const rngPrefix = t(lang, isEwRange ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
+          const rightText = `${rngPrefix} ${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')}`;
           if (dmgLblEl && dmgLblEl.textContent !== leftText) dmgLblEl.textContent = leftText;
           if (rngLblEl && rngLblEl.textContent !== rightText) rngLblEl.textContent = rightText;
           if (dmgBarEl) {
