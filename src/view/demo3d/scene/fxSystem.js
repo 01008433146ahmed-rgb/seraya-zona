@@ -6,9 +6,9 @@
 // ZERO heap allocations inside requestAnimationFrame!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223z';
-import { clamp01 } from './geomUtils.js?v=223z';
-import { getProceduralSmokeTexture, computeLitSmokeColor } from './smokeSystem.js?v=223z';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=224a';
+import { clamp01 } from './geomUtils.js?v=224a';
+import { getProceduralSmokeTexture, computeLitSmokeColor } from './smokeSystem.js?v=224a';
 
 function createFlashStarTexture() {
   const c = document.createElement('canvas');

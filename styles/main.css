@@ -17217,24 +17217,20 @@ button, select {
   opacity: 0.92;
 }
 
-/* ═══ Stage 2.14-fix: Approved CAD Blueprint HUD Shelf, Airy Gaps, 23.jpeg Sprites & Crisp 28px Action Icons ═══ */
+/* ═══ Stage 2.24a: Floating Independent Bottom HUD Modules (ZERO full-width grey strip, ZERO group background plates) ═══ */
 #hud-6a::after {
-  content: '';
-  position: fixed;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 84px;
-  background: rgba(8, 12, 18, 0.88);
-  border-top: 1px solid rgba(148, 163, 184, 0.20);
-  pointer-events: none;
-  z-index: 1;
+  content: none !important;
+  display: none !important;
 }
 #hud-6a .hud6a-bc {
   left: 10px;
-  bottom: 8px;
+  bottom: 10px;
   width: calc(100vw - 10px - 12px - 162px);
   max-width: calc(100vw - 184px);
+  background: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
   z-index: 5;
 }
 #hud-6a .hud6a-base-row {
@@ -17243,6 +17239,10 @@ button, select {
   gap: 0;
   width: 100%;
   min-width: 0;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
 }
 #hud-6a .hud6a-unit-card {
   width: 264px;
@@ -17252,6 +17252,10 @@ button, select {
   flex-shrink: 0;
   position: relative;
   z-index: 6;
+  background: rgba(18, 20, 22, 0.45);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 3px;
+  pointer-events: auto !important;
 }
 #hud-6a .hud6a-tile-group-hdr,
 #hud-6a .hud6a-group-div {
@@ -17260,20 +17264,26 @@ button, select {
 #hud-6a #hud6a-orders-group.hud6a-tile-group {
   margin-right: 14px !important;
   gap: 0;
+  pointer-events: none !important;
 }
 #hud-6a #hud6a-hq.hud6a-tile-group {
   margin-right: 0 !important;
   gap: 0;
+  pointer-events: none !important;
 }
 #hud-6a .hud6a-tile-row {
   display: inline-flex;
   align-items: flex-end;
   gap: 6px;
+  background: transparent !important;
+  pointer-events: none !important;
 }
 #hud-6a #hud6a-weapons {
   display: inline-flex;
   align-items: flex-end;
   gap: 6px;
+  background: transparent !important;
+  pointer-events: none !important;
 }
 #hud-6a .hud6a-sq-action,
 #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action,
@@ -17289,6 +17299,7 @@ button, select {
   color: #F1F5F9;
   justify-content: space-between;
   gap: 2px;
+  pointer-events: auto !important;
 }
 #hud-6a .hud6a-tile-key {
   top: 3px;
@@ -17367,6 +17378,10 @@ button, select {
   padding: 0 36px;
   box-sizing: border-box;
   overflow: visible;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
 }
 #hud-6a .hud6a-sq-tile {
   width: 56px;
@@ -17382,6 +17397,7 @@ button, select {
   background-size: 8px 8px;
   box-sizing: border-box;
   flex-shrink: 0;
+  pointer-events: auto !important;
 }
 #hud-6a .hud6a-sq-tile.is-selected {
   border: 2px solid #F5B942;
@@ -17445,11 +17461,15 @@ button, select {
   background: rgba(15, 23, 42, 0.92);
 }
 
-/* End Turn Button: flush 68px height with right belt */
+/* End Turn Button: independent floating amber-bordered control 10px from bottom */
 #hud-6a .hud6a-br {
   right: 12px;
-  bottom: 8px;
+  bottom: 10px;
   width: 162px;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
   z-index: 5;
 }
 #hud-6a #hud6a-end-turn {
@@ -17458,16 +17478,14 @@ button, select {
   height: 68px;
   min-height: 68px;
   box-sizing: border-box;
+  pointer-events: auto !important;
 }
 
 /* Stage 2.14-fix2 Responsive 1280x720: All 13 roster cards in 1 clean row, ZERO scroll, ZERO clipping, ZERO relational pseudo-selectors */
 @media (max-width: 1440px) {
-  #hud-6a::after {
-    height: 62px;
-  }
   #hud-6a .hud6a-bc {
     left: 8px;
-    bottom: 6px;
+    bottom: 10px;
     width: calc(100vw - 8px - 8px - 116px);
     max-width: calc(100vw - 132px);
   }
@@ -17590,7 +17608,7 @@ button, select {
   }
   #hud-6a .hud6a-br {
     right: 8px;
-    bottom: 6px;
+    bottom: 10px;
     width: 116px;
   }
   #hud-6a #hud6a-end-turn {

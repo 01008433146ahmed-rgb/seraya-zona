@@ -5,12 +5,12 @@
 // and silent local binary .glb asset override support (assets/models/).
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=223z';
-import { registerArmorMeshes3D } from './armorMeshes.js?v=223z';
-import { registerUavMeshes3D } from './uavMeshes.js?v=223z';
-import { registerInfantryFortMeshes3D } from './infantryFortMeshes.js?v=223z';
-import { registerSupportNavalMeshes3D } from './supportNavalMeshes.js?v=223z';
-import { loadGlbManifestOverrides } from './gltfLoader.js?v=223z';
+import { MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js?v=224a';
+import { registerArmorMeshes3D } from './armorMeshes.js?v=224a';
+import { registerUavMeshes3D } from './uavMeshes.js?v=224a';
+import { registerInfantryFortMeshes3D } from './infantryFortMeshes.js?v=224a';
+import { registerSupportNavalMeshes3D } from './supportNavalMeshes.js?v=224a';
+import { loadGlbManifestOverrides } from './gltfLoader.js?v=224a';
 
 export function getUnitPalette3D(faction = 'blue') {
   if (faction === 'blue') {
