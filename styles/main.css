@@ -18829,3 +18829,41 @@ button, select {
     top: 118px !important;
   }
 }
+
+/* ═══ Stage 2.24b: Top-Center HUD Stack strictly centered at 50vw & lifted to top: 10px (synced 1:1 with 10px bottom HUD) ═══ */
+#hud-6a .hud6a-top-stack {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  background: none !important;
+  border: none !important;
+  box-shadow: none !important;
+  pointer-events: none !important;
+  z-index: 44;
+}
+#hud-6a .hud6a-top-stack > #hud6a-tc {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  pointer-events: auto;
+}
+#hud-6a .hud6a-top-stack > #hud6a-compass {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  pointer-events: none;
+}
+#hud-6a .hud6a-top-stack > #hud6a-cam-dock {
+  position: relative;
+  top: auto;
+  left: auto;
+  transform: none;
+  pointer-events: none;
+}
