@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224g';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224g';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224g';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224g';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224g';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224g';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=225a';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=225a';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=225a';
+import { isPassiveUntouchedEw } from '../core/units.js?v=225a';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=225a';
+import { titleDiorama3d } from './titleDiorama3d.js?v=225a';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=225a';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+} from '../ui/tacticalDirector.js?v=225a';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=225a';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js';
+} from '../ui/battleBriefingGuide.js?v=225a';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224g';
+} from './damageModel.js?v=225a';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224g';
+} from '../core/config.js?v=225a';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224g';
-import { UnitManager } from '../core/units.js?v=224g';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224g';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
-import { drawUnitThumbnail } from './renderer.js?v=224g';
+} from '../core/state.js?v=225a';
+import { UnitManager } from '../core/units.js?v=225a';
+import { hasLos, getReachableTiles } from '../core/map.js?v=225a';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=225a';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=225a';
+import { drawUnitThumbnail } from './renderer.js?v=225a';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224g';
+} from './glossary.js?v=225a';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224g';
+} from './metaProgression.js?v=225a';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -4076,9 +4076,10 @@ export class UIManager {
   }
 
   /**
-   * Lightweight HTML5 2D Canvas Minimap (~0.15-0.20 ms per draw, ZERO second WebGL context!).
-   * Static sector terrain/buildings layout is cached on an offscreen 2D canvas and rebuilt only on map/breach changes.
-   * Visible in Overview mode and automatically hidden in SquadCam immersion mode.
+   * Stage 2.25 (?v=225a): Compact Animated CAD Tactical Minimap (Canvas 2D + Offscreen static cache).
+   * Isotropic 1:1 projection, soft smoky-steel scan gradient (0 neon), honest allied squads + HQ,
+   * double breathing capture ring on active squad, live camera frustum cone (Overview & SquadCam),
+   * and fog-of-war-strict spotted enemy bearing rings.
    */
   syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
@@ -4091,42 +4092,63 @@ export class UIManager {
       cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
     }
 
-    const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-    const sqBlend = typeof renderer3d?.getSquadBlend === 'function'
-      ? renderer3d.getSquadBlend()
-      : (isSquadCamNow ? 1.0 : 0.0);
     const hardHide = Boolean(
       uiState?.cinemaDemoActive ||
       uiState?.isPanorama ||
       state.over
     );
-    const mapAlpha = hardHide ? 0.0 : Math.max(0.0, Math.min(1.0, 1.0 - sqBlend));
-    const hideMap = mapAlpha <= 0.01;
-    if (wrap.classList.contains('hidden') !== hideMap) {
-      wrap.classList.toggle('hidden', hideMap);
+    if (wrap.classList.contains('hidden') !== hardHide) {
+      wrap.classList.toggle('hidden', hardHide);
     }
-    const nextOp = hideMap ? '' : (mapAlpha >= 0.995 ? '' : mapAlpha.toFixed(3));
-    if (wrap.style.opacity !== nextOp) {
-      wrap.style.opacity = nextOp;
-    }
-    const nextPe = (!hideMap && mapAlpha < 0.5) ? 'none' : '';
-    if (wrap.style.pointerEvents !== nextPe) {
-      wrap.style.pointerEvents = nextPe;
-    }
-    if (hideMap || opacityOnly) return;
+    if (wrap.style.opacity !== '') wrap.style.opacity = '';
+    if (wrap.style.pointerEvents !== '') wrap.style.pointerEvents = '';
+    if (hardHide || opacityOnly) return;
+
+    // Pause animation when tab hidden or pause/settings modal is open
+    const isHiddenDoc = typeof document !== 'undefined' && document.hidden;
+    const setModalEl = this._el('settings-modal');
+    const pauseEl = this._el('pause-modal') || this._el('menu-modal') || this._el('hud-pause-overlay');
+    const isModalPaused = Boolean(
+      uiState?.paused ||
+      (setModalEl && !setModalEl.classList.contains('hidden')) ||
+      (pauseEl && !pauseEl.classList.contains('hidden'))
+    );
+    if (isHiddenDoc || isModalPaused) return;
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const ctx = this._minimapCtx || (this._minimapCtx = cv.getContext('2d'));
     if (!ctx) return;
 
-    const W = cv.width || 168;
-    const H = cv.height || 124;
+    const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
+    const isCompact = typeof window !== 'undefined' && window.innerWidth <= 1440;
+    const cssW = isCompact ? 156 : 178;
+    const cssH = isCompact ? 92 : 104;
+    const backW = Math.round(cssW * dpr);
+    const backH = Math.round(cssH * dpr);
+    if (cv.width !== backW || cv.height !== backH) {
+      cv.width = backW;
+      cv.height = backH;
+    }
+
     const gw = Math.max(1, state.width || state.grid[0]?.length || 1);
     const gh = Math.max(1, state.height || state.grid.length || 1);
-    const cellW = W / gw;
-    const cellH = H / gh;
+    const pad = 4;
+    const cellSize = Math.min((cssW - pad * 2) / gw, (cssH - pad * 2) / gh);
+    const mapW = cellSize * gw;
+    const mapH = cellSize * gh;
+    const offX = (cssW - mapW) * 0.5;
+    const offY = (cssH - mapH) * 0.5;
 
-    // Static background signature (rebuilt only on scenario change or breached/destroyed tile count change)
+    const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 178, cssH: 104 });
+    proj.offX = offX;
+    proj.offY = offY;
+    proj.cellSize = cellSize;
+    proj.gw = gw;
+    proj.gh = gh;
+    proj.cssW = cssW;
+    proj.cssH = cssH;
+
+    // Static background signature (rebuilt only on scenario/size/breach change)
     let bldgHash = 0;
     for (let gy = 0; gy < gh; gy++) {
       const row = state.grid[gy];
@@ -4137,18 +4159,46 @@ export class UIManager {
         else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
       }
     }
-    const bgSig = `${state.scenarioId || ''}|${gw}x${gh}|${W}x${H}|${bldgHash}`;
+    const bgSig = `${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
     if (bgSig !== this._minimapBgSig || !this._minimapBgCanvas) {
       this._minimapBgSig = bgSig;
       if (!this._minimapBgCanvas) {
         this._minimapBgCanvas = document.createElement('canvas');
       }
-      this._minimapBgCanvas.width = W;
-      this._minimapBgCanvas.height = H;
+      this._minimapBgCanvas.width = backW;
+      this._minimapBgCanvas.height = backH;
       const bctx = this._minimapBgCanvas.getContext('2d');
       if (bctx) {
-        bctx.fillStyle = '#14181f';
-        bctx.fillRect(0, 0, W, H);
+        bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        // Matte dark graphite base across full canvas
+        bctx.fillStyle = '#0B0F15';
+        bctx.fillRect(0, 0, cssW, cssH);
+
+        // Seamless coordinate grid across entire canvas including side margins
+        const gridStep = Math.max(8, cellSize * 2);
+        bctx.strokeStyle = 'rgba(125, 145, 166, 0.08)';
+        bctx.lineWidth = 0.6;
+        bctx.beginPath();
+        const startX = offX - Math.ceil(offX / gridStep) * gridStep;
+        for (let x = startX; x <= cssW; x += gridStep) {
+          const sx = Math.round(x) + 0.5;
+          bctx.moveTo(sx, 0);
+          bctx.lineTo(sx, cssH);
+        }
+        const startY = offY - Math.ceil(offY / gridStep) * gridStep;
+        for (let y = startY; y <= cssH; y += gridStep) {
+          const sy = Math.round(y) + 0.5;
+          bctx.moveTo(0, sy);
+          bctx.lineTo(cssW, sy);
+        }
+        bctx.stroke();
+
+        // Subtle sector playable bounds hairline
+        bctx.strokeStyle = 'rgba(125, 145, 166, 0.14)';
+        bctx.lineWidth = 0.7;
+        bctx.strokeRect(offX, offY, mapW, mapH);
+
+        // Terrain & architectural CAD building footprints
         for (let gy = 0; gy < gh; gy++) {
           const row = state.grid[gy];
           if (!row) continue;
@@ -4156,73 +4206,206 @@ export class UIManager {
             const tile = row[gx];
             if (!tile) continue;
             const tp = tile.type;
-            let col = '#1b2029';
-            if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') col = '#262d38';
-            else if (tp === 'building' || tp === 'urban_block') col = '#3c4553';
-            else if (tp === 'ruins' || tp === 'barricade' || tp === 'bunker') col = '#313946';
-            else if (tp === 'water') col = '#142636';
-            else if (tp === 'forest') col = '#1d2b24';
-            else if (tp === 'trench' || tp === 'crater') col = '#25262a';
-            const rx = gx * cellW;
-            const ry = gy * cellH;
-            bctx.fillStyle = col;
-            bctx.fillRect(rx, ry, cellW + 0.5, cellH + 0.5);
-            if (tp === 'building' || tp === 'urban_block') {
-              bctx.strokeStyle = 'rgba(186, 198, 214, 0.24)';
-              bctx.lineWidth = 0.75;
-              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellW - 1), Math.max(1, cellH - 1));
+            const rx = offX + gx * cellSize;
+            const ry = offY + gy * cellSize;
+            if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
+              bctx.fillStyle = 'rgba(22, 28, 36, 0.78)';
+              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
+            } else if (tp === 'water') {
+              bctx.fillStyle = 'rgba(16, 28, 40, 0.80)';
+              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
+            } else if (tp === 'forest') {
+              bctx.fillStyle = 'rgba(18, 28, 24, 0.72)';
+              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
+            } else if (tp === 'building' || tp === 'urban_block') {
+              bctx.fillStyle = 'rgba(28, 36, 46, 0.88)';
+              bctx.fillRect(rx + 0.4, ry + 0.4, Math.max(1, cellSize - 0.8), Math.max(1, cellSize - 0.8));
+              bctx.strokeStyle = 'rgba(136, 156, 178, 0.36)';
+              bctx.lineWidth = 0.9;
+              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
+            } else if (tp === 'ruins' || tp === 'barricade' || tp === 'bunker') {
+              bctx.fillStyle = 'rgba(24, 30, 38, 0.82)';
+              bctx.fillRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
+              bctx.strokeStyle = 'rgba(120, 138, 158, 0.24)';
+              bctx.lineWidth = 0.7;
+              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
             }
           }
         }
-        // Subtle tactical grid ticks
-        bctx.strokeStyle = 'rgba(214, 220, 228, 0.06)';
-        bctx.lineWidth = 0.5;
-        for (let gx = 4; gx < gw; gx += 4) {
-          bctx.beginPath();
-          bctx.moveTo(gx * cellW, 0);
-          bctx.lineTo(gx * cellW, H);
-          bctx.stroke();
-        }
-        for (let gy = 4; gy < gh; gy += 4) {
-          bctx.beginPath();
-          bctx.moveTo(0, gy * cellH);
-          bctx.lineTo(W, gy * cellH);
-          bctx.stroke();
-        }
+
+        // 4 subtle steel L-shaped corner visors (5px legs)
+        const vLen = 5;
+        const vPad = 3;
+        bctx.strokeStyle = 'rgba(148, 168, 188, 0.42)';
+        bctx.lineWidth = 1;
+        bctx.beginPath();
+        // Top-left
+        bctx.moveTo(vPad, vPad + vLen); bctx.lineTo(vPad, vPad); bctx.lineTo(vPad + vLen, vPad);
+        // Top-right
+        bctx.moveTo(cssW - vPad - vLen, vPad); bctx.lineTo(cssW - vPad, vPad); bctx.lineTo(cssW - vPad, vPad + vLen);
+        // Bottom-left
+        bctx.moveTo(vPad, cssH - vPad - vLen); bctx.lineTo(vPad, cssH - vPad); bctx.lineTo(vPad + vLen, cssH - vPad);
+        // Bottom-right
+        bctx.moveTo(cssW - vPad - vLen, cssH - vPad); bctx.lineTo(cssW - vPad, cssH - vPad); bctx.lineTo(cssW - vPad, cssH - vPad - vLen);
+        bctx.stroke();
       }
     }
 
-    // 1. Blit cached static map layout
+    // 1. Blit cached static CAD layer (1:1 backing pixels)
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this._minimapBgCanvas, 0, 0);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. Subtle unexplored fog dim (Stage 2.12v Node 1: read state.fog.player 2D grid properly!)
+    // 2. Fog of war dim (strictly read-only from state.fog)
     const fogGrid = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
     const revealAll = Boolean(uiState?.revealAll);
     if (fogGrid && !revealAll) {
-      ctx.fillStyle = 'rgba(8, 10, 14, 0.46)';
+      ctx.fillStyle = 'rgba(7, 10, 14, 0.44)';
       for (let gy = 0; gy < gh; gy++) {
         const fRow = fogGrid[gy];
         if (!fRow) continue;
+        const ry = offY + gy * cellSize;
         for (let gx = 0; gx < gw; gx++) {
           if (fRow[gx] === 1) {
-            ctx.fillRect(gx * cellW, gy * cellH, cellW + 0.5, cellH + 0.5);
+            ctx.fillRect(offX + gx * cellSize, ry, cellSize + 0.35, cellSize + 0.35);
           }
         }
       }
     }
 
-    // 3. Live markers: allies (tactical blue, selected amber ring) & strictly spotted/visible enemies (red diamond)
+    // 3. Soft smoky-steel scan gradient sweeping top-to-bottom every 4.0s (ZERO neon!)
+    const scanBandH = cssH * 0.28;
+    const scanPhase = (t0 % 4000) / 4000;
+    const scanTopY = -scanBandH + scanPhase * (cssH + scanBandH * 2);
+    const scanGrad = ctx.createLinearGradient(0, scanTopY, 0, scanTopY + scanBandH);
+    scanGrad.addColorStop(0, 'rgba(142, 168, 194, 0)');
+    scanGrad.addColorStop(0.5, 'rgba(142, 168, 194, 0.14)');
+    scanGrad.addColorStop(1, 'rgba(142, 168, 194, 0)');
+    ctx.fillStyle = scanGrad;
+    ctx.fillRect(0, Math.max(0, scanTopY), cssW, Math.min(cssH, scanTopY + scanBandH) - Math.max(0, scanTopY));
+
+    // 4. Live camera frustum cone (Overview & SquadCam) + dynamic header sector code
+    const cam = renderer3d?.camera;
+    const hasCamTarget = Boolean(
+      cam && (
+        (Number.isFinite(cam.targetX) && Number.isFinite(cam.targetZ)) ||
+        (cam.target && cam.target.length >= 3)
+      )
+    );
+    if (hasCamTarget) {
+      const worldTx = Number.isFinite(cam.targetX) ? cam.targetX : cam.target[0];
+      const worldTz = Number.isFinite(cam.targetZ) ? cam.targetZ : cam.target[2];
+      const tileX = worldTx / 2.0;
+      const tileY = worldTz / 2.0;
+      const camX = offX + tileX * cellSize;
+      const camY = offY + tileY * cellSize;
+
+      // Sector grid label (A..D / А..Г x 1..4; starting view = С-3 / C-3)
+      const colIdx = Math.max(0, Math.min(3, Math.floor((tileX / gw) * 4)));
+      const rowIdx = Math.max(0, Math.min(3, Math.floor((tileY / gh) * 4)));
+      const colLetter = lang === 'en'
+        ? (colIdx === 0 ? 'A' : colIdx === 1 ? 'B' : colIdx === 2 ? 'C' : 'D')
+        : (colIdx === 0 ? 'А' : colIdx === 1 ? 'Б' : colIdx === 2 ? 'С' : 'Г');
+      const scanSig = `${lang}|${colLetter}-${rowIdx + 1}`;
+      if (this._minimapSectorSig !== scanSig) {
+        this._minimapSectorSig = scanSig;
+        const scanLbl = this._el('hud6a-mm-scan-lbl');
+        if (scanLbl) scanLbl.textContent = `${t(lang, 'hud6a.minimap_scan_prefix')} ${colLetter}-${rowIdx + 1}`;
+      }
+
+      // Compute forward unit vector in minimap plane from eyePos -> target
+      let fx = 0;
+      let fz = -1;
+      if (cam.eyePos && cam.eyePos.length >= 3) {
+        const dx = worldTx - cam.eyePos[0];
+        const dz = worldTz - cam.eyePos[2];
+        const len = Math.hypot(dx, dz);
+        if (len > 1e-4) {
+          fx = dx / len;
+          fz = dz / len;
+        }
+      }
+      const px = -fz;
+      const pz = fx;
+      const dist = Number.isFinite(cam.distance) ? cam.distance : (Number.isFinite(cam.dist) ? cam.dist : 24);
+      const isSq = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
+      const backDist = isSq ? 4 : Math.max(8, Math.min(18, dist * 0.42));
+      const fwdDist = isSq ? 24 : Math.max(16, Math.min(32, dist * 0.68));
+      const nearHalf = isSq ? 3.5 : Math.max(7, Math.min(15, dist * 0.32));
+      const farHalf = isSq ? 16 : Math.max(16, Math.min(32, dist * 0.72));
+
+      const x0 = camX - fx * backDist;
+      const y0 = camY - fz * backDist;
+      const x1 = camX + fx * fwdDist;
+      const y1 = camY + fz * fwdDist;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x0 - px * nearHalf, y0 - pz * nearHalf);
+      ctx.lineTo(x1 - px * farHalf, y1 - pz * farHalf);
+      ctx.lineTo(x1 + px * farHalf, y1 + pz * farHalf);
+      ctx.lineTo(x0 + px * nearHalf, y0 + pz * nearHalf);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(192, 210, 228, 0.12)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(192, 210, 228, 0.28)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 5. Honest allied squads + HQ + double breathing capture ring on active squad + spotted enemy bearing rings
     const selUid = state.selectedUnitId;
     const allUnits = state.units || [];
     let allyDotsDrawn = 0;
+    let hqDrawn = 0;
     let visibleEnemyDotsDrawn = 0;
     let hiddenEnemyDotsSkipped = 0;
+    const ringAlpha = 0.69 + 0.19 * Math.sin(t0 * 0.0024);
+
     for (let i = 0; i < allUnits.length; i++) {
       const u = allUnits[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
-      if (u.team !== 'player') {
+      const cx = offX + (u.x + 0.5) * cellSize;
+      const cy = offY + (u.y + 0.5) * cellSize;
+
+      if (u.team === 'player') {
+        const uDef = getUnitType(u.typeId);
+        const isHq = Boolean(u.typeId === 'hq' || u.isHq || uDef?.staticObj);
+        if (isHq) {
+          hqDrawn++;
+          ctx.fillStyle = '#5A8AB5';
+          ctx.fillRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
+          ctx.strokeStyle = 'rgba(224, 236, 248, 0.9)';
+          ctx.lineWidth = 0.9;
+          ctx.strokeRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
+          ctx.fillStyle = '#E8EEF5';
+          ctx.fillRect(cx - 0.8, cy - 0.8, 1.6, 1.6);
+        } else {
+          allyDotsDrawn++;
+          if (u.uid === selUid) {
+            ctx.strokeStyle = `rgba(224, 236, 248, ${ringAlpha.toFixed(3)})`;
+            ctx.lineWidth = 0.95;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.strokeStyle = `rgba(196, 214, 232, ${(ringAlpha * 0.55).toFixed(3)})`;
+            ctx.lineWidth = 0.75;
+            ctx.beginPath();
+            ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+          ctx.fillStyle = '#6C9CC6';
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(224, 236, 248, 0.85)';
+          ctx.lineWidth = 0.8;
+          ctx.stroke();
+        }
+      } else {
         const isEnemyVisibleOnMinimap = Boolean(
           revealAll ||
           u.spotted ||
@@ -4232,56 +4415,33 @@ export class UIManager {
           hiddenEnemyDotsSkipped++;
           continue;
         }
-      }
-      const cx = (u.x + 0.5) * cellW;
-      const cy = (u.y + 0.5) * cellH;
-      if (u.team === 'player') {
-        allyDotsDrawn++;
-        const isSel = u.uid === selUid;
-        if (isSel) {
-          ctx.strokeStyle = '#d99b38';
-          ctx.lineWidth = 1.4;
+        visibleEnemyDotsDrawn++;
+        // Expanding & fading radio-bearing ring (r: 3 -> 10px over 2.2s, alpha: 0.44 -> 0.0)
+        const p = ((t0 + ((u.uid || i) * 370)) % 2200) / 2200;
+        const br = 3.0 + p * 7.0;
+        const ba = 0.44 * (1.0 - p);
+        if (ba > 0.015) {
+          ctx.strokeStyle = `rgba(196, 82, 74, ${ba.toFixed(3)})`;
+          ctx.lineWidth = 0.95;
           ctx.beginPath();
-          ctx.arc(cx, cy, 4.6, 0, Math.PI * 2);
+          ctx.arc(cx, cy, br, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = isSel ? '#7cc4ff' : '#3d8cf0';
+        ctx.fillStyle = '#C4524A';
         ctx.beginPath();
-        ctx.arc(cx, cy, 2.7, 0, Math.PI * 2);
+        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
         ctx.fill();
-      } else {
-        visibleEnemyDotsDrawn++;
-        ctx.fillStyle = '#d94842';
-        ctx.beginPath();
-        ctx.moveTo(cx, cy - 3.1);
-        ctx.lineTo(cx + 3.1, cy);
-        ctx.lineTo(cx, cy + 3.1);
-        ctx.lineTo(cx - 3.1, cy);
-        ctx.closePath();
-        ctx.fill();
+        ctx.strokeStyle = 'rgba(244, 198, 194, 0.75)';
+        ctx.lineWidth = 0.7;
+        ctx.stroke();
       }
     }
-    const mmStats = this._lastMinimapStats || (this._lastMinimapStats = { allyDotsDrawn: 0, visibleEnemyDotsDrawn: 0, hiddenEnemyDotsSkipped: 0 });
+
+    const mmStats = this._lastMinimapStats || (this._lastMinimapStats = { allyDotsDrawn: 0, hqDrawn: 0, visibleEnemyDotsDrawn: 0, hiddenEnemyDotsSkipped: 0 });
     mmStats.allyDotsDrawn = allyDotsDrawn;
+    mmStats.hqDrawn = hqDrawn;
     mmStats.visibleEnemyDotsDrawn = visibleEnemyDotsDrawn;
     mmStats.hiddenEnemyDotsSkipped = hiddenEnemyDotsSkipped;
-
-    // 4. Camera focus frame / center reticle
-    const cam = renderer3d?.camera;
-    if (cam && Array.isArray(cam.target)) {
-      const camTx = (cam.target[0] / 2.0) * cellW;
-      const camTy = (cam.target[2] / 2.0) * cellH;
-      const dist = Number.isFinite(cam.dist) ? cam.dist : 18;
-      const boxW = Math.max(18, Math.min(W - 6, (dist * 0.42) * cellW));
-      const boxH = Math.max(14, Math.min(H - 6, (dist * 0.30) * cellH));
-      const bx = Math.max(1, Math.min(W - boxW - 1, camTx - boxW * 0.5));
-      const by = Math.max(1, Math.min(H - boxH - 1, camTy - boxH * 0.5));
-      ctx.strokeStyle = 'rgba(230, 236, 244, 0.72)';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(bx, by, boxW, boxH);
-      ctx.fillStyle = '#d99b38';
-      ctx.fillRect(camTx - 1.5, camTy - 1.5, 3, 3);
-    }
 
     if (typeof performance !== 'undefined') {
       this._lastMinimapDrawMs = +(performance.now() - t0).toFixed(3);
@@ -11289,21 +11449,62 @@ export class UIManager {
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-br'));
 
-    // 2D Minimap click -> pan Overview camera to clicked sector tile
-    this._el('hud6a-minimap-cv')?.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const cv = e.currentTarget;
-      const s = this._lastState;
-      if (!cv || !s || !s.grid) return;
-      const rect = cv.getBoundingClientRect();
-      if (rect.width <= 0 || rect.height <= 0) return;
-      const nx = Math.max(0, Math.min(0.999, (e.clientX - rect.left) / rect.width));
-      const ny = Math.max(0, Math.min(0.999, (e.clientY - rect.top) / rect.height));
-      const gx = Math.floor(nx * (s.width || s.grid[0]?.length || 1));
-      const gy = Math.floor(ny * (s.height || s.grid.length || 1));
-      this.handlers.onUiClick?.();
-      this.handlers.onCenterTile?.(gx, gy);
-    });
+    // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header (Sound/Menu)
+    const mmHdr = this._el('hud6a-mm-hdr');
+    if (mmHdr) {
+      mmHdr.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
+      mmHdr.addEventListener('mousedown', (e) => { e.stopPropagation(); });
+      mmHdr.addEventListener('click', (e) => { e.stopPropagation(); });
+    }
+
+    // 2D Minimap click & drag-to-pan -> isotropic inverse projection canvasXY -> world tile
+    const mmCv = this._el('hud6a-minimap-cv');
+    if (mmCv) {
+      let mmDragging = false;
+      const panFromMinimap = (e, playClick) => {
+        const s = this._lastState;
+        if (!s || !s.grid) return;
+        const rect = mmCv.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        const mx = e.clientX - rect.left;
+        const my = e.clientY - rect.top;
+        const proj = this._mmProj;
+        const gw = s.width || s.grid[0]?.length || 1;
+        const gh = s.height || s.grid.length || 1;
+        let gx, gy;
+        if (proj && proj.cellSize > 0) {
+          const sx = (mx / rect.width) * proj.cssW;
+          const sy = (my / rect.height) * proj.cssH;
+          gx = Math.max(0, Math.min(gw - 1, Math.floor((sx - proj.offX) / proj.cellSize)));
+          gy = Math.max(0, Math.min(gh - 1, Math.floor((sy - proj.offY) / proj.cellSize)));
+        } else {
+          gx = Math.floor(Math.max(0, Math.min(0.999, mx / rect.width)) * gw);
+          gy = Math.floor(Math.max(0, Math.min(0.999, my / rect.height)) * gh);
+        }
+        if (playClick) this.handlers.onUiClick?.();
+        this.handlers.onCenterTile?.(gx, gy);
+      };
+      mmCv.addEventListener('pointerdown', (e) => {
+        e.stopPropagation();
+        if (e.button !== 0) return;
+        mmDragging = true;
+        mmCv.setPointerCapture?.(e.pointerId);
+        panFromMinimap(e, true);
+      });
+      mmCv.addEventListener('pointermove', (e) => {
+        if (!mmDragging) return;
+        e.stopPropagation();
+        panFromMinimap(e, false);
+      });
+      const stopDrag = (e) => {
+        if (!mmDragging) return;
+        mmDragging = false;
+        mmCv.releasePointerCapture?.(e.pointerId);
+      };
+      mmCv.addEventListener('pointerup', stopDrag);
+      mmCv.addEventListener('pointercancel', stopDrag);
+      mmCv.addEventListener('click', (e) => { e.stopPropagation(); });
+    }
 
     // Squad Dossier close button & click-outside dismissal
     this._el('hud6a-dos-close')?.addEventListener('click', (e) => {

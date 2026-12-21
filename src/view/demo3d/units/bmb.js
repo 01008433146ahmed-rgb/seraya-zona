@@ -9,8 +9,8 @@
 //   82mm mortar bomb separate & plunge straight onto the target wreck!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=224g';
-import { registerUnit } from './registry.js?v=224g';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=225a';
+import { registerUnit } from './registry.js?v=225a';
 import {
   makeBeveledPlate,
   makeLathe,
@@ -21,8 +21,8 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=224g';
-import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=224g';
+} from '../scene/geomUtils.js?v=225a';
+import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=225a';
 
 export function createBomberDroneUnit(materials, ctx) {
   const group = new THREE.Group();
