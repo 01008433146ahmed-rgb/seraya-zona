@@ -15657,9 +15657,12 @@ button, select {
 .hud6a-bp-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 2px;
-  padding: 0 1px;
+  justify-content: center;
+  width: 100%;
+  text-align: center;
+  gap: 0;
+  padding: 0 2px;
+  box-sizing: border-box;
   line-height: 1;
   pointer-events: none;
   z-index: 2;
@@ -15671,6 +15674,7 @@ button, select {
   letter-spacing: 0.03em;
   color: #E2E8F0;
   white-space: nowrap;
+  text-align: center;
 }
 .hud6a-sq-tile.is-selected .hud6a-bp-cs {
   color: #F5B942;
@@ -17407,7 +17411,13 @@ button, select {
   opacity: 0.54;
 }
 #hud-6a .hud6a-bp-top {
-  padding: 0 1px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  text-align: center;
+  padding: 0 2px;
+  box-sizing: border-box;
   min-height: 10px;
 }
 #hud-6a .hud6a-bp-cs {
@@ -17415,22 +17425,11 @@ button, select {
   font-weight: 800;
   letter-spacing: 0.02em;
   color: #E2E8F0;
+  white-space: nowrap;
+  text-align: center;
 }
 #hud-6a .hud6a-sq-tile.is-selected .hud6a-bp-cs {
   color: #F5B942;
-}
-#hud-6a .hud6a-bp-ap-dot {
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: #60A5FA;
-  flex-shrink: 0;
-}
-#hud-6a .hud6a-bp-ap-dot.is-def {
-  background: #F5B942;
-}
-#hud-6a .hud6a-bp-ap-dot.is-empty {
-  background: rgba(100, 116, 139, 0.45);
 }
 #hud-6a .hud6a-bp-art {
   flex: 1 1 auto;
@@ -17586,15 +17585,11 @@ button, select {
   }
   #hud-6a .hud6a-bp-top {
     min-height: 8px;
-    padding: 0;
+    padding: 0 2px;
   }
   #hud-6a .hud6a-bp-cs {
     font-size: 7.5px;
     letter-spacing: 0;
-  }
-  #hud-6a .hud6a-bp-ap-dot {
-    width: 3px;
-    height: 3px;
   }
   #hud-6a .hud6a-bp-img {
     max-width: 34px;
@@ -18169,6 +18164,8 @@ button, select {
 #hud-6a .hud6a-bp-card.is-assault-class::after {
   content: '▲';
   position: absolute;
+  top: auto;
+  left: auto;
   right: 3px;
   bottom: 8px;
   z-index: 4;
@@ -18218,9 +18215,6 @@ button, select {
 #hud-6a .hud6a-bp-card.is-dead-slot:hover {
   opacity: 0.68;
   border-color: rgba(148, 163, 184, 0.55);
-}
-#hud-6a .hud6a-bp-card.is-dead-slot .hud6a-bp-ap-dot {
-  opacity: 0.25;
 }
 #hud-6a .hud6a-bp-card.is-dead-slot .hud6a-sq-fiber-badge {
   filter: grayscale(1);

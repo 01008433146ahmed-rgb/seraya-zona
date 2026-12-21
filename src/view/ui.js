@@ -5843,11 +5843,7 @@ export class UIManager {
             topEl.className = 'hud6a-bp-top';
             const csEl = document.createElement('span');
             csEl.className = 'hud6a-bp-cs';
-            const apIndEl = document.createElement('span');
-            apIndEl.className = 'hud6a-bp-ap-dot';
-            apIndEl.setAttribute('aria-hidden', 'true');
             topEl.appendChild(csEl);
-            topEl.appendChild(apIndEl);
             const bpArtEl = document.createElement('span');
             bpArtEl.className = 'hud6a-bp-art';
             bpArtEl.setAttribute('aria-hidden', 'true');
@@ -5879,10 +5875,10 @@ export class UIManager {
             freshBtn.appendChild(fiberBadgeEl);
             freshBtn.appendChild(deadStampEl);
             freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, apIndEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
+            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, apIndEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -5921,8 +5917,6 @@ export class UIManager {
             if (fiberBadgeEl.className !== wantFiberCls) fiberBadgeEl.className = wantFiberCls;
             if (fiberBadgeEl.textContent !== wantFiberTxt) fiberBadgeEl.textContent = wantFiberTxt;
           }
-          const wantApCls = `hud6a-bp-ap-dot${isZeroAp ? ' is-empty' : (isDefending ? ' is-def' : '')}`;
-          if (apIndEl.className !== wantApCls) apIndEl.className = wantApCls;
           if (rec.lastBpKey !== wantBpKey) {
             rec.lastBpKey = wantBpKey;
             bpImgEl.src = getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
