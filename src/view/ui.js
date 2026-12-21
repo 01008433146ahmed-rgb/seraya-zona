@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224a';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=224a';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224a';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224a';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224a';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224a';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224a';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224b';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=224b';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224b';
+import { isPassiveUntouchedEw } from '../core/units.js?v=224b';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224b';
+import { titleDiorama3d } from './titleDiorama3d.js?v=224b';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224b';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=224a';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224a';
+} from '../ui/tacticalDirector.js?v=224b';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224b';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=224a';
+} from '../ui/battleBriefingGuide.js?v=224b';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224a';
+} from './damageModel.js?v=224b';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224a';
+} from '../core/config.js?v=224b';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224a';
-import { UnitManager } from '../core/units.js?v=224a';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224a';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224a';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224a';
-import { drawUnitThumbnail } from './renderer.js?v=224a';
+} from '../core/state.js?v=224b';
+import { UnitManager } from '../core/units.js?v=224b';
+import { hasLos, getReachableTiles } from '../core/map.js?v=224b';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224b';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224b';
+import { drawUnitThumbnail } from './renderer.js?v=224b';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224a';
+} from './glossary.js?v=224b';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224a';
+} from './metaProgression.js?v=224b';
 
 const UNIT_CATEGORIES = [
   'all',

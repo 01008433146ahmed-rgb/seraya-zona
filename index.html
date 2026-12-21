@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — GREY ZONE 2026</title>
-  <link rel="stylesheet" href="./styles/main.css?v=224a">
+  <link rel="stylesheet" href="./styles/main.css?v=224b">
 </head>
 <body>
   <div id="app">
@@ -658,6 +658,8 @@
           <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
             <!-- Stage 2.11b-HUD Node 1: Top-Left corner 100% clear (HQ Support moved to bottom row square tiles!) -->
 
+            <!-- Stage 2.24b: Unified Top-Center HUD Stack (strictly centered at 50vw, top: 10px synced with 10px bottom HUD) -->
+            <div id="hud6a-top-stack" class="hud6a-top-stack">
             <!-- Top-Center: Unified Defilade Allies vs Enemies + Turn Bar (No Duplicate Top-Left Counter) -->
             <div id="hud6a-tc" class="hud6a-tc" role="status" aria-live="polite">
               <span class="hud6a-brk hud6a-brk-tl" aria-hidden="true"></span>
@@ -759,6 +761,7 @@
                   <span id="hud6a-autobattle-lbl" class="hud6a-dock-lbl">АВТОБОЙ</span>
                 </button>
               </div>
+            </div>
             </div>
 
             <!-- Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (zero overlap with compass/top-bar, 0 idle DOM writes) -->
@@ -1491,6 +1494,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=224a"></script>
+  <script type="module" src="./src/main.js?v=224b"></script>
 </body>
 </html>
