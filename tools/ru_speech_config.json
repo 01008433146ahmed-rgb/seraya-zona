@@ -1,0 +1,34 @@
+{
+  "tested_at": "2026-11-21T20:32:39Z",
+  "model_id": "Qwen/Qwen3-TTS-12Hz-0.6B-CustomVoice",
+  "peak_vram_mb": 4756.0,
+  "load_and_test_sec": 73.32,
+  "production_stress_mode": "clean_yo",
+  "rationale": "clean_yo (silero-stress homograph/ё + phonetic expansion without combining acute diacritics) avoids Qwen BPE acute-splitting glitches",
+  "ab_results": {
+    "acute": {
+      "duration_sec": 9.12,
+      "rms": 0.05929,
+      "peak": 0.67188,
+      "crest_factor": 11.33,
+      "click_spikes": 304,
+      "active_speech_ratio": 0.329,
+      "spectral_flatness": 0.37414,
+      "quality_score": -236.703,
+      "gen_sec": 35.922,
+      "spoken_text": "Подста́нция подста́нция пятьсо́т килово́льт и́ лэ́п у́ Вы́шгорода защищены́ сре́дствами рэ́б и́ пэ́-вэ́-о́, замо́к стои́т на́ замке́."
+    },
+    "clean_yo": {
+      "duration_sec": 9.12,
+      "rms": 0.06124,
+      "peak": 0.65771,
+      "crest_factor": 10.74,
+      "click_spikes": 45,
+      "active_speech_ratio": 0.568,
+      "spectral_flatness": 0.51531,
+      "quality_score": -30.48,
+      "gen_sec": 30.995,
+      "spoken_text": "Подстанция подстанция пятьсот киловольт и лэп у Вышгорода защищены средствами рэб и пэ-вэ-о, замок стоит на замке."
+    }
+  }
+}

@@ -1,0 +1,21 @@
+﻿# Build artifacts & local temp files
+dist/
+build/
+artifacts/
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Night R&D isolated workspace (vendor repos, portable bins, venvs, downloads, scratch)
+.research/
+
+# Dependencies & Python caches
+node_modules/
+.venv/
+.venv-*/
+__pycache__/
+*.pyc
+
+# Test / render artifacts
+test-results/
+playwright-report/

@@ -33,7 +33,7 @@ import {
   BAKHMUT_AMMO_PROFILE,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js?v=223p';
+} from './config.js?v=223q';
 import {
   createInitialState,
   nextRand,
@@ -47,8 +47,8 @@ import {
   syncTimeOfDay,
   syncAshStormState,
   initSecondaryObjective
-} from './state.js?v=223p';
-import { MapEngine, manhattanDist } from './map.js?v=223p';
+} from './state.js?v=223q';
+import { MapEngine, manhattanDist } from './map.js?v=223q';
 
 const CARDINAL_DIRS = Object.freeze([
   [0, -1],

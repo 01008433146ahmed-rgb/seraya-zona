@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223p';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223p';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223q';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223q';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223p';
+} from './core/config.js?v=223q';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223p';
-import { MapEngine } from './core/map.js?v=223p';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223p';
-import { CombatSystem } from './core/combat.js?v=223p';
-import { AIController } from './core/ai.js?v=223p';
-import { Renderer } from './view/renderer.js?v=223p';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223p';
-import { soundEngine } from './view/sound.js?v=223p';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223p';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223p';
-import { damageTracker } from './view/damageModel.js?v=223p';
+} from './core/state.js?v=223q';
+import { MapEngine } from './core/map.js?v=223q';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223q';
+import { CombatSystem } from './core/combat.js?v=223q';
+import { AIController } from './core/ai.js?v=223q';
+import { Renderer } from './view/renderer.js?v=223q';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223q';
+import { soundEngine } from './view/sound.js?v=223q';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223q';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223q';
+import { damageTracker } from './view/damageModel.js?v=223q';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223p';
-import { hangar3d } from './view/hangar3d.js?v=223p';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223p';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223p';
+} from './view/metaProgression.js?v=223q';
+import { hangar3d } from './view/hangar3d.js?v=223q';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223q';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223q';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223p';
+} from './ui/interactionRules.js?v=223q';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223p';
+} from './ui/hommLoopHud.js?v=223q';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223p';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223p';
+} from './ui/tacticalPickups.js?v=223q';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223q';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223p';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223p';
+} from './ui/tacticalDirector.js?v=223q';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223q';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223p';
+} from './view/demoDirector.js?v=223q';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223p';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223p';
+} from './view/storage.js?v=223q';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223q';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223p';
+} from './data/bakhmutPolygon.js?v=223q';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -339,6 +339,15 @@ export class GameLoop {
     this.renderer = new Renderer(canvas, null);
     if (this.renderer?.renderer3d) {
       this.renderer.renderer3d._onManualSquadCamRotate = () => this.clearHoverOnCameraRotate();
+    }
+    if (this.ui && typeof this.ui.updateHud === 'function' && !this.ui._uavSquadCamWrapped) {
+      const origUpdateHud = this.ui.updateHud.bind(this.ui);
+      this.ui.updateHud = (st, uiSt) => {
+        const res = origUpdateHud(st, uiSt);
+        this._syncUavSquadCamButtonState(st, uiSt);
+        return res;
+      };
+      this.ui._uavSquadCamWrapped = true;
     }
 
     this.ui.bindHandlers({
@@ -2953,8 +2962,11 @@ export class GameLoop {
     const def = getUnitType(unit.typeId);
     if (!def || def.staticObj) return false;
     const tid = unit.typeId;
+    if (tid === 'fpv' || tid === 'fpv_fiber') {
+      return true;
+    }
     if (
-      tid === 'rec' || tid === 'uav' || tid === 'fpv' || tid === 'fpv_fiber' ||
+      tid === 'rec' || tid === 'uav' ||
       tid === 'bmb' || tid === 'aid' || tid === 'sbm' || tid === 'hel' ||
       tid === 'mor' || tid === 'mortar' || tid === 'art' || tid === 'mrl' || tid === 'mlrs' ||
       tid === 'hq_bunker' || tid === 'supply_truck' || tid === 'rer_station' || tid === 'ew' ||
@@ -3899,6 +3911,27 @@ export class GameLoop {
    * (card click, map click, Tab, or auto-switch) without unsolicited SquadCam jumps.
    * Manual SquadCam toggle via [V] / camera button remains 100% available.
    */
+  _syncUavSquadCamButtonState(state, uiState) {
+    if (typeof document === 'undefined' || !state || state.over) return;
+    const sel = getSelectedUnit(state);
+    if (!sel || !sel.alive || sel.team !== 'player') return;
+    if (sel.typeId !== 'fpv' && sel.typeId !== 'fpv_fiber') return;
+    const sqOn = Boolean(uiState?.squadCamActive);
+    if (sqOn) return;
+    const dockBtn = document.getElementById('hud6a-cam-mode-btn') || document.getElementById('hud6a-dock-immersion');
+    if (dockBtn && dockBtn.disabled) {
+      dockBtn.disabled = false;
+      dockBtn.classList.remove('is-disabled');
+      dockBtn.setAttribute('aria-disabled', 'false');
+    }
+    const topBtn = document.getElementById('hud6a-btn-cam');
+    if (topBtn && topBtn.disabled) {
+      topBtn.disabled = false;
+      topBtn.classList.remove('is-disabled');
+      topBtn.setAttribute('aria-disabled', 'false');
+    }
+  }
+
   _isRearOverviewOnlyUnit(u) {
     if (!u) return true;
     const tid = u.typeId;
@@ -3912,8 +3945,6 @@ export class GameLoop {
       tid === 'rer_station' ||
       tid === 'supply_truck' ||
       tid === 'hq_bunker' ||
-      tid === 'fpv' ||
-      tid === 'fpv_fiber' ||
       tid === 'uav' ||
       tid === 'rec'
     ) {
@@ -5986,7 +6017,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223p')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223q')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();

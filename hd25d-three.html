@@ -1,0 +1,279 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>СЕРАЯ ЗОНА — Three.js 2.5D HD Instanced Sprites, aDamageMask, Quarks VFX & Fog</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #090e14; color: #dbe7f3; font-family: Consolas, monospace; }
+    #wrap { position: relative; width: 1280px; height: 720px; }
+    #gl-canvas { display: block; width: 1280px; height: 720px; }
+    #diag {
+      position: absolute; top: 12px; left: 12px; z-index: 4;
+      background: rgba(9, 14, 20, 0.86); border: 1px solid rgba(56, 189, 248, 0.45);
+      padding: 8px 12px; font-size: 12px; line-height: 1.5;
+    }
+    #diag b { color: #38bdf8; }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <canvas id="gl-canvas" width="1280" height="720"></canvas>
+    <div id="diag"><b>GREY ZONE 2.5D HD THREE.JS INSTANCED</b><div id="diag-body">Initializing...</div></div>
+  </div>
+  <script type="module">
+    import { createInitialState, getElevation } from './src/core/state.js';
+    import { MapEngine, isoToScreen } from './src/core/map.js';
+    import { UnitManager } from './src/core/units.js';
+    import { AIController } from './src/core/ai.js';
+    import { UNIT_LIST } from './src/core/config.js';
+    import { damageTracker } from './src/view/damageModel.js';
+    import { Three25DRenderer, encodeDamageMask } from './src/view/three25dRenderer.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const enableVfx = params.get('vfx') === '1';
+    const enableFog = params.get('fog') === '1';
+    const nightFactor = Number(params.get('night') || 0);
+
+    const canvas = document.getElementById('gl-canvas');
+    const diagEl = document.getElementById('diag-body');
+
+    let renderer = new Three25DRenderer(canvas, {
+      width: 1280,
+      height: 720,
+      zoom: 1.32,
+      enableVfx,
+      enableFog,
+      seed: 20261121
+    });
+    if (nightFactor > 0) renderer.setNightFactor(nightFactor);
+
+    let state = null;
+    let simTicks = 0;
+    let customMasks = new Map();
+
+    function buildBattleState(scenarioId = 'kyiv_highway_2022', seed = 20261121) {
+      damageTracker.reset();
+      customMasks = new Map();
+      state = createInitialState({
+        scenarioId,
+        weather: 'clear',
+        aiDifficulty: 'hard',
+        rngSeed: seed
+      });
+      MapEngine.generateMap(state);
+      const pool = UnitManager.generateCommanderPool(state, 3);
+      UnitManager.spawnScenarioForces(state, null, {
+        commander: pool[0],
+        attachments: { k9_dog: 1, thermal_optics: 1, trench_ew: 1 }
+      });
+      if (enableFog) {
+        MapEngine.updateFog(state);
+      }
+      renderer.centerOnState(state);
+      if (renderer.vfx) renderer.vfx.resetSeed(seed);
+      simTicks = 0;
+    }
+
+    function stepDeterministic(ticks = 60, dt = 1 / 60) {
+      for (let i = 0; i < ticks; i++) {
+        simTicks++;
+        if (simTicks === 15 || simTicks === 35) {
+          const team = simTicks === 15 ? 'player' : 'enemy';
+          UnitManager.startTeamTurn(state, team);
+          const res = AIController.runAiTurnSync(state, team);
+          for (const act of res.actions || []) {
+            if (act.type === 'attack' && act.targetUid) {
+              const target = state.units.find((u) => u.uid === act.targetUid);
+              const attacker = state.units.find((u) => u.uid === act.attackerUid);
+              if (target) {
+                damageTracker.recordHit({
+                  attacker,
+                  target,
+                  fromX: attacker?.x ?? target.x - 1,
+                  fromY: attacker?.y ?? target.y,
+                  toX: target.x,
+                  toY: target.y,
+                  warhead: act.warhead || 'kinetic',
+                  damage: act.damage || 35,
+                  killed: target.hp <= 0
+                });
+                if (renderer.vfx) {
+                  const tPos = isoToScreen(target.x, target.y, getElevation(state, target.x, target.y));
+                  renderer.vfx.spawnArmorSparks(tPos.x, tPos.y - 10, target.hp <= 0);
+                  if (attacker) {
+                    const aPos = isoToScreen(attacker.x, attacker.y, getElevation(state, attacker.x, attacker.y));
+                    renderer.vfx.spawnMuzzleFlash(aPos.x, aPos.y - 10, tPos.x - aPos.x, tPos.y - aPos.y);
+                  }
+                }
+              }
+            }
+          }
+          if (enableFog) MapEngine.updateFog(state);
+        }
+
+        // Trigger deterministic showcase combat bursts in Phase 8 mode
+        if (renderer.vfx && (simTicks === 24 || simTicks === 48 || simTicks === 68)) {
+          const pUnit = state.units.find((u) => u.team === 'player' && u.hp > 0);
+          if (pUnit) {
+            const pPos = isoToScreen(pUnit.x, pUnit.y, getElevation(state, pUnit.x, pUnit.y));
+            renderer.vfx.spawnMuzzleFlash(pPos.x + 12, pPos.y - 12, 1, -0.3);
+            renderer.vfx.spawnArmorSparks(pPos.x + 48, pPos.y - 14, simTicks === 68);
+            renderer.vfx.spawnTrackDust(pPos.x - 10, pPos.y + 4);
+            if (simTicks === 68) renderer.vfx.spawnShockwaveRing(pPos.x + 48, pPos.y - 14, 1.15);
+          }
+        }
+
+        if (renderer.vfx) renderer.stepVfx(dt);
+      }
+
+      const sorted = [...state.units].sort((a, b) => a.uid - b.uid);
+      if (sorted[0]) state.selectedUnitId = sorted[0].uid;
+      if (sorted[1]) {
+        customMasks.set(sorted[1].uid, encodeDamageMask({ hull: 2, turret: 1, engine: 2, optics: 1, tracks: 1 }));
+      }
+      if (sorted[2]) {
+        customMasks.set(sorted[2].uid, encodeDamageMask({ hull: 1, turret: 2, engine: 1, optics: 2, tracks: 2 }));
+      }
+
+      renderer.syncFromState(state, { damageOverrides: customMasks, maskHiddenEnemies: enableFog });
+      if (renderer.vfx) {
+        // Step 1 extra tick after engine-smoke registration so black smoke plumes are visible
+        renderer.stepVfx(dt);
+      }
+      renderer.render(simTicks * dt);
+
+      const d = renderer.getDiagnostics();
+      diagEl.textContent = `DrawCalls: ${d.drawCalls} (vs ${d.unbatchedBaselineCalls} unbatched, ${d.batchReductionFactor}x) | Units: ${d.unitInstances} | Terrain: ${d.terrainInstances} | VFX: ${d.activeVfxSystems} | Samplers: ${d.activeFragmentSamplers}/${d.samplerContractLimit - 1} | Tick: ${simTicks}`;
+      return d;
+    }
+
+    // Phase 10 Soak: 200+ units × 1000 deterministic combat ticks
+    function runSoak1000Ticks(targetUnits = 216, ticks = 1000) {
+      buildBattleState('kyiv_highway_2022', 20261121);
+      const playableTypes = UNIT_LIST.filter((u) => !u.staticObj).map((u) => u.id);
+      let nextUid = 1000;
+      while (state.units.length < targetUnits) {
+        const idx = state.units.length;
+        const typeId = playableTypes[idx % playableTypes.length];
+        const x = idx % state.width;
+        const y = Math.floor(idx / state.width) % state.height;
+        const isBlue = idx % 2 === 0;
+        const u = {
+          uid: nextUid++,
+          id: nextUid,
+          typeId,
+          team: isBlue ? 'player' : 'enemy',
+          faction: isBlue ? 'blue' : 'red',
+          x,
+          y,
+          hp: 120,
+          maxHp: 120,
+          ap: 4,
+          maxAp: 4,
+          xp: 0,
+          status: 'combat_ready'
+        };
+        state.units.push(u);
+        if (idx % 5 === 0) {
+          customMasks.set(u.uid, encodeDamageMask({ hull: 1, turret: idx % 3, engine: (idx % 4 === 0) ? 2 : 0, optics: 1, tracks: 1 }));
+        }
+      }
+      MapEngine.updateFog(state);
+
+      const t0 = performance.now();
+      for (let t = 1; t <= ticks; t++) {
+        if (t % 25 === 0 && renderer.vfx) {
+          const u = state.units[t % state.units.length];
+          const pos = isoToScreen(u.x, u.y, getElevation(state, u.x, u.y));
+          renderer.vfx.spawnMuzzleFlash(pos.x, pos.y - 8, 1, 0);
+          renderer.vfx.spawnArmorSparks(pos.x + 12, pos.y - 10, t % 100 === 0);
+          if (t % 100 === 0) renderer.vfx.spawnShockwaveRing(pos.x, pos.y - 8, 1.0);
+          u.hp = Math.max(10, u.hp - 5);
+        }
+        if (t % 10 === 0 || t === ticks) {
+          renderer.syncFromState(state, { damageOverrides: customMasks, maskHiddenEnemies: false });
+        }
+        renderer.stepVfx(1 / 60);
+        if (t % 20 === 0 || t === ticks) {
+          renderer.render(t / 60);
+        }
+      }
+      const elapsedMs = Math.round(performance.now() - t0);
+      return {
+        ...renderer.getDiagnostics(),
+        ticks,
+        elapsedMs
+      };
+    }
+
+    // Phase 10 Reload Cycle: dispose() old renderer -> rebuild fresh battle preset -> verify 0 leaked GPU resources
+    function runReloadCycle(cycleIndex) {
+      // 1. Dispose active battle renderer cleanly and inspect WebGL info.memory immediately
+      renderer.dispose();
+      const afterDisposeGeometries = renderer.renderer.info.memory.geometries;
+      const afterDisposeTextures = renderer.renderer.info.memory.textures;
+
+      // 2. Recreate fresh renderer with a fresh canvas context (Army Builder -> new scenario preset -> Battle)
+      const scenarios = ['kyiv_highway_2022', 'bakhmut', 'avdiivka', 'dnipro', 'mariupol'];
+      const scenarioId = scenarios[cycleIndex % scenarios.length];
+      renderer = new Three25DRenderer(canvas, {
+        width: 1280,
+        height: 720,
+        zoom: 1.32,
+        enableVfx: true,
+        enableFog: true,
+        seed: 20261121 + cycleIndex * 17
+      });
+      buildBattleState(scenarioId, 20261121 + cycleIndex * 17);
+      const d = stepDeterministic(30, 1 / 60);
+      return {
+        scenarioId,
+        afterDisposeGeometries,
+        afterDisposeTextures,
+        activeGeometries: d.gpuGeometries,
+        activeTextures: d.gpuTextures,
+        drawCalls: d.drawCalls,
+        samplers: d.activeFragmentSamplers
+      };
+    }
+
+    buildBattleState('kyiv_highway_2022', 20261121);
+    stepDeterministic(1, 1 / 60);
+
+    window.__SZ_25D__ = {
+      ready: true,
+      initScenario(scenarioId = 'kyiv_highway_2022', seed = 20261121) {
+        buildBattleState(scenarioId, seed);
+        return renderer.getDiagnostics();
+      },
+      step(ticks = 60, dt = 1 / 60) {
+        return stepDeterministic(ticks, dt);
+      },
+      setFlir(on) {
+        renderer.setFlir(on);
+        renderer.render(simTicks * (1 / 60));
+        return renderer.getDiagnostics();
+      },
+      setNight(factor) {
+        renderer.setNightFactor(factor);
+        renderer.render(simTicks * (1 / 60));
+        return renderer.getDiagnostics();
+      },
+      runSoak1000Ticks,
+      runReloadCycle,
+      getDiagnostics() {
+        return {
+          ...renderer.getDiagnostics(),
+          simTicks,
+          aliveUnits: state.units.filter((u) => u.hp > 0).length,
+          totalUnits: state.units.length,
+          rngSeed: state.rngSeed
+        };
+      }
+    };
+  </script>
+</body>
+</html>

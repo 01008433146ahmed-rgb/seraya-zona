@@ -16,9 +16,9 @@
 //   - Instant skip/cancel on Space, Escape, Click, or Return to Menu
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES } from '../core/config.js?v=223p';
-import { getTile, getElevation, isInBounds } from '../core/state.js?v=223p';
-import { t } from '../i18n.js?v=223p';
+import { UNIT_TYPES } from '../core/config.js?v=223q';
+import { getTile, getElevation, isInBounds } from '../core/state.js?v=223q';
+import { t } from '../i18n.js?v=223q';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -26,7 +26,7 @@ import {
   lerp,
   tileToWorld3D,
   computeFrontCameraPose
-} from './engine3d/math3d.js?v=223p';
+} from './engine3d/math3d.js?v=223q';
 
 export const FLYOVER_FINAL_HOLD_SEC = 1.4;
 export const FLYOVER_CAMPAIGN_TOTAL_SEC = 13.9;
