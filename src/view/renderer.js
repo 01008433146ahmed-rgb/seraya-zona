@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js';
+} from '../core/config.js?v=223w';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js';
+} from '../core/state.js?v=223w';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js';
-import { CombatSystem } from '../core/combat.js';
-import { t } from '../i18n.js';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js';
-import { hdAtlas } from './hdAssets.js';
-import { webglStrikeEngine } from './webglStrikeEngine.js';
-import { Renderer3D } from './engine3d/renderer3d.js';
+} from '../core/map.js?v=223w';
+import { CombatSystem } from '../core/combat.js?v=223w';
+import { t } from '../i18n.js?v=223w';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223w';
+import { hdAtlas } from './hdAssets.js?v=223w';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223w';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223w';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js';
-import { impactCutaway } from './impactCutaway.js';
-import { soundEngine } from './sound.js';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+} from './damageModel.js?v=223w';
+import { impactCutaway } from './impactCutaway.js?v=223w';
+import { soundEngine } from './sound.js?v=223w';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223w';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223w';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
