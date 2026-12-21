@@ -2253,37 +2253,235 @@ export class Renderer3D {
    * Register a live pre-strike snapshot of an enemy unit BEFORE core damage removes it,
    * guaranteeing the live 3D enemy model stays visible until the exact millisecond of detonation!
    */
-  startSmoothOverviewGlide(toX, toY, toZ, toDist = null, toPitch = null, durationMs = 540, toYaw = null) {
-    if (!this.camera) return false;
-    const fx = Number.isFinite(this.camera.targetX) ? this.camera.targetX : toX;
-    const fz = Number.isFinite(this.camera.targetZ) ? this.camera.targetZ : toZ;
-    const distM = Math.hypot(toX - fx, toZ - fz);
-    const adaptiveDur = distM > 16 ? Math.max(durationMs || 540, 590) : (durationMs || 540);
-    let fromYaw = Number.isFinite(this.camera.yaw) ? this.camera.yaw : 0;
-    let deltaYaw = 0;
-    if (Number.isFinite(toYaw)) {
-      deltaYaw = toYaw - fromYaw;
-      while (deltaYaw > Math.PI) deltaYaw -= Math.PI * 2;
-      while (deltaYaw < -Math.PI) deltaYaw += Math.PI * 2;
+  _ensureOvSpring() {
+    if (!this._ovSpring) {
+      this._overviewAnchorPos = [0, 0, 0];
+      this._scratchOvOptTarget = [0, 0, 0];
+      this._scratchOvOptAnchor = [0, 0, 0];
+      this._scratchOvMarchVis = [0, 0, 0, 0, 0];
+      this._ovSpring = {
+        active: false,
+        ax: 0, ay: 0, az: 0,
+        vx: 0, vy: 0, vz: 0,
+        goalAx: 0, goalAy: 0, goalAz: 0,
+        screenUpBias: 0.092,
+        dist: 22.4, vDist: 0, goalDist: 22.4,
+        pitch: 0.72, vPitch: 0, goalPitch: 0.72,
+        yaw: 0, vYaw: 0, goalYaw: 0,
+        followUnitId: -1,
+        lastAppliedGoalX: NaN,
+        lastAppliedGoalZ: NaN,
+        lastAppliedGoalDist: NaN,
+        lastAppliedGoalPitch: NaN,
+        lastAppliedGoalYaw: NaN
+      };
     }
-    this._ovSmoothGlide = {
-      active: true,
-      elapsedMs: 0,
-      durationMs: clamp(adaptiveDur, 360, 680),
-      fromX: fx,
-      fromY: Number.isFinite(this.camera.targetY) ? this.camera.targetY : toY,
-      fromZ: fz,
-      toX,
-      toY,
-      toZ,
-      fromDist: Number.isFinite(this.camera.distance) ? this.camera.distance : null,
-      toDist: Number.isFinite(toDist) ? toDist : null,
-      fromPitch: Number.isFinite(this.camera.pitch) ? this.camera.pitch : null,
-      toPitch: Number.isFinite(toPitch) ? toPitch : null,
-      fromYaw: Number.isFinite(toYaw) ? fromYaw : null,
-      toYaw: Number.isFinite(toYaw) ? (fromYaw + deltaYaw) : null
-    };
+    return this._ovSpring;
+  }
+
+  _computeOverviewOpticalShift(dist, pitch, screenUpBias = 0.092) {
+    const fovDeg = this.camera?.fovDeg || 42;
+    const tanHalf = Math.tan((fovDeg * 0.5) * (Math.PI / 180));
+    const sinP = Math.max(0.35, Math.sin(pitch));
+    const cosP = Math.cos(pitch);
+    const b = Number.isFinite(screenUpBias) ? screenUpBias : 0.092;
+    const denom = Math.max(0.18, sinP - b * tanHalf * cosP);
+    return (b * tanHalf * dist) / denom;
+  }
+
+  _computeOverviewOpticalTarget(ax, ay, az, dist, pitch, yaw, screenUpBias, out3) {
+    const s = this._computeOverviewOpticalShift(dist, pitch, screenUpBias);
+    out3[0] = ax + Math.sin(yaw) * s;
+    out3[1] = ay;
+    out3[2] = az + Math.cos(yaw) * s;
+    return out3;
+  }
+
+  _computeOverviewAnchorFromTarget(tx, ty, tz, dist, pitch, yaw, screenUpBias, out3) {
+    const s = this._computeOverviewOpticalShift(dist, pitch, screenUpBias);
+    out3[0] = tx - Math.sin(yaw) * s;
+    out3[1] = ty;
+    out3[2] = tz - Math.cos(yaw) * s;
+    return out3;
+  }
+
+  _syncOverviewAnchorFromCurrentCamera(snapImmediate = true) {
+    const cam = this.camera;
+    if (!cam) return;
+    const sp = this._ensureOvSpring();
+    const gDist = Number.isFinite(cam.goalDistance) ? cam.goalDistance : (cam.distance || 22.4);
+    const gPitch = Number.isFinite(cam.goalPitch) ? cam.goalPitch : (cam.pitch || 0.72);
+    const gYaw = Number.isFinite(cam.goalYaw) ? cam.goalYaw : (cam.yaw || 0);
+    const gx = Number.isFinite(cam.goalX) ? cam.goalX : (cam.targetX || 0);
+    const gy = Number.isFinite(cam.goalY) ? cam.goalY : (cam.targetY || 0);
+    const gz = Number.isFinite(cam.goalZ) ? cam.goalZ : (cam.targetZ || 0);
+    const aGoal = this._computeOverviewAnchorFromTarget(gx, gy, gz, gDist, gPitch, gYaw, sp.screenUpBias, this._scratchOvOptAnchor);
+    sp.goalAx = aGoal[0];
+    sp.goalAy = aGoal[1];
+    sp.goalAz = aGoal[2];
+    sp.goalDist = gDist;
+    sp.goalPitch = gPitch;
+    let dYaw = gYaw - sp.yaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+    sp.goalYaw = sp.active ? (sp.yaw + dYaw) : gYaw;
+    if (snapImmediate || !sp.active) {
+      const cDist = Number.isFinite(cam.distance) ? cam.distance : gDist;
+      const cPitch = Number.isFinite(cam.pitch) ? cam.pitch : gPitch;
+      const cYaw = Number.isFinite(cam.yaw) ? cam.yaw : gYaw;
+      const cx = Number.isFinite(cam.targetX) ? cam.targetX : gx;
+      const cy = Number.isFinite(cam.targetY) ? cam.targetY : gy;
+      const cz = Number.isFinite(cam.targetZ) ? cam.targetZ : gz;
+      const aCur = this._computeOverviewAnchorFromTarget(cx, cy, cz, cDist, cPitch, cYaw, sp.screenUpBias, this._scratchOvOptAnchor);
+      sp.ax = aCur[0];
+      sp.ay = aCur[1];
+      sp.az = aCur[2];
+      sp.vx = 0; sp.vy = 0; sp.vz = 0;
+      sp.dist = cDist; sp.vDist = 0;
+      sp.pitch = cPitch; sp.vPitch = 0;
+      sp.yaw = cYaw; sp.vYaw = 0;
+      let dYaw2 = gYaw - sp.yaw;
+      while (dYaw2 > Math.PI) dYaw2 -= Math.PI * 2;
+      while (dYaw2 < -Math.PI) dYaw2 += Math.PI * 2;
+      sp.goalYaw = sp.yaw + dYaw2;
+      this._overviewAnchorPos[0] = sp.ax;
+      this._overviewAnchorPos[1] = sp.ay;
+      this._overviewAnchorPos[2] = sp.az;
+    }
+    sp.active = true;
+    sp.lastAppliedGoalX = cam.goalX;
+    sp.lastAppliedGoalZ = cam.goalZ;
+    sp.lastAppliedGoalDist = cam.goalDistance;
+    sp.lastAppliedGoalPitch = cam.goalPitch;
+    sp.lastAppliedGoalYaw = cam.goalYaw;
+  }
+
+  setOverviewOpticalAnchor(ax, ay, az, opts = null) {
+    const cam = this.camera;
+    if (!cam || !Number.isFinite(ax) || !Number.isFinite(az)) return false;
+    const sp = this._ensureOvSpring();
+    if (!sp.active) this._syncOverviewAnchorFromCurrentCamera(true);
+    this.cancelSmoothOverviewGlide();
+    const immediate = Boolean(opts?.immediate);
+    const bias = Number.isFinite(opts?.screenUpBias) ? opts.screenUpBias : 0.092;
+    sp.screenUpBias = bias;
+    sp.goalAx = ax;
+    sp.goalAy = Number.isFinite(ay) ? ay : sp.goalAy;
+    sp.goalAz = az;
+    if (opts && 'followUnitId' in opts) {
+      sp.followUnitId = opts.followUnitId != null ? opts.followUnitId : -1;
+    }
+    if (Number.isFinite(opts?.dist)) {
+      sp.goalDist = opts.dist;
+      cam.userCameraDistance = opts.dist;
+    }
+    if (Number.isFinite(opts?.pitch)) {
+      sp.goalPitch = opts.pitch;
+    }
+    if (Number.isFinite(opts?.yaw)) {
+      if (immediate) {
+        sp.yaw = opts.yaw;
+        sp.goalYaw = opts.yaw;
+        sp.vYaw = 0;
+      } else {
+        let dYaw = opts.yaw - sp.yaw;
+        while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+        while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+        sp.goalYaw = sp.yaw + dYaw;
+      }
+    }
+    const tgt = this._computeOverviewOpticalTarget(
+      sp.goalAx, sp.goalAy, sp.goalAz, sp.goalDist, sp.goalPitch, sp.goalYaw, sp.screenUpBias, this._scratchOvOptTarget
+    );
+    cam.goalX = tgt[0];
+    cam.goalY = tgt[1];
+    cam.goalZ = tgt[2];
+    cam.goalDistance = sp.goalDist;
+    cam.goalPitch = sp.goalPitch;
+    cam.goalYaw = sp.goalYaw;
+    if (immediate) {
+      sp.ax = sp.goalAx;
+      sp.ay = sp.goalAy;
+      sp.az = sp.goalAz;
+      sp.vx = 0; sp.vy = 0; sp.vz = 0;
+      sp.dist = sp.goalDist; sp.vDist = 0;
+      sp.pitch = sp.goalPitch; sp.vPitch = 0;
+      sp.yaw = sp.goalYaw; sp.vYaw = 0;
+      this._overviewAnchorPos[0] = sp.ax;
+      this._overviewAnchorPos[1] = sp.ay;
+      this._overviewAnchorPos[2] = sp.az;
+      cam.targetX = tgt[0];
+      cam.targetY = tgt[1];
+      cam.targetZ = tgt[2];
+      cam.distance = sp.dist;
+      cam.pitch = sp.pitch;
+      cam.yaw = sp.yaw;
+      cam.velX = 0; cam.velY = 0; cam.velZ = 0;
+      cam.velDist = 0; cam.velPitch = 0; cam.velYaw = 0;
+      cam.update(0, this.viewW || 1920, this.viewH || 1080);
+    }
+    sp.active = true;
+    sp.lastAppliedGoalX = cam.goalX;
+    sp.lastAppliedGoalZ = cam.goalZ;
+    sp.lastAppliedGoalDist = cam.goalDistance;
+    sp.lastAppliedGoalPitch = cam.goalPitch;
+    sp.lastAppliedGoalYaw = cam.goalYaw;
     return true;
+  }
+
+  stepOverviewCardinal(stepDir = 1, state = this._lastState, lockToUnit = null) {
+    const cam = this.camera;
+    if (!cam || this.isSquadCamActive()) return false;
+    const sp = this._ensureOvSpring();
+    if (!sp.active) this._syncOverviewAnchorFromCurrentCamera(true);
+    this.cancelSmoothOverviewGlide();
+    const step = Number(stepDir) < 0 ? -1 : 1;
+    const qStep = Math.PI * 0.5;
+    const curQ = Math.round(sp.goalYaw / qStep);
+    const nextGoalYaw = (curQ + step) * qStep;
+    sp.goalYaw = nextGoalYaw;
+    // Stage 2.23m Node 2.2: Rotate Overview STRICTLY around true world optical anchor `_overviewAnchorPos`!
+    if (lockToUnit && lockToUnit.alive && lockToUnit.team === 'player' && !this._overviewManualPanned) {
+      const S = TILE_WORLD_SIZE;
+      const uDef = UNIT_TYPES[lockToUnit.typeId];
+      const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+      const uElev = (state && isInBounds(state, lockToUnit.x, lockToUnit.y)) ? (getElevation(state, lockToUnit.x, lockToUnit.y) || 0) : 0;
+      sp.goalAx = (lockToUnit.x + 0.5) * S;
+      sp.goalAy = uElev * 0.55 + centerH;
+      sp.goalAz = (lockToUnit.y + 0.5) * S;
+      sp.followUnitId = lockToUnit.uid;
+    }
+    const tgt = this._computeOverviewOpticalTarget(
+      sp.goalAx, sp.goalAy, sp.goalAz, sp.goalDist, sp.goalPitch, sp.goalYaw, sp.screenUpBias, this._scratchOvOptTarget
+    );
+    cam.goalX = tgt[0];
+    cam.goalY = tgt[1];
+    cam.goalZ = tgt[2];
+    cam.goalYaw = sp.goalYaw;
+    sp.lastAppliedGoalX = cam.goalX;
+    sp.lastAppliedGoalZ = cam.goalZ;
+    sp.lastAppliedGoalDist = cam.goalDistance;
+    sp.lastAppliedGoalPitch = cam.goalPitch;
+    sp.lastAppliedGoalYaw = cam.goalYaw;
+    return true;
+  }
+
+  startSmoothOverviewGlide(toX, toY, toZ, toDist = null, toPitch = null, durationMs = 540, toYaw = null) {
+    void durationMs;
+    if (!this.camera) return false;
+    const sp = this._ensureOvSpring();
+    if (!sp.active) this._syncOverviewAnchorFromCurrentCamera(true);
+    const gDist = Number.isFinite(toDist) ? toDist : sp.goalDist;
+    const gPitch = Number.isFinite(toPitch) ? toPitch : sp.goalPitch;
+    const gYaw = Number.isFinite(toYaw) ? toYaw : sp.goalYaw;
+    const anc = this._computeOverviewAnchorFromTarget(toX, toY, toZ, gDist, gPitch, gYaw, sp.screenUpBias, this._scratchOvOptAnchor);
+    return this.setOverviewOpticalAnchor(anc[0], anc[1], anc[2], {
+      immediate: false,
+      dist: Number.isFinite(toDist) ? toDist : undefined,
+      pitch: Number.isFinite(toPitch) ? toPitch : undefined,
+      yaw: Number.isFinite(toYaw) ? toYaw : undefined,
+      screenUpBias: sp.screenUpBias
+    });
   }
 
   /**
@@ -2392,9 +2590,12 @@ export class Renderer3D {
     if (!unit) return res;
     // Stage 2.23f Node 1.3: Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam
     // (when called without `out` by 2D badge projection) so no floating badge lingers on empty asphalt!
-    if (!out && this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(unit.uid)) {
-      res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
-      return res;
+    if (!out && this._squadCam && this._squadCam.phase !== 'exiting') {
+      const fadeA = this._squadVehAlphaMap?.has?.(unit.uid) ? this._squadVehAlphaMap.get(unit.uid) : 1.0;
+      if (fadeA < 0.65 || (this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(unit.uid))) {
+        res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
+        return res;
+      }
     }
     const m = this._unitMarches?.get(unit.uid);
     if (m && Number.isFinite(m.curWx) && Number.isFinite(m.curWz)) {
@@ -5717,13 +5918,14 @@ export class Renderer3D {
     return false;
   }
 
-  _markSquadOrbitBlockingBuildings(state, u, eyeX, eyeZ, ax, az) {
+  _markSquadOrbitBlockingBuildings(state, u, eyeX, eyeZ, ax, az, dtSec = 0.016, altEyeX = NaN, altEyeZ = NaN) {
     if (!state || !u || !this._squadOrbitCutKeys) return;
     if (!this._squadNearCameraFullCullKeys) this._squadNearCameraFullCullKeys = new Set();
     if (!this._prevSquadCutKeys) this._prevSquadCutKeys = new Set();
     if (!this._prevSquadFullCullKeys) this._prevSquadFullCullKeys = new Set();
     if (!this._squadHiddenRearUnitIds) this._squadHiddenRearUnitIds = new Set();
     if (!this._squadHiddenRearWreckTiles) this._squadHiddenRearWreckTiles = new Set();
+    if (!this._squadVehAlphaMap) this._squadVehAlphaMap = new Map();
     const prevCutKeys = this._prevSquadCutKeys;
     const prevFullKeys = this._prevSquadFullCullKeys;
     this._squadNearCameraFullCullKeys.clear();
@@ -5735,10 +5937,14 @@ export class Renderer3D {
     const grid = state.grid;
     if (!grid) return;
     const obsKeys = this._squadObstacleCutKeys;
-    const curYawCut = Number.isFinite(this._squadCam?.curForwardYaw) ? this._squadCam.curForwardYaw : 0;
+    const scCut = this._squadCam;
+    const curYawCut = Number.isFinite(scCut?.curForwardYaw) ? scCut.curForwardYaw : 0;
+    const tgtYawCut = Number.isFinite(scCut?.freeYaw) ? scCut.freeYaw : curYawCut;
     const fwdCutX = Math.cos(curYawCut);
     const fwdCutZ = -Math.sin(curYawCut);
-    const addOccluderAt = (wx, wz, allowOwnObs = false) => {
+
+    const addObstacleAt = (wx, wz, allowOwnObs = false) => {
+      if (!obsKeys) return;
       const gx = Math.floor(wx / S);
       const gy = Math.floor(wz / S);
       if (gx < 0 || gx >= w || gy < 0 || gy >= h) return;
@@ -5746,15 +5952,7 @@ export class Renderer3D {
       const tile = grid[gy]?.[gx];
       if (!tile) return;
       const t = tile.type;
-      if (!isOwnTile && (t === 'building' || t === 'urban_block')) {
-        // Stage 2.18b Node 1.2: NEVER slice front target buildings ahead of the squad along +forward(userYaw)!
-        const bCx = (gx + 0.5) * S;
-        const bCz = (gy + 0.5) * S;
-        const relFwd = (bCx - ax) * fwdCutX + (bCz - az) * fwdCutZ;
-        if (relFwd > 0.48) return;
-        this._squadOrbitCutKeys.add(gx * 1024 + gy);
-      } else if (
-        obsKeys &&
+      if (
         (!isOwnTile || allowOwnObs) &&
         (t === 'ruins' || t === 'barricade' || t === 'bunker' || Boolean(tile.hasBarricade))
       ) {
@@ -5766,7 +5964,6 @@ export class Renderer3D {
       }
     };
 
-    // 1. Sample along the camera -> active squad visibility cone/ray (12 stations, 0 GC!)
     const rdx = eyeX - ax;
     const rdz = eyeZ - az;
     const rLen = Math.hypot(rdx, rdz);
@@ -5778,67 +5975,73 @@ export class Renderer3D {
       const sx = ax + rdx * f;
       const sz = az + rdz * f;
       const allowOwn = f >= 0.45;
-      addOccluderAt(sx, sz, allowOwn);
+      addObstacleAt(sx, sz, allowOwn);
       const latR = lerp(0.22, 0.44, f);
-      addOccluderAt(sx + perpX * latR, sz + perpZ * latR, allowOwn);
-      addOccluderAt(sx - perpX * latR, sz - perpZ * latR, allowOwn);
+      addObstacleAt(sx + perpX * latR, sz + perpZ * latR, allowOwn);
+      addObstacleAt(sx - perpX * latR, sz - perpZ * latR, allowOwn);
     }
 
-    // 2. Stage 2.18b Node 1.2: Local Rear-Hemisphere Near-Camera Building Cutaway (<= 1.45 m from camEye behind squad plane)
-    // Slices rear brick facades immediately on the current frame so turning sideways in a 1-tile corridor has 0 rear-wall occlusion,
-    // while keeping front target buildings (> +0.48 m ahead of squad) 100% full-height & clickable!
-    const ep = 0.52;
-    const ed = ep * 0.74;
-    addOccluderAt(eyeX + ep, eyeZ, true);
-    addOccluderAt(eyeX - ep, eyeZ, true);
-    addOccluderAt(eyeX, eyeZ + ep, true);
-    addOccluderAt(eyeX, eyeZ - ep, true);
-    addOccluderAt(eyeX + ed, eyeZ + ed, true);
-    addOccluderAt(eyeX + ed, eyeZ - ed, true);
-    addOccluderAt(eyeX - ed, eyeZ + ed, true);
-    addOccluderAt(eyeX - ed, eyeZ - ed, true);
+    // Stage 2.23m Node 3.1: Instant Proactive Auto-Cutaway in SquadCam (playable + near `isOutskirts` buildings):
+    // Any cuttable building whose AABB is <= 1.75m from `eye`, from the active rotation arc `eye_now -> eye_targetYaw`,
+    // or intersecting the sight capsule `eye -> squadCenter` receives `bRec.currentCut = 1.0` IMMEDIATELY in the same frame
+    // before draw (`0` wall-clip frames!), restoring smoothly (~180ms) only after completely exiting `> 2.05m`.
     if (Array.isArray(this._buildings) && this._buildings.length > 0) {
-      // Pre-collect active revealed enemy ambush tiles so we NEVER slice an active ambush facade below 1st floor!
-      if (!this._scratchAmbushTileKeys) this._scratchAmbushTileKeys = new Set();
-      this._scratchAmbushTileKeys.clear();
-      const sUnitsAmb = state?.units;
-      if (Array.isArray(sUnitsAmb)) {
-        for (let ai = 0; ai < sUnitsAmb.length; ai++) {
-          const au = sUnitsAmb[ai];
-          if (!au || !au.alive || au.team === 'player') continue;
-          const tAmb = state.grid?.[au.y]?.[au.x];
-          if (tAmb && (tAmb.type === 'building' || tAmb.type === 'urban_block')) {
-            this._scratchAmbushTileKeys.add(au.x * 1024 + au.y);
-          }
+      let dArcYaw = tgtYawCut - curYawCut;
+      while (dArcYaw > Math.PI) dArcYaw -= Math.PI * 2;
+      while (dArcYaw < -Math.PI) dArcYaw += Math.PI * 2;
+      const hasActiveTurnArc = Math.abs(dArcYaw) > 0.015 && rLen > 0.25;
+      const arcPtsX = this._scratchSqArcPtsX || (this._scratchSqArcPtsX = new Float32Array(5));
+      const arcPtsZ = this._scratchSqArcPtsZ || (this._scratchSqArcPtsZ = new Float32Array(5));
+      let arcPtsCount = 0;
+      if (hasActiveTurnArc) {
+        for (let ai = 1; ai <= 4; ai++) {
+          const yA = curYawCut + dArcYaw * (ai / 4);
+          arcPtsX[arcPtsCount] = ax - Math.cos(yA) * rLen;
+          arcPtsZ[arcPtsCount] = az + Math.sin(yA) * rLen;
+          arcPtsCount++;
         }
       }
-      // Stage 2.23e Node 2.3: Expand rear-building cutaway capsule from eye to (target - 0.85m)
-      // with transverse half-width 1.78m (in [1.65..1.90m]) so rear walls/corners NEVER block the lens,
-      // while buildings BEYOND the squad across the street remain intact without manual [B]!
-      const capLen = Math.max(0.15, rLen - 0.85);
-      const capEndX = eyeX - rdx * invLen * capLen;
-      const capEndZ = eyeZ - rdz * invLen * capLen;
+      if (Number.isFinite(altEyeX) && Number.isFinite(altEyeZ) && Math.hypot(altEyeX - eyeX, altEyeZ - eyeZ) > 0.02 && arcPtsCount < 5) {
+        arcPtsX[arcPtsCount] = altEyeX;
+        arcPtsZ[arcPtsCount] = altEyeZ;
+        arcPtsCount++;
+      }
+
       for (let bi = 0; bi < this._buildings.length; bi++) {
         const bNear = this._buildings[bi];
-        if (!bNear || (bNear.gx === u.x && bNear.gy === u.y)) continue;
-        if (Math.abs(bNear.wx - eyeX) > 9.5 && Math.abs(bNear.wx - ax) > 8.5) continue;
-        if (Math.abs(bNear.wz - eyeZ) > 9.5 && Math.abs(bNear.wz - az) > 8.5) continue;
+        if (!bNear) continue;
+        if ((bNear.fullHeight || 0) <= BUILDING_CUTAWAY_HEIGHT + 0.15) continue;
         const bNearKey = bNear.gx * 1024 + bNear.gy;
-        const relFwdB = (bNear.wx - ax) * fwdCutX + (bNear.wz - az) * fwdCutZ;
-        const onSightRay = this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, ax, az, 0.34);
-        const inRearSightCapsule = (relFwdB <= 0.45) && this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, capEndX, capEndZ, 1.78);
-        const distToEye = this._pointDistToBuildingXZ(bNear, eyeX, eyeZ);
+        if (bNear.gx === u.x && bNear.gy === u.y) {
+          this._squadOrbitCutKeys.add(bNearKey);
+          bNear.wantCut = true;
+          bNear.currentCut = 1.0;
+          bNear.currentHeight = BUILDING_CUTAWAY_HEIGHT;
+          continue;
+        }
+        if (Math.abs(bNear.wx - eyeX) > 12.0 && Math.abs(bNear.wx - ax) > 10.5) continue;
+        if (Math.abs(bNear.wz - eyeZ) > 12.0 && Math.abs(bNear.wz - az) > 10.5) continue;
+
+        let minDistToLensOrArc = this._pointDistToBuildingXZ(bNear, eyeX, eyeZ);
+        for (let ai = 0; ai < arcPtsCount; ai++) {
+          const dA = this._pointDistToBuildingXZ(bNear, arcPtsX[ai], arcPtsZ[ai]);
+          if (dA < minDistToLensOrArc) minDistToLensOrArc = dA;
+        }
+        const hitsSightCapsule = this._segmentHitsBuildingXZ(bNear, eyeX, eyeZ, ax, az, 0.50);
         const wasCut = prevCutKeys.has(bNearKey);
         const wasFull = prevFullKeys.has(bNearKey);
-        const enterRearCut = onSightRay || inRearSightCapsule || (relFwdB <= 0.45 && distToEye <= 2.70);
-        const stayRearCut = wasCut && (onSightRay || inRearSightCapsule || (relFwdB <= 0.85 && distToEye <= 3.15));
-        if (enterRearCut || stayRearCut) {
+
+        const enterProactiveCut = (minDistToLensOrArc <= 1.75) || hitsSightCapsule;
+        const stayProactiveCut = wasCut && ((minDistToLensOrArc <= 2.05) || hitsSightCapsule);
+        if (enterProactiveCut || stayProactiveCut) {
           this._squadOrbitCutKeys.add(bNearKey);
-          const enterFull = onSightRay || inRearSightCapsule || (relFwdB <= 0.45 && distToEye <= 2.70);
-          const stayFull = wasFull && (onSightRay || inRearSightCapsule || (relFwdB <= 0.85 && distToEye <= 3.15));
-          if (enterFull || stayFull) {
+          if (minDistToLensOrArc <= 1.75 || (wasFull && minDistToLensOrArc <= 2.05) || hitsSightCapsule) {
             this._squadNearCameraFullCullKeys.add(bNearKey);
           }
+          // Instant same-frame cutaway before draw -> strictly 0 frames of brick wall clipping!
+          bNear.wantCut = true;
+          bNear.currentCut = 1.0;
+          bNear.currentHeight = BUILDING_CUTAWAY_HEIGHT;
         }
       }
     }
@@ -5847,15 +6050,29 @@ export class Renderer3D {
     prevFullKeys.clear();
     for (const kF of this._squadNearCameraFullCullKeys) prevFullKeys.add(kF);
 
-    // Stage 2.23e Node 2.2: Hide ONLY rear-corridor vehicles/wrecks behind an infantry squad (eye -> target corridor or <= 1.75m from eye),
-    // NEVER hiding any vehicle IN FRONT of the squad in the forward look sector!
+    // Stage 2.23m Node 3.2: Smooth 2-Pass Vehicle Alpha Dissolution `vehAlpha in [0.0 .. 1.0]` (`0` boolean pop!)
+    // - `targetVehAlpha` blends smoothly via wide `smoothstep`: `0.0` when `dist <= 2.30m` or blocking central sight cone onto fighters,
+    //   `1.0` when `dist >= 3.80m` and angle `>= 34 deg` from sight axis (or vehicle stands beyond fighters in forward view).
+    // - `currentVehAlpha` smooths over time (`1 - exp(-dt * 8.5)`, ~260-320ms, `maxSingleFrameVehicleAlphaJump <= 0.14 <= 0.16`).
     const isInfantryCut = Boolean(
       u &&
       !this._isUavSquadCamUnit(u) &&
       (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor')
     );
+    const smoothstep01 = (e0, e1, val) => {
+      const t = clamp((val - e0) / Math.max(1e-5, e1 - e0), 0, 1);
+      return t * t * (3 - 2 * t);
+    };
     if (isInfantryCut && rLen > 0.25) {
-      const lenSqVeh = rLen * rLen;
+      const sightDirX = (ax - eyeX) * invLen;
+      const sightDirZ = (az - eyeZ) * invLen;
+      const firstInitForUnit = scCut && scCut._vehAlphaInitUid !== u.uid;
+      if (scCut && firstInitForUnit) {
+        scCut._vehAlphaInitUid = u.uid;
+        this._squadVehAlphaMap.clear();
+      }
+      const effVehDt = clamp(Number.isFinite(dtSec) && dtSec > 0 ? dtSec : 0.016, 0.001, 0.033);
+      const alphaBlendK = 1.0 - Math.exp(-effVehDt * 8.5);
       const unitsCut = state.units;
       if (Array.isArray(unitsCut)) {
         for (let ui = 0; ui < unitsCut.length; ui++) {
@@ -5868,26 +6085,44 @@ export class Renderer3D {
             vu.typeId === 'tnk' || vu.typeId === 'apc' || vu.typeId === 'ifv' ||
             vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa' || vu.typeId === 'supply_truck'
           );
-          if (!isVeh) continue;
-          const vwx = (vu.x + 0.5) * S;
-          const vwz = (vu.y + 0.5) * S;
-          const relFwdV = (vwx - ax) * fwdCutX + (vwz - az) * fwdCutZ;
-          if (relFwdV > 0.25) continue; // Strictly keep vehicles IN FRONT of the squad visible!
-          const dEyeSq = (vwx - eyeX) * (vwx - eyeX) + (vwz - eyeZ) * (vwz - eyeZ);
-          const projT = ((vwx - ax) * rdx + (vwz - az) * rdz) / lenSqVeh;
-          let inRearCorridor = dEyeSq <= 1.75 * 1.75;
-          if (!inRearCorridor && projT >= 0.08 && projT <= 1.15) {
-            const ct = clamp(projT, 0, 1);
-            const cx = ax + rdx * ct;
-            const cz = az + rdz * ct;
-            const dRaySq = (vwx - cx) * (vwx - cx) + (vwz - cz) * (vwz - cz);
-            if (dRaySq <= 1.30 * 1.30) inRearCorridor = true;
+          if (!isVeh) {
+            if (this._squadVehAlphaMap.has(vu.uid)) this._squadVehAlphaMap.delete(vu.uid);
+            continue;
           }
-          if (inRearCorridor) {
+          const vPos = this.getUnitVisualWorldPos(state, vu, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
+          const vwx = Number.isFinite(vPos[0]) && vPos[0] < 1e5 ? vPos[0] : ((vu.x + 0.5) * S);
+          const vwz = Number.isFinite(vPos[2]) && vPos[2] < 1e5 ? vPos[2] : ((vu.y + 0.5) * S);
+          const vxE = vwx - eyeX;
+          const vzE = vwz - eyeZ;
+          const dCenter = Math.hypot(vxE, vzE);
+          const dHull = Math.max(0.0, dCenter - 0.32);
+          const alphaDist = smoothstep01(2.30, 3.80, dHull);
+
+          const projSight = vxE * sightDirX + vzE * sightDirZ;
+          const cosSight = clamp(projSight / Math.max(0.15, dCenter), -1.0, 1.0);
+          const angDeg = Math.acos(cosSight) * (180.0 / Math.PI);
+          const alongForeground = 1.0 - smoothstep01(rLen - 0.10, rLen + 0.80, projSight);
+          const coneClear = smoothstep01(12.0, 34.0, angDeg);
+          const alphaCone = 1.0 - alongForeground * (1.0 - coneClear);
+
+          const targetVehAlpha = clamp(Math.min(alphaDist, alphaCone), 0.0, 1.0);
+          let curVehAlpha;
+          if (firstInitForUnit || !this._squadVehAlphaMap.has(vu.uid)) {
+            curVehAlpha = targetVehAlpha;
+          } else {
+            const prevA = this._squadVehAlphaMap.get(vu.uid);
+            const rawDelta = (targetVehAlpha - prevA) * alphaBlendK;
+            const stepDelta = clamp(rawDelta, -0.14, 0.14);
+            curVehAlpha = clamp(prevA + stepDelta, 0.0, 1.0);
+            if (Math.abs(targetVehAlpha - curVehAlpha) < 0.004) curVehAlpha = targetVehAlpha;
+          }
+          this._squadVehAlphaMap.set(vu.uid, curVehAlpha);
+          if (curVehAlpha <= 0.02) {
             this._squadHiddenRearUnitIds.add(vu.uid);
           }
         }
       }
+      const lenSqVeh = rLen * rLen;
       const pWrecksCut = state.wrecks;
       if (Array.isArray(pWrecksCut)) {
         for (let wi = 0; wi < pWrecksCut.length; wi++) {
@@ -5936,6 +6171,8 @@ export class Renderer3D {
           }
         }
       }
+    } else if (this._squadVehAlphaMap && this._squadVehAlphaMap.size > 0) {
+      this._squadVehAlphaMap.clear();
     }
 
     // 3. Detect concrete blocks / curbside barriers / vehicle wrecks / streetlamp poles intersecting the camera->squad ray!
@@ -6702,53 +6939,29 @@ export class Renderer3D {
           : (3.55 + zoomOff * 1.50)));
     // Stage 2.21 Node 3.1: NEVER shorten backDist by rear building collision (rear buildings within 2.70m are full-culled!)
     // so ALL 4 live soldiers remain completely inside frame above the bottom HUD across all 360 deg angles!
-    let friendlyArmorAheadLift = 0;
-    if (isInfantryClass && Array.isArray(state?.units)) {
-      const aheadGx = Math.round(u.x + fwdX);
-      const aheadGy = Math.round(u.y + fwdZ);
-      for (let ui = 0; ui < state.units.length; ui++) {
-        const fu = state.units[ui];
-        if (!fu || !fu.alive || fu.team !== u.team || fu.uid === u.uid) continue;
-        if (fu.typeId !== 'tnk' && fu.typeId !== 'apc' && fu.typeId !== 'ifv') continue;
-        if (fu.x === aheadGx && fu.y === aheadGy) {
-          friendlyArmorAheadLift = 0.58;
-          break;
-        }
-        const fdx = (fu.x - u.x), fdz = (fu.y - u.y);
-        const fdist = Math.hypot(fdx, fdz);
-        if (fdist >= 0.7 && fdist <= 1.55) {
-          const dotFwd = (fdx * fwdX + fdz * fwdZ) / fdist;
-          if (dotFwd >= 0.65) {
-            friendlyArmorAheadLift = 0.58;
-            break;
-          }
-        }
-      }
-    }
-    this._lastFriendlyArmorAheadLift = friendlyArmorAheadLift;
-    const defaultBackDist = openDefaultBack + (friendlyArmorAheadLift > 0 ? 0.42 : 0);
+    // Stage 2.23m Node 3.1 & 3.2: Pure rigid circular orbit of constant height & radius around `(ux, uz)`!
+    // - ZERO lateral/longitudinal AABB wall/pole/vehicle pushing (`xNorm === 0.500` across all 360° even in 1-tile narrow alleys!)
+    // - ZERO `_smoothRearLift` and ZERO `friendlyArmorAheadLift` vertical bobbing (`maxEyeYDeltaDuring360OrbitM <= 0.02m`!)
+    const friendlyArmorAheadLift = 0;
+    this._lastFriendlyArmorAheadLift = 0;
+    const defaultBackDist = openDefaultBack;
     const backDist = defaultBackDist;
     const pullT = 0;
+    const shoulderRight = 0.0;
 
-    // Measure right-side wall clearance at camera station so constant-sign right shoulder stays smooth
-    const rightClearAtBack = rayHitWallDistXZ(ux - fwdX * backDist, uz - fwdZ * backDist, rightX, rightZ, 1.6);
-    const shoulderRight = isArmor
-      ? Math.min(clamp(rightClearAtBack - 0.36, 0.0, 0.22), 0.22)
-      : (isInfantryClass
-        ? Math.min(clamp(rightClearAtBack - 0.32, 0.0, 0.30), 0.30)
-        : Math.min(clamp(rightClearAtBack - 0.34, 0.0, 0.24), 0.24));
     const squadMinEyeY = groundTy + (isArmor ? 2.18 : 1.58);
-    let squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isInfantryClass ? (2.42 + friendlyArmorAheadLift) : 2.52));
+    const squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isInfantryClass ? 2.42 : 2.52));
     const baseCamHeight = isArmor
-      ? (lerp(isHeavyArmor ? 2.52 : 2.42, 2.48, pullT) + zoomOff * 0.20)
+      ? ((isHeavyArmor ? 2.52 : 2.42) + zoomOff * 0.20)
       : (isInfantryClass
-        ? (lerp(isGarrisonTile ? 1.98 : 1.94, 1.88, pullT) + friendlyArmorAheadLift + zoomOff * (isPolygonMap ? 0.06 : 0.18) + pitchCamBoost)
+        ? ((isGarrisonTile ? 1.98 : 1.94) + zoomOff * (isPolygonMap ? 0.06 : 0.18) + pitchCamBoost)
         : (2.06 + zoomOff * 0.22));
     const wantEyeY = baseRefY + baseCamHeight;
     let finalEyeY = clamp(wantEyeY, squadMinEyeY, squadMaxEyeY);
+    if (this._squadCam) this._squadCam._smoothRearLift = 0;
 
-    let wantEyeX = ux - fwdX * backDist + rightX * shoulderRight;
-    let wantEyeZ = uz - fwdZ * backDist + rightZ * shoulderRight;
+    const wantEyeX = ux - fwdX * backDist;
+    const wantEyeZ = uz - fwdZ * backDist;
 
     const clampRayToMap = (ax0, az0, wx0, wz0) => {
       let tMax = 1.0;
@@ -6759,304 +6972,39 @@ export class Renderer3D {
       if (wz0 < mapMinZ && dz < -1e-4) tMax = Math.min(tMax, (mapMinZ - az0) / dz);
       if (wz0 > mapMaxZ && dz > 1e-4) tMax = Math.min(tMax, (mapMaxZ - az0) / dz);
       if (hasPo2Fence) {
-        return clamp(tMax, 0.12, 1.0);
+        return clamp(tMax, 0.22, 1.0);
       }
       const minFrac = clamp(MIN_BACK_DIST / Math.max(MIN_BACK_DIST, Math.hypot(dx, dz)), 0.35, 1.0);
       return clamp(tMax, minFrac, 1.0);
     };
 
     const mapFrac = clampRayToMap(ux, uz, wantEyeX, wantEyeZ);
-    const isRearFenceMortar = Boolean(hasPo2Fence && isMortarCrew && mapFrac < 0.50);
-    if (isRearFenceMortar) {
-      const crouchK = clamp((mapFrac - 0.30) / 0.20, 0, 1);
-      finalEyeY = lerp(groundTy + 1.58, finalEyeY, crouchK);
-    }
-    let clampedWantX = ux + (wantEyeX - ux) * mapFrac;
-    let clampedWantZ = uz + (wantEyeZ - uz) * mapFrac;
-    let appliedLatSlideX = 0;
-    let appliedLatSlideZ = 0;
-    if (hasPo2Fence) {
-      // When PO-2 fence compresses backDist behind a rear-row vehicle/crew (e.g. y=13 mortar / UAV / EW),
-      // slide camera AND look target laterally in unison along the inner fence margin so hull never clips AND view yaw never kicks!
-      if (mapFrac < 0.62) {
-        const slideK = (0.62 - mapFrac) / 0.62;
-        const sideRoomPlus = Math.hypot(
-          clamp(ux + rightX * 1.25, mapMinX, mapMaxX) - ux,
-          clamp(uz + rightZ * 1.25, mapMinZ, mapMaxZ) - uz
-        );
-        const sideRoomMinus = Math.hypot(
-          clamp(ux - rightX * 1.25, mapMinX, mapMaxX) - ux,
-          clamp(uz - rightZ * 1.25, mapMinZ, mapMaxZ) - uz
-        );
-        let sideSign = sideRoomPlus >= 0.75 ? 1 : -1;
-        if (sideRoomPlus >= 0.75 && sideRoomMinus >= 0.75) {
-          // Pick whichever lateral slide direction stays further away from nearby poles & outskirts tree trunks
-          const minPoleDistAt = (sgn) => {
-            const tx = ux + rightX * 0.52 * sgn;
-            const tz = uz + rightZ * 0.52 * sgn;
-            let best = 99;
-            if (Array.isArray(this._streetPoles)) {
-              for (let i = 0; i < this._streetPoles.length; i++) {
-                const p = this._streetPoles[i];
-                if (p) best = Math.min(best, Math.hypot(p.px - tx, p.pz - tz));
-              }
-            }
-            if (Array.isArray(this._outskirtsTreeTrunks)) {
-              for (let i = 0; i < this._outskirtsTreeTrunks.length; i++) {
-                const tr = this._outskirtsTreeTrunks[i];
-                if (tr) best = Math.min(best, Math.hypot(tr.px - tx, tr.pz - tz));
-              }
-            }
-            return best;
-          };
-          sideSign = minPoleDistAt(-1) > minPoleDistAt(1) + 0.05 ? -1 : 1;
-        }
-        const latBase = (isArmor || u.typeId === 'supply_truck' || u.typeId === 'ew')
-          ? 1.02
-          : (isMortarCrew ? 0.54 : 0.58);
-        if (isMortarCrew && sideRoomPlus >= 0.50 && sideRoomMinus >= 0.50) {
-          // Slide opposite to any nearby pole/trunk so camera->mortar sightline has wide angular separation from trunk
-          let sumPoleDx = 0;
-          if (Array.isArray(this._outskirtsTreeTrunks)) {
-            for (let i = 0; i < this._outskirtsTreeTrunks.length; i++) {
-              const tr = this._outskirtsTreeTrunks[i];
-              if (tr && Math.hypot(tr.px - ux, tr.pz - uz) < 0.85) {
-                sumPoleDx += (tr.px - ux) * rightX + (tr.pz - uz) * rightZ;
-              }
-            }
-          }
-          if (Math.abs(sumPoleDx) > 0.02) {
-            sideSign = sumPoleDx < 0 ? 1 : -1;
-          }
-        }
-        const latSlide = latBase * slideK * sideSign;
-        const preSlideX = clampedWantX;
-        const preSlideZ = clampedWantZ;
-        clampedWantX = clamp(clampedWantX + rightX * latSlide, mapMinX, mapMaxX);
-        clampedWantZ = clamp(clampedWantZ + rightZ * latSlide, mapMinZ, mapMaxZ);
-        appliedLatSlideX = clampedWantX - preSlideX;
-        appliedLatSlideZ = clampedWantZ - preSlideZ;
-      } else {
-        clampedWantX = clamp(clampedWantX, mapMinX, mapMaxX);
-        clampedWantZ = clamp(clampedWantZ, mapMinZ, mapMaxZ);
-      }
-    }
-    let vehAvoidShifted = false;
-    let vehLookAheadMode = 0;
-    if (!isPolygonMap) {
-      const mEyeBuf = this._scratchMortarEyeBuf || (this._scratchMortarEyeBuf = [0, 0, 0]);
-      mEyeBuf[0] = clampedWantX;
-      mEyeBuf[1] = finalEyeY;
-      mEyeBuf[2] = clampedWantZ;
-      if (isMortarCrew) {
-        this._pushEyeOutsideBuildingAABBs(state, mEyeBuf, 0.44, true, false);
-      }
-      const beforePoleX = mEyeBuf[0];
-      const beforePoleZ = mEyeBuf[2];
-      if (inNarrowAlleyCell) {
-        // Inside a 1-tile corridor, _markSquadOrbitBlockingBuildings already hides poles on sightline via obsKeys -> 0 discrete pole shifts!
-        mEyeBuf[0] = clampedWantX;
-        mEyeBuf[2] = clampedWantZ;
-      } else {
-        this._pushEyeOutsidePolesAndObstaclesXZ(
-          mEyeBuf,
-          rightX,
-          rightZ,
-          hasPo2Fence ? mapMinX : NaN,
-          hasPo2Fence ? mapMaxX : NaN,
-          hasPo2Fence ? mapMinZ : NaN,
-          hasPo2Fence ? mapMaxZ : NaN
-        );
-      }
-      // Stage 2.12a Node 3.2 + Stage 2.18b Node 1: Gentle parallel lateral pole nudge (<= 0.24m, zero wide arc jump during 360° corridor rotation!)
-      const deflectSightlinePole = (px, pz, clearM) => {
-        if (pullT > 0.25) return; // In pulled-in corridors, _markSquadOrbitBlockingBuildings already hides poles via obsKeys (0 lateral jumps!)
-        const evalPoleClear = (cx0, cz0) => {
-          const dLens = Math.hypot(px - cx0, pz - cz0) - 0.08;
-          const rdx = ux - cx0;
-          const rdz = uz - cz0;
-          const rLenSq = rdx * rdx + rdz * rdz;
-          if (rLenSq <= 0.04) return dLens;
-          const tR = ((px - cx0) * rdx + (pz - cz0) * rdz) / rLenSq;
-          if (tR < -0.06 || tR > 0.98) return dLens;
-          const tc = clamp(tR, 0, 1);
-          const dRay = Math.hypot(px - (cx0 + rdx * tc), pz - (cz0 + rdz * tc));
-          return Math.min(dLens, dRay);
-        };
-        const baseClear = evalPoleClear(mEyeBuf[0], mEyeBuf[2]);
-        if (baseClear >= clearM) return;
-        const lat = (px - mEyeBuf[0]) * rightX + (pz - mEyeBuf[2]) * rightZ;
-        const prefDir = lat >= 0 ? -1 : 1;
-        let bestX = mEyeBuf[0];
-        let bestZ = mEyeBuf[2];
-        let bestClear = baseClear;
-        for (let di = 0; di < 2; di++) {
-          const dir = di === 0 ? prefDir : -prefDir;
-          for (let si = 1; si <= 4; si++) {
-            const slideM = si * 0.06 * dir;
-            let cx0 = mEyeBuf[0] + rightX * slideM;
-            let cz0 = mEyeBuf[2] + rightZ * slideM;
-            if (hasPo2Fence) {
-              cx0 = clamp(cx0, mapMinX, mapMaxX);
-              cz0 = clamp(cz0, mapMinZ, mapMaxZ);
-            }
-            const cVal = evalPoleClear(cx0, cz0);
-            if (cVal > bestClear) {
-              bestClear = cVal;
-              bestX = cx0;
-              bestZ = cz0;
-            }
-            if (cVal >= clearM) {
-              mEyeBuf[0] = cx0;
-              mEyeBuf[2] = cz0;
-              return;
-            }
-          }
-        }
-        mEyeBuf[0] = bestX;
-        mEyeBuf[2] = bestZ;
-      };
-      if (!inNarrowAlleyCell) {
-        for (let pass = 0; pass < 2; pass++) {
-          if (Array.isArray(this._streetPoles)) {
-            for (let pi = 0; pi < this._streetPoles.length; pi++) {
-              const p = this._streetPoles[pi];
-              if (p) deflectSightlinePole(p.px, p.pz, 0.42);
-            }
-          }
-          if (Array.isArray(this._outskirtsTreeTrunks)) {
-            const trunkClearM = isRearFenceMortar ? 0.54 : 0.42;
-            for (let ti = 0; ti < this._outskirtsTreeTrunks.length; ti++) {
-              const tr = this._outskirtsTreeTrunks[ti];
-              if (tr) deflectSightlinePole(tr.px, tr.pz, trunkClearM);
-            }
-          }
-          if (Array.isArray(this._streetLamps)) {
-            for (let li = 0; li < this._streetLamps.length; li++) {
-              const lp = this._streetLamps[li];
-              if (lp && lp.kind !== 'barrel') deflectSightlinePole(lp.x, lp.z, 0.39);
-            }
-          }
-        }
-      }
-      appliedLatSlideX += (mEyeBuf[0] - beforePoleX);
-      appliedLatSlideZ += (mEyeBuf[2] - beforePoleZ);
-      clampedWantX = hasPo2Fence ? clamp(mEyeBuf[0], mapMinX, mapMaxX) : mEyeBuf[0];
-      clampedWantZ = hasPo2Fence ? clamp(mEyeBuf[2], mapMinZ, mapMaxZ) : mEyeBuf[2];
-      // Stage 2.23e Node 2.2: NEVER push infantry SquadCam forward into soldiers' backs when adjacent to ТНК/БТР/wrecks!
-      // Instead, keep full horizontal framing distance (>= 2.65m), smoothly elevate eye.y (+0.55..0.95m with smooth
-      // angular blend so Q/E rotation has 0 jump), and hide ONLY the rear-corridor occluding vehicle mesh via
-      // `_squadHiddenRearUnitIds` / `_squadHiddenRearWreckTiles` (never affecting vehicles IN FRONT of the squad!).
-      vehLookAheadMode = 0;
-      let rearArmorBlockFactor = 0;
-      if (isInfantryClass) {
-        const segX = clampedWantX - ux;
-        const segZ = clampedWantZ - uz;
-        const segLenSq = segX * segX + segZ * segZ;
-        const smoothstep01 = (x) => {
-          const t = clamp(x, 0, 1);
-          return t * t * (3 - 2 * t);
-        };
-        const evalRearVehBlock = (vwx, vwz) => {
-          const relFwdV = (vwx - ux) * fwdX + (vwz - uz) * fwdZ;
-          // Continuous smoothstep angular weight (zero hard cutoff at relFwdV = 0.25 -> 0 vertical jitter on Q/E!)
-          const angWeight = smoothstep01((0.45 - relFwdV) / 1.15);
-          if (angWeight <= 1e-4) return 0;
-          const dEyeV = Math.hypot(vwx - clampedWantX, vwz - clampedWantZ);
-          let dRayV = 99;
-          if (segLenSq > 0.04) {
-            const projT = ((vwx - ux) * segX + (vwz - uz) * segZ) / segLenSq;
-            if (projT >= 0.05 && projT <= 1.15) {
-              const ct = clamp(projT, 0, 1);
-              dRayV = Math.hypot(vwx - (ux + segX * ct), vwz - (uz + segZ * ct));
-            }
-          }
-          const eyeProx = smoothstep01((2.15 - dEyeV) / 1.05);
-          const rayProx = smoothstep01((1.65 - dRayV) / 0.90);
-          return Math.max(eyeProx, rayProx) * angWeight;
-        };
-        const allUnitsVeh = state.units;
-        if (Array.isArray(allUnitsVeh)) {
-          for (let vi = 0; vi < allUnitsVeh.length; vi++) {
-            const vu = allUnitsVeh[vi];
-            if (!vu || !vu.alive || vu.uid === u.uid || vu.embarkedInId != null) continue;
-            const vDef = UNIT_TYPES[vu.typeId];
-            const isVehHull = Boolean(
-              vDef?.chassis === 'tracked' ||
-              vDef?.chassis === 'wheeled' ||
-              vu.typeId === 'tnk' || vu.typeId === 'apc' || vu.typeId === 'ifv' ||
-              vu.typeId === 'mrl' || vu.typeId === 'art' || vu.typeId === 'aa' || vu.typeId === 'supply_truck'
-            );
-            if (!isVehHull) continue;
-            const blk = evalRearVehBlock((vu.x + 0.5) * S_POSE, (vu.y + 0.5) * S_POSE);
-            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
-          }
-        }
-        const pWrecksVeh = state.wrecks;
-        if (Array.isArray(pWrecksVeh)) {
-          for (let wi = 0; wi < pWrecksVeh.length; wi++) {
-            const wr = pWrecksVeh[wi];
-            if (!wr) continue;
-            const blk = evalRearVehBlock((wr.x + 0.5) * S_POSE, (wr.y + 0.5) * S_POSE);
-            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
-          }
-        }
-        const bWrecksVeh = this._burntWrecks;
-        if (Array.isArray(bWrecksVeh)) {
-          for (let wi = 0; wi < bWrecksVeh.length; wi++) {
-            const wr = bWrecksVeh[wi];
-            if (!wr) continue;
-            const blk = evalRearVehBlock((wr.x + 0.5) * S_POSE, (wr.y + 0.5) * S_POSE);
-            if (blk > rearArmorBlockFactor) rearArmorBlockFactor = blk;
-          }
-        }
-        const wantRearLift = rearArmorBlockFactor > 0.001
-          ? lerp(0.55, 0.90, rearArmorBlockFactor) * rearArmorBlockFactor
-          : 0;
-        const scRef = this._squadCam;
-        let rearLift = wantRearLift;
-        if (scRef) {
-          const prevLift = Number.isFinite(scRef._smoothRearLift) ? scRef._smoothRearLift : wantRearLift;
-          rearLift = prevLift + (wantRearLift - prevLift) * 0.22;
-          if (Math.abs(wantRearLift - rearLift) < 0.004) rearLift = wantRearLift;
-          scRef._smoothRearLift = rearLift;
-        }
-        if (rearLift > 0.001) {
-          squadMaxEyeY = Math.max(squadMaxEyeY, groundTy + 2.42 + Math.max(friendlyArmorAheadLift, rearLift));
-          finalEyeY += rearLift;
-        }
-      }
-      const vehTel = this._lastSquadCamVehAvoidTelemetry || (this._lastSquadCamVehAvoidTelemetry = {
-        vehAvoidShifted: false,
-        minHullClearM: 99,
-        minBarrelClearM: 99,
-        losBlocked: false,
-        barrelConeBlocked: false,
-        screenBoxBlocked: false,
-        friendlyTankOrBarrelBlocksSquad: false,
-        squadScreenXRatio: 0.5,
-        squadScreenYRatio: 0.68
-      });
-      vehTel.vehAvoidShifted = false;
-      vehTel.minHullClearM = 99;
-      vehTel.minBarrelClearM = 99;
-      vehTel.losBlocked = false;
-      vehTel.barrelConeBlocked = false;
-      vehTel.screenBoxBlocked = false;
-      vehTel.friendlyTankOrBarrelBlocksSquad = false;
-      vehTel.squadScreenXRatio = 0.5;
-      vehTel.squadScreenYRatio = 0.68;
-      if (!isArmor && !isInfantryClass) {
-        finalEyeY = this._computeUnitMeshClearanceY(state, clampedWantX, clampedWantZ, finalEyeY, u.uid, squadMaxEyeY);
-      }
-      if (isRearFenceMortar) {
-        const crouchK = clamp((mapFrac - 0.30) / 0.20, 0, 1);
-        finalEyeY = Math.min(finalEyeY, lerp(groundTy + 1.58, finalEyeY, crouchK));
-      }
-      finalEyeY = clamp(finalEyeY, squadMinEyeY, squadMaxEyeY);
-    }
+    const clampedWantX = ux + (wantEyeX - ux) * mapFrac;
+    const clampedWantZ = uz + (wantEyeZ - uz) * mapFrac;
+    const vehAvoidShifted = false;
 
-    // Probe whether any wall/building/barrier/pole sits on the eye->squad ray (triggers Wall Cutaway)
+    const vehTel = this._lastSquadCamVehAvoidTelemetry || (this._lastSquadCamVehAvoidTelemetry = {
+      vehAvoidShifted: false,
+      minHullClearM: 99,
+      minBarrelClearM: 99,
+      losBlocked: false,
+      barrelConeBlocked: false,
+      screenBoxBlocked: false,
+      friendlyTankOrBarrelBlocksSquad: false,
+      squadScreenXRatio: 0.5,
+      squadScreenYRatio: 0.68
+    });
+    vehTel.vehAvoidShifted = false;
+    vehTel.minHullClearM = 99;
+    vehTel.minBarrelClearM = 99;
+    vehTel.losBlocked = false;
+    vehTel.barrelConeBlocked = false;
+    vehTel.screenBoxBlocked = false;
+    vehTel.friendlyTankOrBarrelBlocksSquad = false;
+    vehTel.squadScreenXRatio = 0.5;
+    vehTel.squadScreenYRatio = 0.68;
+    finalEyeY = clamp(finalEyeY, squadMinEyeY, squadMaxEyeY);
+
     let wallOnRay = false;
     for (let si = 2; si <= 10; si++) {
       const f = si / 10;
@@ -7073,88 +7021,31 @@ export class Renderer3D {
     chosen.y = finalEyeY;
     chosen.z = clampedWantZ;
     chosen.frac = clamp(backDist / Math.max(0.5, defaultBackDist), 0.2, 1.0);
-    chosen.hit = wallOnRay || pullT > 0.05;
-    chosen.mode = (wallOnRay || pullT > 0.05) ? 'corridor_pullin' : 'clear';
+    chosen.hit = wallOnRay;
+    chosen.mode = wallOnRay ? 'corridor_pullin' : 'clear';
     chosen.azDeg = 0;
     chosen.roofCeilingY = squadMaxEyeY;
-    chosen.vehAvoidShifted = vehAvoidShifted;
+    chosen.vehAvoidShifted = false;
 
     outEye[0] = clampedWantX;
     outEye[1] = finalEyeY;
     outEye[2] = clampedWantZ;
 
-    // Stage 2.18b Node 1: Forward horizon lookAt strictly aligned to userYaw `(fwdX, fwdZ)` (<= 2° error in corridors!)
-    // - Armor commander panorama looks straight forward over turret roof & gun barrel (`tankOwnTurretBlocksCenterAim === false`).
-    // - Infantry subtle right-shoulder framing projects fighters cleanly in lower-left third while target facade ahead is 100% open.
-    const baseLookFwd = isInfantryClass
-      ? (friendlyArmorAheadLift > 0 ? 1.75 : lerp(2.15, 1.80, pullT))
-      : (isArmor ? lerp(3.85, 2.75, pullT) : 3.45);
-    const lookFwd = hasPo2Fence
-      ? (mapFrac < 0.95 && isInfantryClass
-          ? Math.max(0.85, baseLookFwd * mapFrac * 0.78)
-          : Math.max(isInfantryClass ? (isRearFenceMortar ? 2.70 : lerp(1.75, 1.65, pullT)) : lerp(2.85, 2.65, pullT), baseLookFwd * Math.max(0.76, mapFrac)))
+    // Pure collinear forward lookAt along `(fwdX, fwdZ)` through `(ux, uz)` -> exact `xNorm = 0.5000` on all 360° angles!
+    const baseLookFwd = isInfantryClass ? 2.15 : (isArmor ? 3.85 : 3.45);
+    const lookFwd = hasPo2Fence && mapFrac < 0.95 && isInfantryClass
+      ? Math.max(1.15, baseLookFwd * Math.max(0.76, mapFrac))
       : baseLookFwd;
-    const lookH = isRearFenceMortar
-      ? -0.26
-      : (isArmor
-          ? lerp(0.96, 0.88, pullT)
-          : (isInfantryClass ? (friendlyArmorAheadLift > 0 ? 0.36 : 0.50) : 0.96));
-    let lookX;
-    let lookZ;
-    if (isMortarCrew && hasPo2Fence) {
-      const eyeLatFromUnit = (clampedWantX - ux) * rightX + (clampedWantZ - uz) * rightZ;
-      const eyeBackFromUnit = Math.max(0.45, -((clampedWantX - ux) * fwdX + (clampedWantZ - uz) * fwdZ));
-      const pivotK = isRearFenceMortar
-        ? clamp((lookFwd / eyeBackFromUnit) * 0.78, 0.95, 3.85)
-        : clamp((lookFwd / eyeBackFromUnit) * 0.46, 0.0, 1.45);
-      const lookLat = -eyeLatFromUnit * pivotK;
-      lookX = ux + fwdX * lookFwd + rightX * lookLat;
-      lookZ = uz + fwdZ * lookFwd + rightZ * lookLat;
-    } else if (vehAvoidShifted && isInfantryClass) {
-      const toUnitX = ux - clampedWantX;
-      const toUnitZ = uz - clampedWantZ;
-      const toUnitLen = Math.hypot(toUnitX, toUnitZ) || 1;
-      const isInLaneClose = vehLookAheadMode === 4;
-      const isCloseShoulder = vehLookAheadMode >= 3;
-      const isSideOrFront = vehLookAheadMode >= 2;
-      const wUnit = isInLaneClose ? 0.68 : (isCloseShoulder ? 0.86 : (isSideOrFront ? 0.80 : 0.68));
-      const wFwd = 1.0 - wUnit;
-      const aimDirX = (toUnitX / toUnitLen) * wUnit + fwdX * wFwd;
-      const aimDirZ = (toUnitZ / toUnitLen) * wUnit + fwdZ * wFwd;
-      const aimLen = Math.hypot(aimDirX, aimDirZ) || 1;
-      const effLookD = isInLaneClose ? 2.45 : (isCloseShoulder ? 2.95 : (isSideOrFront ? 3.25 : 3.65));
-      lookX = ux + (aimDirX / aimLen) * effLookD;
-      lookZ = uz + (aimDirZ / aimLen) * effLookD;
-    } else if (isArmor) {
-      // Exact 0.00° view-azimuth alignment along userYaw from pulled-in commander eye!
-      lookX = clampedWantX + fwdX * (backDist + lookFwd);
-      lookZ = clampedWantZ + fwdZ * (backDist + lookFwd);
-    } else {
-      lookX = ux + fwdX * lookFwd + rightX * (shoulderRight * 0.86) + appliedLatSlideX;
-      lookZ = uz + fwdZ * lookFwd + rightZ * (shoulderRight * 0.86) + appliedLatSlideZ;
-    }
-    const lookY = isRearFenceMortar
-      ? (groundTy + lookH)
-      : (vehAvoidShifted && isInfantryClass
-        ? (groundTy + (vehLookAheadMode === 4 ? 0.46 : 0.54))
-        : clamp(groundTy + lookH, groundTy + 0.36, groundTy + 1.40));
-
-    if (!isPolygonMap && !vehAvoidShifted && !inNarrowAlleyCell && pullT < 0.08 && !(this._squadCam && (this._squadCam._directOrbitStepFrames || 0) > 0)) {
-      const poleBuf = this._scratchPoleSolveBuf;
-      if (this._solveSquadCamPoleCapsuleXZ(
-        state, clampedWantX, finalEyeY, clampedWantZ, lookX, lookZ,
-        rightX, rightZ, mapMinX, mapMaxX, mapMinZ, mapMaxZ, hasPo2Fence, poleBuf
-      )) {
-        clampedWantX = poleBuf[0];
-        clampedWantZ = poleBuf[1];
-        lookX = poleBuf[2];
-        lookZ = poleBuf[3];
-        outEye[0] = clampedWantX;
-        outEye[2] = clampedWantZ;
-        chosen.x = clampedWantX;
-        chosen.z = clampedWantZ;
-      }
-    }
+    const lookH = isArmor ? 0.96 : (isInfantryClass ? 0.50 : 0.96);
+    const lookX = isArmor
+      ? (clampedWantX + fwdX * (backDist * mapFrac + lookFwd))
+      : (ux + fwdX * lookFwd);
+    const lookZ = isArmor
+      ? (clampedWantZ + fwdZ * (backDist * mapFrac + lookFwd))
+      : (uz + fwdZ * lookFwd);
+    const lookY = clamp(groundTy + lookH, groundTy + 0.36, groundTy + 1.40);
+    void shoulderRight;
+    void vehAvoidShifted;
 
     const actualViewYaw = Math.atan2(-(lookZ - clampedWantZ), lookX - clampedWantX);
     let yawErrRad = actualViewYaw - yaw;
@@ -9807,8 +9698,10 @@ export class Renderer3D {
     this.clearShotCameraImpulse(true);
     const step = Number(stepDir) >= 0 ? 1 : -1;
     const st = this._lastState;
-    if (st) st.hoverTile = null;
-    this._overlaySig = '';
+    if (st && st.hoverTile != null) {
+      st.hoverTile = null;
+      this._overlaySig = '';
+    }
     const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
     const isUavOrb = Boolean(activeU && this._isUavSquadCamUnit(activeU));
     if (isUavOrb) {
@@ -9919,8 +9812,10 @@ export class Renderer3D {
     if (Math.abs(dy) < 1e-5) return false;
     this.clearShotCameraImpulse(true);
     const st = this._lastState;
-    if (st) st.hoverTile = null;
-    this._overlaySig = '';
+    if (st && st.hoverTile != null) {
+      st.hoverTile = null;
+      this._overlaySig = '';
+    }
     const activeU = st?.units?.find((x) => x && x.alive && x.uid === sc.unitId) || null;
     const baseYaw = Number.isFinite(sc.freeYaw)
       ? sc.freeYaw
@@ -10031,6 +9926,7 @@ export class Renderer3D {
       this._clampBakhmutOverviewBounds(this._lastState, this.viewW || 1920, this.viewH || 1080, true);
     }
     cam.update(0, this.viewW || 1280, this.viewH || 720);
+    this._syncOverviewAnchorFromCurrentCamera(true);
     return true;
   }
 
@@ -10188,42 +10084,45 @@ export class Renderer3D {
     const sel = getSelectedUnit(state);
     let focusGx = (w - 1) * 0.5;
     let focusGy = (h - 1) * 0.5 + 1.15;
+    let centerH = 0.45;
+    let followUid = -1;
     if (sel && sel.alive && sel.team === 'player') {
-      focusGx = lerp(focusGx, sel.x, 0.58);
-      focusGy = lerp(focusGy, sel.y, 0.58);
+      // Stage 2.23m Node 2.1: Exact optical centering on starting selected squad (`ШТ-2`) from Frame 1 (`xNorm = 0.500`)!
+      focusGx = sel.x;
+      focusGy = sel.y;
+      const uDef = UNIT_TYPES[sel.typeId];
+      centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+      followUid = sel.uid;
     }
     const gxI = clamp(Math.round(focusGx), 0, w - 1);
     const gyI = clamp(Math.round(focusGy), 0, h - 1);
     const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
-    const [wx, wy, wz] = tileToWorld3D(focusGx, focusGy, elevB);
+    const ax = (focusGx + 0.5) * TILE_WORLD_SIZE;
+    const ay = elevB * 0.55 + centerH;
+    const az = (focusGy + 0.5) * TILE_WORLD_SIZE;
     cam.homeDistance = b.startDist;
     cam.homePitch = 0.72;
     cam.userCameraDistance = b.startDist;
-    cam.goalDistance = b.startDist;
-    cam.goalPitch = 0.72;
-    cam.goalYaw = 0;
-    cam.goalX = wx;
-    cam.goalY = wy * 0.4;
-    cam.goalZ = wz;
     this._overviewZoomTimerMs = 0;
     this._overviewManualPanned = false;
-    this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, Boolean(immediate));
-    if (immediate) {
-      cam.targetX = cam.goalX;
-      cam.targetY = cam.goalY;
-      cam.targetZ = cam.goalZ;
-      cam.yaw = cam.goalYaw;
-      cam.pitch = cam.goalPitch;
-      cam.distance = cam.goalDistance;
-      cam.velX = 0; cam.velY = 0; cam.velZ = 0;
-      cam.velYaw = 0; cam.velPitch = 0; cam.velDist = 0;
-      cam.update(0, this.viewW || 1920, this.viewH || 1080);
-    }
+    this.setOverviewOpticalAnchor(ax, ay, az, {
+      immediate: Boolean(immediate),
+      dist: b.startDist,
+      pitch: 0.72,
+      yaw: 0,
+      screenUpBias: 0.092,
+      followUnitId: followUid
+    });
     return true;
   }
 
   markOverviewManualPan(isManual = true) {
     this._overviewManualPanned = Boolean(isManual);
+    if (isManual) {
+      const sp = this._ensureOvSpring();
+      sp.followUnitId = -1;
+      this._syncOverviewAnchorFromCurrentCamera(false);
+    }
   }
 
   /**
@@ -10242,53 +10141,68 @@ export class Renderer3D {
     if (!cam || this.isSquadCamActive()) return false;
     const f = Number(factor) || 1;
     if (Math.abs(f - 1) < 1e-4) return false;
+    const sp = this._ensureOvSpring();
+    if (!sp.active) this._syncOverviewAnchorFromCurrentCamera(true);
     const bounds = this.getOverviewZoomBounds(state);
     const MIN_OVERVIEW_ZOOM_DIST = bounds.minDist;
     const MAX_OVERVIEW_ZOOM_DIST = bounds.maxDist;
     const prevDist = clamp(
-      Number.isFinite(cam.goalDistance) ? cam.goalDistance : (cam.distance || bounds.startDist),
+      Number.isFinite(sp.goalDist) ? sp.goalDist : (cam.goalDistance || cam.distance || bounds.startDist),
       MIN_OVERVIEW_ZOOM_DIST,
       MAX_OVERVIEW_ZOOM_DIST
     );
     const nextDist = clamp(prevDist / f, MIN_OVERVIEW_ZOOM_DIST, MAX_OVERVIEW_ZOOM_DIST);
     if (Math.abs(nextDist - prevDist) < 1e-4) return false;
 
-    cam.userCameraDistance = nextDist;
-    cam.goalDistance = nextDist;
+    let nextPitch = sp.goalPitch;
     if (state?.scenarioId === 'bakhmut') {
-      // Stage 2.23f Node 1.1: Stable tactical Overview pitch on zoom-in (never tilts into first-person!),
-      // slight top-down lift only on wide zoom-out > 22.4m.
       if (nextDist > 22.4) {
         const wideT = clamp((nextDist - 22.4) / Math.max(1.0, MAX_OVERVIEW_ZOOM_DIST - 22.4), 0, 1);
-        cam.goalPitch = lerp(0.72, 0.80, wideT);
+        nextPitch = lerp(0.72, 0.80, wideT);
       } else {
-        cam.goalPitch = 0.72;
+        nextPitch = 0.72;
       }
     } else {
       cam.setUserCameraDistance(nextDist);
       if (nextDist < 18.0) {
         const closeTopDownBoost = ((18.0 - nextDist) / 9.5) * 0.11;
-        cam.goalPitch = clamp((cam.goalPitch || 0.62) + closeTopDownBoost, 0.65, 0.88);
+        nextPitch = clamp((sp.goalPitch || 0.62) + closeTopDownBoost, 0.65, 0.88);
       }
     }
-    this._overviewZoomTimerMs = 260;
-    cam._manualInputFrames = 10;
 
-    // Stage 2.23f Node 1.1: Strictly zero lateral target shift across full minDist..maxDist zoom range!
-    // When not manually panned since selecting a unit, desiredTarget stays pinned directly on the selected unit's
-    // coordinates (no dist-dependent shrinking clamp!) -> zoomTargetLateralShiftM === 0.000m on both zoom-in & zoom-out.
-    if (state?.scenarioId === 'bakhmut') {
-      this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, false);
-    } else {
-      cam.clampGoalToBattlefield(cam.mapW, cam.mapH, this.viewW || 1920, this.viewH || 1080);
+    // Stage 2.23m Node 2.1: Strictly axial optical zoom around `_overviewAnchorPos` (`0%` zoom-to-cursor lateral shift)!
+    const sel = state ? getSelectedUnit(state) : null;
+    if (!this._overviewManualPanned && sel && sel.alive && sel.team === 'player' && sp.followUnitId === sel.uid) {
+      const uDef = UNIT_TYPES[sel.typeId];
+      const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+      const uElev = isInBounds(state, sel.x, sel.y) ? (getElevation(state, sel.x, sel.y) || 0) : 0;
+      sp.goalAx = (sel.x + 0.5) * TILE_WORLD_SIZE;
+      sp.goalAy = uElev * 0.55 + centerH;
+      sp.goalAz = (sel.y + 0.5) * TILE_WORLD_SIZE;
     }
+    sp.goalDist = nextDist;
+    sp.goalPitch = nextPitch;
+    cam.userCameraDistance = nextDist;
+    cam.goalDistance = nextDist;
+    cam.goalPitch = nextPitch;
+    const tgt = this._computeOverviewOpticalTarget(
+      sp.goalAx, sp.goalAy, sp.goalAz, sp.goalDist, sp.goalPitch, sp.goalYaw, sp.screenUpBias, this._scratchOvOptTarget
+    );
+    cam.goalX = tgt[0];
+    cam.goalY = tgt[1];
+    cam.goalZ = tgt[2];
+    sp.lastAppliedGoalX = cam.goalX;
+    sp.lastAppliedGoalZ = cam.goalZ;
+    sp.lastAppliedGoalDist = cam.goalDistance;
+    sp.lastAppliedGoalPitch = cam.goalPitch;
+    sp.lastAppliedGoalYaw = cam.goalYaw;
     return true;
   }
 
   _clampBakhmutOverviewPair(inX, inZ, _dist0, _pitch0, _yaw0, worldW, worldH, _zFenceSouth, _aspect, _tanHalfFov, _kSouthNdc, outBuf) {
-    // Stage 2.23f Node 1.1: Fixed outer safety clamp strictly outside playable map cells [-1.0 .. worldW+1.0] x [-1.0 .. worldH+1.0]
-    // with ZERO dist-dependent shrinking! Every flank/southern unit centers cleanly at |xNorm - 0.50| <= 0.02 at any zoom!
-    const pad = 1.0;
+    // Stage 2.23m Node 2.1 & 2.2: Wide 4.5m optical-offset safety margin (backed by 76m 360° outskirts)
+    // so flank & border units (`ШТ-2`, `БПЛА-2`, `МН-1`, `БТР`, `ШТ-1`) center at exact `(0.500, 0.454)` on all 4 cardinal angles!
+    const pad = 4.5;
     outBuf[0] = clamp(inX, -pad, worldW + pad);
     outBuf[1] = clamp(inZ, -pad, worldH + pad);
   }
@@ -10412,6 +10326,7 @@ export class Renderer3D {
       this._clampBakhmutOverviewBounds(this._lastState, this.viewW || 1920, this.viewH || 1080, true);
     }
     cam.update(0, this.viewW || 1280, this.viewH || 720);
+    this._syncOverviewAnchorFromCurrentCamera(true);
   }
 
   _syncDiveVignettePulse(factor) {
@@ -10651,6 +10566,7 @@ export class Renderer3D {
         this._squadObstacleCutKeys?.clear?.();
         this._squadHiddenRearUnitIds?.clear?.();
         this._squadHiddenRearWreckTiles?.clear?.();
+        this._squadVehAlphaMap?.clear?.();
         this._squadOrbitActiveCutCount = 0;
         this._squadObstacleRayHitCount = 0;
         this._squadCamOcclActive = false;
@@ -10678,6 +10594,7 @@ export class Renderer3D {
         this._squadNearCameraFullCullKeys?.clear?.();
         this._squadHiddenRearUnitIds?.clear?.();
         this._squadHiddenRearWreckTiles?.clear?.();
+        this._squadVehAlphaMap?.clear?.();
       }
       const fov = lerp(54, saved.fovDeg || 42, u);
       this.camera.applyCinematicPose(
@@ -11047,29 +10964,7 @@ export class Renderer3D {
       nextEyeX = clamp(nextEyeX, fenceMinX, fenceMaxX);
       nextEyeZ = clamp(nextEyeZ, fenceMinZ, fenceMaxZ);
     }
-    const eyeDiffersFromTargetXZ =
-      !isDirectOrbit &&
-      (Math.abs(nextEyeX - targetEyeX) > 0.002 || Math.abs(nextEyeZ - targetEyeZ) > 0.002);
-    if (eyeDiffersFromTargetXZ && state?.scenarioId !== 'bakhmut_polygon') {
-      const updEyeBuf = this._scratchMortarEyeBuf || (this._scratchMortarEyeBuf = [0, 0, 0]);
-      updEyeBuf[0] = nextEyeX;
-      updEyeBuf[1] = nextEyeY;
-      updEyeBuf[2] = nextEyeZ;
-      this._pushEyeOutsidePolesAndObstaclesXZ(
-        updEyeBuf,
-        Math.sin(sc.curForwardYaw || 0),
-        Math.cos(sc.curForwardYaw || 0),
-        hasPo2FenceUpd ? fenceMinX : NaN,
-        hasPo2FenceUpd ? fenceMaxX : NaN,
-        hasPo2FenceUpd ? fenceMinZ : NaN,
-        hasPo2FenceUpd ? fenceMaxZ : NaN
-      );
-      nextEyeX = updEyeBuf[0];
-      nextEyeZ = updEyeBuf[2];
-    }
 
-    // Stage 3.5 Wall Cutaway: ALWAYS inspect the exact camera -> active squad visibility cone/ray (0 GC!)
-    // Buildings on ray slice cleanly to 0.45m floorplan; ruins/barricades/concrete blocks/poles fade cleanly via uOcclStart!
     const useOrbitCutGuard = true;
     this._squadOrbitCutKeys.clear();
     this._squadObstacleCutKeys?.clear?.();
@@ -11082,27 +10977,9 @@ export class Renderer3D {
       this._squadOrbitCutKeys.add(sc._exitBldgGx * 1024 + sc._exitBldgGy);
     }
     if (!isUavSquadNow) {
-      this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az);
-      if (Math.abs(targetEyeX - nextEyeX) > 0.01 || Math.abs(targetEyeZ - nextEyeZ) > 0.01) {
-        this._markSquadOrbitBlockingBuildings(state, u, targetEyeX, targetEyeZ, ax, az);
-      }
-    }
-    if (!isUavSquadNow && Array.isArray(this._buildings) && this._buildings.length > 0) {
-      // Stage 2.18b Node 1.2 + Stage 2.23d Node 2.2: Slice ONLY rear-hemisphere foreground buildings within <= 1.45m of nextEye
-      // (including wide SquadCam zoom-out station, NEVER slicing front target buildings ahead!)
-      const eCutGx = Math.floor(nextEyeX / TILE_WORLD_SIZE);
-      const eCutGy = Math.floor(nextEyeZ / TILE_WORLD_SIZE);
-      const fwdSpinX = Math.cos(sc.curForwardYaw || 0);
-      const fwdSpinZ = -Math.sin(sc.curForwardYaw || 0);
-      for (let bi = 0; bi < this._buildings.length; bi++) {
-        const gRec = this._buildings[bi];
-        if (!gRec || (gRec.gx === u.x && gRec.gy === u.y)) continue;
-        if (Math.abs(gRec.gx - eCutGx) > 2 || Math.abs(gRec.gy - eCutGy) > 2) continue;
-        const relFwdSpin = (gRec.wx - ax) * fwdSpinX + (gRec.wz - az) * fwdSpinZ;
-        if (relFwdSpin <= 0.42 && this._pointDistToBuildingXZ(gRec, nextEyeX, nextEyeZ) <= 1.45) {
-          this._squadOrbitCutKeys.add(gRec.gx * 1024 + gRec.gy);
-        }
-      }
+      this._markSquadOrbitBlockingBuildings(state, u, nextEyeX, nextEyeZ, ax, az, dtSec, targetEyeX, targetEyeZ);
+    } else if (this._squadVehAlphaMap && this._squadVehAlphaMap.size > 0) {
+      this._squadVehAlphaMap.clear();
     }
     this._squadObstacleRayHitCount = this._squadObstacleCutKeys ? this._squadObstacleCutKeys.size : 0;
     this._syncSquadOrbitBuildingCutaway(state, u, nextEyeX, nextEyeZ, dtSec, true);
@@ -11121,20 +10998,14 @@ export class Renderer3D {
     const prevLookX = sc.curLookX;
     const prevLookY = sc.curLookY;
     const prevLookZ = sc.curLookZ;
-    // Stage 5.6 Node 1C: Rigid zero-yaw-drift lookAt lock in SquadCam!
-    // When NOT spinning via Q/E and NOT jumping cross-map, preserve the exact horizontal look offset
-    // (targetLook - targetEye) relative to nextEye so moving, turning corners, or getting halted by an
-    // ambush intercept NEVER induces transient angular yaw wobble (peakAmbushYawDriftRad === 0)!
+    void prevLookX;
+    void prevLookZ;
+    // Stage 2.23m Node 3.1: Rigid circular-orbit lookAt alignment through `(ax, az)` across all 360° rotations!
     const lookDampRate = (isDirectOrbit || isOrbSpinning || isC2OrbitTurn) ? 45.0 : 18.0;
     let nextLookX;
     let nextLookY = (isCrossMapJump || isC2OrbitTurn || isSwitchGlidingNow) ? targetLookY : damp(prevLookY, targetLookY, lookDampRate, dtSec);
     let nextLookZ;
-    if (isC2OrbitTurn && !c2OrbitJustFinished && !isUnitMarchingNow && Number.isFinite(sc.orbitFromViewYaw)) {
-      const liveOrbViewYaw = sc.orbitFromViewYaw + (sc.orbitDeltaViewYaw || 0) * c2OrbitProgressEase;
-      const liveOrbHoriz = lerp(sc.orbitFromHorizDist || 5.2, sc.orbitToHorizDist || 5.2, c2OrbitProgressEase);
-      nextLookX = nextEyeX + Math.cos(liveOrbViewYaw) * liveOrbHoriz;
-      nextLookZ = nextEyeZ - Math.sin(liveOrbViewYaw) * liveOrbHoriz;
-    } else if (isCrossMapJump || isDirectOrbit || isSwitchGlidingNow || (isOrbSpinning && !isC2OrbitTurn) || (isC2OrbitTurn && !isUnitMarchingNow)) {
+    if (isCrossMapJump || isDirectOrbit || isSwitchGlidingNow || isOrbSpinning || (isC2OrbitTurn && !isUnitMarchingNow)) {
       nextLookX = targetLookX;
       nextLookZ = targetLookZ;
     } else {
@@ -17467,6 +17338,7 @@ export class Renderer3D {
     this.cache.deleteKey('terrain:outskirts76m');
     this.cache.deleteKey('terrain:outskirtsCuttableFull');
     this.cache.deleteKey('terrain:outskirtsCuttablePlinth');
+    this.cache.deleteKey('terrain:po2Fence');
     this._outskirtsCuttableRecords = [];
     this._buildings = [];
     this._fpvObstacles = [];
@@ -17898,14 +17770,21 @@ export class Renderer3D {
             obsTriCount++;
             continue;
           }
-          isObsMask[triIdx] = 4;
-          obsTriCount++;
+          isObsMask[triIdx] = 6;
           continue;
         }
         const g0 = sampleGY ? sampleGY(x0, z0) : 0.0;
         const g1 = sampleGY ? sampleGY(x1, z1) : 0.0;
         const g2 = sampleGY ? sampleGY(x2, z2) : 0.0;
         const maxRelY = Math.max(y0 - g0, y1 - g1, y2 - g2);
+        if (
+          isBakhmutSt &&
+          maxRelY > 0.25 &&
+          (cxT < 0.035 || czT < 0.035 || cxT > mapWWorldSt - 0.035 || czT > mapHWorldSt - 0.035)
+        ) {
+          isObsMask[triIdx] = 6;
+          continue;
+        }
         if (nStripCarObs > 0 && ((maxRelY > 0.055 && maxRelY < 1.85) || (maxRelY > 0.003 && sp0 < 0.24)) && isInsideStripWalkableCarObb(cxT, czT)) {
           // Strip full 3D burnt car hull AND lower rubber wheel cradles from walkable street cell (0 sliced tire remnants!)
           isObsMask[triIdx] = 2;
@@ -17971,16 +17850,38 @@ export class Renderer3D {
       this._strippedLegacyOuterTris = strippedLegacyOuterTris;
       const extraBackdropFloats = null;
       const extraObsLen = extraBackdropFloats ? extraBackdropFloats.length : 0;
+      let fenceTriCount = 0;
+      for (let ti2 = 0; ti2 < totalTris; ti2++) {
+        if (isObsMask[ti2] === 6) fenceTriCount++;
+      }
       const groundData = new Float32Array(groundTriCount * 33);
       const obsData = new Float32Array(obsTriCount * 33 + extraObsLen);
       const poleData = new Float32Array(poleTriCount * 33);
+      const fenceData = new Float32Array(fenceTriCount * 33);
       let gWp = 0;
       let oWp = 0;
       let pWp = 0;
+      let fWp = 0;
       triIdx = 0;
       for (let ti = 0; ti < totalFloats; ti += 33, triIdx++) {
         const mCode = isObsMask[triIdx];
         if (mCode === 2) continue;
+        if (mCode === 6) {
+          fenceData.set(finalSolid.subarray(ti, ti + 33), fWp);
+          const ry0 = fenceData[fWp + 1], ry1 = fenceData[fWp + 12], ry2 = fenceData[fWp + 23];
+          const isOuterRoofTri = ry0 > 2.2 && Math.abs(ry0 - ry1) < 0.05 && Math.abs(ry0 - ry2) < 0.05;
+          for (let vk = 0; vk < 33; vk += 11) {
+            const rScaled = fenceData[fWp + vk + 6] * 0.24;
+            const gScaled = fenceData[fWp + vk + 7] * 0.25;
+            const bScaled = fenceData[fWp + vk + 8] * 0.27;
+            fenceData[fWp + vk + 6] = isOuterRoofTri ? Math.max(0.036, rScaled) : Math.max(0.024, rScaled);
+            fenceData[fWp + vk + 7] = isOuterRoofTri ? Math.max(0.042, gScaled) : Math.max(0.028, gScaled);
+            fenceData[fWp + vk + 8] = isOuterRoofTri ? Math.max(0.054, bScaled) : Math.max(0.036, bScaled);
+            fenceData[fWp + vk + 9] = 0.02;
+          }
+          fWp += 33;
+          continue;
+        }
         if (mCode === 5) {
           poleData.set(finalSolid.subarray(ti, ti + 33), pWp);
           pWp += 33;
@@ -18131,13 +18032,20 @@ export class Renderer3D {
         this._rawStreetPolesArr = null;
         this.cache.deleteKey('terrain:streetPoles');
       }
+      if (fenceData.length > 0 && fWp > 0) {
+        const fenceFinal = fWp === fenceData.length ? fenceData : fenceData.subarray(0, fWp);
+        this.cache.upload('terrain:po2Fence', fenceFinal);
+      } else {
+        this.cache.deleteKey('terrain:po2Fence');
+      }
       this.cache.deleteKey('terrain:streetPolesSq');
       if (this._sqPolesSigMap) this._sqPolesSigMap.clear();
       this._solidGroundVertCount = groundTriCount * 3;
-      this._solidObstacleVertCount = Math.floor(oWp / 11);
+      this._solidObstacleVertCount = Math.floor((oWp + fWp) / 11);
     } else {
       this.cache.deleteKey('terrain:solidGround');
       this.cache.deleteKey('terrain:solidObstacles');
+      this.cache.deleteKey('terrain:po2Fence');
       this._solidGroundVertCount = 0;
       this._solidObstacleVertCount = 0;
     }
@@ -18258,10 +18166,15 @@ export class Renderer3D {
       }
     }
 
-    // ═══ Stage 2.23g Node 1 + Node 2: Bake Two-Ring 76m Non-Playable Outskirts (1 static terrain/props/ruins VBO + 1 cuttable flank VBO, 0 lit yellow windows!) ═══
+    // ═══ Stage 2.23m Node 4: Bake Two-Ring 76m Non-Playable Outskirts + Restored Warm Lit Windows VBO (`prop:outerLitWindows`) ═══
     this.cache.deleteKey('prop:outerLitWindows');
+    this._outerLitStaticVertCount = 0;
+    this._outerLitWindowsDrawActive = false;
+    this._outerLitWindowsTrisCount = 0;
+    this._peakedGableOutskirtsCutBuildingsCount = 0;
     this._outerLitWindowsTelemetry = {
       outerLitWindowsCount: 0,
+      outerLitWindowsTrisCount: 0,
       outerCandidateWindowsCount: 0,
       litRatioPct: 0,
       playableZoneLitWindowsCount: 0
@@ -18547,6 +18460,11 @@ export class Renderer3D {
     const mb = new MeshBuilder3D();
     const cutFullMb = new MeshBuilder3D();
     const cutPlinthMb = new MeshBuilder3D();
+    const litWinStaticMb = new MeshBuilder3D();
+    const litWinCutMb = new MeshBuilder3D();
+    let outerCandidateWindowsCount = 0;
+    let outerLitWindowsCount = 0;
+    let playableZoneLitWindowsCount = 0;
 
     // Upward (+Y) CCW quad helper: pSW -> pSE -> pNE -> pNW guarantees ny > 0 (zero back-face black holes!)
     const emitUpQuad = (targetMb, x0, z0, x1, z1, y00, y10, y11, y01, col, spec = 0.08, heat = 0.02) => {
@@ -18886,14 +18804,34 @@ export class Renderer3D {
       }
     }
 
-    // ── Reusable Procedural Frontline Outskirts Builders (Cold-Ash Bakhmut Palette, 0 Lit Windows!) ──
-    const palBrickAsh = [0.225, 0.162, 0.148];
-    const palBrickSoot = [0.172, 0.148, 0.146];
-    const palConcPanel = [0.228, 0.240, 0.262];
-    const palConcDark = [0.164, 0.176, 0.196];
-    const palRoofTar = [0.108, 0.118, 0.138];
-    const palRoofSlate = [0.138, 0.148, 0.168];
-    const palWinVoid = [0.022, 0.027, 0.036];
+    // ── Reusable Procedural Frontline Outskirts Builders (Somber Soviet Bakhmut Concrete & Donbas Brick Palette, 15-20% Darker Than Playable Houses!) ──
+    const palBrickAsh = [0.150, 0.114, 0.106];
+    const palBrickSoot = [0.122, 0.106, 0.105];
+    const palConcPanel = [0.144, 0.152, 0.168];
+    const palPanelBrownGrey = [0.146, 0.140, 0.142];
+    const palPanelSlate = [0.132, 0.140, 0.156];
+    const palConcDark = [0.104, 0.112, 0.126];
+    const palSeamBand = [0.082, 0.088, 0.100];
+    const palApronConc = [0.092, 0.100, 0.112];
+    const palRoofTar = [0.068, 0.074, 0.088];
+    const palRoofSlate = [0.082, 0.088, 0.102];
+    const palRoofParapet = [0.114, 0.122, 0.136];
+    const palWinRecess = [0.054, 0.060, 0.070];
+    const palWinVoid = [0.018, 0.022, 0.030];
+    const palWinGlass = [0.026, 0.034, 0.048];
+    const sovietWallPalettes = [
+      palConcPanel,
+      palPanelBrownGrey,
+      palBrickAsh,
+      palPanelSlate,
+      [0.138, 0.122, 0.118]
+    ];
+    const warmWindowTones = [
+      [0.78, 0.52, 0.23],
+      [0.71, 0.54, 0.29],
+      [0.62, 0.40, 0.18],
+      [0.74, 0.47, 0.21]
+    ];
 
     // Stage 2.23h Node 1.1: Organic Multi-Harmonic Scorched Shell Crater (20 radial segments, 4 concentric rings,
     // 0 radial gear blocks, exact local ground skirt color match, strict >= r1 + r2 + 3.5m non-overlap!)
@@ -19043,57 +18981,78 @@ export class Renderer3D {
     };
 
     // Single 2-triangle outward-facing CCW wall opening quad (replaces 10-tri boxes -> saves ~46,000 tris!)
-    const emitWallPaneQuad = (targetMb, face, xOrZFace, u0, u1, y0, y1, col) => {
+    const emitWallPaneQuad = (targetMb, face, xOrZFace, u0, u1, y0, y1, col, spec = 0.04, heat = 0.0) => {
       if (face === 'S') {
-        targetMb.addQuad([u0, y0, xOrZFace], [u1, y0, xOrZFace], [u1, y1, xOrZFace], [u0, y1, xOrZFace], col, 0.04, 0.0);
+        targetMb.addQuad([u0, y0, xOrZFace], [u1, y0, xOrZFace], [u1, y1, xOrZFace], [u0, y1, xOrZFace], col, spec, heat);
       } else if (face === 'N') {
-        targetMb.addQuad([u1, y0, xOrZFace], [u0, y0, xOrZFace], [u0, y1, xOrZFace], [u1, y1, xOrZFace], col, 0.04, 0.0);
+        targetMb.addQuad([u1, y0, xOrZFace], [u0, y0, xOrZFace], [u0, y1, xOrZFace], [u1, y1, xOrZFace], col, spec, heat);
       } else if (face === 'E') {
-        targetMb.addQuad([xOrZFace, y0, u1], [xOrZFace, y0, u0], [xOrZFace, y1, u0], [xOrZFace, y1, u1], col, 0.04, 0.0);
+        targetMb.addQuad([xOrZFace, y0, u1], [xOrZFace, y0, u0], [xOrZFace, y1, u0], [xOrZFace, y1, u1], col, spec, heat);
       } else {
-        targetMb.addQuad([xOrZFace, y0, u0], [xOrZFace, y0, u1], [xOrZFace, y1, u1], [xOrZFace, y1, u0], col, 0.04, 0.0);
+        targetMb.addQuad([xOrZFace, y0, u0], [xOrZFace, y0, u1], [xOrZFace, y1, u1], [xOrZFace, y1, u0], col, spec, heat);
       }
     };
 
-    // Dark flush soot-stained window bays on any box wing (2 tris per window, 0 glowing yellow windows!)
-    const emitDarkWindowsOnBox = (targetMb, bx, baseY, bz, w, h, d, floors, colsX, colsZ) => {
-      const voidC = tintOut(palWinVoid, bx, bz, 0.018);
-      const floorStep = (h - 0.45) / Math.max(1, floors);
-      const winH = Math.min(0.72, floorStep * 0.52);
-      const zN = bz - d * 0.5 - 0.022;
-      const zS = bz + d * 0.5 + 0.022;
-      const xW = bx - w * 0.5 - 0.022;
-      const xE = bx + w * 0.5 + 0.022;
-      if (colsX >= 1 && w >= 2.2) {
-        const cX = Math.min(colsX, 4);
-        const stepX = (w - 0.8) / cX;
-        const hw = Math.min(0.84, stepX * 0.54) * 0.5;
+    // Dense regular grid of recessed dark window openings on every floor + rare muted warm/amber lit windows (3-6%) in `prop:outerLitWindows`
+    const emitSovietWindowGridOnBox = (targetMb, litTargetMb, bx, baseY, bz, w, bodyH, d, floors, colsX, colsZ, seed, withRecessFrame = true) => {
+      const voidC = tintOut(palWinVoid, bx, bz, 0.014);
+      const glassC = tintOut(palWinGlass, bx, bz, 0.018);
+      const recessC = tintOut(palWinRecess, bx, bz, 0.026);
+      const plinthTop = 0.36;
+      const usableH = Math.max(0.9, bodyH - plinthTop - 0.14);
+      const floorStep = usableH / Math.max(1, floors);
+      const winH = clamp(floorStep * 0.50, 0.38, 0.60);
+      const vigLit = lerp(0.62, 0.96, clamp((vignetteAt(bx, bz) - 0.24) / 0.56, 0, 1));
+      const isStrictlyOutsidePlayable = (wx, wz) => (wx < -0.25 || wx > worldW + 0.25 || wz < -0.25 || wz > worldH + 0.25);
+
+      const emitFaceGrid = (face, faceCoordRecess, faceCoordPane, spanLen, centerAlong, nCols, faceSalt) => {
+        if (nCols < 1 || spanLen < 1.8) return;
+        const margin = Math.min(0.42, spanLen * 0.10);
+        const effSpan = Math.max(0.8, spanLen - margin * 2);
+        const stepU = effSpan / nCols;
+        const hw = clamp(stepU * 0.52, 0.19, 0.31);
         for (let f = 0; f < floors; f++) {
-          const wy = baseY + 0.42 + f * floorStep + winH * 0.5;
-          const y0 = wy - winH * 0.5, y1 = wy + winH * 0.5;
-          if (y1 > baseY + h - 0.18) continue;
-          for (let c = 0; c < cX; c++) {
-            const wx = bx - (w - 0.8) * 0.5 + (c + 0.5) * stepX;
-            emitWallPaneQuad(targetMb, 'N', zN, wx - hw, wx + hw, y0, y1, voidC);
-            emitWallPaneQuad(targetMb, 'S', zS, wx - hw, wx + hw, y0, y1, voidC);
+          const wy = baseY + plinthTop + (f + 0.52) * floorStep;
+          const y0 = wy - winH * 0.5;
+          const y1 = wy + winH * 0.5;
+          if (y1 > baseY + bodyH - 0.12) continue;
+          for (let c = 0; c < nCols; c++) {
+            const uMid = centerAlong - effSpan * 0.5 + (c + 0.5) * stepU;
+            const u0 = uMid - hw;
+            const u1 = uMid + hw;
+            if (withRecessFrame) {
+              emitWallPaneQuad(targetMb, face, faceCoordRecess, u0 - 0.038, u1 + 0.038, y0 - 0.032, y1 + 0.022, recessC, 0.08, 0.0);
+            }
+            const wxSample = (face === 'N' || face === 'S') ? uMid : faceCoordPane;
+            const wzSample = (face === 'N' || face === 'S') ? faceCoordPane : uMid;
+            const canLight = Boolean(litTargetMb && y0 >= 0.44 && isStrictlyOutsidePlayable(wxSample, wzSample));
+            const wHash = outHash((seed * 31 + f * 17 + c * 13) | 0, Math.round(uMid * 4 + wy * 4), faceSalt);
+            if (litTargetMb) outerCandidateWindowsCount++;
+            const isInwardVisibleFace =
+              (bx < 0 && face === 'E') ||
+              (bx > worldW && face === 'W') ||
+              (bz < 0 && face === 'S') ||
+              (bz > worldH && face === 'N');
+            const litThresh = isInwardVisibleFace ? 13 : 6; // Global average ~4.5% (squarely inside 3..6%)
+            if (canLight && (wHash % 200) < litThresh) {
+              const tone = warmWindowTones[(wHash >>> 8) % warmWindowTones.length];
+              const litCol = [tone[0] * vigLit, tone[1] * vigLit, tone[2] * vigLit];
+              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.004 : -0.004), u0, u1, y0, y1, litCol, 0.22, 0.12);
+              outerLitWindowsCount++;
+              if (!isStrictlyOutsidePlayable(wxSample, wzSample)) playableZoneLitWindowsCount++;
+            } else {
+              const darkC = ((wHash >>> 4) % 3 === 0) ? voidC : glassC;
+              const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.04 : 0.20;
+              emitWallPaneQuad(targetMb, face, faceCoordPane, u0, u1, y0, y1, darkC, darkSpec, 0.0);
+            }
           }
         }
-      }
-      if (colsZ >= 1 && d >= 2.2) {
-        const cZ = Math.min(colsZ, 3);
-        const stepZ = (d - 0.8) / cZ;
-        const hw = Math.min(0.84, stepZ * 0.54) * 0.5;
-        for (let f = 0; f < floors; f++) {
-          const wy = baseY + 0.42 + f * floorStep + winH * 0.5;
-          const y0 = wy - winH * 0.5, y1 = wy + winH * 0.5;
-          if (y1 > baseY + h - 0.18) continue;
-          for (let c = 0; c < cZ; c++) {
-            const wz = bz - (d - 0.8) * 0.5 + (c + 0.5) * stepZ;
-            emitWallPaneQuad(targetMb, 'W', xW, wz - hw, wz + hw, y0, y1, voidC);
-            emitWallPaneQuad(targetMb, 'E', xE, wz - hw, wz + hw, y0, y1, voidC);
-          }
-        }
-      }
+      };
+
+      emitFaceGrid('N', bz - d * 0.5 - 0.014, bz - d * 0.5 - 0.024, w, bx, colsX, 701);
+      emitFaceGrid('S', bz + d * 0.5 + 0.014, bz + d * 0.5 + 0.024, w, bx, colsX, 709);
+      emitFaceGrid('W', bx - w * 0.5 - 0.014, bx - w * 0.5 - 0.024, d, bz, colsZ, 719);
+      emitFaceGrid('E', bx + w * 0.5 + 0.014, bx + w * 0.5 + 0.024, d, bz, colsZ, 727);
     };
 
     // Half-ruined 1-story brick warehouse / garage cooperative (straight, L-shaped, or U-shaped; STRICTLY <= 2.55m!)
@@ -19181,85 +19140,192 @@ export class Renderer3D {
       void gy;
     };
 
-    // Damaged multi-story urban / industrial building (2..5 floors, pitched / flat / clerestory / collapsed-hangar roof, 0 lit windows!)
-    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false) => {
+    // Authentic 3..6-story Soviet Bakhmut panel & brick residential/admin block (flat dark ruberoid roof, perimeter concrete parapets,
+    // elevator machine house & vent shafts, inter-floor panel seams, sidewalk apron, dense recessed dark windows + 3-6% warm lit windows;
+    // ZERO peaked/gabled village roofs!)
+    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = litWinStaticMb) => {
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
-      const isBrick = (seed % 3) === 0;
-      const wallBase = isBrick ? palBrickAsh : ((seed & 1) ? palConcPanel : palBrickSoot);
-      const wallC = tintOut(wallBase, cx, cz, 0.048);
-      const plinthC = tintOut(palConcDark, cx, cz, 0.040);
-      const roofC = tintOut((seed & 2) ? palRoofSlate : palRoofTar, cx, cz, 0.046);
-      const rubbleC = tintOut(palBrickSoot, cx, cz, 0.040);
+      const wallBase = sovietWallPalettes[seed % sovietWallPalettes.length];
+      const wallC = tintOut(wallBase, cx, cz, 0.036);
+      const wallAltC = tintOut([wallBase[0] * 0.88, wallBase[1] * 0.88, wallBase[2] * 0.90], cx, cz, 0.032);
+      const plinthC = tintOut(palConcDark, cx, cz, 0.030);
+      const seamC = tintOut(palSeamBand, cx, cz, 0.026);
+      const apronC = tintOut(palApronConc, cx, cz, 0.028);
+      const roofC = tintOut(palRoofTar, cx, cz, 0.038);
+      const parapetC = tintOut(palRoofParapet, cx, cz, 0.034);
+      const scorchC = tintOut([0.045, 0.048, 0.056], cx, cz, 0.018);
+      const voidC = tintOut(palWinVoid, cx, cz, 0.014);
+      const dOut = distOutsideFence(cx, cz);
+
+      // Concrete sidewalk apron (`отмостка`) around plinth base
+      const apPad = 0.42;
+      const ay00 = outerGroundY(cx - w * 0.5 - apPad, cz - d * 0.5 - apPad) + 0.018;
+      const ay10 = outerGroundY(cx + w * 0.5 + apPad, cz - d * 0.5 - apPad) + 0.018;
+      const ay11 = outerGroundY(cx + w * 0.5 + apPad, cz + d * 0.5 + apPad) + 0.018;
+      const ay01 = outerGroundY(cx - w * 0.5 - apPad, cz + d * 0.5 + apPad) + 0.018;
+      emitUpQuad(targetMb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
 
       if (plinthTargetMb) {
-        // <= 0.36m cutaway plinth for near-flank cuttable buildings (`isOutskirts: true`)
+        // <= 0.36m cutaway plinth + sidewalk apron for near-flank cuttable buildings (`isOutskirts: true`)
+        emitUpQuad(plinthTargetMb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
         plinthTargetMb.addBox(cx, gy + 0.15, cz, w + 0.12, 0.34, d + 0.12, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
       }
       if (isFarLowPoly) {
-        // 48..76m horizon ring: crisp low-poly silhouette + roof/clerestory step with vignette decay -> 0.26
-        targetMb.addBox(cx, gy + fullH * 0.48 - 0.08, cz, w, fullH, d, wallC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
-        if ((seed & 1) === 0) {
-          targetMb.addBox(cx, gy + fullH + 0.34, cz, w * 0.72, 0.68, d * 0.62, plinthC, {
-            topCol: roofC,
-            noBottom: true,
-            taperTopX: 0.55,
-            taperTopZ: 0.22,
-            spec: 0.13,
-            heat: 0.01
-          });
+        // 48..76m horizon ring: flat-roofed Soviet block silhouette + flat parapet rim & elevator bulkhead (ZERO peaked gable roofs!)
+        const bodyHFar = Math.max(2.8, fullH - 0.32);
+        targetMb.addBox(cx, gy + bodyHFar * 0.48 - 0.06, cz, w, bodyHFar, d, wallC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        targetMb.addBox(cx, gy + bodyHFar + 0.14, cz, w + 0.08, 0.28, d + 0.08, parapetC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        targetMb.addBox(
+          cx + ((seed & 1) ? 0.20 : -0.20) * w,
+          gy + bodyHFar + 0.48,
+          cz,
+          Math.min(1.8, w * 0.26),
+          0.56,
+          Math.min(1.6, d * 0.32),
+          parapetC,
+          { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 }
+        );
+        if (litTargetMb && bodyHFar >= 3.8) {
+          const floorsFar = clamp(Math.round((bodyHFar - 0.36) / 1.16), 3, 6);
+          const cXFar = clamp(Math.round((w - 0.6) / 1.25), 2, 8);
+          const cZFar = clamp(Math.round((d - 0.6) / 1.25), 2, 8);
+          emitSovietWindowGridOnBox(targetMb, litTargetMb, cx, gy, cz, w, bodyHFar, d, floorsFar, cXFar, cZFar, seed, false);
         }
         return;
       }
 
-      const bodyH = styleKind === 2 ? fullH * 0.80 : fullH * 0.88;
-      targetMb.addBox(cx, gy + 0.12, cz, w + 0.16, 0.38, d + 0.16, plinthC, { noBottom: true, spec: 0.15, heat: 0.01 });
+      const isIndustrialClerestory = Boolean(!plinthTargetMb && styleKind === 0 && cz > worldH + 18.0 && w >= d * 1.6);
+      const parapetH = 0.30;
+      const bodyH = isIndustrialClerestory ? fullH * 0.86 : Math.max(2.9, fullH - parapetH);
+      const floors = clamp(Math.round((bodyH - 0.36) / 1.14), isIndustrialClerestory ? 2 : 3, 6);
+
+      // Foundation plinth + main Soviet panel/brick shaft with flat dark ruberoid roof deck
+      targetMb.addBox(cx, gy + 0.15, cz, w + 0.14, 0.36, d + 0.14, plinthC, { noBottom: true, spec: 0.15, heat: 0.01 });
       targetMb.addBox(cx, gy + bodyH * 0.5, cz, w, bodyH, d, wallC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
 
-      const floors = Math.max(1, Math.min(5, Math.round(bodyH / 1.42)));
-      const colsX = Math.max(2, Math.min(7, Math.floor(w / 1.65)));
-      const colsZ = Math.max(1, Math.min(5, Math.floor(d / 1.75)));
-      emitDarkWindowsOnBox(targetMb, cx, gy, cz, w, bodyH, d, floors, colsX, colsZ);
-
-      if (styleKind === 0) {
-        // Damaged factory hall with clerestory monitor roof & loading ramp
-        const monH = fullH - bodyH;
-        targetMb.addBox(cx, gy + bodyH + monH * 0.5, cz, w * 0.74, monH, d * 0.44, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-        targetMb.addBox(cx, gy + 0.38, cz - d * 0.5 - 0.52, w * 0.58, 0.76, 1.05, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-      } else if (styleKind === 1) {
-        // Collapsed-roof industrial hangar: end gables & side parapets with caved-in roof slabs
-        const parH = fullH - bodyH;
-        targetMb.addBox(cx - w * 0.46, gy + bodyH + parH * 0.5, cz, w * 0.08, parH, d, wallC, { topCol: roofC, noBottom: true, taperTopZ: 0.35, spec: 0.15, heat: 0.01 });
-        targetMb.addBox(cx + w * 0.46, gy + bodyH + parH * 0.5, cz, w * 0.08, parH, d, wallC, { topCol: roofC, noBottom: true, taperTopZ: 0.35, spec: 0.15, heat: 0.01 });
-        targetMb.addBox(cx, gy + bodyH - 0.12, cz, w * 0.76, 0.24, d * 0.78, roofC, { noBottom: true, rotZ: 0.08, rotX: -0.06, spec: 0.14, heat: 0.01 });
-      } else if (styleKind === 2) {
-        // Pitched Soviet apartment / admin block roof + shell-damaged corner breach
-        const roofH = Math.max(0.55, fullH - bodyH);
-        targetMb.addBox(cx, gy + bodyH + roofH * 0.5, cz, w + 0.14, roofH, d + 0.14, roofC, {
-          topCol: roofC,
-          noBottom: true,
-          taperTopX: w >= d ? 0.92 : 0.12,
-          taperTopZ: w >= d ? 0.12 : 0.92,
-          spec: 0.15,
-          heat: 0.01
-        });
-      } else {
-        // Flat parapet apartment / workshop block + rooftop elevator bulkhead + rubble apron
-        targetMb.addBox(cx, gy + bodyH + 0.14, cz, w + 0.10, 0.28, d + 0.10, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-        targetMb.addBox(cx + ((seed & 1) ? 0.22 : -0.22) * w, gy + bodyH + 0.46, cz, Math.min(1.8, w * 0.28), 0.56, Math.min(1.6, d * 0.34), plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      // Inter-floor horizontal concrete panel seams / cornices + top roof cornice belt
+      const plinthTop = 0.36;
+      const floorStep = Math.max(0.85, (bodyH - plinthTop - 0.12) / floors);
+      for (let f = 1; f < floors; f++) {
+        const seamY = gy + plinthTop + f * floorStep;
+        targetMb.addBox(cx, seamY, cz, w + 0.05, 0.055, d + 0.05, seamC, { noBottom: true, spec: 0.15, heat: 0.01 });
       }
-      // Stage 2.23h Node 1.2: Replaced jagged dark rotated corner pyramid (which read as a black shard outside west fence)
-      // with clean low concrete curb/slab pile ONLY on non-cuttable industrial compounds!
+      targetMb.addBox(cx, gy + bodyH - 0.045, cz, w + 0.09, 0.09, d + 0.09, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+
+      // Stairwell vertical pilaster bay (`ризалит подъезда`) & concrete entrance hood (`козырёк подъезда`) on primary long facade
+      const alongZ = d > w;
+      const longSpan = alongZ ? d : w;
+      const nEntrances = longSpan >= 6.4 ? 2 : 1;
+      const faceToMapSign = alongZ
+        ? (cx < 0 ? 1 : -1)
+        : (cz < 0 ? 1 : -1);
+      for (let ei = 0; ei < nEntrances; ei++) {
+        const offAlong = nEntrances === 1
+          ? (((seed & 1) ? 0.16 : -0.16) * longSpan)
+          : ((ei === 0 ? -0.24 : 0.24) * longSpan);
+        if (alongZ) {
+          const ex = cx + faceToMapSign * (w * 0.5 + 0.045);
+          const ez = cz + offAlong;
+          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.09, bodyH - 0.06, 0.86, wallAltC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(cx + faceToMapSign * (w * 0.5 + 0.19), gy + 1.02, ez, 0.34, 0.068, 0.82, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitWallPaneQuad(targetMb, faceToMapSign > 0 ? 'E' : 'W', cx + faceToMapSign * (w * 0.5 + 0.098), ez - 0.24, ez + 0.24, gy + 0.05, gy + 0.96, voidC, 0.05, 0.0);
+        } else {
+          const ex = cx + offAlong;
+          const ez = cz + faceToMapSign * (d * 0.5 + 0.045);
+          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.86, bodyH - 0.06, 0.09, wallAltC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(ex, gy + 1.02, cz + faceToMapSign * (d * 0.5 + 0.19), 0.82, 0.068, 0.34, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitWallPaneQuad(targetMb, faceToMapSign > 0 ? 'S' : 'N', cz + faceToMapSign * (d * 0.5 + 0.098), ex - 0.24, ex + 0.24, gy + 0.05, gy + 0.96, voidC, 0.05, 0.0);
+        }
+      }
+
+      // Dense regular recessed dark window grid on all 4 facades + 3-6% muted warm/amber lit windows
+      const colsX = clamp(Math.round((w - 0.52) / 0.96), 3, 11);
+      const colsZ = clamp(Math.round((d - 0.52) / 0.96), 3, 11);
+      emitSovietWindowGridOnBox(
+        targetMb,
+        isIndustrialClerestory ? null : litTargetMb,
+        cx,
+        gy,
+        cz,
+        w,
+        bodyH,
+        d,
+        floors,
+        colsX,
+        colsZ,
+        seed,
+        dOut <= 28.0 || Boolean(plinthTargetMb)
+      );
+
+      if (isIndustrialClerestory) {
+        // Flat clerestory monitor skylight hall & concrete loading ramp in southern far industrial belt (0 gables!)
+        const monH = Math.max(0.42, fullH - bodyH);
+        targetMb.addBox(cx, gy + bodyH + monH * 0.5, cz, w * 0.72, monH, d * 0.44, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+        targetMb.addBox(cx, gy + 0.36, cz - d * 0.5 - 0.48, w * 0.54, 0.72, 0.96, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+      } else {
+        // Flat dark ruberoid roof with 4 concrete perimeter parapet walls + battle-damaged corner chip + elevator bulkhead + vent shafts!
+        const pT = 0.14;
+        const pY = gy + bodyH + parapetH * 0.5;
+        const hasParapetChip = (seed % 3) !== 2;
+        if (hasParapetChip && alongZ) {
+          // East/West flank block: shell-chipped long parapet + scorch patch on ruberoid deck
+          const intactD = d * 0.62;
+          const chipD = d - intactD;
+          const pX = cx + faceToMapSign * (w * 0.5 - pT * 0.5);
+          targetMb.addBox(pX, pY, cz - d * 0.5 + intactD * 0.5, pT, parapetH, intactD, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(pX, gy + bodyH + parapetH * 0.21, cz + d * 0.5 - chipD * 0.5, pT, parapetH * 0.42, chipD, seamC, { topCol: scorchC, noBottom: true, spec: 0.14, heat: 0.01 });
+          targetMb.addBox(cx - faceToMapSign * (w * 0.5 - pT * 0.5), pY, cz, pT, parapetH, d, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitUpQuad(targetMb, cx - w * 0.36, cz + d * 0.14, cx + w * 0.42, cz + d * 0.46, gy + bodyH + 0.012, gy + bodyH + 0.012, gy + bodyH + 0.012, gy + bodyH + 0.012, scorchC, 0.06, 0.01);
+        } else {
+          targetMb.addBox(cx - w * 0.5 + pT * 0.5, pY, cz, pT, parapetH, d, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(cx + w * 0.5 - pT * 0.5, pY, cz, pT, parapetH, d, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+        }
+        if (hasParapetChip && !alongZ) {
+          const intactW = w * 0.62;
+          const chipW = w - intactW;
+          const pZ = cz + faceToMapSign * (d * 0.5 - pT * 0.5);
+          targetMb.addBox(cx - w * 0.5 + intactW * 0.5, pY, pZ, intactW, parapetH, pT, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(cx + w * 0.5 - chipW * 0.5, gy + bodyH + parapetH * 0.21, pZ, chipW, parapetH * 0.42, pT, seamC, { topCol: scorchC, noBottom: true, spec: 0.14, heat: 0.01 });
+          targetMb.addBox(cx, pY, cz - faceToMapSign * (d * 0.5 - pT * 0.5), w - pT * 2, parapetH, pT, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitUpQuad(targetMb, cx + w * 0.14, cz - d * 0.36, cx + w * 0.46, cz + d * 0.42, gy + bodyH + 0.012, gy + bodyH + 0.012, gy + bodyH + 0.012, gy + bodyH + 0.012, scorchC, 0.06, 0.01);
+        } else {
+          targetMb.addBox(cx, pY, cz - d * 0.5 + pT * 0.5, Math.max(0.4, w - pT * 2), parapetH, pT, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(cx, pY, cz + d * 0.5 - pT * 0.5, Math.max(0.4, w - pT * 2), parapetH, pT, parapetC, { topCol: seamC, noBottom: true, spec: 0.15, heat: 0.01 });
+        }
+
+        // Rooftop elevator machine house (`машинная будка лифта`) + dark bitumen roof cap + service door
+        const bhW = clamp(w * (alongZ ? 0.34 : 0.22), 0.92, 1.48);
+        const bhD = clamp(d * (alongZ ? 0.22 : 0.34), 0.92, 1.48);
+        const bhH = 0.66;
+        const bhSign = (seed & 2) ? 1 : -1;
+        const bhX = alongZ ? (cx - faceToMapSign * 0.14) : (cx + bhSign * longSpan * 0.20);
+        const bhZ = alongZ ? (cz + bhSign * longSpan * 0.20) : (cz - faceToMapSign * 0.14);
+        targetMb.addBox(bhX, gy + bodyH + bhH * 0.5, bhZ, bhW, bhH, bhD, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+        targetMb.addBox(bhX, gy + bodyH + bhH + 0.035, bhZ, bhW + 0.10, 0.07, bhD + 0.10, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+
+        // 2 rooftop brick/concrete ventilation shafts (`вентшахты`) with hood caps
+        for (let vi = 0; vi < 2; vi++) {
+          const vOff = (vi === 0 ? -0.30 : 0.04) * bhSign * longSpan;
+          const vxS = alongZ ? (cx + faceToMapSign * 0.22) : (cx + vOff);
+          const vzS = alongZ ? (cz + vOff) : (cz + faceToMapSign * 0.22);
+          const vhS = 0.42 + vi * 0.06;
+          targetMb.addBox(vxS, gy + bodyH + vhS * 0.5, vzS, 0.46, vhS, 0.36, wallAltC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          targetMb.addBox(vxS, gy + bodyH + vhS + 0.03, vzS, 0.54, 0.06, 0.44, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+        }
+      }
+
+      // Low concrete debris slab pile on select battle-damaged blocks
       if (!plinthTargetMb && !isFarLowPoly && (seed % 3) === 1) {
         const sxR = (seed & 2) ? 1 : -1;
-        const slabCol = tintOut(palConcPanel, cx, cz, 0.048);
-        targetMb.addBox(cx + sxR * (w * 0.5 + 0.55), gy + 0.14, cz, 0.95, 0.28, Math.min(2.2, d * 0.36), slabCol, {
+        const slabCol = tintOut(palConcDark, cx, cz, 0.032);
+        targetMb.addBox(cx + sxR * (w * 0.5 + 0.52), gy + 0.14, cz, 0.92, 0.26, Math.min(2.1, d * 0.34), slabCol, {
           noBottom: true,
           spec: 0.14,
           heat: 0.01
         });
       }
-      // Optional L-wing or U-yard concrete fence on wide industrial blocks (`18..76 m`)
+      // Optional L-wing section on wide outer blocks (`18..76 m`) with matching flat roof & windows
       if (!plinthTargetMb && w >= 6.4 && (seed % 3) === 1) {
         const sideL = (seed & 2) ? 1 : -1;
         const lw = w * 0.34;
@@ -19268,7 +19334,11 @@ export class Renderer3D {
         const lCz = cz + ((cz > worldH * 0.5) ? 1 : -1) * (d * 0.5 + ld * 0.46);
         if (!isNearAnyRoad(lCx, lCz, 1.35) && !overlapsAnyStructure(lCx, lCz, lw * 0.5, ld * 0.5, 0.4)) {
           registerStructure(lCx, lCz, lw * 0.5, ld * 0.5);
-          targetMb.addBox(lCx, gy + bodyH * 0.42, lCz, lw, bodyH * 0.84, ld, wallC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
+          const wingH = bodyH * 0.84;
+          const wingFloors = Math.max(2, floors - 1);
+          targetMb.addBox(lCx, gy + wingH * 0.5, lCz, lw, wingH, ld, wallAltC, { topCol: roofC, noBottom: true, spec: 0.16, heat: 0.01 });
+          targetMb.addBox(lCx, gy + wingH + 0.11, lCz, lw + 0.08, 0.22, ld + 0.08, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitSovietWindowGridOnBox(targetMb, litTargetMb, lCx, gy, lCz, lw, wingH, ld, wingFloors, 2, 3, seed ^ 97, dOut <= 28.0);
         }
       }
     };
@@ -19483,14 +19553,19 @@ export class Renderer3D {
       const sp = cuttableSpecs[ci];
       const sd = outHash(ci, Math.round(sp.cx * 3 + sp.cz * 5), 409);
       const alongZ = sp.side === 'west' || sp.side === 'east';
-      const wB = alongZ ? (3.4 + (sd % 3) * 0.45) : (5.4 + (sd % 3) * 0.85);
-      const dB = alongZ ? (5.4 + (sd % 3) * 0.85) : (3.4 + (sd % 3) * 0.45);
-      const hB = 3.85 + (sd % 4) * 0.72;
+      const shortSide = 3.35 + (sd % 3) * 0.35;
+      const longSide = 5.85 + (sd % 3) * 0.72;
+      const wB = alongZ ? shortSide : longSide;
+      const dB = alongZ ? longSide : shortSide;
+      const floorsB = 3 + ((ci + (sd & 3)) % 3); // 3..5 floors Soviet panel/brick residential/admin block
+      const hB = 0.36 + floorsB * 1.14 + 0.30;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
-      emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 2 + (sd & 1), sd, false);
+      const litWinStartVert = Math.floor(litWinCutMb.data.length / 11);
+      emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb);
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
+      const litWinVertCount = Math.floor(litWinCutMb.data.length / 11) - litWinStartVert;
       if (vboVertCount <= 0) continue;
 
       const virtGx = -101 - outCutRecords.length;
@@ -19505,10 +19580,15 @@ export class Renderer3D {
         fullBuf: null,
         cutBuf: null,
         isOutskirts: true,
+        roofKind: 'flat_ruberoid_parapet',
+        isPeakedGable: false,
+        floors: floorsB,
         vboStartVert,
         vboVertCount,
         plinthStartVert,
         plinthVertCount,
+        litWinStartVert,
+        litWinVertCount,
         maxCutY: 0.36,
         tileType: 'urban_block',
         gx: virtGx,
@@ -19536,6 +19616,7 @@ export class Renderer3D {
       this._buildings.push(rec);
     }
     this._outskirtsCuttableRecords = outCutRecords;
+    this._peakedGableOutskirtsCutBuildingsCount = 0;
 
     const overlapsCuttable = (wx, wz, pad = 4.6) => {
       for (let i = 0; i < outCutRecords.length; i++) {
@@ -19547,29 +19628,61 @@ export class Renderer3D {
       return false;
     };
 
-    // ── 7. Near-Fence Low Courtyard Sheds/Walls (`1.8..3.8 m` outside W, N, E, height <= 2.35 m so SquadCam orbit never clips!) ──
+    // ── 7. Near-Fence Low Courtyard Substations/Garages (`1.8..3.8 m` outside W, N, E, height <= 2.15 m with flat parapet & service doors!) ──
     for (let gx = -1; gx <= W; gx += 3) {
       const wxN = (gx + 0.5) * S;
-      const wzN = -2.45;
+      const wzN = -2.55;
       if (!isNearAnyRoad(wxN, wzN, 1.0) && !overlapsAnyStructure(wxN, wzN, 1.6, 0.9, 0.4)) {
         registerStructure(wxN, wzN, 1.6, 0.9);
         const gyN = outerGroundY(wxN, wzN);
-        mb.addBox(wxN, gyN + 0.92, wzN, 3.1, 1.85, 1.65, tintOut(palBrickSoot, wxN, wzN, 0.045), { topCol: tintOut(palRoofTar, wxN, wzN, 0.042), noBottom: true, spec: 0.15, heat: 0.01 });
+        const cPl = tintOut(palConcDark, wxN, wzN, 0.030);
+        const cWl = tintOut(palBrickSoot, wxN, wzN, 0.034);
+        const cRf = tintOut(palRoofTar, wxN, wzN, 0.038);
+        const cVd = tintOut(palWinVoid, wxN, wzN, 0.014);
+        mb.addBox(wxN, gyN + 0.12, wzN, 3.16, 0.26, 1.72, cPl, { noBottom: true, spec: 0.14, heat: 0.01 });
+        mb.addBox(wxN, gyN + 0.92, wzN, 3.06, 1.80, 1.62, cWl, { topCol: cRf, noBottom: true, spec: 0.15, heat: 0.01 });
+        mb.addBox(wxN, gyN + 1.87, wzN, 3.14, 0.12, 1.70, cPl, { topCol: cRf, noBottom: true, spec: 0.15, heat: 0.01 });
+        emitWallPaneQuad(mb, 'S', wzN + 0.83, wxN - 0.95, wxN - 0.25, gyN + 0.06, gyN + 1.38, cVd, 0.05, 0.0);
+        emitWallPaneQuad(mb, 'S', wzN + 0.83, wxN + 0.25, wxN + 0.95, gyN + 1.08, gyN + 1.54, cVd, 0.05, 0.0);
       }
     }
     for (let gy = 0; gy < H; gy += 3) {
       for (const side of [-1, 1]) {
-        const wxF = side < 0 ? -2.45 : (worldW + 2.45);
+        const wxF = side < 0 ? -2.55 : (worldW + 2.55);
         const wzF = (gy + 0.5) * S;
         if (!isNearAnyRoad(wxF, wzF, 1.0) && !overlapsAnyStructure(wxF, wzF, 0.9, 1.6, 0.4)) {
           registerStructure(wxF, wzF, 0.9, 1.6);
           const gyF = outerGroundY(wxF, wzF);
-          mb.addBox(wxF, gyF + 0.90, wzF, 1.65, 1.82, 3.1, tintOut(palConcDark, wxF, wzF, 0.045), { topCol: tintOut(palRoofTar, wxF, wzF, 0.042), noBottom: true, spec: 0.15, heat: 0.01 });
+          const cPl = tintOut(palConcDark, wxF, wzF, 0.030);
+          const cWl = tintOut((gy & 1) ? palBrickSoot : palPanelSlate, wxF, wzF, 0.034);
+          const cRf = tintOut(palRoofTar, wxF, wzF, 0.038);
+          const cVd = tintOut(palWinVoid, wxF, wzF, 0.014);
+          const faceF = side < 0 ? 'E' : 'W';
+          const faceX = wxF + (side < 0 ? 0.83 : -0.83);
+          mb.addBox(wxF, gyF + 0.12, wzF, 1.72, 0.26, 3.16, cPl, { noBottom: true, spec: 0.14, heat: 0.01 });
+          mb.addBox(wxF, gyF + 0.90, wzF, 1.62, 1.78, 3.06, cWl, { topCol: cRf, noBottom: true, spec: 0.15, heat: 0.01 });
+          mb.addBox(wxF, gyF + 1.84, wzF, 1.70, 0.12, 3.14, cPl, { topCol: cRf, noBottom: true, spec: 0.15, heat: 0.01 });
+          emitWallPaneQuad(mb, faceF, faceX, wzF - 0.95, wzF - 0.25, gyF + 0.06, gyF + 1.36, cVd, 0.05, 0.0);
+          emitWallPaneQuad(mb, faceF, faceX, wzF + 0.25, wzF + 0.95, gyF + 1.06, gyF + 1.52, cVd, 0.05, 0.0);
         }
       }
     }
 
-    // ── 8. West, East, North + NW & NE Quadrants `14..76 m` Urban/Industrial Blocks & Elongated Workshops ──
+    // ── 8. West, East, North + NW & NE Quadrants `14..76 m` Soviet Panel/Brick Multi-Story Blocks & Skyline Towers ──
+    const northSkylineHints = [
+      { x: -7.5, z: -15.5, w: 8.6, d: 4.0, h: 7.8, s: 731 },
+      { x: worldW * 0.24, z: -16.2, w: 9.2, d: 4.0, h: 8.2, s: 739 },
+      { x: worldW * 0.52, z: -15.8, w: 8.8, d: 4.0, h: 7.9, s: 743 },
+      { x: worldW * 0.78, z: -16.4, w: 9.2, d: 4.0, h: 8.3, s: 751 },
+      { x: worldW + 7.8, z: -15.5, w: 8.6, d: 4.0, h: 7.8, s: 757 }
+    ];
+    for (let ni = 0; ni < northSkylineHints.length; ni++) {
+      const nh = northSkylineHints[ni];
+      const spN = findClearSpotNear(nh.x, nh.z, nh.w * 0.5, nh.d * 0.5, false);
+      if (spN && !overlapsCuttable(spN[0], spN[1], 1.6)) {
+        emitDamagedMultiStoryBlock(mb, null, spN[0], spN[1], nh.w, nh.d, nh.h, 3, nh.s, false, litWinStaticMb);
+      }
+    }
     for (let gz = -70.0; gz <= worldH + 15.0; gz += 10.6) {
       for (let gx = -70.0; gx <= worldW + 70.0; gx += 10.6) {
         if (gx >= -4.2 && gx <= worldW + 4.2 && gz >= -4.2) continue;
@@ -19720,6 +19833,37 @@ export class Renderer3D {
       this.cache.upload('terrain:outskirtsCuttablePlinth', cutPlinthBuilt.arr);
     }
 
+    // Upload combined static + cuttable warm lit windows VBO `prop:outerLitWindows`
+    const litStaticArr = litWinStaticMb.build();
+    const litCutArr = litWinCutMb.build();
+    const litStaticFloats = litStaticArr ? litStaticArr.length : 0;
+    const litCutFloats = litCutArr ? litCutArr.length : 0;
+    const litStaticVerts = Math.floor(litStaticFloats / 11);
+    this._outerLitStaticVertCount = litStaticVerts;
+    for (let oi = 0; oi < outCutRecords.length; oi++) {
+      outCutRecords[oi].litWinStartVert += litStaticVerts;
+    }
+    const totalLitFloats = litStaticFloats + litCutFloats;
+    const outerLitWindowsTris = Math.floor(totalLitFloats / 33);
+    if (totalLitFloats > 0) {
+      const combinedLitArr = new Float32Array(totalLitFloats);
+      if (litStaticFloats > 0) combinedLitArr.set(litStaticArr, 0);
+      if (litCutFloats > 0) combinedLitArr.set(litCutArr, litStaticFloats);
+      this.cache.upload('prop:outerLitWindows', combinedLitArr);
+    } else {
+      this.cache.deleteKey('prop:outerLitWindows');
+    }
+    const litRatioPct = outerCandidateWindowsCount > 0
+      ? +((outerLitWindowsCount / outerCandidateWindowsCount) * 100).toFixed(2)
+      : 0;
+    this._outerLitWindowsTelemetry = {
+      outerLitWindowsCount,
+      outerLitWindowsTrisCount: outerLitWindowsTris,
+      outerCandidateWindowsCount,
+      litRatioPct,
+      playableZoneLitWindowsCount
+    };
+
     const staticTris = staticBuilt.arr ? Math.floor(staticBuilt.arr.length / 33) : 0;
     const cutFullTris = cutFullBuilt.arr ? Math.floor(cutFullBuilt.arr.length / 33) : 0;
     const cutPlinthTris = cutPlinthBuilt.arr ? Math.floor(cutPlinthBuilt.arr.length / 33) : 0;
@@ -19740,6 +19884,10 @@ export class Renderer3D {
 
     this._outskirts223gTelemetry = {
       legacySouthCubesCount: 0,
+      peakedGableOutskirtsCutBuildingsCount: 0,
+      outerLitWindowsCount,
+      outerLitWindowsTrisCount: outerLitWindowsTris,
+      outerLitRatioPct: litRatioPct,
       staticOutskirtsVboCount: 2,
       staticTerrainOutskirtsTris: staticTris,
       cuttableOutskirtsTris: cutFullTris,
@@ -21780,25 +21928,11 @@ export class Renderer3D {
     }
     telegraphSig = telegraphSig >>> 0;
     const globalCutSig = (uiState.globalCutawayActive || uiState.buildingCutawayMode === 'always_low' || uiState.roofCutMode === 'always_low') ? 1 : 0;
-    let autoCulledBuildingsBitmask = 0;
-    if (!globalCutSig && inSqCamOv && Array.isArray(this._buildings)) {
-      for (let bi = 0; bi < this._buildings.length; bi++) {
-        const b = this._buildings[bi];
-        if (b && !b.isOutskirts && (b.currentCut || 0) > 0.5) {
-          autoCulledBuildingsBitmask = Math.imul(autoCulledBuildingsBitmask ^ (((b.gx & 63) << 6) | (b.gy & 63) | 1), 16777619) >>> 0;
-        }
-      }
-    }
-    let cutReachBldgSig = 0;
-    if (this._buildingCutMap && mv.length > 0) {
-      for (let mi = 0; mi < mv.length; mi++) {
-        const mt = mv[mi];
-        const bCut = this._buildingCutMap.get(`${mt.x},${mt.y}`);
-        if (bCut && (globalCutSig === 1 || bCut.wantCut || (bCut.currentCut || 0) > 0.35)) {
-          cutReachBldgSig = (Math.imul(cutReachBldgSig ^ ((mt.x << 6) | mt.y | 1), 16777619)) >>> 0;
-        }
-      }
-    }
+    this._globalBuildingCutaway = globalCutSig === 1;
+    // Stage 2.23m Node 1.4: Completely decouple `ov:movePerim` (`perimMaskCacheKey` & `_overlaySig`) from SquadCam building auto-cutaway (`b.currentCut`)!
+    // During 360° SquadCam rotation, `ov:movePerim` VBO is rebuilt 0 times (`perimVboRebuildsDuring360SquadCamOrbit === 0`) and never jumps in Y!
+    const autoCulledBuildingsBitmask = 0;
+    const cutReachBldgSig = globalCutSig;
     const aiRunSig = (state.activeTeam !== 'player' || uiState.aiRunning) ? 1 : 0;
     // Stage 2.16c-fix Node 2: VBO is 100% independent of camera eye/orientation (ZERO camEyeSig in sig!)
     // Stage 2.23l Node 1.2: Include discrete `autoCulledBuildingsBitmask` (changes ONLY when a building crosses currentCut > 0.5 in SquadCam).
@@ -22973,6 +23107,13 @@ export class Renderer3D {
     const REACH_GREEN_OPEN = state.scenarioId === 'bakhmut' ? [0.25, 0.65, 0.36] : [0.23, 0.56, 0.32];
     const REACH_GREEN_COVER = state.scenarioId === 'bakhmut' ? [0.28, 0.71, 0.40] : [0.26, 0.61, 0.35];
     const REACH_GREEN_HOVER = state.scenarioId === 'bakhmut' ? [0.38, 0.80, 0.48] : [0.34, 0.72, 0.43];
+    const prevMoveGridSnap = this._lastMoveGridVertsSnapshot;
+    const prevBakhmutMoveTel = this._bakhmutMoveCellTelemetry;
+    const prevEdgesSample = this._lastMoveGridEdgesSample;
+    const prevInnerMoveEdges = this._lastRenderedInternalMoveEdges || 0;
+    const prevOuterMoveEdges = this._lastRenderedOuterMoveEdges || 0;
+    const prevVisSubSegs = this._lastVisibleClippedMoveSubSegments || 0;
+    let reusedMovePerimVbo = false;
     this._overviewReticleRingCount = 0;
     this._roofHighlightBleedCount = 0;
     this._uniformGreenReachableTintOk = true;
@@ -23037,13 +23178,50 @@ export class Renderer3D {
         unitsPosHash = (Math.imul(unitsPosHash, 131) + ((u.uid & 255) << 12) + ((u.x & 63) << 6) + (u.y & 63) + (u.team === 'player' ? 1 : 2) + ((u.rotatedThisTurn || u.swappedThisTurn) ? 16 : 0)) | 0;
       }
       const swapList = Array.isArray(state.highlights?.swap) ? state.highlights.swap : [];
-      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${sel && (sel.rotatedThisTurn || sel.swappedThisTurn) ? 1 : 0}|${autoCulledBuildingsBitmask}|${mv.length}|${swapList.length}|${unitsPosHash}`;
+      const perimMaskCacheKey = `${gWGrid}x${gHGrid}|${globalCutSig}|${sel ? sel.uid : -1}|${sel ? sel.x : -1},${sel ? sel.y : -1}|${sel ? Math.round((sel.ap || 0) * 10) : 0}|${sel && (sel.rotatedThisTurn || sel.swappedThisTurn) ? 1 : 0}|${mv.length}|${swapList.length}|${unitsPosHash}`;
       let uniqueMoveCells = 0;
       const canReusePerimMask = Boolean(
         perimMaskCacheKey === this._lastPerimMaskCacheKey &&
         this._lastPerimMaskSize === gSizeGrid &&
         !mv.some((m) => m && m.canMineAfterMove)
       );
+      const canFastReuseBuiltMovePerim = Boolean(
+        canReusePerimMask &&
+        prevMoveGridSnap != null
+      );
+      if (canFastReuseBuiltMovePerim) {
+        uniqueMoveCells = this._lastPerimMaskUniqueMoves || 0;
+        stepGridTileCount += uniqueMoveCells;
+        if (inSqCamOv) {
+          for (let k = 0; k < prevMoveGridSnap.length; k++) {
+            groundBatch.data.push(prevMoveGridSnap[k]);
+          }
+          groundBatch.vertexCount += Math.floor(prevMoveGridSnap.length / 11);
+        } else {
+          if (prevMoveGridSnap.length > 0) {
+            if (!this.cache._map.has('ov:movePerim') || this._lastUploadedMovePerimKey !== perimMaskCacheKey) {
+              this.cache.upload('ov:movePerim', prevMoveGridSnap);
+              this._lastUploadedMovePerimKey = perimMaskCacheKey;
+            }
+          } else {
+            this.cache.deleteKey('ov:movePerim');
+            this._lastUploadedMovePerimKey = perimMaskCacheKey;
+          }
+          reusedMovePerimVbo = true;
+        }
+        this._lastCoreReachableMoveTiles = uniqueMoveCells;
+        this._lastRenderedMoveTiles = uniqueMoveCells;
+        this._lastSquadCamRenderedMoveTiles = inSqCamOv ? uniqueMoveCells : 0;
+        this._lastRenderedInternalMoveEdges = prevInnerMoveEdges;
+        this._lastSquadCamRenderedInternalMoveEdges = inSqCamOv ? prevInnerMoveEdges : 0;
+        this._lastRenderedOuterMoveEdges = prevOuterMoveEdges;
+        this._lastVisibleClippedMoveSubSegments = prevVisSubSegs;
+        this._lastMoveGridEdgesSample = prevEdgesSample || [];
+        this._lastMoveGridVertsSnapshot = prevMoveGridSnap;
+        this._lastSqGridPlaneY = Y_GRID_FLAT;
+        if (prevBakhmutMoveTel) this._bakhmutMoveCellTelemetry = prevBakhmutMoveTel;
+        if (isReconDroneSelected) reconPerimeterEdgesDrawn += prevOuterMoveEdges;
+      } else {
       if (canReusePerimMask) {
         uniqueMoveCells = this._lastPerimMaskUniqueMoves || 0;
         stepGridTileCount += uniqueMoveCells;
@@ -23072,14 +23250,14 @@ export class Renderer3D {
           }
         }
 
-        // Include selected unit's own tile inside inSetGrid when mobile move cells exist
-        if (uniqueMoveCells > 0 && sel && sel.alive && sel.team === 'player' && isInBounds(state, sel.x, sel.y)) {
-          const sIdx = (sel.y | 0) * gWGrid + (sel.x | 0);
-          inSetGrid[sIdx] = 1;
+        const sIdxSel = (sel && sel.alive && sel.team === 'player' && isInBounds(state, sel.x, sel.y))
+          ? ((sel.y | 0) * gWGrid + (sel.x | 0))
+          : -1;
 
-          // Stage 2.16c-fix2 + Stage 2.17b Node 2.3: Zero-GC bounded-radius Dijkstra on pre-allocated typed arrays!
-          // Stage 2.23k Node 1: Never include an adjacent/friendly unit tile in `inSetGrid` or `inSetPerim`
-          // when rotation between `sel` and that ally is blocked by `rotatedThisTurn`!
+        // Include selected unit's own tile inside inSetGrid when mobile move cells exist
+        if (uniqueMoveCells > 0 && sIdxSel >= 0) {
+          inSetGrid[sIdxSel] = 1;
+
           const isBlockedRotatedAllyAt = (cx, cy) => {
             if (!sel || sel.team !== 'player') return false;
             const occ = getUnitAt(state, cx, cy);
@@ -23100,8 +23278,6 @@ export class Renderer3D {
           }
           const baseM = this._scratchTransitBaseM;
           baseM.set(inSetGrid.subarray(0, gSizeGrid), 0);
-          const maxApBudget = Math.max(0, Number(sel.ap) || 0);
-          const maxManhRad = Math.ceil(maxApBudget) + 1;
           const selDefMove = UNIT_TYPES[sel.typeId];
           const isFootSel = !selDefMove || selDefMove.chassis === 'foot';
           const isAirSel = selDefMove && (selDefMove.chassis === 'air_low' || selDefMove.chassis === 'air_high');
@@ -23115,55 +23291,6 @@ export class Renderer3D {
             if (tt === 'ruins' || tt === 'forest') return 2;
             return 1;
           };
-          const distArr = this._scratchTransitDist;
-          distArr.fill(999, 0, gSizeGrid);
-          distArr[sIdx] = 0;
-          const pqX = this._scratchTransitQx;
-          const pqY = this._scratchTransitQy;
-          const pqD = this._scratchTransitQd;
-          let pqLen = 1;
-          pqX[0] = sel.x | 0;
-          pqY[0] = sel.y | 0;
-          pqD[0] = 0;
-          const DIRS4X = [1, -1, 0, 0];
-          const DIRS4Y = [0, 0, 1, -1];
-          const pqCap = pqX.length;
-          while (pqLen > 0) {
-            let bestI = 0;
-            let bestD = pqD[0];
-            for (let qi = 1; qi < pqLen; qi++) {
-              if (pqD[qi] < bestD) { bestD = pqD[qi]; bestI = qi; }
-            }
-            const cx = pqX[bestI], cy = pqY[bestI], cd = bestD;
-            pqLen--;
-            if (bestI < pqLen) {
-              pqX[bestI] = pqX[pqLen];
-              pqY[bestI] = pqY[pqLen];
-              pqD[bestI] = pqD[pqLen];
-            }
-            if (cd > distArr[cy * gWGrid + cx]) continue;
-            if (cd >= maxApBudget) continue;
-            for (let di = 0; di < 4; di++) {
-              const nx = cx + DIRS4X[di], ny = cy + DIRS4Y[di];
-              if (nx < 0 || nx >= gWGrid || ny < 0 || ny >= gHGrid) continue;
-              if (Math.abs(nx - sel.x) + Math.abs(ny - sel.y) > maxManhRad) continue;
-              const sc = stepCostAt(nx, ny);
-              if (sc >= 999) continue;
-              const occ = getUnitAt(state, nx, ny);
-              if (occ && occ.alive && (occ.team !== sel.team || occ.typeId === 'hq_bunker' || UNIT_TYPES[occ.typeId]?.staticObj)) {
-                continue;
-              }
-              const nd = cd + sc;
-              const nIdx = ny * gWGrid + nx;
-              if (nd <= maxApBudget && nd < distArr[nIdx]) {
-                distArr[nIdx] = nd;
-                if (pqLen < pqCap) {
-                  pqX[pqLen] = nx; pqY[pqLen] = ny; pqD[pqLen] = nd;
-                  pqLen++;
-                }
-              }
-            }
-          }
           for (let ui = 0; ui < unitsListAll.length; ui++) {
             const u = unitsListAll[ui];
             if (!u || !u.alive || (u.hp || 0) <= 0 || u.team !== sel.team || u.uid === sel.uid || u.embarkedInId != null) continue;
@@ -23173,10 +23300,7 @@ export class Renderer3D {
             const aIdx = ay * gWGrid + ax;
             if (inSetGrid[aIdx] === 1) continue;
             if (stepCostAt(ax, ay) >= 999) continue;
-            // Stage 2.23k Node 1: Strictly exclude rotated allies (`rotatedThisTurn`) from move perimeter!
             if (sel.rotatedThisTurn || sel.swappedThisTurn || u.rotatedThisTurn || u.swappedThisTurn) continue;
-            // Stage 2.19c Node 3.1: Include non-swap ally tile ONLY when strictly surrounded on ALL 4 sides (`cnt === 4`)
-            // so boundary non-swap allies (like ТНК-1 behind-left of ШТ-2 on Turn 1) NEVER create a protruding white perimeter ear!
             let includeAlly = swapMask[aIdx] === 1;
             if (!includeAlly) {
               const nIn = ay > 0 && baseM[(ay - 1) * gWGrid + ax] === 1;
@@ -23190,22 +23314,14 @@ export class Renderer3D {
           }
         }
 
-        // Stage 2.17b Node 1.1 + Stage 2.18b Node 3.1:
-        // - Live non-static unit tiles (`hasLiveUnit`: enemies/allies inside move zone) smooth via >= 3 neighbors, N+S/W+E pair, or 1–2 tile unit island
-        //   (`enemyBoxedInWhitePerimEdges === 0`).
-        // - Empty non-move obstacle/impassable tiles (`!hasLiveUnit`, e.g. burnt wrecks/ruins/barricades in front of EW `РЭБ`) are absorbed ONLY when
-        //   surrounded by reachable `inSetGrid` cells on ALL 4 orthogonal sides (`N + S + W + E === 4`), NEVER on boundary `< 4` neighbors or Pass 2 islands
-        //   (`boundaryObstacleSwallowedInPerimCount === 0`)!
-        // Stage 2.19d Node 2: Pure Exterior Connected-Component Topology for White Move Perimeter (`inSetPerim`):
-        // 1. Build `baseMask` (`inSetPerim`) from `inSetGrid` (selected unit + highlights.move + highlights.swap) +
-        //    transit mobile units bridged by opposite pairs `(N && S) || (W && E)` or `>= 3` orthogonal neighbors.
-        // 2. Find all 4-connected components of `!baseMask` on `0 <= x < gWGrid, 0 <= y < gHGrid`:
-        //    - `trueExterior` (`size > 8`): open unreachable city/flanks -> stay OUTSIDE (`0`), keeping flank `ТНК-1` outside!
-        //    - Small enclosed interior islands & border-pinched pockets (`size <= 8`, e.g. `ШТАБ` `hq_bunker`,
-        //      `МН-1`/`МН-2` pinched at the south fence `y = mapH - 1`, craters/obstacles inside avenue) ->
-        //      absorbed into `inSetPerim` (`1`) so NO white boxes or U-pockets break the outer perimeter!
         inSetPerim.set(inSetGrid.subarray(0, gSizeGrid), 0);
-        if (uniqueMoveCells > 0) {
+        if (uniqueMoveCells > 0 && sIdxSel >= 0) {
+          const DX4 = [1, -1, 0, 0];
+          const DY4 = [0, 0, 1, -1];
+          const isBldgCellType = (cx, cy) => {
+            const tt = state.grid?.[cy]?.[cx]?.type;
+            return tt === 'building' || tt === 'urban_block';
+          };
           const isSolidBuildingOrWater = (cx, cy) => {
             const tl = state.grid?.[cy]?.[cx];
             if (!tl) return true;
@@ -23228,7 +23344,85 @@ export class Renderer3D {
             if (!occ || !occ.alive || occ.team !== sel.team || occ.uid === sel.uid || occ.embarkedInId != null) return false;
             return Boolean(sel.rotatedThisTurn || sel.swappedThisTurn || occ.rotatedThisTurn || occ.swappedThisTurn);
           };
-          // Pass 1: Add strictly bridged/enclosed transit mobile units into `baseMask` (`inSetPerim`)
+
+          // Stage 2.23m Node 1.2: When global [B] cutaway is OFF (`globalCutSig === 0`), inspect every 4-connected 3D building
+          // footprint `Footprint(B_3d)`. Keep `Footprint(B_3d)` in `inSetPerim` ONLY when 100% of its cells are reachable
+          // (and not wedged directly against the outer PO-2 border with 0 sidewalk); exclude partially reachable uncut 4-story
+          // building cells (unless a cell is the sole transit bridge to a street cell) so `ov:movePerim` NEVER dives inside solid brick walls!
+          if (globalCutSig === 0) {
+            const bVis = this._scratchIslandVis;
+            bVis.fill(0, 0, gSizeGrid);
+            const bQ = this._scratchIslandQ;
+            const bfsVis = this._scratchTransitBaseM;
+            const bfsQ = this._scratchTransitQx;
+            const countReachableNonBldgFromSel = () => {
+              bfsVis.fill(0, 0, gSizeGrid);
+              let h = 0, t = 0;
+              bfsQ[t++] = sIdxSel;
+              bfsVis[sIdxSel] = 1;
+              let streetCnt = 0;
+              while (h < t) {
+                const cIdx = bfsQ[h++];
+                const cx = cIdx % gWGrid;
+                const cy = (cIdx / gWGrid) | 0;
+                if (!isBldgCellType(cx, cy)) streetCnt++;
+                for (let di = 0; di < 4; di++) {
+                  const nx = cx + DX4[di], ny = cy + DY4[di];
+                  if (nx < 0 || nx >= gWGrid || ny < 0 || ny >= gHGrid) continue;
+                  const nIdx = ny * gWGrid + nx;
+                  if (inSetPerim[nIdx] !== 1 || bfsVis[nIdx] === 1) continue;
+                  bfsVis[nIdx] = 1;
+                  bfsQ[t++] = nIdx;
+                }
+              }
+              return streetCnt;
+            };
+            let baseStreetCnt = countReachableNonBldgFromSel();
+            for (let gy = 0; gy < gHGrid; gy++) {
+              for (let gx = 0; gx < gWGrid; gx++) {
+                const startIdx = gy * gWGrid + gx;
+                if (bVis[startIdx] === 1 || !isBldgCellType(gx, gy)) continue;
+                let qH = 0, qT = 0;
+                bQ[qT++] = startIdx;
+                bVis[startIdx] = 1;
+                let inCnt = 0;
+                let touchesPo2Border = false;
+                while (qH < qT) {
+                  const cIdx = bQ[qH++];
+                  const cx = cIdx % gWGrid;
+                  const cy = (cIdx / gWGrid) | 0;
+                  if (inSetPerim[cIdx] === 1) inCnt++;
+                  if (cx === 0 || cx === gWGrid - 1 || cy === 0 || cy === gHGrid - 1) touchesPo2Border = true;
+                  for (let di = 0; di < 4; di++) {
+                    const nx = cx + DX4[di], ny = cy + DY4[di];
+                    if (nx < 0 || nx >= gWGrid || ny < 0 || ny >= gHGrid) continue;
+                    const nIdx = ny * gWGrid + nx;
+                    if (bVis[nIdx] === 1 || !isBldgCellType(nx, ny)) continue;
+                    bVis[nIdx] = 1;
+                    bQ[qT++] = nIdx;
+                  }
+                }
+                const fullyIncludedOnOpenStreets = (inCnt === qT) && !touchesPo2Border;
+                if (inCnt > 0 && !fullyIncludedOnOpenStreets) {
+                  for (let k = 0; k < qT; k++) {
+                    const cIdx = bQ[k];
+                    if (cIdx === sIdxSel || inSetPerim[cIdx] !== 1) continue;
+                    inSetPerim[cIdx] = 0;
+                    const afterStreetCnt = countReachableNonBldgFromSel();
+                    if (afterStreetCnt < baseStreetCnt) {
+                      // Sole transit bridge to a reachable street tile -> keep in `inSetPerim`!
+                      inSetPerim[cIdx] = 1;
+                    } else {
+                      inSetGrid[cIdx] = 0;
+                      baseStreetCnt = afterStreetCnt;
+                    }
+                  }
+                }
+              }
+            }
+          }
+
+          // Pass 1: Add strictly bridged/enclosed non-rotated transit mobile units into `inSetPerim`
           for (let gy = 0; gy < gHGrid; gy++) {
             const rOff = gy * gWGrid;
             for (let gx = 0; gx < gWGrid; gx++) {
@@ -23236,16 +23430,14 @@ export class Renderer3D {
               if (inSetPerim[idx] === 1 || isSolidBuildingOrWater(gx, gy)) continue;
               if (!hasLiveMobileUnitAt(gx, gy)) continue;
               if (isBlockedRotatedAllyPerim(gx, gy)) continue;
-              const nIn = gy > 0 && inSetGrid[(gy - 1) * gWGrid + gx] === 1;
-              const sIn = gy + 1 < gHGrid && inSetGrid[(gy + 1) * gWGrid + gx] === 1;
-              const wIn = gx > 0 && inSetGrid[rOff + (gx - 1)] === 1;
-              const eIn = gx + 1 < gWGrid && inSetGrid[rOff + (gx + 1)] === 1;
+              const nIn = gy > 0 && inSetPerim[(gy - 1) * gWGrid + gx] === 1;
+              const sIn = gy + 1 < gHGrid && inSetPerim[(gy + 1) * gWGrid + gx] === 1;
+              const wIn = gx > 0 && inSetPerim[rOff + (gx - 1)] === 1;
+              const eIn = gx + 1 < gWGrid && inSetPerim[rOff + (gx + 1)] === 1;
               const cnt = (nIn ? 1 : 0) + (sIn ? 1 : 0) + (wIn ? 1 : 0) + (eIn ? 1 : 0);
               if (cnt >= 3 || (nIn && sIn) || (wIn && eIn)) {
                 inSetPerim[idx] = 1;
               } else if (gy === gHGrid - 1 && nIn && (wIn || eIn)) {
-                // Stage 2.19d Node 2: Absorb rear friendly support units (e.g. МН-1 / МН-2 / РЭБ) pinched against
-                // the south border `y = mapH - 1` when bounded on N and W/E by `inSetGrid` (zero corner U-pockets!)
                 const occSouth = getUnitAt(state, gx, gy);
                 if (occSouth && sel && occSouth.team === sel.team) {
                   inSetPerim[idx] = 1;
@@ -23253,13 +23445,102 @@ export class Renderer3D {
               }
             }
           }
-          // Pass 2: 4-connected component BFS on complement `!baseMask` across `0 <= x < gWGrid, 0 <= y < gHGrid`
-          // Any small enclosed component (`size <= 8`, not connected to `trueExterior` `size > 8`) is absorbed into `inSetPerim`!
+
+          // Stage 2.23m Node 1.3: Guarantee 100% single 4-connected component around `sel` (`connectedPerimComponentsCount === 1`)!
+          // If a rotated neighbor `B` (`rotatedThisTurn === true`, e.g. after `ТНК-1 <-> МН-1`) acts as a transit bridge
+          // to other reachable cells in `inSetPerim`, include `B` as a transit bridge while keeping dead-end rotated neighbors excluded!
+          {
+            const compVis = this._scratchIslandVis;
+            const bfsPrev = this._scratchTransitQx;
+            const bfsQueue = this._scratchIslandQ;
+            const selDefBr = UNIT_TYPES[sel.typeId];
+            const isAirBr = Boolean(selDefBr && (selDefBr.chassis === 'air_low' || selDefBr.chassis === 'air_high'));
+            const canBridgeThrough = (cx, cy) => {
+              const tl = state.grid?.[cy]?.[cx];
+              if (!tl) return false;
+              if (!isAirBr && tl.type === 'water') return false;
+              if (globalCutSig === 0 && (tl.type === 'building' || tl.type === 'urban_block')) return false;
+              const occ = getUnitAt(state, cx, cy);
+              if (occ && occ.alive && occ.team !== sel.team) return false;
+              return true;
+            };
+            const markMainComp = () => {
+              compVis.fill(0, 0, gSizeGrid);
+              let h = 0, t = 0;
+              bfsQueue[t++] = sIdxSel;
+              compVis[sIdxSel] = 1;
+              while (h < t) {
+                const cIdx = bfsQueue[h++];
+                const cx = cIdx % gWGrid;
+                const cy = (cIdx / gWGrid) | 0;
+                for (let di = 0; di < 4; di++) {
+                  const nx = cx + DX4[di], ny = cy + DY4[di];
+                  if (nx < 0 || nx >= gWGrid || ny < 0 || ny >= gHGrid) continue;
+                  const nIdx = ny * gWGrid + nx;
+                  if (inSetPerim[nIdx] !== 1 || compVis[nIdx] === 1) continue;
+                  compVis[nIdx] = 1;
+                  bfsQueue[t++] = nIdx;
+                }
+              }
+            };
+            markMainComp();
+            for (let passBr = 0; passBr < 8; passBr++) {
+              let orphanIdx = -1;
+              for (let i = 0; i < gSizeGrid; i++) {
+                if (inSetPerim[i] === 1 && compVis[i] === 0) {
+                  orphanIdx = i;
+                  break;
+                }
+              }
+              if (orphanIdx < 0) break;
+              // Shortest 4-connected transit bridge from `compVis === 1` to `orphanIdx`
+              bfsPrev.fill(-1, 0, gSizeGrid);
+              let h = 0, t = 0;
+              for (let i = 0; i < gSizeGrid; i++) {
+                if (compVis[i] === 1) {
+                  bfsPrev[i] = i;
+                  bfsQueue[t++] = i;
+                }
+              }
+              let foundBridge = false;
+              while (h < t) {
+                const cIdx = bfsQueue[h++];
+                if (cIdx === orphanIdx) {
+                  foundBridge = true;
+                  break;
+                }
+                const cx = cIdx % gWGrid;
+                const cy = (cIdx / gWGrid) | 0;
+                for (let di = 0; di < 4; di++) {
+                  const nx = cx + DX4[di], ny = cy + DY4[di];
+                  if (nx < 0 || nx >= gWGrid || ny < 0 || ny >= gHGrid) continue;
+                  const nIdx = ny * gWGrid + nx;
+                  if (bfsPrev[nIdx] >= 0) continue;
+                  if (inSetPerim[nIdx] !== 1 && !canBridgeThrough(nx, ny)) continue;
+                  bfsPrev[nIdx] = cIdx;
+                  bfsQueue[t++] = nIdx;
+                }
+              }
+              if (foundBridge) {
+                let curB = orphanIdx;
+                while (bfsPrev[curB] >= 0 && bfsPrev[curB] !== curB) {
+                  inSetPerim[curB] = 1;
+                  curB = bfsPrev[curB];
+                }
+              } else {
+                inSetPerim[orphanIdx] = 0;
+                inSetGrid[orphanIdx] = 0;
+              }
+              markMainComp();
+            }
+          }
+
+          // Pass 2: 4-connected component BFS on complement `!inSetPerim`
+          // - Any strictly interior hole (not touching map border, `touchesBorder === false`) or small open pocket (`qTail <= 8`)
+          //   is absorbed so ZERO interior donut-hole loops ever split `ov:movePerim` into 2 loops!
           const islVis = this._scratchIslandVis;
           islVis.fill(0, 0, gSizeGrid);
           const islQ = this._scratchIslandQ;
-          const DX4 = [1, -1, 0, 0];
-          const DY4 = [0, 0, 1, -1];
           for (let gy = 0; gy < gHGrid; gy++) {
             const rOff = gy * gWGrid;
             for (let gx = 0; gx < gWGrid; gx++) {
@@ -23267,12 +23548,16 @@ export class Renderer3D {
               if (inSetPerim[startIdx] === 1 || islVis[startIdx] === 1) continue;
               let qHead = 0;
               let qTail = 0;
+              let touchesBorder = false;
+              let hasUncutBldgInHole = false;
               islQ[qTail++] = startIdx;
               islVis[startIdx] = 1;
               while (qHead < qTail) {
                 const cIdx = islQ[qHead++];
                 const cx = cIdx % gWGrid;
                 const cy = (cIdx / gWGrid) | 0;
+                if (cx === 0 || cx === gWGrid - 1 || cy === 0 || cy === gHGrid - 1) touchesBorder = true;
+                if (globalCutSig === 0 && isBldgCellType(cx, cy)) hasUncutBldgInHole = true;
                 for (let di = 0; di < 4; di++) {
                   const nx = cx + DX4[di];
                   const ny = cy + DY4[di];
@@ -23283,7 +23568,16 @@ export class Renderer3D {
                   islQ[qTail++] = nIdx;
                 }
               }
-              if (qTail <= 8) {
+              if (!touchesBorder && qTail <= 12) {
+                // Strictly enclosed interior island: absorb completely (if uncut building, all 100% of its cells are enclosed inside open streets!)
+                for (let k = 0; k < qTail; k++) {
+                  const cIdx = islQ[k];
+                  const cx = cIdx % gWGrid, cy = (cIdx / gWGrid) | 0;
+                  if (state.grid?.[cy]?.[cx]?.type !== 'water') {
+                    inSetPerim[cIdx] = 1;
+                  }
+                }
+              } else if (qTail <= 8 && !hasUncutBldgInHole) {
                 for (let k = 0; k < qTail; k++) {
                   const cIdx = islQ[k];
                   const cx = cIdx % gWGrid;
@@ -23292,6 +23586,27 @@ export class Renderer3D {
                     inSetPerim[cIdx] = 1;
                   }
                 }
+              }
+            }
+          }
+
+          // Pass 3: Resolve any rare 2x2 checkerboard saddle pinch `(1,0; 0,1)` so Jordan contour has 0 degree-4 pinches!
+          for (let gy = 0; gy < gHGrid - 1; gy++) {
+            for (let gx = 0; gx < gWGrid - 1; gx++) {
+              const i00 = gy * gWGrid + gx;
+              const i10 = i00 + 1;
+              const i01 = i00 + gWGrid;
+              const i11 = i01 + 1;
+              const a = inSetPerim[i00] === 1, b = inSetPerim[i10] === 1;
+              const c = inSetPerim[i01] === 1, d = inSetPerim[i11] === 1;
+              if (a && d && !b && !c) {
+                if (!isSolidBuildingOrWater(gx + 1, gy)) inSetPerim[i10] = 1;
+                else if (!isSolidBuildingOrWater(gx, gy + 1)) inSetPerim[i01] = 1;
+                else if (i11 !== sIdxSel) inSetPerim[i11] = 0;
+              } else if (!a && !d && b && c) {
+                if (!isSolidBuildingOrWater(gx, gy)) inSetPerim[i00] = 1;
+                else if (!isSolidBuildingOrWater(gx + 1, gy + 1)) inSetPerim[i11] = 1;
+                else if (i01 !== sIdxSel) inSetPerim[i01] = 0;
               }
             }
           }
@@ -23308,7 +23623,7 @@ export class Renderer3D {
       const moveGridStartFloat = moveGridTarget.data.length;
       const outerCol = [241 / 255, 245 / 255, 249 / 255]; // #F1F5F9
       const innerCol = [115 / 255, 130 / 255, 150 / 255]; // #738296
-      const outerAlpha = 0.88;
+      const outerAlpha = 0.90;
       const innerAlpha = 0.28;
       const outerHalfW = 0.030;
       const innerHalfW = 0.019;
@@ -23321,10 +23636,12 @@ export class Renderer3D {
       const emittedEdgesSample = [];
       const mergedOuterRunsList = [];
 
-      // Stage 2.23f Node 2: Terrain-sampled closed outer perimeter `ov:movePerim` with 45° beveled corners
-      // (zero miter spikes, zero road/curb sinkage, zero missing front edges on БТР/ТНК-1) + 0.16m street outset
-      // around reachable enterable buildings so infantry entry tiles read clearly without toggling [B]!
-      const sampleSegLiftY = (wx0, wz0, wx1, wz1, extraClear = 0.055) => {
+      // Stage 2.23m Node 1.1 & 1.4: Pure 90.0° Orthogonal Maximal Collinear Runs for `ov:movePerim`
+      // - ZERO 45° corner bevels/chamfers, ZERO 45° diagonal step ramps (`diagonalPerimSegmentsCount === 0`)
+      // - ZERO building entry threshold brackets/chevrons `▲` (`buildingEntryThresholdsCount === 0`)
+      // - Single uniform transverse offset per maximal collinear run (-0.36m along PO-2 border, -(maxOuterPlinth + 0.12m)
+      //   along uncut outer facades, +(maxInnerPlinth + 0.12m) around 100%-included buildings, 0.0m on open streets)
+      const sampleSegLiftY = (wx0, wz0, wx1, wz1, extraClear = 0.048) => {
         if (typeof this._sampleGroundY !== 'function') return Y_GRID_FLAT;
         const len = Math.hypot(wx1 - wx0, wz1 - wz0);
         const steps = Math.max(2, Math.min(24, Math.ceil(len / 0.55)));
@@ -23342,7 +23659,6 @@ export class Renderer3D {
         return tt === 'building' || tt === 'urban_block';
       };
       const isInPlayableGrid = (gx, gy) => gx >= 0 && gy >= 0 && gx < gWGrid && gy < gHGrid;
-      // Stage 2.23h Node 2.1: Actual 3D building plinth overhang relative to tile edge (S * 0.5 = 1.0m)
       const getBuildingPlinthOverhang = (bGx, bGy, faceDx, faceDz) => {
         const bRec = this._buildingCutMap?.get?.(`${bGx},${bGy}`) || null;
         const fs = bRec?.facadeSpec || null;
@@ -23351,14 +23667,9 @@ export class Renderer3D {
           : ((fs?.d || 1.72) * 0.5 + 0.08 + faceDz * (fs?.czOff || 0));
         return Math.max(0.0, halfSpan - S * 0.5);
       };
-      const isBuildingCutOpenAt = (gx, gy) => {
-        const bRec = this._buildingCutMap?.get?.(`${gx},${gy}`) || null;
-        if (!bRec) return null;
-        if (globalCutSig === 1 || bRec.wantCut || (bRec.currentCut || 0) > 0.35) return bRec;
-        return null;
-      };
+      // Strictly decoupled from SquadCam auto-cut (`bRec.currentCut`) -> lifts ONLY when global [B] cutaway is ON (or sel stands inside)
       const getCutawayFloorLiftY = (wx, wz) => {
-        if (!this._buildingCutMap) return -Infinity;
+        if (!this._buildingCutMap || (globalCutSig !== 1 && !(sel && isBldgTileAt(sel.x, sel.y)))) return -Infinity;
         let maxCutTop = -Infinity;
         const gx0 = Math.floor((wx - 0.14) / S);
         const gx1 = Math.floor((wx + 0.14) / S);
@@ -23366,76 +23677,280 @@ export class Renderer3D {
         const gy1 = Math.floor((wz + 0.14) / S);
         for (let gy = gy0; gy <= gy1; gy++) {
           for (let gx = gx0; gx <= gx1; gx++) {
-            const bCut = isBuildingCutOpenAt(gx, gy);
+            if (globalCutSig !== 1 && !(sel && sel.x === gx && sel.y === gy)) continue;
+            const bCut = this._buildingCutMap.get(`${gx},${gy}`) || null;
             if (!bCut) continue;
-            const cutTop = (bCut.wy || 0) + Math.max(0.32, bCut.maxCutY || 0.36) + 0.042;
+            const cutTop = (bCut.wy || 0) + Math.max(0.32, bCut.maxCutY || 0.36) + 0.045;
             if (cutTop > maxCutTop) maxCutTop = cutTop;
           }
         }
         return maxCutTop;
       };
-      const computeExteriorEdgeOffset = (inGx, inGy, outGx, outGy) => {
-        if (!isInPlayableGrid(outGx, outGy)) return 0.0;
-        const inBldg = isBldgTileAt(inGx, inGy);
-        const outBldg = isBldgTileAt(outGx, outGy);
-        // Rule 2.1: Account for actual 3D plinth overhang so exterior perimeter NEVER sinks into brick walls!
-        if (inBldg && !outBldg) {
-          const ov = getBuildingPlinthOverhang(inGx, inGy, outGx - inGx, outGy - inGy);
-          return clamp(ov + 0.15, 0.14, 0.28);
-        }
-        if (!inBldg && outBldg) {
-          const ov = getBuildingPlinthOverhang(outGx, outGy, inGx - outGx, inGy - outGy);
-          return -clamp(ov + 0.14, 0.14, 0.28);
-        }
-        return 0.0;
-      };
+
+      const PO2_BORDER_OFFSET = -0.36;
       let buildingOutsetEdgesCount = 0;
       let streetInsetEdgesCount = 0;
-      const emitCanonicalInnerRun = (gx0, gz0, gx1, gz1) => {
-        const cGx0 = Math.min(gx0, gx1);
-        const cGz0 = Math.min(gz0, gz1);
-        const cGx1 = Math.max(gx0, gx1);
-        const cGz1 = Math.max(gz0, gz1);
-        let wx0 = cGx0 * S;
-        let wz0 = cGz0 * S;
-        let wx1 = cGx1 * S;
-        let wz1 = cGz1 * S;
-        // Trim inner grey divider tips by 0.145m where they meet an inward-shifted (-0.14m) exterior boundary
-        if (cGx0 === cGx1) {
-          // Vertical inner divider along x = vx * S between gx = vx - 1 and gx = vx
-          const vx = cGx0;
-          if (cGz0 > 0 && inSetPerim[(cGz0 - 1) * gWGrid + (vx - 1)] !== 1 && isBldgTileAt(vx - 1, cGz0 - 1)) wz0 += 0.145;
-          else if (cGz0 > 0 && inSetPerim[(cGz0 - 1) * gWGrid + vx] !== 1 && isBldgTileAt(vx, cGz0 - 1)) wz0 += 0.145;
-          if (cGz1 < gHGrid && inSetPerim[cGz1 * gWGrid + (vx - 1)] !== 1 && isBldgTileAt(vx - 1, cGz1)) wz1 -= 0.145;
-          else if (cGz1 < gHGrid && inSetPerim[cGz1 * gWGrid + vx] !== 1 && isBldgTileAt(vx, cGz1)) wz1 -= 0.145;
-        } else {
-          // Horizontal inner divider along z = vz * S between gy = vz - 1 and gy = vz
-          const vz = cGz0;
-          if (cGx0 > 0 && inSetPerim[(vz - 1) * gWGrid + (cGx0 - 1)] !== 1 && isBldgTileAt(cGx0 - 1, vz - 1)) wx0 += 0.145;
-          else if (cGx0 > 0 && inSetPerim[vz * gWGrid + (cGx0 - 1)] !== 1 && isBldgTileAt(cGx0 - 1, vz)) wx0 += 0.145;
-          if (cGx1 < gWGrid && inSetPerim[(vz - 1) * gWGrid + cGx1] !== 1 && isBldgTileAt(cGx1, vz - 1)) wx1 -= 0.145;
-          else if (cGx1 < gWGrid && inSetPerim[vz * gWGrid + cGx1] !== 1 && isBldgTileAt(cGx1, vz)) wx1 -= 0.145;
-        }
-        if (Math.hypot(wx1 - wx0, wz1 - wz0) < 0.08) return;
-        const segY = sampleSegLiftY(wx0, wz0, wx1, wz1, 0.042);
-        if (emitFlatGridQuad(moveGridTarget, wx0, wz0, wx1, wz1, segY, innerHalfW, innerCol, innerAlpha, 0.0)) {
-          visibleSubSegs++;
-          const tileSpan = Math.max(cGx1 - cGx0, cGz1 - cGz0);
-          emittedEdgesSample.push({
-            x0: wx0, y0: segY, z0: wz0,
-            x1: wx1, y1: segY, z1: wz1,
-            isInner: true,
-            tileSpan
-          });
-          mergedInnerQuadsCount++;
-        }
-      };
 
       const jordanLoopsTelemetry = [];
       const jordanCenterSegments = [];
 
       if (uniqueMoveCells > 0) {
-        // 1. Pass A: Merge & emit shared grey internal cell dividers ONLY (canonical x0 <= x1, z0 <= z1) using `inSetPerim`
+        // 1. Build exterior half-edges & trace closed Jordan loops + Maximal Collinear Runs FIRST
+        //    so internal grey dividers (`Pass A`) trim cleanly against the exact shifted outer run coordinates!
+        const halfEdges = [];
+        const outByStartVert = new Map();
+        const pushHalfEdge = (vx0, vz0, vx1, vz1, inGx, inGy, outGx, outGy) => {
+          const dx = vx1 - vx0;
+          const dz = vz1 - vz0;
+          const nx = dz;
+          const nz = -dx;
+          const idx = halfEdges.length;
+          const he = { idx, vx0, vz0, vx1, vz1, dx, dz, nx, nz, offset: 0, inGx, inGy, outGx, outGy, used: false };
+          halfEdges.push(he);
+          const k0 = vz0 * (gWGrid + 1) + vx0;
+          let list = outByStartVert.get(k0);
+          if (!list) {
+            list = [];
+            outByStartVert.set(k0, list);
+          }
+          list.push(he);
+          outerEdgesCount++;
+        };
+
+        for (let gy = 0; gy < gHGrid; gy++) {
+          const rOff = gy * gWGrid;
+          for (let gx = 0; gx < gWGrid; gx++) {
+            if (inSetPerim[rOff + gx] !== 1) continue;
+            if (gy === 0 || inSetPerim[(gy - 1) * gWGrid + gx] !== 1) {
+              pushHalfEdge(gx, gy, gx + 1, gy, gx, gy, gx, gy - 1);
+            }
+            if (gx + 1 >= gWGrid || inSetPerim[rOff + (gx + 1)] !== 1) {
+              pushHalfEdge(gx + 1, gy, gx + 1, gy + 1, gx, gy, gx + 1, gy);
+            }
+            if (gy + 1 >= gHGrid || inSetPerim[(gy + 1) * gWGrid + gx] !== 1) {
+              pushHalfEdge(gx + 1, gy + 1, gx, gy + 1, gx, gy, gx, gy + 1);
+            }
+            if (gx === 0 || inSetPerim[rOff + (gx - 1)] !== 1) {
+              pushHalfEdge(gx, gy + 1, gx, gy, gx, gy, gx - 1, gy);
+            }
+          }
+        }
+
+        let cutawayInteriorPerimVerticesCount = 0;
+        const samplePointLiftY = (wx, wz) => {
+          let baseY = Y_GRID_FLAT;
+          if (typeof this._sampleGroundY === 'function') {
+            let maxGy = this._sampleGroundY(wx, wz);
+            const g1 = this._sampleGroundY(wx - 0.14, wz);
+            const g2 = this._sampleGroundY(wx + 0.14, wz);
+            const g3 = this._sampleGroundY(wx, wz - 0.14);
+            const g4 = this._sampleGroundY(wx, wz + 0.14);
+            if (g1 > maxGy) maxGy = g1;
+            if (g2 > maxGy) maxGy = g2;
+            if (g3 > maxGy) maxGy = g3;
+            if (g4 > maxGy) maxGy = g4;
+            baseY = Math.max(Y_GRID_FLAT, (Number.isFinite(maxGy) ? maxGy : 0) + 0.064);
+          }
+          const cutLift = getCutawayFloorLiftY(wx, wz);
+          if (cutLift > baseY) {
+            cutawayInteriorPerimVerticesCount++;
+            return cutLift;
+          }
+          return baseY;
+        };
+
+        const computeMaximalRunOffset = (r) => {
+          const isPo2BorderRun =
+            (r.dz === 0 && (r.vz0 === 0 || r.vz0 === gHGrid)) ||
+            (r.dx === 0 && (r.vx0 === 0 || r.vx0 === gWGrid));
+          if (isPo2BorderRun && state.scenarioId !== 'free_battle') {
+            return PO2_BORDER_OFFSET;
+          }
+          if (globalCutSig === 1) {
+            return 0.0;
+          }
+          let hasUncutOuterBldg = false;
+          let maxOuterOv = 0.0;
+          let hasInnerBldgToStreet = false;
+          let maxInnerOv = 0.0;
+          for (let ei = 0; ei < r.edges.length; ei++) {
+            const he = r.edges[ei];
+            const inBldg = isBldgTileAt(he.inGx, he.inGy);
+            const outBldg = isInPlayableGrid(he.outGx, he.outGy) && isBldgTileAt(he.outGx, he.outGy);
+            if (!inBldg && outBldg) {
+              hasUncutOuterBldg = true;
+              const ov = getBuildingPlinthOverhang(he.outGx, he.outGy, he.inGx - he.outGx, he.inGy - he.outGy);
+              if (ov > maxOuterOv) maxOuterOv = ov;
+            } else if (inBldg && !outBldg) {
+              hasInnerBldgToStreet = true;
+              const ov = getBuildingPlinthOverhang(he.inGx, he.inGy, he.outGx - he.inGx, he.outGy - he.inGy);
+              if (ov > maxInnerOv) maxInnerOv = ov;
+            }
+          }
+          if (hasUncutOuterBldg) {
+            return -clamp(maxOuterOv + 0.12, 0.18, 0.28);
+          }
+          if (hasInnerBldgToStreet) {
+            return clamp(maxInnerOv + 0.12, 0.18, 0.28);
+          }
+          return 0.0;
+        };
+
+        // Track inward offset on each canonical unit boundary face so grey inner dividers terminate cleanly inside outer frame
+        const borderInwardTrim = new Map();
+        const recordRunTrim = (r) => {
+          if (r.offset >= -0.01) return;
+          const trimM = -r.offset + 0.01;
+          for (let ei = 0; ei < r.edges.length; ei++) {
+            const he = r.edges[ei];
+            const k = `${Math.min(he.vx0, he.vx1)},${Math.min(he.vz0, he.vz1)}:${Math.max(he.vx0, he.vx1)},${Math.max(he.vz0, he.vz1)}`;
+            borderInwardTrim.set(k, Math.max(borderInwardTrim.get(k) || 0, trimM));
+          }
+        };
+
+        const parsedLoops = [];
+        for (let hi = 0; hi < halfEdges.length; hi++) {
+          const startHe = halfEdges[hi];
+          if (startHe.used) continue;
+          const rawCycle = [];
+          let cur = startHe;
+          let guard = 0;
+          while (cur && !cur.used && guard++ <= halfEdges.length + 2) {
+            cur.used = true;
+            rawCycle.push(cur);
+            const kNext = cur.vz1 * (gWGrid + 1) + cur.vx1;
+            const cands = outByStartVert.get(kNext);
+            if (!cands || cands.length === 0) break;
+            let chosen = null;
+            const wantRightDx = -cur.dz;
+            const wantRightDz = cur.dx;
+            for (let ci = 0; ci < cands.length; ci++) {
+              const c = cands[ci];
+              if (!c.used && c.dx === wantRightDx && c.dz === wantRightDz) {
+                chosen = c;
+                break;
+              }
+            }
+            if (!chosen) {
+              for (let ci = 0; ci < cands.length; ci++) {
+                if (!cands[ci].used) {
+                  chosen = cands[ci];
+                  break;
+                }
+              }
+            }
+            if (!chosen) break;
+            cur = chosen;
+          }
+          if (rawCycle.length < 4) continue;
+
+          // Merge ALL consecutive collinear half-edges sharing `(dx, dz)` into Maximal Collinear Runs!
+          const runs = [];
+          for (let ri = 0; ri < rawCycle.length; ri++) {
+            const he = rawCycle[ri];
+            const prev = runs.length > 0 ? runs[runs.length - 1] : null;
+            if (
+              prev &&
+              prev.dx === he.dx &&
+              prev.dz === he.dz &&
+              prev.vx1 === he.vx0 &&
+              prev.vz1 === he.vz0
+            ) {
+              prev.vx1 = he.vx1;
+              prev.vz1 = he.vz1;
+              prev.tiles += 1;
+              prev.edges.push(he);
+            } else {
+              runs.push({
+                vx0: he.vx0,
+                vz0: he.vz0,
+                vx1: he.vx1,
+                vz1: he.vz1,
+                dx: he.dx,
+                dz: he.dz,
+                nx: he.nx,
+                nz: he.nz,
+                offset: 0,
+                tiles: 1,
+                edges: [he]
+              });
+            }
+          }
+          if (runs.length >= 2) {
+            const firstR = runs[0];
+            const lastR = runs[runs.length - 1];
+            if (
+              firstR.dx === lastR.dx &&
+              firstR.dz === lastR.dz &&
+              lastR.vx1 === firstR.vx0 &&
+              lastR.vz1 === firstR.vz0
+            ) {
+              firstR.vx0 = lastR.vx0;
+              firstR.vz0 = lastR.vz0;
+              firstR.tiles += lastR.tiles;
+              firstR.edges = lastR.edges.concat(firstR.edges);
+              runs.pop();
+            }
+          }
+          if (runs.length < 4) continue;
+          for (let ri = 0; ri < runs.length; ri++) {
+            const r = runs[ri];
+            r.offset = computeMaximalRunOffset(r);
+            if (r.offset > 0.05) buildingOutsetEdgesCount += r.tiles;
+            else if (r.offset < -0.05) streetInsetEdgesCount += r.tiles;
+            if (r.tiles > longestOuterRunTiles) longestOuterRunTiles = r.tiles;
+            recordRunTrim(r);
+          }
+          parsedLoops.push(runs);
+        }
+
+        // Pass A: Emit shared grey internal cell dividers trimmed against shifted outer runs
+        const getMaxPerpTrimAt = (vx, vz, isVerticalDivider, isStartEnd) => {
+          let trim = 0;
+          if (isVerticalDivider) {
+            // Vertical divider at x = vx, meeting horizontal outer edge at z = vz on left `(vx-1..vx)` or right `(vx..vx+1)`
+            const tL = borderInwardTrim.get(`${vx - 1},${vz}:${vx},${vz}`) || 0;
+            const tR = borderInwardTrim.get(`${vx},${vz}:${vx + 1},${vz}`) || 0;
+            trim = Math.max(tL, tR);
+          } else {
+            const tU = borderInwardTrim.get(`${vx},${vz - 1}:${vx},${vz}`) || 0;
+            const tD = borderInwardTrim.get(`${vx},${vz}:${vx},${vz + 1}`) || 0;
+            trim = Math.max(tU, tD);
+          }
+          void isStartEnd;
+          return trim;
+        };
+        const emitCanonicalInnerRun = (gx0, gz0, gx1, gz1) => {
+          const cGx0 = Math.min(gx0, gx1);
+          const cGz0 = Math.min(gz0, gz1);
+          const cGx1 = Math.max(gx0, gx1);
+          const cGz1 = Math.max(gz0, gz1);
+          let wx0 = cGx0 * S;
+          let wz0 = cGz0 * S;
+          let wx1 = cGx1 * S;
+          let wz1 = cGz1 * S;
+          if (cGx0 === cGx1) {
+            wz0 += getMaxPerpTrimAt(cGx0, cGz0, true, true);
+            wz1 -= getMaxPerpTrimAt(cGx0, cGz1, true, false);
+          } else {
+            wx0 += getMaxPerpTrimAt(cGx0, cGz0, false, true);
+            wx1 -= getMaxPerpTrimAt(cGx1, cGz0, false, false);
+          }
+          if (Math.hypot(wx1 - wx0, wz1 - wz0) < 0.08) return;
+          const segY = Math.max(sampleSegLiftY(wx0, wz0, wx1, wz1, 0.044), getCutawayFloorLiftY((wx0 + wx1) * 0.5, (wz0 + wz1) * 0.5) - 0.002);
+          if (emitFlatGridQuad(moveGridTarget, wx0, wz0, wx1, wz1, segY, innerHalfW, innerCol, innerAlpha, 0.0)) {
+            visibleSubSegs++;
+            const tileSpan = Math.max(cGx1 - cGx0, cGz1 - cGz0);
+            emittedEdgesSample.push({
+              x0: wx0, y0: segY, z0: wz0,
+              x1: wx1, y1: segY, z1: wz1,
+              isInner: true,
+              tileSpan
+            });
+            mergedInnerQuadsCount++;
+          }
+        };
+
         for (let vx = 1; vx < gWGrid; vx++) {
           let runStart = -1;
           for (let gy = 0; gy <= gHGrid; gy++) {
@@ -23463,238 +23978,51 @@ export class Renderer3D {
           }
         }
 
-        // 2. Pass B (Stage 2.23g Node 3.1): Single-Contour Closed Jordan Polygon Builder for `ov:movePerim`
-        //    - Strictly exterior half-edges ONLY (T_in ∈ R, T_out ∉ R -> 0 interior shared edges!)
-        //    - Transverse per-edge offset (+0.15m building outset, -0.14m street inset from unreachable building, 0.0m otherwise)
-        //    - Stitched into closed degree-2 vertex cycles with exact 90° intersection + 45° chamfer (~0.085m)
-        //      and 45° diagonal step connector (~0.15m) between collinear edges of different offsets!
-        const halfEdges = [];
-        const outByStartVert = new Map();
-        const pushHalfEdge = (vx0, vz0, vx1, vz1, inGx, inGy, outGx, outGy) => {
-          const dx = vx1 - vx0;
-          const dz = vz1 - vz0;
-          const nx = dz;
-          const nz = -dx;
-          const offset = computeExteriorEdgeOffset(inGx, inGy, outGx, outGy);
-          if (offset > 0.05) buildingOutsetEdgesCount++;
-          else if (offset < -0.05) streetInsetEdgesCount++;
-          const idx = halfEdges.length;
-          const he = { idx, vx0, vz0, vx1, vz1, dx, dz, nx, nz, offset, inGx, inGy, outGx, outGy, used: false };
-          halfEdges.push(he);
-          const k0 = vz0 * (gWGrid + 1) + vx0;
-          let list = outByStartVert.get(k0);
-          if (!list) {
-            list = [];
-            outByStartVert.set(k0, list);
-          }
-          list.push(he);
-          outerEdgesCount++;
-        };
-
-        for (let gy = 0; gy < gHGrid; gy++) {
-          const rOff = gy * gWGrid;
-          for (let gx = 0; gx < gWGrid; gx++) {
-            if (inSetPerim[rOff + gx] !== 1) continue;
-            // North exterior face (walks W -> E: (gx, gy) -> (gx+1, gy), T_out = (gx, gy-1))
-            if (gy === 0 || inSetPerim[(gy - 1) * gWGrid + gx] !== 1) {
-              pushHalfEdge(gx, gy, gx + 1, gy, gx, gy, gx, gy - 1);
-            }
-            // East exterior face (walks N -> S: (gx+1, gy) -> (gx+1, gy+1), T_out = (gx+1, gy))
-            if (gx + 1 >= gWGrid || inSetPerim[rOff + (gx + 1)] !== 1) {
-              pushHalfEdge(gx + 1, gy, gx + 1, gy + 1, gx, gy, gx + 1, gy);
-            }
-            // South exterior face (walks E -> W: (gx+1, gy+1) -> (gx, gy+1), T_out = (gx, gy+1))
-            if (gy + 1 >= gHGrid || inSetPerim[(gy + 1) * gWGrid + gx] !== 1) {
-              pushHalfEdge(gx + 1, gy + 1, gx, gy + 1, gx, gy, gx, gy + 1);
-            }
-            // West exterior face (walks S -> N: (gx, gy+1) -> (gx, gy), T_out = (gx-1, gy))
-            if (gx === 0 || inSetPerim[rOff + (gx - 1)] !== 1) {
-              pushHalfEdge(gx, gy + 1, gx, gy, gx, gy, gx - 1, gy);
-            }
-          }
-        }
-
-        let cutawayInteriorPerimVerticesCount = 0;
-        const samplePointLiftY = (wx, wz) => {
-          let baseY = Y_GRID_FLAT;
-          if (typeof this._sampleGroundY === 'function') {
-            let maxGy = this._sampleGroundY(wx, wz);
-            const g1 = this._sampleGroundY(wx - 0.14, wz);
-            const g2 = this._sampleGroundY(wx + 0.14, wz);
-            const g3 = this._sampleGroundY(wx, wz - 0.14);
-            const g4 = this._sampleGroundY(wx, wz + 0.14);
-            if (g1 > maxGy) maxGy = g1;
-            if (g2 > maxGy) maxGy = g2;
-            if (g3 > maxGy) maxGy = g3;
-            if (g4 > maxGy) maxGy = g4;
-            baseY = Math.max(Y_GRID_FLAT, (Number.isFinite(maxGy) ? maxGy : 0) + 0.058);
-          }
-          // Stage 2.23h Node 2.3: When [B] cutaway is active, elevate interior building perimeter above cut plinth floor!
-          const cutLift = getCutawayFloorLiftY(wx, wz);
-          if (cutLift > baseY) {
-            cutawayInteriorPerimVerticesCount++;
-            return cutLift;
-          }
-          return baseY;
-        };
-
-        const rampSplitCollinear = (offA, offB) => {
-          const total = Math.abs(offB - offA);
-          if (offA > 0.05 && Math.abs(offB) <= 0.05) return [0.0, total];
-          if (Math.abs(offA) <= 0.05 && offB > 0.05) return [total, 0.0];
-          if (offA < -0.05 && Math.abs(offB) <= 0.05) return [0.0, total];
-          if (Math.abs(offA) <= 0.05 && offB < -0.05) return [total, 0.0];
-          return [total * 0.5, total * 0.5];
-        };
-
-        const CHAMFER_90 = 0.085;
-        for (let hi = 0; hi < halfEdges.length; hi++) {
-          const startHe = halfEdges[hi];
-          if (startHe.used) continue;
-          const rawCycle = [];
-          let cur = startHe;
-          let guard = 0;
-          while (cur && !cur.used && guard++ <= halfEdges.length + 2) {
-            cur.used = true;
-            rawCycle.push(cur);
-            const kNext = cur.vz1 * (gWGrid + 1) + cur.vx1;
-            const cands = outByStartVert.get(kNext);
-            if (!cands || cands.length === 0) break;
-            let chosen = null;
-            // Right-turn priority `(-cur.dz, cur.dx)` keeps degree-4 checkerboard saddle corners separated into 2 clean Jordan loops
-            const wantRightDx = -cur.dz;
-            const wantRightDz = cur.dx;
-            for (let ci = 0; ci < cands.length; ci++) {
-              const c = cands[ci];
-              if (!c.used && c.dx === wantRightDx && c.dz === wantRightDz) {
-                chosen = c;
-                break;
-              }
-            }
-            if (!chosen) {
-              for (let ci = 0; ci < cands.length; ci++) {
-                if (!cands[ci].used) {
-                  chosen = cands[ci];
-                  break;
-                }
-              }
-            }
-            if (!chosen) break;
-            cur = chosen;
-          }
-          if (rawCycle.length < 4) continue;
-
-          // Merge consecutive collinear half-edges that share the exact same transverse offset
-          const runs = [];
-          for (let ri = 0; ri < rawCycle.length; ri++) {
-            const he = rawCycle[ri];
-            const prev = runs.length > 0 ? runs[runs.length - 1] : null;
-            if (
-              prev &&
-              prev.dx === he.dx &&
-              prev.dz === he.dz &&
-              Math.abs(prev.offset - he.offset) < 1e-4 &&
-              prev.vx1 === he.vx0 &&
-              prev.vz1 === he.vz0
-            ) {
-              prev.vx1 = he.vx1;
-              prev.vz1 = he.vz1;
-              prev.tiles += 1;
-            } else {
-              runs.push({
-                vx0: he.vx0,
-                vz0: he.vz0,
-                vx1: he.vx1,
-                vz1: he.vz1,
-                dx: he.dx,
-                dz: he.dz,
-                nx: he.nx,
-                nz: he.nz,
-                offset: he.offset,
-                tiles: 1
-              });
-            }
-          }
-          // Merge cyclic wrap-around seam if last run and first run are collinear with identical offset
-          if (runs.length >= 2) {
-            const firstR = runs[0];
-            const lastR = runs[runs.length - 1];
-            if (
-              firstR.dx === lastR.dx &&
-              firstR.dz === lastR.dz &&
-              Math.abs(firstR.offset - lastR.offset) < 1e-4 &&
-              lastR.vx1 === firstR.vx0 &&
-              lastR.vz1 === firstR.vz0
-            ) {
-              firstR.vx0 = lastR.vx0;
-              firstR.vz0 = lastR.vz0;
-              firstR.tiles += lastR.tiles;
-              runs.pop();
-            }
-          }
+        // Pass B: Emit exact 90.0° orthogonal perimeter loops (`diagonalPerimSegmentsCount === 0`, constant width `2 * outerHalfW`)
+        for (let li = 0; li < parsedLoops.length; li++) {
+          const runs = parsedLoops[li];
           const K = runs.length;
-          if (K < 4) continue;
-
-          for (let ri = 0; ri < K; ri++) {
-            if (runs[ri].tiles > longestOuterRunTiles) longestOuterRunTiles = runs[ri].tiles;
-          }
-
-          // Build closed corner/step-chamfered 2D Jordan polygon `poly2d`
           const poly2d = [];
           const pushUniquePt = (px, pz) => {
             if (poly2d.length > 0) {
               const last = poly2d[poly2d.length - 1];
-              if (Math.hypot(px - last.x, pz - last.z) < 0.006) return;
+              if (Math.hypot(px - last.x, pz - last.z) < 1e-4) return;
             }
             poly2d.push({ x: px, z: pz });
+          };
+
+          // Exact 90.0° orthogonal intersection `(X_vert, Z_horiz)` of adjacent perpendicular runs
+          const intersectOrthogonalRuns = (rA, rB) => {
+            const xVert = rA.dx === 0
+              ? (rA.vx0 * S + rA.nx * rA.offset)
+              : (rB.vx0 * S + rB.nx * rB.offset);
+            const zHoriz = rA.dz === 0
+              ? (rA.vz0 * S + rA.nz * rA.offset)
+              : (rB.vz0 * S + rB.nz * rB.offset);
+            return [xVert, zHoriz];
           };
 
           for (let ri = 0; ri < K; ri++) {
             const rCur = runs[ri];
             const rPrev = runs[(ri + K - 1) % K];
             const rNext = runs[(ri + 1) % K];
-            const tx = rCur.dx, tz = rCur.dz;
-            const p0x = rCur.vx0 * S + rCur.nx * rCur.offset;
-            const p0z = rCur.vz0 * S + rCur.nz * rCur.offset;
-            const p1x = rCur.vx1 * S + rCur.nx * rCur.offset;
-            const p1z = rCur.vz1 * S + rCur.nz * rCur.offset;
-
-            let sx = p0x, sz = p0z;
-            if (rPrev.dx === tx && rPrev.dz === tz) {
-              const [, fwdB] = rampSplitCollinear(rPrev.offset, rCur.offset);
-              sx = p0x + tx * fwdB;
-              sz = p0z + tz * fwdB;
-            } else {
-              const ix = tx !== 0 ? (rCur.vx0 * S + rPrev.nx * rPrev.offset) : p0x;
-              const iz = tz !== 0 ? (rCur.vz0 * S + rPrev.nz * rPrev.offset) : p0z;
-              sx = ix + tx * CHAMFER_90;
-              sz = iz + tz * CHAMFER_90;
-            }
-
-            let ex = p1x, ez = p1z;
-            if (rNext.dx === tx && rNext.dz === tz) {
-              const [backA] = rampSplitCollinear(rCur.offset, rNext.offset);
-              ex = p1x - tx * backA;
-              ez = p1z - tz * backA;
-            } else {
-              const ix = tx !== 0 ? (rCur.vx1 * S + rNext.nx * rNext.offset) : p1x;
-              const iz = tz !== 0 ? (rCur.vz1 * S + rNext.nz * rNext.offset) : p1z;
-              ex = ix - tx * CHAMFER_90;
-              ez = iz - tz * CHAMFER_90;
-            }
+            const [sx, sz] = intersectOrthogonalRuns(rPrev, rCur);
+            const [ex, ez] = intersectOrthogonalRuns(rCur, rNext);
 
             pushUniquePt(sx, sz);
-            // Subdivide long runs (~1.0m step) so Y follows street slope/elevation without bridge-floating or curb-dipping
             const segLen = Math.hypot(ex - sx, ez - sz);
             const nSub = Math.max(1, Math.ceil(segLen / 1.05));
             for (let si = 1; si < nSub; si++) {
               const tSub = si / nSub;
-              pushUniquePt(sx + (ex - sx) * tSub, sz + (ez - sz) * tSub);
+              pushUniquePt(
+                rCur.dx === 0 ? sx : (sx + (ex - sx) * tSub),
+                rCur.dz === 0 ? sz : (sz + (ez - sz) * tSub)
+              );
             }
             pushUniquePt(ex, ez);
 
             mergedOuterRunsList.push({
-              axis: tz === 0 ? 'x' : 'z',
+              axis: rCur.dz === 0 ? 'x' : 'z',
               gx0: Math.min(rCur.vx0, rCur.vx1),
               gz0: Math.min(rCur.vz0, rCur.vz1),
               gx1: Math.max(rCur.vx0, rCur.vx1),
@@ -23712,14 +24040,14 @@ export class Renderer3D {
           if (poly2d.length >= 2) {
             const fP = poly2d[0];
             const lP = poly2d[poly2d.length - 1];
-            if (Math.hypot(fP.x - lP.x, fP.z - lP.z) < 0.006) {
+            if (Math.hypot(fP.x - lP.x, fP.z - lP.z) < 1e-4) {
               poly2d.pop();
             }
           }
           const N = poly2d.length;
           if (N < 4) continue;
 
-          // Compute shared unified Y at each loop vertex (0 vertical cracks at 45° chamfers!)
+          // Shared unified Y at every vertex & corner (+0.064m over ground, or cutPlinthTopY + 0.045m when [B] ON)
           const rawY = new Float32Array(N);
           for (let vi = 0; vi < N; vi++) {
             rawY[vi] = samplePointLiftY(poly2d[vi].x, poly2d[vi].z);
@@ -23732,35 +24060,31 @@ export class Renderer3D {
             vertY[vi] = Math.max(yCur, (yPrev + yCur * 2 + yNext) * 0.25);
           }
 
-          // Compute smooth mitered left/right ribbon rails around the closed loop (maxMiterRatio <= 1.09!)
+          // Exact square 90.0° miter `(n0 + n1) * outerHalfW` at corners & `n1 * outerHalfW` along collinear subdivisions
           const leftRail = new Array(N);
           const rightRail = new Array(N);
           for (let vi = 0; vi < N; vi++) {
             const pPrev = poly2d[(vi + N - 1) % N];
             const pCur = poly2d[vi];
             const pNext = poly2d[(vi + 1) % N];
-            let dx0 = pCur.x - pPrev.x, dz0 = pCur.z - pPrev.z;
-            const l0 = Math.hypot(dx0, dz0) || 1;
-            dx0 /= l0; dz0 /= l0;
-            let dx1 = pNext.x - pCur.x, dz1 = pNext.z - pCur.z;
-            const l1 = Math.hypot(dx1, dz1) || 1;
-            dx1 /= l1; dz1 /= l1;
+            const dx0 = Math.sign(Math.round((pCur.x - pPrev.x) * 10000));
+            const dz0 = Math.sign(Math.round((pCur.z - pPrev.z) * 10000));
+            const dx1 = Math.sign(Math.round((pNext.x - pCur.x) * 10000));
+            const dz1 = Math.sign(Math.round((pNext.z - pCur.z) * 10000));
             const n0x = -dz0, n0z = dx0;
             const n1x = -dz1, n1z = dx1;
-            let mx = n0x + n1x, mz = n0z + n1z;
-            const mLen = Math.hypot(mx, mz);
-            if (mLen > 1e-4) {
-              mx /= mLen;
-              mz /= mLen;
+            let offX, offZ;
+            if (n0x === n1x && n0z === n1z) {
+              offX = n1x * outerHalfW;
+              offZ = n1z * outerHalfW;
             } else {
-              mx = n1x;
-              mz = n1z;
+              // Exact 90° orthogonal miter: projection onto both n0 and n1 equals `outerHalfW` (constant ribbon width!)
+              offX = (n0x + n1x) * outerHalfW;
+              offZ = (n0z + n1z) * outerHalfW;
             }
-            const cosHalf = clamp(mx * n1x + mz * n1z, 0.72, 1.0);
-            const wMiter = Math.min(outerHalfW * 1.12, outerHalfW / cosHalf);
             const yV = vertY[vi];
-            leftRail[vi] = [pCur.x + mx * wMiter, yV, pCur.z + mz * wMiter];
-            rightRail[vi] = [pCur.x - mx * wMiter, yV, pCur.z - mz * wMiter];
+            leftRail[vi] = [pCur.x + offX, yV, pCur.z + offZ];
+            rightRail[vi] = [pCur.x - offX, yV, pCur.z - offZ];
           }
 
           const loopVertsOut = [];
@@ -23768,7 +24092,6 @@ export class Renderer3D {
             const vNext = (vi + 1) % N;
             const L0 = leftRail[vi], R0 = rightRail[vi];
             const L1 = leftRail[vNext], R1 = rightRail[vNext];
-            // Ensure upward (+Y) CCW winding on ground ribbon quad
             const crossUp = (R0[2] - L0[2]) * (R1[0] - L0[0]) - (R0[0] - L0[0]) * (R1[2] - L0[2]);
             if (crossUp >= 0) {
               moveGridTarget.addQuadAlpha(L0, R0, R1, L1, outerCol, outerAlpha, outerAlpha, outerAlpha, outerAlpha, 0);
@@ -23798,179 +24121,13 @@ export class Renderer3D {
           });
         }
 
-        // 3. Pass C (Stage 2.23l Node 1): Unified 2D Local-Frame Tactical Building Entry Thresholds (`▲`)
-        //    - Congruent flat (s, t) template at single street-sampled flatY (`twistedOrInvertedThresholdTrisCount === 0`, `maxGlyphDimDiffM < 0.001`)
-        //    - Skips buildings auto-culled by SquadCam rear capsule (`!globalCutSig && inSqCamOv && bRec.currentCut > 0.5`)
-        //    - Enforces >= 0.36m clearance along full bracket span `s ∈ [-0.25..+0.25]` against hedgehogs, blocks, sandbags, poles & wrecks!
-        const buildingEntryThresholds = [];
-        const selDefThresh = sel ? UNIT_TYPES[sel.typeId] : null;
-        const canEnterBldgs = Boolean(sel && sel.alive && selDefThresh?.chassis === 'foot');
-        let twistedOrInvertedThresholdTrisCount = 0;
-        let maxThresholdGlyphDimDiffM = 0;
-        let propAndHedgehogOverlapCount = 0;
-        let thresholdsOnAutoCulledCount = 0;
-        if (canEnterBldgs) {
-          const threshCol = [0.95, 0.99, 1.0];
-          const threshAlpha = 0.94;
-          const cardDirs = [
-            [0, -1],
-            [1, 0],
-            [0, 1],
-            [-1, 0]
-          ];
-          // Emit a single triangle with verified upward CCW normal `((B - A) x (C - A)).y > 0` (`N = (0, +1, 0)`)
-          const emitFlatTriCCW = (pA, pB, pC, col, alpha) => {
-            const crossUp = (pB[2] - pA[2]) * (pC[0] - pA[0]) - (pB[0] - pA[0]) * (pC[2] - pA[2]);
-            if (crossUp <= 1e-7) {
-              twistedOrInvertedThresholdTrisCount++;
-              moveGridTarget.addQuadAlpha(pA, pC, pB, pB, col, alpha, alpha, alpha, alpha, 0);
-            } else {
-              moveGridTarget.addQuadAlpha(pA, pB, pC, pC, col, alpha, alpha, alpha, alpha, 0);
-            }
-          };
-          const emitLocalRectCCW = (P, s0, s1, t0, t1, col, alpha) => {
-            const p00 = P(s0, t0);
-            const p10 = P(s1, t0);
-            const p11 = P(s1, t1);
-            const p01 = P(s0, t1);
-            // In right-handed (X, Y, Z) with tanVec = (-inZ, inX): (p00, p10, p11) & (p00, p11, p01) have exact N = (0, +1, 0)
-            emitFlatTriCCW(p00, p10, p11, col, alpha);
-            emitFlatTriCCW(p00, p11, p01, col, alpha);
-          };
-          const selWxT = (sel.x + 0.5) * S;
-          const selWzT = (sel.y + 0.5) * S;
-          const polesT = Array.isArray(this._streetPoles) ? this._streetPoles : [];
-          const vehsT = Array.isArray(this._vehicleObstacles) ? this._vehicleObstacles : [];
-          const obsFootT = Array.isArray(this._streetObstacleFootprints) ? this._streetObstacleFootprints : [];
-          const isPointClearOfAllProps = (txW, tzW) => {
-            for (let pi = 0; pi < polesT.length; pi++) {
-              const p = polesT[pi];
-              if (p && Math.hypot(txW - p.px, tzW - p.pz) < 0.36) return false;
-            }
-            for (let vi = 0; vi < vehsT.length; vi++) {
-              const v = vehsT[vi];
-              if (v && Math.hypot(txW - v.wx, tzW - v.wz) < (Math.max(v.halfW || 0.45, v.halfD || 0.45) + 0.36)) return false;
-            }
-            for (let oi = 0; oi < obsFootT.length; oi++) {
-              const ob = obsFootT[oi];
-              if (ob && Math.hypot(txW - ob.x, tzW - ob.z) < 0.36) return false;
-            }
-            return true;
-          };
-          const isSpanClearOfAllProps = (cxW, czW, tanX, tanZ) => (
-            isPointClearOfAllProps(cxW, czW) &&
-            isPointClearOfAllProps(cxW - tanX * 0.25, czW - tanZ * 0.25) &&
-            isPointClearOfAllProps(cxW + tanX * 0.25, czW + tanZ * 0.25)
-          );
-          const REF_BAR_W = 0.46;
-          const REF_CHEV_H = 0.14;
-          for (let gy = 0; gy < gHGrid; gy++) {
-            const rOff = gy * gWGrid;
-            for (let gx = 0; gx < gWGrid; gx++) {
-              if (inSetPerim[rOff + gx] !== 1 || !isBldgTileAt(gx, gy)) continue;
-              // Stage 2.23l Node 1.2: Hide entry threshold on buildings auto-culled by SquadCam rear capsule when [B] is OFF
-              const bCutRec = this.getBuildingCutRec(gx, gy);
-              const isAutoCulledInSqCam = Boolean(!globalCutSig && inSqCamOv && bCutRec && (bCutRec.currentCut || 0) > 0.5);
-              if (isAutoCulledInSqCam) continue;
-
-              // Pick the single best open street face closest to the selected squad and >= 0.36m clear of hedgehogs/blocks/poles
-              let bestCand = null;
-              let bestScore = Infinity;
-              for (let di = 0; di < 4; di++) {
-                const dx = cardDirs[di][0];
-                const dy = cardDirs[di][1];
-                const sx = gx + dx;
-                const sy = gy + dy;
-                if (!isInPlayableGrid(sx, sy) || isBldgTileAt(sx, sy)) continue;
-                const sTile = state.grid?.[sy]?.[sx];
-                if (sTile && (sTile.hasBarricade || sTile.type === 'barricade')) continue;
-                const isSharedInteriorFace = inSetPerim[sy * gWGrid + sx] === 1;
-                const plinthOv = getBuildingPlinthOverhang(gx, gy, dx, dy);
-                const outOff = plinthOv + 0.13;
-                const baseCx = (gx + 0.5) * S + dx * (S * 0.5 + outOff);
-                const baseCz = (gy + 0.5) * S + dy * (S * 0.5 + outOff);
-                const inX = -dx, inZ = -dy;
-                const tanX = -inZ, tanZ = inX;
-                let cx = baseCx, cz = baseCz;
-                let propClear = isSpanClearOfAllProps(cx, cz, tanX, tanZ);
-                if (!propClear) {
-                  for (const sh of [0.14, -0.14, 0.20, -0.20]) {
-                    const scx = baseCx + tanX * sh;
-                    const scz = baseCz + tanZ * sh;
-                    if (isSpanClearOfAllProps(scx, scz, tanX, tanZ)) {
-                      cx = scx;
-                      cz = scz;
-                      propClear = true;
-                      break;
-                    }
-                  }
-                }
-                if (!propClear) continue;
-                const dToSel = Math.hypot(cx - selWxT, cz - selWzT);
-                const score = dToSel + (isSharedInteriorFace ? 0 : 1.8);
-                if (score < bestScore) {
-                  bestScore = score;
-                  bestCand = { dx, dy, sx, sy, cx, cz, inX, inZ, tanX, tanZ, isSharedInteriorFace };
-                }
-              }
-              if (!bestCand) continue;
-              const { sx, sy, cx, cz, inX, inZ, tanX, tanZ, isSharedInteriorFace } = bestCand;
-              // Sample street ground ONCE 0.22m outside plinth so every vertex of this glyph shares a single horizontal flatY!
-              const gY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(cx - inX * 0.22, cz - inZ * 0.22) : 0;
-              const flatY = Math.max(Y_GRID_FLAT + 0.012, (Number.isFinite(gY) ? gY : 0) + 0.068);
-              if (!isSpanClearOfAllProps(cx, cz, tanX, tanZ)) propAndHedgehogOverlapCount++;
-              if (!globalCutSig && inSqCamOv && bCutRec && (bCutRec.currentCut || 0) > 0.5) thresholdsOnAutoCulledCount++;
-
-              const P = (s, t) => [
-                cx + tanX * s + inX * t,
-                flatY,
-                cz + tanZ * s + inZ * t
-              ];
-
-              if (isSharedInteriorFace) {
-                const halfBar = 0.23; // 0.46m total width
-                const barHalfT = 0.022;
-                const shW = 0.044;
-                const shLen = 0.070;
-                // 3 congruent non-twisted rectangles (main bar + left shoulder + right shoulder)
-                emitLocalRectCCW(P, -halfBar, halfBar, -barHalfT, barHalfT, threshCol, threshAlpha);
-                emitLocalRectCCW(P, -halfBar, -halfBar + shW, barHalfT, barHalfT + shLen, threshCol, threshAlpha);
-                emitLocalRectCCW(P, halfBar - shW, halfBar, barHalfT, barHalfT + shLen, threshCol, threshAlpha);
-              }
-              const chevHalfW = 0.120;
-              const tBase = isSharedInteriorFace ? 0.030 : 0.025;
-              const tTip = tBase + REF_CHEV_H;
-              const pL = P(-chevHalfW, tBase);
-              const pR = P(chevHalfW, tBase);
-              const pTip = P(0, tTip);
-              emitFlatTriCCW(pL, pR, pTip, threshCol, threshAlpha);
-
-              const barSpanM = Math.hypot(P(0.23, 0)[0] - P(-0.23, 0)[0], P(0.23, 0)[2] - P(-0.23, 0)[2]);
-              const chevHeightM = Math.hypot(pTip[0] - (pL[0] + pR[0]) * 0.5, pTip[2] - (pL[2] + pR[2]) * 0.5);
-              const dimDiff = Math.max(Math.abs(barSpanM - REF_BAR_W), Math.abs(chevHeightM - REF_CHEV_H));
-              if (dimDiff > maxThresholdGlyphDimDiffM) maxThresholdGlyphDimDiffM = dimDiff;
-
-              buildingEntryThresholds.push({
-                bldgGx: gx,
-                bldgGy: gy,
-                streetGx: sx,
-                streetGy: sy,
-                wx: +cx.toFixed(3),
-                wy: +flatY.toFixed(3),
-                wz: +cz.toFixed(3),
-                dirX: inX,
-                dirZ: inZ,
-                isSharedInteriorFace
-              });
-            }
-          }
-        }
-        this._lastPropOverlapThresholdsCount = propAndHedgehogOverlapCount;
-        this._lastPropAndHedgehogOverlapCount = propAndHedgehogOverlapCount;
-        this._lastTwistedOrInvertedThresholdTrisCount = twistedOrInvertedThresholdTrisCount;
-        this._lastMaxThresholdGlyphDimDiffM = +maxThresholdGlyphDimDiffM.toFixed(6);
-        this._lastThresholdsOnAutoCulledCount = thresholdsOnAutoCulledCount;
-        this._lastBuildingEntryThresholds = buildingEntryThresholds;
+        // Stage 2.23m Node 1.1: Building entry thresholds/chevrons `▲` COMPLETELY REMOVED (`buildingEntryThresholdsCount === 0`)
+        this._lastBuildingEntryThresholds = [];
+        this._lastPropOverlapThresholdsCount = 0;
+        this._lastPropAndHedgehogOverlapCount = 0;
+        this._lastTwistedOrInvertedThresholdTrisCount = 0;
+        this._lastMaxThresholdGlyphDimDiffM = 0;
+        this._lastThresholdsOnAutoCulledCount = 0;
         this._lastCutawayInteriorPerimVerticesCount = cutawayInteriorPerimVerticesCount;
       } else {
         this._lastBuildingEntryThresholds = [];
@@ -23980,6 +24137,14 @@ export class Renderer3D {
         this._lastTwistedOrInvertedThresholdTrisCount = 0;
         this._lastMaxThresholdGlyphDimDiffM = 0;
         this._lastThresholdsOnAutoCulledCount = 0;
+      }
+
+      let diagonalPerimSegmentsCount = 0;
+      for (let si = 0; si < jordanCenterSegments.length; si++) {
+        const sg = jordanCenterSegments[si];
+        if (Math.abs(sg.x1 - sg.x0) > 1e-4 && Math.abs(sg.z1 - sg.z0) > 1e-4) {
+          diagonalPerimSegmentsCount++;
+        }
       }
 
       // Verify 100% exterior closure & topological single-loop Jordan invariants of `ov:movePerim`
@@ -24051,6 +24216,8 @@ export class Renderer3D {
 
       this._lastMovePerimJordanGraph = {
         loopsCount: jordanLoopsTelemetry.length,
+        connectedPerimComponentsCount: jordanLoopsTelemetry.length,
+        diagonalPerimSegmentsCount,
         verticesCount: degMap.size,
         segmentsCount: jordanCenterSegments.length,
         missingExteriorPerimeterEdges: Math.max(0, expectedOuterEdgesCount - outerEdgesCount),
@@ -24059,9 +24226,10 @@ export class Renderer3D {
         openEndpointVerticesCount,
         buildingOutsetEdgesCount,
         streetInsetEdgesCount,
-        buildingEntryThresholdsCount: (this._lastBuildingEntryThresholds || []).length,
+        buildingEntryThresholdsCount: 0,
         cutawayInteriorPerimVerticesCount: this._lastCutawayInteriorPerimVerticesCount || 0,
-        loops: jordanLoopsTelemetry
+        loops: jordanLoopsTelemetry,
+        segments: jordanCenterSegments
       };
 
       this._lastMergedMoveGridStats = {
@@ -24088,6 +24256,7 @@ export class Renderer3D {
       } else {
         this._lastMoveGridVertsSnapshot = new Float32Array(0);
       }
+      this._lastPerimBuiltInSqCam = Boolean(inSqCamOv);
       this._lastMoveGridRebuildCount = (this._lastMoveGridRebuildCount || 0) + 1;
       if (isReconDroneSelected) {
         reconPerimeterEdgesDrawn += outerEdgesCount;
@@ -24143,6 +24312,7 @@ export class Renderer3D {
         coverBorderAlpha: 0,
         cornerTicksEnabled: false
       };
+      }
     }
 
     // 1b. Calm matte-green cover-magnet highlight when cursor hovers open asphalt beside cover (non-bakhmut overview only)
@@ -25720,10 +25890,15 @@ export class Renderer3D {
     if (builtGroundVehGuard && builtGroundVehGuard.length > 0) this.cache.upload('ov:groundVehGuard', builtGroundVehGuard);
     else this.cache.deleteKey('ov:groundVehGuard');
 
-    const builtMovePerim = movePerimBatch.vertexCount > 0 ? movePerimBatch.build() : null;
+    const builtMovePerim = reusedMovePerimVbo
+      ? this._lastMoveGridVertsSnapshot
+      : (movePerimBatch.vertexCount > 0 ? movePerimBatch.build() : null);
     this._overlayMovePerimEmpty = !builtMovePerim || builtMovePerim.length <= 0;
-    if (builtMovePerim && builtMovePerim.length > 0) this.cache.upload('ov:movePerim', builtMovePerim);
-    else this.cache.deleteKey('ov:movePerim');
+    if (!reusedMovePerimVbo) {
+      if (builtMovePerim && builtMovePerim.length > 0) this.cache.upload('ov:movePerim', builtMovePerim);
+      else this.cache.deleteKey('ov:movePerim');
+      this._lastUploadedMovePerimKey = this._lastPerimMaskCacheKey || '';
+    }
 
     const builtMovePerimSouth = movePerimSouthBatch.vertexCount > 0 ? movePerimSouthBatch.build() : null;
     this._overlayMovePerimSouthEmpty = !builtMovePerimSouth || builtMovePerimSouth.length <= 0;
@@ -26361,93 +26536,151 @@ export class Renderer3D {
       const isBakhmutOverviewBounds = state.scenarioId === 'bakhmut' && !uiState.isPanorama && !uiState.cinemaDemoActive;
       this.camera.setMapBounds?.(state.width || 18, state.height || 14);
       this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive || isBakhmutOverviewBounds);
-      // Stage 2.20a Node 1.2: Smooth cubic ease-in-out Overview camera glide (480–600ms, max single-frame jump <= 1.35m)
-      if (this._ovSmoothGlide && this._ovSmoothGlide.active) {
-        const g = this._ovSmoothGlide;
-        g.elapsedMs += Math.min(18, Math.max(4, stepDtMs || 16));
-        const uG = clamp(g.elapsedMs / Math.max(1, g.durationMs), 0, 1);
-        const easeG = uG < 0.5 ? (4 * uG * uG * uG) : (1 - Math.pow(-2 * uG + 2, 3) * 0.5);
-        let nxG = lerp(g.fromX, g.toX, easeG);
-        let nzG = lerp(g.fromZ, g.toZ, easeG);
-        const stepDxG = nxG - this.camera.targetX;
-        const stepDzG = nzG - this.camera.targetZ;
-        const stepLenG = Math.hypot(stepDxG, stepDzG);
-        if (stepLenG > 1.22) {
-          const scG = 1.22 / stepLenG;
-          nxG = this.camera.targetX + stepDxG * scG;
-          nzG = this.camera.targetZ + stepDzG * scG;
+
+      // Stage 2.23m Node 2.1..2.3: Continuous Velocity-Preserving Critically Damped Spring on `_overviewAnchorPos` & `dist`
+      // (`x'' = -w^2 (x - g) - 2 w x'`, `w_pan = 7.5 rad/s`, `w_zoom = 13.0 rad/s`, `dt <= 0.05s`, live visual unit march tracking!)
+      const sp = this._ensureOvSpring();
+      if (!sp.active) {
+        this._syncOverviewAnchorFromCurrentCamera(true);
+      } else if (
+        !uiState.isPanorama &&
+        (Math.abs((this.camera.goalX || 0) - (sp.lastAppliedGoalX || 0)) > 1e-3 ||
+         Math.abs((this.camera.goalZ || 0) - (sp.lastAppliedGoalZ || 0)) > 1e-3 ||
+         Math.abs((this.camera.goalDistance || 0) - (sp.lastAppliedGoalDist || 0)) > 1e-3 ||
+         Math.abs((this.camera.goalPitch || 0) - (sp.lastAppliedGoalPitch || 0)) > 1e-3 ||
+         Math.abs((this.camera.goalYaw || 0) - (sp.lastAppliedGoalYaw || 0)) > 1e-3)
+      ) {
+        const wasExternalSnap =
+          Math.abs((this.camera.targetX || 0) - (this.camera.goalX || 0)) < 1e-4 &&
+          Math.abs((this.camera.targetZ || 0) - (this.camera.goalZ || 0)) < 1e-4 &&
+          Math.abs((this.camera.distance || 0) - (this.camera.goalDistance || 0)) < 1e-4;
+        this._syncOverviewAnchorFromCurrentCamera(wasExternalSnap);
+      }
+
+      if (uiState.isPanorama) {
+        this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
+      } else {
+        const boundsOv = this.getOverviewZoomBounds(state);
+        if (uiState?.aiRunning) {
+          sp.goalDist = clamp(sp.goalDist, 19.5, 23.5);
+        } else {
+          sp.goalDist = clamp(sp.goalDist, boundsOv.minDist, boundsOv.maxDist);
         }
-        this.camera.targetX = nxG;
-        this.camera.targetY = lerp(g.fromY, g.toY, easeG);
-        this.camera.targetZ = nzG;
-        this.camera.goalX = this.camera.targetX;
-        this.camera.goalY = this.camera.targetY;
-        this.camera.goalZ = this.camera.targetZ;
-        if (Number.isFinite(g.fromDist) && Number.isFinite(g.toDist)) {
-          this.camera.distance = lerp(g.fromDist, g.toDist, easeG);
-          this.camera.goalDistance = this.camera.distance;
-        }
-        if (Number.isFinite(g.fromPitch) && Number.isFinite(g.toPitch)) {
-          this.camera.pitch = lerp(g.fromPitch, g.toPitch, easeG);
-          this.camera.goalPitch = this.camera.pitch;
-        }
-        if (Number.isFinite(g.fromYaw) && Number.isFinite(g.toYaw)) {
-          this.camera.yaw = lerp(g.fromYaw, g.toYaw, easeG);
-          this.camera.goalYaw = this.camera.yaw;
-        }
-        this.camera.velX = 0; this.camera.velY = 0; this.camera.velZ = 0; this.camera.velDist = 0; this.camera.velYaw = 0; this.camera.velPitch = 0;
-        if (uG >= 1.0) {
-          const remLag = Math.hypot(g.toX - this.camera.targetX, g.toZ - this.camera.targetZ);
-          if (remLag <= 0.03) {
-            this.camera.targetX = g.toX;
-            this.camera.targetY = g.toY;
-            this.camera.targetZ = g.toZ;
-            this.camera.goalX = g.toX;
-            this.camera.goalY = g.toY;
-            this.camera.goalZ = g.toZ;
-            if (Number.isFinite(g.toDist)) { this.camera.distance = g.toDist; this.camera.goalDistance = g.toDist; }
-            if (Number.isFinite(g.toPitch)) { this.camera.pitch = g.toPitch; this.camera.goalPitch = g.toPitch; }
-            if (Number.isFinite(g.toYaw)) {
-              let finalY = g.toYaw;
-              while (finalY > Math.PI) finalY -= Math.PI * 2;
-              while (finalY < -Math.PI) finalY += Math.PI * 2;
-              this.camera.yaw = finalY;
-              this.camera.goalYaw = finalY;
+
+        // Smooth live follow of interpolated visual position (`getUnitVisualWorldPos`) while selected player squad marches!
+        if (!this._overviewManualPanned && !uiState?.aiRunning && state?.activeTeam === 'player' && sp.followUnitId >= 0) {
+          const selFollow = getSelectedUnit(state);
+          if (selFollow && selFollow.alive && selFollow.team === 'player' && selFollow.uid === sp.followUnitId && this._unitMarches?.has?.(selFollow.uid)) {
+            const visPos = this.getUnitVisualWorldPos(state, selFollow, this._scratchOvMarchVis);
+            if (Number.isFinite(visPos[0]) && visPos[0] < 1e5) {
+              const uDefF = UNIT_TYPES[selFollow.typeId];
+              const centerHF = uDefF?.chassis === 'air_high' ? 2.15 : (uDefF?.chassis === 'air_low' ? 1.25 : 0.45);
+              sp.goalAx = visPos[0];
+              sp.goalAy = (Number.isFinite(visPos[1]) ? visPos[1] : 0) * 0.55 + centerHF;
+              sp.goalAz = visPos[2];
             }
-            this._ovSmoothGlide.active = false;
           }
         }
-      }
-      if (isBakhmutOverviewBounds) {
-        this._clampBakhmutOverviewBounds(state, this.viewW || 1920, this.viewH || 1080, false);
-      }
-      // Stage 2.21b Node 3.2: Hold tactical Overview distance strictly inside [19.5..23.5m] throughout Enemy Turn!
-      if (uiState?.aiRunning && !this.isSquadCamActive() && this.camera) {
-        this.camera.goalDistance = clamp(this.camera.goalDistance, 19.5, 23.5);
-        this.camera.distance = clamp(this.camera.distance, 19.5, 23.5);
-      }
-      // Stage 2.23d Node 2.3: ~135ms exponential Overview zoom smoothing (tau = 45ms) + hard zero-drift lock <= 260ms!
-      if ((this._overviewZoomTimerMs || 0) > 0 && this.camera && !this._ovSmoothGlide?.active) {
-        this._overviewZoomTimerMs = Math.max(0, (this._overviewZoomTimerMs || 0) - stepDtMs);
-        const zK = 1.0 - Math.exp(-Math.max(1, stepDtMs) / 45.0);
-        const camZ = this.camera;
-        if (this._overviewZoomTimerMs <= 0) {
-          camZ.distance = camZ.goalDistance;
-          camZ.pitch = camZ.goalPitch;
-          camZ.targetX = camZ.goalX;
-          camZ.targetZ = camZ.goalZ;
-        } else {
-          camZ.distance = Math.abs(camZ.goalDistance - camZ.distance) < 0.0015 ? camZ.goalDistance : (camZ.distance + (camZ.goalDistance - camZ.distance) * zK);
-          camZ.pitch = Math.abs(camZ.goalPitch - camZ.pitch) < 0.0004 ? camZ.goalPitch : (camZ.pitch + (camZ.goalPitch - camZ.pitch) * zK);
-          camZ.targetX = Math.abs(camZ.goalX - camZ.targetX) < 0.0015 ? camZ.goalX : (camZ.targetX + (camZ.goalX - camZ.targetX) * zK);
-          camZ.targetZ = Math.abs(camZ.goalZ - camZ.targetZ) < 0.0015 ? camZ.goalZ : (camZ.targetZ + (camZ.goalZ - camZ.targetZ) * zK);
+
+        const worldWOv = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
+        const worldHOv = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
+        sp.goalAx = clamp(sp.goalAx, -2.0, worldWOv + 2.0);
+        sp.goalAz = clamp(sp.goalAz, -2.0, worldHOv + 2.0);
+
+        const dtOv = (stepDtMs || 0) > 0 ? clamp(stepDtMs * 0.001, 0.001, 0.05) : 0;
+        if (dtOv > 0) {
+          const wPan = 7.5;
+          const expPan = Math.exp(-wPan * dtOv);
+          const dAx = sp.ax - sp.goalAx;
+          const cAx = sp.vx + wPan * dAx;
+          sp.ax = sp.goalAx + (dAx + cAx * dtOv) * expPan;
+          sp.vx = (sp.vx - cAx * wPan * dtOv) * expPan;
+          if (Math.abs(sp.ax - sp.goalAx) < 0.0004 && Math.abs(sp.vx) < 0.003) { sp.ax = sp.goalAx; sp.vx = 0; }
+
+          const dAy = sp.ay - sp.goalAy;
+          const cAy = sp.vy + wPan * dAy;
+          sp.ay = sp.goalAy + (dAy + cAy * dtOv) * expPan;
+          sp.vy = (sp.vy - cAy * wPan * dtOv) * expPan;
+          if (Math.abs(sp.ay - sp.goalAy) < 0.0004 && Math.abs(sp.vy) < 0.003) { sp.ay = sp.goalAy; sp.vy = 0; }
+
+          const dAz = sp.az - sp.goalAz;
+          const cAz = sp.vz + wPan * dAz;
+          sp.az = sp.goalAz + (dAz + cAz * dtOv) * expPan;
+          sp.vz = (sp.vz - cAz * wPan * dtOv) * expPan;
+          if (Math.abs(sp.az - sp.goalAz) < 0.0004 && Math.abs(sp.vz) < 0.003) { sp.az = sp.goalAz; sp.vz = 0; }
+
+          const wZoom = 13.0;
+          const expZoom = Math.exp(-wZoom * dtOv);
+          const dDist = sp.dist - sp.goalDist;
+          const cDist = sp.vDist + wZoom * dDist;
+          sp.dist = sp.goalDist + (dDist + cDist * dtOv) * expZoom;
+          sp.vDist = (sp.vDist - cDist * wZoom * dtOv) * expZoom;
+          if (Math.abs(sp.dist - sp.goalDist) < 0.0005 && Math.abs(sp.vDist) < 0.004) { sp.dist = sp.goalDist; sp.vDist = 0; }
+
+          const dPitch = sp.pitch - sp.goalPitch;
+          const cPitch = sp.vPitch + wZoom * dPitch;
+          sp.pitch = sp.goalPitch + (dPitch + cPitch * dtOv) * expZoom;
+          sp.vPitch = (sp.vPitch - cPitch * wZoom * dtOv) * expZoom;
+          if (Math.abs(sp.pitch - sp.goalPitch) < 0.0002 && Math.abs(sp.vPitch) < 0.002) { sp.pitch = sp.goalPitch; sp.vPitch = 0; }
+
+          const dYaw = sp.yaw - sp.goalYaw;
+          const cYaw = sp.vYaw + wZoom * dYaw;
+          sp.yaw = sp.goalYaw + (dYaw + cYaw * dtOv) * expZoom;
+          sp.vYaw = (sp.vYaw - cYaw * wZoom * dtOv) * expZoom;
+          if (Math.abs(sp.yaw - sp.goalYaw) < 0.0002 && Math.abs(sp.vYaw) < 0.002) {
+            let normY = sp.goalYaw;
+            while (normY > Math.PI) normY -= Math.PI * 2;
+            while (normY < -Math.PI) normY += Math.PI * 2;
+            sp.yaw = normY;
+            sp.goalYaw = normY;
+            sp.vYaw = 0;
+          }
         }
-        camZ.velDist = 0;
-        camZ.velPitch = 0;
-        camZ.velX = 0;
-        camZ.velZ = 0;
+
+        this._overviewAnchorPos[0] = sp.ax;
+        this._overviewAnchorPos[1] = sp.ay;
+        this._overviewAnchorPos[2] = sp.az;
+
+        const curOpt = this._computeOverviewOpticalTarget(
+          sp.ax, sp.ay, sp.az, sp.dist, sp.pitch, sp.yaw, sp.screenUpBias, this._scratchOvOptTarget
+        );
+        const camOv = this.camera;
+        const prevTx = camOv.targetX;
+        const prevTy = camOv.targetY;
+        const prevTz = camOv.targetZ;
+        camOv.targetX = curOpt[0];
+        camOv.targetY = curOpt[1];
+        camOv.targetZ = curOpt[2];
+        camOv.distance = sp.dist;
+        camOv.pitch = sp.pitch;
+        camOv.yaw = sp.yaw;
+
+        const goalOpt = this._computeOverviewOpticalTarget(
+          sp.goalAx, sp.goalAy, sp.goalAz, sp.goalDist, sp.goalPitch, sp.goalYaw, sp.screenUpBias, this._scratchOvOptTarget
+        );
+        camOv.goalX = goalOpt[0];
+        camOv.goalY = goalOpt[1];
+        camOv.goalZ = goalOpt[2];
+        camOv.goalDistance = sp.goalDist;
+        camOv.goalPitch = sp.goalPitch;
+        camOv.goalYaw = sp.goalYaw;
+        camOv.velX = 0; camOv.velY = 0; camOv.velZ = 0;
+        camOv.velDist = 0; camOv.velPitch = 0; camOv.velYaw = 0;
+        camOv._lastStepDist = Math.hypot(camOv.targetX - prevTx, camOv.targetY - prevTy, camOv.targetZ - prevTz);
+        if (camOv._lastStepDist > (camOv._maxTransitionStepDist || 0)) {
+          camOv._maxTransitionStepDist = camOv._lastStepDist;
+        }
+        sp.lastAppliedGoalX = camOv.goalX;
+        sp.lastAppliedGoalZ = camOv.goalZ;
+        sp.lastAppliedGoalDist = camOv.goalDistance;
+        sp.lastAppliedGoalPitch = camOv.goalPitch;
+        sp.lastAppliedGoalYaw = camOv.goalYaw;
+
+        if ((camOv._shakeTrauma || 0) > 0.0005 && dtOv > 0) {
+          camOv.stepShakeOnly(dtOv);
+        }
+        camOv.update(0, this.viewW, this.viewH);
       }
-      this.camera.update(stepDtMs * 0.001, this.viewW, this.viewH);
       if (this._enemyDirectorActive && this._enemyDirectorActive.started && this.camera?.eyePos) {
         const exO = this.camera.eyePos[0], eyO = this.camera.eyePos[1], ezO = this.camera.eyePos[2];
         if (Number.isFinite(this._dirPrevEye[0])) {
@@ -26859,19 +27092,16 @@ export class Renderer3D {
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else if (isSquadCamCutActive && this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)) {
         b.wantCut = true;
-        const nearSqLensNow = this.camera?.eyePos && this._pointDistToBuildingXZ(b, this.camera.eyePos[0], this.camera.eyePos[2]) <= 1.48;
-        b.currentCut = nearSqLensNow ? 1.0 : damp(Math.max(b.currentCut, 0.90), 1.0, 22.0, cutDtSec);
-        if (b.currentCut > 0.995) b.currentCut = 1.0;
-        b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
+        b.currentCut = 1.0;
+        b.currentHeight = BUILDING_CUTAWAY_HEIGHT;
       } else if (
         (isPolygonLabyrinthWalls || (isSquadCamCutActive && cutawayMode !== 'always_low' && !(selForCut && this._isUavSquadCamUnit(selForCut)))) &&
         !(selForCut && !selMarchForCut && b.gx === selForCut.x && b.gy === selForCut.y) &&
         !this._squadOrbitCutKeys?.has?.(b.gx * 1024 + b.gy)
       ) {
-        // Stage 2.18b Node 1.2: In ground SquadCam, keep front target & flanking street buildings 100% full-height & clickable,
-        // cutting away ONLY own garrison OR rear-hemisphere / sight-ray buildings in `_squadOrbitCutKeys`!
+        // Stage 2.23m Node 3.1: Smooth ~180ms restoration (`lambda = 16.5`) once building exits `> 2.05m` zone!
         b.wantCut = false;
-        b.currentCut = damp(b.currentCut, 0, 11.0, cutDtSec);
+        b.currentCut = damp(b.currentCut, 0, 16.5, cutDtSec);
         if (b.currentCut < 0.003) b.currentCut = 0;
         b.currentHeight = lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, b.currentCut);
       } else {
@@ -27071,7 +27301,7 @@ export class Renderer3D {
     this._lastBuildingXrayCount = buildingXrayCount;
     this._lastLocalWallCutCount = localWallCutCount;
     this._lastRoofCutMode = cutawayMode;
-    if (anyCutChanged) this._overlaySig = '';
+    void anyCutChanged; // Stage 2.23m Node 1.4: SquadCam building auto-cutaway never invalidates `_overlaySig` / `ov:movePerim`!
     try {
       this._ensureAmbushHexBuffer(state, uiState);
     } catch (ambErr) {
@@ -27130,23 +27360,27 @@ export class Renderer3D {
         unitPool[unitPoolCursor] = d;
       }
       unitPoolCursor++;
+      const twoPassUidNow = this._curUnitTwoPassVehUid >= 0 ? this._curUnitTwoPassVehUid : -1;
       d.buf = buf;
       d.model = model;
       d.scars = scars;
       d.tint = tint;
-      d.alpha = alpha;
+      d.alpha = twoPassUidNow >= 0 ? (alpha * this._curUnitTwoPassVehAlpha) : alpha;
       d.emissive = emissive;
-      d.occludedAlly = occAlly;
-      d.occludedSelected = occSel;
+      d.occludedAlly = twoPassUidNow >= 0 ? false : occAlly;
+      d.occludedSelected = twoPassUidNow >= 0 ? false : occSel;
       d.occludedEnemy = false;
       d.occludedEnemyTargeted = false;
       d.occludedEnemyCrewLegs = occCrew;
       d.crewLegsKind = crewKind;
       d.isStaticStructure = Boolean(isStaticStruct);
-      d.noStencilWrite = Boolean(isStaticStruct === 'no_stencil');
+      d.noStencilWrite = twoPassUidNow >= 0 ? true : Boolean(isStaticStruct === 'no_stencil');
+      d.twoPassVehUid = twoPassUidNow;
       d.drawnEarly = false;
       unitDrawCalls.push(d);
     };
+    this._curUnitTwoPassVehUid = -1;
+    this._curUnitTwoPassVehAlpha = 1.0;
     this._enemyTankAnchorCount = 0;
     this._tankBaseCurtainActive = false;
     if (Array.isArray(this._enemyTankAnchors)) {
@@ -27383,7 +27617,21 @@ export class Renderer3D {
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
-      if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(u.uid)) continue;
+      const sqVehAlphaNow = (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadVehAlphaMap?.has?.(u.uid))
+        ? this._squadVehAlphaMap.get(u.uid)
+        : 1.0;
+      if (sqVehAlphaNow <= 0.02) {
+        this._curUnitTwoPassVehUid = -1;
+        this._curUnitTwoPassVehAlpha = 1.0;
+        continue;
+      }
+      if (this._squadCam && this._squadCam.phase !== 'exiting' && this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(u.uid)) {
+        this._curUnitTwoPassVehUid = -1;
+        this._curUnitTwoPassVehAlpha = 1.0;
+        continue;
+      }
+      this._curUnitTwoPassVehUid = sqVehAlphaNow < 0.98 ? u.uid : -1;
+      this._curUnitTwoPassVehAlpha = sqVehAlphaNow;
       if (activeGhostUids.has(u.uid)) continue;
       // During Pre-Battle Drone Flyover, hide all RED enemy forces in distant fog of war
       if (flyStep.hideEnemies && u.team !== 'player') continue;
@@ -30577,7 +30825,9 @@ export class Renderer3D {
             pushUnitDraw(footShadowBuf, sm, null, this._footShadowTint, unitSatAlpha, 0.0, false, false, false, '');
           }
         }
-        pushShadowDraw(buf, model);
+        if (this._curUnitTwoPassVehUid < 0 || this._curUnitTwoPassVehAlpha >= 0.45) {
+          pushShadowDraw(buf, model);
+        }
         renderedNodesForUnit++;
         // Stage 5.16b Node 2.1: Articulated right throwing arm on active grenade thrower (wind-up +56 deg back -> -36 deg forward = 92 deg swing!)
         if (isTorsoSubNode && node.soldierIdx === activeThrowerSoldierIdx && soldierAction && model) {
@@ -31660,6 +31910,16 @@ export class Renderer3D {
     } else {
       this._lastOccupiedRuinParapetCutActive = false;
     }
+    const po2FenceBuf = this.cache._map.get('terrain:po2Fence');
+    if (po2FenceBuf && po2FenceBuf.count > 0) {
+      // In Overview, keep stencilMask(0x00) on the outer PO-2 wall so the -0.36m inner perimeter run stays 100% visible on walkable asphalt!
+      if (hasHardwareStencil && !isSquadCamCutActive) gl.stencilMask(0x00);
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, po2FenceBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, po2FenceBuf.count);
+      if (hasHardwareStencil && !isSquadCamCutActive) gl.stencilMask(0xFF);
+    }
     // Stage 2.23g Node 1: Draw unified static 76m two-ring non-playable outskirts VBO (1 draw call, STENCIL = 0, 0 per-frame JS traversal!)
     const outskirts76Buf = this.cache._map.get('terrain:outskirts76m');
     this._lastOutskirtsDrawCalls = 0;
@@ -31696,18 +31956,7 @@ export class Renderer3D {
       this._bindPbrAttribs(P, streetWiresBuf);
       gl.drawArrays(gl.TRIANGLES, 0, streetWiresBuf.count);
     }
-    // Stage 2.12d Node 2: Draw single static cached VBO for rare warm lit outer-city windows outside PO-2 fence (0 PointLights, 0 new shaders, 0 GC!)
-    const outerLitWinsBuf = this.cache._map.get('prop:outerLitWindows');
-    if (outerLitWinsBuf && outerLitWinsBuf.count > 0) {
-      gl.uniform1f(P.u.uMatHint, 1.0);
-      gl.uniform1f(P.u.uEmissive, 0.68);
-      gl.uniformMatrix4fv(P.u.uModel, false, ident);
-      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
-      this._bindPbrAttribs(P, outerLitWinsBuf);
-      gl.drawArrays(gl.TRIANGLES, 0, outerLitWinsBuf.count);
-      gl.uniform1f(P.u.uEmissive, 0.0);
-      gl.uniform1f(P.u.uMatHint, 0.0);
-    }
+    // (`prop:outerLitWindows` is rendered right after `terrain:outskirtsCuttableFull` so sliced SquadCam flank spans never leave floating windows!)
     // Stage 2.12d Node 3 + Stage 2.18c Node 1.1: Overhead building cables — hidden on global cutaway СРЕЗ [B],
     // and near-lens culled (< 5.6m from eye) in SquadCam so thick wires NEVER cross the top third of tank/infantry views!
     const isGlobalCutawayNow = Boolean(
@@ -31966,6 +32215,52 @@ export class Renderer3D {
         }
       }
     }
+    // Stage 2.23m Node 4.1: Draw single static cached VBO `prop:outerLitWindows` for rare warm lit outer-city windows outside PO-2 fence
+    // (0 PointLights, 0 new shaders, 0 GC; skips spans of any `outskirts_cut` building sliced in SquadCam so 0 windows float!)
+    const outerLitWinsBuf = this.cache._map.get('prop:outerLitWindows');
+    this._outerLitWindowsDrawActive = false;
+    this._outerLitWindowsTrisCount = 0;
+    if (outerLitWinsBuf && outerLitWinsBuf.count > 0) {
+      if (hasHardwareStencil) gl.stencilMask(0x00);
+      gl.uniform1f(P.u.uMatHint, 1.0);
+      gl.uniform1f(P.u.uEmissive, 0.68);
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, outerLitWinsBuf);
+      let anySlicedLitOutCut = false;
+      if (Array.isArray(outCutRecs)) {
+        for (let oi = 0; oi < outCutRecs.length; oi++) {
+          if (outCutRecs[oi]._frameSliced && outCutRecs[oi].litWinVertCount > 0) {
+            anySlicedLitOutCut = true;
+            break;
+          }
+        }
+      }
+      let drawnLitVerts = 0;
+      if (!anySlicedLitOutCut) {
+        gl.drawArrays(gl.TRIANGLES, 0, outerLitWinsBuf.count);
+        drawnLitVerts = outerLitWinsBuf.count;
+      } else {
+        const staticLitVerts = this._outerLitStaticVertCount || 0;
+        if (staticLitVerts > 0) {
+          gl.drawArrays(gl.TRIANGLES, 0, staticLitVerts);
+          drawnLitVerts += staticLitVerts;
+        }
+        for (let oi = 0; oi < outCutRecs.length; oi++) {
+          const ob = outCutRecs[oi];
+          if (!ob._frameSliced && ob.litWinVertCount > 0) {
+            gl.drawArrays(gl.TRIANGLES, ob.litWinStartVert, ob.litWinVertCount);
+            drawnLitVerts += ob.litWinVertCount;
+          }
+        }
+      }
+      gl.uniform1f(P.u.uEmissive, 0.0);
+      gl.uniform1f(P.u.uMatHint, 0.0);
+      if (hasHardwareStencil) gl.stencilMask(0xFF);
+      this._outerLitWindowsDrawActive = drawnLitVerts > 0;
+      this._outerLitWindowsTrisCount = Math.floor(drawnLitVerts / 3);
+    }
+
     // CRITICAL: Disable building camera-ray occlusion BEFORE drawing garrison figures & 3D units so soldiers NEVER dissolve!
     gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
 
@@ -32163,9 +32458,14 @@ export class Renderer3D {
     let lastTint0 = -999, lastTint1 = -999, lastTint2 = -999;
     let anyEnemyCrewLegsXray = false;
     let lastStencilMaskNoWrite = false;
+    let hasAnyTwoPassVeh = false;
     for (let i = 0; i < uLen; i++) {
       const dc = unitDrawCalls[i];
       if (dc.drawnEarly) continue;
+      if (dc.twoPassVehUid >= 0) {
+        hasAnyTwoPassVeh = true;
+        continue;
+      }
       if (hasHardwareStencil) {
         const wantNoWrite = Boolean(dc.noStencilWrite);
         if (wantNoWrite !== lastStencilMaskNoWrite) {
@@ -32221,6 +32521,87 @@ export class Renderer3D {
     if (hasHardwareStencil) {
       gl.stencilMask(0x00);
       gl.disable(gl.STENCIL_TEST);
+    }
+
+    // Stage 2.23m Node 3.2: 2-Pass Depth-Prepass Vehicle Dissolution (`0.02 < currentVehAlpha < 0.98`, `shaders3d = 14/15`, 0 new shaders!)
+    // Pass 1: `colorMask(false,false,false,false) + depthMask(true)` writes ONLY frontmost exterior hull surface into Z-buffer across all parts.
+    // Pass 2: `colorMask(true,true,true,true) + depthFunc(LEQUAL) + BLEND` with `uAlpha = currentVehAlpha` dissolves vehicle with 0 internal wheel/turret X-ray!
+    this._curUnitTwoPassVehUid = -1;
+    this._curUnitTwoPassVehAlpha = 1.0;
+    this._lastTwoPassVehFadeActive = hasAnyTwoPassVeh;
+    this._lastTwoPassVehDrawCalls = 0;
+    if (hasAnyTwoPassVeh) {
+      const uidsBuf = this._scratchTwoPassVehUids || (this._scratchTwoPassVehUids = new Int32Array(16));
+      let uidsCount = 0;
+      for (let i = 0; i < uLen; i++) {
+        const vUid = unitDrawCalls[i].twoPassVehUid;
+        if (vUid == null || vUid < 0 || unitDrawCalls[i].drawnEarly) continue;
+        let seen = false;
+        for (let k = 0; k < uidsCount; k++) {
+          if (uidsBuf[k] === vUid) { seen = true; break; }
+        }
+        if (!seen && uidsCount < uidsBuf.length) {
+          uidsBuf[uidsCount++] = vUid;
+        }
+      }
+      for (let uk = 0; uk < uidsCount; uk++) {
+        const vUid = uidsBuf[uk];
+        // Micro-Pass 1: Frontmost exterior surface depth prepass
+        gl.disable(gl.BLEND);
+        gl.colorMask(false, false, false, false);
+        gl.depthMask(true);
+        gl.depthFunc(gl.LESS);
+        for (let i = 0; i < uLen; i++) {
+          const dc = unitDrawCalls[i];
+          if (dc.drawnEarly || dc.twoPassVehUid !== vUid) continue;
+          mat4Mul(this.camera.vpMat, dc.model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          this._bindPbrAttribs(P, dc.buf);
+          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+          this._lastTwoPassVehDrawCalls++;
+        }
+        // Micro-Pass 2: Single-shell translucent color blend (`depthFunc(LEQUAL)` + `depthMask(false)`)
+        gl.colorMask(true, true, true, true);
+        gl.depthMask(false);
+        gl.depthFunc(gl.LEQUAL);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+        for (let i = 0; i < uLen; i++) {
+          const dc = unitDrawCalls[i];
+          if (dc.drawnEarly || dc.twoPassVehUid !== vUid) continue;
+          const vA = clamp(dc.alpha != null ? dc.alpha : 1.0, 0.02, 0.98);
+          gl.uniform1f(P.u.uAlpha, vA);
+          mat4Mul(this.camera.vpMat, dc.model, mvp);
+          gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+          const t0 = dc.tint[0], t1 = dc.tint[1], t2 = dc.tint[2];
+          if (t0 !== lastTint0 || t1 !== lastTint1 || t2 !== lastTint2) {
+            lastTint0 = t0; lastTint1 = t1; lastTint2 = t2;
+            gl.uniform3f(P.u.uTint, t0, t1, t2);
+          }
+          const emV = dc.emissive || 0.0;
+          if (emV !== lastEmissiveVal) {
+            lastEmissiveVal = emV;
+            gl.uniform1f(P.u.uEmissive, emV);
+          }
+          if (dc.scars !== lastScarsRef) {
+            lastScarsRef = dc.scars;
+            gl.uniform4fv(P.u.uScar0, dc.scars[0]);
+            gl.uniform4fv(P.u.uScar1, dc.scars[1]);
+            gl.uniform4fv(P.u.uScar2, dc.scars[2]);
+            gl.uniform4fv(P.u.uScar3, dc.scars[3]);
+          }
+          this._bindPbrAttribs(P, dc.buf);
+          gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+          this._lastTwoPassVehDrawCalls++;
+        }
+      }
+      gl.colorMask(true, true, true, true);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
+      gl.disable(gl.BLEND);
+      gl.uniform1f(P.u.uAlpha, 1.0);
     }
 
     // 5c-bis. Stage 5.7 Node 2: Post-unit flat matte crimson X-ray strictly on hidden legs of OP (`for`) & Fiber (`fpv_fiber`) crew

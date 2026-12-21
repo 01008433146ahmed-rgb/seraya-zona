@@ -2536,6 +2536,23 @@ export class GameLoop {
       (rawOcc.team === 'player' || rawOcc.spotted || (rawFog === 0 && rawOcc.concealedFor?.player !== true))
     );
 
+    // Stage 2.23m Node 2.4: On non-hover map click in normal mode, prioritize direct clicks on a non-selected friendly
+    // unit's 2D callsign plaque or 3D body so clicking e.g. `МН-1` right after rotation NEVER marches `ТНК-1` onto a move tile behind it!
+    if (!isHover && !isGroundAreaMode && actMode === 'normal') {
+      const plateClick = this.renderer.pickUnitPlateAt?.(sx, sy, { pad: 2 });
+      if (
+        plateClick &&
+        isInBounds(s, plateClick.x, plateClick.y) &&
+        plateClick.uid !== s.selectedUnitId &&
+        plateClick.typeId !== 'supply_truck'
+      ) {
+        const occPlate = getUnitAt(s, plateClick.x, plateClick.y);
+        if (occPlate && occPlate.alive && occPlate.team === 'player') {
+          return { x: occPlate.x, y: occPlate.y, uid: occPlate.uid, fromPlate: true };
+        }
+      }
+    }
+
     if (rawTile && (isRawHighlighted || isRawVisibleUnit)) {
       return rawTile;
     }
@@ -3357,41 +3374,14 @@ export class GameLoop {
     if (!this.inGame || this.uiState.graphicsMode !== '3d') return false;
     const step = dir < 0 ? -1 : 1;
     this.clearHoverOnCameraRotate();
+    this.ui?.updateHoverWarning?.(0, 0, '');
     if (this.isSquadCamActive()) {
       this.renderer?.stepSquadCamCardinal?.(step);
     } else {
       const r3d = this.renderer?.renderer3d;
-      if (r3d?.camera) {
-        const cam = r3d.camera;
-        const qStep = Math.PI * 0.5;
-        const prevGoalYaw = Number.isFinite(cam.goalYaw) ? cam.goalYaw : (cam.yaw || 0);
-        const curQ = Math.round(prevGoalYaw / qStep);
-        const nextGoalYaw = (curQ + step) * qStep;
-        cam.goalYaw = nextGoalYaw;
-        // Stage 2.23g Node 2.2: Rotate any forward HUD-framing offset around the selected squad so the squad
-        // stays dead-center horizontally (`|xNorm - 0.50| === 0.000`) across all 4 cardinal angles (0°, 90°, 180°, 270°)!
-        const selU = this.state ? getSelectedUnit(this.state) : null;
-        if (
-          selU &&
-          selU.alive &&
-          selU.team === 'player' &&
-          !r3d._overviewManualPanned &&
-          !this._turnEndPullbackDone
-        ) {
-          const uWx = (selU.x + 0.5) * 2.0;
-          const uWz = (selU.y + 0.5) * 2.0;
-          const dx0 = (Number.isFinite(cam.goalX) ? cam.goalX : cam.targetX) - uWx;
-          const dz0 = (Number.isFinite(cam.goalZ) ? cam.goalZ : cam.targetZ) - uWz;
-          if (Math.hypot(dx0, dz0) <= 3.6) {
-            const fwdBias = -(dx0 * Math.sin(prevGoalYaw) + dz0 * Math.cos(prevGoalYaw));
-            cam.goalX = uWx - Math.sin(nextGoalYaw) * fwdBias;
-            cam.goalZ = uWz - Math.cos(nextGoalYaw) * fwdBias;
-          }
-        }
-        cam._manualInputFrames = 14;
-        if (this.state?.scenarioId === 'bakhmut') {
-          r3d._clampBakhmutOverviewBounds?.(this.state, r3d.viewW || 1920, r3d.viewH || 1080, false);
-        }
+      if (r3d?.camera && typeof r3d.stepOverviewCardinal === 'function') {
+        const selU = (!this._turnEndPullbackDone && this.state) ? getSelectedUnit(this.state) : null;
+        r3d.stepOverviewCardinal(step, this.state, selU);
       } else {
         this.renderer?.orbit3D?.(step * (Math.PI * 0.5), 0);
       }
@@ -3401,6 +3391,8 @@ export class GameLoop {
 
   zoomCameraStep(factor = 1.095, opts = null) {
     if (!this.inGame || !this.renderer) return false;
+    this.clearHoverOnCameraRotate?.();
+    this.ui?.updateHoverWarning?.(0, 0, '');
     const r3d = this.renderer?.renderer3d;
     if (this.uiState.graphicsMode === '3d' && r3d?.available) {
       let changed = false;
@@ -5000,10 +4992,12 @@ export class GameLoop {
    * into the optical center of the free map viewport ABOVE the bottom HUD
    * (`screenX ≈ 0.50 * viewW`, `screenY ≈ 0.45 * viewH`), strictly preserving current zoom & pitch.
    */
-  _focusOverviewOnTileOptical(state, gx, gy, immediate = false, centerHeightOff = 0.45, screenUpBias = 0.092, glideMs = 540) {
+  _focusOverviewOnTileOptical(state, gx, gy, immediate = false, centerHeightOff = 0.45, screenUpBias = 0.092, glideMs = 540, followUnitId = null) {
+    void glideMs;
     if (!state || !this.renderer || !Number.isFinite(gx) || !Number.isFinite(gy)) return false;
     if (this.isSquadCamActive()) return false;
-    const cam3d = this.renderer.renderer3d?.camera || null;
+    const r3d = this.renderer.renderer3d;
+    const cam3d = r3d?.camera || null;
     if (!cam3d) {
       this.renderer.centerOn?.(state, gx, gy, immediate);
       return true;
@@ -5017,43 +5011,28 @@ export class GameLoop {
     const rawGoalZ = (gy + 0.5) * 2.0;
     const rawLockedDist = Number.isFinite(cam3d.userCameraDistance)
       ? cam3d.userCameraDistance
-      : (Number.isFinite(cam3d.goalDistance) ? cam3d.goalDistance : (cam3d.distance || 24.0));
-    // Stage 2.21b Node 3.2: Keep tactical Overview strictly inside [19.5..23.5m] during Enemy Turn!
+      : (Number.isFinite(cam3d.goalDistance) ? cam3d.goalDistance : (cam3d.distance || 22.4));
     const lockedDist = this.aiRunning ? Math.max(19.5, Math.min(23.5, rawLockedDist)) : rawLockedDist;
     const lockedPitch = Number.isFinite(cam3d.goalPitch) ? cam3d.goalPitch : (cam3d.pitch || 0.72);
-    const yawNow = cam3d.goalYaw ?? cam3d.yaw ?? 0;
-    const tanHalf = Math.tan(((cam3d.fovDeg || 42) * 0.5) * (Math.PI / 180));
-    const sinP = Math.max(0.35, Math.sin(lockedPitch));
-    const hudOpticalShift = (screenUpBias * lockedDist * tanHalf) / sinP;
-    const optGoalX = rawGoalX + Math.sin(yawNow) * hudOpticalShift;
-    const optGoalZ = rawGoalZ + Math.cos(yawNow) * hudOpticalShift;
+    const goalY = uElev * 0.55 + centerHeightOff;
 
     cam3d.bypassBoundsClamp = true;
-    this.renderer?.renderer3d?.retargetSavedOverviewOnTile?.(state, gx, gy, immediate);
-    const clampedGoalX = Math.max(1.6, Math.min(mapW * 2.0 - 1.6, optGoalX));
-    const clampedGoalY = uElev * 0.55 + centerHeightOff;
-    const clampedGoalZ = Math.max(1.8, Math.min(mapH * 2.0 + 1.15, optGoalZ));
-    cam3d.goalX = clampedGoalX;
-    cam3d.goalY = clampedGoalY;
-    cam3d.goalZ = clampedGoalZ;
-    cam3d.goalDistance = lockedDist;
-    cam3d.goalPitch = lockedPitch;
-    if (immediate) {
-      this.renderer?.renderer3d?.cancelSmoothOverviewGlide?.();
-      cam3d.targetX = clampedGoalX;
-      cam3d.targetY = clampedGoalY;
-      cam3d.targetZ = clampedGoalZ;
-      cam3d.distance = lockedDist;
-      cam3d.pitch = lockedPitch;
-      cam3d.velX = 0;
-      cam3d.velY = 0;
-      cam3d.velZ = 0;
-      cam3d.velDist = 0;
-    } else if (typeof this.renderer?.renderer3d?.startSmoothOverviewGlide === 'function') {
-      const glideDist = Math.hypot(clampedGoalX - (cam3d.targetX || 0), clampedGoalZ - (cam3d.targetZ || 0));
-      if (glideDist > 0.35) {
-        this.renderer.renderer3d.startSmoothOverviewGlide(clampedGoalX, clampedGoalY, clampedGoalZ, lockedDist, lockedPitch, glideMs);
-      }
+    r3d?.retargetSavedOverviewOnTile?.(state, gx, gy, immediate);
+    if (typeof r3d?.setOverviewOpticalAnchor === 'function') {
+      const selNow = getSelectedUnit(state);
+      const effFollowUid = followUnitId != null
+        ? followUnitId
+        : ((selNow && selNow.alive && selNow.team === 'player' && Math.abs(selNow.x - gx) < 0.05 && Math.abs(selNow.y - gy) < 0.05)
+          ? selNow.uid
+          : -1);
+      r3d.setOverviewOpticalAnchor(rawGoalX, goalY, rawGoalZ, {
+        immediate,
+        dist: lockedDist,
+        pitch: lockedPitch,
+        screenUpBias,
+        followUnitId: effFollowUid
+      });
+      return true;
     }
     return true;
   }
@@ -6645,11 +6624,11 @@ export class GameLoop {
     const isBakhmutOverview = this.state.scenarioId === 'bakhmut';
     if ((isBakhmutOverview || opts?.forceCenter) && (!Array.isArray(extraTiles) || extraTiles.length === 0)) {
       if (cam3d) {
-        // Stage 2.23e Node 3.3: Always smoothly center camera onto the selected unit (0.56 deadzone removed!)
+        // Stage 2.23m Node 2.1..2.3: Always smoothly center camera onto the selected unit via continuous optical spring!
         this.renderer?.renderer3d?.markOverviewManualPan?.(false);
         const uDef = getUnitType(unit.typeId);
         const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
-        this._focusOverviewOnTileOptical(this.state, unit.x, unit.y, immediate, centerH, 0.092);
+        this._focusOverviewOnTileOptical(this.state, unit.x, unit.y, immediate, centerH, 0.092, 540, unit.uid);
         if (Number.isFinite(lockedDist)) cam3d.goalDistance = lockedDist;
         if (Number.isFinite(lockedPitch)) cam3d.goalPitch = lockedPitch;
       }
@@ -11404,7 +11383,19 @@ export class GameLoop {
         Math.max(Math.abs(su.x - clickedUnit.x), Math.abs(su.y - clickedUnit.y)) === 1 &&
         UnitManager.canSwapUnits(s, su, clickedUnit).ok
       );
-      if (direct && (!isAdjSwappableAlly || direct.action === 'resupply' || direct.action === 'repair')) {
+      const isClickingOtherLiveAlly = Boolean(
+        clickedUnit &&
+        clickedUnit.alive &&
+        clickedUnit.team === 'player' &&
+        clickedUnit.uid !== su.uid &&
+        clickedUnit.typeId !== 'hq_bunker' &&
+        !getUnitType(clickedUnit.typeId)?.staticObj
+      );
+      if (
+        direct &&
+        (!isAdjSwappableAlly || direct.action === 'resupply' || direct.action === 'repair') &&
+        (!isClickingOtherLiveAlly || direct.action === 'resupply' || direct.action === 'repair')
+      ) {
         if (direct.action === 'recon') {
           const beforeVis = this._getVisibleEnemyIds(s);
           const res = CombatSystem.executeRecon(s, su, x, y);
@@ -11541,13 +11532,11 @@ export class GameLoop {
         if (swapCheck.ok) {
           const swapRes = this.swapAdjacentUnits(su, clickedUnit);
           if (swapRes?.ok) return;
-        } else if (swapCheck.reason === 'already_swapped') {
-          this.uiState.hoverSwapTarget = null;
-          this.uiState.hoverSwapRefusal = null;
-          soundEngine.playUiError?.();
-          this.renderer?.showTacticalAlert?.(t(s.lang || 'ru', 'swap.err_once_per_turn'), 'warn', 2400);
-          return;
         }
+        // Stage 2.23m Node 2.4: When `canSwapUnits` is false (including `already_swapped` / `rotatedThisTurn`),
+        // NEVER block or spam an error toast — immediately select `clickedUnit` and smoothly center camera on the 1st click!
+        this.uiState.hoverSwapTarget = null;
+        this.uiState.hoverSwapRefusal = null;
       }
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
@@ -12224,9 +12213,20 @@ export class GameLoop {
           } else if (!(s.scenarioId === 'bakhmut_polygon' && this.isSquadCamActive())) {
             this._showPraise('praise.move_good', '◆');
           }
-          // Stage 2.17b Node 2.1: Reliably auto-center Overview onto the marching unit (clearing any manual pan lock!)
+          // Stage 2.23m Node 2.3: Smooth live Overview spring follow of unit's interpolated visual position during march
+          // (no freeze during step, no single-frame stop jerk, and immediate velocity-preserving glide to next squad if exhausted!)
+          const r3dMoveFollow = this.renderer?.renderer3d;
+          const suExhaustedAfterMove = Boolean(!su || !su.alive || this.isUnitExhaustedForTurn(su));
           if (!this._cinemaDemo?.active && !this.isSquadCamActive() && su && su.alive) {
-            this.panToUnitWithRadius(su, [], false, { forceCenter: true, manualOverrideHqLock: true });
+            if (r3dMoveFollow?._ovSpring && s.scenarioId === 'bakhmut') {
+              r3dMoveFollow.markOverviewManualPan(false);
+              r3dMoveFollow._ovSpring.followUnitId = su.uid;
+              if (!r3dMoveFollow._unitMarches?.has?.(su.uid) && !suExhaustedAfterMove) {
+                this.panToUnitWithRadius(su, [], false, { forceCenter: true, manualOverrideHqLock: true });
+              }
+            } else if (!suExhaustedAfterMove) {
+              this.panToUnitWithRadius(su, [], false, { forceCenter: true, manualOverrideHqLock: true });
+            }
           }
           this._applyVeterancyUrbanStealth(s);
           if (this.isSquadCamActive() && !suDef?.staticObj) {
@@ -12290,7 +12290,14 @@ export class GameLoop {
             this.renderer?.renderer3d?.ensureSquadCamInwardOnTileChange?.(s, su, this.uiState);
             this._evaluateSquadCamRadioDispatch();
           } else if (s.scenarioId === 'bakhmut' && su && su.alive) {
-            this.panToUnitWithRadius(su, [], false, { forceCenter: true, manualOverrideHqLock: true });
+            const r3dFin = this.renderer?.renderer3d;
+            const suExhFin = this.isUnitExhaustedForTurn(su);
+            if (r3dFin?._ovSpring && r3dFin._unitMarches?.has?.(su.uid)) {
+              r3dFin.markOverviewManualPan(false);
+              r3dFin._ovSpring.followUnitId = su.uid;
+            } else if (!suExhFin) {
+              this.panToUnitWithRadius(su, [], false, { forceCenter: true, manualOverrideHqLock: true });
+            }
           }
           if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
         }
@@ -12304,7 +12311,8 @@ export class GameLoop {
             moveRes?.mineTriggered
           );
           if (!ambushIntercepted) {
-            this._scheduleAutoNextSquad(su.uid, 280, { afterMove: true });
+            const fastExhSwitch = Boolean(su && su.alive && this.isUnitExhaustedForTurn(su));
+            this._scheduleAutoNextSquad(su.uid, fastExhSwitch ? 40 : 240, { afterMove: true });
           }
         }
         return;
@@ -14436,6 +14444,23 @@ export class GameLoop {
    */
   clearHoverOnCameraRotate() {
     const s = this.state;
+    const hadAnyHover = Boolean(
+      s?.hoverTile != null ||
+      this._lastHoverScreen != null ||
+      this.uiState?.hoverPath != null ||
+      this.uiState?.hommStepTrail != null ||
+      this.uiState?.hoverReachableMove ||
+      this.uiState?.hoverAttackRangeGrid != null ||
+      this.uiState?.hoverIncomingFireFan != null ||
+      this.uiState?.hoverOverwatchThreats != null ||
+      this.uiState?.hoverSwapTarget != null ||
+      this.uiState?.hoverSwapRefusal != null ||
+      this.uiState?.hoverBlockedTile != null ||
+      this.uiState?.hoverFireLine != null ||
+      this.uiState?.hoverWeaponPreview != null ||
+      this.uiState?.hoverRpgBreach != null ||
+      this.uiState?.hoveredEnemy != null
+    );
     if (s) {
       setHoverTile(s, null);
     }
@@ -14462,7 +14487,7 @@ export class GameLoop {
       this.uiState._cursorApPillDanger = false;
     }
     this.ui?.updateHoverWarning?.(0, 0, '');
-    if (this.renderer?.renderer3d) {
+    if (hadAnyHover && this.renderer?.renderer3d) {
       this.renderer.renderer3d._overlaySig = '';
     }
   }
@@ -14502,30 +14527,61 @@ export class GameLoop {
       }
     });
 
-    // Clear stale map hoverTile whenever pointer enters interactive HUD panels overlaying the canvas
+    // Stage 2.23m Node 2.4: Strict HUD Hover Shield — clear stale map hoverTile & hide #hover-warn-pill immediately
+    // whenever pointer is over ANY HUD element (`e.target !== canvas`, including `#hud6a-cam-dock`, roster, cards, buttons)!
+    const clearMapHoverForHud = () => {
+      this._pointerOverHudOverlay = true;
+      if (this.ui) this.ui._pointerOverHudOverlay = true;
+      if (this._hoverMoveRafId) {
+        cancelAnimationFrame(this._hoverMoveRafId);
+        this._hoverMoveRafId = 0;
+      }
+      this._pendingHoverPt = null;
+      this.ui?.updateHoverWarning?.(0, 0, '');
+      if (this.state && this.state.hoverTile) {
+        this._lastHoverKey = '';
+        setHoverTile(this.state, null);
+        this._updateHoverContext();
+        this.ui?.updateHud?.(this.state, this.uiState);
+      }
+    };
     if (typeof document !== 'undefined' && !this._hudOverlayHoverBound) {
       this._hudOverlayHoverBound = true;
-      const clearMapHoverForHud = () => {
-        this._pointerOverHudOverlay = true;
-        if (this.state && this.state.hoverTile) {
-          this._lastHoverKey = '';
-          setHoverTile(this.state, null);
-          this._updateHoverContext();
-          this.ui?.updateHoverWarning?.(0, 0, '');
-        }
-      };
-      for (const hudId of ['hud6a-bc', 'hud6a-br', 'hud6a-tr', 'hud6a-tc', 'hud6a-minimap']) {
+      for (const hudId of [
+        'hud6a-cam-dock', 'hud6a-top-bar', 'hud6a-minimap-box', 'hud6a-bottom-left',
+        'hud6a-bottom-actions', 'hud6a-squad-strip', 'hud6a-end-turn',
+        'hud6a-bc', 'hud6a-br', 'hud6a-tr', 'hud6a-tc', 'hud6a-minimap'
+      ]) {
         const el = document.getElementById(hudId);
         if (el) {
           el.addEventListener('pointerenter', clearMapHoverForHud);
+          el.addEventListener('pointermove', clearMapHoverForHud);
           el.addEventListener('mousemove', clearMapHoverForHud);
+          el.addEventListener('pointerdown', clearMapHoverForHud);
         }
       }
+      window.addEventListener('pointermove', (ev) => {
+        if (!this.inGame) return;
+        if (ev.target && ev.target !== canvas) {
+          clearMapHoverForHud();
+        }
+      }, { passive: true, capture: true });
+      window.addEventListener('mousemove', (ev) => {
+        if (!this.inGame) return;
+        if (ev.target && ev.target !== canvas) {
+          clearMapHoverForHud();
+        }
+      }, { passive: true, capture: true });
     }
 
     canvas.addEventListener('mousemove', (e) => {
       if (!this.state || !this.renderer) return;
+      if (e.target && e.target !== canvas) {
+        clearMapHoverForHud();
+        return;
+      }
       this._pointerOverHudOverlay = false;
+      if (this.ui) this.ui._pointerOverHudOverlay = false;
       if (dragging) {
         const dx = e.clientX - lastX;
         const dy = e.clientY - lastY;
@@ -14717,6 +14773,12 @@ export class GameLoop {
           }
         }
         e.preventDefault();
+        // Stage 2.23m Node 2.4: Clear hoverTile & hide #hover-warn-pill immediately during active wheel zoom or over HUD!
+        clearMapHoverForHud();
+        if (e.target === canvas) {
+          this._pointerOverHudOverlay = false;
+          if (this.ui) this.ui._pointerOverHudOverlay = false;
+        }
         // Stage 2.23e Node 1: Wheel ALWAYS scales strictly axially within active camera mode (Overview or SquadCam),
         // 100% independent of mouse cursor clientX/clientY and NEVER switching modes!
         const r3d = this.renderer?.renderer3d;

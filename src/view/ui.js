@@ -880,7 +880,7 @@ export class UIManager {
       hasDangerIcon: false,
       hasYellowTriangle: false
     });
-    const cleanText = text ? String(text).replace(/⚠/g, '').trim() : '';
+    const cleanText = (this._pointerOverHudOverlay || !text) ? '' : String(text).replace(/⚠/g, '').trim();
     if (this._isBlockedSpamToastText(cleanText)) {
       if (this._hoverPillLastSig !== 'hidden') {
         pill.classList.add('hidden');
