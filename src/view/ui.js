@@ -4087,8 +4087,7 @@ export class UIManager {
     const lang = state.lang || this.lang || 'ru';
     if (this._minimapLang !== lang) {
       this._minimapLang = lang;
-      const lblEl = this._el('hud6a-minimap-lbl');
-      if (lblEl) lblEl.textContent = t(lang, 'hud6a.minimap_label');
+      wrap.setAttribute('aria-label', t(lang, 'hud6a.minimap_label'));
       cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
     }
 

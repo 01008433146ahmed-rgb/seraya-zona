@@ -16283,10 +16283,9 @@ button, select {
   pointer-events: auto;
   background: rgba(13, 15, 19, 0.84);
   border: 1px solid var(--hud6a-line);
-  padding: 4px;
+  padding: 3px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
   opacity: 1;
   visibility: visible;
@@ -16296,20 +16295,6 @@ button, select {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
-}
-.hud6a-minimap-hdr {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 0 2px;
-}
-.hud6a-minimap-lbl {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  color: #9ba6b4;
-  line-height: 1;
 }
 .hud6a-minimap-cv {
   display: block;
