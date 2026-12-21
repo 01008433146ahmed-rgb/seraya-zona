@@ -5,9 +5,9 @@
 // with a valid IEEE-754 float64 EBML Duration element in the Segment Info header.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit } from '../core/state.js?v=223w';
-import { getUnitType, getScenarioById } from '../core/config.js?v=223w';
-import { t } from '../i18n.js?v=223w';
+import { getAliveUnits, getSelectedUnit } from '../core/state.js?v=223x';
+import { getUnitType, getScenarioById } from '../core/config.js?v=223x';
+import { t } from '../i18n.js?v=223x';
 
 const REC_WIDTH = 1280;
 const REC_HEIGHT = 720;

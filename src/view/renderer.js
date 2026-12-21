@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223w';
+} from '../core/config.js?v=223x';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223w';
+} from '../core/state.js?v=223x';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223w';
-import { CombatSystem } from '../core/combat.js?v=223w';
-import { t } from '../i18n.js?v=223w';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223w';
-import { hdAtlas } from './hdAssets.js?v=223w';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223w';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223w';
+} from '../core/map.js?v=223x';
+import { CombatSystem } from '../core/combat.js?v=223x';
+import { t } from '../i18n.js?v=223x';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223x';
+import { hdAtlas } from './hdAssets.js?v=223x';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223x';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223x';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223w';
-import { impactCutaway } from './impactCutaway.js?v=223w';
-import { soundEngine } from './sound.js?v=223w';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223w';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223w';
+} from './damageModel.js?v=223x';
+import { impactCutaway } from './impactCutaway.js?v=223x';
+import { soundEngine } from './sound.js?v=223x';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223x';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223x';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -6158,6 +6158,7 @@ export class Renderer {
     markerStats.postMoveZeroApRingFlashCount = this._postMoveZeroApRingFlashCount || 0;
     markerStats.ringSuppressedZeroApOrDone = false;
     markerStats.hpBarWidthRatioToIcon = 0;
+    markerStats.mapOverheadHpBarsDrawnCount = 0;
     markerStats.squadCamSelfUnitMarkerCount = 0;
     markerStats.squadCamNeighborAllyMarkersCount = 0;
     markerStats.squadCamAimFadedNeighborCount = 0;
@@ -6445,23 +6446,6 @@ export class Renderer {
             const visHpD = uiState?.visualHpOverrides?.get?.(u.uid);
             const holdPreImpactD = Boolean(visHpD && visHpD.holdPreImpact && Number.isFinite(visHpD.hp));
             const curHpD = clamp(holdPreImpactD ? visHpD.hp : (u.hp || 0), 0, maxHpD);
-            const hpFracD = clamp(curHpD / maxHpD, 0, 1);
-            const eBarW = 24;
-            const eBarX = Math.round(domSp.x - eBarW * 0.5);
-            const eBarY = Math.round(domSp.y + 15);
-            const eFillMax = eBarW - 2;
-            const curW = Math.round(eFillMax * hpFracD);
-            if (curHpD >= maxHpD) {
-              fullHpRatiosArr.push({
-                uid: u.uid,
-                typeId: u.typeId,
-                hp: curHpD,
-                maxHp: maxHpD,
-                curW,
-                eFillMax,
-                fillRatio: +(curW / Math.max(1, eFillMax)).toFixed(4)
-              });
-            }
             const isHovDom = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
             const hovAvailDom = (isHovDom && Array.isArray(uiState?.targetCallouts?.available))
               ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
@@ -6484,33 +6468,11 @@ export class Renderer {
                 }
               }
             }
-            ctx.save();
+            // Stage 2.23x: Overhead map HP bars and dark tracks removed — keep ONLY compact hover/AOE damage preview pill (-XX / УБИТ).
             if (previewDmgD > 0) {
+              ctx.save();
               const afterHpD = Math.max(0, curHpD - previewDmgD);
-              const afterFracD = clamp(afterHpD / maxHpD, 0, hpFracD);
               const isKillD = afterHpD <= 0;
-              const remW = Math.round(eFillMax * afterFracD);
-              const sliceW = Math.max(curW > 0 ? 2 : 0, curW - remW);
-              const pulseD = 0.64 + 0.36 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
-              ctx.fillStyle = '#0B1018';
-              ctx.fillRect(eBarX - 1, eBarY - 1, eBarW + 2, 7);
-              ctx.fillStyle = 'rgba(11, 16, 24, 0.98)';
-              ctx.fillRect(eBarX, eBarY, eBarW, 5);
-              if (remW > 0) {
-                ctx.fillStyle = '#dc2626';
-                ctx.fillRect(eBarX + 1, eBarY + 1, remW, 3);
-              }
-              if (sliceW > 0) {
-                ctx.save();
-                ctx.globalAlpha *= pulseD;
-                ctx.fillStyle = isKillD ? '#fde047' : '#fb923c';
-                ctx.fillRect(eBarX + 1 + remW, eBarY + 1, Math.min(eFillMax - remW, sliceW), 3);
-                ctx.restore();
-              }
-              if (remW > 0 && remW < curW) {
-                ctx.fillStyle = '#FFFFFF';
-                ctx.fillRect(eBarX + 1 + remW, eBarY + 1, 1, 3);
-              }
               const badgeTxtD = isKillD ? t(lang, 'badge.kia_short') : `-${previewDmgD}`;
               ctx.font = '800 9.5px system-ui, -apple-system, sans-serif';
               const twD = Math.ceil(ctx.measureText(badgeTxtD).width);
@@ -6535,17 +6497,8 @@ export class Renderer {
                   dmg: previewDmgD, lethal: isKillD, isSplash: true, isEpicenter: isEpicDom
                 });
               }
-            } else {
-              ctx.fillStyle = '#0B1018';
-              ctx.fillRect(eBarX - 1, eBarY - 1, eBarW + 2, 6);
-              ctx.fillStyle = 'rgba(11, 16, 24, 0.98)';
-              ctx.fillRect(eBarX, eBarY, eBarW, 4);
-              if (curW > 0) {
-                ctx.fillStyle = '#dc2626';
-                ctx.fillRect(eBarX + 1, eBarY + 1, curW, 2);
-              }
+              ctx.restore();
             }
-            ctx.restore();
           }
         }
         continue;
@@ -7241,12 +7194,11 @@ export class Renderer {
       const leftCandidates = [bx - 1];
       const rightCandidates = [bx + bw + 1];
       const topCandidates = [by - 1];
-      const bottomCandidates = [by + 7];
+      const bottomCandidates = [tagY + tagH + 1];
       if (!uiState.cinemaDemoActive) {
         leftCandidates.push(tagX);
         rightCandidates.push(tagX + tagW);
         topCandidates.push(tagY);
-        if (!isEnemy && !def?.staticObj && !compactDimAlly) bottomCandidates.push(by + 17);
       }
       for (let ci = 0; ci < laidOutChips.length; ci++) {
         const lc = laidOutChips[ci];
@@ -7305,9 +7257,9 @@ export class Renderer {
           c.translate(ox, oy);
           if (!isEnemy && allyBadgeAlpha < 0.99) c.globalAlpha = allyBadgeAlpha;
 
-          // Stage 2.13c Node 1: Honest HP bar (curHp / maxHp) ALWAYS shown on every visible enemy & ally
-          // so full-HP heavy tanks (e.g. 113/113 or 270/270) render 100% full width with zero artificial gap!
-          const show2dHpBar = true;
+          // Stage 2.23x: Overhead horizontal HP bars on 3D map unit badges are completely removed
+          // (HP bars remain strictly in the bottom HUD roster cards `#hud6a-squad-strip`).
+          const show2dHpBar = false;
 
           if (!uiState.cinemaDemoActive) {
             c.save();
@@ -7668,9 +7620,9 @@ export class Renderer {
               c.stroke();
               markerStats.garrisonCoverBadgesCount = (markerStats.garrisonCoverBadgesCount || 0) + 1;
             }
-            if (isEnemy && show2dHpBar) {
-              // Stage 2.13c Node 1 & Node 2: Honest curHp/maxHp bar + 3-zone high-contrast damage-slice preview (-XX / УБИТ)
-              // for BOTH direct target hover AND all visible enemies inside active AOE splash radius (0 fog leaks!).
+            if (isEnemy) {
+              // Keep pentagonal enemy shield bottom crimson chevron + compact hover/AOE damage preview pill (-XX / УБИТ),
+              // with ZERO horizontal HP bar or dark backing track underneath!
               const activePreImpactE = Boolean(visHpHold?.holdPreImpact || this.renderer3d?.hasActiveEnemyDirector?.());
               const maxHpE = Math.max(1, u.maxHp || u.hp || 100);
               const curHpE = clamp((activePreImpactE && Number.isFinite(visHpHold?.hp)) ? visHpHold.hp : (u.hp || 0), 0, maxHpE);
@@ -7724,62 +7676,10 @@ export class Renderer {
                 }
               }
 
-              const nowMsE = performance.now();
-              const dmgFlashE = uiState?.recentDamageFlashes?.get?.(u.uid);
-              const hasFlashE = Boolean(dmgFlashE && dmgFlashE.expiresAtMs > nowMsE && curHpE < dmgFlashE.hpBefore);
-              const eBarW = 24;
-              const eBarX = Math.round(sp.x - eBarW * 0.5);
-              const eFillMax = eBarW - 2;
-              const curW = Math.round(eFillMax * hpFrac);
-
-              if (curHpE >= maxHpE && !uiState.cinemaDemoActive) {
-                fullHpRatiosArr.push({
-                  uid: u.uid,
-                  typeId: u.typeId,
-                  hp: curHpE,
-                  maxHp: maxHpE,
-                  curW,
-                  eFillMax,
-                  fillRatio: +(curW / Math.max(1, eFillMax)).toFixed(4)
-                });
-              }
-
               if (previewDmgE > 0) {
                 const afterHpE = Math.max(0, curHpE - previewDmgE);
-                const afterRatio = clamp(afterHpE / maxHpE, 0, hpFrac);
                 const isKillSlice = afterHpE <= 0;
-                const remW = Math.round(eFillMax * afterRatio);
-                const sliceW = Math.max(curW > 0 ? 2 : 0, curW - remW);
-                const slicePulse = 0.64 + 0.36 * (0.5 + 0.5 * Math.sin(timeSec * 9.5));
                 c.save();
-                // Zone c (already lost HP curRatio..1.0): dark #0B1018 backing
-                c.fillStyle = '#0B1018';
-                c.fillRect(eBarX - 1, by - 1, eBarW + 2, 7);
-                c.fillStyle = 'rgba(11, 16, 24, 0.98)';
-                c.fillRect(eBarX, by, eBarW, 5);
-                // Zone a (remaining HP 0..afterRatio): solid faction red
-                if (remW > 0) {
-                  c.fillStyle = '#dc2626';
-                  c.fillRect(eBarX + 1, by + 1, remW, 3);
-                }
-                // Zone b (predicted damage slice afterRatio..curRatio): high-contrast pulsing amber/gold
-                if (sliceW > 0) {
-                  c.save();
-                  c.globalAlpha *= slicePulse;
-                  c.fillStyle = isKillSlice ? '#fde047' : '#fb923c';
-                  c.fillRect(eBarX + 1 + remW, by + 1, Math.min(eFillMax - remW, sliceW), 3);
-                  c.restore();
-                }
-                // Crisp 1px vertical separator tick at afterRatio boundary
-                if (remW > 0 && remW < curW) {
-                  c.fillStyle = '#FFFFFF';
-                  c.fillRect(eBarX + 1 + remW, by + 1, 1, 3);
-                }
-                if (isKillSlice) {
-                  c.strokeStyle = 'rgba(250, 204, 21, 0.95)';
-                  c.lineWidth = 1.0;
-                  c.strokeRect(eBarX + 0.5, by + 0.5, eBarW - 1, 4);
-                }
                 // Compact readable damage micro-badge ("-XX" or "УБИТ"/"KIA") on #0B1018 beside shield (0 overlap with icon)
                 const dmgBadgeTxt = isKillSlice ? t(lang, 'badge.kia_short') : `-${previewDmgE}`;
                 c.font = '800 9.5px system-ui, -apple-system, sans-serif';
@@ -7821,97 +7721,15 @@ export class Renderer {
                 if (isSplashPreviewHit) {
                   splashPreviewArr.push(sliceRec);
                 }
-              } else {
-                // Honest enemy HP bar docked under shield (100% full width on full-HP units!)
-                c.save();
-                c.fillStyle = '#0B1018';
-                c.fillRect(eBarX - 1, by - 1, eBarW + 2, 6);
-                c.fillStyle = 'rgba(11, 16, 24, 0.98)';
-                c.fillRect(eBarX, by, eBarW, 4);
-                if (curW > 0) {
-                  c.fillStyle = '#dc2626';
-                  c.fillRect(eBarX + 1, by + 1, curW, 2);
-                }
-                if (hasFlashE) {
-                  const befW = Math.round(eFillMax * (Math.min(maxHpE, dmgFlashE.hpBefore) / maxHpE));
-                  const lostW = Math.max(2, befW - curW);
-                  const slicePulse = 0.32 + 0.68 * (0.5 + 0.5 * Math.sin(timeSec * 10.0));
-                  c.globalAlpha *= slicePulse;
-                  c.fillStyle = '#fb923c';
-                  c.fillRect(eBarX + 1 + curW, by + 1, Math.min(eFillMax - curW, lostW), 2);
-                }
-                c.restore();
               }
             }
             c.restore();
           }
 
-          if (!isEnemy && show2dHpBar) {
-            c.save();
-            const activePreImpactP = Boolean(visHpHold?.holdPreImpact || this.renderer3d?.hasActiveEnemyDirector?.());
-            const maxHpP = Math.max(1, u.maxHp || 100);
-            const curHpP = clamp((activePreImpactP && Number.isFinite(visHpHold?.hp)) ? visHpHold.hp : (u.hp || 0), 0, maxHpP);
-            const hpFrac = clamp(curHpP / maxHpP, 0, 1);
-            // Stage 2.12v Node 3.1: HP bar strictly flush with icon plaque width (hpBarWidthRatioToIcon <= 1.00, zero overhanging whiskers!)
-            const iconPlaqueW = Math.round(tagW * allyBadgeScale);
-            const hpBarOuterW = Math.max(18, Math.min(28, iconPlaqueW));
-            const hpBarOuterX = Math.round(sp.x - hpBarOuterW * 0.5);
-            const hpFillMaxW = Math.max(2, hpBarOuterW - 2);
-            const hpW = Math.round(hpFillMaxW * hpFrac);
-            const nowMsP = performance.now();
-            const dmgFlashP = uiState?.recentDamageFlashes?.get?.(u.uid);
-            const hasFlashP = Boolean(dmgFlashP && dmgFlashP.expiresAtMs > nowMsP && curHpP < dmgFlashP.hpBefore);
-            // Stage 2.13b-fix Node 3: Dock HP bar flush against lower edge of allied tactical badge with crisp dark #0B1018 frame (0 yellow!)
-            c.fillStyle = '#0B1018';
-            c.fillRect(hpBarOuterX - 1, by - 1, hpBarOuterW + 2, 6);
-            c.fillStyle = 'rgba(11, 16, 24, 0.98)';
-            c.fillRect(hpBarOuterX, by, hpBarOuterW, 4);
-            c.strokeStyle = '#0B1018';
-            c.lineWidth = 1.0;
-            c.strokeRect(hpBarOuterX - 0.5, by - 0.5, hpBarOuterW + 1, 5);
-            if (hpW > 0) {
-              c.fillStyle = isAllyExhaustedOrDef ? '#94A3B8' : '#F8FAFC';
-              c.fillRect(hpBarOuterX + 1, by + 1, hpW, 2);
-            }
-            let flashLostPct = 0;
-            if (hasFlashP) {
-              const befFrac = clamp(dmgFlashP.hpBefore / maxHpP, 0, 1);
-              const befW = Math.round(hpFillMaxW * befFrac);
-              const lostW = Math.max(2, befW - hpW);
-              const slicePulse = 0.30 + 0.70 * (0.5 + 0.5 * Math.sin(timeSec * 10.5));
-              c.globalAlpha *= slicePulse;
-              c.fillStyle = '#EF4444';
-              c.fillRect(hpBarOuterX + 1 + hpW, by + 1, Math.min(hpFillMaxW - hpW, lostW), 2);
-              flashLostPct = Math.round(((Math.min(maxHpP, dmgFlashP.hpBefore) - curHpP) / maxHpP) * 100);
-            }
-            if (!uiState.cinemaDemoActive) {
-              markerStats.allyHpBarColor = '#F8FAFC';
-              markerStats.hpBarOuterWidthPx = hpBarOuterW;
-              markerStats.iconPlaqueWidthPx = iconPlaqueW;
-              const ratioNow = +(hpBarOuterW / Math.max(1, iconPlaqueW)).toFixed(3);
-              if (ratioNow > (markerStats.hpBarWidthRatioToIcon || 0)) {
-                markerStats.hpBarWidthRatioToIcon = ratioNow;
-              }
-              if (curHpP < maxHpP || hasFlashP) {
-                this._lastUnitHpBarAudit = {
-                  uid: u.uid,
-                  hp: curHpP,
-                  maxHp: maxHpP,
-                  fillPct: Math.round(hpFrac * 100),
-                  flashActive: hasFlashP,
-                  flashLostPct
-                };
-              }
-              if (isBakhmutGraphiteAlly) {
-                markerStats.allyRedHpBarsCount = (markerStats.allyRedHpBarsCount || 0) + 1;
-              }
-            }
-            // Stage 2.17b-fix Node 1.1: Downward amber chevron removed — active selection uses solely the white double ground ring.
-            if (isSel) {
-              markerStats.allyActiveDownChevron = false;
-            }
-            c.restore();
+          if (!isEnemy && isSel) {
+            markerStats.allyActiveDownChevron = false;
           }
+          void show2dHpBar;
 
           if (laidOutChips.length > 0 && !uiState.cinemaDemoActive) {
             c.save();

@@ -3,8 +3,8 @@
 // Zero external CDN dependencies, 100% safe localStorage + optional VK Play SDK Bridge.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getUnitType } from '../core/config.js?v=223w';
-import { getSafeLocalStorage, detectPlatformRuntime } from '../platform/vkplayBridge.js?v=223w';
+import { getUnitType } from '../core/config.js?v=223x';
+import { getSafeLocalStorage, detectPlatformRuntime } from '../platform/vkplayBridge.js?v=223x';
 
 export const VETERAN_ROSTER_KEY = 'gz_veteran_roster_v1';
 export const ACHIEVEMENTS_KEY = 'gz_achievements_v1';
