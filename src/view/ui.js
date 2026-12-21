@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js';
 import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
 import { isPassiveUntouchedEw } from '../core/units.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
@@ -6459,50 +6459,22 @@ export class UIManager {
         if (ucCost) ucCost.textContent = `${activeSlotObj.wChk.cost} ${apShort}`;
         if (ucAmmo) ucAmmo.textContent = activeSlotObj.wd.ammoText ?? ammoStr;
         const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
-        // Stage 2.19b Node 3.3: Replace crude stick-figure platform SVGs (`ew`, `fpv`, `fpv_fiber`, `mortar`, `tank_gun`, `autocannon`, `recon`)
-        // in the bottom-left unit card with crisp local CAD blueprint art (`assets/ui/blueprints/*.png`, 0 external CDN!).
-        const cadBlueprintMap = {
-          ew: 'assets/ui/blueprints/ew.png',
-          fpv: 'assets/ui/blueprints/uav_quad.png',
-          fpv_fiber: 'assets/ui/blueprints/uav_quad.png',
-          recon: 'assets/ui/blueprints/uav_wing.png',
-          mortar: 'assets/ui/blueprints/mor.png',
-          tank_gun: 'assets/ui/blueprints/tnk.png',
-          autocannon: 'assets/ui/blueprints/apc.png'
-        };
-        const cadUrl = cadBlueprintMap[ucSvgKey] || null;
-        const wpnColForCad = ucSvg?.parentElement || null;
-        let ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
-        if (!ucCadImg && wpnColForCad && ucSvg) {
-          ucCadImg = document.createElement('img');
-          ucCadImg.id = 'hud6a-uc-cad-img';
-          ucCadImg.className = 'hud6a-wc-cad-img hidden';
-          ucCadImg.alt = '';
-          ucCadImg.draggable = false;
-          ucCadImg.decoding = 'async';
-          wpnColForCad.insertBefore(ucCadImg, ucSvg.nextSibling);
-          this._ucCadImgEl = ucCadImg;
+        const normCadKey = normalizeWeaponCadKey(ucSvgKey);
+        const ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
+        if (ucCadImg) {
+          ucCadImg.classList.add('hidden');
+          ucCadImg.dataset.cadBlueprint = '0';
+          ucCadImg.removeAttribute('src');
         }
-        if (cadUrl && ucCadImg && ucSvg) {
-          ucSvg.classList.add('hidden');
-          ucCadImg.classList.remove('hidden');
-          ucCadImg.dataset.cadBlueprint = '1';
-          ucCadImg.dataset.cadKey = ucSvgKey;
-          if (this._lastHud6aUcCadUrl !== cadUrl) {
-            this._lastHud6aUcCadUrl = cadUrl;
-            ucCadImg.src = cadUrl;
-          }
-          this._lastHud6aUcSvgKey = '';
-        } else if (ucSvg) {
+        if (ucSvg) {
           ucSvg.classList.remove('hidden');
-          if (ucCadImg) {
-            ucCadImg.classList.add('hidden');
-            ucCadImg.dataset.cadBlueprint = '0';
-          }
-          if (this._lastHud6aUcSvgKey !== ucSvgKey) {
-            this._lastHud6aUcSvgKey = ucSvgKey;
-            ucSvg.setAttribute('viewBox', '0 0 120 34');
-            ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
+          ucSvg.dataset.cadGrid = '1';
+          ucSvg.dataset.cadWeapon = normCadKey;
+          if (this._lastHud6aUcSvgKey !== normCadKey) {
+            this._lastHud6aUcSvgKey = normCadKey;
+            ucSvg.setAttribute('viewBox', '0 0 220 56');
+            ucSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+            ucSvg.innerHTML = getWeaponCadBlueprintSvg(normCadKey);
           }
         }
         // Stage 2.16b Node 3.3: Place compact dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg`

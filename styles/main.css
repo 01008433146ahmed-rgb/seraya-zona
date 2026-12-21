@@ -18861,3 +18861,34 @@ button, select {
   transform: none;
   pointer-events: none;
 }
+
+/* ═══ Stage 2.24b-wpn (?v=224d): Detailed CAD Weapon & Munition Blueprint Window inside #hud6a-unit-card ═══ */
+#hud-6a .hud6a-uc-svg {
+  width: 100%;
+  max-width: 196px;
+  height: 48px;
+  display: block;
+  border-radius: 2px;
+  background-color: #121518;
+  flex-shrink: 1;
+}
+#hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
+  width: 100%;
+  max-width: 196px;
+  height: 32px;
+}
+#hud-6a .hud6a-wc-cad-img {
+  display: none !important;
+}
+@media (max-width: 1440px) {
+  #hud-6a .hud6a-uc-svg {
+    width: 100%;
+    max-width: 138px;
+    height: 35px;
+  }
+  #hud-6a .hud6a-uc-wpn-col.has-status-chip .hud6a-uc-svg {
+    width: 100%;
+    max-width: 138px;
+    height: 22px;
+  }
+}
