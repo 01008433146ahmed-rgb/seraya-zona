@@ -2597,15 +2597,9 @@ export class Renderer3D {
   getUnitVisualWorldPos(state, unit, out = null) {
     const res = out || [0, 0, 0, 0, 0];
     if (!unit) return res;
-    // Stage 2.23f Node 1.3 + Stage 2.23f-fix (2.23u/2.23f): Hide 2D overhead shield/badge of rear-corridor vehicles hidden in SquadCam;
-    // for `hq_bunker`, only cull visual position when fully dissolved (`hqAlpha <= 0.02`), while renderer.js smoothly fades `[Ш]` via getHqBadgeAlpha().
-    if (!out && unit.typeId === 'hq_bunker' && this._hqAlphaMap?.has?.(unit.uid)) {
-      if (this._hqAlphaMap.get(unit.uid) <= 0.02) {
-        res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
-        return res;
-      }
-    }
-    if (!out && this._squadCam && this._squadCam.phase !== 'exiting') {
+    // Stage 2.23f Node 1.3 + Stage 2.23x (223u): Hide 2D overhead shield/badge ONLY of rear-corridor vehicles hidden in SquadCam;
+    // `hq_bunker` is 100% static and opaque on every frame — NEVER cull its visual position or `[Ш]` badge!
+    if (!out && unit.typeId !== 'hq_bunker' && this._squadCam && this._squadCam.phase !== 'exiting') {
       const fadeA = this._squadVehAlphaMap?.has?.(unit.uid) ? this._squadVehAlphaMap.get(unit.uid) : 1.0;
       if (fadeA < 0.65 || (this._squadHiddenRearUnitIds?.size > 0 && this._squadHiddenRearUnitIds.has(unit.uid))) {
         res[0] = 1e6; res[1] = -1e6; res[2] = 1e6; res[3] = 1e6; res[4] = 1e6;
@@ -11636,27 +11630,18 @@ export class Renderer3D {
   }
 
   /**
-   * Smooth 2D `[Ш]` badge opacity for `hq_bunker` (`smoothstep(0.15, 0.55, currentHqAlpha)`),
-   * preventing any abrupt 1-frame blink on SquadCam entry/exit.
+   * Stage 2.23x (223u): `hq_bunker` and its `[Ш]` badge are 100% static and opaque on every frame.
    */
-  getHqBadgeAlpha(uid) {
-    if (uid == null || !this._hqAlphaMap || !this._hqAlphaMap.has(uid)) return 1.0;
-    const a = this._hqAlphaMap.get(uid);
-    const t = clamp((a - 0.15) / 0.40, 0.0, 1.0);
-    return t * t * (3.0 - 2.0 * t);
+  getHqBadgeAlpha(_uid) {
+    return 1.0;
   }
 
   /**
-   * Stage 2.23f (223t): Strictly local, geometry-driven smooth 2-pass HQ bunker dissolution solver (`hqAlpha in [0.0 .. 1.0]`):
-   * - ZERO global SquadCam / exit / zoom-distance alpha resets.
-   * - Compact world `HQ_AABB` strictly around the 3D bunker (2.48 x 2.44 x 2.38 m) and inset `HQ_OCCLUDE_AABB` (-0.18 m sides).
-   * - `alphaLens`: `dEye = distPointToAABB3D(eye, HQ_AABB)` -> `dEye < 1.55 m ? smoothstep(0.45, 1.55, dEye) : 1.0`.
-   * - `alphaRay`: STRICTLY finite 3D segment `P(t) = eye + t * (unitAim - eye)` for `t in [0.08, 0.90]` vs `HQ_OCCLUDE_AABB`
-   *   (`dSeg >= 0.45 m -> 1.0`, else smoothstep from floor `0.0` in SquadCam/near, `0.22` in close Overview `< 17.0 m`, `1.0` at `>= 18.5 m`).
-   * - Symmetric exponential smoothing `1 - exp(-dt * 10.0)` in BOTH directions (zero 1-frame jumps).
+   * Stage 2.23x (223u): All `hq_bunker` fade/dissolution/cutaway mechanics removed — HQ bunker is 100% static & opaque (`uAlpha = 1.0`)
+   * with constant `0x02` (`UNIT_OCCLUDER`) stencil write in Overview, SquadCam, and all transitions.
    */
-  _updateHqBunkerAlpha(state, uiState, isSquadCamCutActive, effDtMs) {
-    if (!this._hqAlphaMap) this._hqAlphaMap = new Map();
+  _updateHqBunkerAlpha(_state, _uiState, _isSquadCamCutActive, _effDtMs) {
+    if (this._hqAlphaMap && this._hqAlphaMap.size > 0) this._hqAlphaMap.clear();
     if (!this._hqFadeTelemetry) {
       this._hqFadeTelemetry = {
         currentHqAlpha: 1.0,
@@ -11667,184 +11652,12 @@ export class Renderer3D {
         eyeDistToHqAabbM: 99.0,
         rayDistToHqAabbM: 99.0
       };
-    }
-    const tel = this._hqFadeTelemetry;
-    const units = state?.units;
-    if (!Array.isArray(units) || uiState?.isPanorama || uiState?.cinemaDemoActive) {
-      if (this._hqAlphaMap.size > 0) this._hqAlphaMap.clear();
-      tel.currentHqAlpha = 1.0;
-      tel.targetHqAlpha = 1.0;
-      return;
-    }
-    const S = TILE_WORLD_SIZE;
-    const dtS = clamp((Number(effDtMs) || 16) * 0.001, 0.001, 0.033);
-    const blendK = 1.0 - Math.exp(-dtS * 10.0);
-    const smooth01 = (e0, e1, val) => {
-      const t = clamp((val - e0) / Math.max(1e-5, e1 - e0), 0, 1);
-      return t * t * (3 - 2 * t);
-    };
-    const isSqActiveNow = Boolean(this.isSquadCamActive());
-    const sc = this._squadCam && this._squadCam.phase !== 'off' ? this._squadCam : null;
-    let activeUnit = null;
-    if (sc && sc.unitId != null) {
-      for (let ui = 0; ui < units.length; ui++) {
-        const cand = units[ui];
-        if (cand && cand.alive && cand.uid === sc.unitId) {
-          activeUnit = cand;
-          break;
-        }
-      }
-    }
-    if (!activeUnit) {
-      activeUnit = getSelectedUnit(state);
-    }
-    const eyeArr = this.camera?.eyePos;
-    const ex = Number.isFinite(eyeArr?.[0]) ? eyeArr[0] : (Number.isFinite(sc?.curEyeX) ? sc.curEyeX : 0);
-    const ey = Number.isFinite(eyeArr?.[1]) ? eyeArr[1] : (Number.isFinite(sc?.curEyeY) ? sc.curEyeY : 12);
-    const ez = Number.isFinite(eyeArr?.[2]) ? eyeArr[2] : (Number.isFinite(sc?.curEyeZ) ? sc.curEyeZ : 0);
-    const camDist = Number(this.camera?.distance || this.camera?.goalDistance || 22.4);
-
-    // Exact 3D slab test + dense finite-segment distance to AABB (`t in [0.08, 0.90]`, zero GC)
-    const distFiniteSegToAabb = (ax0, ay0, az0, bx0, by0, bz0, mnX, mnY, mnZ, mxX, mxY, mxZ) => {
-      const dx = bx0 - ax0;
-      const dy = by0 - ay0;
-      const dz = bz0 - az0;
-      // Analytical slab intersection check on [0, 1]
-      let tMin = 0.0;
-      let tMax = 1.0;
-      if (Math.abs(dx) < 1e-7) {
-        if (ax0 < mnX || ax0 > mxX) tMax = -1.0;
-      } else {
-        const inv = 1.0 / dx;
-        let t1 = (mnX - ax0) * inv;
-        let t2 = (mxX - ax0) * inv;
-        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-        if (t1 > tMin) tMin = t1;
-        if (t2 < tMax) tMax = t2;
-      }
-      if (tMin <= tMax) {
-        if (Math.abs(dy) < 1e-7) {
-          if (ay0 < mnY || ay0 > mxY) tMax = -1.0;
-        } else {
-          const inv = 1.0 / dy;
-          let t1 = (mnY - ay0) * inv;
-          let t2 = (mxY - ay0) * inv;
-          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-          if (t1 > tMin) tMin = t1;
-          if (t2 < tMax) tMax = t2;
-        }
-      }
-      if (tMin <= tMax) {
-        if (Math.abs(dz) < 1e-7) {
-          if (az0 < mnZ || az0 > mxZ) tMax = -1.0;
-        } else {
-          const inv = 1.0 / dz;
-          let t1 = (mnZ - az0) * inv;
-          let t2 = (mxZ - az0) * inv;
-          if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
-          if (t1 > tMin) tMin = t1;
-          if (t2 < tMax) tMax = t2;
-        }
-      }
-      if (tMin <= tMax && tMax >= 0.0 && tMin <= 1.0) return 0.0;
-      let best = 999.0;
-      const N = 24;
-      for (let s = 0; s <= N; s++) {
-        const u = s / N;
-        const px = ax0 + dx * u;
-        const py = ay0 + dy * u;
-        const pz = az0 + dz * u;
-        const ox = Math.max(0.0, mnX - px, px - mxX);
-        const oy = Math.max(0.0, mnY - py, py - mxY);
-        const oz = Math.max(0.0, mnZ - pz, pz - mxZ);
-        const d = Math.hypot(ox, oy, oz);
-        if (d < best) best = d;
-      }
-      return best;
-    };
-
-    for (let i = 0; i < units.length; i++) {
-      const hu = units[i];
-      if (!hu || !hu.alive || hu.typeId !== 'hq_bunker') continue;
-      const hCx = (hu.x + 0.5) * S;
-      const hCz = (hu.y + 0.5) * S;
-      const hGy = (getElevation(state, hu.x, hu.y) || 0) * ELEV_WORLD_STEP;
-      // Compact world HQ_AABB strictly enclosing the 3D bunker sandbags + roof tarp (2.12 x 2.08 x 2.38 m)
-      const minX = hCx - 1.06, maxX = hCx + 1.06;
-      const minZ = hCz - 1.04, maxZ = hCz + 1.04;
-      const minY = hGy, maxY = hGy + 2.38;
-      // Inner occlusion box HQ_OCCLUDE_AABB inset by 0.18 m on sides
-      const occMinX = minX + 0.18, occMaxX = maxX - 0.18;
-      const occMinZ = minZ + 0.18, occMaxZ = maxZ - 0.18;
-
-      // (a) Lens proximity to HQ_AABB: fade ONLY if eye actually approaches sandbags (< 0.68 m, clear of adjacent street lanes!)
-      const dxE = Math.max(0.0, minX - ex, ex - maxX);
-      const dyE = Math.max(0.0, minY - ey, ey - maxY);
-      const dzE = Math.max(0.0, minZ - ez, ez - maxZ);
-      const distEyeBox = Math.hypot(dxE, dyE, dzE);
-      const alphaLens = distEyeBox < 0.68 ? smooth01(0.15, 0.68, distEyeBox) : 1.0;
-
-      // (b) Physical occlusion of selected unit along strictly finite segment t in [0.08, 0.90]
-      let alphaRay = 1.0;
-      let minRayBox = 99.0;
-      if (activeUnit && activeUnit.alive && activeUnit.uid !== hu.uid) {
-        const uPos = this.getUnitVisualWorldPos(state, activeUnit, this._scratchOvMarchVis || (this._scratchOvMarchVis = [0, 0, 0, 0, 0]));
-        const ux = Number.isFinite(uPos[0]) && uPos[0] < 1e5 ? uPos[0] : ((activeUnit.x + 0.5) * S);
-        const uy = (Number.isFinite(uPos[1]) && uPos[1] > -1e4 ? uPos[1] : hGy) + 0.85;
-        const uz = Number.isFinite(uPos[2]) && uPos[2] < 1e5 ? uPos[2] : ((activeUnit.y + 0.5) * S);
-        const rdx = ux - ex;
-        const rdy = uy - ey;
-        const rdz = uz - ez;
-        const p0x = ex + rdx * 0.08, p0y = ey + rdy * 0.08, p0z = ez + rdz * 0.08;
-        const p1x = ex + rdx * 0.90, p1y = ey + rdy * 0.90, p1z = ez + rdz * 0.90;
-        minRayBox = distFiniteSegToAabb(p0x, p0y, p0z, p1x, p1y, p1z, occMinX, minY, occMinZ, occMaxX, maxY, occMaxZ);
-        if (minRayBox < 0.45) {
-          let minFloor = 1.0;
-          if (isSqActiveNow || distEyeBox < 6.0) {
-            minFloor = 0.0;
-          } else if (camDist < 18.5) {
-            const zoomW = 1.0 - smooth01(17.0, 18.5, camDist);
-            minFloor = lerp(1.0, 0.22, zoomW);
-          }
-          alphaRay = lerp(minFloor, 1.0, smooth01(0.0, 0.45, minRayBox));
-        }
-      }
-
-      const targetA = clamp(Math.min(alphaLens, alphaRay), 0.0, 1.0);
-
-      const prevA = this._hqAlphaMap.has(hu.uid) ? this._hqAlphaMap.get(hu.uid) : 1.0;
-      const diffA = targetA - prevA;
-      let curA;
-      if (Math.abs(diffA) < 0.004) {
-        curA = targetA;
-      } else {
-        const rawStep = diffA * blendK;
-        const stepDelta = clamp(rawStep, -0.15, 0.15);
-        curA = clamp(prevA + stepDelta, 0.0, 1.0);
-        if (Math.abs(targetA - curA) < 0.004) curA = targetA;
-      }
-      const jumpNow = Math.abs(curA - prevA);
-      if (jumpNow > tel.maxSingleFrameHqAlphaJump) {
-        tel.maxSingleFrameHqAlphaJump = +jumpNow.toFixed(4);
-      }
-      if (curA < tel.minHqAlphaObserved) {
-        tel.minHqAlphaObserved = +curA.toFixed(4);
-      }
-      if (isSqActiveNow && curA > 0.02) {
-        const sbDx = Math.max(0.0, (hCx - 1.05) - ex, ex - (hCx + 1.05));
-        const sbDy = Math.max(0.0, hGy - ey, ey - (hGy + 1.92));
-        const sbDz = Math.max(0.0, (hCz - 1.02) - ez, ez - (hCz + 1.02));
-        if (Math.hypot(sbDx, sbDy, sbDz) < 0.28) {
-          tel.hqSandbagClipFramesCount++;
-        }
-      }
-      this._hqAlphaMap.set(hu.uid, curA);
-      if (hu.team === 'player') {
-        tel.currentHqAlpha = +curA.toFixed(4);
-        tel.targetHqAlpha = +targetA.toFixed(4);
-        tel.eyeDistToHqAabbM = +distEyeBox.toFixed(3);
-        tel.rayDistToHqAabbM = +minRayBox.toFixed(3);
-      }
+    } else {
+      this._hqFadeTelemetry.currentHqAlpha = 1.0;
+      this._hqFadeTelemetry.targetHqAlpha = 1.0;
+      this._hqFadeTelemetry.minHqAlphaObserved = 1.0;
+      this._hqFadeTelemetry.maxSingleFrameHqAlphaJump = 0.0;
+      this._hqFadeTelemetry.hqSandbagClipFramesCount = 0;
     }
   }
 
@@ -28090,7 +27903,7 @@ export class Renderer3D {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const isHqBunkerUnit = u.typeId === 'hq_bunker';
       const sqVehAlphaNow = isHqBunkerUnit
-        ? (this._hqAlphaMap?.has?.(u.uid) ? this._hqAlphaMap.get(u.uid) : 1.0)
+        ? 1.0
         : ((this._squadCam && this._squadCam.phase !== 'exiting' && this._squadVehAlphaMap?.has?.(u.uid))
           ? this._squadVehAlphaMap.get(u.uid)
           : 1.0);
@@ -29149,7 +28962,7 @@ export class Renderer3D {
       }
 
       // Frustum sphere culling!
-      if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.8)) continue;
+      if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, isHqBunkerUnit ? 3.8 : 2.8)) continue;
 
       // Garrisoned infantry/crew inside building/ruins:
       // - Intact building: rooftop parapet + 2nd/3rd floor window garrison soldiers + visible 3D squad figures in windows!

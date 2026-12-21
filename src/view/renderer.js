@@ -6973,7 +6973,7 @@ export class Renderer {
         const sqVisAlpha = isSelfSq
           ? 0
           : isHqUnit
-            ? (this.renderer3d?.getHqBadgeAlpha?.(u.uid) ?? 1.0)
+            ? 1.0
             : ((!def?.staticObj && this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256)
               ? this._sqCamAllyAlphaArr[u.uid]
               : 0);
@@ -7029,7 +7029,6 @@ export class Renderer {
       const sqCamAllyCachedAlpha = (isSquadCamNow && !uiState.cinemaDemoActive && !isEnemy && !isSel && !isHoveredUnit)
         ? ((this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256) ? this._sqCamAllyAlphaArr[u.uid] : 0.20)
         : null;
-      const hqBadgeFadeMul = isHqUnit ? (this.renderer3d?.getHqBadgeAlpha?.(u.uid) ?? 1.0) : 1.0;
       const allyBadgeAlpha = (isSquadCamNeighborMicro
         ? squadCamNeighborAlpha
         : (sqCamAllyCachedAlpha !== null
@@ -7038,7 +7037,7 @@ export class Renderer {
             ? ((isSel || isHoveredUnit || isHqUnit || isAllyReadyAp) ? 1.0 : 0.66)
             : ((isSel || isHoveredUnit || isHqUnit)
               ? 1.0
-              : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))))) * squadCamAllyFogAlpha * (isSquadCamNeighborMicro ? 1.0 : hqBadgeFadeMul);
+              : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))))) * squadCamAllyFogAlpha;
       const allyBadgeScale = isSquadCamNeighborMicro
         ? 0.78
         : (sqCamAllyCachedAlpha !== null
