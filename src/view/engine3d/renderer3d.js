@@ -37,7 +37,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -51,7 +51,7 @@ import {
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
 } from './terrain3dMeshes.js';
-import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js';
+import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js';
 import { PreBattleFlyover } from '../preBattleFlyover.js';
 import { soundEngine } from '../sound.js';
 import {
@@ -6057,7 +6057,7 @@ export class Renderer3D {
     const isInfantryCut = Boolean(
       u &&
       !this._isUavSquadCamUnit(u) &&
-      (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor')
+      (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber')
     );
     const smoothstep01 = (e0, e1, val) => {
       const t = clamp((val - e0) / Math.max(1e-5, e1 - e0), 0, 1);
@@ -6467,10 +6467,12 @@ export class Renderer3D {
   _isUavSquadCamUnit(u) {
     if (!u) return false;
     const tid = u.typeId;
+    // Stage 2.23s Node 2: Ground FPV & Fiber-FPV operator crews (`fpv`, `fpv_fiber`) use street-level 360° SquadCam orbit!
+    if (tid === 'fpv' || tid === 'fpv_fiber') {
+      return false;
+    }
     if (
       tid === 'uav' ||
-      tid === 'fpv' ||
-      tid === 'fpv_fiber' ||
       tid === 'rec' ||
       tid === 'opt' ||
       tid === 'bmb' ||
@@ -6482,10 +6484,8 @@ export class Renderer3D {
     const def = UNIT_TYPES[tid];
     return Boolean(
       def &&
-      (def.category === 'drone' ||
-        def.chassis === 'air_low' ||
-        def.chassis === 'air_high' ||
-        def.chassis === 'uav_crew')
+      (def.chassis === 'air_low' ||
+        def.chassis === 'air_high')
     );
   }
 
@@ -6621,7 +6621,8 @@ export class Renderer3D {
     const isHeavyArmor = !isUavClass && (u.typeId === 'tnk' || u.typeId === 'mrl' || u.typeId === 'art' || u.typeId === 'aa');
     const isLightArmor = !isUavClass && !isHeavyArmor && (def?.chassis === 'tracked' || def?.chassis === 'wheeled');
     const isArmor = isHeavyArmor || isLightArmor;
-    const isInfantryClass = !isUavClass && (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor');
+    const isUavGroundCrew = !isUavClass && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber');
+    const isInfantryClass = !isUavClass && (isUavGroundCrew || u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'atg' || u.typeId === 'eng' || u.typeId === 'snp' || u.typeId === 'mor');
     const anchor = this._scratchSquadUp; // temporary reuse only inside this helper
     this._getSquadCamUnitWorldPos(state, u, anchor);
     const ux = anchor[0];
@@ -6772,11 +6773,12 @@ export class Renderer3D {
     const S_MAP = TILE_WORLD_SIZE;
     // Stage 2.19g Node 3: Allow SquadCam eye pullback up to -1.65m beyond map perimeter on bakhmut
     // (backed by dark outer-city surround blocks) so units on border/corner tiles (0,0)..(w-1,h-1) stay framed above roster!
-    const hasPo2Fence = state?.scenarioId === 'bakhmut';
-    const mapMinX = hasPo2Fence ? -1.65 : -1.45;
-    const mapMaxX = (state.width || 14) * S_MAP + (hasPo2Fence ? 1.65 : 1.45);
-    const mapMinZ = hasPo2Fence ? -1.65 : -1.45;
-    const mapMaxZ = (state.height || 12) * S_MAP + (hasPo2Fence ? 1.65 : 1.45);
+    const hasPo2Fence = state?.scenarioId === 'bakhmut' && !isUavGroundCrew;
+    const uavOuterPad = 8.0;
+    const mapMinX = isUavGroundCrew ? -uavOuterPad : (hasPo2Fence ? -1.65 : -1.45);
+    const mapMaxX = (state.width || 14) * S_MAP + (isUavGroundCrew ? uavOuterPad : (hasPo2Fence ? 1.65 : 1.45));
+    const mapMinZ = isUavGroundCrew ? -uavOuterPad : (hasPo2Fence ? -1.65 : -1.45);
+    const mapMaxZ = (state.height || 12) * S_MAP + (isUavGroundCrew ? uavOuterPad : (hasPo2Fence ? 1.65 : 1.45));
 
     const bListCor = Array.isArray(this._buildings) ? this._buildings : [];
     const gWCor = state.width || 18;
@@ -6932,11 +6934,13 @@ export class Renderer3D {
 
     const openDefaultBack = isArmor
       ? ((isHeavyArmor ? 4.55 : 4.35) + zoomOff * 1.65)
-      : (isMortarCrew && !isPolygonMap
-        ? (3.10 + zoomOff * 1.40)
-        : (isInfantryClass
-          ? ((isPolygonMap ? 3.52 : 3.68) + zoomOff * 1.60)
-          : (3.55 + zoomOff * 1.50)));
+      : (isUavGroundCrew
+        ? (3.62 + zoomOff * 1.10)
+        : (isMortarCrew && !isPolygonMap
+          ? (3.10 + zoomOff * 1.40)
+          : (isInfantryClass
+            ? ((isPolygonMap ? 3.52 : 3.68) + zoomOff * 1.60)
+            : (3.55 + zoomOff * 1.50))));
     // Stage 2.21 Node 3.1: NEVER shorten backDist by rear building collision (rear buildings within 2.70m are full-culled!)
     // so ALL 4 live soldiers remain completely inside frame above the bottom HUD across all 360 deg angles!
     // Stage 2.23m Node 3.1 & 3.2: Pure rigid circular orbit of constant height & radius around `(ux, uz)`!
@@ -6949,13 +6953,15 @@ export class Renderer3D {
     const pullT = 0;
     const shoulderRight = 0.0;
 
-    const squadMinEyeY = groundTy + (isArmor ? 2.18 : 1.58);
-    const squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isInfantryClass ? 2.42 : 2.52));
+    const squadMinEyeY = groundTy + (isArmor ? 2.18 : (isUavGroundCrew ? 1.88 : 1.58));
+    const squadMaxEyeY = groundTy + (isArmor ? 2.86 : (isUavGroundCrew ? 2.08 : (isInfantryClass ? 2.42 : 2.52)));
     const baseCamHeight = isArmor
       ? ((isHeavyArmor ? 2.52 : 2.42) + zoomOff * 0.20)
-      : (isInfantryClass
-        ? ((isGarrisonTile ? 1.98 : 1.94) + zoomOff * (isPolygonMap ? 0.06 : 0.18) + pitchCamBoost)
-        : (2.06 + zoomOff * 0.22));
+      : (isUavGroundCrew
+        ? (1.98 + zoomOff * 0.08)
+        : (isInfantryClass
+          ? ((isGarrisonTile ? 1.98 : 1.94) + zoomOff * (isPolygonMap ? 0.06 : 0.18) + pitchCamBoost)
+          : (2.06 + zoomOff * 0.22)));
     const wantEyeY = baseRefY + baseCamHeight;
     let finalEyeY = clamp(wantEyeY, squadMinEyeY, squadMaxEyeY);
     if (this._squadCam) this._squadCam._smoothRearLift = 0;
@@ -7032,11 +7038,11 @@ export class Renderer3D {
     outEye[2] = clampedWantZ;
 
     // Pure collinear forward lookAt along `(fwdX, fwdZ)` through `(ux, uz)` -> exact `xNorm = 0.5000` on all 360° angles!
-    const baseLookFwd = isInfantryClass ? 2.15 : (isArmor ? 3.85 : 3.45);
-    const lookFwd = hasPo2Fence && mapFrac < 0.95 && isInfantryClass
+    const baseLookFwd = isUavGroundCrew ? 0.42 : (isInfantryClass ? 2.15 : (isArmor ? 3.85 : 3.45));
+    const lookFwd = hasPo2Fence && mapFrac < 0.95 && isInfantryClass && !isUavGroundCrew
       ? Math.max(1.15, baseLookFwd * Math.max(0.76, mapFrac))
       : baseLookFwd;
-    const lookH = isArmor ? 0.96 : (isInfantryClass ? 0.50 : 0.96);
+    const lookH = isUavGroundCrew ? 0.85 : (isArmor ? 0.96 : (isInfantryClass ? 0.50 : 0.96));
     const lookX = isArmor
       ? (clampedWantX + fwdX * (backDist * mapFrac + lookFwd))
       : (ux + fwdX * lookFwd);
@@ -9572,7 +9578,8 @@ export class Renderer3D {
         });
     const snappedInitYaw = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5][initCardIdx];
     const isInitDefending = Boolean(u.entrenched || this._unitActionAnims?.get?.(u.uid)?.kind === 'defend');
-    if (!isInitDefending) {
+    const isStationedUavCrewInit = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
+    if (!isInitDefending && !isStationedUavCrewInit) {
       const curBodyInit = this._unitSquadBodyYaw.has(u.uid) ? this._unitSquadBodyYaw.get(u.uid) : null;
       const bodyInitWall = !Number.isFinite(curBodyInit) || this._isSquadCamYawFacingDeadWall(state, u, curBodyInit);
       if (initCardIdx !== rawInitCardIdx || bodyInitWall) {
@@ -9792,7 +9799,10 @@ export class Renderer3D {
     }
     if (activeU) {
       const activeDefOrb = UNIT_TYPES[activeU.typeId];
-      const isVehicleOrb = Boolean(activeDefOrb && (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled'));
+      const isVehicleOrb = Boolean(
+        activeDefOrb &&
+        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber')
+      );
       const isDefending = Boolean(
         activeU.entrenched ||
         this._unitActionAnims?.get?.(activeU.uid)?.kind === 'defend'
@@ -9838,7 +9848,10 @@ export class Renderer3D {
     sc.orbitSector = sc.cardinalIdx;
     if (activeU) {
       const activeDefOrb = UNIT_TYPES[activeU.typeId];
-      const isVehicleOrb = Boolean(activeDefOrb && (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled'));
+      const isVehicleOrb = Boolean(
+        activeDefOrb &&
+        (activeDefOrb.chassis === 'tracked' || activeDefOrb.chassis === 'wheeled' || activeU.typeId === 'fpv' || activeU.typeId === 'fpv_fiber')
+      );
       const isDefending = Boolean(
         activeU.entrenched ||
         this._unitActionAnims?.get?.(activeU.uid)?.kind === 'defend'
@@ -10869,19 +10882,20 @@ export class Renderer3D {
       !isUavSquadNow &&
       (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDefUpd?.chassis === 'tracked' || uDefUpd?.chassis === 'wheeled')
     );
+    const isUavGroundCrewNow = Boolean(!isUavSquadNow && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
     const isInfUnitNow = Boolean(!isUavSquadNow && !isArmorUnitNow);
     const groundYNow = this.sampleWalkableTileGroundY(state, u.x, u.y);
-    // Stage 2.18b Node 1.2:
-    // - Infantry strictly locked to [groundY + 1.58 .. groundY + 2.48] (subset of [1.55, 2.60])
+    // Stage 2.18b Node 1.2 + Stage 2.23s Node 2:
+    // - Infantry strictly locked to [groundY + 1.58 .. groundY + 2.48] (ground FPV crews locked to [groundY + 1.88 .. groundY + 2.08])
     // - Armor commander panorama strictly locked to [groundY + 2.18 .. groundY + 2.86] (subset of [2.10, 2.95])
-    // - UAV elevated recon optics locked to [groundY + 9.2 .. groundY + 12.2]
+    // - Airborne UAV elevated recon optics locked to [groundY + 9.2 .. groundY + 12.2]
     const hardMaxEyeY = isUavSquadNow
       ? (groundYNow + 12.2)
-      : (groundYNow + (isArmorUnitNow ? 2.86 : (isSquadInsideBldg ? 2.15 : 2.48)));
+      : (groundYNow + (isArmorUnitNow ? 2.86 : (isUavGroundCrewNow ? 2.08 : (isSquadInsideBldg ? 2.15 : 2.48))));
     const hardMinEyeY = isUavSquadNow
       ? (groundYNow + 9.2)
-      : (groundYNow + (isArmorUnitNow ? 2.16 : 1.58));
-    const hasPo2FenceUpd = Boolean(!isUavSquadNow && state?.scenarioId === 'bakhmut');
+      : (groundYNow + (isArmorUnitNow ? 2.16 : (isUavGroundCrewNow ? 1.88 : 1.58)));
+    const hasPo2FenceUpd = Boolean(!isUavSquadNow && !isUavGroundCrewNow && state?.scenarioId === 'bakhmut');
     const fenceMinX = hasPo2FenceUpd ? -1.65 : -1.45;
     const fenceMaxX = (state.width || 14) * TILE_WORLD_SIZE + (hasPo2FenceUpd ? 1.65 : 1.45);
     const fenceMinZ = hasPo2FenceUpd ? -1.65 : -1.45;
@@ -27594,8 +27608,16 @@ export class Renderer3D {
     if (this._fx3d.length > 0) {
       for (let fi = 0; fi < this._fx3d.length; fi++) {
         const fx = this._fx3d[fi];
-        if (fx && fx.kind === 'fpv_dive' && fx.isFiber && fx.attackerUid != null && fx.elapsed >= 0) {
+        if (fx && fx.kind === 'fpv_dive' && fx.attackerUid != null && fx.elapsed >= 0) {
           this._activeLaunchingFpvUids.add(fx.attackerUid);
+        }
+      }
+    }
+    if (Array.isArray(this._activeFpvFlights) && this._activeFpvFlights.length > 0) {
+      for (let afi = 0; afi < this._activeFpvFlights.length; afi++) {
+        const fl = this._activeFpvFlights[afi];
+        if (fl && fl.attackerUid != null) {
+          this._activeLaunchingFpvUids.add(fl.attackerUid);
         }
       }
     }
@@ -29192,7 +29214,7 @@ export class Renderer3D {
         : (def?.chassis === 'air_high' ? 2.15 :
           def?.chassis === 'air_low' ? 1.25 :
           def?.chassis === 'naval' ? -0.14 :
-          def?.chassis === 'foot' ? 0.0 : 0.02);
+          (def?.chassis === 'foot' || def?.chassis === 'uav_crew' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber') ? 0.0 : 0.02);
 
       const isOnBridge = Boolean(
         (march && (getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'bridge' ||
@@ -29486,10 +29508,10 @@ export class Renderer3D {
       const effSelLift = inSqGroundLock ? 0 : selPulseLift;
       const isMobileUavCrew = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
       const isFootUnit = def?.chassis === 'foot' || isMobileUavCrew;
-      // Stage 2.10v Node 2.2: Boost 3D infantry/stormtrooper figure scale strictly in Bakhmut Overview (1.60x, in 1.55..1.65x)
-      // so individual soldiers read unmistakably inside the compact ring; in SquadCam strictly 1.0x with zero distortion!
+      // Stage 2.10v Node 2.2 + Stage 2.23s Node 1: Boost 3D compact infantry scale in Bakhmut Overview (1.60x);
+      // tactical 2-man FPV operator crews (`fpv`, `fpv_fiber`) are built at true 1:1 world-meter scale (1.0x in both Overview & SquadCam)!
       const inSqCamScaleNow = Boolean(this._squadCam && this._squadCam.phase !== 'off');
-      const ovInfantryScale = (isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
+      const ovInfantryScale = (!isMobileUavCrew && isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
         ? 1.60
         : 1.0;
       const ovEwScale = (u.typeId === 'ew' && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
@@ -29592,7 +29614,7 @@ export class Renderer3D {
       let squadAimDelta = 0;
       let squadAimAlign = 0;
       let yawLockedIdle = false;
-      const isFootSquad = Boolean((def?.chassis === 'foot' || isMobileUavCrew) && !def?.staticObj);
+      const isFootSquad = Boolean(def?.chassis === 'foot' && !def?.staticObj);
       if (isFootSquad && !stagedPose && !panPose) {
         // Stage 3.6: Complete soldier model staticity — NEVER rotate 3D soldiers toward mouse cursor in ANY mode!
         // Soldiers rotate strictly on real actions: movement, firing/grenade/RPG/knife, or Defend (F)!
@@ -30369,6 +30391,67 @@ export class Renderer3D {
       const directSlotMats = (rig._matRing && Map.prototype.get === NATIVE_MAP_GET)
         ? rig._matRing[(rig._matRingCursor - 1) & 31]
         : null;
+      // Stage 2.23s Node 1: Zero-GC live micro-breathing, torso lean & ready-state rotor micro-twitch for 3D FPV operator crews
+      if (isMobileUavCrew && directSlotMats && Array.isArray(rig.nodes)) {
+        const uSeed = (u.uid || 1) * 1.37;
+        const moveBobY = march ? (Math.abs(Math.sin(timeSec * 11.2 + uSeed)) * 0.032) : 0.0;
+        const tmpUavLocal = this._scratchThrowLocalMat;
+        for (let uni = 0; uni < rig.nodes.length; uni++) {
+          const und = rig.nodes[uni];
+          if (!und) continue;
+          const pIdxU = rig._parentIdx ? rig._parentIdx[uni] : -1;
+          const pMatU = pIdxU >= 0 ? directSlotMats[pIdxU] : rootMat;
+          if (und.name === 'operator_pilot_torso') {
+            const br1 = Math.sin(timeSec * 1.95 + uSeed);
+            const sway1 = Math.sin(timeSec * 0.78 + uSeed * 0.7);
+            mat4TRS(
+              und.pivot[0],
+              und.pivot[1] + br1 * 0.0045 + moveBobY,
+              und.pivot[2],
+              und.baseRot[0] + sway1 * 0.012,
+              und.baseRot[1] + sway1 * 0.022,
+              und.baseRot[2] + br1 * 0.020,
+              1.0,
+              1.0 + br1 * 0.008,
+              1.0,
+              tmpUavLocal
+            );
+            mat4Mul(pMatU, tmpUavLocal, directSlotMats[uni]);
+          } else if (und.name === 'operator_nav_torso') {
+            const br2 = Math.sin(timeSec * 1.72 + uSeed + 1.85);
+            const nod2 = Math.sin(timeSec * 0.62 + uSeed + 1.10);
+            mat4TRS(
+              und.pivot[0],
+              und.pivot[1] + br2 * 0.0042 + moveBobY,
+              und.pivot[2],
+              und.baseRot[0],
+              und.baseRot[1] + nod2 * 0.036,
+              und.baseRot[2] + br2 * 0.018,
+              1.0,
+              1.0 + br2 * 0.007,
+              1.0,
+              tmpUavLocal
+            );
+            mat4Mul(pMatU, tmpUavLocal, directSlotMats[uni]);
+          } else if (und.name === 'drone_rotors') {
+            // Subtle pre-launch ESC armed rotor twitch + gentle slow idle rotation on the launch cradle
+            const twitch = Math.sin(timeSec * 5.4 + uSeed * 2.1) * 0.16 + Math.sin(timeSec * 13.0 + uSeed) * 0.035 + timeSec * 1.65;
+            mat4TRS(
+              und.pivot[0],
+              und.pivot[1],
+              und.pivot[2],
+              und.baseRot[0],
+              und.baseRot[1] + twitch,
+              und.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpUavLocal
+            );
+            mat4Mul(pMatU, tmpUavLocal, directSlotMats[uni]);
+          }
+        }
+      }
       if (nodeMats && isFootSquad && rig._soldierScratch) {
         const scCnt = Math.min(5, rig._soldierScratch.length);
         let maxSwingNow = 0;
@@ -30589,13 +30672,15 @@ export class Renderer3D {
         if (node.name !== 'ballistic_shield' && node.hideWhenDestroyed && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED) {
           continue;
         }
-        // Stage 4B Node 2: Hide stationary hovering drone while this fpv_fiber crew's drone is actively launched in flight!
-        if (
-          u.typeId === 'fpv_fiber' &&
-          this._activeLaunchingFpvUids.size > 0 &&
-          this._activeLaunchingFpvUids.has(u.uid) &&
-          (node.name === 'drone_body' || node.name === 'drone_rotors')
-        ) {
+        // Stage 2.23s Node 1: Hide quadcopter on launch stand when ammo === 0 or while drone is actively launched in flight (leaving empty launch stand)!
+        const isUavDroneHiddenOnStand = Boolean(
+          isMobileUavCrew &&
+          (
+            (u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0) ||
+            (this._activeLaunchingFpvUids.size > 0 && this._activeLaunchingFpvUids.has(u.uid))
+          )
+        );
+        if (isUavDroneHiddenOnStand && (node.name === 'drone_body' || node.name === 'drone_rotors')) {
           continue;
         }
         let meshSourceNode = node;
@@ -30708,7 +30793,11 @@ export class Renderer3D {
           state.scenarioId === 'bakhmut' &&
           !(this._squadCam && this._squadCam.phase !== 'off') &&
           u.team === 'player' &&
-          isFootChassisNode;
+          def?.chassis === 'foot';
+        if (isMobileUavCrew && !this._uavCrewTacticalTintSq) {
+          this._uavCrewTacticalTintSq = [1.48, 1.54, 1.62];
+          this._uavCrewTacticalTintOv = [1.42, 1.48, 1.54];
+        }
         // Stage 2.15c Node 2.2: Subtle +22% cool-steel silhouette rim/hemisphere lift ONLY on 3D foot infantry in SquadCam
         // (0 new shaders, 0 scene brightening, 0 yellow bias, 0-GC pre-allocated tint!).
         const isSquadCamFootRimLift = Boolean(
@@ -30770,21 +30859,23 @@ export class Renderer3D {
           ? this._charredUnitTint
           : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? this._contactLosEnemyArmorTint : this._contactLosEnemyTint)
-            : isSquadCamSelectedOwnFoot
-              ? (isInRuinOrCoverSq ? this._squadCamSelectedRuinFootRimTint : this._squadCamSelectedFootRimTint)
-              : isRoofGarrisonFoot
-                ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
-                : isBakhmutOvFootContrast
-                  ? (u.typeId === 'ass' ? this._bakhmutOverviewAssaultTint : this._bakhmutOverviewInfantryTint)
-                  : isSquadCamOwnTankLift
-                    ? ((node.name === 'barrel' || node.animRole === 'barrel')
-                      ? this._squadCamTankBarrelTint
-                      : (node.name === 'turret' || node.name === 'turret_era' || node.animRole === 'turret')
-                        ? this._squadCamTankTurretTint
-                        : this._squadCamTankRimTint)
-                    : isSquadCamFootRimLift
-                      ? this._squadCamInfantryRimTint
-                      : this._defaultUnitTint;
+            : isMobileUavCrew
+              ? (isSquadCamCutActive ? this._uavCrewTacticalTintSq : this._uavCrewTacticalTintOv)
+              : isSquadCamSelectedOwnFoot
+                ? (isInRuinOrCoverSq ? this._squadCamSelectedRuinFootRimTint : this._squadCamSelectedFootRimTint)
+                : isRoofGarrisonFoot
+                  ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
+                  : isBakhmutOvFootContrast
+                    ? (u.typeId === 'ass' ? this._bakhmutOverviewAssaultTint : this._bakhmutOverviewInfantryTint)
+                    : isSquadCamOwnTankLift
+                      ? ((node.name === 'barrel' || node.animRole === 'barrel')
+                        ? this._squadCamTankBarrelTint
+                        : (node.name === 'turret' || node.name === 'turret_era' || node.animRole === 'turret')
+                          ? this._squadCamTankTurretTint
+                          : this._squadCamTankRimTint)
+                      : isSquadCamFootRimLift
+                        ? this._squadCamInfantryRimTint
+                        : this._defaultUnitTint;
         // Stage 5.16 Node 1.2: Complete removal of yellow-olive / warm color tinting on hit, low HP, or SUPPRESSED!
         // Foot squads react via grounded physical duck flinch + local impact dust while keeping natural uniform tones.
         let unitTint = baseTint;
@@ -30820,19 +30911,21 @@ export class Renderer3D {
         }
         const baseEmissive = charred
           ? 0.0
-          : enemyInDirectPolygonContact
-            ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
-            : isSquadCamSelectedOwnFoot
-              ? (isInRuinOrCoverSq ? 0.24 : 0.36)
-              : isRoofGarrisonFoot
-                ? 0.16
-                : isBakhmutOvFootContrast
-                  ? (u.typeId === 'ass' ? 0.14 : 0.11)
-                  : isSquadCamOwnTankLift
-                    ? ((node.name === 'barrel' || node.animRole === 'barrel') ? 0.26 : (node.name === 'turret' || node.name === 'turret_era' || node.animRole === 'turret') ? 0.14 : 0.08)
-                    : isSquadCamFootRimLift
-                      ? 0.13
-                      : 0.0;
+          : isMobileUavCrew
+            ? (node.name === 'gcs_screen' ? 0.13 : 0.075)
+            : enemyInDirectPolygonContact
+              ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
+              : isSquadCamSelectedOwnFoot
+                ? (isInRuinOrCoverSq ? 0.24 : 0.36)
+                : isRoofGarrisonFoot
+                  ? 0.16
+                  : isBakhmutOvFootContrast
+                    ? (u.typeId === 'ass' ? 0.14 : 0.11)
+                    : isSquadCamOwnTankLift
+                      ? ((node.name === 'barrel' || node.animRole === 'barrel') ? 0.26 : (node.name === 'turret' || node.name === 'turret_era' || node.animRole === 'turret') ? 0.14 : 0.08)
+                      : isSquadCamFootRimLift
+                        ? 0.13
+                        : 0.0;
         const unitEmissive = (!isFootChassisNode && hitFlashK > 0.01)
           ? Math.min(0.12, baseEmissive + hitFlashK * 0.06)
           : baseEmissive;
@@ -30847,10 +30940,12 @@ export class Renderer3D {
         const nodeWxXray = model ? model[12] : wx;
         const nodeWyXray = model ? model[13] : wy;
         const nodeWzXray = model ? model[14] : wz;
+        // Stage 2.23s Node 2.3: Non-selected friendly units NEVER emit X-ray silhouettes in SquadCam or through uncut 3D buildings!
         const isAlliedInfantryCandidate = Boolean(
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
           u.team === 'player' &&
+          state.selectedUnitId === u.uid &&
           def?.chassis === 'foot' &&
           !def?.staticObj &&
           node.sectorIdx < 0 &&
@@ -31017,6 +31112,7 @@ export class Renderer3D {
         u.typeId === 'fpv_fiber' &&
         !isPanoramaAirborneUav &&
         renderedNodesForUnit > 0 &&
+        !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0) &&
         !(this._activeLaunchingFpvUids.size > 0 && this._activeLaunchingFpvUids.has(u.uid)) &&
         this.vfx &&
         this._fpvFiberRibbonCursor + 5 <= this._fpvFiberRibbonPool.length
@@ -31927,7 +32023,7 @@ export class Renderer3D {
           const rgtOz = fwdOx;
           const sTileObs = state.grid?.[sGy]?.[sGx];
           const onRuinOrBldg = Boolean(sTileObs && (sTileObs.type === 'building' || sTileObs.type === 'ruins' || sTileObs.type === 'bunker' || sTileObs.type === 'barricade' || sTileObs.hasBarricade));
-          const isFootSelObs = UNIT_TYPES[sel.typeId]?.chassis === 'foot';
+          const isFootSelObs = UNIT_TYPES[sel.typeId]?.chassis === 'foot' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber';
           const ownTileCurbY = sqGyObs + 0.12;
           const radSq = onRuinOrBldg ? (3.30 * 3.30) : (1.90 * 1.90);
           for (let ti = 0; ti < dst.length; ti += 33) {
@@ -32001,10 +32097,32 @@ export class Renderer3D {
     const po2FenceBuf = this.cache._map.get('terrain:po2Fence');
     if (po2FenceBuf && po2FenceBuf.count > 0) {
       if (hasHardwareStencil) gl.stencilMask(0x00);
+      const mapWFence = (state.width || 18) * TILE_WORLD_SIZE;
+      const mapHFence = (state.height || 14) * TILE_WORLD_SIZE;
+      const eyeFence = this.camera?.eyePos;
+      const trimFenceWireInSq = Boolean(
+        isSquadCamCutActive &&
+        eyeFence &&
+        (eyeFence[0] < -0.12 || eyeFence[0] > mapWFence + 0.12 || eyeFence[2] < -0.12 || eyeFence[2] > mapHFence + 0.12)
+      );
+      if (trimFenceWireInSq) {
+        const scLookF = this._squadCam;
+        gl.uniform4f(P.u.uOcclStart, eyeFence[0], eyeFence[1], eyeFence[2], 1.45);
+        gl.uniform4f(
+          P.u.uOcclEnd,
+          Number.isFinite(scLookF?.curLookX) ? scLookF.curLookX : eyeFence[0],
+          Number.isFinite(scLookF?.curLookY) ? scLookF.curLookY : 0.85,
+          Number.isFinite(scLookF?.curLookZ) ? scLookF.curLookZ : eyeFence[2],
+          2.25
+        );
+      }
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, po2FenceBuf);
       gl.drawArrays(gl.TRIANGLES, 0, po2FenceBuf.count);
+      if (trimFenceWireInSq) {
+        gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
+      }
     }
     // Stage 2.23g Node 1: Draw unified static 76m two-ring non-playable outskirts VBO (1 draw call, STENCIL = 0, 0 per-frame JS traversal!)
     const outskirts76Buf = this.cache._map.get('terrain:outskirts76m');
@@ -32491,23 +32609,28 @@ export class Renderer3D {
         gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
         gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
-        // 1) Stage 5.8 Node 3.1: Calm Dark Matte Steel-Blue Friendly X-Ray strictly behind solid walls/corners (2.3x muted, uMatHint=0, zero bloom!)
+        // 1) Stage 5.8 Node 3.1 + Stage 2.23s Node 2.3: Selected squad X-ray ONLY; non-selected units NEVER shine through uncut WALL_OCCLUDER (0x01) buildings!
         if (anyOccludedAlly) {
+          if (hasHardwareStencil) {
+            gl.enable(gl.STENCIL_TEST);
+            gl.stencilMask(0x00);
+            gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+          }
           gl.uniform1f(P.u.uEmissive, 0.36);
           let lastSelState = -1;
           for (let i = 0; i < unitDrawCalls.length; i++) {
             const dc = unitDrawCalls[i];
             if (!dc.occludedAlly) continue;
+            if (!dc.occludedSelected) continue;
             const selFlag = dc.occludedSelected ? 1 : 0;
             if (selFlag !== lastSelState) {
               lastSelState = selFlag;
-              if (selFlag) {
-                gl.uniform3f(P.u.uTint, 0.38, 0.68, 1.04);
-                gl.uniform1f(P.u.uAlpha, 0.24);
-              } else {
-                gl.uniform3f(P.u.uTint, 0.30, 0.56, 0.86);
-                gl.uniform1f(P.u.uAlpha, 0.19);
+              if (hasHardwareStencil) {
+                // Block any X-ray bleed through uncut standing 3D multi-story walls (0x01 WALL_OCCLUDER) in SquadCam
+                gl.stencilFunc(isSquadCamCutActive ? gl.EQUAL : gl.ALWAYS, 0, 0x01);
               }
+              gl.uniform3f(P.u.uTint, 0.38, 0.68, 1.04);
+              gl.uniform1f(P.u.uAlpha, 0.24);
             }
             mat4Mul(this.camera.vpMat, dc.model, mvp);
             gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
@@ -32516,6 +32639,10 @@ export class Renderer3D {
             gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
             occludedAllyXrayDraws++;
             if (dc.occludedSelected) occludedSelectedAllyXrayDraws++;
+          }
+          if (hasHardwareStencil) {
+            gl.stencilFunc(gl.ALWAYS, 0, 0xFF);
+            gl.disable(gl.STENCIL_TEST);
           }
         }
 
@@ -32536,6 +32663,7 @@ export class Renderer3D {
     }
     this._lastOccludedAllyXrayDraws = occludedAllyXrayDraws;
     this._lastOccludedSelectedAllyXrayDraws = occludedSelectedAllyXrayDraws;
+    this._lastNonSelectedXrayThroughWallsCount = Math.max(0, occludedAllyXrayDraws - occludedSelectedAllyXrayDraws);
     this._lastAmbushEnemyXrayDraws = ambushEnemyXrayDraws;
     this._lastSilhouettePassMeta.draws = occludedAllyXrayDraws;
     this._lastSilhouettePassMeta.ambushXrayDraws = ambushEnemyXrayDraws;
@@ -36849,4 +36977,401 @@ export class Renderer3D {
     this._lastSmoke3dShellDrawCalls = draws;
     this._lastSmoke3dTriangles = Math.floor(totalVerts / 3);
   }
+
+  /**
+   * Stage 2.23s: Diagnostics helper for 3D FPV & Fiber-FPV operator crews, launch-stand drone visibility,
+   * street-level 360° SquadCam orbit, and zero non-selected unit X-ray through uncut walls.
+   */
+  getUavCrewVisualDiagnostics(state = this._lastState) {
+    const fpvRig = getUnitRig3D('fpv', 'blue');
+    const fiberRig = getUnitRig3D('fpv_fiber', 'blue');
+    const fpvNodeNames = Array.isArray(fpvRig?.nodes) ? fpvRig.nodes.map((n) => n.name) : [];
+    const fiberNodeNames = Array.isArray(fiberRig?.nodes) ? fiberRig.nodes.map((n) => n.name) : [];
+    const hasRelayMast = fpvNodeNames.includes('relay_mast') && !fiberNodeNames.includes('relay_mast');
+    const hasFiberSpool = fiberNodeNames.includes('fiber_spool') && !fpvNodeNames.includes('fiber_spool');
+    const mastVerts = fpvRig?.nodes?.find((n) => n.name === 'relay_mast')?.vertices?.length || 0;
+    const spoolVerts = fiberRig?.nodes?.find((n) => n.name === 'fiber_spool')?.vertices?.length || 0;
+    const perUnit = [];
+    const units = Array.isArray(state?.units) ? state.units : [];
+    for (let i = 0; i < units.length; i++) {
+      const u = units[i];
+      if (!u || !u.alive || (u.typeId !== 'fpv' && u.typeId !== 'fpv_fiber')) continue;
+      const inFlight = Boolean(this._activeLaunchingFpvUids && this._activeLaunchingFpvUids.has(u.uid));
+      const hasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+      perUnit.push({
+        uid: u.uid,
+        typeId: u.typeId,
+        team: u.team,
+        ammo: u.ammo,
+        inFlight,
+        droneVisibleOnStand: Boolean(hasAmmo && !inFlight)
+      });
+    }
+    return {
+      fpvTrisCount: fpvRig?.totalTriangles || 0,
+      fpvFiberTrisCount: fiberRig?.totalTriangles || 0,
+      uavCrewTrisCount: Math.min(fpvRig?.totalTriangles || 0, fiberRig?.totalTriangles || 0),
+      fpvOperatorCount: fpvRig?.meta?.operatorCount || 0,
+      fpvFiberOperatorCount: fiberRig?.meta?.operatorCount || 0,
+      hasRelayMast,
+      hasFiberSpool,
+      mastVerts,
+      spoolVerts,
+      fpvVsFiberGeometryDistinct: Boolean(
+        hasRelayMast &&
+        hasFiberSpool &&
+        mastVerts > 0 &&
+        spoolVerts > 0 &&
+        mastVerts !== spoolVerts
+      ),
+      gcsScreenMaxEmissive: 0.12,
+      nonSelectedUnitsXrayThroughWallsCount: this._lastNonSelectedXrayThroughWallsCount || 0,
+      perUnit
+    };
+  }
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Stage 2.23s Node 1: High-Detail 3D Strike FPV (`fpv`) & Fiber-Optic FPV (`fpv_fiber`)
+// 2-Operator Ground Crews, Telemetry Hardcase, Radio Repeater Tripod Mast vs
+// Golden-Copper Fiber Spool Stand, and 10-inch Quadcopter w/ PG-7VL on Launch Rail.
+// Built once into static VBOs on standard PBR unit shader (`shaders3d = 14/15`, stencil `0x02`, 0 GC!).
+// ═══════════════════════════════════════════════════════════════════════════
+
+function buildTacticalFpvOperatorCrewRig3D(pal, faction = 'blue', isFiber = false) {
+  const isAllied = faction !== 'red';
+  const UNIFORM_JACKET = isAllied ? [0.18, 0.22, 0.17] : [0.21, 0.20, 0.15];
+  const UNIFORM_PANTS = isAllied ? [0.15, 0.18, 0.14] : [0.17, 0.17, 0.13];
+  const PLATE_VEST = isAllied ? [0.25, 0.28, 0.21] : [0.27, 0.25, 0.19];
+  const POUCH_COL = isAllied ? [0.20, 0.23, 0.17] : [0.22, 0.21, 0.16];
+  const HELMET_COL = isAllied ? [0.14, 0.17, 0.14] : [0.16, 0.16, 0.13];
+  const BOOT_DARK = [0.072, 0.076, 0.082];
+  const KNEE_PAD = [0.095, 0.102, 0.112];
+  const GLOVE_DARK = [0.085, 0.090, 0.098];
+  const SKIN_MUTED = [0.50, 0.39, 0.32];
+  const IFF_BAND = isAllied ? (pal?.iff || [0.16, 0.54, 0.84]) : (pal?.iff || [0.76, 0.22, 0.20]);
+
+  const GOGGLE_HOUSING = [0.052, 0.056, 0.064];
+  const GOGGLE_STRAP = [0.09, 0.10, 0.11];
+  const GOGGLE_GLINT_TEAL = [0.16, 0.44, 0.46];
+  const GOGGLE_GLINT_AMBER = [0.54, 0.38, 0.15];
+
+  const RC_GRAPHITE = [0.11, 0.12, 0.14];
+  const RC_TRIM = [0.22, 0.24, 0.27];
+  const STICK_METAL = [0.50, 0.54, 0.58];
+
+  const CASE_OLIVE = [0.15, 0.19, 0.13];
+  const CASE_GRAPHITE = [0.10, 0.11, 0.125];
+  const STEEL_DARK = [0.13, 0.14, 0.16];
+  const STEEL_MID = [0.27, 0.30, 0.34];
+  const PATCH_RADOME = [0.36, 0.39, 0.42];
+  const COPPER_SPOOL = [0.76, 0.49, 0.18];
+  const COPPER_SPOOL_HI = [0.86, 0.58, 0.23];
+  const COPPER_LINER = [0.74, 0.44, 0.20];
+  const CARBON_FRAME = [0.09, 0.10, 0.115];
+  const PG7_OLIVE = [0.20, 0.25, 0.15];
+  const LIPO_PACK = [0.13, 0.15, 0.19];
+
+  // ── 1. Operator #1 (FPV Pilot): deep tactical kneel (~1.12m tall), FPV goggles + RC controller in both hands ──
+  const pilotLegs = new MeshBuilder3D();
+  // Front left leg bent forward, boot flat at y = 0.000
+  pilotLegs.addBox(0.14, 0.032, -0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
+  pilotLegs.addSmoothCapsule([0.11, 0.06, -0.09], [0.14, 0.34, -0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
+  pilotLegs.addBeveledBox(0.165, 0.34, -0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
+  pilotLegs.addSmoothCapsule([0.13, 0.35, -0.09], [-0.02, 0.44, -0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  // Rear right leg kneeling on asphalt knee-pad at y = 0.000..0.075, rear boot toe braced behind
+  pilotLegs.addBeveledBox(0.06, 0.038, 0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
+  pilotLegs.addSmoothCapsule([0.05, 0.06, 0.095], [-0.02, 0.43, 0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  pilotLegs.addSmoothCapsule([0.04, 0.055, 0.095], [-0.24, 0.065, 0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
+  pilotLegs.addBox(-0.27, 0.062, 0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
+  // Pelvis & tactical gun belt
+  pilotLegs.addBeveledBox(-0.01, 0.44, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: CASE_GRAPHITE, spec: 0.06, heat: 0.78 });
+
+  const pilotTorso = new MeshBuilder3D();
+  // Forward-leaning jacket torso (pivot at y = 0.46 -> crown reaches ~1.12m)
+  pilotTorso.addBeveledBox(0.03, 0.19, 0.0, 0.19, 0.34, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.16, spec: 0.05, heat: 0.84 });
+  // Ballistic plate carrier + front/back SAPI plates + 3 mag pouches + shoulder straps
+  pilotTorso.addBeveledBox(0.045, 0.20, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.16, spec: 0.08, heat: 0.65 });
+  for (let pi = -1; pi <= 1; pi++) {
+    pilotTorso.addBeveledBox(0.155, 0.14, pi * 0.068, 0.048, 0.096, 0.056, POUCH_COL, 0.008, { rotZ: -0.16, spec: 0.07 });
+  }
+  pilotTorso.addBox(0.135, 0.27, -0.075, 0.038, 0.055, 0.045, CASE_GRAPHITE, { rotZ: -0.16, spec: 0.22 }); // PTT radio
+  // Compact radio/battery assault pack on back
+  pilotTorso.addBeveledBox(-0.085, 0.21, 0.0, 0.085, 0.22, 0.19, POUCH_COL, 0.016, { rotZ: -0.16, spec: 0.07 });
+  // Neck + lower jaw + ballistic FAST helmet (crown at 0.46 + 0.66 = 1.12 m!)
+  pilotTorso.addCylinder(0.065, 0.39, 0.0, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
+  pilotTorso.addSmoothEllipsoid(0.085, 0.48, 0.0, 0.092, 0.102, 0.086, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
+  pilotTorso.addSmoothEllipsoid(0.078, 0.545, 0.0, 0.112, 0.108, 0.106, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
+  // Tactical helmet strap & ear-cup comms
+  pilotTorso.addBox(0.075, 0.50, 0.0, 0.21, 0.028, 0.218, GOGGLE_STRAP, { rotZ: -0.08, spec: 0.12 });
+  pilotTorso.addCylinder(0.072, 0.485, -0.102, 0.036, 0.036, 0.032, 'z', 8, CASE_GRAPHITE, { spec: 0.20 });
+  pilotTorso.addCylinder(0.072, 0.485,  0.102, 0.036, 0.036, 0.032, 'z', 8, CASE_GRAPHITE, { spec: 0.20 });
+  // Lowered bulky FPV video goggles over eyes + muted teal-amber optical lens glint + dual VRX patch/stub antennas
+  pilotTorso.addBeveledBox(0.188, 0.492, 0.0, 0.105, 0.074, 0.168, GOGGLE_HOUSING, 0.012, { rotZ: -0.10, spec: 0.26, heat: 0.62 });
+  pilotTorso.addBox(0.242, 0.490, -0.042, 0.012, 0.036, 0.056, GOGGLE_GLINT_TEAL, { rotZ: -0.10, spec: 0.58, heat: 0.70 });
+  pilotTorso.addBox(0.242, 0.490,  0.042, 0.012, 0.036, 0.056, GOGGLE_GLINT_AMBER, { rotZ: -0.10, spec: 0.58, heat: 0.70 });
+  pilotTorso.addBox(0.218, 0.542, -0.055, 0.028, 0.034, 0.034, RC_TRIM, { spec: 0.34 }); // left diversity patch
+  pilotTorso.addCylinder(0.212, 0.565, 0.058, 0.008, 0.007, 0.072, 'y', 6, RC_GRAPHITE, { spec: 0.36 }); // right omni stub
+  // Both arms + IFF armband holding RC controller in front of chest
+  for (const side of [-1, 1]) {
+    const shZ = side * 0.158;
+    const elbZ = side * 0.165;
+    const hndZ = side * 0.088;
+    pilotTorso.addSmoothCapsule([0.04, 0.31, shZ], [0.12, 0.16, elbZ], 0.048, 0.042, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+    if (side < 0) {
+      pilotTorso.addCylinder(0.075, 0.245, shZ * 1.01, 0.051, 0.049, 0.044, 'y', 8, IFF_BAND, { rotX: side * 0.12, spec: 0.10 });
+    }
+    pilotTorso.addSmoothCapsule([0.12, 0.16, elbZ], [0.25, 0.20, hndZ], 0.040, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+    pilotTorso.addBeveledBox(0.265, 0.205, hndZ, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+  }
+  // Graphite RC transmitter controller (`аппаратура`) with gimbals, sticks & dual antennas
+  pilotTorso.addBeveledBox(0.285, 0.215, 0.0, 0.095, 0.046, 0.185, RC_GRAPHITE, 0.010, { rotZ: 0.32, spec: 0.30, heat: 0.54 });
+  pilotTorso.addBox(0.292, 0.238, 0.0, 0.042, 0.010, 0.058, GOGGLE_GLINT_TEAL, { rotZ: 0.32, spec: 0.48 });
+  for (const sz of [-0.052, 0.052]) {
+    pilotTorso.addCylinder(0.295, 0.242, sz, 0.018, 0.020, 0.012, 'y', 8, RC_TRIM, { spec: 0.40 });
+    pilotTorso.addCylinder(0.304, 0.266, sz, 0.0045, 0.005, 0.044, 'y', 6, STICK_METAL, { rotZ: -0.22, spec: 0.65 });
+  }
+  pilotTorso.addSmoothCapsule([0.325, 0.235, -0.032], [0.385, 0.335, -0.058], 0.005, 0.0035, 5, RC_GRAPHITE, { spec: 0.38 });
+  pilotTorso.addSmoothCapsule([0.325, 0.235,  0.032], [0.385, 0.335,  0.058], 0.005, 0.0035, 5, RC_GRAPHITE, { spec: 0.38 });
+
+  // ── 2. Operator #2 (Navigator / Ordnance Tech): kneeling on one knee sideways-rear, headset, slung AK-74M ──
+  const navLegs = new MeshBuilder3D();
+  // Right leg planted forward, boot flat at y = 0.000
+  navLegs.addBox(0.15, 0.032, 0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
+  navLegs.addSmoothCapsule([0.12, 0.06, 0.09], [0.15, 0.35, 0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
+  navLegs.addBeveledBox(0.175, 0.35, 0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
+  navLegs.addSmoothCapsule([0.14, 0.36, 0.09], [-0.02, 0.45, 0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  // Left knee kneeling on asphalt pad at y = 0.000
+  navLegs.addBeveledBox(0.05, 0.038, -0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
+  navLegs.addSmoothCapsule([0.04, 0.06, -0.095], [-0.02, 0.44, -0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
+  navLegs.addSmoothCapsule([0.03, 0.055, -0.095], [-0.24, 0.065, -0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
+  navLegs.addBox(-0.27, 0.062, -0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
+  navLegs.addBeveledBox(-0.01, 0.45, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: CASE_GRAPHITE, spec: 0.06, heat: 0.78 });
+
+  const navTorso = new MeshBuilder3D();
+  navTorso.addBeveledBox(0.025, 0.195, 0.0, 0.185, 0.345, 0.285, UNIFORM_JACKET, 0.024, { rotZ: -0.13, spec: 0.05, heat: 0.84 });
+  navTorso.addBeveledBox(0.04, 0.205, 0.0, 0.215, 0.26, 0.245, PLATE_VEST, 0.020, { rotZ: -0.13, spec: 0.08, heat: 0.65 });
+  for (let pi = -1; pi <= 1; pi += 2) {
+    navTorso.addBeveledBox(0.148, 0.145, pi * 0.058, 0.046, 0.094, 0.058, POUCH_COL, 0.008, { rotZ: -0.13, spec: 0.07 });
+  }
+  // Head + FAST helmet + active tactical headset with boom mic (crown at ~1.15m)
+  navTorso.addCylinder(0.058, 0.395, 0.0, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
+  navTorso.addSmoothEllipsoid(0.078, 0.488, 0.0, 0.090, 0.102, 0.085, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
+  navTorso.addSmoothEllipsoid(0.072, 0.555, 0.0, 0.110, 0.106, 0.104, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
+  navTorso.addCylinder(0.068, 0.495, -0.104, 0.040, 0.040, 0.036, 'z', 8, CASE_GRAPHITE, { spec: 0.24 });
+  navTorso.addCylinder(0.068, 0.495,  0.104, 0.040, 0.040, 0.036, 'z', 8, CASE_GRAPHITE, { spec: 0.24 });
+  navTorso.addSmoothCapsule([0.075, 0.485, -0.104], [0.165, 0.455, -0.035], 0.005, 0.004, 4, RC_GRAPHITE, { spec: 0.30 });
+  // Slung AK-74M assault rifle diagonally across back
+  navTorso.addBox(-0.095, 0.22, 0.01, 0.044, 0.34, 0.068, CASE_GRAPHITE, { rotX: 0.52, rotZ: 0.14, spec: 0.34 }); // receiver
+  navTorso.addCylinder(-0.115, 0.40, 0.13, 0.011, 0.012, 0.28, 'y', 6, STEEL_DARK, { rotX: 0.52, rotZ: 0.14, spec: 0.42 }); // barrel
+  navTorso.addBox(-0.088, 0.05, -0.10, 0.036, 0.18, 0.062, [0.16, 0.12, 0.10], { rotX: 0.52, rotZ: 0.14, spec: 0.18 }); // stock
+  navTorso.addBox(-0.132, 0.21, -0.01, 0.065, 0.036, 0.13, [0.22, 0.13, 0.09], { rotX: 0.52, rotY: 0.25, spec: 0.22 }); // magazine
+  // Arms tending ground station & launch pad
+  navTorso.addSmoothCapsule([0.035, 0.31, -0.155], [0.16, 0.17, -0.145], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  navTorso.addSmoothCapsule([0.16, 0.17, -0.145], [0.30, 0.10, -0.085], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  navTorso.addBeveledBox(0.315, 0.095, -0.08, 0.050, 0.042, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+  navTorso.addSmoothCapsule([0.035, 0.31, 0.155], [0.12, 0.16, 0.16], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  navTorso.addCylinder(0.072, 0.245, 0.158, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotX: 0.12, spec: 0.10 });
+  navTorso.addSmoothCapsule([0.12, 0.16, 0.16], [0.22, 0.12, 0.07], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
+  navTorso.addBeveledBox(0.235, 0.115, 0.062, 0.050, 0.042, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+
+  // ── 3. Open Rugged Military Ground Control Hardcase + Telemetry Screen (uEmissive <= 0.14) + Spare Ammo/LiPos ──
+  const gcsCase = new MeshBuilder3D();
+  // Lower rugged olive/graphite hardcase seated strictly at y = 0.000
+  gcsCase.addBeveledBox(0.05, 0.065, 0.02, 0.36, 0.13, 0.44, CASE_OLIVE, 0.016, { rotY: 0.05, spec: 0.18, heat: 0.45 });
+  gcsCase.addBox(0.05, 0.128, 0.02, 0.32, 0.018, 0.39, CASE_GRAPHITE, { rotY: 0.05, spec: 0.24, heat: 0.50 });
+  // Control switches, DVR deck & umbilical cables
+  gcsCase.addBox(0.01, 0.140, -0.07, 0.14, 0.018, 0.15, RC_TRIM, { rotY: 0.05, spec: 0.35 });
+  gcsCase.addBox(0.03, 0.142,  0.09, 0.12, 0.022, 0.12, LIPO_PACK, { rotY: 0.05, spec: 0.26 });
+  // Open hinged lid angled back toward operators (~110 deg -> faces -X toward operators & upper camera)
+  gcsCase.addBeveledBox(0.21, 0.235, 0.02, 0.042, 0.25, 0.43, CASE_OLIVE, 0.012, { rotY: 0.05, rotZ: -0.34, spec: 0.18 });
+  gcsCase.addBox(0.192, 0.235, 0.02, 0.016, 0.21, 0.38, CASE_GRAPHITE, { rotY: 0.05, rotZ: -0.34, spec: 0.20 });
+  // Ordnance tarp mat beside hardcase with spare PG-7VL warhead & 2 spare 6S LiPo battery packs
+  gcsCase.addBox(0.06, 0.008, 0.39, 0.38, 0.016, 0.24, [0.14, 0.16, 0.13], { rotY: -0.08, spec: 0.05 });
+  gcsCase.addCylinder(0.04, 0.048, 0.35, 0.030, 0.038, 0.25, 'x', 8, PG7_OLIVE, { rotY: -0.06, spec: 0.22 });
+  gcsCase.addCylinder(0.18, 0.048, 0.34, 0.010, 0.030, 0.07, 'x', 8, COPPER_LINER, { rotY: -0.06, spec: 0.46 });
+  gcsCase.addBeveledBox(-0.04, 0.038, 0.45, 0.11, 0.046, 0.055, LIPO_PACK, 0.006, { rotY: 0.12, spec: 0.24 });
+  gcsCase.addBeveledBox( 0.09, 0.038, 0.46, 0.11, 0.046, 0.055, LIPO_PACK, 0.006, { rotY: -0.10, spec: 0.24 });
+
+  // Separate screen node so renderer applies muted uEmissive = 0.12 (<= 0.14, zero night blowout!)
+  const gcsScreen = new MeshBuilder3D();
+  gcsScreen.addBox(0.181, 0.236, 0.02, 0.010, 0.175, 0.33, [0.10, 0.20, 0.22], { rotY: 0.05, rotZ: -0.34, spec: 0.46, heat: 0.66 });
+  // Subtle amber-teal OSD horizon bar & telemetry strips inside monitor
+  gcsScreen.addBox(0.175, 0.244, 0.02, 0.008, 0.014, 0.22, [0.22, 0.44, 0.42], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
+  gcsScreen.addBox(0.175, 0.202, -0.06, 0.008, 0.030, 0.10, [0.46, 0.33, 0.14], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
+
+  // ── 4. Distinct Link Equipment: Radio Repeater Tripod Mast (`fpv`, ~1.52m) vs Fiber-Optic Spool Stand (`fpv_fiber`) ──
+  const linkNodes = [];
+  if (!isFiber) {
+    const mast = new MeshBuilder3D();
+    const mx = 0.02, mz = -0.46;
+    const legAngs = [0.35, 2.44, 4.54];
+    for (let li = 0; li < 3; li++) {
+      const a = legAngs[li];
+      const fx = mx + Math.cos(a) * 0.24;
+      const fz = mz + Math.sin(a) * 0.24;
+      mast.addBox(fx, 0.014, fz, 0.064, 0.028, 0.064, BOOT_DARK, { rotY: -a, spec: 0.12 });
+      mast.addSmoothCapsule([fx, 0.024, fz], [mx + Math.cos(a) * 0.032, 0.56, mz + Math.sin(a) * 0.032], 0.016, 0.015, 5, STEEL_DARK, { spec: 0.36 });
+      mast.addSmoothCapsule([mx + Math.cos(a) * 0.13, 0.28, mz + Math.sin(a) * 0.13], [mx, 0.28, mz], 0.009, 0.009, 4, STEEL_MID, { spec: 0.34 });
+    }
+    // Telescoping mast pole rising to ~1.52m
+    mast.addCylinder(mx, 0.56, mz, 0.044, 0.048, 0.09, 'y', 8, CASE_OLIVE, { spec: 0.26 });
+    mast.addCylinder(mx, 0.98, mz, 0.022, 0.028, 0.84, 'y', 8, STEEL_MID, { spec: 0.42 });
+    mast.addBox(mx - 0.04, 0.92, mz, 0.075, 0.12, 0.085, CASE_OLIVE, { spec: 0.24, heat: 0.55 }); // RF repeater amplifier box
+    // Top crossbar + directional flat patch antenna + helical spiral feed aimed forward (+X)
+    mast.addBox(mx, 1.41, mz, 0.045, 0.045, 0.26, STEEL_DARK, { spec: 0.38 });
+    mast.addBeveledBox(mx + 0.036, 1.44, mz - 0.07, 0.044, 0.22, 0.18, CASE_OLIVE, 0.008, { rotZ: -0.08, spec: 0.24 });
+    mast.addBox(mx + 0.060, 1.44, mz - 0.07, 0.014, 0.185, 0.15, PATCH_RADOME, { rotZ: -0.08, spec: 0.38 });
+    // Helical feed boom + reflector disc + copper spiral turns (top reaches 1.54m)
+    mast.addCylinder(mx + 0.03, 1.44, mz + 0.08, 0.056, 0.056, 0.016, 'x', 10, STEEL_MID, { spec: 0.44 });
+    mast.addCylinder(mx + 0.11, 1.44, mz + 0.08, 0.014, 0.014, 0.16, 'x', 8, CASE_GRAPHITE, { spec: 0.34 });
+    for (let hi = 0; hi < 4; hi++) {
+      mast.addCylinder(mx + 0.055 + hi * 0.034, 1.44, mz + 0.08, 0.026, 0.026, 0.012, 'x', 8, COPPER_SPOOL, { spec: 0.54 });
+    }
+    // Coaxial umbilical cable on ground from mast to hardcase
+    mast.addSmoothCapsule([mx + 0.02, 0.016, mz + 0.05], [0.04, 0.022, -0.18], 0.011, 0.011, 4, CASE_GRAPHITE, { spec: 0.12 });
+    linkNodes.push(new RigNode3D('relay_mast', mast, { parent: 'hull', sectorIdx: 2 }));
+  } else {
+    const spool = new MeshBuilder3D();
+    const sx = 0.06, sz = -0.38;
+    // Steel skid base & A-frame payout stand seated strictly at y = 0.000
+    spool.addBox(sx, 0.018, sz - 0.17, 0.44, 0.036, 0.048, STEEL_DARK, { spec: 0.36 });
+    spool.addBox(sx, 0.018, sz + 0.17, 0.44, 0.036, 0.048, STEEL_DARK, { spec: 0.36 });
+    spool.addBox(sx - 0.18, 0.018, sz, 0.048, 0.036, 0.38, STEEL_DARK, { spec: 0.36 });
+    spool.addBox(sx + 0.18, 0.018, sz, 0.048, 0.036, 0.38, STEEL_DARK, { spec: 0.36 });
+    for (const sideZ of [-0.165, 0.165]) {
+      spool.addSmoothCapsule([sx - 0.15, 0.028, sz + sideZ], [sx, 0.34, sz + sideZ], 0.018, 0.017, 5, STEEL_MID, { spec: 0.38 });
+      spool.addSmoothCapsule([sx + 0.15, 0.028, sz + sideZ], [sx, 0.34, sz + sideZ], 0.018, 0.017, 5, STEEL_MID, { spec: 0.38 });
+    }
+    // Central steel axle + dark end flanges + LARGE GOLDEN-COPPER / AMBER FIBER-OPTIC SPOOL DRUM
+    spool.addCylinder(sx, 0.33, sz, 0.024, 0.024, 0.39, 'z', 8, STEEL_MID, { spec: 0.50 });
+    spool.addCylinder(sx, 0.33, sz - 0.145, 0.185, 0.185, 0.020, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
+    spool.addCylinder(sx, 0.33, sz + 0.145, 0.185, 0.185, 0.020, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
+    spool.addCylinder(sx, 0.33, sz, 0.162, 0.162, 0.268, 'z', 16, COPPER_SPOOL, { spec: 0.52, heat: 0.32 });
+    // Highlighted wound fiber bands across the copper-amber drum for unmistakable readability in Overview & SquadCam
+    for (const bz of [-0.08, 0.0, 0.08]) {
+      spool.addCylinder(sx, 0.33, sz + bz, 0.166, 0.166, 0.036, 'z', 16, COPPER_SPOOL_HI, { spec: 0.58, heat: 0.34 });
+    }
+    // Payout guide arm & funnel tube leading optical fiber forward toward the quadcopter on the launch stand
+    spool.addSmoothCapsule([sx + 0.08, 0.33, sz + 0.16], [sx + 0.20, 0.35, sz + 0.08], 0.015, 0.014, 5, STEEL_MID, { spec: 0.42 });
+    spool.addCylinder(sx + 0.23, 0.35, sz + 0.07, 0.022, 0.015, 0.11, 'x', 8, COPPER_SPOOL_HI, { rotY: -0.22, spec: 0.54 });
+    linkNodes.push(new RigNode3D('fiber_spool', spool, { parent: 'hull', sectorIdx: 2 }));
+  }
+
+  // ── 5. Inclined Steel Launch Stand (`launch_stand`, stays visible when drone launched / ammo === 0) ──
+  const stand = new MeshBuilder3D();
+  const lx = 0.47, lz = -0.02;
+  stand.addBox(lx, 0.014, lz - 0.14, 0.34, 0.028, 0.036, STEEL_DARK, { spec: 0.34 });
+  stand.addBox(lx, 0.014, lz + 0.14, 0.34, 0.028, 0.036, STEEL_DARK, { spec: 0.34 });
+  stand.addBox(lx - 0.13, 0.014, lz, 0.036, 0.028, 0.31, STEEL_DARK, { spec: 0.34 });
+  for (const rzSide of [-0.125, 0.125]) {
+    // Front tall strut + rear short strut creating +20 deg launch angle
+    stand.addSmoothCapsule([lx + 0.11, 0.022, lz + rzSide], [lx + 0.10, 0.28, lz + rzSide], 0.013, 0.012, 4, STEEL_MID, { spec: 0.38 });
+    stand.addSmoothCapsule([lx - 0.12, 0.022, lz + rzSide], [lx - 0.11, 0.17, lz + rzSide], 0.013, 0.012, 4, STEEL_MID, { spec: 0.38 });
+    // Inclined launch rail + rear holdback lug
+    stand.addBox(lx, 0.23, lz + rzSide, 0.36, 0.020, 0.024, STEEL_MID, { rotZ: 0.35, spec: 0.44 });
+    stand.addBox(lx - 0.15, 0.185, lz + rzSide, 0.024, 0.044, 0.030, CASE_OLIVE, { rotZ: 0.35, spec: 0.28 });
+  }
+
+  // ── 6. 10-inch Strike FPV Quadcopter (`~0.50m` span) + Underslung PG-7VL HEAT Warhead ──
+  const drone = new MeshBuilder3D();
+  // 4 diagonal carbon arms (motor-to-motor diagonal = hypot(0.352, 0.352) = 0.498m ~ 0.50m!)
+  const armOffsets = [[0.176, 0.176], [-0.176, 0.176], [0.176, -0.176], [-0.176, -0.176]];
+  for (let ai = 0; ai < armOffsets.length; ai++) {
+    const [mx, mz] = armOffsets[ai];
+    drone.addSmoothCapsule([mx * 0.20, 0.008, mz * 0.20], [mx, 0.014, mz], 0.013, 0.010, 5, CARBON_FRAME, { spec: 0.34, heat: 0.40 });
+    drone.addCylinder(mx, 0.028, mz, 0.020, 0.021, 0.026, 'y', 8, STEEL_DARK, { spec: 0.50, heat: 0.72 });
+    drone.addCylinder(mx, 0.045, mz, 0.005, 0.005, 0.016, 'y', 6, STICK_METAL, { spec: 0.60 });
+  }
+  // Upper & lower carbon X-frame plates + flight controller stack
+  drone.addBeveledBox(0.0, 0.010, 0.0, 0.20, 0.012, 0.086, CARBON_FRAME, 0.004, { spec: 0.34 });
+  drone.addBeveledBox(-0.006, 0.036, 0.0, 0.175, 0.010, 0.076, CARBON_FRAME, 0.004, { spec: 0.34 });
+  drone.addBox(0.0, 0.023, 0.0, 0.064, 0.018, 0.060, [0.16, 0.18, 0.20], { spec: 0.30, heat: 0.65 });
+  // Top 6S LiPo battery brick + retention strap
+  drone.addBeveledBox(-0.015, 0.060, 0.0, 0.118, 0.038, 0.056, LIPO_PACK, 0.006, { spec: 0.26, heat: 0.72 });
+  drone.addBox(-0.015, 0.061, 0.0, 0.028, 0.042, 0.060, GOGGLE_HOUSING, { spec: 0.14 });
+  // Front FPV gimbal camera + lens
+  drone.addBeveledBox(0.094, 0.026, 0.0, 0.032, 0.028, 0.030, CASE_GRAPHITE, 0.004, { spec: 0.42 });
+  drone.addCylinder(0.112, 0.026, 0.0, 0.010, 0.011, 0.012, 'x', 8, GOGGLE_GLINT_TEAL, { spec: 0.62 });
+  // Underslung PG-7VL HEAT warhead (dark olive cylinder + ogive cone + copper standoff nose + mounting clamps)
+  drone.addBox(0.01, -0.010, 0.0, 0.12, 0.018, 0.052, CASE_GRAPHITE, { spec: 0.24 });
+  drone.addCylinder(-0.05, -0.044, 0.0, 0.030, 0.026, 0.14, 'x', 10, PG7_OLIVE, { spec: 0.24, heat: 0.38 });
+  drone.addCylinder( 0.045, -0.044, 0.0, 0.043, 0.030, 0.09, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
+  drone.addCylinder( 0.125, -0.044, 0.0, 0.016, 0.043, 0.09, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
+  drone.addCylinder( 0.190, -0.044, 0.0, 0.005, 0.016, 0.055, 'x', 8, COPPER_LINER, { spec: 0.56, heat: 0.44 });
+  if (isFiber) {
+    // Aft cylindrical fiber-optic micro-canister spool on tail of drone
+    drone.addCylinder(-0.142, 0.018, 0.0, 0.025, 0.027, 0.105, 'x', 10, [0.34, 0.37, 0.40], { spec: 0.42 });
+    drone.addCylinder(-0.188, 0.018, 0.0, 0.021, 0.025, 0.024, 'x', 10, COPPER_SPOOL, { spec: 0.52 });
+  } else {
+    // Rear VTX lollipop antenna mast
+    drone.addSmoothCapsule([-0.092, 0.036, 0.0], [-0.145, 0.105, 0.0], 0.0045, 0.004, 4, RC_GRAPHITE, { spec: 0.36 });
+    drone.addCylinder(-0.148, 0.112, 0.0, 0.013, 0.013, 0.022, 'y', 8, [0.52, 0.18, 0.16], { spec: 0.34 });
+  }
+
+  // 10-inch twin-blade propellers + subtle rotor disc rims
+  const rotors = new MeshBuilder3D();
+  for (let ai = 0; ai < armOffsets.length; ai++) {
+    const [mx, mz] = armOffsets[ai];
+    const bladeAng = ai * 0.68 + 0.24;
+    rotors.addCylinder(mx, 0.0, mz, 0.112, 0.112, 0.0022, 'y', 10, [0.16, 0.18, 0.21], { spec: 0.34 });
+    rotors.addBox(mx, 0.003, mz, 0.228, 0.0035, 0.018, [0.22, 0.24, 0.28], { rotY: bladeAng, spec: 0.46 });
+  }
+
+  const nodes = [
+    new RigNode3D('hull', new Float32Array(0)),
+    new RigNode3D('operator_pilot', pilotLegs, {
+      parent: 'hull',
+      pivot: [-0.36, 0.0, -0.22],
+      baseRot: [0, -0.15, 0],
+      sectorIdx: 0
+    }),
+    new RigNode3D('operator_pilot_torso', pilotTorso, {
+      parent: 'operator_pilot',
+      pivot: [0.0, 0.46, 0.0],
+      sectorIdx: 0
+    }),
+    new RigNode3D('operator_nav', navLegs, {
+      parent: 'hull',
+      pivot: [-0.24, 0.0, 0.33],
+      baseRot: [0, 0.44, 0],
+      sectorIdx: 1
+    }),
+    new RigNode3D('operator_nav_torso', navTorso, {
+      parent: 'operator_nav',
+      pivot: [0.0, 0.47, 0.0],
+      sectorIdx: 1
+    }),
+    new RigNode3D('gcs_case', gcsCase, { parent: 'hull', sectorIdx: 3 }),
+    new RigNode3D('gcs_screen', gcsScreen, { parent: 'hull', sectorIdx: 3 }),
+    ...linkNodes,
+    new RigNode3D('launch_stand', stand, { parent: 'hull', sectorIdx: 3 }),
+    new RigNode3D('drone_body', drone, {
+      parent: 'hull',
+      pivot: [0.47, 0.255, -0.02],
+      baseRot: [0, 0, 0.35],
+      sectorIdx: 2
+    }),
+    new RigNode3D('drone_rotors', rotors, {
+      parent: 'drone_body',
+      pivot: [0.0, 0.044, 0.0]
+    })
+  ];
+
+  return new UnitRig3D(isFiber ? 'fpv_fiber' : 'fpv', nodes, {
+    sectorCenters: [[-0.36, 0.56, -0.22], [-0.24, 0.56, 0.33], [0.25, 0.65, -0.22], [0.18, 0.16, 0.04]],
+    boundsRadius: 0.76,
+    camDist: 3.62,
+    camHeight: 1.98,
+    operatorCount: 2,
+    isTacticalFpvOperatorCrew: true,
+    isFiberCrew: Boolean(isFiber),
+    spoolFeedLocal: [0.29, 0.35, -0.31],
+    droneFiberAnchorLocal: [-0.195, 0.018, 0.0]
+  });
+}
+
+// Ensure lazy catalog registration runs first before overriding `fpv` and `fpv_fiber` with tactical 2-operator rigs!
+getUnitRig3D('fpv', 'blue');
+registerUnitRigBuilder('fpv', (pal, fac) => buildTacticalFpvOperatorCrewRig3D(pal, fac, false));
+registerUnitRigBuilder('fpv_fiber', (pal, fac) => buildTacticalFpvOperatorCrewRig3D(pal, fac, true));

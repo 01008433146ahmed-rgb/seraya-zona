@@ -340,6 +340,15 @@ export class GameLoop {
     if (this.renderer?.renderer3d) {
       this.renderer.renderer3d._onManualSquadCamRotate = () => this.clearHoverOnCameraRotate();
     }
+    if (this.ui && typeof this.ui.updateHud === 'function' && !this.ui._uavSquadCamWrapped) {
+      const origUpdateHud = this.ui.updateHud.bind(this.ui);
+      this.ui.updateHud = (st, uiSt) => {
+        const res = origUpdateHud(st, uiSt);
+        this._syncUavSquadCamButtonState(st, uiSt);
+        return res;
+      };
+      this.ui._uavSquadCamWrapped = true;
+    }
 
     this.ui.bindHandlers({
       onAudioUnlock: () => soundEngine.resumeAudio(),
@@ -2953,8 +2962,11 @@ export class GameLoop {
     const def = getUnitType(unit.typeId);
     if (!def || def.staticObj) return false;
     const tid = unit.typeId;
+    if (tid === 'fpv' || tid === 'fpv_fiber') {
+      return true;
+    }
     if (
-      tid === 'rec' || tid === 'uav' || tid === 'fpv' || tid === 'fpv_fiber' ||
+      tid === 'rec' || tid === 'uav' ||
       tid === 'bmb' || tid === 'aid' || tid === 'sbm' || tid === 'hel' ||
       tid === 'mor' || tid === 'mortar' || tid === 'art' || tid === 'mrl' || tid === 'mlrs' ||
       tid === 'hq_bunker' || tid === 'supply_truck' || tid === 'rer_station' || tid === 'ew' ||
@@ -3899,6 +3911,27 @@ export class GameLoop {
    * (card click, map click, Tab, or auto-switch) without unsolicited SquadCam jumps.
    * Manual SquadCam toggle via [V] / camera button remains 100% available.
    */
+  _syncUavSquadCamButtonState(state, uiState) {
+    if (typeof document === 'undefined' || !state || state.over) return;
+    const sel = getSelectedUnit(state);
+    if (!sel || !sel.alive || sel.team !== 'player') return;
+    if (sel.typeId !== 'fpv' && sel.typeId !== 'fpv_fiber') return;
+    const sqOn = Boolean(uiState?.squadCamActive);
+    if (sqOn) return;
+    const dockBtn = document.getElementById('hud6a-cam-mode-btn') || document.getElementById('hud6a-dock-immersion');
+    if (dockBtn && dockBtn.disabled) {
+      dockBtn.disabled = false;
+      dockBtn.classList.remove('is-disabled');
+      dockBtn.setAttribute('aria-disabled', 'false');
+    }
+    const topBtn = document.getElementById('hud6a-btn-cam');
+    if (topBtn && topBtn.disabled) {
+      topBtn.disabled = false;
+      topBtn.classList.remove('is-disabled');
+      topBtn.setAttribute('aria-disabled', 'false');
+    }
+  }
+
   _isRearOverviewOnlyUnit(u) {
     if (!u) return true;
     const tid = u.typeId;
@@ -3912,8 +3945,6 @@ export class GameLoop {
       tid === 'rer_station' ||
       tid === 'supply_truck' ||
       tid === 'hq_bunker' ||
-      tid === 'fpv' ||
-      tid === 'fpv_fiber' ||
       tid === 'uav' ||
       tid === 'rec'
     ) {
