@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223q';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223q';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223r';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223r';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223q';
+} from './core/config.js?v=223r';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223q';
-import { MapEngine } from './core/map.js?v=223q';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223q';
-import { CombatSystem } from './core/combat.js?v=223q';
-import { AIController } from './core/ai.js?v=223q';
-import { Renderer } from './view/renderer.js?v=223q';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223q';
-import { soundEngine } from './view/sound.js?v=223q';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223q';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223q';
-import { damageTracker } from './view/damageModel.js?v=223q';
+} from './core/state.js?v=223r';
+import { MapEngine } from './core/map.js?v=223r';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223r';
+import { CombatSystem } from './core/combat.js?v=223r';
+import { AIController } from './core/ai.js?v=223r';
+import { Renderer } from './view/renderer.js?v=223r';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223r';
+import { soundEngine } from './view/sound.js?v=223r';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223r';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223r';
+import { damageTracker } from './view/damageModel.js?v=223r';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223q';
-import { hangar3d } from './view/hangar3d.js?v=223q';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223q';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223q';
+} from './view/metaProgression.js?v=223r';
+import { hangar3d } from './view/hangar3d.js?v=223r';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223r';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223r';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223q';
+} from './ui/interactionRules.js?v=223r';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223q';
+} from './ui/hommLoopHud.js?v=223r';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223q';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223q';
+} from './ui/tacticalPickups.js?v=223r';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223r';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223q';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223q';
+} from './ui/tacticalDirector.js?v=223r';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223r';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223q';
+} from './view/demoDirector.js?v=223r';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223q';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223q';
+} from './view/storage.js?v=223r';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223r';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223q';
+} from './data/bakhmutPolygon.js?v=223r';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -2962,13 +2962,13 @@ export class GameLoop {
     const def = getUnitType(unit.typeId);
     if (!def || def.staticObj) return false;
     const tid = unit.typeId;
-    if (tid === 'fpv' || tid === 'fpv_fiber') {
+    if (tid === 'fpv' || tid === 'fpv_fiber' || tid === 'mor' || tid === 'mortar') {
       return true;
     }
     if (
       tid === 'rec' || tid === 'uav' ||
       tid === 'bmb' || tid === 'aid' || tid === 'sbm' || tid === 'hel' ||
-      tid === 'mor' || tid === 'mortar' || tid === 'art' || tid === 'mrl' || tid === 'mlrs' ||
+      tid === 'art' || tid === 'mrl' || tid === 'mlrs' ||
       tid === 'hq_bunker' || tid === 'supply_truck' || tid === 'rer_station' || tid === 'ew' ||
       tid === 'for' || tid === 'sam'
     ) {
@@ -3915,7 +3915,7 @@ export class GameLoop {
     if (typeof document === 'undefined' || !state || state.over) return;
     const sel = getSelectedUnit(state);
     if (!sel || !sel.alive || sel.team !== 'player') return;
-    if (sel.typeId !== 'fpv' && sel.typeId !== 'fpv_fiber') return;
+    if (sel.typeId !== 'fpv' && sel.typeId !== 'fpv_fiber' && sel.typeId !== 'mor' && sel.typeId !== 'mortar') return;
     const sqOn = Boolean(uiState?.squadCamActive);
     if (sqOn) return;
     const dockBtn = document.getElementById('hud6a-cam-mode-btn') || document.getElementById('hud6a-dock-immersion');
@@ -3936,8 +3936,6 @@ export class GameLoop {
     if (!u) return true;
     const tid = u.typeId;
     if (
-      tid === 'mor' ||
-      tid === 'mortar' ||
       tid === 'mrl' ||
       tid === 'mlrs' ||
       tid === 'art' ||
@@ -6017,7 +6015,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223q')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223r')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -16959,10 +16957,13 @@ export class GameLoop {
     const uDef = getUnitType(u.typeId);
     if (!uDef || uDef.staticObj) return null;
 
-    // 1. Evaluate visible enemy attack targets (including infantry RPG/grenade selection)
-    const enemies = getAliveUnits(s, 'enemy').filter((e) => (
-      e && e.alive && (e.spotted || s.fog?.player?.[e.y]?.[e.x] === 2)
-    ));
+    // 1. Evaluate visible enemy attack targets (including infantry RPG/grenade selection & mortar indirect strike priority)
+    const unitHasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+    const enemies = unitHasAmmo
+      ? getAliveUnits(s, 'enemy').filter(
+          (e) => e && e.alive && (e.spotted || (s.fog?.player?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
+        )
+      : [];
     let bestAttack = null;
     let bestAttackScore = -1e9;
     const prevWeaponMode = this.uiState.assaultWeaponMode;
@@ -17022,9 +17023,16 @@ export class GameLoop {
         return best;
       };
       const curGoalDist = distToNearestGoal(u.x, u.y);
-      const isRearSupport = u.typeId === 'mor' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'ew';
+      const isMortar = u.typeId === 'mor' || u.typeId === 'mortar';
+      const isRearSupport = u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'ew';
       const isArmor = u.typeId === 'tnk' || u.typeId === 'apc';
       const isInfantry = u.typeId === 'ass' || u.typeId === 'inf';
+      const hqUnits = (s.units || []).filter((hu) => hu && hu.alive && hu.typeId === 'hq_bunker');
+      const morMinRange = uDef.minRange || 2;
+      const morMaxRange = uDef.range || 7;
+
+      // Stage 2.23t Node 2.3: If mortar is already deployed in forward covered belt (`y <= 10`) and no move brings a spotted target into range, enter ОБОРОНА
+      const morAlreadyForward = isMortar && u.y <= 10;
 
       let bestTile = null;
       let bestMoveScore = -1e9;
@@ -17035,6 +17043,41 @@ export class GameLoop {
         const tData = getTile(s, tile.x, tile.y);
         const stepDist = Math.hypot(tile.x - u.x, tile.y - u.y);
         const nextGoalDist = distToNearestGoal(tile.x, tile.y);
+        if (isMortar) {
+          // Never step right behind or flush against HQ bunker wall (`|dx| <= 1 && |dy| <= 1`), and never shuffle backwards/sideways when advancing
+          const nearHqWall = hqUnits.some((hu) => Math.abs(tile.x - hu.x) <= 1 && Math.abs(tile.y - hu.y) <= 1);
+          if (nearHqWall) continue;
+          if (tile.y >= u.y && enemies.length === 0) continue;
+          let mScore = (u.y - tile.y) * 16.0 + (curGoalDist - nextGoalDist) * 7.0;
+          // Prefer covered firing belt `y in [9 .. 11]` (not diving into point-blank `y < 8`)
+          if (tile.y < 8) mScore -= (8 - tile.y) * 28.0;
+          if (tData?.type === 'ruins' || tData?.type === 'trench' || tData?.type === 'bunker' || tData?.type === 'barricade' || tData?.hasBarricade) {
+            mScore += 11.0;
+          } else {
+            const northCover = getTile(s, tile.x, tile.y - 1);
+            if (northCover && (northCover.type === 'building' || northCover.type === 'urban_block' || northCover.type === 'ruins')) {
+              mScore += 7.5;
+            }
+          }
+          // Strong bonus if advancing onto `(tile.x, tile.y)` brings a scouted enemy into 82-mm indirect range `[minRange .. maxRange]`!
+          let bringsTargetInRange = false;
+          if (unitHasAmmo && enemies.length > 0) {
+            for (const e of enemies) {
+              const dE = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
+              if (dE >= morMinRange && dE <= morMaxRange) {
+                bringsTargetInRange = true;
+                mScore += 36.0;
+                break;
+              }
+            }
+          }
+          if (morAlreadyForward && !bringsTargetInRange) continue;
+          if (mScore > bestMoveScore) {
+            bestMoveScore = mScore;
+            bestTile = tile;
+          }
+          continue;
+        }
         let score = (curGoalDist - nextGoalDist) * 14.0;
         if (isRearSupport) {
           // Support stays safe in southern/mid belt (y >= 12), taking short 1-2 tile tactical shifts
@@ -17191,7 +17234,9 @@ export class GameLoop {
         }
 
         // Optional HQ Satellite РАССВЕТ at start of turn when few enemies are spotted
-        const spottedEnemies = getAliveUnits(s, 'enemy').filter((e) => e.spotted || s.fog?.player?.[e.y]?.[e.x] === 2).length;
+        const spottedEnemies = getAliveUnits(s, 'enemy').filter(
+          (e) => e.spotted || (s.fog?.player?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true)
+        ).length;
         if (spottedEnemies < 3 && this._canUseHq('hq_satellite') && !this._autoBattleInspection.has(`${s.turn}:hq_sat`)) {
           this._autoBattleInspection.set(`${s.turn}:hq_sat`, { turn: s.turn, uid: 'hq_sat', done: true });
           const satX = Math.floor((s.width || 21) * 0.5);
