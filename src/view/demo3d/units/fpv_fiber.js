@@ -11,8 +11,8 @@
 // - Shared geometries across arms/posts/motors/blades for lean VRAM!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223l';
-import { registerUnit } from './registry.js?v=223l';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223m';
+import { registerUnit } from './registry.js?v=223m';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -23,11 +23,11 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223l';
+} from '../scene/geomUtils.js?v=223m';
 import {
   getRotorBlurTexture,
   getContactShadowTexture
-} from '../scene/smokeSystem.js?v=223l';
+} from '../scene/smokeSystem.js?v=223m';
 
 export function createFpvFiberUnit(materials, ctx) {
   const group = new THREE.Group();

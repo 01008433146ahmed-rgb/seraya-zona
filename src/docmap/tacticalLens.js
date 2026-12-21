@@ -6,7 +6,7 @@
 // mask, plus dedicated lens-interior spatial-hash callouts.
 // ═══════════════════════════════════════════════════════════════════════
 
-import { TacticalCalloutLayer } from './tacticalCallouts.js?v=223l';
+import { TacticalCalloutLayer } from './tacticalCallouts.js?v=223m';
 
 export class TacticalMagnifierLens {
   constructor(maplibregl, options = {}) {
