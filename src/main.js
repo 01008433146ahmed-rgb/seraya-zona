@@ -18349,10 +18349,10 @@ export class GameLoop {
           if (this.ui) {
             this.ui._lastRenderer3d = this.renderer?.renderer3d || null;
             const isModeTransNow = Boolean(this.renderer?.renderer3d?.isCameraModeTransitioning?.());
-            if (isModeTransNow || nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
+            if (isModeTransNow || nowTs - (this._lastMinimapSyncMs || 0) >= 33) {
               if (!isModeTransNow) this._lastMinimapSyncMs = nowTs;
-              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d, isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) < 66));
-              if (isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) >= 66)) {
+              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d, isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) < 33));
+              if (isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) >= 33)) {
                 this._lastMinimapSyncMs = nowTs;
               }
             }
