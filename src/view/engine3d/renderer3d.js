@@ -23196,7 +23196,6 @@ export class Renderer3D {
           for (let k = 0; k < prevMoveGridSnap.length; k++) {
             groundBatch.data.push(prevMoveGridSnap[k]);
           }
-          groundBatch.vertexCount += Math.floor(prevMoveGridSnap.length / 11);
         } else {
           if (prevMoveGridSnap.length > 0) {
             if (!this.cache._map.has('ov:movePerim') || this._lastUploadedMovePerimKey !== perimMaskCacheKey) {
