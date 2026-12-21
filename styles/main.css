@@ -16288,9 +16288,14 @@ button, select {
   flex-direction: column;
   gap: 3px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.42);
+  opacity: 1;
+  visibility: visible;
+  will-change: opacity;
 }
 .hud6a-minimap.hidden {
-  display: none !important;
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
 }
 .hud6a-minimap-hdr {
   display: flex;

@@ -3226,6 +3226,7 @@ export class GameLoop {
     let targetUnit = uid != null
       ? (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && u.uid === uid) || null
       : getSelectedUnit(this.state);
+    const prevSelUid = this.state?.selectedUnitId ?? null;
     if (!targetUnit || !targetUnit.alive || targetUnit.team !== 'player') {
       targetUnit = (this.state.units || []).find((u) => u && u.alive && u.team === 'player' && !this._isRearOverviewOnlyUnit(u))
         || null;
@@ -3263,24 +3264,32 @@ export class GameLoop {
     );
     const isUavSqCam = Boolean(this.renderer?.renderer3d?._isUavSquadCamUnit?.(targetUnit));
     this.uiState.inLabyrinthQuarter = isLabyrinthIn && !isUavSqCam;
-    soundEngine.resumeAudio?.();
-    soundEngine.setSquadCamFilter(true, false);
-    soundEngine.setLabyrinthAmbient(isLabyrinthIn && !isUavSqCam, false);
-    this._syncCanyonAtmosphereAudio(false);
-    if (!wasAlreadyInSquadCam && !opts?.noDiveSfx) {
-      soundEngine.playSquadCamDiveSfx?.();
+    // Defer WebAudio graph unlock/filter transitions off the click frame (0ms click lag!)
+    const wantDiveSfx = !wasAlreadyInSquadCam && !opts?.noDiveSfx;
+    const wantRadioClick = !opts?.silent;
+    const wantLabAmb = isLabyrinthIn && !isUavSqCam;
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        soundEngine.resumeAudio?.();
+        soundEngine.setSquadCamFilter(true, false);
+        soundEngine.setLabyrinthAmbient(wantLabAmb, false);
+        this._syncCanyonAtmosphereAudio(false);
+        if (wantDiveSfx) soundEngine.playSquadCamDiveSfx?.();
+        if (wantRadioClick) soundEngine.playRadioClick();
+      });
     }
     this.ui?.setSquadCamVignette?.(!isUavSqCam, isLabyrinthIn && !isUavSqCam);
     this.ui?.noteSquadHudActivity?.();
-    this._recomputeHighlights();
-    if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
-    this._updateHoverContext();
-    if (!opts?.silent) {
-      soundEngine.playRadioClick();
+    if (targetUnit.uid !== prevSelUid) {
+      this._recomputeHighlights();
     }
-    this.ui.updateHud(this.state, this.uiState);
-    if (!wasAlreadyInSquadCam) {
-      this.renderer?.resize?.();
+    this._updateHoverContext();
+    if (!wasAlreadyInSquadCam && targetUnit.uid === prevSelUid && typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(() => {
+        if (this.state && this.ui) this.ui.updateHud(this.state, this.uiState);
+      });
+    } else {
+      this.ui.updateHud(this.state, this.uiState);
     }
     this._evaluateSquadCamRadioDispatch();
     return true;
@@ -3354,20 +3363,16 @@ export class GameLoop {
     if (this.renderer) {
       this.renderer.exitSquadCam(immediate);
     }
-    if (wasActive && this.state && selExit && selExit.alive && selExit.team === 'player') {
-      this.panToUnitWithRadius(selExit, [], Boolean(immediate), { forceCenter: true, manualOverrideHqLock: true });
+    if (wasActive && immediate && this.state && selExit && selExit.alive && selExit.team === 'player') {
+      this.panToUnitWithRadius(selExit, [], true, { forceCenter: true, manualOverrideHqLock: true });
     }
     if (wasActive && !immediate) {
       soundEngine.playRadioClick();
     }
     if (this.state) {
-      this._recomputeHighlights();
-      if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
+      if (immediate) this._recomputeHighlights();
       this._updateHoverContext();
       this.ui.updateHud(this.state, this.uiState);
-      if (wasActive) {
-        this.renderer?.resize?.();
-      }
     }
     return wasActive;
   }
@@ -18343,9 +18348,13 @@ export class GameLoop {
           this.renderer.render(this.state, this.uiState);
           if (this.ui) {
             this.ui._lastRenderer3d = this.renderer?.renderer3d || null;
-            if (nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
-              this._lastMinimapSyncMs = nowTs;
-              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d);
+            const isModeTransNow = Boolean(this.renderer?.renderer3d?.isCameraModeTransitioning?.());
+            if (isModeTransNow || nowTs - (this._lastMinimapSyncMs || 0) >= 66) {
+              if (!isModeTransNow) this._lastMinimapSyncMs = nowTs;
+              this.ui.syncHud6aMinimap?.(this.state, this.uiState, this.renderer?.renderer3d, isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) < 66));
+              if (isModeTransNow && (nowTs - (this._lastMinimapSyncMs || 0) >= 66)) {
+                this._lastMinimapSyncMs = nowTs;
+              }
             }
             this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);

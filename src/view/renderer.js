@@ -222,7 +222,7 @@ function pickBestHoverCardPlacement(sp, cw, ch, obstacles, placedPlateRects, bou
   };
 }
 
-function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect = null) {
+function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect = null, subpixel = false) {
   const sorted = plates.slice().sort((a, b) => {
     if ((b.priority || 0) !== (a.priority || 0)) return (b.priority || 0) - (a.priority || 0);
     const dy = Math.round(a.y) - Math.round(b.y);
@@ -255,10 +255,11 @@ function solveOverlayPlateLayout(plates, fixedObstacles, bounds, hoverCardRect =
     return true;
   };
 
-  const clampPos = (x, y, w, h) => ({
-    x: Math.round(clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - w))),
-    y: Math.round(clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - h)))
-  });
+  const clampPos = (x, y, w, h) => {
+    const cx = clamp(x, bounds.minX, Math.max(bounds.minX, bounds.maxX - w));
+    const cy = clamp(y, bounds.minY, Math.max(bounds.minY, bounds.maxY - h));
+    return subpixel ? { x: cx, y: cy } : { x: Math.round(cx), y: Math.round(cy) };
+  };
 
   for (let i = 0; i < sorted.length; i++) {
     const p = sorted[i];
@@ -5910,6 +5911,13 @@ export class Renderer {
     };
 
     const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+    const squadBlendNow = typeof this.renderer3d?.getSquadBlend === 'function'
+      ? this.renderer3d.getSquadBlend()
+      : (isSquadCamNow ? 1.0 : 0.0);
+    const isCamMovingSubpixel = Boolean(
+      this.renderer3d?.isCameraModeTransitioning?.() ||
+      this.renderer3d?.isOverviewCameraMoving?.()
+    );
     if (this.renderer3d) {
       if (!this.renderer3d._lastEnemyShieldRects) this.renderer3d._lastEnemyShieldRects = [];
       this.renderer3d._lastEnemyShieldRects.length = 0;
@@ -5979,8 +5987,10 @@ export class Renderer {
           const ndcY = (mVp[1] * a.wx + mVp[5] * a.wy + mVp[9] * a.wz + mVp[13]) / cw;
           const ndcZ = (mVp[2] * a.wx + mVp[6] * a.wy + mVp[10] * a.wz + mVp[14]) / cw;
           if (ndcZ < -1 || ndcZ > 1 || Math.abs(ndcX) > 0.94 || Math.abs(ndcY) > 0.92) continue;
-          const sx = Math.round((ndcX * 0.5 + 0.5) * vwA);
-          const sy = Math.round((0.5 - ndcY * 0.5) * vhA);
+          const sxRaw = (ndcX * 0.5 + 0.5) * vwA;
+          const syRaw = (0.5 - ndcY * 0.5) * vhA;
+          const sx = isCamMovingSubpixel ? sxRaw : Math.round(sxRaw);
+          const sy = isCamMovingSubpixel ? syRaw : Math.round(syRaw);
           const minTopY = Math.abs(sx - vwA * 0.5) < 200 ? 96 : 46;
           if (sx < 40 || sx > vwA - 40 || sy < minTopY || sy > vhA - 114) continue;
           if (sx < 274 && sy > vhA - 244) continue;
@@ -6980,11 +6990,13 @@ export class Renderer {
         }
       }
 
-      // Stage 2.13c Node 3: In SquadCam, STRICTLY ZERO markers over the active selected squad (`squadCamSelfUnitMarkerCount = 0`),
-      // and hide occluded/far allies; show calm 78% micro-markers over visible neighbor allies in frame (auto-faded <= 0.18 near aim reticle).
+      // Stage 2.13c Node 3 + Stage 2.23w: In settled SquadCam (`squadBlend >= 0.995`), STRICTLY ZERO markers over the active selected squad;
+      // during 340ms Overview <-> SquadCam transition, smoothly cross-fade overview badge alpha by `(1 - squadBlendNow)`!
       let isSquadCamNeighborMicro = false;
       let squadCamNeighborAlpha = 0.82;
-      if (isSquadCamNow && !isEnemy) {
+      const isModeBlending = squadBlendNow > 0.005 && squadBlendNow < 0.995;
+      const overviewFadeMul = clamp(1.0 - squadBlendNow, 0.0, 1.0);
+      if (isSquadCamNow && !isEnemy && !isModeBlending) {
         const isSelfSq = Boolean(isSel || (sel && u.uid === sel.uid));
         const sqVisAlpha = isSelfSq
           ? 0
@@ -7007,6 +7019,11 @@ export class Renderer {
           }
         }
         markerStats.squadCamNeighborAllyMarkersCount++;
+      } else if (isModeBlending && !isEnemy) {
+        const isSelfSq = Boolean(isSel || (sel && u.uid === sel.uid));
+        if (isSelfSq && overviewFadeMul <= 0.01) {
+          continue;
+        }
       }
       if (!isSquadCamNow && !isEnemy) {
         markerStats.overviewAlliedBadgesCount++;
@@ -7019,11 +7036,13 @@ export class Renderer {
       // Unified minimalist overhead markers across ALL friendly units (strict uniform 28x25 charcoal plaque geometry!)
       const isCompactOverviewEnemy = true;
       const bw = isBakhmutGraphiteAlly ? 28 : (isHqUnit ? 28 : (isSel ? 28 : 24));
-      const bx = Math.round(sp.x - bw * 0.5);
-      let by = Math.round(sp.y - 4);
+      const bxRaw = sp.x - bw * 0.5;
+      let byRaw = sp.y - 4;
+      const bx = isCamMovingSubpixel ? bxRaw : Math.round(bxRaw);
+      let by = isCamMovingSubpixel ? byRaw : Math.round(byRaw);
       if (activeRingTopY !== null) {
         // Stage 2.10b Node 1.2: Guarantee crisp vertical gap (>= 8 px) between active badge/HP bar and top of tactical ring on 1080p & 720p
-        const maxByForRing = Math.floor(activeRingTopY - 12);
+        const maxByForRing = isCamMovingSubpixel ? (activeRingTopY - 12) : Math.floor(activeRingTopY - 12);
         if (by > maxByForRing) by = maxByForRing;
         markerStats.activeBadgeToRingGapPx = Math.round((activeRingTopY - (by + 4)) * 10) / 10;
       }
@@ -7045,7 +7064,7 @@ export class Renderer {
       const sqCamAllyCachedAlpha = (isSquadCamNow && !uiState.cinemaDemoActive && !isEnemy && !isSel && !isHoveredUnit)
         ? ((this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256) ? this._sqCamAllyAlphaArr[u.uid] : 0.20)
         : null;
-      const allyBadgeAlpha = (isSquadCamNeighborMicro
+      const baseOverviewAllyAlpha = (isSquadCamNeighborMicro
         ? squadCamNeighborAlpha
         : (sqCamAllyCachedAlpha !== null
           ? sqCamAllyCachedAlpha
@@ -7054,6 +7073,16 @@ export class Renderer {
             : ((isSel || isHoveredUnit || isHqUnit)
               ? 1.0
               : (dimOtherAlly ? (unitExhausted ? 0.44 : 0.84) : (unitExhausted ? 0.44 : (unitCleanup ? 0.78 : 1.0))))))) * squadCamAllyFogAlpha;
+      const sqModeTargetAllyAlpha = isSel
+        ? 0.0
+        : (isHqUnit
+          ? 1.0
+          : ((!def?.staticObj && this._sqCamAllyAlphaArr && u.uid >= 0 && u.uid < 256)
+            ? this._sqCamAllyAlphaArr[u.uid]
+            : 0.0));
+      const allyBadgeAlpha = (isModeBlending && !isEnemy)
+        ? (baseOverviewAllyAlpha * overviewFadeMul + sqModeTargetAllyAlpha * squadBlendNow)
+        : baseOverviewAllyAlpha;
       const allyBadgeScale = isSquadCamNeighborMicro
         ? 0.78
         : (sqCamAllyCachedAlpha !== null
@@ -7102,7 +7131,7 @@ export class Renderer {
           : '800 10px system-ui, -apple-system, sans-serif');
       const tagW = isBakhmutGraphiteAlly ? 28 : 26;
       const tagH = isEnemy ? 29 : (isBakhmutGraphiteAlly ? 25 : 19);
-      const tagX = Math.round(sp.x - tagW * 0.5);
+      const tagX = isCamMovingSubpixel ? (sp.x - tagW * 0.5) : Math.round(sp.x - tagW * 0.5);
       const tagY = isEnemy ? (by - tagH - 2) : (by - tagH);
       if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
         markerStats.bakhmutGraphiteAllyBadgesCount = (markerStats.bakhmutGraphiteAllyBadgesCount || 0) + 1;
@@ -7187,12 +7216,12 @@ export class Renderer {
         for (let ci = 0; ci < statusChips.length; ci++) {
           const ch = statusChips[ci];
           const cw = Math.ceil(ctx.measureText(ch.text).width + 8);
-          const cy = Math.round(curBottom - statusPh);
+          const cy = isCamMovingSubpixel ? (curBottom - statusPh) : Math.round(curBottom - statusPh);
           laidOutChips.push({
             ...ch,
             w: cw,
             h: statusPh,
-            x: Math.round(sp.x - cw * 0.5),
+            x: isCamMovingSubpixel ? (sp.x - cw * 0.5) : Math.round(sp.x - cw * 0.5),
             y: cy
           });
           curBottom = cy - statusGap;
@@ -7237,10 +7266,14 @@ export class Renderer {
       const defLabelText = '';
       let defPillW = 0;
 
-      const plateLeft = Math.floor(Math.min(...leftCandidates));
-      const plateRight = Math.ceil(Math.max(...rightCandidates));
-      const plateTop = Math.floor(Math.min(...topCandidates));
-      const plateBottom = Math.ceil(Math.max(...bottomCandidates));
+      const rawPlateLeft = Math.min(...leftCandidates);
+      const rawPlateRight = Math.max(...rightCandidates);
+      const rawPlateTop = Math.min(...topCandidates);
+      const rawPlateBottom = Math.max(...bottomCandidates);
+      const plateLeft = isCamMovingSubpixel ? rawPlateLeft : Math.floor(rawPlateLeft);
+      const plateRight = isCamMovingSubpixel ? rawPlateRight : Math.ceil(rawPlateRight);
+      const plateTop = isCamMovingSubpixel ? rawPlateTop : Math.floor(rawPlateTop);
+      const plateBottom = isCamMovingSubpixel ? rawPlateBottom : Math.ceil(rawPlateBottom);
       const plateW = Math.max(24, plateRight - plateLeft);
       const plateH = Math.max(12, plateBottom - plateTop);
 
@@ -9469,7 +9502,7 @@ export class Renderer {
     };
 
     // Layout all unit/tactical plates FIRST so red enemy HP/status plates stay anchored and never overlap top-right HUD / minimap!
-    const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, null);
+    const placedPlates = solveOverlayPlateLayout(overlayPlates, fixedObstacles, plateBounds, null, isCamMovingSubpixel);
     const drawSortedPlates = placedPlates.slice().sort((a, b) => (a.plate.zOrder || 0) - (b.plate.zOrder || 0));
     const drawnPlateRects = [];
     const targetAvailRects = [];

@@ -4080,7 +4080,7 @@ export class UIManager {
    * Static sector terrain/buildings layout is cached on an offscreen 2D canvas and rebuilt only on map/breach changes.
    * Visible in Overview mode and automatically hidden in SquadCam immersion mode.
    */
-  syncHud6aMinimap(state, uiState = {}, renderer3d = null) {
+  syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
     const cv = this._el('hud6a-minimap-cv');
     if (!wrap || !cv || !state || !state.grid) return;
@@ -4093,16 +4093,28 @@ export class UIManager {
     }
 
     const isSquadCamNow = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
-    const hideMap = Boolean(
-      isSquadCamNow ||
+    const sqBlend = typeof renderer3d?.getSquadBlend === 'function'
+      ? renderer3d.getSquadBlend()
+      : (isSquadCamNow ? 1.0 : 0.0);
+    const hardHide = Boolean(
       uiState?.cinemaDemoActive ||
       uiState?.isPanorama ||
       state.over
     );
+    const mapAlpha = hardHide ? 0.0 : Math.max(0.0, Math.min(1.0, 1.0 - sqBlend));
+    const hideMap = mapAlpha <= 0.01;
     if (wrap.classList.contains('hidden') !== hideMap) {
       wrap.classList.toggle('hidden', hideMap);
     }
-    if (hideMap) return;
+    const nextOp = hideMap ? '' : (mapAlpha >= 0.995 ? '' : mapAlpha.toFixed(3));
+    if (wrap.style.opacity !== nextOp) {
+      wrap.style.opacity = nextOp;
+    }
+    const nextPe = (!hideMap && mapAlpha < 0.5) ? 'none' : '';
+    if (wrap.style.pointerEvents !== nextPe) {
+      wrap.style.pointerEvents = nextPe;
+    }
+    if (hideMap || opacityOnly) return;
 
     const t0 = typeof performance !== 'undefined' ? performance.now() : 0;
     const ctx = this._minimapCtx || (this._minimapCtx = cv.getContext('2d'));
