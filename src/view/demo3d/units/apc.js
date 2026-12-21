@@ -9,8 +9,8 @@
 //   muzzle flash lighting on hull, flying 30mm brass casings & ground dust!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=223u';
-import { registerUnit } from './registry.js?v=223u';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=223v';
+import { registerUnit } from './registry.js?v=223v';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=223u';
+} from '../scene/geomUtils.js?v=223v';
 
 export function createApcUnit(materials, ctx) {
   const group = new THREE.Group();

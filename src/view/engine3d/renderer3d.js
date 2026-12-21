@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223u';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223u';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223u';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223u';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223u';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223u';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223v';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223v';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223v';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223v';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223v';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223v';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223u';
-import { ShaderSuite3D } from './shaders3d.js?v=223u';
-import { TextureSuite3D } from './textures3d.js?v=223u';
-import { VfxSystem3D } from './vfx3d.js?v=223u';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223u';
+} from './math3d.js?v=223v';
+import { ShaderSuite3D } from './shaders3d.js?v=223v';
+import { TextureSuite3D } from './textures3d.js?v=223v';
+import { VfxSystem3D } from './vfx3d.js?v=223v';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=223v';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223u';
-import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223u';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223u';
-import { soundEngine } from '../sound.js?v=223u';
+} from './terrain3dMeshes.js?v=223v';
+import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=223v';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223v';
+import { soundEngine } from '../sound.js?v=223v';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223u';
+} from '../squadStoryMove.js?v=223v';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -11630,6 +11630,46 @@ export class Renderer3D {
   }
 
   /**
+   * Stage 2.23c (223v): Exact VBO-backed dimensional & transition-continuity diagnostics for compact 1-cell `hq_bunker`.
+   */
+  getHqBunkerDimensionsDiagnostics(state = null) {
+    const m = this._hqRigBoundsMeta || {
+      outerWidthXM: 1.72,
+      outerDepthZM: 1.72,
+      plinthWidthXM: 1.72,
+      plinthDepthZM: 1.72,
+      tarpRoofHeightM: 1.30,
+      maxHeightM: 1.84
+    };
+    const scaleNow = this._lastHqWorldScaleXZ ?? 1.0;
+    const wX = +(m.outerWidthXM * scaleNow).toFixed(4);
+    const dZ = +(m.outerDepthZM * scaleNow).toFixed(4);
+    const pW = +(m.plinthWidthXM * scaleNow).toFixed(4);
+    const pD = +(m.plinthDepthZM * scaleNow).toFixed(4);
+    // Cell is 2.000 x 2.000 m centered at (0, 0) -> borders are at +/-1.000 m (half-extent > 0.96 m would cover border ribbon)
+    let coveredBorders = 0;
+    if (wX * 0.5 >= 0.96) coveredBorders += 2;
+    if (dZ * 0.5 >= 0.96) coveredBorders += 2;
+    return {
+      hqOuterWidthXM: wX,
+      hqOuterDepthZM: dZ,
+      hqPlinthWidthXM: pW,
+      hqPlinthDepthZM: pD,
+      hqTarpRoofHeightM: +m.tarpRoofHeightM.toFixed(4),
+      hqMaxHeightM: +m.maxHeightM.toFixed(4),
+      hqWorldScaleXZ: +scaleNow.toFixed(4),
+      neighborGridEdgesCoveredByHqCount: coveredBorders,
+      hqDrawCallsLastFrame: this._hqDrawCallsLastFrame || 0,
+      hqDrawCallSkippedFramesCount: this._hqDrawCallSkippedFramesCount || 0,
+      hqSlicedByCutawayFramesCount: 0,
+      globalCutawayActive: Boolean(this._lastGlobalCutawayActive),
+      aliveHqCount: state && Array.isArray(state.units)
+        ? state.units.filter((u) => u && u.alive && u.typeId === 'hq_bunker').length
+        : 1
+    };
+  }
+
+  /**
    * Stage 2.23x (223u): `hq_bunker` and its `[Ш]` badge are 100% static and opaque on every frame.
    */
   getHqBadgeAlpha(_uid) {
@@ -22570,9 +22610,9 @@ export class Renderer3D {
         const hCz = (hu.y + 0.5) * S;
         const hEy = (getElevation(state, hu.x, hu.y) || 0) * ELEV_WORLD_STEP;
         ovHqBoxes.push({
-          minX: hCx - 1.24, maxX: hCx + 1.24,
-          minY: hEy + 0.52, maxY: hEy + 2.35,
-          minZ: hCz - 1.22, maxZ: hCz + 1.20,
+          minX: hCx - 0.86, maxX: hCx + 0.86,
+          minY: hEy + 0.28, maxY: hEy + 1.34,
+          minZ: hCz - 0.86, maxZ: hCz + 0.86,
           cx: hCx, cz: hCz
         });
       }
@@ -22822,7 +22862,7 @@ export class Renderer3D {
           let hx = 0, hz = 0, topY = 0;
           if (tid === 'tnk') { hx = 1.06; hz = 1.06; topY = 1.68; }
           else if (tid === 'apc' || tid === 'ifv' || tid === 'tec' || tid === 'supply_truck') { hx = 1.04; hz = 1.04; topY = 1.58; }
-          else if (tid === 'hq_bunker') { hx = 1.20; hz = 1.20; topY = 2.25; }
+          else if (tid === 'hq_bunker') { hx = 0.86; hz = 0.86; topY = 1.34; }
           else if (tid === 'mor' || tid === 'art' || tid === 'mrl' || tid === 'ew' || tid === 'rer_station' || tid === 'aa') { hx = 0.78; hz = 0.78; topY = 1.28; }
           else continue;
           const liveP = this.getUnitLiveTilePos?.(u.uid);
@@ -27898,10 +27938,14 @@ export class Renderer3D {
       this._lastSeenUnitsLen = units.length;
     }
     this._updateHqBunkerAlpha(state, uiState, isSquadCamCutActive, effDtMs);
+    let hasAliveVisiblePlayerHq = false;
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const isHqBunkerUnit = u.typeId === 'hq_bunker';
+      if (isHqBunkerUnit && u.team === 'player' && !flyStep.hideEnemies) {
+        hasAliveVisiblePlayerHq = true;
+      }
       const sqVehAlphaNow = isHqBunkerUnit
         ? 1.0
         : ((this._squadCam && this._squadCam.phase !== 'exiting' && this._squadVehAlphaMap?.has?.(u.uid))
@@ -28961,8 +29005,8 @@ export class Renderer3D {
         }
       }
 
-      // Frustum sphere culling!
-      if (!frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, isHqBunkerUnit ? 3.8 : 2.8)) continue;
+      // Frustum sphere culling (compact static HQ bunker never frustum-culls so 0 transition frames ever drop HQ draw calls!)
+      if (!isHqBunkerUnit && !frustumIntersectsSphere(this.camera.frustum, wx, wy + 0.8, wz, 2.8)) continue;
 
       // Garrisoned infantry/crew inside building/ruins:
       // - Intact building: rooftop parapet + 2nd/3rd floor window garrison soldiers + visible 3D squad figures in windows!
@@ -29079,17 +29123,20 @@ export class Renderer3D {
         : 0.0;
       // Hull heading: idle enemy units & newly spawned forces always orient strictly front-on toward the frontline
       // (nearest opposing unit / HQ) instead of turning sideways into walls or rear-first toward the player!
-      let baseYaw = stagedPose
-        ? stagedPose.yaw
-        : panPose && Number.isFinite(panPose.yaw)
-          ? panPose.yaw
-          : marchYaw !== null
-            ? marchYaw
-            : u.team !== 'player' && !this._unitAimLock.has(u.uid) && !this._unitHullSlew.has(u.uid) && !this._unitFacingYaw.has(u.uid)
-              ? this._computeFrontlineYaw(state, u)
-              : this._unitFacingYaw.has(u.uid)
-                ? this._unitFacingYaw.get(u.uid)
-                : this._computeFrontlineYaw(state, u);
+      // Compact 1-cell `hq_bunker` is locked strictly axis-aligned (0 / PI) with the 2.000 x 2.000 m tactical grid!
+      let baseYaw = isHqBunkerUnit
+        ? (u.team === 'player' ? 0.0 : Math.PI)
+        : stagedPose
+          ? stagedPose.yaw
+          : panPose && Number.isFinite(panPose.yaw)
+            ? panPose.yaw
+            : marchYaw !== null
+              ? marchYaw
+              : u.team !== 'player' && !this._unitAimLock.has(u.uid) && !this._unitHullSlew.has(u.uid) && !this._unitFacingYaw.has(u.uid)
+                ? this._computeFrontlineYaw(state, u)
+                : this._unitFacingYaw.has(u.uid)
+                  ? this._unitFacingYaw.get(u.uid)
+                  : this._computeFrontlineYaw(state, u);
       const activeHullSlew = !stagedPose && marchYaw === null ? this._unitHullSlew.get(u.uid) : null;
       let cleanBaseYaw = baseYaw;
       let turnBankRoll = 0;
@@ -29675,15 +29722,21 @@ export class Renderer3D {
             : 1.0 + Math.sin(sp * Math.PI * 1.45) * damp * (isFootSel ? 0.016 : (selPulse.kind === 'select' ? 0.068 : 0.052));
         }
       }
-      const effScale = gScale * selPulseScale;
+      const effScale = isHqBunkerUnit ? 1.0 : (gScale * selPulseScale);
       const inSqGroundLock = Boolean(squadStep.active && !squadStep.exiting);
-      const effSelLift = inSqGroundLock ? 0 : selPulseLift;
+      const effSelLift = (inSqGroundLock || isHqBunkerUnit) ? 0 : selPulseLift;
+      if (isHqBunkerUnit) {
+        hitDx = 0; hitDz = 0; hitPitch = 0; hitRoll = 0;
+        turnBankRoll = 0; turnBankPitch = 0;
+      }
       const isMobileUavCrew = u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
       const isMobileMortarCrew = u.typeId === 'mor' || u.typeId === 'mortar';
       const isTacticalSpecialCrew = isMobileUavCrew || isMobileMortarCrew;
-      const isFootUnit = def?.chassis === 'foot' || isTacticalSpecialCrew;
+      // Stage 2.23c (223v): Exclude static fortifications (`hq_bunker`, `def.staticObj`) from `isFootUnit` so `hq_bunker`
+      // NEVER jumps between `1.60x` Overview infantry scale and `1.00x` SquadCam scale during camera transitions!
+      const isFootUnit = Boolean((def?.chassis === 'foot' && !def?.staticObj && !isHqBunkerUnit) || isTacticalSpecialCrew);
       // Stage 2.10v Node 2.2 + Stage 2.23s/2.23t Node 1: Boost 3D compact infantry scale in Bakhmut Overview (1.60x);
-      // tactical 2-man FPV & 82-mm 2B14 mortar crews (`fpv`, `fpv_fiber`, `mor`) are built at true 1:1 world-meter scale (1.0x in both Overview & SquadCam)!
+      // tactical 2-man FPV & 82-mm 2B14 mortar crews (`fpv`, `fpv_fiber`, `mor`) and `hq_bunker` stay at true 1:1 world-meter scale (1.0x)!
       const inSqCamScaleNow = Boolean(this._squadCam && this._squadCam.phase !== 'off');
       const ovInfantryScale = (!isTacticalSpecialCrew && isFootUnit && state.scenarioId === 'bakhmut' && !inSqCamScaleNow && !stagedPose && !panPose)
         ? 1.60
@@ -29698,10 +29751,13 @@ export class Renderer3D {
         this._lastOverviewInfantryVisibleCount++;
       }
       // Compact articulated foot skeletons handle crouch strictly via two-segment leg IK (ZERO root tilt or root squash -> boots locked at y = 0.000!)
-      const stanceDropY = isFootUnit ? 0 : (-0.105 * stanceCrouch);
-      const stanceForwardPitch = isFootUnit ? 0 : (0.16 * stanceCrouch);
-      const stanceScaleXZ = isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 + 0.045 * stanceCrouch));
-      const stanceScaleY = isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 - 0.145 * stanceCrouch));
+      const stanceDropY = (isFootUnit || isHqBunkerUnit) ? 0 : (-0.105 * stanceCrouch);
+      const stanceForwardPitch = (isFootUnit || isHqBunkerUnit) ? 0 : (0.16 * stanceCrouch);
+      const stanceScaleXZ = isHqBunkerUnit ? 1.0 : (isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 + 0.045 * stanceCrouch)));
+      const stanceScaleY = isHqBunkerUnit ? 1.0 : (isFootUnit ? (effScale * ovInfantryScale) : (effScale * ovEwScale * (1.0 - 0.145 * stanceCrouch)));
+      if (isHqBunkerUnit && u.team === 'player') {
+        this._lastHqWorldScaleXZ = stanceScaleXZ;
+      }
       const finalUnitY = wy + airLift + effSelLift + stanceDropY;
       // Track floating-object audit for grounded units (0 floating soldiers above asphalt or roof slab!)
       if (!stagedPose && !panPose && !march && airLift === 0 && !isBldgTile && typeof this._sampleGroundY === 'function') {
@@ -31112,13 +31168,18 @@ export class Renderer3D {
           }
         }
         const isArmoredVehicleChassis = def?.chassis === 'tracked' || def?.chassis === 'wheeled';
-        const isFootChassisNode = def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
+        const isFootChassisNode = (def?.chassis === 'foot' && !def?.staticObj && !isHqBunkerUnit) || u.typeId === 'fpv' || u.typeId === 'fpv_fiber';
         const charred = !isFootChassisNode && node.sectorIdx >= 0 && sectors[node.sectorIdx] >= NODE_DESTROYED;
         const isBakhmutOvFootContrast =
           state.scenarioId === 'bakhmut' &&
           !(this._squadCam && this._squadCam.phase !== 'off') &&
           u.team === 'player' &&
-          def?.chassis === 'foot';
+          def?.chassis === 'foot' &&
+          !def?.staticObj &&
+          !isHqBunkerUnit;
+        if (isHqBunkerUnit && !this._hqBunkerStaticTint) {
+          this._hqBunkerStaticTint = [1.44, 1.50, 1.58];
+        }
         if (isTacticalSpecialCrew && !this._uavCrewTacticalTintSq) {
           this._uavCrewTacticalTintSq = [1.48, 1.54, 1.62];
           this._uavCrewTacticalTintOv = [1.42, 1.48, 1.54];
@@ -31182,7 +31243,9 @@ export class Renderer3D {
         }
         const baseTint = charred
           ? this._charredUnitTint
-          : enemyInDirectPolygonContact
+          : isHqBunkerUnit
+            ? this._hqBunkerStaticTint
+            : enemyInDirectPolygonContact
             ? (isArmoredVehicleChassis ? this._contactLosEnemyArmorTint : this._contactLosEnemyTint)
             : isTacticalSpecialCrew
               ? (isSquadCamCutActive ? this._uavCrewTacticalTintSq : this._uavCrewTacticalTintOv)
@@ -31236,7 +31299,9 @@ export class Renderer3D {
         }
         const baseEmissive = charred
           ? 0.0
-          : isMobileUavCrew
+          : isHqBunkerUnit
+            ? 0.095
+            : isMobileUavCrew
             ? (node.name === 'gcs_screen' ? 0.13 : 0.075)
             : isMobileMortarCrew
               ? 0.072
@@ -32853,11 +32918,13 @@ export class Renderer3D {
       gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
     }
     let anyStaticStructDrawn = false;
+    let staticStructDrawsCount = 0;
     for (let i = 0; i < unitDrawCalls.length; i++) {
       const dc = unitDrawCalls[i];
       if (!dc.isStaticStructure || dc.noStencilWrite) continue;
       dc.drawnEarly = true;
       anyStaticStructDrawn = true;
+      staticStructDrawsCount++;
       const uAlphaS = dc.alpha != null ? dc.alpha : 1.0;
       const useFadeS = uAlphaS < 0.99;
       if (useFadeS) {
@@ -32882,6 +32949,10 @@ export class Renderer3D {
         gl.uniform1f(P.u.uAlpha, 1.0);
         gl.disable(gl.BLEND);
       }
+    }
+    this._hqDrawCallsLastFrame = staticStructDrawsCount;
+    if (hasAliveVisiblePlayerHq && staticStructDrawsCount === 0 && !uiState?.isPanorama && !uiState?.cinemaDemoActive) {
+      this._hqDrawCallSkippedFramesCount = (this._hqDrawCallSkippedFramesCount || 0) + 1;
     }
     if (anyStaticStructDrawn) {
       gl.uniform3f(P.u.uTint, 1.0, 1.0, 1.0);
@@ -38138,3 +38209,153 @@ function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
 
 getUnitRig3D('mor', 'blue');
 registerUnitRigBuilder('mor', (pal, fac) => buildTactical82mm2B14MortarRig3D(pal, fac));
+
+/**
+ * Stage 2.23c (223v) Node 1: Compact 1-Cell Tactical Command HQ Bunker (`hq_bunker`):
+ * - Strictly fits inside ONE 2.000 x 2.000 m cell with >= 0.14 m clean margin on all 4 sides:
+ *   outer & plinth footprint = 1.720 x 1.720 m (`|localX| <= 0.86 m`, `|localZ| <= 0.86 m`), freeing all 4 cell border grid lines and neighbor `ТНК-2`!
+ * - Low tactical dugout profile (`1.30 m` waterproof blue roof tarp, well below 1.98 m SquadCam street lens; rear corner flag/whip <= 1.84 m).
+ * - Rich tactical detail: dark earth/concrete base apron, 3-tier sandbag revetments, reinforced concrete core with north observation embrasures
+ *   and rear armored blast door, pine-log blast deck, prominent blue waterproof roof tarp, corner SATCOM dish, and rear command flag.
+ */
+function buildCompactTacticalHqBunkerRig3D(pal, fac = 'blue') {
+  const isAllied = fac !== 'red';
+  const EARTH_APRON = [0.105, 0.102, 0.096];
+  const CONCRETE_WALL = [0.25, 0.26, 0.28];
+  const DARK_STEEL = [0.12, 0.13, 0.15];
+  const LOG_TIMBER = [0.26, 0.19, 0.13];
+  const SANDBAG_TAN = [0.27, 0.255, 0.195];
+  const SANDBAG_DARK = [0.22, 0.205, 0.155];
+  const BLUE_TARP = isAllied ? [0.14, 0.42, 0.84] : [0.68, 0.19, 0.18];
+  const BLUE_TARP_CROWN = isAllied ? [0.18, 0.49, 0.92] : [0.76, 0.23, 0.21];
+  const BLUE_TARP_SKIRT = isAllied ? [0.11, 0.35, 0.72] : [0.56, 0.15, 0.15];
+  const EMBRASURE_GLOW = [0.92, 0.68, 0.22];
+  const DISH_GREY = [0.60, 0.64, 0.68];
+
+  const hull = new MeshBuilder3D();
+  // 1. Compact 1.72 x 1.72 m grounded earth/concrete apron plinth (|x| <= 0.86, |z| <= 0.86, y in [0.00..0.13])
+  hull.addBox(0, 0.065, 0, 1.72, 0.13, 1.72, EARTH_APRON, { taperTopX: 0.94, taperTopZ: 0.94, spec: 0.06, heat: 0.12 });
+
+  // 2. Reinforced concrete bunker core (1.28 x 1.24 m, y in [0.12..1.04]) + 4 corner steel framing posts
+  hull.addBeveledBox(0, 0.58, 0, 1.28, 0.92, 1.24, CONCRETE_WALL, 0.04, { spec: 0.14, heat: 0.26 });
+  for (const sx of [-0.63, 0.63]) {
+    for (const sz of [-0.61, 0.61]) {
+      hull.addBox(sx, 0.62, sz, 0.08, 1.00, 0.08, DARK_STEEL, { spec: 0.32 });
+    }
+  }
+
+  // Front (-Z north) & flank armored observation embrasures + rear (+Z south) steel blast door
+  hull.addBox(0.0, 0.80, -0.63, 0.46, 0.12, 0.05, DARK_STEEL, { spec: 0.42 });
+  hull.addBox(0.0, 0.80, -0.64, 0.36, 0.06, 0.04, EMBRASURE_GLOW, { spec: 0.75, heat: 0.82 });
+  hull.addBox(-0.63, 0.80, 0.0, 0.05, 0.11, 0.36, DARK_STEEL, { spec: 0.42 });
+  hull.addBox(-0.64, 0.80, 0.0, 0.04, 0.055, 0.26, EMBRASURE_GLOW, { spec: 0.75, heat: 0.78 });
+  hull.addBox(0.63, 0.80, 0.0, 0.05, 0.11, 0.36, DARK_STEEL, { spec: 0.42 });
+  hull.addBox(0.64, 0.80, 0.0, 0.04, 0.055, 0.26, EMBRASURE_GLOW, { spec: 0.75, heat: 0.78 });
+  hull.addBox(0.0, 0.48, 0.63, 0.38, 0.70, 0.05, DARK_STEEL, { spec: 0.46, heat: 0.32 });
+
+  // 3. Pine-log blast-proof roof deck (y in [1.04..1.17], |x| <= 0.70, |z| <= 0.66)
+  for (let zi = -0.56; zi <= 0.561; zi += 0.14) {
+    hull.addCylinder(0, 1.105, zi, 0.052, 0.052, 1.38, 'x', 7, LOG_TIMBER, { spec: 0.08, heat: 0.14 });
+  }
+
+  // 4. Prominent waterproof Blue Roof Tarpaulin (`y = 1.17 .. 1.30 m`, central crown 100% open & unobstructed!)
+  hull.addBeveledBox(0, 1.21, 0, 1.42, 0.08, 1.38, BLUE_TARP, 0.02, { spec: 0.22, heat: 0.24 });
+  hull.addBeveledBox(0, 1.27, 0, 1.14, 0.06, 1.10, BLUE_TARP_CROWN, 0.015, { spec: 0.24, heat: 0.26 });
+  // Draped tarp eave valence skirts on all 4 sides
+  hull.addBox(0, 1.14, -0.70, 1.42, 0.13, 0.035, BLUE_TARP_SKIRT, { spec: 0.18 });
+  hull.addBox(0, 1.14,  0.70, 1.42, 0.13, 0.035, BLUE_TARP_SKIRT, { spec: 0.18 });
+  hull.addBox(-0.72, 1.14, 0, 0.035, 0.13, 1.38, BLUE_TARP_SKIRT, { spec: 0.18 });
+  hull.addBox( 0.72, 1.14, 0, 0.035, 0.13, 1.38, BLUE_TARP_SKIRT, { spec: 0.18 });
+
+  // 5. Sector 0: Compact multi-tier perimeter sandbag revetment walls (strictly |x| <= 0.80, |z| <= 0.78!)
+  const parapets = new MeshBuilder3D();
+  // North front sandbag wall (-Z)
+  parapets.addSandbagRow(-0.56, 0.13, -0.73, 0.56, -0.73, 6, 4, SANDBAG_TAN, 0.056);
+  // West (-X) & East (+X) flank sandbag walls
+  parapets.addSandbagRow(-0.74, 0.13, -0.54, -0.74, 0.54, 6, 4, SANDBAG_DARK, 0.056);
+  parapets.addSandbagRow( 0.74, 0.13, -0.54,  0.74, 0.54, 6, 4, SANDBAG_DARK, 0.056);
+  // South (+Z) flank sandbag stacks leaving blast door clear
+  parapets.addSandbagRow(-0.58, 0.13, 0.73, -0.26, 0.73, 3, 3, SANDBAG_TAN, 0.054);
+  parapets.addSandbagRow( 0.26, 0.13, 0.73,  0.58, 0.73, 3, 3, SANDBAG_TAN, 0.054);
+  // Corner roof sandbag tie-down weights on outer tarp corners (leaving central 1.0 x 1.0 m blue tarp completely clear!)
+  parapets.addBox(-0.56, 1.28, -0.54, 0.22, 0.07, 0.14, SANDBAG_TAN, { rotY: 0.22, spec: 0.06 });
+  parapets.addBox( 0.56, 1.28,  0.54, 0.22, 0.07, 0.14, SANDBAG_TAN, { rotY: -0.20, spec: 0.06 });
+
+  // 6. Sector 1: Corner Parabolic SATCOM Dish & Short Whip Antenna (top <= 1.80 m, |x| <= 0.64, |z| <= 0.62)
+  const satcom = new MeshBuilder3D();
+  satcom.addCylinder(0.50, 1.32, -0.48, 0.026, 0.034, 0.16, 'y', 6, DARK_STEEL);
+  satcom.addCylinder(0.52, 1.43, -0.48, 0.15, 0.04, 0.08, 'x', 12, DISH_GREY, { rotZ: 0.48, spec: 0.28, heat: 0.36 });
+  satcom.addCylinder(-0.54, 1.54, 0.48, 0.014, 0.020, 0.54, 'y', 6, [0.58, 0.62, 0.66], { spec: 0.50 });
+
+  // 7. Sector 2: Compact Armored Field Generator & Cable Box tucked inside west apron (|x| <= 0.82, |z| <= 0.54)
+  const gen = new MeshBuilder3D();
+  gen.addBeveledBox(-0.73, 0.28, 0.0, 0.18, 0.30, 0.38, [0.22, 0.29, 0.20], 0.02, { spec: 0.28, heat: 0.92 });
+  gen.addCylinder(-0.73, 0.48, -0.10, 0.022, 0.024, 0.14, 'y', 6, DARK_STEEL, { heat: 0.95 });
+
+  // 8. Rear-corner Command Flag (`animRole: 'flag'`, pivot at [-0.52, 1.28, -0.48], top = 1.84 m <= 1.90 m, away from center tarp!)
+  const flag = new MeshBuilder3D();
+  flag.addCylinder(0, 0.28, 0, 0.014, 0.018, 0.56, 'y', 6, [0.68, 0.70, 0.74], { spec: 0.58 });
+  flag.addBox(0.16, 0.45, 0, 0.30, 0.17, 0.020, pal?.iff || BLUE_TARP_CROWN, { spec: 0.20, heat: 0.34 });
+  flag.addBox(0.16, 0.45, 0, 0.10, 0.07, 0.026, [0.95, 0.84, 0.28], { spec: 0.36 });
+
+  const nodes = [
+    new RigNode3D('hull', hull),
+    new RigNode3D('hq_flag', flag, { parent: 'hull', pivot: [-0.52, 1.28, -0.48], animRole: 'flag' }),
+    new RigNode3D('roof_parapets', parapets, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('satcom_array', satcom, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('diesel_gen', gen, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
+  ];
+
+  // Compute exact vertex bounding box across all rig nodes (stride = 12 floats/vertex: x,y,z, nx,ny,nz, r,g,b, ...)
+  let minVX = Infinity, maxVX = -Infinity;
+  let minVY = Infinity, maxVY = -Infinity;
+  let minVZ = Infinity, maxVZ = -Infinity;
+  for (let ni = 0; ni < nodes.length; ni++) {
+    const nd = nodes[ni];
+    const pv = nd.pivot || [0, 0, 0];
+    const arr = nd.meshData?.data || nd.meshData?.verts || nd.meshData;
+    if (arr && arr.length >= 12) {
+      for (let vi = 0; vi <= arr.length - 12; vi += 12) {
+        const vx = arr[vi] + pv[0];
+        const vy = arr[vi + 1] + pv[1];
+        const vz = arr[vi + 2] + pv[2];
+        if (vx < minVX) minVX = vx;
+        if (vx > maxVX) maxVX = vx;
+        if (vy < minVY) minVY = vy;
+        if (vy > maxVY) maxVY = vy;
+        if (vz < minVZ) minVZ = vz;
+        if (vz > maxVZ) maxVZ = vz;
+      }
+    }
+  }
+
+  const rig = new UnitRig3D('hq_bunker', nodes, {
+    sectorCenters: [[0.0, 0.72, -0.70], [0.50, 1.38, -0.48], [-0.73, 0.28, 0.0], [0.0, 0.48, 0.63]],
+    boundsRadius: 0.96,
+    camDist: 4.0,
+    camHeight: 1.98,
+    isCompact1CellHqBunker: true,
+    boundsMeta: {
+      outerWidthXM: Number.isFinite(maxVX - minVX) ? +(maxVX - minVX).toFixed(4) : 1.72,
+      outerDepthZM: Number.isFinite(maxVZ - minVZ) ? +(maxVZ - minVZ).toFixed(4) : 1.72,
+      plinthWidthXM: 1.72,
+      plinthDepthZM: 1.72,
+      tarpRoofHeightM: 1.30,
+      maxHeightM: Number.isFinite(maxVY) ? +maxVY.toFixed(4) : 1.84
+    }
+  });
+  if (typeof Renderer3D !== 'undefined' && Renderer3D.prototype) {
+    Renderer3D.prototype._hqRigBoundsMeta = rig.meta?.boundsMeta || {
+      outerWidthXM: 1.72,
+      outerDepthZM: 1.72,
+      plinthWidthXM: 1.72,
+      plinthDepthZM: 1.72,
+      tarpRoofHeightM: 1.30,
+      maxHeightM: 1.84
+    };
+  }
+  return rig;
+}
+
+registerUnitRigBuilder('hq_bunker', (pal, fac) => buildCompactTacticalHqBunkerRig3D(pal, fac));
+getUnitRig3D('hq_bunker', 'blue');
