@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223o';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223o';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=223o';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223o';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223o';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223o';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=223p';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=223p';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=223p';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=223p';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=223p';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=223p';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=223o';
-import { ShaderSuite3D } from './shaders3d.js?v=223o';
-import { TextureSuite3D } from './textures3d.js?v=223o';
-import { VfxSystem3D } from './vfx3d.js?v=223o';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223o';
+} from './math3d.js?v=223p';
+import { ShaderSuite3D } from './shaders3d.js?v=223p';
+import { TextureSuite3D } from './textures3d.js?v=223p';
+import { VfxSystem3D } from './vfx3d.js?v=223p';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D } from './meshBuilder.js?v=223p';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=223o';
-import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223o';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=223o';
-import { soundEngine } from '../sound.js?v=223o';
+} from './terrain3dMeshes.js?v=223p';
+import { getUnitRig3D, getUnitPalette3D } from './unitCatalog3d.js?v=223p';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=223p';
+import { soundEngine } from '../sound.js?v=223p';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=223o';
+} from '../squadStoryMove.js?v=223p';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 

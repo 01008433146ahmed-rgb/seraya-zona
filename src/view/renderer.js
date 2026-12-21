@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js?v=223o';
+} from '../core/config.js?v=223p';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js?v=223o';
+} from '../core/state.js?v=223p';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js?v=223o';
-import { CombatSystem } from '../core/combat.js?v=223o';
-import { t } from '../i18n.js?v=223o';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223o';
-import { hdAtlas } from './hdAssets.js?v=223o';
-import { webglStrikeEngine } from './webglStrikeEngine.js?v=223o';
-import { Renderer3D } from './engine3d/renderer3d.js?v=223o';
+} from '../core/map.js?v=223p';
+import { CombatSystem } from '../core/combat.js?v=223p';
+import { t } from '../i18n.js?v=223p';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=223p';
+import { hdAtlas } from './hdAssets.js?v=223p';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=223p';
+import { Renderer3D } from './engine3d/renderer3d.js?v=223p';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js?v=223o';
-import { impactCutaway } from './impactCutaway.js?v=223o';
-import { soundEngine } from './sound.js?v=223o';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223o';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223o';
+} from './damageModel.js?v=223p';
+import { impactCutaway } from './impactCutaway.js?v=223p';
+import { soundEngine } from './sound.js?v=223p';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=223p';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223p';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -2906,6 +2906,8 @@ export class Renderer {
     this.supplyArcs = [];
     this.contactReveals = [];
     this._ambushCues = [];
+    this._incomingFireArrowsSpawnedCount = 0;
+    this._incomingFireArrowsRenderedCount = 0;
     // Pre-allocated 8-slot SquadCam hit-marker pool (zero hot-loop GC!)
     this._hitMarkers = Array.from({ length: 8 }, () => ({
       active: false,
@@ -3012,6 +3014,8 @@ export class Renderer {
     this.supplyArcs = [];
     this.contactReveals = [];
     this._ambushCues = [];
+    this._incomingFireArrowsSpawnedCount = 0;
+    this._incomingFireArrowsRenderedCount = 0;
     if (Array.isArray(this._hitMarkers)) {
       for (let hi = 0; hi < this._hitMarkers.length; hi++) {
         this._hitMarkers[hi].active = false;
@@ -3156,20 +3160,11 @@ export class Renderer {
   }
 
   /**
-   * Show directional Fog-of-War incoming fire bearing vector ("ЗАСЕЧЁН ПУСК С СЕВЕРА").
+   * Stage 2.23r: Directional Fog-of-War incoming fire arrows are disabled (`incomingFireArrowsSpawnedCount === 0`).
+   * Combat 3D tracers, muzzle flashes, impacts, and `-HP` popups remain intact.
    */
-  spawnIncomingBearing({ fromX, fromY, toX, toY, label, durationMs = 1850 }) {
-    this.animations.push({
-      kind: 'incoming_bearing',
-      fromX: fromX ?? toX,
-      fromY: fromY ?? toY,
-      toX,
-      toY,
-      label: String(label || ''),
-      elapsed: 0,
-      duration: durationMs,
-      blocking: false
-    });
+  spawnIncomingBearing(_opts = null) {
+    // Intentionally disabled (no thick red directional arrows over the map)
   }
 
   /**
@@ -4704,18 +4699,9 @@ export class Renderer {
         ? `◈ ${baseLbl} · -${Math.round(dmg)} HP`
         : `◈ ${baseLbl} · ${lang === 'en' ? 'NO DMG' : 'БЕЗ УРОНА'}`;
     }
-    const cue = {
-      fromX: fromX ?? toX,
-      fromY: fromY ?? toY,
-      toX,
-      toY,
-      label: text,
-      unitId,
-      elapsed: 0,
-      duration: 1850
-    };
-    if (!Array.isArray(this._ambushCues)) this._ambushCues = [];
-    this._ambushCues = [cue];
+    // Stage 2.23r: Directional ambush/incoming-fire arrow vectors (`this._ambushCues`) are disabled;
+    // keep ONLY the floating damage/ambush badge (`◈ ПЕРЕХВАТ ЗАСАДЫ · -XX HP`) and 3D tracers/sparks!
+    this._ambushCues = [];
     if (Array.isArray(this.floatingTexts)) {
       this.floatingTexts = this.floatingTexts.filter((ft) => {
         if (!ft) return false;
@@ -4745,10 +4731,10 @@ export class Renderer {
     });
     this._lastAmbushIntercept = {
       label: text,
-      fromX: cue.fromX,
-      fromY: cue.fromY,
-      toX: cue.toX,
-      toY: cue.toY,
+      fromX: fromX ?? toX,
+      fromY: fromY ?? toY,
+      toX,
+      toY,
       unitId,
       atMs: Date.now()
     };
@@ -9676,6 +9662,8 @@ export class Renderer {
       terrainVisualMeta: this.renderer3d?._lastTerrainVisualMeta || null,
       uavTelemetryRect: this._lastUavTelemetryRect ? { ...this._lastUavTelemetryRect } : null,
       lastAmbushIntercept: this._lastAmbushIntercept ? { ...this._lastAmbushIntercept } : null,
+      incomingFireArrowsSpawnedCount: this._incomingFireArrowsSpawnedCount || 0,
+      incomingFireArrowsRenderedCount: this._incomingFireArrowsRenderedCount || 0,
       targetAvailCount: targetAvailRects.length,
       targetAvailOverlaps
     };
@@ -9831,135 +9819,20 @@ export class Renderer {
       }
     }
 
-    // 3b. Step 6.1: Brief directional ambush-fire vector & intercept ring accent over 3D
-    // Suppressed in SquadCam so NO crude "ЗАСАДА!" arrow/beam sticks out of walls (clean HUD status text only!)
+    // 3b. Stage 2.23r: Directional ambush/incoming-fire arrows over 3D are completely disabled
+    // (`incomingFireArrowsSpawnedCount === 0`, `incomingFireArrowsRenderedCount === 0`).
     const isSquadCamOverlay = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
     const pX = this._ftPlacedX;
     const pY = this._ftPlacedY;
     const pW = this._ftPlacedW;
     const pH = this._ftPlacedH;
     let placedN = 0;
-    let ambushArrowDrawnInSquadCam = 0;
     if (Array.isArray(this._ambushCues) && this._ambushCues.length > 0) {
-      const aliveCues = [];
-      for (let i = 0; i < this._ambushCues.length; i++) {
-        const cue = this._ambushCues[i];
-        cue.elapsed += dtMs;
-        if (cue.elapsed >= cue.duration) continue;
-        aliveCues.push(cue);
-        if (isSquadCamOverlay) continue;
-        const p = clamp(cue.elapsed / Math.max(1, cue.duration), 0, 1);
-        const alpha = p < 0.72 ? 1.0 : clamp((1 - p) / 0.28, 0, 1);
-        const spFrom = this.renderer3d.projectTileToScreen(state, cue.fromX, cue.fromY, 0.72);
-        const spTo = this.renderer3d.projectTileToScreen(state, cue.toX, cue.toY, 0.65);
-        if (!spTo || !spTo.visible) continue;
-        ctx.save();
-        ctx.globalAlpha = alpha;
-
-        // Stage 2.20b Node 2.1: Multi-layer military HUD fire vector (dark-crimson halo + crisp steel-crimson guide line +
-        // tactical direction chevrons `» » »` + shooter diamond reticle + target lock brackets `[ ⌖ ]`, ZERO flat orange arrow or duplicate shooter badge!)
-        if (spFrom && spFrom.visible && Math.hypot(spTo.x - spFrom.x, spTo.y - spFrom.y) > 8) {
-          const dx = spTo.x - spFrom.x;
-          const dy = spTo.y - spFrom.y;
-          const distV = Math.hypot(dx, dy);
-          const ang = Math.atan2(dy, dx);
-          const uxV = dx / distV, uyV = dy / distV;
-          const pxV = -uyV, pyV = uxV;
-
-          // 1) Muted dark-crimson outer tactical halo
-          const grad = ctx.createLinearGradient(spFrom.x, spFrom.y, spTo.x, spTo.y);
-          grad.addColorStop(0.0, 'rgba(153, 27, 27, 0.48)');
-          grad.addColorStop(0.55, 'rgba(185, 28, 28, 0.36)');
-          grad.addColorStop(1.0, 'rgba(153, 27, 27, 0.56)');
-          ctx.strokeStyle = grad;
-          ctx.lineWidth = 4.6;
-          ctx.setLineDash([]);
-          ctx.beginPath();
-          ctx.moveTo(spFrom.x, spFrom.y);
-          ctx.lineTo(spTo.x, spTo.y);
-          ctx.stroke();
-
-          // 2) Thin crisp steel-crimson guide line
-          ctx.strokeStyle = 'rgba(248, 250, 252, 0.72)';
-          ctx.lineWidth = 1.25;
-          ctx.setLineDash([6, 5]);
-          ctx.lineDashOffset = -(cue.elapsed * 0.045);
-          ctx.beginPath();
-          ctx.moveTo(spFrom.x, spFrom.y);
-          ctx.lineTo(spTo.x, spTo.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          // 3) Animated tactical direction chevrons `» » »` converging along vector toward target
-          const chevCount = Math.max(2, Math.min(5, Math.floor(distV / 34)));
-          const chevShift = (cue.elapsed * 0.0012) % 1;
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 1.5;
-          for (let ci = 0; ci < chevCount; ci++) {
-            const uC = ((ci / chevCount) + chevShift) % 1;
-            if (uC < 0.08 || uC > 0.90) continue;
-            const cxC = spFrom.x + dx * uC;
-            const cyC = spFrom.y + dy * uC;
-            const szC = 5.2;
-            ctx.beginPath();
-            ctx.moveTo(cxC - uxV * szC + pxV * szC * 0.85, cyC - uyV * szC + pyV * szC * 0.85);
-            ctx.lineTo(cxC + uxV * 1.2, cyC + uyV * 1.2);
-            ctx.lineTo(cxC - uxV * szC - pxV * szC * 0.85, cyC - uyV * szC - pyV * szC * 0.85);
-            ctx.stroke();
-          }
-
-          // 4) Short slim high-speed tracer pulse along vector
-          const boltU = (cue.elapsed * 0.0020) % 1;
-          const boltTail = Math.max(0, boltU - 0.14);
-          ctx.strokeStyle = 'rgba(248, 250, 252, 0.92)';
-          ctx.lineWidth = 2.0;
-          ctx.beginPath();
-          ctx.moveTo(spFrom.x + dx * boltTail, spFrom.y + dy * boltTail);
-          ctx.lineTo(spFrom.x + dx * boltU, spFrom.y + dy * boltU);
-          ctx.stroke();
-
-          // 5) Shooter origin: dark-crimson diamond reticle + steel corner brackets
-          const rS = 7.5;
-          ctx.fillStyle = 'rgba(153, 27, 27, 0.92)';
-          ctx.strokeStyle = '#f8fafc';
-          ctx.lineWidth = 1.35;
-          ctx.beginPath();
-          ctx.moveTo(spFrom.x, spFrom.y - rS);
-          ctx.lineTo(spFrom.x + rS, spFrom.y);
-          ctx.lineTo(spFrom.x, spFrom.y + rS);
-          ctx.lineTo(spFrom.x - rS, spFrom.y);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-
-          // 6) Target contact point: tactical corner lock brackets `[ ⌖ ]`
-          const rT = 11;
-          const armT = 4.5;
-          ctx.strokeStyle = '#f8fafc';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          // Top-left
-          ctx.moveTo(spTo.x - rT, spTo.y - rT + armT); ctx.lineTo(spTo.x - rT, spTo.y - rT); ctx.lineTo(spTo.x - rT + armT, spTo.y - rT);
-          // Top-right
-          ctx.moveTo(spTo.x + rT - armT, spTo.y - rT); ctx.lineTo(spTo.x + rT, spTo.y - rT); ctx.lineTo(spTo.x + rT, spTo.y - rT + armT);
-          // Bottom-left
-          ctx.moveTo(spTo.x - rT, spTo.y + rT - armT); ctx.lineTo(spTo.x - rT, spTo.y + rT); ctx.lineTo(spTo.x - rT + armT, spTo.y + rT);
-          // Bottom-right
-          ctx.moveTo(spTo.x + rT - armT, spTo.y + rT); ctx.lineTo(spTo.x + rT, spTo.y + rT); ctx.lineTo(spTo.x + rT, spTo.y + rT - armT);
-          ctx.stroke();
-          ctx.strokeStyle = '#dc2626';
-          ctx.lineWidth = 1.25;
-          ctx.beginPath();
-          ctx.arc(spTo.x, spTo.y, 4.2, 0, Math.PI * 2);
-          ctx.stroke();
-          this._lastTacticalInterceptVectorRendered = true;
-          this._lastCartoonOrangeAmbushArrowDrawn = false;
-        }
-        ctx.restore();
-      }
-      this._ambushCues = aliveCues;
+      this._ambushCues.length = 0;
     }
-    this._lastAmbushArrowDrawnInSquadCam = ambushArrowDrawnInSquadCam;
+    this._lastTacticalInterceptVectorRendered = false;
+    this._lastCartoonOrangeAmbushArrowDrawn = false;
+    this._lastAmbushArrowDrawnInSquadCam = 0;
 
     // 4. Projected Floating Damage & Breach Texts (zero-GC 2D screen-zone anti-overlap + SquadCam aim-center guard!)
     const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
@@ -12792,69 +12665,7 @@ export class Renderer {
         }
         ctx.restore();
       } else if (a.kind === 'incoming_bearing') {
-        // Enemy Fog-of-War launch bearing azimuth arrow + pulsing crimson ring + tactical banner
-        const sp = this._tileToWorld(state, a.fromX, a.fromY);
-        const ep = this._tileToWorld(state, a.toX, a.toY);
-        const fade = p < 0.75 ? 1 : (1 - p) / 0.25;
-        const dx = sp.x - ep.x;
-        const dy = sp.y - ep.y;
-        const len = Math.hypot(dx, dy) || 1;
-        const drawLen = Math.min(len, 145);
-        const sx = ep.x + (dx / len) * drawLen;
-        const sy = ep.y - 12 + (dy / len) * drawLen;
-        const tx = ep.x;
-        const ty = ep.y - 10;
-
-        ctx.save();
-        ctx.globalAlpha = clamp(fade, 0, 1);
-
-        // Pulsing crimson warning ellipse around struck friendly unit
-        const ringR = 18 + Math.sin(timeSec * 12) * 3.5;
-        ctx.strokeStyle = '#ef4444';
-        ctx.lineWidth = 2.0;
-        ctx.beginPath();
-        ctx.ellipse(ep.x, ep.y + 2, ringR, ringR * 0.46, 0, 0, Math.PI * 2);
-        ctx.stroke();
-
-        // Bold crimson-amber dashed directional azimuth vector from fog origin
-        ctx.strokeStyle = 'rgba(239, 68, 68, 0.92)';
-        ctx.lineWidth = 2.4;
-        ctx.setLineDash([7, 5]);
-        ctx.lineDashOffset = -timeSec * 42;
-        ctx.beginPath();
-        ctx.moveTo(sx, sy);
-        ctx.lineTo(tx, ty);
-        ctx.stroke();
-        ctx.setLineDash([]);
-
-        // Arrowhead pointing into target
-        const ang = Math.atan2(ty - sy, tx - sx);
-        ctx.fillStyle = '#fbbf24';
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(tx - Math.cos(ang - 0.36) * 10, ty - Math.sin(ang - 0.36) * 10);
-        ctx.lineTo(tx - Math.cos(ang + 0.36) * 10, ty - Math.sin(ang + 0.36) * 10);
-        ctx.closePath();
-        ctx.fill();
-
-        // Compact military bearing label along incoming vector
-        if (a.label) {
-          const lx = (sx + tx) * 0.5;
-          const ly = (sy + ty) * 0.5 - 14;
-          ctx.font = 'bold 9.5px monospace';
-          const tw = ctx.measureText(a.label).width + 14;
-          roundRectPath(ctx, lx - tw * 0.5, ly - 9, tw, 18, 3);
-          ctx.fillStyle = 'rgba(46, 10, 14, 0.94)';
-          ctx.fill();
-          ctx.strokeStyle = '#ef4444';
-          ctx.lineWidth = 1.25;
-          ctx.stroke();
-          ctx.fillStyle = '#fde68a';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(a.label, lx, ly + 0.5);
-        }
-        ctx.restore();
+        // Stage 2.23r: Directional Fog-of-War incoming fire arrows disabled (`incomingFireArrowsRenderedCount === 0`)
       } else if (a.kind === 'shockwave') {
         const c = this._tileToWorld(state, a.x, a.y);
         const maxR = 24 * (a.scale || 1);

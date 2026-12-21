@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223o';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223o';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223p';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223p';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223o';
+} from './core/config.js?v=223p';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223o';
-import { MapEngine } from './core/map.js?v=223o';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223o';
-import { CombatSystem } from './core/combat.js?v=223o';
-import { AIController } from './core/ai.js?v=223o';
-import { Renderer } from './view/renderer.js?v=223o';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223o';
-import { soundEngine } from './view/sound.js?v=223o';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223o';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223o';
-import { damageTracker } from './view/damageModel.js?v=223o';
+} from './core/state.js?v=223p';
+import { MapEngine } from './core/map.js?v=223p';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223p';
+import { CombatSystem } from './core/combat.js?v=223p';
+import { AIController } from './core/ai.js?v=223p';
+import { Renderer } from './view/renderer.js?v=223p';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223p';
+import { soundEngine } from './view/sound.js?v=223p';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223p';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223p';
+import { damageTracker } from './view/damageModel.js?v=223p';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223o';
-import { hangar3d } from './view/hangar3d.js?v=223o';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223o';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223o';
+} from './view/metaProgression.js?v=223p';
+import { hangar3d } from './view/hangar3d.js?v=223p';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223p';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223p';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223o';
+} from './ui/interactionRules.js?v=223p';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223o';
+} from './ui/hommLoopHud.js?v=223p';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223o';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223o';
+} from './ui/tacticalPickups.js?v=223p';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223p';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223o';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223o';
+} from './ui/tacticalDirector.js?v=223p';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223p';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223o';
+} from './view/demoDirector.js?v=223p';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223o';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223o';
+} from './view/storage.js?v=223p';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223p';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223o';
+} from './data/bakhmutPolygon.js?v=223p';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -5986,7 +5986,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223o')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223p')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -9502,15 +9502,6 @@ export class GameLoop {
         (this.state.fog?.player?.[fromY]?.[fromX] || !att.spotted);
       if (fromFog && act.toX != null && act.toY != null) {
         const dirKey = this._getCompassDirKey(fromX, fromY, act.toX, act.toY);
-        const lang = this.state.lang || 'ru';
-        const dirText = t(lang, dirKey);
-        this.renderer?.spawnIncomingBearing({
-          fromX,
-          fromY,
-          toX: act.toX,
-          toY: act.toY,
-          label: t(lang, 'log.bearing_prefix', { dir: dirText })
-        });
         const tDef = tgt ? getUnitType(tgt.typeId) : null;
         this._pushCombatLog({
           x: act.toX,
