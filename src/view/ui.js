@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224c';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=224c';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224c';
-import { isPassiveUntouchedEw } from '../core/units.js?v=224c';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224c';
-import { titleDiorama3d } from './titleDiorama3d.js?v=224c';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224c';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=224d';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=224d';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=224d';
+import { isPassiveUntouchedEw } from '../core/units.js?v=224d';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=224d';
+import { titleDiorama3d } from './titleDiorama3d.js?v=224d';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=224d';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=224c';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224c';
+} from '../ui/tacticalDirector.js?v=224d';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=224d';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=224c';
+} from '../ui/battleBriefingGuide.js?v=224d';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=224c';
+} from './damageModel.js?v=224d';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=224c';
+} from '../core/config.js?v=224d';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=224c';
-import { UnitManager } from '../core/units.js?v=224c';
-import { hasLos, getReachableTiles } from '../core/map.js?v=224c';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224c';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224c';
-import { drawUnitThumbnail } from './renderer.js?v=224c';
+} from '../core/state.js?v=224d';
+import { UnitManager } from '../core/units.js?v=224d';
+import { hasLos, getReachableTiles } from '../core/map.js?v=224d';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=224d';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=224d';
+import { drawUnitThumbnail } from './renderer.js?v=224d';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=224c';
+} from './glossary.js?v=224d';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=224c';
+} from './metaProgression.js?v=224d';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -6459,50 +6459,22 @@ export class UIManager {
         if (ucCost) ucCost.textContent = `${activeSlotObj.wChk.cost} ${apShort}`;
         if (ucAmmo) ucAmmo.textContent = activeSlotObj.wd.ammoText ?? ammoStr;
         const ucSvgKey = activeW === 'mg' ? primaryWpn.key : activeW;
-        // Stage 2.19b Node 3.3: Replace crude stick-figure platform SVGs (`ew`, `fpv`, `fpv_fiber`, `mortar`, `tank_gun`, `autocannon`, `recon`)
-        // in the bottom-left unit card with crisp local CAD blueprint art (`assets/ui/blueprints/*.png`, 0 external CDN!).
-        const cadBlueprintMap = {
-          ew: 'assets/ui/blueprints/ew.png',
-          fpv: 'assets/ui/blueprints/uav_quad.png',
-          fpv_fiber: 'assets/ui/blueprints/uav_quad.png',
-          recon: 'assets/ui/blueprints/uav_wing.png',
-          mortar: 'assets/ui/blueprints/mor.png',
-          tank_gun: 'assets/ui/blueprints/tnk.png',
-          autocannon: 'assets/ui/blueprints/apc.png'
-        };
-        const cadUrl = cadBlueprintMap[ucSvgKey] || null;
-        const wpnColForCad = ucSvg?.parentElement || null;
-        let ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
-        if (!ucCadImg && wpnColForCad && ucSvg) {
-          ucCadImg = document.createElement('img');
-          ucCadImg.id = 'hud6a-uc-cad-img';
-          ucCadImg.className = 'hud6a-wc-cad-img hidden';
-          ucCadImg.alt = '';
-          ucCadImg.draggable = false;
-          ucCadImg.decoding = 'async';
-          wpnColForCad.insertBefore(ucCadImg, ucSvg.nextSibling);
-          this._ucCadImgEl = ucCadImg;
+        const normCadKey = normalizeWeaponCadKey(ucSvgKey);
+        const ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
+        if (ucCadImg) {
+          ucCadImg.classList.add('hidden');
+          ucCadImg.dataset.cadBlueprint = '0';
+          ucCadImg.removeAttribute('src');
         }
-        if (cadUrl && ucCadImg && ucSvg) {
-          ucSvg.classList.add('hidden');
-          ucCadImg.classList.remove('hidden');
-          ucCadImg.dataset.cadBlueprint = '1';
-          ucCadImg.dataset.cadKey = ucSvgKey;
-          if (this._lastHud6aUcCadUrl !== cadUrl) {
-            this._lastHud6aUcCadUrl = cadUrl;
-            ucCadImg.src = cadUrl;
-          }
-          this._lastHud6aUcSvgKey = '';
-        } else if (ucSvg) {
+        if (ucSvg) {
           ucSvg.classList.remove('hidden');
-          if (ucCadImg) {
-            ucCadImg.classList.add('hidden');
-            ucCadImg.dataset.cadBlueprint = '0';
-          }
-          if (this._lastHud6aUcSvgKey !== ucSvgKey) {
-            this._lastHud6aUcSvgKey = ucSvgKey;
-            ucSvg.setAttribute('viewBox', '0 0 120 34');
-            ucSvg.innerHTML = unitCardSvgFor(ucSvgKey);
+          ucSvg.dataset.cadGrid = '1';
+          ucSvg.dataset.cadWeapon = normCadKey;
+          if (this._lastHud6aUcSvgKey !== normCadKey) {
+            this._lastHud6aUcSvgKey = normCadKey;
+            ucSvg.setAttribute('viewBox', '0 0 220 56');
+            ucSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
+            ucSvg.innerHTML = getWeaponCadBlueprintSvg(normCadKey);
           }
         }
         // Stage 2.16b Node 3.3: Place compact dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg`
