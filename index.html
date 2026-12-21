@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — GREY ZONE 2026</title>
-  <link rel="stylesheet" href="./styles/main.css?v=223n">
+  <link rel="stylesheet" href="./styles/main.css?v=223o">
 </head>
 <body>
   <div id="app">
@@ -750,6 +750,14 @@
                   <button id="hud6a-cam-zoom-out" class="hud6a-dock-zoom-btn" type="button" aria-disabled="false" title="Отдалить камеру">–</button>
                   <button id="hud6a-cam-zoom-in" class="hud6a-dock-zoom-btn" type="button" aria-disabled="false" title="Приблизить камеру">+</button>
                 </div>
+
+                <span class="hud6a-dock-sep" aria-hidden="true"></span>
+
+                <!-- Section 5: AI Auto-Battle Toggle (Zoom + 360° SquadCam Inspection) -->
+                <button id="hud6a-autobattle-btn" class="hud6a-dock-btn hud6a-dock-autobattle" type="button" aria-pressed="false" title="Автобой ИИ с проверкой зума и осмотром 360°">
+                  <span class="hud6a-dock-auto-dot" aria-hidden="true"></span>
+                  <span id="hud6a-autobattle-lbl" class="hud6a-dock-lbl">АВТОБОЙ</span>
+                </button>
               </div>
             </div>
 
@@ -1486,6 +1494,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=223n"></script>
+  <script type="module" src="./src/main.js?v=223o"></script>
 </body>
 </html>

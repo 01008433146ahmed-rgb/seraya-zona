@@ -12,7 +12,7 @@
 //   - Strict dispose() lifecycle (zero leaked geometries/textures across reloads)
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../vendor/three/three.module.min.js?v=223n';
+import * as THREE from '../../vendor/three/three.module.min.js?v=223o';
 import {
   BatchedRenderer,
   ParticleSystem,

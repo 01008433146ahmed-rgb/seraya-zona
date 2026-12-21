@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223n';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223n';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=223n';
-import { isPassiveUntouchedEw } from '../core/units.js?v=223n';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223n';
-import { titleDiorama3d } from './titleDiorama3d.js?v=223n';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223n';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=223o';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg } from './unitBlueprintIcons.js?v=223o';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=223o';
+import { isPassiveUntouchedEw } from '../core/units.js?v=223o';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=223o';
+import { titleDiorama3d } from './titleDiorama3d.js?v=223o';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=223o';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=223n';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223n';
+} from '../ui/tacticalDirector.js?v=223o';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=223o';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=223n';
+} from '../ui/battleBriefingGuide.js?v=223o';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=223n';
+} from './damageModel.js?v=223o';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=223n';
+} from '../core/config.js?v=223o';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=223n';
-import { UnitManager } from '../core/units.js?v=223n';
-import { hasLos, getReachableTiles } from '../core/map.js?v=223n';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223n';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223n';
-import { drawUnitThumbnail } from './renderer.js?v=223n';
+} from '../core/state.js?v=223o';
+import { UnitManager } from '../core/units.js?v=223o';
+import { hasLos, getReachableTiles } from '../core/map.js?v=223o';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=223o';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=223o';
+import { drawUnitThumbnail } from './renderer.js?v=223o';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=223n';
+} from './glossary.js?v=223o';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=223n';
+} from './metaProgression.js?v=223o';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -3627,10 +3627,11 @@ export class UIManager {
       if (abDocSel.value !== abCurDoc.id) abDocSel.value = abCurDoc.id;
     }
 
-    // Compact top-right Auto-Battle Viewer Pill
+    // Compact top-right Auto-Battle Viewer Pill (hidden in HUD-6a where #hud6a-autobattle-btn lives in #hud6a-cam-dock)
     const abPill = this._el('autobattle-hud-pill');
     if (abPill) {
-      abPill.classList.toggle('hidden', !abActive);
+      const isHud6aMode = Boolean(gsEl?.classList?.contains('hud-6a'));
+      abPill.classList.toggle('hidden', !abActive || isHud6aMode);
       abPill.classList.toggle('is-paused', Boolean(uiState.autoBattlePaused));
       if (abActive) {
         const actionTxt = uiState.autoBattlePaused
@@ -5542,8 +5543,9 @@ export class UIManager {
       !uiState?.flyoverActive
     );
     const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
+    const autoOn = Boolean(uiState?.autoBattleActive);
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
-    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
+    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${autoOn ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
     if (dockSig !== this._lastHud6aCamDockSig) {
       this._lastHud6aCamDockSig = dockSig;
       const dockWrap = this._el('hud6a-cam-dock');
@@ -5589,6 +5591,16 @@ export class UIManager {
       if (dZoomIn) {
         dZoomIn.disabled = false;
         dZoomIn.setAttribute('title', t(lang, 'hud6a.dock_zoom_in_tip'));
+      }
+      const dAutoBtn = this._el('hud6a-autobattle-btn');
+      if (dAutoBtn) {
+        dAutoBtn.classList.toggle('is-active', autoOn);
+        dAutoBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
+        dAutoBtn.setAttribute('title', t(lang, 'hud6a.dock_autobattle_tip'));
+        const dAutoLbl = this._el('hud6a-autobattle-lbl');
+        if (dAutoLbl) {
+          dAutoLbl.textContent = t(lang, autoOn ? 'hud6a.dock_autobattle_on' : 'hud6a.dock_autobattle_off');
+        }
       }
       this.syncCamDockZoomLimits(zoomLimits);
       const cftOpen = this._el('click-feedback-toast');
@@ -11334,6 +11346,13 @@ export class UIManager {
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onRotateCamera?.(1);
+    });
+    this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattle?.();
     });
     const bindDockZoomHoldBtn = (btnEl, stepFactor, holdFactor) => {
       if (!btnEl) return;

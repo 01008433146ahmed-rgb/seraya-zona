@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=223n';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223n';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=223o';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=223o';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=223n';
+} from './core/config.js?v=223o';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=223n';
-import { MapEngine } from './core/map.js?v=223n';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223n';
-import { CombatSystem } from './core/combat.js?v=223n';
-import { AIController } from './core/ai.js?v=223n';
-import { Renderer } from './view/renderer.js?v=223n';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223n';
-import { soundEngine } from './view/sound.js?v=223n';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223n';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223n';
-import { damageTracker } from './view/damageModel.js?v=223n';
+} from './core/state.js?v=223o';
+import { MapEngine } from './core/map.js?v=223o';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=223o';
+import { CombatSystem } from './core/combat.js?v=223o';
+import { AIController } from './core/ai.js?v=223o';
+import { Renderer } from './view/renderer.js?v=223o';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=223o';
+import { soundEngine } from './view/sound.js?v=223o';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=223o';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=223o';
+import { damageTracker } from './view/damageModel.js?v=223o';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=223n';
-import { hangar3d } from './view/hangar3d.js?v=223n';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=223n';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223n';
+} from './view/metaProgression.js?v=223o';
+import { hangar3d } from './view/hangar3d.js?v=223o';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=223o';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=223o';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=223n';
+} from './ui/interactionRules.js?v=223o';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=223n';
+} from './ui/hommLoopHud.js?v=223o';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=223n';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223n';
+} from './ui/tacticalPickups.js?v=223o';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=223o';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=223n';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223n';
+} from './ui/tacticalDirector.js?v=223o';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=223o';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=223n';
+} from './view/demoDirector.js?v=223o';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=223n';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223n';
+} from './view/storage.js?v=223o';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=223o';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=223n';
+} from './data/bakhmutPolygon.js?v=223o';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -193,6 +193,10 @@ export class GameLoop {
     this._defendSavedAp = new Map();
     this._lastExplicitSelectedUid = null;
     this._pointerOverAbilityBar = false;
+    this._autoBattleActive = false;
+    this._autoBattleRunId = 0;
+    this._autoBattleInspection = new Map();
+    this._autoBattleTelemetry = this._createFreshAutoBattleTelemetry();
     this._autoBattle = {
       active: false,
       pendingAfterFlyover: false,
@@ -3218,8 +3222,10 @@ export class GameLoop {
         this._recomputeHighlights();
       }
     }
-    // Stage 2.18b Node 2.2: Rear support crews (`РЭБ`, `МН-1`, `МН-2`, `supply_truck`, `hq_bunker`) are strictly Overview-only!
-    if (!targetUnit || this._isRearOverviewOnlyUnit(targetUnit)) return false;
+    // Stage 2.18b Node 2.2: Rear support crews (`РЭБ`, `МН-1`, `МН-2`, `supply_truck`, `hq_bunker`) are strictly Overview-only
+    // in manual mode, while Stage 2.23p Auto-Battle inspection may pass `{ allowRearSupport: true }` (except static `hq_bunker`).
+    const allowRearSupport = Boolean(opts?.allowRearSupport);
+    if (!targetUnit || targetUnit.typeId === 'hq_bunker' || (!allowRearSupport && this._isRearOverviewOnlyUnit(targetUnit))) return false;
     if (this.renderer?.renderer3d) {
       this.renderer.renderer3d._onManualSquadCamRotate = () => this.clearHoverOnCameraRotate();
       this.renderer.renderer3d._onSquadCamAutoExit = () => {
@@ -3230,7 +3236,12 @@ export class GameLoop {
     }
     this._manualSquadCamRearUid = null;
     const wasAlreadyInSquadCam = this.isSquadCamActive();
-    const ok = this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
+    const ok = allowRearSupport
+      ? Boolean(this.renderer?.renderer3d?.enterSquadCam?.(this.state, targetUnit.uid, this.uiState, {
+          allowRearSupport: true,
+          transitionMs: opts?.transitionMs
+        }))
+      : this.renderer.enterSquadCam(this.state, targetUnit.uid, this.uiState);
     if (!ok) return false;
     this.uiState.squadCamActive = true;
     this.uiState.squadCamUnitId = targetUnit.uid;
@@ -5975,7 +5986,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223n')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=223o')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -7077,6 +7088,7 @@ export class GameLoop {
 
   selectUnitById(uid, opts = {}) {
     if (!this.state || this.state.activeTeam !== 'player' || this.aiRunning) return;
+    if (this._autoBattleActive && !opts?.fromAutoBattle) return;
     // Stage 2.19b Node 1.3: Clicking a dead/self-destructed UAV slot NEVER clears selectedUnitId to null!
     const preCand = getUnitById(this.state, uid);
     if (!preCand || !preCand.alive || (preCand.hp || 0) <= 0) return;
@@ -14537,7 +14549,11 @@ export class GameLoop {
         this._hoverMoveRafId = 0;
       }
       this._pendingHoverPt = null;
+      this.uiState._cursorApPillActive = false;
+      this.uiState._cursorApPillText = '';
       this.ui?.updateHoverWarning?.(0, 0, '');
+      const hwp = typeof document !== 'undefined' ? document.getElementById('hover-warn-pill') : null;
+      if (hwp) hwp.classList.add('hidden');
       if (this.state && this.state.hoverTile) {
         this._lastHoverKey = '';
         setHoverTile(this.state, null);
@@ -14687,6 +14703,7 @@ export class GameLoop {
 
     canvas.addEventListener('click', (e) => {
       if (!this.state || !this.renderer) return;
+      if (this._autoBattleActive && this.state.activeTeam === 'player') return;
       if (dragged) {
         dragged = false;
         return;
@@ -14855,6 +14872,11 @@ export class GameLoop {
     }
     if (this.ui?.isCareerOpen?.()) {
       if (e.key === 'Escape') {
+      if (this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (this._cinemaDemo?.active) {
         this.returnToMenu();
         return;
@@ -14866,6 +14888,11 @@ export class GameLoop {
     }
     if (hangar3d.isOpen) {
       if (e.key === 'Escape') {
+      if (this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (this._cinemaDemo?.active) {
         this.returnToMenu();
         return;
@@ -14877,6 +14904,11 @@ export class GameLoop {
     }
     if (tacticalPuzzles.isOpen) {
       if (e.key === 'Escape') {
+      if (this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (this._cinemaDemo?.active) {
         this.returnToMenu();
         return;
@@ -14956,6 +14988,11 @@ export class GameLoop {
     }
     if (this.ui.isEndTurnGuardOpen?.()) {
       if (e.key === 'Escape') {
+      if (this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (this._cinemaDemo?.active) {
         this.returnToMenu();
         return;
@@ -14968,6 +15005,11 @@ export class GameLoop {
     // Stage 3: Strict Enemy Turn anti-spam guard — block Space, Esc, Tab, Enter & Z during AI turn
     // so turn queue NEVER desyncs and End Turn button NEVER hangs!
     if (this.aiRunning || this.state.activeTeam !== 'player') {
+      if (e.key === 'Escape' && this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (e.code === 'Space' || e.key === 'Escape' || e.code === 'Tab' || e.code === 'Enter' || e.code === 'KeyZ') {
         e.preventDefault();
         return;
@@ -15097,6 +15139,11 @@ export class GameLoop {
       }
     }
     if (e.key === 'Escape') {
+      if (this._autoBattleActive) {
+        e.preventDefault();
+        this.stopAutoBattleWithCleanReturn();
+        return;
+      }
       if (this._cinemaDemo?.active) {
         this.returnToMenu();
         return;
@@ -16521,13 +16568,45 @@ export class GameLoop {
     this.uiState.autoBattleCycleAll = Boolean(this._autoBattle.cycleAll);
   }
 
+  _createFreshAutoBattleTelemetry() {
+    return {
+      activePhase: 'idle',
+      activeUnitId: null,
+      unitsInspected: [],
+      strictOrderViolationsCount: 0,
+      unitsActedWithoutZoomCheckCount: 0,
+      unitsActedWithoutSquadCam360Count: 0,
+      friendlyUnitsExecutedTacticalActionsTurn1: 0,
+      autoTriggeredEndTurn1: false,
+      autoStartedTurn2Inspection: false,
+      postStopAiActionsCount: 0,
+      lastStopAtMs: 0
+    };
+  }
+
+  getAutoBattleTelemetry() {
+    return {
+      active: Boolean(this._autoBattleActive),
+      runId: this._autoBattleRunId || 0,
+      ...(this._autoBattleTelemetry || this._createFreshAutoBattleTelemetry()),
+      inspections: Array.from(this._autoBattleInspection?.values?.() || [])
+    };
+  }
+
   stopAutoBattle({ keepDoctrine = true } = {}) {
-    this._autoBattle.token = (this._autoBattle.token || 0) + 1;
+    this._autoBattleActive = false;
+    this._autoBattleRunId = (this._autoBattleRunId || 0) + 1;
+    this._autoBattle.token = this._autoBattleRunId;
     this._autoBattle.active = false;
     this._autoBattle.pendingAfterFlyover = false;
     this._autoBattle.paused = false;
     this._autoBattle.runningLoop = false;
     this._autoBattle.statusText = '';
+    if (this._autoBattleTelemetry) {
+      this._autoBattleTelemetry.activePhase = 'stopped';
+      this._autoBattleTelemetry.activeUnitId = null;
+      this._autoBattleTelemetry.lastStopAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    }
     if (!keepDoctrine) {
       this._autoBattle.doctrineId = 'urban_assault';
       this._autoBattle.cycleAll = false;
@@ -16535,6 +16614,30 @@ export class GameLoop {
     this.uiState.guideArc3D = null;
     this.uiState.hoverPath = null;
     this._syncAutoBattleUiState();
+  }
+
+  stopAutoBattleWithCleanReturn() {
+    const wasActive = Boolean(this._autoBattleActive || this._autoBattle?.active);
+    this.stopAutoBattle({ keepDoctrine: true });
+    this.uiState.manualTestPaused = false;
+    const r3d = this.renderer?.renderer3d;
+    if (r3d?._squadCam) {
+      r3d._squadCam.orbitDurationMs = 0;
+      r3d._squadCam.orbitElapsedMs = 0;
+    }
+    if (this.isSquadCamActive() || r3d?.isSquadCamEngaged?.()) {
+      this.exitSquadCam(false, { manual: true });
+    }
+    if (r3d && this.state && !this.isSquadCamActive()) {
+      r3d.setOverviewInspectionPose?.(22.4, this.state, { yaw: 0 });
+    }
+    if (this.state && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
+      setActionMode(this.state, 'normal');
+      this._recomputeHighlights();
+    }
+    this.ui?.invalidateHud6aCache?.();
+    if (this.state) this.ui.updateHud(this.state, this.uiState);
+    return wasActive;
   }
 
   startAutoBattleDevMatch(docId = 'urban_assault', opts = {}) {
@@ -16563,26 +16666,619 @@ export class GameLoop {
 
   toggleAutoBattle() {
     if (!this.inGame || !this.state || this.state.over) return;
-    if (this._autoBattle.active) {
-      this.takeoverFromAutoBattle();
+    if (this._autoBattleActive || this._autoBattle.active) {
+      this.stopAutoBattleWithCleanReturn();
       return;
     }
-    const prevMode = this._tactState.mode;
+    this._cancelAutoCycleTimer();
+    const runId = ++this._autoBattleRunId;
+    this._autoBattleActive = true;
     this._autoBattle.active = true;
     this._autoBattle.paused = false;
-    this._tactState.enabled = true;
-    this._tactState.mode = 'strict';
-    if (prevMode === 'free' || !this._tactState.currentTact || this._tactState.currentTact >= 5) {
-      this._tactState.currentTact = 1;
-    }
-    this.uiState.conveyorMode = 'strict';
+    this._autoBattle.token = runId;
+    this._autoBattleInspection = new Map();
+    this._autoBattleTelemetry = this._createFreshAutoBattleTelemetry();
     this.ui.hideAllTransientOverlays?.();
     this._syncAutoBattleUiState();
+    this.ui?.invalidateHud6aCache?.();
     this.ui.updateHud(this.state, this.uiState);
     if (!this.renderer?.isPreBattleFlyoverActive?.()) {
-      void this._beginAutoBattleLoop();
+      void this._runInspectionAutoBattleLoop(runId);
     } else {
       this._autoBattle.pendingAfterFlyover = true;
+    }
+  }
+
+  _isAutoBattleRunValid(runId, session) {
+    return Boolean(
+      this._autoBattleActive &&
+      this._autoBattle.active &&
+      this._autoBattleRunId === runId &&
+      this._matchSession === session &&
+      this.inGame &&
+      this.state &&
+      !this.state.over
+    );
+  }
+
+  _waitAutoBattleRafMs(ms, runId, session, onFrame = null) {
+    return new Promise((resolve) => {
+      const start = performance.now();
+      const step = (now) => {
+        if (!this._isAutoBattleRunValid(runId, session)) {
+          resolve(false);
+          return;
+        }
+        const elapsed = now - start;
+        if (onFrame) {
+          const stopEarly = onFrame(elapsed, now);
+          if (stopEarly === true) {
+            resolve(true);
+            return;
+          }
+        }
+        if (elapsed >= ms) {
+          resolve(true);
+          return;
+        }
+        requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    });
+  }
+
+  _measureUnitScreenXNorm(u) {
+    const r3d = this.renderer?.renderer3d;
+    const cam = r3d?.camera;
+    if (!r3d || !cam || !u || !this.state) return 0.5;
+    const vw = r3d.viewW || this.renderer?.canvas?.clientWidth || 1920;
+    const vh = r3d.viewH || this.renderer?.canvas?.clientHeight || 1080;
+    const uDef = getUnitType(u.typeId);
+    const centerH = uDef?.chassis === 'air_high' ? 2.15 : (uDef?.chassis === 'air_low' ? 1.25 : 0.45);
+    const uElev = isInBounds(this.state, u.x, u.y) ? (getElevation(this.state, u.x, u.y) || 0) : 0;
+    const sp = cam.projectToScreen?.((u.x + 0.5) * 2.0, uElev * 0.55 + centerH, (u.y + 0.5) * 2.0, vw, vh);
+    if (!sp || !Number.isFinite(sp.x)) return 0.5;
+    return sp.x / Math.max(1, vw);
+  }
+
+  _assertAutoBattleInspectionCompleted(turn, uid) {
+    const key = `${turn}:${uid}`;
+    const rec = this._autoBattleInspection?.get?.(key);
+    const zoomOk = Boolean(rec && rec.zoomCheckDone);
+    const spinOk = Boolean(rec && rec.squadCam360Done && (rec.accumulatedSpinDeg || 0) >= 358.5);
+    if (!zoomOk || !spinOk) {
+      if (!zoomOk && this._autoBattleTelemetry) this._autoBattleTelemetry.unitsActedWithoutZoomCheckCount++;
+      if (!spinOk && this._autoBattleTelemetry) this._autoBattleTelemetry.unitsActedWithoutSquadCam360Count++;
+      throw new Error(`[AutoBattle Guard] Blocked unit ${uid} on turn ${turn}: zoomOk=${zoomOk}, spinOk=${spinOk}`);
+    }
+    return rec;
+  }
+
+  async _runAutoBattleZoomInspection(u, rec, runId, session) {
+    const s = this.state;
+    const r3d = this.renderer?.renderer3d;
+    const cam = r3d?.camera;
+    if (!r3d || !cam || !this._isAutoBattleRunValid(runId, session)) return false;
+
+    // Preparation: ensure Overview mode, select unit U, reset yaw=0° at dist=22.4m and settle center
+    if (this.isSquadCamActive() || r3d.isSquadCamEngaged?.()) {
+      this.exitSquadCam(false, { silent: true });
+      const okExit = await this._waitAutoBattleRafMs(520, runId, session, () => !r3d.isSquadCamEngaged?.());
+      if (!okExit) return false;
+    }
+
+    this._autoBattleTelemetry.activePhase = 'prep_select';
+    this._autoBattleTelemetry.activeUnitId = u.uid;
+    this.selectUnitById(u.uid, { fromAutoBattle: true, noCamera: true });
+    setActionMode(s, 'normal');
+    this._recomputeHighlights();
+    r3d._overlaySig = '';
+    r3d.setOverviewInspectionPose?.(22.4, s, { yaw: 0 });
+    this.ui.updateHud(s, this.uiState);
+
+    const okSettle = await this._waitAutoBattleRafMs(1650, runId, session, (elapsed) => {
+      r3d.setOverviewInspectionPose?.(22.4, s, { yaw: 0 });
+      if (elapsed < 140) return false;
+      const dxNorm = Math.abs(this._measureUnitScreenXNorm(u) - 0.5);
+      const dDist = Math.abs((cam.distance || 22.4) - 22.4);
+      const dYaw = Math.abs(cam.yaw || 0);
+      const vx = Math.abs(r3d._overviewSpring?.vx || 0);
+      return dxNorm <= 0.005 && dDist <= 0.30 && dYaw <= 0.02 && vx < 0.08;
+    });
+    if (!okSettle) return false;
+    rec.t_unitSelected = performance.now();
+
+    const animateOverviewDist = async (fromD, toD, durMs, phaseTag, targetCheckFn) => {
+      this._autoBattleTelemetry.activePhase = phaseTag;
+      const okDrive = await this._waitAutoBattleRafMs(durMs, runId, session, (elapsed) => {
+        const p = Math.max(0, Math.min(1, elapsed / Math.max(1, durMs)));
+        const ease = 0.5 - 0.5 * Math.cos(Math.PI * p);
+        const curTargetDist = fromD + (toD - fromD) * ease;
+        r3d.setOverviewInspectionPose?.(curTargetDist, s, { yaw: 0 });
+        const liveD = cam.distance || curTargetDist;
+        rec.minZoomDistReachedM = Math.min(rec.minZoomDistReachedM, liveD);
+        rec.maxZoomDistReachedM = Math.max(rec.maxZoomDistReachedM, liveD);
+        const lat = Math.abs(this._measureUnitScreenXNorm(u) - 0.5);
+        rec.maxAutoZoomLateralShiftNorm = Math.max(rec.maxAutoZoomLateralShiftNorm, lat);
+        return false;
+      });
+      if (!okDrive) return false;
+      // Ensure spring physically reaches target bound before recording milestone
+      const okFinish = await this._waitAutoBattleRafMs(260, runId, session, () => {
+        r3d.setOverviewInspectionPose?.(toD, s, { yaw: 0 });
+        const liveD = cam.distance || toD;
+        rec.minZoomDistReachedM = Math.min(rec.minZoomDistReachedM, liveD);
+        rec.maxZoomDistReachedM = Math.max(rec.maxZoomDistReachedM, liveD);
+        const lat = Math.abs(this._measureUnitScreenXNorm(u) - 0.5);
+        rec.maxAutoZoomLateralShiftNorm = Math.max(rec.maxAutoZoomLateralShiftNorm, lat);
+        return targetCheckFn ? targetCheckFn(liveD) : Math.abs(liveD - toD) <= 0.25;
+      });
+      return okFinish;
+    };
+
+    // Rule 1a: Smooth axial zoom-in to ~12.2m (<= 12.8m) + 140ms hold
+    const curStartDist = cam.distance || 22.4;
+    if (!(await animateOverviewDist(curStartDist, 12.1, 480, 'zoom_in', (d) => d <= 12.55))) return false;
+    rec.t_zoomMinReached = performance.now();
+    if (!(await this._waitAutoBattleRafMs(140, runId, session, () => {
+      const liveD = cam.distance || 12.2;
+      rec.minZoomDistReachedM = Math.min(rec.minZoomDistReachedM, liveD);
+      rec.maxAutoZoomLateralShiftNorm = Math.max(rec.maxAutoZoomLateralShiftNorm, Math.abs(this._measureUnitScreenXNorm(u) - 0.5));
+      return false;
+    }))) return false;
+
+    // Rule 1b: Smooth axial zoom-out to 31.0m (>= 30.85m) + 160ms hold
+    if (!(await animateOverviewDist(cam.distance || 12.2, 31.0, 620, 'zoom_out', (d) => d >= 30.88))) return false;
+    rec.t_zoomMax31mReached = performance.now();
+    if (!(await this._waitAutoBattleRafMs(160, runId, session, () => {
+      const liveD = cam.distance || 31.0;
+      rec.maxZoomDistReachedM = Math.max(rec.maxZoomDistReachedM, liveD);
+      rec.maxAutoZoomLateralShiftNorm = Math.max(rec.maxAutoZoomLateralShiftNorm, Math.abs(this._measureUnitScreenXNorm(u) - 0.5));
+      return false;
+    }))) return false;
+
+    // Rule 1c: Smooth return to working tactical height 22.4m
+    if (!(await animateOverviewDist(cam.distance || 31.0, 22.4, 450, 'zoom_return', (d) => Math.abs(d - 22.4) <= 0.45))) return false;
+    rec.zoomCheckDone = true;
+    return true;
+  }
+
+  async _runAutoBattleSquadCam360Inspection(u, rec, runId, session) {
+    const s = this.state;
+    const r3d = this.renderer?.renderer3d;
+    if (!r3d || !this._isAutoBattleRunValid(runId, session)) return false;
+
+    this._autoBattleTelemetry.activePhase = 'squadcam_enter';
+    const entered = this.enterSquadCam(u.uid, {
+      allowRearSupport: true,
+      silent: true,
+      noDiveSfx: true,
+      transitionMs: 240
+    });
+    if (!entered) return false;
+    this.ui.updateHud(s, this.uiState);
+
+    // Wait for smooth SquadCam entry stabilization (~260ms)
+    const okEntry = await this._waitAutoBattleRafMs(280, runId, session, (elapsed) => (
+      elapsed >= 240 && r3d._squadCam && r3d._squadCam.phase === 'active'
+    ));
+    if (!okEntry) return false;
+    rec.t_squadCamEntered = performance.now();
+
+    // Rule 2: Continuous smooth 360.0° (+2π) spin around squad vertical axis over ~1.95s (>= 85 frames, <= 10°/frame)
+    this._autoBattleTelemetry.activePhase = 'squadcam_360';
+    const startYaw = r3d.getSquadCamYawRad?.() ?? 0;
+    const spinDurationMs = 1950;
+    let simElapsedMs = 0;
+    let lastNow = performance.now();
+    let prevSpinDeg = 0;
+
+    const okSpin = await new Promise((resolve) => {
+      const tick = (now) => {
+        if (!this._isAutoBattleRunValid(runId, session) || !r3d._squadCam || r3d._squadCam.phase === 'exiting') {
+          resolve(false);
+          return;
+        }
+        // Clamp per-frame dt <= 22ms so spin is strictly continuous (<= 6°/frame, >= 88 rendered frames per 360°!)
+        const dt = Math.max(4, Math.min(22, now - lastNow));
+        lastNow = now;
+        simElapsedMs = Math.min(spinDurationMs, simElapsedMs + dt);
+        const p = Math.max(0, Math.min(1, simElapsedMs / spinDurationMs));
+        // C1 smooth ramp-in/out (first/last 12%) with steady cruise (peak speed = 1.136x avg)
+        const smoothP = p < 0.12
+          ? (p * p) / 0.2112
+          : p > 0.88
+            ? 1 - ((1 - p) * (1 - p)) / 0.2112
+            : (p - 0.06) / 0.88;
+        const curSpinDeg = smoothP * 360.0;
+        const stepDeg = Math.max(0, curSpinDeg - prevSpinDeg);
+        prevSpinDeg = curSpinDeg;
+        r3d.setSquadCamContinuousYaw?.(startYaw + smoothP * Math.PI * 2);
+        rec.accumulatedSpinDeg = curSpinDeg;
+        rec.renderedFramesPer360Spin++;
+        if (stepDeg > rec.maxSingleFrameYawStepDeg) rec.maxSingleFrameYawStepDeg = stepDeg;
+
+        if (simElapsedMs >= spinDurationMs) {
+          r3d.setSquadCamContinuousYaw?.(startYaw + Math.PI * 2);
+          rec.accumulatedSpinDeg = 360.0;
+          resolve(true);
+          return;
+        }
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+    });
+    if (!okSpin) return false;
+    rec.t_squadCam360Completed = performance.now();
+
+    // Hold ~120ms at starting azimuth
+    this._autoBattleTelemetry.activePhase = 'squadcam_hold';
+    if (!(await this._waitAutoBattleRafMs(120, runId, session))) return false;
+
+    // Exit SquadCam cleanly back to Overview 22.4m and sync button label
+    this._autoBattleTelemetry.activePhase = 'squadcam_exit';
+    this.exitSquadCam(false, { silent: true });
+    this.ui.updateHud(s, this.uiState);
+    const okExit = await this._waitAutoBattleRafMs(520, runId, session, (elapsed) => (
+      elapsed >= 260 && !r3d.isSquadCamEngaged?.()
+    ));
+    if (!okExit) return false;
+    r3d.setOverviewInspectionPose?.(22.4, s, { yaw: 0 });
+    this.ui.updateHud(s, this.uiState);
+    rec.t_squadCamExited = performance.now();
+    rec.squadCam360Done = true;
+    // Guarantee strictly monotonic timestamp separation (>1 frame) before tactical action
+    if (!(await this._waitAutoBattleRafMs(20, runId, session))) return false;
+    return true;
+  }
+
+  _pickBestAutoBattleUnitAction(s, u, didMove) {
+    if (!s || !u || !u.alive || (u.ap || 0) <= 0) return null;
+    const uDef = getUnitType(u.typeId);
+    if (!uDef || uDef.staticObj) return null;
+
+    // 1. Evaluate visible enemy attack targets (including infantry RPG/grenade selection)
+    const enemies = getAliveUnits(s, 'enemy').filter((e) => (
+      e && e.alive && (e.spotted || s.fog?.player?.[e.y]?.[e.x] === 2)
+    ));
+    let bestAttack = null;
+    let bestAttackScore = -1e9;
+    const prevWeaponMode = this.uiState.assaultWeaponMode;
+    const weaponCandidates = (u.typeId === 'ass' || u.typeId === 'inf')
+      ? ['rpg', 'grenade', 'mg']
+      : [null];
+
+    for (const e of enemies) {
+      const eDef = getUnitType(e.typeId);
+      const eTile = getTile(s, e.x, e.y);
+      const eIsArmor = Boolean(eDef && (eDef.chassis === 'tracked' || eDef.chassis === 'wheeled' || e.typeId === 'tnk' || e.typeId === 'apc'));
+      const eInCover = Boolean(eTile && (eTile.type === 'building' || eTile.type === 'ruins' || eTile.type === 'trench' || eTile.type === 'bunker'));
+      for (const wMode of weaponCandidates) {
+        if (wMode === 'rpg' && ((u.rpgAmmo ?? 0) <= 0 || (!eIsArmor && !eInCover))) continue;
+        if (wMode === 'grenade' && ((u.grenadeAmmo ?? 0) <= 0 || !eInCover)) continue;
+        const preview = CombatSystem.previewAttack(s, u, e.x, e.y);
+        if (!preview || !preview.canAttack) continue;
+        let score = (preview.expectedDamage || preview.damage || 15) * 2.0;
+        if ((preview.expectedDamage || preview.damage || 0) >= e.hp) score += 60;
+        if (eIsArmor && (u.typeId === 'fpv_fiber' || u.typeId === 'tnk' || wMode === 'rpg')) score += 35;
+        if (eInCover && (u.typeId === 'mor' || wMode === 'grenade')) score += 25;
+        if (wMode === 'rpg' && eIsArmor) score += 20;
+        if (wMode === 'grenade' && eInCover) score += 18;
+        if (score > bestAttackScore) {
+          bestAttackScore = score;
+          bestAttack = {
+            kind: 'attack',
+            unitId: u.uid,
+            fromX: u.x,
+            fromY: u.y,
+            toX: e.x,
+            toY: e.y,
+            targetUid: e.uid,
+            weaponMode: wMode
+          };
+        }
+      }
+    }
+    this.uiState.assaultWeaponMode = prevWeaponMode;
+    if (bestAttack && bestAttackScore > 0) {
+      return bestAttack;
+    }
+
+    // 2. Evaluate tactical movement toward objectives (A/B/C) & class-appropriate cover
+    if (!didMove && (u.ap || 0) >= 1) {
+      const reachable = MapEngine.getReachableTiles(s, u) || [];
+      const objs = (s.objectives || []).filter((o) => o && o.owner !== 'player');
+      const goalPts = objs.length > 0
+        ? objs.map((o) => ({ x: o.x, y: o.y }))
+        : [{ x: Math.floor((s.width || 21) * 0.5), y: Math.floor((s.height || 20) * 0.38) }];
+      const distToNearestGoal = (gx, gy) => {
+        let best = 1e9;
+        for (const g of goalPts) {
+          const d = Math.hypot(gx - g.x, gy - g.y);
+          if (d < best) best = d;
+        }
+        return best;
+      };
+      const curGoalDist = distToNearestGoal(u.x, u.y);
+      const isRearSupport = u.typeId === 'mor' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'ew';
+      const isArmor = u.typeId === 'tnk' || u.typeId === 'apc';
+      const isInfantry = u.typeId === 'ass' || u.typeId === 'inf';
+
+      let bestTile = null;
+      let bestMoveScore = -1e9;
+      for (const tile of reachable) {
+        if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+        const occ = getUnitAt(s, tile.x, tile.y);
+        if (occ && occ.alive) continue;
+        const tData = getTile(s, tile.x, tile.y);
+        const stepDist = Math.hypot(tile.x - u.x, tile.y - u.y);
+        const nextGoalDist = distToNearestGoal(tile.x, tile.y);
+        let score = (curGoalDist - nextGoalDist) * 14.0;
+        if (isRearSupport) {
+          // Support stays safe in southern/mid belt (y >= 12), taking short 1-2 tile tactical shifts
+          if (tile.y < 12) score -= 40;
+          if (stepDist > 2.5) score -= 8 * (stepDist - 2.5);
+          score += (u.y - tile.y) * 2.5;
+        } else if (isInfantry) {
+          if (tData?.type === 'building' || tData?.type === 'ruins') score += 9.5;
+          else if (tData?.type === 'trench' || tData?.type === 'bunker') score += 7.0;
+        } else if (isArmor) {
+          if (tData?.type === 'road') score += 6.0;
+          if (tData?.type === 'crater' || tData?.type === 'ruins') score -= 4.0;
+        }
+        // Small preference for moving at least 1 tile forward instead of staying static
+        score += Math.min(3.5, stepDist * 1.2);
+        if (score > bestMoveScore) {
+          bestMoveScore = score;
+          bestTile = tile;
+        }
+      }
+      if (bestTile && bestMoveScore > -2.0) {
+        return {
+          kind: 'move',
+          unitId: u.uid,
+          fromX: u.x,
+          fromY: u.y,
+          toX: bestTile.x,
+          toY: bestTile.y
+        };
+      }
+    }
+
+    // 3. Fallback: put unit into ОБОРОНА (Defend) so every unit finishes cleanly with a tactical action
+    if (UnitManager.canUnitActivateDefend?.(s, u)) {
+      return { kind: 'defend', unitId: u.uid, fromX: u.x, fromY: u.y, toX: u.x, toY: u.y };
+    }
+    return null;
+  }
+
+  async _executeAutoBattleUnitAction(u, action, runId, session) {
+    const s = this.state;
+    if (!this._isAutoBattleRunValid(runId, session)) {
+      if (this._autoBattleTelemetry && this._autoBattleTelemetry.lastStopAtMs > 0) {
+        this._autoBattleTelemetry.postStopAiActionsCount++;
+      }
+      return false;
+    }
+
+    // HARD PROGRAMMATIC GUARD: NO unit may act before Rule 1 (Zoom) AND Rule 2 (SquadCam 360°) complete!
+    const rec = this._assertAutoBattleInspectionCompleted(s.turn, u.uid);
+    const nowTs = performance.now();
+    if (!rec.t_firstTacticalActionIssued) {
+      rec.t_firstTacticalActionIssued = nowTs;
+      const strictOrderOk = Boolean(
+        rec.t_unitSelected > 0 &&
+        rec.t_unitSelected < rec.t_zoomMinReached &&
+        rec.t_zoomMinReached < rec.t_zoomMax31mReached &&
+        rec.t_zoomMax31mReached < rec.t_squadCamEntered &&
+        rec.t_squadCamEntered < rec.t_squadCam360Completed &&
+        rec.t_squadCam360Completed < rec.t_squadCamExited &&
+        rec.t_squadCamExited < rec.t_firstTacticalActionIssued
+      );
+      if (!strictOrderOk && this._autoBattleTelemetry) {
+        this._autoBattleTelemetry.strictOrderViolationsCount++;
+      }
+    }
+
+    this._autoBattleTelemetry.activePhase = `action_${action.kind}`;
+    this.selectUnitById(u.uid, { fromAutoBattle: true, noCamera: true });
+    this.ui.updateHud(s, this.uiState);
+
+    if (action.kind === 'defend') {
+      const okDef = this.holdCurrentUnitPosition(u.uid);
+      this._cancelAutoCycleTimer();
+      this.ui.updateHud(s, this.uiState);
+      if (okDef) await this._waitAutoBattleRafMs(220, runId, session);
+      return okDef;
+    }
+
+    if (action.kind === 'attack' && action.weaponMode) {
+      this.uiState.assaultWeaponMode = action.weaponMode;
+    }
+    const okExec = this._executeSingleAutoDecision(action, null);
+    this._cancelAutoCycleTimer();
+    this._purgeDeadUnitSelectionAndHover();
+    this._recomputeHighlights();
+    this.ui.updateHud(s, this.uiState);
+    if (!okExec) return false;
+
+    const r3d = this.renderer?.renderer3d;
+    if (action.kind === 'move') {
+      await this._waitAutoBattleRafMs(1600, runId, session, (elapsed) => (
+        elapsed >= 220 && !r3d?._unitMarches?.has?.(u.uid)
+      ));
+      await this._waitAutoBattleRafMs(180, runId, session);
+    } else if (action.kind === 'attack') {
+      await this._waitAutoBattleRafMs(480, runId, session);
+    }
+    return true;
+  }
+
+  async _runInspectionAutoBattleLoop(runId) {
+    if (!this.inGame || !this.state) return;
+    const session = this._matchSession;
+    this._autoBattle.runningLoop = true;
+    this._syncAutoBattleUiState();
+    this.ui.updateHud(this.state, this.uiState);
+
+    const rosterClassRank = (tid) => {
+      switch (tid) {
+        case 'ass': return 0;
+        case 'inf': return 1;
+        case 'tnk': return 2;
+        case 'apc':
+        case 'ifv': return 3;
+        case 'atg': return 4;
+        case 'eng': return 5;
+        case 'par': return 6;
+        case 'mor': return 7;
+        case 'mrl': return 8;
+        case 'fpv':
+        case 'bmb': return 9;
+        case 'fpv_fiber': return 10;
+        case 'rec':
+        case 'uav':
+        case 'hel': return 11;
+        case 'ew': return 12;
+        case 'rer_station': return 13;
+        case 'supply_truck': return 14;
+        default: return 20;
+      }
+    };
+
+    try {
+      while (this._isAutoBattleRunValid(runId, session)) {
+        const s = this.state;
+        if (this._autoBattle.paused || this.renderer?.isPreBattleFlyoverActive?.()) {
+          await this._waitAutoBattleRafMs(100, runId, session);
+          continue;
+        }
+        if (this.aiRunning || s.activeTeam !== 'player') {
+          this._autoBattleTelemetry.activePhase = 'enemy_turn';
+          this._autoBattle.statusText = t(s.lang || 'ru', 'autobattle.status_enemy_turn');
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(s, this.uiState);
+          await this._waitAutoBattleRafMs(120, runId, session);
+          continue;
+        }
+
+        const preVic = this._checkVictoryWithSectorCollapse(s);
+        if (preVic?.over || s.over) {
+          this._finishMatch();
+          break;
+        }
+
+        // Optional HQ Satellite РАССВЕТ at start of turn when few enemies are spotted
+        const spottedEnemies = getAliveUnits(s, 'enemy').filter((e) => e.spotted || s.fog?.player?.[e.y]?.[e.x] === 2).length;
+        if (spottedEnemies < 3 && this._canUseHq('hq_satellite') && !this._autoBattleInspection.has(`${s.turn}:hq_sat`)) {
+          this._autoBattleInspection.set(`${s.turn}:hq_sat`, { turn: s.turn, uid: 'hq_sat', done: true });
+          const satX = Math.floor((s.width || 21) * 0.5);
+          const satY = Math.max(2, Math.floor((s.height || 20) * 0.35));
+          this._executeSingleAutoDecision({
+            kind: 'hq_support',
+            supportId: 'hq_satellite',
+            toX: satX,
+            toY: satY
+          }, null);
+          this.ui.updateHud(s, this.uiState);
+          if (!(await this._waitAutoBattleRafMs(320, runId, session))) break;
+        }
+
+        // Build stable roster order of alive actionable player squads not yet inspected this turn
+        const curSelUid = s.selectedUnitId;
+        const candidates = getAliveUnits(s, 'player')
+          .filter((u) => u && u.alive && u.typeId !== 'hq_bunker' && u.embarkedInId == null && (u.ap || 0) > 0 && !this._autoBattleInspection.has(`${s.turn}:${u.uid}`))
+          .sort((a, b) => {
+            if (a.uid === curSelUid && b.uid !== curSelUid) return -1;
+            if (b.uid === curSelUid && a.uid !== curSelUid) return 1;
+            const ra = rosterClassRank(a.typeId);
+            const rb = rosterClassRank(b.typeId);
+            if (ra !== rb) return ra - rb;
+            return a.uid - b.uid;
+          });
+
+        if (candidates.length === 0) {
+          // All units for this turn have completed (Zoom -> SquadCam 360° -> Action): trigger End Turn!
+          if (s.turn === 1) this._autoBattleTelemetry.autoTriggeredEndTurn1 = true;
+          this._autoBattleTelemetry.activePhase = 'end_turn';
+          this._syncAutoBattleUiState();
+          this.ui.updateHud(s, this.uiState);
+          await this._runTact5AndEndTurn();
+          if (!(await this._waitAutoBattleRafMs(160, runId, session))) break;
+          continue;
+        }
+
+        const u = candidates[0];
+        if (s.turn >= 2) this._autoBattleTelemetry.autoStartedTurn2Inspection = true;
+        const rec = {
+          turn: s.turn,
+          uid: u.uid,
+          typeId: u.typeId,
+          t_unitSelected: 0,
+          t_zoomMinReached: 0,
+          t_zoomMax31mReached: 0,
+          t_squadCamEntered: 0,
+          t_squadCam360Completed: 0,
+          t_squadCamExited: 0,
+          t_firstTacticalActionIssued: 0,
+          minZoomDistReachedM: 999,
+          maxZoomDistReachedM: 0,
+          maxAutoZoomLateralShiftNorm: 0,
+          accumulatedSpinDeg: 0,
+          renderedFramesPer360Spin: 0,
+          maxSingleFrameYawStepDeg: 0,
+          zoomCheckDone: false,
+          squadCam360Done: false
+        };
+        this._autoBattleInspection.set(`${s.turn}:${u.uid}`, rec);
+        this._autoBattleTelemetry.unitsInspected.push(rec);
+
+        // Mandatory Rule 1: Overview Axial Zoom Check (22.4 -> 12.1 -> 31.0 -> 22.4)
+        const okZoom = await this._runAutoBattleZoomInspection(u, rec, runId, session);
+        if (!okZoom || !this._isAutoBattleRunValid(runId, session)) break;
+
+        // Mandatory Rule 2: SquadCam Entry + Smooth Continuous 360° Orbit + Clean Exit
+        const okSpin = await this._runAutoBattleSquadCam360Inspection(u, rec, runId, session);
+        if (!okSpin || !this._isAutoBattleRunValid(runId, session)) break;
+
+        // Tactical AI Execution (<= 4 sub-actions per unit, strictly guarded!)
+        let subActions = 0;
+        let didMove = false;
+        let unitActed = false;
+        while (
+          subActions < 4 &&
+          this._isAutoBattleRunValid(runId, session) &&
+          u.alive &&
+          (u.ap || 0) > 0 &&
+          !this.state.over
+        ) {
+          const action = this._pickBestAutoBattleUnitAction(s, u, didMove);
+          if (!action) break;
+          subActions++;
+          const okAct = await this._executeAutoBattleUnitAction(u, action, runId, session);
+          if (!okAct) break;
+          unitActed = true;
+          if (action.kind === 'move') didMove = true;
+          if (action.kind === 'defend') break;
+          const vic = this._checkVictoryWithSectorCollapse(s);
+          if (vic?.over || s.over) {
+            this._finishMatch();
+            break;
+          }
+        }
+        if (unitActed && s.turn === 1) {
+          this._autoBattleTelemetry.friendlyUnitsExecutedTacticalActionsTurn1++;
+        }
+      }
+    } finally {
+      if (this._autoBattleRunId === runId) {
+        this._autoBattle.runningLoop = false;
+        if (this.state?.over) {
+          this.stopAutoBattle({ keepDoctrine: true });
+          this.ui?.invalidateHud6aCache?.();
+          this.ui.updateHud(this.state, this.uiState);
+        }
+      }
     }
   }
 
