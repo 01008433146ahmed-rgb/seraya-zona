@@ -62,78 +62,280 @@ export function getCallsignKeyForType(typeId) {
 }
 
 /**
- * Crisp 28x28 white technical vector icons for Orders & HQ Support tiles (stroke-width 1.9-2.2).
- * Returns inner SVG markup designed for viewBox="0 0 28 28".
+ * Stage 2.26 (?v=226a): Two-layer CAD technical vector drawings for Orders & HQ Support tiles.
+ * Designed for viewBox="0 0 40 40" with vector-effect="non-scaling-stroke":
+ *   - Outer structural contour: stroke-width 1.6, stroke-opacity 0.96
+ *   - Inner constructive detailing: stroke-width 0.95, stroke-opacity 0.55
+ * Strictly 0 vehicle/crew silhouettes on weapon buttons (pure ordnance, shells, mortar bombs, drones, masts).
  */
 export function getActionIconInnerSvg(iconKey) {
+  const ve = 'vector-effect="non-scaling-stroke"';
   switch (iconKey) {
-    // АВТОМАТ: круглое перекрестие прицела с 4 выступающими засечками и центральной точкой
+    // АВТОМАТ (АК-74М по диагонали ~28°, без абстрактного кружка прицела)
     case 'rifle':
-      return '<circle cx="14" cy="14" r="7.5" stroke-width="2"/><line x1="14" y1="2.5" x2="14" y2="8.5" stroke-width="2"/><line x1="14" y1="19.5" x2="14" y2="25.5" stroke-width="2"/><line x1="2.5" y1="14" x2="8.5" y2="14" stroke-width="2"/><line x1="19.5" y1="14" x2="25.5" y2="14" stroke-width="2"/><circle cx="14" cy="14" r="1.6" fill="currentColor" stroke="none"/>';
+      return [
+        '<g transform="translate(20 20.5) rotate(-28)">',
+        // Приклад, ствольная коробка, крышка, цевьё, газоотвод, ствол и ДТК
+        `<path ${ve} d="M-17.2 -1.2 L-17.2 4.6 L-9.4 2.2 L-9.4 -1.6 Z" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-9.4 -2.2 L2.4 -2.2 L2.4 2.0 L-9.4 2.0 Z" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-8.4 -2.2 L-7.2 -3.8 L1.2 -3.8 L2.4 -2.2" stroke-width="1.45" stroke-opacity="0.92"/>`,
+        `<path ${ve} d="M2.4 -2.0 L9.6 -2.0 L9.6 1.6 L2.4 1.6 Z" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M2.4 -3.4 L8.6 -3.4 L9.6 -2.0" stroke-width="1.2" stroke-opacity="0.78"/>`,
+        `<line ${ve} x1="9.6" y1="-0.8" x2="14.6" y2="-0.8" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M12.6 -0.8 L13.2 -4.2 L14.0 -4.2 L14.0 -0.8" stroke-width="1.35" stroke-opacity="0.94"/>`,
+        `<rect ${ve} x="14.6" y="-1.7" width="3.0" height="1.8" rx="0.3" stroke-width="1.45" stroke-opacity="0.96"/>`,
+        // Пистолетная рукоять, спусковая скоба и рожок 5.45
+        `<path ${ve} d="M-7.6 2.0 L-9.2 7.6 L-6.4 8.0 L-5.0 2.0" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<path ${ve} d="M-5.0 2.0 L-4.8 4.2 L-2.2 4.2 L-2.0 2.0" stroke-width="1.05" stroke-opacity="0.65"/>`,
+        `<path ${ve} d="M-1.8 2.0 C-1.4 5.6 0.2 8.6 2.6 10.6 L5.4 9.2 C3.2 7.4 1.8 4.8 1.5 2.0 Z" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        // Внутренняя конструктивная расшивка
+        `<line ${ve} x1="-7.4" y1="-0.2" x2="0.8" y2="-0.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="4.4" y1="-1.8" x2="4.4" y2="1.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="7.0" y1="-1.8" x2="7.0" y2="1.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-0.2" y1="5.4" x2="2.6" y2="4.8" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="1.0" y1="7.8" x2="3.8" y2="7.0" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        '</g>'
+      ].join('');
 
-    // ГРАНАТА: силуэт осколочной гранаты Ф-1 с рубашкой и скобой запала
+    // ГРАНАТА (ручная осколочная граната Ф-1 под наклоном ~30° с рубашкой, УЗРГМ, скобой и кольцом)
     case 'grenade':
-      return '<rect x="8.5" y="10" width="11" height="14.5" rx="5.2" stroke-width="2"/><path d="M11 10 V6.2 H17 V10" stroke-width="1.9"/><path d="M17 7.2 H21.5 L23 13.5" stroke-width="1.9"/><circle cx="8.2" cy="7.2" r="2.1" stroke-width="1.8"/><line x1="9" y1="15" x2="19" y2="15" stroke-width="1.5"/><line x1="9" y1="19.5" x2="19" y2="19.5" stroke-width="1.5"/><line x1="14" y1="10.5" x2="14" y2="24" stroke-width="1.5"/>';
+      return [
+        '<g transform="translate(19.5 21.5) rotate(28)">',
+        `<ellipse ${ve} cx="0" cy="2.2" rx="7.6" ry="9.6" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<rect ${ve} x="-2.8" y="-10.2" width="5.6" height="2.8" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<rect ${ve} x="-2.0" y="-14.6" width="4.0" height="4.4" stroke-width="1.45" stroke-opacity="0.96"/>`,
+        // Предохранительная скоба и кольцо
+        `<path ${ve} d="M2.0 -14.0 L6.8 -12.6 L10.6 -5.2 L9.4 5.4 L7.6 6.4" stroke-width="1.5" stroke-opacity="0.95"/>`,
+        `<circle ${ve} cx="-5.8" cy="-12.6" r="2.7" stroke-width="1.4" stroke-opacity="0.92"/>`,
+        `<line ${ve} x1="-3.2" y1="-12.6" x2="2.2" y2="-12.6" stroke-width="1.0" stroke-opacity="0.6"/>`,
+        // Ребристая рубашка Ф-1 (пояса насечек)
+        `<line ${ve} x1="-6.8" y1="-2.2" x2="6.8" y2="-2.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-7.5" y1="2.2" x2="7.5" y2="2.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-6.8" y1="6.6" x2="6.8" y2="6.6" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<path ${ve} d="M-3.0 -7.0 Q-4.2 2.2 -3.0 11.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="0" y1="-7.2" x2="0" y2="11.6" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<path ${ve} d="M3.0 -7.0 Q4.2 2.2 3.0 11.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        '</g>'
+      ].join('');
 
-    // РПГ / ПТРК: горизонтальный силуэт гранатомёта / кумулятивной гранаты РПГ-7
+    // РПГ / ПТРК (кумулятивная граната ПГ-7ВЛ по диагонали ~38° с биконической БЧ и стабилизаторами)
     case 'rpg':
     case 'atgm':
-      return '<path d="M2.5 11.5 L6.5 13 H18.5 L22.5 10.5 L26 14 L22.5 17.5 L18.5 15 H6.5 L2.5 16.5 Z" stroke-width="1.9"/><line x1="11" y1="15.2" x2="9.8" y2="21.5" stroke-width="2"/><line x1="15.8" y1="15.2" x2="14.6" y2="20.8" stroke-width="2"/><path d="M12.5 13 V9.5 H16 V13" stroke-width="1.7"/>';
+      return [
+        '<g transform="translate(20 20) rotate(52)">',
+        // Пьезогенератор, надкалиберная биконическая БЧ, реактивный двигатель и перья стабилизатора
+        `<line ${ve} x1="0" y1="-17.2" x2="0" y2="-13.6" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        `<rect ${ve} x="-1.2" y="-13.6" width="2.4" height="2.0" stroke-width="1.35" stroke-opacity="0.94"/>`,
+        `<path ${ve} d="M-1.4 -11.6 L-5.6 -3.8 L-5.6 -1.4 L-1.8 3.6 L-1.8 11.2 L-2.4 13.8 L2.4 13.8 L1.8 11.2 L1.8 3.6 L5.6 -1.4 L5.6 -3.8 L1.4 -11.6 Z" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-1.8 9.6 L-6.4 13.2 L-6.0 15.6 L-2.0 13.6" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<path ${ve} d="M1.8 9.6 L6.4 13.2 L6.0 15.6 L2.0 13.6" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="0" y1="9.4" x2="0" y2="16.2" stroke-width="1.25" stroke-opacity="0.82"/>`,
+        // Внутренняя кумулятивная воронка и пояски
+        `<path ${ve} d="M-4.6 -3.2 L0 -9.2 L4.6 -3.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-5.5" y1="-3.4" x2="5.5" y2="-3.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-5.5" y1="-1.4" x2="5.5" y2="-1.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-1.8" y1="6.4" x2="1.8" y2="6.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        '</g>'
+      ].join('');
 
-    // ОБОРОНА: тактический щит с внутренним контуром
-    case 'defend':
-      return '<path d="M14 3.2 L23 6.8 V14.2 C23 19.6 19 23.2 14 25.2 C9 23.2 5 19.6 5 14.2 V6.8 Z" stroke-width="2"/><path d="M14 6.6 L19.8 9 V14.2 C19.8 17.8 17.2 20.4 14 21.8 C10.8 20.4 8.2 17.8 8.2 14.2 V9 Z" stroke-width="1.5"/>';
-
-    // РАССВЕТ: 8-лучевая звезда осветительного снаряда с кольцом
-    case 'hq_satellite':
-      return '<circle cx="14" cy="14" r="4.6" stroke-width="2"/><circle cx="14" cy="14" r="1.4" fill="currentColor" stroke="none"/><line x1="14" y1="2.5" x2="14" y2="7.2" stroke-width="2"/><line x1="14" y1="20.8" x2="14" y2="25.5" stroke-width="2"/><line x1="2.5" y1="14" x2="7.2" y2="14" stroke-width="2"/><line x1="20.8" y1="14" x2="25.5" y2="14" stroke-width="2"/><line x1="5.8" y1="5.8" x2="9.2" y2="9.2" stroke-width="1.9"/><line x1="18.8" y1="18.8" x2="22.2" y2="22.2" stroke-width="1.9"/><line x1="22.2" y1="5.8" x2="18.8" y2="9.2" stroke-width="1.9"/><line x1="9.2" y1="18.8" x2="5.8" y2="22.2" stroke-width="1.9"/>';
-
-    // АРТА: наклонный ствол гаубицы на опорной плите под углом 45°
-    case 'hq_artillery':
-      return '<line x1="7.5" y1="20.5" x2="22.5" y2="5.5" stroke-width="2.6"/><path d="M20.5 4.2 L23.8 7.5" stroke-width="2"/><circle cx="12.5" cy="19.5" r="3.4" stroke-width="2"/><path d="M3.5 23.5 H19.5" stroke-width="2"/><line x1="15.5" y1="16.5" x2="19.5" y2="23.5" stroke-width="1.9"/>';
-
-    // РАКЕТА: силуэт тактической ракеты под углом 45° со стабилизаторами
-    case 'hq_missile':
-      return '<path d="M22.5 5.5 C19.5 5.5 15.8 7.4 13 10.2 L8.2 15 L13 19.8 L17.8 15 C20.6 12.2 22.5 8.5 22.5 5.5 Z" stroke-width="2"/><path d="M9.6 13.6 L5.2 13.8 L7.5 17.5" stroke-width="1.8"/><path d="M14.4 18.4 L14.2 22.8 L10.5 20.5" stroke-width="1.8"/><line x1="4.5" y1="23.5" x2="8.5" y2="19.5" stroke-width="2"/><circle cx="16.4" cy="11.6" r="1.4" fill="currentColor" stroke="none"/>';
-
-    // ПОДВОЗ: армейский ящик боекомплекта с верхней ручкой, крышкой и двумя замками
-    case 'hq_resupply':
-      return '<rect x="4" y="9" width="20" height="14.5" rx="1.6" stroke-width="2"/><path d="M10 9 V6.2 C10 5.5 10.6 5 11.4 5 H16.6 C17.4 5 18 5.5 18 6.2 V9" stroke-width="2"/><line x1="4" y1="13.5" x2="24" y2="13.5" stroke-width="1.8"/><rect x="8.2" y="12.2" width="2.8" height="3.2" stroke-width="1.6"/><rect x="17" y="12.2" width="2.8" height="3.2" stroke-width="1.6"/>';
-
-    // ОРУДИЕ танка
+    // ОРУДИЕ танка (125-мм танковый снаряд / выстрел по диагонали ~38°, 0 силуэтов танка!)
     case 'tank_gun':
-      return '<path d="M3.5 17.5 L6.2 13.8 H18.5 L21.5 17.5" stroke-width="2"/><path d="M7.5 13.8 L9.5 10 H16.5 L18.5 12 V13.8" stroke-width="1.9"/><line x1="18.5" y1="11.6" x2="26" y2="11.6" stroke-width="2.2"/><rect x="4.5" y="17.5" width="16.5" height="4.2" rx="2" stroke-width="1.9"/><circle cx="8" cy="19.6" r="1" fill="currentColor" stroke="none"/><circle cx="12.8" cy="19.6" r="1" fill="currentColor" stroke="none"/><circle cx="17.5" cy="19.6" r="1" fill="currentColor" stroke="none"/>';
+      return [
+        '<g transform="translate(20 20) rotate(52)">',
+        // Головной взрыватель, оживальная БЧ, цилиндрический корпус с поясками и хвостовая гильза/стабилизатор
+        `<path ${ve} d="M0 -17.0 L-1.4 -13.8 L1.4 -13.8 Z" stroke-width="1.5" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-1.4 -13.8 C-3.4 -10.2 -4.4 -6.4 -4.4 -2.2 L-4.4 4.2 L4.4 4.2 L4.4 -2.2 C4.4 -6.4 3.4 -10.2 1.4 -13.8 Z" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<rect ${ve} x="-4.8" y="4.2" width="9.6" height="9.4" stroke-width="1.55" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="-6.0" y1="13.8" x2="6.0" y2="13.8" stroke-width="1.7" stroke-opacity="0.96"/>`,
+        // Ведущие пояски и внутренняя конструктивная расшивка
+        `<line ${ve} x1="-4.4" y1="-2.2" x2="4.4" y2="-2.2" stroke-width="1.05" stroke-opacity="0.62"/>`,
+        `<line ${ve} x1="-4.4" y1="1.6" x2="4.4" y2="1.6" stroke-width="1.05" stroke-opacity="0.62"/>`,
+        `<line ${ve} x1="-4.4" y1="2.8" x2="4.4" y2="2.8" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<path ${ve} d="M-2.6 -2.2 L-2.6 -8.0 L0 -11.4 L2.6 -8.0 L2.6 -2.2" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="-2.4" y1="6.2" x2="-2.4" y2="12.0" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="0" y1="6.2" x2="0" y2="12.0" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="2.4" y1="6.2" x2="2.4" y2="12.0" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        '</g>'
+      ].join('');
 
-    // 30-ММ БТР / БМП
+    // АВТОПУШКА БТР (пара 30×165 мм снарядов в звене по диагонали ~38°, 0 силуэтов БТР!)
     case 'autocannon':
-      return '<path d="M3.5 17 L6 12.8 H18.8 L22 15.2 L21 17.5 H4.5 Z" stroke-width="1.9"/><path d="M11 12.8 L12.5 9.8 H16.5 L17.8 11.2 V12.8" stroke-width="1.8"/><line x1="17.8" y1="11" x2="26" y2="11" stroke-width="2.1"/><circle cx="7" cy="19.8" r="2.1" stroke-width="1.8"/><circle cx="13" cy="19.8" r="2.1" stroke-width="1.8"/><circle cx="18.8" cy="19.8" r="2.1" stroke-width="1.8"/>';
+      return [
+        '<g transform="translate(20 20) rotate(52)">',
+        // Левый патрон 30×165 мм
+        `<path ${ve} d="M-3.8 -15.0 L-5.6 -8.6 L-5.6 -3.6 L-6.4 -1.2 L-6.4 12.6 L-1.2 12.6 L-1.2 -1.2 L-2.0 -3.6 L-2.0 -8.6 Z" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<line ${ve} x1="-6.8" y1="13.4" x2="-0.8" y2="13.4" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        // Правый патрон 30×165 мм
+        `<path ${ve} d="M3.8 -13.6 L2.0 -7.2 L2.0 -2.2 L1.2 0.2 L1.2 14.0 L6.4 14.0 L6.4 0.2 L5.6 -2.2 L5.6 -7.2 Z" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<line ${ve} x1="0.8" y1="14.8" x2="6.8" y2="14.8" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        // Стальное звено ленты + ведущие пояски БТ-снарядов
+        `<rect ${ve} x="-6.9" y="3.2" width="13.8" height="4.2" rx="0.6" stroke-width="1.35" stroke-opacity="0.88"/>`,
+        `<line ${ve} x1="-5.6" y1="-8.4" x2="-2.0" y2="-8.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-5.6" y1="-4.0" x2="-2.0" y2="-4.0" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="2.0" y1="-7.0" x2="5.6" y2="-7.0" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="2.0" y1="-2.6" x2="5.6" y2="-2.6" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-0.2" y1="3.2" x2="-0.2" y2="7.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        '</g>'
+      ].join('');
 
-    // МИНОМЕТ / РСЗО
+    // МИНОМЁТ / РСЗО (120-мм оперенная миномётная мина по диагонали ~38°, 0 силуэтов лафета/расчёта!)
     case 'mortar':
     case 'mlrs':
-      return '<line x1="8" y1="22.5" x2="21.5" y2="6" stroke-width="2.6"/><path d="M4 23.5 H12.5" stroke-width="2.2"/><line x1="15.5" y1="13.5" x2="12.5" y2="23.5" stroke-width="1.9"/><line x1="16.5" y1="12.5" x2="22.5" y2="23.5" stroke-width="1.9"/>';
+      return [
+        '<g transform="translate(20 20) rotate(52)">',
+        // Головной взрыватель, каплевидный корпус мины, хвостовая трубка и перья стабилизатора
+        `<path ${ve} d="M0 -16.8 L-1.5 -13.2 L1.5 -13.2 Z" stroke-width="1.5" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-1.5 -13.2 C-4.2 -9.8 -5.4 -5.6 -5.4 -1.8 C-5.4 2.0 -3.8 5.2 -1.6 7.4 L-1.6 15.2 L1.6 15.2 L1.6 7.4 C3.8 5.2 5.4 2.0 5.4 -1.8 C5.4 -5.6 4.2 -9.8 1.5 -13.2 Z" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-1.6 9.4 L-6.2 12.2 L-6.2 15.8 L-1.6 14.8" stroke-width="1.5" stroke-opacity="0.95"/>`,
+        `<path ${ve} d="M1.6 9.4 L6.2 12.2 L6.2 15.8 L1.6 14.8" stroke-width="1.5" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="0" y1="8.2" x2="0" y2="16.2" stroke-width="1.2" stroke-opacity="0.8"/>`,
+        // Газодинамические канавки и внутренняя камера
+        `<line ${ve} x1="-5.3" y1="-3.4" x2="5.3" y2="-3.4" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-5.4" y1="-1.6" x2="5.4" y2="-1.6" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-5.2" y1="0.2" x2="5.2" y2="0.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<ellipse ${ve} cx="0" cy="-2.0" rx="2.8" ry="5.6" stroke-width="0.95" stroke-opacity="0.48"/>`,
+        '</g>'
+      ].join('');
 
-    // БПЛА / ЗАПУСК
+    // FPV / РАЗВЕДКА (квадрокоптер в верхне-изометрической CAD-проекции)
     case 'fpv':
     case 'fpv_fiber':
-    case 'recon':
-      return '<line x1="5.5" y1="8.5" x2="22.5" y2="19.5" stroke-width="2"/><line x1="22.5" y1="8.5" x2="5.5" y2="19.5" stroke-width="2"/><rect x="11" y="10.8" width="6" height="6.4" rx="1.2" stroke-width="1.9"/><circle cx="5.5" cy="8.5" r="2.6" stroke-width="1.7"/><circle cx="22.5" cy="8.5" r="2.6" stroke-width="1.7"/><circle cx="5.5" cy="19.5" r="2.6" stroke-width="1.7"/><circle cx="22.5" cy="19.5" r="2.6" stroke-width="1.7"/>';
+    case 'recon': {
+      const isFiber = iconKey === 'fpv_fiber';
+      const isRecon = iconKey === 'recon';
+      return [
+        // Х-рама, центральный контейнер БЧ/оптики и носовой объектив
+        `<line ${ve} x1="10.5" y1="11.5" x2="16.8" y2="16.8" stroke-width="1.6" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="29.5" y1="11.5" x2="23.2" y2="16.8" stroke-width="1.6" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="10.5" y1="28.5" x2="16.8" y2="23.2" stroke-width="1.6" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="29.5" y1="28.5" x2="23.2" y2="23.2" stroke-width="1.6" stroke-opacity="0.95"/>`,
+        `<rect ${ve} x="16.4" y="14.0" width="7.2" height="12.0" rx="1.2" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M18.2 14.0 V11.6 H21.8 V14.0" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        // 4 кольца винтов
+        `<circle ${ve} cx="10.2" cy="11.2" r="5.2" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<circle ${ve} cx="29.8" cy="11.2" r="5.2" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<circle ${ve} cx="10.2" cy="28.8" r="5.2" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<circle ${ve} cx="29.8" cy="28.8" r="5.2" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        // Лопасти винтов и конструктивная расшивка контейнера
+        `<line ${ve} x1="6.8" y1="11.2" x2="13.6" y2="11.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="26.4" y1="11.2" x2="33.2" y2="11.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="6.8" y1="28.8" x2="13.6" y2="28.8" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="26.4" y1="28.8" x2="33.2" y2="28.8" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="16.6" y1="18.2" x2="23.4" y2="18.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="16.6" y1="22.0" x2="23.4" y2="22.0" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        isFiber
+          ? `<path ${ve} d="M20 26.0 V33.5 M18.0 29.5 H22.0" stroke-width="1.05" stroke-opacity="0.62"/>`
+          : (isRecon
+            ? `<path ${ve} d="M18.2 11.4 L14.5 5.6 M21.8 11.4 L25.5 5.6" stroke-width="1.0" stroke-opacity="0.58" stroke-dasharray="2 1.5"/>`
+            : `<line ${ve} x1="20" y1="8.2" x2="20" y2="11.6" stroke-width="1.2" stroke-opacity="0.78"/>`)
+      ].join('');
+    }
 
-    // РЭБ
+    // РЭБ (направленная антенная мачта РЭБ с концентрическими дугами радиоподавления)
     case 'ew':
-      return '<line x1="14" y1="5.5" x2="14" y2="23.5" stroke-width="2.1"/><path d="M8.5 23.5 H19.5" stroke-width="2"/><circle cx="14" cy="6.2" r="1.6" fill="currentColor" stroke="none"/><path d="M9.6 8.8 A6.5 6.5 0 0 0 9.6 16.2" stroke-width="1.9"/><path d="M18.4 8.8 A6.5 6.5 0 0 1 18.4 16.2" stroke-width="1.9"/><path d="M6 6.2 A11 11 0 0 0 6 18.8" stroke-width="1.8"/><path d="M22 6.2 A11 11 0 0 1 22 18.8" stroke-width="1.8"/>';
+      return [
+        `<line ${ve} x1="20" y1="7.5" x2="20" y2="32.5" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M13.5 34.5 L20 27.5 L26.5 34.5 M11.5 34.5 H28.5" stroke-width="1.55" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="16.2" y1="11.5" x2="23.8" y2="11.5" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="14.8" y1="15.5" x2="25.2" y2="15.5" stroke-width="1.45" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="16.5" y1="19.5" x2="23.5" y2="19.5" stroke-width="1.2" stroke-opacity="0.75"/>`,
+        // Концентрические дуги радиоподавления
+        `<path ${ve} d="M12.6 10.2 A8.5 8.5 0 0 0 12.6 21.8" stroke-width="1.5" stroke-opacity="0.92"/>`,
+        `<path ${ve} d="M27.4 10.2 A8.5 8.5 0 0 1 27.4 21.8" stroke-width="1.5" stroke-opacity="0.92"/>`,
+        `<path ${ve} d="M8.4 7.0 A13.8 13.8 0 0 0 8.4 25.0" stroke-width="1.05" stroke-opacity="0.55"/>`,
+        `<path ${ve} d="M31.6 7.0 A13.8 13.8 0 0 1 31.6 25.0" stroke-width="1.05" stroke-opacity="0.55"/>`
+      ].join('');
 
-    // СНАБЖЕНИЕ / ДЕСАНТ
+    // ОБОРОНА (гранёный бронещит с внутренней фаской усиления и строгим шевроном по центру)
+    case 'defend':
+      return [
+        `<path ${ve} d="M20 4.5 L31.8 8.8 V19.6 C31.8 26.8 26.6 32.0 20 35.5 C13.4 32.0 8.2 26.8 8.2 19.6 V8.8 Z" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M20 7.8 L28.6 11.0 V19.2 C28.6 24.6 24.8 28.8 20 31.6 C15.2 28.8 11.4 24.6 11.4 19.2 V11.0 Z" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<path ${ve} d="M14.6 20.6 L20 15.2 L25.4 20.6" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M16.2 24.8 L20 21.0 L23.8 24.8" stroke-width="1.15" stroke-opacity="0.65"/>`,
+        `<line ${ve} x1="20" y1="4.8" x2="20" y2="12.2" stroke-width="0.95" stroke-opacity="0.48"/>`
+      ].join('');
+
+    // РАССВЕТ (осветительная парашютная мина со строгими геометрическими лучами конуса подсвета вниз — без солнышка-снежинки!)
+    case 'hq_satellite':
+      return [
+        // Купол парашюта и стропы
+        `<path ${ve} d="M11.2 11.8 C11.2 5.4 28.8 5.4 28.8 11.8 Z" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M16.5 6.8 C16.0 8.4 15.8 10.0 15.8 11.8 M23.5 6.8 C24.0 8.4 24.2 10.0 24.2 11.8" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="12.4" y1="11.8" x2="18.2" y2="17.6" stroke-width="0.95" stroke-opacity="0.58"/>`,
+        `<line ${ve} x1="20.0" y1="11.8" x2="20.0" y2="17.6" stroke-width="0.95" stroke-opacity="0.58"/>`,
+        `<line ${ve} x1="27.6" y1="11.8" x2="21.8" y2="17.6" stroke-width="0.95" stroke-opacity="0.58"/>`,
+        // Осветительный факел-цилиндр
+        `<rect ${ve} x="17.6" y="17.6" width="4.8" height="5.8" rx="0.8" stroke-width="1.6" stroke-opacity="0.96"/>`,
+        // Геометрический конус подсвета вниз
+        `<line ${ve} x1="18.0" y1="23.8" x2="8.2" y2="34.2" stroke-width="1.5" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="22.0" y1="23.8" x2="31.8" y2="34.2" stroke-width="1.5" stroke-opacity="0.94"/>`,
+        `<line ${ve} x1="20.0" y1="24.2" x2="20.0" y2="34.8" stroke-width="1.2" stroke-opacity="0.72"/>`,
+        `<line ${ve} x1="19.0" y1="24.2" x2="14.0" y2="34.5" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="21.0" y1="24.2" x2="26.0" y2="34.5" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="7.5" y1="34.8" x2="32.5" y2="34.8" stroke-width="0.95" stroke-opacity="0.55" stroke-dasharray="2.4 1.8"/>`
+      ].join('');
+
+    // АРТА (тяжёлый 152-мм артиллерийский снаряд с пунктирной баллистической дугой навесного удара и засечкой цели)
+    case 'hq_artillery':
+      return [
+        '<g transform="translate(13.5 22.5) rotate(34)">',
+        `<path ${ve} d="M0 -13.2 L-1.4 -10.2 L1.4 -10.2 Z" stroke-width="1.45" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-1.4 -10.2 C-3.4 -7.0 -4.2 -3.4 -4.2 0.5 L-4.2 9.4 L4.2 9.4 L4.2 0.5 C4.2 -3.4 3.4 -7.0 1.4 -10.2 Z" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<line ${ve} x1="-4.6" y1="10.2" x2="4.6" y2="10.2" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<line ${ve} x1="-4.2" y1="4.8" x2="4.2" y2="4.8" stroke-width="0.95" stroke-opacity="0.58"/>`,
+        `<line ${ve} x1="-4.2" y1="6.8" x2="4.2" y2="6.8" stroke-width="0.95" stroke-opacity="0.58"/>`,
+        '</g>',
+        // Пунктирная баллистическая дуга и засечка цели
+        `<path ${ve} d="M19.5 11.5 C25.5 5.2 31.8 9.0 31.8 29.0" stroke-width="1.25" stroke-opacity="0.78" stroke-dasharray="2.4 2.0"/>`,
+        `<line ${ve} x1="27.8" y1="31.5" x2="35.8" y2="31.5" stroke-width="1.55" stroke-opacity="0.95"/>`,
+        `<line ${ve} x1="31.8" y1="28.2" x2="31.8" y2="34.2" stroke-width="1.35" stroke-opacity="0.88"/>`
+      ].join('');
+
+    // РАКЕТА (высокоточная тактическая ракета по диагонали ~40° с обтекателем, рулями, стабилизаторами и вектором сопла)
+    case 'hq_missile':
+      return [
+        '<g transform="translate(20 20) rotate(50)">',
+        `<path ${ve} d="M0 -17.0 C-2.2 -13.2 -3.2 -9.4 -3.2 -5.5 L-3.2 10.6 L3.2 10.6 L3.2 -5.5 C3.2 -9.4 2.2 -13.2 0 -17.0 Z" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        // Передние рули управления
+        `<path ${ve} d="M-3.2 -7.2 L-6.4 -4.6 L-3.2 -4.0" stroke-width="1.4" stroke-opacity="0.92"/>`,
+        `<path ${ve} d="M3.2 -7.2 L6.4 -4.6 L3.2 -4.0" stroke-width="1.4" stroke-opacity="0.92"/>`,
+        // Хвостовые стабилизаторы и вектор сопла
+        `<path ${ve} d="M-3.2 3.8 L-8.2 9.4 L-8.2 11.4 L-3.2 10.2" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M3.2 3.8 L8.2 9.4 L8.2 11.4 L3.2 10.2" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        `<path ${ve} d="M-2.0 10.6 L-2.6 13.0 L2.6 13.0 L2.0 10.6" stroke-width="1.4" stroke-opacity="0.92"/>`,
+        `<line ${ve} x1="0" y1="13.2" x2="0" y2="16.8" stroke-width="1.35" stroke-opacity="0.82"/>`,
+        // Внутренняя расшивка отсеков ГСН и БЧ
+        `<line ${ve} x1="-3.0" y1="-9.2" x2="3.0" y2="-9.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="-3.2" y1="-1.2" x2="3.2" y2="-1.2" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="0" y1="4.0" x2="0" y2="10.6" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        '</g>'
+      ].join('');
+
+    // ПОДВОЗ / СНАБЖЕНИЕ (армейский укладочный ящик боепитания с угловыми стяжками, замками, ручками и маркировкой)
+    case 'hq_resupply':
     case 'supply':
-      return '<rect x="4" y="9" width="20" height="14.5" rx="1.6" stroke-width="2"/><line x1="14" y1="12.5" x2="14" y2="20" stroke-width="2"/><line x1="10.2" y1="16.2" x2="17.8" y2="16.2" stroke-width="2"/>';
+      return [
+        `<rect ${ve} x="6.5" y="13.0" width="27.0" height="19.5" rx="1.2" stroke-width="1.65" stroke-opacity="0.96"/>`,
+        `<rect ${ve} x="5.5" y="10.4" width="29.0" height="3.6" rx="0.8" stroke-width="1.55" stroke-opacity="0.96"/>`,
+        // Боковые ручки и замки-защёлки
+        `<path ${ve} d="M6.5 19.5 H4.2 V25.5 H6.5 M33.5 19.5 H35.8 V25.5 H33.5" stroke-width="1.35" stroke-opacity="0.88"/>`,
+        `<rect ${ve} x="11.6" y="12.6" width="3.4" height="5.2" stroke-width="1.4" stroke-opacity="0.94"/>`,
+        `<rect ${ve} x="25.0" y="12.6" width="3.4" height="5.2" stroke-width="1.4" stroke-opacity="0.94"/>`,
+        // Угловые стяжки и техническая маркировка отсеков
+        `<path ${ve} d="M6.5 28.5 H10.5 V32.5 M33.5 28.5 H29.5 V32.5" stroke-width="0.95" stroke-opacity="0.55"/>`,
+        `<line ${ve} x1="9.5" y1="22.8" x2="30.5" y2="22.8" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<line ${ve} x1="20.0" y1="18.5" x2="20.0" y2="29.5" stroke-width="0.95" stroke-opacity="0.52"/>`,
+        `<rect ${ve} x="15.5" y="20.4" width="9.0" height="4.8" stroke-width="0.95" stroke-opacity="0.55"/>`
+      ].join('');
 
     default:
-      return '<circle cx="14" cy="14" r="7.5" stroke-width="2"/><line x1="14" y1="2.5" x2="14" y2="8.5" stroke-width="2"/><line x1="14" y1="19.5" x2="14" y2="25.5" stroke-width="2"/><line x1="2.5" y1="14" x2="8.5" y2="14" stroke-width="2"/><line x1="19.5" y1="14" x2="25.5" y2="14" stroke-width="2"/>';
+      return `<rect ${ve} x="8" y="8" width="24" height="24" stroke-width="1.6" stroke-opacity="0.95"/>`;
   }
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════
-   Stage 2.24b-fix (?v=225a): Full-Width Monochrome White-Steel Engineering CAD
+   Stage 2.24b-fix (?v=224e): Full-Width Monochrome White-Steel Engineering CAD
    Weapon & Munition Blueprints (`viewBox="0 0 240 48"`, transparent background).
    - Coordinate grid is rendered seamlessly on 100% of `#hud6a-unit-card` via CSS
      (zero black side boxes, zero embedded opaque rects).
