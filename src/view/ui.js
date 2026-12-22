@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=229a';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=229a';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=229a';
-import { isPassiveUntouchedEw } from '../core/units.js?v=229a';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=229a';
-import { titleDiorama3d } from './titleDiorama3d.js?v=229a';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=229a';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=230a';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=230a';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=230a';
+import { isPassiveUntouchedEw } from '../core/units.js?v=230a';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=230a';
+import { titleDiorama3d } from './titleDiorama3d.js?v=230a';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=230a';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=229a';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=229a';
+} from '../ui/tacticalDirector.js?v=230a';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=230a';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=229a';
+} from '../ui/battleBriefingGuide.js?v=230a';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=229a';
+} from './damageModel.js?v=230a';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=229a';
+} from '../core/config.js?v=230a';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=229a';
-import { UnitManager } from '../core/units.js?v=229a';
-import { hasLos, getReachableTiles } from '../core/map.js?v=229a';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=229a';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=229a';
-import { drawUnitThumbnail } from './renderer.js?v=229a';
+} from '../core/state.js?v=230a';
+import { UnitManager } from '../core/units.js?v=230a';
+import { hasLos, getReachableTiles } from '../core/map.js?v=230a';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=230a';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=230a';
+import { drawUnitThumbnail } from './renderer.js?v=230a';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=229a';
+} from './glossary.js?v=230a';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=229a';
+} from './metaProgression.js?v=230a';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -6452,7 +6452,7 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
-      // Stage 2.26 (?v=229a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
+      // Stage 2.26 (?v=230a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
       if (!this._hud6aActionIconsUpgraded) {
         this._hud6aActionIconsUpgraded = true;
         const iconMap = [
@@ -6556,7 +6556,7 @@ export class UIManager {
         const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
         const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
-        // Stage 2.26 (?v=229a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
+        // Stage 2.26 (?v=230a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
         // truly unavailable slots (0 ammo, insufficient AP, 0 battery, jammed, enemy turn, AutoBattle) show matte neutral grey (.is-disabled)!
         const showGoldActive = Boolean(!isCardDisabled && (isAct || isExplicitManualAim));
         const ammoVal = wd.ammoText ?? ammoStr;

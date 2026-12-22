@@ -11,8 +11,8 @@
 // - Shared geometries across arms/motors/blades for lean geometry memory.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=229a';
-import { registerUnit } from './registry.js?v=229a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=230a';
+import { registerUnit } from './registry.js?v=230a';
 import {
   makeBeveledPlate,
   makeLathe,
@@ -22,11 +22,11 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=229a';
+} from '../scene/geomUtils.js?v=230a';
 import {
   getRotorBlurTexture,
   getContactShadowTexture
-} from '../scene/smokeSystem.js?v=229a';
+} from '../scene/smokeSystem.js?v=230a';
 
 export function createFpvRadioUnit(materials, ctx) {
   const group = new THREE.Group();

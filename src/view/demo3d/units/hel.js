@@ -8,8 +8,8 @@
 //   12x instanced Vikhr ATGM tubes & 30mm 2A42 cannon + rotor downwash dust!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=229a';
-import { registerUnit } from './registry.js?v=229a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=230a';
+import { registerUnit } from './registry.js?v=230a';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -19,8 +19,8 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=229a';
-import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=229a';
+} from '../scene/geomUtils.js?v=230a';
+import { getRotorBlurTexture } from '../scene/smokeSystem.js?v=230a';
 
 export function createHeliUnit(materials, ctx) {
   const group = new THREE.Group();
