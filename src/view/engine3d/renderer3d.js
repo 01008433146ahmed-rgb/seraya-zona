@@ -1524,7 +1524,10 @@ export class Renderer3D {
       }
       this.gl = gl;
       this._contextStencilEnabled = Boolean(gl.getContextAttributes?.()?.stencil);
-      this._defaultFbStencilBits = Number(gl.getParameter(gl.STENCIL_BITS) || 0);
+      const isGl2Ctx = typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext;
+      this._defaultFbStencilBits = isGl2Ctx
+        ? (this._contextStencilEnabled ? 8 : 0)
+        : Number(gl.getParameter(gl.STENCIL_BITS) || (this._contextStencilEnabled ? 8 : 0));
       this._activeFbStencilBits = this._defaultFbStencilBits;
       this.shaders = new ShaderSuite3D(gl);
       this.textures = new TextureSuite3D(gl);
@@ -3224,7 +3227,7 @@ export class Renderer3D {
     const gl = this.gl;
     if (!gl) return 0;
     if (!usePost || !sh || !sh.sceneFbo) {
-      const bitsDef = Number(gl.getParameter(gl.STENCIL_BITS) || 0);
+      const bitsDef = this._defaultFbStencilBits || (this._contextStencilEnabled ? 8 : 0);
       this._activeFbStencilBits = bitsDef;
       return bitsDef;
     }
@@ -3266,7 +3269,10 @@ export class Renderer3D {
       gl.bindRenderbuffer(gl.RENDERBUFFER, null);
       upgradedOk = gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
     }
-    const fboBits = upgradedOk ? Number(gl.getParameter(gl.STENCIL_BITS) || 0) : 0;
+    // Stage 2.29: WebGL2 removed STENCIL_BITS from getParameter; when DEPTH24_STENCIL8 / DEPTH_STENCIL FBO is COMPLETE, 8 stencil bits are active!
+    const fboBits = upgradedOk
+      ? (sh.isWebGL2 ? 8 : (Number(gl.getParameter(gl.STENCIL_BITS) || 0) || 8))
+      : 0;
     this._sceneStencilFboRef = sh.sceneFbo;
     this._sceneStencilW = w;
     this._sceneStencilH = h;
@@ -24576,6 +24582,10 @@ export class Renderer3D {
         this._activeInSetPerimMask = new Uint8Array(gSizeGrid);
       }
       this._activeInSetPerimMask.set(inSetPerim.subarray(0, gSizeGrid), 0);
+      if (!this._activeInSetGridMask || this._activeInSetGridMask.length < gSizeGrid) {
+        this._activeInSetGridMask = new Uint8Array(gSizeGrid);
+      }
+      this._activeInSetGridMask.set(inSetGrid.subarray(0, gSizeGrid), 0);
       this._activePerimGridW = gWGrid;
       this._activePerimGridH = gHGrid;
       if (!this._activeMovePerimLoops) this._activeMovePerimLoops = [];
@@ -26269,8 +26279,15 @@ export class Renderer3D {
       );
       const SQ_HOVER_STEEL_WHITE = [142 / 255, 166 / 255, 190 / 255];
       const useSteelWhiteHover = Boolean(inSqCamOv || state.scenarioId === 'bakhmut');
-      const baseHovElevY = state.scenarioId === 'bakhmut' ? 0.0 : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP);
-      const sqHoverY = state.scenarioId === 'bakhmut' ? Y_GRID_FLAT : (baseHovElevY + 0.034);
+      const bRecHov = (hov.x >= 0 && hov.x < 64 && hov.y >= 0 && hov.y < 64 && this._buildingCutGrid)
+        ? this._buildingCutGrid[(hov.y << 6) | hov.x]
+        : null;
+      const isHovEnterableBldg = hovTileObj?.type === 'building';
+      const baseHovElevY = isHovEnterableBldg
+        ? (bRecHov ? (bRecHov.wy || 0) : ((getElevation(state, hov.x, hov.y) || 0) * ELEV_WORLD_STEP))
+        : (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(wx, wz) : ((getElevation(state, hov.x, hov.y) || 0) * ELEV_WORLD_STEP));
+      const hovFloorLiftY = isHovEnterableBldg ? 0.140 : 0.086;
+      const sqHoverY = baseHovElevY + hovFloorLiftY;
       if (!this._squadCamHoverReticleTelemetry) {
         this._squadCamHoverReticleTelemetry = {
           squadCamHoverTargetReticleVisible: false,
@@ -26301,7 +26318,7 @@ export class Renderer3D {
       // projected cleanly onto STENCIL == 1 ground!).
       const appendFlatCircularTargetReticle = (dstRetBatch, cx0, y0, cz0) => {
         if (dstRetBatch === groundBatch) sqReticleFloatStart = groundBatch.data.length;
-        const yFlatRet = state.scenarioId === 'bakhmut' ? Y_GRID_FLAT : y0;
+        const yFlatRet = y0;
         const ringR = S * 0.5 * 0.34; // Stage 2.18a Node 2.2: Compact 0.34m radius (outer halo 0.372m <= 0.33 * tileSize) for full 360° circle at curbs!
         const dotR = 0.056;
         const RING_SEGS = 28;
@@ -26361,13 +26378,18 @@ export class Renderer3D {
         (fireLineMatchesSel && fireLine.status === 'ready')
       );
       const occOnHover = getUnitAt(state, hov.x, hov.y);
+      const occOnHoverVis = Boolean(
+        occOnHover &&
+        occOnHover.alive &&
+        (occOnHover.team === 'player' || Boolean(occOnHover.spotted) || (state.fog?.[hov.y]?.[hov.x] === 0 && occOnHover.concealedFor?.player !== true))
+      );
       const canShowUnifiedCircularReticle = Boolean(
         inActualMoveList &&
         !isCombatAimOrHq &&
         !selMarchingOv &&
         !selNoActionOv &&
         !isSelfTile &&
-        (!occOnHover || !occOnHover.alive) &&
+        !occOnHoverVis &&
         (inSqCamOv || state.scenarioId === 'bakhmut')
       );
       const suppressBakhmutOvHoverBox = Boolean(state.scenarioId === 'bakhmut' && !inSqCamOv);
@@ -26390,8 +26412,8 @@ export class Renderer3D {
       } else if (hoverKind === 'hq') {
         // Stage 2.13c-fix Node 2: Suppressed thick white fixed-width world quad (HQ modes draw crisp AA contours!).
       } else if (hoverKind === 'swap') {
-        // Stage 2.16c-fix3 Node 1: Calm flat cyan-steel (#38BDF8, alpha 0.85) swap cell square on Y_GRID_FLAT = 0.035m (0 arrows, 0 double rings!)
-        const yFlatSwap = state.scenarioId === 'bakhmut' ? Y_GRID_FLAT : ((getElevation(state, hov.x, hov.y) || 0) * ELEV_WORLD_STEP + Y_GRID_FLAT);
+        // Stage 2.16c-fix3 + 2.29: Calm flat cyan-steel (#38BDF8, alpha 0.85) swap cell square seated above road/cutaway floor
+        const yFlatSwap = sqHoverY;
         const swapHalf = S * 0.5 - 0.08;
         const swapCol = [56 / 255, 189 / 255, 248 / 255]; // #38BDF8
         const targetSwapBatch = groundBatch;
@@ -34287,9 +34309,12 @@ export class Renderer3D {
       gl.uniform1f(Ov.u.uAlpha, 1.0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      // Stage 2.29: Honest hardware depth occlusion against 3D building walls & roofs (`depthFunc(LEQUAL)` + `depthMask(false)` + monotonic `polygonOffset`)
       gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.ALWAYS);
+      gl.depthFunc(gl.LEQUAL);
       gl.depthMask(false);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.2, -4.0);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
 
@@ -34303,20 +34328,23 @@ export class Renderer3D {
       // Stage 2.28: Smooth 65% opacity attenuation for move perimeter & internal dashed grid in SquadCam (0 extra shaders / 0 VBO rebuilds)
       const flatLinesSquadDim = 1.0 - 0.35 * clamp(this._squadBlend || 0, 0.0, 1.0);
 
-      // 1) Slate-Graphite Dashed Internal Cell Grid (`terrain:grid`) on constant `Y_FLAT_GRID` where `(stencil & 0x03) === 0`
+      // 1) Slate-Graphite Veil + Dashed Internal Cell Grid (`terrain:grid`) where `(stencil & 0x03) === 0` & `depth <= Z_scene`
       if (terrainGridBuf && terrainGridBuf.count > 0) {
+        gl.polygonOffset(-1.2, -4.0);
         gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, terrainGridBuf);
         gl.drawArrays(gl.TRIANGLES, 0, terrainGridBuf.count);
         gl.uniform1f(Ov.u.uAlpha, 1.0);
       }
 
-      // 2) Walkable Danger Fill (`ov:artyTelegraphsFill`) & Ground Tactical Reticles (`ov:ground`) where `(stencil & 0x03) === 0`
+      // 2) Walkable Danger Fill (`ov:artyTelegraphsFill`) & Ground Tactical Reticles (`ov:ground`) where `(stencil & 0x03) === 0` & `depth <= Z_scene`
       if (ovArtyTelegraphsFill && ovArtyTelegraphsFill.count > 0) {
+        gl.polygonOffset(-1.6, -6.0);
         this._bindPbrAttribs(Ov, ovArtyTelegraphsFill);
         gl.drawArrays(gl.TRIANGLES, 0, ovArtyTelegraphsFill.count);
       }
       if (ovGround && ovGround.count > 0) {
+        gl.polygonOffset(-2.4, -12.0);
         this._bindPbrAttribs(Ov, ovGround);
         gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
       }
@@ -34412,17 +34440,25 @@ export class Renderer3D {
             selGlowU.typeId === 'fpv' || selGlowU.typeId === 'fpv_fiber' || selGlowU.typeId === 'rec' || selGlowU.typeId === 'uav' || selGlowU.typeId === 'atg' ||
             sDef?.chassis === 'air_low' || sDef?.chassis === 'air_high'
           );
-          // Stage 2.23u: Strictly constant in-cell selection ring radius (<= 0.94 m for ALL classes, zero shrink/expand from frame 0)
+          // Stage 2.23u + 2.29: Constant in-cell selection ring radius seated cleanly above street or cutaway building floor
           const outerR = isHeavyTankR ? 0.92 : (isMedVehR ? 0.88 : (isCrewOrDroneR ? 0.84 : 0.80));
-          const glowY = this._flatGridY ?? Math.fround(0.024);
           const gcx = (selGlowU.x + 0.5) * TILE_WORLD_SIZE;
           const gcz = (selGlowU.y + 0.5) * TILE_WORLD_SIZE;
+          const selOnBldgFloor = state.grid?.[selGlowU.y]?.[selGlowU.x]?.type === 'building';
+          const selBRec = (selOnBldgFloor && selGlowU.x >= 0 && selGlowU.x < 64 && selGlowU.y >= 0 && selGlowU.y < 64 && this._buildingCutGrid)
+            ? this._buildingCutGrid[(selGlowU.y << 6) | selGlowU.x]
+            : null;
+          const selBaseY = selOnBldgFloor
+            ? (selBRec ? (selBRec.wy || 0) : ((getElevation(state, selGlowU.x, selGlowU.y) || 0) * ELEV_WORLD_STEP))
+            : (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(gcx, gcz) : ((getElevation(state, selGlowU.x, selGlowU.y) || 0) * ELEV_WORLD_STEP));
+          const glowY = Math.fround(selBaseY + (selOnBldgFloor ? 0.138 : 0.081));
           const mG = this._scratchRingMat;
           mG[0] = outerR; mG[1] = 0; mG[2] = 0; mG[3] = 0;
           mG[4] = 0; mG[5] = 1; mG[6] = 0; mG[7] = 0;
           mG[8] = 0; mG[9] = 0; mG[10] = outerR; mG[11] = 0;
           mG[12] = gcx; mG[13] = glowY; mG[14] = gcz; mG[15] = 1;
           mat4Mul(this.camera.vpMat, mG, this._scratchRingMvp);
+          gl.polygonOffset(-2.2, -10.0);
           gl.uniform1f(Ov.u.uAlpha, selRingAlpha);
           gl.uniformMatrix4fv(Ov.u.uModel, false, mG);
           gl.uniformMatrix4fv(Ov.u.uMvp, false, this._scratchRingMvp);
@@ -34446,19 +34482,20 @@ export class Renderer3D {
         }
       }
 
-      // 4) Variant 4 Cobalt-Steel Movement Perimeter + Soft Inner Edge Fade + Corner L-Brackets (`ov:movePerim`) on `Y_FLAT_GRID`:
-      //    - Overview: `(stencil & 0x01) === 0`, full Variant 4 opacity (alpha 0.45 / 0.60 / 0.11)
-      //    - SquadCam: `(stencil & 0x03) === 0`, smoothly dimmed to 65% (`flatLinesSquadDim`)
+      // 4) Variant 4 Cobalt-Steel Movement Perimeter + Corner L-Brackets (`ov:movePerim`) with hardware Z-depth occlusion & stencil 0x03 protection:
       if (ovMovePerimBuf && ovMovePerimBuf.count > 0) {
         if (hasHardwareStencil) {
-          gl.stencilFunc(gl.EQUAL, 0, isSquadCamCutActive ? 0x03 : 0x01);
+          gl.stencilFunc(gl.EQUAL, 0, 0x03);
         }
+        gl.polygonOffset(-1.8, -8.0);
         gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, ovMovePerimBuf);
         gl.drawArrays(gl.TRIANGLES, 0, ovMovePerimBuf.count);
         gl.uniform1f(Ov.u.uAlpha, 1.0);
       }
 
+      gl.polygonOffset(0.0, 0.0);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
       if (hasHardwareStencil) {
         gl.disable(gl.STENCIL_TEST);
       }
@@ -37602,22 +37639,44 @@ export class Renderer3D {
       }
     }
 
-    const writeFlatQuad = (buf, wp, x0, z0, x1, z1, x2, z2, x3, z3, cr, cg, cb, a0, a1, a2, a3) => {
+    // Stage 2.29: Monotonic micro-ladder Y heights conforming to `_sampleGroundY` on streets (+0.074..0.085m)
+    // and `bRec.wy + 0.132..0.138m` on elevated cutaway interior concrete floor slabs (`bRec.wy + 0.100..0.108m`)!
+    const hasSampleGY = typeof this._sampleGroundY === 'function';
+    const sampleBaseY = (wx, wz) => hasSampleGY ? this._sampleGroundY(wx, wz) : 0.0;
+    const inGridMask = hasActivePerim ? this._activeInSetGridMask : null;
+    const getBldgFloorBaseY = (cx, cy) => {
+      const bRec = (cx >= 0 && cx < 64 && cy >= 0 && cy < 64 && this._buildingCutGrid)
+        ? this._buildingCutGrid[(cy << 6) | cx]
+        : null;
+      return bRec ? (bRec.wy || 0) : ((getElevation(state, cx, cy) || 0) * ELEV_WORLD_STEP);
+    };
+    const Y_VEIL_ST = 0.074, Y_VEIL_BLDG = 0.132;
+    const Y_EV_ST = 0.076;
+    const Y_DASH_ST = 0.078, Y_DASH_BLDG = 0.136;
+    const Y_PERIM_ST = 0.083;
+
+    const writeFlatQuad = (
+      buf, wp,
+      x0, z0, x1, z1, x2, z2, x3, z3,
+      cr, cg, cb,
+      a0, a1, a2, a3,
+      y0 = yFlat, y1 = y0, y2 = y0, y3 = y0
+    ) => {
       const crossUp = (z1 - z0) * (x2 - x0) - (x1 - x0) * (z2 - z0);
       if (crossUp >= 0) {
-        buf[wp] = x0; buf[wp + 1] = yFlat; buf[wp + 2] = z0; buf[wp + 3] = 0; buf[wp + 4] = 1; buf[wp + 5] = 0; buf[wp + 6] = cr; buf[wp + 7] = cg; buf[wp + 8] = cb; buf[wp + 9] = 0; buf[wp + 10] = a0;
-        buf[wp + 11] = x1; buf[wp + 12] = yFlat; buf[wp + 13] = z1; buf[wp + 14] = 0; buf[wp + 15] = 1; buf[wp + 16] = 0; buf[wp + 17] = cr; buf[wp + 18] = cg; buf[wp + 19] = cb; buf[wp + 20] = 0; buf[wp + 21] = a1;
-        buf[wp + 22] = x2; buf[wp + 23] = yFlat; buf[wp + 24] = z2; buf[wp + 25] = 0; buf[wp + 26] = 1; buf[wp + 27] = 0; buf[wp + 28] = cr; buf[wp + 29] = cg; buf[wp + 30] = cb; buf[wp + 31] = 0; buf[wp + 32] = a2;
-        buf[wp + 33] = x0; buf[wp + 34] = yFlat; buf[wp + 35] = z0; buf[wp + 36] = 0; buf[wp + 37] = 1; buf[wp + 38] = 0; buf[wp + 39] = cr; buf[wp + 40] = cg; buf[wp + 41] = cb; buf[wp + 42] = 0; buf[wp + 43] = a0;
-        buf[wp + 44] = x2; buf[wp + 45] = yFlat; buf[wp + 46] = z2; buf[wp + 47] = 0; buf[wp + 48] = 1; buf[wp + 49] = 0; buf[wp + 50] = cr; buf[wp + 51] = cg; buf[wp + 52] = cb; buf[wp + 53] = 0; buf[wp + 54] = a2;
-        buf[wp + 55] = x3; buf[wp + 56] = yFlat; buf[wp + 57] = z3; buf[wp + 58] = 0; buf[wp + 59] = 1; buf[wp + 60] = 0; buf[wp + 61] = cr; buf[wp + 62] = cg; buf[wp + 63] = cb; buf[wp + 64] = 0; buf[wp + 65] = a3;
+        buf[wp] = x0; buf[wp + 1] = y0; buf[wp + 2] = z0; buf[wp + 3] = 0; buf[wp + 4] = 1; buf[wp + 5] = 0; buf[wp + 6] = cr; buf[wp + 7] = cg; buf[wp + 8] = cb; buf[wp + 9] = 0; buf[wp + 10] = a0;
+        buf[wp + 11] = x1; buf[wp + 12] = y1; buf[wp + 13] = z1; buf[wp + 14] = 0; buf[wp + 15] = 1; buf[wp + 16] = 0; buf[wp + 17] = cr; buf[wp + 18] = cg; buf[wp + 19] = cb; buf[wp + 20] = 0; buf[wp + 21] = a1;
+        buf[wp + 22] = x2; buf[wp + 23] = y2; buf[wp + 24] = z2; buf[wp + 25] = 0; buf[wp + 26] = 1; buf[wp + 27] = 0; buf[wp + 28] = cr; buf[wp + 29] = cg; buf[wp + 30] = cb; buf[wp + 31] = 0; buf[wp + 32] = a2;
+        buf[wp + 33] = x0; buf[wp + 34] = y0; buf[wp + 35] = z0; buf[wp + 36] = 0; buf[wp + 37] = 1; buf[wp + 38] = 0; buf[wp + 39] = cr; buf[wp + 40] = cg; buf[wp + 41] = cb; buf[wp + 42] = 0; buf[wp + 43] = a0;
+        buf[wp + 44] = x2; buf[wp + 45] = y2; buf[wp + 46] = z2; buf[wp + 47] = 0; buf[wp + 48] = 1; buf[wp + 49] = 0; buf[wp + 50] = cr; buf[wp + 51] = cg; buf[wp + 52] = cb; buf[wp + 53] = 0; buf[wp + 54] = a2;
+        buf[wp + 55] = x3; buf[wp + 56] = y3; buf[wp + 57] = z3; buf[wp + 58] = 0; buf[wp + 59] = 1; buf[wp + 60] = 0; buf[wp + 61] = cr; buf[wp + 62] = cg; buf[wp + 63] = cb; buf[wp + 64] = 0; buf[wp + 65] = a3;
       } else {
-        buf[wp] = x0; buf[wp + 1] = yFlat; buf[wp + 2] = z0; buf[wp + 3] = 0; buf[wp + 4] = 1; buf[wp + 5] = 0; buf[wp + 6] = cr; buf[wp + 7] = cg; buf[wp + 8] = cb; buf[wp + 9] = 0; buf[wp + 10] = a0;
-        buf[wp + 11] = x3; buf[wp + 12] = yFlat; buf[wp + 13] = z3; buf[wp + 14] = 0; buf[wp + 15] = 1; buf[wp + 16] = 0; buf[wp + 17] = cr; buf[wp + 18] = cg; buf[wp + 19] = cb; buf[wp + 20] = 0; buf[wp + 21] = a3;
-        buf[wp + 22] = x2; buf[wp + 23] = yFlat; buf[wp + 24] = z2; buf[wp + 25] = 0; buf[wp + 26] = 1; buf[wp + 27] = 0; buf[wp + 28] = cr; buf[wp + 29] = cg; buf[wp + 30] = cb; buf[wp + 31] = 0; buf[wp + 32] = a2;
-        buf[wp + 33] = x0; buf[wp + 34] = yFlat; buf[wp + 35] = z0; buf[wp + 36] = 0; buf[wp + 37] = 1; buf[wp + 38] = 0; buf[wp + 39] = cr; buf[wp + 40] = cg; buf[wp + 41] = cb; buf[wp + 42] = 0; buf[wp + 43] = a0;
-        buf[wp + 44] = x2; buf[wp + 45] = yFlat; buf[wp + 46] = z2; buf[wp + 47] = 0; buf[wp + 48] = 1; buf[wp + 49] = 0; buf[wp + 50] = cr; buf[wp + 51] = cg; buf[wp + 52] = cb; buf[wp + 53] = 0; buf[wp + 54] = a2;
-        buf[wp + 55] = x1; buf[wp + 56] = yFlat; buf[wp + 57] = z1; buf[wp + 58] = 0; buf[wp + 59] = 1; buf[wp + 60] = 0; buf[wp + 61] = cr; buf[wp + 62] = cg; buf[wp + 63] = cb; buf[wp + 64] = 0; buf[wp + 65] = a1;
+        buf[wp] = x0; buf[wp + 1] = y0; buf[wp + 2] = z0; buf[wp + 3] = 0; buf[wp + 4] = 1; buf[wp + 5] = 0; buf[wp + 6] = cr; buf[wp + 7] = cg; buf[wp + 8] = cb; buf[wp + 9] = 0; buf[wp + 10] = a0;
+        buf[wp + 11] = x3; buf[wp + 12] = y3; buf[wp + 13] = z3; buf[wp + 14] = 0; buf[wp + 15] = 1; buf[wp + 16] = 0; buf[wp + 17] = cr; buf[wp + 18] = cg; buf[wp + 19] = cb; buf[wp + 20] = 0; buf[wp + 21] = a3;
+        buf[wp + 22] = x2; buf[wp + 23] = y2; buf[wp + 24] = z2; buf[wp + 25] = 0; buf[wp + 26] = 1; buf[wp + 27] = 0; buf[wp + 28] = cr; buf[wp + 29] = cg; buf[wp + 30] = cb; buf[wp + 31] = 0; buf[wp + 32] = a2;
+        buf[wp + 33] = x0; buf[wp + 34] = y0; buf[wp + 35] = z0; buf[wp + 36] = 0; buf[wp + 37] = 1; buf[wp + 38] = 0; buf[wp + 39] = cr; buf[wp + 40] = cg; buf[wp + 41] = cb; buf[wp + 42] = 0; buf[wp + 43] = a0;
+        buf[wp + 44] = x2; buf[wp + 45] = y2; buf[wp + 46] = z2; buf[wp + 47] = 0; buf[wp + 48] = 1; buf[wp + 49] = 0; buf[wp + 50] = cr; buf[wp + 51] = cg; buf[wp + 52] = cb; buf[wp + 53] = 0; buf[wp + 54] = a2;
+        buf[wp + 55] = x1; buf[wp + 56] = y1; buf[wp + 57] = z1; buf[wp + 58] = 0; buf[wp + 59] = 1; buf[wp + 60] = 0; buf[wp + 61] = cr; buf[wp + 62] = cg; buf[wp + 63] = cb; buf[wp + 64] = 0; buf[wp + 65] = a1;
       }
       return wp + 66;
     };
@@ -37657,11 +37716,15 @@ export class Renderer3D {
         this._scratchPerimRailRZ = new Float32Array(capN);
         this._scratchPerimFadeX = new Float32Array(capN);
         this._scratchPerimFadeZ = new Float32Array(capN);
+        this._scratchPerimKnotY = new Float32Array(capN);
+      } else if (!this._scratchPerimKnotY || this._scratchPerimKnotY.length < N) {
+        this._scratchPerimKnotY = new Float32Array(Math.max(256, N + 32));
       }
       const rLX = this._scratchPerimRailLX;
       const rLZ = this._scratchPerimRailLZ;
       const rRX = this._scratchPerimRailRX;
       const rRZ = this._scratchPerimRailRZ;
+      const rKY = this._scratchPerimKnotY;
       for (let vi = 0; vi < N; vi++) {
         const kn = knots[vi];
         const kx = clamp(Math.round(kn.x / S), 0, gW);
@@ -37682,10 +37745,13 @@ export class Renderer3D {
         rLZ[vi] = kn.z + offZ;
         rRX[vi] = kn.x - offX;
         rRZ[vi] = kn.z - offZ;
+        rKY[vi] = sampleBaseY(kn.x, kn.z) + Y_PERIM_ST;
       }
       // (a) Continuous thin cobalt-steel outer perimeter ribbon
       for (let vi = 0; vi < N; vi++) {
         const vNext = (vi + 1) % N;
+        const yA = rKY[vi];
+        const yB = rKY[vNext];
         wpPerim = writeFlatQuad(
           pBuf, wpPerim,
           rLX[vi], rLZ[vi],
@@ -37693,7 +37759,8 @@ export class Renderer3D {
           rRX[vNext], rRZ[vNext],
           rLX[vNext], rLZ[vNext],
           pCr, pCg, pCb,
-          pAlpha, pAlpha, pAlpha, pAlpha
+          pAlpha, pAlpha, pAlpha, pAlpha,
+          yA, yA, yB, yB
         );
       }
       // (b) Delicate L-shaped corner brackets strictly on 90° outer perimeter corners (zero brackets on inner cells!)
@@ -37707,6 +37774,7 @@ export class Renderer3D {
         const ki = kz * (gW + 1) + kx;
         const bHwX = kPerimHwX[ki] * 1.25;
         const bHwZ = kPerimHwZ[ki] * 1.25;
+        const yBr = rKY[vi] + 0.0015;
 
         // Arm 0 along incoming perimeter edge (back toward pPrev)
         const d0x = pPrev.x - kn.x;
@@ -37727,7 +37795,8 @@ export class Renderer3D {
             ex0 - n0x * bHw0, ez0 - n0z * bHw0,
             ex0 + n0x * bHw0, ez0 + n0z * bHw0,
             brCr, brCg, brCb,
-            brAlpha, brAlpha, brAlpha, brAlpha
+            brAlpha, brAlpha, brAlpha, brAlpha,
+            yBr, yBr, yBr, yBr
           );
         }
 
@@ -37750,7 +37819,8 @@ export class Renderer3D {
             ex1 - n1x * bHw1, ez1 - n1z * bHw1,
             ex1 + n1x * bHw1, ez1 + n1z * bHw1,
             brCr, brCg, brCb,
-            brAlpha, brAlpha, brAlpha, brAlpha
+            brAlpha, brAlpha, brAlpha, brAlpha,
+            yBr, yBr, yBr, yBr
           );
         }
       }
@@ -37771,8 +37841,8 @@ export class Renderer3D {
     const gridMask = this._scratchGridActiveMask;
     gridMask.fill(0, 0, totalUnitEdges);
 
-    // Pre-allocate for cell veil + inner edge veil + up to 6 dashes per edge (0 per-frame allocations)
-    const gridCapFloats = Math.max(4096 * 66, (gW * gH + totalPerimQuadsNeeded + totalUnitEdges * 6 + 64) * 66);
+    // Pre-allocate for cell veil + cutaway room borders + inner edge veil + up to 6 dashes per edge (0 per-frame allocations)
+    const gridCapFloats = Math.max(4096 * 66, (gW * gH * 5 + totalPerimQuadsNeeded + totalUnitEdges * 6 + 64) * 66);
     if (!this._flatGridCpuBuf || this._flatGridCpuBuf.length < gridCapFloats) {
       this._flatGridCpuBuf = new Float32Array(gridCapFloats);
     }
@@ -37796,18 +37866,47 @@ export class Renderer3D {
       return state.grid?.[cy]?.[cx]?.type === 'water';
     };
 
-    // (2a) Subtle semi-transparent cobalt-steel interior veil rgba(98, 120, 144, 0.078..0.09) over reachable cells (stencil 0x03 protected!)
+    // (2a) Subtle semi-transparent cobalt-steel interior veil over reachable street & cutaway building rooms (stencil 0x03 & depth LEQUAL protected!)
     const vCr = 98 / 255, vCg = 120 / 255, vCb = 144 / 255;
     const vAlpha = 0.078;
+    const bRoomBorderCr = 122 / 255, bRoomBorderCg = 146 / 255, bRoomBorderCb = 170 / 255;
+    const bRoomVeilAlpha = 0.145;
+    const bRoomBorderAlpha = 0.48;
     for (let gy = 0; gy < gH; gy++) {
       const rOff = gy * gW;
       const z0 = gy * S;
       const z1 = z0 + S;
       for (let gx = 0; gx < gW; gx++) {
         if (inSetMask[rOff + gx] !== 1) continue;
-        if (isUncutBldgAt(gx, gy) || isWaterAt(gx, gy)) continue;
+        const ttCell = state.grid?.[gy]?.[gx]?.type;
+        if (ttCell === 'urban_block' || isUncutBldgAt(gx, gy) || isWaterAt(gx, gy)) continue;
+        if (ttCell === 'building') {
+          if (inGridMask && inGridMask[rOff + gx] !== 1) continue;
+          // Seat interior room floor veil + crisp room frame strictly on the cutaway building's `bWy + 0.10m` floor slab!
+          const bFloorY = getBldgFloorBaseY(gx, gy) + Y_VEIL_BLDG;
+          const bRimY = getBldgFloorBaseY(gx, gy) + Y_DASH_BLDG;
+          const rx0 = gx * S + 0.30, rx1 = (gx + 1) * S - 0.30;
+          const rz0 = z0 + 0.30, rz1 = z1 - 0.30;
+          wpGrid = writeFlatQuad(
+            gBuf, wpGrid,
+            rx0, rz0, rx1, rz0, rx1, rz1, rx0, rz1,
+            vCr, vCg, vCb,
+            bRoomVeilAlpha, bRoomVeilAlpha, bRoomVeilAlpha, bRoomVeilAlpha,
+            bFloorY, bFloorY, bFloorY, bFloorY
+          );
+          const rw = 0.028;
+          wpGrid = writeFlatQuad(gBuf, wpGrid, rx0, rz0, rx1, rz0, rx1, rz0 + rw, rx0, rz0 + rw, bRoomBorderCr, bRoomBorderCg, bRoomBorderCb, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRimY, bRimY, bRimY, bRimY);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, rx0, rz1 - rw, rx1, rz1 - rw, rx1, rz1, rx0, rz1, bRoomBorderCr, bRoomBorderCg, bRoomBorderCb, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRimY, bRimY, bRimY, bRimY);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, rx0, rz0 + rw, rx0 + rw, rz0 + rw, rx0 + rw, rz1 - rw, rx0, rz1 - rw, bRoomBorderCr, bRoomBorderCg, bRoomBorderCb, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRimY, bRimY, bRimY, bRimY);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, rx1 - rw, rz0 + rw, rx1, rz0 + rw, rx1, rz1 - rw, rx1 - rw, rz1 - rw, bRoomBorderCr, bRoomBorderCg, bRoomBorderCb, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRoomBorderAlpha, bRimY, bRimY, bRimY, bRimY);
+          continue;
+        }
         const x0 = gx * S;
         const x1 = x0 + S;
+        const y00 = sampleBaseY(x0, z0) + Y_VEIL_ST;
+        const y10 = sampleBaseY(x1, z0) + Y_VEIL_ST;
+        const y11 = sampleBaseY(x1, z1) + Y_VEIL_ST;
+        const y01 = sampleBaseY(x0, z1) + Y_VEIL_ST;
         wpGrid = writeFlatQuad(
           gBuf, wpGrid,
           x0, z0,
@@ -37815,7 +37914,8 @@ export class Renderer3D {
           x1, z1,
           x0, z1,
           vCr, vCg, vCb,
-          vAlpha, vAlpha, vAlpha, vAlpha
+          vAlpha, vAlpha, vAlpha, vAlpha,
+          y00, y10, y11, y01
         );
       }
     }
@@ -37831,6 +37931,7 @@ export class Renderer3D {
       const rLZ = this._scratchPerimRailLZ;
       const rFX = this._scratchPerimFadeX;
       const rFZ = this._scratchPerimFadeZ;
+      const rKY = this._scratchPerimKnotY;
       for (let vi = 0; vi < N; vi++) {
         const kn = knots[vi];
         const kx = clamp(Math.round(kn.x / S), 0, gW);
@@ -37854,9 +37955,12 @@ export class Renderer3D {
         rLZ[vi] = kn.z + offZ;
         rFX[vi] = kn.x + fOffX;
         rFZ[vi] = kn.z + fOffZ;
+        rKY[vi] = sampleBaseY(kn.x, kn.z) + Y_EV_ST;
       }
       for (let vi = 0; vi < N; vi++) {
         const vNext = (vi + 1) % N;
+        const yA = rKY[vi];
+        const yB = rKY[vNext];
         wpGrid = writeFlatQuad(
           gBuf, wpGrid,
           rLX[vi], rLZ[vi],
@@ -37864,7 +37968,8 @@ export class Renderer3D {
           rFX[vNext], rFZ[vNext],
           rLX[vNext], rLZ[vNext],
           evCr, evCg, evCb,
-          evEdgeAlpha, 0.0, 0.0, evEdgeAlpha
+          evEdgeAlpha, 0.0, 0.0, evEdgeAlpha,
+          yA, yA, yB, yB
         );
       }
     }
@@ -37902,7 +38007,7 @@ export class Renderer3D {
     const DASH_PITCH = DASH_LEN + GAP_LEN;
     const NODE_PAD = 0.07;
 
-    // Emit horizontal internal dashed dividers (centered symmetrically with >= 0.08m clearance from cell junctions)
+    // Emit horizontal internal dashed dividers (centered symmetrically with >= 0.07m clearance from cell junctions)
     for (let vz = 1; vz < gH; vz++) {
       const zC = vz * S;
       for (let gx = 0; gx < gW; gx++) {
@@ -37912,6 +38017,7 @@ export class Renderer3D {
         const k1 = k0 + 1;
         const hw0 = kGridHwZ[k0];
         const hw1 = kGridHwZ[k1];
+        const liftD = Y_DASH_ST;
 
         const xStart = gx * S + NODE_PAD;
         const xEnd = (gx + 1) * S - NODE_PAD;
@@ -37930,6 +38036,8 @@ export class Renderer3D {
           const t1 = (exD - edgeOrigin) * invEdge;
           const hA = hw0 + (hw1 - hw0) * t0;
           const hB = hw0 + (hw1 - hw0) * t1;
+          const yA = sampleBaseY(sx, zC) + liftD;
+          const yB = sampleBaseY(exD, zC) + liftD;
           wpGrid = writeFlatQuad(
             gBuf, wpGrid,
             sx, zC - hA,
@@ -37937,14 +38045,15 @@ export class Renderer3D {
             exD, zC + hB,
             sx, zC + hA,
             gCr, gCg, gCb,
-            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha
+            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha,
+            yA, yB, yB, yA
           );
           curX += DASH_PITCH;
         }
       }
     }
 
-    // Emit vertical internal dashed dividers (centered symmetrically with >= 0.08m clearance from cell junctions)
+    // Emit vertical internal dashed dividers (centered symmetrically with >= 0.07m clearance from cell junctions)
     for (let gy = 0; gy < gH; gy++) {
       for (let vx = 1; vx < gW; vx++) {
         const eIdx = baseVertOff + gy * (gW + 1) + vx;
@@ -37954,6 +38063,7 @@ export class Renderer3D {
         const k1 = (gy + 1) * (gW + 1) + vx;
         const hw0 = kGridHwX[k0];
         const hw1 = kGridHwX[k1];
+        const liftD = Y_DASH_ST;
 
         const zStart = gy * S + NODE_PAD;
         const zEnd = (gy + 1) * S - NODE_PAD;
@@ -37972,6 +38082,8 @@ export class Renderer3D {
           const t1 = (ezD - edgeOrigin) * invEdge;
           const hA = hw0 + (hw1 - hw0) * t0;
           const hB = hw0 + (hw1 - hw0) * t1;
+          const yA = sampleBaseY(xC, sz) + liftD;
+          const yB = sampleBaseY(xC, ezD) + liftD;
           wpGrid = writeFlatQuad(
             gBuf, wpGrid,
             xC - hA, sz,
@@ -37979,7 +38091,8 @@ export class Renderer3D {
             xC + hB, ezD,
             xC + hA, sz,
             gCr, gCg, gCb,
-            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha
+            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha,
+            yA, yB, yB, yA
           );
           curZ += DASH_PITCH;
         }
