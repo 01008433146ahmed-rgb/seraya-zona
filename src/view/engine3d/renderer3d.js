@@ -1405,6 +1405,9 @@ export class Renderer3D {
     this._lastMoveGridVertsSnapshot = null;
     this._lastMoveGridRebuildCount = 0;
     this._lastEnemyTurnPlayerGridVerts = 0;
+    if (typeof window !== 'undefined' && window.__gzHideGroundOverlays === undefined) {
+      window.__gzHideGroundOverlays = false;
+    }
     this._scratchIdentMat = mat4Identity();
     this._scratchGhostUids = new Set();
     this._scratchGhostTiles = new Set();
@@ -18076,6 +18079,7 @@ export class Renderer3D {
         if (prevB.moundMaskKey) this.cache.deleteKey(prevB.moundMaskKey);
       }
     }
+    this.cache.deleteKey('terrain:solidGroundDepth');
     this.cache.deleteKey('terrain:outskirts76m');
     this.cache.deleteKey('terrain:outskirtsCuttableFull');
     this.cache.deleteKey('terrain:outskirtsCuttablePlinth');
@@ -18804,12 +18808,45 @@ export class Renderer3D {
           }
         }
       }
-      if (groundData.length > 0) {
-        this._rawSolidGroundArr = groundData;
-        this.cache.upload('terrain:solidGround', groundData);
+      if (groundData.length > 0 && gWp > 0) {
+        const gndFinal = gWp === groundData.length ? groundData : groundData.subarray(0, gWp);
+        this._rawSolidGroundArr = gndFinal;
+        this.cache.upload('terrain:solidGround', gndFinal);
+        // Stage 2.31-fix (?v=231b): Depth-only prepass VBO `terrain:solidGroundDepth` caps open walkable street asphalt/curb
+        // bumps to `<= 0.012m` (`< Y_STREET_FLAT = 0.042m`) while preserving 100% true elevated building mound depth inside
+        // building interiors, enabling honest `gl.depthFunc(gl.LEQUAL)` (ZERO `gl.ALWAYS`, ZERO `polygonOffset`!) with 0 sunk street cells!
+        const gndDepth = new Float32Array(gndFinal);
+        const STREET_DEPTH_CAP_Y = 0.012;
+        const isPlayableBldgGrid = (cx, cy) => {
+          if (cx < 0 || cy < 0 || cx >= gWSt || cy >= gHSt) return false;
+          const tt = state.grid?.[cy]?.[cx]?.type;
+          return tt === 'building' || tt === 'urban_block';
+        };
+        for (let vi = 0; vi + 2 < gndDepth.length; vi += 11) {
+          const vx = gndDepth[vi], vy = gndDepth[vi + 1], vz = gndDepth[vi + 2];
+          if (vy <= STREET_DEPTH_CAP_Y) continue;
+          const gx = Math.floor(vx / TILE_WORLD_SIZE);
+          const gz = Math.floor(vz / TILE_WORLD_SIZE);
+          if (!isPlayableBldgGrid(gx, gz)) {
+            gndDepth[vi + 1] = STREET_DEPTH_CAP_Y;
+            continue;
+          }
+          const lx = vx - gx * TILE_WORLD_SIZE;
+          const lz = vz - gz * TILE_WORLD_SIZE;
+          const nearStreetBorder =
+            (lx < 0.26 && !isPlayableBldgGrid(gx - 1, gz)) ||
+            (lx > TILE_WORLD_SIZE - 0.26 && !isPlayableBldgGrid(gx + 1, gz)) ||
+            (lz < 0.26 && !isPlayableBldgGrid(gx, gz - 1)) ||
+            (lz > TILE_WORLD_SIZE - 0.26 && !isPlayableBldgGrid(gx, gz + 1));
+          if (nearStreetBorder) {
+            gndDepth[vi + 1] = STREET_DEPTH_CAP_Y;
+          }
+        }
+        this.cache.upload('terrain:solidGroundDepth', gndDepth);
       } else {
         this._rawSolidGroundArr = null;
         this.cache.deleteKey('terrain:solidGround');
+        this.cache.deleteKey('terrain:solidGroundDepth');
       }
       if (obsData.length > 0) {
         const obsFinal = oWp === obsData.length ? obsData : obsData.subarray(0, oWp);
@@ -18842,6 +18879,7 @@ export class Renderer3D {
     } else {
       this._rawSolidGroundArr = null;
       this.cache.deleteKey('terrain:solidGround');
+      this.cache.deleteKey('terrain:solidGroundDepth');
       this.cache.deleteKey('terrain:solidObstacles');
       this.cache.deleteKey('terrain:po2Fence');
       this._solidGroundVertCount = 0;
@@ -18886,7 +18924,7 @@ export class Renderer3D {
     // Stage 2.23n Node 1.1 & 1.2: Unified strictly constant horizontal plane Y_FLAT_GRID = baseBoardY + 0.024
     // and >= 0.07m (0.12m) exterior wall/plinth inset on all playable 3D buildings so ZERO facade overhangs k * 2.000m!
     this._baseBoardY = 0.0;
-    this._flatGridY = Math.fround(this._baseBoardY + 0.024);
+    this._flatGridY = Math.fround(this._baseBoardY + 0.042);
     this._po2FenceInnerClearanceM = 0.24;
     this._playableBuildingGridInsetM = 0.12;
     this._flatLinesForceRefresh = true;
@@ -19003,8 +19041,8 @@ export class Renderer3D {
           const targetTopLy = 0.02;
           if (bMinY > targetBottomLy + 0.01) {
             const pMb = new MeshBuilder3D();
-            const pW = Math.max(0.2, (bMaxX - bMinX) - 0.006);
-            const pD = Math.max(0.2, (bMaxZ - bMinZ) - 0.006);
+            const pW = Math.max(0.2, bMaxX - bMinX);
+            const pD = Math.max(0.2, bMaxZ - bMinZ);
             const pH = targetTopLy - targetBottomLy;
             const pCy = (targetBottomLy + targetTopLy) * 0.5;
             pMb.addBox((bMinX + bMaxX) * 0.5, pCy, (bMinZ + bMaxZ) * 0.5, pW, pH, pD, [0.148, 0.155, 0.168], { spec: 0.10, heat: 0.02 });
@@ -26404,7 +26442,7 @@ export class Renderer3D {
         uiState?.roofCutMode === 'always_low'
       );
       const isHovEnterableBldg = hovTileObj?.type === 'building';
-      const isHovBldgSlicedOpen = Boolean(isHovEnterableBldg && (isGlobalCutOv || (bRecHov && (bRecHov.currentCut || 0) > 0.5)));
+      const isHovBldgSlicedOpen = Boolean(isHovEnterableBldg && isGlobalCutOv);
       const isHovClosedUncutBldg = Boolean(
         (hovTileObj?.type === 'building' || hovTileObj?.type === 'urban_block') &&
         !isHovBldgSlicedOpen
@@ -33101,8 +33139,20 @@ export class Renderer3D {
     if (solidGroundTerrain && solidGroundTerrain.count > 0) {
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      gl.depthMask(true);
+      gl.depthFunc(gl.LESS);
       this._bindPbrAttribs(P, solidGroundTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, solidGroundTerrain.count);
+      const solidGroundDepth = this.cache._map.get('terrain:solidGroundDepth');
+      if (solidGroundDepth && solidGroundDepth.count > 0) {
+        gl.colorMask(false, false, false, false);
+        gl.depthMask(true);
+        gl.depthFunc(gl.ALWAYS);
+        this._bindPbrAttribs(P, solidGroundDepth);
+        gl.drawArrays(gl.TRIANGLES, 0, solidGroundDepth.count);
+        gl.colorMask(true, true, true, true);
+        gl.depthFunc(gl.LESS);
+      }
     }
     // Stage 2.31 (?v=231a): Above-ground 3D street obstacles (concrete barriers, wrecks, ruin walls), PO-2 perimeter wall,
     // outer 76m structures, and street utility poles write stencil bit `0x04` strictly on depth-pass (`KEEP, KEEP, REPLACE`)
@@ -33252,15 +33302,23 @@ export class Renderer3D {
         gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
       }
     }
-    // Stage 2.23g Node 1: Draw unified static 76m two-ring non-playable outskirts VBO (1 draw call, STENCIL = 0, 0 per-frame JS traversal!)
+    // Stage 2.23g Node 1 + 2.31-fix: Draw unified static 76m two-ring non-playable outskirts VBO writing wall bit `0x01` + true 3D Z-depth
     const outskirts76Buf = this.cache._map.get('terrain:outskirts76m');
     this._lastOutskirtsDrawCalls = 0;
     if (outskirts76Buf && outskirts76Buf.count > 0) {
+      if (hasHardwareStencil) {
+        gl.stencilMask(0xFF);
+        gl.stencilFunc(gl.ALWAYS, 0x01, 0xFF);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      }
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, outskirts76Buf);
       gl.drawArrays(gl.TRIANGLES, 0, outskirts76Buf.count);
       this._lastOutskirtsDrawCalls++;
+      if (hasHardwareStencil) {
+        gl.stencilFunc(gl.ALWAYS, 0x04, 0xFF);
+      }
     }
     // Stage 2.19a Node 1.2: Draw street poles/signs (in SquadCam, cull near-lens & center-axis poles so they NEVER split the screen!)
     const streetPolesBuf = isSquadCamCutActive
@@ -33314,10 +33372,12 @@ export class Renderer3D {
     }
     const snowRimTerrain = this.cache._map.get('terrain:snowRim');
     if (!isGlobalCutawayNow && (this._stage3Weather || 'snow') === 'snow' && snowRimTerrain && snowRimTerrain.count > 0) {
+      gl.depthMask(false);
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, snowRimTerrain);
       gl.drawArrays(gl.TRIANGLES, 0, snowRimTerrain.count);
+      gl.depthMask(true);
       this._snowRimDrawnThisFrame = true;
     } else {
       this._snowRimDrawnThisFrame = false;
@@ -33456,6 +33516,14 @@ export class Renderer3D {
       const drawPartitionedCutBuf = (cb, floorVerts) => {
         setCutaway2f(99.0, 0.0);
         this._bindPbrAttribs(P, cb);
+        // Stage 2.31-fix (?v=231b): When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`!isGlobalCutawayNow`), even locally auto-cut buildings write
+        // `0x01` across 100% of `cutBuf` so street dashed lines NEVER bleed across any building floor/plinth!
+        // Only when `СРЕЗ ЗДАНИЙ = ВКЛ` (`isGlobalCutawayNow`) does walkable room floor `[0 .. fv]` keep `0x00`.
+        if (!isGlobalCutawayNow) {
+          setWallOccluderStencil(true);
+          gl.drawArrays(gl.TRIANGLES, 0, cb.count);
+          return;
+        }
         const fv = Math.max(0, Math.min(cb.count, floorVerts || 0));
         if (fv > 0) {
           setWallOccluderStencil(false);
@@ -33614,7 +33682,12 @@ export class Renderer3D {
     this._outerLitWindowsDrawActive = false;
     this._outerLitWindowsTrisCount = 0;
     if (outerLitWinsBuf && outerLitWinsBuf.count > 0) {
-      if (hasHardwareStencil) gl.stencilMask(0x00);
+      if (hasHardwareStencil) {
+        gl.enable(gl.STENCIL_TEST);
+        gl.stencilMask(0xFF);
+        gl.stencilFunc(gl.ALWAYS, 0x01, 0xFF);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+      }
       gl.uniform1f(P.u.uMatHint, 1.0);
       gl.uniform1f(P.u.uEmissive, 0.68);
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
@@ -34116,6 +34189,11 @@ export class Renderer3D {
     gl.uniform1f(P.u.uMatHint, 0.0);
 
     // 5d. Update & Draw Solid 3D Battlefield FX (Diving FPV, Turret Cook-Off, ERA Bricks, Shockwave) + Emit GPU VFX
+    // Stage 2.31-fix: Strictly lock & disable STENCIL_TEST across all intermediate FX/decal/water/VFX passes until Section 7!
+    if (hasHardwareStencil) {
+      gl.stencilMask(0x00);
+      gl.disable(gl.STENCIL_TEST);
+    }
     this._renderFx3D(state, effDtMs, timeSec, P, mvp);
     // 5d-echo. «Эхо переулка» + Hidden-Enemy Acoustic Ground Rings (0 new shaders, 0 GC!)
     this._updateAndRenderAlleyEchoes(effDtMs, timeSec);
@@ -34487,19 +34565,20 @@ export class Renderer3D {
     );
 
     if (!hideOverlay) {
+      const hideGroundOverlaysDiag = typeof window !== 'undefined' && Boolean(window.__gzHideGroundOverlays);
       gl.useProgram(Ov.prog);
       gl.uniform3fv(Ov.u.uEyePos, this.camera.eyePos);
       gl.uniform1f(Ov.u.uTime, timeSec);
       gl.uniform1f(Ov.u.uAlpha, 1.0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      // Stage 2.31 (?v=231a): Pure 8-bit hardware stencil occlusion (0x01 uncut buildings+plinths y>=0, 0x02 HQ, 0x04 armor/wrecks/barriers)
-      // on strictly flat Y_STREET_FLAT plane with ZERO sloped polygonOffset and ZERO fighting against bumpy terrain mesh!
+      // Stage 2.31-fix (?v=231b): Dual Hardware Occlusion (`gl.depthFunc(gl.LEQUAL)` + `gl.stencilFunc(gl.EQUAL, 0, 0x07)`)
+      // with ZERO depth-test bypass and ZERO `polygonOffset` on every ground grid & move-zone draw call!
       gl.polygonOffset(0.0, 0.0);
       gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
       gl.depthMask(false);
-      gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
       gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
       gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
 
@@ -34514,37 +34593,34 @@ export class Renderer3D {
       const flatLinesSquadDim = 1.0 - 0.35 * clamp(this._squadBlend || 0, 0.0, 1.0);
 
       // 1) Slate-Graphite Veil + Dashed Internal Cell Grid (`terrain:grid`):
-      //    - `[0 .. streetVerts]` flat street geometry drawn at `stencil == 0` (`0x07`) with `depthFunc(ALWAYS)`
-      //    - `[cutStart .. +cutCount]` cutaway interior room floors (ONLY when cutaway is open) drawn with `depthFunc(LEQUAL)`
-      if (terrainGridBuf && terrainGridBuf.count > 0) {
+      //    - `[0 .. streetVerts]` flat street geometry drawn with `depthFunc(LEQUAL)` + `stencil == 0 (0x07)`
+      //    - `[cutStart .. +cutCount]` cutaway interior room floors (ONLY when `СРЕЗ ЗДАНИЙ = ВКЛ`) drawn with `depthFunc(LEQUAL)` + `stencil == 0 (0x07)`
+      if (!hideGroundOverlaysDiag && terrainGridBuf && terrainGridBuf.count > 0) {
         const streetVerts = Math.min(terrainGridBuf.count, this._terrainGridStreetVertCount ?? terrainGridBuf.count);
         const cutStart = this._terrainGridCutFloorVertStart ?? streetVerts;
         const cutCount = Math.max(0, Math.min(terrainGridBuf.count - cutStart, this._terrainGridCutFloorVertCount ?? 0));
+        gl.depthFunc(gl.LEQUAL);
         gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, terrainGridBuf);
         if (streetVerts > 0) {
-          gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
           gl.drawArrays(gl.TRIANGLES, 0, streetVerts);
         }
         if (cutCount > 0) {
-          gl.depthFunc(gl.LEQUAL);
           gl.drawArrays(gl.TRIANGLES, cutStart, cutCount);
-          gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
         }
         gl.uniform1f(Ov.u.uAlpha, 1.0);
       }
 
-      // 2) Walkable Danger Fill (`ov:artyTelegraphsFill`) & Ground Tactical Reticles (`ov:ground`) where `(stencil & 0x07) === 0`
-      if (ovArtyTelegraphsFill && ovArtyTelegraphsFill.count > 0) {
-        gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
+      // 2) Walkable Danger Fill (`ov:artyTelegraphsFill`) & Ground Tactical Reticles (`ov:ground`) with `depthFunc(LEQUAL)` + `(stencil & 0x07) === 0`
+      if (!hideGroundOverlaysDiag && ovArtyTelegraphsFill && ovArtyTelegraphsFill.count > 0) {
+        gl.depthFunc(gl.LEQUAL);
         this._bindPbrAttribs(Ov, ovArtyTelegraphsFill);
         gl.drawArrays(gl.TRIANGLES, 0, ovArtyTelegraphsFill.count);
       }
-      if (ovGround && ovGround.count > 0) {
-        gl.depthFunc((this._ovGroundIsCutawayFloor || !hasHardwareStencil) ? gl.LEQUAL : gl.ALWAYS);
+      if (!hideGroundOverlaysDiag && ovGround && ovGround.count > 0) {
+        gl.depthFunc(gl.LEQUAL);
         this._bindPbrAttribs(Ov, ovGround);
         gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
-        gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
       }
 
       // 3) Selected Unit Double Tactical Circle (`ov:selectedDoubleRing3D`) on `Y_FLAT_GRID` where `(stencil & 0x03) === 0`
@@ -34646,11 +34722,11 @@ export class Renderer3D {
           const selBRec = (selOnBldgFloor && selGlowU.x >= 0 && selGlowU.x < 64 && selGlowU.y >= 0 && selGlowU.y < 64 && this._buildingCutGrid)
             ? this._buildingCutGrid[(selGlowU.y << 6) | selGlowU.x]
             : null;
-          const selBldgCutOpen = Boolean(selOnBldgFloor && (isGlobalCutawayNow || (selBRec && (selBRec.currentCut || 0) > 0.5)));
+          const selBldgCutOpen = Boolean(selOnBldgFloor && isGlobalCutawayNow);
           if (!selOnBldgFloor || selBldgCutOpen) {
             const glowY = selBldgCutOpen
               ? Math.fround((selBRec ? (selBRec.wy || 0) : ((getElevation(state, selGlowU.x, selGlowU.y) || 0) * ELEV_WORLD_STEP)) + 0.152)
-              : (this._flatGridY ?? Math.fround(0.024));
+              : (this._flatGridY ?? Math.fround(0.042));
             const mG = this._scratchRingMat;
             mG[0] = outerR; mG[1] = 0; mG[2] = 0; mG[3] = 0;
             mG[4] = 0; mG[5] = 1; mG[6] = 0; mG[7] = 0;
@@ -34660,7 +34736,7 @@ export class Renderer3D {
             if (hasHardwareStencil) {
               gl.stencilFunc(gl.EQUAL, 0, 0x07);
             }
-            gl.depthFunc((selBldgCutOpen || !hasHardwareStencil) ? gl.LEQUAL : gl.ALWAYS);
+            gl.depthFunc(gl.LEQUAL);
             gl.uniform1f(Ov.u.uAlpha, selRingAlpha);
             gl.uniformMatrix4fv(Ov.u.uModel, false, mG);
             gl.uniformMatrix4fv(Ov.u.uMvp, false, this._scratchRingMvp);
@@ -34669,7 +34745,6 @@ export class Renderer3D {
             gl.uniform1f(Ov.u.uAlpha, 1.0);
             gl.uniformMatrix4fv(Ov.u.uModel, false, ident);
             gl.uniformMatrix4fv(Ov.u.uMvp, false, this.camera.vpMat);
-            gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
             this._lastSelRing3DDrawn = true;
             const meta = this._lastSelRing3DMeta || (this._lastSelRing3DMeta = {
               uid: null, typeId: null, x: 0, y: 0, outerR: 0, innerR: 0, tickOuterR: 0, flatY: 0
@@ -34686,12 +34761,12 @@ export class Renderer3D {
         }
       }
 
-      // 4) Variant 4 Cobalt-Steel Movement Perimeter + Corner L-Brackets (`ov:movePerim`) on flat Y_STREET_FLAT with 8-bit stencil 0x07 occlusion:
-      if (ovMovePerimBuf && ovMovePerimBuf.count > 0) {
+      // 4) Variant 4 Cobalt-Steel Movement Perimeter + Corner L-Brackets (`ov:movePerim`) on flat Y_STREET_FLAT with dual `LEQUAL` + `0x07` stencil occlusion:
+      if (!hideGroundOverlaysDiag && ovMovePerimBuf && ovMovePerimBuf.count > 0) {
         if (hasHardwareStencil) {
           gl.stencilFunc(gl.EQUAL, 0, 0x07);
         }
-        gl.depthFunc(hasHardwareStencil ? gl.ALWAYS : gl.LEQUAL);
+        gl.depthFunc(gl.LEQUAL);
         gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, ovMovePerimBuf);
         gl.drawArrays(gl.TRIANGLES, 0, ovMovePerimBuf.count);
@@ -37372,8 +37447,9 @@ export class Renderer3D {
     gl.uniform4f(P.u.uScar2, 0, 0, 0, 0);
     gl.uniform4f(P.u.uScar3, 0, 0, 0, 0);
 
-    // 1. Persistent 3D Muddy Tank/APC Track Ruts stamped into roads & soil (polygonOffset anti-Z-fighting!)
+    // 1. Persistent 3D Muddy Tank/APC Track Ruts stamped into roads & soil (depthMask(false) so flat road decals never poke above Y_STREET_FLAT!)
     if (rutMesh && this._trackRuts3D.length > 0) {
+      gl.depthMask(false);
       gl.enable(gl.POLYGON_OFFSET_FILL);
       gl.polygonOffset(-2.0, -2.0);
       this._bindPbrAttribs(P, rutMesh);
@@ -37396,6 +37472,7 @@ export class Renderer3D {
         gl.drawArrays(gl.TRIANGLES, 0, rutMesh.count);
       }
       gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.depthMask(true);
     }
 
     // 2. Stage 2.7a Node 3: Disable decorative wandering road convoys inside the playable base grid
@@ -37758,15 +37835,7 @@ export class Renderer3D {
       this._activePerimGridW === gW &&
       this._activePerimGridH === gH
     );
-    let cutOpenHash = globalCutSig;
-    if (this._buildings && this._buildings.length > 0) {
-      for (let bi = 0; bi < this._buildings.length; bi++) {
-        const b = this._buildings[bi];
-        if (b && !b.isOutskirts && (b.currentCut || 0) > 0.5) {
-          cutOpenHash = ((cutOpenHash * 31) + ((b.gy << 6) | b.gx) + 7) | 0;
-        }
-      }
-    }
+    const cutOpenHash = globalCutSig;
     const prevState = this._flatLinesLastCamState;
     if (prevState && !forceNow && !this._flatLinesForceRefresh && (this.cache._map.has('terrain:grid') || !hasActivePerim)) {
       const dCam = Math.hypot(ex - prevState.ex, ey - prevState.ey, ez - prevState.ez);
@@ -37862,13 +37931,7 @@ export class Renderer3D {
         : null;
       return bRec ? (bRec.wy || 0) : ((getElevation(state, cx, cy) || 0) * ELEV_WORLD_STEP);
     };
-    const isBldgCellSlicedOpen = (cx, cy) => {
-      if (globalCutSig === 1) return true;
-      const bRec = (cx >= 0 && cx < 64 && cy >= 0 && cy < 64 && this._buildingCutGrid)
-        ? this._buildingCutGrid[(cy << 6) | cx]
-        : null;
-      return Boolean(bRec && (bRec.currentCut || 0) > 0.5);
-    };
+    const isBldgCellSlicedOpen = (_cx, _cy) => globalCutSig === 1;
     const Y_VEIL_BLDG = 0.146;
     const Y_DASH_BLDG = 0.150;
 
