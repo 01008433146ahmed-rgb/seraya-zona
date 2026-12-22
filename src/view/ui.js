@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=226a';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=226a';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=226a';
-import { isPassiveUntouchedEw } from '../core/units.js?v=226a';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=226a';
-import { titleDiorama3d } from './titleDiorama3d.js?v=226a';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=226a';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=226b';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=226b';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=226b';
+import { isPassiveUntouchedEw } from '../core/units.js?v=226b';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=226b';
+import { titleDiorama3d } from './titleDiorama3d.js?v=226b';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=226b';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=226a';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=226a';
+} from '../ui/tacticalDirector.js?v=226b';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=226b';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=226a';
+} from '../ui/battleBriefingGuide.js?v=226b';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=226a';
+} from './damageModel.js?v=226b';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=226a';
+} from '../core/config.js?v=226b';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=226a';
-import { UnitManager } from '../core/units.js?v=226a';
-import { hasLos, getReachableTiles } from '../core/map.js?v=226a';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=226a';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=226a';
-import { drawUnitThumbnail } from './renderer.js?v=226a';
+} from '../core/state.js?v=226b';
+import { UnitManager } from '../core/units.js?v=226b';
+import { hasLos, getReachableTiles } from '../core/map.js?v=226b';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=226b';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=226b';
+import { drawUnitThumbnail } from './renderer.js?v=226b';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=226a';
+} from './glossary.js?v=226b';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=226a';
+} from './metaProgression.js?v=226b';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -4076,7 +4076,7 @@ export class UIManager {
   }
 
   /**
-   * Stage 2.25 (?v=226a): Compact Animated CAD Tactical Minimap (Canvas 2D + Offscreen static cache).
+   * Stage 2.25 (?v=225a): Compact Animated CAD Tactical Minimap (Canvas 2D + Offscreen static cache).
    * Isotropic 1:1 projection, soft smoky-steel scan gradient (0 neon), honest allied squads + HQ,
    * double breathing capture ring on active squad, live camera frustum cone (Overview & SquadCam),
    * and fog-of-war-strict spotted enemy bearing rings.
@@ -6166,8 +6166,14 @@ export class UIManager {
           btn.setAttribute('aria-label', tip);
           const lblEl = this._el(`${hd.elId}-lbl`);
           const subEl = this._el(`${hd.elId}-sub`);
-          const cntEl = this._el(`${hd.elId}-cnt`);
-          if (lblEl) lblEl.textContent = t(lang, hd.lblKey);
+          if (lblEl) {
+            const lblTxt = t(lang, hd.lblKey);
+            lblEl.textContent = lblTxt;
+            lblEl.classList.toggle('is-six-lbl', lblTxt.length === 6);
+            lblEl.classList.toggle('is-med-lbl', lblTxt.length === 7);
+            lblEl.classList.toggle('is-long-lbl', lblTxt.length === 8);
+            lblEl.classList.toggle('is-xlong-lbl', lblTxt.length >= 9);
+          }
           if (subEl) {
             const baseSub = t(lang, hd.subKey);
             if (hd.id === 'hq_satellite') {
@@ -6182,17 +6188,6 @@ export class UIManager {
               subEl.textContent = cd > 0
                 ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
                 : ((isUnlimited || ch > 0) ? `${baseSub} · ${readyLbl}` : emptyLbl);
-            }
-          }
-          if (cntEl) {
-            const cdUnit = lang === 'ru' ? 'х' : 't';
-            if (hd.id === 'hq_satellite') {
-              const maxSatCh = Math.max(ch, st.maxCharges || HQ_SUPPORT?.hq_satellite?.initialCharges || 4);
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : `${ch}/${maxSatCh}`;
-            } else if (isUnlimited) {
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : '∞';
-            } else {
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : String(ch);
             }
           }
         }
@@ -6264,7 +6259,12 @@ export class UIManager {
           sel && ['fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'].includes(sel.typeId)
         );
         defBtn.classList.toggle('hidden', isHideDefendSel);
-        defLbl.textContent = t(lang, 'hud6a.defend');
+        const defLblTxt = t(lang, 'hud6a.defend');
+        defLbl.textContent = defLblTxt;
+        defLbl.classList.toggle('is-six-lbl', defLblTxt.length === 6);
+        defLbl.classList.toggle('is-med-lbl', defLblTxt.length === 7);
+        defLbl.classList.toggle('is-long-lbl', defLblTxt.length === 8);
+        defLbl.classList.toggle('is-xlong-lbl', defLblTxt.length >= 9);
         defBtn.disabled = isHideDefendSel || !canDefendNow;
         defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || !canDefendNow));
         defBtn.setAttribute('aria-disabled', (isHideDefendSel || !canDefendNow) ? 'true' : 'false');
@@ -6452,7 +6452,7 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
-      // Stage 2.26 (?v=226a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
+      // Stage 2.26 (?v=226b): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
       if (!this._hud6aActionIconsUpgraded) {
         this._hud6aActionIconsUpgraded = true;
         const iconMap = [
@@ -6556,7 +6556,7 @@ export class UIManager {
         const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
         const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
-        // Stage 2.26 (?v=226a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
+        // Stage 2.26 (?v=226b): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
         // truly unavailable slots (0 ammo, insufficient AP, 0 battery, jammed, enemy turn, AutoBattle) show matte neutral grey (.is-disabled)!
         const showGoldActive = Boolean(!isCardDisabled && (isAct || isExplicitManualAim));
         const ammoVal = wd.ammoText ?? ammoStr;
@@ -6583,22 +6583,14 @@ export class UIManager {
           ? `${t(lang, wd.tip)} — ${t(lang, 'target.blocked_battery')}`
           : t(lang, wd.tip);
         card.setAttribute('title', tipText);
-        const tgtEl = this._el(`hud6a-w-${wd.id}-tgt`);
-        if (tgtEl) {
-          tgtEl.classList.toggle('hidden', !isReadyTarget);
-          tgtEl.classList.remove('is-no-battery');
-          // Stage 2.15a-fix Node 3: Compact target counter "⌖1" (zero wide orange "ЦЕЛЬ: 1" pill overlapping hotkeys/ammo!)
-          tgtEl.textContent = isReadyTarget ? `⌖${tgtCount}` : '';
-        }
         const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
-        const apEl = this._el(`hud6a-w-${wd.id}-ap`);
-        const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
-        const isNoBatCounter = Boolean(wChk.reason === 'no_battery');
-        if (lblEl) lblEl.textContent = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
-        if (apEl) apEl.textContent = isEwPassiveCard ? 'R4' : `${wChk.cost} ${apShort}`;
-        if (ammoEl) {
-          ammoEl.textContent = isEwPassiveCard ? 'R4' : (isNoBatCounter ? '⚡0' : ammoVal);
-          ammoEl.classList.toggle('is-no-battery', isNoBatCounter);
+        if (lblEl) {
+          const wLblTxt = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
+          lblEl.textContent = wLblTxt;
+          lblEl.classList.toggle('is-six-lbl', wLblTxt.length === 6);
+          lblEl.classList.toggle('is-med-lbl', wLblTxt.length === 7);
+          lblEl.classList.toggle('is-long-lbl', wLblTxt.length === 8);
+          lblEl.classList.toggle('is-xlong-lbl', wLblTxt.length >= 9);
         }
       }
       // Bind one-time hover preview listeners on weapon slot buttons (mg / grenade / rpg)
@@ -11455,7 +11447,7 @@ export class UIManager {
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-br'));
 
-    // Stage 2.25 (?v=226a): Block camera pan when interacting with minimap header (Sound/Menu)
+    // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header (Sound/Menu)
     const mmHdr = this._el('hud6a-mm-hdr');
     if (mmHdr) {
       mmHdr.addEventListener('pointerdown', (e) => { e.stopPropagation(); });

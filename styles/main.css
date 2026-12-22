@@ -19018,7 +19018,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.25 (?v=226a): Compact Top-Right Animated Tactical Minimap Module (top:10px, right:10px) ═══ */
+/* ═══ Stage 2.25 (?v=225a): Compact Top-Right Animated Tactical Minimap Module (top:10px, right:10px) ═══ */
 @keyframes hud6aMmDotBreath {
   0%, 100% { opacity: 0.45; }
   50% { opacity: 0.90; }
@@ -19156,7 +19156,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.26 (?v=226a): Seamless CAD Grid, Munition/Support Blueprints & Unified Overview/SquadCam Button States ═══ */
+/* ═══ Stage 2.26-fix (?v=226b): Clean Top-Centered Labels (Roster Baseline), Zero Corner Badges & Centered CAD Blueprints ═══ */
 #hud-6a .hud6a-sq-action,
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled),
@@ -19167,9 +19167,12 @@ button, select {
 #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-ready:not(.is-active):not(.is-disabled):not(:disabled),
 #hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action.is-sat-ready:not(.is-active):not(.is-disabled):not(:disabled),
 #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-sup-ready:not(.is-active):not(.is-disabled):not(:disabled) {
-  padding: 15px 1px 4px !important;
-  gap: 2px !important;
-  justify-content: space-between !important;
+  display: inline-flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  justify-content: flex-start !important;
+  padding: 3px 1px 5px !important;
+  gap: 0 !important;
   background-color: rgba(12, 16, 21, 0.90) !important;
   background-image:
     linear-gradient(to right, rgba(136, 146, 156, 0.11) 1px, transparent 1px),
@@ -19186,20 +19189,21 @@ button, select {
   cursor: pointer;
 }
 
-#hud-6a .hud6a-sq-action .hud6a-tile-svg,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-svg,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled) .hud6a-tile-svg,
-#hud-6a #hud6a-tact-defend.hud6a-sq-action .hud6a-tile-svg,
-#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-svg {
-  width: 34px !important;
-  height: 32px !important;
-  margin: 0 !important;
-  background: transparent !important;
-  border: none !important;
-  color: #CFD6DE !important;
-  opacity: 0.88 !important;
-  filter: none !important;
-  flex-shrink: 0;
+/* Strictly preserve .hidden on non-applicable weapon/defend slots (Tank, APC, Mortar, UAV, EW) */
+#hud-6a .hud6a-sq-action.hidden,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.hidden,
+#hud-6a #hud6a-tact-defend.hud6a-sq-action.hidden,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.hidden {
+  display: none !important;
+}
+
+/* Strictly suppress any legacy corner hotkey/counter badges inside action tiles */
+#hud-6a .hud6a-sq-action .hud6a-tile-key,
+#hud-6a #hud6a-orders-group .hud6a-sq-action .hud6a-tile-key,
+#hud-6a .hud6a-sq-action .hud6a-tile-cnt,
+#hud-6a .hud6a-sq-action .hud6a-wtgt,
+#hud-6a .hud6a-sq-action .hud6a-wap {
+  display: none !important;
 }
 
 #hud-6a .hud6a-sq-action .hud6a-tile-lbl,
@@ -19207,49 +19211,69 @@ button, select {
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled) .hud6a-tile-lbl,
 #hud-6a #hud6a-tact-defend.hud6a-sq-action .hud6a-tile-lbl,
 #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-lbl {
-  color: #B4BCC4 !important;
+  display: block !important;
+  width: 100% !important;
+  min-height: 10px !important;
+  margin: 0 !important;
+  padding: 0 2px !important;
+  box-sizing: border-box !important;
+  text-align: center !important;
+  text-transform: uppercase !important;
+  white-space: nowrap !important;
+  color: #CFD6DE !important;
   opacity: 1 !important;
-  font-size: 7.5px;
-  font-weight: 600 !important;
+  font-weight: 800 !important;
+  line-height: 1.15 !important;
+  flex-shrink: 0 !important;
+  max-width: 100% !important;
+  overflow: hidden !important;
+  text-overflow: clip !important;
+}
+#hud-6a .hud6a-sq-action .hud6a-tile-lbl {
+  font-size: 8.4px !important;
   letter-spacing: 0.01em !important;
-  line-height: 1.1;
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: clip;
 }
+#hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-med-lbl {
+  font-size: 7.4px !important;
+  letter-spacing: 0 !important;
+}
+#hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-long-lbl {
+  font-size: 6.8px !important;
+  letter-spacing: -0.015em !important;
+}
+#hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-xlong-lbl,
 #hud-6a #hud6a-w-mg[data-weapon-profile="autocannon"] .hud6a-tile-lbl {
-  font-size: 6.0px !important;
-  letter-spacing: -0.02em !important;
+  font-size: 5.9px !important;
+  letter-spacing: -0.025em !important;
 }
 
-#hud-6a #hud6a-orders-group .hud6a-tile-key,
-#hud-6a .hud6a-sq-action .hud6a-tile-key {
-  min-width: 12px !important;
-  height: 12px !important;
-  padding: 0 2.5px !important;
-  top: 2px !important;
-  left: 2px !important;
-  font-size: 7.8px !important;
-  line-height: 1 !important;
-  color: #BAC2CA !important;
-  background: rgba(14, 17, 21, 0.90) !important;
-  border: 1px solid rgba(134, 148, 162, 0.32) !important;
-  opacity: 1 !important;
+#hud-6a .hud6a-sq-action .hud6a-tile-art {
+  flex: 1 1 auto !important;
+  min-height: 0 !important;
+  width: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  padding: 3px 2px 0 !important;
+  box-sizing: border-box !important;
+  overflow: hidden !important;
 }
 
-#hud-6a .hud6a-sq-action .hud6a-tile-cnt,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-cnt,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled) .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action .hud6a-tile-cnt {
-  top: 2.5px !important;
-  right: 3px !important;
-  font-size: 8px !important;
-  line-height: 1 !important;
-  color: #C8D0D8 !important;
-  opacity: 1 !important;
+#hud-6a .hud6a-sq-action .hud6a-tile-svg,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-svg,
+#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled) .hud6a-tile-svg,
+#hud-6a #hud6a-tact-defend.hud6a-sq-action .hud6a-tile-svg,
+#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-svg {
+  width: 38px !important;
+  height: 38px !important;
+  margin: 0 !important;
   background: transparent !important;
   border: none !important;
+  color: #CFD6DE !important;
+  opacity: 0.88 !important;
+  filter: none !important;
+  display: block !important;
+  flex-shrink: 0 !important;
 }
 
 /* Hover on available unselected buttons (Overview & SquadCam) */
@@ -19305,17 +19329,8 @@ button, select {
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-lbl,
 #hud-6a #hud6a-tact-defend.hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-lbl,
 #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-lbl {
-  color: #EEF3F8 !important;
+  color: #F5B942 !important;
   opacity: 1 !important;
-}
-#hud-6a #hud6a-orders-group .hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-key,
-#hud-6a .hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-key {
-  color: #0E1115 !important;
-  background: rgba(218, 165, 75, 0.88) !important;
-  border-color: rgba(232, 182, 92, 0.92) !important;
-}
-#hud-6a .hud6a-sq-action.is-active:not(:disabled):not(.is-disabled) .hud6a-tile-cnt {
-  color: #EEF3F8 !important;
 }
 
 /* Neutralize legacy neon-cyan EW passive tile override (0 neon / 0 blue) */
@@ -19392,37 +19407,6 @@ button, select {
   opacity: 1 !important;
 }
 
-#hud-6a #hud6a-orders-group .hud6a-sq-action.is-disabled .hud6a-tile-key,
-#hud-6a #hud6a-orders-group .hud6a-sq-action:disabled .hud6a-tile-key,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-ap .hud6a-tile-key,
-#hud-6a .hud6a-sq-action.is-disabled .hud6a-tile-key,
-#hud-6a .hud6a-sq-action:disabled .hud6a-tile-key {
-  color: #565B62 !important;
-  background: rgba(14, 16, 19, 0.92) !important;
-  border: 1px solid rgba(92, 98, 106, 0.22) !important;
-  opacity: 1 !important;
-}
-
-#hud-6a .hud6a-sq-action.is-disabled .hud6a-tile-cnt,
-#hud-6a .hud6a-sq-action:disabled .hud6a-tile-cnt,
-#hud-6a .hud6a-sq-action.is-cd .hud6a-tile-cnt,
-#hud-6a .hud6a-sq-action.is-empty .hud6a-tile-cnt,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-disabled .hud6a-tile-cnt,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action:disabled .hud6a-tile-cnt,
-#hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-ap .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-disabled .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action:disabled .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action.is-disabled .hud6a-tile-cnt,
-#hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action.is-cd .hud6a-tile-cnt {
-  color: #565B62 !important;
-  opacity: 1 !important;
-}
-
-#hud-6a .hud6a-sq-action.is-disabled .hud6a-wtgt,
-#hud-6a .hud6a-sq-action:disabled .hud6a-wtgt {
-  display: none !important;
-}
-
 @media (max-width: 1440px) {
   #hud-6a .hud6a-sq-action,
   #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
@@ -19434,45 +19418,43 @@ button, select {
   #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-ready:not(.is-active):not(.is-disabled):not(:disabled),
   #hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action.is-sat-ready:not(.is-active):not(.is-disabled):not(:disabled),
   #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action.is-sup-ready:not(.is-active):not(.is-disabled):not(:disabled) {
-    padding: 11px 0px 3px !important;
-    gap: 1px !important;
+    padding: 2px 1px 4px !important;
+    gap: 0 !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-lbl {
+    min-height: 8px !important;
+    padding: 0 1px !important;
+    font-size: 6.4px !important;
+    letter-spacing: 0 !important;
+    line-height: 1.1 !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-six-lbl {
+    font-size: 5.3px !important;
+    letter-spacing: -0.02em !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-med-lbl {
+    font-size: 4.8px !important;
+    letter-spacing: -0.03em !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-long-lbl {
+    font-size: 4.4px !important;
+    letter-spacing: -0.035em !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-lbl.is-xlong-lbl,
+  #hud-6a #hud6a-w-mg[data-weapon-profile="autocannon"] .hud6a-tile-lbl {
+    font-size: 4.0px !important;
+    letter-spacing: -0.04em !important;
+  }
+  #hud-6a .hud6a-sq-action .hud6a-tile-art {
+    padding: 2px 1px 0 !important;
   }
   #hud-6a .hud6a-sq-action .hud6a-tile-svg,
   #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-svg,
   #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled) .hud6a-tile-svg,
   #hud-6a #hud6a-tact-defend.hud6a-sq-action .hud6a-tile-svg,
   #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-svg {
-    width: 23px !important;
-    height: 22px !important;
+    width: 26px !important;
+    height: 26px !important;
     margin: 0 !important;
-  }
-  #hud-6a #hud6a-orders-group .hud6a-tile-key,
-  #hud-6a .hud6a-sq-action .hud6a-tile-key {
-    min-width: 10px !important;
-    height: 10px !important;
-    padding: 0 1.5px !important;
-    top: 1.5px !important;
-    left: 1.5px !important;
-    font-size: 6.6px !important;
-  }
-  #hud-6a .hud6a-sq-action .hud6a-tile-cnt,
-  #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-cnt,
-  #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-cnt,
-  #hud-6a #hud6a-hq .hud6a-hq-btn-sat.hud6a-sq-action .hud6a-tile-cnt {
-    top: 1.5px !important;
-    right: 2px !important;
-    font-size: 6.6px !important;
-  }
-  #hud-6a .hud6a-sq-action .hud6a-tile-lbl,
-  #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action .hud6a-tile-lbl,
-  #hud-6a #hud6a-tact-defend.hud6a-sq-action .hud6a-tile-lbl,
-  #hud-6a #hud6a-hq .hud6a-hq-btn.hud6a-sq-action .hud6a-tile-lbl {
-    font-size: 5.5px !important;
-    letter-spacing: -0.01em !important;
-    line-height: 1.1;
-  }
-  #hud-6a #hud6a-w-mg[data-weapon-profile="autocannon"] .hud6a-tile-lbl {
-    font-size: 4.35px !important;
-    letter-spacing: -0.03em !important;
   }
 }
