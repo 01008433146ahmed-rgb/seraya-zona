@@ -1217,6 +1217,10 @@ export class UIManager {
     if (cmpModal && !cmpModal.classList.contains('hidden')) {
       this.renderCampaignModal(lang);
     }
+    const pstModal = this._el('prestart-modal');
+    if (pstModal && !pstModal.classList.contains('hidden')) {
+      this.renderPrestartModal(lang);
+    }
     const cmpNavLbl = this._el('menu-campaign-nav-label');
     if (cmpNavLbl) cmpNavLbl.textContent = t(lang, 'campaign.menu_btn');
   }
@@ -1289,7 +1293,7 @@ export class UIManager {
         this.handlers.onAudioUnlock?.();
         this.handlers.onUiClick?.();
         this.closeCampaignModal();
-        this.handlers.onQuickStartCampaign?.(scId);
+        this.openPrestartModal(scId, 'campaign');
       });
     });
   }
@@ -1301,6 +1305,147 @@ export class UIManager {
 
   closeCampaignModal() {
     this._el('campaign-modal')?.classList.add('hidden');
+  }
+
+  _loadPrestartPrefs() {
+    const def = { difficulty: 'medium', layout: 'dynamic', camera: 'overview', cutaway: 'off' };
+    try {
+      const raw = localStorage.getItem('gz_prestart_bakhmut_v1');
+      if (!raw) return def;
+      const p = JSON.parse(raw);
+      return {
+        difficulty: ['easy', 'medium', 'hard'].includes(p?.difficulty) ? p.difficulty : def.difficulty,
+        layout: ['dynamic', 'fixed'].includes(p?.layout) ? p.layout : def.layout,
+        camera: ['overview', 'squad'].includes(p?.camera) ? p.camera : def.camera,
+        cutaway: ['off', 'on'].includes(p?.cutaway) ? p.cutaway : def.cutaway
+      };
+    } catch (_e) {
+      return def;
+    }
+  }
+
+  _savePrestartPrefs(prefs) {
+    try {
+      localStorage.setItem('gz_prestart_bakhmut_v1', JSON.stringify(prefs));
+    } catch (_e) {}
+  }
+
+  renderPrestartModal(langOverride = null) {
+    const lang = langOverride || this.lang || DEFAULT_LANG;
+    if (!this._prestartPrefs) this._prestartPrefs = this._loadPrestartPrefs();
+    const prefs = this._prestartPrefs;
+
+    const setT = (id, key) => {
+      const el = this._el(id);
+      if (el) el.textContent = t(lang, key);
+    };
+    setT('pst-kicker', 'prestart.kicker');
+    setT('pst-title', 'prestart.title');
+    setT('pst-brief', 'prestart.brief');
+    setT('pst-diff-label', 'prestart.diff_label');
+    setT('pst-params-label', 'prestart.params_label');
+    setT('pst-back-btn', 'prestart.back_btn');
+    setT('pst-deploy-btn', 'prestart.deploy_btn');
+
+    const diffGrid = this._el('pst-diff-grid');
+    if (diffGrid) {
+      const diffs = ['easy', 'medium', 'hard'];
+      diffGrid.innerHTML = diffs.map((id) => {
+        const active = prefs.difficulty === id;
+        return `
+          <button type="button" class="pst-diff-card ${active ? 'is-selected' : ''}" data-pst-diff="${id}" role="radio" aria-checked="${active ? 'true' : 'false'}">
+            <div class="pst-diff-head">
+              <span class="pst-diff-title">${t(lang, `prestart.diff.${id}.title`)}</span>
+              <span class="pst-diff-dot" aria-hidden="true"></span>
+            </div>
+            <div class="pst-diff-desc">${t(lang, `prestart.diff.${id}.desc`)}</div>
+            <ul class="pst-diff-mods">
+              <li>${t(lang, `prestart.diff.${id}.m1`)}</li>
+              <li>${t(lang, `prestart.diff.${id}.m2`)}</li>
+              <li>${t(lang, `prestart.diff.${id}.m3`)}</li>
+            </ul>
+          </button>
+        `;
+      }).join('');
+      diffGrid.querySelectorAll('[data-pst-diff]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const next = btn.getAttribute('data-pst-diff');
+          if (!next) return;
+          this.handlers.onUiClick?.();
+          this._prestartPrefs.difficulty = next;
+          this._savePrestartPrefs(this._prestartPrefs);
+          this.renderPrestartModal(lang);
+        });
+      });
+    }
+
+    const paramsGrid = this._el('pst-params-grid');
+    if (paramsGrid) {
+      const rows = [
+        { key: 'layout', a: 'dynamic', b: 'fixed' },
+        { key: 'camera', a: 'overview', b: 'squad' },
+        { key: 'cutaway', a: 'off', b: 'on' }
+      ];
+      paramsGrid.innerHTML = rows.map((row) => {
+        const val = prefs[row.key];
+        return `
+          <div class="pst-param-row" data-pst-param="${row.key}">
+            <span class="pst-param-label">${t(lang, `prestart.param.${row.key}.label`)}</span>
+            <div class="pst-seg-group">
+              <button type="button" class="pst-seg-btn ${val === row.a ? 'is-active' : ''}" data-pst-key="${row.key}" data-pst-val="${row.a}" aria-pressed="${val === row.a ? 'true' : 'false'}">${t(lang, `prestart.param.${row.key}.${row.a}`)}</button>
+              <button type="button" class="pst-seg-btn ${val === row.b ? 'is-active' : ''}" data-pst-key="${row.key}" data-pst-val="${row.b}" aria-pressed="${val === row.b ? 'true' : 'false'}">${t(lang, `prestart.param.${row.key}.${row.b}`)}</button>
+            </div>
+          </div>
+        `;
+      }).join('');
+      paramsGrid.querySelectorAll('[data-pst-key]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const k = btn.getAttribute('data-pst-key');
+          const v = btn.getAttribute('data-pst-val');
+          if (!k || !v) return;
+          this.handlers.onUiClick?.();
+          this._prestartPrefs[k] = v;
+          this._savePrestartPrefs(this._prestartPrefs);
+          this.renderPrestartModal(lang);
+        });
+      });
+    }
+  }
+
+  openPrestartModal(scenarioId = 'bakhmut', origin = 'menu') {
+    this._prestartScenarioId = scenarioId || 'bakhmut';
+    this._prestartOrigin = origin || 'menu';
+    if (!this._prestartPrefs) this._prestartPrefs = this._loadPrestartPrefs();
+    this.renderPrestartModal(this.lang);
+    this._el('prestart-modal')?.classList.remove('hidden');
+  }
+
+  closePrestartModal(returnToOrigin = true) {
+    this._el('prestart-modal')?.classList.add('hidden');
+    if (returnToOrigin && this._prestartOrigin === 'campaign') {
+      this.openCampaignModal();
+    }
+  }
+
+  _launchFromPrestartModal() {
+    const prefs = this._prestartPrefs || this._loadPrestartPrefs();
+    const diff = prefs.difficulty || 'medium';
+    const opDiff = diff === 'hard' ? 'parity' : 'advantage';
+    const combatDiff = diff === 'hard' ? 'hardcore' : 'standard';
+    const rngSeed = prefs.layout === 'fixed'
+      ? 20261121
+      : (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 1337);
+    const scId = this._prestartScenarioId || 'bakhmut';
+    this.closePrestartModal(false);
+    this.handlers.onQuickStartCampaign?.(scId, {
+      difficulty: diff,
+      operationDifficulty: opDiff,
+      combatDifficulty: combatDiff,
+      rngSeed,
+      initialCameraMode: prefs.camera || 'overview',
+      initialCutaway: prefs.cutaway === 'on',
+      layoutMode: prefs.layout || 'dynamic'
+    });
   }
 
   renderAchievementsModal(langOverride = null) {
@@ -11089,7 +11234,7 @@ export class UIManager {
       this._el('autobattle-drawer')?.classList.add('hidden');
       this._el('training-drawer')?.classList.add('hidden');
       this._el('missions-drawer')?.classList.add('hidden');
-      this.handlers.onQuickStartCampaign?.('bakhmut');
+      this.openPrestartModal('bakhmut', 'menu');
     });
     this._el('menu-dev-autobattle')?.addEventListener('click', () => {
       this.handlers.onAudioUnlock?.();
@@ -11441,8 +11586,29 @@ export class UIManager {
         this.closeCampaignModal();
       }
     });
+    this._el('pst-back-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.closePrestartModal(true);
+    });
+    this._el('pst-deploy-btn')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this._launchFromPrestartModal();
+    });
+    this._el('prestart-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('prestart-modal')) {
+        this.closePrestartModal(true);
+      }
+    });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const pstModal = this._el('prestart-modal');
+        if (pstModal && !pstModal.classList.contains('hidden')) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.closePrestartModal(true);
+          return;
+        }
         const cmpModal = this._el('campaign-modal');
         if (cmpModal && !cmpModal.classList.contains('hidden')) {
           e.preventDefault();

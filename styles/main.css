@@ -19828,3 +19828,248 @@ button, select {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+/* ═══ Stage 2.42 (?v=242a): Pre-Deployment Difficulty & Parameters Modal (Restrained Staff Palette) ═══ */
+#prestart-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 1260;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 18px 22px;
+  background: rgba(6, 9, 13, 0.78);
+  backdrop-filter: blur(4px);
+}
+#prestart-modal.hidden {
+  display: none;
+}
+.pst-shell {
+  width: min(980px, 100%);
+  max-height: calc(100vh - 36px);
+  display: flex;
+  flex-direction: column;
+  background: rgba(14, 19, 26, 0.95);
+  border: 1px solid rgba(92, 112, 134, 0.38);
+  border-radius: 3px;
+  box-shadow: 0 24px 56px rgba(0, 0, 0, 0.76);
+  overflow: hidden;
+}
+.pst-header {
+  padding: 16px 24px 14px;
+  border-bottom: 1px solid rgba(92, 112, 134, 0.30);
+  background: rgba(10, 14, 20, 0.72);
+  flex-shrink: 0;
+}
+.pst-kicker {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: #D99B38;
+  margin-bottom: 4px;
+}
+.pst-title {
+  margin: 0;
+  font-size: 21px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: #E8EEF4;
+  line-height: 1.15;
+}
+.pst-brief {
+  margin: 5px 0 0;
+  font-size: 12px;
+  color: rgba(168, 184, 200, 0.80);
+  line-height: 1.35;
+}
+.pst-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 16px 24px 18px;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.pst-section {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.pst-sec-label {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+  color: rgba(154, 174, 194, 0.78);
+}
+.pst-diff-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.pst-diff-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  text-align: left;
+  gap: 7px;
+  padding: 13px 14px;
+  background: rgba(18, 24, 33, 0.92);
+  border: 1px solid rgba(92, 112, 134, 0.36);
+  border-radius: 2px;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+.pst-diff-card:hover {
+  background: rgba(24, 31, 42, 0.96);
+  border-color: rgba(138, 162, 186, 0.62);
+}
+.pst-diff-card.is-selected {
+  background: rgba(217, 155, 56, 0.12);
+  border-color: #D99B38;
+  box-shadow: inset 0 2px 0 #D99B38;
+}
+.pst-diff-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.pst-diff-title {
+  font-size: 12.5px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #E4EBF2;
+}
+.pst-diff-card.is-selected .pst-diff-title {
+  color: #F0BE66;
+}
+.pst-diff-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(130, 150, 172, 0.58);
+  background: transparent;
+  flex-shrink: 0;
+}
+.pst-diff-card.is-selected .pst-diff-dot {
+  border-color: #D99B38;
+  background: #D99B38;
+}
+.pst-diff-desc {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: rgba(168, 184, 200, 0.78);
+}
+.pst-diff-mods {
+  margin: 4px 0 0;
+  padding: 8px 0 0 14px;
+  border-top: 1px solid rgba(92, 112, 134, 0.24);
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(206, 218, 230, 0.86);
+}
+.pst-diff-card.is-selected .pst-diff-mods {
+  border-top-color: rgba(217, 155, 56, 0.30);
+}
+.pst-params-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.pst-param-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 12px;
+  background: rgba(16, 22, 30, 0.88);
+  border: 1px solid rgba(92, 112, 134, 0.30);
+  border-radius: 2px;
+  min-width: 0;
+}
+.pst-param-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: rgba(188, 202, 216, 0.86);
+}
+.pst-seg-group {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.pst-seg-btn {
+  padding: 6px 8px;
+  background: rgba(20, 27, 36, 0.90);
+  border: 1px solid rgba(92, 112, 134, 0.34);
+  border-radius: 2px;
+  color: rgba(164, 180, 196, 0.78);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.pst-seg-btn:hover {
+  border-color: rgba(138, 162, 186, 0.62);
+  color: #E2EAF2;
+}
+.pst-seg-btn.is-active {
+  background: rgba(217, 155, 56, 0.14);
+  border-color: rgba(217, 155, 56, 0.76);
+  color: #EBC06E;
+}
+.pst-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 24px;
+  border-top: 1px solid rgba(92, 112, 134, 0.30);
+  background: rgba(10, 14, 20, 0.76);
+  flex-shrink: 0;
+}
+.pst-btn-back {
+  padding: 9px 22px;
+  background: rgba(20, 27, 36, 0.92);
+  border: 1px solid rgba(92, 112, 134, 0.48);
+  border-radius: 2px;
+  color: #D4DEE8;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.pst-btn-back:hover {
+  background: rgba(30, 40, 52, 0.96);
+  border-color: rgba(146, 170, 194, 0.74);
+  color: #FFFFFF;
+}
+.pst-btn-deploy {
+  padding: 10px 34px;
+  background: #D99B38;
+  border: 1px solid #E5AE52;
+  border-radius: 2px;
+  color: #10141A;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+.pst-btn-deploy:hover {
+  background: #E5AA49;
+}
+@media (max-height: 760px) {
+  .pst-header { padding: 12px 20px 10px; }
+  .pst-body { padding: 12px 20px 14px; gap: 12px; }
+  .pst-diff-card { padding: 10px 12px; gap: 5px; }
+  .pst-footer { padding: 10px 20px; }
+}
