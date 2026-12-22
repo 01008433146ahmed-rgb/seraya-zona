@@ -301,6 +301,71 @@ void main() {
       float mudMask = smoothstep(0.36, 0.04, vLocalPos.y) * (0.42 + mudNoise * 0.46) * (1.0 - step(0.85, uEmissive));
       albedo = mix(albedo, vec3(0.16, 0.14, 0.11), clamp(mudMask * mix(0.70, 0.44, isMatteGear), 0.0, 0.70));
       rough = mix(rough, 0.95, clamp(mudMask * 0.65, 0.0, 0.65));
+    } else if (uMatHint < -0.5) {
+      // Stage 2.37 (?v=237a): Besieged Russian Frontline 3D Roads, Craters, Patches, Tank Tracks & Broken Curbs
+      // World-space locked coordinates (vWorldPos.xz) + analytical grazing-angle & distance bandwidth filtering
+      // (sharp wet asphalt aggregate, tar seams & crater gravel at 1..6m in SquadCam; calm zero-moire macro tones at 12..35m!)
+      float ndv = abs(dot(N, V));
+      float grazeClean = smoothstep(0.115, 0.32, ndv);
+      float nearMicro = (1.0 - smoothstep(4.0, 14.5, camDist)) * grazeClean;
+      float midDetail = (1.0 - smoothstep(11.0, 29.0, camDist)) * smoothstep(0.082, 0.235, ndv);
+
+      float wGravel = smoothstep(0.54, 0.70, vMat.y);
+      float wConcrete = smoothstep(0.22, 0.36, vMat.y) * (1.0 - wGravel);
+      float wAsphRoad = clamp(1.0 - wGravel - wConcrete, 0.0, 1.0);
+
+      vec3 cFine; vec3 nFine; float rFine;
+      vec3 cMacro; vec3 nMacro; float rMacro;
+      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.48, cFine, nFine, rFine);
+      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos + vec3(5.73, 0.0, 9.41), N, 0.16, cMacro, nMacro, rMacro);
+      vec3 concTex = mix(cMacro, cFine, 0.46 + 0.34 * midDetail);
+      vec3 concN = normalize(mix(nMacro, nFine, 0.45 + 0.35 * midDetail));
+      float concR = mix(rMacro, rFine, 0.50);
+
+      vec3 roadBlendTex = concTex * (wAsphRoad + wConcrete);
+      vec3 roadBlendN = concN * (wAsphRoad + wConcrete);
+      float roadBlendR = concR * (wAsphRoad + wConcrete);
+
+      if (wGravel > 0.005) {
+        vec3 sFine; vec3 snFine; float srFine;
+        vec3 sMacro; vec3 snMacro; float srMacro;
+        sampleTriplanarPBR(uTex2, uNorm2, vWorldPos, N, 0.44, sFine, snFine, srFine);
+        sampleTriplanarPBR(uTex2, uNorm2, vWorldPos + vec3(7.31, 0.0, 11.67), N, 0.14, sMacro, snMacro, srMacro);
+        vec3 gravTex = mix(sMacro, sFine, 0.48 + 0.36 * midDetail);
+        vec3 gravN = normalize(mix(snMacro, snFine, 0.48 + 0.36 * midDetail));
+        roadBlendTex += gravTex * wGravel;
+        roadBlendN += gravN * wGravel;
+        roadBlendR += mix(srMacro, srFine, 0.52) * wGravel;
+      }
+
+      texC = roadBlendTex;
+      bumpN = normalize(roadBlendN);
+      texR = roadBlendR;
+
+      // Preserve vertex-baked multi-tone Russian repair patches, dark tar seams, muddy ruts, crater scorch & broken curbs
+      float texModStrength = mix(0.22, 0.56, midDetail);
+      albedo *= mix(vec3(1.0), texC * 1.12, texModStrength);
+
+      // Close-up (1..6m SquadCam) world-space crushed aggregate, alligator cracks, tar edges & gravel stones (0 moire at 12..35m!)
+      if (nearMicro > 0.005) {
+        float agg1 = sin(vWorldPos.x * 27.3 + vWorldPos.z * 21.7) * cos(vWorldPos.z * 33.1 - vWorldPos.x * 18.9);
+        float agg2 = sin(vWorldPos.x * 47.0 - vWorldPos.z * 41.0) * 0.5;
+        float agg = (agg1 * 0.68 + agg2 * 0.32);
+        float crkWaveA = abs(sin(vWorldPos.x * 2.65 + sin(vWorldPos.z * 3.85) * 0.62) * cos(vWorldPos.z * 2.35 - cos(vWorldPos.x * 3.45) * 0.54));
+        float crkWaveB = abs(sin(vWorldPos.x * 5.40 - cos(vWorldPos.z * 4.90) * 0.48) + cos(vWorldPos.z * 5.80 + sin(vWorldPos.x * 4.60) * 0.44)) * 0.5;
+        float crackMask = (1.0 - smoothstep(0.0, 0.036, crkWaveA)) * 0.75 + (1.0 - smoothstep(0.0, 0.024, crkWaveB)) * 0.35;
+        crackMask *= (wAsphRoad * 0.95 + wConcrete * 0.65);
+        float pebbleRelief = sin(vWorldPos.x * 19.4 + cos(vWorldPos.z * 17.8) * 1.4) * cos(vWorldPos.z * 22.6 - vWorldPos.x * 15.2) * wGravel;
+        float detailDelta = (agg * (0.052 * wAsphRoad + 0.038 * wConcrete) + pebbleRelief * 0.085 - crackMask * 0.22) * nearMicro;
+        albedo *= clamp(1.0 + detailDelta, 0.70, 1.16);
+        rough = clamp(rough + (crackMask * 0.14 - agg * 0.04) * nearMicro, 0.10, 0.98);
+      }
+
+      float wetGloss = smoothstep(0.42, 0.86, vMat.x);
+      float baseRoadRough = mix(0.90, 0.16, clamp(vMat.x, 0.0, 0.96));
+      rough = mix(mix(baseRoadRough, texR, 0.34 * midDetail), 0.86, (1.0 - midDetail) * (1.0 - wetGloss * 0.72));
+      float bumpWeight = (0.24 + 0.38 * nearMicro + 0.16 * wGravel) * midDetail * (1.0 - wetGloss * 0.55);
+      N = normalize(mix(N, bumpN, clamp(bumpWeight, 0.0, 0.72)));
     } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
       // Vertical walls, concrete curbs, bridge piers, FBS blocks -> high-contrast tactile relief in near 2-3 tiles, smooth anti-shimmer at distance!
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.56, texC, bumpN, texR);
@@ -399,7 +464,7 @@ void main() {
   float ndlWrapped = clamp((rawNdl + wrapK) / (1.0 + wrapK), 0.0, 1.0);
   float ndl = ndlWrapped * (0.36 + 0.64 * ndlWrapped);
   float shadow = calcShadow(vLightPos, max(rawNdl, 0.0));
-  float clouds = calcCloudShadow(vWorldPos.xz, uTime);
+  float clouds = calcCloudShadow(vWorldPos.xz, uMatHint < -0.5 ? 0.0 : uTime);
   float sunVis = shadow * clouds;
 
   // Cold overcast frontline skylight + gentle bounced earth fill + soft grazing edge lift
@@ -429,7 +494,9 @@ void main() {
 
   // Reflective dark rainwater puddles (explicit vMat.x > 0.86 OR wet asphalt spots where rough < 0.26)
   // Muted mirror sheen catching twilight sky + all 4 live streetlights/flashlight (uDynPos0..3, 0 extra samplers!)
-  float texWetPuddle = smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint));
+  float texWetPuddle = (uMatHint < -0.5)
+    ? (smoothstep(0.66, 0.88, vMat.x) * step(0.82, N.y))
+    : (smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint)));
   float isPuddle = max(smoothstep(0.86, 0.95, vMat.x) * step(0.85, N.y), texWetPuddle * 0.82);
   vec3 reflDir = reflect(-V, N);
   vec3 puddleSky = mix(uSkyCol * 0.72, uLightCol * 0.68, pow(max(dot(reflDir, L), 0.0), 12.0));
@@ -523,7 +590,7 @@ void main() {
   float lowMist = smoothstep(1.95 + 0.45 * uCanyonShadow, -0.12, vWorldPos.y)
     * smoothstep(mix(6.4, 4.6, uCanyonShadow), mix(21.0, 14.5, uCanyonShadow), dist)
     * mix(0.035, 0.25 + 0.13 * uCanyonShadow, streetFogMode);
-  float mistSwirl = 0.80 + 0.20 * sin(vWorldPos.x * 0.44 + uTime * 0.24 + cos(vWorldPos.z * 0.38));
+  float mistSwirl = 0.80 + 0.20 * sin(vWorldPos.x * 0.44 + (uMatHint < -0.5 ? 0.0 : uTime) * 0.24 + cos(vWorldPos.z * 0.38));
   // Smooth outer-perimeter atmospheric dissolve beyond playable city blocks (eliminates hard rectangular map cutoff, 0 extra samplers!)
   float outEdge = 0.0;
   if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0 && uMatHint < 0.5) {
