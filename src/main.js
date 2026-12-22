@@ -995,13 +995,9 @@ export class GameLoop {
     else if (stepName === 'supply') this.uiState.turnStepTracker.supplyDone = true;
   }
 
-  openBattleBriefingGuide({ auto = false } = {}) {
-    // Strictly manual-only: NEVER auto-pop Tactical Tablet before or on Turn 1 start!
-    if (auto) return false;
-    if (!this.state || !this.inGame) return false;
-    this._battleGuideShownThisMatch = true;
-    this.ui.hideOpsBriefing?.();
-    return this.ui.showBattleGuide?.(this.state, { startPage: 0 }) || false;
+  openBattleBriefingGuide() {
+    // Stage 2.47 (?v=247a): Legacy tutorial / battle guide modal permanently disabled.
+    return false;
   }
 
   handleTurnSequenceStepClick(step) {
@@ -15097,9 +15093,7 @@ export class GameLoop {
           }
         }
       }
-      e.preventDefault();
-      soundEngine.playUiClick();
-      this.ui.showCheatSheet();
+      // Stage 2.47 (?v=247a): Legacy KeyH tutorial/cheatsheet popup disabled; KeyH remains combat bandage/stabilize only.
       return;
     }
     if (!this.inGame || !this.state) return;

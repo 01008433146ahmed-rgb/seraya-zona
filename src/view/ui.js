@@ -399,8 +399,9 @@ export class UIManager {
     });
   }
 
-  showBattleGuide(state, opts = {}) {
-    return this.battleGuide.open(state || this.lastState, opts);
+  showBattleGuide() {
+    // Stage 2.47 (?v=247a): Legacy tutorial/commander-guide overlay permanently disabled.
+    return false;
   }
 
   hideBattleGuide(silent = false) {
@@ -1850,8 +1851,8 @@ export class UIManager {
   }
 
   showTutorial() {
-    this.renderTutorialText();
-    this._el('tutorial-modal')?.classList.remove('hidden');
+    // Stage 2.47 (?v=247a): Legacy tutorial modal removed.
+    return false;
   }
 
   hideTutorial() {
@@ -1941,7 +1942,6 @@ export class UIManager {
         deployBtn.classList.remove('aaa-cta-outline');
       }
       for (const showId of [
-        'hero-start-tut1-btn',
         'menu-settings-btn',
         'menu-campaign-btn'
       ]) {
@@ -2116,61 +2116,18 @@ export class UIManager {
     }
   }
 
-  _startTutorialLesson(tut) {
-    if (!tut) return;
-    this.handlers.onStartScenario?.({
-      scenarioId: tut.id,
-      difficulty: tut.diff || 'easy',
-      weather: tut.defaultWeather || 'clear',
-      playerFaction: tut.playerFaction || 'blue',
-      lang: this.lang,
-      customArmy: null,
-      commander: null,
-      attachments: {}
-    });
+  _startTutorialLesson() {
+    // Stage 2.47 (?v=247a): Legacy tutorial lessons disabled.
+    return false;
   }
 
   _openScenarioWithNewbieGuard(scenarioId) {
-    const sc = resolveScenarioById(scenarioId);
-    const tut1Done = Boolean(this.progress?.completed?.['tut_1_fpv']);
-    const isRiskyForNewbie =
-      !tut1Done &&
-      sc &&
-      !sc.isTutorial &&
-      !sc.isPolygonDemo &&
-      (sc.id === 'free_battle' || sc.id === 'bakhmut' || sc.diff === 'hard');
-
-    if (isRiskyForNewbie) {
-      this.showNewbieGuard(scenarioId);
-      return;
-    }
+    // Stage 2.47 (?v=247a): Bypass legacy newbie tutorial guard directly into scenario briefing.
     this.showBriefing(scenarioId);
   }
 
   showNewbieGuard(scenarioId) {
-    const sc = resolveScenarioById(scenarioId);
-    if (!sc) return;
-    this._pendingGuardScenarioId = scenarioId;
-    const lang = this.lang;
-    const missionName = t(lang, sc.nameKey);
-    const isBakhmut = sc.id === 'bakhmut';
-    const titleEl = this._el('ng-title');
-    const bodyEl = this._el('ng-body');
-    const trainBtn = this._el('ng-train-btn');
-    const procBtn = this._el('ng-proceed-btn');
-    if (titleEl) titleEl.textContent = t(lang, 'guard_newbie.title');
-    if (bodyEl) {
-      bodyEl.textContent = isBakhmut
-        ? t(lang, 'guard_newbie.body_bakhmut')
-        : t(lang, 'guard_newbie.body', { mission: missionName });
-    }
-    if (trainBtn) trainBtn.textContent = t(lang, 'guard_newbie.btn_train');
-    if (procBtn) {
-      procBtn.textContent = isBakhmut
-        ? t(lang, 'guard_newbie.btn_proceed_bakhmut')
-        : t(lang, 'guard_newbie.btn_proceed', { mission: missionName });
-    }
-    this._el('newbie-guard-modal')?.classList.remove('hidden');
+    if (scenarioId) this.showBriefing(scenarioId);
   }
 
   hideNewbieGuard() {

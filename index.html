@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
-  <link rel="stylesheet" href="./styles/main.css?v=246a">
+  <link rel="stylesheet" href="./styles/main.css?v=247a">
 </head>
 <body>
   <div id="app">
@@ -20,8 +20,6 @@
         <span class="hidden" id="title-mode-tag"></span>
         <button class="hidden" id="title-career-btn" type="button" aria-hidden="true"></button>
         <button class="hidden" id="menu-mode-missions" type="button"></button>
-        <button class="hidden" id="title-cheatsheet-btn" type="button"></button>
-        <button class="hidden" id="title-beginner-btn" type="button"></button>
         <button class="hidden" id="title-mute-btn" type="button"></button>
         <span class="hidden" id="menu-rotation-badge">5/5</span>
       </div>
@@ -45,9 +43,6 @@
 
           <div class="aaa-nav-divider" aria-hidden="true"></div>
 
-          <button class="aaa-menu-item" id="hero-start-tut1-btn" type="button">
-            <span id="menu-training-label">ОБУЧЕНИЕ</span>
-          </button>
           <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button" aria-hidden="true">
             <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
           </button>
@@ -88,30 +83,11 @@
         </div>
       </div>
 
-      <!-- CLEAN SLIDE-OUT TRAINING DRAWER (Opened by clicking Обучение) -->
-      <div class="missions-drawer fp-training-drawer hidden" id="training-drawer">
-        <div class="missions-drawer-head">
-          <div>
-            <div class="td-title" id="train-drawer-title">ОБУЧЕНИЕ · ШКОЛА КОМАНДИРА</div>
-          </div>
-          <button class="btn btn-sm btn-title-quiet" id="training-drawer-close" type="button">×</button>
-        </div>
-        <div class="td-grid">
-          <button class="td-lesson-card" id="menu-tut-1" data-tut="tut_1" type="button"></button>
-          <button class="td-lesson-card" id="menu-tut-2" data-tut="tut_2" type="button"></button>
-          <button class="td-lesson-card" id="menu-tut-3" data-tut="tut_3" type="button"></button>
-        </div>
-        <div class="td-footer">
-          <button class="btn btn-sm btn-danger-outline hidden" id="hero-reset-tut-btn" type="button"></button>
-        </div>
-      </div>
-
       <!-- EXPANDABLE ALL-OPERATIONS SELECTOR OVERLAY -->
       <div class="missions-drawer fp-missions-overlay hidden" id="missions-drawer">
         <div class="missions-drawer-head">
           <div class="title-tabs" id="title-tabs">
             <button class="title-tab-btn active" id="tab-campaign-btn" type="button"></button>
-            <button class="title-tab-btn" id="tab-tutorial-btn" type="button"></button>
           </div>
           <div class="cdiff-inline-wrap" id="missions-cdiff-wrap">
             <span class="cdiff-inline-lbl" id="missions-cdiff-lbl"></span>
@@ -1062,21 +1038,6 @@
       </div>
     </section>
 
-    <!-- ═══ TUTORIAL MODAL ═══ -->
-    <section id="tutorial-modal" class="modal-backdrop hidden">
-      <div class="terminal-panel" style="max-width: 540px;">
-        <div class="panel-header">
-          <h2 id="tut-title"></h2>
-        </div>
-        <p class="brief-desc" id="tut-intro"></p>
-        <div class="tut-list" id="tut-list"></div>
-        <div class="brief-block tips" id="tut-rule"></div>
-        <div class="modal-actions">
-          <button class="btn btn-primary" id="tut-start-btn" type="button"></button>
-        </div>
-      </div>
-    </section>
-
     <!-- ═══ BUDGET GUARD MODAL ═══ -->
     <section id="budget-warn-modal" class="modal-backdrop hidden">
       <div class="terminal-panel" style="max-width: 480px;">
@@ -1382,44 +1343,6 @@
       </div>
     </section>
 
-    <!-- ═══ NEWBIE SAFETY GUARD MODAL (Before Free Battle / Hard Missions without Lesson 1) ═══ -->
-    <section id="newbie-guard-modal" class="modal-backdrop hidden">
-      <div class="terminal-panel newbie-guard-box">
-        <div class="panel-header">
-          <h2 id="ng-title"></h2>
-        </div>
-        <p class="brief-desc ng-body" id="ng-body"></p>
-        <div class="modal-actions ng-actions">
-          <button class="btn menu-primary-cta ng-train-btn" id="ng-train-btn" type="button"></button>
-          <button class="btn btn-title-quiet ng-proceed-btn" id="ng-proceed-btn" type="button"></button>
-        </div>
-      </div>
-    </section>
-
-    <!-- ═══ COMMANDER TACTICAL BRIEFING TABLET (BLOCK 1) ═══ -->
-    <section id="battle-guide-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="bguide-title">
-      <div class="terminal-panel bguide-shell">
-        <div class="panel-header bguide-head">
-          <div class="bguide-head-left">
-            <span class="bguide-emblem" aria-hidden="true">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h6M7 16h8"/></svg>
-            </span>
-            <div>
-              <h2 id="bguide-title">ТАКТИЧЕСКИЙ ПЛАНШЕТ КОМАНДИРА</h2>
-              <div class="bguide-sub" id="bguide-sub"></div>
-            </div>
-          </div>
-          <button class="btn btn-sm" id="bguide-close-top" type="button" aria-label="Close">×</button>
-        </div>
-
-        <div class="bguide-body" id="bguide-body"></div>
-
-        <div class="bguide-footer bguide-footer-single">
-          <button class="btn btn-primary bguide-go-btn" id="bguide-battle-btn" type="button"></button>
-        </div>
-      </div>
-    </section>
-
     <!-- ═══ LIVE PLAIN-LANGUAGE GLOSSARY TOOLTIP ═══ -->
     <div id="gloss-tooltip" class="hidden" role="tooltip">
       <div class="gt-title" id="gt-title"></div>
@@ -1428,6 +1351,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=246a"></script>
+  <script type="module" src="./src/main.js?v=247a"></script>
 </body>
 </html>
