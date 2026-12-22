@@ -440,6 +440,7 @@ export class UIManager {
     }
     this._el('guide-banner')?.classList.add('hidden');
     this._el('mode-banner')?.classList.add('hidden');
+    this._clearTurnPhaseBanner(true);
     this._el('missions-drawer')?.classList.add('hidden');
     this._el('training-drawer')?.classList.add('hidden');
     this._el('menu-mode-missions')?.classList.remove('is-open');
@@ -4642,14 +4643,80 @@ export class UIManager {
     }
   }
 
+  _clearTurnPhaseBanner(resetKey = false) {
+    if (this._turnBannerRafId) {
+      cancelAnimationFrame(this._turnBannerRafId);
+      this._turnBannerRafId = null;
+    }
+    if (this._turnBannerHoldTimer) {
+      clearTimeout(this._turnBannerHoldTimer);
+      this._turnBannerHoldTimer = null;
+    }
+    if (this._turnBannerHideTimer) {
+      clearTimeout(this._turnBannerHideTimer);
+      this._turnBannerHideTimer = null;
+    }
+    const el = this._el('hud6a-turn-banner');
+    if (el) {
+      el.classList.remove('is-visible', 'is-fading', 'is-enemy');
+      el.classList.add('hidden');
+      el.setAttribute('aria-hidden', 'true');
+    }
+    if (resetKey) {
+      this._lastTurnBannerKey = '';
+    }
+  }
+
+  showTurnPhaseBanner({ isEnemy = false, turn = 1, maxTurns = 12, lang = 'ru' } = {}) {
+    const el = this._el('hud6a-turn-banner');
+    if (!el) return;
+    this._clearTurnPhaseBanner(false);
+    const titleEl = this._el('hud6a-tb-title');
+    const subEl = this._el('hud6a-tb-sub');
+    if (titleEl) {
+      titleEl.textContent = isEnemy
+        ? t(lang, 'hud6a.enemy_turn')
+        : t(lang, 'hud6a.turn_banner_title', { turn });
+    }
+    if (subEl) {
+      subEl.textContent = isEnemy
+        ? t(lang, 'hud6a.turn_banner_enemy_sub')
+        : t(lang, 'hud6a.turn_banner_sub', { max: maxTurns });
+    }
+    el.classList.toggle('is-enemy', Boolean(isEnemy));
+    el.classList.remove('hidden', 'is-fading');
+    el.setAttribute('aria-hidden', 'false');
+    void el.offsetWidth;
+    el.classList.add('is-visible');
+
+    // Stage 2.48 (?v=248a): Sync 220ms fade-in + 1350ms hold -> 350ms fade-out to first painted battle frame
+    this._turnBannerRafId = requestAnimationFrame(() => {
+      this._turnBannerRafId = requestAnimationFrame(() => {
+        this._turnBannerRafId = null;
+        this._turnBannerHoldTimer = setTimeout(() => {
+          this._turnBannerHoldTimer = null;
+          el.classList.remove('is-visible');
+          el.classList.add('is-fading');
+          this._turnBannerHideTimer = setTimeout(() => {
+            this._turnBannerHideTimer = null;
+            el.classList.remove('is-fading');
+            el.classList.add('hidden');
+            el.setAttribute('aria-hidden', 'true');
+          }, 360);
+        }, 1570);
+      });
+    });
+  }
+
   /**
-   * Stage 5.2 Node 2A: Compact top tactical compass strip.
-   * Updates DOM strictly on dirty-signature change (0 DOM reads/writes when idle, 0 innerHTML per frame).
+   * Stage 2.48 (?v=248a): Compact mini-compass under minimap (rotating North arrow + 8-point cardinal label).
+   * Updates DOM strictly on dirty-signature change (0 DOM reads/writes when idle).
    */
   syncHud6aCompass(state, uiState = {}, renderer3d = null) {
-    const wrap = this._el('hud6a-compass');
-    const track = this._el('hud6a-compass-track');
-    if (!wrap || !track || !state) return;
+    const miniWrap = this._el('hud6a-mini-compass');
+    const miniSvg = this._el('hud6a-mini-compass-svg');
+    const miniLbl = this._el('hud6a-mini-compass-lbl');
+    if (!miniWrap || !state) return;
 
     const lang = state.lang || this.lang || 'ru';
     const hide = Boolean(
@@ -4674,8 +4741,7 @@ export class UIManager {
       }
     }
 
-    // Stage 2.12g Node 3: Clean cardinal-only compass (Goal/Base pills removed; strict zero-GC dirty check!)
-    const degQ = Math.round(azDeg * 2); // 0.5 deg quantization
+    const degQ = Math.round(azDeg * 2);
     if (
       this._cLastLang === lang &&
       this._cLastHide === hide &&
@@ -4687,7 +4753,19 @@ export class UIManager {
     this._cLastHide = hide;
     this._cLastDegQ = degQ;
 
-    wrap.classList.toggle('hidden', hide);
+    const CARDINAL_KEYS = [
+      'hud6a.compass_n',
+      'hud6a.compass_ne',
+      'hud6a.compass_e',
+      'hud6a.compass_se',
+      'hud6a.compass_s',
+      'hud6a.compass_sw',
+      'hud6a.compass_w',
+      'hud6a.compass_nw'
+    ];
+    const cardIdx = Math.round(azDeg / 45) % 8;
+    const cardText = t(lang, CARDINAL_KEYS[cardIdx]);
+
     if (!this._compassTelemetry) {
       this._compassTelemetry = {
         visible: false,
@@ -4704,10 +4782,32 @@ export class UIManager {
     }
     this._compassTelemetry.visible = !hide;
     this._compassTelemetry.headingDeg = +(azDeg.toFixed(1));
+    this._compassTelemetry.cardinalLabel = cardText;
     this._compassTelemetry.lang = lang;
-    this._compassTelemetry.basesCount = 0;
+    this._compassTelemetry.domWriteCount++;
     if (hide) return;
 
+    if (miniSvg) {
+      miniSvg.style.transform = `rotate(${(-azDeg).toFixed(1)}deg)`;
+    }
+    if (miniLbl && miniLbl.textContent !== cardText) {
+      miniLbl.textContent = cardText;
+    }
+    const cTip = t(lang, 'hud6a.mini_compass_tip');
+    if (miniWrap.getAttribute('title') !== cTip) {
+      miniWrap.setAttribute('title', cTip);
+      miniWrap.setAttribute('aria-label', `${cTip} (${cardText})`);
+    }
+    return;
+  }
+
+  _legacySyncHud6aCompassUnused(state, uiState = {}, renderer3d = null) {
+    const wrap = this._el('hud6a-compass');
+    const track = this._el('hud6a-compass-track');
+    if (!wrap || !track || !state) return;
+    const lang = state.lang || this.lang || 'ru';
+    const hide = true;
+    const azDeg = 0;
     const PX_PER_DEG = 1.6;
     const CARDINAL_KEYS = [
       'hud6a.compass_n',
@@ -5807,19 +5907,21 @@ export class UIManager {
       }
     }
 
-    // 1b. Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (dirty-signature guarded, 0 idle DOM writes)
-    const showEnemyTurnBanner = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
-    const etbSig = `${lang}|${showEnemyTurnBanner ? 1 : 0}`;
-    if (etbSig !== this._lastHud6aEnemyBannerSig) {
-      this._lastHud6aEnemyBannerSig = etbSig;
-      const etbEl = this._el('hud6a-enemy-turn-banner');
-      if (etbEl) {
-        etbEl.classList.toggle('hidden', !showEnemyTurnBanner);
-        const etbLbl = this._el('hud6a-enemy-turn-lbl');
-        if (etbLbl) {
-          const wantTxt = t(lang, 'hud6a.enemy_turn');
-          if (etbLbl.textContent !== wantTxt) etbLbl.textContent = wantTxt;
-        }
+    // 1b. Stage 2.48 (?v=248a): Transient Centered Turn Phase Banner (ХОД 1 / ХОД ПРОТИВНИКА)
+    const isEnemyPhase = Boolean(uiState?.aiRunning || state.activeTeam !== 'player');
+    const canShowTurnBanner = Boolean(
+      !state.over &&
+      !uiState?.cinemaDemoActive &&
+      !uiState?.flyoverActive &&
+      !this._lastRenderer3d?.flyover?.active
+    );
+    if (canShowTurnBanner) {
+      const turnNum = Math.max(1, Number(state.turn) || 1);
+      const maxTurns = Number(state.scenario?.maxTurns || state.maxTurns || 12);
+      const tbKey = `${state.scenarioId || ''}|${turnNum}|${isEnemyPhase ? 'enemy' : 'player'}`;
+      if (tbKey !== this._lastTurnBannerKey) {
+        this._lastTurnBannerKey = tbKey;
+        this.showTurnPhaseBanner({ isEnemy: isEnemyPhase, turn: turnNum, maxTurns, lang });
       }
     }
 
@@ -5925,7 +6027,7 @@ export class UIManager {
         dCutBtn.setAttribute('aria-pressed', cutOn ? 'true' : 'false');
         dCutBtn.setAttribute('title', t(lang, 'hud6a.cutaway_tip'));
         const dCutLbl = this._el('hud6a-dock-cutaway-lbl');
-        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.dock_cutaway');
+        if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.mini_cutaway');
       }
       const dImmBtn = this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion');
       if (dImmBtn) {
@@ -5936,9 +6038,7 @@ export class UIManager {
         dImmBtn.setAttribute('aria-disabled', immBtnDisabled ? 'true' : 'false');
         dImmBtn.setAttribute('title', t(lang, sqOn ? 'hud6a.cam_to_overview_tip' : 'hud6a.cam_to_squad_tip'));
         const dImmTitle = this._el('hud6a-dock-imm-title');
-        const dImmSub = this._el('hud6a-dock-imm-sub');
-        if (dImmTitle) dImmTitle.textContent = t(lang, sqOn ? 'hud6a.dock_overview' : 'hud6a.dock_squad_view');
-        if (dImmSub) dImmSub.textContent = t(lang, sqOn ? 'hud6a.dock_back_to_map' : 'hud6a.dock_immersion');
+        if (dImmTitle) dImmTitle.textContent = t(lang, sqOn ? 'hud6a.mini_overview' : 'hud6a.mini_squad');
       }
       const dRotLbl = this._el('hud6a-dock-rot-lbl');
       if (dRotLbl) dRotLbl.textContent = t(lang, 'hud6a.dock_rotate');
@@ -11757,8 +11857,19 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onToggleGlobalCutaway?.();
     });
-    // Stage 2.23 Node 1: 4-Section Top Tactical Camera & Immersion Dock Listeners
-    stopBubble(this._el('hud6a-cam-dock')?.querySelector?.('.hud6a-cam-dock-frame'));
+    // Stage 2.48 (?v=248a): Compact Instrument Cluster Strictly Below Minimap
+    stopBubble(this._el('hud6a-cam-dock'));
+    this._el('hud6a-mini-compass')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      const r3 = this._lastRenderer3d;
+      if (r3?.camera && !r3.isSquadCamActive?.()) {
+        if (typeof r3.camera.targetYaw === 'number') r3.camera.targetYaw = 0;
+        if (typeof r3.camera.yaw === 'number') r3.camera.yaw = 0;
+      }
+    });
     this._el('hud6a-dock-cutaway')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
