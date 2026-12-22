@@ -1694,7 +1694,7 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.unified_subtitle'));
 
-      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Scenarios, Training, Settings, Achievements
+      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Training, Settings, Achievements
       const contBtn = this._el('menu-continue-btn');
       const deployBtn = this._el('menu-route-bakhmut');
       const hasSaved = Boolean(loadActiveMatch()?.stateJson);
@@ -1708,7 +1708,6 @@ export class UIManager {
         deployBtn.classList.remove('aaa-cta-outline');
       }
       for (const showId of [
-        'menu-mode-briefing',
         'hero-start-tut1-btn',
         'menu-settings-btn',
         'menu-achievements-btn'
@@ -1731,7 +1730,6 @@ export class UIManager {
       }
       setTxt('menu-campaign-label', t(lang, 'menu.play_bakhmut'));
       setTxt('menu-campaign-sub', t(lang, 'menu.play_bakhmut_sub'));
-      setTxt('menu-briefing-label', t(lang, 'menu.aaa_briefing'));
       setTxt('menu-dev-autobattle-label', t(lang, 'menu.aaa_dev_autobattle'));
       setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
       setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
@@ -11003,14 +11001,6 @@ export class UIManager {
       this._el('training-drawer')?.classList.add('hidden');
       this._el('missions-drawer')?.classList.add('hidden');
       this.handlers.onQuickStartCampaign?.('bakhmut');
-    });
-    this._el('menu-mode-briefing')?.addEventListener('click', () => {
-      this.handlers.onAudioUnlock?.();
-      this.handlers.onUiClick?.();
-      this._el('autobattle-drawer')?.classList.add('hidden');
-      this._el('training-drawer')?.classList.add('hidden');
-      this._el('missions-drawer')?.classList.add('hidden');
-      this.showBriefing('bakhmut');
     });
     this._el('menu-dev-autobattle')?.addEventListener('click', () => {
       this.handlers.onAudioUnlock?.();
