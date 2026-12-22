@@ -18812,7 +18812,7 @@ export class Renderer3D {
         const gndFinal = gWp === groundData.length ? groundData : groundData.subarray(0, gWp);
         this._rawSolidGroundArr = gndFinal;
         this.cache.upload('terrain:solidGround', gndFinal);
-        // Stage 2.31-fix (?v=231b): Depth-only prepass VBO `terrain:solidGroundDepth` caps open walkable street asphalt/curb
+        // Stage 2.31-fix (?v=232a): Depth-only prepass VBO `terrain:solidGroundDepth` caps open walkable street asphalt/curb
         // bumps to `<= 0.012m` (`< Y_STREET_FLAT = 0.042m`) while preserving 100% true elevated building mound depth inside
         // building interiors, enabling honest `gl.depthFunc(gl.LEQUAL)` (ZERO `gl.ALWAYS`, ZERO `polygonOffset`!) with 0 sunk street cells!
         const gndDepth = new Float32Array(gndFinal);
@@ -18904,10 +18904,164 @@ export class Renderer3D {
       }
       return out;
     };
+    // Stage 2.32 (?v=232a): Bake foreground cold matte-steel tone (`#8CA2B8`), subtle catenary sag lighting (`0.75..1.0`),
+    // warm amber-copper streetlamp glint (`#CA975A` within 0.4..3.2m of active lamps), and smooth northward Z-depth fade
+    // strictly into static vertex colors (0 new shaders, 0 new samplers, 0 per-frame rAF allocations!).
+    const mW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
+    const mH = Math.max(8, state.height || 14) * TILE_WORLD_SIZE;
+    const activeLampsForWires = [];
+    for (let li = 0; li < this._streetLamps.length; li++) {
+      const lp = this._streetLamps[li];
+      if (lp && !lp.broken && Number.isFinite(lp.x) && Number.isFinite(lp.y) && Number.isFinite(lp.z)) {
+        activeLampsForWires.push(lp);
+      }
+    }
+    const poleCoordsForWires = [];
+    for (let pi = 0; pi < this._streetPoles.length; pi++) {
+      const pp = this._streetPoles[pi];
+      if (pp && Number.isFinite(pp.x) && Number.isFinite(pp.z)) poleCoordsForWires.push(pp);
+    }
+    for (let li = 0; li < this._streetLamps.length; li++) {
+      const lp = this._streetLamps[li];
+      if (lp && Number.isFinite(lp.poleX) && Number.isFinite(lp.poleZ)) {
+        poleCoordsForWires.push({ x: lp.poleX, z: lp.poleZ });
+      }
+    }
+    const smoothstep01 = (e0, e1, x) => {
+      const t = clamp((x - e0) / Math.max(1e-5, e1 - e0), 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    };
+    const evalWireVertexColor = (vx, vy, vz, sagFactor, outRgbSpec, scaleMul = 1.0) => {
+      const zNorm = clamp(vz / Math.max(1.0, mH), 0.0, 1.0);
+      // 3-zone monotonic depth gradient in linear HDR albedo space (after moonlight + sRGB gamma -> calm cold steel #8296AA..#9AB0C6)
+      // South foreground (zNorm=0.62..1.0: 100%) -> mid-quarters (0.30..0.62: ~60%) -> deep North (0.0..0.30: ~30%)
+      let br, bg, bb, bSpec, depthFactor;
+      if (zNorm >= 0.62) {
+        br = 0.155; bg = 0.185; bb = 0.222; bSpec = 0.20; depthFactor = 1.0;
+      } else if (zNorm >= 0.30) {
+        const tMid = smoothstep01(0.30, 0.62, zNorm);
+        br = lerp(0.095, 0.155, tMid);
+        bg = lerp(0.114, 0.185, tMid);
+        bb = lerp(0.138, 0.222, tMid);
+        bSpec = lerp(0.14, 0.20, tMid);
+        depthFactor = lerp(0.60, 1.0, tMid);
+      } else {
+        const tNorth = smoothstep01(0.0, 0.30, zNorm);
+        br = lerp(0.044, 0.095, tNorth);
+        bg = lerp(0.054, 0.114, tNorth);
+        bb = lerp(0.068, 0.138, tNorth);
+        bSpec = lerp(0.06, 0.14, tNorth);
+        depthFactor = lerp(0.30, 0.60, tNorth);
+      }
+      // Subtle physical sag shading: 75% at pole insulator anchor -> 100% in mid-sag catching moonlight
+      const kSag = clamp(sagFactor, 0.72, 1.0) * scaleMul;
+      let cr = br * kSag;
+      let cg = bg * kSag;
+      let cb = bb * kSag;
+      // Warm amber-copper streetlamp glint (#BE8D52..#D19D5E in linear space) within 0.4..3.2m of active lit streetlamps
+      let minLampDist = 999.0;
+      for (let li = 0; li < activeLampsForWires.length; li++) {
+        const lp = activeLampsForWires[li];
+        const d3 = Math.hypot(vx - lp.x, vy - lp.y, vz - lp.z);
+        if (d3 < minLampDist) minLampDist = d3;
+      }
+      let warmMix = 0.0;
+      if (minLampDist < 3.2) {
+        const warmT = 1.0 - smoothstep01(0.4, 3.2, minLampDist);
+        warmMix = clamp(warmT * 0.85 * (0.45 + 0.55 * depthFactor), 0.0, 0.85);
+        const wR = 0.270 * kSag;
+        const wG = 0.188 * kSag;
+        const wB = 0.105 * kSag;
+        cr = lerp(cr, wR, warmMix);
+        cg = lerp(cg, wG, warmMix);
+        cb = lerp(cb, wB, warmMix);
+      }
+      // Keep non-playable outer 76m backdrop wires softly muted
+      if (vx < 0.0 || vz < 0.0 || vx > mW || vz > mH) {
+        cr *= 0.32;
+        cg *= 0.32;
+        cb *= 0.34;
+        bSpec = 0.04;
+      }
+      outRgbSpec[0] = cr;
+      outRgbSpec[1] = cg;
+      outRgbSpec[2] = cb;
+      outRgbSpec[3] = bSpec;
+      outRgbSpec[4] = minLampDist;
+      outRgbSpec[5] = warmMix;
+    };
+    this._streetWiresVisualTelemetry = null;
     if (streetWires && streetWires.length > 0) {
-      const darkStreetWires = darkenOuterBackdropVbo(streetWires, 0.30);
-      this._rawStreetWiresArr = darkStreetWires;
-      this.cache.upload('prop:streetWires', darkStreetWires);
+      const bakedStreetWires = new Float32Array(streetWires);
+      const wireTmp = [0, 0, 0, 0, 999, 0];
+      const WIRE_RAD_EXPAND_M = 0.0040; // Expand 0.0085m -> 0.0125m radius (0.025m diameter: sleek continuous filament on 1080p/720p)
+      let southSumLuma = 0, southVerts = 0;
+      let northSumLuma = 0, northVerts = 0;
+      let warmNearCount = 0, warmNearRgtB = 0;
+      let coldFarCount = 0, coldFarBgtR = 0;
+      for (let si = 0; si + 10 < bakedStreetWires.length; si += 11) {
+        const nx = bakedStreetWires[si + 3];
+        const ny = bakedStreetWires[si + 4];
+        const nz = bakedStreetWires[si + 5];
+        const nLen = Math.hypot(nx, ny, nz);
+        if (nLen > 0.5) {
+          const invN = 1.0 / nLen;
+          bakedStreetWires[si] += nx * invN * WIRE_RAD_EXPAND_M;
+          bakedStreetWires[si + 1] += ny * invN * WIRE_RAD_EXPAND_M;
+          bakedStreetWires[si + 2] += nz * invN * WIRE_RAD_EXPAND_M;
+          // Softly bias cylinder normal upward so moonlit steel filament reads evenly without pitch-black undersides
+          const bNx = nx * invN * 0.55;
+          const bNy = clamp(ny * invN * 0.45 + 0.72, 0.35, 1.0);
+          const bNz = nz * invN * 0.55;
+          const bLen = Math.hypot(bNx, bNy, bNz) || 1.0;
+          bakedStreetWires[si + 3] = bNx / bLen;
+          bakedStreetWires[si + 4] = bNy / bLen;
+          bakedStreetWires[si + 5] = bNz / bLen;
+        }
+        const vx = bakedStreetWires[si];
+        const vy = bakedStreetWires[si + 1];
+        const vz = bakedStreetWires[si + 2];
+        let minPoleDist = 999.0;
+        for (let pi = 0; pi < poleCoordsForWires.length; pi++) {
+          const pp = poleCoordsForWires[pi];
+          const dp = Math.hypot(vx - pp.x, vz - pp.z);
+          if (dp < minPoleDist) minPoleDist = dp;
+        }
+        const sagFactor = lerp(0.75, 1.0, smoothstep01(0.35, 1.35, minPoleDist));
+        evalWireVertexColor(vx, vy, vz, sagFactor, wireTmp, 1.0);
+        bakedStreetWires[si + 6] = wireTmp[0];
+        bakedStreetWires[si + 7] = wireTmp[1];
+        bakedStreetWires[si + 8] = wireTmp[2];
+        bakedStreetWires[si + 9] = wireTmp[3];
+        if (vx >= 0.0 && vx <= mW && vz >= 0.0 && vz <= mH) {
+          const vLuma = 0.2126 * wireTmp[0] + 0.7152 * wireTmp[1] + 0.0722 * wireTmp[2];
+          const zN = vz / Math.max(1.0, mH);
+          if (zN >= 0.65) { southSumLuma += vLuma; southVerts++; }
+          else if (zN <= 0.35) { northSumLuma += vLuma; northVerts++; }
+          if (wireTmp[4] <= 2.2) {
+            warmNearCount++;
+            if (wireTmp[0] > wireTmp[2]) warmNearRgtB++;
+          } else if (wireTmp[4] >= 4.5) {
+            coldFarCount++;
+            if (wireTmp[2] > wireTmp[0]) coldFarBgtR++;
+          }
+        }
+      }
+      this._streetWiresVisualTelemetry = {
+        activeLampsCount: activeLampsForWires.length,
+        wireRadiusM: +(0.0085 + WIRE_RAD_EXPAND_M).toFixed(4),
+        southVertsCount: southVerts,
+        southVertsAvgLuma: southVerts > 0 ? +(southSumLuma / southVerts).toFixed(4) : 0,
+        northVertsCount: northVerts,
+        northVertsAvgLuma: northVerts > 0 ? +(northSumLuma / northVerts).toFixed(4) : 0,
+        northToSouthVertRatio: (southVerts > 0 && northVerts > 0) ? +((northSumLuma / northVerts) / Math.max(1e-5, southSumLuma / southVerts)).toFixed(4) : 0,
+        warmNearCount,
+        warmNearRgtB,
+        coldFarCount,
+        coldFarBgtR
+      };
+      this._rawStreetWiresArr = bakedStreetWires;
+      this.cache.upload('prop:streetWires', bakedStreetWires);
     } else {
       this._rawStreetWiresArr = null;
       this.cache.deleteKey('prop:streetWires');
@@ -19024,7 +19178,7 @@ export class Renderer3D {
             }
           }
         }
-        // Stage 2.31 (?v=231b): Extend concrete foundation plinth all the way down to ground y = 0.0m (ly = -b.wy - 0.02 .. +0.02)
+        // Stage 2.31 (?v=232a): Extend concrete foundation plinth all the way down to ground y = 0.0m (ly = -b.wy - 0.02 .. +0.02)
         // so elevated buildings (`elev >= 1`, `b.wy = 0.55m`) leave ZERO unmasked gap between y = 0.0m and b.wy!
         let bMinX = Infinity, bMaxX = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity, bMinY = Infinity;
         for (let vi = 0; vi + 2 < b.data.length; vi += 11) {
@@ -19365,6 +19519,16 @@ export class Renderer3D {
       }
       const ovWiresArr = ovWireMb.build();
       if (ovWiresArr && ovWiresArr.length > 0) {
+        // Stage 2.32 (?v=232a): Apply matching cold-steel tone, warm lamp glint & northward depth fade to upper building cables
+        const ovWireTmp = [0, 0, 0, 0, 999, 0];
+        for (let oi = 0; oi + 10 < ovWiresArr.length; oi += 11) {
+          const vx = ovWiresArr[oi], vy = ovWiresArr[oi + 1], vz = ovWiresArr[oi + 2];
+          evalWireVertexColor(vx, vy, vz, 0.86, ovWireTmp, 0.85);
+          ovWiresArr[oi + 6] = ovWireTmp[0];
+          ovWiresArr[oi + 7] = ovWireTmp[1];
+          ovWiresArr[oi + 8] = ovWireTmp[2];
+          ovWiresArr[oi + 9] = ovWireTmp[3];
+        }
         this._rawBldgWiresArr = ovWiresArr;
         this.cache.upload('prop:buildingOverheadWires', ovWiresArr);
       } else {
@@ -26447,7 +26611,7 @@ export class Renderer3D {
         (hovTileObj?.type === 'building' || hovTileObj?.type === 'urban_block') &&
         !isHovBldgSlicedOpen
       );
-      // Stage 2.31 (?v=231b): Strictly flat constant Y_STREET_FLAT (0 _sampleGroundY, 0 waves);
+      // Stage 2.31 (?v=232a): Strictly flat constant Y_STREET_FLAT (0 _sampleGroundY, 0 waves);
       // elevated floor slab Y = bRec.wy + 0.140m ONLY when cutaway building is sliced open!
       const yStreetFlatHov = this._flatGridY ?? Math.fround(0.024);
       const sqHoverY = isHovBldgSlicedOpen
@@ -33154,7 +33318,7 @@ export class Renderer3D {
         gl.depthFunc(gl.LESS);
       }
     }
-    // Stage 2.31 (?v=231b): Above-ground 3D street obstacles (concrete barriers, wrecks, ruin walls), PO-2 perimeter wall,
+    // Stage 2.31 (?v=232a): Above-ground 3D street obstacles (concrete barriers, wrecks, ruin walls), PO-2 perimeter wall,
     // outer 76m structures, and street utility poles write stencil bit `0x04` strictly on depth-pass (`KEEP, KEEP, REPLACE`)
     if (hasHardwareStencil) {
       gl.enable(gl.STENCIL_TEST);
@@ -33336,19 +33500,11 @@ export class Renderer3D {
     if (hasHardwareStencil) {
       gl.stencilMask(0x00);
     }
-    // Stage 5 Node 1B + Stage 2.18c Node 1.1: Draw street wires, culling near-lens segments (< 3.8m from eye) in SquadCam!
+    // Stage 5 Node 1B + Stage 2.18c Node 1.1 + Stage 2.32 (?v=232a): Draw steel-lit sagging street wires with honest DEPTH_TEST (LEQUAL),
+    // clean untextured vertex-color shading (no concrete texture blotches), and near-lens culling (< 3.8m) in SquadCam!
     const streetWiresBuf = isSquadCamCutActive
       ? this._getSquadCamFilteredWiresVbo('prop:streetWiresSq', this._rawStreetWiresArr, 3.8)
       : this.cache._map.get('prop:streetWires');
-    if (streetWiresBuf && streetWiresBuf.count > 0) {
-      gl.uniformMatrix4fv(P.u.uModel, false, ident);
-      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
-      this._bindPbrAttribs(P, streetWiresBuf);
-      gl.drawArrays(gl.TRIANGLES, 0, streetWiresBuf.count);
-    }
-    // (`prop:outerLitWindows` is rendered right after `terrain:outskirtsCuttableFull` so sliced SquadCam flank spans never leave floating windows!)
-    // Stage 2.12d Node 3 + Stage 2.18c Node 1.1: Overhead building cables — hidden on global cutaway СРЕЗ [B],
-    // and near-lens culled (< 5.6m from eye) in SquadCam so thick wires NEVER cross the top third of tank/infantry views!
     const isGlobalCutawayNow = Boolean(
       uiState?.globalCutawayActive ||
       uiState?.buildingCutawayMode === 'always_low' ||
@@ -33359,13 +33515,30 @@ export class Renderer3D {
         ? this._getSquadCamFilteredWiresVbo('prop:buildingOverheadWiresSq', this._rawBldgWiresArr, 5.6)
         : this.cache._map.get('prop:buildingOverheadWires'))
       : null;
-    if (bldgWiresBuf && bldgWiresBuf.count > 0 && !isGlobalCutawayNow) {
+    if ((streetWiresBuf && streetWiresBuf.count > 0) || (bldgWiresBuf && bldgWiresBuf.count > 0 && !isGlobalCutawayNow)) {
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthFunc(gl.LEQUAL);
+      gl.depthMask(true);
+      gl.uniform1f(P.u.uHasTextures, 0.0);
+      gl.uniform1f(P.u.uEmissive, 0.02);
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
-      this._bindPbrAttribs(P, bldgWiresBuf);
-      gl.drawArrays(gl.TRIANGLES, 0, bldgWiresBuf.count);
-      this._overheadWiresDrawnThisFrame = this._overheadWiresTotalCount || 0;
-      this._overheadWiresHiddenOnCutaway = false;
+      if (streetWiresBuf && streetWiresBuf.count > 0) {
+        this._bindPbrAttribs(P, streetWiresBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, streetWiresBuf.count);
+      }
+      if (bldgWiresBuf && bldgWiresBuf.count > 0 && !isGlobalCutawayNow) {
+        this._bindPbrAttribs(P, bldgWiresBuf);
+        gl.drawArrays(gl.TRIANGLES, 0, bldgWiresBuf.count);
+        this._overheadWiresDrawnThisFrame = this._overheadWiresTotalCount || 0;
+        this._overheadWiresHiddenOnCutaway = false;
+      } else {
+        this._overheadWiresDrawnThisFrame = 0;
+        this._overheadWiresHiddenOnCutaway = Boolean(isGlobalCutawayNow && (this._overheadWiresTotalCount || 0) > 0);
+      }
+      gl.uniform1f(P.u.uEmissive, 0.0);
+      gl.uniform1f(P.u.uHasTextures, hasTex ? 1.0 : 0.0);
+      gl.depthFunc(gl.LESS);
     } else {
       this._overheadWiresDrawnThisFrame = 0;
       this._overheadWiresHiddenOnCutaway = Boolean(isGlobalCutawayNow && (this._overheadWiresTotalCount || 0) > 0);
@@ -33516,7 +33689,7 @@ export class Renderer3D {
       const drawPartitionedCutBuf = (cb, floorVerts) => {
         setCutaway2f(99.0, 0.0);
         this._bindPbrAttribs(P, cb);
-        // Stage 2.31-fix (?v=231b): When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`!isGlobalCutawayNow`), even locally auto-cut buildings write
+        // Stage 2.31-fix (?v=232a): When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`!isGlobalCutawayNow`), even locally auto-cut buildings write
         // `0x01` across 100% of `cutBuf` so street dashed lines NEVER bleed across any building floor/plinth!
         // Only when `СРЕЗ ЗДАНИЙ = ВКЛ` (`isGlobalCutawayNow`) does walkable room floor `[0 .. fv]` keep `0x00`.
         if (!isGlobalCutawayNow) {
@@ -34572,7 +34745,7 @@ export class Renderer3D {
       gl.uniform1f(Ov.u.uAlpha, 1.0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      // Stage 2.31-fix (?v=231b): Dual Hardware Occlusion (`gl.depthFunc(gl.LEQUAL)` + `gl.stencilFunc(gl.EQUAL, 0, 0x07)`)
+      // Stage 2.31-fix (?v=232a): Dual Hardware Occlusion (`gl.depthFunc(gl.LEQUAL)` + `gl.stencilFunc(gl.EQUAL, 0, 0x07)`)
       // with ZERO depth-test bypass and ZERO `polygonOffset` on every ground grid & move-zone draw call!
       gl.polygonOffset(0.0, 0.0);
       gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -37921,7 +38094,7 @@ export class Renderer3D {
       }
     }
 
-    // Stage 2.31 (?v=231b): Strictly flat constant Y_STREET_FLAT = yFlat (`streetYVariance === 0`, ZERO ground-height sampling, ZERO waves!).
+    // Stage 2.31 (?v=232a): Strictly flat constant Y_STREET_FLAT = yFlat (`streetYVariance === 0`, ZERO ground-height sampling, ZERO waves!).
     // Cutaway interior room floors are emitted in a separate flat sub-range ONLY when the building is sliced open (`cutaway = ON`).
     const yStreet = yFlat;
     const inGridMask = hasActivePerim ? this._activeInSetGridMask : null;
