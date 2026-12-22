@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — GREY ZONE 2026</title>
-  <link rel="stylesheet" href="./styles/main.css?v=232a">
+  <link rel="stylesheet" href="./styles/main.css?v=233a">
 </head>
 <body>
   <div id="app">
@@ -753,16 +753,29 @@
                   <button id="hud6a-cam-zoom-out" class="hud6a-dock-zoom-btn" type="button" aria-disabled="false" title="Отдалить камеру">–</button>
                   <button id="hud6a-cam-zoom-in" class="hud6a-dock-zoom-btn" type="button" aria-disabled="false" title="Приблизить камеру">+</button>
                 </div>
-
-                <span class="hud6a-dock-sep" aria-hidden="true"></span>
-
-                <!-- Section 5: AI Auto-Battle Toggle (Zoom + 360° SquadCam Inspection) -->
-                <button id="hud6a-autobattle-btn" class="hud6a-dock-btn hud6a-dock-autobattle" type="button" aria-pressed="false" title="Автобой ИИ с проверкой зума и осмотром 360°">
-                  <span class="hud6a-dock-auto-dot" aria-hidden="true"></span>
-                  <span id="hud6a-autobattle-lbl" class="hud6a-dock-lbl">АВТОБОЙ</span>
-                </button>
               </div>
             </div>
+            </div>
+
+            <!-- Stage 2.33 (?v=233a): Discreet Top-Left Dual Auto-Battle Corner Controls (top:10px, left:10px) -->
+            <div id="hud6a-auto-corner" class="hud6a-auto-corner" role="toolbar" aria-label="Auto-Battle Controls">
+              <button id="hud6a-auto-overview" class="hud6a-auto-btn" type="button" aria-pressed="false" title="Автобой: верхний обзор" aria-label="Автобой: верхний обзор">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M2.2 5.2 V2.2 H5.2" />
+                  <path d="M10.8 2.2 H13.8 V5.2" />
+                  <path d="M13.8 10.8 V13.8 H10.8" />
+                  <path d="M5.2 13.8 H2.2 V10.8" />
+                  <polygon points="6.4,5.4 10.6,8 6.4,10.6" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
+              <button id="hud6a-auto-urban" class="hud6a-auto-btn" type="button" aria-pressed="false" title="Автобой: погружение в городе" aria-label="Автобой: погружение в городе">
+                <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true">
+                  <path d="M2.5 13.8 V3.4 L6.5 2.2 H13.5 V13.8" />
+                  <line x1="1.8" y1="13.8" x2="14.2" y2="13.8" />
+                  <path d="M4.6 5.2 H6.1 M4.6 7.8 H6.1 M9.9 5.2 H11.4" />
+                  <polygon points="6.8,7.2 10.9,9.6 6.8,12.0" fill="currentColor" stroke="none" />
+                </svg>
+              </button>
             </div>
 
             <!-- Stage 2.12b Node 2: Top-Center Enemy Turn Phase Banner (zero overlap with compass/top-bar, 0 idle DOM writes) -->
@@ -1466,6 +1479,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=232a"></script>
+  <script type="module" src="./src/main.js?v=233a"></script>
 </body>
 </html>

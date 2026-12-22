@@ -5715,8 +5715,9 @@ export class UIManager {
     );
     const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
     const autoOn = Boolean(uiState?.autoBattleActive);
+    const abModeSig = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
-    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${autoOn ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
+    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${abModeSig}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
     if (dockSig !== this._lastHud6aCamDockSig) {
       this._lastHud6aCamDockSig = dockSig;
       const dockWrap = this._el('hud6a-cam-dock');
@@ -5763,15 +5764,25 @@ export class UIManager {
         dZoomIn.disabled = false;
         dZoomIn.setAttribute('title', t(lang, 'hud6a.dock_zoom_in_tip'));
       }
-      const dAutoBtn = this._el('hud6a-autobattle-btn');
-      if (dAutoBtn) {
-        dAutoBtn.classList.toggle('is-active', autoOn);
-        dAutoBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
-        dAutoBtn.setAttribute('title', t(lang, 'hud6a.dock_autobattle_tip'));
-        const dAutoLbl = this._el('hud6a-autobattle-lbl');
-        if (dAutoLbl) {
-          dAutoLbl.textContent = t(lang, autoOn ? 'hud6a.dock_autobattle_on' : 'hud6a.dock_autobattle_off');
-        }
+      // Stage 2.33 (?v=233a): Top-left discreet dual Auto-Battle corner buttons (#hud6a-auto-overview / #hud6a-auto-urban)
+      const abMode = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
+      const abOverviewBtn = this._el('hud6a-auto-overview');
+      if (abOverviewBtn) {
+        const isOvOn = abMode === 'overview';
+        const tipOv = t(lang, 'hud6a.auto_overview_tip');
+        abOverviewBtn.classList.toggle('is-active', isOvOn);
+        abOverviewBtn.setAttribute('aria-pressed', isOvOn ? 'true' : 'false');
+        abOverviewBtn.setAttribute('title', tipOv);
+        abOverviewBtn.setAttribute('aria-label', tipOv);
+      }
+      const abUrbanBtn = this._el('hud6a-auto-urban');
+      if (abUrbanBtn) {
+        const isUrbOn = abMode === 'urban';
+        const tipUrb = t(lang, 'hud6a.auto_urban_tip');
+        abUrbanBtn.classList.toggle('is-active', isUrbOn);
+        abUrbanBtn.setAttribute('aria-pressed', isUrbOn ? 'true' : 'false');
+        abUrbanBtn.setAttribute('title', tipUrb);
+        abUrbanBtn.setAttribute('aria-label', tipUrb);
       }
       this.syncCamDockZoomLimits(zoomLimits);
       const cftOpen = this._el('click-feedback-toast');
@@ -11565,12 +11576,19 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onRotateCamera?.(1);
     });
-    this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {
+    this._el('hud6a-auto-overview')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
-      this.handlers.onToggleAutoBattle?.();
+      this.handlers.onToggleAutoBattleMode?.('overview');
+    });
+    this._el('hud6a-auto-urban')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattleMode?.('urban');
     });
     const bindDockZoomHoldBtn = (btnEl, stepFactor, holdFactor) => {
       if (!btnEl) return;

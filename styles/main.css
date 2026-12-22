@@ -19498,3 +19498,60 @@ button, select {
     font-size: 10px;
   }
 }
+
+/* ═══ Stage 2.33 (?v=233a): Top-Left Discreet Dual Auto-Battle Corner Buttons (top:10px, left:10px) ═══ */
+#hud-6a #hud6a-auto-corner {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  z-index: 64;
+  pointer-events: auto;
+}
+#game-screen.hidden #hud6a-auto-corner,
+#hud-6a.hidden #hud6a-auto-corner,
+#game-screen.hud-6a.flyover-active #hud6a-auto-corner,
+#game-screen.hud-6a.cinema-demo-mode #hud6a-auto-corner,
+#game-screen.hud-6a.fpv3d-active #hud6a-auto-corner {
+  display: none !important;
+}
+#hud-6a .hud6a-auto-btn {
+  width: 24px;
+  height: 22px;
+  min-width: 24px;
+  min-height: 22px;
+  padding: 0;
+  margin: 0;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  background: rgba(14, 19, 26, 0.86);
+  border: 1px solid rgba(92, 112, 134, 0.40);
+  border-radius: 2px;
+  color: rgba(164, 182, 200, 0.78);
+  box-shadow: none;
+  outline: none;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+#hud-6a .hud6a-auto-btn:hover {
+  background: rgba(22, 29, 39, 0.92);
+  border-color: rgba(138, 162, 186, 0.70);
+  color: #DCE6F0;
+}
+#hud-6a .hud6a-auto-btn.is-active,
+#hud-6a .hud6a-auto-btn[aria-pressed="true"] {
+  border-color: rgba(217, 155, 56, 0.86);
+  background: rgba(217, 155, 56, 0.14);
+  color: #E5AD4C;
+  box-shadow: none;
+}
+#hud-6a .hud6a-auto-btn svg {
+  width: 13px;
+  height: 13px;
+  display: block;
+  pointer-events: none;
+}
