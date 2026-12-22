@@ -6166,8 +6166,14 @@ export class UIManager {
           btn.setAttribute('aria-label', tip);
           const lblEl = this._el(`${hd.elId}-lbl`);
           const subEl = this._el(`${hd.elId}-sub`);
-          const cntEl = this._el(`${hd.elId}-cnt`);
-          if (lblEl) lblEl.textContent = t(lang, hd.lblKey);
+          if (lblEl) {
+            const lblTxt = t(lang, hd.lblKey);
+            lblEl.textContent = lblTxt;
+            lblEl.classList.toggle('is-six-lbl', lblTxt.length === 6);
+            lblEl.classList.toggle('is-med-lbl', lblTxt.length === 7);
+            lblEl.classList.toggle('is-long-lbl', lblTxt.length === 8);
+            lblEl.classList.toggle('is-xlong-lbl', lblTxt.length >= 9);
+          }
           if (subEl) {
             const baseSub = t(lang, hd.subKey);
             if (hd.id === 'hq_satellite') {
@@ -6182,17 +6188,6 @@ export class UIManager {
               subEl.textContent = cd > 0
                 ? `${baseSub} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
                 : ((isUnlimited || ch > 0) ? `${baseSub} · ${readyLbl}` : emptyLbl);
-            }
-          }
-          if (cntEl) {
-            const cdUnit = lang === 'ru' ? 'х' : 't';
-            if (hd.id === 'hq_satellite') {
-              const maxSatCh = Math.max(ch, st.maxCharges || HQ_SUPPORT?.hq_satellite?.initialCharges || 4);
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : `${ch}/${maxSatCh}`;
-            } else if (isUnlimited) {
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : '∞';
-            } else {
-              cntEl.textContent = cd > 0 ? `${cd}${cdUnit}` : String(ch);
             }
           }
         }
@@ -6264,7 +6259,12 @@ export class UIManager {
           sel && ['fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'].includes(sel.typeId)
         );
         defBtn.classList.toggle('hidden', isHideDefendSel);
-        defLbl.textContent = t(lang, 'hud6a.defend');
+        const defLblTxt = t(lang, 'hud6a.defend');
+        defLbl.textContent = defLblTxt;
+        defLbl.classList.toggle('is-six-lbl', defLblTxt.length === 6);
+        defLbl.classList.toggle('is-med-lbl', defLblTxt.length === 7);
+        defLbl.classList.toggle('is-long-lbl', defLblTxt.length === 8);
+        defLbl.classList.toggle('is-xlong-lbl', defLblTxt.length >= 9);
         defBtn.disabled = isHideDefendSel || !canDefendNow;
         defBtn.classList.toggle('is-disabled', Boolean(isHideDefendSel || !canDefendNow));
         defBtn.setAttribute('aria-disabled', (isHideDefendSel || !canDefendNow) ? 'true' : 'false');
@@ -6583,22 +6583,14 @@ export class UIManager {
           ? `${t(lang, wd.tip)} — ${t(lang, 'target.blocked_battery')}`
           : t(lang, wd.tip);
         card.setAttribute('title', tipText);
-        const tgtEl = this._el(`hud6a-w-${wd.id}-tgt`);
-        if (tgtEl) {
-          tgtEl.classList.toggle('hidden', !isReadyTarget);
-          tgtEl.classList.remove('is-no-battery');
-          // Stage 2.15a-fix Node 3: Compact target counter "⌖1" (zero wide orange "ЦЕЛЬ: 1" pill overlapping hotkeys/ammo!)
-          tgtEl.textContent = isReadyTarget ? `⌖${tgtCount}` : '';
-        }
         const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
-        const apEl = this._el(`hud6a-w-${wd.id}-ap`);
-        const ammoEl = this._el(`hud6a-w-${wd.id}-ammo`);
-        const isNoBatCounter = Boolean(wChk.reason === 'no_battery');
-        if (lblEl) lblEl.textContent = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
-        if (apEl) apEl.textContent = isEwPassiveCard ? 'R4' : `${wChk.cost} ${apShort}`;
-        if (ammoEl) {
-          ammoEl.textContent = isEwPassiveCard ? 'R4' : (isNoBatCounter ? '⚡0' : ammoVal);
-          ammoEl.classList.toggle('is-no-battery', isNoBatCounter);
+        if (lblEl) {
+          const wLblTxt = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
+          lblEl.textContent = wLblTxt;
+          lblEl.classList.toggle('is-six-lbl', wLblTxt.length === 6);
+          lblEl.classList.toggle('is-med-lbl', wLblTxt.length === 7);
+          lblEl.classList.toggle('is-long-lbl', wLblTxt.length === 8);
+          lblEl.classList.toggle('is-xlong-lbl', wLblTxt.length >= 9);
         }
       }
       // Bind one-time hover preview listeners on weapon slot buttons (mg / grenade / rpg)
