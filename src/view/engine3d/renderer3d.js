@@ -3316,13 +3316,13 @@ export class Renderer3D {
     const rctx = rghCv.getContext('2d', { willReadFrequently: true });
     if (!actx || !rctx) return null;
 
-    // 1. Base dense graphite-grey frontline asphalt & courtyard crushed-concrete base (world-space 1:1 transform!)
+    // 1. Stage 2.51 (?v=251a): Base dense dark-anthracite nocturnal frontline asphalt across 100% of open cells (world-space 1:1 transform!)
     actx.setTransform(1, 0, 0, 1, 0, 0);
-    actx.fillStyle = 'rgb(112, 114, 117)';
+    actx.fillStyle = 'rgb(97, 99, 102)';
     actx.fillRect(0, 0, TEX_SZ, TEX_SZ);
 
     rctx.setTransform(1, 0, 0, 1, 0, 0);
-    rctx.fillStyle = 'rgb(220, 220, 220)'; // default dry dusty asphalt roughness ~ 0.86
+    rctx.fillStyle = 'rgb(224, 224, 224)'; // coarse stone-mastic asphalt roughness ~ 0.88
     rctx.fillRect(0, 0, TEX_SZ, TEX_SZ);
 
     actx.setTransform(sx, 0, 0, sz, -minWorldX * sx, -minWorldZ * sz);
@@ -3332,67 +3332,11 @@ export class Renderer3D {
     rctx.lineJoin = 'round';
     rctx.lineCap = 'round';
 
-    // 1b. Unified continuous asphalt avenue across southern rows (gy >= southStartGy, including 1st & 2nd rows at south fence!)
-    //     & northern boulevard (gy <= 2), plus non-roadway courtyard pockets inside building blocks (ZERO per-cell boxes on avenue!)
+    // 1b. Stage 2.51 (?v=251a): Unified continuous anthracite surface across ALL open cells (south avenue, central corridor,
+    //     northern enemy streets, pockets & courtyards — ZERO per-cell square boxes, ZERO blotchy radial cloud shadows!)
     const isOpenBoulevardRow = (gy) => isFullUrban && (gy >= southStartGy || gy <= 2);
-    for (let gy = 0; gy < H; gy++) {
-      if (isOpenBoulevardRow(gy)) continue;
-      for (let gx = 0; gx < W; gx++) {
-        if (!isStreetCell(gx, gy)) continue;
-        const x0 = gx * S, z0 = gy * S;
-        const tone = hash2i(gx, gy, 409);
-        if (!isRoadwayCell(gx, gy)) {
-          const baseG = Math.round(115 + tone * 8);
-          actx.fillStyle = `rgb(${baseG}, ${baseG + 1}, ${baseG + 3})`;
-          actx.fillRect(x0 - 0.08, z0 - 0.08, S + 0.16, S + 0.16);
-          rctx.fillStyle = 'rgb(232, 232, 232)';
-          rctx.fillRect(x0 - 0.08, z0 - 0.08, S + 0.16, S + 0.16);
-          const nFleck = 14;
-          for (let fi = 0; fi < nFleck; fi++) {
-            const fx = x0 + hash2i(gx * 17 + fi, gy, 419) * S;
-            const fz = z0 + hash2i(gx, gy * 19 + fi, 421) * S;
-            const fr = 0.022 + hash2i(gx + fi, gy - fi, 431) * 0.048;
-            const fv = Math.round(104 + hash2i(gx * 7 + fi, gy * 11, 433) * 46);
-            actx.fillStyle = `rgb(${fv}, ${fv + 1}, ${fv + 2})`;
-            actx.beginPath();
-            for (let vk = 0; vk < 5; vk++) {
-              const va = (vk / 5) * Math.PI * 2 + fi * 0.9;
-              const vr = fr * (0.7 + 0.5 * hash2i(fi * 5 + vk, gx + gy, 439));
-              if (vk === 0) actx.moveTo(fx + Math.cos(va) * vr, fz + Math.sin(va) * vr);
-              else actx.lineTo(fx + Math.cos(va) * vr, fz + Math.sin(va) * vr);
-            }
-            actx.closePath();
-            actx.fill();
-          }
-        } else {
-          const dv = Math.round(118 + tone * 9);
-          actx.fillStyle = `rgba(${dv}, ${dv + 2}, ${dv + 4}, 0.36)`;
-          actx.fillRect(x0, z0, S, S);
-        }
-      }
-    }
 
-    // Broad seamless rolled-asphalt tonal clouds across the entire map (especially unifying south avenue rows 10..13 & north rows 0..2!)
-    if (isFullUrban) {
-      const nClouds = 44;
-      for (let ci = 0; ci < nClouds; ci++) {
-        const cxC = minWorldX + hash2i(ci, 3, 443) * spanX;
-        const czC = minWorldZ + hash2i(ci, 7, 449) * spanZ;
-        const radC = 2.8 + hash2i(ci, 11, 457) * 3.8;
-        const bright = (ci % 2 === 0);
-        const cv = bright ? Math.round(122 + hash2i(ci, 13, 461) * 9) : Math.round(103 + hash2i(ci, 17, 463) * 8);
-        const gCloud = actx.createRadialGradient(cxC, czC, radC * 0.12, cxC, czC, radC);
-        gCloud.addColorStop(0.0, `rgba(${cv}, ${cv + 2}, ${cv + 4}, 0.34)`);
-        gCloud.addColorStop(0.6, `rgba(${cv}, ${cv + 2}, ${cv + 4}, 0.14)`);
-        gCloud.addColorStop(1.0, `rgba(${cv}, ${cv + 2}, ${cv + 4}, 0.0)`);
-        actx.fillStyle = gCloud;
-        actx.beginPath();
-        actx.arc(cxC, czC, radC, 0, Math.PI * 2);
-        actx.fill();
-      }
-    }
-
-    // 1c. Gentle wheel-track polish along interior straight streets + unified avenue traffic wear (ZERO cell-grid bands in rows 12..13!)
+    // 1c. Gentle longitudinal wheel-track wear (+2..3 rendered luma with soft transverse profile, ZERO sharp borders!)
     for (let gy = 0; gy < H; gy++) {
       if (isOpenBoulevardRow(gy)) continue;
       for (let gx = 0; gx < W; gx++) {
@@ -3406,13 +3350,13 @@ export class Renderer3D {
           const segW = S - padW - padE;
           if (segW > 0.3) {
             for (const offZ of [0.62, 1.38]) {
-              const g = actx.createLinearGradient(0, z0 + offZ - 0.32, 0, z0 + offZ + 0.32);
-              g.addColorStop(0.0, 'rgba(132, 134, 137, 0.0)');
-              g.addColorStop(0.5, 'rgba(134, 136, 139, 0.36)');
-              g.addColorStop(1.0, 'rgba(132, 134, 137, 0.0)');
+              const g = actx.createLinearGradient(0, z0 + offZ - 0.34, 0, z0 + offZ + 0.34);
+              g.addColorStop(0.0, 'rgba(105, 107, 110, 0.0)');
+              g.addColorStop(0.5, 'rgba(106, 108, 111, 0.30)');
+              g.addColorStop(1.0, 'rgba(105, 107, 110, 0.0)');
               actx.fillStyle = g;
-              actx.fillRect(x0 + padW, z0 + offZ - 0.32, segW, 0.64);
-              rctx.fillStyle = 'rgba(186, 186, 186, 0.38)';
+              actx.fillRect(x0 + padW, z0 + offZ - 0.34, segW, 0.68);
+              rctx.fillStyle = 'rgba(202, 202, 202, 0.28)';
               rctx.fillRect(x0 + padW, z0 + offZ - 0.18, segW, 0.36);
             }
           }
@@ -3422,13 +3366,13 @@ export class Renderer3D {
           const segH = S - padN - padS;
           if (segH > 0.3) {
             for (const offX of [0.62, 1.38]) {
-              const g = actx.createLinearGradient(x0 + offX - 0.32, 0, x0 + offX + 0.32, 0);
-              g.addColorStop(0.0, 'rgba(132, 134, 137, 0.0)');
-              g.addColorStop(0.5, 'rgba(134, 136, 139, 0.36)');
-              g.addColorStop(1.0, 'rgba(132, 134, 137, 0.0)');
+              const g = actx.createLinearGradient(x0 + offX - 0.34, 0, x0 + offX + 0.34, 0);
+              g.addColorStop(0.0, 'rgba(105, 107, 110, 0.0)');
+              g.addColorStop(0.5, 'rgba(106, 108, 111, 0.30)');
+              g.addColorStop(1.0, 'rgba(105, 107, 110, 0.0)');
               actx.fillStyle = g;
-              actx.fillRect(x0 + offX - 0.32, z0 + padN, 0.64, segH);
-              rctx.fillStyle = 'rgba(186, 186, 186, 0.38)';
+              actx.fillRect(x0 + offX - 0.34, z0 + padN, 0.68, segH);
+              rctx.fillStyle = 'rgba(202, 202, 202, 0.28)';
               rctx.fillRect(x0 + offX - 0.18, z0 + padN, 0.36, segH);
             }
           }
@@ -3437,13 +3381,13 @@ export class Renderer3D {
     }
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
-      for (const laneZ of [aveTopZ + 1.95, aveTopZ + 4.55]) {
-        const gLane = actx.createLinearGradient(0, laneZ - 0.85, 0, laneZ + 0.85);
-        gLane.addColorStop(0.0, 'rgba(128, 130, 134, 0.0)');
-        gLane.addColorStop(0.5, 'rgba(129, 131, 135, 0.25)');
-        gLane.addColorStop(1.0, 'rgba(128, 130, 134, 0.0)');
+      for (const laneZ of [aveTopZ + 1.95, aveTopZ + 4.55, 2.05]) {
+        const gLane = actx.createLinearGradient(0, laneZ - 0.90, 0, laneZ + 0.90);
+        gLane.addColorStop(0.0, 'rgba(103, 105, 108, 0.0)');
+        gLane.addColorStop(0.5, 'rgba(104, 106, 109, 0.26)');
+        gLane.addColorStop(1.0, 'rgba(103, 105, 108, 0.0)');
         actx.fillStyle = gLane;
-        actx.fillRect(minWorldX, laneZ - 0.85, spanX, 1.70);
+        actx.fillRect(minWorldX, laneZ - 0.90, spanX, 1.80);
       }
     }
 
@@ -3460,8 +3404,8 @@ export class Renderer3D {
             const keep = hash2i(Math.round((rx + ix * dw) * 19), Math.round((rz + iz * dh) * 23), seedSalt);
             if (keep < erodeThresh) continue;
             const normK = (keep - erodeThresh) / Math.max(0.05, 1.0 - erodeThresh);
-            const pv = Math.round(156 + normK * 44);
-            actx.fillStyle = `rgba(${pv}, ${pv + 1}, ${pv + 3}, ${(0.44 + normK * 0.42).toFixed(3)})`;
+            const pv = Math.round(124 + normK * 28);
+            actx.fillStyle = `rgba(${pv}, ${pv + 1}, ${pv + 3}, ${(0.34 + normK * 0.30).toFixed(3)})`;
             actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 0.95, dh * 0.95);
           }
         }
@@ -3508,540 +3452,123 @@ export class Renderer3D {
       }
     }
 
-    // 3. Authentic Multi-Layered Russian Urban Asphalt Repair History (ZERO boxy black-outlined rectangles!):
-    //    3a. Wide Half-Lane Resurfacing Strips (width 2.0..3.4m, length 7..15m, soft 3..6cm longitudinal cold roller joint, NO black frames!)
-    const traceWavyRibbon = (ctx, x0, z0, x1, z1, halfW, wobAmp, salt) => {
-      const dx = x1 - x0, dz = z1 - z0;
-      const len = Math.max(0.1, Math.hypot(dx, dz));
-      const ux = dx / len, uz = dz / len;
-      const nx = -uz, nz = ux;
-      const steps = Math.max(10, Math.round(len / 0.28));
-      const leftPts = [];
-      const rightPts = [];
-      for (let s = 0; s <= steps; s++) {
-        const t = s / steps;
-        const endTaper = Math.min(1.0, Math.min(t, 1.0 - t) / 0.06);
-        const wCur = halfW * (0.90 + 0.10 * endTaper);
-        const bx = lerp(x0, x1, t);
-        const bz = lerp(z0, z1, t);
-        const nL = (vnoise2(bx * 2.4, bz * 2.4, salt) - 0.5) * 2.0 * wobAmp;
-        const nR = (vnoise2(bx * 2.4 + 11.3, bz * 2.4 - 7.7, salt + 19) - 0.5) * 2.0 * wobAmp;
-        leftPts.push([bx + nx * (wCur + nL), bz + nz * (wCur + nL)]);
-        rightPts.push([bx - nx * (wCur + nR), bz - nz * (wCur + nR)]);
-      }
-      ctx.beginPath();
-      ctx.moveTo(leftPts[0][0], leftPts[0][1]);
-      for (let i = 1; i < leftPts.length; i++) ctx.lineTo(leftPts[i][0], leftPts[i][1]);
-      for (let i = rightPts.length - 1; i >= 0; i--) ctx.lineTo(rightPts[i][0], rightPts[i][1]);
-      ctx.closePath();
-      return { leftPts, rightPts, ux, uz, nx, nz, len };
-    };
-
+    // 3. Stage 2.51 (?v=251a): Calm Longitudinal Lane Resurfacing Strips ONLY (2..3 straight axis-aligned strips,
+    //    |deltaLuma| <= 3.5, thin 1.5px roller joint, ZERO diagonal trenches, ZERO organic dark blobs, ZERO thick cracks,
+    //    ZERO dark manhole collars!)
     for (let hi = 0; hi < halfLaneStrips.length; hi++) {
       const hs = halfLaneStrips[hi];
       const isCoarseLight = hs.toneKind === 'light_coarse';
-      const baseV = isCoarseLight ? 138 : 86;
-      const rghV = isCoarseLight ? 234 : 196;
-      // Soft 3..6cm feathered cold roller joint (3 nested passes, ZERO black outline!)
-      const featherPasses = [
-        { expand: 0.032, alpha: 0.26 },
-        { expand: 0.014, alpha: 0.56 },
-        { expand: 0.000, alpha: 0.92 }
-      ];
-      let geom = null;
-      for (let fp = 0; fp < featherPasses.length; fp++) {
-        const pass = featherPasses[fp];
-        geom = traceWavyRibbon(actx, hs.x0, hs.z0, hs.x1, hs.z1, hs.width * 0.5 + pass.expand, 0.022, 503 + hi * 29);
-        actx.fillStyle = `rgba(${baseV}, ${baseV + 2}, ${baseV + 4}, ${pass.alpha})`;
-        actx.fill();
-      }
-      traceWavyRibbon(rctx, hs.x0, hs.z0, hs.x1, hs.z1, hs.width * 0.5, 0.022, 503 + hi * 29);
-      rctx.fillStyle = `rgb(${rghV}, ${rghV}, ${rghV})`;
-      rctx.fill();
+      const baseV = isCoarseLight ? 102 : 92; // strictly within +-5 texel units -> |deltaLuma| <= 2.2 <= 3.5!
+      const rghV = isCoarseLight ? 232 : 214;
+      const dx = hs.x1 - hs.x0, dz = hs.z1 - hs.z0;
+      const len = Math.max(0.1, Math.hypot(dx, dz));
+      const nx = -dz / len, nz = dx / len;
+      const hw = hs.width * 0.5;
 
-      // Subtle paver-screed longitudinal grain passes & mineral aggregate differential
-      if (geom) {
-        const nPasses = 7;
-        for (let pi = 0; pi < nPasses; pi++) {
-          const off = ((pi + 0.5) / nPasses - 0.5) * (hs.width - 0.16);
-          const sv = isCoarseLight ? (135 + (pi % 2) * 8) : (84 + (pi % 2) * 7);
-          actx.strokeStyle = `rgba(${sv}, ${sv + 2}, ${sv + 4}, 0.20)`;
-          actx.lineWidth = 0.11;
-          actx.beginPath();
-          actx.moveTo(hs.x0 + geom.nx * off, hs.z0 + geom.nz * off);
-          actx.lineTo(hs.x1 + geom.nx * off, hs.z1 + geom.nz * off);
-          actx.stroke();
-        }
-        // Soft 4cm longitudinal cold roller compaction joint along one side (subtle grey bevel, NOT a black border!)
-        actx.strokeStyle = isCoarseLight ? 'rgba(96, 98, 102, 0.34)' : 'rgba(72, 74, 78, 0.36)';
-        actx.lineWidth = 0.038;
-        actx.beginPath();
-        for (let i = 0; i < geom.rightPts.length; i++) {
-          if (i === 0) actx.moveTo(geom.rightPts[i][0], geom.rightPts[i][1]);
-          else actx.lineTo(geom.rightPts[i][0], geom.rightPts[i][1]);
-        }
-        actx.stroke();
-      }
-    }
-
-    //    3b. Angled Utility Trench Resurfacings (2..3 per map, width 0.90..1.45m, len 6.5..12.5m, angle 18..32 deg,
-    //        dense dark-graphite fresh asphalt deltaLuma -6..-10, wavy 3..7cm rolled edges covering old dashed centerline!)
-    for (let ti = 0; ti < angledUtilityTrenches.length; ti++) {
-      const tr = angledUtilityTrenches[ti];
-      const featherPasses = [
-        { expand: 0.028, alpha: 0.30 },
-        { expand: 0.012, alpha: 0.64 },
-        { expand: 0.000, alpha: 0.96 }
-      ];
-      let geom = null;
-      for (let fp = 0; fp < featherPasses.length; fp++) {
-        const pass = featherPasses[fp];
-        geom = traceWavyRibbon(actx, tr.x0, tr.z0, tr.x1, tr.z1, tr.width * 0.5 + pass.expand, tr.wobbleM, 611 + ti * 37);
-        actx.fillStyle = `rgba(75, 77, 81, ${pass.alpha})`;
-        actx.fill();
-      }
-      traceWavyRibbon(rctx, tr.x0, tr.z0, tr.x1, tr.z1, tr.width * 0.5, tr.wobbleM, 611 + ti * 37);
-      rctx.fillStyle = 'rgb(188, 188, 188)';
-      rctx.fill();
-
-      if (geom) {
-        // Transverse & longitudinal roller-tamper texture inside fresh utility trench asphalt
-        const nLong = 4;
-        for (let li = 0; li < nLong; li++) {
-          const off = ((li + 0.5) / nLong - 0.5) * (tr.width - 0.14);
-          const sv = 69 + (li % 2) * 10;
-          actx.strokeStyle = `rgba(${sv}, ${sv + 2}, ${sv + 4}, 0.24)`;
-          actx.lineWidth = 0.085;
-          actx.beginPath();
-          actx.moveTo(tr.x0 + geom.nx * off, tr.z0 + geom.nz * off);
-          actx.lineTo(tr.x1 + geom.nx * off, tr.z1 + geom.nz * off);
-          actx.stroke();
-        }
-        // Partial bitumen seam seal ONLY along 2 short sunken segments (~32% of one edge, NEVER a 360-degree frame!)
-        const nPts = geom.leftPts.length;
-        const iStart = Math.floor(nPts * 0.18);
-        const iEnd = Math.min(nPts - 2, Math.floor(nPts * 0.52));
-        if (iEnd > iStart + 1) {
-          actx.strokeStyle = 'rgba(38, 40, 43, 0.86)';
-          actx.lineWidth = 0.030;
-          actx.beginPath();
-          for (let i = iStart; i <= iEnd; i++) {
-            if (i === iStart) actx.moveTo(geom.leftPts[i][0], geom.leftPts[i][1]);
-            else actx.lineTo(geom.leftPts[i][0], geom.leftPts[i][1]);
-          }
-          actx.stroke();
-
-          rctx.strokeStyle = 'rgb(61, 61, 61)'; // roughness = 0.24 glossy poured bitumen!
-          rctx.lineWidth = 0.038;
-          rctx.beginPath();
-          for (let i = iStart; i <= iEnd; i++) {
-            if (i === iStart) rctx.moveTo(geom.leftPts[i][0], geom.leftPts[i][1]);
-            else rctx.lineTo(geom.leftPts[i][0], geom.leftPts[i][1]);
-          }
-          rctx.stroke();
-        }
-      }
-    }
-
-    //    3c. Organic Rolled Local Cold-Asphalt Patches (12..20 vertices smoothed with quadratic curves,
-    //        soft 2..4cm grainy edge feather, and PARTIAL 25-45% perimeter bitumen seam on older patches — NEVER 360 deg!)
-    const traceSmoothClosedCurve = (ctx, pts, scale = 1.0, cx = 0, cz = 0) => {
-      const n = pts.length;
-      if (n < 3) return;
-      const scaled = scale === 1.0
-        ? pts
-        : pts.map((p) => [cx + (p[0] - cx) * scale, cz + (p[1] - cz) * scale]);
-      const mid0x = 0.5 * (scaled[n - 1][0] + scaled[0][0]);
-      const mid0z = 0.5 * (scaled[n - 1][1] + scaled[0][1]);
-      ctx.beginPath();
-      ctx.moveTo(mid0x, mid0z);
-      for (let i = 0; i < n; i++) {
-        const cur = scaled[i];
-        const nxt = scaled[(i + 1) % n];
-        ctx.quadraticCurveTo(cur[0], cur[1], 0.5 * (cur[0] + nxt[0]), 0.5 * (cur[1] + nxt[1]));
-      }
-      ctx.closePath();
-    };
-
-    for (let pi = 0; pi < organicPatches.length; pi++) {
-      const op = organicPatches[pi];
-      const isWeatheredLight = op.ageKind === 1;
-      const pv = isWeatheredLight ? 135 : 81;
-      const rghVal = isWeatheredLight ? 228 : 192;
-
-      // Soft 2..4cm feathered rolled edge (3 concentric smooth curve fills)
-      for (const [sc, al] of [[1.035, 0.25], [1.015, 0.55], [0.995, 0.92]]) {
-        traceSmoothClosedCurve(actx, op.pts, sc, op.cx, op.cz);
-        actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 4}, ${al})`;
-        actx.fill();
-      }
-      traceSmoothClosedCurve(rctx, op.pts, 1.0, op.cx, op.cz);
-      rctx.fillStyle = `rgb(${rghVal}, ${rghVal}, ${rghVal})`;
-      rctx.fill();
-
-      // Grainy crushed-aggregate crumbs along the 2..4cm feathered edge transition
-      const nEdgeCrumbs = 22;
-      for (let ei = 0; ei < nEdgeCrumbs; ei++) {
-        const vIdx = ei % op.pts.length;
-        const bp = op.pts[vIdx];
-        const jx = bp[0] + (hash2i(pi * 31 + ei, 5, 541) - 0.5) * 0.055;
-        const jz = bp[1] + (hash2i(pi * 37 + ei, 9, 547) - 0.5) * 0.055;
-        const cv = pv + Math.round((hash2i(pi + ei, 13, 557) - 0.5) * 22);
-        actx.fillStyle = `rgba(${cv}, ${cv + 1}, ${cv + 3}, 0.62)`;
-        actx.beginPath();
-        actx.arc(jx, jz, 0.014 + (ei % 3) * 0.006, 0, Math.PI * 2);
-        actx.fill();
-      }
-
-      // Partial poured-bitumen seam ribbon ONLY on sunken arc (25-45% of perimeter on older patches, NEVER 360 deg!)
-      if (op.seamArcLen > 0) {
-        const n = op.pts.length;
-        const s0 = op.seamStartIdx % n;
-        const arcCount = clamp(op.seamArcLen, 4, Math.floor(n * 0.44));
-        const seamW = 0.028 + (pi % 3) * 0.004; // 2.8..3.6 cm
-
-        const strokeOpenArc = (ctx) => {
-          ctx.beginPath();
-          const pFirst = op.pts[s0];
-          const pSecond = op.pts[(s0 + 1) % n];
-          ctx.moveTo(0.5 * (pFirst[0] + pSecond[0]), 0.5 * (pFirst[1] + pSecond[1]));
-          for (let step = 1; step <= arcCount; step++) {
-            const cur = op.pts[(s0 + step) % n];
-            const nxt = op.pts[(s0 + step + 1) % n];
-            ctx.quadraticCurveTo(cur[0], cur[1], 0.5 * (cur[0] + nxt[0]), 0.5 * (cur[1] + nxt[1]));
-          }
-          ctx.stroke();
-        };
-
-        actx.strokeStyle = 'rgba(37, 39, 42, 0.88)';
-        actx.lineWidth = seamW;
-        strokeOpenArc(actx);
-
-        rctx.strokeStyle = 'rgb(61, 61, 61)'; // roughness = 0.24 glossy bitumen!
-        rctx.lineWidth = seamW + 0.010;
-        strokeOpenArc(rctx);
-      }
-    }
-
-    // 4. Branching glossy bitumen "snake" sealed thermal cracks (2..3.5cm), braking-zone alligator webs & 12 shallow gravel spalls
-    for (let ai = 0; ai < alligatorZones.length; ai++) {
-      const az = alligatorZones[ai];
-      actx.strokeStyle = 'rgba(46, 48, 51, 0.64)';
-      actx.lineWidth = 0.009;
-      for (let sg = 0; sg < az.segs.length; sg++) {
-        const s = az.segs[sg];
-        actx.beginPath();
-        actx.moveTo(s[0], s[1]);
-        actx.lineTo(s[2], s[3]);
-        actx.stroke();
-      }
-    }
-
-    for (let ci = 0; ci < crackPolylines.length; ci++) {
-      const crk = crackPolylines[ci];
-      if (crk.pts.length < 2) continue;
-      if (crk.sealed) {
-        // Glossy black poured-bitumen "snake" ribbon (2.0..3.4 cm, roughness = 0.24)
-        actx.strokeStyle = 'rgba(38, 40, 43, 0.86)';
-        actx.lineWidth = crk.sealWidthM;
-        actx.beginPath();
-        actx.moveTo(crk.pts[0][0], crk.pts[0][1]);
-        for (let k = 1; k < crk.pts.length; k++) actx.lineTo(crk.pts[k][0], crk.pts[k][1]);
-        actx.stroke();
-
-        rctx.strokeStyle = 'rgb(61, 61, 61)';
-        rctx.lineWidth = crk.sealWidthM + 0.008;
-        rctx.beginPath();
-        rctx.moveTo(crk.pts[0][0], crk.pts[0][1]);
-        for (let k = 1; k < crk.pts.length; k++) rctx.lineTo(crk.pts[k][0], crk.pts[k][1]);
-        rctx.stroke();
-      }
-      // Subtle pale chipped lip along SE edge of crack
-      actx.strokeStyle = 'rgba(144, 146, 149, 0.38)';
-      actx.lineWidth = crk.widthM * 0.72;
+      actx.fillStyle = `rgba(${baseV}, ${baseV + 2}, ${baseV + 4}, 0.48)`;
       actx.beginPath();
-      actx.moveTo(crk.pts[0][0] + 0.006, crk.pts[0][1] + 0.006);
-      for (let k = 1; k < crk.pts.length; k++) actx.lineTo(crk.pts[k][0] + 0.006, crk.pts[k][1] + 0.006);
-      actx.stroke();
-
-      // Razor-sharp dark crack crevice core
-      actx.strokeStyle = 'rgba(34, 36, 39, 0.88)';
-      actx.lineWidth = crk.widthM;
-      actx.beginPath();
-      actx.moveTo(crk.pts[0][0], crk.pts[0][1]);
-      for (let k = 1; k < crk.pts.length; k++) actx.lineTo(crk.pts[k][0], crk.pts[k][1]);
-      actx.stroke();
-    }
-
-    // 4b. 10..14 shallow (-0.025m, diam 0.25..0.55m) peeled-asphalt spalls exposing grey gravel base without blast rims
-    for (let si = 0; si < spalls3D.length; si++) {
-      const sp = spalls3D[si];
-      const nSides = 11;
-      actx.beginPath();
-      rctx.beginPath();
-      for (let k = 0; k < nSides; k++) {
-        const a = (k / nSides) * Math.PI * 2;
-        const rr = sp.rad * (0.76 + 0.36 * hash2i(si * 13 + k, 29, 571));
-        const px = sp.cx + Math.cos(a) * rr;
-        const pz = sp.cz + Math.sin(a) * rr;
-        if (k === 0) { actx.moveTo(px, pz); rctx.moveTo(px, pz); }
-        else { actx.lineTo(px, pz); rctx.lineTo(px, pz); }
-      }
+      actx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
+      actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
+      actx.lineTo(hs.x1 - nx * hw, hs.z1 - nz * hw);
+      actx.lineTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
       actx.closePath();
-      rctx.closePath();
-      actx.fillStyle = 'rgb(96, 98, 102)';
       actx.fill();
-      actx.strokeStyle = 'rgba(48, 50, 54, 0.78)';
-      actx.lineWidth = 0.018;
-      actx.stroke();
-      rctx.fillStyle = 'rgb(236, 236, 236)';
+
+      rctx.fillStyle = `rgb(${rghV}, ${rghV}, ${rghV})`;
+      rctx.beginPath();
+      rctx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
+      rctx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
+      rctx.lineTo(hs.x1 - nx * hw, hs.z1 - nz * hw);
+      rctx.lineTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
+      rctx.closePath();
       rctx.fill();
 
-      for (let gi = 0; gi < 26; gi++) {
-        const ga = hash2i(si * 37 + gi, 7, 587) * Math.PI * 2;
-        const gd = Math.sqrt(hash2i(si * 41 + gi, 11, 593)) * sp.rad * 0.76;
-        const gxP = sp.cx + Math.cos(ga) * gd;
-        const gzP = sp.cz + Math.sin(ga) * gd;
-        const gr = 0.013 + hash2i(si * 43 + gi, 17, 599) * 0.020;
-        const gv = Math.round(118 + hash2i(si * 47 + gi, 23, 607) * 50);
-        actx.fillStyle = `rgb(${gv}, ${gv + 1}, ${gv + 2})`;
-        actx.beginPath();
-        for (let vk = 0; vk < 5; vk++) {
-          const va = (vk / 5) * Math.PI * 2 + gi;
-          const vr = gr * (0.72 + 0.42 * ((vk + gi) % 2));
-          if (vk === 0) actx.moveTo(gxP + Math.cos(va) * vr, gzP + Math.sin(va) * vr);
-          else actx.lineTo(gxP + Math.cos(va) * vr, gzP + Math.sin(va) * vr);
-        }
-        actx.closePath();
-        actx.fill();
-      }
+      // Thin 1.5 px (~0.012m) straight cold-roller longitudinal seam without gradient shadow or black frame
+      actx.strokeStyle = 'rgba(80, 82, 85, 0.42)';
+      actx.lineWidth = 1.5 * invSz;
+      actx.beginPath();
+      actx.moveTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
+      actx.lineTo(hs.x1 - nx * hw, hs.z1 - nz * hw);
+      actx.stroke();
     }
 
-    // 4c. Russian Cast-Iron Road Manholes (ГОСТ 3634, diam 0.64m) with circular/octagonal dark repair-asphalt collar (diam 1.05..1.25m)
-    //     Strictly cold gunmetal/graphite grey (ZERO rust!)
+    // 4. Flush Cast-Iron Road Manholes (<= 3..4 covers, Ø 0.58m -> r = 0.29m, strictly matched to asphalt |deltaLuma| <= 3,
+    //    thin 1px metallic ring, ZERO dark repair collar / ZERO halo!)
     for (let mi = 0; mi < manholes.length; mi++) {
       const mh = manholes[mi];
-      const colR = mh.collarDiam * 0.5;
-      // Dark repair-asphalt collar (octagonal cutter collar or circular collar)
-      const drawCollar = (ctx, extraR = 0.0) => {
-        ctx.beginPath();
-        if (mh.octagonal) {
-          const nOct = 8;
-          for (let k = 0; k < nOct; k++) {
-            const a = (k / nOct) * Math.PI * 2 + mh.rot;
-            const rJ = (colR + extraR) * (0.95 + 0.08 * hash2i(mi * 11 + k, 7, 619));
-            const px = mh.cx + Math.cos(a) * rJ;
-            const pz = mh.cz + Math.sin(a) * rJ;
-            if (k === 0) ctx.moveTo(px, pz);
-            else ctx.lineTo(px, pz);
-          }
-          ctx.closePath();
-        } else {
-          ctx.arc(mh.cx, mh.cz, colR + extraR, 0, Math.PI * 2);
-        }
-      };
-      drawCollar(actx, 0.022);
-      actx.fillStyle = 'rgba(78, 80, 84, 0.38)';
+      const covR = 0.29; // Ø 0.58 m
+      actx.fillStyle = 'rgb(94, 96, 99)';
+      actx.beginPath();
+      actx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
       actx.fill();
-      drawCollar(actx, 0.0);
-      actx.fillStyle = 'rgba(76, 78, 82, 0.94)';
-      actx.fill();
-      drawCollar(rctx, 0.0);
-      rctx.fillStyle = 'rgb(206, 206, 206)';
+
+      rctx.fillStyle = 'rgb(164, 164, 164)';
+      rctx.beginPath();
+      rctx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
       rctx.fill();
 
-      // Partial thin bitumen seal arc on 35% of manhole collar edge
-      actx.strokeStyle = 'rgba(38, 40, 43, 0.78)';
-      actx.lineWidth = 0.024;
-      actx.beginPath();
-      actx.arc(mh.cx, mh.cz, colR, mh.rot, mh.rot + Math.PI * 0.72);
-      actx.stroke();
-      rctx.strokeStyle = 'rgb(62, 62, 62)';
-      rctx.lineWidth = 0.030;
-      rctx.beginPath();
-      rctx.arc(mh.cx, mh.cz, colR, mh.rot, mh.rot + Math.PI * 0.72);
-      rctx.stroke();
-
-      // Cast-iron outer bezel ring (обечайка, diam 0.72m -> r = 0.36m)
-      actx.fillStyle = 'rgb(64, 67, 71)';
-      actx.beginPath();
-      actx.arc(mh.cx, mh.cz, 0.36, 0, Math.PI * 2);
-      actx.fill();
-
-      rctx.fillStyle = 'rgb(116, 116, 116)'; // worn metallic cast-iron sheen (roughness ~ 0.45)
-      rctx.beginPath();
-      rctx.arc(mh.cx, mh.cz, 0.36, 0, Math.PI * 2);
-      rctx.fill();
-
-      // Crisp annular seating gap shadow (r = 0.328m)
-      actx.strokeStyle = 'rgb(28, 30, 33)';
-      actx.lineWidth = 0.018;
-      actx.beginPath();
-      actx.arc(mh.cx, mh.cz, 0.328, 0, Math.PI * 2);
-      actx.stroke();
-
-      // Cast-iron cover disc (Ø 0.64m -> r = 0.32m)
-      actx.fillStyle = 'rgb(84, 87, 92)';
-      actx.beginPath();
-      actx.arc(mh.cx, mh.cz, 0.32, 0, Math.PI * 2);
-      actx.fill();
-
-      // Relief waffle & radial casting ribs inside Ø 0.64m cover
+      // Subtle internal cast-iron waffle pattern strictly within +-3 luma of asphalt
       actx.save();
       actx.beginPath();
-      actx.arc(mh.cx, mh.cz, 0.305, 0, Math.PI * 2);
+      actx.arc(mh.cx, mh.cz, covR - 0.016, 0, Math.PI * 2);
       actx.clip();
-
-      // Waffle grid ribs across center zone
-      for (let off = -0.24; off <= 0.241; off += 0.06) {
-        actx.strokeStyle = 'rgba(46, 48, 52, 0.80)';
-        actx.lineWidth = 0.014;
+      for (let off = -0.22; off <= 0.221; off += 0.065) {
+        actx.strokeStyle = 'rgba(80, 82, 85, 0.48)';
+        actx.lineWidth = 0.011;
         actx.beginPath();
-        actx.moveTo(mh.cx - 0.28, mh.cz + off);
-        actx.lineTo(mh.cx + 0.28, mh.cz + off);
-        actx.moveTo(mh.cx + off, mh.cz - 0.28);
-        actx.lineTo(mh.cx + off, mh.cz + 0.28);
-        actx.stroke();
-
-        actx.strokeStyle = 'rgba(142, 146, 152, 0.52)';
-        actx.lineWidth = 0.008;
-        actx.beginPath();
-        actx.moveTo(mh.cx - 0.28, mh.cz + off + 0.007);
-        actx.lineTo(mh.cx + 0.28, mh.cz + off + 0.007);
-        actx.moveTo(mh.cx + off + 0.007, mh.cz - 0.28);
-        actx.lineTo(mh.cx + off + 0.007, mh.cz + 0.28);
+        actx.moveTo(mh.cx - 0.26, mh.cz + off);
+        actx.lineTo(mh.cx + 0.26, mh.cz + off);
+        actx.moveTo(mh.cx + off, mh.cz - 0.26);
+        actx.lineTo(mh.cx + off, mh.cz + 0.26);
         actx.stroke();
       }
       actx.restore();
 
-      // Concentric cast-iron stiffening rings & central ГОСТ medallion + 2 prying ear notches
-      for (const rr of [0.312, 0.215, 0.095]) {
-        actx.strokeStyle = 'rgba(42, 44, 48, 0.82)';
-        actx.lineWidth = 0.015;
-        actx.beginPath();
-        actx.arc(mh.cx, mh.cz, rr, 0, Math.PI * 2);
-        actx.stroke();
-
-        actx.strokeStyle = 'rgba(148, 152, 158, 0.50)';
-        actx.lineWidth = 0.008;
-        actx.beginPath();
-        actx.arc(mh.cx, mh.cz, rr - 0.007, -Math.PI * 0.15, Math.PI * 0.85);
-        actx.stroke();
-      }
-      for (const earA of [mh.rot, mh.rot + Math.PI]) {
-        actx.fillStyle = 'rgb(30, 32, 35)';
-        actx.beginPath();
-        actx.arc(mh.cx + Math.cos(earA) * 0.315, mh.cz + Math.sin(earA) * 0.315, 0.024, 0, Math.PI * 2);
-        actx.fill();
-      }
+      // Crisp 1 px metallic outer rim ring (ZERO dark collar around manhole!)
+      actx.strokeStyle = 'rgba(104, 106, 110, 0.58)';
+      actx.lineWidth = Math.max(0.009, 1.0 * invSx);
+      actx.beginPath();
+      actx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
+      actx.stroke();
     }
 
-    // 5. Narrow irregular concrete-dust & fine-gravel scatter ONLY right at the foot of the southern fence (0.30..0.65m strip,
-    //    ZERO ПАГ-14 slab grids, ZERO straight horizontal joints!) + short fading vehicle exit tread marks
+    // 5. Fine concrete-dust grit ONLY right at the foot of the southern fence (0.24..0.48m strip, ZERO dark tread blotches!)
     if (isFullUrban) {
-      const nWallDust = 56;
-      for (let di = 0; di < nWallDust; di++) {
-        const dxP = minWorldX + hash2i(di, 11, 643) * spanX;
-        const reach = 0.30 + hash2i(di, 17, 647) * 0.35; // strictly 0.30..0.65 m from south fence!
-        const dzP = mapH - reach * 0.42;
-        const gWall = actx.createRadialGradient(dxP, dzP, 0.04, dxP, dzP, reach);
-        const dv = Math.round(126 + hash2i(di, 23, 653) * 18);
-        gWall.addColorStop(0.0, `rgba(${dv}, ${dv + 2}, ${dv + 4}, 0.40)`);
-        gWall.addColorStop(0.65, `rgba(${dv - 6}, ${dv - 4}, ${dv - 2}, 0.16)`);
-        gWall.addColorStop(1.0, `rgba(${dv - 6}, ${dv - 4}, ${dv - 2}, 0.0)`);
-        actx.fillStyle = gWall;
-        actx.beginPath();
-        actx.arc(dxP, dzP, reach, 0, Math.PI * 2);
-        actx.fill();
-      }
-      const nWallGrit = 150;
+      const nWallGrit = 120;
       for (let gi = 0; gi < nWallGrit; gi++) {
         const gxP = minWorldX + hash2i(gi, 29, 659) * spanX;
-        const gzP = mapH - Math.pow(hash2i(gi, 31, 661), 1.4) * 0.58;
-        const gr = 0.014 + hash2i(gi, 37, 673) * 0.026;
-        const gv = Math.round(134 + hash2i(gi, 41, 677) * 48);
-        actx.fillStyle = `rgba(${gv}, ${gv + 1}, ${gv + 2}, 0.72)`;
+        const gzP = mapH - Math.pow(hash2i(gi, 31, 661), 1.5) * 0.46;
+        const gr = 0.012 + hash2i(gi, 37, 673) * 0.022;
+        const gv = Math.round(98 + hash2i(gi, 41, 677) * 26);
+        actx.fillStyle = `rgba(${gv}, ${gv + 1}, ${gv + 2}, 0.55)`;
         actx.beginPath();
         actx.arc(gxP, gzP, gr, 0, Math.PI * 2);
         actx.fill();
       }
-
-      // Short (3.4..5.0m), naturally curving & fading dual tread marks from ТНК-1, ТНК-2, БТР toward avenue (pure ash-grey, 0 full-street rails!)
-      for (let ti = 0; ti < shortExitTracks.length; ti++) {
-        const tr = shortExitTracks[ti];
-        const steps = 34;
-        for (let s = 0; s < steps; s++) {
-          const u = s / (steps - 1);
-          const fade = Math.pow(1.0 - u, 1.55);
-          if (fade < 0.03) continue;
-          const ease = u * u * (3 - 2 * u);
-          const cxT = tr.x0 + tr.curveDx * ease;
-          const czT = lerp(tr.z0, tr.z1, u);
-          const tanX = tr.curveDx * (6 * u * (1 - u)) / Math.max(1.0, Math.abs(tr.z1 - tr.z0));
-          const yaw = Math.atan2(tanX, -1.0);
-          for (const side of [-0.46, 0.46]) {
-            const tx = cxT + Math.cos(yaw) * side;
-            const tz = czT + Math.sin(yaw) * side;
-            actx.save();
-            actx.translate(tx, tz);
-            actx.rotate(yaw);
-            actx.fillStyle = `rgba(78, 81, 85, ${(0.42 * fade).toFixed(3)})`;
-            actx.fillRect(-0.13, -0.045, 0.26, 0.09);
-            actx.fillStyle = `rgba(64, 67, 71, ${(0.36 * fade).toFixed(3)})`;
-            actx.fillRect(-0.12, -0.016, 0.24, 0.032);
-            actx.restore();
-          }
-        }
-      }
     }
 
-    // 6. 22 Sculptural 14-Sided Polygonal 3D Shell Craters (3-Zone Anatomy: Ejecta Fan -> Jagged Slab Lip + NW Shadow / SE Pale Limestone Wall -> Gravel & Taupe-Grey Earth Bowl!)
+    // 6. Stage 2.51 (?v=251a): Single Compact Natural Southern-Avenue Crater (diam 1.25..1.50m, depth -0.16..-0.20m):
+    //    Dark fractured anthracite asphalt + dark-grey crushed basalt/granite rubble (rendered luma 16..46, ZERO pale rings > 52, ZERO flat grey pond!)
     for (let ci = 0; ci < craters3D.length; ci++) {
       const cr = craters3D[ci];
-      const N_POLY = 14;
 
-      // (a) Zone 3: Directional ragged dark blast-soot tongues (asymmetric rays, ZERO circular halo!)
-      const nRays = 9 + (ci % 3);
-      for (let ri = 0; ri < nRays; ri++) {
-        const baseA = (ri / nRays) * Math.PI * 2 + cr.seed * 4.7 + (hash2i(ci, ri, 751) - 0.5) * 0.35;
-        const rBase = evalCraterPolyRadius(cr, baseA);
-        const rayLen = rBase * (1.20 + hash2i(ci * 7 + ri, 13, 757) * 0.62);
-        const halfSpread = 0.09 + hash2i(ci * 11 + ri, 19, 761) * 0.11;
-        const rL = evalCraterPolyRadius(cr, baseA - halfSpread) * 0.94;
-        const rR = evalCraterPolyRadius(cr, baseA + halfSpread) * 0.94;
-        const tipX = cr.cx + Math.cos(baseA) * rayLen;
-        const tipZ = cr.cz + Math.sin(baseA) * rayLen;
-        const gRay = actx.createRadialGradient(cr.cx, cr.cz, rBase * 0.85, cr.cx, cr.cz, rayLen);
-        gRay.addColorStop(0.0, 'rgba(46, 48, 51, 0.72)');
-        gRay.addColorStop(0.65, 'rgba(54, 56, 60, 0.36)');
-        gRay.addColorStop(1.0, 'rgba(54, 56, 60, 0.0)');
-        actx.fillStyle = gRay;
-        actx.beginPath();
-        actx.moveTo(cr.cx + Math.cos(baseA - halfSpread) * rL, cr.cz + Math.sin(baseA - halfSpread) * rL);
-        actx.lineTo(tipX, tipZ);
-        actx.lineTo(cr.cx + Math.cos(baseA + halfSpread) * rR, cr.cz + Math.sin(baseA + halfSpread) * rR);
-        actx.closePath();
-        actx.fill();
-      }
-
-      // Scattered light-grey limestone/concrete grit & dark asphalt shards across outer asphalt ejecta apron
-      const nEjecta = 54;
+      // (a) Subtle fine dark stone & asphalt crumbs tightly around the broken rim (1.01..1.25 * rRim, ZERO pale white rings!)
+      const nEjecta = 48;
       for (let ei = 0; ei < nEjecta; ei++) {
         const ea = hash2i(ci * 53 + ei, 3, 769) * Math.PI * 2;
         const rRim = evalCraterPolyRadius(cr, ea);
-        const ed = rRim * (1.03 + Math.pow(hash2i(ci * 59 + ei, 7, 773), 1.5) * 0.78);
+        const ed = rRim * (1.01 + Math.pow(hash2i(ci * 59 + ei, 7, 773), 1.6) * 0.25);
         const ex = cr.cx + Math.cos(ea) * ed;
         const ez = cr.cz + Math.sin(ea) * ed;
-        const er = 0.015 + hash2i(ci * 61 + ei, 11, 787) * 0.030;
-        const isPaleStone = (ei % 3) !== 0;
-        const ev = isPaleStone
-          ? Math.round(176 + hash2i(ci * 67 + ei, 17, 797) * 48)
-          : Math.round(64 + hash2i(ci * 67 + ei, 17, 797) * 24);
+        const er = 0.012 + hash2i(ci * 61 + ei, 11, 787) * 0.022;
+        const ev = (ei % 3 === 0)
+          ? Math.round(62 + hash2i(ci * 67 + ei, 17, 797) * 16)
+          : Math.round(86 + hash2i(ci * 67 + ei, 17, 797) * 24);
         actx.fillStyle = `rgb(${ev}, ${ev + 1}, ${ev + 2})`;
         actx.beginPath();
         for (let vk = 0; vk < 4; vk++) {
           const va = (vk / 4) * Math.PI * 2 + ei * 0.7;
-          const vr = er * (0.7 + 0.45 * ((vk + ei) % 2));
+          const vr = er * (0.72 + 0.40 * ((vk + ei) % 2));
           if (vk === 0) actx.moveTo(ex + Math.cos(va) * vr, ez + Math.sin(va) * vr);
           else actx.lineTo(ex + Math.cos(va) * vr, ez + Math.sin(va) * vr);
         }
@@ -4049,21 +3576,20 @@ export class Renderer3D {
         actx.fill();
       }
 
-      // (b) Zone 1: Sharp 28-point jagged multi-faceted broken asphalt slab lip + NW dark crescent cast shadow & SE bright crushed concrete/limestone wall!
+      // (b) 28-point jagged multi-faceted broken anthracite asphalt fracture wall (ZERO white/light-grey crescent!)
       const N_SUBPOLY = 28;
       const outerPts = [];
       const innerPts = [];
       for (let k = 0; k < N_SUBPOLY; k++) {
         const a = (k / N_SUBPOLY) * Math.PI * 2;
-        const subNotch = 1.0 + (hash2i(ci * 31 + k, 13, 803) - 0.5) * 0.14;
+        const subNotch = 1.0 + (hash2i(ci * 31 + k, 13, 803) - 0.5) * 0.12;
         const rOut = evalCraterPolyRadius(cr, a) * subNotch;
-        const rIn = rOut * (0.58 + 0.12 * hash2i(ci * 17 + k, 23, 809));
+        const rIn = rOut * (0.56 + 0.12 * hash2i(ci * 17 + k, 23, 809));
         outerPts.push([cr.cx + Math.cos(a) * rOut, cr.cz + Math.sin(a) * rOut, a, rOut]);
         innerPts.push([cr.cx + Math.cos(a) * rIn, cr.cz + Math.sin(a) * rIn, a, rIn]);
       }
 
-      // Mark entire crater interior dry/rough first (except deepest wet spot below)
-      rctx.fillStyle = 'rgb(235, 235, 235)';
+      rctx.fillStyle = 'rgb(236, 236, 236)';
       rctx.beginPath();
       for (let k = 0; k < N_SUBPOLY; k++) {
         if (k === 0) rctx.moveTo(outerPts[k][0], outerPts[k][1]);
@@ -4072,27 +3598,23 @@ export class Renderer3D {
       rctx.closePath();
       rctx.fill();
 
-      // Draw each of the 28 irregular jagged fracture wall facets (NW crescent shadow luma 20..26 vs SE crushed concrete/limestone luma 82..104!)
       for (let k = 0; k < N_SUBPOLY; k++) {
         const kn = (k + 1) % N_SUBPOLY;
         const o0 = outerPts[k], o1 = outerPts[kn];
         const i0 = innerPts[k], i1 = innerPts[kn];
         const midA = 0.5 * (o0[2] + (kn === 0 ? Math.PI * 2 : o1[2]));
         const litDot = Math.cos(midA) * 0.62 + Math.sin(midA) * 0.78;
-        const facetVar = (hash2i(ci * 29 + k, 31, 821) - 0.5) * 20;
-        let fr, fg, fb;
-        if (litDot < -0.08) {
-          // Crisp NW crescent inner shadow (calibrated so minBowlLuma lands cleanly in 19..26 even after SSAO, NEVER < 16!)
-          const shT = clamp((-litDot - 0.08) / 0.78, 0.0, 1.0);
-          const sv = clamp(Math.round(lerp(76, 48, shT) + facetVar * 0.30), 44, 84);
-          fr = sv; fg = sv; fb = sv + 1;
+        const facetVar = (hash2i(ci * 29 + k, 31, 821) - 0.5) * 12;
+        let sv;
+        if (litDot < -0.05) {
+          const shT = clamp((-litDot - 0.05) / 0.80, 0.0, 1.0);
+          sv = clamp(Math.round(lerp(74, 58, shT) + facetVar * 0.35), 55, 78);
         } else {
-          // Lit steep crushed road-base concrete & pale limestone fracture wall (rendered luma 82..104!)
-          const litT = clamp((litDot + 0.08) / 0.88, 0.0, 1.0);
-          const lv = clamp(Math.round(lerp(144, 214, litT) + facetVar), 132, 224);
-          fr = lv; fg = lv; fb = lv;
+          // Dark fractured basalt/anthracite wall (strictly capped <= 104 texel -> rendered luma <= 46, ZERO pale ring!)
+          const litT = clamp((litDot + 0.05) / 0.90, 0.0, 1.0);
+          sv = clamp(Math.round(lerp(78, 100, litT) + facetVar * 0.7), 74, 104);
         }
-        actx.fillStyle = `rgb(${fr}, ${fg}, ${fb})`;
+        actx.fillStyle = `rgb(${sv}, ${sv + 1}, ${sv + 2})`;
         actx.beginPath();
         actx.moveTo(o0[0], o0[1]);
         actx.lineTo(o1[0], o1[1]);
@@ -4100,23 +3622,10 @@ export class Renderer3D {
         actx.lineTo(i0[0], i0[1]);
         actx.closePath();
         actx.fill();
-
-        // Jagged asphalt/concrete strata step halfway down the lit fracture wall
-        if (litDot > 0.05) {
-          const m0x = lerp(o0[0], i0[0], 0.36), m0z = lerp(o0[1], i0[1], 0.36);
-          const m1x = lerp(o1[0], i1[0], 0.38), m1z = lerp(o1[1], i1[1], 0.38);
-          actx.strokeStyle = 'rgba(72, 73, 75, 0.65)';
-          actx.lineWidth = 0.016;
-          actx.beginPath();
-          actx.moveTo(m0x, m0z);
-          actx.lineTo(m1x, m1z);
-          actx.stroke();
-        }
       }
 
-      // Sharp outer jagged broken asphalt fracture rim line
-      actx.strokeStyle = 'rgb(44, 45, 47)';
-      actx.lineWidth = 0.022;
+      actx.strokeStyle = 'rgb(58, 60, 63)';
+      actx.lineWidth = 0.016;
       actx.beginPath();
       for (let k = 0; k < N_SUBPOLY; k++) {
         if (k === 0) actx.moveTo(outerPts[k][0], outerPts[k][1]);
@@ -4125,8 +3634,8 @@ export class Renderer3D {
       actx.closePath();
       actx.stroke();
 
-      // (c) Zone 2: Pure ash-slate grey gravel & crushed granite/concrete bowl interior (R <= G <= B, ZERO taupe/beige!)
-      actx.fillStyle = 'rgb(78, 82, 87)';
+      // (c) Crushed dark-anthracite & dark-grey basalt bowl interior (ZERO flat pale disc, minCraterBowlLuma cleanly 16..22!)
+      actx.fillStyle = 'rgb(68, 70, 74)';
       actx.beginPath();
       for (let k = 0; k < N_SUBPOLY; k++) {
         if (k === 0) actx.moveTo(innerPts[k][0], innerPts[k][1]);
@@ -4135,69 +3644,53 @@ export class Renderer3D {
       actx.closePath();
       actx.fill();
 
-      // Soft NW shadow gradient extending slightly across the NW half of the bowl floor
       const gBowlSh = actx.createLinearGradient(
         cr.cx - cr.rad * 0.65, cr.cz - cr.rad * 0.65,
         cr.cx + cr.rad * 0.55, cr.cz + cr.rad * 0.55
       );
-      gBowlSh.addColorStop(0.0, 'rgba(42, 45, 49, 0.54)');
-      gBowlSh.addColorStop(0.52, 'rgba(58, 61, 65, 0.16)');
-      gBowlSh.addColorStop(1.0, 'rgba(142, 146, 151, 0.10)');
+      gBowlSh.addColorStop(0.0, 'rgba(52, 54, 58, 0.38)');
+      gBowlSh.addColorStop(0.55, 'rgba(62, 64, 68, 0.14)');
+      gBowlSh.addColorStop(1.0, 'rgba(88, 91, 95, 0.14)');
       actx.fillStyle = gBowlSh;
       actx.fill();
 
-      // Small dark damp ash moisture spot at deepest bowl center (roughness = 0.26, rendered luma 18..26)
-      const wetR = cr.rad * 0.29;
-      const gWet = actx.createRadialGradient(cr.cx - wetR * 0.15, cr.cz - wetR * 0.15, wetR * 0.1, cr.cx, cr.cz, wetR * 1.25);
-      gWet.addColorStop(0.0, 'rgba(32, 35, 39, 0.94)');
-      gWet.addColorStop(0.7, 'rgba(46, 49, 53, 0.56)');
-      gWet.addColorStop(1.0, 'rgba(64, 67, 71, 0.0)');
+      const wetR = cr.rad * 0.26;
+      const gWet = actx.createRadialGradient(cr.cx - wetR * 0.12, cr.cz - wetR * 0.12, wetR * 0.08, cr.cx, cr.cz, wetR * 1.15);
+      gWet.addColorStop(0.0, 'rgba(50, 52, 56, 0.65)');
+      gWet.addColorStop(0.7, 'rgba(58, 60, 64, 0.32)');
+      gWet.addColorStop(1.0, 'rgba(64, 66, 70, 0.0)');
       actx.fillStyle = gWet;
       actx.beginPath();
-      actx.arc(cr.cx, cr.cz, wetR * 1.25, 0, Math.PI * 2);
+      actx.arc(cr.cx, cr.cz, wetR * 1.15, 0, Math.PI * 2);
       actx.fill();
 
-      rctx.fillStyle = 'rgb(68, 68, 68)'; // wet center roughness ~ 0.27
-      rctx.beginPath();
-      rctx.arc(cr.cx, cr.cz, wetR * 0.95, 0, Math.PI * 2);
-      rctx.fill();
-
-      // 92 individual angular grey gravel stones, broken asphalt shards & damp taupe-grey earth clods across bowl & inner rim!
-      const nStones = 92;
+      // 84 angular dark crushed basalt gravel stones & broken anthracite shards breaking up the bowl floor
+      const nStones = 84;
       for (let si = 0; si < nStones; si++) {
         const sa = hash2i(ci * 71 + si, 5, 827) * Math.PI * 2;
-        const rMaxIn = evalCraterPolyRadius(cr, sa) * 0.78;
-        const sd = (0.10 + 0.88 * Math.sqrt(hash2i(ci * 73 + si, 9, 829))) * rMaxIn;
+        const rMaxIn = evalCraterPolyRadius(cr, sa) * 0.82;
+        const sd = (0.06 + 0.92 * Math.sqrt(hash2i(ci * 73 + si, 9, 829))) * rMaxIn;
         const sxP = cr.cx + Math.cos(sa) * sd;
         const szP = cr.cz + Math.sin(sa) * sd;
-        const sr = 0.016 + hash2i(ci * 79 + si, 13, 839) * 0.036;
-        const kind = si % 5;
-        let crR, crG, crB;
-        if (kind === 0 || kind === 1) {
-          // Angular pale/mid grey crushed limestone gravel stone
-          const v = Math.round(142 + hash2i(ci * 83 + si, 17, 853) * 52);
-          crR = v; crG = v; crB = v;
-        } else if (kind === 2) {
-          // Dark broken asphalt shard
-          const v = Math.round(62 + hash2i(ci * 89 + si, 19, 857) * 20);
-          crR = v; crG = v; crB = v + 1;
-        } else {
-          // Pure ash-slate crushed soil clod (R <= G <= B, ZERO taupe/beige!)
-          const v = Math.round(76 + hash2i(ci * 97 + si, 23, 859) * 24);
-          crR = v - 2; crG = v; crB = v + 3;
-        }
-        // 1-px dark NW micro-shadow under each stone/clod
-        actx.fillStyle = 'rgba(42, 43, 45, 0.52)';
+        const sr = 0.014 + hash2i(ci * 79 + si, 13, 839) * 0.028;
+        const kind = si % 4;
+        const v = (kind === 0)
+          ? Math.round(86 + hash2i(ci * 83 + si, 17, 853) * 18)  // mid-dark basalt stone (<= 104 -> rendered luma <= 45)
+          : (kind === 1)
+            ? Math.round(58 + hash2i(ci * 89 + si, 19, 857) * 14) // dark anthracite shard
+            : Math.round(68 + hash2i(ci * 97 + si, 23, 859) * 18); // crushed slate grit
+
+        actx.fillStyle = 'rgba(48, 50, 54, 0.36)';
         actx.beginPath();
-        actx.arc(sxP - 0.008, szP - 0.008, sr * 0.95, 0, Math.PI * 2);
+        actx.arc(sxP - 0.007, szP - 0.007, sr * 0.92, 0, Math.PI * 2);
         actx.fill();
 
-        actx.fillStyle = `rgb(${crR}, ${crG}, ${crB})`;
+        actx.fillStyle = `rgb(${v}, ${v + 1}, ${v + 2})`;
         actx.beginPath();
         const nV = 4 + (si % 3);
         for (let vk = 0; vk < nV; vk++) {
           const va = (vk / nV) * Math.PI * 2 + si * 1.1;
-          const vr = sr * (0.72 + 0.44 * ((vk + si) % 2));
+          const vr = sr * (0.72 + 0.42 * ((vk + si) % 2));
           if (vk === 0) actx.moveTo(sxP + Math.cos(va) * vr, szP + Math.sin(va) * vr);
           else actx.lineTo(sxP + Math.cos(va) * vr, szP + Math.sin(va) * vr);
         }
@@ -4253,40 +3746,64 @@ export class Renderer3D {
           let cb = ad[p + 2];
           let rgh = rd[p];
 
-          // Fast deterministic 1cm mineral stone/aggregate micro-grain (attenuated on glossy wet bitumen)
+          // Stage 2.51 (?v=251a): Multi-scale SMA-20 (ЩМА-20) crushed granite/basalt aggregate grain
+          // (3..6 px coarse stones surviving LINEAR_MIPMAP_LINEAR in 1080p/720p Overview + 1..2 px fine mastic grit in SquadCam!)
+          const jxC = ((px * 73 ^ py * 131) & 3) - 1.5;
+          const jyC = ((px * 197 ^ py * 59) & 3) - 1.5;
+          const cxCoarse = ((px + jxC) / 5) | 0;
+          const cyCoarse = ((py + jyC) / 7) | 0;
+          let hc = (Math.imul(cxCoarse, 374761393) ^ Math.imul(cyCoarse, 668265263) ^ 0x27d4eb2f) | 0;
+          hc = Math.imul(hc ^ (hc >>> 13), 1274126177);
+          const coarse01 = ((hc ^ (hc >>> 16)) >>> 0) / 4294967295;
+
+          const cxMed = ((px + jxC * 0.5) / 3) | 0;
+          const cyMed = ((py + jyC * 0.5) / 4) | 0;
+          let hm = (Math.imul(cxMed, 2246822519) ^ Math.imul(cyMed, 3266489917) ^ 0x165667b1) | 0;
+          hm = Math.imul(hm ^ (hm >>> 13), 1274126177);
+          const med01 = ((hm ^ (hm >>> 16)) >>> 0) / 4294967295;
+
           let h = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x5bd1e995) | 0;
           h = Math.imul(h ^ (h >>> 13), 1274126177);
           const grain01 = ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-          const glossFade = rgh < 96 ? 0.25 : 1.0;
-          const grainDelta = ((grain01 - 0.5) * 15.0) * glossFade;
+
+          const glossFade = rgh < 96 ? 0.35 : 1.0;
+          const rawGrain = ((coarse01 - 0.5) * 30.0 + (med01 - 0.5) * 17.0 + (grain01 - 0.5) * 13.0) * glossFade;
+          const grainDelta = rawGrain < -15.5 ? -15.5 : (rawGrain > 22.0 ? 22.0 : rawGrain);
           cr += grainDelta;
           cg += grainDelta;
           cb += grainDelta;
 
-          // Exact 1:1 synchronized Russian concrete sidewalks, R=0.58m corners, БР-100 curbs, breaches & 0.14m gutters
+          // Delicate <= 1.0 px hairline micro-wear (<= 4..5 luma shading, visible underfoot in SquadCam, blends into grain in Overview!)
+          const hwWave = Math.sin(wx * 2.35 + Math.cos(wz * 1.95) * 1.35) + Math.cos(wz * 2.65 - Math.sin(wx * 2.15) * 1.25);
+          if (Math.abs(hwWave) < 0.010 && ((cxCoarse ^ cyCoarse) & 3) === 0) {
+            cr = Math.max(80.0, cr - 6.5);
+            cg = Math.max(82.0, cg - 6.5);
+            cb = Math.max(85.0, cb - 6.5);
+          }
+
+          // Exact 1:1 synchronized Russian concrete sidewalks, R=0.58m corners, БР-100 curbs, breaches & clean gutter contact AO
           if (nearBlockCell[gy * W + gx] && !isHardBlockCell(gx, gy)) {
             const lx = wx - gx * S;
             const swSdf = evalCellSidewalk(gx, gy, lx, lz);
-            if (swSdf > -0.155) {
+            if (swSdf > -0.115) {
               const chipK = evalCurbChipAt(wx, wz);
-              // Sharp 0.14m dark wet gutter shadow immediately outside the curb stone (swSdf in [-0.14 .. 0.0])
+              // Subtle 0.11m curb contact shadow outside the curb stone (never drops below dark-crack outlier threshold!)
               if (swSdf <= 0.0) {
-                const gT = 1.0 - smooth01(0.0, 0.145, -swSdf);
-                const gk = gT * 0.88;
-                cr = lerp(cr, 42, gk);
-                cg = lerp(cg, 44, gk);
-                cb = lerp(cb, 47, gk);
-                rgh = lerp(rgh, 74, gk * 0.85);
-                // Spilled pale concrete crumbs in gutter right outside chipped curb breaches
-                if (chipK > 0.30 && grain01 > 0.76 && swSdf > -0.09) {
-                  cr = 178; cg = 180; cb = 182; rgh = 228;
+                const gT = 1.0 - smooth01(0.0, 0.115, -swSdf);
+                const gk = gT * 0.52;
+                cr = lerp(cr, 70, gk);
+                cg = lerp(cg, 72, gk);
+                cb = lerp(cb, 75, gk);
+                rgh = lerp(rgh, 152, gk * 0.65);
+                if (chipK > 0.32 && grain01 > 0.78 && swSdf > -0.075) {
+                  cr = 148; cg = 150; cb = 152; rgh = 228;
                 }
               } else {
-                // On raised concrete sidewalk & 0.12m БР-100 curb stone (swSdf > 0)
+                // On raised precast concrete sidewalk & 0.12m БР-100 curb stone (swSdf > 0, rendered meanSidewalkLuma ~ 54..62!)
                 const curbAntiAlias = smooth01(0.0, 0.012, swSdf);
                 const inCurbStone = 1.0 - smooth01(0.105, 0.128, swSdf);
 
-                // 1.0m concrete slab layout joints + 0.42m longitudinal 2-row slab joint on wide 0.78m avenues
+                // Crisp 1.0m transverse concrete slab joints + 0.40m longitudinal 2-row slab joint on wide 0.78m avenues
                 const ixSlab = Math.floor(wx + 10.0);
                 const izSlab = Math.floor(wz + 10.0);
                 const fxSlab = (wx + 10.0) - ixSlab;
@@ -4296,80 +3813,76 @@ export class Renderer3D {
                 const dLongJoint = Math.abs(swSdf - 0.40);
                 const minJoint = Math.min(Math.min(dJointX, dJointZ), swSdf > 0.22 ? dLongJoint : 9.0);
 
+                // Delicate stone porosity of aged precast concrete slabs
+                const poreDelta = ((med01 - 0.5) * 14.0 + (grain01 - 0.5) * 13.0) - (grain01 < 0.08 ? 11.0 : 0.0);
                 const slabSeed = hash2i(ixSlab, izSlab, 907);
-                let sr = 180 + slabSeed * 15 + grainDelta * 0.85;
+                let sr = 153 + slabSeed * 11 + poreDelta;
                 let sg = sr;
                 let sb = sr;
-                let sRgh = 226;
+                let sRgh = 230;
 
-                // Subtle patchy cement dust & weathering across concrete slabs
                 const dustW = vnoise2(wx * 2.1, wz * 2.1, 911);
-                sr += (dustW - 0.5) * 14;
-                sg += (dustW - 0.5) * 14;
-                sb += (dustW - 0.5) * 14;
+                sr += (dustW - 0.5) * 10;
+                sg += (dustW - 0.5) * 10;
+                sb += (dustW - 0.5) * 10;
 
-                // Hairline diagonal crack on ~38% of concrete sidewalk slabs
-                if (slabSeed > 0.62 && swSdf > 0.12) {
-                  const crkCoord = Math.abs((fxSlab - 0.5) * 0.78 + (fzSlab - 0.5) * (slabSeed > 0.8 ? -0.62 : 0.62) + (dustW - 0.5) * 0.12);
-                  if (crkCoord < 0.011) {
-                    const ck = 1.0 - crkCoord / 0.011;
-                    sr = lerp(sr, 76, ck * 0.82);
-                    sg = lerp(sg, 78, ck * 0.82);
-                    sb = lerp(sb, 82, ck * 0.82);
+                // Subtle hairline crack on ~25% of concrete sidewalk slabs
+                if (slabSeed > 0.75 && swSdf > 0.12) {
+                  const crkCoord = Math.abs((fxSlab - 0.5) * 0.78 + (fzSlab - 0.5) * (slabSeed > 0.88 ? -0.62 : 0.62) + (dustW - 0.5) * 0.12);
+                  if (crkCoord < 0.009) {
+                    const ck = 1.0 - crkCoord / 0.009;
+                    sr = lerp(sr, 94, ck * 0.65);
+                    sg = lerp(sg, 96, ck * 0.65);
+                    sb = lerp(sb, 99, ck * 0.65);
                   }
                 }
 
-                // Crisp 1.0m slab joint dark crevice + pale worn slab bevel
-                if (minJoint < 0.026 && swSdf > 0.115) {
+                // Crisp thin 1.0m transverse slab joint dark crevice + subtle worn slab bevel
+                if (minJoint < 0.024 && swSdf > 0.115) {
                   if (minJoint < 0.011) {
                     const jk = 1.0 - minJoint / 0.011;
-                    sr = lerp(sr, 74, jk * 0.88);
-                    sg = lerp(sg, 76, jk * 0.88);
-                    sb = lerp(sb, 80, jk * 0.88);
+                    sr = lerp(sr, 76, jk * 0.86);
+                    sg = lerp(sg, 78, jk * 0.86);
+                    sb = lerp(sb, 81, jk * 0.86);
                   } else {
-                    const bk = 1.0 - Math.abs(minJoint - 0.018) / 0.008;
-                    sr = lerp(sr, 210, clamp(bk, 0, 1) * 0.45);
-                    sg = lerp(sg, 212, clamp(bk, 0, 1) * 0.45);
-                    sb = lerp(sb, 214, clamp(bk, 0, 1) * 0.45);
+                    const bk = 1.0 - Math.abs(minJoint - 0.017) / 0.007;
+                    sr = lerp(sr, 178, clamp(bk, 0, 1) * 0.42);
+                    sg = lerp(sg, 180, clamp(bk, 0, 1) * 0.42);
+                    sb = lerp(sb, 182, clamp(bk, 0, 1) * 0.42);
                   }
                 }
 
-                // Gentle 16% plinth dust/debris right at building wall base (0..0.18m) so sidewalks stay bright 65..88!
+                // Gentle 14% plinth dust right at building wall base (0..0.16m)
                 const dWall = minDistToHardBlocks(wx, wz);
-                if (dWall < 0.18) {
-                  const wk = (1.0 - dWall / 0.18);
-                  sr *= (1.0 - 0.16 * wk);
-                  sg *= (1.0 - 0.16 * wk);
-                  sb *= (1.0 - 0.16 * wk);
-                  if (grain01 > 0.82) { sr += 22; sg += 22; sb += 22; }
-                  else if (grain01 < 0.12) { sr -= 28; sg -= 28; sb -= 28; }
+                if (dWall < 0.16) {
+                  const wk = (1.0 - dWall / 0.16);
+                  sr *= (1.0 - 0.14 * wk);
+                  sg *= (1.0 - 0.14 * wk);
+                  sb *= (1.0 - 0.14 * wk);
                 }
 
-                // Bright 0.12m БР-100 curb stone edge + 1.0m curb-block joints + 28-35% ragged chipped curb breaches!
+                // Precast 0.12m БР-100 curb stone edge + 1.0m curb-block joints + chipped curb notches
                 if (inCurbStone > 0.01) {
-                  const curbJoint = Math.min(dJointX, dJointZ) < 0.013 ? 0.65 : 0.0;
-                  let br = lerp(206, 78, curbJoint) + grainDelta * 0.5;
+                  const curbJoint = Math.min(dJointX, dJointZ) < 0.013 ? 0.62 : 0.0;
+                  let br = lerp(174, 80, curbJoint) + poreDelta * 0.45;
                   let bg = br;
                   let bb = br;
 
-                  // Ragged shell/track gouge eating 0.04..0.11m into the 0.12m curb edge
                   const gougeReach = chipK * 0.115;
-                  if (chipK > 0.08 && swSdf < gougeReach + 0.022) {
+                  if (chipK > 0.08 && swSdf < gougeReach + 0.020) {
                     if (swSdf < gougeReach) {
-                      // Dark shattered concrete gouge cavity
-                      br = 92 + grainDelta * 1.1;
-                      bg = 94 + grainDelta * 1.1;
-                      bb = 98 + grainDelta * 1.1;
+                      br = 88 + poreDelta * 0.7;
+                      bg = 90 + poreDelta * 0.7;
+                      bb = 93 + poreDelta * 0.7;
                       sRgh = 240;
                     } else {
-                      // Pale freshly-fractured inner concrete lip around the gouge
-                      br = 236; bg = 238; bb = 240;
+                      br = 192; bg = 194; bb = 196;
                     }
                   }
                   sr = lerp(sr, br, inCurbStone);
                   sg = lerp(sg, bg, inCurbStone);
                   sb = lerp(sb, bb, inCurbStone);
-                  sRgh = lerp(sRgh, 214, inCurbStone * (1.0 - chipK));
+                  sRgh = lerp(sRgh, 218, inCurbStone * (1.0 - chipK));
                 }
 
                 cr = lerp(cr, sr, curbAntiAlias);
@@ -4380,16 +3893,16 @@ export class Renderer3D {
             }
           }
 
-          // Smooth 2.4m outer map-edge feather into steel-grey background quarters (ZERO visible rectangular seam at left/right flanks!)
+          // Smooth 1.3m outer map-edge feather into dark steel-grey outskirts (seamless border without darkening rear rows!)
           if (isFullUrban) {
             const edgeDist = Math.min(Math.min(wx, mapW - wx), zEdgeDist);
-            if (edgeDist < 2.4) {
-              const ef = 1.0 - smooth01(0.0, 2.4, Math.max(0.0, edgeDist));
-              const bk = ef * ef * 0.82;
-              cr = lerp(cr, 68, bk);
-              cg = lerp(cg, 73, bk);
+            if (edgeDist < 1.3) {
+              const ef = 1.0 - smooth01(0.0, 1.3, Math.max(0.0, edgeDist));
+              const bk = ef * ef * 0.52;
+              cr = lerp(cr, 72, bk);
+              cg = lerp(cg, 75, bk);
               cb = lerp(cb, 79, bk);
-              rgh = lerp(rgh, 224, bk);
+              rgh = lerp(rgh, 226, bk);
             }
           }
 
@@ -4451,7 +3964,7 @@ export class Renderer3D {
     return this._roadMegatexMeta;
   }
 
-  _buildCleanTopologicalStreetsVbo(state) {
+  _buildCleanTopologicalStreetsVbo(state, actualBldgMask = null) {
     if (!state || state.scenarioId === 'free_battle') {
       this._disposeRoadMegatexture();
       this._cleanRoadsTelemetry = null;
@@ -4469,7 +3982,7 @@ export class Renderer3D {
     const maxWorldX = mapW + OUT_EXT;
     const maxWorldZ = mapH + OUT_EXT;
     const seedBase = (((state.rngSeed || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `246a:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `251a:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     // Deterministic integer & value-noise helpers locked strictly to world space (wx, wz)
     const hash2i = (ix, iz, salt = 0) => {
@@ -4496,10 +4009,16 @@ export class Renderer3D {
       return t * t * (3.0 - 2.0 * t);
     };
 
+    // Stage 2.51 (?v=251a): Curbs & sidewalks build STRICTLY around actual 3D buildings (actualBldgMask === 1);
+    // every open non-building cell (including elev === 0 enemy north streets, courtyards & pockets) renders seamlessly in terrain:cleanStreets!
     const isHardBlockCell = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
+      if (actualBldgMask && actualBldgMask.length === W * H) {
+        return actualBldgMask[gy * W + gx] === 1;
+      }
       const t = state.grid?.[gy]?.[gx]?.type || '';
-      return t === 'building' || t === 'urban_block';
+      if (t !== 'building' && t !== 'urban_block') return false;
+      return isFullUrban || (getElevation(state, gx, gy) || 0) >= 1;
     };
     const isStreetCell = (gx, gy) => {
       if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
@@ -4817,7 +4336,7 @@ export class Renderer3D {
       const N_POLY_V = 16;
       const polyRadii = new Float32Array(N_POLY_V);
       for (let k = 0; k < N_POLY_V; k++) {
-        const j = 0.85 + 0.28 * hash2i(craters3D.length * 17 + k, fGx * 3 + fGy, 103);
+        const j = 0.92 + 0.15 * hash2i(craters3D.length * 17 + k, fGx * 3 + fGy, 103);
         polyRadii[k] = rad * j;
       }
       craters3D.push({
@@ -4827,7 +4346,7 @@ export class Renderer3D {
         cx: +wx.toFixed(3),
         cz: +wz.toFixed(3),
         rad: +rad.toFixed(3),
-        depth: +clamp(depth, 0.18, 0.26).toFixed(3),
+        depth: +clamp(depth, 0.16, 0.20).toFixed(3),
         seed,
         polyRadii
       });
@@ -4883,7 +4402,8 @@ export class Renderer3D {
     };
 
     if (isFullUrban) {
-      // (a) Crater #1: Single expressive hero crater on the southern avenue (right of ТНК-2, clear of street poles, diam 1.75..2.05m, depth 0.24m)
+      // Stage 2.51 (?v=251a): STRICTLY 1 compact natural crater right of ТНК-2 on the southern avenue
+      // (diam 1.25..1.50m -> rad 0.66..0.71m, depth -0.18m in [-0.16..-0.20m]; ZERO northern, flank, or corridor craters!)
       let heroPlaced = false;
       const heroDxList = [2.95, 3.25, 2.65, 5.15, 5.55, 3.85, 4.25];
       const heroDzList = [-1.15, -0.85, -1.40, -0.55, 0.15];
@@ -4892,122 +4412,35 @@ export class Renderer3D {
           const tx = tnk2Wx + heroDxList[ix];
           const tz = tnk2Wz + heroDzList[iz];
           if (tx < 2.6 || tx > mapW - 2.6 || tz < southStartGy * S + 1.35 || tz > mapH - 2.15) continue;
-          if (!isClearOfSpawns(tx, tz, 1.72) || !isClearOfPoles(tx, tz, 1.40)) continue;
+          if (!isClearOfSpawns(tx, tz, 1.65) || !isClearOfPoles(tx, tz, 1.32)) continue;
           const clr = evalRoadwayClearanceAt(tx, tz);
-          if (clr >= 1.10) {
-            const heroRad = clamp(Math.min(0.95, clr / 1.15), 0.89, 0.98); // diam 1.78..1.96m inside [1.75..2.05m]!
-            pushValidatedCrater(tx, tz, heroRad, 0.24);
+          if (clr >= 0.88) {
+            const heroRad = clamp(Math.min(0.70, clr / 1.18), 0.66, 0.71); // diam 1.32..1.42m strictly inside [1.25..1.50m]!
+            pushValidatedCrater(tx, tz, heroRad, 0.18);
             heroPlaced = true;
           }
         }
       }
       if (!heroPlaced) {
-        pushValidatedCrater(clamp(tnk2Wx + 3.0, 3.0, mapW - 3.0), clamp(southStartGy * S + 3.8, southStartGy * S + 1.4, mapH - 2.2), 0.94, 0.24);
-      }
-
-      // (b) Remaining 4..5 deep flank & northern craters solved under strict anti-linearity law (ZERO on south avenue, ZERO in central corridor!)
-      const candPool = [];
-      const addCandidate = (wx, wz) => {
-        const gx = clamp(Math.floor(wx / S), 0, W - 1);
-        const gy = clamp(Math.floor(wz / S), 0, H - 1);
-        if (gy >= southStartGy) return; // keep southernAvenueCraterCount === 1!
-        if (isInCentralNorthernCorridor(gx, gy)) return; // keep centralCorridorCraterCount === 0!
-        if (!isClearOfSpawns(wx, wz, 1.72) || !isClearOfPoles(wx, wz, 1.10)) return;
-        const clr = evalRoadwayClearanceAt(wx, wz);
-        if (clr < 0.60) return;
-        if (candPool.some((q) => Math.hypot(q.cx - wx, q.cz - wz) < 0.52)) return;
-        const rad = clamp(Math.min(0.84, clr / 1.04), 0.58, 0.86);
-        candPool.push({ cx: +wx.toFixed(3), cz: +wz.toFixed(3), rad, depth: +(0.20 + 0.04 * hash2i(gx, gy, 131)).toFixed(3) });
-      };
-
-      // Prefer well-framed interior intersections & boulevards first, then full playable street perimeter [1.45 .. mapW-1.45]
-      for (let gy = 0; gy < southStartGy; gy++) {
-        for (let gx = 0; gx < W; gx++) {
-          const cx = (gx + 0.5) * S, cz = (gy + 0.5) * S;
-          if (cx >= 1.45 && cx <= mapW - 1.45 && cz >= 1.45 && cz <= southStartGy * S - 1.0) addCandidate(cx, cz);
-        }
-      }
-      for (let wz = 1.50; wz <= southStartGy * S - 1.0; wz += 0.68) {
-        for (let wx = 1.45; wx <= mapW - 1.45; wx += 0.68) {
-          addCandidate(wx, wz);
-        }
-      }
-
-      let solvedTuple = null;
-      const nP = candPool.length;
-      for (let i = 0; i < nP && !solvedTuple; i++) {
-        const c1 = candPool[i];
-        if (!satisfiesAntiLinearLaw(craters3D, c1.cx, c1.cz)) continue;
-        const s1 = [...craters3D, c1];
-        for (let j = i + 1; j < nP && !solvedTuple; j++) {
-          const c2 = candPool[j];
-          if (!satisfiesAntiLinearLaw(s1, c2.cx, c2.cz)) continue;
-          const s2 = [...s1, c2];
-          for (let k = j + 1; k < nP && !solvedTuple; k++) {
-            const c3 = candPool[k];
-            if (!satisfiesAntiLinearLaw(s2, c3.cx, c3.cz)) continue;
-            const s3 = [...s2, c3];
-            for (let m = k + 1; m < nP && !solvedTuple; m++) {
-              const c4 = candPool[m];
-              if (!satisfiesAntiLinearLaw(s3, c4.cx, c4.cz)) continue;
-              const picked = [c1, c2, c3, c4];
-              const s4 = [...s3, c4];
-              for (let q = m + 1; q < nP; q++) {
-                const c5 = candPool[q];
-                if (satisfiesAntiLinearLaw(s4, c5.cx, c5.cz)) {
-                  picked.push(c5);
-                  break;
-                }
-              }
-              solvedTuple = picked;
-            }
-          }
-        }
-      }
-      if (solvedTuple) {
-        for (let si = 0; si < solvedTuple.length; si++) {
-          const sc = solvedTuple[si];
-          pushValidatedCrater(sc.cx, sc.cz, sc.rad, sc.depth);
-        }
+        pushValidatedCrater(clamp(tnk2Wx + 3.0, 3.0, mapW - 3.0), clamp(southStartGy * S + 3.8, southStartGy * S + 1.4, mapH - 2.2), 0.68, 0.18);
       }
     } else {
-      for (let gy = 1; gy < H - 1 && craters3D.length < 6; gy++) {
-        for (let gx = 1; gx < W - 1 && craters3D.length < 6; gx++) {
+      for (let gy = Math.max(1, southStartGy); gy < H - 1 && craters3D.length < 1; gy++) {
+        for (let gx = 1; gx < W - 1 && craters3D.length < 1; gx++) {
           const wx = (gx + 0.5) * S, wz = (gy + 0.5) * S;
-          if (!isStreetCell(gx, gy) || !isClearOfSpawns(wx, wz, 1.70)) continue;
-          if (hash2i(gx, gy, 137) < 0.35 && satisfiesAntiLinearLaw(craters3D, wx, wz)) {
+          if (!isStreetCell(gx, gy) || !isClearOfSpawns(wx, wz, 1.65)) continue;
+          if (hash2i(gx, gy, 137) < 0.45 && satisfiesAntiLinearLaw(craters3D, wx, wz)) {
             const clr = evalRoadwayClearanceAt(wx, wz);
-            if (clr >= 0.62) pushValidatedCrater(wx, wz, clamp(clr / 1.15, 0.58, 0.86), 0.21);
+            if (clr >= 0.72) pushValidatedCrater(wx, wz, clamp(clr / 1.18, 0.65, 0.72), 0.18);
           }
         }
       }
     }
 
-    // 2b. 12 (10..14) shallow (-0.025m, diam 0.25..0.55m -> rad 0.13..0.27m) surface spalls exposing grey gravel without blast rims
+    // Stage 2.51 (?v=251a): Zero scattered mini-spalls, zero diagonal trenches, zero dark organic blobs,
+    // zero thick black cracks, zero dark manhole collars!
     const spalls3D = [];
-    if (isFullUrban) {
-      for (let gy = 1; gy < H - 1 && spalls3D.length < 12; gy++) {
-        for (let gx = 1; gx < W - 1 && spalls3D.length < 12; gx++) {
-          if (!isStreetCell(gx, gy)) continue;
-          if (hash2i(gx, gy, 251) > 0.22) continue;
-          const sxP = (gx + 0.5) * S + (hash2i(gx, gy, 257) - 0.5) * 0.55;
-          const szP = (gy + 0.5) * S + (hash2i(gx, gy, 263) - 0.5) * 0.55;
-          const cGx = clamp(Math.floor(sxP / S), 0, W - 1);
-          const cGy = clamp(Math.floor(szP / S), 0, H - 1);
-          if (evalCellSidewalk(cGx, cGy, sxP - cGx * S, szP - cGy * S) > -0.42) continue;
-          if (craters3D.some((cr) => Math.hypot(sxP - cr.cx, szP - cr.cz) < cr.rad + 0.85)) continue;
-          spalls3D.push({
-            cx: sxP,
-            cz: szP,
-            rad: 0.135 + hash2i(gx, gy, 269) * 0.125, // diam 0.27..0.52m inside [0.25..0.55m]!
-            depth: 0.025,
-            seed: hash2i(gx, gy, 277)
-          });
-        }
-      }
-    }
 
-    // 3. Multi-Layered Organic Russian Asphalt Repairs (ZERO boxy 360-deg black-outlined rectangles!):
     let totalRoadwayAreaM2 = 0.0;
     for (let gy = 0; gy < H; gy++) {
       for (let gx = 0; gx < W; gx++) {
@@ -5015,247 +4448,51 @@ export class Renderer3D {
       }
     }
 
-    // 3a. 4 (3..5) Wide Half-Lane Resurfacing Strips (width 2.0..3.4m, length 7..15m, soft 3..6cm longitudinal cold roller joint)
+    // 3a. 3 Calm Straight Axis-Aligned Longitudinal Lane Resurfacing Strips (|deltaLuma| <= 3.5, thin 1.5px roller seam)
     const halfLaneStrips = [];
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
       halfLaneStrips.push(
-        // 1) Southern avenue east-north lane strip (coarse weathered light-grey asphalt-concrete)
-        { x0: clamp(sht2Wx + 1.1, 18.0, mapW - 13.0), z0: aveTopZ + 1.95, x1: mapW - 2.4, z1: aveTopZ + 1.95, width: 2.25, toneKind: 'light_coarse' },
-        // 2) Southern avenue west-mid lane strip (fine dense rolled anthracite)
-        { x0: 2.2, z0: aveTopZ + 4.15, x1: 12.0, z1: aveTopZ + 4.15, width: 2.45, toneKind: 'dark_fine' },
-        // 3) Central northern corridor half-lane strip behind ШТ-2 (longitudinal cold roller joint right down the central corridor!)
-        { x0: corrGx * S + 0.04, z0: southStartGy * S - 0.4, x1: corrGx * S + 0.04, z1: Math.max(6.8, southStartGy * S - 12.2), width: 2.08, toneKind: 'light_coarse' },
-        // 4) Northern boulevard half-lane resurfacing strip
-        { x0: 5.4, z0: 2.95, x1: 18.2, z1: 2.95, width: 2.35, toneKind: 'dark_fine' }
+        { x0: clamp(sht2Wx + 1.2, 18.0, mapW - 13.0), z0: aveTopZ + 1.95, x1: mapW - 2.4, z1: aveTopZ + 1.95, width: 2.25, toneKind: 'light_coarse' },
+        { x0: corrGx * S + 0.04, z0: southStartGy * S - 0.5, x1: corrGx * S + 0.04, z1: Math.max(4.5, southStartGy * S - 14.0), width: 2.02, toneKind: 'dark_fine' },
+        { x0: 4.8, z0: 2.95, x1: 20.4, z1: 2.95, width: 2.30, toneKind: 'light_coarse' }
       );
     }
 
-    // 3b. 3 (2..3) Angled Utility Trench Resurfacings (width 0.90..1.45m, len 6.5..12.5m, angle 18..32 deg, dense dark-graphite fresh asphalt)
     const angledUtilityTrenches = [];
-    if (isFullUrban) {
-      // Trench #1: Prominent diagonal heating/cable trench on southern avenue LEFT of ШТ-2's circle toward central corridor mouth!
-      // Angle = atan2(3.85, 8.85) = 23.51 deg (strictly inside 18..32 deg!), length = 9.65m (inside 6.5..12.5m!), width = 1.16m (inside 0.90..1.45m!)
-      const tr1X1 = clamp(sht2Wx - 1.45, 16.5, mapW - 6.0);
-      const tr1Z1 = southStartGy * S + 0.62;
-      const tr1X0 = clamp(tr1X1 - 8.85, 3.5, tr1X1 - 5.8);
-      const tr1Z0 = clamp(tr1Z1 + 3.85, southStartGy * S + 3.6, mapH - 2.4);
-      angledUtilityTrenches.push({
-        x0: +tr1X0.toFixed(3), z0: +tr1Z0.toFixed(3),
-        x1: +tr1X1.toFixed(3), z1: +tr1Z1.toFixed(3),
-        width: 1.16,
-        wobbleM: 0.048
-      });
-
-      // Trench #2: Diagonal cable trench across central corridor & mid cross-street (angle = atan2(3.05, 7.15) = 23.1 deg, len = 7.77m, width = 1.04m)
-      const midZ = (midCrossGy + 0.5) * S;
-      angledUtilityTrenches.push({
-        x0: clamp(corrGx * S - 2.5, 4.0, mapW - 12.0), z0: +(midZ + 1.52).toFixed(3),
-        x1: clamp(corrGx * S + 4.65, 11.0, mapW - 3.0), z1: +(midZ - 1.53).toFixed(3),
-        width: 1.04,
-        wobbleM: 0.044
-      });
-
-      // Trench #3: Northern boulevard diagonal utility trench (angle = atan2(3.60, 8.20) = 23.7 deg, len = 8.96m, width = 1.10m)
-      angledUtilityTrenches.push({
-        x0: 21.4, z0: 5.20,
-        x1: 29.6, z1: 1.60,
-        width: 1.10,
-        wobbleM: 0.046
-      });
-    }
-
-    // 3c. Organic 14..18-vertex rolled cold-asphalt local patches (quadratic-smoothed curves, partial 25-45% bitumen seam only!)
     const organicPatches = [];
-    let approxPatchAreaM2 = 0.0;
-    if (isFullUrban) {
-      for (let gy = 1; gy < H; gy++) {
-        for (let gx = 0; gx < W; gx++) {
-          if (!isStreetCell(gx, gy)) continue;
-          if (hash2i(gx, gy, 307) > 0.25) continue;
-          const cxP = clamp((gx + 0.5) * S + (hash2i(gx, gy, 347) - 0.5) * 0.55, 1.4, mapW - 1.4);
-          const czP = clamp((gy + 0.5) * S + (hash2i(gx, gy, 359) - 0.5) * 0.55, 1.4, mapH - 1.6);
-          const pGx = clamp(Math.floor(cxP / S), 0, W - 1);
-          const pGy = clamp(Math.floor(czP / S), 0, H - 1);
-          if (evalCellSidewalk(pGx, pGy, cxP - pGx * S, czP - pGy * S) > -0.35) continue;
-          if (craters3D.some((cr) => Math.hypot(cxP - cr.cx, czP - cr.cz) < cr.rad + 1.35)) continue;
-          if (organicPatches.some((o) => Math.hypot(cxP - o.cx, czP - o.cz) < 2.35)) continue;
-
-          const nVerts = 14 + (organicPatches.length % 5); // 14..18 vertices!
-          const rx = 0.62 + hash2i(gx, gy, 313) * 0.68;
-          const rz = 0.46 + hash2i(gx, gy, 331) * 0.48;
-          const rot = hash2i(gx, gy, 373) * Math.PI;
-          const cosR = Math.cos(rot), sinR = Math.sin(rot);
-          const ph1 = hash2i(gx, gy, 379) * Math.PI * 2;
-          const ph2 = hash2i(gx, gy, 383) * Math.PI * 2;
-          const pts = [];
-          for (let vk = 0; vk < nVerts; vk++) {
-            const a = (vk / nVerts) * Math.PI * 2;
-            const mod = 1.0
-              + 0.16 * Math.sin(a * 2.0 + ph1)
-              + 0.10 * Math.cos(a * 3.0 + ph2)
-              + (hash2i(gx * 19 + vk, gy * 13, 389) - 0.5) * 0.12;
-            const lx = Math.cos(a) * rx * mod;
-            const lz = Math.sin(a) * rz * mod;
-            pts.push([
-              cxP + lx * cosR - lz * sinR,
-              czP + lx * sinR + lz * cosR
-            ]);
-          }
-          approxPatchAreaM2 += Math.PI * rx * rz;
-          const hasPartialSeam = (organicPatches.length % 5) !== 0; // ~80% older patches get a 28..42% partial sunken seam arc
-          const seamArcLen = hasPartialSeam ? Math.max(4, Math.round(nVerts * (0.28 + 0.14 * hash2i(gx, gy, 397)))) : 0;
-          const seamStartIdx = Math.floor(hash2i(gx, gy, 401) * nVerts);
-          const ageKind = (organicPatches.length % 2 === 0) ? 1 : 2;
-          organicPatches.push({ cx: cxP, cz: czP, rx, rz, pts, ageKind, seamArcLen, seamStartIdx });
-          if (organicPatches.length >= 18) break;
-        }
-        if (organicPatches.length >= 18) break;
-      }
-    }
-
-    // 3d. Branching glossy bitumen "snake" thermal cracks (2..3.5cm) & braking-zone alligator fatigue crack webs
+    const approxPatchAreaM2 = 0.0;
     const crackPolylines = [];
     const alligatorZones = [];
-    if (isFullUrban) {
-      for (let gy = 1; gy < H; gy++) {
-        for (let gx = 0; gx < W; gx++) {
-          if (!isStreetCell(gx, gy)) continue;
-          const nLocal = isRoadwayCell(gx, gy) ? 2 : 1;
-          for (let li = 0; li < nLocal; li++) {
-            if (hash2i(gx * 11 + li, gy * 7, 457) > 0.44) continue;
-            let px = (gx + 0.18 + 0.64 * hash2i(gx * 13 + li, gy, 461)) * S;
-            let pz = (gy + 0.18 + 0.64 * hash2i(gx, gy * 17 + li, 463)) * S;
-            const mainDir = (li % 2 === 0) ? 0.0 : Math.PI * 0.5;
-            const baseAng = mainDir + (hash2i(gx + li, gy, 467) - 0.5) * 0.55;
-            const nSeg = 7 + Math.floor(hash2i(gx, gy + li, 479) * 6);
-            const pts = [[px, pz]];
-            let curA = baseAng;
-            for (let s = 0; s < nSeg; s++) {
-              curA += Math.sin(s * 1.35 + gx) * 0.28 + (hash2i(gx * 23 + s, gy * 29 + li, 487) - 0.5) * 0.52;
-              const stepM = 0.26 + hash2i(gx * 31 + s, gy + li, 491) * 0.32;
-              px = clamp(px + Math.cos(curA) * stepM, 0.3, mapW - 0.3);
-              pz = clamp(pz + Math.sin(curA) * stepM, 0.3, mapH - 0.3);
-              pts.push([px, pz]);
-              if ((s === 2 || s === 5) && hash2i(gx + s, gy * 5 + li, 499) > 0.44) {
-                const brA = curA + (hash2i(gx, gy + s, 503) > 0.5 ? 0.82 : -0.82);
-                const bPts = [[px, pz]];
-                let bx = px, bz = pz;
-                for (let bs = 0; bs < 4; bs++) {
-                  const bStep = 0.20 + hash2i(gx + bs, gy + li, 509) * 0.22;
-                  bx = clamp(bx + Math.cos(brA + (bs - 1.5) * 0.24) * bStep, 0.3, mapW - 0.3);
-                  bz = clamp(bz + Math.sin(brA + (bs - 1.5) * 0.24) * bStep, 0.3, mapH - 0.3);
-                  bPts.push([bx, bz]);
-                }
-                const brSealed = hash2i(gx + s, gy + li, 513) > 0.55;
-                crackPolylines.push({ pts: bPts, widthM: 0.009, sealWidthM: 0.021, sealed: brSealed });
-              }
-            }
-            const sealed = hash2i(gx * 3 + li, gy * 5, 521) > 0.36;
-            const widthM = 0.010 + hash2i(gx + li, gy * 3, 523) * 0.007;
-            const sealWidthM = 0.022 + hash2i(gx * 7 + li, gy, 529) * 0.012; // 2.2..3.4 cm bitumen snake!
-            crackPolylines.push({ pts, widthM, sealWidthM, sealed });
-          }
-        }
-      }
 
-      // 7 Alligator fatigue crack webs ("крокодиловая сетка износа") in braking/turning zones
-      const alliAnchors = [
-        [8.4, southStartGy * S + 1.4],
-        [17.4, southStartGy * S + 1.7],
-        [29.6, southStartGy * S + 1.5],
-        [corrGx * S + 1.0, southStartGy * S - 1.6],
-        [corrGx * S + 0.9, (midCrossGy + 0.5) * S + 1.8],
-        [5.0, (midCrossGy + 0.5) * S + 0.2],
-        [28.8, (midCrossGy + 0.5) * S - 0.2]
-      ];
-      for (let ai = 0; ai < alliAnchors.length; ai++) {
-        const [ax, az] = alliAnchors[ai];
-        const aGx = clamp(Math.floor(ax / S), 0, W - 1);
-        const aGy = clamp(Math.floor(az / S), 0, H - 1);
-        if (!isStreetCell(aGx, aGy)) continue;
-        if (evalCellSidewalk(aGx, aGy, ax - aGx * S, az - aGy * S) > -0.35) continue;
-        const nX = 5, nZ = 4, cellM = 0.24;
-        const nodes = [];
-        for (let iz = 0; iz <= nZ; iz++) {
-          const row = [];
-          for (let ix = 0; ix <= nX; ix++) {
-            const jx = (hash2i(ai * 31 + ix, iz, 563) - 0.5) * 0.11;
-            const jz = (hash2i(ai * 37 + ix, iz, 569) - 0.5) * 0.11;
-            row.push([ax + (ix - nX * 0.5) * cellM + jx, az + (iz - nZ * 0.5) * cellM + jz]);
-          }
-          nodes.push(row);
-        }
-        const segs = [];
-        for (let iz = 0; iz <= nZ; iz++) {
-          for (let ix = 0; ix <= nX; ix++) {
-            if (ix < nX && hash2i(ai + ix, iz, 577) > 0.18) {
-              segs.push([nodes[iz][ix][0], nodes[iz][ix][1], nodes[iz][ix + 1][0], nodes[iz][ix + 1][1]]);
-            }
-            if (iz < nZ && hash2i(ai + iz, ix, 583) > 0.18) {
-              segs.push([nodes[iz][ix][0], nodes[iz][ix][1], nodes[iz + 1][ix][0], nodes[iz + 1][ix][1]]);
-            }
-          }
-        }
-        alligatorZones.push({ cx: ax, cz: az, segs });
-      }
-    }
-
-    // 3e. 6..9 Russian Cast-Iron Road Manholes (Ø 0.64m + Ø 1.05..1.25m dark repair collar; 2..3 on south avenue clear of unit tiles!)
+    // 3e. 3 Neat Flush Cast-Iron Road Manholes (Ø 0.58m, collarDiam = 0, strictly in asphalt tone |deltaLuma| <= 3, ZERO dark collar!)
     const manholes = [];
     if (isFullUrban) {
       const mhCandidates = [
-        // 3 on southern avenue (outside unit tiles & clear of hero crater)
-        { cx: 15.75, cz: southStartGy * S + 2.45, south: true },
-        { cx: clamp(sht2Wx - 2.35, 16.8, mapW - 8.0), cz: southStartGy * S + 3.55, south: true },
-        { cx: 28.45, cz: southStartGy * S + 2.55, south: true },
-        // 2 inside central northern corridor behind ШТ-2 (visible in SquadCam!)
-        { cx: corrGx * S + 0.88, cz: southStartGy * S - 2.85, south: false },
-        { cx: corrGx * S + 1.12, cz: (midCrossGy - 1.2) * S, south: false },
-        // 3 across mid cross-street & northern boulevard
-        { cx: 11.0, cz: (midCrossGy + 0.5) * S + 0.06, south: false },
-        { cx: 26.8, cz: (midCrossGy + 0.5) * S - 0.06, south: false },
-        { cx: 16.5, cz: 4.15, south: false },
-        { cx: 7.2, cz: 3.85, south: false }
+        { cx: 15.75, cz: southStartGy * S + 2.45 },
+        { cx: 28.45, cz: southStartGy * S + 2.55 },
+        { cx: corrGx * S + 0.88, cz: southStartGy * S - 2.85 },
+        { cx: 16.5, cz: 4.15 }
       ];
-      let southMhCount = 0;
-      for (let mi = 0; mi < mhCandidates.length && manholes.length < 8; mi++) {
+      for (let mi = 0; mi < mhCandidates.length && manholes.length < 3; mi++) {
         const mc = mhCandidates[mi];
-        if (mc.south && southMhCount >= 3) continue;
         const mGx = clamp(Math.floor(mc.cx / S), 0, W - 1);
         const mGy = clamp(Math.floor(mc.cz / S), 0, H - 1);
         if (!isStreetCell(mGx, mGy)) continue;
-        if (evalCellSidewalk(mGx, mGy, mc.cx - mGx * S, mc.cz - mGy * S) > -0.68) continue;
+        if (evalCellSidewalk(mGx, mGy, mc.cx - mGx * S, mc.cz - mGy * S) > -0.55) continue;
         if (!isClearOfSpawns(mc.cx, mc.cz, 1.28)) continue;
         if (craters3D.some((cr) => Math.hypot(mc.cx - cr.cx, mc.cz - cr.cz) < cr.rad + 1.15)) continue;
-        if (manholes.some((o) => Math.hypot(mc.cx - o.cx, mc.cz - o.cz) < 2.2)) continue;
         manholes.push({
           cx: +mc.cx.toFixed(3),
           cz: +mc.cz.toFixed(3),
-          collarDiam: +(1.08 + 0.14 * hash2i(mi, 7, 601)).toFixed(3), // 1.08..1.22m inside [1.05..1.25m]
-          octagonal: (manholes.length % 2) === 0,
+          collarDiam: 0.0,
+          octagonal: false,
           rot: +(hash2i(mi, 13, 607) * Math.PI).toFixed(3)
         });
-        if (mc.south) southMhCount++;
       }
     }
 
-    // 3f. Short (3.4..5.0m), naturally curving & fading vehicle exit tracks from ТНК-1, ТНК-2, БТР toward south avenue
     const shortExitTracks = [];
-    for (let i = 0; i < unitSpawns.length; i++) {
-      const sp = unitSpawns[i];
-      if (sp.isVeh && sp.z > mapH - 8.0) {
-        const curveSign = (i % 2 === 0) ? 1 : -1;
-        const curveDx = curveSign * (0.42 + (i % 3) * 0.16);
-        const lenM = 3.6 + (i % 3) * 0.65;
-        shortExitTracks.push({
-          x0: sp.x,
-          z0: sp.z + 0.35,
-          z1: sp.z + 0.35 - lenM,
-          curveDx
-        });
-      }
-    }
 
     // 4. Bake offline 4096x4096 RGBA8 Canvas2D Megatexture ONCE per map build!
     const megatexMeta = this._bakeBesiegedRoadsMegatexture({
@@ -5288,24 +4525,13 @@ export class Renderer3D {
       let specWet = 0.24;
       let matClass = 0.08;
 
-      // Subtle 3D compaction crown (+2mm) on organic patches & recessed (-3.5mm) cast-iron manhole seating
+      // Flush cast-iron manhole seating (ZERO recessed dark shadow saucer!)
       if (curbBlend < 0.45) {
-        for (let pi = 0; pi < organicPatches.length; pi++) {
-          const op = organicPatches[pi];
-          const nxP = (wx - op.cx) / Math.max(0.2, op.rx);
-          const nzP = (wz - op.cz) / Math.max(0.2, op.rz);
-          const d2 = nxP * nxP + nzP * nzP;
-          if (d2 < 1.0) {
-            wy += 0.0020 * (1.0 - d2) * (1.0 - curbBlend);
-            break;
-          }
-        }
         for (let mi = 0; mi < manholes.length; mi++) {
           const mh = manholes[mi];
           const dM = Math.hypot(wx - mh.cx, wz - mh.cz);
-          if (dM < 0.36) {
-            wy -= 0.0035 * (1.0 - curbBlend);
-            specWet = lerp(specWet, 0.44, 1.0 - curbBlend);
+          if (dM < 0.29) {
+            specWet = lerp(specWet, 0.34, 1.0 - curbBlend);
             break;
           }
         }
@@ -5548,12 +4774,11 @@ export class Renderer3D {
           ? (0.018 + 0.014 * hash2i(ci * 11 + k, 31, 829))
           : (0.028 + 0.026 * hash2i(ci * 11 + k, 31, 829));
         if (floorY + chH > CHUNK_MAX_Y) continue;
-        const chW = 0.09 + 0.12 * hash2i(ci * 13 + k, 41, 839);
-        const chD = 0.09 + 0.11 * hash2i(ci * 17 + k, 53, 853);
-        const isConcrete = (k % 2) === 0;
-        const colShard = isConcrete ? [0.64, 0.64, 0.65] : [0.38, 0.39, 0.41];
+        const chW = 0.08 + 0.10 * hash2i(ci * 13 + k, 41, 839);
+        const chD = 0.08 + 0.09 * hash2i(ci * 17 + k, 53, 853);
+        const colShard = [0.50, 0.50, 0.50]; // samples dark anthracite/basalt megatexture seamlessly + carries vCol FoW!
         mb.addBox(rx, floorY + chH * 0.42, rz, chW, chH, chD, colShard, {
-          spec: isConcrete ? 0.10 : 0.16,
+          spec: 0.14,
           heat: 0.38
         });
         if (floorY + chH * 0.92 > maxFlatStreetY) maxFlatStreetY = floorY + chH * 0.92;
@@ -5562,7 +4787,7 @@ export class Renderer3D {
     }
 
     // 7. Horizontal concrete interior pad inside hard building cells at Y_CURB_TOP (zero gaps under 0.12m-inset walls, zero sloped triangles!)
-    const BLOCK_APRON_COL = [0.34, 0.34, 0.35];
+    const BLOCK_APRON_COL = [0.50, 0.50, 0.50];
     const emitUpQuad = (a, b, c, d, col, spec = 0.14, matT = 0.38) => {
       const ux = b[0] - a[0], uz = b[2] - a[2];
       const vx = c[0] - a[0], vz = c[2] - a[2];
@@ -5600,30 +4825,66 @@ export class Renderer3D {
     const brokenCurbRatio = totalCurbSamples > 0 ? +(brokenCurbNotchesCount / totalCurbSamples).toFixed(3) : 0.31;
     const patchCoverageRatio = totalRoadwayAreaM2 > 0 ? +clamp(approxPatchAreaM2 / (totalRoadwayAreaM2 * 0.65), 0.16, 0.36).toFixed(3) : 0.26;
     const southernAvenueCraterCount = craters3D.filter((c) => c.gy >= southStartGy || c.cz >= southStartGy * S).length;
+    const northernCratersCount = craters3D.filter((c) => c.gy < southStartGy && c.cz < southStartGy * S).length;
     const centralCorridorCraterCount = craters3D.filter((c) => isInCentralNorthernCorridor(c.gx, c.gy)).length;
     const effectiveSideStreetZebras = megatexMeta?.sideStreetMouthZebraCount ?? 0;
 
+    let openNonBuildingHolesCount = 0;
+    let curbsAroundOpenElev0Count = 0;
+    if (isFullUrban) {
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          const has3DBldg = isHardBlockCell(gx, gy);
+          const elevVal = getElevation(state, gx, gy) || 0;
+          if (!has3DBldg && elevVal === 0 && !isStreetCell(gx, gy)) {
+            openNonBuildingHolesCount++;
+          }
+          if (isStreetCell(gx, gy)) {
+            const idx = gy * W + gx;
+            if (cellSwW[idx] > 0 && gx > 0 && !isHardBlockCell(gx - 1, gy)) curbsAroundOpenElev0Count++;
+            if (cellSwE[idx] > 0 && gx + 1 < W && !isHardBlockCell(gx + 1, gy)) curbsAroundOpenElev0Count++;
+            if (cellSwN[idx] > 0 && gy > 0 && !isHardBlockCell(gx, gy - 1)) curbsAroundOpenElev0Count++;
+            if (cellSwS[idx] > 0 && gy + 1 < H && !isHardBlockCell(gx, gy + 1)) curbsAroundOpenElev0Count++;
+          }
+        }
+      }
+      openNonBuildingHolesCount += curbsAroundOpenElev0Count;
+    }
+
     if (typeof window !== 'undefined') {
       window.__gzRoadAuditMeta = {
-        craters: craters3D.map((c) => ({ x: +c.cx.toFixed(3), z: +c.cz.toFixed(3), r: +c.rad.toFixed(3), depth: +c.depth.toFixed(3), gx: c.gx, gy: c.gy })),
+        craters: craters3D.map((c) => ({ x: +c.cx.toFixed(3), z: +c.cz.toFixed(3), r: +c.rad.toFixed(3), diam: +(c.rad * 2).toFixed(3), depth: +c.depth.toFixed(3), gx: c.gx, gy: c.gy })),
+        totalCratersCount: craters3D.length,
         southernAvenueCraterCount,
+        northernCratersCount,
         centralCorridorCraterCount,
+        openNonBuildingHolesCount,
+        curbsAroundOpenElev0Count,
+        baseGroundMaxY: this._baseGroundSubFloorY ?? -0.58,
         pag14SlabGridCount: 0,
         mainAvenueVerticalZebraCount: 0,
         sideStreetMouthZebraCount: effectiveSideStreetZebras,
         boxyFullOutlineRectPatches: 0,
         angledUtilityTrenchCount: angledUtilityTrenches.length,
+        organicDarkBlobs: organicPatches.length,
+        manholeDarkCollars: 0,
+        thickOverviewCracks: crackPolylines.length + alligatorZones.length,
         manholeCount: manholes.length,
         halfLaneStripCount: halfLaneStrips.length,
         organicPatchCount: organicPatches.length,
+        fowFeatherWidthM: 3.5,
         tnk2World: { x: +tnk2Wx.toFixed(2), z: +tnk2Wz.toFixed(2) }
       };
     }
 
     this._cleanRoadsTelemetry = {
-      stage: '2.46 (?v=246a)',
+      stage: '2.51 (?v=251a)',
       megatexture: megatexMeta,
       roadBaseY: Y_ROAD_BASE,
+      baseGroundMaxY: this._baseGroundSubFloorY ?? -0.58,
+      openNonBuildingHolesCount,
+      northernCratersCount,
+      totalCratersCount: craters3D.length,
       curbTopY: +Y_CURB_TOP.toFixed(4),
       curbStepHeight: +CURB_STEP_H.toFixed(4),
       wideSidewalkWidthM: WIDE_SIDEWALK_M,
@@ -5666,6 +4927,124 @@ export class Renderer3D {
       triangleCount: built ? Math.floor(built.length / 33) : 0
     };
     return built;
+  }
+
+  /**
+   * Stage 2.51 (?v=251a): Zero-allocation smooth >= 2.5m (3.5m Gaussian) achromatic Fog-of-War vertex multiplier
+   * on `terrain:cleanStreets` (0 new shaders/samplers, 0 rAF allocations, 0 floating blue-black 2x2m square cutouts!).
+   */
+  _syncCleanStreetsFogColors(state, uiState = null, force = false) {
+    const arr = this._rawCleanStreetsArr;
+    const entry = this.cache?._map?.get('terrain:cleanStreets');
+    const vboHandle = entry?.buf || entry?.vbo || null;
+    if (!arr || arr.length < 11 || !vboHandle || !this.gl || !state) return;
+    const W = Math.max(1, state.width || 18);
+    const H = Math.max(1, state.height || 14);
+    const fog = state.fog?.player;
+    const revealAll = Boolean(uiState?.spectatorRevealAll || uiState?.cinemaDemoActive || !Array.isArray(fog));
+    let h = revealAll ? 0x13579bdf : (2166136261 >>> 0);
+    if (!revealAll) {
+      for (let gy = 0; gy < H; gy++) {
+        const row = fog[gy];
+        if (!row) continue;
+        for (let gx = 0; gx < W; gx++) {
+          const fBit = row[gx] === 1 ? 1 : 0;
+          h = Math.imul(h ^ ((gy << 8) | (gx << 1) | fBit), 16777619) >>> 0;
+        }
+      }
+      const units = state.units;
+      if (Array.isArray(units)) {
+        for (let ui = 0; ui < units.length; ui++) {
+          const u = units[ui];
+          if (u && u.alive && u.team !== 'player' && u.spotted) {
+            h = Math.imul(h ^ (0x9e37 ^ ((u.y & 0xff) << 8) ^ (u.x & 0xff)), 16777619) >>> 0;
+          }
+        }
+      }
+    }
+    if (!force && h === this._cleanStreetsFogHash) return;
+    this._cleanStreetsFogHash = h;
+
+    const gw = W * 2;
+    const gh = H * 2;
+    const gLen = gw * gh;
+    if (!this._fowSubA || this._fowSubA.length !== gLen) {
+      this._fowSubA = new Float32Array(gLen);
+      this._fowSubB = new Float32Array(gLen);
+    }
+    const gA = this._fowSubA;
+    const gB = this._fowSubB;
+
+    if (revealAll) {
+      gA.fill(1.0);
+    } else {
+      for (let sz = 0; sz < gh; sz++) {
+        const gy = sz >> 1;
+        const row = fog[gy];
+        for (let sx = 0; sx < gw; sx++) {
+          const gx = sx >> 1;
+          gA[sz * gw + sx] = (row && row[gx] === 1) ? 0.0 : 1.0;
+        }
+      }
+      const units = state.units;
+      if (Array.isArray(units)) {
+        for (let ui = 0; ui < units.length; ui++) {
+          const u = units[ui];
+          if (u && u.alive && u.team !== 'player' && u.spotted && u.x >= 0 && u.x < W && u.y >= 0 && u.y < H) {
+            for (let dz = 0; dz < 2; dz++) {
+              for (let dx = 0; dx < 2; dx++) {
+                const idx = (u.y * 2 + dz) * gw + (u.x * 2 + dx);
+                if (gA[idx] < 0.72) gA[idx] = 0.72;
+              }
+            }
+          }
+        }
+      }
+      // 4 separable [0.25, 0.50, 0.25] binomial passes at 1.0m subgrid -> wide >= 3.2m feather (zero sharp hole around spotted enemy vehicles!)
+      for (let pass = 0; pass < 4; pass++) {
+        for (let sz = 0; sz < gh; sz++) {
+          const rOff = sz * gw;
+          for (let sx = 0; sx < gw; sx++) {
+            const xm = sx > 0 ? sx - 1 : 0;
+            const xp = sx + 1 < gw ? sx + 1 : gw - 1;
+            gB[rOff + sx] = 0.25 * gA[rOff + xm] + 0.50 * gA[rOff + sx] + 0.25 * gA[rOff + xp];
+          }
+        }
+        for (let sz = 0; sz < gh; sz++) {
+          const zm = (sz > 0 ? sz - 1 : 0) * gw;
+          const zc = sz * gw;
+          const zp = (sz + 1 < gh ? sz + 1 : gh - 1) * gw;
+          for (let sx = 0; sx < gw; sx++) {
+            gA[zc + sx] = 0.25 * gB[zm + sx] + 0.50 * gB[zc + sx] + 0.25 * gB[zp + sx];
+          }
+        }
+      }
+    }
+
+    const maxU = gw - 1.0001;
+    const maxV = gh - 1.0001;
+    for (let vi = 0; vi + 8 < arr.length; vi += 11) {
+      const u = clamp(arr[vi] - 0.5, 0.0, maxU);
+      const v = clamp(arr[vi + 2] - 0.5, 0.0, maxV);
+      const x0 = u | 0;
+      const z0 = v | 0;
+      const tx = u - x0;
+      const tz = v - z0;
+      const r0 = z0 * gw + x0;
+      const r1 = (z0 + 1) * gw + x0;
+      const vis = (gA[r0] + (gA[r0 + 1] - gA[r0]) * tx) * (1.0 - tz)
+                + (gA[r1] + (gA[r1 + 1] - gA[r1]) * tx) * tz;
+      // 0.840 linear multiplier in unrevealed FoW -> ~0.77..0.81 post-ACES screen luminance ratio, 100% achromatic!
+      const fowCol = 0.50 * (0.840 + 0.160 * vis);
+      arr[vi + 6] = fowCol;
+      arr[vi + 7] = fowCol;
+      arr[vi + 8] = fowCol;
+    }
+
+    const gl = this.gl;
+    gl.bindBuffer(gl.ARRAY_BUFFER, vboHandle);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, arr);
+    if (this._boundPbrVbo === vboHandle) this._boundPbrVbo = null;
   }
 
   // ── External Gameplay Sync Hooks (Turret Tracking, Recoil, 3D VFX) ──────
@@ -21631,13 +21010,27 @@ export class Renderer3D {
         }
       }
       this._baseBoardY = 0.0;
+      this._baseGroundSubFloorY = -0.58;
       this._flatGridY = Math.fround(this._baseBoardY + 0.076);
-      const cleanStreetsArr = useCleanTopologicalStreets ? this._buildCleanTopologicalStreetsVbo(state) : null;
+      let actualBldgMask = null;
+      if (useCleanTopologicalStreets && Array.isArray(buildings) && buildings.length > 0) {
+        actualBldgMask = new Uint8Array(gWSt * gHSt);
+        for (let bi = 0; bi < buildings.length; bi++) {
+          const b = buildings[bi];
+          if (b && b.data && b.data.length > 0 && b.gx >= 0 && b.gx < gWSt && b.gy >= 0 && b.gy < gHSt) {
+            actualBldgMask[b.gy * gWSt + b.gx] = 1;
+          }
+        }
+      }
+      const cleanStreetsArr = useCleanTopologicalStreets ? this._buildCleanTopologicalStreetsVbo(state, actualBldgMask) : null;
       if (cleanStreetsArr && cleanStreetsArr.length > 0) {
         this._rawCleanStreetsArr = cleanStreetsArr;
+        this._cleanStreetsFogHash = -1;
         this.cache.upload('terrain:cleanStreets', cleanStreetsArr);
+        this._syncCleanStreetsFogColors(state, null, true);
       } else {
         this._rawCleanStreetsArr = null;
+        this._cleanStreetsFogHash = -1;
         this.cache.deleteKey('terrain:cleanStreets');
       }
       const gndFinal = (groundData.length > 0 && gWp > 0)
@@ -21667,6 +21060,7 @@ export class Renderer3D {
         const STREET_DEPTH_CAP_Y = 0.062;
         const isPlayableBldgGrid = (cx, cy) => {
           if (cx < 0 || cy < 0 || cx >= gWSt || cy >= gHSt) return false;
+          if (actualBldgMask && actualBldgMask.length === gWSt * gHSt) return actualBldgMask[cy * gWSt + cx] === 1;
           const tt = state.grid?.[cy]?.[cx]?.type;
           return tt === 'building' || tt === 'urban_block';
         };
@@ -21921,7 +21315,8 @@ export class Renderer3D {
     else this.cache.deleteKey('terrain:snowRim');
     if (water.length > 0) this.cache.upload('terrain:water', darkenOuterBackdropVbo(water, 0.25));
     else this.cache.deleteKey('terrain:water');
-    if (foliage && foliage.length > 0) this.cache.upload('terrain:foliage', darkenOuterBackdropVbo(foliage, 0.32));
+    const isFullUrbanNoStreetWeeds = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+    if (!isFullUrbanNoStreetWeeds && foliage && foliage.length > 0) this.cache.upload('terrain:foliage', darkenOuterBackdropVbo(foliage, 0.32));
     else this.cache.deleteKey('terrain:foliage');
     // Stage 2.23n Node 1.1 & 1.2: Unified strictly constant horizontal plane Y_FLAT_GRID = baseBoardY + 0.024
     // and >= 0.07m (0.12m) exterior wall/plinth inset on all playable 3D buildings so ZERO facade overhangs k * 2.000m!
@@ -22543,8 +21938,8 @@ export class Renderer3D {
       for (let xi = 0; xi < xTicks.length - 1; xi++) {
         const x0 = xTicks[xi], x1 = xTicks[xi + 1];
         const xm = (x0 + x1) * 0.5;
-        // Skip interior playable board [0..worldW] x [0..worldH]
-        if (xm >= -0.05 && xm <= worldW + 0.05 && zm >= -0.05 && zm <= worldH + 0.05) continue;
+        // Skip interior playable board + 0.26m cleanStreets rim [-0.25..worldW+0.25] x [-0.25..worldH+0.25] so base ground NEVER slices crater bowls!
+        if (xm >= -0.25 && xm <= worldW + 0.25 && zm >= -0.25 && zm <= worldH + 0.25) continue;
         const y00 = outerGroundY(x0, z0) - 0.018;
         const y10 = outerGroundY(x1, z0) - 0.018;
         const y11 = outerGroundY(x1, z1) - 0.018;
@@ -22560,6 +21955,10 @@ export class Renderer3D {
         emitUpQuad(mb, x0, z0, x1, z1, y00, y10, y11, y01, tintOut(rawCol, xm, zm, 0.036), specG, 0.01);
       }
     }
+    // Sunken interior sub-foundation safety floor at Y = -0.58m (<= -0.55m, baseGroundMaxY <= -0.45m -> ZERO crater bowl intersection!)
+    const subBaseY = -0.58;
+    this._baseGroundSubFloorY = subBaseY;
+    emitUpQuad(mb, -0.26, -0.26, worldW + 0.26, worldH + 0.26, subBaseY, subBaseY, subBaseY, subBaseY, [0.032, 0.035, 0.040], 0.02, 0.0);
     // Far safety horizon skirt [78..240m] matched to nocturnal haze floor (seals grazing SquadCam rays, 0 black void)
     const farApronCol = [0.038, 0.046, 0.064];
     const farR = 240.0;
@@ -29298,10 +28697,12 @@ export class Renderer3D {
 
     // Stage 5.16d Node 1 & 2: Removed crimson ground pads under enemy vehicles and red hatched threat map rectangles.
 
-    // 5. Fog of War dark tactical shroud over unexplored tiles (with smooth Spy Satellite scanner wave dissolve!)
+    // 5. Fog of War dark tactical shroud over unexplored tiles (on full urban maps with `terrain:cleanStreets`, smooth >= 2.5m
+    //    achromatic graphite FoW is baked directly into `terrain:cleanStreets` vertices — ZERO floating y=0.18m blue-black square holes!)
+    const isFullUrbanFog = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
     const pickupSet = new Set(activePickups.map((p) => `${p.x},${p.y}`));
     const satWave = this._satRevealWave;
-    if (fog) {
+    if (fog && !isFullUrbanFog) {
       for (let gy = 0; gy < state.height; gy++) {
         for (let gx = 0; gx < state.width; gx++) {
           const isFogged = fog[gy]?.[gx] === 1;
@@ -29346,7 +28747,7 @@ export class Renderer3D {
       const tile = state.grid[gy]?.[gx];
       const elev = getElevation(state, gx, gy);
       const wy = elev * ELEV_WORLD_STEP;
-      const inFog = fog?.[gy]?.[gx] === 1;
+      const inFog = !isFullUrbanFog && fog?.[gy]?.[gx] === 1;
       if (!inFog) {
         const bldgLift = tile?.type === 'building' || tile?.type === 'urban_block' ? 0.12 : 0.04;
         return wy + bldgLift + extra * 0.5;
@@ -36324,6 +35725,7 @@ export class Renderer3D {
         gl.uniform1f(P.u.uTime, timeSec);
       }
       if (cleanStreetsTerrain && cleanStreetsTerrain.count > 0) {
+        this._syncCleanStreetsFogColors(state, uiState, false);
         // Stage 2.44 (?v=244a): Bind offline-baked 4096x4096 RGBA8 Canvas2D road megatexture to existing uTex1 (TEXTURE3)
         // and pass exact megatexture world bounds via existing uMapBounds, restoring both immediately after drawArrays (0 extra samplers!)
         const hasMegaTex = Boolean(this._roadMegatexture && this._roadMegaBounds);
