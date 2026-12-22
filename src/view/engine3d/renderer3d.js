@@ -37555,9 +37555,9 @@ export class Renderer3D {
 
     const pxPerDist = (2.0 * Math.tan((fovDeg * 0.5) * (Math.PI / 180))) / viewH;
     const resCapScale = Math.max(1.0, 1080.0 / viewH);
-    // Stage 2.28 (Variant 4): ~1.8x thinner cobalt-steel outer perimeter (~0.034..0.042m total width) and thin internal dashes
+    // Stage 2.28-fix (Variant 4+): Thin cobalt-steel outer perimeter (~0.034..0.042m) & readable internal dashes (~0.026..0.032m)
     const maxPerimHalf = 0.021 * resCapScale;
-    const maxGridHalf = 0.017 * resCapScale;
+    const maxGridHalf = 0.016 * resCapScale;
 
     // Preallocate knot tables (0 per-frame allocations!)
     const knotsLen = (gW + 1) * (gH + 1);
@@ -37595,10 +37595,10 @@ export class Renderer3D {
         const foreZ = Math.max(0.16, Math.sqrt(Math.max(0.0, 1.0 - Vz * Vz)));
         kPerimHwX[ki] = clamp(0.5 * 1.45 * pxWorld / foreX, 0.017, maxPerimHalf);
         kPerimHwZ[ki] = clamp(0.5 * 1.45 * pxWorld / foreZ, 0.017, maxPerimHalf);
-        kGridHwX[ki] = clamp(0.5 * 1.10 * pxWorld / foreX, 0.013, maxGridHalf);
-        kGridHwZ[ki] = clamp(0.5 * 1.10 * pxWorld / foreZ, 0.013, maxGridHalf);
-        // Stage 2.28 (Variant 4): Slate-graphite internal dashed grid alpha = 0.28 in Overview
-        kGridAlpha[ki] = hasActivePerim ? 0.28 : 0.0;
+        kGridHwX[ki] = clamp(0.5 * 1.25 * pxWorld / foreX, 0.013, maxGridHalf);
+        kGridHwZ[ki] = clamp(0.5 * 1.25 * pxWorld / foreZ, 0.013, maxGridHalf);
+        // Stage 2.28-fix: Readable steel internal dashed grid alpha = 0.44 in Overview
+        kGridAlpha[ki] = hasActivePerim ? 0.44 : 0.0;
       }
     }
 
@@ -37622,28 +37622,27 @@ export class Renderer3D {
       return wp + 66;
     };
 
-    // ── 1) Stage 2.28 (Variant 4): Update `ov:movePerim` Dynamic VBO on constant `Y_FLAT_GRID` ──
-    //    Includes: (a) soft inner edge fade ribbon (0.16m, alpha 0.11 -> 0.0),
-    //              (b) thin cobalt-steel outer perimeter (#526478, alpha 0.45, width ~0.034..0.042m),
-    //              (c) delicate outer-perimeter corner L-brackets (#7E94AC, alpha 0.60, arm ~0.24m).
+    // ── 1) Stage 2.28-fix: Update `ov:movePerim` Dynamic VBO on constant `Y_FLAT_GRID` ──
+    //    Includes: (a) thin cobalt-steel outer perimeter (#687E96, alpha 0.52, width ~0.034..0.042m),
+    //              (b) delicate outer-perimeter corner L-brackets (#8CA4BC, alpha 0.64, arm ~0.24m).
+    //    (The soft 0.24m inner edge-thickening veil is emitted inside `terrain:grid` so it respects stencilRef=0x02!)
     let totalPerimQuadsNeeded = 0;
     const loopsCount = hasActivePerim ? (this._activeMovePerimLoopsCount || 0) : 0;
     for (let li = 0; li < loopsCount; li++) {
       totalPerimQuadsNeeded += this._activeMovePerimLoops[li]?.length || 0;
     }
-    const perimCapFloats = Math.max(1024 * 66, (totalPerimQuadsNeeded * 4 + 32) * 66);
+    const perimCapFloats = Math.max(1024 * 66, (totalPerimQuadsNeeded * 3 + 32) * 66);
     if (!this._movePerimCpuBuf || this._movePerimCpuBuf.length < perimCapFloats) {
       this._movePerimCpuBuf = new Float32Array(perimCapFloats);
     }
     const pBuf = this._movePerimCpuBuf;
     let wpPerim = 0;
-    // Variant 4 palette: cobalt-steel #526478 (alpha 0.45) + lighter steel corner brackets #7E94AC (alpha 0.60)
-    const pCr = 82 / 255, pCg = 100 / 255, pCb = 120 / 255;
-    const pAlpha = 0.45;
-    const fadeAlpha = 0.11;
-    const fadeWidthM = 0.16;
-    const brCr = 126 / 255, brCg = 148 / 255, brCb = 172 / 255;
-    const brAlpha = 0.60;
+    // Stage 2.28-fix palette: cobalt-steel #687E96 (alpha 0.52) + corner L-brackets #8CA4BC (alpha 0.64)
+    const pCr = 104 / 255, pCg = 126 / 255, pCb = 150 / 255;
+    const pAlpha = 0.52;
+    const fadeWidthM = 0.24;
+    const brCr = 140 / 255, brCg = 164 / 255, brCb = 188 / 255;
+    const brAlpha = 0.64;
     const brArmLen = 0.24;
 
     for (let li = 0; li < loopsCount; li++) {
@@ -37663,8 +37662,6 @@ export class Renderer3D {
       const rLZ = this._scratchPerimRailLZ;
       const rRX = this._scratchPerimRailRX;
       const rRZ = this._scratchPerimRailRZ;
-      const rFX = this._scratchPerimFadeX;
-      const rFZ = this._scratchPerimFadeZ;
       for (let vi = 0; vi < N; vi++) {
         const kn = knots[vi];
         const kx = clamp(Math.round(kn.x / S), 0, gW);
@@ -37672,41 +37669,21 @@ export class Renderer3D {
         const ki = kz * (gW + 1) + kx;
         const hwX = kPerimHwX[ki];
         const hwZ = kPerimHwZ[ki];
-        let offX, offZ, fOffX, fOffZ;
+        let offX, offZ;
         if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) {
           offX = kn.n1x * hwX;
           offZ = kn.n1z * hwZ;
-          fOffX = kn.n1x * (hwX + fadeWidthM);
-          fOffZ = kn.n1z * (hwZ + fadeWidthM);
         } else {
           // Exact 90.0° orthogonal corner miter (n0 & n1 point strictly inward into reachable cells)
           offX = (kn.n0x + kn.n1x) * hwX;
           offZ = (kn.n0z + kn.n1z) * hwZ;
-          fOffX = (kn.n0x + kn.n1x) * (hwX + fadeWidthM);
-          fOffZ = (kn.n0z + kn.n1z) * (hwZ + fadeWidthM);
         }
-        // rL = inner rail of perimeter ribbon, rR = outer rail, rF = inner edge of soft 0.16m fade band
         rLX[vi] = kn.x + offX;
         rLZ[vi] = kn.z + offZ;
         rRX[vi] = kn.x - offX;
         rRZ[vi] = kn.z - offZ;
-        rFX[vi] = kn.x + fOffX;
-        rFZ[vi] = kn.z + fOffZ;
       }
-      // (a) Soft inner edge fade ribbon (alpha 0.11 at inner perimeter rail -> 0.0 at 0.16m inward; 0 solid cell fill!)
-      for (let vi = 0; vi < N; vi++) {
-        const vNext = (vi + 1) % N;
-        wpPerim = writeFlatQuad(
-          pBuf, wpPerim,
-          rLX[vi], rLZ[vi],
-          rFX[vi], rFZ[vi],
-          rFX[vNext], rFZ[vNext],
-          rLX[vNext], rLZ[vNext],
-          pCr, pCg, pCb,
-          fadeAlpha, 0.0, 0.0, fadeAlpha
-        );
-      }
-      // (b) Continuous thin cobalt-steel outer perimeter ribbon
+      // (a) Continuous thin cobalt-steel outer perimeter ribbon
       for (let vi = 0; vi < N; vi++) {
         const vNext = (vi + 1) % N;
         wpPerim = writeFlatQuad(
@@ -37719,7 +37696,7 @@ export class Renderer3D {
           pAlpha, pAlpha, pAlpha, pAlpha
         );
       }
-      // (c) Delicate L-shaped corner brackets strictly on 90° outer perimeter corners (zero brackets on inner cells!)
+      // (b) Delicate L-shaped corner brackets strictly on 90° outer perimeter corners (zero brackets on inner cells!)
       for (let vi = 0; vi < N; vi++) {
         const kn = knots[vi];
         if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) continue;
@@ -37740,7 +37717,6 @@ export class Renderer3D {
           const u0x = d0x / len0, u0z = d0z / len0;
           const n0x = kn.n0x, n0z = kn.n0z;
           const bHw0 = Math.abs(n0x) > 0.5 ? bHwX : bHwZ;
-          // Start slightly past outer corner for crisp 90° overlap
           const ext0 = Math.abs(u0x) > 0.5 ? bHwX : bHwZ;
           const sx0 = kn.x - u0x * ext0, sz0 = kn.z - u0z * ext0;
           const ex0 = kn.x + u0x * arm0, ez0 = kn.z + u0z * arm0;
@@ -37783,7 +37759,10 @@ export class Renderer3D {
     this._lastMoveGridVertsSnapshot = pBuf.subarray(0, wpPerim);
     this._overlayMovePerimEmpty = wpPerim <= 0;
 
-    // ── 2) Stage 2.28 (Variant 4): Update `terrain:grid` Dynamic VBO as thin slate-graphite internal dashes ──
+    // ── 2) Stage 2.28-fix: Update `terrain:grid` Dynamic VBO with:
+    //       (a) subtle cobalt-steel interior veil rgba(98, 120, 144, 0.09) over reachable cells,
+    //       (b) 0.24m inner edge-thickening veil up to ~0.17 at outer border (stencilRef=0x02 protected!),
+    //       (c) readable steel internal dashed dividers rgba(122, 146, 170, 0.44). ──
     const totalUnitEdges = gW * (gH + 1) + (gW + 1) * gH;
     const baseVertOff = gW * (gH + 1);
     if (!this._scratchGridActiveMask || this._scratchGridActiveMask.length < totalUnitEdges) {
@@ -37792,8 +37771,8 @@ export class Renderer3D {
     const gridMask = this._scratchGridActiveMask;
     gridMask.fill(0, 0, totalUnitEdges);
 
-    // Up to 6 dashes per 2.0m cell edge (0 per-frame allocations)
-    const gridCapFloats = Math.max(4096 * 66, (totalUnitEdges * 6 + 32) * 66);
+    // Pre-allocate for cell veil + inner edge veil + up to 6 dashes per edge (0 per-frame allocations)
+    const gridCapFloats = Math.max(4096 * 66, (gW * gH + totalPerimQuadsNeeded + totalUnitEdges * 6 + 64) * 66);
     if (!this._flatGridCpuBuf || this._flatGridCpuBuf.length < gridCapFloats) {
       this._flatGridCpuBuf = new Float32Array(gridCapFloats);
     }
@@ -37817,7 +37796,80 @@ export class Renderer3D {
       return state.grid?.[cy]?.[cx]?.type === 'water';
     };
 
-    // Emit internal slate-graphite dashed divider ONLY when BOTH adjacent cells belong to active `inSetPerim`
+    // (2a) Subtle semi-transparent cobalt-steel interior veil rgba(98, 120, 144, 0.078..0.09) over reachable cells (stencil 0x03 protected!)
+    const vCr = 98 / 255, vCg = 120 / 255, vCb = 144 / 255;
+    const vAlpha = 0.078;
+    for (let gy = 0; gy < gH; gy++) {
+      const rOff = gy * gW;
+      const z0 = gy * S;
+      const z1 = z0 + S;
+      for (let gx = 0; gx < gW; gx++) {
+        if (inSetMask[rOff + gx] !== 1) continue;
+        if (isUncutBldgAt(gx, gy) || isWaterAt(gx, gy)) continue;
+        const x0 = gx * S;
+        const x1 = x0 + S;
+        wpGrid = writeFlatQuad(
+          gBuf, wpGrid,
+          x0, z0,
+          x1, z0,
+          x1, z1,
+          x0, z1,
+          vCr, vCg, vCb,
+          vAlpha, vAlpha, vAlpha, vAlpha
+        );
+      }
+    }
+
+    // (2b) Soft 0.24m inner edge-thickening veil along outer perimeter (adds +0.09 -> combined ~0.17 at edge, fading smoothly to 0.0!)
+    const evCr = 106 / 255, evCg = 130 / 255, evCb = 156 / 255;
+    const evEdgeAlpha = 0.09;
+    for (let li = 0; li < loopsCount; li++) {
+      const knots = this._activeMovePerimLoops[li];
+      const N = knots ? knots.length : 0;
+      if (N < 4) continue;
+      const rLX = this._scratchPerimRailLX;
+      const rLZ = this._scratchPerimRailLZ;
+      const rFX = this._scratchPerimFadeX;
+      const rFZ = this._scratchPerimFadeZ;
+      for (let vi = 0; vi < N; vi++) {
+        const kn = knots[vi];
+        const kx = clamp(Math.round(kn.x / S), 0, gW);
+        const kz = clamp(Math.round(kn.z / S), 0, gH);
+        const ki = kz * (gW + 1) + kx;
+        const hwX = kPerimHwX[ki];
+        const hwZ = kPerimHwZ[ki];
+        let offX, offZ, fOffX, fOffZ;
+        if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) {
+          offX = kn.n1x * hwX;
+          offZ = kn.n1z * hwZ;
+          fOffX = kn.n1x * (hwX + fadeWidthM);
+          fOffZ = kn.n1z * (hwZ + fadeWidthM);
+        } else {
+          offX = (kn.n0x + kn.n1x) * hwX;
+          offZ = (kn.n0z + kn.n1z) * hwZ;
+          fOffX = (kn.n0x + kn.n1x) * (hwX + fadeWidthM);
+          fOffZ = (kn.n0z + kn.n1z) * (hwZ + fadeWidthM);
+        }
+        rLX[vi] = kn.x + offX;
+        rLZ[vi] = kn.z + offZ;
+        rFX[vi] = kn.x + fOffX;
+        rFZ[vi] = kn.z + fOffZ;
+      }
+      for (let vi = 0; vi < N; vi++) {
+        const vNext = (vi + 1) % N;
+        wpGrid = writeFlatQuad(
+          gBuf, wpGrid,
+          rLX[vi], rLZ[vi],
+          rFX[vi], rFZ[vi],
+          rFX[vNext], rFZ[vNext],
+          rLX[vNext], rLZ[vNext],
+          evCr, evCg, evCb,
+          evEdgeAlpha, 0.0, 0.0, evEdgeAlpha
+        );
+      }
+    }
+
+    // (2c) Emit internal steel dashed divider ONLY when BOTH adjacent cells belong to active `inSetPerim`
     for (let vz = 1; vz < gH; vz++) {
       const rN = (vz - 1) * gW;
       const rS = vz * gW;
@@ -37842,13 +37894,13 @@ export class Renderer3D {
       }
     }
 
-    // Variant 4 internal dash parameters: #445262, alpha = 0.28, dash 0.20m, gap 0.16m, node margin >= 0.08m
-    const gCr = 68 / 255, gCg = 82 / 255, gCb = 98 / 255;
-    const gDashAlpha = 0.28;
-    const DASH_LEN = 0.20;
-    const GAP_LEN = 0.16;
+    // Stage 2.28-fix internal dash parameters: #7A92AA, alpha = 0.44, dash 0.22m, gap 0.14m, node margin >= 0.07m
+    const gCr = 122 / 255, gCg = 146 / 255, gCb = 170 / 255;
+    const gDashAlpha = 0.44;
+    const DASH_LEN = 0.22;
+    const GAP_LEN = 0.14;
     const DASH_PITCH = DASH_LEN + GAP_LEN;
-    const NODE_PAD = 0.08;
+    const NODE_PAD = 0.07;
 
     // Emit horizontal internal dashed dividers (centered symmetrically with >= 0.08m clearance from cell junctions)
     for (let vz = 1; vz < gH; vz++) {
