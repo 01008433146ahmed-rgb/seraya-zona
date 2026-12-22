@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=234a';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=234a';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=235a';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=235a';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=234a';
+} from './core/config.js?v=235a';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=234a';
-import { MapEngine } from './core/map.js?v=234a';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=234a';
-import { CombatSystem } from './core/combat.js?v=234a';
-import { AIController } from './core/ai.js?v=234a';
-import { Renderer } from './view/renderer.js?v=234a';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=234a';
-import { soundEngine } from './view/sound.js?v=234a';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=234a';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=234a';
-import { damageTracker } from './view/damageModel.js?v=234a';
+} from './core/state.js?v=235a';
+import { MapEngine } from './core/map.js?v=235a';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=235a';
+import { CombatSystem } from './core/combat.js?v=235a';
+import { AIController } from './core/ai.js?v=235a';
+import { Renderer } from './view/renderer.js?v=235a';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=235a';
+import { soundEngine } from './view/sound.js?v=235a';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=235a';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=235a';
+import { damageTracker } from './view/damageModel.js?v=235a';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=234a';
-import { hangar3d } from './view/hangar3d.js?v=234a';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=234a';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=234a';
+} from './view/metaProgression.js?v=235a';
+import { hangar3d } from './view/hangar3d.js?v=235a';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=235a';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=235a';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=234a';
+} from './ui/interactionRules.js?v=235a';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=234a';
+} from './ui/hommLoopHud.js?v=235a';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=234a';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=234a';
+} from './ui/tacticalPickups.js?v=235a';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=235a';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=234a';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=234a';
+} from './ui/tacticalDirector.js?v=235a';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=235a';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=234a';
+} from './view/demoDirector.js?v=235a';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=234a';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=234a';
+} from './view/storage.js?v=235a';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=235a';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=234a';
+} from './data/bakhmutPolygon.js?v=235a';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -17066,7 +17066,7 @@ export class GameLoop {
     return true;
   }
 
-  // ── Stage 2.34 (?v=234a): Combined-Arms Tactical Planner (3 Parallel Corridors, Active Building Assault, HQ & Rear Discipline, Anti-Stall) ──
+  // ── Stage 2.34 (?v=235a): Combined-Arms Tactical Planner (3 Parallel Corridors, Active Building Assault, HQ & Rear Discipline, Anti-Stall) ──
 
   _isEnemyKnownForAutoBattle(s, e) {
     if (!s || !e || !e.alive || e.embarkedInId != null) return false;
@@ -18525,7 +18525,7 @@ export class GameLoop {
         this._autoBattleTelemetry.unitsInspected.push(rec);
         this._autoBattleTelemetry.activeUnitId = u.uid;
 
-        // Stage 2.33 (?v=234a): Dual-Mode Auto-Battle Camera Routing (preserved 1-to-1!)
+        // Stage 2.33 (?v=235a): Dual-Mode Auto-Battle Camera Routing (preserved 1-to-1!)
         this.selectUnitById(u.uid, { fromAutoBattle: true, noCamera: true });
         const syncCameraForAutoUnit = async (unitRef) => {
           if (!this._isAutoBattleRunValid(runId, session)) return false;
