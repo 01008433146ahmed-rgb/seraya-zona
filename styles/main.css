@@ -18158,9 +18158,6 @@ button, select {
   border: 1px solid rgba(248, 113, 113, 0.88);
   color: #FCA5A5;
 }
-#hud-6a .hud6a-bp-card.is-fiber-optic .hud6a-bp-cs {
-  color: #67E8F9;
-}
 #hud-6a .hud6a-bp-card.is-assault-class::after {
   content: '▲';
   position: absolute;
@@ -18183,26 +18180,6 @@ button, select {
 #hud-6a .hud6a-bp-card.is-resupply-full {
   opacity: 0.42 !important;
   filter: saturate(0.45) !important;
-}
-#hud-6a .hud6a-sq-fiber-badge {
-  position: absolute;
-  left: 3px;
-  top: 17px;
-  z-index: 4;
-  padding: 0.5px 3.5px;
-  border-radius: 2px;
-  font-size: 7.5px;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  line-height: 1.1;
-  background: rgba(8, 36, 52, 0.92);
-  border: 1px solid rgba(56, 189, 248, 0.78);
-  color: #67E8F9;
-  pointer-events: none;
-  white-space: nowrap;
-}
-#hud-6a .hud6a-sq-fiber-badge.hidden {
-  display: none !important;
 }
 /* Stage 2.21 Node 1.1: Fixed 13-slot roster — dead/expended unit cards stay in place with crisp ПУСК / СБИТ / ПОТЕРЯН stamp */
 #hud-6a .hud6a-bp-card.is-dead-slot {
@@ -18273,9 +18250,9 @@ button, select {
   margin-bottom: 1px;
 }
 #hud-6a .hud6a-uc-status-badge.is-fiber {
-  border-color: rgba(56, 189, 248, 0.72);
-  background: rgba(8, 34, 48, 0.92);
-  color: #7DD3FC;
+  border-color: rgba(128, 150, 174, 0.48);
+  background: rgba(18, 25, 34, 0.92);
+  color: #D4E0EC;
 }
 
 /* ═══════════════════════════════════════════════════════════════════════════════

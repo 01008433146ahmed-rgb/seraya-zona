@@ -6285,13 +6285,15 @@ export class UIManager {
           const nameKey = def?.nameKey || (u.typeId === 'ass' ? 'hud6a.squad_assault' : 'hud6a.squad_unit');
           const squadName = def?.nameKey ? `${t(lang, nameKey)} #${idx1}` : t(lang, nameKey, { n: idx1 });
           const wantId = `hud6a-squad-${i + 1}`;
-          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isFiberDroneCard ? ' is-fiber-optic' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
+          const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
           const wantPressed = isSel ? 'true' : 'false';
           const wantTitle = isDeadCard
             ? `${callsignText} · ${deadStampTxt}`
-            : `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`;
+            : (isFiberDroneCard
+              ? `${callsignText} · ${t(lang, 'hud6a.fiber_ew_immune')} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`
+              : `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
           const wantPlaque = isDeadCard ? `${callsignText} · ${deadStampTxt}` : `${callsignText} · ${cAp}/${mAp} ${apShort}`;
           const wantBpKind = getRosterBlueprintKind(u.typeId, csIdx1 || 1);
           const wantBpKey = wantBpKind;
@@ -6321,9 +6323,6 @@ export class UIManager {
             const ammoBadgeEl = document.createElement('span');
             ammoBadgeEl.className = 'hud6a-sq-ammo-badge hidden';
             ammoBadgeEl.setAttribute('aria-hidden', 'true');
-            const fiberBadgeEl = document.createElement('span');
-            fiberBadgeEl.className = 'hud6a-sq-fiber-badge hidden';
-            fiberBadgeEl.setAttribute('aria-hidden', 'true');
             const deadStampEl = document.createElement('span');
             deadStampEl.className = 'hud6a-sq-dead-stamp hidden';
             deadStampEl.setAttribute('aria-hidden', 'true');
@@ -6337,13 +6336,12 @@ export class UIManager {
             freshBtn.appendChild(topEl);
             freshBtn.appendChild(bpArtEl);
             freshBtn.appendChild(ammoBadgeEl);
-            freshBtn.appendChild(fiberBadgeEl);
             freshBtn.appendChild(deadStampEl);
             freshBtn.appendChild(hpTrackEl);
-            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
+            rec = { btn: freshBtn, plaqueEl, csEl, bpArtEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl, lastBpKey: '' };
             this._hud6aCardByUid.set(u.uid, rec);
           }
-          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, fiberBadgeEl, deadStampEl, hpFillEl } = rec;
+          const { btn, plaqueEl, csEl, bpImgEl, ammoBadgeEl, deadStampEl, hpFillEl } = rec;
           if (stripWrap.children[i] !== btn) {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
@@ -6375,12 +6373,6 @@ export class UIManager {
               : 'hud6a-sq-dead-stamp hidden';
             if (deadStampEl.className !== wantDeadCls) deadStampEl.className = wantDeadCls;
             if (deadStampEl.textContent !== deadStampTxt) deadStampEl.textContent = deadStampTxt;
-          }
-          if (fiberBadgeEl) {
-            const wantFiberCls = isFiberDroneCard ? 'hud6a-sq-fiber-badge' : 'hud6a-sq-fiber-badge hidden';
-            const wantFiberTxt = isFiberDroneCard ? t(lang, 'hud6a.fiber_opt_tag') : '';
-            if (fiberBadgeEl.className !== wantFiberCls) fiberBadgeEl.className = wantFiberCls;
-            if (fiberBadgeEl.textContent !== wantFiberTxt) fiberBadgeEl.textContent = wantFiberTxt;
           }
           if (rec.lastBpKey !== wantBpKey) {
             rec.lastBpKey = wantBpKey;
