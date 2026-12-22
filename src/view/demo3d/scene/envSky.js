@@ -4,7 +4,7 @@
 // stratocumulus clouds, warm golden-amber low sunrise break down-avenue.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=236a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=237a';
 
 function hash(x, y) {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453;
