@@ -1213,6 +1213,94 @@ export class UIManager {
     if (achModal && !achModal.classList.contains('hidden')) {
       this.renderAchievementsModal(lang);
     }
+    const cmpModal = this._el('campaign-modal');
+    if (cmpModal && !cmpModal.classList.contains('hidden')) {
+      this.renderCampaignModal(lang);
+    }
+    const cmpNavLbl = this._el('menu-campaign-nav-label');
+    if (cmpNavLbl) cmpNavLbl.textContent = t(lang, 'campaign.menu_btn');
+  }
+
+  renderCampaignModal(langOverride = null) {
+    const lang = langOverride || this.lang || DEFAULT_LANG;
+    const titleEl = this._el('cmp-modal-title');
+    const subEl = this._el('cmp-modal-sub');
+    const backEl = this._el('cmp-close-btn');
+    const gridEl = this._el('cmp-grid');
+    if (titleEl) titleEl.textContent = t(lang, 'campaign.modal_title');
+    if (subEl) subEl.textContent = t(lang, 'campaign.modal_subtitle');
+    if (backEl) backEl.textContent = t(lang, 'campaign.back_btn');
+    if (!gridEl) return;
+
+    const bakhmutWon = Boolean(this.progress?.completed?.bakhmut);
+    const lockSvg = '<svg class="cmp-ico-lock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3.2" y="7.2" width="9.6" height="6.8" rx="1.2"/><path d="M5.2 7.2V5.1a2.8 2.8 0 0 1 5.6 0v2.1"/></svg>';
+    const medalSvg = '<svg class="cmp-ico-medal" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M8 2.2 13 4.4v3.4c0 3.1-2.1 5.1-5 6-2.9-.9-5-2.9-5-6V4.4L8 2.2z"/><path d="M6.1 7.9 7.5 9.3 10.2 6.5"/></svg>';
+
+    const maps = [
+      { num: '01', key: 'map1', scenarioId: 'bakhmut', unlocked: true, achDone: bakhmutWon },
+      { num: '02', key: 'map2', scenarioId: null, unlocked: false, achDone: false },
+      { num: '03', key: 'map3', scenarioId: null, unlocked: false, achDone: false },
+      { num: '04', key: 'map4', scenarioId: null, unlocked: false, achDone: false },
+      { num: '05', key: 'map5', scenarioId: null, unlocked: false, achDone: false },
+      { num: '06', key: 'map6', scenarioId: null, unlocked: false, achDone: false },
+      { num: '07', key: 'map7', scenarioId: null, unlocked: false, achDone: false }
+    ];
+
+    gridEl.innerHTML = maps.map((m) => {
+      const name = t(lang, `campaign.${m.key}.name`);
+      const brief = t(lang, `campaign.${m.key}.brief`);
+      const achTitle = t(lang, `campaign.${m.key}.ach_title`);
+      const achDesc = t(lang, `campaign.${m.key}.ach_desc`);
+      const achStatus = t(lang, m.achDone ? 'campaign.ach_unlocked' : 'campaign.ach_locked');
+      const badgeHtml = m.unlocked
+        ? `<span class="cmp-badge is-unlocked">${t(lang, 'campaign.status_unlocked')}</span>`
+        : `<span class="cmp-badge is-locked">${lockSvg}<span>${t(lang, 'campaign.status_in_dev')}</span></span>`;
+      const actionHtml = m.unlocked
+        ? `<button type="button" class="cmp-action-btn is-unlocked" data-cmp-launch="${m.scenarioId}">${t(lang, 'campaign.start_btn')}</button>`
+        : `<button type="button" class="cmp-action-btn is-locked" disabled aria-disabled="true">${lockSvg}<span>${t(lang, 'campaign.locked_btn')}</span></button>`;
+
+      return `
+        <article class="cmp-card ${m.unlocked ? 'is-unlocked' : 'is-locked'}" data-cmp-map="${m.num}" data-unlocked="${m.unlocked ? '1' : '0'}">
+          <div class="cmp-card-top">
+            <span class="cmp-sector-num">${m.num}</span>
+            ${badgeHtml}
+          </div>
+          <h3 class="cmp-map-name">${name}</h3>
+          <p class="cmp-map-brief">${brief}</p>
+          <div class="cmp-ach-box ${m.achDone ? 'is-done' : 'is-pending'}" data-cmp-ach="${m.key}">
+            <div class="cmp-ach-head">
+              ${medalSvg}
+              <span class="cmp-ach-title">${achTitle}</span>
+              <span class="cmp-ach-state">${achStatus}</span>
+            </div>
+            <div class="cmp-ach-desc">${achDesc}</div>
+          </div>
+          <div class="cmp-card-foot">
+            ${actionHtml}
+          </div>
+        </article>
+      `;
+    }).join('');
+
+    gridEl.querySelectorAll('[data-cmp-launch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const scId = btn.getAttribute('data-cmp-launch');
+        if (!scId) return;
+        this.handlers.onAudioUnlock?.();
+        this.handlers.onUiClick?.();
+        this.closeCampaignModal();
+        this.handlers.onQuickStartCampaign?.(scId);
+      });
+    });
+  }
+
+  openCampaignModal() {
+    this.renderCampaignModal(this.lang);
+    this._el('campaign-modal')?.classList.remove('hidden');
+  }
+
+  closeCampaignModal() {
+    this._el('campaign-modal')?.classList.add('hidden');
   }
 
   renderAchievementsModal(langOverride = null) {
@@ -1694,7 +1782,7 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.unified_subtitle'));
 
-      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Training, Settings, Achievements
+      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Training, Settings, Campaign
       const contBtn = this._el('menu-continue-btn');
       const deployBtn = this._el('menu-route-bakhmut');
       const hasSaved = Boolean(loadActiveMatch()?.stateJson);
@@ -1710,7 +1798,7 @@ export class UIManager {
       for (const showId of [
         'hero-start-tut1-btn',
         'menu-settings-btn',
-        'menu-achievements-btn'
+        'menu-campaign-btn'
       ]) {
         const el = this._el(showId);
         if (el) {
@@ -1735,6 +1823,7 @@ export class UIManager {
       setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
       setTxt('menu-training-label', t(lang, 'menu.aaa_training'));
       setTxt('menu-settings-label', t(lang, 'menu.aaa_settings'));
+      setTxt('menu-campaign-nav-label', t(lang, 'campaign.menu_btn'));
 
       const devFreeUnlocked = Boolean(this.progress?.settings?.devUnlockFreeBattle);
       const bakhmutWon = Boolean(this.progress?.completed?.bakhmut);
@@ -11338,6 +11427,30 @@ export class UIManager {
         this.handlers.onSelectSecondaryObjective?.(secId);
       });
     }
+    this._el('menu-campaign-btn')?.addEventListener('click', () => {
+      this.handlers.onAudioUnlock?.();
+      this.handlers.onUiClick?.();
+      this.openCampaignModal();
+    });
+    this._el('cmp-close-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.closeCampaignModal();
+    });
+    this._el('campaign-modal')?.addEventListener('click', (e) => {
+      if (e.target === this._el('campaign-modal')) {
+        this.closeCampaignModal();
+      }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const cmpModal = this._el('campaign-modal');
+        if (cmpModal && !cmpModal.classList.contains('hidden')) {
+          e.preventDefault();
+          e.stopPropagation();
+          this.closeCampaignModal();
+        }
+      }
+    }, true);
     this._el('menu-achievements-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.openAchievementsModal();

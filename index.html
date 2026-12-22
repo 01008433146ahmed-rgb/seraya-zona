@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
-  <link rel="stylesheet" href="./styles/main.css?v=240a">
+  <link rel="stylesheet" href="./styles/main.css?v=241a">
 </head>
 <body>
   <div id="app">
@@ -54,9 +54,8 @@
           <button class="aaa-menu-item" id="menu-settings-btn" type="button">
             <span id="menu-settings-label">НАСТРОЙКИ</span>
           </button>
-          <button class="aaa-menu-item aaa-menu-ach-btn" id="menu-achievements-btn" type="button">
-            <span id="menu-achievements-label">ДОСТИЖЕНИЯ</span>
-            <span class="aaa-ach-pill" id="menu-achievements-count">0/7</span>
+          <button class="aaa-menu-item" id="menu-campaign-btn" type="button">
+            <span id="menu-campaign-nav-label">КАМПАНИЯ</span>
           </button>
           <div class="aaa-roster-meta hidden" id="menu-veteran-roster-bar" aria-hidden="true">
             <span class="aaa-roster-count" id="menu-veteran-count"></span>
@@ -1187,6 +1186,20 @@
       </div>
     </section>
 
+    <!-- ═══ CAMPAIGN 7-MAP OPERATIONAL SECTORS MODAL (Stage 2.41) ═══ -->
+    <section id="campaign-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cmp-modal-title">
+      <div class="cmp-shell">
+        <header class="cmp-header">
+          <div class="cmp-header-titles">
+            <h2 id="cmp-modal-title" class="cmp-title">КАМПАНИЯ</h2>
+            <div id="cmp-modal-sub" class="cmp-subtitle">ОПЕРАТИВНЫЕ НАПРАВЛЕНИЯ · ОТКРЫТО 1 ИЗ 7</div>
+          </div>
+          <button class="cmp-back-btn" id="cmp-close-btn" type="button">НАЗАД</button>
+        </header>
+        <div class="cmp-grid" id="cmp-grid"></div>
+      </div>
+    </section>
+
     <!-- ═══ ACHIEVEMENTS MODAL (VK PLAY / LOCAL) ═══ -->
     <section id="achievements-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
       <div class="terminal-panel ach-box">
@@ -1387,6 +1400,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=240a"></script>
+  <script type="module" src="./src/main.js?v=241a"></script>
 </body>
 </html>
