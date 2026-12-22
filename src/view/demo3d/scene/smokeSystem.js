@@ -4,7 +4,7 @@
 // Zero runtime allocations: helper functions mutate caller-owned Colors.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=230a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=231a';
 
 function hash2(x, y) {
   const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;

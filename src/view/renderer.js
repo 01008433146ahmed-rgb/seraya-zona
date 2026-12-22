@@ -6539,7 +6539,7 @@ export class Renderer {
         : 0;
       const isSelPre = Boolean(sel && sel.uid === u.uid);
       const isVehChassis = Boolean(def && (def.chassis === 'tracked' || def.chassis === 'wheeled'));
-      // Stage 2.9a Node 2.1 + Stage 2.30 (?v=230a): Lower badge world anchors close to figures/vehicles;
+      // Stage 2.9a Node 2.1 + Stage 2.30 (?v=231a): Lower badge world anchors close to figures/vehicles;
       // for player Field Comms HQ (`hq_bunker`), project strictly from static Box3 horizontal center at y = +1.18m
       // (4-9px above 0.922m canopy ridge, aligned within +/-6px of neighbor mortar badges, never floating into northern street cell).
       const isPlayerHqBunker = u.typeId === 'hq_bunker' && u.team === 'player';
@@ -6695,7 +6695,7 @@ export class Renderer {
             hqDomY = sp.y;
             hqDomText = baseClassTag;
           }
-          // Stage 2.30 (?v=230a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
+          // Stage 2.30 (?v=231a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
           continue;
         }
       }
@@ -7956,7 +7956,7 @@ export class Renderer {
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
 
-    // Stage 2.30 (?v=230a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
+    // Stage 2.30 (?v=231a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
     this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
