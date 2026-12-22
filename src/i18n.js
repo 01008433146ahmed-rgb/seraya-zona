@@ -9,8 +9,8 @@ export const SUPPORTED_LANGS = ['ru', 'en'];
 export const I18N = {
   ru: {
     // ── App & Common ──
-    'app.title': 'СЕРАЯ ЗОНА 2026',
-    'app.subtitle': 'Тактический симулятор современной войны 2026',
+    'app.title': 'СЕРАЯ ЗОНА',
+    'app.subtitle': 'Тактический симулятор современной войны',
     'app.tag': 'РЕЖИМ: ШТАБНОЙ ПЛАНШЕТ',
     'app.lang_toggle': 'RU / EN',
     'app.back': 'Назад',
@@ -1693,11 +1693,11 @@ export const I18N = {
     'menu.fp_autodemo': 'Хроника фронта',
     'menu.fp_settings': 'Графика и звук',
     'menu.aaa_title': 'СЕРАЯ ЗОНА',
-    'menu.aaa_subtitle': '2026 · ТАКТИЧЕСКИЙ СИМУЛЯТОР',
-    'menu.demo_subtitle': '2026 · ДЕМО-ПОЛИГОН ШТУРМА',
+    'menu.aaa_subtitle': 'ТАКТИЧЕСКИЙ СИМУЛЯТОР',
+    'menu.demo_subtitle': 'ДЕМО-ПОЛИГОН ШТУРМА',
     'menu.demo_play_polygon': 'ИГРАТЬ · ПОЛИГОН ШТУРМА',
     'menu.demo_play_polygon_sub': 'БАХМУТ · 3D ШТУРМ КВАРТАЛА',
-    'menu.unified_subtitle': '2026 · ТАКТИЧЕСКИЙ 3D СИМУЛЯТОР',
+    'menu.unified_subtitle': 'ТАКТИЧЕСКИЙ СИМУЛЯТОР',
     'menu.play_bakhmut': 'ИГРАТЬ · БАХМУТ',
     'menu.play_bakhmut_sub': '3D ТАКТИЧЕСКИЙ БОЙ · ВСЕ ВОЙСКА',
     'menu.aaa_continue': 'ПРОДОЛЖИТЬ',
@@ -2966,7 +2966,7 @@ export const I18N = {
 
   en: {
     // ── App & Common ──
-    'app.title': 'GREY ZONE 2026',
+    'app.title': 'GREY ZONE',
     'app.subtitle': 'Modern Combined-Arms Tactical Simulator',
     'app.tag': 'MODE: COMMAND TABLET',
     'app.lang_toggle': 'RU / EN',
@@ -4650,11 +4650,11 @@ export const I18N = {
     'menu.fp_autodemo': 'Frontline Chronicle',
     'menu.fp_settings': 'Graphics & Audio',
     'menu.aaa_title': 'GREY ZONE',
-    'menu.aaa_subtitle': '2026 · TACTICAL SIMULATOR',
-    'menu.demo_subtitle': '2026 · ASSAULT PROVING GROUND DEMO',
+    'menu.aaa_subtitle': 'TACTICAL SIMULATOR',
+    'menu.demo_subtitle': 'ASSAULT PROVING GROUND DEMO',
     'menu.demo_play_polygon': 'PLAY · ASSAULT PROVING GROUND',
     'menu.demo_play_polygon_sub': 'BAKHMUT · 3D URBAN ASSAULT',
-    'menu.unified_subtitle': '2026 · 3D TACTICAL SIMULATOR',
+    'menu.unified_subtitle': 'TACTICAL SIMULATOR',
     'menu.play_bakhmut': 'PLAY · BAKHMUT',
     'menu.play_bakhmut_sub': '3D TACTICAL BATTLE · COMBINED ARMS',
     'menu.aaa_continue': 'CONTINUE',
