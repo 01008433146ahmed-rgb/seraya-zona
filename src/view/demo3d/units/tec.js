@@ -9,8 +9,8 @@
 //   suspension rock, flying 12.7mm brass casings, blast dust & fiery tracers!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=235a';
-import { registerUnit } from './registry.js?v=235a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=236a';
+import { registerUnit } from './registry.js?v=236a';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=235a';
+} from '../scene/geomUtils.js?v=236a';
 
 export function createBuggyUnit(materials, ctx) {
   const group = new THREE.Group();

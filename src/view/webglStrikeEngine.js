@@ -17,16 +17,16 @@ import {
   mat4LookAt,
   mat4TRS,
   clamp
-} from './engine3d/math3d.js?v=235a';
+} from './engine3d/math3d.js?v=236a';
 import {
   MeshBuilder3D,
   VERTEX_FLOATS,
   VERTEX_STRIDE,
   makeRng3D,
   shadeCol
-} from './engine3d/meshBuilder.js?v=235a';
-import { getUnitRig3D } from './engine3d/unitCatalog3d.js?v=235a';
-import { NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=235a';
+} from './engine3d/meshBuilder.js?v=236a';
+import { getUnitRig3D } from './engine3d/unitCatalog3d.js?v=236a';
+import { NODE_DAMAGED, NODE_DESTROYED } from './damageModel.js?v=236a';
 
 const PRECISION_HEADER = `#ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;

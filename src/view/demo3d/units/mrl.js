@@ -10,8 +10,8 @@
 //   squat/sway + asphalt dust shockwave around the 6x6 wheels!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=235a';
-import { registerUnit } from './registry.js?v=235a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=236a';
+import { registerUnit } from './registry.js?v=236a';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -22,7 +22,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=235a';
+} from '../scene/geomUtils.js?v=236a';
 
 export function createMlrsUnit(materials, ctx) {
   const group = new THREE.Group();

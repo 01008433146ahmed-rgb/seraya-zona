@@ -15,7 +15,7 @@ import {
   getUnitType,
   getUnitDrillPips,
   unitHasThermal
-} from '../core/config.js';
+} from '../core/config.js?v=236a';
 import {
   isInBounds,
   getTile,
@@ -24,29 +24,29 @@ import {
   getUnitAt,
   getAliveUnits,
   getSelectedUnit
-} from '../core/state.js';
+} from '../core/state.js?v=236a';
 import {
   isoToScreen,
   screenToIso,
   screenToIsoWithElevation,
   hasLos
-} from '../core/map.js';
-import { CombatSystem } from '../core/combat.js';
-import { t } from '../i18n.js';
-import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js';
-import { hdAtlas } from './hdAssets.js';
-import { webglStrikeEngine } from './webglStrikeEngine.js';
-import { Renderer3D } from './engine3d/renderer3d.js';
+} from '../core/map.js?v=236a';
+import { CombatSystem } from '../core/combat.js?v=236a';
+import { t } from '../i18n.js?v=236a';
+import { resolveScreenBadgeCollisions, buildHqArtilleryPreviewSpec, isPrimaryReady, isCleanupReady, hasMeaningfulActions } from '../ui/tacticalDirector.js?v=236a';
+import { hdAtlas } from './hdAssets.js?v=236a';
+import { webglStrikeEngine } from './webglStrikeEngine.js?v=236a';
+import { Renderer3D } from './engine3d/renderer3d.js?v=236a';
 import {
   damageTracker,
   drawDamageSilhouetteDiagram,
   NODE_INTACT,
   NODE_DESTROYED
-} from './damageModel.js';
-import { impactCutaway } from './impactCutaway.js';
-import { soundEngine } from './sound.js';
-import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js';
-import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js';
+} from './damageModel.js?v=236a';
+import { impactCutaway } from './impactCutaway.js?v=236a';
+import { soundEngine } from './sound.js?v=236a';
+import { computeUnitFlaskMetrics } from '../ui/hommLoopHud.js?v=236a';
+import { getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=236a';
 
 const TILE_W = GAME_CONSTANTS.TILE_W; // 64
 const TILE_H = GAME_CONSTANTS.TILE_H; // 32
@@ -4575,9 +4575,31 @@ export class Renderer {
     };
   }
 
+  isVisualBusy() {
+    if (this.renderer3d?.isVisualBusy?.()) return true;
+    if (Array.isArray(this.animations)) {
+      for (let i = 0; i < this.animations.length; i++) {
+        const a = this.animations[i];
+        if (!a || !a.blocking) continue;
+        const totalDur = (Number(a.delay) || 0) + (Number(a.duration) || 0);
+        if ((Number(a.elapsed) || 0) < totalDur) return true;
+      }
+    }
+    return false;
+  }
+
   spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0, durationMs = 1400) {
     const str = String(text ?? '');
     if (/включена\s+рэб|купол\s+рэб|ew\s+(?:dome|active|enabled|on)|радиус\s+\d+\s*кл/i.test(str)) return;
+    // Stage 2.36 (?v=236a): Suppress ОБОРОНА ✓ / DEFENDING ✓ floating text spam during АВТОБОЙ and Enemy Turn
+    const isBotOrEnemyPhase = Boolean(
+      this._lastUiState?.autoBattleActive ||
+      this._lastUiState?.aiRunning ||
+      (this._lastRenderedState && this._lastRenderedState.activeTeam !== 'player')
+    );
+    if (isBotOrEnemyPhase && /оборона\s*✓|снята\s+оборона|defending\s*✓|defense\s+cancelled/i.test(str)) {
+      return;
+    }
     this._pushDedupedFloatingText({
       x: gx,
       y: gy,
@@ -6539,7 +6561,7 @@ export class Renderer {
         : 0;
       const isSelPre = Boolean(sel && sel.uid === u.uid);
       const isVehChassis = Boolean(def && (def.chassis === 'tracked' || def.chassis === 'wheeled'));
-      // Stage 2.9a Node 2.1 + Stage 2.30 (?v=235a): Lower badge world anchors close to figures/vehicles;
+      // Stage 2.9a Node 2.1 + Stage 2.30 (?v=230a): Lower badge world anchors close to figures/vehicles;
       // for player Field Comms HQ (`hq_bunker`), project strictly from static Box3 horizontal center at y = +1.18m
       // (4-9px above 0.922m canopy ridge, aligned within +/-6px of neighbor mortar badges, never floating into northern street cell).
       const isPlayerHqBunker = u.typeId === 'hq_bunker' && u.team === 'player';
@@ -6695,7 +6717,7 @@ export class Renderer {
             hqDomY = sp.y;
             hqDomText = baseClassTag;
           }
-          // Stage 2.30 (?v=235a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
+          // Stage 2.30 (?v=230a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
           continue;
         }
       }
@@ -7956,7 +7978,7 @@ export class Renderer {
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
 
-    // Stage 2.30 (?v=235a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
+    // Stage 2.30 (?v=230a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
     this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:

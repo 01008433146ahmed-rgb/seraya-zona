@@ -203,6 +203,7 @@ export class VfxSystem3D {
     this._mortarMuzzleBurstsCount = 0;
     this._mbtHitYellowGreenBlotchCount = 0;
     this._mbtHitSparkSmokeTriggered = false;
+    this._moveDustParticlesSpawned = 0;
     this._seed = 13371;
   }
 
@@ -256,6 +257,7 @@ export class VfxSystem3D {
     this._mortarMuzzleBurstsCount = 0;
     this._mbtHitYellowGreenBlotchCount = 0;
     this._mbtHitSparkSmokeTriggered = false;
+    this._moveDustParticlesSpawned = 0;
   }
 
   dispose() {
@@ -1952,41 +1954,70 @@ export class VfxSystem3D {
     }
   }
 
-  spawnDieselExhaust(x, y, z, dirX, dirZ) {
-    // Blue-grey diesel haze
+  spawnFootstepDust(x, y, z, dirX = 0, dirZ = 0, ownerUid = null) {
+    // Stage 2.36 (?v=236a): Localized low-alpha tactical boot dust right under running soldier heels
+    // (rapidly dissipates in 0.34..0.44 s so trail span stays <= 0.8..1.2 m, zero 3-cell grey tube!).
+    if (this._countAllSmokePuffs() >= MAX_SMOKE_PARTICLES - 10) return;
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.14,
+      y: y + 0.045,
+      z: z + (this._rnd() - 0.5) * 0.14,
+      vx: -dirX * 0.16 + (this._rnd() - 0.5) * 0.14,
+      vy: 0.18 + this._rnd() * 0.16,
+      vz: -dirZ * 0.16 + (this._rnd() - 0.5) * 0.14,
+      drag: 2.9, grav: 0.45,
+      age: 0, life: 0.34 + this._rnd() * 0.10,
+      size0: 0.09, size1: 0.24,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.32, g0: 0.33, b0: 0.35,
+      r1: 0.22, g1: 0.23, b1: 0.25,
+      a0: 0.24, a1: 0.0,
+      isMoveDust: true,
+      ownerUid
+    });
+    this._moveDustParticlesSpawned = (this._moveDustParticlesSpawned || 0) + 1;
+  }
+
+  spawnDieselExhaust(x, y, z, dirX, dirZ, ownerUid = null) {
+    // Compact blue-grey diesel haze localized near exhaust manifold (dissipates within <= 1.2m behind hull!)
     this._pushParticle({
       x, y, z,
-      vx: -dirX * 0.65 + (this._rnd() - 0.5) * 0.25,
-      vy: 0.48 + this._rnd() * 0.28,
-      vz: -dirZ * 0.65 + (this._rnd() - 0.5) * 0.25,
-      drag: 1.9, grav: -0.22,
-      age: 0, life: 0.62 + this._rnd() * 0.24,
-      size0: 0.18, size1: 0.64,
-      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+      vx: -dirX * 0.26 + (this._rnd() - 0.5) * 0.16,
+      vy: 0.32 + this._rnd() * 0.18,
+      vz: -dirZ * 0.26 + (this._rnd() - 0.5) * 0.16,
+      drag: 2.6, grav: -0.14,
+      age: 0, life: 0.42 + this._rnd() * 0.14,
+      size0: 0.14, size1: 0.42,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
       quad: 0, additive: false, ribbon: false,
       r0: 0.24, g0: 0.26, b0: 0.30,
       r1: 0.18, g1: 0.20, b1: 0.22,
-      a0: 0.44, a1: 0.0
+      a0: 0.36, a1: 0.0,
+      isMoveDust: true,
+      ownerUid
     });
-    // Kicked-up dark mud droplets behind treads
-    for (let m = 0; m < 2; m++) {
-      this._pushParticle({
-        x: x + (this._rnd() - 0.5) * 0.42,
-        y: Math.max(0.05, y - 0.22),
-        z: z + (this._rnd() - 0.5) * 0.42,
-        vx: -dirX * (1.2 + this._rnd() * 1.1) + (this._rnd() - 0.5) * 0.6,
-        vy: 1.1 + this._rnd() * 0.9,
-        vz: -dirZ * (1.2 + this._rnd() * 1.1) + (this._rnd() - 0.5) * 0.6,
-        drag: 1.1, grav: 7.2, floorY: y - 0.34,
-        age: 0, life: 0.42 + this._rnd() * 0.18,
-        size0: 0.14, size1: 0.22,
-        rot: this._rnd() * 6.28, vrot: 3.0,
-        quad: 0, additive: false, ribbon: false,
-        r0: 0.18, g0: 0.14, b0: 0.10,
-        r1: 0.14, g1: 0.11, b1: 0.08,
-        a0: 0.72, a1: 0.0
-      });
-    }
+    this._moveDustParticlesSpawned = (this._moveDustParticlesSpawned || 0) + 1;
+    // Kicked-up dark grit/mud clod right behind treads/wheels
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.30,
+      y: Math.max(0.05, y - 0.22),
+      z: z + (this._rnd() - 0.5) * 0.30,
+      vx: -dirX * (0.42 + this._rnd() * 0.38) + (this._rnd() - 0.5) * 0.28,
+      vy: 0.72 + this._rnd() * 0.55,
+      vz: -dirZ * (0.42 + this._rnd() * 0.38) + (this._rnd() - 0.5) * 0.28,
+      drag: 2.0, grav: 7.4, floorY: y - 0.34,
+      age: 0, life: 0.32 + this._rnd() * 0.12,
+      size0: 0.11, size1: 0.18,
+      rot: this._rnd() * 6.28, vrot: 2.8,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.18, g0: 0.14, b0: 0.10,
+      r1: 0.14, g1: 0.11, b1: 0.08,
+      a0: 0.62, a1: 0.0,
+      isMoveDust: true,
+      ownerUid
+    });
+    this._moveDustParticlesSpawned = (this._moveDustParticlesSpawned || 0) + 1;
   }
 
   /**
@@ -2091,52 +2122,58 @@ export class VfxSystem3D {
   }
 
   /**
-   * Thick black diesel soot cloud belched by heavy tank/APC on sudden throttle start!
+   * Compact dark diesel soot burst belched by heavy tank/APC on throttle start (localized <= 1.2m behind stern)!
    */
-  spawnBlackDieselPlume(x, y, z, dirX, dirZ) {
-    for (let i = 0; i < 4; i++) {
+  spawnBlackDieselPlume(x, y, z, dirX, dirZ, ownerUid = null) {
+    for (let i = 0; i < 2; i++) {
       this._pushParticle({
-        x: x + (this._rnd() - 0.5) * 0.18,
-        y: y + this._rnd() * 0.12,
-        z: z + (this._rnd() - 0.5) * 0.18,
-        vx: -dirX * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
-        vy: 0.65 + this._rnd() * 0.55,
-        vz: -dirZ * (1.25 + this._rnd() * 0.9) + (this._rnd() - 0.5) * 0.45,
-        drag: 1.7, grav: -0.28,
-        age: 0, life: 0.85 + this._rnd() * 0.35,
-        size0: 0.26, size1: 1.05,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.1,
+        x: x + (this._rnd() - 0.5) * 0.14,
+        y: y + this._rnd() * 0.08,
+        z: z + (this._rnd() - 0.5) * 0.14,
+        vx: -dirX * (0.34 + this._rnd() * 0.24) + (this._rnd() - 0.5) * 0.20,
+        vy: 0.38 + this._rnd() * 0.28,
+        vz: -dirZ * (0.34 + this._rnd() * 0.24) + (this._rnd() - 0.5) * 0.20,
+        drag: 2.5, grav: -0.16,
+        age: 0, life: 0.46 + this._rnd() * 0.14,
+        size0: 0.18, size1: 0.56,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.6,
         quad: 0, additive: false, ribbon: false,
-        r0: 0.07, g0: 0.07, b0: 0.08,
-        r1: 0.14, g1: 0.15, b1: 0.16,
-        a0: 0.78, a1: 0.0
+        r0: 0.08, g0: 0.08, b0: 0.09,
+        r1: 0.15, g1: 0.16, b1: 0.17,
+        a0: 0.58, a1: 0.0,
+        isMoveDust: true,
+        ownerUid
       });
+      this._moveDustParticlesSpawned = (this._moveDustParticlesSpawned || 0) + 1;
     }
   }
 
   /**
    * Concrete, brick & fence splinters crushed beneath tank treads!
    */
-  spawnTrackDebrisCrush(x, y, z) {
-    for (let i = 0; i < 5; i++) {
+  spawnTrackDebrisCrush(x, y, z, ownerUid = null) {
+    for (let i = 0; i < 3; i++) {
       const ang = this._rnd() * Math.PI * 2;
-      const spd = 1.1 + this._rnd() * 1.8;
+      const spd = 0.55 + this._rnd() * 0.75;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.36,
-        y: y + 0.08,
-        z: z + Math.sin(ang) * 0.36,
+        x: x + Math.cos(ang) * 0.24,
+        y: y + 0.06,
+        z: z + Math.sin(ang) * 0.24,
         vx: Math.cos(ang) * spd,
-        vy: 1.4 + this._rnd() * 1.4,
+        vy: 0.85 + this._rnd() * 0.75,
         vz: Math.sin(ang) * spd,
-        drag: 0.9, grav: 8.8, floorY: y + 0.02, bounce: 0.25,
-        age: 0, life: 0.48 + this._rnd() * 0.22,
-        size0: 0.12, size1: 0.18,
-        rot: this._rnd() * 6.28, vrot: 4.5,
+        drag: 1.8, grav: 8.8, floorY: y + 0.02, bounce: 0.20,
+        age: 0, life: 0.34 + this._rnd() * 0.12,
+        size0: 0.09, size1: 0.15,
+        rot: this._rnd() * 6.28, vrot: 3.8,
         quad: 0, additive: false, ribbon: false,
         r0: 0.36, g0: 0.31, b0: 0.25,
         r1: 0.24, g1: 0.21, b1: 0.17,
-        a0: 0.82, a1: 0.0
+        a0: 0.70, a1: 0.0,
+        isMoveDust: true,
+        ownerUid
       });
+      this._moveDustParticlesSpawned = (this._moveDustParticlesSpawned || 0) + 1;
     }
   }
 

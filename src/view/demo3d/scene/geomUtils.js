@@ -5,7 +5,7 @@
 // and InstancedMesh rivets / bolts / treads.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=235a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=236a';
 
 /**
  * Create a chamfered/beveled extruded plate centered in X/Y/Z.
