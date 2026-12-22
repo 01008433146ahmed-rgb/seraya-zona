@@ -9,8 +9,8 @@
 // - Phase 3: Iconic PSO-1M2 4x24 illuminated chevron scope confirming hit!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=226b';
-import { registerUnit } from './registry.js?v=226b';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=227a';
+import { registerUnit } from './registry.js?v=227a';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -21,7 +21,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=226b';
+} from '../scene/geomUtils.js?v=227a';
 
 export function createSniperUnit(materials, ctx) {
   const group = new THREE.Group();

@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=226b';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=226b';
+import { t, SUPPORTED_LANGS } from './i18n.js?v=227a';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=227a';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=226b';
+} from './core/config.js?v=227a';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=226b';
-import { MapEngine } from './core/map.js?v=226b';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=226b';
-import { CombatSystem } from './core/combat.js?v=226b';
-import { AIController } from './core/ai.js?v=226b';
-import { Renderer } from './view/renderer.js?v=226b';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=226b';
-import { soundEngine } from './view/sound.js?v=226b';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=226b';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=226b';
-import { damageTracker } from './view/damageModel.js?v=226b';
+} from './core/state.js?v=227a';
+import { MapEngine } from './core/map.js?v=227a';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=227a';
+import { CombatSystem } from './core/combat.js?v=227a';
+import { AIController } from './core/ai.js?v=227a';
+import { Renderer } from './view/renderer.js?v=227a';
+import { CompositeHudRecorder } from './view/compositeRecorder.js?v=227a';
+import { soundEngine } from './view/sound.js?v=227a';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=227a';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=227a';
+import { damageTracker } from './view/damageModel.js?v=227a';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=226b';
-import { hangar3d } from './view/hangar3d.js?v=226b';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=226b';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=226b';
+} from './view/metaProgression.js?v=227a';
+import { hangar3d } from './view/hangar3d.js?v=227a';
+import { titleDiorama3d } from './view/titleDiorama3d.js?v=227a';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=227a';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=226b';
+} from './ui/interactionRules.js?v=227a';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=226b';
+} from './ui/hommLoopHud.js?v=227a';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=226b';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=226b';
+} from './ui/tacticalPickups.js?v=227a';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=227a';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=226b';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=226b';
+} from './ui/tacticalDirector.js?v=227a';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=227a';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=226b';
+} from './view/demoDirector.js?v=227a';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=226b';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=226b';
+} from './view/storage.js?v=227a';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=227a';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=226b';
+} from './data/bakhmutPolygon.js?v=227a';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));

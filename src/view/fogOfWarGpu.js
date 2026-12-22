@@ -6,8 +6,8 @@
 // areas, and deep tactical fog on unexplored tiles.
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../vendor/three/three.module.min.js?v=226b';
-import { GAME_CONSTANTS } from '../core/config.js?v=226b';
+import * as THREE from '../../vendor/three/three.module.min.js?v=227a';
+import { GAME_CONSTANTS } from '../core/config.js?v=227a';
 
 const FOG_VERT = /* glsl */ `
   varying vec2 vWorldPos;
