@@ -273,6 +273,7 @@ void main() {
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
   float roadAo = 1.0;
+  float roadFow = 1.0;
   float roadGravelW = 0.0;
   float roadCrackAo = 0.0;
   // Differentiate matte tactical cloth/vest/helmet (vMat.x <= 0.14) vs blued dark gunmetal (0.34..0.58) on units — 0 extra samplers!
@@ -315,9 +316,10 @@ void main() {
       vec2 roadUv = clamp((vWorldPos.xz - uMapBounds.xy) / roadSpan, 0.0, 1.0);
       vec4 megaSample = texture2D(uTex1, roadUv);
 
-      // Stage 2.45 (?v=245a): True graphite-grey & concrete-grey calibration aligned with cold night buildings (ZERO olive/khaki!)
-      vec3 megaLin = pow(clamp(megaSample.rgb, 0.03, 1.0), vec3(1.52)) * 0.378;
-      albedo = megaLin * clamp(vCol * 2.0, 0.25, 1.85) * uTint;
+      // Stage 2.51 (?v=251a): Natural dark coarse-grained anthracite asphalt + smooth >= 2.5m feathered achromatic FoW in vCol
+      vec3 megaLin = pow(clamp(megaSample.rgb, 0.03, 1.0), vec3(1.48)) * 0.398;
+      roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.68, 1.02);
+      albedo = megaLin * uTint;
       rough = clamp(megaSample.a, 0.14, 0.96);
 
       // Subtle close-up normal micro-relief from existing uNorm0 (ZERO procedural striped sin/cos crack scratches!)
@@ -437,8 +439,8 @@ void main() {
   if (uMatHint < -0.5) {
     // Stage 2.44 (?v=244a): Uniform overcast night sky illumination across center & left/right flanks
     // (eliminates pitch-black building-shadow lakes around ШТ-1/БПЛА-1 and ШТ-3/РЭБ/БПЛА-2 while keeping subtle 12% directional relief!)
-    shadow = mix(0.88, 1.0, shadow);
-    clouds = mix(0.95, 1.0, clouds);
+    shadow = mix(0.935, 1.0, shadow);
+    clouds = mix(0.98, 1.0, clouds);
   }
   float sunVis = shadow * clouds;
 
@@ -515,11 +517,17 @@ void main() {
     float flankNorm = clamp(abs(vWorldPos.x - mapCenterX) / mapHalfW, 0.0, 1.0);
     float ovMode = 1.0 - smoothstep(32.0, 24.0, uFogEnd);
     col *= (1.0 + 0.13 * smoothstep(0.28, 0.92, flankNorm) * ovMode);
-    // Stage 2.45 (?v=245a): Pure linear cool-graphite shadow floor (R < G < B, ZERO olive/warm tint, minBowlLuma >= 18!)
-    float inPitFloor = 1.0 - smoothstep(-0.055, 0.008, vWorldPos.y);
-    vec3 baseFloor = mix(vec3(0.068, 0.074, 0.080), vec3(0.090, 0.097, 0.105), inPitFloor);
-    vec3 softLift = mix(vec3(0.028, 0.031, 0.034), vec3(0.042, 0.046, 0.050), inPitFloor);
-    col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.2, 0.0, 1.0));
+    // Stage 2.51 (?v=251a): Multiplicative pit exposure lift preserves 100% of dark basalt stone texture (ZERO flat grey clamp puddle!)
+    // while keeping deepest SSAO crease cleanly inside minCraterBowlLuma 15..22!
+    float inPitFloor = max(
+      1.0 - smoothstep(-0.115, -0.015, vWorldPos.y),
+      smoothstep(0.24, 0.38, vMat.y) * (1.0 - smoothstep(0.024, 0.045, vWorldPos.y))
+    );
+    vec3 sqBaseFloor = mix(vec3(0.034, 0.038, 0.043), vec3(0.028, 0.031, 0.036), inPitFloor);
+    vec3 ovBaseFloor = mix(vec3(0.071, 0.076, 0.083), vec3(0.077, 0.082, 0.089), inPitFloor);
+    vec3 baseFloor = mix(sqBaseFloor, ovBaseFloor, ovMode);
+    vec3 softLift = mix(vec3(0.008, 0.009, 0.010), vec3(0.012, 0.013, 0.015), ovMode);
+    col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.8, 0.0, 1.0));
     col = max(col, baseFloor);
   }
 
@@ -653,13 +661,14 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else if (uMatHint < -0.5) {
-    // Stage 2.44 (?v=244a): Neutral-cool stone-grey horizon mist on roads in SquadCam, ZERO blue-black flank crush in Overview!
-    float fogLum = max(0.088, dot(uFogCol, vec3(0.30, 0.56, 0.14)) * 2.15);
-    vec3 roadMistCol = mix(vec3(fogLum), uFogCol * 2.0, 0.12);
-    float roadLowMist = clamp(lowMist * mistSwirl * 0.45, 0.0, 0.14) * streetFogMode;
+    // Stage 2.51 (?v=251a): Dark graphite SquadCam horizon mist matched to anthracite asphalt + strictly achromatic FoW (ZERO blue-violet shift!)
+    float fogLum = max(0.056, dot(uFogCol, vec3(0.30, 0.56, 0.14)) * 1.50);
+    vec3 roadMistCol = mix(vec3(fogLum * 0.95, fogLum * 1.00, fogLum * 1.07), uFogCol * 1.40, 0.08);
+    float roadLowMist = clamp(lowMist * mistSwirl * 0.36, 0.0, 0.10) * streetFogMode;
     col = mix(col, roadMistCol, roadLowMist);
-    float roadFogK = mix(min(rawFog, 0.05), clamp(fogF * 0.72, 0.0, 0.78), streetFogMode);
-    col = mix(col, roadMistCol * 1.12, roadFogK);
+    float roadFogK = mix(min(rawFog, 0.025), clamp(fogF * 0.64, 0.0, 0.70), streetFogMode);
+    col = mix(col, roadMistCol * 1.03, roadFogK);
+    col *= roadFow;
   } else {
     // True blue-steel twilight layered street mist with soft lightened horizon gradient (readable silhouettes, 0 extra samplers!)
     vec3 streetMistCol = mix(uFogCol, uFogCol * 1.15 + vec3(0.014, 0.024, 0.040), 0.44);
