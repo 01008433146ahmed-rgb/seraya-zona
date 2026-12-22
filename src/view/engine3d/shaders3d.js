@@ -58,7 +58,10 @@ void main() {
 }
 `;
 
-const PBR_FRAG = PRECISION_HEADER + `
+const PBR_FRAG = `#ifdef GL_OES_standard_derivatives
+#extension GL_OES_standard_derivatives : enable
+#endif
+` + PRECISION_HEADER + `
 varying vec3 vWorldPos;
 varying vec3 vLocalPos;
 varying vec3 vNorm;
@@ -269,6 +272,9 @@ void main() {
 
   vec3 albedo = vCol * uTint;
   float rough = mix(0.88, 0.24, clamp(vMat.x, 0.0, 1.0));
+  float roadAo = 1.0;
+  float roadGravelW = 0.0;
+  float roadCrackAo = 0.0;
   // Differentiate matte tactical cloth/vest/helmet (vMat.x <= 0.14) vs blued dark gunmetal (0.34..0.58) on units — 0 extra samplers!
   float isMatteGear = step(0.5, uMatHint) * (1.0 - smoothstep(0.11, 0.23, vMat.x));
   float isGunMetal = step(0.5, uMatHint) * smoothstep(0.32, 0.48, vMat.x) * (1.0 - smoothstep(0.24, 0.40, dot(vCol, vec3(0.333))));
@@ -302,24 +308,30 @@ void main() {
       albedo = mix(albedo, vec3(0.16, 0.14, 0.11), clamp(mudMask * mix(0.70, 0.44, isMatteGear), 0.0, 0.70));
       rough = mix(rough, 0.95, clamp(mudMask * 0.65, 0.0, 0.65));
     } else if (uMatHint < -0.5) {
-      // Stage 2.37 (?v=237a): Besieged Russian Frontline 3D Roads, Craters, Patches, Tank Tracks & Broken Curbs
-      // World-space locked coordinates (vWorldPos.xz) + analytical grazing-angle & distance bandwidth filtering
-      // (sharp wet asphalt aggregate, tar seams & crater gravel at 1..6m in SquadCam; calm zero-moire macro tones at 12..35m!)
+      // Stage 2.37-fix (?v=237b): High-contrast Besieged Russian Frontline 3D Roads (Overview + SquadCam)
+      // ZERO camDist fade on macro/mid road features (patches, bitumen seams, 2..6cm cracks, crater fractures, mud ruts & curb joints).
+      // Filter ONLY sub-pixel sand micro-grain (< 0.05m period) via hardware fwidth(vWorldPos.xz) to prevent far SquadCam moire!
+#ifdef GL_OES_standard_derivatives
+      vec2 roadFw = fwidth(vWorldPos.xz);
+      float roadPixelSpan = max(roadFw.x, roadFw.y);
+#else
+      float roadPixelSpan = camDist * 0.0014;
+#endif
       float ndv = abs(dot(N, V));
-      float grazeClean = smoothstep(0.115, 0.32, ndv);
-      float nearMicro = (1.0 - smoothstep(4.0, 14.5, camDist)) * grazeClean;
-      float midDetail = (1.0 - smoothstep(11.0, 29.0, camDist)) * smoothstep(0.082, 0.235, ndv);
+      float microGrainKeep = (1.0 - smoothstep(0.018, 0.036, roadPixelSpan)) * smoothstep(0.08, 0.22, ndv);
+      float midDetailKeep = (1.0 - smoothstep(0.075, 0.165, roadPixelSpan)) * smoothstep(0.045, 0.14, ndv);
 
       float wGravel = smoothstep(0.54, 0.70, vMat.y);
       float wConcrete = smoothstep(0.22, 0.36, vMat.y) * (1.0 - wGravel);
       float wAsphRoad = clamp(1.0 - wGravel - wConcrete, 0.0, 1.0);
+      roadGravelW = wGravel;
 
       vec3 cFine; vec3 nFine; float rFine;
       vec3 cMacro; vec3 nMacro; float rMacro;
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.48, cFine, nFine, rFine);
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos + vec3(5.73, 0.0, 9.41), N, 0.16, cMacro, nMacro, rMacro);
-      vec3 concTex = mix(cMacro, cFine, 0.46 + 0.34 * midDetail);
-      vec3 concN = normalize(mix(nMacro, nFine, 0.45 + 0.35 * midDetail));
+      vec3 concTex = mix(cMacro, cFine, 0.52 + 0.30 * midDetailKeep);
+      vec3 concN = normalize(mix(nMacro, nFine, 0.48 + 0.34 * midDetailKeep));
       float concR = mix(rMacro, rFine, 0.50);
 
       vec3 roadBlendTex = concTex * (wAsphRoad + wConcrete);
@@ -331,8 +343,8 @@ void main() {
         vec3 sMacro; vec3 snMacro; float srMacro;
         sampleTriplanarPBR(uTex2, uNorm2, vWorldPos, N, 0.44, sFine, snFine, srFine);
         sampleTriplanarPBR(uTex2, uNorm2, vWorldPos + vec3(7.31, 0.0, 11.67), N, 0.14, sMacro, snMacro, srMacro);
-        vec3 gravTex = mix(sMacro, sFine, 0.48 + 0.36 * midDetail);
-        vec3 gravN = normalize(mix(snMacro, snFine, 0.48 + 0.36 * midDetail));
+        vec3 gravTex = mix(sMacro, sFine, 0.54 + 0.30 * midDetailKeep);
+        vec3 gravN = normalize(mix(snMacro, snFine, 0.52 + 0.34 * midDetailKeep));
         roadBlendTex += gravTex * wGravel;
         roadBlendN += gravN * wGravel;
         roadBlendR += mix(srMacro, srFine, 0.52) * wGravel;
@@ -342,29 +354,39 @@ void main() {
       bumpN = normalize(roadBlendN);
       texR = roadBlendR;
 
-      // Preserve vertex-baked multi-tone Russian repair patches, dark tar seams, muddy ruts, crater scorch & broken curbs
-      float texModStrength = mix(0.22, 0.56, midDetail);
-      albedo *= mix(vec3(1.0), texC * 1.12, texModStrength);
+      // Keep crisp 100% contrast on vertex-baked patches, bitumen seams, crater rims, mud ruts & concrete curbs at ALL distances!
+      vec3 normTexC = mix(vec3(1.0), clamp(texC * 1.24, 0.58, 1.42), 0.34 + 0.24 * midDetailKeep);
+      albedo *= normTexC;
 
-      // Close-up (1..6m SquadCam) world-space crushed aggregate, alligator cracks, tar edges & gravel stones (0 moire at 12..35m!)
-      if (nearMicro > 0.005) {
+      // Medium-scale meandering asphalt cracks (2..6cm wide) visible in BOTH Overview (25..65m) and SquadCam (0 camDist fade!)
+      float crkWaveA = abs(sin(vWorldPos.x * 1.65 + sin(vWorldPos.z * 2.15) * 0.72) * cos(vWorldPos.z * 1.45 - cos(vWorldPos.x * 2.05) * 0.64));
+      float crkWaveB = abs(sin(vWorldPos.x * 3.10 - cos(vWorldPos.z * 2.85) * 0.56) + cos(vWorldPos.z * 3.30 + sin(vWorldPos.x * 2.70) * 0.52)) * 0.5;
+      float crackMask = ((1.0 - smoothstep(0.0, 0.042, crkWaveA)) * 0.85 + (1.0 - smoothstep(0.0, 0.028, crkWaveB)) * 0.45) * (wAsphRoad * 0.95 + wConcrete * 0.55) * smoothstep(0.05, 0.14, ndv);
+      roadCrackAo = clamp(crackMask * 0.62, 0.0, 0.62);
+      albedo *= (1.0 - roadCrackAo * 0.68);
+
+      // Sub-pixel crushed aggregate & pebble micro-grain (< 0.05m period) filtered strictly by fwidth(vWorldPos.xz)
+      if (microGrainKeep > 0.005) {
         float agg1 = sin(vWorldPos.x * 27.3 + vWorldPos.z * 21.7) * cos(vWorldPos.z * 33.1 - vWorldPos.x * 18.9);
         float agg2 = sin(vWorldPos.x * 47.0 - vWorldPos.z * 41.0) * 0.5;
         float agg = (agg1 * 0.68 + agg2 * 0.32);
-        float crkWaveA = abs(sin(vWorldPos.x * 2.65 + sin(vWorldPos.z * 3.85) * 0.62) * cos(vWorldPos.z * 2.35 - cos(vWorldPos.x * 3.45) * 0.54));
-        float crkWaveB = abs(sin(vWorldPos.x * 5.40 - cos(vWorldPos.z * 4.90) * 0.48) + cos(vWorldPos.z * 5.80 + sin(vWorldPos.x * 4.60) * 0.44)) * 0.5;
-        float crackMask = (1.0 - smoothstep(0.0, 0.036, crkWaveA)) * 0.75 + (1.0 - smoothstep(0.0, 0.024, crkWaveB)) * 0.35;
-        crackMask *= (wAsphRoad * 0.95 + wConcrete * 0.65);
         float pebbleRelief = sin(vWorldPos.x * 19.4 + cos(vWorldPos.z * 17.8) * 1.4) * cos(vWorldPos.z * 22.6 - vWorldPos.x * 15.2) * wGravel;
-        float detailDelta = (agg * (0.052 * wAsphRoad + 0.038 * wConcrete) + pebbleRelief * 0.085 - crackMask * 0.22) * nearMicro;
-        albedo *= clamp(1.0 + detailDelta, 0.70, 1.16);
-        rough = clamp(rough + (crackMask * 0.14 - agg * 0.04) * nearMicro, 0.10, 0.98);
+        float detailDelta = (agg * (0.068 * wAsphRoad + 0.052 * wConcrete) + pebbleRelief * 0.11) * microGrainKeep;
+        albedo *= clamp(1.0 + detailDelta, 0.72, 1.22);
+        rough = clamp(rough - agg * 0.05 * microGrainKeep, 0.10, 0.98);
       }
 
-      float wetGloss = smoothstep(0.42, 0.86, vMat.x);
-      float baseRoadRough = mix(0.90, 0.16, clamp(vMat.x, 0.0, 0.96));
-      rough = mix(mix(baseRoadRough, texR, 0.34 * midDetail), 0.86, (1.0 - midDetail) * (1.0 - wetGloss * 0.72));
-      float bumpWeight = (0.24 + 0.38 * nearMicro + 0.16 * wGravel) * midDetail * (1.0 - wetGloss * 0.55);
+      // Honest geometric + crevice Ambient Occlusion (crater floor, wet gutter, tar seams, rut troughs -> ao = 0.22..0.28)
+      // Start pitAo below -0.045m so the upturned bright limestone rim shelf stays at 100% contrast while the deep bowl stays dark (luma 9..15)!
+      float pitAo = mix(1.0, 0.22, smoothstep(-0.045, -0.24, vWorldPos.y));
+      float vColLum = dot(vCol, vec3(0.299, 0.587, 0.114));
+      float creviceAo = mix(0.24, 1.0, smoothstep(0.007, 0.026, vColLum));
+      roadAo = clamp(min(pitAo, creviceAo) * (1.0 - roadCrackAo * 0.48), 0.20, 1.0);
+
+      float wetGloss = smoothstep(0.45, 0.86, vMat.x);
+      float baseRoadRough = mix(0.92, 0.18, clamp(vMat.x, 0.0, 0.96));
+      rough = clamp(mix(baseRoadRough, texR, 0.28 * midDetailKeep) + roadCrackAo * 0.12, 0.12, 0.98);
+      float bumpWeight = (0.30 + 0.34 * midDetailKeep + 0.18 * wGravel) * (1.0 - wetGloss * 0.55) * smoothstep(0.06, 0.16, ndv);
       N = normalize(mix(N, bumpN, clamp(bumpWeight, 0.0, 0.72)));
     } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
       // Vertical walls, concrete curbs, bridge piers, FBS blocks -> high-contrast tactile relief in near 2-3 tiles, smooth anti-shimmer at distance!
@@ -477,10 +499,21 @@ void main() {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
     float canyonDark = clamp(canyonLow * canyonWall * 0.68, 0.0, 0.68);
-    ambient *= mix(vec3(1.0), vec3(0.44, 0.53, 0.70), canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * 0.62, 0.0, 0.66));
+    vec3 canyonTint = (uMatHint < -0.5) ? vec3(0.64, 0.65, 0.68) : vec3(0.44, 0.53, 0.70);
+    ambient *= mix(vec3(1.0), canyonTint, canyonDark);
+    sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.38 : 0.62), 0.0, 0.66));
   }
   ambient = max(ambient, vec3(0.032, 0.039, 0.052));
+  float roadWarmEarth = 0.0;
+  if (uMatHint < -0.5) {
+    // Preserve true warm ochre-brown clay/mud & pale limestone chromaticity (R > G > B) against cold night grading + honest AO
+    roadWarmEarth = clamp((albedo.r - albedo.b) * 5.2, 0.0, 1.0);
+    float ambL = dot(ambient, vec3(0.299, 0.587, 0.114));
+    vec3 warmAmb = vec3(ambL * 1.52, ambL * 1.08, ambL * 0.56);
+    ambient = mix(ambient, warmAmb, clamp(max(roadGravelW * 0.72, roadWarmEarth * 0.94), 0.0, 0.94));
+    ambient *= roadAo;
+    sunVis *= mix(0.24, 1.0, roadAo);
+  }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
   float smoothVal = clamp(1.0 - rough, 0.04, 0.95);
@@ -511,8 +544,13 @@ void main() {
   albedo = mix(albedo, mix(albedo * 0.56, puddleSky, 0.36 + fresnel * 0.28), isPuddle);
 
   // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
-  vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14));
-  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + specTint * spec + uSkyCol * rim + moonContour;
+  // Stage 2.37-fix: suppress flat additive moonContour & blue sky rim on roads (uMatHint < -0.5) so crater pits, tar seams & gutters stay genuinely dark!
+  float roadFlatGuard = (uMatHint < -0.5) ? (roadAo * 0.16 * (1.0 - roadWarmEarth * 0.75)) : 1.0;
+  vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14)) * roadFlatGuard;
+  vec3 roadDirectCol = (uMatHint < -0.5)
+    ? mix(uLightCol, vec3(dot(uLightCol, vec3(0.299, 0.587, 0.114)) * vec3(1.42, 1.08, 0.62)), roadWarmEarth * 0.80)
+    : uLightCol;
+  vec3 col = albedo * (ambient + roadDirectCol * ndl * sunVis) + specTint * spec * ((uMatHint < -0.5) ? roadAo : 1.0) + uSkyCol * (rim * ((uMatHint < -0.5) ? (roadAo * 0.22 * (1.0 - roadWarmEarth * 0.65)) : 1.0)) + moonContour;
 
   // Add 4 dynamic frontline point lights (explosions, flashlight & muzzle flashes casting wet glints on puddles!)
   // Stage 3.6: Suppress warm yellow-orange point-light wash on matte soldier meshes (isMatteGear > 0.5) in ALL views
