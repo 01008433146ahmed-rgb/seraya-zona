@@ -11,7 +11,7 @@ import {
   getSafeLocalStorage,
   updateDebugPlatformTelemetry,
   vkPlayBridge
-} from '../platform/vkplayBridge.js?v=231a';
+} from '../platform/vkplayBridge.js?v=231b';
 
 const STORAGE_KEY = 'gz2026_vkplay_profile_v1';
 const ACTIVE_MATCH_KEY = 'gz2026_active_match_v1';
