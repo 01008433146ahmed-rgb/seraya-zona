@@ -2,13 +2,13 @@
 // GREY ZONE 2026 — Tactical Tablet UI Manager (RU / EN Reactive View)
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=232a';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=232a';
-import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=232a';
-import { isPassiveUntouchedEw } from '../core/units.js?v=232a';
-import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=232a';
-import { titleDiorama3d } from './titleDiorama3d.js?v=232a';
-import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=232a';
+import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js?v=233a';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js?v=233a';
+import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js?v=233a';
+import { isPassiveUntouchedEw } from '../core/units.js?v=233a';
+import { computeCommanderCareer, loadActiveMatch } from './storage.js?v=233a';
+import { titleDiorama3d } from './titleDiorama3d.js?v=233a';
+import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js?v=233a';
 import {
   buildCenterAbilityBarSpecs,
   isFireSupportCrew,
@@ -24,13 +24,13 @@ import {
   previewIdleRecovery,
   describeHoldRecoveryForecast,
   getFieldRecoveryVerbKind
-} from '../ui/tacticalDirector.js?v=232a';
-import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=232a';
+} from '../ui/tacticalDirector.js?v=233a';
+import { getPickupAt, getUnitArtifacts, PICKUP_TYPES } from '../ui/tacticalPickups.js?v=233a';
 import {
   BattleBriefingGuide,
   computeTurnSequenceState,
   renderTurnSequenceBar
-} from '../ui/battleBriefingGuide.js?v=232a';
+} from '../ui/battleBriefingGuide.js?v=233a';
 import {
   damageTracker,
   getSectorCatalog,
@@ -38,7 +38,7 @@ import {
   NODE_INTACT,
   NODE_DAMAGED,
   NODE_DESTROYED
-} from './damageModel.js?v=232a';
+} from './damageModel.js?v=233a';
 import {
   GAME_CONSTANTS,
   AI_DIFFICULTIES,
@@ -74,7 +74,7 @@ import {
   getUnitType,
   getScenarioById,
   unitHasThermal
-} from '../core/config.js?v=232a';
+} from '../core/config.js?v=233a';
 import {
   createInitialState,
   getAliveUnits,
@@ -83,12 +83,12 @@ import {
   getTile,
   getElevation,
   evaluateSecondaryObjective
-} from '../core/state.js?v=232a';
-import { UnitManager } from '../core/units.js?v=232a';
-import { hasLos, getReachableTiles } from '../core/map.js?v=232a';
-import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=232a';
-import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=232a';
-import { drawUnitThumbnail } from './renderer.js?v=232a';
+} from '../core/state.js?v=233a';
+import { UnitManager } from '../core/units.js?v=233a';
+import { hasLos, getReachableTiles } from '../core/map.js?v=233a';
+import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js?v=233a';
+import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js?v=233a';
+import { drawUnitThumbnail } from './renderer.js?v=233a';
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -330,11 +330,11 @@ import {
   getGlossaryEntry,
   buildMatchupHtml,
   drawCheatSheetCanvas
-} from './glossary.js?v=232a';
+} from './glossary.js?v=233a';
 import {
   getVeteranRosterSummary,
   getAchievementsOverview
-} from './metaProgression.js?v=232a';
+} from './metaProgression.js?v=233a';
 
 const UNIT_CATEGORIES = [
   'all',
@@ -5715,8 +5715,9 @@ export class UIManager {
     );
     const immBtnDisabled = Boolean(!sqOn && sel && isRearSupportNoSq);
     const autoOn = Boolean(uiState?.autoBattleActive);
+    const abModeSig = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
     const zoomLimits = this._lastRenderer3d?.getCameraZoomLimitState?.(state) || { atMin: false, atMax: false };
-    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${autoOn ? 1 : 0}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
+    const dockSig = `${lang}|${showCamDock ? 1 : 0}|${sqOn ? 1 : 0}|${cutOn ? 1 : 0}|${immBtnDisabled ? 1 : 0}|${abModeSig}|${zoomLimits.atMin ? 1 : 0}|${zoomLimits.atMax ? 1 : 0}`;
     if (dockSig !== this._lastHud6aCamDockSig) {
       this._lastHud6aCamDockSig = dockSig;
       const dockWrap = this._el('hud6a-cam-dock');
@@ -5763,15 +5764,25 @@ export class UIManager {
         dZoomIn.disabled = false;
         dZoomIn.setAttribute('title', t(lang, 'hud6a.dock_zoom_in_tip'));
       }
-      const dAutoBtn = this._el('hud6a-autobattle-btn');
-      if (dAutoBtn) {
-        dAutoBtn.classList.toggle('is-active', autoOn);
-        dAutoBtn.setAttribute('aria-pressed', autoOn ? 'true' : 'false');
-        dAutoBtn.setAttribute('title', t(lang, 'hud6a.dock_autobattle_tip'));
-        const dAutoLbl = this._el('hud6a-autobattle-lbl');
-        if (dAutoLbl) {
-          dAutoLbl.textContent = t(lang, autoOn ? 'hud6a.dock_autobattle_on' : 'hud6a.dock_autobattle_off');
-        }
+      // Stage 2.33 (?v=233a): Top-left discreet dual Auto-Battle corner buttons (#hud6a-auto-overview / #hud6a-auto-urban)
+      const abMode = uiState?.autobattleMode || (autoOn ? 'overview' : 'off');
+      const abOverviewBtn = this._el('hud6a-auto-overview');
+      if (abOverviewBtn) {
+        const isOvOn = abMode === 'overview';
+        const tipOv = t(lang, 'hud6a.auto_overview_tip');
+        abOverviewBtn.classList.toggle('is-active', isOvOn);
+        abOverviewBtn.setAttribute('aria-pressed', isOvOn ? 'true' : 'false');
+        abOverviewBtn.setAttribute('title', tipOv);
+        abOverviewBtn.setAttribute('aria-label', tipOv);
+      }
+      const abUrbanBtn = this._el('hud6a-auto-urban');
+      if (abUrbanBtn) {
+        const isUrbOn = abMode === 'urban';
+        const tipUrb = t(lang, 'hud6a.auto_urban_tip');
+        abUrbanBtn.classList.toggle('is-active', isUrbOn);
+        abUrbanBtn.setAttribute('aria-pressed', isUrbOn ? 'true' : 'false');
+        abUrbanBtn.setAttribute('title', tipUrb);
+        abUrbanBtn.setAttribute('aria-label', tipUrb);
       }
       this.syncCamDockZoomLimits(zoomLimits);
       const cftOpen = this._el('click-feedback-toast');
@@ -6452,7 +6463,7 @@ export class UIManager {
       if (weaponsWrap) {
         weaponsWrap.classList.toggle('hidden', !showWeaponDock);
       }
-      // Stage 2.26 (?v=232a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
+      // Stage 2.26 (?v=233a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
       if (!this._hud6aActionIconsUpgraded) {
         this._hud6aActionIconsUpgraded = true;
         const iconMap = [
@@ -6556,7 +6567,7 @@ export class UIManager {
         const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
         const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
-        // Stage 2.26 (?v=232a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
+        // Stage 2.26 (?v=233a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
         // truly unavailable slots (0 ammo, insufficient AP, 0 battery, jammed, enemy turn, AutoBattle) show matte neutral grey (.is-disabled)!
         const showGoldActive = Boolean(!isCardDisabled && (isAct || isExplicitManualAim));
         const ammoVal = wd.ammoText ?? ammoStr;
@@ -11565,12 +11576,19 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onRotateCamera?.(1);
     });
-    this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {
+    this._el('hud6a-auto-overview')?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
-      this.handlers.onToggleAutoBattle?.();
+      this.handlers.onToggleAutoBattleMode?.('overview');
+    });
+    this._el('hud6a-auto-urban')?.addEventListener('click', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattleMode?.('urban');
     });
     const bindDockZoomHoldBtn = (btnEl, stepFactor, holdFactor) => {
       if (!btnEl) return;

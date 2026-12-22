@@ -8,8 +8,8 @@
 //   the winged glide bombs fill the foreground -> colossal triple carpet blast!
 // ═══════════════════════════════════════════════════════════════════════
 
-import * as THREE from '../../../../vendor/three/three.module.min.js?v=232a';
-import { registerUnit } from './registry.js?v=232a';
+import * as THREE from '../../../../vendor/three/three.module.min.js?v=233a';
+import { registerUnit } from './registry.js?v=233a';
 import {
   makeBeveledPlate,
   makeBeveledPolygon,
@@ -17,7 +17,7 @@ import {
   clamp01,
   smooth01,
   lerp
-} from '../scene/geomUtils.js?v=232a';
+} from '../scene/geomUtils.js?v=233a';
 
 function makeFab500UmpkTemplate(materials) {
   const g = new THREE.Group();

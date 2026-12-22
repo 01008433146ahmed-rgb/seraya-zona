@@ -10,11 +10,11 @@
 //     tracer/arc, impact smoke — zero audio spam in menu)
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { createInitialState, getElevation } from '../core/state.js?v=232a';
-import { MapEngine } from '../core/map.js?v=232a';
-import { UnitManager } from '../core/units.js?v=232a';
-import { Renderer3D } from './engine3d/renderer3d.js?v=232a';
-import { tileToWorld3D, clamp } from './engine3d/math3d.js?v=232a';
+import { createInitialState, getElevation } from '../core/state.js?v=233a';
+import { MapEngine } from '../core/map.js?v=233a';
+import { UnitManager } from '../core/units.js?v=233a';
+import { Renderer3D } from './engine3d/renderer3d.js?v=233a';
+import { tileToWorld3D, clamp } from './engine3d/math3d.js?v=233a';
 
 function catmullRom(p0, p1, p2, p3, t) {
   const t2 = t * t;

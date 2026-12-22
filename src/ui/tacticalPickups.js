@@ -6,11 +6,11 @@
 // Ruby Attack / Gold Defense squad artifacts, and Undo snapshots.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getTile, getUnitAt, getAliveUnits } from '../core/state.js?v=232a';
-import { getUnitType } from '../core/config.js?v=232a';
-import { MapEngine } from '../core/map.js?v=232a';
-import { UnitManager } from '../core/units.js?v=232a';
-import { grantHommHqSupply } from './hommLoopHud.js?v=232a';
+import { getTile, getUnitAt, getAliveUnits } from '../core/state.js?v=233a';
+import { getUnitType } from '../core/config.js?v=233a';
+import { MapEngine } from '../core/map.js?v=233a';
+import { UnitManager } from '../core/units.js?v=233a';
+import { grantHommHqSupply } from './hommLoopHud.js?v=233a';
 
 export const INFANTRY_ARMOR_TYPES = new Set(['inf', 'ass', 'eng', 'atg', 'atgm', 'par']);
 

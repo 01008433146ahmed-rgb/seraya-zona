@@ -22,7 +22,7 @@ import {
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
   isBakhmutTacticalV2
-} from './config.js?v=232a';
+} from './config.js?v=233a';
 import {
   nextRand,
   nextRandInt,
@@ -34,9 +34,9 @@ import {
   getAliveUnits,
   addSummaryEvent,
   evaluateSecondaryObjective
-} from './state.js?v=232a';
-import { MapEngine } from './map.js?v=232a';
-import { UnitManager } from './units.js?v=232a';
+} from './state.js?v=233a';
+import { MapEngine } from './map.js?v=233a';
+import { UnitManager } from './units.js?v=233a';
 
 function getUid(unit) {
   return unit ? (unit.uid ?? unit.id) : null;

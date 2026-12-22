@@ -18812,7 +18812,7 @@ export class Renderer3D {
         const gndFinal = gWp === groundData.length ? groundData : groundData.subarray(0, gWp);
         this._rawSolidGroundArr = gndFinal;
         this.cache.upload('terrain:solidGround', gndFinal);
-        // Stage 2.31-fix (?v=232a): Depth-only prepass VBO `terrain:solidGroundDepth` caps open walkable street asphalt/curb
+        // Stage 2.31-fix (?v=233a): Depth-only prepass VBO `terrain:solidGroundDepth` caps open walkable street asphalt/curb
         // bumps to `<= 0.012m` (`< Y_STREET_FLAT = 0.042m`) while preserving 100% true elevated building mound depth inside
         // building interiors, enabling honest `gl.depthFunc(gl.LEQUAL)` (ZERO `gl.ALWAYS`, ZERO `polygonOffset`!) with 0 sunk street cells!
         const gndDepth = new Float32Array(gndFinal);
@@ -18904,7 +18904,7 @@ export class Renderer3D {
       }
       return out;
     };
-    // Stage 2.32 (?v=232a): Bake foreground cold matte-steel tone (`#8CA2B8`), subtle catenary sag lighting (`0.75..1.0`),
+    // Stage 2.32 (?v=233a): Bake foreground cold matte-steel tone (`#8CA2B8`), subtle catenary sag lighting (`0.75..1.0`),
     // warm amber-copper streetlamp glint (`#CA975A` within 0.4..3.2m of active lamps), and smooth northward Z-depth fade
     // strictly into static vertex colors (0 new shaders, 0 new samplers, 0 per-frame rAF allocations!).
     const mW = Math.max(8, state.width || 18) * TILE_WORLD_SIZE;
@@ -19178,7 +19178,7 @@ export class Renderer3D {
             }
           }
         }
-        // Stage 2.31 (?v=232a): Extend concrete foundation plinth all the way down to ground y = 0.0m (ly = -b.wy - 0.02 .. +0.02)
+        // Stage 2.31 (?v=233a): Extend concrete foundation plinth all the way down to ground y = 0.0m (ly = -b.wy - 0.02 .. +0.02)
         // so elevated buildings (`elev >= 1`, `b.wy = 0.55m`) leave ZERO unmasked gap between y = 0.0m and b.wy!
         let bMinX = Infinity, bMaxX = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity, bMinY = Infinity;
         for (let vi = 0; vi + 2 < b.data.length; vi += 11) {
@@ -19519,7 +19519,7 @@ export class Renderer3D {
       }
       const ovWiresArr = ovWireMb.build();
       if (ovWiresArr && ovWiresArr.length > 0) {
-        // Stage 2.32 (?v=232a): Apply matching cold-steel tone, warm lamp glint & northward depth fade to upper building cables
+        // Stage 2.32 (?v=233a): Apply matching cold-steel tone, warm lamp glint & northward depth fade to upper building cables
         const ovWireTmp = [0, 0, 0, 0, 999, 0];
         for (let oi = 0; oi + 10 < ovWiresArr.length; oi += 11) {
           const vx = ovWiresArr[oi], vy = ovWiresArr[oi + 1], vz = ovWiresArr[oi + 2];
@@ -26611,7 +26611,7 @@ export class Renderer3D {
         (hovTileObj?.type === 'building' || hovTileObj?.type === 'urban_block') &&
         !isHovBldgSlicedOpen
       );
-      // Stage 2.31 (?v=232a): Strictly flat constant Y_STREET_FLAT (0 _sampleGroundY, 0 waves);
+      // Stage 2.31 (?v=233a): Strictly flat constant Y_STREET_FLAT (0 _sampleGroundY, 0 waves);
       // elevated floor slab Y = bRec.wy + 0.140m ONLY when cutaway building is sliced open!
       const yStreetFlatHov = this._flatGridY ?? Math.fround(0.024);
       const sqHoverY = isHovBldgSlicedOpen
@@ -33318,7 +33318,7 @@ export class Renderer3D {
         gl.depthFunc(gl.LESS);
       }
     }
-    // Stage 2.31 (?v=232a): Above-ground 3D street obstacles (concrete barriers, wrecks, ruin walls), PO-2 perimeter wall,
+    // Stage 2.31 (?v=233a): Above-ground 3D street obstacles (concrete barriers, wrecks, ruin walls), PO-2 perimeter wall,
     // outer 76m structures, and street utility poles write stencil bit `0x04` strictly on depth-pass (`KEEP, KEEP, REPLACE`)
     if (hasHardwareStencil) {
       gl.enable(gl.STENCIL_TEST);
@@ -33500,7 +33500,7 @@ export class Renderer3D {
     if (hasHardwareStencil) {
       gl.stencilMask(0x00);
     }
-    // Stage 5 Node 1B + Stage 2.18c Node 1.1 + Stage 2.32 (?v=232a): Draw steel-lit sagging street wires with honest DEPTH_TEST (LEQUAL),
+    // Stage 5 Node 1B + Stage 2.18c Node 1.1 + Stage 2.32 (?v=233a): Draw steel-lit sagging street wires with honest DEPTH_TEST (LEQUAL),
     // clean untextured vertex-color shading (no concrete texture blotches), and near-lens culling (< 3.8m) in SquadCam!
     const streetWiresBuf = isSquadCamCutActive
       ? this._getSquadCamFilteredWiresVbo('prop:streetWiresSq', this._rawStreetWiresArr, 3.8)
@@ -33689,7 +33689,7 @@ export class Renderer3D {
       const drawPartitionedCutBuf = (cb, floorVerts) => {
         setCutaway2f(99.0, 0.0);
         this._bindPbrAttribs(P, cb);
-        // Stage 2.31-fix (?v=232a): When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`!isGlobalCutawayNow`), even locally auto-cut buildings write
+        // Stage 2.31-fix (?v=233a): When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`!isGlobalCutawayNow`), even locally auto-cut buildings write
         // `0x01` across 100% of `cutBuf` so street dashed lines NEVER bleed across any building floor/plinth!
         // Only when `СРЕЗ ЗДАНИЙ = ВКЛ` (`isGlobalCutawayNow`) does walkable room floor `[0 .. fv]` keep `0x00`.
         if (!isGlobalCutawayNow) {
@@ -34745,7 +34745,7 @@ export class Renderer3D {
       gl.uniform1f(Ov.u.uAlpha, 1.0);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      // Stage 2.31-fix (?v=232a): Dual Hardware Occlusion (`gl.depthFunc(gl.LEQUAL)` + `gl.stencilFunc(gl.EQUAL, 0, 0x07)`)
+      // Stage 2.31-fix (?v=233a): Dual Hardware Occlusion (`gl.depthFunc(gl.LEQUAL)` + `gl.stencilFunc(gl.EQUAL, 0, 0x07)`)
       // with ZERO depth-test bypass and ZERO `polygonOffset` on every ground grid & move-zone draw call!
       gl.polygonOffset(0.0, 0.0);
       gl.disable(gl.POLYGON_OFFSET_FILL);
@@ -38094,7 +38094,7 @@ export class Renderer3D {
       }
     }
 
-    // Stage 2.31 (?v=232a): Strictly flat constant Y_STREET_FLAT = yFlat (`streetYVariance === 0`, ZERO ground-height sampling, ZERO waves!).
+    // Stage 2.31 (?v=233a): Strictly flat constant Y_STREET_FLAT = yFlat (`streetYVariance === 0`, ZERO ground-height sampling, ZERO waves!).
     // Cutaway interior room floors are emitted in a separate flat sub-range ONLY when the building is sliced open (`cutaway = ON`).
     const yStreet = yFlat;
     const inGridMask = hasActivePerim ? this._activeInSetGridMask : null;
