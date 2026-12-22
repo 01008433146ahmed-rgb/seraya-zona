@@ -470,7 +470,7 @@ export class UIManager {
     if (!SUPPORTED_LANGS.includes(lang)) return;
     this.lang = lang;
     if (typeof document !== 'undefined') {
-      document.title = t(lang, 'app.title');
+      document.title = `${t(lang, 'app.title')} — ${t(lang, 'menu.unified_subtitle')}`;
     }
     if (this.lastState) {
       this.lastState.lang = lang;
