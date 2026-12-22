@@ -6412,6 +6412,10 @@ export class Renderer {
     let hqDomX = 0;
     let hqDomY = 0;
     let hqDomText = '';
+    let hqDomAlpha = 1.0;
+    let hqDomDistM = 0;
+    let hqDomOccluded = false;
+    let hqDomInSquadCam = false;
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -6630,19 +6634,7 @@ export class Renderer {
       if (isSquadCamNow && !isEnemy && !isSel && !uiState.cinemaDemoActive) {
         if (sp.x < -10 || sp.x > vwSquadBadge + 10 || sp.y < -10 || sp.y > vhSquadBadge + 10) continue;
         if (u.typeId === 'hq_bunker') {
-          // Stage 2.23c (223v): Never cull `[=]` HQ badge by 9.2m radius during SquadCam or Overview<->SquadCam fly-in/fly-out;
-          // only hide behind solid uncut 4-story building walls when settled at low street height (`eye.y < 3.2m`).
-          const eyeHq = this.renderer3d?.camera?.eyePos;
-          if (!isHighUavSquadCam && eyeHq && (eyeHq[1] || 10) < 3.2) {
-            const uWx = (projX + 0.5) * 2.0;
-            const uWz = (projY + 0.5) * 2.0;
-            const uGy = typeof this.renderer3d._sampleGroundY === 'function'
-              ? this.renderer3d._sampleGroundY(uWx, uWz)
-              : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
-            if (this.renderer3d.isWorldPointOccludedBySolidBuilding?.(state, uWx, uGy + 1.26, uWz, Math.round(projX), Math.round(projY))) {
-              continue;
-            }
-          }
+          // Stage 2.50 (?v=250a): HQ label distance fade & 3D Ray-vs-Building AABB LOS occlusion handled below in hq_bunker block.
         } else if (!isHighUavSquadCam && this.renderer3d?.camera?.eyePos) {
           const eye3 = this.renderer3d.camera.eyePos;
           const uWx = (projX + 0.5) * 2.0;
@@ -6712,10 +6704,43 @@ export class Renderer {
             sp.y >= -24 &&
             sp.y <= vhSquadBadge + 24
           ) {
-            hqDomVisible = true;
-            hqDomX = sp.x;
-            hqDomY = sp.y;
-            hqDomText = baseClassTag;
+            const r3Hq = this.renderer3d;
+            const inSquadCamHq = Boolean(r3Hq && (r3Hq.isSquadCamActive?.() || (r3Hq._squadBlend || 0) > 0.05));
+            hqDomInSquadCam = inSquadCamHq;
+            let effAlpha = 1.0;
+            let effDistM = 0;
+            let effOccluded = false;
+            if (inSquadCamHq && r3Hq?.camera?.eyePos) {
+              const eyeH = r3Hq.camera.eyePos;
+              const hqWx = (projX + 0.5) * 2.0;
+              const hqWz = (projY + 0.5) * 2.0;
+              const hqGy = typeof r3Hq._sampleGroundY === 'function'
+                ? r3Hq._sampleGroundY(hqWx, hqWz)
+                : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
+              const hqWy = hqGy + 1.38;
+              effDistM = Math.hypot(hqWx - eyeH[0], hqWy - eyeH[1], hqWz - eyeH[2]);
+              if (effDistM >= 22.0) {
+                effAlpha = 0.0;
+              } else {
+                const distFactor = effDistM <= 15.0 ? 1.0 : Math.max(0.0, Math.min(1.0, (22.0 - effDistM) / 7.0));
+                effOccluded = this._isHqRayOccludedByBuilding(
+                  r3Hq,
+                  eyeH[0], eyeH[1], eyeH[2],
+                  hqWx, hqWy, hqWz,
+                  Math.round(projX), Math.round(projY)
+                );
+                effAlpha = effOccluded ? 0.0 : distFactor;
+              }
+            }
+            hqDomDistM = effDistM;
+            hqDomOccluded = effOccluded;
+            hqDomAlpha = effAlpha;
+            if (effAlpha > 0.005) {
+              hqDomVisible = true;
+              hqDomX = sp.x;
+              hqDomY = sp.y;
+              hqDomText = baseClassTag;
+            }
           }
           // Stage 2.30 (?v=230a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
           continue;
@@ -7978,8 +8003,8 @@ export class Renderer {
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
 
-    // Stage 2.30 (?v=230a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
-    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText);
+    // Stage 2.30 / 2.50 (?v=250a): Sync frameless overhead DOM label (`ШТАБ` / `HQ`) with SquadCam distance fade & 3D ray-building LOS occlusion
+    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText, hqDomAlpha, hqDomDistM, hqDomOccluded, hqDomInSquadCam);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
@@ -14519,15 +14544,102 @@ export class Renderer {
     return this.renderer3d?.getStage3Telemetry?.() || null;
   }
 
-  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '') {
+  /**
+   * Stage 2.50 (?v=250a): Zero-allocation analytical 3D Ray-vs-Building AABB LOS check for HQ world label in SquadCam.
+   * Respects each building's live rendered height (`b.currentHeight`, honoring active Building Cutaway).
+   */
+  _isHqRayOccludedByBuilding(r3, ex, ey, ez, tx, ty, tz, hqGx, hqGy) {
+    const bldgs = r3?._buildings;
+    if (!Array.isArray(bldgs) || bldgs.length === 0) return false;
+    const rdx = tx - ex;
+    const rdy = ty - ey;
+    const rdz = tz - ez;
+    if (rdx * rdx + rdy * rdy + rdz * rdz < 0.09) return false;
+    const minRx = (ex < tx ? ex : tx) - 1.15;
+    const maxRx = (ex > tx ? ex : tx) + 1.15;
+    const minRz = (ez < tz ? ez : tz) - 1.15;
+    const maxRz = (ez > tz ? ez : tz) + 1.15;
+
+    for (let i = 0; i < bldgs.length; i++) {
+      const b = bldgs[i];
+      if (!b || b.isOutskirts) continue;
+      if (b.gx === hqGx && b.gy === hqGy) continue;
+      const curH = Number.isFinite(b.currentHeight) ? b.currentHeight : (b.fullHeight || 0);
+      if (curH < 0.35) continue;
+      const fs = b.facadeSpec;
+      const cx = (Number.isFinite(b.wx) ? b.wx : (b.gx + 0.5) * 2.0) + (fs?.cxOff || 0);
+      const cz = (Number.isFinite(b.wz) ? b.wz : (b.gy + 0.5) * 2.0) + (fs?.czOff || 0);
+      if (cx < minRx || cx > maxRx || cz < minRz || cz > maxRz) continue;
+
+      const hx = Math.max(0.90, (fs?.w || 1.80) * 0.5);
+      const hz = Math.max(0.90, (fs?.d || 1.80) * 0.5);
+      const yMin = (b.wy || 0);
+      const yMax = yMin + curH;
+
+      let tMin = 0.01;
+      let tMax = 0.98;
+      if (Math.abs(rdx) < 1e-6) {
+        if (ex < cx - hx || ex > cx + hx) continue;
+      } else {
+        const invX = 1.0 / rdx;
+        let t1 = (cx - hx - ex) * invX;
+        let t2 = (cx + hx - ex) * invX;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+      if (Math.abs(rdz) < 1e-6) {
+        if (ez < cz - hz || ez > cz + hz) continue;
+      } else {
+        const invZ = 1.0 / rdz;
+        let t1 = (cz - hz - ez) * invZ;
+        let t2 = (cz + hz - ez) * invZ;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+      if (Math.abs(rdy) < 1e-6) {
+        if (ey < yMin || ey > yMax) continue;
+      } else {
+        const invY = 1.0 / rdy;
+        let t1 = (yMin - ey) * invY;
+        let t2 = (yMax - ey) * invY;
+        if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; }
+        if (t1 > tMin) tMin = t1;
+        if (t2 < tMax) tMax = t2;
+        if (tMin > tMax) continue;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '', alpha = 1.0, distM = 0, occluded = false, inSquadCam = false) {
+    if (!this._hqWorldLabelState) {
+      this._hqWorldLabelState = { visible: false, alpha: 0, distM: 0, occluded: false, inSquadCam: false, text: '' };
+    }
+    const stObj = this._hqWorldLabelState;
+    const effVis = Boolean(visible && text && alpha > 0.005);
+    const effAlpha = effVis ? Math.round(Math.max(0, Math.min(1, alpha)) * 100) * 0.01 : 0;
+    stObj.visible = effVis;
+    stObj.alpha = effAlpha;
+    stObj.distM = Math.round(distM * 100) * 0.01;
+    stObj.occluded = Boolean(occluded);
+    stObj.inSquadCam = Boolean(inSquadCam);
+    stObj.text = effVis ? text : '';
+
     if (typeof document === 'undefined') return;
     const el = (this._hqWorldLabelEl && this._hqWorldLabelEl.isConnected)
       ? this._hqWorldLabelEl
       : (this._hqWorldLabelEl = document.getElementById('hud6a-hq-world-label'));
     if (!el) return;
-    if (!visible || !text) {
+    if (!effVis) {
       if (this._hqDomLastVis !== false) {
         this._hqDomLastVis = false;
+        this._hqDomLastAlpha = 0;
+        el.style.opacity = '0';
         el.classList.add('hidden');
       }
       return;
@@ -14542,6 +14654,10 @@ export class Renderer {
       this._hqDomLastX = rx;
       this._hqDomLastY = ry;
       el.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+    if (this._hqDomLastAlpha !== effAlpha) {
+      this._hqDomLastAlpha = effAlpha;
+      el.style.opacity = String(effAlpha);
     }
     if (this._hqDomLastVis !== true) {
       this._hqDomLastVis = true;
