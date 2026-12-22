@@ -12008,22 +12008,39 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 2.23c (223v): Exact VBO-backed dimensional & transition-continuity diagnostics for compact 1-cell `hq_bunker`.
+   * Stage 2.27 (?v=227a): Exact VBO-backed dimensional, Box3 & live procedural animation diagnostics for Variant 3 Open Field Comms HQ (`hq_bunker`).
    */
   getHqBunkerDimensionsDiagnostics(state = null) {
     const m = this._hqRigBoundsMeta || {
-      outerWidthXM: 1.72,
-      outerDepthZM: 1.72,
-      plinthWidthXM: 1.72,
-      plinthDepthZM: 1.72,
-      tarpRoofHeightM: 1.30,
-      maxHeightM: 1.84
+      minX: -0.82, maxX: 0.82,
+      minY: 0.004, maxY: 1.64,
+      minZ: -0.82, maxZ: 0.80,
+      outerWidthXM: 1.64,
+      outerDepthZM: 1.62,
+      plinthWidthXM: 1.64,
+      plinthDepthZM: 1.62,
+      tarpRoofHeightM: 0.92,
+      maxHeightM: 1.64,
+      triangleCount: 0
     };
     const scaleNow = this._lastHqWorldScaleXZ ?? 1.0;
     const wX = +(m.outerWidthXM * scaleNow).toFixed(4);
     const dZ = +(m.outerDepthZM * scaleNow).toFixed(4);
+    const hY = +((m.maxY - (m.minY || 0)) * 1.0).toFixed(4);
     const pW = +(m.plinthWidthXM * scaleNow).toFixed(4);
     const pD = +(m.plinthDepthZM * scaleNow).toFixed(4);
+    let hqWx = 0, hqWy = 0, hqWz = 0;
+    const hqUnit = state && Array.isArray(state.units)
+      ? state.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker')
+        || state.units.find((u) => u && u.alive && u.typeId === 'hq_bunker')
+      : null;
+    if (hqUnit) {
+      hqWx = (hqUnit.x + 0.5) * 2.0;
+      hqWz = (hqUnit.y + 0.5) * 2.0;
+      hqWy = typeof this._sampleGroundY === 'function'
+        ? this._sampleGroundY(hqWx, hqWz)
+        : ((getElevation(state, hqUnit.x, hqUnit.y) || 0) * ELEV_WORLD_STEP);
+    }
     // Cell is 2.000 x 2.000 m centered at (0, 0) -> borders are at +/-1.000 m (half-extent > 0.96 m would cover border ribbon)
     let coveredBorders = 0;
     if (wX * 0.5 >= 0.96) coveredBorders += 2;
@@ -12036,6 +12053,13 @@ export class Renderer3D {
       hqTarpRoofHeightM: +m.tarpRoofHeightM.toFixed(4),
       hqMaxHeightM: +m.maxHeightM.toFixed(4),
       hqWorldScaleXZ: +scaleNow.toFixed(4),
+      triangleCount: m.triangleCount || 0,
+      stencilRef: 0x02,
+      worldBox3: {
+        min: [+(hqWx + (m.minX ?? -wX * 0.5) * scaleNow).toFixed(4), +(hqWy + (m.minY ?? 0.004)).toFixed(4), +(hqWz + (m.minZ ?? -dZ * 0.5) * scaleNow).toFixed(4)],
+        max: [+(hqWx + (m.maxX ?? wX * 0.5) * scaleNow).toFixed(4), +(hqWy + (m.maxY ?? 1.64)).toFixed(4), +(hqWz + (m.maxZ ?? dZ * 0.5) * scaleNow).toFixed(4)],
+        size: { x: wX, y: hY, z: dZ }
+      },
       neighborGridEdgesCoveredByHqCount: coveredBorders,
       hqDrawCallsLastFrame: this._hqDrawCallsLastFrame || 0,
       hqDrawCallSkippedFramesCount: this._hqDrawCallSkippedFramesCount || 0,
@@ -12044,6 +12068,22 @@ export class Renderer3D {
       aliveHqCount: state && Array.isArray(state.units)
         ? state.units.filter((u) => u && u.alive && u.typeId === 'hq_bunker').length
         : 1
+    };
+  }
+
+  getHqCommsAnimState() {
+    return this._hqAnimDiag || {
+      animTimeSec: 0,
+      pausedByHidden: false,
+      antennaYawRad: 0,
+      antennaYawDeg: 0,
+      canopyRollRad: 0,
+      canopyPitchRad: 0,
+      canopyEdgeDispM: 0,
+      terminalPulse: 0,
+      terminalEmissive: 0.08,
+      generatorVibY: 0,
+      generatorVibX: 0
     };
   }
 
@@ -26844,6 +26884,11 @@ export class Renderer3D {
       hitStopFreeze = true;
     }
     const stepDtMs = hitStopFreeze ? 0 : dtMs;
+    const isDocHiddenNow = typeof document !== 'undefined' && Boolean(document.hidden);
+    if (this._hqAnimTimeSec === undefined) this._hqAnimTimeSec = 0;
+    if (!isDocHiddenNow && stepDtMs > 0) {
+      this._hqAnimTimeSec += Math.min(100, stepDtMs) * 0.001;
+    }
 
     // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Action Duel Cam OR StoryMoveCam OR FPV Strike Cam!
     const fpvStep = this._updateInWorldFpvCam(state, stepDtMs, timeSec);
@@ -31036,6 +31081,121 @@ export class Renderer3D {
       const directSlotMats = (rig._matRing && Map.prototype.get === NATIVE_MAP_GET)
         ? rig._matRing[(rig._matRingCursor - 1) & 31]
         : null;
+      // Stage 2.27 (?v=227a): Zero-GC live procedural animation for Variant 3 Open Field Comms HQ (`hq_bunker`):
+      //   1. Directional comms antenna scan (±25° azimuth, ~6.0s smoothstep cycle with edge bearing lock)
+      //   2. Asymmetric field canopy wind breathing (0.015..0.028m free-edge motion across 2 harmonics, rigid steel poles locked)
+      //   3. Recessed comms terminal LCD reception pulse under canopy
+      //   4. Compact field diesel generator running micro-vibration (0.002..0.003m)
+      if (isHqBunkerUnit && directSlotMats && Array.isArray(rig.nodes)) {
+        const hqT = this._hqAnimTimeSec || 0;
+        const hqCycle = 6.0;
+        const pAnt = (((hqT % hqCycle) + hqCycle) % hqCycle) / hqCycle;
+        let scanNorm = 0;
+        if (pAnt < 0.09) {
+          scanNorm = -1.0;
+        } else if (pAnt < 0.50) {
+          const uA = (pAnt - 0.09) / 0.41;
+          scanNorm = -1.0 + 2.0 * (uA * uA * (3.0 - 2.0 * uA));
+        } else if (pAnt < 0.59) {
+          scanNorm = 1.0;
+        } else {
+          const uA = (pAnt - 0.59) / 0.41;
+          scanNorm = 1.0 - 2.0 * (uA * uA * (3.0 - 2.0 * uA));
+        }
+        const antYawRad = scanNorm * 0.436332; // ±25 deg
+        const w1 = Math.sin(hqT * 1.92);
+        const w2 = Math.sin(hqT * 3.28 + 1.15);
+        const canopyRoll = w1 * 0.024 + w2 * 0.013;
+        const canopyPitch = Math.sin(hqT * 2.37 + 0.65) * 0.009;
+        const canopyHeaveY = w1 * 0.0042 + w2 * 0.0024;
+        const freeEdgeDispM = canopyHeaveY - canopyRoll * 0.61; // ~0.018..0.027m at outer eave
+        const genVibY = Math.sin(hqT * 38.0) * 0.0022;
+        const genVibX = Math.cos(hqT * 29.5) * 0.0012;
+        const termWave = 0.5 + 0.5 * (0.64 * Math.sin(hqT * 2.65) + 0.36 * Math.sin(hqT * 6.20 + 0.85));
+        const termEmissive = 0.055 + 0.095 * termWave;
+
+        let diag = this._hqAnimDiag;
+        if (!diag) {
+          diag = {
+            animTimeSec: 0,
+            pausedByHidden: false,
+            antennaYawRad: 0,
+            antennaYawDeg: 0,
+            canopyRollRad: 0,
+            canopyPitchRad: 0,
+            canopyEdgeDispM: 0,
+            terminalPulse: 0,
+            terminalEmissive: 0.08,
+            generatorVibY: 0,
+            generatorVibX: 0
+          };
+          this._hqAnimDiag = diag;
+        }
+        if (u.team === 'player') {
+          diag.animTimeSec = +hqT.toFixed(4);
+          diag.pausedByHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+          diag.antennaYawRad = +antYawRad.toFixed(5);
+          diag.antennaYawDeg = +(antYawRad * 180 / Math.PI).toFixed(3);
+          diag.canopyRollRad = +canopyRoll.toFixed(5);
+          diag.canopyPitchRad = +canopyPitch.toFixed(5);
+          diag.canopyEdgeDispM = +freeEdgeDispM.toFixed(5);
+          diag.terminalPulse = +termWave.toFixed(4);
+          diag.terminalEmissive = +termEmissive.toFixed(4);
+          diag.generatorVibY = +genVibY.toFixed(5);
+          diag.generatorVibX = +genVibX.toFixed(5);
+        }
+
+        const tmpHqLocal = this._scratchThrowLocalMat;
+        for (let hni = 0; hni < rig.nodes.length; hni++) {
+          const hnd = rig.nodes[hni];
+          if (!hnd) continue;
+          const pIdxH = rig._parentIdx ? rig._parentIdx[hni] : -1;
+          const pMatH = pIdxH >= 0 ? directSlotMats[pIdxH] : rootMat;
+          if (hnd.name === 'hq_antenna_head') {
+            mat4TRS(
+              hnd.pivot[0],
+              hnd.pivot[1],
+              hnd.pivot[2],
+              hnd.baseRot[0],
+              hnd.baseRot[1] + antYawRad,
+              hnd.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpHqLocal
+            );
+            mat4Mul(pMatH, tmpHqLocal, directSlotMats[hni]);
+          } else if (hnd.name === 'hq_canopy_cloth') {
+            mat4TRS(
+              hnd.pivot[0],
+              hnd.pivot[1] + canopyHeaveY,
+              hnd.pivot[2],
+              hnd.baseRot[0] + canopyPitch,
+              hnd.baseRot[1],
+              hnd.baseRot[2] + canopyRoll,
+              1.0,
+              1.0,
+              1.0,
+              tmpHqLocal
+            );
+            mat4Mul(pMatH, tmpHqLocal, directSlotMats[hni]);
+          } else if (hnd.name === 'hq_generator') {
+            mat4TRS(
+              hnd.pivot[0] + genVibX,
+              hnd.pivot[1] + genVibY,
+              hnd.pivot[2],
+              hnd.baseRot[0],
+              hnd.baseRot[1],
+              hnd.baseRot[2],
+              1.0,
+              1.0,
+              1.0,
+              tmpHqLocal
+            );
+            mat4Mul(pMatH, tmpHqLocal, directSlotMats[hni]);
+          }
+        }
+      }
       // Stage 2.23s Node 1: Zero-GC live micro-breathing, torso lean & ready-state rotor micro-twitch for 3D FPV operator crews
       if (isMobileUavCrew && directSlotMats && Array.isArray(rig.nodes)) {
         const uSeed = (u.uid || 1) * 1.37;
@@ -31593,7 +31753,7 @@ export class Renderer3D {
           !def?.staticObj &&
           !isHqBunkerUnit;
         if (isHqBunkerUnit && !this._hqBunkerStaticTint) {
-          this._hqBunkerStaticTint = [1.44, 1.50, 1.58];
+          this._hqBunkerStaticTint = [1.04, 1.06, 1.05];
         }
         if (isTacticalSpecialCrew && !this._uavCrewTacticalTintSq) {
           this._uavCrewTacticalTintSq = [1.48, 1.54, 1.62];
@@ -31715,7 +31875,7 @@ export class Renderer3D {
         const baseEmissive = charred
           ? 0.0
           : isHqBunkerUnit
-            ? 0.095
+            ? (node.name === 'hq_terminal_screen' ? (this._hqAnimDiag?.terminalEmissive ?? 0.10) : 0.036)
             : isMobileUavCrew
             ? (node.name === 'gcs_screen' ? 0.13 : 0.075)
             : isMobileMortarCrew
@@ -38630,111 +38790,265 @@ getUnitRig3D('mor', 'blue');
 registerUnitRigBuilder('mor', (pal, fac) => buildTactical82mm2B14MortarRig3D(pal, fac));
 
 /**
- * Stage 2.23c (223v) Node 1: Compact 1-Cell Tactical Command HQ Bunker (`hq_bunker`):
- * - Strictly fits inside ONE 2.000 x 2.000 m cell with >= 0.14 m clean margin on all 4 sides:
- *   outer & plinth footprint = 1.720 x 1.720 m (`|localX| <= 0.86 m`, `|localZ| <= 0.86 m`), freeing all 4 cell border grid lines and neighbor `ТНК-2`!
- * - Low tactical dugout profile (`1.30 m` waterproof blue roof tarp, well below 1.98 m SquadCam street lens; rear corner flag/whip <= 1.84 m).
- * - Rich tactical detail: dark earth/concrete base apron, 3-tier sandbag revetments, reinforced concrete core with north observation embrasures
- *   and rear armored blast door, pine-log blast deck, prominent blue waterproof roof tarp, corner SATCOM dish, and rear command flag.
+ * Stage 2.27 (?v=227a) Variant 3: Open Field Communications Command Post (`hq_bunker`):
+ * - Strictly fits inside ONE 2.000 x 2.000 m cell with visible dark wet asphalt margin on all 4 sides (`Box3 <= 1.70 x 1.66 m <= 1.76 m`).
+ * - Zero bright-blue roof tarp (`0` blue/cyan pixels), zero warm sand/beige patches, zero bright red/orange beacons.
+ * - Broken into 4 readable dark night tactical sub-volumes matching neighbor `МН-1`, `МН-2`, `РЭБ`, and `ТНК-2`:
+ *   1) Horseshoe 2–3-tier parapet of individually sculpted cool dusty-slate / grey-olive sandbags (`#2B3338`..`#3B4449`, height `~0.36..0.44 m`).
+ *   2) Compact ribbed armored KShM comms cabinet right-rear (`#222927`..`#313A36`, height `~0.76 m`) + louver vent, cable gland & compact diesel generator (`hq_generator`).
+ *   3) Asymmetric faceted sagging field tarp on 4 thin blued-steel poles on the left (`#1E2426`..`#2B3334`, ridge height `~0.92 m`), sheltering a field map desk, radio transceiver with recessed pulsing `#5C7893` terminal LCD (`hq_terminal_screen`), and two comms transit cases while leaving the right cabinet and courtyard half-open in `Overview`.
+ *   4) Central blued-steel tripod & telescopic radio mast with animated `±25°` scanning directional comms receiver & VHF whips (`hq_antenna_head`, top `~1.64 m`).
  */
-function buildCompactTacticalHqBunkerRig3D(pal, fac = 'blue') {
-  const isAllied = fac !== 'red';
-  const EARTH_APRON = [0.105, 0.102, 0.096];
-  const CONCRETE_WALL = [0.25, 0.26, 0.28];
-  const DARK_STEEL = [0.12, 0.13, 0.15];
-  const LOG_TIMBER = [0.26, 0.19, 0.13];
-  const SANDBAG_TAN = [0.27, 0.255, 0.195];
-  const SANDBAG_DARK = [0.22, 0.205, 0.155];
-  const BLUE_TARP = isAllied ? [0.14, 0.42, 0.84] : [0.68, 0.19, 0.18];
-  const BLUE_TARP_CROWN = isAllied ? [0.18, 0.49, 0.92] : [0.76, 0.23, 0.21];
-  const BLUE_TARP_SKIRT = isAllied ? [0.11, 0.35, 0.72] : [0.56, 0.15, 0.15];
-  const EMBRASURE_GLOW = [0.92, 0.68, 0.22];
-  const DISH_GREY = [0.60, 0.64, 0.68];
+function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
+  // Cool dusty-slate & dark grey-olive sandbag tones (#2B3338 .. #3B4449 compensated for cool night moonlight -> 0 blue excess)
+  const BAG_SLATE_DARK  = [0.156, 0.182, 0.184];
+  const BAG_SLATE_MID   = [0.176, 0.204, 0.205];
+  const BAG_OLIVE_SLATE = [0.190, 0.220, 0.214];
+  const BAG_SLATE_TOP   = [0.206, 0.234, 0.232];
 
+  // Deep matte graphite-olive armored comms cabinet & transit cases (#222927 .. #313A36, matching ТНК-2 hull darkness)
+  const CAB_GRAPHITE_DARK = [0.122, 0.149, 0.138];
+  const CAB_GRAPHITE_MID  = [0.148, 0.180, 0.164];
+  const CAB_GRAPHITE_TOP  = [0.174, 0.206, 0.188];
+
+  // Matte dark-charcoal canopy tarp with cool slate-green undertone (#1E2426 .. #2B3334, roughness >= 0.85 -> spec <= 0.04)
+  const TARP_CHARCOAL_BOT = [0.104, 0.124, 0.124];
+  const TARP_CHARCOAL_MID = [0.124, 0.148, 0.146];
+  const TARP_SLATE_CROWN  = [0.144, 0.172, 0.168];
+
+  // Blued steel poles, tripod, cables & generator frame (#1A1E24 .. #282E36)
+  const STEEL_DARK = [0.098, 0.112, 0.126];
+  const STEEL_MID  = [0.124, 0.140, 0.156];
+  const STEEL_LITE = [0.150, 0.168, 0.186];
+
+  // Muted cool-steel terminal LCD under canopy (#5C7893 balanced for night lighting so B <= 102, 0 bright-blue/neon pixels)
+  const TERMINAL_STEEL_LCD = [0.188, 0.234, 0.246];
+
+  // ── 0. Root (`hull`): Central Tripod + Telescopic Mast (`x=+0.06, z=-0.14`) & Ground Coax Cable Runs (minY >= 0.005 m -> 0 Z-fighting) ──
   const hull = new MeshBuilder3D();
-  // 1. Compact 1.72 x 1.72 m grounded earth/concrete apron plinth (|x| <= 0.86, |z| <= 0.86, y in [0.00..0.13])
-  hull.addBox(0, 0.065, 0, 1.72, 0.13, 1.72, EARTH_APRON, { taperTopX: 0.94, taperTopZ: 0.94, spec: 0.06, heat: 0.12 });
+  const mx = 0.06, mz = -0.14;
+  // 3 splayed blued-steel tripod legs planted on footpads at y = 0.006..0.022 m
+  for (let li = 0; li < 3; li++) {
+    const ang = (li / 3) * Math.PI * 2 + 0.38;
+    const fx = mx + Math.cos(ang) * 0.21;
+    const fz = mz + Math.sin(ang) * 0.21;
+    hull.addBox(fx, 0.014, fz, 0.048, 0.016, 0.048, STEEL_DARK, { noBottom: true, spec: 0.18 });
+    const legMidX = (fx + mx + Math.cos(ang) * 0.026) * 0.5;
+    const legMidZ = (fz + mz + Math.sin(ang) * 0.026) * 0.5;
+    const legDx = (mx + Math.cos(ang) * 0.026) - fx;
+    const legDz = (mz + Math.sin(ang) * 0.026) - fz;
+    const legHoriz = Math.hypot(legDx, legDz);
+    const legLen = Math.hypot(legHoriz, 0.42);
+    const legTilt = Math.atan2(legHoriz, 0.42);
+    const legYaw = Math.atan2(-legDz, legDx);
+    hull.addBox(legMidX, 0.23, legMidZ, 0.024, legLen, 0.024, STEEL_MID, {
+      rotZ: -legTilt,
+      rotY: legYaw,
+      noBottom: true,
+      spec: 0.22
+    });
+  }
+  // Central tripod collar & 3-stage stepped telescopic vertical mast rising to y = 1.28 m
+  hull.addCylinder(mx, 0.44, mz, 0.034, 0.036, 0.060, 'y', 5, STEEL_DARK, { spec: 0.26 });
+  hull.addCylinder(mx, 0.65, mz, 0.021, 0.023, 0.42, 'y', 5, STEEL_MID, { spec: 0.26 });
+  hull.addCylinder(mx, 0.98, mz, 0.016, 0.018, 0.28, 'y', 5, STEEL_LITE, { spec: 0.28 });
+  hull.addCylinder(mx, 1.19, mz, 0.012, 0.014, 0.18, 'y', 5, STEEL_LITE, { spec: 0.28 });
 
-  // 2. Reinforced concrete bunker core (1.28 x 1.24 m, y in [0.12..1.04]) + 4 corner steel framing posts
-  hull.addBeveledBox(0, 0.58, 0, 1.28, 0.92, 1.24, CONCRETE_WALL, 0.04, { spec: 0.14, heat: 0.26 });
-  for (const sx of [-0.63, 0.63]) {
-    for (const sz of [-0.61, 0.61]) {
-      hull.addBox(sx, 0.62, sz, 0.08, 1.00, 0.08, DARK_STEEL, { spec: 0.32 });
+  // Armored coax & power cables linking right comms cabinet -> mast base -> left radio table (raised cleanly at y = 0.018 m)
+  hull.addBox(0.14, 0.018, -0.02, 0.20, 0.020, 0.026, STEEL_DARK, { rotY: 0.62, noBottom: true, spec: 0.14 });
+  hull.addBox(-0.02, 0.018, 0.00, 0.46, 0.020, 0.026, STEEL_DARK, { rotY: 0.08, noBottom: true, spec: 0.14 });
+  hull.addBox(0.39, 0.018, 0.34, 0.026, 0.020, 0.11, STEEL_DARK, { noBottom: true, spec: 0.14 });
+
+  // ── 1. Horseshoe Sandbag Parapet (`hq_parapet`, height ~0.36..0.44 m, strictly inside |x|<=0.80, |z|<=0.78) ──
+  const parapet = new MeshBuilder3D();
+  const bagCols = [BAG_SLATE_DARK, BAG_SLATE_MID, BAG_OLIVE_SLATE, BAG_SLATE_TOP];
+  const arcPts = [
+    { x: -0.52, z:  0.58, ry:  0.58, tiers: 2 },
+    { x: -0.69, z:  0.30, ry:  1.42, tiers: 2 },
+    { x: -0.70, z: -0.04, ry:  1.57, tiers: 3 },
+    { x: -0.67, z: -0.37, ry:  1.34, tiers: 3 },
+    { x: -0.47, z: -0.61, ry:  0.64, tiers: 3 },
+    { x: -0.17, z: -0.70, ry:  0.10, tiers: 3 },
+    { x:  0.17, z: -0.70, ry: -0.10, tiers: 3 },
+    { x:  0.47, z: -0.61, ry: -0.64, tiers: 3 },
+    { x:  0.67, z: -0.37, ry: -1.34, tiers: 3 },
+    { x:  0.70, z: -0.04, ry: -1.57, tiers: 2 },
+    { x:  0.68, z:  0.30, ry: -1.40, tiers: 2 },
+    { x:  0.50, z:  0.58, ry: -0.56, tiers: 2 }
+  ];
+  for (let i = 0; i < arcPts.length; i++) {
+    const p = arcPts[i];
+    for (let t = 0; t < p.tiers; t++) {
+      const tang = ((t % 2 === 1) ? 0.08 : 0.0) * (i < arcPts.length - 1 ? 1 : -1);
+      const bx = p.x + Math.cos(p.ry) * tang * 0.5 - Math.sign(p.x || 0.01) * (t * 0.014);
+      const bz = p.z - Math.sin(p.ry) * tang * 0.5 - Math.sign(p.z || -0.01) * (t * 0.014);
+      const by = 0.064 + t * 0.118;
+      const col = bagCols[(i * 3 + t * 2) % bagCols.length];
+      parapet.addBox(bx, by, bz, 0.29, 0.116, 0.175, col, {
+        taperTopX: 0.84,
+        taperTopZ: 0.78,
+        noBottom: true,
+        rotY: p.ry + ((t % 2 === 0) ? 0.04 : -0.04),
+        spec: 0.04,
+        heat: 0.10
+      });
     }
   }
+  parapet.addBox(-0.02, 0.382, -0.68, 0.28, 0.104, 0.165, BAG_SLATE_TOP, { taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: 0.03, spec: 0.04, heat: 0.10 });
+  parapet.addBox(-0.65, 0.376, -0.20, 0.26, 0.100, 0.165, BAG_SLATE_MID, { taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: 1.48, spec: 0.04, heat: 0.10 });
 
-  // Front (-Z north) & flank armored observation embrasures + rear (+Z south) steel blast door
-  hull.addBox(0.0, 0.80, -0.63, 0.46, 0.12, 0.05, DARK_STEEL, { spec: 0.42 });
-  hull.addBox(0.0, 0.80, -0.64, 0.36, 0.06, 0.04, EMBRASURE_GLOW, { spec: 0.75, heat: 0.82 });
-  hull.addBox(-0.63, 0.80, 0.0, 0.05, 0.11, 0.36, DARK_STEEL, { spec: 0.42 });
-  hull.addBox(-0.64, 0.80, 0.0, 0.04, 0.055, 0.26, EMBRASURE_GLOW, { spec: 0.75, heat: 0.78 });
-  hull.addBox(0.63, 0.80, 0.0, 0.05, 0.11, 0.36, DARK_STEEL, { spec: 0.42 });
-  hull.addBox(0.64, 0.80, 0.0, 0.04, 0.055, 0.26, EMBRASURE_GLOW, { spec: 0.75, heat: 0.78 });
-  hull.addBox(0.0, 0.48, 0.63, 0.38, 0.70, 0.05, DARK_STEEL, { spec: 0.46, heat: 0.32 });
+  // ── 2. Right-Rear Compact Ribbed Armored Comms Cabinet (`hq_cabinet`, height ~0.76 m, x=+0.43, z=+0.10) ──
+  const cabinet = new MeshBuilder3D();
+  const cxCab = 0.43, czCab = 0.10;
+  cabinet.addBox(cxCab - 0.15, 0.020, czCab, 0.055, 0.028, 0.42, STEEL_DARK, { noBottom: true, spec: 0.18 });
+  cabinet.addBox(cxCab + 0.15, 0.020, czCab, 0.055, 0.028, 0.42, STEEL_DARK, { noBottom: true, spec: 0.18 });
+  cabinet.addBeveledBox(cxCab, 0.384, czCab, 0.40, 0.70, 0.38, CAB_GRAPHITE_MID, 0.022, { noBottom: true, spec: 0.08, heat: 0.20 });
+  cabinet.addBox(cxCab, 0.748, czCab, 0.43, 0.032, 0.41, CAB_GRAPHITE_TOP, { taperTopX: 0.96, taperTopZ: 0.96, spec: 0.09, heat: 0.18 });
+  for (const rz of [-0.11, 0.0, 0.11]) {
+    cabinet.addBox(cxCab + 0.210, 0.38, czCab + rz, 0.020, 0.58, 0.028, CAB_GRAPHITE_DARK, { noBottom: true, spec: 0.12 });
+  }
+  for (const rx of [-0.11, 0.11]) {
+    cabinet.addBox(cxCab + rx, 0.38, czCab + 0.200, 0.028, 0.58, 0.020, CAB_GRAPHITE_DARK, { noBottom: true, spec: 0.12 });
+  }
+  cabinet.addBox(cxCab, 0.56, czCab - 0.198, 0.24, 0.16, 0.018, STEEL_DARK, { spec: 0.18, heat: 0.34 });
+  for (let li = 0; li < 3; li++) {
+    cabinet.addBox(cxCab, 0.515 + li * 0.045, czCab - 0.210, 0.21, 0.013, 0.012, STEEL_LITE, { spec: 0.20 });
+  }
+  cabinet.addBox(cxCab - 0.208, 0.41, czCab + 0.02, 0.016, 0.54, 0.26, CAB_GRAPHITE_DARK, { spec: 0.10 });
+  cabinet.addBox(cxCab - 0.220, 0.44, czCab - 0.07, 0.014, 0.09, 0.022, STEEL_LITE, { spec: 0.24 });
+  cabinet.addBox(cxCab - 0.222, 0.12, czCab - 0.04, 0.048, 0.10, 0.16, STEEL_DARK, { noBottom: true, spec: 0.20 });
 
-  // 3. Pine-log blast-proof roof deck (y in [1.04..1.17], |x| <= 0.70, |z| <= 0.66)
-  for (let zi = -0.56; zi <= 0.561; zi += 0.14) {
-    hull.addCylinder(0, 1.105, zi, 0.052, 0.052, 1.38, 'x', 7, LOG_TIMBER, { spec: 0.08, heat: 0.14 });
+  // ── 3. Compact Field Diesel Generator tucked next to Cabinet (`hq_generator`, pivot at [+0.42, 0.008, +0.46]) ──
+  const generator = new MeshBuilder3D();
+  generator.addBox(0, 0.012, 0, 0.32, 0.024, 0.22, STEEL_DARK, { noBottom: true, spec: 0.18 });
+  generator.addBeveledBox(0, 0.145, 0, 0.26, 0.23, 0.18, CAB_GRAPHITE_DARK, 0.018, { noBottom: true, spec: 0.12, heat: 0.68 });
+  generator.addBox(0.01, 0.275, 0, 0.23, 0.055, 0.16, CAB_GRAPHITE_MID, { taperTopX: 0.92, taperTopZ: 0.92, noBottom: true, spec: 0.12, heat: 0.52 });
+  for (const gz of [-0.102, 0.102]) {
+    generator.addBox(-0.148, 0.16, gz, 0.020, 0.29, 0.020, STEEL_MID, { noBottom: true, spec: 0.22 });
+    generator.addBox( 0.148, 0.16, gz, 0.020, 0.29, 0.020, STEEL_MID, { noBottom: true, spec: 0.22 });
+    generator.addBox(0, 0.305, gz, 0.30, 0.020, 0.020, STEEL_MID, { spec: 0.22 });
+  }
+  generator.addCylinder(0.08, 0.33, 0.04, 0.022, 0.024, 0.11, 'y', 5, STEEL_DARK, { spec: 0.20, heat: 0.84 });
+
+  // ── 4. Left Canopy Rigid Steel Poles, Field Map Desk, Radio Console & Two Comms Transit Cases (`hq_workstation`) ──
+  const workstation = new MeshBuilder3D();
+  for (let si = -1; si <= 1; si++) {
+    workstation.addBox(-0.39 + si * 0.14, 0.013, 0.01, 0.095, 0.016, 0.70, CAB_GRAPHITE_DARK, { noBottom: true, spec: 0.05 });
+  }
+  const poleSpecs = [
+    { x: -0.11, z: -0.41, h: 0.865 },
+    { x: -0.11, z:  0.43, h: 0.865 },
+    { x: -0.68, z: -0.41, h: 0.695 },
+    { x: -0.68, z:  0.43, h: 0.695 }
+  ];
+  for (let pi = 0; pi < poleSpecs.length; pi++) {
+    const ps = poleSpecs[pi];
+    workstation.addBox(ps.x, 0.014, ps.z, 0.048, 0.016, 0.048, STEEL_DARK, { noBottom: true, spec: 0.18 });
+    workstation.addBox(ps.x, 0.006 + ps.h * 0.5, ps.z, 0.024, ps.h, 0.024, STEEL_MID, { noBottom: true, spec: 0.22 });
+  }
+  workstation.addBox(-0.11, 0.868, 0.01, 0.020, 0.020, 0.84, STEEL_DARK, { spec: 0.20 });
+  workstation.addBox(-0.68, 0.698, 0.01, 0.018, 0.018, 0.84, STEEL_DARK, { spec: 0.20 });
+
+  // Folding field table-plank (`стол-планшет`, x = -0.38, z = -0.01, top y = 0.495 m)
+  workstation.addBox(-0.38, 0.482, -0.01, 0.36, 0.028, 0.52, CAB_GRAPHITE_TOP, { spec: 0.07 });
+  for (const lx of [-0.52, -0.24]) {
+    for (const lz of [-0.23, 0.21]) {
+      workstation.addBox(lx, 0.246, lz, 0.022, 0.448, 0.022, STEEL_DARK, { noBottom: true, spec: 0.20 });
+    }
+  }
+  // Ruggedized Field Radio Station & Tactical Console on desk (y = 0.50..0.635 m, facing +X into half-open courtyard)
+  workstation.addBox(-0.36, 0.566, -0.06, 0.20, 0.135, 0.25, CAB_GRAPHITE_DARK, { taperTopX: 0.94, taperTopZ: 0.94, noBottom: true, spec: 0.10, heat: 0.32 });
+  workstation.addBox(-0.256, 0.566, -0.06, 0.012, 0.105, 0.21, STEEL_DARK, { spec: 0.16 });
+  workstation.addBox(-0.35, 0.506, 0.14, 0.20, 0.016, 0.16, TARP_SLATE_CROWN, { rotY: 0.12, noBottom: true, spec: 0.05 });
+
+  // Two army comms transit cases (`два армейских укладочных ящика связи`, >= 0.03 m clear of poles & table legs)
+  workstation.addBox(-0.40, 0.098,  0.33, 0.28, 0.152, 0.19, CAB_GRAPHITE_MID, { taperTopX: 0.94, taperTopZ: 0.94, rotY:  0.09, noBottom: true, spec: 0.08, heat: 0.14 });
+  workstation.addBox(-0.40, 0.105, 0.23, 0.18, 0.024, 0.014, STEEL_DARK, { rotY: 0.09, spec: 0.22 });
+  workstation.addBox(-0.41, 0.092, -0.33, 0.26, 0.140, 0.18, CAB_GRAPHITE_DARK, { taperTopX: 0.94, taperTopZ: 0.94, rotY: -0.07, noBottom: true, spec: 0.08, heat: 0.14 });
+  workstation.addBox(-0.41, 0.098, -0.235, 0.16, 0.022, 0.014, STEEL_DARK, { rotY: -0.07, spec: 0.22 });
+
+  // ── 5. Asymmetric Faceted Sagging Canopy Tarp (`hq_canopy_cloth`, pivot at inner ridge [-0.11, 0.922, 0.01]) ──
+  const canopyCloth = new MeshBuilder3D();
+  const GX = 3, GZ = 4;
+  const topGrid = [];
+  const botGrid = [];
+  for (let iz = 0; iz <= GZ; iz++) {
+    const vz = iz / GZ;
+    const lz = (vz - 0.5) * 0.94;
+    for (let ix = 0; ix <= GX; ix++) {
+      const ux = ix / GX;
+      const lx = 0.03 - ux * 0.64;
+      const slopeY = -ux * 0.168;
+      const sagY = -Math.sin(ux * Math.PI) * (0.034 + 0.010 * Math.sin(vz * Math.PI));
+      const rippleY = Math.sin(ux * 6.2 + vz * 7.4) * 0.008;
+      const ly = slopeY + sagY + rippleY;
+      const cTop = (ix + iz) % 2 === 0 ? TARP_SLATE_CROWN : TARP_CHARCOAL_MID;
+      topGrid.push({ p: [lx, ly, lz], c: cTop });
+      botGrid.push({ p: [lx, ly - 0.014, lz], c: TARP_CHARCOAL_BOT });
+    }
+  }
+  const CW = GX + 1;
+  for (let iz = 0; iz < GZ; iz++) {
+    for (let ix = 0; ix < GX; ix++) {
+      const aT = topGrid[iz * CW + ix];
+      const bT = topGrid[iz * CW + ix + 1];
+      const cT = topGrid[(iz + 1) * CW + ix + 1];
+      const dT = topGrid[(iz + 1) * CW + ix];
+      canopyCloth.addQuad(aT.p, bT.p, cT.p, dT.p, aT.c, 0.03, 0.08);
+
+      const aB = botGrid[iz * CW + ix];
+      const bB = botGrid[iz * CW + ix + 1];
+      const cB = botGrid[(iz + 1) * CW + ix + 1];
+      const dB = botGrid[(iz + 1) * CW + ix];
+      canopyCloth.addQuad(aB.p, dB.p, cB.p, bB.p, aB.c, 0.02, 0.06);
+    }
+    const e0 = topGrid[iz * CW + GX].p;
+    const e1 = topGrid[(iz + 1) * CW + GX].p;
+    const f0 = [e0[0] - 0.014, e0[1] - 0.068, e0[2]];
+    const f1 = [e1[0] - 0.014, e1[1] - 0.068, e1[2]];
+    canopyCloth.addQuad(e0, f0, f1, e1, TARP_CHARCOAL_MID, 0.03, 0.06);
+    canopyCloth.addQuad(e0, e1, f1, f0, TARP_CHARCOAL_BOT, 0.02, 0.06);
   }
 
-  // 4. Prominent waterproof Blue Roof Tarpaulin (`y = 1.17 .. 1.30 m`, central crown 100% open & unobstructed!)
-  hull.addBeveledBox(0, 1.21, 0, 1.42, 0.08, 1.38, BLUE_TARP, 0.02, { spec: 0.22, heat: 0.24 });
-  hull.addBeveledBox(0, 1.27, 0, 1.14, 0.06, 1.10, BLUE_TARP_CROWN, 0.015, { spec: 0.24, heat: 0.26 });
-  // Draped tarp eave valence skirts on all 4 sides
-  hull.addBox(0, 1.14, -0.70, 1.42, 0.13, 0.035, BLUE_TARP_SKIRT, { spec: 0.18 });
-  hull.addBox(0, 1.14,  0.70, 1.42, 0.13, 0.035, BLUE_TARP_SKIRT, { spec: 0.18 });
-  hull.addBox(-0.72, 1.14, 0, 0.035, 0.13, 1.38, BLUE_TARP_SKIRT, { spec: 0.18 });
-  hull.addBox( 0.72, 1.14, 0, 0.035, 0.13, 1.38, BLUE_TARP_SKIRT, { spec: 0.18 });
+  // ── 6. Recessed Radio Terminal Indicator Screen under Canopy (`hq_terminal_screen`, pivot [-0.242, 0.568, -0.06]) ──
+  const termScreen = new MeshBuilder3D();
+  termScreen.addBox(0, 0, 0, 0.008, 0.062, 0.125, TERMINAL_STEEL_LCD, { spec: 0.14, heat: 0.42 });
 
-  // 5. Sector 0: Compact multi-tier perimeter sandbag revetment walls (strictly |x| <= 0.80, |z| <= 0.78!)
-  const parapets = new MeshBuilder3D();
-  // North front sandbag wall (-Z)
-  parapets.addSandbagRow(-0.56, 0.13, -0.73, 0.56, -0.73, 6, 4, SANDBAG_TAN, 0.056);
-  // West (-X) & East (+X) flank sandbag walls
-  parapets.addSandbagRow(-0.74, 0.13, -0.54, -0.74, 0.54, 6, 4, SANDBAG_DARK, 0.056);
-  parapets.addSandbagRow( 0.74, 0.13, -0.54,  0.74, 0.54, 6, 4, SANDBAG_DARK, 0.056);
-  // South (+Z) flank sandbag stacks leaving blast door clear
-  parapets.addSandbagRow(-0.58, 0.13, 0.73, -0.26, 0.73, 3, 3, SANDBAG_TAN, 0.054);
-  parapets.addSandbagRow( 0.26, 0.13, 0.73,  0.58, 0.73, 3, 3, SANDBAG_TAN, 0.054);
-  // Corner roof sandbag tie-down weights on outer tarp corners (leaving central 1.0 x 1.0 m blue tarp completely clear!)
-  parapets.addBox(-0.56, 1.28, -0.54, 0.22, 0.07, 0.14, SANDBAG_TAN, { rotY: 0.22, spec: 0.06 });
-  parapets.addBox( 0.56, 1.28,  0.54, 0.22, 0.07, 0.14, SANDBAG_TAN, { rotY: -0.20, spec: 0.06 });
-
-  // 6. Sector 1: Corner Parabolic SATCOM Dish & Short Whip Antenna (top <= 1.80 m, |x| <= 0.64, |z| <= 0.62)
-  const satcom = new MeshBuilder3D();
-  satcom.addCylinder(0.50, 1.32, -0.48, 0.026, 0.034, 0.16, 'y', 6, DARK_STEEL);
-  satcom.addCylinder(0.52, 1.43, -0.48, 0.15, 0.04, 0.08, 'x', 12, DISH_GREY, { rotZ: 0.48, spec: 0.28, heat: 0.36 });
-  satcom.addCylinder(-0.54, 1.54, 0.48, 0.014, 0.020, 0.54, 'y', 6, [0.58, 0.62, 0.66], { spec: 0.50 });
-
-  // 7. Sector 2: Compact Armored Field Generator & Cable Box tucked inside west apron (|x| <= 0.82, |z| <= 0.54)
-  const gen = new MeshBuilder3D();
-  gen.addBeveledBox(-0.73, 0.28, 0.0, 0.18, 0.30, 0.38, [0.22, 0.29, 0.20], 0.02, { spec: 0.28, heat: 0.92 });
-  gen.addCylinder(-0.73, 0.48, -0.10, 0.022, 0.024, 0.14, 'y', 6, DARK_STEEL, { heat: 0.95 });
-
-  // 8. Rear-corner Command Flag (`animRole: 'flag'`, pivot at [-0.52, 1.28, -0.48], top = 1.84 m <= 1.90 m, away from center tarp!)
-  const flag = new MeshBuilder3D();
-  flag.addCylinder(0, 0.28, 0, 0.014, 0.018, 0.56, 'y', 6, [0.68, 0.70, 0.74], { spec: 0.58 });
-  flag.addBox(0.16, 0.45, 0, 0.30, 0.17, 0.020, pal?.iff || BLUE_TARP_CROWN, { spec: 0.20, heat: 0.34 });
-  flag.addBox(0.16, 0.45, 0, 0.10, 0.07, 0.026, [0.95, 0.84, 0.28], { spec: 0.36 });
+  // ── 7. Rotating Directional Comms Head & VHF Whips on Radio Mast (`hq_antenna_head`, pivot [+0.06, 1.36, -0.14]) ──
+  const antennaHead = new MeshBuilder3D();
+  antennaHead.addCylinder(0, 0.035, 0, 0.022, 0.024, 0.07, 'y', 6, STEEL_DARK, { spec: 0.24 });
+  antennaHead.addCylinder(0, 0.085, 0, 0.011, 0.011, 0.26, 'x', 5, STEEL_MID, { spec: 0.24 });
+  antennaHead.addBeveledBox(0, 0.095, -0.032, 0.26, 0.145, 0.024, STEEL_LITE, 0.006, { spec: 0.20, heat: 0.20 });
+  antennaHead.addBox(0, 0.095, -0.048, 0.21, 0.105, 0.012, STEEL_DARK, { spec: 0.16 });
+  antennaHead.addCylinder(0, 0.095, -0.095, 0.010, 0.012, 0.09, 'z', 5, STEEL_MID, { spec: 0.24 });
+  antennaHead.addBox(0, 0.095, -0.142, 0.042, 0.032, 0.018, STEEL_LITE, { spec: 0.22 });
+  antennaHead.addCylinder(-0.105, 0.185, 0.01, 0.0045, 0.0075, 0.19, 'y', 5, STEEL_LITE, { spec: 0.26 });
+  antennaHead.addCylinder( 0.105, 0.155, 0.01, 0.0045, 0.0075, 0.13, 'y', 5, STEEL_MID, { spec: 0.24 });
 
   const nodes = [
     new RigNode3D('hull', hull),
-    new RigNode3D('hq_flag', flag, { parent: 'hull', pivot: [-0.52, 1.28, -0.48], animRole: 'flag' }),
-    new RigNode3D('roof_parapets', parapets, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
-    new RigNode3D('satcom_array', satcom, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
-    new RigNode3D('diesel_gen', gen, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
+    new RigNode3D('hq_parapet', parapet, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 0, hideWhenDestroyed: true }),
+    new RigNode3D('hq_cabinet', cabinet, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 1, hideWhenDestroyed: true }),
+    new RigNode3D('hq_generator', generator, { parent: 'hull', pivot: [0.42, 0.008, 0.46], sectorIdx: 2, hideWhenDestroyed: true }),
+    new RigNode3D('hq_workstation', workstation, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 3, hideWhenDestroyed: true }),
+    new RigNode3D('hq_canopy_cloth', canopyCloth, { parent: 'hull', pivot: [-0.11, 0.922, 0.01], sectorIdx: 3, hideWhenDestroyed: true }),
+    new RigNode3D('hq_terminal_screen', termScreen, { parent: 'hull', pivot: [-0.242, 0.568, -0.06], sectorIdx: 3, hideWhenDestroyed: true }),
+    new RigNode3D('hq_antenna_head', antennaHead, { parent: 'hull', pivot: [0.06, 1.28, -0.14], sectorIdx: 1, hideWhenDestroyed: true })
   ];
 
-  // Compute exact vertex bounding box across all rig nodes (stride = 12 floats/vertex: x,y,z, nx,ny,nz, r,g,b, ...)
+  // Compute exact vertex bounding box & triangle count across all rig nodes (MeshBuilder3D stride = 11 floats/vertex: px,py,pz,nx,ny,nz,r,g,b,spec,heat)
+  const STRIDE = 11;
   let minVX = Infinity, maxVX = -Infinity;
   let minVY = Infinity, maxVY = -Infinity;
   let minVZ = Infinity, maxVZ = -Infinity;
+  let totalVerts = 0;
   for (let ni = 0; ni < nodes.length; ni++) {
     const nd = nodes[ni];
     const pv = nd.pivot || [0, 0, 0];
-    const arr = nd.meshData?.data || nd.meshData?.verts || nd.meshData;
-    if (arr && arr.length >= 12) {
-      for (let vi = 0; vi <= arr.length - 12; vi += 12) {
+    const arr = nd.vertices || nd.meshData?.data || nd.meshData?.verts || nd.meshData;
+    if (arr && arr.length >= STRIDE) {
+      totalVerts += Math.floor(arr.length / STRIDE);
+      for (let vi = 0; vi <= arr.length - STRIDE; vi += STRIDE) {
         const vx = arr[vi] + pv[0];
         const vy = arr[vi + 1] + pv[1];
         const vz = arr[vi + 2] + pv[2];
@@ -38747,34 +39061,37 @@ function buildCompactTacticalHqBunkerRig3D(pal, fac = 'blue') {
       }
     }
   }
+  const triCount = Math.floor(totalVerts / 3);
 
   const rig = new UnitRig3D('hq_bunker', nodes, {
-    sectorCenters: [[0.0, 0.72, -0.70], [0.50, 1.38, -0.48], [-0.73, 0.28, 0.0], [0.0, 0.48, 0.63]],
-    boundsRadius: 0.96,
-    camDist: 4.0,
-    camHeight: 1.98,
+    sectorCenters: [[0.0, 0.25, -0.68], [0.43, 0.42, 0.10], [0.42, 0.18, 0.46], [-0.38, 0.55, 0.0]],
+    boundsRadius: 0.92,
+    camDist: 3.85,
+    camHeight: 1.92,
     isCompact1CellHqBunker: true,
+    isVariant3OpenFieldCommsHq: true,
     boundsMeta: {
-      outerWidthXM: Number.isFinite(maxVX - minVX) ? +(maxVX - minVX).toFixed(4) : 1.72,
-      outerDepthZM: Number.isFinite(maxVZ - minVZ) ? +(maxVZ - minVZ).toFixed(4) : 1.72,
-      plinthWidthXM: 1.72,
-      plinthDepthZM: 1.72,
-      tarpRoofHeightM: 1.30,
-      maxHeightM: Number.isFinite(maxVY) ? +maxVY.toFixed(4) : 1.84
+      minX: Number.isFinite(minVX) ? +minVX.toFixed(4) : -0.82,
+      maxX: Number.isFinite(maxVX) ? +maxVX.toFixed(4) : 0.82,
+      minY: Number.isFinite(minVY) ? +minVY.toFixed(4) : 0.005,
+      maxY: Number.isFinite(maxVY) ? +maxVY.toFixed(4) : 1.64,
+      minZ: Number.isFinite(minVZ) ? +minVZ.toFixed(4) : -0.82,
+      maxZ: Number.isFinite(maxVZ) ? +maxVZ.toFixed(4) : 0.78,
+      outerWidthXM: Number.isFinite(maxVX - minVX) ? +(maxVX - minVX).toFixed(4) : 1.64,
+      outerDepthZM: Number.isFinite(maxVZ - minVZ) ? +(maxVZ - minVZ).toFixed(4) : 1.60,
+      plinthWidthXM: Number.isFinite(maxVX - minVX) ? +(maxVX - minVX).toFixed(4) : 1.64,
+      plinthDepthZM: Number.isFinite(maxVZ - minVZ) ? +(maxVZ - minVZ).toFixed(4) : 1.60,
+      tarpRoofHeightM: 0.922,
+      maxHeightM: Number.isFinite(maxVY) ? +maxVY.toFixed(4) : 1.64,
+      triangleCount: triCount
     }
   });
   if (typeof Renderer3D !== 'undefined' && Renderer3D.prototype) {
-    Renderer3D.prototype._hqRigBoundsMeta = rig.meta?.boundsMeta || {
-      outerWidthXM: 1.72,
-      outerDepthZM: 1.72,
-      plinthWidthXM: 1.72,
-      plinthDepthZM: 1.72,
-      tarpRoofHeightM: 1.30,
-      maxHeightM: 1.84
-    };
+    Renderer3D.prototype._hqRigBoundsMeta = rig.meta?.boundsMeta;
   }
   return rig;
 }
 
-registerUnitRigBuilder('hq_bunker', (pal, fac) => buildCompactTacticalHqBunkerRig3D(pal, fac));
+getUnitRig3D('hq_bunker', 'blue');
+registerUnitRigBuilder('hq_bunker', (pal, fac) => buildOpenFieldCommsHqRig3D(pal, fac));
 getUnitRig3D('hq_bunker', 'blue');
