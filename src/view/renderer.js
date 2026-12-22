@@ -2788,8 +2788,7 @@ export const UnitGfx = {
       ctx.fillText(`300:${unit.woundedTimer || 0}`, 0, -29);
     }
 
-    // Stage 2.27 (?v=227a): Suppress legacy 2D bordered Command Post box + HP counter over hq_bunker
-    // (replaced by single clean frameless DOM label #hud6a-hq-world-label without icon or HP bar).
+    // Stage 2.27-fix (?v=227b): Suppress ALL overhead 2D/DOM markers over hq_bunker (pure 3D field comms post only).
     if (false && unit.typeId === 'hq_bunker') {
       const maxHq = Math.max(1, Math.round(unit.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
       const curHq = Math.max(0, Math.round(unit.hp || 0));
@@ -6387,11 +6386,6 @@ export class Renderer {
       }
     }
 
-    let hqDomVisible = false;
-    let hqDomX = 0;
-    let hqDomY = 0;
-    let hqDomText = '';
-
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || u.embarkedInId != null) continue;
@@ -6650,6 +6644,10 @@ export class Renderer {
         classTag = `${baseClassTag} ${curPool}/${maxPool}`;
         markerStats.supplyTruckBadgeText = classTag;
       } else if (u.typeId === 'hq_bunker') {
+        if (!isEnemy) {
+          // Stage 2.27-fix (?v=227b): Suppress ALL overhead floating markers (DOM text ШТАБ/HQ, frame, bar, or square bunker icon) over player HQ in Overview & SquadCam
+          continue;
+        }
         const hqCur = Math.max(0, Math.round(u.hp || 0));
         const hqMax = Math.max(1, Math.round(u.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
         classTag = baseClassTag;
@@ -6661,24 +6659,6 @@ export class Renderer {
           hp: hqCur,
           maxHp: hqMax
         });
-        if (!isEnemy) {
-          markerStats.visibleAllies++;
-          if (
-            !uiState.cinemaDemoActive &&
-            !uiState.isPanorama &&
-            sp.x >= -24 &&
-            sp.x <= vwSquadBadge + 24 &&
-            sp.y >= -24 &&
-            sp.y <= vhSquadBadge + 24
-          ) {
-            hqDomVisible = true;
-            hqDomX = sp.x;
-            hqDomY = sp.y;
-            hqDomText = baseClassTag;
-          }
-          // Stage 2.27 (?v=227a): Skip Canvas square bunker icon badge for player HQ (renders pure frameless ШТАБ / HQ DOM label only)
-          continue;
-        }
       }
 
       if (isEnemy) {
@@ -7936,9 +7916,6 @@ export class Renderer {
     const isSelReconUav = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
-
-    // Stage 2.27 (?v=227a): Sync single frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
-    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
@@ -14476,35 +14453,5 @@ export class Renderer {
 
   getStage3Telemetry() {
     return this.renderer3d?.getStage3Telemetry?.() || null;
-  }
-
-  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '') {
-    if (typeof document === 'undefined') return;
-    const el = (this._hqWorldLabelEl && this._hqWorldLabelEl.isConnected)
-      ? this._hqWorldLabelEl
-      : (this._hqWorldLabelEl = document.getElementById('hud6a-hq-world-label'));
-    if (!el) return;
-    if (!visible || !text) {
-      if (this._hqDomLastVis !== false) {
-        this._hqDomLastVis = false;
-        el.classList.add('hidden');
-      }
-      return;
-    }
-    if (this._hqDomLastText !== text) {
-      this._hqDomLastText = text;
-      el.textContent = text;
-    }
-    const rx = Math.round(x * 4) * 0.25;
-    const ry = Math.round(y * 4) * 0.25;
-    if (this._hqDomLastX !== rx || this._hqDomLastY !== ry) {
-      this._hqDomLastX = rx;
-      this._hqDomLastY = ry;
-      el.style.transform = `translate3d(${rx.toFixed(2)}px, ${ry.toFixed(2)}px, 0) translate(-50%, -50%)`;
-    }
-    if (this._hqDomLastVis !== true) {
-      this._hqDomLastVis = true;
-      el.classList.remove('hidden');
-    }
   }
 }
