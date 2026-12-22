@@ -315,9 +315,8 @@ void main() {
       vec2 roadUv = clamp((vWorldPos.xz - uMapBounds.xy) / roadSpan, 0.0, 1.0);
       vec4 megaSample = texture2D(uTex1, roadUv);
 
-      // Convert authored 0..1 stone-grey/concrete/gravel/bitumen sRGB values into calibrated linear PBR albedo
-      // modulated by 3D vertex tint (vCol = 0.5 neutral on road mesh, >0.5/<0.5 on 3D faceted rubble chunks)
-      vec3 megaLin = pow(clamp(megaSample.rgb, 0.03, 1.0), vec3(1.52)) * 0.395;
+      // Stage 2.45 (?v=245a): True graphite-grey & concrete-grey calibration aligned with cold night buildings (ZERO olive/khaki!)
+      vec3 megaLin = pow(clamp(megaSample.rgb, 0.03, 1.0), vec3(1.52)) * 0.378;
       albedo = megaLin * clamp(vCol * 2.0, 0.25, 1.85) * uTint;
       rough = clamp(megaSample.a, 0.14, 0.96);
 
@@ -450,13 +449,13 @@ void main() {
   vec3 effGroundCol = uGroundCol;
   vec3 effLightCol = uLightCol;
   if (uMatHint < -0.5) {
-    // Neutralize excess night-blue bias so stone-grey asphalt & concrete sidewalks render true graphite/concrete (-2 <= B - R <= +8.5, ZERO blue ink!)
+    // Stage 2.45 (?v=245a): Cool neutral-graphite lighting matching 3D building facades (meanB - meanR in +5..+11.5, ZERO olive green excess!)
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.04) * 1.15;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.04) * 1.15;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.04) * 0.90;
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.065) * 1.12;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.065) * 1.12;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.065) * 0.90;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -516,14 +515,11 @@ void main() {
     float flankNorm = clamp(abs(vWorldPos.x - mapCenterX) / mapHalfW, 0.0, 1.0);
     float ovMode = 1.0 - smoothstep(32.0, 24.0, uFogEnd);
     col *= (1.0 + 0.13 * smoothstep(0.28, 0.92, flankNorm) * ovMode);
-    // Counter post-pass cold shadow tint (0.94, 0.97, 1.02) so neutral grey asphalt & concrete render true stone grey (meanB - meanR ~ +3..+5)
-    col *= vec3(1.045, 1.005, 0.942);
-    // Soft stone-grey shadow floor: stronger inside 3D crater depressions (vWorldPos.y < -0.01) so minBowlLuma stays 19..27,
-    // while allowing glossy black bitumen seams & dark cold-mix patches on the street plane (Y >= 0.014) to reach crisp luma 28..34!
+    // Stage 2.45 (?v=245a): Pure linear cool-graphite shadow floor (R < G < B, ZERO olive/warm tint, minBowlLuma >= 18!)
     float inPitFloor = 1.0 - smoothstep(-0.055, 0.008, vWorldPos.y);
-    vec3 baseFloor = mix(vec3(0.068, 0.066, 0.063), vec3(0.089, 0.086, 0.082), inPitFloor);
-    vec3 softLift = mix(vec3(0.038, 0.037, 0.035), vec3(0.052, 0.050, 0.048), inPitFloor);
-    col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.1, 0.0, 1.0));
+    vec3 baseFloor = mix(vec3(0.068, 0.074, 0.080), vec3(0.090, 0.097, 0.105), inPitFloor);
+    vec3 softLift = mix(vec3(0.028, 0.031, 0.034), vec3(0.042, 0.046, 0.050), inPitFloor);
+    col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.2, 0.0, 1.0));
     col = max(col, baseFloor);
   }
 
@@ -538,11 +534,12 @@ void main() {
   ptSum += addPointLight(uDynPos2, uDynCol2, vWorldPos, N, V, albedo, ptGloss);
   ptSum += addPointLight(uDynPos3, uDynCol3, vWorldPos, N, V, albedo, ptGloss);
   if (uMatHint < -0.5) {
-    // Stage 2.44 (?v=244a): Clamp warm streetlamp/fire point-light wash on roads and inside crater bowls (Y < Y_ROAD_BASE - 0.03m)
-    // so central-corridor craters NEVER glow orange (R - B > 14 === 0.0%, maxCraterMeanR - maxCraterMeanB <= 10)!
+    // Stage 2.45 (?v=245a): Clamp warm streetlamp/fire point-light wash on roads and inside crater bowls
+    // so craters near streetlamps stay cool graphite/ash without yellow-olive spots!
     float inCraterBowl = 1.0 - smoothstep(-0.08, -0.015, vWorldPos.y);
     float ptNeutral = dot(ptSum, vec3(0.30, 0.54, 0.16));
-    ptSum = mix(ptSum, vec3(ptNeutral), 0.86 + 0.12 * inCraterBowl) * mix(0.46, 0.12, inCraterBowl);
+    vec3 coolPt = vec3(ptNeutral * 0.93, ptNeutral * 0.99, ptNeutral * 1.06);
+    ptSum = mix(ptSum, coolPt, 0.92 + 0.07 * inCraterBowl) * mix(0.42, 0.12, inCraterBowl);
   } else if (streetUnitWarmGuard > 0.01) {
     float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
     float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
