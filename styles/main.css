@@ -19459,7 +19459,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.30 (?v=233a): Low-Seated Centered Frameless Overhead HQ Label (ШТАБ / HQ, 0 Icon, 0 HP Bar, 0 Frame) ═══ */
+/* ═══ Stage 2.30 (?v=234a): Low-Seated Centered Frameless Overhead HQ Label (ШТАБ / HQ, 0 Icon, 0 HP Bar, 0 Frame) ═══ */
 #hud6a-hq-world-label.hud6a-hq-world-label {
   position: absolute;
   left: 0;
@@ -19499,7 +19499,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.33 (?v=233a): Top-Left Discreet Dual Auto-Battle Corner Buttons (top:10px, left:10px) ═══ */
+/* ═══ Stage 2.33 (?v=234a): Top-Left Discreet Dual Auto-Battle Corner Buttons (top:10px, left:10px) ═══ */
 #hud-6a #hud6a-auto-corner {
   position: fixed;
   top: 10px;
