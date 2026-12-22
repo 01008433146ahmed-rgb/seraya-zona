@@ -62,7 +62,7 @@ export function getCallsignKeyForType(typeId) {
 }
 
 /**
- * Stage 2.26 (?v=227b): Two-layer CAD technical vector drawings for Orders & HQ Support tiles.
+ * Stage 2.26 (?v=228a): Two-layer CAD technical vector drawings for Orders & HQ Support tiles.
  * Designed for viewBox="0 0 40 40" with vector-effect="non-scaling-stroke":
  *   - Outer structural contour: stroke-width 1.6, stroke-opacity 0.96
  *   - Inner constructive detailing: stroke-width 0.95, stroke-opacity 0.55

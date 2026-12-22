@@ -2788,7 +2788,7 @@ export const UnitGfx = {
       ctx.fillText(`300:${unit.woundedTimer || 0}`, 0, -29);
     }
 
-    // Stage 2.27-fix (?v=227b): Suppress ALL overhead 2D/DOM markers over hq_bunker (pure 3D field comms post only).
+    // Stage 2.27-fix (?v=228a): Suppress ALL overhead 2D/DOM markers over hq_bunker (pure 3D field comms post only).
     if (false && unit.typeId === 'hq_bunker') {
       const maxHq = Math.max(1, Math.round(unit.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
       const curHq = Math.max(0, Math.round(unit.hp || 0));
@@ -6645,7 +6645,7 @@ export class Renderer {
         markerStats.supplyTruckBadgeText = classTag;
       } else if (u.typeId === 'hq_bunker') {
         if (!isEnemy) {
-          // Stage 2.27-fix (?v=227b): Suppress ALL overhead floating markers (DOM text ШТАБ/HQ, frame, bar, or square bunker icon) over player HQ in Overview & SquadCam
+          // Stage 2.27-fix (?v=228a): Suppress ALL overhead floating markers (DOM text ШТАБ/HQ, frame, bar, or square bunker icon) over player HQ in Overview & SquadCam
           continue;
         }
         const hqCur = Math.max(0, Math.round(u.hp || 0));

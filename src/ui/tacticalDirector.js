@@ -16,15 +16,15 @@
 //      "Pull Up Behind Infantry (Into Cover)" + End-Turn Rear-Echelon Safety Check.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=227b';
-import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=227b';
-import { MapEngine } from '../core/map.js?v=227b';
-import { CombatSystem } from '../core/combat.js?v=227b';
-import { UnitManager, previewIdleRecovery } from '../core/units.js?v=227b';
-import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=227b';
+import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js?v=228a';
+import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js?v=228a';
+import { MapEngine } from '../core/map.js?v=228a';
+import { CombatSystem } from '../core/combat.js?v=228a';
+import { UnitManager, previewIdleRecovery } from '../core/units.js?v=228a';
+import { getAutoSupplyPriority, planCoreAutoSupplyTurn } from '../core/ai.js?v=228a';
 export { previewIdleRecovery };
-import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=227b';
-import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=227b';
+import { canIssueHommHqOrder, isHommHqAllowedInTact } from './hommLoopHud.js?v=228a';
+import { getPickupAt, getActivePickups } from './tacticalPickups.js?v=228a';
 
 export const FIRST_ECHELON_TYPES = Object.freeze([
   'inf', 'ass', 'par', 'eng', 'tnk', 'apc', 'ifv', 'atg', 'tec', 'hel'
