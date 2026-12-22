@@ -20073,3 +20073,245 @@ button, select {
   .pst-diff-card { padding: 10px 12px; gap: 5px; }
   .pst-footer { padding: 10px 20px; }
 }
+
+/* ═══ Stage 2.48 (?v=248a): Clean Top HUD, Compact Under-Minimap Instrument Cluster & Transient Turn Banner ═══ */
+#hud-6a #hud6a-cam-dock.hud6a-mm-cluster {
+  position: absolute;
+  top: 145px;
+  right: 10px;
+  left: auto;
+  bottom: auto;
+  transform: none;
+  width: 180px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  pointer-events: auto;
+  z-index: 44;
+}
+#hud-6a #hud6a-cam-dock.hud6a-mm-cluster.hidden {
+  display: none !important;
+}
+#hud-6a .hud6a-mm-row {
+  display: flex;
+  align-items: stretch;
+  gap: 4px;
+  width: 100%;
+  height: 26px;
+}
+#hud-6a .hud6a-mm-compass {
+  flex: 1 1 auto;
+  min-width: 52px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 6px;
+  background: rgba(14, 19, 26, 0.90);
+  border: 1px solid rgba(92, 112, 134, 0.36);
+  border-radius: 2px;
+  color: #DCE5EE;
+  font-family: var(--hud6a-font);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+#hud-6a .hud6a-mm-compass:hover {
+  background: rgba(22, 30, 40, 0.95);
+  border-color: rgba(138, 162, 186, 0.62);
+}
+#hud-6a .hud6a-mm-compass-svg {
+  flex-shrink: 0;
+  transition: transform 90ms linear;
+}
+#hud-6a .hud6a-mm-compass-lbl {
+  min-width: 16px;
+  text-align: center;
+  color: #E6EEF6;
+}
+#hud-6a .hud6a-mm-mini-group {
+  display: flex;
+  align-items: stretch;
+  gap: 3px;
+  flex-shrink: 0;
+}
+#hud-6a .hud6a-mm-ibtn {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(14, 19, 26, 0.90);
+  border: 1px solid rgba(92, 112, 134, 0.36);
+  border-radius: 2px;
+  color: #CFD9E4;
+  font-family: var(--hud6a-font);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+#hud-6a .hud6a-mm-ibtn:hover {
+  background: rgba(24, 32, 43, 0.96);
+  border-color: rgba(142, 166, 190, 0.66);
+  color: #FFFFFF;
+}
+#hud-6a .hud6a-mm-ibtn:active {
+  border-color: rgba(217, 155, 56, 0.72);
+  color: #F0BE66;
+}
+#hud-6a .hud6a-mm-row-bot {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+#hud-6a .hud6a-mm-mode-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 0 3px;
+  height: 26px;
+  min-width: 0;
+  background: rgba(14, 19, 26, 0.90);
+  border: 1px solid rgba(92, 112, 134, 0.36);
+  border-radius: 2px;
+  color: #D2DCE6;
+  font-family: var(--hud6a-font);
+  font-size: 8.4px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+#hud-6a .hud6a-mm-mode-btn:hover:not(.is-disabled):not(:disabled) {
+  background: rgba(24, 32, 43, 0.96);
+  border-color: rgba(142, 166, 190, 0.66);
+  color: #FFFFFF;
+}
+#hud-6a .hud6a-mm-mode-btn.is-active {
+  background: rgba(217, 155, 56, 0.16);
+  border-color: rgba(217, 155, 56, 0.82);
+  color: #F2C470;
+}
+#hud-6a .hud6a-mm-mode-btn.is-disabled,
+#hud-6a .hud6a-mm-mode-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+#hud-6a .hud6a-mm-mode-svg {
+  flex-shrink: 0;
+}
+#hud-6a .hud6a-mm-mode-lbl {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Transient Centered Turn Phase Banner (ХОД 1 / ХОД ПРОТИВНИКА) */
+#hud-6a #hud6a-turn-banner {
+  position: absolute;
+  top: 12%;
+  left: 50%;
+  transform: translateX(-50%) translateY(-6px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 10px 28px 9px;
+  background: linear-gradient(90deg, rgba(14, 19, 26, 0.0) 0%, rgba(14, 19, 26, 0.84) 18%, rgba(14, 19, 26, 0.84) 82%, rgba(14, 19, 26, 0.0) 100%);
+  pointer-events: none;
+  user-select: none;
+  z-index: 48;
+  opacity: 0;
+  transition: opacity 220ms ease-out, transform 220ms ease-out;
+}
+#hud-6a #hud6a-turn-banner.is-visible {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+#hud-6a #hud6a-turn-banner.is-fading {
+  opacity: 0;
+  transform: translateX(-50%) translateY(-4px);
+  transition: opacity 350ms ease-in, transform 350ms ease-in;
+}
+#hud-6a #hud6a-turn-banner.hidden {
+  display: none !important;
+}
+#hud-6a .hud6a-tb-title {
+  font-family: var(--hud6a-font);
+  font-size: 24px;
+  font-weight: 800;
+  letter-spacing: 0.24em;
+  text-transform: uppercase;
+  color: #EEF3F8;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.72);
+  white-space: nowrap;
+}
+#hud-6a #hud6a-turn-banner.is-enemy .hud6a-tb-title {
+  color: #E8A6A6;
+}
+#hud-6a .hud6a-tb-rule {
+  width: 190px;
+  height: 1px;
+  background: linear-gradient(90deg, rgba(92, 112, 134, 0) 0%, rgba(217, 155, 56, 0.82) 50%, rgba(92, 112, 134, 0) 100%);
+}
+#hud-6a #hud6a-turn-banner.is-enemy .hud6a-tb-rule {
+  background: linear-gradient(90deg, rgba(92, 112, 134, 0) 0%, rgba(200, 90, 90, 0.85) 50%, rgba(92, 112, 134, 0) 100%);
+}
+#hud-6a .hud6a-tb-sub {
+  font-family: var(--hud6a-font);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(190, 206, 222, 0.84);
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.68);
+  white-space: nowrap;
+}
+
+@media (max-width: 1440px) {
+  #hud-6a #hud6a-cam-dock.hud6a-mm-cluster {
+    top: 131px;
+    right: 10px;
+    width: 158px;
+    gap: 4px;
+  }
+  #hud-6a .hud6a-mm-row {
+    height: 24px;
+    gap: 3px;
+  }
+  #hud-6a .hud6a-mm-compass {
+    min-width: 44px;
+    padding: 0 4px;
+    gap: 3px;
+    font-size: 9px;
+  }
+  #hud-6a .hud6a-mm-ibtn {
+    width: 24px;
+    height: 24px;
+    font-size: 12px;
+  }
+  #hud-6a .hud6a-mm-mode-btn {
+    height: 24px;
+    font-size: 7.4px;
+    letter-spacing: 0.01em;
+    padding: 0 2px;
+    gap: 2px;
+  }
+  #hud-6a .hud6a-tb-title {
+    font-size: 20px;
+  }
+}
