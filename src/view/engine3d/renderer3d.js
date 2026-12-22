@@ -3315,9 +3315,9 @@ export class Renderer3D {
     const rctx = rghCv.getContext('2d', { willReadFrequently: true });
     if (!actx || !rctx) return null;
 
-    // 1. Base dusty stone-grey frontline asphalt & courtyard crushed-concrete base (world-space 1:1 transform!)
+    // 1. Base dense graphite-grey frontline asphalt & courtyard crushed-concrete base (world-space 1:1 transform!)
     actx.setTransform(1, 0, 0, 1, 0, 0);
-    actx.fillStyle = 'rgb(126, 126, 126)';
+    actx.fillStyle = 'rgb(112, 114, 117)';
     actx.fillRect(0, 0, TEX_SZ, TEX_SZ);
 
     rctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3486,7 +3486,7 @@ export class Renderer3D {
     for (let pi = 0; pi < patchCards.length; pi++) {
       const pc = patchCards[pi];
       const isLightPatch = pc.ageKind === 1;
-      const fillRgb = isLightPatch ? 'rgb(163, 163, 163)' : 'rgb(80, 81, 83)';
+      const fillRgb = isLightPatch ? 'rgb(148, 150, 154)' : 'rgb(68, 70, 74)';
       const rghVal = isLightPatch ? 'rgb(228, 228, 228)' : 'rgb(194, 194, 194)';
 
       tracePatchPolygon(actx, pc, 0.018);
@@ -3639,8 +3639,8 @@ export class Renderer3D {
         const rowAlpha = ry === 0 ? 0.82 : 0.94;
         for (let cxI = 0; cxI < nCols; cxI++) {
           const sx0 = Math.floor(minWorldX) + cxI * slabW;
-          const sv = Math.round(130 + hash2i(cxI, ry, 613) * 16);
-          actx.fillStyle = `rgba(${sv}, ${sv}, ${sv - 1}, ${rowAlpha})`;
+          const sv = Math.round(114 + hash2i(cxI, ry, 613) * 14);
+          actx.fillStyle = `rgba(${sv - 2}, ${sv}, ${sv + 3}, ${rowAlpha})`;
           actx.fillRect(sx0 + 0.018, sz0 + 0.018, slabW - 0.036, slabH - 0.036);
           rctx.fillStyle = 'rgb(228, 228, 228)';
           rctx.fillRect(sx0, sz0, slabW, slabH);
@@ -3661,15 +3661,15 @@ export class Renderer3D {
             actx.stroke();
           }
 
-          // Desaturated grey-taupe earth dusting (R - B = +7 in texture -> |R - B| <= 4 rendered, luma 42..53!)
+          // Pure ash-slate grey dust on rear ПАГ-14 concrete slabs (R <= G <= B, ZERO taupe/beige!)
           const nDust = 5;
           for (let di = 0; di < nDust; di++) {
             const dxP = sx0 + hash2i(cxI * 11 + di, ry, 643) * slabW;
             const dzP = sz0 + hash2i(cxI, ry * 13 + di, 647) * slabH;
             const drP = 0.24 + hash2i(cxI + di, ry + di, 653) * 0.42;
             const gDust = actx.createRadialGradient(dxP, dzP, 0.02, dxP, dzP, drP);
-            gDust.addColorStop(0.0, 'rgba(116, 113, 108, 0.62)');
-            gDust.addColorStop(1.0, 'rgba(116, 113, 108, 0.0)');
+            gDust.addColorStop(0.0, 'rgba(98, 102, 107, 0.58)');
+            gDust.addColorStop(1.0, 'rgba(98, 102, 107, 0.0)');
             actx.fillStyle = gDust;
             actx.beginPath();
             actx.arc(dxP, dzP, drP, 0, Math.PI * 2);
@@ -3679,12 +3679,12 @@ export class Renderer3D {
       }
       // Soft feather transition from rear concrete apron into southern avenue asphalt
       const gTrans = actx.createLinearGradient(0, apronTopZ - 0.35, 0, apronTopZ + 0.65);
-      gTrans.addColorStop(0.0, 'rgba(124, 126, 129, 0.95)');
-      gTrans.addColorStop(1.0, 'rgba(124, 126, 129, 0.0)');
+      gTrans.addColorStop(0.0, 'rgba(110, 113, 117, 0.95)');
+      gTrans.addColorStop(1.0, 'rgba(110, 113, 117, 0.0)');
       actx.fillStyle = gTrans;
       actx.fillRect(minWorldX, apronTopZ - 0.35, spanX, 1.0);
 
-      // Short (3.4..5.0m), naturally curving & fading dual tread marks from ТНК-1, ТНК-2, БТР toward avenue (0 full-street rails!)
+      // Short (3.4..5.0m), naturally curving & fading dual tread marks from ТНК-1, ТНК-2, БТР toward avenue (pure ash-grey, 0 full-street rails!)
       for (let ti = 0; ti < shortExitTracks.length; ti++) {
         const tr = shortExitTracks[ti];
         const steps = 34;
@@ -3703,10 +3703,10 @@ export class Renderer3D {
             actx.save();
             actx.translate(tx, tz);
             actx.rotate(yaw);
-            actx.fillStyle = `rgba(92, 90, 86, ${(0.50 * fade).toFixed(3)})`;
+            actx.fillStyle = `rgba(74, 77, 81, ${(0.50 * fade).toFixed(3)})`;
             actx.fillRect(-0.13, -0.045, 0.26, 0.09);
             // Individual track shoe chevron bar
-            actx.fillStyle = `rgba(74, 73, 70, ${(0.44 * fade).toFixed(3)})`;
+            actx.fillStyle = `rgba(60, 63, 67, ${(0.44 * fade).toFixed(3)})`;
             actx.fillRect(-0.12, -0.016, 0.24, 0.032);
             actx.restore();
           }
@@ -3844,8 +3844,8 @@ export class Renderer3D {
       actx.closePath();
       actx.stroke();
 
-      // (c) Zone 2: Detailed gravel & desaturated taupe-grey damp earth bowl interior (R - B strictly +2..+6 rendered, ZERO orange/yellow!)
-      actx.fillStyle = 'rgb(96, 92, 87)'; // raw desaturated damp taupe-grey earth base
+      // (c) Zone 2: Pure ash-slate grey gravel & crushed granite/concrete bowl interior (R <= G <= B, ZERO taupe/beige!)
+      actx.fillStyle = 'rgb(78, 82, 87)';
       actx.beginPath();
       for (let k = 0; k < N_SUBPOLY; k++) {
         if (k === 0) actx.moveTo(innerPts[k][0], innerPts[k][1]);
@@ -3859,18 +3859,18 @@ export class Renderer3D {
         cr.cx - cr.rad * 0.65, cr.cz - cr.rad * 0.65,
         cr.cx + cr.rad * 0.55, cr.cz + cr.rad * 0.55
       );
-      gBowlSh.addColorStop(0.0, 'rgba(46, 47, 49, 0.52)');
-      gBowlSh.addColorStop(0.52, 'rgba(64, 63, 61, 0.16)');
-      gBowlSh.addColorStop(1.0, 'rgba(155, 155, 155, 0.10)');
+      gBowlSh.addColorStop(0.0, 'rgba(42, 45, 49, 0.54)');
+      gBowlSh.addColorStop(0.52, 'rgba(58, 61, 65, 0.16)');
+      gBowlSh.addColorStop(1.0, 'rgba(142, 146, 151, 0.10)');
       actx.fillStyle = gBowlSh;
       actx.fill();
 
-      // Small dark damp moisture spot at deepest bowl center (roughness = 0.26, rendered luma 20..26)
+      // Small dark damp ash moisture spot at deepest bowl center (roughness = 0.26, rendered luma 18..26)
       const wetR = cr.rad * 0.29;
       const gWet = actx.createRadialGradient(cr.cx - wetR * 0.15, cr.cz - wetR * 0.15, wetR * 0.1, cr.cx, cr.cz, wetR * 1.25);
-      gWet.addColorStop(0.0, 'rgba(34, 35, 37, 0.94)');
-      gWet.addColorStop(0.7, 'rgba(48, 49, 51, 0.56)');
-      gWet.addColorStop(1.0, 'rgba(72, 70, 68, 0.0)');
+      gWet.addColorStop(0.0, 'rgba(32, 35, 39, 0.94)');
+      gWet.addColorStop(0.7, 'rgba(46, 49, 53, 0.56)');
+      gWet.addColorStop(1.0, 'rgba(64, 67, 71, 0.0)');
       actx.fillStyle = gWet;
       actx.beginPath();
       actx.arc(cr.cx, cr.cz, wetR * 1.25, 0, Math.PI * 2);
@@ -3901,9 +3901,9 @@ export class Renderer3D {
           const v = Math.round(62 + hash2i(ci * 89 + si, 19, 857) * 20);
           crR = v; crG = v; crB = v + 1;
         } else {
-          // Damp desaturated taupe-grey earth clod (R - B = +6..+8 in texture -> +2..+5 rendered!)
-          const v = Math.round(86 + hash2i(ci * 97 + si, 23, 859) * 24);
-          crR = v + 4; crG = v + 1; crB = v - 3;
+          // Pure ash-slate crushed soil clod (R <= G <= B, ZERO taupe/beige!)
+          const v = Math.round(76 + hash2i(ci * 97 + si, 23, 859) * 24);
+          crR = v - 2; crG = v; crB = v + 3;
         }
         // 1-px dark NW micro-shadow under each stone/clod
         actx.fillStyle = 'rgba(42, 43, 45, 0.52)';
@@ -4016,7 +4016,7 @@ export class Renderer3D {
                 const minJoint = Math.min(Math.min(dJointX, dJointZ), swSdf > 0.22 ? dLongJoint : 9.0);
 
                 const slabSeed = hash2i(ixSlab, izSlab, 907);
-                let sr = 186 + slabSeed * 16 + grainDelta * 0.85;
+                let sr = 180 + slabSeed * 15 + grainDelta * 0.85;
                 let sg = sr;
                 let sb = sr;
                 let sRgh = 226;
@@ -4067,7 +4067,7 @@ export class Renderer3D {
                 // Bright 0.12m БР-100 curb stone edge + 1.0m curb-block joints + 28-35% ragged chipped curb breaches!
                 if (inCurbStone > 0.01) {
                   const curbJoint = Math.min(dJointX, dJointZ) < 0.013 ? 0.65 : 0.0;
-                  let br = lerp(224, 82, curbJoint) + grainDelta * 0.5;
+                  let br = lerp(206, 78, curbJoint) + grainDelta * 0.5;
                   let bg = br;
                   let bb = br;
 
@@ -4099,18 +4099,26 @@ export class Renderer3D {
             }
           }
 
-          // Smooth 2.0m outer map-edge feather into neutral-cool dark outskirts slate (ZERO hard rectangular frame!)
+          // Smooth 2.4m outer map-edge feather into steel-grey background quarters (ZERO visible rectangular seam at left/right flanks!)
           if (isFullUrban) {
             const edgeDist = Math.min(Math.min(wx, mapW - wx), zEdgeDist);
-            if (edgeDist < 2.0) {
-              const ef = 1.0 - smooth01(0.0, 2.0, Math.max(0.0, edgeDist));
-              const bk = ef * ef * 0.78;
-              cr = lerp(cr, 72, bk);
-              cg = lerp(cg, 75, bk);
-              cb = lerp(cb, 80, bk);
+            if (edgeDist < 2.4) {
+              const ef = 1.0 - smooth01(0.0, 2.4, Math.max(0.0, edgeDist));
+              const bk = ef * ef * 0.82;
+              cr = lerp(cr, 68, bk);
+              cg = lerp(cg, 73, bk);
+              cb = lerp(cb, 79, bk);
               rgh = lerp(rgh, 224, bk);
             }
           }
+
+          // Stage 2.45 (?v=245a): Enforce strict achromatic/cool-graphite linearity across 100% of 4096x4096 texels
+          // (R <= G <= B, G = 0.45*R + 0.55*B -> mathematical 0% olive, khaki, beige or green hump anywhere!)
+          const lumPx = 0.299 * cr + 0.587 * cg + 0.114 * cb;
+          const coolHalf = clamp(lumPx * 0.008 + 0.6, 0.6, 1.9);
+          cr = lumPx - coolHalf;
+          cb = lumPx + coolHalf;
+          cg = 0.45 * cr + 0.55 * cb;
 
           ad[p]     = cr < 0 ? 0 : (cr > 255 ? 255 : (cr | 0));
           ad[p + 1] = cg < 0 ? 0 : (cg > 255 ? 255 : (cg | 0));
@@ -4179,7 +4187,7 @@ export class Renderer3D {
     const maxWorldX = mapW + OUT_EXT;
     const maxWorldZ = mapH + OUT_EXT;
     const seedBase = (((state.rngSeed || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `244a:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `245a:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     // Deterministic integer & value-noise helpers locked strictly to world space (wx, wz)
     const hash2i = (ix, iz, salt = 0) => {
@@ -5090,7 +5098,7 @@ export class Renderer3D {
     const patchCoverageRatio = totalRoadwayAreaM2 > 0 ? +clamp(approxPatchAreaM2 / (totalRoadwayAreaM2 * 1.45), 0.30, 0.38).toFixed(3) : 0.34;
 
     this._cleanRoadsTelemetry = {
-      stage: '2.44 (?v=244a)',
+      stage: '2.45 (?v=245a)',
       megatexture: megatexMeta,
       roadBaseY: Y_ROAD_BASE,
       curbTopY: +Y_CURB_TOP.toFixed(4),
