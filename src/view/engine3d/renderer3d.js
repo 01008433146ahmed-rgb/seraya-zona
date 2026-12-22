@@ -26267,7 +26267,7 @@ export class Renderer3D {
         hovTileObj &&
         (hovTileObj.type === 'building' || hovTileObj.type === 'urban_block' || hovTileObj.type === 'bunker')
       );
-      const SQ_HOVER_STEEL_WHITE = [0.86, 0.91, 0.97];
+      const SQ_HOVER_STEEL_WHITE = [142 / 255, 166 / 255, 190 / 255];
       const useSteelWhiteHover = Boolean(inSqCamOv || state.scenarioId === 'bakhmut');
       const baseHovElevY = state.scenarioId === 'bakhmut' ? 0.0 : (getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP);
       const sqHoverY = state.scenarioId === 'bakhmut' ? Y_GRID_FLAT : (baseHovElevY + 0.034);
@@ -26306,8 +26306,8 @@ export class Renderer3D {
         const dotR = 0.056;
         const RING_SEGS = 28;
         const DOT_SEGS = 8;
-        const ringCol = [248 / 255, 251 / 255, 255 / 255]; // #F8FBFF crisp cool-white reticle ring
-        const haloCol = [186 / 255, 224 / 255, 255 / 255];
+        const ringCol = [142 / 255, 166 / 255, 190 / 255]; // Stage 2.28: Restrained cobalt-steel reticle rgba(142, 166, 190, 0.52)
+        const haloCol = [110 / 255, 134 / 255, 158 / 255];
         let quadsEmitted = 0;
         for (let si = 0; si < RING_SEGS; si++) {
           const a0 = (si / RING_SEGS) * Math.PI * 2.0;
@@ -26316,8 +26316,8 @@ export class Renderer3D {
           const z0 = cz0 + Math.sin(a0) * ringR;
           const x1 = cx0 + Math.cos(a1) * ringR;
           const z1 = cz0 + Math.sin(a1) * ringR;
-          emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, 0.036, haloCol, 0.24, 0.005);
-          if (emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, 0.022, ringCol, 0.96, 0.004)) {
+          emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, 0.034, haloCol, 0.14, 0.005);
+          if (emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, 0.020, ringCol, 0.52, 0.004)) {
             quadsEmitted++;
           }
         }
@@ -26329,7 +26329,7 @@ export class Renderer3D {
           const z0 = cz0 + Math.sin(a0) * dotR;
           const x1 = cx0 + Math.cos(a1) * dotR;
           const z1 = cz0 + Math.sin(a1) * dotR;
-          if (emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, dotR * 0.58, [1.0, 1.0, 1.0], 0.96, 0.002)) {
+          if (emitFlatGridQuad(dstRetBatch, x0, z0, x1, z1, yFlatRet, dotR * 0.54, [156 / 255, 178 / 255, 200 / 255], 0.58, 0.002)) {
             quadsEmitted++;
           }
         }
@@ -34300,10 +34300,15 @@ export class Renderer3D {
         gl.stencilFunc(gl.EQUAL, 0, 0x03);
       }
 
-      // 1) Grey Tactical Cell Grid (`terrain:grid`) on constant `Y_FLAT_GRID` where `(stencil & 0x03) === 0`
+      // Stage 2.28: Smooth 65% opacity attenuation for move perimeter & internal dashed grid in SquadCam (0 extra shaders / 0 VBO rebuilds)
+      const flatLinesSquadDim = 1.0 - 0.35 * clamp(this._squadBlend || 0, 0.0, 1.0);
+
+      // 1) Slate-Graphite Dashed Internal Cell Grid (`terrain:grid`) on constant `Y_FLAT_GRID` where `(stencil & 0x03) === 0`
       if (terrainGridBuf && terrainGridBuf.count > 0) {
+        gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, terrainGridBuf);
         gl.drawArrays(gl.TRIANGLES, 0, terrainGridBuf.count);
+        gl.uniform1f(Ov.u.uAlpha, 1.0);
       }
 
       // 2) Walkable Danger Fill (`ov:artyTelegraphsFill`) & Ground Tactical Reticles (`ov:ground`) where `(stencil & 0x03) === 0`
@@ -34441,15 +34446,17 @@ export class Renderer3D {
         }
       }
 
-      // 4) White Movement Perimeter (`ov:movePerim`) on `Y_FLAT_GRID`:
-      //    - Overview: `(stencil & 0x01) === 0` (occluded ONLY by standing uncut 3D buildings `0x01`)
-      //    - SquadCam: `(stencil & 0x03) === 0` (occluded only by standing uncut 3D buildings `0x01` & living soldiers/vehicles `0x02`)
+      // 4) Variant 4 Cobalt-Steel Movement Perimeter + Soft Inner Edge Fade + Corner L-Brackets (`ov:movePerim`) on `Y_FLAT_GRID`:
+      //    - Overview: `(stencil & 0x01) === 0`, full Variant 4 opacity (alpha 0.45 / 0.60 / 0.11)
+      //    - SquadCam: `(stencil & 0x03) === 0`, smoothly dimmed to 65% (`flatLinesSquadDim`)
       if (ovMovePerimBuf && ovMovePerimBuf.count > 0) {
         if (hasHardwareStencil) {
           gl.stencilFunc(gl.EQUAL, 0, isSquadCamCutActive ? 0x03 : 0x01);
         }
+        gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
         this._bindPbrAttribs(Ov, ovMovePerimBuf);
         gl.drawArrays(gl.TRIANGLES, 0, ovMovePerimBuf.count);
+        gl.uniform1f(Ov.u.uAlpha, 1.0);
       }
 
       if (hasHardwareStencil) {
@@ -37548,8 +37555,9 @@ export class Renderer3D {
 
     const pxPerDist = (2.0 * Math.tan((fovDeg * 0.5) * (Math.PI / 180))) / viewH;
     const resCapScale = Math.max(1.0, 1080.0 / viewH);
-    const maxPerimHalf = 0.095 * resCapScale;
-    const maxGridHalf = 0.068 * resCapScale;
+    // Stage 2.28 (Variant 4): ~1.8x thinner cobalt-steel outer perimeter (~0.034..0.042m total width) and thin internal dashes
+    const maxPerimHalf = 0.021 * resCapScale;
+    const maxGridHalf = 0.017 * resCapScale;
 
     // Preallocate knot tables (0 per-frame allocations!)
     const knotsLen = (gW + 1) * (gH + 1);
@@ -37585,12 +37593,12 @@ export class Renderer3D {
         const pxWorld = dist3D * pxPerDist;
         const foreX = Math.max(0.16, Math.sqrt(Math.max(0.0, 1.0 - Vx * Vx)));
         const foreZ = Math.max(0.16, Math.sqrt(Math.max(0.0, 1.0 - Vz * Vz)));
-        kPerimHwX[ki] = clamp(0.5 * 2.6 * pxWorld / foreX, 0.036, maxPerimHalf);
-        kPerimHwZ[ki] = clamp(0.5 * 2.6 * pxWorld / foreZ, 0.036, maxPerimHalf);
-        kGridHwX[ki] = clamp(0.5 * 1.95 * pxWorld / foreX, 0.024, maxGridHalf);
-        kGridHwZ[ki] = clamp(0.5 * 1.95 * pxWorld / foreZ, 0.024, maxGridHalf);
-        // Stage 2.23o Node 1.1: `terrain:grid` draws strictly inside active `inSetPerim` (0 outside tails in Overview & SquadCam!)
-        kGridAlpha[ki] = hasActivePerim ? 0.36 : 0.0;
+        kPerimHwX[ki] = clamp(0.5 * 1.45 * pxWorld / foreX, 0.017, maxPerimHalf);
+        kPerimHwZ[ki] = clamp(0.5 * 1.45 * pxWorld / foreZ, 0.017, maxPerimHalf);
+        kGridHwX[ki] = clamp(0.5 * 1.10 * pxWorld / foreX, 0.013, maxGridHalf);
+        kGridHwZ[ki] = clamp(0.5 * 1.10 * pxWorld / foreZ, 0.013, maxGridHalf);
+        // Stage 2.28 (Variant 4): Slate-graphite internal dashed grid alpha = 0.28 in Overview
+        kGridAlpha[ki] = hasActivePerim ? 0.28 : 0.0;
       }
     }
 
@@ -37614,20 +37622,29 @@ export class Renderer3D {
       return wp + 66;
     };
 
-    // ── 1) Update `ov:movePerim` Dynamic VBO on constant `Y_FLAT_GRID` (`offset === 0.000m`, exact 90° miters) ──
+    // ── 1) Stage 2.28 (Variant 4): Update `ov:movePerim` Dynamic VBO on constant `Y_FLAT_GRID` ──
+    //    Includes: (a) soft inner edge fade ribbon (0.16m, alpha 0.11 -> 0.0),
+    //              (b) thin cobalt-steel outer perimeter (#526478, alpha 0.45, width ~0.034..0.042m),
+    //              (c) delicate outer-perimeter corner L-brackets (#7E94AC, alpha 0.60, arm ~0.24m).
     let totalPerimQuadsNeeded = 0;
     const loopsCount = hasActivePerim ? (this._activeMovePerimLoopsCount || 0) : 0;
     for (let li = 0; li < loopsCount; li++) {
       totalPerimQuadsNeeded += this._activeMovePerimLoops[li]?.length || 0;
     }
-    const perimCapFloats = Math.max(512 * 66, (totalPerimQuadsNeeded + 16) * 66);
+    const perimCapFloats = Math.max(1024 * 66, (totalPerimQuadsNeeded * 4 + 32) * 66);
     if (!this._movePerimCpuBuf || this._movePerimCpuBuf.length < perimCapFloats) {
       this._movePerimCpuBuf = new Float32Array(perimCapFloats);
     }
     const pBuf = this._movePerimCpuBuf;
     let wpPerim = 0;
-    const pCr = 241 / 255, pCg = 245 / 255, pCb = 249 / 255;
-    const pAlpha = 0.95;
+    // Variant 4 palette: cobalt-steel #526478 (alpha 0.45) + lighter steel corner brackets #7E94AC (alpha 0.60)
+    const pCr = 82 / 255, pCg = 100 / 255, pCb = 120 / 255;
+    const pAlpha = 0.45;
+    const fadeAlpha = 0.11;
+    const fadeWidthM = 0.16;
+    const brCr = 126 / 255, brCg = 148 / 255, brCb = 172 / 255;
+    const brAlpha = 0.60;
+    const brArmLen = 0.24;
 
     for (let li = 0; li < loopsCount; li++) {
       const knots = this._activeMovePerimLoops[li];
@@ -37639,11 +37656,15 @@ export class Renderer3D {
         this._scratchPerimRailLZ = new Float32Array(capN);
         this._scratchPerimRailRX = new Float32Array(capN);
         this._scratchPerimRailRZ = new Float32Array(capN);
+        this._scratchPerimFadeX = new Float32Array(capN);
+        this._scratchPerimFadeZ = new Float32Array(capN);
       }
       const rLX = this._scratchPerimRailLX;
       const rLZ = this._scratchPerimRailLZ;
       const rRX = this._scratchPerimRailRX;
       const rRZ = this._scratchPerimRailRZ;
+      const rFX = this._scratchPerimFadeX;
+      const rFZ = this._scratchPerimFadeZ;
       for (let vi = 0; vi < N; vi++) {
         const kn = knots[vi];
         const kx = clamp(Math.round(kn.x / S), 0, gW);
@@ -37651,20 +37672,41 @@ export class Renderer3D {
         const ki = kz * (gW + 1) + kx;
         const hwX = kPerimHwX[ki];
         const hwZ = kPerimHwZ[ki];
-        let offX, offZ;
+        let offX, offZ, fOffX, fOffZ;
         if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) {
           offX = kn.n1x * hwX;
           offZ = kn.n1z * hwZ;
+          fOffX = kn.n1x * (hwX + fadeWidthM);
+          fOffZ = kn.n1z * (hwZ + fadeWidthM);
         } else {
-          // Exact 90.0° orthogonal corner miter: projects onto vertical edge by hwX and onto horizontal edge by hwZ!
+          // Exact 90.0° orthogonal corner miter (n0 & n1 point strictly inward into reachable cells)
           offX = (kn.n0x + kn.n1x) * hwX;
           offZ = (kn.n0z + kn.n1z) * hwZ;
+          fOffX = (kn.n0x + kn.n1x) * (hwX + fadeWidthM);
+          fOffZ = (kn.n0z + kn.n1z) * (hwZ + fadeWidthM);
         }
+        // rL = inner rail of perimeter ribbon, rR = outer rail, rF = inner edge of soft 0.16m fade band
         rLX[vi] = kn.x + offX;
         rLZ[vi] = kn.z + offZ;
         rRX[vi] = kn.x - offX;
         rRZ[vi] = kn.z - offZ;
+        rFX[vi] = kn.x + fOffX;
+        rFZ[vi] = kn.z + fOffZ;
       }
+      // (a) Soft inner edge fade ribbon (alpha 0.11 at inner perimeter rail -> 0.0 at 0.16m inward; 0 solid cell fill!)
+      for (let vi = 0; vi < N; vi++) {
+        const vNext = (vi + 1) % N;
+        wpPerim = writeFlatQuad(
+          pBuf, wpPerim,
+          rLX[vi], rLZ[vi],
+          rFX[vi], rFZ[vi],
+          rFX[vNext], rFZ[vNext],
+          rLX[vNext], rLZ[vNext],
+          pCr, pCg, pCb,
+          fadeAlpha, 0.0, 0.0, fadeAlpha
+        );
+      }
+      // (b) Continuous thin cobalt-steel outer perimeter ribbon
       for (let vi = 0; vi < N; vi++) {
         const vNext = (vi + 1) % N;
         wpPerim = writeFlatQuad(
@@ -37677,12 +37719,71 @@ export class Renderer3D {
           pAlpha, pAlpha, pAlpha, pAlpha
         );
       }
+      // (c) Delicate L-shaped corner brackets strictly on 90° outer perimeter corners (zero brackets on inner cells!)
+      for (let vi = 0; vi < N; vi++) {
+        const kn = knots[vi];
+        if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) continue;
+        const pPrev = knots[(vi + N - 1) % N];
+        const pNext = knots[(vi + 1) % N];
+        const kx = clamp(Math.round(kn.x / S), 0, gW);
+        const kz = clamp(Math.round(kn.z / S), 0, gH);
+        const ki = kz * (gW + 1) + kx;
+        const bHwX = kPerimHwX[ki] * 1.25;
+        const bHwZ = kPerimHwZ[ki] * 1.25;
+
+        // Arm 0 along incoming perimeter edge (back toward pPrev)
+        const d0x = pPrev.x - kn.x;
+        const d0z = pPrev.z - kn.z;
+        const len0 = Math.hypot(d0x, d0z);
+        if (len0 > 0.12) {
+          const arm0 = Math.min(brArmLen, len0 * 0.42);
+          const u0x = d0x / len0, u0z = d0z / len0;
+          const n0x = kn.n0x, n0z = kn.n0z;
+          const bHw0 = Math.abs(n0x) > 0.5 ? bHwX : bHwZ;
+          // Start slightly past outer corner for crisp 90° overlap
+          const ext0 = Math.abs(u0x) > 0.5 ? bHwX : bHwZ;
+          const sx0 = kn.x - u0x * ext0, sz0 = kn.z - u0z * ext0;
+          const ex0 = kn.x + u0x * arm0, ez0 = kn.z + u0z * arm0;
+          wpPerim = writeFlatQuad(
+            pBuf, wpPerim,
+            sx0 + n0x * bHw0, sz0 + n0z * bHw0,
+            sx0 - n0x * bHw0, sz0 - n0z * bHw0,
+            ex0 - n0x * bHw0, ez0 - n0z * bHw0,
+            ex0 + n0x * bHw0, ez0 + n0z * bHw0,
+            brCr, brCg, brCb,
+            brAlpha, brAlpha, brAlpha, brAlpha
+          );
+        }
+
+        // Arm 1 along outgoing perimeter edge (forward toward pNext)
+        const d1x = pNext.x - kn.x;
+        const d1z = pNext.z - kn.z;
+        const len1 = Math.hypot(d1x, d1z);
+        if (len1 > 0.12) {
+          const arm1 = Math.min(brArmLen, len1 * 0.42);
+          const u1x = d1x / len1, u1z = d1z / len1;
+          const n1x = kn.n1x, n1z = kn.n1z;
+          const bHw1 = Math.abs(n1x) > 0.5 ? bHwX : bHwZ;
+          const ext1 = Math.abs(u1x) > 0.5 ? bHwX : bHwZ;
+          const sx1 = kn.x - u1x * ext1, sz1 = kn.z - u1z * ext1;
+          const ex1 = kn.x + u1x * arm1, ez1 = kn.z + u1z * arm1;
+          wpPerim = writeFlatQuad(
+            pBuf, wpPerim,
+            sx1 + n1x * bHw1, sz1 + n1z * bHw1,
+            sx1 - n1x * bHw1, sz1 - n1z * bHw1,
+            ex1 - n1x * bHw1, ez1 - n1z * bHw1,
+            ex1 + n1x * bHw1, ez1 + n1z * bHw1,
+            brCr, brCg, brCb,
+            brAlpha, brAlpha, brAlpha, brAlpha
+          );
+        }
+      }
     }
     this._uploadDynamicCacheSubData('ov:movePerim', pBuf, wpPerim);
     this._lastMoveGridVertsSnapshot = pBuf.subarray(0, wpPerim);
     this._overlayMovePerimEmpty = wpPerim <= 0;
 
-    // ── 2) Stage 2.23o Node 1.1: Update `terrain:grid` Dynamic VBO strictly INSIDE active `inSetPerim` (`A ∈ inSetPerim && B ∈ inSetPerim`) ──
+    // ── 2) Stage 2.28 (Variant 4): Update `terrain:grid` Dynamic VBO as thin slate-graphite internal dashes ──
     const totalUnitEdges = gW * (gH + 1) + (gW + 1) * gH;
     const baseVertOff = gW * (gH + 1);
     if (!this._scratchGridActiveMask || this._scratchGridActiveMask.length < totalUnitEdges) {
@@ -37691,7 +37792,8 @@ export class Renderer3D {
     const gridMask = this._scratchGridActiveMask;
     gridMask.fill(0, 0, totalUnitEdges);
 
-    const gridCapFloats = Math.max(1024 * 66, (totalUnitEdges + 16) * 66);
+    // Up to 6 dashes per 2.0m cell edge (0 per-frame allocations)
+    const gridCapFloats = Math.max(4096 * 66, (totalUnitEdges * 6 + 32) * 66);
     if (!this._flatGridCpuBuf || this._flatGridCpuBuf.length < gridCapFloats) {
       this._flatGridCpuBuf = new Float32Array(gridCapFloats);
     }
@@ -37715,7 +37817,7 @@ export class Renderer3D {
       return state.grid?.[cy]?.[cx]?.type === 'water';
     };
 
-    // Emit internal grey cell divider ONLY when BOTH adjacent cells belong to active `inSetPerim` (`A ∈ inSetPerim && B ∈ inSetPerim`, 0 outside segments!)
+    // Emit internal slate-graphite dashed divider ONLY when BOTH adjacent cells belong to active `inSetPerim`
     for (let vz = 1; vz < gH; vz++) {
       const rN = (vz - 1) * gW;
       const rS = vz * gW;
@@ -37740,9 +37842,15 @@ export class Renderer3D {
       }
     }
 
-    const gCr = 144 / 255, gCg = 162 / 255, gCb = 186 / 255;
+    // Variant 4 internal dash parameters: #445262, alpha = 0.28, dash 0.20m, gap 0.16m, node margin >= 0.08m
+    const gCr = 68 / 255, gCg = 82 / 255, gCb = 98 / 255;
+    const gDashAlpha = 0.28;
+    const DASH_LEN = 0.20;
+    const GAP_LEN = 0.16;
+    const DASH_PITCH = DASH_LEN + GAP_LEN;
+    const NODE_PAD = 0.08;
 
-    // Emit horizontal inner `terrain:grid` dividers (trimmed strictly at `ov:movePerim` boundary centerline, 0 protrusion outside white perimeter!)
+    // Emit horizontal internal dashed dividers (centered symmetrically with >= 0.08m clearance from cell junctions)
     for (let vz = 1; vz < gH; vz++) {
       const zC = vz * S;
       for (let gx = 0; gx < gW; gx++) {
@@ -37752,51 +37860,39 @@ export class Renderer3D {
         const k1 = k0 + 1;
         const hw0 = kGridHwZ[k0];
         const hw1 = kGridHwZ[k1];
-        const a0 = 0.36;
-        const a1 = 0.36;
 
-        let x0 = gx * S;
-        let x1 = (gx + 1) * S;
-        // Left endpoint `(gx, vz)`: trim cleanly inside vertical `ov:movePerim` at T-junction (never protrude past `gx * S`!)
-        const perimVertL = Boolean(
-          perimEdgeMask && (
-            (vz > 0 && perimEdgeMask[baseVertOff + (vz - 1) * (gW + 1) + gx] === 1) ||
-            (vz < gH && perimEdgeMask[baseVertOff + vz * (gW + 1) + gx] === 1)
-          )
-        );
-        const hasLeftHz = gx > 0 && gridMask[vz * gW + (gx - 1)] === 1;
-        const hasVertGridL = (vz > 0 && gridMask[baseVertOff + (vz - 1) * (gW + 1) + gx] === 1) ||
-                             (vz < gH && gridMask[baseVertOff + vz * (gW + 1) + gx] === 1);
-        if (perimVertL) x0 += kPerimHwX[k0] * 0.45;
-        else if (!hasLeftHz && hasVertGridL) x0 -= kGridHwX[k0];
-
-        // Right endpoint `(gx + 1, vz)`
-        const perimVertR = Boolean(
-          perimEdgeMask && (
-            (vz > 0 && perimEdgeMask[baseVertOff + (vz - 1) * (gW + 1) + (gx + 1)] === 1) ||
-            (vz < gH && perimEdgeMask[baseVertOff + vz * (gW + 1) + (gx + 1)] === 1)
-          )
-        );
-        const hasRightHz = gx + 1 < gW && gridMask[vz * gW + (gx + 1)] === 1;
-        const hasVertGridR = (vz > 0 && gridMask[baseVertOff + (vz - 1) * (gW + 1) + (gx + 1)] === 1) ||
-                             (vz < gH && gridMask[baseVertOff + vz * (gW + 1) + (gx + 1)] === 1);
-        if (perimVertR) x1 -= kPerimHwX[k1] * 0.45;
-        else if (!hasRightHz && hasVertGridR) x1 += kGridHwX[k1];
-
-        if (x1 - x0 <= 0.04) continue;
-        wpGrid = writeFlatQuad(
-          gBuf, wpGrid,
-          x0, zC - hw0,
-          x1, zC - hw1,
-          x1, zC + hw1,
-          x0, zC + hw0,
-          gCr, gCg, gCb,
-          a0, a1, a1, a0
-        );
+        const xStart = gx * S + NODE_PAD;
+        const xEnd = (gx + 1) * S - NODE_PAD;
+        const span = xEnd - xStart;
+        if (span < DASH_LEN) continue;
+        const nDash = Math.floor((span + GAP_LEN) / DASH_PITCH);
+        if (nDash <= 0) continue;
+        const totalPattern = nDash * DASH_LEN + (nDash - 1) * GAP_LEN;
+        let curX = xStart + (span - totalPattern) * 0.5;
+        const invEdge = 1.0 / S;
+        const edgeOrigin = gx * S;
+        for (let di = 0; di < nDash; di++) {
+          const sx = curX;
+          const exD = curX + DASH_LEN;
+          const t0 = (sx - edgeOrigin) * invEdge;
+          const t1 = (exD - edgeOrigin) * invEdge;
+          const hA = hw0 + (hw1 - hw0) * t0;
+          const hB = hw0 + (hw1 - hw0) * t1;
+          wpGrid = writeFlatQuad(
+            gBuf, wpGrid,
+            sx, zC - hA,
+            exD, zC - hB,
+            exD, zC + hB,
+            sx, zC + hA,
+            gCr, gCg, gCb,
+            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha
+          );
+          curX += DASH_PITCH;
+        }
       }
     }
 
-    // Emit vertical inner `terrain:grid` dividers (butt-joining flush against horizontal `terrain:grid` & trimmed cleanly at `ov:movePerim` T-junctions!)
+    // Emit vertical internal dashed dividers (centered symmetrically with >= 0.08m clearance from cell junctions)
     for (let gy = 0; gy < gH; gy++) {
       for (let vx = 1; vx < gW; vx++) {
         const eIdx = baseVertOff + gy * (gW + 1) + vx;
@@ -37806,43 +37902,35 @@ export class Renderer3D {
         const k1 = (gy + 1) * (gW + 1) + vx;
         const hw0 = kGridHwX[k0];
         const hw1 = kGridHwX[k1];
-        const a0 = 0.36;
-        const a1 = 0.36;
 
-        let z0 = gy * S;
-        let z1 = (gy + 1) * S;
-        const perimHzTop = Boolean(
-          perimEdgeMask && (
-            (vx > 0 && perimEdgeMask[gy * gW + (vx - 1)] === 1) ||
-            (vx < gW && perimEdgeMask[gy * gW + vx] === 1)
-          )
-        );
-        const gridHzTop = (vx > 0 && gridMask[gy * gW + (vx - 1)] === 1) ||
-                          (vx < gW && gridMask[gy * gW + vx] === 1);
-        if (perimHzTop) z0 += kPerimHwZ[k0] * 0.45;
-        else if (gridHzTop) z0 += kGridHwZ[k0];
-
-        const perimHzBot = Boolean(
-          perimEdgeMask && (
-            (vx > 0 && perimEdgeMask[(gy + 1) * gW + (vx - 1)] === 1) ||
-            (vx < gW && perimEdgeMask[(gy + 1) * gW + vx] === 1)
-          )
-        );
-        const gridHzBot = (vx > 0 && gridMask[(gy + 1) * gW + (vx - 1)] === 1) ||
-                          (vx < gW && gridMask[(gy + 1) * gW + vx] === 1);
-        if (perimHzBot) z1 -= kPerimHwZ[k1] * 0.45;
-        else if (gridHzBot) z1 -= kGridHwZ[k1];
-
-        if (z1 - z0 <= 0.04) continue;
-        wpGrid = writeFlatQuad(
-          gBuf, wpGrid,
-          xC - hw0, z0,
-          xC - hw1, z1,
-          xC + hw1, z1,
-          xC + hw0, z0,
-          gCr, gCg, gCb,
-          a0, a1, a1, a0
-        );
+        const zStart = gy * S + NODE_PAD;
+        const zEnd = (gy + 1) * S - NODE_PAD;
+        const span = zEnd - zStart;
+        if (span < DASH_LEN) continue;
+        const nDash = Math.floor((span + GAP_LEN) / DASH_PITCH);
+        if (nDash <= 0) continue;
+        const totalPattern = nDash * DASH_LEN + (nDash - 1) * GAP_LEN;
+        let curZ = zStart + (span - totalPattern) * 0.5;
+        const invEdge = 1.0 / S;
+        const edgeOrigin = gy * S;
+        for (let di = 0; di < nDash; di++) {
+          const sz = curZ;
+          const ezD = curZ + DASH_LEN;
+          const t0 = (sz - edgeOrigin) * invEdge;
+          const t1 = (ezD - edgeOrigin) * invEdge;
+          const hA = hw0 + (hw1 - hw0) * t0;
+          const hB = hw0 + (hw1 - hw0) * t1;
+          wpGrid = writeFlatQuad(
+            gBuf, wpGrid,
+            xC - hA, sz,
+            xC - hB, ezD,
+            xC + hB, ezD,
+            xC + hA, sz,
+            gCr, gCg, gCb,
+            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha
+          );
+          curZ += DASH_PITCH;
+        }
       }
     }
 
