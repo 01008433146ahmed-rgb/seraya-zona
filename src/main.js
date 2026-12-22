@@ -358,12 +358,16 @@ export class GameLoop {
       onUiClick: (opts) => soundEngine.playUiClick(opts),
       onStartScenario: (cfg) => this.startMatch(cfg),
       onContinueSavedMatch: () => this.continueSavedMatch(),
-      onQuickStartCampaign: (scId = 'bakhmut') => this.startMatch({
+      onQuickStartCampaign: (scId = 'bakhmut', prestartOpts = {}) => this.startMatch({
         scenarioId: scId,
-        operationDifficulty: scId === BAKHMUT_POLYGON_ID ? 'advantage' : (this.ui.briefOperationDifficulty || 'advantage'),
-        combatDifficulty: scId === BAKHMUT_POLYGON_ID ? 'standard' : (this.ui.briefCombatDifficulty || 'standard'),
+        operationDifficulty: prestartOpts.operationDifficulty || (scId === BAKHMUT_POLYGON_ID ? 'advantage' : (this.ui.briefOperationDifficulty || 'advantage')),
+        combatDifficulty: prestartOpts.combatDifficulty || (scId === BAKHMUT_POLYGON_ID ? 'standard' : (this.ui.briefCombatDifficulty || 'standard')),
         secondaryObjectiveId: scId === BAKHMUT_POLYGON_ID ? null : (this.ui.briefSecondaryObjective || null),
-        difficulty: 'medium',
+        difficulty: prestartOpts.difficulty || 'medium',
+        rngSeed: prestartOpts.rngSeed,
+        initialCameraMode: prestartOpts.initialCameraMode || 'overview',
+        initialCutaway: Boolean(prestartOpts.initialCutaway),
+        layoutMode: prestartOpts.layoutMode || 'dynamic',
         weather: 'clear',
         playerFaction: 'blue',
         seamlessFromMenu: false,
@@ -867,6 +871,12 @@ export class GameLoop {
     }
     this._initTurn1Onboarding(launchConfig);
     this._recomputeHighlights();
+    if (launchConfig?.initialCutaway === true) {
+      this.toggleGlobalBuildingCutaway(true);
+    }
+    if (launchConfig?.initialCameraMode === 'squad' && !this.uiState.squadCamActive) {
+      this.toggleSquadCam();
+    }
     this.ui.updateHud(this.state, this.uiState);
     this._autosaveActiveMatch();
     soundEngine.startAmbient(this.state.weather || 'clear');

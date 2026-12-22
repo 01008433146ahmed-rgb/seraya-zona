@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
-  <link rel="stylesheet" href="./styles/main.css?v=241a">
+  <link rel="stylesheet" href="./styles/main.css?v=242a">
 </head>
 <body>
   <div id="app">
@@ -1200,6 +1200,34 @@
       </div>
     </section>
 
+    <!-- ═══ PRE-DEPLOYMENT DIFFICULTY & PARAMETERS MODAL (Stage 2.42) ═══ -->
+    <section id="prestart-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pst-title">
+      <div class="pst-shell">
+        <header class="pst-header">
+          <div class="pst-kicker" id="pst-kicker">ОПЕРАЦИЯ 01 · ПРЕДСТАРТОВЫЙ БРИФИНГ</div>
+          <h2 class="pst-title" id="pst-title">БИТВА ЗА БАХМУТ</h2>
+          <p class="pst-brief" id="pst-brief">Ночной штурм городских кварталов с защитой полевого Штаба</p>
+        </header>
+
+        <div class="pst-body">
+          <div class="pst-section">
+            <div class="pst-sec-label" id="pst-diff-label">УРОВЕНЬ СЛОЖНОСТИ</div>
+            <div class="pst-diff-grid" id="pst-diff-grid" role="radiogroup"></div>
+          </div>
+
+          <div class="pst-section">
+            <div class="pst-sec-label" id="pst-params-label">ПРЕДСТАРТОВЫЕ ПАРАМЕТРЫ</div>
+            <div class="pst-params-grid" id="pst-params-grid"></div>
+          </div>
+        </div>
+
+        <footer class="pst-footer">
+          <button class="pst-btn-back" id="pst-back-btn" type="button">НАЗАД</button>
+          <button class="pst-btn-deploy" id="pst-deploy-btn" type="button">В БОЙ</button>
+        </footer>
+      </div>
+    </section>
+
     <!-- ═══ ACHIEVEMENTS MODAL (VK PLAY / LOCAL) ═══ -->
     <section id="achievements-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="ach-modal-title">
       <div class="terminal-panel ach-box">
@@ -1400,6 +1428,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=241a"></script>
+  <script type="module" src="./src/main.js?v=242a"></script>
 </body>
 </html>
