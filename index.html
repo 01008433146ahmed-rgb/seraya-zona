@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
-  <link rel="stylesheet" href="./styles/main.css?v=238a">
+  <link rel="stylesheet" href="./styles/main.css?v=239a">
 </head>
 <body>
   <div id="app">
@@ -50,9 +50,6 @@
           </button>
           <button class="aaa-menu-item" id="hero-start-tut1-btn" type="button">
             <span id="menu-training-label">ОБУЧЕНИЕ</span>
-          </button>
-          <button class="aaa-menu-item" id="menu-mode-hangar" type="button">
-            <span id="menu-hangar-label">АНГАР ТЕХНИКИ</span>
           </button>
           <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button" aria-hidden="true">
             <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
@@ -1262,91 +1259,6 @@
       </div>
     </section>
 
-    <!-- ═══ SPRINT 7: INTERACTIVE 3D HANGAR & ARMOR X-RAY MODAL (NO RESET) ═══ -->
-    <section id="hangar3d-modal" class="modal-backdrop hidden">
-      <div class="terminal-panel h3d-shell">
-        <div class="panel-header h3d-header">
-          <div>
-            <h2 id="h3d-title">3D-АНГАР И РЕНТГЕН БРОНИ</h2>
-            <div class="h3d-sub" id="h3d-sub"></div>
-          </div>
-          <div class="h3d-head-btns">
-            <button class="btn btn-sm btn-cyan" id="h3d-faction-btn" type="button"></button>
-            <button class="btn btn-sm" id="h3d-flir-btn" type="button"></button>
-            <button class="btn btn-sm active-toggle" id="h3d-xray-btn" type="button"></button>
-            <button class="btn btn-sm btn-primary" id="h3d-close-top" type="button">×</button>
-          </div>
-        </div>
-
-        <div class="h3d-body">
-          <!-- Left 26-Unit Selector Strip -->
-          <aside class="h3d-left">
-            <div class="h3d-unit-list" id="h3d-unit-list"></div>
-          </aside>
-
-          <!-- Center Live 3D WebGL Turntable Stage -->
-          <div class="h3d-stage-col">
-            <div class="h3d-viewport">
-              <canvas id="hangar3d-canvas" width="760" height="440"></canvas>
-              <div id="hangar3d-pins" class="h3d-pins"></div>
-              <div class="h3d-vp-overlay-top">
-                <div class="h3d-unit-title" id="h3d-unit-title"></div>
-                <div class="h3d-vp-tools">
-                  <button class="btn btn-sm" id="h3d-spin-btn" type="button" title="360°">⏸</button>
-                  <button class="btn btn-sm" id="h3d-zoom-in" type="button">+</button>
-                  <button class="btn btn-sm" id="h3d-zoom-out" type="button">−</button>
-                </div>
-              </div>
-              <div class="h3d-orbit-hint" id="h3d-hint-orbit"></div>
-            </div>
-
-            <!-- Live 3D Firing Range Strip -->
-            <div class="h3d-range-box">
-              <div class="h3d-range-head">
-                <strong id="h3d-range-title"></strong>
-                <div class="h3d-range-toggles">
-                  <button class="btn btn-sm" id="h3d-ew-toggle-btn" type="button"></button>
-                  <button class="btn btn-sm" id="h3d-reset-dmg-btn" type="button"></button>
-                </div>
-              </div>
-              <div class="h3d-range-actions">
-                <button class="btn btn-sm btn-amber" id="h3d-fire-tank" type="button"></button>
-                <button class="btn btn-sm btn-amber" id="h3d-fire-atgm" type="button"></button>
-                <button class="btn btn-sm btn-danger" id="h3d-fire-mortar" type="button"></button>
-                <button class="btn btn-sm btn-danger" id="h3d-fire-radio" type="button"></button>
-                <button class="btn btn-sm btn-cyan" id="h3d-fire-fiber" type="button"></button>
-              </div>
-              <div class="h3d-range-banner tone-neutral" id="h3d-range-banner">
-                <div class="h3d-rb-result" id="h3d-rb-result"></div>
-                <div class="h3d-rb-tip" id="h3d-rb-tip"></div>
-              </div>
-            </div>
-          </div>
-
-          <!-- Right Armor X-Ray & Who-Beats-Whom Inspector -->
-          <aside class="h3d-right">
-            <p class="h3d-unit-desc" id="h3d-unit-desc"></p>
-            <div class="h3d-stats" id="h3d-stats"></div>
-            <div class="h3d-matchup" id="h3d-matchup"></div>
-
-            <div class="h3d-xray-box">
-              <div class="h3d-sec-head" id="h3d-xray-title"></div>
-              <div class="h3d-sector-list" id="h3d-sector-list"></div>
-              <div class="h3d-xray-detail">
-                <strong id="h3d-xray-detail-title"></strong>
-                <p id="h3d-xray-detail-body"></p>
-              </div>
-            </div>
-
-            <div class="h3d-footer-act">
-              <button class="btn menu-cta-gold h3d-action-btn" id="h3d-action-btn" type="button"></button>
-              <button class="btn btn-sm" id="h3d-close-btn" type="button"></button>
-            </div>
-          </aside>
-        </div>
-      </div>
-    </section>
-
     <!-- ═══ SPRINT 8: TACTICAL TRAINER (8 MICRO-PUZZLES IN 1 TURN) ═══ -->
     <section id="puzzles-modal" class="modal-backdrop hidden">
       <div class="terminal-panel pz-shell">
@@ -1412,7 +1324,6 @@
         <div class="cr-medals-grid" id="cr-medals-grid"></div>
 
         <div class="modal-actions" style="justify-content: center; margin-top: 12px;">
-          <button class="btn btn-cyan" id="cr-open-hangar-btn" type="button"></button>
           <button class="btn btn-olive" id="cr-open-puzzles-btn" type="button"></button>
           <button class="btn btn-primary" id="cr-close-btn" type="button"></button>
         </div>
@@ -1479,6 +1390,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=238a"></script>
+  <script type="module" src="./src/main.js?v=239a"></script>
 </body>
 </html>
