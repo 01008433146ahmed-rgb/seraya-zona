@@ -16620,6 +16620,16 @@ export class GameLoop {
       squadCamEntriesCount: 0,
       directUrbanSquadSwitchesCount: 0,
       overviewReturnsCount: 0,
+      hqSupportUsed: { hq_satellite: 0, hq_artillery: 0, hq_missile: 0, hq_resupply: 0 },
+      friendlyFireCount: 0,
+      buildingEntriesCount: 0,
+      buildingEntryEvents: [],
+      droneActionsCount: 0,
+      mortarSalvosCount: 0,
+      rpgShotsCount: 0,
+      grenadeThrowsCount: 0,
+      stalledFullTurnsCount: 0,
+      turnSnapshots: [],
       lastStopAtMs: 0
     };
   }
@@ -17056,166 +17066,1163 @@ export class GameLoop {
     return true;
   }
 
+  // ── Stage 2.34 (?v=234a): Combined-Arms Tactical Planner (3 Parallel Corridors, Active Building Assault, HQ & Rear Discipline, Anti-Stall) ──
+
+  _isEnemyKnownForAutoBattle(s, e) {
+    if (!s || !e || !e.alive || e.embarkedInId != null) return false;
+    if (e.spotted) return true;
+    const fogP = s.fog?.player;
+    if (Array.isArray(fogP) && fogP[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true) return true;
+    return false;
+  }
+
+  _isTileSpottedForAutoBattle(s, tx, ty) {
+    if (!s || !isInBounds(s, tx, ty)) return false;
+    if (s.fog?.player?.[ty]?.[tx] === 0) return true;
+    const occ = getUnitAt(s, tx, ty);
+    if (occ && occ.alive && occ.team === 'enemy' && occ.spotted) return true;
+    return false;
+  }
+
+  _ensureAutoBattleCorridorPlan(s) {
+    if (!s) return { infByUid: new Map(), vehByUid: new Map(), roadCols: [] };
+    if (this._autoBattleCorridorCache && this._autoBattleCorridorCache.stateRef === s) {
+      return this._autoBattleCorridorCache;
+    }
+    const w = Math.max(8, s.width || 18);
+    const h = Math.max(8, s.height || 14);
+    const colRoadCounts = new Array(w).fill(0);
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 0; x < w; x++) {
+        if (s.grid?.[y]?.[x]?.type === 'road') colRoadCounts[x]++;
+      }
+    }
+    const roadCols = [];
+    for (let x = 1; x < w - 1; x++) {
+      if (colRoadCounts[x] >= Math.max(4, Math.floor(h * 0.45))) {
+        if (roadCols.length === 0 || x - roadCols[roadCols.length - 1] >= 2) {
+          roadCols.push(x);
+        }
+      }
+    }
+    if (roadCols.length === 0) {
+      roadCols.push(Math.max(1, Math.round(w * 0.16)), Math.round(w * 0.5), Math.min(w - 2, Math.round(w * 0.82)));
+    }
+
+    const infByUid = new Map();
+    const infUnits = (s.units || [])
+      .filter((u) => u && u.team === 'player' && (u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'eng' || u.typeId === 'par' || u.typeId === 'atg'))
+      .sort((a, b) => (a.x - b.x) || (a.uid - b.uid));
+
+    const westMid = Math.max(2, Math.round(w * 0.19));
+    const westInner = Math.max(3, Math.round(w * 0.30));
+    const centerMid = Math.round(w * 0.50);
+    const eastInner = Math.min(w - 3, Math.round(w * 0.68));
+    const eastMid = Math.min(w - 3, Math.round(w * 0.81));
+
+    const laneTemplates = infUnits.length >= 5
+      ? [
+          { corridorId: 0, anchorX: westMid, minX: 0, maxX: Math.floor(w * 0.34) },
+          { corridorId: 0, anchorX: westInner, minX: 1, maxX: Math.floor(w * 0.39) },
+          { corridorId: 1, anchorX: centerMid, minX: Math.floor(w * 0.35), maxX: Math.floor(w * 0.65) },
+          { corridorId: 2, anchorX: eastInner, minX: Math.floor(w * 0.58), maxX: w - 2 },
+          { corridorId: 2, anchorX: eastMid, minX: Math.floor(w * 0.66), maxX: w - 1 }
+        ]
+      : [
+          { corridorId: 0, anchorX: westMid, minX: 0, maxX: Math.floor(w * 0.35) },
+          { corridorId: 1, anchorX: centerMid, minX: Math.floor(w * 0.33), maxX: Math.floor(w * 0.67) },
+          { corridorId: 2, anchorX: eastMid, minX: Math.floor(w * 0.65), maxX: w - 1 }
+        ];
+
+    for (let i = 0; i < infUnits.length; i++) {
+      const tpl = laneTemplates[Math.min(i, laneTemplates.length - 1)] || laneTemplates[i % laneTemplates.length];
+      infByUid.set(infUnits[i].uid, { ...tpl });
+    }
+
+    const vehByUid = new Map();
+    const vehUnits = (s.units || [])
+      .filter((u) => u && u.team === 'player' && (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv'))
+      .sort((a, b) => (a.x - b.x) || (a.uid - b.uid));
+
+    const usedCols = new Set();
+    for (let i = 0; i < vehUnits.length; i++) {
+      const vu = vehUnits[i];
+      let bestCol = roadCols[Math.min(i, roadCols.length - 1)] ?? vu.x;
+      let bestDist = 1e9;
+      for (const rc of roadCols) {
+        const penalty = usedCols.has(rc) ? 6.5 : 0;
+        const d = Math.abs(rc - vu.x) + penalty;
+        if (d < bestDist) {
+          bestDist = d;
+          bestCol = rc;
+        }
+      }
+      usedCols.add(bestCol);
+      const corridorId = bestCol < w * 0.35 ? 0 : (bestCol > w * 0.65 ? 2 : 1);
+      vehByUid.set(vu.uid, { corridorId, avenueX: bestCol });
+    }
+
+    this._autoBattleCorridorCache = {
+      stateRef: s,
+      infByUid,
+      vehByUid,
+      roadCols,
+      pureDefendStreak: new Map(),
+      lastPosByUid: new Map(),
+      recentPosByUid: new Map(),
+      turnStartSnapshot: new Map()
+    };
+    return this._autoBattleCorridorCache;
+  }
+
+  _computeAutoBattleDistField(s, goalTiles, mode = 'infantry') {
+    const w = s.width || 18;
+    const h = s.height || 14;
+    const size = w * h;
+    const dist = new Float32Array(size);
+    dist.fill(1e6);
+    if (!Array.isArray(goalTiles) || goalTiles.length === 0) return dist;
+
+    const q = [];
+    for (const g of goalTiles) {
+      if (!g || !isInBounds(s, g.x, g.y)) continue;
+      const idx = g.y * w + g.x;
+      const initCost = Number.isFinite(g.bias) ? g.bias : 0;
+      if (initCost < dist[idx]) {
+        dist[idx] = initCost;
+        q.push(idx);
+      }
+    }
+    const dirs = [[0, -1], [0, 1], [-1, 0], [1, 0]];
+    while (q.length > 0) {
+      let bestQi = 0;
+      let bestVal = dist[q[0]];
+      for (let i = 1; i < q.length; i++) {
+        const v = dist[q[i]];
+        if (v < bestVal) {
+          bestVal = v;
+          bestQi = i;
+        }
+      }
+      const curIdx = q[bestQi];
+      q[bestQi] = q[q.length - 1];
+      q.pop();
+
+      const cx = curIdx % w;
+      const cy = (curIdx - cx) / w;
+      const curD = dist[curIdx];
+      for (let di = 0; di < 4; di++) {
+        const nx = cx + dirs[di][0];
+        const ny = cy + dirs[di][1];
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const cell = s.grid?.[ny]?.[nx];
+        if (!cell) continue;
+        const tt = cell.type;
+        const terr = TERRAIN[tt];
+        if (!terr) continue;
+
+        let stepW = Infinity;
+        if (mode === 'vehicle') {
+          if (!terr.vehiclePassable || tt === 'building' || tt === 'urban_block' || tt === 'ruins' || tt === 'trench' || tt === 'bunker' || tt === 'barricade' || cell.hasBarricade || tt === 'water') {
+            continue;
+          }
+          stepW = tt === 'road' ? 1.0 : (tt === 'crater' ? 3.2 : 2.5);
+          if (cell.hasWreck) stepW += 1.5;
+        } else {
+          if (!terr.footPassable || tt === 'water') continue;
+          if (tt === 'building') stepW = 1.12;
+          else if (tt === 'trench' || tt === 'ruins' || tt === 'bunker') stepW = 1.32;
+          else if (tt === 'urban_block') stepW = 1.62;
+          else if (tt === 'road') stepW = 1.88;
+          else stepW = 1.50;
+        }
+        if (tt === 'minefield' && cell.mineOwner && cell.mineOwner !== 'player') {
+          stepW += 12.0;
+        }
+        const nIdx = ny * w + nx;
+        const cand = curD + stepW;
+        if (cand + 1e-4 < dist[nIdx]) {
+          dist[nIdx] = cand;
+          q.push(nIdx);
+        }
+      }
+    }
+    return dist;
+  }
+
+  _pickBestAutoBattleHqAction(s) {
+    if (!s || s.over || s.activeTeam !== 'player') return null;
+    const w = s.width || 18;
+    const h = s.height || 14;
+    const urbanEntryGy = this.getUrbanEntryGy(s);
+    const allies = getAliveUnits(s, 'player');
+    const spottedEnemies = getAliveUnits(s, 'enemy').filter((e) => this._isEnemyKnownForAutoBattle(s, e));
+    const spottedMobileEnemies = spottedEnemies.filter((e) => e.typeId !== 'hq_bunker');
+
+    // 1. ПОДВОЗ (hq_resupply) — independent of 1/1 HoMM Castle order slot (cost = 0), refills spent RPG/grenades/shells/mines!
+    if (this._canUseHq('hq_resupply')) {
+      let bestAlly = null;
+      let bestResupplyScore = -1;
+      for (const ally of allies) {
+        if (!ally || !ally.alive || ally.typeId === 'hq_bunker' || ally.embarkedInId != null) continue;
+        if (!unitNeedsAmmoResupply(ally)) continue;
+        let urgency = 0;
+        if ((ally.typeId === 'mor' || ally.typeId === 'tnk' || ally.typeId === 'apc') && ally.maxAmmo > 0) {
+          if ((ally.ammo ?? 0) <= 0) urgency = 110;
+          else if ((ally.ammo ?? 0) <= 1) urgency = 68;
+          else if (s.turn >= 2) urgency = 40;
+        } else if (ally.typeId === 'ass') {
+          const rpgEmpty = ally.maxRpgAmmo > 0 && (ally.rpgAmmo ?? 0) <= 0;
+          const grenEmpty = ally.maxGrenadeAmmo > 0 && (ally.grenadeAmmo ?? 0) <= 0;
+          if (rpgEmpty && grenEmpty) urgency = 105;
+          else if (rpgEmpty || grenEmpty) urgency = 84;
+          else if ((ally.rpgAmmo ?? 2) < (ally.maxRpgAmmo ?? 2) || (ally.grenadeAmmo ?? 2) < (ally.maxGrenadeAmmo ?? 2)) urgency = 45;
+        } else if (ally.typeId === 'inf') {
+          if (ally.maxGrenadeAmmo > 0 && (ally.grenadeAmmo ?? 0) <= 0) urgency = 76;
+          else if ((ally.grenadeAmmo ?? 2) < (ally.maxGrenadeAmmo ?? 2)) urgency = 38;
+        } else if (ally.typeId === 'ew' && ally.maxBattery > 0 && (ally.battery ?? 4) <= 1) {
+          urgency = 72;
+        } else if (ally.maxAmmo > 0 && (ally.ammo ?? 0) <= 0) {
+          urgency = 65;
+        }
+        if (urgency > bestResupplyScore) {
+          bestResupplyScore = urgency;
+          bestAlly = ally;
+        }
+      }
+      if (bestAlly && bestResupplyScore >= 38) {
+        return {
+          kind: 'hq_support',
+          supportId: 'hq_resupply',
+          toX: bestAlly.x,
+          toY: bestAlly.y,
+          targetUid: bestAlly.uid
+        };
+      }
+    }
+
+    const pickBestSatelliteTile = () => {
+      const fogP = s.fog?.player;
+      if (!Array.isArray(fogP)) return null;
+      const satRad = HQ_SUPPORT.hq_satellite?.radius || 4;
+      let bestTile = null;
+      let bestScore = 0;
+      const maxScanY = Math.max(2, urbanEntryGy - 1);
+      for (let ty = 2; ty <= maxScanY; ty++) {
+        for (let tx = 2; tx < w - 2; tx++) {
+          let score = 0;
+          let hiddenCount = 0;
+          for (let dy = -satRad; dy <= satRad; dy++) {
+            for (let dx = -satRad; dx <= satRad; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) > satRad) continue;
+              const nx = tx + dx;
+              const ny = ty + dy;
+              if (!isInBounds(s, nx, ny)) continue;
+              if (fogP[ny]?.[nx] !== 0) {
+                hiddenCount++;
+                const ct = s.grid?.[ny]?.[nx]?.type;
+                if (ct === 'building' || ct === 'trench' || ct === 'bunker') score += 3.4;
+                else if (ct === 'urban_block' || ct === 'ruins') score += 2.1;
+                else score += 1.0;
+              }
+            }
+          }
+          if (hiddenCount >= 6) {
+            // Slight preference for central/frontline urban belt on Turn 1
+            score -= Math.abs(tx - w * 0.5) * 0.35;
+            if (score > bestScore) {
+              bestScore = score;
+              bestTile = { x: tx, y: ty, hiddenCount };
+            }
+          }
+        }
+      }
+      return bestTile;
+    };
+
+    // 2. Turn 1 Pre-Movement Recon: always open with РАССВЕТ onto dark central/northern city quarters BEFORE infantry advances!
+    if (s.turn === 1 && this._canUseHq('hq_satellite')) {
+      const satTarget = pickBestSatelliteTile() || {
+        x: Math.floor(w * 0.5),
+        y: Math.max(3, Math.min(urbanEntryGy - 2, Math.floor(h * 0.34)))
+      };
+      return {
+        kind: 'hq_support',
+        supportId: 'hq_satellite',
+        toX: satTarget.x,
+        toY: satTarget.y
+      };
+    }
+
+    // 3. Fire Support Strikes (АРТА on clusters >= 2 or fortified building garrisons, РАКЕТА on armor / high-value threats)
+    //    STRICT ZERO FRIENDLY FIRE GUARD on all blast zones!
+    let bestStrike = null;
+    let bestStrikeScore = 70;
+
+    if (this._canUseHq('hq_artillery') && spottedMobileEnemies.length > 0) {
+      for (let ty = 0; ty < h; ty++) {
+        for (let tx = 0; tx < w; tx++) {
+          if (!this._isTileSpottedForAutoBattle(s, tx, ty)) continue;
+          // Full 3x3 Chebyshev friendly-fire exclusion (strictly wider than radius=1 splash!)
+          const allyInDanger = allies.some((a) => a && a.alive && Math.abs(a.x - tx) <= 1 && Math.abs(a.y - ty) <= 1);
+          if (allyInDanger) continue;
+
+          const hitEnemies = spottedEnemies.filter(
+            (e) => e.typeId !== 'hq_bunker' && (Math.abs(e.x - tx) + Math.abs(e.y - ty)) <= 1
+          );
+          if (hitEnemies.length === 0) continue;
+
+          const centerEnemy = hitEnemies.find((e) => e.x === tx && e.y === ty) || null;
+          const centerType = s.grid?.[ty]?.[tx]?.type;
+          const centerFortified = Boolean(
+            centerEnemy &&
+            (centerType === 'building' || centerType === 'urban_block' || centerType === 'bunker' || centerType === 'trench' || centerType === 'ruins')
+          );
+          if (hitEnemies.length < 2 && !centerFortified) continue;
+
+          let score = hitEnemies.length >= 2 ? (95 + hitEnemies.length * 36) : 78;
+          if (centerFortified) score += 26;
+          for (const he of hitEnemies) {
+            if (he.typeId === 'atg' || he.typeId === 'mor' || he.typeId === 'ew' || he.typeId === 'ass') score += 16;
+          }
+          if (score > bestStrikeScore) {
+            bestStrikeScore = score;
+            bestStrike = {
+              kind: 'hq_support',
+              supportId: 'hq_artillery',
+              toX: tx,
+              toY: ty,
+              targetUid: centerEnemy?.uid ?? hitEnemies[0].uid
+            };
+          }
+        }
+      }
+    }
+
+    if (this._canUseHq('hq_missile') && spottedMobileEnemies.length > 0) {
+      for (const e of spottedMobileEnemies) {
+        if (!this._isTileSpottedForAutoBattle(s, e.x, e.y)) continue;
+        const allySameTile = allies.some((a) => a && a.alive && a.x === e.x && a.y === e.y);
+        if (allySameTile) continue;
+
+        const eDef = getUnitType(e.typeId);
+        const eTile = getTile(s, e.x, e.y);
+        const isArmor = Boolean(eDef && (eDef.chassis === 'tracked' || eDef.chassis === 'wheeled' || e.typeId === 'tnk' || e.typeId === 'apc'));
+        const isHeavySupport = e.typeId === 'atg' || e.typeId === 'mrl' || e.typeId === 'ew' || e.typeId === 'mor';
+        const isFortHighHp = Boolean(
+          (e.hp || 0) >= 45 &&
+          eTile &&
+          (eTile.type === 'building' || eTile.type === 'bunker' || eTile.type === 'trench' || eTile.type === 'urban_block')
+        );
+        if (!isArmor && !isHeavySupport && !isFortHighHp) continue;
+
+        let mScore = isArmor ? (132 + (e.hp || 60) * 0.35) : isHeavySupport ? (112 + (e.hp || 45) * 0.30) : (94 + (e.hp || 50) * 0.25);
+        const minAllyTankDist = allies
+          .filter((a) => a.typeId === 'tnk' || a.typeId === 'ass')
+          .reduce((acc, a) => Math.min(acc, Math.abs(a.x - e.x) + Math.abs(a.y - e.y)), 99);
+        if (minAllyTankDist > 4) mScore += 22;
+
+        if (mScore > bestStrikeScore) {
+          bestStrikeScore = mScore;
+          bestStrike = {
+            kind: 'hq_support',
+            supportId: 'hq_missile',
+            toX: e.x,
+            toY: e.y,
+            targetUid: e.uid
+          };
+        }
+      }
+    }
+
+    if (bestStrike) return bestStrike;
+
+    // 4. Follow-up РАССВЕТ before advancing into unrevealed northern sectors when strikes aren't firing this turn
+    if (this._canUseHq('hq_satellite') && spottedMobileEnemies.length < 4) {
+      const satFollow = pickBestSatelliteTile();
+      if (satFollow && satFollow.hiddenCount >= 8) {
+        return {
+          kind: 'hq_support',
+          supportId: 'hq_satellite',
+          toX: satFollow.x,
+          toY: satFollow.y
+        };
+      }
+    }
+
+    return null;
+  }
+
   _pickBestAutoBattleUnitAction(s, u, didMove) {
     if (!s || !u || !u.alive || (u.ap || 0) <= 0) return null;
     const uDef = getUnitType(u.typeId);
     if (!uDef || uDef.staticObj) return null;
 
-    // 1. Evaluate visible enemy attack targets (including infantry RPG/grenade selection & mortar indirect strike priority)
-    const unitHasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
-    const enemies = unitHasAmmo
-      ? getAliveUnits(s, 'enemy').filter(
-          (e) => e && e.alive && (e.spotted || (s.fog?.player?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true))
-        )
-      : [];
-    let bestAttack = null;
-    let bestAttackScore = -1e9;
-    const prevWeaponMode = this.uiState.assaultWeaponMode;
-    const weaponCandidates = (u.typeId === 'ass' || u.typeId === 'inf')
-      ? ['rpg', 'grenade', 'mg']
-      : [null];
+    const w = s.width || 18;
+    const h = s.height || 14;
+    const urbanEntryGy = this.getUrbanEntryGy(s);
+    const plan = this._ensureAutoBattleCorridorPlan(s);
+    const allies = getAliveUnits(s, 'player');
+    const combatAllies = allies.filter(
+      (a) => a && a.alive && (a.typeId === 'ass' || a.typeId === 'inf' || a.typeId === 'tnk' || a.typeId === 'apc' || a.typeId === 'ifv')
+    );
+    const infAllies = allies.filter((a) => a && a.alive && (a.typeId === 'ass' || a.typeId === 'inf'));
+    const vehAllies = allies.filter((a) => a && a.alive && (a.typeId === 'tnk' || a.typeId === 'apc' || a.typeId === 'ifv' || a.typeId === 'ew'));
+    const minCombatAllyY = combatAllies.length > 0
+      ? combatAllies.reduce((acc, a) => Math.min(acc, a.y), h - 1)
+      : urbanEntryGy;
+    const threatMap = MapEngine.computeThreatMap?.(s, 'player') || null;
+    const getThreatAt = (tx, ty) => Number(threatMap?.[ty]?.[tx] || 0);
 
-    for (const e of enemies) {
-      const eDef = getUnitType(e.typeId);
-      const eTile = getTile(s, e.x, e.y);
-      const eIsArmor = Boolean(eDef && (eDef.chassis === 'tracked' || eDef.chassis === 'wheeled' || e.typeId === 'tnk' || e.typeId === 'apc'));
-      const eInCover = Boolean(eTile && (eTile.type === 'building' || eTile.type === 'ruins' || eTile.type === 'trench' || eTile.type === 'bunker'));
-      for (const wMode of weaponCandidates) {
-        if (wMode === 'rpg' && ((u.rpgAmmo ?? 0) <= 0 || (!eIsArmor && !eInCover))) continue;
-        if (wMode === 'grenade' && ((u.grenadeAmmo ?? 0) <= 0 || !eInCover)) continue;
-        const preview = CombatSystem.previewAttack(s, u, e.x, e.y);
-        if (!preview || !preview.canAttack) continue;
-        let score = (preview.expectedDamage || preview.damage || 15) * 2.0;
-        if ((preview.expectedDamage || preview.damage || 0) >= e.hp) score += 60;
-        if (eIsArmor && (u.typeId === 'fpv_fiber' || u.typeId === 'tnk' || wMode === 'rpg')) score += 35;
-        if (eInCover && (u.typeId === 'mor' || wMode === 'grenade')) score += 25;
-        if (wMode === 'rpg' && eIsArmor) score += 20;
-        if (wMode === 'grenade' && eInCover) score += 18;
-        if (score > bestAttackScore) {
-          bestAttackScore = score;
-          bestAttack = {
-            kind: 'attack',
-            unitId: u.uid,
-            fromX: u.x,
-            fromY: u.y,
-            toX: e.x,
-            toY: e.y,
-            targetUid: e.uid,
-            weaponMode: wMode
-          };
-        }
-      }
-    }
-    this.uiState.assaultWeaponMode = prevWeaponMode;
-    if (bestAttack && bestAttackScore > 0) {
-      return bestAttack;
-    }
+    const isMortar = u.typeId === 'mor' || u.typeId === 'mortar';
+    const isDroneOperator = u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'bmb' || u.typeId === 'rec' || u.typeId === 'uav';
+    const isEw = u.typeId === 'ew';
+    const isArmor = u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv';
+    const isInfantry = u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'eng' || u.typeId === 'par' || u.typeId === 'atg';
 
-    // 2. Evaluate tactical movement toward objectives (A/B/C) & class-appropriate cover
-    if (!didMove && (u.ap || 0) >= 1) {
-      const reachable = MapEngine.getReachableTiles(s, u) || [];
-      const objs = (s.objectives || []).filter((o) => o && o.owner !== 'player');
-      const goalPts = objs.length > 0
-        ? objs.map((o) => ({ x: o.x, y: o.y }))
-        : [{ x: Math.floor((s.width || 21) * 0.5), y: Math.floor((s.height || 20) * 0.38) }];
-      const distToNearestGoal = (gx, gy) => {
-        let best = 1e9;
-        for (const g of goalPts) {
-          const d = Math.hypot(gx - g.x, gy - g.y);
-          if (d < best) best = d;
-        }
-        return best;
-      };
-      const curGoalDist = distToNearestGoal(u.x, u.y);
-      const isMortar = u.typeId === 'mor' || u.typeId === 'mortar';
-      const isRearSupport = u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'ew';
-      const isArmor = u.typeId === 'tnk' || u.typeId === 'apc';
-      const isInfantry = u.typeId === 'ass' || u.typeId === 'inf';
-      const hqUnits = (s.units || []).filter((hu) => hu && hu.alive && hu.typeId === 'hq_bunker');
-      const morMinRange = uDef.minRange || 2;
-      const morMaxRange = uDef.range || 7;
+    const spottedEnemies = getAliveUnits(s, 'enemy').filter((e) => this._isEnemyKnownForAutoBattle(s, e));
+    const hasMobileEnemies = spottedEnemies.some((e) => e.typeId !== 'hq_bunker');
+    const attackApCost = uDef.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
+    const curTile = getTile(s, u.x, u.y);
+    const curInCover = Boolean(curTile && (curTile.type === 'building' || curTile.type === 'urban_block' || curTile.type === 'ruins' || curTile.type === 'trench' || curTile.type === 'bunker'));
 
-      // Stage 2.23t Node 2.3: If mortar is already deployed in forward covered belt (`y <= 10`) and no move brings a spotted target into range, enter ОБОРОНА
-      const morAlreadyForward = isMortar && u.y <= 10;
-
-      let bestTile = null;
-      let bestMoveScore = -1e9;
-      for (const tile of reachable) {
-        if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
-        const occ = getUnitAt(s, tile.x, tile.y);
-        if (occ && occ.alive) continue;
-        const tData = getTile(s, tile.x, tile.y);
-        const stepDist = Math.hypot(tile.x - u.x, tile.y - u.y);
-        const nextGoalDist = distToNearestGoal(tile.x, tile.y);
-        if (isMortar) {
-          // Never step right behind or flush against HQ bunker wall (`|dx| <= 1 && |dy| <= 1`), and never shuffle backwards/sideways when advancing
-          const nearHqWall = hqUnits.some((hu) => Math.abs(tile.x - hu.x) <= 1 && Math.abs(tile.y - hu.y) <= 1);
-          if (nearHqWall) continue;
-          if (tile.y >= u.y && enemies.length === 0) continue;
-          let mScore = (u.y - tile.y) * 16.0 + (curGoalDist - nextGoalDist) * 7.0;
-          // Prefer covered firing belt `y in [9 .. 11]` (not diving into point-blank `y < 8`)
-          if (tile.y < 8) mScore -= (8 - tile.y) * 28.0;
-          if (tData?.type === 'ruins' || tData?.type === 'trench' || tData?.type === 'bunker' || tData?.type === 'barricade' || tData?.hasBarricade) {
-            mScore += 11.0;
-          } else {
-            const northCover = getTile(s, tile.x, tile.y - 1);
-            if (northCover && (northCover.type === 'building' || northCover.type === 'urban_block' || northCover.type === 'ruins')) {
-              mScore += 7.5;
+    // 0. Unarmed Recon Drone (rec / uav): cast recon scan over dark urban quarters while staying strictly in rear!
+    if (
+      isUnarmedReconScout(u) &&
+      !u.acted &&
+      (u.ap || 0) >= (GAME_CONSTANTS.RECON_AP_COST || 2) &&
+      (u.battery == null || u.battery > 0) &&
+      (u.ammo == null || u.ammo > 0)
+    ) {
+      const castR = getReconCastRange(s, u) || 7;
+      const fogP = s.fog?.player;
+      let bestRx = null;
+      let bestRy = null;
+      let bestRScore = 0;
+      for (let ty = 1; ty <= urbanEntryGy; ty++) {
+        for (let tx = 1; tx < w - 1; tx++) {
+          if (Math.abs(tx - u.x) + Math.abs(ty - u.y) > castR) continue;
+          let hidden = 0;
+          for (let dy = -3; dy <= 3; dy++) {
+            for (let dx = -3; dx <= 3; dx++) {
+              if (Math.abs(dx) + Math.abs(dy) > 3) continue;
+              const nx = tx + dx;
+              const ny = ty + dy;
+              if (isInBounds(s, nx, ny) && fogP?.[ny]?.[nx] !== 0) hidden++;
             }
           }
-          // Strong bonus if advancing onto `(tile.x, tile.y)` brings a scouted enemy into 82-mm indirect range `[minRange .. maxRange]`!
-          let bringsTargetInRange = false;
-          if (unitHasAmmo && enemies.length > 0) {
-            for (const e of enemies) {
-              const dE = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
-              if (dE >= morMinRange && dE <= morMaxRange) {
-                bringsTargetInRange = true;
-                mScore += 36.0;
-                break;
-              }
-            }
+          if (hidden > bestRScore) {
+            bestRScore = hidden;
+            bestRx = tx;
+            bestRy = ty;
           }
-          if (morAlreadyForward && !bringsTargetInRange) continue;
-          if (mScore > bestMoveScore) {
-            bestMoveScore = mScore;
-            bestTile = tile;
-          }
-          continue;
-        }
-        let score = (curGoalDist - nextGoalDist) * 14.0;
-        if (isRearSupport) {
-          // Support stays safe in southern/mid belt (y >= 12), taking short 1-2 tile tactical shifts
-          if (tile.y < 12) score -= 40;
-          if (stepDist > 2.5) score -= 8 * (stepDist - 2.5);
-          score += (u.y - tile.y) * 2.5;
-        } else if (isInfantry) {
-          if (tData?.type === 'building' || tData?.type === 'ruins') score += 9.5;
-          else if (tData?.type === 'trench' || tData?.type === 'bunker') score += 7.0;
-        } else if (isArmor) {
-          if (tData?.type === 'road') score += 6.0;
-          if (tData?.type === 'crater' || tData?.type === 'ruins') score -= 4.0;
-        }
-        // Small preference for moving at least 1 tile forward instead of staying static
-        score += Math.min(3.5, stepDist * 1.2);
-        if (score > bestMoveScore) {
-          bestMoveScore = score;
-          bestTile = tile;
         }
       }
-      if (bestTile && bestMoveScore > -2.0) {
+      if (bestRx != null && bestRScore >= 2) {
         return {
-          kind: 'move',
+          kind: 'recon_scan',
           unitId: u.uid,
           fromX: u.x,
           fromY: u.y,
-          toX: bestTile.x,
-          toY: bestTile.y
+          toX: bestRx,
+          toY: bestRy
         };
       }
     }
 
-    // 3. Fallback: put unit into ОБОРОНА (Defend) so every unit finishes cleanly with a tactical action
+    // 0b. Assault Cover-First RPG Maneuver: if assault squad stands on exposed open road/grass with >= 4 AP and RPG ammo,
+    //     and an adjacent unoccupied building/cover tile keeps a spotted enemy vehicle within RPG range (<= 3) & LOS,
+    //     step INTO the building/cover FIRST so the RPG fires from cover on the next sub-action!
+    if (
+      !didMove &&
+      !u.acted &&
+      u.typeId === 'ass' &&
+      !curInCover &&
+      (u.rpgAmmo ?? 0) > 0 &&
+      (u.ap || 0) >= attackApCost + 1
+    ) {
+      const armorTargets = spottedEnemies.filter((e) => {
+        const ed = getUnitType(e.typeId);
+        return ed && (ed.chassis === 'tracked' || ed.chassis === 'wheeled' || e.typeId === 'tnk' || e.typeId === 'apc');
+      });
+      if (armorTargets.length > 0) {
+        const reachPre = MapEngine.getReachableTiles(s, u) || [];
+        let bestCoverStep = null;
+        let bestCoverStepScore = -1e9;
+        for (const rt of reachPre) {
+          if (!rt || (rt.cost || 99) > (u.ap - attackApCost) + 1e-4) continue;
+          if (getUnitAt(s, rt.x, rt.y)) continue;
+          const rtData = getTile(s, rt.x, rt.y);
+          const rtIsBldg = rtData?.type === 'building';
+          const rtIsCov = rtIsBldg || rtData?.type === 'ruins' || rtData?.type === 'trench' || rtData?.type === 'bunker' || rtData?.type === 'urban_block';
+          if (!rtIsCov) continue;
+          for (const ae of armorTargets) {
+            const dMan = Math.abs(ae.x - rt.x) + Math.abs(ae.y - rt.y);
+            if (dMan >= 1 && dMan <= (GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3) && MapEngine.hasLos(s, rt.x, rt.y, ae.x, ae.y)) {
+              const sc = (rtIsBldg ? 80 : 45) - dMan * 4;
+              if (sc > bestCoverStepScore) {
+                bestCoverStepScore = sc;
+                bestCoverStep = rt;
+              }
+            }
+          }
+        }
+        if (bestCoverStep) {
+          return {
+            kind: 'move',
+            unitId: u.uid,
+            fromX: u.x,
+            fromY: u.y,
+            toX: bestCoverStep.x,
+            toY: bestCoverStep.y,
+            path: bestCoverStep.path || null
+          };
+        }
+      }
+    }
+
+    // 1. Pre-validated Weapon & Drone Strike Evaluation (with honest { weaponMode } passed to previewAttack!)
+    const canTryAttack = Boolean(
+      !u.acted &&
+      (u.deployCooldownLeft || 0) <= 0 &&
+      (u.ap || 0) >= attackApCost &&
+      (uDef.damage || 0) > 0 &&
+      (uDef.range || 0) > 0 &&
+      (u.battery == null || u.battery > 0)
+    );
+
+    let bestAttack = null;
+    let bestAttackScore = -1e9;
+    if (canTryAttack && spottedEnemies.length > 0) {
+      const weaponCandidates = u.typeId === 'ass'
+        ? ['rpg', 'grenade', 'mg']
+        : u.typeId === 'inf'
+          ? ['grenade', 'mg']
+          : [null];
+
+      for (const e of spottedEnemies) {
+        if (e.typeId === 'hq_bunker' && hasMobileEnemies && (isDroneOperator || isMortar)) {
+          // Conserve precision FPV drones & mortar rounds for mobile combat units / garrisons while mobile threats remain
+          continue;
+        }
+        // Strict zero friendly-fire splash guard for AOE weapons (e.g. mortar aoe=1)
+        if ((uDef.aoe || 0) > 0) {
+          const splashHitsAlly = allies.some(
+            (a) => a && a.alive && (Math.abs(a.x - e.x) + Math.abs(a.y - e.y)) <= uDef.aoe
+          );
+          if (splashHitsAlly) continue;
+        }
+
+        const eDef = getUnitType(e.typeId);
+        const eTile = getTile(s, e.x, e.y);
+        const eIsArmor = Boolean(eDef && (eDef.chassis === 'tracked' || eDef.chassis === 'wheeled' || e.typeId === 'tnk' || e.typeId === 'apc' || e.typeId === 'ifv'));
+        const eInBuilding = Boolean(eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'bunker'));
+        const eInCover = Boolean(eInBuilding || (eTile && (eTile.type === 'ruins' || eTile.type === 'trench')));
+
+        for (const wMode of weaponCandidates) {
+          if (wMode === 'rpg') {
+            if ((u.rpgAmmo ?? 0) <= 0) continue;
+            if (!eIsArmor && !eInBuilding) continue;
+          } else if (wMode === 'grenade') {
+            if ((u.grenadeAmmo ?? 0) <= 0) continue;
+            if (!eInCover && eIsArmor) continue;
+          } else if (u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0) {
+            continue;
+          }
+
+          const wOpts = wMode ? { weaponMode: wMode } : null;
+          const preview = CombatSystem.previewAttack(s, u, e.x, e.y, wOpts);
+          if (!preview || !preview.valid || preview.jammed) continue;
+
+          const expDmg = Number(preview.expectedDamage || preview.damage || 10);
+          // Avoid plinking 1 HP rifle shots at heavy tank front from open road when maneuver into building cover is available
+          if ((wMode === 'mg' || (!wMode && isInfantry)) && eIsArmor && expDmg <= 3 && !didMove && !curInCover) {
+            continue;
+          }
+
+          let score = expDmg * 2.1;
+          if (expDmg >= (e.hp || 50)) score += 70;
+          if (e.typeId === 'hq_bunker' && hasMobileEnemies) score -= 45;
+
+          if (wMode === 'rpg') {
+            if (eIsArmor) score += 75 + (curInCover ? 18 : 0);
+            else if (eInBuilding) score += 26;
+          } else if (wMode === 'grenade') {
+            if (eInBuilding) score += 68;
+            else if (eInCover) score += 48;
+          } else if (isArmor) {
+            // Armor fire priority: enemy armor -> fortified building/ambush garrisons ahead of infantry -> open infantry
+            if (eIsArmor) score += 82;
+            else if (eInBuilding || e.typeId === 'atg') score += 56;
+            else if (eInCover) score += 38;
+            else score += 24;
+          } else if (isMortar) {
+            if (e.typeId === 'atg') score += 84;
+            else if (eInBuilding || e.typeId === 'mor') score += 62;
+            else if (eInCover) score += 46;
+            // Extra bonus for multi-enemy AOE splash
+            const splashEnemies = spottedEnemies.filter(
+              (oe) => oe.uid !== e.uid && (Math.abs(oe.x - e.x) + Math.abs(oe.y - e.y)) <= (uDef.aoe || 1)
+            ).length;
+            score += splashEnemies * 30;
+          } else if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'bmb') {
+            if (eIsArmor || e.typeId === 'ew' || e.typeId === 'atg' || e.typeId === 'mrl') score += 92;
+            else if (e.typeId === 'mor' || eInBuilding) score += 54;
+            else score += 18;
+          }
+
+          if (score > bestAttackScore) {
+            bestAttackScore = score;
+            bestAttack = {
+              kind: 'attack',
+              unitId: u.uid,
+              fromX: u.x,
+              fromY: u.y,
+              toX: e.x,
+              toY: e.y,
+              targetUid: e.uid,
+              weaponMode: wMode
+            };
+          }
+        }
+      }
+    }
+    if (bestAttack && bestAttackScore > 8) {
+      return bestAttack;
+    }
+
+    // 2. Class-Specific Tactical Maneuver (3 Parallel Corridors, Building Entry, Armor Echelon, Rear Discipline, Anti-Stall)
+    if (!didMove && (u.ap || 0) >= 1) {
+      const reachable = MapEngine.getReachableTiles(s, u) || [];
+      if (reachable.length > 0) {
+        const hqUnits = allies.filter((hu) => hu && hu.alive && hu.typeId === 'hq_bunker');
+        const prevPos = plan.lastPosByUid.get(u.uid) || null;
+        const pureDefStreak = plan.pureDefendStreak.get(u.uid) || 0;
+        const hpFrac = (u.hp || uDef.hp || 50) / Math.max(1, u.maxHp || uDef.hp || 50);
+
+        // 2A. БПЛА-1/2 (fpv, fpv_fiber, rec, uav, bmb): STRICT REAR OPERATOR DISCIPLINE (NEVER cross urbanEntryGy!)
+        if (isDroneOperator) {
+          const curThreat = getThreatAt(u.x, u.y);
+          const hasDroneAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0) && (u.battery == null || u.battery > 0);
+          if (curThreat <= 0 && (!hasDroneAmmo || u.acted)) {
+            // Safe & already launched/expended: hold rear cover without shuffling!
+          } else {
+            const effRange = CombatSystem.getEffectiveAttackRange?.(s, u)?.maxRange || uDef.range || 4;
+            const rearFloorY = Math.max(urbanEntryGy + 1, minCombatAllyY + 2);
+            let bestDroneTile = null;
+            let bestDroneScore = curThreat > 0 ? -20 : 6.0;
+            for (const tile of reachable) {
+              if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+              if (tile.y < rearFloorY) continue; // HARD GUARD: NEVER enter city or step ahead of frontline!
+              const stepMan = Math.abs(tile.x - u.x) + Math.abs(tile.y - u.y);
+              if (stepMan > 2) continue; // Short 1-2 tile lateral/cover shifts only
+              if (getUnitAt(s, tile.x, tile.y)) continue;
+              const tData = getTile(s, tile.x, tile.y);
+              if (tData?.type === 'minefield' && tData.mineOwner && tData.mineOwner !== 'player') continue;
+              if (hqUnits.some((hu) => Math.abs(tile.x - hu.x) <= 1 && Math.abs(tile.y - hu.y) <= 0)) continue;
+
+              let dScore = (curThreat - getThreatAt(tile.x, tile.y)) * 35.0;
+              const northCell = getTile(s, tile.x, tile.y - 1);
+              if (northCell && (northCell.type === 'building' || northCell.type === 'urban_block' || northCell.type === 'ruins')) {
+                dScore += 9.0;
+              }
+              if (hasDroneAmmo && !u.acted && spottedEnemies.length > 0 && effRange > 0) {
+                const remAp = (u.ap || 0) - (tile.cost || 1);
+                let minTargetDist = 999;
+                let putsTargetInRange = false;
+                for (const e of spottedEnemies) {
+                  if (e.typeId === 'hq_bunker' && hasMobileEnemies) continue;
+                  const distE = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
+                  if (distE < minTargetDist) minTargetDist = distE;
+                  if (distE <= effRange) {
+                    const simU = { ...u, x: tile.x, y: tile.y, ap: Math.max(remAp, attackApCost) };
+                    const pv = CombatSystem.previewAttack(s, simU, e.x, e.y);
+                    if (pv?.valid && !pv.jammed) {
+                      putsTargetInRange = true;
+                    }
+                  }
+                }
+                if (putsTargetInRange) {
+                  dScore += remAp >= attackApCost ? 68.0 : 34.0;
+                } else if (minTargetDist < 999) {
+                  const curMinDist = spottedEnemies.reduce((acc, e) => Math.min(acc, Math.abs(e.x - u.x) + Math.abs(e.y - u.y)), 999);
+                  dScore += (curMinDist - minTargetDist) * 7.5;
+                }
+              }
+              if (dScore > bestDroneScore) {
+                bestDroneScore = dScore;
+                bestDroneTile = tile;
+              }
+            }
+            if (bestDroneTile) {
+              return {
+                kind: 'move',
+                unitId: u.uid,
+                fromX: u.x,
+                fromY: u.y,
+                toX: bestDroneTile.x,
+                toY: bestDroneTile.y,
+                path: bestDroneTile.path || null
+              };
+            }
+          }
+        }
+
+        // 2B. МН-1/2 (mor): INDIRECT REAR FIRE DISCIPLINE (only shift within safe rear/pre-quarter belt if all targets out of range!)
+        else if (isMortar) {
+          const curThreat = getThreatAt(u.x, u.y);
+          const unitHasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+          const morMinR = uDef.minRange || 2;
+          const morMaxR = CombatSystem.getEffectiveAttackRange?.(s, u)?.maxRange || uDef.range || 7;
+          const allEnemies = getAliveUnits(s, 'enemy');
+          const hasTargetFromHere = unitHasAmmo && spottedEnemies.some((e) => {
+            const d = Math.abs(e.x - u.x) + Math.abs(e.y - u.y);
+            return d >= morMinR && d <= morMaxR;
+          });
+
+          if ((!hasTargetFromHere && !u.acted && unitHasAmmo) || curThreat > 0) {
+            // Stay strictly at y >= urbanEntryGy + 1 while any enemy can be reached from there; never rush ahead of vanguard!
+            const anyEnemyReachableFromRear = allEnemies.some((e) => ((urbanEntryGy + 1) - e.y) <= morMaxR);
+            const morFloorY = anyEnemyReachableFromRear
+              ? (urbanEntryGy + 1)
+              : Math.max(urbanEntryGy - 1, minCombatAllyY + 3);
+
+            let bestMorTile = null;
+            let bestMorScore = curThreat > 0 ? -20 : 8.0;
+            for (const tile of reachable) {
+              if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+              if (tile.y < morFloorY) continue;
+              if (getUnitAt(s, tile.x, tile.y)) continue;
+              if (hqUnits.some((hu) => Math.abs(tile.x - hu.x) <= 1 && Math.abs(tile.y - hu.y) <= 1)) continue;
+              const tData = getTile(s, tile.x, tile.y);
+              if (tData?.type === 'minefield' && tData.mineOwner && tData.mineOwner !== 'player') continue;
+
+              let mScore = (curThreat - getThreatAt(tile.x, tile.y)) * 32.0;
+              const northCell = getTile(s, tile.x, tile.y - 1);
+              if (northCell && (northCell.type === 'building' || northCell.type === 'urban_block' || northCell.type === 'ruins')) {
+                mScore += 10.0;
+              }
+              if (tData?.type === 'trench' || tData?.type === 'ruins' || tData?.type === 'bunker') {
+                mScore += 11.0;
+              }
+
+              const remAp = (u.ap || 0) - (tile.cost || 1);
+              const refTargets = spottedEnemies.length > 0 ? spottedEnemies : allEnemies;
+              let inRangeCount = 0;
+              let minDist = 999;
+              for (const e of refTargets) {
+                const d = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
+                if (d < minDist) minDist = d;
+                if (d >= morMinR && d <= morMaxR) inRangeCount++;
+              }
+              if (inRangeCount > 0) {
+                mScore += (remAp >= attackApCost ? 66.0 : 38.0) + inRangeCount * 8.0;
+              } else if (minDist < 999) {
+                const curMin = refTargets.reduce((acc, e) => Math.min(acc, Math.abs(e.x - u.x) + Math.abs(e.y - u.y)), 999);
+                mScore += (curMin - minDist) * 11.0;
+              }
+              if (mScore > bestMorScore) {
+                bestMorScore = mScore;
+                bestMorTile = tile;
+              }
+            }
+            if (bestMorTile) {
+              return {
+                kind: 'move',
+                unitId: u.uid,
+                fromX: u.x,
+                fromY: u.y,
+                toX: bestMorTile.x,
+                toY: bestMorTile.y,
+                path: bestMorTile.path || null
+              };
+            }
+          }
+        }
+
+        // 2C. РЭБ (ew): SECOND-ECHELON DOME UMBRELLA (maximize covered combat allies >= 2..5 behind building cover, out of direct fire!)
+        else if (isEw) {
+          const ewRad = uDef.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4;
+          const countCoveredAt = (tx, ty) => combatAllies.filter(
+            (a) => (Math.abs(a.x - tx) + Math.abs(a.y - ty)) <= ewRad
+          ).length;
+          const curCov = countCoveredAt(u.x, u.y);
+          const curThreat = getThreatAt(u.x, u.y);
+          const avgCombatX = combatAllies.length > 0
+            ? combatAllies.reduce((acc, a) => acc + a.x, 0) / combatAllies.length
+            : w * 0.5;
+          const avgCombatY = combatAllies.length > 0
+            ? combatAllies.reduce((acc, a) => acc + a.y, 0) / combatAllies.length
+            : urbanEntryGy;
+
+          let bestEwTile = null;
+          let bestEwScore = curCov >= 3 && curThreat <= 0 ? 12.0 : 2.0;
+          for (const tile of reachable) {
+            if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+            if (getUnitAt(s, tile.x, tile.y)) continue;
+            const tData = getTile(s, tile.x, tile.y);
+            if (!tData || !TERRAIN[tData.type]?.vehiclePassable || tData.type === 'building' || tData.type === 'urban_block' || tData.type === 'ruins' || tData.type === 'trench' || tData.type === 'bunker' || tData.hasBarricade) {
+              continue;
+            }
+            if (tData.type === 'minefield' && tData.mineOwner && tData.mineOwner !== 'player') continue;
+            // Never drive out ahead of our combat vanguard!
+            if (tile.y < minCombatAllyY + 1) continue;
+
+            const cov = countCoveredAt(tile.x, tile.y);
+            const thr = getThreatAt(tile.x, tile.y);
+            const minEnemyDist = spottedEnemies.reduce((acc, e) => Math.min(acc, Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y)), 99);
+            if (minEnemyDist <= 3) continue;
+
+            let eScore = (cov - curCov) * 32.0 + cov * 12.0 + (curThreat - thr) * 36.0;
+            if (tile.y >= minCombatAllyY + 2 && tile.y <= minCombatAllyY + 4) eScore += 18.0;
+            else if (tile.y <= minCombatAllyY + 1) eScore -= 35.0;
+
+            const northCell = getTile(s, tile.x, tile.y - 1);
+            if (northCell && (northCell.type === 'building' || northCell.type === 'urban_block' || northCell.type === 'ruins')) {
+              eScore += 15.0;
+            }
+            const curCenterDist = Math.hypot(u.x - avgCombatX, u.y - (avgCombatY + 2.2));
+            const nextCenterDist = Math.hypot(tile.x - avgCombatX, tile.y - (avgCombatY + 2.2));
+            eScore += (curCenterDist - nextCenterDist) * 7.5;
+
+            if (eScore > bestEwScore && (cov >= 2 || cov > curCov || curCov === 0)) {
+              bestEwScore = eScore;
+              bestEwTile = tile;
+            }
+          }
+          if (bestEwTile) {
+            return {
+              kind: 'move',
+              unitId: u.uid,
+              fromX: u.x,
+              fromY: u.y,
+              toX: bestEwTile.x,
+              toY: bestEwTile.y,
+              path: bestEwTile.path || null
+            };
+          }
+        }
+
+        // 2D. ТНК-1/2 & БТР (Armor): PARALLEL STREET SUPPORT 1-2 TILES BEHIND INFANTRY (ZERO BUILDING ENTRY!)
+        else if (isArmor) {
+          const vehLane = plan.vehByUid.get(u.uid) || { corridorId: 1, avenueX: u.x };
+          const avenueX = vehLane.avenueX;
+          const sectorInf = infAllies.filter((ia) => Math.abs(ia.x - avenueX) <= 5);
+          const leadInfY = sectorInf.length > 0
+            ? sectorInf.reduce((acc, ia) => Math.min(acc, ia.y), h - 1)
+            : (infAllies.length > 0 ? infAllies.reduce((acc, ia) => Math.min(acc, ia.y), h - 1) : 4);
+          const desiredArmorY = Math.max(2, leadInfY + 1);
+
+          const goalList = [];
+          for (const e of spottedEnemies) {
+            const bias = Math.abs(e.x - avenueX) <= 5 ? 0 : 2.5;
+            goalList.push({ x: e.x, y: Math.min(h - 2, e.y + 2), bias });
+          }
+          if (goalList.length === 0) {
+            const fogP = s.fog?.player;
+            for (let fy = 1; fy <= urbanEntryGy; fy++) {
+              for (let fx = 1; fx < w - 1; fx++) {
+                if (fogP?.[fy]?.[fx] !== 0 && TERRAIN[s.grid?.[fy]?.[fx]?.type]?.vehiclePassable) {
+                  goalList.push({ x: fx, y: fy, bias: Math.abs(fx - avenueX) * 0.4 });
+                }
+              }
+            }
+          }
+          if (goalList.length === 0) {
+            for (const e of getAliveUnits(s, 'enemy')) {
+              goalList.push({ x: e.x, y: Math.min(h - 2, e.y + 1), bias: 0 });
+            }
+          }
+          const distField = this._computeAutoBattleDistField(s, goalList, 'vehicle');
+          const curPathDist = distField[u.y * w + u.x];
+          const maxGunRange = CombatSystem.getEffectiveAttackRange?.(s, u)?.maxRange || uDef.range || 5;
+          const unitHasAmmo = !(u.ammo !== undefined && u.ammo !== null && Number(u.ammo) <= 0);
+
+          let bestVehTile = null;
+          let bestVehScore = pureDefStreak >= 1 && hpFrac >= 0.30 ? -24.0 : -1.5;
+          for (const tile of reachable) {
+            if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+            if (getUnitAt(s, tile.x, tile.y)) continue;
+            const tData = getTile(s, tile.x, tile.y);
+            // STRICT CHASSIS FILTER: never pick building, ruins, urban_block, trench, bunker, barricade, or impassable tiles!
+            if (
+              !tData ||
+              !TERRAIN[tData.type]?.vehiclePassable ||
+              tData.type === 'building' ||
+              tData.type === 'urban_block' ||
+              tData.type === 'ruins' ||
+              tData.type === 'trench' ||
+              tData.type === 'bunker' ||
+              tData.type === 'barricade' ||
+              tData.hasBarricade ||
+              tData.type === 'water'
+            ) {
+              continue;
+            }
+            if (tData.type === 'minefield' && tData.mineOwner && tData.mineOwner !== 'player') continue;
+
+            const nextPathDist = distField[tile.y * w + tile.x];
+            let vScore = 0;
+            if (curPathDist < 1e5 && nextPathDist < 1e5) {
+              vScore += (curPathDist - nextPathDist) * 16.0;
+            } else {
+              vScore += (u.y - tile.y) * 10.0;
+            }
+
+            if (tData.type === 'road') vScore += 11.0;
+            else if (tData.type === 'crater') vScore -= 6.0;
+
+            // Parallel avenue spacing & anti-traffic-jam penalty
+            vScore -= Math.max(0, Math.abs(tile.x - avenueX) - 1) * 5.0;
+            for (const ov of vehAllies) {
+              if (ov.uid === u.uid) continue;
+              const dx = Math.abs(ov.x - tile.x);
+              const dy = Math.abs(ov.y - tile.y);
+              if (dx === 0 && dy <= 2) vScore -= 30.0;
+              else if (dx <= 1 && dy <= 1) vScore -= 20.0;
+            }
+
+            // Echelon discipline: support 1-2 tiles behind leading infantry; don't rush solo ahead of infantry
+            if (infAllies.length > 0 && tile.y < leadInfY) {
+              vScore -= (leadInfY - tile.y) * 22.0;
+            } else {
+              const curEchErr = Math.abs(u.y - desiredArmorY);
+              const nextEchErr = Math.abs(tile.y - desiredArmorY);
+              vScore += (curEchErr - nextEchErr) * 9.0;
+            }
+
+            // Direct-fire line of sight bonus (especially if >= 2 AP remains to fire main gun THIS turn!)
+            let canFireFromTileThisTurn = false;
+            if (unitHasAmmo && !u.acted && spottedEnemies.length > 0) {
+              const remAp = (u.ap || 0) - (tile.cost || 1);
+              let bestFireBonus = 0;
+              for (const e of spottedEnemies) {
+                if (e.typeId === 'hq_bunker' && hasMobileEnemies) continue;
+                const dMan = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
+                if (dMan >= 1 && dMan <= maxGunRange && MapEngine.hasLos(s, tile.x, tile.y, e.x, e.y)) {
+                  if (remAp >= attackApCost) canFireFromTileThisTurn = true;
+                  const eIsPriority = e.typeId === 'tnk' || e.typeId === 'apc' || e.typeId === 'atg';
+                  const fb = (remAp >= attackApCost ? 46.0 : 22.0) + (eIsPriority ? 18.0 : 0);
+                  if (fb > bestFireBonus) bestFireBonus = fb;
+                }
+              }
+              vScore += bestFireBonus;
+            }
+            if (!canFireFromTileThisTurn) {
+              vScore -= getThreatAt(tile.x, tile.y) * 11.0;
+            }
+
+            const recentVeh = plan.recentPosByUid.get(u.uid) || [];
+            if (recentVeh.some((rp) => rp.x === tile.x && rp.y === tile.y)) vScore -= 24.0;
+
+            if (vScore > bestVehScore) {
+              bestVehScore = vScore;
+              bestVehTile = tile;
+            }
+          }
+          if (bestVehTile) {
+            return {
+              kind: 'move',
+              unitId: u.uid,
+              fromX: u.x,
+              fromY: u.y,
+              toX: bestVehTile.x,
+              toY: bestVehTile.y,
+              path: bestVehTile.path || null
+            };
+          }
+        }
+
+        // 2E. ШТ-1/2/3 & ПХ-1/2 (Infantry & Assault): 3 PARALLEL CORRIDORS + ACTIVE URBAN BUILDING ENTRY + ANTI-STALL LEAPFROG
+        else if (isInfantry) {
+          const lane = plan.infByUid.get(u.uid) || { corridorId: 1, anchorX: Math.round(w * 0.5), minX: 0, maxX: w - 1 };
+          const fogP = s.fog?.player;
+          const goalList = [];
+
+          // 1st choice: spotted enemies in or adjacent to this unit's assigned corridor
+          for (const e of spottedEnemies) {
+            if (e.typeId === 'hq_bunker' && hasMobileEnemies) continue;
+            const inLane = e.x >= lane.minX - 2 && e.x <= lane.maxX + 2;
+            goalList.push({ x: e.x, y: e.y, bias: inLane ? 0 : 4.5 });
+          }
+          // 2nd choice: unrevealed dark buildings & northern urban sectors in this corridor
+          for (let fy = 1; fy <= urbanEntryGy; fy++) {
+            for (let fx = Math.max(1, lane.minX); fx <= Math.min(w - 2, lane.maxX); fx++) {
+              if (fogP?.[fy]?.[fx] !== 0) {
+                const ct = s.grid?.[fy]?.[fx]?.type;
+                const bBias = ct === 'building' ? 0.5 : 2.2;
+                goalList.push({ x: fx, y: fy, bias: bBias });
+              }
+            }
+          }
+          // 3rd fallback: all remaining alive enemies anywhere on the map (wraps victorious flank squads onto northern defenders/HQ!)
+          if (goalList.length === 0) {
+            for (const e of getAliveUnits(s, 'enemy')) {
+              goalList.push({ x: e.x, y: e.y, bias: e.typeId === 'hq_bunker' ? 2.0 : 0 });
+            }
+          }
+
+          const distField = this._computeAutoBattleDistField(s, goalList, 'infantry');
+          const curPathDist = distField[u.y * w + u.x];
+          const enemyWithin3 = spottedEnemies.some((e) => (Math.abs(e.x - u.x) + Math.abs(e.y - u.y)) <= 3);
+          const criticallyHurtInBuilding = hpFrac < 0.30 && curTile?.type === 'building' && getThreatAt(u.x, u.y) > 0;
+
+          if (!criticallyHurtInBuilding) {
+            let bestInfTile = null;
+            let bestInfScore = pureDefStreak >= 1 ? -26.0 : -2.0;
+
+            for (const tile of reachable) {
+              if (!tile || (tile.x === u.x && tile.y === u.y)) continue;
+              if (getUnitAt(s, tile.x, tile.y)) continue;
+              const tData = getTile(s, tile.x, tile.y);
+              if (!tData || !TERRAIN[tData.type]?.footPassable || tData.type === 'water') continue;
+              if (tData.type === 'minefield' && tData.mineOwner && tData.mineOwner !== 'player') continue;
+
+              const nextPathDist = distField[tile.y * w + tile.x];
+              const advancesNorthOrCloser = (
+                tile.y < u.y ||
+                (curPathDist < 1e5 && nextPathDist < curPathDist - 0.25)
+              );
+
+              // Leapfrog guard: once inside urban zone (u.y <= urbanEntryGy), don't retreat southward unless hurt & threatened,
+              // and if sitting inside a south/mid building with 0 enemies nearby, push deeper north!
+              if (u.y <= urbanEntryGy && tile.y > u.y && !(hpFrac < 0.40 && getThreatAt(u.x, u.y) > 0)) {
+                continue;
+              }
+              if (curTile?.type === 'building' && !enemyWithin3 && !advancesNorthOrCloser) {
+                continue;
+              }
+
+              let score = 0;
+              if (curPathDist < 1e5 && nextPathDist < 1e5) {
+                score += (curPathDist - nextPathDist) * 19.5;
+              } else {
+                score += (u.y - tile.y) * 12.0;
+              }
+
+              // Corridor discipline across 3 parallel axes (West / Center / East), allowing +-2 tiles to duck into adjacent buildings
+              const laneDrift = Math.max(0, Math.abs(tile.x - lane.anchorX) - 2);
+              score -= laneDrift * 7.2;
+
+              // Dynamic crowding penalty: forbid bunching into one narrow column on open asphalt
+              const tileIsOpen = tData.type === 'road' || tData.type === 'grass';
+              for (const oa of infAllies) {
+                if (oa.uid === u.uid) continue;
+                const dMan = Math.abs(oa.x - tile.x) + Math.abs(oa.y - tile.y);
+                if (dMan === 1) score -= tileIsOpen ? 24.0 : 9.0;
+                else if (dMan === 2) score -= tileIsOpen ? 12.0 : 4.0;
+                if (tileIsOpen && oa.x === tile.x && Math.abs(oa.y - tile.y) <= 2) {
+                  score -= 16.0;
+                }
+              }
+
+              // ACTIVE BUILDING ENTRY & URBAN COVER SCORING (gy <= urbanEntryGy)
+              if (tile.y <= urbanEntryGy) {
+                if (tData.type === 'building') {
+                  score += 46.0;
+                  if (curTile?.type !== 'building') score += 16.0;
+                  if (tile.y < u.y) score += 10.0;
+                } else if (tData.type === 'bunker' || tData.type === 'trench') {
+                  score += 22.0;
+                } else if (tData.type === 'ruins' || tData.type === 'urban_block') {
+                  score += 19.0;
+                } else if (tileIsOpen) {
+                  // Exposed open street / asphalt penalty inside the city
+                  score -= 18.0 + getThreatAt(tile.x, tile.y) * 12.0;
+                  // Slight relief for wall-hugging right next to a building/urban_block
+                  const adjWall =
+                    getTile(s, tile.x - 1, tile.y)?.type === 'building' ||
+                    getTile(s, tile.x + 1, tile.y)?.type === 'building' ||
+                    getTile(s, tile.x, tile.y - 1)?.type === 'building' ||
+                    getTile(s, tile.x, tile.y - 1)?.type === 'urban_block';
+                  if (adjWall) score += 7.5;
+                }
+              } else if (tData.type === 'building' || tData.type === 'ruins' || tData.type === 'trench') {
+                score += 14.0;
+              }
+
+              // Move-and-Breach same-turn attack combo (grenade into occupied building, RPG from cover vs armor, or close assault!)
+              if (!u.acted && spottedEnemies.length > 0) {
+                const remAp = (u.ap || 0) - (tile.cost || 1);
+                if (remAp >= attackApCost - 1e-4) {
+                  let bestCombo = 0;
+                  for (const e of spottedEnemies) {
+                    const dE = Math.abs(e.x - tile.x) + Math.abs(e.y - tile.y);
+                    const eTile = getTile(s, e.x, e.y);
+                    const eIsVeh = e.typeId === 'tnk' || e.typeId === 'apc';
+                    const eInCov = eTile && (eTile.type === 'building' || eTile.type === 'urban_block' || eTile.type === 'trench' || eTile.type === 'ruins' || eTile.type === 'bunker');
+                    if (u.typeId === 'ass' && (u.rpgAmmo ?? 0) > 0 && eIsVeh && dE <= 3 && MapEngine.hasLos(s, tile.x, tile.y, e.x, e.y)) {
+                      bestCombo = Math.max(bestCombo, tileIsOpen ? 26.0 : 54.0);
+                    } else if ((u.grenadeAmmo ?? 0) > 0 && eInCov && dE <= 2 && MapEngine.hasLos(s, tile.x, tile.y, e.x, e.y)) {
+                      bestCombo = Math.max(bestCombo, 48.0);
+                    } else if (!eIsVeh && dE <= 2 && MapEngine.hasLos(s, tile.x, tile.y, e.x, e.y)) {
+                      bestCombo = Math.max(bestCombo, 34.0);
+                    }
+                  }
+                  score += bestCombo;
+                }
+              }
+
+              const recentInf = plan.recentPosByUid.get(u.uid) || [];
+              if (recentInf.some((rp) => rp.x === tile.x && rp.y === tile.y)) score -= 28.0;
+
+              if (score > bestInfScore) {
+                bestInfScore = score;
+                bestInfTile = tile;
+              }
+            }
+
+            if (bestInfTile) {
+              return {
+                kind: 'move',
+                unitId: u.uid,
+                fromX: u.x,
+                fromY: u.y,
+                toX: bestInfTile.x,
+                toY: bestInfTile.y,
+                path: bestInfTile.path || null
+              };
+            }
+          }
+        }
+      }
+    }
+
+    // 3. Leftover-AP End-of-Turn ОБОРОНА (Anti-Stall Guard: combat squads never pure-defend 2 turns in a row while threats/fog remain!)
     if (UnitManager.canUnitActivateDefend?.(s, u)) {
+      const plan2 = this._ensureAutoBattleCorridorPlan(s);
+      const streak = plan2.pureDefendStreak.get(u.uid) || 0;
+      const isCombatFrontUnit = isInfantry || isArmor;
+      const hpFrac2 = (u.hp || uDef.hp || 50) / Math.max(1, u.maxHp || uDef.hp || 50);
+      const criticallyPinnedInBldg = hpFrac2 < 0.30 && curTile?.type === 'building' && getThreatAt(u.x, u.y) > 0;
+      const enemiesRemain = getAliveUnits(s, 'enemy').length > 0;
+      if (!didMove && !u.acted && isCombatFrontUnit && streak >= 1 && enemiesRemain && !criticallyPinnedInBldg) {
+        // Emergency anti-stall step: pick the furthest northward / enemy-closing reachable tile even if tight
+        const reachFb = MapEngine.getReachableTiles(s, u) || [];
+        let fbTile = null;
+        let fbBestY = u.y + 99;
+        for (const rt of reachFb) {
+          if (!rt || (rt.x === u.x && rt.y === u.y) || getUnitAt(s, rt.x, rt.y)) continue;
+          const td = getTile(s, rt.x, rt.y);
+          if (isArmor && (!TERRAIN[td?.type]?.vehiclePassable || td.type === 'building' || td.type === 'urban_block' || td.type === 'ruins' || td.type === 'trench' || td.type === 'bunker' || td.hasBarricade)) continue;
+          if (td?.type === 'minefield' && td.mineOwner && td.mineOwner !== 'player') continue;
+          if (rt.y < fbBestY) {
+            fbBestY = rt.y;
+            fbTile = rt;
+          }
+        }
+        if (fbTile) {
+          return {
+            kind: 'move',
+            unitId: u.uid,
+            fromX: u.x,
+            fromY: u.y,
+            toX: fbTile.x,
+            toY: fbTile.y,
+            path: fbTile.path || null
+          };
+        }
+      }
       return { kind: 'defend', unitId: u.uid, fromX: u.x, fromY: u.y, toX: u.x, toY: u.y };
     }
     return null;
@@ -17238,18 +18245,24 @@ export class GameLoop {
     this._autoBattleTelemetry.activePhase = `action_${action.kind}`;
     this.selectUnitById(u.uid, { fromAutoBattle: true, noCamera: true });
     this.ui.updateHud(s, this.uiState);
+    const spd = Math.max(0.5, Number(this._autoBattle?.speed) || 1);
 
     if (action.kind === 'defend') {
       const okDef = this.holdCurrentUnitPosition(u.uid);
       this._cancelAutoCycleTimer();
       this.ui.updateHud(s, this.uiState);
-      if (okDef) await this._waitAutoBattleRafMs(220, runId, session);
+      if (okDef) await this._waitAutoBattleRafMs(Math.max(40, Math.round(180 / spd)), runId, session);
       return okDef;
     }
 
     if (action.kind === 'attack' && action.weaponMode) {
       this.uiState.assaultWeaponMode = action.weaponMode;
     }
+    const prevX = u.x;
+    const prevY = u.y;
+    const prevTileType = getTile(s, prevX, prevY)?.type;
+    const alliesHpBefore = getAliveUnits(s, 'player').map((a) => ({ uid: a.uid, hp: a.hp }));
+
     const okExec = this._executeSingleAutoDecision(action, null);
     this._cancelAutoCycleTimer();
     this._purgeDeadUnitSelectionAndHover();
@@ -17257,16 +18270,118 @@ export class GameLoop {
     this.ui.updateHud(s, this.uiState);
     if (!okExec) return false;
 
+    const tel = this._autoBattleTelemetry;
+    const plan = this._ensureAutoBattleCorridorPlan(s);
+    if (action.kind === 'move') {
+      plan.lastPosByUid.set(u.uid, { x: prevX, y: prevY });
+      const recList = plan.recentPosByUid.get(u.uid) || [];
+      recList.unshift({ x: prevX, y: prevY });
+      if (recList.length > 3) recList.length = 3;
+      plan.recentPosByUid.set(u.uid, recList);
+      const newTile = getTile(s, u.x, u.y);
+      const urbanGy = this.getUrbanEntryGy(s);
+      if (
+        tel &&
+        (u.typeId === 'ass' || u.typeId === 'inf') &&
+        newTile?.type === 'building' &&
+        u.y <= urbanGy &&
+        (prevTileType !== 'building' || prevX !== u.x || prevY !== u.y)
+      ) {
+        tel.buildingEntriesCount = (tel.buildingEntriesCount || 0) + 1;
+        tel.buildingEntryEvents.push({ turn: s.turn, uid: u.uid, typeId: u.typeId, x: u.x, y: u.y });
+      }
+    } else if (action.kind === 'attack' || action.kind === 'recon_scan') {
+      if (tel) {
+        if (u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'bmb' || u.typeId === 'rec' || u.typeId === 'uav' || action.kind === 'recon_scan') {
+          tel.droneActionsCount = (tel.droneActionsCount || 0) + 1;
+        }
+        if (u.typeId === 'mor' || u.typeId === 'mortar') {
+          tel.mortarSalvosCount = (tel.mortarSalvosCount || 0) + 1;
+        }
+        if (action.weaponMode === 'rpg') tel.rpgShotsCount = (tel.rpgShotsCount || 0) + 1;
+        if (action.weaponMode === 'grenade') tel.grenadeThrowsCount = (tel.grenadeThrowsCount || 0) + 1;
+        // Verify zero friendly fire on non-oneShot attacks
+        for (const ab of alliesHpBefore) {
+          if (ab.uid === u.uid && (u.typeId === 'fpv' || u.typeId === 'fpv_fiber')) continue;
+          const liveA = getUnitById(s, ab.uid);
+          if (liveA && (liveA.hp ?? 0) < ab.hp) {
+            tel.friendlyFireCount = (tel.friendlyFireCount || 0) + 1;
+          }
+        }
+      }
+    }
+
     const r3d = this.renderer?.renderer3d;
     if (action.kind === 'move') {
-      await this._waitAutoBattleRafMs(1600, runId, session, (elapsed) => (
-        elapsed >= 220 && !r3d?._unitMarches?.has?.(u.uid)
+      await this._waitAutoBattleRafMs(Math.max(180, Math.round(1450 / spd)), runId, session, (elapsed) => (
+        elapsed >= Math.max(60, Math.round(180 / spd)) && !r3d?._unitMarches?.has?.(u.uid)
       ));
-      await this._waitAutoBattleRafMs(180, runId, session);
-    } else if (action.kind === 'attack') {
-      await this._waitAutoBattleRafMs(480, runId, session);
+      await this._waitAutoBattleRafMs(Math.max(35, Math.round(140 / spd)), runId, session);
+    } else if (action.kind === 'attack' || action.kind === 'recon_scan') {
+      await this._waitAutoBattleRafMs(Math.max(80, Math.round(420 / spd)), runId, session);
     }
     return true;
+  }
+
+  _recordAutoBattleTurnSnapshot(s, turnStats) {
+    const tel = this._autoBattleTelemetry;
+    if (!s || !tel) return;
+    const urbanGy = this.getUrbanEntryGy(s);
+    const allies = getAliveUnits(s, 'player');
+    const infUnits = allies.filter((u) => u.typeId === 'ass' || u.typeId === 'inf');
+    const combatUnits = allies.filter((u) => u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv');
+    const rearCrews = allies.filter((u) => u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'rec' || u.typeId === 'uav' || u.typeId === 'mor' || u.typeId === 'mortar');
+    const minCombatY = combatUnits.length > 0 ? combatUnits.reduce((acc, u) => Math.min(acc, u.y), s.height || 14) : urbanGy;
+
+    let minInfX = 999;
+    let maxInfX = -999;
+    const buckets = new Set();
+    const w = s.width || 18;
+    for (const iu of infUnits) {
+      if (iu.x < minInfX) minInfX = iu.x;
+      if (iu.x > maxInfX) maxInfX = iu.x;
+      const b = iu.x < w * 0.35 ? 'west' : (iu.x > w * 0.65 ? 'east' : 'center');
+      buckets.add(b);
+    }
+    const xSpread = infUnits.length >= 2 ? (maxInfX - minInfX) : 0;
+    const buildingOccupants = infUnits.filter((iu) => iu.y <= urbanGy && getTile(s, iu.x, iu.y)?.type === 'building');
+
+    const ewUnit = allies.find((u) => u.typeId === 'ew');
+    const ewRad = ewUnit ? (getUnitType('ew')?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4) : 0;
+    const ewCoveredCombatAllies = ewUnit
+      ? combatUnits.filter((cu) => (Math.abs(cu.x - ewUnit.x) + Math.abs(cu.y - ewUnit.y)) <= ewRad).length
+      : 0;
+
+    const rearUnitsAllSafe = rearCrews.every((rc) => {
+      if (rc.typeId === 'fpv' || rc.typeId === 'fpv_fiber' || rc.typeId === 'rec' || rc.typeId === 'uav') {
+        return rc.y > urbanGy;
+      }
+      return rc.y > urbanGy || rc.y >= minCombatY + 2;
+    });
+
+    const stalledTurn = Boolean(
+      s.turn >= 2 &&
+      combatUnits.length > 0 &&
+      getAliveUnits(s, 'enemy').length > 0 &&
+      (turnStats?.combatMovedOrAttackedCount || 0) === 0
+    );
+    if (stalledTurn) tel.stalledFullTurnsCount = (tel.stalledFullTurnsCount || 0) + 1;
+
+    tel.turnSnapshots.push({
+      turn: s.turn,
+      xSpread,
+      corridorBucketsCount: buckets.size,
+      buildingOccupantsCount: buildingOccupants.length,
+      buildingOccupantCoords: buildingOccupants.map((u) => ({ uid: u.uid, typeId: u.typeId, x: u.x, y: u.y })),
+      ewPos: ewUnit ? { x: ewUnit.x, y: ewUnit.y } : null,
+      ewCoveredCombatAllies,
+      rearUnitsAllSafe,
+      rearUnitPositions: rearCrews.map((u) => ({ uid: u.uid, typeId: u.typeId, x: u.x, y: u.y })),
+      minCombatY,
+      combatMovedOrAttackedCount: turnStats?.combatMovedOrAttackedCount || 0,
+      enemyTotalHp: getAliveUnits(s, 'enemy').reduce((acc, e) => acc + (e.hp || 0), 0),
+      stalledTurn
+    });
   }
 
   async _runInspectionAutoBattleLoop(runId) {
@@ -17276,34 +18391,42 @@ export class GameLoop {
     this._syncAutoBattleUiState();
     this.ui.updateHud(this.state, this.uiState);
 
-    const rosterClassRank = (tid) => {
+    // Combined-arms turn execution order:
+    //   1) Rear Recon & Indirect/Drone Fire Prep (rec/uav -> mor -> fpv/fpv_fiber) in Overview
+    //   2) Infantry & Assault Breach across 3 Corridors + Building Entry (ass -> inf, consecutive SquadCam in 'urban'!)
+    //   3) Armored Street Support 1-2 tiles behind new infantry line (tnk -> apc)
+    //   4) Second-echelon EW Dome Umbrella over final end-of-turn combat positions (ew)
+    const combinedArmsRank = (tid) => {
       switch (tid) {
-        case 'ass': return 0;
-        case 'inf': return 1;
-        case 'tnk': return 2;
-        case 'apc':
-        case 'ifv': return 3;
-        case 'atg': return 4;
-        case 'eng': return 5;
-        case 'par': return 6;
-        case 'mor': return 7;
-        case 'mrl': return 8;
-        case 'fpv':
-        case 'bmb': return 9;
-        case 'fpv_fiber': return 10;
         case 'rec':
-        case 'uav':
-        case 'hel': return 11;
-        case 'ew': return 12;
-        case 'rer_station': return 13;
-        case 'supply_truck': return 14;
+        case 'uav': return 0;
+        case 'mor':
+        case 'mortar':
+        case 'mrl': return 1;
+        case 'fpv':
+        case 'fpv_fiber':
+        case 'bmb': return 2;
+        case 'ass': return 3;
+        case 'inf':
+        case 'eng':
+        case 'par':
+        case 'atg': return 4;
+        case 'tnk': return 5;
+        case 'apc':
+        case 'ifv': return 6;
+        case 'ew': return 7;
+        case 'rer_station': return 8;
+        case 'supply_truck': return 9;
         default: return 20;
       }
     };
 
+    const turnStatsByTurn = new Map();
+
     try {
       while (this._isAutoBattleRunValid(runId, session)) {
         const s = this.state;
+        const spd = Math.max(0.5, Number(this._autoBattle?.speed) || 1);
         if (this._autoBattle.paused || this.renderer?.isPreBattleFlyoverActive?.()) {
           await this._waitAutoBattleRafMs(100, runId, session);
           continue;
@@ -17317,7 +18440,7 @@ export class GameLoop {
           this._autoBattle.statusText = t(s.lang || 'ru', 'autobattle.status_enemy_turn');
           this._syncAutoBattleUiState();
           this.ui.updateHud(s, this.uiState);
-          await this._waitAutoBattleRafMs(120, runId, session);
+          await this._waitAutoBattleRafMs(Math.max(40, Math.round(110 / spd)), runId, session);
           continue;
         }
 
@@ -17327,39 +18450,52 @@ export class GameLoop {
           break;
         }
 
-        // Optional HQ Satellite РАССВЕТ at start of turn when few enemies are spotted
-        const spottedEnemies = getAliveUnits(s, 'enemy').filter(
-          (e) => e.spotted || (s.fog?.player?.[e.y]?.[e.x] === 0 && e.concealedFor?.player !== true)
-        ).length;
-        if (spottedEnemies < 3 && this._canUseHq('hq_satellite') && !this._autoBattleInspection.has(`${s.turn}:hq_sat`)) {
-          this._autoBattleInspection.set(`${s.turn}:hq_sat`, { turn: s.turn, uid: 'hq_sat', done: true });
-          const satX = Math.floor((s.width || 21) * 0.5);
-          const satY = Math.max(2, Math.floor((s.height || 20) * 0.35));
-          this._executeSingleAutoDecision({
-            kind: 'hq_support',
-            supportId: 'hq_satellite',
-            toX: satX,
-            toY: satY
-          }, null);
-          this.ui.updateHud(s, this.uiState);
-          if (!(await this._waitAutoBattleRafMs(320, runId, session))) break;
+        this._ensureAutoBattleCorridorPlan(s);
+        if (!turnStatsByTurn.has(s.turn)) {
+          turnStatsByTurn.set(s.turn, { combatMovedOrAttackedCount: 0 });
+        }
+        const curTurnStats = turnStatsByTurn.get(s.turn);
+
+        // Phase 0: HQ Command Support (РАССВЕТ, АРТА, РАКЕТА, ПОДВОЗ) — checked before & between unit moves with 0 friendly fire!
+        const hqAction = this._pickBestAutoBattleHqAction(s);
+        if (hqAction) {
+          const alliesHpPreHq = getAliveUnits(s, 'player').map((a) => ({ uid: a.uid, hp: a.hp }));
+          const okHq = this._executeSingleAutoDecision(hqAction, null);
+          if (okHq) {
+            if (this._autoBattleTelemetry?.hqSupportUsed && hqAction.supportId in this._autoBattleTelemetry.hqSupportUsed) {
+              this._autoBattleTelemetry.hqSupportUsed[hqAction.supportId]++;
+            }
+            for (const ab of alliesHpPreHq) {
+              const liveA = getUnitById(s, ab.uid);
+              if (liveA && (liveA.hp ?? 0) < ab.hp && this._autoBattleTelemetry) {
+                this._autoBattleTelemetry.friendlyFireCount++;
+              }
+            }
+            this.ui?.invalidateHud6aCache?.();
+            this.ui.updateHud(s, this.uiState);
+            const hqWait = hqAction.supportId === 'hq_artillery' ? 520 : hqAction.supportId === 'hq_missile' ? 420 : 260;
+            if (!(await this._waitAutoBattleRafMs(Math.max(60, Math.round(hqWait / spd)), runId, session))) break;
+            const vicHq = this._checkVictoryWithSectorCollapse(s);
+            if (vicHq?.over || s.over) {
+              this._finishMatch();
+              break;
+            }
+            continue;
+          }
         }
 
-        // Build stable roster order of alive actionable player squads not yet inspected this turn
-        const curSelUid = s.selectedUnitId;
+        // Build combined-arms execution queue of alive actionable player squads not yet acted this turn
         const candidates = getAliveUnits(s, 'player')
           .filter((u) => u && u.alive && u.typeId !== 'hq_bunker' && u.embarkedInId == null && (u.ap || 0) > 0 && !this._autoBattleInspection.has(`${s.turn}:${u.uid}`))
           .sort((a, b) => {
-            if (a.uid === curSelUid && b.uid !== curSelUid) return -1;
-            if (b.uid === curSelUid && a.uid !== curSelUid) return 1;
-            const ra = rosterClassRank(a.typeId);
-            const rb = rosterClassRank(b.typeId);
+            const ra = combinedArmsRank(a.typeId);
+            const rb = combinedArmsRank(b.typeId);
             if (ra !== rb) return ra - rb;
-            return a.uid - b.uid;
+            return a.x - b.x || a.uid - b.uid;
           });
 
         if (candidates.length === 0) {
-          // All units for this turn have completed: return cleanly to Overview if in SquadCam and trigger End Turn!
+          this._recordAutoBattleTurnSnapshot(s, curTurnStats);
           if (this.isSquadCamActive() || this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
             this.exitSquadCam(false, { silent: true });
             if (this._autoBattleTelemetry) this._autoBattleTelemetry.overviewReturnsCount++;
@@ -17369,7 +18505,7 @@ export class GameLoop {
           this._syncAutoBattleUiState();
           this.ui.updateHud(s, this.uiState);
           await this._runTact5AndEndTurn();
-          if (!(await this._waitAutoBattleRafMs(160, runId, session))) break;
+          if (!(await this._waitAutoBattleRafMs(Math.max(50, Math.round(150 / spd)), runId, session))) break;
           continue;
         }
 
@@ -17389,10 +18525,7 @@ export class GameLoop {
         this._autoBattleTelemetry.unitsInspected.push(rec);
         this._autoBattleTelemetry.activeUnitId = u.uid;
 
-        // Stage 2.33 (?v=233a): Dual-Mode Auto-Battle Camera Routing
-        // Mode 'overview': stay strictly in Overview (0 SquadCam dives, 0 zoom changes, 0 yaw rotations).
-        // Mode 'urban': enter/switch SquadCam directly for urban squads (inside building or gy <= urbanEntryGy,
-        // excluding rear support МН/БПЛА/РЭБ); stay/return to Overview for rear/south-line units with zero flicker!
+        // Stage 2.33 (?v=233a): Dual-Mode Auto-Battle Camera Routing (preserved 1-to-1!)
         this.selectUnitById(u.uid, { fromAutoBattle: true, noCamera: true });
         const syncCameraForAutoUnit = async (unitRef) => {
           if (!this._isAutoBattleRunValid(runId, session)) return false;
@@ -17401,7 +18534,7 @@ export class GameLoop {
             if (this.isSquadCamActive() || this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
               this.exitSquadCam(false, { silent: true });
               if (this._autoBattleTelemetry) this._autoBattleTelemetry.overviewReturnsCount++;
-              if (!(await this._waitAutoBattleRafMs(220, runId, session))) return false;
+              if (!(await this._waitAutoBattleRafMs(Math.max(80, Math.round(220 / spd)), runId, session))) return false;
             }
             return true;
           }
@@ -17412,32 +18545,32 @@ export class GameLoop {
               rec.usedSquadCam = true;
               if (alreadySq) {
                 if (this.uiState.squadCamUnitId !== unitRef.uid) {
-                  // Direct SquadCam -> SquadCam switch without exiting to Overview (zero flicker!)
                   this.enterSquadCam(unitRef.uid, { silent: true, noDiveSfx: true });
                   if (this._autoBattleTelemetry) this._autoBattleTelemetry.directUrbanSquadSwitchesCount++;
-                  if (!(await this._waitAutoBattleRafMs(260, runId, session))) return false;
+                  if (!(await this._waitAutoBattleRafMs(Math.max(90, Math.round(250 / spd)), runId, session))) return false;
                 }
               } else {
                 if (this.enterSquadCam(unitRef.uid, { silent: true })) {
                   if (this._autoBattleTelemetry) this._autoBattleTelemetry.squadCamEntriesCount++;
-                  if (!(await this._waitAutoBattleRafMs(320, runId, session))) return false;
+                  if (!(await this._waitAutoBattleRafMs(Math.max(110, Math.round(300 / spd)), runId, session))) return false;
                 }
               }
             } else if (alreadySq || this.renderer?.renderer3d?.isSquadCamEngaged?.()) {
               this.exitSquadCam(false, { silent: true });
               if (this._autoBattleTelemetry) this._autoBattleTelemetry.overviewReturnsCount++;
-              if (!(await this._waitAutoBattleRafMs(240, runId, session))) return false;
+              if (!(await this._waitAutoBattleRafMs(Math.max(90, Math.round(230 / spd)), runId, session))) return false;
             }
           }
           return true;
         };
 
         if (!(await syncCameraForAutoUnit(u))) break;
-        if (!(await this._waitAutoBattleRafMs(110, runId, session))) break;
+        if (!(await this._waitAutoBattleRafMs(Math.max(30, Math.round(95 / spd)), runId, session))) break;
 
-        // Tactical AI Execution (<= 4 sub-actions per unit, strictly guarded!)
+        // Tactical AI Execution (<= 4 sub-actions per unit, strictly pre-validated!)
         let subActions = 0;
         let didMove = false;
+        let didAttackOrRecon = false;
         let unitActed = false;
         while (
           subActions < 4 &&
@@ -17458,6 +18591,8 @@ export class GameLoop {
             if (this._autobattleMode === 'urban' && this._shouldUseUrbanSquadCam(s, u) && !this.isSquadCamActive()) {
               if (!(await syncCameraForAutoUnit(u))) break;
             }
+          } else if (action.kind === 'attack' || action.kind === 'recon_scan') {
+            didAttackOrRecon = true;
           }
           if (action.kind === 'defend') break;
           const vic = this._checkVictoryWithSectorCollapse(s);
@@ -17466,6 +18601,19 @@ export class GameLoop {
             break;
           }
         }
+
+        // Update anti-stall pure-defend streak for combat units
+        const planAfter = this._ensureAutoBattleCorridorPlan(s);
+        const isCombatSquad = u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv';
+        if (isCombatSquad) {
+          if (didMove || didAttackOrRecon) {
+            planAfter.pureDefendStreak.set(u.uid, 0);
+            curTurnStats.combatMovedOrAttackedCount++;
+          } else {
+            planAfter.pureDefendStreak.set(u.uid, (planAfter.pureDefendStreak.get(u.uid) || 0) + 1);
+          }
+        }
+
         if (unitActed && s.turn === 1) {
           this._autoBattleTelemetry.friendlyUnitsExecutedTacticalActionsTurn1++;
         }
@@ -17802,6 +18950,20 @@ export class GameLoop {
       const res = CombatSystem.executeHqSupport(s, 'player', decision.supportId, decision.toX, decision.toY);
       if (!res?.ok) return false;
       consumeHommHqOrder(s, decision.supportId);
+      if (decision.supportId === 'hq_resupply') {
+        const resuppliedAlly = decision.targetUid != null ? getUnitById(s, decision.targetUid) : getUnitAt(s, decision.toX, decision.toY);
+        if (resuppliedAlly?.typeId === 'ass' && this.uiState.assaultSpecialAmmo) {
+          this.uiState.assaultSpecialAmmo.set(resuppliedAlly.uid, {
+            grenade: resuppliedAlly.grenadeAmmo ?? 2,
+            rpg: resuppliedAlly.rpgAmmo ?? 2
+          });
+        }
+        soundEngine.playResupply?.();
+        const uName = resuppliedAlly ? t(lang, getUnitType(resuppliedAlly.typeId)?.nameKey || resuppliedAlly.typeId) : '';
+        this._pushCombatLog({ x: decision.toX, y: decision.toY, kind: 'heal', key: 'log.ev.hq_resupply', params: { unit: uName } });
+        this.renderer?.spawnSquadCallout?.(decision.toX, decision.toY, t(lang, 'callout.hq_resupplied'), 'green', 1400);
+        return true;
+      }
       const hqLogKey =
         decision.supportId === 'hq_satellite'
           ? 'log.ev.hq_satellite'
@@ -17893,8 +19055,12 @@ export class GameLoop {
       const defenderBefore = getUnitAt(s, decision.toX, decision.toY);
       const preSnap = this._capturePreStrikeTarget(defenderBefore, decision.toX, decision.toY);
       const areaSnaps = (uDef?.aoe || 0) > 0 ? this._capturePreStrikeArea(decision.toX, decision.toY, uDef.aoe) : [];
-      const res = CombatSystem.resolveAttack(s, u, decision.toX, decision.toY);
+      const wpnOpts = decision.weaponMode ? { weaponMode: decision.weaponMode } : null;
+      const res = CombatSystem.resolveAttack(s, u, decision.toX, decision.toY, wpnOpts);
       if (!res?.ok) return false;
+      if ((u.typeId === 'fpv' || u.typeId === 'fpv_fiber') && (!u.alive || (u.hp ?? 0) <= 0)) {
+        u._expendedBySelfFpv = true;
+      }
       this._markTurnStep('strike');
       if (!res.jammed && (this._tactState?.currentTact === 2 || getUnitBaseTact(u) === 2)) {
         this._recordTact2Suppression(decision.toX, decision.toY, uDef?.aoe || 0);
@@ -17947,7 +19113,7 @@ export class GameLoop {
           if (this.inGame && !this._bgPaused) {
             soundEngine.resumeAudio();
             soundEngine.playExplosion(boomScale, { pan: hitPan });
-            if (target?.team === 'player') soundEngine.playTacticalVoice?.('hit');
+            if (defenderBefore?.team === 'player') soundEngine.playTacticalVoice?.('hit');
           }
         }, boomDelayMs);
       }
