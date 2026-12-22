@@ -2,8 +2,8 @@
 // GREY ZONE 2026 — Application Bootstrap & GameLoop Controller
 // ═══════════════════════════════════════════════════════════════════════
 
-import { t, SUPPORTED_LANGS } from './i18n.js?v=237a';
-import { getCallsignKeyForType } from './view/unitBlueprintIcons.js?v=237a';
+import { t, SUPPORTED_LANGS } from './i18n.js';
+import { getCallsignKeyForType } from './view/unitBlueprintIcons.js';
 import {
   GAME_CONSTANTS,
   PHASES,
@@ -14,7 +14,7 @@ import {
   ETALON_SEEDS,
   getUnitDrillPips,
   getUnitType
-} from './core/config.js?v=237a';
+} from './core/config.js';
 import {
   createInitialState,
   serializeState,
@@ -34,17 +34,17 @@ import {
   clearTurnSummary,
   initSecondaryObjective,
   evaluateSecondaryObjective
-} from './core/state.js?v=237a';
-import { MapEngine } from './core/map.js?v=237a';
-import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js?v=237a';
-import { CombatSystem } from './core/combat.js?v=237a';
-import { AIController } from './core/ai.js?v=237a';
-import { Renderer } from './view/renderer.js?v=237a';
-import { CompositeHudRecorder } from './view/compositeRecorder.js?v=237a';
-import { soundEngine } from './view/sound.js?v=237a';
-import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js?v=237a';
-import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js?v=237a';
-import { damageTracker } from './view/damageModel.js?v=237a';
+} from './core/state.js';
+import { MapEngine } from './core/map.js';
+import { UnitManager, isPassiveUntouchedEw, unitNeedsAmmoResupply } from './core/units.js';
+import { CombatSystem } from './core/combat.js';
+import { AIController } from './core/ai.js';
+import { Renderer } from './view/renderer.js';
+import { CompositeHudRecorder } from './view/compositeRecorder.js';
+import { soundEngine } from './view/sound.js';
+import { radioQueue, RADIO_CLIP_META, stripDuplicateRadioPrefix } from './view/radioQueue.js';
+import { UIManager, isUnitExhaustedForTurn, getOrderedRosterPlayerUnits } from './view/ui.js';
+import { damageTracker } from './view/damageModel.js';
 import {
   loadVeteranRoster,
   saveVeteranRosterFromVictory,
@@ -52,10 +52,10 @@ import {
   recordFpvKills,
   recordHqStrikeKill,
   evaluateVictoryAchievements
-} from './view/metaProgression.js?v=237a';
-import { hangar3d } from './view/hangar3d.js?v=237a';
-import { titleDiorama3d } from './view/titleDiorama3d.js?v=237a';
-import { tacticalPuzzles } from './ui/tacticalPuzzles.js?v=237a';
+} from './view/metaProgression.js';
+import { hangar3d } from './view/hangar3d.js';
+import { titleDiorama3d } from './view/titleDiorama3d.js';
+import { tacticalPuzzles } from './ui/tacticalPuzzles.js';
 import {
   getReconCastRange,
   getUnitSpecialAbilityZone,
@@ -65,7 +65,7 @@ import {
   computeReconHoverInfo,
   isUnarmedReconScout,
   resolveReconDroneEnemyClick
-} from './ui/interactionRules.js?v=237a';
+} from './ui/interactionRules.js';
 import {
   getHommHqState,
   resetHommHqTurnSlot,
@@ -75,7 +75,7 @@ import {
   restoreHommHqSnapshot,
   computeHoMMStepTrail,
   shouldRequireAntiGrailConfirm
-} from './ui/hommLoopHud.js?v=237a';
+} from './ui/hommLoopHud.js';
 import {
   initTacticalPickups,
   getActivePickups,
@@ -88,8 +88,8 @@ import {
   exportPickupsSnapshot,
   restorePickupsSnapshot,
   getArmorPickupCopyKeys
-} from './ui/tacticalPickups.js?v=237a';
-import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js?v=237a';
+} from './ui/tacticalPickups.js';
+import { filterRearEchelonAdvice, enforceTacticalPriorityAdvice } from './view/adviceGuard.js';
 import {
   annotateReachableMoves,
   evaluateSecondEchelonMove,
@@ -137,8 +137,8 @@ import {
   hasUnspottedEnemies,
   isReconDroneDoneForPrimary,
   getFieldRecoveryVerbKind
-} from './ui/tacticalDirector.js?v=237a';
-import { computeTurnSequenceState } from './ui/battleBriefingGuide.js?v=237a';
+} from './ui/tacticalDirector.js';
+import { computeTurnSequenceState } from './ui/battleBriefingGuide.js';
 import {
   DEMO_LOOP_SEC,
   DEMO_SCENES,
@@ -153,7 +153,7 @@ import {
   resolveScene3ApcPosition,
   hasFriendlyOnFireLine,
   clearFriendlyFireCorridor
-} from './view/demoDirector.js?v=237a';
+} from './view/demoDirector.js';
 import {
   loadProfile,
   updateSavedSettings,
@@ -165,14 +165,14 @@ import {
   saveActiveMatch,
   loadActiveMatch,
   clearActiveMatch
-} from './view/storage.js?v=237a';
-import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js?v=237a';
+} from './view/storage.js';
+import { vkPlayBridge, updateDebugPlatformTelemetry } from './platform/vkplayBridge.js';
 import {
   BAKHMUT_POLYGON_ID,
   applyBakhmutPolygonLayout,
   isBakhmutPolygonScenario,
   isInsidePolygonQuarter
-} from './data/bakhmutPolygon.js?v=237a';
+} from './data/bakhmutPolygon.js';
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -6029,7 +6029,7 @@ export class GameLoop {
       return this._demo3dCtrl;
     }
     if (!this._demo3dLoading) {
-      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js?v=237a')
+      this._demo3dLoading = import('./view/demo3d/demo3dPipAdapter.js')
         .then((mod) => {
           this._demo3dMod = mod;
           this._demo3dCtrl = preload ? mod.preloadDemo3dPip() : mod.getDemo3dPipController();
@@ -6585,25 +6585,9 @@ export class GameLoop {
     return spec;
   }
 
-  openHangar3D(opts = {}) {
-    soundEngine.init();
-    this.ui.hideAllTransientOverlays?.();
-    const lang = this.state?.lang || this.ui?.lang || 'ru';
-    const fromBattle = Boolean(this.inGame && this.state && !this._cinemaDemo?.active);
-    hangar3d.onInspectRecorded = (tid) => {
-      this.profile = recordHangarInspect(tid);
-      this.ui?.setProgress?.(this.profile);
-    };
-    hangar3d.onTestInFreeBattle = (tid) => {
-      this.ui.openFreeBattleWithUnit?.(tid);
-    };
-    hangar3d.open({
-      typeId: opts.typeId || 'tnk',
-      faction: opts.faction || this.state?.playerFaction || 'blue',
-      sectors: opts.sectors || [0, 0, 0, 0],
-      fromBattle,
-      lang
-    });
+  openHangar3D(_opts = {}) {
+    // Stage 2.39 (?v=239a): Vehicle Hangar section removed from UI
+    return;
   }
 
   openTacticalPuzzles(opts = {}) {

@@ -1694,7 +1694,7 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.unified_subtitle'));
 
-      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Scenarios, Training, Hangar, Settings, Achievements
+      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Scenarios, Training, Settings, Achievements
       const contBtn = this._el('menu-continue-btn');
       const deployBtn = this._el('menu-route-bakhmut');
       const hasSaved = Boolean(loadActiveMatch()?.stateJson);
@@ -1710,7 +1710,6 @@ export class UIManager {
       for (const showId of [
         'menu-mode-briefing',
         'hero-start-tut1-btn',
-        'menu-mode-hangar',
         'menu-settings-btn',
         'menu-achievements-btn'
       ]) {
@@ -1737,7 +1736,6 @@ export class UIManager {
       setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
       setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
       setTxt('menu-training-label', t(lang, 'menu.aaa_training'));
-      setTxt('menu-hangar-label', t(lang, 'menu.aaa_hangar'));
       setTxt('menu-settings-label', t(lang, 'menu.aaa_settings'));
 
       const devFreeUnlocked = Boolean(this.progress?.settings?.devUnlockFreeBattle);
@@ -3058,7 +3056,6 @@ export class UIManager {
         ${buildMatchupHtml(u.id, lang, true)}
         <div class="uc-buy-row">
           <span class="tag ${u.faction === 'blue' ? 'tag-blue' : u.faction === 'red' ? 'tag-red' : ''}">${u.faction === 'both' ? t(lang, 'cat.' + u.category) : t(lang, `faction.${u.faction}.short`)}</span>
-          <button type="button" class="btn btn-sm uc-3d-btn" data-inspect-3d="${u.id}" title="${t(lang, 'hangar.inspect_btn')}">${t(lang, 'hangar.card_btn')}</button>
           <div class="uc-stepper">
             <button type="button" class="btn-dec" ${pickedCount === 0 ? 'disabled' : ''}>-</button>
             <span class="uc-count">${pickedCount}</span>
@@ -3069,12 +3066,6 @@ export class UIManager {
 
       const preview = card.querySelector('.uc-preview');
       if (preview) drawUnitThumbnail(preview, u.id, this.briefFaction);
-
-      card.querySelector('.uc-3d-btn')?.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this.handlers.onUiClick?.();
-        this.handlers.onOpenHangar?.({ typeId: u.id, faction: this.briefFaction || 'blue' });
-      });
 
       card.querySelector('.btn-dec')?.addEventListener('click', () => {
         if ((this.armySelection[u.id] || 0) > 0) {
@@ -10953,14 +10944,6 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.showCheatSheet();
     });
-    this._el('title-hangar-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
-    });
-    this._el('hero-hangar-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
-    });
     this._el('title-puzzles-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
       this.handlers.onOpenPuzzles?.();
@@ -10983,11 +10966,6 @@ export class UIManager {
     });
     this._el('career-modal')?.addEventListener('click', (e) => {
       if (e.target === this._el('career-modal')) this.hideCareerProfile();
-    });
-    this._el('cr-open-hangar-btn')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this.hideCareerProfile();
-      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
     });
     this._el('cr-open-puzzles-btn')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
@@ -11228,12 +11206,6 @@ export class UIManager {
         return;
       }
       this._openScenarioWithNewbieGuard('free_battle');
-    });
-    this._el('menu-mode-hangar')?.addEventListener('click', () => {
-      this.handlers.onUiClick?.();
-      this._el('training-drawer')?.classList.add('hidden');
-      this._el('missions-drawer')?.classList.add('hidden');
-      this.handlers.onOpenHangar?.({ typeId: 'tnk', faction: this.briefFaction || 'blue' });
     });
     this._el('menu-mode-demo')?.addEventListener('click', (e) => {
       e.preventDefault();
