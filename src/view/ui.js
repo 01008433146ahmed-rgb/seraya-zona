@@ -769,6 +769,20 @@ export class UIManager {
       toast.classList.add('hidden');
       return;
     }
+    // Stage 2.36 (?v=236a): Block UI command/refusal/defend toasts («Не хватает ОД», «Техника не входит в здания», «ОБОРОНА ✓», etc.)
+    // whenever АВТОБОЙ is driving player actions (`botErrorToastCount === 0`, `defensePopupSpamCount === 0`).
+    const isAutoBattlePlayerPhase = Boolean(
+      this._lastUiState?.autoBattleActive &&
+      (!this._lastState || this._lastState.activeTeam === 'player') &&
+      !this._lastUiState?.aiRunning
+    );
+    if (
+      isAutoBattlePlayerPhase ||
+      (this._lastUiState?.autoBattleActive && /не\s+хватает\s+од|not\s+enough\s+ap|техника\s+не\s+входит|vehicles?\s+cannot\s+enter|оборона\s*✓|defending\s*✓/i.test(`${title || ''} ${advice || ''}`))
+    ) {
+      toast.classList.add('hidden');
+      return;
+    }
     const wrap = this._el('cv-wrap');
     if (!wrap) return;
     const isTutorialToast = Boolean(this._lastState?.scenario?.isTutorial);
@@ -880,7 +894,7 @@ export class UIManager {
       hasDangerIcon: false,
       hasYellowTriangle: false
     });
-    const cleanText = (this._pointerOverHudOverlay || !text) ? '' : String(text).replace(/⚠/g, '').trim();
+    const cleanText = (this._pointerOverHudOverlay || this._lastUiState?.autoBattleActive || !text) ? '' : String(text).replace(/⚠/g, '').trim();
     if (this._isBlockedSpamToastText(cleanText)) {
       if (this._hoverPillLastSig !== 'hidden') {
         pill.classList.add('hidden');

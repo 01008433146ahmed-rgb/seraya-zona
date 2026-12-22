@@ -4575,9 +4575,31 @@ export class Renderer {
     };
   }
 
+  isVisualBusy() {
+    if (this.renderer3d?.isVisualBusy?.()) return true;
+    if (Array.isArray(this.animations)) {
+      for (let i = 0; i < this.animations.length; i++) {
+        const a = this.animations[i];
+        if (!a || !a.blocking) continue;
+        const totalDur = (Number(a.delay) || 0) + (Number(a.duration) || 0);
+        if ((Number(a.elapsed) || 0) < totalDur) return true;
+      }
+    }
+    return false;
+  }
+
   spawnFloatingText(gx, gy, text, color = '#fbbf24', delayMs = 0, durationMs = 1400) {
     const str = String(text ?? '');
     if (/включена\s+рэб|купол\s+рэб|ew\s+(?:dome|active|enabled|on)|радиус\s+\d+\s*кл/i.test(str)) return;
+    // Stage 2.36 (?v=236a): Suppress ОБОРОНА ✓ / DEFENDING ✓ floating text spam during АВТОБОЙ and Enemy Turn
+    const isBotOrEnemyPhase = Boolean(
+      this._lastUiState?.autoBattleActive ||
+      this._lastUiState?.aiRunning ||
+      (this._lastRenderedState && this._lastRenderedState.activeTeam !== 'player')
+    );
+    if (isBotOrEnemyPhase && /оборона\s*✓|снята\s+оборона|defending\s*✓|defense\s+cancelled/i.test(str)) {
+      return;
+    }
     this._pushDedupedFloatingText({
       x: gx,
       y: gy,

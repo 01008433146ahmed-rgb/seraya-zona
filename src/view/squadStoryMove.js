@@ -873,34 +873,55 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
     watchYawOffset = clamp(shortestAngleDiff(enemyYaw, centerSp.yaw), -0.85, 0.85);
   }
 
-  // Stage 5.9 Node 1.1 + Step 2 Node 1: Commander hand-signal micro-pause (135 ms) followed by organic staggered launch (0..156 ms)
-  const COMMAND_SIGNAL_MS = 135;
-  const STAGGER_SEC = [0.0, 0.048, 0.104, 0.156, 0.132];
-  const marchDurationSec = Math.max(0.45, ((Number(opts?.durationMs) || 1400) * marchPortion) * 0.001);
-  const commandSignalU = clamp((COMMAND_SIGNAL_MS * 0.001) / marchDurationSec, 0.06, 0.14);
+  // Stage 2.36 (?v=236a): Pre-move smooth facing turn (150 ms within 130..180 ms) toward route heading,
+  // followed by steady tactical combat run (~830..880 ms/tile) with 120 ms start accel & 150 ms arrival decel
+  // (zero jerky stops at straight intermediate nodes, zero kneeling mid-run!).
+  const COMMAND_SIGNAL_MS = 150;
+  const STAGGER_SEC = [0.0, 0.042, 0.088, 0.132, 0.112];
+  const marchDurationSec = Math.max(0.65, ((Number(opts?.durationMs) || 1800) * marchPortion) * 0.001);
+  const commandSignalU = clamp((COMMAND_SIGNAL_MS * 0.001) / marchDurationSec, 0.025, 0.16);
   const lastActiveIdx = Math.max(0, Math.min(STAGGER_SEC.length - 1, (isAss ? Math.min(soldierCount, 4) : soldierCount) - 1));
-  const staggeredStartSpreadMs = Math.round((STAGGER_SEC[lastActiveIdx] || 0.128) * 1000);
+  const staggeredStartSpreadMs = Math.round((STAGGER_SEC[lastActiveIdx] || 0.112) * 1000);
   const commandSignalActive = marchU < commandSignalU;
   const commandSignalEnv = commandSignalActive
     ? Math.sin(clamp(marchU / Math.max(0.001, commandSignalU), 0, 1) * Math.PI)
     : 0;
   const postSignalU = clamp((marchU - commandSignalU) / Math.max(0.25, 1.0 - commandSignalU), 0, 1);
+  const runBodySec = Math.max(0.50, marchDurationSec - COMMAND_SIGNAL_MS * 0.001);
+  const accelFrac = clamp(0.120 / runBodySec, 0.04, 0.18);
+  const decelFrac = clamp(0.150 / runBodySec, 0.05, 0.22);
+  // C1 continuous constant-cruise velocity profile: quadratic ramp-in (120 ms), constant speed across intermediate tiles, quadratic ramp-out (150 ms)
+  const mapContinuousRunU = (ru) => {
+    const t = clamp(ru, 0, 1);
+    const normArea = 1.0 - 0.5 * accelFrac - 0.5 * decelFrac;
+    if (normArea <= 0.05) return smoothstep01(t);
+    if (t < accelFrac) {
+      return (0.5 * (t * t) / Math.max(1e-4, accelFrac)) / normArea;
+    }
+    if (t <= 1.0 - decelFrac) {
+      return (0.5 * accelFrac + (t - accelFrac)) / normArea;
+    }
+    const rem = 1.0 - t;
+    return (normArea - 0.5 * (rem * rem) / Math.max(1e-4, decelFrac)) / normArea;
+  };
+
+  const firstSegSp = sampleSplinePoint(plan, 0.0);
 
   for (let idx = 0; idx < soldierCount; idx++) {
     const isPairA = idx < 2;
-    const staggerSec = STAGGER_SEC[idx] ?? (idx * 0.04);
-    const staggerU = clamp(staggerSec / Math.max(0.30, marchDurationSec - COMMAND_SIGNAL_MS * 0.001), 0, 0.22);
+    const staggerSec = STAGGER_SEC[idx] ?? (idx * 0.035);
+    const staggerU = clamp(staggerSec / runBodySec, 0, 0.16);
     const staggeredMarchU = clamp((postSignalU - staggerU) / Math.max(0.25, 1.0 - staggerU), 0, 1);
 
     // Keep parallel two-flank spacing along route and decay any trail lag strictly to 0.000 at arrival (0 final-frame snap!)
     const trailFadeOut = 1.0 - smoothstep01(clamp((staggeredMarchU - 0.62) / 0.38, 0, 1));
     const trailDist = Math.max(0, 0.46 - (colBackOffsets[idx] || 0)) * colBlend * 0.22 * trailFadeOut;
     const arcTrailU = (trailDist > 0.002 && plan.totalWorldLen >= 0.6)
-      ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.16)
+      ? clamp(trailDist / Math.max(0.85, plan.totalWorldLen), 0, 0.14)
       : 0;
     const rawSoldierU = clamp(staggeredMarchU - arcTrailU, 0, 1);
-    const soldierMarchU = decelTailMarchU(rawSoldierU);
-    const isSprinting = postSignalU > (staggerU + 0.004) && rawSoldierU < 0.998;
+    const soldierMarchU = mapContinuousRunU(rawSoldierU);
+    const isSprinting = postSignalU > (staggerU + 0.002) && rawSoldierU < 0.998;
 
     // Stage 5.16c Node 3.2: Restrained tactical acceleration lean, subtle brake settle, and smooth cover-exit arc!
     const accelK = isSprinting
@@ -952,9 +973,12 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
       }
     }
     if (startYawsOpt && idx < startYawsOpt.length && Number.isFinite(startYawsOpt[idx])) {
-      const yawLaunchK = smoothstep01(clamp(postSignalU / 0.18, 0, 1));
+      // Smooth 150 ms pre-move rotation from standing yaw onto movement heading BEFORE running translation begins
+      const preTurnSpanU = commandSignalU + staggerU * (1.0 - commandSignalU) + 0.025;
+      const yawLaunchK = smoothstep01(clamp(marchU / Math.max(0.02, preTurnSpanU), 0, 1));
+      const targetStartHeading = soldierMarchU > 0.005 ? yaw : (Number.isFinite(firstSegSp?.yaw) ? firstSegSp.yaw : yaw);
       if (yawLaunchK < 0.999) {
-        yaw = lerpAngle(startYawsOpt[idx], yaw, yawLaunchK);
+        yaw = lerpAngle(startYawsOpt[idx], targetStartHeading, yawLaunchK);
       }
     }
     if (destSlotsOpt && idx * 2 + 1 < destSlotsOpt.length) {
@@ -986,17 +1010,17 @@ export function computeSquadSoldierStoryPoses(plan, fullU, timeSec = 0, soldierC
         ? 'advance'
         : (postSignalU <= staggerU + 0.004 ? 'stagger_hold' : 'ready');
 
-    const strideFreq = 12.2;
+    const strideFreq = 10.4;
     const stridePhase = timeSec * strideFreq + idx * 1.48;
 
     if (isSprinting) {
-      // Smooth, grounded tactical sprint facing route/docking direction (0 side-slip, 0 wall turn!)
-      const dangerDuck = sp.inDanger ? 0.010 : 0.0;
-      wy += Math.abs(Math.sin(stridePhase)) * 0.005 - dangerDuck;
+      // Smooth, grounded tactical sprint facing route/docking direction (vertical strideBobM is distance-locked in renderer3d!)
+      const dangerDuck = sp.inDanger ? 0.008 : 0.0;
+      wy -= dangerDuck;
       pitch = -(isAss && idx === 0 ? 0.065 : 0.085) - accelLeanRad + brakeRecoilK * 0.045 - (sp.inDanger ? 0.02 : 0);
       roll = Math.sin(stridePhase * 0.5) * 0.014;
     } else {
-      pitch = isCommanderSignaling ? -0.08 : -0.04;
+      pitch = isCommanderSignaling ? -0.06 : -0.035;
     }
 
     // ── Final 0.55s: Assault Stack-Up & Smooth Doorway Entry (interior floor in SquadCam cutaway OR window breach in overview!) ──
@@ -1222,110 +1246,221 @@ function sampleTankFilletedPose(plan, driveU) {
   return _tnkFilletScratch;
 }
 
+function easeInOutQuad01(t) {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 2.0 * x * x : 1.0 - ((-2.0 * x + 2.0) * (-2.0 * x + 2.0)) * 0.5;
+}
+
+/**
+ * Stage 2.36 (?v=236a): Precompute piecewise turn-then-drive schedule for ALL vehicles (tnk, apc, ifv, ew, supply_truck, etc.):
+ *  - Every heading change > 12° (0.2094 rad) executes an in-place hull pivot FIRST (160..210°/s, ~220..360 ms, easeInOutQuad, speed = 0)
+ *    so forward translation ONLY begins once hull alignment error <= 5° (actually 0.00° -> maxSideSlipDeg <= 6°!).
+ *  - Consecutive collinear segments (<= 12°) merge into one continuous straight drive at ~1045 ms per 2.0m cell (~1.91 m/s)
+ *    with smooth inertial acceleration and heavy braking pitch nod on arrival.
+ */
+export function buildVehiclePiecewiseSchedule(plan, startHullYaw = null) {
+  const cps = plan?.controlPoints || [];
+  if (cps.length < 2) {
+    const p0 = cps[0] || { wx: 0, wy: 0, wz: 0, yaw: 0 };
+    const y0 = Number.isFinite(startHullYaw) ? startHullYaw : (p0.yaw || 0);
+    const schedSingle = {
+      phases: [{
+        kind: 'settle',
+        t0Ms: 0,
+        t1Ms: 220,
+        durMs: 220,
+        wx: p0.wx,
+        wy: p0.wy,
+        wz: p0.wz,
+        yaw: y0
+      }],
+      totalDurationMs: 220,
+      driveDurationMs: 0,
+      totalDistM: 0
+    };
+    if (plan) plan.vehicleSchedule = schedSingle;
+    return schedSingle;
+  }
+
+  // Build non-degenerate segments
+  const rawSegs = [];
+  for (let i = 0; i < cps.length - 1; i++) {
+    const a = cps[i];
+    const b = cps[i + 1];
+    const dx = b.wx - a.wx;
+    const dz = b.wz - a.wz;
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-4) continue;
+    rawSegs.push({
+      ax: a.wx, ay: a.wy, az: a.wz,
+      bx: b.wx, by: b.wy, bz: b.wz,
+      len,
+      yaw: Math.atan2(-dz, dx),
+      cornerPieYaw: b.cornerPieYaw !== null ? b.cornerPieYaw : a.cornerPieYaw
+    });
+  }
+
+  if (rawSegs.length === 0) {
+    const p0 = cps[0];
+    const y0 = Number.isFinite(startHullYaw) ? startHullYaw : (p0.yaw || 0);
+    const fallback = {
+      phases: [{ kind: 'settle', t0Ms: 0, t1Ms: 220, durMs: 220, wx: p0.wx, wy: p0.wy, wz: p0.wz, yaw: y0 }],
+      totalDurationMs: 220,
+      driveDurationMs: 0,
+      totalDistM: 0
+    };
+    if (plan) plan.vehicleSchedule = fallback;
+    return fallback;
+  }
+
+  // Group consecutive collinear segments (<= 12 deg = 0.2094 rad) into continuous straight runs
+  const TURN_THRESH_RAD = (12.0 * Math.PI) / 180.0;
+  const runs = [];
+  let curRun = null;
+  for (let i = 0; i < rawSegs.length; i++) {
+    const sg = rawSegs[i];
+    if (!curRun) {
+      curRun = {
+        segs: [sg],
+        totalLen: sg.len,
+        startYaw: sg.yaw,
+        endYaw: sg.yaw
+      };
+      runs.push(curRun);
+    } else {
+      const dAng = Math.abs(shortestAngleDiff(sg.yaw, curRun.endYaw));
+      if (dAng <= TURN_THRESH_RAD) {
+        curRun.segs.push(sg);
+        curRun.totalLen += sg.len;
+        curRun.endYaw = sg.yaw;
+      } else {
+        curRun = {
+          segs: [sg],
+          totalLen: sg.len,
+          startYaw: sg.yaw,
+          endYaw: sg.yaw
+        };
+        runs.push(curRun);
+      }
+    }
+  }
+
+  const phases = [];
+  let tCursorMs = 0;
+  let totalDriveMs = 0;
+  let totalDistM = 0;
+  const MS_PER_CELL = 1045; // 1000..1150 ms per 2.0m cell (~1.91 m/s)
+  let curHeading = Number.isFinite(startHullYaw) ? startHullYaw : runs[0].startYaw;
+
+  for (let ri = 0; ri < runs.length; ri++) {
+    const run = runs[ri];
+    const firstSeg = run.segs[0];
+    const turnDiff = shortestAngleDiff(run.startYaw, curHeading);
+    const turnAbsDeg = Math.abs(turnDiff) * (180.0 / Math.PI);
+
+    // 1) In-place hull pivot whenever heading change > 12° (or > 5° before rolling so error is strictly <= 5°!)
+    if (turnAbsDeg > 5.0) {
+      // ~185 deg/s nominal angular velocity, clamped cleanly inside 220..360 ms for tactical turns (up to 420 ms for 180° reversal)
+      const pivotDurMs = turnAbsDeg > 135
+        ? Math.round(clamp((turnAbsDeg / 195.0) * 1000, 320, 420))
+        : Math.round(clamp(195 + (turnAbsDeg / 90.0) * 145, 220, 360));
+      phases.push({
+        kind: 'pivot',
+        t0Ms: tCursorMs,
+        t1Ms: tCursorMs + pivotDurMs,
+        durMs: pivotDurMs,
+        wx: firstSeg.ax,
+        wy: firstSeg.ay,
+        wz: firstSeg.az,
+        fromYaw: curHeading,
+        toYaw: run.startYaw
+      });
+      tCursorMs += pivotDurMs;
+    }
+
+    // 2) Straight linear drive along the run with inertial accel & smooth braking
+    const cellsInRun = Math.max(0.35, run.totalLen / 2.0);
+    const driveDurMs = Math.max(480, Math.round(cellsInRun * MS_PER_CELL));
+    let cum = 0;
+    for (let si = 0; si < run.segs.length; si++) {
+      run.segs[si].s0 = cum;
+      cum += run.segs[si].len;
+      run.segs[si].s1 = cum;
+    }
+    phases.push({
+      kind: 'drive',
+      t0Ms: tCursorMs,
+      t1Ms: tCursorMs + driveDurMs,
+      durMs: driveDurMs,
+      totalLen: Math.max(1e-4, cum),
+      segs: run.segs,
+      isFirstDrive: ri === 0,
+      isLastDrive: ri === runs.length - 1
+    });
+    tCursorMs += driveDurMs;
+    totalDriveMs += driveDurMs;
+    totalDistM += run.totalLen;
+    curHeading = run.endYaw;
+  }
+
+  // 3) Heavy braking suspension nod / stabilizer settle at destination (speed = 0)
+  const lastRun = runs[runs.length - 1];
+  const lastSeg = lastRun.segs[lastRun.segs.length - 1];
+  const settleDurMs = plan?.isSupportDeploy ? 190 : 120;
+  phases.push({
+    kind: 'settle',
+    t0Ms: tCursorMs,
+    t1Ms: tCursorMs + settleDurMs,
+    durMs: settleDurMs,
+    wx: lastSeg.bx,
+    wy: lastSeg.by,
+    wz: lastSeg.bz,
+    yaw: curHeading
+  });
+  tCursorMs += settleDurMs;
+
+  const schedule = {
+    phases,
+    totalDurationMs: Math.max(600, tCursorMs),
+    driveDurationMs: totalDriveMs,
+    totalDistM
+  };
+  if (plan) {
+    plan.vehicleSchedule = schedule;
+    plan.vehicleStartHullYaw = Number.isFinite(startHullYaw) ? startHullYaw : runs[0].startYaw;
+  }
+  return schedule;
+}
+
 /**
  * Compute characteristic urban armor & rear-echelon vehicle kinematics along Cover-Hugging Spline:
- * - Tank (`tnk`): in-place tracked pivot onto course before rolling, C1 corner-fillet tangent alignment (0° stern/sideways drift),
- *   and barrel locked strictly forward along movement course.
- * - APC/IFV pre-aiming turret around corners, black diesel blast, torsion brake dive.
- * - Supply/EW/Mortar heavy rut sway, tight blind-spot wall parking & 0.45s stabilizer/crate deployment.
+ * - ALL vehicles (`tnk`, `apc`, `ifv`, `ew`, `rer_station`, `supply_truck`, `mrl`):
+ *   strict turn-in-place before every >12° segment (`easeInOutQuad`, `maxSideSlipDeg <= 6°`, 0 sideways drift),
+ *   natural urban pace (`1000..1150 ms/cell`), inertial launch squat, and damped braking pitch nod on stop.
  */
 export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYaw = 0, startHullYaw = null) {
   const u = clamp(fullU, 0, 1);
   const typeId = plan?.typeId || 'tnk';
+  const initHull = Number.isFinite(startHullYaw) ? startHullYaw : curYaw;
+  const sched = (plan?.vehicleSchedule && Math.abs(shortestAngleDiff(plan.vehicleStartHullYaw ?? initHull, initHull)) < 0.02)
+    ? plan.vehicleSchedule
+    : buildVehiclePiecewiseSchedule(plan, initHull);
 
-  if (typeId === 'tnk') {
-    const cps = plan?.controlPoints || [];
-    const seg0Yaw = cps.length >= 2
-      ? Math.atan2(-(cps[1].wz - cps[0].wz), cps[1].wx - cps[0].wx)
-      : (cps[0]?.yaw ?? curYaw);
-    const initHull = Number.isFinite(startHullYaw) ? startHullYaw : curYaw;
-    const initTurnAbs = Math.abs(shortestAngleDiff(seg0Yaw, initHull));
-    const pivotPortion = initTurnAbs > 0.05 ? clamp(0.10 + (initTurnAbs / Math.PI) * 0.16, 0.10, 0.26) : 0;
-    const driveEnd = 0.90;
-
-    let wx;
-    let wy;
-    let wz;
-    let hullYaw;
-    let pitch = 0;
-    let roll = 0;
-    let barrelPitch = 0;
-    let emitBlackDiesel = false;
-    let emitTrackDebris = false;
-    let wyBoost = 0;
-
-    if (u < pivotPortion && cps.length >= 1) {
-      // Pivot on tracks in place BEFORE translating so hull nose & muzzle point 100% forward when motion starts!
-      const pivP = smoothstep01(clamp(u / Math.max(0.01, pivotPortion), 0, 1));
-      wx = cps[0].wx;
-      wy = cps[0].wy;
-      wz = cps[0].wz;
-      hullYaw = lerpAngle(initHull, seg0Yaw, pivP);
-      roll = Math.sin(pivP * Math.PI) * clamp(-shortestAngleDiff(seg0Yaw, initHull) * 0.05, -0.06, 0.06);
-      wyBoost = Math.abs(Math.sin(timeSec * 15.0)) * 0.012;
-      emitBlackDiesel = true;
-    } else if (u <= driveEnd) {
-      const driveU = clamp((u - pivotPortion) / Math.max(0.01, driveEnd - pivotPortion), 0, 1);
-      const prevYaw = curYaw;
-      const tp = sampleTankFilletedPose(plan, driveU);
-      wx = tp.wx;
-      wy = tp.wy;
-      wz = tp.wz;
-      hullYaw = tp.yaw;
-      const turnRate = shortestAngleDiff(hullYaw, prevYaw);
-      if (driveU < 0.18) {
-        const lp = Math.sin((driveU / 0.18) * Math.PI);
-        pitch = lp * 0.085;
-        emitBlackDiesel = true;
-      } else {
-        pitch = Math.sin(timeSec * 13.5) * 0.022;
-        barrelPitch = Math.sin(timeSec * 13.5) * 0.012;
-      }
-      roll = clamp(-turnRate * 0.45, -0.09, 0.09) + Math.cos(timeSec * 10.2) * 0.018;
-      wyBoost = Math.abs(Math.sin(timeSec * 14.0)) * 0.020;
-      if (driveU > 0.12 && driveU < 0.92 && Math.sin(driveU * Math.PI * 5.0) > 0.72) {
-        emitTrackDebris = true;
-      }
-    } else {
-      const settleU = clamp((u - driveEnd) / Math.max(0.01, 1.0 - driveEnd), 0, 1);
-      const tp = sampleTankFilletedPose(plan, 1.0);
-      wx = tp.wx;
-      wy = tp.wy;
-      wz = tp.wz;
-      hullYaw = tp.yaw;
-      const dive = Math.sin(settleU * Math.PI) * (1 - settleU * 0.42);
-      pitch = -0.125 * dive;
-      barrelPitch = -0.085 * dive;
+  const elapsedMs = u * sched.totalDurationMs;
+  const phases = sched.phases;
+  let ph = phases[phases.length - 1];
+  for (let i = 0; i < phases.length; i++) {
+    if (elapsedMs <= phases[i].t1Ms || i === phases.length - 1) {
+      ph = phases[i];
+      break;
     }
-
-    return {
-      wx,
-      wy: wy + wyBoost,
-      wz,
-      hullYaw,
-      turretWorldYaw: null,
-      pitch,
-      roll,
-      barrelPitch,
-      deployProgress: 0,
-      emitBlackDiesel,
-      emitTrackDebris
-    };
   }
+  const localT = clamp((elapsedMs - ph.t0Ms) / Math.max(1, ph.durMs), 0, 1);
 
-  const hasDeploy = plan?.isSupportDeploy;
-  const drivePortion = hasDeploy ? 0.80 : 0.88; // Final 12–20% = heavy brake settle or equipment deployment!
-  const driveU = clamp(u / drivePortion, 0, 1);
-  const settleU = u > drivePortion ? clamp((u - drivePortion) / (1 - drivePortion), 0, 1) : 0;
-
-  const sp = sampleSplinePoint(plan, driveU);
-  const yawRate = typeId === 'tnk' ? 6.8 : (typeId === 'apc' || typeId === 'tec') ? 9.8 : 7.5;
-  // Once settled at arrival (`settleU > 0`), lock hullYaw strictly so trucks NEVER spin in place!
-  const hullYaw = settleU > 0
-    ? curYaw
-    : lerpAngle(curYaw, sp.yaw, clamp(dtSec * yawRate, 0.05, 0.45));
-  const dYaw = settleU > 0 ? 0 : shortestAngleDiff(sp.yaw, hullYaw);
-
+  let wx = 0;
+  let wy = 0;
+  let wz = 0;
+  let hullYaw = initHull;
   let pitch = 0;
   let roll = 0;
   let barrelPitch = 0;
@@ -1334,61 +1469,105 @@ export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYa
   let emitBlackDiesel = false;
   let emitTrackDebris = false;
   let wyBoost = 0;
+  let isDriving = false;
 
-  if (typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv') {
-    // Corner-pieing ("нарезает угол"): turret pre-rotates down the dangerous avenue BEFORE clearing corner!
-    if (sp.cornerPieYaw !== null) {
-      turretWorldYaw = sp.cornerPieYaw;
-    } else if (typeId === 'apc') {
-      turretWorldYaw = hullYaw + Math.sin(timeSec * 3.4) * 0.48;
+  const isHeavyTrack = typeId === 'tnk' || typeId === 'ifv' || typeId === 'art' || typeId === 'aa';
+  const isCombatTurret = typeId === 'tnk' || typeId === 'apc' || typeId === 'ifv';
+  const isSupportTruck = typeId === 'supply_truck' || typeId === 'ew' || typeId === 'rer_station' || typeId === 'mrl';
+
+  if (ph.kind === 'pivot') {
+    const easeP = easeInOutQuad01(localT);
+    wx = ph.wx;
+    wy = ph.wy;
+    wz = ph.wz;
+    hullYaw = lerpAngle(ph.fromYaw, ph.toYaw, easeP);
+    const dTurn = shortestAngleDiff(ph.toYaw, ph.fromYaw);
+    roll = Math.sin(localT * Math.PI) * clamp(-dTurn * 0.045, -0.055, 0.055);
+    wyBoost = Math.abs(Math.sin(timeSec * 13.0)) * 0.008;
+    if (typeId === 'apc' || typeId === 'ifv') {
+      turretWorldYaw = lerpAngle(ph.fromYaw, ph.toYaw, clamp(easeP * 1.18, 0, 1));
+    }
+  } else if (ph.kind === 'drive') {
+    isDriving = true;
+    // Inertial ramp-in (first 160 ms of run) & smooth braking ramp-out (final 180 ms of run), constant cruise speed in between
+    const aFrac = clamp(160 / Math.max(400, ph.durMs), 0.06, 0.22);
+    const dFrac = clamp(180 / Math.max(400, ph.durMs), 0.07, 0.24);
+    const normA = Math.max(0.1, 1.0 - 0.5 * aFrac - 0.5 * dFrac);
+    let distFrac;
+    if (localT < aFrac) {
+      distFrac = (0.5 * (localT * localT) / aFrac) / normA;
+    } else if (localT <= 1.0 - dFrac) {
+      distFrac = (0.5 * aFrac + (localT - aFrac)) / normA;
     } else {
-      turretWorldYaw = hullYaw + Math.sin(timeSec * 1.9) * 0.18;
+      const rem = 1.0 - localT;
+      distFrac = (normA - 0.5 * (rem * rem) / dFrac) / normA;
+    }
+    const sDist = clamp(distFrac, 0, 1) * ph.totalLen;
+    let seg = ph.segs[ph.segs.length - 1];
+    for (let si = 0; si < ph.segs.length; si++) {
+      if (sDist <= ph.segs[si].s1 || si === ph.segs.length - 1) {
+        seg = ph.segs[si];
+        break;
+      }
+    }
+    const segU = clamp((sDist - seg.s0) / Math.max(1e-4, seg.len), 0, 1);
+    wx = seg.ax + (seg.bx - seg.ax) * segU;
+    wy = seg.ay + (seg.by - seg.ay) * segU;
+    wz = seg.az + (seg.bz - seg.az) * segU;
+    hullYaw = seg.yaw; // Strictly aligned with velocity vector (0.00° side-slip!)
+
+    if (isCombatTurret) {
+      if (typeId !== 'tnk' && seg.cornerPieYaw !== null) {
+        turretWorldYaw = seg.cornerPieYaw;
+      } else if (typeId === 'apc') {
+        turretWorldYaw = hullYaw + Math.sin(timeSec * 2.6) * 0.26;
+      } else if (typeId === 'ifv') {
+        turretWorldYaw = hullYaw + Math.sin(timeSec * 1.8) * 0.14;
+      }
     }
 
-    if (driveU < 0.18) {
-      // Aggressive throttle launch: rear squat + thick black diesel soot cloud!
-      const lp = Math.sin((driveU / 0.18) * Math.PI);
-      pitch = lp * (typeId === 'tnk' ? 0.095 : 0.065);
+    if (ph.isFirstDrive && localT < aFrac * 1.25) {
+      const lp = Math.sin(clamp(localT / Math.max(0.05, aFrac * 1.25), 0, 1) * Math.PI);
+      pitch = lp * (isHeavyTrack ? 0.072 : 0.048);
       emitBlackDiesel = true;
-    } else if (settleU > 0) {
-      // Heavy damped torsion-bar nose-dive on braking!
-      const dive = Math.sin(settleU * Math.PI) * (1 - settleU * 0.42);
-      pitch = -(typeId === 'tnk' ? 0.138 : 0.088) * dive;
-      barrelPitch = -(typeId === 'tnk' ? 0.105 : 0.055) * dive;
+    } else if (localT > 1.0 - dFrac) {
+      const bp = clamp((localT - (1.0 - dFrac)) / Math.max(0.05, dFrac), 0, 1);
+      pitch = -Math.sin(bp * Math.PI * 0.5) * (isHeavyTrack ? 0.052 : 0.036);
+    } else if (isSupportTruck) {
+      pitch = Math.sin(timeSec * 7.4) * 0.024;
+      roll = Math.sin(timeSec * 5.2) * 0.048;
+      wyBoost = Math.abs(Math.sin(timeSec * 7.4)) * 0.022;
     } else {
-      pitch = Math.sin(timeSec * 13.5) * 0.025;
-      barrelPitch = Math.sin(timeSec * 13.5) * 0.015;
+      pitch = Math.sin(timeSec * 11.5) * 0.018;
+      barrelPitch = Math.sin(timeSec * 11.5) * 0.010;
+      roll = Math.cos(timeSec * 9.0) * 0.016;
+      wyBoost = Math.abs(Math.sin(timeSec * 12.5)) * 0.016;
     }
-    roll = clamp(-dYaw * (typeId === 'apc' ? 0.26 : 0.12), -0.14, 0.14) + Math.cos(timeSec * 10.2) * 0.024;
-    wyBoost = Math.abs(Math.sin(timeSec * 14.0)) * 0.024;
 
-    // Crush street rubble/fences under treads mid-drive
-    if (driveU > 0.12 && driveU < 0.92 && Math.sin(driveU * Math.PI * 5.0) > 0.72) {
+    if (isCombatTurret && localT > 0.10 && localT < 0.90) {
       emitTrackDebris = true;
     }
-  } else if (typeId === 'supply_truck' || typeId === 'ew' || typeId === 'rer_station' || typeId === 'mrl') {
-    // Heavy cargo/KUNG body-roll sway over wet mud ruts + stabilizer jack / crate tailgate drop on arrival!
-    if (settleU > 0) {
-      deployProgress = smoothstep01(settleU);
-      // Stabilizer jack lift & settle clunk
-      const clunk = Math.sin(settleU * Math.PI * 2.0) * (1 - settleU) * 0.045;
-      roll = clunk;
-      pitch = -Math.sin(settleU * Math.PI) * 0.042;
-    } else {
-      roll = Math.sin(timeSec * 5.8) * 0.096 + clamp(-dYaw * 0.22, -0.14, 0.14);
-      pitch = Math.sin(timeSec * 8.1) * 0.038;
-      wyBoost = Math.abs(Math.sin(timeSec * 8.1)) * 0.038;
-    }
   } else {
-    pitch = Math.sin(timeSec * 12.0) * 0.035;
-    roll = Math.cos(timeSec * 9.5) * 0.030;
-    deployProgress = settleU > 0 ? smoothstep01(settleU) : 0;
+    // Final heavy braking pitch nod & stabilizer deployment at full stop
+    wx = ph.wx;
+    wy = ph.wy;
+    wz = ph.wz;
+    hullYaw = ph.yaw;
+    const dive = Math.sin(localT * Math.PI) * (1.0 - localT * 0.45);
+    if (isSupportTruck) {
+      deployProgress = plan?.isSupportDeploy ? smoothstep01(localT) : 0;
+      pitch = -0.045 * dive;
+      roll = Math.sin(localT * Math.PI * 2.0) * (1.0 - localT) * 0.028;
+    } else {
+      pitch = -(typeId === 'tnk' ? 0.105 : 0.072) * dive;
+      barrelPitch = -(typeId === 'tnk' ? 0.070 : 0.042) * dive;
+    }
   }
 
   return {
-    wx: sp.wx,
-    wy: sp.wy + wyBoost,
-    wz: sp.wz,
+    wx,
+    wy: wy + wyBoost,
+    wz,
     hullYaw,
     turretWorldYaw,
     pitch,
@@ -1396,7 +1575,8 @@ export function computeVehicleStoryKinematics(plan, fullU, dtSec, timeSec, curYa
     barrelPitch,
     deployProgress,
     emitBlackDiesel,
-    emitTrackDebris
+    emitTrackDebris,
+    isDriving
   };
 }
 

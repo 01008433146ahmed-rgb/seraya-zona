@@ -1428,9 +1428,11 @@ export class GameLoop {
     }
 
     if (!UnitManager.canUnitActivateDefend(s, u)) {
-      const lang = s.lang || 'ru';
-      soundEngine.playAlert('warn');
-      this.renderer?.showTacticalAlert?.(t(lang, 'click.no_ap_t'), 'warn', 1800);
+      if (!this._autoBattleActive && !this._autoBattle?.active && !this.aiRunning) {
+        const lang = s.lang || 'ru';
+        soundEngine.playAlert('warn');
+        this.renderer?.showTacticalAlert?.(t(lang, 'click.no_ap_t'), 'warn', 1800);
+      }
       return false;
     }
     if (s.pendingCombat) {
@@ -1448,7 +1450,8 @@ export class GameLoop {
 
     this._cancelAutoCycleTimer();
     if (this.isSquadCamActive() && !inSquadCamForUnit) this.renderer?.resetSquadCamOrbit?.();
-    if (s.scenarioId !== 'bakhmut') {
+    const isBotDrivenDefend = Boolean(this._autoBattleActive || this._autoBattle?.active || this.aiRunning || s.activeTeam !== 'player');
+    if (s.scenarioId !== 'bakhmut' && !isBotDrivenDefend) {
       this.renderer?.spawnSquadCallout?.(u.x, u.y, t(s.lang || 'ru', 'callout.overwatch'), 'overwatch', 1450);
     }
     const recPreviewBeforeHold = UnitManager.previewIdleRecovery?.(u, s);
@@ -1508,18 +1511,20 @@ export class GameLoop {
     this.ui.updateHoverWarning?.(0, 0, '');
     if (this.renderer?.canvas) this.renderer.canvas.style.cursor = '';
     setActionMode(s, 'normal');
-    soundEngine.playUiClick();
-    if (recPreviewBeforeHold?.reason === 'no_truck') {
-      const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
-      this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
-    } else {
-      this.renderer?.spawnFloatingText?.(
-        u.x,
-        u.y,
-        t(s.lang || 'ru', 'hud.hold_position_float'),
-        s.scenarioId === 'bakhmut' ? '#F5B942' : '#38bdf8',
-        0
-      );
+    if (!isBotDrivenDefend) {
+      soundEngine.playUiClick();
+      if (recPreviewBeforeHold?.reason === 'no_truck') {
+        const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
+        this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
+      } else {
+        this.renderer?.spawnFloatingText?.(
+          u.x,
+          u.y,
+          t(s.lang || 'ru', 'hud.hold_position_float'),
+          s.scenarioId === 'bakhmut' ? '#F5B942' : '#38bdf8',
+          0
+        );
+      }
     }
 
     this._recomputeHighlights();
@@ -8077,6 +8082,53 @@ export class GameLoop {
     }
   }
 
+  /**
+   * Stage 2.36 (?v=236a): Unified VisualActionBarrier check & rAF waiter (real-time 1.0x pacing).
+   */
+  isVisualBusy() {
+    return Boolean(this.renderer?.isVisualBusy?.() || this.renderer?.renderer3d?.isVisualBusy?.());
+  }
+
+  waitForVisualSettle({ postQuietMs = 0, minElapsedMs = 0, maxWaitMs = 14000, fastTest = false, shouldAbort = null } = {}) {
+    if (fastTest || (typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle))) {
+      return Promise.resolve(true);
+    }
+    const useRaf = typeof requestAnimationFrame === 'function' && !(typeof document !== 'undefined' && document.hidden);
+    const scheduleTick = useRaf
+      ? (cb) => requestAnimationFrame(cb)
+      : (cb) => setTimeout(() => cb(typeof performance !== 'undefined' ? performance.now() : Date.now()), 16);
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    let quietSinceMs = 0;
+    return new Promise((resolve) => {
+      const step = () => {
+        const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        if (typeof shouldAbort === 'function' && shouldAbort()) {
+          resolve(false);
+          return;
+        }
+        const totalElapsed = now - startMs;
+        if (totalElapsed >= maxWaitMs) {
+          resolve(true);
+          return;
+        }
+        const busy = this.isVisualBusy();
+        if (busy) {
+          quietSinceMs = 0;
+          scheduleTick(step);
+          return;
+        }
+        if (quietSinceMs === 0) quietSinceMs = now;
+        const quietElapsed = now - quietSinceMs;
+        if (totalElapsed >= minElapsedMs && quietElapsed >= postQuietMs) {
+          resolve(true);
+          return;
+        }
+        scheduleTick(step);
+      };
+      scheduleTick(step);
+    });
+  }
+
   _yieldToBrowserFrame(fastTest = false) {
     if (fastTest || (typeof document !== 'undefined' && document.hidden) || typeof requestAnimationFrame !== 'function') {
       return new Promise((res) => setTimeout(res, 0));
@@ -8181,8 +8233,22 @@ export class GameLoop {
       this.state.pendingCombat = null;
       this.ui.hideCombatPreview?.();
     }
-    // Stage 2.13d Node 3 + 2.14 Node 3 + 2.16c Node 2.3: Immediately clear hoverTile, active aiming, splash contours,
-    // stale refusal banners, residual РАССВЕТ recon_wave circles, and expired telegraphs on Frame 0 of End Turn!
+    const fastEndTurn = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+    const sessionAtEntry = this._matchSession;
+    this._endTurnInFlight = true;
+    // Stage 2.36 (?v=236a): Let any in-flight player march, РАССВЕТ wave, FPV dive, or shell impact finish before switching to Enemy Turn!
+    if (!fastEndTurn && this.isVisualBusy()) {
+      await this.waitForVisualSettle({
+        postQuietMs: 220,
+        maxWaitMs: 12000,
+        shouldAbort: () => this._matchSession !== sessionAtEntry || !this.inGame || !this.state || this.state.over
+      });
+      if (this._matchSession !== sessionAtEntry || !this.inGame || !this.state || this.state.activeTeam !== 'player' || this.aiRunning || this.state.over) {
+        if (this._matchSession === sessionAtEntry) this._endTurnInFlight = false;
+        return;
+      }
+    }
+    // Clear hoverTile, active aiming, splash contours, stale refusal banners, residual recon circles & expired telegraphs
     this.state.hoverTile = null;
     this._clearAimLinesForShot(400);
     this.uiState.assaultWeaponMode = 'mg';
@@ -8197,8 +8263,6 @@ export class GameLoop {
     this.ui.hideTacticalAlertBanner?.();
     setActionMode(this.state, 'normal');
     clearHighlights(this.state);
-    const sessionAtEntry = this._matchSession;
-    this._endTurnInFlight = true;
     this._advanceOnboarding('end_turn');
     this._cancelAutoCycleTimer();
     this._cancelHqReturnTimer?.();
@@ -8358,6 +8422,14 @@ export class GameLoop {
       while (actionSteps < maxAiSteps && tickCounter++ < maxAiTicks && this._matchSession === session && this.state && !this.state.over && this.inGame) {
         if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
         const fastTestNow = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+        // Stage 2.36 (?v=236a): Guarantee strictly 1 active moving/shooting unit on screen before pulling next AI action!
+        if (!fastTestNow && this.isVisualBusy()) {
+          await this.waitForVisualSettle({
+            postQuietMs: 60,
+            maxWaitMs: 12000,
+            shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
+          });
+        }
         // Yield cleanly to browser render loop between every AI unit chunk so 3D FPS & camera stay silky smooth!
         await this._yieldToBrowserFrame(fastTestNow);
         if (this._matchSession !== session || !this.inGame || !this.state || this.state.over) break;
@@ -8381,19 +8453,28 @@ export class GameLoop {
         const act = step.action;
         if (act) {
           actionSteps++;
-          // Stage 2.21b Node 3.1: Start continuous 3D march IMMEDIATELY for EVERY AI move right after executeNextAiAction
-          // so no enemy unit EVER teleports for 1+ frames before march animation begins!
+          // Stage 2.21b Node 3.1 + Stage 2.36 (?v=236a): Start continuous 3D march IMMEDIATELY ONLY for visible/partially-visible AI moves
+          // (deep-FoW invisible shuffles skip 3D march so _unitMarches never stacks invisible movers alongside visible units!).
           if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
             const mvUNow = getUnitById(this.state, act.unitId);
             if (mvUNow) {
               const mvPathNow = Array.isArray(act.path) && act.path.length >= 2
                 ? act.path
                 : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
-              const mvDefNow = getUnitType(mvUNow.typeId);
-              this.renderer?.startUnitMarch?.(mvUNow, mvPathNow, mvDefNow?.chassis || 'foot', this.state, {
-                moveCamMode: 'hq',
-                threatMap: this.uiState.threatMap
-              });
+              const fogPNow = this.state.fog?.player;
+              const anyWaypointVisible = Boolean(
+                mvUNow.team === 'player' ||
+                mvUNow.spotted ||
+                (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
+                mvPathNow.some((pt) => pt && !fogPNow?.[pt.y]?.[pt.x] && mvUNow.concealedFor?.player !== true)
+              );
+              if (anyWaypointVisible) {
+                const mvDefNow = getUnitType(mvUNow.typeId);
+                this.renderer?.startUnitMarch?.(mvUNow, mvPathNow, mvDefNow?.chassis || 'foot', this.state, {
+                  moveCamMode: 'hq',
+                  threatMap: this.uiState.threatMap
+                });
+              }
               act._marchAlreadyStarted = true;
             }
           }
@@ -8412,9 +8493,12 @@ export class GameLoop {
               const fx = act.toX ?? act.fromX;
               const fy = act.toY ?? act.fromY;
               const actUnit = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+              const mvPathCheck = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2) ? act.path : null;
               isVisibleToPlayer = Boolean(
                 actUnit?.team === 'player' ||
                 (fx != null && fy != null && !this.state.fog?.player?.[fy]?.[fx] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true)) ||
+                (mvPathCheck && mvPathCheck.some((pt) => pt && !this.state.fog?.player?.[pt.y]?.[pt.x] && (!actUnit || actUnit.spotted || actUnit.concealedFor?.player !== true))) ||
+                (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
                 (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
                 act.type === 'hq'
               );
@@ -8617,11 +8701,8 @@ export class GameLoop {
                       const glideDur = act.type === 'fire' || act.type === 'hq' ? 340 : 360;
                       this.renderer?.glideTo(this.state, camX, camY, glideDur);
                     }
-                    if (!fastTestNow) {
-                      const moveWaitMs = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2)
-                        ? Math.round(Math.max(240, Math.min(920, (act.path.length - 1) * 160)))
-                        : (act.type === 'move' ? 380 : 380);
-                      await sleep(moveWaitMs);
+                    if (!fastTestNow && (act.type === 'fire' || act.type === 'hq')) {
+                      await sleep(340);
                     }
                   }
                   if ((act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
@@ -8690,15 +8771,25 @@ export class GameLoop {
               this._forceCloseAiStepAnims();
             }
             const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-            // Stage 2.23i Node 2.2: Strict FoW batching (4ms for invisible rear actions -> <= 350ms total!),
-            // clear 840ms hold on visible strikes, smooth ~160ms/tile pacing on visible moves.
-            const rawWait = !isVisibleToPlayer
-              ? 4
-              : (usedThreeBeatDirector ? 920 : (act.type === 'hq' ? 880 : act.type === 'fire' ? 840 : 260));
-            const aiWatchdog = abSpd < 1 ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / abSpd) : AI_UNIT_STEP_WATCHDOG_MS;
-            const waitMs = fastTestNow ? 2 : Math.min(aiWatchdog - 300, Math.round(rawWait / abSpd));
-            if (isVisibleToPlayer && !fastTestNow && (act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
-              this._lastEnemyTurnTelemetry.visibleStrikeHoldsMs.push(waitMs);
+            const stepWatchdogMs = Math.max(14000, Math.round(14000 / abSpd));
+            if (fastTestNow) {
+              await sleep(2);
+            } else if (!isVisibleToPlayer && !this.isVisualBusy()) {
+              await sleep(4);
+            } else {
+              // Stage 2.36 (?v=236a): Strict sequential enemy action barrier — wait for full tactical march or projectile flight
+              // + 400 ms post-impact readability hold + 350 ms calm inter-unit pause (maxConcurrentMovingUnits === 1)!
+              const postPauseMs = Math.round((act.type === 'fire' || act.type === 'hq' ? 360 : 340) / abSpd);
+              const tWait0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              await this.waitForVisualSettle({
+                postQuietMs: postPauseMs,
+                maxWaitMs: stepWatchdogMs - 400,
+                shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
+              });
+              const heldMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tWait0);
+              if (isVisibleToPlayer && (act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
+                this._lastEnemyTurnTelemetry.visibleStrikeHoldsMs.push(heldMs);
+              }
             }
             if (usedThreeBeatDirector && this._lastEnemyTurnTelemetry) {
               this._lastEnemyTurnTelemetry.actions.push({
@@ -8712,19 +8803,18 @@ export class GameLoop {
                 visible: true
               });
             }
-            await sleep(waitMs);
             if (isVisibleToPlayer && !fastTestNow && Array.isArray(this._lastAiTurnBeats) && this._lastAiTurnBeats.length > 0) {
               const lastB = this._lastAiTurnBeats[this._lastAiTurnBeats.length - 1];
               if (lastB && lastB.durationMs == null) {
-                lastB.durationMs = Math.round(((typeof performance !== 'undefined' ? performance.now() : Date.now()) - lastB.startMs) + (usedThreeBeatDirector ? 0 : (act.type === 'move' ? 320 : 380)));
+                lastB.durationMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - lastB.startMs);
               }
             }
           })();
-          const aiStepLimit = this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
-            ? Math.round(AI_UNIT_STEP_WATCHDOG_MS / 0.5)
-            : AI_UNIT_STEP_WATCHDOG_MS;
+          const aiStepLimit = Math.max(15000, this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
+            ? Math.round(15000 / 0.5)
+            : 15000);
           await runWithStepWatchdog(stepWork, aiStepLimit, () => {
-            console.warn('[AI Turn] Step watchdog (>3.5s) forced animation close for action:', act.type, act.unitId);
+            console.warn('[AI Turn] Step watchdog (>15s) forced animation close for action:', act.type, act.unitId);
             this._forceCloseAiStepAnims();
           });
           if (this._matchSession !== session || !this.inGame || !this.state) return;
@@ -8783,9 +8873,17 @@ export class GameLoop {
           }
           const fastTestCache = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
           const abSpdCache = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-          await sleep(fastTestCache ? 5 : Math.round(520 / abSpdCache));
+          if (fastTestCache) {
+            await sleep(5);
+          } else {
+            await this.waitForVisualSettle({
+              postQuietMs: Math.round(350 / abSpdCache),
+              maxWaitMs: 12000,
+              shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
+            });
+          }
         })();
-        await runWithStepWatchdog(cacheWork, AI_UNIT_STEP_WATCHDOG_MS * 2, () => {
+        await runWithStepWatchdog(cacheWork, 15000, () => {
           this._forceCloseAiStepAnims();
         });
       }
@@ -8802,9 +8900,43 @@ export class GameLoop {
         return;
       }
 
+      // Stage 2.36 (?v=236a) Turn Transition Barrier:
+      // NEVER increment turn counter or render «ХОД N+1 / 12» until ALL enemy marches, airborne projectiles,
+      // explosions, and -HP popups have settled + final 420 ms reading pause after last impact!
+      const fastPreFlip = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
+      if (!fastPreFlip) {
+        await this.waitForVisualSettle({
+          postQuietMs: 420,
+          maxWaitMs: 14000,
+          shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state
+        });
+      }
+      if (this._matchSession !== session || !this.inGame || !this.state) return;
+
       // Finalize enemy end-of-turn idle recovery before advancing turn counter
       const enemyEndRes = UnitManager.endTeamTurn(this.state, 'enemy');
       this._handleRecoveryEvents(enemyEndRes?.recoveryEvents);
+
+      // Snapshot exact VisualActionBarrier state right at turn-number increment for audit verification
+      const flipTel = this.renderer?.renderer3d?.getVisualBarrierTelemetry?.() || null;
+      if (flipTel) {
+        const premature = (flipTel.activeProjectilesCount > 0 || flipTel.activeMovingUnitsCount > 0 || flipTel.msSinceLastImpact < 350);
+        this._lastTurnFlipBarrierAudit = {
+          nextTurn: (this.state.turn || 1) + 1,
+          atMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
+          activeProjectilesCount: flipTel.activeProjectilesCount,
+          activeMovingUnitsCount: flipTel.activeMovingUnitsCount,
+          msSinceLastEnemyImpact: flipTel.msSinceLastImpact,
+          premature
+        };
+        if (this._autoBattleTelemetry) {
+          this._autoBattleTelemetry.turnFlipAudits = this._autoBattleTelemetry.turnFlipAudits || [];
+          this._autoBattleTelemetry.turnFlipAudits.push(this._lastTurnFlipBarrierAudit);
+          if (premature) {
+            this._autoBattleTelemetry.prematureTurnFlipCount = (this._autoBattleTelemetry.prematureTurnFlipCount || 0) + 1;
+          }
+        }
+      }
 
       // Begin next player turn
       this.state.turn += 1;
@@ -16459,7 +16591,15 @@ export class GameLoop {
             });
             this.renderer?.recordTrackPath?.(usedPath, 'wheeled');
             this._markTurnStep('supply');
-            await sleep(Math.round(360 / spd));
+            if (fastTest) {
+              await sleep(5);
+            } else {
+              await this.waitForVisualSettle({
+                postQuietMs: Math.round(240 / spd),
+                maxWaitMs: 12000,
+                shouldAbort: () => !this.inGame || this.state !== s || s.over
+              });
+            }
           }
         }
 
@@ -16567,7 +16707,7 @@ export class GameLoop {
       const spd = this._autoBattle?.active ? (this._autoBattle.speed || 1) : 1;
       await runWithStepWatchdog(
         this._executeAutonomousSupplyTact5({ speed: spd }),
-        AUTO_BATTLE_STEP_WATCHDOG_MS,
+        Math.max(18000, AUTO_BATTLE_STEP_WATCHDOG_MS * 3),
         () => this._forceCloseAiStepAnims()
       );
     } finally {
@@ -16629,6 +16769,9 @@ export class GameLoop {
       rpgShotsCount: 0,
       grenadeThrowsCount: 0,
       stalledFullTurnsCount: 0,
+      prematureTurnFlipCount: 0,
+      turnFlipAudits: [],
+      supportStrikeEvents: [],
       turnSnapshots: [],
       lastStopAtMs: 0
     };
@@ -16833,6 +16976,15 @@ export class GameLoop {
       this.state &&
       !this.state.over
     );
+  }
+
+  _waitForAutoBattleVisualSettle(runId, session, { postQuietMs = 250, minElapsedMs = 0, maxWaitMs = 14000 } = {}) {
+    return this.waitForVisualSettle({
+      postQuietMs,
+      minElapsedMs,
+      maxWaitMs,
+      shouldAbort: () => !this._isAutoBattleRunValid(runId, session)
+    });
   }
 
   _waitAutoBattleRafMs(ms, runId, session, onFrame = null) {
@@ -18311,14 +18463,36 @@ export class GameLoop {
       }
     }
 
-    const r3d = this.renderer?.renderer3d;
     if (action.kind === 'move') {
-      await this._waitAutoBattleRafMs(Math.max(180, Math.round(1450 / spd)), runId, session, (elapsed) => (
-        elapsed >= Math.max(60, Math.round(180 / spd)) && !r3d?._unitMarches?.has?.(u.uid)
-      ));
-      await this._waitAutoBattleRafMs(Math.max(35, Math.round(140 / spd)), runId, session);
+      await this._waitForAutoBattleVisualSettle(runId, session, {
+        postQuietMs: Math.max(80, Math.round(250 / spd)),
+        maxWaitMs: 14000
+      });
     } else if (action.kind === 'attack' || action.kind === 'recon_scan') {
-      await this._waitAutoBattleRafMs(Math.max(80, Math.round(420 / spd)), runId, session);
+      const isStrikeOrReconAsset = Boolean(
+        u.typeId === 'mor' ||
+        u.typeId === 'mortar' ||
+        u.typeId === 'fpv' ||
+        u.typeId === 'fpv_fiber' ||
+        u.typeId === 'bmb' ||
+        u.typeId === 'rec' ||
+        u.typeId === 'uav' ||
+        action.kind === 'recon_scan'
+      );
+      if (isStrikeOrReconAsset && this._autoBattleTelemetry?.supportStrikeEvents) {
+        this._autoBattleTelemetry.supportStrikeEvents.push({
+          turn: s.turn,
+          kind: action.kind,
+          typeId: u.typeId,
+          uid: u.uid,
+          issuedAtMs: typeof performance !== 'undefined' ? performance.now() : Date.now()
+        });
+      }
+      await this._waitForAutoBattleVisualSettle(runId, session, {
+        postQuietMs: Math.max(100, Math.round(270 / spd)),
+        minElapsedMs: isStrikeOrReconAsset ? Math.round(1020 / spd) : 0,
+        maxWaitMs: 14000
+      });
     }
     return true;
   }
@@ -18456,14 +18630,25 @@ export class GameLoop {
         }
         const curTurnStats = turnStatsByTurn.get(s.turn);
 
-        // Phase 0: HQ Command Support (РАССВЕТ, АРТА, РАКЕТА, ПОДВОЗ) — checked before & between unit moves with 0 friendly fire!
+        // Phase 0: HQ Command Support (РАССВЕТ, АРТА, РАКЕТА, ПОДВОЗ) — strictly sequential via VisualActionBarrier (>= 950ms interval, 0 friendly fire!)
+        if (!(await this._waitForAutoBattleVisualSettle(runId, session, { postQuietMs: 60, maxWaitMs: 14000 }))) break;
         const hqAction = this._pickBestAutoBattleHqAction(s);
         if (hqAction) {
           const alliesHpPreHq = getAliveUnits(s, 'player').map((a) => ({ uid: a.uid, hp: a.hp }));
+          const hqIssuedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
           const okHq = this._executeSingleAutoDecision(hqAction, null);
           if (okHq) {
             if (this._autoBattleTelemetry?.hqSupportUsed && hqAction.supportId in this._autoBattleTelemetry.hqSupportUsed) {
               this._autoBattleTelemetry.hqSupportUsed[hqAction.supportId]++;
+            }
+            if (this._autoBattleTelemetry?.supportStrikeEvents) {
+              this._autoBattleTelemetry.supportStrikeEvents.push({
+                turn: s.turn,
+                kind: 'hq_support',
+                typeId: hqAction.supportId,
+                uid: null,
+                issuedAtMs: hqIssuedAtMs
+              });
             }
             for (const ab of alliesHpPreHq) {
               const liveA = getUnitById(s, ab.uid);
@@ -18473,8 +18658,11 @@ export class GameLoop {
             }
             this.ui?.invalidateHud6aCache?.();
             this.ui.updateHud(s, this.uiState);
-            const hqWait = hqAction.supportId === 'hq_artillery' ? 520 : hqAction.supportId === 'hq_missile' ? 420 : 260;
-            if (!(await this._waitAutoBattleRafMs(Math.max(60, Math.round(hqWait / spd)), runId, session))) break;
+            if (!(await this._waitForAutoBattleVisualSettle(runId, session, {
+              postQuietMs: Math.max(120, Math.round(340 / spd)),
+              minElapsedMs: Math.round(1040 / spd),
+              maxWaitMs: 14000
+            }))) break;
             const vicHq = this._checkVictoryWithSectorCollapse(s);
             if (vicHq?.over || s.over) {
               this._finishMatch();
@@ -18616,6 +18804,13 @@ export class GameLoop {
 
         if (unitActed && s.turn === 1) {
           this._autoBattleTelemetry.friendlyUnitsExecutedTacticalActionsTurn1++;
+        }
+        // Stage 2.36 (?v=236a): Calm 320..420 ms reading pause after all visuals of unit U finish before selecting next unit!
+        if (unitActed) {
+          if (!(await this._waitForAutoBattleVisualSettle(runId, session, {
+            postQuietMs: Math.max(120, Math.round(360 / spd)),
+            maxWaitMs: 14000
+          }))) break;
         }
       }
     } finally {
@@ -18959,6 +19154,7 @@ export class GameLoop {
           });
         }
         soundEngine.playResupply?.();
+        this.renderer?.renderer3d?.spawnSupplyDrop3D?.(decision.toX, decision.toY);
         const uName = resuppliedAlly ? t(lang, getUnitType(resuppliedAlly.typeId)?.nameKey || resuppliedAlly.typeId) : '';
         this._pushCombatLog({ x: decision.toX, y: decision.toY, kind: 'heal', key: 'log.ev.hq_resupply', params: { unit: uName } });
         this.renderer?.spawnSquadCallout?.(decision.toX, decision.toY, t(lang, 'callout.hq_resupplied'), 'green', 1400);
