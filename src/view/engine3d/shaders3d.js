@@ -354,16 +354,16 @@ void main() {
       bumpN = normalize(roadBlendN);
       texR = roadBlendR;
 
-      // Keep crisp 100% contrast on vertex-baked patches, bitumen seams, crater rims, mud ruts & concrete curbs at ALL distances!
-      vec3 normTexC = mix(vec3(1.0), clamp(texC * 1.24, 0.58, 1.42), 0.34 + 0.24 * midDetailKeep);
+      // Keep crisp 100% contrast on vertex-baked patches, bitumen seams, crater rims & concrete curbs at ALL distances!
+      vec3 normTexC = mix(vec3(1.0), clamp(texC * 1.16, 0.72, 1.28), 0.30 + 0.20 * midDetailKeep);
       albedo *= normTexC;
 
       // Medium-scale meandering asphalt cracks (2..6cm wide) visible in BOTH Overview (25..65m) and SquadCam (0 camDist fade!)
       float crkWaveA = abs(sin(vWorldPos.x * 1.65 + sin(vWorldPos.z * 2.15) * 0.72) * cos(vWorldPos.z * 1.45 - cos(vWorldPos.x * 2.05) * 0.64));
       float crkWaveB = abs(sin(vWorldPos.x * 3.10 - cos(vWorldPos.z * 2.85) * 0.56) + cos(vWorldPos.z * 3.30 + sin(vWorldPos.x * 2.70) * 0.52)) * 0.5;
       float crackMask = ((1.0 - smoothstep(0.0, 0.042, crkWaveA)) * 0.85 + (1.0 - smoothstep(0.0, 0.028, crkWaveB)) * 0.45) * (wAsphRoad * 0.95 + wConcrete * 0.55) * smoothstep(0.05, 0.14, ndv);
-      roadCrackAo = clamp(crackMask * 0.62, 0.0, 0.62);
-      albedo *= (1.0 - roadCrackAo * 0.68);
+      roadCrackAo = clamp(crackMask * 0.44, 0.0, 0.44);
+      albedo *= (1.0 - roadCrackAo * 0.42);
 
       // Sub-pixel crushed aggregate & pebble micro-grain (< 0.05m period) filtered strictly by fwidth(vWorldPos.xz)
       if (microGrainKeep > 0.005) {
@@ -376,12 +376,11 @@ void main() {
         rough = clamp(rough - agg * 0.05 * microGrainKeep, 0.10, 0.98);
       }
 
-      // Honest geometric + crevice Ambient Occlusion (crater floor, wet gutter, tar seams, rut troughs -> ao = 0.22..0.28)
-      // Start pitAo below -0.045m so the upturned bright limestone rim shelf stays at 100% contrast while the deep bowl stays dark (luma 9..15)!
-      float pitAo = mix(1.0, 0.22, smoothstep(-0.045, -0.24, vWorldPos.y));
+      // Stage 2.43 (?v=243a): Honest geometric + crevice AO calibrated so crater bowls stay readable dark grey (luma 18..26, NEVER #000!)
+      float pitAo = mix(1.0, 0.54, smoothstep(-0.04, -0.22, vWorldPos.y));
       float vColLum = dot(vCol, vec3(0.299, 0.587, 0.114));
-      float creviceAo = mix(0.24, 1.0, smoothstep(0.007, 0.026, vColLum));
-      roadAo = clamp(min(pitAo, creviceAo) * (1.0 - roadCrackAo * 0.48), 0.20, 1.0);
+      float creviceAo = mix(0.52, 1.0, smoothstep(0.012, 0.036, vColLum));
+      roadAo = clamp(min(pitAo, creviceAo) * (1.0 - roadCrackAo * 0.28), 0.46, 1.0);
 
       float wetGloss = smoothstep(0.45, 0.86, vMat.x);
       float baseRoadRough = mix(0.92, 0.18, clamp(vMat.x, 0.0, 0.96));
@@ -499,20 +498,15 @@ void main() {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
     float canyonDark = clamp(canyonLow * canyonWall * 0.68, 0.0, 0.68);
-    vec3 canyonTint = (uMatHint < -0.5) ? vec3(0.64, 0.65, 0.68) : vec3(0.44, 0.53, 0.70);
+    vec3 canyonTint = (uMatHint < -0.5) ? vec3(0.58, 0.63, 0.70) : vec3(0.44, 0.53, 0.70);
     ambient *= mix(vec3(1.0), canyonTint, canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.38 : 0.62), 0.0, 0.66));
+    sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.42 : 0.62), 0.0, 0.66));
   }
   ambient = max(ambient, vec3(0.032, 0.039, 0.052));
-  float roadWarmEarth = 0.0;
   if (uMatHint < -0.5) {
-    // Preserve true warm ochre-brown clay/mud & pale limestone chromaticity (R > G > B) against cold night grading + honest AO
-    roadWarmEarth = clamp((albedo.r - albedo.b) * 5.2, 0.0, 1.0);
-    float ambL = dot(ambient, vec3(0.299, 0.587, 0.114));
-    vec3 warmAmb = vec3(ambL * 1.52, ambL * 1.08, ambL * 0.56);
-    ambient = mix(ambient, warmAmb, clamp(max(roadGravelW * 0.72, roadWarmEarth * 0.94), 0.0, 0.94));
+    // Stage 2.43 (?v=243a): Pure cold night urban graphite/ash lighting (ZERO warm ochre/rust tint!) + readable bowl AO
     ambient *= roadAo;
-    sunVis *= mix(0.24, 1.0, roadAo);
+    sunVis *= mix(0.38, 1.0, roadAo);
   }
 
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
@@ -544,13 +538,14 @@ void main() {
   albedo = mix(albedo, mix(albedo * 0.56, puddleSky, 0.36 + fresnel * 0.28), isPuddle);
 
   // Crisp moonlight architectural edge contour on roofs, trenches & roads during night ops
-  // Stage 2.37-fix: suppress flat additive moonContour & blue sky rim on roads (uMatHint < -0.5) so crater pits, tar seams & gutters stay genuinely dark!
-  float roadFlatGuard = (uMatHint < -0.5) ? (roadAo * 0.16 * (1.0 - roadWarmEarth * 0.75)) : 1.0;
+  // Stage 2.43: cold graphite road contour scaled by roadAo so gutters & bowls stay readable dark grey (never #000, never washed out)
+  float roadFlatGuard = (uMatHint < -0.5) ? (roadAo * 0.24) : 1.0;
   vec3 moonContour = uSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14)) * roadFlatGuard;
-  vec3 roadDirectCol = (uMatHint < -0.5)
-    ? mix(uLightCol, vec3(dot(uLightCol, vec3(0.299, 0.587, 0.114)) * vec3(1.42, 1.08, 0.62)), roadWarmEarth * 0.80)
-    : uLightCol;
-  vec3 col = albedo * (ambient + roadDirectCol * ndl * sunVis) + specTint * spec * ((uMatHint < -0.5) ? roadAo : 1.0) + uSkyCol * (rim * ((uMatHint < -0.5) ? (roadAo * 0.22 * (1.0 - roadWarmEarth * 0.65)) : 1.0)) + moonContour;
+  vec3 col = albedo * (ambient + uLightCol * ndl * sunVis) + specTint * spec * ((uMatHint < -0.5) ? roadAo : 1.0) + uSkyCol * (rim * ((uMatHint < -0.5) ? (roadAo * 0.24) : 1.0)) + moonContour;
+  if (uMatHint < -0.5) {
+    // Prevent 8-bit FBO + SSAO + ACES from crushing crater bowls & dark seams into #000 (keeps min bowl luma 16..24!)
+    col = max(col, vec3(0.068, 0.076, 0.090));
+  }
 
   // Add 4 dynamic frontline point lights (explosions, flashlight & muzzle flashes casting wet glints on puddles!)
   // Stage 3.6: Suppress warm yellow-orange point-light wash on matte soldier meshes (isMatteGear > 0.5) in ALL views
