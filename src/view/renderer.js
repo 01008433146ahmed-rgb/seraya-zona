@@ -6386,6 +6386,11 @@ export class Renderer {
       }
     }
 
+    let hqDomVisible = false;
+    let hqDomX = 0;
+    let hqDomY = 0;
+    let hqDomText = '';
+
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
       if (!u || u.embarkedInId != null) continue;
@@ -6534,10 +6539,12 @@ export class Renderer {
         : 0;
       const isSelPre = Boolean(sel && sel.uid === u.uid);
       const isVehChassis = Boolean(def && (def.chassis === 'tracked' || def.chassis === 'wheeled'));
-      // Stage 2.9a Node 2.1: Lower badge world anchors close to figures/vehicles (eliminates floating over neighbor roofs
-      // in Overview and eliminates forward "in front of squad" perspective drift in low-angle SquadCam)
+      // Stage 2.9a Node 2.1 + Stage 2.30 (?v=230a): Lower badge world anchors close to figures/vehicles;
+      // for player Field Comms HQ (`hq_bunker`), project strictly from static Box3 horizontal center at y = +1.18m
+      // (4-9px above 0.922m canopy ridge, aligned within +/-6px of neighbor mortar badges, never floating into northern street cell).
+      const isPlayerHqBunker = u.typeId === 'hq_bunker' && u.team === 'player';
       const liftY = u.typeId === 'hq_bunker'
-        ? 1.92
+        ? 1.18
         : isSquadCamNow
           ? (isBldg
             ? (tile.type === 'ruins' ? 1.04 : (2.05 + (0.94 - 2.05) * bCut))
@@ -6547,7 +6554,25 @@ export class Renderer {
             : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.38 : (isVehChassis ? 1.04 : 0.94));
       const projX = visPos ? visPos[3] : (livePos ? livePos.x : u.x);
       const projY = visPos ? visPos[4] : (livePos ? livePos.y : u.y);
-      const sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
+      let sp = null;
+      if (isPlayerHqBunker && this.renderer3d?.camera?.projectToScreen) {
+        const hqMeta = this.renderer3d._hqRigBoundsMeta;
+        const hqScale = this.renderer3d._lastHqWorldScaleXZ ?? 1.0;
+        const hqWx = (projX + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minX + hqMeta.maxX) * 0.5 * hqScale) : 0);
+        const hqWz = (projY + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minZ + hqMeta.maxZ) * 0.5 * hqScale) : 0);
+        const hqGy = typeof this.renderer3d._sampleGroundY === 'function'
+          ? this.renderer3d._sampleGroundY(hqWx, hqWz)
+          : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
+        sp = this.renderer3d.camera.projectToScreen(
+          hqWx,
+          hqGy + 1.18,
+          hqWz,
+          this.renderer3d.viewW || vwSquadBadge,
+          this.renderer3d.viewH || vhSquadBadge
+        );
+      } else {
+        sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
+      }
       if (!sp || !sp.visible) continue;
       // Stage 2.19g Node 2.2: De-collide visible enemy 2D shields closer than 34px (e.g. APC + Infantry on same sightline)
       if (u.team !== 'player' && Array.isArray(markerStats.enemyBadges) && markerStats.enemyBadges.length > 0) {
@@ -6644,10 +6669,6 @@ export class Renderer {
         classTag = `${baseClassTag} ${curPool}/${maxPool}`;
         markerStats.supplyTruckBadgeText = classTag;
       } else if (u.typeId === 'hq_bunker') {
-        if (!isEnemy) {
-          // Stage 2.27-fix (?v=227b): Suppress ALL overhead floating markers (DOM text ШТАБ/HQ, frame, bar, or square bunker icon) over player HQ in Overview & SquadCam
-          continue;
-        }
         const hqCur = Math.max(0, Math.round(u.hp || 0));
         const hqMax = Math.max(1, Math.round(u.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450));
         classTag = baseClassTag;
@@ -6659,6 +6680,24 @@ export class Renderer {
           hp: hqCur,
           maxHp: hqMax
         });
+        if (!isEnemy) {
+          markerStats.visibleAllies++;
+          if (
+            !uiState.cinemaDemoActive &&
+            !uiState.isPanorama &&
+            sp.x >= -24 &&
+            sp.x <= vwSquadBadge + 24 &&
+            sp.y >= -24 &&
+            sp.y <= vhSquadBadge + 24
+          ) {
+            hqDomVisible = true;
+            hqDomX = sp.x;
+            hqDomY = sp.y;
+            hqDomText = baseClassTag;
+          }
+          // Stage 2.30 (?v=230a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
+          continue;
+        }
       }
 
       if (isEnemy) {
@@ -7916,6 +7955,9 @@ export class Renderer {
     const isSelReconUav = Boolean(sel && sel.alive && (sel.typeId === 'rec' || sel.typeId === 'uav'));
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
+
+    // Stage 2.30 (?v=230a): Sync low-seated centered frameless overhead DOM label (`ШТАБ` / `HQ`) over player Field Comms HQ
+    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
@@ -14453,5 +14495,35 @@ export class Renderer {
 
   getStage3Telemetry() {
     return this.renderer3d?.getStage3Telemetry?.() || null;
+  }
+
+  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '') {
+    if (typeof document === 'undefined') return;
+    const el = (this._hqWorldLabelEl && this._hqWorldLabelEl.isConnected)
+      ? this._hqWorldLabelEl
+      : (this._hqWorldLabelEl = document.getElementById('hud6a-hq-world-label'));
+    if (!el) return;
+    if (!visible || !text) {
+      if (this._hqDomLastVis !== false) {
+        this._hqDomLastVis = false;
+        el.classList.add('hidden');
+      }
+      return;
+    }
+    if (this._hqDomLastText !== text) {
+      this._hqDomLastText = text;
+      el.textContent = text;
+    }
+    const rx = Math.round(x * 10) * 0.1;
+    const ry = Math.round(y * 10) * 0.1;
+    if (this._hqDomLastX !== rx || this._hqDomLastY !== ry) {
+      this._hqDomLastX = rx;
+      this._hqDomLastY = ry;
+      el.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+    }
+    if (this._hqDomLastVis !== true) {
+      this._hqDomLastVis = true;
+      el.classList.remove('hidden');
+    }
   }
 }
