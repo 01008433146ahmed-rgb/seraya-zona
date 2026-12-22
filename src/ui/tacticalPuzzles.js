@@ -5,10 +5,10 @@
 // instant interactive validation, kind newbie coaching & persistent progress.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { UNIT_TYPES } from '../core/config.js?v=237a';
-import { t } from '../i18n.js?v=237a';
-import { hdAtlas } from '../view/hdAssets.js?v=237a';
-import { soundEngine } from '../view/sound.js?v=237a';
+import { UNIT_TYPES } from '../core/config.js';
+import { t } from '../i18n.js';
+import { hdAtlas } from '../view/hdAssets.js';
+import { soundEngine } from '../view/sound.js';
 
 export const PUZZLE_DEFS = [
   {

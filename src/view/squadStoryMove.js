@@ -14,11 +14,11 @@
 //      instant non-blocking cancel on ANY click or Space!
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js?v=237a';
-import { UNIT_TYPES } from '../core/config.js?v=237a';
-import { computePassageTightness } from '../core/map.js?v=237a';
-import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js?v=237a';
-import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js?v=237a';
+import { getTile, getElevation, isInBounds, getAliveUnits } from '../core/state.js';
+import { UNIT_TYPES } from '../core/config.js';
+import { computePassageTightness } from '../core/map.js';
+import { TILE_WORLD_SIZE, clamp, tileToWorld3D } from './engine3d/math3d.js';
+import { getBuildingGarrisonAnchor3D } from './engine3d/terrain3dMeshes.js';
 
 export const MOVE_CAM_MODES = ['mini_film', 'assault_only', 'hq'];
 

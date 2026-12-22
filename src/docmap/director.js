@@ -18,11 +18,11 @@ import {
   computeDemViewshedPolygon,
   buildTerrainViewshedLayers,
   buildLensMaskedDetailLayers
-} from './deckLayers.js?v=237a';
-import { createSharedDemSource, attachTerrainAndContourLayers } from './terrainContours.js?v=237a';
-import { TacticalCalloutLayer } from './tacticalCallouts.js?v=237a';
-import { TacticalMagnifierLens } from './tacticalLens.js?v=237a';
-import { DeterministicMapVideoExporter } from './videoExporter.js?v=237a';
+} from './deckLayers.js';
+import { createSharedDemSource, attachTerrainAndContourLayers } from './terrainContours.js';
+import { TacticalCalloutLayer } from './tacticalCallouts.js';
+import { TacticalMagnifierLens } from './tacticalLens.js';
+import { DeterministicMapVideoExporter } from './videoExporter.js';
 
 function clamp(v, lo, hi) {
   return Math.max(lo, Math.min(hi, v));
