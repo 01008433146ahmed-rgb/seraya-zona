@@ -19156,7 +19156,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.26-fix (?v=227a): Clean Top-Centered Labels (Roster Baseline), Zero Corner Badges & Centered CAD Blueprints ═══ */
+/* ═══ Stage 2.26-fix (?v=226b): Clean Top-Centered Labels (Roster Baseline), Zero Corner Badges & Centered CAD Blueprints ═══ */
 #hud-6a .hud6a-sq-action,
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action,
 #hud-6a #hud6a-weapons .hud6a-wcard.hud6a-sq-action.is-no-target:not(.is-disabled):not(:disabled),
@@ -19456,44 +19456,5 @@ button, select {
     width: 26px !important;
     height: 26px !important;
     margin: 0 !important;
-  }
-}
-
-/* ═══ Stage 2.27 (?v=227a): Frameless Overhead Field Comms HQ Label (ШТАБ / HQ, 0 Icon, 0 HP Bar, 0 Frame) ═══ */
-#hud6a-hq-world-label.hud6a-hq-world-label {
-  position: absolute;
-  left: 0;
-  top: 0;
-  z-index: 12;
-  margin: 0 !important;
-  padding: 0 0 0 0.24em !important;
-  background: transparent !important;
-  border: 0 none transparent !important;
-  border-radius: 0 !important;
-  box-shadow: none !important;
-  outline: none !important;
-  pointer-events: none !important;
-  user-select: none !important;
-  font-family: var(--hud6a-font, 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif);
-  font-size: 10.8px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.24em;
-  text-transform: uppercase;
-  text-align: center;
-  white-space: nowrap;
-  color: rgba(222, 231, 240, 0.90);
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.90), 0 0 6px rgba(6, 10, 15, 0.75);
-  will-change: transform;
-}
-#hud6a-hq-world-label.hud6a-hq-world-label.hidden,
-#game-screen.hud-6a.flyover-active #hud6a-hq-world-label,
-#game-screen.hud-6a.cinema-demo-mode #hud6a-hq-world-label,
-#game-screen.hud-6a.fpv3d-active #hud6a-hq-world-label {
-  display: none !important;
-}
-@media (max-width: 1440px) {
-  #hud6a-hq-world-label.hud6a-hq-world-label {
-    font-size: 9.8px;
   }
 }

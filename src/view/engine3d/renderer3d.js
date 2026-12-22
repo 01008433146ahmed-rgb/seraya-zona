@@ -6,12 +6,12 @@
 // Target: < 6-8 ms @ 1920x1080, 0 WebGL leaks, seamless live toggle with G.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=227a';
-import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=227a';
-import { canExecutePlayerAttack } from '../../core/combat.js?v=227a';
-import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=227a';
-import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=227a';
-import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=227a';
+import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js?v=227b';
+import { hasLos, isOverwatchUnitReady } from '../../core/map.js?v=227b';
+import { canExecutePlayerAttack } from '../../core/combat.js?v=227b';
+import { UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js?v=227b';
+import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js?v=227b';
+import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js?v=227b';
 import {
   TILE_WORLD_SIZE,
   ELEV_WORLD_STEP,
@@ -33,11 +33,11 @@ import {
   computeFpvRoofEnvelopeY,
   computeFpvFlightPose,
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
-} from './math3d.js?v=227a';
-import { ShaderSuite3D } from './shaders3d.js?v=227a';
-import { TextureSuite3D } from './textures3d.js?v=227a';
-import { VfxSystem3D } from './vfx3d.js?v=227a';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=227a';
+} from './math3d.js?v=227b';
+import { ShaderSuite3D } from './shaders3d.js?v=227b';
+import { TextureSuite3D } from './textures3d.js?v=227b';
+import { VfxSystem3D } from './vfx3d.js?v=227b';
+import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js?v=227b';
 import {
   buildBattlefieldTerrain3D,
   buildGarrison3DMesh,
@@ -50,10 +50,10 @@ import {
   buildEntrenchedParapet3D,
   buildStrongholdFoundationPerimeter3D,
   buildStrongholdRoofBeacon3D
-} from './terrain3dMeshes.js?v=227a';
-import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=227a';
-import { PreBattleFlyover } from '../preBattleFlyover.js?v=227a';
-import { soundEngine } from '../sound.js?v=227a';
+} from './terrain3dMeshes.js?v=227b';
+import { getUnitRig3D, getUnitPalette3D, registerUnitRigBuilder } from './unitCatalog3d.js?v=227b';
+import { PreBattleFlyover } from '../preBattleFlyover.js?v=227b';
+import { soundEngine } from '../sound.js?v=227b';
 import {
   buildCoverHuggingSpline,
   sampleSplinePoint,
@@ -61,7 +61,7 @@ import {
   computeVehicleStoryKinematics,
   evaluateStoryMoveTrigger,
   StoryMoveCameraController
-} from '../squadStoryMove.js?v=227a';
+} from '../squadStoryMove.js?v=227b';
 
 const NATIVE_MAP_GET = Map.prototype.get;
 
@@ -12008,7 +12008,7 @@ export class Renderer3D {
   }
 
   /**
-   * Stage 2.27 (?v=227a): Exact VBO-backed dimensional, Box3 & live procedural animation diagnostics for Variant 3 Open Field Comms HQ (`hq_bunker`).
+   * Stage 2.27 (?v=227b): Exact VBO-backed dimensional, Box3 & live procedural animation diagnostics for Variant 3 Open Field Comms HQ (`hq_bunker`).
    */
   getHqBunkerDimensionsDiagnostics(state = null) {
     const m = this._hqRigBoundsMeta || {
@@ -31081,7 +31081,7 @@ export class Renderer3D {
       const directSlotMats = (rig._matRing && Map.prototype.get === NATIVE_MAP_GET)
         ? rig._matRing[(rig._matRingCursor - 1) & 31]
         : null;
-      // Stage 2.27 (?v=227a): Zero-GC live procedural animation for Variant 3 Open Field Comms HQ (`hq_bunker`):
+      // Stage 2.27 (?v=227b): Zero-GC live procedural animation for Variant 3 Open Field Comms HQ (`hq_bunker`):
       //   1. Directional comms antenna scan (±25° azimuth, ~6.0s smoothstep cycle with edge bearing lock)
       //   2. Asymmetric field canopy wind breathing (0.015..0.028m free-edge motion across 2 harmonics, rigid steel poles locked)
       //   3. Recessed comms terminal LCD reception pulse under canopy
@@ -38790,7 +38790,7 @@ getUnitRig3D('mor', 'blue');
 registerUnitRigBuilder('mor', (pal, fac) => buildTactical82mm2B14MortarRig3D(pal, fac));
 
 /**
- * Stage 2.27 (?v=227a) Variant 3: Open Field Communications Command Post (`hq_bunker`):
+ * Stage 2.27 (?v=227b) Variant 3: Open Field Communications Command Post (`hq_bunker`):
  * - Strictly fits inside ONE 2.000 x 2.000 m cell with visible dark wet asphalt margin on all 4 sides (`Box3 <= 1.70 x 1.66 m <= 1.76 m`).
  * - Zero bright-blue roof tarp (`0` blue/cyan pixels), zero warm sand/beige patches, zero bright red/orange beacons.
  * - Broken into 4 readable dark night tactical sub-volumes matching neighbor `МН-1`, `МН-2`, `РЭБ`, and `ТНК-2`:

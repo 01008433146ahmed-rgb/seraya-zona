@@ -13,7 +13,7 @@ import {
   isBakhmutTacticalV2,
   getUnitType,
   getCombatDifficulty
-} from './config.js?v=227a';
+} from './config.js?v=227b';
 import {
   isInBounds,
   getTile,
@@ -22,10 +22,10 @@ import {
   getUnitById,
   getAliveUnits,
   addSummaryEvent
-} from './state.js?v=227a';
-import { MapEngine } from './map.js?v=227a';
-import { UnitManager } from './units.js?v=227a';
-import { CombatSystem } from './combat.js?v=227a';
+} from './state.js?v=227b';
+import { MapEngine } from './map.js?v=227b';
+import { UnitManager } from './units.js?v=227b';
+import { CombatSystem } from './combat.js?v=227b';
 
 function getUid(unit) {
   return unit ? (unit.uid ?? unit.id) : null;
