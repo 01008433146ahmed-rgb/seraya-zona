@@ -2812,35 +2812,38 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     }
   }
 
-  // Single-pass organic vertex-color & material-weight smoothing across land vertices
-  // so road shoulders, urban courtyards, forest floors, and riverbanks feather organically!
-  const tmpCol = new Float32Array(gridCol);
-  const tmpSpec = new Float32Array(gridSpec);
-  for (let iz = 1; iz < NZ - 1; iz++) {
-    for (let ix = 1; ix < NX - 1; ix++) {
-      const vi = iz * NX + ix;
-      if (gridWetMask[vi]) continue;
-      let r = tmpCol[vi * 3] * 4.0;
-      let g = tmpCol[vi * 3 + 1] * 4.0;
-      let b = tmpCol[vi * 3 + 2] * 4.0;
-      let sp = tmpSpec[vi] * 4.0;
-      let w = 4.0;
-      const nIdx = [vi - 1, vi + 1, vi - NX, vi + NX];
-      for (let k = 0; k < 4; k++) {
-        const ni = nIdx[k];
-        if (gridWetMask[ni]) continue;
-        r += tmpCol[ni * 3];
-        g += tmpCol[ni * 3 + 1];
-        b += tmpCol[ni * 3 + 2];
-        sp += tmpSpec[ni];
-        w += 1.0;
+  const skipLegacyUrbanGroundEmit = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+  if (!skipLegacyUrbanGroundEmit) {
+    // Single-pass organic vertex-color & material-weight smoothing across land vertices
+    // so road shoulders, urban courtyards, forest floors, and riverbanks feather organically!
+    const tmpCol = new Float32Array(gridCol);
+    const tmpSpec = new Float32Array(gridSpec);
+    for (let iz = 1; iz < NZ - 1; iz++) {
+      for (let ix = 1; ix < NX - 1; ix++) {
+        const vi = iz * NX + ix;
+        if (gridWetMask[vi]) continue;
+        let r = tmpCol[vi * 3] * 4.0;
+        let g = tmpCol[vi * 3 + 1] * 4.0;
+        let b = tmpCol[vi * 3 + 2] * 4.0;
+        let sp = tmpSpec[vi] * 4.0;
+        let w = 4.0;
+        const nIdx = [vi - 1, vi + 1, vi - NX, vi + NX];
+        for (let k = 0; k < 4; k++) {
+          const ni = nIdx[k];
+          if (gridWetMask[ni]) continue;
+          r += tmpCol[ni * 3];
+          g += tmpCol[ni * 3 + 1];
+          b += tmpCol[ni * 3 + 2];
+          sp += tmpSpec[ni];
+          w += 1.0;
+        }
+        // Subtle organic dirt/gravel modulation breaking up grid regularity
+        const patch = Math.sin(ix * 0.93 + iz * 0.71 + rngBase * 0.03) * 0.018;
+        gridCol[vi * 3]     = Math.max(0.04, r / w + patch);
+        gridCol[vi * 3 + 1] = Math.max(0.04, g / w + patch * 0.85);
+        gridCol[vi * 3 + 2] = Math.max(0.04, b / w + patch * 0.60);
+        gridSpec[vi] = sp / w;
       }
-      // Subtle organic dirt/gravel modulation breaking up grid regularity
-      const patch = Math.sin(ix * 0.93 + iz * 0.71 + rngBase * 0.03) * 0.018;
-      gridCol[vi * 3]     = Math.max(0.04, r / w + patch);
-      gridCol[vi * 3 + 1] = Math.max(0.04, g / w + patch * 0.85);
-      gridCol[vi * 3 + 2] = Math.max(0.04, b / w + patch * 0.60);
-      gridSpec[vi] = sp / w;
     }
   }
 
@@ -2859,31 +2862,33 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     gridNorm[i2 * 3] += nx; gridNorm[i2 * 3 + 1] += ny; gridNorm[i2 * 3 + 2] += nz;
   };
 
-  for (let iz = 0; iz < NZ - 1; iz++) {
-    for (let ix = 0; ix < NX - 1; ix++) {
-      const i00 = iz * NX + ix;
-      const i10 = iz * NX + (ix + 1);
-      const i01 = (iz + 1) * NX + ix;
-      const i11 = (iz + 1) * NX + (ix + 1);
-      // Alternating diagonal orientation avoids anisotropic shading ridges on hills!
-      if ((ix + iz) % 2 === 0) {
-        accumTriNorm(i00, i01, i11);
-        accumTriNorm(i00, i11, i10);
-      } else {
-        accumTriNorm(i00, i01, i10);
-        accumTriNorm(i10, i01, i11);
+  if (!skipLegacyUrbanGroundEmit) {
+    for (let iz = 0; iz < NZ - 1; iz++) {
+      for (let ix = 0; ix < NX - 1; ix++) {
+        const i00 = iz * NX + ix;
+        const i10 = iz * NX + (ix + 1);
+        const i01 = (iz + 1) * NX + ix;
+        const i11 = (iz + 1) * NX + (ix + 1);
+        // Alternating diagonal orientation avoids anisotropic shading ridges on hills!
+        if ((ix + iz) % 2 === 0) {
+          accumTriNorm(i00, i01, i11);
+          accumTriNorm(i00, i11, i10);
+        } else {
+          accumTriNorm(i00, i01, i10);
+          accumTriNorm(i10, i01, i11);
+        }
       }
     }
-  }
 
-  for (let i = 0; i < NX * NZ; i++) {
-    const nx = gridNorm[i * 3];
-    const ny = gridNorm[i * 3 + 1];
-    const nz = gridNorm[i * 3 + 2];
-    const len = Math.hypot(nx, ny, nz) || 1;
-    gridNorm[i * 3]     = nx / len;
-    gridNorm[i * 3 + 1] = ny / len;
-    gridNorm[i * 3 + 2] = nz / len;
+    for (let i = 0; i < NX * NZ; i++) {
+      const nx = gridNorm[i * 3];
+      const ny = gridNorm[i * 3 + 1];
+      const nz = gridNorm[i * 3 + 2];
+      const len = Math.hypot(nx, ny, nz) || 1;
+      gridNorm[i * 3]     = nx / len;
+      gridNorm[i * 3 + 1] = ny / len;
+      gridNorm[i * 3 + 2] = nz / len;
+    }
   }
 
   const pushGridVert = (vi) => {
@@ -2902,19 +2907,22 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     );
   };
 
-  // Emit continuous heightfield triangles into `solid`
-  for (let iz = 0; iz < NZ - 1; iz++) {
-    for (let ix = 0; ix < NX - 1; ix++) {
-      const i00 = iz * NX + ix;
-      const i10 = iz * NX + (ix + 1);
-      const i01 = (iz + 1) * NX + ix;
-      const i11 = (iz + 1) * NX + (ix + 1);
-      if ((ix + iz) % 2 === 0) {
-        pushGridVert(i00); pushGridVert(i01); pushGridVert(i11);
-        pushGridVert(i00); pushGridVert(i11); pushGridVert(i10);
-      } else {
-        pushGridVert(i00); pushGridVert(i01); pushGridVert(i10);
-        pushGridVert(i10); pushGridVert(i01); pushGridVert(i11);
+  // Stage 2.66 (?v=266a): On bakhmut/bakhmut_polygon, renderer3d.js strips 100% of legacy SUB=3 ground & horizon skirt
+  // triangles (replacing them with terrain:cleanStreets + terrain:outskirts76m), so skip emitting them here!
+  if (!skipLegacyUrbanGroundEmit) {
+    for (let iz = 0; iz < NZ - 1; iz++) {
+      for (let ix = 0; ix < NX - 1; ix++) {
+        const i00 = iz * NX + ix;
+        const i10 = iz * NX + (ix + 1);
+        const i01 = (iz + 1) * NX + ix;
+        const i11 = (iz + 1) * NX + (ix + 1);
+        if ((ix + iz) % 2 === 0) {
+          pushGridVert(i00); pushGridVert(i01); pushGridVert(i11);
+          pushGridVert(i00); pushGridVert(i11); pushGridVert(i10);
+        } else {
+          pushGridVert(i00); pushGridVert(i01); pushGridVert(i10);
+          pushGridVert(i10); pushGridVert(i01); pushGridVert(i11);
+        }
       }
     }
   }
@@ -2993,40 +3001,39 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     addUpwardQuad([nx0, ny0, nz0], [nx1, ny1, nz1], [mx1, my1, mz1], [mx0, my0, mz0], midCol, 0.06, 0.08);
     addUpwardQuad([mx0, my0, mz0], [mx1, my1, mz1], [ox1, skirtY, oz1], [ox0, skirtY, oz0], farCol, 0.05, 0.08);
   };
-  for (let ix = 0; ix < NX - 1; ix++) {
-    const x0 = ix * step, x1 = (ix + 1) * step;
-    emitTwoStepSkirt(x1, gridY[ix + 1], 0, x0, gridY[ix], 0, x1, -nearPad, x0, -nearPad, x1, -pad, x0, -pad);
-    const b0 = (NZ - 1) * NX + ix;
-    emitTwoStepSkirt(x0, gridY[b0], mapH, x1, gridY[b0 + 1], mapH, x0, mapH + nearPad, x1, mapH + nearPad, x0, mapH + pad, x1, mapH + pad);
-  }
-  for (let iz = 0; iz < NZ - 1; iz++) {
-    const z0 = iz * step, z1 = (iz + 1) * step;
-    emitTwoStepSkirt(0, gridY[iz * NX], z0, 0, gridY[(iz + 1) * NX], z1, -nearPad, z0, -nearPad, z1, -pad, z0, -pad, z1);
-    const r0 = iz * NX + (NX - 1);
-    const r1 = (iz + 1) * NX + (NX - 1);
-    emitTwoStepSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + nearPad, z1, mapW + nearPad, z0, mapW + pad, z1, mapW + pad, z0);
-  }
-  // 4 outer corner apron quads (smooth upward-normal near+far transition on ALL maps so corners have ZERO black seam!)
-  const c00 = gridY[0], c10 = gridY[NX - 1], c01 = gridY[(NZ - 1) * NX], c11 = gridY[NZ * NX - 1];
-  {
-    const nc00 = c00 * 0.58 + nearY * 0.42;
-    const nc10 = c10 * 0.58 + nearY * 0.42;
-    const nc01 = c01 * 0.58 + nearY * 0.42;
-    const nc11 = c11 * 0.58 + nearY * 0.42;
-    // Near smooth corner aprons matching exact edge heights (upward +Y normal!)
-    addUpwardQuad([-nearPad, nc00, -nearPad], [0, nc00, -nearPad], [0, c00, 0], [-nearPad, nc00, 0], hCol, 0.06, 0.08);
-    addUpwardQuad([mapW, nc10, -nearPad], [mapW + nearPad, nc10, -nearPad], [mapW + nearPad, nc10, 0], [mapW, c10, 0], hCol, 0.06, 0.08);
-    addUpwardQuad([-nearPad, nc01, mapH], [0, c01, mapH], [0, nc01, mapH + nearPad], [-nearPad, nc01, mapH + nearPad], hCol, 0.06, 0.08);
-    addUpwardQuad([mapW, c11, mapH], [mapW + nearPad, nc11, mapH], [mapW + nearPad, nc11, mapH + nearPad], [mapW, nc11, mapH + nearPad], hCol, 0.06, 0.08);
-    // Outer wide horizon corners extending cleanly into atmospheric haze
-    addUpwardQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, nc00, -nearPad], [-pad, skirtY, -nearPad], farCol, 0.05, 0.08);
-    addUpwardQuad([-pad, skirtY, -nearPad], [-nearPad, nc00, -nearPad], [-nearPad, nc00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.08);
-    addUpwardQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, -nearPad], [mapW, nc10, -nearPad], farCol, 0.05, 0.08);
-    addUpwardQuad([mapW + nearPad, nc10, -nearPad], [mapW + pad, skirtY, -nearPad], [mapW + pad, skirtY, 0], [mapW + nearPad, nc10, 0], farCol, 0.05, 0.08);
-    addUpwardQuad([-pad, skirtY, mapH], [-nearPad, nc01, mapH], [-nearPad, nc01, mapH + nearPad], [-pad, skirtY, mapH + nearPad], farCol, 0.05, 0.08);
-    addUpwardQuad([-pad, skirtY, mapH + nearPad], [0, nc01, mapH + nearPad], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.08);
-    addUpwardQuad([mapW + nearPad, nc11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + nearPad], [mapW + nearPad, nc11, mapH + nearPad], farCol, 0.05, 0.08);
-    addUpwardQuad([mapW, nc11, mapH + nearPad], [mapW + pad, skirtY, mapH + nearPad], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.08);
+  if (!skipLegacyUrbanGroundEmit) {
+    for (let ix = 0; ix < NX - 1; ix++) {
+      const x0 = ix * step, x1 = (ix + 1) * step;
+      emitTwoStepSkirt(x1, gridY[ix + 1], 0, x0, gridY[ix], 0, x1, -nearPad, x0, -nearPad, x1, -pad, x0, -pad);
+      const b0 = (NZ - 1) * NX + ix;
+      emitTwoStepSkirt(x0, gridY[b0], mapH, x1, gridY[b0 + 1], mapH, x0, mapH + nearPad, x1, mapH + nearPad, x0, mapH + pad, x1, mapH + pad);
+    }
+    for (let iz = 0; iz < NZ - 1; iz++) {
+      const z0 = iz * step, z1 = (iz + 1) * step;
+      emitTwoStepSkirt(0, gridY[iz * NX], z0, 0, gridY[(iz + 1) * NX], z1, -nearPad, z0, -nearPad, z1, -pad, z0, -pad, z1);
+      const r0 = iz * NX + (NX - 1);
+      const r1 = (iz + 1) * NX + (NX - 1);
+      emitTwoStepSkirt(mapW, gridY[r1], z1, mapW, gridY[r0], z0, mapW + nearPad, z1, mapW + nearPad, z0, mapW + pad, z1, mapW + pad, z0);
+    }
+    const c00 = gridY[0], c10 = gridY[NX - 1], c01 = gridY[(NZ - 1) * NX], c11 = gridY[NZ * NX - 1];
+    {
+      const nc00 = c00 * 0.58 + nearY * 0.42;
+      const nc10 = c10 * 0.58 + nearY * 0.42;
+      const nc01 = c01 * 0.58 + nearY * 0.42;
+      const nc11 = c11 * 0.58 + nearY * 0.42;
+      addUpwardQuad([-nearPad, nc00, -nearPad], [0, nc00, -nearPad], [0, c00, 0], [-nearPad, nc00, 0], hCol, 0.06, 0.08);
+      addUpwardQuad([mapW, nc10, -nearPad], [mapW + nearPad, nc10, -nearPad], [mapW + nearPad, nc10, 0], [mapW, c10, 0], hCol, 0.06, 0.08);
+      addUpwardQuad([-nearPad, nc01, mapH], [0, c01, mapH], [0, nc01, mapH + nearPad], [-nearPad, nc01, mapH + nearPad], hCol, 0.06, 0.08);
+      addUpwardQuad([mapW, c11, mapH], [mapW + nearPad, nc11, mapH], [mapW + nearPad, nc11, mapH + nearPad], [mapW, nc11, mapH + nearPad], hCol, 0.06, 0.08);
+      addUpwardQuad([-pad, skirtY, -pad], [0, skirtY, -pad], [0, nc00, -nearPad], [-pad, skirtY, -nearPad], farCol, 0.05, 0.08);
+      addUpwardQuad([-pad, skirtY, -nearPad], [-nearPad, nc00, -nearPad], [-nearPad, nc00, 0], [-pad, skirtY, 0], farCol, 0.05, 0.08);
+      addUpwardQuad([mapW, skirtY, -pad], [mapW + pad, skirtY, -pad], [mapW + pad, skirtY, -nearPad], [mapW, nc10, -nearPad], farCol, 0.05, 0.08);
+      addUpwardQuad([mapW + nearPad, nc10, -nearPad], [mapW + pad, skirtY, -nearPad], [mapW + pad, skirtY, 0], [mapW + nearPad, nc10, 0], farCol, 0.05, 0.08);
+      addUpwardQuad([-pad, skirtY, mapH], [-nearPad, nc01, mapH], [-nearPad, nc01, mapH + nearPad], [-pad, skirtY, mapH + nearPad], farCol, 0.05, 0.08);
+      addUpwardQuad([-pad, skirtY, mapH + nearPad], [0, nc01, mapH + nearPad], [0, skirtY, mapH + pad], [-pad, skirtY, mapH + pad], farCol, 0.05, 0.08);
+      addUpwardQuad([mapW + nearPad, nc11, mapH], [mapW + pad, skirtY, mapH], [mapW + pad, skirtY, mapH + nearPad], [mapW + nearPad, nc11, mapH + nearPad], farCol, 0.05, 0.08);
+      addUpwardQuad([mapW, nc11, mapH + nearPad], [mapW + pad, skirtY, mapH + nearPad], [mapW + pad, skirtY, mapH + pad], [mapW, skirtY, mapH + pad], farCol, 0.05, 0.08);
+    }
   }
   void midPad;
 
@@ -3116,6 +3123,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         emitOuterRoadStrip(mapW + 0.02, wz, mapW + outerExtent, wz, true, 0.011);
       }
     }
+    if (!skipLegacyUrbanGroundEmit) {
     // Looped microdistrict ring streets between Ring 0 and Ring 1 on all 4 sides (incl. South low-rise garage/depot service lanes!)
     emitOuterRoadStrip(-outerExtent, -5.0, mapW + outerExtent, -5.0, true, 0.009);
     emitOuterRoadStrip(-outerExtent, -10.2, mapW + outerExtent, -10.2, true, 0.009);
@@ -3502,6 +3510,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
     emitGroupedOuterBlocks(-1, H - 1, (gy) => roadRowsW.has(gy), 1, 'west', true, -7.65, 61);
     emitGroupedOuterBlocks(-1, H - 1, (gy) => roadRowsE.has(gy), 0, 'east', true, mapW + 2.55, 73);
     emitGroupedOuterBlocks(-1, H - 1, (gy) => roadRowsE.has(gy), 1, 'east', true, mapW + 7.65, 89);
+    }
 
     // ── Optimized Physical PO-2 Concrete Plinth + Angled Steel Y-Posts + Barbed Wire / Егоза (~1800-2400 tris!) ──
     const preFenceVerts = (solid.data?.length || 0) / 11;
@@ -3971,6 +3980,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           ? [0.106, 0.112, 0.122]
           : (weather === 'winter_frost' ? [0.34, 0.35, 0.36] : [0.21, 0.20, 0.17]);
         const shoulderSpec = isBakhmutMain ? 0.33 : 0.08;
+        if (!skipLegacyUrbanGroundEmit) {
         // Stage 3 + Stage 2.1e: Darkened wet graphite asphalt & weathered road markings on bakhmut (~30-35% darker)
         // so green movement cells & dark soldier silhouettes read cleanly and scorches at yOffset <= 0.048m never float!
         const calmAsphaltCol = isBakhmutMain
@@ -4183,6 +4193,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addCheckpointLandmark3D(solid, cx, cz, horiz && !vert, cpStyle, sampleGroundY, rng, vehicleObstacles, gx, gy);
           checkpointLandmarks++;
         }
+        }
 
         // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
         // (with artillery-shattered fallen poles + trailing wires on contested urban Bakhmut blocks!)
@@ -4233,7 +4244,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
         // Roadside Frontline Dressing: Road Signs, FBS Blocks, Czech Hedgehogs, Dragon's Teeth, Concertina Wire & Curb Barricades!
         // Strictly positioned along safe non-building outer curbs (|off| >= 0.78m) so doorways, squad poses & SquadCam stay 100% clear!
-        if (!nearBridge && !isIntersection) {
+        if (!skipLegacyUrbanGroundEmit && !nearBridge && !isIntersection) {
           const safeCurbSide = horiz && !vert
             ? (!isType(gx, gy + 1, ['building']) ? 1 : !isType(gx, gy - 1, ['building']) ? -1 : 0)
             : (!isType(gx - 1, gy, ['building']) ? -1 : !isType(gx + 1, gy, ['building']) ? 1 : 0);

@@ -1398,8 +1398,7 @@ export class UIManager {
       ? 20261121
       : (((Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0) || 1337);
     const scId = this._prestartScenarioId || 'bakhmut';
-    this.closePrestartModal(false);
-    this.handlers.onQuickStartCampaign?.(scId, {
+    const deployCfg = {
       difficulty: diff,
       operationDifficulty: opDiff,
       combatDifficulty: combatDiff,
@@ -1407,7 +1406,12 @@ export class UIManager {
       initialCameraMode: prefs.camera || 'overview',
       initialCutaway: prefs.cutaway === 'on',
       layoutMode: prefs.layout || 'dynamic'
-    });
+    };
+    // Stage 2.66 (?v=266a): Instant visual UI feedback in current frame, launch battle in next macrotask without button freeze
+    this.closePrestartModal(false);
+    setTimeout(() => {
+      this.handlers.onQuickStartCampaign?.(scId, deployCfg);
+    }, 0);
   }
 
   renderAchievementsModal(langOverride = null) {
