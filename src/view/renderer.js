@@ -6347,7 +6347,10 @@ export class Renderer {
       if (isReachableHov) {
         const occHov = getUnitAt(state, hx, hy);
         if (!occHov || !occHov.alive) {
-          const has3dStencilReticle = Boolean(this.renderer3d?._lastCircularHoverReticle3DActive);
+          const has3dStencilReticle = Boolean(
+            this.renderer3d?._lastCircularHoverReticle3DActive ||
+            this.renderer3d?._lastHoverMoveTileActive
+          );
           const hc = this.renderer3d.projectTileToScreen(state, hx, hy, 0.04);
           const he = this.renderer3d.projectTileToScreen(state, hx + 0.50, hy, 0.04);
           const hs = this.renderer3d.projectTileToScreen(state, hx, hy + 0.50, 0.04);
