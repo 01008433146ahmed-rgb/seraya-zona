@@ -5594,6 +5594,824 @@ export class Renderer3D {
       vertexCount: built ? Math.floor(built.length / 11) : 0,
       triangleCount: built ? Math.floor(built.length / 33) : 0
     };
+    this._lastRoadTopoMeta = {
+      southStartGy,
+      northSpanMaxZ,
+      nsCorridors,
+      ewCorridors
+    };
+    return built;
+  }
+
+  /**
+   * Stage 2.56 (?v=256a): Static low-poly Russian urban assault street props packed directly into `terrain:streetPoles`
+   * (0 new shaders, 0 new texture samplers, 0 extra rAF draw calls, 0 `src/core/` changes, 0 unit AABB or cell-center overlaps!):
+   *   1) 4..6 Russian intersection L-arm 3-section traffic lights (1..2 blast-tilted 6..10 deg; dark lenses + 1..2 dim standby amber);
+   *   2) 6..8 muted nocturnal GOST road signs (~2.2m height, ~0.55m shield: 5.19.1 Pedestrian Crossing, 2.1 Priority Road, 2.4 Yield; luma <= 95);
+   *   3) 3..4 shifted pairs of chipped cold-grey precast FBS-24 concrete blocks at block corners / alley mouths;
+   *   4) 2..3 slumped windowless low-poly charred sedan/hatchback wrecks in cold matte ash-charcoal (#1C2026..#2A3038, 0% orange-brown rust).
+   */
+  _buildAssaultStreetProps256a(state, actualBldgMask = null) {
+    if (!state) return null;
+    const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+    if (!isFullUrban) return null;
+
+    const W = Math.max(1, state.width || 18);
+    const H = Math.max(1, state.height || 14);
+    const S = TILE_WORLD_SIZE;
+    const mapW = W * S;
+    const mapH = H * S;
+    const seedBase = (state.rngSeed >>> 0) || 20260256;
+    const hash256 = (a, b, salt = 0) => {
+      let n = Math.imul((a | 0) + 104729, 374761393) + Math.imul((b | 0) + 130003, 668265263) + Math.imul(((seedBase + salt) | 0), 1442695041);
+      n = (n ^ (n >>> 13)) | 0;
+      n = Math.imul(n, 1274126177);
+      return (n ^ (n >>> 16)) >>> 0;
+    };
+
+    const isHardBldg = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
+      if (actualBldgMask && actualBldgMask.length === W * H) return actualBldgMask[gy * W + gx] === 1;
+      const t = state.grid?.[gy]?.[gx]?.type || '';
+      return t === 'building' || t === 'urban_block';
+    };
+    const isBlockedCoverCell = (gx, gy) => {
+      if (gx < 0 || gy < 0 || gx >= W || gy >= H) return false;
+      const tl = state.grid?.[gy]?.[gx];
+      if (!tl) return false;
+      const t = tl.type || '';
+      return t === 'ruins' || t === 'trench' || t === 'barricade' || t === 'bunker' || Boolean(tl.hasBarricade || tl.hasSandbags);
+    };
+
+    const topo = this._lastRoadTopoMeta || {};
+    const southStartGy = Number.isFinite(topo.southStartGy) ? topo.southStartGy : Math.max(8, H - 4);
+    const northSpanMaxZ = Number.isFinite(topo.northSpanMaxZ) ? topo.northSpanMaxZ : 6.0;
+    const nsCorridors = Array.isArray(topo.nsCorridors) ? topo.nsCorridors : [];
+    const aveTopZ = southStartGy * S;
+
+    const unitBoxes = [];
+    for (const u of (state.units || [])) {
+      if (!u) continue;
+      const ux = (u.x + 0.5) * S;
+      const uz = (u.y + 0.5) * S;
+      const isHeavy = u.typeId === 'tnk' || u.typeId === 'btr' || u.typeId === 'ifv' || u.typeId === 'supply_truck';
+      const pad = isHeavy ? 0.88 : 0.76;
+      unitBoxes.push({
+        id: u.id,
+        typeId: u.typeId,
+        team: u.team,
+        gx: u.x,
+        gy: u.y,
+        cx: ux,
+        cz: uz,
+        minX: ux - pad,
+        maxX: ux + pad,
+        minZ: uz - pad,
+        maxZ: uz + pad
+      });
+    }
+
+    const existingPoles = [];
+    for (const p of (this._streetPoles || [])) {
+      const px = Number.isFinite(p?.px) ? p.px : p?.x;
+      const pz = Number.isFinite(p?.pz) ? p.pz : p?.z;
+      if (Number.isFinite(px) && Number.isFinite(pz)) existingPoles.push([px, pz]);
+    }
+    for (const l of (this._streetLamps || [])) {
+      const px = Number.isFinite(l?.poleX) ? l.poleX : l?.x;
+      const pz = Number.isFinite(l?.poleZ) ? l.poleZ : l?.z;
+      if (Number.isFinite(px) && Number.isFinite(pz)) existingPoles.push([px, pz]);
+    }
+
+    const placedProps = [];
+    const obbAabbFromPose = (cx, cz, halfL, halfW, yaw) => {
+      const c = Math.abs(Math.cos(yaw)), s = Math.abs(Math.sin(yaw));
+      const ex = halfL * c + halfW * s;
+      const ez = halfL * s + halfW * c;
+      return { minX: cx - ex, maxX: cx + ex, minZ: cz - ez, maxZ: cz + ez, ex, ez };
+    };
+
+    const canPlacePropObb = (cx, cz, halfL, halfW, yaw, minUnitClear = 0.14, minCellCenterClear = 0.34, minPropSep = 0.42) => {
+      const box = obbAabbFromPose(cx, cz, halfL, halfW, yaw);
+      if (box.minX < -0.16 || box.maxX > mapW + 0.16 || box.minZ < -0.16 || box.maxZ > mapH + 0.16) return false;
+
+      // 1. Zero intersection with any starting unit AABB
+      for (let ui = 0; ui < unitBoxes.length; ui++) {
+        const ub = unitBoxes[ui];
+        if (
+          box.maxX >= ub.minX - minUnitClear &&
+          box.minX <= ub.maxX + minUnitClear &&
+          box.maxZ >= ub.minZ - minUnitClear &&
+          box.minZ <= ub.maxZ + minUnitClear
+        ) {
+          return false;
+        }
+      }
+
+      // 2. Zero intersection with 3D buildings or standing cover tiles (ruins/trenches/barricades/bunkers)
+      const cosNeg = Math.cos(-yaw), sinNeg = Math.sin(-yaw);
+      const cosPos = Math.cos(yaw), sinPos = Math.sin(yaw);
+      for (const sx of [-1, 0, 1]) {
+        for (const sz of [-1, 0, 1]) {
+          const lx = sx * (halfL + 0.03);
+          const lz = sz * (halfW + 0.03);
+          const wx = cx + lx * cosPos + lz * sinPos;
+          const wz = cz - lx * sinPos + lz * cosPos;
+          if (wx < 0.02 || wx > mapW - 0.02 || wz < 0.02 || wz > mapH - 0.02) continue;
+          const gx = Math.floor(wx / S);
+          const gy = Math.floor(wz / S);
+          if (isHardBldg(gx, gy) || isBlockedCoverCell(gx, gy)) return false;
+        }
+      }
+
+      // 3. Zero blocking of walkable cell centers ((gx + 0.5)*2, (gy + 0.5)*2)
+      const gx0 = Math.max(0, Math.floor((box.minX - 1.2) / S));
+      const gx1 = Math.min(W - 1, Math.floor((box.maxX + 1.2) / S));
+      const gy0 = Math.max(0, Math.floor((box.minZ - 1.2) / S));
+      const gy1 = Math.min(H - 1, Math.floor((box.maxZ + 1.2) / S));
+      for (let gy = gy0; gy <= gy1; gy++) {
+        for (let gx = gx0; gx <= gx1; gx++) {
+          if (isHardBldg(gx, gy)) continue;
+          const ccx = (gx + 0.5) * S;
+          const ccz = (gy + 0.5) * S;
+          const dx = ccx - cx;
+          const dz = ccz - cz;
+          const lx = Math.abs(dx * cosNeg + dz * sinNeg);
+          const lz = Math.abs(-dx * sinNeg + dz * cosNeg);
+          const remX = Math.max(0, lx - halfL);
+          const remZ = Math.max(0, lz - halfW);
+          if (Math.hypot(remX, remZ) < minCellCenterClear) return false;
+        }
+      }
+
+      // 4. True OBB-to-pole distance check against existing utility poles + separation from already placed Stage 2.56 props
+      for (let pi = 0; pi < existingPoles.length; pi++) {
+        const [px, pz] = existingPoles[pi];
+        const dx = px - cx, dz = pz - cz;
+        const lx = Math.abs(dx * cosNeg + dz * sinNeg);
+        const lz = Math.abs(-dx * sinNeg + dz * cosNeg);
+        if (Math.hypot(Math.max(0, lx - halfL), Math.max(0, lz - halfW)) < 0.24) return false;
+      }
+      for (let pi = 0; pi < placedProps.length; pi++) {
+        const pp = placedProps[pi];
+        if (
+          box.maxX >= pp.minX - minPropSep &&
+          box.minX <= pp.maxX + minPropSep &&
+          box.maxZ >= pp.minZ - minPropSep &&
+          box.minZ <= pp.maxZ + minPropSep
+        ) {
+          return false;
+        }
+      }
+      return true;
+    };
+
+    const registerProp = (kind, cx, cz, halfL, halfW, yaw, extra = {}) => {
+      const box = obbAabbFromPose(cx, cz, halfL, halfW, yaw);
+      const rec = { kind, cx: +cx.toFixed(3), cz: +cz.toFixed(3), halfL, halfW, yaw: +yaw.toFixed(3), ...box, ...extra };
+      placedProps.push(rec);
+      return rec;
+    };
+
+    const mb = new MeshBuilder3D();
+    const Y_GROUND = 0.032; // Seated cleanly onto road/curb (0.016..0.046m) with zero floating gap
+
+    // ── Mesh Emitter #1: Russian L-Arm 3-Section Intersection Traffic Light (`светофор Т.1 на Г-образной консоли`) ──
+    const emitRussianTrafficLight3D = (px, pz, armYaw, tiltDeg = 0, standbyAmber = false) => {
+      const tiltRad = (tiltDeg * Math.PI) / 180;
+      const poleSteel = [0.068, 0.075, 0.088];
+      const baseCol   = [0.088, 0.095, 0.108];
+      const boxBlack  = [0.022, 0.025, 0.030];
+      const shieldCol = [0.056, 0.062, 0.072];
+      const lensOff   = [0.014, 0.017, 0.022];
+      const lensAmber = [0.340, 0.205, 0.055]; // Dim standby amber without bright halo
+
+      const ca = Math.cos(armYaw), sa = Math.sin(armYaw);
+      const pt = (alongArm, yH, lat = 0) => {
+        const tiltShift = Math.sin(tiltRad) * yH;
+        const a = alongArm + tiltShift * 0.65;
+        const l = lat + tiltShift * 0.35;
+        return [
+          px + a * ca + l * sa,
+          Y_GROUND + yH * Math.cos(tiltRad),
+          pz - a * sa + l * ca
+        ];
+      };
+
+      // Octagonal base collar + thin dark-steel tubular upright post (~2.14u height, cleanly under 2.60u overhead wires)
+      const poleH = 2.14;
+      mb.addCylinder(px, Y_GROUND + 0.11, pz, 0.046, 0.058, 0.24, 'y', 6, baseCol, { spec: 0.16 });
+      const [midX, midY, midZ] = pt(0, poleH * 0.5, 0);
+      mb.addCylinder(midX, midY, midZ, 0.023, 0.028, poleH, 'y', 6, poleSteel, {
+        rotX: -sa * tiltRad * 0.65,
+        rotZ: -ca * tiltRad * 0.65,
+        spec: 0.22
+      });
+
+      // Horizontal L-shaped cantilever mast arm (`Г-образная консоль`) + diagonal corner brace strut
+      const armLen = 0.86;
+      const armY = 2.04;
+      const [armCx, armCy, armCz] = pt(armLen * 0.5, armY, 0);
+      mb.addCylinder(armCx, armCy, armCz, 0.018, 0.021, armLen, 'x', 6, poleSteel, { rotY: armYaw, spec: 0.22 });
+      const [brCx, brCy, brCz] = pt(0.20, armY - 0.16, 0);
+      mb.addBox(brCx, brCy, brCz, 0.46, 0.020, 0.020, poleSteel, { rotY: armYaw, rotZ: 0.62, spec: 0.20 });
+
+      // Helper to emit a 3-section Russian traffic light head with backing contrast frame & 3 curved top visors (`козырьки`)
+      const emitHead3Sec = (alongArm, headY, scale = 1.0) => {
+        const faceYaw = armYaw + Math.PI * 0.5; // Faces traffic perpendicular to the L-arm!
+        const [hx, hy, hz] = pt(alongArm, headY, 0);
+        const bw = 0.132 * scale, bh = 0.410 * scale, bd = 0.110 * scale;
+        mb.addBox(hx, hy, hz, bw + 0.044 * scale, bh + 0.044 * scale, 0.014, shieldCol, { rotY: faceYaw, spec: 0.12 });
+        mb.addBox(hx, hy, hz, bw, bh, bd, boxBlack, { rotY: faceYaw, spec: 0.14 });
+        const fDx = sa, fDz = ca; // Outward normal along faceYaw
+        const offsetsY = [0.128 * scale, 0.0, -0.128 * scale];
+        for (let si = 0; si < 3; si++) {
+          const ly = hy + offsetsY[si];
+          const isAmberOn = standbyAmber && si === 1;
+          const lCol = isAmberOn ? lensAmber : lensOff;
+          const lHeat = isAmberOn ? 0.04 : 0.0;
+          const lx = hx + fDx * (bd * 0.5 + 0.008);
+          const lz = hz + fDz * (bd * 0.5 + 0.008);
+          mb.addCylinder(lx, ly, lz, 0.040 * scale, 0.040 * scale, 0.012, 'z', 8, lCol, {
+            rotY: faceYaw,
+            spec: isAmberOn ? 0.08 : 0.16,
+            heat: lHeat
+          });
+          // Curved top sun visor hood (`козырёк`) over each lens section
+          const vx = hx + fDx * (bd * 0.5 + 0.030 * scale);
+          const vz = hz + fDz * (bd * 0.5 + 0.030 * scale);
+          mb.addBox(vx, ly + 0.040 * scale, vz, 0.092 * scale, 0.014 * scale, 0.058 * scale, boxBlack, {
+            rotY: faceYaw,
+            rotX: 0.16,
+            spec: 0.14
+          });
+          mb.addBox(vx - fDz * 0.042 * scale, ly + 0.022 * scale, vz + fDx * 0.042 * scale, 0.012 * scale, 0.034 * scale, 0.048 * scale, boxBlack, { rotY: faceYaw, spec: 0.12 });
+          mb.addBox(vx + fDz * 0.042 * scale, ly + 0.022 * scale, vz - fDx * 0.042 * scale, 0.012 * scale, 0.034 * scale, 0.048 * scale, boxBlack, { rotY: faceYaw, spec: 0.12 });
+        }
+      };
+
+      emitHead3Sec(armLen - 0.10, armY - 0.24, 1.0);
+      emitHead3Sec(0.05, 1.32, 0.86);
+    };
+
+    // ── Mesh Emitter #2: Muted Nocturnal Russian GOST Road Sign (`~2.2m` post, `~0.55m` shield, maxSignPixelLuma <= 95) ──
+    const emitGostRoadSign3D = (sx, sz, faceYaw, signKind, tiltDeg = 0) => {
+      const tiltRad = (tiltDeg * Math.PI) / 180;
+      // Dust-muted nocturnal linear albedos -> rendered sRGB luma ~48..78 (readable GOST colors, strictly <= 95!)
+      const pipeSteel = [0.088, 0.096, 0.110];
+      const backPlate = [0.095, 0.103, 0.118];
+      const gostWhite = [0.172, 0.184, 0.202];
+      const gostBlue  = [0.036, 0.088, 0.195];
+      const gostYell  = [0.196, 0.148, 0.042];
+      const gostRed   = [0.192, 0.048, 0.042];
+      const pedDark   = [0.018, 0.021, 0.026];
+
+      const poleH = 1.24; // ~2.2m visual scale relative to ~0.78u (1.78m) soldiers
+      const ca = Math.cos(faceYaw), sa = Math.sin(faceYaw);
+      mb.addCylinder(sx, Y_GROUND + 0.05, sz, 0.034, 0.042, 0.10, 'y', 6, [0.072, 0.078, 0.088], { spec: 0.12 });
+      mb.addCylinder(
+        sx + Math.sin(tiltRad) * poleH * 0.5 * ca,
+        Y_GROUND + poleH * 0.5,
+        sz - Math.sin(tiltRad) * poleH * 0.5 * sa,
+        0.016, 0.018, poleH, 'y', 6, pipeSteel,
+        { rotZ: -tiltRad * ca, rotX: -tiltRad * sa, spec: 0.14, heat: 0.0 }
+      );
+
+      const topX = sx + Math.sin(tiltRad) * (poleH - 0.10) * ca;
+      const topY = Y_GROUND + (poleH - 0.10) * Math.cos(tiltRad);
+      const topZ = sz - Math.sin(tiltRad) * (poleH - 0.10) * sa;
+      const fNx = sa, fNz = ca; // Front face normal for box rotated by rotY = faceYaw
+
+      // Rear mounting clamps (`хомуты`)
+      mb.addBox(topX - fNx * 0.010, topY + 0.07, topZ - fNz * 0.010, 0.055, 0.022, 0.026, pipeSteel, { rotY: faceYaw, spec: 0.12, heat: 0.0 });
+      mb.addBox(topX - fNx * 0.010, topY - 0.07, topZ - fNz * 0.010, 0.055, 0.022, 0.026, pipeSteel, { rotY: faceYaw, spec: 0.12, heat: 0.0 });
+
+      if (signKind === 'pedestrian_crossing') {
+        // GOST 5.19.1 «Пешеходный переход»: Blue square (0.33u ~ 0.58m) + ash-white inner triangle + walking figure & zebra bars
+        const sh = 0.33;
+        mb.addBox(topX + fNx * 0.014, topY, topZ + fNz * 0.014, sh + 0.018, sh + 0.018, 0.012, backPlate, { rotY: faceYaw, spec: 0.06, heat: 0.0 });
+        mb.addBox(topX + fNx * 0.020, topY, topZ + fNz * 0.020, sh, sh, 0.010, gostBlue, { rotY: faceYaw, spec: 0.05, heat: 0.0 });
+        mb.addBox(topX + fNx * 0.026, topY - 0.008, topZ + fNz * 0.026, 0.24, 0.22, 0.008, gostWhite, {
+          rotY: faceYaw,
+          taperTopX: 0.10,
+          spec: 0.05,
+          heat: 0.0
+        });
+        // Walking pedestrian silhouette + 3 micro zebra ticks inside white triangle
+        mb.addBox(topX + fNx * 0.031, topY - 0.012, topZ + fNz * 0.031, 0.026, 0.075, 0.006, pedDark, { rotY: faceYaw, rotZ: 0.12, spec: 0.03, heat: 0.0 });
+        mb.addBox(topX + fNx * 0.031, topY + 0.042, topZ + fNz * 0.031, 0.022, 0.022, 0.006, pedDark, { rotY: faceYaw, spec: 0.03, heat: 0.0 });
+        for (const zTick of [-0.055, 0.0, 0.055]) {
+          mb.addBox(
+            topX + fNx * 0.031 + ca * zTick,
+            topY - 0.078,
+            topZ + fNz * 0.031 - sa * zTick,
+            0.022, 0.028, 0.006, pedDark,
+            { rotY: faceYaw, spec: 0.03, heat: 0.0 }
+          );
+        }
+      } else if (signKind === 'priority_road') {
+        // GOST 2.1 «Главная дорога»: 45-deg rotated diamond (ash-white outer rim + muted dusty ochre-yellow inner diamond)
+        const side = 0.26;
+        mb.addBox(topX + fNx * 0.014, topY, topZ + fNz * 0.014, side + 0.018, side + 0.018, 0.012, backPlate, {
+          rotY: faceYaw,
+          rotZ: Math.PI * 0.25,
+          spec: 0.06,
+          heat: 0.0
+        });
+        mb.addBox(topX + fNx * 0.020, topY, topZ + fNz * 0.020, side, side, 0.010, gostWhite, {
+          rotY: faceYaw,
+          rotZ: Math.PI * 0.25,
+          spec: 0.05,
+          heat: 0.0
+        });
+        mb.addBox(topX + fNx * 0.026, topY, topZ + fNz * 0.026, side * 0.68, side * 0.68, 0.008, gostYell, {
+          rotY: faceYaw,
+          rotZ: Math.PI * 0.25,
+          spec: 0.05,
+          heat: 0.0
+        });
+      } else {
+        // GOST 2.4 «Уступите дорогу»: Inverted point-down red-bordered ash-white triangle (rotZ = Math.PI flips taperTopX to point DOWN!)
+        const tw = 0.35, th = 0.30;
+        mb.addBox(topX + fNx * 0.014, topY, topZ + fNz * 0.014, tw + 0.016, th + 0.016, 0.012, backPlate, {
+          rotY: faceYaw,
+          rotZ: Math.PI,
+          taperTopX: 0.10,
+          spec: 0.06,
+          heat: 0.0
+        });
+        mb.addBox(topX + fNx * 0.020, topY, topZ + fNz * 0.020, tw, th, 0.010, gostRed, {
+          rotY: faceYaw,
+          rotZ: Math.PI,
+          taperTopX: 0.10,
+          spec: 0.05,
+          heat: 0.0
+        });
+        mb.addBox(topX + fNx * 0.026, topY + 0.016, topZ + fNz * 0.026, tw * 0.64, th * 0.62, 0.008, gostWhite, {
+          rotY: faceYaw,
+          rotZ: Math.PI,
+          taperTopX: 0.12,
+          spec: 0.05,
+          heat: 0.0
+        });
+      }
+    };
+
+    // ── Mesh Emitter #3: Shifted Pair of Cold-Grey Precast ФБС-24.6.6 Concrete Blocks (`блоки ФБС со сколами граней`) ──
+    const emitSingleFbsBlock3D = (bx, bz, yaw, variantIdx = 0) => {
+      const fL = 0.98, fH = 0.29, fW = 0.28; // ~2.4 x 0.6 x 0.6 m proportional to 0.78u (1.78m) soldiers & 1.04u doorways
+      const concBody = variantIdx % 2 === 0 ? [0.126, 0.134, 0.148] : [0.112, 0.120, 0.134];
+      const concTop  = [0.146, 0.155, 0.170];
+      const concChip = [0.092, 0.099, 0.112];
+      const slotDark = [0.048, 0.053, 0.062];
+      const loopIron = [0.058, 0.064, 0.074]; // Cold dark steel rebar loops (0 warm rust!)
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const pt = (lx, ly, lz) => [bx + lx * c + lz * s, Y_GROUND + ly, bz - lx * s + lz * c];
+
+      mb.addBeveledBox(bx, Y_GROUND + fH * 0.5, bz, fL, fH, fW, concBody, 0.022, {
+        topCol: concTop,
+        rotY: yaw,
+        spec: 0.12,
+        heat: 0.01
+      });
+      // End-face trapezoidal mortar keying grooves (`торцевые пазы ФБС`)
+      for (const endSign of [-1, 1]) {
+        const [gx, gy, gz] = pt(endSign * (fL * 0.5 + 0.004), fH * 0.5, 0);
+        mb.addBox(gx, gy, gz, 0.018, fH * 0.82, fW * 0.36, slotDark, { rotY: yaw, spec: 0.06 });
+      }
+      // Chipped spalled upper corner notches + fallen grey concrete chips at base
+      const chipSide = (variantIdx & 1) ? 1 : -1;
+      const [chX, chY, chZ] = pt(chipSide * (fL * 0.38), fH - 0.028, fW * 0.36);
+      mb.addBox(chX, chY, chZ, 0.19, 0.065, 0.09, concChip, { rotY: yaw + 0.18, rotZ: 0.22, spec: 0.10 });
+      const [rbX, rbY, rbZ] = pt(chipSide * (fL * 0.34), 0.032, fW * 0.58);
+      mb.addBox(rbX, rbY, rbZ, 0.13, 0.062, 0.10, concBody, { rotY: yaw + 0.48, taperTopX: 0.65, spec: 0.11 });
+      // Twin bent steel rebar lifting loops (`монтажные петли`)
+      for (const lx of [-0.28, 0.28]) {
+        const [hx, hy, hz] = pt(lx, fH + 0.026, 0);
+        mb.addBox(hx, hy, hz, 0.055, 0.048, 0.016, loopIron, { rotY: yaw + 0.08, spec: 0.18 });
+      }
+    };
+
+    const emitShiftedFbsPair3D = (cx, cz, baseYaw, seedVal) => {
+      const c = Math.cos(baseYaw), s = Math.sin(baseYaw);
+      const shiftSign = (seedVal & 1) ? 1 : -1;
+      // Block A + shifted/angled Block B (`сдвинутая пара блоков ФБС`)
+      const ax = cx - 0.42 * c + (0.07 * shiftSign) * s;
+      const az = cz + 0.42 * s + (0.07 * shiftSign) * c;
+      const bx = cx + 0.46 * c - (0.09 * shiftSign) * s;
+      const bz = cz - 0.46 * s - (0.09 * shiftSign) * c;
+      emitSingleFbsBlock3D(ax, az, baseYaw + 0.05 * shiftSign, seedVal & 3);
+      emitSingleFbsBlock3D(bx, bz, baseYaw - 0.30 * shiftSign, (seedVal + 1) & 3);
+    };
+
+    // ── Mesh Emitter #4: Low-Poly Charred Burned Sedan / Hatchback Wreck (`#1C2026..#2A3038`, 0% brown/orange rust!) ──
+    const emitCharredCarWreck3D = (cx, cz, yaw, isHatchback = false) => {
+      // Strictly cold matte ash-charcoal burned metal palette (R < G < B on 100% of vertices -> 0 warm/rust pixels, sRGB #1C2026..#2A3038!)
+      const colPanDark   = [0.028, 0.034, 0.043]; // #1C2026 deep charred underbody
+      const colBodyChar  = [0.050, 0.058, 0.072]; // #232830 scorched doors & fenders
+      const colAshPanel  = [0.068, 0.079, 0.096]; // #2A3038 fire-ash hood & roof skin
+      const colVoidBlack = [0.010, 0.013, 0.018]; // Hollowed windowless cabin & engine bay
+      const colRimSteel  = [0.038, 0.045, 0.056]; // Bare fire-blackened steel wheel rims
+      const colRimHub    = [0.056, 0.065, 0.079];
+
+      const c = Math.cos(yaw), s = Math.sin(yaw);
+      const slumpRoll = isHatchback ? -0.048 : 0.044;
+      const pt = (lx, ly, lz) => [cx + lx * c + lz * s, Y_GROUND + ly, cz - lx * s + lz * c];
+
+      // 1. 4 bare blackened steel wheel rims slumped flat on the asphalt (no rubber tires!)
+      const wbX = isHatchback ? 0.43 : 0.46;
+      const trZ = 0.29;
+      for (const sx of [-1, 1]) {
+        for (const sz of [-1, 1]) {
+          const wyOff = 0.088 + (sz > 0 ? -slumpRoll * 0.28 : slumpRoll * 0.28);
+          const [wx, wy, wz] = pt(sx * wbX, Math.max(0.068, wyOff), sz * trZ);
+          mb.addCylinder(wx, wy, wz, 0.086, 0.086, 0.065, 'z', 10, colRimSteel, {
+            rotY: yaw + (sx > 0 ? 0.10 : -0.03),
+            rotX: sz * 0.06,
+            spec: 0.08,
+            heat: 0.0
+          });
+          mb.addCylinder(wx, wy, wz, 0.042, 0.042, 0.072, 'z', 6, colRimHub, {
+            rotY: yaw + (sx > 0 ? 0.10 : -0.03),
+            spec: 0.09,
+            heat: 0.0
+          });
+        }
+      }
+
+      // 2. Slumped lower chassis pan + front/rear quarter body tubs (no glass, crumpled front hood!)
+      const carLen = isHatchback ? 1.36 : 1.48;
+      const carWid = 0.62;
+      const [uX, uY, uZ] = pt(0, 0.10, 0);
+      mb.addBox(uX, uY, uZ, carLen * 0.94, 0.08, carWid * 0.92, colPanDark, { rotY: yaw, rotZ: slumpRoll, spec: 0.05, heat: 0.0 });
+
+      // Central cabin lower door belt + dark burned interior floor/seats
+      const [beltX, beltY, beltZ] = pt(-0.04, 0.20, 0);
+      mb.addBeveledBox(beltX, beltY, beltZ, 0.78, 0.19, carWid, colBodyChar, 0.022, { rotY: yaw, rotZ: slumpRoll, spec: 0.07, heat: 0.0 });
+      const [intX, intY, intZ] = pt(-0.04, 0.25, 0);
+      mb.addBox(intX, intY, intZ, 0.66, 0.12, carWid * 0.80, colVoidBlack, { rotY: yaw, spec: 0.03, heat: 0.0 });
+
+      // Front engine bay fenders + exposed charred engine block + crumpled buckled hood (`мятый капот`)
+      const [engX, engY, engZ] = pt(0.49, 0.19, 0);
+      mb.addBeveledBox(engX, engY, engZ, 0.42, 0.17, carWid * 0.96, colBodyChar, 0.020, { rotY: yaw, rotZ: slumpRoll, spec: 0.07, heat: 0.0 });
+      const [blkX, blkY, blkZ] = pt(0.48, 0.25, 0);
+      mb.addBox(blkX, blkY, blkZ, 0.30, 0.09, 0.36, colVoidBlack, { rotY: yaw, spec: 0.04, heat: 0.0 });
+      // Buckled V-folded hood popped open at 10 deg angle
+      const [hd1X, hd1Y, hd1Z] = pt(0.44, 0.315, 0);
+      mb.addBox(hd1X, hd1Y, hd1Z, 0.38, 0.024, carWid * 0.90, colAshPanel, {
+        rotY: yaw + 0.03,
+        rotZ: -0.17,
+        spec: 0.08,
+        heat: 0.0
+      });
+      const [hd2X, hd2Y, hd2Z] = pt(0.62, 0.285, 0);
+      mb.addBox(hd2X, hd2Y, hd2Z, 0.16, 0.022, carWid * 0.86, colBodyChar, {
+        rotY: yaw - 0.04,
+        rotZ: 0.24,
+        spec: 0.07,
+        heat: 0.0
+      });
+      // Hollow burned-out headlamp sockets + slumped front bumper
+      for (const lz of [-0.20, 0.20]) {
+        const [hlX, hlY, hlZ] = pt(0.70, 0.20, lz);
+        mb.addBox(hlX, hlY, hlZ, 0.04, 0.055, 0.11, colVoidBlack, { rotY: yaw, spec: 0.03, heat: 0.0 });
+      }
+      const [fbX, fbY, fbZ] = pt(0.72, 0.11, 0.02);
+      mb.addBox(fbX, fbY, fbZ, 0.06, 0.075, carWid * 0.94, colPanDark, { rotY: yaw, rotX: 0.08, spec: 0.05, heat: 0.0 });
+
+      // Rear trunk / hatchback boot
+      const rearLen = isHatchback ? 0.26 : 0.36;
+      const rearOff = isHatchback ? -0.53 : -0.56;
+      const [rrX, rrY, rrZ] = pt(rearOff, 0.21, 0);
+      mb.addBeveledBox(rrX, rrY, rrZ, rearLen, 0.19, carWid * 0.95, colBodyChar, 0.020, {
+        rotY: yaw,
+        rotZ: slumpRoll,
+        topCol: colAshPanel,
+        spec: 0.07,
+        heat: 0.0
+      });
+
+      // 3. Windowless open pillar cage (thin A, B, C pillars + ash-grey roof skin — ZERO glass panes, see-through hollow greenhouse!)
+      const roofLen = isHatchback ? 0.62 : 0.54;
+      const roofCxOff = isHatchback ? -0.14 : -0.08;
+      const roofY = 0.455;
+      const [rfX, rfY, rfZ] = pt(roofCxOff, roofY, 0);
+      mb.addBox(rfX, rfY, rfZ, roofLen, 0.026, carWid * 0.78, colAshPanel, {
+        rotY: yaw,
+        rotZ: slumpRoll * 1.15,
+        spec: 0.08,
+        heat: 0.0
+      });
+      // Thin A-pillars, vertical B-pillars, and sloped C-pillars on left & right sides
+      const pilSpecs = isHatchback
+        ? [
+            { lx: 0.21, tilt: 0.46, h: 0.20 },
+            { lx: -0.08, tilt: 0.0, h: 0.18 },
+            { lx: -0.43, tilt: -0.34, h: 0.19 }
+          ]
+        : [
+            { lx: 0.22, tilt: 0.48, h: 0.20 },
+            { lx: -0.06, tilt: 0.0, h: 0.18 },
+            { lx: -0.36, tilt: -0.46, h: 0.20 }
+          ];
+      for (const side of [-1, 1]) {
+        const pzOff = side * (carWid * 0.41);
+        for (let pi = 0; pi < pilSpecs.length; pi++) {
+          const ps = pilSpecs[pi];
+          const [pxP, pyP, pzP] = pt(ps.lx, 0.36, pzOff);
+          mb.addBox(pxP, pyP, pzP, 0.032, ps.h, 0.024, colBodyChar, {
+            rotY: yaw,
+            rotZ: ps.tilt,
+            rotX: -side * 0.12,
+            spec: 0.07,
+            heat: 0.0
+          });
+        }
+      }
+    };
+
+    // ══════════════════════════════════════════════════════════════════════════════════
+    // DETERMINISTIC PLACEMENT PASS (0 unit collisions, 0 walkable cell center overlaps!)
+    // ══════════════════════════════════════════════════════════════════════════════════
+    const corrLeft = nsCorridors[0] || { minWx: 8.0, maxWx: 12.0, centerWx: 10.0 };
+    const corrRight = nsCorridors[nsCorridors.length - 1] || { minWx: 24.0, maxWx: 28.0, centerWx: 26.0 };
+    const corrMid = nsCorridors.length >= 3 ? nsCorridors[1] : { minWx: 16.0, maxWx: 20.0, centerWx: 18.0 };
+
+    // ── A. Place 3 Charred Burned Car Wrecks FIRST (largest OBBs, strictly along far outer shoulders!) ──
+    const burnedCarRecords = [];
+    const tryPlaceBurnedCarCluster = (zoneName, cands, isHatchback) => {
+      for (let i = 0; i < cands.length; i++) {
+        const [cx, cz, yaw] = cands[i];
+        const halfL = isHatchback ? 0.68 : 0.72;
+        const halfW = 0.30;
+        if (canPlacePropObb(cx, cz, halfL, halfW, yaw, 0.14, 0.30, 0.55)) {
+          emitCharredCarWreck3D(cx, cz, yaw, isHatchback);
+          const rec = registerProp('burned_car', cx, cz, halfL, halfW, yaw, {
+            zone: zoneName,
+            bodyStyle: isHatchback ? 'hatchback' : 'sedan'
+          });
+          burnedCarRecords.push(rec);
+          return rec;
+        }
+      }
+      return null;
+    };
+
+    // 1) Left-flank pocket behind/north of БТР along outer West curb seam (x ~ 0.34, integer Z seams)
+    const leftCarCands = [];
+    for (const gzSeam of [southStartGy, southStartGy - 1, southStartGy + 1, southStartGy - 2, 6, 5, 4, 3, southStartGy + 2]) {
+      if (gzSeam >= 2 && gzSeam <= H - 1) {
+        leftCarCands.push([0.34, gzSeam * S, Math.PI * 0.5 + 0.08]);
+        leftCarCands.push([1.96, gzSeam * S, Math.PI * 0.5 - 0.07]);
+      }
+    }
+    tryPlaceBurnedCarCluster('left_flank_pocket', leftCarCands, true);
+
+    // 2) Far right edge of Southern Avenue outside starting positions (x ~ mapW - 0.34, integer Z seams)
+    const rightCarCands = [];
+    for (const gzSeam of [southStartGy + 1, southStartGy, southStartGy + 2, southStartGy - 1, southStartGy - 2, 6, 5, 4]) {
+      if (gzSeam >= 2 && gzSeam <= H - 1) {
+        rightCarCands.push([mapW - 0.34, gzSeam * S, -Math.PI * 0.5 + 0.09]);
+        rightCarCands.push([mapW - 1.96, gzSeam * S, -Math.PI * 0.5 - 0.07]);
+      }
+    }
+    tryPlaceBurnedCarCluster('right_avenue_shoulder', rightCarCands, false);
+
+    // 3) Northern enemy street curb shoulder (scan northern boulevard seams z = northSpanMaxZ - 0.35, 2.0, 4.0, 0.35)
+    const northCarCands = [];
+    const northGyMax = Math.max(2, Math.round(northSpanMaxZ / S));
+    for (const zCand of [northSpanMaxZ - 0.35, 2.0, 4.0, 0.35]) {
+      if (zCand < 0.30 || zCand > northGyMax * S) continue;
+      for (const gxSeam of [4, 14, 5, 13, 6, 12, 3, 15, 7, 11, 2, 16]) {
+        if (gxSeam >= 2 && gxSeam <= W - 2) {
+          northCarCands.push([gxSeam * S, zCand, 0.08]);
+        }
+      }
+    }
+    tryPlaceBurnedCarCluster('north_enemy_shoulder', northCarCands, false);
+    const burnedCarsEndVert = mb.vertexCount;
+
+    // ── B. Place 3..4 Shifted Pairs of Cold-Grey FBS Concrete Blocks at block corners & alley shoulder mouths ──
+    const fbsPairRecords = [];
+    const emitShiftedFbsPairCompact = (cx, cz, baseYaw, seedVal) => {
+      const c = Math.cos(baseYaw), s = Math.sin(baseYaw);
+      const shiftSign = (seedVal & 1) ? 1 : -1;
+      const ax = cx - 0.38 * c + (0.05 * shiftSign) * s;
+      const az = cz + 0.38 * s + (0.05 * shiftSign) * c;
+      const bx = cx + 0.40 * c - (0.06 * shiftSign) * s;
+      const bz = cz - 0.40 * s - (0.06 * shiftSign) * c;
+      emitSingleFbsBlock3D(ax, az, baseYaw + 0.04 * shiftSign, seedVal & 3);
+      emitSingleFbsBlock3D(bx, bz, baseYaw - 0.22 * shiftSign, (seedVal + 1) & 3);
+    };
+    const southFbsPool = [];
+    if (burnedCarRecords[0]) {
+      const bc0 = burnedCarRecords[0];
+      for (const dz of [-2.0, 2.0, -4.0, 4.0]) {
+        const zS = clamp(Math.round((bc0.cz + dz) / S) * S, 4.0, mapH - 2.0);
+        southFbsPool.push([0.36, zS, Math.PI * 0.5 + 0.09]);
+      }
+    }
+    for (let gx = 2; gx <= W - 2; gx++) {
+      if (isHardBldg(gx - 1, southStartGy - 1) || isHardBldg(gx, southStartGy - 1)) {
+        southFbsPool.push([gx * S, aveTopZ + 0.44, ((gx & 1) ? 0.11 : -0.11)]);
+      }
+    }
+    for (const corr of nsCorridors) {
+      southFbsPool.push([corr.minWx + 0.42, aveTopZ - 2.0, Math.PI * 0.5 + 0.10]);
+      southFbsPool.push([corr.maxWx - 0.42, aveTopZ - 2.0, Math.PI * 0.5 - 0.10]);
+    }
+    for (const gzS of [southStartGy + 1, southStartGy, southStartGy - 1, 6, 5]) {
+      if (gzS >= 2 && gzS <= H - 1) {
+        southFbsPool.push([mapW - 0.36, gzS * S, -Math.PI * 0.5 + 0.09]);
+      }
+    }
+    const northFbsPool = [];
+    const firstBldgRow = Math.max(2, Math.round(northSpanMaxZ / S));
+    for (let gx = 2; gx <= W - 2; gx++) {
+      if (isHardBldg(gx - 1, firstBldgRow) || isHardBldg(gx, firstBldgRow)) {
+        northFbsPool.push([gx * S, northSpanMaxZ - 0.44, ((gx & 1) ? -0.11 : 0.11)]);
+      }
+    }
+    for (const corr of nsCorridors) {
+      northFbsPool.push([corr.minWx + 0.42, northSpanMaxZ + 2.0, Math.PI * 0.5 - 0.10]);
+      northFbsPool.push([corr.maxWx - 0.42, northSpanMaxZ + 2.0, Math.PI * 0.5 + 0.10]);
+    }
+    for (const gxS of [3, 15, 5, 13, 7, 11]) {
+      if (gxS >= 2 && gxS <= W - 2) {
+        northFbsPool.push([gxS * S, 0.36, 0.09]);
+      }
+    }
+
+    const fbsPools = [
+      southFbsPool,
+      southFbsPool.slice().reverse(),
+      northFbsPool,
+      northFbsPool.slice().reverse()
+    ];
+    for (let gi = 0; gi < fbsPools.length && fbsPairRecords.length < 4; gi++) {
+      const grp = fbsPools[gi];
+      for (let ci = 0; ci < grp.length; ci++) {
+        const [fx, fz, fyaw] = grp[ci];
+        if (canPlacePropObb(fx, fz, 0.84, 0.20, fyaw, 0.14, 0.28, 1.35)) {
+          const sd = hash256(Math.round(fx * 10), Math.round(fz * 10), 2561 + gi);
+          emitShiftedFbsPairCompact(fx, fz, fyaw, sd);
+          fbsPairRecords.push(registerProp('fbs_pair', fx, fz, 0.84, 0.20, fyaw, { blocksInPair: 2 }));
+          break;
+        }
+      }
+    }
+
+    // Build grid-backed curb-edge candidate lists along Southern Avenue red-line & Northern Enemy red-line!
+    const southCurbSpots = [];
+    for (let gx = 1; gx < W - 1; gx++) {
+      if (isHardBldg(gx, southStartGy - 1) && !isHardBldg(gx, southStartGy)) {
+        southCurbSpots.push([gx * S + 0.24, aveTopZ + 0.30]);
+        southCurbSpots.push([gx * S + 1.76, aveTopZ + 0.30]);
+      }
+    }
+    const northCurbSpots = [];
+    for (let gx = 1; gx < W - 1; gx++) {
+      if (isHardBldg(gx, firstBldgRow) && !isHardBldg(gx, firstBldgRow - 1)) {
+        northCurbSpots.push([gx * S + 0.24, northSpanMaxZ - 0.28]);
+        northCurbSpots.push([gx * S + 1.76, northSpanMaxZ - 0.28]);
+      }
+    }
+    for (const corr of nsCorridors) {
+      for (let gy = Math.max(1, firstBldgRow - 1); gy <= Math.min(H - 3, firstBldgRow + 2); gy++) {
+        northCurbSpots.push([corr.minWx + 0.24, gy * S + 0.26]);
+        northCurbSpots.push([corr.maxWx - 0.24, gy * S + 0.26]);
+      }
+    }
+
+    // ── C. Place 4..6 Russian Intersection Traffic Lights (3 South + 2 North; 2 tilted 6..10 deg; 2 dim standby amber) ──
+    const trafficLightRecords = [];
+    const tlSpecs = [
+      { zone: 'south', targetX: corrLeft.maxWx + 0.36, armYaw: Math.PI, tiltDeg: 7.5, standbyAmber: true },
+      { zone: 'south', targetX: corrRight.minWx - 0.36, armYaw: 0.0, tiltDeg: 0.0, standbyAmber: false },
+      { zone: 'south', targetX: corrMid.maxWx + 0.36, armYaw: -Math.PI * 0.5, tiltDeg: 0.0, standbyAmber: false },
+      { zone: 'north', targetX: corrLeft.minWx - 0.34, armYaw: Math.PI * 0.5, tiltDeg: 8.8, standbyAmber: true },
+      { zone: 'north', targetX: corrRight.maxWx + 0.34, armYaw: Math.PI * 0.5, tiltDeg: 0.0, standbyAmber: false }
+    ];
+    for (let ti = 0; ti < tlSpecs.length; ti++) {
+      const sp = tlSpecs[ti];
+      const basePool = (sp.zone === 'south' ? southCurbSpots : northCurbSpots)
+        .slice()
+        .sort((a, b) => Math.abs(a[0] - sp.targetX) - Math.abs(b[0] - sp.targetX));
+      for (let ci = 0; ci < basePool.length; ci++) {
+        const [px, pz] = basePool[ci];
+        if (canPlacePropObb(px, pz, 0.14, 0.14, sp.armYaw, 0.14, 0.56, 1.35)) {
+          emitRussianTrafficLight3D(px, pz, sp.armYaw, sp.tiltDeg, sp.standbyAmber);
+          trafficLightRecords.push(registerProp('traffic_light', px, pz, 0.14, 0.14, sp.armYaw, {
+            zone: sp.zone,
+            tiltDeg: sp.tiltDeg,
+            standbyAmber: sp.standbyAmber
+          }));
+          break;
+        }
+      }
+    }
+
+    // ── D. Place 6..8 Muted Nocturnal Russian GOST Road Signs (4 South + 3 North, all 3 GOST types!) ──
+    const gostSignRecords = [];
+    const signSpecs = [
+      { zone: 'south', signKind: 'pedestrian_crossing', targetX: corrLeft.maxWx + 1.15, faceYaw: 0.0, tiltDeg: 3.5 },
+      { zone: 'south', signKind: 'priority_road',       targetX: corrLeft.maxWx + 2.35, faceYaw: -0.35, tiltDeg: -5.0 },
+      { zone: 'south', signKind: 'yield',               targetX: corrMid.minWx - 0.65,  faceYaw: 0.0, tiltDeg: 4.5 },
+      { zone: 'south', signKind: 'pedestrian_crossing', targetX: corrRight.minWx - 1.15, faceYaw: 0.0, tiltDeg: -3.0 },
+      { zone: 'north', signKind: 'pedestrian_crossing', targetX: corrLeft.maxWx + 0.95, faceYaw: Math.PI, tiltDeg: 6.0 },
+      { zone: 'north', signKind: 'priority_road',       targetX: corrMid.centerWx,      faceYaw: Math.PI * 0.75, tiltDeg: -4.0 },
+      { zone: 'north', signKind: 'yield',               targetX: corrRight.minWx - 0.95, faceYaw: Math.PI, tiltDeg: 5.5 }
+    ];
+    for (let si = 0; si < signSpecs.length; si++) {
+      const sp = signSpecs[si];
+      const basePool = (sp.zone === 'south' ? southCurbSpots : northCurbSpots)
+        .slice()
+        .sort((a, b) => Math.abs(a[0] - sp.targetX) - Math.abs(b[0] - sp.targetX));
+      for (let ci = 0; ci < basePool.length; ci++) {
+        const [sx, sz] = basePool[ci];
+        if (canPlacePropObb(sx, sz, 0.14, 0.14, sp.faceYaw, 0.14, 0.56, 0.95)) {
+          emitGostRoadSign3D(sx, sz, sp.faceYaw, sp.signKind, sp.tiltDeg);
+          gostSignRecords.push(registerProp('gost_sign', sx, sz, 0.14, 0.14, sp.faceYaw, {
+            zone: sp.zone,
+            signKind: sp.signKind,
+            tiltDeg: sp.tiltDeg,
+            shieldTopY: +(Y_GROUND + 1.14).toFixed(3)
+          }));
+          break;
+        }
+      }
+    }
+
+    // ── Exact Post-Placement Audit Telemetry (unitPropCollisionCount & walkableCellCenterOverlapCount) ──
+    let unitPropCollisionCount = 0;
+    let walkableCellCenterOverlapCount = 0;
+    for (let pi = 0; pi < placedProps.length; pi++) {
+      const pp = placedProps[pi];
+      for (let ui = 0; ui < unitBoxes.length; ui++) {
+        const ub = unitBoxes[ui];
+        // True starting unit hull AABB (+/- 0.72m around unit tile center)
+        if (
+          pp.maxX > ub.cx - 0.72 &&
+          pp.minX < ub.cx + 0.72 &&
+          pp.maxZ > ub.cz - 0.72 &&
+          pp.minZ < ub.cz + 0.72
+        ) {
+          unitPropCollisionCount++;
+        }
+      }
+      const cosN = Math.cos(-pp.yaw), sinN = Math.sin(-pp.yaw);
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          if (isHardBldg(gx, gy)) continue;
+          const dx = (gx + 0.5) * S - pp.cx;
+          const dz = (gy + 0.5) * S - pp.cz;
+          const lx = Math.abs(dx * cosN + dz * sinN);
+          const lz = Math.abs(-dx * sinN + dz * cosN);
+          if (lx <= pp.halfL + 0.25 && lz <= pp.halfW + 0.25) {
+            walkableCellCenterOverlapCount++;
+          }
+        }
+      }
+    }
+
+    const built = mb.vertexCount > 0 ? mb.build() : null;
+    // Verify 0 warm/rust vertices across 100% of charred car wreck vertices [0 .. burnedCarsEndVert * 11)
+    let warmCarVerticesCount = 0;
+    if (built && burnedCarsEndVert > 0) {
+      const maxCarFloat = Math.min(built.length, burnedCarsEndVert * 11);
+      for (let vi = 0; vi + 8 < maxCarFloat; vi += 11) {
+        const vr = built[vi + 6], vg = built[vi + 7], vb = built[vi + 8];
+        if (vr > vg + 1e-4 || vg > vb + 1e-4) {
+          warmCarVerticesCount++;
+        }
+      }
+    }
+
+    const meta256 = {
+      stage: '256a',
+      trafficLightsCount: trafficLightRecords.length,
+      tiltedTrafficLightsCount: trafficLightRecords.filter((t) => Math.abs(t.tiltDeg) >= 6.0 && Math.abs(t.tiltDeg) <= 10.0).length,
+      standbyAmberTrafficLightsCount: trafficLightRecords.filter((t) => t.standbyAmber).length,
+      northTrafficLightsCount: trafficLightRecords.filter((t) => t.zone === 'north').length,
+      gostSignsCount: gostSignRecords.length,
+      northGostSignsCount: gostSignRecords.filter((s) => s.zone === 'north').length,
+      fbsPairsCount: fbsPairRecords.length,
+      fbsBlocksTotalCount: fbsPairRecords.length * 2,
+      burnedCarsCount: burnedCarRecords.length,
+      unitPropCollisionCount,
+      walkableCellCenterOverlapCount,
+      warmCarVerticesCount,
+      trafficLights: trafficLightRecords,
+      gostSigns: gostSignRecords,
+      fbsPairs: fbsPairRecords,
+      burnedCars: burnedCarRecords,
+      vertexCount: built ? Math.floor(built.length / 11) : 0,
+      triangleCount: built ? Math.floor(built.length / 33) : 0
+    };
+    this._streetProps256aTelemetry = meta256;
+    if (typeof window !== 'undefined') {
+      window.__gzStreetProps256aMeta = meta256;
+    }
     return built;
   }
 
@@ -21766,8 +22584,20 @@ export class Renderer3D {
         this._solidObsSqKey = '';
         this.cache.deleteKey('terrain:solidObstacles');
       }
-      if (poleData.length > 0) {
-        const poleFinal = pWp === poleData.length ? poleData : poleData.subarray(0, pWp);
+      const streetProps256Arr = useCleanTopologicalStreets ? this._buildAssaultStreetProps256a(state, actualBldgMask) : null;
+      const basePoleSlice = (poleData.length > 0 && pWp > 0)
+        ? (pWp === poleData.length ? poleData : poleData.subarray(0, pWp))
+        : null;
+      const totalPoleFloats = (basePoleSlice ? basePoleSlice.length : 0) + (streetProps256Arr ? streetProps256Arr.length : 0);
+      if (totalPoleFloats > 0) {
+        let poleFinal;
+        if (basePoleSlice && streetProps256Arr && streetProps256Arr.length > 0) {
+          poleFinal = new Float32Array(totalPoleFloats);
+          poleFinal.set(basePoleSlice, 0);
+          poleFinal.set(streetProps256Arr, basePoleSlice.length);
+        } else {
+          poleFinal = basePoleSlice || streetProps256Arr;
+        }
         this._rawStreetPolesArr = poleFinal;
         this.cache.upload('terrain:streetPoles', poleFinal);
       } else {
