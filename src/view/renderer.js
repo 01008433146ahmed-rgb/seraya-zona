@@ -6416,6 +6416,8 @@ export class Renderer {
     let hqDomDistM = 0;
     let hqDomOccluded = false;
     let hqDomInSquadCam = false;
+    let hqDomHpRatio = 1.0;
+    let hqDomTentTopScreenY = 0;
 
     for (let i = 0; i < units.length; i++) {
       const u = units[i];
@@ -6490,18 +6492,19 @@ export class Renderer {
       if (isPlayerHqBunker && this.renderer3d?.camera?.projectToScreen) {
         const hqMeta = this.renderer3d._hqRigBoundsMeta;
         const hqScale = this.renderer3d._lastHqWorldScaleXZ ?? 1.0;
-        const hqWx = (projX + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minX + hqMeta.maxX) * 0.5 * hqScale) : 0);
-        const hqWz = (projY + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minZ + hqMeta.maxZ) * 0.5 * hqScale) : 0);
+        const hqScaleY = this.renderer3d._lastHqWorldScaleY ?? hqScale;
+        const hqWx = (u.x + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minX + hqMeta.maxX) * 0.5 * hqScale) : 0);
+        const hqWz = (u.y + 0.5) * 2.0 + (hqMeta ? ((hqMeta.minZ + hqMeta.maxZ) * 0.5 * hqScale) : 0);
         const hqGy = typeof this.renderer3d._sampleGroundY === 'function'
           ? this.renderer3d._sampleGroundY(hqWx, hqWz)
-          : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
-        sp = this.renderer3d.camera.projectToScreen(
-          hqWx,
-          hqGy + 1.18,
-          hqWz,
-          this.renderer3d.viewW || vwSquadBadge,
-          this.renderer3d.viewH || vhSquadBadge
-        );
+          : ((getElevation(state, u.x, u.y) || 0) * 0.55);
+        const tentTopY = hqMeta && Number.isFinite(hqMeta.maxY) ? (hqMeta.maxY * hqScaleY) : 0.922;
+        const vwProj = this.renderer3d.viewW || vwSquadBadge;
+        const vhProj = this.renderer3d.viewH || vhSquadBadge;
+        // Stage 2.65 (?v=265a): Anchor bottom of HP bar rigidly at +0.27m above tent ridge (~14px visual gap on 1080p Overview!)
+        sp = this.renderer3d.camera.projectToScreen(hqWx, hqGy + tentTopY + 0.27, hqWz, vwProj, vhProj);
+        const spTop = this.renderer3d.camera.projectToScreen(hqWx, hqGy + tentTopY, hqWz, vwProj, vhProj);
+        if (spTop && spTop.visible) hqDomTentTopScreenY = spTop.y;
       } else {
         sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
       }
@@ -6641,6 +6644,7 @@ export class Renderer {
             hqDomDistM = effDistM;
             hqDomOccluded = effOccluded;
             hqDomAlpha = effAlpha;
+            hqDomHpRatio = Math.max(0, Math.min(1, hqCur / hqMax));
             if (effAlpha > 0.005) {
               hqDomVisible = true;
               hqDomX = sp.x;
@@ -7915,8 +7919,8 @@ export class Renderer {
     const isSelFpv = Boolean(sel && sel.alive && (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber'));
     // 1a-move-contours: Per-cell dashed outlines removed to avoid dotted grid artifacts over clean translucent 3D move underlay.
 
-    // Stage 2.30 / 2.50 (?v=250a): Sync frameless overhead DOM label (`ШТАБ` / `HQ`) with SquadCam distance fade & 3D ray-building LOS occlusion
-    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText, hqDomAlpha, hqDomDistM, hqDomOccluded, hqDomInSquadCam);
+    // Stage 2.65 (?v=265a): Sync rigid 3-tier HQ marker (star + spaced ШТАБ/HQ + gradient HP bar) with SquadCam occlusion
+    this._syncHqWorldDomLabel(hqDomVisible, hqDomX, hqDomY, hqDomText, hqDomAlpha, hqDomDistM, hqDomOccluded, hqDomInSquadCam, hqDomHpRatio, hqDomTentTopScreenY);
 
     // 1a-inf-buildings: Clear visual differentiation of buildings for selected infantry / assault squads:
     //   - Enterable unoccupied building in move range: soft emerald rooftop highlight + crisp vector Shield icon
@@ -14528,19 +14532,31 @@ export class Renderer {
     return false;
   }
 
-  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '', alpha = 1.0, distM = 0, occluded = false, inSquadCam = false) {
+  _syncHqWorldDomLabel(visible, x = 0, y = 0, text = '', alpha = 1.0, distM = 0, occluded = false, inSquadCam = false, hpRatio = 1.0, tentTopScreenY = 0) {
     if (!this._hqWorldLabelState) {
-      this._hqWorldLabelState = { visible: false, alpha: 0, distM: 0, occluded: false, inSquadCam: false, text: '' };
+      this._hqWorldLabelState = { visible: false, alpha: 0, distM: 0, occluded: false, inSquadCam: false, text: '', x: 0, y: 0, hpRatio: 1, hpTier: 'high', tentTopScreenY: 0 };
     }
     const stObj = this._hqWorldLabelState;
     const effVis = Boolean(visible && text && alpha > 0.005);
     const effAlpha = effVis ? Math.round(Math.max(0, Math.min(1, alpha)) * 100) * 0.01 : 0;
+    const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(hpRatio) ? hpRatio : 1));
+    const hpTier = clampedRatio > 0.50 ? 'high' : (clampedRatio > 0.25 ? 'mid' : 'low');
+    // Deadband hysteresis (0.25px) prevents +/-1px boundary flicker when resting near a half-pixel screen coordinate
+    const prevRx = this._hqDomLastX;
+    const prevRy = this._hqDomLastY;
+    const rx = (prevRx !== undefined && Math.abs(x - prevRx) < 0.62) ? prevRx : Math.round(x);
+    const ry = (prevRy !== undefined && Math.abs(y - prevRy) < 0.62) ? prevRy : Math.round(y);
     stObj.visible = effVis;
     stObj.alpha = effAlpha;
     stObj.distM = Math.round(distM * 100) * 0.01;
     stObj.occluded = Boolean(occluded);
     stObj.inSquadCam = Boolean(inSquadCam);
     stObj.text = effVis ? text : '';
+    stObj.x = rx;
+    stObj.y = ry;
+    stObj.hpRatio = Math.round(clampedRatio * 1000) * 0.001;
+    stObj.hpTier = hpTier;
+    stObj.tentTopScreenY = Math.round(tentTopScreenY);
 
     if (typeof document === 'undefined') return;
     const el = (this._hqWorldLabelEl && this._hqWorldLabelEl.isConnected)
@@ -14556,16 +14572,30 @@ export class Renderer {
       }
       return;
     }
+    const textEl = (this._hqWorldLabelTextEl && this._hqWorldLabelTextEl.isConnected)
+      ? this._hqWorldLabelTextEl
+      : (this._hqWorldLabelTextEl = el.querySelector('.hq-label-text'));
     if (this._hqDomLastText !== text) {
       this._hqDomLastText = text;
-      el.textContent = text;
+      if (textEl) textEl.textContent = text;
+      else el.textContent = text;
     }
-    const rx = Math.round(x * 10) * 0.1;
-    const ry = Math.round(y * 10) * 0.1;
+    const fillEl = (this._hqWorldLabelFillEl && this._hqWorldLabelFillEl.isConnected)
+      ? this._hqWorldLabelFillEl
+      : (this._hqWorldLabelFillEl = el.querySelector('.hq-hp-fill'));
+    const widthPct = `${(clampedRatio * 100).toFixed(1)}%`;
+    if (fillEl && this._hqDomLastHpWidth !== widthPct) {
+      this._hqDomLastHpWidth = widthPct;
+      fillEl.style.width = widthPct;
+    }
+    if (this._hqDomLastHpTier !== hpTier) {
+      this._hqDomLastHpTier = hpTier;
+      el.setAttribute('data-hp-tier', hpTier);
+    }
     if (this._hqDomLastX !== rx || this._hqDomLastY !== ry) {
       this._hqDomLastX = rx;
       this._hqDomLastY = ry;
-      el.style.transform = `translate3d(${rx.toFixed(1)}px, ${ry.toFixed(1)}px, 0) translate(-50%, -50%)`;
+      el.style.transform = `translate3d(${rx}px, ${ry}px, 0) translate(-50%, -100%)`;
     }
     if (this._hqDomLastAlpha !== effAlpha) {
       this._hqDomLastAlpha = effAlpha;
