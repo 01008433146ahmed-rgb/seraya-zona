@@ -516,19 +516,20 @@ function hashBldg255(a, b, salt = 0) {
 function addWindowSootPlume3D(mb, isZFace, sign, facePlane, uPos, yLintelTop, ww, maxTopY, hSeed) {
   const availH = maxTopY - yLintelTop - 0.035;
   if (availH < 0.16) return false;
-  const fullPlumeH = Math.min(availH, 0.38 + ((hSeed % 7) * 0.044));
-  const drift = (((hSeed >>> 3) % 5) - 2) * 0.016;
-  const cCore = [0.015, 0.017, 0.021];
-  const cMid  = [0.042, 0.046, 0.054];
-  const cTip  = [0.092, 0.099, 0.112];
+  // Stage 2.59 (?v=259a): Soft subtle vertical soot shading directly above blown-out windows (zero harsh black blotches!)
+  const fullPlumeH = Math.min(availH, 0.28 + ((hSeed % 5) * 0.030));
+  const drift = (((hSeed >>> 3) % 5) - 2) * 0.010;
+  const cCore = [0.048, 0.052, 0.058];
+  const cMid  = [0.082, 0.088, 0.098];
+  const cTip  = [0.118, 0.126, 0.138];
   const y0 = yLintelTop + 0.008;
   const y1 = y0 + fullPlumeH * 0.38;
   const y2 = y0 + fullPlumeH * 0.74;
   const y3 = y0 + fullPlumeH;
-  const hw0 = ww * 0.62;
-  const hw1 = ww * 0.54;
-  const hw2 = ww * 0.39;
-  const hw3 = ww * 0.20;
+  const hw0 = ww * 0.54;
+  const hw1 = ww * 0.46;
+  const hw2 = ww * 0.32;
+  const hw3 = ww * 0.16;
   const pOff = facePlane + sign * 0.023;
   const pushTrap = (yb, yt, uLb, uRb, uLt, uRt, col) => {
     if (isZFace) {
@@ -550,35 +551,9 @@ function addWindowSootPlume3D(mb, isZFace, sign, facePlane, uPos, yLintelTop, ww
 }
 
 function addWallShrapnelSpallCluster3D(mb, isZFace, sign, facePlane, uCenter, yCenter, spanU, spanY, hSeed) {
-  const count = 4 + (hSeed % 4);
-  const pOff = facePlane + sign * 0.019;
-  const colPit = [0.082, 0.088, 0.100];
-  const colRim = [0.132, 0.140, 0.154];
-  for (let i = 0; i < count; i++) {
-    const hs = hashBldg255(hSeed, i, 913);
-    const du = (((hs & 255) / 255) - 0.5) * spanU;
-    const dy = ((((hs >>> 8) & 255) / 255) - 0.5) * spanY;
-    const sz = 0.024 + (((hs >>> 16) % 5) * 0.008);
-    const cu = uCenter + du;
-    const cy = yCenter + dy;
-    const col = (i & 1) === 0 ? colPit : colRim;
-    if (isZFace) {
-      const p0 = [cu, cy - sz, pOff];
-      const p1 = [cu + sz * 1.15, cy, pOff];
-      const p2 = [cu, cy + sz * 0.95, pOff];
-      const p3 = [cu - sz * 1.05, cy + sz * 0.1, pOff];
-      if (sign > 0) mb.addQuad(p0, p1, p2, p3, col, 0.07, 0.01);
-      else mb.addQuad(p1, p0, p3, p2, col, 0.07, 0.01);
-    } else {
-      const p0 = [pOff, cy - sz, cu];
-      const p1 = [pOff, cy, cu + sz * 1.15];
-      const p2 = [pOff, cy + sz * 0.95, cu];
-      const p3 = [pOff, cy + sz * 0.1, cu - sz * 1.05];
-      if (sign > 0) mb.addQuad(p1, p0, p3, p2, col, 0.07, 0.01);
-      else mb.addQuad(p0, p1, p2, p3, col, 0.07, 0.01);
-    }
-  }
-  return count;
+  // Stage 2.59 (?v=259a): Suppress speckled wall pockmark blotches for clean cold dark-slate concrete facades
+  void mb; void isZFace; void sign; void facePlane; void uCenter; void yCenter; void spanU; void spanY; void hSeed;
+  return 0;
 }
 
 function addRussianSplitAcUnit3D(mb, isZFace, sign, facePlane, uAc, yAc, isWeathered, hSeed) {
@@ -1129,18 +1104,18 @@ function addBakhmutStitchedBuildingCell(
   const joinN = connN || abutN;
   const joinS = connS || abutS;
 
-  // Stage 2.58 (?v=258a): Deep nocturnal cold slate-concrete combat facade palette (post-shader wall screenLuma = 36..56, zero whitish glare!)
+  // Stage 2.59 (?v=259a): Even cold dark-slate concrete combat facade palette (wall screenLuma = 30..46, zero blue glare!)
   const palBase = cl.paletteKind === 'brick_weathered'
-    ? [0.218, 0.150, 0.132]
+    ? [0.184, 0.146, 0.134]
     : cl.paletteKind === 'ochre_plaster'
-      ? [0.216, 0.206, 0.186]
+      ? [0.184, 0.180, 0.168]
       : cl.paletteKind === 'panel_slate'
-        ? [0.202, 0.218, 0.242]
+        ? [0.168, 0.178, 0.194]
         : cl.paletteKind === 'panel_ochre'
-          ? [0.214, 0.214, 0.208]
+          ? [0.182, 0.184, 0.182]
           : cl.paletteKind === 'industrial_ash'
-            ? [0.176, 0.188, 0.208]
-            : [0.222, 0.232, 0.248];
+            ? [0.152, 0.160, 0.172]
+            : [0.186, 0.192, 0.204];
   const cellTone = 0.96 + (((gx * 7 + gy * 13) % 3) * 0.024);
   const wallCol = [
     Math.min(1, palBase[0] * cellTone),
@@ -1360,7 +1335,7 @@ function addBakhmutStitchedBuildingCell(
           cellUpperMidWindows++;
           const perm20 = hashBldg255(gx >> 1, gy >> 1, 4219) % 20;
           const sootSlot = (gx * 7 + gy * 11 + fl * 5 + c * 9 + (sideKey.charCodeAt(0) % 5) + perm20) % 20;
-          isBurnedSootWin = sootSlot < 8;
+          isBurnedSootWin = sootSlot < 5;
         }
         const isBroken = !isSealedGround && (isBurnedSootWin || (isDamaged ? (whash % 3 === 0) : (whash % 4 === 0)));
         // Stage 2.55 (?v=255a): ZERO lit yellow peacetime windows inside combat zone (`combatZoneLitYellowWindows === 0`)!
