@@ -3592,42 +3592,56 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
     };
 
+    // Stage 2.61 (?v=261a): Detect Southern Avenue northern row boundary (`aveTopGy`) so West/East N-S fences
+    // NEVER turn 90-deg across the open roadway & sidewalks of Southern Avenue!
+    let aveTopGy = H;
+    for (let gy = H - 1; gy >= Math.max(2, H - 6); gy--) {
+      let bCnt = 0;
+      for (let gx = 0; gx < W; gx++) {
+        if (isType(gx, gy, ['building', 'urban_block'])) bCnt++;
+      }
+      if (bCnt <= 1) aveTopGy = gy;
+      else break;
+    }
+
     emitFenceEdgeRun(W, -fOff, true, -1, (gx) => roadColsN.has(gx));
     emitFenceEdgeRun(W, mapH + fOff, true, 1, (gx) => roadColsS.has(gx));
-    emitFenceEdgeRun(H, -fOff, false, -1, (gy) => roadRowsW.has(gy));
-    emitFenceEdgeRun(H, mapW + fOff, false, 1, (gy) => roadRowsE.has(gy));
+    if (aveTopGy > 0) {
+      emitFenceEdgeRun(aveTopGy, -fOff, false, -1, (gy) => roadRowsW.has(gy));
+      emitFenceEdgeRun(aveTopGy, mapW + fOff, false, 1, (gy) => roadRowsE.has(gy));
+    }
 
     for (let gx = 0; gx <= W; gx += 2) {
       const isCorner = gx === 0 || gx === W;
       emitSteelYPost(gx * S, -fOff, true, -1, isCorner);
       emitSteelYPost(gx * S, mapH + fOff, true, 1, isCorner);
     }
-    for (let gy = 2; gy < H; gy += 2) {
+    for (let gy = 2; gy <= Math.min(H - 1, aveTopGy); gy += 2) {
       emitSteelYPost(-fOff, gy * S, false, -1, false);
       emitSteelYPost(mapW + fOff, gy * S, false, 1, false);
     }
     perimeterFenceTriangles = Math.round((((solid.data?.length || 0) / 11) - preFenceVerts) / 3);
 
-    // Keep restrained neutral cold-steel ground contour (#5A7382) flush outside the concrete plinth
+    // Keep restrained neutral cold-steel ground contour (#5A7382) flush outside the concrete plinth (open on Southern Avenue ends!)
+    const aveTopWz = aveTopGy * S;
     const lineCol = [0.155, 0.195, 0.222];
     const brkCol = [0.215, 0.270, 0.308];
     const py = 0.045;
     const lw = 0.09;
     const off = 0.08;
-    // 4 thin perimeter lines
     addUpwardQuad([-off, py, -off], [mapW + off, py, -off], [mapW + off, py, -off + lw], [-off, py, -off + lw], lineCol, 0.08, 0.04);
     addUpwardQuad([-off, py, mapH + off - lw], [mapW + off, py, mapH + off - lw], [mapW + off, py, mapH + off], [-off, py, mapH + off], lineCol, 0.08, 0.04);
-    addUpwardQuad([-off, py, -off], [-off + lw, py, -off], [-off + lw, py, mapH + off], [-off, py, mapH + off], lineCol, 0.08, 0.04);
-    addUpwardQuad([mapW + off - lw, py, -off], [mapW + off, py, -off], [mapW + off, py, mapH + off], [mapW + off - lw, py, mapH + off], lineCol, 0.08, 0.04);
-    // 4 subtle corner brackets (┌ ┐ └ ┘)
+    if (aveTopWz > 0.5) {
+      addUpwardQuad([-off, py, -off], [-off + lw, py, -off], [-off + lw, py, aveTopWz], [-off, py, aveTopWz], lineCol, 0.08, 0.04);
+      addUpwardQuad([mapW + off - lw, py, -off], [mapW + off, py, -off], [mapW + off, py, aveTopWz], [mapW + off - lw, py, aveTopWz], lineCol, 0.08, 0.04);
+    }
+    // Top-left & top-right corner brackets only (bottom avenue flanks stay open!)
     const bl = 1.9;
     const bwT = 0.15;
     const pyB = 0.052;
     const corners = [
       [-off, -off, 1, 1],
-      [mapW + off, -off, -1, 1],
-      [-off, mapH + off, 1, -1],
-      [mapW + off, mapH + off, -1, -1]
+      [mapW + off, -off, -1, 1]
     ];
     for (let ci = 0; ci < corners.length; ci++) {
       const [cx, cz, sx, sz] = corners[ci];
@@ -3638,7 +3652,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       const vz0 = Math.min(cz, cz + sz * bl), vz1 = Math.max(cz, cz + sz * bl);
       addUpwardQuad([vx0, pyB, vz0], [vx1, pyB, vz0], [vx1, pyB, vz1], [vx0, pyB, vz1], brkCol, 0.10, 0.05);
     }
-    // Micro-tick marks every 2 tiles along N/S/W/E perimeter
+    // Micro-tick marks every 2 tiles along N/S and upper W/E perimeter
     const tickLen = 0.36;
     const tickW = 0.06;
     for (let tx = 2; tx < W; tx += 2) {
@@ -3646,7 +3660,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       addUpwardQuad([wxT - tickW * 0.5, pyB, -off - tickLen], [wxT + tickW * 0.5, pyB, -off - tickLen], [wxT + tickW * 0.5, pyB, -off], [wxT - tickW * 0.5, pyB, -off], brkCol, 0.08, 0.04);
       addUpwardQuad([wxT - tickW * 0.5, pyB, mapH + off], [wxT + tickW * 0.5, pyB, mapH + off], [wxT + tickW * 0.5, pyB, mapH + off + tickLen], [wxT - tickW * 0.5, pyB, mapH + off + tickLen], brkCol, 0.08, 0.04);
     }
-    for (let tz = 2; tz < H; tz += 2) {
+    for (let tz = 2; tz < Math.min(H, aveTopGy); tz += 2) {
       const wzT = tz * S;
       addUpwardQuad([-off - tickLen, pyB, wzT - tickW * 0.5], [-off, pyB, wzT - tickW * 0.5], [-off, pyB, wzT + tickW * 0.5], [-off - tickLen, pyB, wzT + tickW * 0.5], brkCol, 0.08, 0.04);
       addUpwardQuad([mapW + off, pyB, wzT - tickW * 0.5], [mapW + off + tickLen, pyB, wzT - tickW * 0.5], [mapW + off + tickLen, pyB, wzT + tickW * 0.5], [mapW + off, pyB, wzT + tickW * 0.5], brkCol, 0.08, 0.04);
