@@ -19436,7 +19436,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.65 (?v=265a): Rigid 3-Tier Overhead HQ Marker (Star + Spaced Label + Gradient HP Bar, 0 Frame, 0 Digits) ═══ */
+/* ═══ Stage 2.65b (?v=265b): Unified 28x25 Allied HQ Star Plaque + Strictly Flush 28x3px Gradient HP Bar (0 Text, 0 Digits) ═══ */
 #hud6a-hq-world-label.hud6a-hq-world-label {
   position: absolute;
   left: 0;
@@ -19445,10 +19445,10 @@ button, select {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   margin: 0 !important;
   padding: 0 !important;
-  width: max-content;
+  width: 28px;
   background: transparent !important;
   border: none !important;
   border-radius: 0 !important;
@@ -19458,43 +19458,43 @@ button, select {
   user-select: none !important;
   will-change: transform;
 }
+#hud6a-hq-world-label .hq-badge-box {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 25px;
+  background: rgba(15, 18, 23, 0.94);
+  border: 1px solid rgba(148, 163, 184, 0.50);
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(6, 8, 12, 0.95), 0 2px 4px rgba(0, 0, 0, 0.52);
+  flex-shrink: 0;
+}
 #hud6a-hq-world-label .hq-star-svg {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
-  fill: #CBD4DF;
-  filter: drop-shadow(0 1px 1.5px rgba(6, 9, 14, 0.88));
-}
-#hud6a-hq-world-label .hq-label-text {
-  display: block;
-  padding-left: 0.20em;
-  font-family: var(--hud6a-font, 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.20em;
-  text-transform: uppercase;
-  text-align: center;
-  white-space: nowrap;
-  color: #D4DCE6;
-  text-shadow: 0 1px 2px rgba(6, 9, 14, 0.92);
+  fill: #DCE4EE;
 }
 #hud6a-hq-world-label .hq-hp-track {
+  box-sizing: border-box;
   display: block;
-  width: 48px;
+  width: 28px;
   height: 3px;
   border-radius: 1px;
-  background: rgba(10, 14, 20, 0.78);
+  background: rgba(10, 14, 20, 0.85);
   overflow: hidden;
-  box-shadow: 0 1px 2px rgba(6, 9, 14, 0.72);
+  box-shadow: 0 0 0 1px rgba(6, 8, 12, 0.72);
+  flex-shrink: 0;
 }
 #hud6a-hq-world-label .hq-hp-fill {
   display: block;
-  width: 100%;
+  width: 28px;
   height: 100%;
   border-radius: 1px;
-  background: linear-gradient(90deg, #29523F 0%, #4F9270 100%);
+  background: linear-gradient(90deg, #2B5843 0%, #529874 100%);
 }
 #hud6a-hq-world-label[data-hp-tier="mid"] .hq-hp-fill {
   background: linear-gradient(90deg, #6E4E1E 0%, #C88E32 100%);
@@ -19507,19 +19507,6 @@ button, select {
 #game-screen.hud-6a.cinema-demo-mode #hud6a-hq-world-label,
 #game-screen.hud-6a.fpv3d-active #hud6a-hq-world-label {
   display: none !important;
-}
-@media (max-width: 1440px) {
-  #hud6a-hq-world-label .hq-star-svg {
-    width: 11px;
-    height: 11px;
-  }
-  #hud6a-hq-world-label .hq-label-text {
-    font-size: 10px;
-  }
-  #hud6a-hq-world-label .hq-hp-track {
-    width: 46px;
-    height: 3px;
-  }
 }
 
 /* ═══ Stage 2.33 (?v=233a): Top-Left Discreet Dual Auto-Battle Corner Buttons (top:10px, left:10px) ═══ */
