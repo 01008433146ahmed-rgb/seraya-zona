@@ -8322,6 +8322,7 @@ export class GameLoop {
         camOv3d.goalYaw = 0;
       }
     }
+    const enemyTurnStartedAtMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     this._lastEnemyTurnTelemetry = {
       turn: this.state?.turn || 1,
       currentAiPhase: 0,
@@ -8332,7 +8333,8 @@ export class GameLoop {
       visibleMoveCalmHeldCount: 0,
       visibleMovePanCount: 0,
       strikeScreenSamples: [],
-      maxCameraDriftDuringInFrameMarchM: 0
+      maxCameraDriftDuringInFrameMarchM: 0,
+      watchdogTimeoutsTriggered: 0
     };
     const prevSelectedUidBeforeTurn =
       this.state.selectedUnitId ??
@@ -8421,6 +8423,7 @@ export class GameLoop {
       AIController.resetAiQueue(this.state);
 
       let actionSteps = 0;
+      let visibleActionCount = 0;
       let tickCounter = 0;
       let lastActKey = '';
       let repeatActCount = 0;
@@ -8430,16 +8433,14 @@ export class GameLoop {
       while (actionSteps < maxAiSteps && tickCounter++ < maxAiTicks && this._matchSession === session && this.state && !this.state.over && this.inGame) {
         if (this._checkVictoryWithSectorCollapse(this.state)?.over || this.state.over) break;
         const fastTestNow = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
-        // Stage 2.36 (?v=236a): Guarantee strictly 1 active moving/shooting unit on screen before pulling next AI action!
+        // Stage 2.36 + 2.67 (?v=267a): Guarantee strictly 1 active moving/shooting unit on screen before pulling next AI action!
         if (!fastTestNow && this.isVisualBusy()) {
           await this.waitForVisualSettle({
-            postQuietMs: 60,
-            maxWaitMs: 12000,
+            postQuietMs: 40,
+            maxWaitMs: 4800,
             shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
           });
         }
-        // Yield cleanly to browser render loop between every AI unit chunk so 3D FPS & camera stay silky smooth!
-        await this._yieldToBrowserFrame(fastTestNow);
         if (this._matchSession !== session || !this.inGame || !this.state || this.state.over) break;
         const prevPlayerHps = !fastTestNow ? new Map() : null;
         if (prevPlayerHps && Array.isArray(this.state.units)) {
@@ -8461,30 +8462,62 @@ export class GameLoop {
         const act = step.action;
         if (act) {
           actionSteps++;
-          // Stage 2.21b Node 3.1 + Stage 2.36 (?v=236a): Start continuous 3D march IMMEDIATELY ONLY for visible/partially-visible AI moves
-          // (deep-FoW invisible shuffles skip 3D march so _unitMarches never stacks invisible movers alongside visible units!).
-          if (act.type === 'move' && act.unitId != null && act.fromX != null && act.toX != null) {
-            const mvUNow = getUnitById(this.state, act.unitId);
-            if (mvUNow) {
-              const mvPathNow = Array.isArray(act.path) && act.path.length >= 2
-                ? act.path
-                : [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }];
-              const fogPNow = this.state.fog?.player;
-              const anyWaypointVisible = Boolean(
-                mvUNow.team === 'player' ||
-                mvUNow.spotted ||
-                (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
-                mvPathNow.some((pt) => pt && !fogPNow?.[pt.y]?.[pt.x] && mvUNow.concealedFor?.player !== true)
-              );
-              if (anyWaypointVisible) {
-                const mvDefNow = getUnitType(mvUNow.typeId);
-                this.renderer?.startUnitMarch?.(mvUNow, mvPathNow, mvDefNow?.chassis || 'foot', this.state, {
-                  moveCamMode: 'hq',
-                  threatMap: this.uiState.threatMap
-                });
-              }
-              act._marchAlreadyStarted = true;
+          // Stage 2.67 (?v=267a): Determine visibility upfront — hidden FoW moves NEVER start 3D marches or stall Enemy Turn!
+          const fxPre = act.toX ?? act.fromX;
+          const fyPre = act.toY ?? act.fromY;
+          const actUnitPre = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+          const mvPathPre = (act.type === 'move' && Array.isArray(act.path) && act.path.length >= 2)
+            ? act.path
+            : (act.type === 'move' && act.fromX != null && act.toX != null ? [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }] : null);
+          const fogPPre = this.state.fog?.player;
+          const endTileVisible = Boolean(
+            actUnitPre?.team === 'player' ||
+            (fxPre != null && fyPre != null && fogPPre?.[fyPre]?.[fxPre] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true))
+          );
+          const anyPathTileVisible = Boolean(
+            mvPathPre && mvPathPre.some((pt) => pt && fogPPre?.[pt.y]?.[pt.x] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true))
+          );
+          const isPreVisibleToPlayer = Boolean(
+            endTileVisible ||
+            (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
+            (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
+            act.type === 'hq' ||
+            (anyPathTileVisible && endTileVisible)
+          );
+
+          // Hidden FoW action fast-path: apply silently in 0 ms (no march, no camera pan, no sleep/rAF stalls!)
+          if (!isPreVisibleToPlayer && !fastTestNow) {
+            act._marchAlreadyStarted = true;
+            try {
+              this._playStepEffects(act, { skipHiddenVisuals: true });
+            } catch (_) {}
+            if (this._lastEnemyTurnTelemetry) {
+              this._lastEnemyTurnTelemetry.actions.push({
+                type: act.type,
+                aiPhase: act.aiPhase ?? 2,
+                unitId: act.unitId ?? null,
+                fromX: act.fromX ?? null,
+                fromY: act.fromY ?? null,
+                toX: act.toX ?? null,
+                toY: act.toY ?? null,
+                visible: false
+              });
             }
+            continue;
+          }
+
+          visibleActionCount++;
+          // Yield 1 browser frame only before visible actions so FPS stays silky smooth without adding latency to hidden FoW turns
+          await this._yieldToBrowserFrame(fastTestNow);
+          if (this._matchSession !== session || !this.inGame || !this.state || this.state.over) break;
+
+          if (act.type === 'move' && actUnitPre && mvPathPre) {
+            const mvDefNow = getUnitType(actUnitPre.typeId);
+            this.renderer?.startUnitMarch?.(actUnitPre, mvPathPre, mvDefNow?.chassis || 'foot', this.state, {
+              moveCamMode: 'hq',
+              threatMap: this.uiState.threatMap
+            });
+            act._marchAlreadyStarted = true;
           }
           const actKey = `${act.type || ''}:${act.unitId ?? 'hq'}:${act.fromX ?? ''},${act.fromY ?? ''}->${act.toX ?? ''},${act.toY ?? ''}`;
           repeatActCount = actKey === lastActKey ? repeatActCount + 1 : 0;
@@ -8703,14 +8736,14 @@ export class GameLoop {
                       act._marchAlreadyStarted = true;
                     }
                     if (this.uiState?.graphicsMode === '3d') {
-                      const glideDurMs = (act.type === 'fire' || act.type === 'hq') ? 340 : 360;
+                      const glideDurMs = (act.type === 'fire' || act.type === 'hq') ? 280 : 300;
                       this._focusOverviewOnTileOptical(this.state, camX, camY, false, 0.45, 0.045, glideDurMs);
                     } else {
-                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 340 : 360;
+                      const glideDur = act.type === 'fire' || act.type === 'hq' ? 280 : 300;
                       this.renderer?.glideTo(this.state, camX, camY, glideDur);
                     }
                     if (!fastTestNow && (act.type === 'fire' || act.type === 'hq')) {
-                      await sleep(340);
+                      await sleep(260);
                     }
                   }
                   if ((act.type === 'fire' || act.type === 'hq') && this._lastEnemyTurnTelemetry) {
@@ -8779,19 +8812,18 @@ export class GameLoop {
               this._forceCloseAiStepAnims();
             }
             const abSpd = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-            const stepWatchdogMs = Math.max(14000, Math.round(14000 / abSpd));
+            const stepWatchdogMs = Math.max(5000, Math.round(5200 / abSpd));
             if (fastTestNow) {
               await sleep(2);
             } else if (!isVisibleToPlayer && !this.isVisualBusy()) {
-              await sleep(4);
+              // 0 ms delay for hidden FoW step
             } else {
-              // Stage 2.36 (?v=236a): Strict sequential enemy action barrier — wait for full tactical march or projectile flight
-              // + 400 ms post-impact readability hold + 350 ms calm inter-unit pause (maxConcurrentMovingUnits === 1)!
-              const postPauseMs = Math.round((act.type === 'fire' || act.type === 'hq' ? 360 : 340) / abSpd);
+              // Stage 2.67 (?v=267a): Crisp 180..260 ms inter-unit pause between visible enemy actions (no 14s stalls!)
+              const postPauseMs = Math.round((act.type === 'fire' || act.type === 'hq' ? 240 : 210) / abSpd);
               const tWait0 = typeof performance !== 'undefined' ? performance.now() : Date.now();
               await this.waitForVisualSettle({
                 postQuietMs: postPauseMs,
-                maxWaitMs: stepWatchdogMs - 400,
+                maxWaitMs: stepWatchdogMs - 300,
                 shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
               });
               const heldMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - tWait0);
@@ -8818,11 +8850,12 @@ export class GameLoop {
               }
             }
           })();
-          const aiStepLimit = Math.max(15000, this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
-            ? Math.round(15000 / 0.5)
-            : 15000);
+          const aiStepLimit = Math.max(6000, this._autoBattle?.active && (this._autoBattle.speed || 1) < 1
+            ? Math.round(6000 / 0.5)
+            : 6000);
           await runWithStepWatchdog(stepWork, aiStepLimit, () => {
-            console.warn('[AI Turn] Step watchdog (>15s) forced animation close for action:', act.type, act.unitId);
+            if (this._lastEnemyTurnTelemetry) this._lastEnemyTurnTelemetry.watchdogTimeoutsTriggered++;
+            console.warn('[AI Turn] Step watchdog forced animation close for action:', act.type, act.unitId);
             this._forceCloseAiStepAnims();
           });
           if (this._matchSession !== session || !this.inGame || !this.state) return;
@@ -8848,23 +8881,28 @@ export class GameLoop {
             const cVisible = Boolean(
               cStep.toX != null &&
               cStep.toY != null &&
-              !this.state.fog?.player?.[cStep.toY]?.[cStep.toX] &&
+              this.state.fog?.player?.[cStep.toY]?.[cStep.toX] === 0 &&
               (!cStep.unit || cStep.unit.spotted || cStep.unit.concealedFor?.player !== true)
             );
-            if (cVisible && !wasSquadCamBeforeTurn && !this.isSquadCamActive()) {
-              this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+            if (cVisible) {
+              visibleActionCount++;
+              if (!wasSquadCamBeforeTurn && !this.isSquadCamActive()) {
+                this.renderer?.glideTo(this.state, cStep.toX, cStep.toY, 220);
+              }
+              const uDef = getUnitType(cStep.unit.typeId);
+              this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
+                moveCamMode: 'hq',
+                threatMap: this.uiState.threatMap
+              });
             }
-            const uDef = getUnitType(cStep.unit.typeId);
-            this.renderer?.startUnitMarch(cStep.unit, cStep.path, uDef?.chassis || 'foot', this.state, {
-              moveCamMode: 'hq',
-              threatMap: this.uiState.threatMap
-            });
             if (cStep.unit?.team === 'enemy' && cStep.toX != null && cStep.toY != null) {
               this._tryTriggerAlleyEchoForEnemyMove(cStep.unit, cStep.toX, cStep.toY);
               this._tryTriggerHiddenAcousticPing(cStep.unit, cStep.toX, cStep.toY, false);
             }
             for (const ev of cStep.collected || []) {
-              this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
+              if (cVisible) {
+                this.renderer?.renderer3d?.triggerPickupScene?.(ev, 280);
+              }
               soundEngine.playAlert('warn');
               const cName = t(this.state.lang, ev.def?.nameKey || 'pickup.atgm_cache.name');
               this.renderer?.showTacticalAlert(
@@ -8881,12 +8919,10 @@ export class GameLoop {
           }
           const fastTestCache = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
           const abSpdCache = this._autoBattle?.active ? Math.max(0.5, Number(this._autoBattle.speed) || 1) : 1;
-          if (fastTestCache) {
-            await sleep(5);
-          } else {
+          if (!fastTestCache && this.isVisualBusy()) {
             await this.waitForVisualSettle({
-              postQuietMs: Math.round(350 / abSpdCache),
-              maxWaitMs: 12000,
+              postQuietMs: Math.round(220 / abSpdCache),
+              maxWaitMs: 4500,
               shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state || this.state.over
             });
           }
@@ -8908,16 +8944,22 @@ export class GameLoop {
         return;
       }
 
-      // Stage 2.36 (?v=236a) Turn Transition Barrier:
-      // NEVER increment turn counter or render «ХОД N+1 / 12» until ALL enemy marches, airborne projectiles,
-      // explosions, and -HP popups have settled + final 420 ms reading pause after last impact!
+      // Stage 2.67 (?v=267a) Turn Transition Barrier:
+      // If all enemy actions happened silently in Fog of War, hold a crisp 520 ms staff beat and hand control straight back;
+      // otherwise wait for active visible animations to settle + 220 ms readability hold.
       const fastPreFlip = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
       if (!fastPreFlip) {
-        await this.waitForVisualSettle({
-          postQuietMs: 420,
-          maxWaitMs: 14000,
-          shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state
-        });
+        if (visibleActionCount === 0 && !this.isVisualBusy()) {
+          const elapsedTurnMs = (typeof performance !== 'undefined' ? performance.now() : Date.now()) - enemyTurnStartedAtMs;
+          const remainingBeat = Math.max(0, 520 - elapsedTurnMs);
+          if (remainingBeat > 16) await sleep(remainingBeat);
+        } else {
+          await this.waitForVisualSettle({
+            postQuietMs: 220,
+            maxWaitMs: 4500,
+            shouldAbort: () => this._matchSession !== session || !this.inGame || !this.state
+          });
+        }
       }
       if (this._matchSession !== session || !this.inGame || !this.state) return;
 
@@ -9591,7 +9633,7 @@ export class GameLoop {
           }
         }
       }
-      if (!deferVisualFire) {
+      if (!deferVisualFire && !opts?.skipHiddenVisuals) {
         const aiTiming = this.renderer?.spawnCombatEvents(events, this.state.lang) || { preFireDelayMs: 0, impactDelayMs: 0 };
         const aiShotDelay = aiTiming.preFireDelayMs || 0;
         const aiImpactDelay = aiTiming.impactDelayMs || 0;
@@ -9623,7 +9665,7 @@ export class GameLoop {
       const tgt = getUnitAt(this.state, act.toX, act.toY) || (dmgEvTgtId != null ? getUnitById(this.state, dmgEvTgtId) : null);
       const jammed = events.some((e) => e.type === 'jam');
       const attDef = att ? getUnitType(att.typeId) : null;
-      if (!deferVisualFire) {
+      if (!deferVisualFire && !opts?.skipHiddenVisuals) {
         if (!jammed && att && att.team !== 'player' && tgt && tgt.team === 'player') {
           const heavyInc = Boolean(
             attDef &&

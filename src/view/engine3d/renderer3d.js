@@ -7433,7 +7433,19 @@ export class Renderer3D {
    * active explosion (< 420 ms), OR mandatory 400 ms post-impact readability hold is active.
    */
   isVisualBusy() {
-    if (this._unitMarches.size > 0) return true;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    if (this._unitMarches.size > 0) {
+      for (const [mUid, mRec] of this._unitMarches) {
+        if (!mRec) { this._unitMarches.delete(mUid); continue; }
+        // Stage 2.67 (?v=267a): Hard wall-clock cap on any march so culled/stalled marches never deadlock Enemy Turn
+        const maxWallMs = Math.min(4200, Math.max(1200, (mRec.durationMs || 1800) + 600));
+        if (mRec.wallStartAtMs && (nowMs - mRec.wallStartAtMs) > maxWallMs) {
+          this._unitMarches.delete(mUid);
+          continue;
+        }
+        return true;
+      }
+    }
     if (this._unitMoveSettleMap.size > 0) {
       for (const sr of this._unitMoveSettleMap.values()) {
         if (sr && sr.settling && (sr.elapsedMs || 0) < 180) return true;
@@ -7485,7 +7497,6 @@ export class Renderer3D {
         return true;
       }
     }
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
     if (this._lastVisualImpactAtMs > 0 && (nowMs - this._lastVisualImpactAtMs) < 400) {
       return true;
     }
@@ -16972,7 +16983,7 @@ export class Renderer3D {
     const vehSchedule = (isVeh && storyPlan?.valid)
       ? buildVehiclePiecewiseSchedule(storyPlan, actualStartHullYaw)
       : null;
-    const durationMs = vehSchedule
+    const rawDurationMs = vehSchedule
       ? vehSchedule.totalDurationMs
       : storyPlan?.valid
         ? storyPlan.isAssaultEntry
@@ -16981,6 +16992,10 @@ export class Renderer3D {
             ? (150 + segCount * 835 + 180)
             : (150 + segCount * 835)
         : (isVeh ? (160 + segCount * 1055) : (150 + segCount * 845));
+    // Stage 2.67 (?v=267a): Keep enemy-turn maneuvers crisp & dynamic (<= 2200 ms) instead of 6.5s slow crawls
+    const durationMs = (unit?.team === 'enemy' && state?.activeTeam === 'enemy')
+      ? Math.min(rawDurationMs, 2200)
+      : rawDurationMs;
 
     const startSp = storyPlan?.valid ? sampleSplinePoint(storyPlan, 0) : null;
     const seg0YawDirect = pts.length >= 2
@@ -36721,7 +36736,8 @@ export class Renderer3D {
       }
     }
 
-    // Stage 2.36 (?v=236a): Post-unit-loop safety sweep for any march skipped by death/embark/rear-cull
+    // Stage 2.67 (?v=267a): Post-unit-loop safety sweep — if a march was NOT rendered in the visible unit loop
+    // (hidden in Fog of War, embarked, dead, or culled), drop it promptly (<= 120 ms) so invisible units NEVER stall Enemy Turn for 6-14s!
     if (this._unitMarches.size > 0) {
       for (const [mUid, mRec] of this._unitMarches) {
         if (!mRec) { this._unitMarches.delete(mUid); continue; }
@@ -36738,8 +36754,9 @@ export class Renderer3D {
           this._unitMarches.delete(mUid);
           continue;
         }
+        mRec._unrenderedMs = (mRec._unrenderedMs || 0) + stepDtMs;
         mRec.elapsed = (mRec.elapsed || 0) + stepDtMs;
-        if (mRec.elapsed >= Math.max(400, mRec.durationMs || 1800)) {
+        if (mRec._unrenderedMs >= 120 || mRec.elapsed >= Math.max(400, mRec.durationMs || 1800)) {
           this._unitMarches.delete(mUid);
         }
       }
