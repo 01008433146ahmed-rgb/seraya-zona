@@ -318,7 +318,7 @@ void main() {
 
       // Stage 2.51 (?v=251a): Natural dark coarse-grained anthracite asphalt + smooth >= 2.5m feathered achromatic FoW in vCol
       vec3 megaLin = pow(clamp(megaSample.rgb, 0.03, 1.0), vec3(1.48)) * 0.398;
-      roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.68, 1.02);
+      roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.81, 1.02);
       albedo = megaLin * uTint;
       rough = clamp(megaSample.a, 0.14, 0.96);
 
@@ -434,13 +434,19 @@ void main() {
   float wrapK = mix(0.22, 0.30, step(0.5, uMatHint));
   float ndlWrapped = clamp((rawNdl + wrapK) / (1.0 + wrapK), 0.0, 1.0);
   float ndl = ndlWrapped * (0.36 + 0.64 * ndlWrapped);
-  float shadow = calcShadow(vLightPos, max(rawNdl, 0.0));
-  float clouds = calcCloudShadow(vWorldPos.xz, uMatHint < -0.5 ? 0.0 : uTime);
+  float rawShadow = calcShadow(vLightPos, max(rawNdl, 0.0));
+  float shadow = rawShadow;
+  float rawClouds = calcCloudShadow(vWorldPos.xz, uMatHint < -0.5 ? 0.0 : uTime);
+  float clouds = rawClouds;
   if (uMatHint < -0.5) {
     // Stage 2.44 (?v=244a): Uniform overcast night sky illumination across center & left/right flanks
     // (eliminates pitch-black building-shadow lakes around ШТ-1/БПЛА-1 and ШТ-3/РЭБ/БПЛА-2 while keeping subtle 12% directional relief!)
     shadow = mix(0.935, 1.0, shadow);
     clouds = mix(0.98, 1.0, clouds);
+  } else if (uMatHint < 0.5 && vWorldPos.y < 0.25 && N.y > 0.85) {
+    // Stage 2.52 (?v=252a): Overcast night sky lighting on flat outskirts ground (eliminates harsh sunlit-vs-shadow
+    // carpet cutoff between left moonlit outskirts behind БТР and right shadowed outskirts behind БПЛА-2!)
+    shadow = mix(0.28, 0.34, shadow);
   }
   float sunVis = shadow * clouds;
 
@@ -451,13 +457,15 @@ void main() {
   vec3 effGroundCol = uGroundCol;
   vec3 effLightCol = uLightCol;
   if (uMatHint < -0.5) {
-    // Stage 2.45 (?v=245a): Cool neutral-graphite lighting matching 3D building facades (meanB - meanR in +5..+11.5, ZERO olive green excess!)
+    // Stage 2.52 (?v=252a): Cold steel-graphite nocturnal lighting aligned with city buildings & adjacent outskirts
+    // (meanB - meanR in +10.5..+16.5, meanAsphaltLuma 31..38.5, ZERO olive/brown wash!)
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.065) * 1.12;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.065) * 1.12;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.065) * 0.90;
+    vec3 steelCool = vec3(0.89, 1.055, 1.13);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.14) * steelCool * 1.12;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.14) * steelCool * 1.12;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.12) * vec3(0.92, 1.03, 1.09) * 0.92;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -466,11 +474,11 @@ void main() {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
     float canyonDark = clamp(canyonLow * canyonWall * ((uMatHint < -0.5) ? 0.22 : 0.68), 0.0, 0.68);
-    vec3 canyonTint = (uMatHint < -0.5) ? vec3(0.84, 0.85, 0.87) : vec3(0.44, 0.53, 0.70);
+    vec3 canyonTint = (uMatHint < -0.5) ? vec3(0.81, 0.87, 0.91) : vec3(0.44, 0.53, 0.70);
     ambient *= mix(vec3(1.0), canyonTint, canyonDark);
     sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.16 : 0.62), 0.0, 0.66));
   }
-  ambient = max(ambient, (uMatHint < -0.5) ? vec3(0.165, 0.166, 0.169) : vec3(0.032, 0.039, 0.052));
+  ambient = max(ambient, (uMatHint < -0.5) ? vec3(0.148, 0.174, 0.190) : vec3(0.032, 0.039, 0.052));
   if (uMatHint < -0.5) {
     ambient *= roadAo;
     sunVis *= mix(0.62, 1.0, roadAo);
@@ -523,10 +531,10 @@ void main() {
       1.0 - smoothstep(-0.115, -0.015, vWorldPos.y),
       smoothstep(0.24, 0.38, vMat.y) * (1.0 - smoothstep(0.024, 0.045, vWorldPos.y))
     );
-    vec3 sqBaseFloor = mix(vec3(0.034, 0.038, 0.043), vec3(0.028, 0.031, 0.036), inPitFloor);
-    vec3 ovBaseFloor = mix(vec3(0.071, 0.076, 0.083), vec3(0.077, 0.082, 0.089), inPitFloor);
+    vec3 sqBaseFloor = mix(vec3(0.030, 0.039, 0.044), vec3(0.024, 0.030, 0.035), inPitFloor);
+    vec3 ovBaseFloor = mix(vec3(0.067, 0.082, 0.092), vec3(0.052, 0.064, 0.073), inPitFloor);
     vec3 baseFloor = mix(sqBaseFloor, ovBaseFloor, ovMode);
-    vec3 softLift = mix(vec3(0.008, 0.009, 0.010), vec3(0.012, 0.013, 0.015), ovMode);
+    vec3 softLift = mix(vec3(0.006, 0.008, 0.010), vec3(0.009, 0.011, 0.014), ovMode);
     col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.8, 0.0, 1.0));
     col = max(col, baseFloor);
   }
@@ -537,22 +545,28 @@ void main() {
   float streetUnitWarmGuard = max(step(0.5, uMatHint) * smoothstep(32.0, 24.0, uFogEnd), isMatteGear);
   float ptGloss = max(vMat.x * 0.65, clamp(1.0 - rough, 0.05, 0.96)) * mix(1.0, 0.16, isMatteGear);
   vec3 ptSum = vec3(0.0);
-  ptSum += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, ptGloss);
-  ptSum += addPointLight(uDynPos1, uDynCol1, vWorldPos, N, V, albedo, ptGloss);
-  ptSum += addPointLight(uDynPos2, uDynCol2, vWorldPos, N, V, albedo, ptGloss);
-  ptSum += addPointLight(uDynPos3, uDynCol3, vWorldPos, N, V, albedo, ptGloss);
   if (uMatHint < -0.5) {
-    // Stage 2.45 (?v=245a): Clamp warm streetlamp/fire point-light wash on roads and inside crater bowls
-    // so craters near streetlamps stay cool graphite/ash without yellow-olive spots!
+    // Stage 2.52 (?v=252a): Compress streetlamp asphalt light pools to compact R <= 2.1m circles around pole bases
+    // and cut warm orange-yellow saturation by 68% so streets stay cold steel-graphite without brown wash!
+    ptSum += addPointLight(vec4(uDynPos0.xyz, min(uDynPos0.w, 2.1)), uDynCol0, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos1.xyz, min(uDynPos1.w, 2.1)), uDynCol1, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos2.xyz, min(uDynPos2.w, 2.1)), uDynCol2, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos3.xyz, min(uDynPos3.w, 2.1)), uDynCol3, vWorldPos, N, V, albedo, ptGloss);
     float inCraterBowl = 1.0 - smoothstep(-0.08, -0.015, vWorldPos.y);
     float ptNeutral = dot(ptSum, vec3(0.30, 0.54, 0.16));
-    vec3 coolPt = vec3(ptNeutral * 0.93, ptNeutral * 0.99, ptNeutral * 1.06);
-    ptSum = mix(ptSum, coolPt, 0.92 + 0.07 * inCraterBowl) * mix(0.42, 0.12, inCraterBowl);
-  } else if (streetUnitWarmGuard > 0.01) {
-    float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
-    float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
-    vec3 mutedPt = mix(ptSum, vec3(neutralPt * 0.42, neutralPt * 0.42, neutralPt * 0.44), warmBias * 0.92);
-    ptSum = mix(ptSum, mutedPt, streetUnitWarmGuard);
+    vec3 coolLunarPt = vec3(ptNeutral * 0.86, ptNeutral * 0.98, ptNeutral * 1.16);
+    ptSum = mix(ptSum, coolLunarPt, 0.82 + 0.16 * inCraterBowl) * mix(0.28, 0.10, inCraterBowl);
+  } else {
+    ptSum += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(uDynPos1, uDynCol1, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(uDynPos2, uDynCol2, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(uDynPos3, uDynCol3, vWorldPos, N, V, albedo, ptGloss);
+    if (streetUnitWarmGuard > 0.01) {
+      float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
+      float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
+      vec3 mutedPt = mix(ptSum, vec3(neutralPt * 0.42, neutralPt * 0.42, neutralPt * 0.44), warmBias * 0.92);
+      ptSum = mix(ptSum, mutedPt, streetUnitWarmGuard);
+    }
   }
   col += ptSum;
 
@@ -661,14 +675,37 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else if (uMatHint < -0.5) {
-    // Stage 2.51 (?v=251a): Dark graphite SquadCam horizon mist matched to anthracite asphalt + strictly achromatic FoW (ZERO blue-violet shift!)
+    // Stage 2.52 (?v=252a): Cold steel-graphite SquadCam mist + seamless 3.8m outer border dissolve into outskirts ground
     float fogLum = max(0.056, dot(uFogCol, vec3(0.30, 0.56, 0.14)) * 1.50);
-    vec3 roadMistCol = mix(vec3(fogLum * 0.95, fogLum * 1.00, fogLum * 1.07), uFogCol * 1.40, 0.08);
+    vec3 roadMistCol = mix(vec3(fogLum * 0.88, fogLum * 1.01, fogLum * 1.14), uFogCol * 1.36, 0.12);
     float roadLowMist = clamp(lowMist * mistSwirl * 0.36, 0.0, 0.10) * streetFogMode;
     col = mix(col, roadMistCol, roadLowMist);
     float roadFogK = mix(min(rawFog, 0.025), clamp(fogF * 0.64, 0.0, 0.70), streetFogMode);
     col = mix(col, roadMistCol * 1.03, roadFogK);
     col *= roadFow;
+    // Seamless 3.8m left/right/north border blend to exact adjacent outskirts ground lighting (ZERO rectangular carpet seam!)
+    if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0) {
+      float dLeft = vWorldPos.x - uMapBounds.x;
+      float dRight = uMapBounds.z - vWorldPos.x;
+      float dNorth = vWorldPos.z - uMapBounds.y;
+      float sideBorderT = 1.0 - smoothstep(0.0, 3.8, max(0.0, min(dLeft, dRight)));
+      float northBorderT = 1.0 - smoothstep(0.0, 2.2, max(0.0, dNorth));
+      float borderT = max(sideBorderT, northBorderT);
+      if (borderT > 0.001) {
+        vec3 outAmb = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
+        float outCanyonLow = (uCanyonShadow > 0.01) ? (smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow) : 0.0;
+        if (uCanyonShadow > 0.01) {
+          float outCanyonDark = clamp(outCanyonLow * 0.74 * 0.68, 0.0, 0.68);
+          outAmb *= mix(vec3(1.0), vec3(0.44, 0.53, 0.70), outCanyonDark);
+        }
+        outAmb = max(outAmb, vec3(0.032, 0.039, 0.052));
+        float outSunVis = mix(0.28, 0.34, rawShadow) * rawClouds * (1.0 - clamp(outCanyonLow * 0.62, 0.0, 0.66));
+        vec3 outBaseAlb = vec3(0.094, 0.103, 0.116);
+        vec3 outRefCol = outBaseAlb * (outAmb + uLightCol * ndl * outSunVis) + uSkyCol * (isNight * 0.148);
+        outRefCol = mix(outRefCol, uFogCol, clamp(fogF * 0.85, 0.0, 0.42));
+        col = mix(col, outRefCol, borderT * borderT * (3.0 - 2.0 * borderT));
+      }
+    }
   } else {
     // True blue-steel twilight layered street mist with soft lightened horizon gradient (readable silhouettes, 0 extra samplers!)
     vec3 streetMistCol = mix(uFogCol, uFogCol * 1.15 + vec3(0.014, 0.024, 0.040), 0.44);
