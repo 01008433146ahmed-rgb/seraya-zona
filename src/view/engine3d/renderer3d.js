@@ -3344,6 +3344,7 @@ export class Renderer3D {
     const {
       W, H, S, mapW, mapH, minWorldX, minWorldZ, maxWorldX, maxWorldZ,
       isFullUrban, southStartGy, midCrossGy, northCenterZ, northSpanMinZ, northSpanMaxZ,
+      aveZebraCentersX = [0.20, mapW - 0.20],
       hash2i, vnoise2, smooth01,
       isHardBlockCell, isStreetCell, isThroughRoadCell, isCourtyardCell,
       nsCorridors, ewCorridors,
@@ -3373,7 +3374,7 @@ export class Renderer3D {
 
     // 1. Stage 2.54 (?v=254a): Base dark-anthracite frontline asphalt across open roadway (rendered meanRoadLuma = 24..31, strictly R < G < B!)
     actx.setTransform(1, 0, 0, 1, 0, 0);
-    actx.fillStyle = 'rgb(73, 75, 78)';
+    actx.fillStyle = 'rgb(74, 77, 81)';
     actx.fillRect(0, 0, TEX_SZ, TEX_SZ);
 
     rctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -3391,14 +3392,14 @@ export class Renderer3D {
     for (let hi = 0; hi < halfLaneStrips.length; hi++) {
       const hs = halfLaneStrips[hi];
       const isCoarseLight = hs.toneKind === 'light_coarse';
-      const baseV = isCoarseLight ? 79 : 69;
-      const rghV = isCoarseLight ? 232 : 212;
+      const baseV = isCoarseLight ? 78 : 72;
+      const rghV = isCoarseLight ? 230 : 216;
       const dx = hs.x1 - hs.x0, dz = hs.z1 - hs.z0;
       const len = Math.max(0.1, Math.hypot(dx, dz));
       const nx = -dz / len, nz = dx / len;
       const hw = hs.width * 0.5;
 
-      actx.fillStyle = `rgba(${baseV}, ${baseV + 2}, ${baseV + 5}, 0.50)`;
+      actx.fillStyle = `rgba(${baseV}, ${baseV + 2}, ${baseV + 5}, 0.34)`;
       actx.beginPath();
       actx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
       actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
@@ -3416,8 +3417,8 @@ export class Renderer3D {
       rctx.closePath();
       rctx.fill();
 
-      actx.strokeStyle = 'rgba(60, 62, 66, 0.56)';
-      actx.lineWidth = 1.6 * invSz;
+      actx.strokeStyle = 'rgba(65, 68, 73, 0.36)';
+      actx.lineWidth = 1.3 * invSz;
       actx.beginPath();
       actx.moveTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
       actx.lineTo(hs.x1 - nx * hw, hs.z1 - nz * hw);
@@ -3428,34 +3429,50 @@ export class Renderer3D {
       const aveTopZ = southStartGy * S;
       for (const laneZ of [aveTopZ + 1.45, aveTopZ + 4.75, northCenterZ]) {
         const gLane = actx.createLinearGradient(0, laneZ - 0.80, 0, laneZ + 0.80);
-        gLane.addColorStop(0.0, 'rgba(84, 86, 90, 0.0)');
-        gLane.addColorStop(0.5, 'rgba(88, 90, 94, 0.34)');
-        gLane.addColorStop(1.0, 'rgba(84, 86, 90, 0.0)');
+        gLane.addColorStop(0.0, 'rgba(80, 83, 88, 0.0)');
+        gLane.addColorStop(0.5, 'rgba(82, 85, 90, 0.22)');
+        gLane.addColorStop(1.0, 'rgba(80, 83, 88, 0.0)');
         actx.fillStyle = gLane;
         actx.fillRect(minWorldX, laneZ - 0.80, spanX, 1.60);
       }
     }
 
-    // 1c. Stage 2.60 (?v=260a): Soft old repair patches (+/- 3.0 luma, zero bright borders, paved BEFORE thermoplastic markings!)
     if (Array.isArray(milledRepairPatches)) {
       for (let pi = 0; pi < milledRepairPatches.length; pi++) {
         const mp = milledRepairPatches[pi];
         const isDarkBitumen = mp.ageKind === 'dark_bitumen';
-        actx.fillStyle = isDarkBitumen ? 'rgba(63, 66, 70, 0.42)' : 'rgba(82, 85, 90, 0.38)';
+        actx.fillStyle = isDarkBitumen ? 'rgba(69, 72, 77, 0.32)' : 'rgba(81, 84, 89, 0.30)';
         actx.fillRect(mp.x, mp.z, mp.w, mp.h);
-        rctx.fillStyle = isDarkBitumen ? 'rgb(208, 208, 208)' : 'rgb(232, 232, 232)';
+        rctx.fillStyle = isDarkBitumen ? 'rgb(212, 212, 212)' : 'rgb(228, 228, 228)';
         rctx.fillRect(mp.x, mp.z, mp.w, mp.h);
       }
     }
 
-    // 2. Stage 2.60 (?v=260a): 16x Aniso-Calibrated Horizontal 0.90m Hatched Central Median (0.20m solid lines, 0.185m 45-deg hatches @ 0.80m),
-    //    0.18m Dashed Lane Lines (1.8m/1.8m), Flank-Only Avenue Zebras & Northern Enemy Crosswalks (0.40m/0.38m, screenMarkingLuma = 50..63!)
+    // 2. Stage 2.63 (?v=263a): Exact 1-to-1 Reference Road Markings (16x Anisotropy, Continuous Outskirts Avenue Extension):
+    //    - Central horizontal 45-deg hatched median: 0.425m outer width (0.40..0.45m), 0.105m solid lines (0.095..0.115m),
+    //      0.092m hatches (0.085..0.10m) @ 0.60m pitch (0.56..0.64m) strictly clipped inside solid lines;
+    //    - Avenue dashed lane dividers: 0.098m thick (0.09..0.105m), 1.45m dash (1.35..1.55m), 1.65m gap (1.55..1.75m);
+    //    - Flank-only avenue zebras outside outermost starting units: 1.85m bar length, 0.295m bar thickness (0.28..0.31m), 0.32m gap;
+    //    - All N-S corridors (including central corridor north of ШТ-2!) & northern streets: crisp single 0.098m dashed axial centerline
+    //      (1.15m dash / 1.35m gap) + compact 1.45m x 0.27m (0.30m gap) northern intersection zebras;
+    //    - Cold steel-grey thermoplastic paint: screenMarkingLuma = 46..57, B - R = +8..+14!
     let southMarkingCount = 0;
     let northMarkingCount = 0;
     let sideStreetMouthZebraCount = 0;
 
+    const aveTopWorldZ = southStartGy * S;
+    const EXT_NORTH_SIDEWALK_M = 0.64;
     const isOpenRoadwayPoint = (wx, wz, curbMargin = 0.10) => {
-      if (wx < 0.28 || wx > mapW - 0.28 || wz < 0.28 || wz > mapH - 0.35) return false;
+      if (wz < 0.28 || wz > mapH - 0.35) return false;
+      const inExtendedAve = isFullUrban && wz >= aveTopWorldZ;
+      if (inExtendedAve) {
+        if (wx < minWorldX + 0.30 || wx > maxWorldX - 0.30) return false;
+        if (wx < 0.0 || wx >= mapW) {
+          return (wz - aveTopWorldZ) > (EXT_NORTH_SIDEWALK_M + curbMargin);
+        }
+      } else {
+        if (wx < 0.28 || wx > mapW - 0.28) return false;
+      }
       const gx = clamp(Math.floor(wx / S), 0, W - 1);
       const gy = clamp(Math.floor(wz / S), 0, H - 1);
       if (isHardBlockCell(gx, gy) || isCourtyardCell(gx, gy)) return false;
@@ -3468,33 +3485,32 @@ export class Renderer3D {
       else southMarkingCount++;
     };
 
-    const drawWornPaintBar = (rx, rz, rw, rh, seedSalt, erodeThresh = 0.18) => {
-      const subX = Math.max(3, Math.round(rw / 0.085));
-      const subZ = Math.max(2, Math.round(rh / 0.065));
+    const drawWornPaintBar = (rx, rz, rw, rh, seedSalt, erodeThresh = 0.20, paintBoost = 0) => {
+      const subX = Math.max(2, Math.round(rw / 0.048));
+      const subZ = Math.max(2, Math.round(rh / 0.045));
       const dw = rw / subX, dh = rh / subZ;
       let painted = false;
       for (let iz = 0; iz < subZ; iz++) {
         const pz = rz + (iz + 0.5) * dh;
         const isNorthHalf = pz < mapH * 0.5;
-        const basePaintV = isNorthHalf ? 122 : 119;
+        const basePaintV = (isNorthHalf ? 117 : 114) + paintBoost;
         for (let ix = 0; ix < subX; ix++) {
           const px = rx + (ix + 0.5) * dw;
-          if (!isOpenRoadwayPoint(px, pz, 0.08)) continue;
-          const macroWear = vnoise2(px * 1.35, pz * 1.35, seedSalt + 17);
-          const microChip = hash2i(Math.round(px * 14), Math.round(pz * 15), seedSalt);
-          const keep = macroWear * 0.48 + microChip * 0.52;
+          if (!isOpenRoadwayPoint(px, pz, 0.07)) continue;
+          const macroWear = vnoise2(px * 1.45, pz * 1.45, seedSalt + 17);
+          const microChip = hash2i(Math.round(px * 16), Math.round(pz * 17), seedSalt);
+          const keep = macroWear * 0.45 + microChip * 0.55;
           if (keep < erodeThresh) {
-            // Moderate 15-22% granular thermoplastic wear without punching full black holes that break line continuity
-            const wornV = basePaintV - 18;
-            actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 4}, 0.400)`;
-            actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.01, dh * 1.01);
+            const wornV = basePaintV - 14;
+            actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 5}, 0.560)`;
+            actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.02, dh * 1.02);
             painted = true;
             continue;
           }
           const normK = (keep - erodeThresh) / Math.max(0.05, 1.0 - erodeThresh);
           const pv = Math.round(basePaintV + normK * 10);
-          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 4}, ${(0.84 + normK * 0.08).toFixed(3)})`;
-          actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.01, dh * 1.01);
+          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 5}, ${(0.88 + normK * 0.06).toFixed(3)})`;
+          actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.02, dh * 1.02);
           painted = true;
         }
       }
@@ -3502,34 +3518,34 @@ export class Renderer3D {
       return painted;
     };
 
-    const drawWornAngledPaintSeg = (x0, z0, x1, z1, widthM, seedSalt, erodeThresh = 0.18) => {
+    const drawWornAngledPaintSeg = (x0, z0, x1, z1, widthM, seedSalt, erodeThresh = 0.20) => {
       const dx = x1 - x0, dz = z1 - z0;
       const len = Math.hypot(dx, dz);
-      if (len < 0.05) return false;
-      const steps = Math.max(4, Math.round(len / 0.065));
+      if (len < 0.04) return false;
+      const steps = Math.max(4, Math.round(len / 0.042));
       const ux = dx / len, uz = dz / len;
       const nx = -uz, nz = ux;
       const stepLen = len / steps;
       const isNorthHalf = ((z0 + z1) * 0.5) < mapH * 0.5;
-      const basePaintV = isNorthHalf ? 121 : 118;
+      const basePaintV = isNorthHalf ? 116 : 113;
       let painted = false;
       for (let i = 0; i < steps; i++) {
         const t = (i + 0.5) / steps;
         const cx = x0 + dx * t;
         const cz = z0 + dz * t;
-        if (!isOpenRoadwayPoint(cx, cz, 0.08)) continue;
-        const macroWear = vnoise2(cx * 1.45, cz * 1.45, seedSalt + 31);
-        const microChip = hash2i(Math.round(cx * 15), Math.round(cz * 15), seedSalt);
-        const keep = macroWear * 0.48 + microChip * 0.52;
+        if (!isOpenRoadwayPoint(cx, cz, 0.07)) continue;
+        const macroWear = vnoise2(cx * 1.50, cz * 1.50, seedSalt + 31);
+        const microChip = hash2i(Math.round(cx * 17), Math.round(cz * 17), seedSalt);
+        const keep = macroWear * 0.45 + microChip * 0.55;
         const hw = widthM * 0.5;
         const hl = stepLen * 0.58;
         if (keep < erodeThresh) {
-          const wornV = basePaintV - 18;
-          actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 4}, 0.400)`;
+          const wornV = basePaintV - 14;
+          actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 5}, 0.560)`;
         } else {
           const normK = (keep - erodeThresh) / Math.max(0.05, 1.0 - erodeThresh);
           const pv = Math.round(basePaintV + normK * 10);
-          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 4}, ${(0.84 + normK * 0.08).toFixed(3)})`;
+          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 5}, ${(0.88 + normK * 0.06).toFixed(3)})`;
         }
         actx.beginPath();
         actx.moveTo(cx - ux * hl + nx * hw, cz - uz * hl + nz * hw);
@@ -3544,14 +3560,46 @@ export class Renderer3D {
       return painted;
     };
 
-    const isNearNsCorridorCenter = (wx, padM = 1.45) => {
+    const evalCorridorOpenBandAtZ = (corr, wz) => {
+      const gy = clamp(Math.floor(wz / S), 0, H - 1);
+      let bestStart = -1, bestEnd = -1, curStart = -1;
+      for (let gx = corr.minGx; gx <= corr.maxGx; gx++) {
+        if (!isHardBlockCell(gx, gy) && !isCourtyardCell(gx, gy)) {
+          if (curStart < 0) curStart = gx;
+          if (bestStart < 0 || (gx - curStart) > (bestEnd - bestStart)) {
+            bestStart = curStart;
+            bestEnd = gx;
+          }
+        } else {
+          curStart = -1;
+        }
+      }
+      if (bestStart < 0) return null;
+      let minWx = bestStart * S;
+      let maxWx = (bestEnd + 1) * S;
+      const swW = evalCellSidewalk(bestStart, gy, 0.05, S * 0.5) + 0.05;
+      const swE = evalCellSidewalk(bestEnd, gy, S - 0.05, S * 0.5) + 0.05;
+      if (swW > 0) minWx += swW;
+      if (swE > 0) maxWx -= swE;
+      if (maxWx - minWx < 0.75) return null;
+      return { minWx, maxWx, centerWx: (minWx + maxWx) * 0.5 };
+    };
+
+    const aveMouthSpans = [];
+    for (let ci = 0; ci < nsCorridors.length; ci++) {
+      const band = evalCorridorOpenBandAtZ(nsCorridors[ci], Math.max(0.5, aveTopWorldZ - 0.6));
+      if (band) aveMouthSpans.push([band.minWx, band.maxWx]);
+    }
+    const isAtAveIntersectionMouth = (wx, pad = 0.42) => aveMouthSpans.some(([a, b]) => wx >= a - pad && wx <= b + pad);
+
+    const isNearNsCorridorCenter = (wx, wz, padM = 1.15) => {
       for (let i = 0; i < nsCorridors.length; i++) {
-        const c = nsCorridors[i];
-        if (wx >= c.minWx - padM && wx <= c.maxWx + padM) return true;
+        const band = evalCorridorOpenBandAtZ(nsCorridors[i], wz);
+        if (band && wx >= band.minWx - padM && wx <= band.maxWx + padM) return true;
       }
       return false;
     };
-    const isNearEwCorridorCenter = (wz, padM = 1.25) => {
+    const isNearEwCorridorCenter = (wz, padM = 1.10) => {
       for (let i = 0; i < ewCorridors.length; i++) {
         const r = ewCorridors[i];
         if (wz >= r.minWz - padM && r.maxWz + padM >= wz) return true;
@@ -3563,155 +3611,182 @@ export class Renderer3D {
       const aveTopZ = southStartGy * S;
       const aveBotZ = mapH - 0.65;
       const aveSpan = Math.max(3.6, aveBotZ - aveTopZ);
-      // Stage 2.60 (?v=260a): Full-width 0.90m total width horizontal central hatched median (0.84..0.96m):
-      // Two 0.20m longitudinal solid lines (0.18..0.22m) + 0.185m 45-deg diagonal hatches (0.17..0.20m) @ 0.80m pitch (0.75..0.85m)!
-      // ZERO mid-avenue vertical zebras! Zebras ONLY at far left (left of БТР) & far right (right of БПЛА-2)!
-      const aveCenterZ = aveTopZ + Math.min(3.00, aveSpan * 0.44);
-      const MEDIAN_TOTAL_W = 0.90; // 0.84 .. 0.96 m outer-to-outer
-      const MEDIAN_LINE_H = 0.20;  // 0.18 .. 0.22 m each solid longitudinal line
-      const medOuterHalf = MEDIAN_TOTAL_W * 0.5; // 0.45 m
-      const medInnerHalf = medOuterHalf - MEDIAN_LINE_H; // 0.25 m
-      const mainMidCorr = nsCorridors.reduce((best, c) => (!best || Math.abs(c.centerWx - mapW * 0.5) < Math.abs(best.centerWx - mapW * 0.5)) ? c : best, null);
-      const isAtMainAveCrossroad = (wx, pad = 1.15) => Boolean(mainMidCorr && wx >= mainMidCorr.minWx - pad && wx <= mainMidCorr.maxWx + pad);
+      const aveCenterZ = aveTopZ + Math.min(2.95, aveSpan * 0.44);
+      const MEDIAN_TOTAL_W = 0.425; // 0.40 .. 0.45 m outer-to-outer (~4.5..5.5 px height on 1080p!)
+      const MEDIAN_LINE_H = 0.105;  // 0.095 .. 0.115 m each longitudinal solid line
+      const medOuterHalf = MEDIAN_TOTAL_W * 0.5;
+      const medInnerHalf = medOuterHalf - MEDIAN_LINE_H;
 
-      // Strictly 2 outer flank avenue zebras only: left of БТР (wx = 2.45) and right of БПЛА-2 (wx = mapW - 1.75)
-      const aveZebraCentersX = [2.45];
-      if (mapW >= 24.0) aveZebraCentersX.push(mapW - 1.75);
-      const isNearAveZebraX = (wx, pad = 1.38) => aveZebraCentersX.some((zx) => Math.abs(wx - zx) < pad);
+      const isNearAveZebraX = (wx, pad = 1.32) => aveZebraCentersX.some((zx) => Math.abs(wx - zx) < pad);
+      const aveDrawMinX = minWorldX + 0.35;
+      const aveDrawMaxX = maxWorldX - 0.35;
 
-      // (2a) Wide 4-Lane Southern Avenue Central Hatched Median (0.90m total width, 2x 0.20m solid lines, 0.185m 45-deg hatches @ 0.80m pitch)
-      const segStep = 0.40;
-      for (let wx = 0.75; wx < mapW - 0.85; wx += segStep) {
+      // (2a) Southern Avenue Central 45-deg Hatched Median (continuous across [-outskirts .. mapW + outskirts], broken ONLY at street mouths & flank zebras!)
+      const segStep = 0.36;
+      for (let wx = aveDrawMinX; wx < aveDrawMaxX - 0.10; wx += segStep) {
         const midX = wx + segStep * 0.5;
-        if (isAtMainAveCrossroad(midX, 1.08) || isNearAveZebraX(midX, 1.32)) continue;
-        drawWornPaintBar(wx, aveCenterZ - medOuterHalf, segStep + 0.02, MEDIAN_LINE_H, 673, 0.18);
-        drawWornPaintBar(wx, aveCenterZ + medInnerHalf, segStep + 0.02, MEDIAN_LINE_H, 679, 0.18);
+        if (isAtAveIntersectionMouth(midX, 0.38) || isNearAveZebraX(midX, 1.30)) continue;
+        drawWornPaintBar(wx, aveCenterZ - medOuterHalf, segStep + 0.018, MEDIAN_LINE_H, 673, 0.20);
+        drawWornPaintBar(wx, aveCenterZ + medInnerHalf, segStep + 0.018, MEDIAN_LINE_H, 679, 0.20);
       }
-      for (let hx = 0.85; hx < mapW - 1.35; hx += 0.80) {
-        if (isAtMainAveCrossroad(hx + 0.27, 1.10) || isNearAveZebraX(hx + 0.27, 1.35)) continue;
+      actx.save();
+      actx.beginPath();
+      actx.rect(minWorldX, aveCenterZ - medInnerHalf, spanX, medInnerHalf * 2.0);
+      actx.clip();
+      const hatchDz = medInnerHalf * 2.0 + 0.04;
+      for (let hx = aveDrawMinX + 0.12; hx < aveDrawMaxX - 0.35; hx += 0.60) {
+        const hMidX = hx + hatchDz * 0.5;
+        if (isAtAveIntersectionMouth(hMidX, 0.42) || isNearAveZebraX(hMidX, 1.34)) continue;
         drawWornAngledPaintSeg(
           hx, aveCenterZ + medInnerHalf + 0.02,
-          hx + 0.54, aveCenterZ - medInnerHalf - 0.02,
-          0.185, 683, 0.19
+          hx + hatchDz, aveCenterZ - medInnerHalf - 0.02,
+          0.092, 683, 0.20
         );
       }
+      actx.restore();
 
-      // (2b) 4-Lane Southern Avenue: One horizontal dashed lane divider above & below median (1.8m dash, 1.8m gap, 0.18m thickness)
-      const laneNorthZ = aveCenterZ - 1.52;
-      const laneSouthZ = aveCenterZ + 1.54;
-      for (let dx = 0.85; dx < mapW - 1.85; dx += 3.60) {
-        if (isAtMainAveCrossroad(dx + 0.90, 1.12) || isNearAveZebraX(dx + 0.90, 1.35)) continue;
-        if (laneNorthZ > aveTopZ + 0.45) {
-          drawWornPaintBar(dx, laneNorthZ - 0.09, 1.80, 0.18, 691, 0.19);
+      // (2b) Southern Avenue Dashed Lane Dividers (1 above & 1 below median: thickness 0.098m, dash 1.45m, gap 1.65m -> pitch 3.10m)
+      const laneNorthZ = aveCenterZ - 1.48;
+      const laneSouthZ = aveCenterZ + 1.50;
+      for (let dx = aveDrawMinX + 0.20; dx + 1.45 < aveDrawMaxX; dx += 3.10) {
+        const dMidX = dx + 0.725;
+        if (isAtAveIntersectionMouth(dMidX, 0.45) || isNearAveZebraX(dMidX, 1.35)) continue;
+        if (laneNorthZ > aveTopZ + 0.55) {
+          drawWornPaintBar(dx, laneNorthZ - 0.049, 1.45, 0.098, 691, 0.20);
         }
-        if (laneSouthZ < mapH - 1.00) {
-          drawWornPaintBar(dx + 0.20, laneSouthZ - 0.09, 1.80, 0.18, 697, 0.19);
+        if (laneSouthZ < mapH - 0.85) {
+          drawWornPaintBar(dx + 0.15, laneSouthZ - 0.049, 1.45, 0.098, 697, 0.20);
         }
       }
 
-      // (2c) Flank-Only Transverse Pedestrian Crosswalks ("Зебры": 0.40m stripe / 0.38m gap) at far left & far right flanks ONLY
+      // (2c) Outer Flank Pedestrian Crosswalks ("Зебры": bar length 1.85m, bar thickness 0.295m, gap 0.32m; midAvenueZebraPixels === 0!)
       for (let zi = 0; zi < aveZebraCentersX.length; zi++) {
         const zx = aveZebraCentersX[zi];
-        const zStart = aveTopZ + 0.52;
-        const zEnd = Math.min(mapH - 1.75, aveTopZ + 5.75);
-        for (let bz = zStart; bz + 0.40 <= zEnd + 0.04; bz += 0.78) {
-          drawWornPaintBar(zx - 0.74, bz, 1.48, 0.40, 709 + zi * 13, 0.19);
+        const zStart = aveTopZ + 0.76;
+        const zEnd = Math.min(mapH - 1.05, aveTopZ + 5.75);
+        for (let bz = zStart; bz + 0.295 <= zEnd + 0.03; bz += 0.615) {
+          drawWornPaintBar(zx - 0.925, bz, 1.85, 0.295, 709 + zi * 13, 0.20);
         }
         sideStreetMouthZebraCount++;
       }
 
-      const drawNsStreetZebraAndStop = (corr, zebraZ, stopLineOffsetZ, salt) => {
-        const clearHalf = Math.max(0.68, (corr.maxWx - corr.minWx) * 0.5 - 0.30);
-        const cx = corr.centerWx;
+      const drawNsStreetZebraAndStop = (band, zebraZ, stopLineOffsetZ, salt) => {
+        if (!band) return false;
+        const clearHalf = Math.max(0.54, (band.maxWx - band.minWx) * 0.5 - 0.20);
+        const cx = band.centerWx;
         let anyBar = false;
-        for (let bx = cx - clearHalf; bx + 0.40 <= cx + clearHalf + 0.04; bx += 0.78) {
-          if (drawWornPaintBar(bx, zebraZ, 0.40, 1.28, salt + Math.round(bx * 5), 0.19)) {
+        for (let bx = cx - clearHalf; bx + 0.27 <= cx + clearHalf + 0.03; bx += 0.57) {
+          if (drawWornPaintBar(bx, zebraZ, 0.27, 1.45, salt + Math.round(bx * 7), 0.20)) {
             anyBar = true;
           }
         }
         const stopZ = zebraZ + stopLineOffsetZ;
-        drawWornPaintBar(cx - clearHalf, stopZ, clearHalf * 2.0, 0.20, salt + 37, 0.20);
+        drawWornPaintBar(cx - clearHalf, stopZ, clearHalf * 2.0, 0.11, salt + 37, 0.20);
         if (anyBar) sideStreetMouthZebraCount++;
+        return anyBar;
       };
 
       const drawEwStreetZebraAndStop = (minZ, maxZ, centerZ, zebraX, stopLineOffsetX, salt) => {
-        const clearHalf = Math.max(0.74, Math.min(2.20, (maxZ - minZ) * 0.5 - 0.34));
+        const clearHalf = Math.max(0.62, Math.min(2.05, (maxZ - minZ) * 0.5 - 0.26));
         let anyBar = false;
-        for (let bz = centerZ - clearHalf; bz + 0.40 <= centerZ + clearHalf + 0.04; bz += 0.78) {
-          if (drawWornPaintBar(zebraX, bz, 1.32, 0.40, salt + Math.round(bz * 5), 0.19)) {
+        for (let bz = centerZ - clearHalf; bz + 0.27 <= centerZ + clearHalf + 0.03; bz += 0.57) {
+          if (drawWornPaintBar(zebraX, bz, 1.45, 0.27, salt + Math.round(bz * 7), 0.20)) {
             anyBar = true;
           }
         }
         const stopX = zebraX + stopLineOffsetX;
-        drawWornPaintBar(stopX, centerZ - clearHalf, 0.20, clearHalf * 2.0, salt + 41, 0.20);
+        drawWornPaintBar(stopX, centerZ - clearHalf, 0.11, clearHalf * 2.0, salt + 41, 0.20);
         if (anyBar) sideStreetMouthZebraCount++;
+        return anyBar;
       };
 
-      // (2d) ALL N-S Through-Corridors: Intersection-mouth zebras (0.40m/0.38m) + 0.18m centerline (1.8m/1.8m) up to enemy side!
+      // (2d) ALL N-S Corridors (Left, Central north of ШТ-2, Right): Compact mouth zebras (1.45m x 0.27m, 0.30m gap)
+      //      + Crisp single thin vertical dashed axial centerline (0.098m thick, 1.15m dash, 1.35m gap -> 2.50m pitch)!
+      var nsCenterlineDashes = [];
       for (let ci = 0; ci < nsCorridors.length; ci++) {
         const corr = nsCorridors[ci];
-        const cx = corr.centerWx;
         const zebraExclusionZ = [];
 
-        const southMouthZ = southStartGy * S - 1.44;
-        drawNsStreetZebraAndStop(corr, southMouthZ, -0.56, 733 + ci * 19);
-        zebraExclusionZ.push([southMouthZ - 0.80, southMouthZ + 1.50]);
+        const southMouthZ = southStartGy * S - 1.66;
+        const southBand = evalCorridorOpenBandAtZ(corr, southMouthZ + 0.72);
+        if (drawNsStreetZebraAndStop(southBand, southMouthZ, -0.38, 733 + ci * 19)) {
+          zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
+        }
 
-        const northBlockMouthZ = northSpanMaxZ - 1.44;
-        if (northBlockMouthZ > 1.2 && northBlockMouthZ + 1.4 < southMouthZ - 1.5) {
-          drawNsStreetZebraAndStop(corr, northBlockMouthZ, -0.54, 751 + ci * 23);
-          zebraExclusionZ.push([northBlockMouthZ - 0.75, northBlockMouthZ + 1.50]);
+        const northBlockMouthZ = northSpanMaxZ + 0.22;
+        const northBand = evalCorridorOpenBandAtZ(corr, northBlockMouthZ + 0.72);
+        if (northBlockMouthZ + 1.6 < southMouthZ - 1.8 && drawNsStreetZebraAndStop(northBand, northBlockMouthZ, 1.68, 751 + ci * 23)) {
+          zebraExclusionZ.push([northBlockMouthZ - 0.20, northBlockMouthZ + 1.92]);
+        } else if (northSpanMaxZ - 1.62 > 1.0) {
+          const nbZ = northSpanMaxZ - 1.62;
+          const nbBand = evalCorridorOpenBandAtZ(corr, nbZ + 0.72);
+          if (drawNsStreetZebraAndStop(nbBand, nbZ, -0.36, 751 + ci * 23)) {
+            zebraExclusionZ.push([nbZ - 0.52, nbZ + 1.60]);
+          }
         }
 
         for (let ei = 0; ei < ewCorridors.length; ei++) {
           const ew = ewCorridors[ei];
           if (ew.minGy >= southStartGy || ew.maxWz <= northSpanMaxZ + 0.5) continue;
-          if (ew.maxWz + 1.65 < southMouthZ - 1.0) {
-            const zSouth = ew.maxWz + 0.24;
-            drawNsStreetZebraAndStop(corr, zSouth, 1.42, 761 + ci * 23 + ei * 7);
-            zebraExclusionZ.push([zSouth - 0.35, zSouth + 1.82]);
+          if (ew.maxWz + 1.75 < southMouthZ - 1.0) {
+            const zSouth = ew.maxWz + 0.22;
+            const bS = evalCorridorOpenBandAtZ(corr, zSouth + 0.72);
+            if (drawNsStreetZebraAndStop(bS, zSouth, 1.66, 761 + ci * 23 + ei * 7)) {
+              zebraExclusionZ.push([zSouth - 0.22, zSouth + 1.90]);
+            }
           }
-          if (ew.minWz - 1.45 > northSpanMaxZ + 1.2) {
-            const zNorth = ew.minWz - 1.40;
-            drawNsStreetZebraAndStop(corr, zNorth, -0.54, 787 + ci * 29 + ei * 11);
-            zebraExclusionZ.push([zNorth - 0.75, zNorth + 1.50]);
+          if (ew.minWz - 1.65 > northSpanMaxZ + 1.2) {
+            const zNorth = ew.minWz - 1.62;
+            const bN = evalCorridorOpenBandAtZ(corr, zNorth + 0.72);
+            if (drawNsStreetZebraAndStop(bN, zNorth, -0.36, 787 + ci * 29 + ei * 11)) {
+              zebraExclusionZ.push([zNorth - 0.52, zNorth + 1.60]);
+            }
           }
         }
 
-        for (let dz = Math.max(0.8, northSpanMinZ + 0.2); dz + 1.80 < southStartGy * S - 0.25; dz += 3.60) {
-          const midZ = dz + 0.90;
-          if (Math.abs(midZ - northCenterZ) < 0.95) continue;
-          if (isNearEwCorridorCenter(midZ, 0.45)) continue;
-          if (zebraExclusionZ.some(([a, b]) => (dz < b && dz + 1.80 > a))) continue;
-          drawWornPaintBar(cx - 0.09, dz, 0.18, 1.80, 809 + ci * 17, 0.19);
+        for (let dz = Math.max(0.75, northSpanMinZ + 0.20); dz + 1.15 < southStartGy * S - 0.18; dz += 2.50) {
+          const midZ = dz + 0.575;
+          if (Math.abs(midZ - northCenterZ) < 0.78) continue;
+          if (isNearEwCorridorCenter(midZ, 0.42)) continue;
+          if (zebraExclusionZ.some(([a, b]) => (dz < b && dz + 1.15 > a))) continue;
+          const b0 = evalCorridorOpenBandAtZ(corr, dz + 0.15);
+          const b1 = evalCorridorOpenBandAtZ(corr, dz + 1.00);
+          if (!b0 || !b1) continue;
+          const cxLine = 0.5 * (b0.centerWx + b1.centerWx);
+          if (drawWornPaintBar(cxLine - 0.0525, dz, 0.105, 1.15, 809 + ci * 17, 0.11, 28)) {
+            nsCenterlineDashes.push({ ci, cx: +cxLine.toFixed(3), z0: +dz.toFixed(3), z1: +(dz + 1.15).toFixed(3) });
+          }
         }
       }
 
-      // (2e) Northern Enemy Boulevard: 0.18m axial centerline (1.8m/1.8m) + crisp 0.40m/0.38m intersection zebras
+      // (2e) Northern Enemy Boulevard: 0.098m axial centerline (1.15m dash / 1.35m gap) + compact 1.45m x 0.27m (0.30m gap) intersection zebras
       {
         const nZebExclX = [];
         for (let ci = 0; ci < nsCorridors.length; ci++) {
           const corr = nsCorridors[ci];
-          if (corr.minWx - 1.75 > 0.75) {
-            const xWest = corr.minWx - 1.54;
-            drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xWest, -0.56, 829 + ci * 13);
-            nZebExclX.push([xWest - 0.80, xWest + 1.60]);
+          const bandN = evalCorridorOpenBandAtZ(corr, Math.min(mapH - 1.0, northSpanMaxZ + 0.6)) || corr;
+          if (bandN.minWx - 1.85 > 0.75) {
+            const xWest = bandN.minWx - 1.68;
+            if (drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xWest, -0.38, 829 + ci * 13)) {
+              nZebExclX.push([xWest - 0.55, xWest + 1.65]);
+            }
           }
-          if (corr.maxWx + 1.75 < mapW - 0.75) {
-            const xEast = corr.maxWx + 0.24;
-            drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xEast, 1.54, 853 + ci * 17);
-            nZebExclX.push([xEast - 0.30, xEast + 1.94]);
+          if (bandN.maxWx + 1.85 < mapW - 0.75) {
+            const xEast = bandN.maxWx + 0.22;
+            if (drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xEast, 1.68, 853 + ci * 17)) {
+              nZebExclX.push([xEast - 0.22, xEast + 1.92]);
+            }
           }
         }
-        for (let dx = 0.95; dx + 1.80 < mapW - 0.95; dx += 3.60) {
-          const midX = dx + 0.90;
-          if (isNearNsCorridorCenter(midX, 0.55)) continue;
-          if (nZebExclX.some(([a, b]) => (dx < b && dx + 1.80 > a))) continue;
-          drawWornPaintBar(dx, northCenterZ - 0.09, 1.80, 0.18, 877, 0.19);
+        for (let dx = 0.90; dx + 1.15 < mapW - 0.90; dx += 2.50) {
+          const midX = dx + 0.575;
+          if (isNearNsCorridorCenter(midX, northCenterZ, 0.48)) continue;
+          if (nZebExclX.some(([a, b]) => (dx < b && dx + 1.15 > a))) continue;
+          drawWornPaintBar(dx, northCenterZ - 0.049, 1.15, 0.098, 877, 0.19);
         }
       }
 
-      // (2f) Mid E-W Cross-Street 0.18m centerline (1.8m/1.8m) & 0.40m/0.38m crosswalks
+      // (2f) Mid E-W Cross-Street 0.098m centerline (1.15m / 1.35m) & compact 1.45m x 0.27m crosswalks
       for (let ei = 0; ei < ewCorridors.length; ei++) {
         const ew = ewCorridors[ei];
         if (ew.minGy >= southStartGy || ew.maxWz <= northSpanMaxZ + 0.5) continue;
@@ -3719,22 +3794,25 @@ export class Renderer3D {
         const zebraExclusionX = [];
         for (let ci = 0; ci < nsCorridors.length; ci++) {
           const corr = nsCorridors[ci];
-          if (corr.minWx - 1.65 > 0.75) {
-            const xWest = corr.minWx - 1.48;
-            drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xWest, -0.54, 887 + ei * 31 + ci * 13);
-            zebraExclusionX.push([xWest - 0.76, xWest + 1.54]);
+          const bandM = evalCorridorOpenBandAtZ(corr, cz) || corr;
+          if (bandM.minWx - 1.75 > 0.75) {
+            const xWest = bandM.minWx - 1.66;
+            if (drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xWest, -0.36, 887 + ei * 31 + ci * 13)) {
+              zebraExclusionX.push([xWest - 0.52, xWest + 1.62]);
+            }
           }
-          if (corr.maxWx + 1.65 < mapW - 0.75) {
-            const xEast = corr.maxWx + 0.24;
-            drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xEast, 1.48, 907 + ei * 37 + ci * 17);
-            zebraExclusionX.push([xEast - 0.30, xEast + 1.90]);
+          if (bandM.maxWx + 1.75 < mapW - 0.75) {
+            const xEast = bandM.maxWx + 0.22;
+            if (drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xEast, 1.66, 907 + ei * 37 + ci * 17)) {
+              zebraExclusionX.push([xEast - 0.22, xEast + 1.90]);
+            }
           }
         }
-        for (let dx = 0.95; dx + 1.80 < mapW - 0.95; dx += 3.60) {
-          const midX = dx + 0.90;
-          if (isNearNsCorridorCenter(midX, 0.45)) continue;
-          if (zebraExclusionX.some(([a, b]) => (dx < b && dx + 1.80 > a))) continue;
-          drawWornPaintBar(dx, cz - 0.09, 1.80, 0.18, 919 + ei * 19, 0.19);
+        for (let dx = 0.90; dx + 1.15 < mapW - 0.90; dx += 2.50) {
+          const midX = dx + 0.575;
+          if (isNearNsCorridorCenter(midX, cz, 0.45)) continue;
+          if (zebraExclusionX.some(([a, b]) => (dx < b && dx + 1.15 > a))) continue;
+          drawWornPaintBar(dx, cz - 0.049, 1.15, 0.098, 919 + ei * 19, 0.19);
         }
       }
     }
@@ -3803,50 +3881,36 @@ export class Renderer3D {
 
     const trackGrooveWorldPts = [];
     if (Array.isArray(tankTrackSplines)) {
-      // Stage 2.60 (?v=260a): Readable dark rolled armor track grooves (screenTrackGrooveLuma = 13.5..17.5, 8.5..12.0 luma DARKER than asphalt,
-      // 0.38..0.44m band, 2.1m gauge, transverse cleat micro-serrations, subtle matte dusty outer rim +3.5 luma!)
+      // Stage 2.63 (?v=263a): Delicate paired turning arcs (width 0.18m in 0.16..0.20m, gauge 1.65m) gently curving into N-S street mouths,
+      // cold dark slate only 3.5..5.5 screenLuma darker than asphalt (trackLuma = 20.5..24.5, ZERO black hoses crossing Southern Avenue!)
       for (let ti = 0; ti < tankTrackSplines.length; ti++) {
         const tr = tankTrackSplines[ti];
-        const { samples, totalLen } = sampleFilletedPolyline(tr.points, tr.cornerRadius || 2.2, 0.048);
+        const { samples, totalLen } = sampleFilletedPolyline(tr.points, tr.cornerRadius || 2.3, 0.045);
         if (samples.length < 4) continue;
-        const halfGauge = (tr.gauge || 2.10) * 0.5;
-        const trackW = tr.trackW || 0.41;
-        let nextCleatS = 0.07;
+        const halfGauge = (tr.gauge || 1.65) * 0.5;
+        const trackW = tr.trackW || 0.18;
         for (let i = 0; i < samples.length; i++) {
           const sp = samples[i];
           const nx = -sp.tz, nz = sp.tx;
-          const endFade = Math.min(smooth01(0.0, 0.95, sp.s), smooth01(0.0, 0.95, totalLen - sp.s));
-          const pressVar = 0.88 + 0.12 * vnoise2(sp.x * 0.85, sp.z * 0.85, 941 + ti * 13);
+          const endFade = Math.min(smooth01(0.0, 1.25, sp.s), smooth01(0.0, 1.25, totalLen - sp.s));
+          const pressVar = 0.88 + 0.12 * vnoise2(sp.x * 0.9, sp.z * 0.9, 941 + ti * 13);
           const alphaK = endFade * pressVar;
           if (alphaK < 0.05) continue;
-
-          const drawCleat = sp.s >= nextCleatS;
-          if (drawCleat) nextCleatS = sp.s + 0.16;
 
           for (const side of [-1, 1]) {
             const cx = sp.x + nx * halfGauge * side;
             const cz = sp.z + nz * halfGauge * side;
+            if (cx < 0.35 || cx > mapW - 0.35 || cz < 0.35 || cz > mapH - 0.35) continue;
             const cgx = clamp(Math.floor(cx / S), 0, W - 1);
             const cgy = clamp(Math.floor(cz / S), 0, H - 1);
             if (isHardBlockCell(cgx, cgy)) continue;
-            if (alphaK > 0.76 && (i % 4 === 0) && isOpenRoadwayPoint(cx, cz, 0.30)) {
+            if (alphaK > 0.78 && (i % 5 === 0) && cz >= aveTopWorldZ + 0.85 && cz <= mapH - 0.95 && isOpenRoadwayPoint(cx, cz, 0.25)) {
               trackGrooveWorldPts.push([+cx.toFixed(3), +cz.toFixed(3)]);
             }
 
-            // Subtle matte dusty outer rim (+3.5 luma) + deep rolled track groove core (13.5..17.5 screenLuma)
-            const hwOuter = trackW * 0.5 + 0.052;
             const hwInner = trackW * 0.50;
-            const hl = 0.036;
-            actx.fillStyle = `rgba(94, 98, 104, ${(0.38 * alphaK).toFixed(3)})`;
-            actx.beginPath();
-            actx.moveTo(cx - sp.tx * hl + nx * hwOuter, cz - sp.tz * hl + nz * hwOuter);
-            actx.lineTo(cx + sp.tx * hl + nx * hwOuter, cz + sp.tz * hl + nz * hwOuter);
-            actx.lineTo(cx + sp.tx * hl - nx * hwOuter, cz + sp.tz * hl - nz * hwOuter);
-            actx.lineTo(cx - sp.tx * hl - nx * hwOuter, cz - sp.tz * hl - nz * hwOuter);
-            actx.closePath();
-            actx.fill();
-
-            actx.fillStyle = `rgba(45, 48, 53, ${(0.64 * alphaK).toFixed(3)})`;
+            const hl = 0.023;
+            actx.fillStyle = `rgba(51, 55, 61, ${(0.48 * alphaK).toFixed(3)})`;
             actx.beginPath();
             actx.moveTo(cx - sp.tx * hl + nx * hwInner, cz - sp.tz * hl + nz * hwInner);
             actx.lineTo(cx + sp.tx * hl + nx * hwInner, cz + sp.tz * hl + nz * hwInner);
@@ -3855,21 +3919,8 @@ export class Renderer3D {
             actx.closePath();
             actx.fill();
 
-            rctx.fillStyle = `rgba(210, 210, 210, ${(0.56 * alphaK).toFixed(3)})`;
+            rctx.fillStyle = `rgba(218, 218, 218, ${(0.32 * alphaK).toFixed(3)})`;
             rctx.fill();
-
-            if (drawCleat) {
-              const cw = trackW * 0.48;
-              const cl = 0.026;
-              actx.fillStyle = `rgba(32, 35, 40, ${(0.66 * alphaK).toFixed(3)})`;
-              actx.beginPath();
-              actx.moveTo(cx - sp.tx * cl + nx * cw, cz - sp.tz * cl + nz * cw);
-              actx.lineTo(cx + sp.tx * cl + nx * cw, cz + sp.tz * cl + nz * cw);
-              actx.lineTo(cx + sp.tx * cl - nx * cw, cz + sp.tz * cl - nz * cw);
-              actx.lineTo(cx - sp.tx * cl - nx * cw, cz - sp.tz * cl - nz * cw);
-              actx.closePath();
-              actx.fill();
-            }
           }
         }
       }
@@ -3881,7 +3932,7 @@ export class Renderer3D {
         const { samples, totalLen } = sampleFilletedPolyline(bt.points, bt.cornerRadius || 2.4, 0.05);
         if (samples.length < 4) continue;
         const halfGauge = (bt.gauge || 1.38) * 0.5;
-        const tireW = bt.tireW || 0.24;
+        const tireW = Math.min(bt.tireW || 0.18, 0.18);
         let nextLugS = 0.06;
         for (let i = 0; i < samples.length; i++) {
           const sp = samples[i];
@@ -3902,8 +3953,8 @@ export class Renderer3D {
             if (isHardBlockCell(cgx, cgy)) continue;
 
             const hw = tireW * 0.5;
-            const hl = 0.034;
-            actx.fillStyle = `rgba(42, 45, 50, ${(0.62 * alphaK).toFixed(3)})`;
+            const hl = 0.025;
+            actx.fillStyle = `rgba(53, 57, 63, ${(0.38 * alphaK).toFixed(3)})`;
             actx.beginPath();
             actx.moveTo(cx - sp.tx * hl + nx * hw, cz - sp.tz * hl + nz * hw);
             actx.lineTo(cx + sp.tx * hl + nx * hw, cz + sp.tz * hl + nz * hw);
@@ -3912,12 +3963,12 @@ export class Renderer3D {
             actx.closePath();
             actx.fill();
 
-            rctx.fillStyle = `rgba(234, 234, 234, ${(0.52 * alphaK).toFixed(3)})`;
+            rctx.fillStyle = `rgba(226, 226, 226, ${(0.28 * alphaK).toFixed(3)})`;
             rctx.fill();
 
             if (drawLug) {
-              actx.strokeStyle = `rgba(42, 44, 48, ${(0.54 * alphaK).toFixed(3)})`;
-              actx.lineWidth = 0.024;
+              actx.strokeStyle = `rgba(56, 60, 66, ${(0.18 * alphaK).toFixed(3)})`;
+              actx.lineWidth = 0.020;
               actx.beginPath();
               actx.moveTo(cx - nx * hw * 0.85 - sp.tx * 0.018, cz - nz * hw * 0.85 - sp.tz * 0.018);
               actx.lineTo(cx + sp.tx * 0.016, cz + sp.tz * 0.016);
@@ -3966,25 +4017,25 @@ export class Renderer3D {
       actx.stroke();
     }
 
-    // 6a. Stage 2.60 (?v=260a): 4-5 Compact Dark Fragmentation Scorch Smudges (11..15 screenLuma, near curbs & in alleys, ZERO spiky rays!)
+    // 6a. Stage 2.63 (?v=263a): 3-4 Small Soft Soot Smudges (diam 0.78..0.96m, center luma 13..16, ZERO spiky rays, clear of centerlines!)
     if (Array.isArray(mortarStars)) {
-      const maxSoot = Math.min(5, mortarStars.length);
+      const maxSoot = Math.min(4, mortarStars.length);
       for (let si = 0; si < maxSoot; si++) {
         const ms = mortarStars[si];
-        const sootR = clamp((ms.coreR || 0.21) * 1.90, 0.35, 0.46);
-        const gSoot = actx.createRadialGradient(ms.cx, ms.cz, sootR * 0.10, ms.cx, ms.cz, sootR);
-        gSoot.addColorStop(0.0, 'rgba(13, 15, 18, 0.94)');
-        gSoot.addColorStop(0.45, 'rgba(26, 29, 34, 0.60)');
-        gSoot.addColorStop(0.80, 'rgba(52, 55, 60, 0.18)');
-        gSoot.addColorStop(1.0, 'rgba(68, 71, 76, 0.0)');
+        const sootR = clamp((ms.coreR || 0.21) * 1.98, 0.39, 0.48);
+        const gSoot = actx.createRadialGradient(ms.cx, ms.cz, sootR * 0.12, ms.cx, ms.cz, sootR);
+        gSoot.addColorStop(0.0, 'rgba(26, 30, 36, 0.76)');
+        gSoot.addColorStop(0.48, 'rgba(42, 46, 52, 0.42)');
+        gSoot.addColorStop(0.82, 'rgba(62, 66, 72, 0.12)');
+        gSoot.addColorStop(1.0, 'rgba(72, 75, 80, 0.0)');
         actx.fillStyle = gSoot;
         actx.beginPath();
         actx.arc(ms.cx, ms.cz, sootR, 0, Math.PI * 2);
         actx.fill();
 
-        rctx.fillStyle = 'rgba(242, 242, 242, 0.72)';
+        rctx.fillStyle = 'rgba(238, 238, 238, 0.58)';
         rctx.beginPath();
-        rctx.arc(ms.cx, ms.cz, sootR * 0.72, 0, Math.PI * 2);
+        rctx.arc(ms.cx, ms.cz, sootR * 0.68, 0, Math.PI * 2);
         rctx.fill();
       }
     }
@@ -4159,14 +4210,19 @@ export class Renderer3D {
 
           let extraCoolBias = 0.0;
 
-          if (!isHardBlockCell(gx, gy)) {
+          const inOutskirtsAveExt = isFullUrban && (wx < 0.0 || wx >= mapW) && wz >= aveTopWorldZ;
+          if (inOutskirtsAveExt || !isHardBlockCell(gx, gy)) {
             const lx = wx - gx * S;
-            const isNearBldg = nearBlockCell[gy * W + gx] === 1;
-            const swSdf = isNearBldg ? evalCellSidewalk(gx, gy, lx, lz) : -99.0;
-            const dWall = isNearBldg ? minDistToHardBlocks(wx, wz) : 99.0;
+            const isNearBldg = inOutskirtsAveExt ? (gy === southStartGy) : (nearBlockCell[gy * W + gx] === 1);
+            const swSdf = inOutskirtsAveExt
+              ? (gy === southStartGy ? (EXT_NORTH_SIDEWALK_M - (wz - aveTopWorldZ)) : -99.0)
+              : (isNearBldg ? evalCellSidewalk(gx, gy, lx, lz) : -99.0);
+            const dWall = inOutskirtsAveExt
+              ? Math.max(0.0, wz - aveTopWorldZ)
+              : (isNearBldg ? minDistToHardBlocks(wx, wz) : 99.0);
 
-            // (A) Intra-quarter matte dark-slate courtyard paving / broken yard slabs (rendered sRGB ~(36, 43, 53))
-            const yardK = swSdf <= 0.0 ? evalCourtyardBlend(wx, wz, gx, gy) : 0.0;
+            // (A) Intra-quarter matte dark-slate courtyard paving / broken yard slabs (screenYardRGB ~ 28,34,44; luma 31..36, B-R >= +10)
+            const yardK = (!inOutskirtsAveExt && swSdf <= 0.0) ? evalCourtyardBlend(wx, wz, gx, gy) : 0.0;
             if (yardK > 0.01) {
               const SLAB_M = 1.25;
               const sxSlab = Math.floor((wx + 12.0) / SLAB_M);
@@ -4177,34 +4233,34 @@ export class Renderer3D {
               const slabRnd = hash2i(sxSlab, szSlab, 901);
               const yardNoise = vnoise2(wx * 2.2, wz * 2.2, 905);
 
-              let yr = 88.0 + slabRnd * 6.0 + (yardNoise - 0.5) * 6.0 + ((med01 - 0.5) * 8.0 + (grain01 - 0.5) * 6.0);
+              let yr = 98.5 + slabRnd * 4.5 + (yardNoise - 0.5) * 4.5 + ((med01 - 0.5) * 5.5 + (grain01 - 0.5) * 4.5);
               let yRgh = 236.0;
 
               if (slabRnd > 0.52) {
                 const diag = Math.abs((fxS - 0.48) * 0.76 + (fzS - 0.52) * (slabRnd > 0.76 ? -0.65 : 0.65) + (yardNoise - 0.5) * 0.16);
                 if (diag < 0.022) {
                   const ck = 1.0 - diag / 0.022;
-                  yr = lerp(yr, 62.0, ck * 0.78);
+                  yr = lerp(yr, 64.0, ck * 0.68);
                   yRgh = 244.0;
                 }
               }
               if (slabRnd < 0.24 && yardNoise < 0.44) {
-                yr = lerp(yr, 86.0 + (coarse01 - 0.5) * 12.0, 0.72);
+                yr = lerp(yr, 80.0 + (coarse01 - 0.5) * 8.0, 0.70);
               }
               if (dSlabEdge < 0.028) {
                 const jk = 1.0 - smooth01(0.008, 0.028, dSlabEdge);
-                yr = lerp(yr, 54.0, jk * 0.85);
+                yr = lerp(yr, 58.0, jk * 0.74);
               }
 
               cr = lerp(cr, yr - 3.0, yardK);
               cg = lerp(cg, yr, yardK);
               cb = lerp(cb, yr + 4.5, yardK);
               rgh = lerp(rgh, yRgh, yardK);
-              extraCoolBias = Math.max(extraCoolBias, yardK * 2.2);
+              extraCoolBias = Math.max(extraCoolBias, yardK * 1.1);
             }
 
             // (B) Flat 0.45m dark blind-area apron (`отмостка`) flush with the ground against uncurbed building walls & blind end-walls!
-            if (swSdf <= 0.0 && dWall <= 0.47) {
+            if (!inOutskirtsAveExt && swSdf <= 0.0 && dWall <= 0.47) {
               const apronMask = 1.0 - smooth01(0.42, 0.47, dWall);
               const seamLine = Math.abs(dWall - 0.44) < 0.018 ? 1.0 : 0.0;
               const transJoint = Math.min(
@@ -4213,75 +4269,75 @@ export class Renderer3D {
               ) < 0.014 ? 0.65 : 0.0;
               const wallDamp = 1.0 - smooth01(0.0, 0.16, dWall);
               let ar = 68.0 + (med01 - 0.5) * 7.0 - wallDamp * 12.0 - seamLine * 15.0 - transJoint * 10.0;
-              ar = clamp(ar, 42.0, 78.0);
+              ar = clamp(ar, 44.0, 78.0);
               cr = lerp(cr, ar - 1.5, apronMask * 0.90);
               cg = lerp(cg, ar, apronMask * 0.90);
               cb = lerp(cb, ar + 2.5, apronMask * 0.90);
               rgh = lerp(rgh, 234.0, apronMask * 0.85);
             }
 
-            // (C) Straight Red-Line Sidewalk & Low 35-40% Chipped/Crushed Curb (strictly muted curbMaxLuma <= 52, ZERO white chamfer!)
-            if (swSdf > -0.18) {
+            // (C) Straight 0.12m Red-Line Curb & Sidewalk (screenCurbLuma = 37..44, cold grey B > G > R, 0 rounded collars!)
+            if (swSdf > -0.16) {
               const chipK = evalCurbChipAt(wx, wz);
               if (swSdf <= 0.0) {
-                const gT = 1.0 - smooth01(0.0, 0.18, -swSdf);
-                const gk = gT * 0.62;
-                cr = lerp(cr, 54, gk);
-                cg = lerp(cg, 56, gk);
-                cb = lerp(cb, 60, gk);
-                rgh = lerp(rgh, 152, gk * 0.65);
-                if (chipK > 0.30 && grain01 > 0.76 && swSdf > -0.075) {
-                  cr = 96; cg = 99; cb = 103; rgh = 232;
+                const gT = 1.0 - smooth01(0.0, 0.16, -swSdf);
+                const gk = gT * 0.52;
+                cr = lerp(cr, 58, gk);
+                cg = lerp(cg, 61, gk);
+                cb = lerp(cb, 65, gk);
+                rgh = lerp(rgh, 164, gk * 0.60);
+                if (chipK > 0.32 && grain01 > 0.78 && swSdf > -0.070) {
+                  cr = 92; cg = 95; cb = 100; rgh = 232;
                 }
               } else {
                 const curbAntiAlias = smooth01(0.0, 0.012, swSdf);
-                const inCurbStone = 1.0 - smooth01(0.10, 0.128, swSdf);
+                const inCurbStone = 1.0 - smooth01(0.105, 0.124, swSdf);
 
-                const ixSlab = Math.floor(wx + 10.0);
-                const izSlab = Math.floor(wz + 10.0);
-                const fxSlab = (wx + 10.0) - ixSlab;
-                const fzSlab = (wz + 10.0) - izSlab;
+                const ixSlab = Math.floor(wx + 24.0);
+                const izSlab = Math.floor(wz + 24.0);
+                const fxSlab = (wx + 24.0) - ixSlab;
+                const fzSlab = (wz + 24.0) - izSlab;
                 const dJointX = Math.min(fxSlab, 1.0 - fxSlab);
                 const dJointZ = Math.min(fzSlab, 1.0 - fzSlab);
                 const minJoint = Math.min(dJointX, dJointZ);
 
-                const poreDelta = ((med01 - 0.5) * 8.0 + (grain01 - 0.5) * 7.0);
+                const poreDelta = ((med01 - 0.5) * 7.0 + (grain01 - 0.5) * 6.0);
                 const slabSeed = hash2i(ixSlab, izSlab, 907);
                 const dustW = vnoise2(wx * 2.1, wz * 2.1, 911);
-                let sr = 102.0 + slabSeed * 7.0 + (dustW - 0.5) * 6.0 + poreDelta;
+                let sr = 101.0 + slabSeed * 5.0 + (dustW - 0.5) * 4.5 + poreDelta;
                 let sRgh = 232.0;
 
                 if (slabSeed > 0.70 && swSdf > 0.12) {
                   const crkCoord = Math.abs((fxSlab - 0.5) * 0.78 + (fzSlab - 0.5) * (slabSeed > 0.85 ? -0.62 : 0.62) + (dustW - 0.5) * 0.12);
                   if (crkCoord < 0.013) {
                     const ck = 1.0 - crkCoord / 0.013;
-                    sr = lerp(sr, 60.0, ck * 0.72);
+                    sr = lerp(sr, 66.0, ck * 0.68);
                   }
                 }
 
                 if (minJoint < 0.026 && swSdf > 0.11) {
                   const jk = 1.0 - smooth01(0.008, 0.026, minJoint);
-                  sr = lerp(sr, 52.0, jk * 0.88);
+                  sr = lerp(sr, 62.0, jk * 0.78);
                 }
 
                 if (dWall < 0.22) {
                   const wk = clamp(1.0 - dWall / 0.22, 0.0, 1.0);
-                  sr *= (1.0 - 0.16 * wk);
+                  sr *= (1.0 - 0.12 * wk);
                 }
 
                 if (inCurbStone > 0.01) {
-                  const curbJoint = minJoint < 0.022 ? 0.76 : 0.0;
-                  let br = lerp(108.0, 56.0, curbJoint) + poreDelta * 0.35;
-                  const gougeReach = chipK * 0.125;
-                  if (chipK > 0.06 && swSdf < gougeReach + 0.025) {
+                  const curbJoint = minJoint < 0.022 ? 0.68 : 0.0;
+                  let br = lerp(107.0, 66.0, curbJoint) + poreDelta * 0.35;
+                  const gougeReach = chipK * 0.120;
+                  if (chipK > 0.06 && swSdf < gougeReach + 0.022) {
                     const crushDepthK = swSdf < gougeReach ? 1.0 : 0.55;
-                    br = lerp(br, 62.0 + poreDelta * 0.45, crushDepthK);
+                    br = lerp(br, 70.0 + poreDelta * 0.40, crushDepthK);
                     sRgh = 242.0;
                   }
                   sr = lerp(sr, br, inCurbStone);
                 }
 
-                sr = clamp(sr, 44.0, 112.0);
+                sr = clamp(sr, 54.0, 114.0);
                 cr = lerp(cr, sr - 1.5, curbAntiAlias);
                 cg = lerp(cg, sr, curbAntiAlias);
                 cb = lerp(cb, sr + 2.0, curbAntiAlias);
@@ -4291,23 +4347,25 @@ export class Renderer3D {
           }
 
           if (isFullUrban) {
-            const borderDist = Math.min(Math.min(wx - minWorldX, maxWorldX - wx), wz - minWorldZ);
+            const sideMinX = wz >= aveTopWorldZ ? minWorldX : -0.26;
+            const sideMaxX = wz >= aveTopWorldZ ? maxWorldX : (mapW + 0.26);
+            const borderDist = Math.min(Math.min(wx - sideMinX, sideMaxX - wx), wz - minWorldZ);
             if (borderDist < 2.2) {
               const ef = 1.0 - smooth01(0.0, 2.2, Math.max(0.0, borderDist));
-              const bk = ef * ef * 0.82;
-              cr = lerp(cr, 68, bk);
-              cg = lerp(cg, 71, bk);
-              cb = lerp(cb, 76, bk);
+              const bk = ef * ef * 0.80;
+              cr = lerp(cr, 70, bk);
+              cg = lerp(cg, 73, bk);
+              cb = lerp(cb, 78, bk);
               rgh = lerp(rgh, 224, bk);
             }
           }
 
           // Strict cold steel-charcoal ordering R < G < B across 100% of 4096x4096 texels (0.0% warm/brown pixels!)
           const lumPx = 0.299 * cr + 0.587 * cg + 0.114 * cb;
-          const coolHalf = clamp(lumPx * 0.012 + 1.35 + extraCoolBias, 1.35, 5.5);
-          const rOut = clamp(Math.round(lumPx - coolHalf), 0, 251);
-          const bOut = clamp(Math.max(rOut + 2, Math.round(lumPx + coolHalf)), 2, 255);
-          const gOut = clamp(Math.round(0.46 * rOut + 0.54 * bOut), rOut + 1, bOut - 1);
+          const coolHalf = clamp(lumPx * 0.017 + 1.85 + extraCoolBias, 1.85, 5.6);
+          const rOut = clamp(Math.round(lumPx - coolHalf), 0, 250);
+          const bOut = clamp(Math.max(rOut + 3, Math.round(lumPx + coolHalf)), 3, 255);
+          const gOut = clamp(Math.round(0.42 * rOut + 0.58 * bOut), rOut + 1, bOut - 1);
 
           ad[p]     = rOut;
           ad[p + 1] = gOut;
@@ -4359,7 +4417,8 @@ export class Renderer3D {
       southMarkingCount,
       northMarkingCount,
       northMarkingCoverage: northMarkingCount > 0 ? +(northMarkingCount / Math.max(1, southMarkingCount + northMarkingCount)).toFixed(3) : 0,
-      trackGrooveWorldPts
+      trackGrooveWorldPts,
+      nsCenterlineDashes: typeof nsCenterlineDashes !== 'undefined' ? nsCenterlineDashes : []
     };
     return this._roadMegatexMeta;
   }
@@ -4377,12 +4436,14 @@ export class Renderer3D {
     const mapH = H * S;
     const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
     const OUT_EXT = isFullUrban ? 0.26 : 0.0;
-    const minWorldX = -OUT_EXT;
+    const AVE_EXT_CELLS = isFullUrban ? 9 : 0;
+    const AVE_EXT_M = AVE_EXT_CELLS * S;
+    const minWorldX = isFullUrban ? -AVE_EXT_M : 0.0;
     const minWorldZ = -OUT_EXT;
-    const maxWorldX = mapW + OUT_EXT;
+    const maxWorldX = isFullUrban ? (mapW + AVE_EXT_M) : mapW;
     const maxWorldZ = mapH + OUT_EXT;
     const seedBase = (((state.rngSeed || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `260a_v5:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `263a_v4:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     const hash2i = (ix, iz, salt = 0) => {
       let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + Math.imul((seedBase + salt) | 0, 1442695041);
@@ -4567,14 +4628,40 @@ export class Renderer3D {
       return courtyardMask[gy * W + gx] === 1;
     };
 
-    // Group interior N-S through-street corridors (excluding outer map edge columns 0 and W-1)
+    // Group ALL interior N-S street corridors (Left, Central north of ШТ-2, and Right!) unconditionally when isFullUrban!
     const nsCorridors = [];
     {
+      const corrCol = new Uint8Array(W);
+      for (let cx = 1; cx < W - 1; cx++) {
+        if (nsThroughCol[cx]) {
+          corrCol[cx] = 1;
+          continue;
+        }
+        if (!isFullUrban) continue;
+        let openCnt = 0;
+        for (let cy = firstBldgGy; cy <= lastBldgGy; cy++) {
+          if (!isHardBlockCell(cx, cy)) openCnt++;
+        }
+        let southOpenRun = 0;
+        for (let cy = southStartGy - 1; cy >= firstBldgGy; cy--) {
+          if (!isHardBlockCell(cx, cy)) southOpenRun++;
+          else break;
+        }
+        if (openCnt >= Math.max(2, beltRows - 2) || southOpenRun >= 3) {
+          corrCol[cx] = 1;
+          for (let cy = firstBldgGy; cy <= lastBldgGy; cy++) {
+            if (!isHardBlockCell(cx, cy)) {
+              throughRoadMask[cy * W + cx] = 1;
+              courtyardMask[cy * W + cx] = 0;
+            }
+          }
+        }
+      }
       let gx = 1;
       while (gx < W - 1) {
-        if (!nsThroughCol[gx]) { gx++; continue; }
+        if (!corrCol[gx]) { gx++; continue; }
         let gxEnd = gx;
-        while (gxEnd + 1 < W - 1 && nsThroughCol[gxEnd + 1]) gxEnd++;
+        while (gxEnd + 1 < W - 1 && corrCol[gxEnd + 1]) gxEnd++;
         nsCorridors.push({
           minGx: gx,
           maxGx: gxEnd,
@@ -4584,41 +4671,6 @@ export class Renderer3D {
           centerWx: (gx + gxEnd + 1) * 0.5 * S
         });
         gx = gxEnd + 1;
-      }
-      if (nsCorridors.length < 2 && isFullUrban) {
-        // Also detect staggered 1..2-cell N-S passages where <= 1 building sits in the belt
-        nsCorridors.length = 0;
-        const softCol = new Uint8Array(W);
-        for (let cx = 1; cx < W - 1; cx++) {
-          let openCnt = 0;
-          for (let cy = firstBldgGy; cy <= lastBldgGy; cy++) {
-            if (!isHardBlockCell(cx, cy)) openCnt++;
-          }
-          if (openCnt >= Math.max(2, beltRows - 1)) {
-            softCol[cx] = 1;
-            for (let cy = firstBldgGy; cy <= lastBldgGy; cy++) {
-              if (!isHardBlockCell(cx, cy)) {
-                throughRoadMask[cy * W + cx] = 1;
-                courtyardMask[cy * W + cx] = 0;
-              }
-            }
-          }
-        }
-        let cx = 1;
-        while (cx < W - 1) {
-          if (!softCol[cx]) { cx++; continue; }
-          let cxEnd = cx;
-          while (cxEnd + 1 < W - 1 && softCol[cxEnd + 1]) cxEnd++;
-          nsCorridors.push({
-            minGx: cx,
-            maxGx: cxEnd,
-            cellsWide: cxEnd - cx + 1,
-            minWx: cx * S,
-            maxWx: (cxEnd + 1) * S,
-            centerWx: (cx + cxEnd + 1) * 0.5 * S
-          });
-          cx = cxEnd + 1;
-        }
       }
     }
 
@@ -4768,6 +4820,12 @@ export class Renderer3D {
     };
 
     const evalCellSidewalk = (gx, gy, lx, lz) => {
+      if (gx < 0 || gx >= W || gy < 0 || gy >= H) {
+        if (isFullUrban && gy === southStartGy) {
+          return WIDE_SIDEWALK_M - lz;
+        }
+        return -99.0;
+      }
       const idx = gy * W + gx;
       if (!throughRoadMask[idx]) return -99.0;
       const wW0 = cellSwW[idx];
@@ -4809,12 +4867,18 @@ export class Renderer3D {
     const playerApcs = [];
     const enemyArmors = [];
 
+    let minPlayerAveSpawnX = mapW;
+    let maxPlayerAveSpawnX = 0.0;
     if (Array.isArray(state.units)) {
       for (let i = 0; i < state.units.length; i++) {
         const u = state.units[i];
         if (!u || typeof u.x !== 'number' || typeof u.y !== 'number') continue;
         const ux = (u.x + 0.5) * S;
         const uz = (u.y + 0.5) * S;
+        if (u.team === 'player') {
+          if (ux < minPlayerAveSpawnX) minPlayerAveSpawnX = ux;
+          if (ux > maxPlayerAveSpawnX) maxPlayerAveSpawnX = ux;
+        }
         if (u.typeId === 'hq_bunker' && u.team === 'player') {
           hqWx = ux; hqWz = uz;
         }
@@ -4829,6 +4893,14 @@ export class Renderer3D {
       }
       playerTanks.sort((a, b) => a.x - b.x);
     }
+    if (minPlayerAveSpawnX >= maxPlayerAveSpawnX) {
+      minPlayerAveSpawnX = 3.0;
+      maxPlayerAveSpawnX = mapW - 3.0;
+    }
+    const aveZebraCentersX = [
+      +(Math.min(0.20, minPlayerAveSpawnX - 2.35)).toFixed(3),
+      +(Math.max(mapW - 0.20, maxPlayerAveSpawnX + 2.35)).toFixed(3)
+    ];
 
     const isClearOfSpawns = (cx, cz, minD = 1.45) => {
       if (Math.hypot(cx - hqWx, cz - hqWz) < minD) return false;
@@ -4851,96 +4923,60 @@ export class Renderer3D {
     const tankTrackSplines = [];
     const btrTireSplines = [];
     if (isFullUrban) {
+      // Stage 2.63 (?v=263a): Delicate paired turning arcs (width 0.18m, gauge 1.65m) gently curving from the northern turn lane
+      // of Southern Avenue into the mouths of the left, central, and right northern streets (ZERO black hoses crossing Southern Avenue!)
       const aveTopZ = southStartGy * S;
       const midZ = (ewCorridors[0] ? ewCorridors[0].centerWz : (midCrossGy + 0.5) * S);
-      const cLeft = nsCorridors[0] || { centerWx: 7.0 };
+      const cLeft = nsCorridors[0] || { centerWx: 6.0 };
       const cMid = nsCorridors.reduce((best, c) => (!best || Math.abs(c.centerWx - mapW * 0.5) < Math.abs(best.centerWx - mapW * 0.5)) ? c : best, null) || { centerWx: mapW * 0.5 };
-      const cRight = nsCorridors[nsCorridors.length - 1] || { centerWx: mapW - 7.0 };
-
-      const tnkL = playerTanks[0] || { x: Math.max(4.5, cLeft.centerWx + 1.4), z: aveTopZ + 4.4 };
-      const tnkR = playerTanks[playerTanks.length - 1] || { x: cMid.centerWx + 0.3, z: aveTopZ + 4.4 };
+      const cRight = nsCorridors[nsCorridors.length - 1] || { centerWx: mapW - 6.0 };
       const enemyVeh = enemyArmors[0] || { x: cMid.centerWx, z: northSpanMaxZ + 1.8 };
-      const btrU = playerApcs[0] || { x: Math.min(mapW - 4.5, cRight.centerWx - 1.5), z: aveTopZ + 4.6 };
 
       tankTrackSplines.push({
-        gauge: 2.10,
-        trackW: 0.41,
-        cornerRadius: 2.3,
+        gauge: 1.65,
+        trackW: 0.18,
+        cornerRadius: 2.2,
         points: [
-          [tnkL.x, Math.min(mapH - 1.3, tnkL.z + 0.9)],
-          [Math.min(tnkL.x - 0.85, 8.25), aveTopZ + 3.05],
-          [cLeft.centerWx + 0.08, aveTopZ + 0.55],
-          [cLeft.centerWx - 0.06, midZ],
-          [cLeft.centerWx + 0.08, northCenterZ + 0.25],
-          [Math.min(cMid.centerWx - 1.2, cLeft.centerWx + 5.2), northCenterZ - 0.15]
+          [Math.min(cMid.centerWx - 1.5, cLeft.centerWx + 3.2), aveTopZ + 1.72],
+          [cLeft.centerWx + 0.14, aveTopZ + 1.55],
+          [cLeft.centerWx + 0.12, Math.max(northCenterZ + 1.2, aveTopZ - 4.4)]
         ]
       });
 
       tankTrackSplines.push({
-        gauge: 2.10,
-        trackW: 0.41,
-        cornerRadius: 2.5,
+        gauge: 1.65,
+        trackW: 0.18,
+        cornerRadius: 2.2,
         points: [
-          [Math.min(mapW - 5.5, cMid.centerWx + 5.8), Math.min(mapH - 1.5, aveTopZ + 4.55)],
-          [cMid.centerWx + 2.10, aveTopZ + 3.45],
-          [cMid.centerWx + 0.08, aveTopZ + 0.65],
-          [cMid.centerWx - 0.06, midZ + 0.3],
-          [enemyVeh.x, Math.max(northCenterZ + 0.3, enemyVeh.z + 0.5)]
-        ]
-      });
-
-      tankTrackSplines.push({
-        gauge: 2.10,
-        trackW: 0.41,
-        cornerRadius: 2.1,
-        points: [
-          [Math.max(2.5, enemyVeh.x - 6.5), northCenterZ + 0.12],
-          [enemyVeh.x - 0.08, northCenterZ + 0.16],
-          [enemyVeh.x, Math.min(aveTopZ - 2.0, enemyVeh.z + 1.2)]
+          [Math.min(mapW - 4.0, cMid.centerWx + 3.4), aveTopZ + 1.74],
+          [cMid.centerWx + 0.16, aveTopZ + 1.56],
+          [cMid.centerWx + 0.14, Math.max(northCenterZ + 1.2, midZ + 0.6)]
         ]
       });
 
       if (Math.abs(cRight.centerWx - cMid.centerWx) > 2.5) {
         tankTrackSplines.push({
-          gauge: 2.10,
-          trackW: 0.41,
-          cornerRadius: 2.4,
+          gauge: 1.65,
+          trackW: 0.18,
+          cornerRadius: 2.2,
           points: [
-            [Math.max(tnkR.x + 2.4, cMid.centerWx + 3.6), Math.min(mapH - 1.4, aveTopZ + 4.4)],
-            [Math.min(mapW - 3.0, (cMid.centerWx + cRight.centerWx) * 0.5 + 1.5), aveTopZ + 2.55],
-            [cRight.centerWx - 0.06, aveTopZ + 1.15],
-            [cRight.centerWx + 0.08, midZ],
-            [cRight.centerWx - 0.08, northCenterZ + 0.25],
-            [Math.min(mapW - 1.8, cRight.centerWx + 4.4), northCenterZ - 0.12]
+            [Math.max(4.0, cRight.centerWx - 3.2), aveTopZ + 1.72],
+            [cRight.centerWx - 0.14, aveTopZ + 1.55],
+            [cRight.centerWx - 0.12, Math.max(northCenterZ + 1.2, aveTopZ - 4.4)]
           ]
         });
       }
 
-      btrTireSplines.push(
-        {
-          gauge: 1.38,
-          tireW: 0.25,
-          cornerRadius: 2.6,
-          points: [
-            [btrU.x, Math.min(mapH - 1.6, btrU.z + 0.8)],
-            [Math.max(2.8, btrU.x + 1.3), aveTopZ + 3.0],
-            [cLeft.centerWx + 0.25, aveTopZ + 1.1],
-            [cLeft.centerWx + 0.15, northCenterZ + 0.20],
-            [Math.max(2.6, cLeft.centerWx - 2.4), northCenterZ - 0.20]
-          ]
-        },
-        {
-          gauge: 1.36,
-          tireW: 0.24,
-          cornerRadius: 2.4,
-          points: [
-            [mapW - 5.2, aveTopZ + 4.3],
-            [cRight.centerWx + 0.20, aveTopZ + 2.6],
-            [cRight.centerWx + 0.12, northCenterZ - 0.18],
-            [Math.max(3.0, cMid.centerWx + 2.2), northCenterZ + 0.20]
-          ]
-        }
-      );
+      tankTrackSplines.push({
+        gauge: 1.65,
+        trackW: 0.17,
+        cornerRadius: 2.0,
+        points: [
+          [Math.max(2.5, enemyVeh.x - 4.0), northCenterZ + 0.15],
+          [enemyVeh.x - 0.12, northCenterZ + 0.15],
+          [enemyVeh.x - 0.10, Math.min(aveTopZ - 2.4, enemyVeh.z + 1.0)]
+        ]
+      });
     }
 
     const trackCrushPoints = [];
@@ -5038,9 +5074,8 @@ export class Renderer3D {
       const cRight = nsCorridors[nsCorridors.length - 1] || { centerWx: mapW - 7.0 };
 
       const potholeBands = [
-        { zMin: aveTopZ + 0.65, zMax: aveTopZ + 1.35, xCenter: mapW * 0.63, rad: 0.46, depth: 0.11, offCellCenter: true },
-        { zMin: Math.max(northSpanMaxZ + 1.0, midZ - 2.6), zMax: Math.min(aveTopZ - 1.2, midZ + 2.6), xCenter: cLeft.centerWx + 0.38, rad: 0.43, depth: 0.10, offCellCenter: false },
-        { zMin: Math.max(1.4, northCenterZ - 0.8), zMax: Math.min(northSpanMaxZ - 0.7, northCenterZ + 0.9), xCenter: cRight.centerWx - 1.5, rad: 0.45, depth: 0.10, offCellCenter: false }
+        { zMin: Math.max(northSpanMaxZ + 1.0, midZ - 2.6), zMax: Math.min(aveTopZ - 1.4, midZ + 2.4), xCenter: cLeft.centerWx + 0.38, rad: 0.42, depth: 0.095, offCellCenter: false },
+        { zMin: Math.max(1.4, northCenterZ - 0.8), zMax: Math.min(northSpanMaxZ - 0.7, northCenterZ + 0.9), xCenter: cRight.centerWx - 1.5, rad: 0.44, depth: 0.095, offCellCenter: false }
       ];
 
       for (let bi = 0; bi < potholeBands.length; bi++) {
@@ -5069,27 +5104,27 @@ export class Renderer3D {
     const mortarStars = [];
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
+      const aveSpan = Math.max(3.6, (mapH - 0.65) - aveTopZ);
+      const aveCenterZ = aveTopZ + Math.min(2.95, aveSpan * 0.44);
       const midZ = (midCrossGy + 0.5) * S;
       const cLeft = nsCorridors[0] || { centerWx: 7.0 };
       const cMid = nsCorridors[Math.floor(nsCorridors.length * 0.5)] || { centerWx: mapW * 0.5 };
       const cRight = nsCorridors[nsCorridors.length - 1] || { centerWx: mapW - 7.0 };
       const starSeeds = [
-        [cLeft.centerWx - 1.6, aveTopZ + 1.25, 0.21],
-        [cMid.centerWx + 3.4, aveTopZ + 4.95, 0.22],
-        [cLeft.centerWx + 0.18, midZ - 1.85, 0.19],
-        [cMid.centerWx - 0.22, midZ + 1.55, 0.20],
-        [cRight.centerWx + 0.15, midZ - 2.35, 0.19],
-        [cLeft.centerWx + 2.4, northCenterZ + 0.25, 0.21],
-        [cMid.centerWx + 0.25, northCenterZ - 0.20, 0.22],
-        [cRight.centerWx - 2.2, northCenterZ + 0.30, 0.20]
+        [cLeft.centerWx - 1.6, aveTopZ + 1.05, 0.21],
+        [cLeft.centerWx + 0.62, midZ - 1.85, 0.20],
+        [cRight.centerWx - 0.62, midZ - 2.35, 0.20],
+        [cRight.centerWx - 2.2, northCenterZ + 0.85, 0.21]
       ];
-      for (let si = 0; si < starSeeds.length && mortarStars.length < 7; si++) {
+      for (let si = 0; si < starSeeds.length && mortarStars.length < 4; si++) {
         const [sx0, sz0, cR] = starSeeds[si];
         for (let t = 0; t < 12; t++) {
           const ang = t * 1.9;
           const dist = t === 0 ? 0.0 : (0.45 + t * 0.28);
           const tx = clamp(sx0 + Math.cos(ang) * dist, 1.8, mapW - 1.8);
           const tz = clamp(sz0 + Math.sin(ang) * dist, 1.2, mapH - 1.4);
+          if (Math.abs(tz - aveCenterZ) < 0.95 || Math.abs(tz - northCenterZ) < 0.70) continue;
+          if (nsCorridors.some((c) => Math.abs(tx - c.centerWx) < 0.55)) continue;
           if (!isClearOfSpawns(tx, tz, 1.15)) continue;
           if (craters3D.some((c) => Math.hypot(tx - c.cx, tz - c.cz) < 1.8)) continue;
           if (mortarStars.some((m) => Math.hypot(tx - m.cx, tz - m.cz) < 3.6)) continue;
@@ -5106,8 +5141,8 @@ export class Renderer3D {
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
       halfLaneStrips.push(
-        { x0: 1.5, z0: aveTopZ + 1.55, x1: mapW - 1.5, z1: aveTopZ + 1.55, width: 3.10, toneKind: 'light_coarse' },
-        { x0: 1.5, z0: aveTopZ + 4.85, x1: mapW - 1.5, z1: aveTopZ + 4.85, width: 3.15, toneKind: 'dark_fine' },
+        { x0: minWorldX + 0.5, z0: aveTopZ + 1.55, x1: maxWorldX - 0.5, z1: aveTopZ + 1.55, width: 3.10, toneKind: 'light_coarse' },
+        { x0: minWorldX + 0.5, z0: aveTopZ + 4.85, x1: maxWorldX - 0.5, z1: aveTopZ + 4.85, width: 3.15, toneKind: 'dark_fine' },
         { x0: 1.5, z0: northCenterZ, x1: mapW - 1.5, z1: northCenterZ, width: 2.35, toneKind: 'light_coarse' }
       );
       for (let ci = 0; ci < nsCorridors.length; ci++) {
@@ -5188,6 +5223,7 @@ export class Renderer3D {
       megaSig,
       W, H, S, mapW, mapH, minWorldX, minWorldZ, maxWorldX, maxWorldZ,
       isFullUrban, southStartGy, midCrossGy, northCenterZ, northSpanMinZ, northSpanMaxZ,
+      aveZebraCentersX,
       hash2i, vnoise2, smooth01,
       isHardBlockCell, isStreetCell, isThroughRoadCell, isCourtyardCell,
       nsCorridors, ewCorridors,
@@ -5351,25 +5387,35 @@ export class Renderer3D {
     const tmpCol = [0.5, 0.5, 0.5];
 
     for (let gy = 0; gy < H; gy++) {
-      for (let gx = 0; gx < W; gx++) {
-        if (!isStreetCell(gx, gy)) continue;
-        streetCellsCount++;
-        const zId = classifyZoneId(gx, gy);
-        const zs = zoneStats[zId];
-        if (zs) zs.cells++;
+      const gxMinLoop = (isFullUrban && gy >= southStartGy) ? -AVE_EXT_CELLS : 0;
+      const gxMaxLoop = (isFullUrban && gy >= southStartGy) ? (W + AVE_EXT_CELLS - 1) : (W - 1);
+      for (let gx = gxMinLoop; gx <= gxMaxLoop; gx++) {
+        const isExtAveCell = gx < 0 || gx >= W;
+        if (!isExtAveCell && !isStreetCell(gx, gy)) continue;
+        if (!isExtAveCell) {
+          streetCellsCount++;
+          const zId = classifyZoneId(gx, gy);
+          const zs = zoneStats[zId];
+          if (zs) zs.cells++;
+        }
 
-        const idx = gy * W + gx;
-        const wW = cellSwW[idx], wE = cellSwE[idx], wN = cellSwN[idx], wS = cellSwS[idx];
-        if (wW > 0) curbSegmentsCount++;
-        if (wE > 0) curbSegmentsCount++;
-        if (wN > 0) curbSegmentsCount++;
-        if (wS > 0) curbSegmentsCount++;
+        const idx = !isExtAveCell ? (gy * W + gx) : -1;
+        const wW = !isExtAveCell ? cellSwW[idx] : 0.0;
+        const wE = !isExtAveCell ? cellSwE[idx] : 0.0;
+        const wN = !isExtAveCell ? cellSwN[idx] : (gy === southStartGy ? WIDE_SIDEWALK_M : 0.0);
+        const wS = !isExtAveCell ? cellSwS[idx] : 0.0;
+        if (!isExtAveCell) {
+          if (wW > 0) curbSegmentsCount++;
+          if (wE > 0) curbSegmentsCount++;
+          if (wN > 0) curbSegmentsCount++;
+          if (wS > 0) curbSegmentsCount++;
+        }
 
-        const extNegX = (isFullUrban && gx === 0) ? OUT_EXT : 0.0;
-        const extPosX = (isFullUrban && gx === W - 1) ? OUT_EXT : 0.0;
+        const extNegX = (isFullUrban && gy < southStartGy && gx === 0) ? OUT_EXT : 0.0;
+        const extPosX = (isFullUrban && gy < southStartGy && gx === W - 1) ? OUT_EXT : 0.0;
         const extNegZ = (isFullUrban && gy === 0) ? OUT_EXT : 0.0;
         const extPosZ = (isFullUrban && gy === H - 1) ? OUT_EXT : 0.0;
-        const subDiv = cellHasCrater[idx] ? CRATER_SUB : BASE_SUB;
+        const subDiv = (!isExtAveCell && cellHasCrater[idx]) ? CRATER_SUB : BASE_SUB;
         const uKnots = buildAxisKnots(subDiv, wW, wE, extNegX, extPosX);
         const vKnots = buildAxisKnots(subDiv, wN, wS, extNegZ, extPosZ);
         const nu = uKnots.length;
@@ -5384,13 +5430,14 @@ export class Renderer3D {
             const k = iv * nu + iu;
             const gv = gridV[k];
             const gn = gridN[k];
-            evalSurfaceAt(gx, gy, wx, wz, gv, true);
+            evalSurfaceAt(gx, gy, wx, wz, gv, !isExtAveCell);
             evalNormalAt(gx, gy, wx, wz, gn);
-            const inPlayableCell = uKnots[iu] >= -1e-4 && uKnots[iu] <= S + 1e-4 && vKnots[iv] >= -1e-4 && vKnots[iv] <= S + 1e-4;
+            const inPlayableCell = !isExtAveCell && uKnots[iu] >= -1e-4 && uKnots[iu] <= S + 1e-4 && vKnots[iv] >= -1e-4 && vKnots[iv] <= S + 1e-4;
             if (inPlayableCell) {
               const wy = gv[1];
               if (wy > maxFlatStreetY) maxFlatStreetY = wy;
               if (wy < minCraterVertexY) minCraterVertexY = wy;
+              const zs = zoneStats[classifyZoneId(gx, gy)];
               if (zs) {
                 if (wy < zs.minVertexY) zs.minVertexY = wy;
                 if (wy > zs.maxVertexY) zs.maxVertexY = wy;
@@ -5514,12 +5561,29 @@ export class Renderer3D {
     }
 
     if (typeof window !== 'undefined') {
+      const aveTopZMeta = southStartGy * S;
+      const aveSpanMeta = Math.max(3.6, (mapH - 0.65) - aveTopZMeta);
+      const aveCenterZMeta = aveTopZMeta + Math.min(2.95, aveSpanMeta * 0.44);
+      const courtyardWorldPts = [];
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          if (isCourtyardCell(gx, gy)) courtyardWorldPts.push([+(gx * S + 0.5 * S).toFixed(2), +(gy * S + 0.5 * S).toFixed(2)]);
+        }
+      }
       window.__gzRoadAuditMeta = {
-        stage: '254a',
+        stage: '263a',
         southStartGy,
+        minWorldX,
+        maxWorldX,
+        aveCenterZ: +aveCenterZMeta.toFixed(3),
+        medianTotalWidthM: 0.425,
+        medianLineThicknessM: 0.105,
+        medianHatchThicknessM: 0.092,
+        aveZebraCentersX,
         roundedIndividualBuildingCollars,
         cornerRadiusM: CORNER_RADIUS_M,
         courtyardCellsCount,
+        courtyardWorldPts,
         brokenCurbPerimeterRatio: brokenCurbRatio,
         northCenterZ: +northCenterZ.toFixed(3),
         northSpanMinZ: +northSpanMinZ.toFixed(3),
@@ -5528,6 +5592,8 @@ export class Renderer3D {
         milledRepairPatches,
         tankTrackSplinesCount: tankTrackSplines.length,
         btrTireSplinesCount: btrTireSplines.length,
+        trackGrooveWorldPts: megatexMeta?.trackGrooveWorldPts ?? [],
+        nsCenterlineDashes: megatexMeta?.nsCenterlineDashes ?? [],
         mortarStarsCount: mortarStars.length,
         mortarStars,
         craters: craters3D.map((c) => ({ x: +c.cx.toFixed(3), z: +c.cz.toFixed(3), r: +c.rad.toFixed(3), diam: +(c.rad * 2).toFixed(3), depth: +c.depth.toFixed(3), gx: c.gx, gy: c.gy })),
@@ -5869,10 +5935,10 @@ export class Renderer3D {
       // Stage 2.59 (?v=259a): Delicate miniature GOST sign scale (pole ~5cm, shield ~0.36..0.42m, nocturnal screenLuma = 38..62)
       const pipeSteel = [0.095, 0.104, 0.116];
       const backPlate = [0.090, 0.098, 0.110];
-      const gostWhite = [0.205, 0.215, 0.230];
+      const gostWhite = [0.168, 0.176, 0.190];
       const gostBlue  = [0.072, 0.162, 0.295];
-      const gostYell  = [0.275, 0.218, 0.072];
-      const gostRed   = [0.268, 0.092, 0.080];
+      const gostYell  = [0.162, 0.138, 0.074];
+      const gostRed   = [0.228, 0.084, 0.074];
       const pedDark   = [0.024, 0.028, 0.034];
       const skyPitch  = -0.18;
 
@@ -16394,7 +16460,7 @@ export class Renderer3D {
           const w = Math.sin(timeSec * 13.7) * Math.sin(timeSec * 5.3 + 0.8) * Math.cos(timeSec * 2.9 + 0.4);
           if (w < -0.28) {
             flick = clamp(0.18 + (w + 1.0) * 0.25, 0.14, 0.45);
-            if (this._flickerSparkCooldownSec <= 0) {
+            if (inSq && this._flickerSparkCooldownSec <= 0) {
               this._flickerSparkCooldownSec = 1.65;
               if (lp._groundY === undefined) {
                 lp._groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : 0;
@@ -16417,42 +16483,30 @@ export class Renderer3D {
           lp._groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(lp.x, lp.z) : refY;
         }
         const groundLy = lp._groundY;
-        const cs = coneSlots[conesUsed];
-        cs.x0 = lp.x;
-        cs.y0 = groundLy + 0.05;
-        cs.z0 = lp.z;
-        cs.x1 = lp.x;
-        cs.y1 = lp.y;
-        cs.z1 = lp.z;
-        cs.width = 1.84;
-        cs.width1 = 0.24;
-        cs.r = 1.0; cs.g = 0.74; cs.b = 0.32;
-        cs.a = (inSq ? 0.132 : 0.095) * flick * distFade;
-        this.vfx.pushPooledRibbon(cs);
+        // Stage 2.63 (?v=263a): ZERO warm yellow-orange streetlight cones/pools washing over asphalt or smoked move tiles!
+        if (inSq) {
+          const cs = coneSlots[conesUsed];
+          cs.x0 = lp.x;
+          cs.y0 = groundLy + 1.20;
+          cs.z0 = lp.z;
+          cs.x1 = lp.x;
+          cs.y1 = lp.y;
+          cs.z1 = lp.z;
+          cs.width = 1.25;
+          cs.width1 = 0.22;
+          cs.r = 0.68; cs.g = 0.80; cs.b = 1.00;
+          cs.a = 0.028 * flick * distFade;
+          this.vfx.pushPooledRibbon(cs);
+        }
 
         const bs = bulbSlots[conesUsed];
         bs.x = lp.x;
         bs.y = lp.bulbY ?? lp.y;
         bs.z = lp.z;
-        bs.size = 0.22;
-        bs.r = 1.0; bs.g = 0.82; bs.b = 0.42;
-        bs.a = 0.44 * flick * distFade;
+        bs.size = 0.13;
+        bs.r = 0.72; bs.g = 0.84; bs.b = 1.00;
+        bs.a = 0.24 * flick * distFade;
         this.vfx.pushPooledBillboard(bs);
-
-        const ps = poolSlots[conesUsed];
-        // Stage 2.16c Node 2.3: Suppress flat yellow/amber ground lamp-pool billboards in SquadCam
-        // so zero unshaded yellow polygons/pools appear on sidewalks near the street-level camera!
-        const poolDistSq = inSq ? ((lp.x - refX) * (lp.x - refX) + (lp.z - refZ) * (lp.z - refZ)) : 999;
-        const nearSquadMask = inSq ? 0.0 : 1.0;
-        if (!inSq && nearSquadMask > 0.04) {
-          ps.x = lp.x;
-          ps.y = groundLy + 0.08;
-          ps.z = lp.z;
-          ps.size = 1.05;
-          ps.r = 0.72; ps.g = 0.75; ps.b = 0.78;
-          ps.a = 0.055 * flick * distFade * nearSquadMask;
-          this.vfx.pushPooledBillboard(ps);
-        }
 
         conesUsed++;
       }
@@ -23509,12 +23563,12 @@ export class Renderer3D {
       );
     };
 
-    // ── 1. Two-Ring Subdivided Relief Terrain Grid [-78 .. worldW+78] x [-78 .. worldH+78] (matched cold slate-anthracite screenLuma = 26..27!) ──
-    const baseEarthA = [0.113, 0.123, 0.138];
-    const baseEarthB = [0.118, 0.128, 0.144];
-    const baseFrostAsh = [0.122, 0.133, 0.149];
-    const baseScorchSoil = [0.108, 0.118, 0.132];
-    const baseRiverDark = [0.052, 0.072, 0.088];
+    // ── 1. Two-Ring Subdivided Relief Terrain Grid [-78 .. worldW+78] x [-78 .. worldH+78] (strictly cold nocturnal blue-steel!) ──
+    const baseEarthA = [0.098, 0.122, 0.160];
+    const baseEarthB = [0.103, 0.128, 0.167];
+    const baseFrostAsh = [0.107, 0.133, 0.173];
+    const baseScorchSoil = [0.094, 0.118, 0.155];
+    const baseRiverDark = [0.048, 0.070, 0.096];
 
     const buildAxisTicks = (maxSpan) => {
       const ticks = [-78, -68, -58, -48, -40, -32, -24, -18, -12, -6, -0.26, 0.0];
@@ -23553,7 +23607,8 @@ export class Renderer3D {
       else break;
     }
     const aveTopWzOut = aveTopGyOut * S;
-    const colSouthDarkAnthracite = [0.068, 0.076, 0.088];
+    const isUrbanAveExtended = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+    const colSouthDarkAnthracite = [0.060, 0.075, 0.098];
 
     for (let zi = 0; zi < zTicks.length - 1; zi++) {
       const z0 = zTicks[zi], z1 = zTicks[zi + 1];
@@ -23561,8 +23616,9 @@ export class Renderer3D {
       for (let xi = 0; xi < xTicks.length - 1; xi++) {
         const x0 = xTicks[xi], x1 = xTicks[xi + 1];
         const xm = (x0 + x1) * 0.5;
-        // Skip interior playable board + 0.26m cleanStreets rim [-0.25..worldW+0.25] x [-0.25..worldH+0.25] so base ground NEVER slices crater bowls!
+        // Skip interior playable board + cleanStreets rim, AND skip [-18..worldW+18] x [aveTopWzOut..worldH+0.25] extended Southern Avenue!
         if (xm >= -0.25 && xm <= worldW + 0.25 && zm >= -0.25 && zm <= worldH + 0.25) continue;
+        if (isUrbanAveExtended && xm >= -18.0 && xm <= worldW + 18.0 && zm >= aveTopWzOut - 0.02 && zm <= worldH + 0.25) continue;
         // Stage 2.61 (?v=261a): Uniform calm dark cold anthracite floor (`screenLuma = 16..21`, zero checkerboard/slits) south of PO-2 fence!
         if (zm > worldH + 0.25) {
           emitUpQuad(mb, x0, z0, x1, z1, -0.014, -0.014, -0.014, -0.014, colSouthDarkAnthracite, 0.04, 0.0);
@@ -24467,12 +24523,15 @@ export class Renderer3D {
       if (side === 'west' || side === 'east') {
         const sign = side === 'west' ? -1 : 1;
         const baseX = side === 'west' ? 0 : worldW;
-        const maxFlankZ = Math.max(4.0, aveTopWzOut - 2.6);
+        const maxFlankZ = Math.max(4.0, aveTopWzOut - 4.25);
         if (side === 'east') {
           // Stage 2.62 (?v=262a): Place two East-West oriented (`w = 5.9m, d = 3.55m`) 5-story corner blocks right below the minimap (`ОТ ОТРЯДА` & `СРЕЗ`)
           // so their upright South facades (`face === 'S'`) display 8 crisp horizontal apartment windows (ZERO slanted side-wall diamonds!):
           cands.push({ side, cx: worldW + 3.35, cz: 10.70, slot: 0, forceEastSouthBlock: true, wForce: 5.80, dForce: 3.55 });
           cands.push({ side, cx: worldW + 3.55, cz: 16.50, slot: 1, forceEastSouthBlock: true, wForce: 6.10, dForce: 3.55 });
+        } else if (side === 'west') {
+          // Stage 2.63 (?v=263a): Symmetric East-West oriented West-corner block north of Southern Avenue (south face at 18.275m < aveTopWzOut 20.0m, ZERO protrusion onto avenue!)
+          cands.push({ side, cx: -3.55, cz: 16.50, slot: 0, forceEastSouthBlock: true, wForce: 5.80, dForce: 3.55 });
         }
         for (let slot = 0; slot < 6; slot++) {
           const t = (slot + 0.5) / 6;
@@ -24480,7 +24539,7 @@ export class Renderer3D {
           const ringOff = (slot % 3 === 2) ? 8.8 : 3.6;
           const cx0 = baseX + sign * ringOff;
           const spot = findClearSpotNear(cx0, cz0, 1.8, 2.5, true);
-          if (spot && (side === 'west' ? spot[0] <= -3.2 : spot[0] >= worldW + 3.2) && spot[1] <= maxFlankZ + 0.4 && !overlapsCands(cands, spot, 4.2, 5.2)) {
+          if (spot && (side === 'west' ? spot[0] <= -3.2 : spot[0] >= worldW + 3.2) && spot[1] <= maxFlankZ && !overlapsCands(cands, spot, 4.2, 5.2)) {
             cands.push({ side, cx: spot[0], cz: spot[1], slot });
           }
         }
@@ -38749,11 +38808,11 @@ export class Renderer3D {
         if (!outerRingBuf || !innerRingBuf) {
           const omb = new MeshBuilder3D();
           const imb = new MeshBuilder3D();
-          // Stage 2.58 (?v=258a): Thin restrained semi-transparent cold steel ring (alpha = 0.42)
-          const darkRimCol = [0.032, 0.044, 0.066];
-          const outerSteelCol = [0.305, 0.368, 0.452];
-          const innerSteelCol = [0.275, 0.334, 0.415];
-          const haloSteelCol = [0.245, 0.302, 0.380];
+          // Stage 2.63 (?v=263a): Thin restrained cold steel double ring (sRGB (155, 176, 202), alpha = 0.40)
+          const darkRimCol = [0.028, 0.040, 0.062];
+          const outerSteelCol = [0.276, 0.354, 0.464];
+          const innerSteelCol = [0.256, 0.328, 0.432];
+          const haloSteelCol = [0.232, 0.298, 0.392];
           const N_SEG = 64;
           for (let k = 0; k < N_SEG; k++) {
             const a0 = (k / N_SEG) * Math.PI * 2.0;
@@ -38761,32 +38820,32 @@ export class Renderer3D {
             const c0 = Math.cos(a0), s0 = Math.sin(a0);
             const c1 = Math.cos(a1), s1 = Math.sin(a1);
             omb.addQuadAlpha(
-              [c0 * 0.974, 0, s0 * 0.974],
-              [c1 * 0.974, 0, s1 * 0.974],
-              [c1 * 1.022, 0, s1 * 1.022],
-              [c0 * 1.022, 0, s0 * 1.022],
-              darkRimCol, 0.18, 0.18, 0.18, 0.18, 0
+              [c0 * 0.976, 0, s0 * 0.976],
+              [c1 * 0.976, 0, s1 * 0.976],
+              [c1 * 1.020, 0, s1 * 1.020],
+              [c0 * 1.020, 0, s0 * 1.020],
+              darkRimCol, 0.14, 0.14, 0.14, 0.14, 0
             );
             omb.addQuadAlpha(
-              [c0 * 0.985, 0, s0 * 0.985],
-              [c1 * 0.985, 0, s1 * 0.985],
-              [c1 * 1.011, 0, s1 * 1.011],
-              [c0 * 1.011, 0, s0 * 1.011],
-              outerSteelCol, 0.45, 0.45, 0.45, 0.45, 0
+              [c0 * 0.986, 0, s0 * 0.986],
+              [c1 * 0.986, 0, s1 * 0.986],
+              [c1 * 1.010, 0, s1 * 1.010],
+              [c0 * 1.010, 0, s0 * 1.010],
+              outerSteelCol, 0.40, 0.40, 0.40, 0.40, 0
             );
             imb.addQuadAlpha(
-              [c0 * 0.745, 0, s0 * 0.745],
-              [c1 * 0.745, 0, s1 * 0.745],
+              [c0 * 0.750, 0, s0 * 0.750],
+              [c1 * 0.750, 0, s1 * 0.750],
               [c1 * 0.854, 0, s1 * 0.854],
               [c0 * 0.854, 0, s0 * 0.854],
-              haloSteelCol, 0.0, 0.0, 0.036, 0.036, 0
+              haloSteelCol, 0.0, 0.0, 0.028, 0.028, 0
             );
             imb.addQuadAlpha(
-              [c0 * 0.850, 0, s0 * 0.850],
-              [c1 * 0.850, 0, s1 * 0.850],
-              [c1 * 0.873, 0, s1 * 0.873],
-              [c0 * 0.873, 0, s0 * 0.873],
-              innerSteelCol, 0.41, 0.41, 0.41, 0.41, 0
+              [c0 * 0.851, 0, s0 * 0.851],
+              [c1 * 0.851, 0, s1 * 0.851],
+              [c1 * 0.872, 0, s1 * 0.872],
+              [c0 * 0.872, 0, s0 * 0.872],
+              innerSteelCol, 0.38, 0.38, 0.38, 0.38, 0
             );
           }
           outerRingBuf = this.cache.upload('ov:selectedDoubleRing3D', omb.build());
@@ -40021,7 +40080,7 @@ export class Renderer3D {
         const flk = Number.isFinite(lp._curFlicker) ? lp._curFlicker : 0.92;
         if (flk > 0.02) {
           if (isBakhmutNight) {
-            pushLight(lp.x, lp.y - 0.12, lp.z, 3.6, 0.44 * flk, 0.31 * flk, 0.14 * flk);
+            pushLight(lp.x, lp.y - 0.12, lp.z, 2.6, 0.032 * flk, 0.038 * flk, 0.048 * flk);
           } else {
             pushLight(lp.x, lp.y - 0.12, lp.z, 7.4, 1.12 * flk, 0.75 * flk, 0.30 * flk);
           }
@@ -42188,22 +42247,21 @@ export class Renderer3D {
     // - Inner fill `alpha = 0.115` (`0.105..0.125`, cold steel sRGB ~(148,165,186) -> tilePlainAsphaltLuma = 33.5..38.5, +8.0..+11.5 over gap!)
     // - Inner rim `0.028m` (`0.025..0.030m`) at `alpha = 0.205` (`0.19..0.22`)
     // - Inter-tile seam `inset = 0.052m` (`0.050..0.055m` -> 10.4cm dark asphalt gap)
+    // Stage 2.63 (?v=263a): Flat Uniform Cold Smoked Move Tiles (Variant 3 — 1-to-1 with Reference):
+    // - ZERO inner border rim/frame (`tileBorderRingAlpha = 0`, single flat uniform matte quad per cell!)
+    // - Narrow `inset = 0.052m` (`0.050..0.054m` -> ~10.4cm dark asphalt seam)
+    // - Pure unlit cold steel-blue alpha blend (`sRGB (130, 156, 188)`, `alpha = 0.142` in `0.13..0.15`):
+    //   `screenTileRGB` ~ `(35..40, 43..49, 55..63)`, `screenTileLuma = 40..46`, `tileB - tileR = +15..+23`, `+12.5..+16.5` over seam!
     const TILE_INSET = 0.052;
     const yTile = Math.fround(yStreet + 0.006);
-    const vCr = 0.246, vCg = 0.286, vCb = 0.343;
-    const vAlpha = 0.114;
-    const tRimW = 0.028;
-    const tRimCr = 0.260, tRimCg = 0.302, tRimCb = 0.362;
-    const tRimAlpha = 0.200;
+    const vCr = 0.266, vCg = 0.324, vCb = 0.396;
+    const vAlpha = 0.140;
 
-    const hCr = 0.286, hCg = 0.332, hCb = 0.398;
-    const hAlpha = 0.22;
-    const hRimCr = 0.296, hRimCg = 0.344, hRimCb = 0.412;
-    const hRimAlpha = 0.34;
-    const hRimW = 0.030;
-    const bRoomBorderCr = 0.260, bRoomBorderCg = 0.308, bRoomBorderCb = 0.374;
-    const bRoomVeilAlpha = 0.105;
-    const bRoomBorderAlpha = 0.32;
+    const hCr = 0.308, hCg = 0.366, hCb = 0.442;
+    const hAlpha = 0.235;
+    const bRoomBorderCr = 0.242, bRoomBorderCg = 0.312, bRoomBorderCb = 0.418;
+    const bRoomVeilAlpha = 0.115;
+    const bRoomBorderAlpha = 0.28;
 
     let smokedTileCount = 0;
     let hoverTileEmitted = false;
@@ -42221,34 +42279,26 @@ export class Renderer3D {
         if (isHoveredTile) {
           wpGrid = writeFlatQuad(
             gBuf, wpGrid,
-            x0 + hRimW, z0 + hRimW,
-            x1 - hRimW, z0 + hRimW,
-            x1 - hRimW, z1 - hRimW,
-            x0 + hRimW, z1 - hRimW,
+            x0, z0,
+            x1, z0,
+            x1, z1,
+            x0, z1,
             hCr, hCg, hCb,
             hAlpha, hAlpha, hAlpha, hAlpha,
             yTile, yTile, yTile, yTile
           );
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0, x1, z0, x1, z0 + hRimW, x0, z0 + hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z1 - hRimW, x1, z1 - hRimW, x1, z1, x0, z1, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0 + hRimW, x0 + hRimW, z0 + hRimW, x0 + hRimW, z1 - hRimW, x0, z1 - hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x1 - hRimW, z0 + hRimW, x1, z0 + hRimW, x1, z1 - hRimW, x1 - hRimW, z1 - hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yTile, yTile, yTile, yTile);
           hoverTileEmitted = true;
         } else {
           wpGrid = writeFlatQuad(
             gBuf, wpGrid,
-            x0 + tRimW, z0 + tRimW,
-            x1 - tRimW, z0 + tRimW,
-            x1 - tRimW, z1 - tRimW,
-            x0 + tRimW, z1 - tRimW,
+            x0, z0,
+            x1, z0,
+            x1, z1,
+            x0, z1,
             vCr, vCg, vCb,
             vAlpha, vAlpha, vAlpha, vAlpha,
             yTile, yTile, yTile, yTile
           );
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0, x1, z0, x1, z0 + tRimW, x0, z0 + tRimW, tRimCr, tRimCg, tRimCb, tRimAlpha, tRimAlpha, tRimAlpha, tRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z1 - tRimW, x1, z1 - tRimW, x1, z1, x0, z1, tRimCr, tRimCg, tRimCb, tRimAlpha, tRimAlpha, tRimAlpha, tRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0 + tRimW, x0 + tRimW, z0 + tRimW, x0 + tRimW, z1 - tRimW, x0, z1 - tRimW, tRimCr, tRimCg, tRimCb, tRimAlpha, tRimAlpha, tRimAlpha, tRimAlpha, yTile, yTile, yTile, yTile);
-          wpGrid = writeFlatQuad(gBuf, wpGrid, x1 - tRimW, z0 + tRimW, x1, z0 + tRimW, x1, z1 - tRimW, x1 - tRimW, z1 - tRimW, tRimCr, tRimCg, tRimCb, tRimAlpha, tRimAlpha, tRimAlpha, tRimAlpha, yTile, yTile, yTile, yTile);
         }
         smokedTileCount++;
       }
@@ -42259,6 +42309,7 @@ export class Renderer3D {
     this._lastMoveTileInsetM = TILE_INSET;
     this._lastMoveTileY = yTile;
     this._lastMoveTileAlpha = vAlpha;
+    this._lastMoveTileBorderRingAlpha = 0.0;
     this._lastHoverMoveTileActive = hoverTileEmitted;
     this._lastHoverMoveTileAlpha = hoverTileEmitted ? hAlpha : 0;
 
