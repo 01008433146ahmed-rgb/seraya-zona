@@ -14537,11 +14537,11 @@ export class Renderer {
       this._hqWorldLabelState = { visible: false, alpha: 0, distM: 0, occluded: false, inSquadCam: false, text: '', x: 0, y: 0, hpRatio: 1, hpTier: 'high', tentTopScreenY: 0 };
     }
     const stObj = this._hqWorldLabelState;
-    const effVis = Boolean(visible && text && alpha > 0.005);
+    const effVis = Boolean(visible && alpha > 0.005);
     const effAlpha = effVis ? Math.round(Math.max(0, Math.min(1, alpha)) * 100) * 0.01 : 0;
     const clampedRatio = Math.max(0, Math.min(1, Number.isFinite(hpRatio) ? hpRatio : 1));
     const hpTier = clampedRatio > 0.50 ? 'high' : (clampedRatio > 0.25 ? 'mid' : 'low');
-    // Deadband hysteresis (0.25px) prevents +/-1px boundary flicker when resting near a half-pixel screen coordinate
+    // Deadband hysteresis (0.62px) prevents +/-1px boundary flicker when resting near a half-pixel screen coordinate
     const prevRx = this._hqDomLastX;
     const prevRy = this._hqDomLastY;
     const rx = (prevRx !== undefined && Math.abs(x - prevRx) < 0.62) ? prevRx : Math.round(x);
@@ -14551,7 +14551,7 @@ export class Renderer {
     stObj.distM = Math.round(distM * 100) * 0.01;
     stObj.occluded = Boolean(occluded);
     stObj.inSquadCam = Boolean(inSquadCam);
-    stObj.text = effVis ? text : '';
+    stObj.text = '';
     stObj.x = rx;
     stObj.y = ry;
     stObj.hpRatio = Math.round(clampedRatio * 1000) * 0.001;
@@ -14572,21 +14572,14 @@ export class Renderer {
       }
       return;
     }
-    const textEl = (this._hqWorldLabelTextEl && this._hqWorldLabelTextEl.isConnected)
-      ? this._hqWorldLabelTextEl
-      : (this._hqWorldLabelTextEl = el.querySelector('.hq-label-text'));
-    if (this._hqDomLastText !== text) {
-      this._hqDomLastText = text;
-      if (textEl) textEl.textContent = text;
-      else el.textContent = text;
-    }
     const fillEl = (this._hqWorldLabelFillEl && this._hqWorldLabelFillEl.isConnected)
       ? this._hqWorldLabelFillEl
       : (this._hqWorldLabelFillEl = el.querySelector('.hq-hp-fill'));
-    const widthPct = `${(clampedRatio * 100).toFixed(1)}%`;
-    if (fillEl && this._hqDomLastHpWidth !== widthPct) {
-      this._hqDomLastHpWidth = widthPct;
-      fillEl.style.width = widthPct;
+    const BADGE_OUTER_W = 28;
+    const widthPx = `${Math.round(BADGE_OUTER_W * clampedRatio)}px`;
+    if (fillEl && this._hqDomLastHpWidth !== widthPx) {
+      this._hqDomLastHpWidth = widthPx;
+      fillEl.style.width = widthPx;
     }
     if (this._hqDomLastHpTier !== hpTier) {
       this._hqDomLastHpTier = hpTier;

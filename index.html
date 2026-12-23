@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
-  <link rel="stylesheet" href="./styles/main.css?v=265a">
+  <link rel="stylesheet" href="./styles/main.css?v=265b">
 </head>
 <body>
   <div id="app">
@@ -625,10 +625,11 @@
             <canvas id="impact-cutaway-canvas" width="490" height="204"></canvas>
           </div>
           <div id="hud6a-hq-world-label" class="hud6a-hq-world-label hidden" data-hp-tier="high" aria-hidden="true">
-        <svg class="hq-star-svg" viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
-          <polygon points="6,0.8 7.26,4.26 10.95,4.39 8.04,6.66 9.06,10.21 6,8.15 2.94,10.21 3.96,6.66 1.05,4.39 4.74,4.26" />
-        </svg>
-        <span class="hq-label-text">ШТАБ</span>
+        <span class="hq-badge-box" aria-hidden="true">
+          <svg class="hq-star-svg" viewBox="0 0 14 14" width="14" height="14" aria-hidden="true">
+            <polygon points="7,1.1 8.56,4.94 12.72,5.12 9.45,7.78 10.56,11.82 7,9.50 3.44,11.82 4.55,7.78 1.28,5.12 5.44,4.94" />
+          </svg>
+        </span>
         <span class="hq-hp-track" aria-hidden="true"><span class="hq-hp-fill"></span></span>
       </div>
           <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
@@ -1275,6 +1276,6 @@
 
   </div>
 
-  <script type="module" src="./src/main.js?v=265a"></script>
+  <script type="module" src="./src/main.js?v=265b"></script>
 </body>
 </html>
