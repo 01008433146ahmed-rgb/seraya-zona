@@ -10438,7 +10438,7 @@ export class Renderer3D {
     if (Array.isArray(this._buildings)) {
       for (let i = 0; i < this._buildings.length; i++) {
         const b = this._buildings[i];
-        if (!b || (b.fullHeight || 0) <= BUILDING_CUTAWAY_HEIGHT + 0.15) continue;
+        if (!b || b.isOutskirts || (b.fullHeight || 0) <= BUILDING_CUTAWAY_HEIGHT + 0.15) continue;
         totalMultiStory++;
         if ((b.currentCut || 0) >= 0.85 || b.wantCut) slicedCount++;
       }
@@ -22005,6 +22005,40 @@ export class Renderer3D {
       };
       const BLDG_GRID_INSET = this._playableBuildingGridInsetM; // 0.12m >= 0.07m minimum clearance from k * 2.000m
       const halfCellM = TILE_WORLD_SIZE * 0.5;
+      const hashRubble255 = (ax, ay, salt = 0) => {
+        let n = Math.imul((ax | 0) + 65537, 374761393) + Math.imul((ay | 0) + 99991, 668265263) + Math.imul((salt | 0) + 4099, 1442695041);
+        n = (n ^ (n >>> 13)) | 0;
+        n = Math.imul(n, 1274126177);
+        return (n ^ (n >>> 16)) >>> 0;
+      };
+      const b255Stats = {
+        stage: '255a',
+        combatZoneLitYellowWindows: (this._stage3Anchors?.warmUpperWindows?.length || 0),
+        warmYellowBuildVerticesCount: 0,
+        totalPlayableBuildings: 0,
+        exposedLineBuildings: 0,
+        breachedBuildingsCount: 0,
+        breachedBuildingsRatio: 0,
+        cornerSlabBreachesCount: 0,
+        parapetNotchBreachesCount: 0,
+        plinthRubbleTalusCount: 0,
+        plinthRubbleChunksCount: 0,
+        minRubbleDistFromWallM: 999,
+        maxRubbleDistFromWallM: 0,
+        minRubbleDistToAdjCellCenterM: 999,
+        upperMidWindowsTotal: 0,
+        sootPlumeWindowsCount: 0,
+        sootPlumeRatio: 0,
+        shrapnelPockmarksCount: 0,
+        facadeAcUnitsCount: 0,
+        roofExhaustUnitsCount: 0,
+        roofVentShaftsCount: 0,
+        roofHorizontalDuctsCount: 0,
+        roofCylindricalFansCount: 0,
+        farOutskirtsAmberWindowsCount: 0,
+        nearOutskirtsLitWindowsCount: 0
+      };
+      this._b255StatsAcc = b255Stats;
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
         if (!b.data || b.data.length === 0) continue;
@@ -22149,6 +22183,117 @@ export class Renderer3D {
             const pD = Math.max(0.2, bMaxZ - bMinZ);
             pMb.addBox((bMinX + bMaxX) * 0.5, (targetBottomLy + targetTopLy) * 0.5, (bMinZ + bMaxZ) * 0.5, pW, targetTopLy - targetBottomLy, pD, [0.136, 0.143, 0.155], { spec: 0.12, heat: 0.02 });
           }
+
+          // Stage 2.55 (?v=255a): Compact angular 3D grey broken-concrete rubble talus strictly under breached/damaged facades
+          // right against the plinth in the 0.35..0.75 m band from the facade wall (never entering adjacent walkable cell center!)
+          b255Stats.totalPlayableBuildings++;
+          if (extN || extS || extW || extE) b255Stats.exposedLineBuildings++;
+          const d255 = b.damage255;
+          if (d255) {
+            if (d255.hasAssaultBreach) {
+              b255Stats.breachedBuildingsCount++;
+              if (d255.breachKind === 'corner_slab') b255Stats.cornerSlabBreachesCount++;
+              else b255Stats.parapetNotchBreachesCount++;
+            }
+            b255Stats.upperMidWindowsTotal += d255.upperMidWindows || 0;
+            b255Stats.sootPlumeWindowsCount += d255.sootPlumes || 0;
+            b255Stats.shrapnelPockmarksCount += d255.shrapnelPockmarks || 0;
+            b255Stats.facadeAcUnitsCount += d255.facadeAcUnits || 0;
+            b255Stats.roofExhaustUnitsCount += d255.roofExhaustUnits || 0;
+            b255Stats.roofVentShaftsCount += d255.roofVentShafts || 0;
+            b255Stats.roofHorizontalDuctsCount += d255.roofHorizontalDucts || 0;
+            b255Stats.roofCylindricalFansCount += d255.roofCylFans || 0;
+          }
+
+          const hasDamagedFacade = Boolean(d255?.hasAssaultBreach || b.isDamaged);
+          if (hasDamagedFacade) {
+            const candSides = Array.isArray(d255?.breachSides) && d255.breachSides.length > 0
+              ? d255.breachSides
+              : (extS ? ['S'] : extN ? ['N'] : extW ? ['W'] : extE ? ['E'] : []);
+            const lyStreet = -bWyVal + 0.016;
+            const concDark  = [0.118, 0.126, 0.138];
+            const concMid   = [0.148, 0.157, 0.172];
+            const concLight = [0.178, 0.188, 0.204];
+            for (let si = 0; si < candSides.length; si++) {
+              const sd = candSides[si];
+              const nx = b.gx + (sd === 'E' ? 1 : sd === 'W' ? -1 : 0);
+              const ny = b.gy + (sd === 'S' ? 1 : sd === 'N' ? -1 : 0);
+              if (nx < 0 || ny < 0 || nx >= gWBldg || ny >= gHBldg || isPlayableBldgCell(nx, ny)) continue;
+              const adjTile = state.grid?.[ny]?.[nx];
+              if (adjTile && (adjTile.type === 'bunker' || adjTile.type === 'trench')) continue;
+
+              const isZSide = sd === 'N' || sd === 'S';
+              const sSign = (sd === 'S' || sd === 'E') ? 1 : -1;
+              const wallAbs = isZSide
+                ? (sSign > 0 ? Math.max(0.72, bMaxZ) : Math.max(0.72, -bMinZ))
+                : (sSign > 0 ? Math.max(0.72, bMaxX) : Math.max(0.72, -bMinX));
+              // Keep rubble strictly inside [0.35 .. 0.70 m] from facade wall AND <= 1.48 m from cell center (>= 0.52 m clear of adjacent cell center at 2.00 m!)
+              const maxAllowedBand = Math.min(0.71, 1.48 - wallAbs);
+              if (maxAllowedBand < 0.38) continue;
+
+              const isDoorFace = Boolean(b.isEnterable && d255?.doorSide === sd);
+              const rSeed = hashRubble255(b.gx * 19 + si * 7, b.gy * 29, 7703);
+              const clusterAlong = isDoorFace
+                ? (((rSeed & 1) ? 0.50 : -0.50))
+                : ((((rSeed & 63) / 63) - 0.5) * 0.56);
+
+              // Low angular concrete scree heel bridging plinth face into the 0.35..0.52m band
+              const heelOut = wallAbs + 0.40;
+              if (isZSide) {
+                pMb.addBox(clusterAlong, lyStreet + 0.055, sSign * heelOut, 0.54, 0.11, 0.22, concDark, {
+                  taperTopX: 0.72, taperTopZ: 0.48, rotY: (((rSeed >>> 4) & 7) - 3.5) * 0.05, spec: 0.13, noBottom: true
+                });
+              } else {
+                pMb.addBox(sSign * heelOut, lyStreet + 0.055, clusterAlong, 0.22, 0.11, 0.54, concDark, {
+                  taperTopX: 0.48, taperTopZ: 0.72, rotY: (((rSeed >>> 4) & 7) - 3.5) * 0.05, spec: 0.13, noBottom: true
+                });
+              }
+
+              // 6 angular fractured grey concrete chunks strictly across [0.36 .. maxAllowedBand] from wall
+              const nChunks = 6;
+              for (let ck = 0; ck < nChunks; ck++) {
+                const chHash = hashRubble255(rSeed, ck * 17 + si * 3, 7717);
+                const tBand = (ck + 0.35 + ((chHash & 31) / 64)) / nChunks;
+                const dFromWall = 0.36 + ((chHash >>> 5) % 100) / 100 * Math.max(0.04, maxAllowedBand - 0.37);
+                const alongOff = clusterAlong + (tBand - 0.5) * 0.62;
+                if (isDoorFace && Math.abs(alongOff) < 0.34) continue;
+                const clampedAlong = clamp(alongOff, -0.78, 0.78);
+                const outAbs = wallAbs + dFromWall;
+                const adjCenterDist = Math.hypot(2.0 - outAbs, clampedAlong);
+                if (adjCenterDist < 0.46) continue;
+
+                const cw = 0.11 + (((chHash >>> 12) % 5) * 0.024);
+                const ch = (0.048 + (((chHash >>> 15) % 4) * 0.024)) * (1.12 - 0.42 * ((dFromWall - 0.35) / 0.38));
+                const cd = 0.09 + (((chHash >>> 18) % 5) * 0.020);
+                const yaw = (((chHash >>> 8) & 63) / 63) * Math.PI;
+                const tiltZ = ((((chHash >>> 21) & 15) / 15) - 0.5) * 0.34;
+                const colC = (ck % 3 === 0) ? concLight : ((ck & 1) ? concMid : concDark);
+                const lx = isZSide ? clampedAlong : (sSign * outAbs);
+                const lz = isZSide ? (sSign * outAbs) : clampedAlong;
+                pMb.addBox(lx, lyStreet + ch * 0.46, lz, cw, ch, cd, colC, {
+                  taperTopX: 0.68,
+                  taperTopZ: 0.72,
+                  rotY: yaw,
+                  rotZ: tiltZ,
+                  spec: 0.14,
+                  noBottom: true
+                });
+                b255Stats.plinthRubbleChunksCount++;
+                if (dFromWall < b255Stats.minRubbleDistFromWallM) b255Stats.minRubbleDistFromWallM = +dFromWall.toFixed(3);
+                if (dFromWall > b255Stats.maxRubbleDistFromWallM) b255Stats.maxRubbleDistFromWallM = +dFromWall.toFixed(3);
+                if (adjCenterDist < b255Stats.minRubbleDistToAdjCellCenterM) b255Stats.minRubbleDistToAdjCellCenterM = +adjCenterDist.toFixed(3);
+              }
+              b255Stats.plinthRubbleTalusCount++;
+            }
+          }
+
+          // Audit playable building vertices for any warm/yellow lit window tint
+          for (let vi = 0; vi + 8 < b.data.length; vi += 11) {
+            const vr = b.data[vi + 6], vg = b.data[vi + 7], vb = b.data[vi + 8];
+            if (vr > 0.38 && vg > 0.25 && vr > vb * 1.65 && vg > vb * 1.30) {
+              b255Stats.warmYellowBuildVerticesCount++;
+            }
+          }
           const pVerts = pMb.vertexCount > 0 ? pMb.build() : null;
           if (pVerts && pVerts.length > 0) {
             const mergedFull = new Float32Array(b.data.length + pVerts.length);
@@ -22259,6 +22404,23 @@ export class Renderer3D {
       this._buildTwoRingOutskirts76m(state, prevBuildingCut);
     } else {
       this._outskirts223gTelemetry = null;
+    }
+    if (this._b255StatsAcc) {
+      const s255 = this._b255StatsAcc;
+      s255.breachedBuildingsRatio = s255.exposedLineBuildings > 0
+        ? +(s255.breachedBuildingsCount / s255.exposedLineBuildings).toFixed(3)
+        : 0;
+      s255.sootPlumeRatio = s255.upperMidWindowsTotal > 0
+        ? +(s255.sootPlumeWindowsCount / s255.upperMidWindowsTotal).toFixed(3)
+        : 0;
+      s255.farOutskirtsAmberWindowsCount = this._outerLitWindowsTelemetry?.outerLitWindowsCount ?? 0;
+      s255.nearOutskirtsLitWindowsCount = this._outerLitWindowsTelemetry?.playableZoneLitWindowsCount ?? 0;
+      if (s255.minRubbleDistFromWallM > 900) s255.minRubbleDistFromWallM = 0;
+      if (s255.minRubbleDistToAdjCellCenterM > 900) s255.minRubbleDistToAdjCellCenterM = 0;
+      this._buildings255aTelemetry = s255;
+      if (typeof window !== 'undefined') {
+        window.__gzBuildings255aMeta = s255;
+      }
     }
 
     // ═══ Stage 2.12d Node 3: Static overhead power lines / street cables between upper building facades ═══
@@ -23108,13 +23270,13 @@ export class Renderer3D {
       const floorStep = usableH / Math.max(1, floors);
       const winH = clamp(floorStep * 0.50, 0.38, 0.60);
       const vigLit = lerp(0.68, 1.00, clamp((vignetteAt(bx, bz) - 0.20) / 0.58, 0, 1));
-      const isStrictlyOutsidePlayable = (wx, wz) => (wx < -0.25 || wx > worldW + 0.25 || wz < -0.25 || wz > worldH + 0.25);
-      // Warm night residential palette: deep amber, soft tungsten, dusty curtain-orange, muted sodium
+      const isFarOutskirtsOnly = (wx, wz) => distOutsideFence(wx, wz) >= 18.0;
+      // Stage 2.55 (?v=255a): Rare muted warm-amber windows ONLY on far background outskirts buildings (>= 18m outside combat zone)!
       const richWarmTones = [
-        [0.95, 0.60, 0.22],
-        [0.98, 0.74, 0.34],
-        [0.82, 0.46, 0.18],
-        [0.90, 0.66, 0.28]
+        [0.54, 0.30, 0.12],
+        [0.48, 0.25, 0.10],
+        [0.58, 0.34, 0.14],
+        [0.50, 0.28, 0.11]
       ];
 
       const emitFaceGrid = (face, faceCoordRecess, faceCoordPane, spanLen, centerAlong, nCols, faceSalt) => {
@@ -23129,7 +23291,7 @@ export class Renderer3D {
           (bx < 0 && (face === 'E' || face === 'S')) ||
           (bx > worldW && (face === 'W' || face === 'S')) ||
           (bz > worldH && face === 'N');
-        const baseLitThresh = isCameraFacingFace ? 31 : 16; // ~15.5-17.5% global with apartment pairing
+        const baseLitThresh = isCameraFacingFace ? 9 : 4; // Rare ~3.5-4.5% muted warm-amber on far outskirts only!
 
         for (let f = 0; f < floors; f++) {
           const wy = baseY + plinthTop + (f + 0.52) * floorStep;
@@ -23147,20 +23309,20 @@ export class Renderer3D {
             const wxSample = (face === 'N' || face === 'S') ? uMid : faceCoordPane;
             const wzSample = (face === 'N' || face === 'S') ? faceCoordPane : uMid;
             const isDamagedTopCorner = floors >= 3 && f === floors - 1 && (c === 0 || c === nCols - 1);
-            const canLight = Boolean(litTargetMb && !isDamagedTopCorner && y0 >= 0.44 && isStrictlyOutsidePlayable(wxSample, wzSample));
+            const canLight = Boolean(litTargetMb && !isDamagedTopCorner && y0 >= 0.44 && isFarOutskirtsOnly(wxSample, wzSample));
             const wHash = outHash((seed * 31 + f * 17 + c * 13) | 0, Math.round(uMid * 4 + wy * 4), faceSalt);
             if (litTargetMb) outerCandidateWindowsCount++;
             const primaryLit = canLight && (wHash % 200) < baseLitThresh;
-            const pairedLit = !primaryLit && canLight && prevLitToneIdx >= 0 && ((wHash >>> 12) % 100) < 26;
+            const pairedLit = !primaryLit && canLight && prevLitToneIdx >= 0 && ((wHash >>> 12) % 100) < 14;
             if (primaryLit || pairedLit) {
               const toneIdx = pairedLit ? prevLitToneIdx : ((wHash >>> 8) % richWarmTones.length);
               const tone = richWarmTones[toneIdx];
-              const roomDim = pairedLit ? 0.88 : (0.86 + ((wHash >>> 16) % 5) * 0.045);
+              const roomDim = pairedLit ? 0.84 : (0.82 + ((wHash >>> 16) % 5) * 0.04);
               const litCol = [tone[0] * vigLit * roomDim, tone[1] * vigLit * roomDim, tone[2] * vigLit * roomDim];
-              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.004 : -0.004), u0, u1, y0, y1, litCol, 0.22, 0.14);
+              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.004 : -0.004), u0, u1, y0, y1, litCol, 0.14, 0.06);
               outerLitWindowsCount++;
               prevLitToneIdx = pairedLit ? -1 : toneIdx; // Limit clusters to 1-2 adjacent apartment windows
-              if (!isStrictlyOutsidePlayable(wxSample, wzSample)) playableZoneLitWindowsCount++;
+              if (distOutsideFence(wxSample, wzSample) < 18.0) playableZoneLitWindowsCount++;
             } else {
               prevLitToneIdx = -1;
               const darkC = ((wHash >>> 4) % 3 === 0) ? voidC : glassC;
@@ -23722,7 +23884,7 @@ export class Renderer3D {
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
       const litWinStartVert = Math.floor(litWinCutMb.data.length / 11);
-      emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb);
+      emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, null);
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
       const litWinVertCount = Math.floor(litWinCutMb.data.length / 11) - litWinStartVert;
@@ -36983,7 +37145,7 @@ export class Renderer3D {
         gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
       }
       gl.uniform1f(P.u.uMatHint, 1.0);
-      gl.uniform1f(P.u.uEmissive, 0.68);
+      gl.uniform1f(P.u.uEmissive, 0.36);
       gl.uniformMatrix4fv(P.u.uModel, false, ident);
       gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
       this._bindPbrAttribs(P, outerLitWinsBuf);
