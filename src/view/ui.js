@@ -5295,6 +5295,22 @@ export class UIManager {
     }
     const tel = this._tankBadgesTelemetry;
     if (!wrap) return;
+    // Stage 2.57 (?v=257a): Unified 2D Canvas overhead badges render ALL enemy tanks (`tnk`) with the exact 1:1
+    // 28x25 square instrument plaque & canonical tank silhouette; keep DOM shield container hidden (0 duplicate shields!).
+    if (this._tankBadgePool) {
+      for (let i = 0; i < this._tankBadgePool.length; i++) {
+        const s = this._tankBadgePool[i];
+        if (s.visible) {
+          s.visible = false;
+          s.el.classList.add('hidden');
+          tel.domWriteCount++;
+        }
+      }
+    }
+    tel.visibleCount = 0;
+    tel.hpVisibleCount = 0;
+    tel.badges = [];
+    return;
 
     if (!this._tankBadgePool) {
       this._tankBadgePool = [];
@@ -5521,6 +5537,25 @@ export class UIManager {
     }
     const tel = this._fortBadgesTelemetry;
     if (!wrap) return;
+    // Stage 2.57 (?v=257a): Unified 2D Canvas overhead badges render ALL enemy OP/Fiber/EW units with the exact 1:1
+    // 28x25 square instrument plaque & canonical silhouettes; keep DOM shield container hidden (0 duplicate shields!).
+    if (this._fortBadgePool) {
+      for (let i = 0; i < this._fortBadgePool.length; i++) {
+        const s = this._fortBadgePool[i];
+        if (s.visible) {
+          s.visible = false;
+          s.el.classList.add('hidden');
+          tel.domWriteCount++;
+        }
+      }
+    }
+    tel.visibleCount = 0;
+    tel.hpVisibleCount = 0;
+    tel.opVisibleCount = 0;
+    tel.fiberVisibleCount = 0;
+    tel.ewVisibleCount = 0;
+    tel.badges = [];
+    return;
 
     if (!this._fortBadgePool) {
       this._fortBadgePool = [];
