@@ -1129,29 +1129,30 @@ function addBakhmutStitchedBuildingCell(
   const joinN = connN || abutN;
   const joinS = connS || abutS;
 
+  // Stage 2.58 (?v=258a): Deep nocturnal cold slate-concrete combat facade palette (post-shader wall screenLuma = 36..56, zero whitish glare!)
   const palBase = cl.paletteKind === 'brick_weathered'
-    ? [0.315, 0.195, 0.156]
+    ? [0.218, 0.150, 0.132]
     : cl.paletteKind === 'ochre_plaster'
-      ? [0.312, 0.292, 0.246]
+      ? [0.216, 0.206, 0.186]
       : cl.paletteKind === 'panel_slate'
-        ? [0.278, 0.296, 0.324]
+        ? [0.202, 0.218, 0.242]
         : cl.paletteKind === 'panel_ochre'
-          ? [0.308, 0.304, 0.284]
+          ? [0.214, 0.214, 0.208]
           : cl.paletteKind === 'industrial_ash'
-            ? [0.236, 0.248, 0.268]
-            : [0.310, 0.318, 0.334];
-  const cellTone = 0.97 + (((gx * 7 + gy * 13) % 3) * 0.025);
+            ? [0.176, 0.188, 0.208]
+            : [0.222, 0.232, 0.248];
+  const cellTone = 0.96 + (((gx * 7 + gy * 13) % 3) * 0.024);
   const wallCol = [
     Math.min(1, palBase[0] * cellTone),
     Math.min(1, palBase[1] * cellTone),
     Math.min(1, palBase[2] * cellTone)
   ];
-  const plinthCol = [0.165, 0.172, 0.184];
-  const frameCol = [0.185, 0.194, 0.212];
-  const lintelCol = [0.228, 0.238, 0.256];
-  const corniceCol = shadeCol(wallCol, 0.82);
-  const deepDarkRoom = [0.022, 0.027, 0.035];
-  const coldGlass = [0.052, 0.074, 0.098];
+  const plinthCol = [0.118, 0.125, 0.138];
+  const frameCol = [0.136, 0.145, 0.160];
+  const lintelCol = [0.168, 0.178, 0.194];
+  const corniceCol = shadeCol(wallCol, 0.80);
+  const deepDarkRoom = [0.015, 0.019, 0.025];
+  const coldGlass = [0.032, 0.046, 0.064];
   const enemyGlowAmber = [0.86, 0.20, 0.14];
   const enemyGlowRed = [0.72, 0.13, 0.10];
 
@@ -1808,7 +1809,7 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
       : qStyle === 2
         ? [1.05, 0.94, 0.90]
         : [0.94, 0.95, 0.96];
-  const wallDarkScale = isBakhmutDark ? 0.86 : 1.0;
+  const wallDarkScale = isBakhmutDark ? 0.68 : 1.0;
   const tintQ = (c) => [
     Math.min(1, c[0] * qTint[0] * wallDarkScale),
     Math.min(1, c[1] * qTint[1] * wallDarkScale),
