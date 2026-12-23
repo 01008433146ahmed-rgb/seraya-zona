@@ -17162,7 +17162,7 @@ button, select {
   will-change: opacity, box-shadow;
 }
 
-/* Stage 5.6 Node 2B: Compact Dark-Graphite Pentagonal Enemy MBT Threat Shield (inline SVG, 0 text, 2 armor chevrons) */
+/* Stage 2.57 (?v=257a): Unified 28x25 Square Instrument Plaque for enemy badges (0 pointed shields) */
 .hud6a-tank-badges {
   position: absolute;
   inset: 0;
@@ -17174,8 +17174,8 @@ button, select {
   position: absolute;
   left: 0;
   top: 0;
-  width: 26px;
-  height: 29px;
+  width: 28px;
+  height: 25px;
   pointer-events: none;
   will-change: transform;
   filter: drop-shadow(0 2px 5px rgba(0, 0, 0, 0.72));
@@ -17184,8 +17184,8 @@ button, select {
   display: none !important;
 }
 .hud6a-tank-badge svg {
-  width: 26px;
-  height: 29px;
+  width: 28px;
+  height: 25px;
   display: block;
 }
 .hud6a-tb-seg {

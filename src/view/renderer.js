@@ -5943,6 +5943,15 @@ export class Renderer {
     if (this.renderer3d) {
       if (!this.renderer3d._lastEnemyShieldRects) this.renderer3d._lastEnemyShieldRects = [];
       this.renderer3d._lastEnemyShieldRects.length = 0;
+      if (typeof window !== 'undefined') {
+        if (!window.__gzBadgeAudit257a) {
+          window.__gzBadgeAudit257a = { stage: '257a', pointedEnemyShieldPaths: 0, allyBadges: [], enemyBadges: [] };
+        } else {
+          window.__gzBadgeAudit257a.pointedEnemyShieldPaths = 0;
+          window.__gzBadgeAudit257a.allyBadges.length = 0;
+          window.__gzBadgeAudit257a.enemyBadges.length = 0;
+        }
+      }
     }
 
     // Stage 5.14 Node 1.1: Removed large pulsing concentric turquoise reticle ellipses around active squad in Overview
@@ -6017,55 +6026,43 @@ export class Renderer {
           if (sx < 40 || sx > vwA - 40 || sy < minTopY || sy > vhA - 114) continue;
           if (sx < 274 && sy > vhA - 244) continue;
 
-          // Match HUD pentagonal shield aesthetic (#171c22 graphite fill + #e0312b border + crisp tactical ambush reticle + red chevron)
-          const hw = 13.0;
-          const hh = 15.0;
+          // Stage 2.57 (?v=257a): Unified strict square tactical instrument plaque (28x25, dark crimson #3A1418 + #C93B3B border, 0 pointed pentagons!)
+          const hw = 14.0;
+          const hh = 12.5;
           ctx.save();
           ctx.translate(sx, sy);
           ctx.globalAlpha = 0.94 * ambPulse;
 
-          ctx.beginPath();
-          ctx.moveTo(-hw, -hh);
-          ctx.lineTo(hw, -hh);
-          ctx.lineTo(hw, 3.5);
-          ctx.lineTo(0, hh);
-          ctx.lineTo(-hw, 3.5);
-          ctx.closePath();
-          ctx.fillStyle = 'rgba(23, 28, 34, 0.93)';
+          roundRectPath(ctx, -hw - 0.5, -hh - 0.5, hw * 2 + 1.0, hh * 2 + 1.0, 3.0);
+          ctx.strokeStyle = 'rgba(6, 8, 12, 0.95)';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+
+          roundRectPath(ctx, -hw + 0.5, -hh + 0.5, hw * 2 - 1.0, hh * 2 - 1.0, 2.4);
+          ctx.fillStyle = 'rgba(58, 20, 24, 0.92)';
           ctx.fill();
-          ctx.lineWidth = 1.75;
-          ctx.strokeStyle = '#e0312b';
-          ctx.lineJoin = 'miter';
+          ctx.lineWidth = 1.25;
+          ctx.strokeStyle = '#C93B3B';
           ctx.stroke();
 
           // Crisp tactical firing-sector crosshair & central alert bar (strict military HUD geometry, 0 cartoon icons)
-          ctx.strokeStyle = '#f1f5f9';
+          ctx.strokeStyle = '#F8FAFC';
           ctx.lineWidth = 1.35;
           ctx.beginPath();
-          ctx.arc(0, -4.2, 5.2, 0, Math.PI * 2);
-          ctx.moveTo(-7.6, -4.2);
-          ctx.lineTo(-4.0, -4.2);
-          ctx.moveTo(4.0, -4.2);
-          ctx.lineTo(7.6, -4.2);
-          ctx.moveTo(0, -11.6);
-          ctx.lineTo(0, -8.2);
+          ctx.arc(0, 0, 5.0, 0, Math.PI * 2);
+          ctx.moveTo(-7.6, 0);
+          ctx.lineTo(-4.0, 0);
+          ctx.moveTo(4.0, 0);
+          ctx.lineTo(7.6, 0);
+          ctx.moveTo(0, -7.4);
+          ctx.lineTo(0, -4.0);
+          ctx.moveTo(0, 4.0);
+          ctx.lineTo(0, 7.4);
           ctx.stroke();
 
-          ctx.fillStyle = '#f87171';
-          ctx.fillRect(-1.0, -6.9, 2.0, 3.3);
-          ctx.fillRect(-1.0, -2.5, 2.0, 1.6);
-
-          // Bottom crimson threat chevron matching #hud6a-fort-badges
-          ctx.fillStyle = '#e0312b';
-          ctx.beginPath();
-          ctx.moveTo(-6.2, 4.4);
-          ctx.lineTo(0, 8.6);
-          ctx.lineTo(6.2, 4.4);
-          ctx.lineTo(6.2, 6.9);
-          ctx.lineTo(0, 11.2);
-          ctx.lineTo(-6.2, 6.9);
-          ctx.closePath();
-          ctx.fill();
+          ctx.fillStyle = '#F8FAFC';
+          ctx.fillRect(-1.0, -3.2, 2.0, 3.6);
+          ctx.fillRect(-1.0, 1.4, 2.0, 1.8);
           ctx.restore();
         }
       }
@@ -6441,103 +6438,9 @@ export class Renderer {
       if (strictSquadLos && state.scenarioId === 'bakhmut_polygon' && sel && u.uid === sel.uid) {
         continue;
       }
-      // Stage 5.6 + 5.7 + 5.10 + 5.11: Enemy MBT (`tnk`), OP (`for`), Fiber (`fpv_fiber`) & EW (`ew`) use dedicated
-      // pentagonal inline-SVG shield badges (#hud6a-tank-badges / #hud6a-fort-badges) in BOTH SquadCam & Overview —
-      // zero duplicate 2D canvas square boxes peeking behind shields! Keep icon coverage stats accurate.
-      if (u.team !== 'player' && (u.typeId === 'tnk' || u.typeId === 'for' || u.typeId === 'fpv_fiber' || u.typeId === 'ew')) {
-        if (!uiState.cinemaDemoActive) {
-          const ik = u.typeId === 'tnk'
-            ? 'tank'
-            : u.typeId === 'fpv_fiber'
-              ? 'fpv'
-              : u.typeId === 'for'
-                ? 'fort'
-                : 'ew';
-          markerStats.unitTypeIconsCount++;
-          if (!markerStats.iconTypesCovered.includes(ik)) {
-            markerStats.iconTypesCovered.push(ik);
-          }
-          // Stage 2.13c Node 1 & Node 2: Draw honest curHp/maxHp HP bar + 3-zone damage-slice preview (-XX / УБИТ)
-          // directly docked beneath DOM-shield enemies (`tnk`, `for`, `fpv_fiber`, `ew`) for BOTH direct hover & AOE splash!
-          const domLiftY = u.typeId === 'tnk' ? (isSquadCamNow ? 1.48 : 1.72) : (isSquadCamNow ? 1.38 : 1.62);
-          const domSp = this.renderer3d.projectTileToScreen(state, u.x, u.y, domLiftY);
-          if (domSp && domSp.visible) {
-            if (this.renderer3d) {
-              if (!this.renderer3d._lastEnemyShieldRects) this.renderer3d._lastEnemyShieldRects = [];
-              const eEyeD = this.renderer3d.camera?.eyePos;
-              const d3D = eEyeD ? Math.hypot((u.x + 0.5) * 2.0 - eEyeD[0], domLiftY - eEyeD[1], (u.y + 0.5) * 2.0 - eEyeD[2]) : 0;
-              this.renderer3d._lastEnemyShieldRects.push({
-                unitId: u.uid,
-                tileX: u.x,
-                tileY: u.y,
-                x0: Math.round(domSp.x) - 16,
-                y0: Math.round(domSp.y) - 18,
-                x1: Math.round(domSp.x) + 16,
-                y1: Math.round(domSp.y) + 16,
-                dist3D: d3D
-              });
-            }
-            const maxHpD = Math.max(1, u.maxHp || u.hp || 100);
-            const visHpD = uiState?.visualHpOverrides?.get?.(u.uid);
-            const holdPreImpactD = Boolean(visHpD && visHpD.holdPreImpact && Number.isFinite(visHpD.hp));
-            const curHpD = clamp(holdPreImpactD ? visHpD.hp : (u.hp || 0), 0, maxHpD);
-            const isHovDom = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);
-            const hovAvailDom = (isHovDom && Array.isArray(uiState?.targetCallouts?.available))
-              ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
-              : null;
-            let previewDmgD = hovAvailDom ? Math.max(0, Math.round(hovAvailDom.predictedDmg ?? hovAvailDom.expectedDamage ?? 0)) : 0;
-            let isSplashDom = false;
-            let isEpicDom = false;
-            if (activeSplashSpec.active) {
-              const sdx = Math.abs(u.x - activeSplashSpec.cx);
-              const sdy = Math.abs(u.y - activeSplashSpec.cy);
-              const sDist = activeSplashSpec.metric === 'chebyshev' ? Math.max(sdx, sdy) : (sdx + sdy);
-              if (sDist <= activeSplashSpec.radius) {
-                isSplashDom = true;
-                isEpicDom = (sdx === 0 && sdy === 0);
-                if (previewDmgD <= 0) {
-                  const dTile = getTile(state, u.x, u.y);
-                  const covD = dTile ? (TERRAIN[dTile.type]?.cover || 0) : 0;
-                  const distMultD = isEpicDom ? 1.0 : (sDist >= 2 ? 0.32 : (activeSplashSpec.splashMult || 0.5));
-                  previewDmgD = Math.max(1, Math.round(activeSplashSpec.centerDmg * distMultD * (1 - covD * 0.45)));
-                }
-              }
-            }
-            // Stage 2.23x: Overhead map HP bars and dark tracks removed — keep ONLY compact hover/AOE damage preview pill (-XX / УБИТ).
-            if (previewDmgD > 0) {
-              ctx.save();
-              const afterHpD = Math.max(0, curHpD - previewDmgD);
-              const isKillD = afterHpD <= 0;
-              const badgeTxtD = isKillD ? t(lang, 'badge.kia_short') : `-${previewDmgD}`;
-              ctx.font = '800 9.5px system-ui, -apple-system, sans-serif';
-              const twD = Math.ceil(ctx.measureText(badgeTxtD).width);
-              const pwD = Math.max(24, twD + 8);
-              const phD = 14;
-              const pxD = Math.round(domSp.x + 16);
-              const pyD = Math.round(domSp.y - 8);
-              roundRectPath(ctx, pxD, pyD, pwD, phD, 2.5);
-              ctx.fillStyle = 'rgba(11, 16, 24, 0.95)';
-              ctx.fill();
-              ctx.strokeStyle = isKillD ? '#facc15' : '#fb923c';
-              ctx.lineWidth = 1.0;
-              ctx.stroke();
-              ctx.fillStyle = isKillD ? '#fef08a' : '#fed7aa';
-              ctx.textAlign = 'center';
-              ctx.textBaseline = 'middle';
-              ctx.fillText(badgeTxtD, pxD + pwD * 0.5, pyD + phD * 0.5 + 0.5);
-              if (isSplashDom) {
-                splashPreviewArr.push({
-                  uid: u.uid, x: u.x, y: u.y,
-                  hpBefore: curHpD, hpAfter: afterHpD, maxHp: maxHpD,
-                  dmg: previewDmgD, lethal: isKillD, isSplash: true, isEpicenter: isEpicDom
-                });
-              }
-              ctx.restore();
-            }
-          }
-        }
-        continue;
-      }
+      // Stage 2.57 (?v=257a): ALL enemy units (including `tnk`, `for`, `fpv_fiber`, `ew`) render through the unified
+      // 2D Canvas tactical badge pipeline below so container geometry (28x25 rounded square) and class silhouettes match
+      // allied badges 1:1 with zero pointed pentagonal shields (`pointedEnemyShieldPaths === 0`)!
       const satRevealAlpha = u.team !== 'player'
         ? (this.renderer3d.getSatelliteRevealFactor?.(u.x, u.y) ?? 1.0)
         : 1.0;
@@ -6765,8 +6668,8 @@ export class Renderer {
           tag: classTag,
           x: bx,
           y: by,
-          w: 26,
-          h: 29,
+          w: 28,
+          h: 25,
           inBuilding: Boolean(isBldg),
           inCover: isCoverTile
         });
@@ -7176,10 +7079,11 @@ export class Renderer {
         : (isCompactOverviewEnemy
           ? '800 8.5px system-ui, -apple-system, sans-serif'
           : '800 10px system-ui, -apple-system, sans-serif');
-      const tagW = isBakhmutGraphiteAlly ? 28 : 26;
-      const tagH = isEnemy ? 29 : (isBakhmutGraphiteAlly ? 25 : 19);
+      // Stage 2.57 (?v=257a): Identical 1:1 square instrument plaque dimensions (28x25) for BOTH allied and enemy units!
+      const tagW = (isBakhmutGraphiteAlly || isEnemy) ? 28 : 26;
+      const tagH = (isBakhmutGraphiteAlly || isEnemy) ? 25 : 19;
       const tagX = isCamMovingSubpixel ? (sp.x - tagW * 0.5) : Math.round(sp.x - tagW * 0.5);
-      const tagY = isEnemy ? (by - tagH - 2) : (by - tagH);
+      const tagY = by - tagH;
       if (isBakhmutGraphiteAlly && !uiState.cinemaDemoActive) {
         markerStats.bakhmutGraphiteAllyBadgesCount = (markerStats.bakhmutGraphiteAllyBadgesCount || 0) + 1;
       }
@@ -7357,29 +7261,40 @@ export class Renderer {
 
           if (!uiState.cinemaDemoActive) {
             c.save();
-            // Stage 5.13 Node 3.1: Unified compact 26x29 dark-graphite pentagonal shield for ALL 2D enemy units
-            // (matches DOM .hud6a-tank-badge 26x29px 1:1 across MBT, OP, Fiber, EW & Ambush houses!)
+            // Stage 2.57 (?v=257a): Unified 1:1 square instrument plaque (28x25, r=2.4, 1..1.5px border) for BOTH allies & enemies
+            // — zero downward-pointed pentagonal enemy shields (`pointedEnemyShieldPaths === 0`)!
             const icx = tagX + tagW * 0.5;
-            const icy = isEnemy ? (tagY + 11.2) : (tagY + tagH * 0.5);
+            const icy = tagY + tagH * 0.5;
             if (!isEnemy && allyBadgeScale < 0.999) {
               c.translate(icx, icy);
               c.scale(allyBadgeScale, allyBadgeScale);
               c.translate(-icx, -icy);
             }
             if (isEnemy) {
-              c.beginPath();
-              c.moveTo(tagX + 2.2, tagY + 2.2);
-              c.lineTo(tagX + tagW - 2.2, tagY + 2.2);
-              c.lineTo(tagX + tagW - 2.2, tagY + 17.4);
-              c.lineTo(icx, tagY + tagH - 2.2);
-              c.lineTo(tagX + 2.2, tagY + 17.4);
-              c.closePath();
-              c.fillStyle = isFocusUnit ? 'rgba(26, 18, 20, 0.96)' : 'rgba(17, 19, 23, 0.94)';
-              c.strokeStyle = isFocusUnit ? '#FF4A4A' : '#e0312b';
-              c.lineWidth = isFocusUnit ? 1.6 : 1.3;
+              roundRectPath(c, tagX - 0.5, tagY - 0.5, tagW + 1.0, tagH + 1.0, 3.0);
+              c.strokeStyle = 'rgba(6, 8, 12, 0.95)';
+              c.lineWidth = 1.6;
+              c.stroke();
+              roundRectPath(c, tagX + 0.5, tagY + 0.5, tagW - 1.0, tagH - 1.0, 2.4);
+              c.fillStyle = isFocusUnit ? 'rgba(72, 24, 28, 0.96)' : 'rgba(58, 20, 24, 0.92)';
+              c.strokeStyle = isFocusUnit ? '#DF4E4E' : '#C93B3B';
+              c.lineWidth = isFocusUnit ? 1.45 : 1.25;
               c.fill();
               c.stroke();
-              markerStats.enemyBadgeStrokeColor = isFocusUnit ? '#FF4A4A' : '#e0312b';
+              markerStats.enemyBadgeStrokeColor = isFocusUnit ? '#DF4E4E' : '#C93B3B';
+              markerStats.pointedEnemyShieldPaths = 0;
+              if (typeof window !== 'undefined') {
+                if (!window.__gzBadgeAudit257a) {
+                  window.__gzBadgeAudit257a = { stage: '257a', pointedEnemyShieldPaths: 0, allyBadges: [], enemyBadges: [] };
+                }
+                window.__gzBadgeAudit257a.enemyBadges.push({
+                  uid: u.uid, typeId: u.typeId, iconClass: iconKind,
+                  x: Math.round(tagX + ox), y: Math.round(tagY + oy), w: tagW, h: tagH,
+                  radius: 2.4, strokeWidth: isFocusUnit ? 1.45 : 1.25,
+                  fill: isFocusUnit ? 'rgba(72, 24, 28, 0.96)' : 'rgba(58, 20, 24, 0.92)',
+                  stroke: isFocusUnit ? '#DF4E4E' : '#C93B3B'
+                });
+              }
             } else {
               // Stage 2.17b-fix Node 1.1: Unified calm dark-steel shield for ALL allied units (selected & unselected);
               // active selection highlight in Overview is strictly the large white double ground circle (0 yellow shield border/chevron!).
@@ -7398,6 +7313,17 @@ export class Renderer {
               c.lineWidth = isSquadCamNeighborMicro ? 1.0 : 1.1;
               c.fill();
               c.stroke();
+              if (typeof window !== 'undefined') {
+                if (!window.__gzBadgeAudit257a) {
+                  window.__gzBadgeAudit257a = { stage: '257a', pointedEnemyShieldPaths: 0, allyBadges: [], enemyBadges: [] };
+                }
+                window.__gzBadgeAudit257a.allyBadges.push({
+                  uid: u.uid, typeId: u.typeId, iconClass: iconKind,
+                  x: Math.round(tagX + ox), y: Math.round(tagY + oy), w: tagW, h: tagH,
+                  radius: 2.4, strokeWidth: isSquadCamNeighborMicro ? 1.0 : 1.1,
+                  fill: c.fillStyle, stroke: allyStroke
+                });
+              }
               // Stage 2.23y: Uniform closed 4-sided grey border on all allied & HQ overhead map badges
               // (left vertical white/silver accent stripe removed across all states: normal, selected, hover, defend, partial AP/HP).
               markerStats.allyBadgeStrokeColor = 'rgba(148, 163, 184, 0.42)';
@@ -7410,7 +7336,7 @@ export class Renderer {
             }
 
             const icoCol = isEnemy
-              ? '#f1f5f9'
+              ? (isFocusUnit ? '#FFFFFF' : '#F8FAFC')
               : (isSel ? '#FFFFFF' : (isAllyReadyAp ? '#F1F5F9' : '#94A3B8'));
             c.fillStyle = icoCol;
             c.strokeStyle = icoCol;
@@ -7713,28 +7639,11 @@ export class Renderer {
               markerStats.garrisonCoverBadgesCount = (markerStats.garrisonCoverBadgesCount || 0) + 1;
             }
             if (isEnemy) {
-              // Keep pentagonal enemy shield bottom crimson chevron + compact hover/AOE damage preview pill (-XX / УБИТ),
-              // with ZERO horizontal HP bar or dark backing track underneath!
+              // Stage 2.57 (?v=257a): Removed pointed bottom shield chevron; keep strictly the unified 28x25 square plaque
+              // + compact hover/AOE damage preview pill (-XX / УБИТ)!
               const activePreImpactE = Boolean(visHpHold?.holdPreImpact || this.renderer3d?.hasActiveEnemyDirector?.());
               const maxHpE = Math.max(1, u.maxHp || u.hp || 100);
               const curHpE = clamp((activePreImpactE && Number.isFinite(visHpHold?.hp)) ? visHpHold.hp : (u.hp || 0), 0, maxHpE);
-              const hpFrac = clamp(curHpE / maxHpE, 0, 1);
-              const blinkPulse = (isHoveredUnit && (uiState?.weaponSelectActive || uiState?.assaultWeaponMode === 'rpg' || uiState?.assaultWeaponMode === 'grenade' || uiState?.assaultWeaponMode === 'knife'))
-                ? (0.35 + 0.65 * (0.5 + 0.5 * Math.sin(performance.now() * 0.012)))
-                : 1.0;
-              c.save();
-              c.globalAlpha *= blinkPulse;
-              c.fillStyle = hpFrac > 0.35 ? '#e8352d' : '#ff8e72';
-              c.beginPath();
-              c.moveTo(icx - 5.0, tagY + 18.2);
-              c.lineTo(icx, tagY + 21.8);
-              c.lineTo(icx + 5.0, tagY + 18.2);
-              c.lineTo(icx + 5.0, tagY + 20.3);
-              c.lineTo(icx, tagY + 23.9);
-              c.lineTo(icx - 5.0, tagY + 20.3);
-              c.closePath();
-              c.fill();
-              c.restore();
 
               const hovAvailBar = (isHoveredUnit && Array.isArray(uiState?.targetCallouts?.available))
                 ? uiState.targetCallouts.available.find((a) => a && a.x === u.x && a.y === u.y)
