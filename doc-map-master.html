@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <link rel="icon" href="data:,">
+  <title>СЕРАЯ ЗОНА — Режиссёрский 5-актный движок документалки (1080p @ 60 FPS)</title>
+  <link rel="stylesheet" href="./vendor/maplibre-gl/maplibre-gl.css">
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { width: 100%; height: 100%; overflow: hidden; background: #070c12; color: #dbe7f3; }
+    #stage { position: relative; width: 1920px; height: 1080px; overflow: hidden; background: #070c12; }
+    #map { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #overlay-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 4; }
+  </style>
+</head>
+<body>
+  <div id="stage">
+    <div id="map"></div>
+    <canvas id="overlay-canvas" width="1920" height="1080"></canvas>
+  </div>
+  <script src="./vendor/maplibre-gl/maplibre-gl.js"></script>
+  <script src="./vendor/maplibre-contour/index.min.js"></script>
+  <script type="module">
+    import { DocumentaryDirector } from './src/docmap/director.js';
+
+    const params = new URLSearchParams(window.location.search);
+    const width = Number(params.get('w') || 1920);
+    const height = Number(params.get('h') || 1080);
+
+    const stage = document.getElementById('stage');
+    const overlay = document.getElementById('overlay-canvas');
+    stage.style.width = `${width}px`;
+    stage.style.height = `${height}px`;
+    overlay.width = width;
+    overlay.height = height;
+
+    const director = new DocumentaryDirector(window.maplibregl, window.mlcontour, {
+      width,
+      height,
+      fps: 60,
+      container: 'map',
+      overlayCanvas: overlay
+    });
+
+    director.init({
+      timelineUrl: params.get('timeline') || './assets/docmap/dialogue_timeline.json',
+      gridUrl: params.get('grid') || './assets/docmap/power_grid.geojson'
+    }).then(() => {
+      window.__SZ_DIRECTOR__ = {
+        ready: true,
+        width,
+        height,
+        totalDurationSec: director.totalDurationSec,
+        totalFrames: Math.round(director.totalDurationSec * 60),
+        viewshedCoveragePct: director.viewshedData.coveragePct,
+        stressCalloutsTotal: director.stressCalloutsData.features.length,
+        renderPreviewFrame(frameIndex, totalFrames) {
+          const ms = frameIndex * (1000 / 60);
+          director.applyFrameState(frameIndex, ms);
+          director.mainMap.triggerRepaint();
+          if (director.lens.enabled) director.lens.map.triggerRepaint();
+          const ctx = overlay.getContext('2d');
+          ctx.clearRect(0, 0, width, height);
+          return director.compositeOverlay(ctx, frameIndex, totalFrames, ms);
+        },
+        async exportSegmentBase64(opts) {
+          const res = await director.exportSegment(opts);
+          const bytes = new Uint8Array(res.buffer);
+          let binary = '';
+          const step = 0x8000;
+          for (let i = 0; i < bytes.length; i += step) {
+            binary += String.fromCharCode(...bytes.subarray(i, i + step));
+          }
+          return { base64: btoa(binary), mimeType: res.mimeType, stats: res.stats };
+        }
+      };
+    }).catch((err) => {
+      console.error('[director] Boot failed:', err);
+      window.__SZ_DIRECTOR__ = { ready: false, error: err.message };
+    });
+  </script>
+</body>
+</html>

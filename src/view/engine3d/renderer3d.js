@@ -26642,6 +26642,7 @@ export class Renderer3D {
       !isHqMode &&
       sel &&
       sel.alive &&
+      sel.team === 'player' &&
       (sel.ap || 0) > 0 &&
       !selNoActionOv &&
       state.activeTeam === 'player' &&
@@ -29006,9 +29007,9 @@ export class Renderer3D {
         !selNoActionOv &&
         !isSelfTile &&
         !occOnHoverVis &&
-        (inSqCamOv || state.scenarioId === 'bakhmut')
+        (inSqCamOv && state.scenarioId !== 'bakhmut')
       );
-      const suppressBakhmutOvHoverBox = Boolean((state.scenarioId === 'bakhmut' && !inSqCamOv) || isHovClosedUncutBldg);
+      const suppressBakhmutOvHoverBox = Boolean(state.scenarioId === 'bakhmut' || inSqCamOv || isHovClosedUncutBldg);
       if (isCombatAimOrHq) {
         // Stage 2.13c-fix Node 2: During combat aiming / grenade / mortar / HQ strike, suppress white move/swap/HQ hover frames
         // (eliminates thick ~30px white L-slab under near-plane BTR wheels; only AA splash contour & epicenter mark render!).
@@ -37270,10 +37271,20 @@ export class Renderer3D {
       // Stage 2.28: Smooth 65% opacity attenuation for move perimeter & internal dashed grid in SquadCam (0 extra shaders / 0 VBO rebuilds)
       const flatLinesSquadDim = 1.0 - 0.35 * clamp(this._squadBlend || 0, 0.0, 1.0);
 
-      // 1) Slate-Graphite Veil + Dashed Internal Cell Grid (`terrain:grid`):
-      //    - `[0 .. streetVerts]` flat street geometry drawn with `depthFunc(LEQUAL)` + `stencil == 0 (0x07)`
-      //    - `[cutStart .. +cutCount]` cutaway interior room floors (ONLY when `СРЕЗ ЗДАНИЙ = ВКЛ`) drawn with `depthFunc(LEQUAL)` + `stencil == 0 (0x07)`
-      if (!hideGroundOverlaysDiag && terrainGridBuf && terrainGridBuf.count > 0) {
+      // 1) Stage 2.53 (?v=253a): Smoked Semi-Transparent Move Tiles with 13cm Gaps (`terrain:grid`):
+      //    Strictly restricted to Player Turn + active allied unit (`enemyMoveTilesRendered === 0`).
+      //    - `[0 .. streetVerts]` flat street smoked tiles at `Y_STREET_FLAT + 0.006` with `depthFunc(LEQUAL)` + `stencil == 0 (0x07)`
+      //    - `[cutStart .. +cutCount]` cutaway interior room floors (ONLY when `СРЕЗ ЗДАНИЙ = ВКЛ`)
+      const allowMoveGridDraw = Boolean(
+        state.activeTeam === 'player' &&
+        !uiState.aiRunning &&
+        !state.over &&
+        sel &&
+        sel.alive &&
+        sel.team === 'player'
+      );
+      this._lastEnemyMoveTilesRendered = 0;
+      if (!hideGroundOverlaysDiag && allowMoveGridDraw && terrainGridBuf && terrainGridBuf.count > 0) {
         const streetVerts = Math.min(terrainGridBuf.count, this._terrainGridStreetVertCount ?? terrainGridBuf.count);
         const cutStart = this._terrainGridCutFloorVertStart ?? streetVerts;
         const cutCount = Math.max(0, Math.min(terrainGridBuf.count - cutStart, this._terrainGridCutFloorVertCount ?? 0));
@@ -37311,10 +37322,11 @@ export class Renderer3D {
         if (!outerRingBuf || !innerRingBuf) {
           const omb = new MeshBuilder3D();
           const imb = new MeshBuilder3D();
+          // Stage 2.53 (?v=253a): Muted matte cold steel double ring (~sRGB 165,180,198, alpha 0.46..0.52)
           const darkRimCol = [0.035, 0.048, 0.072];
-          const outerSteelCol = [0.76, 0.84, 0.92];
-          const innerSteelCol = [0.68, 0.78, 0.88];
-          const haloSteelCol = [0.62, 0.73, 0.85];
+          const outerSteelCol = [0.385, 0.468, 0.573];
+          const innerSteelCol = [0.340, 0.418, 0.518];
+          const haloSteelCol = [0.305, 0.382, 0.482];
           const N_SEG = 64;
           for (let k = 0; k < N_SEG; k++) {
             const a0 = (k / N_SEG) * Math.PI * 2.0;
@@ -37326,28 +37338,28 @@ export class Renderer3D {
               [c1 * 0.968, 0, s1 * 0.968],
               [c1 * 1.028, 0, s1 * 1.028],
               [c0 * 1.028, 0, s0 * 1.028],
-              darkRimCol, 0.48, 0.48, 0.48, 0.48, 0
+              darkRimCol, 0.24, 0.24, 0.24, 0.24, 0
             );
             omb.addQuadAlpha(
               [c0 * 0.982, 0, s0 * 0.982],
               [c1 * 0.982, 0, s1 * 0.982],
               [c1 * 1.014, 0, s1 * 1.014],
               [c0 * 1.014, 0, s0 * 1.014],
-              outerSteelCol, 0.88, 0.88, 0.88, 0.88, 0
+              outerSteelCol, 0.50, 0.50, 0.50, 0.50, 0
             );
             imb.addQuadAlpha(
               [c0 * 0.730, 0, s0 * 0.730],
               [c1 * 0.730, 0, s1 * 0.730],
               [c1 * 0.854, 0, s1 * 0.854],
               [c0 * 0.854, 0, s0 * 0.854],
-              haloSteelCol, 0.0, 0.0, 0.075, 0.075, 0
+              haloSteelCol, 0.0, 0.0, 0.045, 0.045, 0
             );
             imb.addQuadAlpha(
               [c0 * 0.848, 0, s0 * 0.848],
               [c1 * 0.848, 0, s1 * 0.848],
               [c1 * 0.876, 0, s1 * 0.876],
               [c0 * 0.876, 0, s0 * 0.876],
-              innerSteelCol, 0.78, 0.78, 0.78, 0.78, 0
+              innerSteelCol, 0.46, 0.46, 0.46, 0.46, 0
             );
           }
           outerRingBuf = this.cache.upload('ov:selectedDoubleRing3D', omb.build());
@@ -37377,7 +37389,7 @@ export class Renderer3D {
           if (!selOnBldgFloor || selBldgCutOpen) {
             const glowY = selBldgCutOpen
               ? Math.fround((selBRec ? (selBRec.wy || 0) : ((getElevation(state, selGlowU.x, selGlowU.y) || 0) * ELEV_WORLD_STEP)) + 0.152)
-              : (this._flatGridY ?? Math.fround(0.076));
+              : Math.fround((this._flatGridY ?? 0.076) + 0.007);
             const innerBreath = 0.74 + 0.22 * (0.5 + 0.5 * Math.sin(timeSec * 1.65));
             const mG = this._scratchRingMat;
             mG[0] = outerR; mG[1] = 0; mG[2] = 0; mG[3] = 0;
@@ -40544,10 +40556,31 @@ export class Renderer3D {
     const fovDeg = Number.isFinite(this.camera?.fovDeg) ? this.camera.fovDeg : (isSquadCam ? 58 : 42);
     const globalCutSig = (uiState?.globalCutawayActive || uiState?.buildingCutawayMode === 'always_low' || uiState?.roofCutMode === 'always_low') ? 1 : 0;
     const sel = getSelectedUnit(state);
+    const isEnemyTurnOrEnemySel = Boolean(
+      state.activeTeam !== 'player' ||
+      uiState?.aiRunning ||
+      state.over ||
+      !sel ||
+      !sel.alive ||
+      sel.team !== 'player'
+    );
     const selTileSig = (isSquadCam && sel && sel.alive) ? (((sel.y & 255) << 8) | (sel.x & 255)) : -1;
     const topoSeq = this._activePerimTopologySeq || 0;
+    const hovRaw = (!isEnemyTurnOrEnemySel && this._isMapPointerHoverActive(state, uiState)) ? state?.hoverTile : null;
+    const activeWpnDyn = uiState?.assaultWeaponMode || 'mg';
+    const isCombatAimOrHqDyn = Boolean(
+      (state.activeActionMode && state.activeActionMode !== 'normal') ||
+      uiState?.weaponAimMode ||
+      activeWpnDyn === 'grenade' ||
+      activeWpnDyn === 'rpg' ||
+      activeWpnDyn === 'knife'
+    );
+    const hovGx = (hovRaw && !isCombatAimOrHqDyn && Number.isFinite(hovRaw.x)) ? (hovRaw.x | 0) : -1;
+    const hovGy = (hovRaw && !isCombatAimOrHqDyn && Number.isFinite(hovRaw.y)) ? (hovRaw.y | 0) : -1;
+    const hovSig = (hovGx >= 0 && hovGy >= 0) ? (((hovGy & 255) << 8) | (hovGx & 255)) : -1;
 
     const hasActivePerim = Boolean(
+      !isEnemyTurnOrEnemySel &&
       this._hasActivePerimUnitEdges &&
       (this._activeMovePerimLoopsCount || 0) > 0 &&
       this._activePerimGridW === gW &&
@@ -40566,6 +40599,8 @@ export class Renderer3D {
         prevState.gW === gW &&
         prevState.gH === gH &&
         prevState.selTileSig === selTileSig &&
+        prevState.hovSig === hovSig &&
+        prevState.isEnemyTurnOrEnemySel === isEnemyTurnOrEnemySel &&
         dCam <= 0.35 &&
         dotFwd >= 0.999048
       ) {
@@ -40575,7 +40610,8 @@ export class Renderer3D {
     if (!this._flatLinesLastCamState) {
       this._flatLinesLastCamState = {
         ex: 0, ey: 0, ez: 0, fwdX: 0, fwdY: -1, fwdZ: 0,
-        topoSeq: -1, isSquadCam: false, globalCutSig: -1, viewH: 0, gW: 0, gH: 0, selTileSig: -1
+        topoSeq: -1, isSquadCam: false, globalCutSig: -1, viewH: 0, gW: 0, gH: 0, selTileSig: -1,
+        hovSig: -1, isEnemyTurnOrEnemySel: false
       };
     }
     const stLast = this._flatLinesLastCamState;
@@ -40588,6 +40624,8 @@ export class Renderer3D {
     stLast.gW = gW;
     stLast.gH = gH;
     stLast.selTileSig = selTileSig;
+    stLast.hovSig = hovSig;
+    stLast.isEnemyTurnOrEnemySel = isEnemyTurnOrEnemySel;
     this._flatLinesForceRefresh = false;
 
     const pxPerDist = (2.0 * Math.tan((fovDeg * 0.5) * (Math.PI / 180))) / viewH;
@@ -40679,399 +40717,137 @@ export class Renderer3D {
       return wp + 66;
     };
 
-    // ── 1) Stage 2.31: Update `ov:movePerim` Dynamic VBO on strictly constant `Y_STREET_FLAT = yStreet` (`streetYVariance === 0`) ──
-    let totalPerimQuadsNeeded = 0;
-    const loopsCount = hasActivePerim ? (this._activeMovePerimLoopsCount || 0) : 0;
-    for (let li = 0; li < loopsCount; li++) {
-      totalPerimQuadsNeeded += this._activeMovePerimLoops[li]?.length || 0;
+    // ── 1) Stage 2.53 (?v=253a): Disable outer perimeter border (`ov:movePerim` = 0 vertices, 0 white perimeter lines!) ──
+    if (!this._movePerimCpuBuf) {
+      this._movePerimCpuBuf = new Float32Array(66);
     }
-    const perimCapFloats = Math.max(1024 * 66, (totalPerimQuadsNeeded * 3 + 32) * 66);
-    if (!this._movePerimCpuBuf || this._movePerimCpuBuf.length < perimCapFloats) {
-      this._movePerimCpuBuf = new Float32Array(perimCapFloats);
-    }
-    const pBuf = this._movePerimCpuBuf;
-    let wpPerim = 0;
-    // Stage 2.28-fix palette: cobalt-steel #687E96 (alpha 0.52) + corner L-brackets #8CA4BC (alpha 0.64)
-    const pCr = 104 / 255, pCg = 126 / 255, pCb = 150 / 255;
-    const pAlpha = 0.52;
-    const fadeWidthM = 0.24;
-    const brCr = 140 / 255, brCg = 164 / 255, brCb = 188 / 255;
-    const brAlpha = 0.64;
-    const brArmLen = 0.24;
+    this._uploadDynamicCacheSubData('ov:movePerim', this._movePerimCpuBuf, 0);
+    this._lastMoveGridVertsSnapshot = this._movePerimCpuBuf.subarray(0, 0);
+    this._overlayMovePerimEmpty = true;
+    this._lastWhitePerimeterVertices = 0;
+    this._lastInteriorDashedLineVertices = 0;
 
-    for (let li = 0; li < loopsCount; li++) {
-      const knots = this._activeMovePerimLoops[li];
-      const N = knots ? knots.length : 0;
-      if (N < 4) continue;
-      if (!this._scratchPerimRailLX || this._scratchPerimRailLX.length < N) {
-        const capN = Math.max(256, N + 32);
-        this._scratchPerimRailLX = new Float32Array(capN);
-        this._scratchPerimRailLZ = new Float32Array(capN);
-        this._scratchPerimRailRX = new Float32Array(capN);
-        this._scratchPerimRailRZ = new Float32Array(capN);
-        this._scratchPerimFadeX = new Float32Array(capN);
-        this._scratchPerimFadeZ = new Float32Array(capN);
-      }
-      const rLX = this._scratchPerimRailLX;
-      const rLZ = this._scratchPerimRailLZ;
-      const rRX = this._scratchPerimRailRX;
-      const rRZ = this._scratchPerimRailRZ;
-      for (let vi = 0; vi < N; vi++) {
-        const kn = knots[vi];
-        const kx = clamp(Math.round(kn.x / S), 0, gW);
-        const kz = clamp(Math.round(kn.z / S), 0, gH);
-        const ki = kz * (gW + 1) + kx;
-        const hwX = kPerimHwX[ki];
-        const hwZ = kPerimHwZ[ki];
-        let offX, offZ;
-        if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) {
-          offX = kn.n1x * hwX;
-          offZ = kn.n1z * hwZ;
-        } else {
-          offX = (kn.n0x + kn.n1x) * hwX;
-          offZ = (kn.n0z + kn.n1z) * hwZ;
-        }
-        rLX[vi] = kn.x + offX;
-        rLZ[vi] = kn.z + offZ;
-        rRX[vi] = kn.x - offX;
-        rRZ[vi] = kn.z - offZ;
-      }
-      // (a) Continuous thin cobalt-steel outer perimeter ribbon on strictly flat `yStreet`
-      for (let vi = 0; vi < N; vi++) {
-        const vNext = (vi + 1) % N;
-        wpPerim = writeFlatQuad(
-          pBuf, wpPerim,
-          rLX[vi], rLZ[vi],
-          rRX[vi], rRZ[vi],
-          rRX[vNext], rRZ[vNext],
-          rLX[vNext], rLZ[vNext],
-          pCr, pCg, pCb,
-          pAlpha, pAlpha, pAlpha, pAlpha,
-          yStreet, yStreet, yStreet, yStreet
-        );
-      }
-      // (b) Delicate L-shaped corner brackets strictly on 90° outer perimeter corners on constant `yStreet` (painter's order above ribbon)
-      for (let vi = 0; vi < N; vi++) {
-        const kn = knots[vi];
-        if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) continue;
-        const pPrev = knots[(vi + N - 1) % N];
-        const pNext = knots[(vi + 1) % N];
-        const kx = clamp(Math.round(kn.x / S), 0, gW);
-        const kz = clamp(Math.round(kn.z / S), 0, gH);
-        const ki = kz * (gW + 1) + kx;
-        const bHwX = kPerimHwX[ki] * 1.25;
-        const bHwZ = kPerimHwZ[ki] * 1.25;
-
-        const d0x = pPrev.x - kn.x;
-        const d0z = pPrev.z - kn.z;
-        const len0 = Math.hypot(d0x, d0z);
-        if (len0 > 0.12) {
-          const arm0 = Math.min(brArmLen, len0 * 0.42);
-          const u0x = d0x / len0, u0z = d0z / len0;
-          const n0x = kn.n0x, n0z = kn.n0z;
-          const bHw0 = Math.abs(n0x) > 0.5 ? bHwX : bHwZ;
-          const ext0 = Math.abs(u0x) > 0.5 ? bHwX : bHwZ;
-          const sx0 = kn.x - u0x * ext0, sz0 = kn.z - u0z * ext0;
-          const ex0 = kn.x + u0x * arm0, ez0 = kn.z + u0z * arm0;
-          wpPerim = writeFlatQuad(
-            pBuf, wpPerim,
-            sx0 + n0x * bHw0, sz0 + n0z * bHw0,
-            sx0 - n0x * bHw0, sz0 - n0z * bHw0,
-            ex0 - n0x * bHw0, ez0 - n0z * bHw0,
-            ex0 + n0x * bHw0, ez0 + n0z * bHw0,
-            brCr, brCg, brCb,
-            brAlpha, brAlpha, brAlpha, brAlpha,
-            yStreet, yStreet, yStreet, yStreet
-          );
-        }
-
-        const d1x = pNext.x - kn.x;
-        const d1z = pNext.z - kn.z;
-        const len1 = Math.hypot(d1x, d1z);
-        if (len1 > 0.12) {
-          const arm1 = Math.min(brArmLen, len1 * 0.42);
-          const u1x = d1x / len1, u1z = d1z / len1;
-          const n1x = kn.n1x, n1z = kn.n1z;
-          const bHw1 = Math.abs(n1x) > 0.5 ? bHwX : bHwZ;
-          const ext1 = Math.abs(u1x) > 0.5 ? bHwX : bHwZ;
-          const sx1 = kn.x - u1x * ext1, sz1 = kn.z - u1z * ext1;
-          const ex1 = kn.x + u1x * arm1, ez1 = kn.z + u1z * arm1;
-          wpPerim = writeFlatQuad(
-            pBuf, wpPerim,
-            sx1 + n1x * bHw1, sz1 + n1z * bHw1,
-            sx1 - n1x * bHw1, sz1 - n1z * bHw1,
-            ex1 - n1x * bHw1, ez1 - n1z * bHw1,
-            ex1 + n1x * bHw1, ez1 + n1z * bHw1,
-            brCr, brCg, brCb,
-            brAlpha, brAlpha, brAlpha, brAlpha,
-            yStreet, yStreet, yStreet, yStreet
-          );
-        }
-      }
-    }
-    this._uploadDynamicCacheSubData('ov:movePerim', pBuf, wpPerim);
-    this._lastMoveGridVertsSnapshot = pBuf.subarray(0, wpPerim);
-    this._overlayMovePerimEmpty = wpPerim <= 0;
-
-    // ── 2) Stage 2.31: Update `terrain:grid` Dynamic VBO:
-    //       Sub-range 1 `[0 .. _terrainGridStreetVertCount]`: 100% flat street veil, edge veil & internal dashes on constant `yStreet` (`streetYVariance === 0`)
-    //       Sub-range 2 `[_terrainGridCutFloorVertStart .. +_terrainGridCutFloorVertCount]`: flat cutaway room floors ONLY when sliced open! ──
-    const totalUnitEdges = gW * (gH + 1) + (gW + 1) * gH;
-    const baseVertOff = gW * (gH + 1);
-    if (!this._scratchGridActiveMask || this._scratchGridActiveMask.length < totalUnitEdges) {
-      this._scratchGridActiveMask = new Uint8Array(totalUnitEdges);
-    }
-    const gridMask = this._scratchGridActiveMask;
-    gridMask.fill(0, 0, totalUnitEdges);
-
-    const gridCapFloats = Math.max(4096 * 66, (gW * gH * 5 + totalPerimQuadsNeeded + totalUnitEdges * 6 + 64) * 66);
+    // ── 2) Stage 2.53 (?v=253a): Update `terrain:grid` Dynamic VBO with Smoked Semi-Transparent Move Tiles + 13cm Gaps ──
+    //       Sub-range 1 `[0 .. _terrainGridStreetVertCount]`: flat smoked tiles at `yTile = Y_STREET_FLAT + 0.006` (`inset = 0.065m`)
+    //       Sub-range 2 `[_terrainGridCutFloorVertStart .. +_terrainGridCutFloorVertCount]`: flat cutaway room floors ONLY when sliced open!
+    const gridCapFloats = Math.max(4096 * 66, (gW * gH * 6 + 64) * 66);
     if (!this._flatGridCpuBuf || this._flatGridCpuBuf.length < gridCapFloats) {
       this._flatGridCpuBuf = new Float32Array(gridCapFloats);
     }
     const gBuf = this._flatGridCpuBuf;
     let wpGrid = 0;
 
-    if (!hasActivePerim || !inSetMask) {
+    if (isEnemyTurnOrEnemySel || !hasActivePerim || !inGridMask) {
       this._terrainGridStreetVertCount = 0;
       this._terrainGridCutFloorVertStart = 0;
       this._terrainGridCutFloorVertCount = 0;
+      this._lastSmokedMoveTilesRendered = 0;
+      this._lastEnemyMoveTilesRendered = 0;
+      this._lastHoverMoveTileActive = false;
+      this._lastHoverMoveTileAlpha = 0;
       this._uploadDynamicCacheSubData('terrain:grid', gBuf, 0);
       this._lastTerrainGridVertsSnapshot = gBuf.subarray(0, 0);
       return;
     }
 
-    const isAnyBldgAt = (cx, cy) => {
-      if (cx < 0 || cy < 0 || cx >= gW || cy >= gH) return false;
-      const tt = state.grid?.[cy]?.[cx]?.type;
-      return tt === 'building' || tt === 'urban_block';
-    };
     const isWaterAt = (cx, cy) => {
       if (cx < 0 || cy < 0 || cx >= gW || cy >= gH) return false;
       return state.grid?.[cy]?.[cx]?.type === 'water';
     };
 
-    const vCr = 132 / 255, vCg = 152 / 255, vCb = 174 / 255;
-    const vAlpha = 0.030;
-    const bRoomBorderCr = 122 / 255, bRoomBorderCg = 146 / 255, bRoomBorderCb = 170 / 255;
+    // Smoked semi-transparent steel-slate mosaic (`sRGB ~(142, 158, 178)` in linear HDR, `alpha = 0.125`, `inset = 0.065m` -> 13cm dark gap)
+    const TILE_INSET = 0.065;
+    const yTile = Math.fround(yStreet + 0.006);
+    const yHoverRim = Math.fround(yTile + 0.001);
+    const vCr = 0.275, vCg = 0.349, vCb = 0.453;
+    const vAlpha = 0.125;
+    // Hovered reachable tile (`sRGB ~(168, 184, 204)` in linear HDR, `alpha = 0.26`) + thin cool-steel inner rim
+    const hCr = 0.400, hCg = 0.491, hCb = 0.613;
+    const hAlpha = 0.26;
+    const hRimCr = 0.454, hRimCg = 0.546, hRimCb = 0.674;
+    const hRimAlpha = 0.36;
+    const hRimW = 0.032;
+    const bRoomBorderCr = 0.340, bRoomBorderCg = 0.420, bRoomBorderCb = 0.525;
     const bRoomVeilAlpha = 0.145;
-    const bRoomBorderAlpha = 0.48;
+    const bRoomBorderAlpha = 0.38;
 
-    // (2a-street) Flat street interior veil strictly on constant `yStreet` (skipping all building/urban_block/water cells)
+    let smokedTileCount = 0;
+    let hoverTileEmitted = false;
     for (let gy = 0; gy < gH; gy++) {
       const rOff = gy * gW;
-      const z0 = gy * S;
-      const z1 = z0 + S;
+      const z0 = gy * S + TILE_INSET;
+      const z1 = (gy + 1) * S - TILE_INSET;
       for (let gx = 0; gx < gW; gx++) {
-        if (inSetMask[rOff + gx] !== 1) continue;
+        if (inGridMask[rOff + gx] !== 1) continue;
         const ttCell = state.grid?.[gy]?.[gx]?.type;
         if (ttCell === 'building' || ttCell === 'urban_block' || isWaterAt(gx, gy)) continue;
-        const x0 = gx * S;
-        const x1 = x0 + S;
-        wpGrid = writeFlatQuad(
-          gBuf, wpGrid,
-          x0, z0,
-          x1, z0,
-          x1, z1,
-          x0, z1,
-          vCr, vCg, vCb,
-          vAlpha, vAlpha, vAlpha, vAlpha,
-          yStreet, yStreet, yStreet, yStreet
-        );
-      }
-    }
-
-    // (2b-street) Soft 0.24m inner edge-thickening veil along outer perimeter strictly on constant `yStreet`
-    const evCr = 96 / 255, evCg = 118 / 255, evCb = 144 / 255;
-    const evEdgeAlpha = 0.042;
-    for (let li = 0; li < loopsCount; li++) {
-      const knots = this._activeMovePerimLoops[li];
-      const N = knots ? knots.length : 0;
-      if (N < 4) continue;
-      const rLX = this._scratchPerimRailLX;
-      const rLZ = this._scratchPerimRailLZ;
-      const rFX = this._scratchPerimFadeX;
-      const rFZ = this._scratchPerimFadeZ;
-      for (let vi = 0; vi < N; vi++) {
-        const kn = knots[vi];
-        const kx = clamp(Math.round(kn.x / S), 0, gW);
-        const kz = clamp(Math.round(kn.z / S), 0, gH);
-        const ki = kz * (gW + 1) + kx;
-        const hwX = kPerimHwX[ki];
-        const hwZ = kPerimHwZ[ki];
-        let offX, offZ, fOffX, fOffZ;
-        if (kn.n0x === kn.n1x && kn.n0z === kn.n1z) {
-          offX = kn.n1x * hwX;
-          offZ = kn.n1z * hwZ;
-          fOffX = kn.n1x * (hwX + fadeWidthM);
-          fOffZ = kn.n1z * (hwZ + fadeWidthM);
+        const x0 = gx * S + TILE_INSET;
+        const x1 = (gx + 1) * S - TILE_INSET;
+        const isHoveredTile = (gx === hovGx && gy === hovGy);
+        if (isHoveredTile) {
+          wpGrid = writeFlatQuad(
+            gBuf, wpGrid,
+            x0, z0,
+            x1, z0,
+            x1, z1,
+            x0, z1,
+            hCr, hCg, hCb,
+            hAlpha, hAlpha, hAlpha, hAlpha,
+            yTile, yTile, yTile, yTile
+          );
+          // Thin inner rim in the same cold steel palette (zero harsh white border)
+          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0, x1, z0, x1, z0 + hRimW, x0, z0 + hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yHoverRim, yHoverRim, yHoverRim, yHoverRim);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z1 - hRimW, x1, z1 - hRimW, x1, z1, x0, z1, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yHoverRim, yHoverRim, yHoverRim, yHoverRim);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0 + hRimW, x0 + hRimW, z0 + hRimW, x0 + hRimW, z1 - hRimW, x0, z1 - hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yHoverRim, yHoverRim, yHoverRim, yHoverRim);
+          wpGrid = writeFlatQuad(gBuf, wpGrid, x1 - hRimW, z0 + hRimW, x1, z0 + hRimW, x1, z1 - hRimW, x1 - hRimW, z1 - hRimW, hRimCr, hRimCg, hRimCb, hRimAlpha, hRimAlpha, hRimAlpha, hRimAlpha, yHoverRim, yHoverRim, yHoverRim, yHoverRim);
+          hoverTileEmitted = true;
         } else {
-          offX = (kn.n0x + kn.n1x) * hwX;
-          offZ = (kn.n0z + kn.n1z) * hwZ;
-          fOffX = (kn.n0x + kn.n1x) * (hwX + fadeWidthM);
-          fOffZ = (kn.n0z + kn.n1z) * (hwZ + fadeWidthM);
-        }
-        rLX[vi] = kn.x + offX;
-        rLZ[vi] = kn.z + offZ;
-        rFX[vi] = kn.x + fOffX;
-        rFZ[vi] = kn.z + fOffZ;
-      }
-      for (let vi = 0; vi < N; vi++) {
-        const vNext = (vi + 1) % N;
-        wpGrid = writeFlatQuad(
-          gBuf, wpGrid,
-          rLX[vi], rLZ[vi],
-          rFX[vi], rFZ[vi],
-          rFX[vNext], rFZ[vNext],
-          rLX[vNext], rLZ[vNext],
-          evCr, evCg, evCb,
-          evEdgeAlpha, 0.0, 0.0, evEdgeAlpha,
-          yStreet, yStreet, yStreet, yStreet
-        );
-      }
-    }
-
-    // (2c-street) Emit internal steel dashed divider ONLY between reachable street cells on constant `yStreet`
-    for (let vz = 1; vz < gH; vz++) {
-      const rN = (vz - 1) * gW;
-      const rS = vz * gW;
-      for (let gx = 0; gx < gW; gx++) {
-        if (inSetMask[rN + gx] !== 1 || inSetMask[rS + gx] !== 1) continue;
-        const eIdx = vz * gW + gx;
-        if (perimEdgeMask && perimEdgeMask[eIdx] === 1) continue;
-        if (isAnyBldgAt(gx, vz - 1) || isAnyBldgAt(gx, vz)) continue;
-        if (isWaterAt(gx, vz - 1) && isWaterAt(gx, vz)) continue;
-        gridMask[eIdx] = 1;
-      }
-    }
-    for (let gy = 0; gy < gH; gy++) {
-      const rM = gy * gW;
-      for (let vx = 1; vx < gW; vx++) {
-        if (inSetMask[rM + (vx - 1)] !== 1 || inSetMask[rM + vx] !== 1) continue;
-        const eIdx = baseVertOff + gy * (gW + 1) + vx;
-        if (perimEdgeMask && perimEdgeMask[eIdx] === 1) continue;
-        if (isAnyBldgAt(vx - 1, gy) || isAnyBldgAt(vx, gy)) continue;
-        if (isWaterAt(vx - 1, gy) && isWaterAt(vx, gy)) continue;
-        gridMask[eIdx] = 1;
-      }
-    }
-
-    const gCr = 122 / 255, gCg = 146 / 255, gCb = 170 / 255;
-    const gDashAlpha = 0.44;
-    const DASH_LEN = 0.22;
-    const GAP_LEN = 0.14;
-    const DASH_PITCH = DASH_LEN + GAP_LEN;
-    const NODE_PAD = 0.07;
-
-    // Horizontal internal dashed dividers strictly on constant `yStreet`
-    for (let vz = 1; vz < gH; vz++) {
-      const zC = vz * S;
-      for (let gx = 0; gx < gW; gx++) {
-        const eIdx = vz * gW + gx;
-        if (gridMask[eIdx] !== 1) continue;
-        const k0 = vz * (gW + 1) + gx;
-        const k1 = k0 + 1;
-        const hw0 = kGridHwZ[k0];
-        const hw1 = kGridHwZ[k1];
-
-        const xStart = gx * S + NODE_PAD;
-        const xEnd = (gx + 1) * S - NODE_PAD;
-        const span = xEnd - xStart;
-        if (span < DASH_LEN) continue;
-        const nDash = Math.floor((span + GAP_LEN) / DASH_PITCH);
-        if (nDash <= 0) continue;
-        const totalPattern = nDash * DASH_LEN + (nDash - 1) * GAP_LEN;
-        let curX = xStart + (span - totalPattern) * 0.5;
-        const invEdge = 1.0 / S;
-        const edgeOrigin = gx * S;
-        for (let di = 0; di < nDash; di++) {
-          const sx = curX;
-          const exD = curX + DASH_LEN;
-          const t0 = (sx - edgeOrigin) * invEdge;
-          const t1 = (exD - edgeOrigin) * invEdge;
-          const hA = hw0 + (hw1 - hw0) * t0;
-          const hB = hw0 + (hw1 - hw0) * t1;
           wpGrid = writeFlatQuad(
             gBuf, wpGrid,
-            sx, zC - hA,
-            exD, zC - hB,
-            exD, zC + hB,
-            sx, zC + hA,
-            gCr, gCg, gCb,
-            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha,
-            yStreet, yStreet, yStreet, yStreet
+            x0, z0,
+            x1, z0,
+            x1, z1,
+            x0, z1,
+            vCr, vCg, vCb,
+            vAlpha, vAlpha, vAlpha, vAlpha,
+            yTile, yTile, yTile, yTile
           );
-          curX += DASH_PITCH;
         }
+        smokedTileCount++;
       }
     }
 
-    // Vertical internal dashed dividers strictly on constant `yStreet`
-    for (let gy = 0; gy < gH; gy++) {
-      for (let vx = 1; vx < gW; vx++) {
-        const eIdx = baseVertOff + gy * (gW + 1) + vx;
-        if (gridMask[eIdx] !== 1) continue;
-        const xC = vx * S;
-        const k0 = gy * (gW + 1) + vx;
-        const k1 = (gy + 1) * (gW + 1) + vx;
-        const hw0 = kGridHwX[k0];
-        const hw1 = kGridHwX[k1];
-
-        const zStart = gy * S + NODE_PAD;
-        const zEnd = (gy + 1) * S - NODE_PAD;
-        const span = zEnd - zStart;
-        if (span < DASH_LEN) continue;
-        const nDash = Math.floor((span + GAP_LEN) / DASH_PITCH);
-        if (nDash <= 0) continue;
-        const totalPattern = nDash * DASH_LEN + (nDash - 1) * GAP_LEN;
-        let curZ = zStart + (span - totalPattern) * 0.5;
-        const invEdge = 1.0 / S;
-        const edgeOrigin = gy * S;
-        for (let di = 0; di < nDash; di++) {
-          const sz = curZ;
-          const ezD = curZ + DASH_LEN;
-          const t0 = (sz - edgeOrigin) * invEdge;
-          const t1 = (ezD - edgeOrigin) * invEdge;
-          const hA = hw0 + (hw1 - hw0) * t0;
-          const hB = hw0 + (hw1 - hw0) * t1;
-          wpGrid = writeFlatQuad(
-            gBuf, wpGrid,
-            xC - hA, sz,
-            xC - hB, ezD,
-            xC + hB, ezD,
-            xC + hA, sz,
-            gCr, gCg, gCb,
-            gDashAlpha, gDashAlpha, gDashAlpha, gDashAlpha,
-            yStreet, yStreet, yStreet, yStreet
-          );
-          curZ += DASH_PITCH;
-        }
-      }
-    }
+    this._lastSmokedMoveTilesRendered = smokedTileCount;
+    this._lastEnemyMoveTilesRendered = 0;
+    this._lastMoveTileInsetM = TILE_INSET;
+    this._lastMoveTileY = yTile;
+    this._lastMoveTileAlpha = vAlpha;
+    this._lastHoverMoveTileActive = hoverTileEmitted;
+    this._lastHoverMoveTileAlpha = hoverTileEmitted ? hAlpha : 0;
 
     this._terrainGridStreetVertCount = Math.floor(wpGrid / 11);
     this._terrainGridCutFloorVertStart = this._terrainGridStreetVertCount;
 
-    // (2d-cutaway) Emit flat interior room floor veil + crisp room frame ONLY for sliced-open cutaway buildings (`cutaway = ON`)!
-    // When `СРЕЗ ЗДАНИЙ = ВЫКЛ` (`cutaway = OFF`), ZERO building-floor vertices are emitted (`_terrainGridCutFloorVertCount === 0`)!
+    // (2d-cutaway) Emit flat interior room floor veil + subtle room rim ONLY for sliced-open cutaway buildings (`cutaway = ON`)!
     for (let gy = 0; gy < gH; gy++) {
       const rOff = gy * gW;
       const z0 = gy * S;
       const z1 = z0 + S;
       for (let gx = 0; gx < gW; gx++) {
-        if (inSetMask[rOff + gx] !== 1) continue;
+        if (inGridMask[rOff + gx] !== 1) continue;
         if (state.grid?.[gy]?.[gx]?.type !== 'building') continue;
-        if (inGridMask && inGridMask[rOff + gx] !== 1) continue;
         if (!isBldgCellSlicedOpen(gx, gy)) continue;
         const bBaseY = getBldgFloorBaseY(gx, gy);
         const bFloorY = Math.fround(bBaseY + Y_VEIL_BLDG);
         const bRimY = Math.fround(bBaseY + Y_DASH_BLDG);
         const rx0 = gx * S + 0.30, rx1 = (gx + 1) * S - 0.30;
         const rz0 = z0 + 0.30, rz1 = z1 - 0.30;
+        const isHovRoom = (gx === hovGx && gy === hovGy);
         wpGrid = writeFlatQuad(
           gBuf, wpGrid,
           rx0, rz0, rx1, rz0, rx1, rz1, rx0, rz1,
-          vCr, vCg, vCb,
-          bRoomVeilAlpha, bRoomVeilAlpha, bRoomVeilAlpha, bRoomVeilAlpha,
+          isHovRoom ? hCr : vCr, isHovRoom ? hCg : vCg, isHovRoom ? hCb : vCb,
+          isHovRoom ? hAlpha : bRoomVeilAlpha, isHovRoom ? hAlpha : bRoomVeilAlpha, isHovRoom ? hAlpha : bRoomVeilAlpha, isHovRoom ? hAlpha : bRoomVeilAlpha,
           bFloorY, bFloorY, bFloorY, bFloorY
         );
         const rw = 0.028;
