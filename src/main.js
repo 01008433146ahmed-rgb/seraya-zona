@@ -624,6 +624,7 @@ export class GameLoop {
   }
 
   startMatch(launchConfig) {
+    const tStartMatch0 = performance.now();
     const isDemoLaunch = Boolean(launchConfig?.isDemo);
     this._clearDemo3dBurstTimer?.();
     const isMainPlayableLaunch = Boolean(
@@ -632,9 +633,10 @@ export class GameLoop {
       !String(launchConfig.scenarioId).startsWith('tut_') &&
       !String(launchConfig.scenarioId).startsWith('puzzle_')
     );
-    // Lazily warm up the isolated 3D PiP adapter in idle for main battles (strictly for FPV, HQ Satellite, HQ Arty, HQ Missile)
-    if (isMainPlayableLaunch) {
-      void this._ensureDemo3dController(true, { force: true });
+    // Stage 2.66 (?v=266a): 3D PiP adapter initializes lazily on first combat shot (zero startup stall or post-start frame spike)
+    if (this._demo3dWarmupTimer) {
+      clearTimeout(this._demo3dWarmupTimer);
+      this._demo3dWarmupTimer = null;
     }
     this.stopRunRecordingIfActive();
     this.stopCinemaDemo();
@@ -657,7 +659,8 @@ export class GameLoop {
     soundEngine.setCanyonAtmosphereAudio(false, 0, 0, true);
     this.ui?.setSquadCamVignette?.(false);
     soundEngine.resumeAudio();
-    this.lastLaunchConfig = launchConfig;
+    const resolvedRngSeed = launchConfig.rngSeed ?? ((Date.now() ^ 0x5bd1e995) >>> 0);
+    this.lastLaunchConfig = { ...launchConfig, rngSeed: resolvedRngSeed };
     // Reset staff rotation attempts (5/5) for the next battle preparation session!
     this.ui.resetCommanderRerolls?.();
 
@@ -683,7 +686,7 @@ export class GameLoop {
       useFieldBenchDefaults: Boolean(launchConfig.useFieldBenchDefaults),
       commander: launchConfig.commander || null,
       attachments: launchConfig.attachments || {},
-      rngSeed: launchConfig.rngSeed,
+      rngSeed: resolvedRngSeed,
       defensePreset: launchConfig.defensePreset || (launchConfig.etalonSeedId ? 'etalon' : 'auto'),
       lang: this.ui.lang
     });
@@ -729,7 +732,7 @@ export class GameLoop {
           mode: 'selective_4'
         };
       }
-      void this._ensureDemo3dController(true);
+      // Lazy init: _ensureDemo3dController(true) is invoked on-demand when a PiP shot plays (lines 6296/6352/6441)
     } else if (this._demo3dCtrl) {
       this._demo3dCtrl.stop();
     }
@@ -745,7 +748,8 @@ export class GameLoop {
       this.renderer.renderer3d._unitMarches?.clear?.();
       if (Array.isArray(this.renderer.renderer3d._fx3d)) this.renderer.renderer3d._fx3d.length = 0;
       if (Array.isArray(this.renderer.renderer3d._blastFlashes)) this.renderer.renderer3d._blastFlashes.length = 0;
-      this.renderer.renderer3d.releaseTransientGpu?.();
+      // Stage 2.66 (?v=266a): resetMatchVisuals() above already called renderer3d.resetMatch();
+      // avoid destroying & recreating post-processing FBOs on every match start.
     }
     this.ui?.hideClickFeedback?.();
     this.ui?.updateHoverWarning?.(0, 0, '');
@@ -879,9 +883,21 @@ export class GameLoop {
       this.toggleSquadCam();
     }
     this.ui.updateHud(this.state, this.uiState);
-    this._autosaveActiveMatch();
-    soundEngine.startAmbient(this.state.weather || 'clear');
-    soundEngine.setMusicState?.('combat');
+    if (this.uiState.graphicsMode === '3d') {
+      this.renderer?.renderer3d?._ensureTerrainBuffers?.(this.state);
+    }
+    const matchWeather = this.state.weather || 'clear';
+    const matchSess = this._matchSession;
+    setTimeout(() => {
+      if (!this.inGame || this._matchSession !== matchSess) return;
+      this._autosaveActiveMatch();
+      soundEngine.startAmbient(matchWeather);
+      soundEngine.setMusicState?.('combat');
+    }, 80);
+    if (this.renderer?.renderer3d) {
+      this.renderer.renderer3d._perfStartup = this.renderer.renderer3d._perfStartup || {};
+      this.renderer.renderer3d._perfStartup.startMatchSyncMs = +(performance.now() - tStartMatch0).toFixed(1);
+    }
 
     // Auto-start slow cinematic Pre-Battle "Who's Who" Flyover in Campaign, Free Battle & Dev Auto-Battle!
     const wantAutoBattle = Boolean(launchConfig?.autoBattleDoctrine);
@@ -2178,7 +2194,8 @@ export class GameLoop {
       this.renderer.renderer3d._unitMarches?.clear?.();
       if (Array.isArray(this.renderer.renderer3d._fx3d)) this.renderer.renderer3d._fx3d.length = 0;
       if (Array.isArray(this.renderer.renderer3d._blastFlashes)) this.renderer.renderer3d._blastFlashes.length = 0;
-      this.renderer.renderer3d.releaseTransientGpu?.();
+      // Stage 2.66 (?v=266a): resetMatchVisuals() above already called renderer3d.resetMatch();
+      // avoid destroying & recreating post-processing FBOs on every match start.
     }
     this.ui?.hideClickFeedback?.();
     this.ui?.updateHoverWarning?.(0, 0, '');

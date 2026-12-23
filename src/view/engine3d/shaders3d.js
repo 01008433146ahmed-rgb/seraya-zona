@@ -320,7 +320,7 @@ void main() {
       vec3 megaLin = vec3(0.0020) + pow(clamp(megaSample.rgb, 0.005, 1.0), vec3(1.22)) * 0.575;
       roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.895, 1.02);
       albedo = megaLin * uTint;
-      rough = clamp(megaSample.a, 0.14, 0.96);
+      rough = clamp(megaSample.a > 0.985 ? 0.88 : megaSample.a, 0.14, 0.96);
 
       // Subtle close-up normal micro-relief from existing uNorm0 (ZERO procedural striped sin/cos crack scratches!)
       float ndv = abs(dot(N, V));

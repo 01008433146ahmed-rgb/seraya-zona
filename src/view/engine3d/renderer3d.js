@@ -364,10 +364,8 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
-    this._streetLamps = [];
-    this._streetPoles = [];
-    this._streetObstacleFootprints = [];
-    this._streetObsQuantSet = new Set();
+    // Stage 2.66 (?v=266a): Preserve _streetLamps, _streetPoles & _streetObstacleFootprints when terrain VBOs are cached;
+    // _ensureTerrainBuffers(state) replaces them automatically whenever _terrainSig changes.
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -1478,6 +1476,72 @@ export class Renderer3D {
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored, false);
   }
 
+  _scheduleIdleUnitRigWarmup() {
+    if (this._idleRigWarmupScheduled || typeof setTimeout !== 'function') return;
+    this._idleRigWarmupScheduled = true;
+    const pairs = [
+      ['ass', 'blue'], ['inf', 'blue'], ['tnk', 'blue'], ['apc', 'blue'],
+      ['mor', 'blue'], ['fpv', 'blue'], ['ew', 'blue'], ['hq_bunker', 'blue']
+    ];
+    let idx = 0;
+    const step = () => {
+      if (!this.gl || this.gl.isContextLost?.() || !this.cache) return;
+      if (idx === 0) {
+        this._getRoadPatternTiles();
+        if (typeof window !== 'undefined' && this.shaders?.ensurePostTargets) {
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const pw = Math.max(1, Math.floor((window.innerWidth || 1280) * dpr));
+          const ph = Math.max(1, Math.floor((window.innerHeight || 720) * dpr));
+          this.shaders.ensurePostTargets(pw, ph);
+        }
+        // Stage 2.66 (?v=266a): Trigger ANGLE D3D11 lazy shader compilation on a 1x1 masked dummy draw during Title Screen idle
+        const glW = this.gl;
+        const P = this.shaders?.pbr;
+        const dummyBuf = this.cache?._map?.get('prim:foot_contact_shadow');
+        if (glW && P && dummyBuf && dummyBuf.count >= 3) {
+          glW.viewport(0, 0, 1, 1);
+          glW.colorMask(false, false, false, false);
+          glW.depthMask(false);
+          glW.useProgram(P.program);
+          this._bindPbrAttribs(P, dummyBuf);
+          glW.drawArrays(glW.TRIANGLES, 0, 3);
+          const S = this.shaders?.shadow;
+          if (S?.program) {
+            glW.useProgram(S.program);
+            glW.bindBuffer(glW.ARRAY_BUFFER, dummyBuf.buf);
+            if (S.a?.aPos >= 0) {
+              glW.enableVertexAttribArray(S.a.aPos);
+              glW.vertexAttribPointer(S.a.aPos, 3, glW.FLOAT, false, 44, 0);
+            }
+            glW.drawArrays(glW.TRIANGLES, 0, 3);
+          }
+          glW.colorMask(true, true, true, true);
+          glW.depthMask(true);
+          glW.flush();
+        }
+      }
+      const end = Math.min(pairs.length, idx + 4);
+      for (; idx < end; idx++) {
+        const [typeId, facTag] = pairs[idx];
+        const rig = getUnitRig3D(typeId, facTag);
+        if (rig && Array.isArray(rig.nodes)) {
+          for (let ni = 0; ni < rig.nodes.length; ni++) {
+            const node = rig.nodes[ni];
+            if (!node || !node.vertices || node.vertices.length === 0) continue;
+            const bufKey = `rig:${typeId}:${facTag}:${node.name}`;
+            const buf = this.cache.getOrUpload(bufKey, node.vertices);
+            node._vboCacheOwner = this.cache;
+            node._vboGl = this.gl;
+            node._vboFacTag = facTag;
+            node._vboEntry = buf;
+          }
+        }
+      }
+      if (idx < pairs.length) setTimeout(step, 4);
+    };
+    setTimeout(step, 10);
+  }
+
   _handleContextRestored() {
     try {
       // Clear stale GPU cache & scene signatures so every shader, FBO, mesh, and texture rebuilds cleanly
@@ -1556,6 +1620,7 @@ export class Renderer3D {
         : Number(gl.getParameter(gl.STENCIL_BITS) || (this._contextStencilEnabled ? 8 : 0));
       this._activeFbStencilBits = this._defaultFbStencilBits;
       this.shaders = new ShaderSuite3D(gl);
+      this._scheduleIdleUnitRigWarmup();
       this.textures = new TextureSuite3D(gl);
       this.vfx = new VfxSystem3D(gl);
       this.vfx.onLoudEvent = (wx, wz, radius, intensity) => this.scareCrows(wx, wz, radius, intensity);
@@ -1934,7 +1999,16 @@ export class Renderer3D {
   }
 
   resetMatch() {
-    this._terrainSig = '';
+    // Stage 2.66 (?v=266a): Preserve _terrainSig & GPU terrain VBOs across same-layout re-entries;
+    // _computeTerrainSig(state) already invalidates automatically if scenario, weather, bridges, or any tile changes.
+    for (let i = 0; i < this._buildings.length; i++) {
+      const b = this._buildings[i];
+      if (!b) continue;
+      b.currentCut = 0;
+      b.wantCut = false;
+    }
+    this._activeMapPointerHover = false;
+    this._mapPointerArmedAfterFrame = (this._frameCounter || 0) + 3;
     this._overlaySig = '';
     this._overlayAttackEmpty = true;
     this._lastAttackPulseAlpha = 0;
@@ -1957,10 +2031,8 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
-    this._streetLamps = [];
-    this._streetPoles = [];
-    this._streetObstacleFootprints = [];
-    this._streetObsQuantSet = new Set();
+    // Stage 2.66 (?v=266a): Preserve _streetLamps, _streetPoles & _streetObstacleFootprints when terrain VBOs are cached;
+    // _ensureTerrainBuffers(state) replaces them automatically whenever _terrainSig changes.
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -2282,8 +2354,8 @@ export class Renderer3D {
     if (this.flyover) this.flyover.cancel();
     if (this.vfx) this.vfx.reset();
     if (this.cache) {
-      // Strictly free ALL dynamic GPU VBOs via gl.deleteBuffer so 3-5 consecutive games fly at ~2ms/frame!
-      this.cache.deletePrefix('terrain:');
+      // Stage 2.66 (?v=266a): Preserve cached static `terrain:*` VBOs across same-layout re-entries;
+      // free only transient per-match overlays, domes, paths, beams & ruins.
       this.cache.deletePrefix('ov:');
       this.cache.deletePrefix('dome:');
       this.cache.deletePrefix('path:');
@@ -3332,12 +3404,137 @@ export class Renderer3D {
     return this._cleanRoadsTelemetry ? JSON.parse(JSON.stringify(this._cleanRoadsTelemetry)) : null;
   }
 
+  _getRoadPatternTiles() {
+    if (Renderer3D._roadPatternTilesCache) return Renderer3D._roadPatternTilesCache;
+    if (typeof document === 'undefined') return null;
+
+    const makeTile = (sz, drawFn) => {
+      const cv = document.createElement('canvas');
+      cv.width = sz;
+      cv.height = sz;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return cv;
+      drawFn(ctx, sz);
+      return cv;
+    };
+
+    const asphalt = makeTile(256, (ctx, sz) => {
+      const img = ctx.createImageData(sz, sz);
+      const d = img.data;
+      for (let py = 0; py < sz; py++) {
+        for (let px = 0; px < sz; px++) {
+          const p = (py * sz + px) * 4;
+          const jxC = ((px * 73 ^ py * 131) & 3) - 1.5;
+          const jyC = ((px * 197 ^ py * 59) & 3) - 1.5;
+          const cxCoarse = (((px + jxC) & 255) / 5) | 0;
+          const cyCoarse = (((py + jyC) & 255) / 7) | 0;
+          let hc = (Math.imul(cxCoarse, 374761393) ^ Math.imul(cyCoarse, 668265263) ^ 0x27d4eb2f) | 0;
+          hc = Math.imul(hc ^ (hc >>> 13), 1274126177);
+          const coarse01 = ((hc ^ (hc >>> 16)) >>> 0) / 4294967295;
+
+          const cxMed = (((px + jxC * 0.5) & 255) / 3) | 0;
+          const cyMed = (((py + jyC * 0.5) & 255) / 4) | 0;
+          let hm = (Math.imul(cxMed, 2246822519) ^ Math.imul(cyMed, 3266489917) ^ 0x165667b1) | 0;
+          hm = Math.imul(hm ^ (hm >>> 13), 1274126177);
+          const med01 = ((hm ^ (hm >>> 16)) >>> 0) / 4294967295;
+
+          let h = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x5bd1e995) | 0;
+          h = Math.imul(h ^ (h >>> 13), 1274126177);
+          const grain01 = ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+
+          const rawGrain = (coarse01 - 0.5) * 20.0 + (med01 - 0.5) * 11.0 + (grain01 - 0.5) * 8.0;
+          const delta = rawGrain < -5.2 ? -5.2 : (rawGrain > 12.5 ? 12.5 : rawGrain);
+          const lum = 76.5 + delta;
+          const coolHalf = clamp(lum * 0.017 + 1.85, 1.85, 5.2);
+          const rOut = clamp(Math.round(lum - coolHalf), 0, 250);
+          const bOut = clamp(Math.max(rOut + 3, Math.round(lum + coolHalf)), 3, 255);
+          const gOut = clamp(Math.round(0.42 * rOut + 0.58 * bOut), rOut + 1, bOut - 1);
+          d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+
+    const courtyard = makeTile(256, (ctx, sz) => {
+      const img = ctx.createImageData(sz, sz);
+      const d = img.data;
+      const slabPx = 64;
+      for (let py = 0; py < sz; py++) {
+        const sy = (py / slabPx) | 0;
+        const fy = (py % slabPx) / slabPx;
+        for (let px = 0; px < sz; px++) {
+          const sxI = (px / slabPx) | 0;
+          const fx = (px % slabPx) / slabPx;
+          const p = (py * sz + px) * 4;
+          let h = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x165667b1) | 0;
+          h = Math.imul(h ^ (h >>> 13), 1274126177);
+          const grain01 = ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+          let hs = (Math.imul(sxI, 2246822519) ^ Math.imul(sy, 3266489917) ^ 901) | 0;
+          hs = Math.imul(hs ^ (hs >>> 13), 1274126177);
+          const slabRnd = ((hs ^ (hs >>> 16)) >>> 0) / 4294967295;
+
+          let yr = 98.5 + slabRnd * 4.5 + (grain01 - 0.5) * 6.5;
+          const dEdge = Math.min(Math.min(fx, 1.0 - fx), Math.min(fy, 1.0 - fy));
+          if (dEdge < 0.032) {
+            yr = lerp(yr, 59.0, (1.0 - dEdge / 0.032) * 0.74);
+          } else if (slabRnd > 0.56) {
+            const diag = Math.abs((fx - 0.48) * 0.76 + (fy - 0.52) * (slabRnd > 0.78 ? -0.65 : 0.65));
+            if (diag < 0.022) yr = lerp(yr, 64.0, (1.0 - diag / 0.022) * 0.64);
+          }
+          const coolHalf = clamp(yr * 0.017 + 2.95, 2.5, 5.6);
+          const rOut = clamp(Math.round(yr - coolHalf), 0, 250);
+          const bOut = clamp(Math.max(rOut + 4, Math.round(yr + coolHalf)), 4, 255);
+          const gOut = clamp(Math.round(0.42 * rOut + 0.58 * bOut), rOut + 1, bOut - 1);
+          d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+
+    const sidewalk = makeTile(256, (ctx, sz) => {
+      const img = ctx.createImageData(sz, sz);
+      const d = img.data;
+      const slabPx = 64;
+      for (let py = 0; py < sz; py++) {
+        const sy = (py / slabPx) | 0;
+        const fy = (py % slabPx) / slabPx;
+        for (let px = 0; px < sz; px++) {
+          const sxI = (px / slabPx) | 0;
+          const fx = (px % slabPx) / slabPx;
+          const p = (py * sz + px) * 4;
+          let h = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x5bd1e995) | 0;
+          h = Math.imul(h ^ (h >>> 13), 1274126177);
+          const grain01 = ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+          let hs = (Math.imul(sxI, 2246822519) ^ Math.imul(sy, 3266489917) ^ 907) | 0;
+          hs = Math.imul(hs ^ (hs >>> 13), 1274126177);
+          const slabRnd = ((hs ^ (hs >>> 16)) >>> 0) / 4294967295;
+
+          let sr = 101.0 + slabRnd * 4.5 + (grain01 - 0.5) * 7.5;
+          const dEdge = Math.min(Math.min(fx, 1.0 - fx), Math.min(fy, 1.0 - fy));
+          if (dEdge < 0.030) {
+            sr = lerp(sr, 63.0, (1.0 - dEdge / 0.030) * 0.76);
+          }
+          const coolHalf = clamp(sr * 0.017 + 1.85, 1.85, 5.2);
+          const rOut = clamp(Math.round(sr - coolHalf), 0, 250);
+          const bOut = clamp(Math.max(rOut + 3, Math.round(sr + coolHalf)), 3, 255);
+          const gOut = clamp(Math.round(0.42 * rOut + 0.58 * bOut), rOut + 1, bOut - 1);
+          d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+
+    Renderer3D._roadPatternTilesCache = { asphalt, courtyard, sidewalk };
+    return Renderer3D._roadPatternTilesCache;
+  }
+
   _bakeBesiegedRoadsMegatexture(plan) {
     const gl = this.gl;
     if (!gl || typeof document === 'undefined') return null;
     if (this._roadMegatexture && this._roadMegatexSig === plan.megaSig) {
       return this._roadMegatexMeta;
     }
+    const tBakeStart = performance.now();
     this._disposeRoadMegatexture();
 
     const TEX_SZ = 4096;
@@ -3347,6 +3544,7 @@ export class Renderer3D {
       aveZebraCentersX = [0.20, mapW - 0.20],
       hash2i, vnoise2, smooth01,
       isHardBlockCell, isStreetCell, isThroughRoadCell, isCourtyardCell,
+      cellSwW, cellSwE, cellSwN, cellSwS,
       nsCorridors, ewCorridors,
       minDistToHardBlocks, evalCellSidewalk, evalCurbChipAt,
       halfLaneStrips, milledRepairPatches, manholes,
@@ -3364,29 +3562,19 @@ export class Renderer3D {
     const albCv = document.createElement('canvas');
     albCv.width = TEX_SZ;
     albCv.height = TEX_SZ;
-    const actx = albCv.getContext('2d', { willReadFrequently: true });
+    const actx = albCv.getContext('2d');
+    if (!actx) return null;
 
-    const rghCv = document.createElement('canvas');
-    rghCv.width = TEX_SZ;
-    rghCv.height = TEX_SZ;
-    const rctx = rghCv.getContext('2d', { willReadFrequently: true });
-    if (!actx || !rctx) return null;
+    const tiles = this._getRoadPatternTiles();
 
-    // 1. Stage 2.54 (?v=254a): Base dark-anthracite frontline asphalt across open roadway (rendered meanRoadLuma = 24..31, strictly R < G < B!)
+    // 1. Stage 2.66 (?v=266a): Fast Hardware Canvas2D Pattern Base (exact ?v=263a RGB R < G < B)
     actx.setTransform(1, 0, 0, 1, 0, 0);
-    actx.fillStyle = 'rgb(74, 77, 81)';
+    actx.fillStyle = tiles?.asphalt ? actx.createPattern(tiles.asphalt, 'repeat') : 'rgb(73, 77, 80)';
     actx.fillRect(0, 0, TEX_SZ, TEX_SZ);
 
-    rctx.setTransform(1, 0, 0, 1, 0, 0);
-    rctx.fillStyle = 'rgb(224, 224, 224)';
-    rctx.fillRect(0, 0, TEX_SZ, TEX_SZ);
-
     actx.setTransform(sx, 0, 0, sz, -minWorldX * sx, -minWorldZ * sz);
-    rctx.setTransform(sx, 0, 0, sz, -minWorldX * sx, -minWorldZ * sz);
     actx.lineJoin = 'round';
     actx.lineCap = 'round';
-    rctx.lineJoin = 'round';
-    rctx.lineCap = 'round';
 
     // 1b. Longitudinal Asphalt Paving Lanes & Subtle Wheel-Track Polish across full depth (South Avenue + N-S corridors + Northern Enemy Boulevard)
     for (let hi = 0; hi < halfLaneStrips.length; hi++) {
@@ -3408,16 +3596,7 @@ export class Renderer3D {
       actx.closePath();
       actx.fill();
 
-      rctx.fillStyle = `rgb(${rghV}, ${rghV}, ${rghV})`;
-      rctx.beginPath();
-      rctx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
-      actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
-      rctx.lineTo(hs.x1 - nx * hw, hs.z1 - nz * hw);
-      rctx.lineTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
-      rctx.closePath();
-      rctx.fill();
-
-      actx.strokeStyle = 'rgba(65, 68, 73, 0.36)';
+      actx.strokeStyle = 'rgba(63, 67, 73, 0.34)';
       actx.lineWidth = 1.3 * invSz;
       actx.beginPath();
       actx.moveTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
@@ -3441,10 +3620,8 @@ export class Renderer3D {
       for (let pi = 0; pi < milledRepairPatches.length; pi++) {
         const mp = milledRepairPatches[pi];
         const isDarkBitumen = mp.ageKind === 'dark_bitumen';
-        actx.fillStyle = isDarkBitumen ? 'rgba(69, 72, 77, 0.32)' : 'rgba(81, 84, 89, 0.30)';
+        actx.fillStyle = isDarkBitumen ? 'rgba(67, 71, 77, 0.30)' : 'rgba(79, 83, 89, 0.28)';
         actx.fillRect(mp.x, mp.z, mp.w, mp.h);
-        rctx.fillStyle = isDarkBitumen ? 'rgb(212, 212, 212)' : 'rgb(228, 228, 228)';
-        rctx.fillRect(mp.x, mp.z, mp.w, mp.h);
       }
     }
 
@@ -3486,78 +3663,69 @@ export class Renderer3D {
     };
 
     const drawWornPaintBar = (rx, rz, rw, rh, seedSalt, erodeThresh = 0.20, paintBoost = 0) => {
-      const subX = Math.max(2, Math.round(rw / 0.048));
-      const subZ = Math.max(2, Math.round(rh / 0.045));
-      const dw = rw / subX, dh = rh / subZ;
+      const mx = rx + rw * 0.5;
+      const mz = rz + rh * 0.5;
+      const c0 = isOpenRoadwayPoint(rx + 0.04, rz + 0.04, 0.07);
+      const c1 = isOpenRoadwayPoint(rx + rw - 0.04, rz + rh - 0.04, 0.07);
+      const cm = isOpenRoadwayPoint(mx, mz, 0.07);
+      if (!c0 && !c1 && !cm) return false;
+
+      const isNorthHalf = mz < mapH * 0.5;
+      const basePaintV = (isNorthHalf ? 117 : 114) + paintBoost;
+      const drawSeg = (sx0, sz0, sw0, sh0, segIdx) => {
+        const scx = sx0 + sw0 * 0.5, scz = sz0 + sh0 * 0.5;
+        if (!isOpenRoadwayPoint(scx, scz, 0.07)) return false;
+        const wear = vnoise2(scx * 1.45, scz * 1.45, seedSalt + 17 + segIdx);
+        const pv = Math.round(basePaintV + wear * 8);
+        actx.fillStyle = `rgba(${pv - 3}, ${pv + 1}, ${pv + 6}, 0.89)`;
+        actx.fillRect(sx0, sz0, sw0, sh0);
+        const chipCnt = Math.max(1, Math.min(3, Math.round(Math.max(sw0, sh0) * 1.4)));
+        actx.fillStyle = 'rgba(72, 76, 81, 0.48)';
+        for (let ci = 0; ci < chipCnt; ci++) {
+          const r1 = hash2i(Math.round(scx * 13) + ci * 7, Math.round(scz * 13) + segIdx, seedSalt);
+          if (r1 > erodeThresh * 2.4) continue;
+          const r2 = hash2i(Math.round(scx * 19) + ci * 11, Math.round(scz * 17), seedSalt + 5);
+          const cw = Math.min(sw0 * 0.35, 0.09 + r1 * 0.14);
+          const ch = Math.min(sh0 * 0.55, 0.05 + r2 * 0.08);
+          actx.fillRect(sx0 + r2 * Math.max(0.01, sw0 - cw), sz0 + r1 * Math.max(0.01, sh0 - ch), cw, ch);
+        }
+        return true;
+      };
+
       let painted = false;
-      for (let iz = 0; iz < subZ; iz++) {
-        const pz = rz + (iz + 0.5) * dh;
-        const isNorthHalf = pz < mapH * 0.5;
-        const basePaintV = (isNorthHalf ? 117 : 114) + paintBoost;
-        for (let ix = 0; ix < subX; ix++) {
-          const px = rx + (ix + 0.5) * dw;
-          if (!isOpenRoadwayPoint(px, pz, 0.07)) continue;
-          const macroWear = vnoise2(px * 1.45, pz * 1.45, seedSalt + 17);
-          const microChip = hash2i(Math.round(px * 16), Math.round(pz * 17), seedSalt);
-          const keep = macroWear * 0.45 + microChip * 0.55;
-          if (keep < erodeThresh) {
-            const wornV = basePaintV - 14;
-            actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 5}, 0.560)`;
-            actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.02, dh * 1.02);
-            painted = true;
-            continue;
-          }
-          const normK = (keep - erodeThresh) / Math.max(0.05, 1.0 - erodeThresh);
-          const pv = Math.round(basePaintV + normK * 10);
-          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 5}, ${(0.88 + normK * 0.06).toFixed(3)})`;
-          actx.fillRect(rx + ix * dw, rz + iz * dh, dw * 1.02, dh * 1.02);
-          painted = true;
+      if (c0 && c1 && cm) {
+        painted = drawSeg(rx, rz, rw, rh, 0);
+      } else {
+        const splits = 4;
+        for (let i = 0; i < splits; i++) {
+          const sx0 = rw >= rh ? rx + (rw * i) / splits : rx;
+          const sz0 = rw >= rh ? rz : rz + (rh * i) / splits;
+          const sw0 = rw >= rh ? rw / splits : rw;
+          const sh0 = rw >= rh ? rh : rh / splits;
+          if (drawSeg(sx0, sz0, sw0, sh0, i)) painted = true;
         }
       }
-      if (painted) recordMarkZone(rz + rh * 0.5);
+      if (painted) recordMarkZone(mz);
       return painted;
     };
 
     const drawWornAngledPaintSeg = (x0, z0, x1, z1, widthM, seedSalt, erodeThresh = 0.20) => {
-      const dx = x1 - x0, dz = z1 - z0;
-      const len = Math.hypot(dx, dz);
-      if (len < 0.04) return false;
-      const steps = Math.max(4, Math.round(len / 0.042));
-      const ux = dx / len, uz = dz / len;
-      const nx = -uz, nz = ux;
-      const stepLen = len / steps;
-      const isNorthHalf = ((z0 + z1) * 0.5) < mapH * 0.5;
+      const mx = (x0 + x1) * 0.5, mz = (z0 + z1) * 0.5;
+      if (!isOpenRoadwayPoint(mx, mz, 0.07)) return false;
+      const isNorthHalf = mz < mapH * 0.5;
       const basePaintV = isNorthHalf ? 116 : 113;
-      let painted = false;
-      for (let i = 0; i < steps; i++) {
-        const t = (i + 0.5) / steps;
-        const cx = x0 + dx * t;
-        const cz = z0 + dz * t;
-        if (!isOpenRoadwayPoint(cx, cz, 0.07)) continue;
-        const macroWear = vnoise2(cx * 1.50, cz * 1.50, seedSalt + 31);
-        const microChip = hash2i(Math.round(cx * 17), Math.round(cz * 17), seedSalt);
-        const keep = macroWear * 0.45 + microChip * 0.55;
-        const hw = widthM * 0.5;
-        const hl = stepLen * 0.58;
-        if (keep < erodeThresh) {
-          const wornV = basePaintV - 14;
-          actx.fillStyle = `rgba(${wornV}, ${wornV + 2}, ${wornV + 5}, 0.560)`;
-        } else {
-          const normK = (keep - erodeThresh) / Math.max(0.05, 1.0 - erodeThresh);
-          const pv = Math.round(basePaintV + normK * 10);
-          actx.fillStyle = `rgba(${pv}, ${pv + 2}, ${pv + 5}, ${(0.88 + normK * 0.06).toFixed(3)})`;
-        }
-        actx.beginPath();
-        actx.moveTo(cx - ux * hl + nx * hw, cz - uz * hl + nz * hw);
-        actx.lineTo(cx + ux * hl + nx * hw, cz + uz * hl + nz * hw);
-        actx.lineTo(cx + ux * hl - nx * hw, cz + uz * hl - nz * hw);
-        actx.lineTo(cx - ux * hl - nx * hw, cz - uz * hl - nz * hw);
-        actx.closePath();
-        actx.fill();
-        painted = true;
-      }
-      if (painted) recordMarkZone((z0 + z1) * 0.5);
-      return painted;
+      const wear = vnoise2(mx * 1.50, mz * 1.50, seedSalt + 31);
+      const pv = Math.round(basePaintV + wear * 8);
+      actx.strokeStyle = `rgba(${pv - 3}, ${pv + 1}, ${pv + 6}, 0.88)`;
+      actx.lineWidth = widthM;
+      actx.lineCap = 'butt';
+      actx.beginPath();
+      actx.moveTo(x0, z0);
+      actx.lineTo(x1, z1);
+      actx.stroke();
+      actx.lineCap = 'round';
+      recordMarkZone(mz);
+      return true;
     };
 
     const evalCorridorOpenBandAtZ = (corr, wz) => {
@@ -3880,126 +4048,58 @@ export class Renderer3D {
     };
 
     const trackGrooveWorldPts = [];
-    if (Array.isArray(tankTrackSplines)) {
-      // Stage 2.63 (?v=263a): Delicate paired turning arcs (width 0.18m in 0.16..0.20m, gauge 1.65m) gently curving into N-S street mouths,
-      // cold dark slate only 3.5..5.5 screenLuma darker than asphalt (trackLuma = 20.5..24.5, ZERO black hoses crossing Southern Avenue!)
-      for (let ti = 0; ti < tankTrackSplines.length; ti++) {
-        const tr = tankTrackSplines[ti];
-        const { samples, totalLen } = sampleFilletedPolyline(tr.points, tr.cornerRadius || 2.3, 0.045);
+    const strokePairedSpline = (splines, defGauge, defW, strokeRGBA, stepM, recordGroove) => {
+      if (!Array.isArray(splines)) return;
+      for (let ti = 0; ti < splines.length; ti++) {
+        const tr = splines[ti];
+        const { samples, totalLen } = sampleFilletedPolyline(tr.points, tr.cornerRadius || 2.3, stepM);
         if (samples.length < 4) continue;
-        const halfGauge = (tr.gauge || 1.65) * 0.5;
-        const trackW = tr.trackW || 0.18;
-        for (let i = 0; i < samples.length; i++) {
-          const sp = samples[i];
-          const nx = -sp.tz, nz = sp.tx;
-          const endFade = Math.min(smooth01(0.0, 1.25, sp.s), smooth01(0.0, 1.25, totalLen - sp.s));
-          const pressVar = 0.88 + 0.12 * vnoise2(sp.x * 0.9, sp.z * 0.9, 941 + ti * 13);
-          const alphaK = endFade * pressVar;
-          if (alphaK < 0.05) continue;
-
-          for (const side of [-1, 1]) {
+        const halfGauge = (tr.gauge || defGauge) * 0.5;
+        const w = Math.min(tr.trackW || tr.tireW || defW, defW);
+        actx.strokeStyle = strokeRGBA;
+        actx.lineWidth = w;
+        actx.lineCap = 'round';
+        for (const side of [-1, 1]) {
+          actx.beginPath();
+          let started = false;
+          for (let i = 0; i < samples.length; i++) {
+            const sp = samples[i];
+            if (sp.s < 0.35 || sp.s > totalLen - 0.35) { started = false; continue; }
+            const nx = -sp.tz, nz = sp.tx;
             const cx = sp.x + nx * halfGauge * side;
             const cz = sp.z + nz * halfGauge * side;
-            if (cx < 0.35 || cx > mapW - 0.35 || cz < 0.35 || cz > mapH - 0.35) continue;
+            if (cx < 0.35 || cx > mapW - 0.35 || cz < 0.35 || cz > mapH - 0.35) { started = false; continue; }
             const cgx = clamp(Math.floor(cx / S), 0, W - 1);
             const cgy = clamp(Math.floor(cz / S), 0, H - 1);
-            if (isHardBlockCell(cgx, cgy)) continue;
-            if (alphaK > 0.78 && (i % 5 === 0) && cz >= aveTopWorldZ + 0.85 && cz <= mapH - 0.95 && isOpenRoadwayPoint(cx, cz, 0.25)) {
+            if (isHardBlockCell(cgx, cgy)) { started = false; continue; }
+            if (recordGroove && (i % 2 === 0) && cz >= aveTopWorldZ + 0.85 && cz <= mapH - 0.95 && isOpenRoadwayPoint(cx, cz, 0.25)) {
               trackGrooveWorldPts.push([+cx.toFixed(3), +cz.toFixed(3)]);
             }
-
-            const hwInner = trackW * 0.50;
-            const hl = 0.023;
-            actx.fillStyle = `rgba(51, 55, 61, ${(0.48 * alphaK).toFixed(3)})`;
-            actx.beginPath();
-            actx.moveTo(cx - sp.tx * hl + nx * hwInner, cz - sp.tz * hl + nz * hwInner);
-            actx.lineTo(cx + sp.tx * hl + nx * hwInner, cz + sp.tz * hl + nz * hwInner);
-            actx.lineTo(cx + sp.tx * hl - nx * hwInner, cz + sp.tz * hl - nz * hwInner);
-            actx.lineTo(cx - sp.tx * hl - nx * hwInner, cz - sp.tz * hl - nz * hwInner);
-            actx.closePath();
-            actx.fill();
-
-            rctx.fillStyle = `rgba(218, 218, 218, ${(0.32 * alphaK).toFixed(3)})`;
-            rctx.fill();
+            if (!started) { actx.moveTo(cx, cz); started = true; }
+            else { actx.lineTo(cx, cz); }
           }
+          actx.stroke();
         }
       }
-    }
-
-    if (Array.isArray(btrTireSplines)) {
-      for (let bi = 0; bi < btrTireSplines.length; bi++) {
-        const bt = btrTireSplines[bi];
-        const { samples, totalLen } = sampleFilletedPolyline(bt.points, bt.cornerRadius || 2.4, 0.05);
-        if (samples.length < 4) continue;
-        const halfGauge = (bt.gauge || 1.38) * 0.5;
-        const tireW = Math.min(bt.tireW || 0.18, 0.18);
-        let nextLugS = 0.06;
-        for (let i = 0; i < samples.length; i++) {
-          const sp = samples[i];
-          const nx = -sp.tz, nz = sp.tx;
-          const endFade = Math.min(smooth01(0.0, 1.1, sp.s), smooth01(0.0, 1.1, totalLen - sp.s));
-          const turnBoost = 0.76 + 0.24 * vnoise2(sp.x * 0.9, sp.z * 0.9, 967 + bi * 11);
-          const alphaK = endFade * turnBoost;
-          if (alphaK < 0.05) continue;
-
-          const drawLug = sp.s >= nextLugS;
-          if (drawLug) nextLugS = sp.s + 0.115;
-
-          for (const side of [-1, 1]) {
-            const cx = sp.x + nx * halfGauge * side;
-            const cz = sp.z + nz * halfGauge * side;
-            const cgx = clamp(Math.floor(cx / S), 0, W - 1);
-            const cgy = clamp(Math.floor(cz / S), 0, H - 1);
-            if (isHardBlockCell(cgx, cgy)) continue;
-
-            const hw = tireW * 0.5;
-            const hl = 0.025;
-            actx.fillStyle = `rgba(53, 57, 63, ${(0.38 * alphaK).toFixed(3)})`;
-            actx.beginPath();
-            actx.moveTo(cx - sp.tx * hl + nx * hw, cz - sp.tz * hl + nz * hw);
-            actx.lineTo(cx + sp.tx * hl + nx * hw, cz + sp.tz * hl + nz * hw);
-            actx.lineTo(cx + sp.tx * hl - nx * hw, cz + sp.tz * hl - nz * hw);
-            actx.lineTo(cx - sp.tx * hl - nx * hw, cz - sp.tz * hl - nz * hw);
-            actx.closePath();
-            actx.fill();
-
-            rctx.fillStyle = `rgba(226, 226, 226, ${(0.28 * alphaK).toFixed(3)})`;
-            rctx.fill();
-
-            if (drawLug) {
-              actx.strokeStyle = `rgba(56, 60, 66, ${(0.18 * alphaK).toFixed(3)})`;
-              actx.lineWidth = 0.020;
-              actx.beginPath();
-              actx.moveTo(cx - nx * hw * 0.85 - sp.tx * 0.018, cz - nz * hw * 0.85 - sp.tz * 0.018);
-              actx.lineTo(cx + sp.tx * 0.016, cz + sp.tz * 0.016);
-              actx.lineTo(cx + nx * hw * 0.85 - sp.tx * 0.018, cz + nz * hw * 0.85 - sp.tz * 0.018);
-              actx.stroke();
-            }
-          }
-        }
-      }
-    }
+    };
+    strokePairedSpline(tankTrackSplines, 1.65, 0.18, 'rgba(49, 53, 60, 0.44)', 0.14, true);
+    strokePairedSpline(btrTireSplines, 1.38, 0.18, 'rgba(51, 55, 62, 0.35)', 0.16, false);
 
     // 5. Flush Cast-Iron Road Manholes (0.58m diam, matched to dark anthracite asphalt, zero dark collar)
     for (let mi = 0; mi < manholes.length; mi++) {
       const mh = manholes[mi];
       const covR = 0.29;
-      actx.fillStyle = 'rgb(75, 77, 81)';
+      actx.fillStyle = 'rgb(72, 76, 81)';
       actx.beginPath();
       actx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
       actx.fill();
-
-      rctx.fillStyle = 'rgb(164, 164, 164)';
-      rctx.beginPath();
-      actx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
-      rctx.fill();
 
       actx.save();
       actx.beginPath();
       actx.arc(mh.cx, mh.cz, covR - 0.016, 0, Math.PI * 2);
       actx.clip();
       for (let off = -0.22; off <= 0.221; off += 0.065) {
-        actx.strokeStyle = 'rgba(60, 62, 66, 0.50)';
+        actx.strokeStyle = 'rgba(58, 62, 67, 0.50)';
         actx.lineWidth = 0.011;
         actx.beginPath();
         actx.moveTo(mh.cx - 0.26, mh.cz + off);
@@ -4010,14 +4110,14 @@ export class Renderer3D {
       }
       actx.restore();
 
-      actx.strokeStyle = 'rgba(88, 91, 96, 0.56)';
+      actx.strokeStyle = 'rgba(85, 90, 96, 0.56)';
       actx.lineWidth = Math.max(0.009, 1.0 * invSx);
       actx.beginPath();
       actx.arc(mh.cx, mh.cz, covR, 0, Math.PI * 2);
       actx.stroke();
     }
 
-    // 6a. Stage 2.63 (?v=263a): 3-4 Small Soft Soot Smudges (diam 0.78..0.96m, center luma 13..16, ZERO spiky rays, clear of centerlines!)
+    // 6a. Stage 2.63 (?v=263a): 3-4 Small Soft Soot Smudges (diam 0.78..0.96m, center luma 13..16, ZERO spiky rays!)
     if (Array.isArray(mortarStars)) {
       const maxSoot = Math.min(4, mortarStars.length);
       for (let si = 0; si < maxSoot; si++) {
@@ -4032,19 +4132,13 @@ export class Renderer3D {
         actx.beginPath();
         actx.arc(ms.cx, ms.cz, sootR, 0, Math.PI * 2);
         actx.fill();
-
-        rctx.fillStyle = 'rgba(238, 238, 238, 0.58)';
-        rctx.beginPath();
-        rctx.arc(ms.cx, ms.cz, sootR * 0.68, 0, Math.PI * 2);
-        rctx.fill();
       }
     }
 
     // 6b. 2-3 Low-Key Dark Small-Diameter Potholes / Craters (diam 0.75..1.10m, ZERO bright white rings!)
     for (let ci = 0; ci < craters3D.length; ci++) {
       const cr = craters3D[ci];
-
-      const nEjecta = 36;
+      const nEjecta = 28;
       for (let ei = 0; ei < nEjecta; ei++) {
         const ea = hash2i(ci * 53 + ei, 3, 769) * Math.PI * 2;
         const rRim = evalCraterPolyRadius(cr, ea);
@@ -4053,13 +4147,13 @@ export class Renderer3D {
         const ez = cr.cz + Math.sin(ea) * ed;
         const er = 0.012 + hash2i(ci * 61 + ei, 11, 787) * 0.020;
         const ev = Math.round(46 + hash2i(ci * 67 + ei, 17, 797) * 34);
-        actx.fillStyle = `rgb(${ev}, ${ev + 2}, ${ev + 4})`;
+        actx.fillStyle = `rgb(${ev - 2}, ${ev + 1}, ${ev + 4})`;
         actx.beginPath();
         actx.arc(ex, ez, er, 0, Math.PI * 2);
         actx.fill();
       }
 
-      const N_SUBPOLY = 24;
+      const N_SUBPOLY = 20;
       const outerPts = [];
       const innerPts = [];
       for (let k = 0; k < N_SUBPOLY; k++) {
@@ -4067,18 +4161,9 @@ export class Renderer3D {
         const subNotch = 1.0 + (hash2i(ci * 31 + k, 13, 803) - 0.5) * 0.14;
         const rOut = evalCraterPolyRadius(cr, a) * subNotch;
         const rIn = rOut * (0.56 + 0.12 * hash2i(ci * 17 + k, 23, 809));
-        outerPts.push([cr.cx + Math.cos(a) * rOut, cr.cz + Math.sin(a) * rOut, a, rOut]);
-        innerPts.push([cr.cx + Math.cos(a) * rIn, cr.cz + Math.sin(a) * rIn, a, rIn]);
+        outerPts.push([cr.cx + Math.cos(a) * rOut, cr.cz + Math.sin(a) * rOut, a]);
+        innerPts.push([cr.cx + Math.cos(a) * rIn, cr.cz + Math.sin(a) * rIn, a]);
       }
-
-      rctx.fillStyle = 'rgb(238, 238, 238)';
-      rctx.beginPath();
-      for (let k = 0; k < N_SUBPOLY; k++) {
-        if (k === 0) rctx.moveTo(outerPts[k][0], outerPts[k][1]);
-        else rctx.lineTo(outerPts[k][0], outerPts[k][1]);
-      }
-      rctx.closePath();
-      rctx.fill();
 
       for (let k = 0; k < N_SUBPOLY; k++) {
         const kn = (k + 1) % N_SUBPOLY;
@@ -4088,7 +4173,7 @@ export class Renderer3D {
         const litDot = Math.cos(midA) * 0.62 + Math.sin(midA) * 0.78;
         const facetVar = (hash2i(ci * 29 + k, 31, 821) - 0.5) * 10;
         const sv = clamp(Math.round(lerp(46, 78, clamp((litDot + 0.6) * 0.62, 0.0, 1.0)) + facetVar), 40, 82);
-        actx.fillStyle = `rgb(${sv}, ${sv + 2}, ${sv + 4})`;
+        actx.fillStyle = `rgb(${sv - 2}, ${sv + 1}, ${sv + 4})`;
         actx.beginPath();
         actx.moveTo(o0[0], o0[1]);
         actx.lineTo(o1[0], o1[1]);
@@ -4098,7 +4183,7 @@ export class Renderer3D {
         actx.fill();
       }
 
-      actx.fillStyle = 'rgb(38, 40, 44)';
+      actx.fillStyle = 'rgb(36, 40, 45)';
       actx.beginPath();
       for (let k = 0; k < N_SUBPOLY; k++) {
         if (k === 0) actx.moveTo(innerPts[k][0], innerPts[k][1]);
@@ -4106,279 +4191,131 @@ export class Renderer3D {
       }
       actx.closePath();
       actx.fill();
+    }
 
-      const nStones = 36;
-      for (let si = 0; si < nStones; si++) {
-        const sa = hash2i(ci * 71 + si, 5, 827) * Math.PI * 2;
-        const rMaxIn = evalCraterPolyRadius(cr, sa) * 0.80;
-        const sd = (0.08 + 0.88 * Math.sqrt(hash2i(ci * 73 + si, 9, 829))) * rMaxIn;
-        const sxP = cr.cx + Math.cos(sa) * sd;
-        const szP = cr.cz + Math.sin(sa) * sd;
-        const sr = 0.012 + hash2i(ci * 79 + si, 13, 839) * 0.020;
-        const v = Math.round(36 + hash2i(ci * 83 + si, 17, 853) * 36);
-        actx.fillStyle = `rgb(${v}, ${v + 2}, ${v + 4})`;
-        actx.beginPath();
-        actx.arc(sxP, szP, sr, 0, Math.PI * 2);
-        actx.fill();
+    // 7. Stage 2.66 (?v=266a): Fast Vector Canvas2D Composite of Courtyards, Blind-Area Aprons, Red-Line Curbs & Edge Feather
+    const yardPat = tiles?.courtyard ? actx.createPattern(tiles.courtyard, 'repeat') : 'rgb(95, 100, 106)';
+    const swPat = tiles?.sidewalk ? actx.createPattern(tiles.sidewalk, 'repeat') : 'rgb(99, 103, 107)';
+    if (typeof DOMMatrix !== 'undefined') {
+      const patScaleM = new DOMMatrix().scale(invSx, invSz);
+      if (yardPat && typeof yardPat.setTransform === 'function') yardPat.setTransform(patScaleM);
+      if (swPat && typeof swPat.setTransform === 'function') swPat.setTransform(patScaleM);
+    }
+
+    if (isFullUrban) {
+      actx.fillStyle = yardPat;
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          if (!isCourtyardCell(gx, gy)) continue;
+          const padL = (gx > 0 && isThroughRoadCell(gx - 1, gy)) ? 0.14 : 0.0;
+          const padR = (gx + 1 < W && isThroughRoadCell(gx + 1, gy)) ? 0.14 : 0.0;
+          const padT = (gy > 0 && isThroughRoadCell(gx, gy - 1)) ? 0.14 : 0.0;
+          const padB = (gy + 1 < H && isThroughRoadCell(gx, gy + 1)) ? 0.14 : 0.0;
+          actx.fillRect(gx * S + padL, gy * S + padT, S - padL - padR, S - padT - padB);
+        }
       }
     }
 
-    // 7. Stream 16 memory-safe strips (4096 x 256):
-    //    Composites courtyard dark-slate slabs (STRICTLY inside genuine urban blocks), 0.45m flat blind-area wall aprons,
-    //    straight low red-line curbs (curbMaxLuma <= 52), SMA-20 grain, 3.8m outer map-edge feather, and R < G < B!
-    const nearBlockCell = new Uint8Array(W * H);
+    actx.fillStyle = 'rgba(61, 65, 72, 0.86)';
     for (let gy = 0; gy < H; gy++) {
       for (let gx = 0; gx < W; gx++) {
-        let near = 0;
-        for (let dy = -1; dy <= 1 && !near; dy++) {
-          for (let dx = -1; dx <= 1 && !near; dx++) {
-            if (isHardBlockCell(gx + dx, gy + dy)) near = 1;
-          }
+        if (isHardBlockCell(gx, gy)) continue;
+        const idx = gy * W + gx;
+        const x0 = gx * S, z0 = gy * S;
+        if (gx > 0 && isHardBlockCell(gx - 1, gy) && !(cellSwW && cellSwW[idx] > 0)) {
+          actx.fillRect(x0, z0, 0.45, S);
         }
-        nearBlockCell[gy * W + gx] = near;
+        if (gx + 1 < W && isHardBlockCell(gx + 1, gy) && !(cellSwE && cellSwE[idx] > 0)) {
+          actx.fillRect(x0 + S - 0.45, z0, 0.45, S);
+        }
+        if (gy > 0 && isHardBlockCell(gx, gy - 1) && !(cellSwN && cellSwN[idx] > 0)) {
+          actx.fillRect(x0, z0, S, 0.45);
+        }
+        if (gy + 1 < H && isHardBlockCell(gx, gy + 1) && !(cellSwS && cellSwS[idx] > 0)) {
+          actx.fillRect(x0, z0 + S - 0.45, S, 0.45);
+        }
       }
     }
 
-    const evalCourtyardBlend = (wx, wz, gx, gy) => {
-      if (!isFullUrban || !isCourtyardCell(gx, gy)) return 0.0;
-      const lx = wx - gx * S;
-      const lz = wz - gy * S;
-      let fade = 1.0;
-      if (gx > 0 && isThroughRoadCell(gx - 1, gy)) fade = Math.min(fade, smooth01(0.0, 0.32, lx));
-      if (gx + 1 < W && isThroughRoadCell(gx + 1, gy)) fade = Math.min(fade, smooth01(0.0, 0.32, S - lx));
-      if (gy > 0 && isThroughRoadCell(gx, gy - 1)) fade = Math.min(fade, smooth01(0.0, 0.32, lz));
-      if (gy + 1 < H && isThroughRoadCell(gx, gy + 1)) fade = Math.min(fade, smooth01(0.0, 0.32, S - lz));
-      return fade;
+    const drawSidewalkStrip = (rx, rz, rw, rh, curbEdge) => {
+      actx.fillStyle = 'rgba(56, 60, 66, 0.50)';
+      if (curbEdge === 'S') actx.fillRect(rx, rz + rh, rw, 0.14);
+      else if (curbEdge === 'N') actx.fillRect(rx, rz - 0.14, rw, 0.14);
+      else if (curbEdge === 'E') actx.fillRect(rx + rw, rz, 0.14, rh);
+      else if (curbEdge === 'W') actx.fillRect(rx - 0.14, rz, 0.14, rh);
+
+      actx.fillStyle = swPat;
+      actx.fillRect(rx, rz, rw, rh);
+
+      actx.fillStyle = 'rgb(103, 107, 112)';
+      const cx0 = curbEdge === 'E' ? rx + rw - 0.12 : rx;
+      const cz0 = curbEdge === 'S' ? rz + rh - 0.12 : rz;
+      const cw0 = (curbEdge === 'E' || curbEdge === 'W') ? 0.12 : rw;
+      const ch0 = (curbEdge === 'N' || curbEdge === 'S') ? 0.12 : rh;
+      actx.fillRect(cx0, cz0, cw0, ch0);
+
+      actx.fillStyle = 'rgb(67, 71, 77)';
+      const isHoriz = curbEdge === 'N' || curbEdge === 'S';
+      const len = isHoriz ? rw : rh;
+      const step = 0.35;
+      for (let off = 0; off < len; off += step) {
+        const wx = isHoriz ? cx0 + off + step * 0.5 : cx0 + 0.06;
+        const wz = isHoriz ? cz0 + 0.06 : cz0 + off + step * 0.5;
+        const chipK = evalCurbChipAt(wx, wz);
+        if (chipK > 0.14) {
+          const d = Math.min(0.12, chipK * 0.115);
+          if (isHoriz) actx.fillRect(cx0 + off, curbEdge === 'S' ? cz0 + 0.12 - d : cz0, Math.min(step, len - off), d);
+          else actx.fillRect(curbEdge === 'E' ? cx0 + 0.12 - d : cx0, cz0 + off, d, Math.min(step, len - off));
+        }
+      }
     };
 
+    if (cellSwW && cellSwE && cellSwN && cellSwS) {
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          if (isHardBlockCell(gx, gy)) continue;
+          const idx = gy * W + gx;
+          const x0 = gx * S, z0 = gy * S;
+          if (cellSwW[idx] > 0) drawSidewalkStrip(x0, z0, cellSwW[idx], S, 'E');
+          if (cellSwE[idx] > 0) drawSidewalkStrip(x0 + S - cellSwE[idx], z0, cellSwE[idx], S, 'W');
+          if (cellSwN[idx] > 0) drawSidewalkStrip(x0, z0, S, cellSwN[idx], 'S');
+          if (cellSwS[idx] > 0) drawSidewalkStrip(x0, z0 + S - cellSwS[idx], S, cellSwS[idx], 'N');
+        }
+      }
+    }
+    if (isFullUrban) {
+      if (minWorldX < 0.0) drawSidewalkStrip(minWorldX, aveTopWorldZ, -minWorldX, EXT_NORTH_SIDEWALK_M, 'S');
+      if (maxWorldX > mapW) drawSidewalkStrip(mapW, aveTopWorldZ, maxWorldX - mapW, EXT_NORTH_SIDEWALK_M, 'S');
+    }
+
+    if (isFullUrban) {
+      const feath = 2.2;
+      const gW = actx.createLinearGradient(minWorldX, 0, minWorldX + feath, 0);
+      gW.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
+      gW.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      actx.fillStyle = gW;
+      actx.fillRect(minWorldX, minWorldZ, feath, spanZ);
+
+      const gE = actx.createLinearGradient(maxWorldX, 0, maxWorldX - feath, 0);
+      gE.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
+      gE.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      actx.fillStyle = gE;
+      actx.fillRect(maxWorldX - feath, minWorldZ, feath, spanZ);
+
+      const gN = actx.createLinearGradient(0, minWorldZ, 0, minWorldZ + feath);
+      gN.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
+      gN.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      actx.fillStyle = gN;
+      actx.fillRect(minWorldX, minWorldZ, spanX, feath);
+    }
+
+    const tUploadStart = performance.now();
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, TEX_SZ, TEX_SZ, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-
-    const STRIP_H = 256;
-    for (let y0 = 0; y0 < TEX_SZ; y0 += STRIP_H) {
-      const albImg = actx.getImageData(0, y0, TEX_SZ, STRIP_H);
-      const rghImg = rctx.getImageData(0, y0, TEX_SZ, STRIP_H);
-      const ad = albImg.data;
-      const rd = rghImg.data;
-
-      for (let ly = 0; ly < STRIP_H; ly++) {
-        const py = y0 + ly;
-        const wz = minWorldZ + (py + 0.5) * invSz;
-        const gy = clamp(Math.floor(wz / S), 0, H - 1);
-        const lz = wz - gy * S;
-        const rowOff = ly * TEX_SZ * 4;
-
-        for (let px = 0; px < TEX_SZ; px++) {
-          const wx = minWorldX + (px + 0.5) * invSx;
-          const gx = clamp(Math.floor(wx / S), 0, W - 1);
-          const p = rowOff + px * 4;
-
-          let cr = ad[p];
-          let cg = ad[p + 1];
-          let cb = ad[p + 2];
-          let rgh = rd[p];
-
-          const jxC = ((px * 73 ^ py * 131) & 3) - 1.5;
-          const jyC = ((px * 197 ^ py * 59) & 3) - 1.5;
-          const cxCoarse = ((px + jxC) / 5) | 0;
-          const cyCoarse = ((py + jyC) / 7) | 0;
-          let hc = (Math.imul(cxCoarse, 374761393) ^ Math.imul(cyCoarse, 668265263) ^ 0x27d4eb2f) | 0;
-          hc = Math.imul(hc ^ (hc >>> 13), 1274126177);
-          const coarse01 = ((hc ^ (hc >>> 16)) >>> 0) / 4294967295;
-
-          const cxMed = ((px + jxC * 0.5) / 3) | 0;
-          const cyMed = ((py + jyC * 0.5) / 4) | 0;
-          let hm = (Math.imul(cxMed, 2246822519) ^ Math.imul(cyMed, 3266489917) ^ 0x165667b1) | 0;
-          hm = Math.imul(hm ^ (hm >>> 13), 1274126177);
-          const med01 = ((hm ^ (hm >>> 16)) >>> 0) / 4294967295;
-
-          let h = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x5bd1e995) | 0;
-          h = Math.imul(h ^ (h >>> 13), 1274126177);
-          const grain01 = ((h ^ (h >>> 16)) >>> 0) / 4294967295;
-
-          const glossFade = rgh < 96 ? 0.35 : 1.0;
-          const rawGrain = ((coarse01 - 0.5) * 23.0 + (med01 - 0.5) * 13.0 + (grain01 - 0.5) * 9.0) * glossFade;
-          const lumPre = 0.299 * cr + 0.587 * cg + 0.114 * cb;
-          const darkPressProtect = clamp((lumPre - 20.0) / 36.0, 0.16, 1.0);
-          const paintProtect = lumPre > 118.0 ? 0.32 : 1.0;
-          const grainDelta = (rawGrain < -5.2 ? -5.2 : (rawGrain > 13.5 ? 13.5 : rawGrain)) * darkPressProtect * paintProtect;
-          cr += grainDelta;
-          cg += grainDelta;
-          cb += grainDelta;
-
-          let extraCoolBias = 0.0;
-
-          const inOutskirtsAveExt = isFullUrban && (wx < 0.0 || wx >= mapW) && wz >= aveTopWorldZ;
-          if (inOutskirtsAveExt || !isHardBlockCell(gx, gy)) {
-            const lx = wx - gx * S;
-            const isNearBldg = inOutskirtsAveExt ? (gy === southStartGy) : (nearBlockCell[gy * W + gx] === 1);
-            const swSdf = inOutskirtsAveExt
-              ? (gy === southStartGy ? (EXT_NORTH_SIDEWALK_M - (wz - aveTopWorldZ)) : -99.0)
-              : (isNearBldg ? evalCellSidewalk(gx, gy, lx, lz) : -99.0);
-            const dWall = inOutskirtsAveExt
-              ? Math.max(0.0, wz - aveTopWorldZ)
-              : (isNearBldg ? minDistToHardBlocks(wx, wz) : 99.0);
-
-            // (A) Intra-quarter matte dark-slate courtyard paving / broken yard slabs (screenYardRGB ~ 28,34,44; luma 31..36, B-R >= +10)
-            const yardK = (!inOutskirtsAveExt && swSdf <= 0.0) ? evalCourtyardBlend(wx, wz, gx, gy) : 0.0;
-            if (yardK > 0.01) {
-              const SLAB_M = 1.25;
-              const sxSlab = Math.floor((wx + 12.0) / SLAB_M);
-              const szSlab = Math.floor((wz + 12.0) / SLAB_M);
-              const fxS = ((wx + 12.0) / SLAB_M) - sxSlab;
-              const fzS = ((wz + 12.0) / SLAB_M) - szSlab;
-              const dSlabEdge = Math.min(Math.min(fxS, 1.0 - fxS), Math.min(fzS, 1.0 - fzS)) * SLAB_M;
-              const slabRnd = hash2i(sxSlab, szSlab, 901);
-              const yardNoise = vnoise2(wx * 2.2, wz * 2.2, 905);
-
-              let yr = 98.5 + slabRnd * 4.5 + (yardNoise - 0.5) * 4.5 + ((med01 - 0.5) * 5.5 + (grain01 - 0.5) * 4.5);
-              let yRgh = 236.0;
-
-              if (slabRnd > 0.52) {
-                const diag = Math.abs((fxS - 0.48) * 0.76 + (fzS - 0.52) * (slabRnd > 0.76 ? -0.65 : 0.65) + (yardNoise - 0.5) * 0.16);
-                if (diag < 0.022) {
-                  const ck = 1.0 - diag / 0.022;
-                  yr = lerp(yr, 64.0, ck * 0.68);
-                  yRgh = 244.0;
-                }
-              }
-              if (slabRnd < 0.24 && yardNoise < 0.44) {
-                yr = lerp(yr, 80.0 + (coarse01 - 0.5) * 8.0, 0.70);
-              }
-              if (dSlabEdge < 0.028) {
-                const jk = 1.0 - smooth01(0.008, 0.028, dSlabEdge);
-                yr = lerp(yr, 58.0, jk * 0.74);
-              }
-
-              cr = lerp(cr, yr - 3.0, yardK);
-              cg = lerp(cg, yr, yardK);
-              cb = lerp(cb, yr + 4.5, yardK);
-              rgh = lerp(rgh, yRgh, yardK);
-              extraCoolBias = Math.max(extraCoolBias, yardK * 1.1);
-            }
-
-            // (B) Flat 0.45m dark blind-area apron (`отмостка`) flush with the ground against uncurbed building walls & blind end-walls!
-            if (!inOutskirtsAveExt && swSdf <= 0.0 && dWall <= 0.47) {
-              const apronMask = 1.0 - smooth01(0.42, 0.47, dWall);
-              const seamLine = Math.abs(dWall - 0.44) < 0.018 ? 1.0 : 0.0;
-              const transJoint = Math.min(
-                Math.abs(((wx + 10.0) % 1.5) - 0.75),
-                Math.abs(((wz + 10.0) % 1.5) - 0.75)
-              ) < 0.014 ? 0.65 : 0.0;
-              const wallDamp = 1.0 - smooth01(0.0, 0.16, dWall);
-              let ar = 68.0 + (med01 - 0.5) * 7.0 - wallDamp * 12.0 - seamLine * 15.0 - transJoint * 10.0;
-              ar = clamp(ar, 44.0, 78.0);
-              cr = lerp(cr, ar - 1.5, apronMask * 0.90);
-              cg = lerp(cg, ar, apronMask * 0.90);
-              cb = lerp(cb, ar + 2.5, apronMask * 0.90);
-              rgh = lerp(rgh, 234.0, apronMask * 0.85);
-            }
-
-            // (C) Straight 0.12m Red-Line Curb & Sidewalk (screenCurbLuma = 37..44, cold grey B > G > R, 0 rounded collars!)
-            if (swSdf > -0.16) {
-              const chipK = evalCurbChipAt(wx, wz);
-              if (swSdf <= 0.0) {
-                const gT = 1.0 - smooth01(0.0, 0.16, -swSdf);
-                const gk = gT * 0.52;
-                cr = lerp(cr, 58, gk);
-                cg = lerp(cg, 61, gk);
-                cb = lerp(cb, 65, gk);
-                rgh = lerp(rgh, 164, gk * 0.60);
-                if (chipK > 0.32 && grain01 > 0.78 && swSdf > -0.070) {
-                  cr = 92; cg = 95; cb = 100; rgh = 232;
-                }
-              } else {
-                const curbAntiAlias = smooth01(0.0, 0.012, swSdf);
-                const inCurbStone = 1.0 - smooth01(0.105, 0.124, swSdf);
-
-                const ixSlab = Math.floor(wx + 24.0);
-                const izSlab = Math.floor(wz + 24.0);
-                const fxSlab = (wx + 24.0) - ixSlab;
-                const fzSlab = (wz + 24.0) - izSlab;
-                const dJointX = Math.min(fxSlab, 1.0 - fxSlab);
-                const dJointZ = Math.min(fzSlab, 1.0 - fzSlab);
-                const minJoint = Math.min(dJointX, dJointZ);
-
-                const poreDelta = ((med01 - 0.5) * 7.0 + (grain01 - 0.5) * 6.0);
-                const slabSeed = hash2i(ixSlab, izSlab, 907);
-                const dustW = vnoise2(wx * 2.1, wz * 2.1, 911);
-                let sr = 101.0 + slabSeed * 5.0 + (dustW - 0.5) * 4.5 + poreDelta;
-                let sRgh = 232.0;
-
-                if (slabSeed > 0.70 && swSdf > 0.12) {
-                  const crkCoord = Math.abs((fxSlab - 0.5) * 0.78 + (fzSlab - 0.5) * (slabSeed > 0.85 ? -0.62 : 0.62) + (dustW - 0.5) * 0.12);
-                  if (crkCoord < 0.013) {
-                    const ck = 1.0 - crkCoord / 0.013;
-                    sr = lerp(sr, 66.0, ck * 0.68);
-                  }
-                }
-
-                if (minJoint < 0.026 && swSdf > 0.11) {
-                  const jk = 1.0 - smooth01(0.008, 0.026, minJoint);
-                  sr = lerp(sr, 62.0, jk * 0.78);
-                }
-
-                if (dWall < 0.22) {
-                  const wk = clamp(1.0 - dWall / 0.22, 0.0, 1.0);
-                  sr *= (1.0 - 0.12 * wk);
-                }
-
-                if (inCurbStone > 0.01) {
-                  const curbJoint = minJoint < 0.022 ? 0.68 : 0.0;
-                  let br = lerp(107.0, 66.0, curbJoint) + poreDelta * 0.35;
-                  const gougeReach = chipK * 0.120;
-                  if (chipK > 0.06 && swSdf < gougeReach + 0.022) {
-                    const crushDepthK = swSdf < gougeReach ? 1.0 : 0.55;
-                    br = lerp(br, 70.0 + poreDelta * 0.40, crushDepthK);
-                    sRgh = 242.0;
-                  }
-                  sr = lerp(sr, br, inCurbStone);
-                }
-
-                sr = clamp(sr, 54.0, 114.0);
-                cr = lerp(cr, sr - 1.5, curbAntiAlias);
-                cg = lerp(cg, sr, curbAntiAlias);
-                cb = lerp(cb, sr + 2.0, curbAntiAlias);
-                rgh = lerp(rgh, sRgh, curbAntiAlias);
-              }
-            }
-          }
-
-          if (isFullUrban) {
-            const sideMinX = wz >= aveTopWorldZ ? minWorldX : -0.26;
-            const sideMaxX = wz >= aveTopWorldZ ? maxWorldX : (mapW + 0.26);
-            const borderDist = Math.min(Math.min(wx - sideMinX, sideMaxX - wx), wz - minWorldZ);
-            if (borderDist < 2.2) {
-              const ef = 1.0 - smooth01(0.0, 2.2, Math.max(0.0, borderDist));
-              const bk = ef * ef * 0.80;
-              cr = lerp(cr, 70, bk);
-              cg = lerp(cg, 73, bk);
-              cb = lerp(cb, 78, bk);
-              rgh = lerp(rgh, 224, bk);
-            }
-          }
-
-          // Strict cold steel-charcoal ordering R < G < B across 100% of 4096x4096 texels (0.0% warm/brown pixels!)
-          const lumPx = 0.299 * cr + 0.587 * cg + 0.114 * cb;
-          const coolHalf = clamp(lumPx * 0.017 + 1.85 + extraCoolBias, 1.85, 5.6);
-          const rOut = clamp(Math.round(lumPx - coolHalf), 0, 250);
-          const bOut = clamp(Math.max(rOut + 3, Math.round(lumPx + coolHalf)), 3, 255);
-          const gOut = clamp(Math.round(0.42 * rOut + 0.58 * bOut), rOut + 1, bOut - 1);
-
-          ad[p]     = rOut;
-          ad[p + 1] = gOut;
-          ad[p + 2] = bOut;
-          ad[p + 3] = rgh < 36 ? 36 : (rgh > 246 ? 246 : (rgh | 0));
-        }
-      }
-
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y0, TEX_SZ, STRIP_H, gl.RGBA, gl.UNSIGNED_BYTE, ad);
-    }
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, albCv);
 
     albCv.width = 1; albCv.height = 1;
-    rghCv.width = 1; rghCv.height = 1;
 
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
@@ -4396,6 +4333,12 @@ export class Renderer3D {
       gl.texParameterf(gl.TEXTURE_2D, anisoExt.TEXTURE_MAX_ANISOTROPY_EXT, appliedAniso);
     }
     gl.bindTexture(gl.TEXTURE_2D, null);
+
+    const tBakeEnd = performance.now();
+    this._perfStartup = this._perfStartup || {};
+    this._perfStartup.roadMegatextureBakeMs = +(tBakeEnd - tBakeStart).toFixed(1);
+    this._perfStartup.roadTexUploadMs = +(tBakeEnd - tUploadStart).toFixed(1);
+    this._perfStartup.roadBakeCalls = (this._perfStartup.roadBakeCalls || 0) + 1;
 
     this._anisotropyApplied = appliedAniso;
     this._roadMegatexture = tex;
@@ -5226,6 +5169,7 @@ export class Renderer3D {
       aveZebraCentersX,
       hash2i, vnoise2, smooth01,
       isHardBlockCell, isStreetCell, isThroughRoadCell, isCourtyardCell,
+      cellSwW, cellSwE, cellSwN, cellSwS,
       nsCorridors, ewCorridors,
       minDistToHardBlocks, evalCellSidewalk, evalCurbChipAt,
       halfLaneStrips, milledRepairPatches, manholes,
@@ -5379,8 +5323,8 @@ export class Renderer3D {
       if (zs) zs.craters++;
     }
 
-    const BASE_SUB = 10;
-    const CRATER_SUB = 16;
+    const BASE_SUB = 2;
+    const CRATER_SUB = 10;
     const MAX_K = 26;
     const gridV = Array.from({ length: MAX_K * MAX_K }, () => new Float64Array(8));
     const gridN = Array.from({ length: MAX_K * MAX_K }, () => new Float64Array(3));
@@ -18043,10 +17987,8 @@ export class Renderer3D {
     this._lastSwitchYawInfo = null;
     this._defendAnimCount = 0;
     this._emergencyLightActiveCount = 0;
-    this._streetLamps = [];
-    this._streetPoles = [];
-    this._streetObstacleFootprints = [];
-    this._streetObsQuantSet = new Set();
+    // Stage 2.66 (?v=266a): Preserve _streetLamps, _streetPoles & _streetObstacleFootprints when terrain VBOs are cached;
+    // _ensureTerrainBuffers(state) replaces them automatically whenever _terrainSig changes.
     this._scratchLampPush = [0, 0, 999];
     this._unitMoveSettleMap = new Map();
     this._minLampClearanceObservedM = 999;
@@ -18262,7 +18204,8 @@ export class Renderer3D {
     this._shadowIdleSkipCount = 0;
     damageTracker.reset();
     this.resetBuildingCutawayImmediate();
-    this.invalidateTerrain();
+    // Stage 2.66 (?v=266a): Do NOT call this.invalidateTerrain() on match reset;
+    // _ensureTerrainBuffers(state) already checks _computeTerrainSig(state) and reuses cached VBOs when layout matches!
   }
 
   /**
@@ -21522,17 +21465,57 @@ export class Renderer3D {
     return h + (acc >>> 0).toString(36);
   }
 
+  _buildBuildingCutBuf(cutKey, rawCutawayData, plinthVerts = null) {
+    let srcData = rawCutawayData;
+    if (plinthVerts && plinthVerts.length > 0) {
+      const mergedCut = new Float32Array(rawCutawayData.length + plinthVerts.length);
+      mergedCut.set(plinthVerts, 0);
+      mergedCut.set(rawCutawayData, plinthVerts.length);
+      srcData = mergedCut;
+    }
+    let maxCutY = 0;
+    const cutLen = srcData.length;
+    for (let ci = 1; ci < cutLen; ci += 11) {
+      if (srcData[ci] > 0.45) srcData[ci] = 0.45;
+      if (srcData[ci] > maxCutY) maxCutY = srcData[ci];
+    }
+    const orderedCut = new Float32Array(cutLen);
+    const wallScratch = new Float32Array(cutLen);
+    let fOff = 0, wOff = 0;
+    for (let ti = 0; ti + 32 < cutLen; ti += 33) {
+      const ly0 = srcData[ti + 1], ly1 = srcData[ti + 12], ly2 = srcData[ti + 23];
+      const maxLy = ly0 > ly1 ? (ly0 > ly2 ? ly0 : ly2) : (ly1 > ly2 ? ly1 : ly2);
+      if (maxLy <= 0.025 || maxLy >= 0.42) {
+        for (let k = 0; k < 33; k++) wallScratch[wOff + k] = srcData[ti + k];
+        wOff += 33;
+      } else {
+        for (let k = 0; k < 33; k++) orderedCut[fOff + k] = srcData[ti + k];
+        fOff += 33;
+      }
+    }
+    if (wOff > 0) orderedCut.set(wallScratch.subarray(0, wOff), fOff);
+    const cutFloorVertCount = Math.floor(fOff / 11);
+    const buf = this.cache.upload(cutKey, orderedCut.subarray(0, fOff + wOff));
+    return { buf, cutFloorVertCount, maxCutY };
+  }
+
   _ensureTerrainBuffers(state) {
     const sig = this._computeTerrainSig(state);
     if (sig === this._terrainSig && (this.cache._map.has('terrain:solidGround') || this.cache._map.has('terrain:cleanStreets'))) return;
+    const tEnsureStart = performance.now();
+    this._perfStartup = this._perfStartup || {};
+    this._perfStartup.prevSig = this._terrainSig;
+    this._perfStartup.lastSig = sig;
+    this._perfStartup.hasCleanBefore = this.cache._map.has('terrain:cleanStreets');
     this._terrainSig = sig;
+    this._perfStartup.ensureTerrainBuilds = (this._perfStartup.ensureTerrainBuilds || 0) + 1;
     // Preserve per-building cutaway state across same-scenario terrain rebuilds (e.g. RPG wall_breach) so cutaway NEVER resets to 0 mid-frame!
     const prevBuildingCut = new Map();
     const sameScenarioRebuild = this._lastTerrainScenarioId != null && this._lastTerrainScenarioId === (state?.scenarioId || null);
     this._lastTerrainScenarioId = state?.scenarioId || null;
-    // Stage 2.12z-fix: Pre-warm GPU VBOs for all unit rigs present in the match (including fogged enemy units)
-    // once at scenario load so first reveal during AI turn never stalls the GPU command queue with lazy gl.bufferData uploads.
-    if (!sameScenarioRebuild && Array.isArray(state?.units) && this.cache && this.gl) {
+    // Stage 2.66 (?v=266a): Defer offscreen/fogged unit rig GPU pre-warm to after frame 1 so cold battle entry stays crisp (< 450 ms).
+    if (!sameScenarioRebuild && Array.isArray(state?.units) && this.cache && this.gl && typeof setTimeout === 'function') {
+      const unitPairs = [];
       const seenRigKeys = new Set();
       for (let ui = 0; ui < state.units.length; ui++) {
         const u = state.units[ui];
@@ -21541,19 +21524,28 @@ export class Renderer3D {
         const pairKey = `${u.typeId}:${facTag}`;
         if (seenRigKeys.has(pairKey)) continue;
         seenRigKeys.add(pairKey);
-        const rig = getUnitRig3D(u.typeId, facTag);
-        if (!rig || !Array.isArray(rig.nodes)) continue;
-        for (let ni = 0; ni < rig.nodes.length; ni++) {
-          const node = rig.nodes[ni];
-          if (!node || !node.vertices || node.vertices.length === 0) continue;
-          const bufKey = `rig:${u.typeId}:${facTag}:${node.name}`;
-          const buf = this.cache.getOrUpload(bufKey, node.vertices);
-          node._vboCacheOwner = this.cache;
-          node._vboGl = this.gl;
-          node._vboFacTag = facTag;
-          node._vboEntry = buf;
-        }
+        unitPairs.push([u.typeId, facTag]);
       }
+      setTimeout(() => {
+        if (!this.cache || !this.gl || this.gl.isContextLost?.()) return;
+        const tRig0 = performance.now();
+        for (let pi = 0; pi < unitPairs.length; pi++) {
+          const [typeId, facTag] = unitPairs[pi];
+          const rig = getUnitRig3D(typeId, facTag);
+          if (!rig || !Array.isArray(rig.nodes)) continue;
+          for (let ni = 0; ni < rig.nodes.length; ni++) {
+            const node = rig.nodes[ni];
+            if (!node || !node.vertices || node.vertices.length === 0) continue;
+            const bufKey = `rig:${typeId}:${facTag}:${node.name}`;
+            const buf = this.cache.getOrUpload(bufKey, node.vertices);
+            node._vboCacheOwner = this.cache;
+            node._vboGl = this.gl;
+            node._vboFacTag = facTag;
+            node._vboEntry = buf;
+          }
+        }
+        this._perfStartup.unitRigPrewarmDeferredMs = +(performance.now() - tRig0).toFixed(1);
+      }, 180);
     }
     // Release stale per-building GPU buffers before uploading new map buildings
     for (let i = 0; i < this._buildings.length; i++) {
@@ -21573,6 +21565,9 @@ export class Renderer3D {
       }
     }
     this.cache.deleteKey('terrain:solidGroundDepth');
+    this.cache.deleteKey('terrain:bldgPlinths');
+    const bldgPlinthChunks = [];
+    let bldgPlinthTotalFloats = 0;
     this.cache.deleteKey('terrain:outskirts76m');
     this.cache.deleteKey('terrain:outskirtsCuttableFull');
     this.cache.deleteKey('terrain:outskirtsCuttablePlinth');
@@ -21582,7 +21577,10 @@ export class Renderer3D {
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
     if (this._buildingCutGrid) this._buildingCutGrid.fill(null);
+    const tTerrain3d0 = performance.now();
     const { solid, streetWires, snowRim, water, foliage, steppeGrid, sampleGroundY, buildings, canopyObstacles, wirePerchAnchors, streetLamps, streetPoles, danglingCables, stage3Anchors, fireAnchors, vehicleObstacles, terrainVisualMeta } = buildBattlefieldTerrain3D(state, this._destroyedBridges);
+    this._perfStartup.buildTerrain3DMs = +(performance.now() - tTerrain3d0).toFixed(1);
+    const tSolid0 = performance.now();
     this._terrainVisualMeta = terrainVisualMeta || null;
     const rawSampleGY = typeof sampleGroundY === 'function' ? sampleGroundY : null;
     if (state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon') {
@@ -21937,12 +21935,14 @@ export class Renderer3D {
       const useTwoRingOutskirts76m = state.scenarioId !== 'free_battle';
       const totalFloats = finalSolid.length - (finalSolid.length % 33);
       const totalTris = totalFloats / 33;
-      if (nVehObs > 0 || isBakhmutSt) {
+      const isFullUrbanPre = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
+      if (nVehObs > 0 || (isBakhmutSt && !isFullUrbanPre)) {
         // Apply rigid vehicle shift & small loose street prop (>= 0.20m) grid-line clearance on a mutable copy when needed
         finalSolid = new Float32Array(finalSolid);
         for (let ti = 0; ti < totalFloats; ti += 33) {
-          const cx0 = (finalSolid[ti] + finalSolid[ti + 11] + finalSolid[ti + 22]) / 3.0;
           const cy0 = (finalSolid[ti + 1] + finalSolid[ti + 12] + finalSolid[ti + 23]) / 3.0;
+          if (cy0 <= 0.008 || cy0 >= 1.85) continue;
+          const cx0 = (finalSolid[ti] + finalSolid[ti + 11] + finalSolid[ti + 22]) / 3.0;
           const cz0 = (finalSolid[ti + 2] + finalSolid[ti + 13] + finalSolid[ti + 24]) / 3.0;
           if (cx0 < 0.02 || cz0 < 0.02 || cx0 > mapWWorldSt - 0.02 || cz0 > mapHWorldSt - 0.02) continue;
           const gC = sampleGY ? sampleGY(cx0, cz0) : 0.0;
@@ -21961,6 +21961,7 @@ export class Renderer3D {
               continue;
             }
           }
+          if (isFullUrbanPre) continue;
           // Small loose decorative street debris / tires / bricks (footprint < 0.24m, 0.008 < relY < 0.30m): keep >= 0.20m off integer cell lines!
           if (relYC > 0.008 && relYC < 0.30 && finalSolid[ti + 9] < 0.29) {
             const spanX = Math.max(finalSolid[ti], finalSolid[ti + 11], finalSolid[ti + 22]) - Math.min(finalSolid[ti], finalSolid[ti + 11], finalSolid[ti + 22]);
@@ -22085,6 +22086,10 @@ export class Renderer3D {
             continue;
           }
           isObsMask[triIdx] = 6;
+          continue;
+        }
+        if (isFullUrbanGridSt && !outsideFence && maxYT < 0.085) {
+          isObsMask[triIdx] = 2;
           continue;
         }
         const g0 = rawSampleGY ? rawSampleGY(x0, z0) : 0.0;
@@ -22274,7 +22279,7 @@ export class Renderer3D {
           if (isBakhmutSt && rawOnSide && !rawOnS && rawCzF > aveTopWzSt - 0.18) {
             continue;
           }
-          fenceData.set(finalSolid.subarray(ti, ti + 33), fWp);
+          for (let k = 0; k < 33; k++) fenceData[fWp + k] = finalSolid[ti + k];
           // Stage 2.23n Node 1.2: Shift entire PO-2 concrete fence, foundation sockets, Y-posts & gate pillars OUTWARD
           // so the innermost face of 0.30m-thick gate pillars moves from +0.01m to exact -0.240m / worldW+0.240m / worldH+0.240m,
           // freeing 100% of playable border cells [0..worldW] x [0..worldH] to full exact 2.000 x 2.000m dimensions!
@@ -22318,12 +22323,12 @@ export class Renderer3D {
           continue;
         }
         if (mCode === 5) {
-          poleData.set(finalSolid.subarray(ti, ti + 33), pWp);
+          for (let k = 0; k < 33; k++) poleData[pWp + k] = finalSolid[ti + k];
           pWp += 33;
           continue;
         }
         if (mCode === 1 || mCode === 3 || mCode === 4) {
-          obsData.set(finalSolid.subarray(ti, ti + 33), oWp);
+          for (let k = 0; k < 33; k++) obsData[oWp + k] = finalSolid[ti + k];
           if (mCode === 1 && isBakhmutSt) {
             // Stage 2.19a Node 1.2: Tone down neon-orange barrel lids (y ~ 0.35..1.35m) to dark rusted metal!
             for (let vk = 0; vk < 33; vk += 11) {
@@ -22381,7 +22386,7 @@ export class Renderer3D {
           }
           oWp += 33;
         } else {
-          groundData.set(finalSolid.subarray(ti, ti + 33), gWp);
+          for (let k = 0; k < 33; k++) groundData[gWp + k] = finalSolid[ti + k];
           gWp += 33;
         }
       }
@@ -22460,7 +22465,10 @@ export class Renderer3D {
           }
         }
       }
-      const cleanStreetsArr = useCleanTopologicalStreets ? this._buildCleanTopologicalStreetsVbo(state, actualBldgMask) : null;
+      const tStreets0 = performance.now();
+    this._perfStartup.solidFilterMs = +(tStreets0 - tSolid0).toFixed(1);
+    const cleanStreetsArr = useCleanTopologicalStreets ? this._buildCleanTopologicalStreetsVbo(state, actualBldgMask) : null;
+    this._perfStartup.cleanStreetsVboMs = +(performance.now() - tStreets0).toFixed(1);
       if (cleanStreetsArr && cleanStreetsArr.length > 0) {
         this._rawCleanStreetsArr = cleanStreetsArr;
         this._cleanStreetsFogHash = -1;
@@ -22536,7 +22544,8 @@ export class Renderer3D {
         this._solidObsSqKey = '';
         this.cache.deleteKey('terrain:solidObstacles');
       }
-      const streetProps256Arr = useCleanTopologicalStreets ? this._buildAssaultStreetProps256a(state, actualBldgMask) : null;
+      const deferProps256 = Boolean(useCleanTopologicalStreets && typeof requestAnimationFrame === 'function' && !sameScenarioRebuild);
+      const streetProps256Arr = (useCleanTopologicalStreets && !deferProps256) ? this._buildAssaultStreetProps256a(state, actualBldgMask) : null;
       const basePoleSlice = (poleData.length > 0 && pWp > 0)
         ? (pWp === poleData.length ? poleData : poleData.subarray(0, pWp))
         : null;
@@ -22555,6 +22564,24 @@ export class Renderer3D {
       } else {
         this._rawStreetPolesArr = null;
         this.cache.deleteKey('terrain:streetPoles');
+      }
+      if (deferProps256) {
+        const deferredPropsSig = sig;
+        const savedBasePoles = basePoleSlice;
+        const savedBldgMask = actualBldgMask;
+        requestAnimationFrame(() => {
+          if (this._terrainSig !== deferredPropsSig || !this.gl || this.gl.isContextLost?.() || !this.cache) return;
+          const p256 = this._buildAssaultStreetProps256a(state, savedBldgMask);
+          if (!p256 || !p256.length) return;
+          let mergedPoles = p256;
+          if (savedBasePoles && savedBasePoles.length > 0) {
+            mergedPoles = new Float32Array(savedBasePoles.length + p256.length);
+            mergedPoles.set(savedBasePoles, 0);
+            mergedPoles.set(p256, savedBasePoles.length);
+          }
+          this._rawStreetPolesArr = mergedPoles;
+          this.cache.upload('terrain:streetPoles', mergedPoles);
+        });
       }
       if (fenceData.length > 0 && fWp > 0) {
         let fenceFinal = fWp === fenceData.length ? fenceData : fenceData.subarray(0, fWp);
@@ -22721,7 +22748,7 @@ export class Renderer3D {
       outRgbSpec[5] = warmMix;
     };
     this._streetWiresVisualTelemetry = null;
-    if (streetWires && streetWires.length > 0) {
+    const uploadStreetWiresNow = () => {
       const bakedStreetWires = new Float32Array(streetWires);
       const wireTmp = [0, 0, 0, 0, 999, 0];
       const WIRE_RAD_EXPAND_M = 0.0040; // Expand 0.0085m -> 0.0125m radius (0.025m diameter: sleek continuous filament on 1080p/720p)
@@ -22792,6 +22819,17 @@ export class Renderer3D {
       };
       this._rawStreetWiresArr = bakedStreetWires;
       this.cache.upload('prop:streetWires', bakedStreetWires);
+    };
+    if (streetWires && streetWires.length > 0) {
+      if (typeof requestAnimationFrame === 'function' && !sameScenarioRebuild) {
+        const deferredWiresSig = sig;
+        requestAnimationFrame(() => {
+          if (this._terrainSig !== deferredWiresSig || !this.gl || this.gl.isContextLost?.() || !this.cache) return;
+          uploadStreetWiresNow();
+        });
+      } else {
+        uploadStreetWiresNow();
+      }
     } else {
       this._rawStreetWiresArr = null;
       this.cache.deleteKey('prop:streetWires');
@@ -22858,6 +22896,7 @@ export class Renderer3D {
         farOutskirtsAmberWindowsCount: 0,
         nearOutskirtsLitWindowsCount: 0
       };
+      const tBldgLoopStart = performance.now();
       this._b255StatsAcc = b255Stats;
       for (let i = 0; i < buildings.length; i++) {
         const b = buildings[i];
@@ -22870,8 +22909,8 @@ export class Renderer3D {
         const limMaxX = extE ? (halfCellM - BLDG_GRID_INSET) : halfCellM;
         const limMinZ = extN ? (-halfCellM + BLDG_GRID_INSET) : -halfCellM;
         const limMaxZ = extS ? (halfCellM - BLDG_GRID_INSET) : halfCellM;
-        let curMinX = Infinity, curMaxX = -Infinity, curMinZ = Infinity, curMaxZ = -Infinity;
-        const scanBoundsXZ = (arr) => {
+        let curMinX = Infinity, curMaxX = -Infinity, curMinZ = Infinity, curMaxZ = -Infinity, curMinY = Infinity;
+        const scanBoundsXZ = (arr, trackY = false) => {
           if (!arr || arr.length === 0) return;
           for (let vi = 0; vi + 2 < arr.length; vi += 11) {
             const lx = arr[vi], lz = arr[vi + 2];
@@ -22879,11 +22918,14 @@ export class Renderer3D {
             if (lx > curMaxX) curMaxX = lx;
             if (lz < curMinZ) curMinZ = lz;
             if (lz > curMaxZ) curMaxZ = lz;
+            if (trackY) {
+              const ly = arr[vi + 1];
+              if (ly < curMinY) curMinY = ly;
+            }
           }
         };
-        scanBoundsXZ(b.data);
-        scanBoundsXZ(b.cutawayData);
-        scanBoundsXZ(b.winGlowData);
+        scanBoundsXZ(b.data, true);
+        if (b.winGlowData && b.winGlowData.length > 0) scanBoundsXZ(b.winGlowData, false);
         const needInsetX = curMinX < limMinX - 1e-4 || curMaxX > limMaxX + 1e-4;
         const needInsetZ = curMinZ < limMinZ - 1e-4 || curMaxZ > limMaxZ + 1e-4;
         if (needInsetX || needInsetZ) {
@@ -22913,8 +22955,7 @@ export class Renderer3D {
             }
           };
           applyInsetXZ(b.data);
-          applyInsetXZ(b.cutawayData);
-          applyInsetXZ(b.winGlowData);
+          if (b.winGlowData && b.winGlowData.length > 0) applyInsetXZ(b.winGlowData);
           if (b.facadeSpec) {
             const fs = b.facadeSpec;
             const fsMinX = Math.max(limMinX, (fs.cxOff || 0) - (fs.w || 1.56) * 0.5);
@@ -22943,19 +22984,12 @@ export class Renderer3D {
             }
           }
         }
-        // Stage 2.37 (?v=237a): Strict VERTICAL concrete foundation plinth wall (`ny = 0`) right at the building cell border
-        // (`0.028m` inside street-facing edges so `ov:movePerim` `0.021m` half-width stays 100% clear) from horizontal sidewalk
-        // level (`wy = 0.015m .. Y_CURB_TOP = 0.062m`) vertically up to `b.wy` (`0.55m` on `elev >= 1`), with dark dusty Ambient
-        // Occlusion in the inner corner and ZERO diagonal sloped road-to-plinth triangles (`slopedRoadToPlinthTriangles === 0`)!
-        let bMinX = Infinity, bMaxX = -Infinity, bMinZ = Infinity, bMaxZ = -Infinity, bMinY = Infinity;
-        for (let vi = 0; vi + 2 < b.data.length; vi += 11) {
-          const lx = b.data[vi], ly = b.data[vi + 1], lz = b.data[vi + 2];
-          if (lx < bMinX) bMinX = lx;
-          if (lx > bMaxX) bMaxX = lx;
-          if (ly < bMinY) bMinY = ly;
-          if (lz < bMinZ) bMinZ = lz;
-          if (lz > bMaxZ) bMaxZ = lz;
-        }
+        // Stage 2.37 (?v=237a): Reuse bounds from scanBoundsXZ above (0 redundant 267k-vertex pass!)
+        const bMinX = needInsetX ? Math.max(curMinX, limMinX) : curMinX;
+        const bMaxX = needInsetX ? Math.min(curMaxX, limMaxX) : curMaxX;
+        const bMinZ = needInsetZ ? Math.max(curMinZ, limMinZ) : curMinZ;
+        const bMaxZ = needInsetZ ? Math.min(curMaxZ, limMaxZ) : curMaxZ;
+        const bMinY = curMinY;
         const bWyVal = Number.isFinite(b.wy) ? b.wy : 0.0;
         let moundMaskBufUploaded = null;
         const moundMaskKey = `bldg_mound:${b.gx},${b.gy}`;
@@ -23107,25 +23141,16 @@ export class Renderer3D {
             }
           }
 
-          // Audit playable building vertices for any warm/yellow lit window tint
-          for (let vi = 0; vi + 8 < b.data.length; vi += 11) {
-            const vr = b.data[vi + 6], vg = b.data[vi + 7], vb = b.data[vi + 8];
-            if (vr > 0.38 && vg > 0.25 && vr > vb * 1.65 && vg > vb * 1.30) {
-              b255Stats.warmYellowBuildVerticesCount++;
-            }
-          }
           const pVerts = pMb.vertexCount > 0 ? pMb.build() : null;
           if (pVerts && pVerts.length > 0) {
-            const mergedFull = new Float32Array(b.data.length + pVerts.length);
-            mergedFull.set(pVerts, 0);
-            mergedFull.set(b.data, pVerts.length);
-            b.data = mergedFull;
-            if (b.cutawayData && b.cutawayData.length > 0) {
-              const mergedCut = new Float32Array(b.cutawayData.length + pVerts.length);
-              mergedCut.set(pVerts, 0);
-              mergedCut.set(b.cutawayData, pVerts.length);
-              b.cutawayData = mergedCut;
+            const pWx = b.wx || 0, pWy = b.wy || 0, pWz = b.wz || 0;
+            for (let pi = 0; pi + 2 < pVerts.length; pi += 11) {
+              pVerts[pi] += pWx;
+              pVerts[pi + 1] += pWy;
+              pVerts[pi + 2] += pWz;
             }
+            bldgPlinthChunks.push(pVerts);
+            bldgPlinthTotalFloats += pVerts.length;
           }
         }
         const fullBufUploaded = this.cache.upload(b.key, b.data);
@@ -23133,36 +23158,20 @@ export class Renderer3D {
         let cutBufUploaded = null;
         let cutFloorVertCount = 0;
         let maxCutY = 0;
-        if (b.cutawayData && b.cutawayData.length > 0) {
-          // Stage 2.22b Node 2.1: Hard geometric ceiling on cutaway plinth vertices (<= 0.45m) so no stray roof/parapet floats above cut buildings!
-          for (let ci = 1; ci < b.cutawayData.length; ci += 11) {
-            if (b.cutawayData[ci] > 0.45) b.cutawayData[ci] = 0.45;
-            if (b.cutawayData[ci] > maxCutY) maxCutY = b.cutawayData[ci];
-          }
-          // Partition single cutaway VBO into `[0 .. cutFloorVertCount]` (interior room floor, patches & low room props `stencil = 0x00`)
-          // followed by `[cutFloorVertCount .. count]` (exterior `0.45m` cutaway perimeter walls & `-b.wy..0.02m` foundation plinth `stencil = 0x01`)!
-          const floorTris = [];
-          const wallTris = [];
-          for (let ti = 0; ti + 32 < b.cutawayData.length; ti += 33) {
-            const ly0 = b.cutawayData[ti + 1], ly1 = b.cutawayData[ti + 12], ly2 = b.cutawayData[ti + 23];
-            const maxLy = Math.max(ly0, ly1, ly2);
-            const isExteriorWallOrPlinth = maxLy <= 0.025 || maxLy >= 0.42;
-            const dstArr = isExteriorWallOrPlinth ? wallTris : floorTris;
-            for (let k = 0; k < 33; k++) dstArr.push(b.cutawayData[ti + k]);
-          }
-          const orderedCut = new Float32Array(floorTris.length + wallTris.length);
-          orderedCut.set(floorTris, 0);
-          orderedCut.set(wallTris, floorTris.length);
-          cutFloorVertCount = Math.floor(floorTris.length / 11);
-          cutBufUploaded = this.cache.upload(cutKey, orderedCut);
+        const rawCutawayData = (b.cutawayData && b.cutawayData.length > 0) ? b.cutawayData : null;
+        const savedCut = prevBuildingCut.get(`${b.gx},${b.gy}`);
+        const initCut = savedCut ? clamp(savedCut.currentCut || 0, 0, 1) : 0;
+        const initWantCut = savedCut ? Boolean(savedCut.wantCut) : false;
+        if (rawCutawayData && (initCut > 0.001 || initWantCut)) {
+          const built = this._buildBuildingCutBuf(cutKey, rawCutawayData, null);
+          cutBufUploaded = built.buf;
+          cutFloorVertCount = built.cutFloorVertCount;
+          maxCutY = built.maxCutY;
         }
         const winGlowKey = b.winGlowKey && b.winGlowData && b.winGlowData.length > 0 ? b.winGlowKey : null;
         if (winGlowKey) {
           this.cache.upload(winGlowKey, b.winGlowData);
         }
-        const savedCut = prevBuildingCut.get(`${b.gx},${b.gy}`);
-        const initCut = savedCut ? clamp(savedCut.currentCut || 0, 0, 1) : 0;
-        const initWantCut = savedCut ? Boolean(savedCut.wantCut) : false;
         const initHeight = savedCut && Number.isFinite(savedCut.currentHeight)
           ? clamp(savedCut.currentHeight, BUILDING_CUTAWAY_HEIGHT, Math.max(BUILDING_CUTAWAY_HEIGHT, b.fullHeight))
           : lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, initCut);
@@ -23173,6 +23182,8 @@ export class Renderer3D {
           moundMaskKey: moundMaskBufUploaded ? moundMaskKey : null,
           fullBuf: fullBufUploaded || null,
           cutBuf: cutBufUploaded || null,
+          _rawCutawayData: cutBufUploaded ? null : rawCutawayData,
+          _pendingPlinthVerts: cutBufUploaded ? null : (b._pendingPlinthVerts || null),
           cutFloorVertCount,
           moundMaskBuf: moundMaskBufUploaded || null,
           rawFullData: b.data,
@@ -23208,6 +23219,15 @@ export class Renderer3D {
     }
 
     // ═══ Stage 2.23m Node 4: Bake Two-Ring 76m Non-Playable Outskirts + Restored Warm Lit Windows VBO (`prop:outerLitWindows`) ═══
+    if (bldgPlinthTotalFloats > 0) {
+      const mergedPlinths = new Float32Array(bldgPlinthTotalFloats);
+      let pOff = 0;
+      for (let pi = 0; pi < bldgPlinthChunks.length; pi++) {
+        mergedPlinths.set(bldgPlinthChunks[pi], pOff);
+        pOff += bldgPlinthChunks[pi].length;
+      }
+      this.cache.upload('terrain:bldgPlinths', mergedPlinths);
+    }
     this.cache.deleteKey('prop:outerLitWindows');
     this._outerLitStaticVertCount = 0;
     this._outerLitWindowsDrawActive = false;
@@ -23220,11 +23240,27 @@ export class Renderer3D {
       litRatioPct: 0,
       playableZoneLitWindowsCount: 0
     };
+    const tOutskirts0 = performance.now();
+    this._perfStartup.buildingsLoopMs = typeof tBldgLoopStart === 'number' ? +(tOutskirts0 - tBldgLoopStart).toFixed(1) : 0;
     if (state.scenarioId !== 'free_battle') {
-      this._buildTwoRingOutskirts76m(state, prevBuildingCut);
+      if (typeof requestAnimationFrame === 'function' && !sameScenarioRebuild) {
+        const deferredSig = sig;
+        this._perfStartup.outskirtsVboMs = 0;
+        requestAnimationFrame(() => {
+          if (this._terrainSig !== deferredSig || !this.gl || this.gl.isContextLost?.()) return;
+          const tO0 = performance.now();
+          this._buildTwoRingOutskirts76m(state, prevBuildingCut);
+          this._perfStartup.outskirtsVboDeferredMs = +(performance.now() - tO0).toFixed(1);
+        });
+      } else {
+        this._buildTwoRingOutskirts76m(state, prevBuildingCut);
+        this._perfStartup.outskirtsVboMs = +(performance.now() - tOutskirts0).toFixed(1);
+      }
     } else {
       this._outskirts223gTelemetry = null;
+      this._perfStartup.outskirtsVboMs = 0;
     }
+    this._perfStartup.ensureTerrainMs = +(performance.now() - tEnsureStart).toFixed(1);
     if (this._b255StatsAcc) {
       const s255 = this._b255StatsAcc;
       s255.breachedBuildingsRatio = s255.exposedLineBuildings > 0
@@ -37412,6 +37448,13 @@ export class Renderer3D {
     } else {
       this._lastOccupiedRuinParapetCutActive = false;
     }
+    const bldgPlinthsBuf = this.cache._map.get('terrain:bldgPlinths');
+    if (bldgPlinthsBuf && bldgPlinthsBuf.count > 0) {
+      gl.uniformMatrix4fv(P.u.uModel, false, ident);
+      gl.uniformMatrix4fv(P.u.uMvp, false, this.camera.vpMat);
+      this._bindPbrAttribs(P, bldgPlinthsBuf);
+      gl.drawArrays(gl.TRIANGLES, 0, bldgPlinthsBuf.count);
+    }
     const po2FenceBuf = this.cache._map.get('terrain:po2Fence');
     if (po2FenceBuf && po2FenceBuf.count > 0) {
       if (hasHardwareStencil) {
@@ -37634,6 +37677,14 @@ export class Renderer3D {
       if (fullCullNearCamera) {
         nearCameraFullCulledCount++;
         continue;
+      }
+      if ((b.currentCut > 0.001 || b.wantCut) && !b.cutBuf && b._rawCutawayData && b.cutKey) {
+        const built = this._buildBuildingCutBuf(b.cutKey, b._rawCutawayData, b._pendingPlinthVerts || null);
+        b.cutBuf = built.buf;
+        b.cutFloorVertCount = built.cutFloorVertCount;
+        b.maxCutY = built.maxCutY;
+        b._rawCutawayData = null;
+        b._pendingPlinthVerts = null;
       }
       const cutBuf = b.cutBuf || (b.cutKey ? this.cache._map.get(b.cutKey) : null);
       const fullBuf = b.fullBuf || this.cache._map.get(b.key);
