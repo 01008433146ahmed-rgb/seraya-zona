@@ -22947,7 +22947,7 @@ export class Renderer3D {
             const targetTopLy = 0.02;
             const pW = Math.max(0.2, bMaxX - bMinX);
             const pD = Math.max(0.2, bMaxZ - bMinZ);
-            pMb.addBox((bMinX + bMaxX) * 0.5, (targetBottomLy + targetTopLy) * 0.5, (bMinZ + bMaxZ) * 0.5, pW, targetTopLy - targetBottomLy, pD, [0.136, 0.143, 0.155], { spec: 0.12, heat: 0.02 });
+            pMb.addBox((bMinX + bMaxX) * 0.5, (targetBottomLy + targetTopLy) * 0.5, (bMinZ + bMaxZ) * 0.5, pW, targetTopLy - targetBottomLy, pD, [0.206, 0.210, 0.216], { spec: 0.10, heat: 0.02 });
           }
 
           // Stage 2.55 (?v=255a): Compact angular 3D grey broken-concrete rubble talus strictly under breached/damaged facades
@@ -22977,9 +22977,9 @@ export class Renderer3D {
               ? d255.breachSides
               : (extS ? ['S'] : extN ? ['N'] : extW ? ['W'] : extE ? ['E'] : []);
             const lyStreet = -bWyVal + 0.016;
-            const concDark  = [0.118, 0.126, 0.138];
-            const concMid   = [0.148, 0.157, 0.172];
-            const concLight = [0.178, 0.188, 0.204];
+            const concDark  = [0.214, 0.218, 0.224];
+            const concMid   = [0.234, 0.238, 0.245];
+            const concLight = [0.252, 0.256, 0.263];
             for (let si = 0; si < candSides.length; si++) {
               const sd = candSides[si];
               const nx = b.gx + (sd === 'E' ? 1 : sd === 'W' ? -1 : 0);
@@ -23735,14 +23735,19 @@ export class Renderer3D {
     }
     for (let i = 0; i < roadRowsE.length; i++) {
       const rz = roadRowsE[i];
-      if (rz >= aveTopWzOut - 0.5) continue;
+      // Stage 2.62 (?v=262a): Keep East corner block lot `[aveTopWzOut - 8.5 .. aveTopWzOut]` clear of dummy side spurs so the large 5-story
+      // corner residential building stands directly under the minimap (`ОТ ОТРЯДА` / `СРЕЗ`), while Southern Avenue exits openly to the East!
+      if (rz >= aveTopWzOut - 8.5) continue;
       const xEndE = (i === 0) ? (worldW + EXT) : (worldW + 46.0);
       emitGateThresholdFlushStrip(worldW - 0.02, rz - 1.28, worldW + 0.28, rz + 1.28, false);
       emitSegmentedRoad(worldW + 0.24, rz, xEndE, rz, true, 1.28, false, true);
     }
-    // Stage 2.61 (?v=261a): Open West & East continuations of Southern Avenue (`[aveTopWzOut .. worldH]`), ZERO south service/rokada road slits!
-    roadSegments.push({ x0: -EXT, x1: -0.24, z0: aveTopWzOut, z1: worldH, alongX: true, halfRoad: Math.max(2.5, (worldH - aveTopWzOut) * 0.5) });
-    roadSegments.push({ x0: worldW + 0.24, x1: worldW + EXT, z0: aveTopWzOut, z1: worldH, alongX: true, halfRoad: Math.max(2.5, (worldH - aveTopWzOut) * 0.5) });
+    // Stage 2.61 + 2.62 (?v=262a): Open West & East continuations of Southern Avenue centered at `aveMidWzOut` (`[aveTopWzOut .. worldH]`)
+    // so Southern Avenue stays 100% open while the large right-corner multi-story outskirts block spawns cleanly north of `aveTopWzOut`!
+    const aveMidWzOut = (aveTopWzOut + worldH) * 0.5;
+    const aveHalfWOut = Math.max(2.0, (worldH - aveTopWzOut) * 0.5 - 0.18);
+    roadSegments.push({ x0: -EXT, x1: -0.24, z0: aveMidWzOut, z1: aveMidWzOut, alongX: true, halfRoad: aveHalfWOut });
+    roadSegments.push({ x0: worldW + 0.24, x1: worldW + EXT, z0: aveMidWzOut, z1: aveMidWzOut, alongX: true, halfRoad: aveHalfWOut });
     emitSegmentedRoad(-EXT, rokadaN, worldW + EXT, rokadaN, true, 1.26, false, true);
     emitSegmentedRoad(rokadaW, -EXT, rokadaW, aveTopWzOut - 0.5, false, 1.28, false, true);
     emitSegmentedRoad(rokadaE, -EXT, rokadaE, aveTopWzOut - 0.5, false, 1.28, false, true);
@@ -23838,27 +23843,27 @@ export class Renderer3D {
       }
     }
 
-    // ── Reusable Procedural Frontline Outskirts Builders (Somber Soviet Bakhmut Concrete & Donbas Brick Palette, 15-20% Darker Than Playable Houses!) ──
-    const palBrickAsh = [0.150, 0.114, 0.106];
-    const palBrickSoot = [0.122, 0.106, 0.105];
-    const palConcPanel = [0.144, 0.152, 0.168];
-    const palPanelBrownGrey = [0.146, 0.140, 0.142];
-    const palPanelSlate = [0.132, 0.140, 0.156];
-    const palConcDark = [0.104, 0.112, 0.126];
-    const palSeamBand = [0.082, 0.088, 0.100];
+    // ── Reusable Procedural Frontline Outskirts Builders (Stage 2.62 ?v=262a Deep Dark Slate-Graphite Concrete Palette!) ──
+    const palBrickAsh = [0.214, 0.208, 0.210];
+    const palBrickSoot = [0.196, 0.196, 0.200];
+    const palConcPanel = [0.226, 0.230, 0.237];
+    const palPanelBrownGrey = [0.218, 0.219, 0.224];
+    const palPanelSlate = [0.214, 0.218, 0.225];
+    const palConcDark = [0.188, 0.192, 0.198];
+    const palSeamBand = [0.168, 0.172, 0.178];
     const palApronConc = [0.092, 0.100, 0.112];
-    const palRoofTar = [0.068, 0.074, 0.088];
-    const palRoofSlate = [0.082, 0.088, 0.102];
-    const palRoofParapet = [0.114, 0.122, 0.136];
-    const palWinRecess = [0.054, 0.060, 0.070];
-    const palWinVoid = [0.018, 0.022, 0.030];
-    const palWinGlass = [0.026, 0.034, 0.048];
+    const palRoofTar = [0.174, 0.178, 0.184];
+    const palRoofSlate = [0.186, 0.190, 0.197];
+    const palRoofParapet = [0.208, 0.212, 0.219];
+    const palWinRecess = [0.156, 0.160, 0.166];
+    const palWinVoid = [0.128, 0.132, 0.137];
+    const palWinGlass = [0.146, 0.150, 0.156];
     const sovietWallPalettes = [
       palConcPanel,
       palPanelBrownGrey,
       palBrickAsh,
       palPanelSlate,
-      [0.138, 0.122, 0.118]
+      [0.220, 0.222, 0.228]
     ];
     const warmWindowTones = [
       [0.78, 0.52, 0.23],
@@ -24027,24 +24032,40 @@ export class Renderer3D {
       }
     };
 
-    // Dense regular grid of recessed dark window openings on every floor + natural residential clusters (13-18% density) in `prop:outerLitWindows`
-    const emitSovietWindowGridOnBox = (targetMb, litTargetMb, bx, baseY, bz, w, bodyH, d, floors, colsX, colsZ, seed, withRecessFrame = true) => {
+    // Dense regular grid of recessed dark window openings on every floor + Stage 2.62 (?v=262a) 6..10 neat soft warm-amber windows
+    // strictly on the right-column outskirts buildings under the minimap (`worldX > worldW`, including the large right-corner multi-story building)!
+    const MAX_RIGHT_MINIMAP_LIT_WINDOWS = 9;
+    const emitSovietWindowGridOnBox = (targetMb, litTargetMb, bx, baseY, bz, w, bodyH, d, floors, colsX, colsZ, seed, withRecessFrame = true, pilasterBlockedFn = null) => {
       const voidC = tintOut(palWinVoid, bx, bz, 0.014);
       const glassC = tintOut(palWinGlass, bx, bz, 0.018);
       const recessC = tintOut(palWinRecess, bx, bz, 0.026);
       const plinthTop = 0.36;
       const usableH = Math.max(0.9, bodyH - plinthTop - 0.14);
       const floorStep = usableH / Math.max(1, floors);
-      const winH = clamp(floorStep * 0.36, 0.25, 0.36);
-      const vigLit = lerp(0.68, 1.00, clamp((vignetteAt(bx, bz) - 0.20) / 0.58, 0, 1));
-      // Stage 2.59 (?v=259a): Calm small apartment warm-amber windows (#C88A3B) STRICTLY on right outskirts buildings under minimap (worldX > gridMaxX)!
-      // ZERO yellow windows on left (wx < 0), north (wz < 0), south (wz > worldH), or inside combat zone!
-      const isRightOutskirtsUnderMinimapOnly = (wx, wz) => (wx > worldW + 0.8 && wz >= -1.0 && wz <= worldH + 2.0);
+      const winH = clamp(floorStep * 0.32, 0.22, 0.29);
+      const litWinH = clamp(floorStep * 0.30, 0.22, 0.27);
+      // Stage 2.62 (?v=262a): Strictly upright South-facing (`face === 'S'`) apartment windows on the two right-column 5-story outskirts blocks below minimap (`wx > worldW`),
+      // ZERO lit windows in combat zone, ZERO on left (`wx < 0`), north (`wz < 8.5`), or south (`wz > worldH`), ZERO slanted side-wall parallelograms!
+      const isRightOutskirtsUnderMinimapOnly = (wx, wz) => (
+        wx >= worldW + 0.50 &&
+        wx <= worldW + 6.40 &&
+        wz >= 10.0 &&
+        wz <= aveTopWzOut - 0.8
+      );
+      const isEastMinimapBlockB1 = (
+        bx >= worldW + 2.6 && bx <= worldW + 4.2 &&
+        bz >= 9.8 && bz <= 11.6
+      );
+      const isEastMinimapBlockB2 = (
+        bx >= worldW + 2.8 && bx <= worldW + 4.4 &&
+        bz >= 15.6 && bz <= 17.4
+      );
+      // Soft muted warm-amber tones -> post-shader sRGB #C68A3E .. #D49644 (`screenLuma = 128..152`, r - g >= +52, zero lemon-yellow!)
       const richWarmTones = [
-        [0.62, 0.39, 0.14],
-        [0.56, 0.35, 0.12],
-        [0.66, 0.42, 0.15],
-        [0.58, 0.36, 0.13]
+        [0.82, 0.36, 0.088],
+        [0.76, 0.33, 0.082],
+        [0.86, 0.38, 0.094],
+        [0.79, 0.35, 0.085]
       ];
 
       const emitFaceGrid = (face, faceCoordRecess, faceCoordPane, spanLen, centerAlong, nCols, faceSalt) => {
@@ -24052,47 +24073,63 @@ export class Renderer3D {
         const margin = Math.min(0.42, spanLen * 0.10);
         const effSpan = Math.max(0.8, spanLen - margin * 2);
         const stepU = effSpan / nCols;
-        const hw = clamp(stepU * 0.34, 0.14, 0.20);
-        const isCameraFacingFace = (bx > worldW && (face === 'W' || face === 'S'));
-        const baseLitThresh = isCameraFacingFace ? 36 : 0;
-        let faceLitEmitted = 0;
+        const hw = clamp(stepU * 0.28, 0.13, 0.165);
+        const litHw = clamp(stepU * 0.27, 0.13, 0.155);
+        const isCameraFacingFace = (bx > worldW + 1.2 && face === 'S');
 
         for (let f = 0; f < floors; f++) {
           const wy = baseY + plinthTop + (f + 0.52) * floorStep;
           const y0 = wy - winH * 0.5;
           const y1 = wy + winH * 0.5;
           if (y1 > baseY + bodyH - 0.12) continue;
-          let prevLitToneIdx = -1;
           for (let c = 0; c < nCols; c++) {
             const uMid = centerAlong - effSpan * 0.5 + (c + 0.5) * stepU;
             const u0 = uMid - hw;
             const u1 = uMid + hw;
-            if (withRecessFrame) {
-              emitWallPaneQuad(targetMb, face, faceCoordRecess, u0 - 0.030, u1 + 0.030, y0 - 0.026, y1 + 0.018, recessC, 0.08, 0.0);
+            const blockedByPilaster = Boolean(pilasterBlockedFn && pilasterBlockedFn(face, uMid));
+            if (withRecessFrame && !blockedByPilaster) {
+              emitWallPaneQuad(targetMb, face, faceCoordRecess, u0 - 0.026, u1 + 0.026, y0 - 0.022, y1 + 0.016, recessC, 0.08, 0.0);
             }
             const wxSample = (face === 'N' || face === 'S') ? uMid : faceCoordPane;
             const wzSample = (face === 'N' || face === 'S') ? faceCoordPane : uMid;
             const isDamagedTopCorner = floors >= 3 && f === floors - 1 && (c === 0 || c === nCols - 1);
-            const canLight = Boolean(litTargetMb && !isDamagedTopCorner && y0 >= 0.44 && isRightOutskirtsUnderMinimapOnly(wxSample, wzSample));
+            const canLight = Boolean(
+              litTargetMb &&
+              isCameraFacingFace &&
+              !blockedByPilaster &&
+              !isDamagedTopCorner &&
+              y0 >= 0.50 &&
+              outerLitWindowsCount < MAX_RIGHT_MINIMAP_LIT_WINDOWS &&
+              isRightOutskirtsUnderMinimapOnly(wxSample, wzSample)
+            );
             const wHash = outHash((seed * 31 + f * 17 + c * 13) | 0, Math.round(uMid * 4 + wy * 4), faceSalt);
             if (litTargetMb) outerCandidateWindowsCount++;
-            const fallbackMid = isCameraFacingFace && (f === 1 || f === Math.max(1, floors - 2)) && c === Math.min(nCols - 1, Math.floor(nCols * 0.5));
-            const primaryLit = canLight && ((wHash % 200) < baseLitThresh || fallbackMid);
-            const pairedLit = !primaryLit && canLight && prevLitToneIdx >= 0 && ((wHash >>> 12) % 100) < 14;
-            if (primaryLit || pairedLit) {
-              const toneIdx = pairedLit ? prevLitToneIdx : ((wHash >>> 8) % richWarmTones.length);
+            // 8 neat upright apartment-sized warm-amber windows on South facades (`face === 'S'`) of East minimap blocks B1 (3) & B2 (5):
+            let wantLit = false;
+            if (canLight && face === 'S') {
+              const cLast = Math.max(0, nCols - 1);
+              if (isEastMinimapBlockB1) {
+                wantLit = (f === 0 && (c === 0 || c === Math.min(cLast, 2))) ||
+                          (f === 1 && c === Math.min(cLast, 1));
+              } else if (isEastMinimapBlockB2) {
+                wantLit = (f === 1 && (c === 0 || c === Math.min(cLast, 2))) ||
+                          (f === 2 && (c === Math.min(cLast, 1) || c === Math.min(cLast, 4))) ||
+                          (f === 3 && (c === 0 || c === Math.min(cLast, 3)));
+              }
+            }
+            if (wantLit) {
+              const toneIdx = (wHash >>> 8) % richWarmTones.length;
               const tone = richWarmTones[toneIdx];
-              const roomDim = pairedLit ? 0.86 : (0.85 + ((wHash >>> 16) % 5) * 0.04);
-              const litCol = [tone[0] * vigLit * roomDim, tone[1] * vigLit * roomDim, tone[2] * vigLit * roomDim];
-              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.012 : -0.012), u0, u1, y0, y1, litCol, 0.14, 0.08);
+              const roomDim = 0.95 + ((wHash >>> 16) % 3) * 0.03;
+              const litCol = [tone[0] * roomDim, tone[1] * roomDim, tone[2] * roomDim];
+              const ly0 = wy - litWinH * 0.5;
+              const ly1 = wy + litWinH * 0.5;
+              emitWallPaneQuad(litTargetMb, face, faceCoordPane + (face === 'S' || face === 'E' ? 0.020 : -0.020), uMid - litHw, uMid + litHw, ly0, ly1, litCol, 0.10, 0.08);
               outerLitWindowsCount++;
-              faceLitEmitted++;
-              prevLitToneIdx = pairedLit ? -1 : toneIdx;
               if (distOutsideFence(wxSample, wzSample) < 0.05) playableZoneLitWindowsCount++;
-            } else {
-              prevLitToneIdx = -1;
+            } else if (!blockedByPilaster) {
               const darkC = ((wHash >>> 4) % 3 === 0) ? voidC : glassC;
-              const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.04 : 0.20;
+              const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.04 : 0.12;
               emitWallPaneQuad(targetMb, face, faceCoordPane, u0, u1, y0, y1, darkC, darkSpec, 0.0);
             }
           }
@@ -24268,12 +24305,16 @@ export class Renderer3D {
       targetMb.addBox(cx, gy + bodyH - 0.045, cz, w + 0.09, 0.09, d + 0.09, plinthC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
 
       // Stairwell vertical pilaster bay (`ризалит подъезда`) & concrete entrance hood (`козырёк подъезда`) on primary long facade
+      // (For the right-corner minimap block `cx in [worldW+1.8..worldW+3.0, cz >= aveTopWzOut-5.6]`, put entrance on East/rear face so West facade stays 100% unobstructed!)
       const alongZ = d > w;
       const longSpan = alongZ ? d : w;
       const nEntrances = longSpan >= 6.4 ? 2 : 1;
+      const isMinimapCornerEast = !alongZ && cx >= worldW + 2.5 && cx <= worldW + 4.6 && cz >= 9.5;
       const faceToMapSign = alongZ
         ? (cx < 0 ? 1 : -1)
-        : (cz < 0 ? 1 : -1);
+        : (cz < 0 ? 1 : (isMinimapCornerEast ? -1 : -1));
+      const pilasterFace = alongZ ? (faceToMapSign > 0 ? 'E' : 'W') : (faceToMapSign > 0 ? 'S' : 'N');
+      const pilasterCenters = [];
       for (let ei = 0; ei < nEntrances; ei++) {
         const offAlong = nEntrances === 1
           ? (((seed & 1) ? 0.16 : -0.16) * longSpan)
@@ -24281,22 +24322,31 @@ export class Renderer3D {
         if (alongZ) {
           const ex = cx + faceToMapSign * (w * 0.5 + 0.045);
           const ez = cz + offAlong;
-          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.09, bodyH - 0.06, 0.86, wallAltC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-          targetMb.addBox(cx + faceToMapSign * (w * 0.5 + 0.19), gy + 1.02, ez, 0.34, 0.068, 0.82, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          pilasterCenters.push(ez);
+          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.09, bodyH - 0.06, 0.86, wallAltC, { topCol: roofC, noBottom: true, spec: 0.11, heat: 0.01 });
+          targetMb.addBox(cx + faceToMapSign * (w * 0.5 + 0.19), gy + 1.02, ez, 0.34, 0.068, 0.82, parapetC, { topCol: roofC, noBottom: true, spec: 0.11, heat: 0.01 });
           emitWallPaneQuad(targetMb, faceToMapSign > 0 ? 'E' : 'W', cx + faceToMapSign * (w * 0.5 + 0.098), ez - 0.24, ez + 0.24, gy + 0.05, gy + 0.96, voidC, 0.05, 0.0);
         } else {
           const ex = cx + offAlong;
           const ez = cz + faceToMapSign * (d * 0.5 + 0.045);
-          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.86, bodyH - 0.06, 0.09, wallAltC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
-          targetMb.addBox(ex, gy + 1.02, cz + faceToMapSign * (d * 0.5 + 0.19), 0.82, 0.068, 0.34, parapetC, { topCol: roofC, noBottom: true, spec: 0.15, heat: 0.01 });
+          pilasterCenters.push(ex);
+          targetMb.addBox(ex, gy + bodyH * 0.5, ez, 0.86, bodyH - 0.06, 0.09, wallAltC, { topCol: roofC, noBottom: true, spec: 0.11, heat: 0.01 });
+          targetMb.addBox(ex, gy + 1.02, cz + faceToMapSign * (d * 0.5 + 0.19), 0.82, 0.068, 0.34, parapetC, { topCol: roofC, noBottom: true, spec: 0.11, heat: 0.01 });
           emitWallPaneQuad(targetMb, faceToMapSign > 0 ? 'S' : 'N', cz + faceToMapSign * (d * 0.5 + 0.098), ex - 0.24, ex + 0.24, gy + 0.05, gy + 0.96, voidC, 0.05, 0.0);
         }
       }
 
-      // Dense regular recessed dark window grid on all 4 facades + 13-18% warm lit windows
+      // Dense regular recessed dark window grid on all 4 facades + Stage 2.62 (?v=262a) 6..10 right-minimap warm-amber windows
       const winPitch = (dOut > 15.0 && !plinthTargetMb) ? 1.38 : 0.96;
       const colsX = clamp(Math.round((w - 0.52) / winPitch), 3, 11);
       const colsZ = clamp(Math.round((d - 0.52) / winPitch), 3, 11);
+      const isBlockedByPilaster = (face, uMid) => {
+        if (face !== pilasterFace) return false;
+        for (let pi = 0; pi < pilasterCenters.length; pi++) {
+          if (Math.abs(uMid - pilasterCenters[pi]) < 0.52) return true;
+        }
+        return false;
+      };
       emitSovietWindowGridOnBox(
         targetMb,
         isIndustrialClerestory ? null : litTargetMb,
@@ -24310,7 +24360,8 @@ export class Renderer3D {
         colsX,
         colsZ,
         seed,
-        Boolean(plinthTargetMb)
+        Boolean(plinthTargetMb),
+        isBlockedByPilaster
       );
 
       if (isIndustrialClerestory) {
@@ -24417,13 +24468,19 @@ export class Renderer3D {
         const sign = side === 'west' ? -1 : 1;
         const baseX = side === 'west' ? 0 : worldW;
         const maxFlankZ = Math.max(4.0, aveTopWzOut - 2.6);
+        if (side === 'east') {
+          // Stage 2.62 (?v=262a): Place two East-West oriented (`w = 5.9m, d = 3.55m`) 5-story corner blocks right below the minimap (`ОТ ОТРЯДА` & `СРЕЗ`)
+          // so their upright South facades (`face === 'S'`) display 8 crisp horizontal apartment windows (ZERO slanted side-wall diamonds!):
+          cands.push({ side, cx: worldW + 3.35, cz: 10.70, slot: 0, forceEastSouthBlock: true, wForce: 5.80, dForce: 3.55 });
+          cands.push({ side, cx: worldW + 3.55, cz: 16.50, slot: 1, forceEastSouthBlock: true, wForce: 6.10, dForce: 3.55 });
+        }
         for (let slot = 0; slot < 6; slot++) {
           const t = (slot + 0.5) / 6;
           const cz0 = lerp(maxFlankZ, 1.8, side === 'west' ? t : (1 - t));
-          const ringOff = (slot % 3 === 2) ? 8.8 : 3.5;
+          const ringOff = (slot % 3 === 2) ? 8.8 : 3.6;
           const cx0 = baseX + sign * ringOff;
           const spot = findClearSpotNear(cx0, cz0, 1.8, 2.5, true);
-          if (spot && spot[1] <= maxFlankZ + 0.4 && !overlapsCands(cands, spot, 4.2, 5.2)) {
+          if (spot && (side === 'west' ? spot[0] <= -3.2 : spot[0] >= worldW + 3.2) && spot[1] <= maxFlankZ + 0.4 && !overlapsCands(cands, spot, 4.2, 5.2)) {
             cands.push({ side, cx: spot[0], cz: spot[1], slot });
           }
         }
@@ -24434,27 +24491,27 @@ export class Renderer3D {
           const ringOff = (slot % 2 === 0) ? 4.0 : 9.8;
           const cz0 = -ringOff;
           const spot = findClearSpotNear(cx0, cz0, 2.5, 1.8, false);
-          if (spot && !overlapsCands(cands, spot, 5.6, 4.2)) {
+          if (spot && spot[1] <= -3.2 && !overlapsCands(cands, spot, 5.6, 4.2)) {
             cands.push({ side, cx: spot[0], cz: spot[1], slot });
           }
         }
       }
       return cands;
     };
+    cuttableSpecs.push(...collectFlankCandidates('east'));
     cuttableSpecs.push(...collectFlankCandidates('west'));
     cuttableSpecs.push(...collectFlankCandidates('north'));
-    cuttableSpecs.push(...collectFlankCandidates('east'));
 
     const outCutRecords = [];
     for (let ci = 0; ci < cuttableSpecs.length && outCutRecords.length < 22; ci++) {
       const sp = cuttableSpecs[ci];
       const sd = outHash(ci, Math.round(sp.cx * 3 + sp.cz * 5), 409);
-      const alongZ = sp.side === 'west' || sp.side === 'east';
+      const alongZ = !sp.forceEastSouthBlock && (sp.side === 'west' || sp.side === 'east');
       const shortSide = 3.35 + (sd % 3) * 0.35;
       const longSide = 5.85 + (sd % 3) * 0.72;
-      const wB = alongZ ? shortSide : longSide;
-      const dB = alongZ ? longSide : shortSide;
-      const floorsB = 3 + ((ci + (sd & 3)) % 3); // 3..5 floors Soviet panel/brick residential/admin block
+      const wB = sp.forceEastSouthBlock ? sp.wForce : (alongZ ? shortSide : longSide);
+      const dB = sp.forceEastSouthBlock ? sp.dForce : (alongZ ? longSide : shortSide);
+      const floorsB = (sp.forceEastSouthBlock || (sp.side === 'east' && sp.cz >= 6.5)) ? 5 : (3 + ((ci + (sd & 3)) % 3));
       const hB = 0.36 + floorsB * 1.14 + 0.30;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
@@ -24529,7 +24586,7 @@ export class Renderer3D {
     for (let gx = -1; gx <= W; gx += 3) {
       const wxN = (gx + 0.5) * S;
       const wzN = -2.55;
-      if (!isNearAnyRoad(wxN, wzN, 1.0) && !overlapsAnyStructure(wxN, wzN, 1.6, 0.9, 0.4)) {
+      if (!isNearAnyRoad(wxN, wzN, 1.0) && !overlapsAnyStructure(wxN, wzN, 1.6, 0.9, 0.4) && !overlapsCuttable(wxN, wzN, 1.2)) {
         registerStructure(wxN, wzN, 1.6, 0.9);
         const gyN = outerGroundY(wxN, wzN);
         const cPl = tintOut(palConcDark, wxN, wzN, 0.030);
@@ -24547,7 +24604,7 @@ export class Renderer3D {
       for (const side of [-1, 1]) {
         const wxF = side < 0 ? -2.55 : (worldW + 2.55);
         const wzF = (gy + 0.5) * S;
-        if (!isNearAnyRoad(wxF, wzF, 1.0) && !overlapsAnyStructure(wxF, wzF, 0.9, 1.6, 0.4)) {
+        if (!isNearAnyRoad(wxF, wzF, 1.0) && !overlapsAnyStructure(wxF, wzF, 0.9, 1.6, 0.4) && !overlapsCuttable(wxF, wzF, 1.2)) {
           registerStructure(wxF, wzF, 0.9, 1.6);
           const gyF = outerGroundY(wxF, wzF);
           const cPl = tintOut(palConcDark, wxF, wzF, 0.030);

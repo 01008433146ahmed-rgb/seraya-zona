@@ -22,16 +22,18 @@ const WHITE_SAT = [0.92, 0.94, 0.96];
 
 function buildEwStationRig(pal, faction = 'red') {
   const isAllied = faction === 'blue';
-  const OLIVE_DARK = isAllied ? (pal?.era || [0.18, 0.23, 0.19]) : [0.16, 0.19, 0.14];
-  const OLIVE_MID = isAllied ? (pal?.hull || [0.23, 0.28, 0.24]) : [0.22, 0.26, 0.19];
-  const OLIVE_CASE = isAllied ? (pal?.hullLight || [0.29, 0.35, 0.30]) : [0.26, 0.29, 0.22];
-  const CASE_BAND = isAllied ? (pal?.iff || [0.16, 0.56, 0.84]) : OLIVE_DARK;
-  const STEEL_DARK = [0.14, 0.15, 0.17];
-  const STEEL_MID = isAllied ? [0.31, 0.34, 0.38] : [0.28, 0.30, 0.33];
-  const STEEL_LIGHT = isAllied ? [0.43, 0.47, 0.52] : [0.38, 0.41, 0.45];
-  const RUBBER_FOOT = [0.07, 0.075, 0.08];
-  const CABLE_DARK = [0.09, 0.095, 0.10];
-  const DISH_FACE = isAllied ? [0.45, 0.50, 0.55] : [0.34, 0.37, 0.39];
+  // Stage 2.62 (?v=262a): Restrained dark matte military slate-olive finish (ZERO white/light-grey tilted cubes around РЭБ!)
+  const OLIVE_DARK = isAllied ? [0.115, 0.132, 0.124] : [0.110, 0.124, 0.106];
+  const OLIVE_MID = isAllied ? [0.142, 0.162, 0.152] : [0.138, 0.154, 0.132];
+  const OLIVE_CASE = [0.098, 0.110, 0.108];
+  const COFFER_LID = [0.110, 0.122, 0.120];
+  const COFFER_TRIM = [0.074, 0.080, 0.084];
+  const STEEL_DARK = [0.095, 0.102, 0.110];
+  const STEEL_MID = [0.140, 0.148, 0.158];
+  const STEEL_LIGHT = [0.166, 0.175, 0.186];
+  const RUBBER_FOOT = [0.062, 0.066, 0.072];
+  const CABLE_DARK = [0.072, 0.076, 0.082];
+  const DISH_FACE = isAllied ? [0.172, 0.182, 0.194] : [0.160, 0.168, 0.178];
 
   const hull = new MeshBuilder3D();
 
@@ -43,86 +45,66 @@ function buildEwStationRig(pal, faction = 'red') {
     const footR = 0.36;
     const fx = ca * footR, fz = sa * footR;
     // Rubberized leveling footpad strictly on asphalt (bottom y = 0.000)
-    hull.addBox(fx, 0.014, fz, 0.085, 0.028, 0.085, RUBBER_FOOT, { rotY: -a, spec: 0.10 });
+    hull.addBox(fx, 0.014, fz, 0.085, 0.028, 0.085, RUBBER_FOOT, { rotY: -a, spec: 0.06 });
     // Splayed tubular steel tripod leg from footpad (y = 0.022) up to collar hub (y = 0.56)
     hull.addEllipticalFrustum(
       fx * 0.96, 0.022, fz * 0.96, 0.022, 0.022,
       ca * 0.055, 0.54, sa * 0.055, 0.024, 0.024,
-      0, 5, STEEL_DARK, { spec: 0.36 }
+      0, 5, STEEL_DARK, { spec: 0.14 }
     );
     // Mid-height spreader strut locking tripod rigid
     hull.addEllipticalFrustum(
       fx * 0.54, 0.26, fz * 0.54, 0.011, 0.011,
       0, 0.26, 0, 0.011, 0.011,
-      0, 4, STEEL_MID, { spec: 0.34 }
+      0, 4, STEEL_MID, { spec: 0.14 }
     );
   }
   // Central heavy tripod hub collar + lower mast tube + azimuth drive housing
-  hull.addCylinder(0, 0.54, 0, 0.078, 0.086, 0.10, 'y', 8, OLIVE_DARK, { spec: 0.28, heat: 0.42 });
-  hull.addCylinder(0, 0.26, 0, 0.036, 0.038, 0.05, 'y', 8, STEEL_DARK, { spec: 0.35 });
-  hull.addCylinder(0, 0.74, 0, 0.044, 0.052, 0.38, 'y', 8, STEEL_MID, { spec: 0.40, heat: 0.48 });
+  hull.addCylinder(0, 0.54, 0, 0.078, 0.086, 0.10, 'y', 8, OLIVE_DARK, { spec: 0.12, heat: 0.42 });
+  hull.addCylinder(0, 0.26, 0, 0.036, 0.038, 0.05, 'y', 8, STEEL_DARK, { spec: 0.14 });
+  hull.addCylinder(0, 0.74, 0, 0.044, 0.052, 0.38, 'y', 8, STEEL_MID, { spec: 0.16, heat: 0.48 });
   // Compact RF junction box clamped to mast collar
-  hull.addBox(0.085, 0.56, 0.0, 0.09, 0.14, 0.11, OLIVE_MID, { spec: 0.24, heat: 0.62 });
-  // Ground RF/power umbilical cable snaking on asphalt from tripod to generator (bottom y = 0.002)
-  hull.addBox(-0.18, 0.012, 0.14, 0.42, 0.020, 0.028, CABLE_DARK, { rotY: 0.68, spec: 0.08 });
-  hull.addBox(0.14, 0.012, -0.14, 0.34, 0.020, 0.024, CABLE_DARK, { rotY: 0.78, spec: 0.08 });
+  hull.addBox(0.085, 0.56, 0.0, 0.09, 0.14, 0.11, OLIVE_MID, { spec: 0.10, heat: 0.62 });
+  // Short ground RF/power umbilical cable from tripod to the single straight hardware coffer (bottom y = 0.002)
+  hull.addBox(-0.14, 0.010, 0.08, 0.26, 0.018, 0.024, CABLE_DARK, { rotY: 0.42, spec: 0.05 });
 
-  // 2. Smoothly rotating parabolic dish + flanking sector jamming panel (`ew_mast`, `animRole: 'radar'`, pivot y = 0.94)
+  // 2. Smoothly rotating parabolic dish + flanking sector jamming panel (`ew_mast`, `animRole: 'radar'`, pivot y = 0.92)
   const jammerMast = new MeshBuilder3D();
   // Azimuth rotator head + tilt yoke
-  jammerMast.addCylinder(0, 0.04, 0, 0.068, 0.074, 0.09, 'y', 8, STEEL_DARK, { spec: 0.42, heat: 0.64 });
-  jammerMast.addBox(0, 0.16, 0, 0.08, 0.18, 0.10, OLIVE_DARK, { spec: 0.30, heat: 0.58 });
-  // Sculpted concave parabolic dish (multi-faceted steel-grey reflector facing +X, pitched +14 deg)
-  jammerMast.addBox(-0.04, 0.26, 0, 0.045, 0.24, 0.28, OLIVE_MID, { rotZ: -0.22, spec: 0.32, heat: 0.60 });
-  jammerMast.addBox(0.02, 0.27, 0, 0.032, 0.34, 0.42, DISH_FACE, { rotZ: -0.22, taperTopZ: 0.86, taperBotZ: 0.86, spec: 0.46, heat: 0.70 });
+  jammerMast.addCylinder(0, 0.04, 0, 0.068, 0.074, 0.09, 'y', 8, STEEL_DARK, { spec: 0.16, heat: 0.64 });
+  jammerMast.addBox(0, 0.16, 0, 0.08, 0.18, 0.10, OLIVE_DARK, { spec: 0.12, heat: 0.58 });
+  // Sculpted concave parabolic dish (matte dark-steel reflector facing +X, pitched +14 deg)
+  jammerMast.addBox(-0.04, 0.26, 0, 0.045, 0.24, 0.28, OLIVE_MID, { rotZ: -0.22, spec: 0.12, heat: 0.60 });
+  jammerMast.addBox(0.02, 0.27, 0, 0.032, 0.34, 0.42, DISH_FACE, { rotZ: -0.22, taperTopZ: 0.86, taperBotZ: 0.86, spec: 0.16, heat: 0.70 });
   // Winged outer dish facets creating crisp concave parabolic silhouette
-  jammerMast.addBox(0.055, 0.27, -0.22, 0.026, 0.30, 0.12, STEEL_LIGHT, { rotY: 0.38, rotZ: -0.22, spec: 0.48 });
-  jammerMast.addBox(0.055, 0.27,  0.22, 0.026, 0.30, 0.12, STEEL_LIGHT, { rotY: -0.38, rotZ: -0.22, spec: 0.48 });
+  jammerMast.addBox(0.055, 0.27, -0.22, 0.026, 0.30, 0.12, STEEL_LIGHT, { rotY: 0.38, rotZ: -0.22, spec: 0.16 });
+  jammerMast.addBox(0.055, 0.27,  0.22, 0.026, 0.30, 0.12, STEEL_LIGHT, { rotY: -0.38, rotZ: -0.22, spec: 0.16 });
   // Feed horn boom + central transceiver emitter cone in front of dish
-  jammerMast.addCylinder(0.14, 0.29, 0, 0.012, 0.014, 0.22, 'x', 5, STEEL_DARK, { spec: 0.44 });
-  jammerMast.addCylinder(0.24, 0.30, 0, 0.028, 0.018, 0.06, 'x', 6, STEEL_LIGHT, { spec: 0.52, heat: 0.82 });
+  jammerMast.addCylinder(0.14, 0.29, 0, 0.012, 0.014, 0.22, 'x', 5, STEEL_DARK, { spec: 0.16 });
+  jammerMast.addCylinder(0.24, 0.30, 0, 0.028, 0.018, 0.06, 'x', 6, STEEL_MID, { spec: 0.18, heat: 0.82 });
   // Flanking vertical directional sector-jamming panel on rear/left of rotator + omni whip
-  jammerMast.addBox(-0.16, 0.25, -0.14, 0.06, 0.34, 0.15, OLIVE_CASE, { rotY: 0.42, spec: 0.30, heat: 0.74 });
-  jammerMast.addBox(-0.14, 0.25, -0.14, 0.025, 0.28, 0.11, STEEL_MID, { rotY: 0.42, spec: 0.42 });
-  jammerMast.addCylinder(-0.12, 0.50, 0.12, 0.008, 0.010, 0.36, 'y', 5, STEEL_LIGHT, { spec: 0.50 });
+  jammerMast.addBox(-0.16, 0.25, -0.14, 0.06, 0.34, 0.15, OLIVE_MID, { rotY: 0.42, spec: 0.12, heat: 0.74 });
+  jammerMast.addBox(-0.14, 0.25, -0.14, 0.025, 0.28, 0.11, STEEL_DARK, { rotY: 0.42, spec: 0.14 });
+  jammerMast.addCylinder(-0.12, 0.50, 0.12, 0.008, 0.010, 0.36, 'y', 5, STEEL_MID, { spec: 0.16 });
 
-  // 3. Sector 0: Low field military diesel generator on tubular skid frame (seated flush at y = 0.000!)
-  const auxGen = new MeshBuilder3D();
-  // Skid base strictly at y = 0.000
-  auxGen.addBox(-0.42, 0.02, 0.34, 0.42, 0.04, 0.28, STEEL_DARK, { rotY: 0.24, spec: 0.34 });
-  // Main olive-drab generator casing + cooling louvre vents
-  auxGen.addBeveledBox(-0.42, 0.16, 0.34, 0.36, 0.24, 0.23, OLIVE_MID, 0.018, { rotY: 0.24, spec: 0.26, heat: 0.94 });
-  auxGen.addBox(-0.42, 0.16, 0.46, 0.22, 0.14, 0.02, STEEL_DARK, { rotY: 0.24, spec: 0.36, heat: 0.98 });
-  // Protective tubular top frame bars + small muffler stack
-  auxGen.addBox(-0.42, 0.295, 0.34, 0.38, 0.022, 0.25, STEEL_MID, { rotY: 0.24, spec: 0.40 });
-  auxGen.addCylinder(-0.54, 0.31, 0.28, 0.018, 0.020, 0.14, 'y', 6, STEEL_DARK, { heat: 0.98 });
-
-  // 4. Sector 1: 3 rugged military power/battery/transceiver cases neatly arranged beside tripod (all flush at y = 0.000!)
-  const powerCases = new MeshBuilder3D();
-  // Case #1: large olive power-pack trunk
-  powerCases.addBeveledBox(0.38, 0.10, -0.26, 0.30, 0.20, 0.20, OLIVE_CASE, 0.014, { rotY: -0.35, spec: 0.24, heat: 0.42 });
-  powerCases.addBox(0.38, 0.18, -0.26, 0.31, 0.022, 0.21, CASE_BAND, { rotY: -0.35, spec: 0.28 });
-  powerCases.addBox(0.38, 0.12, -0.155, 0.08, 0.04, 0.018, STEEL_LIGHT, { rotY: -0.35, spec: 0.46 });
-  // Case #2: compact dark-steel battery case stacked beside Case #1
-  powerCases.addBeveledBox(0.14, 0.075, -0.44, 0.24, 0.15, 0.17, OLIVE_DARK, 0.012, { rotY: 0.18, spec: 0.26, heat: 0.46 });
-  powerCases.addBox(0.14, 0.155, -0.44, 0.12, 0.018, 0.03, STEEL_MID, { rotY: 0.18, spec: 0.42 });
-  // Case #3: low rugged field transit case on rear-left
-  powerCases.addBeveledBox(-0.34, 0.085, -0.32, 0.26, 0.17, 0.18, OLIVE_MID, 0.012, { rotY: 0.52, spec: 0.24, heat: 0.36 });
-  powerCases.addBox(-0.34, 0.15, -0.32, 0.27, 0.02, 0.19, STEEL_DARK, { rotY: 0.52, spec: 0.32 });
+  // 3. Stage 2.62 (?v=262a): Single neat axis-aligned (`rotY = 0`) dark matte military hardware/power coffer seated flush on ground
+  // (`screenLuma = 22..30`, ZERO scattered white/light-grey tilted cubes around РЭБ!)
+  const powerCoffer = new MeshBuilder3D();
+  powerCoffer.addBox(-0.26, 0.065, 0.14, 0.26, 0.13, 0.18, OLIVE_CASE, { topCol: COFFER_LID, rotY: 0.0, spec: 0.05, heat: 0.36 });
+  powerCoffer.addBox(-0.26, 0.112, 0.14, 0.268, 0.018, 0.188, COFFER_TRIM, { rotY: 0.0, spec: 0.05 });
 
   return new UnitRig3D('ew', [
     new RigNode3D('hull', hull),
     new RigNode3D('ew_mast', jammerMast, { parent: 'hull', pivot: [0.0, 0.92, 0.0], animRole: 'radar', sectorIdx: 2, hideWhenDestroyed: true }),
-    new RigNode3D('rear_generator', auxGen, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
-    new RigNode3D('power_cases', powerCases, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true })
+    new RigNode3D('power_cases', powerCoffer, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[-0.42, 0.18, 0.34], [0.28, 0.12, -0.32], [0.0, 1.18, 0.0], [0.0, 0.42, 0.0]],
-    boundsRadius: 0.88,
+    sectorCenters: [[-0.26, 0.10, 0.14], [-0.26, 0.10, 0.14], [0.0, 1.18, 0.0], [0.0, 0.42, 0.0]],
+    boundsRadius: 0.72,
     camDist: 4.2,
     camHeight: 1.85,
     ewRigActive: true,
     ewTripodPresent: true,
-    ewGeneratorAndCasesCount: 4,
+    ewGeneratorAndCasesCount: 1,
     ewAntennaRotating: true
   });
 }
