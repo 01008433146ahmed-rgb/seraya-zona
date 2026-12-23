@@ -19806,7 +19806,7 @@ button, select {
   }
 }
 
-/* ═══ Stage 2.42 (?v=242a): Pre-Deployment Difficulty & Parameters Modal (Restrained Staff Palette) ═══ */
+/* ═══ Stage 2.64 (?v=264a): Clean Pre-Deployment Difficulty Modal (Green / Amber / Red Instrument Buttons) ═══ */
 #prestart-modal {
   position: fixed;
   inset: 0;
@@ -19822,20 +19822,20 @@ button, select {
   display: none;
 }
 .pst-shell {
-  width: min(980px, 100%);
+  width: min(620px, 100%);
   max-height: calc(100vh - 36px);
   display: flex;
   flex-direction: column;
-  background: rgba(14, 19, 26, 0.95);
+  background: rgba(14, 19, 26, 0.96);
   border: 1px solid rgba(92, 112, 134, 0.38);
   border-radius: 3px;
   box-shadow: 0 24px 56px rgba(0, 0, 0, 0.76);
   overflow: hidden;
 }
 .pst-header {
-  padding: 16px 24px 14px;
-  border-bottom: 1px solid rgba(92, 112, 134, 0.30);
-  background: rgba(10, 14, 20, 0.72);
+  padding: 18px 24px 15px;
+  border-bottom: 1px solid rgba(92, 112, 134, 0.28);
+  background: rgba(10, 14, 20, 0.78);
   flex-shrink: 0;
 }
 .pst-kicker {
@@ -19864,144 +19864,140 @@ button, select {
 .pst-body {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 16px 24px 18px;
+  gap: 14px;
+  padding: 20px 24px 22px;
   overflow-y: auto;
   overflow-x: hidden;
 }
 .pst-section {
   display: flex;
   flex-direction: column;
-  gap: 9px;
+  gap: 11px;
 }
 .pst-sec-label {
   font-size: 10.5px;
   font-weight: 700;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: rgba(154, 174, 194, 0.78);
+  color: rgba(154, 174, 194, 0.82);
 }
 .pst-diff-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-.pst-diff-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  text-align: left;
-  gap: 7px;
-  padding: 13px 14px;
-  background: rgba(18, 24, 33, 0.92);
-  border: 1px solid rgba(92, 112, 134, 0.36);
-  border-radius: 2px;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease;
-}
-.pst-diff-card:hover {
-  background: rgba(24, 31, 42, 0.96);
-  border-color: rgba(138, 162, 186, 0.62);
-}
-.pst-diff-card.is-selected {
-  background: rgba(217, 155, 56, 0.12);
-  border-color: #D99B38;
-  box-shadow: inset 0 2px 0 #D99B38;
-}
-.pst-diff-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.pst-diff-title {
-  font-size: 12.5px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: #E4EBF2;
-}
-.pst-diff-card.is-selected .pst-diff-title {
-  color: #F0BE66;
-}
-.pst-diff-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-  border: 1px solid rgba(130, 150, 172, 0.58);
-  background: transparent;
-  flex-shrink: 0;
-}
-.pst-diff-card.is-selected .pst-diff-dot {
-  border-color: #D99B38;
-  background: #D99B38;
-}
-.pst-diff-desc {
-  font-size: 11.5px;
-  line-height: 1.35;
-  color: rgba(168, 184, 200, 0.78);
-}
-.pst-diff-mods {
-  margin: 4px 0 0;
-  padding: 8px 0 0 14px;
-  border-top: 1px solid rgba(92, 112, 134, 0.24);
-  font-size: 11px;
-  line-height: 1.45;
-  color: rgba(206, 218, 230, 0.86);
-}
-.pst-diff-card.is-selected .pst-diff-mods {
-  border-top-color: rgba(217, 155, 56, 0.30);
-}
-.pst-params-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
 }
-.pst-param-row {
+.pst-diff-btn {
+  position: relative;
   display: flex;
-  flex-direction: column;
-  gap: 7px;
-  padding: 10px 12px;
-  background: rgba(16, 22, 30, 0.88);
-  border: 1px solid rgba(92, 112, 134, 0.30);
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: 48px;
+  padding: 0 14px;
+  background: #11161C;
+  border: 1.5px solid rgba(92, 112, 134, 0.38);
   border-radius: 2px;
-  min-width: 0;
-}
-.pst-param-label {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  color: rgba(188, 202, 216, 0.86);
-}
-.pst-seg-group {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-}
-.pst-seg-btn {
-  padding: 6px 8px;
-  background: rgba(20, 27, 36, 0.90);
-  border: 1px solid rgba(92, 112, 134, 0.34);
-  border-radius: 2px;
-  color: rgba(164, 180, 196, 0.78);
-  font-size: 10.5px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
+  font-family: var(--font-mono, 'Consolas', 'JetBrains Mono', monospace);
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+.pst-diff-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 1px;
+  flex-shrink: 0;
+  transition: background-color 120ms ease, opacity 120ms ease;
+}
+.pst-diff-title {
+  line-height: 1;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-.pst-seg-btn:hover {
-  border-color: rgba(138, 162, 186, 0.62);
-  color: #E2EAF2;
+
+/* 1) EASY — Tactical Green */
+.pst-diff-btn.pst-diff-easy {
+  background: #11161C;
+  border-color: rgba(60, 163, 107, 0.38);
+  color: #6FA888;
+  box-shadow: inset 3px 0 0 #3CA36B;
 }
-.pst-seg-btn.is-active {
-  background: rgba(217, 155, 56, 0.14);
-  border-color: rgba(217, 155, 56, 0.76);
-  color: #EBC06E;
+.pst-diff-btn.pst-diff-easy .pst-diff-dot {
+  background: #3CA36B;
+  opacity: 0.62;
 }
+.pst-diff-btn.pst-diff-easy:hover {
+  background: rgba(60, 163, 107, 0.11);
+  border-color: rgba(69, 184, 121, 0.68);
+  color: #84C9A1;
+}
+.pst-diff-btn.pst-diff-easy.is-selected {
+  background: rgba(60, 163, 107, 0.22);
+  border-color: #45B879;
+  color: #9AE6BA;
+  box-shadow: inset 4px 0 0 #45B879, inset 0 -2px 0 #45B879;
+}
+.pst-diff-btn.pst-diff-easy.is-selected .pst-diff-dot {
+  background: #9AE6BA;
+  opacity: 1;
+}
+
+/* 2) MEDIUM — Tactical Yellow / Amber (Default) */
+.pst-diff-btn.pst-diff-medium {
+  background: #11161C;
+  border-color: rgba(217, 155, 56, 0.38);
+  color: #B08B4F;
+  box-shadow: inset 3px 0 0 #D99B38;
+}
+.pst-diff-btn.pst-diff-medium .pst-diff-dot {
+  background: #D99B38;
+  opacity: 0.62;
+}
+.pst-diff-btn.pst-diff-medium:hover {
+  background: rgba(217, 155, 56, 0.11);
+  border-color: rgba(229, 169, 60, 0.68);
+  color: #D4AA62;
+}
+.pst-diff-btn.pst-diff-medium.is-selected {
+  background: rgba(217, 155, 56, 0.22);
+  border-color: #E5A93C;
+  color: #F5CC7A;
+  box-shadow: inset 4px 0 0 #E5A93C, inset 0 -2px 0 #E5A93C;
+}
+.pst-diff-btn.pst-diff-medium.is-selected .pst-diff-dot {
+  background: #F5CC7A;
+  opacity: 1;
+}
+
+/* 3) HARD — Instrument Red */
+.pst-diff-btn.pst-diff-hard {
+  background: #11161C;
+  border-color: rgba(201, 59, 59, 0.38);
+  color: #AD6262;
+  box-shadow: inset 3px 0 0 #C93B3B;
+}
+.pst-diff-btn.pst-diff-hard .pst-diff-dot {
+  background: #C93B3B;
+  opacity: 0.62;
+}
+.pst-diff-btn.pst-diff-hard:hover {
+  background: rgba(201, 59, 59, 0.11);
+  border-color: rgba(217, 72, 72, 0.68);
+  color: #D17A7A;
+}
+.pst-diff-btn.pst-diff-hard.is-selected {
+  background: rgba(201, 59, 59, 0.24);
+  border-color: #D94848;
+  color: #F58E8E;
+  box-shadow: inset 4px 0 0 #D94848, inset 0 -2px 0 #D94848;
+}
+.pst-diff-btn.pst-diff-hard.is-selected .pst-diff-dot {
+  background: #F58E8E;
+  opacity: 1;
+}
+
 .pst-footer {
   display: flex;
   align-items: center;
@@ -20045,10 +20041,10 @@ button, select {
   background: #E5AA49;
 }
 @media (max-height: 760px) {
-  .pst-header { padding: 12px 20px 10px; }
-  .pst-body { padding: 12px 20px 14px; gap: 12px; }
-  .pst-diff-card { padding: 10px 12px; gap: 5px; }
-  .pst-footer { padding: 10px 20px; }
+  .pst-header { padding: 14px 20px 12px; }
+  .pst-body { padding: 16px 20px 18px; gap: 12px; }
+  .pst-diff-btn { height: 44px; font-size: 12px; }
+  .pst-footer { padding: 11px 20px; }
 }
 
 /* ═══ Stage 2.48 (?v=248a): Clean Top HUD, Compact Under-Minimap Instrument Cluster & Transient Turn Banner ═══ */

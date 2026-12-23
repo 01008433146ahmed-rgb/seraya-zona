@@ -675,6 +675,7 @@ export class GameLoop {
       secondaryObjectiveId: resolvedSecObj,
       veteranRoster: savedVeterans,
       aiDifficulty: launchConfig.difficulty,
+      aiDifficultyOverride: launchConfig.difficulty || null,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
       customSelection: launchConfig.customSelection || null,
