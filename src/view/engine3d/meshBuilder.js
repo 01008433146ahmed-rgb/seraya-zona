@@ -2141,22 +2141,22 @@ export class MeshBuilder3D {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       return s / 4294967296;
     };
-    const conc = [0.31, 0.315, 0.305];
-    const rebarRust = [0.26, 0.145, 0.11];
+    const conc = [0.172, 0.184, 0.204];
+    const rebarRust = [0.135, 0.146, 0.162];
     const py = sampleY(cx, cz);
     const c = Math.cos(yaw), sn = Math.sin(yaw);
     const pt = (lx, lz) => [cx + lx * c + lz * sn, cz - lx * sn + lz * c];
 
-    // Cracked tilted reinforced-concrete slab embedded firmly into ground
-    this.addBeveledBox(cx, py + 0.075, cz, 0.42, 0.12, 0.26, conc, 0.014, { rotY: yaw, rotZ: 0.24, rotX: -0.10, spec: 0.12 });
-    // 3 protruding bent rusted steel rebar rods emerging from fractured edge
+    // Low horizontal cracked reinforced-concrete slab seated flush on ground (height <= 0.22m, cold dark slate!)
+    this.addBeveledBox(cx, py + 0.048, cz, 0.40, 0.088, 0.26, conc, 0.012, { rotY: yaw, rotZ: 0.08, rotX: -0.05, spec: 0.12 });
+    // 3 low bent steel rebar rods emerging from fractured edge
     for (let ri = 0; ri < 3; ri++) {
       const zOff = (ri - 1) * 0.075;
       const [r0x, r0z] = pt(0.16, zOff);
-      const [r1x, r1z] = pt(0.32 + rnd() * 0.08, zOff + (rnd() - 0.5) * 0.05);
-      const [r2x, r2z] = pt(0.42 + rnd() * 0.08, zOff + (rnd() - 0.5) * 0.12);
-      const y0 = py + 0.11 + ri * 0.012;
-      const y1 = y0 + 0.08 + rnd() * 0.06;
+      const [r1x, r1z] = pt(0.30 + rnd() * 0.06, zOff + (rnd() - 0.5) * 0.04);
+      const [r2x, r2z] = pt(0.38 + rnd() * 0.06, zOff + (rnd() - 0.5) * 0.10);
+      const y0 = py + 0.075 + ri * 0.008;
+      const y1 = y0 + 0.045 + rnd() * 0.06;
       const y2 = y1 - 0.04 + (rnd() - 0.5) * 0.06;
       this.addSmoothCapsule([r0x, y0, r0z], [r1x, y1, r1z], 0.0085, 0.008, 4, rebarRust, { spec: 0.30 });
       this.addSmoothCapsule([r1x, y1, r1z], [r2x, y2, r2z], 0.008, 0.007, 4, rebarRust, { spec: 0.30 });

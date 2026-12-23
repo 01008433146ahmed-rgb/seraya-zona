@@ -316,8 +316,8 @@ void main() {
       vec2 roadUv = clamp((vWorldPos.xz - uMapBounds.xy) / roadSpan, 0.0, 1.0);
       vec4 megaSample = texture2D(uTex1, roadUv);
 
-      // Stage 2.60 (?v=260a): 4-level cold nocturnal road transfer (tracks 13.5..17.5, base asphalt 24.5..28.5, markings 50..63, 16x aniso)
-      vec3 megaLin = vec3(0.0020) + pow(clamp(megaSample.rgb, 0.005, 1.0), vec3(1.24)) * 0.530;
+      // Stage 2.63 (?v=263a): Uniform cold nocturnal blue-steel road transfer (base asphalt 26..30, yards 31..36, curbs 37..44, markings 46..57, 16x aniso)
+      vec3 megaLin = vec3(0.0020) + pow(clamp(megaSample.rgb, 0.005, 1.0), vec3(1.22)) * 0.575;
       roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.895, 1.02);
       albedo = megaLin * uTint;
       rough = clamp(megaSample.a, 0.14, 0.96);
@@ -404,11 +404,11 @@ void main() {
       bumpN = normalize(blendN / wTot);
       texR = blendR / wTot;
 
-      // Crushed gravel & damp mud shoulder dusting right along road/urban transition edges!
+      // Crushed gravel & damp slate shoulder dusting right along road/urban transition edges (strictly cold nocturnal slate, 0% warm mud!)
       float shoulderBand = smoothstep(0.08, 0.17, m) * (1.0 - smoothstep(0.22, 0.31, m)) * step(0.65, N.y);
       float gritPatch = clamp(sin(vWorldPos.x * 7.8 + vWorldPos.z * 6.4) * 0.5 + 0.5, 0.0, 1.0);
-      vec3 gravelMud = mix(vec3(0.22, 0.20, 0.17), vec3(0.28, 0.27, 0.24), gritPatch);
-      albedo = mix(albedo, gravelMud, shoulderBand * 0.34);
+      vec3 gravelMud = mix(vec3(0.145, 0.175, 0.225), vec3(0.185, 0.222, 0.282), gritPatch);
+      albedo = mix(albedo, gravelMud, shoulderBand * 0.28);
 
       vec3 smoothGroundTex = mix(texC * 1.14, vec3(0.95), distAntiShimmer * 0.62);
       albedo *= mix(vec3(1.0), smoothGroundTex, 0.91);
@@ -463,16 +463,25 @@ void main() {
   vec3 effSkyCol = uSkyCol;
   vec3 effGroundCol = uGroundCol;
   vec3 effLightCol = uLightCol;
+  bool isFlatGround = (uMatHint >= -0.5 && uMatHint < 0.5) && !isArch3D;
   if (uMatHint < -0.5) {
-    // Stage 2.52 (?v=252a): Cold steel-graphite nocturnal lighting aligned with city buildings & adjacent outskirts
-    // (meanB - meanR in +10.5..+16.5, meanAsphaltLuma 31..38.5, ZERO olive/brown wash!)
+    // Stage 2.63 (?v=263a): Strict cold nocturnal blue-steel road lighting (screenRoadRGB ~ 23,29,37; B-R = +10..+16.5; G-R = +4..+7.5; 0% warm!)
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    vec3 steelCool = vec3(0.968, 1.002, 1.036);
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.05) * steelCool * 0.94;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.05) * steelCool * 0.94;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.05) * steelCool * 0.74;
+    vec3 steelCool = vec3(0.924, 1.050, 1.172);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.10) * steelCool * 0.94;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.10) * steelCool * 0.94;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.10) * steelCool * 0.74;
+  } else if (isFlatGround) {
+    // Stage 2.63 (?v=263a): Matching cold nocturnal blue-steel lighting on all flat outskirts & courtyard ground (ZERO warm sun/hemi wash!)
+    float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
+    float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
+    float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
+    vec3 groundCool = vec3(0.935, 1.022, 1.168);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.11) * groundCool * 0.95;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.11) * groundCool * 0.95;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.11) * groundCool * 0.68;
   } else if (isArch3D) {
     // Stage 2.62 (?v=262a): Deep dark slate-graphite concrete lighting for 3D buildings, roofs, HVAC & outskirts blocks
     // (lit walls 33..48, shadow walls 20..31, p95 <= 56, wallBlueMinusRed = +3.0..+8.5, ZERO bluish-white glare!)
@@ -480,9 +489,9 @@ void main() {
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
     vec3 archCool = vec3(0.996, 1.000, 1.006);
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.02) * archCool * 1.14;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.02) * archCool * 1.58;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.02) * archCool * 0.42;
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.02) * archCool * 1.19;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.02) * archCool * 1.62;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.02) * archCool * 0.44;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -493,14 +502,14 @@ void main() {
     float canyonScale = (uMatHint < -0.5) ? 0.18 : (isArch3D ? 0.16 : 0.68);
     float canyonDark = clamp(canyonLow * canyonWall * canyonScale, 0.0, 0.68);
     vec3 canyonTint = (uMatHint < -0.5)
-      ? vec3(0.84, 0.89, 0.93)
-      : (isArch3D ? vec3(0.86, 0.88, 0.90) : vec3(0.44, 0.53, 0.70));
+      ? vec3(0.80, 0.89, 0.98)
+      : (isArch3D ? vec3(0.86, 0.88, 0.90) : vec3(0.44, 0.55, 0.74));
     ambient *= mix(vec3(1.0), canyonTint, canyonDark);
     sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.14 : (isArch3D ? 0.18 : 0.62)), 0.0, 0.66));
   }
   vec3 ambFloor = (uMatHint < -0.5)
-    ? vec3(0.174, 0.186, 0.200)
-    : (isArch3D ? vec3(0.346, 0.350, 0.357) : vec3(0.032, 0.039, 0.052));
+    ? vec3(0.148, 0.182, 0.217)
+    : (isArch3D ? vec3(0.362, 0.366, 0.374) : vec3(0.032, 0.040, 0.052));
   ambient = max(ambient, ambFloor);
   if (uMatHint < -0.5) {
     ambient *= roadAo;
@@ -510,7 +519,8 @@ void main() {
   // Physically driven roughness specular + reflective rainwater puddles (vMat.x > 0.86)
   float smoothVal = clamp(1.0 - rough, 0.04, 0.95);
   float specPow = mix(10.0, 68.0, smoothVal * smoothVal);
-  float specStrength = mix(0.045, 0.56, smoothVal) * mix(1.0, 0.10, isMatteGear) * ((uMatHint < -0.5) ? 0.42 : (isArch3D ? 0.24 : 1.0));
+  float ovSpecDamp = 1.0 - smoothstep(32.0, 24.0, uFogEnd);
+  float specStrength = mix(0.045, 0.56, smoothVal) * mix(1.0, 0.10, isMatteGear) * ((uMatHint < -0.5) ? mix(0.42, 0.045, ovSpecDamp) : (isArch3D ? 0.24 : 1.0));
   float spec = pow(max(dot(N, H), 0.0), specPow) * specStrength * sunVis * smoothstep(0.0, 0.14, ndl);
   vec3 specTint = mix(effLightCol, effLightCol * (albedo * 2.5 + vec3(0.24)), isGunMetal * 0.74);
   float fresnel = pow(1.0 - max(dot(N, V), 0.0), 3.1);
@@ -521,7 +531,7 @@ void main() {
   // Muted mirror sheen catching twilight sky + all 4 live streetlights/flashlight (uDynPos0..3, 0 extra samplers!)
   float archNoPuddle = isArch3D ? 0.0 : 1.0;
   float texWetPuddle = (uMatHint < -0.5)
-    ? (smoothstep(0.32, 0.22, rough) * step(0.86, N.y) * 0.32)
+    ? (smoothstep(0.32, 0.22, rough) * step(0.86, N.y) * mix(0.32, 0.06, ovSpecDamp))
     : (smoothstep(0.28, 0.10, rough) * step(0.84, N.y) * (1.0 - step(0.5, uMatHint)) * archNoPuddle);
   float isPuddle = (uMatHint < -0.5)
     ? texWetPuddle
@@ -543,22 +553,20 @@ void main() {
   vec3 moonContour = effSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14)) * roadFlatGuard;
   vec3 col = albedo * (ambient + effLightCol * ndl * sunVis) + specTint * spec * ((uMatHint < -0.5) ? roadAo : 1.0) + effSkyCol * (rim * ((uMatHint < -0.5) ? (roadAo * 0.10) : 1.0)) + moonContour;
   if (uMatHint < -0.5) {
-    // Compensate post-pass lens edge vignette on left/right flanks so flank roads (ШТ-1 / ШТ-3) render >= 85..95% of center brightness!
-    float mapCenterX = 0.5 * (uMapBounds.x + uMapBounds.z);
-    float mapHalfW = max(1.0, 0.5 * (uMapBounds.z - uMapBounds.x));
-    float flankNorm = clamp(abs(vWorldPos.x - mapCenterX) / mapHalfW, 0.0, 1.0);
+    // Compensate post-pass lens edge vignette relative to active camera X so panned West/East outskirts extensions match center brightness!
+    float flankNorm = clamp(abs(vWorldPos.x - uEyePos.x) / 22.0, 0.0, 1.0);
     float ovMode = 1.0 - smoothstep(32.0, 24.0, uFogEnd);
-    col *= (1.0 + 0.13 * smoothstep(0.28, 0.92, flankNorm) * ovMode);
+    col *= (1.0 + 0.05 * smoothstep(0.35, 0.95, flankNorm) * ovMode);
     // Stage 2.51 (?v=251a): Multiplicative pit exposure lift preserves 100% of dark basalt stone texture (ZERO flat grey clamp puddle!)
     // while keeping deepest SSAO crease cleanly inside minCraterBowlLuma 15..22!
     float inPitFloor = max(
       1.0 - smoothstep(-0.115, -0.015, vWorldPos.y),
       smoothstep(0.24, 0.38, vMat.y) * (1.0 - smoothstep(0.024, 0.045, vWorldPos.y))
     );
-    vec3 sqBaseFloor = mix(vec3(0.0096, 0.0114, 0.0136), vec3(0.0076, 0.0090, 0.0108), inPitFloor);
-    vec3 ovBaseFloor = mix(vec3(0.0096, 0.0114, 0.0136), vec3(0.0076, 0.0090, 0.0108), inPitFloor);
+    vec3 sqBaseFloor = mix(vec3(0.0088, 0.0108, 0.0138), vec3(0.0070, 0.0088, 0.0112), inPitFloor);
+    vec3 ovBaseFloor = mix(vec3(0.0088, 0.0108, 0.0138), vec3(0.0070, 0.0088, 0.0112), inPitFloor);
     vec3 baseFloor = mix(sqBaseFloor, ovBaseFloor, ovMode);
-    vec3 softLift = mix(vec3(0.0011, 0.0014, 0.0017), vec3(0.0012, 0.0015, 0.0018), ovMode);
+    vec3 softLift = mix(vec3(0.0010, 0.0014, 0.0019), vec3(0.0011, 0.0015, 0.0020), ovMode);
     col = col + softLift * (1.0 - clamp(dot(col, vec3(0.333)) * 3.8, 0.0, 1.0));
     col = max(col, baseFloor);
   }
@@ -569,16 +577,15 @@ void main() {
   float streetUnitWarmGuard = max(step(0.5, uMatHint) * smoothstep(32.0, 24.0, uFogEnd), isMatteGear);
   float ptGloss = max(vMat.x * 0.65, clamp(1.0 - rough, 0.05, 0.96)) * mix(1.0, 0.16, isMatteGear);
   vec3 ptSum = vec3(0.0);
-  if (uMatHint < -0.5) {
-    // Stage 2.59 (?v=259a): Strictly 100% cold lunar steel streetlight pools (0.0% warm/olive wash even directly under poles!)
-    ptSum += addPointLight(vec4(uDynPos0.xyz, min(uDynPos0.w, 1.9)), uDynCol0, vWorldPos, N, V, albedo, ptGloss);
-    ptSum += addPointLight(vec4(uDynPos1.xyz, min(uDynPos1.w, 1.9)), uDynCol1, vWorldPos, N, V, albedo, ptGloss);
-    ptSum += addPointLight(vec4(uDynPos2.xyz, min(uDynPos2.w, 1.9)), uDynCol2, vWorldPos, N, V, albedo, ptGloss);
-    ptSum += addPointLight(vec4(uDynPos3.xyz, min(uDynPos3.w, 1.9)), uDynCol3, vWorldPos, N, V, albedo, ptGloss);
+  if (uMatHint < -0.5 || isFlatGround) {
+    // Stage 2.63 (?v=263a): Strictly 100% cold lunar steel vec3(0.68, 0.80, 1.0) <= 0.05 on all roads, sidewalks, yards & ground!
+    ptSum += addPointLight(vec4(uDynPos0.xyz, min(uDynPos0.w, 1.8)), uDynCol0, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos1.xyz, min(uDynPos1.w, 1.8)), uDynCol1, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos2.xyz, min(uDynPos2.w, 1.8)), uDynCol2, vWorldPos, N, V, albedo, ptGloss);
+    ptSum += addPointLight(vec4(uDynPos3.xyz, min(uDynPos3.w, 1.8)), uDynCol3, vWorldPos, N, V, albedo, ptGloss);
     float inCraterBowl = 1.0 - smoothstep(-0.08, -0.015, vWorldPos.y);
-    float ptNeutral = dot(ptSum, vec3(0.30, 0.54, 0.16));
-    vec3 coolLunarPt = vec3(ptNeutral * 0.88, ptNeutral * 0.99, ptNeutral * 1.12);
-    ptSum = coolLunarPt * mix(0.14, 0.05, inCraterBowl);
+    float ptNeutral = min(0.05, dot(ptSum, vec3(0.30, 0.54, 0.16)) * mix(0.08, 0.03, inCraterBowl));
+    ptSum = vec3(0.68, 0.80, 1.00) * ptNeutral;
   } else {
     ptSum += addPointLight(uDynPos0, uDynCol0, vWorldPos, N, V, albedo, ptGloss);
     ptSum += addPointLight(uDynPos1, uDynCol1, vWorldPos, N, V, albedo, ptGloss);
@@ -601,10 +608,9 @@ void main() {
   float streetFogMode = smoothstep(32.0, 24.0, uFogEnd);
   if (streetFogMode > 0.01 && uMatHint < 0.5) {
     float wallVert = smoothstep(0.35, 0.92, 1.0 - abs(N.y));
-    float doorwayPocket = smoothstep(2.4, 0.15, vWorldPos.y) * wallVert;
-    float pocketTone = 0.5 + 0.5 * sin(vWorldPos.x * 0.72 + vWorldPos.z * 0.58);
-    vec3 underBounce = mix(vec3(0.028, 0.046, 0.074), vec3(0.068, 0.042, 0.022), pocketTone * 0.65);
-    col += underBounce * (doorwayPocket * (0.20 + fresnel * 0.26) * streetFogMode);
+    float doorwayPocket = smoothstep(2.4, 0.32, vWorldPos.y) * step(0.26, vWorldPos.y) * wallVert;
+    vec3 underBounce = vec3(0.022, 0.038, 0.064);
+    col += underBounce * (doorwayPocket * (0.18 + fresnel * 0.22) * streetFogMode);
     // Subtle cold architectural rim contour on shadowed walls so urban geometry always reads cleanly without flare
     col += vec3(0.004, 0.006, 0.010) * (wallVert * (0.28 + fresnel * 0.72) * streetFogMode);
   }
@@ -698,34 +704,35 @@ void main() {
     vec3 flirCol = mix(coldCol, hotCol, hotSig);
     col = mix(flirCol, vec3(0.11, 0.15, 0.21), max(fogF * 0.22, edgeMist * 0.96));
   } else if (uMatHint < -0.5) {
-    // Stage 2.52 (?v=252a): Cold steel-graphite SquadCam mist + seamless 3.8m outer border dissolve into outskirts ground
-    float fogLum = max(0.056, dot(uFogCol, vec3(0.30, 0.56, 0.14)) * 1.50);
-    vec3 roadMistCol = mix(vec3(fogLum * 0.88, fogLum * 1.01, fogLum * 1.14), uFogCol * 1.36, 0.12);
+    // Stage 2.63 (?v=263a): Cold nocturnal blue-steel mist + seamless outer border dissolve into outskirts ground
+    float fogLum = max(0.052, dot(uFogCol, vec3(0.30, 0.56, 0.14)) * 1.45);
+    vec3 roadMistCol = vec3(fogLum * 0.78, fogLum * 0.99, fogLum * 1.28);
     float roadLowMist = clamp(lowMist * mistSwirl * 0.36, 0.0, 0.10) * streetFogMode;
     col = mix(col, roadMistCol, roadLowMist);
     float roadFogK = mix(min(rawFog, 0.025), clamp(fogF * 0.64, 0.0, 0.70), streetFogMode);
     col = mix(col, roadMistCol * 1.03, roadFogK);
     col *= roadFow;
-    // Stage 2.59 (?v=259a): Seamless 2.4m outer perimeter feather into matching cold anthracite outskirts ground (borderStepDeltaLuma <= 2.5!)
     if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0) {
-      float dLeft = vWorldPos.x - uMapBounds.x;
-      float dRight = uMapBounds.z - vWorldPos.x;
+      float isExtendedAve = (uMapBounds.x < -5.0 && vWorldPos.z >= uMapBounds.w - 8.6) ? 1.0 : 0.0;
+      float effMinX = mix(min(0.0, uMapBounds.x + 17.74), uMapBounds.x, isExtendedAve);
+      float effMaxX = mix(max(uMapBounds.z - 17.74, uMapBounds.z), uMapBounds.z, isExtendedAve);
+      if (uMapBounds.x < -5.0 && isExtendedAve < 0.5) {
+        effMinX = -0.26;
+        effMaxX = uMapBounds.z - 18.0 + 0.26;
+      }
+      float dLeft = vWorldPos.x - effMinX;
+      float dRight = effMaxX - vWorldPos.x;
       float dNorth = vWorldPos.z - uMapBounds.y;
       float sideBorderT = 1.0 - smoothstep(0.0, 2.35, max(0.0, min(dLeft, dRight)));
       float northBorderT = 1.0 - smoothstep(0.0, 2.20, max(0.0, dNorth));
       float borderT = max(sideBorderT, northBorderT);
       if (borderT > 0.001) {
-        vec3 outAmb = mix(uGroundCol * 1.04, uSkyCol, hemi) + uSkyCol * backFill;
-        float outCanyonLow = (uCanyonShadow > 0.01) ? (smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow) : 0.0;
-        if (uCanyonShadow > 0.01) {
-          float outCanyonDark = clamp(outCanyonLow * 0.74 * 0.68, 0.0, 0.68);
-          outAmb *= mix(vec3(1.0), vec3(0.44, 0.53, 0.70), outCanyonDark);
-        }
-        outAmb = max(outAmb, vec3(0.048, 0.055, 0.066));
-        float outSunVis = mix(0.28, 0.34, rawShadow) * rawClouds * (1.0 - clamp(outCanyonLow * 0.62, 0.0, 0.66));
-        vec3 outBaseAlb = vec3(0.114, 0.124, 0.139);
-        vec3 outRefCol = outBaseAlb * (outAmb + uLightCol * ndl * outSunVis) + uSkyCol * (isNight * 0.148);
-        outRefCol = mix(outRefCol, uFogCol, clamp(fogF * 0.85, 0.0, 0.42));
+        vec3 outAmb = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
+        outAmb = max(outAmb, vec3(0.044, 0.056, 0.074));
+        float outSunVis = mix(0.28, 0.34, rawShadow) * rawClouds;
+        vec3 outBaseAlb = vec3(0.102, 0.126, 0.164);
+        vec3 outRefCol = outBaseAlb * (outAmb + effLightCol * ndl * outSunVis) + effSkyCol * (isNight * 0.135);
+        outRefCol = mix(outRefCol, roadMistCol * 0.72, clamp(fogF * 0.85, 0.0, 0.42));
         col = mix(col, outRefCol, borderT * borderT * (3.0 - 2.0 * borderT));
       }
     }

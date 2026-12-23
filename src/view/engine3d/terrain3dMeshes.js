@@ -136,16 +136,16 @@ function addBurntMilitaryWreck3D(mb, cx, baseY, cz, yaw = 0.4, fireAnchors = nul
 // ── Concrete FBS Checkpoint Block (ФБС-24 with Steel Rebar Lifting Loops) ──
 
 function addFbsBlock3D(mb, cx, baseY, cz, yaw = 0) {
-  const conc = [0.40, 0.41, 0.40];
-  const iron = [0.22, 0.18, 0.16];
+  const conc = [0.180, 0.192, 0.210];
+  const iron = [0.138, 0.148, 0.164];
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const pt = (lx, ly, lz) => [cx + lx * c + lz * s, baseY + ly, cz - lx * s + lz * c];
 
-  mb.addBeveledBox(cx, baseY + 0.12, cz, 0.50, 0.22, 0.20, conc, 0.018, { rotY: yaw, spec: 0.16 });
+  mb.addBeveledBox(cx, baseY + 0.12, cz, 0.50, 0.22, 0.20, conc, 0.018, { rotY: yaw, spec: 0.14 });
   // Twin steel rebar lifting hooks on top
   for (const lx of [-0.15, 0.15]) {
     const [hx, hy, hz] = pt(lx, 0.25, 0);
-    mb.addBox(hx, hy, hz, 0.05, 0.04, 0.02, iron, { rotY: yaw, spec: 0.20 });
+    mb.addBox(hx, hy, hz, 0.05, 0.04, 0.02, iron, { rotY: yaw, spec: 0.18 });
   }
 }
 
@@ -2208,18 +2208,17 @@ function addUrbanBlockVariant(mb, cx, baseY, cz, variant, weather, rng, isBakhmu
 }
 
 function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
-  const conc = [0.32, 0.32, 0.31];
-  const dark = [0.16, 0.155, 0.155];
-  // Grounded L-shaped shattered concrete corner walls extending slightly below baseY (ZERO floating slabs!)
-  mb.addBox(cx - 0.44, baseY + 0.58, cz - 0.42, 0.78, 1.24, 0.17, conc, { rotY: 0.06, spec: 0.15 });
-  mb.addBox(cx - 0.74, baseY + 0.46, cz - 0.06, 0.17, 1.00, 0.68, shadeCol(conc, 0.90), { spec: 0.15 });
-  // Low grounded collapsed wall heel & broken mortar mound seated flush on terrain (ZERO glowing orange slab!)
-  mb.addBox(cx - 0.14, baseY + 0.055, cz + 0.34, 0.56, 0.11, 0.38, dark, { rotY: 0.18, spec: 0.12 });
+  // Stage 2.63 (?v=263a): Low horizontal dark cold-slate collapsed concrete slabs (height <= 0.34m <= 0.50m, screenLuma 30..38, ZERO vertical light-grey gravestones!)
+  const conc = [0.174, 0.186, 0.206];
+  const dark = [0.132, 0.142, 0.158];
+  const rebarDark = [0.136, 0.146, 0.162];
+  mb.addBox(cx - 0.38, baseY + 0.13, cz - 0.36, 0.78, 0.24, 0.46, conc, { rotY: 0.14, rotZ: 0.06, spec: 0.13 });
+  mb.addBox(cx - 0.62, baseY + 0.10, cz + 0.06, 0.42, 0.19, 0.64, shadeCol(conc, 0.90), { rotY: -0.08, spec: 0.13 });
+  mb.addBox(cx - 0.12, baseY + 0.055, cz + 0.34, 0.56, 0.11, 0.38, dark, { rotY: 0.18, spec: 0.11 });
   if (fireAnchors) {
-    // Subtle dark smoldering ruin smoke wisp (zero artificial bright floor block!)
     fireAnchors.push({
       x: cx - 0.20,
-      y: baseY + 0.32,
+      y: baseY + 0.24,
       z: cz - 0.12,
       intensity: 0.0,
       smoke: true,
@@ -2227,73 +2226,70 @@ function addRuinsCluster(mb, cx, baseY, cz, weather, rng, fireAnchors) {
       isWindowSmolder: true
     });
   }
-  // 3 strictly grounded rubble chunks seated flush at baseY + rh * 0.36 (zero mid-air floating blocks!)
   for (let i = 0; i < 3; i++) {
     const rx = cx + (i === 0 ? -0.22 : i === 1 ? 0.34 : -0.48) + (rng() - 0.5) * 0.16;
     const rz = cz + (i === 0 ? -0.18 : i === 1 ? 0.24 : 0.42) + (rng() - 0.5) * 0.16;
-    const rh = 0.08 + rng() * 0.06;
-    mb.addBox(rx, baseY + rh * 0.36, rz, 0.20 + rng() * 0.14, rh, 0.18 + rng() * 0.12, shadeCol(conc, 0.72 + rng() * 0.22), {
-      rotY: rng() * 3.1, spec: 0.13
+    const rh = 0.07 + rng() * 0.05;
+    mb.addBox(rx, baseY + rh * 0.36, rz, 0.20 + rng() * 0.14, rh, 0.18 + rng() * 0.12, shadeCol(conc, 0.76 + rng() * 0.18), {
+      rotY: rng() * 3.1, spec: 0.12
     });
   }
-  // 4 bent rebar stubs rooted firmly inside the standing wall top
-  for (let r = 0; r < 4; r++) {
-    mb.addCylinder(cx - 0.66 + r * 0.20, baseY + 1.18, cz - 0.42, 0.011, 0.011, 0.34, 'y', 4, [0.28, 0.17, 0.12], {
-      rotZ: (rng() - 0.5) * 0.38, spec: 0.16
+  for (let r = 0; r < 3; r++) {
+    mb.addCylinder(cx - 0.56 + r * 0.22, baseY + 0.22, cz - 0.36, 0.010, 0.010, 0.20, 'x', 4, rebarDark, {
+      rotZ: (rng() - 0.5) * 0.24, spec: 0.15
     });
   }
   if (weather === 'winter_frost') {
-    mb.addBox(cx - 0.14, baseY + 0.115, cz + 0.34, 0.48, 0.03, 0.32, [0.66, 0.69, 0.72], { rotY: 0.18, spec: 0.10 });
+    mb.addBox(cx - 0.14, baseY + 0.115, cz + 0.34, 0.48, 0.03, 0.32, [0.60, 0.65, 0.72], { rotY: 0.18, spec: 0.10 });
   }
 }
 
 /**
  * Step 4: RPG-Breached Wall / Blown-Open Compound Gate Opening (`ruins` with `tile.breachedWall = true`).
- * Opens a clear central passable breach corridor flanked by two jagged blown-out concrete wall piers,
- * twisted fallen steel gate leaf resting on groundY, protruding bent rebar, and strictly grounded rubble heap (0 floating!).
+ * Stage 2.63 (?v=263a): Low grounded cold dark-slate concrete piers (height <= 0.40m <= 0.50m, screenLuma 30..38, ZERO tall light-grey slabs!).
  */
 function addBreachedOpening3D(mb, cx, baseY, cz, weather, rng, fireAnchors) {
-  const conc = [0.30, 0.30, 0.29];
-  const scorchedConc = [0.16, 0.155, 0.15];
-  const brickCol = [0.36, 0.20, 0.15];
-  const gateSteel = [0.20, 0.23, 0.26];
+  const conc = [0.174, 0.186, 0.206];
+  const scorchedConc = [0.132, 0.142, 0.158];
+  const brickCol = [0.154, 0.165, 0.182];
+  const gateSteel = [0.158, 0.176, 0.202];
+  const rebarDark = [0.136, 0.146, 0.162];
 
-  // Left & right jagged blown-out concrete wall piers framing a clear ~1.10m central breach corridor!
-  mb.addBox(cx - 0.72, baseY + 0.72, cz, 0.34, 1.56, 0.62, conc, { rotY: 0.05, spec: 0.14 });
-  mb.addBox(cx - 0.62, baseY + 0.42, cz + 0.14, 0.28, 0.96, 0.44, scorchedConc, { rotY: -0.08, spec: 0.12 });
-  mb.addBox(cx + 0.72, baseY + 0.64, cz, 0.34, 1.40, 0.58, shadeCol(conc, 0.92), { rotY: -0.06, spec: 0.14 });
-  mb.addBox(cx + 0.60, baseY + 0.34, cz - 0.12, 0.28, 0.80, 0.40, scorchedConc, { rotY: 0.09, spec: 0.12 });
+  // Low shattered concrete threshold piers framing a clear ~1.10m central breach corridor (height <= 0.38m!)
+  mb.addBox(cx - 0.70, baseY + 0.18, cz, 0.36, 0.36, 0.60, conc, { rotY: 0.06, spec: 0.13 });
+  mb.addBox(cx - 0.58, baseY + 0.12, cz + 0.14, 0.30, 0.24, 0.44, scorchedConc, { rotY: -0.08, spec: 0.11 });
+  mb.addBox(cx + 0.70, baseY + 0.17, cz, 0.36, 0.34, 0.58, shadeCol(conc, 0.92), { rotY: -0.06, spec: 0.13 });
+  mb.addBox(cx + 0.58, baseY + 0.11, cz - 0.12, 0.30, 0.22, 0.40, scorchedConc, { rotY: 0.09, spec: 0.11 });
 
   // Soot-blackened breach threshold apron seated flush at groundY
-  mb.addBox(cx, baseY + 0.03, cz, 1.16, 0.06, 0.84, scorchedConc, { spec: 0.10 });
+  mb.addBox(cx, baseY + 0.025, cz, 1.16, 0.05, 0.84, scorchedConc, { spec: 0.10 });
 
   // Blown-off twisted steel gate leaf resting flat/slightly tilted on the ground beside the breach (0 floating!)
-  mb.addBox(cx + 0.26, baseY + 0.055, cz + 0.44, 0.54, 0.055, 0.72, gateSteel, { rotY: 0.46, rotZ: 0.06, spec: 0.26 });
+  mb.addBox(cx + 0.26, baseY + 0.052, cz + 0.44, 0.54, 0.052, 0.72, gateSteel, { rotY: 0.46, rotZ: 0.05, spec: 0.22 });
 
-  // Grounded low concrete & brick rubble heap across the threshold & pier bases (all y = baseY + rh * 0.36, 0 floating!)
+  // Grounded low concrete rubble heap across the threshold & pier bases
   const rubbleSpots = [
-    [-0.44, 0.28, 0.24, 0.11, 0.20],
-    [-0.18, -0.32, 0.22, 0.09, 0.18],
-    [0.06, 0.18, 0.20, 0.08, 0.17],
-    [0.42, -0.26, 0.26, 0.12, 0.22],
-    [-0.36, -0.36, 0.20, 0.10, 0.18],
-    [0.34, 0.32, 0.21, 0.09, 0.16]
+    [-0.44, 0.28, 0.24, 0.10, 0.20],
+    [-0.18, -0.32, 0.22, 0.08, 0.18],
+    [0.06, 0.18, 0.20, 0.07, 0.17],
+    [0.42, -0.26, 0.26, 0.11, 0.22],
+    [-0.36, -0.36, 0.20, 0.09, 0.18],
+    [0.34, 0.32, 0.21, 0.08, 0.16]
   ];
   for (let i = 0; i < rubbleSpots.length; i++) {
     const [ox, oz, rw, rh, rd] = rubbleSpots[i];
-    const col = (i % 3 === 0) ? brickCol : shadeCol(conc, 0.72 + (i % 2) * 0.16);
+    const col = (i % 3 === 0) ? brickCol : shadeCol(conc, 0.76 + (i % 2) * 0.14);
     mb.addBox(cx + ox, baseY + rh * 0.36, cz + oz, rw, rh, rd, col, {
-      rotY: rng() * 3.14, spec: 0.13
+      rotY: rng() * 3.14, spec: 0.12
     });
   }
 
-  // Exposed bent rebar stubs rooted firmly inside the jagged inner pier edges
-  for (let r = 0; r < 3; r++) {
-    mb.addCylinder(cx - 0.50, baseY + 0.54 + r * 0.26, cz + (r - 1) * 0.14, 0.011, 0.011, 0.32, 'x', 4, [0.28, 0.17, 0.12], {
-      rotZ: (rng() - 0.5) * 0.36, spec: 0.18
+  for (let r = 0; r < 2; r++) {
+    mb.addCylinder(cx - 0.50, baseY + 0.18 + r * 0.10, cz + (r - 0.5) * 0.16, 0.010, 0.010, 0.24, 'x', 4, rebarDark, {
+      rotZ: (rng() - 0.5) * 0.24, spec: 0.16
     });
-    mb.addCylinder(cx + 0.50, baseY + 0.48 + r * 0.24, cz + (1 - r) * 0.14, 0.011, 0.011, 0.30, 'x', 4, [0.28, 0.17, 0.12], {
-      rotZ: (rng() - 0.5) * 0.36, spec: 0.18
+    mb.addCylinder(cx + 0.50, baseY + 0.16 + r * 0.10, cz + (0.5 - r) * 0.16, 0.010, 0.010, 0.24, 'x', 4, rebarDark, {
+      rotZ: (rng() - 0.5) * 0.24, spec: 0.16
     });
   }
 
@@ -4588,7 +4584,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             }
           }
         }
-      } else if (tType === 'grass') {
+      } else if (tType === 'grass' && !isBakhmutMain) {
         if (!isOpenSector) {
           const adjWallL = isType(gx - 1, gy, ['building', 'urban_block', 'ruins']);
           const adjWallR = isType(gx + 1, gy, ['building', 'urban_block', 'ruins']);
