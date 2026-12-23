@@ -1345,7 +1345,6 @@ export class UIManager {
     setT('pst-title', 'prestart.title');
     setT('pst-brief', 'prestart.brief');
     setT('pst-diff-label', 'prestart.diff_label');
-    setT('pst-params-label', 'prestart.params_label');
     setT('pst-back-btn', 'prestart.back_btn');
     setT('pst-deploy-btn', 'prestart.deploy_btn');
 
@@ -1355,17 +1354,9 @@ export class UIManager {
       diffGrid.innerHTML = diffs.map((id) => {
         const active = prefs.difficulty === id;
         return `
-          <button type="button" class="pst-diff-card ${active ? 'is-selected' : ''}" data-pst-diff="${id}" role="radio" aria-checked="${active ? 'true' : 'false'}">
-            <div class="pst-diff-head">
-              <span class="pst-diff-title">${t(lang, `prestart.diff.${id}.title`)}</span>
-              <span class="pst-diff-dot" aria-hidden="true"></span>
-            </div>
-            <div class="pst-diff-desc">${t(lang, `prestart.diff.${id}.desc`)}</div>
-            <ul class="pst-diff-mods">
-              <li>${t(lang, `prestart.diff.${id}.m1`)}</li>
-              <li>${t(lang, `prestart.diff.${id}.m2`)}</li>
-              <li>${t(lang, `prestart.diff.${id}.m3`)}</li>
-            </ul>
+          <button type="button" class="pst-diff-btn pst-diff-${id} ${active ? 'is-selected' : ''}" data-pst-diff="${id}" role="radio" aria-checked="${active ? 'true' : 'false'}">
+            <span class="pst-diff-dot" aria-hidden="true"></span>
+            <span class="pst-diff-title">${t(lang, `prestart.diff.${id}.title`)}</span>
           </button>
         `;
       }).join('');
@@ -1375,38 +1366,7 @@ export class UIManager {
           if (!next) return;
           this.handlers.onUiClick?.();
           this._prestartPrefs.difficulty = next;
-          this._savePrestartPrefs(this._prestartPrefs);
-          this.renderPrestartModal(lang);
-        });
-      });
-    }
-
-    const paramsGrid = this._el('pst-params-grid');
-    if (paramsGrid) {
-      const rows = [
-        { key: 'layout', a: 'dynamic', b: 'fixed' },
-        { key: 'camera', a: 'overview', b: 'squad' },
-        { key: 'cutaway', a: 'off', b: 'on' }
-      ];
-      paramsGrid.innerHTML = rows.map((row) => {
-        const val = prefs[row.key];
-        return `
-          <div class="pst-param-row" data-pst-param="${row.key}">
-            <span class="pst-param-label">${t(lang, `prestart.param.${row.key}.label`)}</span>
-            <div class="pst-seg-group">
-              <button type="button" class="pst-seg-btn ${val === row.a ? 'is-active' : ''}" data-pst-key="${row.key}" data-pst-val="${row.a}" aria-pressed="${val === row.a ? 'true' : 'false'}">${t(lang, `prestart.param.${row.key}.${row.a}`)}</button>
-              <button type="button" class="pst-seg-btn ${val === row.b ? 'is-active' : ''}" data-pst-key="${row.key}" data-pst-val="${row.b}" aria-pressed="${val === row.b ? 'true' : 'false'}">${t(lang, `prestart.param.${row.key}.${row.b}`)}</button>
-            </div>
-          </div>
-        `;
-      }).join('');
-      paramsGrid.querySelectorAll('[data-pst-key]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const k = btn.getAttribute('data-pst-key');
-          const v = btn.getAttribute('data-pst-val');
-          if (!k || !v) return;
-          this.handlers.onUiClick?.();
-          this._prestartPrefs[k] = v;
+          this.briefDifficulty = next;
           this._savePrestartPrefs(this._prestartPrefs);
           this.renderPrestartModal(lang);
         });
