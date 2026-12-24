@@ -345,7 +345,7 @@ void main() {
       albedo *= mix(cleanWallGrain, vec3(0.99), distAntiShimmer * 0.75);
       N = normalize(mix(N, bumpN, (0.24 + 0.10 * nearRelief) * (1.0 - distAntiShimmer * 0.82)));
       rough = clamp(max(rough, 0.86), 0.84, 0.97);
-      float baseGrime = smoothstep(0.42, 0.0, vWorldPos.y) * 0.12;
+      float baseGrime = smoothstep(0.32, 0.0, vWorldPos.y) * 0.07;
       albedo *= (1.0 - baseGrime);
     } else if (uMatHint < 0.5 && vWorldPos.y > 0.38) {
       // Stage 2.62 (?v=262a): Clean matte ruberoid roofs, parapets & rooftop HVAC (never splatted with ground mud or rainwater puddles!)
@@ -458,8 +458,18 @@ void main() {
 
   // Cold overcast frontline skylight + gentle bounced earth fill + soft grazing edge lift
   bool isArch3D = (uMatHint >= -0.5 && uMatHint < 0.5) && (vWorldPos.y > 0.10 || abs(N.y) < 0.82);
+  if (isArch3D) {
+    // Step 2.1 (feat/v1.2-panel-city): Dedicated South-West-Above nocturnal directional key light for 3D concrete panel architecture
+    // (lights camera-facing South & West facades + balcony aprons to luma 58..72 while keeping East/North walls & under-balcony soffits in crisp luma 36..48 shadow,
+    //  WITHOUT touching road uMatHint < -0.5 or unit uMatHint > 0.5 lighting!)
+    vec3 archL = normalize(vec3(-0.48, 0.58, 0.66));
+    float archRawNdl = dot(N, archL);
+    float archWrap = clamp((archRawNdl + 0.14) / 1.14, 0.0, 1.0);
+    ndl = archWrap * (0.42 + 0.58 * archWrap);
+    sunVis = mix(0.84, 1.0, shadow) * mix(0.92, 1.0, clouds);
+  }
   float hemi = smoothstep(-0.95, 0.95, N.y);
-  float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * (isArch3D ? 0.22 : 0.19);
+  float backFill = max(dot(N, normalize(vec3(-L.x, 0.42, -L.z))), 0.0) * (isArch3D ? 0.18 : 0.19);
   vec3 effSkyCol = uSkyCol;
   vec3 effGroundCol = uGroundCol;
   vec3 effLightCol = uLightCol;
@@ -483,15 +493,15 @@ void main() {
     effGroundCol = mix(vec3(gndLum), uGroundCol, 0.11) * groundCool * 0.95;
     effLightCol = mix(vec3(litLum), uLightCol, 0.11) * groundCool * 0.68;
   } else if (isArch3D) {
-    // Stage 2.62 (?v=262a): Deep dark slate-graphite concrete lighting for 3D buildings, roofs, HVAC & outskirts blocks
-    // (lit walls 33..48, shadow walls 20..31, p95 <= 56, wallBlueMinusRed = +3.0..+8.5, ZERO bluish-white glare!)
+    // Step 2.1 (feat/v1.2-panel-city): Calibrated cold light-grey Soviet reinforced concrete response
+    // (lit facade panels luma 58..72 with B - R >= 7, shadow panels luma 36..48, dark night windows luma 10..18, 0 new sampler2D!)
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    vec3 archCool = vec3(0.996, 1.000, 1.006);
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.02) * archCool * 1.19;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.02) * archCool * 1.62;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.02) * archCool * 0.44;
+    vec3 archCool = vec3(0.935, 1.000, 1.082);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.05) * archCool * 1.11;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.05) * archCool * 1.40;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.05) * archCool * 0.65;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -499,17 +509,17 @@ void main() {
   if (uCanyonShadow > 0.01 && uMatHint < 0.5) {
     float canyonLow = smoothstep(5.8, 0.0, vWorldPos.y) * uCanyonShadow;
     float canyonWall = 0.74 + 0.26 * (1.0 - abs(N.y));
-    float canyonScale = (uMatHint < -0.5) ? 0.18 : (isArch3D ? 0.16 : 0.68);
+    float canyonScale = (uMatHint < -0.5) ? 0.18 : (isArch3D ? 0.08 : 0.68);
     float canyonDark = clamp(canyonLow * canyonWall * canyonScale, 0.0, 0.68);
     vec3 canyonTint = (uMatHint < -0.5)
       ? vec3(0.80, 0.89, 0.98)
-      : (isArch3D ? vec3(0.86, 0.88, 0.90) : vec3(0.44, 0.55, 0.74));
+      : (isArch3D ? vec3(0.88, 0.92, 0.97) : vec3(0.44, 0.55, 0.74));
     ambient *= mix(vec3(1.0), canyonTint, canyonDark);
-    sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.14 : (isArch3D ? 0.18 : 0.62)), 0.0, 0.66));
+    sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.14 : (isArch3D ? 0.07 : 0.62)), 0.0, 0.66));
   }
   vec3 ambFloor = (uMatHint < -0.5)
     ? vec3(0.148, 0.182, 0.217)
-    : (isArch3D ? vec3(0.362, 0.366, 0.374) : vec3(0.032, 0.040, 0.052));
+    : (isArch3D ? vec3(0.336, 0.358, 0.390) : vec3(0.032, 0.040, 0.052));
   ambient = max(ambient, ambFloor);
   if (uMatHint < -0.5) {
     ambient *= roadAo;
@@ -591,7 +601,11 @@ void main() {
     ptSum += addPointLight(uDynPos1, uDynCol1, vWorldPos, N, V, albedo, ptGloss);
     ptSum += addPointLight(uDynPos2, uDynCol2, vWorldPos, N, V, albedo, ptGloss);
     ptSum += addPointLight(uDynPos3, uDynCol3, vWorldPos, N, V, albedo, ptGloss);
-    if (streetUnitWarmGuard > 0.01) {
+    if (isArch3D) {
+      // Prevent warm sodium streetlights from tinting lower concrete wall panels beige/sandy-brown (keep B >= G >= R!)
+      float ptArchLum = min(0.055, dot(ptSum, vec3(0.30, 0.54, 0.16)) * 0.16);
+      ptSum = vec3(0.86, 0.95, 1.06) * ptArchLum;
+    } else if (streetUnitWarmGuard > 0.01) {
       float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
       float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
       vec3 mutedPt = mix(ptSum, vec3(neutralPt * 0.42, neutralPt * 0.42, neutralPt * 0.44), warmBias * 0.92);
@@ -737,9 +751,9 @@ void main() {
       }
     }
   } else {
-    // Stage 2.62 (?v=262a): Neutral-cold dark slate mist on 3D buildings (isArch3D) so distant/upper walls never wash blue!
+    // Step 1 (feat/v1.2-panel-city): Cold dark steel-slate atmospheric mist on 3D panel buildings (B >= G >= R)
     float archFogLum = dot(uFogCol, vec3(0.30, 0.56, 0.14));
-    vec3 archFogBase = mix(vec3(archFogLum), uFogCol, 0.08) * vec3(0.992, 1.000, 1.012);
+    vec3 archFogBase = mix(vec3(archFogLum), uFogCol, 0.08) * vec3(0.958, 1.000, 1.045);
     vec3 baseFogUse = isArch3D ? archFogBase : uFogCol;
     vec3 streetMistCol = isArch3D
       ? (archFogBase * 1.10 + vec3(0.008, 0.009, 0.011))

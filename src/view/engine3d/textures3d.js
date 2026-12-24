@@ -253,67 +253,57 @@ function buildMaterialTextures512() {
       const isRecessedFrame = (px >= 24 && px <= 44 && py >= 16 && py <= 38) && ((x >> 7) ^ (y >> 7)) & 1;
       const isFrameEdge = isRecessedFrame && (px <= 26 || px >= 42 || py <= 18 || py >= 36);
 
-      // Grounded dark concrete base tone (matches original mean luma without dark worm blotches)
-      let lum = (0.81 + (grain - 0.5) * 0.26 + (micro - 0.5) * 0.08 - (stain - 0.5) * 0.24) * course;
-      let r = lum * 1.00, g = lum * 0.99, b = lum * 0.96;
-      let h = 0.54 + (grain - 0.5) * 0.22 + (micro - 0.5) * 0.05;
-      let rough = 0.87 + (grain - 0.5) * 0.13;
+      // Step 2.1 (feat/v1.2-panel-city): Clean cold light-grey Soviet precast reinforced concrete aggregate
+      // (strictly B >= G >= R, zero fake stamped louver boxes on flat panels, subtle aggregate & seam relief!)
+      let lum = (0.88 + (grain - 0.5) * 0.16 + (micro - 0.5) * 0.06 - (stain - 0.5) * 0.11) * course;
+      let r = lum * 0.946, g = lum * 0.994, b = lum * 1.052;
+      let h = 0.54 + (grain - 0.5) * 0.18 + (micro - 0.5) * 0.05;
+      let rough = 0.87 + (grain - 0.5) * 0.10;
 
       if (isEdgeBrickChip) {
-        const edgeBoost = peelMask < 0.56 ? 1.06 : 1.0;
+        const edgeBoost = peelMask < 0.56 ? 1.02 : 1.0;
         if (isMortar) {
-          r = 0.40; g = 0.39; b = 0.37;
-          h = 0.28;
-          rough = 0.96;
+          r = 0.52; g = 0.55; b = 0.60;
+          h = 0.30;
+          rough = 0.95;
         } else {
-          const bt = 0.70 + (brickTintNoise - 0.5) * 0.24;
-          r = clamp01(0.74 * bt * edgeBoost);
-          g = clamp01(0.49 * bt * edgeBoost);
-          b = clamp01(0.40 * bt * edgeBoost);
-          h = 0.44 + (grain - 0.5) * 0.14;
+          const bt = 0.78 + (brickTintNoise - 0.5) * 0.12;
+          r = clamp01(0.66 * bt * edgeBoost);
+          g = clamp01(0.70 * bt * edgeBoost);
+          b = clamp01(0.75 * bt * edgeBoost);
+          h = 0.44 + (grain - 0.5) * 0.12;
           rough = 0.91;
         }
       }
-      if (isRecessedFrame) {
-        if (isFrameEdge) {
-          r *= 0.56; g *= 0.54; b *= 0.52;
-          h = 0.70;
-          rough = 0.80;
-        } else {
-          const diagPane = Math.abs((px - 24) - (py - 16)) < 2;
-          r *= diagPane ? 0.44 : 0.22;
-          g *= diagPane ? 0.44 : 0.24;
-          b *= diagPane ? 0.46 : 0.26;
-          h = diagPane ? 0.32 : 0.08;
-          rough = diagPane ? 0.48 : 0.94;
-        }
-      }
+      void isRecessedFrame;
+      void isFrameEdge;
+      void rustRunoff;
       if (isPrimaryJoint) {
-        r *= 0.46; g *= 0.46; b *= 0.48;
-        h = 0.16;
+        r *= 0.58; g *= 0.60; b *= 0.64;
+        h = 0.18;
         rough = 0.96;
       } else if (isSubSeam) {
-        r *= 0.66; g *= 0.66; b *= 0.68;
-        h = 0.34;
+        r *= 0.76; g *= 0.78; b *= 0.81;
+        h = 0.36;
         rough = 0.93;
       }
       if (isSpall) {
-        r *= 0.64; g *= 0.62; b *= 0.60;
-        h = 0.26;
+        r *= 0.70; g *= 0.72; b *= 0.76;
+        h = 0.28;
         rough = 0.95;
       }
       if (waterStain > 0.02) {
         const k = clamp01(waterStain);
-        r *= 1 - k * 0.52;
-        g *= 1 - k * 0.51;
-        b *= 1 - k * 0.50;
-        rough = Math.max(0.54, rough - k * 0.20);
+        r *= 1 - k * 0.26;
+        g *= 1 - k * 0.25;
+        b *= 1 - k * 0.23;
+        rough = Math.max(0.62, rough - k * 0.12);
       }
       if (rustRunoff > 0.02) {
         const rk = clamp01(rustRunoff);
-        r = r * (1 - rk * 0.42) + 0.50 * rk * 0.42;
-        g = g * (1 - rk * 0.55) + 0.23 * rk * 0.55;
-        b = b * (1 - rk * 0.64) + 0.12 * rk * 0.64;
+        r *= 1 - rk * 0.30;
+        g *= 1 - rk * 0.29;
+        b *= 1 - rk * 0.27;
       }
 
       const idx = (row + x) * 4;
