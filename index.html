@@ -633,7 +633,22 @@
         <span class="hq-hp-track" aria-hidden="true"><span class="hq-hp-fill"></span></span>
       </div>
           <div id="hud-6a" class="hud6a-layer" role="region" aria-label="Combat HUD">
-            <!-- Stage 2.11b-HUD Node 1: Top-Left corner 100% clear (HQ Support moved to bottom row square tiles!) -->
+            <!-- Step 2.5 (feat/v1.2-panel-city): Compact Top-Left AI Control Bar (АВТОБОЙ + ИИ: АВТО / ТАКТИКА) -->
+            <div id="hud6a-ai-bar" class="hud6a-ai-bar" role="toolbar" aria-label="AI & Auto-Battle Controls">
+              <button id="hud6a-autobattle-btn" class="hud6a-ai-btn hud6a-ab-btn" type="button" aria-pressed="false">
+                <svg class="hud6a-ai-svg" viewBox="0 0 14 14" width="11" height="11" fill="currentColor" aria-hidden="true">
+                  <polygon points="3,2 12,7 3,12" />
+                </svg>
+                <span id="hud6a-autobattle-lbl" class="hud6a-ai-lbl">АВТОБОЙ</span>
+              </button>
+              <button id="hud6a-ai-mode-btn" class="hud6a-ai-btn hud6a-ai-mode-btn" type="button" aria-pressed="false">
+                <svg class="hud6a-ai-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="square" aria-hidden="true">
+                  <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.2" opacity="0.55" />
+                  <path d="M5 11 L11 5 M11 11 L5 5" />
+                </svg>
+                <span id="hud6a-ai-mode-lbl" class="hud6a-ai-lbl">ИИ: АВТО / ТАКТИКА</span>
+              </button>
+            </div>
 
             <!-- Stage 2.48 (?v=248a): Top of combat screen 100% clear; transient centered Turn Phase Banner only -->
             <div id="hud6a-turn-banner" class="hud6a-turn-banner hidden" role="status" aria-live="polite" aria-hidden="true">
@@ -892,7 +907,7 @@
                     </svg>
                   </span>
                 </span>
-                <span id="hud6a-end-turn-meta" class="hud6a-end-meta">ХОД 1 / 12 • ОСТАЛОСЬ ОД: 0</span>
+                <span id="hud6a-end-turn-meta" class="hud6a-end-meta">ХОД 1 / 12</span>
               </button>
             </div>
           </div>

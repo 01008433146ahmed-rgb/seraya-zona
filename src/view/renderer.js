@@ -6604,55 +6604,9 @@ export class Renderer {
           maxHp: hqMax
         });
         if (!isEnemy) {
-          markerStats.visibleAllies++;
-          if (
-            !uiState.cinemaDemoActive &&
-            !uiState.isPanorama &&
-            sp.x >= -24 &&
-            sp.x <= vwSquadBadge + 24 &&
-            sp.y >= -24 &&
-            sp.y <= vhSquadBadge + 24
-          ) {
-            const r3Hq = this.renderer3d;
-            const inSquadCamHq = Boolean(r3Hq && (r3Hq.isSquadCamActive?.() || (r3Hq._squadBlend || 0) > 0.05));
-            hqDomInSquadCam = inSquadCamHq;
-            let effAlpha = 1.0;
-            let effDistM = 0;
-            let effOccluded = false;
-            if (inSquadCamHq && r3Hq?.camera?.eyePos) {
-              const eyeH = r3Hq.camera.eyePos;
-              const hqWx = (projX + 0.5) * 2.0;
-              const hqWz = (projY + 0.5) * 2.0;
-              const hqGy = typeof r3Hq._sampleGroundY === 'function'
-                ? r3Hq._sampleGroundY(hqWx, hqWz)
-                : ((getElevation(state, Math.round(projX), Math.round(projY)) || 0) * 0.55);
-              const hqWy = hqGy + 1.38;
-              effDistM = Math.hypot(hqWx - eyeH[0], hqWy - eyeH[1], hqWz - eyeH[2]);
-              if (effDistM >= 22.0) {
-                effAlpha = 0.0;
-              } else {
-                const distFactor = effDistM <= 15.0 ? 1.0 : Math.max(0.0, Math.min(1.0, (22.0 - effDistM) / 7.0));
-                effOccluded = this._isHqRayOccludedByBuilding(
-                  r3Hq,
-                  eyeH[0], eyeH[1], eyeH[2],
-                  hqWx, hqWy, hqWz,
-                  Math.round(projX), Math.round(projY)
-                );
-                effAlpha = effOccluded ? 0.0 : distFactor;
-              }
-            }
-            hqDomDistM = effDistM;
-            hqDomOccluded = effOccluded;
-            hqDomAlpha = effAlpha;
-            hqDomHpRatio = Math.max(0, Math.min(1, hqCur / hqMax));
-            if (effAlpha > 0.005) {
-              hqDomVisible = true;
-              hqDomX = sp.x;
-              hqDomY = sp.y;
-              hqDomText = baseClassTag;
-            }
-          }
-          // Stage 2.30 (?v=230a): Skip legacy Canvas square bunker icon / HP bar — render ONLY frameless DOM label #hud6a-hq-world-label
+          // Step 2.5 (feat/v1.2-panel-city): Suppress floating square HQ badge over friendly field comms post
+          // (HQ cell is identified directly by the 3D olive tent + tall radio mast with blinking red LED).
+          hqDomVisible = false;
           continue;
         }
       }
@@ -6691,7 +6645,9 @@ export class Renderer {
           });
         }
       } else {
-        markerStats.visibleAllies++;
+        // Step 2.5 (feat/v1.2-panel-city): Disable floating dark square class icons over friendly squads
+        // in both Overview & SquadCam (enemy badges and ambush markers remain 100% intact!).
+        continue;
       }
 
       const isHoveredUnit = Boolean(state.hoverTile && state.hoverTile.x === u.x && state.hoverTile.y === u.y);

@@ -39219,9 +39219,9 @@ export class Renderer3D {
         gl.drawArrays(gl.TRIANGLES, 0, ovGround.count);
       }
 
-      // 3) Selected Unit Double Tactical Circle (`ov:selectedDoubleRing3D` + `ov:selectedInnerRing3D`) on `Y_STREET_FLAT`:
-      //    Stage 2.35 (?v=235a): Smooth closed 64-segment concentric steel outer ring + gently breathing concentric inner ring
-      //    (ZERO radial teeth, ZERO broken quadrant gaps, ZERO rotating/diverging lines under boots or tracks!)
+      // 3) Selected Friendly Unit Ground Tactical Corner Brackets `[ ]` (`ov:selectedDoubleRing3D` + `ov:selectedInnerRing3D`) on `Y_STREET_FLAT`:
+      //    Step 2.5 (feat/v1.2-panel-city): Crisp cell-aligned corner L-brackets (`[ ]`) framing the active friendly squad's cell
+      //    for instant readability of infantry & armor without floating overhead icons (0 pulsing red circles, 0 damage to smoked move tiles!).
       this._lastSelRing3DDrawn = Boolean(hideGroundOverlaysDiag && showSelAsphaltGlow);
       if (!hideGroundOverlaysDiag && showSelAsphaltGlow) {
         let outerRingBuf = this.cache._map.get('ov:selectedDoubleRing3D');
@@ -39229,63 +39229,49 @@ export class Renderer3D {
         if (!outerRingBuf || !innerRingBuf) {
           const omb = new MeshBuilder3D();
           const imb = new MeshBuilder3D();
-          // Stage 2.63 (?v=263a): Thin restrained cold steel double ring (sRGB (155, 176, 202), alpha = 0.40)
-          const darkRimCol = [0.028, 0.040, 0.062];
-          const outerSteelCol = [0.276, 0.354, 0.464];
-          const innerSteelCol = [0.256, 0.328, 0.432];
-          const haloSteelCol = [0.232, 0.298, 0.392];
-          const N_SEG = 64;
-          for (let k = 0; k < N_SEG; k++) {
-            const a0 = (k / N_SEG) * Math.PI * 2.0;
-            const a1 = ((k + 1) / N_SEG) * Math.PI * 2.0;
-            const c0 = Math.cos(a0), s0 = Math.sin(a0);
-            const c1 = Math.cos(a1), s1 = Math.sin(a1);
-            omb.addQuadAlpha(
-              [c0 * 0.976, 0, s0 * 0.976],
-              [c1 * 0.976, 0, s1 * 0.976],
-              [c1 * 1.020, 0, s1 * 1.020],
-              [c0 * 1.020, 0, s0 * 1.020],
-              darkRimCol, 0.14, 0.14, 0.14, 0.14, 0
+          const darkRimCol = [0.024, 0.034, 0.052];
+          const bracketCol = [0.76, 0.83, 0.91]; // Crisp cold-white tactical instrument corner brackets `[ ]`
+          const fillTintCol = [0.34, 0.42, 0.54];
+          const armLen = 0.36;
+          const armW = 0.050;
+          const rimPad = 0.018;
+          const emitRect2D = (mb, x0, z0, x1, z1, col, alpha) => {
+            mb.addQuadAlpha(
+              [x0, 0, z0], [x1, 0, z0], [x1, 0, z1], [x0, 0, z1],
+              col, alpha, alpha, alpha, alpha, 0
             );
-            omb.addQuadAlpha(
-              [c0 * 0.986, 0, s0 * 0.986],
-              [c1 * 0.986, 0, s1 * 0.986],
-              [c1 * 1.010, 0, s1 * 1.010],
-              [c0 * 1.010, 0, s0 * 1.010],
-              outerSteelCol, 0.40, 0.40, 0.40, 0.40, 0
-            );
-            imb.addQuadAlpha(
-              [c0 * 0.750, 0, s0 * 0.750],
-              [c1 * 0.750, 0, s1 * 0.750],
-              [c1 * 0.854, 0, s1 * 0.854],
-              [c0 * 0.854, 0, s0 * 0.854],
-              haloSteelCol, 0.0, 0.0, 0.028, 0.028, 0
-            );
-            imb.addQuadAlpha(
-              [c0 * 0.851, 0, s0 * 0.851],
-              [c1 * 0.851, 0, s1 * 0.851],
-              [c1 * 0.872, 0, s1 * 0.872],
-              [c0 * 0.872, 0, s0 * 0.872],
-              innerSteelCol, 0.38, 0.38, 0.38, 0.38, 0
-            );
+          };
+          // 4 crisp corner L-brackets at (±1, ±1) scaled by outerR = 0.91 (1.82x1.82m inside the 2.00x2.00m tile!)
+          for (const sx of [-1, 1]) {
+            for (const sz of [-1, 1]) {
+              const cx = sx;
+              const cz = sz;
+              // Horizontal leg (along X inward from corner)
+              const hx0 = sx > 0 ? (cx - armLen) : cx;
+              const hx1 = sx > 0 ? cx : (cx + armLen);
+              const hz0 = sz > 0 ? (cz - armW) : cz;
+              const hz1 = sz > 0 ? cz : (cz + armW);
+              // Vertical leg (along Z inward from corner)
+              const vx0 = sx > 0 ? (cx - armW) : cx;
+              const vx1 = sx > 0 ? cx : (cx + armW);
+              const vz0 = sz > 0 ? (cz - armLen) : cz;
+              const vz1 = sz > 0 ? cz : (cz + armLen);
+              // Dark contrast micro-shadow under each L-bracket
+              emitRect2D(omb, hx0 - rimPad, hz0 - rimPad, hx1 + rimPad, hz1 + rimPad, darkRimCol, 0.32);
+              emitRect2D(omb, vx0 - rimPad, vz0 - rimPad, vx1 + rimPad, vz1 + rimPad, darkRimCol, 0.32);
+              // Crisp cold-white corner L-bracket arms
+              emitRect2D(omb, hx0, hz0, hx1, hz1, bracketCol, 0.88);
+              emitRect2D(omb, vx0, vz0, vx1, vz1, bracketCol, 0.88);
+            }
           }
+          // Subtle inner cell fill highlight inside brackets
+          emitRect2D(imb, -0.94, -0.94, 0.94, 0.94, fillTintCol, 0.085);
           outerRingBuf = this.cache.upload('ov:selectedDoubleRing3D', omb.build());
           innerRingBuf = this.cache.upload('ov:selectedInnerRing3D', imb.build());
         }
         if (outerRingBuf && outerRingBuf.count > 0) {
-          const sDef = UNIT_TYPES[selGlowU.typeId];
-          const isVehCh = sDef?.chassis === 'wheeled' || sDef?.chassis === 'tracked';
-          const isHeavyTankR = selGlowU.typeId === 'tnk' || selGlowU.typeId === 'mrl' || selGlowU.typeId === 'art' || selGlowU.typeId === 'aa';
-          const isMedVehR = !isHeavyTankR && (
-            isVehCh || selGlowU.typeId === 'apc' || selGlowU.typeId === 'ifv' || selGlowU.typeId === 'tec' || selGlowU.typeId === 'supply_truck'
-          );
-          const isCrewOrDroneR = !isHeavyTankR && !isMedVehR && (
-            selGlowU.typeId === 'mor' || selGlowU.typeId === 'ew' || selGlowU.typeId === 'rer_station' ||
-            selGlowU.typeId === 'fpv' || selGlowU.typeId === 'fpv_fiber' || selGlowU.typeId === 'rec' || selGlowU.typeId === 'uav' || selGlowU.typeId === 'atg' ||
-            sDef?.chassis === 'air_low' || sDef?.chassis === 'air_high'
-          );
-          // Stage 2.23u + 2.31 + 2.35: Constant flat Y_STREET_FLAT concentric double ring (0 _sampleGroundY, 0 waves, 0 teeth)
-          const outerR = isHeavyTankR ? 0.92 : (isMedVehR ? 0.88 : (isCrewOrDroneR ? 0.84 : 0.80));
+          // Uniform cell-aligned scale (0.91 -> 1.82x1.82m strictly inside the 2.00x2.00m tile for BOTH infantry & armor!)
+          const outerR = 0.91;
           const gcx = (selGlowU.x + 0.5) * TILE_WORLD_SIZE;
           const gcz = (selGlowU.y + 0.5) * TILE_WORLD_SIZE;
           const selOnBldgFloor = state.grid?.[selGlowU.y]?.[selGlowU.x]?.type === 'building';
@@ -39296,8 +39282,8 @@ export class Renderer3D {
           if (!selOnBldgFloor || selBldgCutOpen) {
             const glowY = selBldgCutOpen
               ? Math.fround((selBRec ? (selBRec.wy || 0) : ((getElevation(state, selGlowU.x, selGlowU.y) || 0) * ELEV_WORLD_STEP)) + 0.152)
-              : Math.fround((this._flatGridY ?? 0.076) + 0.007);
-            const innerBreath = 0.74 + 0.22 * (0.5 + 0.5 * Math.sin(timeSec * 1.65));
+              : Math.fround((this._flatGridY ?? 0.076) + 0.008);
+            const innerBreath = 0.84 + 0.16 * (0.5 + 0.5 * Math.sin(timeSec * 1.65));
             const mG = this._scratchRingMat;
             mG[0] = outerR; mG[1] = 0; mG[2] = 0; mG[3] = 0;
             mG[4] = 0; mG[5] = 1; mG[6] = 0; mG[7] = 0;
@@ -39305,7 +39291,7 @@ export class Renderer3D {
             mG[12] = gcx; mG[13] = glowY; mG[14] = gcz; mG[15] = 1;
             mat4Mul(this.camera.vpMat, mG, this._scratchRingMvp);
             if (hasHardwareStencil) {
-              gl.stencilFunc(gl.EQUAL, 0, 0x07);
+              gl.stencilFunc(gl.EQUAL, 0, 0x01);
             }
             gl.depthFunc(gl.LEQUAL);
             gl.uniformMatrix4fv(Ov.u.uModel, false, mG);

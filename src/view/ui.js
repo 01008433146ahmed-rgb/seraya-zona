@@ -7108,6 +7108,35 @@ export class UIManager {
         endBtn.classList.toggle('is-turn-ready', isTurnReady);
       }
     }
+
+    // Step 2.5: Sync Top-Left AI Control Bar (`АВТОБОЙ` + `ИИ: АВТО / ТАКТИКА`) with zero idle DOM churn
+    const abCornerBtn = this._el('hud6a-autobattle-btn');
+    const aiModeBtn = this._el('hud6a-ai-mode-btn');
+    if (abCornerBtn || aiModeBtn) {
+      const abOn = Boolean((uiState?.autoBattleActive || uiState?.isSpectatorAutoBattle) && !state.over);
+      const abUrban = uiState?.autobattleMode === 'urban';
+      const abBarDisabled = Boolean(state.over);
+      const abBarSig = `${lang}|${abOn ? 1 : 0}|${abUrban ? 1 : 0}|${abBarDisabled ? 1 : 0}`;
+      if (abBarSig !== this._lastHud6aAiBarSig) {
+        this._lastHud6aAiBarSig = abBarSig;
+        if (abCornerBtn) {
+          const abLbl = this._el('hud6a-autobattle-lbl');
+          if (abLbl) abLbl.textContent = t(lang, abOn ? 'hud6a.autobattle_btn_active' : 'hud6a.autobattle_btn');
+          abCornerBtn.classList.toggle('is-active', abOn);
+          abCornerBtn.setAttribute('aria-pressed', abOn ? 'true' : 'false');
+          abCornerBtn.setAttribute('title', t(lang, 'hud6a.autobattle_tip'));
+          abCornerBtn.disabled = abBarDisabled;
+        }
+        if (aiModeBtn) {
+          const aiLbl = this._el('hud6a-ai-mode-lbl');
+          if (aiLbl) aiLbl.textContent = t(lang, abUrban ? 'hud6a.ai_mode_btn_urban' : 'hud6a.ai_mode_btn');
+          aiModeBtn.classList.toggle('is-active', abOn && abUrban);
+          aiModeBtn.setAttribute('aria-pressed', (abOn && abUrban) ? 'true' : 'false');
+          aiModeBtn.setAttribute('title', t(lang, 'hud6a.ai_mode_tip'));
+          aiModeBtn.disabled = abBarDisabled;
+        }
+      }
+    }
   }
 
   syncCamDockZoomLimits(zoomLimits = null) {
@@ -12055,6 +12084,25 @@ export class UIManager {
         this.handlers.onSelectAssaultWeapon?.(mode);
       });
     }
+
+    // Top-Left AI Control Bar (`АВТОБОЙ` + `ИИ: АВТО / ТАКТИКА`)
+    this._el('hud6a-autobattle-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      this.handlers.onToggleAutoBattle?.();
+    });
+    this._el('hud6a-ai-mode-btn')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      e.currentTarget.blur?.();
+      this.handlers.onUiClick?.();
+      const nextMode = this._lastUiState?.autobattleMode === 'urban' ? 'overview' : 'urban';
+      if (this.handlers.onToggleAutoBattleMode) {
+        this.handlers.onToggleAutoBattleMode(nextMode);
+      } else {
+        this.handlers.onCycleAutoBattleDoctrine?.();
+      }
+    });
 
     // Bottom-Right: End Turn
     this._el('hud6a-end-turn')?.addEventListener('click', (e) => {

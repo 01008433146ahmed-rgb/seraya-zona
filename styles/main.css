@@ -20321,3 +20321,62 @@ button, select {
     font-size: 20px;
   }
 }
+
+/* ── Step 2.5 (feat/v1.2-panel-city): Compact Top-Left AI Control Bar matching СКАН С-3 military style (0 :has()!) ── */
+#hud-6a .hud6a-ai-bar {
+  position: fixed;
+  top: 10px;
+  left: 10px;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: auto;
+}
+#hud-6a .hud6a-ai-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 2px;
+  border: 1px solid rgba(148, 163, 184, 0.30);
+  background: rgba(11, 15, 22, 0.86);
+  color: #DCE5F0;
+  font-family: 'Consolas', 'JetBrains Mono', system-ui, sans-serif;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+#hud-6a .hud6a-ai-btn:hover:not(:disabled) {
+  background: rgba(20, 28, 40, 0.94);
+  border-color: rgba(186, 206, 228, 0.56);
+  color: #F4F8FC;
+}
+#hud-6a .hud6a-ai-btn.is-active {
+  background: rgba(34, 26, 14, 0.92);
+  border-color: rgba(217, 155, 56, 0.82);
+  color: #F4CD7E;
+}
+#hud-6a .hud6a-ai-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#hud-6a .hud6a-ai-svg {
+  flex-shrink: 0;
+  opacity: 0.88;
+}
+@media (max-width: 1440px) {
+  #hud-6a .hud6a-ai-btn {
+    height: 25px;
+    padding: 0 8px;
+    font-size: 9.5px;
+    gap: 5px;
+  }
+}
