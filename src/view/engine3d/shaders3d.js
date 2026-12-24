@@ -1112,7 +1112,12 @@ uniform float uFlir;
 void main() {
   vec4 tex = texture2D(uVfxTex, vUv);
   float a = tex.a * vCol.a;
-  if (a < 0.015) discard;
+  // Step 2.4: Strict smooth radial edge-feather on Q0 (smoke/soft glow) so billboards NEVER show square edges
+  if (vUv.x < 0.5 && vUv.y < 0.5) {
+    vec2 q0Local = (vUv - vec2(0.25, 0.25)) * 4.1667;
+    a *= smoothstep(1.0, 0.58, length(q0Local));
+  }
+  if (a < 0.012) discard;
   vec3 col = tex.rgb * vCol.rgb;
   if (uFlir > 0.5) {
     float lum = dot(col, vec3(0.35, 0.50, 0.15));

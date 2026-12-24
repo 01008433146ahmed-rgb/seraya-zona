@@ -3337,11 +3337,25 @@ export class Renderer3D {
     this._onCanvasPointerLeaveGate = () => {
       this._activeMapPointerHover = false;
     };
+    this._onFxWindowBlur = () => {
+      this._activeMapPointerHover = false;
+      this._windowBlurred = true;
+    };
+    this._onFxWindowFocus = () => {
+      this._windowBlurred = false;
+    };
+    this._onFxVisibilityChange = () => {
+      if (typeof document !== 'undefined' && document.hidden) {
+        this._activeMapPointerHover = false;
+      }
+    };
     window.addEventListener('pointermove', this._onWindowPointerMoveGate, { passive: true });
     window.addEventListener('mousemove', this._onWindowPointerMoveGate, { passive: true });
-    window.addEventListener('blur', this._onCanvasPointerLeaveGate, { passive: true });
+    window.addEventListener('blur', this._onFxWindowBlur, { passive: true });
+    window.addEventListener('focus', this._onFxWindowFocus, { passive: true });
     if (typeof document !== 'undefined') {
       document.addEventListener('mouseleave', this._onCanvasPointerLeaveGate, { passive: true });
+      document.addEventListener('visibilitychange', this._onFxVisibilityChange, { passive: true });
     }
     if (this.canvas && typeof this.canvas.addEventListener === 'function') {
       this.canvas.addEventListener('pointerleave', this._onCanvasPointerLeaveGate, { passive: true });
@@ -3355,8 +3369,12 @@ export class Renderer3D {
       window.removeEventListener('pointermove', this._onWindowPointerMoveGate);
       window.removeEventListener('mousemove', this._onWindowPointerMoveGate);
     }
+    if (this._onFxWindowBlur) window.removeEventListener('blur', this._onFxWindowBlur);
+    if (this._onFxWindowFocus) window.removeEventListener('focus', this._onFxWindowFocus);
+    if (this._onFxVisibilityChange && typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onFxVisibilityChange);
+    }
     if (this._onCanvasPointerLeaveGate) {
-      window.removeEventListener('blur', this._onCanvasPointerLeaveGate);
       if (typeof document !== 'undefined') {
         document.removeEventListener('mouseleave', this._onCanvasPointerLeaveGate);
       }
@@ -3368,7 +3386,234 @@ export class Renderer3D {
     this._canvasHoverGateBound = false;
     this._onWindowPointerMoveGate = null;
     this._onCanvasPointerLeaveGate = null;
+    this._onFxWindowBlur = null;
+    this._onFxWindowFocus = null;
+    this._onFxVisibilityChange = null;
+    this._windowBlurred = false;
     this._activeMapPointerHover = false;
+  }
+
+  _emitStep24AtmosphericFx(state, _uiState, isFxPausedNow = false) {
+    if (!this.vfx || !state) return;
+    const S = TILE_WORLD_SIZE;
+    const mapW = Math.max(8, state.width || 18) * S;
+    const mapH = Math.max(8, state.height || 14) * S;
+
+    // Rebuild deterministic atmospheric anchors ONLY when terrain signature changes (0 per-frame allocations!)
+    if (this._step24AnchorsSig !== this._terrainSig || !this._step24SmokeAnchors) {
+      this._step24AnchorsSig = this._terrainSig;
+      const smokeAnchors = [];
+      const emberAnchors = [];
+
+      // 1) Front-left playable 5-story breached corner (smoothly fades out when СРЕЗ cuts the building to 0.45 m!)
+      const bldgs = Array.isArray(this._buildings) ? this._buildings : [];
+      let leftBreach = null;
+      for (let bi = 0; bi < bldgs.length; bi++) {
+        const b = bldgs[bi];
+        if (!b || b.isOutskirts || !b.facadeSpec?.breachCorner) continue;
+        if (b.gx <= 7 && (!leftBreach || b.gy > leftBreach.gy || (b.gy === leftBreach.gy && b.gx < leftBreach.gx))) {
+          leftBreach = b;
+        }
+      }
+      if (!leftBreach) {
+        for (let bi = 0; bi < bldgs.length; bi++) {
+          const b = bldgs[bi];
+          if (b && !b.isOutskirts && b.facadeSpec?.breachCorner) { leftBreach = b; break; }
+        }
+      }
+      if (leftBreach) {
+        const bc = leftBreach.facadeSpec.breachCorner;
+        smokeAnchors.push({
+          buildingRef: leftBreach,
+          x: leftBreach.wx + (bc === 'SE' ? 0.34 : -0.34),
+          y: (leftBreach.wy || 0) + 4.02,
+          z: leftBreach.wz + 0.28,
+          isPlayable: true,
+          phase: 0.13,
+          scale: 1.0
+        });
+      }
+
+      // 2) Right background heavy ruins (strictly outside playable field, past the right crosswalk: wx > mapW + 1.1)
+      const outRecs = Array.isArray(this._outskirtsCuttableRecords) ? this._outskirtsCuttableRecords : [];
+      const rightCands = [];
+      for (let ri = 0; ri < outRecs.length; ri++) {
+        const r = outRecs[ri];
+        if (!r || !Number.isFinite(r.wx) || !Number.isFinite(r.wz)) continue;
+        if (r.wx > mapW + 1.1 && r.wz >= 3.5 && r.wz <= mapH - 1.5) {
+          rightCands.push(r);
+        }
+      }
+      rightCands.sort((a, b) => (a.wz - b.wz) || (a.wx - b.wx));
+      const pickedRight = [];
+      for (let ci = 0; ci < rightCands.length && pickedRight.length < 3; ci++) {
+        const c = rightCands[ci];
+        let tooClose = false;
+        for (let pi = 0; pi < pickedRight.length; pi++) {
+          if (Math.hypot(c.wx - pickedRight[pi].wx, c.wz - pickedRight[pi].wz) < 3.4) {
+            tooClose = true;
+            break;
+          }
+        }
+        if (!tooClose) pickedRight.push(c);
+      }
+      const fallbackRight = [
+        { wx: mapW + 2.8, wz: 7.2 },
+        { wx: mapW + 4.4, wz: 12.6 },
+        { wx: mapW + 3.2, wz: 17.8 }
+      ];
+      for (let fi = 0; pickedRight.length < 3 && fi < fallbackRight.length; fi++) {
+        pickedRight.push(fallbackRight[fi]);
+      }
+      for (let ri = 0; ri < pickedRight.length; ri++) {
+        const r = pickedRight[ri];
+        smokeAnchors.push({
+          buildingRef: null,
+          x: r.wx,
+          y: 2.55 + (ri % 2) * 0.62,
+          z: r.wz,
+          isPlayable: false,
+          phase: 0.37 + ri * 0.29,
+          scale: 1.08 + (ri % 2) * 0.10
+        });
+        emberAnchors.push({
+          x: r.wx - 0.32 + (ri % 2) * 0.42,
+          y: 0.48 + (ri % 2) * 0.22,
+          z: r.wz + 0.24,
+          phase: ri * 2.15
+        });
+      }
+      this._step24SmokeAnchors = smokeAnchors;
+      this._step24EmberAnchors = emberAnchors;
+    }
+
+    if (!this._step24FxSlots) {
+      this._step24FxSlots = Array.from({ length: 72 }, () => ({
+        billboard: true,
+        x: 0, y: 0, z: 0,
+        size: 1.0,
+        quadIdx: 0,
+        r: 0.5, g: 0.54, b: 0.60, a: 0,
+        rot: 0,
+        additive: false
+      }));
+    }
+    let slotCur = 0;
+    const emitSlot = (x, y, z, size, quadIdx, r, g, b, a, rot, additive) => {
+      if (slotCur >= this._step24FxSlots.length || a <= 0.008) return;
+      const sl = this._step24FxSlots[slotCur++];
+      sl.x = x; sl.y = y; sl.z = z;
+      sl.size = size;
+      sl.quadIdx = quadIdx;
+      sl.r = r; sl.g = g; sl.b = b; sl.a = a;
+      sl.rot = rot;
+      sl.additive = additive;
+      this.vfx.pushPooledBillboard(sl);
+    };
+
+    const fxT = this._fxAnimTimeSec || 0;
+    const smooth01 = (e0, e1, v) => {
+      const t = clamp((v - e0) / Math.max(1e-5, e1 - e0), 0.0, 1.0);
+      return t * t * (3.0 - 2.0 * t);
+    };
+
+    // ── 1. Light Cold-Grey Breach & Right-Ruins Smoke Wisps (Q0 soft radial alpha, 0 square edges!) ──
+    let playableSmokeCutAlpha = 1.0;
+    const smokeAnchors = this._step24SmokeAnchors || [];
+    const PUFFS_PER_PLUME = 7;
+    for (let ai = 0; ai < smokeAnchors.length; ai++) {
+      const anc = smokeAnchors[ai];
+      let cutFade = 1.0;
+      if (anc.isPlayable && anc.buildingRef) {
+        cutFade = clamp(1.0 - (anc.buildingRef.currentCut || 0) * 1.35, 0.0, 1.0);
+        playableSmokeCutAlpha = cutFade;
+        if (cutFade <= 0.01) continue;
+      }
+      const baseAlpha = (anc.isPlayable ? 0.245 : 0.275) * cutFade;
+      for (let pi = 0; pi < PUFFS_PER_PLUME; pi++) {
+        const u = ((fxT * 0.115 + anc.phase + pi / PUFFS_PER_PLUME) % 1.0 + 1.0) % 1.0;
+        const env = smooth01(0.0, 0.20, u) * (1.0 - smooth01(0.55, 1.0, u));
+        if (env <= 0.01) continue;
+        const px = anc.x + u * 0.94 * anc.scale + Math.sin(u * 4.4 + anc.phase * 6.283 + pi * 1.1) * 0.26;
+        const py = anc.y + u * 3.15 * anc.scale;
+        const pz = anc.z - u * 0.42 * anc.scale + Math.cos(u * 3.7 + pi * 1.4) * 0.18;
+        const sz = (1.28 + u * 1.95) * anc.scale;
+        const cR = 0.50 + 0.07 * u;
+        const cG = 0.55 + 0.07 * u;
+        const cB = 0.62 + 0.07 * u;
+        emitSlot(px, py, pz, sz, 0, cR, cG, cB, baseAlpha * env, anc.phase * 6.283 + pi * 0.9 + u * 0.85, false);
+      }
+    }
+
+    // ── 2. Muted Pulsing Smoldering Ember Pockets Deep in Right Background Rubble (strictly outside playable field!) ──
+    const emberAnchors = this._step24EmberAnchors || [];
+    for (let ei = 0; ei < emberAnchors.length; ei++) {
+      const em = emberAnchors[ei];
+      const pulse = 0.62 + 0.38 * (0.65 * Math.sin(fxT * 1.45 + em.phase) + 0.35 * Math.sin(fxT * 3.15 + em.phase * 1.7));
+      // Deep charred-ember core inside rubble
+      emitSlot(em.x, em.y, em.z, 0.68 + 0.12 * pulse, 0, 0.96, 0.34, 0.05, 0.34 * pulse, em.phase, true);
+      // Soft local bounce illumination on adjacent concrete slabs (no bright torches, keeps Overview luma < 92)
+      emitSlot(em.x, em.y + 0.10, em.z, 1.80 + 0.22 * pulse, 0, 0.78, 0.26, 0.04, 0.115 * pulse, em.phase + 1.1, true);
+      // 2 tiny slow rising ember sparks
+      for (let si = 0; si < 2; si++) {
+        const su = ((fxT * 0.28 + em.phase * 0.31 + si * 0.5) % 1.0 + 1.0) % 1.0;
+        const sEnv = smooth01(0.0, 0.16, su) * (1.0 - smooth01(0.62, 1.0, su));
+        if (sEnv <= 0.01) continue;
+        const sx = em.x + Math.sin(su * 6.2 + em.phase + si * 2.4) * 0.24 + su * 0.18;
+        const sy = em.y + 0.08 + su * 0.95;
+        const sz = em.z + Math.cos(su * 5.4 + si * 2.1) * 0.18;
+        emitSlot(sx, sy, sz, 0.085, 0, 1.0, 0.46, 0.10, 0.36 * sEnv * pulse, su * 3.0, true);
+      }
+    }
+
+    // ── 3. Blinking Red LED Beacon (~0.85 Hz) on HQ (★) Radio Mast Tip (`mastTipLocal`) ──
+    let beaconIntensity = 0;
+    let beaconPos = null;
+    const unitsArr = Array.isArray(state.units) ? state.units : [];
+    for (let ui = 0; ui < unitsArr.length; ui++) {
+      const u = unitsArr[ui];
+      if (!u || !u.alive || u.typeId !== 'hq_bunker' || u.team !== 'player') continue;
+      const tip = this._hqRigBoundsMeta?.mastTipLocal || [-0.38, 2.925, -0.34];
+      const uBaseY = (getElevation(state, u.x, u.y) || 0) * ELEV_WORLD_STEP;
+      const bx = (u.x + 0.5) * S + tip[0];
+      const by = uBaseY + tip[1] + 0.025;
+      const bz = (u.y + 0.5) * S + tip[2];
+      // Smooth ~0.85 Hz obstruction beacon cycle (half-period ~0.588s -> crisp ON vs OFF separation at 0.6s interval!)
+      const rawWave = 0.5 - 0.5 * Math.cos(fxT * 0.85 * Math.PI * 2.0);
+      const pulse = Math.pow(rawWave, 1.45);
+      beaconIntensity = pulse;
+      beaconPos = [+(bx).toFixed(3), +(by).toFixed(3), +(bz).toFixed(3)];
+      // 1) Compact crisp red LED core
+      emitSlot(bx, by, bz, 0.16 + 0.05 * pulse, 0, 1.0, 0.20, 0.14, 0.04 + 0.94 * pulse, 0.0, true);
+      // 2) Soft crimson halo
+      emitSlot(bx, by, bz, 0.54 + 0.24 * pulse, 0, 0.96, 0.09, 0.07, 0.015 + 0.44 * pulse, 0.4, true);
+      // 3) Subtle wide atmospheric red glow
+      emitSlot(bx, by, bz, 1.06 + 0.36 * pulse, 0, 0.82, 0.05, 0.04, 0.15 * pulse, 0.9, true);
+      break;
+    }
+
+    if (!this._step24FxTelemetry) {
+      this._step24FxTelemetry = {
+        fxTimeSec: 0,
+        pausedByBlurOrHidden: false,
+        breachSmokeCount: 0,
+        emberPocketCount: 0,
+        playableSmokeCutAlpha: 1,
+        beaconFreqHz: 0.85,
+        beaconIntensity: 0,
+        beaconWorldPos: null,
+        emittedBillboards: 0
+      };
+    }
+    const tel = this._step24FxTelemetry;
+    tel.fxTimeSec = +fxT.toFixed(4);
+    tel.pausedByBlurOrHidden = Boolean(isFxPausedNow);
+    tel.breachSmokeCount = smokeAnchors.length;
+    tel.emberPocketCount = emberAnchors.length;
+    tel.playableSmokeCutAlpha = +playableSmokeCutAlpha.toFixed(3);
+    tel.beaconIntensity = +beaconIntensity.toFixed(4);
+    tel.beaconWorldPos = beaconPos;
+    tel.emittedBillboards = slotCur;
   }
 
   _isMapPointerHoverActive(state, uiState) {
@@ -31110,9 +31355,13 @@ export class Renderer3D {
     }
     const stepDtMs = hitStopFreeze ? 0 : dtMs;
     const isDocHiddenNow = typeof document !== 'undefined' && Boolean(document.hidden);
+    const isFxPausedNow = isDocHiddenNow || Boolean(this._windowBlurred);
     if (this._hqAnimTimeSec === undefined) this._hqAnimTimeSec = 0;
-    if (!isDocHiddenNow && stepDtMs > 0) {
-      this._hqAnimTimeSec += Math.min(100, stepDtMs) * 0.001;
+    if (this._fxAnimTimeSec === undefined) this._fxAnimTimeSec = 0;
+    if (!isFxPausedNow && stepDtMs > 0) {
+      const clampedStepSec = Math.min(100, stepDtMs) * 0.001;
+      this._hqAnimTimeSec += clampedStepSec;
+      this._fxAnimTimeSec += clampedStepSec;
     }
 
     // 1. Update Damped-Spring 3D Camera OR Pre-Battle Drone Flyover OR Action Duel Cam OR StoryMoveCam OR FPV Strike Cam!
@@ -38839,9 +39088,16 @@ export class Renderer3D {
         }
         activeFireAnchors = this._scratchSqFireAnchors;
       }
+      // Step 2.4 (feat/v1.2-panel-city): Zero-GC atmospheric scene animation driven strictly by visual render clock (`_fxAnimTimeSec`,
+      // paused on visibilitychange/blur, 0 Math.random, 0 new sampler2D, 0 camera drift):
+      //   1) Slow semi-transparent cold-grey smoke wisps over front-left 5F breach (smoothly fading on СРЕЗ) + 3 right background ruins
+      //   2) 3 muted pulsing smoldering ember pockets deep in right background rubble (strictly outside playable field, outerLitWindowsCount = 0)
+      //   3) Smooth ~0.85 Hz blinking red LED obstruction beacon + soft halo on HQ (★) radio mast tip (`mastTipLocal`)
+      this._emitStep24AtmosphericFx(state, uiState, isFxPausedNow);
+
       const freezeVfx = typeof window !== 'undefined' && Boolean(window.__gzFreezeAmbientFx);
       if (!freezeVfx) {
-        this.vfx.updateAndRender(effDtMs * 0.001, timeSec, this.camera, sh, this.textures, state, activeFireAnchors, flirModeVal);
+        this.vfx.updateAndRender(isFxPausedNow ? 0 : (effDtMs * 0.001), this._fxAnimTimeSec || timeSec, this.camera, sh, this.textures, state, activeFireAnchors, flirModeVal);
       }
       this._boundPbrLoc = null;
       this._boundPbrVbo = null;
