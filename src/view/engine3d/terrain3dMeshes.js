@@ -1137,6 +1137,7 @@ function buildBakhmutStitchedClusterMap(state, rngBase = 0) {
         breachKind: 'none',
         breachCorner: null,
         hasRoofCrater: false,
+        graffitiRole: null,
         breachSides: []
       };
       cellMap.set(`${gx},${gy}`, info);
@@ -1241,6 +1242,57 @@ function buildBakhmutStitchedClusterMap(state, rngBase = 0) {
     }
   }
 
+  // Step 2.3 (feat/v1.2-panel-city): Select left-side 5-story block's upper blind concrete prostenok / frieze
+  // for faded matte cold-whitish stencil graffiti «СЕРАЯ ЗОНА» (matching left building position in city_target_ref.webp!)
+  let graffitiAnchor = null;
+  if (fiveStoryClusters.length > 0) {
+    const grafCands = [];
+    for (let ci = 0; ci < fiveStoryClusters.length; ci++) {
+      const clG = fiveStoryClusters[ci];
+      for (let k = 0; k < clG.cells.length; k++) {
+        const { gx, gy } = clG.cells[k];
+        if (gx > Math.floor(W * 0.46)) continue;
+        const infL = cellMap.get(`${gx},${gy}`);
+        const infR = cellMap.get(`${gx + 1},${gy}`);
+        if (!infL || !infR) continue;
+        if (infL.breachCorner || infR.breachCorner) continue;
+        // Both cells must have an open South facade (!joinS)
+        if (hasAnyUrbanCell(gx, gy + 1) || hasAnyUrbanCell(gx + 1, gy + 1)) continue;
+        // Check unobstructed camera sightline from South across 2..3 rows in front (5F buildings in front would hide upper wall)
+        let tallOccluderInFront = false;
+        for (let dy = 2; dy <= 4; dy++) {
+          for (const tx of [gx, gx + 1]) {
+            const fCid = cellToCluster.get(`${tx},${gy + dy}`);
+            if (fCid != null && clusters[fCid] && clusters[fCid].floors >= 4) {
+              tallOccluderInFront = true;
+            }
+          }
+        }
+        // Prefer the left corpus behind ТП (gx ~ 1..4, gy ~ 5..8) or front-left unbroken pair, matching city_target_ref.webp!
+        const score =
+          (tallOccluderInFront ? -500 : 200) +
+          (gx >= 1 && gx <= 4 ? 120 : 40) -
+          Math.abs(gy - 6) * 14 -
+          gx * 8;
+        grafCands.push({ infL, infR, gx, gy, score });
+      }
+    }
+    if (grafCands.length > 0) {
+      grafCands.sort((a, b) => b.score - a.score);
+      const bestG = grafCands[0];
+      bestG.infL.graffitiRole = 'left';
+      bestG.infR.graffitiRole = 'right';
+      graffitiAnchor = {
+        leftGx: bestG.gx,
+        rightGx: bestG.gx + 1,
+        gy: bestG.gy,
+        wx: +((bestG.gx + 1.0) * TILE_WORLD_SIZE).toFixed(2),
+        wy: 4.18,
+        wz: +((bestG.gy + 0.5) * TILE_WORLD_SIZE + 0.80).toFixed(2)
+      };
+    }
+  }
+
   _cachedBakhmutAnchors = anchorMap;
 
   return {
@@ -1256,6 +1308,7 @@ function buildBakhmutStitchedClusterMap(state, rngBase = 0) {
       steppedWing1x2Count,
       cornerBreach5FCount,
       roofCrater5FCount,
+      graffitiAnchor,
       roofTypeCounts,
       damagedRoofCount: collapsedShell1x1Count + steppedWing1x2Count + cornerBreach5FCount + roofCrater5FCount,
       identicalCenterBoxCount: 0
@@ -1877,15 +1930,16 @@ function addBakhmutStitchedBuildingCell(
           const segHInner = Math.max(0.16, segHOuter - (0.24 + (hVar & 3) * 0.06));
           const halfLen = bodyLen * 0.49;
           const stepSign = sg === 0 ? -1 : 1;
+          const sootCrestCol = [0.095, 0.102, 0.114];
           if (isZ) {
             mb.addBox(uMid + stepSign * halfLen * 0.5, plinthTop + segHOuter * 0.5, coord, halfLen, segHOuter, wallT, colSeg, { topCol: fractureLightCol, noBottom: true, spec: 0.14 });
-            mb.addBox(uMid - stepSign * halfLen * 0.5, plinthTop + segHInner * 0.5, coord, halfLen, segHInner, wallT, shadeCol(colSeg, 0.94), { topCol: fractureLightCol, sideCol: fractureLightCol, noBottom: true, spec: 0.14 });
+            mb.addBox(uMid - stepSign * halfLen * 0.5, plinthTop + segHInner * 0.5, coord, halfLen, segHInner, wallT, sootCrestCol, { topCol: fractureLightCol, sideCol: fractureLightCol, sideBotCol: colSeg, noBottom: true, spec: 0.14, heat: 0.34 });
             if (!isCollapsedCorner && (hVar & 1) === 0) {
               addBentRebarRod3D(mb, uMid + stepSign * 0.02, plinthTop + segHOuter - 0.04, coord, -stepSign * 0.85, 0.45, -sgn * 0.25, 0.16, -0.08, 0.09, rebarSteelCol);
             }
           } else {
             mb.addBox(coord, plinthTop + segHOuter * 0.5, uMid + stepSign * halfLen * 0.5, wallT, segHOuter, halfLen, colSeg, { topCol: fractureLightCol, noBottom: true, spec: 0.14 });
-            mb.addBox(coord, plinthTop + segHInner * 0.5, uMid - stepSign * halfLen * 0.5, wallT, segHInner, halfLen, shadeCol(colSeg, 0.94), { topCol: fractureLightCol, sideCol: fractureLightCol, noBottom: true, spec: 0.14 });
+            mb.addBox(coord, plinthTop + segHInner * 0.5, uMid - stepSign * halfLen * 0.5, wallT, segHInner, halfLen, sootCrestCol, { topCol: fractureLightCol, sideCol: fractureLightCol, sideBotCol: colSeg, noBottom: true, spec: 0.14, heat: 0.34 });
             if (!isCollapsedCorner && (hVar & 1) === 0) {
               addBentRebarRod3D(mb, coord, plinthTop + segHOuter - 0.04, uMid + stepSign * 0.02, -sgn * 0.25, 0.45, -stepSign * 0.85, 0.16, -0.08, 0.09, rebarSteelCol);
             }
@@ -1968,6 +2022,198 @@ function addBakhmutStitchedBuildingCell(
   let cellUpperMidWindows = 0;
   let cellRoofVentShafts = 0;
   let cellBalconiesCount = 0;
+  let cellSootPlumesCount = 0;
+  const graffitiRole = cellInfo.graffitiRole || null; // 'left' | 'right' on left front 5F South upper blind prostenok
+
+  // Step 2.3 (feat/v1.2-panel-city): Seamless feather-edged vertex-gradient wear & stencil helpers (0 new sampler2D, 0 sharp boxes!)
+  const pushSmoothFaceTri = (f, pA, cA, hA, pB, cB, hB, pC, cC, hC, spec = 0.11) => {
+    const ux = pB[0] - pA[0], uy = pB[1] - pA[1], uz = pB[2] - pA[2];
+    const vx = pC[0] - pA[0], vy = pC[1] - pA[1], vz = pC[2] - pA[2];
+    const cnx = uy * vz - uz * vy;
+    const cny = uz * vx - ux * vz;
+    const cnz = ux * vy - uy * vx;
+    if (cnx * f.outNx + cny * 0 + cnz * f.outNz >= 0) {
+      mb.pushVertex(pA[0], pA[1], pA[2], f.outNx, 0, f.outNz, cA, spec, hA);
+      mb.pushVertex(pB[0], pB[1], pB[2], f.outNx, 0, f.outNz, cB, spec, hB);
+      mb.pushVertex(pC[0], pC[1], pC[2], f.outNx, 0, f.outNz, cC, spec, hC);
+    } else {
+      mb.pushVertex(pA[0], pA[1], pA[2], f.outNx, 0, f.outNz, cA, spec, hA);
+      mb.pushVertex(pC[0], pC[1], pC[2], f.outNx, 0, f.outNz, cC, spec, hC);
+      mb.pushVertex(pB[0], pB[1], pB[2], f.outNx, 0, f.outNz, cB, spec, hB);
+    }
+  };
+  const pushSmoothFaceQuad = (f, p0, c0, h0, p1, c1, h1, p2, c2, h2, p3, c3, h3, spec = 0.11) => {
+    pushSmoothFaceTri(f, p0, c0, h0, p1, c1, h1, p2, c2, h2, spec);
+    pushSmoothFaceTri(f, p0, c0, h0, p2, c2, h2, p3, c3, h3, spec);
+  };
+
+  // Soft 2-ring radial soot fan (outer boundary vertices === exact panelCol -> ZERO rectangular patches!)
+  const emitSoftSootFan3D = (f, uOrigin, yBase, halfWBot, halfWTop, hPlume, driftU, panelCol, uMinL, uMaxL, yMaxL) => {
+    const clU = (u) => Math.max(uMinL, Math.min(uMaxL, u));
+    const clY = (y) => Math.max(plinthTop + 0.02, Math.min(yMaxL, y));
+    if (yMaxL - yBase < 0.08) return;
+    const dOff = -0.0028;
+    const sootCore = [0.044, 0.048, 0.056];
+    const sootMid = [
+      sootCore[0] * 0.46 + panelCol[0] * 0.54,
+      sootCore[1] * 0.46 + panelCol[1] * 0.54,
+      sootCore[2] * 0.46 + panelCol[2] * 0.54
+    ];
+    const cPt = f.pt(clU(uOrigin), clY(yBase), dOff);
+    // Ring 1 (mid smoky contour) & Ring 2 (outer 100% panelCol feather boundary)
+    const angles = [0.0, 0.25, 0.50, 0.75, 1.0];
+    const midPts = [];
+    const outPts = [];
+    for (let ai = 0; ai < angles.length; ai++) {
+      const a = angles[ai] * Math.PI;
+      const ca = -Math.cos(a); // -1 (left) -> +1 (right)
+      const sa = Math.sin(a);  // 0 (base) -> 1 (apex)
+      const wM = halfWBot * 0.55 + (halfWTop * 0.55 - halfWBot * 0.55) * sa;
+      const wO = halfWBot + (halfWTop - halfWBot) * sa;
+      midPts.push(f.pt(clU(uOrigin + driftU * 0.45 * sa + ca * wM), clY(yBase + hPlume * 0.48 * sa), dOff));
+      outPts.push(f.pt(clU(uOrigin + driftU * sa + ca * wO), clY(yBase + hPlume * sa), dOff));
+    }
+    for (let i = 0; i < angles.length - 1; i++) {
+      pushSmoothFaceTri(f, cPt, sootCore, 0.58, midPts[i], sootMid, 0.30, midPts[i + 1], sootMid, 0.30, 0.11);
+      pushSmoothFaceQuad(f, midPts[i], sootMid, 0.30, outPts[i], panelCol, 0.03, outPts[i + 1], panelCol, 0.03, midPts[i + 1], sootMid, 0.30, 0.13);
+    }
+    cellSootPlumesCount++;
+  };
+
+  // Feathered 3-strip vertical rainwater runoff streak (left, right & bottom vertices === exact panelCol -> ZERO sharp edge!)
+  const emitVerticalRainDrip3D = (f, uCenter, halfW, yTop, yBot, panelCol, strength = 0.38, uMinL = -2, uMaxL = 2) => {
+    const y0 = Math.max(plinthTop + 0.02, yBot);
+    const y1 = yTop;
+    if (y1 - y0 < 0.05) return;
+    const uL = Math.max(uMinL, uCenter - halfW);
+    const uM = Math.max(uMinL, Math.min(uMaxL, uCenter));
+    const uR = Math.min(uMaxL, uCenter + halfW);
+    if (uR - uL < 0.015) return;
+    const dOff = -0.0022;
+    const streakDark = [
+      panelCol[0] * (1.0 - strength),
+      panelCol[1] * (1.0 - strength * 0.97),
+      panelCol[2] * (1.0 - strength * 0.93)
+    ];
+    const pBL = f.pt(uL, y0, dOff), pBM = f.pt(uM, y0, dOff), pBR = f.pt(uR, y0, dOff);
+    const pTL = f.pt(uL, y1, dOff), pTM = f.pt(uM, y1, dOff), pTR = f.pt(uR, y1, dOff);
+    pushSmoothFaceQuad(f, pBL, panelCol, 0.03, pBM, panelCol, 0.03, pTM, streakDark, 0.36, pTL, panelCol, 0.03, 0.12);
+    pushSmoothFaceQuad(f, pBM, panelCol, 0.03, pBR, panelCol, 0.03, pTR, panelCol, 0.03, pTM, streakDark, 0.36, 0.12);
+  };
+
+  // Faded cold-whitish matte vector stencil Cyrillic «СЕРАЯ ЗОНА» with concrete-seam gaps & worn drips (0 emissive/neon!)
+  const STENCIL_GLYPHS = {
+    'С': [
+      { x0: 0.00, y0: 0.14, x1: 0.18, y1: 0.86 },
+      { x0: 0.23, y0: 0.83, x1: 0.94, y1: 1.00 },
+      { x0: 0.23, y0: 0.00, x1: 0.94, y1: 0.17 },
+      { x0: 0.76, y0: 0.72, x1: 0.94, y1: 0.83 },
+      { x0: 0.76, y0: 0.17, x1: 0.94, y1: 0.28 }
+    ],
+    'Е': [
+      { x0: 0.00, y0: 0.00, x1: 0.18, y1: 1.00 },
+      { x0: 0.24, y0: 0.83, x1: 0.96, y1: 1.00 },
+      { x0: 0.24, y0: 0.42, x1: 0.84, y1: 0.58 },
+      { x0: 0.24, y0: 0.00, x1: 0.96, y1: 0.17 }
+    ],
+    'Р': [
+      { x0: 0.00, y0: 0.00, x1: 0.18, y1: 1.00 },
+      { x0: 0.24, y0: 0.83, x1: 0.80, y1: 1.00 },
+      { x0: 0.24, y0: 0.45, x1: 0.80, y1: 0.61 },
+      { x0: 0.82, y0: 0.50, x1: 1.00, y1: 0.96 }
+    ],
+    'А': [
+      { poly: [[0.00, 0.00], [0.19, 0.00], [0.49, 1.00], [0.33, 1.00]] },
+      { poly: [[0.81, 0.00], [1.00, 0.00], [0.69, 0.96], [0.53, 0.96]] },
+      { x0: 0.25, y0: 0.28, x1: 0.75, y1: 0.43 }
+    ],
+    'Я': [
+      { x0: 0.82, y0: 0.00, x1: 1.00, y1: 1.00 },
+      { x0: 0.20, y0: 0.83, x1: 0.76, y1: 1.00 },
+      { x0: 0.20, y0: 0.46, x1: 0.76, y1: 0.62 },
+      { x0: 0.00, y0: 0.50, x1: 0.18, y1: 0.96 },
+      { poly: [[0.02, 0.00], [0.22, 0.00], [0.54, 0.42], [0.36, 0.42]] }
+    ],
+    'З': [
+      { x0: 0.06, y0: 0.83, x1: 0.80, y1: 1.00 },
+      { x0: 0.82, y0: 0.56, x1: 1.00, y1: 0.94 },
+      { x0: 0.24, y0: 0.43, x1: 0.78, y1: 0.58 },
+      { x0: 0.82, y0: 0.06, x1: 1.00, y1: 0.44 },
+      { x0: 0.06, y0: 0.00, x1: 0.80, y1: 0.17 }
+    ],
+    'О': [
+      { x0: 0.00, y0: 0.08, x1: 0.18, y1: 0.92 },
+      { x0: 0.82, y0: 0.08, x1: 1.00, y1: 0.92 },
+      { x0: 0.22, y0: 0.83, x1: 0.78, y1: 1.00 },
+      { x0: 0.22, y0: 0.00, x1: 0.78, y1: 0.17 }
+    ],
+    'Н': [
+      { x0: 0.00, y0: 0.00, x1: 0.18, y1: 1.00 },
+      { x0: 0.82, y0: 0.00, x1: 1.00, y1: 1.00 },
+      { x0: 0.23, y0: 0.42, x1: 0.77, y1: 0.58 }
+    ]
+  };
+
+  const emitStencilWordOnBlindBand = (f, word, uStart, yBot, letterW, letterH, letterGap, seamCenterU, panelCol) => {
+    const paintTop = [0.472, 0.502, 0.548]; // Muted cold chalky slate-white (B >= G >= R, matte, 0 neon!)
+    const paintBot = [0.392, 0.418, 0.458];
+    const dOff = -0.0032;
+    const seamHalfGap = 0.022; // Bare mortar seam gap interrupting paint across panel joint!
+    const emitClippedBoxStroke = (su0, su1, sy0, sy1) => {
+      if (su1 - su0 < 0.006 || sy1 - sy0 < 0.006) return;
+      const segs = [];
+      if (su0 < seamCenterU - seamHalfGap && su1 > seamCenterU + seamHalfGap) {
+        segs.push([su0, seamCenterU - seamHalfGap]);
+        segs.push([seamCenterU + seamHalfGap, su1]);
+      } else if (su1 > seamCenterU - seamHalfGap && su0 < seamCenterU + seamHalfGap) {
+        if (su0 < seamCenterU - seamHalfGap) segs.push([su0, seamCenterU - seamHalfGap]);
+        if (su1 > seamCenterU + seamHalfGap) segs.push([seamCenterU + seamHalfGap, su1]);
+      } else {
+        segs.push([su0, su1]);
+      }
+      for (let si = 0; si < segs.length; si++) {
+        const [a0, a1] = segs[si];
+        if (a1 - a0 < 0.005) continue;
+        const p0 = f.pt(a0, sy0, dOff), p1 = f.pt(a1, sy0, dOff);
+        const p2 = f.pt(a1, sy1, dOff), p3 = f.pt(a0, sy1, dOff);
+        pushSmoothFaceQuad(f, p0, paintBot, 0.78, p1, paintBot, 0.78, p2, paintTop, 0.78, p3, paintTop, 0.78, 0.108);
+      }
+    };
+
+    for (let li = 0; li < word.length; li++) {
+      const ch = word[li];
+      const glyph = STENCIL_GLYPHS[ch];
+      if (!glyph) continue;
+      const baseU = uStart + li * (letterW + letterGap);
+      for (let gi = 0; gi < glyph.length; gi++) {
+        const st = glyph[gi];
+        if (st.poly) {
+          const pts = st.poly.map(([px, py]) => [baseU + px * letterW, yBot + py * letterH]);
+          // Skip if centered right inside the mortar joint groove
+          const midU = (pts[0][0] + pts[1][0] + pts[2][0] + pts[3][0]) * 0.25;
+          if (Math.abs(midU - seamCenterU) < 0.012) continue;
+          const q0 = f.pt(pts[0][0], pts[0][1], dOff);
+          const q1 = f.pt(pts[1][0], pts[1][1], dOff);
+          const q2 = f.pt(pts[2][0], pts[2][1], dOff);
+          const q3 = f.pt(pts[3][0], pts[3][1], dOff);
+          pushSmoothFaceQuad(f, q0, paintBot, 0.78, q1, paintBot, 0.78, q2, paintTop, 0.78, q3, paintTop, 0.78, 0.108);
+        } else {
+          emitClippedBoxStroke(baseU + st.x0 * letterW, baseU + st.x1 * letterW, yBot + st.y0 * letterH, yBot + st.y1 * letterH);
+        }
+      }
+      // Subtle weathered paint micro-drip under every 2nd stencil character
+      if ((li & 1) === 0) {
+        const dripU = baseU + letterW * 0.14;
+        if (Math.abs(dripU - seamCenterU) > 0.025) {
+          const p0 = f.pt(dripU - 0.009, yBot - 0.085, dOff);
+          const p1 = f.pt(dripU + 0.009, yBot - 0.085, dOff);
+          const p2 = f.pt(dripU + 0.009, yBot, dOff);
+          const p3 = f.pt(dripU - 0.009, yBot, dOff);
+          pushSmoothFaceQuad(f, p0, panelCol, 0.03, p1, panelCol, 0.03, p2, paintBot, 0.76, p3, paintBot, 0.76, 0.108);
+        }
+      }
+    }
+  };
 
   const emitBalcony1464 = (f, bMidU, bHalfW, slabBotY, pH, pHash) => {
     const outProj = 0.118; // Strictly <= 0.13u (0.80 + 0.118 = 0.918u < 1.000u cell border -> 0 move-tile overlap!)
@@ -2184,6 +2430,21 @@ function addBakhmutStitchedBuildingCell(
         // Deepened panel return bevel AO into mortar groove
         f.revealInward(pU0, pU1, pY0, pY1, 0.0, seamD, revealTopCol, seamBevelAoCol, seamBevelAoCol, 0.08);
 
+        // Step 2.3: Upper blind concrete prostenok on 5th floor of the designated left-front 5F South pair for «СЕРАЯ ЗОНА» stencil!
+        const isGraffitiBlindUpperPanel = Boolean(graffitiRole && sideKey === 'S' && fl === floors - 1);
+        if (isGraffitiBlindUpperPanel) {
+          f.quadFace(pU0, pU1, pY0, pY1, 0.0, pCol, 0.14);
+          emitVerticalRainDrip3D(f, pU0 + 0.12, 0.055, pY1, pY0 + 0.10, pCol, 0.24, pU0, pU1);
+          continue;
+        }
+
+        // Soft diagonal soot plume rising across panels directly adjacent to / above 4-5F corner breaches!
+        if (isUnderBreachBay) {
+          emitSoftSootFan3D(f, pMidU, pY1 - 0.16, 0.28, 0.44, 0.34, (c === 0 ? -0.10 : 0.10), pCol, pU0, pU1, pY1);
+        } else if (breachCorner && fl >= 3) {
+          emitSoftSootFan3D(f, (c === 0 ? pU1 - 0.06 : pU0 + 0.06), pY0 + 0.12, 0.18, 0.36, pH * 0.82, (c === 0 ? -0.18 : 0.18), pCol, pU0, pU1, pY1);
+        }
+
         // Case 3A: Ground-floor compact recessed stairwell entrance niche (strictly inside AABB!)
         if (fl === 0 && hasDoorOnFace && c === doorCol) {
           const nU0 = Math.max(pU0 + 0.04, entU0);
@@ -2249,6 +2510,15 @@ function addBakhmutStitchedBuildingCell(
             f.quadFace(dSplitU, bwU1, doorBotY, topOpenY, winDepth, glassCol, 0.14, 0.01);
           }
           f.quadFace(dSplitU - 0.010, dSplitU + 0.010, doorBotY, topOpenY, winDepth - 0.012, mullionCol, 0.13);
+          // Step 2.3: Vertical rain-drip streaks anchored under left & right outer corners of balcony slab!
+          const balcU0 = pMidU - bHalfW;
+          const balcU1 = pMidU + bHalfW;
+          emitVerticalRainDrip3D(f, balcU0 + 0.035, 0.055, slabBotY, slabBotY - 0.30, pCol, 0.34, pU0, pU1);
+          emitVerticalRainDrip3D(f, balcU1 - 0.035, 0.055, slabBotY, slabBotY - 0.26, pCol, 0.32, pU0, pU1);
+          if (fl >= 2 && (pHash % 3 === 0)) {
+            const drift = ((pHash & 1) ? 0.14 : -0.14);
+            emitSoftSootFan3D(f, (bwU0 + bwU1) * 0.5, topOpenY - 0.01, 0.22, 0.38, Math.min(0.42, (h - 0.04) - topOpenY), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
+          }
           continue;
         }
 
@@ -2259,24 +2529,38 @@ function addBakhmutStitchedBuildingCell(
         const wY1 = isStairwellCol ? (pY0 + pH * 0.68) : (pY0 + pH * 0.72);
         const wU0 = pMidU - wHalfW;
         const wU1 = pMidU + wHalfW;
+        const isFireGuttedUpperWin = Boolean(fl >= 2 && !isStairwellCol && ((pHash % 5) <= 1));
 
         f.panelWithOpening(pU0, pU1, pY0, pY1, wU0, wU1, wY0, wY1, 0.0, pCol, 0.14);
-        f.revealInward(wU0, wU1, wY0, wY1, 0.0, winDepth, revealTopCol, revealSillCol, revealSideCol, 0.11);
-        const glassCol = ((pHash >>> 5) % 3 === 0) ? nightGlassDeep : ((pHash & 1) ? nightGlassA : nightGlassB);
-        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, 0.14, 0.01);
+        f.revealInward(wU0, wU1, wY0, wY1, 0.0, winDepth, revealTopCol, isFireGuttedUpperWin ? seamMortarCol : revealSillCol, revealSideCol, 0.11);
+        const glassCol = isFireGuttedUpperWin
+          ? plinthVentVoid
+          : (((pHash >>> 5) % 3 === 0) ? nightGlassDeep : ((pHash & 1) ? nightGlassA : nightGlassB));
+        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, isFireGuttedUpperWin ? 0.05 : 0.14, 0.01);
 
         const mulD = winDepth - 0.012;
         const mulHalf = 0.0085;
-        f.panelWithOpening(wU0, wU1, wY0, wY1, wU0 + 0.015, wU1 - 0.015, wY0 + 0.015, wY1 - 0.015, mulD, mullionCol, 0.13);
-        if (!isStairwellCol) {
-          const splitU = pMidU + (((pHash >>> 3) & 1) ? 0.022 : -0.022);
-          const fortY = wY0 + (wY1 - wY0) * 0.68;
-          f.quadFace(splitU - mulHalf, splitU + mulHalf, wY0 + 0.015, wY1 - 0.015, mulD, mullionCol, 0.13);
-          f.quadFace(splitU + mulHalf, wU1 - 0.015, fortY - mulHalf, fortY + mulHalf, mulD, mullionCol, 0.13);
+        if (!isFireGuttedUpperWin) {
+          f.panelWithOpening(wU0, wU1, wY0, wY1, wU0 + 0.015, wU1 - 0.015, wY0 + 0.015, wY1 - 0.015, mulD, mullionCol, 0.13);
+          if (!isStairwellCol) {
+            const splitU = pMidU + (((pHash >>> 3) & 1) ? 0.022 : -0.022);
+            const fortY = wY0 + (wY1 - wY0) * 0.68;
+            f.quadFace(splitU - mulHalf, splitU + mulHalf, wY0 + 0.015, wY1 - 0.015, mulD, mullionCol, 0.13);
+            f.quadFace(splitU + mulHalf, wU1 - 0.015, fortY - mulHalf, fortY + mulHalf, mulD, mullionCol, 0.13);
+          } else {
+            const midBarY = (wY0 + wY1) * 0.5;
+            f.quadFace(wU0 + 0.015, wU1 - 0.015, midBarY - mulHalf, midBarY + mulHalf, mulD, mullionCol, 0.13);
+          }
         } else {
-          const midBarY = (wY0 + wY1) * 0.5;
-          f.quadFace(wU0 + 0.015, wU1 - 0.015, midBarY - mulHalf, midBarY + mulHalf, mulD, mullionCol, 0.13);
+          // Charred broken window frame remnant in fire-gutted upper window
+          f.quadFace(wU0, wU0 + 0.018, wY0, wY1, mulD, seamMortarCol, 0.08);
+          const drift = ((pHash & 1) ? 0.16 : -0.16);
+          emitSoftSootFan3D(f, pMidU, wY1 - 0.01, wHalfW * 0.92, wHalfW * 1.48, Math.min(0.46, (h - 0.03) - wY1), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
         }
+
+        // Step 2.3: Vertical rainwater runoff streak below weathered window sill corner (paired with continuous uTex0.a runoff in shader!)
+        const dripCornerU = (pHash & 1) ? (wU0 + 0.032) : (wU1 - 0.032);
+        emitVerticalRainDrip3D(f, dripCornerU, 0.052, wY0, pY0 + 0.02, pCol, 0.34, pU0, pU1);
       }
     }
 
@@ -2302,13 +2586,34 @@ function addBakhmutStitchedBuildingCell(
         const frCol = tintPanel((gx + gy + c) & 3);
         const avU0 = pMidU - 0.058, avU1 = pMidU + 0.058;
         const avY0 = frY0 + 0.032, avY1 = Math.min(frY1 - 0.030, frY0 + 0.080);
-        if (avY1 > avY0 + 0.015) {
+        if (avY1 > avY0 + 0.015 && !(graffitiRole && sideKey === 'S')) {
           f.panelWithOpening(pU0, pU1, frY0, frY1, avU0, avU1, avY0, avY1, 0.0, frCol, 0.14);
           f.revealInward(avU0, avU1, avY0, avY1, 0.0, 0.042, revealTopCol, revealSideCol, revealSideCol, 0.10);
           f.quadFace(avU0, avU1, avY0, avY1, 0.042, plinthVentVoid, 0.04);
         } else {
           f.quadFace(pU0, pU1, frY0, frY1, 0.0, frCol, 0.14);
         }
+        // Vertical rainwater runoff streak beneath the roof parapet fascia!
+        const parDripU = ((gx + gy + c) & 1) ? (pU0 + 0.12) : (pU1 - 0.12);
+        emitVerticalRainDrip3D(f, parDripU, 0.056, frY1, frY0 - 0.24, frCol, 0.31, pU0, pU1);
+      }
+    }
+
+    // 5. Step 2.3: Faded cold-whitish matte stencil graffiti «СЕРАЯ ЗОНА» across the 2-cell upper blind prostenok of the left 5F corpus!
+    //    (Eroded across the central vertical concrete panel seam, 0 self-emission, automatically sliced with wall on СРЕЗ!)
+    if (graffitiRole && sideKey === 'S' && floors === 5) {
+      const seamMidU = f.spanMin + bayStep;
+      const gPanelCol = tintPanel((gx + gy) & 3);
+      const yGrafBot = plinthTop + (floors - 1) * floorH + 0.21;
+      const letterH = 0.42;
+      const letterW = 0.245;
+      const letterGap = 0.058;
+      if (graffitiRole === 'left') {
+        // «СЕРАЯ» on left cell [u = -0.60 .. +0.86], crossing seamMidU!
+        emitStencilWordOnBlindBand(f, 'СЕРАЯ', f.spanMax - 0.14 - (5 * letterW + 4 * letterGap), yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+      } else if (graffitiRole === 'right') {
+        // «ЗОНА» on right cell [u = -0.84 .. +0.34], crossing seamMidU!
+        emitStencilWordOnBlindBand(f, 'ЗОНА', f.spanMin + 0.16, yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
       }
     }
   };
@@ -2592,7 +2897,8 @@ function addBakhmutStitchedBuildingCell(
       doorSide,
       upperMidWindows: cellUpperMidWindows,
       balconies1464Count: cellBalconiesCount,
-      sootPlumes: breachCorner ? 2 : 0,
+      sootPlumes: cellSootPlumesCount + (breachCorner ? 2 : 0),
+      hasGraffitiStencil: Boolean(graffitiRole),
       shrapnelPockmarks: 0,
       facadeAcUnits: 0,
       roofExhaustUnits: 0,
@@ -5928,8 +6234,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
     }
 
-  // Stage 5 Node 1B: Dedicated single static cached VBO (`prop:streetWires`) for thin sagging overhead wires
-  // between neighboring standing streetlamp poles (6-segment catenary, strictly anchored to pole insulators -> 0 floating ends, 0 GC!).
+  // Stage 5 Node 1B + Step 2.3: Dedicated single static cached VBO (`prop:streetWires`) for thin dark sagging powerlines
+  // vertex-stitched as seamless 3-sided prism tubes (ZERO Euler sawtooth tilts, ZERO wasted endcaps, ZERO floating ends, 0 GC!).
   let wireSpansCount = 0;
   let floatingWiresCount = 0;
   if (standingPoles.length >= 2) {
@@ -5944,12 +6250,68 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
       return false;
     };
+    // Emit a continuous vertex-stitched 3-sided tube along `pts` (`[[x,y,z], ...]`) with radial outward normals
+    const emitContinuousCablePolyline = (pts, rad, col, spec = 0.14) => {
+      if (!pts || pts.length < 2) return;
+      const rings = [];
+      const ANGS = [0.0, 2.0943951, 4.1887902]; // 0°, 120°, 240°
+      for (let k = 0; k < pts.length; k++) {
+        const pPrev = pts[Math.max(0, k - 1)];
+        const pNext = pts[Math.min(pts.length - 1, k + 1)];
+        let tx = pNext[0] - pPrev[0];
+        let ty = pNext[1] - pPrev[1];
+        let tz = pNext[2] - pPrev[2];
+        const tLen = Math.hypot(tx, ty, tz) || 1.0;
+        tx /= tLen; ty /= tLen; tz /= tLen;
+        // Stable orthonormal frame (U, V) perpendicular to tangent T
+        let ux = -tz, uy = 0.0, uz = tx;
+        let uLen = Math.hypot(ux, uy, uz);
+        if (uLen < 1e-3) { ux = 1.0; uy = 0.0; uz = 0.0; uLen = 1.0; }
+        ux /= uLen; uy /= uLen; uz /= uLen;
+        const vx = ty * uz - tz * uy;
+        const vy = tz * ux - tx * uz;
+        const vz = tx * uy - ty * ux;
+        const ring = [];
+        for (let si = 0; si < 3; si++) {
+          const ca = Math.cos(ANGS[si]);
+          const sa = Math.sin(ANGS[si]);
+          const nx = ux * ca + vx * sa;
+          const ny = uy * ca + vy * sa;
+          const nz = uz * ca + vz * sa;
+          ring.push({
+            p: [pts[k][0] + nx * rad, pts[k][1] + ny * rad, pts[k][2] + nz * rad],
+            n: [nx, ny, nz]
+          });
+        }
+        rings.push(ring);
+      }
+      const pushCableVert = (v) => {
+        streetWiresMb.data.push(
+          v.p[0], v.p[1], v.p[2],
+          v.n[0], v.n[1], v.n[2],
+          col[0], col[1], col[2],
+          spec, 0.02
+        );
+      };
+      for (let k = 0; k < rings.length - 1; k++) {
+        const r0 = rings[k];
+        const r1 = rings[k + 1];
+        for (let si = 0; si < 3; si++) {
+          const sj = (si + 1) % 3;
+          const a = r0[si], b = r1[si], c = r1[sj], d = r0[sj];
+          pushCableVert(a); pushCableVert(b); pushCableVert(c);
+          pushCableVert(a); pushCableVert(c); pushCableVert(d);
+        }
+      }
+    };
+
     const emitPoleCatenarySpan = (pA, pB, isHoriz) => {
+      void isHoriz;
       const dist = Math.hypot(pB.px - pA.px, pB.pz - pA.pz);
-      if (dist < 1.2 || dist > TILE_WORLD_SIZE * 4.5) return;
-      // Gentle natural catenary sag (0.24..0.30m) keeping lowest wire point >= 2.26m (strictly above SquadCam eye height <= 1.88m!)
-      const sag = Math.min(0.32, Math.max(0.20, dist * 0.062));
-      const segs = 6;
+      if (dist < 1.2 || dist > TILE_WORLD_SIZE * 6.5) return;
+      // Natural catenary/parabolic sag (0.24..0.40m) keeping lowest wire point >= 2.20m (strictly above tanks & SquadCam eye height!)
+      const sag = Math.min(0.40, Math.max(0.24, dist * 0.058));
+      const segs = 8;
       const offs = [-0.18, 0.18];
       for (let oi = 0; oi < offs.length; oi++) {
         const off = offs[oi];
@@ -5963,53 +6325,43 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const xEnd = pB.px + oxB;
         const yEnd = pB.insulatorY;
         const zEnd = pB.pz + ozB;
-        // Strict endpoint-to-pole insulator verification (floatingWiresCount must remain 0!)
         const startAnchorErr = Math.abs(yStart - (pA.py + 2.60)) + Math.hypot(xStart - (pA.px + oxA), zStart - (pA.pz + ozA));
         const endAnchorErr = Math.abs(yEnd - (pB.py + 2.60)) + Math.hypot(xEnd - (pB.px + oxB), zEnd - (pB.pz + ozB));
         if (startAnchorErr > 0.01 || endAnchorErr > 0.01) floatingWiresCount++;
         const col = oi === 0 ? wireColA : wireColB;
-        for (let s = 0; s < segs; s++) {
-          const t0 = s / segs;
-          const t1 = (s + 1) / segs;
-          const sag0 = Math.sin(t0 * Math.PI) * sag;
-          const sag1 = Math.sin(t1 * Math.PI) * sag;
-          const ax = xStart + (xEnd - xStart) * t0;
-          const ay = yStart + (yEnd - yStart) * t0 - sag0;
-          const az = zStart + (zEnd - zStart) * t0;
-          const bx = xStart + (xEnd - xStart) * t1;
-          const by = yStart + (yEnd - yStart) * t1 - sag1;
-          const bz = zStart + (zEnd - zStart) * t1;
-          const mx = (ax + bx) * 0.5;
-          const my = (ay + by) * 0.5;
-          const mz = (az + bz) * 0.5;
-          const segLen = Math.hypot(bx - ax, by - ay, bz - az);
-          if (segLen < 0.02) continue;
-          const pitch = Math.atan2(by - ay, Math.hypot(bx - ax, bz - az));
-          const wYaw = Math.atan2(-(bz - az), bx - ax);
-          streetWiresMb.addCylinder(mx, my, mz, 0.0085, 0.0085, segLen + 0.012, 'x', 4, col, { rotY: wYaw, rotZ: pitch, spec: 0.16 });
+        const pts = [];
+        for (let s = 0; s <= segs; s++) {
+          const t = s / segs;
+          const sagY = 4.0 * t * (1.0 - t) * sag;
+          pts.push([
+            xStart + (xEnd - xStart) * t,
+            yStart + (yEnd - yStart) * t - sagY,
+            zStart + (zEnd - zStart) * t
+          ]);
         }
+        emitContinuousCablePolyline(pts, 0.0088, col, 0.14);
       }
       wireSpansCount++;
     };
 
     for (let i = 0; i < standingPoles.length; i++) {
       const pA = standingPoles[i];
-      // Connect to nearest standing neighbor along +X (same street row, <= 4 tiles)
+      // Connect to nearest standing neighbor along +X (same street row, <= 6 tiles)
       let bestX = null;
       let bestDx = 999;
-      // Connect to nearest standing neighbor along +Z (same street col, <= 4 tiles)
+      // Connect to nearest standing neighbor along +Z (same street col, <= 6 tiles)
       let bestZ = null;
       let bestDz = 999;
       for (let j = 0; j < standingPoles.length; j++) {
         if (i === j) continue;
         const pB = standingPoles[j];
-        if (pB.gy === pA.gy && pB.gx > pA.gx && pB.gx - pA.gx <= 4 && pB.gx - pA.gx < bestDx) {
+        if (pB.gy === pA.gy && pB.gx > pA.gx && pB.gx - pA.gx <= 6 && pB.gx - pA.gx < bestDx) {
           if (!isSpanBlocked(pA.gx, pA.gy, pB.gx, pB.gy)) {
             bestDx = pB.gx - pA.gx;
             bestX = pB;
           }
         }
-        if (pB.gx === pA.gx && pB.gy > pA.gy && pB.gy - pA.gy <= 4 && pB.gy - pA.gy < bestDz) {
+        if (pB.gx === pA.gx && pB.gy > pA.gy && pB.gy - pA.gy <= 6 && pB.gy - pA.gy < bestDz) {
           if (!isSpanBlocked(pA.gx, pA.gy, pB.gx, pB.gy)) {
             bestDz = pB.gy - pA.gy;
             bestZ = pB;
@@ -6018,6 +6370,82 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
       if (bestX) emitPoleCatenarySpan(pA, bestX, true);
       if (bestZ) emitPoleCatenarySpan(pA, bestZ, false);
+
+      // Orthogonal-only T-junction tie (`|dx| <= 1` tile) from cross-street pole line into main-avenue pole line (0 diagonal criss-cross!)
+      if (!pA.alongX && !bestZ) {
+        let bestJunction = null;
+        let bestJDist = 999;
+        for (let j = 0; j < standingPoles.length; j++) {
+          if (i === j) continue;
+          const pB = standingPoles[j];
+          if (!pB.alongX || Math.abs(pB.gx - pA.gx) > 1) continue;
+          const dJ = Math.hypot(pB.px - pA.px, pB.pz - pA.pz);
+          if (dJ >= 1.5 && dJ <= TILE_WORLD_SIZE * 2.6 && dJ < bestJDist && !isSpanBlocked(pA.gx, pA.gy, pB.gx, pB.gy)) {
+            bestJDist = dJ;
+            bestJunction = pB;
+          }
+        }
+        if (bestJunction) emitPoleCatenarySpan(pA, bestJunction, false);
+      }
+    }
+
+    // Step 2.3 (feat/v1.2-panel-city): 3 snapped freely-dangling cable ends at pole insulators near the right ruined sector & breaches!
+    //   - Packed into `prop:streetWires` (stencilMask 0x00 -> ZERO mouse raycast interception!)
+    //   - Lowest tip strictly >= 1.52m above street level (ZERO drooping onto ground or vehicle/squad movement lanes!)
+    const breachOrRuinAnchors = [
+      { tx: (W - 1.5) * TILE_WORLD_SIZE, tz: (H - 4.5) * TILE_WORLD_SIZE }, // Right ruined sector & front-right breach
+      { tx: (W - 2.5) * TILE_WORLD_SIZE, tz: (H * 0.45) * TILE_WORLD_SIZE }, // Mid-right ruined corridor
+      { tx: (W * 0.42) * TILE_WORLD_SIZE, tz: (H - 4.5) * TILE_WORLD_SIZE }  // Central/left front breach
+    ];
+    const usedSnapPoles = new Set();
+    for (let bi = 0; bi < breachOrRuinAnchors.length && danglingCables.length < 3; bi++) {
+      const anc = breachOrRuinAnchors[bi];
+      let bestP = null;
+      let bestD = 999;
+      for (let pi = 0; pi < standingPoles.length; pi++) {
+        if (usedSnapPoles.has(pi)) continue;
+        const p = standingPoles[pi];
+        const d = Math.hypot(p.px - anc.tx, p.pz - anc.tz);
+        if (d < bestD) {
+          bestD = d;
+          bestP = { p, idx: pi };
+        }
+      }
+      if (!bestP) continue;
+      usedSnapPoles.add(bestP.idx);
+      const p = bestP.p;
+      const dropLen = 0.96 + (bi % 2) * 0.10; // Ends at y ~ 1.54..1.66m above ground (strictly clear of armor & infantry!)
+      const swaySign = (bi & 1) ? 1 : -1;
+      for (const off of [-0.18, 0.18]) {
+        const ox = p.alongX ? 0 : off;
+        const oz = p.alongX ? off : 0;
+        const x0 = p.px + ox;
+        const y0 = p.insulatorY;
+        const z0 = p.pz + oz;
+        const dirX = p.alongX ? swaySign * 0.32 : off * 0.42;
+        const dirZ = p.alongX ? off * 0.42 : swaySign * 0.32;
+        const whipSegs = 6;
+        const pts = [[x0, y0, z0]];
+        for (let ws = 1; ws <= whipSegs; ws++) {
+          const u = ws / whipSegs;
+          const outK = Math.sin(u * Math.PI * 0.58);
+          const downK = Math.pow(u, 1.15);
+          pts.push([
+            x0 + dirX * outK,
+            y0 - dropLen * downK,
+            z0 + dirZ * outK
+          ]);
+        }
+        emitContinuousCablePolyline(pts, 0.0082, wireColA, 0.14);
+      }
+      danglingCables.push({
+        gx: p.gx,
+        gy: p.gy,
+        px: +p.px.toFixed(3),
+        pz: +p.pz.toFixed(3),
+        insulatorY: +p.insulatorY.toFixed(3),
+        endY: +(p.insulatorY - dropLen).toFixed(3)
+      });
     }
   }
 

@@ -294,9 +294,9 @@ function buildMaterialTextures512() {
       }
       if (waterStain > 0.02) {
         const k = clamp01(waterStain);
-        r *= 1 - k * 0.26;
-        g *= 1 - k * 0.25;
-        b *= 1 - k * 0.23;
+        r *= 1 - k * 0.28;
+        g *= 1 - k * 0.27;
+        b *= 1 - k * 0.25;
         rough = Math.max(0.62, rough - k * 0.12);
       }
       if (rustRunoff > 0.02) {
@@ -306,11 +306,23 @@ function buildMaterialTextures512() {
         b *= 1 - rk * 0.27;
       }
 
+      // Step 2.3 (feat/v1.2-panel-city): Pack high-frequency vertical rainwater rivulet + concrete pore wear mask
+      // into concreteAlbedo alpha (`uTex0.a` -> 0 new sampler2D uniforms!) for shader-driven drips, plinth dampness & stencil seam erosion!
+      const fineRivulet = tileFbm(u * 14.0, v * 0.45, 8, 3, 521);
+      const streakMicro = tileNoise(u * 28.0, v * 0.85, 16, 547);
+      const wearAlpha = clamp01(
+        0.28 +
+        clamp01(waterStain * 0.85) * 0.38 +
+        clamp01((fineRivulet - 0.44) * 1.65) * 0.28 +
+        (streakMicro - 0.5) * 0.18 +
+        (isJoint ? 0.32 : 0.0)
+      );
+
       const idx = (row + x) * 4;
       concreteAlbedo[idx]     = clampByte(r * 255);
       concreteAlbedo[idx + 1] = clampByte(g * 255);
       concreteAlbedo[idx + 2] = clampByte(b * 255);
-      concreteAlbedo[idx + 3] = 255;
+      concreteAlbedo[idx + 3] = clampByte(wearAlpha * 255);
       hBuf[row + x] = h;
       rBuf[row + x] = rough;
     }

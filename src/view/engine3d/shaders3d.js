@@ -338,15 +338,55 @@ void main() {
       // Delicate geometric pit AO (<= 22% only inside crater depressions; sidewalks stay bright & clean!)
       roadAo = mix(1.0, 0.78, smoothstep(-0.03, -0.24, vWorldPos.y));
     } else if (abs(N.y) < 0.45 && vMat.x >= 0.10) {
-      // Stage 2.62 (?v=262a): Clean matte dark slate-graphite concrete walls (ZERO cloudy blotches/stains on panel facades, subtle near micro-relief!)
-      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.58, texC, bumpN, texR);
+      // Step 2.3 (feat/v1.2-panel-city): Fast 2-fetch planar concrete wall PBR (luma 54..70, B >= G >= R)
+      // + 0..0.55m ground dampness/dust band + vertical rainwater runoff streaks + soft soot wisps + matte stencil paint erosion (0 new sampler2D!)
+      bool isXWall = abs(N.x) > abs(N.z);
+      vec2 wallPlanarUv = (isXWall ? vWorldPos.zy : vWorldPos.xy) * 0.58;
+      vec4 albSample = texture2D(uTex0, wallPlanarUv);
+      vec4 nrmSample = texture2D(uNorm0, wallPlanarUv);
+      texC = albSample.rgb;
+      float texWearA = albSample.a;
+      texR = nrmSample.a;
+      vec3 tWall = nrmSample.xyz * 2.0 - 1.0;
+      bumpN = normalize(isXWall ? vec3(N.x, tWall.y, tWall.x) : vec3(tWall.x, tWall.y, N.z));
+
       float nearRelief = 1.0 - smoothstep(4.5, 16.0, camDist);
-      vec3 cleanWallGrain = clamp(mix(vec3(0.99), texC, 0.16), vec3(0.93), vec3(1.03));
-      albedo *= mix(cleanWallGrain, vec3(0.99), distAntiShimmer * 0.75);
-      N = normalize(mix(N, bumpN, (0.24 + 0.10 * nearRelief) * (1.0 - distAntiShimmer * 0.82)));
+      vec3 cleanWallGrain = clamp(mix(vec3(0.99), texC, 0.19), vec3(0.91), vec3(1.04));
+      albedo *= mix(cleanWallGrain, vec3(0.99), distAntiShimmer * 0.72);
+      N = normalize(mix(N, bumpN, (0.25 + 0.11 * nearRelief) * (1.0 - distAntiShimmer * 0.80)));
       rough = clamp(max(rough, 0.86), 0.84, 0.97);
-      float baseGrime = smoothstep(0.32, 0.0, vWorldPos.y) * 0.07;
-      albedo *= (1.0 - baseGrime);
+
+      // 1) Dark ground-level dampness & road-dust band along lower plinth/base (0..0.55m, keeping cold slate B >= G >= R!)
+      float horizCoord = isXWall ? vWorldPos.z : vWorldPos.x;
+      float triWaveA = abs(fract(horizCoord * 0.68) * 2.0 - 1.0);
+      float triWaveB = abs(fract(horizCoord * 1.54 + 0.37) * 2.0 - 1.0);
+      float dampRipple = 0.84 + 0.16 * (triWaveA * 0.6 + triWaveB * 0.4);
+      float plinthDamp = smoothstep(0.56, 0.015, vWorldPos.y / max(0.65, dampRipple)) * (0.24 + 0.14 * texWearA);
+      albedo *= mix(vec3(1.0), vec3(0.58, 0.60, 0.64), clamp(plinthDamp, 0.0, 0.42));
+
+      // 2) Subtle vertical rain-drip tracks below horizontal floor/sill courses + fibrous micro-modulation on vertex wear overlays (vMat.y in 0.15..0.68)
+      float storyPhase = fract(max(0.0, vWorldPos.y - 0.34) / 0.84);
+      float underJointBand = smoothstep(0.70, 0.98, storyPhase) + (1.0 - smoothstep(0.0, 0.24, storyPhase)) * 0.55;
+      float fineVertStreak = abs(fract(horizCoord * 4.15 + storyPhase * 0.08) * 2.0 - 1.0);
+      float ambientRainDrip = clamp((texWearA - 0.44) * 1.65, 0.0, 1.0) * (0.35 + 0.65 * fineVertStreak) * clamp(underJointBand, 0.0, 1.0);
+      albedo *= (1.0 - ambientRainDrip * 0.085 * (1.0 - distAntiShimmer * 0.55));
+
+      // Vertex-tagged soot plumes & under-sill/balcony/parapet rain streaks (vMat.y in [0.14 .. 0.66])
+      float isWearOverlay = smoothstep(0.12, 0.26, vMat.y) * (1.0 - step(0.70, vMat.y));
+      if (isWearOverlay > 0.01) {
+        float wispNoise = 0.72 + 0.28 * (texWearA * 0.65 + fineVertStreak * 0.35);
+        albedo = mix(albedo * 1.12, albedo * 0.82, clamp(wispNoise * isWearOverlay, 0.0, 1.0));
+        rough = max(rough, 0.94);
+      }
+
+      // 3) Faded matte cold-whitish stencil graffiti paint erosion (vMat.y ~ 0.78 < 0.87 fire threshold, 0 emissive, concrete grain showing through!)
+      float isStencilPaint = smoothstep(0.72, 0.77, vMat.y) * (1.0 - step(0.84, vMat.y));
+      if (isStencilPaint > 0.01) {
+        float paintPeel = clamp((texWearA - 0.34) * 1.55, 0.0, 1.0);
+        vec3 concreteUnder = vec3(0.285, 0.305, 0.335) * cleanWallGrain;
+        albedo = mix(albedo, concreteUnder, paintPeel * 0.46 * isStencilPaint);
+        rough = 0.96;
+      }
     } else if (uMatHint < 0.5 && vWorldPos.y > 0.38) {
       // Stage 2.62 (?v=262a): Clean matte ruberoid roofs, parapets & rooftop HVAC (never splatted with ground mud or rainwater puddles!)
       sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, texC, bumpN, texR);
