@@ -356,13 +356,13 @@ void main() {
       N = normalize(mix(N, bumpN, (0.25 + 0.11 * nearRelief) * (1.0 - distAntiShimmer * 0.80)));
       rough = clamp(max(rough, 0.86), 0.84, 0.97);
 
-      // 1) Dark ground-level dampness & road-dust band along lower plinth/base (0..0.55m, keeping cold slate B >= G >= R!)
+      // 1) Dark ground-level dampness & road-dust band along lower plinth/base (0..0.55m, keeping cold ash-grey B >= G >= R!)
       float horizCoord = isXWall ? vWorldPos.z : vWorldPos.x;
       float triWaveA = abs(fract(horizCoord * 0.68) * 2.0 - 1.0);
       float triWaveB = abs(fract(horizCoord * 1.54 + 0.37) * 2.0 - 1.0);
       float dampRipple = 0.84 + 0.16 * (triWaveA * 0.6 + triWaveB * 0.4);
       float plinthDamp = smoothstep(0.56, 0.015, vWorldPos.y / max(0.65, dampRipple)) * (0.24 + 0.14 * texWearA);
-      albedo *= mix(vec3(1.0), vec3(0.58, 0.60, 0.64), clamp(plinthDamp, 0.0, 0.42));
+      albedo *= mix(vec3(1.0), vec3(0.605, 0.612, 0.624), clamp(plinthDamp, 0.0, 0.42));
 
       // 2) Subtle vertical rain-drip tracks below horizontal floor/sill courses + fibrous micro-modulation on vertex wear overlays (vMat.y in 0.15..0.68)
       float storyPhase = fract(max(0.0, vWorldPos.y - 0.34) / 0.84);
@@ -383,7 +383,7 @@ void main() {
       float isStencilPaint = smoothstep(0.72, 0.77, vMat.y) * (1.0 - step(0.84, vMat.y));
       if (isStencilPaint > 0.01) {
         float paintPeel = clamp((texWearA - 0.34) * 1.55, 0.0, 1.0);
-        vec3 concreteUnder = vec3(0.285, 0.305, 0.335) * cleanWallGrain;
+        vec3 concreteUnder = vec3(0.312, 0.318, 0.326) * cleanWallGrain;
         albedo = mix(albedo, concreteUnder, paintPeel * 0.46 * isStencilPaint);
         rough = 0.96;
       }
@@ -533,15 +533,15 @@ void main() {
     effGroundCol = mix(vec3(gndLum), uGroundCol, 0.11) * groundCool * 0.95;
     effLightCol = mix(vec3(litLum), uLightCol, 0.11) * groundCool * 0.68;
   } else if (isArch3D) {
-    // Step 2.1 (feat/v1.2-panel-city): Calibrated cold light-grey Soviet reinforced concrete response
-    // (lit facade panels luma 58..72 with B - R >= 7, shadow panels luma 36..48, dark night windows luma 10..18, 0 new sampler2D!)
+    // Step 3.1 (feat/v1.2-panel-city): Calibrated cold ash-grey Soviet precast reinforced concrete response without plastic blue cast
+    // (lit facade panels luma 58..68 with B - R = +4..9 and B >= G >= R, shadow panels luma 36..46, dark night windows luma 9..15, 0 new sampler2D!)
     float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
     float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
     float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
-    vec3 archCool = vec3(0.935, 1.000, 1.082);
-    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.05) * archCool * 1.11;
-    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.05) * archCool * 1.40;
-    effLightCol = mix(vec3(litLum), uLightCol, 0.05) * archCool * 0.65;
+    vec3 archCool = vec3(0.990, 1.000, 1.012);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.02) * archCool * 1.10;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.02) * archCool * 1.36;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.02) * archCool * 0.64;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -553,13 +553,13 @@ void main() {
     float canyonDark = clamp(canyonLow * canyonWall * canyonScale, 0.0, 0.68);
     vec3 canyonTint = (uMatHint < -0.5)
       ? vec3(0.80, 0.89, 0.98)
-      : (isArch3D ? vec3(0.88, 0.92, 0.97) : vec3(0.44, 0.55, 0.74));
+      : (isArch3D ? vec3(0.92, 0.93, 0.95) : vec3(0.44, 0.55, 0.74));
     ambient *= mix(vec3(1.0), canyonTint, canyonDark);
     sunVis *= (1.0 - clamp(canyonLow * ((uMatHint < -0.5) ? 0.14 : (isArch3D ? 0.07 : 0.62)), 0.0, 0.66));
   }
   vec3 ambFloor = (uMatHint < -0.5)
     ? vec3(0.148, 0.182, 0.217)
-    : (isArch3D ? vec3(0.336, 0.358, 0.390) : vec3(0.032, 0.040, 0.052));
+    : (isArch3D ? vec3(0.346, 0.350, 0.356) : vec3(0.032, 0.040, 0.052));
   ambient = max(ambient, ambFloor);
   if (uMatHint < -0.5) {
     ambient *= roadAo;
@@ -642,9 +642,9 @@ void main() {
     ptSum += addPointLight(uDynPos2, uDynCol2, vWorldPos, N, V, albedo, ptGloss);
     ptSum += addPointLight(uDynPos3, uDynCol3, vWorldPos, N, V, albedo, ptGloss);
     if (isArch3D) {
-      // Prevent warm sodium streetlights from tinting lower concrete wall panels beige/sandy-brown (keep B >= G >= R!)
-      float ptArchLum = min(0.055, dot(ptSum, vec3(0.30, 0.54, 0.16)) * 0.16);
-      ptSum = vec3(0.86, 0.95, 1.06) * ptArchLum;
+      // Prevent warm sodium streetlights from tinting lower concrete wall panels beige/sandy-brown while keeping ash-grey B - R = +4..9!
+      float ptArchLum = min(0.052, dot(ptSum, vec3(0.30, 0.54, 0.16)) * 0.15);
+      ptSum = vec3(0.96, 1.00, 1.03) * ptArchLum;
     } else if (streetUnitWarmGuard > 0.01) {
       float warmBias = clamp((ptSum.r - ptSum.b) * 1.4, 0.0, 1.0);
       float neutralPt = dot(ptSum, vec3(0.28, 0.54, 0.18));
@@ -791,9 +791,9 @@ void main() {
       }
     }
   } else {
-    // Step 1 (feat/v1.2-panel-city): Cold dark steel-slate atmospheric mist on 3D panel buildings (B >= G >= R)
+    // Step 3.1 (feat/v1.2-panel-city): Cold ash-grey atmospheric mist on 3D panel buildings (B >= G >= R, zero blue wash)
     float archFogLum = dot(uFogCol, vec3(0.30, 0.56, 0.14));
-    vec3 archFogBase = mix(vec3(archFogLum), uFogCol, 0.08) * vec3(0.958, 1.000, 1.045);
+    vec3 archFogBase = mix(vec3(archFogLum), uFogCol, 0.03) * vec3(0.986, 1.000, 1.015);
     vec3 baseFogUse = isArch3D ? archFogBase : uFogCol;
     vec3 streetMistCol = isArch3D
       ? (archFogBase * 1.10 + vec3(0.008, 0.009, 0.011))

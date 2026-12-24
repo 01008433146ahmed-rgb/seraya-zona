@@ -220,17 +220,17 @@ function buildMaterialTextures512() {
       const distY = py < 64 ? py : 127 - py;
       const edgeDist = distX < distY ? distX : distY;
       const isPrimaryJoint = distX < 2 || distY < 2;
-      const isSubSeam = !isPrimaryJoint && (py === 63 || py === 64);
-      const isJoint = isPrimaryJoint || isSubSeam;
-      // Subtle horizontal formwork ribbing inside concrete panels
-      const course = (y & 15) < 2 ? 0.94 : 1.0;
+      const isJointBevel = !isPrimaryJoint && (py === 2 || py === 3 || px === 2 || px === 3);
+      const isJoint = isPrimaryJoint;
+      // Subtle horizontal formwork aggregate micro-ribbing inside concrete panels
+      const course = (y & 31) < 2 ? 0.965 : 1.0;
 
-      // Localized chipped plaster & exposed brick courses STRICTLY along panel seams & corners (no mid-panel blobs!)
-      const nearCorner = distX < 18 && distY < 18;
-      const nearSeam = edgeDist < 10 || Math.abs(py - 64) < 7;
+      // Localized chipped plaster & exposed aggregate chips STRICTLY along panel seams & corners (no mid-panel blobs!)
+      const nearCorner = distX < 16 && distY < 16;
+      const nearSeam = edgeDist < 8;
       const isEdgeBrickChip = !isJoint && (
-        (nearCorner && peelMask > 0.50 && stain > 0.36) ||
-        (nearSeam && peelMask > 0.62 && stain > 0.42)
+        (nearCorner && peelMask > 0.54 && stain > 0.38) ||
+        (nearSeam && peelMask > 0.66 && stain > 0.44)
       );
       const brickRow = (y >> 3) & 1;
       const bx = (x + brickRow * 10) % 20;
@@ -253,42 +253,42 @@ function buildMaterialTextures512() {
       const isRecessedFrame = (px >= 24 && px <= 44 && py >= 16 && py <= 38) && ((x >> 7) ^ (y >> 7)) & 1;
       const isFrameEdge = isRecessedFrame && (px <= 26 || px >= 42 || py <= 18 || py >= 36);
 
-      // Step 2.1 (feat/v1.2-panel-city): Clean cold light-grey Soviet precast reinforced concrete aggregate
-      // (strictly B >= G >= R, zero fake stamped louver boxes on flat panels, subtle aggregate & seam relief!)
-      let lum = (0.88 + (grain - 0.5) * 0.16 + (micro - 0.5) * 0.06 - (stain - 0.5) * 0.11) * course;
-      let r = lum * 0.946, g = lum * 0.994, b = lum * 1.052;
-      let h = 0.54 + (grain - 0.5) * 0.18 + (micro - 0.5) * 0.05;
-      let rough = 0.87 + (grain - 0.5) * 0.10;
+      // Step 3.1 (feat/v1.2-panel-city): Cold ash-grey Soviet precast reinforced concrete aggregate without plastic blue cast
+      // (strictly B >= G >= R with restrained mineral coolness so lit walls stay in B - R = +4..9 at luma 58..68!)
+      let lum = (0.90 + (grain - 0.5) * 0.17 + (micro - 0.5) * 0.07 - (stain - 0.5) * 0.10) * course;
+      let r = lum * 0.992, g = lum * 1.000, b = lum * 1.010;
+      let h = 0.54 + (grain - 0.5) * 0.19 + (micro - 0.5) * 0.06;
+      let rough = 0.88 + (grain - 0.5) * 0.09;
 
       if (isEdgeBrickChip) {
-        const edgeBoost = peelMask < 0.56 ? 1.02 : 1.0;
+        const edgeBoost = peelMask < 0.58 ? 1.02 : 1.0;
         if (isMortar) {
-          r = 0.52; g = 0.55; b = 0.60;
+          r = 0.55; g = 0.56; b = 0.575;
           h = 0.30;
           rough = 0.95;
         } else {
           const bt = 0.78 + (brickTintNoise - 0.5) * 0.12;
-          r = clamp01(0.66 * bt * edgeBoost);
+          r = clamp01(0.69 * bt * edgeBoost);
           g = clamp01(0.70 * bt * edgeBoost);
-          b = clamp01(0.75 * bt * edgeBoost);
+          b = clamp01(0.715 * bt * edgeBoost);
           h = 0.44 + (grain - 0.5) * 0.12;
-          rough = 0.91;
+          rough = 0.92;
         }
       }
       void isRecessedFrame;
       void isFrameEdge;
       void rustRunoff;
       if (isPrimaryJoint) {
-        r *= 0.58; g *= 0.60; b *= 0.64;
-        h = 0.18;
-        rough = 0.96;
-      } else if (isSubSeam) {
-        r *= 0.76; g *= 0.78; b *= 0.81;
-        h = 0.36;
-        rough = 0.93;
+        r *= 0.54; g *= 0.55; b *= 0.565;
+        h = 0.14;
+        rough = 0.97;
+      } else if (isJointBevel) {
+        r = clamp01(r * 1.045); g = clamp01(g * 1.045); b = clamp01(b * 1.048);
+        h = Math.min(0.86, h + 0.10);
+        rough = 0.87;
       }
       if (isSpall) {
-        r *= 0.70; g *= 0.72; b *= 0.76;
+        r *= 0.72; g *= 0.73; b *= 0.745;
         h = 0.28;
         rough = 0.95;
       }

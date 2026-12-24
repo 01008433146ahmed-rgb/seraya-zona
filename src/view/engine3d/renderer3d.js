@@ -23116,7 +23116,7 @@ export class Renderer3D {
     this._baseBoardY = 0.0;
     this._flatGridY = Math.fround(this._baseBoardY + 0.076);
     this._po2FenceInnerClearanceM = 0.24;
-    this._playableBuildingGridInsetM = 0.07;
+    this._playableBuildingGridInsetM = 0.042;
     this._flatLinesForceRefresh = true;
     if (steppeGrid && steppeGrid.length > 0) this.cache.upload('terrain:steppeGrid', steppeGrid);
     else this.cache.deleteKey('terrain:steppeGrid');
@@ -23263,12 +23263,17 @@ export class Renderer3D {
         if (Number.isFinite(bMinX) && bMaxX > bMinX + 0.2 && bMaxZ > bMinZ + 0.2) {
           const pMb = new MeshBuilder3D();
           if (bWyVal > 0.070) {
-            // Step 1 (feat/v1.2-panel-city): Flush foundation plinth strictly matching exact building wall AABB [bMinX..bMaxX] x [bMinZ..bMaxZ]
-            // (recessed 0.010m behind panel drip edge -> ZERO stepped dark plinth box sticking out onto adjacent walkable cells or move tiles!)
-            const px0 = extW ? (bMinX + 0.010) : -halfCellM;
-            const px1 = extE ? (bMaxX - 0.010) : halfCellM;
-            const pz0 = extN ? (bMinZ + 0.010) : -halfCellM;
-            const pz1 = extS ? (bMaxZ - 0.010) : halfCellM;
+            // Step 1 + 3.1 (feat/v1.2-panel-city): Flush foundation plinth strictly matching exact building wall AABB [fs.xMin..fs.xMax] x [fs.zMin..fs.zMax]
+            // (recessed 0.010m behind panel drip edge -> ZERO stepped dark plinth box sticking out under balconies or onto adjacent walkable cells!)
+            const fsPl = b.facadeSpec;
+            const wMinX = Number.isFinite(fsPl?.xMin) ? fsPl.xMin : bMinX;
+            const wMaxX = Number.isFinite(fsPl?.xMax) ? fsPl.xMax : bMaxX;
+            const wMinZ = Number.isFinite(fsPl?.zMin) ? fsPl.zMin : bMinZ;
+            const wMaxZ = Number.isFinite(fsPl?.zMax) ? fsPl.zMax : bMaxZ;
+            const px0 = extW ? (wMinX + 0.010) : -halfCellM;
+            const px1 = extE ? (wMaxX - 0.010) : halfCellM;
+            const pz0 = extN ? (wMinZ + 0.010) : -halfCellM;
+            const pz1 = extS ? (wMaxZ - 0.010) : halfCellM;
             const lyBot = -bWyVal + 0.015;
             const lyAoBand = Math.min(-0.04, -bWyVal + 0.145);
             const lyTop = 0.002;
@@ -24137,28 +24142,48 @@ export class Renderer3D {
       }
     }
 
-    // ── Reusable Procedural Outskirts 5-Story Cold Light-Grey Soviet Panel Palette (Step 2.1 feat/v1.2-panel-city: strictly B >= G >= R!) ──
-    const palBrickAsh = [0.298, 0.318, 0.348];
-    const palBrickSoot = [0.292, 0.312, 0.341];
-    const palConcPanel = [0.304, 0.324, 0.354];
-    const palPanelBrownGrey = [0.314, 0.335, 0.366];
-    const palPanelSlate = [0.295, 0.315, 0.345];
-    const palConcDark = [0.158, 0.170, 0.188];
-    const palSeamBand = [0.090, 0.098, 0.112];
-    const palApronConc = [0.092, 0.100, 0.114];
-    const palRoofTar = [0.096, 0.105, 0.120];
-    const palRoofSlate = [0.110, 0.120, 0.136];
-    const palRoofParapet = [0.276, 0.295, 0.324];
-    const palRoofParapetTop = [0.252, 0.270, 0.296];
-    const palWinRecess = [0.152, 0.164, 0.182];
-    const palWinVoid = [0.038, 0.045, 0.057];
-    const palWinGlass = [0.052, 0.060, 0.075];
+    // ── Reusable Procedural Outskirts 5-Story Cold Ash-Grey Soviet 1-464 Panel Palette (Step 3.1 feat/v1.2-panel-city: B - R = +4..9, zero blue cast!) ──
+    const palBrickAsh = [0.316, 0.321, 0.327];
+    const palBrickSoot = [0.304, 0.308, 0.314];
+    const palConcPanel = [0.326, 0.331, 0.337];
+    const palPanelBrownGrey = [0.338, 0.343, 0.350];
+    const palPanelSlate = [0.308, 0.312, 0.318];
+    const palConcDark = [0.172, 0.175, 0.180];
+    const palSeamBand = [0.136, 0.139, 0.143];
+    const palApronConc = [0.096, 0.099, 0.105];
+    const palRoofTar = [0.112, 0.115, 0.120];
+    const palRoofSlate = [0.128, 0.131, 0.137];
+    const palRoofParapet = [0.302, 0.307, 0.314];
+    const palRoofParapetTop = [0.282, 0.287, 0.294];
+    const palWinRecess = [0.166, 0.169, 0.174];
+    const palWinVoid = [0.065, 0.068, 0.073];
+    const palWinGlass = [0.078, 0.081, 0.086];
+    const palWinFrameLight = [0.236, 0.240, 0.246];
+    const palWinFrameWeath = [0.216, 0.220, 0.226];
+    const palWinSill = [0.304, 0.309, 0.316];
+    const palLoggiaDark = [0.100, 0.103, 0.108];
+    const outPanelFactoryLow = [
+      [0.296, 0.300, 0.306],
+      [0.307, 0.311, 0.317],
+      [0.318, 0.322, 0.328]
+    ];
+    const outPanelFactoryHigh = [
+      [0.340, 0.345, 0.351],
+      [0.351, 0.356, 0.363],
+      [0.362, 0.367, 0.374]
+    ];
+    const outBalcScreenTones = [
+      [0.354, 0.359, 0.366],
+      [0.322, 0.327, 0.334],
+      [0.288, 0.293, 0.300],
+      [0.254, 0.258, 0.265]
+    ];
     const sovietWallPalettes = [
       palConcPanel,
       palPanelBrownGrey,
       palBrickAsh,
       palPanelSlate,
-      [0.301, 0.321, 0.351]
+      [0.322, 0.327, 0.333]
     ];
     const warmWindowTones = [
       [0.78, 0.52, 0.23],
@@ -24425,8 +24450,24 @@ export class Renderer3D {
               if (distOutsideFence(wxSample, wzSample) < 0.05) playableZoneLitWindowsCount++;
             } else if (!blockedByPilaster) {
               const darkC = ((wHash >>> 4) % 3 === 0) ? voidC : glassC;
-              const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.04 : 0.12;
+              const darkSpec = ((wHash >>> 4) % 3 === 0) ? 0.06 : 0.14;
               emitWallPaneQuad(targetMb, face, faceCoordPane, u0, u1, y0, y1, darkC, darkSpec, 0.0);
+              // Step 3.1: Crisp faded light-grey Soviet wooden T-frame + bottom sill on all intact outskirts/ruin windows!
+              const framePlane = faceCoordPane + (face === 'S' || face === 'E' ? 0.008 : -0.008);
+              const fC = tintOut(((wHash >>> 2) & 1) ? palWinFrameLight : palWinFrameWeath, bx, bz, 0.014);
+              const sillC = tintOut(palWinSill, bx, bz, 0.016);
+              const fB = 0.022;
+              const tY = y0 + (y1 - y0) * 0.67;
+              emitWallPaneQuad(targetMb, face, framePlane, u0, u1, y1 - fB, y1, fC, 0.13, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, u0, u1, y0, y0 + fB, fC, 0.13, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, u0, u0 + fB, y0 + fB, y1 - fB, fC, 0.13, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, u1 - fB, u1, y0 + fB, y1 - fB, fC, 0.13, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, u0 + fB, u1 - fB, tY - 0.014, tY + 0.014, fC, 0.13, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, uMid - 0.014, uMid + 0.014, y0 + fB, tY - 0.014, fC, 0.13, 0.0);
+              if (withRecessFrame) {
+                const sillPlane = faceCoordPane + (face === 'S' || face === 'E' ? 0.015 : -0.015);
+                emitWallPaneQuad(targetMb, face, sillPlane, u0 - 0.014, u1 + 0.014, y0 - 0.020, y0 - 0.002, sillC, 0.16, 0.0);
+              }
             }
           }
         }
@@ -24527,25 +24568,39 @@ export class Renderer3D {
       void gy;
     };
 
-    // Step 1 (feat/v1.2-panel-city): Unified 5-story cold-grey Soviet panel apartment block («хрущёвка») for outer perimeter
-    // (flat dark bitumen roof, intact low concrete parapet without decorative teeth, inter-panel horizontal & vertical seams,
-    //  strict recessed dark night windows 1..5F without hoods/caps or gas pipes, concise rectangular roof vent shafts!)
+    // Step 3.1 (feat/v1.2-panel-city): Unified Detailed 5-Story Soviet 1-464 Panel Block Generator for Left-Upper & Rear Outskirts!
+    //   - Per-panel ash-grey concrete slabs (±4..6 luma factory variation, B - R = +4..9, zero blue cast)
+    //   - Overview-readable dark cement-mastic horizontal & vertical seams (luma = 22..30) + lower-slab top-edge bevel highlight
+    //   - Authentic blind two-panel narrow end-walls (`глухие узкие торцы` on short faces) with central vertical deformation seam & plinth vents
+    //   - Soviet wooden T-shaped window frames (luma = 42..54) + bottom window sills over dark night glass (luma = 9..15, outerLitWindowsCount = 0)
+    //   - Rhythmic 2-5F projecting balconies with deep shadowed loggia niches (luma = 14..22) & varied slate/concrete screens!
     const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null) => {
       void styleKind; void litTargetMb;
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
       const wallBase = sovietWallPalettes[seed % sovietWallPalettes.length];
-      const wallC = tintOut(wallBase, cx, cz, 0.038);
-      const wallAltC = tintOut([wallBase[0] * 0.92, wallBase[1] * 0.93, wallBase[2] * 0.94], cx, cz, 0.034);
-      const plinthC = tintOut(palConcDark, cx, cz, 0.030);
-      const seamC = tintOut(palSeamBand, cx, cz, 0.024);
-      const apronC = tintOut(palApronConc, cx, cz, 0.028);
-      const roofC = tintOut(palRoofTar, cx, cz, 0.032);
-      const roofRollC = tintOut(palRoofSlate, cx, cz, 0.035);
-      const parapetC = tintOut(palRoofParapet, cx, cz, 0.036);
-      const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.036);
-      const voidC = tintOut(palWinVoid, cx, cz, 0.014);
+      const wallC = tintOut(wallBase, cx, cz, 0.022);
+      const wallAltC = tintOut([wallBase[0] * 0.92, wallBase[1] * 0.925, wallBase[2] * 0.93], cx, cz, 0.020);
+      const plinthC = tintOut(palConcDark, cx, cz, 0.020);
+      const seamC = tintOut(palSeamBand, cx, cz, 0.014);
+      const apronC = tintOut(palApronConc, cx, cz, 0.022);
+      const roofC = tintOut(palRoofTar, cx, cz, 0.022);
+      const roofRollC = tintOut(palRoofSlate, cx, cz, 0.024);
+      const parapetC = tintOut(palRoofParapet, cx, cz, 0.022);
+      const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.022);
+      const voidC = tintOut(palWinVoid, cx, cz, 0.012);
+      const glassC = tintOut(palWinGlass, cx, cz, 0.014);
+      const recessC = tintOut(palWinRecess, cx, cz, 0.018);
+      const loggiaC = tintOut(palLoggiaDark, cx, cz, 0.012);
+      const sillC = tintOut(palWinSill, cx, cz, 0.018);
       const dOut = distOutsideFence(cx, cz);
+
+      const sampleOutSlabCol = (flIdx, colIdx, faceSalt) => {
+        const hVal = outHash(seed * 19 + flIdx * 31 + faceSalt, colIdx * 17 + flIdx * 13, 6211);
+        const parity = (flIdx + colIdx + (seed & 1)) & 1;
+        const bucket = parity === 0 ? outPanelFactoryLow : outPanelFactoryHigh;
+        return tintOut(bucket[hVal % bucket.length], cx, cz, 0.014);
+      };
 
       // Concrete sidewalk apron (`отмостка`) around plinth base — always emitted into `mb` (`terrain:outskirts76m`, stencil 0x00)
       const apPad = 0.40;
@@ -24558,13 +24613,33 @@ export class Renderer3D {
       const floors = 5;
       const parapetH = 0.13;
       const bodyH = fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : 4.68;
+      const plinthTop = 0.34;
+      const friezeH = 0.14;
+      const floorStep = Math.max(0.75, (bodyH - plinthTop - friezeH) / floors);
+      const alongZ = d > w * 1.15;
+      const alongX = w > d * 1.15;
+      const longSpan = Math.max(w, d);
 
       if (plinthTargetMb) {
         plinthTargetMb.addBox(cx, gy + 0.15, cz, w, 0.34, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
       }
       if (isFarLowPoly) {
-        // 48..76m horizon ring: unified 5-story flat-roofed cold-grey Soviet panel silhouette + low parapet + concise vent shafts
+        // 48..76m deep horizon ring: ash-grey 5-story panel silhouette with blind narrow end-walls + horizontal floor seams + T-framed long-wall windows
         targetMb.addBox(cx, gy + bodyH * 0.5, cz, w, bodyH, d, wallC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        for (let f = 0; f <= floors; f++) {
+          const seamY = gy + plinthTop + f * floorStep;
+          emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.010, cx - w * 0.5, cx + w * 0.5, seamY - 0.022, seamY + 0.022, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.010, cx - w * 0.5, cx + w * 0.5, seamY - 0.022, seamY + 0.022, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.010, cz - d * 0.5, cz + d * 0.5, seamY - 0.022, seamY + 0.022, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.010, cz - d * 0.5, cz + d * 0.5, seamY - 0.022, seamY + 0.022, seamC, 0.07, 0.0);
+        }
+        if (alongX) {
+          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.012, cz - 0.032, cz + 0.032, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.012, cz - 0.032, cz + 0.032, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
+        } else if (alongZ) {
+          emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.012, cx - 0.032, cx + 0.032, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.012, cx - 0.032, cx + 0.032, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
+        }
         const pTFar = 0.14;
         targetMb.addBox(cx - w * 0.5 + pTFar * 0.5, gy + bodyH + parapetH * 0.5, cz, pTFar, parapetH, d, parapetC, { topCol: parapetTopC, noBottom: true, spec: 0.15, heat: 0.01 });
         targetMb.addBox(cx + w * 0.5 - pTFar * 0.5, gy + bodyH + parapetH * 0.5, cz, pTFar, parapetH, d, parapetC, { topCol: parapetTopC, noBottom: true, spec: 0.15, heat: 0.01 });
@@ -24580,109 +24655,188 @@ export class Renderer3D {
           wallAltC,
           { topCol: parapetTopC, noBottom: true, spec: 0.14, heat: 0.01 }
         );
-        const cXFar = clamp(Math.round((w - 0.5) / 1.15), 3, 9);
-        const cZFar = clamp(Math.round((d - 0.5) / 1.15), 3, 9);
+        const cXFar = alongZ ? 0 : clamp(Math.round((w - 0.5) / 1.15), 3, 9);
+        const cZFar = alongX ? 0 : clamp(Math.round((d - 0.5) / 1.15), 3, 9);
         emitSovietWindowGridOnBox(targetMb, null, cx, gy, cz, w, bodyH, d, 5, cXFar, cZFar, seed, false);
         return;
       }
 
-      // Low dark-grey concrete plinth (flush within [w x d] footprint) + main 5-story cold-grey panel shaft
+      // Low dark-grey concrete plinth + dark mortar-seam structural core (overlaid cleanly by per-panel precast concrete slabs!)
       targetMb.addBox(cx, gy + 0.17, cz, w - 0.016, 0.34, d - 0.016, plinthC, { noBottom: true, spec: 0.13, heat: 0.01 });
-      targetMb.addBox(cx, gy + 0.34 + (bodyH - 0.34) * 0.5, cz, w, bodyH - 0.34, d, wallC, { topCol: roofC, noBottom: true, spec: 0.14, heat: 0.01 });
+      targetMb.addBox(cx, gy + plinthTop + (bodyH - plinthTop) * 0.5, cz, w, bodyH - plinthTop, d, seamC, {
+        topCol: roofC,
+        noBottom: true,
+        spec: 0.08,
+        heat: 0.01
+      });
 
-      // Crisp horizontal floor-slab panel seams (floors 1..5 + attic frieze belt)
-      const plinthTop = 0.34;
-      const friezeH = 0.14;
-      const floorStep = Math.max(0.75, (bodyH - plinthTop - friezeH) / floors);
-      for (let f = 0; f <= floors; f++) {
-        const seamY = gy + plinthTop + f * floorStep;
-        emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.008, cx - w * 0.5, cx + w * 0.5, seamY - 0.012, seamY + 0.012, seamC, 0.08, 0.0);
-        emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, cx - w * 0.5, cx + w * 0.5, seamY - 0.012, seamY + 0.012, seamC, 0.08, 0.0);
-        emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, seamY - 0.012, seamY + 0.012, seamC, 0.08, 0.0);
-        emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, seamY - 0.012, seamY + 0.012, seamC, 0.08, 0.0);
-      }
+      const winPitch = (dOut > 26.0 && !plinthTargetMb) ? 1.18 : 0.96;
+      const isEndWallZ = alongZ && w <= 4.35;
+      const isEndWallX = alongX && d <= 4.35;
+      const colsX = isEndWallZ ? 2 : clamp(Math.round((w - 0.24) / winPitch), 4, 10);
+      const colsZ = isEndWallX ? 2 : clamp(Math.round((d - 0.24) / winPitch), 4, 10);
 
-      const winPitch = (dOut > 18.0 && !plinthTargetMb) ? 1.24 : 0.92;
-      const colsX = clamp(Math.round((w - 0.44) / winPitch), 3, 11);
-      const colsZ = clamp(Math.round((d - 0.44) / winPitch), 3, 11);
+      // Detailed 1-464 face builder for left-upper & rear background 5-story blocks:
+      //   - Narrow end-walls (`isBlindEnd === true`) -> blind two-panel concrete end-wall with central deformation seam & plinth vents
+      //   - Long walls (`isBlindEnd === false`) -> per-panel luma variation, chamfered horizontal seams, T-framed windows & 2-5F deep balconies!
+      const emitDetailedOutskirts1464Face = (face, faceBaseCoord, sgn, spanLen, centerU, nCols, isBlindEnd, hasEntranceDoor, faceSalt) => {
+        const isZFace = face === 'N' || face === 'S';
+        const slabPlane = faceBaseCoord + sgn * 0.008;
+        const bevelPlane = faceBaseCoord + sgn * 0.011;
+        const recessPlane = faceBaseCoord + sgn * 0.014;
+        const glassPlane = faceBaseCoord + sgn * 0.019;
+        const framePlane = faceBaseCoord + sgn * 0.025;
+        const sillPlane = faceBaseCoord + sgn * 0.031;
+        const seamWOut = 0.044;
+        const seamHOut = 0.046;
+        const uMinFace = centerU - spanLen * 0.5;
+        const stepU = spanLen / Math.max(1, nCols);
+        const stairCol = hasEntranceDoor ? clamp(Math.floor(nCols * 0.36) + (seed & 1), 1, Math.max(1, nCols - 2)) : -1;
+        const emitBalconiesOnFace = !isBlindEnd && dOut <= 42.0 && nCols >= 3;
 
-      // Crisp vertical inter-panel seams between every window column on all 4 facades
-      const emitVerticalPanelJoints = (face, faceCoord, spanLen, centerAlong, nCols) => {
-        const margin = Math.min(0.42, spanLen * 0.10);
-        const effSpan = Math.max(0.8, spanLen - margin * 2);
-        const stepU = effSpan / nCols;
-        for (let c = 0; c <= nCols; c++) {
-          const uSeam = centerAlong - effSpan * 0.5 + c * stepU;
-          emitWallPaneQuad(targetMb, face, faceCoord, uSeam - 0.012, uSeam + 0.012, gy + plinthTop, gy + bodyH, seamC, 0.08, 0.0);
+        // Basement plinth vents (`продухи`)
+        for (let c = 0; c < nCols; c++) {
+          if (c === stairCol || (!isBlindEnd && (c & 1) === 1)) continue;
+          const vMid = uMinFace + (c + 0.5) * stepU;
+          emitWallPaneQuad(targetMb, face, faceBaseCoord + sgn * 0.004, vMid - 0.11, vMid + 0.11, gy + 0.12, gy + 0.20, voidC, 0.04, 0.0);
+        }
+
+        for (let fl = 0; fl < floors; fl++) {
+          const pY0 = gy + plinthTop + fl * floorStep + seamHOut * 0.5;
+          const pY1 = gy + plinthTop + (fl + 1) * floorStep - seamHOut * 0.5;
+          const pH = pY1 - pY0;
+
+          for (let c = 0; c < nCols; c++) {
+            const leftHalf = (isBlindEnd && c === 1) ? 0.032 : (seamWOut * 0.5);
+            const rightHalf = (isBlindEnd && c === 0) ? 0.032 : (seamWOut * 0.5);
+            const pU0 = uMinFace + c * stepU + leftHalf;
+            const pU1 = uMinFace + (c + 1) * stepU - rightHalf;
+            if (pU1 - pU0 < 0.08) continue;
+            const pMidU = (pU0 + pU1) * 0.5;
+            const pW = pU1 - pU0;
+            const pCol = sampleOutSlabCol(fl, c, faceSalt);
+            const hiCol = [
+              Math.min(0.48, pCol[0] * 1.11),
+              Math.min(0.49, pCol[1] * 1.11),
+              Math.min(0.50, pCol[2] * 1.11)
+            ];
+            const pHash = outHash(seed * 23 + fl * 17 + faceSalt, c * 13 + fl * 7, 7411);
+
+            // Individual precast concrete wall slab + upper-edge chamfer highlight right beneath the horizontal floor joint!
+            emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, pY0, pY1, pCol, 0.14, 0.01);
+            emitWallPaneQuad(targetMb, face, bevelPlane, pU0, pU1, pY1 - 0.030, pY1, hiCol, 0.16, 0.01);
+
+            if (isBlindEnd) continue;
+
+            // Ground-floor stairwell entrance door on designated entrance axis
+            if (fl === 0 && c === stairCol) {
+              const dHalf = Math.min(0.24, pW * 0.30);
+              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - dHalf - 0.03, pMidU + dHalf + 0.03, gy + 0.04, pY1 - 0.07, recessC, 0.08, 0.0);
+              emitWallPaneQuad(targetMb, face, glassPlane, pMidU - dHalf, pMidU + dHalf, gy + 0.04, pY1 - 0.10, plinthC, 0.14, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, pMidU - dHalf, pMidU + dHalf, pY1 - 0.22, pY1 - 0.10, voidC, 0.10, 0.0);
+              continue;
+            }
+
+            const isStairWin = (c === stairCol && fl >= 1);
+            const wantBalc = Boolean(emitBalconiesOnFace && fl >= 1 && !isStairWin);
+
+            if (wantBalc) {
+              // Projecting 1-464 balcony + dark recessed loggia shadow niche (luma = 14..22) + balcony door/window T-frame!
+              const bW = Math.min(0.72, pW * 0.84);
+              const bProj = 0.115;
+              const slabBotY = pY0 - 0.008;
+              const slabH = 0.046;
+              const apronH = Math.min(0.31, pH * 0.40);
+              const screenCol = tintOut(outBalcScreenTones[(pHash >>> 2) & 3], cx, cz, 0.016);
+              const railCol = tintOut([0.368, 0.374, 0.382], cx, cz, 0.016);
+              const underShadowC = tintOut([0.124, 0.127, 0.132], cx, cz, 0.012);
+
+              // Under-balcony shadow band on wall below + dark shadowed loggia niche behind balcony screen
+              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - bW * 0.52, pMidU + bW * 0.52, Math.max(gy + plinthTop, slabBotY - 0.22), slabBotY, underShadowC, 0.06, 0.0);
+              const logHalfW = bW * 0.44;
+              const logY0 = pY0 + 0.04;
+              const logY1 = pY0 + pH * 0.77;
+              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - logHalfW, pMidU + logHalfW, logY0, logY1, loggiaC, 0.06, 0.0);
+
+              // Dark night glass + faded grey balcony door/window T-frame inside shadowed loggia
+              const bwU0 = pMidU - Math.min(0.26, pW * 0.33);
+              const bwU1 = pMidU + Math.min(0.26, pW * 0.33);
+              const dSplit = bwU0 + (bwU1 - bwU0) * (((pHash >>> 4) & 1) ? 0.42 : 0.58);
+              const wBot = pY0 + pH * 0.30;
+              const wTop = pY0 + pH * 0.73;
+              const fColLog = tintOut(palWinFrameWeath, cx, cz, 0.012);
+              const logSubC = [fColLog[0] * 0.84, fColLog[1] * 0.84, fColLog[2] * 0.84];
+              emitWallPaneQuad(targetMb, face, glassPlane, bwU0, bwU1, wBot, wTop, voidC, 0.12, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, dSplit - 0.014, dSplit + 0.014, logY0 + 0.02, wTop, logSubC, 0.12, 0.0);
+              emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, wTop - 0.020, wTop, logSubC, 0.12, 0.0);
+              const trY = wBot + (wTop - wBot) * 0.66;
+              emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, trY - 0.013, trY + 0.013, logSubC, 0.12, 0.0);
+
+              // 3D projecting balcony floor slab + varied slate/concrete screen + top rail
+              if (isZFace) {
+                const zSlab = faceBaseCoord + sgn * (bProj * 0.5 + 0.008);
+                const zApron = faceBaseCoord + sgn * (bProj - 0.006);
+                targetMb.addBox(pMidU, slabBotY + slabH * 0.5, zSlab, bW, slabH, bProj, railCol, { topCol: loggiaC, botCol: voidC, noBottom: false, spec: 0.13, heat: 0.01 });
+                targetMb.addBox(pMidU, slabBotY + slabH + apronH * 0.5, zApron, bW, apronH, 0.028, screenCol, { topCol: railCol, noBottom: true, spec: 0.15, heat: 0.01 });
+                targetMb.addBox(pMidU - bW * 0.5 + 0.013, slabBotY + slabH + apronH * 0.5, zSlab, 0.026, apronH, bProj, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
+                targetMb.addBox(pMidU + bW * 0.5 - 0.013, slabBotY + slabH + apronH * 0.5, zSlab, 0.026, apronH, bProj, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
+              } else {
+                const xSlab = faceBaseCoord + sgn * (bProj * 0.5 + 0.008);
+                const xApron = faceBaseCoord + sgn * (bProj - 0.006);
+                targetMb.addBox(xSlab, slabBotY + slabH * 0.5, pMidU, bProj, slabH, bW, railCol, { topCol: loggiaC, botCol: voidC, noBottom: false, spec: 0.13, heat: 0.01 });
+                targetMb.addBox(xApron, slabBotY + slabH + apronH * 0.5, pMidU, 0.028, apronH, bW, screenCol, { topCol: railCol, noBottom: true, spec: 0.15, heat: 0.01 });
+                targetMb.addBox(xSlab, slabBotY + slabH + apronH * 0.5, pMidU - bW * 0.5 + 0.013, bProj, apronH, 0.026, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
+                targetMb.addBox(xSlab, slabBotY + slabH + apronH * 0.5, pMidU + bW * 0.5 - 0.013, bProj, apronH, 0.026, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
+              }
+              continue;
+            }
+
+            // Standard recessed dark night window with Soviet wooden T-frame (luma = 42..54) & narrow bottom window sill!
+            const wHalf = isStairWin ? Math.min(0.18, pW * 0.24) : Math.min(0.25, pW * 0.30);
+            const wY0 = pY0 + pH * (isStairWin ? 0.22 : 0.27);
+            const wY1 = pY0 + pH * (isStairWin ? 0.69 : 0.73);
+            const wU0 = pMidU - wHalf;
+            const wU1 = pMidU + wHalf;
+            const gCol = ((pHash >>> 4) % 3 === 0) ? voidC : glassC;
+            const fCol = tintOut(((pHash >>> 2) & 1) ? palWinFrameLight : palWinFrameWeath, cx, cz, 0.014);
+            const fB = 0.024;
+            const trY = wY0 + (wY1 - wY0) * (isStairWin ? 0.62 : 0.67);
+
+            emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.018, wY1 + 0.018, recessC, 0.08, 0.0);
+            emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY1 - fB, wY1, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY0, wY0 + fB, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, wU0, wU0 + fB, wY0 + fB, wY1 - fB, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, wU1 - fB, wU1, wY0 + fB, wY1 - fB, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, wU0 + fB, wU1 - fB, trY - 0.015, trY + 0.015, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, pMidU - 0.015, pMidU + 0.015, wY0 + fB, trY - 0.015, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.015, wU1 + 0.015, wY0 - 0.022, wY0 - 0.003, sillC, 0.17, 0.0);
+          }
+        }
+
+        // Attic frieze slabs above 5th floor seam
+        const frY0 = gy + plinthTop + floors * floorStep + seamHOut * 0.5;
+        const frY1 = gy + bodyH;
+        if (frY1 > frY0 + 0.02) {
+          for (let c = 0; c < nCols; c++) {
+            const leftHalf = (isBlindEnd && c === 1) ? 0.032 : (seamWOut * 0.5);
+            const rightHalf = (isBlindEnd && c === 0) ? 0.032 : (seamWOut * 0.5);
+            const pU0 = uMinFace + c * stepU + leftHalf;
+            const pU1 = uMinFace + (c + 1) * stepU - rightHalf;
+            if (pU1 - pU0 < 0.08) continue;
+            const frCol = sampleOutSlabCol(floors, c, faceSalt);
+            emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, frY0, frY1, frCol, 0.14, 0.01);
+          }
         }
       };
-      emitVerticalPanelJoints('N', cz - d * 0.5 - 0.008, w, cx, colsX);
-      emitVerticalPanelJoints('S', cz + d * 0.5 + 0.008, w, cx, colsX);
-      emitVerticalPanelJoints('W', cx - w * 0.5 - 0.008, d, cz, colsZ);
-      emitVerticalPanelJoints('E', cx + w * 0.5 + 0.008, d, cz, colsZ);
 
-      // Compact flush ground-floor stairwell doorway panel (ZERO protruding canopy!)
-      const alongZ = d > w;
-      const longSpan = alongZ ? d : w;
-      const faceToMapSign = alongZ ? (cx < 0 ? 1 : -1) : (cz < 0 ? 1 : -1);
-      const pilasterFace = alongZ ? (faceToMapSign > 0 ? 'E' : 'W') : (faceToMapSign > 0 ? 'S' : 'N');
-      const doorOff = ((seed & 1) ? 0.16 : -0.16) * longSpan;
-      const doorCenter = (alongZ ? cz : cx) + doorOff;
-      if (alongZ) {
-        emitWallPaneQuad(targetMb, pilasterFace, cx + faceToMapSign * (w * 0.5 + 0.012), doorCenter - 0.23, doorCenter + 0.23, gy + 0.04, gy + 0.96, voidC, 0.05, 0.0);
-      } else {
-        emitWallPaneQuad(targetMb, pilasterFace, cz + faceToMapSign * (d * 0.5 + 0.012), doorCenter - 0.23, doorCenter + 0.23, gy + 0.04, gy + 0.96, voidC, 0.05, 0.0);
-      }
-
-      // 5-story regular recessed dark night window grid on all 4 facades (0 lit orange windows!)
-      emitSovietWindowGridOnBox(
-        targetMb,
-        null,
-        cx,
-        gy,
-        cz,
-        w,
-        bodyH,
-        d,
-        floors,
-        colsX,
-        colsZ,
-        seed,
-        true,
-        null
-      );
-
-      // Step 2.1: Projecting 1-464 balcony rows (floors 2..5, <= 0.12m projection) on camera-facing near-perimeter 5-story facades
-      if (dOut <= 22.0) {
-        const balcApronC = tintOut([0.266, 0.285, 0.314], cx, cz, 0.024);
-        const balcWellC = tintOut([0.080, 0.088, 0.104], cx, cz, 0.018);
-        const emitOutBalconyFace = (isZFace, sgn, spanLen, centerU, nCols) => {
-          if (spanLen < 4.2 || nCols < 3) return;
-          const margin = Math.min(0.42, spanLen * 0.10);
-          const effSpan = Math.max(0.8, spanLen - margin * 2);
-          const stepU = effSpan / nCols;
-          const bW = Math.min(0.68, stepU * 0.72);
-          const bProj = 0.12;
-          for (let fl = 1; fl < floors; fl++) {
-            const slabY = gy + plinthTop + fl * floorStep;
-            for (let c = 0; c < nCols; c++) {
-              if ((c + (seed & 1)) % 2 !== 0) continue;
-              const uMid = centerU - effSpan * 0.5 + (c + 0.5) * stepU;
-              if (isZFace) {
-                const zOut = cz + sgn * (d * 0.5 + bProj * 0.5);
-                targetMb.addBox(uMid, slabY + 0.022, zOut, bW, 0.044, bProj, balcWellC, { topCol: balcWellC, noBottom: false, spec: 0.11, heat: 0.01 });
-                targetMb.addBox(uMid, slabY + 0.185, cz + sgn * (d * 0.5 + bProj - 0.014), bW, 0.28, 0.028, balcApronC, { topCol: parapetTopC, noBottom: true, spec: 0.14, heat: 0.01 });
-              } else {
-                const xOut = cx + sgn * (w * 0.5 + bProj * 0.5);
-                targetMb.addBox(xOut, slabY + 0.022, uMid, bProj, 0.044, bW, balcWellC, { topCol: balcWellC, noBottom: false, spec: 0.11, heat: 0.01 });
-                targetMb.addBox(cx + sgn * (w * 0.5 + bProj - 0.014), slabY + 0.185, uMid, 0.028, 0.28, bW, balcApronC, { topCol: parapetTopC, noBottom: true, spec: 0.14, heat: 0.01 });
-              }
-            }
-          }
-        };
-        if (w >= d) emitOutBalconyFace(true, 1, w, cx, colsX);
-        else emitOutBalconyFace(false, cx < 0 ? 1 : -1, d, cz, colsZ);
-      }
+      const doorOnSouth = !isEndWallZ && cz <= 0;
+      const doorOnEast = isEndWallZ && cx < 0;
+      const doorOnWest = isEndWallZ && cx >= 0;
+      emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, isEndWallZ, doorOnSouth || (!isEndWallZ && !doorOnSouth), 709);
+      emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, isEndWallZ, false, 701);
+      emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, isEndWallX, doorOnEast, 727);
+      emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, isEndWallX, doorOnWest, 719);
 
       // Flat dark bitumen roof roll seams + intact low concrete perimeter parapet (ZERO teeth/notches!) + concise roof vent shafts
       emitUpQuad(targetMb, cx - w * 0.34, cz - d * 0.42, cx - w * 0.08, cz + d * 0.42, gy + bodyH + 0.008, gy + bodyH + 0.008, gy + bodyH + 0.008, gy + bodyH + 0.008, roofRollC, 0.11, 0.01);
@@ -24731,20 +24885,20 @@ export class Renderer3D {
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
       const wallBase = sovietWallPalettes[seed % sovietWallPalettes.length];
-      const wallC = tintOut(wallBase, cx, cz, 0.026);
-      const wallSootC = tintOut([wallBase[0] * 0.54, wallBase[1] * 0.56, wallBase[2] * 0.59], cx, cz, 0.022);
-      const fractureC = [0.378, 0.404, 0.442]; // Lighter fresh concrete fracture (B >= G >= R!)
-      const deckDustC = [0.214, 0.230, 0.256];
-      const roomWallC = [0.228, 0.245, 0.272];
-      const roomShadowC = [0.072, 0.080, 0.094];
-      const plinthC = tintOut(palConcDark, cx, cz, 0.024);
-      const seamC = tintOut(palSeamBand, cx, cz, 0.020);
-      const apronC = tintOut(palApronConc, cx, cz, 0.022);
-      const roofC = tintOut(palRoofTar, cx, cz, 0.024);
-      const parapetC = tintOut(palRoofParapet, cx, cz, 0.028);
-      const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.028);
-      const voidC = [0.030, 0.036, 0.046];
-      const rebarC = [0.146, 0.158, 0.176];
+      const wallC = tintOut(wallBase, cx, cz, 0.020);
+      const wallSootC = tintOut([wallBase[0] * 0.56, wallBase[1] * 0.57, wallBase[2] * 0.58], cx, cz, 0.018);
+      const fractureC = [0.388, 0.394, 0.402]; // Lighter fresh ash-grey concrete fracture (B >= G >= R!)
+      const deckDustC = [0.248, 0.252, 0.258];
+      const roomWallC = [0.262, 0.266, 0.273];
+      const roomShadowC = [0.078, 0.081, 0.086];
+      const plinthC = tintOut(palConcDark, cx, cz, 0.020);
+      const seamC = tintOut(palSeamBand, cx, cz, 0.016);
+      const apronC = tintOut(palApronConc, cx, cz, 0.018);
+      const roofC = tintOut(palRoofTar, cx, cz, 0.020);
+      const parapetC = tintOut(palRoofParapet, cx, cz, 0.022);
+      const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.022);
+      const voidC = [0.032, 0.034, 0.038];
+      const rebarC = [0.152, 0.155, 0.160];
 
       // Dark courtyard apron & cutaway plinth base
       const apPad = 0.36;
@@ -24804,30 +24958,31 @@ export class Renderer3D {
         }
       }
 
-      // Full horizontal & vertical inter-panel mortar seams + dark recessed windows on surviving 5F wing & 1-2F lower base
+      // Full horizontal & vertical inter-panel mortar seams + T-framed dark recessed windows on surviving 5F wing & blind 2-panel East end-wall
       const colsSurv = clamp(Math.round(survW / 0.90), 3, 6);
       const colsFull = clamp(Math.round(w / 0.90), 5, 8);
-      const colsZ = clamp(Math.round(d / 0.90), 3, 5);
       for (let f = 0; f <= floors; f++) {
         const sy = gy + plinthTop + f * floorStep;
         if (f <= baseFloors) {
-          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, cx - w * 0.5, cx + w * 0.5, sy - 0.013, sy + 0.013, seamC, 0.08, 0.0);
-          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.013, sy + 0.013, seamC, 0.08, 0.0);
+          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, cx - w * 0.5, cx + w * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
+          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
         } else {
-          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.013, sy + 0.013, seamC, 0.08, 0.0);
+          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
         }
-        emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.013, sy + 0.013, seamC, 0.08, 0.0);
-        emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.013, sy + 0.013, seamC, 0.08, 0.0);
+        emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
+        emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
       }
+      // Central vertical deformation seam on blind 2-panel East end-wall
+      emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.010, cz - 0.030, cz + 0.030, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
       for (let c = 1; c < colsSurv; c++) {
         const ux = (survCx - survW * 0.5) + (c / colsSurv) * survW;
-        emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, ux - 0.012, ux + 0.012, gy + plinthTop, gy + bodyH, seamC, 0.08, 0.0);
+        emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, ux - 0.020, ux + 0.020, gy + plinthTop, gy + bodyH, seamC, 0.07, 0.0);
       }
-      emitSovietWindowGridOnBox(targetMb, null, survCx, gy, cz, survW, bodyH, d, floors, colsSurv, colsZ, seed, true, null);
-      emitSovietWindowGridOnBox(targetMb, null, cx, gy, cz, w, lowBaseH + 0.12, d, baseFloors, colsFull, colsZ, seed + 17, true, null);
+      emitSovietWindowGridOnBox(targetMb, null, survCx, gy, cz, survW, bodyH, d, floors, colsSurv, 0, seed, true, null);
+      emitSovietWindowGridOnBox(targetMb, null, cx, gy, cz, w, lowBaseH + 0.12, d, baseFloors, colsFull, 0, seed + 17, true, null);
 
       // Projecting 1-464 balcony remnants on the surviving South 5F facade + broken parapet & roof vent shaft
-      const balcApronC = tintOut([0.266, 0.285, 0.314], cx, cz, 0.022);
+      const balcApronC = tintOut(outBalcScreenTones[seed & 3], cx, cz, 0.016);
       for (let fl = 1; fl < floors; fl++) {
         if (((fl + seed) & 1) !== 0) continue;
         const slabY = gy + plinthTop + fl * floorStep;
@@ -25893,9 +26048,9 @@ export class Renderer3D {
       const tileCz = bObj.wz;
       const fs = bObj.facadeSpec || null;
       const hasExactStitchedBounds = Boolean(fs && Number.isFinite(fs.xMin) && Number.isFinite(fs.xMax) && Number.isFinite(fs.zMin) && Number.isFinite(fs.zMax));
-      const padBot = hasExactStitchedBounds ? 0.032 : 0.064;
-      const padMid = hasExactStitchedBounds ? 0.028 : 0.060;
-      const padTop = hasExactStitchedBounds ? 0.024 : 0.056;
+      const padBot = hasExactStitchedBounds ? 0.024 : 0.064;
+      const padMid = hasExactStitchedBounds ? 0.020 : 0.060;
+      const padTop = hasExactStitchedBounds ? 0.016 : 0.056;
       const yStartOff = 0.025;
       const midOff = 0.46;
       const topOff = AMBUSH_CURTAIN_H;
