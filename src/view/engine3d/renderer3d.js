@@ -22958,26 +22958,24 @@ export class Renderer3D {
     };
     const evalWireVertexColor = (vx, vy, vz, sagFactor, outRgbSpec, scaleMul = 1.0) => {
       const zNorm = clamp(vz / Math.max(1.0, mH), 0.0, 1.0);
-      // Step 2.3: Sleek dark charcoal-iron / rubberized powerline cables (`тонкие тёмные провисшие линии проводов`)
-      // calibrated in linear albedo space so after night lighting + gamma they read at sRGB luma ~14..19:
-      // crisply darker than BOTH the light-grey concrete panels (luma 54..70) AND the slate-grey avenue asphalt (luma 28..38).
+      // Step 3.3: Slim scale-accurate muted dark-graphite overhead powerlines (replaces pitch-black thick tubes!)
       let br, bg, bb, bSpec, depthFactor;
       if (zNorm >= 0.62) {
-        br = 0.0052; bg = 0.0062; bb = 0.0076; bSpec = 0.09; depthFactor = 1.0;
+        br = 0.048; bg = 0.052; bb = 0.058; bSpec = 0.12; depthFactor = 1.0;
       } else if (zNorm >= 0.30) {
         const tMid = smoothstep01(0.30, 0.62, zNorm);
-        br = lerp(0.0038, 0.0052, tMid);
-        bg = lerp(0.0046, 0.0062, tMid);
-        bb = lerp(0.0058, 0.0076, tMid);
-        bSpec = lerp(0.07, 0.09, tMid);
-        depthFactor = lerp(0.72, 1.0, tMid);
+        br = lerp(0.036, 0.048, tMid);
+        bg = lerp(0.039, 0.052, tMid);
+        bb = lerp(0.044, 0.058, tMid);
+        bSpec = lerp(0.09, 0.12, tMid);
+        depthFactor = lerp(0.75, 1.0, tMid);
       } else {
         const tNorth = smoothstep01(0.0, 0.30, zNorm);
-        br = lerp(0.0026, 0.0038, tNorth);
-        bg = lerp(0.0032, 0.0046, tNorth);
-        bb = lerp(0.0042, 0.0058, tNorth);
-        bSpec = lerp(0.05, 0.07, tNorth);
-        depthFactor = lerp(0.50, 0.72, tNorth);
+        br = lerp(0.026, 0.036, tNorth);
+        bg = lerp(0.029, 0.039, tNorth);
+        bb = lerp(0.033, 0.044, tNorth);
+        bSpec = lerp(0.07, 0.09, tNorth);
+        depthFactor = lerp(0.55, 0.75, tNorth);
       }
       const kSag = clamp(sagFactor, 0.80, 1.0) * scaleMul;
       let cr = br * kSag;
@@ -23018,7 +23016,7 @@ export class Renderer3D {
     const uploadStreetWiresNow = () => {
       const bakedStreetWires = new Float32Array(streetWires);
       const wireTmp = [0, 0, 0, 0, 999, 0];
-      const WIRE_RAD_EXPAND_M = 0.0055; // Expand 0.0085m -> 0.0140m radius (0.028m diameter: crisp continuous dark powerline on 1080p)
+      const WIRE_RAD_EXPAND_M = 0.0; // Step 3.3: Slim 0.0050m radius (0.010m diameter, ~2.86x slimmer than previous 0.0143m tube!)
       let southSumLuma = 0, southVerts = 0;
       let northSumLuma = 0, northVerts = 0;
       let warmNearCount = 0, warmNearRgtB = 0;
@@ -23073,7 +23071,7 @@ export class Renderer3D {
       }
       this._streetWiresVisualTelemetry = {
         activeLampsCount: activeLampsForWires.length,
-        wireRadiusM: +(0.0085 + WIRE_RAD_EXPAND_M).toFixed(4),
+        wireRadiusM: +(0.0050 + WIRE_RAD_EXPAND_M).toFixed(4),
         southVertsCount: southVerts,
         southVertsAvgLuma: southVerts > 0 ? +(southSumLuma / southVerts).toFixed(4) : 0,
         northVertsCount: northVerts,

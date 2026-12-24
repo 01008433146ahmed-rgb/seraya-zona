@@ -433,7 +433,7 @@ function addPowerlinePole3D(mb, px, py, pz, alongX, connectPrev, getY, lampOpts 
 function addFallenPowerPole3D(mb, px, py, pz, yaw, rng) {
   const conc = [0.30, 0.29, 0.28];
   const steel = [0.22, 0.22, 0.24];
-  const wireCol = [0.07, 0.08, 0.09];
+  const wireCol = [0.11, 0.115, 0.125];
   const c = Math.cos(yaw);
   const s = Math.sin(yaw);
 
@@ -461,7 +461,7 @@ function addFallenPowerPole3D(mb, px, py, pz, yaw, rng) {
     const wz1 = wz0 - s * 0.42 + (rng() - 0.5) * 0.20;
     const len = Math.hypot(wx1 - wx0, wz1 - wz0);
     const wyaw = Math.atan2(-(wz1 - wz0), wx1 - wx0);
-    mb.addCylinder((wx0 + wx1) * 0.5, py + 0.055, (wz0 + wz1) * 0.5, 0.007, 0.007, len, 'x', 4, wireCol, { rotY: wyaw, rotZ: -0.14, spec: 0.14 });
+    mb.addCylinder((wx0 + wx1) * 0.5, py + 0.055, (wz0 + wz1) * 0.5, 0.0025, 0.0025, len, 'x', 4, wireCol, { rotY: wyaw, rotZ: -0.14, spec: 0.14 });
   }
 }
 
@@ -2202,35 +2202,51 @@ function addBakhmutStitchedBuildingCell(
     pushSmoothFaceTri(f, p0, c0, h0, p2, c2, h2, p3, c3, h3, spec);
   };
 
-  // Soft 2-ring radial soot fan (outer boundary vertices === exact panelCol -> ZERO rectangular patches!)
+  // Step 3.3: Ultra-smooth 9-ray x 4-ring Gaussian-falloff radial soot fan (ZERO harsh triangular edges on ash-grey concrete!)
   const emitSoftSootFan3D = (f, uOrigin, yBase, halfWBot, halfWTop, hPlume, driftU, panelCol, uMinL, uMaxL, yMaxL) => {
     const clU = (u) => Math.max(uMinL, Math.min(uMaxL, u));
     const clY = (y) => Math.max(plinthTop + 0.02, Math.min(yMaxL, y));
     if (yMaxL - yBase < 0.08) return;
-    const dOff = -0.0028;
-    const sootCore = [0.044, 0.048, 0.056];
-    const sootMid = [
-      sootCore[0] * 0.46 + panelCol[0] * 0.54,
-      sootCore[1] * 0.46 + panelCol[1] * 0.54,
-      sootCore[2] * 0.46 + panelCol[2] * 0.54
+    const dOff = -0.0052;
+    const sootCore = [0.056, 0.059, 0.064];
+    const mixSoot = (w) => [
+      sootCore[0] * w + panelCol[0] * (1.0 - w),
+      sootCore[1] * w + panelCol[1] * (1.0 - w),
+      sootCore[2] * w + panelCol[2] * (1.0 - w)
     ];
     const cPt = f.pt(clU(uOrigin), clY(yBase), dOff);
-    // Ring 1 (mid smoky contour) & Ring 2 (outer 100% panelCol feather boundary)
-    const angles = [0.0, 0.25, 0.50, 0.75, 1.0];
-    const midPts = [];
-    const outPts = [];
-    for (let ai = 0; ai < angles.length; ai++) {
-      const a = angles[ai] * Math.PI;
-      const ca = -Math.cos(a); // -1 (left) -> +1 (right)
-      const sa = Math.sin(a);  // 0 (base) -> 1 (apex)
-      const wM = halfWBot * 0.55 + (halfWTop * 0.55 - halfWBot * 0.55) * sa;
-      const wO = halfWBot + (halfWTop - halfWBot) * sa;
-      midPts.push(f.pt(clU(uOrigin + driftU * 0.45 * sa + ca * wM), clY(yBase + hPlume * 0.48 * sa), dOff));
-      outPts.push(f.pt(clU(uOrigin + driftU * sa + ca * wO), clY(yBase + hPlume * sa), dOff));
-    }
-    for (let i = 0; i < angles.length - 1; i++) {
-      pushSmoothFaceTri(f, cPt, sootCore, 0.58, midPts[i], sootMid, 0.30, midPts[i + 1], sootMid, 0.30, 0.11);
-      pushSmoothFaceQuad(f, midPts[i], sootMid, 0.30, outPts[i], panelCol, 0.03, outPts[i + 1], panelCol, 0.03, midPts[i + 1], sootMid, 0.30, 0.13);
+    const cCol = mixSoot(0.76);
+    const cHeat = 0.34;
+    const ringScales = [0.24, 0.50, 0.76, 1.00];
+    const ringWeights = [0.60, 0.32, 0.10, 0.00];
+    const ringHeats = [0.27, 0.15, 0.06, 0.03];
+    const ringCols = ringWeights.map(mixSoot);
+    const nSegs = 8;
+    const ringsPts = ringScales.map((rs) => {
+      const arr = [];
+      for (let ai = 0; ai <= nSegs; ai++) {
+        const a = (ai / nSegs) * Math.PI;
+        const ca = -Math.cos(a);
+        const sa = Math.sin(a);
+        const saR = sa * rs;
+        const wCur = (halfWBot + (halfWTop - halfWBot) * saR) * rs;
+        arr.push(f.pt(clU(uOrigin + driftU * saR + ca * wCur), clY(yBase + hPlume * saR), dOff));
+      }
+      return arr;
+    });
+    for (let i = 0; i < nSegs; i++) {
+      pushSmoothFaceTri(f, cPt, cCol, cHeat, ringsPts[0][i], ringCols[0], ringHeats[0], ringsPts[0][i + 1], ringCols[0], ringHeats[0], 0.12);
+      for (let r = 0; r < ringScales.length - 1; r++) {
+        const specR = r === ringScales.length - 2 ? 0.14 : 0.13;
+        pushSmoothFaceQuad(
+          f,
+          ringsPts[r][i], ringCols[r], ringHeats[r],
+          ringsPts[r + 1][i], ringCols[r + 1], ringHeats[r + 1],
+          ringsPts[r + 1][i + 1], ringCols[r + 1], ringHeats[r + 1],
+          ringsPts[r][i + 1], ringCols[r], ringHeats[r],
+          specR
+        );
+      }
     }
     cellSootPlumesCount++;
   };
@@ -2312,8 +2328,8 @@ function addBakhmutStitchedBuildingCell(
   const emitStencilWordOnBlindBand = (f, word, uStart, yBot, letterW, letterH, letterGap, seamCenterU, panelCol) => {
     const paintTop = [0.495, 0.503, 0.514]; // Muted cold chalky ash-white (B >= G >= R, matte, 0 neon!)
     const paintBot = [0.412, 0.419, 0.428];
-    const dOff = -0.0032;
-    const seamHalfGap = 0.022; // Bare mortar seam gap interrupting paint across panel joint!
+    const dOff = -0.0085; // Step 3.3: Clean 8.5mm normal offset -> ZERO Z-fighting at any camera rotation, auto-sliced on СРЕЗ!
+    const seamHalfGap = 0.026; // Bare mortar seam gap interrupting paint across panel joint!
     const emitClippedBoxStroke = (su0, su1, sy0, sy1) => {
       if (su1 - su0 < 0.006 || sy1 - sy0 < 0.006) return;
       const segs = [];
@@ -2408,9 +2424,9 @@ function addBakhmutStitchedBuildingCell(
   };
 
   // Authentic Soviet wooden T-shaped casement frame with upper transom/fortochka (luma = 42..54) + narrow bottom window sill!
-  const emitSovietWindowFrameAndSill = (f, wU0, wU1, wY0, wY1, wDepth, isStairwellWin, pHash, smokyTint = false) => {
+  const emitSovietWindowFrameAndSill = (f, wU0, wU1, wY0, wY1, wDepth, isStairwellWin, pHash, isBurnedOut = false) => {
     const baseFrame = ((pHash >>> 2) & 1) === 0 ? framePaintLight : framePaintWeath;
-    const fCol = smokyTint ? shadeCol(baseFrame, 0.88) : baseFrame;
+    const fCol = isBurnedOut ? shadeCol(baseFrame, 0.52) : baseFrame;
     const mulD = wDepth - 0.016;
     const borderT = 0.025;
     const barHalf = 0.0155;
@@ -2420,18 +2436,26 @@ function addBakhmutStitchedBuildingCell(
     const innerY0 = wY0 + borderT;
     const innerY1 = wY1 - borderT;
 
-    f.panelWithOpening(wU0, wU1, wY0, wY1, innerU0, innerU1, innerY0, innerY1, mulD, fCol, 0.14);
+    if (isBurnedOut) {
+      // Step 3.3: Truly burned-out window — shattered/missing inner casement T-bars, leaving only charred outer jamb stub!
+      f.quadFace(wU0, innerU0, wY0, wY1, mulD, fCol, 0.10);
+      f.quadFace(innerU1, wU1, wY0, wY1, mulD, fCol, 0.10);
+      f.quadFace(wU0, wU1, innerY1, wY1, mulD, fCol, 0.10);
+      f.quadFace(wU0, wMidU - 0.03, wY0, innerY0, mulD, fCol, 0.10);
+    } else {
+      f.panelWithOpening(wU0, wU1, wY0, wY1, innerU0, innerU1, innerY0, innerY1, mulD, fCol, 0.14);
 
-    if (innerU1 - innerU0 > 0.05 && innerY1 - innerY0 > 0.05) {
-      const transomY = wY0 + (wY1 - wY0) * (isStairwellWin ? 0.62 : 0.67);
-      const tY0 = Math.max(innerY0 + 0.02, transomY - barHalf);
-      const tY1 = Math.min(innerY1 - 0.02, transomY + barHalf);
-      f.quadFace(innerU0, innerU1, tY0, tY1, mulD - 0.002, fCol, 0.14);
-      f.quadFace(wMidU - barHalf, wMidU + barHalf, innerY0, tY0, mulD - 0.002, fCol, 0.14);
-      if (!isStairwellWin && (innerU1 - innerU0) > 0.22) {
-        const fortSide = ((pHash >>> 3) & 1) ? 1 : -1;
-        const fortU = wMidU + fortSide * ((innerU1 - innerU0) * 0.22);
-        f.quadFace(fortU - 0.011, fortU + 0.011, tY1, innerY1, mulD - 0.001, fCol, 0.13);
+      if (innerU1 - innerU0 > 0.05 && innerY1 - innerY0 > 0.05) {
+        const transomY = wY0 + (wY1 - wY0) * (isStairwellWin ? 0.62 : 0.67);
+        const tY0 = Math.max(innerY0 + 0.02, transomY - barHalf);
+        const tY1 = Math.min(innerY1 - 0.02, transomY + barHalf);
+        f.quadFace(innerU0, innerU1, tY0, tY1, mulD - 0.002, fCol, 0.14);
+        f.quadFace(wMidU - barHalf, wMidU + barHalf, innerY0, tY0, mulD - 0.002, fCol, 0.14);
+        if (!isStairwellWin && (innerU1 - innerU0) > 0.22) {
+          const fortSide = ((pHash >>> 3) & 1) ? 1 : -1;
+          const fortU = wMidU + fortSide * ((innerU1 - innerU0) * 0.22);
+          f.quadFace(fortU - 0.011, fortU + 0.011, tY1, innerY1, mulD - 0.001, fCol, 0.13);
+        }
       }
     }
 
@@ -2444,11 +2468,11 @@ function addBakhmutStitchedBuildingCell(
       f.pt(sU1, wY0 - 0.007, sOutD),
       f.pt(sU0, wY0 - 0.007, sOutD),
       f.outNx * 0.22, 0.975, f.outNz * 0.22,
-      smokyTint ? shadeCol(sillDripTopCol, 0.84) : sillDripTopCol,
+      isBurnedOut ? shadeCol(sillDripTopCol, 0.76) : sillDripTopCol,
       0.20,
       0.02
     );
-    f.quadFace(sU0, sU1, wY0 - 0.022, wY0 - 0.007, sOutD, smokyTint ? shadeCol(sillDripLipCol, 0.84) : sillDripLipCol, 0.17);
+    f.quadFace(sU0, sU1, wY0 - 0.022, wY0 - 0.007, sOutD, isBurnedOut ? shadeCol(sillDripLipCol, 0.76) : sillDripLipCol, 0.17);
     f.quadFace(sU0 + 0.004, sU1 - 0.004, wY0 - 0.040, wY0 - 0.022, -0.002, seamBevelAoCol, 0.08);
     cellWindowFramesCount++;
   };
@@ -2747,11 +2771,10 @@ function addBakhmutStitchedBuildingCell(
           continue;
         }
 
-        // Step 2.3: Upper blind concrete prostenok on 5th floor of the designated left-front 5F South pair for «СЕРАЯ ЗОНА» stencil!
+        // Step 2.3 + 3.3: Clean 100% blind 5th-floor concrete wall band on left 5F corpus for «СЕРАЯ ЗОНА» stencil (ZERO windows/balconies/drips crossing letters!)
         const isGraffitiBlindUpperPanel = Boolean(graffitiRole && sideKey === 'S' && fl === floors - 1);
         if (isGraffitiBlindUpperPanel) {
           f.quadFace(pU0, pU1, pY0, pY1, 0.0, pCol, 0.14);
-          emitVerticalRainDrip3D(f, pU0 + 0.12, 0.055, pY1, pY0 + 0.10, pCol, 0.24, pU0, pU1);
           continue;
         }
 
@@ -2865,19 +2888,19 @@ function addBakhmutStitchedBuildingCell(
         const wY1 = isStairwellCol ? (pY0 + pH * 0.69) : (pY0 + pH * 0.73);
         const wU0 = pMidU - wHalfW;
         const wU1 = pMidU + wHalfW;
-        const hasBattleSootWisp = Boolean(fl >= 2 && !isStairwellCol && ((pHash % 7) === 0));
+        const hasBattleSootWisp = Boolean(fl >= 2 && !isStairwellCol && ((pHash % 13) === 0));
 
         f.panelWithOpening(pU0, pU1, pY0, pY1, wU0, wU1, wY0, wY1, 0.0, pCol, 0.14);
         f.revealInward(wU0, wU1, wY0, wY1, 0.0, winDepth, revealTopCol, revealSillCol, revealSideCol, 0.11);
         const glassCol = hasBattleSootWisp
-          ? nightGlassDeep
+          ? breachCharVoidCol
           : (((pHash >>> 5) % 3 === 0) ? nightGlassDeep : ((pHash & 1) ? nightGlassA : nightGlassB));
-        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, 0.16, 0.01);
+        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, hasBattleSootWisp ? 0.05 : 0.16, 0.01);
 
         emitSovietWindowFrameAndSill(f, wU0, wU1, wY0, wY1, winDepth, isStairwellCol, pHash, hasBattleSootWisp);
         if (hasBattleSootWisp) {
-          const drift = ((pHash & 1) ? 0.16 : -0.16);
-          emitSoftSootFan3D(f, pMidU, wY1 - 0.01, wHalfW * 0.90, wHalfW * 1.44, Math.min(0.44, (h - 0.03) - wY1), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
+          const drift = ((pHash & 1) ? 0.14 : -0.14);
+          emitSoftSootFan3D(f, pMidU, wY1 - 0.01, wHalfW * 0.88, wHalfW * 1.38, Math.min(0.42, (h - 0.03) - wY1), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
         }
 
         const dripCornerU = (pHash & 1) ? (wU0 + 0.032) : (wU1 - 0.032);
@@ -2916,25 +2939,27 @@ function addBakhmutStitchedBuildingCell(
         } else {
           f.quadFace(pU0, pU1, frY0, frY1, 0.0, frCol, 0.14);
         }
-        const parDripU = ((gx + gy + c) & 1) ? (pU0 + 0.12) : (pU1 - 0.12);
-        emitVerticalRainDrip3D(f, parDripU, 0.056, frY1, frY0 - 0.24, frCol, 0.31, pU0, pU1);
+        if (!(graffitiRole && sideKey === 'S')) {
+          const parDripU = ((gx + gy + c) & 1) ? (pU0 + 0.12) : (pU1 - 0.12);
+          emitVerticalRainDrip3D(f, parDripU, 0.056, frY1, frY0 - 0.24, frCol, 0.31, pU0, pU1);
+        }
       }
     }
 
-    // 5. Step 2.3: Faded cold-whitish matte stencil graffiti «СЕРАЯ ЗОНА» across the 2-cell upper blind prostenok of the left 5F corpus!
-    //    (Eroded across the central vertical concrete panel seam, 0 self-emission, automatically sliced with wall on СРЕЗ!)
+    // 5. Step 3.3: Faded cold-whitish matte stencil graffiti «СЕРАЯ ЗОНА» cleanly centered on the 100% blind 5th-floor wall band of the left 5F corpus!
+    //    (ZERO window/balcony overlap, 8.5mm normal offset -> zero Z-fighting, automatically sliced on СРЕЗ!)
     if (graffitiRole && sideKey === 'S' && floors === 5) {
       const seamMidU = f.spanMin + bayStep;
       const gPanelCol = tintPanel((gx + gy) & 3);
-      const yGrafBot = plinthTop + (floors - 1) * floorH + 0.21;
+      const yGrafBot = plinthTop + (floors - 1) * floorH + 0.19;
       const letterH = 0.42;
-      const letterW = 0.245;
-      const letterGap = 0.058;
+      const letterW = 0.236;
+      const letterGap = 0.054;
       if (graffitiRole === 'left') {
-        // «СЕРАЯ» on left cell [u = -0.60 .. +0.86], crossing seamMidU!
-        emitStencilWordOnBlindBand(f, 'СЕРАЯ', f.spanMax - 0.14 - (5 * letterW + 4 * letterGap), yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+        // «СЕРАЯ» cleanly framed on left blind 2-panel wall, away from left corner edge
+        emitStencilWordOnBlindBand(f, 'СЕРАЯ', f.spanMax - 0.16 - (5 * letterW + 4 * letterGap), yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
       } else if (graffitiRole === 'right') {
-        // «ЗОНА» on right cell [u = -0.84 .. +0.34], crossing seamMidU!
+        // «ЗОНА» cleanly framed on right blind 2-panel wall, well clear of right corner breach
         emitStencilWordOnBlindBand(f, 'ЗОНА', f.spanMin + 0.16, yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
       }
     }
@@ -6724,7 +6749,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             zStart + (zEnd - zStart) * t
           ]);
         }
-        emitContinuousCablePolyline(pts, 0.0088, col, 0.14);
+        emitContinuousCablePolyline(pts, 0.0050, col, 0.14);
       }
       wireSpansCount++;
     };
@@ -6799,7 +6824,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       if (!bestP) continue;
       usedSnapPoles.add(bestP.idx);
       const p = bestP.p;
-      const dropLen = 0.96 + (bi % 2) * 0.10; // Ends at y ~ 1.54..1.66m above ground (strictly clear of armor & infantry!)
+      const dropLen = 0.94 + (bi % 2) * 0.08; // Ends at y ~ 1.58..1.66m above ground (strictly >= 1.55m, clear of armor & infantry!)
       const swaySign = (bi & 1) ? 1 : -1;
       for (const off of [-0.18, 0.18]) {
         const ox = p.alongX ? 0 : off;
@@ -6821,7 +6846,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             z0 + dirZ * outK
           ]);
         }
-        emitContinuousCablePolyline(pts, 0.0082, wireColA, 0.14);
+        emitContinuousCablePolyline(pts, 0.0048, wireColA, 0.14);
       }
       danglingCables.push({
         gx: p.gx,
