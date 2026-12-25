@@ -1727,6 +1727,14 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
   box(0, 0.446, 0.42, width, 0.034, 0.034, steel, tilt);
 }
 
+// Same factory palette on both sides of the map boundary. Batch-to-batch
+// variation is independent of the soot and rain layers in the wall material.
+export function panelConcrete1464(seed) {
+  const tone = 1 + ((seed >>> 8) % 19 - 9) * 0.01;
+  const olive = (seed & 8) ? 0.009 : 0;
+  return [(0.324+olive)*tone, 0.346*tone, (0.352-olive)*tone];
+}
+
 export function addPanelRoofRolls(mb, x0, x1, z0, z1, y, color, alongZ, far = false) {
   if (x1 - x0 < 0.25 || z1 - z0 < 0.25) return;
   const vertex = (u, v, shade) => {
@@ -1740,7 +1748,7 @@ export function addPanelRoofRolls(mb, x0, x1, z0, z1, y, color, alongZ, far = fa
     const halves = far ? 1 : 2;
     for (let i = 0; i < halves; i++) {
       const a = i / halves, b = (i + 1) / halves;
-      const dust = si === 1 ? 1.28 : (si === 0 ? 1.14 : 1.06);
+      const dust = si === 1 ? 1.16 : (si === 0 ? 1.07 : 1.01);
       const left = i === 0 ? 0.84 : dust;
       const right = i === halves - 1 ? (far ? dust : 0.82) : dust;
       vertex(a, end, left); vertex(b, end, right); vertex(b, start, right * 0.91);
@@ -1753,6 +1761,14 @@ export function addPanelRoofRolls(mb, x0, x1, z0, z1, y, color, alongZ, far = fa
       0,1,0,shadeCol(color,shade),0.09,0.02);
     const seed = hashBldg255(x0*100,z0*100,y*100);
     const flip = seed & 1;
+    // Heat-welded repairs with an exposed asphalt seam and a dusted edge.
+    if (seed % 3 === 0) {
+      const x = x0+(x1-x0)*(0.28+0.1*((seed>>>4)%4));
+      const z = z0+(z1-z0)*0.52;
+      const patch = (dx,dz,k) => mb.pushVertex(x+dx,y+0.012,z+dz,0,1,0,shadeCol(color,k),0.09,0.02);
+      patch(-0.115,0.068,0.53); patch(0.118,0.071,0.61); patch(0.10,-0.08,1.14);
+      patch(-0.115,0.068,0.53); patch(0.10,-0.08,1.14); patch(-0.103,-0.09,0.51);
+    }
     const edge = (i) => {
       const angle = Math.PI*i/20;
       const radius = 0.23+((seed >>> i)%17)/100;
@@ -1837,16 +1853,6 @@ function addBakhmutStitchedBuildingCell(
   //  per-panel factory slab variation ±4..6 luma, dark cement-mastic seams luma = 22..30,
   //  faded grey wooden T-shaped window frames luma = 42..54 over dark night glass luma = 9..15,
   //  deep shadowed balcony loggias luma = 14..22 behind varied slate/concrete balcony screens!)
-  const panelFactoryLow = [
-    [0.296, 0.300, 0.306],
-    [0.307, 0.311, 0.317],
-    [0.318, 0.322, 0.328]
-  ];
-  const panelFactoryHigh = [
-    [0.340, 0.345, 0.351],
-    [0.352, 0.357, 0.364],
-    [0.363, 0.368, 0.375]
-  ];
   const panelTones = [
     [0.308, 0.312, 0.318],
     [0.326, 0.331, 0.337],
@@ -1862,12 +1868,9 @@ function addBakhmutStitchedBuildingCell(
   const tintPanel = (idx) => shiftAsh(panelTones[idx & 3]);
   const samplePanel1464Col = (flIdx, globalColIdx, saltVal = 0) => {
     const hVal = hashBldg255(cl.cHash + flIdx * 31 + saltVal, globalColIdx * 17 + flIdx * 13, 6143);
-    const bucket = (hVal & 8) ? panelFactoryLow : panelFactoryHigh;
-    const tone = shiftAsh(bucket[hVal % bucket.length]);
-    const warm = ((hVal >>> 8) % 15 - 7) / 100;
-    return [tone[0]*(1+warm), tone[1]*(1+warm*0.55), tone[2]*(1-warm*0.18)];
+    return shiftAsh(panelConcrete1464(hVal));
   };
-  const seamMortarCol      = [0.171, 0.174, 0.178];
+  const seamMortarCol      = [0.119, 0.128, 0.129];
   const seamBevelAoCol     = [0.194, 0.197, 0.202];
   const plinthCol          = [0.209, 0.211, 0.206];
   const plinthVentVoid     = [0.026, 0.028, 0.031];
@@ -1893,12 +1896,12 @@ function addBakhmutStitchedBuildingCell(
   const nightGlassDeep     = [0.082, 0.087, 0.094];
   const framePaintLight    = [0.445, 0.450, 0.456];
   const framePaintWeath    = [0.392, 0.396, 0.402];
-  const roofBitDampRim     = [0.096, 0.102, 0.109];
-  const roofBitDark        = [0.130, 0.136, 0.144];
-  const roofBitRoll        = [0.148, 0.155, 0.164];
-  const parapetSideCol     = [0.326, 0.332, 0.340];
-  const parapetFasciaCol   = [0.356, 0.362, 0.370];
-  const parapetTopCol      = [0.254, 0.262, 0.272];
+  const roofBitDampRim     = [0.044, 0.051, 0.055];
+  const roofBitDark        = [0.078, 0.090, 0.102];
+  const roofBitRoll        = [0.093, 0.105, 0.115];
+  const parapetSideCol     = [0.204, 0.218, 0.222];
+  const parapetFasciaCol   = [0.229, 0.240, 0.242];
+  const parapetTopCol      = [0.252, 0.269, 0.274];
   const ventShaftCol       = [0.262, 0.266, 0.272];
   const ventCapCol         = [0.274, 0.278, 0.285];
   const doorSteelCol       = [0.130, 0.133, 0.138];
@@ -2088,14 +2091,23 @@ function addBakhmutStitchedBuildingCell(
         const a = Math.PI*i/12, u = Math.cos(a), v = Math.sin(a);
         const chip = (hashBldg255(gx,gy,i) % 100) / 100;
         const point = (k, dy) => [cx+rx*u*k, h+dy, cz+rz*v*k];
-        return [point(1/Math.max(Math.abs(u),Math.abs(v)),0), point(0.79+chip*0.20,0),
-          point(0.59+chip*0.24,0.015), point(0.39+chip*0.29,chip*0.095),
+        return [point(1/Math.max(Math.abs(u),Math.abs(v)),0), point(0.69+chip*0.30,0),
+          point(0.50+chip*0.29,0.012), point(0.39+chip*0.29,chip*0.095),
           point(0.29+chip*0.28,-0.08-chip*0.19)];
       });
       rim.forEach((a,i) => {
         const b = rim[(i+1)%rim.length];
-        const colors = [topDeckCol, breachCharWallCol, upperRightRoofScar ? brokenFloorCol : fractureSlabTopCol,
-          i%3 ? brokenFloorCol : fractureSlabTopCol];
+        const soot = [0.037,0.035,0.032];
+        const chip = i%5 === 1 || i%7 === 2;
+        const colors = [topDeckCol, soot, chip ? fractureSlabTopCol : shadeCol(brokenFloorCol,0.38),
+          chip ? brokenFloorCol : breachCharVoidCol];
+        if (i%3 !== 0) {
+          const tip = a[0].map((v,k) => v+(a[1][k]-v)*(i%4)*0.15);
+          tip[1] += 0.008;
+          const foot = a[1].map((v,k) => v+(b[1][k]-v)*0.43);
+          foot[1] += 0.005;
+          emitOrientedQuad(a[2],tip,foot,b[2],0,1,0,soot);
+        }
         colors.forEach((color,k) => emitOrientedQuad(a[k],b[k],b[k+1],a[k+1],0,1,0,color));
       });
     } else if (isStepped1x2 && floors === 4) {
@@ -3882,18 +3894,18 @@ function addBakhmutStitchedBuildingCell(
   } else {
     // 5. Continuous flat dark bitumen roof with dark damp inner parapet rim + ruberoid roll seams + light-grey concrete parapet
     if (!breachCorner && !hasRoofCrater) {
-      const dampW = 0.22;
+      const dampW = 0.27;
       if (!joinN) emitRoofPatch(xMin, xMax, edgeN, edgeN + dampW, h + 0.002, roofBitDampRim);
       if (!joinS) emitRoofPatch(xMin, xMax, edgeS - dampW, edgeS, h + 0.002, roofBitDampRim);
       if (!joinW) emitRoofPatch(edgeW, edgeW + dampW, zMin, zMax, h + 0.002, roofBitDampRim);
       if (!joinE) emitRoofPatch(edgeE - dampW, edgeE, zMin, zMax, h + 0.002, roofBitDampRim);
-      addPanelRoofRolls(mb, xMin + (joinW ? 0 : 0.17), xMax - (joinE ? 0 : 0.17),
-        zMin + (joinN ? 0 : 0.17), zMax - (joinS ? 0 : 0.17), h, roofBitRoll,
+      addPanelRoofRolls(mb, xMin + (joinW ? 0 : 0.265), xMax - (joinE ? 0 : 0.265),
+        zMin + (joinN ? 0 : 0.265), zMax - (joinS ? 0 : 0.265), h, roofBitRoll,
         cl.mainBarRect.depth > cl.mainBarRect.width);
     }
 
-    parH = floors >= 4 ? 0.36 : 0.132;
-    const parT = 0.096;
+    parH = floors >= 4 ? 0.16 : 0.132;
+    const parT = 0.16;
     const copH = 0.034;
     const emitParapetZ = (zEdgeInwardSign, u0, u1, zFace, fracturedEndCol = null) => {
       if (u1 - u0 < 0.02) return;

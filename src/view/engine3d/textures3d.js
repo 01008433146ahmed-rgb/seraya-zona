@@ -306,12 +306,12 @@ function buildMaterialTextures512() {
 
       // Step 2.3 (feat/v1.2-panel-city): Pack high-frequency vertical rainwater rivulet + concrete pore wear mask
       // into concreteAlbedo alpha (`uTex0.a` -> 0 new sampler2D uniforms!) for shader-driven drips, plinth dampness & stencil seam erosion!
-      const fineRivulet = tileFbm(u * 14.0, v * 0.45, 8, 3, 521);
+      const fineRivulet = tileFbm(u * 18.0, v * 0.30, 8, 3, 521);
       const streakMicro = tileNoise(u * 14.0, v, 16, 547);
       const wearAlpha = clamp01(
-        0.42 + (fineRivulet - 0.5) * 0.92 + (streakMicro - 0.5) * 0.41 +
+        0.42 + (fineRivulet - 0.5) * 1.19 + (streakMicro - 0.5) * 0.41 +
         Math.max(0, streakMicro - 0.62) * (0.6 + waterStain) +
-        (pit - 0.5) * 0.35 + waterStain * 0.42 + rustRunoff * 0.52 +
+        (pit - 0.5) * 0.35 + waterStain * 0.54 + rustRunoff * 0.67 +
         (isJoint ? 0.16 : 0.0)
       );
 

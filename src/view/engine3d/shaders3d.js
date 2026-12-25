@@ -282,7 +282,13 @@ void main() {
     }
   }
 
-  // Negative material tags belong to concrete strips, never to thermal data.
+  // The matte soil bed uses the same packed attribute as facade wear.
+  // Keep it independent of the blue road illumination and section rim.
+  if (vPackedMat.y < -13.5 && uFlir < 0.5) {
+    float soilGrain = surfaceGrain(vWorldPos);
+    gl_FragColor = vec4(vCol * (0.68 * soilGrain), 1.0);
+    return;
+  }
   bool wornPanel = vPackedMat.y < -0.5;
   vec2 vMat = wornPanel ? vec2(0.14, 0.03) : vPackedMat;
   vec3 albedo = vCol * uTint;
@@ -370,8 +376,16 @@ void main() {
       N = safeNormalize(mix(N, bumpN, (0.23 + 0.11 * nearRelief) * (1.0 - distAntiShimmer * 0.80)));
       rough = clamp(max(rough, 0.86), 0.84, 0.97);
 
-      float damp = 1.0 - smoothstep(0.02, 0.76 + texWearA * 0.45, vWorldPos.y);
-      albedo *= mix(vec3(1.0), vec3(0.88, 0.87, 0.86), damp * (0.4 + texWearA));
+      float damp = 1.0 - smoothstep(0.02, 1.10 + texWearA * 0.76, vWorldPos.y);
+      albedo *= mix(vec3(1.0), vec3(0.71, 0.67, 0.61), damp * (0.36 + texWearA));
+      // Damp precast slabs. The alpha channel carries continuous mineral
+      // streaks across panel seams, while aperture UVs anchor local runoff.
+      if (vMat.y < 0.1 && vCol.g > 0.25) {
+        float rust = smoothstep(0.42, 0.91, texWearA);
+        float cornice = smoothstep(3.65, 4.83, vWorldPos.y);
+        albedo *= vec3(0.84,0.85,0.81) - vec3(0.18,0.25,0.30)*rust*(0.65+cornice*0.55);
+        albedo *= 1.0 - 0.17*abs(vNorm.x);
+      }
       if (wornPanel) {
         // 1 = below sill/slab, 3 = above blown opening, 5 = both.
         float tag = -vPackedMat.y;
@@ -388,15 +402,15 @@ void main() {
           float noise = texWearA - 0.45;
           if (tag < 2.5 || tag > 4.5) {
             float edge = abs(abs(u - 0.5) - 0.31);
-            float runoff = (1.0 - smoothstep(0.01, 0.10, edge)) * smoothstep(0.0, 0.98, v + noise * 0.45);
-            albedo *= vec3(1.0) - vec3(0.31, 0.37, 0.44) * runoff * texWearA;
+            float runoff = (1.0 - smoothstep(0.015, 0.135, edge)) * smoothstep(0.0, 0.98, v + noise * 0.45);
+            albedo *= vec3(1.0) - vec3(0.65, 0.76, 0.84) * runoff * texWearA;
           }
           if (tag > 2.5) {
-            float spread = 0.39 - 0.16 * v;
-            float lateral = abs(u - 0.5 + v * 0.21 + noise * 0.26);
-            float plume = (1.0 - smoothstep(0.025, spread, lateral)) * (1.0 - smoothstep(0.0, 1.0, v));
+            float spread = 0.26 + 0.32 * v;
+            float lateral = abs(u - 0.5 + v * 0.14 + noise * 0.38);
+            float plume = (1.0 - smoothstep(0.025, spread, lateral)) * (1.0 - smoothstep(0.23, 1.12, v + noise * 0.32));
             float sootMask = clamp(plume * (0.94 + noise * 0.65), 0.0, 1.0);
-            albedo *= mix(1.0, 0.22, sootMask) * mix(vec3(1.0), vec3(1.04, 1.0, 0.96), sootMask);
+            albedo *= mix(vec3(1.0), vec3(0.14, 0.10, 0.075), sootMask);
           }
         }
       }
@@ -664,7 +678,8 @@ void main() {
     // Exterior precast facade panels (vCol.g >= 0.26) keep porous concrete bounce;
     // recessed glass and dusty-ash interior apartment partitions (vCol.g ~ 0.15..0.20) keep natural shaded cellular depth (Overview luma = 22..36)!
     float masonry = smoothstep(0.23, 0.27, vCol.g);
-    float bounce = mix(0.108, 0.117, float(wornPanel && vPackedMat.y < -2.5)) * masonry;
+    // Preserve the soot silhouette in shadow instead of lifting it to clean concrete.
+    float bounce = mix(0.082, 0.031, float(wornPanel && vPackedMat.y < -2.5)) * masonry;
     col = max(col, vec3(1.005, 1.0, 0.995) * bounce * (0.88 + 0.6 * albedo.g));
   }
 
@@ -861,6 +876,11 @@ void main() {
       col = mix(col, max(baseFogUse * 0.44, vec3(0.042, 0.045, 0.050)), rearK * 0.44);
       col *= (1.0 - rearK * 0.22);
     }
+  }
+
+  // Porous tar absorbs the sky reflection on elevated decks.
+  if (isArch3D && uFlir < 0.5 && vNorm.y > 0.96 && vWorldPos.y > 3.4 && vCol.g < 0.135) {
+    col *= 0.78;
   }
 
   // XCOM-style crisp dark graphite concrete cutaway slab cap (#343942 — never a pale white square!)

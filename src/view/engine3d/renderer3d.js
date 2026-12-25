@@ -39,7 +39,7 @@ import { VfxSystem3D } from './vfx3d.js';
 import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
-  addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
+  panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   createInstancedRubbleBatcher3D,
   buildGarrison3DMesh,
@@ -24007,6 +24007,7 @@ export class Renderer3D {
     const outerGroundY = (wx, wz) => {
       // Stage 2.61 (?v=261a): Keep southern strip behind PO-2 fence AND West/East continuations of Southern Avenue 100% flat (`y = 0.0`)!
       if (wz >= aveTopWzEarly - 0.5) return 0.0;
+      if (westStreet && wz <= 0 && wz >= -36 && wx >= -28 && wx <= 58) return 0;
       if (westStreet && wx <= 0 && wx >= -20 && wz >= -10) return 0;
       const cxClamped = clamp(wx, 0.1, worldW - 0.1);
       const czClamped = clamp(wz, 0.1, worldH - 0.1);
@@ -24204,6 +24205,7 @@ export class Renderer3D {
         const b1 = alongX ? z1 : lerp(z0, z1, t1);
         const xm = (a0 + a1) * 0.5;
         const zm = (b0 + b1) * 0.5;
+        if (westStreet && zm < 0 && zm > -36 && xm > -28 && xm < 58) continue;
         if (xm > -0.23 && xm < worldW + 0.23 && zm > -0.23 && zm < worldH + 0.23) continue;
         const nearShiftedFenceSeam =
           xm > -0.55 && xm < worldW + 0.55 && zm > -0.55 && zm < worldH + 0.55;
@@ -24261,6 +24263,7 @@ export class Renderer3D {
     const emitGateThresholdFlushStrip = (x0, z0, x1, z1, isGravel) => {
       const xm = (x0 + x1) * 0.5;
       const zm = (z0 + z1) * 0.5;
+      if (westStreet && zm < 0 && zm > -36 && xm > -28 && xm < 58) return;
       const yG = outerGroundY(xm, zm) - 0.004;
       emitUpQuad(mb, x0, z0, x1, z1, yG, yG, yG, yG, tintOut(isGravel ? colGravel : colAsphalt, xm, zm, 0.030), 0.075, 0.01);
     };
@@ -24424,10 +24427,10 @@ export class Renderer3D {
     const palConcDark = [0.306, 0.309, 0.314];
     const palSeamBand = [0.136, 0.139, 0.143];
     const palApronConc = [0.096, 0.099, 0.105];
-    const palRoofTar = [0.130, 0.136, 0.144];
-    const palRoofSlate = [0.148, 0.155, 0.164];
-    const palRoofParapet = [0.326, 0.332, 0.340];
-    const palRoofParapetTop = [0.254, 0.262, 0.272];
+    const palRoofTar = [0.078, 0.090, 0.102];
+    const palRoofSlate = [0.093, 0.105, 0.115];
+    const palRoofParapet = [0.204, 0.218, 0.222];
+    const palRoofParapetTop = [0.252, 0.269, 0.274];
     const palWinRecess = [0.166, 0.169, 0.174];
     const palWinVoid = [0.065, 0.068, 0.073];
     const palWinGlass = [0.078, 0.081, 0.086];
@@ -24435,16 +24438,6 @@ export class Renderer3D {
     const palWinFrameWeath = [0.366, 0.370, 0.376];
     const palWinSill = [0.304, 0.309, 0.316];
     const palLoggiaDark = [0.100, 0.103, 0.108];
-    const outPanelFactoryLow = [
-      [0.296, 0.300, 0.306],
-      [0.307, 0.311, 0.317],
-      [0.318, 0.322, 0.328]
-    ];
-    const outPanelFactoryHigh = [
-      [0.340, 0.345, 0.351],
-      [0.351, 0.356, 0.363],
-      [0.362, 0.367, 0.374]
-    ];
     const outBalcScreenTones = [
       [0.354, 0.359, 0.366],
       [0.322, 0.327, 0.334],
@@ -24877,9 +24870,7 @@ export class Renderer3D {
 
       const sampleOutSlabCol = (flIdx, colIdx, faceSalt) => {
         const hVal = outHash(seed * 19 + flIdx * 31 + faceSalt, colIdx * 17 + flIdx * 13, 6211);
-        const parity = (flIdx + colIdx + (seed & 1)) & 1;
-        const bucket = parity === 0 ? outPanelFactoryLow : outPanelFactoryHigh;
-        return tintOut(bucket[hVal % bucket.length], cx, cz, 0.014);
+        return tintOut(panelConcrete1464(hVal), cx, cz, 0.014);
       };
 
       // Concrete sidewalk apron (`отмостка`) around plinth base — always emitted into `mb` (`terrain:outskirts76m`, stencil 0x00)
@@ -24891,7 +24882,7 @@ export class Renderer3D {
       emitUpQuad(mb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
 
       const floors = 5;
-      const parapetH = isFarLowPoly ? 0.13 : 0.37;
+      const parapetH = isFarLowPoly ? 0.13 : 0.16;
       const bodyH = fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : PANEL_WALL_H;
       const plinthTop = isFarLowPoly ? 0.34 : 0.50;
       const friezeH = PANEL_ATTIC_H;
@@ -24904,7 +24895,7 @@ export class Renderer3D {
         plinthTargetMb.addBox(cx, gy + 0.15, cz, w, 0.34, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
       }
       const emitRoof = () => {
-        const y = gy + bodyH, top = y + parapetH, rim = 0.13;
+        const y = gy + bodyH, top = y + parapetH, rim = 0.16;
         const x0 = cx - w / 2, x1 = cx + w / 2, z0 = cz - d / 2, z1 = cz + d / 2;
         const cullN = isFarLowPoly && cz < 2.0;
         const cullW = isFarLowPoly && cx < -5.0;
@@ -24920,7 +24911,13 @@ export class Renderer3D {
           emitUpQuad(targetMb, side ? edge : lo, side ? lo + rim : edge,
             side ? edge + sign * rim : hi, side ? hi - rim : edge + sign * rim, top, top, top, top, parapetTopC);
         }
-        addPanelRoofRolls(targetMb, x0 + rim + 0.04, x1 - rim - 0.04, z0 + rim + 0.04, z1 - rim - 0.04, y, roofRollC, alongZ, isFarLowPoly);
+        const inset = rim + 0.11;
+        const wet = [0.044,0.051,0.055];
+        for (const [l,t,r,b] of [[x0,z0,x1,z0+inset],[x0,z1-inset,x1,z1],
+          [x0,z0+inset,x0+inset,z1-inset],[x1-inset,z0+inset,x1,z1-inset]]) {
+          emitUpQuad(targetMb,l,t,r,b,y+0.003,y+0.003,y+0.003,y+0.003,wet,0.09,0.02);
+        }
+        addPanelRoofRolls(targetMb, x0 + inset, x1 - inset, z0 + inset, z1 - inset, y, roofRollC, alongZ, isFarLowPoly);
         if (isFarLowPoly && dOut > 34.0) return;
         const clampRx = (vx) => clamp(vx, x0 + 0.48, x1 - 0.48);
         const clampRz = (vz) => clamp(vz, z0 + 0.48, z1 - 0.48);
@@ -25498,18 +25495,12 @@ export class Renderer3D {
     emitRightFlankEmberCreviceMound(worldW + 0.94, 2.16, 10.68, -0.22, 0.94, 0.50);
 
     // Step 5.1 (Section 2.2): Relocated Off-Grid Burnt Vehicle Wrecks strictly clear of all new walls & walkable tiles (`walkableViolations = 0`):
-    //   - Faded ochre-yellow UAZ-452 loaf van on left non-playable roadside near SW corner of `front_left_6x2` (`wx < 0`)
     //   - Burnt sedan further south near the left pedestrian crosswalk (`wx < 0`)
     //   - Eastern wrecks shifted into non-playable lanes of the eastern ruined quarter (`wx > 36m`)
     this._step45OutskirtsWrecks = [];
     if (state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon') {
-      const leftVanClamp = { maxX: -0.05, minZ: 17.6, maxZ: 21.3 };
       const leftSedanClamp = { maxX: -0.05, minZ: 21.3, maxZ: worldH - 0.30 };
       const rightClamp = { minX: worldW + 0.08, minZ: 12.2, maxZ: worldH - 0.30 };
-
-      const w1x = -0.96, w1z = 19.49;
-      emitBurntSovietWreck3D(mb, w1x, outerGroundY(w1x, w1z) + 0.026, w1z, -0.78, 'uaz_van', 0.88, 4501, leftVanClamp);
-      this._step45OutskirtsWrecks.push({ kind: 'uaz_van', side: 'left_corner_shoulder', wx: w1x, wz: w1z });
 
       const w1bx = -3.8, w1bz = 23.18;
       emitBurntSovietWreck3D(mb, w1bx, outerGroundY(w1bx, w1bz) + 0.024, w1bz, 0.44, 'sedan', 0.92, 4504, leftSedanClamp);
@@ -25766,21 +25757,44 @@ export class Renderer3D {
           for (let k=0;k<4;k++) mb.addQuad(rim[k],rim[(k+1)%4],peak,peak,k<2?concrete:edge,0.08);
         }
       }
-      // Low industrial embankment and staggered bare crowns behind the road.
-      const bark = [0.096,0.086,0.079];
-      for (let i=0;i<17;i++) {
-        const h = 1.9+(outHash(i,0,72)%135)/100;
-        box(i*2-2,h/2-0.75,-9,2.02,h,4.4,[0.109,0.119,0.124]);
+      // A continuous soil bed replaces the hollow boxes. The low bank has no
+      // vertical sides and stays below the 0.45 m section plane even at its crest.
+      const soilPoint = (i,j) => {
+        const x = -24 + 2*i, z = -2*j;
+        const noise = outUnit(i,j,216);
+        const bank = Math.max(0, 1-Math.abs(j-4)/2);
+        const y = j === 0 ? 0.029 : 0.048 + noise*0.022 + bank*(0.19+noise*0.15);
+        const tone = 0.067 + noise*0.021 - bank*0.009;
+        return { x,y,z, color:[tone,tone+0.014,tone+0.023] };
+      };
+      const soilVertex = p => mb.pushVertex(p.x,p.y,p.z,0,1,0,p.color,0.04,-14);
+      let row = Array.from({length:40},(_,i) => soilPoint(i,0));
+      for (let j=1;j<=16;j++) {
+        const next = row.map((_,i) => soilPoint(i,j));
+        for (let i=0;i<39;i++) {
+          soilVertex(row[i]); soilVertex(row[i+1]); soilVertex(next[i+1]);
+          soilVertex(row[i]); soilVertex(next[i+1]); soilVertex(next[i]);
+        }
+        row = next;
       }
+      const bark = [0.092,0.085,0.076];
       const branch = (x,y,z,dx,dy,w) => {
         mb.addQuad([x-w,y,z],[x+w,y,z],[x+dx+w*0.33,y+dy,z-0.13],[x+dx-w*0.33,y+dy,z-0.13],bark,0.04);
       };
-      for (let i=0;i<82;i++) {
+      for (let i=0;i<288;i++) {
         const seed = outHash(i,21,95);
-        const x = i*0.38-2, z = -1.75-(seed%470)/100;
+        const x = (i%96)*0.41-3.1+outUnit(i,8,72)*0.29;
+        const z = -1.65-Math.floor(i/96)*4.8-(seed%440)/100;
+        if (x>28.3 && z>-6.6) continue;
         if (x>15 && x<21 && z>-4) continue;
-        const h = 0.71+((seed>>>8)%370)/100, lean = ((seed>>>16)%90-45)/100;
-        branch(x,-0.3,z,lean,h+0.3,h*0.024);
+        const h = (i%4 === 0 ? 0.66 : 1.55)+((seed>>>8)%325)/100, lean = ((seed>>>16)%90-45)/100;
+        branch(x,0.04,z,lean,h-0.04,h*0.023);
+        if (i%2 === 0) {
+          for (let k=-3;k<=3;k++) {
+            const rise = 0.35+outUnit(i,k,84)*0.84;
+            branch(x+k*0.07,0.04,z+0.27,k*0.18,rise,0.041);
+          }
+        }
         for (let k=0;k<8;k++) {
           const t = 0.28+k*0.083, dx = (k%2?1:-1)*h*(0.34-t*0.22);
           const y = h*t, u = x+lean*t, dy = h*(0.12+((seed>>>k)%18)/100);
@@ -25798,7 +25812,7 @@ export class Renderer3D {
     ];
     for (let ni = 0; ni < northSkylineHints.length; ni++) {
       const nh = northSkylineHints[ni];
-      if (westStreet && nh.x < worldW) continue;
+      if (westStreet) continue;
       const spN = findClearSpotNear(nh.x, nh.z, nh.w * 0.5, nh.d * 0.5, false);
       if (spN && !overlapsCuttable(spN[0], spN[1], 1.6)) {
         if (spN[0] + nh.w / 2 > 32) emitRuinSilhouette(spN[0], spN[1], nh.w, nh.d, nh.s);
@@ -25822,7 +25836,7 @@ export class Renderer3D {
         const [cx, cz] = spot;
         // Reserve the west block out to the bypass, including the road behind the two houses.
         if (westStreet && cx < 0 && cx + wU / 2 > rokadaW && cz + dU / 2 > -9) continue;
-        if (westStreet && cz < 0 && cx > -9 && cx < 39) continue;
+        if (westStreet && cz < 0 && cz+dU/2 > -32 && cx+wU/2 > -24 && cx-wU/2 < 54) continue;
         if (overlapsCuttable(cx, cz, 1.8)) continue;
         const isSouthCorner = cz > worldH;
         if (isSouthCorner) continue;
