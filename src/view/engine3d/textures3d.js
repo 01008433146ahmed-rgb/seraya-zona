@@ -309,7 +309,8 @@ function buildMaterialTextures512() {
       const fineRivulet = tileFbm(u * 14.0, v * 0.45, 8, 3, 521);
       const streakMicro = tileNoise(u * 14.0, v, 16, 547);
       const wearAlpha = clamp01(
-        0.42 + (fineRivulet - 0.5) * 0.74 + (streakMicro - 0.5) * 0.32 +
+        0.42 + (fineRivulet - 0.5) * 0.92 + (streakMicro - 0.5) * 0.41 +
+        Math.max(0, streakMicro - 0.62) * (0.6 + waterStain) +
         (pit - 0.5) * 0.35 + waterStain * 0.42 + rustRunoff * 0.52 +
         (isJoint ? 0.16 : 0.0)
       );

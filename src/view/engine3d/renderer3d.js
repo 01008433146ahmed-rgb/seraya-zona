@@ -39,7 +39,7 @@ import { VfxSystem3D } from './vfx3d.js';
 import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
-  addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
+  addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   createInstancedRubbleBatcher3D,
   buildGarrison3DMesh,
@@ -23081,6 +23081,7 @@ export class Renderer3D {
             const minFz = Math.min(zA, zB, zC);
             const maxFz = Math.max(zA, zB, zC);
             const isSide0 = (fCx0 > -1.2 && fCx0 < 0.35) || (fCx0 > mapWWorldSt - 0.35 && fCx0 < mapWWorldSt + 1.2);
+            if (!isSide0 && minFz < 0 && maxFz > -1.5) continue;
             if (fCx0 > -1.2 && fCx0 < 0.35 && maxFz >= 4.6 && minFz <= 11.2) continue;
             if (isSide0 && maxFz >= aveTopWzSt - 4.65 && minFz <= aveTopWzSt + 0.45) continue;
             for (let k = 0; k < 33; k++) trimmedF[tfWp++] = fenceFinal[fi + k];
@@ -24853,7 +24854,7 @@ export class Renderer3D {
     //   - Authentic blind two-panel narrow end-walls (`глухие узкие торцы` on short faces) with central vertical deformation seam & plinth vents
     //   - Soviet wooden T-shaped window frames (luma = 42..54) + bottom window sills over dark night glass (luma = 9..15, outerLitWindowsCount = 0)
     //   - Rhythmic 2-5F projecting balconies with deep shadowed loggia niches (luma = 14..22) & varied slate/concrete screens!
-    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null) => {
+    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null, northBreach = false) => {
       void styleKind; void litTargetMb;
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
@@ -24890,9 +24891,9 @@ export class Renderer3D {
       emitUpQuad(mb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
 
       const floors = 5;
-      const parapetH = 0.13;
+      const parapetH = isFarLowPoly ? 0.13 : 0.37;
       const bodyH = fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : PANEL_WALL_H;
-      const plinthTop = 0.34;
+      const plinthTop = isFarLowPoly ? 0.34 : 0.50;
       const friezeH = PANEL_ATTIC_H;
       const floorStep = Math.max(0.75, (bodyH - plinthTop - friezeH) / floors);
       const alongZ = d > w * 1.15;
@@ -24962,13 +24963,25 @@ export class Renderer3D {
       }
 
       // Low dark-grey concrete plinth + dark mortar-seam structural core (overlaid cleanly by per-panel precast concrete slabs!)
-      targetMb.addBox(cx, gy + 0.17, cz, w - 0.016, 0.34, d - 0.016, plinthC, { noBottom: true, spec: 0.13, heat: 0.01 });
-      targetMb.addBox(cx, gy + plinthTop + (bodyH - plinthTop) * 0.5, cz, w, bodyH - plinthTop, d, seamC, {
-        topCol: roofC,
-        noBottom: true,
-        spec: 0.08,
-        heat: 0.01
-      });
+      const solid = (x,y,z,width,height,depth,color,rotZ=0) =>
+        targetMb.addBox(x,gy+y,z,width,height,depth,color,{ noBottom:true, topCol:roofC, spec:0.10, rotZ });
+      solid(cx, plinthTop/2, cz, w-0.016, plinthTop, d-0.016, plinthC);
+      // Cut the SE corner out of the lower three storeys. The back and party
+      // walls of the exposed rooms carry the two upper floors.
+      const split = northBreach ? plinthTop + 3*floorStep : plinthTop;
+      solid(cx,(bodyH+split)/2,cz,w,bodyH-split,d,seamC);
+      const breakX = cx+w/2-2*w/7, breakZ = cz;
+      if (northBreach) {
+        const half = (split+plinthTop)/2;
+        solid(cx-w/7,half,cz,5*w/7,split-plinthTop,d,seamC);
+        solid(breakX+w/7,half,cz-d/4,2*w/7,split-plinthTop,d/2,voidC);
+        for (let i=0;i<3;i++) {
+          const level = plinthTop+i*floorStep;
+          solid(breakX+0.72,level+0.35,cz+0.49,0.09,0.7,0.98,plinthC);
+          solid(breakX+0.76,level+0.04,cz+0.78,1.56,0.114,1.56,plinthC,-0.11*i);
+          solid(breakX+0.29,level+0.07,cz+1.62,0.65,0.14,0.32,wallAltC,0.23);
+        }
+      }
 
       const winPitch = (dOut > 26.0 && !plinthTargetMb) ? 1.18 : 0.96;
       const isEndWallX = alongX && d <= TILE_WORLD_SIZE;
@@ -24992,6 +25005,11 @@ export class Renderer3D {
         const stepU = spanLen / Math.max(1, nCols);
         const stairCol = hasEntranceDoor ? clamp(Math.floor(nCols * 0.36) + (seed & 1), 1, Math.max(1, nCols - 2)) : -1;
         const emitBalconiesOnFace = !isBlindEnd && dOut <= 42.0 && nCols >= 3;
+        const trim = (u,y,width,height,depth,col) => {
+          const a = faceBaseCoord + sgn*(0.01+depth/2);
+          targetMb.addBox(isZFace?u:a,y,isZFace?a:u,isZFace?width:depth,height,isZFace?depth:width,col,{noBottom:true});
+        };
+        trim(centerU,gy+bodyH-0.035,spanLen,0.07,0.12,wallAltC);
 
         // Basement plinth vents (`продухи`)
         for (let c = 0; c < nCols; c++) {
@@ -25013,7 +25031,9 @@ export class Renderer3D {
             if (pU1 - pU0 < 0.08) continue;
             const pMidU = (pU0 + pU1) * 0.5;
             const pW = pU1 - pU0;
-            const pCol = sampleOutSlabCol(fl, c, faceSalt);
+            const missing = northBreach && ((face === 'S' && pMidU > breakX) || (face === 'E' && pMidU > breakZ));
+            if (missing && fl < 3) continue;
+            const pCol = missing && fl === 3 ? plinthC : sampleOutSlabCol(fl, c, faceSalt);
             const hiCol = [
               Math.min(0.48, pCol[0] * 1.11),
               Math.min(0.49, pCol[1] * 1.11),
@@ -25033,6 +25053,7 @@ export class Renderer3D {
               emitWallPaneQuad(targetMb, face, recessPlane, pMidU - dHalf - 0.03, pMidU + dHalf + 0.03, gy + 0.04, pY1 - 0.07, recessC, 0.08, 0.0);
               emitWallPaneQuad(targetMb, face, glassPlane, pMidU - dHalf, pMidU + dHalf, gy + 0.04, pY1 - 0.10, plinthC, 0.14, 0.0);
               emitWallPaneQuad(targetMb, face, framePlane, pMidU - dHalf, pMidU + dHalf, pY1 - 0.22, pY1 - 0.10, voidC, 0.10, 0.0);
+              trim(pMidU,pY1-0.06,dHalf*2+0.20,0.08,0.38,wallAltC);
               continue;
             }
 
@@ -25041,13 +25062,8 @@ export class Renderer3D {
 
             if (wantBalc) {
               // Projecting 1-464 balcony + dark recessed loggia shadow niche (luma = 14..22) + balcony door/window T-frame!
-              const bW = Math.min(0.72, pW * 0.84);
-              const bProj = 0.115;
+              const bW = Math.min(0.90, pW * 0.90);
               const slabBotY = pY0 - 0.008;
-              const slabH = 0.046;
-              const apronH = Math.min(0.31, pH * 0.40);
-              const screenCol = tintOut(outBalcScreenTones[(pHash >>> 2) & 3], cx, cz, 0.016);
-              const railCol = tintOut([0.368, 0.374, 0.382], cx, cz, 0.016);
               const underShadowC = tintOut([0.124, 0.127, 0.132], cx, cz, 0.012);
 
               // Under-balcony shadow band on wall below + dark shadowed loggia niche behind balcony screen
@@ -25071,34 +25087,14 @@ export class Renderer3D {
               const trY = wBot + (wTop - wBot) * 0.66;
               emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, trY - 0.013, trY + 0.013, logSubC, 0.12, 0.0);
 
-              // 3D projecting balcony floor slab + varied slate/concrete screen (noBottom: true -> 0 unseen bottom faces!)
-              const emitSideReturns = Boolean(plinthTargetMb || dOut <= 14.0);
-              if (isZFace) {
-                const zSlab = faceBaseCoord + sgn * (bProj * 0.5 + 0.008);
-                const zApron = faceBaseCoord + sgn * (bProj - 0.006);
-                targetMb.addBox(pMidU, slabBotY + slabH * 0.5, zSlab, bW, slabH, bProj, railCol, { topCol: loggiaC, noBottom: true, spec: 0.13, heat: 0.01 });
-                targetMb.addBox(pMidU, slabBotY + slabH + apronH * 0.5, zApron, bW, apronH, 0.028, screenCol, { topCol: railCol, noBottom: true, spec: 0.15, heat: 0.01 });
-                if (emitSideReturns) {
-                  targetMb.addBox(pMidU - bW * 0.5 + 0.013, slabBotY + slabH + apronH * 0.5, zSlab, 0.026, apronH, bProj, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
-                  targetMb.addBox(pMidU + bW * 0.5 - 0.013, slabBotY + slabH + apronH * 0.5, zSlab, 0.026, apronH, bProj, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
-                }
-              } else {
-                const xSlab = faceBaseCoord + sgn * (bProj * 0.5 + 0.008);
-                const xApron = faceBaseCoord + sgn * (bProj - 0.006);
-                targetMb.addBox(xSlab, slabBotY + slabH * 0.5, pMidU, bProj, slabH, bW, railCol, { topCol: loggiaC, noBottom: true, spec: 0.13, heat: 0.01 });
-                targetMb.addBox(xApron, slabBotY + slabH + apronH * 0.5, pMidU, 0.028, apronH, bW, screenCol, { topCol: railCol, noBottom: true, spec: 0.15, heat: 0.01 });
-                if (emitSideReturns) {
-                  targetMb.addBox(xSlab, slabBotY + slabH + apronH * 0.5, pMidU - bW * 0.5 + 0.013, bProj, apronH, 0.026, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
-                  targetMb.addBox(xSlab, slabBotY + slabH + apronH * 0.5, pMidU + bW * 0.5 - 0.013, bProj, apronH, 0.026, wallAltC, { topCol: railCol, noBottom: true, spec: 0.13, heat: 0.01 });
-                }
-              }
+              addPanelBalcony(targetMb,isZFace,sgn,faceBaseCoord,pMidU,slabBotY,bW,pHash,missing || pHash%11===0);
               continue;
             }
 
             // Standard recessed dark night window with lightweight 6-quad Soviet wooden T-frame & bottom window sill!
             const wHalf = isStairWin ? Math.min(0.18, pW * 0.24) : Math.min(0.25, pW * 0.30);
-            const wY0 = pY0 + pH * (isStairWin ? 0.22 : 0.27);
-            const wY1 = pY0 + pH * (isStairWin ? 0.69 : 0.73);
+            const wY0 = pY0 + pH * (isStairWin ? 0.22 : 0.21);
+            const wY1 = pY0 + pH * (isStairWin ? 0.69 : 0.82);
             const wU0 = pMidU - wHalf;
             const wU1 = pMidU + wHalf;
             const gCol = ((pHash >>> 4) % 3 === 0) ? voidC : glassC;
@@ -25108,12 +25104,18 @@ export class Renderer3D {
 
             emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.022, wU1 + 0.022, wY0 - 0.016, wY1 + 0.016, recessC, 0.08, 0.0);
             emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
+            trim(pMidU,wY0-0.024,wHalf*2+0.09,0.044,0.14,sillC);
+            for (const u of [wU0,wU1]) trim(u,(wY1+wY0)/2,0.034,wY1-wY0,0.108,wallAltC);
+            if (missing || pHash%9===0) {
+              emitWallPaneQuad(targetMb,face,framePlane,wU0,wU1,wY1,pY1,recessC,0.06,0);
+              continue;
+            }
             emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY1 - fB, wY1, fCol, 0.14, 0.0);
             emitWallPaneQuad(targetMb, face, framePlane, wU0, wU0 + fB, wY0, wY1 - fB, fCol, 0.14, 0.0);
             emitWallPaneQuad(targetMb, face, framePlane, wU1 - fB, wU1, wY0, wY1 - fB, fCol, 0.14, 0.0);
             emitWallPaneQuad(targetMb, face, framePlane, wU0 + fB, wU1 - fB, trY - 0.015, trY + 0.015, fCol, 0.14, 0.0);
             emitWallPaneQuad(targetMb, face, framePlane, pMidU - 0.015, pMidU + 0.015, wY0, trY - 0.015, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.015, wU1 + 0.015, wY0 - 0.020, wY0 - 0.002, sillC, 0.17, 0.0);
+
           }
         }
 
@@ -25448,11 +25450,12 @@ export class Renderer3D {
         cutFullMb.addBox(x + dx, y + dy, z + dz, width, height, depth, color,
           { noBottom: true, spec, heat: 0 });
       box(0, 0.11, 0, 0.50, 0.22, 2.42, palConcDark);
-      box(0, 0.60, 0, 0.46, 0.76, 2.38, glass, 0.34);
-      for (let i = -2; i <= 2; i++) box(0.234, 0.60, i * 0.59, 0.042, 0.76, 0.044, frame);
-      box(0, 0.81, 0, 0.49, 0.042, 2.40, frame);
-      box(0.07, 1.015, 0, 0.70, 0.09, 2.57, [0.24, 0.28, 0.264]);
-      box(0.40, 0.95, 0, 0.05, 0.08, 2.57, frame);
+      box(0, 0.72, 0, 0.46, 1.00, 2.38, glass, 0.34);
+      for (let i = -3; i <= 3; i++) box(0.234, 0.72, i * 0.39, 0.044, 1.00, 0.038, frame);
+      box(0, 1.04, 0, 0.51, 0.042, 2.42, frame);
+      box(0, 0.72, 1.20, 0.045, 1.00, 0.038, frame);
+      box(0.07, 1.265, 0, 0.70, 0.09, 2.57, [0.31, 0.32, 0.304]);
+      box(0.40, 1.20, 0, 0.05, 0.08, 2.57, frame);
     };
 
     // Step 4.4 + 5.1: 4 Deep Unoccluded Right-Flank Slab Crevices with Glowing Warm Amber-Coal Embers + Dusty Talus Cradles (`outerLitWindowsCount = 0`, 0 black/white Lego contrast!)
@@ -25570,6 +25573,8 @@ export class Renderer3D {
           }
         }
       } else {
+        if (westStreet) return [{side, cx:32.45, cz:-4.2, slot:0, forceEastSouthBlock:true,
+          wForce:6.9, dForce:3.8, northBreach:true}];
         for (let slot = 0; slot < 8; slot++) {
           const t = (slot + 0.5) / 8;
           const cx0 = lerp(2.0, worldW - 2.0, t);
@@ -25597,7 +25602,7 @@ export class Renderer3D {
       const wB = sp.forceEastSouthBlock ? sp.wForce : (alongZ ? shortSide : longSide);
       const dB = sp.forceEastSouthBlock ? sp.dForce : (alongZ ? longSide : shortSide);
       const floorsB = 5;
-      if (sp.cx + wB / 2 > 32 && sp.cz < 14) {
+      if (!sp.northBreach && sp.cx + wB / 2 > 32 && sp.cz < 14) {
         sp.heavyEastRuin = true;
         sp.ruinVariant ??= ci % 2;
       }
@@ -25611,7 +25616,7 @@ export class Renderer3D {
         emitLeftFraming1464Wing(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, sd);
         if (sp.cornerShop) emitCornerShop(sp.cx, sp.cz, wB, dB);
       } else {
-        emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb);
+        emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, sp.northBreach);
       }
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
@@ -25742,6 +25747,48 @@ export class Renderer3D {
           { noBottom: true, rotX: 0.17, rotZ: i % 2 ? 0.22 : -0.19 });
       }
     };
+    if (westStreet) {
+      // PO-2 precast bays, with four sloping diamond facets per relief tile.
+      const concrete = [0.252,0.265,0.251], edge = [0.32,0.327,0.31];
+      const box = (x,y,z,w,h,d,c) => mb.addBox(x,y,z,w,h,d,c,{noBottom:true,spec:0.08});
+      for (let bay=0;bay<=18;bay++) {
+        if (bay===9) continue;
+        const x = bay*2;
+        box(x,0.68,-0.62,0.16,1.58,0.26,edge);
+        if (bay===8 || bay===10) box(x,0.31,-0.54,0.54,0.68,0.64,concrete);
+        if (bay===8 || bay===18) continue;
+        box(x+1,0.68,-0.62,1.88,1.41,0.14,concrete);
+        box(x+1,1.36,-0.62,1.92,0.08,0.22,edge);
+        for (let col=0;col<4;col++) for (let row=0;row<2;row++) {
+          const u = x+0.31+col*0.46, y = 0.48+row*0.54;
+          const peak = [u,y,-0.449];
+          const rim = [[u-0.226,y,-0.545],[u,y-0.268,-0.545],[u+0.226,y,-0.545],[u,y+0.268,-0.545]];
+          for (let k=0;k<4;k++) mb.addQuad(rim[k],rim[(k+1)%4],peak,peak,k<2?concrete:edge,0.08);
+        }
+      }
+      // Low industrial embankment and staggered bare crowns behind the road.
+      const bark = [0.096,0.086,0.079];
+      for (let i=0;i<17;i++) {
+        const h = 1.9+(outHash(i,0,72)%135)/100;
+        box(i*2-2,h/2-0.75,-9,2.02,h,4.4,[0.109,0.119,0.124]);
+      }
+      const branch = (x,y,z,dx,dy,w) => {
+        mb.addQuad([x-w,y,z],[x+w,y,z],[x+dx+w*0.33,y+dy,z-0.13],[x+dx-w*0.33,y+dy,z-0.13],bark,0.04);
+      };
+      for (let i=0;i<82;i++) {
+        const seed = outHash(i,21,95);
+        const x = i*0.38-2, z = -1.75-(seed%470)/100;
+        if (x>15 && x<21 && z>-4) continue;
+        const h = 0.71+((seed>>>8)%370)/100, lean = ((seed>>>16)%90-45)/100;
+        branch(x,-0.3,z,lean,h+0.3,h*0.024);
+        for (let k=0;k<8;k++) {
+          const t = 0.28+k*0.083, dx = (k%2?1:-1)*h*(0.34-t*0.22);
+          const y = h*t, u = x+lean*t, dy = h*(0.12+((seed>>>k)%18)/100);
+          branch(u,y,z-0.1*t,dx,dy,0.031);
+          branch(u+dx*0.59,y+dy*0.59,z-0.17,dx*0.22,dy*0.79,0.016);
+        }
+      }
+    }
     const northSkylineHints = [
       { x: -7.5, z: -15.5, w: 8.6, d: 3.8, h: 4.81, s: 731 },
       { x: worldW * 0.24, z: -16.2, w: 9.2, d: 3.8, h: 4.81, s: 739 },
@@ -25751,6 +25798,7 @@ export class Renderer3D {
     ];
     for (let ni = 0; ni < northSkylineHints.length; ni++) {
       const nh = northSkylineHints[ni];
+      if (westStreet && nh.x < worldW) continue;
       const spN = findClearSpotNear(nh.x, nh.z, nh.w * 0.5, nh.d * 0.5, false);
       if (spN && !overlapsCuttable(spN[0], spN[1], 1.6)) {
         if (spN[0] + nh.w / 2 > 32) emitRuinSilhouette(spN[0], spN[1], nh.w, nh.d, nh.s);
@@ -25774,6 +25822,7 @@ export class Renderer3D {
         const [cx, cz] = spot;
         // Reserve the west block out to the bypass, including the road behind the two houses.
         if (westStreet && cx < 0 && cx + wU / 2 > rokadaW && cz + dU / 2 > -9) continue;
+        if (westStreet && cz < 0 && cx > -9 && cx < 39) continue;
         if (overlapsCuttable(cx, cz, 1.8)) continue;
         const isSouthCorner = cz > worldH;
         if (isSouthCorner) continue;

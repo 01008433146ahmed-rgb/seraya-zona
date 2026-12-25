@@ -376,19 +376,28 @@ void main() {
         // 1 = below sill/slab, 3 = above blown opening, 5 = both.
         float tag = -vPackedMat.y;
         float u = vPackedMat.x;
-        float v = clamp(tag - (tag > 4.5 ? 5.0 : tag > 2.5 ? 3.0 : 1.0), 0.0, 1.0);
-        float noise = texWearA - 0.45;
-        if (tag < 2.5 || tag > 4.5) {
-          float edge = abs(abs(u - 0.5) - 0.31);
-          float runoff = (1.0 - smoothstep(0.01, 0.10, edge)) * smoothstep(0.0, 0.98, v + noise * 0.45);
-          albedo *= vec3(1.0) - vec3(0.17, 0.21, 0.26) * runoff * texWearA;
-        }
-        if (tag > 2.5) {
-          float spread = 0.32 + 0.10 * v;
-          float lateral = abs(u - 0.5 + noise * 0.16);
-          float plume = (1.0 - smoothstep(0.025, spread, lateral)) * (1.0 - smoothstep(0.0, 1.0, v));
-          float sootMask = clamp(plume * (0.94 + noise * 0.65), 0.0, 1.0);
-          albedo *= mix(1.0, 0.42, sootMask) * mix(vec3(1.0), vec3(1.04, 1.0, 0.96), sootMask);
+        if (tag > 6.5) {
+          // Local aperture UV. Use the mineral atlas alpha for dust and chipped glass.
+          float v = clamp(tag - (tag > 10.5 ? 11.0 : tag > 8.5 ? 9.0 : 7.0), 0.0, 1.0);
+          float edgeShade = smoothstep(0.0, 0.19, min(min(u, 1.0-u), 1.0-v));
+          float glass = tag < 8.5 ? 1.0 : tag < 10.5 ? 0.0 : step(0.53, u - v*0.25 + texWearA*0.24);
+          albedo *= mix(0.46, 1.0, edgeShade);
+          albedo += vec3(0.043,0.053,0.056) * glass * texWearA * edgeShade;
+        } else {
+          float v = clamp(tag - (tag > 4.5 ? 5.0 : tag > 2.5 ? 3.0 : 1.0), 0.0, 1.0);
+          float noise = texWearA - 0.45;
+          if (tag < 2.5 || tag > 4.5) {
+            float edge = abs(abs(u - 0.5) - 0.31);
+            float runoff = (1.0 - smoothstep(0.01, 0.10, edge)) * smoothstep(0.0, 0.98, v + noise * 0.45);
+            albedo *= vec3(1.0) - vec3(0.31, 0.37, 0.44) * runoff * texWearA;
+          }
+          if (tag > 2.5) {
+            float spread = 0.39 - 0.16 * v;
+            float lateral = abs(u - 0.5 + v * 0.21 + noise * 0.26);
+            float plume = (1.0 - smoothstep(0.025, spread, lateral)) * (1.0 - smoothstep(0.0, 1.0, v));
+            float sootMask = clamp(plume * (0.94 + noise * 0.65), 0.0, 1.0);
+            albedo *= mix(1.0, 0.22, sootMask) * mix(vec3(1.0), vec3(1.04, 1.0, 0.96), sootMask);
+          }
         }
       }
 
