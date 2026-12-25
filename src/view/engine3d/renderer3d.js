@@ -43,7 +43,7 @@ import {
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   addContinuousRubbleTalus3D, addLargeHollowCoreSlab3D, addOrthogonalApartmentBay3D, addSteppedPanelBreakLip3D,
   addBrokenWindowPanelChunk3D, addFlatStreetScreeApron3D, emitNorthernFrontlineForest3D,
-  emitBusShelter3D, emitSouthStreetscape3D,
+  emitBusShelter3D, emitSouthStreetscape3D, emitSV95Network3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -13034,7 +13034,9 @@ export class Renderer3D {
     const meta = this._lastTerrainVisualMeta || null;
     const wireBuf = this.cache?._map?.get?.('prop:streetWires') || null;
     out.facadeArtifactPatchesCount = Number(meta?.facadeArtifactPatchesCount ?? 0);
-    out.streetWiresVboReady = Boolean(wireBuf && wireBuf.count > 0);
+    const network = this._sv95Range;
+    out.streetWiresVboReady = Boolean(wireBuf?.count || (network &&
+      this.cache?._map?.get('terrain:outskirtsCuttableFull')?.count >= network.end));
     out.wireSpansCount = Number(meta?.wireSpansCount ?? 0);
     out.floatingWiresCount = Number(meta?.floatingWiresCount ?? 0);
     return out;
@@ -22123,6 +22125,7 @@ export class Renderer3D {
       this._sampleGroundY = rawSampleGY;
     }
     this._streetLamps = Array.isArray(streetLamps) ? streetLamps : [];
+    this._sv95Range = null;
     this._streetPoles = Array.isArray(streetPoles) ? streetPoles : [];
     this._outskirtsTreeTrunks = [];
     const strippedEmplacementTrunks = [];
@@ -26011,6 +26014,9 @@ export class Renderer3D {
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
       const litWinStartVert = Math.floor(litWinCutMb.data.length / 11);
+      // Share the first eastern block's contiguous draw range, including its cut plinth.
+      const carriesLine = sp.avenueCorner && this._streetPoles[0]?.kind === 'sv95';
+      if (carriesLine) this._sv95Range = emitSV95Network3D(cutFullMb, cutPlinthMb, this._streetPoles);
       if (sp.heavyEastRuin) {
         emitEastBlock(sp,wB,dB,sd);
       } else if (sp.leftFramingWing) {
@@ -26049,7 +26055,7 @@ export class Renderer3D {
         plinthVertCount,
         litWinStartVert,
         litWinVertCount,
-        maxCutY: 0.36,
+        maxCutY: carriesLine ? 0.44 : 0.36,
         tileType: 'urban_block',
         gx: virtGx,
         gy: virtGy,

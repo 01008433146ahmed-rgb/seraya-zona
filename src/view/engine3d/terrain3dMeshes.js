@@ -2523,6 +2523,172 @@ export function addBrokenWindowPanelChunk3D(mb, opts = {}) {
 }
 
 
+// Emit a continuous vertex-stitched 3-sided tube along `pts` (`[[x,y,z], ...]`) with radial outward normals
+function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
+  if (!pts || pts.length < 2) return;
+  const rings = [];
+  const ANGS = [0.0, 2.0943951, 4.1887902]; // 0°, 120°, 240°
+  for (let k = 0; k < pts.length; k++) {
+    const pPrev = pts[Math.max(0, k - 1)];
+    const pNext = pts[Math.min(pts.length - 1, k + 1)];
+    let tx = pNext[0] - pPrev[0];
+    let ty = pNext[1] - pPrev[1];
+    let tz = pNext[2] - pPrev[2];
+    const tLen = Math.hypot(tx, ty, tz) || 1.0;
+    tx /= tLen; ty /= tLen; tz /= tLen;
+    // Stable orthonormal frame (U, V) perpendicular to tangent T
+    let ux = -tz, uy = 0.0, uz = tx;
+    let uLen = Math.hypot(ux, uy, uz);
+    if (uLen < 1e-3) { ux = 1.0; uy = 0.0; uz = 0.0; uLen = 1.0; }
+    ux /= uLen; uy /= uLen; uz /= uLen;
+    const vx = ty * uz - tz * uy;
+    const vy = tz * ux - tx * uz;
+    const vz = tx * uy - ty * ux;
+    const ring = [];
+    for (let si = 0; si < 3; si++) {
+      const ca = Math.cos(ANGS[si]);
+      const sa = Math.sin(ANGS[si]);
+      const nx = ux * ca + vx * sa;
+      const ny = uy * ca + vy * sa;
+      const nz = uz * ca + vz * sa;
+      ring.push({
+        p: [pts[k][0] + nx * rad, pts[k][1] + ny * rad, pts[k][2] + nz * rad],
+        n: [nx, ny, nz]
+      });
+    }
+    rings.push(ring);
+  }
+  const pushCableVert = (v) => {
+    mb.data.push(
+      v.p[0], v.p[1], v.p[2],
+      v.n[0], v.n[1], v.n[2],
+      col[0], col[1], col[2],
+      spec, heat
+    );
+  };
+  for (let k = 0; k < rings.length - 1; k++) {
+    const r0 = rings[k];
+    const r1 = rings[k + 1];
+    for (let si = 0; si < 3; si++) {
+      const sj = (si + 1) % 3;
+      const a = r0[si], b = r1[si], c = r1[sj], d = r0[sj];
+      pushCableVert(a); pushCableVert(b); pushCableVert(c);
+      pushCableVert(a); pushCableVert(c); pushCableVert(d);
+    }
+  }
+}
+
+// Fixed BR-100 corners of the 18 x 14 panel district, in world metres.
+// The west service crosses the avenue beside the shelter. The two alley feeders
+// follow the east ends of the blocks, clear of the projecting balconies.
+const SV95_SITES = [
+  [-0.94, 26.32, 6.31], [-0.36, 20.40, 6.39],
+  [11.49, 19.87, 6.43], [19.49, 19.87, 6.38],
+  [27.49, 19.87, 6.41], [36.44, 20.42, 6.35],
+  [11.49, 13.87, 6.37], [27.49, 13.87, 6.42]
+];
+const SV95_SPANS = [[0,1], [1,2], [2,3], [3,4], [4,5], [2,6], [4,7]];
+
+function makeSV95Poles() {
+  return SV95_SITES.map(([px,pz,height]) => ({
+    kind: 'sv95', gx: Math.floor(px / TILE_WORLD_SIZE), gy: Math.floor(pz / TILE_WORLD_SIZE),
+    px, pz, py: 0.13, radius: 0.11, height, insulatorY: 0.13 + height + 0.10
+  }));
+}
+
+// Full and sliced views use mutually exclusive VBO ranges. Keep the concrete
+// socket in both, and never register an unpowered RKU as a dynamic light.
+export function emitSV95Network3D(full, plinth, poles) {
+  const steel = [0.137,0.153,0.165], ceramic = [0.49,0.51,0.52];
+  const graphite = [0.105,0.116,0.127];
+  const matte = { noBottom:true, heat:0, spec:0.09 };
+  const start = full.data.length / 11;
+  const plinthStart = plinth.data.length / 11;
+  const armAngle = 0.455;
+  const terminal = (p,k) => {
+    const offset = [0,0.58,0.78][k];
+    return [p.px+Math.cos(armAngle)*offset,p.insulatorY,p.pz+Math.sin(armAngle)*offset];
+  };
+  const tube = (points,radius,color) => emitCableTube3D(full,points,radius,color,0.08,0);
+
+  for (const p of poles) {
+    const {px:x, pz:z, py:y, height:h} = p;
+    const top = y+h;
+    for (const mb of [full,plinth]) {
+      mb.addBox(x,y+0.155,z,0.247,0.31,0.247,[0.173,0.165,0.153],matte);
+    }
+    // Four tapered faces, with darker weathering on the sheltered sides.
+    const foot = [], head = [];
+    for (const [u,v] of [[-1,-1],[-1,1],[1,1],[1,-1]]) {
+      foot.push([x+u*0.11,y+0.31,z+v*0.11]);
+      head.push([x+u*0.07,top,z+v*0.07]);
+    }
+    for (let i = 0; i < 4; i++) {
+      const j = (i+1)%4;
+      const grey = 0.338 + 0.014*((i+p.gx+4)%4);
+      const nx = (foot[i][0]+foot[j][0]-2*x)/0.22;
+      const nz = (foot[i][2]+foot[j][2]-2*z)/0.22;
+      // Weathered foot and dry head. The organic material flag avoids the
+      // building batch's facade pattern repeating up the narrow shaft.
+      const vertex = (point, damp) => {
+        const c = grey*damp;
+        full.pushVertex(...point,nx,0.04/(h-0.31),nz,[c,c+0.018,c+0.032],0.1,-14);
+      };
+      vertex(foot[i],0.53); vertex(foot[j],0.68); vertex(head[j],1);
+      vertex(foot[i],0.53); vertex(head[j],1); vertex(head[i],0.94);
+    }
+    // 850 mm cantilever, angled outward to keep both conductors off the wall.
+    full.addBox(x+0.39*Math.cos(armAngle),top-0.02,z+0.39*Math.sin(armAngle),0.85,0.077,0.076,steel,
+      {...matte,rotY:-armAngle});
+    for (let k=0;k<3;k++) {
+      const [tx,ty,tz]=terminal(p,k);
+      const rim = (angle,r,dy) => [tx+r*Math.sin(angle),ty+dy,tz+r*Math.cos(angle)];
+      const cap = [];
+      for (let j=0;j<3;j++) {
+        const a=j*2*Math.PI/3, b=(j+1)*2*Math.PI/3;
+        cap.push(rim(a,0.052,0.03));
+        full.addQuad(rim(a,0.078,-0.09),rim(b,0.078,-0.09),rim(b,0.052,0.03),cap[j],ceramic,0.16,0);
+      }
+      for (const pt of cap) full.pushVertex(...pt,0,1,0,ceramic,0.16,0);
+    }
+    const dir = z>25 ? -1 : 1;
+    tube([[x,top-0.86,z],[x,top-0.61,z+dir*0.28],
+      [x,top-0.51,z+dir*0.53],[x,top-0.48,z+dir*0.92]],0.034,steel);
+    full.addBox(x,top-0.54,z+dir*1.015,0.245,0.135,0.49,[0.21,0.222,0.228],
+      {...matte,taperTopX:0.67,taperTopZ:0.74});
+    full.addQuad([x-0.10,top-0.608,z-0.19+dir*1.015],[x+0.10,top-0.608,z-0.19+dir*1.015],
+      [x+0.10,top-0.608,z+0.19+dir*1.015],[x-0.10,top-0.608,z+0.19+dir*1.015],
+      [0.29,0.295,0.285],0.08,0);
+  }
+
+  const spansStart = full.data.length / 11;
+  for (const [from,to] of SV95_SPANS) {
+    for (const k of [1,2]) {
+      const a=terminal(poles[from],k), b=terminal(poles[to],k);
+      const sag=(to>=6 || from===0 ? 0.26 : 0.33) + (k-1)*0.04;
+      const points=[];
+      for (let i=0;i<=6;i++) {
+        const t=i/6;
+        points.push([a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t-4*sag*t*(1-t), a[2]+(b[2]-a[2])*t]);
+      }
+      tube(points,0.0104,graphite);
+    }
+  }
+  // The broken third conductor hangs from the inboard pins at the two breaches.
+  const dropsStart = full.data.length / 11;
+  for (const [index,dx,dy] of [[2,-0.52,1.84],[5,0.48,2.07]]) {
+    const [x,y,z]=terminal(poles[index],0);
+    const points=[];
+    for (let i=0;i<=6;i++) {
+      const t=i/6;
+      points.push([x+dx*(1-Math.exp(-5*t)),y-(y-dy)*t**1.32,z+0.082*Math.sin(4*t)]);
+    }
+    tube(points,0.0104,graphite);
+  }
+  return {start,spansStart,dropsStart,end:full.data.length/11,
+    plinthStart,plinthEnd:plinth.data.length/11};
+}
+
 // Bakhmut, metres in world space. All ribbons are open underneath.
 export function emitSouthStreetscape3D(mb, grid, noise) {
   const stone = [0.35,0.366,0.38], paving = [0.228,0.235,0.245];
@@ -7588,7 +7754,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
   let deepCraterTiles = 0;
   let checkpointLandmarks = 0;
   const streetLamps = [];
-  const streetPoles = [];
+  const useSV95 = skipLegacyUrbanGroundEmit && W === 18 && H === 14;
+  const streetPoles = useSV95 ? makeSV95Poles() : [];
   const danglingCables = [];
   const vehicleObstacles = [];
   const snowRim = new MeshBuilder3D();
@@ -8031,7 +8198,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const wantRoadPole = isBakhmutMain
           ? (bakhmutHorizPole || bakhmutVertPole)
           : ((horiz && !vert && gx % 2 === 0) || (vert && gy % 2 === 0));
-        if (wantRoadPole) {
+        if (!useSV95 && wantRoadPole) {
           const poleHoriz = isBakhmutMain ? bakhmutHorizPole : (horiz && !vert);
           const px = poleHoriz ? cx : cx - 0.86;
           const pz = poleHoriz ? cz - 0.86 : cz;
@@ -8993,7 +9160,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   // Stage 5 Node 1B + Step 2.3: Dedicated single static cached VBO (`prop:streetWires`) for thin dark sagging powerlines
   // vertex-stitched as seamless 3-sided prism tubes (ZERO Euler sawtooth tilts, ZERO wasted endcaps, ZERO floating ends, 0 GC!).
-  let wireSpansCount = 0;
+  let wireSpansCount = useSV95 ? SV95_SPANS.length : 0;
   let floatingWiresCount = 0;
   if (standingPoles.length >= 2) {
     const wireColA = [0.056, 0.064, 0.074];
@@ -9007,61 +9174,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       }
       return false;
     };
-    // Emit a continuous vertex-stitched 3-sided tube along `pts` (`[[x,y,z], ...]`) with radial outward normals
-    const emitContinuousCablePolyline = (pts, rad, col, spec = 0.14) => {
-      if (!pts || pts.length < 2) return;
-      const rings = [];
-      const ANGS = [0.0, 2.0943951, 4.1887902]; // 0°, 120°, 240°
-      for (let k = 0; k < pts.length; k++) {
-        const pPrev = pts[Math.max(0, k - 1)];
-        const pNext = pts[Math.min(pts.length - 1, k + 1)];
-        let tx = pNext[0] - pPrev[0];
-        let ty = pNext[1] - pPrev[1];
-        let tz = pNext[2] - pPrev[2];
-        const tLen = Math.hypot(tx, ty, tz) || 1.0;
-        tx /= tLen; ty /= tLen; tz /= tLen;
-        // Stable orthonormal frame (U, V) perpendicular to tangent T
-        let ux = -tz, uy = 0.0, uz = tx;
-        let uLen = Math.hypot(ux, uy, uz);
-        if (uLen < 1e-3) { ux = 1.0; uy = 0.0; uz = 0.0; uLen = 1.0; }
-        ux /= uLen; uy /= uLen; uz /= uLen;
-        const vx = ty * uz - tz * uy;
-        const vy = tz * ux - tx * uz;
-        const vz = tx * uy - ty * ux;
-        const ring = [];
-        for (let si = 0; si < 3; si++) {
-          const ca = Math.cos(ANGS[si]);
-          const sa = Math.sin(ANGS[si]);
-          const nx = ux * ca + vx * sa;
-          const ny = uy * ca + vy * sa;
-          const nz = uz * ca + vz * sa;
-          ring.push({
-            p: [pts[k][0] + nx * rad, pts[k][1] + ny * rad, pts[k][2] + nz * rad],
-            n: [nx, ny, nz]
-          });
-        }
-        rings.push(ring);
-      }
-      const pushCableVert = (v) => {
-        streetWiresMb.data.push(
-          v.p[0], v.p[1], v.p[2],
-          v.n[0], v.n[1], v.n[2],
-          col[0], col[1], col[2],
-          spec, 0.02
-        );
-      };
-      for (let k = 0; k < rings.length - 1; k++) {
-        const r0 = rings[k];
-        const r1 = rings[k + 1];
-        for (let si = 0; si < 3; si++) {
-          const sj = (si + 1) % 3;
-          const a = r0[si], b = r1[si], c = r1[sj], d = r0[sj];
-          pushCableVert(a); pushCableVert(b); pushCableVert(c);
-          pushCableVert(a); pushCableVert(c); pushCableVert(d);
-        }
-      }
-    };
-
     const emitPoleCatenarySpan = (pA, pB, isHoriz) => {
       void isHoriz;
       const dist = Math.hypot(pB.px - pA.px, pB.pz - pA.pz);
@@ -9096,7 +9208,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             zStart + (zEnd - zStart) * t
           ]);
         }
-        emitContinuousCablePolyline(pts, 0.0050, col, 0.14);
+        emitCableTube3D(streetWiresMb, pts, 0.0050, col, 0.14);
       }
       wireSpansCount++;
     };
@@ -9193,7 +9305,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             z0 + dirZ * outK
           ]);
         }
-        emitContinuousCablePolyline(pts, 0.0048, wireColA, 0.14);
+        emitCableTube3D(streetWiresMb, pts, 0.0048, wireColA, 0.14);
       }
       danglingCables.push({
         gx: p.gx,
