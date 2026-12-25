@@ -24672,7 +24672,7 @@ export class Renderer3D {
             }
 
             const isStairWin = (c === stairCol && fl >= 1);
-            const wantBalc = emitBalconiesOnFace && fl >= 1 && !isStairWin && (c + seed) % 2 === 0;
+            const wantBalc = emitBalconiesOnFace && fl >= 1 && !isStairWin && (c + seed) % 3 === 0;
 
             if (wantBalc) {
               // Projecting 1-464 balcony + dark recessed loggia shadow niche (luma = 14..22) + balcony door/window T-frame!

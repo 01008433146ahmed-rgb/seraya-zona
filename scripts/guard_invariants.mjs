@@ -168,6 +168,43 @@ export function runCoreGuardSubprocess() {
   return parsed;
 }
 
+export const APPROVED_CORE_DIFF_FILES = Object.freeze(['src/core/map.js']);
+
+export function checkCoreDiffLock(baseRef = '6b75b56') {
+  const approvedSet = new Set(APPROVED_CORE_DIFF_FILES);
+  const changed = new Set();
+  const collectGitNames = (args) => {
+    try {
+      const out = execFileSync('git', args, {
+        cwd: ROOT,
+        encoding: 'utf8',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'ignore']
+      });
+      for (const rawLine of out.split(/\r?\n/)) {
+        const clean = normalizeRel(rawLine.trim());
+        if (clean.startsWith('src/core/')) changed.add(clean);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!collectGitNames(['diff', '--name-only', baseRef, '--', 'src/core/'])) {
+    collectGitNames(['diff', '--name-only', 'HEAD', '--', 'src/core/']);
+  }
+  collectGitNames(['diff', '--name-only', '--cached', '--', 'src/core/']);
+  const allChanged = [...changed].sort();
+  const approvedChanged = allChanged.filter((f) => approvedSet.has(f));
+  const unapprovedChanged = allChanged.filter((f) => !approvedSet.has(f));
+  return {
+    ok: unapprovedChanged.length === 0,
+    unapprovedCount: unapprovedChanged.length,
+    approvedChanged,
+    unapprovedChanged
+  };
+}
+
 export function checkI18nParity() {
   const ruKeys = Object.keys(I18N.ru || {});
   const enKeys = Object.keys(I18N.en || {});
@@ -212,10 +249,24 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
     });
   }
 
+  const coreDiffLock = checkCoreDiffLock();
+  if (!coreDiffLock.ok) {
+    res.ok = false;
+    for (const f of coreDiffLock.unapprovedChanged) {
+      res.violations.push({
+        file: f,
+        line: 1,
+        rule: 'core-diff-lock',
+        detail: `Unapproved modification in src/core/ (only ${APPROVED_CORE_DIFF_FILES.join(', ')} is permitted)`
+      });
+    }
+  }
+
   if (res.shaderReport.length) {
     console.log('[guard] Shader fragment samplers:', res.shaderReport.map((s) => `${s.file}=${s.samplers}/15`).join(', '));
   }
   console.log(`[guard] Core invariant audit: violationsCount=${coreAudit.violationsCount}, coreFilesChecked=${coreAudit.coreFilesChecked}`);
+  console.log(`[guard] Core diff lock: UNAPPROVED_CORE_DIFF_COUNT=${coreDiffLock.unapprovedCount} (approvedChanged=${coreDiffLock.approvedChanged.join(',') || 'none'})`);
   console.log(`[guard] RU/EN parity: ${i18n.ok ? '100%' : 'FAIL'} (${i18n.ruCount}/${i18n.enCount} keys)`);
 
   if (!res.ok) {
