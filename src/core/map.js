@@ -301,24 +301,7 @@ function genUrban(state) {
     return;
   }
 
-  // Step 5.1: Deterministic Soviet 1-464 Residential Quarter Masterplan (18x14, exact match to city_target_ref.webp):
-  //   - Four through meridional N-S corridors (y=1..12) + continuous courtyard driveway y=7 (x=0..17):
-  //       1) x=0 (left flank street, open passage for ШТ-1 (2,10) & БТР (2,12))
-  //       2) x=6 (Alley 1 / Переулок 1, left-center axis alongside ТНК-1 (6,12))
-  //       3) x=10 (Alley 2 / Переулок 2, right-center axis directly ahead of ШТ-2 (10,10) & ТНК-2 (10,12))
-  //       4) x=14..15 (Right Cross-Street, 2 cells = 4m wide with crosswalks inside frame)
-  //   - First Line (y=8..9):
-  //       * front_left_5x2 (x=1..5): 5x2 1-464 5F block (left 3.5 cells intact clean parapet without graffiti; x=4..5 diagonal 5F->3F->1F collapse)
-  //       * front_center_low_3x2 (x=7..9): 3x2 1-storey burned-out shell (maxHeight <= 1.65m) centered behind HQ (9,13) between tanks
-  //       * front_right_intact_3x2 (x=11..13): 3x2 intact compact 5-storey 1-464 house ahead of ПХ-2 (12,10)
-  //       * east_front_ruin_2x2 (x=16..17): 2x2 western collapsed cascade of eastern corner house seamlessly continuing across wx=36m
-  //   - Second Line (y=5..6, distinct buildingId blocks):
-  //       * back_left_graffiti_2x2 (x=1..2): 2x2 5F courtyard block with blind 4-5F concrete upper band carrying СЕРАЯ ЗОНА stencil
-  //       * back_left_5f_3x2 (x=3..5): 3x2 separate compact 5-storey house A (0.80m visible gap at x=2|3 seam)
-  //       * back_center_5f_3x2 (x=7..9): 3x2 separate compact 5-storey house B behind central low ruin (mortar crater on right roof half)
-  //       * back_right_5f_3x2 (x=11..13): 3x2 separate compact 5-storey house C behind front_right_intact_3x2 (upper-right roof corner scar)
-  //       * east_back_gutted_2x2 (x=16..17): 2x2 gutted 4-storey block with blown SE facade, cellular rooms & south setback dumpsters
-
+  // Three through streets at x=6,10,14. The eastern street widens south of the courtyard.
   // 1. Horizontal avenues, northern cross-street (y=4) & continuous courtyard driveway (y=7, x=0..17)
   for (let x = 0; x < w; x++) {
     setTileTerrain(state, x, 1, 'road');
@@ -328,13 +311,14 @@ function genUrban(state) {
     setTileTerrain(state, x, 12, 'road');
   }
 
-  // 2. Four meridional N-S through-corridors (x=0, x=6, x=10, x=14..15) + rear armor median connectors
+  // 2. Meridional streets + rear armor median connectors
   for (let y = 1; y <= 12; y++) {
     setTileTerrain(state, 0, y, 'road');
     setTileTerrain(state, 6, y, 'road');
     setTileTerrain(state, 10, y, 'road');
     setTileTerrain(state, 14, y, 'road');
     setTileTerrain(state, 15, y, 'road');
+    if (y === 8 || y === 9) setTileTerrain(state, 16, y, 'road');
   }
   setTileTerrain(state, 2, 11, 'road');
   for (const mx of [0, 2, 14]) {
@@ -357,7 +341,10 @@ function genUrban(state) {
           tile.bldgArchetype = archetype;
           tile.urbanBlockId = blockId;
           tile.urbanArchetype = archetype;
-          tile.damageSeed = Math.floor(nextRand(state) * 65535) + 1;
+          // The four added west-edge cells must not advance the simulation RNG.
+          tile.damageSeed = x === 0 && y >= 5
+            ? ((state.rngSeed ^ (y * 7919)) >>> 0) % 65535 + 1
+            : Math.floor(nextRand(state) * 65535) + 1;
           if (extraMeta) {
             for (const [k, v] of Object.entries(extraMeta)) {
               tile[k] = v;
@@ -370,9 +357,9 @@ function genUrban(state) {
 
   // First Line (y=8..9) along northern sidewalk of Main Street y=10:
   stampUrbanBlockRect(
-    1, 5, 8, 9,
+    0, 5, 8, 9,
     'panel_1464',
-    'front_left_5x2',
+    'front_left_6x2',
     [[1, 9], [3, 9], [2, 8]],
     { urbanCollapse: 'right_alley_diagonal' }
   );
@@ -390,19 +377,20 @@ function genUrban(state) {
     { urbanDamageProfile: 'intact_minor_chip' }
   );
   stampUrbanBlockRect(
-    16, 17, 8, 9,
+    17, 17, 8, 9,
     'stepped_ruin',
-    'east_front_ruin_2x2',
-    [[16, 9]],
+    'east_front_ruin_1x2',
+    [[17, 9]],
     { urbanDamageProfile: 'east_front_cascade', urbanCascadeDir: 'west' }
   );
 
-  // Second Line (y=5..6) behind Courtyard Driveway y=7 (5 separate buildingId corpora!):
+  // The west wing extends north of the second row. Its lane joins both cross streets.
+  for (let y = 4; y <= 7; y++) setTileTerrain(state, 2, y, 'road');
   stampUrbanBlockRect(
-    1, 2, 5, 6,
+    0, 1, 4, 6,
     'panel_1464',
-    'back_left_graffiti_2x2',
-    [[1, 6], [2, 5]],
+    'back_left_graffiti_2x3',
+    [[1, 6], [1, 4]],
     { urbanDamageProfile: 'graffiti_upper_blind' }
   );
   stampUrbanBlockRect(
@@ -423,18 +411,18 @@ function genUrban(state) {
     11, 13, 5, 6,
     'panel_1464',
     'back_right_5f_3x2',
-    [[11, 6], [13, 5]],
+    [[11, 6], [12, 5], [13, 5]],
     { urbanDamageProfile: 'compact_5f_c_corner_scar' }
   );
   stampUrbanBlockRect(
-    16, 17, 5, 6,
+    15, 17, 5, 6,
     'stepped_ruin',
-    'east_back_gutted_2x2',
+    'east_back_gutted_3x2',
     [[16, 6]],
-    { urbanDamageProfile: 'gutted_4f_se', urbanCascadeDir: 'south_east' }
+    { urbanDamageProfile: 'gutted_5f_south', urbanCascadeDir: 'south_east' }
   );
 
-  // 4. Deterministic seed-varied forward enemy defense line (y=3, keeping all 4 N-S corridors open!)
+  // 4. Deterministic seed-varied forward enemy defense line (y=3, keeping all 3 N-S corridors open!)
   for (let x = 0; x < w; x++) {
     if (x === 0 || x === 6 || x === 10 || x === 14 || x === 15) continue;
     const r3 = nextRand(state);

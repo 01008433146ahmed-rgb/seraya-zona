@@ -26,7 +26,7 @@ import {
   tileToWorld3D,
   sampleTerrainHeightWorld,
   frustumIntersectsSphere,
-  TacticalCamera3D,
+  TacticalCamera3D, BAKHMUT_OVERVIEW_DISTANCE,
   raycastBattlefield,
   BUILDING_CUTAWAY_HEIGHT,
   computeFpvRoofEnvelopeY,
@@ -2755,7 +2755,7 @@ export class Renderer3D {
 
   /**
    * Stage 2.23e Node 3.4: Smooth ~620ms pullback from ANY camera mode (including rotated SquadCam on a flank
-   * or zoomed/rotated Overview) into the initial central Overview framing of the sector (yaw = 0°, startDist = 22.40m).
+   * or zoomed/rotated Overview) into the initial central Overview framing of the sector (yaw = 0°).
    */
   startTurnEndCentralPullback(state = this._lastState, durationMs = 620, opts = null) {
     const cam = this.camera;
@@ -4125,13 +4125,15 @@ export class Renderer3D {
         sideStreetMouthZebraCount++;
       }
 
-      const drawNsStreetZebraAndStop = (band, zebraZ, stopLineOffsetZ, salt) => {
+      const drawNsStreetZebraAndStop = (band, zebraZ, stopLineOffsetZ, salt, stripes = 0) => {
         if (!band) return false;
         const clearHalf = Math.max(0.54, (band.maxWx - band.minWx) * 0.5 - 0.20);
         const cx = band.centerWx;
         let anyBar = false;
-        for (let bx = cx - clearHalf; bx + 0.27 <= cx + clearHalf + 0.03; bx += 0.57) {
-          if (drawWornPaintBar(bx, zebraZ, 0.27, 1.45, salt + Math.round(bx * 7), 0.20)) {
+        const barWidth = stripes ? 0.43 : 0.27;
+        const pitch = stripes > 1 ? (2 * clearHalf - barWidth) / (stripes - 1) : 0.57;
+        for (let bx = cx - clearHalf; bx + barWidth <= cx + clearHalf + 0.03; bx += pitch) {
+          if (drawWornPaintBar(bx, zebraZ, barWidth, 1.45, salt + Math.round(bx * 7), 0.20)) {
             anyBar = true;
           }
         }
@@ -4156,7 +4158,7 @@ export class Renderer3D {
       };
 
       // (2d) Step 5.1 N-S Corridors:
-      //   - Wide Right Cross-Street (x=14..15, cellsWide >= 2): bold crosswalk zebras on the sidewalk line (y=9..10) & second-row line (y=5..6)
+      //   - Wide Right Cross-Street (x=14..16, narrowing to x=14): bold crosswalk zebras on the sidewalk line (y=9..10) & second-row line (y=5..6)
       //   - Alley 2 (Переулок 2, x=10): compact zebra in the depth of Alley 2 (x=10, y=5..6)
       //   - Alley 1 (Переулок 1, x=6): clean narrow alley asphalt without front-mouth zebra clutter
       var nsCenterlineDashes = [];
@@ -4169,7 +4171,7 @@ export class Renderer3D {
         const southMouthZ = southStartGy * S - 1.66;
         if (isWideCrossStreet) {
           const southBand = evalCorridorOpenBandAtZ(corr, southMouthZ + 0.72);
-          if (drawNsStreetZebraAndStop(southBand, southMouthZ, -0.38, 733 + ci * 19)) {
+          if (drawNsStreetZebraAndStop(southBand, southMouthZ, -0.38, 733 + ci * 19, corr.cellsWide === 3 ? 5 : 0)) {
             zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
           }
         }
@@ -5368,7 +5370,7 @@ export class Renderer3D {
       minPlayerAveSpawnX = 3.0;
       maxPlayerAveSpawnX = mapW - 3.0;
     }
-    // Step 5.1: Shift right Main Boulevard pedestrian crosswalk inside the frame into the axis of Right Cross-Street x=14..15 (wx = 28..32m)!
+    // Place the avenue crossing inside the east pocket (x=14..16).
     const rightWideCrossCorr = nsCorridors.find((c) => (c.cellsWide || 1) >= 2 && c.minGx >= Math.floor(W * 0.70)) || null;
     const aveZebraCentersX = [
       +(Math.min(0.20, minPlayerAveSpawnX - 2.35)).toFixed(3),
@@ -14267,9 +14269,8 @@ export class Renderer3D {
 
   getOverviewZoomBounds(state = this._lastState) {
     if (state?.scenarioId === 'bakhmut') {
-      // Stage 2.23f Node 1.2: +1 full zoom-out step (maxDist = 31.0m, >= 4 steps from startDist = 22.4m)
-      // with expanded nocturnal ground pad sealing all 4 cardinal rotations & flank-unit centerings!
-      return { minDist: 11.50, startDist: 22.40, maxDist: 31.00 };
+      // Allow the full alignToFront pose to include the west shoulder at 16:9.
+      return { minDist: 11.50, startDist: 22.40, maxDist: BAKHMUT_OVERVIEW_DISTANCE };
     }
     return { minDist: 9.50, startDist: 27.00, maxDist: 44.00 };
   }
@@ -23080,6 +23081,7 @@ export class Renderer3D {
             const minFz = Math.min(zA, zB, zC);
             const maxFz = Math.max(zA, zB, zC);
             const isSide0 = (fCx0 > -1.2 && fCx0 < 0.35) || (fCx0 > mapWWorldSt - 0.35 && fCx0 < mapWWorldSt + 1.2);
+            if (fCx0 > -1.2 && fCx0 < 0.35 && maxFz >= 4.6 && minFz <= 11.2) continue;
             if (isSide0 && maxFz >= aveTopWzSt - 4.65 && minFz <= aveTopWzSt + 0.45) continue;
             for (let k = 0; k < 33; k++) trimmedF[tfWp++] = fenceFinal[fi + k];
           }
@@ -23999,10 +24001,12 @@ export class Renderer3D {
     }
     const aveTopWzEarly = aveTopGyEarly * S;
 
+    const westStreet = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
     const baseSampleY = this._sampleGroundY;
     const outerGroundY = (wx, wz) => {
       // Stage 2.61 (?v=261a): Keep southern strip behind PO-2 fence AND West/East continuations of Southern Avenue 100% flat (`y = 0.0`)!
       if (wz >= aveTopWzEarly - 0.5) return 0.0;
+      if (westStreet && wx <= 0 && wx >= -20 && wz >= -10) return 0;
       const cxClamped = clamp(wx, 0.1, worldW - 0.1);
       const czClamped = clamp(wz, 0.1, worldH - 0.1);
       const edgeY = baseSampleY ? baseSampleY(cxClamped, czClamped) : 0.0;
@@ -24240,7 +24244,8 @@ export class Renderer3D {
               if (!brokenEdges || (segHash & 1) === 0) {
                 mb.addBox(xm - halfRoad - 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
               }
-              if (!brokenEdges || (segHash & 2) === 0) {
+              const westJunction = westStreet && xm === rokadaW && b0 < 10.18 && b1 > 5.62;
+              if (!westJunction && (!brokenEdges || (segHash & 2) === 0)) {
                 mb.addBox(xm + halfRoad + 0.13, ym + 0.048, zm, 0.22, 0.085, segL, tintOut(colCurb, xm, zm, 0.052), { noBottom: true, spec: 0.16, heat: 0.01 });
               }
             }
@@ -24266,9 +24271,35 @@ export class Renderer3D {
       emitGateThresholdFlushStrip(rx - 1.28, -0.28, rx + 1.28, 0.02, false);
       emitSegmentedRoad(rx, zEndN, rx, -0.24, false, 1.28, false, true);
     }
+    if (westStreet) {
+      // Keep a continuous asphalt junction between the west bypass and the avenue.
+      const midZ = (4.6 + 11.2) / 2;
+      const asphalt = [0.125, 0.142, 0.162];
+      const curb = [0.235, 0.241, 0.245];
+      const concrete = { noBottom: true, spec: 0.11, heat: 0.01 };
+      roadSegments.push({ x0: rokadaW, x1: 0, z0: midZ, z1: midZ, alongX: true, halfRoad: 2.3 });
+      emitUpQuad(mb, rokadaW, 4.6, -2.2, 11.2, 0.024, 0.024, 0.024, 0.024, asphalt);
+      emitUpQuad(mb, -2.2, -9, -0.005, aveTopWzOut, 0.024, 0.024, 0.024, 0.024, asphalt);
+      for (const sign of [-1, 1]) {
+        const edge = midZ + sign * 2.28;
+        for (let i = 0; i < 10; i++) {
+          const x = -3 - 1.5 * i;
+          mb.addBox(x, 0.049, edge + sign * 0.51, 1.49, 0.084, 0.85, colCurb, concrete);
+          mb.addBox(x, 0.07, edge, 1.49, 0.108, 0.15, curb, concrete);
+          if (i < 3) {
+            mb.addBox(x, 0.23, edge + sign * 0.27, 0.19, 0.28, 0.19, curb,
+              { ...concrete, taperTopX: 0.75, taperTopZ: 0.75 });
+            mb.addBox(x + sign * 0.23, 0.029, edge - sign * 0.19, 0.54, 0.006, 0.13,
+              [0.219, 0.196, 0.16], { ...concrete, rotY: sign * 0.09 });
+          }
+        }
+      }
+      mb.addCylinder(-3.7, 0.035, 7.2, 0.31, 0.31, 0.02, 'y', 12, colCurb, concrete);
+      mb.addCylinder(-3.7, 0.048, 7.2, 0.27, 0.27, 0.012, 'y', 12, [0.104, 0.10, 0.10], concrete);
+    }
     for (let i = 0; i < roadRowsW.length; i++) {
       const rz = roadRowsW[i];
-      if (rz >= aveTopWzOut - 0.5) continue;
+      if (westStreet || rz >= aveTopWzOut - 0.5) continue;
       const xEndW = (i === 0) ? -EXT : -42.0;
       emitGateThresholdFlushStrip(-0.28, rz - 1.28, 0.02, rz + 1.28, false);
       emitSegmentedRoad(xEndW, rz, -0.24, rz, true, 1.28, false, true);
@@ -24942,7 +24973,7 @@ export class Renderer3D {
       const winPitch = (dOut > 26.0 && !plinthTargetMb) ? 1.18 : 0.96;
       const isEndWallX = alongX && d <= TILE_WORLD_SIZE;
       const colsX = clamp(Math.round((w - 0.24) / winPitch), 3, 10);
-      const colsZ = isEndWallX ? 2 : clamp(Math.round((d - 0.24) / winPitch), 4, 10);
+      const colsZ = isEndWallX ? 2 : clamp(Math.round((d - 0.24) / winPitch), 4, alongZ ? 27 : 10);
 
       // Detailed 1-464 face builder for left-upper & rear background 5-story blocks:
       //   - Narrow end-walls (`isBlindEnd === true`) -> blind two-panel concrete end-wall with central deformation seam & plinth vents
@@ -25118,7 +25149,7 @@ export class Renderer3D {
       } else {
         emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
       }
-      if (cx >= -4.5) {
+      if (cx >= -4.5 && d < 20) {
         emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, isEndWallX, false, 719);
       } else {
         emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
@@ -25172,7 +25203,7 @@ export class Renderer3D {
       const apPad = 0.36;
       emitUpQuad(
         mb,
-        Math.max(worldW + 0.06, cx - w * 0.5 - apPad), cz - d * 0.5 - apPad,
+        cz < 0 ? cx - w * 0.5 - apPad : Math.max(worldW + 0.06, cx - w * 0.5 - apPad), cz - d * 0.5 - apPad,
         cx + w * 0.5 + apPad, cz + d * 0.5 + apPad,
         gy + 0.018, gy + 0.018, gy + 0.018, gy + 0.018,
         apronC, 0.12, 0.01
@@ -25197,7 +25228,9 @@ export class Renderer3D {
         topCol: deckDustC, noBottom: true, spec: 0.14, heat: 0.01
       });
 
-      const survW = w * (isMidGuttedVar ? 0.44 : 0.56);
+      // Keep the avenue corner intact beyond wx=37.5. In the rear leave only a narrow pier.
+      const avenueCorner = cz === 18 && cx - w * 0.5 === worldW;
+      const survW = avenueCorner ? w - 1.50 : Math.min(w * 0.44, isMidGuttedVar ? 1.52 : 1.92);
       const survCx = cx + (w - survW) * 0.5;
       const upFloors = isMidGuttedVar ? 4 : 5;
       const effBodyH = isMidGuttedVar ? (plinthTop + floorStep * 4.0 + 0.10) : bodyH;
@@ -25216,7 +25249,7 @@ export class Renderer3D {
       }
 
       // Dusty-ash cellular apartment interior back-wall & partition core (Overview luma = 22..36, ZERO pitch-black pits!)
-      const cavW = isMidGuttedVar ? (w * 0.34) : (w - survW);
+      const cavW = w - survW - (isMidGuttedVar ? w * 0.22 : 0);
       const cavLeftX = isMidGuttedVar ? (cx - w * 0.5 + w * 0.22) : (cx - w * 0.5);
       const cavRightX = survCx - survW * 0.5;
       const cavCx = (cavLeftX + cavRightX) * 0.5;
@@ -25271,12 +25304,12 @@ export class Renderer3D {
 
       // Projecting 1-464 balcony remnants (partially torn screens adjacent to the breach!) + broken parapet & roof vent shaft
       const balcApronC = tintOut(outBalcScreenTones[seed & 3], cx, cz, 0.016);
-      for (let fl = 1; fl < floors; fl++) {
+      for (let fl = 1; fl < upFloors; fl++) {
         if (((fl + seed) & 1) !== 0) continue;
         const slabY = gy + plinthTop + fl * floorStep;
-        const bU = survCx + ((fl & 1) ? 0.42 : -0.42);
+        const bU = survCx + ((fl & 1) ? 1 : -1) * Math.min(0.42, survW * 0.5 - 0.36);
         const nearBreachEdge = bU < survCx;
-        targetMb.addBox(bU, slabY + 0.024, cz + d * 0.5 + 0.052, 0.66, 0.048, 0.104, nearBreachEdge ? fractureC : seamC, { topCol: nearBreachEdge ? tiltSlabTopC : voidC, noBottom: false, spec: 0.14 });
+        targetMb.addBox(bU, slabY + 0.024, cz + d * 0.5 + 0.052, 0.66, 0.048, 0.104, nearBreachEdge ? fractureC : seamC, { topCol: nearBreachEdge ? tiltSlabTopC : voidC, noBottom: true, spec: 0.14 });
         if (nearBreachEdge) {
           targetMb.addBox(bU + 0.16, slabY + 0.17, cz + d * 0.5 + 0.096, 0.32, 0.25, 0.026, balcApronC, { topCol: fractureC, sideCol: fractureC, noBottom: true, spec: 0.15 });
         } else {
@@ -25336,13 +25369,14 @@ export class Renderer3D {
           ];
       for (let si = 0; si < cascadeSlabs.length; si++) {
         const cs = cascadeSlabs[si];
-        const sxP = Math.max(worldW + 0.98, cavRightX + cs.ox);
+        const sxP = Math.max(cavLeftX + 0.65, cavRightX + cs.ox);
         const szP = Math.min(aveTopWzOut - 1.35, cz + cs.oz);
         emitEastThinTiltSlab(sxP, gy + cs.oy, szP, cs.sw, cs.sd, cs.rx, cs.rz, cs.ry, cs.top);
         emitOutRebarRod(targetMb, sxP - cs.sw * 0.46, gy + cs.oy - 0.04, szP + 0.12, -0.82, -0.30, 0.28, 0.24, rebarC);
       }
 
       // 4) Gentle granular talus slope + fine broken concrete debris (no giant Lego blocks!)
+      if (cz < 0) return;
       const eastClamp = {
         minX: worldW + 0.85,
         maxX: worldW + 15.5,
@@ -25403,6 +25437,24 @@ export class Renderer3D {
       emitOutRebarRod(targetMb, cornerX + 0.14, yNotch + 0.24, cornerZ + 0.42, 0.42, -0.28, 0.82, 0.26, rebarC);
     };
 
+    // The shop and its canopy share the corner building's full-height draw range.
+    const emitCornerShop = (cx, cz, w, d) => {
+      const x = cx + w / 2 + 0.21;
+      const z = cz + d / 2 - 1.18;
+      const y = outerGroundY(cx, cz);
+      const frame = [0.119, 0.135, 0.137];
+      const glass = [0.135, 0.207, 0.188];
+      const box = (dx, dy, dz, width, height, depth, color, spec = 0.12) =>
+        cutFullMb.addBox(x + dx, y + dy, z + dz, width, height, depth, color,
+          { noBottom: true, spec, heat: 0 });
+      box(0, 0.11, 0, 0.50, 0.22, 2.42, palConcDark);
+      box(0, 0.60, 0, 0.46, 0.76, 2.38, glass, 0.34);
+      for (let i = -2; i <= 2; i++) box(0.234, 0.60, i * 0.59, 0.042, 0.76, 0.044, frame);
+      box(0, 0.81, 0, 0.49, 0.042, 2.40, frame);
+      box(0.07, 1.015, 0, 0.70, 0.09, 2.57, [0.24, 0.28, 0.264]);
+      box(0.40, 0.95, 0, 0.05, 0.08, 2.57, frame);
+    };
+
     // Step 4.4 + 5.1: 4 Deep Unoccluded Right-Flank Slab Crevices with Glowing Warm Amber-Coal Embers + Dusty Talus Cradles (`outerLitWindowsCount = 0`, 0 black/white Lego contrast!)
     this._eastRuinEmberCrevices = [];
     const emitRightFlankEmberCreviceMound = (ex, eyBase, ez, rotYaw, scaleM, smokeLift) => {
@@ -25443,7 +25495,7 @@ export class Renderer3D {
     emitRightFlankEmberCreviceMound(worldW + 0.94, 2.16, 10.68, -0.22, 0.94, 0.50);
 
     // Step 5.1 (Section 2.2): Relocated Off-Grid Burnt Vehicle Wrecks strictly clear of all new walls & walkable tiles (`walkableViolations = 0`):
-    //   - Faded ochre-yellow UAZ-452 loaf van on left non-playable roadside near SW corner of `front_left_5x2` (`wx < 0`)
+    //   - Faded ochre-yellow UAZ-452 loaf van on left non-playable roadside near SW corner of `front_left_6x2` (`wx < 0`)
     //   - Burnt sedan further south near the left pedestrian crosswalk (`wx < 0`)
     //   - Eastern wrecks shifted into non-playable lanes of the eastern ruined quarter (`wx > 36m`)
     this._step45OutskirtsWrecks = [];
@@ -25452,11 +25504,11 @@ export class Renderer3D {
       const leftSedanClamp = { maxX: -0.05, minZ: 21.3, maxZ: worldH - 0.30 };
       const rightClamp = { minX: worldW + 0.08, minZ: 12.2, maxZ: worldH - 0.30 };
 
-      const w1x = -0.58, w1z = 19.28;
-      emitBurntSovietWreck3D(mb, w1x, outerGroundY(w1x, w1z) + 0.026, w1z, -0.32, 'uaz_van', 0.92, 4501, leftVanClamp);
+      const w1x = -0.96, w1z = 19.49;
+      emitBurntSovietWreck3D(mb, w1x, outerGroundY(w1x, w1z) + 0.026, w1z, -0.78, 'uaz_van', 0.88, 4501, leftVanClamp);
       this._step45OutskirtsWrecks.push({ kind: 'uaz_van', side: 'left_corner_shoulder', wx: w1x, wz: w1z });
 
-      const w1bx = -0.68, w1bz = 22.18;
+      const w1bx = -3.8, w1bz = 23.18;
       emitBurntSovietWreck3D(mb, w1bx, outerGroundY(w1bx, w1bz) + 0.024, w1bz, 0.44, 'sedan', 0.92, 4504, leftSedanClamp);
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'left_crosswalk_shoulder', wx: w1bx, wz: w1bz });
 
@@ -25464,7 +25516,7 @@ export class Renderer3D {
       emitBurntSovietWreck3D(mb, w2x, outerGroundY(w2x, w2z) + 0.022, w2z, 1.94, 'uaz_van', 0.88, 4503, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'uaz_van', side: 'east_ruin_courtyard_lane', wx: w2x, wz: w2z });
 
-      const w3x = worldW + 6.75, w3z = 19.62;
+      const w3x = worldW + 6.75, w3z = 20.70;
       emitBurntSovietWreck3D(mb, w3x, outerGroundY(w3x, w3z) + 0.024, w3z, 2.46, 'sedan', 0.90, 4502, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
 
@@ -25488,16 +25540,24 @@ export class Renderer3D {
         const baseX = side === 'west' ? 0 : worldW;
         const maxFlankZ = Math.max(4.0, aveTopWzOut - 4.25);
         if (side === 'east') {
-          // Step 5.1: Seamless 5-storey ruined eastern corner continuation right across wx=36.0m from `east_front_ruin_2x2` (cz=18.00, d=3.70)
+          // Step 5.1: Seamless 5-storey ruined eastern corner continuation right across wx=36.0m from `east_front_ruin_1x2` (cz=18.00, d=3.70)
           // + deep multi-building bombed eastern quarter (`wx = 36..46m`, `outerLitWindowsCount = 0`)!
-          cands.push({ side, cx: worldW + 3.16, cz: 18.00, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 6.28, dForce: 3.70 });
+          cands.push({ side, cx: worldW + 4.50, cz: 18.00, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 9.00, dForce: 3.70 });
           cands.push({ side, cx: worldW + 3.30, cz: 12.00, slot: 1, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.65 });
           cands.push({ side, cx: worldW + 3.45, cz: 5.45,  slot: 2, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 5.95, dForce: 3.45 });
-          cands.push({ side, cx: worldW + 9.45, cz: 15.10, slot: 3, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.60 });
+          cands.push({ side, cx: worldW + 10.05, cz: 10.90, slot: 3, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.60 });
         } else if (side === 'west') {
-          // Step 4.4 + 4.5: Tall 5-storey 1-464 framing wing (`x` in [-4.38..-0.58], `z` in [9.45..15.55]) revealing its +Z balcony facade & opening the left curb (`z = 15.7..19.8`) for the burnt UAZ-452 wreck!
-          cands.push({ side, cx: -2.48, cz: 12.50, slot: 0, forceEastSouthBlock: true, leftFramingWing: true, wForce: 3.80, dForce: 6.10 });
-          cands.push({ side, cx: -4.15, cz: 4.60,  slot: 1, forceEastSouthBlock: true, wForce: 5.80, dForce: 3.55 });
+          if (westStreet) {
+            // Two independent cutaway volumes, separated by a 6.6 m side street.
+            cands.push({ side, cx: -4.1, cz: 16.35, slot: 0, forceEastSouthBlock: true,
+              leftFramingWing: true, cornerShop: true, wForce: 3.8, dForce: 10.3 });
+            cands.push({ side, cx: -5.1, cz: -2.2, slot: 1, forceEastSouthBlock: true,
+              leftFramingWing: true, wForce: 3.8, dForce: 13.6 });
+          } else {
+            cands.push({ side, cx: -2.48, cz: 2.775, slot: 0, forceEastSouthBlock: true,
+              leftFramingWing: true, wForce: 3.80, dForce: 25.55 });
+          }
+          return cands;
         }
         for (let slot = 0; slot < 6; slot++) {
           const t = (slot + 0.5) / 6;
@@ -25516,7 +25576,7 @@ export class Renderer3D {
           const ringOff = (slot % 2 === 0) ? 4.0 : 9.8;
           const cz0 = -ringOff;
           const spot = findClearSpotNear(cx0, cz0, 2.5, 1.8, false);
-          if (spot && spot[1] <= -3.2 && !overlapsCands(cands, spot, 5.6, 4.2)) {
+          if (spot && spot[0] >= 3.6 && spot[1] <= -3.2 && !overlapsCands(cands, spot, 5.6, 4.2)) {
             cands.push({ side, cx: spot[0], cz: spot[1], slot });
           }
         }
@@ -25537,6 +25597,10 @@ export class Renderer3D {
       const wB = sp.forceEastSouthBlock ? sp.wForce : (alongZ ? shortSide : longSide);
       const dB = sp.forceEastSouthBlock ? sp.dForce : (alongZ ? longSide : shortSide);
       const floorsB = 5;
+      if (sp.cx + wB / 2 > 32 && sp.cz < 14) {
+        sp.heavyEastRuin = true;
+        sp.ruinVariant ??= ci % 2;
+      }
       const hB = sp.heavyEastRuin ? 4.81 : PANEL_WALL_H + 0.75;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
@@ -25545,6 +25609,7 @@ export class Renderer3D {
         emitHeavyRuinedEastPanelBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, sp.ruinVariant || 0, sd);
       } else if (sp.leftFramingWing) {
         emitLeftFraming1464Wing(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, sd);
+        if (sp.cornerShop) emitCornerShop(sp.cx, sp.cz, wB, dB);
       } else {
         emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb);
       }
@@ -25660,6 +25725,23 @@ export class Renderer3D {
       }
     }
 
+    // Distant blasted shells in the north-east fade into the existing perimeter haze.
+    const emitRuinSilhouette = (x, z, w, d, seed) => {
+      const base = outerGroundY(x, z);
+      const ash = tintOut([0.22, 0.23, 0.24], x, z, 0.012);
+      const soot = shadeCol(ash, 0.72);
+      registerStructure(x, z, w / 2, d / 2);
+      const width = w / 3;
+      for (let i = 0; i < 3; i++) {
+        const sx = x + (i - 1) * width;
+        const h = 1.18 + ((seed + i * 2) % 3) * 0.84;
+        mb.addBox(sx, base + h / 2, z, width, h, d, soot, { noBottom: true, topCol: ash });
+        mb.addBox(sx, base + h + 0.51, z - d * 0.31, width, 1.02, 0.14, ash, { noBottom: true });
+        mb.addBox(sx + width * 0.24, base + h + 0.41, z, 0.11, 0.82, d * 0.72, ash, { noBottom: true });
+        mb.addBox(sx, base + h + 0.54, z, width * 0.82, 0.10, d * 0.64, ash,
+          { noBottom: true, rotX: 0.17, rotZ: i % 2 ? 0.22 : -0.19 });
+      }
+    };
     const northSkylineHints = [
       { x: -7.5, z: -15.5, w: 8.6, d: 3.8, h: 4.81, s: 731 },
       { x: worldW * 0.24, z: -16.2, w: 9.2, d: 3.8, h: 4.81, s: 739 },
@@ -25671,7 +25753,8 @@ export class Renderer3D {
       const nh = northSkylineHints[ni];
       const spN = findClearSpotNear(nh.x, nh.z, nh.w * 0.5, nh.d * 0.5, false);
       if (spN && !overlapsCuttable(spN[0], spN[1], 1.6)) {
-        emitDamagedMultiStoryBlock(mb, null, spN[0], spN[1], nh.w, nh.d, nh.h, 3, nh.s, true, null);
+        if (spN[0] + nh.w / 2 > 32) emitRuinSilhouette(spN[0], spN[1], nh.w, nh.d, nh.s);
+        else emitDamagedMultiStoryBlock(mb, null, spN[0], spN[1], nh.w, nh.d, nh.h, 3, nh.s, true, null);
       }
     }
     for (let gz = -54.0; gz <= aveTopWzOut - 3.0; gz += 11.2) {
@@ -25689,10 +25772,14 @@ export class Renderer3D {
         const spot = findClearSpotNear(rawX, rawZ, wU * 0.5, dU * 0.5, Math.abs(rawX) > Math.abs(rawZ));
         if (!spot) continue;
         const [cx, cz] = spot;
+        // Reserve the west block out to the bypass, including the road behind the two houses.
+        if (westStreet && cx < 0 && cx + wU / 2 > rokadaW && cz + dU / 2 > -9) continue;
         if (overlapsCuttable(cx, cz, 1.8)) continue;
         const isSouthCorner = cz > worldH;
         if (isSouthCorner) continue;
-        if (dOut > 20.5) {
+        if (cx + wU / 2 > 32 && cz < 14) {
+          emitRuinSilhouette(cx, cz, wU, dU, sd);
+        } else if (dOut > 20.5) {
           emitNorthernMistSilhouette(cx, cz, wU, dU, 4.81);
         } else {
           emitDamagedMultiStoryBlock(mb, null, cx, cz, wU, dU, 4.81, sd % 4, sd, isFar, null);

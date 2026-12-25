@@ -103,10 +103,11 @@ export function emitBurntSovietWreck3D(mb, cx, baseY, cz, yaw = 0.25, kind = 'se
   const ashStain        = [0.020, 0.019, 0.020];
   const sootDeep        = [0.034, 0.033, 0.035];
   const sootBody        = [0.054, 0.051, 0.052];
-  const rustScaleBright = isVan ? [0.34, 0.175, 0.092] : [0.37, 0.175, 0.088];
-  const rustScaleMid    = isVan ? [0.27, 0.145, 0.080] : [0.29, 0.142, 0.076];
+  const westVan = isVan && cx < 0;
+  const rustScaleBright = westVan ? [0.50, 0.38, 0.16] : isVan ? [0.34, 0.175, 0.092] : [0.37, 0.175, 0.088];
+  const rustScaleMid    = westVan ? [0.42, 0.32, 0.14] : isVan ? [0.27, 0.145, 0.080] : [0.29, 0.142, 0.076];
   const rustScaleDark   = [0.20, 0.105, 0.062];
-  const scorchedPaint   = isVan
+  const scorchedPaint   = westVan ? [0.58, 0.46, 0.22] : isVan
     ? ((seed & 1) ? [0.22, 0.185, 0.115] : [0.25, 0.195, 0.120]) // Scorched Soviet olive-ochre / faded sand-khaki UAZ-452
     : ((seed & 1) ? [0.25, 0.145, 0.095] : [0.21, 0.165, 0.125]);
   const rimChar      = [0.046, 0.044, 0.045];
@@ -255,7 +256,7 @@ export function emitBurntSovietWreck3D(mb, cx, baseY, cz, yaw = 0.25, kind = 'se
     });
     const [rfX, rfY, rfZ] = pt(-0.02, 0.64, 0);
     mb.addBox(rfX, rfY, rfZ, L * 0.88 * scale, 0.055 * scale, W * 0.88 * scale, scorchedPaint, {
-      rotY: yaw, rotZ: slumpRoll * 1.25, taperTopX: 0.92, taperTopZ: 0.90, topCol: rustScaleMid, sideCol: sootBody, noBottom: true, spec: 0.11, heat: 0.05
+      rotY: yaw, rotZ: slumpRoll * 1.25, taperTopX: 0.92, taperTopZ: 0.90, topCol: westVan ? scorchedPaint : rustScaleMid, sideCol: sootBody, noBottom: true, spec: 0.11, heat: 0.05
     });
     // Charred center-rear roof burn-through patch on UAZ-452 loaf roof so it reads as scorched steel + rust rather than a flat block (2 tris)
     mb.addQuad(
@@ -970,6 +971,7 @@ function addBentRebarRod3D(mb, x0, y0, z0, dx, dy, dz, len1 = 0.16, bendY = -0.0
 function getBakhmutCellHalfSpan(cellInfo) {
   const cl = cellInfo?.cluster;
   if (!cl) return 0.85;
+  if (cl.isGraffitiUpperBlind) return 0.90;
   if (cl.isSingle1x1Tp) return 0.74;
   if (cellInfo?.isSpur || cl.isCollapsed1x1Shell || cl.isStepped1x2Wing) return 0.80;
   return 0.85;
@@ -982,8 +984,11 @@ function getBakhmutCellLocalBounds(cellInfo) {
   const joinE = Boolean(sh?.connE);
   const joinN = Boolean(sh?.connN);
   const joinS = Boolean(sh?.connS);
-  const edgeW = cellInfo?.abutSetbackW ? -0.540 : -hs;
-  const edgeE = cellInfo?.seamEastToOutskirts ? 0.995 : (cellInfo?.abutSetbackE ? 0.540 : hs);
+  // Projecting trim reaches another 0.057 m on each side of the 0.48 m joint.
+  const seamEdge = 1 - 0.24 - 0.057;
+  const westCorner = cellInfo?.cluster?.buildingId === 'front_left_6x2' && !joinW && !joinS;
+  const edgeW = cellInfo?.abutSetbackW ? -seamEdge : (westCorner ? -0.77 : -hs);
+  const edgeE = cellInfo?.seamEastToOutskirts ? 1.000 : (cellInfo?.abutSetbackE ? seamEdge : hs);
   const edgeN = -hs;
   const edgeS = Number.isFinite(cellInfo?.customSouthZMax) ? cellInfo.customSouthZMax : hs;
   const xMin = joinW ? -1.000 : edgeW;
@@ -1264,13 +1269,13 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     const isLowRuinShell = !isSingle1x1Tp && compArchetype === 'low_ruin_shell';
     const isSteppedRuinBlock = !isSingle1x1Tp && !isLowRuinShell && compArchetype === 'stepped_ruin';
     const hasRightAlleyDiagonalCollapse = !isSingle1x1Tp && !isLowRuinShell && !isSteppedRuinBlock && compCollapse === 'right_alley_diagonal';
-    const isGraffitiUpperBlind = compDamageProfile === 'graffiti_upper_blind' || compBuildingId === 'back_left_graffiti_2x2';
+    const isGraffitiUpperBlind = compDamageProfile === 'graffiti_upper_blind' || compBuildingId === 'back_left_graffiti_2x3';
     const isIntactMinorChip = compDamageProfile === 'intact_minor_chip' || compBuildingId === 'front_right_intact_3x2';
     const isCompact5FA = compDamageProfile === 'compact_5f_a' || compBuildingId === 'back_left_5f_3x2';
     const isCompact5FB = compDamageProfile === 'compact_5f_b_roof_crater' || compBuildingId === 'back_center_5f_3x2';
     const isCompact5FC = compDamageProfile === 'compact_5f_c_corner_scar' || compBuildingId === 'back_right_5f_3x2';
-    const isEastFrontCascade = compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_2x2';
-    const isEastBackGutted = compDamageProfile === 'gutted_4f_se' || compBuildingId === 'east_back_gutted_2x2';
+    const isEastFrontCascade = compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_1x2';
+    const isEastBackGutted = compDamageProfile === 'gutted_5f_south' || compBuildingId === 'east_back_gutted_3x2';
     const isCollapsed1x1Shell = isSingle1x1Cell && !isSingle1x1Tp && !isLowRuinShell;
     const isStepped1x2Wing = !isSingle1x1Cell && !isLowRuinShell && !isSteppedRuinBlock && nCells === 2;
     const isLinear = !isSingle1x1Cell && (spanW === 1 || spanD === 1) && nCells === Math.max(spanW, spanD);
@@ -1298,9 +1303,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     } else if (isLowRuinShell) {
       floors = 1;
       wallH = 1.42;
+    } else if (isGraffitiUpperBlind) {
+      wallH -= 0.40;
     } else if (isEastBackGutted) {
-      floors = 4;
-      wallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
+      wallH = 0.34 + floors * 0.84 + 0.06;
     } else if (isEastFrontCascade || isSteppedRuinBlock) {
       floors = 4;
       wallH = +(0.34 + 4 * 0.84 + 0.06).toFixed(3);
@@ -1413,7 +1419,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         joinSE: gx < rect.maxGx && gy < rect.maxGy
       } : null;
 
-      // Explicit ~0.40m end-wall setback on each side of the x=2|3 seam (0.80m visible gap between back_left_graffiti_2x2 & back_left_5f_3x2!)
+      // Keep a joint between adjacent independent blocks.
       const abutSetbackW = Boolean(abutW && !connW);
       const abutSetbackE = Boolean(abutE && !connE);
       let customSouthZMax = null;
@@ -1439,32 +1445,16 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         }
       } else if (cl.isEastFrontCascade && rect) {
         collapseMode = 'stepped_cascade';
-        const relX = gx - rect.minGx;
-        const isNorthRow = gy === rect.minGy;
-        cellFloors = relX === 0 ? (isNorthRow ? 3 : 2) : (isNorthRow ? 4 : 3);
-        cellWallH = +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
-        if (gx === W - 1) seamEastToOutskirts = true;
+        cellFloors = gy === rect.minGy ? 3 : 2;
+        cellWallH = 0.34 + cellFloors * 0.84 + 0.06;
+        seamEastToOutskirts = gx === W - 1;
       } else if (cl.isEastBackGutted && rect) {
-        const relX = gx - rect.minGx;
-        const isNorthRow = gy === rect.minGy;
-        if (relX === 0 && isNorthRow) {
-          collapseMode = 'none';
-          cellFloors = 4;
-          cellWallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
-        } else if (relX === 0 && !isNorthRow) {
-          collapseMode = 'none';
-          cellFloors = 4;
-          cellWallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
-          customSouthZMax = 0.640;
-          hasSouthDumpster = true;
-        } else if (relX >= 1 && isNorthRow) {
-          collapseMode = 'stepped_cascade';
-          cellFloors = 3;
-          cellWallH = +(0.34 + 3 * 0.84 + 0.06).toFixed(3);
-        } else {
-          collapseMode = 'stepped_cascade';
-          cellFloors = 2;
-          cellWallH = +(0.34 + 2 * 0.84 + 0.06).toFixed(3);
+        const bay = gx - rect.minGx;
+        const north = gy === rect.minGy;
+        collapseMode = 'stepped_cascade';
+        cellFloors = north ? [5, 4, 5][bay] : [4, 3, 4][bay];
+        cellWallH = 0.34 + cellFloors * 0.84 + 0.06;
+        if (!north && bay < 2) {
           customSouthZMax = 0.640;
           hasSouthDumpster = true;
         }
@@ -1564,20 +1554,15 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       const rG = grafCluster.mainBarRect;
       const gxL = rG.minGx;
       const gyS = rG.maxGy;
-      const infL = cellMap.get(`${gxL},${gyS}`);
-      const infR = cellMap.get(`${gxL + 1},${gyS}`);
-      if (infL && infR) {
-        infL.graffitiRole = 'upper_left';
-        infR.graffitiRole = 'upper_right';
-        graffitiAnchor = {
-          leftGx: gxL,
-          rightGx: gxL + 1,
-          gy: gyS,
-          wx: +((gxL + 1) * TILE_WORLD_SIZE).toFixed(2),
-          wy: 4.06,
-          wz: +((gyS + 0.5) * TILE_WORLD_SIZE + 0.85).toFixed(2)
-        };
+      for (let x = gxL; x <= rG.maxGx; x++) {
+        const cell = cellMap.get(`${x},${gyS}`);
+        cell.graffitiRole = x === gxL ? 'upper_left' : x === rG.maxGx ? 'upper_right' : 'upper_center';
       }
+      graffitiAnchor = {
+        leftGx: gxL, rightGx: rG.maxGx, gy: gyS,
+        wx: (gxL + rG.width / 2) * TILE_WORLD_SIZE,
+        wy: 3.78, wz: (gyS + 0.5) * TILE_WORLD_SIZE + 0.85
+      };
     }
   }
 
@@ -1610,11 +1595,6 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         craterInf.hasRoofCrater = true;
         craterInf.roofCraterOffset = [-0.20, 0.32];
         roofCrater5FCount++;
-      }
-    } else if (clD.isEastBackGutted) {
-      const swGutInf = cellMap.get(`${rD.minGx},${rD.maxGy}`);
-      if (swGutInf && swGutInf.cellFloors >= 4) {
-        applyCornerBreach(swGutInf, 'SE');
       }
     }
   }
@@ -1684,8 +1664,8 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     } else if (row.length === 1) {
       row[0].roofVents = 2;
     }
-    clear[Math.floor(clear.length / 2)].roofAccess = true;
     if (!cl.isGraffitiUpperBlind) {
+      clear[Math.floor(clear.length / 2)].roofAccess = true;
       clear[0].mastLeft = true;
       if (clear.length >= 2) clear[clear.length - 1].mastRight = true;
     }
@@ -3371,6 +3351,7 @@ function addBakhmutStitchedBuildingCell(
       }
       if (isOpen1x2Half && flIdx >= 1) return true;
       if (isSteppedCascade) {
+        if (cl.isEastBackGutted && sideKey === 'S') return flIdx >= 2;
         if (flIdx === floors - 1) return true;
         if (floors >= 3 && flIdx === floors - 2 && colIdx === 1 && (sideKey === 'S' || sideKey === 'E' || sideKey === 'N')) return true;
       }
@@ -3529,7 +3510,8 @@ function addBakhmutStitchedBuildingCell(
         }
 
         if (fl >= 1) cellUpperMidWindows++;
-        const isStairwellCol = hasDoorOnFace && c === doorCol && fl >= 1;
+        const stairBay = cl.isGraffitiUpperBlind && sideKey === 'E' && c === 0;
+        const isStairwellCol = fl >= 1 && (stairBay || (hasDoorOnFace && c === doorCol));
         const pW = pU1 - pU0;
         const relAxis = ((f.isZ ? (gx - cl.minGx) : (gy - cl.minGy)) * 2) + c;
         const totalFaceCols = (f.isZ ? cl.spanW : cl.spanD) * 2;
@@ -3543,7 +3525,7 @@ function addBakhmutStitchedBuildingCell(
         const adjBlownAbove = (fl + 1 < floors && isBayBlownAt(fl + 1, c));
         const adjBlownBelow = (fl > 0 && isBayBlownAt(fl - 1, c));
         const isUpperRightScarBay = Boolean(upperRightRoofScar && sideKey === 'S' && fl === floors - 1 && c === 1);
-        const burnThresh = cl.isIntactMinorChip ? 0 : (isSteppedCascade ? 64 : 16);
+        const burnThresh = cl.isIntactMinorChip || (cl.isEastBackGutted && fl < 2) ? 0 : (isSteppedCascade ? 64 : 16);
         const burned = !cl.isIntactMinorChip && !isStairwellCol && !signedTop && (isUpperRightScarBay || adjBlownAbove || adjBlownBelow || isUnderBreachBay || ((fl >= 1 || isSteppedCascade) && (pHash % 100) < burnThresh));
         const slabAbove = balconyBay && fl + 1 < floors && !isBayBlownAt(fl + 1, c);
         if (burned) cellSootPlumesCount++;
@@ -3679,9 +3661,9 @@ function addBakhmutStitchedBuildingCell(
     if (graffitiRole && sideKey === 'S' && floors === 5) {
       const seamMidU = f.spanMin + bayStep;
       const gPanelCol = tintPanel((gx + gy) & 3);
-      if (graffitiRole === 'upper_left' || graffitiRole === 'upper_right') {
-        const yBand0 = plinthTop + 3.84 * floorH;
-        const yBand1 = plinthTop + 4.88 * floorH;
+      if (graffitiRole.startsWith('upper_')) {
+        const yBand0 = plinthTop + 4.10 * floorH;
+        const yBand1 = plinthTop + 5.34 * floorH;
         const bandBackdrop = [0.168, 0.173, 0.182];
         const bandBorder = [0.132, 0.137, 0.145];
         const bandRustBot = [0.215, 0.172, 0.142];
@@ -3690,14 +3672,14 @@ function addBakhmutStitchedBuildingCell(
         f.quadFace(bU0, bU1, yBand0, yBand1, -0.004, bandBackdrop, 0.10, 0.01);
         f.quadFace(bU0, bU1, yBand1 - 0.042, yBand1, -0.005, bandBorder, 0.10, 0.01);
         f.quadFace(bU0, bU1, yBand0, yBand0 + 0.038, -0.005, bandRustBot, 0.10, 0.01);
-        const letterH = 0.56;
-        const letterW = 0.218;
-        const letterGap = 0.044;
+        const letterH = 0.60;
+        const letterW = 0.264;
+        const letterGap = 0.066;
         const fullPhrase = 'СЕРАЯ ЗОНА';
         const totalW = fullPhrase.length * letterW + (fullPhrase.length - 1) * letterGap;
-        // Center full 10-char phrase across the actual 3.415m 2-cell block width (x=1: [-0.875..+1.0], x=2: [-1.0..+0.540] -> center at -0.1675 from seam)
-        const seamU = graffitiRole === 'upper_left' ? f.spanMax : f.spanMin;
-        const phraseStartU = seamU - 0.168 - totalW * 0.5;
+        const rect = cl.mainBarRect;
+        const centerU = ((rect.minGx + rect.maxGx) / 2 - gx) * TILE_WORLD_SIZE;
+        const phraseStartU = centerU - totalW * 0.5;
         const yGrafBot = yBand0 + 0.14;
         const clipMinU = f.spanMin + 0.04;
         const clipMaxU = f.spanMax - 0.04;
@@ -4038,7 +4020,7 @@ function addBakhmutStitchedBuildingCell(
 
       const sVar = ((gx * 7 + gy * 13) & 3);
       if (isRightRuinWreckNook) {
-        // Step 4.5 + 5.1: Half-buried burnt & rusted Soviet sedan in blown SW corner of east_front_ruin_2x2 `(16, 9)` (`hs <= 0.86u`, clean СРЕЗ <= 0.450m!)
+        // Step 4.5 + 5.1: Half-buried burnt & rusted Soviet sedan in blown SW corner of east_front_ruin_1x2 `(17, 9)` (`hs <= 0.86u`, clean СРЕЗ <= 0.450m!)
         emitBurntSovietWreck3D(mb, -0.14, 0.052, 0.24, 0.42, 'sedan', 0.82, gx * 31 + gy * 17, {
           minX: xMin + 0.03, maxX: xMax - 0.03, minZ: zMin + 0.03, maxZ: zMax - 0.03
         });
@@ -4076,7 +4058,7 @@ function addBakhmutStitchedBuildingCell(
         cl.mainBarRect.depth > cl.mainBarRect.width);
     }
 
-    parH = cl.isGraffitiUpperBlind ? 0.215 : 0.132;
+    parH = 0.132;
     const parT = 0.096;
     const copH = 0.034;
     const emitParapetZ = (zEdgeInwardSign, u0, u1, zFace, fracturedEndCol = null) => {
@@ -4105,7 +4087,7 @@ function addBakhmutStitchedBuildingCell(
     };
 
     if (!joinN) emitParapetZ(1, xMin, xMax, edgeN);
-    if (!joinS) {
+    if (!joinS && !cl.isGraffitiUpperBlind) {
       if (leftParapetBreach) {
         emitParapetZ(-1, xMin, -0.58, edgeS, fractureLightCol);
         emitParapetZ(-1, 0.62, xMax, edgeS, fractureLightCol);
@@ -6711,8 +6693,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
 
         // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
-        // On Bakhmut 4-corridor masterplan, keep poles strictly on outer sidewalk curbs (never down the middle of 2-lane x=14..15 or inside y=7 courtyard!)
-        const bakhmutHorizPole = isBakhmutMain && ((gy === 10 && gx % 3 === 0 && gx !== 15) || (gy === 4 && gx % 3 === 1 && gx !== 15));
+        // Keep poles off the west wing, the courtyard lane and the three-cell east pocket.
+        const bakhmutHorizPole = isBakhmutMain && ((gy === 10 && gx % 3 === 0 && gx !== 15) || (gy === 4 && gx >= 2 && gx % 3 === 1));
         const bakhmutVertPole  = isBakhmutMain && ((gx === 6 || gx === 10 || gx === 14) && (gy === 6 || gy === 8));
         const wantRoadPole = isBakhmutMain
           ? (bakhmutHorizPole || bakhmutVertPole)
@@ -6939,7 +6921,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
           const plinthInS = Math.max(0.52, bLocR.edgeS - 0.010);
           const plinthInN = Math.max(0.74, -bLocR.edgeN - 0.010);
-          const plinthOut = 0.985;
+          const plinthOut = clB?.isGraffitiUpperBlind ? 0.954 : 0.985;
           const plinthPadY = 0.032;
           const doorSidePl = stitchedBuilt?.damage255?.doorSide || null;
           if (extSB && !bakhmutCellInfo.hasSandbagTarpPost && !bakhmutCellInfo.hasSouthDumpster) {
@@ -8363,7 +8345,7 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
   const zMinC = bCutBounds ? bCutBounds.zMin : -hs;
   const zMaxC = bCutBounds ? bCutBounds.zMax : hs;
 
-  // Step 5.1: Seamless stitched 0.45m cutaway plan synced to exact per-buildingId bounds (including 0.80m x=2|3 gap & south pockets!)
+  // Step 5.1: Seamless stitched 0.45m cutaway plan synced to exact per-buildingId bounds (including setbacks and south pockets!)
   const outerCol = isTp ? [0.188, 0.192, 0.198] : (isEnterable ? [0.220, 0.224, 0.231] : [0.204, 0.208, 0.214]);
   const slabTopCol = isTp ? [0.204, 0.208, 0.214] : (isEnterable ? [0.238, 0.242, 0.249] : [0.218, 0.222, 0.229]);
   const capCol = isTp ? [0.078, 0.080, 0.084] : (isEnterable ? [0.095, 0.098, 0.103] : [0.085, 0.088, 0.093]);

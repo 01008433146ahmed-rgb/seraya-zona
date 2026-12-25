@@ -844,6 +844,8 @@ export function computeFrontCameraPose(state, viewportW = 900, viewportH = 720) 
 
 // ── Damped-Spring 3D Tactical Camera ──────────────────────────────────────
 
+export const BAKHMUT_OVERVIEW_DISTANCE = 38.5;
+
 export class TacticalCamera3D {
   constructor() {
     this.targetX = 14;
@@ -1139,7 +1141,7 @@ export class TacticalCamera3D {
       const gxI = clamp(Math.round(targetGxB), 0, w - 1);
       const gyI = clamp(Math.round(targetGyB), 0, h - 1);
       const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
-      const bakhmutDist = 34.5;
+      const bakhmutDist = BAKHMUT_OVERVIEW_DISTANCE;
       const bakhmutPitch = 0.72;
       this.homeTargetGx = targetGxB;
       this.homeTargetGy = targetGyB;
@@ -1277,7 +1279,7 @@ export class TacticalCamera3D {
       const gxI = clamp(Math.round(targetGxB), 0, w - 1);
       const gyI = clamp(Math.round(targetGyB), 0, h - 1);
       const elevB = state.elevation?.[gyI]?.[gxI] ?? state.grid?.[gyI]?.[gxI]?.elevation ?? 0;
-      const bakhmutDist = 34.5;
+      const bakhmutDist = BAKHMUT_OVERVIEW_DISTANCE;
       const bakhmutPitch = 0.72;
       this.homeTargetGx = targetGxB;
       this.homeTargetGy = targetGyB;
