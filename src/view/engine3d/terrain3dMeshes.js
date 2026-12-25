@@ -1455,7 +1455,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         collapseMode = 'bowl';
         const relX = gx - rect.minGx;
         const isNorthRow = gy === rect.minGy;
-        cellFloors = isNorthRow ? (relX === 2 ? 4 : (relX === 1 ? 3 : 2)) : (relX === 2 ? 3 : 2);
+        cellFloors = isNorthRow ? (relX === 0 ? 3 : 4) : (relX === 2 ? 4 : relX === 1 ? 3 : 2);
         if (gy === rect.maxGy) {
           customSouthZMax = 0.640;
           if (gx < rect.maxGx) hasSouthDumpster = true;
@@ -1467,9 +1467,9 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         cellFloors = relX === 0 ? (isNorthRow ? 4 : 3) : relX === 1 ? (isNorthRow ? 3 : 2) : (isNorthRow ? 2 : 1);
         cellWallH = cellFloors === 1 ? 1.38 : +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
       } else if (cl.hasRightAlleyDiagonalCollapse && rect) {
-        if (gx === rect.maxGx) {
+        if (gx >= rect.maxGx - 1) {
           collapseMode = 'upper_impact';
-          cellFloors = gy === rect.maxGy ? 2 : 3;
+          cellFloors = (gx === rect.maxGx ? 2 : 3) + (gy === rect.maxGy ? 0 : 2);
         }
       } else if (cl.isIntactMinorChip && rect && gx === rect.maxGx && gy === rect.maxGy) {
         minorParapetChip = 'SE';
@@ -2973,6 +2973,145 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
   }
 }
 
+// A torn floor is built in the same coordinates as its parent shell. All
+// faces share its static buffer, including the inside of the exposed rooms.
+export function addPanelBreach3D(mb, x0, x1, front, base, crown, seed, options = {}) {
+  const { reverse = false, roof = false, debris = true, layers = 3, ground = 0 } = options;
+  const width = x1 - x0;
+  const x = u => reverse ? x1 - width * u : x0 + width * u;
+  const coal = [0.060, 0.062, 0.069];
+  const edge = [0.205, 0.208, 0.21];
+  const ash = [0.271, 0.282, 0.288];
+  const fired = [0.70, 0.344, 0.212];
+  const ochre = [0.44, 0.349, 0.276];
+  const box = (u, y, z, w, h, d, col, tilt = 0) =>
+    mb.addBox(x(u), y, front + z, w, h, d, col,
+      { rotZ: tilt, spec: 0.03, heat: 0, noBottom: true });
+  // A chipped perimeter with a sloped top and a distinct dark fracture face.
+  // dz is the fall towards the street, so the top normal points up and south.
+  function fragment(cx, cy, cz, w, d, thickness, dx, dz, col, brick = false) {
+    const len = Math.hypot(dx, 1, dz);
+    const spec = brick ? 0.03 : 0.04;
+    const lip = brick ? [0.32, 0.153, 0.092] : edge;
+    const outline = [[-0.48,-0.48],[-0.5,0.29],[-0.22,0.5],[0.12,0.39],[0.34,0.46],[0.5,0.2],[0.43,-0.5]];
+    const points = outline.map(([u,v],i) => {
+      const a = u*w*(0.85+0.15*Math.sin(cx*9+i*2.1));
+      const b = v*d*(0.84+0.16*Math.cos(cz*17+i*1.3));
+      return [cx+a,cy+a*dx-b*dz,cz+b];
+    });
+    const top = (p, tint) => mb.pushVertex(...p, -dx/len, 1/len, dz/len, tint, spec, 0);
+    for (let i = 0; i < points.length; i++) {
+      const a = points[i], b = points[(i+1)%points.length];
+      const tint = col.map(c => c*(0.90 + 0.11*Math.sin(i*2.3+cx*12)));
+      top([cx,cy,cz],tint); top(a,tint); top(b,tint);
+      // The shallow mortar and spall patches are embedded in another slab.
+      if (thickness < 0.16 || (i === 6 && thickness <= 0.25)) continue;
+      const nx = a[2]-b[2], nz = b[0]-a[0], l = Math.hypot(nx,nz);
+      const side = (p,t) => mb.pushVertex(p[0],p[1]-t,p[2],nx/l,0,nz/l,t ? coal : lip,spec,0);
+      side(a,0); side(a,thickness); side(b,0);
+      side(b,0); side(a,thickness); side(b,thickness);
+    }
+  }
+
+  const rise = crown - base;
+  const back = -1.62;
+  const noise = n => 0.5+0.5*Math.sin(seed*1.73+n*7.85+width*12.47);
+  const char = [0.111,0.103,0.098];
+  // Staggered room backs, charred piers and interrupted cross walls.
+  const bays = Math.max(2, Math.round(width / 1.22));
+  for (let i = 0; i < bays; i++) {
+    const u = (i+0.5)/bays;
+    const h = rise * (roof ? 0.54 + 0.24*Math.abs(2*u-1) : 1 - 0.31*u);
+    box(u, base+h/2, back, width/bays+0.01, h, 0.24, coal);
+    box(u, base+h*0.49, back+0.14, width/bays*0.79, h*0.78, 0.14, i%2 ? [0.32,0.16,0.10] : [0.43,0.215,0.124]);
+    box((i+0.13)/bays, base+h*0.45, -1.15, 0.26, h*0.9, 0.99, i%2 ? edge : coal);
+    box((i+0.19)/bays, base+h*0.85, -1.15, 0.28, 0.24, 0.89, i%2 ? char : fired);
+    // Carry the floor edges into the shell with broken transverse walls.
+    const pier = (i+0.09)/bays;
+    const height = h*(0.48+0.46*noise(i));
+    box(pier,base+height/2,-0.59,0.15,height,1.11,char,0.046*(i%2 ? 1 : -1));
+    box(pier,base+height/2,0,0.14,height,0.13,edge,0.046*(i%2 ? 1 : -1));
+    for (let f=0; f<height; f+=0.82) {
+      box(u,base+f,-0.81,width/bays,0.135,1.56,char);
+      box(u,base+f,0,width/bays,0.085,0.08,edge,0.08*(noise(f+i)-0.5));
+    }
+    if (i%2 === 0) box(u, base+h*0.94, -1.06, width/bays, 0.10, 0.13, coal, -0.18);
+  }
+  for (let i = 0; i < layers; i++) {
+    const t = (i+0.5)/layers;
+    const y = base+rise*(1-t);
+    const u = roof ? t : 0.27 + 0.42*t;
+    const z = front - (roof ? 0.19+1.25*noise(i+4) : 1.03-0.88*t+0.19*noise(i));
+    const span = Math.min(width*(roof ? 0.29 : 0.52+0.12*noise(i)), 2.12);
+    const angle = ((i+seed)%2 ? -1 : 1) * (reverse ? -1 : 1);
+    const brickU = roof ? u : (i%2 ? 0.57 : 0.29)+0.12*noise(i);
+    const bw = Math.min(width*(roof ? 0.21 : 0.34+0.18*noise(i+3)), 1.68);
+    // Split slopes into interlocking courses, pitched 29-44 degrees.
+    for (let j = 0; j < 3; j++) {
+      const offset = (j-1)*bw/3 + 0.075*Math.sin(seed+j*4);
+      const courseY = (roof ? base+rise*(0.37+0.28*noise(i)) : y-0.04)+0.138*Math.sin(seed+j+i);
+      const courseZ = z-0.15+0.22*Math.sin(i*3+j*2+seed)+(roof ? 0 : 0.61*t);
+      const slope = 0.56+0.19*((j+i)%3);
+      const tone = roof && i%2 ? edge : (j+i+seed)%5 === 0 ? ochre :
+        fired.map(c=>c*(0.68+0.44*noise(i+j)));
+      fragment(x(brickU)+offset,courseY,courseZ,bw*0.38,0.88,0.29,0.13*angle,slope,tone,true);
+      if (j === 0) {
+        // Soot at the foot of the back wall breaks up the exposed brick courses.
+        fragment(x(brickU),courseY+0.24,courseZ-0.23,bw*0.91,0.32,0.14,
+          0.14*angle,slope,char);
+      }
+      // Ragged split mortar courses; stagger their ends and break the flat plane.
+      for (let k=0;k<2;k++) {
+        const shift = k ? 0.21 : -0.12;
+        fragment(x(brickU)+offset+0.06*angle,courseY+0.054-slope*shift,courseZ+shift,
+          bw*(k ? 0.24 : 0.32),0.26,0.12,0.09*angle,slope*0.95,
+          k ? tone.map(c=>c*0.72) : tone,true);
+      }
+    }
+    const slabY = roof ? base+0.85+0.29*(i%2) : y-0.29;
+    const sx = x(roof ? u : (i%2 ? 0.27 : 0.59)+0.12*noise(i+1));
+    const pitch = angle*(0.33+0.34*noise(i+2));
+    box(u,slabY-0.35,z-front-0.10,span*0.76,0.39,0.72,coal);
+    fragment(sx, slabY-0.23, z+0.23, span, 0.88, 0.15, angle*0.36, 0.23, coal);
+    fragment(sx, slabY, z+0.31, span, 1.09, 0.26, pitch, 0.24, roof && i%2 ? edge : ash);
+    if (!roof && i>0) {
+      // A sheared lip projecting out of the bay, supported by a brick pier.
+      const dx = angle*(0.27+0.11*noise(i));
+      box(0.49,slabY-0.42,0.09,0.33,0.62,0.44,char);
+      fragment(x(0.46),slabY-0.09,front+0.23,width*0.46,0.83,0.25,dx,0.34,ash);
+      fragment(x(0.34),slabY-0.02-dx*width*0.12,front+0.24,width*0.21,0.59,0.12,dx,0.24,edge);
+      fragment(x(0.59),slabY+0.18,front+0.14,0.71,0.57,0.29,-dx,0.67,fired);
+    }
+    // Fractured ends, from a spalled corner up to a third of the panel.
+    for (let k=0;k<3;k++) {
+      const v = (k-1)*span*0.27;
+      fragment(sx+v,slabY+v*pitch+0.068,z+0.34-k*0.08,span*0.29,0.50,0.12,
+        pitch+0.09*Math.sin(seed+k),0.16,k===1 ? edge : ash);
+    }
+    // Hollow cores along the broken front edge.
+    for (let j = -1; j <= 1; j++) {
+      const v = j*span*0.13;
+      mb.addBox(sx+v, slabY+v*pitch-0.24, z+0.80, 0.095, 0.067, 0.08, coal,
+        { noBottom:true, spec:0.04, heat:0 });
+    }
+  }
+  // One torn window jamb with sill, a shorter return and a broken lintel.
+  const sill = base+rise*0.21;
+  box(0.52,sill,0.04,1.12,0.19,0.25,edge,0.13);
+  box(0.52-0.46/width,sill+0.36,0.03,0.19,0.82,0.25,ash,-0.11);
+  box(0.52+0.46/width,sill+0.21,0.03,0.18,0.32,0.25,edge,0.17);
+  box(0.52-0.27/width,sill+0.72,0.03,0.52,0.14,0.25,coal,-0.19);
+  if (debris) {
+    const count = layers === 2 ? 15 : 22;
+    for (let i = 0; i < count; i++) {
+      const t = ((i*13+Math.abs(seed))%count)/count;
+      const depth = (i*7%11)/11;
+      fragment(x(0.12+0.76*t), ground+0.33+0.55*(1-depth)*(1-Math.abs(t-0.5)), front+0.35+depth*0.42,
+        0.41+0.21*(i%3),0.49+0.13*(i%2),0.25,0.46*Math.sin(i*5),0.28*Math.cos(i),i%3 ? [0.327,0.338,0.346] : edge);
+    }
+  }
+}
+
 function addBakhmutStitchedBuildingCell(
   mb,
   cellInfo,
@@ -4406,28 +4545,16 @@ function addBakhmutStitchedBuildingCell(
         return false;
       }
       if (cl.isEastBackGutted) {
-        // Step 5.1f-r2: Carve open the flat 2F front south wall of `east_back_gutted_3x2` (`x=15..16, y=6`) in a deep V-breach down to torn `1F`!
         const relX = gx - cl.minGx;
-        if (!joinS) {
-          if (relX <= 1 && flIdx >= 1) return true; // All 2F blown open across `x = 15..16, y = 6`!
-          if (relX === 0 && flIdx === 0 && ((sideKey === 'S' && colIdx === 1) || (sideKey === 'W' && colIdx === 1))) return true; // Torn 1F half-windows on `(15,6)`!
-          if (relX === 1 && sideKey === 'S' && flIdx === 0 && colIdx === 0) return true; // Torn 1F V-notch center on `(16,6)`!
-          if (relX === 2 && sideKey === 'S' && (flIdx === 2 || (flIdx === 1 && colIdx === 0))) return true; // Diagonal step up `1F -> 2F -> 3F` on `(17,6)`!
-        } else {
-          if (relX === 0 && sideKey === 'W' && flIdx === 1 && colIdx === 1) return true;
-          if (relX === 1 && sideKey === 'N' && flIdx === 2 && colIdx === 0) return true;
-        }
-        return false;
+        if (joinS) return relX === 0 && sideKey === 'W' && flIdx >= 2;
+        if (relX === 2) return sideKey === 'S' && flIdx === 3 && colIdx === 0;
+        if (relX === 1 && sideKey === 'S' && colIdx === 1) return flIdx >= 2;
+        return flIdx >= 1 || (relX === 0 && colIdx === 1);
       }
       if (cl.hasRightAlleyDiagonalCollapse && collapseMode === 'upper_impact') {
-        // Step 5.1f-r2: Deep diagonal V-shaped blowout on `(5,9)` (`!joinS`) down to the top of `1F` (`h ~ 2.4..3.2m`)!
-        if (!joinS) {
-          if (flIdx >= 1) return true; // Entire 2F blown open on `(5,9)` S and E faces!
-          if (flIdx === 0 && colIdx === 1) return true; // SE corner 1F bay carved into stepped half-window piers!
-          return false;
-        }
-        if (joinS && sideKey === 'E' && (flIdx === 2 || (flIdx === 1 && colIdx === 1))) return true; // `(5,8)` E wall steps `3F -> 2F -> 1F`!
-        return false;
+        if (gx < cl.maxGx) return !joinS && colIdx === 1 && flIdx >= 2;
+        if (!joinS) return flIdx >= 1 || colIdx === 1;
+        return sideKey === 'E' && flIdx >= 2;
       }
       if (isSteppedCascade) {
         if (cl.isEastBackGutted && sideKey === 'S') return flIdx >= 2;
@@ -4992,445 +5119,58 @@ function addBakhmutStitchedBuildingCell(
   let topFullHeight = h + 0.08;
 
   if (shattered) {
-    const sootCoreC  = [0.052, 0.050, 0.049]; // dark non-playable lower core filler
-    const deckDustC  = [0.106, 0.104, 0.102];
-    const spallEdgeC = [0.284, 0.298, 0.310];
-
+    // One continuous breach per component, authored in the anchor cell's
+    // coordinates. The remaining cells supply the actual windowed facades.
+    cellInfo.multiCellRuinAnchor = true;
+    const soot = [0.061,0.058,0.057];
+    const deck = (x,y,z,w,d,col = soot) => mb.addBox(x,y-0.09,z,w,0.18,d,col,
+      { noBottom:true, spec:0.04, heat:0 });
+    deck(0,0.48,0,1.85,1.8);
     if (cl.isEastFrontCascade) {
-      // Zone 2 (playable SW corner `x = 17, y = 8..9` of unified front-right building `east_front_ruin_1x2` + `wx = 36..46m`):
-      //   - ZERO black pit on `(17,8..9)`! Filled with high-contrast ochre-brick/plaster steps, multi-layered light-ash slab cascade,
-      //     full-edge 3D light-ash rubble talus, and flat street-level concrete scree apron (`y <= 0.025m`, `walkableViolations = 0`)
-      //     reaching right up to the inner corner of the right pedestrian crosswalk!
-      if (joinS) {
-        const coreH = 0.51 + 0.86 * PANEL_STEP;
-        mb.addBox(cx, coreH * 0.5, cz, Math.max(0.5, w - 0.18), coreH, Math.max(0.5, d - 0.18), [0.22, 0.23, 0.24], {
-          topCol: [0.30, 0.31, 0.32], noBottom: true, spec: 0.12, heat: 0.0
-        });
-        addOrthogonalApartmentBay3D(mb, {
-          x0: -0.58,
-          x1:  0.98,
-          z0: -0.74,
-          z1:  0.92,
-          baseY: coreH,
-          stories: 1,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: true,
-          rightWall: false,
-          shelves: true,
-          stepDownDir: -1,
-          seed: 1708,
-          clampBox: { minX: -0.80, maxX: 0.99, minZ: -0.82, maxZ: 0.96 }
-        });
-        addContinuousRubbleTalus3D(mb, {
-          x0: -0.78,
-          x1:  0.98,
-          z0: -0.78,
-          z1:  0.96,
-          baseY: coreH + 0.02,
-          peakH: 0.52,
-          wallSide: 'BOWL',
-          tone: 'dark_bowl',
-          nx: 7,
-          nz: 6,
-          chunks: 6,
-          seed: 1707,
-          clampBox: { minX: -0.84, maxX: 0.99, minZ: -0.84, maxZ: 0.98 }
-        });
-      } else {
-        // Anchor `(17, 9)`: local union of `(17, 8..9)` is `x in [-1.0..+1.0], z in [-3.0..+1.0]`!
-        cellInfo.multiCellRuinAnchor = true;
-        const unionClamp = { minX: -0.985, maxX: 0.995, minZ: -2.98, maxZ: 0.985 };
-        const lowCoreH = 0.48;
-        mb.addBox(0.08, lowCoreH * 0.5, -0.08, w - 0.18, lowCoreH, d - 0.18, [0.22, 0.23, 0.24], {
-          topCol: [0.30, 0.31, 0.32], noBottom: true, spec: 0.12, heat: 0.0
-        });
-        addOrthogonalApartmentBay3D(mb, {
-          x0: -0.46,
-          x1:  0.99,
-          z0: -2.68,
-          z1:  0.48,
-          baseY: lowCoreH,
-          stories: 2,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: false,
-          rightWall: false,
-          midSplitZ: -1.04,
-          shelves: true,
-          stepDownDir: -1,
-          seed: 1709,
-          clampBox: { minX: -0.78, maxX: 0.995, minZ: -2.80, maxZ: 0.72 }
-        });
-        // Full-edge 3D light-ash concrete rubble talus cone filling the SW corner of `(17,9)` right out to `[-0.985..+0.995, +0.985]`
-        addContinuousRubbleTalus3D(mb, {
-          x0: -0.98,
-          x1:  0.99,
-          z0: -0.95,
-          z1:  0.98,
-          baseY: 0.018,
-          peakH: 1.22,
-          wallSide: 'NE',
-          nx: 10,
-          nz: 8,
-          chunks: 11,
-          seed: 1719,
-          clampBox: unionClamp
-        });
-        addBrokenWindowPanelChunk3D(mb, {
-          cx: -0.14, cy: 0.88, cz: 0.06,
-          w: 1.32, d: 0.98, thick: 0.19,
-          yaw: 0.42, pitch: -0.36, roll: 0.14,
-          clampBox: { minX: -0.96, maxX: 0.98, minZ: -1.4, maxZ: 0.96 }
-        });
-        // Wide ragged flat street scree & concrete-dust apron (`wy <= 0.025m < 0.032m`) spilling right up to the inner corner of the right pedestrian crosswalk!
-        addFlatStreetScreeApron3D(mb, {
-          cx: -0.45, cz: 0.65,
-          baseY: 0.0155,
-          rx: 1.56, rz: 1.52,
-          dirYaw: -0.58,
-          halfFan: false,
-          seed: 1723,
-          splinters: 22,
-          clampBox: { minX: -1.98, maxX: 1.0, minZ: -1.75, maxZ: 2.15 }
-        });
-      }
-      topFullHeight = 4.15;
+      if (!joinS) addPanelBreach3D(mb,-0.92,1,0.13,0.70,2.54,17,{reverse:true,layers:2});
+      topFullHeight = 2.72;
     } else if (collapseMode === 'upper_impact') {
-      // Zone 1 (`front_left_6x2`, right section `x = 4..5, y = 8..9`):
-      //   - Deep diagonal V-shaped blowout opening the front south & right east walls of `(5,9)` down to the top of `1F` (`h ~ 2.4..3.2m`)!
-      //   - Inside the open amphitheater (`3F..5F` rear-left -> `1F..2F` front-right): bright ochre-brick & lime-plaster rooms,
-      //     layered cascade of `3` broken light-ash hollow-core slabs + `1` half-window wall panel, narrow `#161719` soot tongues,
-      //     full-edge 3D light-ash talus + wide street scree apron around the SE corner (`walkableViolations = 0`)!
-      const y1Top = 0.51 + 0.86 * PANEL_STEP; // ~1.20u on `(5,9)` so the V-breach opens all the way down to 1F!
-      const y2Top = 0.51 + 2 * PANEL_STEP;
-      if (joinS) {
-        // `(5, 8)` north-east cell: `2F..3F` rear backing + north apron talus
-        const hRear = 0.51 + 2.45 * PANEL_STEP;
-        mb.addBox(cx, hRear * 0.5, -0.08, Math.max(0.5, w - 0.18), hRear, Math.max(0.4, d - 0.28), sootCoreC, {
-          topCol: [0.28, 0.29, 0.30], noBottom: true, spec: 0.10, heat: 0.0
-        });
-        if (!joinN && edgeN >= -0.62) {
-          addContinuousRubbleTalus3D(mb, {
-            x0: xMin,
-            x1: xMax,
-            z0: -0.97,
-            z1: edgeN - 0.01,
-            baseY: 0.014,
-            peakH: 0.48,
-            wallSide: 'S',
-            nx: 7,
-            nz: 5,
-            chunks: 5,
-            seed: 508,
-            clampBox: { minX: -0.98, maxX: 0.98, minZ: -0.985, maxZ: edgeN - 0.01 }
-          });
+      if (!joinS && gx === cl.maxGx) {
+        addPanelBreach3D(mb,-3.28,0.90,0.14,1.05,4.75,13);
+        deck(-2.15,2.22,-0.21,1.65,1.22);
+        for (let i=0;i<4;i++) {
+          mb.addBox(-2.97+i*0.12,4.49-i*0.19,-0.45,0.20,0.28,1.94,soot,
+            { rotZ:-0.12, noBottom:true, spec:0.04 });
         }
-      } else {
-        // Anchor `(5, 9)`: local union of `x = 4..5, y = 8..9` is `x in [-3.0..+1.0], z in [-3.0..+1.0]`!
-        cellInfo.multiCellRuinAnchor = true;
-        mb.addBox(-0.18, y1Top * 0.5, -0.08, Math.max(0.5, w - 0.26), y1Top, Math.max(0.5, d - 0.24), [0.22, 0.23, 0.24], {
-          topCol: [0.32, 0.33, 0.34], noBottom: true, spec: 0.10, heat: 0.0
-        });
-        const craterClamp = { minX: -2.44, maxX: 0.96, minZ: -2.52, maxZ: 0.96 };
-        // 1a) Left upper tier (`x = 4`, `(4,9)` in front of intact 5F `(4,8)` at `z = -1.0`, `3F..4F` recessed cleanly inside broken concrete shell!):
-        addOrthogonalApartmentBay3D(mb, {
-          x0: -2.62,
-          x1: -0.84,
-          z0: -0.98,
-          z1:  0.44,
-          baseY: y2Top,
-          stories: 2,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: true,
-          rightWall: false,
-          shelves: true,
-          stepDownDir: 1,
-          seed: 4587,
-          clampBox: { minX: -2.72, maxX: 0.96, minZ: -2.52, maxZ: 0.96 }
-        });
-        // 1b) Right deep V-amphitheater (`x = 5`, `(5,8)+(5,9)`, `2F..4F` opening all the way down to `y1Top` toward SE camera, zero sticking tray rim!):
-        addOrthogonalApartmentBay3D(mb, {
-          x0: -1.02,
-          x1:  0.72,
-          z0: -2.44,
-          z1:  0.46,
-          baseY: y1Top,
-          stories: 3,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: true,
-          rightWall: false,
-          midSplitZ: -0.96,
-          shelves: true,
-          stepDownDir: 1,
-          seed: 4589,
-          clampBox: craterClamp
-        });
-        // 2) Dense chunky concrete & brick rubble core tumbling from `2F` (`x = 4`) down into the blown `1F` SE throat (`x = 5`)!
-        addContinuousRubbleTalus3D(mb, {
-          x0: -2.28,
-          x1:  0.84,
-          z0: -0.92,
-          z1:  0.64,
-          baseY: y1Top + 0.02,
-          peakH: 0.88,
-          wallSide: 'NW',
-          tone: 'dark_bowl',
-          nx: 11,
-          nz: 6,
-          chunks: 10,
-          seed: 4591,
-          clampBox: craterClamp
-        });
-        // 3) Shingled 3-slab layered cascade (`3.6F -> 2.3F -> 1.6F -> 1.0F`, `#808589..#9ba0a4`) leaving upper `3F..4F` warm terracotta-brick rooms vividly open to Overview!
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [-1.86, y2Top + 1.48 * PANEL_STEP, -0.56],
-          botTarget: [-0.42, y2Top + 0.18,               0.36],
-          width: 1.18,
-          thick: 0.21,
-          roll: 0.12,
-          seed: 4593,
-          clampBox: { minX: -2.72, maxX: 0.96, minZ: -2.52, maxZ: 0.96 }
-        });
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [-0.36, y2Top + 0.96 * PANEL_STEP, -1.62],
-          botTarget: [ 0.72, y1Top + 0.44,              -0.08],
-          width: 1.16,
-          thick: 0.20,
-          roll: -0.11,
-          seed: 4595,
-          clampBox: craterClamp
-        });
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [-0.52, y2Top - 0.04,              -0.14],
-          botTarget: [ 0.82, y1Top - 0.24,               0.68],
-          width: 1.14,
-          thick: 0.19,
-          roll: 0.09,
-          seed: 4596,
-          clampBox: craterClamp
-        });
-        addBrokenWindowPanelChunk3D(mb, {
-          cx: 0.08, cy: y1Top + 0.52, cz: 0.22,
-          w: 1.24, d: 0.92, thick: 0.19,
-          yaw: -0.34, pitch: -0.38, roll: 0.12,
-          clampBox: craterClamp
-        });
-        // 4) Wide full-edge 3D light-ash rubble talus wrapping the entire `x = 4..5` south setback AND SE corner (`z up to 0.985, x up to 0.985`)!
-        addContinuousRubbleTalus3D(mb, {
-          x0: -2.86,
-          x1:  0.98,
-          z0:  0.46,
-          z1:  0.985,
-          baseY: 0.014,
-          peakH: 0.84,
-          wallSide: 'N',
-          nx: 15,
-          nz: 6,
-          chunks: 14,
-          seed: 4597,
-          clampBox: { minX: -2.96, maxX: 0.99, minZ: 0.44, maxZ: 0.99 }
-        });
-        addContinuousRubbleTalus3D(mb, {
-          x0:  0.54,
-          x1:  0.985,
-          z0: -0.82,
-          z1:  0.985,
-          baseY: 0.014,
-          peakH: 0.88,
-          wallSide: 'W',
-          nx: 5,
-          nz: 9,
-          chunks: 8,
-          seed: 4599,
-          clampBox: { minX: 0.50, maxX: 0.99, minZ: -0.92, maxZ: 0.99 }
-        });
-        // Ragged flat street scree & dust apron (`wy <= 0.025m < 0.032m`) spilling visibly past the curb onto the SE intersection!
-        addFlatStreetScreeApron3D(mb, {
-          cx: 0.32, cz: 0.82,
-          baseY: 0.016,
-          rx: 2.38, rz: 1.56,
-          dirYaw: 0.36,
-          halfFan: false,
-          seed: 4603,
-          splinters: 24,
-          clampBox: { minX: -2.95, maxX: 2.35, minZ: -1.1, maxZ: 2.35 }
-        });
+        deck(-2.85,3.06,-0.42,1.07,1.13);
+        deck(-2.93,4.92,-2.19,1.31,1.16);
+        deck(-1.58,4.69,-2.34,1.50,0.85);
+        // Roof membrane peeling off the north edge of the corner.
+        for (let i=0;i<4;i++) {
+          mb.addBox(-2.6+0.83*i,4.67-0.24*i,-2.34,0.91,0.24,0.93,
+            [0.099,0.101,0.104],{rotZ:-0.19-0.07*i,noBottom:true,spec:0.04});
+        }
+        // The last intact party wall and a burned strip around the torn roof.
+        mb.addBox(-3.04,3.52,-1.03,0.15,2.65,2.91,soot,{noBottom:true});
+        for (let i=0;i<5;i++) {
+          const height = 0.52+0.55*Math.sin(i*0.7);
+          mb.addBox(-3.13-i*0.16,4.68-height/2,0.548,0.16,height,0.018,soot,{noBottom:true});
+        }
+        for (let i=0; i<4; i++) {
+          deck(-3.1-i*0.18,4.944+i*0.003,-2.23+i*0.24,1.42-i*0.17,0.31,[0.026,0.026,0.028]);
+        }
       }
-      topFullHeight = y2Top + 3 * PANEL_STEP + 0.25;
+      topFullHeight = PANEL_WALL_H;
     } else {
-      // Zone 3 (`east_back_gutted_3x2`, `x = 15..17, y = 5..6`):
-      //   - Front-left & center south wall (`x = 15..16, y = 6`) carved down to torn `1F` (`~1.7..2.9m`) with piers & half-windows!
-      //   - Rear-right corner (`x = 16..17, y = 5`) rises in ragged steps to `3F..4F` with an overhanging black tar-roof remnant!
-      //   - Whole amphitheater opens toward Overview camera: 2-3 tiers of bright ochre-brick & lime-plaster room cells,
-      //     `3` multi-directional light-ash slabs + `2` half-window wall panels, and wide rubble talus at the front-left corner & south plinth!
-      const relX = gx - cl.minGx;
-      const isNorth = joinS;
-      const cellCoreH = (!isNorth && relX <= 1)
-        ? 0.62 // Torn `1F` floor level on `(15,6)` & `(16,6)` so the bowl opens deep toward the camera!
-        : (0.51 + (isNorth && relX >= 1 ? 1.82 : 1.15) * PANEL_STEP);
-      mb.addBox(cx, cellCoreH * 0.5, cz, Math.max(0.5, w - 0.18), cellCoreH, Math.max(0.5, d - 0.18), [0.22, 0.23, 0.24], {
-        topCol: [0.32, 0.33, 0.34], noBottom: true, spec: 0.10, heat: 0.0
-      });
-
-      if (isNorth && relX === 2) {
-        // Surviving `4F` NE corner overhanging black tar-roof remnant + thin `0.16m` concrete parapet on `(17, 5)`!
-        const y4Roof = 0.51 + 4 * PANEL_STEP;
-        const rH = y4Roof - cellCoreH;
-        mb.addBox(0.16, cellCoreH + rH * 0.5, -0.22, 1.36, rH, 1.16, sootCoreC, {
-          topCol: roofBitDark, noBottom: true, spec: 0.10, heat: 0.0
-        });
-        // Overhanging jagged tar-roof slab lip jutting out over the `3F..4F` bowl!
-        mb.addBox(-0.12, y4Roof - 0.055, -0.08, 1.84, 0.11, 1.46, [0.435, 0.452, 0.466], {
-          topCol: roofBitDark, botCol: [0.056, 0.062, 0.068], noBottom: false, spec: 0.14
-        });
-        addPanelRoofRolls(mb, -0.78, edgeE - 0.18, edgeN + 0.18, 0.46, y4Roof + 0.003, roofBitRoll, false, true);
-        mb.addBox(0.06, y4Roof + 0.08, edgeN + 0.08, 1.58, 0.16, 0.16, parapetSideCol, { topCol: parapetTopCol, noBottom: true, spec: 0.15 });
-        mb.addBox(edgeE - 0.08, y4Roof + 0.08, -0.14, 0.16, 0.16, 1.36, parapetSideCol, { topCol: parapetTopCol, noBottom: true, spec: 0.15 });
+      if (gx === cl.minGx+1 && !joinS) {
+        addPanelBreach3D(mb,-2.86,1.14,0.12,0.92,3.94,29,{reverse:true});
+        deck(1.84,3.84,-1.96,2.04,1.78);
+        // Partition behind the exposed return and two surviving floor strips.
+        mb.addBox(1.18,1.94,-1.65,0.22,3.67,2.28,soot,{noBottom:true});
+        for (const y of [1.31,2.12,2.93]) deck(1.76,y,-0.63,2.29,2.06);
+        deck(0.32,3.82,-2.28,1.29,1.14);
+        deck(1.98,3.78,-0.38,1.72,1.82);
+        deck(0.78,2.86,-0.12,0.91,1.42);
+        for (const [x,z,w,d] of [[1.38,-2.78,2.96,0.14],[2.81,-1.27,0.14,3.13],[2.31,0.49,1.04,0.14]]) {
+          deck(x,4.01,z,w,d,[0.24,0.25,0.26]);
+        }
       }
-
-      if (!isNorth && relX === 1) {
-        // Anchor `(16, 6)`: local union of `x = 15..17, y = 5..6` is `x in [-3.0..+3.0], z in [-3.0..+1.0]`!
-        cellInfo.multiCellRuinAnchor = true;
-        const bowlClamp = { minX: -2.84, maxX: 2.84, minZ: -2.84, maxZ: 0.64 };
-        const yBase1F = 0.62;
-        const yStep2F = 0.51 + 1.42 * PANEL_STEP;
-        // 1) Stepped 3D concrete-and-brick rubble amphitheater floor rising from `1F` at SW front-left up to `2F` at NE rear-right!
-        addContinuousRubbleTalus3D(mb, {
-          x0: -2.82,
-          x1:  2.78,
-          z0: -2.80,
-          z1:  0.62,
-          baseY: yBase1F,
-          peakH: 1.18,
-          wallSide: 'N',
-          tone: 'dark_bowl',
-          nx: 15,
-          nz: 9,
-          chunks: 14,
-          seed: 1606,
-          clampBox: bowlClamp
-        });
-        // 2) Recessed 2-tier ochre-brick (`#9c6444..#b87b56`) & lime-plaster (`#8f8679..#a69d8f`) room grid tucked STRICTLY inside the broken concrete shell!
-        addOrthogonalApartmentBay3D(mb, {
-          x0: -2.74,
-          x1:  0.72,
-          z0: -2.74,
-          z1:  0.38,
-          baseY: yBase1F + 0.08,
-          stories: 2,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: true,
-          rightWall: false,
-          midSplitX: -0.96,
-          midSplitZ: -1.08,
-          shelves: true,
-          stepDownDir: 1,
-          seed: 1607,
-          clampBox: bowlClamp
-        });
-        addOrthogonalApartmentBay3D(mb, {
-          x0:  0.56,
-          x1:  2.72,
-          z0: -2.72,
-          z1:  0.44,
-          baseY: yStep2F - 0.14,
-          stories: 2,
-          storyH: PANEL_STEP,
-          backWall: true,
-          leftWall: false,
-          rightWall: true,
-          midSplitZ: -0.94,
-          shelves: true,
-          stepDownDir: -1,
-          seed: 1609,
-          clampBox: bowlClamp
-        });
-        // 3) THREE natural-length shingled light-ash hollow-core slabs (`1.8..2.2m`, `#808589..#9ba0a4`) + TWO half-window broken exterior wall panels!
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [ 1.56, 0.51 + 2.86 * PANEL_STEP, -1.16],
-          botTarget: [ 0.16, yStep2F + 0.06,            0.28],
-          width: 1.28,
-          thick: 0.21,
-          roll: -0.12,
-          seed: 1611,
-          clampBox: bowlClamp
-        });
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [-2.28, 0.51 + 1.82 * PANEL_STEP, -1.84],
-          botTarget: [-1.22, yBase1F + 0.28,            0.22],
-          width: 1.22,
-          thick: 0.20,
-          roll: 0.11,
-          seed: 1613,
-          clampBox: bowlClamp
-        });
-        addLargeHollowCoreSlab3D(mb, {
-          topAnchor: [ 0.34, yStep2F + 0.38,           -0.58],
-          botTarget: [-1.36, yBase1F + 0.08,            0.48],
-          width: 1.18,
-          thick: 0.20,
-          roll: -0.09,
-          seed: 1615,
-          clampBox: bowlClamp
-        });
-        addBrokenWindowPanelChunk3D(mb, {
-          cx: -1.78, cy: yBase1F + 0.44, cz: 0.12,
-          w: 1.32, d: 0.94, thick: 0.19,
-          yaw: 0.36, pitch: -0.32, roll: 0.14,
-          clampBox: bowlClamp
-        });
-        addBrokenWindowPanelChunk3D(mb, {
-          cx: 1.18, cy: yStep2F + 0.44, cz: -0.12,
-          w: 1.28, d: 0.92, thick: 0.19,
-          yaw: -0.44, pitch: -0.34, roll: -0.11,
-          clampBox: bowlClamp
-        });
-        // 4) Wide full-edge 3D light-ash rubble talus along the south plinth (`z = 0.54..0.985`) & SW front-left corner (`x = -2.985..-2.45`)!
-        addContinuousRubbleTalus3D(mb, {
-          x0: -2.98,
-          x1:  2.96,
-          z0:  0.54,
-          z1:  0.985,
-          baseY: 0.014,
-          peakH: 0.68,
-          wallSide: 'N',
-          nx: 17,
-          nz: 5,
-          chunks: 14,
-          seed: 1617,
-          clampBox: { minX: -2.99, maxX: 2.98, minZ: 0.52, maxZ: 0.99 }
-        });
-        addContinuousRubbleTalus3D(mb, {
-          x0: -2.985,
-          x1: -2.42,
-          z0: -1.65,
-          z1:  0.985,
-          baseY: 0.014,
-          peakH: 0.82,
-          wallSide: 'E',
-          nx: 5,
-          nz: 10,
-          chunks: 8,
-          seed: 1619,
-          clampBox: { minX: -2.99, maxX: -2.38, minZ: -1.85, maxZ: 0.99 }
-        });
-        // Ragged flat street scree & concrete-dust apron (`wy <= 0.025m < 0.032m`) spilling past the curb around the SW front-left corner & south lane!
-        addFlatStreetScreeApron3D(mb, {
-          cx: -2.35, cz: 0.78,
-          baseY: 0.016,
-          rx: 2.42, rz: 1.58,
-          dirYaw: -0.42,
-          halfFan: false,
-          seed: 1623,
-          splinters: 24,
-          clampBox: { minX: -4.45, maxX: 2.9, minZ: -1.9, maxZ: 2.35 }
-        });
-      }
-      topFullHeight = 0.51 + 4 * PANEL_STEP + 0.25;
+      topFullHeight = 4.06;
     }
   } else if (isOpenMultiTop) {
     // Step 5.1: Authentic thin-walled 1-464 cellular apartment room cross-sections (dusty-ash luma = 24..36, ZERO pitch-black pits!),
