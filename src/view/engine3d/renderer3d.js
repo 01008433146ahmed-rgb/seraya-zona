@@ -1541,12 +1541,12 @@ export class Renderer3D {
           glW.viewport(0, 0, 1, 1);
           glW.colorMask(false, false, false, false);
           glW.depthMask(false);
-          glW.useProgram(P.program);
+          glW.useProgram(P.prog);
           this._bindPbrAttribs(P, dummyBuf);
           glW.drawArrays(glW.TRIANGLES, 0, 3);
           const S = this.shaders?.shadow;
-          if (S?.program) {
-            glW.useProgram(S.program);
+          if (S?.prog) {
+            glW.useProgram(S.prog);
             glW.bindBuffer(glW.ARRAY_BUFFER, dummyBuf.buf);
             if (S.a?.aPos >= 0) {
               glW.enableVertexAttribArray(S.a.aPos);
@@ -24070,18 +24070,18 @@ export class Renderer3D {
     const palConcPanel = [0.326, 0.331, 0.337];
     const palPanelBrownGrey = [0.338, 0.343, 0.350];
     const palPanelSlate = [0.308, 0.312, 0.318];
-    const palConcDark = [0.172, 0.175, 0.180];
+    const palConcDark = [0.306, 0.309, 0.314];
     const palSeamBand = [0.136, 0.139, 0.143];
     const palApronConc = [0.096, 0.099, 0.105];
-    const palRoofTar = [0.112, 0.115, 0.120];
-    const palRoofSlate = [0.128, 0.131, 0.137];
+    const palRoofTar = [0.201, 0.206, 0.212];
+    const palRoofSlate = [0.218, 0.223, 0.229];
     const palRoofParapet = [0.302, 0.307, 0.314];
     const palRoofParapetTop = [0.282, 0.287, 0.294];
     const palWinRecess = [0.166, 0.169, 0.174];
     const palWinVoid = [0.065, 0.068, 0.073];
     const palWinGlass = [0.078, 0.081, 0.086];
-    const palWinFrameLight = [0.236, 0.240, 0.246];
-    const palWinFrameWeath = [0.216, 0.220, 0.226];
+    const palWinFrameLight = [0.405, 0.410, 0.416];
+    const palWinFrameWeath = [0.366, 0.370, 0.376];
     const palWinSill = [0.304, 0.309, 0.316];
     const palLoggiaDark = [0.100, 0.103, 0.108];
     const outPanelFactoryLow = [
@@ -37314,6 +37314,7 @@ export class Renderer3D {
     if (isSquadCamCutActive && state.scenarioId === 'bakhmut') {
       gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
     }
+    gl.uniform1i(P.u.uOpaqueTerrain, 1);
     gl.uniform1f(P.u.uMatHint, 0.0);
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
     // Stage 2.23n Node 2.1: 2-Bit Stencil Occluder Mask (`0x00` ground/roads/curbs/craters/ramps/barricades/HQ berm/PO-2/outskirts/plinths,
@@ -37965,6 +37966,7 @@ export class Renderer3D {
       this._outerLitWindowsTrisCount = Math.floor(drawnLitVerts / 3);
     }
 
+    gl.uniform1i(P.u.uOpaqueTerrain, 0);
     // CRITICAL: Disable building camera-ray occlusion BEFORE drawing garrison figures & 3D units so soldiers NEVER dissolve!
     gl.uniform4f(P.u.uOcclStart, 0.0, 0.0, 0.0, 0.0);
 

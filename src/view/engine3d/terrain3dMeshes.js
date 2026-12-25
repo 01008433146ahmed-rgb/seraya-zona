@@ -513,43 +513,6 @@ function hashBldg255(a, b, salt = 0) {
   return (n ^ (n >>> 16)) >>> 0;
 }
 
-function addWindowSootPlume3D(mb, isZFace, sign, facePlane, uPos, yLintelTop, ww, maxTopY, hSeed) {
-  const availH = maxTopY - yLintelTop - 0.035;
-  if (availH < 0.16) return false;
-  // Stage 2.59 (?v=259a): Soft subtle vertical soot shading directly above blown-out windows (zero harsh black blotches!)
-  const fullPlumeH = Math.min(availH, 0.28 + ((hSeed % 5) * 0.030));
-  const drift = (((hSeed >>> 3) % 5) - 2) * 0.010;
-  const cCore = [0.048, 0.052, 0.058];
-  const cMid  = [0.082, 0.088, 0.098];
-  const cTip  = [0.118, 0.126, 0.138];
-  const y0 = yLintelTop + 0.008;
-  const y1 = y0 + fullPlumeH * 0.38;
-  const y2 = y0 + fullPlumeH * 0.74;
-  const y3 = y0 + fullPlumeH;
-  const hw0 = ww * 0.54;
-  const hw1 = ww * 0.46;
-  const hw2 = ww * 0.32;
-  const hw3 = ww * 0.16;
-  const pOff = facePlane + sign * 0.023;
-  const pushTrap = (yb, yt, uLb, uRb, uLt, uRt, col) => {
-    if (isZFace) {
-      if (sign > 0) {
-        mb.addQuad([uLb, yb, pOff], [uRb, yb, pOff], [uRt, yt, pOff], [uLt, yt, pOff], col, 0.03, 0.01);
-      } else {
-        mb.addQuad([uRb, yb, pOff], [uLb, yb, pOff], [uLt, yt, pOff], [uRt, yt, pOff], col, 0.03, 0.01);
-      }
-    } else if (sign > 0) {
-      mb.addQuad([pOff, yb, uRb], [pOff, yb, uLb], [pOff, yt, uLt], [pOff, yt, uRt], col, 0.03, 0.01);
-    } else {
-      mb.addQuad([pOff, yb, uLb], [pOff, yb, uRb], [pOff, yt, uRt], [pOff, yt, uLt], col, 0.03, 0.01);
-    }
-  };
-  pushTrap(y0, y1, uPos - hw0, uPos + hw0, uPos + drift * 0.4 - hw1, uPos + drift * 0.4 + hw1, cCore);
-  pushTrap(y1, y2, uPos + drift * 0.4 - hw1, uPos + drift * 0.4 + hw1, uPos + drift * 0.8 - hw2, uPos + drift * 0.8 + hw2, cMid);
-  pushTrap(y2, y3, uPos + drift * 0.8 - hw2, uPos + drift * 0.8 + hw2, uPos + drift - hw3, uPos + drift + hw3, cTip);
-  return true;
-}
-
 function addWallShrapnelSpallCluster3D(mb, isZFace, sign, facePlane, uCenter, yCenter, spanU, spanY, hSeed) {
   // Stage 2.59 (?v=259a): Suppress speckled wall pockmark blotches for clean cold dark-slate concrete facades
   void mb; void isZFace; void sign; void facePlane; void uCenter; void yCenter; void spanU; void spanY; void hSeed;
@@ -1460,9 +1423,9 @@ function addBakhmutStitchedBuildingCell(
     const bucket = parity === 0 ? panelFactoryLow : panelFactoryHigh;
     return shiftAsh(bucket[hVal % bucket.length]);
   };
-  const seamMortarCol      = [0.136, 0.139, 0.143];
-  const seamBevelAoCol     = [0.156, 0.159, 0.164];
-  const plinthCol          = [0.172, 0.175, 0.180];
+  const seamMortarCol      = [0.171, 0.174, 0.178];
+  const seamBevelAoCol     = [0.194, 0.197, 0.202];
+  const plinthCol          = [0.338, 0.341, 0.345];
   const plinthVentVoid     = [0.026, 0.028, 0.031];
   const revealSideCol      = [0.168, 0.171, 0.176];
   const revealTopCol       = [0.094, 0.097, 0.101];
@@ -1473,7 +1436,6 @@ function addBakhmutStitchedBuildingCell(
   const balcSlabTopCol     = [0.292, 0.297, 0.304];
   const balcSlabEdgeCol    = [0.348, 0.353, 0.360];
   const balcSoffitAoCol    = [0.088, 0.091, 0.096];
-  const balcUnderWallAoCol = [0.126, 0.129, 0.134];
   const balcScreenTones = [
     [0.356, 0.361, 0.368],
     [0.324, 0.329, 0.336],
@@ -1482,13 +1444,13 @@ function addBakhmutStitchedBuildingCell(
   ];
   const balcWellAoCol      = [0.092, 0.095, 0.100];
   const balcRailCol        = [0.372, 0.378, 0.386];
-  const nightGlassA        = [0.074, 0.077, 0.082];
-  const nightGlassB        = [0.082, 0.085, 0.090];
-  const nightGlassDeep     = [0.065, 0.068, 0.073];
-  const framePaintLight    = [0.236, 0.240, 0.246];
-  const framePaintWeath    = [0.216, 0.220, 0.226];
-  const roofBitDark        = [0.118, 0.121, 0.126];
-  const roofBitRoll        = [0.134, 0.137, 0.143];
+  const nightGlassA        = [0.102, 0.108, 0.116];
+  const nightGlassB        = [0.111, 0.117, 0.125];
+  const nightGlassDeep     = [0.082, 0.087, 0.094];
+  const framePaintLight    = [0.445, 0.450, 0.456];
+  const framePaintWeath    = [0.392, 0.396, 0.402];
+  const roofBitDark        = [0.203, 0.208, 0.214];
+  const roofBitRoll        = [0.220, 0.225, 0.231];
   const parapetSideCol     = [0.302, 0.307, 0.314];
   const parapetFasciaCol   = [0.336, 0.341, 0.348];
   const parapetTopCol      = [0.286, 0.291, 0.298];
@@ -1729,18 +1691,36 @@ function addBakhmutStitchedBuildingCell(
         emitOrientedQuad(pt(u1, y0, d1), pt(u1, y0, d0), pt(u1, y1, d0), pt(u1, y1, d1), -uNxPos, 0, -uNzPos, sideC, spec, 0.02);
       }
     };
-    // Emit a flat panel rectangle [pU0..pU1] x [pY0..pY1] at depth pD with a clean rectangular cutout [cU0..cU1] x [cY0..cY1] (0 overlap!)
-    const panelWithOpening = (pU0, pU1, pY0, pY1, cU0, cU1, cY0, cY1, pD, col, spec = 0.14) => {
+    // Use the existing slab triangles. Negative aMat.y encodes the wear type
+    // and local height, aMat.x spans the panel width. See PBR_FRAG.
+    const weatheredFace = (u0, u1, y0, y1, col, soot, runoff, depth = 0) => {
+      const tag = soot ? (runoff ? 5 : 3) : 1;
+      const vertex = (u, v) => {
+        const pos = pt(u ? u1 : u0, v ? y1 : y0, depth);
+        mb.pushVertex(pos[0], pos[1], pos[2], outNx, 0, outNz, col, u, -tag - v);
+      };
+      const forward = isZ ? sign > 0 : sign < 0;
+      const left = forward ? 0 : 1, right = 1 - left;
+      vertex(left, 0); vertex(right, 0); vertex(right, 1);
+      vertex(left, 0); vertex(right, 1); vertex(left, 1);
+    };
+    const panelWithOpening = (pU0, pU1, pY0, pY1, cU0, cU1, cY0, cY1, pD, col, spec = 0.14, wear = null) => {
       const oU0 = Math.max(pU0, Math.min(pU1, cU0));
       const oU1 = Math.max(pU0, Math.min(pU1, cU1));
       const oY0 = Math.max(pY0, Math.min(pY1, cY0));
       const oY1 = Math.max(pY0, Math.min(pY1, cY1));
-      if (oY0 > pY0 + 1e-4) quadFace(pU0, pU1, pY0, oY0, pD, col, spec);
-      if (pY1 > oY1 + 1e-4) quadFace(pU0, pU1, oY1, pY1, pD, col, spec);
+      if (oY0 > pY0 + 1e-4) {
+        if (wear && !wear.balcony) weatheredFace(pU0, pU1, pY0, oY0, col, false, true, pD);
+        else quadFace(pU0, pU1, pY0, oY0, pD, col, spec);
+      }
+      if (pY1 > oY1 + 1e-4) {
+        if (wear?.soot || wear?.slabAbove) weatheredFace(pU0, pU1, oY1, pY1, col, wear.soot, wear.slabAbove, pD);
+        else quadFace(pU0, pU1, oY1, pY1, pD, col, spec);
+      }
       if (oU0 > pU0 + 1e-4 && oY1 > oY0 + 1e-4) quadFace(pU0, oU0, oY0, oY1, pD, col, spec);
       if (pU1 > oU1 + 1e-4 && oY1 > oY0 + 1e-4) quadFace(oU1, pU1, oY0, oY1, pD, col, spec);
     };
-    return { isZ, sign, outNx, outNz, faceOuter, spanMin, spanMax, span: spanMax - spanMin, pt, quadFace, revealInward, panelWithOpening };
+    return { isZ, sign, outNx, outNz, faceOuter, spanMin, spanMax, span: spanMax - spanMin, pt, quadFace, revealInward, panelWithOpening, weatheredFace };
   };
 
   // ═══════════════════════════════════════════════════════════════════════════
@@ -2116,7 +2096,7 @@ function addBakhmutStitchedBuildingCell(
         peakWallH: peakH,
         lowWallH: lowStumpB,
         upperMidWindows: 0,
-        sootPlumes: 1,
+        sootPlumes: 0,
         shrapnelPockmarks: 0,
         facadeAcUnits: 0,
         roofExhaustUnits: 0,
@@ -2186,7 +2166,7 @@ function addBakhmutStitchedBuildingCell(
   let cellSootPlumesCount = 0;
   const graffitiRole = cellInfo.graffitiRole || null; // 'left' | 'right' on left front 5F South upper blind prostenok
 
-  // Step 2.3 (feat/v1.2-panel-city): Seamless feather-edged vertex-gradient wear & stencil helpers (0 new sampler2D, 0 sharp boxes!)
+  // Interpolated color for the painted stencil only.
   const pushSmoothFaceTri = (f, pA, cA, hA, pB, cB, hB, pC, cC, hC, spec = 0.11) => {
     const ux = pB[0] - pA[0], uy = pB[1] - pA[1], uz = pB[2] - pA[2];
     const vx = pC[0] - pA[0], vy = pC[1] - pA[1], vz = pC[2] - pA[2];
@@ -2206,76 +2186,6 @@ function addBakhmutStitchedBuildingCell(
   const pushSmoothFaceQuad = (f, p0, c0, h0, p1, c1, h1, p2, c2, h2, p3, c3, h3, spec = 0.11) => {
     pushSmoothFaceTri(f, p0, c0, h0, p1, c1, h1, p2, c2, h2, spec);
     pushSmoothFaceTri(f, p0, c0, h0, p2, c2, h2, p3, c3, h3, spec);
-  };
-
-  // Step 3.3: Ultra-smooth 9-ray x 4-ring Gaussian-falloff radial soot fan (ZERO harsh triangular edges on ash-grey concrete!)
-  const emitSoftSootFan3D = (f, uOrigin, yBase, halfWBot, halfWTop, hPlume, driftU, panelCol, uMinL, uMaxL, yMaxL) => {
-    const clU = (u) => Math.max(uMinL, Math.min(uMaxL, u));
-    const clY = (y) => Math.max(plinthTop + 0.02, Math.min(yMaxL, y));
-    if (yMaxL - yBase < 0.08) return;
-    const dOff = -0.0052;
-    const sootCore = [0.056, 0.059, 0.064];
-    const mixSoot = (w) => [
-      sootCore[0] * w + panelCol[0] * (1.0 - w),
-      sootCore[1] * w + panelCol[1] * (1.0 - w),
-      sootCore[2] * w + panelCol[2] * (1.0 - w)
-    ];
-    const cPt = f.pt(clU(uOrigin), clY(yBase), dOff);
-    const cCol = mixSoot(0.76);
-    const cHeat = 0.34;
-    const ringScales = [0.24, 0.50, 0.76, 1.00];
-    const ringWeights = [0.60, 0.32, 0.10, 0.00];
-    const ringHeats = [0.27, 0.15, 0.06, 0.03];
-    const ringCols = ringWeights.map(mixSoot);
-    const nSegs = 8;
-    const ringsPts = ringScales.map((rs) => {
-      const arr = [];
-      for (let ai = 0; ai <= nSegs; ai++) {
-        const a = (ai / nSegs) * Math.PI;
-        const ca = -Math.cos(a);
-        const sa = Math.sin(a);
-        const saR = sa * rs;
-        const wCur = (halfWBot + (halfWTop - halfWBot) * saR) * rs;
-        arr.push(f.pt(clU(uOrigin + driftU * saR + ca * wCur), clY(yBase + hPlume * saR), dOff));
-      }
-      return arr;
-    });
-    for (let i = 0; i < nSegs; i++) {
-      pushSmoothFaceTri(f, cPt, cCol, cHeat, ringsPts[0][i], ringCols[0], ringHeats[0], ringsPts[0][i + 1], ringCols[0], ringHeats[0], 0.12);
-      for (let r = 0; r < ringScales.length - 1; r++) {
-        const specR = r === ringScales.length - 2 ? 0.14 : 0.13;
-        pushSmoothFaceQuad(
-          f,
-          ringsPts[r][i], ringCols[r], ringHeats[r],
-          ringsPts[r + 1][i], ringCols[r + 1], ringHeats[r + 1],
-          ringsPts[r + 1][i + 1], ringCols[r + 1], ringHeats[r + 1],
-          ringsPts[r][i + 1], ringCols[r], ringHeats[r],
-          specR
-        );
-      }
-    }
-    cellSootPlumesCount++;
-  };
-
-  // Feathered 3-strip vertical rainwater runoff streak (left, right & bottom vertices === exact panelCol -> ZERO sharp edge!)
-  const emitVerticalRainDrip3D = (f, uCenter, halfW, yTop, yBot, panelCol, strength = 0.38, uMinL = -2, uMaxL = 2) => {
-    const y0 = Math.max(plinthTop + 0.02, yBot);
-    const y1 = yTop;
-    if (y1 - y0 < 0.05) return;
-    const uL = Math.max(uMinL, uCenter - halfW);
-    const uM = Math.max(uMinL, Math.min(uMaxL, uCenter));
-    const uR = Math.min(uMaxL, uCenter + halfW);
-    if (uR - uL < 0.015) return;
-    const dOff = -0.0022;
-    const streakDark = [
-      panelCol[0] * (1.0 - strength),
-      panelCol[1] * (1.0 - strength * 0.97),
-      panelCol[2] * (1.0 - strength * 0.93)
-    ];
-    const pBL = f.pt(uL, y0, dOff), pBM = f.pt(uM, y0, dOff), pBR = f.pt(uR, y0, dOff);
-    const pTL = f.pt(uL, y1, dOff), pTM = f.pt(uM, y1, dOff), pTR = f.pt(uR, y1, dOff);
-    pushSmoothFaceQuad(f, pBL, panelCol, 0.03, pBM, panelCol, 0.03, pTM, streakDark, 0.36, pTL, panelCol, 0.03, 0.12);
-    pushSmoothFaceQuad(f, pBM, panelCol, 0.03, pBR, panelCol, 0.03, pTR, panelCol, 0.03, pTM, streakDark, 0.36, 0.12);
   };
 
   // Faded cold-whitish matte vector stencil Cyrillic «СЕРАЯ ЗОНА» with concrete-seam gaps & worn drips (0 emissive/neon!)
@@ -2499,9 +2409,6 @@ function addBakhmutStitchedBuildingCell(
     const uNx = f.isZ ? 1 : 0;
     const uNz = f.isZ ? 0 : 1;
 
-    // 1. Deep baked under-balcony contact shadow strip (vertex AO) on the wall directly beneath the slab
-    f.quadFace(u0 - 0.030, u1 + 0.030, Math.max(plinthTop, slabBotY - 0.215), slabBotY, -0.002, isDamagedBalcony ? breachCharWallCol : balcUnderWallAoCol, 0.07);
-
     // 2. Reinforced-concrete balcony slab (d in [-outProj .. 0.0]): when damaged, expose bare chipped cold-concrete slab & spall edge!
     const slabEdgeC = isDamagedBalcony ? fractureLightCol : balcSlabEdgeCol;
     const slabTopC = isDamagedBalcony ? fractureSlabTopCol : balcWellAoCol;
@@ -2524,8 +2431,6 @@ function addBakhmutStitchedBuildingCell(
         emitOrientedQuad(f.pt(su0, slabTopY, 0.0), f.pt(su0, slabTopY, dOut), f.pt(su0, stubTopY, dOut), f.pt(su0, stubTopY, 0.0), -uNx, 0, -uNz, fractureLightCol, 0.15, 0.02);
         emitOrientedQuad(f.pt(su1, slabTopY, dOut), f.pt(su1, slabTopY, 0.0), f.pt(su1, stubTopY, 0.0), f.pt(su1, stubTopY, dOut), uNx, 0, uNz, fractureLightCol, 0.15, 0.02);
       };
-      // Soot-blackened inner slab patch behind exposed broken screen
-      emitOrientedQuad(f.pt(u0 + 0.04, slabTopY + 0.002, 0.0), f.pt(u1 - 0.04, slabTopY + 0.002, 0.0), f.pt(u1 - 0.04, slabTopY + 0.002, -outProj * 0.58), f.pt(u0 + 0.04, slabTopY + 0.002, -outProj * 0.58), 0, 1, 0, breachCharWallCol, 0.06, 0.0);
       if ((pHash & 1) === 0) {
         // Variant A: Half of balcony screen torn completely off, exposing bare concrete slab + stepped jagged break & bent steel rail stub
         const keepLeft = ((pHash >>> 3) & 1) === 0;
@@ -2718,8 +2623,7 @@ function addBakhmutStitchedBuildingCell(
           ((breachCorner === 'SE' && (sideKey === 'S' || sideKey === 'E') && c === 1) ||
            (breachCorner === 'SW' && ((sideKey === 'S' && c === 0) || (sideKey === 'W' && c === 1))))
         );
-        const baseSlabCol = samplePanel1464Col(fl, globalPanelCol, sideSalt);
-        const pCol = isUnderBreachBay ? shadeCol(baseSlabCol, 0.76) : baseSlabCol;
+        const pCol = samplePanel1464Col(fl, globalPanelCol, sideSalt);
 
         // Step 2.2: Stepped jagged panel cutout for artillery corner breaches & collapsed 1x2 entrance wing!
         if (isBayBlownAt(fl, c)) {
@@ -2746,7 +2650,8 @@ function addBakhmutStitchedBuildingCell(
             const emitWallTooth = (u0, u1, y0, y1) => {
               if (u1 - u0 < 0.03 || y1 - y0 < 0.03) return;
               const fracSideC = f.isZ ? fractureLightCol : fractureSideBright;
-              f.quadFace(u0, u1, y0, y1, 0.0, pCol, 0.14);
+              if (fl === floors - 1 || (fl > 0 && isBayBlownAt(fl - 1, c))) f.weatheredFace(u0, u1, y0, y1, pCol, true, false);
+              else f.quadFace(u0, u1, y0, y1, 0.0, pCol, 0.14);
               f.revealInward(u0, u1, y0, y1, 0.0, panelThick, null, fractureLightCol, fracSideC, 0.16);
               // Top fractured concrete step face (normal +Y, crisp cold concrete spall luma = 60..74!)
               emitOrientedQuad(f.pt(u0, y1, panelThick), f.pt(u1, y1, panelThick), f.pt(u1, y1, 0.0), f.pt(u0, y1, 0.0), 0, 1, 0, fractureLightCol, 0.16, 0.02);
@@ -2767,13 +2672,6 @@ function addBakhmutStitchedBuildingCell(
         // Step 3.1: Authentic blind two-panel Soviet 1-464 concrete end-wall (`edgeSpanCells === 1`) — ZERO windows, ZERO balconies!
         if (isBlindEndWall1464) {
           f.quadFace(pU0, pU1, pY0, pY1, 0.0, pCol, 0.14);
-          if (((fl + c + gx + gy) & 1) === 0) {
-            const dripU = c === 0 ? (pU1 - 0.075) : (pU0 + 0.075);
-            emitVerticalRainDrip3D(f, dripU, 0.050, pY1, pY0 + 0.14, pCol, 0.24, pU0, pU1);
-          }
-          if (isUnderBreachBay) {
-            emitSoftSootFan3D(f, pMidU, pY1 - 0.16, 0.26, 0.42, 0.34, (c === 0 ? -0.10 : 0.10), pCol, pU0, pU1, pY1);
-          }
           continue;
         }
 
@@ -2782,13 +2680,6 @@ function addBakhmutStitchedBuildingCell(
         if (isGraffitiBlindUpperPanel) {
           f.quadFace(pU0, pU1, pY0, pY1, 0.0, pCol, 0.14);
           continue;
-        }
-
-        // Soft diagonal soot plume rising across panels directly adjacent to / above 4-5F corner breaches!
-        if (isUnderBreachBay) {
-          emitSoftSootFan3D(f, pMidU, pY1 - 0.16, 0.28, 0.44, 0.34, (c === 0 ? -0.10 : 0.10), pCol, pU0, pU1, pY1);
-        } else if (breachCorner && fl >= 3) {
-          emitSoftSootFan3D(f, (c === 0 ? pU1 - 0.06 : pU0 + 0.06), pY0 + 0.12, 0.18, 0.36, pH * 0.82, (c === 0 ? -0.18 : 0.18), pCol, pU0, pU1, pY1);
         }
 
         // Case 3A: Ground-floor compact recessed stairwell entrance niche (strictly inside AABB!)
@@ -2819,6 +2710,10 @@ function addBakhmutStitchedBuildingCell(
           fl >= 1 &&
           !isStairwellCol
         );
+        const burned = fl >= 1 && !isStairwellCol && (pHash % 100) < 18;
+        const slabAbove = has1464BalconiesOnFace && fl + 1 < floors &&
+          !(hasDoorOnFace && c === doorCol) && !isBayBlownAt(fl + 1, c);
+        if (burned) cellSootPlumesCount++;
 
         if (wantProjectingBalcony) {
           // Case 3B: Projecting 1-464 balcony (<= 0.100u) + deep dark shadowed loggia niche (luma = 14..22)
@@ -2828,7 +2723,7 @@ function addBakhmutStitchedBuildingCell(
             (breachCorner === 'SE' && (sideKey === 'S' || sideKey === 'E') && c === 0 && (fl === 2 || fl === 3)) ||
             (breachCorner === 'SW' && ((sideKey === 'S' && c === 1) || (sideKey === 'W' && c === 0)) && (fl === 2 || fl === 3))
           );
-          const isBurnedBalcony = Boolean(isAdjBreachBalc || (fl >= 2 && (pHash % 11 === 0)));
+          const isBurnedBalcony = isAdjBreachBalc || burned;
           const bHalfW = Math.min(0.340, pW * 0.425);
           const slabBotY = pY0 - 0.006;
           emitBalcony1464(f, pMidU, bHalfW, slabBotY, pH, pHash, isBurnedBalcony);
@@ -2851,7 +2746,8 @@ function addBakhmutStitchedBuildingCell(
           const nicheBackCol = isBurnedBalcony ? breachCharWallCol : loggiaNicheAoCol;
           const nicheSideCol = isBurnedBalcony ? breachCharVoidCol : balcWellAoCol;
 
-          f.panelWithOpening(pU0, pU1, pY0, pY1, logU0, logU1, logY0, logY1, 0.0, pCol, 0.14);
+          f.panelWithOpening(pU0, pU1, pY0, pY1, logU0, logU1, logY0, logY1, 0.0, pCol, 0.14,
+            { balcony: true, soot: burned, slabAbove });
           f.revealInward(logU0, logU1, logY0, logY1, 0.0, logDepth, isBurnedBalcony ? breachCharVoidCol : balcSoffitAoCol, nicheSideCol, nicheSideCol, 0.06);
           f.quadFace(logU0, logU1, logY0, logY1, logDepth, nicheBackCol, 0.06, 0.0);
 
@@ -2875,15 +2771,6 @@ function addBakhmutStitchedBuildingCell(
             f.quadFace(bwU0 + 0.015, bwU1 - 0.015, transomY - 0.013, transomY + 0.013, fDepth - 0.002, logFrameCol, 0.12);
           }
           cellWindowFramesCount++;
-
-          const balcU0 = pMidU - bHalfW;
-          const balcU1 = pMidU + bHalfW;
-          emitVerticalRainDrip3D(f, balcU0 + 0.035, 0.055, slabBotY, slabBotY - 0.30, pCol, isBurnedBalcony ? 0.44 : 0.34, pU0, pU1);
-          emitVerticalRainDrip3D(f, balcU1 - 0.035, 0.055, slabBotY, slabBotY - 0.26, pCol, isBurnedBalcony ? 0.42 : 0.32, pU0, pU1);
-          if (isBurnedBalcony) {
-            const drift = ((pHash & 1) ? 0.14 : -0.14);
-            emitSoftSootFan3D(f, (bwU0 + bwU1) * 0.5, logY1 - 0.01, 0.24, 0.42, Math.min(0.46, (h - 0.04) - logY1), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
-          }
           continue;
         }
 
@@ -2894,23 +2781,15 @@ function addBakhmutStitchedBuildingCell(
         const wY1 = isStairwellCol ? (pY0 + pH * 0.69) : (pY0 + pH * 0.73);
         const wU0 = pMidU - wHalfW;
         const wU1 = pMidU + wHalfW;
-        const hasBattleSootWisp = Boolean(fl >= 2 && !isStairwellCol && ((pHash % 13) === 0));
-
-        f.panelWithOpening(pU0, pU1, pY0, pY1, wU0, wU1, wY0, wY1, 0.0, pCol, 0.14);
+        f.panelWithOpening(pU0, pU1, pY0, pY1, wU0, wU1, wY0, wY1, 0.0, pCol, 0.14,
+          { balcony: false, soot: burned, slabAbove });
         f.revealInward(wU0, wU1, wY0, wY1, 0.0, winDepth, revealTopCol, revealSillCol, revealSideCol, 0.11);
-        const glassCol = hasBattleSootWisp
+        const glassCol = burned
           ? breachCharVoidCol
           : (((pHash >>> 5) % 3 === 0) ? nightGlassDeep : ((pHash & 1) ? nightGlassA : nightGlassB));
-        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, hasBattleSootWisp ? 0.05 : 0.16, 0.01);
+        f.quadFace(wU0, wU1, wY0, wY1, winDepth, glassCol, burned ? 0.05 : 0.16, 0.01);
 
-        emitSovietWindowFrameAndSill(f, wU0, wU1, wY0, wY1, winDepth, isStairwellCol, pHash, hasBattleSootWisp);
-        if (hasBattleSootWisp) {
-          const drift = ((pHash & 1) ? 0.14 : -0.14);
-          emitSoftSootFan3D(f, pMidU, wY1 - 0.01, wHalfW * 0.88, wHalfW * 1.38, Math.min(0.42, (h - 0.03) - wY1), drift, pCol, pU0 + 0.01, pU1 - 0.01, h - 0.02);
-        }
-
-        const dripCornerU = (pHash & 1) ? (wU0 + 0.032) : (wU1 - 0.032);
-        emitVerticalRainDrip3D(f, dripCornerU, 0.052, wY0 - 0.022, pY0 + 0.02, pCol, 0.34, pU0, pU1);
+        emitSovietWindowFrameAndSill(f, wU0, wU1, wY0, wY1, winDepth, isStairwellCol, pHash, burned);
       }
     }
 
@@ -2944,10 +2823,6 @@ function addBakhmutStitchedBuildingCell(
           f.quadFace(avU0, avU1, avY0, avY1, 0.042, plinthVentVoid, 0.04);
         } else {
           f.quadFace(pU0, pU1, frY0, frY1, 0.0, frCol, 0.14);
-        }
-        if (!(graffitiRole && sideKey === 'S')) {
-          const parDripU = ((gx + gy + c) & 1) ? (pU0 + 0.12) : (pU1 - 0.12);
-          emitVerticalRainDrip3D(f, parDripU, 0.056, frY1, frY0 - 0.24, frCol, 0.31, pU0, pU1);
         }
       }
     }
@@ -3268,7 +3143,7 @@ function addBakhmutStitchedBuildingCell(
       balconies1464Count: cellBalconiesCount,
       blindEndWallFacesCount: cellBlindEndWallsCount,
       windowFrames1464Count: cellWindowFramesCount,
-      sootPlumes: cellSootPlumesCount + (breachCorner ? 2 : 0),
+      sootPlumes: cellSootPlumesCount,
       hasGraffitiStencil: Boolean(graffitiRole),
       shrapnelPockmarks: 0,
       facadeAcUnits: 0,
@@ -3385,9 +3260,6 @@ function addBuildingVariant(mb, cx, baseY, cz, variant, weather, isDamaged, rng,
           mb.addBox(x + ox + ww * 0.51, wy, fz + side * 0.026, 0.034, wh, 0.048, frameCol, { spec: 0.14 });
           if (!isBroken) {
             mb.addBox(x + ox, wy, fz + side * 0.024, 0.018, wh * 0.96, 0.016, [0.22, 0.23, 0.24], { spec: 0.14 });
-          }
-          if (isBurnedSoot) {
-            addWindowSootPlume3D(mb, true, side, z + side * (d * 0.5), x + ox, wy + wh * 0.56, ww, yStart + h + 0.10, hash + (side > 0 ? 3 : 19));
           }
           if (floors >= 3 && fl >= 1 && (hash % 11) < 3 && Math.abs(ox) < w * 0.36) {
             const yAc = wy - wh * 0.54 - 0.14;

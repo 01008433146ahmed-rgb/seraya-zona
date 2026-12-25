@@ -253,10 +253,9 @@ function buildMaterialTextures512() {
       const isRecessedFrame = (px >= 24 && px <= 44 && py >= 16 && py <= 38) && ((x >> 7) ^ (y >> 7)) & 1;
       const isFrameEdge = isRecessedFrame && (px <= 26 || px >= 42 || py <= 18 || py >= 36);
 
-      // Step 3.1 (feat/v1.2-panel-city): Cold ash-grey Soviet precast reinforced concrete aggregate without plastic blue cast
-      // (strictly B >= G >= R with restrained mineral coolness so lit walls stay in B - R = +4..9 at luma 58..68!)
-      let lum = (0.90 + (grain - 0.5) * 0.17 + (micro - 0.5) * 0.07 - (stain - 0.5) * 0.10) * course;
-      let r = lum * 0.992, g = lum * 1.000, b = lum * 1.010;
+      // Ash-grey cement, exposed aggregate and broad cloudy mineral variation.
+      const lum = (0.90 + (grain - 0.5) * 0.32 + (micro - 0.5) * 0.12 - (stain - 0.5) * 0.24) * course;
+      let r = lum, g = lum, b = lum * 1.003;
       let h = 0.54 + (grain - 0.5) * 0.19 + (micro - 0.5) * 0.06;
       let rough = 0.88 + (grain - 0.5) * 0.09;
 
@@ -277,7 +276,6 @@ function buildMaterialTextures512() {
       }
       void isRecessedFrame;
       void isFrameEdge;
-      void rustRunoff;
       if (isPrimaryJoint) {
         r *= 0.54; g *= 0.55; b *= 0.565;
         h = 0.14;
@@ -301,21 +299,19 @@ function buildMaterialTextures512() {
       }
       if (rustRunoff > 0.02) {
         const rk = clamp01(rustRunoff);
-        r *= 1 - rk * 0.30;
-        g *= 1 - rk * 0.29;
-        b *= 1 - rk * 0.27;
+        r *= 1 - rk * 0.10;
+        g *= 1 - rk * 0.23;
+        b *= 1 - rk * 0.34;
       }
 
       // Step 2.3 (feat/v1.2-panel-city): Pack high-frequency vertical rainwater rivulet + concrete pore wear mask
       // into concreteAlbedo alpha (`uTex0.a` -> 0 new sampler2D uniforms!) for shader-driven drips, plinth dampness & stencil seam erosion!
       const fineRivulet = tileFbm(u * 14.0, v * 0.45, 8, 3, 521);
-      const streakMicro = tileNoise(u * 28.0, v * 0.85, 16, 547);
+      const streakMicro = tileNoise(u * 14.0, v, 16, 547);
       const wearAlpha = clamp01(
-        0.28 +
-        clamp01(waterStain * 0.85) * 0.38 +
-        clamp01((fineRivulet - 0.44) * 1.65) * 0.28 +
-        (streakMicro - 0.5) * 0.18 +
-        (isJoint ? 0.32 : 0.0)
+        0.42 + (fineRivulet - 0.5) * 0.74 + (streakMicro - 0.5) * 0.32 +
+        (pit - 0.5) * 0.35 + waterStain * 0.42 + rustRunoff * 0.52 +
+        (isJoint ? 0.16 : 0.0)
       );
 
       const idx = (row + x) * 4;
