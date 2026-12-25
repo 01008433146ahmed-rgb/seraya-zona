@@ -40,6 +40,13 @@ attribute vec2 aMat; // specularity and heat, or panel wear coordinates for nega
 uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat4 uLightVp;
+uniform vec4 uLocalCutBox0, uLocalCutBox1;
+uniform vec2 uLocalCutWeights;
+
+float localCut(vec2 p, vec4 box, float weight) {
+  return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)) ? weight : 0.0;
+}
+
 uniform vec2 uCutaway; // x = local max height in meters (e.g. 0.45), y = active (0 or 1)
 
 varying vec3 vWorldPos;
@@ -58,6 +65,15 @@ void main() {
     vCutRim = smoothstep(cutY - 0.075, cutY, pos.y);
   }
   vec4 wp = uModel * vec4(pos, 1.0);
+  if (uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
+    // Use the cell origin for entire facade meshes, world position for batched rubble.
+    vec2 anchor = uModel[3].x == 0.0 ? wp.xz : uModel[3].xz;
+    float k = max(localCut(anchor, uLocalCutBox0, uLocalCutWeights.x),
+                  localCut(anchor, uLocalCutBox1, uLocalCutWeights.y));
+    float drop = k * max(wp.y - 0.45, 0.0);
+    wp.y -= drop;
+    pos.y -= drop;
+  }
   vWorldPos = wp.xyz;
   vLocalPos = pos;
   mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
@@ -108,6 +124,7 @@ uniform bool uOpaqueTerrain;
 uniform float uAlpha;
 uniform float uTime;
 uniform vec2 uCutaway;
+uniform vec4 uWallSilhouette;
 uniform float uCanyonShadow;
 uniform vec3 uRearZoneDim; // x = rearStartZ, y = rearEndZ, z = dimStrength (0..1)
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
@@ -247,6 +264,30 @@ void sampleTriplanarPBR(
 }
 
 void main() {
+  if (uWallSilhouette.a > 0.0) {
+    gl_FragColor = uWallSilhouette;
+    return;
+  }
+  if (vPackedMat.y < -29.5 && vPackedMat.y > -34.5) {
+    vec4 edge = vec4(vCol, vPackedMat.x) - 1.0;
+    float wall = min(min(edge.x, edge.y), min(edge.z, edge.w));
+    vec2 cell = abs(mod(vWorldPos.xz, 2.0) - 1.0);
+    float door = -30.0 - vPackedMat.y;
+    float depth = door < 1.5 ? edge.w : door < 2.5 ? edge.z : door < 3.5 ? edge.x : edge.y;
+    bool entry = door > 0.5 && depth < 0.40 && (door < 2.5 ? cell.x : cell.y) < 0.34;
+    // Party walls run to the facade. Offset doorways connect each pair
+    // of rooms, with shorter returns around the entrance halls.
+    float bayX = mod(vWorldPos.x, 2.0);
+    bool partition = cell.x > 0.93 ||
+                     (cell.y > 0.93 && abs(bayX - 0.54) > 0.23) ||
+                     (abs(bayX - 1.24) < 0.07 && cell.y > 0.32 && wall > 0.43);
+    vec3 concrete = wall < 0.28 ? vec3(75.,80.,84.) :
+                    partition ? vec3(50.,55.,59.) * 1.08 : vec3(31.,35.,38.) * 1.24;
+    if (entry) concrete = depth < 0.16 ? vec3(145.,133.,105.) : vec3(36.,39.,42.);
+    // Compensate for the exposure of the city composite.
+    gl_FragColor = vec4(concrete * (0.415 / 255.0), 1.0);
+    return;
+  }
   if (uCutaway.y > 0.5 && vLocalPos.y > uCutaway.x) {
     discard;
   }
@@ -1499,6 +1540,7 @@ export class ShaderSuite3D {
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uOpaqueTerrain',
         'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
+        'uLocalCutBox0', 'uLocalCutBox1', 'uLocalCutWeights', 'uWallSilhouette',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

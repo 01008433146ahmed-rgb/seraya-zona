@@ -44,6 +44,7 @@ import {
   addContinuousRubbleTalus3D, addLargeHollowCoreSlab3D, addOrthogonalApartmentBay3D, addSteppedPanelBreakLip3D,
   addBrokenWindowPanelChunk3D, addFlatStreetScreeApron3D, emitNorthernFrontlineForest3D,
   emitBusShelter3D, emitSouthStreetscape3D, emitSV95Network3D,
+  addFloorPlanCap3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -666,6 +667,7 @@ export class Renderer3D {
     };
     this._fireAnchors = []; // Static burning buildings, ruins, smokestacks & craters
     this._buildings = [];
+    this._hoverCuts = [];
     this._buildingComponents = [];
     this._cutawayTarget = [0, 0, 0, 0, 0];
     this._fpvObstacles = []; // Buildings + forest tree canopies + bunkers for FPV killcam vertical clearance
@@ -3356,6 +3358,73 @@ export class Renderer3D {
     this.available = false;
   }
 
+  // Always pick the original shell, even when the pointer now sees the yard.
+  _pickHoverBuilding() {
+    const ray = this.camera.screenToRay(this._hoverU * this.viewW, this._hoverV * this.viewH, this.viewW, this.viewH);
+    if (!ray) return null;
+    let nearest = Infinity, hit = null;
+    for (const c of this._buildingComponents) {
+      if (!c || c.maxHeight <= 1.75) continue;
+      for (const b of c.cells) {
+        let enter = 0, exit = nearest;
+        for (let i = 0; i < 3; i++) {
+          const lo = i === 1 ? b.wy : b.cutBounds[i];
+          const hi = b.cutBounds[i + 3];
+          const d = ray.dir[i], o = ray.origin[i];
+          if (Math.abs(d) < 1e-8) {
+            if (o < lo || o > hi) exit = -1;
+          } else {
+            const a = (lo - o) / d, z = (hi - o) / d;
+            enter = Math.max(enter, Math.min(a, z));
+            exit = Math.min(exit, Math.max(a, z));
+          }
+          if (exit < enter) break;
+        }
+        if (enter <= exit && enter < nearest) {
+          nearest = enter;
+          hit = c;
+        }
+      }
+    }
+    return hit;
+  }
+
+  _updateHoverCuts(enabled, pointerActive) {
+    const now = performance.now();
+    const hit = enabled && pointerActive && this._hoverU != null ? this._pickHoverBuilding() : null;
+    if (hit !== this._hoverCandidate) {
+      this._hoverCandidate = hit;
+      this._hoverSince = now;
+    }
+    const slots = this._hoverCuts;
+    if (hit && (hit.progress > 0 || now - this._hoverSince >= 115)) {
+      hit.lastSeen = now;
+      if (!slots.includes(hit) && slots.length < 2) {
+        hit.updated = this._hoverSince + 115;
+        slots.push(hit);
+      }
+    }
+    for (let i = slots.length - 1; i >= 0; i--) {
+      const c = slots[i];
+      const opening = now - c.lastSeen <= 130;
+      const dt = now - (opening ? c.updated : Math.max(c.updated, c.lastSeen + 130));
+      c.progress = enabled ? clamp(c.progress + (opening ? dt : -dt) / 150, 0, 1) : 0;
+      c.updated = now;
+      c.weight = c.progress * c.progress * (3 - 2 * c.progress);
+      if (!c.progress && (!enabled || !opening)) slots.splice(i, 1);
+    }
+  }
+
+  _bindHoverCuts(gl, uniforms, active) {
+    const [a, b] = this._hoverCuts;
+    if (!a) return;
+    if (active) {
+      gl.uniform4fv(uniforms.uLocalCutBox0, a.box);
+      if (b) gl.uniform4fv(uniforms.uLocalCutBox1, b.box);
+    }
+    gl.uniform2f(uniforms.uLocalCutWeights, active ? a.weight : 0, active && b ? b.weight : 0);
+  }
+
   _ensureCanvasHoverGate() {
     if (this._canvasHoverGateBound || typeof window === 'undefined') return;
     this._canvasHoverGateBound = true;
@@ -3378,6 +3447,12 @@ export class Renderer3D {
         )
       );
       this._activeMapPointerHover = onBattleCanvas && !this._wasAutoBattleHoverSuppressed;
+      this._hoverU = null;
+      if (this._activeMapPointerHover && e.pointerType !== 'touch') {
+        const rect = this.canvas.getBoundingClientRect();
+        this._hoverU = (e.clientX - rect.left) / rect.width;
+        this._hoverV = (e.clientY - rect.top) / rect.height;
+      }
     };
     this._onCanvasPointerLeaveGate = () => {
       this._activeMapPointerHover = false;
@@ -3564,6 +3639,11 @@ export class Renderer3D {
         cutFade = clamp(1.0 - (anc.buildingRef.currentCut || 0) * 1.35, 0.0, 1.0);
         playableSmokeCutAlpha = cutFade;
         if (cutFade <= 0.01) continue;
+      }
+      if (!anc.buildingRef) {
+        for (const {box, weight} of this._hoverCuts) {
+          if (anc.x >= box[0] && anc.x <= box[2] && anc.z >= box[1] && anc.z <= box[3]) cutFade *= 1 - weight;
+        }
       }
       const driftRate = anc.isPlayable ? 0.095 : 0.066;
       const baseAlpha = (anc.isPlayable ? 0.255 : 0.445) * cutFade;
@@ -21986,14 +22066,7 @@ export class Renderer3D {
     return h + (acc >>> 0).toString(36);
   }
 
-  _buildBuildingCutBuf(cutKey, rawCutawayData, plinthVerts = null) {
-    let srcData = rawCutawayData;
-    if (plinthVerts && plinthVerts.length > 0) {
-      const mergedCut = new Float32Array(rawCutawayData.length + plinthVerts.length);
-      mergedCut.set(plinthVerts, 0);
-      mergedCut.set(rawCutawayData, plinthVerts.length);
-      srcData = mergedCut;
-    }
+  _buildBuildingCutBuf(cutKey, srcData) {
     let maxCutY = 0;
     const cutLen = srcData.length;
     for (let ci = 1; ci < cutLen; ci += 11) {
@@ -22100,6 +22173,8 @@ export class Renderer3D {
     this._outskirtsCuttableRecords = [];
     this._buildings = [];
     this._buildingComponents = [];
+    this._hoverCuts.length = 0;
+    this._hoverCandidate = null;
     this._fpvObstacles = [];
     this._buildingCutMap.clear();
     if (this._buildingCutGrid) this._buildingCutGrid.fill(null);
@@ -23660,8 +23735,8 @@ export class Renderer3D {
         const savedCut = prevBuildingCut.get(`${b.gx},${b.gy}`);
         const initCut = savedCut ? clamp(savedCut.currentCut || 0, 0, 1) : 0;
         const initWantCut = savedCut ? Boolean(savedCut.wantCut) : false;
-        if (rawCutawayData && (initCut > 0.001 || initWantCut)) {
-          const built = this._buildBuildingCutBuf(cutKey, rawCutawayData, null);
+        if (rawCutawayData) {
+          const built = this._buildBuildingCutBuf(cutKey, rawCutawayData);
           cutBufUploaded = built.buf;
           cutFloorVertCount = built.cutFloorVertCount;
           maxCutY = built.maxCutY;
@@ -23680,8 +23755,6 @@ export class Renderer3D {
           moundMaskKey: moundMaskBufUploaded ? moundMaskKey : null,
           fullBuf: fullBufUploaded || null,
           cutBuf: cutBufUploaded || null,
-          _rawCutawayData: cutBufUploaded ? null : rawCutawayData,
-          _pendingPlinthVerts: cutBufUploaded ? null : (b._pendingPlinthVerts || null),
           cutFloorVertCount,
           moundMaskBuf: moundMaskBufUploaded || null,
           rawFullData: b.data,
@@ -23712,7 +23785,15 @@ export class Renderer3D {
           model: mat4TRS(b.wx, b.wy, b.wz, 0, 0, 0, 1, 1, 1)
         };
         rec.cutBounds = buildingCutBounds(rec);
-        const component = this._buildingComponents[rec.componentId] ??= { cells: [], maxHeight: 0 };
+        const component = this._buildingComponents[rec.componentId] ??= {
+          cells: [], maxHeight: 0, progress: 0, weight: 0,
+          box: new Float32Array([Infinity, Infinity, -Infinity, -Infinity])
+        };
+        const box = component.box;
+        box[0] = Math.min(box[0], rec.wx - 1);
+        box[1] = Math.min(box[1], rec.wz - 1);
+        box[2] = Math.max(box[2], rec.wx + 1);
+        box[3] = Math.max(box[3], rec.wz + 1);
         component.cells.push(rec);
         component.maxHeight = Math.max(component.maxHeight, rec.fullHeight);
         this._buildings.push(rec);
@@ -24958,7 +25039,8 @@ export class Renderer3D {
       const longSpan = Math.max(w, d);
 
       if (plinthTargetMb) {
-        plinthTargetMb.addBox(cx, gy + 0.15, cz, w, 0.34, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        addFloorPlanCap3D(plinthTargetMb, cx-w/2, cx+w/2, cz-d/2, cz+d/2);
+        plinthTargetMb.addBox(cx, (gy + 0.42)/2, cz, w, 0.46-gy, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
       }
       const hasRightEndBreach = northBreach || upperEastBreach;
       const breakX = cx + w / 2 - (northBreach ? 3.25 : (upperEastBreach ? 3.05 : 2 * w / 7));
@@ -25557,8 +25639,9 @@ export class Renderer3D {
       const box = (bx, by, bz, sx, sy, sz, col, topC = concrete, rotZ = 0, rotY = 0, tapX = 1.0) =>
         cutFullMb.addBox(bx, gy + by, bz, sx, sy, sz, col, { noBottom: true, rotZ, rotY, taperTopX: tapX, topCol: topC, spec: 0.12, heat: 0.0 });
 
-      // Plinth footprint for the collapsed left apartment bay (`<= 0.34m`, safe in `cutPlinthMb` for СРЕЗ <= 0.45m!)
-      cutPlinthMb.addBox(x0 + gap * 0.5, gy + 0.15, cz, gap, 0.30, d, coal, { topCol: coal, noBottom: true });
+      // Continue the floor across the collapsed bay.
+      addFloorPlanCap3D(cutPlinthMb, x0, x0+gap, cz-d/2, cz+d/2);
+      cutPlinthMb.addBox(x0 + gap * 0.5, (gy + 0.42)/2, cz, gap, 0.46-gy, d, coal, { topCol: coal, noBottom: true });
 
       // Safe XZ clamps (`walkableViolations === 0`):
       const seamBayClamp = avenueCorner
@@ -26055,7 +26138,7 @@ export class Renderer3D {
         plinthVertCount,
         litWinStartVert,
         litWinVertCount,
-        maxCutY: carriesLine ? 0.44 : 0.36,
+        maxCutY: BUILDING_CUTAWAY_HEIGHT,
         tileType: 'urban_block',
         gx: virtGx,
         gy: virtGy,
@@ -26870,7 +26953,8 @@ export class Renderer3D {
         }
       }
       if (occUid < 0) continue;
-      const isCutOpen = (b.wantCut || (b.currentCut || 0) > 0.01) ? 1 : 0;
+      // Overview hover never invalidates the SquadCam-only curtain VBO.
+      const isCutOpen = b.wantCut && !this._buildingComponents[b.componentId]?.weight ? 1 : 0;
       sigHash = ((sigHash * 31) + ((b.gx + 1) * 97) + ((b.gy + 1) * 193) + ((occUid + 1) * 13) + isCutOpen) | 0;
       if (!isCutOpen) activeBldgs++;
     }
@@ -27179,7 +27263,7 @@ export class Renderer3D {
 
     for (let bi = 0; bi < bLen; bi++) {
       const b = bldgs[bi];
-      if (!b || b.wantCut || (b.currentCut || 0) > 0.01) continue;
+      if (!b || (b.wantCut && !this._buildingComponents[b.componentId]?.weight)) continue;
       let occEnemy = null;
       for (let ui = 0; ui < uLen; ui++) {
         const eu = units[ui];
@@ -33338,11 +33422,13 @@ export class Renderer3D {
     this._lastGlobalCutawayActive = isGlobalCutawayNow;
     this._lastEffectiveCutawayMode = isSquadCamCutActive && !isGlobalCutawayNow ? 'squad_auto' : cutawayMode;
 
+    const overview = !forceFullBuildings && !storyStep.active && !this._squadCam &&
+      (state.scenarioId === 'bakhmut_polygon' || state.scenarioId === 'bakhmut');
     const eyeForCut = this.camera?.eyePos;
     let targetForCut = null;
     const focus = this._aiCombatFocus;
     if (focus?.active && performance.now() >= focus.untilMs) focus.active = false;
-    if (eyeForCut && !isGlobalCutawayNow && !flyStep.active && !fpvStep.active) {
+    if (!overview && eyeForCut && !isGlobalCutawayNow && !flyStep.active && !fpvStep.active) {
       const director = this._enemyDirectorActive;
       const target = this._cutawayTarget;
       if (director?.started && director.targetUid != null) {
@@ -33374,6 +33460,7 @@ export class Renderer3D {
       }
     }
 
+    this._updateHoverCuts(overview && !isGlobalCutawayNow, overview && this._isMapPointerHoverActive(state, uiState));
     let anyCutChanged = false;
     let localWallCutCount = 0;
     let buildingXrayCount = 0;
@@ -33389,13 +33476,16 @@ export class Renderer3D {
           }
         }
       }
-      // Swap shells and stitched caps together. Interpolating different roof
-      // heights per cell would reopen the internal joins during the transition.
+      const weight = cut ? 1 : component.weight;
+      if (!cut && weight === 1) {
+        cut = true;
+        localWallCutCount += component.cells.length;
+      }
       for (const b of component.cells) {
-        if (b.wantCut !== cut) anyCutChanged = true;
+        if (b.wantCut !== cut || (b.currentCut >= 0.45) !== (weight >= 0.45)) anyCutChanged = true;
         b.wantCut = cut;
-        b.currentCut = cut ? 1 : 0;
-        b.currentHeight = cut ? BUILDING_CUTAWAY_HEIGHT : b.fullHeight;
+        b.currentCut = weight;
+        b.currentHeight = cut ? BUILDING_CUTAWAY_HEIGHT : lerp(b.fullHeight, BUILDING_CUTAWAY_HEIGHT, weight);
       }
       if (cut) buildingXrayCount += component.cells.length;
     }
@@ -33461,7 +33551,7 @@ export class Renderer3D {
       s.model = model;
       shadowDrawList.push(s);
     };
-    const pushUnitDraw = (buf, model, scars, tint, alpha = 1.0, emissive = 0.0, occAlly = false, occSel = false, occCrew = false, crewKind = '', isStaticStruct = false) => {
+    const pushUnitDraw = (buf, model, scars, tint, alpha = 1.0, emissive = 0.0, occAlly = false, occSel = false, occCrew = false, crewKind = '', isStaticStruct = false, wallTeam = 0) => {
       let d = unitPool[unitPoolCursor];
       if (!d) {
         d = {
@@ -33480,6 +33570,7 @@ export class Renderer3D {
       d.tint = tint;
       d.alpha = twoPassUidNow >= 0 ? (alpha * this._curUnitTwoPassVehAlpha) : alpha;
       d.emissive = emissive;
+      d.wallTeam = wallTeam;
       d.occludedAlly = twoPassUidNow >= 0 ? false : occAlly;
       d.occludedSelected = twoPassUidNow >= 0 ? false : occSel;
       d.occludedEnemy = false;
@@ -34909,6 +35000,21 @@ export class Renderer3D {
       // - Cutaway building (`bCutFactor >= 0.35`): draw the actual 3D squad figures INSIDE the rooms on the 0.45 m floor!
       if (!this._lastVisibleGarrisonIds) this._lastVisibleGarrisonIds = new Set();
       const isBldgTile = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins'));
+      const detectedOpen = overview && u.team === 'enemy' && !isBldgTile && u.concealedFor?.player !== true &&
+        (u.spotted || fog?.[u.y]?.[u.x] === 0) && !this.getBuildingCutRec(Math.floor(wx / 2), Math.floor(wz / 2));
+      let wallTeam = 0;
+      if (overview && u.alive && !isGlobalCutawayNow && !def?.staticObj && (u.team === 'player' || detectedOpen)) {
+        const target = this._cutawayTarget;
+        target[0] = wx;
+        target[1] = wy + 0.6;
+        target[2] = wz;
+        for (const b of this._buildings) {
+          if (!b.isOutskirts && !b.wantCut && buildingBlocksView(b, eyeForCut, target)) {
+            wallTeam = u.team === 'player' ? 1 : 2;
+            break;
+          }
+        }
+      }
       const isGarrison = !stagedPose && !march && isBldgTile;
       if (breachWindowBarrelsNow && isBldgTile) {
         this._lastVisibleGarrisonIds.add(u.uid);
@@ -34946,9 +35052,8 @@ export class Renderer3D {
           continue;
         }
         if (showInteriorSquad) {
-          // Seat 3D garrison squad figures strictly flush on the 0.412 m horizontal cutaway cap!
           wx = bwx;
-          wy = bwy + 0.414;
+          wy = bwy + (bCutRec?.maxCutY || 0.414);
           wz = bwz;
           this._lastVisibleGarrisonIds.add(u.uid);
         } else if (isGarrison) {
@@ -37365,7 +37470,7 @@ export class Renderer3D {
         const nodeWyXray = model ? model[13] : wy;
         const nodeWzXray = model ? model[14] : wz;
         // Stage 2.23s Node 2.3: Non-selected friendly units NEVER emit X-ray silhouettes in SquadCam or through uncut 3D buildings!
-        const isAlliedInfantryCandidate = Boolean(
+        const isAlliedInfantryCandidate = Boolean(!overview &&
           !uiState.cinemaDemoActive &&
           !uiState.isPanorama &&
           u.team === 'player' &&
@@ -37402,7 +37507,7 @@ export class Renderer3D {
         // Stage 5.7 Node 2: Flat matte crimson X-ray strictly on hidden legs of OP (`for`) & Fiber (`fpv_fiber`) crew behind blocks/sandbags!
         // Skip only if an unrelated solid apartment building sits between the camera and the fortification.
         let isEnemyFortCrewLegs = false;
-        if (!uiState.cinemaDemoActive && !uiState.isPanorama && u.team === 'enemy' && node.xrayEnemyLegs) {
+        if (!uiState.cinemaDemoActive && !uiState.isPanorama && u.team === 'enemy' && (!overview || detectedOpen) && node.xrayEnemyLegs) {
           if (fortBlockedCached < 0) {
             fortBlockedCached = this._isFortBlockedByBuildingWall(state, wx, wy, wz) ? 1 : 0;
           }
@@ -37419,7 +37524,8 @@ export class Renderer3D {
           Boolean(isAlliedInfantrySilhouetteNode && state.selectedUnitId === u.uid),
           isEnemyFortCrewLegs,
           isEnemyFortCrewLegs ? (u.typeId === 'for' ? 'op' : (u.typeId === 'fpv_fiber' ? 'fiber' : '')) : '',
-          Boolean((def?.staticObj || u.typeId === 'hq_bunker') && this._curUnitTwoPassVehUid < 0)
+          Boolean((def?.staticObj || u.typeId === 'hq_bunker') && this._curUnitTwoPassVehUid < 0),
+          wallTeam
         );
         if (
           isBakhmutOvFootContrast &&
@@ -38620,6 +38726,7 @@ export class Renderer3D {
     }
     // Low rubble stays under the cap. The high suffix is in terrain cell order,
     // so contiguous visible spans share a draw even when some blocks are cut.
+    this._bindHoverCuts(gl, P.u, true);
     const instRubbleBuf = this.cache._map.get('terrain:instancedRubble');
     this._lastInstancedRubbleDrawCalls = 0;
     if (instRubbleBuf && instRubbleBuf.count > 0) {
@@ -38645,6 +38752,7 @@ export class Renderer3D {
         this._lastInstancedRubbleDrawCalls++;
       }
     }
+    this._bindHoverCuts(gl, P.u, false);
     const po2FenceBuf = this.cache._map.get('terrain:po2Fence');
     if (po2FenceBuf && po2FenceBuf.count > 0) {
       if (hasHardwareStencil) {
@@ -38842,19 +38950,12 @@ export class Renderer3D {
       }
     }
     gl.uniform2f(P.u.uCutaway, 99.0, 0.0);
+    this._bindHoverCuts(gl, P.u, true);
     const isGroundSquadCamFullCull = Boolean(isSquadCamCutActive && !this._squadCam?.isUav);
     for (let i = 0; i < this._buildings.length; i++) {
       const b = this._buildings[i];
       if (!b || b.isOutskirts) continue;
       b.fullCullNearCamera = false;
-      if (b.wantCut && !b.cutBuf && b._rawCutawayData && b.cutKey) {
-        const built = this._buildBuildingCutBuf(b.cutKey, b._rawCutawayData, b._pendingPlinthVerts || null);
-        b.cutBuf = built.buf;
-        b.cutFloorVertCount = built.cutFloorVertCount;
-        b.maxCutY = built.maxCutY;
-        b._rawCutawayData = null;
-        b._pendingPlinthVerts = null;
-      }
       const cutBuf = b.cutBuf || (b.cutKey ? this.cache._map.get(b.cutKey) : null);
       const fullBuf = b.fullBuf || this.cache._map.get(b.key);
       if (!fullBuf && !cutBuf) continue;
@@ -38931,6 +39032,7 @@ export class Renderer3D {
       // Neutral dark twilight glass ONLY: unnatural glowing red/yellow window slabs removed;
       // enemy detection & ambushes use crisp tactical markers instead!
     }
+    this._bindHoverCuts(gl, P.u, false);
     this._lastNearCameraFullCulledBuildings = 0;
     this._lastNearCameraGhostOverlayTriangles = 0;
     this._lastSquadCamCutawayGhostShellDrawCalls = 0;
@@ -39175,6 +39277,48 @@ export class Renderer3D {
     this._lastFoundationRedRingDraws = 0;
     this._lastFacadeOvalDraws = 0;
     this._lastRoofBeaconDraws = 0;
+
+    // Only depth failures on standing walls. Mark the first fragment so
+    // overlapping triangles never accumulate opacity across a soldier.
+    this._wallSilhouetteDraws = 0;
+    if (overview && hasHardwareStencil && !isGlobalCutawayNow) {
+      let team = 0;
+      for (const dc of unitDrawCalls) {
+        if (!dc.wallTeam) continue;
+        if (!team) {
+          gl.enable(gl.DEPTH_TEST);
+          gl.depthFunc(gl.GREATER);
+          gl.depthMask(false);
+          gl.enable(gl.BLEND);
+          gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+          gl.enable(gl.STENCIL_TEST);
+          gl.stencilMask(0x80);
+          gl.stencilFunc(gl.EQUAL, 0x01, 0x81);
+          gl.stencilOp(gl.KEEP, gl.KEEP, gl.INVERT);
+        }
+        if (team !== dc.wallTeam) {
+          team = dc.wallTeam;
+          if (team === 1) gl.uniform4f(P.u.uWallSilhouette, 140/255, 122/255, 66/255, 0.68);
+          else gl.uniform4f(P.u.uWallSilhouette, 122/255, 46/255, 46/255, 0.68);
+        }
+        mat4Mul(this.camera.vpMat, dc.model, mvp);
+        gl.uniformMatrix4fv(P.u.uModel, false, dc.model);
+        gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+        this._bindPbrAttribs(P, dc.buf);
+        gl.drawArrays(gl.TRIANGLES, 0, dc.buf.count);
+        this._wallSilhouetteDraws++;
+      }
+      if (team) {
+        gl.uniform4f(P.u.uWallSilhouette, 0, 0, 0, 0);
+        gl.stencilMask(0);
+        gl.stencilFunc(gl.ALWAYS, 0, 0xFF);
+        gl.stencilOp(gl.KEEP, gl.KEEP, gl.KEEP);
+        gl.disable(gl.STENCIL_TEST);
+        gl.disable(gl.BLEND);
+        gl.depthFunc(gl.LESS);
+        gl.depthMask(true);
+      }
+    }
 
     // 5c-pre. Stage 5.6 Node 1B & 1C: Occlusion X-Ray Depth Pass (gl.GREATER + depthMask(false), 0 new shaders, 0 new samplers, 0 GC!):
     //   1) Calm matte STEEL-BLUE X-ray silhouette for player infantry behind walls/ruins (zero white rim blowout!)

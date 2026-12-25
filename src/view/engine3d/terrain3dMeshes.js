@@ -9727,6 +9727,18 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
   return mb;
 }
 
+// The cap interpolates distances to exterior edges in the existing RGB/spec
+// channels. Joined edges have no bearing wall. Heat encodes the entrance.
+export function addFloorPlanCap3D(mb, x0, x1, z0, z1, joins = {}, door = null) {
+  const tag = -30 - ({ S: 1, N: 2, W: 3, E: 4 }[door] || 0);
+  const corner = (x, z) => {
+    const edges = [joins.joinW ? 8 : 1+x-x0, joins.joinE ? 8 : 1+x1-x, joins.joinN ? 8 : 1+z-z0];
+    mb.pushVertex(x, 0.45, z, 0, 1, 0, edges, joins.joinS ? 8 : 1+z1-z, tag);
+  };
+  corner(x0, z0); corner(x0, z1); corner(x1, z1);
+  corner(x0, z0); corner(x1, z1); corner(x1, z0);
+}
+
 /**
  * Readable 3D Architectural Cutaway Floorplan ("стена + комнаты" for `building` vs
  * sealed brick-rubble concrete compound for impassable `urban_block`!):
@@ -9743,6 +9755,18 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
   const isCollapsed1x1Cut = Boolean(stitchInfo?.cluster?.isCollapsed1x1Shell);
   const wallT = isTp ? 0.095 : (isEnterable ? 0.115 : 0.125);
   const hs = stitchInfo ? getBakhmutCellHalfSpan(stitchInfo) : ((variant === 2 ? 1.62 : variant === 1 ? 1.48 : 1.54) * 0.5);
+
+  if (stitchInfo && !isCollapsed1x1Cut) {
+    const bounds = getBakhmutCellLocalBounds(stitchInfo);
+    const { xMin, xMax, zMin, zMax, joinS, joinN, joinE, joinW } = bounds;
+    const door = isEnterable && !isTp
+      ? stitchInfo.assignedDoorSide || (!joinS ? 'S' : !joinN ? 'N' : !joinE ? 'E' : !joinW ? 'W' : null)
+      : null;
+    mb.addBox((xMin+xMax)/2, 0.22, (zMin+zMax)/2, xMax-xMin, 0.44, zMax-zMin,
+      [0.19, 0.20, 0.21], { noBottom: true });
+    addFloorPlanCap3D(mb, xMin, xMax, zMin, zMax, bounds, door);
+    return mb.build();
+  }
 
   if (isCollapsed1x1Cut) {
     // Step 3.2: Asymmetric <= 0.45m cutaway plan for 1x1 collapsed ruins (0.41m dark burned cap covers low interior rubble; standing L-corner cut at 0.44m!)
