@@ -859,6 +859,7 @@ export function createInstancedRubbleBatcher3D(cutawayY = 0.435) {
   };
 
   return {
+    get highVertCount() { return highFloats.length / 11; },
     addInstance(protoId, wx, wy, wz, rx, ry, rz, sx, sy, sz, shade = 1.0, clampBox = null) {
       const { tmpVerts, instMaxY } = transformAndEmit(null, protoId, wx, wy, wz, rx, ry, rz, sx, sy, sz, shade, clampBox);
       if (!tmpVerts) return;
@@ -891,7 +892,7 @@ export function createInstancedRubbleBatcher3D(cutawayY = 0.435) {
   };
 }
 
-function buildBakhmutStitchedClusterMap(state, rngBase = 0) {
+function collectBuildingComponents(state) {
   const W = state?.width || 18;
   const H = state?.height || 14;
   const grid = state?.grid || [];
@@ -925,6 +926,11 @@ function buildBakhmutStitchedClusterMap(state, rngBase = 0) {
       components.push(comp);
     }
   }
+  return components;
+}
+
+function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
+  const { width: W, height: H, grid } = state;
   //    - Stitch all 4-connected `building` / `urban_block` cells seamlessly (`0.0 u` internal gap, continuous bitumen roof & single outer parapet).
   //    - Multi-cell blocks (`>= 3` cells or `spanW >= 2 && spanD >= 2`) -> strictly 5-story cold light-grey 1-464 panel blocks with projecting 2–5F balconies.
   //    - Cell (3, 9) in the front-left pocket behind ПХ-1 (fallback leftmost gx <= 5, gy >= 5) -> single intact 1-story concrete ТП (hs = 0.74).
@@ -5325,8 +5331,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
       .filter((u) => u && u.alive)
       .map((u) => `${u.x},${u.y}`)
   );
+  // Use the same four-neighbour footprint for mesh stitching and all cutaway passes.
+  const components = collectBuildingComponents(state);
+  const componentIds = new Int32Array(W * H);
+  for (const cells of components) {
+    for (const cell of cells) componentIds[cell.gy * W + cell.gx] = cell.compId;
+  }
   const bakhmutUrbanPlan = (!isOpenSector && (isBakhmutMain || state.scenarioId === 'bakhmut_polygon'))
-    ? buildBakhmutStitchedClusterMap(state, rngBase)
+    ? buildBakhmutStitchedClusterMap(state, components, rngBase)
     : null;
   const rubbleBatcher = createInstancedRubbleBatcher3D(0.435);
 
@@ -5880,6 +5892,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
         const bFires = [];
         let blockFullH = 2.95;
+        const rubbleStart = rubbleBatcher.highVertCount;
         const bakhmutCellInfo = bakhmutUrbanPlan ? (bakhmutUrbanPlan.cellMap.get(`${gx},${gy}`) || null) : null;
         let stitchedBuilt = null;
         if (bakhmutCellInfo) {
@@ -6152,6 +6165,9 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           cutKey: `bldg_cut:${gx},${gy}`,
           winGlowKey: winGlowMb ? `bldg_glow:${gx},${gy}` : null,
           tileType: tType,
+          componentId: componentIds[gy * W + gx],
+          rubbleStart,
+          rubbleCount: rubbleBatcher.highVertCount - rubbleStart,
           gx,
           gy,
           wx: cx,
