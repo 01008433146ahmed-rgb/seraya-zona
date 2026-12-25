@@ -400,13 +400,13 @@ void main() {
         albedo = mix(albedo, concreteUnder, paintPeel * 0.46 * isStencilPaint);
         rough = 0.96;
       }
-    } else if (uMatHint < 0.5 && vWorldPos.y > 0.38) {
-      // Stage 2.62 (?v=262a): Clean matte ruberoid roofs, parapets & rooftop HVAC (never splatted with ground mud or rainwater puddles!)
-      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.52, texC, bumpN, texR);
-      vec3 roofGrain = clamp(vec3(1.0) + (texC - 0.90) * 0.64, vec3(0.80), vec3(1.10));
+    } else if (uMatHint < 0.5 && (vWorldPos.y > 0.38 || (uOpaqueTerrain && vWorldPos.y > 0.075))) {
+      // Stage 2.62 + Step 5.1: Clean matte porous concrete / ruberoid grain on roofs, parapets, low 1F ruin floors, talus & collapsed slabs!
+      sampleTriplanarPBR(uTex0, uNorm0, vWorldPos, N, 0.58, texC, bumpN, texR);
+      vec3 roofGrain = clamp(vec3(1.0) + (texC - 0.90) * 0.68, vec3(0.80), vec3(1.10));
       albedo *= roofGrain;
-      N = safeNormalize(mix(N, bumpN, 0.18 * (1.0 - distAntiShimmer * 0.80)));
-      rough = clamp(max(rough, 0.88), 0.86, 0.97);
+      N = safeNormalize(mix(N, bumpN, 0.20 * (1.0 - distAntiShimmer * 0.80)));
+      rough = clamp(max(rough, 0.89), 0.87, 0.97);
     } else {
       // Smooth world-space organic splatting across Soil/Grass/Mud, Urban Concrete/Gravel & Wet Asphalt (ZERO hard tile seams!)
       float edgeN =
@@ -652,9 +652,9 @@ void main() {
   }
 
   if (uOpaqueTerrain && isArch3D && abs(vNorm.y) < 0.45) {
-    // A diffuse bounce keeps the porous concrete readable after tone mapping.
-    // Recessed glass and the charred room interiors keep their own dark values.
-    float masonry = smoothstep(0.09, 0.12, vCol.g);
+    // Exterior precast facade panels (vCol.g >= 0.26) keep porous concrete bounce;
+    // recessed glass and dusty-ash interior apartment partitions (vCol.g ~ 0.15..0.20) keep natural shaded cellular depth (Overview luma = 22..36)!
+    float masonry = smoothstep(0.23, 0.27, vCol.g);
     float bounce = mix(0.108, 0.117, float(wornPanel && vPackedMat.y < -2.5)) * masonry;
     col = max(col, vec3(1.005, 1.0, 0.995) * bounce * (0.88 + 0.6 * albedo.g));
   }
