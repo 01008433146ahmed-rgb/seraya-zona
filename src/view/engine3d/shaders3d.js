@@ -574,7 +574,8 @@ void main() {
   if (uOpaqueTerrain && isArch3D) {
     float skyAccess = smoothstep(0.52, 3.80, vWorldPos.y);
     float facingUp = smoothstep(0.55, 0.95, N.y);
-    float indirect = 0.064 * skyAccess + 0.44 * facingUp * skyAccess;
+    float concreteCapMask = smoothstep(0.22, 0.27, dot(vCol, vec3(0.3333)));
+    float indirect = 0.064 * skyAccess + mix(0.042, 0.092, concreteCapMask) * facingUp * skyAccess;
     indirect += 0.285 * (1.0 - smoothstep(0.0, 0.46, ndl));
     ambient += vec3(1.035, 1.0, 0.965) * indirect;
     float exposure = mix(0.65, 1.0, skyAccess);
