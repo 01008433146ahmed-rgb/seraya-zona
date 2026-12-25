@@ -9736,3 +9736,481 @@ export function buildEwPulseRings3DMesh(radiusTiles = 4) {
   // Stage 5.12 Node 1.2: Strictly grid-aligned outer cell perimeter (0 circular half-tile cuts!)
   return buildEwDome3DMesh(radiusTiles);
 }
+
+// ═══════════════════════════════════════════════════════════════════════════
+// Step 5.1f-forest: Wide Dark Northern Frontline Soil, Deep Forest Floor Shadow,
+// 320 Crossed 3D Dry Olive-Straw Grass Tufts, 32 Underbrush Shrubs &
+// 236 Multi-Tier Tall Scots Pines & Old Spruces (`outskirtsCuttable` СРЕЗ <= 0.450m)
+// ═══════════════════════════════════════════════════════════════════════════
+export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, outUnit, outHash }) {
+  const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v);
+  const clampRange = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
+
+  // Winding-safe triangle emitter (`heat = -14` bypasses blue street tinting in PBR_FRAG for true organic earth/foliage tones)
+  const pushTri = (mb, a, ca, b, cb, c, cc, wx, wy, wz) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
+    const vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    const nl = Math.hypot(nx, ny, nz) || 1;
+    if (nx * wx + ny * wy + nz * wz >= 0) {
+      mb.pushVertex(a[0], a[1], a[2], nx / nl, ny / nl, nz / nl, ca, 0.04, -14);
+      mb.pushVertex(b[0], b[1], b[2], nx / nl, ny / nl, nz / nl, cb, 0.04, -14);
+      mb.pushVertex(c[0], c[1], c[2], nx / nl, ny / nl, nz / nl, cc, 0.04, -14);
+    } else {
+      mb.pushVertex(a[0], a[1], a[2], -nx / nl, -ny / nl, -nz / nl, ca, 0.04, -14);
+      mb.pushVertex(c[0], c[1], c[2], -nx / nl, -ny / nl, -nz / nl, cc, 0.04, -14);
+      mb.pushVertex(b[0], b[1], b[2], -nx / nl, -ny / nl, -nz / nl, cb, 0.04, -14);
+    }
+  };
+
+  // Winding dirt vehicle track from the central PO-2 concrete fence gate (`wx = 18.0m`, `wz = -0.6m`) into the dark woods
+  const trackCenterX = (wz) => 18.0 + Math.sin(wz * 0.135) * 1.55 + Math.sin(wz * 0.052) * 0.85;
+
+  // Building AABB clearance check so zero trees/shrubs/tufts intersect upper-left `1-464` (`cx=-5.1, cz=-2.2`) or NE `northBreach` (`cx=32.45, cz=-4.2`)
+  const hitsNorthBuilding = (x, z, pad = 1.15) => {
+    if (x > -7.05 - pad && x < -3.15 + pad && z > -9.05 - pad) return true;
+    if (x > 28.95 - pad && x < 36.45 + pad && z > -6.20 - pad) return true;
+    return false;
+  };
+
+  // ── 1. Wide Northern Landscape Substrate (`wx = -46 .. +74m, wz = -50 .. -0.28m`, 0 side cutoffs in Overview or СРЕЗ!) ──
+  //   - Clearing (`wz = -0.3 .. -10.2m`): muted dark soil & dry olive-ochre grass (`#1a1f16 .. #2a3020`, `luma = 14..24`, calm `12..20` in СРЕЗ)
+  //   - Damp dark-brown vehicle track (`#141311`) from central PO-2 gate (`wx = 18.0m`)
+  //   - Deep forest floor (`wz < -9.2m`): near-black coniferous shadow (`#080c09 .. #101510`, `luma = 6..11`) so zero bright floor leaks through trunks!
+  const COLS_N = 68, ROWS_N = 28;
+  const mapUtoX = (u) => {
+    // Concentrate horizontal resolution across `wx = -16 .. +44m` while spanning full frustum `-46 .. +74m`
+    const s = u * 2.0 - 1.0; // -1..+1
+    const curved = s * (0.72 + 0.28 * s * s);
+    return 14.0 + curved * 60.0; // -46.0 .. +74.0m
+  };
+  const sampleSoilHeight = (x, z) => {
+    if (z >= -0.34) return 0.024;
+    const h1 = Math.sin(x * 0.31 + 0.8) * Math.cos(z * 0.37 - 0.5);
+    const h2 = Math.sin((x - z) * 0.68 + 1.7) * 0.5;
+    const bank = Math.max(0, 1.0 - Math.abs(z + 5.8) / 4.8);
+    const dTr = Math.abs(x - trackCenterX(z));
+    const rut = (z > -22.0) ? Math.exp(-Math.pow((dTr - 0.56) / 0.34, 2)) * Math.max(0, 1.0 - (-z) / 22.0) : 0.0;
+    const edgeFlat = (1.0 - clamp01((-28.0 - x) / 14.0)) * (1.0 - clamp01((x - 52.0) / 16.0));
+    return Math.max(0.016, 0.032 + (0.022 * h1 + 0.014 * h2 + bank * 0.095 - rut * 0.026) * edgeFlat);
+  };
+
+  // Uneven natural forest-edge Z curve (`treelineZ(x)`):
+  //   - Closer to PO-2 fence on the left (`wx = -2.5..+15.2m`, `wz ~ -2.6..-4.4m` with organic bays)
+  //   - Shallow natural clearing pocket opposite the central PO-2 gate (`wx = 15.6..20.4m`, `wz ~ -5.1m`) so tall pines still close across the center behind it!
+  //   - Closer again right of center (`wx = 20.4..28.6m`, `wz ~ -2.8..-4.6m`) right up to `northBreach`
+  const treelineZ = (x) => {
+    const gatePocket = 2.05 * Math.exp(-Math.pow((x - 18.0) / 2.45, 2));
+    const leftMicroBay = 1.05 * Math.exp(-Math.pow((x - 6.2) / 1.9, 2));
+    const wave = 0.65 * Math.sin(x * 0.38 + 0.9) + 0.38 * Math.cos(x * 0.76 - 0.4);
+    return -2.85 - gatePocket - leftMicroBay + wave;
+  };
+
+  const soilPoint = (i, j) => {
+    const u = i / (COLS_N - 1);
+    const v = j / (ROWS_N - 1);
+    const x = mapUtoX(u);
+    const z = -0.28 - Math.pow(v, 1.30) * 49.8; // -0.28 .. -50.08m
+    const n1 = outUnit(i, j, 216);
+    const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
+    const patch = 0.5 + 0.5 * Math.sin(x * 0.42 + n1 * 2.3) * Math.cos(z * 0.46 - n2 * 2.0);
+    const mossBand = 0.5 + 0.5 * Math.sin(x * 0.17 - z * 0.23 + n2 * 1.6);
+    const y = j === 0 ? 0.024 : sampleSoilHeight(x, z) + (n1 - 0.5) * 0.012;
+
+    // Base clearing palette: muted dark frontline soil + dry olive-ochre grass & moss (`#1a1f16 .. #2a3020`, `luma = 14..23`, ZERO swampy neon!)
+    let r = 0.072 + patch * 0.044 + mossBand * 0.016 + (n2 - 0.5) * 0.012;
+    let g = 0.085 + patch * 0.048 + mossBand * 0.018 + (n1 - 0.5) * 0.012;
+    let b = 0.058 + patch * 0.028 + mossBand * 0.010 + (n2 - 0.5) * 0.008;
+
+    // Damp dark-brown soil hollows & twin dirt vehicle ruts (`#141311`) from central PO-2 gate
+    const dTrack = Math.abs(x - trackCenterX(z));
+    const rutMask = (z > -24.0)
+      ? Math.exp(-Math.pow((dTrack - 0.56) / 0.38, 2)) * Math.max(0, 1.0 - (-z) / 24.0)
+      : 0.0;
+    const centerPath = (z > -22.0)
+      ? Math.exp(-Math.pow(dTrack / 1.30, 2)) * 0.62 * Math.max(0, 1.0 - (-z) / 22.0)
+      : 0.0;
+    const mudK = Math.min(0.94, Math.max(0, (0.36 - patch) * 1.35) + rutMask * 0.90 + centerPath * 0.52);
+    r = r * (1.0 - mudK) + 0.056 * mudK;
+    g = g * (1.0 - mudK) + 0.051 * mudK;
+    b = b * (1.0 - mudK) + 0.045 * mudK;
+
+    // Deep near-black coniferous shadow (`#080c09 .. #101510`, `luma = 6..11`) under the dense pine forest (`z < treelineZ(x) - 1.2`)
+    const tlZ = treelineZ(x);
+    const inForestK = clamp01((tlZ - 0.6 - z) / 5.6) * (1.0 - 0.45 * centerPath);
+    const deepWoodsR = 0.024 + patch * 0.015;
+    const deepWoodsG = 0.035 + patch * 0.020;
+    const deepWoodsB = 0.026 + patch * 0.014;
+    r = r * (1.0 - inForestK) + deepWoodsR * inForestK;
+    g = g * (1.0 - inForestK) + deepWoodsG * inForestK;
+    b = b * (1.0 - inForestK) + deepWoodsB * inForestK;
+
+    // Smooth lateral & far-horizon blend into nocturnal cold-anthracite perimeter (`0` sharp side edges in Overview or СРЕЗ!)
+    const flankW = Math.max(
+      clamp01((-26.0 - x) / 18.0),
+      clamp01((x - 48.0) / 22.0),
+      clamp01((-z - 36.0) / 13.0)
+    );
+    r = r * (1.0 - flankW) + 0.044 * flankW;
+    g = g * (1.0 - flankW) + 0.054 * flankW;
+    b = b * (1.0 - flankW) + 0.068 * flankW;
+
+    return { x, y, z, color: [r, g, b] };
+  };
+
+  const pushSoilVert = (p) => soilMb.pushVertex(p.x, p.y, p.z, 0, 1, 0, p.color, 0.04, -14);
+  let prevRow = Array.from({ length: COLS_N }, (_, i) => soilPoint(i, 0));
+  for (let j = 1; j < ROWS_N; j++) {
+    const nextRow = Array.from({ length: COLS_N }, (_, i) => soilPoint(i, j));
+    for (let i = 0; i < COLS_N - 1; i++) {
+      pushSoilVert(prevRow[i]); pushSoilVert(prevRow[i + 1]); pushSoilVert(nextRow[i + 1]);
+      pushSoilVert(prevRow[i]); pushSoilVert(nextRow[i + 1]); pushSoilVert(nextRow[i]);
+    }
+    prevRow = nextRow;
+  }
+
+  // ── 2. Collect Grass Tufts (`~320`), Underbrush Shrubs (`~32`) & Tall Pines/Spruces (`~235`) Grouped into 5 Cuttable Sectors ──
+  const sectorDefs = [
+    { minX: -40.0, maxX: -8.0,  cx: -21.0, cz: -20.0, w: 30.0, d: 38.0 },
+    { minX:  -8.0, maxX:  8.0,  cx:   0.0, cz: -20.0, w: 16.0, d: 38.0 },
+    { minX:   8.0, maxX: 22.0,  cx:  15.0, cz: -20.0, w: 14.0, d: 38.0 },
+    { minX:  22.0, maxX: 36.0,  cx:  29.0, cz: -20.0, w: 14.0, d: 38.0 },
+    { minX:  36.0, maxX: 58.0,  cx:  45.0, cz: -20.0, w: 20.0, d: 38.0 }
+  ];
+  const tuftsBySector = [[], [], [], [], []];
+  const shrubsBySector = [[], [], [], [], []];
+  const treesBySector = [[], [], [], [], []];
+  const pickSector = (x) => {
+    for (let s = 0; s < sectorDefs.length - 1; s++) {
+      if (x < sectorDefs[s].maxX) return s;
+    }
+    return sectorDefs.length - 1;
+  };
+
+  // 2a) ~350 3D withered grass tufts across the clearing (`wz = -0.82 .. -10.8m`) & along rear of PO-2 fence (`wz = -0.80 .. -2.2m`)
+  for (let gi = 0; gi < 395; gi++) {
+    const u1 = outUnit(gi, 11, 701);
+    const u2 = outUnit(gi, 23, 709);
+    const u3 = outUnit(gi, 37, 719);
+    // Bias 42% of tufts in the visible clearing & fence back (`wx = -3.2..+29.5m`), 58% across wider meadow hummocks
+    const nearFence = (gi % 5 <= 1);
+    const gx = nearFence
+      ? (-2.8 + u1 * 32.0)
+      : (-24.0 + u1 * 68.0);
+    const gz = nearFence
+      ? (-0.82 - u2 * 2.55)
+      : (-1.05 - Math.pow(u2, 1.15) * 9.8);
+    if (hitsNorthBuilding(gx, gz, 0.55)) continue;
+    // Leave bare wheel ruts clean while clustering taller tufts on track shoulders & center median!
+    const dTr = Math.abs(gx - trackCenterX(gz));
+    if (gz > -14.0 && Math.abs(dTr - 0.56) < 0.25) continue;
+    const gh = 0.18 + u3 * 0.24 + (nearFence ? 0.05 : 0.0); // 0.18..0.47 engine Y (~0.35..0.65m real)
+    const sdG = outHash(gi, 91, 727);
+    tuftsBySector[pickSector(gx)].push({ x: gx, z: gz, h: gh, seed: sdG });
+  }
+
+  // 2b) ~32 low forest-edge underbrush shrubs (`h = 0.55..1.18` engine Y ~ `1.2..2.6m` real, `#141e15 .. #202c1e`)
+  for (let bi = 0; bi < 38; bi++) {
+    const u1 = outUnit(bi, 5, 811);
+    const u2 = outUnit(bi, 17, 821);
+    const bx = -20.0 + ((bi + 0.18 + u1 * 0.64) / 38) * 62.0;
+    const bz = treelineZ(bx) + 0.75 - u2 * 3.4;
+    if (bz > -1.50) continue;
+    if (hitsNorthBuilding(bx, bz, 0.95)) continue;
+    if (bz > -6.5 && Math.abs(bx - trackCenterX(bz)) < 1.35) continue;
+    const bh = 0.54 + outUnit(bi, 29, 829) * 0.64;
+    shrubsBySector[pickSector(bx)].push({ x: bx, z: bz, h: bh, seed: outHash(bi, 53, 839) });
+  }
+
+  // 2c) ~242 tall Scots pines (~72%) & old spruces (~28%) across 7 overlapping depth echelons (`wz = -2.6 .. -38.5m`, `wx = -33 .. +51m`):
+  //   - Closes completely across the center behind the shallow gate clearing pocket (`wz <= -5.2m`) so ZERO bald corridor splits the forest!
+  const bandConfigs = [
+    { count: 28, z0: -2.65, zSpan: 2.15, xMin: -18.5, xMax: 41.5, hMin: 5.15, hSpan: 1.75, followEdge: true  }, // Band 0: live uneven forest edge
+    { count: 36, z0: -4.75, zSpan: 2.45, xMin: -24.5, xMax: 44.5, hMin: 5.45, hSpan: 1.95, followEdge: true  }, // Band 1: closes gate pocket at wz ~ -5.2..-7.4m!
+    { count: 42, z0: -7.15, zSpan: 3.10, xMin: -28.5, xMax: 47.5, hMin: 5.75, hSpan: 2.05, followEdge: false }, // Band 2: dense rank behind northBreach & center
+    { count: 44, z0: -10.4, zSpan: 3.60, xMin: -31.5, xMax: 49.5, hMin: 6.05, hSpan: 2.15, followEdge: false }, // Band 3: closes behind left wing & NE blocks
+    { count: 42, z0: -14.2, zSpan: 4.50, xMin: -33.0, xMax: 50.5, hMin: 6.30, hSpan: 2.25, followEdge: false }, // Band 4: dense upper-Overview canopy wall
+    { count: 34, z0: -19.2, zSpan: 6.80, xMin: -34.0, xMax: 51.5, hMin: 6.55, hSpan: 2.30, followEdge: false }, // Band 5: horizon skyline wall
+    { count: 28, z0: -26.8, zSpan: 10.8, xMin: -34.5, xMax: 52.0, hMin: 6.85, hSpan: 2.35, followEdge: false }  // Band 6: deep closeup woods
+  ];
+
+  for (let bIdx = 0; bIdx < bandConfigs.length; bIdx++) {
+    const bc = bandConfigs[bIdx];
+    for (let ti = 0; ti < bc.count; ti++) {
+      const sdT = outHash(bIdx * 59 + ti, 83, 911);
+      const uX = (ti + 0.12 + outUnit(bIdx, ti, 919) * 0.76) / bc.count;
+      const tx = bc.xMin + uX * (bc.xMax - bc.xMin);
+      const uZ = outUnit(ti, bIdx, 929);
+      const baseZ = bc.followEdge
+        ? Math.min(bc.z0, treelineZ(tx) - (bIdx === 0 ? 0.0 : 1.55))
+        : bc.z0;
+      const tz = baseZ - uZ * bc.zSpan;
+      if (tz > -2.45) continue;
+      if (hitsNorthBuilding(tx, tz, 1.15)) continue;
+      // Keep only a narrow winding footpath clearance right at the gate entrance (`wz > -5.6m`), closing canopy completely behind `wz < -6.8m`!
+      const trackClear = tz > -5.4 ? 1.55 : (tz > -8.2 ? 0.72 : 0.0);
+      if (trackClear > 0 && Math.abs(tx - trackCenterX(tz)) < trackClear) continue;
+
+      const totalH = bc.hMin + outUnit(ti, bIdx + 13, 937) * bc.hSpan;
+      const isSpruce = ((sdT >>> 3) % 7) <= 1;
+      treesBySector[pickSector(tx)].push({ x: tx, z: tz, h: totalH, isSpruce, seed: sdT });
+    }
+  }
+
+  // ── 3. Geometry Emitters (Grass Tuft = 18v, Underbrush Shrub = 54v, Pine/Spruce = ~156v + 9v СРЕЗ plinth, 0 bottom caps!) ──
+  const emitGrassTuft = (t) => {
+    const gy = sampleSoilHeight(t.x, t.z);
+    const rootC = [0.052, 0.060, 0.040];
+    const strawVar = ((t.seed & 7) / 7);
+    // Crisp tactile dusty-straw & withered dark-olive blade tips (`#2e3322 .. #3f3e2a`) contrasting organically against dark damp soil!
+    const tipC = [
+      0.158 + strawVar * 0.062,
+      0.168 + strawVar * 0.048,
+      0.102 + strawVar * 0.030
+    ];
+    const BLADES = 6;
+    const baseYaw = (t.seed % 31) * 0.203;
+    for (let k = 0; k < BLADES; k++) {
+      const ang = baseYaw + (k * Math.PI * 2) / BLADES;
+      const ca = Math.cos(ang), sa = Math.sin(ang);
+      const px = -sa, pz = ca;
+      const bHalf = 0.068 + ((k & 1) * 0.022);
+      const splay = 0.19 + (((t.seed >>> (k + 1)) & 3) * 0.052);
+      const bh = t.h * (0.78 + (((t.seed >>> (k + 2)) & 3) * 0.11));
+      const pL = [t.x + ca * 0.025 + px * bHalf, gy - 0.005, t.z + sa * 0.025 + pz * bHalf];
+      const pR = [t.x + ca * 0.025 - px * bHalf, gy - 0.005, t.z + sa * 0.025 - pz * bHalf];
+      const pT = [t.x + ca * splay, gy + bh, t.z + sa * splay];
+      pushTri(cutFullMb, pL, rootC, pR, rootC, pT, tipC, -ca * 0.25, 0.92, -sa * 0.25);
+    }
+  };
+
+  const emitUnderbrushShrub = (s) => {
+    const gy = sampleSoilHeight(s.x, s.z);
+    const coreDark = [0.038, 0.056, 0.040]; // #0e160f
+    const leafMid  = [0.074, 0.108, 0.074]; // #162217
+    const leafTip  = [0.108, 0.148, 0.098]; // #212e1f
+    // 3 overlapping 3-chevron dark foliage tiers = 9 chevrons * 6v = 54 verts (`noBottom: true`)
+    for (let layer = 0; layer < 3; layer++) {
+      const ly = gy + s.h * (0.28 + layer * 0.28);
+      const rad = s.h * (0.72 - layer * 0.14);
+      const droop = s.h * (0.22 - layer * 0.03);
+      const lift = s.h * 0.16;
+      const yaw0 = layer * 2.1 + (s.seed % 19) * 0.33;
+      for (let k = 0; k < 3; k++) {
+        const ang = yaw0 + (k * Math.PI * 2) / 3;
+        const dx = Math.cos(ang), dz = Math.sin(ang);
+        const px = -dz, pz = dx;
+        const L = rad * (0.82 + (((s.seed >>> (layer * 3 + k)) & 3) * 0.12));
+        const W = L * 0.52;
+        const hub = [s.x, ly + lift, s.z];
+        const fL  = [s.x + dx * (L * 0.52) + px * W, ly + lift * 0.22 - droop * 0.30, s.z + dz * (L * 0.52) + pz * W];
+        const fR  = [s.x + dx * (L * 0.52) - px * W, ly + lift * 0.22 - droop * 0.30, s.z + dz * (L * 0.52) - pz * W];
+        const tip = [s.x + dx * L, Math.max(gy + 0.04, ly - droop), s.z + dz * L];
+        const cOut = layer === 2 ? leafTip : leafMid;
+        pushTri(cutFullMb, hub, coreDark, fL, leafMid, tip, cOut, dx * 0.25, 0.92, dz * 0.25);
+        pushTri(cutFullMb, hub, coreDark, tip, cOut, fR, coreDark, dx * 0.25, 0.92, dz * 0.25);
+      }
+    }
+  };
+
+  const emitTallPineOrSpruce = (tr) => {
+    const { x: tx, z: tz, h: totalH, isSpruce, seed: sdT } = tr;
+    const gy = sampleSoilHeight(tx, tz);
+    // Slight natural frontline lean `1°..3.5°`
+    const leanX = (((sdT >>> 4) % 41) - 20) * 0.0028;
+    const leanZ = (((sdT >>> 9) % 31) - 15) * 0.0022;
+    const rBase = 0.056 + totalH * 0.0052; // slender 0.16..0.21m trunk diameter
+
+    // Depth-attenuation factor (`1.0` at frontline clearing -> `0.62` deep in woods `wz = -34m` for rich atmospheric depth!)
+    const depthShade = 1.0 - 0.38 * clamp01((-tz - 6.0) / 26.0);
+
+    // A) Flush dark bark/soil СРЕЗ base pad (`#121511`, `y <= 0.055m <= 0.450m`, 9 verts in `cutPlinthMb`)
+    const stumpCol = [0.036 * depthShade, 0.042 * depthShade, 0.034 * depthShade];
+    const sr = rBase * 1.15;
+    const sp = [];
+    for (let k = 0; k < 5; k++) {
+      const a = (k * Math.PI * 2) / 5;
+      sp.push([tx + Math.cos(a) * sr, gy + 0.022, tz + Math.sin(a) * sr]);
+    }
+    pushTri(cutPlinthMb, sp[0], stumpCol, sp[1], stumpCol, sp[2], stumpCol, 0, 1, 0);
+    pushTri(cutPlinthMb, sp[0], stumpCol, sp[2], stumpCol, sp[3], stumpCol, 0, 1, 0);
+    pushTri(cutPlinthMb, sp[0], stumpCol, sp[3], stumpCol, sp[4], stumpCol, 0, 1, 0);
+
+    // B) Slender 5-sided tapering trunk (`30` verts) exposed bare for lower `38%..58%` on pines (`4.2..8.0m` real bare trunk!)
+    const bareFrac = isSpruce
+      ? (0.17 + ((sdT % 5) * 0.02))        // Spruce: narrow jagged crown from ~2.2m up
+      : (0.39 + (((sdT >>> 2) % 10) * 0.02)); // Pine: 39%..57% bare lower trunk palisade above PO-2 fence!
+    const yTopTrunk = totalH * 0.89;
+    const rTop = rBase * 0.20;
+    const barkLowBase  = (sdT & 1) ? [0.138, 0.105, 0.084] : [0.116, 0.088, 0.072]; // #261e19 fissured lower bark
+    const barkHighBase = (sdT & 1) ? [0.204, 0.148, 0.110] : [0.176, 0.130, 0.098]; // #382b22 upper Scots-pine bark
+    const SIDES_T = 5;
+    for (let s = 0; s < SIDES_T; s++) {
+      const a0 = (s * Math.PI * 2) / SIDES_T;
+      const a1 = ((s + 1) * Math.PI * 2) / SIDES_T;
+      const midA = (a0 + a1) * 0.5;
+      const nx = Math.cos(midA), nz = Math.sin(midA);
+      // Directional bark lighting (sun/moon from S-SE so vertical pine trunks pop crisply against dark `#080c09` forest depth!)
+      const lit = (0.52 + 0.56 * Math.max(0, 0.45 * nx + 0.75 * nz + 0.20)) * depthShade;
+      const cBot = [barkLowBase[0] * lit, barkLowBase[1] * lit, barkLowBase[2] * lit];
+      const cTop = [barkHighBase[0] * lit, barkHighBase[1] * lit, barkHighBase[2] * lit];
+      const b0 = [tx + Math.cos(a0) * rBase, gy + 0.02, tz + Math.sin(a0) * rBase];
+      const b1 = [tx + Math.cos(a1) * rBase, gy + 0.02, tz + Math.sin(a1) * rBase];
+      const t0 = [tx + leanX * yTopTrunk + Math.cos(a0) * rTop, gy + yTopTrunk, tz + leanZ * yTopTrunk + Math.sin(a0) * rTop];
+      const t1 = [tx + leanX * yTopTrunk + Math.cos(a1) * rTop, gy + yTopTrunk, tz + leanZ * yTopTrunk + Math.sin(a1) * rTop];
+      pushTri(cutFullMb, b0, cBot, t0, cTop, t1, cTop, nx, 0.05, nz);
+      pushTri(cutFullMb, b0, cBot, t1, cTop, b1, cBot, nx, 0.05, nz);
+    }
+
+    // 2 short dry dead branch stubs on the bare pine stem (`12` verts)
+    if (!isSpruce) {
+      for (let sb = 0; sb < 2; sb++) {
+        const yStub = totalH * (bareFrac * (0.54 + sb * 0.27));
+        const angS = (sdT % 17) * 0.37 + sb * 2.65;
+        const dx = Math.cos(angS), dz = Math.sin(angS);
+        const px = -dz, pz = dx;
+        const sx0 = tx + leanX * yStub, sz0 = tz + leanZ * yStub;
+        const sLen = 0.22 + ((sdT >>> (sb * 3)) & 3) * 0.06;
+        const stubC = [barkLowBase[0] * 0.85 * depthShade, barkLowBase[1] * 0.82 * depthShade, barkLowBase[2] * 0.78 * depthShade];
+        const pA = [sx0 + px * 0.024, gy + yStub + 0.018, sz0 + pz * 0.024];
+        const pB = [sx0 - px * 0.024, gy + yStub + 0.018, sz0 - pz * 0.024];
+        const pC = [sx0 + dx * sLen, gy + yStub - 0.065, sz0 + dz * sLen];
+        const pD = [sx0, gy + yStub - 0.028, sz0];
+        pushTri(cutFullMb, pA, stubC, pB, stubC, pC, stubC, 0, 1, 0);
+        pushTri(cutFullMb, pA, stubC, pC, stubC, pD, stubC, px, 0.2, pz);
+      }
+    }
+
+    // C) Dark vertical inner foliage core (`18` verts, `#080e0a`) eliminating see-through holes inside the crown!
+    const yCrown0 = totalH * bareFrac;
+    const yCrown1 = totalH * 0.93;
+    const rCore0 = isSpruce ? 0.26 : 0.22;
+    const rCore1 = 0.07;
+    const coreShadowC = [0.022 * depthShade, 0.036 * depthShade, 0.025 * depthShade]; // #080e0a
+    for (let s = 0; s < 3; s++) {
+      const a0 = (s * Math.PI * 2) / 3 + 0.4;
+      const a1 = ((s + 1) * Math.PI * 2) / 3 + 0.4;
+      const midA = (a0 + a1) * 0.5;
+      const nx = Math.cos(midA), nz = Math.sin(midA);
+      const b0 = [tx + leanX * yCrown0 + Math.cos(a0) * rCore0, gy + yCrown0, tz + leanZ * yCrown0 + Math.sin(a0) * rCore0];
+      const b1 = [tx + leanX * yCrown0 + Math.cos(a1) * rCore0, gy + yCrown0, tz + leanZ * yCrown0 + Math.sin(a1) * rCore0];
+      const t0 = [tx + leanX * yCrown1 + Math.cos(a0) * rCore1, gy + yCrown1, tz + leanZ * yCrown1 + Math.sin(a0) * rCore1];
+      const t1 = [tx + leanX * yCrown1 + Math.cos(a1) * rCore1, gy + yCrown1, tz + leanZ * yCrown1 + Math.sin(a1) * rCore1];
+      pushTri(cutFullMb, b0, coreShadowC, t0, coreShadowC, t1, coreShadowC, nx, 0.1, nz);
+      pushTri(cutFullMb, b0, coreShadowC, t1, coreShadowC, b1, coreShadowC, nx, 0.1, nz);
+    }
+
+    // D) Sharp dark conifer leader spire at the crown apex (`9` verts)
+    {
+      const ySp0 = totalH * 0.87;
+      const ySp1 = totalH * 1.02;
+      const rSp = isSpruce ? 0.17 : 0.21;
+      const apex = [tx + leanX * ySp1, gy + ySp1, tz + leanZ * ySp1];
+      const spireBaseC = [0.074 * depthShade, 0.112 * depthShade, 0.074 * depthShade];
+      const spireTipC  = [0.128 * depthShade, 0.178 * depthShade, 0.114 * depthShade];
+      for (let s = 0; s < 3; s++) {
+        const a0 = (s * Math.PI * 2) / 3;
+        const a1 = ((s + 1) * Math.PI * 2) / 3;
+        const midA = (a0 + a1) * 0.5;
+        const p0 = [tx + leanX * ySp0 + Math.cos(a0) * rSp, gy + ySp0, tz + leanZ * ySp0 + Math.sin(a0) * rSp];
+        const p1 = [tx + leanX * ySp0 + Math.cos(a1) * rSp, gy + ySp0, tz + leanZ * ySp0 + Math.sin(a1) * rSp];
+        pushTri(cutFullMb, p0, spireBaseC, p1, spireBaseC, apex, spireTipC, Math.cos(midA), 0.35, Math.sin(midA));
+      }
+    }
+
+    // E) `6..7` asymmetric golden-angle whorls of drooping pointed 3D chevron boughs (`±28%` branch jitter, slender `1:5..1:7` aspect!)
+    //    - Atmospheric dark conifer palette: `#080e0a .. #111a13` deep shadow, `#142117 .. #1d2b1e` main crown,
+    //      `#243423 .. #2d3e2a` restrained muted-olive highlight ONLY on upper sunlit tips (`luma = 8..24`, 0 acid green!)
+    const nWhorls = isSpruce ? 7 : 6;
+    // Screen-calibrated slender horizontal crown radius (`0.56..1.06m` vs `5.1..9.1` engine Y -> exact `1:5 .. 1:7` slender pine/spruce silhouette!)
+    const maxCrownRad = (isSpruce ? 0.54 : 0.68) + (totalH - 5.0) * (isSpruce ? 0.085 : 0.105);
+    const oliveTint = ((sdT >>> 7) & 3) * 0.005;
+
+    for (let wi = 0; wi < nWhorls; wi++) {
+      const frac = wi / (nWhorls - 1); // 0 = bottom whorl, 1 = top whorl
+      const yW = yCrown0 + frac * (totalH * 0.91 - yCrown0);
+      const cxW = tx + leanX * yW;
+      const czW = tz + leanZ * yW;
+      // Pine: irregular rounded-top umbrella crown widest at `frac ~ 0.35..0.65`; Spruce: slender conical taper bottom-to-top
+      const profile = isSpruce
+        ? (1.02 - frac * 0.72)
+        : (0.74 + 0.42 * Math.sin(frac * 2.55 + 0.25)) * (1.0 - frac * 0.28);
+      const wRad = maxCrownRad * profile;
+      const boughsInWhorl = (wi === nWhorls - 1) ? 3 : (((wi + sdT) & 1) === 0 ? 4 : 3); // ~21 chevron boughs * 6v = ~126v!
+      const goldenTwist = wi * 2.39996 + (sdT % 29) * 0.217;
+
+      const hShade = (0.56 + 0.44 * frac) * depthShade;
+      for (let bi = 0; bi < boughsInWhorl; bi++) {
+        const jitHash = (sdT >>> ((wi * 3 + bi) % 13)) & 15;
+        const azJit = ((jitHash & 3) - 1.5) * 0.18;
+        const ang = goldenTwist + (bi * Math.PI * 2) / boughsInWhorl + azJit;
+        const dx = Math.cos(ang), dz = Math.sin(ang);
+        const px = -dz, pz = dx;
+
+        // ±28% branch length spread (`0.72 .. 1.28`) for ragged natural frontline silhouette!
+        const lenScale = 0.72 + (jitHash / 15) * 0.56;
+        const L = Math.max(0.24, wRad * lenScale);
+        const W = L * (isSpruce ? 0.42 : 0.48);
+        const lift  = (isSpruce ? 0.18 : 0.22) + (1.0 - frac) * 0.08;
+        const droop = (isSpruce ? 0.30 : 0.22) * (1.05 - frac * 0.38) * lenScale;
+
+        const dirSun = 0.68 + 0.40 * Math.max(0, 0.42 * dx + 0.74 * dz + 0.25);
+        const kMid = hShade * dirSun;
+        const cHub = [0.028 * depthShade, 0.046 * depthShade, 0.032 * depthShade]; // #080e0a deep inner bough shadow
+        const cFlL = [(0.082 + oliveTint) * kMid, (0.128 + oliveTint) * kMid, 0.084 * kMid]; // #142117..#1d2b1e main needle tone
+        const cFlR = [(0.058 + oliveTint) * kMid, (0.094 + oliveTint) * kMid, 0.064 * kMid]; // #0f1811 shaded side of bough
+        // Upper sunlit tips only (`frac > 0.40`) reach restrained muted-olive `#243423..#2d3e2a` (`luma = 18..24`, 0 acid green!)
+        const tipBoost = frac > 0.40 ? (1.24 + (frac - 0.40) * 0.48) : 1.08;
+        const cTip = [
+          Math.min(0.172, cFlL[0] * tipBoost),
+          Math.min(0.232, cFlL[1] * tipBoost),
+          Math.min(0.148, cFlL[2] * (tipBoost * 0.95))
+        ];
+
+        const hub = [cxW + dx * 0.04, gy + yW + lift, czW + dz * 0.04];
+        const flL = [cxW + dx * (L * 0.50) + px * W, gy + yW + lift * 0.24 - droop * 0.28, czW + dz * (L * 0.50) + pz * W];
+        const flR = [cxW + dx * (L * 0.50) - px * W, gy + yW + lift * 0.24 - droop * 0.28, czW + dz * (L * 0.50) - pz * W];
+        const tip = [cxW + dx * L, gy + yW - droop, czW + dz * L];
+
+        pushTri(cutFullMb, hub, cHub, flL, cFlL, tip, cTip, dx * 0.28 + px * 0.22, 0.90, dz * 0.28 + pz * 0.22);
+        pushTri(cutFullMb, hub, cHub, tip, cTip, flR, cFlR, dx * 0.28 - px * 0.22, 0.90, dz * 0.28 - pz * 0.22);
+      }
+    }
+  };
+
+  // ── 4. Emit Contiguous `cutFullMb` & `cutPlinthMb` Spans Per Northern Forest Sector (`uncutOutskirts = 0`, `maxCutY <= 0.450m`) ──
+  const sectorRecords = [];
+  for (let s = 0; s < sectorDefs.length; s++) {
+    const def = sectorDefs[s];
+    const vboStartVert = Math.floor(cutFullMb.data.length / 11);
+    const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
+
+    for (const t of tuftsBySector[s]) emitGrassTuft(t);
+    for (const sh of shrubsBySector[s]) emitUnderbrushShrub(sh);
+    for (const tr of treesBySector[s]) emitTallPineOrSpruce(tr);
+
+    const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
+    const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
+    if (vboVertCount > 0) {
+      sectorRecords.push({
+        cx: def.cx,
+        cz: def.cz,
+        w: def.w,
+        d: def.d,
+        h: 8.6,
+        vboStartVert,
+        vboVertCount,
+        plinthStartVert,
+        plinthVertCount,
+        maxCutY: 0.10,
+        treeCount: treesBySector[s].length,
+        tuftCount: tuftsBySector[s].length,
+        shrubCount: shrubsBySector[s].length
+      });
+    }
+  }
+
+  return sectorRecords;
+}

@@ -42,7 +42,7 @@ import {
   panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   addContinuousRubbleTalus3D, addLargeHollowCoreSlab3D, addOrthogonalApartmentBay3D, addSteppedPanelBreakLip3D,
-  addBrokenWindowPanelChunk3D, addFlatStreetScreeApron3D,
+  addBrokenWindowPanelChunk3D, addFlatStreetScreeApron3D, emitNorthernFrontlineForest3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -26088,6 +26088,7 @@ export class Renderer3D {
     ];
     for (let mi = 0; mi < mistHorizonSpecs.length; mi++) {
       const mh = mistHorizonSpecs[mi];
+      if (westStreet) continue; // Northern horizon is filled by the dense frontline pine & spruce forest wall (`wz = -2.7..-39m`)!
       if (!isNearAnyRoad(mh.x, mh.z, mh.w * 0.48)) {
         emitNorthernMistSilhouette(mh.x, mh.z, mh.w, mh.d, mh.h);
       }
@@ -26129,159 +26130,70 @@ export class Renderer3D {
           for (let k=0;k<4;k++) mb.addQuad(rim[k],rim[(k+1)%4],peak,peak,k<2?concrete:edge,0.08);
         }
       }
-      // Step 5.1f-bis: Linear-calibrated Muted Withered Olive-Ochre Grass & Moss (post-gamma `#293121 .. #3b432d`, `luma = 20..33`),
-      // Dark-Brown Damp Earth Patches & Dirt Vehicle Track from PO-2 Gate (`wx = 18.0m`) + Dense Frontline Pine & Spruce Forest!
-      const trackCenterX = (wz) => 18.0 + Math.sin(wz * 0.145) * 1.45;
-      const COLS_N = 54, ROWS_N = 24;
-      const soilPoint = (i, j) => {
-        const x = -25.0 + (64.0 * i) / (COLS_N - 1);
-        const z = -0.32 - Math.pow(j / (ROWS_N - 1), 1.18) * 34.5;
-        const n1 = outUnit(i, j, 216);
-        const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
-        const patch = 0.5 + 0.5 * Math.sin(x * 0.39 + n1 * 2.4) * Math.cos(z * 0.43 - n2 * 2.1);
-        const bank = Math.max(0, 1.0 - Math.abs(z + 6.5) / 5.2);
-        const tCx = trackCenterX(z);
-        const dTrack = Math.abs(x - tCx);
-        const rutMask = (z > -22.0)
-          ? Math.exp(-Math.pow((dTrack - 0.56) / 0.36, 2)) * Math.max(0, 1.0 - Math.abs(z) / 22.0)
-          : 0.0;
-        const centerPath = (z > -20.0)
-          ? Math.exp(-Math.pow(dTrack / 1.15, 2)) * 0.55 * Math.max(0, 1.0 - Math.abs(z) / 20.0)
-          : 0.0;
-        const y = j === 0
-          ? 0.028
-          : Math.min(0.34, Math.max(0.022, 0.044 + n1 * 0.030 + bank * (0.13 + n2 * 0.08) - rutMask * 0.030));
-
-        // Empirically calibrated `heat = -14` albedo (`screenByte ≈ vCol * 145`) -> exact `#293121 .. #3b432d` (`luma = 20..33`)!
-        let r = 0.148 + patch * 0.088 + (n2 - 0.5) * 0.024;
-        let g = 0.184 + patch * 0.094 + (n1 - 0.5) * 0.024;
-        let b = 0.118 + patch * 0.058 + (n2 - 0.5) * 0.016;
-        // Damp dark-brown soil hollows & twin wheel ruts from the PO-2 gate
-        const mudK = Math.min(0.92, Math.max(0, (0.35 - patch) * 1.45) + rutMask * 0.88 + centerPath * 0.42);
-        r = r * (1.0 - mudK) + 0.104 * mudK;
-        g = g * (1.0 - mudK) + 0.088 * mudK;
-        b = b * (1.0 - mudK) + 0.068 * mudK;
-        // Smooth edge & horizon dusk vignette so СРЕЗ has zero sharp carpet border!
-        const edgeFadeX = (1.0 - 0.72 * clamp((-17.5 - x) / 7.5, 0, 1)) * (1.0 - 0.72 * clamp((x - 31.0) / 7.5, 0, 1));
-        const forestShade = edgeFadeX * (1.0 - 0.28 * clamp((-z - 7.5) / 11.0, 0, 1)) * (1.0 - 0.62 * clamp((-z - 21.0) / 13.0, 0, 1));
-        return { x, y, z, color: [r * forestShade, g * forestShade, b * forestShade] };
+      // Step 5.1f-forest: Wide Dark Northern Frontline Soil (`wx = -46..+74m, wz = -50..-0.28m`), Deep Forest Shadow,
+      // ~320 3D Dry Grass Tufts, ~32 Underbrush Shrubs & ~235 Multi-Tier Tall Pines/Spruces routed via `outskirtsCuttable` (`СРЕЗ <= 0.450m`)!
+      const forestSectors = emitNorthernFrontlineForest3D({
+        soilMb: mb,
+        cutFullMb,
+        cutPlinthMb,
+        outUnit,
+        outHash
+      });
+      this._northernForestTelemetry = {
+        sectors: forestSectors.length,
+        trees: forestSectors.reduce((s, r) => s + r.treeCount, 0),
+        tufts: forestSectors.reduce((s, r) => s + r.tuftCount, 0),
+        shrubs: forestSectors.reduce((s, r) => s + r.shrubCount, 0)
       };
-      const soilVertex = (p) => mb.pushVertex(p.x, p.y, p.z, 0, 1, 0, p.color, 0.04, -14);
-      let row = Array.from({ length: COLS_N }, (_, i) => soilPoint(i, 0));
-      for (let j = 1; j < ROWS_N; j++) {
-        const next = row.map((_, i) => soilPoint(i, j));
-        for (let i = 0; i < COLS_N - 1; i++) {
-          soilVertex(row[i]); soilVertex(row[i + 1]); soilVertex(next[i + 1]);
-          soilVertex(row[i]); soilVertex(next[i + 1]); soilVertex(next[i]);
-        }
-        row = next;
-      }
-
-      // Frontline Pine & Spruce Forest (`~76` overlapping multi-tiered conifers, ~114 verts/tree = ~8.6k verts total, 0 bottom cone caps!):
-      //   - Sparse near PO-2 fence (`wz = -2.2..-5.6m`) revealing olive-ochre grass clearings & gate track;
-      //   - Dense dark conifer forest wall toward the horizon (`#162218 .. #253524`, `luma = 14..26`);
-      //   - Zero vertical trunk geometry in `[0.09..0.63u]` (only a tiny 0.06u dark moss root pad `< 0.09u`, with trunk starting at `0.63u > uCutaway 0.62`!)
-      //     so `СРЕЗ` (`uCutaway = 0.62`) has ZERO stump sticks or grey speckle behind the PO-2 fence!
-      const emitFrontlineConifer = (tx, tz, totalH, isSpruce, seedT) => {
-        const baseY = 0.03;
-        const leanX = (((seedT >>> 4) % 41) - 20) * 0.0042;
-        const leanZ = (((seedT >>> 9) % 31) - 15) * 0.0032;
-        const barkWarm = ((seedT & 1) ? [0.228, 0.174, 0.136] : [0.184, 0.142, 0.112]); // `#2e241d .. #3d3026`
-
-        // In normal 3D view (`uCutaway` off), trunk runs continuously from ground `0.0` up to `0.86 * totalH`;
-        // wait: `uCutaway` discards *fragments* with `vLocalPos.y > 0.62`, NOT whole triangles!
-        // To prevent 0.62m stump sticks in `СРЕЗ` while keeping full ground-to-crown trunks in 3D view:
-        // tint the bottom vertex (`y = 0.0`) and `y = 0.61` in exact local dark olive-moss ground tone `[0.024, 0.032, 0.016]` (`heat = -14`)
-        // with ultra-slim radius `0.038u`, then transition to warm brown bark above `y = 0.63`!
-        const emitTrunkSeg = (y0, y1, r0, r1, col, useSoilPass) => {
-          const x0 = tx + leanX * y0, z0 = tz + leanZ * y0;
-          const x1 = tx + leanX * y1, z1 = tz + leanZ * y1;
-          const dirs = [[1, 0], [0, 1], [-1, 0], [0, -1]];
-          for (let s = 0; s < 4; s++) {
-            const [ax, az] = dirs[s];
-            const [bx, bz] = dirs[(s + 1) & 3];
-            const shade = useSoilPass ? 1.0 : (s === 0 ? 1.12 : (s === 3 ? 0.96 : 0.74));
-            const cS = [col[0] * shade, col[1] * shade, col[2] * shade];
-            const p00 = [x0 + ax * r0, baseY + y0, z0 + az * r0];
-            const p10 = [x0 + bx * r0, baseY + y0, z0 + bz * r0];
-            const p11 = [x1 + bx * r1, baseY + y1, z1 + bz * r1];
-            const p01 = [x1 + ax * r1, baseY + y1, z1 + az * r1];
-            const nx = (ax + bx) * 0.707, nz = (az + bz) * 0.707;
-            const ht = useSoilPass ? -14 : -14;
-            mb.pushVertex(p00[0], p00[1], p00[2], nx, 0, nz, cS, 0.04, ht);
-            mb.pushVertex(p10[0], p10[1], p10[2], nx, 0, nz, cS, 0.04, ht);
-            mb.pushVertex(p11[0], p11[1], p11[2], nx, 0, nz, cS, 0.04, ht);
-            mb.pushVertex(p00[0], p00[1], p00[2], nx, 0, nz, cS, 0.04, ht);
-            mb.pushVertex(p11[0], p11[1], p11[2], nx, 0, nz, cS, 0.04, ht);
-            mb.pushVertex(p01[0], p01[1], p01[2], nx, 0, nz, cS, 0.04, ht);
-          }
+      for (let fs = 0; fs < forestSectors.length; fs++) {
+        const sec = forestSectors[fs];
+        const virtGx = -201 - fs;
+        const virtGy = 0;
+        const savedCut = prevBuildingCut?.get?.(`${virtGx},${virtGy}`);
+        const initCut = savedCut ? clamp(savedCut.currentCut || 0, 0, 1) : 0;
+        const fRec = {
+          key: `outskirts_cut:north_forest_${fs}`,
+          cutKey: null,
+          winGlowKey: null,
+          fullBuf: null,
+          cutBuf: null,
+          isOutskirts: true,
+          isForestSector: true,
+          roofKind: 'conifer_canopy',
+          isPeakedGable: false,
+          floors: 5,
+          vboStartVert: sec.vboStartVert,
+          vboVertCount: sec.vboVertCount,
+          plinthStartVert: sec.plinthStartVert,
+          plinthVertCount: sec.plinthVertCount,
+          litWinStartVert: 0,
+          litWinVertCount: 0,
+          maxCutY: sec.maxCutY,
+          tileType: 'forest',
+          gx: virtGx,
+          gy: virtGy,
+          wx: sec.cx,
+          wy: 0.0,
+          wz: sec.cz,
+          fullHeight: sec.h,
+          cullWy: sec.h * 0.5,
+          cullR: Math.hypot(sec.w, sec.d, sec.h) * 0.55,
+          variant: fs & 3,
+          isDamaged: false,
+          facadeSpec: { w: sec.w, d: sec.d, h: sec.h, cxOff: 0, czOff: 0 },
+          isEnterable: false,
+          hasDoorway: false,
+          hasInteriorPartitions: false,
+          isBlockedCourtyard: false,
+          enemyWindowGlow: false,
+          currentCut: initCut,
+          wantCut: savedCut ? Boolean(savedCut.wantCut) : false,
+          currentHeight: lerp(sec.h, BUILDING_CUTAWAY_HEIGHT, initCut),
+          model: mat4TRS(sec.cx, 0.0, sec.cz, 0, 0, 0, 1, 1, 1)
         };
-
-        const rBase = 0.034 + totalH * 0.0065;
-        const mossBarkBlend = [0.138, 0.168, 0.112]; // seamless match to `#293121` olive-moss forest floor during СРЕЗ!
-        emitTrunkSeg(0.0, 0.61, rBase, rBase * 0.88, mossBarkBlend, true);
-        emitTrunkSeg(0.61, totalH * 0.86, rBase * 0.88, rBase * 0.24, barkWarm, false);
-
-        // Multi-tiered dark conifer crown (calibrated `heat = -14` -> renders at exact `#162218 .. #253524`, `luma = 14..26`!)
-        const crownStart = isSpruce ? 0.26 : 0.36;
-        const nTiers = 5;
-        const baseNeedle = isSpruce ? [0.104, 0.164, 0.112] : [0.126, 0.194, 0.124];
-        for (let ti = 0; ti < nTiers; ti++) {
-          const frac = ti / (nTiers - 1);
-          const yBot = totalH * (crownStart + frac * (0.80 - crownStart));
-          const tierH = totalH * ((1.0 - frac * 0.42) * (isSpruce ? 0.32 : 0.27));
-          const yTip = Math.min(totalH * 1.05, yBot + tierH);
-          const rad = totalH * (isSpruce ? (0.285 * (1.0 - frac * 0.62)) : (0.255 * (0.82 + 0.32 * Math.sin(frac * 2.4)) * (1.0 - frac * 0.40)));
-          const cxB = tx + leanX * yBot, czB = tz + leanZ * yBot;
-          const tip = [tx + leanX * yTip, baseY + yTip, tz + leanZ * yTip];
-          const twist = ti * 0.71 + (seedT % 13) * 0.24;
-          const SIDES = 5;
-          const rim = [];
-          for (let k = 0; k < SIDES; k++) {
-            const ang = twist + (k * Math.PI * 2) / SIDES;
-            const scallop = 0.78 + (((seedT >>> ((k + ti) % 11)) & 3) * 0.14);
-            const droop = ((k & 1) ? -0.06 : 0.03) * tierH;
-            rim.push([
-              cxB + Math.cos(ang) * rad * scallop,
-              baseY + Math.max(0.65, yBot + droop),
-              czB + Math.sin(ang) * rad * scallop
-            ]);
-          }
-          const hLight = 0.68 + frac * 0.42;
-          for (let k = 0; k < SIDES; k++) {
-            const a = rim[k];
-            const b = rim[(k + 1) % SIDES];
-            const midAng = twist + ((k + 0.5) * Math.PI * 2) / SIDES;
-            const dirLit = 0.68 + 0.44 * Math.max(0, 0.55 * Math.cos(midAng - 0.85) + 0.45);
-            const kLit = hLight * dirLit * (1.0 - 0.24 * clamp((-tz - 17.0) / 14.0, 0, 1));
-            const cTier = [baseNeedle[0] * kLit, baseNeedle[1] * kLit, baseNeedle[2] * kLit];
-            const cTip  = [baseNeedle[0] * kLit * 1.18, baseNeedle[1] * kLit * 1.18, baseNeedle[2] * kLit * 1.14];
-            mb.pushVertex(a[0], a[1], a[2], 0, 1, 0, cTier, 0.04, -14);
-            mb.pushVertex(tip[0], tip[1], tip[2], 0, 1, 0, cTip, 0.04, -14);
-            mb.pushVertex(b[0], b[1], b[2], 0, 1, 0, cTier, 0.04, -14);
-          }
-        }
-      };
-
-      // Scatter ~78 pines & spruces: sparse near PO-2 fence (`wz = -2.2..-5.2m`) to show olive grass clearings,
-      // and a dense, overlapping frontline conifer forest wall deeper (`wz = -5.4..-25.5m`)!
-      for (let band = 0; band < 6; band++) {
-        const countInBand = [7, 11, 15, 17, 18, 16][band];
-        const zBand0 = [-2.2, -4.8, -7.8, -11.4, -15.8, -20.8][band];
-        const zSpan  = [ 2.1,  2.6,  3.4,   4.2,   4.8,   5.4][band];
-        for (let ti = 0; ti < countInBand; ti++) {
-          const sdT = outHash(band * 37 + ti, 73, 419);
-          const uX = (ti + 0.14 + outUnit(band, ti, 601) * 0.72) / countInBand;
-          const xMinB = band === 0 ? -2.2 : (band === 1 ? -9.5 : -20.5);
-          const xMaxB = band <= 1 ? 27.4 : 30.0;
-          const tx = xMinB + uX * (xMaxB - xMinB);
-          const tz = zBand0 - outUnit(ti, band, 617) * zSpan;
-          if (Math.abs(tx - trackCenterX(tz)) < (band <= 1 ? 2.35 : 1.55)) continue;
-          if (tx > 27.4 && tz > -7.8) continue;
-          if (tx < -2.4 && tz > -9.8) continue;
-          const hTree = 3.15 + outUnit(ti, band, 643) * 2.25;
-          emitFrontlineConifer(tx, tz, hTree, ((sdT >>> 3) % 3) !== 1, sdT);
-        }
+        fRec.cutBounds = buildingCutBounds(fRec);
+        outCutRecords.push(fRec);
+        this._buildings.push(fRec);
       }
     }
     const northSkylineHints = [
