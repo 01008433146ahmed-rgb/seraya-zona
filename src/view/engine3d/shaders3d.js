@@ -552,6 +552,15 @@ void main() {
     effSkyCol = mix(vec3(skyLum), uSkyCol, 0.02) * archCool * 1.10;
     effGroundCol = mix(vec3(gndLum), uGroundCol, 0.02) * archCool * 1.36;
     effLightCol = mix(vec3(litLum), uLightCol, 0.02) * archCool * 0.64;
+  } else if (uMatHint > 0.5) {
+    // Step 4.6: Neutral overcast frontline lighting on 3D armor, infantry & HQ so Soviet 4BO olive-khaki & burlap sandbags never turn icy blue!
+    float skyLum = dot(uSkyCol, vec3(0.30, 0.56, 0.14));
+    float gndLum = dot(uGroundCol, vec3(0.30, 0.56, 0.14));
+    float litLum = dot(uLightCol, vec3(0.30, 0.56, 0.14));
+    vec3 unitBal = vec3(1.03, 1.01, 0.94);
+    effSkyCol = mix(vec3(skyLum), uSkyCol, 0.06) * unitBal * 1.18;
+    effGroundCol = mix(vec3(gndLum), uGroundCol, 0.06) * unitBal * 1.24;
+    effLightCol = mix(vec3(litLum), uLightCol, 0.06) * unitBal * 1.12;
   }
   vec3 ambient = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
   // "Dark Zone" cold twilight canyon shading on lower facades, plinths, doorways & street floor (uMatHint < 0.5):
@@ -596,7 +605,7 @@ void main() {
   vec3 specTint = mix(effLightCol, effLightCol * (albedo * 2.5 + vec3(0.24)), isGunMetal * 0.74);
   float fresnel = pow01(1.0 - dot(N, V), 3.1);
   float isNight = smoothstep(1.22, 1.48, uSkyCol.b / max(0.02, uSkyCol.r));
-  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34) * mix(1.0, 0.28, isMatteGear) * (isArch3D ? 0.06 : 1.0);
+  float rim = fresnel * (0.16 + smoothVal * 0.15 + isNight * 0.34) * mix(1.0, 0.28, isMatteGear) * (isArch3D ? 0.06 : (uMatHint > 0.5 ? 0.22 : 1.0));
 
   // Reflective dark rainwater puddles (explicit vMat.x > 0.86 OR wet asphalt spots where rough < 0.26; disabled on elevated 3D roofs/HVAC!)
   // Muted mirror sheen catching twilight sky + all 4 live streetlights/flashlight (uDynPos0..3, 0 extra samplers!)
@@ -619,8 +628,8 @@ void main() {
   }
   albedo = mix(albedo, mix(albedo * 0.72, puddleSky, 0.24 + fresnel * 0.18), isPuddle);
 
-  // Crisp moonlight architectural edge contour on trenches & roads during night ops (muted on 3D buildings so walls/roofs stay deep slate!)
-  float roadFlatGuard = (uMatHint < -0.5) ? (roadAo * 0.055) : (isArch3D ? 0.055 : 1.0);
+  // Crisp moonlight architectural edge contour on trenches & roads during night ops (muted on 3D buildings & units so 4BO armor stays olive-khaki!)
+  float roadFlatGuard = (uMatHint < -0.5) ? (roadAo * 0.055) : (isArch3D ? 0.055 : (uMatHint > 0.5 ? 0.14 : 1.0));
   vec3 moonContour = effSkyCol * (isNight * (smoothstep(0.28, 0.88, 1.0 - abs(N.y)) * 0.28 + smoothstep(0.65, 0.98, N.y) * 0.14)) * roadFlatGuard;
   vec3 col = albedo * (ambient + effLightCol * ndl * sunVis) + specTint * spec * ((uMatHint < -0.5) ? roadAo : 1.0) + effSkyCol * (rim * ((uMatHint < -0.5) ? (roadAo * 0.10) : 1.0)) + moonContour;
   if (uMatHint < -0.5) {

@@ -611,42 +611,41 @@ export class MeshBuilder3D {
     const uniLuma = rawUni[0] * 0.30 + rawUni[1] * 0.55 + rawUni[2] * 0.15;
     const isDarkAssault = !isRed && uniLuma < 0.16;
 
-    // Stage 5.11 Node 1.1: Refined military matte palette for SquadCam back-silhouette readability (0 yellow bias, 0 bright turtle-shell):
-    //   - Dark cool graphite-olive uniform/pants as base silhouette
-    //   - Deep muted grey-olive assault pack & pouches (subtle restrained contrast to uniform, no bright spots!)
-    //   - Clear matte olive-slate SAPI plate carrier & shoulder yokes + volumetric contoured helmet
+    // Step 4.6: Authentic matte post-Soviet military khaki-olive field uniform (ally) vs dark anthracite-slate urban camo (enemy):
+    //   - Ally: matte khaki-olive uniform, darker plate carrier/rig & helmet, dusty boots, blued-steel weapons, muted natural skin on exposed face/hands
+    //   - Enemy: contrasting dark anthracite-slate / cold urban camouflage for instant IFF separation in combat
     const uniform = isRed
-      ? [0.178, 0.186, 0.198]   // Enemy: cold weathered dark-slate grey (clearly distinct from ally, 0 yellow)
+      ? [0.146, 0.156, 0.174]   // Enemy: dark anthracite-slate cold urban camouflage
       : isDarkAssault
-        ? [0.124, 0.138, 0.134] // Ally assault: dark tactical graphite-olive base form
-        : [0.140, 0.156, 0.146]; // Ally line: dark muted olive-slate
+        ? [0.176, 0.198, 0.124] // Ally assault: matte field dark olive-khaki
+        : [0.196, 0.218, 0.136]; // Ally line/crew: matte Soviet field khaki-olive
     const pants = isRed
-      ? shadeCol(uniform, 0.62)
-      : [0.094, 0.104, 0.102];  // Dark tactical trousers (luma ~0.101 < 0.14 -> brightBootVertsCount = 0!)
+      ? shadeCol(uniform, 0.68)
+      : [0.142, 0.156, 0.104];  // Ally field khaki-olive trousers with subtle dust
     const plate = isRed
-      ? [0.118, 0.124, 0.134]   // Enemy weathered charcoal plate carrier
-      : [0.176, 0.192, 0.180];  // Ally dark matte olive-slate plate carrier (lets shoulders & athletic V-taper read clearly!)
+      ? [0.096, 0.104, 0.116]   // Enemy dark charcoal plate carrier
+      : [0.124, 0.138, 0.092];  // Ally darker tactical rig / armored vest contrasting cleanly over uniform
     const pouch = isRed
-      ? [0.138, 0.144, 0.150]
-      : [0.182, 0.196, 0.180];  // Ally deep muted grey-olive tactical pouches (restrained contrast, 0 bright spots)
+      ? [0.112, 0.120, 0.132]
+      : [0.144, 0.158, 0.106];  // Ally matte olive-khaki magazine pouches
     const pack = isRed
-      ? [0.154, 0.160, 0.168]
-      : [0.202, 0.216, 0.198];  // Ally deep muted grey-olive compact pack (~1.55x uniform luma, 0 yellow, 0 turtle shell!)
+      ? [0.124, 0.132, 0.146]
+      : [0.162, 0.176, 0.118];  // Ally compact khaki-olive assault pack
     const helmet = isRed
-      ? [0.142, 0.150, 0.162]
-      : [0.308, 0.330, 0.300];  // Ally volumetric muted olive-grey helmet dome (reads clearly from behind!)
-    const belt = [0.072, 0.076, 0.078];
-    // Dark matte combat boots ("берцы") — ZERO bright sneakers/laces (brightBootVertsCount === 0!)
-    const boot = [0.048, 0.050, 0.054];
-    const sole = [0.030, 0.032, 0.035];
-    const knee = [0.068, 0.072, 0.072];
-    const glove = [0.066, 0.070, 0.072];
-    const balaclava = [0.076, 0.080, 0.084];
-    const goggle = isRed ? [0.072, 0.058, 0.054] : [0.048, 0.062, 0.076];
-    const headset = [0.088, 0.094, 0.096];
-    const gunMetal = [0.175, 0.190, 0.210];
-    const gunPoly = [0.128, 0.138, 0.148];
-    const gunSteel = [0.275, 0.292, 0.318];
+      ? [0.118, 0.126, 0.142]
+      : [0.156, 0.178, 0.112];  // Ally darker matte olive-khaki combat helmet dome
+    const belt = [0.072, 0.070, 0.062];
+    // Dusty dark combat boots ("берцы") — grounded natural road-dust tone (brightBootVertsCount === 0!)
+    const boot = [0.088, 0.080, 0.066];
+    const sole = [0.044, 0.042, 0.038];
+    const knee = [0.078, 0.080, 0.068];
+    const glove = isRed ? [0.076, 0.080, 0.086] : [0.275, 0.208, 0.162]; // Muted natural skin tone on exposed hands (ally)
+    const balaclava = isRed ? [0.082, 0.086, 0.094] : [0.315, 0.238, 0.184]; // Natural muted skin tone on open face (ally)
+    const goggle = isRed ? [0.072, 0.058, 0.054] : [0.054, 0.062, 0.060];
+    const headset = [0.082, 0.086, 0.084];
+    const gunMetal = [0.132, 0.140, 0.150];
+    const gunPoly = [0.096, 0.102, 0.108];
+    const gunSteel = [0.208, 0.218, 0.232];
     const iff = pal?.iff ? shadeCol(pal.iff, 0.68) : [0.22, 0.36, 0.48];
     return {
       isRed, isDarkAssault, uniform, pants, plate, pouch, pack, helmet,

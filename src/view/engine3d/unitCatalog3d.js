@@ -14,26 +14,26 @@ import { loadGlbManifestOverrides } from './gltfLoader.js';
 
 export function getUnitPalette3D(faction = 'blue') {
   if (faction === 'blue') {
-    // Muted weathered Eastern-Front olive-slate armor paint (WARNO / Broken Arrow realism!)
+    // Step 4.6: Authentic post-Soviet protective dark olive-khaki 4BO (`G >= R > B`, muted, zero neon, zero icy blue!)
     return {
-      hull: [0.23, 0.27, 0.22],
-      hullLight: [0.29, 0.34, 0.28],
-      turret: [0.25, 0.30, 0.24],
-      era: [0.19, 0.23, 0.18],
-      uniform: [0.22, 0.27, 0.21],
-      helmet: [0.19, 0.24, 0.19],
+      hull: [0.215, 0.248, 0.142],
+      hullLight: [0.272, 0.310, 0.178],
+      turret: [0.232, 0.268, 0.154],
+      era: [0.176, 0.204, 0.118],
+      uniform: [0.208, 0.232, 0.142],
+      helmet: [0.184, 0.208, 0.128],
       iff: [0.16, 0.56, 0.84],
       accent: [0.26, 0.66, 0.90]
     };
   }
-  // Muted weathered Russian 4BO dark protective khaki-olive armor paint
+  // Step 4.6: Contrasting dark anthracite-slate / cold urban camouflage for enemy forces (instant IFF separation!)
   return {
-    hull: [0.26, 0.27, 0.20],
-    hullLight: [0.33, 0.34, 0.26],
-    turret: [0.28, 0.29, 0.22],
-    era: [0.21, 0.22, 0.17],
-    uniform: [0.26, 0.25, 0.19],
-    helmet: [0.22, 0.21, 0.16],
+    hull: [0.136, 0.148, 0.166],
+    hullLight: [0.178, 0.192, 0.214],
+    turret: [0.150, 0.162, 0.182],
+    era: [0.112, 0.122, 0.138],
+    uniform: [0.144, 0.154, 0.172],
+    helmet: [0.118, 0.126, 0.142],
     iff: [0.76, 0.22, 0.20],
     accent: [0.86, 0.32, 0.26]
   };

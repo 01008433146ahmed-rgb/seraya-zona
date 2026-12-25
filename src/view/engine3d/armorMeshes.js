@@ -39,24 +39,27 @@ function buildTankRig(pal) {
   //   - Prominent 125mm gun barrel with pronounced mid-barrel bore evacuator ("эжектор") & crisp muzzle rim
   //   - Broad tracks, recessed roadwheels & armored side skirts with dark grounded lower tone (0.48 <= tankLowerDarknessRatio <= 0.68)
   //   - Slender dark matte gunmetal cope cage ("мангал") clearly darker than turret roof (tankCageToTurretLumaRatio <= 0.72)
-  const armorBase = [0.126, 0.142, 0.114];
-  const armorTop = [0.154, 0.172, 0.138];
-  const armorDark = [0.092, 0.102, 0.084];
-  const turretSide = [0.138, 0.154, 0.124];
-  const turretTop = [0.170, 0.188, 0.152];
-  const turretDark = [0.104, 0.116, 0.094];
-  const lowerHullDark = [0.086, 0.094, 0.080];
-  const underbellyDark = [0.064, 0.068, 0.062];
-  const eraOlive = [0.156, 0.170, 0.132];
-  const eraSide = [0.122, 0.136, 0.108];
-  const trackMudTop = [0.094, 0.092, 0.086];
-  const trackMudBot = [0.068, 0.066, 0.062];
-  const wheelDark = [0.078, 0.080, 0.074];
-  const skirtRubber = [0.108, 0.118, 0.098];
-  const skirtSlush = [0.078, 0.076, 0.070];
-  const cageSteel = [0.052, 0.056, 0.060]; // Slender dark matte gunmetal cope cage (significantly darker than turret!)
-  const barrelSteel = [0.146, 0.158, 0.136];
-  const evacDark = [0.104, 0.114, 0.098];
+  const isRed = Boolean(pal?.iff && pal.iff[0] > pal.iff[2] + 0.14);
+  // Step 4.6: Friendly MBT in authentic Soviet 4BO protective dark olive-khaki (`G >= R > B`), dusty roadwheels/tracks & dark gunmetal barrel;
+  //           Enemy MBT in contrasting dark anthracite-slate cold urban camouflage for instant IFF readability!
+  const armorBase      = isRed ? [0.118, 0.128, 0.144] : [0.184, 0.214, 0.120];
+  const armorTop       = isRed ? [0.152, 0.164, 0.184] : [0.232, 0.266, 0.152];
+  const armorDark      = isRed ? [0.084, 0.092, 0.104] : [0.124, 0.144, 0.084];
+  const turretSide     = isRed ? [0.130, 0.142, 0.158] : [0.198, 0.228, 0.128];
+  const turretTop      = isRed ? [0.166, 0.180, 0.200] : [0.248, 0.282, 0.162];
+  const turretDark     = isRed ? [0.094, 0.102, 0.116] : [0.132, 0.154, 0.088];
+  const lowerHullDark  = isRed ? [0.082, 0.088, 0.096] : [0.122, 0.120, 0.092];
+  const underbellyDark = isRed ? [0.058, 0.062, 0.068] : [0.084, 0.080, 0.064];
+  const eraOlive       = isRed ? [0.138, 0.148, 0.166] : [0.214, 0.242, 0.138];
+  const eraSide        = isRed ? [0.106, 0.116, 0.130] : [0.162, 0.186, 0.108];
+  const trackMudTop    = isRed ? [0.098, 0.096, 0.092] : [0.144, 0.130, 0.102];
+  const trackMudBot    = isRed ? [0.070, 0.068, 0.066] : [0.102, 0.092, 0.074];
+  const wheelDark      = isRed ? [0.074, 0.076, 0.080] : [0.108, 0.102, 0.084];
+  const skirtRubber    = isRed ? [0.096, 0.104, 0.116] : [0.142, 0.154, 0.104];
+  const skirtSlush     = isRed ? [0.076, 0.074, 0.072] : [0.124, 0.114, 0.092];
+  const cageSteel      = [0.062, 0.066, 0.070]; // Slender dark matte gunmetal cope cage (clearly darker than turret!)
+  const barrelSteel    = [0.148, 0.154, 0.160]; // Dark ordnance gunmetal steel barrel
+  const evacDark       = [0.106, 0.112, 0.118];
 
   // Helper for crisp double-sided slender dark-steel cope cage slat bars (4 tris each)
   const addSlatBar = (mb, x0, x1, y, z0, z1, col) => {

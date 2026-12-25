@@ -635,8 +635,8 @@ export class Renderer3D {
     this._contactLosEnemyTint = [1.03, 1.03, 1.04];
     this._contactLosEnemyArmorTint = [0.92, 0.95, 0.98];
     this._defaultUnitTint = [1, 1, 1];
-    this._bakhmutOverviewAssaultTint = [1.82, 1.88, 1.94];
-    this._bakhmutOverviewInfantryTint = [1.72, 1.78, 1.85];
+    this._bakhmutOverviewAssaultTint = [1.34, 1.35, 1.33];
+    this._bakhmutOverviewInfantryTint = [1.28, 1.29, 1.27];
     this._footShadowTint = [0.06, 0.07, 0.09];
     this._footShadowMatPool = Array.from({ length: 64 }, () => new Float32Array(16));
     this._footShadowMatCursor = 0;
@@ -645,7 +645,7 @@ export class Renderer3D {
     this._lastOverviewInfantryVisibleCount = 0;
     this._charredUnitTint = [0.40, 0.38, 0.36];
     this._roofEnemyTint = [1.03, 1.02, 1.03];
-    this._roofAllyTint = [0.98, 1.06, 1.12];
+    this._roofAllyTint = [1.06, 1.07, 1.05];
     this._activeFpvFlights = []; // Live world-space FPV drone flights
     this._satRevealWave = null; // Smooth simultaneous Spy Satellite fog/unit reveal wave
     this._prevFogGrid = null; // Cached previous-frame fog grid to detect newly cleared satellite tiles
@@ -3606,17 +3606,22 @@ export class Renderer3D {
       const bx = (u.x + 0.5) * S + tip[0];
       const by = uBaseY + tip[1] + 0.025;
       const bz = (u.y + 0.5) * S + tip[2];
-      // Smooth ~0.85 Hz obstruction beacon cycle (half-period ~0.588s -> crisp ON vs OFF separation at 0.6s interval!)
+      // Smooth ~0.85 Hz obstruction beacon cycle with standby ember floor (`minIntensity = 0.20`!)
       const rawWave = 0.5 - 0.5 * Math.cos(fxT * 0.85 * Math.PI * 2.0);
-      const pulse = Math.pow(rawWave, 1.45);
+      const pulse = 0.20 + 0.80 * Math.pow(rawWave, 1.45);
       beaconIntensity = pulse;
       beaconPos = [+(bx).toFixed(3), +(by).toFixed(3), +(bz).toFixed(3)];
-      // 1) Compact crisp red LED core
-      emitSlot(bx, by, bz, 0.16 + 0.05 * pulse, 0, 1.0, 0.20, 0.14, 0.04 + 0.94 * pulse, 0.0, true);
+      // 1) Compact crisp red LED core (standby ember glow even at cycle trough)
+      emitSlot(bx, by, bz, 0.16 + 0.05 * pulse, 0, 1.0, 0.20, 0.14, 0.14 + 0.84 * pulse, 0.0, true);
       // 2) Soft crimson halo
-      emitSlot(bx, by, bz, 0.54 + 0.24 * pulse, 0, 0.96, 0.09, 0.07, 0.015 + 0.44 * pulse, 0.4, true);
+      emitSlot(bx, by, bz, 0.50 + 0.26 * pulse, 0, 0.96, 0.09, 0.07, 0.06 + 0.40 * pulse, 0.4, true);
       // 3) Subtle wide atmospheric red glow
-      emitSlot(bx, by, bz, 1.06 + 0.36 * pulse, 0, 0.82, 0.05, 0.04, 0.15 * pulse, 0.9, true);
+      emitSlot(bx, by, bz, 0.98 + 0.36 * pulse, 0, 0.82, 0.05, 0.04, 0.03 + 0.14 * pulse, 0.9, true);
+      // 4) Soft local warm HQ lamp spill strictly inside the parted tent doorway (`outerLitWindowsCount = 0`!)
+      const lampX = (u.x + 0.5) * S + 0.02;
+      const lampY = uBaseY + 0.22;
+      const lampZ = (u.y + 0.5) * S + 0.42;
+      emitSlot(lampX, lampY, lampZ, 0.44, 0, 1.0, 0.72, 0.34, 0.22, 0.65, true);
       break;
     }
 
@@ -36588,11 +36593,11 @@ export class Renderer3D {
           !def?.staticObj &&
           !isHqBunkerUnit;
         if (isHqBunkerUnit && !this._hqBunkerStaticTint) {
-          this._hqBunkerStaticTint = [1.04, 1.06, 1.05];
+          this._hqBunkerStaticTint = [1.06, 1.06, 1.04];
         }
         if (isTacticalSpecialCrew && !this._uavCrewTacticalTintSq) {
-          this._uavCrewTacticalTintSq = [1.48, 1.54, 1.62];
-          this._uavCrewTacticalTintOv = [1.42, 1.48, 1.54];
+          this._uavCrewTacticalTintSq = [1.26, 1.27, 1.25];
+          this._uavCrewTacticalTintOv = [1.24, 1.25, 1.23];
         }
         // Stage 2.15c Node 2.2: Subtle +22% cool-steel silhouette rim/hemisphere lift ONLY on 3D foot infantry in SquadCam
         // (0 new shaders, 0 scene brightening, 0 yellow bias, 0-GC pre-allocated tint!).
@@ -43865,29 +43870,32 @@ function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
   //   - Slender vertical stepped telescopic radio mast on left-rear (`mx = -0.38, mz = -0.34`) reaching `2.92 m` (strictly in 2.6..3.2 m, tip socket ready for Step 2.4 beacon!)
   //   - 100% of geometry strictly inside `|x| <= 0.80 m, |z| <= 0.78 m` (`< 2.00 x 2.00 m` HQ cell -> 0 move-tile overhang, 0 tank occlusion!)
 
-  // Warm muted khaki-olive sandbag burlap (calibrated against cool night moonlight so individual sandbag courses read crisply!)
-  const BAG_SLATE_DARK  = [0.132, 0.128, 0.074];
-  const BAG_SLATE_MID   = [0.166, 0.160, 0.092];
-  const BAG_OLIVE_SLATE = [0.186, 0.184, 0.104];
-  const BAG_SLATE_TOP   = [0.212, 0.206, 0.118];
+  // Step 4.6: Dry sandy-burlap sandbags (`luma = 50..60`) with dark course mortar seam shading separating HQ cleanly from grey asphalt!
+  const BAG_SLATE_DARK  = [0.275, 0.236, 0.152];
+  const BAG_SLATE_MID   = [0.352, 0.304, 0.198];
+  const BAG_OLIVE_SLATE = [0.398, 0.344, 0.226];
+  const BAG_SLATE_TOP   = [0.448, 0.388, 0.256];
+  const BAG_COURSE_SEAM = [0.128, 0.108, 0.070];
 
-  // Protective dark olive-drab military equipment crates & field comms boxes (`армейские ящики оборудования`)
-  const CAB_GRAPHITE_DARK = [0.072, 0.096, 0.044];
-  const CAB_GRAPHITE_MID  = [0.104, 0.138, 0.064];
-  const CAB_GRAPHITE_TOP  = [0.134, 0.174, 0.082];
+  // Contrasting grey-olive & brushed metallic comms crates, cable reel & field generator (`luma = 42..52`)
+  const CAB_GRAPHITE_DARK = [0.168, 0.196, 0.144];
+  const CAB_GRAPHITE_MID  = [0.232, 0.264, 0.196];
+  const CAB_GRAPHITE_TOP  = [0.292, 0.326, 0.244];
 
-  // Matte protective dark olive-drab army canvas tent (`приземистая армейская палатка/тент защитного тёмно-оливкового цвета`)
-  const TARP_OLIVE_SHADOW = [0.052, 0.068, 0.032];
-  const TARP_OLIVE_WALL   = [0.088, 0.114, 0.054];
-  const TARP_OLIVE_SLOPE  = [0.124, 0.160, 0.075];
-  const TARP_OLIVE_RIDGE  = [0.156, 0.198, 0.094];
-  const TENT_VOID_DARK    = [0.008, 0.010, 0.009];
+  // Faded weathered military canvas khaki tent (`luma = 40..48`) with deeper structural folds
+  const TARP_OLIVE_SHADOW = [0.108, 0.126, 0.078];
+  const TARP_OLIVE_WALL   = [0.184, 0.212, 0.132];
+  const TARP_OLIVE_SLOPE  = [0.246, 0.278, 0.174];
+  const TARP_OLIVE_RIDGE  = [0.298, 0.332, 0.208];
+  const TENT_VOID_DARK    = [0.018, 0.018, 0.016];
+  const TENT_LAMP_SPILL_A = [0.460, 0.338, 0.168];
+  const TENT_LAMP_SPILL_B = [0.235, 0.174, 0.092];
 
   // Dark blued-steel poles, guy-wires, telescopic radio mast & rubberized ground coax cables
-  const STEEL_CABLE = [0.016, 0.018, 0.022];
-  const STEEL_DARK  = [0.058, 0.066, 0.076];
-  const STEEL_MID   = [0.096, 0.108, 0.124];
-  const STEEL_LITE  = [0.136, 0.152, 0.172];
+  const STEEL_CABLE = [0.036, 0.038, 0.042];
+  const STEEL_DARK  = [0.118, 0.126, 0.136];
+  const STEEL_MID   = [0.218, 0.232, 0.248];
+  const STEEL_LITE  = [0.304, 0.320, 0.340];
 
   // Muted tactical transceiver LCD inside tent entrance (0 bright neon)
   const TERMINAL_STEEL_LCD = [0.135, 0.192, 0.174];
@@ -43961,17 +43969,17 @@ function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
     hull.addBox(cr.x, 0.014, cr.z, cr.len, 0.016, 0.022, STEEL_CABLE, { rotY: cr.ry, noBottom: true, spec: 0.10 });
   }
 
-  // ── 1. Low Protective Khaki-Olive Sandbag Parapet behind & flanking the Army Tent (`hq_parapet`, height ~0.36..0.44 m, |x|<=0.76, |z|<=0.74) ──
+  // ── 1. Contrasting Dry Sandy-Burlap Sandbag Parapet behind & flanking the Army Tent (`hq_parapet`, |x|<=0.78, |z|<=0.72 -> <= 1.65 x 1.50 m!) ──
   const parapet = new MeshBuilder3D();
   const bagCols = [BAG_SLATE_DARK, BAG_SLATE_MID, BAG_OLIVE_SLATE, BAG_SLATE_TOP];
   const arcPts = [
     { x: -0.68, z:  0.02, ry:  1.48, tiers: 2 },
-    { x: -0.66, z: -0.32, ry:  1.26, tiers: 3 },
-    { x: -0.48, z: -0.58, ry:  0.66, tiers: 3 },
-    { x: -0.18, z: -0.68, ry:  0.14, tiers: 3 },
-    { x:  0.14, z: -0.68, ry: -0.12, tiers: 3 },
-    { x:  0.44, z: -0.58, ry: -0.62, tiers: 3 },
-    { x:  0.64, z: -0.32, ry: -1.24, tiers: 3 },
+    { x: -0.66, z: -0.30, ry:  1.26, tiers: 3 },
+    { x: -0.48, z: -0.54, ry:  0.66, tiers: 3 },
+    { x: -0.18, z: -0.63, ry:  0.14, tiers: 3 },
+    { x:  0.14, z: -0.63, ry: -0.12, tiers: 3 },
+    { x:  0.44, z: -0.54, ry: -0.62, tiers: 3 },
+    { x:  0.64, z: -0.30, ry: -1.24, tiers: 3 },
     { x:  0.66, z:  0.02, ry: -1.48, tiers: 2 }
   ];
   for (let i = 0; i < arcPts.length; i++) {
@@ -43983,17 +43991,20 @@ function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
       const by = 0.062 + t * 0.114;
       const col = bagCols[(i * 3 + t * 2) % bagCols.length];
       parapet.addBox(bx, by, bz, 0.29, 0.112, 0.175, col, {
+        topCol: BAG_SLATE_TOP,
+        sideCol: col,
+        sideBotCol: BAG_COURSE_SEAM,
         taperTopX: 0.84,
         taperTopZ: 0.78,
         noBottom: true,
         rotY: p.ry + ((t % 2 === 0) ? 0.04 : -0.04),
-        spec: 0.03,
+        spec: 0.04,
         heat: 0.08
       });
     }
   }
-  parapet.addBox(-0.02, 0.398, -0.66, 0.30, 0.104, 0.168, BAG_SLATE_TOP, { taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: 0.04, spec: 0.03, heat: 0.08 });
-  parapet.addBox( 0.28, 0.392, -0.62, 0.27, 0.100, 0.165, BAG_OLIVE_SLATE, { taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: -0.34, spec: 0.03, heat: 0.08 });
+  parapet.addBox(-0.02, 0.398, -0.61, 0.30, 0.104, 0.168, BAG_SLATE_TOP, { topCol: BAG_SLATE_TOP, sideBotCol: BAG_COURSE_SEAM, taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: 0.04, spec: 0.04, heat: 0.08 });
+  parapet.addBox( 0.28, 0.392, -0.57, 0.27, 0.100, 0.165, BAG_OLIVE_SLATE, { topCol: BAG_SLATE_TOP, sideBotCol: BAG_COURSE_SEAM, taperTopX: 0.84, taperTopZ: 0.78, noBottom: true, rotY: -0.34, spec: 0.04, heat: 0.08 });
 
   // ── 2. Left-Flank Stacked Olive Army Equipment & Comms Crates (`hq_cabinet`, x = -0.54, z = +0.34, matching reference left crate cluster!) ──
   const cabinet = new MeshBuilder3D();
@@ -44011,6 +44022,9 @@ function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
   for (const lz of [0.225, 0.495]) {
     cabinet.addBox(-0.54, 0.16, lz, 0.16, 0.024, 0.012, STEEL_MID, { rotY: 0.08, spec: 0.20 });
   }
+  // Compact metallic field comms cable reel (`катушка связи`) right beside left crates (strictly inside cell!)
+  cabinet.addCylinder(-0.34, 0.12, 0.24, 0.095, 0.095, 0.085, 'z', 8, STEEL_LITE, { spec: 0.26 });
+  cabinet.addCylinder(-0.34, 0.12, 0.24, 0.068, 0.068, 0.092, 'z', 8, STEEL_CABLE, { spec: 0.12 });
   // Rear compact armored relay unit tucked behind tent against sandbags (`x = +0.36, z = -0.34`)
   cabinet.addBeveledBox(0.36, 0.24, -0.34, 0.30, 0.44, 0.26, CAB_GRAPHITE_DARK, 0.018, { rotY: -0.14, noBottom: true, spec: 0.07, heat: 0.18 });
   cabinet.addBox(0.36, 0.47, -0.34, 0.32, 0.024, 0.28, CAB_GRAPHITE_MID, { rotY: -0.14, spec: 0.08 });
@@ -44032,8 +44046,22 @@ function buildOpenFieldCommsHqRig3D(_pal, _fac = 'blue') {
   const tentHalfD = 0.40; // Z span [-0.26 .. +0.54]
   const eaveY = 0.54;
   const ridgeY = 0.88;
-  // Dark ground duckboard & interior shadow floor inside tent
+  // Dark ground duckboard + soft warm HQ lamp spill strictly on interior floor inside the open tent doorway (`outerLitWindowsCount = 0`)
   workstation.addBox(txC, 0.012, tzC, tentHalfW * 1.88, 0.016, tentHalfD * 1.88, TENT_VOID_DARK, { noBottom: true, spec: 0.02 });
+  workstation.addQuad(
+    [txC - 0.22, 0.024, tzC + 0.04],
+    [txC + 0.22, 0.024, tzC + 0.04],
+    [txC + 0.26, 0.024, tzC + tentHalfD - 0.02],
+    [txC - 0.26, 0.024, tzC + tentHalfD - 0.02],
+    TENT_LAMP_SPILL_B, 0.04, 0.14
+  );
+  workstation.addQuad(
+    [txC - 0.13, 0.026, tzC + 0.14],
+    [txC + 0.13, 0.026, tzC + 0.14],
+    [txC + 0.16, 0.026, tzC + tentHalfD - 0.04],
+    [txC - 0.16, 0.026, tzC + tentHalfD - 0.04],
+    TENT_LAMP_SPILL_A, 0.05, 0.26
+  );
   // Rigid tent ridge poles & corner upright poles
   for (const sx of [-1, 1]) {
     for (const sz of [-1, 1]) {
