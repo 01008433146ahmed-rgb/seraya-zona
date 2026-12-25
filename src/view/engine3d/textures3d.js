@@ -387,7 +387,7 @@ function buildMaterialTextures512() {
 
       // Step 4.5: Shift wet frontline asphalt from sterile blue-lead to dirty wet-dusty graphite with subtle clay-ochre track & curb dust
       let lum = 0.73 + (grit - 0.5) * 0.34 + (microGrit - 0.5) * 0.10;
-      let r = lum * 0.985, g = lum * 0.990, b = lum * 1.004;
+      let r = lum * 1.035, g = lum * 0.990, b = lum * 0.946;
       let h = 0.52 + (grit - 0.5) * 0.36 + (microGrit - 0.5) * 0.08;
       let rough = 0.82 + (grit - 0.5) * 0.15;
 
@@ -395,10 +395,10 @@ function buildMaterialTextures512() {
       const curbProx = u < 0.18 ? (1.0 - u / 0.18) : (u > 0.82 ? ((u - 0.82) / 0.18) : 0.0);
       const clayMask = clamp01(curbProx * 0.68 * (0.45 + dustDrift * 0.75) + Math.max(0, trackDust - 0.56) * 0.75);
       if (clayMask > 0.03 && wet < 0.53) {
-        const ck = clamp01(clayMask * 0.62);
+        const ck = clamp01(clayMask * 0.38);
         r = r * (1 - ck) + 0.58 * ck;
-        g = g * (1 - ck) + 0.46 * ck;
-        b = b * (1 - ck) + 0.33 * ck;
+        g = g * (1 - ck) + 0.556 * ck;
+        b = b * (1 - ck) + 0.521 * ck;
         rough = Math.min(0.96, rough + ck * 0.14);
       }
 

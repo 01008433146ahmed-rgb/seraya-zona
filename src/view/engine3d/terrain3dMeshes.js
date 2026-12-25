@@ -2118,6 +2118,13 @@ export function addLargeHollowCoreSlab3D(mb, opts = {}) {
     [0.48,       vChipL]  // 7: mid-left spall notch
   ];
 
+  if (opts.shatteredEdge) {
+    // Preserve the three bearing faces for hollow cores and rebar.
+    rimUV[5][0] = 0.72;
+    rimUV.splice(7, 1, [0.63,-0.46], [0.56,-0.26], [0.42,-0.29], [0.39,-0.48], [0.19,-0.37]);
+    rimUV.splice(2, 1, [0.27,0.48], [0.36,0.28], [0.49,0.27], [0.54,0.46], [0.67,0.39]);
+  }
+  const snap = opts.shatteredEdge ? 7 : 3;
   const topPts = rimUV.map(([u, v]) => pt(u, v, 0));
   const botPts = rimUV.map(([u, v]) => pt(u, v, -thick));
   const cTop   = pt(0.46, 0.0, 0);
@@ -2134,7 +2141,7 @@ export function addLargeHollowCoreSlab3D(mb, opts = {}) {
     const ux = topPts[i][0] - cTop[0], uy = topPts[i][1] - cTop[1], uz = topPts[i][2] - cTop[2];
     const vx = topPts[j][0] - cTop[0], vy = topPts[j][1] - cTop[1], vz = topPts[j][2] - cTop[2];
     const dotN = (uy * vz - uz * vy) * nx + (uz * vx - ux * vz) * ny + (ux * vy - uy * vx) * nz;
-    const isSnapFace = (i >= 3 && i <= 5);
+    const isSnapFace = i >= snap && i <= snap + 2;
     if (dotN >= 0) {
       pushTop(cTop, slabBodyAsh); pushTop(topPts[i], cI); pushTop(topPts[j], cJ);
       pushBot(cBot); pushBot(botPts[j]); pushBot(botPts[i]);
@@ -2170,7 +2177,7 @@ export function addLargeHollowCoreSlab3D(mb, opts = {}) {
   }
 
   // Round hollow-core bores (`5` circular core voids) + `2-3` minimal thin dark-steel rebar rods strictly on the bright snapped fracture face!
-  const snapSegs = [[3, 4, 2], [4, 5, 2], [5, 6, 1]];
+  const snapSegs = [[snap, snap+1, 2], [snap+1, snap+2, 2], [snap+2, snap+3, 1]];
   let rebarEmitted = 0;
   for (const [ia, ib, nBores] of snapSegs) {
     const aT = topPts[ia], bT = topPts[ib];
@@ -2515,6 +2522,200 @@ export function addBrokenWindowPanelChunk3D(mb, opts = {}) {
   placePart(-w * 0.02, -d * 0.28, 0.18,     0.26,     thick + 0.018, sootMark, sootMark);
 }
 
+
+// Bakhmut, metres in world space. All ribbons are open underneath.
+export function emitSouthStreetscape3D(mb, grid, noise) {
+  const stone = [0.35,0.366,0.38], paving = [0.228,0.235,0.245];
+  const shade = (col,k) => col.map(v => v*k);
+  const patch = (x,z,w,d,h,col) => mb.addQuad([x,h,z],[x,h,z+d],[x+w,h,z+d],[x+w,h,z],col,0.09,-14);
+  // BR-100 profile swept along the outer edge. The last 24 mm darken into each joint.
+  function curb(length, sample) {
+    let prev;
+    const section = (s,k) => {
+      const [x,z,nx,nz] = sample(s);
+      const p = (r,h) => [x + nx*r,h,z + nz*r];
+      const row = [p(0,0.012),p(0,0.115),p(0.025,0.14),p(0.15,0.14)];
+      if (prev) {
+        for (let j=0;j<3;j++) {
+          const a=prev[j], b=row[j], c=row[j+1], d=prev[j+1];
+          const normal = j===0 ? [-nx,0,-nz] : j===1 ? [-nx*0.707,0.707,-nz*0.707] : [0,1,0];
+          const col = shade(stone,k * [0.51,0.96,0.86][j]);
+          const forward = (b[2]-a[2])*nx > (b[0]-a[0])*nz;
+          for (const v of forward ? [a,b,c,a,c,d] : [a,d,c,a,c,b]) mb.pushVertex(...v,...normal,col,0.1,-14);
+        }
+      }
+      prev=row;
+    };
+    section(0,1);
+    for (let i=0;i<length;i++) {
+      const end=Math.min(i+1,length);
+      // Subdivide only bends to follow the arc of the paving.
+      const a=sample(i), b=sample(end);
+      if (a[2]!==b[2] || a[3]!==b[3]) {
+        for(let n=1;n<6;n++) section(i+(end-i)*n/6,0.93);
+      }
+      section(Math.max(i,end-0.024),0.86+0.14*noise(i,Math.floor(length*31)));
+      section(end,0.46);
+    }
+  }
+  function frontage(x,end,z,doors) {
+    const w=end-x;
+    patch(x,z-0.42,w,0.41,0.126,paving);
+    patch(x,z-0.31,w,0.15,0.129,[0.18,0.207,0.127]);
+    for (const door of doors) patch(door-0.39,z-0.42,0.78,0.30,0.132,paving);
+    curb(w,s=>[x+s,z,0,-1]);
+  }
+  for (const row of [2,6,9]) {
+    for (const [a,b] of [[0,6],[7,10],[11,14]]) {
+      let start=a;
+      const solid = x => ['building','urban_block'].includes(grid[row]?.[x]?.type);
+      while (start<b) {
+        if (!solid(start)) { start++; continue; }
+        let end=start+1;
+        while (end<b && solid(end)) end++;
+        frontage(start*2+0.02,end*2-0.02,row*2+1.98,
+          (start===0 && row===9 ? [2.47,6.47] : [start*2+3.48,start*2+9.48]).filter(x=>x<end*2-0.4));
+        start=end;
+      }
+    }
+  }
+  frontage(-6.15,-2.15,21.79,[-4.2]);
+  frontage(36.3,42.45,14.12,[39.5]);
+  frontage(43.2,49.05,13.04,[46]);
+  frontage(36.55,42.45,7.55,[39.5]);
+  // Opposing corners. Inward normals follow quarter circles at the side streets.
+  function corner(x,z,sign,len,depth,r) {
+    const straight=len-r, arc=r*Math.PI/2;
+    const sample = s => {
+      if (s<straight) return [x+sign*(len-s),z,0,1];
+      const t=Math.min(Math.PI/2,(s-straight)/r);
+      const u=Math.sin(t), v=Math.cos(t);
+      return [x+sign*r*(1-u),z+r*(1-v)+Math.max(0,s-straight-arc),sign*u,v];
+    };
+    curb(straight+arc+depth-r,sample);
+    const left=Math.min(x,x+sign*len);
+    patch(left,z+r,len,depth-r,0.134,paving);
+    patch(sign>0?x+r:left,z,straight,r,0.134,paving);
+    for(let i=0;i<6;i++) {
+      const pt = k => {
+        const [px,pz]=sample(straight+arc*k/6);
+        return [px,0.133,pz];
+      };
+      const mid=[x+sign*r,0.133,z+r];
+      mb.addQuad(mid,pt(sign>0?i:i+1),pt(sign>0?i+1:i),mid,paving,0.1,-14);
+    }
+    for(let i=1;i<len;i++) patch(x+sign*i,z+0.16,0.018,depth-0.16,0.136,shade(paving,0.56));
+    for(let i=1;i<depth;i++) patch(left+0.16,z+i,len-0.32,0.018,0.137,shade(paving,0.6));
+  }
+  corner(-0.07,25.87,-1,13.93,2.37,0.78);
+  corner(36.07,25.87,1,11.93,2.37,0.76);
+  // West side road between the projecting shop window and the first entrance.
+  patch(-1.74,18.15,1.67,1.81,0.018,[0.117,0.116,0.111]);
+  curb(1.81,s=>[-1.61,18.15+s,-1,0]);
+  curb(1.81,s=>[0.02,18.15+s,1,0]);
+  for(let i=0;i<3;i++) {
+    const x=-1.59+i*0.61;
+    patch(x,18.34,0.29,1.52,0.021,[0.264,0.277,0.302]);
+    patch(x+0.035,18.43+0.35*i,0.075,0.08,0.022,[0.146,0.15,0.161]);
+  }
+  patch(-2.16,19.96,2.09,0.68,0.13,paving);
+  curb(2.09,s=>[-2.16+s,20.64,0,-1]);
+  patch(36.07,19.87,11.93,0.77,0.132,paving);
+  for(const [x,w] of [[36.08,0.53],[36.77,0.65],[37.62,10.38]]) curb(w,s=>[x+s,20.64,0,-1]);
+  curb(1.85,s=>[34.02,18.12+s,1,0]);
+  curb(0.71,s=>[34.02+s,19.98,0,-1]);
+  curb(0.42,s=>[34.85+s,19.94+0.08*s,0,-1]);
+  curb(0.53,s=>[35.44+s,19.97,0,-1]);
+  for(let i=0;i<16;i++) {
+    const x=36.31+noise(i,313)*0.96, z=21.22+noise(i,314)*0.86;
+    const h=0.08+noise(i,315)*0.18;
+    mb.addBox(x,0.014+h/2,z,0.27,h,0.22,shade(stone,0.6+noise(i,316)*0.62),
+      {noBottom:true,rotY:i*1.6,taperTopX:0.57,spec:0.09});
+  }
+  curb(1.85,s=>[27.98,18.12+s,-1,0]);
+  curb(36.12,s=>[-0.06+s,28.07,0,1]);
+
+  // Continuous loam with irregular straw and worn earth around the firing positions.
+  const turf = (x,z) => {
+    const k=noise(x*2,z*4,813);
+    const worn=z<30 && [7,15,19,23,33].some(cx=>Math.abs(cx-x)<1.25);
+    const col=worn ? [0.205,0.156,0.103] : [0.164,0.192,0.118];
+    return [x,0.107+k*0.022,z,shade(col,0.65+0.64*k)];
+  };
+  for(let x=-32;x<48;x++) for(let z=28;z<36;z++) {
+    const a=turf(x,Math.max(z,28.22)), b=turf(x,z+1);
+    const c=turf(x+1,z+1), d=turf(x+1,Math.max(z,28.22));
+    for(const [px,h,pz,col] of [a,b,c,a,c,d]) mb.pushVertex(px,h,pz,0,1,0,col,0.04,-14);
+  }
+  for(let i=0;i<340;i++) {
+    const x=-13+60*noise(i,991), z=28.32+3.8*noise(i,992)**2;
+    const col=i%3 ? [0.155,0.152,0.087] : [0.234,0.203,0.129];
+    for(const [dx,dz] of [[0,0],[0.045,0.018],[0.08+noise(i,993)*0.074,noise(i,994)*0.12-0.06]]) {
+      mb.pushVertex(x+dx,0.131,z+dz,0,1,0,col,0.04,-14);
+    }
+  }
+  for(let i=0;i<88;i++) {
+    const x=-14+62*noise(i,8), z=28.48+5.8*noise(i,9)**2;
+    for(let j=0;j<4;j++) {
+      const a=j*2.39+i, dx=Math.cos(a), dz=Math.sin(a);
+      const root=[x,0.105,z], tip=[x+dx*0.15,0.22+noise(i,j)*0.17,z+dz*0.15];
+      const base=[x+dz*0.055,0.11,z-dx*0.055];
+      for(const v of [root,base,tip]) mb.pushVertex(...v,0,1,0,v===tip?[0.39,0.32,0.18]:[0.12,0.12,0.06],0.04,-14);
+    }
+  }
+}
+
+// Upper parts share the west corner shop's cuttable span. The concrete pad stays in СРЕЗ.
+export function emitBusShelter3D(mb) {
+  const steel=[0.145,0.161,0.173], ash=[0.38,0.374,0.35], wood=[0.30,0.228,0.169];
+  const box=(x,y,z,w,h,d,col,rotZ=0)=>mb.addBox(-3.74+x,0.134+y,27.02+z,w,h,d,col,
+    {noBottom:true,spec:0.11,heat:-14,rotZ});
+  for(const x of [-1.68,1.68]) {
+    for(const z of [-0.68,0.68]) box(x,1.09,z,0.082,2.18,0.082,steel);
+    box(x,0.87,-0.04,0.062,1.37,1.22,ash);
+    box(x,1.59,0,0.09,0.067,1.37,steel);
+    box(x,0.18,0,0.09,0.085,1.37,steel);
+  }
+  for(const x of [-1.11,0,1.11]) {
+    box(x,1.03,-0.68,1.085,1.72,0.065,ash);
+    box(x,0.25,-0.636,1.08,0.16,0.025,[0.245,0.24,0.223]);
+  }
+  for(const x of [-0.555,0.555]) box(x,1.1,-0.68,0.052,2.2,0.098,steel);
+  box(0,1.89,-0.68,3.42,0.068,0.085,steel);
+  box(0,2.2,0,3.72,0.106,1.79,steel);
+  for(let i=-2;i<=2;i++) box(i*0.724,2.264,0,0.707,0.028,1.74,[0.21,0.214,0.22]);
+  for(const x of [-1,1]) {
+    box(x,0.24,-0.21,0.074,0.48,0.42,steel);
+    box(x,0.64,-0.42,0.058,0.54,0.055,steel);
+  }
+  for(let i=0;i<3;i++) {
+    box(0,0.495,-0.36+i*0.154,2.8,0.059,0.132,wood);
+    box(0,0.69+i*0.12,-0.38,2.8,0.096,0.042,wood);
+  }
+  // Sun-bleached notices, torn corners and spall marks.
+  for(let i=0;i<6;i++) {
+    const x=i<4 ? -1.39+i*0.164 : 0.97+(i-4)*0.22;
+    const y=1.38+0.14*Math.sin(i*4);
+    box(x,y,-0.637,0.19,0.258,0.008,i%2?[0.55,0.49,0.36]:[0.63,0.61,0.54],0.21*Math.sin(i));
+    box(x,y+0.058,-0.628,0.146,0.028,0.008,steel);
+  }
+  for(let i=0;i<19;i++) box(1.46*Math.sin(i*7),1.22+0.42*Math.cos(i*3.6),-0.64,0.046,0.03,0.009,steel,i);
+  // Round precast litter bin, recessed black mouth.
+  const ring=(i,r,y)=>[-6.02+r*Math.cos(i*Math.PI/6),y,27.43+r*Math.sin(i*Math.PI/6)];
+  for(let i=0;i<12;i++) {
+    const a=ring(i,0.26,0.79), b=ring(i+1,0.26,0.79);
+    mb.addQuad(ring(i,0.21,0.134),a,b,ring(i+1,0.21,0.134),ash,0.09,-14);
+    mb.addQuad(a,ring(i,0.19,0.79),ring(i+1,0.19,0.79),b,ash,0.09,-14);
+    mb.addQuad(ring(i,0.19,0.79),ring(0,0,0.69),ring(0,0,0.69),ring(i+1,0.19,0.79),[0.06,0.06,0.06],0.04,-14);
+  }
+  box(2.22,1.25,-0.45,0.067,2.5,0.067,steel);
+  box(2.22,2.24,-0.42,0.49,0.64,0.048,[0.14,0.24,0.374]);
+  box(2.22,2.29,-0.39,0.395,0.44,0.018,[0.78,0.77,0.7]);
+  box(2.22,2.29,-0.374,0.314,0.16,0.018,steel);
+  for(const x of [2.12,2.22,2.32]) box(x,2.315,-0.362,0.072,0.062,0.01,ash);
+  for(const x of [2.13,2.31]) box(x,2.2,-0.365,0.055,0.064,0.012,steel);
+}
+
 // Step 5.1f-r2: Flat ragged street-level concrete dust, fine gravel & flat-splinter scree apron (`0.4..1.2m` onto adjacent asphalt/apron,
 // strictly at `wy = 0.015..0.025m` <= 0.012m above `Y_ROAD_BASE = 0.0135m` and `< 0.032m` so `walkableViolations === 0`!)
 export function addFlatStreetScreeApron3D(mb, opts = {}) {
@@ -2529,8 +2730,8 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
     clampBox = null
   } = opts;
   const gritInner = [0.395, 0.412, 0.426]; // #8c9195 pale crushed concrete grit at curb/talus toe
-  const dustMid   = [0.265, 0.280, 0.294]; // #686d72 concrete dust sheet
-  const dustOuter = [0.148, 0.160, 0.174]; // soft feather into dark wet asphalt
+  const dustMid   = [0.19, 0.185, 0.175];
+  const dustOuter = [0.096, 0.090, 0.084];
   const brickChip = [0.435, 0.278, 0.186]; // flat terracotta brick flake
 
   const cy = Math.cos(dirYaw), sy = Math.sin(dirYaw);
@@ -2541,7 +2742,7 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
 
   const toPt = (lx, lz, yOff) => clampPointXZ([
     cx + lx * cy - lz * sy,
-    Math.min(0.026, baseY + yOff),
+    Math.min(0.022, baseY + yOff),
     cz + lx * sy + lz * cy
   ], clampBox, 0.01);
 
@@ -2552,11 +2753,11 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
     const t = i / SEGS;
     const ang = angStart + angSpan * t;
     const endTaper = halfFan ? Math.pow(Math.sin(Math.PI * Math.min(0.97, Math.max(0.03, t))), 0.38) : 1.0;
-    const jag = (0.54 + 0.30 * Math.sin(i * 2.7 + (seed % 13)) + 0.24 * rnd(i)) * endTaper;
+    const jag = (0.65 + 0.13 * Math.sin(i * 2.7 + (seed % 13)) + 0.20 * rnd(i)) * endTaper;
     const lx = Math.sin(ang) * rx * jag;
     const lz = Math.cos(ang) * rz * jag;
-    midRing.push(toPt(lx * 0.56, lz * 0.56, 0.0025));
-    outRing.push(toPt(lx, lz, 0.0005));
+    midRing.push(toPt(lx * 0.38, lz * 0.38, 0.0025));
+    outRing.push(toPt(lx, lz, -0.0015));
   }
 
   const pushFlatTri = (a, ca, b, cb, c, cc) => {
@@ -2574,7 +2775,7 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
   };
 
   for (let i = 0; i < SEGS; i++) {
-    const j = halfFan ? (i + 1) : ((i + 1) % (SEGS + 1));
+    const j = halfFan ? i + 1 : (i + 1) % SEGS;
     pushFlatTri(root, gritInner, midRing[i], dustMid, midRing[j], dustMid);
     pushFlatTri(midRing[i], dustMid, outRing[i], dustOuter, outRing[j], dustOuter);
     pushFlatTri(midRing[i], dustMid, outRing[j], dustOuter, midRing[j], dustMid);
@@ -2590,10 +2791,10 @@ export function addFlatStreetScreeApron3D(mb, opts = {}) {
     const p = toPt(lx, lz, 0.004);
     const sw = 0.09 + (1.0 - radK * 0.45) * 0.16;
     const sd = 0.07 + rnd(95 + s) * 0.11;
-    const sh = 0.006; // top at `0.0195 + 0.003 = 0.0225m << 0.032m`!
+    const sh = 0.004;
     const isBrk = (s % 5 === 2);
     const cSp = isBrk ? brickChip : (t < 0.5 ? gritInner : dustMid);
-    const safe = clampBoxForRotBox(p[0], Math.min(0.023, p[1]), p[2], sw, sd, s * 1.1, clampBox, 0.02);
+    const safe = clampBoxForRotBox(p[0], Math.min(0.020, p[1]), p[2], sw, sd, s * 1.1, clampBox, 0.02);
     if (!safe) continue;
     mb.addBox(safe[0], safe[1], safe[2], sw, sh, sd, cSp, {
       rotY: s * 1.13 + (seed % 7) * 0.3,

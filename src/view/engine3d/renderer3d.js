@@ -43,6 +43,7 @@ import {
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   addContinuousRubbleTalus3D, addLargeHollowCoreSlab3D, addOrthogonalApartmentBay3D, addSteppedPanelBreakLip3D,
   addBrokenWindowPanelChunk3D, addFlatStreetScreeApron3D, emitNorthernFrontlineForest3D,
+  emitBusShelter3D, emitSouthStreetscape3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -3721,13 +3722,11 @@ export class Renderer3D {
 
           const rawGrain = (coarse01 - 0.5) * 20.0 + (med01 - 0.5) * 11.0 + (grain01 - 0.5) * 8.0;
           const delta = rawGrain < -5.8 ? -5.8 : (rawGrain > 12.5 ? 12.5 : rawGrain);
-          const lum = 75.0 + delta;
-          // Step 4.5: Dirty wet-dusty graphite asphalt (curbed excessive blue cast; subtle earthy-silt micro-warmth in coarse pores)
-          const silt = coarse01 > 0.68 && med01 > 0.55 ? (coarse01 - 0.68) * 16.0 : 0.0;
-          const coolHalf = clamp(lum * 0.008 + 0.95, 0.85, 2.6);
-          const rOut = clamp(Math.round(lum - coolHalf + silt * 1.15), 0, 250);
-          const gOut = clamp(Math.round(lum + silt * 0.55), 1, 252);
-          const bOut = clamp(Math.round(lum + coolHalf - silt * 0.45), 2, 255);
+          // Compensate for cool ambient light on the street pass.
+          const lum = 70 + delta * 0.78;
+          const rOut = clamp(Math.round(lum + 8), 0, 255);
+          const gOut = clamp(Math.round(lum), 0, 255);
+          const bOut = clamp(Math.round(lum - 9), 0, 255);
           d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
         }
       }
@@ -3872,7 +3871,7 @@ export class Renderer3D {
       const nx = -dz / len, nz = dx / len;
       const hw = hs.width * 0.5;
 
-      actx.fillStyle = `rgba(${baseV}, ${baseV + 2}, ${baseV + 5}, 0.34)`;
+      actx.fillStyle = `rgba(${baseV + 6}, ${baseV - 3}, ${baseV - 13}, 0.34)`;
       actx.beginPath();
       actx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
       actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
@@ -3894,7 +3893,7 @@ export class Renderer3D {
       for (const laneZ of [aveTopZ + 1.45, aveTopZ + 4.75, northCenterZ]) {
         const gLane = actx.createLinearGradient(0, laneZ - 0.80, 0, laneZ + 0.80);
         gLane.addColorStop(0.0, 'rgba(80, 83, 88, 0.0)');
-        gLane.addColorStop(0.5, 'rgba(82, 85, 90, 0.22)');
+        gLane.addColorStop(0.5, 'rgba(89, 81, 73, 0.25)');
         gLane.addColorStop(1.0, 'rgba(80, 83, 88, 0.0)');
         actx.fillStyle = gLane;
         actx.fillRect(minWorldX, laneZ - 0.80, spanX, 1.60);
@@ -4115,10 +4114,10 @@ export class Renderer3D {
       // (2c) Outer Flank Pedestrian Crosswalks ("Зебры": bar length 1.85m, bar thickness 0.295m, gap 0.32m; midAvenueZebraPixels === 0!)
       for (let zi = 0; zi < aveZebraCentersX.length; zi++) {
         const zx = aveZebraCentersX[zi];
-        const zStart = aveTopZ + 0.76;
-        const zEnd = Math.min(mapH - 1.05, aveTopZ + 5.75);
-        for (let bz = zStart; bz + 0.295 <= zEnd + 0.03; bz += 0.615) {
-          drawWornPaintBar(zx - 0.925, bz, 1.85, 0.295, 709 + zi * 13, 0.20);
+        const zStart = aveTopZ + 0.72;
+        for (let i = 0; i < 9; i++) {
+          const bz = zStart + i * (25.85 - zStart - 0.295) / 8;
+          drawWornPaintBar(zx - 0.925, bz, 1.85, 0.295, 709 + zi * 13 + i, 0.20, 9);
         }
         sideStreetMouthZebraCount++;
       }
@@ -4167,7 +4166,11 @@ export class Renderer3D {
         const isAlley2 = !isWideCrossStreet && corr.minGx >= 9 && corr.maxGx <= 11;
 
         const southMouthZ = southStartGy * S - 1.66;
-        if (isWideCrossStreet) {
+        if (isWideCrossStreet && corr.minGx === 14) {
+          // Paint this crossing after the flush sidewalk decals.
+          sideStreetMouthZebraCount++;
+          zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
+        } else if (isWideCrossStreet) {
           const southBand = evalCorridorOpenBandAtZ(corr, southMouthZ + 0.72);
           if (drawNsStreetZebraAndStop(southBand, southMouthZ, -0.38, 733 + ci * 19, corr.cellsWide === 3 ? 5 : 0)) {
             zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
@@ -4338,7 +4341,7 @@ export class Renderer3D {
         const halfGauge = (tr.gauge || defGauge) * 0.5;
         const w = Math.min(tr.trackW || tr.tireW || defW, defW);
         actx.lineCap = 'round';
-        // Step 4.5: Outer dry earthy-brown / clay-ochre track dust halo + inner dark crushed track groove + transverse grouser cleat marks!
+        // Low-contrast dry wear under the longitudinal lane polish.
         for (let pass = 0; pass < 2; pass++) {
           if (pass === 0 && !dustRGBA) continue;
           actx.strokeStyle = pass === 0 ? dustRGBA : strokeRGBA;
@@ -4366,7 +4369,7 @@ export class Renderer3D {
           }
         }
         if (serrateCleats) {
-          actx.strokeStyle = 'rgba(42, 38, 34, 0.42)';
+          actx.strokeStyle = 'rgba(50, 50, 48, 0.05)';
           actx.lineWidth = 0.055;
           actx.lineCap = 'butt';
           for (const side of [-1, 1]) {
@@ -4389,8 +4392,8 @@ export class Renderer3D {
         }
       }
     };
-    strokePairedSpline(tankTrackSplines, 1.65, 0.21, 'rgba(54, 48, 42, 0.50)', 'rgba(116, 90, 60, 0.34)', true, 0.14, true);
-    strokePairedSpline(btrTireSplines, 1.38, 0.18, 'rgba(52, 48, 45, 0.40)', 'rgba(110, 86, 58, 0.26)', false, 0.16, false);
+    strokePairedSpline(tankTrackSplines, 1.65, 0.21, 'rgba(53, 52, 51, 0.085)', 'rgba(105, 102, 98, 0.04)', true, 0.14, true);
+    strokePairedSpline(btrTireSplines, 1.38, 0.18, 'rgba(53, 52, 51, 0.065)', 'rgba(105, 102, 98, 0.035)', false, 0.16, false);
 
     // 4b. Step 4.5: Weathered branching bitumen cracks across Main Street & intersections
     if (isFullUrban) {
@@ -4817,6 +4820,60 @@ export class Renderer3D {
     }
 
     if (isFullUrban) {
+      // Flush shoulder under the firing line. Keep a continuous path to every entrance.
+      const turf = (x,z,w,d) => {
+        actx.fillStyle = '#494b2d';
+        actx.fillRect(x,z,w,d);
+        for (let i=0;i<w*d*55;i++) {
+          const u=hash2i(i,31,517), v=hash2i(i,17,991);
+          actx.fillStyle = i%3 ? 'rgba(39,39,21,0.31)' : 'rgba(134,110,69,0.35)';
+          actx.fillRect(x+u*w,z+v*d,0.04+0.13*v,0.035+0.07*u);
+        }
+      };
+      drawSidewalkStrip(0,25.88,mapW,2.12,'N');
+      turf(0,27.13,mapW,0.87);
+      for (const x of [7,15,19,23,33]) {
+        const wear=actx.createRadialGradient(x,27.4,0.1,x,27.4,1.35);
+        wear.addColorStop(0,'rgba(108,79,50,0.94)');
+        wear.addColorStop(1,'rgba(98,72,48,0)');
+        actx.fillStyle=wear;
+        actx.fillRect(x-1.35,26.05,2.7,1.95);
+      }
+      for (const z of [6,14,20]) for(const [x,end] of [[0,12],[14,20],[22,28]]) {
+        if (x===0 && z===20) {
+          turf(0.14,z,1.92,0.39);
+          turf(2.9,z,3.16,0.39);
+          turf(6.9,z,4.96,0.39);
+          continue;
+        }
+        for(let a=x;a<end;a+=6) {
+          if (!isHardBlockCell(a/2,z/2-1)) continue;
+          turf(a+0.14,z,2.93,0.39);
+          turf(a+3.94,z,1.92,0.39);
+        }
+      }
+      for(const [z,dir] of [[20.64,1],[25.88,-1]]) {
+        const dust=actx.createLinearGradient(0,z,0,z+dir*0.47);
+        dust.addColorStop(0,'rgba(32,29,25,0.55)');
+        dust.addColorStop(0.22,'rgba(152,141,122,0.25)');
+        dust.addColorStop(1,'rgba(152,141,122,0)');
+        actx.fillStyle=dust;
+        actx.fillRect(minWorldX,z,spanX,dir*0.47);
+      }
+      // The two side gutters are flush here. Continue the paint to the physical curbs.
+      drawSidewalkStrip(34,20,2,0.64,'S');
+      const powder=actx.createRadialGradient(36.3,20.62,0.09,36.3,20.62,1.43);
+      powder.addColorStop(0,'rgba(146,136,120,0.66)');
+      powder.addColorStop(1,'rgba(128,121,110,0)');
+      actx.fillStyle=powder;
+      actx.fillRect(34.86,20,2.9,2.1);
+      for (let i=0;i<10;i++) {
+        const x=28.02+i*0.628;
+        actx.fillStyle='rgba(125,126,126,0.9)';
+        actx.fillRect(x,18.34,0.31,1.52);
+        actx.fillStyle='rgba(58,56,53,0.54)';
+        for(let j=0;j<4;j++) actx.fillRect(x+0.22*hash2i(i,j,377),18.34+1.4*hash2i(i,j,33),0.076,0.085);
+      }
       const feath = 2.2;
       const gW = actx.createLinearGradient(minWorldX, 0, minWorldX + feath, 0);
       gW.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
@@ -5338,18 +5395,12 @@ export class Renderer3D {
     const playerApcs = [];
     const enemyArmors = [];
 
-    let minPlayerAveSpawnX = mapW;
-    let maxPlayerAveSpawnX = 0.0;
     if (Array.isArray(state.units)) {
       for (let i = 0; i < state.units.length; i++) {
         const u = state.units[i];
         if (!u || typeof u.x !== 'number' || typeof u.y !== 'number') continue;
         const ux = (u.x + 0.5) * S;
         const uz = (u.y + 0.5) * S;
-        if (u.team === 'player') {
-          if (ux < minPlayerAveSpawnX) minPlayerAveSpawnX = ux;
-          if (ux > maxPlayerAveSpawnX) maxPlayerAveSpawnX = ux;
-        }
         if (u.typeId === 'hq_bunker' && u.team === 'player') {
           hqWx = ux; hqWz = uz;
         }
@@ -5364,18 +5415,7 @@ export class Renderer3D {
       }
       playerTanks.sort((a, b) => a.x - b.x);
     }
-    if (minPlayerAveSpawnX >= maxPlayerAveSpawnX) {
-      minPlayerAveSpawnX = 3.0;
-      maxPlayerAveSpawnX = mapW - 3.0;
-    }
-    // Place the avenue crossing inside the east pocket (x=14..16).
-    const rightWideCrossCorr = nsCorridors.find((c) => (c.cellsWide || 1) >= 2 && c.minGx >= Math.floor(W * 0.70)) || null;
-    const aveZebraCentersX = [
-      +(Math.min(0.20, minPlayerAveSpawnX - 2.35)).toFixed(3),
-      rightWideCrossCorr
-        ? +(clamp(rightWideCrossCorr.maxWx - 0.96, rightWideCrossCorr.minWx + 0.96, rightWideCrossCorr.maxWx - 0.94)).toFixed(3)
-        : +(Math.max(mapW - 0.20, maxPlayerAveSpawnX + 2.35)).toFixed(3)
-    ];
+    const aveZebraCentersX = isFullUrban ? [-1.15, mapW - 0.25] : [0.2, mapW - 0.2];
 
     const isClearOfSpawns = (cx, cz, minD = 1.45) => {
       if (Math.hypot(cx - hqWx, cz - hqWz) < minD) return false;
@@ -5827,7 +5867,7 @@ export class Renderer3D {
           totalCurbSamples++;
           if (chipRaw > 0.06) brokenCurbNotchesCount++;
         }
-        const curbTopLocal = Y_CURB_TOP - chipK * 0.022;
+        const curbTopLocal = isFullUrban ? 0.022 - chipK * 0.005 : Y_CURB_TOP - chipK * 0.022;
         wy = lerp(wy, baseY + curbTopLocal, curbBlend);
         matClass = lerp(matClass, 0.38, curbBlend);
         specWet = lerp(specWet, 0.12, curbBlend);
@@ -24301,12 +24341,12 @@ export class Renderer3D {
     if (westStreet) {
       // Keep a continuous asphalt junction between the west bypass and the avenue.
       const midZ = (4.6 + 11.2) / 2;
-      const asphalt = [0.125, 0.142, 0.162];
+      const asphalt = [0.131, 0.126, 0.113];
       const curb = [0.235, 0.241, 0.245];
       const concrete = { noBottom: true, spec: 0.11, heat: 0.01 };
       roadSegments.push({ x0: rokadaW, x1: 0, z0: midZ, z1: midZ, alongX: true, halfRoad: 2.3 });
-      emitUpQuad(mb, rokadaW, 4.6, -2.2, 11.2, 0.024, 0.024, 0.024, 0.024, asphalt);
-      emitUpQuad(mb, -2.2, -9, -0.005, aveTopWzOut, 0.024, 0.024, 0.024, 0.024, asphalt);
+      emitUpQuad(mb, rokadaW, 4.6, -2.2, 11.2, 0.021, 0.021, 0.021, 0.021, asphalt, 0.08, -14);
+      emitUpQuad(mb, -2.2, -9, -0.005, aveTopWzOut, 0.016, 0.016, 0.016, 0.016, asphalt, 0.08, -14);
       for (const sign of [-1, 1]) {
         const edge = midZ + sign * 2.28;
         for (let i = 0; i < 10; i++) {
@@ -25665,20 +25705,20 @@ export class Renderer3D {
         // 4) Shingled 4-slab layered cascade (`4F -> 3F -> 2F -> 1F`, `1.8..2.3m` slabs, `#808589..#9ba0a4`) + `2` half-window broken exterior wall panels!
         addLargeHollowCoreSlab3D(cutFullMb, {
           topAnchor: [step3X - 0.08,     gy + y3Top + 0.32 * step, cz - 0.56],
-          botTarget: [end + 0.32,        gy + y1Top + 0.54 * step, cz + 0.38],
-          width: 1.34,
+          botTarget: [end + 0.71,        gy + y1Top + 0.68 * step, cz + 0.72],
+          width: 1.02,
           thick: 0.21,
           roll: -0.12,
-          seed: seed + 177,
+          seed: seed + 177, shatteredEdge: true,
           clampBox: seamBayClamp
         });
         addLargeHollowCoreSlab3D(cutFullMb, {
-          topAnchor: [step2X - 0.38,     gy + y2Top + 0.34 * step, cz - 0.36],
-          botTarget: [worldW - 0.62,     gy + 0.72,                cz + 0.68],
-          width: 1.36,
+          topAnchor: [step2X - 0.38,     gy + y2Top + 0.34 * step, cz - 0.76],
+          botTarget: [worldW - 0.18,     gy + 0.94,                cz + 0.26],
+          width: 0.95,
           thick: 0.21,
           roll: 0.10,
-          seed: seed + 181,
+          seed: seed + 181, shatteredEdge: true,
           clampBox: seamBayClamp
         });
         addLargeHollowCoreSlab3D(cutFullMb, {
@@ -25687,7 +25727,7 @@ export class Renderer3D {
           width: 1.26,
           thick: 0.20,
           roll: -0.13,
-          seed: seed + 187,
+          seed: seed + 187, shatteredEdge: true,
           clampBox: seamBayClamp
         });
         addLargeHollowCoreSlab3D(cutFullMb, {
@@ -25696,7 +25736,7 @@ export class Renderer3D {
           width: 1.28,
           thick: 0.21,
           roll: 0.09,
-          seed: seed + 193,
+          seed: seed + 193, shatteredEdge: true,
           clampBox: marginSpillClamp
         });
         addBrokenWindowPanelChunk3D(cutFullMb, {
@@ -25728,14 +25768,14 @@ export class Renderer3D {
           clampBox: marginSpillClamp
         });
         addFlatStreetScreeApron3D(cutFullMb, {
-          cx: worldW + 2.65, cz: 20.95,
+          cx: worldW + 0.96, cz: 20.82,
           baseY: gy + 0.016,
           rx: 3.15, rz: 1.25,
           dirYaw: 0.12,
           halfFan: true,
           seed: seed + 823,
           splinters: 18,
-          clampBox: { minX: worldW + 0.065, maxX: x1, minZ: z1 - 0.1, maxZ: 22.35 }
+          clampBox: { minX: worldW - 1.6, maxX: x1, minZ: z1 - 0.1, maxZ: 22.35 }
         });
       } else {
         // `ruinVariant === 1` (NE blocks left of minimap & `slot 1` east of `east_back_gutted_3x2`):
@@ -25885,8 +25925,6 @@ export class Renderer3D {
       emitBurntSovietWreck3D(mb, w3x, outerGroundY(w3x, w3z) + 0.024, w3z, 2.46, 'sedan', 0.90, 4502, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
 
-      emitOchrePlinthWeathering3D(mb, -2.15, -0.08, 17.85, 20.15, outerGroundY(-1.0, 18.8) + 0.048, 4511, true);
-      emitOchrePlinthWeathering3D(mb, -1.95, -0.08, aveTopWzOut + 0.15, aveTopWzOut + 1.65, outerGroundY(-0.9, aveTopWzOut + 0.8) + 0.048, 4517, true);
       emitOchrePlinthWeathering3D(mb, worldW + 0.18, worldW + 2.55, 14.10, 15.65, outerGroundY(worldW + 1.3, 14.9) + 0.026, 4529, true);
     }
 
@@ -25977,7 +26015,11 @@ export class Renderer3D {
         emitEastBlock(sp,wB,dB,sd);
       } else if (sp.leftFramingWing) {
         emitLeftFraming1464Wing(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, sd);
-        if (sp.cornerShop) emitCornerShop(sp.cx, sp.cz, wB, dB);
+        if (sp.cornerShop) {
+          emitCornerShop(sp.cx, sp.cz, wB, dB);
+          emitBusShelter3D(cutFullMb);
+          emitSouthStreetscape3D(mb, state.grid, outUnit);
+        }
       } else {
         emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, sp.northBreach);
       }
