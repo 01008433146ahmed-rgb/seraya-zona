@@ -381,32 +381,46 @@ function buildMaterialTextures512() {
       const crk1 = Math.abs(tileFbm(u, v, 8, 3, 617) - 0.5);
       const crk2 = Math.abs(tileFbm(u * 2.0, v * 2.0, 10, 2, 641) - 0.5);
       const rubbleNoise = tileNoise(u, v, 64, 659);
+      const dustDrift = tileFbm(u * 1.5, v * 1.5, 6, 3, 673);
+      const trackDust = tileFbm(u * 0.5, v * 4.0, 8, 2, 683);
 
-      let lum = 0.74 + (grit - 0.5) * 0.34 + (microGrit - 0.5) * 0.10;
-      let r = lum * 0.96, g = lum * 0.98, b = lum * 1.03;
+      // Step 4.5: Shift wet frontline asphalt from sterile blue-lead to dirty wet-dusty graphite with subtle clay-ochre track & curb dust
+      let lum = 0.73 + (grit - 0.5) * 0.34 + (microGrit - 0.5) * 0.10;
+      let r = lum * 0.985, g = lum * 0.990, b = lum * 1.004;
       let h = 0.52 + (grit - 0.5) * 0.36 + (microGrit - 0.5) * 0.08;
-      let rough = 0.80 + (grit - 0.5) * 0.16;
+      let rough = 0.82 + (grit - 0.5) * 0.15;
+
+      // Muted earthy-brown / dry clay dust tracks & roadside silt drift
+      const curbProx = u < 0.18 ? (1.0 - u / 0.18) : (u > 0.82 ? ((u - 0.82) / 0.18) : 0.0);
+      const clayMask = clamp01(curbProx * 0.68 * (0.45 + dustDrift * 0.75) + Math.max(0, trackDust - 0.56) * 0.75);
+      if (clayMask > 0.03 && wet < 0.53) {
+        const ck = clamp01(clayMask * 0.62);
+        r = r * (1 - ck) + 0.58 * ck;
+        g = g * (1 - ck) + 0.46 * ck;
+        b = b * (1 - ck) + 0.33 * ck;
+        rough = Math.min(0.96, rough + ck * 0.14);
+      }
 
       // Dark repaired tar patches
       if (patch > 0.60) {
         const pk = clamp01((patch - 0.60) * 3.8);
         r *= 1 - pk * 0.30;
         g *= 1 - pk * 0.30;
-        b *= 1 - pk * 0.27;
+        b *= 1 - pk * 0.28;
         h += pk * 0.08;
         rough -= pk * 0.18;
       }
-      // Broken brick & concrete rubble scattered near curb edges (u near 0 or 1)
-      const nearCurb = u < 0.13 || u > 0.87;
-      if (nearCurb && rubbleNoise > 0.82 && wet < 0.54) {
-        const isBrickChip = rubbleNoise > 0.91;
+      // Broken brick, ochre clay clods & concrete rubble scattered near curb edges (u near 0 or 1)
+      const nearCurb = u < 0.15 || u > 0.85;
+      if (nearCurb && rubbleNoise > 0.80 && wet < 0.54) {
+        const isBrickChip = rubbleNoise > 0.89;
         if (isBrickChip) {
-          r = 0.58; g = 0.34; b = 0.26;
+          r = 0.60; g = 0.37; b = 0.25;
         } else {
-          r = 0.56; g = 0.54; b = 0.50;
+          r = 0.57; g = 0.50; b = 0.41;
         }
-        h = 0.74 + (rubbleNoise - 0.82) * 0.9;
-        rough = 0.94;
+        h = 0.74 + (rubbleNoise - 0.80) * 0.9;
+        rough = 0.95;
       }
       // High-contrast branching asphalt cracks
       if (crk1 < 0.019 || (crk2 < 0.011 && patch < 0.55)) {

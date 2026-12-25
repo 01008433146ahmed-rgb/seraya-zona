@@ -86,6 +86,281 @@ function addFoliageCard(foliage, cx, baseY, cz, width, height, yaw, tilt, u0, v0
 
 // ── Abandoned Burnt Civilian Car & Military APC Wrecks (Roadsides & Bridges) ──
 
+/**
+ * Step 4.5: Lightweight procedural low-poly (~205..245 triangles, 0 new draw calls, 0 new sampler2D)
+ * burnt & rusted Soviet civilian sedan (VAZ-2106 / Moskvich) & cab-over loaf van (UAZ-452 «Буханка»):
+ *   - Deformed slumped hull with thin blown-out window pillars
+ *   - Hollowed sunken wheel-well arches + bare fire-blackened steel rims (1 wheel canted)
+ *   - Warped ajar hood exposing charred engine bay
+ *   - Matte soot-black char blended with warm flaking orange-brown rust scale (`R > G > B`) + ash ground stain
+ *   - Optional `clampBox` strictly confines every vertex within off-walkable bounds (`maxOverhangIntoWalkableM = 0`).
+ */
+export function emitBurntSovietWreck3D(mb, cx, baseY, cz, yaw = 0.25, kind = 'sedan', scale = 1.0, seed = 1, clampBox = null) {
+  const isVan = kind === 'uaz_van';
+  const startVerts = mb.vertexCount || Math.floor((mb.data?.length || 0) / 11);
+
+  // Authentic matte soot char + gritty flaking burnt-sienna / iron-oxide rust scale (`R > G > B`, zero bright neon copper!)
+  const ashStain        = [0.020, 0.019, 0.020];
+  const sootDeep        = [0.034, 0.033, 0.035];
+  const sootBody        = [0.054, 0.051, 0.052];
+  const rustScaleBright = isVan ? [0.34, 0.175, 0.092] : [0.37, 0.175, 0.088];
+  const rustScaleMid    = isVan ? [0.27, 0.145, 0.080] : [0.29, 0.142, 0.076];
+  const rustScaleDark   = [0.20, 0.105, 0.062];
+  const scorchedPaint   = isVan
+    ? ((seed & 1) ? [0.22, 0.185, 0.115] : [0.25, 0.195, 0.120]) // Scorched Soviet olive-ochre / faded sand-khaki UAZ-452
+    : ((seed & 1) ? [0.25, 0.145, 0.095] : [0.21, 0.165, 0.125]);
+  const rimChar      = [0.046, 0.044, 0.045];
+  const rimRustHub   = [0.24, 0.125, 0.075];
+
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  const slumpRoll = ((seed & 1) ? 1 : -1) * 0.048;
+  const pt = (lx, ly, lz) => [
+    cx + (lx * c + lz * s) * scale,
+    baseY + ly * scale,
+    cz + (-lx * s + lz * c) * scale
+  ];
+
+  const L = isVan ? 1.82 : 1.72;
+  const W = isVan ? 0.76 : 0.72;
+
+  // 1) Irregular ash & soot burn stain under chassis (y = baseY + 0.005m, 2 tris)
+  {
+    const hl = L * 0.58 * scale;
+    const hw = W * 0.66 * scale;
+    const py = baseY + 0.005;
+    mb.addQuad(
+      [cx - hl * c - hw * s, py, cz + hl * s - hw * c],
+      [cx + hl * c - hw * s, py, cz - hl * s - hw * c],
+      [cx + hl * c + hw * s, py, cz - hl * s + hw * c],
+      [cx - hl * c + hw * s, py, cz + hl * s + hw * c],
+      ashStain, 0.03, 0.0
+    );
+  }
+
+  // 2) Sunken lower chassis pan + crumpled rusted front/rear bumpers (30 tris)
+  const [panX, panY, panZ] = pt(0, 0.10, 0);
+  mb.addBox(panX, panY, panZ, L * 0.92 * scale, 0.08 * scale, W * 0.86 * scale, sootDeep, {
+    rotY: yaw, rotZ: slumpRoll, noBottom: true, spec: 0.05, heat: 0.02
+  });
+  for (const endS of [-1, 1]) {
+    const [bx, by, bz] = pt(endS * (L * 0.49), 0.125 + (endS > 0 ? -0.012 : 0.010), 0);
+    mb.addBox(bx, by, bz, 0.055 * scale, 0.062 * scale, W * 0.94 * scale, endS > 0 ? rustScaleMid : sootBody, {
+      rotY: yaw + endS * 0.05, rotZ: endS * 0.06, topCol: rustScaleBright, noBottom: true, spec: 0.14, heat: 0.04
+    });
+  }
+
+  // 3) 4 Hollowed dark wheel-well arches + 4 slumped bare burnt steel wheel rims (strictly ~214..234 total tris per hull!)
+  const wbX = isVan ? 0.52 : 0.51;
+  const trZ = W * 0.46;
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) {
+      const canted = (sx > 0 && sz > 0);
+      const [ax, ay, az] = pt(sx * wbX, 0.165, sz * (W * 0.39));
+      mb.addBox(ax, ay, az, 0.27 * scale, 0.15 * scale, 0.12 * scale, sootDeep, {
+        rotY: yaw, noBottom: true, spec: 0.03, heat: 0.0
+      });
+      const [wx, wy, wz] = pt(sx * wbX, canted ? 0.086 : 0.102, sz * trZ);
+      mb.addCylinder(wx, wy, wz, 0.104 * scale, 0.104 * scale, 0.070 * scale, 'z', 5, canted ? rimRustHub : rimChar, {
+        rotY: yaw + (canted ? 0.16 : -0.03),
+        rotX: canted ? (sz * 0.22) : (sz * 0.05),
+        spec: 0.10,
+        heat: 0.03
+      });
+    }
+  }
+
+  // Slim 2-quad L-section window pillar emitter (4 tris vs 10 tris -> keeps full hull strictly inside 180..260 tris!)
+  const emitSlimPillar = (lx, yMid, lz, hP, tiltZ, colP) => {
+    const hw = 0.022, hy = hP * 0.5;
+    const dxT = Math.sin(tiltZ) * hy;
+    const pB0 = pt(lx - dxT - hw, yMid - hy, lz);
+    const pB1 = pt(lx - dxT + hw, yMid - hy, lz);
+    const pT1 = pt(lx + dxT + hw, yMid + hy, lz);
+    const pT0 = pt(lx + dxT - hw, yMid + hy, lz);
+    mb.addQuad(pB0, pB1, pT1, pT0, colP, 0.10, 0.04);
+    mb.addQuad(pT0, pT1, pB1, pB0, colP, 0.10, 0.04);
+  };
+
+  if (!isVan) {
+    // ── ARCHETYPE A: Burnt & Rusted Soviet Three-Box Sedan (VAZ-2106 / Moskvich, ~226 tris) ──
+    const [midX, midY, midZ] = pt(-0.04, 0.22, 0);
+    mb.addBox(midX, midY, midZ, 0.82 * scale, 0.19 * scale, W * scale, sootBody, {
+      rotY: yaw, rotZ: slumpRoll, topCol: rustScaleMid, sideCol: scorchedPaint, noBottom: true, spec: 0.11, heat: 0.05
+    });
+    const [fendX, fendY, fendZ] = pt(0.56, 0.21, 0);
+    mb.addBox(fendX, fendY, fendZ, 0.48 * scale, 0.18 * scale, W * 0.96 * scale, rustScaleMid, {
+      rotY: yaw, rotZ: slumpRoll, topCol: sootDeep, sideCol: rustScaleBright, noBottom: true, spec: 0.13, heat: 0.06
+    });
+    const [engX, engY, engZ] = pt(0.55, 0.26, 0);
+    mb.addBox(engX, engY, engZ, 0.28 * scale, 0.10 * scale, W * 0.52 * scale, rustScaleDark, {
+      rotY: yaw + 0.06, topCol: sootDeep, noBottom: true, spec: 0.09, heat: 0.04
+    });
+    // Warped ajar crumpled hood (`приоткрытый покорёженный капот`, R > G > B blistered rust!)
+    const [hdX, hdY, hdZ] = pt(0.54, 0.345, 0.01);
+    mb.addBox(hdX, hdY, hdZ, 0.46 * scale, 0.026 * scale, W * 0.88 * scale, rustScaleBright, {
+      rotY: yaw + 0.04, rotZ: -0.23, rotX: 0.08, topCol: rustScaleBright, sideCol: rustScaleMid, noBottom: true, spec: 0.15, heat: 0.08
+    });
+    const [trkX, trkY, trkZ] = pt(-0.62, 0.225, 0);
+    mb.addBox(trkX, trkY, trkZ, 0.40 * scale, 0.19 * scale, W * 0.95 * scale, rustScaleDark, {
+      rotY: yaw, rotZ: slumpRoll, topCol: rustScaleMid, sideCol: sootBody, noBottom: true, spec: 0.11, heat: 0.05
+    });
+    const [cabVoidX, cabVoidY, cabVoidZ] = pt(-0.06, 0.29, 0);
+    mb.addBox(cabVoidX, cabVoidY, cabVoidZ, 0.72 * scale, 0.12 * scale, W * 0.78 * scale, sootDeep, {
+      rotY: yaw, noBottom: true, spec: 0.03, heat: 0.0
+    });
+    const [rfX, rfY, rfZ] = pt(-0.08, 0.485, 0);
+    mb.addBox(rfX, rfY, rfZ, 0.62 * scale, 0.030 * scale, W * 0.78 * scale, sootBody, {
+      rotY: yaw, rotZ: slumpRoll * 1.4, rotX: 0.03, topCol: rustScaleMid, sideCol: sootBody, noBottom: true, spec: 0.11, heat: 0.05
+    });
+    // Charred cabin roof burn-through patch breaking up roof plane (2 tris)
+    mb.addQuad(
+      pt(-0.24, 0.504, -W * 0.24),
+      pt( 0.08, 0.504, -W * 0.26),
+      pt( 0.10, 0.504,  W * 0.22),
+      pt(-0.22, 0.504,  W * 0.26),
+      sootDeep, 0.03, 0.0
+    );
+    const pillars = [
+      { lx: 0.24, tilt: -0.44, h: 0.20 },
+      { lx: -0.06, tilt: 0.0, h: 0.18 },
+      { lx: -0.37, tilt: 0.42, h: 0.20 }
+    ];
+    for (const side of [-1, 1]) {
+      for (let pi = 0; pi < pillars.length; pi++) {
+        const pl = pillars[pi];
+        emitSlimPillar(pl.lx, 0.39, side * W * 0.40, pl.h, pl.tilt, pi === 0 ? rustScaleMid : sootBody);
+      }
+    }
+    const [grX, grY, grZ] = pt(0.81, 0.21, 0);
+    mb.addBox(grX, grY, grZ, 0.03 * scale, 0.10 * scale, W * 0.82 * scale, sootDeep, {
+      rotY: yaw, noBottom: true, spec: 0.04, heat: 0.0
+    });
+  } else {
+    // ── ARCHETYPE B: Burnt & Rusted Soviet UAZ-452 «Буханка» Cab-Over Loaf Van (~234 tris) ──
+    const [lowX, lowY, lowZ] = pt(0.0, 0.25, 0);
+    mb.addBox(lowX, lowY, lowZ, L * 0.96 * scale, 0.27 * scale, W * scale, scorchedPaint, {
+      rotY: yaw, rotZ: slumpRoll, topCol: sootDeep, sideCol: rustScaleMid, noBottom: true, spec: 0.12, heat: 0.06
+    });
+    const [noseX, noseY, noseZ] = pt(0.62, 0.27, 0);
+    mb.addBox(noseX, noseY, noseZ, 0.50 * scale, 0.26 * scale, W * 0.98 * scale, rustScaleBright, {
+      rotY: yaw, rotZ: slumpRoll, topCol: rustScaleMid, sideCol: rustScaleBright, noBottom: true, spec: 0.14, heat: 0.07
+    });
+    const [drX, drY, drZ] = pt(0.14, 0.28, W * 0.52);
+    mb.addBox(drX, drY, drZ, 0.42 * scale, 0.24 * scale, 0.026 * scale, rustScaleMid, {
+      rotY: yaw - 0.18, rotX: 0.08, topCol: rustScaleBright, noBottom: true, spec: 0.13, heat: 0.06
+    });
+    const [inX, inY, inZ] = pt(-0.04, 0.46, 0);
+    mb.addBox(inX, inY, inZ, L * 0.80 * scale, 0.24 * scale, W * 0.78 * scale, sootDeep, {
+      rotY: yaw, noBottom: true, spec: 0.03, heat: 0.0
+    });
+    const [rfX, rfY, rfZ] = pt(-0.02, 0.64, 0);
+    mb.addBox(rfX, rfY, rfZ, L * 0.88 * scale, 0.055 * scale, W * 0.88 * scale, scorchedPaint, {
+      rotY: yaw, rotZ: slumpRoll * 1.25, taperTopX: 0.92, taperTopZ: 0.90, topCol: rustScaleMid, sideCol: sootBody, noBottom: true, spec: 0.11, heat: 0.05
+    });
+    // Charred center-rear roof burn-through patch on UAZ-452 loaf roof so it reads as scorched steel + rust rather than a flat block (2 tris)
+    mb.addQuad(
+      pt(-0.56, 0.672, -W * 0.30),
+      pt( 0.18, 0.672, -W * 0.26),
+      pt( 0.22, 0.672,  W * 0.28),
+      pt(-0.52, 0.672,  W * 0.31),
+      sootDeep, 0.03, 0.0
+    );
+    const vanPillars = [0.78, 0.36, -0.14, -0.76];
+    for (const side of [-1, 1]) {
+      for (let pi = 0; pi < vanPillars.length; pi++) {
+        emitSlimPillar(vanPillars[pi], 0.50, side * W * 0.44, 0.25, pi === 0 ? -0.16 : (pi === 3 ? 0.10 : 0.0), pi <= 1 ? rustScaleMid : sootBody);
+      }
+    }
+    emitSlimPillar(0.84, 0.50, 0, 0.24, -0.16, rustScaleBright);
+    for (const side of [-1, 1]) {
+      const [hlX, hlY, hlZ] = pt(0.89, 0.27, side * W * 0.31);
+      mb.addBox(hlX, hlY, hlZ, 0.03 * scale, 0.09 * scale, 0.09 * scale, sootDeep, {
+        rotY: yaw, noBottom: true, spec: 0.03, heat: 0.0
+      });
+    }
+  }
+
+  // Strict vertex AABB clamp when placed adjacent to or inside non-walkable margins (`maxOverhangIntoWalkableM = 0`!)
+  if (clampBox && Array.isArray(mb.data)) {
+    const startIdx = startVerts * 11;
+    for (let i = startIdx; i + 2 < mb.data.length; i += 11) {
+      if (clampBox.minX != null && mb.data[i] < clampBox.minX) mb.data[i] = clampBox.minX;
+      if (clampBox.maxX != null && mb.data[i] > clampBox.maxX) mb.data[i] = clampBox.maxX;
+      if (clampBox.minZ != null && mb.data[i + 2] < clampBox.minZ) mb.data[i + 2] = clampBox.minZ;
+      if (clampBox.maxZ != null && mb.data[i + 2] > clampBox.maxZ) mb.data[i + 2] = clampBox.maxZ;
+    }
+  }
+}
+
+/**
+ * Step 4.5: Uneven earthy-ochre clay dust patches, crushed brick-concrete grit, and sparse low tufts
+ * of dry withered autumn grass (`оливково-бурый тон`) strictly inside plinth setbacks (`[0.85..0.97u]`) or off-grid shoulders!
+ */
+export function emitOchrePlinthWeathering3D(mb, x0, x1, z0, z1, baseY, seed = 1, withGrass = true) {
+  const minX = Math.min(x0, x1), maxX = Math.max(x0, x1);
+  const minZ = Math.min(z0, z1), maxZ = Math.max(z0, z1);
+  const spanX = maxX - minX, spanZ = maxZ - minZ;
+  if (spanX < 0.03 || spanZ < 0.03) return;
+
+  const ochreClayA = [0.36, 0.26, 0.15];
+  const ochreClayB = [0.30, 0.22, 0.13];
+  const brickGrit  = [0.42, 0.23, 0.14];
+  const concGrit   = [0.31, 0.29, 0.26];
+  const dryGrassA  = [0.29, 0.26, 0.14];
+  const dryGrassB  = [0.36, 0.29, 0.15];
+
+  const alongX = spanX >= spanZ;
+  const len = alongX ? spanX : spanZ;
+  const nPatches = Math.max(1, Math.min(4, Math.round(len / 0.48)));
+
+  for (let pi = 0; pi < nPatches; pi++) {
+    const h = hashBldg255(seed + pi * 19, pi * 37 + 11, 9413);
+    const t = (pi + 0.22 + ((h & 31) / 64)) / nPatches;
+    const cx = alongX ? (minX + spanX * t) : ((minX + maxX) * 0.5);
+    const cz = alongX ? ((minZ + maxZ) * 0.5) : (minZ + spanZ * t);
+    const pw = alongX ? Math.min(spanX * 0.48, 0.30 + ((h & 7) / 7) * 0.22) : (spanX * 0.94);
+    const pd = alongX ? (spanZ * 0.94) : Math.min(spanZ * 0.48, 0.30 + ((h & 7) / 7) * 0.22);
+    const hx = pw * 0.5, hz = pd * 0.5;
+    const ax0 = Math.max(minX, cx - hx), ax1 = Math.min(maxX, cx + hx);
+    const az0 = Math.max(minZ, cz - hz), az1 = Math.min(maxZ, cz + hz);
+    if (ax1 - ax0 > 0.02 && az1 - az0 > 0.02) {
+      const py = baseY + 0.018 + (pi & 1) * 0.003;
+      const col = (h & 2) ? ochreClayA : ochreClayB;
+      mb.addQuad([ax0, py, az1], [ax1, py, az1], [ax1, py, az0], [ax0, py, az0], col, 0.06, 0.02);
+      // 1-2 fine brick-ochre / concrete crumbs on the clay patch (y <= 0.065m)
+      const gx = (ax0 + ax1) * 0.5 + ((((h >>> 5) & 7) / 7) - 0.5) * (ax1 - ax0) * 0.4;
+      const gz = (az0 + az1) * 0.5 + ((((h >>> 8) & 7) / 7) - 0.5) * (az1 - az0) * 0.4;
+      const gSz = Math.min(0.060, Math.min(ax1 - ax0, az1 - az0) * 0.46);
+      if (gSz >= 0.018) {
+        mb.addBox(gx, py + 0.014, gz, gSz * 1.25, 0.028, gSz * 0.95, (h & 4) ? brickGrit : concGrit, {
+          rotY: (h & 15) * 0.35, noBottom: true, spec: 0.08, heat: 0.02
+        });
+      }
+    }
+
+    // Sparse low tuft of dry withered olive-brown autumn grass (`h = 0.14..0.23m <= 0.45m`)
+    if (withGrass && ((h >>> 11) % 2 === 0)) {
+      const tx = Math.max(minX + 0.030, Math.min(maxX - 0.030, cx));
+      const tz = Math.max(minZ + 0.030, Math.min(maxZ - 0.030, cz));
+      for (let bi = 0; bi < 3; bi++) {
+        const bAng = ((h >>> (13 + bi * 2)) & 7) * 0.78 + bi * 1.05;
+        const bh = 0.14 + ((bi + (h & 3)) % 3) * 0.038;
+        const lean = 0.24 + bi * 0.09;
+        mb.addBox(
+          tx + Math.cos(bAng) * 0.014,
+          baseY + 0.016 + bh * 0.46,
+          tz + Math.sin(bAng) * 0.014,
+          0.022,
+          bh,
+          0.010,
+          (bi & 1) ? dryGrassA : dryGrassB,
+          { rotY: bAng, rotZ: lean, taperTopX: 0.22, noBottom: true, spec: 0.06, heat: 0.01 }
+        );
+      }
+    }
+  }
+}
+
 function addBurntCar3D(mb, cx, baseY, cz, yaw = 0.25) {
   // Honest civilian sedan proportions relative to ~0.76u (1.78m) soldiers: length ~1.04u (~2.4m visual compact), roof ~0.55u (~1.3m)
   const rust = [0.22, 0.15, 0.12];
@@ -1672,6 +1947,7 @@ function addBakhmutStitchedBuildingCell(
   const breachCorner = cellInfo.breachCorner || null; // 'SE' | 'SW' on 5-story 1-464 blocks
   const hasRoofCrater = Boolean(cellInfo.hasRoofCrater && !breachCorner && !isOpenMultiTop && !isLowRuinShell && !isCollapsed1x1 && !isTp);
   const isOpen1x2Half = Boolean((isStepped1x2 && floors <= 2) || (isSteppedCascade && floors === 1));
+  const isRightRuinWreckNook = Boolean(cl.isSteppedRuinBlock && floors === 1 && !joinS && !joinE);
 
   // Step 3.1: Exact AABB lock: hs = 0.74 for 1x1 TP, hs = 0.80 for 1x1/1x2 collapsed ruins, hs = 0.85 for 5-story 1-464 hulls!
   const hs = getBakhmutCellHalfSpan(cellInfo);
@@ -3039,7 +3315,10 @@ function addBakhmutStitchedBuildingCell(
     for (let c = 0; c < cols; c++) {
       const bU0 = f.spanMin + c * bayStep;
       const bU1 = bU0 + bayStep;
-      if (hasDoorOnFace && c === doorCol) {
+      if (isRightRuinWreckNook && (sideKey === 'S' || (sideKey === 'E' && c === 1))) {
+        f.quadFace(bU0, bU1, -0.04, 0.075, plinthD, plinthCol, 0.11);
+        f.revealInward(bU0, bU1, 0.074, 0.075, 0.0, plinthD, fractureLightCol, null, null, 0.12);
+      } else if (hasDoorOnFace && c === doorCol) {
         f.quadFace(bU0, entU0, -0.04, plinthTop, plinthD, plinthCol, 0.11);
         f.quadFace(entU1, bU1, -0.04, plinthTop, plinthD, plinthCol, 0.11);
         f.quadFace(entU0, entU1, -0.04, 0.055, plinthD, plinthCol, 0.11);
@@ -3067,6 +3346,7 @@ function addBakhmutStitchedBuildingCell(
       isOpenMultiTop
     );
     const isBayBlownAt = (flIdx, colIdx) => {
+      if (isRightRuinWreckNook && flIdx === 0 && (sideKey === 'S' || (sideKey === 'E' && colIdx === 1))) return true;
       if (isOpen1x2Half && flIdx >= 1) return true;
       if (isSteppedCascade) {
         // Step 4.4: Eliminate flat horizontal top wall lines across ALL stepped/diagonal collapse cells!
@@ -3674,17 +3954,29 @@ function addBakhmutStitchedBuildingCell(
     };
 
     const sVar = ((gx * 7 + gy * 13) & 3);
-    // Upper cantilevered overhanging ribbed slab pitched steeply (`25°..36°`: rotZ = -0.46..-0.63, rotX = 0.26..0.38) into the breach!
-    const upRollZ = -(0.47 + sVar * 0.048); // -27° .. -35.5°
-    const upPitchX = 0.26 + (sVar & 1) * 0.10; // 15° .. 21°
-    emitCascadeRibbedSlab(cx - 0.10, yDeckOpen + 0.34, cz - 0.06, 1.18, 0.74, upPitchX, upRollZ, 0.18, 1.09);
-    // Mid cross-wedged collapsed ribbed slab pitched at `17°..29°` across the dark charcoal room void!
-    const midRollZ = -(0.32 + ((sVar + 1) & 3) * 0.045);
-    const midPitchX = 0.34 + ((sVar & 2) ? 0.11 : 0.0);
-    emitCascadeRibbedSlab(cx + 0.16, yDeckOpen - 0.10, cz + 0.14, 1.10, 0.68, midPitchX, midRollZ, -0.26, 0.99);
+    if (!isRightRuinWreckNook) {
+      // Upper cantilevered overhanging ribbed slab pitched steeply (`25°..36°`: rotZ = -0.46..-0.63, rotX = 0.26..0.38) into the breach!
+      const upRollZ = -(0.47 + sVar * 0.048); // -27° .. -35.5°
+      const upPitchX = 0.26 + (sVar & 1) * 0.10; // 15° .. 21°
+      emitCascadeRibbedSlab(cx - 0.10, yDeckOpen + 0.34, cz - 0.06, 1.18, 0.74, upPitchX, upRollZ, 0.18, 1.09);
+      // Mid cross-wedged collapsed ribbed slab pitched at `17°..29°` across the dark charcoal room void!
+      const midRollZ = -(0.32 + ((sVar + 1) & 3) * 0.045);
+      const midPitchX = 0.34 + ((sVar & 2) ? 0.11 : 0.0);
+      emitCascadeRibbedSlab(cx + 0.16, yDeckOpen - 0.10, cz + 0.14, 1.10, 0.68, midPitchX, midRollZ, -0.26, 0.99);
+    }
 
     // 5) Dense cascading talus cone on lower collapsed cells (`floors <= 2`, e.g. `(8, 8)` & eastern `1-2F` steps of `stepped_ruin`)!
-    if (floors <= 2) {
+    if (isRightRuinWreckNook) {
+      // Step 4.5 (Item 2.3): Half-buried burnt & rusted Soviet sedan clearly exposed in the blown SE corner of `stepped_ruin` `(17, 9)` (`hs <= 0.86u <= 0.88u`, auto-sliced on СРЕЗ <= 0.450m!)
+      emitBurntSovietWreck3D(mb, 0.14, 0.052, 0.28, -0.44, 'sedan', 0.84, gx * 31 + gy * 17, {
+        minX: -0.86,
+        maxX: 0.86,
+        minZ: -0.86,
+        maxZ: 0.86
+      });
+      // Single fallen ribbed concrete floor slab resting diagonally across ONLY the rear trunk of the burnt wreck, leaving rusted ajar front hood & cabin open to Overview!
+      emitCascadeRibbedSlab(-0.36, 0.56, -0.28, 0.94, 0.56, 0.36, -0.46, 0.26, 1.02);
+    } else if (floors <= 2) {
       const coneY = Math.max(0.32, yCoreTop + 0.24);
       mb.addBox(cx + 0.06, coneY * 0.5 + 0.04, cz + 0.06, Math.min(1.24, w * 0.72), coneY, Math.min(1.20, d * 0.70), breachCharWallCol, {
         topCol: shadeCol(fractureSlabTopCol, 0.70), sideCol: breachCharPartCol, noBottom: true,
@@ -6528,6 +6820,30 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           };
           const rBaseY = bldgBaseY + 0.020;
           const rbSeed = hashBldg255(gx * 41 + 11, gy * 59 + 17, 9203);
+
+          // Step 4.5 (Item 3): Earthy-ochre clay dust, fine brick-concrete grit & sparse low dry olive-brown autumn grass
+          // strictly inside each building cell's plinth setback `[cellHsB + 0.004 .. 0.966u]` at `y = 0.048m` (above `0.046m` apron pad, 0.0000m walkable overhang, <= 0.24m < 0.45m СРЕЗ!)
+          const plinthIn = Math.max(0.76, cellHsB - 0.012);
+          const plinthOut = 0.990;
+          const plinthPadY = 0.032;
+          const doorSidePl = stitchedBuilt?.damage255?.doorSide || null;
+          if (extSB) {
+            if (doorSidePl === 'S') {
+              emitOchrePlinthWeathering3D(bMb, -0.84, -0.38, plinthIn, plinthOut, plinthPadY, rbSeed + 13, true);
+              emitOchrePlinthWeathering3D(bMb,  0.38,  0.84, plinthIn, plinthOut, plinthPadY, rbSeed + 29, true);
+            } else {
+              emitOchrePlinthWeathering3D(bMb, -0.84,  0.84, plinthIn, plinthOut, plinthPadY, rbSeed + 17, true);
+            }
+          }
+          if (extNB && doorSidePl !== 'N') {
+            emitOchrePlinthWeathering3D(bMb, -0.82, 0.82, -plinthOut, -plinthIn, plinthPadY, rbSeed + 43, true);
+          }
+          if (extEB && doorSidePl !== 'E') {
+            emitOchrePlinthWeathering3D(bMb, plinthIn, plinthOut, -0.82, 0.82, plinthPadY, rbSeed + 61, true);
+          }
+          if (extWB && doorSidePl !== 'W') {
+            emitOchrePlinthWeathering3D(bMb, -plinthOut, -plinthIn, -0.82, 0.82, plinthPadY, rbSeed + 79, true);
+          }
 
           const stampPlinthBandRubble = (sideKey, uStart, uEnd, countPieces, saltOff) => {
             const isZ = sideKey === 'S' || sideKey === 'N';
