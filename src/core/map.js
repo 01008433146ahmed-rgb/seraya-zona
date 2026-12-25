@@ -365,7 +365,7 @@ function genUrban(state) {
   );
   stampUrbanBlockRect(
     7, 9, 8, 9,
-    'low_ruin_shell',
+    'panel_1464',
     'front_center_low_3x2',
     [[7, 9], [9, 8]]
   );

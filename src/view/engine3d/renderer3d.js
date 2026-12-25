@@ -41,7 +41,7 @@ import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
   panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
-  createInstancedRubbleBatcher3D,
+  addFracturedDeck, addTornPanel, addGuttedRoomCell,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
   buildTileOverlayQuad,
@@ -3496,7 +3496,7 @@ export class Renderer3D {
           z: cr.z - 0.14,
           isPlayable: false,
           phase: 0.21 + ri * 0.24,
-          scale: 1.18 + (ri % 2) * 0.14
+          scale: 0.68 + (ri % 2) * 0.11
         });
         emberAnchors.push({
           x: cr.x,
@@ -3541,13 +3541,22 @@ export class Renderer3D {
     };
 
     // ── 1. Dense Slow Cold-Grey Breach & Right-Flank Ruin Smoke Plumes (Q0 soft radial alpha, 0 square edges!) ──
+    const isGlobalCutFx = Boolean(
+      this._lastGlobalCutawayActive ||
+      this._globalBuildingCutaway ||
+      _uiState?.globalCutawayActive ||
+      _uiState?.roofCutMode === 'always_low' ||
+      _uiState?.buildingCutawayMode === 'always_low'
+    );
     let playableSmokeCutAlpha = 1.0;
     const smokeAnchors = this._step24SmokeAnchors || [];
     const PUFFS_PER_PLUME = 8;
     for (let ai = 0; ai < smokeAnchors.length; ai++) {
       const anc = smokeAnchors[ai];
       let cutFade = 1.0;
+      if (!anc.isPlayable && isGlobalCutFx) continue;
       if (anc.isPlayable && anc.buildingRef) {
+        if (isGlobalCutFx) continue;
         cutFade = clamp(1.0 - (anc.buildingRef.currentCut || 0) * 1.35, 0.0, 1.0);
         playableSmokeCutAlpha = cutFade;
         if (cutFade <= 0.01) continue;
@@ -3571,7 +3580,7 @@ export class Renderer3D {
     }
 
     // ── 2. 3–4 Clearly Readable Warm Amber-Coal Smoldering Ember Pockets in Deep Right-Flank Slab Crevices (`outerLitWindowsCount = 0`) ──
-    const emberAnchors = this._step24EmberAnchors || [];
+    const emberAnchors = isGlobalCutFx ? [] : this._step24EmberAnchors || [];
     for (let ei = 0; ei < emberAnchors.length; ei++) {
       const em = emberAnchors[ei];
       const sc = em.scale || 1.0;
@@ -24847,7 +24856,7 @@ export class Renderer3D {
     //   - Authentic blind two-panel narrow end-walls (`глухие узкие торцы` on short faces) with central vertical deformation seam & plinth vents
     //   - Soviet wooden T-shaped window frames (luma = 42..54) + bottom window sills over dark night glass (luma = 9..15, outerLitWindowsCount = 0)
     //   - Rhythmic 2-5F projecting balconies with deep shadowed loggia niches (luma = 14..22) & varied slate/concrete screens!
-    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null, northBreach = false) => {
+    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null, northBreach = false, tornRoof = false, upperWestBreach = false) => {
       void styleKind; void litTargetMb;
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
@@ -24881,11 +24890,11 @@ export class Renderer3D {
       const ay01 = outerGroundY(cx - w * 0.5 - apPad, cz + d * 0.5 + apPad) + 0.018;
       emitUpQuad(mb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
 
-      const floors = 5;
+      const floors = tornRoof ? 4 : 5;
       const parapetH = isFarLowPoly ? 0.13 : 0.16;
-      const bodyH = fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : PANEL_WALL_H;
+      const bodyH = tornRoof ? 0.5 + 4 * (PANEL_WALL_H - 0.5 - PANEL_ATTIC_H) / 5 : fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : PANEL_WALL_H;
       const plinthTop = isFarLowPoly ? 0.34 : 0.50;
-      const friezeH = PANEL_ATTIC_H;
+      const friezeH = tornRoof ? 0 : PANEL_ATTIC_H;
       const floorStep = Math.max(0.75, (bodyH - plinthTop - friezeH) / floors);
       const alongZ = d > w * 1.15;
       const alongX = w > d * 1.15;
@@ -24894,16 +24903,23 @@ export class Renderer3D {
       if (plinthTargetMb) {
         plinthTargetMb.addBox(cx, gy + 0.15, cz, w, 0.34, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
       }
+      const breakX = cx + w / 2 - 2 * w / 7, breakZ = cz - 0.15;
+      const westBreakX = cx - w / 2 + 1.95;
       const emitRoof = () => {
         const y = gy + bodyH, top = y + parapetH, rim = 0.16;
         const x0 = cx - w / 2, x1 = cx + w / 2, z0 = cz - d / 2, z1 = cz + d / 2;
+        const x0S = upperWestBreach ? Math.min(x1 - 0.6, westBreakX) : x0;
+        const x1S = northBreach ? Math.max(x0 + 0.6, breakX) : x1;
+        const z1W = upperWestBreach ? (cz - 0.12) : z1;
+        const z1E = northBreach ? Math.min(z1, breakZ) : z1;
         const cullN = isFarLowPoly && cz < 2.0;
         const cullW = isFarLowPoly && cx < -5.0;
         const cullE = isFarLowPoly && cx > worldW + 5.0;
         for (const [face, opposite, edge, sign, lo, hi] of [
-          ['N', 'S', z0, 1, x0, x1], ['S', 'N', z1, -1, x0, x1],
-          ['W', 'E', x0, 1, z0, z1], ['E', 'W', x1, -1, z0, z1]
+          ['N', 'S', z0, 1, x0, x1], ['S', 'N', z1, -1, x0S, x1S],
+          ['W', 'E', x0, 1, z0, z1W], ['E', 'W', x1, -1, z0, z1E]
         ]) {
+          if (hi - lo < 0.25) continue;
           if ((face === 'N' && cullN) || (face === 'W' && cullW) || (face === 'E' && cullE)) continue;
           emitWallPaneQuad(targetMb, face, edge, lo, hi, y, top, parapetC);
           if (!isFarLowPoly) emitWallPaneQuad(targetMb, opposite, edge + sign * rim, lo + rim, hi - rim, y, top, parapetC);
@@ -24913,16 +24929,26 @@ export class Renderer3D {
         }
         const inset = rim + 0.11;
         const wet = [0.044,0.051,0.055];
-        for (const [l,t,r,b] of [[x0,z0,x1,z0+inset],[x0,z1-inset,x1,z1],
-          [x0,z0+inset,x0+inset,z1-inset],[x1-inset,z0+inset,x1,z1-inset]]) {
-          emitUpQuad(targetMb,l,t,r,b,y+0.003,y+0.003,y+0.003,y+0.003,wet,0.09,0.02);
+        if (!northBreach && !upperWestBreach) {
+          for (const [l,t,r,b] of [[x0,z0,x1,z0+inset],[x0,z1-inset,x1,z1],
+            [x0,z0+inset,x0+inset,z1-inset],[x1-inset,z0+inset,x1,z1-inset]]) {
+            emitUpQuad(targetMb,l,t,r,b,y+0.003,y+0.003,y+0.003,y+0.003,wet,0.09,0.02);
+          }
+          addPanelRoofRolls(targetMb, x0 + inset, x1 - inset, z0 + inset, z1 - inset, y, roofRollC, alongZ, isFarLowPoly);
+        } else {
+          const rx0 = x0S + inset, rx1 = x1S - inset;
+          if (rx1 > rx0 + 0.35) {
+            emitUpQuad(targetMb, x0, z0, x1, cz, y + 0.002, y + 0.002, y + 0.002, y + 0.002, wet, 0.09, 0.02);
+            emitUpQuad(targetMb, x0S, cz, x1S, z1, y + 0.002, y + 0.002, y + 0.002, y + 0.002, wet, 0.09, 0.02);
+            addPanelRoofRolls(targetMb, rx0, rx1, z0 + inset, z1 - inset, y, roofRollC, alongZ, isFarLowPoly);
+          }
         }
-        addPanelRoofRolls(targetMb, x0 + inset, x1 - inset, z0 + inset, z1 - inset, y, roofRollC, alongZ, isFarLowPoly);
         if (isFarLowPoly && dOut > 34.0) return;
-        const clampRx = (vx) => clamp(vx, x0 + 0.48, x1 - 0.48);
+        const clampRx = (vx) => clamp(vx, x0S + 0.48, x1S - 0.48);
         const clampRz = (vz) => clamp(vz, z0 + 0.48, z1 - 0.48);
         addPanelRoofBox(targetMb, clampRx(cx - (alongZ ? 0.56 : 0)), y, clampRz(cz - (alongZ ? 0 : 0.56)), 0.60, 0.44, 0.38, true, isFarLowPoly);
         for (const sign of [-1, 1]) {
+          if ((northBreach && sign > 0) || (upperWestBreach && sign < 0)) continue;
           const off = longSpan * sign;
           addPanelRoofBox(targetMb, clampRx(cx + (alongZ ? 0.38 : off * 0.21)), y, clampRz(cz + (alongZ ? off * 0.21 : 0.38)),
             alongZ ? 0.24 : 0.44, alongZ ? 0.44 : 0.24, 0.24, false, isFarLowPoly);
@@ -24963,25 +24989,43 @@ export class Renderer3D {
       const solid = (x,y,z,width,height,depth,color,rotZ=0) =>
         targetMb.addBox(x,gy+y,z,width,height,depth,color,{ noBottom:true, topCol:roofC, spec:0.10, rotZ });
       solid(cx, plinthTop/2, cz, w-0.016, plinthTop, d-0.016, plinthC);
-      // Cut the SE corner out of the lower three storeys. The back and party
-      // walls of the exposed rooms carry the two upper floors.
-      const split = northBreach ? plinthTop + 3*floorStep : plinthTop;
-      solid(cx,(bodyH+split)/2,cz,w,bodyH-split,d,seamC);
-      const breakX = cx+w/2-2*w/7, breakZ = cz;
       if (northBreach) {
-        const half = (split+plinthTop)/2;
-        solid(cx-w/7,half,cz,5*w/7,split-plinthTop,d,seamC);
-        solid(breakX+w/7,half,cz-d/4,2*w/7,split-plinthTop,d/2,voidC);
-        for (let i=0;i<3;i++) {
-          const level = plinthTop+i*floorStep;
-          solid(breakX+0.72,level+0.35,cz+0.49,0.09,0.7,0.98,plinthC);
-          solid(breakX+0.76,level+0.04,cz+0.78,1.56,0.114,1.56,plinthC,-0.11*i);
-          solid(breakX+0.29,level+0.07,cz+1.62,0.65,0.14,0.32,wallAltC,0.23);
+        // 1F..2F stand solidly at the base; SE corner of 3F..5F (`x > breakX, z > cz - 0.2`) is blown open into dark rooms & varied slabs!
+        const lowerH = 2 * floorStep;
+        solid(cx, plinthTop + lowerH * 0.5, cz, w, lowerH, d, seamC);
+        const upH = bodyH - (plinthTop + lowerH);
+        const upY = plinthTop + lowerH + upH * 0.5;
+        const leftW = breakX - (cx - w / 2);
+        solid(cx - w / 2 + leftW * 0.5, upY, cz, leftW, upH, d, seamC);
+        solid((breakX + cx + w / 2) * 0.5, upY, cz - d * 0.27, w - leftW, upH, d * 0.46, seamC);
+        const nbClamp = { minX: cx - w / 2 + 0.08, maxX: cx + w / 2 + 0.15, minZ: cz - d / 2 + 0.08, maxZ: -0.95 };
+        for (let lv = 0; lv < 2; lv++) {
+          const ly = gy + plinthTop + (2 + lv) * floorStep;
+          addGuttedRoomCell(targetMb, breakX + 0.85, ly, cz + 0.72, Math.max(1.1, w - leftW - 0.2), d * 0.48, floorStep * 0.78, seed + lv * 17, nbClamp);
         }
+        addFracturedDeck(targetMb, breakX + 0.62, gy + plinthTop + 3.2 * floorStep, cz + 0.74, 1.38, 0.82, -0.58, 0.28, 0.52, nbClamp);
+        addFracturedDeck(targetMb, breakX + 1.18, gy + plinthTop + 2.35 * floorStep, cz + 0.92, 1.24, 0.76, -0.46, -0.32, -0.84, nbClamp);
+        addTornPanel(targetMb, breakX + 0.88, gy + plinthTop + 2.04 * floorStep, cz + d / 2 - 0.18, 0.26, -1, 0.18, nbClamp);
+      } else if (upperWestBreach) {
+        // 1F..3F stand solidly across full width; SW corner of 4F..5F (`x < westBreakX, z > cz - 0.12`) is blasted open!
+        const lowerH = 3 * floorStep;
+        solid(cx, plinthTop + lowerH * 0.5, cz, w, lowerH, d, seamC);
+        const upH = bodyH - (plinthTop + lowerH);
+        const upY = plinthTop + lowerH + upH * 0.5;
+        const rightW = (cx + w / 2) - westBreakX;
+        solid(cx + w / 2 - rightW * 0.5, upY, cz, rightW, upH, d, seamC);
+        solid((cx - w / 2 + westBreakX) * 0.5, upY, cz - d * 0.28, w - rightW, upH, d * 0.44, seamC);
+        const wbClamp = { minX: Math.max(worldW + 0.08, cx - w / 2 - 0.10), maxX: cx + w / 2 - 0.08, minZ: cz - d / 2 + 0.08, maxZ: cz + d / 2 + 0.18 };
+        addGuttedRoomCell(targetMb, cx - w / 2 + 0.98, gy + plinthTop + 3 * floorStep, cz + 0.62, 1.78, d * 0.50, floorStep * 0.88, seed + 41, wbClamp);
+        addFracturedDeck(targetMb, cx - w / 2 + 1.18, gy + plinthTop + 4.10 * floorStep, cz + 0.46, 1.64, 1.04, -0.52, -0.27, 2.34, wbClamp);
+        addFracturedDeck(targetMb, cx - w / 2 + 0.76, gy + plinthTop + 3.36 * floorStep, cz + 0.86, 1.42, 0.92, -0.40, 0.31, -1.88, wbClamp);
+        addTornPanel(targetMb, cx - w / 2 + 0.86, gy + plinthTop + 3.05 * floorStep, cz + d / 2 - 0.14, -0.24, 1, -0.22, wbClamp);
+      } else {
+        solid(cx, (bodyH + plinthTop) / 2, cz, w, bodyH - plinthTop, d, seamC);
       }
 
       const winPitch = (dOut > 26.0 && !plinthTargetMb) ? 1.18 : 0.96;
-      const isEndWallX = alongX && d <= TILE_WORLD_SIZE;
+      const isEndWallX = alongX && d <= 4.05;
       const colsX = clamp(Math.round((w - 0.24) / winPitch), 3, 10);
       const colsZ = isEndWallX ? 2 : clamp(Math.round((d - 0.24) / winPitch), 4, alongZ ? 27 : 10);
 
@@ -25001,12 +25045,15 @@ export class Renderer3D {
         const uMinFace = centerU - spanLen * 0.5;
         const stepU = spanLen / Math.max(1, nCols);
         const stairCol = hasEntranceDoor ? clamp(Math.floor(nCols * 0.36) + (seed & 1), 1, Math.max(1, nCols - 2)) : -1;
-        const emitBalconiesOnFace = !isBlindEnd && dOut <= 42.0 && nCols >= 3;
+        const east = cx > worldW;
+        const emitBalconiesOnFace = (!east || face === 'S') && !isBlindEnd && dOut <= 42.0 && nCols >= 3;
         const trim = (u,y,width,height,depth,col) => {
           const a = faceBaseCoord + sgn*(0.01+depth/2);
           targetMb.addBox(isZFace?u:a,y,isZFace?a:u,isZFace?width:depth,height,isZFace?depth:width,col,{noBottom:true});
         };
-        trim(centerU,gy+bodyH-0.035,spanLen,0.07,0.12,wallAltC);
+        if (!tornRoof && !northBreach && !upperWestBreach) {
+          trim(centerU,gy+bodyH-0.035,spanLen,0.07,0.12,wallAltC);
+        }
 
         // Basement plinth vents (`продухи`)
         for (let c = 0; c < nCols; c++) {
@@ -25028,9 +25075,12 @@ export class Renderer3D {
             if (pU1 - pU0 < 0.08) continue;
             const pMidU = (pU0 + pU1) * 0.5;
             const pW = pU1 - pU0;
-            const missing = northBreach && ((face === 'S' && pMidU > breakX) || (face === 'E' && pMidU > breakZ));
-            if (missing && fl < 3) continue;
-            const pCol = missing && fl === 3 ? plinthC : sampleOutSlabCol(fl, c, faceSalt);
+            const missingNorth = northBreach && ((face === 'S' && pMidU > breakX) || (face === 'E' && pMidU > breakZ));
+            const missingWest = upperWestBreach && ((face === 'S' && pMidU < (fl === 3 ? westBreakX - 0.75 : westBreakX)) || (face === 'W' && pMidU > (fl === 3 ? cz + 0.35 : cz - 0.12)));
+            if ((missingNorth && fl >= 2) || (missingWest && fl >= 3)) continue;
+            const scorchAdj = (missingNorth && fl === 1) || (missingWest && fl === 2) || (tornRoof && fl === floors - 1 && (c + seed) % 2 === 0);
+            const missing = scorchAdj;
+            const pCol = scorchAdj ? plinthC : sampleOutSlabCol(fl, c, faceSalt);
             const hiCol = [
               Math.min(0.48, pCol[0] * 1.11),
               Math.min(0.49, pCol[1] * 1.11),
@@ -25101,6 +25151,14 @@ export class Renderer3D {
 
             emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.022, wU1 + 0.022, wY0 - 0.016, wY1 + 0.016, recessC, 0.08, 0.0);
             emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
+            if (east) {
+              // Build the panel around the glass, leaving the opening recessed.
+              const strip = (l,r,b,t) => trim((l+r)/2,(b+t)/2,r-l,t-b,0.098,pCol);
+              strip(pU0,wU0,pY0,pY1);
+              strip(wU1,pU1,pY0,pY1);
+              strip(wU0,wU1,pY0,wY0);
+              strip(wU0,wU1,wY1,pY1);
+            }
             trim(pMidU,wY0-0.024,wHalf*2+0.09,0.044,0.14,sillC);
             for (const u of [wU0,wU1]) trim(u,(wY1+wY0)/2,0.034,wY1-wY0,0.108,wallAltC);
             if (missing || pHash%9===0) {
@@ -25126,10 +25184,12 @@ export class Renderer3D {
             const pU0 = uMinFace + c * stepU + leftHalf;
             const pU1 = uMinFace + (c + 1) * stepU - rightHalf;
             if (pU1 - pU0 < 0.08) continue;
+            const mid = (pU0 + pU1) * 0.5;
+            if (northBreach && ((face === 'S' && mid > breakX) || (face === 'E' && mid > breakZ))) continue;
+            if (upperWestBreach && ((face === 'S' && mid < westBreakX) || (face === 'W' && mid > cz - 0.12))) continue;
             const frCol = sampleOutSlabCol(floors, c, faceSalt);
             emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, frY0, frY1, frCol, 0.14, 0.01);
             if (c % 2 === 0) {
-              const mid = (pU0 + pU1) * 0.5;
               emitWallPaneQuad(targetMb, face, recessPlane, mid - 0.075, mid + 0.075, frY0 + 0.13, frY0 + 0.21, voidC, 0.06, 0);
             }
           }
@@ -25138,12 +25198,12 @@ export class Renderer3D {
 
       // Step 4.4: Cull unseen outward-facing rear (-Z / far -X / far +X) detailed window & balcony grids (replace with 1 concrete backing quad!)
       emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, false, true, 709);
-      if (cz > 4.2) {
+      if (cz > 4.2 && cx < worldW) {
         emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, false, false, 701);
       } else {
         emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.008, cx - w * 0.5, cx + w * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
       }
-      if (cx <= worldW + 4.5) {
+      if (cx <= worldW) {
         emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, isEndWallX, false, 727);
       } else {
         emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
@@ -25154,7 +25214,7 @@ export class Renderer3D {
         emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
       }
 
-      emitRoof();
+      if (!tornRoof) emitRoof();
     };
 
     // ── 4 & 5. Stage 2.61 (?v=261a): ZERO Raw Grey Boxes / Warehouses / Caponiers / Factories South of the Concrete Fence (`southBehindFenceRawBoxesCount === 0`)! ──
@@ -25166,7 +25226,6 @@ export class Renderer3D {
     //   - Matches right-edge composition of `city_target_ref.webp`: cascading upper 3-5F collapses, gaping corner cavities
     //     exposing stacked horizontal concrete floor slabs & interior room walls in cross-section, tilted collapsed roof slabs,
     //     bent steel rebar, and dense non-playable courtyard slab/rubble piles (`outerLitWindowsCount = 0`!).
-    const outRubbleBatcher = createInstancedRubbleBatcher3D(0.36);
     const emitOutRebarRod = (tMb, x0, y0, z0, dx, dy, dz, len = 0.34, rebarC = [0.146, 0.158, 0.176]) => {
       const dl = Math.hypot(dx, dy, dz) || 1;
       const ux = dx / dl, uy = dy / dl, uz = dz / dl;
@@ -25176,238 +25235,172 @@ export class Renderer3D {
       tMb.addBox(mx, my, mz, len, 0.020, 0.020, rebarC, { rotY: yaw, rotZ: pitch, spec: 0.26, heat: 0.01 });
     };
 
-    const emitHeavyRuinedEastPanelBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, ruinVariant, seed) => {
-      registerStructure(cx, cz, w * 0.52, d * 0.52);
+    // The street corner straddles the map boundary (`wx = 36.0m`). Keep its entire extension,
+    // exposed cellular rooms, multi-directional slabs, and corner rubble tongue strictly inside `cutFullMb` / `cutPlinthMb`!
+    const emitEastBlock = (sp, w, d, seed) => {
+      const { cx, cz, avenueCorner } = sp;
+      const x0 = cx - w / 2, x1 = cx + w / 2;
+      const z0 = cz - d / 2, z1 = cz + d / 2;
       const gy = outerGroundY(cx, cz);
-      const wallBase = sovietWallPalettes[seed % sovietWallPalettes.length];
-      const wallC = tintOut(wallBase, cx, cz, 0.020);
-      // Step 5.1: Dusty ash-grey cellular apartment room cross-sections (Overview luma = 22..36, ZERO pitch-black pits < 10)
-      // & mid-ash ribbed leaning floor slabs (Overview luma = 40..56, ZERO white Lego plates > 68) across wx > 36m!
-      const wallSootC = [0.200, 0.206, 0.216];
-      const fractureC = [0.258, 0.264, 0.273];
-      const tiltSlabTopC = [0.220, 0.226, 0.235];
-      const deckDustC = [0.194, 0.200, 0.209];
-      const roomWallC = [0.220, 0.226, 0.236];
-      const roomShadowC = [0.188, 0.194, 0.203];
-      const plinthC = tintOut(palConcDark, cx, cz, 0.020);
-      const seamC = tintOut(palSeamBand, cx, cz, 0.016);
-      const apronC = tintOut(palApronConc, cx, cz, 0.018);
-      const roofC = tintOut(palRoofTar, cx, cz, 0.020);
-      const parapetC = tintOut(palRoofParapet, cx, cz, 0.022);
-      const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.022);
-      const voidC = [0.158, 0.163, 0.172];
-      const rebarC = [0.152, 0.155, 0.160];
+      const step = (PANEL_WALL_H - 0.5 - PANEL_ATTIC_H) / 5;
+      const coal = [0.124, 0.129, 0.137];
+      const partWall = [0.212, 0.219, 0.229];
+      const concrete = [0.244, 0.250, 0.259];
+      const tarDark = [0.062, 0.070, 0.078];
+      const parSide = [0.204, 0.218, 0.222];
+      const parTop  = [0.252, 0.269, 0.274];
 
-      // Dark courtyard apron & cutaway plinth base (strictly clamped to wx >= worldW + 0.06 so 0 vertices enter playable 18x14 cells!)
-      const apPad = 0.36;
-      emitUpQuad(
-        mb,
-        cz < 0 ? cx - w * 0.5 - apPad : Math.max(worldW + 0.06, cx - w * 0.5 - apPad), cz - d * 0.5 - apPad,
-        cx + w * 0.5 + apPad, cz + d * 0.5 + apPad,
-        gy + 0.018, gy + 0.018, gy + 0.018, gy + 0.018,
-        apronC, 0.12, 0.01
-      );
-      if (plinthTargetMb) {
-        plinthTargetMb.addBox(cx, gy + 0.16, cz, w, 0.34, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+      // Non-avenue `ruinVariant === 0` blocks in the top-right corner (`slot 2`, `slot 4`) render as full 5-story dark 1-464
+      // blocks with recessed windows, black tar roof & thin 0.16m parapet, PLUS a sculpted 4F..5F SW corner blast breach!
+      if (!avenueCorner && !sp.ruinVariant) {
+        emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, cx, cz, w, d, PANEL_WALL_H, 3, seed, false, null, false, false, true);
+        return;
       }
 
-      const floors = 5;
-      const plinthTop = 0.34;
-      const bodyH = fullH < 3.0 ? 3.8 : 4.68;
-      const floorStep = (bodyH - plinthTop - 0.14) / floors; // ~0.84m
-      const cSign = -1; // Gouged-out cascading 2-5F collapse faces West/South-West toward the right crosswalk & Overview camera!
-      void cSign;
+      const gap = avenueCorner ? 3.50 : 2.15;
+      const bodyX = cx + gap / 2;
+      const end = x0 + gap; // wx = 39.50m for avenueCorner
+      emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, bodyX, cz, w - gap, d, PANEL_WALL_H, 3, seed, false, null, false, avenueCorner, false);
 
-      // 1) Varied architectural silhouettes across right-flank background blocks (variant 0: West 2-5F apartment collapse; variant 1: 3-4F gutted mid-south breach with surviving West & East piers!)
-      const isMidGuttedVar = (ruinVariant % 2 === 1);
-      const baseFloors = isMidGuttedVar ? 2 : 1;
-      const lowBaseH = plinthTop + floorStep * baseFloors;
-      targetMb.addBox(cx, gy + 0.17, cz, w - 0.016, 0.34, d - 0.016, plinthC, { noBottom: true, spec: 0.13, heat: 0.01 });
-      targetMb.addBox(cx, gy + plinthTop + (lowBaseH - plinthTop) * 0.5, cz, w, lowBaseH - plinthTop, d, wallC, {
-        topCol: deckDustC, noBottom: true, spec: 0.14, heat: 0.01
-      });
+      const box = (bx, by, bz, sx, sy, sz, col, topC = concrete, rotZ = 0, rotY = 0) =>
+        cutFullMb.addBox(bx, gy + by, bz, sx, sy, sz, col, { noBottom: true, rotZ, rotY, topCol: topC, spec: 0.11 });
 
-      // Keep the avenue corner intact beyond wx=37.5. In the rear leave only a narrow pier.
-      const avenueCorner = cz === 18 && cx - w * 0.5 === worldW;
-      const survW = avenueCorner ? w - 1.50 : Math.min(w * 0.44, isMidGuttedVar ? 1.52 : 1.92);
-      const survCx = cx + (w - survW) * 0.5;
-      const upFloors = isMidGuttedVar ? 4 : 5;
-      const effBodyH = isMidGuttedVar ? (plinthTop + floorStep * 4.0 + 0.10) : bodyH;
-      const upH = effBodyH - lowBaseH;
-      targetMb.addBox(survCx, gy + lowBaseH + upH * 0.5, cz, survW, upH, d, wallC, {
-        topCol: roofC, sideCol: wallC, noBottom: true, spec: 0.14, heat: 0.01
-      });
-      if (isMidGuttedVar) {
-        // Surviving 3F West wing pier on variant 1 so right-flank buildings never repeat a single staircase stamp!
-        const westPierW = w * 0.22;
-        const westPierCx = cx - w * 0.5 + westPierW * 0.5;
-        const westPierH = floorStep * 1.05;
-        targetMb.addBox(westPierCx, gy + lowBaseH + westPierH * 0.5, cz, westPierW, westPierH, d, wallC, {
-          topCol: deckDustC, sideCol: wallC, noBottom: true, spec: 0.14, heat: 0.01
-        });
-      }
+      // Plinth footprint for the collapsed left apartment bay (`<= 0.34m`, safe in `cutPlinthMb` for СРЕЗ <= 0.45m!)
+      cutPlinthMb.addBox(x0 + gap * 0.5, gy + 0.15, cz, gap, 0.30, d, coal, { topCol: coal, noBottom: true });
 
-      // Dusty-ash cellular apartment interior back-wall & partition core (Overview luma = 22..36, ZERO pitch-black pits!)
-      const cavW = w - survW - (isMidGuttedVar ? w * 0.22 : 0);
-      const cavLeftX = isMidGuttedVar ? (cx - w * 0.5 + w * 0.22) : (cx - w * 0.5);
-      const cavRightX = survCx - survW * 0.5;
-      const cavCx = (cavLeftX + cavRightX) * 0.5;
-      targetMb.addBox(cavRightX + 0.04, gy + lowBaseH + upH * 0.48, cz, 0.10, upH * 0.96, d * 0.94, roomShadowC, {
-        topCol: fractureC, sideCol: roomWallC, noBottom: true, spec: 0.12, heat: 0.0
-      });
-      const rearBackH = plinthTop + floorStep * (isMidGuttedVar ? 3.5 : 4.0) - lowBaseH;
-      const rearBackZ = cz - d * 0.5 + 0.14;
-      if (rearBackH > 0.25) {
-        targetMb.addBox(cavCx, gy + lowBaseH + rearBackH * 0.5, rearBackZ, cavW, rearBackH, 0.18, wallSootC, {
-          topCol: fractureC, sideCol: roomShadowC, noBottom: true, spec: 0.12, heat: 0.0
-        });
-        for (let rf = baseFloors; rf < upFloors - 1; rf++) {
-          const ry0 = gy + plinthTop + rf * floorStep + 0.14;
-          const ry1 = ry0 + floorStep * 0.62;
-          emitWallPaneQuad(targetMb, 'S', rearBackZ + 0.10, cavCx - cavW * 0.34, cavCx - 0.08, ry0, ry1, voidC, 0.10, 0.0);
-          emitWallPaneQuad(targetMb, 'S', rearBackZ + 0.10, cavCx + 0.08, cavCx + cavW * 0.36, ry0, ry1, voidC, 0.10, 0.0);
-        }
-      }
-
-      // Full horizontal & vertical inter-panel mortar seams + T-framed dark recessed windows on surviving wing & blind 2-panel East end-wall
-      const colsSurv = clamp(Math.round(survW / 0.90), 2, 6);
-      const colsFull = clamp(Math.round(w / 0.90), 5, 8);
-      for (let f = 0; f <= upFloors; f++) {
-        const sy = gy + plinthTop + f * floorStep;
-        if (f <= baseFloors) {
-          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, cx - w * 0.5, cx + w * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
-          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
-        } else {
-          emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
-        }
-        emitWallPaneQuad(targetMb, 'N', cz - d * 0.5 - 0.008, survCx - survW * 0.5, survCx + survW * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
-        emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, sy - 0.022, sy + 0.022, seamC, 0.07, 0.0);
-      }
-      emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.010, cz - 0.030, cz + 0.030, gy + plinthTop, gy + effBodyH, seamC, 0.07, 0.0);
-      for (let c = 1; c < colsSurv; c++) {
-        const ux = (survCx - survW * 0.5) + (c / colsSurv) * survW;
-        emitWallPaneQuad(targetMb, 'S', cz + d * 0.5 + 0.008, ux - 0.020, ux + 0.020, gy + plinthTop, gy + effBodyH, seamC, 0.07, 0.0);
-      }
-      emitSovietWindowGridOnBox(targetMb, null, survCx, gy, cz, survW, effBodyH, d, upFloors, colsSurv, 0, seed, false, null);
-      emitSovietWindowGridOnBox(targetMb, null, cx, gy, cz, w, lowBaseH + 0.12, d, baseFloors, colsFull, 0, seed + 17, false, null);
-      // Exposed horizontal floor-slab edges & cellular room dividers on the sheared West breach face of survW
-      for (let fl = baseFloors + 1; fl <= upFloors; fl++) {
-        const yEdge = gy + plinthTop + fl * floorStep;
-        targetMb.addBox(cavRightX - 0.06, yEdge - 0.04, cz, 0.16, 0.088, d * 0.96, fractureC, {
-          topCol: tiltSlabTopC, sideCol: fractureC, noBottom: true, spec: 0.13
-        });
-      }
-      targetMb.addBox(cavRightX - 0.12, gy + lowBaseH + upH * 0.44, cz - d * 0.14, 0.22, upH * 0.86, 0.090, roomWallC, {
-        topCol: fractureC, sideCol: roomShadowC, noBottom: true, spec: 0.12
-      });
-
-      // Projecting 1-464 balcony remnants (partially torn screens adjacent to the breach!) + broken parapet & roof vent shaft
-      const balcApronC = tintOut(outBalcScreenTones[seed & 3], cx, cz, 0.016);
-      for (let fl = 1; fl < upFloors; fl++) {
-        if (((fl + seed) & 1) !== 0) continue;
-        const slabY = gy + plinthTop + fl * floorStep;
-        const bU = survCx + ((fl & 1) ? 1 : -1) * Math.min(0.42, survW * 0.5 - 0.36);
-        const nearBreachEdge = bU < survCx;
-        targetMb.addBox(bU, slabY + 0.024, cz + d * 0.5 + 0.052, 0.66, 0.048, 0.104, nearBreachEdge ? fractureC : seamC, { topCol: nearBreachEdge ? tiltSlabTopC : voidC, noBottom: true, spec: 0.14 });
-        if (nearBreachEdge) {
-          targetMb.addBox(bU + 0.16, slabY + 0.17, cz + d * 0.5 + 0.096, 0.32, 0.25, 0.026, balcApronC, { topCol: fractureC, sideCol: fractureC, noBottom: true, spec: 0.15 });
-        } else {
-          targetMb.addBox(bU, slabY + 0.18, cz + d * 0.5 + 0.096, 0.66, 0.27, 0.026, balcApronC, { topCol: parapetTopC, noBottom: true, spec: 0.14 });
-        }
-      }
-      const pT = 0.13, parH = 0.13;
-      targetMb.addBox(survCx, gy + effBodyH + parH * 0.5, cz - d * 0.5 + pT * 0.5, survW, parH, pT, parapetC, { topCol: parapetTopC, sideCol: fractureC, noBottom: true, spec: 0.15 });
-      targetMb.addBox(survCx + 0.18, gy + effBodyH + parH * 0.5, cz + d * 0.5 - pT * 0.5, Math.max(0.4, survW - 0.36), parH, pT, parapetC, { topCol: parapetTopC, sideCol: fractureC, noBottom: true, spec: 0.15 });
-      targetMb.addBox(cx + w * 0.5 - pT * 0.5, gy + effBodyH + parH * 0.5, cz, pT, parH, d, parapetC, { topCol: parapetTopC, noBottom: true, spec: 0.15 });
-      targetMb.addBox(survCx + 0.45, gy + effBodyH + 0.14, cz - 0.22, 0.46, 0.26, 0.28, parapetC, { topCol: parapetTopC, noBottom: true, spec: 0.14 });
-
-      // 2) Thin exposed horizontal concrete floor slabs & thin cellular 1-464 room divider partitions (spec >= 0.12 -> concrete grain, luma = 24..36!)
-      for (let fl = baseFloors; fl < upFloors; fl++) {
-        const ySlab = gy + plinthTop + fl * floorStep;
-        const stepIn = (fl - baseFloors) * 0.32;
-        const slW = Math.max(0.64, cavW - stepIn);
-        const slD = Math.max(0.88, d * (0.86 - (fl - baseFloors) * 0.12));
-        const slX = cavRightX - slW * 0.5 + 0.04;
-        const slZ = cz - d * 0.5 + 0.24 + slD * 0.5;
-        targetMb.addBox(slX, ySlab - 0.046, slZ, slW, 0.092, slD, fractureC, {
-          topCol: tiltSlabTopC, sideCol: fractureC, noBottom: true, spec: 0.13, heat: 0.01
-        });
-        if (slW > 0.30 && slD > 0.30) {
-          targetMb.addBox(slX + 0.08, ySlab + 0.004, slZ - 0.08, slW - 0.18, 0.008, slD - 0.18, deckDustC, {
-            topCol: deckDustC, noBottom: true, spec: 0.12, heat: 0.0
-          });
-        }
-        const rH = floorStep * 0.86;
-        targetMb.addBox(slX + slW * 0.12, ySlab + rH * 0.46, slZ - 0.10, 0.090, rH * 0.92, slD * 0.68, roomWallC, {
-          topCol: fractureC, sideCol: roomWallC, noBottom: true, spec: 0.12, heat: 0.0
-        });
-        targetMb.addBox(slX + slW * 0.24, ySlab + rH * 0.42, slZ + 0.08, slW * 0.48, rH * 0.84, 0.090, roomShadowC, {
-          topCol: fractureC, sideCol: roomWallC, noBottom: true, spec: 0.12, heat: 0.0
-        });
-        emitOutRebarRod(targetMb, slX - slW * 0.48, ySlab - 0.03, slZ + 0.16, -0.88, -0.24, 0.35, 0.26, rebarC);
-      }
-
-      // 3) Step 5.1: Physically supported thin (0.092u = 0.184m) leaning floor slabs with longitudinal hollow-core rusts (0 floating Lego triangles!)
-      const emitEastThinTiltSlab = (sxP, syP, szP, sw, sd, rx, rz, ry, topC) => {
-        targetMb.addBox(sxP, syP, szP, sw, 0.092, sd, fractureC, {
-          topCol: topC, sideCol: fractureC, noBottom: true,
-          rotX: rx, rotZ: rz, rotY: ry, spec: 0.13, heat: 0.01
-        });
-        targetMb.addBox(sxP, syP + 0.048, szP, sw * 0.90, 0.008, 0.032, deckDustC, {
-          rotX: rx, rotZ: rz, rotY: ry, noBottom: true, spec: 0.11, heat: 0.0
-        });
+      // Safe XZ clamps so 0 vertices ever cross into walkable tiles (`x <= 16` or `y = 7` or `y = 10` at `wx < 36.0`).
+      // For `avenueCorner`, `minX = worldW - 0.82 = 35.18` bridges right across the `wx = 36.0m` map boundary into cell `(17, 8..9)`!
+      const seamBayClamp = avenueCorner
+        ? { minX: worldW - 0.82, maxX: x1 - 0.06, minZ: 16.20, maxZ: 19.80 }
+        : { minX: Math.max(worldW + 0.08, x0 - 0.15), maxX: x1 - 0.06, minZ: z0 - 0.12, maxZ: z1 + 0.35 };
+      const marginSpillClamp = {
+        minX: worldW + 0.08,
+        maxX: x1 + 0.25,
+        minZ: z0 + 0.10,
+        maxZ: avenueCorner ? 21.55 : (z1 + 1.05)
       };
-      const cascadeSlabs = isMidGuttedVar
-        ? [
-            { ox: -0.34, oy: lowBaseH + floorStep * 1.38, oz: 0.18, sw: 1.06, sd: 0.78, rx: 0.24, rz:  0.26, ry: -0.08, top: tiltSlabTopC },
-            { ox: -0.82, oy: lowBaseH + 0.32,             oz: 0.32, sw: 1.10, sd: 0.76, rx: 0.22, rz: -0.24, ry:  0.10, top: shadeCol(tiltSlabTopC, 0.94) }
-          ]
-        : [
-            { ox: -0.26, oy: plinthTop + floorStep * 2.52, oz: 0.16, sw: 1.16, sd: 0.80, rx: 0.24, rz: 0.34, ry: -0.10, top: tiltSlabTopC },
-            { ox: -1.16, oy: lowBaseH + 0.34,              oz: 0.38, sw: 1.18, sd: 0.82, rx: 0.22, rz: 0.30, ry:  0.12, top: shadeCol(tiltSlabTopC, 0.93) }
-          ];
-      for (let si = 0; si < cascadeSlabs.length; si++) {
-        const cs = cascadeSlabs[si];
-        const sxP = Math.max(cavLeftX + 0.65, cavRightX + cs.ox);
-        const szP = Math.min(aveTopWzOut - 1.35, cz + cs.oz);
-        emitEastThinTiltSlab(sxP, gy + cs.oy, szP, cs.sw, cs.sd, cs.rx, cs.rz, cs.ry, cs.top);
-        emitOutRebarRod(targetMb, sxP - cs.sw * 0.46, gy + cs.oy - 0.04, szP + 0.12, -0.82, -0.30, 0.28, 0.24, rebarC);
-      }
 
-      // 4) Gentle granular talus slope + fine broken concrete debris (no giant Lego blocks!)
-      if (cz < 0) return;
-      const eastClamp = {
-        minX: worldW + 0.85,
-        maxX: worldW + 15.5,
-        minZ: -6.0,
-        maxZ: aveTopWzOut - 1.20,
-        minY: gy + 0.015
-      };
-      const moundX = Math.max(worldW + 1.48, cavLeftX - 0.12);
-      const moundZ = Math.min(aveTopWzOut - 1.65, cz + 0.36);
-      targetMb.addBox(moundX, gy + 0.26, moundZ, 1.68, 0.52, 1.72, roomWallC, {
-        topCol: shadeCol(tiltSlabTopC, 0.82), sideCol: roomShadowC, noBottom: true,
-        taperTopX: 0.42, taperTopZ: 0.44, rotY: 0.18, spec: 0.12, heat: 0.01
-      });
-      for (let ri = 0; ri < 24; ri++) {
-        const rh = outHash(seed * 29 + ri * 17, Math.round(cx * 3 + cz * 7), 8831);
-        const sideBand = (ri % 3 !== 2);
-        const px = sideBand
-          ? (cx - w * 0.5 - 0.16 - (((rh & 31) / 31) * 0.95))
-          : (cx - w * 0.48 + (((rh & 63) / 63) * (w * 0.72)));
-        const pz = sideBand
-          ? (cz + ((((rh >>> 6) & 63) / 63) - 0.5) * (d + 1.3))
-          : (cz + ((ri & 1) ? 1 : -1) * (d * 0.5 + 0.18 + (((rh >>> 6) & 31) / 31) * 0.95));
-        const proto = ri % 4;
-        const sx = 0.16 + (((rh >>> 17) & 7) / 7) * 0.20;
-        const sy = 0.08 + (((rh >>> 20) & 7) / 7) * 0.13;
-        const sz = 0.14 + (((rh >>> 23) & 7) / 7) * 0.18;
-        const yaw = (((rh >>> 9) & 63) / 63) * Math.PI * 2;
-        const tilt = ((((rh >>> 26) & 15) / 15) - 0.5) * 0.42;
-        const shade = 0.68 + ((rh & 7) / 7) * 0.16;
-        outRubbleBatcher.stampIntoMb(targetMb, proto, px, gy + sy * 0.34, pz, tilt, yaw, -tilt * 0.8, sx, sy, sz, shade, eastClamp);
-        if (plinthTargetMb && (ri % 3 === 0)) {
-          outRubbleBatcher.stampIntoMb(plinthTargetMb, 2, px, gy + 0.06, pz, 0.06, yaw, -0.05, sx * 0.8, 0.10, sz * 0.8, shade * 0.82, eastClamp);
+      if (avenueCorner) {
+        // 1) Shattered 5th floor (`wx = 39.5..46.0m`) above the standing 4-story dark 1-464 facade:
+        //    - Far right (`wx = 43.4..46.0m`): surviving 5F dark panels, black tar roof remnant, thin 0.16m parapet & vent box!
+        //    - Middle (`wx = 39.5..43.4m`): open dark 5F gutted apartment rooms (`luma = 22..36`), partitions & 3 narrow angled slabs!
+        const y4Top = 0.50 + 4 * step;
+        const h5 = step + PANEL_ATTIC_H * 0.45;
+        const keepW = 2.55;
+        const keepCx = x1 - keepW * 0.5;
+        box(keepCx, y4Top + h5 * 0.5, cz, keepW, h5, d - 0.02, partWall, tarDark);
+        // Dark 5F south panels & blown windows on the surviving eastern 5F section (`wx = 43.45..46.0m`)
+        for (let bi = 0; bi < 2; bi++) {
+          const px = x1 - keepW + (bi + 0.5) * (keepW * 0.5);
+          box(px, y4Top + step * 0.48, z1 - 0.04, keepW * 0.46, step * 0.90, 0.10, [0.228, 0.236, 0.244], parTop);
+          box(px, y4Top + step * 0.50, z1 + 0.005, 0.48, step * 0.54, 0.03, [0.072, 0.076, 0.084], [0.072, 0.076, 0.084]);
+        }
+        // Thin 0.16m roof parapet & vent shaft on the surviving eastern 5F tar roof corner
+        box(keepCx, y4Top + h5 + 0.08, z0 + 0.08, keepW, 0.16, 0.16, parSide, parTop);
+        box(keepCx + 0.18, y4Top + h5 + 0.08, z1 - 0.08, keepW - 0.36, 0.16, 0.16, parSide, parTop);
+        box(x1 - 0.08, y4Top + h5 + 0.08, cz, 0.16, 0.16, d - 0.32, parSide, parTop);
+        addPanelRoofBox(cutFullMb, keepCx + 0.25, gy + y4Top + h5, cz - 0.30, 0.44, 0.30, 0.25, false, false);
+
+        // Open shattered 5th-floor rooms across `wx = 39.50..43.45m` (NO giant shed-roof lids!)
+        const open5W = (x1 - keepW) - end; // ~3.95m
+        for (let r = 0; r < 2; r++) {
+          const rCx = end + (r + 0.5) * (open5W * 0.5);
+          addGuttedRoomCell(cutFullMb, rCx, gy + y4Top, cz + 0.04, open5W * 0.48, d - 0.36, step * 0.84, seed + 101 + r * 29, marginSpillClamp);
+        }
+        // Broken rear north 5F wall stubs along z0
+        box(end + 1.15, y4Top + step * 0.48, z0 + 0.10, 1.95, step * 0.92, 0.12, coal, concrete);
+        box(end + 2.95, y4Top + step * 0.36, z0 + 0.10, 1.25, step * 0.72, 0.12, partWall, concrete);
+        // 3 narrow varied-angle fractured hollow-core roof slabs leaving dark 5F rooms openly visible between them
+        addFracturedDeck(cutFullMb, end + 0.78, gy + y4Top + 0.36, cz - 0.44, 1.74, 1.06, -0.54, 0.27, 0.56, marginSpillClamp);
+        addFracturedDeck(cutFullMb, end + 2.22, gy + y4Top + 0.30, cz + 0.36, 1.58, 0.98, -0.42, -0.32, -0.92, marginSpillClamp);
+        addFracturedDeck(cutFullMb, end + 3.34, gy + y4Top + 0.38, cz - 0.22, 1.48, 0.92, -0.50, 0.24, 2.22, marginSpillClamp);
+        addTornPanel(cutFullMb, end + 1.36, gy + y4Top + 0.04, z1 - 0.14, -0.25, 1, -0.16, marginSpillClamp);
+        addTornPanel(cutFullMb, end + 3.04, gy + y4Top + 0.04, z1 - 0.16, 0.22, -1, 0.24, marginSpillClamp);
+
+        // 2) Seamless collapsed apartment bay (`wx = 36.0..39.5m`) stitching `(17, 8..9)` (`3F/1F`) cleanly up to `4F` at `wx = 39.5m`!
+        //    Stepped dark charred rear wall along z0 (`3F` at wx=36.0 -> `4F` at wx=39.5, zero rectangular cube step!)
+        const hRearW = 0.51 + 3 * step + 0.06;
+        const hRearE = y4Top;
+        box(x0 + 0.88, hRearW * 0.5, z0 + 0.11, 1.78, hRearW, 0.16, coal, concrete);
+        box(x0 + 2.62, hRearE * 0.5, z0 + 0.11, 1.78, hRearE, 0.16, coal, concrete);
+        // Surviving low 1F..2F charred facade pier near `wx = 38.4..39.5m` tying into the standing 4F south facade
+        box(end - 0.56, (0.50 + 1.65 * step) * 0.5, z1 - 0.10, 1.12, 0.50 + 1.65 * step, 0.16, partWall, concrete);
+
+        // Stacked open dark cellular apartment rooms (`1F -> 4F`) with transverse & longitudinal partitions (`luma = 22..36`)
+        for (let lv = 0; lv < 4; lv++) {
+          const ly = 0.48 + lv * step;
+          const span = Math.max(1.25, gap - lv * 0.58);
+          const rCx = end - span * 0.5;
+          const rD = Math.max(1.45, d - 0.46 - lv * 0.24);
+          const rCz = z0 + 0.22 + rD * 0.5;
+          box(rCx, ly - 0.045, rCz, span, 0.095, rD, concrete, coal);
+          addGuttedRoomCell(cutFullMb, rCx, gy + ly, rCz, span - 0.12, rD - 0.12, step * 0.82, seed + lv * 37, seamBayClamp);
+        }
+
+        // Cascade of 6 narrow, varied-length hollow-core slabs at genuinely varied pitch / roll / yaw (`4F -> 1F`),
+        // keeping dark hollowed rooms & interior partitions unmistakably open between them!
+        const cascadeSlabs = [
+          // [wx, yRel, wz, len, wid, pitch, roll, yaw, clamp]
+          [end - 0.72, 0.48 + 3.42 * step, cz - 0.46, 1.84, 1.12, -0.60,  0.28,  2.52, seamBayClamp],
+          [x0 + 0.52,  0.48 + 2.52 * step, cz - 0.52, 1.78, 1.06, -0.54, -0.25,  0.38, seamBayClamp],
+          [end - 1.08, 0.48 + 2.10 * step, cz + 0.32, 1.76, 1.08, -0.58,  0.32, -2.16, seamBayClamp],
+          [x0 + 0.38,  0.48 + 1.36 * step, cz + 0.16, 1.72, 1.04, -0.48, -0.29,  0.96, seamBayClamp],
+          [end - 1.54, 0.48 + 0.82 * step, cz + 0.88, 1.68, 1.02, -0.42,  0.24, -0.74, marginSpillClamp],
+          [x0 + 1.16,  0.40,               z1 + 0.46, 1.62, 0.98, -0.29, -0.21,  0.32, marginSpillClamp]
+        ];
+        for (const [sx, sy, sz, sl, sw, spPitch, spRoll, spYaw, clp] of cascadeSlabs) {
+          addFracturedDeck(cutFullMb, sx, gy + sy, sz, sl, sw, spPitch, spRoll, spYaw, clp);
+        }
+        addTornPanel(cutFullMb, end - 0.74, gy + 0.48 + 1.72 * step, z1 - 0.16, 0.28, -1, -0.24, marginSpillClamp);
+        addTornPanel(cutFullMb, x0 + 1.48,  gy + 0.36,               z1 + 0.18, 0.36,  1,  0.42, marginSpillClamp);
+
+        // 3) Coarse corner rubble tongue (`язык крупного завала у угла`) strictly at `wx >= 36.08m` (0 walkable overhang!)
+        //    and 100% routed into `cutFullMb` so `СРЕЗ` drops everything cleanly to `<= 0.36m`!
+        cutFullMb.addBox(x0 + 1.75, gy + 0.26, z1 + 0.34, 2.95, 0.44, 1.48, coal, {
+          topCol: partWall, taperTopX: 0.54, taperTopZ: 0.48, rotY: 0.18, noBottom: true, spec: 0.09
+        });
+        for (let i = 0; i < 24; i++) {
+          const h = outHash(seed, i, 371);
+          const rx = worldW + 0.24 + ((h % 89) / 88) * 3.85;
+          const rz = z1 - 0.35 + (((h >>> 8) % 79) / 78) * 1.78;
+          const distEdge = Math.max(0, 1.0 - Math.hypot((rx - (x0 + 1.6)) / 2.6, (rz - z1) / 1.75));
+          const rh = 0.14 + distEdge * 0.36 + (h % 4) * 0.04;
+          const rw = 0.28 + (h % 7) * 0.085;
+          const rd = 0.24 + ((h >>> 4) % 6) * 0.078;
+          box(rx, rh * 0.48 + 0.04, rz, rw, rh, rd, i % 3 === 0 ? coal : (i & 1 ? partWall : concrete),
+            i % 4 === 0 ? parTop : concrete, ((h % 11) - 5) * 0.11, (h % 29) * 0.22);
+        }
+      } else {
+        // `ruinVariant === 1` (`slot 1` east of `east_back_gutted_3x2`, and `slot 3` under minimap):
+        // Standing 5F dark 1-464 right body + 1F..2F smoked base on left bay, with 3F..5F open dark rooms & varied angled slabs!
+        const base2H = 0.50 + 1.85 * step;
+        box(x0 + gap * 0.5, base2H * 0.5, cz, gap - 0.04, base2H, d - 0.04, coal, coal);
+        // Smoked 1F..2F south & west panel skin on the surviving lower 2 floors of the breached bay
+        for (let fl = 0; fl < 2; fl++) {
+          const py = 0.50 + (fl + 0.5) * step;
+          box(x0 + gap * 0.5, py, z1 - 0.03, gap - 0.10, step * 0.90, 0.08, partWall, concrete);
+          box(x0 + gap * 0.48, py, z1 + 0.01, 0.52, step * 0.52, 0.025, [0.068, 0.072, 0.078], [0.068, 0.072, 0.078]);
+          box(x0 + 0.03, py, cz - 0.42 + fl * 0.84, 0.08, step * 0.90, d * 0.44, partWall, concrete);
+        }
+        // Stepped rear wall & open 3F..5F apartment rooms (`luma = 22..36`)
+        box(x0 + gap * 0.55, base2H + step * 0.95, z0 + 0.11, gap * 0.88, step * 1.9, 0.14, coal, concrete);
+        for (let lv = 0; lv < 2; lv++) {
+          const ly = base2H + lv * step;
+          const span = gap * (0.94 - lv * 0.26);
+          const rCx = end - span * 0.5;
+          if (lv > 0) box(rCx, ly - 0.045, cz - 0.18, span, 0.09, d - 0.68, concrete, coal);
+          addGuttedRoomCell(cutFullMb, rCx, gy + ly, cz - 0.06, span - 0.14, d - 0.48, step * 0.82, seed + 211 + lv * 19, marginSpillClamp);
+        }
+        addFracturedDeck(cutFullMb, end - 0.74, gy + base2H + 1.52 * step, cz - 0.34, 1.68, 1.02, -0.54, -0.27, 2.34, marginSpillClamp);
+        addFracturedDeck(cutFullMb, x0 + 0.88,  gy + base2H + 0.56 * step, cz + 0.26, 1.56, 0.96, -0.46,  0.30, -1.82, marginSpillClamp);
+        addFracturedDeck(cutFullMb, end - 1.02, gy + base2H + 0.32 * step, cz + 0.80, 1.44, 0.90, -0.40, -0.24, -0.60, marginSpillClamp);
+        addTornPanel(cutFullMb, x0 + 0.95, gy + base2H + 0.04, z1 - 0.14, 0.26, 1, -0.28, marginSpillClamp);
+        for (let i = 0; i < 10; i++) {
+          const h = outHash(seed, i, 389);
+          const rx = Math.max(worldW + 0.18, x0 + 0.15 + ((h % 71) / 70) * (gap + 0.35));
+          const rz = z1 + 0.08 + (((h >>> 7) % 53) / 52) * 0.78;
+          box(rx, 0.13 + (i % 3) * 0.05, rz, 0.30 + (h % 5) * 0.07, 0.18 + (h % 4) * 0.05, 0.26 + (h % 4) * 0.06,
+            i & 1 ? partWall : coal, concrete, ((h % 9) - 4) * 0.12, (h % 23) * 0.25);
         }
       }
     };
@@ -25455,44 +25448,11 @@ export class Renderer3D {
       box(0.40, 1.20, 0, 0.05, 0.08, 2.57, frame);
     };
 
-    // Step 4.4 + 5.1: 4 Deep Unoccluded Right-Flank Slab Crevices with Glowing Warm Amber-Coal Embers + Dusty Talus Cradles (`outerLitWindowsCount = 0`, 0 black/white Lego contrast!)
+    // Step 4.4 + 5.1f: 4 Deep Unoccluded Right-Flank Slab Crevices with Glowing Warm Amber-Coal Embers (`outerLitWindowsCount = 0`)
     this._eastRuinEmberCrevices = [];
-    const emitRightFlankEmberCreviceMound = (ex, eyBase, ez, rotYaw, scaleM, smokeLift) => {
-      const gyE = outerGroundY(ex, ez);
-      const y0 = gyE + eyBase;
-      const charSlabC = [0.162, 0.167, 0.175];
-      const spallC = [0.278, 0.284, 0.294];
-      const spallTopC = [0.222, 0.228, 0.236];
-      const warmRimC = [0.44, 0.15, 0.032];
-      const hotCoalA = [0.58, 0.17, 0.030];
-      const hotCoalB = [0.36, 0.09, 0.018];
-      const cradleH = Math.max(0.36 * scaleM, y0 - gyE + 0.10);
-      mb.addBox(ex, gyE + cradleH * 0.5, ez - 0.04 * scaleM, 1.22 * scaleM, cradleH, 1.14 * scaleM, charSlabC, {
-        topCol: charSlabC, sideCol: charSlabC, noBottom: true, taperTopX: 0.48, taperTopZ: 0.50, rotY: rotYaw, spec: 0.12, heat: 0.02
-      });
-      mb.addBox(ex + 0.08 * scaleM, y0 + 0.20 * scaleM, ez - 0.04 * scaleM, 1.06 * scaleM, 0.088, 0.76 * scaleM, spallC, {
-        topCol: spallTopC, sideCol: spallC, botCol: warmRimC, noBottom: true,
-        rotX: 0.24, rotZ: 0.28, rotY: rotYaw - 0.14, spec: 0.13, heat: 0.16
-      });
-      // Small broken charred coal fragments tucked underneath the slab lip (soft radial billboard glow provides smooth amber radiance without sharp polygon edges!)
-      mb.addBox(ex - 0.08 * scaleM, y0 + 0.06 * scaleM, ez + 0.06 * scaleM, 0.22 * scaleM, 0.09 * scaleM, 0.18 * scaleM, hotCoalB, {
-        topCol: hotCoalA, sideCol: hotCoalB, noBottom: true, rotY: rotYaw + 0.35, spec: 0.06, heat: 0.78
-      });
-      mb.addBox(ex + 0.09 * scaleM, y0 + 0.08 * scaleM, ez + 0.04 * scaleM, 0.17 * scaleM, 0.08 * scaleM, 0.15 * scaleM, hotCoalB, {
-        topCol: [0.72, 0.23, 0.04], sideCol: hotCoalA, noBottom: true, rotY: rotYaw - 0.42, spec: 0.06, heat: 0.84
-      });
-      this._eastRuinEmberCrevices.push({
-        x: +(ex - 0.05 * scaleM).toFixed(2),
-        y: +(y0 + 0.15 * scaleM).toFixed(2),
-        z: +(ez + 0.24 * scaleM).toFixed(2),
-        smokeY: +(y0 + smokeLift).toFixed(2),
-        scale: scaleM
-      });
-    };
-    emitRightFlankEmberCreviceMound(worldW + 0.74, 0.54, 19.28,  0.20, 0.94, 0.52);
-    emitRightFlankEmberCreviceMound(worldW + 0.86, 1.82, 17.32, -0.26, 0.96, 0.55);
-    emitRightFlankEmberCreviceMound(worldW + 0.88, 1.94, 13.86,  0.30, 0.98, 0.55);
-    emitRightFlankEmberCreviceMound(worldW + 0.94, 2.16, 10.68, -0.22, 0.94, 0.50);
+    for (const [dx, y, z] of [[0.92, 0.72, 19.35], [2.45, 2.55, 18.25], [1.15, 2.45, 12.65], [1.35, 3.65, 6.25]]) {
+      this._eastRuinEmberCrevices.push({ x: worldW + dx, y, z, smokeY: y + 0.42, scale: 0.76 });
+    }
 
     // Step 5.1 (Section 2.2): Relocated Off-Grid Burnt Vehicle Wrecks strictly clear of all new walls & walkable tiles (`walkableViolations = 0`):
     //   - Burnt sedan further south near the left pedestrian crosswalk (`wx < 0`)
@@ -25536,10 +25496,11 @@ export class Renderer3D {
         if (side === 'east') {
           // Step 5.1: Seamless 5-storey ruined eastern corner continuation right across wx=36.0m from `east_front_ruin_1x2` (cz=18.00, d=3.70)
           // + deep multi-building bombed eastern quarter (`wx = 36..46m`, `outerLitWindowsCount = 0`)!
-          cands.push({ side, cx: worldW + 4.50, cz: 18.00, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 9.00, dForce: 3.70 });
-          cands.push({ side, cx: worldW + 3.30, cz: 12.00, slot: 1, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.65 });
-          cands.push({ side, cx: worldW + 3.45, cz: 5.45,  slot: 2, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 5.95, dForce: 3.45 });
+          cands.push({ side, cx: worldW + 5.00, cz: 18.00, avenueCorner:true, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 10.00, dForce: 3.70 });
+          cands.push({ side, cx: worldW + 3.35, cz: 11.95, slot: 1, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.15, dForce: 3.65 });
+          cands.push({ side, cx: worldW + 3.45, cz: 5.45,  slot: 2, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 5.95, dForce: 3.55 });
           cands.push({ side, cx: worldW + 10.05, cz: 10.90, slot: 3, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.60 });
+          cands.push({ side, cx: worldW + 10.15, cz: 4.65,  slot: 4, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 6.05, dForce: 3.55 });
         } else if (side === 'west') {
           if (westStreet) {
             // Two independent cutaway volumes, separated by a 6.6 m side street.
@@ -25597,12 +25558,12 @@ export class Renderer3D {
         sp.heavyEastRuin = true;
         sp.ruinVariant ??= ci % 2;
       }
-      const hB = sp.heavyEastRuin ? 4.81 : PANEL_WALL_H + 0.75;
+      const hB = PANEL_WALL_H + 0.75;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
       const litWinStartVert = Math.floor(litWinCutMb.data.length / 11);
       if (sp.heavyEastRuin) {
-        emitHeavyRuinedEastPanelBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, sp.ruinVariant || 0, sd);
+        emitEastBlock(sp,wB,dB,sd);
       } else if (sp.leftFramingWing) {
         emitLeftFraming1464Wing(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, sd);
         if (sp.cornerShop) emitCornerShop(sp.cx, sp.cz, wB, dB);
@@ -25834,14 +25795,16 @@ export class Renderer3D {
         const spot = findClearSpotNear(rawX, rawZ, wU * 0.5, dU * 0.5, Math.abs(rawX) > Math.abs(rawZ));
         if (!spot) continue;
         const [cx, cz] = spot;
-        // Reserve the west block out to the bypass, including the road behind the two houses.
+        // Reserve the west block out to the bypass, including the road behind the two houses,
+        // and reserve the near-east cuttable quarter (`wx = 36..52.5m`) so 100% of near-east buildings cut cleanly on СРЕЗ <= 0.450m!
         if (westStreet && cx < 0 && cx + wU / 2 > rokadaW && cz + dU / 2 > -9) continue;
+        if (westStreet && cx > worldW && cx - wU / 2 < worldW + 16.5 && cz > -8.0) continue;
         if (westStreet && cz < 0 && cz+dU/2 > -32 && cx+wU/2 > -24 && cx-wU/2 < 54) continue;
         if (overlapsCuttable(cx, cz, 1.8)) continue;
         const isSouthCorner = cz > worldH;
         if (isSouthCorner) continue;
         if (cx + wU / 2 > 32 && cz < 14) {
-          emitRuinSilhouette(cx, cz, wU, dU, sd);
+          if (!westStreet) emitRuinSilhouette(cx, cz, wU, dU, sd);
         } else if (dOut > 20.5) {
           emitNorthernMistSilhouette(cx, cz, wU, dU, 4.81);
         } else {
