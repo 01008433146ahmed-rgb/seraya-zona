@@ -301,56 +301,47 @@ function genUrban(state) {
     return;
   }
 
-  // Step 4.3b: Deterministic Soviet 1-464 Strochnaya Residential Quarter Masterplan (18x14, matching city_target_ref.webp):
-  //   - Rear armor street y=12 + Main frontline street y=10 (connected via wide median crossings at x=2..3, 6, 9..10, 14..15)
-  //   - Left flank avenue: 2 cells wide (x=2..3, y=1..12) for infantry & APC breakthrough; 1x1 TP substation in deep left pocket (1,8)
-  //   - First Line (y=8..9, flush along main street y=10):
-  //       * Left: 5x2 horizontal 5-storey 1-464 block (x=4..8, y=8..9) with right-end diagonal collapse toward central alley
-  //       * Center: 2-cell wide central tactical alley (x=9..10, y=7..12) directly ahead of ШТ-2 (10,10) & ТНК-2 (10,12)
-  //       * Center-Right: 3x2 wide low 1-storey collapsed shell (x=11..13, y=8..9, `low_ruin_shell`)
-  //       * Right passage: x=14 straight N-S road + 3x2 stepped corner ruin (x=15..17, y=8..9, `stepped_ruin`)
-  //   - Horizontal Courtyard Driveway: y=7 (x=1..16) linking left, central & right corridors
-  //   - Second Line (y=5..6):
-  //       * Left: 4x2 horizontal 5-storey 1-464 slab (x=4..7, y=5..6)
-  //       * North-center passage: x=8 (y=1..7)
-  //       * Center: 5x2 horizontal 5-storey 1-464 slab (x=9..13, y=5..6) across the central alley perspective
-  //       * Right passage x=14 + 3x2 rear stepped ruin (x=15..17, y=5..6, `stepped_ruin`)
-  //   - Northern Cross-Street y=4 (x=1..16) + Enemy forward defense belt y=3 + Enemy rear highway y=1 (HQ at 9,1)
+  // Step 5.1: Deterministic Soviet 1-464 Residential Quarter Masterplan (18x14, exact match to city_target_ref.webp):
+  //   - Four through meridional N-S corridors (y=1..12) + continuous courtyard driveway y=7 (x=0..17):
+  //       1) x=0 (left flank street, open passage for ШТ-1 (2,10) & БТР (2,12))
+  //       2) x=6 (Alley 1 / Переулок 1, left-center axis alongside ТНК-1 (6,12))
+  //       3) x=10 (Alley 2 / Переулок 2, right-center axis directly ahead of ШТ-2 (10,10) & ТНК-2 (10,12))
+  //       4) x=14..15 (Right Cross-Street, 2 cells = 4m wide with crosswalks inside frame)
+  //   - First Line (y=8..9):
+  //       * front_left_5x2 (x=1..5): 5x2 1-464 5F block (left 3.5 cells intact clean parapet without graffiti; x=4..5 diagonal 5F->3F->1F collapse)
+  //       * front_center_low_3x2 (x=7..9): 3x2 1-storey burned-out shell (maxHeight <= 1.65m) centered behind HQ (9,13) between tanks
+  //       * front_right_intact_3x2 (x=11..13): 3x2 intact compact 5-storey 1-464 house ahead of ПХ-2 (12,10)
+  //       * east_front_ruin_2x2 (x=16..17): 2x2 western collapsed cascade of eastern corner house seamlessly continuing across wx=36m
+  //   - Second Line (y=5..6, distinct buildingId blocks):
+  //       * back_left_graffiti_2x2 (x=1..2): 2x2 5F courtyard block with blind 4-5F concrete upper band carrying СЕРАЯ ЗОНА stencil
+  //       * back_left_5f_3x2 (x=3..5): 3x2 separate compact 5-storey house A (0.80m visible gap at x=2|3 seam)
+  //       * back_center_5f_3x2 (x=7..9): 3x2 separate compact 5-storey house B behind central low ruin (mortar crater on right roof half)
+  //       * back_right_5f_3x2 (x=11..13): 3x2 separate compact 5-storey house C behind front_right_intact_3x2 (upper-right roof corner scar)
+  //       * east_back_gutted_2x2 (x=16..17): 2x2 gutted 4-storey block with blown SE facade, cellular rooms & south setback dumpsters
 
-  // 1. Horizontal avenues & courtyard/northern cross-streets
+  // 1. Horizontal avenues, northern cross-street (y=4) & continuous courtyard driveway (y=7, x=0..17)
   for (let x = 0; x < w; x++) {
     setTileTerrain(state, x, 1, 'road');
+    setTileTerrain(state, x, 4, 'road');
+    setTileTerrain(state, x, 7, 'road');
     setTileTerrain(state, x, 10, 'road');
     setTileTerrain(state, x, 12, 'road');
   }
-  for (let x = 1; x <= w - 2; x++) {
-    setTileTerrain(state, x, 4, 'road');
-    setTileTerrain(state, x, 7, 'road');
-  }
 
-  // 2. Vertical N-S tactical avenues & southern median connectors
-  for (let y = 0; y <= 13; y++) {
-    if (y <= 12) {
-      setTileTerrain(state, 2, y, 'road');
-      setTileTerrain(state, 3, y, 'road');
-      setTileTerrain(state, 14, y, 'road');
-    }
-    if (y >= 1 && y <= 7) {
-      setTileTerrain(state, 8, y, 'road');
-    }
-    if (y >= 7 && y <= 12) {
-      setTileTerrain(state, 9, y, 'road');
-      setTileTerrain(state, 10, y, 'road');
-    }
+  // 2. Four meridional N-S through-corridors (x=0, x=6, x=10, x=14..15) + rear armor median connectors
+  for (let y = 1; y <= 12; y++) {
+    setTileTerrain(state, 0, y, 'road');
+    setTileTerrain(state, 6, y, 'road');
+    setTileTerrain(state, 10, y, 'road');
+    setTileTerrain(state, 14, y, 'road');
+    setTileTerrain(state, 15, y, 'road');
   }
-  for (const mx of [2, 14]) {
+  setTileTerrain(state, 2, 11, 'road');
+  for (const mx of [0, 2, 14]) {
     setTileTerrain(state, mx, 13, 'road');
   }
-  for (const mx of [6, 15]) {
-    setTileTerrain(state, mx, 11, 'road');
-  }
 
-  // 3. Stamp horizontal Soviet 1-464 blocks & curated strongpoint garrison cells
+  // 3. Stamp distinct buildingId corpora & curated strongpoint garrison cells (every corpus garrisonable!)
   const stampUrbanBlockRect = (x0, x1, y0, y1, archetype, blockId, strongpoints, extraMeta = null) => {
     const spSet = new Set(strongpoints.map(([sx, sy]) => `${sx},${sy}`));
     for (let y = y0; y <= y1; y++) {
@@ -358,12 +349,14 @@ function genUrban(state) {
         if (!isInBounds(state, x, y)) continue;
         const isSp = spSet.has(`${x},${y}`);
         setTileTerrain(state, x, y, isSp ? 'building' : 'urban_block');
-        const elev = (isSp && archetype !== 'low_ruin_shell' && archetype !== 'tp_substation') ? 1 : 0;
+        const elev = (isSp && archetype !== 'low_ruin_shell') ? 1 : 0;
         setTileElevation(state, x, y, elev);
         const tile = getTile(state, x, y);
         if (tile) {
-          tile.urbanArchetype = archetype;
+          tile.buildingId = blockId;
+          tile.bldgArchetype = archetype;
           tile.urbanBlockId = blockId;
+          tile.urbanArchetype = archetype;
           tile.damageSeed = Math.floor(nextRand(state) * 65535) + 1;
           if (extraMeta) {
             for (const [k, v] of Object.entries(extraMeta)) {
@@ -375,70 +368,84 @@ function genUrban(state) {
     }
   };
 
-  // Deep left pocket 1x1 concrete transformer substation (ТП, outside main y=9 facade line)
-  stampUrbanBlockRect(1, 1, 8, 8, 'tp_substation', 'tp_left_1x1', []);
-
-  // First Line (y=8..9) directly along northern sidewalk of Main Street y=10:
-  //   - Left 5x2 horizontal 5-storey 1-464 block (left 3-3.5 cells intact with СЕРАЯ ЗОНА, right 1.5-2 cells diagonal collapse to alley)
+  // First Line (y=8..9) along northern sidewalk of Main Street y=10:
   stampUrbanBlockRect(
-    4, 8, 8, 9,
+    1, 5, 8, 9,
     'panel_1464',
     'front_left_5x2',
-    [[4, 9], [6, 9], [4, 8]],
+    [[1, 9], [3, 9], [2, 8]],
     { urbanCollapse: 'right_alley_diagonal' }
   );
-  //   - Center-Right 3x2 wide low 1..1.5-storey burned-out ruin shell (`low_ruin_shell`)
   stampUrbanBlockRect(
-    11, 13, 8, 9,
+    7, 9, 8, 9,
     'low_ruin_shell',
     'front_center_low_3x2',
-    [[11, 9], [13, 8]]
+    [[7, 9], [9, 8]]
   );
-  //   - Right 3x2 stepped corner ruin (`stepped_ruin`, 4-3F -> 1-2F cascade toward right flank)
   stampUrbanBlockRect(
-    15, 17, 8, 9,
+    11, 13, 8, 9,
+    'panel_1464',
+    'front_right_intact_3x2',
+    [[11, 9], [13, 8]],
+    { urbanDamageProfile: 'intact_minor_chip' }
+  );
+  stampUrbanBlockRect(
+    16, 17, 8, 9,
     'stepped_ruin',
-    'front_right_step_3x2',
-    [[15, 9]],
-    { urbanCascadeDir: 'east' }
+    'east_front_ruin_2x2',
+    [[16, 9]],
+    { urbanDamageProfile: 'east_front_cascade', urbanCascadeDir: 'west' }
   );
 
-  // Second Line (y=5..6) behind Courtyard Driveway y=7:
-  //   - Left 4x2 horizontal 5-storey 1-464 slab
+  // Second Line (y=5..6) behind Courtyard Driveway y=7 (5 separate buildingId corpora!):
   stampUrbanBlockRect(
-    4, 7, 5, 6,
+    1, 2, 5, 6,
     'panel_1464',
-    'second_left_4x2',
-    [[4, 6], [7, 5]]
+    'back_left_graffiti_2x2',
+    [[1, 6], [2, 5]],
+    { urbanDamageProfile: 'graffiti_upper_blind' }
   );
-  //   - Central 5x2 horizontal 5-storey 1-464 slab across the perspective of Central Alley (x=9..10)
   stampUrbanBlockRect(
-    9, 13, 5, 6,
+    3, 5, 5, 6,
     'panel_1464',
-    'second_center_5x2',
-    [[9, 6], [11, 5], [13, 6]]
+    'back_left_5f_3x2',
+    [[3, 6], [5, 5]],
+    { urbanDamageProfile: 'compact_5f_a' }
   );
-  //   - Right 3x2 rear stepped ruin (`stepped_ruin`, 4-3F -> 1-2F cascade toward right flank)
   stampUrbanBlockRect(
-    15, 17, 5, 6,
+    7, 9, 5, 6,
+    'panel_1464',
+    'back_center_5f_3x2',
+    [[7, 6], [9, 5]],
+    { urbanDamageProfile: 'compact_5f_b_roof_crater' }
+  );
+  stampUrbanBlockRect(
+    11, 13, 5, 6,
+    'panel_1464',
+    'back_right_5f_3x2',
+    [[11, 6], [13, 5]],
+    { urbanDamageProfile: 'compact_5f_c_corner_scar' }
+  );
+  stampUrbanBlockRect(
+    16, 17, 5, 6,
     'stepped_ruin',
-    'second_right_step_3x2',
-    [[15, 5]],
-    { urbanCascadeDir: 'east' }
+    'east_back_gutted_2x2',
+    [[16, 6]],
+    { urbanDamageProfile: 'gutted_4f_se', urbanCascadeDir: 'south_east' }
   );
 
-  // 4. Deterministic seed-varied forward enemy defense line (y=3) & non-blocking micro-craters
+  // 4. Deterministic seed-varied forward enemy defense line (y=3, keeping all 4 N-S corridors open!)
   for (let x = 0; x < w; x++) {
-    if (x === 2 || x === 3 || x === 8 || x === 14) continue;
+    if (x === 0 || x === 6 || x === 10 || x === 14 || x === 15) continue;
     const r3 = nextRand(state);
-    if (x === 1 || x === 4 || x === 5 || x === 7 || x === 9 || x === 10 || x === 12 || x === 13 || x === 15 || x === 16) {
+    if (x === 1 || x === 3 || x === 5 || x === 7 || x === 9 || x === 11 || x === 13 || x === 16 || x === 17) {
       setTileTerrain(state, x, 3, r3 < 0.56 ? 'trench' : 'ruins');
     } else if (r3 < 0.34) {
       setTileTerrain(state, x, 3, 'crater');
     }
   }
 
-  // Subtle seed-varied shell craters on non-road grass margins (never blocking avenues or HQ)
+  // Subtle seed-varied shell craters on non-road grass margins (never blocking corridors or HQ)
   for (const ry of [0, 2, 11]) {
     for (let x = 0; x < w; x++) {
       const tl = getTile(state, x, ry);

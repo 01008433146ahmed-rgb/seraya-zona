@@ -975,44 +975,62 @@ function getBakhmutCellHalfSpan(cellInfo) {
   return 0.85;
 }
 
+function getBakhmutCellLocalBounds(cellInfo) {
+  const hs = getBakhmutCellHalfSpan(cellInfo);
+  const sh = cellInfo?.shell || cellInfo;
+  const joinW = Boolean(sh?.connW);
+  const joinE = Boolean(sh?.connE);
+  const joinN = Boolean(sh?.connN);
+  const joinS = Boolean(sh?.connS);
+  const edgeW = cellInfo?.abutSetbackW ? -0.540 : -hs;
+  const edgeE = cellInfo?.seamEastToOutskirts ? 0.995 : (cellInfo?.abutSetbackE ? 0.540 : hs);
+  const edgeN = -hs;
+  const edgeS = Number.isFinite(cellInfo?.customSouthZMax) ? cellInfo.customSouthZMax : hs;
+  const xMin = joinW ? -1.000 : edgeW;
+  const xMax = joinE ?  1.000 : edgeE;
+  const zMin = joinN ? -1.000 : edgeN;
+  const zMax = joinS ?  1.000 : edgeS;
+  return { hs, joinW, joinE, joinN, joinS, edgeW, edgeE, edgeN, edgeS, xMin, xMax, zMin, zMax };
+}
+
 let _cachedRubbleProtos = null;
 function getRubblePrototypes3D() {
   if (_cachedRubbleProtos) return _cachedRubbleProtos;
-  const weatheredConc = [0.320, 0.325, 0.331];
-  const fractureLight = [0.388, 0.394, 0.402];
-  const slabDeckDust  = [0.252, 0.256, 0.262];
-  const screeMid      = [0.240, 0.244, 0.250];
-  const screeDark     = [0.174, 0.177, 0.182];
-  const soffitDark    = [0.094, 0.096, 0.100];
+  const weatheredConc = [0.236, 0.242, 0.250];
+  const fractureLight = [0.266, 0.272, 0.281];
+  const slabDeckDust  = [0.210, 0.216, 0.224];
+  const screeMid      = [0.202, 0.208, 0.216];
+  const screeDark     = [0.172, 0.177, 0.185];
+  const soffitDark    = [0.152, 0.157, 0.165];
   const rebarSteel    = [0.152, 0.155, 0.160];
 
   const p0 = new MeshBuilder3D();
-  p0.addBox(-0.10, 0.0, 0.0, 0.76, 0.22, 0.88, weatheredConc, {
-    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.88, taperTopZ: 0.92, noBottom: false, spec: 0.14, heat: 0.01
+  p0.addBox(-0.10, 0.0, 0.0, 0.76, 0.16, 0.88, weatheredConc, {
+    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.86, taperTopZ: 0.90, noBottom: true, spec: 0.13, heat: 0.01
   });
-  p0.addBox(0.32, -0.01, -0.18, 0.34, 0.20, 0.48, fractureLight, {
-    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.72, noBottom: false, spec: 0.15, heat: 0.01
+  p0.addBox(0.32, -0.01, -0.18, 0.34, 0.15, 0.48, fractureLight, {
+    topCol: weatheredConc, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.72, noBottom: true, spec: 0.14, heat: 0.01
   });
 
   const p1 = new MeshBuilder3D();
-  p1.addBox(0.0, 0.0, 0.0, 0.96, 0.20, 0.72, fractureLight, {
-    topCol: slabDeckDust, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.78, taperTopZ: 0.66, shiftTopX: -0.08, noBottom: false, spec: 0.14, heat: 0.01
+  p1.addBox(0.0, 0.0, 0.0, 0.96, 0.15, 0.72, fractureLight, {
+    topCol: slabDeckDust, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.78, taperTopZ: 0.66, shiftTopX: -0.08, noBottom: true, spec: 0.13, heat: 0.01
   });
 
   const p2 = new MeshBuilder3D();
-  p2.addBox(0.0, -0.04, 0.0, 0.94, 0.36, 0.88, screeMid, {
-    topCol: fractureLight, sideCol: screeMid, botCol: screeDark, taperTopX: 0.38, taperTopZ: 0.44, shiftTopX: 0.08, shiftTopZ: -0.06, noBottom: true, spec: 0.13, heat: 0.01
+  p2.addBox(0.0, -0.04, 0.0, 0.94, 0.28, 0.88, screeMid, {
+    topCol: weatheredConc, sideCol: screeMid, botCol: screeDark, taperTopX: 0.36, taperTopZ: 0.42, shiftTopX: 0.08, shiftTopZ: -0.06, noBottom: true, spec: 0.12, heat: 0.01
   });
-  p2.addBox(-0.18, -0.08, 0.16, 0.56, 0.26, 0.52, screeDark, {
-    topCol: screeMid, taperTopX: 0.45, taperTopZ: 0.48, rotY: 0.48, noBottom: true, spec: 0.12, heat: 0.01
+  p2.addBox(-0.18, -0.08, 0.16, 0.56, 0.20, 0.52, screeDark, {
+    topCol: screeMid, taperTopX: 0.44, taperTopZ: 0.46, rotY: 0.48, noBottom: true, spec: 0.12, heat: 0.01
   });
 
   const p3 = new MeshBuilder3D();
-  p3.addBox(-0.08, 0.0, 0.0, 0.74, 0.32, 0.66, weatheredConc, {
-    topCol: fractureLight, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.68, taperTopZ: 0.74, noBottom: false, spec: 0.15, heat: 0.01
+  p3.addBox(-0.08, 0.0, 0.0, 0.74, 0.22, 0.66, weatheredConc, {
+    topCol: slabDeckDust, sideCol: fractureLight, botCol: soffitDark, taperTopX: 0.68, taperTopZ: 0.74, noBottom: true, spec: 0.14, heat: 0.01
   });
-  addBentRebarRod3D(p3, 0.26, 0.04, -0.12, 1.0, 0.22, -0.10, 0.34, -0.12, 0.22, rebarSteel, 2.0);
-  addBentRebarRod3D(p3, 0.24, -0.04, 0.14, 1.0, -0.10, 0.25, 0.30, -0.10, 0.18, rebarSteel, 2.0);
+  addBentRebarRod3D(p3, 0.26, 0.03, -0.12, 1.0, 0.20, -0.10, 0.32, -0.11, 0.20, rebarSteel, 2.0);
+  addBentRebarRod3D(p3, 0.24, -0.03, 0.14, 1.0, -0.10, 0.25, 0.28, -0.09, 0.16, rebarSteel, 2.0);
 
   _cachedRubbleProtos = [p0.build(), p1.build(), p2.build(), p3.build()];
   return _cachedRubbleProtos;
@@ -1139,13 +1157,18 @@ function collectBuildingComponents(state) {
     const tt = grid[gy]?.[gx]?.type;
     return tt === 'building' || tt === 'urban_block';
   };
+  const getBldgId = (gx, gy) => {
+    const tl = grid[gy]?.[gx];
+    return tl?.buildingId || tl?.urbanBlockId || null;
+  };
 
-  // 1. Collect 4-connected urban block footprints (exact blocked AABBs of the tactical map; 0 core diff!)
+  // 1. Collect 4-connected urban block footprints grouped strictly by explicit tile.buildingId when present
   const visited = new Uint8Array(W * H);
   const components = [];
   for (let gy = 0; gy < H; gy++) {
     for (let gx = 0; gx < W; gx++) {
       if (!isUrban(gx, gy) || visited[gy * W + gx]) continue;
+      const rootBldgId = getBldgId(gx, gy);
       const comp = [];
       const q = [[gx, gy]];
       visited[gy * W + gx] = 1;
@@ -1154,7 +1177,7 @@ function collectBuildingComponents(state) {
         comp.push({ gx: cx, gy: cy, compId: components.length });
         for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
           const nx = cx + dx, ny = cy + dy;
-          if (isUrban(nx, ny) && !visited[ny * W + nx]) {
+          if (isUrban(nx, ny) && !visited[ny * W + nx] && getBldgId(nx, ny) === rootBldgId) {
             visited[ny * W + nx] = 1;
             q.push([nx, ny]);
           }
@@ -1197,44 +1220,6 @@ export const PANEL_WALL_H = 0.34 + 5 * 0.84 + PANEL_ATTIC_H;
 
 function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
   const { width: W, height: H, grid } = state;
-  //    - Stitch all 4-connected `building` / `urban_block` cells seamlessly (`0.0 u` internal gap, continuous bitumen roof & single outer parapet).
-  //    - Multi-cell blocks (`>= 3` cells or `spanW >= 2 && spanD >= 2`) -> strictly 5-story cold light-grey 1-464 panel blocks with projecting 2–5F balconies.
-  //    - Cell (3, 9) in the front-left pocket behind ПХ-1 (fallback leftmost gx <= 5, gy >= 5) -> single intact 1-story concrete ТП (hs = 0.74).
-  //    - All other isolated 1x1 cells -> 1-story roofless collapsed panel section shells (wallH 1.05..1.35u, jagged top, no bitumen roof, no parapet, exposed concrete floor & inner partitions).
-  //    - Standalone 2-cell 1x2 / 2x1 strips (`nCells === 2`) -> stepped collapsed wing (4F -> 3F without roof parapet, no intact 5-story thin tower!).
-  const single1x1CompIndices = [];
-  for (let ci = 0; ci < components.length; ci++) {
-    const comp = components[ci];
-    if (comp.length === 1) single1x1CompIndices.push(ci);
-  }
-  let tpCompIdx = -1;
-  for (let k = 0; k < single1x1CompIndices.length; k++) {
-    const ci = single1x1CompIndices[k];
-    const cell = components[ci][0];
-    if (cell.gx === 3 && cell.gy === 9) {
-      tpCompIdx = ci;
-      break;
-    }
-  }
-  const pickLeftPocketTp = (minGyGate) => {
-    let bestCi = -1;
-    let bestGx = 999;
-    let bestGy = -999;
-    for (let k = 0; k < single1x1CompIndices.length; k++) {
-      const ci = single1x1CompIndices[k];
-      const cell = components[ci][0];
-      if (cell.gx > 5 || cell.gy < minGyGate) continue;
-      if (cell.gx < bestGx || (cell.gx === bestGx && cell.gy > bestGy)) {
-        bestCi = ci;
-        bestGx = cell.gx;
-        bestGy = cell.gy;
-      }
-    }
-    return bestCi;
-  };
-  if (tpCompIdx < 0) tpCompIdx = pickLeftPocketTp(7);
-  if (tpCompIdx < 0) tpCompIdx = pickLeftPocketTp(5);
-
   const clusters = [];
   const cellToCluster = new Map();
   const roofTypeCounts = { pitched: 0, flat_bitumen: 0, tech_shed: 0 };
@@ -1250,8 +1235,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     let minGx = 999, maxGx = -999, minGy = 999, maxGy = -999;
     let anyEnterable = false;
     let anyDamaged = false;
+    let compBuildingId = null;
     let compArchetype = null;
     let compCollapse = null;
+    let compDamageProfile = null;
     let damageSeedXor = 0;
     for (let i = 0; i < comp.length; i++) {
       const c = comp[i];
@@ -1262,8 +1249,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       const t = grid[c.gy]?.[c.gx];
       if (t?.type === 'building') anyEnterable = true;
       if (t?.damaged || (t?.hp != null && t.hp < (t.maxHp || 100))) anyDamaged = true;
-      if (t?.urbanArchetype && !compArchetype) compArchetype = t.urbanArchetype;
+      if ((t?.buildingId || t?.urbanBlockId) && !compBuildingId) compBuildingId = t.buildingId || t.urbanBlockId;
+      if ((t?.bldgArchetype || t?.urbanArchetype) && !compArchetype) compArchetype = t.bldgArchetype || t.urbanArchetype;
       if (t?.urbanCollapse && !compCollapse) compCollapse = t.urbanCollapse;
+      if (t?.urbanDamageProfile && !compDamageProfile) compDamageProfile = t.urbanDamageProfile;
       if (t?.damageSeed) damageSeedXor = ((damageSeedXor * 33) ^ (t.damageSeed >>> 0)) >>> 0;
       cellToCluster.set(`${c.gx},${c.gy}`, cid);
     }
@@ -1271,10 +1260,17 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     const spanD = maxGy - minGy + 1;
     const nCells = comp.length;
     const isSingle1x1Cell = (nCells === 1 && spanW === 1 && spanD === 1);
-    const isSingle1x1Tp = compArchetype === 'tp_substation' || (isSingle1x1Cell && ci === tpCompIdx);
+    const isSingle1x1Tp = compArchetype === 'tp_substation';
     const isLowRuinShell = !isSingle1x1Tp && compArchetype === 'low_ruin_shell';
     const isSteppedRuinBlock = !isSingle1x1Tp && !isLowRuinShell && compArchetype === 'stepped_ruin';
     const hasRightAlleyDiagonalCollapse = !isSingle1x1Tp && !isLowRuinShell && !isSteppedRuinBlock && compCollapse === 'right_alley_diagonal';
+    const isGraffitiUpperBlind = compDamageProfile === 'graffiti_upper_blind' || compBuildingId === 'back_left_graffiti_2x2';
+    const isIntactMinorChip = compDamageProfile === 'intact_minor_chip' || compBuildingId === 'front_right_intact_3x2';
+    const isCompact5FA = compDamageProfile === 'compact_5f_a' || compBuildingId === 'back_left_5f_3x2';
+    const isCompact5FB = compDamageProfile === 'compact_5f_b_roof_crater' || compBuildingId === 'back_center_5f_3x2';
+    const isCompact5FC = compDamageProfile === 'compact_5f_c_corner_scar' || compBuildingId === 'back_right_5f_3x2';
+    const isEastFrontCascade = compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_2x2';
+    const isEastBackGutted = compDamageProfile === 'gutted_4f_se' || compBuildingId === 'east_back_gutted_2x2';
     const isCollapsed1x1Shell = isSingle1x1Cell && !isSingle1x1Tp && !isLowRuinShell;
     const isStepped1x2Wing = !isSingle1x1Cell && !isLowRuinShell && !isSteppedRuinBlock && nCells === 2;
     const isLinear = !isSingle1x1Cell && (spanW === 1 || spanD === 1) && nCells === Math.max(spanW, spanD);
@@ -1291,8 +1287,8 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
               : (isLinear ? 'linear' : 'l_shape');
     const cHash = ((minGx * 37 + minGy * 53 + nCells * 19 + cid * 11 + (rngBase & 0xffff) + (damageSeedXor & 0x7fff)) >>> 0);
 
-    const isFrontRight4FEndCollapse = isSteppedRuinBlock && maxGy >= Math.floor(H * 0.55);
-    const isRearRight3FSkeleton = isSteppedRuinBlock && maxGy < Math.floor(H * 0.55);
+    const isFrontRight4FEndCollapse = false;
+    const isRearRight3FSkeleton = false;
 
     let floors = 5;
     let wallH = PANEL_WALL_H;
@@ -1302,15 +1298,12 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     } else if (isLowRuinShell) {
       floors = 1;
       wallH = 1.42;
-    } else if (isFrontRight4FEndCollapse) {
-      floors = 5;
-      wallH = PANEL_WALL_H;
-    } else if (isRearRight3FSkeleton) {
-      floors = 3;
-      wallH = +(0.34 + 3 * 0.84 + 0.06).toFixed(3);
-    } else if (isSteppedRuinBlock) {
+    } else if (isEastBackGutted) {
       floors = 4;
-      wallH = 3.76;
+      wallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
+    } else if (isEastFrontCascade || isSteppedRuinBlock) {
+      floors = 4;
+      wallH = +(0.34 + 4 * 0.84 + 0.06).toFixed(3);
     } else if (isCollapsed1x1Shell) {
       floors = 1;
       wallH = 1.56;
@@ -1327,10 +1320,12 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     if (!isCollapsed1x1Shell && !isStepped1x2Wing && !isLowRuinShell && !isSteppedRuinBlock) roofTypeCounts.flat_bitumen++;
     else roofTypeCounts.tech_shed++;
 
-    const wantMainBar = floors === 5 || isLowRuinShell || isSteppedRuinBlock;
+    const wantMainBar = floors >= 4 || isLowRuinShell || isSteppedRuinBlock;
     clusters.push({
       id: cid,
       compId: ci,
+      buildingId: compBuildingId,
+      damageProfile: compDamageProfile,
       mainBarRect: wantMainBar ? findMainBarRect(comp, minGx, minGy, spanW, spanD) : null,
       shape,
       archetype: isSingle1x1Tp
@@ -1350,6 +1345,13 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       isFrontRight4FEndCollapse,
       isRearRight3FSkeleton,
       hasRightAlleyDiagonalCollapse,
+      isGraffitiUpperBlind,
+      isIntactMinorChip,
+      isCompact5FA,
+      isCompact5FB,
+      isCompact5FC,
+      isEastFrontCascade,
+      isEastBackGutted,
       isCollapsed1x1Shell,
       isStepped1x2Wing,
       isEndSection1x1: false,
@@ -1362,7 +1364,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       spanD,
       anyEnterable,
       anyDamaged,
-      roofType: (isCollapsed1x1Shell || isStepped1x2Wing || isLowRuinShell || isSteppedRuinBlock) ? 'collapsed_open' : 'flat_bitumen',
+      roofType: (isCollapsed1x1Shell || isStepped1x2Wing || isLowRuinShell || (isSteppedRuinBlock && !isEastBackGutted)) ? 'collapsed_open' : 'flat_bitumen',
       roofMat: 'bitumen',
       endStyle: 'flat',
       floors,
@@ -1377,7 +1379,6 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
 
   const cellMap = new Map();
   const anchorMap = new Map();
-  const hasAnyUrbanCell = (x, y) => cellToCluster.has(`${x},${y}`);
 
   for (let cid = 0; cid < clusters.length; cid++) {
     const cl = clusters[cid];
@@ -1396,16 +1397,13 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       const abutE = nE != null && nE !== cid;
       const abutN = nN != null && nN !== cid;
       const abutS = nS != null && nS !== cid;
-      const joinNW = hasAnyUrbanCell(gx - 1, gy - 1);
-      const joinNE = hasAnyUrbanCell(gx + 1, gy - 1);
-      const joinSW = hasAnyUrbanCell(gx - 1, gy + 1);
-      const joinSE = hasAnyUrbanCell(gx + 1, gy + 1);
+      const joinNW = cellToCluster.get(`${gx - 1},${gy - 1}`) === cid;
+      const joinNE = cellToCluster.get(`${gx + 1},${gy - 1}`) === cid;
+      const joinSW = cellToCluster.get(`${gx - 1},${gy + 1}`) === cid;
+      const joinSE = cellToCluster.get(`${gx + 1},${gy + 1}`) === cid;
 
-      // For standalone 1x2 stepped collapsed wing: high end = 4F (3.76u) with torn upper breach, collapsed end = 2F open ruin (1.92u)!
       const highFirst = (cl.cHash & 1) === 0;
       const isSpur = Boolean(rect && !inMainBar(rect, gx, gy));
-      // The full shell stops at the rectangle. Keep the original joins for
-      // the cutaway cap, ground rubble and the continuous ambush contour.
       const shell = rect && !isSpur ? {
         connW: gx > rect.minGx, connE: gx < rect.maxGx,
         connN: gy > rect.minGy, connS: gy < rect.maxGy,
@@ -1414,6 +1412,17 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         joinSW: gx > rect.minGx && gy < rect.maxGy,
         joinSE: gx < rect.maxGx && gy < rect.maxGy
       } : null;
+
+      // Explicit ~0.40m end-wall setback on each side of the x=2|3 seam (0.80m visible gap between back_left_graffiti_2x2 & back_left_5f_3x2!)
+      const abutSetbackW = Boolean(abutW && !connW);
+      const abutSetbackE = Boolean(abutE && !connE);
+      let customSouthZMax = null;
+      let seamEastToOutskirts = false;
+      let hasSandbagTarpPost = false;
+      let hasSouthDumpster = false;
+      let minorParapetChip = null;
+      let upperRightRoofScar = false;
+
       let collapseMode = 'none';
       let cellFloors = cl.floors;
       let cellWallH = cl.wallH;
@@ -1424,26 +1433,41 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         collapseMode = 'low_ruin_shell';
         cellFloors = 1;
         cellWallH = +(1.34 + (((gx * 7 + gy * 11 + (cl.cHash & 7)) % 5) * 0.044)).toFixed(3);
-      } else if (cl.isFrontRight4FEndCollapse && rect) {
-        // Step 5.1 Corpus 3 (Front-Right 3x2): Left 2/3 (x=15..16) are recognizable 5F 1-464 panel house (+ roof crater on mid cell);
-        // only the extreme east section (x=17 by right crosswalk) collapses down to 2F/1F cellular rooms around the buried sedan!
+        if (rect && gx === rect.maxGx && gy === rect.maxGy) {
+          customSouthZMax = 0.540;
+          hasSandbagTarpPost = true;
+        }
+      } else if (cl.isEastFrontCascade && rect) {
+        collapseMode = 'stepped_cascade';
         const relX = gx - rect.minGx;
         const isNorthRow = gy === rect.minGy;
-        if (relX <= 1) {
+        cellFloors = relX === 0 ? (isNorthRow ? 3 : 2) : (isNorthRow ? 4 : 3);
+        cellWallH = +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
+        if (gx === W - 1) seamEastToOutskirts = true;
+      } else if (cl.isEastBackGutted && rect) {
+        const relX = gx - rect.minGx;
+        const isNorthRow = gy === rect.minGy;
+        if (relX === 0 && isNorthRow) {
           collapseMode = 'none';
-          cellFloors = 5;
-          cellWallH = PANEL_WALL_H;
+          cellFloors = 4;
+          cellWallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
+        } else if (relX === 0 && !isNorthRow) {
+          collapseMode = 'none';
+          cellFloors = 4;
+          cellWallH = +(0.34 + 4 * 0.84 + 0.24).toFixed(3);
+          customSouthZMax = 0.640;
+          hasSouthDumpster = true;
+        } else if (relX >= 1 && isNorthRow) {
+          collapseMode = 'stepped_cascade';
+          cellFloors = 3;
+          cellWallH = +(0.34 + 3 * 0.84 + 0.06).toFixed(3);
         } else {
           collapseMode = 'stepped_cascade';
-          cellFloors = isNorthRow ? 3 : 2;
-          cellWallH = +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
+          cellFloors = 2;
+          cellWallH = +(0.34 + 2 * 0.84 + 0.06).toFixed(3);
+          customSouthZMax = 0.640;
+          hasSouthDumpster = true;
         }
-      } else if (cl.isRearRight3FSkeleton && rect) {
-        // Step 5.1 Corpus 6 (Rear-Right 3x2): Burned-out 3-storey panel skeleton across full width (4-5F sheared off,
-        // surviving 3F street facade +Z with blown windows, exposed dusty-grey transverse partitions & inward-slumped 3F slabs!)
-        collapseMode = 'skeleton_3f';
-        cellFloors = 3;
-        cellWallH = +(0.34 + 3 * 0.84 + 0.06).toFixed(3);
       } else if (cl.isSteppedRuinBlock && rect) {
         collapseMode = 'stepped_cascade';
         const relX = gx - rect.minGx;
@@ -1456,20 +1480,16 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         if (distFromRight === 0 && isSouthFront) {
           collapseMode = 'diag_1f';
           cellFloors = 1;
-          cellWallH = 1.44;
+          cellWallH = 1.42;
         } else if (distFromRight === 0 && !isSouthFront) {
-          collapseMode = 'diag_3f';
-          cellFloors = 2;
-          cellWallH = +(0.34 + 2 * 0.84 + 0.06).toFixed(3);
-        } else if (distFromRight === 1 && isSouthFront) {
           collapseMode = 'diag_3f';
           cellFloors = 3;
           cellWallH = +(0.34 + 3 * 0.84 + 0.06).toFixed(3);
-        } else if (distFromRight === 1 && !isSouthFront) {
-          collapseMode = 'diag_3f';
-          cellFloors = 4;
-          cellWallH = +(0.34 + 4 * 0.84 + 0.06).toFixed(3);
         }
+      } else if (cl.isIntactMinorChip && rect && gx === rect.maxGx && gy === rect.maxGy) {
+        minorParapetChip = 'SE';
+      } else if (cl.isCompact5FC && rect && gx === rect.maxGx && gy === rect.maxGy) {
+        upperRightRoofScar = true;
       } else if (cl.isStepped1x2Wing) {
         cellFloors = (idx === 0 ? highFirst : !highFirst) ? 4 : 2;
         cellWallH = +(0.34 + cellFloors * 0.84 + 0.06).toFixed(3);
@@ -1488,6 +1508,13 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         isSpur, shell,
         connW, connE, connN, connS,
         abutW, abutE, abutN, abutS,
+        abutSetbackW, abutSetbackE,
+        customSouthZMax,
+        seamEastToOutskirts,
+        hasSandbagTarpPost,
+        hasSouthDumpster,
+        minorParapetChip,
+        upperRightRoofScar,
         joinNW, joinNE, joinSW, joinSE,
         faceRunN: isSpur || (shell?.connN ?? connN) ? 0 : rect?.width ?? cl.spanW,
         faceRunS: isSpur || (shell?.connS ?? connS) ? 0 : rect?.width ?? cl.spanW,
@@ -1519,12 +1546,6 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     }
   }
 
-  // Step 2.2 (feat/v1.2-panel-city): Deterministic 4-5F stepped artillery corner breaches & rooftop craters on 5-story 1-464 blocks!
-  //   - Front-left 5F corpus: outer right ('SE') upper corner breach (matching city_target_ref.webp!)
-  //   - Front-right 5F corpus: prominent front ('SW' or 'SE') upper corner breach
-  //   - 3..4 additional outer corner sections across central & rear 5F blocks
-  //   - 4..5 roof craters / bitumen membrane punctures on non-breached 5F roof cells
-  // Record neighbor cell floor heights inside each stitched cluster so vertical steps (5F->3F->1F & 4F->3F->2F->1F) close cleanly!
   for (const inf of cellMap.values()) {
     const sh = inf.shell || inf;
     for (const [k, dx, dy] of [['W', -1, 0], ['E', 1, 0], ['N', 0, -1], ['S', 0, 1]]) {
@@ -1534,168 +1555,79 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     }
   }
 
-  const fiveStoryClusters = clusters.filter((c) => !c.isSingle1x1Tp && !c.isLowRuinShell && !c.isRearRight3FSkeleton && !c.isCollapsed1x1Shell && !c.isStepped1x2Wing && c.floors === 5);
-  // Step 4.3/4.3b: Dynamically anchor «СЕРАЯ ЗОНА» onto the +Z 1-464Д attic frieze of the front-line left 5-storey mainBarRect!
+  const fiveStoryClusters = clusters.filter((c) => !c.isSingle1x1Tp && !c.isLowRuinShell && !c.isCollapsed1x1Shell && !c.isStepped1x2Wing && (c.floors === 5 || c.isEastBackGutted));
+
   let graffitiAnchor = null;
   {
-    const grafCands = [];
-    for (const clG of fiveStoryClusters) {
-      const rect = clG.mainBarRect;
-      if (!rect || rect.width < 2) continue;
-      const gy = rect.maxGy;
-      for (let gx = rect.minGx; gx < rect.maxGx; gx++) {
-        const infL = cellMap.get(`${gx},${gy}`);
-        const infR = cellMap.get(`${gx + 1},${gy}`);
-        if (!infL || !infR || infL.cellFloors < 5 || infR.cellFloors < 5) continue;
-        if ((infL.collapseMode && infL.collapseMode !== 'none') || (infR.collapseMode && infR.collapseMode !== 'none')) continue;
-        let occludedBySouthTallBar = false;
-        for (let ty = gy + 1; ty < H && !occludedBySouthTallBar; ty++) {
-          for (let tx = Math.max(0, gx - 1); tx <= Math.min(W - 1, gx + 2); tx++) {
-            const sInf = cellMap.get(`${tx},${ty}`);
-            if (sInf && !sInf.isSpur && (sInf.cellFloors || 1) >= 3) {
-              occludedBySouthTallBar = true;
-              break;
-            }
-          }
-        }
-        const inLeftOverviewBand = gx >= 2 && (gx + 1) <= Math.floor(W * 0.42);
-        const inCenterLeftOverviewBand = gx >= 2 && (gx + 1) <= Math.ceil(W * 0.56);
-        const inVisibleOverviewX = gx >= 2 && (gx + 1) <= W - 3;
-        const spurInFront = Boolean(cellMap.get(`${gx},${gy + 1}`)?.isSpur || cellMap.get(`${gx + 1},${gy + 1}`)?.isSpur);
-        const leavesRightCornerFree = rect.width >= 3 && gx < rect.maxGx - 1;
-        const score =
-          (occludedBySouthTallBar ? -20000 : 20000) +
-          (clG.hasRightAlleyDiagonalCollapse ? 1500 : 0) +
-          (inLeftOverviewBand ? 5000 : inCenterLeftOverviewBand ? 2600 : inVisibleOverviewX ? 900 : 0) +
-          gy * 220 -
-          Math.abs(gx - 4) * 18 +
-          (leavesRightCornerFree ? 32 : 0) -
-          (spurInFront ? 18 : 0);
-        grafCands.push({ gx, gy, score });
+    const grafCluster = clusters.find((c) => c.isGraffitiUpperBlind && c.mainBarRect && c.mainBarRect.width >= 2);
+    if (grafCluster) {
+      const rG = grafCluster.mainBarRect;
+      const gxL = rG.minGx;
+      const gyS = rG.maxGy;
+      const infL = cellMap.get(`${gxL},${gyS}`);
+      const infR = cellMap.get(`${gxL + 1},${gyS}`);
+      if (infL && infR) {
+        infL.graffitiRole = 'upper_left';
+        infR.graffitiRole = 'upper_right';
+        graffitiAnchor = {
+          leftGx: gxL,
+          rightGx: gxL + 1,
+          gy: gyS,
+          wx: +((gxL + 1) * TILE_WORLD_SIZE).toFixed(2),
+          wy: 4.06,
+          wz: +((gyS + 0.5) * TILE_WORLD_SIZE + 0.85).toFixed(2)
+        };
       }
-    }
-    if (grafCands.length > 0) {
-      grafCands.sort((a, b) => b.score - a.score);
-      const best = grafCands[0];
-      graffitiAnchor = {
-        leftGx: best.gx,
-        rightGx: best.gx + 1,
-        gy: best.gy,
-        wx: +((best.gx + 1) * TILE_WORLD_SIZE).toFixed(2),
-        wy: +(PANEL_WALL_H - PANEL_ATTIC_H * 0.5).toFixed(3),
-        wz: +((best.gy + 0.5) * TILE_WORLD_SIZE + 0.85).toFixed(2)
-      };
-      cellMap.get(`${best.gx},${best.gy}`).graffitiRole = 'left';
-      cellMap.get(`${best.gx + 1},${best.gy}`).graffitiRole = 'right';
     }
   }
 
-  const findClusterCornerCell = (cl, preferCorner = 'SE') => {
-    if (cl.mainBarRect && cl.mainBarRect.width < 2) return null;
-    const cands = [];
-    for (let i = 0; i < cl.cells.length; i++) {
-      const { gx, gy } = cl.cells[i];
-      const inf = cellMap.get(`${gx},${gy}`);
-      if (!inf || inf.isSpur || inf.cellFloors < 5 || (inf.collapseMode && inf.collapseMode !== 'none') || inf.breachCorner || inf.graffitiRole) continue;
-      const openS = inf.faceRunS > 0;
-      const openE = inf.faceRunE > 0 || (inf.nbFloorsE > 0 && inf.nbFloorsE <= 3);
-      const openW = inf.faceRunW > 0 || (inf.nbFloorsW > 0 && inf.nbFloorsW <= 3);
-      if (openS && openE) cands.push({ inf, corner: 'SE', score: gy * 10 + gx + (preferCorner === 'SE' ? 200 : 0) });
-      if (openS && openW) cands.push({ inf, corner: 'SW', score: gy * 10 + (W - gx) + (preferCorner === 'SW' ? 200 : 0) });
-    }
-    if (cands.length === 0) return null;
-    cands.sort((a, b) => b.score - a.score);
-    return cands[0];
-  };
-
   let cornerBreach5FCount = 0;
   let roofCrater5FCount = 0;
-  const breachedClusterIds = new Set();
-  const applyCornerBreach = (pick) => {
-    if (!pick || !pick.inf || pick.inf.breachCorner) return false;
-    pick.inf.hasAssaultBreach = true;
-    pick.inf.breachKind = 'corner_slab';
-    pick.inf.breachCorner = pick.corner;
-    pick.inf.breachSides = pick.corner === 'SE' ? ['S', 'E'] : ['S', 'W'];
-    pick.inf.cluster.hasBattleBreach = true;
-    breachedClusterIds.add(pick.inf.cluster.id);
+  const applyCornerBreach = (inf, corner) => {
+    if (!inf || inf.breachCorner) return false;
+    inf.hasAssaultBreach = true;
+    inf.breachKind = 'corner_slab';
+    inf.breachCorner = corner;
+    inf.breachSides = corner === 'SE' ? ['S', 'E'] : ['S', 'W'];
+    inf.cluster.hasBattleBreach = true;
     cornerBreach5FCount++;
     return true;
   };
 
-  if (fiveStoryClusters.length > 0) {
-    // Step 5.1: 6 Unique Building Damage Archetypes (ZERO cloned right-top corner bites across the quarter!):
-    //   - Corpus 1 (Front-Left 5x2 with `СЕРАЯ ЗОНА`): single SE 4-5F corner breach feeding into its diagonal collapse wing.
-    //   - Corpus 3 (Front-Right 3x2 `isFrontRight4FEndCollapse`): central roof crater on (16, 9) + 2F/1F end collapse on x=17.
-    //   - Corpus 4 (Second-Row Left 4x2): intact level 5F roof/parapet across all 4 cells + mid-facade 3-4F battle scar on (5, 6)!
-    //   - Corpus 5 (Second-Row Center 5x2): intact 5F right corner (x=13) + local 5F parapet/cornice breach in LEFT third (10, 6)!
-    const frontLeftDiag = fiveStoryClusters.find((c) => c.hasRightAlleyDiagonalCollapse);
-    if (frontLeftDiag) {
-      applyCornerBreach(findClusterCornerCell(frontLeftDiag, 'SE'));
-    }
-
-    for (let ci = 0; ci < fiveStoryClusters.length; ci++) {
-      const clU = fiveStoryClusters[ci];
-      const rU = clU.mainBarRect;
-      if (!rU) continue;
-      if (clU.isFrontRight4FEndCollapse) {
-        // Corpus 3 (Front-Right 3x2): Punctured roof crater on (16, 8) + SE 4-5F transition breach on (16, 9) flowing smoothly into 3F/2F cellular rooms on x=17!
-        const northMidInf = cellMap.get(`${rU.minGx + 1},${rU.minGy}`);
-        if (northMidInf && northMidInf.cellFloors === 5) {
-          northMidInf.hasRoofCrater = true;
-          roofCrater5FCount++;
-        }
-        const southMidInf = cellMap.get(`${rU.minGx + 1},${rU.maxGy}`);
-        if (southMidInf && southMidInf.cellFloors === 5) {
-          applyCornerBreach({ inf: southMidInf, corner: 'SE' });
-        }
-      } else if (!clU.hasRightAlleyDiagonalCollapse && rU.minGx <= Math.floor(W * 0.35) && rU.width >= 3) {
-        // Corpus 4 (Second-Row Left 4x2): level 5F roof & parapet + local 3-4F mid-facade scar on unoccluded middle-right south cell (`minGx + 2` = (6, 6))!
-        const scarGx = rU.width >= 4 ? (rU.minGx + 2) : (rU.minGx + 1);
-        const scarInf = cellMap.get(`${scarGx},${rU.maxGy}`);
-        if (scarInf && scarInf.cellFloors === 5 && !scarInf.graffitiRole) {
-          scarInf.midFacadeScar = true;
-          scarInf.hasAssaultBreach = true;
-          scarInf.breachKind = 'mid_facade_scar';
-          clU.hasBattleBreach = true;
-        }
-      } else if (!clU.hasRightAlleyDiagonalCollapse && rU.width >= 4) {
-        // Corpus 5 (Second-Row Center 5x2): intact right 5F corner + local 5F parapet/roof-edge breach in LEFT third (`minGx + 1`)!
-        const leftBrInf = cellMap.get(`${rU.minGx + 1},${rU.maxGy}`);
-        if (leftBrInf && leftBrInf.cellFloors === 5 && !leftBrInf.graffitiRole) {
-          leftBrInf.leftParapetBreach = true;
-          leftBrInf.hasAssaultBreach = true;
-          leftBrInf.breachKind = 'left_parapet_breach';
-          clU.hasBattleBreach = true;
-        }
+  for (let ci = 0; ci < clusters.length; ci++) {
+    const clD = clusters[ci];
+    const rD = clD.mainBarRect;
+    if (!rD) continue;
+    if (clD.hasRightAlleyDiagonalCollapse && rD.width >= 4) {
+      const transitionInf = cellMap.get(`${rD.maxGx - 1},${rD.maxGy}`);
+      if (transitionInf && transitionInf.cellFloors === 5) {
+        applyCornerBreach(transitionInf, 'SE');
       }
-    }
-
-    // Rooftop craters / bitumen membrane punctures on 2..3 non-breached 5F roof cells (avoiding front-left graffiti & leftParapetBreach)
-    const craterClusters = fiveStoryClusters.slice().sort((a, b) => (a.minGy - b.minGy) || (a.minGx - b.minGx));
-    for (let ci = 0; ci < craterClusters.length && roofCrater5FCount < 4; ci++) {
-      const clC = craterClusters[ci];
-      if (clC.cells.length < 3 || clC.isFrontRight4FEndCollapse) continue;
-      let chosen = null;
-      for (let k = 0; k < clC.cells.length; k++) {
-        const idxPick = (k + (clC.cHash % clC.cells.length)) % clC.cells.length;
-        const cCell = clC.cells[idxPick];
-        const inf = cellMap.get(`${cCell.gx},${cCell.gy}`);
-        if (inf && !inf.isSpur && inf.cellFloors === 5 && (!inf.collapseMode || inf.collapseMode === 'none') && !inf.breachCorner && !inf.leftParapetBreach && !inf.hasRoofCrater && clC.mainBarRect.area >= 3) {
-          chosen = inf;
-          break;
-        }
-      }
-      if (chosen) {
-        chosen.hasRoofCrater = true;
+    } else if (clD.isCompact5FB) {
+      const craterGx = rD.maxGx;
+      const craterInf = cellMap.get(`${craterGx},${rD.minGy}`);
+      if (craterInf && craterInf.cellFloors === 5) {
+        craterInf.hasRoofCrater = true;
+        craterInf.roofCraterOffset = [-0.20, 0.32];
         roofCrater5FCount++;
+      }
+    } else if (clD.isEastBackGutted) {
+      const swGutInf = cellMap.get(`${rD.minGx},${rD.maxGy}`);
+      if (swGutInf && swGutInf.cellFloors >= 4) {
+        applyCornerBreach(swGutInf, 'SE');
       }
     }
   }
 
-  // Assign 1-2 multi-section Soviet 1-464 stairwell entrances per intact 5F bar, keeping them off collapsed wings.
   for (let ci = 0; ci < fiveStoryClusters.length; ci++) {
     const clE = fiveStoryClusters[ci];
+    if (clE.isEastBackGutted || clE.isGraffitiUpperBlind) {
+      if (clE.isGraffitiUpperBlind && clE.mainBarRect) {
+        const northInf = cellMap.get(`${clE.mainBarRect.minGx},${clE.mainBarRect.minGy}`);
+        if (northInf) northInf.assignedDoorSide = 'N';
+      }
+      continue;
+    }
     const rectE = clE.mainBarRect;
     if (rectE && rectE.width >= 3) {
       const southRow = [];
@@ -1710,7 +1642,7 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         southRow[3].assignedDoorSide = 'S';
         continue;
       } else if (southRow.length >= 2) {
-        southRow[1].assignedDoorSide = 'S';
+        southRow[Math.floor(southRow.length / 2)].assignedDoorSide = 'S';
         continue;
       }
     }
@@ -1724,59 +1656,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       else if (inf.faceRunE >= 2 && !inf.connE) inf.assignedDoorSide = 'E';
       else if (inf.faceRunW >= 2 && !inf.connW) inf.assignedDoorSide = 'W';
     }
-    const collectContiguousRuns = (sideKey) => {
-      const runKey = sideKey === 'S' ? 'faceRunS' : sideKey === 'N' ? 'faceRunN' : sideKey === 'E' ? 'faceRunE' : 'faceRunW';
-      const isZ = sideKey === 'S' || sideKey === 'N';
-      const eligible = [];
-      for (let k = 0; k < clE.cells.length; k++) {
-        const inf = cellMap.get(`${clE.cells[k].gx},${clE.cells[k].gy}`);
-        if (inf && inf[runKey] >= 2 && !inf['conn' + sideKey]) eligible.push(inf);
-      }
-      eligible.sort((a, b) => isZ ? ((a.gy - b.gy) || (a.gx - b.gx)) : ((a.gx - b.gx) || (a.gy - b.gy)));
-      const runs = [];
-      for (let i = 0; i < eligible.length; i++) {
-        const cur = eligible[i];
-        const prev = runs.length > 0 ? runs[runs.length - 1][runs[runs.length - 1].length - 1] : null;
-        const sameLine = prev && (isZ ? (cur.gy === prev.gy && cur.gx === prev.gx + 1) : (cur.gx === prev.gx && cur.gy === prev.gy + 1));
-        if (sameLine) runs[runs.length - 1].push(cur);
-        else runs.push([cur]);
-      }
-      return runs;
-    };
-    const ensureOneDoorPerSectionRun = (runs, sideKey) => {
-      for (let ri = 0; ri < runs.length; ri++) {
-        const run = runs[ri];
-        if (run.length < 2) continue;
-        const hasDoorAlready = run.some((inf) => inf.assignedDoorSide === sideKey);
-        if (!hasDoorAlready) {
-          const midIdx = Math.floor((run.length - 1) * 0.5);
-          let pick = run[midIdx];
-          if (pick.breachCorner) {
-            const clean = run.find((inf) => !inf.breachCorner && !inf.assignedDoorSide);
-            if (clean) pick = clean;
-          }
-          if (!pick.assignedDoorSide) pick.assignedDoorSide = sideKey;
-        }
-      }
-    };
-    const runsS = collectContiguousRuns('S');
-    if (runsS.length > 0) {
-      ensureOneDoorPerSectionRun(runsS, 'S');
-    } else {
-      const fallbackOrder = ['W', 'E', 'N'];
-      for (let fi = 0; fi < fallbackOrder.length; fi++) {
-        const sk = fallbackOrder[fi];
-        const rList = collectContiguousRuns(sk);
-        if (rList.length > 0) {
-          ensureOneDoorPerSectionRun(rList, sk);
-          break;
-        }
-      }
-    }
   }
 
-  // Assign 1 concrete roof-access stairwell booth, 2..3 low vent shafts with caps, and 1..2 collective TV aerial masts per 5F bar.
   for (const cl of fiveStoryClusters) {
+    if (cl.isEastBackGutted) continue;
     const clear = cl.cells.map(({ gx, gy }) => cellMap.get(`${gx},${gy}`))
       .filter((info) => info && !info.isSpur && info.cellFloors === 5 && (!info.collapseMode || info.collapseMode === 'none') && !info.breachCorner && !info.hasRoofCrater);
     if (!clear.length) continue;
@@ -1802,8 +1685,10 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       row[0].roofVents = 2;
     }
     clear[Math.floor(clear.length / 2)].roofAccess = true;
-    clear[0].mastLeft = true;
-    if (clear.length >= 2) clear[clear.length - 1].mastRight = true;
+    if (!cl.isGraffitiUpperBlind) {
+      clear[0].mastLeft = true;
+      if (clear.length >= 2) clear[clear.length - 1].mastRight = true;
+    }
   }
 
   _cachedBakhmutAnchors = anchorMap;
@@ -1913,10 +1798,8 @@ function addBakhmutStitchedBuildingCell(
   const isOpenMultiTop = Boolean(isSteppedCascade || isStepped1x2 || isSkeleton3F);
   const floors = cellInfo.cellFloors || cl.floors;
   const h = cellInfo.cellWallH || cl.wallH;
-  const joinW = connW || abutW;
-  const joinE = connE || abutE;
-  const joinN = connN || abutN;
-  const joinS = connS || abutS;
+  const bBounds = getBakhmutCellLocalBounds(cellInfo);
+  const { hs, joinW, joinE, joinN, joinS, edgeW, edgeE, edgeN, edgeS, xMin, xMax, zMin, zMax } = bBounds;
 
   // Step 3.1 (feat/v1.2-panel-city): Calibrated cold ash-grey Soviet precast reinforced concrete palette without blue cast
   // (Overview lit facades luma = 58..68 with B - R = +4..9 and B >= G >= R, shadow facades luma = 36..46,
@@ -1990,36 +1873,32 @@ function addBakhmutStitchedBuildingCell(
   const doorTrimCol        = [0.192, 0.196, 0.202];
   const louverDarkCol      = [0.062, 0.065, 0.070];
   // Step 5.1: Eliminate pitch-black pits (luma < 10) & overly bright Lego slabs (luma > 68)!
-  // Exposed 1-464 apartment rooms carry dusty concrete-ash walls/partitions (Overview luma = 24..36),
-  // collapsed floor slabs carry dusty mid-ash concrete (Overview luma = 42..52) with crisp lighter spall ONLY on thin 0.20m cuts!
-  const brokenFloorCol     = [0.168, 0.173, 0.181];
-  const fractureLightCol   = [0.284, 0.290, 0.299];
-  const fractureSideBright = [0.304, 0.310, 0.320];
-  const fractureSlabTopCol = [0.224, 0.230, 0.238];
-  const exposedDeckCol     = [0.174, 0.179, 0.188];
-  const breachCharVoidCol  = [0.112, 0.116, 0.123];
-  const breachCharWallCol  = [0.182, 0.187, 0.196];
-  const breachCharPartCol  = [0.202, 0.208, 0.217];
-  const ruin1x1BurnBaseA   = [0.166, 0.171, 0.180];
-  const ruin1x1BurnBaseB   = [0.188, 0.194, 0.203];
-  const ruin1x1BurnPit     = [0.126, 0.130, 0.138];
+  // Exposed 1-464 apartment rooms carry dusty concrete-ash walls/partitions (Overview luma = 22..36),
+  // collapsed ribbed floor slabs carry dusty mid-ash concrete (Overview luma = 40..56, 0 white plates)!
+  const brokenFloorCol     = [0.198, 0.204, 0.213];
+  const fractureLightCol   = [0.254, 0.260, 0.269];
+  const fractureSideBright = [0.268, 0.274, 0.284];
+  const fractureSlabTopCol = [0.222, 0.228, 0.237];
+  const exposedDeckCol     = [0.194, 0.200, 0.209];
+  const breachCharVoidCol  = [0.162, 0.167, 0.175];
+  const breachCharWallCol  = [0.210, 0.216, 0.226];
+  const breachCharPartCol  = [0.228, 0.234, 0.244];
+  const ruin1x1BurnBaseA   = [0.196, 0.202, 0.212];
+  const ruin1x1BurnBaseB   = [0.212, 0.218, 0.228];
+  const ruin1x1BurnPit     = [0.180, 0.186, 0.195];
   const interiorRoomWall   = breachCharWallCol;
   const interiorDarkBack   = breachCharVoidCol;
   const rebarSteelCol      = [0.154, 0.157, 0.162];
 
-  const breachCorner = cellInfo.breachCorner || null; // 'SE' | 'SW' on 5-story 1-464 blocks
+  const breachCorner = cellInfo.breachCorner || null; // 'SE' | 'SW' on 1-464 blocks
   const midFacadeScar = Boolean(cellInfo.midFacadeScar);
   const leftParapetBreach = Boolean(cellInfo.leftParapetBreach);
+  const minorParapetChip = cellInfo.minorParapetChip || null;
+  const upperRightRoofScar = Boolean(cellInfo.upperRightRoofScar);
   const hasRoofCrater = Boolean(cellInfo.hasRoofCrater && !breachCorner && !leftParapetBreach && !isOpenMultiTop && !isLowRuinShell && !isCollapsed1x1 && !isTp);
   const isOpen1x2Half = Boolean((isStepped1x2 && floors <= 2) || (isSteppedCascade && floors === 1));
-  const isRightRuinWreckNook = Boolean((cl.isSteppedRuinBlock || cl.isFrontRight4FEndCollapse) && !joinS && !joinE && floors <= 2);
+  const isRightRuinWreckNook = Boolean(cl.isEastFrontCascade && !joinS && !joinW && floors <= 2);
 
-  // Step 3.1: Exact AABB lock: hs = 0.74 for 1x1 TP, hs = 0.80 for 1x1/1x2 collapsed ruins, hs = 0.85 for 5-story 1-464 hulls!
-  const hs = getBakhmutCellHalfSpan(cellInfo);
-  const xMin = joinW ? -1.000 : -hs;
-  const xMax = joinE ?  1.000 :  hs;
-  const zMin = joinN ? -1.000 : -hs;
-  const zMax = joinS ?  1.000 :  hs;
   const w = xMax - xMin;
   const d = zMax - zMin;
   const cx = (xMin + xMax) * 0.5;
@@ -2045,57 +1924,53 @@ function addBakhmutStitchedBuildingCell(
   };
 
   if (!isCollapsed1x1 && !isLowRuinShell && !isOpen1x2Half && !isSteppedCascade && !isSkeleton3F) {
-    // Inner light-sealing structural core (carved open on 4-5F when breachCorner is active so interior floor slabs & rooms read cleanly!)
     const coreIn = isTp ? 0.075 : 0.135;
-    const cX0 = joinW ? -hs : (-hs + coreIn);
-    const cX1 = joinE ?  hs : ( hs - coreIn);
-    const cZ0 = joinN ? -hs : (-hs + coreIn);
-    const cZ1 = joinS ?  hs : ( hs - coreIn);
+    const cX0 = joinW ? -hs : (edgeW + coreIn);
+    const cX1 = joinE ?  hs : (edgeE - coreIn);
+    const cZ0 = joinN ? -hs : (edgeN + coreIn);
+    const cZ1 = joinS ?  hs : (edgeS - coreIn);
     if (cX1 > cX0 + 0.08 && cZ1 > cZ0 + 0.08) {
       if (breachCorner) {
         const bxSign = breachCorner === 'SE' ? 1 : -1;
-        const flH5 = (h - 0.34 - PANEL_ATTIC_H) / 5;
-        const lowerCoreTop = 0.34 + 3 * flH5 - 0.02; // Intact stories 1..3
-        mb.addBox((cX0 + cX1) * 0.5, lowerCoreTop * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, lowerCoreTop, cZ1 - cZ0, breachCharVoidCol, {
-          topCol: breachCharVoidCol, noBottom: true, spec: 0.05, heat: 0.0
+        const flHCur = (h - 0.34 - (floors >= 5 ? PANEL_ATTIC_H : 0.24)) / Math.max(1, floors);
+        const intactBaseFloors = Math.max(1, floors - 2);
+        const lowerCoreTop = 0.34 + intactBaseFloors * flHCur - 0.02;
+        mb.addBox((cX0 + cX1) * 0.5, lowerCoreTop * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, lowerCoreTop, cZ1 - cZ0, breachCharWallCol, {
+          topCol: exposedDeckCol, noBottom: true, spec: 0.12, heat: 0.0
         });
-        // Stories 4..5 core in non-breached rear half [cZ0..-0.08], plus story-4-ONLY core in intact front quadrant [intX0..intX1] x [-0.08..cZ1]
         const upH = (h - 0.03) - lowerCoreTop;
         const upCy = lowerCoreTop + upH * 0.5;
         if (-0.08 > cZ0 + 0.08) {
-          mb.addBox((cX0 + cX1) * 0.5, upCy, (cZ0 - 0.08) * 0.5, cX1 - cX0, upH, -0.08 - cZ0, breachCharVoidCol, {
-            topCol: roofBitDark, noBottom: true, spec: 0.05, heat: 0.0
+          mb.addBox((cX0 + cX1) * 0.5, upCy, (cZ0 - 0.08) * 0.5, cX1 - cX0, upH, -0.08 - cZ0, breachCharWallCol, {
+            topCol: roofBitDark, noBottom: true, spec: 0.12, heat: 0.0
           });
         }
-        const fl4OnlyH = Math.max(0.10, (0.34 + 4 * flH5 - 0.04) - lowerCoreTop);
+        const midOnlyH = Math.max(0.10, (0.34 + (floors - 1) * flHCur - 0.04) - lowerCoreTop);
         const intX0 = bxSign > 0 ? cX0 : 0.06;
         const intX1 = bxSign > 0 ? -0.06 : cX1;
         if (intX1 > intX0 + 0.08 && cZ1 > -0.08 + 0.08) {
-          mb.addBox((intX0 + intX1) * 0.5, lowerCoreTop + fl4OnlyH * 0.5, (-0.08 + cZ1) * 0.5, intX1 - intX0, fl4OnlyH, cZ1 + 0.08, breachCharVoidCol, {
-            topCol: breachCharVoidCol, noBottom: true, spec: 0.05, heat: 0.0
+          mb.addBox((intX0 + intX1) * 0.5, lowerCoreTop + midOnlyH * 0.5, (-0.08 + cZ1) * 0.5, intX1 - intX0, midOnlyH, cZ1 + 0.08, breachCharWallCol, {
+            topCol: exposedDeckCol, noBottom: true, spec: 0.12, heat: 0.0
           });
         }
       } else if (midFacadeScar) {
-        // Step 5.1 Corpus 4 (Second-Row Left 4x2, cell (5, 6)): Intact 1-2F & 5F roof/cornice; open dusty-ash cellular apartment cavity on 3-4F!
         const flH5 = (h - 0.34 - PANEL_ATTIC_H) / 5;
         const yBot2 = 0.34 + 2 * flH5 - 0.02;
         const yTop4 = 0.34 + 4 * flH5 + 0.02;
-        // Intact lower 1-2F core + upper 5F core + rear half behind 3-4F cavity
         mb.addBox((cX0 + cX1) * 0.5, yBot2 * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, yBot2, cZ1 - cZ0, breachCharWallCol, {
-          topCol: exposedDeckCol, noBottom: true, spec: 0.06, heat: 0.0
+          topCol: exposedDeckCol, noBottom: true, spec: 0.12, heat: 0.0
         });
         const top5H = (h - 0.03) - yTop4;
         if (top5H > 0.08) {
           mb.addBox((cX0 + cX1) * 0.5, yTop4 + top5H * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, top5H, cZ1 - cZ0, breachCharWallCol, {
-            topCol: roofBitDark, botCol: breachCharWallCol, noBottom: false, spec: 0.06, heat: 0.0
+            topCol: roofBitDark, botCol: breachCharWallCol, noBottom: false, spec: 0.12, heat: 0.0
           });
         }
         if (-0.06 > cZ0 + 0.08) {
           mb.addBox((cX0 + cX1) * 0.5, (yBot2 + yTop4) * 0.5, (cZ0 - 0.06) * 0.5, cX1 - cX0, yTop4 - yBot2, -0.06 - cZ0, breachCharWallCol, {
-            topCol: exposedDeckCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.06, heat: 0.0
+            topCol: exposedDeckCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12, heat: 0.0
           });
         }
-        // Exposed dusty-ash cellular 3-4F interior: thin vertical room partition + broken 4F floor slab + doorway shadow
         const yFl3 = 0.34 + 3 * flH5;
         mb.addBox(0.0, (yBot2 + yTop4) * 0.5, 0.32, 0.085, yTop4 - yBot2, 0.72, breachCharPartCol, {
           topCol: fractureLightCol, sideCol: breachCharPartCol, noBottom: true, spec: 0.12
@@ -2103,12 +1978,10 @@ function addBakhmutStitchedBuildingCell(
         mb.addBox(-0.26, yFl3 - 0.04, 0.34, 0.62, 0.085, 0.68, fractureLightCol, {
           topCol: fractureSlabTopCol, sideCol: fractureSideBright, noBottom: true, spec: 0.13
         });
-        // Leaning broken right 4F slab physically resting from center partition onto 3F floor deck
         mb.addBox(0.32, yBot2 + 0.36, 0.32, 0.62, 0.085, 0.60, fractureLightCol, {
           topCol: fractureSlabTopCol, sideCol: fractureSideBright, rotZ: -0.42, noBottom: true, spec: 0.13
         });
       } else if (leftParapetBreach) {
-        // Step 5.1 Corpus 5 (Second-Row Center 5x2, cell (10, 6)): Intact 1-4F + local 5F roof/parapet breach with drooping cornice slab!
         const flH5 = (h - 0.34 - PANEL_ATTIC_H) / 5;
         const yBot4 = 0.34 + 4 * flH5 - 0.02;
         mb.addBox((cX0 + cX1) * 0.5, yBot4 * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, yBot4, cZ1 - cZ0, breachCharWallCol, {
@@ -2120,7 +1993,6 @@ function addBakhmutStitchedBuildingCell(
             topCol: roofBitDark, sideCol: breachCharWallCol, noBottom: true, spec: 0.12, heat: 0.0
           });
         }
-        // Thin dusty-ash 5F room partition + physically supported drooping cornice/roof slab leaning onto 4F floor deck!
         const up5H = (h - 0.08) - yBot4;
         mb.addBox(-0.18, yBot4 + up5H * 0.45, 0.24, 0.085, up5H * 0.90, 0.72, breachCharPartCol, {
           topCol: fractureLightCol, sideCol: breachCharPartCol, noBottom: true, spec: 0.12
@@ -2130,10 +2002,9 @@ function addBakhmutStitchedBuildingCell(
         });
         addBentRebarRod3D(mb, -0.16, h - 0.08, 0.64, 0.65, -0.32, 0.55, 0.18, -0.09, 0.10, rebarSteelCol);
       } else if (isStepped1x2 && floors === 4) {
-        // Standing 4F half of 1x2 wing: carve upper 4th-floor breach facing the collapsed 2F half!
         const lowerTop = 0.34 + 3 * 0.84 - 0.02;
-        mb.addBox((cX0 + cX1) * 0.5, lowerTop * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, lowerTop, cZ1 - cZ0, breachCharVoidCol, {
-          topCol: breachCharVoidCol, noBottom: true, spec: 0.05, heat: 0.0
+        mb.addBox((cX0 + cX1) * 0.5, lowerTop * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, lowerTop, cZ1 - cZ0, breachCharWallCol, {
+          topCol: exposedDeckCol, noBottom: true, spec: 0.12, heat: 0.0
         });
         const upH = (h - 0.03) - lowerTop;
         const zBack0 = connS ? cZ0 : (connN ? 0.02 : cZ0);
@@ -2141,13 +2012,14 @@ function addBakhmutStitchedBuildingCell(
         const xBack0 = connE ? cX0 : (connW ? 0.02 : cX0);
         const xBack1 = connE ? -0.02 : (connW ? cX1 : cX1);
         if (xBack1 > xBack0 + 0.08 && zBack1 > zBack0 + 0.08) {
-          mb.addBox((xBack0 + xBack1) * 0.5, lowerTop + upH * 0.5, (zBack0 + zBack1) * 0.5, xBack1 - xBack0, upH, zBack1 - zBack0, breachCharVoidCol, {
-            topCol: breachCharVoidCol, noBottom: true, spec: 0.05, heat: 0.0
+          mb.addBox((xBack0 + xBack1) * 0.5, lowerTop + upH * 0.5, (zBack0 + zBack1) * 0.5, xBack1 - xBack0, upH, zBack1 - zBack0, breachCharWallCol, {
+            topCol: exposedDeckCol, noBottom: true, spec: 0.12, heat: 0.0
           });
         }
       } else {
-        mb.addBox((cX0 + cX1) * 0.5, (h - 0.03) * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, h - 0.03, cZ1 - cZ0, nightGlassDeep, {
-          topCol: isStepped1x2 ? brokenFloorCol : roofBitDark,
+        const coreTopH = hasRoofCrater ? (h - 0.32) : (h - 0.03);
+        mb.addBox((cX0 + cX1) * 0.5, coreTopH * 0.5, (cZ0 + cZ1) * 0.5, cX1 - cX0, coreTopH, cZ1 - cZ0, nightGlassDeep, {
+          topCol: (isStepped1x2 || hasRoofCrater) ? brokenFloorCol : roofBitDark,
           noBottom: true,
           spec: 0.08,
           heat: 0.01
@@ -2155,95 +2027,66 @@ function addBakhmutStitchedBuildingCell(
       }
     }
 
-    // Watertight Minkowski 0.20u-inset roof deck (clipped around corner breaches & punctured on roof-crater cells!)
     const topDeckCol = isStepped1x2 ? brokenFloorCol : roofBitDark;
     if (leftParapetBreach) {
-      // Partial flat bitumen roof on rear half [-hs..-0.12] leaving a ~1-cell local front parapet/5F breach on (10, 6)!
-      emitRoofPatch(-hs, hs, -hs, -0.10, h, topDeckCol);
-      if (joinW) emitRoofPatch(-1.000, -hs, -hs, hs, h, topDeckCol);
-      if (joinE) emitRoofPatch(hs, 1.000, -hs, hs, h, topDeckCol);
-      if (joinN) emitRoofPatch(-hs, hs, -1.000, -hs, h, topDeckCol);
-      if (joinW && joinN && joinNW) emitRoofPatch(-1.000, -hs, -1.000, -hs, h, topDeckCol);
-      if (joinE && joinN && joinNE) emitRoofPatch(hs, 1.000, -1.000, -hs, h, topDeckCol);
+      emitRoofPatch(xMin, xMax, zMin, -0.10, h, topDeckCol);
     } else if (breachCorner) {
       const bxSign = breachCorner === 'SE' ? 1 : -1;
-      emitRoofPatch(-hs, hs, -hs, -0.06, h, topDeckCol);
+      emitRoofPatch(xMin, xMax, zMin, -0.06, h, topDeckCol);
       if (bxSign > 0) {
-        emitRoofPatch(-hs, -0.08, -0.06, hs, h, topDeckCol);
-        // Stepped fractured concrete roof lip protruding slightly over the 5th-floor cavity
-        mb.addBox(0.10, h - 0.042, -0.02, 0.36, 0.088, 0.24, fractureLightCol, { topCol: topDeckCol, botCol: balcSoffitAoCol, noBottom: false, spec: 0.14 });
-        mb.addBox(-0.04, h - 0.042, 0.16, 0.24, 0.088, 0.34, fractureLightCol, { topCol: topDeckCol, botCol: balcSoffitAoCol, noBottom: false, spec: 0.14 });
+        emitRoofPatch(xMin, -0.08, -0.06, zMax, h, topDeckCol);
+        mb.addBox(0.10, h - 0.042, -0.02, 0.36, 0.088, 0.24, fractureLightCol, { topCol: topDeckCol, botCol: breachCharWallCol, noBottom: false, spec: 0.14 });
+        mb.addBox(-0.04, h - 0.042, 0.16, 0.24, 0.088, 0.34, fractureLightCol, { topCol: topDeckCol, botCol: breachCharWallCol, noBottom: false, spec: 0.14 });
       } else {
-        emitRoofPatch(0.08, hs, -0.06, hs, h, topDeckCol);
-        mb.addBox(-0.10, h - 0.042, -0.02, 0.36, 0.088, 0.24, fractureLightCol, { topCol: topDeckCol, botCol: balcSoffitAoCol, noBottom: false, spec: 0.14 });
-        mb.addBox(0.04, h - 0.042, 0.16, 0.24, 0.088, 0.34, fractureLightCol, { topCol: topDeckCol, botCol: balcSoffitAoCol, noBottom: false, spec: 0.14 });
+        emitRoofPatch(0.08, xMax, -0.06, zMax, h, topDeckCol);
+        mb.addBox(-0.10, h - 0.042, -0.02, 0.36, 0.088, 0.24, fractureLightCol, { topCol: topDeckCol, botCol: breachCharWallCol, noBottom: false, spec: 0.14 });
+        mb.addBox(0.04, h - 0.042, 0.16, 0.24, 0.088, 0.34, fractureLightCol, { topCol: topDeckCol, botCol: breachCharWallCol, noBottom: false, spec: 0.14 });
       }
-      if (joinW && breachCorner !== 'SW') emitRoofPatch(-1.000, -hs, -hs, hs, h, topDeckCol);
-      else if (joinW) emitRoofPatch(-1.000, -hs, -hs, -0.06, h, topDeckCol);
-      if (joinE && breachCorner !== 'SE') emitRoofPatch(hs, 1.000, -hs, hs, h, topDeckCol);
-      else if (joinE) emitRoofPatch(hs, 1.000, -hs, -0.06, h, topDeckCol);
-      if (joinN) emitRoofPatch(-hs, hs, -1.000, -hs, h, topDeckCol);
-      if (joinW && joinN && joinNW) emitRoofPatch(-1.000, -hs, -1.000, -hs, h, topDeckCol);
-      if (joinE && joinN && joinNE) emitRoofPatch(hs, 1.000, -1.000, -hs, h, topDeckCol);
     } else if (hasRoofCrater) {
-      // Subdivided flat bitumen roof with recessed artillery puncture crater + fractured hollow-core slab shards!
-      const cX = ((cl.cHash & 1) ? 0.08 : -0.08);
-      const cZ = ((cl.cHash & 2) ? 0.06 : -0.06);
-      const hX0 = cX - 0.36, hX1 = cX + 0.36;
-      const hZ0 = cZ - 0.34, hZ1 = cZ + 0.34;
-      emitRoofPatch(-hs, hs, -hs, hZ0, h, topDeckCol);
-      emitRoofPatch(-hs, hs, hZ1, hs, h, topDeckCol);
-      emitRoofPatch(-hs, hX0, hZ0, hZ1, h, topDeckCol);
-      emitRoofPatch(hX1, hs, hZ0, hZ1, h, topDeckCol);
-      // Deep dark punctured attic pit + fractured slab thickness walls
+      const cOff = cellInfo.roofCraterOffset;
+      const cX = Array.isArray(cOff) ? cOff[0] : ((cl.cHash & 1) ? 0.08 : -0.08);
+      const cZ = Array.isArray(cOff) ? cOff[1] : ((cl.cHash & 2) ? 0.06 : -0.06);
+      const hX0 = Math.max(xMin + 0.14, cX - 0.42), hX1 = Math.min(xMax - 0.16, cX + 0.42);
+      const hZ0 = Math.max(zMin + 0.16, cZ - 0.38), hZ1 = Math.min(zMax - 0.06, cZ + 0.38);
+      emitRoofPatch(xMin, xMax, zMin, hZ0, h, topDeckCol);
+      emitRoofPatch(xMin, xMax, hZ1, zMax, h, topDeckCol);
+      emitRoofPatch(xMin, hX0, hZ0, hZ1, h, topDeckCol);
+      emitRoofPatch(hX1, xMax, hZ0, hZ1, h, topDeckCol);
+      // Dusty spalled concrete blast rim around mortar hole on dark bitumen roof
+      const rimW = 0.095;
+      emitRoofPatch(hX0 - rimW, hX1 + rimW, hZ0 - rimW, hZ0, h + 0.012, fractureSlabTopCol);
+      emitRoofPatch(hX0 - rimW, hX1 + rimW, hZ1, hZ1 + rimW, h + 0.012, fractureSlabTopCol);
+      emitRoofPatch(hX0 - rimW, hX0, hZ0, hZ1, h + 0.012, fractureSlabTopCol);
+      emitRoofPatch(hX1, hX1 + rimW, hZ0, hZ1, h + 0.012, fractureSlabTopCol);
       const pitDepth = 0.28;
-      emitRoofPatch(hX0, hX1, hZ0, hZ1, h - pitDepth, nightGlassDeep);
+      emitRoofPatch(hX0, hX1, hZ0, hZ1, h - pitDepth, exposedDeckCol);
       emitOrientedQuad([hX0, h - pitDepth, hZ0], [hX1, h - pitDepth, hZ0], [hX1, h, hZ0], [hX0, h, hZ0], 0, 0, 1, fractureLightCol, 0.14);
-      emitOrientedQuad([hX1, h - pitDepth, hZ1], [hX0, h - pitDepth, hZ1], [hX0, h, hZ1], [hX1, h, hZ1], 0, 0, -1, interiorDarkBack, 0.12);
+      emitOrientedQuad([hX1, h - pitDepth, hZ1], [hX0, h - pitDepth, hZ1], [hX0, h, hZ1], [hX1, h, hZ1], 0, 0, -1, breachCharWallCol, 0.12);
       emitOrientedQuad([hX0, h - pitDepth, hZ1], [hX0, h - pitDepth, hZ0], [hX0, h, hZ0], [hX0, h, hZ1], 1, 0, 0, fractureLightCol, 0.14);
-      emitOrientedQuad([hX1, h - pitDepth, hZ0], [hX1, h - pitDepth, hZ1], [hX1, h, hZ1], [hX1, h, hZ0], -1, 0, 0, interiorDarkBack, 0.12);
-      // Upturned broken concrete & peeled bitumen slab chunks around crater rim + bent rebar
-      mb.addBox(cX - 0.22, h - 0.09, cZ + 0.05, 0.38, 0.072, 0.26, fractureLightCol, { topCol: topDeckCol, rotZ: -0.44, rotY: 0.25, spec: 0.14 });
-      mb.addBox(cX + 0.20, h - 0.07, cZ - 0.08, 0.34, 0.068, 0.24, fractureLightCol, { topCol: exposedDeckCol, rotZ: 0.48, rotY: -0.32, spec: 0.14 });
-      mb.addBox(cX + 0.42, h + 0.036, cZ + 0.28, 0.26, 0.064, 0.20, fractureLightCol, { topCol: exposedDeckCol, rotY: 0.62, rotZ: 0.14, noBottom: true, spec: 0.14 });
-      mb.addBox(cX - 0.44, h + 0.032, cZ - 0.24, 0.24, 0.058, 0.18, parapetSideCol, { topCol: fractureLightCol, rotY: -0.48, rotX: -0.12, noBottom: true, spec: 0.14 });
-      addBentRebarRod3D(mb, hX0 + 0.02, h - 0.04, cZ - 0.08, 1.0, -0.35, 0.15, 0.18, -0.08, 0.10, rebarSteelCol);
-      addBentRebarRod3D(mb, hX1 - 0.02, h - 0.05, cZ + 0.10, -1.0, -0.30, -0.12, 0.17, -0.09, 0.10, rebarSteelCol);
-      if (joinW) emitRoofPatch(-1.000, -hs, -hs, hs, h, topDeckCol);
-      if (joinE) emitRoofPatch(hs, 1.000, -hs, hs, h, topDeckCol);
-      if (joinN) emitRoofPatch(-hs, hs, -1.000, -hs, h, topDeckCol);
-      if (joinS) emitRoofPatch(-hs, hs, hs, 1.000, h, topDeckCol);
-      if (joinW && joinN && joinNW) emitRoofPatch(-1.000, -hs, -1.000, -hs, h, topDeckCol);
-      if (joinE && joinN && joinNE) emitRoofPatch(hs, 1.000, -1.000, -hs, h, topDeckCol);
-      if (joinW && joinS && joinSW) emitRoofPatch(-1.000, -hs, hs, 1.000, h, topDeckCol);
-      if (joinE && joinS && joinSE) emitRoofPatch(hs, 1.000, hs, 1.000, h, topDeckCol);
+      emitOrientedQuad([hX1, h - pitDepth, hZ0], [hX1, h - pitDepth, hZ1], [hX1, h, hZ1], [hX1, h, hZ0], -1, 0, 0, breachCharWallCol, 0.12);
+      mb.addBox(cX - 0.20, h - 0.08, cZ + 0.04, 0.34, 0.068, 0.24, fractureLightCol, { topCol: topDeckCol, rotZ: -0.38, rotY: 0.24, noBottom: true, spec: 0.13 });
+      mb.addBox(cX + 0.18, h - 0.06, cZ - 0.06, 0.32, 0.064, 0.22, fractureLightCol, { topCol: exposedDeckCol, rotZ: 0.42, rotY: -0.28, noBottom: true, spec: 0.13 });
+      addBentRebarRod3D(mb, hX0 + 0.02, h - 0.04, cZ - 0.08, 1.0, -0.32, 0.15, 0.16, -0.07, 0.09, rebarSteelCol);
+      addBentRebarRod3D(mb, hX1 - 0.02, h - 0.05, cZ + 0.08, -1.0, -0.28, -0.12, 0.15, -0.08, 0.09, rebarSteelCol);
     } else if (isStepped1x2 && floors === 4) {
-      // Partial broken roof deck on standing 4F half of 1x2 wing
-      const rz0 = connN ? 0.02 : -hs;
-      const rz1 = connS ? -0.02 : hs;
-      const rx0 = connW ? 0.02 : -hs;
-      const rx1 = connE ? -0.02 : hs;
+      const rz0 = connN ? 0.02 : zMin;
+      const rz1 = connS ? -0.02 : zMax;
+      const rx0 = connW ? 0.02 : xMin;
+      const rx1 = connE ? -0.02 : xMax;
       emitRoofPatch(rx0, rx1, rz0, rz1, h, topDeckCol);
     } else {
-      emitRoofPatch(-hs, hs, -hs, hs, h, topDeckCol);
-      if (joinW) emitRoofPatch(-1.000, -hs, -hs, hs, h, topDeckCol);
-      if (joinE) emitRoofPatch(hs, 1.000, -hs, hs, h, topDeckCol);
-      if (joinN) emitRoofPatch(-hs, hs, -1.000, -hs, h, topDeckCol);
-      if (joinS) emitRoofPatch(-hs, hs, hs, 1.000, h, topDeckCol);
-      if (joinW && joinN && joinNW) emitRoofPatch(-1.000, -hs, -1.000, -hs, h, topDeckCol);
-      if (joinE && joinN && joinNE) emitRoofPatch(hs, 1.000, -1.000, -hs, h, topDeckCol);
-      if (joinW && joinS && joinSW) emitRoofPatch(-1.000, -hs, hs, 1.000, h, topDeckCol);
-      if (joinE && joinS && joinSE) emitRoofPatch(hs, 1.000, hs, 1.000, h, topDeckCol);
+      emitRoofPatch(xMin, xMax, zMin, zMax, h, topDeckCol);
     }
   }
 
-  // Helper to build a face-local coordinate system for sideKey in {'S','N','E','W'} with exact concave L-corner span clipping
+  // Helper to build a face-local coordinate system for sideKey in {'S','N','E','W'} respecting custom edge setbacks
   const makeFaceEmitter = (sideKey, customSpanMin = null, customSpanMax = null, customFaceCoord = null) => {
     const isZ = sideKey === 'N' || sideKey === 'S';
     const sign = (sideKey === 'S' || sideKey === 'E') ? 1 : -1;
-    const faceOuter = customFaceCoord != null ? customFaceCoord : (isZ ? (sign > 0 ? hs : -hs) : (sign > 0 ? hs : -hs));
-    let defMin = -hs;
-    let defMax = hs;
+    const defaultFaceOuter = sideKey === 'S' ? edgeS : sideKey === 'N' ? edgeN : sideKey === 'E' ? edgeE : edgeW;
+    const faceOuter = customFaceCoord != null ? customFaceCoord : defaultFaceOuter;
+    let defMin = isZ ? edgeW : edgeN;
+    let defMax = isZ ? edgeE : edgeS;
     if (isZ) {
       if (joinW && (sideKey === 'N' ? !joinN || joinNW : !joinS || joinSW)) defMin = -1.000;
       if (joinE && (sideKey === 'N' ? !joinN || joinNE : !joinS || joinSE)) defMax = 1.000;
@@ -2761,17 +2604,17 @@ function addBakhmutStitchedBuildingCell(
     const relGxL = cl.mainBarRect ? (gx - cl.mainBarRect.minGx) : 0;
     const relGyL = cl.mainBarRect ? (gy - cl.mainBarRect.minGy) : 0;
 
-    // 1. Continuous stitched dark burned interior concrete base (luma = 10..16, noBottom: true)
-    mb.addBox(cx, floorTop * 0.5, cz, w - 0.04, floorTop, d - 0.04, plinthCol, {
+    // 1. Continuous stitched dusty ash-grey concrete apartment floor base (Overview luma = 24..34, ZERO pitch-black pits < 10!)
+    mb.addBox(cx, floorTop * 0.5, cz, w - 0.02, floorTop, d - 0.02, plinthCol, {
       topCol: ruin1x1BurnBaseA,
       noBottom: true,
-      spec: 0.06,
+      spec: 0.12,
       heat: 0.0
     });
-    mb.addBox(cx * 0.5, floorTop + 0.004, cz * 0.5, Math.max(0.6, w * 0.68), 0.010, Math.max(0.6, d * 0.68), ruin1x1BurnPit, {
-      topCol: ruin1x1BurnPit,
+    mb.addBox(cx * 0.4, floorTop + 0.004, cz * 0.4, Math.max(0.6, w * 0.72), 0.010, Math.max(0.6, d * 0.72), ruin1x1BurnBaseB, {
+      topCol: ruin1x1BurnBaseB,
       noBottom: true,
-      spec: 0.04,
+      spec: 0.12,
       heat: 0.0
     });
 
@@ -2957,70 +2800,99 @@ function addBakhmutStitchedBuildingCell(
     if (!joinW) emitLowShellFace('W');
     if (!joinE) emitLowShellFace('E');
 
-    // 2. Step 5.1: Regular 1-464 cellular interior room cross-partitions (t = 0.085u, h = 0.56..1.14m, dusty-ash luma 24..34 with doorway gaps)
-    //    + physically supported thin slumped ceiling slabs & gentle granular talus mounds (ZERO floating bright Lego cubes!)
-    const partT = 0.085;
-    const limX0 = joinW ? -0.96 : (-hs + 0.14);
-    const limX1 = joinE ?  0.96 : ( hs - 0.14);
-    const limZ0 = joinN ? -0.96 : (-hs + 0.14);
-    const limZ1 = joinS ?  0.96 : ( hs - 0.14);
+    // 2. Step 5.1: Thin 1-464 cellular apartment room partitions (t = 0.088u, dusty-ash luma = 22..36 with open interior doorways)
+    //    + physically supported thin ribbed ceiling slabs leaning at one end on wall/partition ledges & at the other on floor/talus!
+    const partT = 0.088;
+    const limX0 = joinW ? -0.96 : (edgeW + 0.13);
+    const limX1 = joinE ?  0.96 : (edgeE - 0.13);
+    const limZ0 = joinN ? -0.96 : (edgeN + 0.13);
+    const limZ1 = joinS ?  0.96 : (edgeS - 0.13);
     const emitSupportedLowSlab = (wantX, sy, wantZ, sw, sd, rX, rZ, rY, shadeK = 1.0) => {
-      const extR = Math.min(0.56, sw * 0.42 + sd * 0.24);
+      const extR = Math.min(0.54, sw * 0.40 + sd * 0.22);
       const sx = Math.max(limX0 + extR, Math.min(limX1 - extR, wantX));
       const sz = Math.max(limZ0 + extR, Math.min(limZ1 - extR, wantZ));
-      const safeW = Math.min(sw, Math.max(0.50, (limX1 - limX0) - 0.22));
-      const safeD = Math.min(sd, Math.max(0.40, (limZ1 - limZ0) - 0.22));
+      const safeW = Math.min(sw, Math.max(0.48, (limX1 - limX0) - 0.20));
+      const safeD = Math.min(sd, Math.max(0.38, (limZ1 - limZ0) - 0.20));
       const topC = shadeCol(fractureSlabTopCol, shadeK);
-      mb.addBox(sx, sy, sz, safeW, 0.086, safeD, fractureLightCol, {
+      mb.addBox(sx, sy, sz, safeW, 0.092, safeD, fractureLightCol, {
         topCol: topC, sideCol: fractureSideBright, noBottom: true,
         rotX: rX, rotZ: rZ, rotY: rY, spec: 0.13
       });
-      // Subtle longitudinal hollow-core slab joint rust (`руст пустотной плиты`, 0 extra bulky cubes!)
-      mb.addBox(sx, sy + 0.044, sz, safeW * 0.92, 0.008, 0.030, brokenFloorCol, {
-        rotX: rX, rotZ: rZ, rotY: rY, noBottom: true, spec: 0.11
-      });
+      for (const ribOff of [-0.14, 0.14]) {
+        mb.addBox(sx, sy + 0.048, sz + ribOff * safeD * 0.8, safeW * 0.90, 0.008, 0.026, brokenFloorCol, {
+          rotX: rX, rotZ: rZ, rotY: rY, noBottom: true, spec: 0.12
+        });
+      }
     };
 
     const tSign = ((gx + gy) & 1) === 0 ? 1 : -1;
     if (isDiagTip) {
-      // Smooth cascading granular talus cone on `(8, 9)` at the foot of `front_left_5x2`'s diagonal collapse!
-      mb.addBox(cx - 0.16, 0.30, cz - 0.14, 1.24, 0.50, 1.20, breachCharWallCol, {
-        topCol: shadeCol(fractureSlabTopCol, 0.80), sideCol: breachCharPartCol, noBottom: true,
-        taperTopX: 0.46, taperTopZ: 0.48, rotY: 0.22, spec: 0.08
-      });
-      mb.addBox(cx + 0.16, 0.18, cz + 0.14, 0.96, 0.26, 0.92, ruin1x1BurnBaseB, {
-        topCol: shadeCol(fractureSlabTopCol, 0.72), sideCol: breachCharWallCol, noBottom: true,
-        taperTopX: 0.52, taperTopZ: 0.54, rotY: -0.34, spec: 0.08
-      });
-      // Two thin slabs physically resting on the talus slope (not floating in air!)
-      emitSupportedLowSlab(cx - 0.18, 0.62, cz - 0.16, 1.06, 0.64,  0.34, -0.42,  0.18, 0.98);
-      emitSupportedLowSlab(cx + 0.12, 0.34, cz + 0.10, 0.96, 0.58,  0.22, -0.28, -0.24, 0.90);
-      addBentRebarRod3D(mb, cx + 0.20, 0.66, cz + 0.12, 0.76, -0.28, 0.46, 0.19, -0.09, 0.11, rebarSteelCol, 0.78);
-    } else {
-      // Corpus 2 (`front_center_low_3x2`): Thin 1-464 interior room partitions forming clear cellular rooms with open doorways (`h = 0.56..1.14m`)!
-      const pH_ew = 0.78 + ((sHash & 3) * 0.10);      // 0.78..1.08m E-W spine partition
-      const pH_ns = 0.62 + (((sHash >>> 2) & 3) * 0.11); // 0.62..0.95m N-S cross partition
-      // E-W interior partition split by a 0.36m open room doorway
-      const ewSpanL = Math.max(0.32, w * 0.34);
-      const ewSpanR = Math.max(0.32, w * 0.32);
-      mb.addBox(xMin + 0.12 + ewSpanL * 0.5, floorTop + (pH_ew - floorTop) * 0.5, cz - 0.06, ewSpanL, pH_ew - floorTop, partT, breachCharPartCol, {
+      mb.addBox(xMin + 0.54, floorTop + 0.44, cz - 0.12, 0.84, 0.88, partT, breachCharPartCol, {
         topCol: fractureLightCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12
       });
-      mb.addBox(xMax - 0.12 - ewSpanR * 0.5, floorTop + (pH_ew * 0.86 - floorTop) * 0.5, cz - 0.06, ewSpanR, pH_ew * 0.86 - floorTop, partT, breachCharPartCol, {
-        topCol: fractureLightCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12
-      });
-      // N-S cross-room divider wall creating 2 distinct room bays per cell
-      const nsSpan = Math.min(1.18, d * 0.68);
-      mb.addBox(cx + tSign * 0.14, floorTop + (pH_ns - floorTop) * 0.5, cz + 0.08, partT, pH_ns - floorTop, nsSpan, breachCharWallCol, {
+      mb.addBox(cx - 0.24, floorTop + 0.38, zMin + 0.54, partT, 0.76, 0.82, breachCharWallCol, {
         topCol: fractureLightCol, sideCol: breachCharPartCol, noBottom: true, spec: 0.12
       });
-      // Smooth low dusty ceiling-collapse talus mounds inside room compartments + 1 thin physically-supported leaning ceiling slab per cell!
-      mb.addBox(cx - tSign * 0.24, floorTop + 0.16, cz + 0.18, 0.86, 0.32, 0.78, ruin1x1BurnBaseB, {
-        topCol: shadeCol(fractureSlabTopCol, 0.76), sideCol: breachCharWallCol, noBottom: true,
-        taperTopX: 0.50, taperTopZ: 0.52, rotY: 0.18 * tSign, spec: 0.08
+      mb.addBox(cx + 0.10, 0.24, cz + 0.08, 1.18, 0.40, 1.14, breachCharWallCol, {
+        topCol: shadeCol(fractureSlabTopCol, 0.82), sideCol: breachCharPartCol, noBottom: true,
+        taperTopX: 0.44, taperTopZ: 0.46, rotY: 0.20, spec: 0.12
       });
-      emitSupportedLowSlab(cx + tSign * 0.14, floorTop + 0.42, cz - 0.04, 0.96, 0.58, 0.24 * tSign, -0.30 * tSign, 0.16 * tSign, 0.94);
-      addBentRebarRod3D(mb, cx + 0.22 * tSign, pH_ew - 0.04, cz - 0.06, 0.74 * tSign, 0.24, 0.38, 0.18, -0.08, 0.10, rebarSteelCol, 0.78);
+      emitSupportedLowSlab(cx - 0.16, 0.62, cz - 0.14, 1.08, 0.62,  0.30, -0.38,  0.14, 0.96);
+      emitSupportedLowSlab(cx + 0.14, 0.32, cz + 0.10, 0.94, 0.56,  0.20, -0.26, -0.18, 0.90);
+      addBentRebarRod3D(mb, cx + 0.18, 0.64, cz + 0.10, 0.76, -0.26, 0.46, 0.18, -0.09, 0.10, rebarSteelCol, 0.78);
+    } else {
+      const pH_ew = 0.88 + ((sHash & 3) * 0.07);
+      const pH_ns = 0.76 + (((sHash >>> 2) & 3) * 0.08);
+      const ewSpanL = Math.max(0.32, w * 0.36);
+      const ewSpanR = Math.max(0.30, w * 0.30);
+      mb.addBox(xMin + 0.12 + ewSpanL * 0.5, floorTop + (pH_ew - floorTop) * 0.5, cz - 0.04, ewSpanL, pH_ew - floorTop, partT, breachCharPartCol, {
+        topCol: fractureLightCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12
+      });
+      mb.addBox(xMax - 0.12 - ewSpanR * 0.5, floorTop + (pH_ew * 0.86 - floorTop) * 0.5, cz - 0.04, ewSpanR, pH_ew * 0.86 - floorTop, partT, breachCharPartCol, {
+        topCol: fractureLightCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12
+      });
+      const nsDoorSplit = Math.min(0.46, d * 0.28);
+      mb.addBox(cx - 0.06, floorTop + (pH_ns - floorTop) * 0.5, zMin + 0.14 + nsDoorSplit * 0.5, partT, pH_ns - floorTop, nsDoorSplit, breachCharWallCol, {
+        topCol: fractureLightCol, sideCol: breachCharPartCol, noBottom: true, spec: 0.12
+      });
+      mb.addBox(cx - 0.06, floorTop + (pH_ns * 0.88 - floorTop) * 0.5, zMax - 0.14 - nsDoorSplit * 0.5, partT, pH_ns * 0.88 - floorTop, nsDoorSplit, breachCharWallCol, {
+        topCol: fractureLightCol, sideCol: breachCharPartCol, noBottom: true, spec: 0.12
+      });
+
+      if (relGxL >= 2) {
+        mb.addBox(cx + 0.12, floorTop + 0.20, cz + 0.06, 0.96, 0.36, 0.88, ruin1x1BurnBaseB, {
+          topCol: shadeCol(fractureSlabTopCol, 0.82), sideCol: breachCharWallCol, noBottom: true,
+          taperTopX: 0.44, taperTopZ: 0.46, rotY: 0.18, spec: 0.12
+        });
+        emitSupportedLowSlab(cx - 0.10, floorTop + 0.54, cz - 0.04, 1.04, 0.62, 0.22, -0.34,  0.14, 0.96);
+        emitSupportedLowSlab(cx + 0.18, floorTop + 0.30, cz + 0.08, 0.86, 0.52, 0.16, -0.24, -0.20, 0.90);
+      } else if (relGxL === 1 && relGyL === 0) {
+        emitSupportedLowSlab(cx + 0.14, floorTop + 0.44, cz - 0.10, 0.92, 0.54, 0.26, -0.22, 0.12, 0.93);
+      }
+      addBentRebarRod3D(mb, cx + 0.18 * tSign, pH_ew - 0.04, cz - 0.04, 0.74 * tSign, 0.24, 0.38, 0.17, -0.08, 0.10, rebarSteelCol, 0.78);
+
+      if (cellInfo.hasSandbagTarpPost) {
+        const sbColA = [0.43, 0.37, 0.26];
+        const sbColB = [0.37, 0.32, 0.22];
+        const tarpTop = [0.25, 0.28, 0.17];
+        const tarpSide = [0.20, 0.23, 0.14];
+        const postWood = [0.23, 0.18, 0.12];
+        const zFront = 0.910;
+        const zBack = edgeS + 0.035;
+        const postX0 = -0.66, postX1 = 0.60;
+        mb.addSandbagRow(postX0, 0.030, zFront, postX1, zFront, 5, 4, sbColA, 0.044);
+        mb.addSandbagRow(postX0 - 0.03, 0.030, zBack + 0.04, postX0 - 0.03, zFront - 0.03, 2, 3, sbColB, 0.040);
+        mb.addSandbagRow(postX1 + 0.03, 0.030, zBack + 0.04, postX1 + 0.03, zFront - 0.03, 2, 3, sbColB, 0.040);
+        for (const px of [postX0 + 0.03, postX1 - 0.03]) {
+          mb.addBox(px, 0.50, zBack + 0.03, 0.044, 0.96, 0.044, postWood, { noBottom: true, spec: 0.08 });
+          mb.addBox(px, 0.45, zFront - 0.03, 0.044, 0.86, 0.044, postWood, { noBottom: true, spec: 0.08 });
+        }
+        const tarpCz = (zBack + zFront) * 0.5;
+        const tarpD = Math.max(0.24, (zFront - zBack) + 0.06);
+        mb.addBox((postX0 + postX1) * 0.5, 0.95, tarpCz, (postX1 - postX0) + 0.12, 0.038, tarpD, tarpSide, {
+          topCol: tarpTop, rotX: 0.16, noBottom: true, spec: 0.08, heat: 0.01
+        });
+      }
     }
 
     // Strictly <= 1.66m (<= 1.68m < 1.75m auto-cutaway lock!)
@@ -3455,7 +3327,7 @@ function addBakhmutStitchedBuildingCell(
     for (let c = 0; c < cols; c++) {
       const bU0 = f.spanMin + c * bayStep;
       const bU1 = bU0 + bayStep;
-      if (isRightRuinWreckNook && (sideKey === 'S' || (sideKey === 'E' && c === 1))) {
+      if (isRightRuinWreckNook && (sideKey === 'S' || (sideKey === 'W' && c === 1))) {
         f.quadFace(bU0, bU1, -0.04, 0.075, plinthD, plinthCol, 0.11);
         f.revealInward(bU0, bU1, 0.074, 0.075, 0.0, plinthD, fractureLightCol, null, null, 0.12);
       } else if (hasDoorOnFace && c === doorCol) {
@@ -3488,7 +3360,7 @@ function addBakhmutStitchedBuildingCell(
       isOpenMultiTop
     );
     const isBayBlownAt = (flIdx, colIdx) => {
-      if (isRightRuinWreckNook && flIdx === 0 && (sideKey === 'S' || (sideKey === 'E' && colIdx === 1))) return true;
+      if (isRightRuinWreckNook && flIdx === 0 && (sideKey === 'S' || (sideKey === 'W' && colIdx === 1))) return true;
       if (midFacadeScar && sideKey === 'S' && (flIdx === 2 || flIdx === 3)) return true;
       if (leftParapetBreach && sideKey === 'S' && flIdx === 4) return true;
       if (isSkeleton3F) {
@@ -3621,17 +3493,16 @@ function addBakhmutStitchedBuildingCell(
           continue;
         }
 
-        // Top-edge chamfer highlight of lower precast slab (sub-cm inner seam return jambs omitted on windowed walls -> saves 24 verts/panel!)
-        if (isBlindEndWall1464) {
-          f.revealInward(pU0, pU1, pY0, pY1, 0.0, seamD + 0.006, null, seamBevelAoCol, seamBevelAoCol, 0.08);
-        }
-        emitPanelTopChamferHighlight(f, pU0, pU1, pY1, pCol);
-
-        // Step 3.1: Authentic blind two-panel Soviet 1-464 concrete end-wall (`edgeSpanCells === 1`) — ZERO windows, ZERO balconies!
-        if (isBlindEndWall1464) {
+        const isBlindUpperGraffitiBand = Boolean(cl.isGraffitiUpperBlind && sideKey === 'S' && fl >= 3);
+        if (isBlindEndWall1464 || isBlindUpperGraffitiBand) {
+          if (isBlindEndWall1464) {
+            f.revealInward(pU0, pU1, pY0, pY1, 0.0, seamD + 0.006, null, seamBevelAoCol, seamBevelAoCol, 0.08);
+          }
+          emitPanelTopChamferHighlight(f, pU0, pU1, pY1, pCol);
           f.quadFace(pU0, pU1, pY0, pY1, 0.0, pCol, 0.14);
           continue;
         }
+        emitPanelTopChamferHighlight(f, pU0, pU1, pY1, pCol);
 
         // Case 3A: Ground-floor compact recessed stairwell entrance niche (strictly inside AABB!)
         if (fl === 0 && hasDoorOnFace && c === doorCol) {
@@ -3660,15 +3531,20 @@ function addBakhmutStitchedBuildingCell(
         if (fl >= 1) cellUpperMidWindows++;
         const isStairwellCol = hasDoorOnFace && c === doorCol && fl >= 1;
         const pW = pU1 - pU0;
-        // Step 4.3b: Spaced Soviet 1-464 vertical balcony risers every 3rd window axis (3-4 risers per 5-cell facade, 0 wall-to-wall shelves!)
         const relAxis = ((f.isZ ? (gx - cl.minGx) : (gy - cl.minGy)) * 2) + c;
-        const balconyBay = has1464BalconiesOnFace && !isStairwellCol && !(hasDoorOnFace && c === doorCol) && ((relAxis + (sideKey === 'N' ? 1 : 0)) % 3 === 0);
+        const totalFaceCols = (f.isZ ? cl.spanW : cl.spanD) * 2;
+        const isCompact3x2Face = f.isZ && cl.spanW === 3;
+        const balconyAxisMatch = isCompact3x2Face
+          ? (relAxis === 0 || relAxis === totalFaceCols - 1)
+          : (cl.isGraffitiUpperBlind ? false : ((relAxis + (sideKey === 'N' ? 1 : 0)) % 3 === 0));
+        const balconyBay = has1464BalconiesOnFace && !isStairwellCol && !(hasDoorOnFace && c === doorCol) && balconyAxisMatch;
         const wantProjectingBalcony = !isSkeleton3F && ((balconyBay && fl >= 1 && !(isSteppedCascade && fl === floors - 1)) || (midFacadeScar && sideKey === 'S' && fl === 1 && c === 0));
-        const signedTop = graffitiRole && sideKey === 'S' && fl === floors - 1;
+        const signedTop = graffitiRole && sideKey === 'S' && fl >= floors - 2;
         const adjBlownAbove = (fl + 1 < floors && isBayBlownAt(fl + 1, c));
         const adjBlownBelow = (fl > 0 && isBayBlownAt(fl - 1, c));
-        const burnThresh = isSteppedCascade ? 64 : 18;
-        const burned = !isStairwellCol && !signedTop && (adjBlownAbove || adjBlownBelow || isUnderBreachBay || ((fl >= 1 || isSteppedCascade) && (pHash % 100) < burnThresh));
+        const isUpperRightScarBay = Boolean(upperRightRoofScar && sideKey === 'S' && fl === floors - 1 && c === 1);
+        const burnThresh = cl.isIntactMinorChip ? 0 : (isSteppedCascade ? 64 : 16);
+        const burned = !cl.isIntactMinorChip && !isStairwellCol && !signedTop && (isUpperRightScarBay || adjBlownAbove || adjBlownBelow || isUnderBreachBay || ((fl >= 1 || isSteppedCascade) && (pHash % 100) < burnThresh));
         const slabAbove = balconyBay && fl + 1 < floors && !isBayBlownAt(fl + 1, c);
         if (burned) cellSootPlumesCount++;
 
@@ -3800,20 +3676,49 @@ function addBakhmutStitchedBuildingCell(
       }
     }
 
-    // The stencil fits between the fifth storey seam and cornice.
     if (graffitiRole && sideKey === 'S' && floors === 5) {
       const seamMidU = f.spanMin + bayStep;
       const gPanelCol = tintPanel((gx + gy) & 3);
-      const yGrafBot = frY0 + 0.045;
-      const letterH = 0.264;
-      const letterW = 0.190;
-      const letterGap = 0.046;
-      if (graffitiRole === 'left') {
-        // «СЕРАЯ» cleanly framed on left attic frieze, away from left corner edge
-        emitAtticStencil(f, 'СЕРАЯ', f.spanMax - 0.16 - (5 * letterW + 4 * letterGap), yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
-      } else if (graffitiRole === 'right') {
-        // «ЗОНА» cleanly framed on right attic frieze, well clear of right corner breach
-        emitAtticStencil(f, 'ЗОНА', f.spanMin + 0.16, yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+      if (graffitiRole === 'upper_left' || graffitiRole === 'upper_right') {
+        const yBand0 = plinthTop + 3.84 * floorH;
+        const yBand1 = plinthTop + 4.88 * floorH;
+        const bandBackdrop = [0.168, 0.173, 0.182];
+        const bandBorder = [0.132, 0.137, 0.145];
+        const bandRustBot = [0.215, 0.172, 0.142];
+        const bU0 = graffitiRole === 'upper_left' ? (f.spanMin + 0.12) : f.spanMin;
+        const bU1 = graffitiRole === 'upper_right' ? (f.spanMax - 0.10) : f.spanMax;
+        f.quadFace(bU0, bU1, yBand0, yBand1, -0.004, bandBackdrop, 0.10, 0.01);
+        f.quadFace(bU0, bU1, yBand1 - 0.042, yBand1, -0.005, bandBorder, 0.10, 0.01);
+        f.quadFace(bU0, bU1, yBand0, yBand0 + 0.038, -0.005, bandRustBot, 0.10, 0.01);
+        const letterH = 0.56;
+        const letterW = 0.218;
+        const letterGap = 0.044;
+        const fullPhrase = 'СЕРАЯ ЗОНА';
+        const totalW = fullPhrase.length * letterW + (fullPhrase.length - 1) * letterGap;
+        // Center full 10-char phrase across the actual 3.415m 2-cell block width (x=1: [-0.875..+1.0], x=2: [-1.0..+0.540] -> center at -0.1675 from seam)
+        const seamU = graffitiRole === 'upper_left' ? f.spanMax : f.spanMin;
+        const phraseStartU = seamU - 0.168 - totalW * 0.5;
+        const yGrafBot = yBand0 + 0.14;
+        const clipMinU = f.spanMin + 0.04;
+        const clipMaxU = f.spanMax - 0.04;
+        for (let ci = 0; ci < fullPhrase.length; ci++) {
+          const ch = fullPhrase[ci];
+          if (ch === ' ') continue;
+          const chU0 = phraseStartU + ci * (letterW + letterGap);
+          const chU1 = chU0 + letterW;
+          if (chU1 <= clipMinU || chU0 >= clipMaxU) continue;
+          emitAtticStencil(f, ch, chU0, yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+        }
+      } else {
+        const yGrafBot = frY0 + 0.045;
+        const letterH = 0.264;
+        const letterW = 0.190;
+        const letterGap = 0.046;
+        if (graffitiRole === 'left') {
+          emitAtticStencil(f, 'СЕРАЯ', f.spanMax - 0.16 - (5 * letterW + 4 * letterGap), yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+        } else if (graffitiRole === 'right') {
+          emitAtticStencil(f, 'ЗОНА', f.spanMin + 0.16, yGrafBot, letterW, letterH, letterGap, seamMidU, gPanelCol);
+        }
       }
     }
   };
@@ -4060,10 +3965,10 @@ function addBakhmutStitchedBuildingCell(
     });
 
     // Footprint-clamped physically supported thin slab emitter (`noBottom: true` -> saves GPU verts!)
-    const limSX0 = joinW ? -0.95 : (-hs + 0.14);
-    const limSX1 = joinE ?  0.95 : ( hs - 0.14);
-    const limSZ0 = joinN ? -0.95 : (-hs + 0.14);
-    const limSZ1 = joinS ?  0.95 : ( hs - 0.14);
+    const limSX0 = joinW ? -0.95 : (xMin + 0.14);
+    const limSX1 = joinE ?  0.95 : (xMax - 0.14);
+    const limSZ0 = joinN ? -0.95 : (zMin + 0.14);
+    const limSZ1 = joinS ?  0.95 : (zMax - 0.14);
     const emitCascadeThinSlab = (wantX, sy, wantZ, sw, sd, rX, rZ, rY, shadeK = 1.0) => {
       const extR = Math.min(0.58, sw * 0.42 + sd * 0.24);
       const sx = Math.max(limSX0 + extR, Math.min(limSX1 - extR, wantX));
@@ -4133,12 +4038,12 @@ function addBakhmutStitchedBuildingCell(
 
       const sVar = ((gx * 7 + gy * 13) & 3);
       if (isRightRuinWreckNook) {
-        // Step 4.5 + 5.1: Half-buried burnt & rusted Soviet sedan in blown SE corner of Corpus 3 `(17, 9)` (`hs <= 0.86u`, clean СРЕЗ <= 0.450m!)
-        emitBurntSovietWreck3D(mb, 0.14, 0.052, 0.28, -0.44, 'sedan', 0.84, gx * 31 + gy * 17, {
-          minX: -0.86, maxX: 0.86, minZ: -0.86, maxZ: 0.86
+        // Step 4.5 + 5.1: Half-buried burnt & rusted Soviet sedan in blown SW corner of east_front_ruin_2x2 `(16, 9)` (`hs <= 0.86u`, clean СРЕЗ <= 0.450m!)
+        emitBurntSovietWreck3D(mb, -0.14, 0.052, 0.24, 0.42, 'sedan', 0.82, gx * 31 + gy * 17, {
+          minX: xMin + 0.03, maxX: xMax - 0.03, minZ: zMin + 0.03, maxZ: zMax - 0.03
         });
-        // Single physically-supported thin concrete floor slab leaning from NW partition across the rear trunk of the sedan!
-        emitCascadeThinSlab(-0.34, 0.54, -0.26, 0.94, 0.56, 0.30, -0.38, 0.22, 0.96);
+        // Single physically-supported thin concrete floor slab leaning from NE partition across the rear trunk of the sedan!
+        emitCascadeThinSlab(0.28, 0.54, -0.24, 0.90, 0.54, 0.30, 0.36, -0.22, 0.96);
       } else {
         // Physically supported leaning thin concrete slab resting from the intact NW floor ledge down onto the lower room deck / talus!
         const leanRollZ = -(0.34 + sVar * 0.04);
@@ -4159,19 +4064,19 @@ function addBakhmutStitchedBuildingCell(
       topFullHeight = h + 0.24;
     }
   } else {
-    // 5. Continuous flat dark bitumen roof with dark damp inner parapet rim + ruberoid roll seams + light-grey concrete parapet (luma = 66..76)
+    // 5. Continuous flat dark bitumen roof with dark damp inner parapet rim + ruberoid roll seams + light-grey concrete parapet
     if (!breachCorner && !hasRoofCrater) {
       const dampW = 0.22;
-      if (!joinN) emitRoofPatch(xMin, xMax, -hs, -hs + dampW, h + 0.002, roofBitDampRim);
-      if (!joinS) emitRoofPatch(xMin, xMax, hs - dampW, hs, h + 0.002, roofBitDampRim);
-      if (!joinW) emitRoofPatch(-hs, -hs + dampW, zMin, zMax, h + 0.002, roofBitDampRim);
-      if (!joinE) emitRoofPatch(hs - dampW, hs, zMin, zMax, h + 0.002, roofBitDampRim);
+      if (!joinN) emitRoofPatch(xMin, xMax, edgeN, edgeN + dampW, h + 0.002, roofBitDampRim);
+      if (!joinS) emitRoofPatch(xMin, xMax, edgeS - dampW, edgeS, h + 0.002, roofBitDampRim);
+      if (!joinW) emitRoofPatch(edgeW, edgeW + dampW, zMin, zMax, h + 0.002, roofBitDampRim);
+      if (!joinE) emitRoofPatch(edgeE - dampW, edgeE, zMin, zMax, h + 0.002, roofBitDampRim);
       addPanelRoofRolls(mb, xMin + (joinW ? 0 : 0.17), xMax - (joinE ? 0 : 0.17),
         zMin + (joinN ? 0 : 0.17), zMax - (joinS ? 0 : 0.17), h, roofBitRoll,
         cl.mainBarRect.depth > cl.mainBarRect.width);
     }
 
-    parH = 0.132;
+    parH = cl.isGraffitiUpperBlind ? 0.215 : 0.132;
     const parT = 0.096;
     const copH = 0.034;
     const emitParapetZ = (zEdgeInwardSign, u0, u1, zFace, fracturedEndCol = null) => {
@@ -4199,31 +4104,49 @@ function addBakhmutStitchedBuildingCell(
       });
     };
 
-    if (!joinN) emitParapetZ(1, joinW ? -1.000 : -hs, joinE ? 1.000 : hs, -hs);
+    if (!joinN) emitParapetZ(1, xMin, xMax, edgeN);
     if (!joinS) {
       if (leftParapetBreach) {
-        emitParapetZ(-1, joinW ? -1.000 : -hs, -0.58, hs, fractureLightCol);
-        emitParapetZ(-1, 0.62, joinE ? 1.000 : hs, hs, fractureLightCol);
+        emitParapetZ(-1, xMin, -0.58, edgeS, fractureLightCol);
+        emitParapetZ(-1, 0.62, xMax, edgeS, fractureLightCol);
       } else if (breachCorner === 'SE') {
-        emitParapetZ(-1, joinW ? -1.000 : -hs, -0.10, hs, fractureLightCol);
+        emitParapetZ(-1, xMin, -0.10, edgeS, fractureLightCol);
       } else if (breachCorner === 'SW') {
-        emitParapetZ(-1, 0.10, joinE ? 1.000 : hs, hs, fractureLightCol);
+        emitParapetZ(-1, 0.10, xMax, edgeS, fractureLightCol);
+      } else if (minorParapetChip === 'SE') {
+        emitParapetZ(-1, xMin, edgeE - 0.34, edgeS, fractureLightCol);
+        mb.addBox(edgeE - 0.19, h + 0.036, edgeS - parT * 0.5, 0.24, 0.072, parT, fractureLightCol, {
+          topCol: fractureSlabTopCol, noBottom: true, spec: 0.14
+        });
+      } else if (upperRightRoofScar) {
+        emitParapetZ(-1, xMin, edgeE - 0.56, edgeS, fractureLightCol);
+        mb.addBox(edgeE - 0.30, h - 0.14, edgeS - 0.18, 0.48, 0.34, 0.32, breachCharWallCol, {
+          topCol: exposedDeckCol, sideCol: breachCharWallCol, noBottom: true, spec: 0.12
+        });
+        mb.addBox(edgeE - 0.32, h - 0.03, edgeS - 0.16, 0.44, 0.076, 0.30, fractureLightCol, {
+          topCol: fractureSlabTopCol, rotX: 0.22, rotZ: -0.26, noBottom: true, spec: 0.13
+        });
+        addBentRebarRod3D(mb, edgeE - 0.14, h - 0.04, edgeS - 0.08, 0.65, -0.24, 0.55, 0.16, -0.07, 0.09, rebarSteelCol);
       } else {
-        emitParapetZ(-1, joinW ? -1.000 : -hs, joinE ? 1.000 : hs, hs);
+        emitParapetZ(-1, xMin, xMax, edgeS);
       }
     }
     if (!joinW) {
       if (breachCorner === 'SW') {
-        emitParapetX(1, joinN ? -1.000 : (-hs + parT), -0.08, -hs, fractureLightCol);
+        emitParapetX(1, joinN ? -1.000 : (edgeN + parT), -0.08, edgeW, fractureLightCol);
       } else {
-        emitParapetX(1, joinN ? -1.000 : (-hs + parT), joinS ? 1.000 : (hs - parT), -hs);
+        emitParapetX(1, joinN ? -1.000 : (edgeN + parT), joinS ? 1.000 : (edgeS - parT), edgeW);
       }
     }
     if (!joinE) {
       if (breachCorner === 'SE') {
-        emitParapetX(-1, joinN ? -1.000 : (-hs + parT), -0.08, hs, fractureLightCol);
+        emitParapetX(-1, joinN ? -1.000 : (edgeN + parT), -0.08, edgeE, fractureLightCol);
+      } else if (minorParapetChip === 'SE') {
+        emitParapetX(-1, joinN ? -1.000 : (edgeN + parT), edgeS - 0.28, edgeE, fractureLightCol);
+      } else if (upperRightRoofScar) {
+        emitParapetX(-1, joinN ? -1.000 : (edgeN + parT), edgeS - 0.44, edgeE, fractureLightCol);
       } else {
-        emitParapetX(-1, joinN ? -1.000 : (-hs + parT), joinS ? 1.000 : (hs - parT), hs);
+        emitParapetX(-1, joinN ? -1.000 : (edgeN + parT), joinS ? 1.000 : (edgeS - parT), edgeE);
       }
     }
 
@@ -4263,8 +4186,25 @@ function addBakhmutStitchedBuildingCell(
     if (cellInfo.mastLeft || cellInfo.mastRight) topFullHeight = h + (cellInfo.mastLeft ? 0.72 : 0.58);
   }
 
-  const sMin = joinW && (!joinS || joinSW) ? -1.000 : -hs;
-  const sMax = joinE && (!joinS || joinSE) ?  1.000 :  hs;
+  if (cellInfo.hasSouthDumpster) {
+    const dmpBodyA = [0.105, 0.185, 0.132];
+    const dmpBodyB = [0.088, 0.158, 0.112];
+    const dmpRim   = [0.138, 0.218, 0.156];
+    const dmpVoid  = [0.078, 0.095, 0.084];
+    const dmpZ = 0.815;
+    const isLeftCell = (gx === cl.minGx);
+    const dmpX = isLeftCell ? 0.34 : -0.32;
+    const dmpYaw = isLeftCell ? 0.04 : -0.07;
+    mb.addBox(dmpX, 0.23, dmpZ, 0.56, 0.42, 0.25, dmpBodyA, {
+      topCol: dmpVoid, sideCol: dmpBodyB, taperTopX: 1.06, taperTopZ: 1.06, rotY: dmpYaw, noBottom: true, spec: 0.18, heat: 0.01
+    });
+    mb.addBox(dmpX, 0.45, dmpZ - 0.01, 0.59, 0.032, 0.27, dmpRim, {
+      topCol: dmpRim, rotY: dmpYaw, rotX: isLeftCell ? -0.18 : 0.04, noBottom: true, spec: 0.20, heat: 0.01
+    });
+  }
+
+  const sMin = xMin;
+  const sMax = xMax;
   const southDoorCol = ((gx + gy) & 1) === 0 ? 0 : 1;
   const southDoorLocalX = +(sMin + (southDoorCol + 0.5) * ((sMax - sMin) / 2)).toFixed(4);
 
@@ -6771,18 +6711,24 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         }
 
         // Continuous Concrete Utility Powerline Poles & 3-Segment Sagging Catenary Wires
-        // (with artillery-shattered fallen poles + trailing wires on contested urban Bakhmut blocks!)
-        if ((horiz && !vert && gx % 2 === 0) || (vert && gy % 2 === 0)) {
-          const px = horiz && !vert ? cx : cx - 0.86;
-          const pz = horiz && !vert ? cz - 0.86 : cz;
-          const isFallenUrban = nearUrban && ((gx * 5 + gy * 7 + rngBase) % 5 === 0);
+        // On Bakhmut 4-corridor masterplan, keep poles strictly on outer sidewalk curbs (never down the middle of 2-lane x=14..15 or inside y=7 courtyard!)
+        const bakhmutHorizPole = isBakhmutMain && ((gy === 10 && gx % 3 === 0 && gx !== 15) || (gy === 4 && gx % 3 === 1 && gx !== 15));
+        const bakhmutVertPole  = isBakhmutMain && ((gx === 6 || gx === 10 || gx === 14) && (gy === 6 || gy === 8));
+        const wantRoadPole = isBakhmutMain
+          ? (bakhmutHorizPole || bakhmutVertPole)
+          : ((horiz && !vert && gx % 2 === 0) || (vert && gy % 2 === 0));
+        if (wantRoadPole) {
+          const poleHoriz = isBakhmutMain ? bakhmutHorizPole : (horiz && !vert);
+          const px = poleHoriz ? cx : cx - 0.86;
+          const pz = poleHoriz ? cz - 0.86 : cz;
+          const isFallenUrban = !isBakhmutMain && nearUrban && ((gx * 5 + gy * 7 + rngBase) % 5 === 0);
           if (isFallenUrban) {
-            const fallYaw = (horiz && !vert ? -0.45 : 1.15) + (rng() - 0.5) * 0.35;
+            const fallYaw = (poleHoriz ? -0.45 : 1.15) + (rng() - 0.5) * 0.35;
             const pyFall = sampleGroundY(px, pz);
             addFallenPowerPole3D(solid, px, pyFall, pz, fallYaw, rng);
             streetPoles.push({ gx, gy, px, pz, py: pyFall, radius: 0.056, kind: 'fallen_stump' });
           } else {
-            const hasPrev = horiz && !vert
+            const hasPrev = poleHoriz
               ? isType(gx - 2, gy, ['road', 'bridge'])
               : isType(gx, gy - 2, ['road', 'bridge']);
             const lampHash = (gx * 11 + gy * 17 + rngBase) >>> 0;
@@ -6798,7 +6744,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               }
               : null;
             const pyPole = sampleGroundY(px, pz);
-            addPowerlinePole3D(solid, px, pyPole, pz, horiz && !vert, hasPrev, sampleGroundY, urbanLamp);
+            addPowerlinePole3D(solid, px, pyPole, pz, poleHoriz, hasPrev, sampleGroundY, urbanLamp);
             streetPoles.push({ gx, gy, px, pz, py: pyPole, radius: 0.056, kind: 'standing_pole' });
             standingPoles.push({
               gx,
@@ -6806,7 +6752,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               px,
               py: pyPole,
               pz,
-              alongX: Boolean(horiz && !vert),
+              alongX: Boolean(poleHoriz),
               insulatorY: pyPole + 2.60
             });
           }
@@ -6935,14 +6881,16 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           );
           if (bakhmutCellInfo.cluster.mainBarRect) {
             const info = bakhmutCellInfo;
+            const bLoc = getBakhmutCellLocalBounds(info);
             const fs = stitchedBuilt.facadeSpec;
             fs.mainBarRect = info.cluster.mainBarRect;
             fs.isSpur = info.isSpur;
             fs.graffitiRole = info.graffitiRole;
+            fs.seamEastToOutskirts = Boolean(info.seamEastToOutskirts);
             fs.plinthBounds = {
-              xMin: info.connW ? -1 : -fs.hs, xMax: info.connE ? 1 : fs.hs,
-              zMin: info.connN ? -1 : -fs.hs, zMax: info.connS ? 1 : fs.hs,
-              extW: !info.connW, extE: !info.connE, extN: !info.connN, extS: !info.connS
+              xMin: bLoc.xMin, xMax: bLoc.xMax,
+              zMin: bLoc.zMin, zMax: bLoc.zMax,
+              extW: !bLoc.joinW, extE: !bLoc.joinE, extN: !bLoc.joinN, extS: !bLoc.joinS
             };
             // Short broken returns & 1F spur abutment collars join spur seamlessly against the closed 5F mainBarRect wall.
             for (const [side, dx, dz] of [['W', -1, 0], ['E', 1, 0], ['N', 0, -1], ['S', 0, 1]]) {
@@ -6960,194 +6908,155 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           }
           blockFullH = stitchedBuilt.fullHeight;
 
-          // Step 2.2 + 3.1 (feat/v1.2-panel-city): Batched Instanced Rubble strictly synced to [cellHs + 0.004 .. 0.985u]!
-          //   - Outer plinth skirt clamped per-side to [cellHs + 0.004 .. 0.985u] (0 rubble inside walls, 0.0000m overhang onto walkable tiles!)
-          //   - Interior floor rubble inside 1x1 & 1x2 roofless collapsed entrance boxes!
           const clB = bakhmutCellInfo.cluster;
-          const cellHsB = getBakhmutCellHalfSpan(bakhmutCellInfo);
-          const rubInner = cellHsB + 0.004;
+          const bLocR = getBakhmutCellLocalBounds(bakhmutCellInfo);
           const rubOuter = 0.985;
-          const extWB = !(bakhmutCellInfo.connW || bakhmutCellInfo.abutW);
-          const extEB = !(bakhmutCellInfo.connE || bakhmutCellInfo.abutE);
-          const extNB = !(bakhmutCellInfo.connN || bakhmutCellInfo.abutN);
-          const extSB = !(bakhmutCellInfo.connS || bakhmutCellInfo.abutS);
+          const extWB = !bLocR.joinW;
+          const extEB = !bLocR.joinE && !bakhmutCellInfo.seamEastToOutskirts;
+          const extNB = !bLocR.joinN;
+          const extSB = !bLocR.joinS;
           const cellClampBox = {
-            minX: cx + (extWB ? -rubOuter : -0.998),
-            maxX: cx + (extEB ?  rubOuter :  0.998),
+            minX: Math.max(cx - rubOuter, cx + (extWB ? Math.min(bLocR.edgeW - 0.12, -rubOuter) : -0.998)),
+            maxX: Math.min(cx + rubOuter, cx + (extEB ? Math.max(bLocR.edgeE + 0.12,  rubOuter) :  0.998)),
             minZ: cz + (extNB ? -rubOuter : -0.998),
             maxZ: cz + (extSB ?  rubOuter :  0.998),
             minY: bldgBaseY + 0.014
           };
           const makeSideBandClamp = (sideKey) => {
             if (sideKey === 'S') {
-              return { minX: cellClampBox.minX, maxX: cellClampBox.maxX, minZ: cz + rubInner, maxZ: cz + rubOuter, minY: cellClampBox.minY };
+              return { minX: cx + bLocR.xMin, maxX: cx + bLocR.xMax, minZ: cz + bLocR.edgeS + 0.004, maxZ: cz + rubOuter, minY: cellClampBox.minY };
             }
             if (sideKey === 'N') {
-              return { minX: cellClampBox.minX, maxX: cellClampBox.maxX, minZ: cz - rubOuter, maxZ: cz - rubInner, minY: cellClampBox.minY };
+              return { minX: cx + bLocR.xMin, maxX: cx + bLocR.xMax, minZ: cz - rubOuter, maxZ: cz + bLocR.edgeN - 0.004, minY: cellClampBox.minY };
             }
             if (sideKey === 'E') {
-              return { minX: cx + rubInner, maxX: cx + rubOuter, minZ: cellClampBox.minZ, maxZ: cellClampBox.maxZ, minY: cellClampBox.minY };
+              return { minX: cx + bLocR.edgeE + 0.004, maxX: cx + Math.min(rubOuter, bLocR.edgeE + 0.16), minZ: cz + bLocR.zMin, maxZ: cz + bLocR.zMax, minY: cellClampBox.minY };
             }
-            return { minX: cx - rubOuter, maxX: cx - rubInner, minZ: cellClampBox.minZ, maxZ: cellClampBox.maxZ, minY: cellClampBox.minY };
+            return { minX: cx + Math.max(-rubOuter, bLocR.edgeW - 0.16), maxX: cx + bLocR.edgeW - 0.004, minZ: cz + bLocR.zMin, maxZ: cz + bLocR.zMax, minY: cellClampBox.minY };
           };
           const rBaseY = bldgBaseY + 0.020;
           const rbSeed = hashBldg255(gx * 41 + 11, gy * 59 + 17, 9203);
 
-          // Step 4.5 (Item 3): Earthy-ochre clay dust, fine brick-concrete grit & sparse low dry olive-brown autumn grass
-          // strictly inside each building cell's plinth setback `[cellHsB + 0.004 .. 0.966u]` at `y = 0.048m` (above `0.046m` apron pad, 0.0000m walkable overhang, <= 0.24m < 0.45m СРЕЗ!)
-          const plinthIn = Math.max(0.76, cellHsB - 0.012);
-          const plinthOut = 0.990;
+          const plinthInS = Math.max(0.52, bLocR.edgeS - 0.010);
+          const plinthInN = Math.max(0.74, -bLocR.edgeN - 0.010);
+          const plinthOut = 0.985;
           const plinthPadY = 0.032;
           const doorSidePl = stitchedBuilt?.damage255?.doorSide || null;
-          if (extSB) {
+          if (extSB && !bakhmutCellInfo.hasSandbagTarpPost && !bakhmutCellInfo.hasSouthDumpster) {
             if (doorSidePl === 'S') {
-              emitOchrePlinthWeathering3D(bMb, -0.84, -0.38, plinthIn, plinthOut, plinthPadY, rbSeed + 13, true);
-              emitOchrePlinthWeathering3D(bMb,  0.38,  0.84, plinthIn, plinthOut, plinthPadY, rbSeed + 29, true);
+              emitOchrePlinthWeathering3D(bMb, bLocR.xMin + 0.02, -0.38, plinthInS, plinthOut, plinthPadY, rbSeed + 13, true);
+              emitOchrePlinthWeathering3D(bMb, 0.38, bLocR.xMax - 0.02, plinthInS, plinthOut, plinthPadY, rbSeed + 29, true);
             } else {
-              emitOchrePlinthWeathering3D(bMb, -0.84,  0.84, plinthIn, plinthOut, plinthPadY, rbSeed + 17, true);
+              emitOchrePlinthWeathering3D(bMb, bLocR.xMin + 0.02, bLocR.xMax - 0.02, plinthInS, plinthOut, plinthPadY, rbSeed + 17, true);
             }
           }
           if (extNB && doorSidePl !== 'N') {
-            emitOchrePlinthWeathering3D(bMb, -0.82, 0.82, -plinthOut, -plinthIn, plinthPadY, rbSeed + 43, true);
+            emitOchrePlinthWeathering3D(bMb, bLocR.xMin + 0.03, bLocR.xMax - 0.03, -plinthOut, -plinthInN, plinthPadY, rbSeed + 43, true);
           }
-          if (extEB && doorSidePl !== 'E') {
-            emitOchrePlinthWeathering3D(bMb, plinthIn, plinthOut, -0.82, 0.82, plinthPadY, rbSeed + 61, true);
+          if (extEB && doorSidePl !== 'E' && !bakhmutCellInfo.abutSetbackE) {
+            emitOchrePlinthWeathering3D(bMb, bLocR.edgeE - 0.01, plinthOut, bLocR.zMin + 0.03, bLocR.zMax - 0.03, plinthPadY, rbSeed + 61, true);
           }
-          if (extWB && doorSidePl !== 'W') {
-            emitOchrePlinthWeathering3D(bMb, -plinthOut, -plinthIn, -0.82, 0.82, plinthPadY, rbSeed + 79, true);
+          if (extWB && doorSidePl !== 'W' && !bakhmutCellInfo.abutSetbackW) {
+            emitOchrePlinthWeathering3D(bMb, -plinthOut, bLocR.edgeW + 0.01, bLocR.zMin + 0.03, bLocR.zMax - 0.03, plinthPadY, rbSeed + 79, true);
           }
 
           const stampPlinthBandRubble = (sideKey, uStart, uEnd, countPieces, saltOff) => {
+            if (sideKey === 'S' && (bakhmutCellInfo.hasSandbagTarpPost || bakhmutCellInfo.hasSouthDumpster)) return;
             const isZ = sideKey === 'S' || sideKey === 'N';
             const sgn = (sideKey === 'S' || sideKey === 'E') ? 1 : -1;
             const skipDoor = stitchedBuilt?.damage255?.doorSide === sideKey;
             const bandClamp = makeSideBandClamp(sideKey);
-            const bandWidth = Math.max(0.06, rubOuter - rubInner);
+            const innerEdge = sideKey === 'S' ? bLocR.edgeS : sideKey === 'N' ? -bLocR.edgeN : sideKey === 'E' ? bLocR.edgeE : -bLocR.edgeW;
+            const outerLim = (sideKey === 'E' && bakhmutCellInfo.abutSetbackE) || (sideKey === 'W' && bakhmutCellInfo.abutSetbackW)
+              ? Math.min(rubOuter, innerEdge + 0.14)
+              : rubOuter;
+            const bandWidth = Math.max(0.04, outerLim - (innerEdge + 0.004));
             for (let ri = 0; ri < countPieces; ri++) {
               const rh = hashBldg255(rbSeed, ri * 23 + saltOff, 9221);
               const t = (ri + 0.25 + ((rh & 31) / 64)) / Math.max(1, countPieces);
               const uOff = uStart + (uEnd - uStart) * t;
               if (skipDoor && Math.abs(uOff) < 0.36) continue;
-              const outDist = rubInner + bandWidth * (0.28 + (((rh >>> 5) & 15) / 15) * 0.44);
+              const outDist = innerEdge + 0.004 + bandWidth * (0.28 + (((rh >>> 5) & 15) / 15) * 0.44);
               const proto = ri % 4;
-              const sx = 0.13 + (((rh >>> 9) & 7) / 7) * 0.11;
-              const sy = 0.10 + (((rh >>> 12) & 7) / 7) * 0.13;
-              const sz = 0.075 + (((rh >>> 15) & 7) / 7) * 0.045;
+              const sx = 0.12 + (((rh >>> 9) & 7) / 7) * 0.09;
+              const sy = 0.07 + (((rh >>> 12) & 7) / 7) * 0.08;
+              const sz = 0.07 + (((rh >>> 15) & 7) / 7) * 0.04;
               const yaw = (isZ ? 0.0 : Math.PI * 0.5) + ((((rh >>> 18) & 31) / 31) - 0.5) * 0.48;
-              const tiltX = ((((rh >>> 23) & 7) / 7) - 0.5) * 0.32;
-              const tiltZ = ((((rh >>> 26) & 7) / 7) - 0.5) * 0.32;
-              const shade = 0.90 + ((rh & 7) / 7) * 0.18;
+              const tiltX = ((((rh >>> 23) & 7) / 7) - 0.5) * 0.24;
+              const tiltZ = ((((rh >>> 26) & 7) / 7) - 0.5) * 0.24;
+              const shade = 0.80 + ((rh & 7) / 7) * 0.14;
               const px = cx + (isZ ? uOff : sgn * outDist);
               const pz = cz + (isZ ? sgn * outDist : uOff);
-              rubbleBatcher.addInstance(proto, px, rBaseY + sy * 0.34, pz, tiltX, yaw, tiltZ, sx, sy, sz, shade, bandClamp);
+              rubbleBatcher.addInstance(proto, px, rBaseY + sy * 0.28, pz, tiltX, yaw, tiltZ, sx, sy, sz, shade, bandClamp);
             }
           };
 
           if (clB?.isCollapsed1x1Shell || bakhmutCellInfo.isSpur) {
-            // Step 3.2: Diagonal uneven crest/spine of crushed concrete & rebar-spall blocks from `terrain:instancedRubble`
-            // sweeping from the standing L-corner across the dark burned base toward the breached low corner (strictly inside cellClampBox; >0.435m crest chunks auto-culled on СРЕЗ!)
-            const cXR = (((gx >> 1) + gy) & 1) === 0 ? -1 : 1;
-            const cZR = (gy < 7 && ((gx + gy) % 3 === 0)) ? 1 : -1;
             const innerRuinClamp = {
-              minX: cx - 0.95,
-              maxX: cx + 0.95,
-              minZ: cz - 0.95,
-              maxZ: cz + 0.95,
-              minY: bldgBaseY + 0.016
+              minX: cx - 0.94, maxX: cx + 0.94, minZ: cz - 0.94, maxZ: cz + 0.94, minY: bldgBaseY + 0.016
             };
-            for (let ri = 0; ri < 15; ri++) {
+            for (let ri = 0; ri < 9; ri++) {
               const rh = hashBldg255(rbSeed, ri * 31 + 7, 9239);
-              const tSpine = ri / 14; // 0 = near standing L-corner -> 1 = spilling toward breached corner (-cXR, -cZR)
-              const spineX = cXR * (0.48 - tSpine * 1.08);
-              const spineZ = cZR * (0.44 - tSpine * 1.04);
-              const perpJit = ((((rh & 63) / 63) - 0.5) * 0.52);
-              const ox = Math.max(-0.76, Math.min(0.76, spineX + (-cZR) * perpJit));
-              const oz = Math.max(-0.76, Math.min(0.76, spineZ + cXR * perpJit));
-              const isHighCrest = (ri >= 1 && ri <= 9 && (ri % 2 === 1));
-              const proto = isHighCrest ? ((ri % 4 === 1) ? 3 : 2) : ((ri + (rh & 1)) % 4);
-              const sx = (isHighCrest ? 0.30 : 0.19) + (((rh >>> 12) & 7) / 7) * 0.16;
-              const sy = isHighCrest ? (0.34 + (((rh >>> 15) & 7) / 7) * 0.22) : (0.11 + (((rh >>> 15) & 7) / 7) * 0.10);
-              const sz = (isHighCrest ? 0.26 : 0.15) + (((rh >>> 18) & 7) / 7) * 0.14;
-              // High crest chunks peak at ~0.48..0.64m (> 0.435m -> routed to highFloats, culled on СРЕЗ!); low talus stays <= 0.32m (< 0.408m cap!)
-              const wyOff = isHighCrest ? (0.38 + ((ri % 3) * 0.05)) : (0.06 + sy * 0.28);
-              const yaw = (((rh >>> 21) & 63) / 63) * Math.PI * 2;
-              const tilt = ((((rh >>> 27) & 7) / 7) - 0.5) * 0.58;
-              const shade = (isHighCrest ? 1.02 : 0.86) + (ri % 3) * 0.05;
-              rubbleBatcher.addInstance(proto, cx + ox, bldgBaseY + wyOff, cz + oz, tilt, yaw, -tilt * 0.75, sx, sy, sz, shade, innerRuinClamp);
+              const ox = ((((rh & 63) / 63) - 0.5) * 1.24);
+              const oz = (((((rh >>> 6) & 63) / 63) - 0.5) * 1.24);
+              const sx = 0.16 + (((rh >>> 12) & 7) / 7) * 0.12;
+              const sy = 0.07 + (((rh >>> 15) & 7) / 7) * 0.07;
+              const sz = 0.14 + (((rh >>> 18) & 7) / 7) * 0.10;
+              rubbleBatcher.addInstance(ri % 4, cx + ox, bldgBaseY + 0.04 + sy * 0.25, cz + oz, 0.16, (rh & 31) * 0.2, -0.14, sx, sy, sz, 0.82, innerRuinClamp);
             }
             if (extSB) stampPlinthBandRubble('S', -0.72, 0.72, 4, 11);
             if (extEB) stampPlinthBandRubble('E', -0.70, 0.70, 4, 29);
             if (extWB) stampPlinthBandRubble('W', -0.70, 0.70, 4, 47);
           } else if (bakhmutCellInfo.breachCorner === 'SE') {
-            if (extSB) stampPlinthBandRubble('S', -0.10, 0.90, 7, 61);
-            if (extEB) stampPlinthBandRubble('E', -0.10, 0.90, 7, 83);
-            const cMid = (rubInner + rubOuter) * 0.5;
-            const cornerClampSE = { minX: cx + rubInner, maxX: cx + rubOuter, minZ: cz + rubInner, maxZ: cz + rubOuter, minY: cellClampBox.minY };
-            rubbleBatcher.addInstance(2, cx + cMid, rBaseY + 0.08, cz + cMid, 0.08, 0.78, -0.10, 0.12, 0.22, 0.12, 0.96, cornerClampSE);
+            if (extSB) stampPlinthBandRubble('S', -0.10, bLocR.xMax - 0.04, 6, 61);
+            if (extEB) stampPlinthBandRubble('E', -0.10, bLocR.zMax - 0.04, 6, 83);
           } else if (bakhmutCellInfo.breachCorner === 'SW') {
-            if (extSB) stampPlinthBandRubble('S', -0.90, 0.10, 7, 101);
-            if (extWB) stampPlinthBandRubble('W', -0.10, 0.90, 7, 127);
-            const cMid = (rubInner + rubOuter) * 0.5;
-            const cornerClampSW = { minX: cx - rubOuter, maxX: cx - rubInner, minZ: cz + rubInner, maxZ: cz + rubOuter, minY: cellClampBox.minY };
-            rubbleBatcher.addInstance(2, cx - cMid, rBaseY + 0.08, cz + cMid, 0.08, -0.78, 0.10, 0.12, 0.22, 0.12, 0.96, cornerClampSW);
+            if (extSB) stampPlinthBandRubble('S', bLocR.xMin + 0.04, 0.10, 6, 101);
+            if (extWB) stampPlinthBandRubble('W', -0.10, bLocR.zMax - 0.04, 6, 127);
           } else if (clB?.isLowRuinShell || bakhmutCellInfo.collapseMode === 'diag_1f') {
             const isDiagCone = bakhmutCellInfo.collapseMode === 'diag_1f';
             const innerShellClamp = {
-              minX: cx + (extWB ? -0.94 : -0.98),
-              maxX: cx + (extEB ?  0.94 :  0.98),
-              minZ: cz + (extNB ? -0.94 : -0.98),
-              maxZ: cz + (extSB ?  0.94 :  0.98),
+              minX: cx + bLocR.xMin + 0.06,
+              maxX: cx + bLocR.xMax - 0.06,
+              minZ: cz + bLocR.zMin + 0.06,
+              maxZ: cz + bLocR.zMax - 0.06,
               minY: bldgBaseY + 0.016
             };
-            const chunkCount = isDiagCone ? 18 : 13;
+            const chunkCount = isDiagCone ? 10 : 6;
             for (let ri = 0; ri < chunkCount; ri++) {
               const rh = hashBldg255(rbSeed, ri * 29 + 11, 9311);
-              const tCone = ri / Math.max(1, chunkCount - 1);
-              const ox = isDiagCone
-                ? (-0.52 + tCone * 1.10 + ((((rh & 31) / 31) - 0.5) * 0.42))
-                : (((((rh & 63) / 63) - 0.5) * 1.24));
-              const oz = isDiagCone
-                ? (-0.48 + tCone * 1.06 + (((((rh >>> 5) & 31) / 31) - 0.5) * 0.42))
-                : ((((((rh >>> 6) & 63) / 63) - 0.5) * 1.24));
-              const isHighCrest = isDiagCone ? (ri < 11) : ((ri % 3) !== 0);
-              const proto = isHighCrest ? ((ri % 3 === 0) ? 3 : 2) : (ri % 4);
-              const sx = (isHighCrest ? 0.30 : 0.19) + (((rh >>> 12) & 7) / 7) * 0.16;
-              const sy = isHighCrest ? (0.34 + (((rh >>> 15) & 7) / 7) * 0.22) : (0.10 + (((rh >>> 15) & 7) / 7) * 0.09);
-              const sz = (isHighCrest ? 0.26 : 0.16) + (((rh >>> 18) & 7) / 7) * 0.14;
-              const wyOff = isDiagCone
-                ? (isHighCrest ? (0.76 - tCone * 0.34) : (0.06 + sy * 0.26))
-                : (isHighCrest ? (0.42 + (ri % 3) * 0.09) : (0.05 + sy * 0.25));
-              rubbleBatcher.addInstance(proto, cx + ox, bldgBaseY + wyOff, cz + oz, 0.32, (rh & 31) * 0.2, -0.24, sx, sy, sz, isHighCrest ? 1.03 : 0.88, innerShellClamp);
+              const ox = ((((rh & 63) / 63) - 0.5) * 1.12);
+              const oz = (((((rh >>> 6) & 63) / 63) - 0.5) * 0.96);
+              const sx = 0.15 + (((rh >>> 12) & 7) / 7) * 0.11;
+              const sy = 0.06 + (((rh >>> 15) & 7) / 7) * 0.06;
+              const sz = 0.13 + (((rh >>> 18) & 7) / 7) * 0.09;
+              rubbleBatcher.addInstance(2, cx + ox, bldgBaseY + 0.04 + sy * 0.25, cz + oz, 0.14, (rh & 31) * 0.2, -0.12, sx, sy, sz, 0.80, innerShellClamp);
             }
-            if (extSB) stampPlinthBandRubble('S', -0.78, 0.78, isDiagCone ? 7 : 5, 37);
-            if (extEB) stampPlinthBandRubble('E', -0.76, 0.76, isDiagCone ? 7 : 5, 53);
-            if (extWB) stampPlinthBandRubble('W', -0.76, 0.76, 5, 71);
+            if (extSB) stampPlinthBandRubble('S', bLocR.xMin + 0.06, bLocR.xMax - 0.06, isDiagCone ? 6 : 4, 37);
+            if (extEB) stampPlinthBandRubble('E', bLocR.zMin + 0.06, bLocR.zMax - 0.06, isDiagCone ? 6 : 4, 53);
+            if (extWB) stampPlinthBandRubble('W', bLocR.zMin + 0.06, bLocR.zMax - 0.06, 4, 71);
           } else if (clB?.isStepped1x2Wing || clB?.isSteppedRuinBlock || bakhmutCellInfo.collapseMode === 'diag_3f') {
             if (bakhmutCellInfo.cellFloors <= 2) {
-              // Step 4.4: Dense cascading talus cone of broken concrete panel chunks & scree on lower collapse cells (`walkableViolations = 0`)!
               const coneClamp = {
-                minX: cx + (extWB ? -0.94 : -0.98),
-                maxX: cx + (extEB ?  0.94 :  0.98),
-                minZ: cz + (extNB ? -0.94 : -0.98),
-                maxZ: cz + (extSB ?  0.94 :  0.98),
+                minX: cx + bLocR.xMin + 0.06,
+                maxX: cx + bLocR.xMax - 0.06,
+                minZ: cz + bLocR.zMin + 0.06,
+                maxZ: cz + bLocR.zMax - 0.06,
                 minY: bldgBaseY + 0.016
               };
-              for (let ri = 0; ri < 16; ri++) {
+              for (let ri = 0; ri < 9; ri++) {
                 const rh = hashBldg255(rbSeed, ri * 19 + 3, 9257);
-                const tCone = ri / 15;
-                const ox = -0.48 + tCone * 1.04 + ((((rh & 31) / 31) - 0.5) * 0.44);
-                const oz = (((((rh >>> 6) & 63) / 63) - 0.5) * 1.18);
-                const isHigh = ri < 10;
-                const sx = (isHigh ? 0.30 : 0.20) + (((rh >>> 12) & 7) / 7) * 0.16;
-                const sy = isHigh ? (0.34 + (((rh >>> 15) & 7) / 7) * 0.22) : (0.11 + (((rh >>> 15) & 7) / 7) * 0.10);
-                const sz = (isHigh ? 0.25 : 0.17) + (((rh >>> 18) & 7) / 7) * 0.14;
-                const wyOff = isHigh ? (0.78 - tCone * 0.34) : (0.06 + sy * 0.26);
-                rubbleBatcher.addInstance(ri % 4, cx + ox, bldgBaseY + wyOff, cz + oz, 0.28, (rh & 31) * 0.2, -0.22, sx, sy, sz, isHigh ? 1.02 : 0.90, coneClamp);
+                const ox = ((((rh & 63) / 63) - 0.5) * 1.12);
+                const oz = (((((rh >>> 6) & 63) / 63) - 0.5) * 0.96);
+                const sx = 0.16 + (((rh >>> 12) & 7) / 7) * 0.11;
+                const sy = 0.07 + (((rh >>> 15) & 7) / 7) * 0.07;
+                const sz = 0.14 + (((rh >>> 18) & 7) / 7) * 0.10;
+                rubbleBatcher.addInstance(2, cx + ox, bldgBaseY + 0.04 + sy * 0.25, cz + oz, 0.15, (rh & 31) * 0.2, -0.14, sx, sy, sz, 0.82, coneClamp);
               }
             }
-            if (extSB) stampPlinthBandRubble('S', -0.78, 0.78, 6, 149);
-            if (extEB) stampPlinthBandRubble('E', -0.78, 0.78, 6, 167);
-            if (extWB) stampPlinthBandRubble('W', -0.76, 0.76, 4, 181);
+            if (extSB) stampPlinthBandRubble('S', bLocR.xMin + 0.06, bLocR.xMax - 0.06, 5, 149);
+            if (extEB) stampPlinthBandRubble('E', bLocR.zMin + 0.06, bLocR.zMax - 0.06, 5, 167);
+            if (extWB) stampPlinthBandRubble('W', bLocR.zMin + 0.06, bLocR.zMax - 0.06, 4, 181);
           }
         } else if (isEnterable) {
           if (isOpenSector) {
@@ -8440,50 +8349,48 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
     return mb.build();
   }
 
-  const joinW = Boolean(stitchInfo && (stitchInfo.connW || stitchInfo.abutW));
-  const joinE = Boolean(stitchInfo && (stitchInfo.connE || stitchInfo.abutE));
-  const joinN = Boolean(stitchInfo && (stitchInfo.connN || stitchInfo.abutN));
-  const joinS = Boolean(stitchInfo && (stitchInfo.connS || stitchInfo.abutS));
-  const joinNW = Boolean(stitchInfo?.joinNW);
-  const joinNE = Boolean(stitchInfo?.joinNE);
-  const joinSW = Boolean(stitchInfo?.joinSW);
-  const joinSE = Boolean(stitchInfo?.joinSE);
+  const bCutBounds = stitchInfo ? getBakhmutCellLocalBounds(stitchInfo) : null;
+  const joinW = bCutBounds ? bCutBounds.joinW : false;
+  const joinE = bCutBounds ? bCutBounds.joinE : false;
+  const joinN = bCutBounds ? bCutBounds.joinN : false;
+  const joinS = bCutBounds ? bCutBounds.joinS : false;
+  const edgeW = bCutBounds ? bCutBounds.edgeW : -hs;
+  const edgeE = bCutBounds ? bCutBounds.edgeE : hs;
+  const edgeN = bCutBounds ? bCutBounds.edgeN : -hs;
+  const edgeS = bCutBounds ? bCutBounds.edgeS : hs;
+  const xMinC = bCutBounds ? bCutBounds.xMin : -hs;
+  const xMaxC = bCutBounds ? bCutBounds.xMax : hs;
+  const zMinC = bCutBounds ? bCutBounds.zMin : -hs;
+  const zMaxC = bCutBounds ? bCutBounds.zMax : hs;
 
-  // Step 3.1 (feat/v1.2-panel-city): Seamless 0.0u stitched 0.45m cutaway plan synced to hs=0.85 ash-grey 5F panel footprint
+  // Step 5.1: Seamless stitched 0.45m cutaway plan synced to exact per-buildingId bounds (including 0.80m x=2|3 gap & south pockets!)
   const outerCol = isTp ? [0.188, 0.192, 0.198] : (isEnterable ? [0.220, 0.224, 0.231] : [0.204, 0.208, 0.214]);
   const slabTopCol = isTp ? [0.204, 0.208, 0.214] : (isEnterable ? [0.238, 0.242, 0.249] : [0.218, 0.222, 0.229]);
   const capCol = isTp ? [0.078, 0.080, 0.084] : (isEnterable ? [0.095, 0.098, 0.103] : [0.085, 0.088, 0.093]);
   const capSeamCol = [0.072, 0.074, 0.079];
   const partRimCol = [0.172, 0.175, 0.181];
 
-  const emitCapBox = (x0, x1, z0, z1) => {
-    if (x1 - x0 < 0.02 || z1 - z0 < 0.02) return;
-    mb.addBox((x0 + x1) * 0.5, capTopY * 0.5, (z0 + z1) * 0.5, x1 - x0, capTopY, z1 - z0, outerCol, {
+  const cIn = wallT * 0.5;
+  const capX0 = joinW ? -1.000 : (edgeW + cIn);
+  const capX1 = joinE ?  1.000 : (edgeE - cIn);
+  const capZ0 = joinN ? -1.000 : (edgeN + cIn);
+  const capZ1 = joinS ?  1.000 : (edgeS - cIn);
+  if (capX1 - capX0 >= 0.02 && capZ1 - capZ0 >= 0.02) {
+    mb.addBox((capX0 + capX1) * 0.5, capTopY * 0.5, (capZ0 + capZ1) * 0.5, capX1 - capX0, capTopY, capZ1 - capZ0, outerCol, {
       topCol: capCol,
       noBottom: true,
       spec: 0.08,
       heat: 0.01
     });
-  };
-
-  // 1. Watertight dark-graphite horizontal cutaway cap filling core + cardinal stitch bridges + 2x2 interior diagonal corners (0.0u gap!)
-  const cIn = wallT * 0.5;
-  emitCapBox(joinW ? -hs : (-hs + cIn), joinE ? hs : (hs - cIn), joinN ? -hs : (-hs + cIn), joinS ? hs : (hs - cIn));
-  if (joinW) emitCapBox(-1.000, -hs, joinN && joinNW ? -hs : (-hs + cIn), joinS && joinSW ? hs : (hs - cIn));
-  if (joinE) emitCapBox(hs, 1.000, joinN && joinNE ? -hs : (-hs + cIn), joinS && joinSE ? hs : (hs - cIn));
-  if (joinN) emitCapBox(joinW && joinNW ? -hs : (-hs + cIn), joinE && joinNE ? hs : (hs - cIn), -1.000, -hs);
-  if (joinS) emitCapBox(joinW && joinSW ? -hs : (-hs + cIn), joinE && joinSE ? hs : (hs - cIn), hs, 1.000);
-  if (joinW && joinN && joinNW) emitCapBox(-1.000, -hs, -1.000, -hs);
-  if (joinE && joinN && joinNE) emitCapBox(hs, 1.000, -1.000, -hs);
-  if (joinW && joinS && joinSW) emitCapBox(-1.000, -hs, hs, 1.000);
-  if (joinE && joinS && joinSE) emitCapBox(hs, 1.000, hs, 1.000);
-
-  if (!isTp) {
-    mb.addBox(0, capTopY + 0.002, 0, (hs - wallT) * 1.85, 0.004, 0.032, capSeamCol, { topCol: capSeamCol, noBottom: true, spec: 0.06, heat: 0.0 });
-    mb.addBox(0, capTopY + 0.002, 0, 0.032, 0.004, (hs - wallT) * 1.85, capSeamCol, { topCol: capSeamCol, noBottom: true, spec: 0.06, heat: 0.0 });
   }
 
-  // 2. Clean 0.45m outer concrete cut-wall rim strictly along exposed exterior edges & concave L-corners (0 internal dividing ridges!)
+  if (!isTp) {
+    const cxC = (xMinC + xMaxC) * 0.5;
+    const czC = (zMinC + zMaxC) * 0.5;
+    mb.addBox(cxC, capTopY + 0.002, czC, Math.max(0.2, (xMaxC - xMinC) - wallT * 2.2), 0.004, 0.032, capSeamCol, { topCol: capSeamCol, noBottom: true, spec: 0.06, heat: 0.0 });
+    mb.addBox(cxC, capTopY + 0.002, czC, 0.032, 0.004, Math.max(0.2, (zMaxC - zMinC) - wallT * 2.2), capSeamCol, { topCol: capSeamCol, noBottom: true, spec: 0.06, heat: 0.0 });
+  }
+
   const doorSide = (isEnterable && !isTp)
     ? (stitchInfo?.assignedDoorSide || (!joinS ? 'S' : !joinN ? 'N' : !joinE ? 'E' : !joinW ? 'W' : null))
     : null;
@@ -8518,27 +8425,10 @@ export function buildBuildingCutawayPlanMesh(variant = 0, isEnterable = true, st
     mb.addBox(coord, 0.205, midV, wallT, 0.410, doorW + 0.02, outerCol, { topCol: partRimCol, noBottom: true, spec: 0.11 });
   };
 
-  if (!joinN) emitRimZ(1, joinW ? -1.000 : -hs, joinE ? 1.000 : hs, -hs, doorSide === 'N');
-  if (!joinS) emitRimZ(-1, joinW ? -1.000 : -hs, joinE ? 1.000 : hs, hs, doorSide === 'S');
-  if (!joinW) emitRimX(1, joinN ? -1.000 : (-hs + wallT), joinS ? 1.000 : (hs - wallT), -hs, doorSide === 'W');
-  if (!joinE) emitRimX(-1, joinN ? -1.000 : (-hs + wallT), joinS ? 1.000 : (hs - wallT), hs, doorSide === 'E');
-
-  if (joinW && joinS && !joinSW) {
-    emitRimZ(-1, -1.000, -hs + wallT, hs, false);
-    emitRimX(1, hs, 1.000, -hs, false);
-  }
-  if (joinE && joinS && !joinSE) {
-    emitRimZ(-1, hs - wallT, 1.000, hs, false);
-    emitRimX(-1, hs, 1.000, hs, false);
-  }
-  if (joinW && joinN && !joinNW) {
-    emitRimZ(1, -1.000, -hs + wallT, -hs, false);
-    emitRimX(1, -1.000, -hs, -hs, false);
-  }
-  if (joinE && joinN && !joinNE) {
-    emitRimZ(1, hs - wallT, 1.000, -hs, false);
-    emitRimX(-1, -1.000, -hs, hs, false);
-  }
+  if (!joinN) emitRimZ(1, xMinC, xMaxC, edgeN, doorSide === 'N');
+  if (!joinS) emitRimZ(-1, xMinC, xMaxC, edgeS, doorSide === 'S');
+  if (!joinW) emitRimX(1, joinN ? -1.000 : (edgeN + wallT), joinS ? 1.000 : (edgeS - wallT), edgeW, doorSide === 'W');
+  if (!joinE) emitRimX(-1, joinN ? -1.000 : (edgeN + wallT), joinS ? 1.000 : (edgeS - wallT), edgeE, doorSide === 'E');
 
   return mb.build();
 }
