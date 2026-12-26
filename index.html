@@ -724,10 +724,12 @@
             <!-- Minimap with compass, reconnaissance and menu -->
             <div id="hud6a-minimap" class="hud6a-minimap" aria-label="Sector Minimap">
               <div id="hud6a-mm-hdr" class="hud6a-mm-hdr">
-                <span class="hud6a-mm-scan-grp">
+                <button id="hud6a-mm-toggle" class="hud6a-mm-scan-grp hud6a-mm-toggle" type="button" aria-expanded="true" title="Свернуть / развернуть мини-карту [Tab]">
                   <span class="hud6a-mm-dot" aria-hidden="true"></span>
-                  <span id="hud6a-mm-scan-lbl" class="hud6a-mm-scan-lbl">СКАН С-3</span>
-                </span>
+                  <span id="hud6a-mm-scan-lbl" class="hud6a-mm-scan-lbl">СЕКТОР С-4</span>
+                  <span class="hud6a-mm-tab-hint" aria-hidden="true">[TAB]</span>
+                  <span class="hud6a-mm-chev" aria-hidden="true">▾</span>
+                </button>
                 <span class="hud6a-mm-btns" role="toolbar" aria-label="Quick Controls">
                   <button id="hud6a-mini-compass" class="hud6a-mm-compass" type="button" title="Компас камеры · клик — на Север" aria-label="Компас камеры">
                     <svg id="hud6a-mini-compass-svg" class="hud6a-mm-compass-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" aria-hidden="true">
@@ -754,7 +756,7 @@
                   </button>
                 </span>
               </div>
-              <canvas id="hud6a-minimap-cv" class="hud6a-minimap-cv" width="178" height="104"></canvas>
+              <canvas id="hud6a-minimap-cv" class="hud6a-minimap-cv" width="206" height="122"></canvas>
             </div>
 
             <!-- Camera controls below the minimap -->

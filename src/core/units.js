@@ -1070,9 +1070,9 @@ function spawnTeamHqBunker(state, team) {
 
   const hub = (state.supplyNodes || []).find((n) => n.team === team && n.type === 'hub') || null;
   // Always anchor Field HQ near the CENTER of the team's rear strip so both flanks stay supplied.
-  // On Bakhmut (18x14), anchor player HQ at rear fence row (9, 13) so the y=12 lateral road stays clear for 2nd-echelon armor.
+  // On Bakhmut (18x14), anchor player HQ at rear fence row (8, 13) centered on the middle 5-storey block (x=7..9) between tnk #1 (6,12) and tnk #2 (10,12).
   const isBakhmutPlayerHq = state.scenarioId === 'bakhmut' && team === 'player' && state.height >= 14;
-  const centerX = Math.floor(state.width / 2);
+  const centerX = isBakhmutPlayerHq ? 8 : Math.floor(state.width / 2);
   const centerY = isBakhmutPlayerHq ? state.height - 1 : (team === 'player' ? state.height - 2 : 1);
   if (isBakhmutPlayerHq) {
     const hqRearTile = getTile(state, centerX, centerY);
@@ -1185,7 +1185,7 @@ function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = f
   //     inf #2 (12,10 right-center corner), ass #3 (15,10 right passage)
   //   2nd Echelon (street axes behind infantry, gy=12):
   //     apc (2,12 left street), tnk #1 (6,12 left-center avenue), tnk #2 (10,12 right-center avenue)
-  //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker isolated at (9,13)):
+  //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker centered at (8,13)):
   //     fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
   const curated = {
     ass: [[2, 10], [10, 10], [15, 10]],

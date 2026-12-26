@@ -169,9 +169,10 @@ export function runCoreGuardSubprocess() {
   return parsed;
 }
 
-// v1.2 Bakhmut layout. Normalize Windows checkouts before checking the approved snapshot.
+// v1.2 Bakhmut layout & centered HQ (8, 13). Normalize Windows checkouts before checking the approved snapshot.
 const APPROVED_CORE_HASHES = Object.freeze({
-  'src/core/map.js': '088284f4e8c057c8456716e651557eab47416a08f4b6d5ccd5bd434fc4d34ab5'
+  'src/core/map.js': '088284f4e8c057c8456716e651557eab47416a08f4b6d5ccd5bd434fc4d34ab5',
+  'src/core/units.js': 'd379b16197be89fee50c4999be4c24af37e406288300912e8d8e7d5391ecaa5b'
 });
 export const APPROVED_CORE_DIFF_FILES = Object.freeze(Object.keys(APPROVED_CORE_HASHES));
 

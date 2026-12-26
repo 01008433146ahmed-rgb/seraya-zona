@@ -134,6 +134,7 @@ try {
   const perfOverview = await page.evaluate(() => window.__measureFrames(120));
 
   await shot('assault_overview');
+  await shot('clean_roster_overview');
   const geomAudit = await page.evaluate(() => {
     const gl = R.gl;
     const calls={}, names=new Map();
@@ -190,13 +191,26 @@ try {
     const endTurnEl=document.querySelector('#hud6a-end-turn');
     const endTurnGlyph=getComputedStyle(endTurnEl,'::before').content;
     const endTurnBrackets=getComputedStyle(endTurnEl,'::after').display;
+    const endTurnOpacity=parseFloat(getComputedStyle(endTurnEl,'::after').opacity);
+    const minimapOpacity=parseFloat(getComputedStyle(document.querySelector('#hud6a-minimap'),'::after').opacity);
     const roster=document.querySelector('#hud6a-squad-strip');
     const rect=roster.getBoundingClientRect();
     const tiles=[...roster.querySelectorAll('button')].filter(el=>el.offsetWidth>0);
+    const rosterBracketStates=tiles.map(el=>({
+      cs:el.dataset.callsign,
+      selected:el.classList.contains('is-selected'),
+      afterOpacity:parseFloat(getComputedStyle(el,'::after').opacity)
+    }));
+    const slotEls=[...document.querySelectorAll('#hud6a-bc .hud6a-sq-action')].filter(el=>el.offsetWidth>0);
+    const slotBracketStates=slotEls.map(el=>({
+      id:el.id,
+      active:el.classList.contains('is-active')||el.classList.contains('is-manual-aim'),
+      afterOpacity:parseFloat(getComputedStyle(el,'::after').opacity)
+    }));
     const verticalOverflow=Math.max(0,roster.scrollHeight-roster.clientHeight,Math.ceil(tiles.at(-1).getBoundingClientRect().bottom-h));
     const backdropFilterUsed=[...document.querySelectorAll('#hud-6a, #hud-6a *')].some(el=>el.offsetWidth&&getComputedStyle(el).backdropFilter!=='none');
     return {staticDrawCount,totalStaticVerts,viewport:[w,h],backdropFilterUsed,frontLeftPlayableMinScreenX:+frontLeftPlayableMinScreenX.toFixed(1),
-      endTurnGlyph,endTurnBrackets,
+      endTurnGlyph,endTurnBrackets,endTurnOpacity,minimapOpacity,rosterBracketStates,slotBracketStates,
       roster:rect.toJSON(),verticalOverflow,topClear:rect.top>=document.querySelector('#hud6a-ai-bar').getBoundingClientRect().bottom,
       rosterOverlapPlayablePx:Math.max(0,+(rect.right+12-frontLeftPlayableMinScreenX).toFixed(1)),
       squads:tiles.map(el=>el.dataset.callsign),oldCard:!!document.querySelector('#hud6a-unit-card')};
@@ -256,8 +270,15 @@ try {
   assert.equal(a.staticDrawCount,64);
   assert.equal(a.totalStaticVerts,404694);
   assert.ok(!a.oldCard && !a.backdropFilterUsed && a.topClear);
-  assert.ok(a.endTurnGlyph.includes('⟫') && a.endTurnBrackets==='block', `endTurn pseudo missing: ${a.endTurnGlyph} / ${a.endTurnBrackets}`);
-  assert.ok(a.roster.right<=162 && Number.isFinite(a.frontLeftPlayableMinScreenX));
+  assert.ok(a.endTurnGlyph.includes('⟫') && a.endTurnBrackets==='block' && a.endTurnOpacity===1 && a.minimapOpacity===1,
+    `Permanent brackets invalid: ${a.endTurnGlyph} / ${a.endTurnBrackets} / ${a.endTurnOpacity} / ${a.minimapOpacity}`);
+  const activeRosterBrackets=a.rosterBracketStates.filter(s=>s.afterOpacity>0);
+  assert.equal(activeRosterBrackets.length,1,`Expected exactly 1 active roster bracket, got ${JSON.stringify(activeRosterBrackets)}`);
+  assert.ok(activeRosterBrackets[0].selected && activeRosterBrackets[0].afterOpacity===1);
+  assert.ok(a.rosterBracketStates.filter(s=>!s.selected).every(s=>s.afterOpacity===0),'Inactive roster cards must have opacity 0 brackets at rest');
+  assert.ok(a.slotBracketStates.filter(s=>!s.active).every(s=>s.afterOpacity===0),'Inactive gear slots must have opacity 0 brackets at rest');
+  assert.ok(a.slotBracketStates.filter(s=>s.active).every(s=>s.afterOpacity===1),'Active gear slots must have opacity 1 brackets');
+  assert.ok(a.roster.right<=150 && Number.isFinite(a.frontLeftPlayableMinScreenX));
   assert.equal(a.rosterOverlapPlayablePx+a.verticalOverflow+brokenImages+errors.length,0);
   assert.ok(a.squads.length===13 && a.squads.includes('БТР'));
   assert.ok(tooltip.includes('УРОН') && tooltip.includes('ДИСТ'));

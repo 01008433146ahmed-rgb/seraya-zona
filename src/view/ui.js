@@ -4240,6 +4240,20 @@ export class UIManager {
    * double breathing capture ring on active squad, live camera frustum cone (Overview & SquadCam),
    * and fog-of-war-strict spotted enemy bearing rings.
    */
+  toggleMinimapCollapsed(forceState = null) {
+    const wrap = this._el('hud6a-minimap');
+    if (!wrap) return false;
+    const next = typeof forceState === 'boolean' ? forceState : !this._minimapCollapsed;
+    this._minimapCollapsed = Boolean(next);
+    wrap.classList.toggle('is-collapsed', this._minimapCollapsed);
+    const tog = this._el('hud6a-mm-toggle');
+    if (tog) tog.setAttribute('aria-expanded', this._minimapCollapsed ? 'false' : 'true');
+    if (!this._minimapCollapsed && this._lastState) {
+      this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
+    }
+    return this._minimapCollapsed;
+  }
+
   syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
     const wrap = this._el('hud6a-minimap');
     const cv = this._el('hud6a-minimap-cv');
@@ -4249,6 +4263,12 @@ export class UIManager {
       this._minimapLang = lang;
       wrap.setAttribute('aria-label', t(lang, 'hud6a.minimap_label'));
       cv.setAttribute('title', t(lang, 'hud6a.minimap_tip'));
+      const tog = this._el('hud6a-mm-toggle');
+      if (tog) {
+        const tipTxt = t(lang, 'hud6a.minimap_toggle_tip');
+        tog.setAttribute('title', tipTxt);
+        tog.setAttribute('aria-label', tipTxt);
+      }
     }
 
     const hardHide = Boolean(
@@ -4261,7 +4281,7 @@ export class UIManager {
     }
     if (wrap.style.opacity !== '') wrap.style.opacity = '';
     if (wrap.style.pointerEvents !== '') wrap.style.pointerEvents = '';
-    if (hardHide || opacityOnly) return;
+    if (hardHide || opacityOnly || this._minimapCollapsed) return;
 
     // Pause animation when tab hidden or pause/settings modal is open
     const isHiddenDoc = typeof document !== 'undefined' && document.hidden;
@@ -4280,8 +4300,8 @@ export class UIManager {
 
     const dpr = typeof window !== 'undefined' ? Math.min(2, window.devicePixelRatio || 1) : 1;
     const isCompact = typeof window !== 'undefined' && window.innerWidth <= 1440;
-    const cssW = isCompact ? 156 : 178;
-    const cssH = isCompact ? 92 : 104;
+    const cssW = isCompact ? 176 : 206;
+    const cssH = isCompact ? 104 : 122;
     const backW = Math.round(cssW * dpr);
     const backH = Math.round(cssH * dpr);
     if (cv.width !== backW || cv.height !== backH) {
@@ -4291,14 +4311,19 @@ export class UIManager {
 
     const gw = Math.max(1, state.width || state.grid[0]?.length || 1);
     const gh = Math.max(1, state.height || state.grid.length || 1);
+    const isBakhmut = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
     const pad = 4;
-    const cellSize = Math.min((cssW - pad * 2) / gw, (cssH - pad * 2) / gh);
-    const mapW = cellSize * gw;
-    const mapH = cellSize * gh;
-    const offX = (cssW - mapW) * 0.5;
-    const offY = (cssH - mapH) * 0.5;
+    const minTileX = isBakhmut ? -3.8 : 0;
+    const maxTileX = isBakhmut ? 23.2 : gw;
+    const minTileY = isBakhmut ? -4.8 : 0;
+    const maxTileY = isBakhmut ? gh + 0.4 : gh;
+    const spanX = maxTileX - minTileX;
+    const spanY = maxTileY - minTileY;
+    const cellSize = Math.min((cssW - pad * 2) / spanX, (cssH - pad * 2) / spanY);
+    const offX = (cssW - spanX * cellSize) * 0.5 - minTileX * cellSize;
+    const offY = (cssH - spanY * cellSize) * 0.5 - minTileY * cellSize;
 
-    const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 178, cssH: 104 });
+    const proj = this._mmProj || (this._mmProj = { offX: 0, offY: 0, cellSize: 1, gw: 1, gh: 1, cssW: 206, cssH: 122 });
     proj.offX = offX;
     proj.offY = offY;
     proj.cellSize = cellSize;
@@ -4307,7 +4332,7 @@ export class UIManager {
     proj.cssW = cssW;
     proj.cssH = cssH;
 
-    // Static background signature (rebuilt only on scenario/size/breach change)
+    // Static contour-graphite architectural layer (rebuilt only on scenario/size/breach change)
     let bldgHash = 0;
     for (let gy = 0; gy < gh; gy++) {
       const row = state.grid[gy];
@@ -4318,7 +4343,7 @@ export class UIManager {
         else if (tp === 'ruins') bldgHash = (bldgHash + (gx + 3) * 13 + (gy + 5) * 7) | 0;
       }
     }
-    const bgSig = `${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
+    const bgSig = `v2_contour|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
     if (bgSig !== this._minimapBgSig || !this._minimapBgCanvas) {
       this._minimapBgSig = bgSig;
       if (!this._minimapBgCanvas) {
@@ -4329,99 +4354,146 @@ export class UIManager {
       const bctx = this._minimapBgCanvas.getContext('2d');
       if (bctx) {
         bctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        // Matte dark graphite base across full canvas
-        bctx.fillStyle = '#0B0F15';
+        const wxToX = (wx) => offX + (wx / 2.0) * cellSize;
+        const wzToY = (wz) => offY + (wz / 2.0) * cellSize;
+
+        // 1) Calm matte dark-graphite asphalt/ground base (`#12161b`, ZERO noisy cell dot grid!)
+        bctx.fillStyle = '#12161b';
         bctx.fillRect(0, 0, cssW, cssH);
 
-        // Seamless coordinate grid across entire canvas including side margins
-        const gridStep = Math.max(8, cellSize * 2);
-        bctx.strokeStyle = 'rgba(125, 145, 166, 0.08)';
-        bctx.lineWidth = 0.6;
-        bctx.beginPath();
-        const startX = offX - Math.ceil(offX / gridStep) * gridStep;
-        for (let x = startX; x <= cssW; x += gridStep) {
-          const sx = Math.round(x) + 0.5;
-          bctx.moveTo(sx, 0);
-          bctx.lineTo(sx, cssH);
-        }
-        const startY = offY - Math.ceil(offY / gridStep) * gridStep;
-        for (let y = startY; y <= cssH; y += gridStep) {
-          const sy = Math.round(y) + 0.5;
-          bctx.moveTo(0, sy);
-          bctx.lineTo(cssW, sy);
-        }
-        bctx.stroke();
-
-        // Subtle sector playable bounds hairline
-        bctx.strokeStyle = 'rgba(125, 145, 166, 0.14)';
-        bctx.lineWidth = 0.7;
-        bctx.strokeRect(offX, offY, mapW, mapH);
-
-        // Terrain & architectural CAD building footprints
-        for (let gy = 0; gy < gh; gy++) {
-          const row = state.grid[gy];
-          if (!row) continue;
-          for (let gx = 0; gx < gw; gx++) {
-            const tile = row[gx];
-            if (!tile) continue;
-            const tp = tile.type;
-            const rx = offX + gx * cellSize;
-            const ry = offY + gy * cellSize;
-            if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
-              bctx.fillStyle = 'rgba(22, 28, 36, 0.78)';
-              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-            } else if (tp === 'water') {
-              bctx.fillStyle = 'rgba(16, 28, 40, 0.80)';
-              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-            } else if (tp === 'forest') {
-              bctx.fillStyle = 'rgba(18, 28, 24, 0.72)';
-              bctx.fillRect(rx, ry, cellSize + 0.3, cellSize + 0.3);
-            } else if (tp === 'building' || tp === 'urban_block') {
-              bctx.fillStyle = 'rgba(28, 36, 46, 0.88)';
-              bctx.fillRect(rx + 0.4, ry + 0.4, Math.max(1, cellSize - 0.8), Math.max(1, cellSize - 0.8));
-              bctx.strokeStyle = 'rgba(136, 156, 178, 0.36)';
-              bctx.lineWidth = 0.9;
-              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
-            } else if (tp === 'ruins' || tp === 'barricade' || tp === 'bunker') {
-              bctx.fillStyle = 'rgba(24, 30, 38, 0.82)';
-              bctx.fillRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
-              bctx.strokeStyle = 'rgba(120, 138, 158, 0.24)';
-              bctx.lineWidth = 0.7;
-              bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, cellSize - 1.0), Math.max(1, cellSize - 1.0));
+        // 2) Northern pine forest band behind PO-2 (`y < 0`, muted dark-olive `#1c261e`) + thin PO-2 fence line with central entrance
+        if (isBakhmut) {
+          const yPo2 = wzToY(-0.3);
+          bctx.fillStyle = '#1c261e';
+          bctx.fillRect(0, 0, cssW, Math.max(0, yPo2));
+          // Subtle avenue & internal street bands (calm slate-graphite, ZERO bright white parking lines!)
+          bctx.fillStyle = '#161b21';
+          bctx.fillRect(0, wzToY(20.0), cssW, wzToY(26.0) - wzToY(20.0));
+          bctx.fillRect(wxToX(0), wzToY(0), wxToX(36) - wxToX(0), wzToY(2.2) - wzToY(0));
+          // Thin PO-2 concrete fence wall with central forest entrance gap (`wx = 15.8..20.2`)
+          bctx.strokeStyle = 'rgba(168, 184, 200, 0.45)';
+          bctx.lineWidth = 1.1;
+          bctx.beginPath();
+          bctx.moveTo(wxToX(0), yPo2);
+          bctx.lineTo(wxToX(15.8), yPo2);
+          bctx.moveTo(wxToX(20.2), yPo2);
+          bctx.lineTo(wxToX(36.0), yPo2);
+          bctx.stroke();
+        } else {
+          for (let gy = 0; gy < gh; gy++) {
+            const row = state.grid[gy];
+            if (!row) continue;
+            for (let gx = 0; gx < gw; gx++) {
+              const tp = row[gx]?.type;
+              if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
+                bctx.fillStyle = '#171c22';
+                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+              } else if (tp === 'forest') {
+                bctx.fillStyle = '#1c261e';
+                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+              } else if (tp === 'water') {
+                bctx.fillStyle = '#14202c';
+                bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
+              }
             }
           }
         }
 
-        // 4 subtle steel L-shaped corner visors (5px legs)
-        const vLen = 5;
-        const vPad = 3;
-        bctx.strokeStyle = 'rgba(148, 168, 188, 0.42)';
-        bctx.lineWidth = 1;
-        bctx.beginPath();
-        // Top-left
-        bctx.moveTo(vPad, vPad + vLen); bctx.lineTo(vPad, vPad); bctx.lineTo(vPad + vLen, vPad);
-        // Top-right
-        bctx.moveTo(cssW - vPad - vLen, vPad); bctx.lineTo(cssW - vPad, vPad); bctx.lineTo(cssW - vPad, vPad + vLen);
-        // Bottom-left
-        bctx.moveTo(vPad, cssH - vPad - vLen); bctx.lineTo(vPad, cssH - vPad); bctx.lineTo(vPad + vLen, cssH - vPad);
-        // Bottom-right
-        bctx.moveTo(cssW - vPad - vLen, cssH - vPad); bctx.lineTo(cssW - vPad, cssH - vPad); bctx.lineTo(cssW - vPad, cssH - vPad - vLen);
-        bctx.stroke();
+        // Helper: draw crisp dark-slate roof rectangle (`#262e37`) with 1px steel contour (`rgba(168,184,200,0.42)`) + optional ruin hatching
+        const drawRoofRect = (wx0, wz0, wx1, wz1, hatchRects = null, muted = false) => {
+          const rx = wxToX(wx0), ry = wzToY(wz0);
+          const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
+          bctx.fillStyle = muted ? '#1e252d' : '#262e37';
+          bctx.fillRect(rx, ry, rw, rh);
+          bctx.strokeStyle = muted ? 'rgba(168, 184, 200, 0.28)' : 'rgba(168, 184, 200, 0.42)';
+          bctx.lineWidth = 1;
+          bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
+          if (hatchRects && hatchRects.length) {
+            bctx.save();
+            for (const [hx0, hz0, hx1, hz1] of hatchRects) {
+              const bx = wxToX(hx0), by = wzToY(hz0);
+              const bw = Math.max(1, wxToX(hx1) - bx), bh = Math.max(1, wzToY(hz1) - by);
+              bctx.fillStyle = 'rgba(12, 16, 20, 0.48)';
+              bctx.fillRect(bx, by, bw, bh);
+              bctx.beginPath();
+              bctx.rect(bx, by, bw, bh);
+              bctx.clip();
+              bctx.strokeStyle = 'rgba(168, 184, 200, 0.34)';
+              bctx.lineWidth = 0.75;
+              bctx.beginPath();
+              for (let d = -bh; d < bw + bh; d += 3.2) {
+                bctx.moveTo(bx + d, by);
+                bctx.lineTo(bx + d - bh, by + bh);
+              }
+              bctx.stroke();
+            }
+            bctx.restore();
+          }
+        };
+
+        // 3) Group contiguous playable building tiles into clean merged roof blocks (zero jagged per-cell grid!)
+        const seen = new Uint8Array(gw * gh);
+        const isBldg = (gx, gy) => {
+          const tp = state.grid[gy]?.[gx]?.type;
+          return tp === 'building' || tp === 'urban_block';
+        };
+        for (let gy = 0; gy < gh; gy++) {
+          for (let gx = 0; gx < gw; gx++) {
+            if (seen[gy * gw + gx] || !isBldg(gx, gy)) continue;
+            let xMax = gx;
+            while (xMax + 1 < gw && !seen[gy * gw + (xMax + 1)] && isBldg(xMax + 1, gy)) xMax++;
+            let yMax = gy;
+            outer: while (yMax + 1 < gh) {
+              for (let tx = gx; tx <= xMax; tx++) {
+                if (seen[(yMax + 1) * gw + tx] || !isBldg(tx, yMax + 1)) break outer;
+              }
+              yMax++;
+            }
+            for (let ty = gy; ty <= yMax; ty++) {
+              for (let tx = gx; tx <= xMax; tx++) seen[ty * gw + tx] = 1;
+            }
+            let wx0 = gx * 2, wz0 = gy * 2, wx1 = (xMax + 1) * 2, wz1 = (yMax + 1) * 2;
+            let hatches = null;
+            if (isBakhmut) {
+              if (gx === 0 && gy === 8) {
+                // front_left_6x2: right breach bay hatched
+                hatches = [[7.4, 16.0, 12.0, 20.0]];
+              } else if (gx === 15 && gy === 5) {
+                // east_back_gutted_3x2: central collapse cavity hatched
+                hatches = [[30.8, 10.6, 35.2, 13.8]];
+              } else if (gx === 15 && gy === 8) {
+                // east_front_ruin: seamlessly extend east wing to wx = 45.6m with left/center breach hatch
+                wx1 = 45.6;
+                hatches = [[30.0, 16.0, 39.8, 20.0]];
+              }
+            }
+            drawRoofRect(wx0, wz0, wx1, wz1, hatches, false);
+          }
+        }
+
+        // Adjacent outskirts buildings of real Bakhmut quarter (NW house, lower-left wing, NE-1..3; ZERO parking lines!)
+        if (isBakhmut) {
+          drawRoofRect(-7.0, -9.0, -3.2, 4.6, null, true);                    // СЗ-дом
+          drawRoofRect(-6.0, 11.2, -2.2, 21.5, null, true);                   // Нижний левый корпус
+          drawRoofRect(24.9, -6.45, 33.3, -2.65, [[30.8, -6.45, 33.3, -2.65]], true); // СВ-1
+          drawRoofRect(36.42, -8.55, 41.38, -1.15, [[36.42, -4.0, 38.9, -1.15]], true); // СВ-2
+          drawRoofRect(41.55, -3.45, 44.85, 9.35, null, true);                // СВ-3
+        }
       }
     }
 
-    // 1. Blit cached static CAD layer (1:1 backing pixels)
+    // 1. Blit cached static contour layer (1:1 backing pixels)
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.drawImage(this._minimapBgCanvas, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. Fog of war dim (strictly read-only from state.fog)
+    // 2. Subtle Fog of war dim (strictly read-only from state.fog)
     const fogGrid = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
     const revealAll = Boolean(uiState?.revealAll);
     if (fogGrid && !revealAll) {
-      ctx.fillStyle = 'rgba(7, 10, 14, 0.44)';
+      ctx.fillStyle = 'rgba(8, 11, 15, 0.32)';
       for (let gy = 0; gy < gh; gy++) {
         const fRow = fogGrid[gy];
         if (!fRow) continue;
@@ -4434,18 +4506,7 @@ export class UIManager {
       }
     }
 
-    // 3. Soft smoky-steel scan gradient sweeping top-to-bottom every 4.0s (ZERO neon!)
-    const scanBandH = cssH * 0.28;
-    const scanPhase = (t0 % 4000) / 4000;
-    const scanTopY = -scanBandH + scanPhase * (cssH + scanBandH * 2);
-    const scanGrad = ctx.createLinearGradient(0, scanTopY, 0, scanTopY + scanBandH);
-    scanGrad.addColorStop(0, 'rgba(142, 168, 194, 0)');
-    scanGrad.addColorStop(0.5, 'rgba(142, 168, 194, 0.14)');
-    scanGrad.addColorStop(1, 'rgba(142, 168, 194, 0)');
-    ctx.fillStyle = scanGrad;
-    ctx.fillRect(0, Math.max(0, scanTopY), cssW, Math.min(cssH, scanTopY + scanBandH) - Math.max(0, scanTopY));
-
-    // 4. Live camera frustum cone (Overview & SquadCam) + dynamic header sector code
+    // 3. Live translucent white camera FOV trapezoid (Overview & SquadCam) + dynamic header sector code
     const cam = renderer3d?.camera;
     const hasCamTarget = Boolean(
       cam && (
@@ -4461,9 +4522,9 @@ export class UIManager {
       const camX = offX + tileX * cellSize;
       const camY = offY + tileY * cellSize;
 
-      // Sector grid label (A..D / А..Г x 1..4; starting view = С-3 / C-3)
+      // Sector grid label (A..D / А..Г x 1..4; default southern Overview = СЕКТОР С-4 / SECTOR C-4)
       const colIdx = Math.max(0, Math.min(3, Math.floor((tileX / gw) * 4)));
-      const rowIdx = Math.max(0, Math.min(3, Math.floor((tileY / gh) * 4)));
+      const rowIdx = Math.max(0, Math.min(3, Math.floor(((tileY + 1.5) / gh) * 4)));
       const colLetter = lang === 'en'
         ? (colIdx === 0 ? 'A' : colIdx === 1 ? 'B' : colIdx === 2 ? 'C' : 'D')
         : (colIdx === 0 ? 'А' : colIdx === 1 ? 'Б' : colIdx === 2 ? 'С' : 'Г');
@@ -4491,9 +4552,9 @@ export class UIManager {
       const dist = Number.isFinite(cam.distance) ? cam.distance : (Number.isFinite(cam.dist) ? cam.dist : 24);
       const isSq = Boolean(uiState?.squadCamActive || renderer3d?.isSquadCamActive?.());
       const backDist = isSq ? 4 : Math.max(8, Math.min(18, dist * 0.42));
-      const fwdDist = isSq ? 24 : Math.max(16, Math.min(32, dist * 0.68));
-      const nearHalf = isSq ? 3.5 : Math.max(7, Math.min(15, dist * 0.32));
-      const farHalf = isSq ? 16 : Math.max(16, Math.min(32, dist * 0.72));
+      const fwdDist = isSq ? 24 : Math.max(16, Math.min(34, dist * 0.72));
+      const nearHalf = isSq ? 3.5 : Math.max(7, Math.min(16, dist * 0.34));
+      const farHalf = isSq ? 16 : Math.max(16, Math.min(34, dist * 0.76));
 
       const x0 = camX - fx * backDist;
       const y0 = camY - fz * backDist;
@@ -4507,22 +4568,30 @@ export class UIManager {
       ctx.lineTo(x1 + px * farHalf, y1 + pz * farHalf);
       ctx.lineTo(x0 + px * nearHalf, y0 + pz * nearHalf);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(192, 210, 228, 0.12)';
+      ctx.fillStyle = 'rgba(226, 236, 246, 0.09)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(192, 210, 228, 0.28)';
+      ctx.strokeStyle = 'rgba(226, 236, 246, 0.42)';
       ctx.lineWidth = 0.9;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 5. Honest allied squads + HQ + double breathing capture ring on active squad + spotted enemy bearing rings
+    // 4. Tactical squad markers: olive-green diamonds for alive allies (white contour on selected) + crimson-red ONLY for visible enemies!
     const selUid = state.selectedUnitId;
     const allUnits = state.units || [];
     let allyDotsDrawn = 0;
     let hqDrawn = 0;
     let visibleEnemyDotsDrawn = 0;
     let hiddenEnemyDotsSkipped = 0;
-    const ringAlpha = 0.69 + 0.19 * Math.sin(t0 * 0.0024);
+    const ringAlpha = 0.72 + 0.18 * Math.sin(t0 * 0.0024);
+    const drawDiamond = (cx, cy, r) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r);
+      ctx.lineTo(cx + r, cy);
+      ctx.lineTo(cx, cy + r);
+      ctx.lineTo(cx - r, cy);
+      ctx.closePath();
+    };
 
     for (let i = 0; i < allUnits.length; i++) {
       const u = allUnits[i];
@@ -4535,33 +4604,24 @@ export class UIManager {
         const isHq = Boolean(u.typeId === 'hq' || u.isHq || uDef?.staticObj);
         if (isHq) {
           hqDrawn++;
-          ctx.fillStyle = '#5A8AB5';
+          ctx.fillStyle = '#9BB574';
           ctx.fillRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
-          ctx.strokeStyle = 'rgba(224, 236, 248, 0.9)';
+          ctx.strokeStyle = 'rgba(235, 242, 236, 0.92)';
           ctx.lineWidth = 0.9;
           ctx.strokeRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
-          ctx.fillStyle = '#E8EEF5';
-          ctx.fillRect(cx - 0.8, cy - 0.8, 1.6, 1.6);
         } else {
           allyDotsDrawn++;
           if (u.uid === selUid) {
-            ctx.strokeStyle = `rgba(224, 236, 248, ${ringAlpha.toFixed(3)})`;
-            ctx.lineWidth = 0.95;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 5.2, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.strokeStyle = `rgba(196, 214, 232, ${(ringAlpha * 0.55).toFixed(3)})`;
-            ctx.lineWidth = 0.75;
-            ctx.beginPath();
-            ctx.arc(cx, cy, 7.2, 0, Math.PI * 2);
+            ctx.strokeStyle = `rgba(242, 247, 251, ${ringAlpha.toFixed(3)})`;
+            ctx.lineWidth = 1.0;
+            drawDiamond(cx, cy, 5.4);
             ctx.stroke();
           }
-          ctx.fillStyle = '#6C9CC6';
-          ctx.beginPath();
-          ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+          ctx.fillStyle = '#8FA86A';
+          drawDiamond(cx, cy, 3.0);
           ctx.fill();
-          ctx.strokeStyle = 'rgba(224, 236, 248, 0.85)';
-          ctx.lineWidth = 0.8;
+          ctx.strokeStyle = u.uid === selUid ? '#F2F7FB' : 'rgba(20, 26, 22, 0.85)';
+          ctx.lineWidth = u.uid === selUid ? 1.15 : 0.75;
           ctx.stroke();
         }
       } else {
@@ -4575,23 +4635,21 @@ export class UIManager {
           continue;
         }
         visibleEnemyDotsDrawn++;
-        // Expanding & fading radio-bearing ring (r: 3 -> 10px over 2.2s, alpha: 0.44 -> 0.0)
         const p = ((t0 + ((u.uid || i) * 370)) % 2200) / 2200;
-        const br = 3.0 + p * 7.0;
-        const ba = 0.44 * (1.0 - p);
+        const br = 3.0 + p * 6.5;
+        const ba = 0.42 * (1.0 - p);
         if (ba > 0.015) {
-          ctx.strokeStyle = `rgba(196, 82, 74, ${ba.toFixed(3)})`;
-          ctx.lineWidth = 0.95;
+          ctx.strokeStyle = `rgba(200, 66, 62, ${ba.toFixed(3)})`;
+          ctx.lineWidth = 0.9;
           ctx.beginPath();
           ctx.arc(cx, cy, br, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = '#C4524A';
-        ctx.beginPath();
-        ctx.arc(cx, cy, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#C8423E';
+        drawDiamond(cx, cy, 2.9);
         ctx.fill();
-        ctx.strokeStyle = 'rgba(244, 198, 194, 0.75)';
-        ctx.lineWidth = 0.7;
+        ctx.strokeStyle = 'rgba(246, 206, 204, 0.82)';
+        ctx.lineWidth = 0.75;
         ctx.stroke();
       }
     }
@@ -11608,7 +11666,12 @@ export class UIManager {
     if (mmHdr) {
       mmHdr.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
       mmHdr.addEventListener('mousedown', (e) => { e.stopPropagation(); });
-      mmHdr.addEventListener('click', (e) => { e.stopPropagation(); });
+      mmHdr.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (e.target?.closest?.('.hud6a-mm-btns')) return;
+        this.handlers.onUiClick?.();
+        this.toggleMinimapCollapsed();
+      });
     }
 
     // 2D Minimap click & drag-to-pan -> isotropic inverse projection canvasXY -> world tile
@@ -11951,17 +12014,17 @@ export class UIManager {
         }
         if (e.code !== 'KeyF' && e.code !== 'Tab') return;
         const tag = e.target?.tagName;
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.target?.isContentEditable) return;
         const gs = this._el('game-screen');
         if (!gs || gs.classList.contains('hidden')) return;
-        if (document.querySelector('.modal-backdrop:not(.hidden)')) return;
+        if (document.querySelector('.modal-backdrop:not(.hidden), #campaign-modal:not(.hidden), #battle-guide-modal:not(.hidden)')) return;
         if (e.code === 'Tab') {
           e.preventDefault();
           e.stopImmediatePropagation();
           if (document.activeElement?.blur) document.activeElement.blur();
           if (!e.repeat) {
             this.handlers.onUiClick?.();
-            this.handlers.onSquadDockNextSquad?.();
+            this.toggleMinimapCollapsed();
           }
           return;
         }

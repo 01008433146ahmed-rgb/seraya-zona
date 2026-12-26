@@ -148,6 +148,7 @@ uniform float uTime;
 uniform vec2 uCutaway;
 uniform vec4 uWallSilhouette;
 uniform float uCanyonShadow;
+uniform float uUnitSquadFill;
 uniform vec3 uRearZoneDim; // x = rearStartZ, y = rearEndZ, z = dimStrength (0..1)
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
 uniform vec4 uOcclStart; // xyz = camera eye, w = fade strength (0..1)
@@ -401,16 +402,16 @@ void main() {
     return;
   }
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
-    // Distant horizon city LOD silhouettes (wz = -58..-105 m) immersed in cold ash-slate mist (fog 0.58..0.84, zero bright edges).
+    // Distant horizon city LOD silhouettes (wz = -58..-105 m) in ash-slate mist with legible tonal contrast (15..26 luma below mist).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
     float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
-    float shade = .72 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .22 * pane * isWall;
-    vec3 bldg = vCol * shade;
-    float distT = clamp((-vWorldPos.z - 58.0) / 47.0, 0.0, 1.0);
-    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 2.1, max(0.0, vPackedMat.x))) * 0.15 : 0.0;
-    float fogK = clamp(0.58 + 0.26 * distT + baseHaze, 0.58, 0.84);
+    float shade = .66 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .24 * pane * isWall;
+    vec3 bldg = vCol * shade * 0.74;
+    float distT = clamp((-vWorldPos.z - 56.0) / 48.0, 0.0, 1.0);
+    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 1.8, max(0.0, vPackedMat.x))) * 0.09 : 0.0;
+    float fogK = clamp(0.45 + 0.24 * distT + baseHaze, 0.45, 0.71);
     vec3 mistCol = vec3(.367, .388, .410) - vec3(.007, .008, .009) * distT;
     gl_FragColor = vec4(mix(bldg, mistCol, fogK), 1.);
     return;
@@ -769,6 +770,10 @@ void main() {
   vec3 ambFloor = (uMatHint < -0.5)
     ? vec3(0.148, 0.182, 0.217)
     : (isArch3D ? vec3(0.346, 0.350, 0.356) : vec3(0.032, 0.040, 0.052));
+  if (uMatHint > 0.5 && uUnitSquadFill > 0.001) {
+    vec3 sqHemiFloor = mix(vec3(0.18, 0.20, 0.22), vec3(0.32, 0.35, 0.38), hemi);
+    ambFloor = mix(ambFloor, sqHemiFloor, uUnitSquadFill);
+  }
   ambient = max(ambient, ambFloor);
   if (uOpaqueTerrain && isArch3D) {
     float skyAccess = smoothstep(0.52, 3.80, vWorldPos.y);
@@ -913,8 +918,15 @@ void main() {
     float sky = .5+.5*N.y;
     float cloth = 1.-smoothstep(.09,.28,vMat.x);
     float weave = 1.+.042*cloth*sin(vLocalPos.x*184.)*cos(vLocalPos.y*230.);
-    float value = .30+.385*sky+.40*key+.28*max(dot(N,L),0.)*sunVis;
-    col = vCol*(value*weave) + .052*col + vec3(.012,.014,.016)*fresnel;
+    // Gentle cool-neutral hemisphere shadow floor + subtle upper-side rim strictly in SquadCam (0 in Overview)
+    float shadowFill = mix(0.0, 0.05 + 0.06 * sky, uUnitSquadFill);
+    float value = (.21 + shadowFill + .27*sky + .28*key + .22*max(dot(N,L),0.)*sunVis);
+    float upSideRim = pow01(1.0 - dot(N, V), 2.6) * smoothstep(-0.10, 0.76, N.y + 0.35 * abs(N.x));
+    vec3 sqRimCol = vec3(0.075, 0.088, 0.102) * (upSideRim * 0.20 * uUnitSquadFill);
+    col = vCol*(value*weave) + .040*col + vec3(.010,.012,.014)*fresnel + sqRimCol;
+  } else if (uMatHint > 0.5 && uUnitSquadFill > 0.001) {
+    float upSideRim = pow01(1.0 - dot(N, V), 2.5) * smoothstep(-0.10, 0.76, N.y + 0.35 * abs(N.x));
+    col += mix(albedo * 0.55, vec3(0.46, 0.52, 0.58), 0.42) * (upSideRim * 0.20 * uUnitSquadFill);
   }
   // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
   float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);
@@ -1675,7 +1687,7 @@ export class ShaderSuite3D {
         'uTint', 'uEmissive', 'uFlir', 'uUseShadow', 'uShadowMap',
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uOpaqueTerrain',
-        'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
+        'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uUnitSquadFill', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
         'uLocalCutBox0', 'uLocalCutBox1', 'uLocalCutWeights', 'uRoofCutWeights', 'uWallSilhouette',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',

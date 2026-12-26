@@ -3741,6 +3741,24 @@ export class Renderer3D {
           const alpha = 0.42 * (1.0 - 0.18 * u) * env * cutFade;
           emitSlot(px, py, pz, sz, 0, grey * 0.95, grey * 0.98, grey * 1.05, alpha, anc.phase * 6.283 + pi * 1.13 + u * 0.72, false);
         }
+      } else if (pKind === 'nw_roof_wisp') {
+        // Light semi-transparent ash-grey smoke wisp curling from the NW roof burn toward the east cornice (0 in global СРЕЗ).
+        const NW_PUFFS = 11;
+        emitSlot(anc.x + 0.14, anc.y + 0.12, anc.z + 0.06, 0.88 * scale, 0, 0.14, 0.15, 0.17, 0.44 * cutFade, anc.phase, false);
+        for (let pi = 0; pi < NW_PUFFS; pi++) {
+          const u = ((fxT * 0.058 + anc.phase + pi / NW_PUFFS) % 1.0 + 1.0) % 1.0;
+          const env = smooth01(0.0, 0.11, u) * (1.0 - smooth01(0.48, 1.0, u));
+          if (env <= 0.01) continue;
+          const lobeAng = pi * 2.39996 + u * 2.9;
+          const lobeRad = (0.14 + 0.44 * Math.pow(u, 0.82)) * scale;
+          const px = anc.x + u * 1.55 * scale + Math.cos(lobeAng) * lobeRad;
+          const py = anc.y + u * 4.45 * scale;
+          const pz = anc.z - u * 0.48 * scale + Math.sin(lobeAng) * lobeRad * 0.72;
+          const sz = (0.86 + 1.72 * Math.pow(u, 0.78)) * scale;
+          const grey = (pi % 3 === 0 ? 0.34 : 0.46) + 0.10 * u;
+          const alpha = 0.42 * (1.0 - 0.16 * u) * env * cutFade;
+          emitSlot(px, py, pz, sz, 0, grey * 0.95, grey * 0.98, grey * 1.04, alpha, anc.phase * 6.283 + pi * 1.15 + u * 0.74, false);
+        }
       } else {
         // Moderate bluish-charcoal smoldering plumes from front_left_6x2, east_back_gutted_3x2, NE-1 & far NW roof hearth
         const SMOLDER_PUFFS = 8;
@@ -25850,7 +25868,7 @@ export class Renderer3D {
         }
       }
 
-      // 3) Deep recessed multi-layered ember hearth at pit floor (`wy = rY - 0.35 m`) + burnt #191512 roof rafters spanning the pit!
+      // 3) Deep recessed multi-layered ember hearth at pit floor (`wy = rY - 0.35 m`) + jagged charred ruberoid/slab teeth + soot fan to east cornice!
       emitDeepEmberCrevice3D(targetMb, hx - 0.05, pitY + 0.01, hz + 0.06, 0.68, 0.62, 0.88, 887);
       const rafters = [
         { x: hx - 0.28, y: rY - 0.11, z: hz - 0.42, len: 1.52, yaw: 0.08, tilt: 0.14 },
@@ -25863,6 +25881,30 @@ export class Renderer3D {
           topCol: sootCol, sideBotCol: [158 / 255, 71 / 255, 24 / 255], rotY: rf.yaw, rotZ: rf.tilt, noBottom: true, spec: archFireMat, heat: 0.22
         });
       }
+      // Jagged upturned/sagged scorched bitumen & broken roof-slab chunks breaking the square silhouette
+      const rimChips = [
+        { x: hx - 0.72, z: hz - 0.78, w: 0.56, d: 0.34, ry: 0.36, rz: -0.24, c: spallC },
+        { x: hx + 0.64, z: hz - 0.86, w: 0.62, d: 0.38, ry: -0.28, rz: 0.22, c: tarCol },
+        { x: hx + 0.78, z: hz + 0.18, w: 0.52, d: 0.44, ry: 0.18, rz: 0.28, c: spallC },
+        { x: hx - 0.66, z: hz + 0.72, w: 0.58, d: 0.36, ry: -0.42, rz: -0.20, c: sootCol },
+        { x: hx + 0.48, z: hz + 0.84, w: 0.48, d: 0.32, ry: 0.54, rz: 0.18, c: spallC }
+      ];
+      for (const ch of rimChips) {
+        targetMb.addBox(ch.x, rY + 0.02, ch.z, ch.w, 0.085, ch.d, ch.c, {
+          topCol: sootCol, sideCol: spallC, rotY: ch.ry, rotZ: ch.rz, taperTopX: 0.72, noBottom: true, spec: 0.04, heat: 0.0
+        });
+      }
+      // Irregular dark soot plume streaking across the tar roof from the burn pit toward the east cornice above burning 4F windows (`x = cx + w/2`)
+      const eastEdge = cx + w * 0.5 - 0.14;
+      const deepSoot = [0.008, 0.009, 0.011];
+      const midSoot  = [0.018, 0.020, 0.024];
+      qUp([hx + 0.35, rY + 0.014, hz - 0.95], [eastEdge, rY + 0.014, hz - 0.42], [eastEdge, rY + 0.014, hz + 1.65], [hx + 0.25, rY + 0.014, hz + 1.05], deepSoot, 0.02, 0.0);
+      qUp([hx - 0.15, rY + 0.012, hz + 0.75], [eastEdge, rY + 0.012, hz + 1.45], [eastEdge, rY + 0.012, hz + 2.75], [hx - 0.55, rY + 0.012, hz + 1.85], midSoot, 0.02, 0.0);
+      qUp([hx - 1.15, rY + 0.011, hz - 1.45], [hx + 0.55, rY + 0.011, hz - 1.55], [hx + 0.75, rY + 0.011, hz - 0.72], [hx - 0.85, rY + 0.011, hz - 0.68], midSoot, 0.02, 0.0);
+      // Dark scorched parapet smudge directly above the 4F fire windows on east cornice
+      targetMb.addBox(eastEdge + 0.04, rY + 0.06, hz + 0.58, 0.18, 0.12, 2.35, deepSoot, {
+        topCol: deepSoot, noBottom: true, spec: 0.02, heat: 0.0
+      });
       void d;
     };
 
@@ -25897,7 +25939,7 @@ export class Renderer3D {
       { x: 37.25, z: 10.45, smokeY: 1.92, smokeOnly: true, smokeScale: 1.95, kind: 'main_column' },
       { x: 37.55, z: -2.45, smokeY: 3.18, smokeOnly: true, smokeScale: 1.25, kind: 'ne2_dense' },
       { x: 32.08, z: -4.25, smokeY: 3.82, smokeOnly: true, smokeScale: 1.04, kind: 'smolder' },
-      { x: -5.05, z: -4.65, smokeY: 4.78, smokeOnly: true, smokeScale: 0.96, kind: 'smolder' }
+      { x: -5.05, z: -4.65, smokeY: 4.86, smokeOnly: true, smokeScale: 1.02, kind: 'nw_roof_wisp' }
     ] : null;
     this._eastRuinEmberCrevices = westStreet ? null : [
       { x: 37.65, z: 9.28, smokeY: 1.92, smokeOnly: true, smokeScale: 1.89 },
@@ -38574,6 +38616,10 @@ export class Renderer3D {
     if (P.u.uCanyonShadow) {
       const canyonShadowVal = clamp((this._canyonFactor || 0) * (this._squadCamDimFactor || 0), 0, 1);
       gl.uniform1f(P.u.uCanyonShadow, canyonShadowVal);
+    }
+    if (P.u.uUnitSquadFill) {
+      const sqUnitFill = (flirModeVal > 0.5) ? 0.0 : clamp(this._squadBlend || 0, 0, 1);
+      gl.uniform1f(P.u.uUnitSquadFill, sqUnitFill);
     }
     if (P.u.uRearZoneDim) {
       const mapH = Math.max(8, state.height || 14);
