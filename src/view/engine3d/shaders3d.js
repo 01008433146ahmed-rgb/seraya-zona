@@ -118,7 +118,7 @@ uniform sampler2D uNorm1;
 uniform sampler2D uTex2;  // Raw Donbas Soil & Autumn Stubble
 uniform sampler2D uNorm2;
 uniform float uHasTextures;
-uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles/units
+uniform float uMatHint; // 0.0 = terrain/buildings/roads, 1.0 = armored vehicles/units, 2.0 = allied SquadCam infantry
 uniform float uShadowTexel;
 uniform bool uOpaqueTerrain;
 uniform float uAlpha;
@@ -798,6 +798,14 @@ void main() {
       vec3 rimTone = mix(uSkyCol * 1.15, vec3(0.96, 0.86, 0.74), 0.52);
       col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * mix(1.0, 0.58, isMatteGear) * streetFogMode);
     }
+  }
+  // Matte 4BO cloth. Leave skin, webbing and weapon metal on the normal PBR path.
+  if (uMatHint > 1.5 && vCol.g > vCol.b * 1.10 && vCol.g >= vCol.r * 0.93) {
+    float diffuse = max(dot(N, L), 0.0) * sunVis;
+    float weave = 0.96 + 0.04 * sin(vLocalPos.x * 58.0) * cos(vLocalPos.y * 64.0);
+    float dye = 0.54 + 0.50 * smoothstep(0.06, 0.36, vCol.g);
+    vec3 cloth = vec3(0.36, 0.416, 0.279) * (0.50 + 0.34 * hemi + 0.55 * diffuse);
+    col = cloth * (weave * dye) + col * 0.22;
   }
   // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
   float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);

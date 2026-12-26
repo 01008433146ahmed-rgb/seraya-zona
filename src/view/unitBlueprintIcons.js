@@ -337,7 +337,7 @@ export function getActionIconInnerSvg(iconKey) {
 /* ═══════════════════════════════════════════════════════════════════════════════
    Stage 2.24b-fix (?v=224e): Full-Width Monochrome White-Steel Engineering CAD
    Weapon & Munition Blueprints (`viewBox="0 0 240 48"`, transparent background).
-   - Coordinate grid is rendered seamlessly on 100% of `#hud6a-unit-card` via CSS
+   - One profile layer on a matte steel card.
      (zero black side boxes, zero embedded opaque rects).
    - Strictly monochrome white-steel palette (`#E8EEF2` / `#AEB6BF` / `#8E969F`),
      ZERO blue/cyan dimension lines, arrows, ticks, or dots.
@@ -345,7 +345,7 @@ export function getActionIconInnerSvg(iconKey) {
    Cached once per weapon key -> 0 per-frame allocations.
    ═══════════════════════════════════════════════════════════════════════════════ */
 
-const CAD_W = '#E8EEF2';
+const CAD_W = '#c8d2dc';
 const CAD_M = '#AEB6BF';
 const CAD_D = '#8E969F';
 
@@ -380,7 +380,19 @@ export function normalizeWeaponCadKey(rawKey) {
 }
 
 function _buildAk74mCad() {
-  const p = [];
+  // Solid blued steel under the engraved outlines of the same side profile.
+  const p = [`<defs><linearGradient id="uc-blued-steel" x2="0" y2="1">
+    <stop stop-color="#8e97a0"/><stop offset=".42" stop-color="#535f69"/>
+    <stop offset="1" stop-color="#383f47"/></linearGradient></defs>
+    <g stroke="none" fill="url(#uc-blued-steel)">
+      <path d="M8 14.5L59 13.8V21L13 31.8H8Z"/>
+      <path d="M59 13.5L63.5 9.2H122L126 12.6V21.2H59Z"/>
+      <path d="M66 21.2L59.5 40.5L68.8 42L75.5 21.2Z"/>
+      <path d="M94.5 21.2C96.2 30.8 102.5 39.8 111.5 45.2L122.2 42C113.8 36.2 108.4 28.8 106.8 21.2Z"/>
+      <path d="M126 13.8H171L172.5 19.8L167.5 21.2H129L126 19.6Z"/>
+      <path d="M140.5 9.8H170L172 11.6V13.4H140.5Z"/>
+      <path d="M172 14H217.5V13H232.5V17.6H217.5V16.6H172Z"/>
+    </g>`];
   // 1. Folding polymer buttstock (x=8..58)
   p.push(_pth('M8 14.5 L8 31.0 L13 31.8 L56 21.8 L59 20.4 L59 13.8 L48 14.0 Z', CAD_W, 1.15, 0.96));
   p.push(_ln(10.8, 15.0, 10.8, 31.2, CAD_M, 0.7, 0.65));

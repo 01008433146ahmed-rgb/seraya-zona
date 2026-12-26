@@ -290,19 +290,19 @@ function resolveScenarioById(id) {
 
 const ASSAULT_SVG = Object.freeze({
   // Multi-layered Dota/Lineage-style inline tactical weapon SVGs (0 external assets, cdnHits = 0)
-  mg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M4 14.5l6-2.5h4.5l2.5-3h15.5l2.2 1.8h12.8l2 1.2-2 1.5H36.5l-2 2.2H20l-2.5 5.2h-4.2l1.8-5.2H6.5L4 17z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><rect x="22" y="15.7" width="7.2" height="6.8" rx="1.1" fill="#f59e0b" fill-opacity="0.34" stroke="currentColor" stroke-width="1.35"/><path d="M23.8 17.6h3.6M23.8 19.8h3.6" stroke="#fde68a" stroke-width="1.1" stroke-linecap="round"/><path d="M25.5 9V6.2h5.2V9M36.5 13.5l3.6 7.8M38.5 13.5l-2.6 7.8M49.5 11.4v3.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M18 11.2h12.5" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1" stroke-linecap="round"/></svg>',
-  grenade: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="21" y="8" width="14" height="15" rx="6.2" fill="#10b981" fill-opacity="0.26" stroke="currentColor" stroke-width="1.55"/><path d="M25 8V4.2h6V8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.4"/><path d="M31 5h4.5c2 0 3.5 1.5 3.5 3.6v4.6l-2.2 1.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.5" cy="5.8" r="2.3" stroke="#fde68a" stroke-width="1.4"/><path d="M21.8 12.2h12.4M21.8 16.5h12.4M25.5 8.5v14M30.5 8.5v14" stroke="currentColor" stroke-opacity="0.72" stroke-width="1.15"/><path d="M24.2 10.6v8.5" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.1" stroke-linecap="round"/></svg>',
-  smoke: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="19" y="10" width="11" height="13.5" rx="2" fill="#94a3b8" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5"/><path d="M19.5 14h10M19.5 19h10" stroke="#e2e8f0" stroke-width="1.25"/><path d="M22.2 10V7.2h4.6V10" stroke="currentColor" stroke-width="1.35"/><circle cx="17.2" cy="8.4" r="1.8" stroke="#fde68a" stroke-width="1.3"/><path d="M28 7.5c2-3.2 6-3.8 8.8-1.8 2.8-1.2 6.4.4 6.8 3.2 2.4.8 3.2 3.6 1.2 5.4-1.6 1.5-4.8 1.2-6.4-.4-1.8 1.2-4.6.8-6-1" fill="#cbd5e1" fill-opacity="0.22" stroke="#e2e8f0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-  rpg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M2.5 8.5l4.2 3v3l-4.2 3z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><rect x="6.7" y="11" width="30.3" height="4" rx="0.8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><rect x="15.5" y="10.2" width="11" height="5.6" rx="1.2" fill="#d97706" fill-opacity="0.34" stroke="currentColor" stroke-width="1.25"/><path d="M37 11.4l5.2-2.6 11.3 4.2-11.3 4.2-5.2-2.6z" fill="#fb923c" fill-opacity="0.38" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16.5 15.8l-1.4 6.2M26.5 15.8l-1.8 6.2M21 10.2V6.8h4.5v3.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M41.5 11.6l7.5 1.4" stroke="#ffedd5" stroke-width="1.1" stroke-linecap="round"/></svg>',
-  knife: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="6" y="11.2" width="12.5" height="4.4" rx="1.6" fill="#7f1d1d" fill-opacity="0.46" stroke="currentColor" stroke-width="1.45"/><path d="M9.5 11.5v3.8M13 11.5v3.8M18.8 9v8.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><path d="M19.2 10.8h18.5c5.2 0 9.6 2 11.8 3.6-2.8 2-7.2 2.8-13.2 2.8H19.2z" fill="#e2e8f0" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M22 13h16.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round"/><path d="M34 3.5l6.5 19" stroke="#f87171" stroke-width="1.6" stroke-dasharray="2.6 2.2" stroke-linecap="round"/><path d="M36.5 9.2l4.8-2.4M38.5 15.5l4.4 2.2" stroke="#fde68a" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  mg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M4 14.5l6-2.5h4.5l2.5-3h15.5l2.2 1.8h12.8l2 1.2-2 1.5H36.5l-2 2.2H20l-2.5 5.2h-4.2l1.8-5.2H6.5L4 17z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><rect x="22" y="15.7" width="7.2" height="6.8" rx="1.1" fill="#c8d2dc" fill-opacity="0.34" stroke="currentColor" stroke-width="1.35"/><path d="M23.8 17.6h3.6M23.8 19.8h3.6" stroke="#d8dfe6" stroke-width="1.1" stroke-linecap="round"/><path d="M25.5 9V6.2h5.2V9M36.5 13.5l3.6 7.8M38.5 13.5l-2.6 7.8M49.5 11.4v3.2" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M18 11.2h12.5" stroke="#ffffff" stroke-opacity="0.45" stroke-width="1" stroke-linecap="round"/></svg>',
+  grenade: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="21" y="8" width="14" height="15" rx="6.2" fill="#10b981" fill-opacity="0.26" stroke="currentColor" stroke-width="1.55"/><path d="M25 8V4.2h6V8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.4"/><path d="M31 5h4.5c2 0 3.5 1.5 3.5 3.6v4.6l-2.2 1.8" stroke="currentColor" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/><circle cx="19.5" cy="5.8" r="2.3" stroke="#d8dfe6" stroke-width="1.4"/><path d="M21.8 12.2h12.4M21.8 16.5h12.4M25.5 8.5v14M30.5 8.5v14" stroke="currentColor" stroke-opacity="0.72" stroke-width="1.15"/><path d="M24.2 10.6v8.5" stroke="#ffffff" stroke-opacity="0.38" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  smoke: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="19" y="10" width="11" height="13.5" rx="2" fill="#94a3b8" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5"/><path d="M19.5 14h10M19.5 19h10" stroke="#e2e8f0" stroke-width="1.25"/><path d="M22.2 10V7.2h4.6V10" stroke="currentColor" stroke-width="1.35"/><circle cx="17.2" cy="8.4" r="1.8" stroke="#d8dfe6" stroke-width="1.3"/><path d="M28 7.5c2-3.2 6-3.8 8.8-1.8 2.8-1.2 6.4.4 6.8 3.2 2.4.8 3.2 3.6 1.2 5.4-1.6 1.5-4.8 1.2-6.4-.4-1.8 1.2-4.6.8-6-1" fill="#cbd5e1" fill-opacity="0.22" stroke="#e2e8f0" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  rpg: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M2.5 8.5l4.2 3v3l-4.2 3z" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/><rect x="6.7" y="11" width="30.3" height="4" rx="0.8" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><rect x="15.5" y="10.2" width="11" height="5.6" rx="1.2" fill="#8a949e" fill-opacity="0.34" stroke="currentColor" stroke-width="1.25"/><path d="M37 11.4l5.2-2.6 11.3 4.2-11.3 4.2-5.2-2.6z" fill="#c8d2dc" fill-opacity="0.38" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M16.5 15.8l-1.4 6.2M26.5 15.8l-1.8 6.2M21 10.2V6.8h4.5v3.4" stroke="currentColor" stroke-width="1.45" stroke-linecap="round"/><path d="M41.5 11.6l7.5 1.4" stroke="#ffedd5" stroke-width="1.1" stroke-linecap="round"/></svg>',
+  knife: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="6" y="11.2" width="12.5" height="4.4" rx="1.6" fill="#7f1d1d" fill-opacity="0.46" stroke="currentColor" stroke-width="1.45"/><path d="M9.5 11.5v3.8M13 11.5v3.8M18.8 9v8.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round"/><path d="M19.2 10.8h18.5c5.2 0 9.6 2 11.8 3.6-2.8 2-7.2 2.8-13.2 2.8H19.2z" fill="#e2e8f0" fill-opacity="0.28" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M22 13h16.5" stroke="#ffffff" stroke-opacity="0.55" stroke-width="1.1" stroke-linecap="round"/><path d="M34 3.5l6.5 19" stroke="#f87171" stroke-width="1.6" stroke-dasharray="2.6 2.2" stroke-linecap="round"/><path d="M36.5 9.2l4.8-2.4M38.5 15.5l4.4 2.2" stroke="#d8dfe6" stroke-width="1.3" stroke-linecap="round"/></svg>',
   manpads: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="5" y="10.2" width="38" height="5.6" rx="1.4" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M43 9.4h4.5c2.2 0 4 1.6 4 3.6s-1.8 3.6-4 3.6H43z" fill="#38bdf8" fill-opacity="0.38" stroke="currentColor" stroke-width="1.45"/><path d="M14 15.8v5.4h5v-5.4M27.5 15.8l2 5.4M24 10.2V6.4h6.5v3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="47.2" cy="13" r="1.4" fill="#bae6fd"/><path d="M11 12.6h27" stroke="#ffffff" stroke-opacity="0.4" stroke-width="1" stroke-linecap="round"/></svg>',
-  cannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="4.5" y="15.2" width="28" height="7" rx="3.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 15.2l3.8-6.4h12.8l3.2 6.4z" fill="#f59e0b" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M27.5 10.6h24v2.6h-24" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.45"/><rect x="37" y="9.8" width="5.5" height="4.2" rx="1" fill="currentColor" fill-opacity="0.38" stroke="currentColor" stroke-width="1.2"/><circle cx="10" cy="18.7" r="1.6" fill="currentColor"/><circle cx="15.8" cy="18.7" r="1.6" fill="currentColor"/><circle cx="21.6" cy="18.7" r="1.6" fill="currentColor"/><circle cx="27.4" cy="18.7" r="1.6" fill="currentColor"/></svg>',
-  autocannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M5 15.5h26.5l3.5 4H8.5z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="11.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="19.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="27.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><path d="M13 15.5l2.6-6.2h9.4l2.4 6.2z" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.45"/><path d="M25 11.4h23.5M25 13.4h14.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><path d="M47 9.4l5.5 2-5.5 2" stroke="#fde68a" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+  cannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="4.5" y="15.2" width="28" height="7" rx="3.4" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5"/><path d="M10.5 15.2l3.8-6.4h12.8l3.2 6.4z" fill="#c8d2dc" fill-opacity="0.24" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M27.5 10.6h24v2.6h-24" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.45"/><rect x="37" y="9.8" width="5.5" height="4.2" rx="1" fill="currentColor" fill-opacity="0.38" stroke="currentColor" stroke-width="1.2"/><circle cx="10" cy="18.7" r="1.6" fill="currentColor"/><circle cx="15.8" cy="18.7" r="1.6" fill="currentColor"/><circle cx="21.6" cy="18.7" r="1.6" fill="currentColor"/><circle cx="27.4" cy="18.7" r="1.6" fill="currentColor"/></svg>',
+  autocannon: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M5 15.5h26.5l3.5 4H8.5z" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><circle cx="11.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="19.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><circle cx="27.5" cy="20.6" r="2.2" fill="currentColor" fill-opacity="0.28" stroke="currentColor" stroke-width="1.35"/><path d="M13 15.5l2.6-6.2h9.4l2.4 6.2z" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.45"/><path d="M25 11.4h23.5M25 13.4h14.5" stroke="currentColor" stroke-width="1.55" stroke-linecap="round"/><path d="M47 9.4l5.5 2-5.5 2" stroke="#d8dfe6" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   disembark: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><rect x="5" y="7.5" width="19" height="11.5" rx="2.2" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1.5"/><path d="M24 13.2h22M40 8.5l6.5 4.7-6.5 4.7" stroke="#34d399" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="10.5" cy="20.8" r="2" stroke="currentColor" stroke-width="1.35"/><circle cx="19" cy="20.8" r="2" stroke="currentColor" stroke-width="1.35"/><path d="M9.5 11h9v4.5h-9z" fill="#ffffff" fill-opacity="0.16"/></svg>',
-  fpv_strike: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M14 7.5l10 4.5M42 7.5l-10 4.5M14 18.5l10-4.5M42 18.5l-10-4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="22" y="9.2" width="12" height="7.6" rx="2.2" fill="#f97316" fill-opacity="0.34" stroke="currentColor" stroke-width="1.5"/><circle cx="28" cy="13" r="1.8" fill="#fef08a"/><ellipse cx="13" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="13" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/></svg>',
-  fpv_fiber: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M15 6.8l9.5 4.2M41 6.8l-9.5 4.2M15 16.5l9.5-3.8M41 16.5l-9.5-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="22.5" y="8.2" width="11" height="6.8" rx="2" fill="#38bdf8" fill-opacity="0.32" stroke="currentColor" stroke-width="1.5"/><rect x="24.5" y="15.2" width="7" height="4.2" rx="1.2" fill="#f59e0b" fill-opacity="0.40" stroke="currentColor" stroke-width="1.25"/><path d="M28 19.4c0 3.2 6.5 4 12.5 2.4 4.2-1.1 7.2-1.4 10.5 0.4" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/><ellipse cx="14" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="14" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/></svg>',
+  fpv_strike: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M14 7.5l10 4.5M42 7.5l-10 4.5M14 18.5l10-4.5M42 18.5l-10-4.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><rect x="22" y="9.2" width="12" height="7.6" rx="2.2" fill="#8a949e" fill-opacity="0.34" stroke="currentColor" stroke-width="1.5"/><circle cx="28" cy="13" r="1.8" fill="#d8dfe6"/><ellipse cx="13" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="6.8" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="13" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/><ellipse cx="43" cy="19.2" rx="6" ry="1.8" fill="currentColor" fill-opacity="0.18" stroke="currentColor" stroke-width="1.3"/></svg>',
+  fpv_fiber: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M15 6.8l9.5 4.2M41 6.8l-9.5 4.2M15 16.5l9.5-3.8M41 16.5l-9.5-3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><rect x="22.5" y="8.2" width="11" height="6.8" rx="2" fill="#38bdf8" fill-opacity="0.32" stroke="currentColor" stroke-width="1.5"/><rect x="24.5" y="15.2" width="7" height="4.2" rx="1.2" fill="#c8d2dc" fill-opacity="0.40" stroke="currentColor" stroke-width="1.25"/><path d="M28 19.4c0 3.2 6.5 4 12.5 2.4 4.2-1.1 7.2-1.4 10.5 0.4" stroke="#38bdf8" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/><ellipse cx="14" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="6.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="14" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/><ellipse cx="42" cy="17.2" rx="5.5" ry="1.6" stroke="currentColor" stroke-width="1.25"/></svg>',
   shield: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M28 3.2l11 3.8v6.2c0 5.4-4.5 8.6-11 9.8-6.5-1.2-11-4.4-11-9.8V7l11-3.8z" fill="#38bdf8" fill-opacity="0.22" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round"/><path d="M28 5.6l8.2 2.8v4.6c0 4-3.3 6.5-8.2 7.5-4.9-1-8.2-3.5-8.2-7.5V8.4L28 5.6z" stroke="#ffffff" stroke-opacity="0.34" stroke-width="1"/><path d="M28 8v9.5M23.2 12.8h9.6" stroke="#bae6fd" stroke-width="1.75" stroke-linecap="round"/></svg>',
-  entrench: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M6 20.5h44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12 20.5l4.8-9.5h22.4l4.8 9.5z" fill="#d97706" fill-opacity="0.26" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M21 15.5h14M28 4.2v6.6" stroke="#fde68a" stroke-width="1.6" stroke-linecap="round"/></svg>',
+  entrench: '<svg class="ass-pubg-ico" viewBox="0 0 56 26" fill="none" aria-hidden="true"><path d="M6 20.5h44" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M12 20.5l4.8-9.5h22.4l4.8 9.5z" fill="#8a949e" fill-opacity="0.26" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M21 15.5h14M28 4.2v6.6" stroke="#d8dfe6" stroke-width="1.6" stroke-linecap="round"/></svg>',
   overwatch: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><circle cx="12" cy="11" r="2.5"/></svg>',
   spotter: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>',
@@ -310,9 +310,9 @@ const ASSAULT_SVG = Object.freeze({
   nextSquad: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 6 15 12 9 18"/><polyline points="15 6 21 12 15 18"/><line x1="3" y1="12" x2="14" y2="12"/></svg>',
   orbitReset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="2" x2="12" y2="6"/><line x1="12" y1="18" x2="12" y2="22"/><line x1="2" y1="12" x2="6" y2="12"/><line x1="18" y1="12" x2="22" y2="12"/></svg>',
   endTurn: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="5 5 14 12 5 19 5 5"/><line x1="18" y1="5" x2="18" y2="19"/></svg>',
-  fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#fb923c" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>',
+  fireSupport: '<svg class="squad-hq-ico" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M12 2.5v4M12 17.5v4M2.5 12h4M17.5 12h4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M15.8 6.8l-5.2 5.2-2.2 4.2 4.2-2.2 5.2-5.2c.7-.7.7-1.6 0-2.2-.6-.6-1.5-.6-2 .2z" fill="#c8d2dc" fill-opacity="0.45" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round"/></svg>',
   hpIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.3 2.5h3.4v3.8h3.8v3.4H9.7v3.8H6.3V9.7H2.5V6.3h3.8V2.5z" fill="#4ade80" fill-opacity="0.34" stroke="#4ade80" stroke-width="1.25" stroke-linejoin="round"/></svg>',
-  apIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><polygon points="9.2,1.5 3.6,8.8 7.8,8.8 6.8,14.5 12.4,7.2 8.2,7.2" fill="#fbbf24" fill-opacity="0.38" stroke="#fde68a" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+  apIco: '<svg class="sq-bl-ico" viewBox="0 0 16 16" fill="none" aria-hidden="true"><polygon points="9.2,1.5 3.6,8.8 7.8,8.8 6.8,14.5 12.4,7.2 8.2,7.2" fill="#c8d2dc" fill-opacity="0.38" stroke="#d8dfe6" stroke-width="1.2" stroke-linejoin="round"/></svg>',
   allyArrow: '<svg class="sq-ally-arrow" viewBox="0 0 14 14" width="11" height="11" fill="none" aria-hidden="true"><polygon points="7,1.4 11.4,11.6 7,9.2 2.6,11.6" fill="currentColor"/></svg>',
   dockSmoke: '<svg class="ass-ico-svg" viewBox="0 0 20 20" width="15" height="15" fill="none" aria-hidden="true"><rect x="3.5" y="9.5" width="5.2" height="7.4" rx="1.2" fill="#94a3b8" fill-opacity="0.30" stroke="currentColor" stroke-width="1.35"/><path d="M5 9.5V7.5h2.2v2" stroke="currentColor" stroke-width="1.25"/><path d="M8.6 8.2c.9-2.2 3.2-3 5.2-1.8 1.6-.6 3.5.5 3.6 2.2 1.2.6 1.4 2.4.1 3.4-1.1.9-3.1.8-4.2-.2-1.2.8-3 .5-3.9-.6" fill="#cbd5e1" fill-opacity="0.28" stroke="#e2e8f0" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>'
 });
@@ -1878,7 +1878,7 @@ export class UIManager {
       this.renderCareerProfile();
     }
 
-    // Two Noble Primary Command Routes (Gold Flagship Bakhmut Campaign + Emerald Quick Training)
+    // Two Noble Primary Command Routes (Flagship Bakhmut Campaign + Emerald Quick Training)
     const hero = this._el('newbie-hero');
     const tutIds = TUTORIAL_SCENARIOS.map((sc) => sc.id);
     const doneCount = tutIds.filter((id) => this.progress?.completed?.[id]).length;
@@ -2138,7 +2138,7 @@ export class UIManager {
     } else if (sc.mapGen === 'industrial') {
       ctx.fillStyle = '#4a5568';
       ctx.fillRect(28, 14, 28, 22);
-      ctx.strokeStyle = '#a07848';
+      ctx.strokeStyle = '#8a949e';
       ctx.lineWidth = 2;
       ctx.strokeRect(18, 9, 48, 32);
     } else if (sc.mapGen === 'river') {
@@ -2148,7 +2148,7 @@ export class UIManager {
       ctx.fillRect(24, 17, 6, 16);
       ctx.fillRect(54, 17, 6, 16);
     } else if (sc.mapGen === 'defense') {
-      ctx.strokeStyle = '#a67c52';
+      ctx.strokeStyle = '#8a949e';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.moveTo(6, 28);
@@ -2170,7 +2170,7 @@ export class UIManager {
       ctx.stroke();
     }
 
-    ctx.strokeStyle = 'rgba(224,168,54,0.35)';
+    ctx.strokeStyle = 'rgba(200, 210, 220,0.35)';
     ctx.strokeRect(0.5, 0.5, w - 1, h - 1);
   }
 
@@ -2231,7 +2231,7 @@ export class UIManager {
       const cx = w * 0.5;
       const cy = h * 0.54;
       const maxR = Math.min(w, h) * 0.42;
-      ctx.strokeStyle = 'rgba(224, 168, 54, 0.14)';
+      ctx.strokeStyle = 'rgba(200, 210, 220, 0.14)';
       for (let r = 1; r <= 3; r++) {
         ctx.beginPath();
         ctx.arc(cx, cy, (maxR * r) / 3, 0, Math.PI * 2);
@@ -2248,7 +2248,7 @@ export class UIManager {
       ctx.fill();
 
       // Embers / dust
-      ctx.fillStyle = 'rgba(224, 168, 54, 0.4)';
+      ctx.fillStyle = 'rgba(200, 210, 220, 0.4)';
       for (const p of this._titleParticles) {
         p.x = (p.x + p.vx + 1) % 1;
         p.y = (p.y + p.vy + 1) % 1;
@@ -5530,7 +5530,7 @@ export class UIManager {
         '<svg viewBox="0 0 36 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">' +
           '<polygon points="3,3 33,3 33,24 18,37 3,24" fill="#171c22" fill-opacity="0.92" stroke="#e0312b" stroke-width="1.75" stroke-linejoin="miter"/>' +
           '<g class="hud6a-ow-mark">' +
-            '<circle cx="28.2" cy="7.4" r="2.1" fill="none" stroke="#d97757" stroke-width="1.05"/>' +
+            '<circle cx="28.2" cy="7.4" r="2.1" fill="none" stroke="#8a949e" stroke-width="1.05"/>' +
             '<circle cx="28.2" cy="7.4" r="0.8" fill="#e85d4a"/>' +
           '</g>' +
           '<g fill="#f1f5f9">' +
@@ -6029,6 +6029,7 @@ export class UIManager {
         if (dCutLbl) dCutLbl.textContent = t(lang, 'hud6a.mini_cutaway');
       }
       const dImmBtn = this._el('hud6a-cam-mode-btn') || this._el('hud6a-dock-immersion');
+      dImmBtn?.classList.toggle('hidden', !showCamDock);
       if (dImmBtn) {
         dImmBtn.disabled = immBtnDisabled;
         dImmBtn.classList.toggle('is-disabled', immBtnDisabled);
@@ -6735,6 +6736,13 @@ export class UIManager {
     const hoveredSlot = (sel && sel.typeId === 'ass' && (this._hoveredWeaponSlot === 'mg' || this._hoveredWeaponSlot === 'grenade' || this._hoveredWeaponSlot === 'rpg'))
       ? this._hoveredWeaponSlot
       : null;
+    // Match the H shortcut, with self-aid taking precedence over adjacent allies.
+    const medicalOrder = sel?.bleeding ? 'field_bandage' :
+      (sel && allUnits.some(a => a.alive && a.team === sel.team && a.critWounded &&
+        Math.abs(a.x - sel.x) + Math.abs(a.y - sel.y) === 1) ? 'field_stabilize' : '');
+    const canTreat = Boolean(medicalOrder && showOrderBlock && !sel.critWounded && sel.ap >= 1 &&
+      !isAiTurnLocked && !uiState?.autoBattleActive && !state.over);
+    weaponsSig += `|med:${medicalOrder}:${canTreat}`;
     weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}|hws:${hoveredSlot || ''}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
@@ -6743,6 +6751,14 @@ export class UIManager {
       const baseRowEl = this._el('hud6a-base-row');
       if (baseRowEl) {
         baseRowEl.classList.toggle('is-ai-turn-locked', isAiTurnLocked);
+      }
+      const medkit = this._el('hud6a-medkit');
+      if (medkit) {
+        medkit.classList.toggle('hidden', selDefUc?.chassis !== 'foot');
+        medkit.disabled = !canTreat;
+        medkit.dataset.action = medicalOrder;
+        medkit.title = t(lang, 'hud6a.medkit_tip');
+        this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit');
       }
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
@@ -6848,15 +6864,13 @@ export class UIManager {
         );
         // Stage 2.16b Node 3.1: Dim `2 ГРАНАТА` to the exact same slate state (`peakIconLuma` 75..122) as `1 АВТОМАТ` & `3 РПГ`
         // whenever `grenadeTargetsCount === 0` and manual grenade aim is NOT armed — while keeping `card.disabled = false`
-        // so clicking `2 ГРАНАТА` (or pressing `2`) still toggles amber manual grenade aim ON/OFF (or shows single top refusal if <2 AP / 0 ammo)!
+        // so clicking `2 ГРАНАТА` (or pressing `2`) still toggles manual grenade aim ON/OFF (or shows single top refusal if <2 AP / 0 ammo)!
         const isNoTargetGrenadeIdle = Boolean(wd.id === 'grenade' && !isExplicitManualAim && (isCardDisabled || tgtCount === 0));
         const isNoTargetDirect = Boolean(isDirectWeapon && (isCardDisabled || tgtCount === 0));
         const isNoTargetDimmed = Boolean(isNoTargetDirect || isNoTargetGrenadeIdle);
-        // Stage 2.26 (?v=226a): Selected usable weapon slot shows warm amber active frame; unselected usable slots show steel available frame;
-        // truly unavailable slots (0 ammo, insufficient AP, 0 battery, jammed, enemy turn, AutoBattle) show matte neutral grey (.is-disabled)!
-        const showGoldActive = Boolean(!isCardDisabled && (isAct || isExplicitManualAim));
+        const activeFrame = !isCardDisabled && (isAct || isExplicitManualAim);
         const ammoVal = wd.ammoText ?? ammoStr;
-        card.classList.toggle('is-active', showGoldActive);
+        card.classList.toggle('is-active', activeFrame);
         card.classList.toggle('is-selected-slot', isAct);
         card.classList.toggle('is-ew-passive', isEwPassiveCard);
         card.classList.toggle('is-disabled', isCardDisabled);
@@ -6873,7 +6887,7 @@ export class UIManager {
         card.dataset.weaponKind = isManualAreaWeapon ? 'area' : (isSupportDockUnit ? 'support' : 'direct');
         card.dataset.hasTargets = tgtCount > 0 ? '1' : '0';
         if (wd.profileKey) card.dataset.weaponProfile = wd.profileKey;
-        card.setAttribute('aria-pressed', showGoldActive ? 'true' : 'false');
+        card.setAttribute('aria-pressed', activeFrame ? 'true' : 'false');
         card.setAttribute('aria-disabled', isCardDisabled ? 'true' : 'false');
         const tipText = wChk.reason === 'no_battery'
           ? `${t(lang, wd.tip)} — ${t(lang, 'target.blocked_battery')}`
@@ -6943,7 +6957,7 @@ export class UIManager {
         }
         if (ucSvg) {
           ucSvg.classList.remove('hidden');
-          ucSvg.dataset.cadGrid = '1';
+          ucSvg.dataset.cadGrid = '0';
           ucSvg.dataset.cadWeapon = normCadKey;
           if (this._lastHud6aUcSvgKey !== normCadKey) {
             this._lastHud6aUcSvgKey = normCadKey;
@@ -7044,6 +7058,13 @@ export class UIManager {
           const isEwRange = sel.typeId === 'ew' || sel.typeId === 'rer_station';
           const rngPrefix = t(lang, isEwRange ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
           const rightText = `${rngPrefix} ${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')}`;
+          const ammo = this._el('hud6a-uc-ammo');
+          if (ammo) {
+            const count = activeSlotObj.wd.ammoText;
+            const magazine = normCadKey === 'rifle' && count === '∞';
+            ammo.textContent = magazine ? '30/30' : count;
+            ammo.title = magazine ? t(lang, 'hud6a.magazine') : t(lang, 'hud6a.stat_ammo');
+          }
           if (dmgLblEl && dmgLblEl.textContent !== leftText) dmgLblEl.textContent = leftText;
           if (rngLblEl && rngLblEl.textContent !== rightText) rngLblEl.textContent = rightText;
           if (dmgBarEl) {
@@ -7116,9 +7137,18 @@ export class UIManager {
       const abOn = Boolean((uiState?.autoBattleActive || uiState?.isSpectatorAutoBattle) && !state.over);
       const abUrban = uiState?.autobattleMode === 'urban';
       const abBarDisabled = Boolean(state.over);
-      const abBarSig = `${lang}|${abOn ? 1 : 0}|${abUrban ? 1 : 0}|${abBarDisabled ? 1 : 0}`;
+      const abBarSig = `${lang}|${abOn}|${abUrban}|${abBarDisabled}|${state.turn}|${isAiTurnLocked}`;
       if (abBarSig !== this._lastHud6aAiBarSig) {
         this._lastHud6aAiBarSig = abBarSig;
+        const turnStatus = this._el('hud6a-turn-status');
+        if (turnStatus) turnStatus.textContent = isAiTurnLocked
+          ? t(lang, '_tacticalHud.watchAi')
+          : t(lang, 'hud6a.turn_banner_title', { turn: state.turn });
+        const language = this._el('hud6a-lang');
+        if (language) {
+          language.textContent = lang.toUpperCase();
+          language.title = t(lang, 'hud6a.language');
+        }
         if (abCornerBtn) {
           const abLbl = this._el('hud6a-autobattle-lbl');
           if (abLbl) abLbl.textContent = t(lang, abOn ? 'hud6a.autobattle_btn_active' : 'hud6a.autobattle_btn');
@@ -7129,7 +7159,7 @@ export class UIManager {
         }
         if (aiModeBtn) {
           const aiLbl = this._el('hud6a-ai-mode-lbl');
-          if (aiLbl) aiLbl.textContent = t(lang, abUrban ? 'hud6a.ai_mode_btn_urban' : 'hud6a.ai_mode_btn');
+          if (aiLbl) aiLbl.textContent = t(lang, abUrban ? 'hud6a.assault_mode' : 'hud6a.tactical');
           aiModeBtn.classList.toggle('is-active', abOn && abUrban);
           aiModeBtn.setAttribute('aria-pressed', (abOn && abUrban) ? 'true' : 'false');
           aiModeBtn.setAttribute('title', t(lang, 'hud6a.ai_mode_tip'));
@@ -8133,7 +8163,7 @@ export class UIManager {
             <div class="ttx-cell"><span>${t(lang, 'hud.ttx_cover')}</span><strong>${coverPct}%</strong></div>
             ${extraCell}
             <div class="ttx-cell"><span>${t(lang, 'squad.kills_label')}</span><strong>${killsCount}</strong></div>
-            <div class="ttx-cell"><span>${t(lang, 'morale.label')}</span><strong style="color:${u.moraleState === 'broken' ? '#f87171' : u.moraleState === 'shaken' ? '#fbbf24' : '#4ade80'}">${Number.isFinite(u.morale) ? u.morale : 100}%</strong></div>
+            <div class="ttx-cell"><span>${t(lang, 'morale.label')}</span><strong style="color:${u.moraleState === 'broken' ? '#f87171' : u.moraleState === 'shaken' ? '#c8d2dc' : '#4ade80'}">${Number.isFinite(u.morale) ? u.morale : 100}%</strong></div>
           </div>
         `;
         drawer.classList.remove('hidden');
@@ -8638,7 +8668,7 @@ export class UIManager {
         (u.alive ? '' : ' dead');
       if (isSelectedRow) selectedRowEl = row;
       const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
-      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#c8d2dc' : '#cf4a4a';
       const dotColor = u.team === 'player' && state.playerFaction === 'red' ? '#ef4444' : '#3b82f6';
       const isEmbarked = u.embarkedInId != null;
       const csRaw = u.callsignKey
@@ -8708,7 +8738,7 @@ export class UIManager {
       const row = document.createElement('div');
       row.className = 'roster-row';
       const hpPct = Math.max(0, Math.round((u.hp / Math.max(1, u.maxHp)) * 100));
-      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#ff9800' : '#cf4a4a';
+      const hpColor = hpPct > 60 ? '#4caf50' : hpPct > 30 ? '#c8d2dc' : '#cf4a4a';
       const dotColor = state.aiFaction === 'blue' ? '#3b82f6' : '#ef4444';
       const isSup = u.status === 'suppressed' || u.status === 'concussed' || u.suppressed;
       const eTile = getTile(state, u.x, u.y);
@@ -8813,7 +8843,7 @@ export class UIManager {
       rows.push(`<div style="color:var(--amber)">${t(lang, preview.penetration.noteKey || 'combat.pen_barricade', { pct: preview.penetration.penaltyPct })}</div>`);
     }
     if (preview.crossfire) {
-      rows.push(`<div style="color:#facc15">${t(lang, preview.crossfire.noteKey || 'combat.crossfire_bonus', { pct: preview.crossfire.bonusPct })}</div>`);
+      rows.push(`<div style="color:#c8d2dc">${t(lang, preview.crossfire.noteKey || 'combat.crossfire_bonus', { pct: preview.crossfire.bonusPct })}</div>`);
     }
     const incomingVec = damageTracker.previewIncomingSector(attacker, defender);
     const finishHint = damageTracker.getFinishHint(defender, lang);
@@ -8857,7 +8887,7 @@ export class UIManager {
       verdictEl.style.color = '#ff5252';
     } else if (preview.expectedDamage >= defender.hp * 0.5) {
       verdictEl.textContent = t(lang, 'combat.result_heavy');
-      verdictEl.style.color = '#e0a836';
+      verdictEl.style.color = '#c8d2dc';
     } else {
       verdictEl.textContent = t(lang, 'combat.result_partial');
       verdictEl.style.color = '#8496a8';
@@ -10401,8 +10431,8 @@ export class UIManager {
 
         <!-- Aged paper map ground + coffee/moisture wear rings -->
         <rect x="0" y="0" width="640" height="360" fill="#d9ceb2"/>
-        <ellipse cx="145" cy="92" rx="68" ry="44" fill="#b49c74" fill-opacity="0.22"/>
-        <ellipse cx="525" cy="278" rx="84" ry="52" fill="#9f855c" fill-opacity="0.20"/>
+        <ellipse cx="145" cy="92" rx="68" ry="44" fill="#c8d2dc" fill-opacity="0.22"/>
+        <ellipse cx="525" cy="278" rx="84" ry="52" fill="#8a949e" fill-opacity="0.20"/>
         <circle cx="548" cy="76" r="34" fill="none" stroke="#856542" stroke-width="3.2" stroke-opacity="0.20"/>
         <rect x="34" y="24" width="572" height="304" fill="url(#imap-grid)" stroke="#4c3e2b" stroke-width="1.6"/>
 
@@ -10755,7 +10785,7 @@ export class UIManager {
     }
     const titleEl = this._el('go-title');
     titleEl.textContent = t(lang, isDraw ? 'gameover.draw' : isWin ? 'gameover.victory' : 'gameover.defeat');
-    titleEl.style.color = isWin ? '#e0a836' : isDraw ? '#48b0d1' : '#cf4a4a';
+    titleEl.style.color = isWin ? '#c8d2dc' : isDraw ? '#48b0d1' : '#cf4a4a';
 
     this._el('go-turns').textContent = t(lang, 'gameover.turns', { turns: state.turn });
 
@@ -11790,7 +11820,9 @@ export class UIManager {
     stopBubble(this._el('hud6a-bc'));
     stopBubble(this._el('hud6a-br'));
 
-    // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header (Sound/Menu)
+    // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header or status controls
+    stopBubble(this._el('hud6a-ai-bar'));
+    this._el('hud6a-lang')?.addEventListener('click', () => this.handlers.onToggleLang?.());
     const mmHdr = this._el('hud6a-mm-hdr');
     if (mmHdr) {
       mmHdr.addEventListener('pointerdown', (e) => { e.stopPropagation(); });
@@ -12026,8 +12058,8 @@ export class UIManager {
         this.toggleSquadDossier(uid);
       }
     });
-    // Left Rail HQ Support Panel: delegated click listener (allow .is-disabled clicks through so toggleHqMode emits localized refusal!)
-    this._el('hud6a-hq')?.addEventListener('click', (e) => {
+    // Satellite stays reachable from the minimap on narrow screens.
+    const activateSupport = (e) => {
       e.stopPropagation();
       const btn = e.target?.closest?.('.hud6a-hq-btn');
       if (!btn) return;
@@ -12036,6 +12068,15 @@ export class UIManager {
       btn.blur?.();
       this.handlers.onUiClick?.();
       this.handlers.onActivateHq?.(hqId);
+    };
+    this._el('hud6a-hq')?.addEventListener('click', activateSupport);
+    this._el('hud6a-hq-sat')?.addEventListener('click', activateSupport);
+    this._el('hud6a-medkit')?.addEventListener('click', (e) => {
+      const btn = e.currentTarget;
+      if (btn.disabled || !btn.dataset.action) return;
+      btn.blur();
+      this.handlers.onUiClick?.();
+      this.handlers.onUnitAction?.(btn.dataset.action);
     });
 
     // Bottom-Left: persistent delegated click listener on #hud6a-bl (squad selection + (i) dossier toggle!)

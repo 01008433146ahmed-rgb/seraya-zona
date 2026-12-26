@@ -33353,7 +33353,7 @@ export class Renderer3D {
       s.model = model;
       shadowDrawList.push(s);
     };
-    const pushUnitDraw = (buf, model, scars, tint, alpha = 1.0, emissive = 0.0, occAlly = false, occSel = false, occCrew = false, crewKind = '', isStaticStruct = false, wallTeam = 0) => {
+    const pushUnitDraw = (buf, model, scars, tint, alpha = 1.0, emissive = 0.0, occAlly = false, occSel = false, occCrew = false, crewKind = '', isStaticStruct = false, wallTeam = 0, fieldUniform = false) => {
       let d = unitPool[unitPoolCursor];
       if (!d) {
         d = {
@@ -33372,6 +33372,7 @@ export class Renderer3D {
       d.tint = tint;
       d.alpha = twoPassUidNow >= 0 ? (alpha * this._curUnitTwoPassVehAlpha) : alpha;
       d.emissive = emissive;
+      d.fieldUniform = fieldUniform;
       d.wallTeam = wallTeam;
       d.occludedAlly = twoPassUidNow >= 0 ? false : occAlly;
       d.occludedSelected = twoPassUidNow >= 0 ? false : occSel;
@@ -37123,31 +37124,13 @@ export class Renderer3D {
           this._uavCrewTacticalTintSq = [1.26, 1.27, 1.25];
           this._uavCrewTacticalTintOv = [1.24, 1.25, 1.23];
         }
-        // Stage 2.15c Node 2.2: Subtle +22% cool-steel silhouette rim/hemisphere lift ONLY on 3D foot infantry in SquadCam
-        // (0 new shaders, 0 scene brightening, 0 yellow bias, 0-GC pre-allocated tint!).
-        const isSquadCamFootRimLift = Boolean(
-          isSquadCamCutActive &&
-          isFootSquad &&
-          !charred &&
-          !enemyInDirectPolygonContact &&
-          (!isRoofGarrisonFoot || (u.team === 'player' && sel && u.uid === sel.uid))
-        );
-        const isSquadCamSelectedOwnFoot = Boolean(
-          isSquadCamFootRimLift &&
-          u.team === 'player' &&
-          sel && u.uid === sel.uid
-        );
+        // Allied cloth uses its own diffuse response. Keep the contact highlight on enemies.
+        const fieldUniform = isSquadCamCutActive && isFootSquad && !charred && u.team === 'player';
+        const isSquadCamFootRimLift = isSquadCamCutActive && isFootSquad && !fieldUniform &&
+          !charred && !enemyInDirectPolygonContact && !isRoofGarrisonFoot;
         if (isSquadCamFootRimLift && !this._squadCamInfantryRimTint) {
           this._squadCamInfantryRimTint = [1.18, 1.23, 1.28];
         }
-        if (isSquadCamSelectedOwnFoot && !this._squadCamSelectedFootRimTint) {
-          this._squadCamSelectedFootRimTint = [2.40, 2.54, 2.70];
-          this._squadCamSelectedRuinFootRimTint = [2.44, 2.58, 2.76];
-        }
-        const isInRuinOrCoverSq = Boolean(
-          isSquadCamSelectedOwnFoot &&
-          (isInCover || isBldgNow || tile?.type === 'ruins' || tile?.type === 'building' || tile?.type === 'bunker')
-        );
         const isSquadCamOwnTankLift = Boolean(
           isSquadCamCutActive &&
           u.team === 'player' &&
@@ -37188,8 +37171,8 @@ export class Renderer3D {
             ? (isArmoredVehicleChassis ? this._contactLosEnemyArmorTint : this._contactLosEnemyTint)
             : isTacticalSpecialCrew
               ? (isSquadCamCutActive ? this._uavCrewTacticalTintSq : this._uavCrewTacticalTintOv)
-              : isSquadCamSelectedOwnFoot
-                ? (isInRuinOrCoverSq ? this._squadCamSelectedRuinFootRimTint : this._squadCamSelectedFootRimTint)
+              : fieldUniform
+                ? this._defaultUnitTint
                 : isRoofGarrisonFoot
                   ? (u.team === 'enemy' ? this._roofEnemyTint : this._roofAllyTint)
                   : isBakhmutOvFootContrast
@@ -37247,8 +37230,8 @@ export class Renderer3D {
               ? 0.072
             : enemyInDirectPolygonContact
               ? (isArmoredVehicleChassis ? 0.04 : Math.max(isRoofGarrisonFoot ? 0.16 : 0.0, 0.16))
-              : isSquadCamSelectedOwnFoot
-                ? (isInRuinOrCoverSq ? 0.24 : 0.36)
+              : fieldUniform
+                ? 0.0
                 : isRoofGarrisonFoot
                   ? 0.16
                   : isBakhmutOvFootContrast
@@ -37328,7 +37311,8 @@ export class Renderer3D {
           isEnemyFortCrewLegs,
           isEnemyFortCrewLegs ? (u.typeId === 'for' ? 'op' : (u.typeId === 'fpv_fiber' ? 'fiber' : '')) : '',
           Boolean((def?.staticObj || u.typeId === 'hq_bunker') && this._curUnitTwoPassVehUid < 0),
-          wallTeam
+          wallTeam,
+          fieldUniform
         );
         if (
           isBakhmutOvFootContrast &&
@@ -37388,7 +37372,7 @@ export class Renderer3D {
               isAlliedInfantrySilhouetteNode,
               Boolean(isAlliedInfantrySilhouetteNode && state.selectedUnitId === u.uid),
               false,
-              ''
+              '', false, 0, fieldUniform
             );
             pushShadowDraw(armBuf, armMat);
             let thRec = this._liveThrowerMap.get(u.uid);
@@ -39253,6 +39237,7 @@ export class Renderer3D {
       }
     }
     let lastScarsRef = null;
+    let lastFieldUniform = false;
     let lastEmissiveVal = -999;
     let lastTint0 = -999, lastTint1 = -999, lastTint2 = -999;
     let anyEnemyCrewLegsXray = false;
@@ -39294,6 +39279,10 @@ export class Renderer3D {
         lastTint0 = t0; lastTint1 = t1; lastTint2 = t2;
         gl.uniform3f(P.u.uTint, t0, t1, t2);
       }
+      if (dc.fieldUniform !== lastFieldUniform) {
+        lastFieldUniform = dc.fieldUniform;
+        gl.uniform1f(P.u.uMatHint, lastFieldUniform ? 2.0 : 1.0);
+      }
       const emV = dc.emissive || 0.0;
       if (emV !== lastEmissiveVal) {
         lastEmissiveVal = emV;
@@ -39322,6 +39311,7 @@ export class Renderer3D {
         gl.disable(gl.BLEND);
       }
     }
+    if (lastFieldUniform) gl.uniform1f(P.u.uMatHint, 1.0);
     // Lock ground/obstacle stencil buffer after all opaque 3D terrain, obstacles, buildings, and 3D units/soldiers have written STENCIL=1/0!
     if (hasHardwareStencil) {
       gl.stencilMask(0x00);
