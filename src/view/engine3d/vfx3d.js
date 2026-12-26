@@ -4637,12 +4637,15 @@ export class VfxSystem3D {
       this._swayCableCount = 0;
     }
 
+    // In the panel district the renderer owns the persistent plumes and
+    // their cutaway visibility. Keep transient combat effects independent.
+    const panelCity = state?.scenarioId === 'bakhmut' || state?.scenarioId === 'bakhmut_polygon';
     // 4. Thin Dark Broken-Window/Ruin/Crater/Burnt-Car Smoldering Wisps + Rare Embers + Combat Smoke Columns (0 GC!)
     if (Array.isArray(fireAnchors) && fireAnchors.length > 0) {
       const maxCols = Math.min(fireAnchors.length, 18);
       for (let i = 0; i < maxCols; i++) {
         const fa = fireAnchors[i];
-        if (!fa || !fa.smoke) continue;
+        if (!fa || !fa.smoke || (panelCity && (fa.isWindowSmolder || fa.isAmbientRuinWisp))) continue;
         if (fa.isCraterCarWisp) {
           // Thin lazy dark smoke tendrils rising gently from old craters & burnt civilian car wrecks
           for (let k = 0; k < 2; k++) {
@@ -4818,7 +4821,8 @@ export class VfxSystem3D {
       // Subtle unobtrusive atmospheric battlefield dust & low drifting haze (never obscures grid/units)
       const isNight = state.timeOfDay === 'night';
       const dustShade = isNight ? 0.28 : 0.68;
-      for (let i = 0; i < 18; i++) {
+      const hazeCount = panelCity ? 0 : 18;
+      for (let i = 0; i < hazeCount; i++) {
         const span = 28;
         const baseDx = ((i * 83.7 + timeSec * (0.42 + (i % 4) * 0.12)) % span) - span * 0.5;
         const baseDz = ((i * 47.3 + timeSec * 0.16) % span) - span * 0.5;

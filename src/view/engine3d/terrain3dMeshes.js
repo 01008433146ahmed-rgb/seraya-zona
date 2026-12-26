@@ -3662,72 +3662,291 @@ export function addPanelBreach3D(mb, x0, x1, front, base, crown, seed, options =
   if (clampBox) clampMbRangeXZ(mb, startIdx, clampBox);
 }
 
-// Row anchor (17,9). The rear stair core supports the upper landings.
-// Offset the broken floor lips in both axes to expose the dark rooms below.
-function addCollapsedEastWing(mb) {
-  const start = mb.data.length;
-  const bounds = {minX:-4.95,maxX:.998,minZ:-2.97,maxZ:.97};
-  const ash = [.33,.34,.36], soot = [.061,.064,.072];
-  const wall = (x,y,z,w,h,d,c,lean=0) =>
-    mb.addBox(x,y,z,w,h,d,c,{rotZ:lean,topCol:ash,noBottom:true,spec:.035});
-  // Backfill under the cantilevered eastern roof, right to the map seam.
-  wall(-1.42,1.89,-2.5,3.04,3.78,.56,soot);
-  wall(.47,1.24,-1.76,.91,2.48,1.68,soot);
-  // A hinged floor fragment stands on the broken top landing, clear of
-  // the wire crossing the rear bay. Its jagged high edge faces the street.
-  addFracturedHollowSlab3D(mb,{cx:-1.08,cy:5.65,cz:-1.41,w:1.08,d:1.24,thick:.21,
-    slopeX:.38,slopeZ:-2.38,yaw:.055,seed:733,clampBox:bounds,withShadowPocket:false});
-  wall(-1.67,3.81,-1.86,.27,1.91,.23,ash,.14);
-  wall(-.58,3.97,-1.91,.19,1.48,.31,ash,-.13);
-  wall(-1.06,4.54,-1.84,1.38,.18,.24,ash,-.11);
-  for (let j=0;j<3;j++) {
-    wall(.61,1.32+.84*j,-.66-.37*j,.89,.16,1.27,ash,.19-j*.17);
-    wall(.88,1.63+.84*j,-.41-.37*j,.16,.72,.32,ash,.12-.07*j);
+// Fractures share the floor datum and the same triangle surface for every
+// contact point. Only plan coordinates and material wear vary with the seed.
+const soot = [.035,.039,.046], char = [.064,.069,.078];
+const ash = [.297,.309,.328], timber = [.112,.081,.063];
+const wear = i => (hashBldg255(i, 17, 6011) & 1023) / 1023;
+
+function ruinTriangle(mb,a,b,c,ca,cb,cc) {
+  const ux=b[0]-a[0], uy=b[1]-a[1], uz=b[2]-a[2];
+  const vx=c[0]-a[0], vy=c[1]-a[1], vz=c[2]-a[2];
+  const x=uy*vz-uz*vy, y=uz*vx-ux*vz, z=ux*vy-uy*vx;
+  const len=Math.hypot(x,y,z);
+  if (len<1e-7) return;
+  const vertex=(p,col)=>mb.pushVertex(...p,x/len,y/len,z/len,col,.01,0);
+  vertex(a,ca); vertex(b,cb); vertex(c,cc);
+}
+
+function ruinBox(mb,x,y,z,w,h,d,col,top=col) {
+  mb.addBox(x,y,z,w,h,d,col,{topCol:top,sideBotCol:soot,spec:.01,heat:0});
+}
+
+function rubbleSurface(mb,x0,x1,z0,z1,nx,nz,sample,seed,count,footY=0) {
+  const dx=(x1-x0)/nx, dz=(z1-z0)/nz;
+  const rows=Array.from({length:nz+1},(_,j)=>Array.from({length:nx+1},(_,i)=>{
+    const x=x0+i*dx, z=z0+j*dz;
+    const [y,light]=sample(x,z,wear(seed+i+j*31));
+    return {p:[x,y,z],c:mixCol(soot,[.31,.325,.344],light)};
+  }));
+  const tri=(a,b,c)=>ruinTriangle(mb,a.p,b.p,c.p,a.c,b.c,c.c);
+  const skirt=(a,b)=>{
+    const foot=p=>({p:[p[0],footY,p[2]],c:soot});
+    tri(a,foot(a.p),b); tri(b,foot(a.p),foot(b.p));
+  };
+  for(let j=0;j<nz;j++) for(let i=0;i<nx;i++) {
+    const a=rows[j][i], b=rows[j+1][i], c=rows[j][i+1], d=rows[j+1][i+1];
+    tri(a,b,c); tri(c,b,d);
+    if(!i) skirt(a,b);
+    if(!j) skirt(c,a);
+    if(i===nx-1) skirt(d,c);
+    if(j===nz-1) skirt(b,d);
   }
-  wall(-.85,.48,-.48,3.64,.96,2.68,soot);
-  wall(-3.53,.22,-1.13,2.63,.44,3.33,soot);
-  for(let i=0;i<49;i++) {
-    const u=(i*.618034)%1, v=(i*.30281)%1;
-    const value=.179+.136*v;
-    mb.addBox(-4.6+5.43*u,.17+.23*v,.58+.25*v,.46,.24+.28*v,.51,[value,value,value*1.05],
-      {noBottom:true,rotY:i*.64,rotZ:Math.sin(i)*.48,rotX:-.54,heat:-17});
+  function height(x,z) {
+    const u=Math.max(0,Math.min(nx,(x-x0)/dx)), v=Math.max(0,Math.min(nz,(z-z0)/dz));
+    const i=Math.min(nx-1,Math.floor(u)), j=Math.min(nz-1,Math.floor(v));
+    const s=u-i,t=v-j;
+    const a=rows[j][i].p[1], b=rows[j+1][i].p[1], c=rows[j][i+1].p[1], d=rows[j+1][i+1].p[1];
+    return s+t<=1 ? a+(c-a)*s+(b-a)*t : d+(b-d)*(1-s)+(c-d)*(1-t);
   }
-  for(let i=0;i<4;i++){
-    const cy=1.1+i*.87;
-    wall(.47,cy-.42,-1.45,.84,.68,.27,soot);
-    addFracturedHollowSlab3D(mb,{cx:.21,cy,cz:-.36-i*.47,w:1.96,d:1.81,
-      slopeX:-.13+.16*i,slopeZ:.41,yaw:.21,seed:234+i,clampBox:bounds});
+  // Fractured clasts with buried feet and contact shadows. Bias small
+  // pieces toward the two exposed toes of the fan.
+  for(let k=0;k<count;k++) {
+    const n=i=>wear(seed+11*k+i);
+    const r=.1+.225*n(0)**2, angle=n(1)*6.28;
+    const x=x0+r+(x1-x0-2*r)*n(2)**(k%3===0?2:1);
+    const z=z1-r-(z1-z0-2*r)*n(3)**(k%3===1?2:1);
+    const y=height(x,z), h=r*(.24+.39*n(4));
+    const rock=k%12===0 ? [.36,.226,.154] : shadeCol(ash,.53+.66*n(5));
+    const top=[x,y+h,z], edge=[];
+    for(let j=0;j<5;j++) {
+      const theta=angle+j*1.257, radius=r*(.65+.35*n(6+j));
+      const px=x+radius*Math.cos(theta), pz=z+radius*Math.sin(theta);
+      const base=height(px,pz);
+      edge.push([px,base-.055,pz],[x+.75*(px-x),.25*y+.75*base+h*(.32+.42*n(7+j)),z+.75*(pz-z)]);
+    }
+    for(let j=0;j<10;j+=2) {
+      const a=edge[j],b=edge[j+1],c=edge[(j+2)%10],d=edge[(j+3)%10];
+      const tint=shadeCol(rock,.65+.43*n(12+j));
+      ruinTriangle(mb,top,d,b,rock,tint,tint);
+      ruinTriangle(mb,b,d,a,tint,tint,soot);
+      ruinTriangle(mb,d,c,a,tint,soot,soot);
+    }
   }
-  for(let i=0;i<63;i++) {
-    const u=(i*.618034)%1,v=(i*.75487)%1;
-    const x=-4.78+5.56*u, z=.81-1.82*v;
-    const h=.51+.51*v+.39*u;
-    mb.addBox(x,h,z,.31+.36*u,.18+.18*v,.56,ash,
-      {noBottom:true,rotZ:.49*Math.sin(i),rotX:.65*v,rotY:i*1.74,heat:-17,spec:.04});
+  return height;
+}
+
+// Planar pieces run from the clamped back edge to a toothed nose. Split
+// the facade into a sill and two jambs to leave the window genuinely open.
+export function brokenPanel(mb,from,to,width,seed,kind='floor',crossSlope=0) {
+  const beam=kind==='beam', window=kind==='window'||kind==='half';
+  const t=beam ? .105:.145;
+  const at=(u,v,lift=0)=>[from[0]+(to[0]-from[0])*v+u*width,
+    from[1]+(to[1]-from[1])*v+u*width*crossSlope+lift,from[2]+(to[2]-from[2])*v];
+  const face=beam?timber:kind==='tar'?char:shadeCol(ash,.87+.16*wear(seed));
+  function piece(l,r,back,front,ragged) {
+    const rim=[[l,back],[l,front]];
+    const steps=ragged?7:1;
+    for(let i=1;i<=steps;i++) {
+      const u=l+(r-l)*i/steps;
+      const v=front-(ragged && i<steps ? .12*wear(seed+i+Math.round(l*31)):0);
+      rim.push([u,v]);
+    }
+    rim.push([r,back]);
+    const mid=at((l+r)/2,(back+front)/2), underside=at((l+r)/2,(back+front)/2,-t);
+    for(let i=0;i<rim.length;i++) {
+      const p=rim[i], q=rim[(i+1)%rim.length];
+      const a=at(...p),b=at(...q),c=at(...p,-t),d=at(...q,-t);
+      const tone=uv=>shadeCol(face,uv[1]===0 ? .31:.56+.44*wear(seed+Math.floor(uv[0]*73)));
+      ruinTriangle(mb,mid,a,b,face,tone(p),tone(q));
+      ruinTriangle(mb,underside,d,c,soot,soot,soot);
+      const edge=shadeCol(face,.54+.47*wear(seed+i));
+      ruinTriangle(mb,a,c,b,edge,soot,edge);
+      ruinTriangle(mb,b,c,d,edge,soot,soot);
+      if(kind==='floor' && i>0 && i<=steps) {
+        const bore=(f,h)=>at(p[0]+f*(q[0]-p[0]),p[1]+f*(q[1]-p[1])+.002,-h*t);
+        mb.addQuad(bore(.23,.24),bore(.23,.8),bore(.75,.8),bore(.75,.24),soot,.01,0);
+      }
+    }
   }
-  wall(-2.6,1.23,-1.9,.24,2.46,1.7,soot,-.13);
-  wall(-.62,1.46,-1.42,.26,2.92,1.96,soot,.08);
-  for (const [x,z,h,lean] of [[-3.6,-2.1,2.28,-.19],[-2.22,-.7,1.86,.14],[-.34,.34,1.42,-.06]]) {
-    wall(x,h*.5,z,.38,h,.23,ash,lean);
-    wall(x+.45,h-.12,z,1.26,.21,.24,ash,-.16);
-    wall(x+.55,h*.22,z,1.08,h*.44,.19,soot,lean);
-    wall(x+1,h*.36,z,.16,h*.72,.18,ash,.08);
+  if(window) {
+    piece(-.5,.5,0,.29,false);
+    piece(-.5,-.246,.29,1,true);
+    piece(.24,.5,.29,kind==='half' ? .49:.87,true);
+    mb.addQuad(at(-.5,.164,.004),at(-.5,.189,.004),at(.5,.189,.004),at(.5,.164,.004),char,.01,0);
+  } else piece(-.5,.5,0,1,!beam);
+  if(beam) return;
+  // Thin split lines run inward from a chipped outer face. The dark sides
+  // and exposed aggregate follow the plane even on the steepest slabs.
+  const fissure=(u,v,du,dv,thick,col)=>mb.addQuad(
+    at(u,v,.003),at(u+du,v+dv,.003),at(u+du+thick,v+dv,.003),at(u+thick,v,.003),col,.01,0);
+  if(!window) {
+    let u=wear(seed)*.56-.28, v=.86;
+    for(let i=0;i<6;i++) {
+      const du=(wear(seed*11+i)-.5)*.18, dv=-.036-.075*wear(seed*13+i);
+      fissure(u,v,du,dv,.009-i*.001,char);
+      u+=du;
+      v+=dv;
+    }
+    for(let k=0;k<8;k++) {
+      const u=wear(seed+k*5)*.89-.46, v=.73+.085*wear(seed+3*k);
+      fissure(u,v,.066*(wear(seed+73*k)-.5),.023,.016+.035*wear(seed+33*k),k%3?char:face);
+    }
   }
-  const landings = [
-    [-1.03,4.14,-2.13,2.23,1.54,.36,.27],[-2.58,3.36,-2.09,2.2,1.54,.48,-.14],
-    [-.66,3.15,-1.21,2.12,1.78,.29,.48],[-2.86,2.24,-1.26,2.62,1.34,.45,.29],
-    [-1.4,2.16,-.55,2.23,1.64,-.21,.31],[-3.91,1.45,-1.95,1.95,1.55,.46,.15],
-    [-3.09,1.04,-.1,2.35,1.36,.28,.23],[-1.21,.93,.33,1.77,.95,.18,.36]
-  ];
-  landings.forEach(([cx,cy,cz,w,d,slopeX,slopeZ],i) => {
-    addFracturedHollowSlab3D(mb,{cx,cy,cz,w,d,slopeX,slopeZ,thick:.17,
-      yaw:.23*Math.sin(i*4.3),seed:341+i,clampBox:bounds});
-  });
-  for (const [cx,cz,rx,rz,peakH] of [[-3.32,-1.03,1.75,2.1,1.32],[-1.27,-.38,2.02,1.54,1.45]]) {
-    addCoarse3DRubbleCone3D(mb,null,{cx,cz,rx,rz,peakH,dirX:-.82,dirZ:.65,
-      boulders:36,panelChunks:5,seed:Math.round(300-cx*19),clampBox:bounds});
+  for(const u of [-.42,-.3]) {
+    addBentRebarRod3D(mb,...at(u,.87,-.055),.24+u,.24+wear(seed)*.42,1,.22,-.17,.16,char,100);
   }
-  clampMbRangeXZ(mb,start,bounds,0);
+}
+
+function addApartmentBreach(mb) {
+  const level=f=>.51+(f-1)*PANEL_STEP;
+  const base=rubbleSurface(mb,-2.98,.84,-2.52,.94,10,9,(x,z,n)=>{
+    const peak=Math.max(0,1-((x+.56)*.37)**2-((z+.68)*.56)**2);
+    return [.22+peak*(1.08+.36*n),n*.74];
+  },442,65);
+  const wall=(x,y,z,w,h,d,c)=>ruinBox(mb,x,y+h*.5,z,w,h,d,c,ash);
+  // Rear load-bearing spine and stepped party wall carry the tar remnant.
+  wall(-1.98,.02,-2.4,2.02,4.75,.2,char);
+  wall(-.08,.02,-2.4,1.82,level(4),.2,char);
+  wall(-2.91,.02,-1.4,.19,4.75,2.12,char);
+  wall(-2.91,.02,.07,.19,level(5),.85,ash);
+  wall(-1.54,.02,-1.82,.2,4.75,1.32,char);
+  wall(.65,.02,-1.76,.2,level(4),1.3,char);
+  for(let f=2;f<=5;f++) {
+    const y=level(f), h=PANEL_STEP;
+    const nose=[0,0,.16,-.23,-.53,-.93][f];
+    brokenPanel(mb,[-2.21,y,-2.43],[-2.21,y,nose],1.55,120+f);
+    if(f<=4) brokenPanel(mb,[-.36,y,-2.47],[-.36,y,-.73-.16*(f-2)],2.27,154+f);
+    // A full-depth return, cross wall and lintel surround each open door.
+    const z=-1.49;
+    const brick=[.37,.224,.15];
+    // Broken courses on the two reveals, tied into the masonry.
+    for(let i=0;i<5;i++) {
+      const px=i%2 ? -2.7 : -1.81;
+      const w=i%2 ? .33 : .49;
+      wall(px,y+.146*i,z+.1,w,.129,.047,shadeCol(brick,.68+.2*wear(i+f)));
+    }
+    wall(-2.69,y,z,.38,h,.20,brick);
+    wall(-1.82,y,z,.57,h,.20,shadeCol(brick,.76));
+    wall(-2.28,y+h*.72,z,.52,h*.28,.2,char);
+    wall(-1.54,y,z+.22,.2,h,.65,char);
+    wall(-1.54,y,z+.66,.2,h*.59,.26,ash);
+    if(f<5) {
+      const corner=-2.77+.09*(f%2);
+      wall(corner,y,-1.24,.17,.12,.21,brick);
+      wall(corner+.19,y,-1.29,.18,.09,.13,ash);
+    }
+    if(f<=4) {
+      wall(-.79,y,-2.19,.2,h,.44,brick);
+      wall(-.79,y,-1.84,.2,h*.61,.29,brick);
+      wall(-.79,y,-1.62,.2,h*.32,.18,brick);
+      for(let i=0;i<3;i++) wall(-.75,y+.16*i,-1.55,.23,.125,.23,shadeCol(brick,.74+.15*i));
+    }
+  }
+  // Load paths run from a floor shelf into the actual surface triangles.
+  for(const [x,f,z,bx,bz,w,kind] of [
+    [-2.27,3,-.42,-1.83,.54,.87,'floor'],[-.97,4,-1.34,-1.38,.17,.82,'floor'],
+    [.13,3,-1.13,.32,.38,.84,'half'],[-1.62,4,-1.35,-.47,.24,.13,'beam'],
+    [.62,4,-1.42,-.16,.29,.12,'beam']
+  ]) brokenPanel(mb,[x,level(f)+.04,z],[bx,base(bx,bz)-.19,bz],w,180+f,kind);
+  // A torn outer skin curls down across the surviving stair core.
+  brokenPanel(mb,[-1.86,4.77,-1.75],[-1.79,4.56,-1.02],.68,211,'tar');
+  // The existing wire mast sits on this short, intact north parapet.
+  ruinBox(mb,-2.34,4.85,-2.44,1.32,.16,.16,ash);
+  brokenPanel(mb,[-2.15,4.77,-2.52],[-2.15,4.75,-1.17],1.72,171,'tar');
+  return {x:-.54,y:level(4)-.04,z:-1.38,phase:.13,scale:.96};
+}
+
+function addGuttedCourt(mb) {
+  const base=rubbleSurface(mb,-2.8,2.8,-2.7,.55,12,10,(x,z,n)=>{
+    const rim=Math.min(1,((x+.38)/3)**2+((z+1)/2.1)**2);
+    return [2.03+.82*rim+.25*n,.15*rim+.58*n];
+  },212,69);
+  for(const x of [-2.66,1.18,2.68]) ruinBox(mb,x,1.78,-1.99,.2,3.56,1.32,char,ash);
+  for(const x of [-1.98,-.24,1.64]) {
+    ruinBox(mb,x,1.61,-2.46,1.92,3.22,.24,char);
+    brokenPanel(mb,[x,3.25,-2.62],[x,3.22,-1.82],1.91,231+Math.round(x*7));
+  }
+  brokenPanel(mb,[1.83,3.56,-2.67],[1.98,3.56,-1.45],1.69,336,'tar');
+  for(const [x,bx,z,w,kind] of [[-2,-1.51,-.12,1.05,'floor'],[1.42,.84,-.28,1.02,'floor'],
+    [.42,-.66,-.15,.14,'beam'],[-1.05,.17,.22,.11,'beam']]) {
+    brokenPanel(mb,[x,3.28,-2.12],[bx,base(bx,z)-.2,z],w,204+Math.round(11*x),kind);
+  }
+  return {x:-.38,y:base(-.38,-1)-.05,z:-1,phase:.69,scale:.79};
+}
+
+// The shared x=36 edge splits the same 12 x 12 slope across the playable
+// draw range (local to cell 17,9) and the linked perimeter draw range.
+function addEastSlope(mb,outer) {
+  const ox=outer?0:35, oz=outer?0:19;
+  const sample=(x,z,n)=>{
+    const u=Math.max(0,(x+ox-30.08)/7.42), v=(z+oz-16.1)/3.8;
+    const ridge=Math.max(0,Math.sin(Math.PI*v))**.8;
+    const rough=Math.max(0,Math.sin(Math.PI*u));
+    const light=.5+(n-.5)*rough;
+    return [.32+u**1.27*(.15+2.72*ridge)+(.49*n-.245)*rough, .23+.76*light];
+  };
+  const surface=rubbleSurface(mb,(outer?36:30.08)-ox,(outer?37.5:36)-ox,16.1-oz,19.9-oz,
+    outer?2:10,12,sample,outer?640:630,outer?43:285);
+  if(outer) return;
+  // Tie the last standing north bay to the pile with its broken return.
+  ruinBox(mb,.76,1.27,-2.25,.2,2.54,1.14,char,ash);
+  brokenPanel(mb,[.05,2.3,-2.77],[-.43,surface(-.43,-1.9)-.19,-1.9],1.25,115);
+  for(const [cx,z,w,d,shift,kind] of [
+    [-4.06,-2.56,1.17,1.49,.38,'half'],[-2.78,-1.47,1.45,1.98,-.37,'window'],
+    [-1.4,-2.52,1.61,1.67,.63,'window'],[-.83,-.81,1.37,1.13,-.38,'half']
+  ]) {
+    const end=surface(cx+shift,z+d);
+    const slope=(surface(cx+w/2,z)-surface(cx-w/2,z))/w;
+    brokenPanel(mb,[cx,surface(cx,z)+.35,z],[cx+shift,end-.085,z+d],w,
+      736+Math.round(cx*11),kind,slope);
+  }
+  for(let i=0;i<12;i++) {
+    const x=-4.69+i*.43,z=i%3===0?-2.51+i*.18:.37-.25*wear(i);
+    addBentRebarRod3D(mb,x,surface(x,z)-.045,z,.74-i*.12,.8,.2,.23,-.22,.17,char,100);
+  }
+}
+
+export function addEastRuinSection3D(mb) {
+  addEastSlope(mb,true);
+  // The spine and transverse ribs continue into the existing street facade.
+  ruinBox(mb,37.93,1.96,16.47,2.39,3.92,.32,char);
+  for(const x of [37.48,38.48]) {
+    ruinBox(mb,x,1.96,17.54,.2,3.92,2.44,char,ash);
+    for(let i=1;i<=4;i++) {
+      const y=.5+i*PANEL_STEP;
+      const front=19.89-.195*i-.18*wear(i);
+      ruinBox(mb,x,y-.36,front-.56,.2,.72,1.04,char,ash);
+      ruinBox(mb,x+.47,y-.36,front-.91,.81,.72,.2,soot);
+      const endX=x-.12*i;
+      brokenPanel(mb,[x,y,16.45],[endX,y-.08,front],1.45,88+i+Math.round(x));
+      if(i>=3) ruinBox(mb,x,y-.08,17.27,.2,.23,1.96,char,ash);
+    }
+  }
+  ruinBox(mb,37.77,1.33,19.29,.22,2.66,.36,char,ash);
+  ruinBox(mb,38.11,.65,19.53,.83,1.3,.25,char,ash);
+  // A recessed fifth-storey impact crater. The roof rolls stop at its rim.
+  const roof=rubbleSurface(mb,38.46,45.21,16.23,19.8,18,10,(x,z,n)=>{
+    const r=Math.min(1,Math.hypot((x-39.87)/1.59,(z-18.17)/1.43));
+    const broken=Math.max(0,1-Math.abs(x-40)*.37);
+    return [3.75+.83*r*r+.21*n*broken, .06+.59*r*n];
+  },971,39,3.65);
+  // Surviving roofing on the undisturbed end terminates at the crater lip.
+  for(let i=0;i<4;i++) {
+    const x=42.54+i*.77;
+    brokenPanel(mb,[x,4.75,16.23],[x-.21,4.69,19.83],.83,315+i,'tar');
+    ruinBox(mb,x,4.25,19.62,.81,.87,.24,char);
+  }
+  for(let i=0;i<7;i++) {
+    const x=39.45+i*.79, h=.25+.6*wear(i);
+    ruinBox(mb,x,3.68+h/2,19.69,.39,h,.22,char,ash);
+  }
+  ruinBox(mb,38.98,4.25,16.7,.88,.82,.84,char,ash);
+  for(const [x,bx,kind] of [[39,39.48,'floor'],[40.9,40.52,'floor'],[39.38,40.37,'beam']]) {
+    brokenPanel(mb,[x,roof(x,16.67)+.04,16.67],[bx,roof(bx,18.44)-.18,18.44],
+      kind==='beam' ? .14:.81,664+Math.floor(x),kind);
+  }
+  return {x:39.87,z:18.17,smokeY:roof(39.87,18.17)-.06,smokeOnly:true,smokeScale:1.47};
 }
 
 function addBakhmutStitchedBuildingCell(
@@ -3996,13 +4215,9 @@ function addBakhmutStitchedBuildingCell(
         // Diagonal polygonal bitumen roof tear starting at wx ~ 7.26m (local x = +0.26 at south edge -> xMax at north seam), ZERO 90° notch!
         emitRoofPatch(xMin, 0.26, zMin, zMax, h, topDeckCol);
         emitOrientedQuad([0.26, h, zMax], [0.58, h, 0.05], [xMax, h, zMin], [0.26, h, zMin], 0, 1, 0, [0.032, 0.035, 0.040], 0.06, 0.0);
-        addTornBitumenRoofEdge3D(mb, {
-          pts: [[0.26, zMax - 0.04], [0.56, 0.08], [xMax - 0.04, zMin + 0.08]],
-          roofY: h,
-          inwardDir: [0.78, 0.62],
-          seed: gx * 31 + gy * 17,
-          clampBox: { minX: xMin + 0.04, maxX: xMax - 0.02, minZ: zMin + 0.02, maxZ: zMax - 0.02 }
-        });
+        // Give the diagonal roof tear a visible, continuous fractured fascia.
+        brokenPanel(mb,[.43,h-.012,zMin],[.63,h-.37,.33],.69,132,'tar');
+        brokenPanel(mb,[.58,h-.03,zMin],[.73,h-.49,.04],.54,147);
       } else {
         emitRoofPatch(xMin, xMax, zMin, -0.06, h, topDeckCol);
         if (bxSign > 0) {
@@ -5726,145 +5941,22 @@ function addBakhmutStitchedBuildingCell(
   let topFullHeight = h + 0.08;
 
   if (shattered) {
-    const ruinStart = mb.data.length;
-    // Step 5.1f-r4: Unified multi-cell sculptural 1-464 fracture architecture + Contour 1 indented 3D boulder cones!
     cellInfo.multiCellRuinAnchor = true;
-    const sootDeep    = [0.026, 0.029, 0.034]; // #121418 deep gunpowder soot
-    const sootWall    = [0.054, 0.057, 0.064]; // #1c1e22 scorched structural wall
-    const plasterDust = [0.246, 0.228, 0.204]; // #756e65 dusty room plaster
-    const concMid     = [0.276, 0.288, 0.302]; // #767b80 precast concrete
-    const concBright  = [0.348, 0.362, 0.378]; // #888d92 dry spalled concrete
-    const roofTar     = [0.042, 0.046, 0.052]; // scorched bitumen roof deck
-    const deck = (x, y, z, wD, dD, col = sootWall, topC = null) => mb.addBox(x, y - 0.08, z, wD, 0.16, dD, col, {
-      topCol: topC || col, noBottom: true, spec: 0.05, heat: 0.0
-    });
-    // Ensure bMinY <= -0.04 on every cell (including caved-in corner cells) so plinth sealing stays 100% flush
-    mb.addBox(0, 0.18, -0.22, 0.88, 0.44, 0.88, sootWall, { topCol: concMid, noBottom: true, spec: 0.05, heat: 0.0 });
-
+    ruinBox(mb,0,.18,-.22,.88,.44,.88,char);
     if (cl.isEastFrontCascade) {
       const extended = cl.mainBarRect?.minGx === 15;
       if (!joinS) {
-        if (extended) addCollapsedEastWing(mb);
+        if (extended) addEastSlope(mb,false);
         else addRuinBowl3D(mb,-.94,.998,-2.68,.55,.72,3.45,331,true);
       }
-      topFullHeight = extended ? (joinS ? 4.85 : 7.2) : 3.12;
+      topFullHeight = extended ? 3.35 : 3.12;
     } else if (collapseMode === 'upper_impact') {
-      // ── Building #1 (`front_left_6x2`, right third gx = 4..5, gy = 8..9, anchor (5, 9) at wx=11.0, wz=19.0) ──
-      //   - Diagonal roof tear from wx ~ 7.3m (on (3,9)) across (4,8) without 90° notch or white parapet over breach!
-      //   - Caved-in 1F SE corner on (5,9) & right bay of (4,9) (`1.10m` inward setback) filled with high 3D light-ash boulder cone!
-      if (!joinS && gx === cl.maxGx) {
-        const flClamp = { minX: -3.02, maxX: 0.985, minZ: -2.985, maxZ: 0.985 };
-        // Diagonal NW surviving bitumen roof triangle on (4, 8) (`x in [-3.0..-1.15], z in [-2.52..-1.0]`) + torn sagging edge!
-        emitOrientedQuad([-3.00, 4.77, -1.02], [-1.32, 4.77, -2.52], [-3.00, 4.77, -2.52], [-3.00, 4.77, -1.02], 0, 1, 0, roofTar, 0.06, 0.0);
-        // Short north white parapet stub on NW corner of (4, 8) stopping jaggedly at wx ~ 9.35m (`local x = -1.65`)
-        mb.addBox(-2.34, 4.85, -2.44, 1.32, 0.16, 0.16, parapetSideCol, {
-          topCol: parapetTopCol, sideCol: concBright, noBottom: true, spec: 0.14, heat: 0.0
-        });
-        addTornBitumenRoofEdge3D(mb, {
-          pts: [[-3.00, -0.96], [-2.28, -1.62], [-1.42, -2.46]],
-          roofY: 4.77,
-          inwardDir: [0.68, 0.73],
-          seed: 113,
-          clampBox: flClamp
-        });
-        // Jagged scorched back-right 3F-4F corner shell & torn roof shard on (5, 8) (`x in [-0.7..0.85], z in [-2.52..-1.15]`)
-        deck(0.08, 3.16, -1.86, 1.46, 1.24, sootWall, roofTar);
-        addTornBitumenRoofEdge3D(mb, {
-          pts: [[-0.64, -2.44], [-0.12, -1.58], [0.76, -1.32]],
-          roofY: 3.18,
-          inwardDir: [-0.62, 0.78],
-          seed: 127,
-          clampBox: flClamp
-        });
-        // Diagonally stepped 1-464 concrete & brick left party wall (`wx ~ 8.0m`, ZERO flat black vertical sheet!)
-        for (let si = 0; si < 3; si++) {
-          const zSeg = -2.15 + si * 0.88;
-          const hSeg = 4.35 - si * 0.82;
-          mb.addBox(-2.94, 0.35 + hSeg * 0.5, zSeg, 0.16, hSeg, 0.90, mixCol(plasterDust, sootWall, 0.32 + si * 0.12), {
-            topCol: concBright, sideCol: mixCol(concMid, sootWall, 0.28), noBottom: true, spec: 0.06, heat: 0.0
-          });
-          if (si < 2) {
-            mb.addBox(-2.88, 2.25 + si * 0.84, zSeg + 0.08, 0.22, 0.68, 0.32, sootDeep, { noBottom: true, spec: 0.02, heat: 0.0 });
-          }
-        }
-        addSteppedBrickRoomDepth3D(mb, {
-          cx: -2.76, baseY: 1.92, cz: -0.92,
-          spanW: 1.38, wallH: 1.85, alongZ: true, hasDoorway: true, stepDir: 1, seed: 139, clampBox: flClamp
-        });
-        for (let s = 0; s < 4; s++) {
-          mb.addBox(-2.98 - s * 0.18, 4.28 - s * 0.22, 0.535, 0.19, 0.74, 0.018, sootDeep, { noBottom: true, spec: 0.03, heat: 0.0 });
-        }
-        // Gutted 2F..4F cellular apartment rooms + recessed stepped brick masonry + 3 non-parallel light-ash hollow-core slabs!
-        addPanelBreach3D(mb, -2.92, 0.78, 0.08, 0.92, 4.68, 13, { debris: false, layers: 3, clampBox: flClamp });
-        // Recessed 1F broken concrete/plaster interior stump wall pushed 1.15m NW-ward from SE street corner (5, 9)!
-        mb.addBox(-0.62, 0.74, -0.48, 2.15, 1.44, 0.22, mixCol(plasterDust, sootWall, 0.42), {
-          topCol: concBright, sideCol: concMid, rotY: 0.52, noBottom: true, spec: 0.06, heat: 0.0
-        });
-        // Contour 1: Massive 3D coarse light-ash concrete boulder & broken window-panel cone filling caved-in (4..5, 9) SE corner!
-        addCoarse3DRubbleCone3D(mb, null, {
-          cx: -0.32, baseY: 0.0, cz: 0.12,
-          rx: 1.38, rz: 0.86, peakH: 2.04,
-          dirX: 0.62, dirZ: 0.78,
-          boulders: 30, panelChunks: 4, seed: 151, clampBox: flClamp
-        });
-      }
+      if (!joinS && gx === cl.maxGx) cellInfo.smokeSource = addApartmentBreach(mb);
       topFullHeight = PANEL_WALL_H;
     } else {
-      // ── Building #2 (`east_back_gutted_3x2`, gx = 15..17, gy = 5..6, anchor (16, 6) at wx=33.0, wz=13.0) ──
-      // A continuous street wall encloses the fallen upper storeys.
-      if (gx === cl.minGx + 1 && !joinS) {
-        const ebClamp = { minX: -2.985, maxX: 2.985, minZ: -2.985, maxZ: 0.985 };
-        // Irregular notched dark bitumen roof remnant ONLY on back-right corner (16..17, 5) — ZERO white parapet bars, ZERO boxy corner!
-        emitOrientedQuad([0.75, 3.84, -2.76], [2.62, 3.84, -2.76], [2.56, 3.84, -1.46], [1.28, 3.84, -1.68], 0, 1, 0, roofTar, 0.05, 0.0);
-        addTornBitumenRoofEdge3D(mb, {
-          pts: [[0.72, -2.72], [1.14, -1.86], [1.82, -1.56], [2.58, -1.42]],
-          roofY: 3.84,
-          inwardDir: [-0.55, 0.83],
-          seed: 229,
-          clampBox: ebClamp
-        });
-        // Ragged broken party wall & concrete floor shelves + warm stepped brick room partition inside right section
-        mb.addBox(1.12, 1.82, -1.48, 0.17, 3.34, 2.12, mixCol(concMid, sootWall, 0.38), {
-          topCol: concBright, noBottom: true, spec: 0.06, heat: 0.0
-        });
-        mb.addBox(1.12, 1.56, -1.32, 0.22, 0.78, 0.36, sootDeep, { noBottom: true, spec: 0.02, heat: 0.0 });
-        addSteppedBrickRoomDepth3D(mb, {
-          cx: 0.92, baseY: 1.38, cz: -1.18,
-          spanW: 1.32, wallH: 1.68, alongZ: true, hasDoorway: true, stepDir: 1, seed: 241, clampBox: ebClamp
-        });
-        for (const [fy, fd, fx] of [[1.34, 1.72, 1.88], [2.18, 1.38, 1.96], [3.02, 1.04, 2.04]]) {
-          deck(fx, fy, -2.76 + fd * 0.5, 1.58, fd, concMid, mixCol(plasterDust, sootWall, 0.34));
-        }
-        // Wide gutted apartment amphitheater across left & center sections (wx = 30.2..34.4m)
-        addPanelBreach3D(mb, -2.82, 1.38, 0.18, 2.72, 3.97, 29, { reverse: true, debris: false, layers: 2, clampBox: ebClamp });
-        // Narrow ribbed PK slab bridging diagonally from right 3F party wall into central bowl!
-        addFracturedHollowSlab3D(mb, {
-          cx: 1.06, cy: 3.43, cz: -0.58,
-          w: 1.08, d: 0.76, thick: 0.15,
-          slopeX: -0.32, slopeZ: 0.26, yaw: 0.31,
-          seed: 257, sootHinge: 0.52, withShadowPocket: true, clampBox: ebClamp
-        });
-        // Recessed 1F shattered interior wall behind caved-in SW corner (15, 6) + Contour 1 high 3D grey boulder cone!
-        mb.addBox(-1.92, 0.72, -0.38, 1.56, 1.40, 0.22, mixCol(concMid, sootWall, 0.36), {
-          topCol: concBright, rotY: -0.44, noBottom: true, spec: 0.06, heat: 0.0
-        });
-        addCoarse3DRubbleCone3D(mb, null, {
-          cx: -1.86, baseY: 0.0, cz: 0.08,
-          rx: 1.12, rz: 0.88, peakH: 1.88,
-          dirX: -0.65, dirZ: 0.76,
-          boulders: 26, panelChunks: 3, seed: 277, clampBox: ebClamp
-        });
-        // Secondary low rubble pile along front-right south base inside cell footprint
-        addCoarse3DRubbleCone3D(mb, null, {
-          cx: 0.62, baseY: 0.0, cz: 0.34,
-          rx: 1.15, rz: 0.56, peakH: 1.05,
-          dirX: 0.12, dirZ: 0.98,
-          boulders: 14, panelChunks: 2, seed: 293, clampBox: ebClamp
-        });
-      }
+      if (gx === cl.minGx+1 && !joinS) cellInfo.smokeSource = addGuttedCourt(mb);
       topFullHeight = 4.02;
     }
-    weatherRuin3D(mb,ruinStart,cl.isEastFrontCascade);
   } else if (isOpenMultiTop) {
     // Step 5.1: Authentic thin-walled 1-464 cellular apartment room cross-sections (dusty-ash luma = 24..36, ZERO pitch-black pits!),
     // physically supported thin (0.10u = 0.20m) leaning floor slabs (luma = 42..52), and smooth granular talus mounds (noBottom: true)!
@@ -8811,6 +8903,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
             fs.graffitiRole = info.graffitiRole;
             fs.seamEastToOutskirts = Boolean(info.seamEastToOutskirts);
             fs.multiCellRuinAnchor = Boolean(info.multiCellRuinAnchor);
+            if (info.smokeSource) fs.smokeSource = info.smokeSource;
             fs.plinthBounds = {
               xMin: bLoc.xMin, xMax: bLoc.xMax,
               zMin: bLoc.zMin, zMax: bLoc.zMax,
