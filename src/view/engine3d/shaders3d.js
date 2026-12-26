@@ -81,27 +81,7 @@ void main() {
         return;
       }
     }
-  } else if (aMat.y < -18.5 && aMat.y > -22.5) {
-    // Compress only the distant landscape under the oblique tactical lens.
-    // Use each tree's base for the scale to keep its crown in one piece.
-    float k = smoothstep(7.,22.,uEyePos.y);
-    float depth = max(0.,-pos.z-4.);
-    vec3 bg = pos;
-    bg.z = -4.-depth*12./(depth+17.) + max(0.,pos.z+4.);
-    if (aMat.y > -19.5) {
-      float root = max(0.,-aMat.x-4.);
-      bg.y *= .373/(1.+root*.081);
-    } else if (aMat.y > -21.5) {
-      bg.x = 18.+(pos.x-18.)*.66;
-      float centerZ = (aMat.y - ceil(aMat.y))*160.;
-      bg.z = -12.65+(centerZ+26.)*.093+(pos.z-centerZ)*.32;
-      bg.y *= .156;
-    } else {
-      bg.z = -18.8;
-    }
-    pos = mix(pos,bg,k);
-    wp.xyz = pos;
-  } else if (uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
+  } else if (aMat.y > -19.5 && uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
     // Use the cell origin for entire facade meshes, world position for batched rubble.
     vec2 anchor = uModel[3].x == 0.0 ? wp.xz : uModel[3].xz;
     float k = max(localCut(anchor, uLocalCutBox0, uLocalCutWeights.x),
@@ -110,7 +90,7 @@ void main() {
     wp.y -= drop;
     pos.y -= drop;
   }
-  vWorldPos = aMat.y < -18.5 && aMat.y > -21.5 ? aPos : wp.xyz;
+  vWorldPos = wp.xyz;
   vLocalPos = pos;
   mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
   vNorm = safeNormalize(nMat * aNorm);
@@ -305,9 +285,15 @@ void main() {
     return;
   }
   if (vPackedMat.y < -21.5 && vPackedMat.y > -22.5 && uFlir < .5) {
-    vec2 p = vWorldPos.xy;
-    float cloud = .008*sin(p.x*.32+p.y*3.6+sin(p.x*.54))+.006*cos(p.x*.52-p.y*6.8);
-    gl_FragColor = vec4(vec3(.123,.143,.163)+cloud,1.);
+    float hV = clamp(vPackedMat.x, 0.0, 1.0);
+    float wx = vWorldPos.x;
+    float cloud = .006*sin(wx*.052 + hV*5.4 + sin(wx*.085)) + .004*cos(wx*.088 - hV*8.2);
+    vec3 mistBase = vec3(.122, .143, .168);
+    vec3 skyTop = vec3(.098, .118, .144);
+    vec3 sky = mix(mistBase, skyTop, smoothstep(0.0, 0.92, hV)) + cloud;
+    float centerGlow = exp(-pow((wx - 15.0) / 42.0, 2.0)) * smoothstep(0.10, 0.65, hV) * (1.0 - 0.45 * smoothstep(0.70, 1.0, hV));
+    sky += vec3(.044, .028, .015) * centerGlow;
+    gl_FragColor = vec4(sky, 1.);
     return;
   }
   if (vPackedMat.y < -22.5 && vPackedMat.y > -23.5) {
@@ -390,12 +376,18 @@ void main() {
     return;
   }
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
-    // Project recesses in the two local facade axes of the distant blocks.
-    float along = dot(vWorldPos.xz,vec2(N.z,-N.x));
-    vec2 q = fract(vec2(along*1.21, vPackedMat.x));
-    float pane = step(.24,q.x)*step(q.x,.73)*step(.27,q.y)*step(q.y,.81);
-    float light = .82-.29*pane*step(-20.5,vPackedMat.y);
-    gl_FragColor=vec4(vCol*light,1.);
+    // Distant horizon city LOD silhouettes (wz = -60..-112 m) immersed in cold slate-blue mist (fog 0.62..0.86, zero bright edges).
+    float isWall = step(-20.5, vPackedMat.y);
+    float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
+    vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
+    float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
+    float shade = .72 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .22 * pane * isWall;
+    vec3 bldg = vCol * shade;
+    float distT = clamp((-vWorldPos.z - 60.0) / 52.0, 0.0, 1.0);
+    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 1.8, max(0.0, vPackedMat.x))) * 0.14 : 0.0;
+    float fogK = clamp(0.62 + 0.23 * distT + baseHaze, 0.62, 0.86);
+    vec3 mistCol = vec3(.122, .143, .168) - vec3(.004, .005, .006) * distT;
+    gl_FragColor = vec4(mix(bldg, mistCol, fogK), 1.);
     return;
   }
   if (vPackedMat.y < -15.5 && vPackedMat.y > -16.5 && uFlir < .5) {

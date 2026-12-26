@@ -2,21 +2,23 @@
 // flush with the pavement and inherit the road normal map and track wear.
 export function paintWornBoulevard3D(ctx,width,noise) {
   ctx.save();
-  // Leave the road atlas and its worn track marks visible through the
-  // concrete apron. Only the narrow strip by the iron rail is bare earth.
+  // Keep worn boulevard apron strictly on the carriageway north of the continuous BR-100 southern curb (`wz = 25.87m`),
+  // extending through `25.87..28.05m` ONLY inside the `wx = 27.96..30.04m` right crosswalk gate throat & `wx >= 35.44m` SE road exit mouth.
   ctx.fillStyle='rgba(26,27,31,.22)';
-  ctx.fillRect(0,23.94,width,3.72);
-  for (let z = 24; z < 27.65; z += .92) {
+  ctx.fillRect(0,23.94,width,1.92);
+  ctx.fillRect(27.96,25.86,2.08,2.18);
+  ctx.fillRect(35.44,25.86,Math.max(0.56,width-35.44),2.18);
+  for (let z = 24; z < 25.82; z += .92) {
     for (let x = 0; x < width; x += 1.82) {
       const wear = noise(Math.round(x*10), Math.round(z*10), 713);
       ctx.fillStyle = 'rgba(62,65,71,' + (.14 + wear*.21) + ')';
-      ctx.fillRect(x,z,1.8,.90);
+      ctx.fillRect(x,z,1.8,Math.min(.90, 25.85 - z));
       ctx.fillStyle = 'rgba(28,27,26,.41)';
       ctx.fillRect(x,z,1.82,.019);
-      ctx.fillRect(x,z,.016,.92);
+      ctx.fillRect(x,z,.016,Math.min(.92, 25.85 - z));
     }
   }
-  for (const [cx,cz,r,a,b] of [[10.4,23.1,2.74,-.58,1.23],[24.8,21.78,3.94,1.88,3.36]]) {
+  for (const [cx,cz,r,a,b] of [[10.4,23.1,2.74,-.58,1.02],[24.8,21.78,3.94,1.96,3.36]]) {
     for (const side of [-.45,.45]) {
       ctx.strokeStyle='rgba(138,119,89,.23)';
       ctx.lineWidth=.156;
@@ -28,12 +30,6 @@ export function paintWornBoulevard3D(ctx,width,noise) {
       ctx.stroke();
       ctx.setLineDash([]);
     }
-  }
-  ctx.fillStyle='#433e34';
-  ctx.fillRect(0,27.66,width,.34);
-  for (let i=0;i<265;i++) {
-    ctx.fillStyle = i%4 ? '#39362f' : '#716648';
-    ctx.fillRect(width*noise(i,1,31),27.66+.32*noise(i,2,31),.06+.09*noise(i,7,32),.023);
   }
   for (const [lo,hi] of [[0,11.85],[14.18,19.82],[22.16,27.97],[30.03,width]]) {
     ctx.fillStyle='#232424';
@@ -49,7 +45,8 @@ export function paintWornBoulevard3D(ctx,width,noise) {
   ctx.restore();
 }
 
-// Both legs of the crossing fit between the kerbs of the two-metre lane.
+// 1) Small transverse crossing aligned strictly curb-to-curb between intact house east BR-100 (`wx = 28.34m`) & east_front_ruin west BR-100 (`wx = 30.02m`).
+// 2) Main right avenue zebra extended all the way across the avenue down to the southern BR-100 threshold curb (`wz = 20.74..27.92m`).
 export function paintEastCrossing3D(ctx,noise) {
   ctx.save();
   const stripe = (x,z,w,h,i) => {
@@ -60,8 +57,8 @@ export function paintEastCrossing3D(ctx,noise) {
       ctx.fillRect(x+(w-.055)*noise(i,j,377),z+(h-.052)*noise(i,j,33),.055,.052);
     }
   };
-  for (let i=0;i<4;i++) stripe(28.08+i*.495,18.46,.27,1.36,i);
-  for (let i=0;i<9;i++) stripe(28.16,20.58+i*.61,1.68,.29,10+i);
+  for (let i=0;i<4;i++) stripe(28.43+i*.415,18.58,.255,1.36,i);
+  for (let i=0;i<12;i++) stripe(28.14,20.74+i*.624,1.72,.30,10+i);
   ctx.restore();
 }
 
