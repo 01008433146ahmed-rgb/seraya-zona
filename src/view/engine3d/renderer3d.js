@@ -34,15 +34,15 @@ import {
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
-import { TextureSuite3D } from './textures3d.js';
+import { TextureSuite3D, paintWornBoulevard3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
 import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
   panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
-  addPanelBreach3D, addFracturedHollowSlab3D, addSteppedBrickRoomDepth3D,
-  addTornBitumenRoofEdge3D, addCoarse3DRubbleCone3D, addFacetedStreetDebrisFan3D,
+  addPanelBreach3D, addRuinBowl3D, weatherRuin3D, paintPanelStencil3D, addFracturedHollowSlab3D, addSteppedBrickRoomDepth3D,
+  addTornBitumenRoofEdge3D, addCoarse3DRubbleCone3D, addStreetDustBed3D,
   clampMbRangeXZ, emitNorthernFrontlineForest3D,
   emitBusShelter3D, emitSouthStreetscape3D, emitSV95Network3D,
   addFloorPlanCap3D,
@@ -4904,7 +4904,7 @@ export class Renderer3D {
     if (isFullUrban) {
       // Flush shoulder under the firing line. Keep a continuous path to every entrance.
       const turf = (x,z,w,d) => {
-        actx.fillStyle = '#494b2d';
+        actx.fillStyle = '#383732';
         actx.fillRect(x,z,w,d);
         for (let i=0;i<w*d*55;i++) {
           const u=hash2i(i,31,517), v=hash2i(i,17,991);
@@ -4912,15 +4912,7 @@ export class Renderer3D {
           actx.fillRect(x+u*w,z+v*d,0.04+0.13*v,0.035+0.07*u);
         }
       };
-      drawSidewalkStrip(0,25.88,mapW,2.12,'N');
-      turf(0,27.13,mapW,0.87);
-      for (const x of [7,15,19,23,33]) {
-        const wear=actx.createRadialGradient(x,27.4,0.1,x,27.4,1.35);
-        wear.addColorStop(0,'rgba(108,79,50,0.94)');
-        wear.addColorStop(1,'rgba(98,72,48,0)');
-        actx.fillStyle=wear;
-        actx.fillRect(x-1.35,26.05,2.7,1.95);
-      }
+      paintWornBoulevard3D(actx,mapW,hash2i);
       for (const z of [6,14,20]) for(const [x,end] of [[0,12],[14,20],[22,28]]) {
         if (x===0 && z===20) {
           turf(0.14,z,1.92,0.39);
@@ -24996,7 +24988,7 @@ export class Renderer3D {
     //   - Authentic blind two-panel narrow end-walls (`глухие узкие торцы` on short faces) with central vertical deformation seam & plinth vents
     //   - Soviet wooden T-shaped window frames (luma = 42..54) + bottom window sills over dark night glass (luma = 9..15, outerLitWindowsCount = 0)
     //   - Rhythmic 2-5F projecting balconies with deep shadowed loggia niches (luma = 14..22) & varied slate/concrete screens!
-    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null, northBreach = false, tornRoof = false, upperEastBreach = false, leftEastBreach = false, avenue5FCrater = false, wideNeShell = false) => {
+    const emitDamagedMultiStoryBlock = (targetMb, plinthTargetMb, cx, cz, w, d, fullH, styleKind, seed, isFarLowPoly = false, litTargetMb = null, northBreach = false, tornRoof = false, upperEastBreach = false, leftEastBreach = false, avenue5FCrater = false, wideNeShell = false, graphite = false) => {
       void styleKind; void litTargetMb;
       registerStructure(cx, cz, w * 0.52, d * 0.52);
       const gy = outerGroundY(cx, cz);
@@ -25030,9 +25022,10 @@ export class Renderer3D {
       const ay01 = outerGroundY(cx - w * 0.5 - apPad, cz + d * 0.5 + apPad) + 0.018;
       emitUpQuad(mb, cx - w * 0.5 - apPad, cz - d * 0.5 - apPad, cx + w * 0.5 + apPad, cz + d * 0.5 + apPad, ay00, ay10, ay11, ay01, apronC, 0.14, 0.01);
 
-      const floors = (tornRoof && !avenue5FCrater) ? 4 : 5;
+      const shortShell = (tornRoof && !avenue5FCrater) || graphite;
+      const floors = shortShell ? 4 : 5;
       const parapetH = isFarLowPoly ? 0.13 : 0.16;
-      const bodyH = (tornRoof && !avenue5FCrater) ? 0.5 + 4 * (PANEL_WALL_H - 0.5 - PANEL_ATTIC_H) / 5 : fullH < 3.0 ? Math.max(2.2, fullH - parapetH) : PANEL_WALL_H;
+      const bodyH = shortShell ? .5+4*(PANEL_WALL_H-.5-PANEL_ATTIC_H)/5 : fullH<3 ? Math.max(2.2,fullH-parapetH) : PANEL_WALL_H;
       const plinthTop = isFarLowPoly ? 0.34 : 0.50;
       const friezeH = (tornRoof && !avenue5FCrater) ? 0 : PANEL_ATTIC_H;
       const floorStep = Math.max(0.75, (bodyH - plinthTop - friezeH) / floors);
@@ -25253,7 +25246,7 @@ export class Renderer3D {
           emitCoreFaces(breakX, east, north, breakZ, yBreak2, bodyH, [0.056, 0.058, 0.064]);
           emitCoreFaces(breakX, east, leftBreachZ1 + 0.22, south, yBreak2, bodyH, seamC);
           const nwClamp = { minX: west + 0.10, maxX: east + 0.30, minZ: north + 0.10, maxZ: south - 0.06 };
-          // Camera-facing (+Z) & East-facing (+X) broken grey concrete floor decks + stepped terracotta-ochre partitions inside NW breach!
+          addRuinBowl3D(targetMb,breakX,east+.16,breakZ,leftBreachZ1,gy+yBreak2,gy+bodyH,seed);
           for (const [fzOff, fhMul] of [[1.35, 0.0], [3.55, 0.85], [5.45, 0.25]]) {
             const zRoom = breakZ + fzOff;
             targetMb.addBox((breakX + east) * 0.5, gy + yBreak2 + fhMul * floorStep, zRoom, (east - breakX) * 0.92, 0.15, 1.55, [0.275, 0.288, 0.302], {
@@ -25288,10 +25281,10 @@ export class Renderer3D {
             boulders: 26, panelChunks: 3, seed: seed + 83,
             clampBox: { minX: breakX + 0.2, maxX: east + 1.08, minZ: breakZ - 0.4, maxZ: leftBreachZ1 + 0.9 }
           });
-          addFacetedStreetDebrisFan3D(mb, {
+          addStreetDustBed3D(mb, {
             cx: east + 0.22, cz: (breakZ + leftBreachZ1) * 0.56,
             rx: 2.05, rz: 3.10, dirX: 0.95, dirZ: 0.30, angSpan: Math.PI * 0.96,
-            stones: 52, slabs: 5, seed: seed + 97,
+            seed: seed + 97,
             clampBox: { minX: east - 0.15, maxX: -0.35, minZ: breakZ - 0.9, maxZ: south + 0.4 }
           });
         } else {
@@ -25319,10 +25312,10 @@ export class Renderer3D {
               clampBox: { minX: breakX - 0.3, maxX: east + 0.55, minZ: cz - 0.2, maxZ: -0.78 }
             });
             // Matching reference rubble scatter in front of the PO-2 fence (`wz > 0`, `wy <= 0.0273m` -> walkableViolations = 0!)
-            addFacetedStreetDebrisFan3D(mb, {
+            addStreetDustBed3D(mb, {
               cx: 33.35, cz: 1.15, rx: 1.85, rz: 1.35,
               dirX: -0.15, dirZ: 0.98, angSpan: Math.PI * 1.45,
-              stones: 42, slabs: 4, seed: 5507,
+              seed: 5507,
               clampBox: { minX: 30.80, maxX: 35.65, minZ: 0.05, maxZ: 2.65 }
             });
           }
@@ -25332,10 +25325,8 @@ export class Renderer3D {
           // Building #3 East Half (`avenueCorner`, wx = 37.20..46.00m):
           // Indented 1F left corner (wx < 38.1m) + diagonal 1F->4F staircase + deep dark 5F smoking crater (wx = 38.5..45.15m)!
           const x1F = cx - w / 2 + 0.92; // 38.12m (indented 1F!)
-          const x2F = cx - w / 2 + 1.72; // 38.92m
-          const x3F = cx - w / 2 + 2.48; // 39.68m
-          const x4F = cx - w / 2 + 3.26; // 40.46m
-          const x5Stub = cx + w / 2 - 0.88; // 45.12m (only far-right 5F corner stub stands!)
+          const x2F = x1F + .16, x3F = x2F + .12, x4F = x3F + .16;
+          const x5Stub = cx + w / 2 - .88;
           emitCoreFaces(x1F, cx + w / 2, cz - d / 2, cz + d / 2, plinthTop, plinthTop + 1 * floorStep, [0.045, 0.048, 0.054]);
           emitCoreFaces(x2F, cx + w / 2, cz - d / 2, cz + d / 2, plinthTop + 1 * floorStep, plinthTop + 2 * floorStep, [0.042, 0.045, 0.050]);
           emitCoreFaces(x3F, cx + w / 2, cz - d / 2, cz + d / 2, plinthTop + 2 * floorStep, plinthTop + 3 * floorStep, [0.038, 0.041, 0.046]);
@@ -25425,22 +25416,10 @@ export class Renderer3D {
             );
             // Building #3 East Half (`avenue5FCrater`): indented 1F corner + diagonal 1F->4F collapse + open 5F smoking crater (wx < 45.12m)!
             const avCutX = avenue5FCrater
-              ? (fl === 0 ? (cx - w / 2 + 0.92)
-                : fl === 1 ? (cx - w / 2 + 1.72)
-                : fl === 2 ? (cx - w / 2 + 2.48)
-                : fl === 3 ? (cx - w / 2 + 3.26)
-                : (cx + w / 2 - 0.88))
+              ? (fl===4 ? cx+w/2-.88 : cx-w/2+.92+fl*.15)
               : ((cx - w / 2) + (fl === 1 ? 1.65 : fl === 2 ? 2.00 : 5.05));
             const missingTornStep = tornRoof && (avenue5FCrater ? fl >= 0 : fl >= 1) && ((face === 'S' && pMidU < avCutX) || face === 'W');
             if (missingWideNe || (missingLeftEast && fl >= (pMidU > breakZ + 1.6 && pMidU < leftBreachZ1 - 1.1 ? 1 : 2)) || (missingRight && fl >= (northBreach && fl === 0 ? 0 : minBreachFl)) || missingTornStep) {
-              // Emit jagged soot-blackened broken panel teeth along the lower lip of the 5F smoking crater on `avenue5FCrater`!
-              if (avenue5FCrater && face === 'S' && fl === 4 && pMidU >= (cx - w / 2 + 3.28)) {
-                const tH = pH * (0.18 + 0.32 * ((c * 7 + seed) % 3) * 0.5);
-                const toothC = [0.058, 0.060, 0.066];
-                const spallC = [0.315, 0.328, 0.342];
-                emitWallPaneQuad(targetMb, face, faceBaseCoord + sgn * 0.095, pU0, pU0 + pW * 0.54, pY0, pY0 + tH, toothC, 0.08, 0.0);
-                emitWallPaneQuad(targetMb, face, faceBaseCoord + sgn * 0.095, pU0 + pW * 0.54, pU1, pY0, pY0 + tH * 0.45, spallC, 0.10, 0.0);
-              }
               continue;
             }
             const scorchAdj = (
@@ -25657,45 +25636,24 @@ export class Renderer3D {
 
       if (avenueCorner) {
         const avClamp = { minX: 36.05, maxX: x1 - 0.12, minZ: z0 + 0.08, maxZ: 19.84 };
-        // Deep pitch-black charred 2F-4F interior cavity behind the overarching left concrete slab
-        cutFullMb.addBox(37.55, gy + 2.05, cz - 0.25, 2.85, 3.10, 2.35, [0.018, 0.020, 0.024], {
-          topCol: [0.028, 0.031, 0.036], noBottom: true, spec: 0.02, heat: 0.0
-        });
-        addPanelBreach3D(cutFullMb, 36.12, 40.38, z1 - 0.22, gy + 0.88, gy + 3.86, seed, {
-          reverse: true, debris: false, layers: 3, ground: gy, clampBox: avClamp
-        });
-        // Signature single overarching light-ash cracked roof/floor slab cantilevered over the deep dark 3F-4F void!
-        addFracturedHollowSlab3D(cutFullMb, {
-          cx: 37.32, cy: gy + 3.18, cz: cz - 0.22,
-          w: 1.88, d: 1.28, thick: 0.20,
-          slopeX: -0.24, slopeZ: 0.28, yaw: -0.18,
-          seed: seed + 31, sootHinge: 0.44, withShadowPocket: true, clampBox: avClamp
-        });
-        // Upper-right 5F smoking crater (`wx = 38.75..45.05m`, ZERO intact white front parapet, ZERO giant grey pentagons!)
-        const tar = [0.032, 0.036, 0.042];
-        const ashRib = [0.255, 0.266, 0.280];
-        const spallC = [0.322, 0.335, 0.350];
-        cutFullMb.addBox(41.90, gy + 3.92, cz - 0.35, 6.20, 0.96, 1.85, [0.020, 0.022, 0.026], {
-          topCol: [0.024, 0.027, 0.032], noBottom: true, spec: 0.02, heat: 0.0
-        });
-        addSteppedBrickRoomDepth3D(cutFullMb, {
-          cx: 41.85, baseY: gy + 3.55, cz: cz - 0.45,
-          spanW: 3.45, wallH: 1.05, alongZ: false, hasDoorway: true, stepDir: 1, seed: seed + 41, clampBox: avClamp
-        });
-        addTornBitumenRoofEdge3D(cutFullMb, {
-          pts: [[38.85, z0 + 0.16], [40.75, z0 + 0.42], [42.85, z0 + 0.24], [44.95, z0 + 0.36]],
-          roofY: gy + 4.72,
-          inwardDir: [0.08, 0.99],
-          seed: seed + 59,
-          clampBox: avClamp
-        });
-        // Jagged scorched 5F concrete piers along front crater lip + collapsed dark roof plates & narrow PK ribs pitching inward
-        for (let pi = 0; pi < 5; pi++) {
-          const px = 39.25 + pi * 1.32;
-          const ph = 0.28 + 0.26 * ((pi * 3 + 1) % 3);
-          cutFullMb.addBox(px, gy + 3.72 + ph * 0.5, z1 - 0.12, 0.38, ph, 0.18, [0.052, 0.055, 0.062], {
-            topCol: spallC, rotZ: (pi % 2 ? 0.14 : -0.16), noBottom: true, spec: 0.06, heat: 0.0
+        // Broken landings over the exposed corner. Leave gaps between the
+        // front edges so that the returns of each storey remain visible.
+        addRuinBowl3D(cutFullMb,36.06,38.64,z0+.12,z1-.09,gy+.7,gy+3.85,seed,true);
+        for(let i=0;i<4;i++){
+          addFracturedHollowSlab3D(cutFullMb,{
+            cx:36.78+i*.19,cy:gy+1.34+.75*i,cz:19.08-i*.42,
+            w:1.64+.24*i,d:1.06,thick:.15,slopeX:i%2 ? .24 : -.16,
+            slopeZ:.22,yaw:i%2 ? .14 : -.21,seed:seed+31+i,sootHinge:.42,
+            withShadowPocket:true,clampBox:avClamp
           });
+        }
+        addRuinBowl3D(cutFullMb,38.4,45.3,z0+.08,z1-.04,gy+3.92,gy+4.64,seed+51,true);
+        const tar=[.087,.09,.096], ashRib=[.17,.18,.19];
+        // Seal the gap between the sagging roof and the surviving frieze.
+        cutFullMb.addBox(41.95,gy+3.94,z1-.32,7.12,.33,.62,tar,{noBottom:true,spec:.02});
+        for(let j=0;j<4;j++) {
+          cutFullMb.addBox(39.35+j*1.68,gy+4.21+.095*(j%2),cz+.76,1.76,.13,1.28,
+            [.123,.131,.14],{noBottom:true,rotX:.21,rotZ:j%2 ? .15 : -.16,spec:.02,heat:-14});
         }
         const beam = (bx, by, bz, bw, bh, bd, rotZ, col = tar, rotX = 0.0) => cutFullMb.addBox(bx, gy + by, bz, bw, bh, bd, col, {
           rotZ, rotX, noBottom: true, spec: 0.04, heat: 0.0
@@ -25713,11 +25671,11 @@ export class Renderer3D {
           boulders: 26, panelChunks: 3, seed: seed + 79,
           clampBox: { minX: 36.06, maxX: 38.80, minZ: 17.45, maxZ: 19.84 }
         });
-        // Contour 2: Wide faceted sidewalk rubble scatter (`wy <= 0.0273m` in `mb`) seamlessly continuing `(17, 9)` across `wx = 36.00..39.45m`!
-        addFacetedStreetDebrisFan3D(mb, {
+        // Carry the same low dust bed across the eastern map seam.
+        addStreetDustBed3D(mb, {
           cx: 37.15, cz: 19.78, rx: 2.15, rz: 1.56,
           dirX: -0.24, dirZ: 0.97, angSpan: Math.PI * 0.96,
-          stones: 54, slabs: 5, seed: 5347,
+          seed: 5347,
           clampBox: { minX: 36.005, maxX: 39.55, minZ: 19.15, maxZ: 21.36 }
         });
       } else {
@@ -25759,7 +25717,8 @@ export class Renderer3D {
     // fallback anchors even when the terrain signature has not changed.
     this._step24SmokeAnchors = null;
     this._eastRuinEmberCrevices = [
-      { x: 41.35, z: 18.15, smokeY: 4.02, smokeOnly: true, smokeScale: 1.38 },
+      { x: 41.87, z: 17.42, smokeY: 4.26, smokeOnly: true, smokeScale: 1.79 },
+      { x: 38.84, z: 18.73, smokeY: 3.96, smokeOnly: true, smokeScale: 1.39 },
       { x: 33.45, z: 11.85, smokeY: 3.35, smokeOnly: true, smokeScale: 0.92 },
       { x: 9.15,  z: 18.04, smokeY: 4.08, smokeOnly: true, smokeScale: 0.88 },
       { x: 39.25, z: -1.15, smokeY: 3.05, smokeOnly: true, smokeScale: 1.32 },
@@ -25783,8 +25742,23 @@ export class Renderer3D {
       emitBurntSovietWreck3D(mb, w2x, outerGroundY(w2x, w2z) + 0.022, w2z, 1.94, 'uaz_van', 0.88, 4503, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'uaz_van', side: 'east_ruin_courtyard_lane', wx: w2x, wz: w2z });
 
-      const w3x = worldW + 6.75, w3z = 20.70;
-      emitBurntSovietWreck3D(mb, w3x, outerGroundY(w3x, w3z) + 0.024, w3z, 2.46, 'sedan', 0.90, 4502, rightClamp);
+      const w3x = worldW + 5.38, w3z=20.73;
+      const base = outerGroundY(w3x,w3z)+.024, angle=-.32;
+      const sand=[.315,.279,.204], char=[.057,.059,.054];
+      const shell=(x,y,z,w,h,d,col,tilt=0)=>mb.addBox(
+        w3x+x*Math.cos(angle)+z*Math.sin(angle),base+y,w3z+z*Math.cos(angle)-x*Math.sin(angle),
+        w,h,d,col,{noBottom:true,spec:.02,heat:-14,rotY:angle,rotZ:tilt});
+      shell(0,.27,0,2.18,.31,.91,sand);
+      shell(-.78,.45,0,.73,.087,.92,sand,.09);
+      shell(.1,.57,0,1.06,.28,.744,char);
+      shell(.09,.74,0,.83,.064,.76,sand,-.064);
+      shell(-.485,.573,0,.07,.35,.76,char,-.55);
+      shell(.71,.57,0,.07,.33,.76,char,.49);
+      shell(-1.102,.29,0,.042,.12,.85,char);
+      for (const side of [-1,1]) {
+        for (const x of [-.35,.1,.59]) shell(x,.56,side*.413,.054,.36,.05,sand,x*.58);
+        for (const x of [-.69,.7]) shell(x,.16,side*.44,.36,.29,.12,char);
+      }
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
 
       emitOchrePlinthWeathering3D(mb, worldW + 0.18, worldW + 2.55, 14.10, 15.65, outerGroundY(worldW + 1.3, 14.9) + 0.026, 4529, true);
@@ -25808,10 +25782,14 @@ export class Renderer3D {
           // Step 5.1: Seamless 5-storey ruined eastern corner continuation right across wx=36.0m from `east_front_ruin_1x2` (cz=18.00, d=3.70)
           // + deep multi-building bombed eastern quarter (`wx = 36..46m`, `outerLitWindowsCount = 0`)!
           cands.push({ side, cx: worldW + 5.00, cz: 18.00, avenueCorner:true, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 10.00, dForce: 3.70 });
-          cands.push({ side, cx: worldW + 3.35, cz: 11.95, slot: 1, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.15, dForce: 3.65 });
-          cands.push({ side, cx: worldW + 3.45, cz: 5.45,  slot: 2, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 5.95, dForce: 3.55 });
-          cands.push({ side, cx: worldW + 10.05, cz: 10.90, slot: 3, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 1, wForce: 6.10, dForce: 3.60 });
-          cands.push({ side, cx: worldW + 10.15, cz: 4.65,  slot: 4, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 6.05, dForce: 3.55 });
+          if (westStreet) {
+            cands.push({side,cx:39.6,cz:-2.2375,slot:5,forceEastSouthBlock:true,heavyEastRuin:true,wForce:6.32,dForce:4.16});
+            cands.push({side,cx:40.55,cz:10.35,slot:1,forceEastSouthBlock:true,graphite:true,wForce:7.1,dForce:4.2});
+            return cands;
+          }
+          for (const [slot,x,z,wForce,dForce] of [[1,3.35,11.95,6.15,3.65],[2,3.45,5.45,5.95,3.55],[3,10.05,10.90,6.1,3.6],[4,10.15,4.65,6.05,3.55]]) {
+            cands.push({side,cx:worldW+x,cz:z,slot,forceEastSouthBlock:true,heavyEastRuin:true,ruinVariant:slot%2,wForce,dForce});
+          }
         } else if (side === 'west') {
           if (westStreet) {
             // Two independent cutaway volumes, separated by a 6.6 m side street.
@@ -25864,12 +25842,12 @@ export class Renderer3D {
       const longSide = 5.85 + (sd % 3) * 0.72;
       const wB = sp.forceEastSouthBlock ? sp.wForce : (alongZ ? shortSide : longSide);
       const dB = sp.forceEastSouthBlock ? sp.dForce : (alongZ ? longSide : shortSide);
-      const floorsB = 5;
-      if (!sp.northBreach && sp.cx + wB / 2 > 32 && sp.cz < 14) {
+      const floorsB = sp.graphite ? 4 : 5;
+      if (!sp.graphite && !sp.northBreach && sp.cx + wB / 2 > 32 && sp.cz < 14) {
         sp.heavyEastRuin = true;
         sp.ruinVariant ??= ci % 2;
       }
-      const hB = PANEL_WALL_H + 0.75;
+      const hB = sp.graphite ? .5+4*(PANEL_WALL_H-.5-PANEL_ATTIC_H)/5+.16 : PANEL_WALL_H+.75;
       const vboStartVert = Math.floor(cutFullMb.data.length / 11);
       const plinthStartVert = Math.floor(cutPlinthMb.data.length / 11);
       const litWinStartVert = Math.floor(litWinCutMb.data.length / 11);
@@ -25886,12 +25864,34 @@ export class Renderer3D {
       } else if (sp.leftFramingWing) {
         emitLeftFraming1464Wing(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, sd);
         if (sp.cornerShop) {
+          // The stencil follows the east frieze, including the gap between words.
+          const frieze = outerGroundY(sp.cx,sp.cz) + PANEL_WALL_H;
+          const stroke=(a,b,c,d,nx,ny,nz,col)=>{
+            const clockwise=(b[1]-a[1])*(c[2]-a[2]) < (b[2]-a[2])*(c[1]-a[1]);
+            for (const p of clockwise ? [a,c,b,a,d,c] : [a,b,c,a,c,d]) {
+              cutFullMb.pushVertex(...p,1,0,0,shadeCol(col,.51),.02,-14);
+            }
+          };
+          for(const left of [true,false]){
+            const pt=(u,y,offset)=>[sp.cx+wB/2-offset,frieze+.76*(y-PANEL_WALL_H)+.04,
+              sp.cz+1.58*((left ? 1 : -1)-u)];
+            paintPanelStencil3D({pt},PANEL_WALL_H,left?'upper_left':'upper_right',stroke);
+          }
           emitCornerShop(sp.cx, sp.cz, wB, dB);
           emitBusShelter3D(cutFullMb);
           emitSouthStreetscape3D(mb, state.grid, outUnit);
         }
       } else {
-        emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, sp.northBreach);
+        emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, sp.northBreach, false, false, false, false, false, sp.graphite);
+      }
+      if (hoverRuin) weatherRuin3D(cutFullMb,shellStart,sp.avenueCorner);
+      if (sp.graphite) {
+        const a=cutFullMb.data;
+        for(let j=shellStart;j<a.length;j+=11) {
+          if(a[j+10]<-29) continue;
+          const v=Math.min(.161,a[j+7]*.73);
+          a[j+6]=v*.92; a[j+7]=v; a[j+8]=v*1.06; a[j+9]=.02;
+        }
       }
       const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
       const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
@@ -26190,7 +26190,7 @@ export class Renderer3D {
     ];
     for (let ci = 0; ci < craterCandidates.length; ci++) {
       const cc = craterCandidates[ci];
-      if (westStreet && cc.z < 0) continue; // Keep northern pine meadow free of black asphalt crater rings!
+      if (westStreet && (cc.z < 0 || cc.x < -2)) continue;
       emitScorchedCrater(cc.x, cc.z, cc.r, cc.s);
     }
 
@@ -37202,7 +37202,8 @@ export class Renderer3D {
                           : this._squadCamTankRimTint)
                       : isSquadCamFootRimLift
                         ? this._squadCamInfantryRimTint
-                        : this._defaultUnitTint;
+                        : (u.typeId === 'apc' && !isSquadCamCutActive && state.scenarioId.startsWith('bakhmut')
+                          ? (this._dustyApcTint ??= [.17,.185,.15]) : this._defaultUnitTint);
         // Stage 5.16 Node 1.2: Complete removal of yellow-olive / warm color tinting on hit, low HP, or SUPPRESSED!
         // Foot squads react via grounded physical duck flinch + local impact dust while keeping natural uniform tones.
         let unitTint = baseTint;
@@ -39916,7 +39917,7 @@ export class Renderer3D {
         const cutStart = this._terrainGridCutFloorVertStart ?? streetVerts;
         const cutCount = Math.max(0, Math.min(terrainGridBuf.count - cutStart, this._terrainGridCutFloorVertCount ?? 0));
         gl.depthFunc(gl.LEQUAL);
-        gl.uniform1f(Ov.u.uAlpha, flatLinesSquadDim);
+        gl.uniform1f(Ov.u.uAlpha,flatLinesSquadDim*(state.scenarioId.startsWith('bakhmut') ? .28 : 1));
         this._bindPbrAttribs(Ov, terrainGridBuf);
         if (streetVerts > 0) {
           gl.drawArrays(gl.TRIANGLES, 0, streetVerts);

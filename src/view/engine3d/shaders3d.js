@@ -323,6 +323,25 @@ void main() {
     }
   }
 
+  // Low-temperature ember pockets in rough, non-specular brick.
+  // Keep the regular high-temperature and FLIR paths independent.
+  if (uOpaqueTerrain && uFlir < .5 && vPackedMat.x == 0. && vPackedMat.y > .01 &&
+      vPackedMat.y <= .361 && vCol.r > 1.48*vCol.g && vCol.r > .31) {
+    float diffuse = .09 + .095*max(0.,dot(N,L));
+    float ash = .66+.38*fract(sin(dot(floor(vWorldPos*16.),vec3(7.31,3.41,1.65)))*117.13);
+    gl_FragColor = vec4((vCol*diffuse + vec3(2.02,.68,.34)*vPackedMat.y)*ash,1.);
+    return;
+  }
+  if (vPackedMat.y < -15.5 && vPackedMat.y > -16.5 && uFlir < .5) {
+    gl_FragColor = vec4(vCol*.43,1.);
+    return;
+  }
+  // Broken concrete retains a cold sky fill even in a deep recess.
+  if (vPackedMat.y < -16.5 && vPackedMat.y > -17.5 && uFlir < .5) {
+    float fill = .48 + .18*max(N.y,0.) + .08*max(dot(N,L),0.);
+    gl_FragColor = vec4(vCol*fill*surfaceGrain(vWorldPos),1.);
+    return;
+  }
   // The matte soil bed uses the same packed attribute as facade wear.
   // Keep it independent of the blue road illumination and section rim.
   if (vPackedMat.y < -13.5 && uFlir < 0.5) {

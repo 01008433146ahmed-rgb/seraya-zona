@@ -1,3 +1,39 @@
+// Draw once in the existing metre-space road atlas. Fine scratches stay
+// flush with the pavement and inherit the road normal map and track wear.
+export function paintWornBoulevard3D(ctx,width,noise) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0,23.68,width,4.47);
+  ctx.clip();
+  ctx.fillStyle='#87934c';
+  ctx.fillRect(0,23.92,width,4.23);
+  for(let i=0;i<330;i++){
+    const x=noise(i,3,723)*width,z=23.88+4.35*noise(i,4,713);
+    const r=.27+noise(i,5,732)*.97;
+    const patch=ctx.createRadialGradient(x,z,0,x,z,r);
+    patch.addColorStop(0,i%3?'rgba(68,60,39,.47)':'rgba(135,143,69,.76)');
+    patch.addColorStop(1,'rgba(74,65,38,0)');
+    ctx.fillStyle=patch;
+    ctx.fillRect(x-r,z-r,2*r,2*r);
+  }
+  for(let i=0;i<5600;i++){
+    ctx.fillStyle=i%3?'rgba(47,42,25,.34)':'rgba(175,151,82,.45)';
+    ctx.fillRect(width*noise(i,1,31),23.92+4.2*noise(i,2,31),.04+.12*noise(i,7,32),.036);
+  }
+  for(const [lo,hi] of [[0,11.85],[14.18,19.82],[22.16,29.96],[32.2,width]]){
+    ctx.fillStyle='#232424';
+    ctx.fillRect(lo,23.68,hi-lo,.24);
+    for(let x=lo;x<hi-.16;x+=.92){
+      const w=Math.min(.86,hi-x-.03);
+      ctx.fillStyle='#9d9e98';
+      ctx.fillRect(x,23.72,w,.165);
+      ctx.fillStyle='#c2bfb3';
+      ctx.fillRect(x,23.73,w,.04);
+    }
+  }
+  ctx.restore();
+}
+
 // ═══════════════════════════════════════════════════════════════════════════
 // GREY ZONE 2026 (СЕРАЯ ЗОНА) — Procedural PBR Texture & Normal Map Generator
 // Generates 1024x1024 PBR Albedo + Normal/Roughness Atlases (4x 512x512 tiles:
