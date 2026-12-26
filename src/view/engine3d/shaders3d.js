@@ -41,18 +41,6 @@ uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat4 uLightVp;
 uniform float uTime;
-uniform vec4 uLocalCutBox0, uLocalCutBox1;
-uniform vec2 uLocalCutWeights, uRoofCutWeights;
-uniform vec3 uEyePos;
-
-vec2 roofAnchor(float code) {
-  return vec2(floor(code/512.),mod(code,512.))*.125-16.;
-}
-
-float localCut(vec2 p, vec4 box, float weight) {
-  return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)) ? weight : 0.0;
-}
-
 uniform vec2 uCutaway; // x = local max height in meters (e.g. 0.45), y = active (0 or 1)
 
 varying vec3 vWorldPos;
@@ -77,25 +65,6 @@ void main() {
   }
   vec4 wp = uModel * vec4(pos, 1.0);
   bool roofLine = aMat.y < -100.0;
-  if (roofLine) {
-    // The whole span leaves clip space together, including every sag segment.
-    if (uRoofCutWeights.x + uRoofCutWeights.y > 0.) {
-      vec2 a = roofAnchor(aMat.x), b = roofAnchor(-100.-aMat.y);
-      if (localCut(a,uLocalCutBox0,uRoofCutWeights.x) + localCut(b,uLocalCutBox0,uRoofCutWeights.x)
-        + localCut(a,uLocalCutBox1,uRoofCutWeights.y) + localCut(b,uLocalCutBox1,uRoofCutWeights.y) > 0.) {
-        gl_Position = vec4(2.,2.,2.,1.);
-        return;
-      }
-    }
-  } else if (aMat.y > -19.5 && uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
-    // Use the cell origin for entire facade meshes, world position for batched rubble.
-    vec2 anchor = uModel[3].x == 0.0 ? wp.xz : uModel[3].xz;
-    float k = max(localCut(anchor, uLocalCutBox0, uLocalCutWeights.x),
-                  localCut(anchor, uLocalCutBox1, uLocalCutWeights.y));
-    float drop = k * max(wp.y - 0.45, 0.0);
-    wp.y -= drop;
-    pos.y -= drop;
-  }
   vWorldPos = wp.xyz;
   vLocalPos = pos;
   mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
@@ -104,6 +73,16 @@ void main() {
   vPackedMat = roofLine ? vec2(.04,-16.) : aMat;
   vLightPos = uLightVp * wp;
   gl_Position = uMvp * vec4(pos, 1.0);
+  if (aMat.y == -22.) {
+    // The terrain batch has an identity model. Undo the perspective scale
+    // on its VP rows to interpolate an unnormalised world ray at far depth.
+    vec2 clip = vec2(pos.x, -pos.z);
+    vec3 right = vec3(uMvp[0].x, uMvp[1].x, uMvp[2].x);
+    vec3 up = vec3(uMvp[0].y, uMvp[1].y, uMvp[2].y);
+    vec3 forward = vec3(uMvp[0].w, uMvp[1].w, uMvp[2].w);
+    vWorldPos = forward + clip.x * right / dot(right,right) + clip.y * up / dot(up,up);
+    gl_Position = vec4(clip, .99996, 1.);
+  }
 }
 `;
 
@@ -149,6 +128,9 @@ uniform vec2 uCutaway;
 uniform vec4 uWallSilhouette;
 uniform float uCanyonShadow;
 uniform float uUnitSquadFill;
+uniform float uUnitSupportY;
+uniform bool uSkyToneMapped;
+uniform vec2 uPlanHover;
 uniform vec3 uRearZoneDim; // x = rearStartZ, y = rearEndZ, z = dimStrength (0..1)
 // Smooth camera-ray occlusion fade for buildings, trees & poles blocking Duel Cam / 360° Flyover
 uniform vec4 uOcclStart; // xyz = camera eye, w = fade strength (0..1)
@@ -286,22 +268,26 @@ void sampleTriplanarPBR(
   outBumpN = safeNormalize(wnX * w.x + wnY * w.y + wnZ * w.z);
 }
 
+// Share the same colour at the far plane on both sides of the horizon.
+vec3 horizonMist(float rayY) {
+  vec3 base = (uSkyToneMapped ? vec3(54.,60.,67.) : vec3(86.,95.,105.)) / 255.;
+  return mix(base, vec3(.367,.388,.410), smoothstep(.015,.31,-rayY));
+}
+
 void main() {
   if (uWallSilhouette.a > 0.0) {
     gl_FragColor = uWallSilhouette;
     return;
   }
-  if (vPackedMat.y < -21.5 && vPackedMat.y > -22.5 && uFlir < .5) {
-    float hV = clamp(vPackedMat.x, 0.0, 1.0);
-    float wx = vWorldPos.x;
-    float cloud = .007*sin(wx*.048 + hV*5.2 + sin(wx*.082)) + .005*cos(wx*.084 - hV*7.8);
-    // Overcast horizon grading into the darker upper sky.
-    vec3 mistBase = vec3(.367, .388, .410);
-    vec3 skyTop = vec3(.208, .239, .275);
-    vec3 sky = mix(mistBase, skyTop, smoothstep(0.26, 1.0, hV)) + cloud;
-    float centerGlow = exp(-pow((wx - 15.0) / 44.0, 2.0)) * smoothstep(0.08, 0.62, hV) * (1.0 - 0.45 * smoothstep(0.68, 1.0, hV));
-    sky += vec3(.046, .030, .016) * centerGlow;
-    gl_FragColor = vec4(sky, 1.);
+  if (vPackedMat.y < -21.5 && vPackedMat.y > -22.5) {
+    if (uFlir >= .5) discard;
+    vec3 ray = normalize(vWorldPos);
+    float elevation = pow(max(ray.y, 0.), .68);
+    // Pre-exposed endpoints for the ACES pass and their direct RGB equivalents.
+    vec3 zenith = uSkyToneMapped ? vec3(37.,42.,46.) : vec3(56.,64.,73.);
+    vec3 sky = mix(horizonMist(ray.y), zenith / 255., elevation);
+    float cloud = sin(10.*ray.x + 15.*ray.y + sin(9.*ray.z)) + cos(13.*ray.z - 19.*ray.y);
+    gl_FragColor = vec4(sky + .012 * cloud * elevation * (1.-elevation), 1.);
     return;
   }
   if (vPackedMat.y < -22.5 && vPackedMat.y > -23.5) {
@@ -320,17 +306,28 @@ void main() {
     float door = -30.0 - vPackedMat.y;
     float depth = door < 1.5 ? edge.w : door < 2.5 ? edge.z : door < 3.5 ? edge.x : edge.y;
     bool entry = door > 0.5 && depth < 0.40 && (door < 2.5 ? cell.x : cell.y) < 0.34;
-    // Party walls run to the facade. Offset doorways connect each pair
-    // of rooms, with shorter returns around the entrance halls.
-    float bayX = mod(vWorldPos.x, 2.0);
-    bool partition = cell.x > 0.93 ||
-                     (cell.y > 0.93 && abs(bayX - 0.54) > 0.23) ||
-                     (abs(bayX - 1.24) < 0.07 && cell.y > 0.32 && wall > 0.43);
-    vec3 concrete = wall < 0.28 ? vec3(75.,80.,84.) :
-                    partition ? vec3(50.,55.,59.) * 1.08 : vec3(31.,35.,38.) * 1.24;
-    if (entry) concrete = depth < 0.16 ? vec3(145.,133.,105.) : vec3(36.,39.,42.);
-    // Compensate for the exposure of the city composite.
-    gl_FragColor = vec4(concrete * (0.415 / 255.0), 1.0);
+    // Shared circulation along the long axis. Door gaps in both corridor
+    // walls open into separate rooms. Keep joins continuous across tiles.
+    // A joined edge has a sentinel distance. Paired cells meet 1.85 m
+    // from their outer face, while complete perimeter plans use their own midpoint.
+    vec2 span = edge.xz + edge.yw;
+    bool alongZ = span.x < span.y;
+    vec2 bay = alongZ ? cell.yx : cell;
+    vec2 sides = alongZ ? edge.xy : edge.zw;
+    float hall = max(sides.x,sides.y) > 30. ? abs(min(sides.x,sides.y) - 1.85)
+                                            : abs(sides.x - sides.y) * .5;
+    bool partition = (abs(hall - .38) < .074 && bay.x > .22) ||
+                     (bay.x > .925 && hall > .38);
+    vec3 concrete = wall < .21 ? vec3(94.,100.,105.) :
+                    partition ? vec3(76.,83.,88.) :
+                    hall < .38 ? vec3(37.,43.,48.) : vec3(27.,32.,36.);
+    if (entry) concrete = depth < .16 ? vec3(135.,122.,95.) : vec3(39.,44.,48.);
+    // Only the exposed plan receives a pointer outline. Facades are untouched.
+    if (uPlanHover.x >= 0. && all(equal(floor(vWorldPos.xz * .5), uPlanHover))) {
+      float rim = max(cell.x, cell.y);
+      if (rim > .64 && rim < .71) concrete = vec3(151.,177.,197.);
+    }
+    gl_FragColor = vec4(concrete * (.66 / 255.), 1.);
     return;
   }
   if (uCutaway.y > 0.5 && vLocalPos.y > uCutaway.x) {
@@ -401,19 +398,25 @@ void main() {
     gl_FragColor=vec4(brick+vec3(.185,.039,.006)*glow,1.);
     return;
   }
+  float districtRadius = length(vWorldPos.xz - vec2(18.,10.));
+  float hzGroundMistK = smoothstep(54.,115.,districtRadius);
+  vec3 hzGroundMistCol = horizonMist(-V.y);
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
     // Distant horizon city LOD silhouettes (wz = -58..-105 m) in ash-slate mist with legible tonal contrast (15..26 luma below mist).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
     float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
-    float shade = .66 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .24 * pane * isWall;
+    float shade = .66 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .34 * pane * isWall;
     vec3 bldg = vCol * shade * 0.74;
-    float distT = clamp((-vWorldPos.z - 56.0) / 48.0, 0.0, 1.0);
-    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 1.8, max(0.0, vPackedMat.x))) * 0.09 : 0.0;
-    float fogK = clamp(0.45 + 0.24 * distT + baseHaze, 0.45, 0.71);
-    vec3 mistCol = vec3(.367, .388, .410) - vec3(.007, .008, .009) * distT;
-    gl_FragColor = vec4(mix(bldg, mistCol, fogK), 1.);
+    // The closest gables retain panel seams and deeply recessed windows.
+    float seam = step(.952,q.y) * isWall;
+    float baseHaze = (1. - smoothstep(0.,1.8,vPackedMat.x)) * isWall;
+    float fogK = .09 + .39*smoothstep(32.,72.,districtRadius)
+                 + .24*smoothstep(70.,128.,districtRadius) + .08*baseHaze;
+    // Low haze softens the foot of each block, with a darker foreground tree line.
+    fogK += .09*smoothstep(31.,55.,districtRadius)*(1.-smoothstep(0.,2.,vPackedMat.x))*isWall;
+    gl_FragColor = vec4(mix(bldg * (1.-.24*seam), hzGroundMistCol, fogK), 1.);
     return;
   }
   if (vPackedMat.y < -15.5 && vPackedMat.y > -16.5 && uFlir < .5) {
@@ -426,18 +429,12 @@ void main() {
     gl_FragColor = vec4(vCol*fill*surfaceGrain(vWorldPos),1.);
     return;
   }
-  // Smooth per-pixel ground-to-horizon mist dissolution (wz < -24 m -> mistBase, strictly edge0 < edge1 for ANGLE D3D11 HLSL!).
-  float hzDistMist = smoothstep(24.0, 72.0, -vWorldPos.z);
-  float hzFlankMist = smoothstep(54.0, 86.0, abs(vWorldPos.x - 18.0)) * smoothstep(2.0, 28.0, -vWorldPos.z);
-  float hzGroundMistK = clamp(max(hzDistMist, hzFlankMist), 0.0, 1.0);
-  vec3 hzGroundMistCol = mix(vec3(.166, .196, .232), vec3(.367, .388, .410), smoothstep(26., 47., -vWorldPos.z));
   if (vPackedMat.y < -17.5 && vPackedMat.y > -18.5 && uFlir < .5) {
     vec2 p=vWorldPos.xz;
-    float patchiness=sin(p.x*1.79+p.y*.98)+cos(p.y*2.53-p.x*.89)+.7*sin(p.y*5.48+p.x*4.16);
+    float patchiness = sin(p.x*1.79+p.y*.98+sin(p.y*1.16))
+                     + cos(p.y*2.53-p.x*.89+sin(p.x*1.47+p.y*.55));
     float grain=fract(sin(dot(floor(p*vec2(29.,42.)),vec2(3.17,13.5)))*237.45);
-    float loam=smoothstep(.6,2.1,patchiness+grain*.56);
-    vec3 soil=mix(vCol,vec3(.163,.134,.092),loam);
-    vec3 outSoil=soil*(.61+.17*grain+.057*patchiness)*surfaceGrain(vWorldPos);
+    vec3 outSoil = vCol * (.63 + .105*(grain-.5) + .012*patchiness);
     gl_FragColor=vec4(mix(outSoil, hzGroundMistCol, hzGroundMistK), 1.);
     return;
   }
@@ -445,8 +442,7 @@ void main() {
     float needles=fract(sin(dot(floor(vWorldPos*vec3(18.,9.,18.)),vec3(9.3,7.8,2.4)))*4258.67);
     float canopy=.48+.22*needles+.12*max(dot(N,L),0.);
     vec3 outTree=vCol*canopy*surfaceGrain(vWorldPos);
-    float treeMistK = clamp(smoothstep(28.0, 76.0, -vWorldPos.z) * 0.85, 0.0, 0.85);
-    gl_FragColor=vec4(mix(outTree, hzGroundMistCol, treeMistK), 1.);
+    gl_FragColor=vec4(mix(outTree, hzGroundMistCol, hzGroundMistK), 1.);
     return;
   }
   // The matte soil bed uses the same packed attribute as facade wear.
@@ -770,9 +766,12 @@ void main() {
   vec3 ambFloor = (uMatHint < -0.5)
     ? vec3(0.148, 0.182, 0.217)
     : (isArch3D ? vec3(0.346, 0.350, 0.356) : vec3(0.032, 0.040, 0.052));
+  // Use world height above the rig support, not each animated limb's origin.
+  float legToShoulder = smoothstep(.07, .245, vWorldPos.y - uUnitSupportY);
+  float squadFill = uUnitSquadFill * (uMatHint > 1.5 ? mix(.12, .85, legToShoulder) : 1.);
   if (uMatHint > 0.5 && uUnitSquadFill > 0.001) {
     vec3 sqHemiFloor = mix(vec3(0.18, 0.20, 0.22), vec3(0.32, 0.35, 0.38), hemi);
-    ambFloor = mix(ambFloor, sqHemiFloor, uUnitSquadFill);
+    ambFloor = mix(ambFloor, sqHemiFloor, squadFill);
   }
   ambient = max(ambient, ambFloor);
   if (uOpaqueTerrain && isArch3D) {
@@ -918,15 +917,15 @@ void main() {
     float sky = .5+.5*N.y;
     float cloth = 1.-smoothstep(.09,.28,vMat.x);
     float weave = 1.+.042*cloth*sin(vLocalPos.x*184.)*cos(vLocalPos.y*230.);
-    // Gentle cool-neutral hemisphere shadow floor + subtle upper-side rim strictly in SquadCam (0 in Overview)
-    float shadowFill = mix(0.0, 0.05 + 0.06 * sky, uUnitSquadFill);
-    float value = (.21 + shadowFill + .27*sky + .28*key + .22*max(dot(N,L),0.)*sunVis);
+    float value = .19 + .24*sky + .23*key + .18*max(dot(N,L),0.)*sunVis;
     float upSideRim = pow01(1.0 - dot(N, V), 2.6) * smoothstep(-0.10, 0.76, N.y + 0.35 * abs(N.x));
-    vec3 sqRimCol = vec3(0.075, 0.088, 0.102) * (upSideRim * 0.20 * uUnitSquadFill);
-    col = vCol*(value*weave) + .040*col + vec3(.010,.012,.014)*fresnel + sqRimCol;
+    float grey = dot(vCol, vec3(.30,.59,.11));
+    vec3 fabric = mix(vCol, grey * vec3(.97, 1., 1.02), .60 * cloth * uUnitSquadFill);
+    vec3 fill = vec3(.90,.96,1.) * (grey * (.055 + .05*sky) + .014*upSideRim);
+    col = fabric * (value * weave) + .04*col + vec3(.010,.012,.014)*fresnel + fill*squadFill;
   } else if (uMatHint > 0.5 && uUnitSquadFill > 0.001) {
     float upSideRim = pow01(1.0 - dot(N, V), 2.5) * smoothstep(-0.10, 0.76, N.y + 0.35 * abs(N.x));
-    col += mix(albedo * 0.55, vec3(0.46, 0.52, 0.58), 0.42) * (upSideRim * 0.20 * uUnitSquadFill);
+    col += mix(albedo * 0.55, vec3(0.46, 0.52, 0.58), 0.42) * (upSideRim * 0.20 * squadFill);
   }
   // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
   float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);
@@ -1688,7 +1687,7 @@ export class ShaderSuite3D {
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uOpaqueTerrain',
         'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uUnitSquadFill', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
-        'uLocalCutBox0', 'uLocalCutBox1', 'uLocalCutWeights', 'uRoofCutWeights', 'uWallSilhouette',
+        'uUnitSupportY', 'uSkyToneMapped', 'uPlanHover', 'uWallSilhouette',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

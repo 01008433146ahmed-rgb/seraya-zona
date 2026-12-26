@@ -4797,6 +4797,9 @@ export class VfxSystem3D {
       // Subtle floating glowing embers & ash flecks
       for (let i = 0; i < 34; i++) {
         const isEmber = i % 3 === 0;
+        // City fires have their own breach anchors. Free-floating hot flecks
+        // would survive the global cut and sparkle against the daytime sky.
+        if (isEmber && panelCity) continue;
         const hx = ((i * 59.3) % 26) - 13;
         const hz = ((i * 37.9) % 26) - 13;
         const py = 0.25 + ((timeSec * (isEmber ? 0.72 : 0.35) + i * 0.83) % 5.4);

@@ -301,17 +301,18 @@ export function emitBurntSovietWreck3D(mb, cx, baseY, cz, yaw = 0.25, kind = 'se
   const ashStain        = [0.014, 0.013, 0.014];
   const sootDeep        = [0.016, 0.016, 0.018];
   const sootBody        = [0.034, 0.035, 0.038];
-  const westVan = !parkedDusty && isVan && cx < 0;
-  const rustScaleBright = parkedDusty ? [0.098, 0.105, 0.116] : (westVan ? [0.24, 0.19, 0.10] : [0.178, 0.142, 0.096]);
-  const rustScaleMid    = parkedDusty ? [0.076, 0.082, 0.092] : (westVan ? [0.19, 0.15, 0.08] : [0.132, 0.108, 0.074]);
-  const rustScaleDark   = parkedDusty ? [0.054, 0.058, 0.066] : [0.088, 0.074, 0.052];
-  const scorchedPaint   = parkedDusty
+  const westVan = isVan && cx < 0;
+  const wreck = kind === 'parked_wreck';
+  const rustScaleBright = wreck ? [.198,.204,.219] : (westVan ? [0.24, 0.19, 0.10] : [0.178, 0.142, 0.096]);
+  const rustScaleMid    = wreck ? [.147,.152,.163] : (westVan ? [0.19, 0.15, 0.08] : [0.132, 0.108, 0.074]);
+  const rustScaleDark   = wreck ? [.095,.102,.115] : [0.088, 0.074, 0.052];
+  const scorchedPaint   = wreck
     ? ((seed & 1) ? [0.086, 0.094, 0.106] : [0.074, 0.082, 0.088])
     : westVan ? [0.26, 0.20, 0.11] : isVan
       ? ((seed & 1) ? [0.122, 0.102, 0.068] : [0.144, 0.116, 0.078])
       : ((seed & 1) ? [0.152, 0.124, 0.084] : [0.128, 0.106, 0.073]);
   const rimChar      = [0.030, 0.029, 0.031];
-  const rimRustHub   = parkedDusty ? [0.062, 0.066, 0.072] : [0.108, 0.088, 0.062];
+  const rimRustHub   = wreck ? [0.062, 0.066, 0.072] : [0.108, 0.088, 0.062];
 
   const c = Math.cos(yaw), s = Math.sin(yaw);
   const slumpRoll = ((seed & 1) ? 1 : -1) * 0.072;
@@ -1127,6 +1128,27 @@ function addFlatRoofRussianHvac3D(mb, cx, h, cz, w, d, rHash, cornerSkipFn = nul
 
 // ── Step 2.2 (feat/v1.2-panel-city): Bent Rebar & Batched Instanced Rubble Prototypes ──
 
+// A thin rod shares one triangular section at the bend. The torn end
+// tapers to a point, with no internal caps or overlapping prisms.
+function emitSplitBar(mb, a, bend, tip, radius, col) {
+  const dx = bend[0]-a[0], dy = bend[1]-a[1], dz = bend[2]-a[2];
+  const len = Math.hypot(dx,dy,dz);
+  if (len < .012) return;
+  const side = Math.hypot(dx,dz);
+  const rx = side ? -dz/side : 1, rz = side ? dx/side : 0;
+  const ring = p => [[1,0],[-.5,.866],[-.5,-.866]].map(([u,v]) => [
+    p[0]+radius*(rx*u+dy*rz/len*v),
+    p[1]+radius*(dz*rx-dx*rz)/len*v,
+    p[2]+radius*(rz*u-dy*rx/len*v)
+  ]);
+  const root = ring(a), joint = ring(bend);
+  for (let i=0; i<3; i++) {
+    const j=(i+1)%3, c=shadeCol(col,1-.09*i);
+    mb.addQuad(root[i],root[j],joint[j],joint[i],c,.20,0);
+    mb.addTri(joint[i],joint[j],tip,c,.20,0);
+  }
+}
+
 function addBentRebarRod3D(mb, x0, y0, z0, dx, dy, dz, len1 = 0.16, bendY = -0.09, len2 = 0.11, col = [0.146, 0.158, 0.176], clampHalf = 0.788) {
   const clampC = (v) => Math.max(-clampHalf, Math.min(clampHalf, v));
   const dl = Math.hypot(dx, dy, dz) || 1;
@@ -1140,33 +1162,7 @@ function addBentRebarRod3D(mb, x0, y0, z0, dx, dy, dz, len1 = 0.16, bendY = -0.0
     p1[1] + (dy2 / dl2) * len2,
     clampC(p1[2] + (dz2 / dl2) * len2)
   ];
-  const emitRodSeg = (a, b, r) => {
-    const sx = b[0] - a[0], sy = b[1] - a[1], sz = b[2] - a[2];
-    const sl = Math.hypot(sx, sy, sz);
-    if (sl < 0.012) return;
-    const fx = sx / sl, fy = sy / sl, fz = sz / sl;
-    let rx = -fz, ry = 0, rz = fx;
-    let rl = Math.hypot(rx, ry, rz);
-    if (rl < 1e-3) { rx = 1; ry = 0; rz = 0; rl = 1; }
-    rx = (rx / rl) * r; ry = (ry / rl) * r; rz = (rz / rl) * r;
-    const qx = (fy * rz - fz * ry) / r * r;
-    const qy = (fz * rx - fx * rz) / r * r;
-    const qz = (fx * ry - fy * rx) / r * r;
-    const a0 = [a[0] + rx, a[1] + ry, a[2] + rz];
-    const a1 = [a[0] + qx, a[1] + qy, a[2] + qz];
-    const a2 = [a[0] - rx, a[1] - ry, a[2] - rz];
-    const a3 = [a[0] - qx, a[1] - qy, a[2] - qz];
-    const b0 = [b[0] + rx, b[1] + ry, b[2] + rz];
-    const b1 = [b[0] + qx, b[1] + qy, b[2] + qz];
-    const b2 = [b[0] - rx, b[1] - ry, b[2] - rz];
-    const b3 = [b[0] - qx, b[1] - qy, b[2] - qz];
-    mb.addQuad(a0, b0, b1, a1, col, 0.28, 0.02);
-    mb.addQuad(a1, b1, b2, a2, shadeCol(col, 0.88), 0.26, 0.02);
-    mb.addQuad(a2, b2, b3, a3, shadeCol(col, 0.78), 0.24, 0.02);
-    mb.addQuad(a3, b3, b0, a0, shadeCol(col, 0.94), 0.28, 0.02);
-  };
-  emitRodSeg(p0, p1, 0.0095);
-  emitRodSeg(p1, p2, 0.0082);
+  emitSplitBar(mb, p0, p1, p2, 0.010, col);
 }
 
 function getBakhmutCellHalfSpan(cellInfo) {
@@ -3196,7 +3192,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       mb.addQuad([xJ + 0.15, 0.117, zJ], [xJ + 0.15, 0.117, zJ + 0.055], [xJ + 8.1, 0.117, zJ + 0.055], [xJ + 8.1, 0.117, zJ], seSeam, 0.03, -14);
     }
     // Faint broken center-line dashes turning down the SE road branch (`wz >= 28.20`)
-    for (let d = 0; d < 6; d++) {
+    for (let d = 0; d < 19; d++) {
       const zD0 = 28.25 + d * 3.3, zD1 = zD0 + 1.55;
       const xD0 = xTurnW + 4.10 + (zD0 - zTurnW) * slp;
       const xD1 = xTurnW + 4.10 + (zD1 - zTurnW) * slp;
@@ -3227,46 +3223,35 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     }
     mb.addQuad([cx,0.129,cz], [xEnd,0.129,zEnd], [78,0.129,zEnd], [78,0.129,cz], dust, 0.04, -14);
     mb.addQuad([xEnd,0.129,zEnd], [edge(length)[0],0.129,52], [78,0.129,52], [78,0.129,zEnd], dust, 0.04, -14);
+
+    // Beyond the detailed curb, carry the same tangent into the radial haze.
+    const runOut = (offset, width, y, color) => {
+      const p = (z, u) => [xTurnW + (z - zTurnW) * slp + u, y, z];
+      mb.addQuad(p(52, offset), p(120, offset), p(120, offset + width), p(52, offset + width), color, 0.04, -14);
+    };
+    runOut(0, 8.2, 0.106, seAsph);
+    runOut(-1.25, 1.25, 0.131, paving);
+    runOut(8.2, 1.0, 0.127, dust);
   }
 
-  // Sparse height samples for the outfield. Southern strip stays dark meadow;
-  // Western/NW strip (`x < 0, z < 20`) uses muted dark forest litter (`luma 13..18`, ZERO bright lime lawn!).
-  const field = (x0,x1,z0,z1,nx,nz,isDarkNwLitter=false,depressSeExit=false) => {
-    const point = (i,j) => {
-      const x=x0+(x1-x0)*i/nx, z=z0+(z1-z0)*j/nz;
-      let h=.095+.044*Math.sin(x*.82)*Math.cos(z*1.18)+.035*noise(i,j,913);
-      if (isDarkNwLitter) {
-        h = 0.012 + 0.010 * Math.sin(x * 0.65) * Math.cos(z * 0.85);
-        // Depress cleanly under left buildings, side-street connector & diagonal NW asphalt street
-        if (x >= -14.5 || z >= 18.8 || (z <= 8.5 && x >= -10.3 - (8.5 - z) * 2.15)) {
-          h = 0.008;
-        }
-      }
-      if (depressSeExit && x >= 34.0) {
-        h = 0.012;
-      }
-      return [x,h,z];
-    };
-    for(let i=0;i<nx;i++) for(let j=0;j<nz;j++){
-      const a=point(i,j),b=point(i,j+1),c=point(i+1,j+1),d=point(i+1,j);
-      if (isDarkNwLitter) {
-        const mx = (a[0] + c[0]) * 0.5, mz = (a[2] + c[2]) * 0.5;
-        const v = 0.5 + 0.5 * Math.sin(mx * 0.37 + mz * 0.41);
-        const litterCol = [0.048 + v * 0.014, 0.058 + v * 0.016, 0.046 + v * 0.012];
-        mb.addQuad(a,b,c,d,litterCol,.03,-14);
-      } else {
-        mb.addQuad(a,b,c,d,[.177,.204,.129],.04,-18);
-      }
-    }
-  };
-  field(-50,78,28.06,68,44,12,false,true);
-  field(-74,-.04,-.28,19.7,22,9,true,false);
+  // Continuous park soil under the iron fence and the south-east exit.
+  // Variation is sampled in world space, so no per-cell colour boundaries.
+  const loam = [0.105,0.109,0.099];
+  const bed = (x0,z0,x1,z1,y) => mb.addQuad([x0,y,z0],[x0,y,z1],[x1,y,z1],[x1,y,z0],loam,.03,-18);
+  bed(-78,28.02,35.46,68,.082);
+  bed(35.46,28.02,78,68,.012);
+  bed(-78,-.28,-.04,19.7,.008);
+  bed(-2.34,-9.45,-.01,5.42,.127);
+  bed(33.29,-8.85,36.43,-.69,.128);
+  // Carry the avenue through the haze rather than ending the road at a tile edge.
+  patch(-105,19.75,81,6.11,.114,[.090,.098,.112]);
+  patch(78,20.65,49,5.3,.021,asphalt);
 
   // Open frontline urban asphalt courtyard, compact upper parking pocket (`wz = -5.40..+8.20m`) & right-edge 5F block apron (`wx = 36.02..76.0`).
   const yardAsph  = [0.098, 0.106, 0.122]; // worn dark-graphite asphalt base
   const yardDrive = [0.114, 0.122, 0.138]; // courtyard access lanes
   const parkLotC  = [0.106, 0.114, 0.128]; // weathered asphalt parking deck
-  const parkLineC = [0.127, 0.135, 0.148]; // barely noticeable dust-erased stall markings (+5..7 luma over asphalt, ZERO mall white!)
+  const parkLineC = [.155,.162,.171];
   const parkOilC  = [0.052, 0.056, 0.064]; // dark oil, soot & damp tar stains inside stalls
   const yardJoint = [0.064, 0.070, 0.082];
   // Non-overlapping base slabs (`0` double PBR_FRAG overdraw; north edge stops cleanly at `-8.72 m` behind NE-2 & `-5.85 m` along parking curb!):
@@ -3301,7 +3286,8 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     [-26.80, -8.65],
     [-37.50, -14.60],
     [-52.00, -21.80],
-    [-73.50, -31.80]
+    [-73.50, -31.80],
+    [-98.00, -44.20]
   ];
   const emitRibbonStrip = (pts, offL, offR, yH, col) => {
     const norms = pts.map((p, idx) => {
@@ -3357,31 +3343,22 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   curb(10.80, (s) => [46.44, 9.05 + s, 1, 0]);
   curb(21.85, (s) => [46.14 + s, 9.04, 0, 1]);
 
-  // Step 4a (Section 2): Compact Upper Asphalt Parking Pocket (`wx = 45.35..68.80, wz = -5.40..+8.20 m`, tucked cleanly under minimap!)
-  patch(45.35, -5.40, 23.45, 13.60, 0.125, parkLotC);
-  curb(23.30, (s) => [45.40 + s, -5.43, 0, 1]);
-  curb(23.30, (s) => [45.40 + s,  8.22, 0, -1]);
-  curb( 9.85, (s) => [45.35, -5.40 + s, 1, 0]); // leaves 3.75 m driveway entry throat at wz = +4.45..+8.20
-  // Weathered tar cracks + dark oil/soot stains + broken, dust-faded perpendicular stall strokes strictly inside `wz = -4.90..+7.55`
-  for (const sz of [-0.65, 3.85]) {
-    patch(46.00, sz, 21.20, 0.050, 0.127, yardJoint);
+  // Five short bays plus a turning aisle. The apron meets the access
+  // lane from the west, leaving the opposite side for an unpaved grove.
+  bed(45.35,-5.85,68.8,2.02,.119);
+  bed(56,2.02,68.8,8.22,.119);
+  patch(45.35,2.02,10.65,6.20,.125,parkLotC);
+  curb(10.65,s=>[45.35+s,2.02,0,1],true);
+  curb(6.20,s=>[56,2.02+s,-1,0],true);
+  curb(3.05,s=>[45.35,2.02+s,1,0],true);
+  for(let i=0;i<=5;i++) {
+    const x=45.76+1.96*i;
+    patch(x,2.46,.054,.76,.13,parkLineC);
+    if(i!==3) patch(x,3.28,.048,.57,.13,parkLineC);
+    patch(x,3.93,.054,1.04,.13,parkLineC);
+    patch(x,4.92,.31,.05,.13,parkLineC);
   }
-  for (const [ox, oz, ow, od] of [
-    [48.35, -3.40, 1.45, 1.85], [53.20, 1.25, 1.70, 2.00],
-    [50.85,  5.10, 1.55, 1.65], [59.80, 1.90, 1.60, 1.85]
-  ]) {
-    patch(ox, oz, ow, od, 0.1265, parkOilC);
-  }
-  for (let si = 0; si <= 8; si++) {
-    const sx = 46.45 + si * 2.52;
-    const skipBit = (si * 7 + 3) % 5;
-    if (skipBit !== 1) patch(sx, -4.85, 0.065, 1.02, 0.128, parkLineC);
-    patch(sx, -3.00, 0.065, 0.86, 0.128, parkLineC);
-    patch(sx,  0.45, 0.065, 1.05, 0.128, parkLineC);
-    if (skipBit !== 3) patch(sx, 2.35, 0.065, 0.90, 0.128, parkLineC);
-    patch(sx,  5.15, 0.065, 1.02, 0.128, parkLineC);
-    if (skipBit !== 0) patch(sx, 6.65, 0.065, 0.86, 0.128, parkLineC);
-  }
+  for(const x of [46.74,52.62]) patch(x-.61,2.64,1.22,2.12,.127,parkOilC);
 }
 
 // The shelter's local back points toward the house (-Z). The bench faces the avenue.
@@ -4864,27 +4841,7 @@ export function emitBreachRebarRod3D(mb, x0, y0, z0, dx, dy, dz, len1 = 0.24, be
   const dx2 = ux * 0.72, dy2 = uy * 0.48 + bendY * 2.8, dz2 = uz * 0.72;
   const dl2 = Math.hypot(dx2, dy2, dz2) || 1;
   const p2 = [p1[0] + (dx2 / dl2) * len2, p1[1] + (dy2 / dl2) * len2, p1[2] + (dz2 / dl2) * len2];
-  const seg = (a, b, r) => {
-    const sx = b[0] - a[0], sy = b[1] - a[1], sz = b[2] - a[2];
-    const sl = Math.hypot(sx, sy, sz);
-    if (sl < 0.015) return;
-    const fx = sx / sl, fy = sy / sl, fz = sz / sl;
-    let rx = -fz, ry = 0, rz = fx;
-    let rl = Math.hypot(rx, ry, rz);
-    if (rl < 1e-3) { rx = 1; ry = 0; rz = 0; rl = 1; }
-    rx = (rx / rl) * r; ry = (ry / rl) * r; rz = (rz / rl) * r;
-    const qx = (fy * rz - fz * ry), qy = (fz * rx - fx * rz), qz = (fx * ry - fy * rx);
-    const ql = Math.hypot(qx, qy, qz) || 1;
-    const ux2 = (qx / ql) * r, uy2 = (qy / ql) * r, uz2 = (qz / ql) * r;
-    const ringA = [[a[0]+rx,a[1]+ry,a[2]+rz],[a[0]+ux2,a[1]+uy2,a[2]+uz2],[a[0]-rx,a[1]-ry,a[2]-rz],[a[0]-ux2,a[1]-uy2,a[2]-uz2]];
-    const ringB = [[b[0]+rx,b[1]+ry,b[2]+rz],[b[0]+ux2,b[1]+uy2,b[2]+uz2],[b[0]-rx,b[1]-ry,b[2]-rz],[b[0]-ux2,b[1]-uy2,b[2]-uz2]];
-    for (let k = 0; k < 4; k++) {
-      const k1 = (k + 1) & 3;
-      ruinQuadWound(mb, ringA[k], ringB[k], ringB[k1], ringA[k1], col, col, shadeCol(col, 0.80), shadeCol(col, 0.80), 0.18, 0.0, [ringA[k][0] - a[0], ringA[k][1] - a[1], ringA[k][2] - a[2]]);
-    }
-  };
-  seg(p0, p1, 0.011);
-  seg(p1, p2, 0.009);
+  emitSplitBar(mb, p0, p1, p2, 0.012, col);
 }
 
 // Softly feathered oblique gunpowder soot fan (`#0b0d10` core blending smoothly into ash-concrete, zero sharp black crown spikes!)
@@ -5608,6 +5565,100 @@ export function brokenPanel(mb, from, to, width, seed, kind = 'floor', crossSlop
   });
 }
 
+// Keep the opening, hearth and smoke anchored to the same roof bay.
+export const NW_BURN = Object.freeze({ x: -5.05, z: -4.65, rx: 1.16, rz: 1.43, depth: 1.16 });
+
+export function emitRoofBurn3D(mb, roof) {
+  const {x,z,rx,rz,depth} = NW_BURN;
+  const floor = roof-depth, char = [.043,.039,.038], tar = [.077,.082,.089];
+  const count = 16;
+  // Every fourth interval reaches the corner of the rectangular roof cut.
+  const rings = Array.from({length:count}, (_,i) => {
+    const a = i*Math.PI*2/count, u = Math.cos(a), v = Math.sin(a);
+    const wear = breachHash01(881,i,51);
+    const point = (r,drop) => [x+rx*u*r,roof-drop,z+rz*v*r];
+    return [
+      point(1.012/Math.max(Math.abs(u),Math.abs(v)),-.008),
+      point(.79+.18*wear,.015-.09*wear),
+      point(.71+.15*wear,.14+.14*wear),
+      point(.42+.15*wear,depth-.025)
+    ];
+  });
+  const up = [0,1,0];
+  for (let i=0;i<count;i++) {
+    const a=rings[i], b=rings[(i+1)%count];
+    const chip=shadeCol(archFloorEdge,.65+.34*breachHash01(884,i,22));
+    ruinQuadWound(mb,a[0],b[0],b[1],a[1],tar,tar,char,char,.04,0,up);
+    ruinQuadWound(mb,a[1],b[1],b[2],a[2],chip,chip,archConcMid,archConcWall,.05,0,up);
+    ruinQuadWound(mb,a[2],b[2],b[3],a[3],archConcWall,chip,char,char,.03,0,up);
+    ruinTriWound(mb,a[3],b[3],[x,floor,z],char,char,archBounce,archFireMat,.21,up);
+    if (i%3===0) emitBreachRebarRod3D(mb,...a[2],x-a[2][0],-.65,z-a[2][2],.16,-.12,.12);
+    // Broken slabs pivot on the lip, exposing their light concrete edges.
+    if (i%4===1 || i===10) {
+      const toe = p => [x+.39*(p[0]-x),floor+.21+.075*(i%3),z+.39*(p[2]-z)];
+      const c=toe(b[1]), d=toe(a[1]), lower=p=>[p[0],p[1]-.14,p[2]];
+      ruinQuadWound(mb,a[1],b[1],c,d,archConcMid,chip,archConcWall,char,.06,0,up);
+      ruinQuadWound(mb,c,d,lower(d),lower(c),chip,chip,char,char,.04,0,[x-c[0],0,z-c[2]]);
+      ruinQuadWound(mb,a[1],d,lower(d),a[2],chip,archConcMid,archConcWall,char,.04,0,up);
+    }
+  }
+  for (const [dx,dz,yaw,tilt] of [[-.43,-.36,.37,-.72],[.47,.18,-.38,.80],[-.26,.65,-.45,-.61]]) {
+    mb.addBox(x+dx,roof-.51,z+dz,1.44,.088,.106,char,
+      {rotY:yaw,rotZ:tilt,sideBotCol:archBounce,topCol:archConcWall,spec:archFireMat,heat:.16});
+  }
+  emitDeepEmberCrevice3D(mb,x,floor+.044,z,.69,.62,1.98,887);
+}
+
+function emitChippedVent(mb, x, y, z, damaged=false) {
+  const wall = [.235,.245,.259], cap = [.157,.167,.179], soot = [.066,.070,.078];
+  // Clipped front corner exposes aggregate through the soot on the casing.
+  const ring = (dy,pad,chip) => {
+    const w=.36+pad, d=.235+pad;
+    return [[-w,-d],[-w,d],[w-chip,d],[w,d-chip],[w,-d]].map(([u,v])=>[x+u,y+dy,z+v]);
+  };
+  const body=ring(0,0,.036), crown=ring(.49,0,damaged ? .24 : .125);
+  const lip=ring(.49,.042,.16), lid=ring(.55,.042,damaged ? .25 : .16);
+  for(let i=0;i<5;i++) {
+    const j=(i+1)%5, tone=i===2 ? archFloorEdge : wall;
+    ruinQuadWound(mb,body[i],body[j],crown[j],crown[i],cap,tone,tone,soot,.08,0);
+    mb.addQuad(lip[i],lip[j],lid[j],lid[i],cap,.08,0);
+    mb.addTri(lid[i],lid[j],[x,y+.55,z],soot,.05,0);
+  }
+  const face=z+.24;
+  mb.addQuad([x-.268,y+.08,face],[x+.113,y+.08,face],[x+.113,y+.42,face],[x-.268,y+.42,face],archSootDeep,.02,0);
+  for(let i=0;i<5;i++) {
+    const h=y+.112+i*.06;
+    if(damaged && i===3) continue;
+    mb.addQuad([x-.25,h,face+.035],[x+.1,h,face+.035],[x+.1,h+.026,face+.008],[x-.25,h+.026,face+.008],wall,.1,0);
+  }
+  if(damaged) emitBreachRebarRod3D(mb,x+.21,y+.48,z+.11,.55,.78,.3,.18,-.24,.15);
+}
+
+// The torn PK bays run out at different depths. Shade the rear of each
+// slab into the niche, leaving the concrete web between its cores exposed.
+function emitBrokenBay(mb, x, y, z, ends) {
+  const shadow=[.078,.082,.09], edge=[.29,.30,.31];
+  for(let i=0;i<ends.length;i++) {
+    const l=x+i*.325, r=l+.325;
+    const depth=ends[i], h=y-.031*(i%3)-.048*depth;
+    const tear=.115*(breachHash01(1321,i,ends.length)-.5);
+    const a=[l,y,z], b=[r,y,z], c=[r,h-.023,z+depth+tear], d=[l,h,z+depth];
+    const low=p=>[p[0],p[1]-.192,p[2]];
+    ruinQuadWound(mb,a,d,c,b,shadow,archFloorAsh,archConcMid,shadow,.08,0,[0,1,0]);
+    ruinQuadWound(mb,low(d),low(c),c,d,archConcMid,archConcWall,edge,edge,.08,0,[0,0,1]);
+    ruinQuadWound(mb,low(b),b,c,low(c),shadow,shadow,edge,archConcWall,.06,0,[1,0,0]);
+    ruinQuadWound(mb,low(a),low(d),d,a,shadow,archConcWall,archConcMid,shadow,.06,0,[-1,0,0]);
+    ruinQuadWound(mb,low(a),low(b),low(c),low(d),shadow,shadow,archConcWall,archConcMid,.04,0,[0,-1,0]);
+    const chip=[l+.059,h-.035,z+depth+.024];
+    ruinTriWound(mb,d,[l+.139,h-.01,z+depth+.428*tear],chip,edge,archConcMid,archConcWall,.07,0,[0,0,1]);
+    for (const u of [.082,.236]) {
+      const p=(dx,dy)=>[l+u+dx,h-.106+dy,z+depth+tear*(u+dx)/.325+.004];
+      mb.addQuad(p(-.054,-.038),p(.054,-.038),p(.046,.039),p(-.047,.039),archSootDeep,.02,0);
+    }
+    if(i%2===0) emitBreachRebarRod3D(mb,l+.15,h-.15,z+depth+tear*.46,.21*i,-.18,1,.13,-.16,.10);
+  }
+}
+
 function addApartmentBreach(mb) {
   // Architectural Pass 1c — `front_left_6x2` (`x = 0..5, y = 8..9`, `wx = 0.0..12.0 m, wz = 16.0..20.0 m`):
   // Local space of anchor cell (5, 9) centered at (wx = 11.0, wz = 19.0):
@@ -5628,20 +5679,19 @@ function addApartmentBreach(mb) {
   emitArchPartitionWall3D(mb, true, zN + 0.08, -3.00, -1.25, PANEL_WALL_H, PANEL_WALL_H + 0.15, {
     thick: 0.16, material: 'concrete', chipped: true, seed: 1207
   });
-  addPanelRoofBox(mb, -2.28, PANEL_WALL_H, -2.05, 0.48, 0.36, 0.28, false, false);
-  addJaggedWallCrown3D(mb, {
-    mode: 'roof_tear',
-    pts: [[-2.96, -0.35], [-2.35, -0.95], [-1.88, -1.65], [-1.52, zN + 0.08]],
-    roofY: PANEL_WALL_H,
-    inwardDir: [0.74, 0.67],
-    stepPitch: 0.28,
-    dropMin: 0.20,
-    dropMax: 0.62,
-    seed: 1213,
-    clampBox: { minX: -2.99, maxX: -1.15, minZ: zN + 0.04, maxZ: zS - 0.04 }
-  });
+  const roof=PANEL_WALL_H;
+  const tar=[.094,.099,.112];
+  ruinQuadWound(mb,[-3,roof+.009,-1.14],[-1.92,roof+.009,-1.14],[-1.92,roof+.009,-2.41],[-3,roof+.009,-2.41],
+    archConcMid,archConcWall,tar,tar,.06,0,[0,1,0]);
+  emitChippedVent(mb,-2.51,roof,-1.96);
+  emitBrokenBay(mb,-3.02,PANEL_WALL_H,-1.21,[1.44,.98,1.07,.47]);
+  emitBrokenBay(mb,-3.02,pTop+4*fStep-.013,-1.43,[1.85,1.54,1.66,1.27,.99]);
+  emitBrokenBay(mb,-3.02,pTop+3*fStep,-.36,[.82,.76,.58,.42]);
+  // Soot darkens towards the inner transverse wall behind the fracture.
+  const x=-2.998, top=PANEL_WALL_H-.12, base=pTop+3*fStep;
+  ruinQuadWound(mb,[x,base,.49],[x,base,-1.47],[x,top,-1.47],[x,top,.49],
+    archConcMid,archConcWall,archSootMid,archFloorAsh,.07,0,[1,0,0]);
 
-  // Diagonal transition L/U stepped concrete panel remnants bridging wx = 8.0..9.65 m (`lx = -3.0..-1.35`) across 4F -> 3F -> 2F!
   emitStepped1464BreachEdge3D(mb, 'S', zS - 0.02, -3.00, 1, pTop + fStep, fStep, [1.58, 0.84, 0.42], 1223);
 
   // 2) Floor-by-floor 0.22 m hollow-core PK decks with U-shaped punch-throughs (`0` swept rectangular shelves!)
@@ -5721,14 +5771,7 @@ function addApartmentBreach(mb) {
   emitFallenTie3D(mb, -1.65, pTop + fStep, -0.14, -0.57);
   emitFallenTie3D(mb, -0.38, pTop + 2 * fStep, -1.79, 0.86);
 
-  // 4) 3 compound-tilted ribbed hollow-core PK slabs (`0.22 m` thick, `pitch` + `roll`, hollow cores & bent rebar!)
-  //   (a) Torn 5F tar-roof PK slab sagging obliquely from NW roof onto 5F deck
-  emitSaggedPrecastSlab3D(mb, {
-    x0: -2.55, x1: -1.12, z0: -1.55, z1: -0.25,
-    hinge: 'W', yHinge: PANEL_WALL_H - 0.14, yDrop: pTop + 4 * fStep + 0.22,
-    rollDeg: 6.5, tarTop: true, seed: 1423
-  });
-  //   (b) Ribbed 4F PK slab resting obliquely from spine/cross-wall onto 3F deck
+  // The lower fall rests on the third floor, clear of the fire.
   emitSaggedPrecastSlab3D(mb, {
     x0: xMid - 0.08, x1: xE - 0.18, z0: zMid - 0.04, z1: zS - 0.18,
     hinge: 'W', yHinge: pTop + 3 * fStep - 0.04, yDrop: pTop + 2 * fStep + 0.24,
@@ -5737,7 +5780,7 @@ function addApartmentBreach(mb) {
   //   (c) Ribbed 5F rear-right PK slab resting from NE 4F gable remnant onto 4F rear deck
   emitSaggedPrecastSlab3D(mb, {
     x0: xMid + 0.04, x1: xE - 0.14, z0: zN + 0.14, z1: zMid - 0.02,
-    hinge: 'E', yHinge: pTop + 3.85 * fStep, yDrop: pTop + 3 * fStep + 0.23,
+    hinge: 'N', yHinge: pTop + 3.85 * fStep, yDrop: pTop + 3 * fStep + 0.23,
     rollDeg: 5.2, tarTop: false, seed: 1433
   });
 
@@ -5912,7 +5955,7 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
         ruinQuadWound(mb, ptAt(w0, wy0, revP), ptAt(w1, wy0, revP), ptAt(w1, wy1, revP), ptAt(w0, wy1, revP), archSootDeep, archSootDeep, archSootDeep, archSootDeep, 0.02, 0.0, outN);
         ruinQuadWound(mb, ptAt(w0 - 0.015, wy0, revP), ptAt(w1 + 0.015, wy0, revP), ptAt(w1 + 0.015, wy0 - 0.018, fixedCoord + sgn * 0.034), ptAt(w0 - 0.015, wy0 - 0.018, fixedCoord + sgn * 0.034), archConcWall, archConcWall, sillC, sillC, 0.14, 0.0, [0, 1, 0]);
         if (nearCrown) {
-          emitSootPlumeFan3D(mb, face, fixedCoord, cMid, wy1 - 0.04, wHalf * 0.9, flStep * 0.48, ((c & 1) ? 0.10 : -0.10), seed + c * 19 + fl);
+          emitSootPlumeFan3D(mb, face, fixedCoord, cMid, wy1 - 0.04, wHalf * 0.9, flStep * 0.19, ((c & 1) ? 0.10 : -0.10), seed + c * 19 + fl);
         }
       }
       ruinQuadWound(mb, ptAt(c0, y1 - 0.018, fixedCoord - sgn * 0.008), ptAt(c1, y1 - 0.018, fixedCoord - sgn * 0.008), ptAt(c1, y1 + 0.018, fixedCoord - sgn * 0.008), ptAt(c0, y1 + 0.018, fixedCoord - sgn * 0.008), seamC, seamC, seamC, seamC, 0.05, 0.0, outN);
@@ -5961,12 +6004,153 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   }
 }
 
+// Deep reveals on the two street faces. Each floor shares its spandrel
+// and lintel across all bays. The dark backing stays behind the reveals.
+export function emitCourtFacades3D(mb, x0, x1, z0, z1, base, step, top) {
+  const seam=[.087,.094,.105], glass=[.033,.039,.051], jamb=[.13,.14,.156];
+  for(const [face,plane,start,end,count,tone] of [
+    ['S',z1,x0,x1,12,.207],['W',x0,z0,z1,6,.196],
+    ['N',z0,x0,x1,12,.185],['E',x1,z0,z1,6,.184]
+  ]) {
+    const alongX = face==='S' || face==='N';
+    const sign = face==='S' || face==='E' ? 1 : -1;
+    const near = face==='S' || face==='W';
+    const point=(u,y,d)=>alongX ? [u,y,plane+sign*d] : [plane+sign*d,y,u];
+    const wall=[tone*.945,tone,tone*1.047], pitch=(end-start)/count;
+    const quad=(a,b,c,d,col)=>mb.addQuad(a,b,c,d,col,.05,-14);
+    const panel=(l,r,b,t,d,col)=>{
+      const a=point(l,b,d), v=point(r,b,d), w=point(r,t,d), e=point(l,t,d);
+      if(face==='S'||face==='W') quad(a,v,w,e,col);
+      else quad(v,a,e,w,col);
+    };
+    panel(start,end,base-.5,base,0,jamb);
+    panel(start,end,base+5*step,top,0,wall);
+    if(near) panel(start,end,base,base+5*step,-.145,glass);
+    else panel(start,end,base,base+5*step,0,wall);
+    for(let c=1;c<count;c++) {
+      const u=start+c*pitch;
+      panel(u-.018,u+.018,base,top,.006,seam);
+    }
+    for(let f=0;f<5;f++) {
+      const y=base+step*f, b=y+.175, t=y+.637;
+      panel(start,end,y,y+.038,.007,seam);
+      if(near) {
+        panel(start,end,y,b,0,wall);
+        panel(start,end,t,y+step,0,wall);
+      }
+      let last=start;
+      for(let c=0;c<count;c++) {
+        const u=start+(c+.5)*pitch, l=u-.34, r=u+.34;
+        if(!near) {
+          panel(l,r,b,t,.009,glass);
+          continue;
+        }
+        panel(last,l,b,t,0,shadeCol(wall,.975+.024*((f+c)%3)));
+        last=r;
+        quad(point(l,b,0),point(l,b,-.145),point(l,t,-.145),point(l,t,0),jamb);
+        quad(point(r,b,-.145),point(r,b,0),point(r,t,0),point(r,t,-.145),seam);
+        quad(point(l,b,0),point(r,b,0),point(r,b,-.145),point(l,b,-.145),wall);
+        quad(point(l,t,-.145),point(r,t,-.145),point(r,t,0),point(l,t,0),seam);
+        panel(u-.017,u+.017,b,t,-.112,jamb);
+        panel(l,r,t-.154,t-.131,-.11,jamb);
+        // Narrow rain streaks trail down from the sill and darken the seam.
+        const stain=shadeCol(wall,.69);
+        if((c+f*3)%4!==1) {
+          const x=(c+f)%2 ? l : r-.12;
+          const p=(s,h)=>point(s,h,.004);
+          ruinQuadWound(mb,p(x,b),p(x+.117,b),p(x+.073,y+.019),p(x+.036,y+.019),
+            stain,stain,wall,wall,.04,-14,alongX ? [0,0,sign] : [sign,0,0]);
+        }
+        if(f===0 && c%6===2) {
+          panel(u-.36,u+.36,base-.36,t,.02,jamb);
+          panel(u-.301,u+.301,base-.36,t-.054,.024,glass);
+          panel(u-.016,u+.016,base-.36,t-.054,.026,seam);
+          quad(point(u-.54,t+.02,0),point(u+.54,t+.02,0),point(u+.54,t+.02,.39),point(u-.54,t+.02,.39),jamb);
+          panel(u-.54,u+.54,t-.04,t+.02,.39,seam);
+        }
+        if(f===0 || c%3!==1) continue;
+        const a=u-.54, e=u+.54, h=y+.36;
+        quad(point(a,y,0),point(e,y,0),point(e,y,.32),point(a,y,.32),seam);
+        panel(a,e,y-.045,y+.018,.32,wall);
+        panel(a,e,y+.018,h,.32,(f+c)%3 ? jamb : [.17,.18,.19]);
+        panel(a,e,h,h+.035,.32,seam);
+        for(const x of [a,e]) quad(point(x,y,0),point(x,y,.32),point(x,h,.32),point(x,h,0),jamb);
+      }
+      if(near) panel(last,end,b,t,0,wall);
+    }
+  }
+}
+
+function addRuinPlinth(mb, left, right, plane, entrance) {
+  for (const [a,b] of [[left,entrance-.34],[entrance+.34,right]]) {
+    mb.addBox((a+b)/2,.23,plane+.14,b-a,.48,.30,archConcMid,{noBottom:true,heat:0});
+  }
+  mb.addBox(entrance,.048,plane+.14,.68,.084,.30,archConcMid,{noBottom:true,heat:0});
+}
+
+// Reserve 0.29 m of the plinth for the projecting slabs and screens.
+function addRuinLoggias(mb, face, plane, bays) {
+  const south = face==='S', sign = face==='W' ? -1 : 1;
+  const p=(u,y,d)=>south ? [u,y,plane+d] : [plane+sign*d,y,u];
+  const n=south ? [0,0,1] : [sign,0,0];
+  const ash=[.307,.319,.336], steel=[.116,.128,.146], dark=[.049,.054,.068];
+  for (const [u,f,kind] of bays) {
+    const broken=kind==='broken', door=kind==='entry';
+    const y=door ? 1.16 : .50+.816*f, half=door ? .53 : .457;
+    const x0=u-half, x1=u+half, drop=broken ? .113 : .009;
+    const edge=broken ? u+.20 : x1;
+    const a=p(x0,y,-.015), b=p(x1,y,-.015), c=p(edge,y-drop,.268), d=p(x0,y,.268);
+    const low=([x,h,z])=>[x,h-.082,z];
+    const shade=[.194,.205,.224];
+    ruinQuadWound(mb,a,b,c,d,steel,steel,ash,ash,.06,0,[0,1,0]);
+    ruinQuadWound(mb,low(a),low(b),low(c),low(d),dark,dark,steel,steel,.06,0,[0,-1,0]);
+    for (const [l,r] of [[a,d],[d,c],[c,b]]) {
+      ruinQuadWound(mb,low(l),low(r),r,l,shade,shade,ash,ash,.08,0,n);
+    }
+    const strip=(l,r,h,k,depth,col,tilt=0)=>{
+      const at=(s,t)=>p(s,t+tilt*(s-u),depth);
+      ruinQuadWound(mb,at(l,h),at(r,h),at(r,k),at(l,k),col,col,col,col,.09,0,n);
+    };
+    if (door) {
+      // Return the door lining around the recessed entrance.
+      for(const x of [u-.34,u+.34]) {
+        ruinQuadWound(mb,p(x,.065,.04),p(x,.065,.28),p(x,.49,.28),p(x,.49,.04),
+          steel,shade,shade,steel,.07,0);
+      }
+      strip(u-.32,u+.32,.07,1.083,.047,steel);
+      strip(u-.256,u+.256,.08,1.03,.053,dark);
+      strip(u-.22,u+.22,.57,.94,.057,archConcWall);
+      strip(u-.011,u+.011,.08,1.02,.061,steel);
+      for(const s of [-1,1]) {
+        const x=u+s*.37;
+        ruinTriWound(mb,p(x,.83,.01),p(x,1.08,.25),p(x,1.08,0),steel,shade,steel,.05,0);
+      }
+      continue;
+    }
+    const tilt=broken ? -drop/(edge-x0) : -.01;
+    const top=y+(broken ? .24 : .38)+tilt*half;
+    if(kind==='panel') strip(x0,x1,y+.008,top-.063,.245,shade,tilt);
+    const bars=kind==='panel' ? 2 : broken ? 4 : 7;
+    for(let j=0;j<bars;j++) {
+      const x=x0+.015+(edge-x0-.03)*j/(bars-1);
+      strip(x-.014,x+.014,y+tilt*half,top,.248,steel,tilt);
+    }
+    strip(x0,edge,top-.028,top,.255,steel,tilt);
+    for (const x of [x0,edge]) {
+      const h=top+tilt*(x-u);
+      const e=broken ? .11 : 0;
+      ruinQuadWound(mb,p(x,h-.028,e),p(x,h-.028,.253),p(x,h,.253),p(x,h,e),steel,steel,steel,steel,.08,0,[0,1,0]);
+    }
+    if(broken) emitBreachRebarRod3D(mb,...p(edge,y-drop-.05,.21),.58,-.65,.04,.12,-.1,.086);
+  }
+}
+
 function addEastSlope(mb, outer) {
   const pTop = 0.50;
   const fStep = 0.816;
   if (outer) {
     // Seamless diagonal-stepped climb across wx = 36.00..36.56 seam into `avenueCorner` (`3.35F -> 3.65F`, ZERO vertical step!)
-    emitClean1464ShellFace3D(mb, 'S', 19.85, 36.00, 36.56, pTop, fStep, 1, () => 3.45, 3611, true);
+    emitClean1464ShellFace3D(mb, 'S', 19.56, 36.00, 36.56, pTop, fStep, 1, () => 3.45, 3611, true);
     emitClean1464ShellFace3D(mb, 'N', 16.15, 36.00, 36.56, pTop, fStep, 1, () => 3.72, 3617, true);
     emitArchFloorDeck3D(mb, 35.98, 36.56, 16.36, 19.64, pTop + 2 * fStep, { fasciaS: false, seed: 3623 });
     emitArchFloorDeck3D(mb, 35.98, 36.56, 16.36, 19.64, pTop + 3 * fStep, { fasciaS: true, fasciaW: true, seed: 3631 });
@@ -5977,12 +6161,19 @@ function addEastSlope(mb, outer) {
   // Local space of anchor (17, 9) centered at (wx = 35.00, wz = 19.00) => lx = -4.75..+1.00 (wx = 30.25..36.00), lz = -2.85..+0.85 (wz = 16.15..19.85).
   // Smooth diagonal-stepped rise of surviving outer panels from left to right (`2.05F` at wx=30.25 -> `3.35F` at wx=36.00),
   // U-punched 0.22 m PK floor decks, chipped grey concrete partitions, interior concrete rubble piles & compound-tilted ribbed PK slabs in cold ash-charcoal (0 orange!).
-  const xW = -4.75, xE = 1.00;
-  const zN = -2.85, zS = 0.85;
+  const xW = -4.46, xE = 1.00;
+  const zN = -2.85, zS = 0.56;
+  mb.addBox(-4.61,.23,-1,.28,.48,3.7,archConcMid,{noBottom:true,heat:0});
+  addRuinPlinth(mb,-4.47,1,zS,-2.87);
+  addRuinLoggias(mb,'S',zS,[
+    [-3.97,1,'rail'],[-3.97,2,'broken'],[-2.87,0,'entry'],
+    [-1.76,1,'panel'],[-1.76,2,'broken'],[.44,1,'rail'],[.44,2,'panel'],[.44,3,'broken']
+  ]);
+  addRuinLoggias(mb,'W',xW,[[-1.99,1,'panel'],[-1.99,2,'broken'],[-.31,1,'rail']]);
   const apronC = [0.214, 0.222, 0.232];
 
   // 1) Crisp rectangular concrete perimeter apron (`отмостка`, `wy = 0.016 m`, walkableViolations = 0!)
-  ruinQuadWound(mb, [xW - 0.19, 0.016, zN - 0.10], [xW - 0.19, 0.016, zS + 0.10], [xE, 0.016, zS + 0.10], [xE, 0.016, zN - 0.10], apronC, apronC, apronC, apronC, 0.10, 0.0, [0, 1, 0]);
+  ruinQuadWound(mb, [-4.94,.016,zN-.10],[-4.94,.016,.95],[xE,.016,.95],[xE,.016,zN-.10], apronC, apronC, apronC, apronC, 0.10, 0.0, [0, 1, 0]);
 
   // 2) Diagonal-stepped outer grey 1-464 panel walls climbing left -> right (`2.08F -> 2.34F -> 2.68F -> 3.04F -> 3.32F`) with L/U half-windows & rebar!
   const southStep = [2.08, 2.34, 2.68, 3.04, 3.32];
@@ -6040,6 +6231,10 @@ function addEastSlope(mb, outer) {
   });
   emitSootPlumeFan3D(mb, 'S', zSpine + 0.10, -1.15, y3F + 0.12, 0.54, fStep * 0.95, 0.18, 3307);
 
+  // A fractured 3F stack spills towards the exposed avenue rooms.
+  emitSaggedPrecastSlab3D(mb,{x0:-4.23,x1:-3.47,z0:-1.04,z1:.36,
+    hinge:'N',yHinge:y3F+.35,yDrop:y2F+.52,rollDeg:8,seed:3329});
+  emitInteriorFloorDebris3D(mb,-3.89,-2.07,-.82,.33,y3F,3331,{density:1.5,coldOnly:true});
   // 5) 3 compound-tilted ribbed hollow-core PK slabs in cold ash-charcoal (`heat = 0.0`, soot undersides & bent rebar!)
   emitSaggedPrecastSlab3D(mb, {
     x0: -3.55, x1: -2.05, z0: zN + 0.26, z1: zSpine + 0.12,
@@ -6056,6 +6251,7 @@ function addEastSlope(mb, outer) {
 }
 
 export function addEastRuinSection3D(mb) {
+  const start=mb.data.length;
   addEastSlope(mb, true);
   // Architectural Pass 1c — Middle-right diagonal climb & right wing V-shaped upper breach of `east_front_ruin` (`wx = 36.56..45.60 m`):
   //   - Smooth diagonal-stepped facade climb across wx = 36.56..40.40 m (`3.65F -> 4.15F -> 3.85F V-gouge -> 4.55F -> 5.0F`), ZERO vertical step at 36.56!
@@ -6065,7 +6261,15 @@ export function addEastRuinSection3D(mb) {
   const fStep = 0.816;
   const y4F = pTop + 3 * fStep; // 2.948 m
   const y5F = pTop + 4 * fStep; // 3.764 m
-  const zN = 16.15, zS = 19.85;
+  const zN = 16.15, zS = 19.56;
+  addRuinPlinth(mb,36,40.40,zS,38.48);
+  addRuinLoggias(mb,'S',zS,[
+    [37.2,1,'panel'],[37.2,2,'rail'],[37.2,3,'broken'],[38.48,0,'entry'],
+    [39.76,1,'rail'],[39.76,2,'panel'],[39.76,3,'broken']
+  ]);
+  // Close the previously culled end behind the last apartment stack.
+  emitClean1464ShellFace3D(mb,'E',45.30,zN,19.85,pTop,fStep,3,()=>5,3733,false);
+  addRuinLoggias(mb,'E',45.30,[[18,1,'panel'],[18,2,'rail'],[18,3,'broken']]);
 
   // 3-column diagonal climb + ragged V-gouge across `wx = 36.56..40.40 m` (`3.72F -> 3.48F V-notch -> 4.35F` into 5F wing at `40.40 m`!)
   emitClean1464ShellFace3D(mb, 'S', zS, 36.56, 40.40, pTop, fStep, 3, (c) => (c === 0 ? 3.72 : c === 1 ? 3.46 : 4.36), 3701, true);
@@ -6095,6 +6299,9 @@ export function addEastRuinSection3D(mb) {
     material: 'concrete', doorU: 18.85, stepRightH: fStep * 0.36, seed: 3793
   });
 
+  emitSaggedPrecastSlab3D(mb,{x0:36.9,x1:38.17,z0:18.14,z1:19.39,
+    hinge:'N',yHinge:y5F+.17,yDrop:y4F+.25,rollDeg:-7.2,seed:3795});
+  emitInteriorFloorDebris3D(mb,38.08,39.53,18.38,19.35,y4F,3796,{density:1.4,coldOnly:true});
   // 2 compound-tilted ribbed 5F tar-roof PK slabs dipping V-shaped into the 5F crater!
   emitSaggedPrecastSlab3D(mb, {
     x0: 36.88, x1: 38.35, z0: 16.42, z1: 18.05,
@@ -6121,18 +6328,18 @@ export function addEastRuinSection3D(mb) {
     clampBox: { minX: 39.15, maxX: 40.48, minZ: 16.24, maxZ: 19.76 }
   });
   addPanelRoofRolls(mb, 40.52, 45.38, 16.36, 19.64, 4.935, [0.062, 0.070, 0.080], false, false);
-  addPanelRoofBox(mb, 42.35, 4.935, 17.55, 0.62, 0.44, 0.36, true, false);
+  emitChippedVent(mb,42.35,4.935,17.55,true);
   addPanelRoofBox(mb, 44.35, 4.935, 18.42, 0.38, 0.34, 0.26, false, false);
   // Concrete 5F perimeter parapet chipped back around the V-gouge (`wx = 40.42..45.54` on S, `39.30..45.54` on N)
   emitArchPartitionWall3D(mb, true, 19.77, 40.42, 45.54, 4.92, 5.08, { thick: 0.16, material: 'concrete', chipped: true, seed: 3823 });
   emitArchPartitionWall3D(mb, true, 16.23, 39.30, 45.54, 4.92, 5.08, { thick: 0.16, material: 'concrete', chipped: false, seed: 3833 });
   emitArchPartitionWall3D(mb, false, 45.48, 16.23, 19.77, 4.92, 5.08, { thick: 0.16, material: 'concrete', chipped: false, seed: 3847 });
 
-  // Oblique black soot tongues above 3F..4F windows along the V-breach
-  for (let si = 0; si < 4; si++) {
-    emitSootPlumeFan3D(mb, 'S', 19.95, 37.15 + si * 1.08, si < 2 ? 2.75 : 3.45, 0.36, 0.72, (si - 1.5) * 0.10, 3851 + si);
+  // Generic roof accessories carry a small positive heat by default.
+  // The entire avenue wing is cold. Preserve negative material selectors.
+  for (let i=start+10;i<mb.data.length;i+=11) {
+    if (mb.data[i]>0) mb.data[i]=0;
   }
-
   return { x: 38.65, z: 18.35, smokeY: y5F + 0.24, smokeOnly: true, smokeScale: 1.48, kind: 'crater5f' };
 }
 
@@ -12560,8 +12767,9 @@ export function buildAmbushApproachHatchStrip(cx, topY, cz, faceDx, faceDz, span
 export function addFloorPlanCap3D(mb, x0, x1, z0, z1, joins = {}, door = null) {
   const tag = -30 - ({ S: 1, N: 2, W: 3, E: 4 }[door] || 0);
   const corner = (x, z) => {
-    const edges = [joins.joinW ? 8 : 1+x-x0, joins.joinE ? 8 : 1+x1-x, joins.joinN ? 8 : 1+z-z0];
-    mb.pushVertex(x, 0.45, z, 0, 1, 0, edges, joins.joinS ? 8 : 1+z1-z, tag);
+    const joined = 33; // Beyond the widest footprint. Never mistaken for an exterior edge.
+    const edges = [joins.joinW ? joined : 1+x-x0, joins.joinE ? joined : 1+x1-x, joins.joinN ? joined : 1+z-z0];
+    mb.pushVertex(x, 0.45, z, 0, 1, 0, edges, joins.joinS ? joined : 1+z1-z, tag);
   };
   corner(x0, z0); corner(x0, z1); corner(x1, z1);
   corner(x0, z0); corner(x1, z1); corner(x1, z0);
@@ -12975,8 +13183,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     // Compact asphalt parking lot (`wx = 44.35..68.80, wz = -5.40..+8.20`) & right-edge 5F block (`wz >= 9.0` -> ZERO trees inside!)
     (x>43.80-pad && x<76.50 && z>-6.15-pad);
 
-  // ── 1. Wide Northern Landscape Substrate (`wx = -96 .. +108m, wz = -122 .. -0.28m`, 0 side cutoffs in Overview or СРЕЗ!) ──
-  const COLS_N = 56, ROWS_N = 25;
+  // The outermost ring extends beyond the fully fogged radius.
+  const COLS_N = 52, ROWS_N = 25;
   const mapUtoX = (u) => {
     const s = u * 2.0 - 1.0; // -1..+1
     const curved = s * (0.64 + 0.36 * s * s);
@@ -12985,7 +13193,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   const sampleSoilHeight = (x, z) => {
     if (z >= -0.30) return 0.018;
     // Keep soil safely below NW building apron & diagonal NW asphalt street (`wy = 0.110..0.134m`)
-    if ((x >= -8.0 && x <= -2.3 && z >= -9.6) || nearDiagNwRoad(x, z, 4.45)) {
+    if ((x >= -8.0 && x <= -2.3 && z >= -9.6) || (x < -8 && z >= (x + 14.35) * .51 - 5.8)) {
       return 0.014;
     }
     const h1 = Math.sin(x * 0.31 + 0.8) * Math.cos(z * 0.37 - 0.5);
@@ -12996,7 +13204,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const edgeFlat = (1.0 - clamp01((-56.0 - x) / 18.0)) * (1.0 - clamp01((x - 70.0) / 18.0));
     const nearMicro = Math.max(0.016, 0.032 + (0.020 * h1 + 0.013 * h2 + bank * 0.065 - rut * 0.026) * edgeFlat);
     const zBasinStart = (x > -10.5 && x < -2.2) ? -10.20 : (x >= 42.5 ? -6.35 : -8.55);
-    const dzBasin = Math.max(0.0, zBasinStart - z);
+    const roadside = x < -8 ? (x + 14.35)*.51 - 5.8 : zBasinStart;
+    const dzBasin = Math.max(0.0, Math.min(roadside,zBasinStart) - z);
     // Calibrated `-0.448` horizon basin slope places pale horizon mist directly behind 4F..5F of NE-1..2 and Left Distant City cleanly below АВТОБОЙ!
     const basinDrop = dzBasin > 0.0 ? -0.448 * (dzBasin * dzBasin) / (dzBasin + 2.2) : 0.0;
     return nearMicro + basinDrop;
@@ -13017,8 +13226,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   const soilPoint = (i, j) => {
     const u = i / (COLS_N - 1);
     const v = j / (ROWS_N - 1);
-    const x = mapUtoX(u);
-    const z = -0.28 - Math.pow(v, 1.82) * 121.5;
+    const x = i === 0 ? -180 : i === COLS_N - 1 ? 200 : mapUtoX(u);
+    const z = j === ROWS_N - 1 ? -170 : -0.28 - Math.pow(v, 1.82) * 121.5;
     const n1 = outUnit(i, j, 216);
     const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.42 + n1 * 2.3) * Math.cos(z * 0.46 - n2 * 2.0);
@@ -13056,7 +13265,6 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
     // Keep dark-graphite urban blend around NE-1..3 & behind them (`x > 24.5m`) so open horizon mist behind NE-1..2 has zero green grass strip!
     const eastUrbanW = clamp01((x - 24.6) / 3.2) * (1.0 - clamp01((x - 43.5) / 2.5) * clamp01((-5.8 - z) / 2.0));
-    const farMistW = clamp01((-z - 36.0) / 36.0);
     const flankW = Math.max(
       clamp01((-64.0 - x) / 18.0),
       clamp01((x - 68.0) / 18.0),
@@ -13066,22 +13274,20 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     g = g * (1.0 - flankW) + 0.064 * flankW;
     b = b * (1.0 - flankW) + 0.076 * flankW;
 
-    const sun = (1 - flankW) * (1 - inForestK) * (1 - farMistW);
-    let cr = r * 1.18 + .069 * sun;
-    let cg = g * 1.23 + .081 * sun;
-    let cb = b * 1.18 + .046 * sun;
-    // Pre-blend vertex color toward cold ash-slate mist (`wz < -36 m`); PBR_FRAG completes exact pixel-level lock to `mistBase`!
-    cr = cr * (1.0 - farMistW) + 0.165 * farMistW;
-    cg = cg * (1.0 - farMistW) + 0.195 * farMistW;
-    cb = cb * (1.0 - farMistW) + 0.230 * farMistW;
-    return { x, y, z, color: [cr, cg, cb] };
+    // Match the flat litter bed across the diagonal road and at the NE treeline.
+    if (x < -9 || (x > 25 && z < -6.5)) {
+      const k = .093 + .018*patch;
+      return {x, y, z, color:[k,k+.005,k-.006]};
+    }
+    const sun = (1 - flankW) * (1 - inForestK);
+    return { x, y, z, color: [r*1.18 + .069*sun, g*1.23 + .081*sun, b*1.18 + .046*sun] };
   };
 
   // Near flat soil (`z >= -6.0m`) stays in `soilMb`; northern forest & valley basin (`z < -6.0m`) goes into `cutFullMb`,
   // while `cutPlinthMb` gets 1 flat dark blueprint quad (`wy = 0.012m <= 0.450m`) to seal global СРЕЗ cleanly!
   const emitSoil = () => {
     const bpCol = [0.052, 0.062, 0.078];
-    cutPlinthMb.addQuad([-170, 0.012, -125], [-170, 0.012, -5.85], [205, 0.012, -5.85], [205, 0.012, -125], bpCol, 0.03, -14);
+    cutPlinthMb.addQuad([-180, 0.012, -170], [-180, 0.012, -5.85], [200, 0.012, -5.85], [200, 0.012, -170], bpCol, 0.03, -14);
     let prevRow = Array.from({length:COLS_N},(_,i)=>soilPoint(i,0));
     for(let j=1;j<ROWS_N;j++){
       const row=Array.from({length:COLS_N},(_,i)=>soilPoint(i,j));
@@ -13249,7 +13455,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   }
 
   const emitGrassTuft = (t) => {
-    const gy = t.z>28 ? .056 : sampleSoilHeight(t.x,t.z);
+    const gy = sampleSoilHeight(t.x,t.z);
     const rootC = [.091,.104,.062];
     const strawVar = ((t.seed & 7) / 7);
     // Crisp tactile dusty-straw & withered dark-olive blade tips (`#2e3322 .. #3f3e2a`) contrasting organically against dark damp soil!
@@ -13275,7 +13481,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   };
 
   const emitUnderbrushShrub = (s) => {
-    const gy = s.z>28 ? .085 : sampleSoilHeight(s.x, s.z);
+    const gy = sampleSoilHeight(s.x, s.z);
     const coreDark = [.087,.114,.072]; // #0e160f
     const leafMid  = [.125,.164,.113]; // #162217
     const leafTip  = [0.108, 0.148, 0.098]; // #212e1f
@@ -13369,64 +13575,54 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // Honest unfolded horizontal horizon skyline (`wz = -58 .. -105 m`, budget < 3,500 verts <= 11,000, ZERO artificial perspective warp!):
   //   1) Left Distant City (`wx = -82.0 .. -10.0 m, wz = -58.0 .. -104.0 m`) in cold ash-slate mist under АВТОБОЙ bar
   //   2) Right Distant City (`wx = +22.0 .. +90.0 m, wz = -58.0 .. -105.0 m`) directly behind open roofs of NE-1..2!
-  const emitSkyline = () => {
-    const skyCol = [.166, .196, .232];
-    const pushSkyQuad = (p0, v0, p1, v1, p2, v2, p3, v3, nx, nz) => {
-      cutFullMb.pushVertex(p0[0], p0[1], p0[2], nx, 0, nz, skyCol, v0, -22);
-      cutFullMb.pushVertex(p1[0], p1[1], p1[2], nx, 0, nz, skyCol, v1, -22);
-      cutFullMb.pushVertex(p2[0], p2[1], p2[2], nx, 0, nz, skyCol, v2, -22);
-      cutFullMb.pushVertex(p0[0], p0[1], p0[2], nx, 0, nz, skyCol, v0, -22);
-      cutFullMb.pushVertex(p2[0], p2[1], p2[2], nx, 0, nz, skyCol, v2, -22);
-      cutFullMb.pushVertex(p3[0], p3[1], p3[2], nx, 0, nz, skyCol, v3, -22);
+  const emitHorizonBlock = (x, z, w, d, floors, angle, seed, isIndustrial = false, street = false) => {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    // Stagger the foundations on the falling basin so the nearer roofs clear the frame.
+    const y0 = street ? sampleSoilHeight(x,z) : sampleSoilHeight(x, z) - 1.3 - 2.2*outUnit(seed, 5, 227);
+    const floorH = isIndustrial ? 1.02 : 0.88;
+    const h = floors * floorH * (1.6 + 0.32 * outUnit(seed, 7, 223));
+    const yBot = y0 - (street && z > 0 ? .25 : 2.4);
+    const yTop = y0 + h;
+    const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
+    const face = (a, b, nx, nz, col) => {
+      const nr = nx * c + nz * s, nzR = nz * c - nx * s;
+      const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nr, 0, nzR, col, fl, -20.0);
+      const fBot = street && z > 0 ? -.18 : -2.0;
+      const fTop = isIndustrial ? 0.3 : floors;
+      v(a, yBot, fBot); v(b, yBot, fBot); v(b, yTop, fTop);
+      v(a, yBot, fBot); v(b, yTop, fTop); v(a, yTop, fTop);
     };
-    // Wide twilight horizon sky backdrop at `wz = -124 m` (`vSkyV = 0..1` mapped across `wy = -49.2 .. -35.0 m`, locked seamlessly to `mistBase`)
-    pushSkyQuad([-175, -82, -124], 0.0, [210, -82, -124], 0.0, [210, -49.2, -124], 0.0, [-175, -49.2, -124], 0.0, 0, 1);
-    pushSkyQuad([-175, -49.2, -124], 0.0, [210, -49.2, -124], 0.0, [210, -35.0, -124], 1.0, [-175, -35.0, -124], 1.0, 0, 1);
-    pushSkyQuad([-175, -35.0, -124], 1.0, [210, -35.0, -124], 1.0, [210, 48.0, -124], 1.0, [-175, 48.0, -124], 1.0, 0, 1);
-    pushSkyQuad([-175, -82, 24], 0.0, [-175, -82, -124], 0.0, [-175, 48, -124], 1.0, [-175, 48, 24], 1.0, 1, 0);
-    pushSkyQuad([210, -82, -124], 0.0, [210, -82, 24], 0.0, [210, 48, 24], 1.0, [210, 48, -124], 1.0, -1, 0);
+    const tone = (street ? (z < 0 ? 2.42 : 3.1) : .86) + .22 * outUnit(seed, 2, 213);
+    const wall = shadeCol([0.044, 0.053, 0.066], tone);
+    const end  = shadeCol([0.032, 0.039, 0.050], tone);
+    const roof = shadeCol([0.028, 0.035, 0.045], tone);
+    const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
+    face(a, b, 0, 1, wall);
+    face(b, e, 1, 0, end);
+    face(e, f, 0, -1, end);
+    face(f, a, -1, 0, end);
+    const r0 = p(-w / 2, yTop, d / 2), r1 = p(w / 2, yTop, d / 2), r2 = p(w / 2, yTop, -d / 2), r3 = p(-w / 2, yTop, -d / 2);
+    cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
+    cutFullMb.pushVertex(...r1, 0, 1, 0, roof, 1.0, -21.0);
+    cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
+    cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
+    cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
+    cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
+    if (floors >= 7 || isIndustrial || street) {
+      const pw = isIndustrial ? w * 0.54 : Math.min(3.2, w * 0.34);
+      const pd = isIndustrial ? d * 0.58 : Math.min(2.4, d * 0.54);
+      const ph = isIndustrial ? 1.25 : 0.82;
+      const ox = ((seed % 3) - 1) * w * 0.16;
+      cutFullMb.addBox(...p(ox, yTop + ph * 0.5, 0), pw, ph, pd, end, { rotY: angle, heat: -21.0, noBottom: true });
+    }
+  };
 
-    const emitHorizonBlock = (x, z, w, d, floors, angle, seed, isIndustrial = false) => {
-      const c = Math.cos(angle), s = Math.sin(angle);
-      // Stagger the foundations on the falling basin so the nearer roofs clear the frame.
-      const y0 = sampleSoilHeight(x, z) - 1.3 - 2.2*outUnit(seed, 5, 227);
-      const floorH = isIndustrial ? 1.02 : 0.88;
-      const h = floors * floorH * (1.6 + 0.32 * outUnit(seed, 7, 223));
-      const yBot = y0 - 2.4;
-      const yTop = y0 + h;
-      const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
-      const face = (a, b, nx, nz, col) => {
-        const nr = nx * c + nz * s, nzR = nz * c - nx * s;
-        const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nr, 0, nzR, col, fl, -20.0);
-        const fBot = -2.0;
-        const fTop = isIndustrial ? 0.3 : floors;
-        v(a, yBot, fBot); v(b, yBot, fBot); v(b, yTop, fTop);
-        v(a, yBot, fBot); v(b, yTop, fTop); v(a, yTop, fTop);
-      };
-      const tone = 0.86 + 0.22 * outUnit(seed, 2, 213);
-      const wall = shadeCol([0.044, 0.053, 0.066], tone);
-      const end  = shadeCol([0.032, 0.039, 0.050], tone);
-      const roof = shadeCol([0.028, 0.035, 0.045], tone);
-      const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
-      face(a, b, 0, 1, wall);
-      face(b, e, 1, 0, end);
-      face(e, f, 0, -1, end);
-      face(f, a, -1, 0, end);
-      const r0 = p(-w / 2, yTop, d / 2), r1 = p(w / 2, yTop, d / 2), r2 = p(w / 2, yTop, -d / 2), r3 = p(-w / 2, yTop, -d / 2);
-      cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
-      cutFullMb.pushVertex(...r1, 0, 1, 0, roof, 1.0, -21.0);
-      cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
-      cutFullMb.pushVertex(...r0, 0, 1, 0, roof, 1.0, -21.0);
-      cutFullMb.pushVertex(...r2, 0, 1, 0, roof, 1.0, -21.0);
-      cutFullMb.pushVertex(...r3, 0, 1, 0, roof, 1.0, -21.0);
-      if (floors >= 7 || isIndustrial) {
-        const pw = isIndustrial ? w * 0.54 : Math.min(3.2, w * 0.34);
-        const pd = isIndustrial ? d * 0.58 : Math.min(2.4, d * 0.54);
-        const ph = isIndustrial ? 1.25 : 0.82;
-        const ox = ((seed % 3) - 1) * w * 0.16;
-        cutFullMb.addBox(...p(ox, yTop + ph * 0.5, 0), pw, ph, pd, end, { rotY: angle, heat: -21.0, noBottom: true });
-      }
-    };
+  const emitSkyline = () => {
+    // A single far-depth triangle in the permanent terrain batch covers
+    // every heading and pitch, even when the forest is cut away.
+    for (const [x, y] of [[-1,-1], [3,-1], [-1,3]]) {
+      soilMb.pushVertex(x, -2, -y, 0, 1, 0, [0,0,0], 0, -22);
+    }
 
     const emitBoilerStack = (x, z, h) => {
       h *= 1.65;
@@ -13497,6 +13693,50 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   };
 
   // ── 4. Emit Contiguous `cutFullMb` & `cutPlinthMb` Spans Per Northern Forest Sector (`uncutOutskirts = 0`, `maxCutY <= 0.450m`) ──
+  // Low-detail perimeter stands. The two rings share the same irregular
+  // silhouettes from either side of the street, including in a low orbit.
+  const standTree = (x,z,h,r,seed,park=false) => {
+    const y = park ? .06 : sampleSoilHeight(x,z);
+    const tint = .85 + .15*outUnit(seed,7,53);
+    const color = shadeCol(park ? [.129,.145,.128] : [.109,.127,.105], tint);
+    const stem = [.077,.069,.062];
+    const tier = (u,v,top,base,col,n=5) => cutFullMb.addCylinder(x,y+h*(u+v)/2,z,
+      top,base,h*(v-u),'y',n,col,{heat:-19,noCaps:true});
+    tier(-.04,park ? .67 : .46,.07,.11,stem,3);
+    if (park) {
+      // Three asymmetric lobes share a dark centre, with irregular ridges and
+      // warmer highlights on the upper facets. No open cylinder ends.
+      for (let j=0; j<3; j++) {
+        const phase=seed*1.91+j*2.094;
+        const cx=x+.41*r*Math.cos(phase), cz=z+.41*r*Math.sin(phase);
+        const cy=y+h*(.54+.09*j+.06*outUnit(seed,j,823));
+        const peak=[cx+.18*r,cy+h*.245,cz-.09*r];
+        const base=[cx,cy-.23*h,cz];
+        const mid=shadeCol(color,.80+.09*j), dark=shadeCol(color,.58);
+        const ring = upper => Array.from({length:5},(_,k)=>{
+          const a=phase+k*Math.PI*.4+(upper ? .46 : 0);
+          const radius=r*(.53+.35*outUnit(seed,k+j,upper?821:827));
+          const lift = (upper ? .127 : -.092)*h+.54*(outUnit(seed,k+j,upper?829:831)-.5);
+          return [cx+radius*Math.cos(a),cy+lift,cz+radius*Math.sin(a)];
+        });
+        const low=ring(false), high=ring(true);
+        const first=cutFullMb.data.length;
+        for(let k=0;k<5;k++){
+          const a=low[k], b=low[(k+1)%5], c=high[k], d=high[(k+1)%5];
+          const dx=c[0]-cx, dz=c[2]-cz;
+          pushTri(cutFullMb,c,mid,d,mid,peak,color,0,1,0);
+          pushTri(cutFullMb,a,dark,c,mid,b,mid,dx,0,dz);
+          pushTri(cutFullMb,b,mid,c,mid,d,color,dx,0,dz);
+          pushTri(cutFullMb,b,mid,a,dark,base,dark,0,-1,0);
+        }
+        for(let k=first+10;k<cutFullMb.data.length;k+=11) cutFullMb.data[k]=-19;
+      }
+    } else {
+      tier(.15,.72,.17*r,r,shadeCol(color,.87));
+      tier(.45,1,.02,.77*r,color);
+    }
+  };
+
   const sectorRecords = [];
   for (let s = 0; s < sectorDefs.length; s++) {
     const def = sectorDefs[s];
@@ -13524,23 +13764,24 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         tier(.29,.82,.21*r,r,shadeCol(needles,.88));
         tier(.54,1,.045,.79*r,needles);
       });
-      const gableY = sampleSoilHeight(-23,-18);
-      cutFullMb.addBox(-23,gableY+1.8,-18,7,6,4,[.128,.138,.148],
-        {noBottom:true,heat:-14,topCol:[.067,.078,.087]});
-      for (let row=0;row<4;row++) for (let col=0;col<5;col++) {
-        const x=-26+col*1.35, y=gableY+.55+row*1.12;
-        cutFullMb.addQuad([x,y,-15.98],[x+.58,y,-15.98],[x+.58,y+.65,-15.98],
-          [x,y+.65,-15.98],[.048,.055,.064],.04,-14);
+      // Keep the first ranks below the third storey. The taller rows sit
+      // entirely behind the damaged corners, on the descending northern bank.
+      for (let row=0; row<3; row++) {
+        for (let i=0; i<11; i++) {
+          const x=24.6+2.08*i+.73*outUnit(i,row,852);
+          const z=(x<35.7 ? -8.15 : -10.10)-row*2.28-.8*outUnit(i,row,853);
+          standTree(x,z,3.45+1.48*outUnit(i,row,856),1.42+.43*outUnit(i,row,859),i+row*11);
+        }
       }
-      for(let i=0;i<14;i++) {
-        emitUnderbrushShrub({x:1+35*outUnit(i,12,733),z:29+3*outUnit(i,21,777),
-          h:.34+outUnit(i,32,589)*.42,seed:outHash(i,65,957)});
+      standTree(34.04,-2.62,2.08,.84,201);
+      standTree(35.46,-2.88,2.38,.88,202);
+      for (let i=0;i<5;i++) standTree(-1.43,-2.05-i*1.67,2.1+.58*outUnit(i,2,867),.88,220+i);
+      for (const [x,z] of [[-27,-16],[-29,-17],[-31,-14],[-34,-14],[-36,-17],[-37,-20],[-30,-23],[-25,-22]]) {
+        standTree(x,z,4.1+outUnit(x,z,871),1.62,-x);
       }
-      for (let i=0;i<116;i++) {
-        const x=-2+40*(i+outUnit(i,5,128))/116;
-        emitGrassTuft({x,z:28.67+Math.pow(outUnit(i,8,623),2)*4.5,
-          h:.12+outUnit(i,43,897)*(i%11===0?.62:.29),seed:outHash(i,12,445)});
-      }
+      // Two panel ends set back from the diagonal street.
+      emitHorizonBlock(-23,-18,7,4,5,.08,880,false,true);
+      emitHorizonBlock(-33,-20,6,9,5,-.12,881,false,true);
     }
     for (const t of tuftsBySector[s]) emitGrassTuft(t);
     for (const sh of shrubsBySector[s]) emitUnderbrushShrub(sh);
@@ -13567,5 +13808,51 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     }
   }
 
+  // Independent contiguous ranges keep a local camera cut on one side
+  // from removing the skyline on the opposite side. No extra static batch.
+  const district = (name,cx,cz,w,d,blocks,park=false) => {
+    const start = cutFullMb.vertexCount;
+    let trees = 0;
+    if (park) {
+      for (let i=0;i<22;i++) {
+        // Leave the diagonal SE exit and its pavements clear.
+        const x=-18+i*3.25+.8*outUnit(i,0,913)+(i>=19 ? 9 : 0);
+        const z=37.8+2.8*(i%2)+1.4*outUnit(i,1,915);
+        if (x>34 && x<43) continue;
+        standTree(x,z,3.9+1.55*outUnit(i,2,917),1.75+.66*outUnit(i,3,919),i,true);
+        trees++;
+      }
+    }
+    for (let i=0;i<blocks.length;i++) {
+      const [x,z,width,depth,floors,angle]=blocks[i];
+      emitHorizonBlock(x,z,width,depth,floors,angle,925+i,false,true);
+    }
+    sectorRecords.push({name,cx,cz,w,d,h:15,vboStartVert:start,vboVertCount:cutFullMb.vertexCount-start,
+      plinthStartVert:cutPlinthMb.vertexCount,plinthVertCount:0,maxCutY:0,
+      treeCount:trees,tuftCount:0,shrubCount:0});
+  };
+  const courtStart=cutFullMb.vertexCount;
+  for (const [x,yaw] of [[46.74,1.47],[52.62,-1.63]]) {
+    emitBurntSovietWreck3D(cutFullMb,x,.132,3.73,yaw,'parked_wreck',1.22,4541+Math.floor(x));
+  }
+  const yardTrees=[[46.8,-2.7],[49.2,-.43],[52,-2.7],[54.7,-.14],[57.6,-2.8],
+    [58.7,3.15],[60.9,6.14],[62.7,.32],[64.8,4.2],[66.9,-2.25],[67.3,6.32]];
+  yardTrees.forEach(([x,z],i)=>standTree(x,z,3.2+outUnit(i,0,745)*1.5,1.48+.37*outUnit(i,1,751),i+302,true));
+  sectorRecords.push({name:'east_court',cx:57,cz:1.2,w:24,d:14,h:5,
+    vboStartVert:courtStart,vboVertCount:cutFullMb.vertexCount-courtStart,
+    plinthStartVert:cutPlinthMb.vertexCount,plinthVertCount:0,maxCutY:0,
+    treeCount:yardTrees.length,tuftCount:0,shrubCount:0});
+  district('south_park',18,58,94,48,[
+    [-15,52,22,6,5,.08],[5,46,14,6,5,-.14],[21,62,23,6,5,.04],
+    [32,49,15,5,5,.10],[41,77,22,7,5,-.17]
+  ],true);
+  district('west_avenue',-82,22,56,66,[
+    [-58,9,6,17,5,.07],[-63,37,7,19,6,-.09],[-74,15,8,12,7,.05],
+    [-90,26,7,22,5,.03],[-104,3,8,16,8,-.18],[-103,43,8,17,7,.08]
+  ]);
+  district('east_avenue',98,22,54,66,[
+    [76,11,6,16,6,-.06],[80,35,7,14,5,.09],[93,3,8,18,8,.07],
+    [102,21,6,19,5,-.12],[111,40,8,20,7,.07],[120,13,7,15,7,.13]
+  ]);
   return sectorRecords;
 }
