@@ -3,7 +3,7 @@
 // ═══════════════════════════════════════════════════════════════════════
 
 import { t, DEFAULT_LANG, SUPPORTED_LANGS } from '../i18n.js';
-import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType, getActionIconInnerSvg, getWeaponCadBlueprintSvg, normalizeWeaponCadKey } from './unitBlueprintIcons.js';
+import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForType } from './unitBlueprintIcons.js';
 import { canUseSmoke, getSmokeRange, getVictoryProgress, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
 import { isPassiveUntouchedEw } from '../core/units.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
@@ -5838,7 +5838,7 @@ export class UIManager {
         gs.classList.remove('enemy-turn-active');
       }
       this._el('cv-wrap')?.classList.remove('is-squad-hud-dim');
-      for (const id of ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br']) {
+      for (const id of ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-squad-strip', 'hud6a-br']) {
         const part = this._el(id);
         if (part) {
           part.classList.remove('hidden');
@@ -6091,6 +6091,17 @@ export class UIManager {
     }
 
     // 3. Bottom-Center Compact Squad Icon Strip (replaces tall left sheet in Overview; in SquadCam filtered to sel + allies <= 5 tiles)
+    // Update inside the corresponding roster, order and HQ dirty checks.
+    const setEquipment = (button, sprite, count, tip) => {
+      const img = button.querySelector('.hud6a-tile-art img');
+      if (!img) return;
+      const src = './assets/hud/item_' + sprite + '.webp';
+      if (img.getAttribute('src') !== src) img.src = src;
+      button.querySelector('.hud-count').textContent = count;
+      button.dataset.tip = tip;
+      button.setAttribute('aria-label', tip);
+      button.removeAttribute('title');
+    };
     const stripWrap = this._el('hud6a-squad-strip');
     const blWrap = this._el('hud6a-bl');
     if (blWrap && blWrap.childElementCount > 0) {
@@ -6278,7 +6289,7 @@ export class UIManager {
           const isFiberDroneCard = Boolean(u.fiberOptic || u.typeId === 'fpv_fiber');
           const isAssaultClassCard = u.typeId === 'ass';
           const shortRole = roleLabelFor(u);
-          const csPrefix = t(lang, csKey || getCallsignKeyForType(u.typeId));
+          const csPrefix = t(lang, u.typeId === 'inf' ? 'hud.gear.mgCode' : csKey || getCallsignKeyForType(u.typeId));
           // Stage 2.19c Node 2.2: Keep top-row callsign concise (`БПЛА-2`) so it NEVER overlaps the top-right AP dot;
           // render `ОПТ` as a dedicated compact cyan micro-badge inside the card blueprint area!
           const callsignText = (csTotal || 1) > 1 ? `${csPrefix}-${csIdx1 || 1}` : csPrefix;
@@ -6296,7 +6307,12 @@ export class UIManager {
               : `${callsignText} · ${squadName} · ${cHp}/${mHp} HP · ${cAp}/${mAp} ${apShort}`);
           const wantPlaque = isDeadCard ? `${callsignText} · ${deadStampTxt}` : `${callsignText} · ${cAp}/${mAp} ${apShort}`;
           const wantBpKind = getRosterBlueprintKind(u.typeId, csIdx1 || 1);
-          const wantBpKey = wantBpKind;
+          const portraitType = u.typeId === 'fpv_fiber' ? 'fpv' : u.typeId;
+          const variants = { ass:3, inf:2, tnk:2, apc:1, mor:2, fpv:2, ew:1 }[portraitType];
+          const wantBpKey = variants ? portraitType + Math.min(csIdx1 || 1, variants) : wantBpKind;
+          const section = tid => ['tnk','apc','ifv'].includes(tid) ? 'armor' :
+            ['mor','mrl'].includes(tid) ? 'mortars' : stripClassRank(tid) >= 8 ? 'air' : 'foot';
+          const header = section(u.typeId);
           const wantHpWidth = `${effHpPct}%`;
 
           let rec = this._hud6aCardByUid.get(u.uid);
@@ -6346,6 +6362,9 @@ export class UIManager {
             stripWrap.insertBefore(btn, stripWrap.children[i] || null);
           }
 
+          if (!i || section(shown[i-1].u.typeId) !== header) btn.dataset.section = t(lang,'hud.gear.' + header);
+          else delete btn.dataset.section;
+          plaqueEl.textContent = isDeadCard ? deadStampTxt : cAp + '/' + mAp + ' ' + apShort + ' · ' + effHpPct + '%';
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
@@ -6376,7 +6395,7 @@ export class UIManager {
           }
           if (rec.lastBpKey !== wantBpKey) {
             rec.lastBpKey = wantBpKey;
-            bpImgEl.src = getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
+            bpImgEl.src = variants ? './assets/hud/portrait_' + wantBpKey + '.webp' : getRosterBlueprintSpriteUrl(u.typeId, csIdx1 || 1);
           }
           if (hpFillEl.style.width !== wantHpWidth) hpFillEl.style.width = wantHpWidth;
           const wantHpCls = `hud6a-bp-hp-fill${hpPct <= 35 ? ' is-crit' : (hpPct < 75 ? ' is-mid' : '')}`;
@@ -6459,9 +6478,14 @@ export class UIManager {
           }
           btn.setAttribute('aria-pressed', isActiveHq ? 'true' : 'false');
           const tip = t(lang, hd.tipKey);
-          btn.setAttribute('title', tip);
-          btn.setAttribute('aria-label', tip);
-          const lblEl = this._el(`${hd.elId}-lbl`);
+          if (hd.id === 'hq_satellite') {
+            btn.setAttribute('title', tip);
+            btn.setAttribute('aria-label', tip);
+          } else {
+            const sprite = {hq_artillery:'hq_arta152',hq_missile:'hq_missile',hq_resupply:'hq_supply'}[hd.id];
+            setEquipment(btn, sprite, cd ? t(lang,'hud6a.hq_cd',{n:cd}) : isUnlimited ? '∞' : ch, tip);
+          }
+          const lblEl = this._el(hd.elId + '-lbl');
           const subEl = this._el(`${hd.elId}-sub`);
           if (lblEl) {
             const lblTxt = t(lang, hd.lblKey);
@@ -6534,8 +6558,6 @@ export class UIManager {
     const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selCurAp}/${selMaxAp}|${selCurHp}/${selMaxHp}`;
     if (tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
-      const unitCardEl = this._el('hud6a-unit-card');
-      if (unitCardEl) unitCardEl.classList.toggle('hidden', !showOrderBlock);
       const ordersGroupEl = this._el('hud6a-orders-group');
       if (ordersGroupEl) ordersGroupEl.classList.toggle('hidden', !showOrderBlock);
       const ordersTitleEl = this._el('hud6a-orders-title');
@@ -6550,13 +6572,11 @@ export class UIManager {
       const defBtn = this._el('hud6a-tact-defend');
       const defLbl = this._el('hud6a-tact-defend-lbl');
       if (defBtn && defLbl) {
-        // Stage 2.19b Node 1.2 + Stage 2.19c Node 1.2: Hide infantry ОБОРОНА stance button for ALL aerial UAV/FPV drones
-        // AND passive EW/RER stations (`uavDefenseButtonCount === 0`, `ewPassiveOrderButtonsCount === 0`)!
-        const isHideDefendSel = Boolean(
-          sel && ['fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'].includes(sel.typeId)
-        );
+        const armored = ['tnk','apc','ifv','ew','rer_station'].includes(sel?.typeId);
+        const airborne = selDefUc?.category === 'drone' || ['fpv','fpv_fiber'].includes(sel?.typeId);
+        const isHideDefendSel = !showOrderBlock;
         defBtn.classList.toggle('hidden', isHideDefendSel);
-        const defLblTxt = t(lang, 'hud6a.defend');
+        const defLblTxt = t(lang, armored ? 'hud.gear.protection' : airborne ? 'hud.gear.hold' : 'hud6a.defend');
         defLbl.textContent = defLblTxt;
         defLbl.classList.toggle('is-six-lbl', defLblTxt.length === 6);
         defLbl.classList.toggle('is-med-lbl', defLblTxt.length === 7);
@@ -6569,8 +6589,7 @@ export class UIManager {
         defBtn.classList.toggle('is-ready', Boolean(!isHideDefendSel && canDefendNow && !isDefOn));
         defBtn.setAttribute('aria-pressed', !isHideDefendSel && isDefOn ? 'true' : 'false');
         const dTip = t(lang, 'hud6a.defend_tip');
-        defBtn.setAttribute('title', dTip);
-        defBtn.setAttribute('aria-label', `${t(lang, 'hud6a.defend')} [4]`);
+        setEquipment(defBtn, armored ? 'tucha_era' : airborne ? 'uav_optics' : 'sandbags', 'F', dTip);
       }
     }
 
@@ -6590,17 +6609,17 @@ export class UIManager {
     }
     const primaryProfileFor = (u) => {
       const tid = u?.typeId || '';
-      if (tid === 'tnk') return { key: 'tank_gun', lbl: 'hud6a.w_tank_gun', tip: 'hud6a.w_tank_gun_tip', svg: '<path d="M5 13.4 L7.5 10.6 H31 L34.5 13.4"/><path d="M12.5 10.6 L14.8 7.6 H25 L29 9.2 V10.6"/><path d="M29 9.2 H53"/><rect x="38" y="8.2" width="5.5" height="2.2" rx="0.7"/><path d="M6.5 13.4 H33 L31.5 16.6 H8 Z"/><circle cx="11" cy="15" r="1.1"/><circle cx="16.5" cy="15" r="1.1"/><circle cx="22" cy="15" r="1.1"/><circle cx="27.5" cy="15" r="1.1"/>' };
-      if (tid === 'apc' || tid === 'ifv') return { key: 'autocannon', lbl: 'hud6a.w_autocannon', tip: 'hud6a.w_autocannon_tip', svg: '<path d="M6 13.2 L8.5 9.8 H31 L35.5 12.2 L34.2 14.2 H7.5 Z"/><path d="M17.5 9.8 L19.5 7.4 H26.2 L28 8.6 V9.8"/><path d="M28 8.6 H52"/><circle cx="11" cy="15.2" r="1.6"/><circle cx="18" cy="15.2" r="1.6"/><circle cx="25" cy="15.2" r="1.6"/><circle cx="31.5" cy="15.2" r="1.6"/>' };
-      if (tid === 'mor') return { key: 'mortar', lbl: 'hud6a.w_mortar', tip: 'hud6a.w_mortar_tip', svg: '<line x1="16" y1="16" x2="38" y2="4.5" stroke-width="2.1"/><line x1="27" y1="10.5" x2="22" y2="16.8"/><line x1="29" y1="9.6" x2="35" y2="16.8"/><path d="M11 16.8 H21"/>' };
-      if (tid === 'mrl') return { key: 'mlrs', lbl: 'hud6a.w_mlrs', tip: 'hud6a.w_mlrs_tip', svg: '<path d="M12 14.5 L38 5.5 L41 11 L15 17 Z"/><line x1="14" y1="12.5" x2="39" y2="4"/><line x1="17" y1="16.8" x2="42" y2="16.8"/>' };
-      if (tid === 'fpv') return { key: 'fpv', lbl: 'hud6a.w_fpv', tip: 'hud6a.w_fpv_tip', svg: '<line x1="15" y1="7" x2="41" y2="14"/><line x1="41" y1="7" x2="15" y2="14"/><rect x="24" y="8" width="8" height="5"/><ellipse cx="14" cy="6.5" rx="4.5" ry="1.3"/><ellipse cx="42" cy="6.5" rx="4.5" ry="1.3"/><path d="M23 4.5 Q28 1.5 33 4.5" stroke-dasharray="2 1.5"/>' };
-      if (tid === 'fpv_fiber') return { key: 'fpv_fiber', lbl: 'hud6a.w_fpv_fiber', tip: 'hud6a.w_fpv_fiber_tip', svg: '<line x1="14" y1="6.5" x2="38" y2="13.5"/><line x1="38" y1="6.5" x2="14" y2="13.5"/><rect x="22" y="7.5" width="8" height="5"/><rect x="23.5" y="13" width="5" height="3.2"/><path d="M28.5 15.5 C34 17.5 41 16.5 49 14.5"/><ellipse cx="13" cy="6" rx="4" ry="1.2"/><ellipse cx="39" cy="6" rx="4" ry="1.2"/>' };
-      if (tid === 'ew' || tid === 'rer_station') return { key: 'ew', lbl: 'hud6a.w_ew', tip: 'hud6a.w_ew_tip', svg: '<line x1="28" y1="5" x2="28" y2="17"/><path d="M21 17 H35"/><path d="M23 8.5 A7 7 0 0 0 23 13.5"/><path d="M33 8.5 A7 7 0 0 1 33 13.5"/><path d="M18.5 6 A11 11 0 0 0 18.5 16"/><path d="M37.5 6 A11 11 0 0 1 37.5 16"/>' };
-      if (tid === 'supply_truck') return { key: 'supply', lbl: 'hud6a.w_supply', tip: 'hud6a.w_supply_tip', svg: '<rect x="16" y="6" width="24" height="11"/><line x1="16" y1="9.5" x2="40" y2="9.5"/><line x1="28" y1="11.2" x2="28" y2="15.2"/><line x1="25.5" y1="13.2" x2="30.5" y2="13.2"/>' };
-      if (tid === 'atg') return { key: 'atgm', lbl: 'hud6a.w_atgm', tip: 'hud6a.w_atgm_tip', svg: '<rect x="10" y="6.5" width="34" height="4.2"/><line x1="24" y1="10.7" x2="18" y2="17"/><line x1="29" y1="10.7" x2="35" y2="17"/><line x1="26.5" y1="10.7" x2="26.5" y2="17"/>' };
-      if (tid === 'rec' || tid === 'uav') return { key: 'recon', lbl: 'hud6a.w_recon', tip: 'hud6a.w_recon_tip', svg: '<path d="M8 12 L26 9.5 L48 11 L26 12.5 Z"/><path d="M21 4.5 L31 15.5"/>' };
-      return { key: 'rifle', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip', svg: '<path d="M3 10.5 H13 L15.5 7.5 H35 L37.5 8.8 H52"/><path d="M3 10.5 L2 15.5 H8.5 L12 10.5"/><path d="M19 10.5 L17.5 16.5 H21.8 L23 10.5"/><path d="M27.5 10.5 L30.2 17.5 H33.5 L31.2 10.5"/><line x1="20" y1="7.5" x2="20" y2="5"/><line x1="25" y1="7.5" x2="25" y2="5"/><line x1="45" y1="8.8" x2="45" y2="6"/>' };
+      if (tid === 'tnk') return { key: 'tank_gun', lbl: 'hud6a.w_tank_gun', tip: 'hud6a.w_tank_gun_tip' };
+      if (tid === 'apc' || tid === 'ifv') return { key: 'autocannon', lbl: 'hud6a.w_autocannon', tip: 'hud6a.w_autocannon_tip' };
+      if (tid === 'mor') return { key: 'mortar', lbl: 'hud6a.w_mortar', tip: 'hud6a.w_mortar_tip' };
+      if (tid === 'mrl') return { key: 'mlrs', lbl: 'hud6a.w_mlrs', tip: 'hud6a.w_mlrs_tip' };
+      if (tid === 'fpv') return { key: 'fpv', lbl: 'hud6a.w_fpv', tip: 'hud6a.w_fpv_tip' };
+      if (tid === 'fpv_fiber') return { key: 'fpv_fiber', lbl: 'hud6a.w_fpv_fiber', tip: 'hud6a.w_fpv_fiber_tip' };
+      if (tid === 'ew' || tid === 'rer_station') return { key: 'ew', lbl: 'hud6a.w_ew', tip: 'hud6a.w_ew_tip' };
+      if (tid === 'supply_truck') return { key: 'supply', lbl: 'hud6a.w_supply', tip: 'hud6a.w_supply_tip' };
+      if (tid === 'atg') return { key: 'atgm', lbl: 'hud6a.w_atgm', tip: 'hud6a.w_atgm_tip' };
+      if (tid === 'rec' || tid === 'uav') return { key: 'recon', lbl: 'hud6a.w_recon', tip: 'hud6a.w_recon_tip' };
+      return { key: 'rifle', lbl: 'hud6a.w_rifle', tip: 'hud6a.w_rifle_tip' };
     };
     const primaryWpn = primaryProfileFor(sel);
     const isSupportDockUnit = Boolean(sel && (sel.typeId === 'ew' || sel.typeId === 'rer_station' || sel.typeId === 'supply_truck'));
@@ -6616,7 +6635,7 @@ export class UIManager {
       ? `${Math.max(0, sel.rpgAmmo ?? 0)}/${Math.max(1, sel.maxRpgAmmo)}`
       : ammoStr;
     const weaponDefs = [
-      { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, svg: primaryWpn.svg, profileKey: primaryWpn.key, ammoText: ammoStr },
+      { id: 'mg', lbl: primaryWpn.lbl, tip: primaryWpn.tip, profileKey: primaryWpn.key, ammoText: ammoStr },
       { id: 'grenade', lbl: 'hud6a.w_grenade', tip: 'hud6a.w_grenade_tip', ammoText: grenadeAmmoStr },
       { id: 'rpg', lbl: 'hud6a.w_rpg', tip: 'hud6a.w_rpg_tip', ammoText: rpgAmmoStr }
     ];
@@ -6733,9 +6752,6 @@ export class UIManager {
       sel && (sel.turnStartSuppressed || sel.suppressed || sel.status === 'suppressed' || sel.status === 'concussed')
     );
     const selApPenSig = sel ? Math.max(0, Math.round(sel.turnStartApPenalty || 0)) : 0;
-    const hoveredSlot = (sel && sel.typeId === 'ass' && (this._hoveredWeaponSlot === 'mg' || this._hoveredWeaponSlot === 'grenade' || this._hoveredWeaponSlot === 'rpg'))
-      ? this._hoveredWeaponSlot
-      : null;
     // Match the H shortcut, with self-aid taking precedence over adjacent allies.
     const medicalOrder = sel?.bleeding ? 'field_bandage' :
       (sel && allUnits.some(a => a.alive && a.team === sel.team && a.critWounded &&
@@ -6743,7 +6759,7 @@ export class UIManager {
     const canTreat = Boolean(medicalOrder && showOrderBlock && !sel.critWounded && sel.ap >= 1 &&
       !isAiTurnLocked && !uiState?.autoBattleActive && !state.over);
     weaponsSig += `|med:${medicalOrder}:${canTreat}`;
-    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}|hws:${hoveredSlot || ''}`;
+    weaponsSig += `|vis:${showWeaponDock ? 1 : 0}|ass:${isAssUnit ? 1 : 0}|aiL:${isAiTurnLocked ? 1 : 0}|bat:${selCurBat}|ew:${selInEnemyEwDome ? 1 : 0}|sup:${selDroneOutSupply ? 0 : 1}|supp:${selSuppressedSig ? 1 : 0}:${selApPenSig}|wsel:${uiState?.weaponSelectActive ? 1 : 0}`;
 
     if (weaponsSig !== this._lastHud6aWeaponsSig) {
       this._lastHud6aWeaponsSig = weaponsSig;
@@ -6754,90 +6770,25 @@ export class UIManager {
       }
       const medkit = this._el('hud6a-medkit');
       if (medkit) {
-        medkit.classList.toggle('hidden', selDefUc?.chassis !== 'foot');
+        medkit.classList.toggle('hidden', !['ass','inf','mor','eng','par'].includes(sel?.typeId));
         medkit.disabled = !canTreat;
         medkit.dataset.action = medicalOrder;
-        medkit.title = t(lang, 'hud6a.medkit_tip');
+        setEquipment(medkit, 'ifak', 'H', t(lang, 'hud6a.medkit_tip'));
         this._el('hud6a-medkit-lbl').textContent = t(lang, 'hud6a.medkit');
       }
       const weaponsWrap = this._el('hud6a-weapons');
       if (weaponsWrap) {
-        weaponsWrap.classList.toggle('hidden', !showWeaponDock);
+        weaponsWrap.classList.toggle('hidden', !showWeaponDock && !isEwSelectedUnit);
       }
-      // Stage 2.26 (?v=226a): Upgrade static Orders & HQ Support icons once to 40x40 two-layer CAD SVGs
-      if (!this._hud6aActionIconsUpgraded) {
-        this._hud6aActionIconsUpgraded = true;
-        const iconMap = [
-          ['hud6a-w-grenade', 'grenade'],
-          ['hud6a-w-rpg', 'rpg'],
-          ['hud6a-tact-defend', 'defend'],
-          ['hud6a-hq-sat', 'hq_satellite'],
-          ['hud6a-hq-art', 'hq_artillery'],
-          ['hud6a-hq-msl', 'hq_missile'],
-          ['hud6a-hq-sup', 'hq_resupply'],
-        ];
-        for (let ii = 0; ii < iconMap.length; ii++) {
-          const btnEl = this._el(iconMap[ii][0]);
-          const svgEl = btnEl?.querySelector?.('svg');
-          if (svgEl) {
-            svgEl.setAttribute('viewBox', '0 0 40 40');
-            svgEl.setAttribute('fill', 'none');
-            svgEl.setAttribute('stroke', 'currentColor');
-            svgEl.setAttribute('stroke-linecap', 'round');
-            svgEl.setAttribute('stroke-linejoin', 'round');
-            svgEl.innerHTML = getActionIconInnerSvg(iconMap[ii][1]);
-          }
-        }
-      }
-      // Update compact tile SVG + short tile label for primary weapon slot #1 (40x40 two-layer CAD icon)
-      const mgSvgEl = this._el('hud6a-w-mg-svg');
-      if (mgSvgEl && this._lastHud6aMgSvgKey !== primaryWpn.key) {
-        this._lastHud6aMgSvgKey = primaryWpn.key;
-        mgSvgEl.setAttribute('viewBox', '0 0 40 40');
-        mgSvgEl.setAttribute('fill', 'none');
-        mgSvgEl.setAttribute('stroke', 'currentColor');
-        mgSvgEl.setAttribute('stroke-linecap', 'round');
-        mgSvgEl.setAttribute('stroke-linejoin', 'round');
-        mgSvgEl.innerHTML = getActionIconInnerSvg(primaryWpn.key);
-      }
-      const shortPrimaryLblKey = (key) => {
-        if (key === 'tank_gun') return 'hud6a.w_short_gun';
-        if (key === 'autocannon') return 'hud6a.w_short_ac';
-        if (key === 'mortar') return 'hud6a.w_short_mor';
-        if (key === 'fpv' || key === 'fpv_fiber') return 'hud6a.w_short_fpv';
-        if (key === 'ew') return 'hud6a.w_short_ew';
-        return primaryWpn.lbl;
-      };
-      const unitCardSvgFor = (key) => {
-        switch (key) {
-          case 'tank_gun':
-            return '<path d="M8 22.8 L12.5 17.8 H69 L76 22.8"/><line x1="12.5" y1="20.4" x2="72" y2="20.4"/><path d="M12 22.8 H72 L75 26.2 L71.5 29.6 H12.5 L9 26.2 Z"/><circle cx="17.5" cy="26.3" r="2.45"/><circle cx="27.3" cy="26.3" r="2.45"/><circle cx="37.1" cy="26.3" r="2.45"/><circle cx="46.9" cy="26.3" r="2.45"/><circle cx="56.7" cy="26.3" r="2.45"/><circle cx="66.5" cy="26.3" r="2.45"/><path d="M24 17.8 L28.5 11.6 H53 L62 14.4 V17.8"/><path d="M35 11.6 V9.2 H43.5 V11.6"/><line x1="29" y1="11.6" x2="26.5" y2="4.2"/><path d="M62 14.2 H115 M62 16.0 H115"/><rect x="82" y="13.2" width="11" height="3.8" rx="1.2"/>';
-          case 'autocannon':
-            return '<path d="M9 22.8 L13.5 16.4 H64 L74 20.8 L71.5 24.6 H12.5 Z"/><line x1="15" y1="20.2" x2="68" y2="20.2"/><circle cx="19" cy="26.2" r="3.2"/><circle cx="34" cy="26.2" r="3.2"/><circle cx="49" cy="26.2" r="3.2"/><circle cx="63" cy="26.2" r="3.2"/><path d="M34 16.4 L38.5 11.4 H52.5 L56 13.6 V16.4"/><path d="M56 13.4 H112 M56 15.0 H108"/><line x1="42" y1="11.4" x2="40" y2="6.2"/>';
-          case 'mortar':
-            return '<line x1="34" y1="27.5" x2="82" y2="5.5" stroke-width="3.2"/><path d="M23 29.5 H46" stroke-width="2.2"/><line x1="58" y1="16.5" x2="46" y2="29.5"/><line x1="61" y1="15" x2="75" y2="29.5"/><line x1="50" y1="24" x2="70" y2="24"/><circle cx="84.5" cy="4.8" r="2"/>';
-          case 'mlrs':
-            return '<path d="M20 24.5 L80 6 L86 15.5 L26 28.5 Z"/><line x1="24" y1="20.5" x2="82" y2="3.5"/><line x1="28" y1="29.5" x2="90" y2="29.5"/><circle cx="38" cy="28" r="2.5"/><circle cx="72" cy="28" r="2.5"/>';
-          case 'fpv':
-            return '<line x1="26" y1="11" x2="94" y2="25"/><line x1="94" y1="11" x2="26" y2="25"/><rect x="49" y="13" width="22" height="10"/><ellipse cx="24" cy="9.5" rx="11" ry="2.6"/><ellipse cx="96" cy="9.5" rx="11" ry="2.6"/><ellipse cx="24" cy="26" rx="9" ry="2.2"/><ellipse cx="96" cy="26" rx="9" ry="2.2"/><path d="M47 7.5 Q60 1.5 73 7.5" stroke-dasharray="3 2.5"/>';
-          case 'fpv_fiber':
-            return '<line x1="22" y1="10" x2="84" y2="24"/><line x1="84" y1="10" x2="22" y2="24"/><rect x="43" y="12" width="20" height="9.5"/><rect x="46" y="22" width="14" height="6"/><path d="M60 26 C74 31 92 29 112 24"/><ellipse cx="20" cy="9" rx="10" ry="2.4"/><ellipse cx="86" cy="9" rx="10" ry="2.4"/>';
-          case 'ew':
-            return '<line x1="60" y1="6" x2="60" y2="30" stroke-width="2"/><path d="M42 30 H78"/><path d="M49 11.5 A13 13 0 0 0 49 23.5"/><path d="M71 11.5 A13 13 0 0 1 71 23.5"/><path d="M38 7 A21 21 0 0 0 38 28"/><path d="M82 7 A21 21 0 0 1 82 28"/><circle cx="60" cy="7" r="2.2"/>';
-          case 'supply':
-            return '<rect x="26" y="9" width="68" height="19"/><line x1="26" y1="15.5" x2="94" y2="15.5"/><line x1="60" y1="18.5" x2="60" y2="25.5"/><line x1="55.5" y1="22" x2="64.5" y2="22"/>';
-          case 'atgm':
-            return '<rect x="16" y="10" width="76" height="8"/><path d="M92 10 L106 14 L92 18"/><line x1="52" y1="18" x2="36" y2="30"/><line x1="62" y1="18" x2="78" y2="30"/><line x1="57" y1="18" x2="57" y2="30"/><rect x="46" y="5" width="12" height="5"/>';
-          case 'recon':
-            return '<path d="M12 20 L54 14.5 L108 18 L54 21.5 Z"/><path d="M44 5 L68 29"/>';
-          case 'grenade':
-            return '<rect x="48" y="11" width="20" height="20" rx="6.5"/><path d="M53.5 11 V5.5 H62.5 V11"/><path d="M62.5 6.8 H72 L76 15"/><circle cx="48.5" cy="6.8" r="3"/><line x1="49" y1="18" x2="67" y2="18"/><line x1="49" y1="24" x2="67" y2="24"/><line x1="58" y1="12" x2="58" y2="30"/>';
-          case 'rpg':
-            return '<path d="M5 12.5 L16 15.5 H78 L93 9.5 L114 17 L93 24.5 L78 18.5 H16 L5 21.5 Z"/><line x1="40" y1="18.5" x2="37" y2="29"/><line x1="58" y1="18.5" x2="55" y2="28"/><rect x="48" y="9" width="11" height="6.5"/>';
-          default:
-            return '<path d="M5 17 H26 L31 11.5 H75 L80 14 H114"/><path d="M5 17 L3 26 H17 L24 17"/><path d="M39 17 L36 27.5 H45 L47.5 17"/><path d="M58 17 L63.5 30 H70.5 L66 17"/><line x1="42" y1="11.5" x2="42" y2="7"/><line x1="53" y1="11.5" x2="53" y2="7"/><line x1="98" y1="14" x2="98" y2="8.5"/><line x1="80" y1="16.5" x2="108" y2="16.5"/>';
-        }
-      };
+      const profile = sel?.typeId === 'inf' ? 'mg' : primaryWpn.key;
+      const [primarySprite, primaryLabel] = {
+        rifle: ['ak74m','hud6a.w_rifle'], mg: ['pkm','hud.gear.mg'],
+        tank_gun: ['shell125','hud6a.w_short_gun'], autocannon: ['auto30','hud6a.w_short_ac'],
+        mortar: ['mortar82','hud.gear.mortar'], ew: ['ew_antenna','hud.gear.ew'],
+        fpv: ['uav_optics','hud.gear.fpv'], fpv_fiber: ['uav_optics','hud.gear.fpv'],
+        recon: ['uav_optics','hud.gear.recon'], supply: ['hq_supply','hud6a.hq_sup_short'],
+        mlrs: ['hq_missile','hud6a.w_mlrs'], atgm: ['rpg7','hud6a.w_atgm']
+      }[profile] || ['ak74m', primaryWpn.lbl];
       for (let wi = 0; wi < slotChecks.length; wi++) {
         const { wd, wChk, tgtCount } = slotChecks[wi];
         const card = this._el(`hud6a-w-${wd.id}`);
@@ -6846,7 +6797,7 @@ export class UIManager {
         const isRadioJammedFpvCard = Boolean(
           wd.id === 'mg' && sel && sel.typeId === 'fpv' && !sel.fiberOptic && !sel.ewImmune && selInEnemyEwDome
         );
-        const hideNonAssSlot = Boolean((!isAssUnit && wd.id !== 'mg') || isEwPassiveCard);
+        const hideNonAssSlot = !isAssUnit && wd.id !== 'mg';
         card.classList.toggle('hidden', hideNonAssSlot);
         const isCardDisabled = Boolean(hideNonAssSlot || isRadioJammedFpvCard || (!isEwPassiveCard && (!wChk.ok || !canQueryTargets)));
         const isAct = activeW === wd.id && !isCardDisabled && !isEwPassiveCard;
@@ -6880,7 +6831,7 @@ export class UIManager {
         card.classList.toggle('is-manual-aim', isExplicitManualAim);
         card.classList.toggle('is-target-ready', isReadyTarget);
         card.classList.toggle('is-infinite-ammo', ammoVal === '∞');
-        card.disabled = Boolean(hideNonAssSlot);
+        card.disabled = hideNonAssSlot || isEwPassiveCard;
         card.tabIndex = hideNonAssSlot ? -1 : 0;
         card.dataset.apCost = String(wChk.cost);
         card.dataset.readyTargets = String(tgtCount);
@@ -6888,193 +6839,22 @@ export class UIManager {
         card.dataset.hasTargets = tgtCount > 0 ? '1' : '0';
         if (wd.profileKey) card.dataset.weaponProfile = wd.profileKey;
         card.setAttribute('aria-pressed', activeFrame ? 'true' : 'false');
-        card.setAttribute('aria-disabled', isCardDisabled ? 'true' : 'false');
-        const tipText = wChk.reason === 'no_battery'
-          ? `${t(lang, wd.tip)} — ${t(lang, 'target.blocked_battery')}`
-          : t(lang, wd.tip);
-        card.setAttribute('title', tipText);
-        const lblEl = this._el(`hud6a-w-${wd.id}-lbl`);
-        if (lblEl) {
-          const wLblTxt = t(lang, wd.id === 'mg' ? shortPrimaryLblKey(primaryWpn.key) : wd.lbl);
-          lblEl.textContent = wLblTxt;
-          lblEl.classList.toggle('is-six-lbl', wLblTxt.length === 6);
-          lblEl.classList.toggle('is-med-lbl', wLblTxt.length === 7);
-          lblEl.classList.toggle('is-long-lbl', wLblTxt.length === 8);
-          lblEl.classList.toggle('is-xlong-lbl', wLblTxt.length >= 9);
-        }
-      }
-      // Bind one-time hover preview listeners on weapon slot buttons (mg / grenade / rpg)
-      if (!this._hud6aWpnHoverBound) {
-        this._hud6aWpnHoverBound = true;
-        for (const slotId of ['mg', 'grenade', 'rpg']) {
-          const slotBtn = this._el(`hud6a-w-${slotId}`);
-          if (!slotBtn) continue;
-          slotBtn.addEventListener('mouseenter', () => {
-            if (this._hoveredWeaponSlot !== slotId) {
-              this._hoveredWeaponSlot = slotId;
-              if (this._lastState) this.updateHud(this._lastState, this._lastUiState || {});
-            }
-          });
-          slotBtn.addEventListener('mouseleave', () => {
-            if (this._hoveredWeaponSlot === slotId) {
-              this._hoveredWeaponSlot = null;
-              if (this._lastState) this.updateHud(this._lastState, this._lastUiState || {});
-            }
-          });
-        }
-      }
-      // Sync Active Unit Card middle weapon CAD blueprint & honest weapon-only stats (Stage 2.24e: ZERO HP, ZERO duplicate AP!)
-      const displaySlot = hoveredSlot || activeW;
-      const activeSlotObj = slotChecks.find((sc) => sc.wd.id === displaySlot) || slotChecks[0];
-      if (activeSlotObj && sel) {
-        const ucWpnName = this._el('hud6a-uc-wpn-name');
-        const ucSvg = this._el('hud6a-uc-svg');
-        const ucStats = this._el('hud6a-uc-stats');
-        const ucSvgKey = displaySlot === 'mg' ? primaryWpn.key : displaySlot;
-        const normCadKey = normalizeWeaponCadKey(ucSvgKey);
-        const ucWpnTitleKeyMap = {
-          rifle: 'hud6a.uc_hdr_rifle',
-          grenade: 'hud6a.uc_hdr_grenade',
-          rpg: 'hud6a.uc_hdr_rpg',
-          tank_gun: 'hud6a.uc_hdr_tank_gun',
-          autocannon: 'hud6a.uc_hdr_autocannon',
-          mortar: 'hud6a.uc_hdr_mortar',
-          fpv: 'hud6a.uc_hdr_fpv',
-          fpv_fiber: 'hud6a.uc_hdr_fpv_fiber',
-          ew: 'hud6a.uc_hdr_ew',
-          supply: 'hud6a.uc_hdr_supply'
-        };
-        const titleKey = ucWpnTitleKeyMap[ucSvgKey] || ucWpnTitleKeyMap[normCadKey] || activeSlotObj.wd.lbl;
-        if (ucWpnName) {
-          const hdrTxt = t(lang, titleKey).toUpperCase();
-          if (ucWpnName.textContent !== hdrTxt) ucWpnName.textContent = hdrTxt;
-        }
-        const ucCadImg = this._ucCadImgEl || document.getElementById('hud6a-uc-cad-img');
-        if (ucCadImg) {
-          ucCadImg.classList.add('hidden');
-          ucCadImg.dataset.cadBlueprint = '0';
-          ucCadImg.removeAttribute('src');
-        }
-        if (ucSvg) {
-          ucSvg.classList.remove('hidden');
-          ucSvg.dataset.cadGrid = '0';
-          ucSvg.dataset.cadWeapon = normCadKey;
-          if (this._lastHud6aUcSvgKey !== normCadKey) {
-            this._lastHud6aUcSvgKey = normCadKey;
-            ucSvg.setAttribute('viewBox', '0 0 240 48');
-            ucSvg.setAttribute('preserveAspectRatio', 'xMidYMid meet');
-            ucSvg.innerHTML = getWeaponCadBlueprintSvg(normCadKey);
-          }
-        }
-        // Stage 2.16b Node 3.3: Place compact dark outlined status chip inside `.hud6a-uc-wpn-col` above `#hud6a-uc-svg`
-        // (strictly separated from right-hand `.hud6a-uc-cost-col` `2 ОД` / `∞` -> 0.0 px pairwise BBox overlap on 1080p & 720p, 0 `:has()`!)
-        const wpnColEl = ucSvg?.parentElement || null;
-        let ucBadge = this._ucStatusBadgeEl || document.getElementById('hud6a-uc-status-badge');
-        if (!ucBadge && wpnColEl) {
-          ucBadge = document.createElement('span');
-          ucBadge.id = 'hud6a-uc-status-badge';
-          ucBadge.className = 'hud6a-uc-status-badge hidden';
-          wpnColEl.insertBefore(ucBadge, ucSvg);
-          this._ucStatusBadgeEl = ucBadge;
-        } else if (ucBadge && wpnColEl && ucBadge.parentElement !== wpnColEl) {
-          wpnColEl.insertBefore(ucBadge, ucSvg);
-          this._ucStatusBadgeEl = ucBadge;
-        }
-        if (ucBadge) {
-          let badgeText = '';
-          let badgeTone = '';
-          const selSuppressedNow = Boolean(
-            sel.turnStartSuppressed ||
-            sel.suppressed ||
-            sel.status === 'suppressed' ||
-            sel.status === 'concussed'
-          );
-          const selApPen = Math.max(0, Math.round(sel.turnStartApPenalty || 0));
-          const isSelFiberImmune = Boolean(sel.fiberOptic || sel.ewImmune || sel.typeId === 'fpv_fiber');
-          if (selHasBattery && selCurBat <= 0) {
-            badgeText = t(lang, 'target.blocked_battery');
-            badgeTone = 'is-danger';
-          } else if (isSelFiberImmune) {
-            badgeText = t(lang, 'hud6a.fiber_ew_immune');
-            badgeTone = 'is-fiber';
-          } else if (selInEnemyEwDome) {
-            badgeText = t(lang, 'hud6a.status_ew_jam');
-            badgeTone = 'is-ew';
-          } else if (selSuppressedNow) {
-            badgeText = selApPen > 0
-              ? t(lang, 'hud6a.status_suppressed_ap', { n: selApPen })
-              : t(lang, 'hud6a.status_suppressed');
-            badgeTone = 'is-warn';
-          } else if (selDroneOutSupply) {
-            badgeText = t(lang, 'hud6a.status_no_supply');
-            badgeTone = 'is-warn';
-          }
-          const badgeCls = badgeText ? `hud6a-uc-status-badge ${badgeTone}` : 'hud6a-uc-status-badge hidden';
-          if (ucBadge.className !== badgeCls) ucBadge.className = badgeCls;
-          if (ucBadge.textContent !== badgeText) ucBadge.textContent = badgeText;
-          if (wpnColEl) {
-            wpnColEl.classList.toggle('has-status-chip', Boolean(badgeText));
-          }
-          const ucApBarTip = this._el('hud6a-uc-apbar');
-          if (ucApBarTip) {
-            const apTipStr = selSuppressedNow ? badgeText : '';
-            if (ucApBarTip.getAttribute('title') !== apTipStr) ucApBarTip.setAttribute('title', apTipStr);
-          }
-        }
-        if (ucStats) {
-          const sDef = selDefForStatus || getUnitType(sel.typeId);
-          const dmgLblEl = this._el('hud6a-uc-dmg-lbl');
-          const dmgBarEl = this._el('hud6a-uc-dmg-bar');
-          const rngLblEl = this._el('hud6a-uc-rng-lbl');
-          const maxWeaponDmg = Math.max(1, getUnitType('tnk')?.damage || 74);
-          let leftText = '';
-          let filledSegs = 0;
-          let rangeTiles = 0;
-
-          if (sel.typeId === 'ew' || sel.typeId === 'rer_station') {
-            rangeTiles = Math.max(0, Math.round(sDef?.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS || 4));
-            leftText = t(lang, 'hud6a.stat_jam_short');
-            filledSegs = Math.max(1, Math.min(5, Math.round((rangeTiles / 5) * 5)));
-          } else {
-            const effRangeObj = getEffectiveAttackRange(state, sel, sel.typeId === 'ass' ? { weaponMode: displaySlot } : null);
-            rangeTiles = Math.max(0, Math.round(
-              displaySlot === 'grenade'
-                ? (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2)
-                : displaySlot === 'rpg'
-                  ? (GAME_CONSTANTS.ASSAULT_RPG_MAX_RANGE || 3)
-                  : (effRangeObj?.maxRange || sDef?.range || 0)
-            ));
-            const sDmg = Math.max(0, Math.round(
-              displaySlot === 'grenade'
-                ? Math.round((sDef?.damage || 36) * 1.45)
-                : displaySlot === 'rpg'
-                  ? (GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE || 60)
-                  : (sDef?.damage || 0)
-            ));
-            leftText = `${t(lang, 'hud6a.stat_dmg')} ${sDmg}`;
-            filledSegs = sDmg > 0 ? Math.max(1, Math.min(5, Math.round((sDmg / maxWeaponDmg) * 5))) : 0;
-          }
-
-          const isEwRange = sel.typeId === 'ew' || sel.typeId === 'rer_station';
-          const rngPrefix = t(lang, isEwRange ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
-          const rightText = `${rngPrefix} ${rangeTiles} ${t(lang, 'hud6a.stat_unit_tl')}`;
-          const ammo = this._el('hud6a-uc-ammo');
-          if (ammo) {
-            const count = activeSlotObj.wd.ammoText;
-            const magazine = normCadKey === 'rifle' && count === '∞';
-            ammo.textContent = magazine ? '30/30' : count;
-            ammo.title = magazine ? t(lang, 'hud6a.magazine') : t(lang, 'hud6a.stat_ammo');
-          }
-          if (dmgLblEl && dmgLblEl.textContent !== leftText) dmgLblEl.textContent = leftText;
-          if (rngLblEl && rngLblEl.textContent !== rightText) rngLblEl.textContent = rightText;
-          if (dmgBarEl) {
-            const segs = dmgBarEl.children;
-            for (let si = 0; si < segs.length; si++) {
-              segs[si].classList.toggle('is-filled', si < filledSegs);
-            }
-            dmgBarEl.dataset.filled = String(filledSegs);
-          }
-        }
+        card.setAttribute('aria-disabled', isCardDisabled || isEwPassiveCard ? 'true' : 'false');
+        if (hideNonAssSlot || !sel) continue;
+        const sprite = wd.id === 'mg' ? primarySprite : wd.id === 'grenade' ? 'f1' : 'rpg7';
+        const label = t(lang, wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
+        this._el('hud6a-w-' + wd.id + '-lbl').textContent = label;
+        const name = ['ak74m','f1','rpg7','shell125','auto30','pkm'].includes(sprite)
+          ? t(lang,'hud.gear.' + sprite) : label;
+        const range = isEwPassiveCard ? selDefUc.ewRadius || GAME_CONSTANTS.EW_DOME_RADIUS :
+          getEffectiveAttackRange(state,sel,isAssUnit ? {weaponMode:wd.id} : null)?.maxRange ?? selDefUc.range;
+        const dmg = wd.id === 'rpg' ? GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE :
+          Math.round(selDefUc.damage * (wd.id === 'grenade' ? 1.45 : 1));
+        const stat = isEwPassiveCard ? t(lang,'hud.gear.passive') : t(lang,'hud6a.stat_dmg') + ' ' + dmg;
+        const distance = t(lang,isEwPassiveCard ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
+        const tip = [name,stat,distance + ' ' + range + ' ' + t(lang,'hud6a.stat_unit_tl')];
+        if (wChk.reason === 'no_battery') tip.push(t(lang,'target.blocked_battery'));
+        setEquipment(card,sprite,isEwPassiveCard ? t(lang,'hud.gear.passive') : ammoVal,tip.join(' • '));
       }
     }
 
@@ -11818,6 +11598,7 @@ export class UIManager {
     stopBubble(this._el('hud6a-dossier'));
     stopBubble(this._el('hud6a-bl'));
     stopBubble(this._el('hud6a-bc'));
+    stopBubble(this._el('hud6a-squad-strip'));
     stopBubble(this._el('hud6a-br'));
 
     // Stage 2.25 (?v=225a): Block camera pan when interacting with minimap header or status controls

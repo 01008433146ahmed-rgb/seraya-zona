@@ -45,6 +45,7 @@ const COPY_ENTRIES = [
   { src: 'assets/audio/ambience', dst: 'assets/audio/ambience', isFile: false },
   { src: 'assets/audio/music', dst: 'assets/audio/music', isFile: false },
   { src: 'assets/audio/voice', dst: 'assets/audio/voice', isFile: false },
+  { src: 'assets/hud', dst: 'assets/hud', isFile: false },
   { src: 'assets/models', dst: 'assets/models', isFile: false },
   { src: 'assets/ui/portraits', dst: 'assets/ui/portraits', isFile: false },
   { src: 'assets/ui/blueprints', dst: 'assets/ui/blueprints', isFile: false },
