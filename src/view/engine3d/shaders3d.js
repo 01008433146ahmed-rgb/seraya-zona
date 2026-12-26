@@ -40,6 +40,7 @@ attribute vec2 aMat; // specularity and heat, or panel wear coordinates for nega
 uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat4 uLightVp;
+uniform float uTime;
 uniform vec4 uLocalCutBox0, uLocalCutBox1;
 uniform vec2 uLocalCutWeights, uRoofCutWeights;
 uniform vec3 uEyePos;
@@ -68,6 +69,11 @@ void main() {
   if (uCutaway.y > 0.5) {
     float cutY = uCutaway.x;
     vCutRim = smoothstep(cutY - 0.075, cutY, pos.y);
+  }
+  // Only the orange tips sway. Amber roots, char and the coal bed stay anchored.
+  if (aMat.x == -1. && aMat.y > .77 && aMat.y < .79 && aCol.r > .99 && aCol.g < .5) {
+    float phase = dot(pos, vec3(7., 12., 5.));
+    pos.xy += vec2(.028 * sin(phase + uTime * 8.), .041 * sin(phase + uTime * 13.));
   }
   vec4 wp = uModel * vec4(pos, 1.0);
   bool roofLine = aMat.y < -100.0;
@@ -287,12 +293,13 @@ void main() {
   if (vPackedMat.y < -21.5 && vPackedMat.y > -22.5 && uFlir < .5) {
     float hV = clamp(vPackedMat.x, 0.0, 1.0);
     float wx = vWorldPos.x;
-    float cloud = .006*sin(wx*.052 + hV*5.4 + sin(wx*.085)) + .004*cos(wx*.088 - hV*8.2);
-    vec3 mistBase = vec3(.122, .143, .168);
-    vec3 skyTop = vec3(.098, .118, .144);
-    vec3 sky = mix(mistBase, skyTop, smoothstep(0.0, 0.92, hV)) + cloud;
-    float centerGlow = exp(-pow((wx - 15.0) / 42.0, 2.0)) * smoothstep(0.10, 0.65, hV) * (1.0 - 0.45 * smoothstep(0.70, 1.0, hV));
-    sky += vec3(.044, .028, .015) * centerGlow;
+    float cloud = .007*sin(wx*.048 + hV*5.2 + sin(wx*.082)) + .005*cos(wx*.084 - hV*7.8);
+    // Soft cold ash-slate horizon mist (#333d48 .. #45515e on screen, 0 new sampler2D!)
+    vec3 mistBase = vec3(.166, .196, .232);
+    vec3 skyTop = vec3(.112, .135, .164);
+    vec3 sky = mix(mistBase, skyTop, smoothstep(0.0, 0.94, hV)) + cloud;
+    float centerGlow = exp(-pow((wx - 15.0) / 44.0, 2.0)) * smoothstep(0.08, 0.62, hV) * (1.0 - 0.45 * smoothstep(0.68, 1.0, hV));
+    sky += vec3(.046, .030, .016) * centerGlow;
     gl_FragColor = vec4(sky, 1.);
     return;
   }
@@ -360,6 +367,24 @@ void main() {
     }
   }
 
+  // Reserved breach material. Keep ordinary facade glass, lamps and FLIR on their existing paths.
+  if (vPackedMat.x == -1. && vPackedMat.y >= 0. && uFlir < .5) {
+    float phase = dot(vWorldPos, vec3(8., -14., 6.));
+    float pulse = .91 + .16 * sin(phase + uTime * 10.) + .09 * sin(phase * 1.7 + uTime * 17.);
+    float heat = vPackedMat.y;
+    if (heat <= .35) {
+      vec3 spill = vCol * (.23 + heat * pulse * vec3(.57, .23, .09));
+      gl_FragColor = vec4(spill * surfaceGrain(vWorldPos), 1.);
+      return;
+    }
+    float flame = smoothstep(.68, .96, heat);
+    vec3 light = vCol * vec3(1., .40, .29) * pulse;
+    float edge = smoothstep(.48, .65, vCol.g);
+    float intensity = heat * 1.36 + flame * .22;
+    if (heat > .75) intensity *= mix(.51, 1., edge);
+    gl_FragColor = vec4(light * intensity, 1.);
+    return;
+  }
   // Dark kiln brick and isolated coals share one material. Heat is zero
   // on the surrounding masonry, including all the outer window reveals.
   if (uOpaqueTerrain && uFlir < .5 && vPackedMat.x == 0. &&
@@ -376,17 +401,17 @@ void main() {
     return;
   }
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
-    // Distant horizon city LOD silhouettes (wz = -60..-112 m) immersed in cold slate-blue mist (fog 0.62..0.86, zero bright edges).
+    // Distant horizon city LOD silhouettes (wz = -58..-105 m) immersed in cold ash-slate mist (fog 0.65..0.88, zero bright edges).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
     float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
     float shade = .72 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .22 * pane * isWall;
     vec3 bldg = vCol * shade;
-    float distT = clamp((-vWorldPos.z - 60.0) / 52.0, 0.0, 1.0);
-    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 1.8, max(0.0, vPackedMat.x))) * 0.14 : 0.0;
-    float fogK = clamp(0.62 + 0.23 * distT + baseHaze, 0.62, 0.86);
-    vec3 mistCol = vec3(.122, .143, .168) - vec3(.004, .005, .006) * distT;
+    float distT = clamp((-vWorldPos.z - 58.0) / 47.0, 0.0, 1.0);
+    float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 2.1, max(0.0, vPackedMat.x))) * 0.15 : 0.0;
+    float fogK = clamp(0.65 + 0.23 * distT + baseHaze, 0.65, 0.88);
+    vec3 mistCol = vec3(.166, .196, .232) - vec3(.007, .008, .009) * distT;
     gl_FragColor = vec4(mix(bldg, mistCol, fogK), 1.);
     return;
   }
@@ -400,26 +425,35 @@ void main() {
     gl_FragColor = vec4(vCol*fill*surfaceGrain(vWorldPos),1.);
     return;
   }
+  // Smooth per-pixel ground-to-horizon mist dissolution (wz < -24 m -> mistBase, strictly edge0 < edge1 for ANGLE D3D11 HLSL!).
+  float hzDistMist = smoothstep(24.0, 72.0, -vWorldPos.z);
+  float hzFlankMist = smoothstep(54.0, 86.0, abs(vWorldPos.x - 18.0)) * smoothstep(2.0, 28.0, -vWorldPos.z);
+  float hzGroundMistK = clamp(max(hzDistMist, hzFlankMist), 0.0, 1.0);
+  vec3 hzGroundMistCol = vec3(.166, .196, .232);
   if (vPackedMat.y < -17.5 && vPackedMat.y > -18.5 && uFlir < .5) {
     vec2 p=vWorldPos.xz;
     float patchiness=sin(p.x*1.79+p.y*.98)+cos(p.y*2.53-p.x*.89)+.7*sin(p.y*5.48+p.x*4.16);
     float grain=fract(sin(dot(floor(p*vec2(29.,42.)),vec2(3.17,13.5)))*237.45);
     float loam=smoothstep(.6,2.1,patchiness+grain*.56);
     vec3 soil=mix(vCol,vec3(.163,.134,.092),loam);
-    gl_FragColor=vec4(soil*(.61+.17*grain+.057*patchiness)*surfaceGrain(vWorldPos),1.);
+    vec3 outSoil=soil*(.61+.17*grain+.057*patchiness)*surfaceGrain(vWorldPos);
+    gl_FragColor=vec4(mix(outSoil, hzGroundMistCol, hzGroundMistK), 1.);
     return;
   }
   if (vPackedMat.y < -18.5 && vPackedMat.y > -19.5 && uFlir < .5) {
     float needles=fract(sin(dot(floor(vWorldPos*vec3(18.,9.,18.)),vec3(9.3,7.8,2.4)))*4258.67);
     float canopy=.48+.22*needles+.12*max(dot(N,L),0.);
-    gl_FragColor=vec4(vCol*canopy*surfaceGrain(vWorldPos),1.);
+    vec3 outTree=vCol*canopy*surfaceGrain(vWorldPos);
+    float treeMistK = clamp(smoothstep(28.0, 76.0, -vWorldPos.z) * 0.85, 0.0, 0.85);
+    gl_FragColor=vec4(mix(outTree, hzGroundMistCol, treeMistK), 1.);
     return;
   }
   // The matte soil bed uses the same packed attribute as facade wear.
   // Keep it independent of the blue road illumination and section rim.
   if (vPackedMat.y < -13.5 && uFlir < 0.5) {
     float soilGrain = surfaceGrain(vWorldPos);
-    gl_FragColor = vec4(vCol * (0.68 * soilGrain), 1.0);
+    vec3 outMatte = vCol * (0.68 * soilGrain);
+    gl_FragColor = vec4(mix(outMatte, hzGroundMistCol, hzGroundMistK), 1.0);
     return;
   }
   bool wornPanel = vPackedMat.y < -0.5;
