@@ -3028,14 +3028,14 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   const shade = (col,k) => col.map(v => v*k);
   const patch = (x,z,w,d,h,col) => mb.addQuad([x,h,z],[x,h,z+d],[x+w,h,z+d],[x+w,h,z],col,0.09,-14);
   // BR-100 profile swept along the outer edge. The last 24 mm darken into each joint.
-  function curb(length, sample) {
+  function curb(length, sample, buriedFace = false) {
     let prev;
     const section = (s,k) => {
       const [x,z,nx,nz] = sample(s);
       const p = (r,h) => [x + nx*r,h,z + nz*r];
       const row = [p(0,0.012),p(0,0.115),p(0.025,0.14),p(0.15,0.14)];
       if (prev) {
-        for (let j=0;j<3;j++) {
+        for (let j=buriedFace ? 1 : 0;j<3;j++) {
           const a=prev[j], b=row[j], c=row[j+1], d=prev[j+1];
           const normal = j===0 ? [-nx,0,-nz] : j===1 ? [-nx*0.707,0.707,-nz*0.707] : [0,1,0];
           const col = shade(stone,k * [0.51,0.96,0.86][j]);
@@ -3110,7 +3110,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   const swJointL = shade(paving, 0.57);
   patch(-6.94, 10.17, 0.96, 9.13, 0.134, paving);
   curb(10.46, s => [-6.94, 10.19 + s, 1, 0]);
-  patch(-6.94, 19.30, 4.72, 1.35, 0.134, paving);
+  patch(-6.94, 18.86, 4.72, 1.79, 0.134, paving);
   // Dark avenue carriageway extension on the outer west side (`wx = -24.0..-6.94, wz = 19.80..25.86`) meeting the diagonal NW street seamlessly
   mb.addQuad([-24.0, 0.114, 19.75], [-24.0, 0.114, 25.86], [-6.94, 0.116, 25.86], [-6.94, 0.116, 19.75], [0.090, 0.098, 0.112], 0.04, -14);
   // Clean unobstructed through-pedestrian sidewalk walkway between lower-left block (`wx = -2.20`) and `front_left_6x2` (`wx = 0.00`)
@@ -3326,6 +3326,19 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   emitRibbonStrip(nwRoadSpine, -3.10,  3.10, 0.118, nwAsph);
   emitRibbonStrip(nwRoadSpine, -1.95, -0.75, 0.1195, nwTrack);
   emitRibbonStrip(nwRoadSpine,  0.75,  1.95, 0.1195, nwTrack);
+  // Follow the same interpolated edge as the asphalt, including at bends.
+  const outside = nwRoadSpine.slice(2, 7);
+  emitRibbonStrip(nwRoadSpine, -4.12, -3.20, 0.133, shade(paving, 0.71));
+  const lip = outside.map(([x,z], i) => {
+    const a = nwRoadSpine[i+1], b = nwRoadSpine[i+3];
+    const dx = b[0]-a[0], dz = b[1]-a[1], len = Math.hypot(dx,dz);
+    return [x + 3.10*dz/len, z - 3.10*dx/len, dz/len, -dx/len];
+  });
+  for (let i=1; i<lip.length; i++) {
+    const a=lip[i-1], b=lip[i], len=Math.hypot(b[0]-a[0], b[1]-a[1]);
+    // Asphalt at 0.118 m covers the vertical face up to 0.115 m.
+    curb(len, s => a.map((v,j) => v + (b[j]-v)*s/len), true);
+  }
   emitRibbonStrip(nwRoadSpine, -3.26, -3.08, 0.123, nwEdgeKerb);
   emitRibbonStrip(nwRoadSpine,  3.08,  3.24, 0.123, nwEdgeKerb);
 
@@ -3337,9 +3350,11 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   patch(45.35,  8.22, 23.45, 1.38, 0.121, yardDrive);
   // Muted perimeter concrete sidewalk collar around the new right-edge 5-story outskirts building (`wx = 46.80..68.00, wz = 9.60..19.80`)
   const mutePaving = shade(paving, 0.84);
-  patch(46.12, 9.04, 0.70, 10.82, 0.132, mutePaving);
+  patch(45.58, 9.45, 0.88, 10.42, 0.126, yardDrive);
+  curb(3.70, s => [45.75, 16.15 + s, -1, 0]);
+  patch(46.44, 9.04, 0.38, 10.82, 0.132, mutePaving);
   patch(46.12, 9.04, 21.95, 0.58, 0.132, mutePaving);
-  curb(10.80, (s) => [46.12, 9.05 + s, 1, 0]);
+  curb(10.80, (s) => [46.44, 9.05 + s, 1, 0]);
   curb(21.85, (s) => [46.14 + s, 9.04, 0, 1]);
 
   // Step 4a (Section 2): Compact Upper Asphalt Parking Pocket (`wx = 45.35..68.80, wz = -5.40..+8.20 m`, tucked cleanly under minimap!)
@@ -3376,7 +3391,7 @@ export function emitBusShelter3D(mb, plinthMb = null) {
   const steel    = [0.106, 0.116, 0.130];
   const steelLit = [0.156, 0.168, 0.186];
   const kickCol  = [0.126, 0.136, 0.150];
-  const roofDark = [0.108, 0.118, 0.134];
+  const roofDark = [38/255, 43/255, 49/255];
   const roofTrim = [0.182, 0.196, 0.214];
   const glassMat = [0.264, 0.298, 0.326];
   const glassEdge = [0.356, 0.392, 0.422];
@@ -13373,9 +13388,10 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
     const emitHorizonBlock = (x, z, w, d, floors, angle, seed, isIndustrial = false) => {
       const c = Math.cos(angle), s = Math.sin(angle);
-      const y0 = sampleSoilHeight(x, z);
+      // Stagger the foundations on the falling basin so the nearer roofs clear the frame.
+      const y0 = sampleSoilHeight(x, z) - 1.3 - 2.2*outUnit(seed, 5, 227);
       const floorH = isIndustrial ? 1.02 : 0.88;
-      const h = floors * floorH;
+      const h = floors * floorH * (1.6 + 0.32 * outUnit(seed, 7, 223));
       const yBot = y0 - 2.4;
       const yTop = y0 + h;
       const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
@@ -13413,6 +13429,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     };
 
     const emitBoilerStack = (x, z, h) => {
+      h *= 1.65;
       const y0 = sampleSoilHeight(x, z) - 1.5;
       const stackCol = [0.038, 0.046, 0.058];
       const capCol   = [0.026, 0.032, 0.042];
@@ -13421,6 +13438,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     };
 
     const emitWaterTower = (x, z, h) => {
+      h *= 1.65;
       const y0 = sampleSoilHeight(x, z) - 1.5;
       const shaftH = h * 0.70 + 1.5;
       const tankH  = h * 0.30;
@@ -13488,6 +13506,32 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     if (s===0) {
       emitSoil();
       emitSkyline();
+      // Two staggered stands and the distant gable share the forest cut span.
+      const grove = [
+        [-15.8,9],[-18.2,7.4],[-18.6,10.2],[-16.5,12],[-15.1,14.6],[-18,15.7],
+        [-16,5],[-17,3],[-18,5],[-19,2],[-21,1],[-23,0],[-25,-2],
+        [-15,-5],[-17,-7],[-19,-9],[-21,-11],[-23,-13],
+        [-16,-10],[-18,-12],[-20,-14],[-14,-13]
+      ];
+      grove.forEach(([x,z],i) => {
+        const y = sampleSoilHeight(x,z);
+        const h = 3.55 + 1.65*outUnit(i,3,821), r = 1.08 + .46*outUnit(i,5,823);
+        const needles = shadeCol([.106,.126,.099], .92 + .16*outUnit(i,9,827));
+        const tier = (u,v,top,base,col) => cutFullMb.addCylinder(x,y+h*(u+v)/2,z,
+          top,base,h*(v-u),'y',4,col,{heat:-19,noCaps:true});
+        cutFullMb.addQuad([x-.12,y-.35,z],[x+.12,y-.35,z],[x+.08,y+h*.46,z],
+          [x-.08,y+h*.46,z],[.086,.075,.065],.02,-19);
+        tier(.29,.82,.21*r,r,shadeCol(needles,.88));
+        tier(.54,1,.045,.79*r,needles);
+      });
+      const gableY = sampleSoilHeight(-23,-18);
+      cutFullMb.addBox(-23,gableY+1.8,-18,7,6,4,[.128,.138,.148],
+        {noBottom:true,heat:-14,topCol:[.067,.078,.087]});
+      for (let row=0;row<4;row++) for (let col=0;col<5;col++) {
+        const x=-26+col*1.35, y=gableY+.55+row*1.12;
+        cutFullMb.addQuad([x,y,-15.98],[x+.58,y,-15.98],[x+.58,y+.65,-15.98],
+          [x,y+.65,-15.98],[.048,.055,.064],.04,-14);
+      }
       for(let i=0;i<14;i++) {
         emitUnderbrushShrub({x:1+35*outUnit(i,12,733),z:29+3*outUnit(i,21,777),
           h:.34+outUnit(i,32,589)*.42,seed:outHash(i,65,957)});

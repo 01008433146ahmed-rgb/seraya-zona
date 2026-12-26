@@ -25551,7 +25551,9 @@ export class Renderer3D {
               emitWallPaneQuad(targetMb, face, recessPlane, pMidU - dHalf - 0.03, pMidU + dHalf + 0.03, gy + 0.04, pY1 - 0.07, recessC, 0.08, 0.0);
               emitWallPaneQuad(targetMb, face, glassPlane, pMidU - dHalf, pMidU + dHalf, gy + 0.04, pY1 - 0.10, plinthC, 0.14, 0.0);
               emitWallPaneQuad(targetMb, face, framePlane, pMidU - dHalf, pMidU + dHalf, pY1 - 0.22, pY1 - 0.10, voidC, 0.10, 0.0);
-              trim(pMidU,pY1-0.06,dHalf*2+0.20,0.08,0.38,wallAltC);
+              // Keep the entrance hood inside the sill line behind the bus shelter.
+              const besideShelter = face === 'S' && cx < 0 && faceBaseCoord > 18.7 && faceBaseCoord < 19;
+              trim(pMidU,pY1-0.06,dHalf*2+0.20,0.08,besideShelter ? 0.115 : 0.38,wallAltC);
               continue;
             }
 
@@ -25951,16 +25953,16 @@ export class Renderer3D {
       const floorStep = (bodyH - plinthTop - PANEL_ATTIC_H) / 5;
 
       const plinthC  = [0.068, 0.073, 0.082];
-      const wallW    = [0.112, 0.118, 0.130];
-      const wallS    = [0.124, 0.131, 0.144];
-      const wallN    = [0.096, 0.102, 0.113];
-      const seamDark = [0.048, 0.052, 0.060];
-      const winDark  = [0.022, 0.025, 0.030];
-      const frameMut = [0.078, 0.084, 0.092];
+      const wallW    = [0.067, 0.071, 0.078];
+      const wallS    = [0.074, 0.079, 0.086];
+      const wallN    = [0.058, 0.061, 0.068];
+      const seamDark = [0.029, 0.031, 0.036];
+      const winDark  = [0.012, 0.014, 0.017];
+      const frameMut = [0.047, 0.050, 0.055];
       const tarBase  = [0.034, 0.039, 0.046];
       const tarRoll  = [0.043, 0.049, 0.057];
-      const parSide  = [0.098, 0.105, 0.116];
-      const parTop   = [0.118, 0.126, 0.138];
+      const parSide  = wallW;
+      const parTop   = wallS;
 
       // Cutaway blueprint plinth (`<= 0.440 m`) in both `cutPlinthMb` (global СРЕЗ) & buried `cutFullMb` (hover СРЕЗ)
       addFloorPlanCap3D(plinthMb, x0, x1, z0, z1, {});
@@ -25999,6 +26001,10 @@ export class Renderer3D {
           const wzM = z0 + 0.20 + (c + 0.5) * stepZW;
           const hw = 0.25;
           emitWallPaneQuad(fullMb, 'W', x0 - 0.012, wzM - hw, wzM + hw, wy0, wy1, winDark, 0.05, -14);
+          if (fl >= 2 && c >= 4) {
+            emitSootPlumeFan3D(fullMb, 'W', x0, wzM, wy1, .59, floorStep*.74, -.15, seed+fl*7+c);
+            continue;
+          }
           emitWallPaneQuad(fullMb, 'W', x0 - 0.016, wzM - hw, wzM + hw, tY - 0.013, tY + 0.013, frameMut, 0.05, -14);
           emitWallPaneQuad(fullMb, 'W', x0 - 0.016, wzM - 0.012, wzM + 0.012, wy0, tY, frameMut, 0.05, -14);
           if (fl >= 1 && (c === 1 || c === 4)) {
@@ -26026,7 +26032,9 @@ export class Renderer3D {
           const wxM = x0 + 0.24 + (c + 0.5) * stepXS;
           const hw = 0.26;
           emitWallPaneQuad(fullMb, 'S', z1 + 0.012, wxM - hw, wxM + hw, wy0, wy1, winDark, 0.05, -14);
-          emitWallPaneQuad(fullMb, 'S', z1 + 0.016, wxM - hw, wxM + hw, tY - 0.013, tY + 0.013, frameMut, 0.05, -14);
+          if (fl >= 2 && c < 2) {
+            emitSootPlumeFan3D(fullMb, 'S', z1, wxM, wy1, .6, floorStep*.74, .17, seed+fl*11+c);
+          } else emitWallPaneQuad(fullMb, 'S', z1 + 0.016, wxM - hw, wxM + hw, tY - 0.013, tY + 0.013, frameMut, 0.05, -14);
           emitWallPaneQuad(fullMb, 'N', z0 - 0.012, wxM - hw, wxM + hw, wy0, wy1, winDark, 0.05, -14);
           if (fl >= 1 && (c % 2 === 1)) {
             const by = gy + plinthTop + fl * floorStep + 0.04;
@@ -26039,6 +26047,11 @@ export class Renderer3D {
 
       // Deep dark tar ruberoid roof (`#171a1e .. #1f2328`, `heat = -14`) + dark concrete parapet & vent shafts
       const rim = 0.16;
+      for (const [i,h] of [.035,.083,.024,.134,.071].entries()) {
+        const u = (i+.5)*.32;
+        fullMb.addBox(x0+u,yRoof+h/2,z1-.08,.32,h,rim,seamDark,{noBottom:true,heat:-14});
+        fullMb.addBox(x0+.08,yRoof+h/2,z1-u,rim,h,.32,wallW,{noBottom:true,heat:-14});
+      }
       emitUpQuad(fullMb, x0 + 0.05, z0 + 0.05, x1 - 0.05, z1 - 0.05, yRoof + 0.002, yRoof + 0.002, yRoof + 0.002, yRoof + 0.002, tarBase, 0.04, -14);
       for (let r = 0; r < 4; r++) {
         const rzA = z0 + 0.45 + r * 2.35;
@@ -26046,8 +26059,8 @@ export class Renderer3D {
       }
       for (const [fOut, fIn, edge, sgn, lo, hi] of [
         ['N', 'S', z0,  1, x0, x1],
-        ['S', 'N', z1, -1, x0, x1],
-        ['W', 'E', x0,  1, z0, z1]
+        ['S', 'N', z1, -1, x0 + 1.6, x1],
+        ['W', 'E', x0,  1, z0, z1 - 1.6]
       ]) {
         emitWallPaneQuad(fullMb, fOut, edge, lo, hi, yRoof, yParTop, parSide, 0.05, -14);
         emitWallPaneQuad(fullMb, fIn, edge + sgn * rim, lo + rim, hi - rim, yRoof, yParTop, shadeCol(parSide, 0.76), 0.05, -14);
@@ -26091,8 +26104,8 @@ export class Renderer3D {
         } else if (side === 'west') {
           if (westStreet) {
             // Two independent cutaway volumes, separated by a 6.6 m side street.
-            cands.push({ side, cx: -4.1, cz: 15.25, slot: 0, forceEastSouthBlock: true,
-              leftFramingWing: true, cornerShop: true, wForce: 3.8, dForce: 8.1 });
+            cands.push({ side, cx: -4.1, cz: 15.03, slot: 0, forceEastSouthBlock: true,
+              leftFramingWing: true, cornerShop: true, wForce: 3.8, dForce: 7.66 });
             cands.push({ side, cx: -5.1, cz: -2.2, slot: 1, forceEastSouthBlock: true,
               leftFramingWing: true, wForce: 3.8, dForce: 13.6 });
           } else {

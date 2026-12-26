@@ -294,10 +294,10 @@ void main() {
     float hV = clamp(vPackedMat.x, 0.0, 1.0);
     float wx = vWorldPos.x;
     float cloud = .007*sin(wx*.048 + hV*5.2 + sin(wx*.082)) + .005*cos(wx*.084 - hV*7.8);
-    // Soft cold ash-slate horizon mist (#333d48 .. #45515e on screen, 0 new sampler2D!)
-    vec3 mistBase = vec3(.166, .196, .232);
-    vec3 skyTop = vec3(.112, .135, .164);
-    vec3 sky = mix(mistBase, skyTop, smoothstep(0.0, 0.94, hV)) + cloud;
+    // Overcast horizon grading into the darker upper sky.
+    vec3 mistBase = vec3(.367, .388, .410);
+    vec3 skyTop = vec3(.208, .239, .275);
+    vec3 sky = mix(mistBase, skyTop, smoothstep(0.26, 1.0, hV)) + cloud;
     float centerGlow = exp(-pow((wx - 15.0) / 44.0, 2.0)) * smoothstep(0.08, 0.62, hV) * (1.0 - 0.45 * smoothstep(0.68, 1.0, hV));
     sky += vec3(.046, .030, .016) * centerGlow;
     gl_FragColor = vec4(sky, 1.);
@@ -401,7 +401,7 @@ void main() {
     return;
   }
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
-    // Distant horizon city LOD silhouettes (wz = -58..-105 m) immersed in cold ash-slate mist (fog 0.65..0.88, zero bright edges).
+    // Distant horizon city LOD silhouettes (wz = -58..-105 m) immersed in cold ash-slate mist (fog 0.58..0.84, zero bright edges).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
@@ -410,8 +410,8 @@ void main() {
     vec3 bldg = vCol * shade;
     float distT = clamp((-vWorldPos.z - 58.0) / 47.0, 0.0, 1.0);
     float baseHaze = isWall > 0.5 ? (1.0 - smoothstep(0.0, 2.1, max(0.0, vPackedMat.x))) * 0.15 : 0.0;
-    float fogK = clamp(0.65 + 0.23 * distT + baseHaze, 0.65, 0.88);
-    vec3 mistCol = vec3(.166, .196, .232) - vec3(.007, .008, .009) * distT;
+    float fogK = clamp(0.58 + 0.26 * distT + baseHaze, 0.58, 0.84);
+    vec3 mistCol = vec3(.367, .388, .410) - vec3(.007, .008, .009) * distT;
     gl_FragColor = vec4(mix(bldg, mistCol, fogK), 1.);
     return;
   }
@@ -429,7 +429,7 @@ void main() {
   float hzDistMist = smoothstep(24.0, 72.0, -vWorldPos.z);
   float hzFlankMist = smoothstep(54.0, 86.0, abs(vWorldPos.x - 18.0)) * smoothstep(2.0, 28.0, -vWorldPos.z);
   float hzGroundMistK = clamp(max(hzDistMist, hzFlankMist), 0.0, 1.0);
-  vec3 hzGroundMistCol = vec3(.166, .196, .232);
+  vec3 hzGroundMistCol = mix(vec3(.166, .196, .232), vec3(.367, .388, .410), smoothstep(26., 47., -vWorldPos.z));
   if (vPackedMat.y < -17.5 && vPackedMat.y > -18.5 && uFlir < .5) {
     vec2 p=vWorldPos.xz;
     float patchiness=sin(p.x*1.79+p.y*.98)+cos(p.y*2.53-p.x*.89)+.7*sin(p.y*5.48+p.x*4.16);
