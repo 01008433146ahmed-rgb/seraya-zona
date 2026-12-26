@@ -617,33 +617,33 @@ export class MeshBuilder3D {
     const uniform = isRed
       ? [0.146, 0.156, 0.174]   // Enemy: dark anthracite-slate cold urban camouflage
       : isDarkAssault
-        ? [0.176, 0.198, 0.124] // Ally assault: matte field dark olive-khaki
-        : [0.196, 0.218, 0.136]; // Ally line/crew: matte Soviet field khaki-olive
+        ? [.241,.285,.186] // Ally assault: matte field dark olive-khaki
+        : [.261,.302,.201]; // Ally line/crew: matte Soviet field khaki-olive
     const pants = isRed
       ? shadeCol(uniform, 0.68)
-      : [0.142, 0.156, 0.104];  // Ally field khaki-olive trousers with subtle dust
+      : [.223,.265,.172];  // Ally field khaki-olive trousers with subtle dust
     const plate = isRed
       ? [0.096, 0.104, 0.116]   // Enemy dark charcoal plate carrier
-      : [0.124, 0.138, 0.092];  // Ally darker tactical rig / armored vest contrasting cleanly over uniform
+      : [.144,.178,.117];  // Ally darker tactical rig / armored vest contrasting cleanly over uniform
     const pouch = isRed
       ? [0.112, 0.120, 0.132]
-      : [0.144, 0.158, 0.106];  // Ally matte olive-khaki magazine pouches
+      : [.091,.10,.088];  // Ally matte olive-khaki magazine pouches
     const pack = isRed
       ? [0.124, 0.132, 0.146]
-      : [0.162, 0.176, 0.118];  // Ally compact khaki-olive assault pack
+      : [.168,.19,.134];  // Ally compact khaki-olive assault pack
     const helmet = isRed
       ? [0.118, 0.126, 0.142]
-      : [0.156, 0.178, 0.112];  // Ally darker matte olive-khaki combat helmet dome
+      : [.134,.165,.109];  // Ally darker matte olive-khaki combat helmet dome
     const belt = [0.072, 0.070, 0.062];
     // Dusty dark combat boots ("берцы") — grounded natural road-dust tone (brightBootVertsCount === 0!)
-    const boot = [0.088, 0.080, 0.066];
+    const boot = isRed ? [0.088, 0.080, 0.066] : [.088,.094,.091];
     const sole = [0.044, 0.042, 0.038];
     const knee = [0.078, 0.080, 0.068];
     const glove = isRed ? [0.076, 0.080, 0.086] : [0.275, 0.208, 0.162]; // Muted natural skin tone on exposed hands (ally)
     const balaclava = isRed ? [0.082, 0.086, 0.094] : [0.315, 0.238, 0.184]; // Natural muted skin tone on open face (ally)
     const goggle = isRed ? [0.072, 0.058, 0.054] : [0.054, 0.062, 0.060];
     const headset = [0.082, 0.086, 0.084];
-    const gunMetal = [0.132, 0.140, 0.150];
+    const gunMetal = [.118,.133,.149];
     const gunPoly = [0.096, 0.102, 0.108];
     const gunSteel = [0.208, 0.218, 0.232];
     const iff = pal?.iff ? shadeCol(pal.iff, 0.68) : [0.22, 0.36, 0.48];
@@ -932,7 +932,7 @@ export class MeshBuilder3D {
       });
       // Slim diagonally slung RPG-7 tube + flared bell tucked flush behind compact pack (-X, unpitched relative to backplate)
       const sPos = [bx + (-0.088 * c - 0.014 * sn) * scale, by + 0.024 * scale, bz + (0.088 * sn - 0.014 * c) * scale];
-      this.addCylinder(sPos[0], sPos[1], sPos[2], 0.0115 * scale, 0.0115 * scale, 0.225 * scale, 'y', 5, [0.24, 0.29, 0.21], {
+      this.addCylinder(sPos[0], sPos[1], sPos[2], 0.0115 * scale, 0.0115 * scale, 0.225 * scale, 'y', 5, p.gunMetal, {
         rotX: 0.34, rotZ: -0.14, spec: 0.32
       });
       this.addCylinder(sPos[0], sPos[1] - 0.114 * scale, sPos[2] - 0.038 * scale, 0.0115 * scale, 0.020 * scale, 0.046 * scale, 'y', 5, [0.30, 0.32, 0.34], {
@@ -943,7 +943,7 @@ export class MeshBuilder3D {
     if (kind === 'rpg_aimed' || kind === 'rpg_empty' || kind === 'atgm') {
       // Stage 5.16b Node 3.1 + Step 4a: Sleek human-proportioned shoulder-mounted RPG-7 launcher tube
       // unmistakable from rear & flank in SquadCam: olive barrel, birch thermal sleeve, flared rear venturi bell & PG-7V warhead!
-      const tubeCol = [0.26, 0.32, 0.22];
+      const tubeCol = p.gunMetal;
       const heatWrap = [0.44, 0.26, 0.13];
       const bandCol = [0.14, 0.15, 0.17];
       const bellCol = [0.34, 0.36, 0.39];
@@ -972,6 +972,8 @@ export class MeshBuilder3D {
       return;
     }
     const isLmg = kind === 'lmg';
+    this.addBox(...L(-.034,-.005,0),.048*scale,.019*scale,.014*scale,
+      p.isRed ? p.gunPoly : [.219,.14,.106],{rotY:yaw,rotZ:pitch,noBottom:true,spec:.08});
     // 1. Unified matte dark-graphite stock + receiver + handguard scaled to real AK-12 / PKP thickness (10 tris)
     this.addBox(...L(isLmg ? 0.042 : 0.038, -0.002, 0.0), (isLmg ? 0.198 : 0.172) * scale, (isLmg ? 0.021 : 0.017) * scale, (isLmg ? 0.016 : 0.0125) * scale, p.gunMetal, {
       rotY: yaw, rotZ: pitch, topCol: p.gunSteel, sideBotCol: p.gunPoly, noBottom: true, spec: 0.36, heat: 0.46
@@ -1224,6 +1226,11 @@ export class MeshBuilder3D {
     this.addBox(...B(packX, 0.128, 0.0), packDepth * s, packHeight * s, packWidth * s, p.pack, {
       rotY: bladeYaw, rotZ: -0.03, taperTopX: 0.84, taperTopZ: 0.86, topCol: shadeCol(p.pack, 1.06), sideCol: p.pack, sideBotCol: shadeCol(p.pack, 0.84), noBottom: true, spec: 0.04, heat: bodyHeat * 0.48
     });
+    // Narrow retaining straps wrap the pack flap on the rear of the rig.
+    for (const side of [-1,1]) {
+      this.addBox(...B(packX-packDepth*.49,.127,side*packWidth*.29),.004*s,packHeight*s,.006*s,p.belt,
+        {rotY:bladeYaw,rotZ:-.03,noBottom:true,spec:.035});
+    }
     // Slim flush rear IFAK / lower utility pouch tucked directly beneath compact pack (+8 tris)
     this.addBox(...B(packX - packDepth * 0.08, 0.077, 0.0), 0.011 * s, 0.022 * s, 0.048 * s, p.pouch, {
       rotY: bladeYaw, rotZ: -0.03, taperTopX: 0.90, sideBotCol: shadeCol(p.pouch, 0.84), noTop: true, noBottom: true, spec: 0.04

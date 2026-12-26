@@ -8,6 +8,7 @@
 //   3. Runtime offline bundle: zero external http(s):// URLs in HTML/JS/CSS
 // ═══════════════════════════════════════════════════════════════════════
 
+import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
@@ -168,10 +169,18 @@ export function runCoreGuardSubprocess() {
   return parsed;
 }
 
-export const APPROVED_CORE_DIFF_FILES = Object.freeze(['src/core/map.js']);
+// v1.2 Bakhmut layout. Normalize Windows checkouts before checking the approved snapshot.
+const APPROVED_CORE_HASHES = Object.freeze({
+  'src/core/map.js': '088284f4e8c057c8456716e651557eab47416a08f4b6d5ccd5bd434fc4d34ab5'
+});
+export const APPROVED_CORE_DIFF_FILES = Object.freeze(Object.keys(APPROVED_CORE_HASHES));
 
 export function checkCoreDiffLock(baseRef = '6b75b56') {
-  const approvedSet = new Set(APPROVED_CORE_DIFF_FILES);
+  const approvedSet = new Set();
+  for (const file of APPROVED_CORE_DIFF_FILES) {
+    const source = readFileSync(join(ROOT, file), 'utf8').replace(/\r\n/g, '\n');
+    if (createHash('sha256').update(source).digest('hex') === APPROVED_CORE_HASHES[file]) approvedSet.add(file);
+  }
   const changed = new Set();
   const collectGitNames = (args) => {
     try {
@@ -257,7 +266,7 @@ if (process.argv[1] && resolve(process.argv[1]) === resolve(import.meta.filename
         file: f,
         line: 1,
         rule: 'core-diff-lock',
-        detail: `Unapproved modification in src/core/ (only ${APPROVED_CORE_DIFF_FILES.join(', ')} is permitted)`
+        detail: `Unapproved core file or snapshot (approved paths: ${APPROVED_CORE_DIFF_FILES.join(', ')})`
       });
     }
   }

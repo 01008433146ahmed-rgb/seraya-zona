@@ -126,6 +126,7 @@ function setTileTerrain(state, x, y, type, mineOwner = null) {
   const tile = getTile(state, x, y);
   if (!tile) return;
   const def = TERRAIN[type] || TERRAIN.grass;
+  if (tile.sealedRubble) delete tile.sealedRubble;
   tile.type = def.id;
   tile.hp = def.hp || 0;
   tile.maxHp = def.hp || 0;
@@ -301,7 +302,7 @@ function genUrban(state) {
     return;
   }
 
-  // Three through streets at x=6,10,14. The eastern street widens south of the courtyard.
+  // Three through streets at x=6,10,14. Keep the y=7 spur open from x=14 to the only street entrance at (16,6).
   // 1. Horizontal avenues, northern cross-street (y=4) & continuous courtyard driveway (y=7, x=0..17)
   for (let x = 0; x < w; x++) {
     setTileTerrain(state, x, 1, 'road');
@@ -317,8 +318,7 @@ function genUrban(state) {
     setTileTerrain(state, 6, y, 'road');
     setTileTerrain(state, 10, y, 'road');
     setTileTerrain(state, 14, y, 'road');
-    setTileTerrain(state, 15, y, 'road');
-    if (y === 8 || y === 9) setTileTerrain(state, 16, y, 'road');
+    if (y < 8 || y > 9) setTileTerrain(state, 15, y, 'road');
   }
   setTileTerrain(state, 2, 11, 'road');
   for (const mx of [0, 2, 14]) {
@@ -379,10 +379,25 @@ function genUrban(state) {
   stampUrbanBlockRect(
     17, 17, 8, 9,
     'stepped_ruin',
-    'east_front_ruin_1x2',
+    'east_front_ruin_3x2',
     [[17, 9]],
     { urbanDamageProfile: 'east_front_cascade', urbanCascadeDir: 'west' }
   );
+
+  // Extend the shell with the existing row's damage pattern. Preserve the
+  // original two damage rolls and the (17,9) strongpoint facing the avenue.
+  for (const y of [8, 9]) {
+    const shell = getTile(state, 17, y);
+    for (const x of [15, 16]) {
+      setTileTerrain(state, x, y, 'urban_block');
+      Object.assign(getTile(state, x, y), {
+        buildingId: shell.buildingId, urbanBlockId: shell.urbanBlockId,
+        bldgArchetype: shell.bldgArchetype, urbanArchetype: shell.urbanArchetype,
+        urbanDamageProfile: shell.urbanDamageProfile, urbanCascadeDir: shell.urbanCascadeDir,
+        damageSeed: shell.damageSeed, sealedRubble: true
+      });
+    }
+  }
 
   // The west wing extends north of the second row. Its lane joins both cross streets.
   for (let y = 4; y <= 7; y++) setTileTerrain(state, 2, y, 'road');
@@ -1314,6 +1329,9 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
     return terrain.navalPassable ? (terrain.moveCost || 1) : Infinity;
   }
 
+  // The collapsed wing has no foothold, even for heavy-climb infantry.
+  if (tile.sealedRubble) return Infinity;
+
   // Land chassis: foot, uav_crew, wheeled, tracked
   if (tile.type === 'water') {
     if (weather.freezesWater && terrain.icePassableFoot && (chassisId === 'foot' || chassisId === 'uav_crew')) {
@@ -1613,7 +1631,7 @@ export function getReachableTiles(state, unit, opts = null) {
       } else {
         const tile = grid[ny][nx];
         const terrain = tile ? TERRAIN[tile.type] : null;
-        if (!terrain) continue;
+        if (!terrain || tile.sealedRubble) continue;
         if (isNaval) {
           if (freezesWater || !terrain.navalPassable) continue;
           stepCost = terrain.moveCost || 1;

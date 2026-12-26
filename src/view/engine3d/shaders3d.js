@@ -41,7 +41,12 @@ uniform mat4 uMvp;
 uniform mat4 uModel;
 uniform mat4 uLightVp;
 uniform vec4 uLocalCutBox0, uLocalCutBox1;
-uniform vec2 uLocalCutWeights;
+uniform vec2 uLocalCutWeights, uRoofCutWeights;
+uniform vec3 uEyePos;
+
+vec2 roofAnchor(float code) {
+  return vec2(floor(code/512.),mod(code,512.))*.125-16.;
+}
 
 float localCut(vec2 p, vec4 box, float weight) {
   return all(greaterThanEqual(p, box.xy)) && all(lessThanEqual(p, box.zw)) ? weight : 0.0;
@@ -65,7 +70,38 @@ void main() {
     vCutRim = smoothstep(cutY - 0.075, cutY, pos.y);
   }
   vec4 wp = uModel * vec4(pos, 1.0);
-  if (uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
+  bool roofLine = aMat.y < -100.0;
+  if (roofLine) {
+    // The whole span leaves clip space together, including every sag segment.
+    if (uRoofCutWeights.x + uRoofCutWeights.y > 0.) {
+      vec2 a = roofAnchor(aMat.x), b = roofAnchor(-100.-aMat.y);
+      if (localCut(a,uLocalCutBox0,uRoofCutWeights.x) + localCut(b,uLocalCutBox0,uRoofCutWeights.x)
+        + localCut(a,uLocalCutBox1,uRoofCutWeights.y) + localCut(b,uLocalCutBox1,uRoofCutWeights.y) > 0.) {
+        gl_Position = vec4(2.,2.,2.,1.);
+        return;
+      }
+    }
+  } else if (aMat.y < -18.5 && aMat.y > -22.5) {
+    // Compress only the distant landscape under the oblique tactical lens.
+    // Use each tree's base for the scale to keep its crown in one piece.
+    float k = smoothstep(7.,22.,uEyePos.y);
+    float depth = max(0.,-pos.z-4.);
+    vec3 bg = pos;
+    bg.z = -4.-depth*12./(depth+17.) + max(0.,pos.z+4.);
+    if (aMat.y > -19.5) {
+      float root = max(0.,-aMat.x-4.);
+      bg.y *= .373/(1.+root*.081);
+    } else if (aMat.y > -21.5) {
+      bg.x = 18.+(pos.x-18.)*.66;
+      float centerZ = (aMat.y - ceil(aMat.y))*160.;
+      bg.z = -12.65+(centerZ+26.)*.093+(pos.z-centerZ)*.32;
+      bg.y *= .156;
+    } else {
+      bg.z = -18.8;
+    }
+    pos = mix(pos,bg,k);
+    wp.xyz = pos;
+  } else if (uLocalCutWeights.x + uLocalCutWeights.y > 0.0) {
     // Use the cell origin for entire facade meshes, world position for batched rubble.
     vec2 anchor = uModel[3].x == 0.0 ? wp.xz : uModel[3].xz;
     float k = max(localCut(anchor, uLocalCutBox0, uLocalCutWeights.x),
@@ -74,12 +110,12 @@ void main() {
     wp.y -= drop;
     pos.y -= drop;
   }
-  vWorldPos = wp.xyz;
+  vWorldPos = aMat.y < -18.5 && aMat.y > -21.5 ? aPos : wp.xyz;
   vLocalPos = pos;
   mat3 nMat = mat3(uModel[0].xyz, uModel[1].xyz, uModel[2].xyz);
   vNorm = safeNormalize(nMat * aNorm);
   vCol = aCol;
-  vPackedMat = aMat;
+  vPackedMat = roofLine ? vec2(.04,-16.) : aMat;
   vLightPos = uLightVp * wp;
   gl_Position = uMvp * vec4(pos, 1.0);
 }
@@ -268,6 +304,21 @@ void main() {
     gl_FragColor = uWallSilhouette;
     return;
   }
+  if (vPackedMat.y < -21.5 && vPackedMat.y > -22.5 && uFlir < .5) {
+    vec2 p = vWorldPos.xy;
+    float cloud = .008*sin(p.x*.32+p.y*3.6+sin(p.x*.54))+.006*cos(p.x*.52-p.y*6.8);
+    gl_FragColor = vec4(vec3(.123,.143,.163)+cloud,1.);
+    return;
+  }
+  if (vPackedMat.y < -22.5 && vPackedMat.y > -23.5) {
+    float u=abs(fract(vWorldPos.x*8.)-.5);
+    float y=vWorldPos.y;
+    float spear=max(.0,1.-abs(y-.961)*18.);
+    bool crossbar=abs(y-.439)<.024 || abs(y-.871)<.019 || abs(y-.796)<.012;
+    if (!crossbar && (u>.112+.118*spear || y>1.024-u*.47)) discard;
+    gl_FragColor=vec4(vCol*(crossbar ? .82 : .48+.33*u),1.);
+    return;
+  }
   if (vPackedMat.y < -29.5 && vPackedMat.y > -34.5) {
     vec4 edge = vec4(vCol, vPackedMat.x) - 1.0;
     float wall = min(min(edge.x, edge.y), min(edge.z, edge.w));
@@ -323,13 +374,28 @@ void main() {
     }
   }
 
-  // Low-temperature ember pockets in rough, non-specular brick.
-  // Keep the regular high-temperature and FLIR paths independent.
-  if (uOpaqueTerrain && uFlir < .5 && vPackedMat.x == 0. && vPackedMat.y > .01 &&
-      vPackedMat.y <= .361 && vCol.r > 1.48*vCol.g && vCol.r > .31) {
-    float diffuse = .09 + .095*max(0.,dot(N,L));
-    float ash = .66+.38*fract(sin(dot(floor(vWorldPos*16.),vec3(7.31,3.41,1.65)))*117.13);
-    gl_FragColor = vec4((vCol*diffuse + vec3(2.02,.68,.34)*vPackedMat.y)*ash,1.);
+  // Dark kiln brick and isolated coals share one material. Heat is zero
+  // on the surrounding masonry, including all the outer window reveals.
+  if (uOpaqueTerrain && uFlir < .5 && vPackedMat.x == 0. &&
+      vPackedMat.y >= 0. && vPackedMat.y <= .261 && vCol.r > 1.32*vCol.g && vCol.r > .15) {
+    vec2 course=vec2(vWorldPos.x*4.8+vWorldPos.z*1.7,(vWorldPos.y-vWorldPos.z*.62)*8.6);
+    course.x+=.5*mod(floor(course.y),2.);
+    vec2 edge=abs(fract(course)-.5);
+    float mortar=smoothstep(.409,.49,max(edge.x,edge.y));
+    float ash=.78+.25*fract(sin(dot(floor(course),vec2(6.37,15.1)))*1493.25);
+    float glow=smoothstep(.13,.225,vPackedMat.y);
+    vec3 brick=vCol*(.606+.21*max(0.,dot(N,L)))*ash;
+    brick*=mix(1.,.54,mortar)*surfaceGrain(vWorldPos);
+    gl_FragColor=vec4(brick+vec3(.185,.039,.006)*glow,1.);
+    return;
+  }
+  if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
+    // Project recesses in the two local facade axes of the distant blocks.
+    float along = dot(vWorldPos.xz,vec2(N.z,-N.x));
+    vec2 q = fract(vec2(along*1.21, vPackedMat.x));
+    float pane = step(.24,q.x)*step(q.x,.73)*step(.27,q.y)*step(q.y,.81);
+    float light = .82-.29*pane*step(-20.5,vPackedMat.y);
+    gl_FragColor=vec4(vCol*light,1.);
     return;
   }
   if (vPackedMat.y < -15.5 && vPackedMat.y > -16.5 && uFlir < .5) {
@@ -340,6 +406,21 @@ void main() {
   if (vPackedMat.y < -16.5 && vPackedMat.y > -17.5 && uFlir < .5) {
     float fill = .48 + .18*max(N.y,0.) + .08*max(dot(N,L),0.);
     gl_FragColor = vec4(vCol*fill*surfaceGrain(vWorldPos),1.);
+    return;
+  }
+  if (vPackedMat.y < -17.5 && vPackedMat.y > -18.5 && uFlir < .5) {
+    vec2 p=vWorldPos.xz;
+    float patchiness=sin(p.x*1.79+p.y*.98)+cos(p.y*2.53-p.x*.89)+.7*sin(p.y*5.48+p.x*4.16);
+    float grain=fract(sin(dot(floor(p*vec2(29.,42.)),vec2(3.17,13.5)))*237.45);
+    float loam=smoothstep(.6,2.1,patchiness+grain*.56);
+    vec3 soil=mix(vCol,vec3(.163,.134,.092),loam);
+    gl_FragColor=vec4(soil*(.61+.17*grain+.057*patchiness)*surfaceGrain(vWorldPos),1.);
+    return;
+  }
+  if (vPackedMat.y < -18.5 && vPackedMat.y > -19.5 && uFlir < .5) {
+    float needles=fract(sin(dot(floor(vWorldPos*vec3(18.,9.,18.)),vec3(9.3,7.8,2.4)))*4258.67);
+    float canopy=.48+.22*needles+.12*max(dot(N,L),0.);
+    gl_FragColor=vec4(vCol*canopy*surfaceGrain(vWorldPos),1.);
     return;
   }
   // The matte soil bed uses the same packed attribute as facade wear.
@@ -799,13 +880,15 @@ void main() {
       col += rimTone * (unitEdge * clamp(uEmissive * 1.48, 0.0, 0.58) * mix(1.0, 0.58, isMatteGear) * streetFogMode);
     }
   }
-  // Matte 4BO cloth. Leave skin, webbing and weapon metal on the normal PBR path.
-  if (uMatHint > 1.5 && vCol.g > vCol.b * 1.10 && vCol.g >= vCol.r * 0.93) {
-    float diffuse = max(dot(N, L), 0.0) * sunVis;
-    float weave = 0.96 + 0.04 * sin(vLocalPos.x * 58.0) * cos(vLocalPos.y * 64.0);
-    float dye = 0.54 + 0.50 * smoothstep(0.06, 0.36, vCol.g);
-    vec3 cloth = vec3(0.36, 0.416, 0.279) * (0.50 + 0.34 * hemi + 0.55 * diffuse);
-    col = cloth * (weave * dye) + col * 0.22;
+  // Player infantry in SquadCam. The rig supplies separate cloth, steel,
+  // webbing and skin albedos. Preserve their ratios in the street shadow.
+  if (uMatHint > 1.5) {
+    float key = max(dot(N,normalize(vec3(-.52,.79,.36))),0.);
+    float sky = .5+.5*N.y;
+    float cloth = 1.-smoothstep(.09,.28,vMat.x);
+    float weave = 1.+.042*cloth*sin(vLocalPos.x*184.)*cos(vLocalPos.y*230.);
+    float value = .30+.385*sky+.40*key+.28*max(dot(N,L),0.)*sunVis;
+    col = vCol*(value*weave) + .052*col + vec3(.012,.014,.016)*fresnel;
   }
   // Self-emissive Dark Zone sodium streetlamp globes & amber emergency fixtures baked in terrain (0 new shaders/samplers!)
   float lampGlow = (1.0 - step(0.5, uMatHint)) * smoothstep(0.980, 0.994, vMat.y) * smoothstep(0.86, 0.93, vMat.x);
@@ -1567,7 +1650,7 @@ export class ShaderSuite3D {
         'uTex0', 'uNorm0', 'uTex1', 'uNorm1', 'uTex2', 'uNorm2', 'uHasTextures', 'uMatHint',
         'uOpaqueTerrain',
         'uShadowTexel', 'uAlpha', 'uTime', 'uCanyonShadow', 'uRearZoneDim', 'uOcclStart', 'uOcclEnd', 'uCutaway',
-        'uLocalCutBox0', 'uLocalCutBox1', 'uLocalCutWeights', 'uWallSilhouette',
+        'uLocalCutBox0', 'uLocalCutBox1', 'uLocalCutWeights', 'uRoofCutWeights', 'uWallSilhouette',
         'uScar0', 'uScar1', 'uScar2', 'uScar3',
         'uDynPos0', 'uDynCol0', 'uDynPos1', 'uDynCol1',
         'uDynPos2', 'uDynCol2', 'uDynPos3', 'uDynCol3'

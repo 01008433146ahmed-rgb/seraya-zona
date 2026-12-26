@@ -2,41 +2,69 @@
 // flush with the pavement and inherit the road normal map and track wear.
 export function paintWornBoulevard3D(ctx,width,noise) {
   ctx.save();
-  ctx.beginPath();
-  ctx.rect(0,23.68,width,4.47);
-  ctx.clip();
-  ctx.fillStyle='#87934c';
-  ctx.fillRect(0,23.92,width,4.23);
-  for(let i=0;i<330;i++){
-    const x=noise(i,3,723)*width,z=23.88+4.35*noise(i,4,713);
-    const r=.27+noise(i,5,732)*.97;
-    const patch=ctx.createRadialGradient(x,z,0,x,z,r);
-    patch.addColorStop(0,i%3?'rgba(68,60,39,.47)':'rgba(135,143,69,.76)');
-    patch.addColorStop(1,'rgba(74,65,38,0)');
-    ctx.fillStyle=patch;
-    ctx.fillRect(x-r,z-r,2*r,2*r);
+  // Leave the road atlas and its worn track marks visible through the
+  // concrete apron. Only the narrow strip by the iron rail is bare earth.
+  ctx.fillStyle='rgba(26,27,31,.22)';
+  ctx.fillRect(0,23.94,width,3.72);
+  for (let z = 24; z < 27.65; z += .92) {
+    for (let x = 0; x < width; x += 1.82) {
+      const wear = noise(Math.round(x*10), Math.round(z*10), 713);
+      ctx.fillStyle = 'rgba(62,65,71,' + (.14 + wear*.21) + ')';
+      ctx.fillRect(x,z,1.8,.90);
+      ctx.fillStyle = 'rgba(28,27,26,.41)';
+      ctx.fillRect(x,z,1.82,.019);
+      ctx.fillRect(x,z,.016,.92);
+    }
   }
-  for(let i=0;i<5600;i++){
-    ctx.fillStyle=i%3?'rgba(47,42,25,.34)':'rgba(175,151,82,.45)';
-    ctx.fillRect(width*noise(i,1,31),23.92+4.2*noise(i,2,31),.04+.12*noise(i,7,32),.036);
+  for (const [cx,cz,r,a,b] of [[10.4,23.1,2.74,-.58,1.23],[24.8,21.78,3.94,1.88,3.36]]) {
+    for (const side of [-.45,.45]) {
+      ctx.strokeStyle='rgba(138,119,89,.23)';
+      ctx.lineWidth=.156;
+      ctx.beginPath();
+      ctx.arc(cx,cz,r+side,a,b);
+      ctx.stroke();
+      ctx.setLineDash([.028,.059]);
+      ctx.strokeStyle='rgba(55,46,31,.24)';
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
   }
-  for(const [lo,hi] of [[0,11.85],[14.18,19.82],[22.16,29.96],[32.2,width]]){
+  ctx.fillStyle='#433e34';
+  ctx.fillRect(0,27.66,width,.34);
+  for (let i=0;i<265;i++) {
+    ctx.fillStyle = i%4 ? '#39362f' : '#716648';
+    ctx.fillRect(width*noise(i,1,31),27.66+.32*noise(i,2,31),.06+.09*noise(i,7,32),.023);
+  }
+  for (const [lo,hi] of [[0,11.85],[14.18,19.82],[22.16,27.97],[30.03,width]]) {
     ctx.fillStyle='#232424';
     ctx.fillRect(lo,23.68,hi-lo,.24);
-    for(let x=lo;x<hi-.16;x+=.92){
+    for (let x=lo;x<hi-.16;x+=.92) {
       const w=Math.min(.86,hi-x-.03);
-      ctx.fillStyle='#9d9e98';
+      ctx.fillStyle='#848580';
       ctx.fillRect(x,23.72,w,.165);
-      ctx.fillStyle='#c2bfb3';
+      ctx.fillStyle='#a6a39b';
       ctx.fillRect(x,23.73,w,.04);
     }
   }
   ctx.restore();
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 (СЕРАЯ ЗОНА) — Procedural PBR Texture & Normal Map Generator
-// Generates 1024x1024 PBR Albedo + Normal/Roughness Atlases (4x 512x512 tiles:
+// Both legs of the crossing fit between the kerbs of the two-metre lane.
+export function paintEastCrossing3D(ctx,noise) {
+  ctx.save();
+  const stripe = (x,z,w,h,i) => {
+    ctx.fillStyle='rgba(145,147,151,.86)';
+    ctx.fillRect(x,z,w,h);
+    for (let j=0;j<8;j++) {
+      ctx.fillStyle='rgba(58,56,53,.44)';
+      ctx.fillRect(x+(w-.055)*noise(i,j,377),z+(h-.052)*noise(i,j,33),.055,.052);
+    }
+  };
+  for (let i=0;i<4;i++) stripe(28.08+i*.495,18.46,.27,1.36,i);
+  for (let i=0;i<9;i++) stripe(28.16,20.58+i*.61,1.68,.29,10+i);
+  ctx.restore();
+}
+
 // Rolled Armor Steel, Concrete/Brick Facades, Wet Asphalt, Donbas Soil/Grass),
 // 512x512 Alpha-Cutout Foliage Branch Atlas, and 512x512 GPU VFX Sprite Atlas.
 // ZERO external files/CDNs, ZERO getImageData/putImageData/ctx.filter/shadowBlur!
