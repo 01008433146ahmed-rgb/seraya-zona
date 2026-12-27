@@ -216,8 +216,8 @@ export const DEFAULT_SETTINGS = {
   strikeCamMode: 'full',
   beginnerMode: true,
   guideEnabled: true,
-  flyoverEnabled: false,
-  introCamera: false,
+  flyoverEnabled: true,
+  introCamera: true,
   rearSupplyAuto: true,
   autoSupply: true,
   autoCycleUnit: true,
@@ -236,7 +236,7 @@ export function getDefaultSettings() {
   return { ...DEFAULT_SETTINGS };
 }
 
-const PROFILE_SCHEMA_VERSION = 2;
+const PROFILE_SCHEMA_VERSION = 3;
 
 function sanitizeProfile(raw) {
   const out = {
@@ -252,7 +252,7 @@ function sanitizeProfile(raw) {
   };
   if (!raw || typeof raw !== 'object') return out;
   const rawVersion = Number(raw.version) || 1;
-  const isLegacyPreRc42 = rawVersion < PROFILE_SCHEMA_VERSION;
+  const isLegacyPreV12Flyover = rawVersion < PROFILE_SCHEMA_VERSION;
 
   if (raw.settings && typeof raw.settings === 'object') {
     const s = raw.settings;
@@ -266,10 +266,10 @@ function sanitizeProfile(raw) {
     }
     if (typeof s.beginnerMode === 'boolean') out.settings.beginnerMode = s.beginnerMode;
     if (typeof s.guideEnabled === 'boolean') out.settings.guideEnabled = s.guideEnabled;
-    // RC4.2 Migration: forcibly reset flyoverEnabled & introCamera to false for legacy pre-RC4.2 profiles!
-    if (isLegacyPreRc42) {
-      out.settings.flyoverEnabled = false;
-      out.settings.introCamera = false;
+    // v1.2 Migration: enable fast 2.6s cubic ease-out command intro flyover by default
+    if (isLegacyPreV12Flyover) {
+      out.settings.flyoverEnabled = true;
+      out.settings.introCamera = true;
     } else if (typeof s.introCamera === 'boolean') {
       out.settings.introCamera = s.introCamera;
       out.settings.flyoverEnabled = s.introCamera;

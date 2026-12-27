@@ -551,11 +551,12 @@ export class VfxSystem3D {
    * Stage 2 + 5.1 + 5.4a: Dark charred asphalt/concrete/soil fragments & clods arcing ballistically and landing cleanly
    * (ZERO pale white flat angular sheets/diamonds flying across camera, 0 floating objects, 0 GC).
    */
-  spawnConcreteDebrisChips(x, y, z, scale = 1.0, count = 3) {
+  spawnConcreteDebrisChips(x, y, z, scale = 1.0, count = 3, realGroundY = NaN) {
     const s = Math.max(0.65, Math.min(1.65, Number(scale) || 1.0));
     const n = Math.max(2, Math.min(14, Math.round(count) || 3));
     const baseAng = this._rnd() * Math.PI * 2;
     const isHeavyFan = n >= 6;
+    const trueGroundY = Number.isFinite(realGroundY) ? realGroundY : Math.min(Number.isFinite(y) ? y : 0.02, 0.22);
     for (let i = 0; i < n; i++) {
       const slot = this._concreteChips[this._concreteChipCursor++ % this._concreteChips.length];
       const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.62;
@@ -564,12 +565,12 @@ export class VfxSystem3D {
       const tone = 0.13 + this._rnd() * 0.08; // Dark concrete/soil clod (strictly luma < 0.24, never pale/white!)
       slot.active = true;
       slot.x = x + Math.cos(ang) * 0.14 * Math.min(1.3, s);
-      slot.y = y + 0.08;
+      slot.y = Math.max(trueGroundY + 0.06, (Number.isFinite(y) ? y : trueGroundY) + 0.06);
       slot.z = z + Math.sin(ang) * 0.14 * Math.min(1.3, s);
       slot.vx = Math.cos(ang) * spd;
-      slot.vy = ((isHeavyFan ? 1.75 : 1.15) + this._rnd() * (isHeavyFan ? 1.75 : 0.65)) * s;
+      slot.vy = ((isHeavyFan ? 1.65 : 1.10) + this._rnd() * (isHeavyFan ? 1.45 : 0.55)) * s;
       slot.vz = Math.sin(ang) * spd;
-      slot.floorY = y + rad * 0.50;
+      slot.floorY = trueGroundY + rad * 0.50;
       slot.yaw = this._rnd() * 6.283;
       slot.pitch = this._rnd() * 6.283;
       slot.vyaw = (this._rnd() - 0.5) * 11.0;
@@ -582,7 +583,7 @@ export class VfxSystem3D {
       slot.g = tone * 0.98;
       slot.b = tone * 0.88;
       slot.age = 0;
-      slot.life = (isHeavyFan ? 1.15 : 0.95) + this._rnd() * 0.32;
+      slot.life = (isHeavyFan ? 0.96 : 0.82) + this._rnd() * 0.24;
       slot.bounces = 0;
       slot.landed = false;
       this._totalConcreteChipsSpawned++;
@@ -1753,6 +1754,7 @@ export class VfxSystem3D {
     }
 
     // 9 falling brick & concrete rubble crumbs cascading down the wall under gravity (non-smoke quad=1)
+    const rubbleFloorY = Math.max(0.02, Math.min(0.18, wy - 0.85));
     for (let i = 0; i < 9; i++) {
       const lat = (this._rnd() - 0.5) * 0.48;
       const outSpd = (0.95 + this._rnd() * 1.65) * s;
@@ -1765,9 +1767,10 @@ export class VfxSystem3D {
         vy: (0.65 + this._rnd() * 1.75) * s,
         vz: dz * outSpd + pz * (this._rnd() - 0.5) * 1.35,
         drag: 0.45,
-        grav: 7.4,
+        grav: 8.6,
+        floorY: rubbleFloorY,
         age: 0,
-        life: 0.62 + this._rnd() * 0.42,
+        life: 0.58 + this._rnd() * 0.34,
         size0: (0.065 + this._rnd() * 0.045) * s,
         size1: 0.042 * s,
         rot: this._rnd() * 6.28,
@@ -4320,7 +4323,7 @@ export class VfxSystem3D {
 
     this.addGroundScorch(x, floor, z, 0.78, { soft: true });
     this.spawnGroundDustRing(x, floor, z, 0.68);
-    this.spawnConcreteDebrisChips(x, floor, z, 0.88, 3);
+    this.spawnConcreteDebrisChips(x, floor, z, 0.88, 3, floor);
 
     // 1. Short 112ms (80-140ms) bright detonation core at impact point (compact fireball quad=1, ZERO quad=2 yellow ground star!)
     this._pushParticle({
@@ -5505,16 +5508,21 @@ export class VfxSystem3D {
       const chipCamDistSq = eye
         ? ((ch.x - eye[0]) * (ch.x - eye[0]) + (ch.y - eye[1]) * (ch.y - eye[1]) + (ch.z - eye[2]) * (ch.z - eye[2]))
         : 999;
-      if (chipCamDistSq >= 1.10) {
-        this._writeFacetedOctahedron(
-          this._alphaData, alphaRef,
-          ch.x, ch.y, ch.z,
-          ch.radius, ch.yaw, ch.pitch,
-          ch.sx, ch.sy, ch.sz,
-          ch.r, ch.g, ch.b,
-          0.95 * fade
-        );
+      if (chipCamDistSq < 2.1025) { // Strict < 1.45 m near-camera guard (extinguish near SquadCam lens!)
+        if (camera?.isSquadCam) {
+          ch.active = false;
+          activeChips = Math.max(0, activeChips - 1);
+        }
+        continue;
       }
+      this._writeFacetedOctahedron(
+        this._alphaData, alphaRef,
+        ch.x, ch.y, ch.z,
+        ch.radius, ch.yaw, ch.pitch,
+        ch.sx, ch.sy, ch.sz,
+        ch.r, ch.g, ch.b,
+        0.95 * fade
+      );
     }
     this._activeConcreteChipsCount = activeChips;
     this._landedConcreteChipsCount = landedChips;
@@ -5627,15 +5635,19 @@ export class VfxSystem3D {
       const fadeIn = t < 0.12 ? t / 0.12 : 1.0;
       const fadeOut = 1.0 - t;
       let a = (p.a0 * fadeOut + p.a1 * t) * fadeIn;
-      // Camera near-plane fade for non-additive smoke puffs so smoke NEVER washes out SquadCam into white milk (0 GC!)
-      if (!p.additive && p.quad === 0) {
+      // Camera near-plane guard (< 1.42 m) for ALL non-additive smoke, shrapnel & rubble fragments so zero fragment blocks SquadCam lens!
+      if (!p.additive) {
         const dCam = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
-        const minCut = p.isBackblast ? 0.75 : 1.15;
-        const fullDist = p.isBackblast ? 1.85 : 3.25;
-        if (dCam <= minCut) continue;
-        if (dCam < fullDist) {
-          const nf = (dCam - minCut) / (fullDist - minCut);
-          a *= nf * nf;
+        if (p.quad === 0) {
+          const minCut = p.isBackblast ? 1.40 : 1.45;
+          const fullDist = p.isBackblast ? 2.15 : 3.25;
+          if (dCam <= minCut) continue;
+          if (dCam < fullDist) {
+            const nf = (dCam - minCut) / (fullDist - minCut);
+            a *= nf * nf;
+          }
+        } else if (dCam < 1.45) {
+          continue;
         }
       }
       if (a <= 0.01) continue;
@@ -5815,8 +5827,8 @@ export class VfxSystem3D {
       pf.yaw += pf.vyaw * dtSec;
       pf.pitch += pf.vpitch * dtSec;
       const dCam = Math.hypot(pf.x - eye[0], pf.y - eye[1], pf.z - eye[2]);
-      if (dCam <= 1.30) continue;
-      const nearFade = dCam < 2.35 ? Math.pow((dCam - 1.30) / 1.05, 2) : 1.0;
+      if (dCam <= 1.48) continue;
+      const nearFade = dCam < 2.50 ? Math.pow((dCam - 1.48) / 1.02, 2) : 1.0;
       const fadeIn = t < 0.14 ? (t / 0.14) : 1.0;
       const fadeOut = Math.pow(1.0 - t, 1.35);
       const a = pf.a0 * fadeIn * fadeOut * nearFade;

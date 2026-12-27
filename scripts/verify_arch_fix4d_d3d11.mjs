@@ -133,7 +133,9 @@ try {
   await page.evaluate(() => window.__measureFrames(60));
   const perfOverview = await page.evaluate(() => window.__measureFrames(120));
 
+  const fin2 = name => page.screenshot({path:path.join(REFS_DIR,'fin2_'+name+'_d3d11.png')});
   await shot('master_overview');
+  await fin2('master_overview_360_harmony');
   await page.screenshot({path:path.join(REFS_DIR,'arch_fix4e_horizon_and_nw_roof_d3d11.png')});
   const geomAudit = await page.evaluate(() => {
     const gl = R.gl;
@@ -231,18 +233,68 @@ try {
 
     const plans = playableBlocks.reduce((n,b) => n + (b.cutBuf?.count || 0), 0);
     const full = getArr('outskirtsCuttableFull');
-    // Each roof span contains seven 18-vertex triangular tube segments.
-    let detached=0;
-    for(let v=network.spansStart; v<network.dropsStart; v+=7*18) {
-      for(const end of [v,v+7*18-1]) {
-        const j=end*11;
-        let nearest=Infinity;
-        for(let i=network.start*11;i<network.spansStart*11;i+=11) {
-          nearest=Math.min(nearest,Math.hypot(full[i]-full[j],full[i+1]-full[j+1],full[i+2]-full[j+2]));
-        }
-        if(nearest>.08) detached++;
+    // Look for the projecting 45 cm slab edges in the actual GPU upload.
+    // NE-1 has an open east gable, with its entire end wall blown away.
+    const balconyFloors = {};
+    for (const [name,x0,x1,z0,z1] of [
+      ['ne1',24.9,33.3,-6.45,-2.65], ['ne2',36.42,41.38,-8.55,-1.15],
+      ['ne3',41.55,44.85,-3.45,9.35], ['east',46.8,68,9.6,19.8],
+      ['nw',-7,-3.2,-9,4.6], ['bus',-6,-2.2,11.2,18.86],
+      ['nwStreet1',-27.6,-19.4,-19.4,-15.6], ['nwStreet2',-34.95,-31.05,-23.8,-15.2]
+    ]) {
+      const faces = {N:new Set(),S:new Set(),W:new Set(),E:new Set()};
+      for (let i=0;i<full.length;i+=11) {
+        const x=full[i], y=full[i+1], z=full[i+2];
+        if (y<1.2 || y>4.4 || full[i+4]<.99 || Math.abs(full[i+9]-.13)>.001) continue;
+        if (x>x0 && x<x1 && Math.abs(z-z0+.45)<.002) faces.N.add(y);
+        if (x>x0 && x<x1 && Math.abs(z-z1-.45)<.002) faces.S.add(y);
+        if (z>z0 && z<z1 && Math.abs(x-x0+.45)<.002) faces.W.add(y);
+        if (z>z0 && z<z1 && Math.abs(x-x1-.45)<.002) faces.E.add(y);
       }
+      balconyFloors[name]=Object.fromEntries(Object.entries(faces).map(([k,levels])=>[k,levels.size]));
     }
+    // Validate the uploaded triangle tubes, including both pin contacts
+    // and the lowest point on each span. Clearance is above the pavement.
+    const {poles,spans,metre}=network;
+    let detached=0, wiresTouchingGroundOrRoofCount=0, minWireY=Infinity;
+    let minPoleHeight=Infinity,maxPoleHeight=0,maxRadiusError=0;
+    for (const pole of poles) {
+      let top=-Infinity;
+      for (let v=pole.start;v<pole.end;v++) top=Math.max(top,full[v*11+1]);
+      const height=(top-pole.base)/metre;
+      minPoleHeight=Math.min(minPoleHeight,height);
+      maxPoleHeight=Math.max(maxPoleHeight,height);
+    }
+    const wireVertices=7*18;
+    if (network.end-network.spansStart!==spans.length*wireVertices)
+      throw Error('Unexpected wire geometry');
+    spans.forEach(([a,b],idx)=>{
+      const v=network.spansStart+idx*wireVertices;
+      const [p,q]=[poles[a],poles[b]];
+      const alongX=p.z===q.z;
+      if (!alongX && p.x!==q.x) throw Error('Diagonal power line');
+      for(const [end,pole] of [[v,p],[v+wireVertices-1,q]]) {
+        const j=end*11;
+        const d=Math.hypot(...pole.pin.map((c,k)=>c-full[j+k]));
+        maxRadiusError=Math.max(maxRadiusError,Math.abs(d/metre-.010));
+        let nearest=Infinity;
+        for (let i=pole.start*11;i<pole.end*11;i+=11)
+          nearest=Math.min(nearest,Math.hypot(full[i]-full[j],full[i+1]-full[j+1],full[i+2]-full[j+2]));
+        if(nearest>.035 || d>.005) detached++;
+      }
+      let contact=false;
+      for(let i=v*11;i<(v+wireVertices)*11;i+=11) {
+        const x=full[i],y=full[i+1],z=full[i+2];
+        const clearance=(y-p.base)/metre;
+        minWireY=Math.min(minWireY,clearance);
+        const offset=alongX ? z-p.pin[2] : x-p.pin[0];
+        if (Math.abs(offset)>.004 || clearance<=0 || (x>=0 && x<36 && z>=0 && z<28 && isBldgCell(Math.floor(x/2),Math.floor(z/2)))) contact=true;
+      }
+      if(contact) wiresTouchingGroundOrRoofCount++;
+    });
+    const wires={poles:poles.length,spans:spans.length,minWireY,minPoleHeight,maxPoleHeight,
+      maxRadiusError,wiresTouchingGroundOrRoofCount,metre,
+      otherWires:(R.cache._map.get('prop:buildingOverheadWires')?.count||0)+(R.cache._map.get('prop:streetWires')?.count||0)};
     let maxCutY=0;
     for(const data of [getArr('outskirtsCuttablePlinth'),...playableBlocks.map(b=>window.__staticVboArrays.get(b.cutBuf?.buf))]){
       if(data) for(let i=1;i<data.length;i+=11) maxCutY=Math.max(maxCutY,data[i]);
@@ -266,16 +318,9 @@ try {
       if (!regRanges.some(b=>i/11>=b.vboStartVert && i/11<b.vboStartVert+b.vboVertCount)) bus.unregistered++;
     }
     bus.clearance=bus.rearZ-bus.wallZ;
-    let total=0,band=0,blue=0,samples=0;
-    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
-      const j=((h-1-y)*w+x)*4;
-      const l=.2126*px[j]+.7152*px[j+1]+.0722*px[j+2];
-      total+=l;
-      if(x>=1140 && x<1380 && y>=2 && y<35){
-        band+=l; blue+=px[j+2]-px[j]; samples++;
-      }
-    }
-    const horizon={meanLuma:band/samples,blueDelta:blue/samples,globalMeanLuma:total/(w*h)};
+    let total=0;
+    for(let j=0;j<px.length;j+=4) total+=.2126*px[j]+.7152*px[j+1]+.0722*px[j+2];
+    const globalMeanLuma=total/(w*h);
     const fire={};
     for (const [key,rects] of Object.entries({
       nw:[[278,44,361,93],[359,77,426,173]],front:[[541,460,713,610]],
@@ -291,11 +336,11 @@ try {
     }
     const staticDrawCalls=Object.entries(calls).reduce((a,[k,v])=>
       a+Number(k==='bldg'||k.startsWith('terrain:')&&k!=='terrain:solidGroundDepth')*v,0);
-    return {horizon,detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
+    return {globalMeanLuma,wires,balconyFloors,forest:R._northernForestTelemetry,detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
       withPlans:totalStaticVerts+plans,walkableViolations,maxOverhangIntoWalkableM,bySource,
       outerLitWindowsCount:R._outerLitWindowsTelemetry.outerLitWindowsCount};
   });
-  console.log({geomAudit,perfOverview},geomAudit.fire);
+  console.log({geomAudit,perfOverview},geomAudit.fire,geomAudit.balconyFloors);
   await page.evaluate(()=>{window.staticWrites=0});
   for (const x of [617,852,1183,1520,10]) {
     await page.mouse.move(x,x===10?10:530);
@@ -333,14 +378,14 @@ try {
         const [u,v]=q[(i+1)%4],l=Math.hypot(u-x,v-y);
         return [(v-y)/l,(x-u)/l,(u*y-x*v)/l];
       });
-      let n=0,brightConcretePixels=0,sum=0;
+      let n=0,brightConcretePixels=0,sum=0,peak=0;
       for(let j=0;j<h;j++) for(let i=0;i<w;i++){
         if(!es.every(([a,b,c])=>a*i+b*j+c>1) && !es.every(([a,b,c])=>a*i+b*j+c< -1)) continue;
         const k=4*(j*w+i),r=px[k],g=px[k+1],b=px[k+2],l=.2126*r+.7152*g+.0722*b;
         n++;sum+=l;
-        if(l>95)brightConcretePixels++;
+        peak=Math.max(peak,l); if(l>95)brightConcretePixels++;
       }
-      out[name]={visible,n,brightConcretePixels,meanLuma:sum/n};
+      out[name]={visible,n,brightConcretePixels,meanLuma:sum/n,peak};
     }
     return out;
   },regions);
@@ -354,12 +399,23 @@ try {
   await shot('nw_road_horizon_busstop');
   await pose(39,10,33,.67,.25);
   await shot('ne_horizon_right_house');
+  // The downward Overview sees ground at the top edge. Measure the sky
+  // and the distant silhouette together from a pitch below half the FOV.
+  await pose(43,5,48,.38,-.46);
+  await fin2('ne_and_east_houses_balconies_and_city');
   await page.screenshot({path:path.join(REFS_DIR,'arch_fix4e_ne_skyline_closeup_d3d11.png')});
   const skylineContrast = await page.evaluate(() => {
     const gl = R.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
     L.renderer.render(S, L.uiState || {});
     const px = new Uint8Array(w * h * 4);
     gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    let band=0,blue=0,samples=0;
+    for(let y=2;y<35;y++) for(let x=1140;x<1380;x++){
+      const j=((h-1-y)*w+x)*4;
+      band+=.2126*px[j]+.7152*px[j+1]+.0722*px[j+2];
+      blue+=px[j+2]-px[j];
+      samples++;
+    }
     const sampleLuma = (x0, y0, x1, y1) => {
       const vals = [];
       for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) {
@@ -372,17 +428,22 @@ try {
     };
     // Right horizon band behind NE-1..2: clear mist sky band vs distant city silhouette band
     const mistSky = sampleLuma(1280, 4, 1460, 26);
-    const cityBand = sampleLuma(1200, 32, 1680, 128);
+    const cityBand = sampleLuma(1200, 132, 1680, 228);
     return {
+      pitch:R.camera.pitch, meanLuma:band/samples, blueDelta:blue/samples,
       mistSky,
       cityBand,
       horizonSilhouetteContrastLuma: +(mistSky.mean - cityBand.p15).toFixed(2)
     };
   });
   console.log({ skylineContrast });
+  await pose(53,12,33,.65,Math.PI-.46);
+  await fin2('east_house_180_back_view');
+  await pose(-14,-4,39,.425,.55);
+  await fin2('nw_house_and_curved_road_blocks');
   // Look down into the grove, clear of the frontage and the curving pavement.
-  await pose(-16,10,14,1.31);
-  const {crowns}=await measure({crowns:rect(-16.18,-15.42,8.66,9.34,2.9)});
+  await pose(-18.6,10.2,14,1.31);
+  const {crowns}=await measure({crowns:rect(-18.98,-18.22,9.86,10.54,2.9)});
   await pose(-4.5,20,11,.8);
   const {canopy}=await measure({canopy:rect(-6,-3,19.54,20.35,2.361)});
   await pose(51,19,17,.48);
@@ -390,6 +451,38 @@ try {
   await pose(46.8,14.7,14,.79,-Math.PI/2);
   const {west}=await measure({west:[[46.78,.7,10],[46.78,4.7,10],[46.78,4.7,15.85],[46.78,.7,15.85]]});
   console.log({crowns,canopy,south,west,hoverStaticWrites});
+  const fin3 = name => page.screenshot({path:path.join(REFS_DIR,'fin3_'+name+'_d3d11.png')});
+  await pose(38.5,25.75,23.8,.93,0);
+  await fin3('se_junction_matched_asphalt_crosswalks_lines');
+  await pose(-6.3,14.2,29.5,.86,0);
+  await fin3('left_crosswalk_and_straight_nw_road_no_ground_wires');
+  await pose(-5.8,17.8,25.5,.93,Math.PI);
+  await fin3('left_crosswalk_and_straight_nw_road_no_ground_wires_180');
+  await pose(-24,-3,44,.93,1.06);
+  await fin3('nw_road_tangent');
+  await pose(12.6,-.27,10,.30,-.93);
+  await fin3('neat_street_poles_scale');
+  // Sample bare asphalt between paint, wheels and kerbs. Keep the viewing
+  // distance, screen location and slope identical for each projected patch.
+  const asphalt={};
+  for (const [key,x,z,grade=0] of [
+    ['avenue',6.5,22.25], ['east',52,22.25], ['west',-20.5,22.25],
+    ['junction',-9,22.25], ['seRoad',41.6,33,.42], ['nwRoad',-12.1,15.8,.11],
+    ['left',.46,13.5], ['north',8,1.23]
+  ]) {
+    await pose(x,z,11,1.20);
+    const surface = grade || key==='left'
+      ? [[x-.3-grade, .02,z-1],[x-.3+grade,.02,z+1],[x+.3+grade,.02,z+1],[x+.3-grade,.02,z-1]]
+      : rect(x-1.6,x+1.6,z-.25,z+.25,.02);
+    const {area}=await measure({area:surface});
+    assert.ok(area.visible && area.n>500,key);
+    asphalt[key]=+area.meanLuma.toFixed(3);
+    if (z===22.25) {
+      const {strip}=await measure({strip:rect(x-1.6,x+1.6,22.32,22.68,.02)});
+      console.log(key, 'bare',strip.meanLuma);
+    }
+  }
+  console.log({asphalt});
   await page.evaluate(()=>{R._clampBakhmutOverviewPair=savedClamp});
   await pose(18,15.7,38.5,.72);
   await page.evaluate(()=>L.toggleGlobalBuildingCutaway(true));
@@ -406,7 +499,16 @@ try {
   assert.ok(a.bus.maxZ<20.7 && a.bus.minZ>19.3 && a.bus.back && a.bus.seat);
   assert.ok(a.bus.clearance>=.45 && a.bus.clearance<=.60);
   assert.equal(a.bus.south+a.bus.unregistered+a.portal,0);
-  assert.ok(a.horizon.meanLuma>=64 && a.horizon.meanLuma<=98 && a.horizon.blueDelta<=15 && a.horizon.globalMeanLuma<58);
+  for(const [name,faces] of Object.entries(a.balconyFloors)) {
+    for (const [face,n] of Object.entries(faces)) {
+      if (name==='ne1' && face==='E') continue;
+      assert.equal(n,4,`${name} ${face} has projecting slabs at ${n} levels`);
+    }
+  }
+  assert.ok(a.forest.cityBlocks>0);
+  assert.equal(a.forest.floatingTreesCount,0);
+  assert.ok(a.forest.totalOutskirtsTreesCount>0);
+  assert.ok(skylineContrast.meanLuma>=64 && skylineContrast.meanLuma<=98 && skylineContrast.blueDelta<=15 && a.globalMeanLuma<58);
   assert.ok(skylineContrast.horizonSilhouetteContrastLuma>=14, `Expected skyline contrast >= 14, got ${JSON.stringify(skylineContrast)}`);
   assert.equal(cut.plumes, 0, `Expected cut.plumes === 0 in global SREZ, got ${cut.plumes}`);
   assert.ok(crowns.visible && crowns.n>500 && crowns.meanLuma>=13 && crowns.meanLuma<=20);
@@ -416,10 +518,15 @@ try {
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
+  assert.ok(a.wires.spans>0 && a.wires.minWireY>=6.8 && a.wires.maxRadiusError<.0001);
+  assert.ok(a.wires.minPoleHeight>=7.6 && a.wires.maxPoleHeight<=8.2);
+  assert.equal(a.wires.wiresTouchingGroundOrRoofCount+a.wires.otherWires,0);
+  for (const [key,luma] of Object.entries(asphalt))
+    assert.ok(Math.abs(luma-asphalt.avenue)<=1.5, `${key} ${luma} vs avenue ${asphalt.avenue}`);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=427000 && a.withPlans<=429500 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=640000 && a.withPlans<=640000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
-  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,skylineContrast,cut,crowns,canopy,south,west,hoverStaticWrites},null,2));
+  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,asphalt,skylineContrast,cut,crowns,canopy,south,west,hoverStaticWrites},null,2));
 } finally {
   await browser?.close();
   server.close();

@@ -270,8 +270,8 @@ void sampleTriplanarPBR(
 
 // Share the same colour at the far plane on both sides of the horizon (calm overcast dusk slate, zero white band below horizon).
 vec3 horizonMist(float rayY) {
-  vec3 skyHz  = (uSkyToneMapped ? vec3(46.,52.,60.) : vec3(74.,83.,94.)) / 255.;
-  vec3 distHz = (uSkyToneMapped ? vec3(34.,39.,46.) : vec3(54.,62.,72.)) / 255.;
+  vec3 skyHz  = (uSkyToneMapped ? vec3(48.,52.,57.) : vec3(77.,83.,90.)) / 255.;
+  vec3 distHz = (uSkyToneMapped ? vec3(36.,39.,43.) : vec3(57.,62.,68.)) / 255.;
   return mix(skyHz, distHz, smoothstep(.005, .20, -rayY));
 }
 
@@ -285,7 +285,7 @@ void main() {
     vec3 ray = normalize(vWorldPos);
     float elevation = pow(max(ray.y, 0.), .68);
     // Pre-exposed endpoints for the ACES pass and their direct RGB equivalents.
-    vec3 zenith = uSkyToneMapped ? vec3(37.,42.,46.) : vec3(56.,64.,73.);
+    vec3 zenith = uSkyToneMapped ? vec3(38.,42.,46.) : vec3(58.,64.,71.);
     vec3 sky = mix(horizonMist(ray.y), zenith / 255., elevation);
     float cloud = sin(10.*ray.x + 15.*ray.y + sin(9.*ray.z)) + cos(13.*ray.z - 19.*ray.y);
     gl_FragColor = vec4(sky + .012 * cloud * elevation * (1.-elevation), 1.);
@@ -411,19 +411,24 @@ void main() {
   float hzOutNorth = max(-22.5 - vWorldPos.z, 0.0);
   float hzOutSouth = max(vWorldPos.z - 46.0, 0.0);
   float hzOutDist = length(vec2(max(hzOutBox.x, hzOutBox.y), max(hzOutNorth * 1.15, hzOutSouth)));
-  float hzGroundMistK = smoothstep(34.0, 96.0, hzOutDist);
+  // Fade entire blocks, pavements and trees together beyond the first belt.
+  float flank = max(-26. - vWorldPos.x, vWorldPos.x - 49.);
+  float districtMist = smoothstep(0., 78., max(flank, hzOutNorth));
+  float hzGroundMistK = max(smoothstep(34., 96., hzOutDist), districtMist);
   vec3 hzGroundMistCol = horizonMist(-V.y);
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
     // Distant horizon city LOD silhouettes on level urban horizon plane in ash-slate mist (dark silhouettes 15..25 luma below mist).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
-    float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
+    float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0., vPackedMat.x);
     float shade = .62 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .28 * pane * isWall;
     vec3 bldg = vCol * shade * 0.74;
-    float seam = step(.952,q.y) * isWall;
+    float bars = max(1.-step(.022, abs(q.x-.49)), 1.-step(.022, abs(q.y-.60)));
+    bldg += vCol*.15*bars*pane*isWall;
+    float seam = max(step(.962,q.y),step(.974,q.x)) * isWall;
     float baseHaze = (1. - smoothstep(0.,1.4,vPackedMat.x)) * isWall;
-    float fogK = clamp(.14 + .36 * smoothstep(36., 92., hzOutDist) + .08 * baseHaze, 0.0, 0.56);
+    float fogK = mix(.105 + .045*baseHaze, 1., hzGroundMistK);
     gl_FragColor = vec4(mix(bldg * (1.-.22*seam), hzGroundMistCol, fogK), 1.);
     return;
   }
@@ -506,12 +511,34 @@ void main() {
       // (RGB = razor-sharp 1.5cm/px albedo + baked slab joints, cracks, bitumen seams, curb chips & crater gravel/earth;
       //  A   = physical surface roughness 0.25..0.94; bound to existing uTex1 during terrain:cleanStreets draw -> 0 extra samplers!)
       vec2 roadSpan = max(vec2(0.001), uMapBounds.zw - uMapBounds.xy);
-      vec2 roadUv = clamp((vWorldPos.xz - uMapBounds.xy) / roadSpan, 0.0, 1.0);
+      vec2 roadPos = vWorldPos.xz;
+      // Repeat only the remote straight runs, by whole 3.10 dash periods.
+      // The junctions and the complete NW bend stay in world coordinates.
+      if (uMapBounds.x < -47.) {
+        if (roadPos.y < -12.) {
+          vec2 period = normalize(vec2(1.84,1.))*12.4;
+          roadPos += period*ceil((-12.-roadPos.y)/period.y);
+        } else if (roadPos.y > 50.) {
+          vec2 period = normalize(vec2(.42,1.))*18.6;
+          roadPos -= period*ceil((roadPos.y-50.)/period.y);
+        } else if (roadPos.x < -44.) {
+          roadPos.x = -44.+mod(roadPos.x+44.,18.6);
+        } else if (roadPos.x > 70.) {
+          roadPos.x = 70.-mod(70.-roadPos.x,18.6);
+        }
+      }
+      vec2 roadUv = clamp((roadPos-uMapBounds.xy)/roadSpan,0.,1.);
       vec4 megaSample = texture2D(uTex1, roadUv);
 
       // Stage 2.63 (?v=263a): Uniform cold nocturnal blue-steel road transfer (base asphalt 26..30, yards 31..36, curbs 37..44, markings 46..57, 16x aniso)
       vec3 megaLin = vec3(0.0020) + pow(clamp(megaSample.rgb, 0.005, 1.0), vec3(1.22)) * 0.575;
       roadFow = clamp(dot(vCol, vec3(0.6666667)), 0.895, 1.02);
+      // Keep the avenue visually continuous across the visibility boundary.
+      // Leave the full shroud on paths, kerbs, walls and road paint.
+      if (uMapBounds.x < -47.) {
+        float pavement = (1.0-smoothstep(.025,.115,vWorldPos.y)) * (1.0-smoothstep(.32,.43,megaSample.g));
+        roadFow = mix(roadFow,1.0,.72*pavement);
+      }
       albedo = megaLin * uTint;
       rough = clamp(megaSample.a > 0.985 ? 0.88 : megaSample.a, 0.14, 0.96);
 
@@ -695,8 +722,8 @@ void main() {
   if (uMatHint < -0.5) {
     // Stage 2.44 (?v=244a): Uniform overcast night sky illumination across center & left/right flanks
     // (eliminates pitch-black building-shadow lakes around ШТ-1/БПЛА-1 and ШТ-3/РЭБ/БПЛА-2 while keeping subtle 12% directional relief!)
-    shadow = mix(0.935, 1.0, shadow);
-    clouds = mix(0.98, 1.0, clouds);
+    shadow = mix(0.968, 1.0, shadow);
+    clouds = mix(0.992, 1.0, clouds);
   } else if (uMatHint < 0.5 && vWorldPos.y < 0.25 && N.y > 0.85) {
     // Stage 2.52 (?v=252a): Overcast night sky lighting on flat outskirts ground (eliminates harsh sunlit-vs-shadow
     // carpet cutoff between left moonlit outskirts behind БТР and right shadowed outskirts behind БПЛА-2!)

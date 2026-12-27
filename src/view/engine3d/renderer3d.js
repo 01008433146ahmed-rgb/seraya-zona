@@ -34,20 +34,21 @@ import {
   FPV_EW_JAM_MIN_GROUND_CLEARANCE
 } from './math3d.js';
 import { ShaderSuite3D } from './shaders3d.js';
-import { TextureSuite3D, paintWornBoulevard3D, paintEastCrossing3D } from './textures3d.js';
+import { TextureSuite3D, paintWornBoulevard3D, paintJunctions3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
 import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
-  panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
+  panelConcrete1464, emitPanelBay1464, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   addPanelBreach3D, addRuinBowl3D, addEastRuinSection3D, NW_BURN, emitRoofBurn3D, emitCourtFacades3D, brokenPanel, weatherRuin3D, paintPanelStencil3D, addFracturedHollowSlab3D, addSteppedBrickRoomDepth3D,
   addJaggedWallCrown3D, addIrregularSlabShard3D, addScallopedRubbleMound3D, emitOutskirtsArchitecturalBreach3D,
   archFireMat, emitDeepEmberCrevice3D, emitSootPlumeFan3D, emitBreachRebarRod3D, emitStepped1464BreachEdge3D,
   addTornBitumenRoofEdge3D, addCoarse3DRubbleCone3D, addStreetDustBed3D,
   clampMbRangeXZ, emitNorthernFrontlineForest3D,
-  emitBusShelter3D, emitSouthStreetscape3D, emitRoofNetwork3D, emitCityTrafficLights3D,
-  evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D,
+  emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, emitCityTrafficLights3D,
+  BAKHMUT_ROADS, emitAvenueApproaches3D,
+  evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D, EAST_PO2_X, SOUTH_RAIL_SPANS,
   addFloorPlanCap3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
@@ -2624,7 +2625,39 @@ export class Renderer3D {
 
   startPreBattleFlyover(state, opts = {}) {
     this.resetBuildingCutawayImmediate();
-    return this.flyover ? this.flyover.start(state, opts) : false;
+    if (!this.flyover) return false;
+    // Compute exact stationary Overview landing pose first so the 2.6s cubic ease-out glide lands with 0.000m drift
+    this._startingFlyover = true;
+    try {
+      if (state?.scenarioId === 'bakhmut') {
+        this.applyScenarioInitialOverviewPose(state, true);
+      } else if (this.camera) {
+        this.camera.alignToFullFrontOverview?.(state, true, this.viewW || 1920, this.viewH || 1080);
+      }
+    } finally {
+      this._startingFlyover = false;
+    }
+    const cam = this.camera;
+    const endPose = cam
+      ? {
+          targetX: cam.goalX ?? cam.targetX,
+          targetY: cam.goalY ?? cam.targetY,
+          targetZ: cam.goalZ ?? cam.targetZ,
+          distance: cam.goalDistance ?? cam.distance,
+          pitch: cam.goalPitch ?? cam.pitch,
+          yaw: cam.goalYaw ?? cam.yaw
+        }
+      : null;
+    const started = this.flyover.start(state, {
+      mode: 'overview_glide',
+      endPose,
+      ...opts
+    });
+    if (started && cam) {
+      // Immediately place camera onto Frame 0 of the high-command flyover so there is zero 1-frame flash!
+      this.flyover.update(0.001, 0, cam, this.viewW || 1920, this.viewH || 1080);
+    }
+    return started;
   }
 
   getBuildingCutRec(gx, gy) {
@@ -4278,7 +4311,7 @@ export class Renderer3D {
       const nx = -dz / len, nz = dx / len;
       const hw = hs.width * 0.5;
 
-      actx.fillStyle = `rgba(${baseV + 7}, ${baseV}, ${baseV - 8}, 0.14)`;
+      actx.fillStyle = `rgba(${baseV + 2}, ${baseV}, ${baseV - 2}, 0.10)`;
       actx.beginPath();
       actx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
       actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
@@ -4287,7 +4320,7 @@ export class Renderer3D {
       actx.closePath();
       actx.fill();
 
-      actx.strokeStyle = 'rgba(66, 61, 55, 0.24)';
+      actx.strokeStyle = 'rgba(66, 63, 60, 0.18)';
       actx.lineWidth = 1.3 * invSz;
       actx.beginPath();
       actx.moveTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
@@ -4299,9 +4332,9 @@ export class Renderer3D {
       const aveTopZ = southStartGy * S;
       for (const laneZ of [aveTopZ + 1.45, aveTopZ + 4.75, northCenterZ]) {
         const gLane = actx.createLinearGradient(0, laneZ - 0.80, 0, laneZ + 0.80);
-        gLane.addColorStop(0.0, 'rgba(78, 70, 61, 0.0)');
-        gLane.addColorStop(0.5, 'rgba(72, 65, 57, 0.12)');
-        gLane.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
+        gLane.addColorStop(0.0, 'rgba(74, 71, 68, 0.0)');
+        gLane.addColorStop(0.5, 'rgba(69, 66, 63, 0.07)');
+        gLane.addColorStop(1.0, 'rgba(74, 71, 68, 0.0)');
         actx.fillStyle = gLane;
         actx.fillRect(minWorldX, laneZ - 0.80, spanX, 1.60);
       }
@@ -4445,11 +4478,9 @@ export class Renderer3D {
       return { minWx, maxWx, centerWx: (minWx + maxWx) * 0.5 };
     };
 
-    const aveMouthSpans = [];
-    for (let ci = 0; ci < nsCorridors.length; ci++) {
-      const band = evalCorridorOpenBandAtZ(nsCorridors[ci], Math.max(0.5, aveTopWorldZ - 0.6));
-      if (band) aveMouthSpans.push([band.minWx, band.maxWx]);
-    }
+    // Physical openings between kerbs. Damaged building cells cannot
+    // expand a side street across the two lanes opposite the east ruin.
+    const aveMouthSpans = [[-14.6,-5.9],[0,2],[12,14],[20,22],[28,30],[35.95,46.36]];
     const isAtAveIntersectionMouth = (wx, pad = 0.42) => aveMouthSpans.some(([a, b]) => wx >= a - pad && wx <= b + pad);
 
     const isNearNsCorridorCenter = (wx, wz, padM = 1.15) => {
@@ -4508,28 +4539,15 @@ export class Renderer3D {
       // (2b) Southern Avenue Dashed Lane Dividers (1 above & 1 below median: thickness 0.098m, dash 1.45m, gap 1.65m -> pitch 3.10m)
       const laneNorthZ = aveCenterZ - 1.48;
       const laneSouthZ = aveCenterZ + 1.50;
-      for (let dx = aveDrawMinX + 0.20; dx + 1.45 < aveDrawMaxX; dx += 3.10) {
+      for (let dx = aveDrawMinX + .62; dx + 1.45 < aveDrawMaxX; dx += 3.10) {
         const dMidX = dx + 0.725;
-        if (isAtAveIntersectionMouth(dMidX, 0.45) || isNearAveZebraX(dMidX, 1.35)) continue;
+        if (isAtAveIntersectionMouth(dMidX, .83) || isNearAveZebraX(dMidX, 1.79)) continue;
         if (laneNorthZ > aveTopZ + 0.55) {
           drawWornPaintBar(dx, laneNorthZ - 0.049, 1.45, 0.098, 691, 0.20);
         }
         if (laneSouthZ < mapH - 0.85) {
-          drawWornPaintBar(dx + 0.15, laneSouthZ - 0.049, 1.45, 0.098, 697, 0.20);
+          drawWornPaintBar(dx, laneSouthZ - 0.049, 1.45, 0.098, 697, 0.20);
         }
-      }
-
-      // (2c) Outer Flank Pedestrian Crosswalks ("Зебры": strictly curb-to-curb from northern BR-100 `20.64m` to southern BR-100 `25.87m`)
-      for (let zi = 0; zi < aveZebraCentersX.length; zi++) {
-        const zx = aveZebraCentersX[zi];
-        if (isFullUrban && zx === 29) continue;
-        const zStart = aveTopZ + 0.76;
-        const zEnd = 25.75;
-        for (let i = 0; i < 9; i++) {
-          const bz = zStart + i * (zEnd - zStart - 0.295) / 8;
-          drawWornPaintBar(zx - 0.925, bz, 1.85, 0.295, 709 + zi * 13 + i, 0.20, 9);
-        }
-        sideStreetMouthZebraCount++;
       }
 
       const drawNsStreetZebraAndStop = (band, zebraZ, stopLineOffsetZ, salt, stripes = 0) => {
@@ -4574,9 +4592,8 @@ export class Renderer3D {
         const isAlley2 = !isWideCrossStreet && corr.minGx >= 9 && corr.maxGx <= 11;
 
         const southMouthZ = southStartGy * S - 1.66;
-        if (isFullUrban && corr.minGx === 14) {
-          // Paint this crossing after the flush sidewalk decals via `paintEastCrossing3D`.
-          sideStreetMouthZebraCount++;
+        if (isFullUrban && (corr.minGx === 14 || corr.minGx === 0)) {
+          // Paint this crossing after the flush sidewalk decals via `paintJunctions3D`.
           zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
         } else if (isWideCrossStreet && !isFullUrban) {
           const southBand = evalCorridorOpenBandAtZ(corr, southMouthZ + 0.72);
@@ -5211,35 +5228,20 @@ export class Renderer3D {
 
     if (isFullUrban) {
       // Continuous single-curb concrete sidewalks in front of facades (ZERO dirty-brown smear across crosswalks!).
-      paintWornBoulevard3D(actx,mapW,hash2i);
+      paintWornBoulevard3D(actx,minWorldX,maxWorldX,hash2i,BAKHMUT_ROADS);
       for(const [z,dir] of [[20.64,1],[25.88,-1]]) {
         const dust=actx.createLinearGradient(0,z,0,z+dir*0.32);
         dust.addColorStop(0,'rgba(36,33,29,0.34)');
         dust.addColorStop(1,'rgba(78,70,61,0)');
         actx.fillStyle=dust;
-        actx.fillRect(minWorldX,z,spanX,dir*0.32);
+        const gap = dir>0 ? [-14.6,-5.9] : [35.9,46.4];
+        actx.fillRect(minWorldX,z,gap[0]-minWorldX,dir*.32);
+        actx.fillRect(gap[1],z,maxWorldX-gap[1],dir*.32);
       }
       // The two side gutters are flush here. Continue the paint to the physical curbs.
       drawSidewalkStrip(30,20,6,0.64,'S');
-      paintEastCrossing3D(actx,hash2i);
-      const feath = 2.2;
-      const gW = actx.createLinearGradient(minWorldX, 0, minWorldX + feath, 0);
-      gW.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
-      gW.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
-      actx.fillStyle = gW;
-      actx.fillRect(minWorldX, minWorldZ, feath, spanZ);
-
-      const gE = actx.createLinearGradient(maxWorldX, 0, maxWorldX - feath, 0);
-      gE.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
-      gE.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
-      actx.fillStyle = gE;
-      actx.fillRect(maxWorldX - feath, minWorldZ, feath, spanZ);
-
-      const gN = actx.createLinearGradient(0, minWorldZ, 0, minWorldZ + feath);
-      gN.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
-      gN.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
-      actx.fillStyle = gN;
-      actx.fillRect(minWorldX, minWorldZ, spanX, feath);
+      paintJunctions3D(actx,hash2i,BAKHMUT_ROADS);
+      sideStreetMouthZebraCount += 7;
     }
 
     const tUploadStart = performance.now();
@@ -5313,13 +5315,13 @@ export class Renderer3D {
     const isFullUrban = state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon';
     const OUT_EXT = isFullUrban ? 0.26 : 0.0;
     const AVE_EXT_CELLS = isFullUrban ? 9 : 0;
-    const AVE_EXT_M = AVE_EXT_CELLS * S;
-    const minWorldX = isFullUrban ? -AVE_EXT_M : 0.0;
-    const minWorldZ = -OUT_EXT;
-    const maxWorldX = isFullUrban ? (mapW + AVE_EXT_M) : mapW;
-    const maxWorldZ = mapH + OUT_EXT;
+    // Include the complete two junctions and a straight repeat beyond each bend.
+    const minWorldX = isFullUrban ? -48 : 0;
+    const minWorldZ = isFullUrban ? -22 : 0;
+    const maxWorldX = isFullUrban ? mapW+38 : mapW;
+    const maxWorldZ = isFullUrban ? mapH+28 : mapH;
     const seedBase = (((state.rngSeed || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `astra5_v1:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `fin3_roads:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     const hash2i = (ix, iz, salt = 0) => {
       let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + Math.imul((seedBase + salt) | 0, 1442695041);
@@ -5765,7 +5767,7 @@ export class Renderer3D {
       }
       playerTanks.sort((a, b) => a.x - b.x);
     }
-    const aveZebraCentersX = isFullUrban ? [-1.15, 29] : [0.2, mapW - 0.2];
+    const aveZebraCentersX = isFullUrban ? [-1.15, 29, 47.8] : [0.2, mapW - 0.2];
 
     const isClearOfSpawns = (cx, cz, minD = 1.45) => {
       if (Math.hypot(cx - hqWx, cz - hqWz) < minD) return false;
@@ -5826,10 +5828,10 @@ export class Renderer3D {
       tankTrackSplines.push({
         gauge: 1.65,
         trackW: 0.19,
-        cornerRadius: 2.2,
+        cornerRadius: 1.8,
         points: [
-          [Math.min(cMid.centerWx - 1.5, cLeft.centerWx + 3.6), aveTopZ + 1.85],
-          [cLeft.centerWx + 0.14, aveTopZ + 1.55],
+          [cLeft.centerWx - 2.4, aveTopZ + 1.45],
+          [cLeft.centerWx + 0.10, aveTopZ + 1.38],
           [cLeft.centerWx + 0.12, Math.max(northCenterZ + 1.2, aveTopZ - 4.8)]
         ]
       });
@@ -5996,7 +5998,7 @@ export class Renderer3D {
 
       // 2) Additional Frontline Impact Craters strictly on open street carriageways (clear of spawns, poles & all new building walls!)
       const potholeBands = [
-        { zMin: aveTopZ + 2.15, zMax: aveTopZ + 3.55, xCenter: clamp(cLeft.centerWx - 3.6, 3.2, 10.5), rad: 0.68, depth: 0.0096, offCellCenter: false },
+        { zMin: aveTopZ + 2.85, zMax: aveTopZ + 3.65, xCenter: 3.35, xMax: 3.72, rad: 0.68, depth: 0.0096, offCellCenter: false },
         { zMin: Math.max(northSpanMaxZ + 0.8, midZ - 0.8), zMax: Math.min(aveTopZ - 1.8, midZ + 0.8), xCenter: cMid.centerWx + 0.05, rad: 0.58, depth: 0.0092, offCellCenter: false },
         { zMin: aveTopZ + 2.15, zMax: aveTopZ + 3.50, xCenter: clamp(cRight.centerWx - 2.6, mapW - 9.0, mapW - 6.2), rad: 0.68, depth: 0.0096, offCellCenter: false }
       ];
@@ -6006,8 +6008,8 @@ export class Renderer3D {
         let placed = false;
         for (let step = 0; step < 26 && !placed; step++) {
           const dir = (step & 1) ? 1 : -1;
-          const dx = Math.ceil(step * 0.5) * 0.54 * dir;
-          const tx = clamp(pb.xCenter + dx, 2.2, mapW - 2.2);
+          const dx = (step === 0 ? 0 : Math.ceil(step * 0.5) * 0.54 * dir);
+          const tx = clamp(pb.xCenter + dx, 2.2, pb.xMax ?? (mapW - 2.2));
           for (let iz = 0; iz < 5 && !placed; iz++) {
             const tz = lerp(pb.zMin, pb.zMax, iz / 4);
             if (!isClearOfSpawns(tx, tz, 1.38) || !isClearOfPoles(tx, tz, 1.22)) continue;
@@ -6060,9 +6062,13 @@ export class Renderer3D {
     const milledRepairPatches = [];
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
+      const seX0 = BAKHMUT_ROADS.seX, seSlp = BAKHMUT_ROADS.seGrade;
       halfLaneStrips.push(
         { x0: minWorldX + 0.5, z0: aveTopZ + 1.55, x1: maxWorldX - 0.5, z1: aveTopZ + 1.55, width: 3.10, toneKind: 'light_coarse' },
-        { x0: minWorldX + 0.5, z0: aveTopZ + 4.85, x1: maxWorldX - 0.5, z1: aveTopZ + 4.85, width: 3.15, toneKind: 'dark_fine' },
+        { x0: minWorldX + 0.5, z0: aveTopZ + 4.85, x1: 36.2, z1: aveTopZ + 4.85, width: 3.15, toneKind: 'dark_fine' },
+        { x0: 46.2, z0: aveTopZ + 4.85, x1: maxWorldX - 0.5, z1: aveTopZ + 4.85, width: 3.15, toneKind: 'dark_fine' },
+        { x0: seX0 - 1.62, z0: 27.6, x1: seX0 - 1.62 + (55.5 - 27.6) * seSlp, z1: 55.5, width: 3.12, toneKind: 'dark_fine' },
+        { x0: seX0 + 1.62, z0: 27.6, x1: seX0 + 1.62 + (55.5 - 27.6) * seSlp, z1: 55.5, width: 3.12, toneKind: 'light_coarse' },
         { x0: 1.5, z0: northCenterZ, x1: mapW - 1.5, z1: northCenterZ, width: 2.35, toneKind: 'light_coarse' }
       );
       for (let ci = 0; ci < nsCorridors.length; ci++) {
@@ -6442,6 +6448,7 @@ export class Renderer3D {
 
     if (isFullUrban) {
       emitPlayableAvenueAndPo2Curbs3D(mb, hash2i);
+      emitAvenueApproaches3D(mb);
     }
 
     const built = mb.vertexCount > 0 ? mb.build() : null;
@@ -8714,22 +8721,52 @@ export class Renderer3D {
     const bldgs = this._buildings;
     let bTgt = null;
     let maxIntermRoofY = -Infinity;
+    const isTargetBldgRec = (b) => {
+      if (!b) return false;
+      if (b.gx === tGx && b.gy === tGy) return true;
+      const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+      const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+      const bHw = Math.max(0.96, (b.facadeSpec?.w || 1.92) * 0.5);
+      const bHd = Math.max(0.96, (b.facadeSpec?.d || 1.92) * 0.5);
+      return Math.abs(txCenter - bCx) <= bHw && Math.abs(tzCenter - bCz) <= bHd;
+    };
     if (Array.isArray(bldgs) && bldgs.length > 0) {
       for (let i = 0; i < bldgs.length; i++) {
         const b = bldgs[i];
         if (!b) continue;
-        if (b.gx === tGx && b.gy === tGy) {
+        if (isTargetBldgRec(b)) {
           bTgt = b;
           continue;
         }
         if (b.gx === fGx && b.gy === fGy) continue;
-        const relX = b.wx - startWx;
-        const relZ = b.wz - startWz;
-        const proj = relX * directDirX + relZ * directDirZ;
-        const perp = Math.abs(-relX * directDirZ + relZ * directDirX);
-        if (proj >= -0.6 && proj <= directDist + 0.6 && perp <= 1.85) {
-          const rY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
-          if (rY > maxIntermRoofY) maxIntermRoofY = rY;
+        const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+        const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+        const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5);
+        const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5);
+        // Sample 24 points along direct flight corridor against full multi-cell 1-464 building AABB (+1.25 m lateral weave pad)
+        for (let si = 1; si < 24; si++) {
+          const sf = si / 24;
+          const sx = startWx + rdx * sf;
+          const sz = startWz + rdz * sf;
+          if (Math.abs(sx - bCx) <= bHw + 1.25 && Math.abs(sz - bCz) <= bHd + 1.25) {
+            const rY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
+            if (rY > maxIntermRoofY) maxIntermRoofY = rY;
+            break;
+          }
+        }
+      }
+    }
+    // Grid-level safety check for any intermediate building/urban_block cell along route
+    if (!Number.isFinite(maxIntermRoofY) && state?.grid) {
+      for (let si = 1; si < 20; si++) {
+        const sf = si / 20;
+        const cgx = Math.floor((startWx + rdx * sf) / TILE_WORLD_SIZE);
+        const cgy = Math.floor((startWz + rdz * sf) / TILE_WORLD_SIZE);
+        if ((cgx === fGx && cgy === fGy) || (cgx === tGx && cgy === tGy)) continue;
+        const cType = state.grid?.[cgy]?.[cgx]?.type;
+        if (cType === 'building' || cType === 'urban_block') {
+          maxIntermRoofY = 16.5;
+          break;
         }
       }
     }
@@ -8792,8 +8829,12 @@ export class Renderer3D {
           const py = gorkaPeakY + (impWy - gorkaPeakY) * du;
           for (let bi = 0; bi < bldgs.length; bi++) {
             const b = bldgs[bi];
-            if (!b || (b.gx === tGx && b.gy === tGy)) continue;
-            if (Math.abs(px - b.wx) <= 1.06 && Math.abs(pz - b.wz) <= 1.06) {
+            if (!b || isTargetBldgRec(b)) continue;
+            const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+            const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+            const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.08;
+            const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.08;
+            if (Math.abs(px - bCx) <= bHw && Math.abs(pz - bCz) <= bHd) {
               const bRoof = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
               minClr = Math.min(minClr, py - bRoof);
             }
@@ -8829,7 +8870,11 @@ export class Renderer3D {
       for (let bi = 0; bi < bldgs.length; bi++) {
         const b = bldgs[bi];
         if (!b) continue;
-        if (Math.abs(jamCrashWx - b.wx) <= 1.04 && Math.abs(jamCrashWz - b.wz) <= 1.04) {
+        const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+        const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+        const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.06;
+        const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.06;
+        if (Math.abs(jamCrashWx - bCx) <= bHw && Math.abs(jamCrashWz - bCz) <= bHd) {
           const bRoof = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4) + 0.06;
           if (bRoof > jamCrashWy) jamCrashWy = bRoof;
         }
@@ -8905,13 +8950,20 @@ export class Renderer3D {
         wy = lerp(spec.gorkaPeakY, spec.impWy, dProg);
       }
 
-      // Hard geometric roof-envelope guard across all non-target buildings (`buildingClipFrames === 0`)
+      // Hard geometric roof-envelope guard across all non-target multi-cell buildings (`buildingClipFrames === 0`)
       if (Array.isArray(bldgs) && tu < 0.985) {
         for (let bi = 0; bi < bldgs.length; bi++) {
           const b = bldgs[bi];
-          if (!b || (b.gx === spec.tGx && b.gy === spec.tGy)) continue;
+          if (!b) continue;
+          const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+          const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+          const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5);
+          const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5);
+          const isTgtB = (b.gx === spec.tGx && b.gy === spec.tGy) ||
+            (spec.isBuildingTarget && Math.abs(spec.impWx - bCx) <= bHw && Math.abs(spec.impWz - bCz) <= bHd);
+          if (isTgtB) continue;
           if (tu < 0.08 && b.gx === spec.fGx && b.gy === spec.fGy) continue;
-          if (Math.abs(wx - b.wx) <= 1.06 && Math.abs(wz - b.wz) <= 1.06) {
+          if (Math.abs(wx - bCx) <= bHw + 0.08 && Math.abs(wz - bCz) <= bHd + 0.08) {
             const rY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4) + 0.55;
             if (wy < rY) wy = rY;
           }
@@ -8932,7 +8984,11 @@ export class Renderer3D {
         for (let bi = 0; bi < bldgs.length; bi++) {
           const b = bldgs[bi];
           if (!b) continue;
-          if (Math.abs(wx - b.wx) <= 1.06 && Math.abs(wz - b.wz) <= 1.06) {
+          const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+          const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+          const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.08;
+          const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.08;
+          if (Math.abs(wx - bCx) <= bHw && Math.abs(wz - bCz) <= bHd) {
             const rY = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4) + 0.08;
             if (wy < rY) wy = rY;
           }
@@ -9048,7 +9104,11 @@ export class Renderer3D {
           for (let bi = 0; bi < bldgs.length; bi++) {
             const b = bldgs[bi];
             if (!b) continue;
-            if (Math.abs(px - b.wx) <= 1.04 && Math.abs(pz - b.wz) <= 1.04) {
+            const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+            const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+            const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.06;
+            const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.06;
+            if (Math.abs(px - bCx) <= bHw && Math.abs(pz - bCz) <= bHd) {
               const rTop = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
               if (rTop > localFloor) localFloor = rTop;
             }
@@ -11243,6 +11303,19 @@ export class Renderer3D {
 
   _hasDirectSquadLos(state, viewer, enemy) {
     if (!state || !viewer || !enemy) return false;
+    const vDef = UNIT_TYPES[viewer.typeId];
+    if (
+      viewer.typeId === 'fpv' ||
+      viewer.typeId === 'fpv_fiber' ||
+      viewer.typeId === 'uav' ||
+      viewer.typeId === 'rec' ||
+      viewer.typeId === 'bmb' ||
+      viewer.typeId === 'mor' ||
+      vDef?.category === 'drone' ||
+      vDef?.abilities?.includes('indirect')
+    ) {
+      return true;
+    }
     if (Math.max(Math.abs(enemy.x - viewer.x), Math.abs(enemy.y - viewer.y)) <= 1) return true;
     return hasLos(state, viewer.x, viewer.y, enemy.x, enemy.y);
   }
@@ -16216,6 +16289,9 @@ export class Renderer3D {
   }
 
   applyScenarioInitialOverviewPose(state = this._lastState, immediate = false) {
+    if (immediate && !this._startingFlyover && this.flyover?.isActive?.()) {
+      this.flyover.cancel();
+    }
     const cam = this.camera;
     if (!cam || !state || state.scenarioId !== 'bakhmut') return false;
     const b = this.getOverviewZoomBounds(state);
@@ -19396,31 +19472,16 @@ export class Renderer3D {
         endWy = rawEy + Math.max(1.25, a1?.y || 1.65);
         hasBuildingEndpoint = true;
       }
-      const dxW = rawEx - rawSx;
-      const dzW = rawEz - rawSz;
-      const lenW = Math.hypot(dxW, dzW) || 1;
-      const perpX = -dzW / lenW;
-      const perpZ = dxW / lenW;
-      const swapTravelYaw = Math.atan2(-dzW, dxW);
-      const swapDurationMs = isVeh ? 1050 : 850;
-      const swapLaneSign = opts.swapLaneSign === -1 ? -1 : 1;
-      const swapAmp = isVeh ? 0.34 : 0.26;
+      const swapDurationMs = 900 + 360 * (pts.length - 2);
+      const swapAmp = isVeh ? 0.52 : 0.36;
       this._unitMarches.set(unit.uid, {
         path: pts,
         typeId: tid,
         isSwap: true,
-        swapLaneSign,
         swapAmp,
         hasBuildingEndpoint,
-        startWx: rawSx,
         startWy,
-        startWz: rawSz,
-        endWx: rawEx,
         endWy,
-        endWz: rawEz,
-        perpX,
-        perpZ,
-        swapTravelYaw,
         segIdx: 0,
         segT: 0,
         elapsed: 0,
@@ -22041,8 +22102,8 @@ export class Renderer3D {
     }
     if (mode === 'mg') {
       this.recordFiringPositionCasings(state, fromX, fromY, toX, toY);
-    } else if ((mode === 'grenade' || mode === 'rpg') && !opts?.isWallBreach) {
-      this.recordFacadeBlastScar(state, toX, toY, fromX, fromY, mode === 'rpg' ? 1.25 : 0.96);
+    } else if (mode === 'rpg' && !opts?.isWallBreach) {
+      this.recordFacadeBlastScar(state, toX, toY, fromX, fromY, 1.25);
     }
 
     if (opts?.penetration && (mode === 'mg' || !mode)) {
@@ -22094,6 +22155,19 @@ export class Renderer3D {
       }
     }
     if (bx == null || by == null) return false;
+    // Never spawn floating single-tile facade breach meshes on multi-cell 1-464 panel blocks or open multi-cell ruins!
+    const bRec = this._buildingCutMap?.get?.(`${bx},${by}`) || null;
+    if (
+      !bRec ||
+      bRec.facadeSpec?.multiCellRuinAnchor ||
+      Math.abs(bRec.facadeSpec?.cxOff || 0) > 0.05 ||
+      Math.abs(bRec.facadeSpec?.czOff || 0) > 0.05 ||
+      (bRec.facadeSpec?.w || 0) > 2.2 ||
+      (bRec.facadeSpec?.d || 0) > 2.2 ||
+      state.grid?.[by]?.[bx]?.sealedRubble
+    ) {
+      return false;
+    }
     const [bwx, bwy0, bwz] = tileToWorld3D(bx, by, getElevation(state, bx, by));
     const groundY = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(bwx, bwz) : bwy0;
     const seed = ((bx * 31 + by * 17 + this._totalBattleScarsRecorded * 13) & 255) / 255;
@@ -22164,21 +22238,25 @@ export class Renderer3D {
     gl.uniform1f(P.u.uEmissive, 0.0);
     gl.uniform1f(P.u.uAlpha, 1.0);
 
-    // 1. Sculpted 3D ragged ground crater rims over every blast crater in fixed 24-slot ring pool (0 GC, frustum + 28m LOD!)
+    // 1. Sculpted 3D ragged ground crater rims over every blast crater in fixed 24-slot ring pool (0 GC, frustum + 28m LOD + 1.45m near-cam guard!)
     const eye = this.camera?.eyePos;
     const frustum = this.camera?.frustum;
+    const inSqScars = this.isSquadCamActive();
     const scArr = this.vfx?._scorchMarks;
     if (craterBuf && Array.isArray(scArr) && scArr.length > 0) {
       let boundCrater = false;
       for (let i = 0; i < scArr.length; i++) {
         const sc = scArr[i];
         if (!sc || !sc.crater) continue;
+        const baseY = Number.isFinite(sc.baseY) ? sc.baseY : (sc.y - (sc.yOffset || 0.118));
         if (eye) {
           const dx = sc.x - eye[0];
+          const dy = (baseY + 0.05) - eye[1];
           const dz = sc.z - eye[2];
-          if (dx * dx + dz * dz > 784) continue; // >28m far LOD cull
+          const d2 = dx * dx + dz * dz;
+          if (d2 > 784) continue; // >28m far LOD cull
+          if (inSqScars && (d2 + dy * dy) < 2.1025) continue; // <1.45m SquadCam near-camera guard
         }
-        const baseY = Number.isFinite(sc.baseY) ? sc.baseY : (sc.y - (sc.yOffset || 0.118));
         if (frustum && !frustumIntersectsSphere(frustum, sc.x, baseY + 0.1, sc.z, 1.45)) continue;
         if (!boundCrater) {
           this._bindPbrAttribs(P, craterBuf);
@@ -22195,7 +22273,7 @@ export class Renderer3D {
       }
     }
 
-    // 2. Sculpted 3D shell-breach holes & shattered brick/concrete spall on hit building facades (0 GC, frustum + 28m LOD!)
+    // 2. Sculpted 3D shell-breach holes & shattered brick/concrete spall on hit building facades (0 GC, frustum + 28m LOD + 1.45m near-cam guard!)
     if (breachBuf && Array.isArray(this._facadeScars)) {
       let boundBreach = false;
       for (let i = 0; i < this._facadeScars.length; i++) {
@@ -22207,11 +22285,16 @@ export class Renderer3D {
           fs.bRec = null;
           continue;
         }
+        const bKeyFs = `${fs.bx},${fs.by}`;
         if (fs.bRec && fs.bRec.currentCut >= 0.35) continue;
+        if (inSqScars && (this._squadNearCameraFullCullKeys?.has?.(bKeyFs) || this._squadOrbitCutKeys?.has?.(bKeyFs))) continue;
         if (eye) {
           const dx = fs.wx - eye[0];
+          const dy = fs.wy - eye[1];
           const dz = fs.wz - eye[2];
-          if (dx * dx + dz * dz > 784) continue; // >28m far LOD cull
+          const d2 = dx * dx + dz * dz;
+          if (d2 > 784) continue; // >28m far LOD cull
+          if ((d2 + dy * dy) < 2.25) continue; // <1.50m hard near-camera guard so 3D spall NEVER blocks lens!
         }
         if (frustum && !frustumIntersectsSphere(frustum, fs.wx, fs.wy, fs.wz, 1.2)) continue;
         if (!boundBreach) {
@@ -22228,7 +22311,7 @@ export class Renderer3D {
       }
     }
 
-    // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast, strict 12m close-LOD!)
+    // 3. Compact brass casings & micro-debris at firing positions (0 GC, 0 raycast, strict 12m close-LOD + 1.42m near-cam guard!)
     if (casingBuf && Array.isArray(this._casingScars)) {
       let boundCasing = false;
       for (let i = 0; i < this._casingScars.length; i++) {
@@ -22236,8 +22319,11 @@ export class Renderer3D {
         if (!cs.active) continue;
         if (eye) {
           const dx = cs.wx - eye[0];
+          const dy = cs.wy - eye[1];
           const dz = cs.wz - eye[2];
-          if (dx * dx + dz * dz > 144) continue; // >12m micro-decor LOD cull
+          const d2 = dx * dx + dz * dz;
+          if (d2 > 144) continue; // >12m micro-decor LOD cull
+          if (inSqScars && (d2 + dy * dy) < 2.02) continue; // <1.42m SquadCam near-camera guard
         }
         if (frustum && !frustumIntersectsSphere(frustum, cs.wx, cs.wy, cs.wz, 0.45)) continue;
         if (!boundCasing) {
@@ -22258,6 +22344,88 @@ export class Renderer3D {
       }
     }
     gl.uniform3f(P.u.uTint, 1, 1, 1);
+  }
+
+  getPostBlastDebrisAudit3D() {
+    const eye = this.camera?.eyePos || [0, 2, 0];
+    const fovRad = ((this.camera?.fovDeg || 45) * Math.PI) / 180;
+    const aspect = Math.max(1.0, (this.viewW || 1920) / Math.max(1, this.viewH || 1080));
+    let activeFloatingDebrisCount = 0;
+    let activeDebrisTotal = 0;
+    let minFragmentCamDistM = 999;
+    let maxFragmentScreenAreaPct = 0;
+    let nearCameraBlockingArtifact = false;
+
+    const checkRenderedFragment = (wx, wy, wz, diamM, isFloating) => {
+      activeDebrisTotal++;
+      if (isFloating) activeFloatingDebrisCount++;
+      const dCam = Math.hypot(wx - eye[0], wy - eye[1], wz - eye[2]);
+      if (dCam < minFragmentCamDistM) minFragmentCamDistM = +dCam.toFixed(3);
+      const frustH = 2.0 * Math.max(0.25, dCam) * Math.tan(fovRad * 0.5);
+      const frustW = frustH * aspect;
+      const areaPct = +(((diamM * diamM) / Math.max(0.01, frustW * frustH)) * 100.0).toFixed(4);
+      if (areaPct > maxFragmentScreenAreaPct) maxFragmentScreenAreaPct = areaPct;
+      if (dCam < 1.40 || areaPct > 1.2) {
+        nearCameraBlockingArtifact = true;
+      }
+    };
+
+    const chips = this.vfx?._concreteChips;
+    if (Array.isArray(chips)) {
+      for (let i = 0; i < chips.length; i++) {
+        const ch = chips[i];
+        if (!ch || !ch.active) continue;
+        const dSq = (ch.x - eye[0]) ** 2 + (ch.y - eye[1]) ** 2 + (ch.z - eye[2]) ** 2;
+        const isFloating = !ch.landed || ch.y > (ch.floorY || 0) + 0.04;
+        if (isFloating) activeFloatingDebrisCount++;
+        if (dSq < 2.1025) continue; // Culled by < 1.45m near-camera guard
+        checkRenderedFragment(ch.x, ch.y, ch.z, (ch.radius || 0.04) * 2.0, false);
+      }
+    }
+
+    const parts = this.vfx?._particles;
+    if (Array.isArray(parts)) {
+      for (let i = 0; i < parts.length; i++) {
+        const p = parts[i];
+        if (!p || p.age >= p.life || p.additive || p.quad === 0) continue;
+        const dCam = Math.hypot(p.x - eye[0], p.y - eye[1], p.z - eye[2]);
+        const isFloating = p.floorY == null || p.y > p.floorY + 0.04;
+        if (isFloating) activeFloatingDebrisCount++;
+        if (dCam < 1.45) continue; // Culled by < 1.45m near-camera guard
+        const t = Math.max(0, Math.min(1, p.age / Math.max(0.01, p.life)));
+        const sz = (p.size0 || 0.05) + ((p.size1 ?? p.size0 ?? 0.03) - (p.size0 || 0.05)) * t;
+        checkRenderedFragment(p.x, p.y, p.z, sz, false);
+      }
+    }
+
+    if (Array.isArray(this._fx3d)) {
+      for (let i = 0; i < this._fx3d.length; i++) {
+        const fx = this._fx3d[i];
+        if (!fx) continue;
+        if (fx.kind === 'era_bricks' || fx.kind === 'roof_bricks' || fx.kind === 'concrete_slabs' || fx.kind === 'casing_eject') {
+          activeFloatingDebrisCount++;
+          activeDebrisTotal++;
+        }
+      }
+    }
+
+    if (Array.isArray(this._facadeScars)) {
+      for (let i = 0; i < this._facadeScars.length; i++) {
+        const fs = this._facadeScars[i];
+        if (!fs || !fs.active) continue;
+        const dSq = (fs.wx - eye[0]) ** 2 + (fs.wy - eye[1]) ** 2 + (fs.wz - eye[2]) ** 2;
+        if (dSq < 2.25) continue; // Culled by < 1.50m near-camera guard
+        checkRenderedFragment(fs.wx, fs.wy, fs.wz, 0.55 * (fs.scale || 1), false);
+      }
+    }
+
+    return {
+      activeFloatingDebrisCount,
+      activeDebrisTotal,
+      minFragmentCamDistM: minFragmentCamDistM > 900 ? null : minFragmentCamDistM,
+      maxFragmentScreenAreaPct,
+      nearCameraBlockingArtifact
+    };
   }
 
   getBattleScarsStats() {
@@ -23576,15 +23744,24 @@ export class Renderer3D {
     // Priority 1 in SquadCam: direct hit-test against visible enemy 2D overhead shields & ambush diamonds (+8px pad, nearest 3D enemy).
     // Priority 2 in SquadCam: nearest-T 3D AABB picking of visible enemies & ambush facades (skipping solid-wall-occluded enemies).
     // Friendly 3D AABBs NEVER intercept the mouse ray — friendly tiles are picked strictly on ground plane so move tiles BEHIND friendly APC/Tank stay 100% clickable!
-    if (inSquadCam && !opts?.terrainOnly) {
+    const allowEnemyBadgePick = Boolean(
+      !opts?.terrainOnly && (
+        inSquadCam ||
+        state.activeActionMode === 'fpv_launch' ||
+        state.activeActionMode === 'fire_mode' ||
+        (selUnitPick && (selUnitPick.typeId === 'fpv' || selUnitPick.typeId === 'fpv_fiber' || selUnitPick.typeId === 'mor'))
+      )
+    );
+    if (allowEnemyBadgePick) {
       const shieldRects = this._lastEnemyShieldRects;
+      const padS = inSquadCam ? 8 : 3;
       if (Array.isArray(shieldRects) && shieldRects.length > 0 && Number.isFinite(sx) && Number.isFinite(sy)) {
         let bestShieldTile = null;
         let bestShieldDist = Infinity;
         for (let si = 0; si < shieldRects.length; si++) {
           const sr = shieldRects[si];
           if (!sr) continue;
-          if (sx >= sr.x0 - 8 && sx <= sr.x1 + 8 && sy >= sr.y0 - 8 && sy <= sr.y1 + 8) {
+          if (sx >= sr.x0 - padS && sx <= sr.x1 + padS && sy >= sr.y0 - padS && sy <= sr.y1 + padS) {
             const d3 = Number.isFinite(sr.dist3D) ? sr.dist3D : 0;
             if (d3 < bestShieldDist) {
               bestShieldDist = d3;
@@ -25128,7 +25305,7 @@ export class Renderer3D {
             for (let k = 0; k < 33; k++) trimmedF[tfWp++] = fenceFinal[fi + k];
           }
           fenceFinal = trimmedF.subarray(0, tfWp);
-          const extF = new Float32Array([[-92,27.98],[30.02,35.22],[43.85,88.0]]
+          const extF = new Float32Array(SOUTH_RAIL_SPANS
             .reduce((mb,[lo,hi]) => (mb.addBox((lo+hi)/2,.18,mapHWorldSt+.39,hi-lo,.36,.245,[.115,.124,.136],
               {topCol:[.183,.19,.205],heat:-14,noBottom:true}), mb), new MeshBuilder3D()).build());
           if (extF.length > 0) {
@@ -26923,9 +27100,6 @@ export class Renderer3D {
       const parapetC = tintOut(palRoofParapet, cx, cz, 0.022);
       const parapetTopC = tintOut(palRoofParapetTop, cx, cz, 0.022);
       const voidC = tintOut(palWinVoid, cx, cz, 0.012);
-      const glassC = tintOut(palWinGlass, cx, cz, 0.014);
-      const recessC = tintOut(palWinRecess, cx, cz, 0.018);
-      const loggiaC = tintOut(palLoggiaDark, cx, cz, 0.012);
       const sillC = tintOut(palWinSill, cx, cz, 0.018);
       const dOut = distOutsideFence(cx, cz);
 
@@ -27223,6 +27397,14 @@ export class Renderer3D {
 
       // Low dark-grey concrete plinth + visible camera-facing mortar-seam backing quads (0 hidden interior/rear faces!)
       const emitCoreFaces = (xA, xB, zA, zB, yA, yB, col) => {
+        // Set the backing behind the recessed glass. Keep the buried plinth
+        // and any exposed interior wall at the original breach coordinates.
+        if (yA >= plinthTop) {
+          if (xA === cx-w/2) xA += .13;
+          if (xB === cx+w/2) xB -= .13;
+          if (zA === cz-d/2) zA += .13;
+          if (zB === cz+d/2) zB -= .13;
+        }
         emitWallPaneQuad(targetMb, 'S', zB, xA, xB, gy + yA, gy + yB, col, 0.08, 0.0);
         if (!cullRearN) emitWallPaneQuad(targetMb, 'N', zA, xA, xB, gy + yA, gy + yB, col, 0.08, 0.0);
         if (!cullOuterW) emitWallPaneQuad(targetMb, 'W', xA, zA, zB, gy + yA, gy + yB, col, 0.08, 0.0);
@@ -27307,47 +27489,31 @@ export class Renderer3D {
       }
 
       const winPitch = (dOut > 26.0 && !plinthTargetMb) ? 1.18 : 0.96;
-      const isEndWallX = alongX && d <= 4.05;
-      // Exact window axes per Pass 1c: NE-1 = 7 windows (`northBreach`), NE-2 = 4 front x 6 side (`wideNeShell`), NE-3 = 2 front x 4 side (`graphite`, 12.8 m deep)!
-      const colsX = northBreach ? 7 : wideNeShell ? 4 : graphite ? 2 : clamp(Math.round((w - 0.24) / winPitch), 3, 10);
-      const colsZ = wideNeShell ? 6 : graphite ? 4 : (isEndWallX ? 2 : clamp(Math.round((d - 0.24) / winPitch), 4, alongZ ? 27 : 10));
+      // Retain the exact blast axes of NE-1 and NE-2 on both sides of the roof.
+      const colsX = northBreach ? 7 : wideNeShell ? 4 : clamp(Math.round((w-.24)/winPitch),3,10);
+      const colsZ = wideNeShell ? 6 : graphite ? 11 : clamp(Math.round((d-.24)/winPitch),3,alongZ ? 27 : 10);
 
-      // Detailed 1-464 face builder for left-upper & rear background 5-story blocks:
-      //   - Narrow end-walls (`isBlindEnd === true`) -> blind two-panel concrete end-wall with central deformation seam & plinth vents
-      //   - Long walls (`isBlindEnd === false`) -> per-panel luma variation, chamfered horizontal seams, T-framed windows & 2-5F deep balconies!
-      const emitDetailedOutskirts1464Face = (face, faceBaseCoord, sgn, spanLen, centerU, nCols, isBlindEnd, hasEntranceDoor, faceSalt) => {
+      const emitDetailedOutskirts1464Face = (face, faceBaseCoord, sgn, spanLen, centerU, nCols, hasEntranceDoor, faceSalt) => {
         const isZFace = face === 'N' || face === 'S';
         const slabPlane = faceBaseCoord + sgn * 0.008;
-        const bevelPlane = faceBaseCoord + sgn * 0.011;
         const recessPlane = faceBaseCoord + sgn * 0.014;
-        const glassPlane = faceBaseCoord + sgn * 0.019;
-        const framePlane = faceBaseCoord + sgn * 0.025;
         const sillPlane = faceBaseCoord + sgn * 0.031;
-        const seamWOut = 0.044;
-        const seamHOut = 0.046;
+        const seamHOut = 0.032;
         const uMinFace = centerU - spanLen * 0.5;
-        const stepU = spanLen / Math.max(1, nCols);
-        const stairCol = hasEntranceDoor ? clamp(Math.floor(nCols * 0.36) + (seed & 1), 1, Math.max(1, nCols - 2)) : -1;
-        const isSecondaryOutFace = (face === 'N') || (face === 'W' && cx < 0) || (face === 'E' && cx > worldW);
-        const emitBalconiesOnFace = !isBlindEnd && dOut <= 42.0 && nCols >= 3;
-        const emitCompactOutBalcony = (uMid, yBot, bW, isCharred, pHashB) => {
-          const bCol = isCharred ? [0.14, 0.145, 0.152] : [[0.32, 0.33, 0.34], [0.39, 0.31, 0.23], [0.31, 0.34, 0.30], [0.42, 0.41, 0.39]][pHashB & 3];
-          const bD = 0.34, bH = 0.34;
-          const cOut = faceBaseCoord + sgn * (0.012 + bD * 0.5);
-          targetMb.addBox(isZFace ? uMid : cOut, yBot + 0.045, isZFace ? cOut : uMid, isZFace ? bW : bD, 0.09, isZFace ? bD : bW, [0.28, 0.29, 0.30], { noBottom: false, spec: 0.10 });
-          targetMb.addBox(isZFace ? uMid : cOut, yBot + 0.09 + bH * 0.5, isZFace ? cOut : uMid, isZFace ? bW : bD, bH, isZFace ? bD : bW, bCol, { topCol: [0.12, 0.13, 0.14], noBottom: true, spec: 0.11 });
-        };
+        const stepU = spanLen / nCols;
+        const stairCol = hasEntranceDoor ? (northBreach ? 2 : Math.floor(nCols/2)) : -1;
+        const besideShelter = face === 'S' && cx < 0 && faceBaseCoord > 18.7 && faceBaseCoord < 19;
         const trim = (u,y,width,height,depth,col) => {
           const a = faceBaseCoord + sgn*(0.01+depth/2);
           targetMb.addBox(isZFace?u:a,y,isZFace?a:u,isZFace?width:depth,height,isZFace?depth:width,col,{noBottom:true});
         };
-        if (!graphite && !tornRoof && !hasRightEndBreach && !leftEastBreach && !wideNeShell) {
+        if (!tornRoof && !hasRightEndBreach && !leftEastBreach && !wideNeShell) {
           trim(centerU,gy+bodyH-0.035,spanLen,0.07,0.12,wallAltC);
         }
 
         // Basement plinth vents (`продухи`)
         for (let c = 0; c < nCols; c++) {
-          if (c === stairCol || (!isBlindEnd && (c & 1) === 1)) continue;
+          if (c === stairCol || (c & 1) === 1) continue;
           const vMid = uMinFace + (c + 0.5) * stepU;
           if (avenue5FCrater && face === 'S' && vMid < cx - w / 2 + 0.95) continue;
           if (wideNeShell && face === 'S' && vMid < wideNeBreakX) continue;
@@ -27360,15 +27526,14 @@ export class Renderer3D {
           const pH = pY1 - pY0;
 
           for (let c = 0; c < nCols; c++) {
-            const leftHalf = (isBlindEnd && c === 1) ? 0.032 : (seamWOut * 0.5);
-            const rightHalf = (isBlindEnd && c === 0) ? 0.032 : (seamWOut * 0.5);
+            const leftHalf = c ? .016 : 0;
+            const rightHalf = c+1 < nCols ? .016 : 0;
             const pU0 = uMinFace + c * stepU + leftHalf;
             const pU1 = uMinFace + (c + 1) * stepU - rightHalf;
             if (pU1 - pU0 < 0.08) continue;
             const pMidU = (pU0 + pU1) * 0.5;
             const pW = pU1 - pU0;
-            const emitBalconiesOnBay = emitBalconiesOnFace && !graphite && !wideNeShell;
-            const minBreachFl = northBreach ? 0 : (leftEastBreach ? 2 : 2);
+            const minBreachFl = northBreach ? 0 : 2;
             const missingWideNe = wideNeShell && fl >= 1 && (
               (face === 'S' && pMidU < wideNeBreakX) ||
               (face === 'W' && pMidU > wideNeBreakZ)
@@ -27387,176 +27552,86 @@ export class Renderer3D {
               continue;
             }
             const scorchAdj = (
-              (graphite && ((floors === 4 && fl >= 2 && face === 'S' && pMidU < cx - w / 2 + 2.8) || (fl >= 2 && (c + fl * 3) % 5 === 0))) ||
-              (wideNeShell && (fl >= 1 && pMidU < wideNeBreakX + 0.75)) ||
+              (wideNeShell && fl >= 1 && ((face === 'S' && pMidU < wideNeBreakX+.75) || (face === 'W' && pMidU > wideNeBreakZ-.75))) ||
               (leftEastBreach && ((face === 'E' && pMidU > breakZ - 1.15 && pMidU < leftBreachZ1 + 1.05 && fl >= 2))) ||
               (missingRight && fl === minBreachFl - 1) ||
               (hasRightEndBreach && !leftEastBreach && face === 'S' && pMidU > breakX - 0.95 && fl >= 2) ||
               (tornRoof && ((face === 'S' && pMidU < avCutX + 0.88) || (avenue5FCrater && fl === 3 && (c + seed) % 2 === 0) || (!avenue5FCrater && fl === floors - 1 && (c + seed) % 2 === 0)))
             );
-            const missing = scorchAdj;
-            const baseSlabC = avenue5FCrater
-              ? panelConcrete1464(outHash(seed * 19 + fl * 31 + faceSalt, c * 17 + fl * 13, 6211))
-              : sampleOutSlabCol(fl, c, faceSalt);
-            const rawPanelC = graphite ? shadeCol(baseSlabC, 0.72) : baseSlabC;
-            const pCol = scorchAdj
-              ? (avenue5FCrater ? [0.165, 0.170, 0.178] : [0.092, 0.091, 0.094])
-              : rawPanelC;
-            const hiCol = [
-              Math.min(0.48, pCol[0] * 1.11),
-              Math.min(0.49, pCol[1] * 1.11),
-              Math.min(0.50, pCol[2] * 1.11)
-            ];
             const pHash = outHash(seed * 23 + fl * 17 + faceSalt, c * 13 + fl * 7, 7411);
-
-            const isNwOpenFireWin = isNwCrater && face === 'E' && !isBlindEnd && !(fl === 0 && c === stairCol) &&
-              ((fl === 1 && (c === 2 || c === 3 || c === 4)) || (fl === 2 && (c === 3 || c === 4)) || (fl === 3 && c === 3));
+            const fireAxis = isNwCrater && face === 'E' && c >= 2 && c <= 4;
+            const isNwOpenFireWin = fireAxis && (fl===1 || (fl===2 && c>=3) || (fl===3 && c===3));
             if (!isNwOpenFireWin) {
-              emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, pY0, pY1, pCol, 0.14, 0.01);
-              emitWallPaneQuad(targetMb, face, bevelPlane, pU0, pU1, pY1 - 0.030, pY1, hiCol, 0.16, 0.01);
-            }
-
-            if (isBlindEnd) continue;
-
-            // Ground-floor stairwell entrance door on designated entrance axis
-            if (fl === 0 && c === stairCol) {
-              const dHalf = Math.min(0.24, pW * 0.30);
-              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - dHalf - 0.03, pMidU + dHalf + 0.03, gy + 0.04, pY1 - 0.07, recessC, 0.08, 0.0);
-              emitWallPaneQuad(targetMb, face, glassPlane, pMidU - dHalf, pMidU + dHalf, gy + 0.04, pY1 - 0.10, plinthC, 0.14, 0.0);
-              emitWallPaneQuad(targetMb, face, framePlane, pMidU - dHalf, pMidU + dHalf, pY1 - 0.22, pY1 - 0.10, voidC, 0.10, 0.0);
-              // Keep the entrance hood inside the sill line behind the bus shelter.
-              const besideShelter = face === 'S' && cx < 0 && faceBaseCoord > 18.7 && faceBaseCoord < 19;
-              trim(pMidU,pY1-0.06,dHalf*2+0.20,0.08,besideShelter ? 0.115 : 0.38,wallAltC);
-              continue;
-            }
-
-            const isStairWin = (c === stairCol && fl >= 1);
-            const wantBalc = !isNwOpenFireWin && emitBalconiesOnBay && fl >= 1 && !isStairWin && (c + seed) % 3 === 0;
-
-            if (wantBalc) {
-              // Projecting 1-464 balcony + dark recessed loggia shadow niche (luma = 14..22) + balcony door/window T-frame!
-              const bW = Math.min(0.90, pW * 0.90);
-              const slabBotY = pY0 - 0.008;
-              const underShadowC = tintOut([0.124, 0.127, 0.132], cx, cz, 0.012);
-
-              // Under-balcony shadow band on wall below + dark shadowed loggia niche behind balcony screen
-              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - bW * 0.52, pMidU + bW * 0.52, Math.max(gy + plinthTop, slabBotY - 0.22), slabBotY, underShadowC, 0.06, 0.0);
-              const logHalfW = bW * 0.44;
-              const logY0 = pY0 + 0.04;
-              const logY1 = pY0 + pH * 0.77;
-              emitWallPaneQuad(targetMb, face, recessPlane, pMidU - logHalfW, pMidU + logHalfW, logY0, logY1, loggiaC, 0.06, 0.0);
-
-              // Dark night glass + faded grey balcony door/window T-frame inside shadowed loggia
-              const bwU0 = pMidU - Math.min(0.26, pW * 0.33);
-              const bwU1 = pMidU + Math.min(0.26, pW * 0.33);
-              const dSplit = bwU0 + (bwU1 - bwU0) * (((pHash >>> 4) & 1) ? 0.42 : 0.58);
-              const wBot = pY0 + pH * 0.30;
-              const wTop = pY0 + pH * 0.73;
-              const fColLog = tintOut(palWinFrameWeath, cx, cz, 0.012);
-              const logSubC = [fColLog[0] * 0.84, fColLog[1] * 0.84, fColLog[2] * 0.84];
-              emitWallPaneQuad(targetMb, face, glassPlane, bwU0, bwU1, wBot, wTop, voidC, 0.12, 0.0);
-              emitWallPaneQuad(targetMb, face, framePlane, dSplit - 0.014, dSplit + 0.014, logY0 + 0.02, wTop, logSubC, 0.12, 0.0);
-              emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, wTop - 0.020, wTop, logSubC, 0.12, 0.0);
-              const trY = wBot + (wTop - wBot) * 0.66;
-              emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, trY - 0.013, trY + 0.013, logSubC, 0.12, 0.0);
-
-              if (isSecondaryOutFace) {
-                emitCompactOutBalcony(pMidU, slabBotY, bW, missing || pHash % 11 === 0, pHash);
-              } else {
-                addPanelBalcony(targetMb,isZFace,sgn,faceBaseCoord,pMidU,slabBotY,bW,pHash,missing || pHash%11===0);
-              }
-              continue;
-            }
-
-            // Standard recessed dark night window with lightweight 6-quad Soviet wooden T-frame & bottom window sill!
-            const wHalf = isStairWin ? Math.min(0.18, pW * 0.24) : Math.min(0.25, pW * 0.30);
-            const wY0 = pY0 + pH * (isStairWin ? 0.22 : 0.21);
-            const wY1 = pY0 + pH * (isStairWin ? 0.69 : 0.82);
-            const wU0 = pMidU - wHalf;
-            const wU1 = pMidU + wHalf;
-            const gCol = ((pHash >>> 4) % 3 === 0) ? voidC : glassC;
-            const fCol = tintOut(((pHash >>> 2) & 1) ? palWinFrameLight : palWinFrameWeath, cx, cz, 0.014);
-            const fB = 0.024;
-            const trY = wY0 + (wY1 - wY0) * (isStairWin ? 0.62 : 0.67);
-
-            if (isNwOpenFireWin) {
-              // Real 0.42 m deep 3D burning apartment pocket behind an open concrete window aperture (ZERO flat orange stickers, outerLitWindowsCount = 0!)
-              const outerP = slabPlane;
-              const charPanel = shadeCol(pCol, 0.72);
-              emitWallPaneQuad(targetMb, face, outerP, pU0, wU0, pY0, pY1, charPanel, 0.10, 0.0);
-              emitWallPaneQuad(targetMb, face, outerP, wU1, pU1, pY0, pY1, charPanel, 0.10, 0.0);
-              emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, pY0, wY0, charPanel, 0.10, 0.0);
-              emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, wY1, pY1, shadeCol(pCol, 0.36), 0.06, 0.0);
-              emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, shadeCol(sillC, 0.58), 0.10, 0.0);
-              // 3D inner concrete window jambs/sill catching soft warm flame bounce (`heat = 0.22..0.26`, ZERO muddy brown!)
-              const revIn = outerP - 0.16;
-              const rmBack = outerP - 0.42;
-              const jamLit = [0.46, 0.21, 0.08];
-              const soffitSoot = [0.020, 0.022, 0.027];
-              targetMb.addQuad([revIn, wY0, wU0], [outerP, wY0, wU0], [outerP, wY1, wU0], [revIn, wY1, wU0], jamLit, archFireMat, 0.26);
-              targetMb.addQuad([outerP, wY0, wU1], [revIn, wY0, wU1], [revIn, wY1, wU1], [outerP, wY1, wU1], jamLit, archFireMat, 0.26);
-              emitUpQuad(targetMb, revIn, wU0, outerP, wU1, wY0 + 0.004, wY0 + 0.004, wY0 + 0.004, wY0 + 0.004, jamLit, archFireMat, 0.22);
-              targetMb.addQuad([revIn, wY1, wU1], [revIn, wY1, wU0], [outerP, wY1, wU0], [outerP, wY1, wU1], soffitSoot, 0.02, 0.0);
-              // Leave the room hollow so the fire can be seen past the near jamb at grazing angles.
-              emitWallPaneQuad(targetMb, 'E', rmBack, pU0, pU1, pY0, pY1, soffitSoot, 0.03, 0);
-              emitDeepEmberCrevice3D(targetMb, outerP - 0.052, wY0, pMidU - 0.028,
-                0.048, wHalf * 0.97, (wY1 - wY0) * 0.97, seed + fl * 31 + c, true);
-              outskirtsFireHearths.push({
-                x: outerP - 0.068,
-                y: wY0 + 0.018,
-                z: pMidU - 0.020,
-                rx: 0.15,
-                rz: wHalf * 0.86,
-                height: (wY1 - wY0) * 1.04,
-                leanX: 0.15,
-                leanZ: 0.0,
-                tongues: 3,
-                intensity: 1.26,
-                smokeTransition: fl === 3 || (fl === 2 && c === 4),
-                isWindowPocket: true,
-                seed: seed + fl * 31 + c
+              // Leave the narrow joint of the perpendicular wings and the
+              // open, fire-damaged stair bays free of projecting slabs.
+              const tightJoint = (wideNeShell && face === 'E' && pMidU > -4) ||
+                (graphite && face === 'W' && pMidU < -.62);
+              const stack = northBreach && isZFace ? c===1 || c===4 :
+                wideNeShell && face==='E' ? c%2===0 :
+                c%3 === (nCols===3 && stairCol!==1 ? 1 : 0);
+              emitPanelBay1464(targetMb,face,faceBaseCoord,pU0,pU1,pY0,pY1,pHash,{
+                stair: c===stairCol, entrance: fl===0 && c===stairCol,
+                hoodDepth: besideShelter ? .115 : .38, charred: scorchAdj || (fireAxis && fl>=1),
+                balcony: fl>0 && stack && c!==stairCol && !tightJoint && !fireAxis
               });
-              // Silhouetted charred broken window mullion & dangling sash shard in front of deep room fire
-              const sashC = [0.016, 0.018, 0.022];
-              emitWallPaneQuad(targetMb, face, outerP - 0.02, pMidU - 0.015, pMidU + 0.015, wY0, wY1, sashC, 0.03, 0.0);
-              emitWallPaneQuad(targetMb, face, outerP - 0.02, wU0, pMidU, trY - 0.014, trY + 0.014, sashC, 0.03, 0.0);
-              // Expressive V-shaped black gunpowder soot plumes climbing up the exterior concrete panels!
-              const vSoot = [0.016, 0.019, 0.024];
-              const vFeather = [0.088, 0.094, 0.104];
-              const pS = outerP + 0.014;
-              // Stop below the next open sill so the soot never covers the fire above.
-              const openAbove = (fl === 1 && c >= 3) || (fl === 2 && c === 3);
-              const hPlume = openAbove ? floorStep - (wY1 - wY0) - 0.035 : 0.68 + (c % 2) * 0.18;
-              targetMb.addQuad([pS, wY1 - 0.02, pMidU], [pS, wY1 - 0.02, wU0 - 0.03], [pS, wY1 + hPlume, wU0 - 0.26], [pS, wY1 + hPlume * 0.78, pMidU - 0.04], vSoot, 0.01, 0.0);
-              targetMb.addQuad([pS, wY1 - 0.02, wU1 + 0.03], [pS, wY1 - 0.02, pMidU], [pS, wY1 + hPlume * 0.80, pMidU + 0.04], [pS, wY1 + hPlume * 1.02, wU1 + 0.26], vFeather, 0.01, 0.0);
-              emitSootPlumeFan3D(targetMb, 'E', outerP, pMidU, wY1 - 0.03, wHalf * 1.10, hPlume * 0.88, (c - 3.0) * 0.12, seed + fl * 47 + c);
               continue;
-            }
-            emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.022, wU1 + 0.022, wY0 - 0.016, wY1 + 0.016, recessC, 0.08, 0.0);
-            emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, sillC, 0.15, 0.0);
-            if (graphite) {
-              const point = (u, h) => isZFace ? [u, h, faceBaseCoord + sgn * 0.028] : [faceBaseCoord + sgn * 0.028, h, u];
-              const scar=(u,h,a,b,lean,col)=>targetMb.addQuad(point(u-a,h),point(u+a,h),
-                point(u+lean+a*.33,h+b),point(u+lean-a*.33,h+b*.9),col,.01,0);
-              if(scorchAdj) for(let k=0;k<4;k++) scar(wU0+.06+k*.105,wY1,.084,
-                .16+.092*k,-.105-.028*k,[.033,.036,.041]);
-              if((c+fl)%3===0 || scorchAdj) for(let k=0;k<6;k++) {
-                const u=pU0+.08+.05*Math.sin(k*31+c), h=pY0+.12+.46*((k*7+c)%11)/11;
-                scar(u,h,.027,.045,.019,[.065,.069,.073]);
-              }
-            }
-            if (missing || pHash%9===0) {
-              emitWallPaneQuad(targetMb,face,framePlane,wU0,wU1,wY1,pY1,recessC,0.06,0);
-              continue;
-            }
-            // `recessPlane` already frames the window border cleanly; emit crisp T-transom + central mullion (`-18` verts/window!)
-            emitWallPaneQuad(targetMb, face, framePlane, wU0 + 0.01, wU1 - 0.01, trY - 0.016, trY + 0.016, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, framePlane, pMidU - 0.016, pMidU + 0.016, wY0, trY - 0.016, fCol, 0.14, 0.0);
-            if (!isSecondaryOutFace) {
-              emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY1 - fB, wY1, fCol, 0.14, 0.0);
             }
 
+            const pCol = sampleOutSlabCol(fl,c,faceSalt);
+            const wHalf = Math.min(.25,pW*.30);
+            const wY0 = pY0+pH*.21, wY1 = pY0+pH*.82;
+            const wU0 = pMidU-wHalf, wU1 = pMidU+wHalf;
+            const trY = wY0+(wY1-wY0)*.67;
+            // Real 0.42 m deep 3D burning apartment pocket behind an open concrete window aperture (ZERO flat orange stickers, outerLitWindowsCount = 0!)
+            const outerP = slabPlane;
+            const charPanel = shadeCol(pCol, 0.72);
+            emitWallPaneQuad(targetMb, face, outerP, pU0, wU0, pY0, pY1, charPanel, 0.10, 0.0);
+            emitWallPaneQuad(targetMb, face, outerP, wU1, pU1, pY0, pY1, charPanel, 0.10, 0.0);
+            emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, pY0, wY0, charPanel, 0.10, 0.0);
+            emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, wY1, pY1, shadeCol(pCol, 0.36), 0.06, 0.0);
+            emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, shadeCol(sillC, 0.58), 0.10, 0.0);
+            // 3D inner concrete window jambs/sill catching soft warm flame bounce (`heat = 0.22..0.26`, ZERO muddy brown!)
+            const revIn = outerP - 0.16;
+            const rmBack = outerP - 0.42;
+            const jamLit = [0.46, 0.21, 0.08];
+            const soffitSoot = [0.020, 0.022, 0.027];
+            targetMb.addQuad([revIn, wY0, wU0], [outerP, wY0, wU0], [outerP, wY1, wU0], [revIn, wY1, wU0], jamLit, archFireMat, 0.26);
+            targetMb.addQuad([outerP, wY0, wU1], [revIn, wY0, wU1], [revIn, wY1, wU1], [outerP, wY1, wU1], jamLit, archFireMat, 0.26);
+            emitUpQuad(targetMb, revIn, wU0, outerP, wU1, wY0 + 0.004, wY0 + 0.004, wY0 + 0.004, wY0 + 0.004, jamLit, archFireMat, 0.22);
+            targetMb.addQuad([revIn, wY1, wU1], [revIn, wY1, wU0], [outerP, wY1, wU0], [outerP, wY1, wU1], soffitSoot, 0.02, 0.0);
+            // Leave the room hollow so the fire can be seen past the near jamb at grazing angles.
+            emitWallPaneQuad(targetMb, 'E', rmBack, pU0, pU1, pY0, pY1, soffitSoot, 0.03, 0);
+            emitDeepEmberCrevice3D(targetMb, outerP - 0.052, wY0, pMidU - 0.028,
+              0.048, wHalf * 0.97, (wY1 - wY0) * 0.97, seed + fl * 31 + c, true);
+            outskirtsFireHearths.push({
+              x: outerP - 0.068,
+              y: wY0 + 0.018,
+              z: pMidU - 0.020,
+              rx: 0.15,
+              rz: wHalf * 0.86,
+              height: (wY1 - wY0) * 1.04,
+              leanX: 0.15,
+              leanZ: 0.0,
+              tongues: 3,
+              intensity: 1.26,
+              smokeTransition: fl === 3 || (fl === 2 && c === 4),
+              isWindowPocket: true,
+              seed: seed + fl * 31 + c
+            });
+            // Silhouetted charred broken window mullion & dangling sash shard in front of deep room fire
+            const sashC = [0.016, 0.018, 0.022];
+            emitWallPaneQuad(targetMb, face, outerP - 0.02, pMidU - 0.015, pMidU + 0.015, wY0, wY1, sashC, 0.03, 0.0);
+            emitWallPaneQuad(targetMb, face, outerP - 0.02, wU0, pMidU, trY - 0.014, trY + 0.014, sashC, 0.03, 0.0);
+            // Expressive V-shaped black gunpowder soot plumes climbing up the exterior concrete panels!
+            const vSoot = [0.016, 0.019, 0.024];
+            const vFeather = [0.088, 0.094, 0.104];
+            const pS = outerP + 0.014;
+            // Stop below the next open sill so the soot never covers the fire above.
+            const openAbove = (fl === 1 && c >= 3) || (fl === 2 && c === 3);
+            const hPlume = openAbove ? floorStep - (wY1 - wY0) - 0.035 : 0.68 + (c % 2) * 0.18;
+            targetMb.addQuad([pS, wY1 - 0.02, pMidU], [pS, wY1 - 0.02, wU0 - 0.03], [pS, wY1 + hPlume, wU0 - 0.26], [pS, wY1 + hPlume * 0.78, pMidU - 0.04], vSoot, 0.01, 0.0);
+            targetMb.addQuad([pS, wY1 - 0.02, wU1 + 0.03], [pS, wY1 - 0.02, pMidU], [pS, wY1 + hPlume * 0.80, pMidU + 0.04], [pS, wY1 + hPlume * 1.02, wU1 + 0.26], vFeather, 0.01, 0.0);
+            emitSootPlumeFan3D(targetMb, 'E', outerP, pMidU, wY1 - 0.03, wHalf * 1.10, hPlume * 0.88, (c - 3.0) * 0.12, seed + fl * 47 + c);
           }
         }
 
@@ -27565,8 +27640,8 @@ export class Renderer3D {
         const frY1 = gy + bodyH;
         if (frY1 > frY0 + 0.02) {
           for (let c = 0; c < nCols; c++) {
-            const leftHalf = (isBlindEnd && c === 1) ? 0.032 : (seamWOut * 0.5);
-            const rightHalf = (isBlindEnd && c === 0) ? 0.032 : (seamWOut * 0.5);
+            const leftHalf = c ? .016 : 0;
+            const rightHalf = c+1 < nCols ? .016 : 0;
             const pU0 = uMinFace + c * stepU + leftHalf;
             const pU1 = uMinFace + (c + 1) * stepU - rightHalf;
             if (pU1 - pU0 < 0.08) continue;
@@ -27576,8 +27651,7 @@ export class Renderer3D {
             if (wideNeShell && ((face === 'S' && mid < wideNeBreakX) || (face === 'W' && mid > wideNeBreakZ))) continue;
             if (leftEastBreach && face === 'E' && mid > breakZ && mid < leftBreachZ1 + 0.25) continue;
             if (!leftEastBreach && hasRightEndBreach && (((face === 'S' || (northBreach && face === 'N')) && mid > breakX - 0.28) || (face === 'E' && (northBreach || mid > breakZ)))) continue;
-            const rawFrCol = sampleOutSlabCol(floors, c, faceSalt);
-            const frCol = graphite ? shadeCol(rawFrCol, 0.72) : rawFrCol;
+            const frCol = sampleOutSlabCol(floors, c, faceSalt);
             emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, frY0, frY1, frCol, 0.14, 0.01);
             if (c % 2 === 0) {
               emitWallPaneQuad(targetMb, face, recessPlane, mid - 0.075, mid + 0.075, frY0 + 0.13, frY0 + 0.21, voidC, 0.06, 0);
@@ -27587,15 +27661,15 @@ export class Renderer3D {
       };
 
       // Emit full 360-degree 1-464 precast panel facades (`S, N, E, W`) on every near outskirts block (ZERO flat blank grey boxes or missing backs!)
-      emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, false, !graphite && !wideNeShell, 709);
+      emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, !graphite, 709);
       if (!cullRearN) {
-        emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, false, false, 701);
+        emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, false, 701);
       }
       if (!cullOuterE && !avenue5FCrater) {
-        emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, isEndWallX, false, 727);
+        emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, alongZ && !isNwCrater, 727);
       }
       if (!cullOuterW && !avenue5FCrater) {
-        emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, !wideNeShell && !graphite && isEndWallX, false, 719);
+        emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, alongZ && !wideNeShell, 719);
       }
 
       if (!tornRoof || avenue5FCrater) emitRoof();
@@ -27623,10 +27697,10 @@ export class Renderer3D {
       const eastStartPlinth = cutPlinthMb.data.length;
       // The rear wing lies wholly north of the playfield.
       const eastHardGuard = {
-        minX: z1 < 0 ? x0-.18 : avenueCorner ? 36.05 : Math.max(36.12, x0 + 0.02),
+        minX: z1 < 0 ? x0-.48 : avenueCorner ? 36.05 : Math.max(36.12, x0 + 0.02),
         maxX: x1 + 0.45,
-        minZ: z0 - 0.15,
-        maxZ: avenueCorner ? 20.24 : Math.min(19.85, z1 + 0.35)
+        minZ: z0 - (z1<0 ? .48 : .15),
+        maxZ: avenueCorner ? 20.24 : Math.min(19.85, z1 + .48)
       };
 
       // Building #6: Second NE background building in smoke (`cz < 1.5`) -> wide ragged 1F..4F/5F blast chasm (ZERO clean grey box!)
@@ -27736,9 +27810,9 @@ export class Renderer3D {
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
     }
 
-    // Step 4a (Section 2): Muted Dark-Grey 5-Story Outskirts 1-464 Panel Block (`wx = 46.80..68.00 m, wz = +9.60..+19.80 m`)
+    // Five-storey Outskirts 1-464 Panel Block (`wx = 46.80..68.00 m, wz = +9.60..+19.80 m`)
     // South of the compacted parking pocket & right of `east_front_ruin` at the right frame edge, with matte dark tar roof & full СРЕЗ <= 0.450 m cut!
-    const emitMutedEastOutskirts5FBlock = (fullMb, plinthMb, cx, cz, w, d) => {
+    const emitEastCourt5FBlock = (fullMb, plinthMb, cx, cz, w, d) => {
       registerStructure(cx, cz, w * 0.50, d * 0.50);
       const gy = outerGroundY(cx, cz);
       const x0 = cx - w * 0.5, x1 = cx + w * 0.5;
@@ -27782,12 +27856,21 @@ export class Renderer3D {
         const side = fOut === 'W' || fOut === 'E';
         emitUpQuad(fullMb, side ? edge : lo, side ? lo + rim : edge, side ? edge + sgn * rim : hi, side ? hi - rim : edge + sgn * rim, yParTop, yParTop, yParTop, yParTop, parTop, 0.05, -14);
       }
+      for (let section=0; section<3; section++) {
+        const x = x0+(section+.56)*w/3;
+        addPanelRoofBox(fullMb,x,yRoof+.01,cz,.85,.67,.62,true);
+        addPanelRoofMast(fullMb,x-.75,yRoof+.01,cz-.62,.86+.08*section);
+        for (const z of [z0+.18,cz+.12]) {
+          addPanelRoofRolls(fullMb,x-3.10,x+2.98,z,z+4.68,yRoof+.005,tarRoll,false);
+        }
+      }
       for (const [vx,vz] of [[x0+2.4,cz-2.2],[x0+2.6,cz+2.3],[x0+6.8,cz-1.8],[cx+2,cz+2],[x1-2,cz-1.8]]) {
         fullMb.addBox(vx,yRoof+.24,vz,.68,.48,.45,wallW,{noBottom:true,heat:-14});
         fullMb.addBox(vx,yRoof+.49,vz,.78,.064,.55,seamDark,{noBottom:true,heat:-14});
         for(let j=0;j<3;j++) {
           const y=yRoof+.12+j*.083;
           emitWallPaneQuad(fullMb,'S',vz+.23,vx-.23,vx+.23,y,y+.048,tarBase,.05,-14);
+          emitWallPaneQuad(fullMb,'N',vz-.23,vx-.23,vx+.23,y,y+.048,tarBase,.05,-14);
         }
       }
     };
@@ -27886,9 +27969,9 @@ export class Renderer3D {
           radius: Math.hypot(x1 - x0, z1 - z0, h) / 2
         });
       };
-      fixture(() => { this._roofLineRange = emitRoofNetwork3D(cutFullMb, cutPlinthMb); });
+      fixture(() => { this._roofLineRange = emitStreetNetwork3D(cutFullMb, cutPlinthMb); });
       fixture(() => { this._trafficLightsTelemetry = emitCityTrafficLights3D(cutFullMb, cutPlinthMb); });
-      fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb, 36.38));
+      fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb, EAST_PO2_X));
       fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb));
       fixture(() => emitBusShelter3D(cutFullMb, cutPlinthMb));
     }
@@ -27920,7 +28003,7 @@ export class Renderer3D {
       }
       const shellStart = cutFullMb.data.length;
       if (sp.eastOutskirtsBlock) {
-        emitMutedEastOutskirts5FBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB);
+        emitEastCourt5FBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB);
       } else if (sp.heavyEastRuin) {
         emitEastBlock(sp,wB,dB,sd);
       } else if (sp.leftFramingWing) {
@@ -27933,9 +28016,7 @@ export class Renderer3D {
           emitSouthStreetscape3D(mb, state.grid, outUnit, cutFullMb);
         }
       } else if (sp.graphite) {
-        // Architectural Pass 1c / 4a — NE-3 (`СВ-Корпус №3`, `wx = 41.55..44.85, wz = -3.45..9.35`):
-        // Narrow 2-window front face extended 12.80 m deep backward (`4` side window axes), full 5F dark tar ruberoid roof (`#171a1e..#1f2328`),
-        // dark concrete parapet, vent shafts & burned soot-charred left courtyard cornice!
+        // NE-3, the perpendicular five-storey wing beside the eastern parking lot.
         emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, false, false, false, false, false, false, true);
       } else {
         emitDamagedMultiStoryBlock(cutFullMb, cutPlinthMb, sp.cx, sp.cz, wB, dB, hB, 3, sd, false, litWinCutMb, sp.northBreach, false, false, false, false, false, sp.graphite);
@@ -28080,7 +28161,7 @@ export class Renderer3D {
       // Iron sections sit above the separate low concrete plinth. The two
       // faces share a metre-space picket pattern, visible from either side.
       const railZ=worldH+.39;
-      for (const [lo,hi] of [[-92,27.98],[30.02,35.22],[43.85,88.0]]) {
+      for (const [lo,hi] of SOUTH_RAIL_SPANS) {
         const steel=[.082,.09,.099];
         for (const dir of [-1,1]) {
           const x=dir<0?hi:lo, end=dir<0?lo:hi;
@@ -28146,6 +28227,9 @@ export class Renderer3D {
       firstSector.plinthStartVert=baseStart;
       this._northernForestTelemetry = {
         sectors: forestSectors.length,
+        cityBlocks: forestSectors.reduce((sum, r) => sum + (r.cityBlocks || 0), 0),
+        floatingTreesCount: forestSectors.reduce((sum, r) => sum + (r.floatingTreesCount || 0), 0),
+        totalOutskirtsTreesCount: forestSectors.reduce((sum, r) => sum + (r.totalOutskirtsTreesCount || 0), 0),
         trees: forestSectors.reduce((s, r) => s + r.treeCount, 0),
         tufts: forestSectors.reduce((s, r) => s + r.tuftCount, 0),
         shrubs: forestSectors.reduce((s, r) => s + r.shrubCount, 0)
@@ -31808,11 +31892,6 @@ export class Renderer3D {
       !uiState.aiRunning &&
       !state.over
     );
-    // Stage 5.14 Node 1.2 & 1.3: Single calm matte tactical green palette (zero green->cyan/blue shifts!)
-    // constrained strictly to flat base geometry at y = baseY + 0.032..0.034 (within 0.028..0.036) & exact cell inset.
-    const REACH_GREEN_OPEN = state.scenarioId === 'bakhmut' ? [0.25, 0.65, 0.36] : [0.23, 0.56, 0.32];
-    const REACH_GREEN_COVER = state.scenarioId === 'bakhmut' ? [0.28, 0.71, 0.40] : [0.26, 0.61, 0.35];
-    const REACH_GREEN_HOVER = state.scenarioId === 'bakhmut' ? [0.38, 0.80, 0.48] : [0.34, 0.72, 0.43];
     const prevMoveGridSnap = this._lastMoveGridVertsSnapshot;
     const prevBakhmutMoveTel = this._bakhmutMoveCellTelemetry;
     const prevEdgesSample = this._lastMoveGridEdgesSample;
@@ -31924,19 +32003,12 @@ export class Renderer3D {
           const gy = m.y | 0;
           if (gx < 0 || gx >= gWGrid || gy < 0 || gy >= gHGrid) continue;
           const occUnit = getUnitAt(state, gx, gy);
-          if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid) continue;
+          if (occUnit && occUnit.alive && occUnit.uid !== sel?.uid && occUnit.uid !== m.swapUnitId) continue;
           const idx = gy * gWGrid + gx;
           if (!inSetGrid[idx]) {
             inSetGrid[idx] = 1;
             uniqueMoveCells++;
             stepGridTileCount++;
-          }
-          if (m.canMineAfterMove && !inSqCamOv) {
-            const elev = getElevation(state, gx, gy);
-            const [wx, wy, wz] = tileToWorld3D(gx, gy, elev);
-            groundBatch.appendBuilder(
-              buildTileOverlayQuad(wx, state.scenarioId === 'bakhmut' ? Y_GRID_FLAT : (wy + Y_GRID_FLAT), wz, S * 0.76, [0.82, 0.89, 0.96], 0, 0.03, 0.68, null, 0.036, true)
-            );
           }
         }
 
@@ -32834,14 +32906,6 @@ export class Renderer3D {
       reusedMovePerimVbo = true;
     }
 
-    // 1b. Calm matte-green cover-magnet highlight when cursor hovers open asphalt beside cover (non-bakhmut overview only)
-    if (!inSqCamOv && state.scenarioId !== 'bakhmut' && !isWeaponAimOv && magT && selHasAp) {
-      const [mx, my, mz] = tileToWorld3D(magT.x, magT.y, getElevation(state, magT.x, magT.y));
-      groundBatch.appendBuilder(
-        buildTileOverlayQuad(mx, my + 0.033, mz, S * 0.90, REACH_GREEN_HOVER, 0, 0.16, 0.74, isSteppeMap ? sampleOverlayYHigh : null, 0.054, !isSteppeMap)
-      );
-    }
-
     this._allyGroundCornerBracketCount = 0;
 
     // 2. Stage 5.3 Node 1A (Variant D): Flat tactical diagonal red hatching + crisp red perimeter + 4 amber corners
@@ -33317,6 +33381,128 @@ export class Renderer3D {
     } else {
       this._lastEwDomeSegments = 0;
       this._lastEwDomePerimeterEdges = 0;
+    }
+
+    // Step 5/5: Aerial Strike Flight Reach & Target Lock Highlighting for БПЛА-1 (`fpv`) & БПЛА-2 (`fpv_fiber`)
+    this._lastFpvRangeZoneTelemetry = {
+      active: false,
+      unitTypeId: null,
+      maxRange: 0,
+      tilesCount: 0,
+      perimeterEdges: 0,
+      targetBracketsCount: 0
+    };
+    const isFpvSelectedOv = Boolean(
+      !isHqMode &&
+      !uiState.cinemaDemoActive &&
+      state.activeTeam === 'player' &&
+      !state.over &&
+      sel &&
+      sel.alive &&
+      sel.team === 'player' &&
+      (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber') &&
+      !sel.acted &&
+      !sel.attacked &&
+      (sel.ap || 0) >= 2 &&
+      (sel.ammo == null || sel.ammo > 0) &&
+      (sel.maxBattery == null || sel.maxBattery <= 0 || (sel.battery ?? 0) > 0)
+    );
+    if (isFpvSelectedOv) {
+      const isFiberFpvOv = sel.typeId === 'fpv_fiber' || Boolean(sel.fiberOptic || sel.ewImmune);
+      const jammedSelfOv = !isFiberFpvOv && Array.isArray(state.ewZones) && state.ewZones.some(
+        (z) => z && z.active !== false && z.team !== sel.team && (Math.abs((z.x ?? 0) - sel.x) + Math.abs((z.y ?? 0) - sel.y)) <= (z.radius || 4)
+      );
+      if (!jammedSelfOv) {
+        const isFpvExplicitAim = Boolean(
+          actMode === 'fpv_launch' ||
+          actMode === 'fire_mode' ||
+          (uiState?.weaponExplicitUid === sel.uid && uiState?.weaponExplicitSlot === 'mg')
+        );
+        const maxR = Number(arg?.maxRange || UNIT_TYPES[sel.typeId]?.range || 6);
+        const minR = Math.max(1, Number(arg?.minRange ?? UNIT_TYPES[sel.typeId]?.minRange ?? 1));
+        const fpvZoneTiles = [];
+        const moveKeySet = new Set();
+        for (let mi = 0; mi < mv.length; mi++) {
+          if (mv[mi]) moveKeySet.add(`${mv[mi].x},${mv[mi].y}`);
+        }
+        const zoneCol = isFiberFpvOv ? [0.98, 0.64, 0.16] : [0.96, 0.56, 0.16];
+        const fillAlpha = isFpvExplicitAim ? 0.088 : 0.054;
+        for (let gy = 0; gy < state.height; gy++) {
+          for (let gx = 0; gx < state.width; gx++) {
+            const dMan = Math.abs(gx - sel.x) + Math.abs(gy - sel.y);
+            if (dMan > maxR) continue;
+            fpvZoneTiles.push({ x: gx, y: gy });
+            if (dMan < minR) continue;
+            const tlT = state.grid?.[gy]?.[gx]?.type;
+            if (tlT === 'building' || tlT === 'urban_block' || tlT === 'water') continue;
+            if (!isFpvExplicitAim && moveKeySet.has(`${gx},${gy}`)) continue;
+            const [wxZ, , wzZ] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
+            const surfYZ = this._surfaceY(state, wxZ, wzZ, 0.022);
+            groundBatch.appendBuilder(buildTileOverlayQuad(wxZ, surfYZ, wzZ, S * 0.94, zoneCol, 0, fillAlpha, 0.0));
+          }
+        }
+        const perimEdges = appendTileSetPerimeter(
+          groundBatch,
+          fpvZoneTiles,
+          zoneCol,
+          0.036,
+          true,
+          0.074,
+          isFpvExplicitAim ? 0.96 : 0.80
+        );
+        // Highlight every spotted attackable enemy target inside aerial flight reach with crisp crimson-amber [ ] lock brackets
+        const lockCol = [1.0, 0.28, 0.20];
+        const halfBrkF = S * 0.46;
+        const armBrkF = S * 0.22;
+        let tgtBrkCount = 0;
+        for (let ai = 0; ai < at.length; ai++) {
+          const tg = at[ai];
+          if (!tg) continue;
+          const enemyHere = getUnitAt(state, tg.x, tg.y);
+          if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
+          const coreChk = canExecutePlayerAttack(state, sel, tg.x, tg.y);
+          if (!coreChk || !coreChk.valid) continue;
+          const ewx = (tg.x + 0.5) * S;
+          const ewz = (tg.y + 0.5) * S;
+          for (let sxC = -1; sxC <= 1; sxC += 2) {
+            for (let szC = -1; szC <= 1; szC += 2) {
+              const kx = ewx + sxC * halfBrkF;
+              const kz = ewz + szC * halfBrkF;
+              const hxB = kx - sxC * armBrkF;
+              const vzB = kz - szC * armBrkF;
+              const ky = this._surfaceY(state, kx, kz, 0.034);
+              emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, 0.036, lockCol, 0.98, 0.032);
+              emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, 0.036, lockCol, 0.98, 0.032);
+            }
+          }
+          tgtBrkCount++;
+          if (!hideAimLines && hov && hov.x === tg.x && hov.y === tg.y) {
+            const [sxF, syF, szF] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
+            const [exF, eyF, ezF] = tileToWorld3D(tg.x, tg.y, getElevation(state, tg.x, tg.y));
+            const dashOptsF = this._mortarDashOpts || (this._mortarDashOpts = { dashed: true, segs: 26, dashDuty: 0.68 });
+            this._appendRibbonArc3D(
+              fireLinesBatch,
+              sxF, syF + 0.55, szF,
+              exF, eyF + 0.65, ezF,
+              8.6,
+              zoneCol,
+              0.032,
+              0.78,
+              false,
+              dashOptsF
+            );
+            fireArcs3dCount++;
+          }
+        }
+        this._lastFpvRangeZoneTelemetry = {
+          active: true,
+          unitTypeId: sel.typeId,
+          maxRange: maxR,
+          tilesCount: fpvZoneTiles.length,
+          perimeterEdges: perimEdges,
+          targetBracketsCount: tgtBrkCount
+        };
+      }
     }
     this._lastPodvozZonePerimeterEdges = 0;
     if (actMode === 'hq_resupply' && !uiState.cinemaDemoActive && Array.isArray(state.units)) {
@@ -34085,21 +34271,8 @@ export class Renderer3D {
       const suppressBakhmutOvHoverBox = Boolean(state.scenarioId === 'bakhmut' || inSqCamOv || isHovClosedUncutBldg);
       if (isCombatAimOrHq || selMarchingOv || selNoActionOv) {
         // Targeting and in-flight orders have their own feedback.
-      } else if (hoverKind === 'move' || hoverKind === 'cover') {
-        if (!isSelfTile && !getUnitAt(state, hov.x, hov.y)) appendMoveReticle();
-      } else if (hoverKind === 'swap') {
-        // Stage 2.16c-fix3 + 2.29: Calm flat cyan-steel (#38BDF8, alpha 0.85) swap cell square seated above road/cutaway floor
-        const yFlatSwap = sqHoverY;
-        const swapHalf = S * 0.5 - 0.08;
-        const swapCol = [56 / 255, 189 / 255, 248 / 255]; // #38BDF8
-        const targetSwapBatch = groundBatch;
-        emitFlatGridQuad(targetSwapBatch, wx - swapHalf, wz - swapHalf, wx + swapHalf, wz - swapHalf, yFlatSwap, 0.026, swapCol, 0.85, 0.0);
-        emitFlatGridQuad(targetSwapBatch, wx + swapHalf, wz - swapHalf, wx + swapHalf, wz + swapHalf, yFlatSwap, 0.026, swapCol, 0.85, 0.0);
-        emitFlatGridQuad(targetSwapBatch, wx + swapHalf, wz + swapHalf, wx - swapHalf, wz + swapHalf, yFlatSwap, 0.026, swapCol, 0.85, 0.0);
-        emitFlatGridQuad(targetSwapBatch, wx - swapHalf, wz + swapHalf, wx - swapHalf, wz - swapHalf, yFlatSwap, 0.026, swapCol, 0.85, 0.0);
-        this._lastHoverBoxFlatEdges = 4;
-        this._lastHoverBoxYSpread = 0;
-        this._lastSwapDoubleEllipseRingsCount = 0;
+      } else if (hoverKind === 'move' || hoverKind === 'cover' || hoverKind === 'swap') {
+        if (!isSelfTile && inActualMoveList) appendMoveReticle();
       } else if (hoverKind === 'swap_blocked') {
         if (!inSqCamOv && !suppressBakhmutOvHoverBox) {
           const hy = getElevation(state, hov.x, hov.y) * ELEV_WORLD_STEP + 0.033;
@@ -35033,7 +35206,7 @@ export class Renderer3D {
     }
     }
 
-    if (!fpvStep.active && !flyStep.staged && !duelStep.active && !storyStep.active && !squadStep.active) {
+    if (!fpvStep.active && !flyStep.active && !flyStep.staged && !duelStep.active && !storyStep.active && !squadStep.active) {
       const isBakhmutOverviewBounds = state.scenarioId === 'bakhmut' && !uiState.isPanorama && !uiState.cinemaDemoActive;
       this.camera.setMapBounds?.(state.width || 18, state.height || 14);
       this.camera.bypassBoundsClamp = Boolean(uiState.isPanorama || uiState.cinemaDemoActive || isBakhmutOverviewBounds);
@@ -36168,9 +36341,24 @@ export class Renderer3D {
           // Smooth zero-alloc dual shoulder-pass swap arc (SquadCam-compatible, no 1-frame teleport)
           const fullU = clamp(march.elapsed / Math.max(1, march.durationMs || 540), 0, 1);
           const ease = fullU * fullU * (3 - 2 * fullU);
-          const side = Math.sin(fullU * Math.PI) * (march.swapAmp || 0.28) * (march.swapLaneSign || 1);
-          wx = march.startWx + (march.endWx - march.startWx) * ease + (march.perpX || 0) * side;
-          wz = march.startWz + (march.endWz - march.startWz) * ease + (march.perpZ || 0) * side;
+          // Round each orthogonal corner between the adjacent segment midpoints.
+          // Both units sample the same curve in reverse, with opposite normals.
+          const path = march.path;
+          const last = path.length - 1;
+          const progress = ease * last;
+          const k = Math.round(progress);
+          const a = path[Math.max(0, k - 1)], b = path[k], c = path[Math.min(last, k + 1)];
+          const t = progress - k + 0.5;
+          const incoming = k === last ? 1 : k === 0 ? 0 : 1 - t;
+          const outgoing = 1 - incoming;
+          const dx = incoming * (b.x - a.x) + outgoing * (c.x - b.x);
+          const dz = incoming * (b.y - a.y) + outgoing * (c.y - b.y);
+          const back = k === last ? k - progress : 0.5 * (1 - t) ** 2;
+          const next = k === 0 ? progress : 0.5 * t * t;
+          const side = Math.sin(fullU * Math.PI) * march.swapAmp / Math.hypot(dx, dz);
+          wx = (b.x + 0.5 + back * (a.x - b.x) + next * (c.x - b.x)) * TILE_WORLD_SIZE - dz * side;
+          wz = (b.y + 0.5 + back * (a.y - b.y) + next * (c.y - b.y)) * TILE_WORLD_SIZE + dx * side;
+          march.swapTravelYaw = Math.atan2(-dz, dx);
           if (!march.hasBuildingEndpoint && typeof this._sampleGroundY === 'function') {
             wy = this._sampleGroundY(wx, wz);
           } else {
@@ -43006,6 +43194,9 @@ export class Renderer3D {
       this._emitStep24AtmosphericFx(state, uiState, isFxPausedNow);
 
       const freezeVfx = typeof window !== 'undefined' && Boolean(window.__gzFreezeAmbientFx);
+      if (this.camera) {
+        this.camera.isSquadCam = Boolean(isSquadCamCutActive);
+      }
       if (!freezeVfx) {
         this.vfx.updateAndRender(isFxPausedNow ? 0 : (effDtMs * 0.001), this._fxAnimTimeSec || timeSec, this.camera, sh, this.textures, state, activeFireAnchors, flirModeVal);
       }
@@ -43066,7 +43257,7 @@ export class Renderer3D {
       // Stage 2.28: Smooth 65% opacity attenuation for move perimeter & internal dashed grid in SquadCam (0 extra shaders / 0 VBO rebuilds)
       const flatLinesSquadDim = 1.0 - 0.35 * clamp(this._squadBlend || 0, 0.0, 1.0);
 
-      // 1) Translucent movement plates with 8 cm gaps (`terrain:grid`):
+      // 1) Translucent movement plates with 7 cm gaps (`terrain:grid`):
       //    Strictly restricted to Player Turn + active allied unit (`enemyMoveTilesRendered === 0`).
       const allowMoveGridDraw = Boolean(
         state.activeTeam === 'player' &&
@@ -43092,7 +43283,12 @@ export class Renderer3D {
         this._bindPbrAttribs(Ov, ovArtyTelegraphsFill);
         gl.drawArrays(gl.TRIANGLES, 0, ovArtyTelegraphsFill.count);
       }
-      if (!hideGroundOverlaysDiag && ovGround && ovGround.count > 0 && this._isMapPointerHoverActive(state, uiState)) {
+      const hasPersistentZoneGroundOv = Boolean(
+        this._lastFpvRangeZoneTelemetry?.active ||
+        (this._lastEwDomeSegments || 0) > 0 ||
+        state?.activeActionMode === 'hq_resupply'
+      );
+      if (!hideGroundOverlaysDiag && ovGround && ovGround.count > 0 && (hasPersistentZoneGroundOv || this._isMapPointerHoverActive(state, uiState))) {
         gl.depthFunc(gl.LEQUAL);
         if (hasHardwareStencil && this._lastCircularHoverReticle3DActive) gl.stencilFunc(gl.EQUAL, 0, 0x06);
         this._bindPbrAttribs(Ov, ovGround);
@@ -44699,7 +44895,11 @@ export class Renderer3D {
                   for (let bi = 0; bi < bldgsF.length; bi++) {
                     const b = bldgsF[bi];
                     if (!b || (b.gx === spF.tGx && b.gy === spF.tGy && u > 0.88)) continue;
-                    if (Math.abs(curFX - b.wx) <= 1.04 && Math.abs(curFZ - b.wz) <= 1.04) {
+                    const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+                    const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+                    const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5) + 0.06;
+                    const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5) + 0.06;
+                    if (Math.abs(curFX - bCx) <= bHw && Math.abs(curFZ - bCz) <= bHd) {
                       const bTop = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4) + 0.18;
                       if (bTop > minFloorY) minFloorY = bTop;
                     }
@@ -44798,15 +44998,22 @@ export class Renderer3D {
             }
           }
 
-          // Geometric non-target building AABB clip audit & flight telemetry
+          // Geometric non-target multi-cell building AABB clip audit & flight telemetry
           let clippedFpv = false;
           const bldgsAuditF = this._buildings;
           if (Array.isArray(bldgsAuditF)) {
             for (let bi = 0; bi < bldgsAuditF.length; bi++) {
               const b = bldgsAuditF[bi];
-              if (!b || (b.gx === spF.tGx && b.gy === spF.tGy)) continue;
+              if (!b) continue;
+              const bCx = b.wx + (b.facadeSpec?.cxOff || 0);
+              const bCz = b.wz + (b.facadeSpec?.czOff || 0);
+              const bHw = Math.max(0.98, (b.facadeSpec?.w || 1.96) * 0.5);
+              const bHd = Math.max(0.98, (b.facadeSpec?.d || 1.96) * 0.5);
+              const isTgtB = (b.gx === spF.tGx && b.gy === spF.tGy) ||
+                (spF.isBuildingTarget && Math.abs(spF.impWx - bCx) <= bHw && Math.abs(spF.impWz - bCz) <= bHd);
+              if (isTgtB) continue;
               if (uF < 0.08 && b.gx === spF.fGx && b.gy === spF.fGy) continue;
-              if (Math.abs(fpx - b.wx) <= 0.98 && Math.abs(fpz - b.wz) <= 0.98) {
+              if (Math.abs(fpx - bCx) <= bHw && Math.abs(fpz - bCz) <= bHd) {
                 const bRoof = (b.wy || 0) + Math.max(0.8, b.fullHeight || 2.4);
                 if (fpy < bRoof - 0.01 && fpy > (b.wy || 0)) {
                   clippedFpv = true;
@@ -45546,7 +45753,7 @@ export class Renderer3D {
             const bx = cx + Math.cos(a) * rad;
             const bz = cz + Math.sin(a) * rad;
             const bEye = this.camera?.eyePos;
-            if (bEye && Math.hypot(bx - bEye[0], py - bEye[1], bz - bEye[2]) < 1.15) continue;
+            if (bEye && Math.hypot(bx - bEye[0], py - bEye[1], bz - bEye[2]) < 1.45) continue;
             const mod = mat4TRS(bx, py, bz, p * 8 + k, p * 11, p * 6 + k, sc, sc, sc, this._fxModelMat);
             mat4Mul(this.camera.vpMat, mod, mvp);
             gl.uniformMatrix4fv(P.u.uModel, false, mod);
@@ -45572,7 +45779,7 @@ export class Renderer3D {
             const bx = cx + Math.cos(a) * rad;
             const bz = cz + Math.sin(a) * rad;
             const bEye = this.camera?.eyePos;
-            if (bEye && Math.hypot(bx - bEye[0], py - bEye[1], bz - bEye[2]) < 1.15) continue;
+            if (bEye && Math.hypot(bx - bEye[0], py - bEye[1], bz - bEye[2]) < 1.45) continue;
             const mod = mat4TRS(bx, py, bz, p * 9 + k, p * 12, p * 7 + k, sc, sc, sc, this._fxModelMat);
             mat4Mul(this.camera.vpMat, mod, mvp);
             gl.uniformMatrix4fv(P.u.uModel, false, mod);
@@ -45592,14 +45799,17 @@ export class Renderer3D {
           const cz = fx.sz + fx.vz * tSec;
           let cy = fx.sy + fx.vy * tSec - 4.9 * tSec * tSec;
           if (cy < fx.floorY) cy = fx.floorY + Math.abs(Math.sin(tSec * 12)) * 0.06 * (1 - p);
-          this._bindPbrAttribs(P, cMesh);
-          const mod = mat4TRS(cx, cy, cz, tSec * 14, tSec * 9, tSec * 16, 1.1, 1.1, 1.1);
-          mat4Mul(this.camera.vpMat, mod, mvp);
-          gl.uniformMatrix4fv(P.u.uModel, false, mod);
-          gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
-          gl.uniform1f(P.u.uEmissive, p < 0.35 ? 0.28 : 0.05);
-          gl.uniform3f(P.u.uTint, 1.0, 0.90, 0.55);
-          gl.drawArrays(gl.TRIANGLES, 0, cMesh.count);
+          const bEyeC = this.camera?.eyePos;
+          if (!bEyeC || Math.hypot(cx - bEyeC[0], cy - bEyeC[1], cz - bEyeC[2]) >= 1.45) {
+            this._bindPbrAttribs(P, cMesh);
+            const mod = mat4TRS(cx, cy, cz, tSec * 14, tSec * 9, tSec * 16, 1.1, 1.1, 1.1);
+            mat4Mul(this.camera.vpMat, mod, mvp);
+            gl.uniformMatrix4fv(P.u.uModel, false, mod);
+            gl.uniformMatrix4fv(P.u.uMvp, false, mvp);
+            gl.uniform1f(P.u.uEmissive, p < 0.35 ? 0.28 : 0.05);
+            gl.uniform3f(P.u.uTint, 1.0, 0.90, 0.55);
+            gl.drawArrays(gl.TRIANGLES, 0, cMesh.count);
+          }
           fx.smokeAccum = (fx.smokeAccum || 0) + dtMs;
           if (this.vfx && fx.smokeAccum >= 55 && p < 0.75) {
             fx.smokeAccum = 0;
@@ -45939,7 +46149,7 @@ export class Renderer3D {
             const sz = fx.wz + Math.sin(ang) * spd * tSecS;
             const sy = Math.max(fx.groundY + 0.05, fx.wy + vy0 * tSecS - 5.4 * tSecS * tSecS);
             const bEye = this.camera?.eyePos;
-            if (bEye && Math.hypot(sx - bEye[0], sy - bEye[1], sz - bEye[2]) < 1.35) continue;
+            if (bEye && Math.hypot(sx - bEye[0], sy - bEye[1], sz - bEye[2]) < 1.45) continue;
             const landed = sy <= fx.groundY + 0.055;
             const spinK = landed ? 0.15 : 1.0;
             const scS = (0.85 + (k % 3) * 0.22) * (1 - p * 0.18);
@@ -47201,9 +47411,8 @@ export class Renderer3D {
     this._lastWhitePerimeterVertices = 0;
     this._lastInteriorDashedLineVertices = 0;
 
-    // A fill plus four narrow inner edges, split only where the ground changes level.
-    // At most 4x4 fill quads and 4x4 edge quads per cell, 6 vertices of 11 floats each.
-    const gridCapFloats = gW * gH * 32 * 66;
+    // At most 4 × 4 surface patches, 6 vertices of 11 floats per patch.
+    const gridCapFloats = gW * gH * 16 * 66;
     if (!this._flatGridCpuBuf || this._flatGridCpuBuf.length < gridCapFloats) {
       this._flatGridCpuBuf = new Float32Array(gridCapFloats);
     }
@@ -47243,6 +47452,10 @@ export class Renderer3D {
     const seenMove = this._movePlateSeenBuf;
     const costMove = this._movePlateCostBuf;
     seenMove.fill(0, 0, gSize);
+    // The origin is visual only. It is never a zero-cost move or a hover target.
+    const origin = sel.y * gW + sel.x;
+    seenMove[origin] = 1;
+    costMove[origin] = 0;
     for (let mi = 0; mi < mvList.length; mi++) {
       const m = mvList[mi];
       if (!m || m.smartTier === 'forbidden' || !Number.isFinite(m.x) || !Number.isFinite(m.y)) continue;
@@ -47252,7 +47465,7 @@ export class Renderer3D {
       if (gx === (sel.x | 0) && gy === (sel.y | 0)) continue;
       if (!Number.isFinite(m.cost) || m.cost > moveBudget + 1e-4) continue;
       const occ = getUnitAt(state, gx, gy);
-      if (occ && occ.alive && occ.embarkedInId == null && occ.uid !== sel.uid) continue;
+      if (occ && (occ.uid !== m.swapUnitId || occ.team !== sel.team || UNIT_TYPES[occ.typeId]?.staticObj)) continue;
       const idx = gy * gW + gx;
       const cVal = Number.isFinite(m.cost) ? m.cost : 1;
       if (!seenMove[idx] || cVal < costMove[idx]) {
@@ -47261,18 +47474,15 @@ export class Renderer3D {
       }
     }
 
-    const inset = 0.04; // adjoining cells leave an 8 cm strip of visible ground
-    const rim = 0.025;
-    const fillAlpha = 0.30, hoverAlpha = 0.32, rimAlpha = 0.54;
-    const olive = [0.50, 0.59, 0.43], steel = [0.44, 0.54, 0.57];
-    const edge = [0.68, 0.73, 0.61], hoverEdge = [0.83, 0.88, 0.79];
-    const rect = (x0, z0, x1, z1, rgb, alpha, floorY) => {
+    const inset = 0.035; // Adjacent tiles share a 7 cm gap.
+    const fillAlpha = 0.27;
+    const rect = (x0, z0, x1, z1, floorY) => {
       const a = floorY ?? surfaceY(x0, z0);
       const b = floorY ?? surfaceY(x1, z0);
       const c = floorY ?? surfaceY(x1, z1);
       const d = floorY ?? surfaceY(x0, z1);
       wpGrid = writeFlatQuad(gBuf, wpGrid, x0, z0, x1, z0, x1, z1, x0, z1,
-        rgb[0], rgb[1], rgb[2], alpha, alpha, alpha, alpha, a, b, c, d);
+        0.55, 0.58, 0.61, fillAlpha, fillAlpha, fillAlpha, fillAlpha, a, b, c, d);
     };
 
     let plateCount = 0, combatTileCount = 0, bldgTileCount = 0;
@@ -47286,11 +47496,8 @@ export class Renderer3D {
         const building = kind === 'building' || kind === 'urban_block';
         const floorY = building ? this._moveFloorY(gx, gy, globalCutSig) : null;
         if (Number(floorY != null) !== pass) continue;
-        const hovered = gx === hovGx && gy === hovGy;
+        const hovered = idx !== origin && gx === hovGx && gy === hovGy;
         const canFire = selHasWeapon && !sel.acted && selCurAp - costMove[idx] >= fireApNeed - 1e-4;
-        const color = canFire ? olive : steel;
-        const border = hovered ? hoverEdge : edge;
-        const alpha = hovered ? hoverAlpha : fillAlpha;
         const room = pass ? this.getBuildingCutRec(gx, gy) : null;
         const bounds = room?.floorBounds;
         const x0 = (bounds ? Math.max(gx * S, room.wx + bounds.minX) : gx * S) + inset;
@@ -47307,15 +47514,8 @@ export class Renderer3D {
           const xa = x0 + i * dx;
           for (let j = 0; j < n; j++) {
             const z = z0 + j * dz;
-            rect(xa, z, xa + dx, z + dz, color, alpha, floorY);
+            rect(xa, z, xa + dx, z + dz, floorY);
           }
-        }
-        for (let i = 0; i < n; i++) {
-          const xa = x0 + i * dx, za = z0 + i * dz;
-          rect(xa, z0, xa + dx, z0 + rim, border, rimAlpha, floorY);
-          rect(xa, z1 - rim, xa + dx, z1, border, rimAlpha, floorY);
-          rect(x0, za, x0 + rim, za + dz, border, rimAlpha, floorY);
-          rect(x1 - rim, za, x1, za + dz, border, rimAlpha, floorY);
         }
         plateCount++;
         if (canFire) combatTileCount++;
@@ -47336,9 +47536,9 @@ export class Renderer3D {
     this._lastMoveTileInsetM = inset;
     this._lastMoveTileY = yTileMin;
     this._lastMoveTileAlpha = fillAlpha;
-    this._lastMoveTileBorderRingAlpha = rimAlpha;
+    this._lastMoveTileBorderRingAlpha = 0;
     this._lastHoverMoveTileActive = hoverTileEmitted;
-    this._lastHoverMoveTileAlpha = hoverTileEmitted ? hoverAlpha : 0;
+    this._lastHoverMoveTileAlpha = hoverTileEmitted ? fillAlpha : 0;
     this._terrainGridCutFloorVertCount = Math.floor(wpGrid / 11) - this._terrainGridStreetVertCount;
 
     this._uploadDynamicCacheSubData('terrain:grid', gBuf, wpGrid);

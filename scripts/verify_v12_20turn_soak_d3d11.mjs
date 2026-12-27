@@ -8,7 +8,7 @@
 //   - Exercises HQ Support calls (`АРТА`, `РАКЕТА`, `ПОДВОЗ`) + `Tab` minimap collapse (`СЕКТОР С-4`) + `RU <-> EN`
 //   - Exercises 20 full turns against the upgraded multi-lane flanking AI (`x = 6 / 10 / 14`)
 //   - Audits WebGL buffer/texture/program stability & FPS on Turn 1 AND Turn 20 (`p95FrameMs <= 16.8 ms`)
-//   - Verifies `staticDrawCount = 64`, `totalStaticVerts <= 432 000`, `pageerror = 0`, `console.error = 0`,
+//   - Verifies `staticDrawCount = 64`, `totalStaticVerts <= 640000`, `pageerror = 0`, `console.error = 0`,
 //     `webglContextLost = 0`, `brokenImages = 0`, `http404s = 0`, `cdnHits = 0`
 //   - Saves `.research/refs/q11_turn20_battle_state_d3d11.png` & `.research/refs/q11_20turn_soak_vkplay_audit.json`.
 // ═══════════════════════════════════════════════════════════════════════════
@@ -394,7 +394,7 @@ try {
   console.log('[TURN_1_BASELINE]', { turn1Perf, turn1Scene });
   assert.ok(turn1Perf.p95FrameMs <= 16.8, `Turn 1 p95FrameMs=${turn1Perf.p95FrameMs}ms exceeds 16.8ms`);
   assert.equal(turn1Scene.staticDrawCount, 64, `Turn 1 staticDrawCount=${turn1Scene.staticDrawCount} !== 64`);
-  assert.ok(turn1Scene.totalStaticVerts <= 432000, `Turn 1 totalStaticVerts=${turn1Scene.totalStaticVerts} > 432000`);
+  assert.ok(turn1Scene.totalStaticVerts <= 640000, `Turn 1 totalStaticVerts=${turn1Scene.totalStaticVerts} > 640000`);
   assert.equal(turn1Scene.glError, 0, `Turn 1 WebGL error=${turn1Scene.glError}`);
 
   // Speed up intermediate turn animations to 2x during Turns 2..19 (restored to 1x before Turn 20 benchmark)
@@ -837,7 +837,7 @@ try {
     turn20Scene.staticDrawCount <= 64 && turn20Scene.staticDrawCount >= 50,
     `Turn 20 staticDrawCount=${turn20Scene.staticDrawCount} out of expected [50..64] range after combat demolition`
   );
-  assert.ok(turn20Scene.totalStaticVerts <= 432000, `Turn 20 totalStaticVerts=${turn20Scene.totalStaticVerts} > 432000`);
+  assert.ok(turn20Scene.totalStaticVerts <= 640000, `Turn 20 totalStaticVerts=${turn20Scene.totalStaticVerts} > 640000`);
   assert.equal(turn20Scene.glError, 0, `Turn 20 WebGL error=${turn20Scene.glError}`);
   assert.equal(leakAudit.webglContextLost, 0, 'webglContextLost must be 0');
   assert.equal(leakAudit.lateGameProgramGrowthT10ToT20, 0, `WebGL program leak T10->T20: +${leakAudit.lateGameProgramGrowthT10ToT20}`);

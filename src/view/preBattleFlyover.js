@@ -29,6 +29,7 @@ import {
 } from './engine3d/math3d.js';
 
 export const FLYOVER_FINAL_HOLD_SEC = 1.4;
+export const FLYOVER_INTRO_GLIDE_SEC = 2.6;
 export const FLYOVER_CAMPAIGN_TOTAL_SEC = 13.9;
 export const FLYOVER_TUTORIAL_TOTAL_SEC = 8.9;
 export const FLYOVER_TOTAL_SEC = FLYOVER_CAMPAIGN_TOTAL_SEC;
@@ -410,7 +411,12 @@ export class PreBattleFlyover {
     this.layout = null;
     this.swapped = false;
     this.fadeAlpha = 0;
-    this.phase = 'idle'; // 'idle' | 'sweep' | 'hold' | 'dip' | 'reveal'
+    this.phase = 'idle'; // 'idle' | 'sweep' | 'hold' | 'dip' | 'reveal' | 'glide'
+    this.mode = 'overview_glide';
+    this.startPose = null;
+    this.endPose = null;
+    this._finalPhaseFired = false;
+    this._onFinalPhaseCb = null;
     this.sweepProgress = 0;
     this.exhaustAccumMs = 0;
     this._onSwapCb = null;
@@ -422,12 +428,59 @@ export class PreBattleFlyover {
   }
 
   isStaged() {
-    return this.active && !this.swapped;
+    return this.active && this.mode !== 'overview_glide' && !this.swapped;
   }
 
-  start(state, { onSwap = null, onComplete = null, durationSec = null } = {}) {
+  isBannerBlocked() {
+    return Boolean(this.active && !this._finalPhaseFired);
+  }
+
+  start(state, { onSwap = null, onComplete = null, onFinalPhase = null, durationSec = null, mode = 'overview_glide', endPose = null } = {}) {
     this.cancel();
     if (!state || !state.grid) return false;
+
+    if (mode === 'overview_glide') {
+      const eTargetX = Number.isFinite(endPose?.targetX) ? endPose.targetX : ((state.width || 18) * 1.0);
+      const eTargetY = Number.isFinite(endPose?.targetY) ? endPose.targetY : 0.45;
+      const eTargetZ = Number.isFinite(endPose?.targetZ) ? endPose.targetZ : ((state.height || 14) * 1.45);
+      const eDist = Number.isFinite(endPose?.distance) ? endPose.distance : 24.0;
+      const ePitch = Number.isFinite(endPose?.pitch) ? endPose.pitch : 0.72;
+      const eYaw = Number.isFinite(endPose?.yaw) ? endPose.yaw : 0.0;
+
+      this.mode = 'overview_glide';
+      this.totalSec = Number.isFinite(durationSec) && durationSec > 0.25 ? durationSec : FLYOVER_INTRO_GLIDE_SEC;
+      this.endPose = {
+        targetX: eTargetX,
+        targetY: eTargetY,
+        targetZ: eTargetZ,
+        distance: eDist,
+        pitch: ePitch,
+        yaw: eYaw
+      };
+      // High command vantage above burning district frontlines -> smooth cubic ease-out glide into exact Overview pose.
+      // Eye Y stays monotonically >= 16.3m..29.5m (strictly above all 14.5m 5-story roofs & walls -> 0 intersections!).
+      this.startPose = {
+        targetX: eTargetX - 2.35,
+        targetY: eTargetY + 1.85,
+        targetZ: Math.max(7.2, eTargetZ - 8.6),
+        distance: eDist + 14.8,
+        pitch: Math.max(ePitch + 0.065, 0.785),
+        yaw: eYaw - 0.135
+      };
+      this.active = true;
+      this.elapsedSec = 0;
+      this.swapped = true;
+      this.fadeAlpha = 0;
+      this.phase = 'glide';
+      this.sweepProgress = 0;
+      this._finalPhaseFired = false;
+      this._onSwapCb = onSwap;
+      this._onCompleteCb = onComplete;
+      this._onFinalPhaseCb = onFinalPhase;
+      return true;
+    }
+
+    this.mode = 'parade';
     this.layout = computeFormationStaging(state);
     if (!this.layout || this.layout.unitPoses.size === 0) {
       this.layout = null;
@@ -471,10 +524,13 @@ export class PreBattleFlyover {
   skip() {
     if (!this.active) return false;
     const onSwap = this._onSwapCb;
+    const onFinal = this._onFinalPhaseCb;
     const onComplete = this._onCompleteCb;
     const wasSwapped = this.swapped;
+    const wasFinal = this._finalPhaseFired;
     this.cancel();
     if (!wasSwapped && typeof onSwap === 'function') onSwap(true);
+    if (!wasFinal && typeof onFinal === 'function') onFinal(true);
     if (typeof onComplete === 'function') onComplete(true);
     return true;
   }
@@ -484,6 +540,10 @@ export class PreBattleFlyover {
     this.elapsedSec = 0;
     this.activeChapter = 0;
     this.layout = null;
+    this.startPose = null;
+    this.endPose = null;
+    this._finalPhaseFired = false;
+    this._onFinalPhaseCb = null;
     this.swapped = false;
     this.fadeAlpha = 0;
     this.phase = 'idle';
@@ -494,10 +554,109 @@ export class PreBattleFlyover {
   }
 
   /**
-   * Advance the slow 185° panoramic sweep along the formation & return camera/occlusion directives.
+   * Advance either the 2.6s cubic ease-out high-command intro glide or legacy parade sweep.
    */
   update(dtMs, timeSec, camera, viewW, viewH) {
-    if (!this.active || !this.layout) {
+    if (!this.active) {
+      return {
+        active: false,
+        staged: false,
+        hideTacticalOverlay: false,
+        hideEnemies: false,
+        fadeAlpha: 0,
+        phase: 'idle',
+        emitExhaust: false
+      };
+    }
+
+    if (this.mode === 'overview_glide' && this.startPose && this.endPose) {
+      const dtSec = clamp((dtMs || 16) * 0.001, 0.001, 0.08);
+      this.elapsedSec += dtSec;
+      const u = clamp(this.elapsedSec / Math.max(0.25, this.totalSec), 0, 1);
+      // Cubic ease-out: 1 - (1 - u)^3
+      const inv = 1.0 - u;
+      const ease = 1.0 - inv * inv * inv;
+      this.sweepProgress = ease;
+
+      if (!this._finalPhaseFired && u >= 0.64) {
+        this._finalPhaseFired = true;
+        const fCb = this._onFinalPhaseCb;
+        this._onFinalPhaseCb = null;
+        if (typeof fCb === 'function') fCb(false);
+      }
+
+      const sp = this.startPose;
+      const ep = this.endPose;
+      if (camera) {
+        const tx = lerp(sp.targetX, ep.targetX, ease);
+        const ty = lerp(sp.targetY, ep.targetY, ease);
+        const tz = lerp(sp.targetZ, ep.targetZ, ease);
+        const dist = lerp(sp.distance, ep.distance, ease);
+        const pitch = lerp(sp.pitch, ep.pitch, ease);
+        const yaw = lerp(sp.yaw, ep.yaw, ease);
+
+        camera.targetX = tx;
+        camera.targetY = ty;
+        camera.targetZ = tz;
+        camera.goalX = ep.targetX;
+        camera.goalY = ep.targetY;
+        camera.goalZ = ep.targetZ;
+        camera.distance = dist;
+        camera.goalDistance = ep.distance;
+        camera.pitch = pitch;
+        camera.goalPitch = ep.pitch;
+        camera.yaw = yaw;
+        camera.goalYaw = ep.yaw;
+        camera.velX = 0;
+        camera.velY = 0;
+        camera.velZ = 0;
+        camera.velDist = 0;
+        camera.velPitch = 0;
+        camera.velYaw = 0;
+        camera.update(0, viewW || 1920, viewH || 1080);
+      }
+
+      if (u >= 1.0) {
+        if (camera) {
+          camera.targetX = camera.goalX = ep.targetX;
+          camera.targetY = camera.goalY = ep.targetY;
+          camera.targetZ = camera.goalZ = ep.targetZ;
+          camera.distance = camera.goalDistance = ep.distance;
+          camera.pitch = camera.goalPitch = ep.pitch;
+          camera.yaw = camera.goalYaw = ep.yaw;
+          camera.velX = camera.velY = camera.velZ = 0;
+          camera.velDist = camera.velPitch = camera.velYaw = 0;
+          camera.update(0, viewW || 1920, viewH || 1080);
+        }
+        const doneCb = this._onCompleteCb;
+        this.cancel();
+        if (typeof doneCb === 'function') doneCb(false);
+        return {
+          active: false,
+          staged: false,
+          hideTacticalOverlay: false,
+          hideEnemies: false,
+          fadeAlpha: 0,
+          phase: 'idle',
+          emitExhaust: false
+        };
+      }
+
+      return {
+        active: true,
+        staged: false,
+        hideTacticalOverlay: false,
+        hideEnemies: false,
+        fadeAlpha: 0,
+        phase: 'glide',
+        sweepProgress: ease,
+        elapsedSec: this.elapsedSec,
+        totalSec: this.totalSec,
+        emitExhaust: false
+      };
+    }
+
+    if (!this.layout) {
       return {
         active: false,
         staged: false,

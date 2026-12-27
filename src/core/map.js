@@ -1718,7 +1718,9 @@ export function getReachableTiles(state, unit, opts = null) {
       const key = rowOff + gx;
       const cost = bestCost[key];
       if (!Number.isFinite(cost) || key === startKey) continue;
-      if (occGrid[key] !== 0) continue;
+      // Friendly endpoints are candidates for rotation only. Ordinary moves and AI
+      // pathfinding must continue to end on empty tiles.
+      if (occGrid[key] !== 0 && !(opts?.includeAllies && occGrid[key] === 1)) continue;
 
       if (hasKey) hasKey[key] = 1;
       if (includePath) {

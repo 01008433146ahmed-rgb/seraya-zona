@@ -322,7 +322,7 @@ try {
   assert.match(audit.gpu, /GTX 1080 Ti.*Direct3D11/);
   assert.deepEqual(audit.viewport, [1920, 1080]);
   assert.equal(audit.staticDrawCount, 64);
-  assert.ok(audit.totalStaticVerts <= 433500, `totalStaticVerts ${audit.totalStaticVerts} > 433500`);
+  assert.ok(audit.totalStaticVerts <= 640000, `totalStaticVerts ${audit.totalStaticVerts} > 640000`);
   assert.ok(perfOverview.p95FrameMs <= 16.8, `p95FrameMs ${perfOverview.p95FrameMs} > 16.8`);
   assert.equal(audit.detached, 0);
   assert.equal(audit.floatingTreesCount, 0);

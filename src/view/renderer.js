@@ -3244,6 +3244,9 @@ export class Renderer {
     this._tiltPreset = 'std';
     this._squadEyeActive = false;
     if (!this.renderer3d?.camera) return null;
+    if (immediate && this.renderer3d.isPreBattleFlyoverActive?.()) {
+      this.renderer3d.cancelPreBattleFlyover();
+    }
     const pose = this.renderer3d.camera.alignToFront(state, immediate, this.viewW || 900, this.viewH || 720);
     this.zoom = this.renderer3d.camera.getZoomFactor(true);
     return pose;
@@ -3288,6 +3291,9 @@ export class Renderer {
   alignCamera3DToFullOverview(state, immediate = false) {
     this._tiltPreset = 'std';
     if (!this.renderer3d?.camera) return null;
+    if (immediate && this.renderer3d.isPreBattleFlyoverActive?.()) {
+      this.renderer3d.cancelPreBattleFlyover();
+    }
     return this.renderer3d.camera.alignToFullFrontOverview(state, immediate, this.viewW || 1280, this.viewH || 720);
   }
 
@@ -3358,7 +3364,25 @@ export class Renderer {
     const ix = Math.round(gx);
     const iy = Math.round(gy);
     const elev = state && isInBounds(state, ix, iy) ? getElevation(state, ix, iy) : 0;
-    this.renderer3d?.camera.centerOnTile(gx, gy, elev, immediate);
+    if (this.renderer3d) {
+      if (this.renderer3d.isPreBattleFlyoverActive?.()) {
+        this.renderer3d.cancelPreBattleFlyover();
+      }
+      if (!this.renderer3d.isSquadCamActive?.() && typeof this.renderer3d.setOverviewOpticalAnchor === 'function') {
+        this.renderer3d.markOverviewManualPan?.(true);
+        const curDist = this.renderer3d._ovSpring?.goalDist || this.renderer3d.camera?.goalDistance || this.renderer3d.camera?.distance || 24.0;
+        const curPitch = this.renderer3d._ovSpring?.goalPitch ?? this.renderer3d.camera?.goalPitch ?? 0.72;
+        const curYaw = this.renderer3d._ovSpring?.goalYaw ?? this.renderer3d.camera?.goalYaw ?? 0;
+        this.renderer3d.setOverviewOpticalAnchor(
+          (gx + 0.5) * 2.0,
+          elev * 0.55 + 0.45,
+          (gy + 0.5) * 2.0,
+          { immediate: Boolean(immediate), dist: curDist, pitch: curPitch, yaw: curYaw, followUnitId: -1 }
+        );
+      } else {
+        this.renderer3d.camera?.centerOnTile(gx, gy, elev, immediate);
+      }
+    }
     const w = this._isoFn(gx, gy, elev);
     this.camTargetX = w.x;
     this.camTargetY = w.y;
@@ -6274,6 +6298,19 @@ export class Renderer {
     }
     const hasDirectSquadLos = (enemy) => {
       if (!strictSquadLos || !enemy || !squadObserver) return true;
+      const obsType = UNIT_TYPES[squadObserver.typeId];
+      if (
+        squadObserver.typeId === 'fpv' ||
+        squadObserver.typeId === 'fpv_fiber' ||
+        squadObserver.typeId === 'uav' ||
+        squadObserver.typeId === 'rec' ||
+        squadObserver.typeId === 'bmb' ||
+        squadObserver.typeId === 'mor' ||
+        obsType?.category === 'drone' ||
+        obsType?.abilities?.includes('indirect')
+      ) {
+        return true;
+      }
       return hasLos(state, squadObserver.x, squadObserver.y, enemy.x, enemy.y);
     };
     markerStats.losHiddenEnemies = 0;
@@ -6858,6 +6895,9 @@ export class Renderer {
           uid: u.uid,
           typeId: u.typeId,
           tag: classTag,
+          tileX: u.x,
+          tileY: u.y,
+          dist3D: shieldDistance,
           x: bx,
           y: by,
           w: 28,

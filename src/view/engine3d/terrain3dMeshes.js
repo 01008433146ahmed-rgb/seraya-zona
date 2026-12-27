@@ -1858,16 +1858,20 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
 
 // Static rooftop details share the wall VBO: rolled ruberoid strips + light-ash dusty weathering patches,
 // leaving a darker damp bitumen border exposed right inside the concrete parapet (Overview roof luma = 28..38).
-export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, charred, depth = 0.45) {
+export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, charred, depth = 0.45, heat = 0) {
   const steel = [0.106, 0.113, 0.116];
   const kind = (seed >>> 3) % 5;
   const paint = [[0.34,0.35,0.36], [0.431,0.337,0.243], [0.333,0.361,0.322], [0.48,0.46,0.43], steel][kind];
-  const screen = charred ? shadeCol(paint, 0.48) : paint;
+  // The outer concrete material gets a fixed sky fill even below a slab.
+  const outside = heat === -17;
+  const screen = charred ? shadeCol(paint,.48) : outside ? shadeCol(paint,.86) : paint;
   const box = (u, y, d, w, h, bDepth, col, tilt = 0) => {
     const axis = plane + sign * d;
     mb.addBox(isZ ? mid + u : axis, base + y, isZ ? axis : mid + u,
-      isZ ? w : bDepth, h, isZ ? bDepth : w, col,
-      { noBottom: true, spec: 0.13, rotZ: isZ ? tilt : 0, rotX: isZ ? 0 : tilt });
+      isZ ? w : bDepth, h, isZ ? bDepth : w, outside ? shadeCol(col,.74) : col, {
+        noBottom: !outside, spec: .13, heat, rotZ: isZ ? tilt : 0, rotX: isZ ? 0 : tilt,
+        ...(outside && {topCol: shadeCol(col,.66)})
+      });
   };
   const pt = (u, y, d) => {
     const axis = plane + sign * d;
@@ -1886,16 +1890,16 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
     const flip = (isZ ? sign : -sign) * side > 0;
     const a = pt(u, y0, d0), b = pt(u, y0, d1), c = pt(u, y1, d1), e = pt(u, y1, d0);
     if (flip) {
-      mb.addQuad(a, b, c, e, screen, 0.13);
-      mb.addQuad(b, a, e, c, shadeCol(screen, 0.78), 0.10);
+      mb.addQuad(a, b, c, e, screen, 0.13, heat);
+      mb.addQuad(b, a, e, c, shadeCol(screen, 0.78), 0.10, heat);
     } else {
-      mb.addQuad(b, a, e, c, screen, 0.13);
-      mb.addQuad(a, b, c, e, shadeCol(screen, 0.78), 0.10);
+      mb.addQuad(b, a, e, c, screen, 0.13, heat);
+      mb.addQuad(a, b, c, e, shadeCol(screen, 0.78), 0.10, heat);
     }
     const r0 = 0.004, r1 = 0.004 + railSideD, ry = 0.456;
     const uIn = u - side * 0.016, uOut = u + side * 0.016;
-    mb.addQuad(pt(uIn, ry, r0), pt(uOut, ry, r0), pt(uOut, ry, r1), pt(uIn, ry, r1), steel, 0.16);
-    mb.addQuad(pt(uIn, ry, r1), pt(uOut, ry, r1), pt(uOut, ry, r0), pt(uIn, ry, r0), steel, 0.16);
+    mb.addQuad(pt(uIn, ry, r0), pt(uOut, ry, r0), pt(uOut, ry, r1), pt(uIn, ry, r1), steel, 0.16, heat);
+    mb.addQuad(pt(uIn, ry, r1), pt(uOut, ry, r1), pt(uOut, ry, r0), pt(uIn, ry, r0), steel, 0.16, heat);
   }
   if (kind !== 4) box(0, 0.27, frontOff, width - 0.03, 0.27, 0.032, screen, tilt);
   if (kind === 4 || kind === 0) {
@@ -1906,8 +1910,8 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
       const bu = i * width / 6;
       const p0 = pt(bu - 0.010, yA, picketOff), p1 = pt(bu + 0.010, yA, picketOff);
       const p2 = pt(bu + 0.010, yB, picketOff), p3 = pt(bu - 0.010, yB, picketOff);
-      mb.addQuad(p0, p1, p2, p3, barCol, 0.14);
-      mb.addQuad(p1, p0, p3, p2, barCol, 0.14);
+      mb.addQuad(p0, p1, p2, p3, barCol, 0.14, heat);
+      mb.addQuad(p1, p0, p3, p2, barCol, 0.14, heat);
     }
   }
   box(0, 0.446, frontOff, width, 0.034, 0.034, steel, tilt);
@@ -2792,150 +2796,72 @@ function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
   }
 }
 
-// Every point is seated on an intact roofing bay or a non-walkable sidewalk/apron corner (`СВ-95` concrete utility poles).
-// A span carries both endpoint coordinates in the unused material channels of this batch.
-const ROOF_SITES = [
-  [-2.72,17.6], [2.64,17.72], [8.36,16.64], [14.48,16.64,PANEL_WALL_H+.16],
-  [19.46,17.28], [22.54,17.32], [27.44,16.66], [39.62,16.72],
-  [-3.85,2.6], [3.06,8.66,3.78], [6.63,10.59,PANEL_WALL_H+.16], [11.44,11.18],
-  [14.54,11.22], [19.48,13.38,PANEL_WALL_H+.16], [22.52,13.32], [27.38,10.66],
-  [43.45,6.25], [25.85,-3.55], [40.25,-5.20]
+// Bakhmut compresses each 2.8 m residential storey to 0.84 scene units.
+// Street dimensions below are in metres, pavement positions in world space.
+const SV95_METRE = .84 / 2.8;
+const SV95_ROWS = [
+  // Axis, fixed pavement coordinate, base Y, bracket direction, pole stations.
+  ['x', -.46, .132, 1, [2.8, 12.6, 22.2, 32.5]],
+  ['x', 28.48, .016, -1, [1.8, 11.5, 21.5, 31.6]],
+  ['x', 20.34, .132, 1, [37.25, 46.3, 55.5, 64.8]],
+  ['x', 20.32, .134, 1, [-35, -25.4, -16.4]],
+  ['z', -.54, .134, 1, [2.4, 10.96, 18.52]]
 ];
-// 10 faceted precast reinforced concrete city power/lighting poles `СВ-95` (`height = 7.55..7.75 m`):
-// [x, z, baseY, poleH, armAlongZ, lampDx, lampDz] — seated strictly at non-walkable street/sidewalk intersection corners!
-const SV95_POLES = [
-  [-0.86, 19.42, 0.133, 7.74, false,  0.00, 0.36], // 19: P0 West avenue intersection corner
-  [11.64, 19.64, 0.024, 7.66, false,  0.00, 0.22], // 20: P1 Avenue x gx=6 street corner (5,9)
-  [19.62, 19.64, 0.024, 7.70, false,  0.00, 0.22], // 21: P2 Avenue x gx=10 street corner (9,9)
-  [27.62, 19.64, 0.024, 7.66, false,  0.00, 0.22], // 22: P3 Avenue x gx=14 crosswalk corner (13,9)
-  [36.82, 20.28, 0.024, 7.74, false,  0.00, 0.36], // 23: P4 East avenue intersection corner (clear of wx=36.38 PO-2 wall)
-  [-0.72, 14.35, 0.133, 7.60, true,   0.34, 0.00], // 24: P5 West x central cross-street (gy=7) corner
-  [11.64, 13.64, 0.024, 7.58, true,   0.22, 0.00], // 25: P6 Central cross-street x gx=6 corner (5,6)
-  [27.62, 13.64, 0.024, 7.58, true,   0.22, 0.00], // 26: P7 Central cross-street x gx=14 corner (13,6)
-  [11.64, -0.44, 0.132, 7.54, false,  0.00, 0.28], // 27: P8 Northern PO-2 sidewalk x gx=6 corner
-  [27.62, -0.44, 0.132, 7.54, false,  0.00, 0.28]  // 28: P9 Northern PO-2 sidewalk x gx=14 corner
-];
-const ROOF_BASE_COUNT = ROOF_SITES.length;
-// Clean single-wire urban powerline topology along SV-95 street poles & outer edge roof stanchions (ZERO chaotic cross-courtyard diagonals!)
-const ROOF_SPANS = [
-  // Orthogonal street SV-95 powerline corridors (Main Avenue, central cross-street, N-S pole ties & northern PO-2 line)
-  [19,20],[20,21],[21,22],[22,23],
-  [19,24],[24,25],[25,26],
-  [20,25],[22,26],[27,28],
-  // Outer roof-edge stanchion relays & short corner pole drops (`detached === 0`, ZERO courtyard criss-cross!)
-  [8,0],[0,24],[1,19],[1,2],[3,4],[5,21],[6,22],[7,23],
-  [10,11],[11,27],[12,13],[14,15],[15,28],[15,17],[17,18],[18,16]
-];
-export function emitRoofNetwork3D(mb, plinthMb = null) {
+const SV95_SPAN_COUNT = SV95_ROWS.reduce((n,row) => n+row[4].length-1,0);
+
+export function emitStreetNetwork3D(mb, plinthMb) {
   const start = mb.vertexCount;
-  const steel = [.148,.164,.184], ceramic = [.36,.38,.40];
-  const concPole = [.295,.306,.320], concBase = [.205,.214,.226];
-  const lampHood = [.215,.232,.250], lampLens = [.245,.272,.304];
-  const line = [.33,.36,.39]; // calm dark-steel graphite single wire (`radius = 0.012 m`, ZERO thick white cable bundles!)
-  const siteXZ = (i) => i < ROOF_BASE_COUNT ? ROOF_SITES[i] : SV95_POLES[i - ROOF_BASE_COUNT];
-  const pin = (i) => {
-    if (i < ROOF_BASE_COUNT) {
-      const [x, z, y = PANEL_WALL_H] = ROOF_SITES[i];
-      return [x, y + 1.21 + .07 * (i % 3), z];
-    }
-    const [px, pz, baseY, poleH, armAlongZ] = SV95_POLES[i - ROOF_BASE_COUNT];
-    const armY = baseY + poleH - 0.16;
-    return [
-      px + (armAlongZ ? 0 : 0.20),
-      armY + 0.095,
-      pz + (armAlongZ ? 0.20 : 0)
-    ];
-  };
-  const owner = (i) => {
-    const [x, z] = siteXZ(i);
-    return Math.round((x + 16) * 8) * 512 + Math.round((z + 16) * 8);
-  };
-  const tag = (offset, a, b = a) => {
-    for (let j = offset; j < mb.data.length; j += 11) {
-      mb.data[j + 9] = owner(a);
-      mb.data[j + 10] = -100 - owner(b);
-    }
-  };
-  ROOF_SITES.forEach(([x, z, y = PANEL_WALL_H], i) => {
-    const offset = mb.data.length;
-    const [px, py, pz] = pin(i);
-    const h = py - y;
-    mb.addCylinder(x, y + h / 2 - .045, z, .022, .024, h + .05, 'y', 5, steel, { noCaps: true });
-    mb.addBox(px, py - .030, pz, .058, .090, .058, ceramic, { taperTopX: .68, taperTopZ: .68, noBottom: true });
-    tag(offset, i);
-  });
-  SV95_POLES.forEach(([px, pz, baseY, poleH, armAlongZ, lampDx, lampDz], pi) => {
-    const idx = ROOF_BASE_COUNT + pi;
-    const offset = mb.data.length;
-    // Low grounded concrete collar (`<= 0.435 m`) in `cutPlinthMb` so global `СРЕЗ` slices cleanly at <= 0.450 m!
-    const collarTop = Math.min(0.435, baseY + 0.30);
-    if (plinthMb && collarTop > baseY + 0.04) {
-      const ch = collarTop - baseY;
-      plinthMb.addBox(px, baseY + ch * 0.5, pz, 0.23, ch, 0.23, concBase, {
-        topCol: concPole, taperTopX: 0.88, taperTopZ: 0.88, noBottom: true, spec: 0.12
+  const steel = [.158,.174,.19], concrete = [.34,.35,.36], foot = [.21,.224,.24];
+  const poles = [], spans = [];
+  const metre = SV95_METRE, height = 7.95*metre;
+  for (const [axis,fixed,base,side,stations] of SV95_ROWS) {
+    let previous = -1;
+    for (const station of stations) {
+      const alongX = axis === 'x';
+      const x = alongX ? station : fixed, z = alongX ? fixed : station;
+      const cross = (offset,y) => alongX ? [x,y,z+side*offset] : [x+side*offset,y,z];
+      const top = base+height;
+      const poleStart = mb.vertexCount;
+      const pole = (y,h,rTop,rBottom,col) =>
+        mb.addCylinder(x,y+h/2,z,rTop,rBottom,h,'y',8,col,{heat:-16});
+      pole(base-.05,height+.05,.028,.057,concrete);
+      pole(base-.02,.31,.062,.077,foot);
+      plinthMb.addCylinder(x,base+.135,z,.062,.077,.27,'y',8,foot,{heat:-16});
+      const bar = (offset,y,len,h,w,col,opts={}) =>
+        mb.addBox(...cross(offset,y),alongX?w:len,h,alongX?len:w,col,{heat:-16,...opts});
+      bar(.052,top-.095,.30,.028,.031,steel);
+      emitCableTube3D(mb,[cross(0,top-.215),cross(.17,top-.095)],.011,steel,.1,-16);
+      const pin = cross(.165,top-.035);
+      mb.addCylinder(pin[0],pin[1]-.024,pin[2],.022,.026,.068,'y',6,[.394,.397,.38],{heat:-16});
+      // Short upward-swept arm, unlit lens and tapered aluminium hood.
+      emitCableTube3D(mb,[cross(0,top-.53),cross(.18,top-.38),cross(.33,top-.35)],.014,steel,.1,-16);
+      bar(.345,top-.357,.192,.054,.096,[.245,.259,.268],{
+        botCol:[.39,.4,.405],taperTopX:.76,taperTopZ:.76
       });
+      const id = poles.length;
+      poles.push({x,z,base,pin,start:poleStart,end:mb.vertexCount});
+      if (previous>=0) spans.push([previous,id]);
+      previous = id;
     }
-    // Faceted tapered reinforced concrete `СВ-95` shaft (chamfered rectangular/hexagonal section, base 0.22 m -> top 0.135 m)
-    mb.addCylinder(px, baseY + poleH * 0.5, pz, 0.068, 0.112, poleH, 'y', 6, concPole, { noCaps: true });
-    mb.addBox(px, baseY + 0.48, pz, 0.225, 0.96, 0.225, concBase, { taperTopX: 0.88, taperTopZ: 0.88, noBottom: true });
-    // Compact single-wire steel side-arm (`траверса`) + diagonal steel brace + 1 porcelain pin insulator
-    const armY = baseY + poleH - 0.16;
-    mb.addBox(
-      px + (armAlongZ ? 0 : 0.11),
-      armY,
-      pz + (armAlongZ ? 0.11 : 0),
-      armAlongZ ? 0.044 : 0.34,
-      0.042,
-      armAlongZ ? 0.34 : 0.044,
-      steel,
-      { noBottom: false }
-    );
-    mb.addBox(
-      px + (armAlongZ ? 0 : 0.11),
-      armY - 0.11,
-      pz + (armAlongZ ? 0.11 : 0),
-      armAlongZ ? 0.026 : 0.26,
-      0.026,
-      armAlongZ ? 0.26 : 0.026,
-      steel,
-      { rotZ: armAlongZ ? 0 : 0.62, rotX: armAlongZ ? -0.62 : 0, noBottom: true }
-    );
-    const [ix, iy, iz] = pin(idx);
-    mb.addBox(ix, iy - 0.030, iz, 0.062, 0.094, 0.062, ceramic, { taperTopX: 0.66, taperTopZ: 0.66, noBottom: true });
-    // Curved steel streetlamp bracket (`изогнутый кронштейн светильника`) + `РКУ-250` cobra-head housing strictly inside curb guard
-    const brkY0 = baseY + poleH - 1.05;
-    const midX = px + lampDx * 0.48;
-    const midZ = pz + lampDz * 0.48;
-    const tipX = px + lampDx * 0.86;
-    const tipZ = pz + lampDz * 0.86;
-    emitCableTube3D(mb, [
-      [px, brkY0, pz],
-      [midX, brkY0 + 0.30, midZ],
-      [tipX, brkY0 + 0.38, tipZ]
-    ], 0.022, steel);
-    const hoodW = Math.abs(lampDx) > Math.abs(lampDz) ? 0.24 : 0.15;
-    const hoodD = Math.abs(lampDx) > Math.abs(lampDz) ? 0.15 : 0.24;
-    mb.addBox(tipX, brkY0 + 0.365, tipZ, hoodW, 0.068, hoodD, lampHood, {
-      botCol: lampLens, taperTopX: 0.78, taperTopZ: 0.78, noBottom: false
-    });
-    tag(offset, idx);
-  });
-  const spansStart = mb.vertexCount;
-  for (const [a, b] of ROOF_SPANS) {
-    const offset = mb.data.length;
-    const p = pin(a), q = pin(b);
-    const dist = Math.hypot(q[0] - p[0], q[2] - p[2]);
-    const sag = Math.min(0.48, 0.18 + dist * 0.020) + 0.02 * ((a + b) % 3);
-    const points = Array.from({ length: 8 }, (_, j) => {
-      const t = j / 7;
-      return [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t - 4 * sag * t * (1 - t), p[2] + (q[2] - p[2]) * t];
-    });
-    emitCableTube3D(mb, points, 0.012, line);
-    tag(offset, a, b);
   }
-  const dropsStart = mb.vertexCount;
-  return { start, spansStart, dropsStart, end: mb.vertexCount };
+  const spansStart = mb.vertexCount;
+  for (const [a,b] of spans) {
+    const p = poles[a].pin, q = poles[b].pin;
+    const sag = Math.min(.62*metre,.016*Math.hypot(q[0]-p[0],q[2]-p[2]));
+    const path = Array.from({length:8},(_,j)=>{
+      const t=j/7;
+      return [p[0]+(q[0]-p[0])*t,p[1]-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];
+    });
+    emitCableTube3D(mb,path,.010*metre,[.102,.115,.13],.1,-16);
+  }
+  return {start,spansStart,dropsStart:mb.vertexCount,end:mb.vertexCount,metre,poles,spans};
 }
+
+// Keep both wall LODs and the first tangent of the SE curb beyond column 17.
+export const EAST_PO2_X = 36.34;
+const SE_TURN_X = EAST_PO2_X + 1.26;
+const SE_BRANCH_WIDTH = 6.74;
+export const SOUTH_RAIL_SPANS = [[-92, 27.98], [30.02, EAST_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
 
 // Shared surface height evaluator for Bakhmut southern troop sidewalk (`y = 13`, `wy = 0.134m`) & northern PO-2 sidewalk (`y = 0`, `wy = 0.132m`)
 // so soldier boots, mortars, UAV/EW tripods, HQ tent & sandbags sit 100% flush on top of concrete without sinking!
@@ -2947,7 +2873,7 @@ export function evalBakhmutSidewalkSurfaceY3D(wx, wz, mapW = 36, mapH = 28) {
   // The main island starts beyond the last road cell. The outer sidewalks start at 25.87 m.
   //    - left crosswalk (`wx = -2.18 .. -0.14 m`),
   //    - right crosswalk (`x = 14`, `wx = 27.96 .. 30.04 m`),
-  //    - bottom-right outgoing asphalt road exit (`wx >= 35.46 m`).
+  //    - bottom-right exit behind the east wall.
   if (wz >= 25.83 && wz <= mapH + 0.55) {
     const front = wx >= -0.18 && wx <= 28.00 ? 26.04 : 25.87;
     const zK = s01(front - 0.04, front + 0.04, wz);
@@ -2956,8 +2882,8 @@ export function evalBakhmutSidewalkSurfaceY3D(wx, wz, mapW = 36, mapH = 28) {
       xK = 1 - s01(-2.22, -2.14, wx);
     } else if (wx >= -0.18 && wx <= 28.00) {
       xK = Math.min(s01(-0.18, -0.10, wx), 1 - s01(27.92, 28.00, wx));
-    } else if (wx >= 30.00 && wx <= 35.50) {
-      xK = Math.min(s01(30.00, 30.08, wx), 1 - s01(35.40, 35.50, wx));
+    } else if (wx >= 30.00 && wx <= SE_TURN_X + 0.04) {
+      xK = Math.min(s01(30.00, 30.08, wx), 1 - s01(SE_TURN_X - 0.04, SE_TURN_X + 0.04, wx));
     }
     if (zK * xK > 0.001) return 0.020 + 0.114 * (zK * xK);
   }
@@ -2967,8 +2893,8 @@ export function evalBakhmutSidewalkSurfaceY3D(wx, wz, mapW = 36, mapH = 28) {
     let xK = 0;
     if (wx >= 0.12 && wx <= 15.88) {
       xK = Math.min(s01(0.12, 0.20, wx), 1 - s01(15.80, 15.88, wx));
-    } else if (wx >= 20.12 && wx <= mapW - 0.12) {
-      xK = Math.min(s01(20.12, 20.20, wx), 1 - s01(mapW - 0.20, mapW - 0.12, wx));
+    } else if (wx >= 20.12 && wx <= mapW + 0.38) {
+      xK = Math.min(s01(20.12, 20.20, wx), 1 - s01(mapW + 0.30, mapW + 0.38, wx));
     }
     if (zK * xK > 0.001) return 0.020 + 0.112 * (zK * xK);
   }
@@ -3099,14 +3025,14 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
 
   // 1) Southern Troop Sidewalk (`y = 13`):
   //    - Continuous main troop sidewalk (`wx = -0.14 .. 27.96 m, wz = 26.04 .. 28.04 m`) between left & right crosswalks
-  //    - Right squad sidewalk section (`wx = 30.04 .. 35.46 m, wz = 25.87 .. 28.02 m`) curving smoothly SE (`rR = 1.85 m`, 12 segments, tangent `slp = 0.42`)!
+  //    - Right island spans the entire playable sidewalk before turning SE.
   //    - Low dropped flush BR-100 threshold sill at the bottom of the right crosswalk gate (`wx = 27.96 .. 30.04 m, wz = 28.04 m`)
   emitSouthIsland(-0.14, 27.96, 26.04, 28.04, 0.56, 0.56, 0);
-  emitSouthIsland(30.04, 35.46, 25.87, 28.02, 0.52, 1.85, 0.42);
+  emitSouthIsland(30.04, SE_TURN_X, 25.87, 28.02, 0.52, 0.52, 0.42);
   sweepCurb(2.08, (s) => [27.96 + s, 28.04, 0, 1], 0.042, true);
 
   // 2) Northern PO-2 Sidewalk (`y = 0`, `wz = -0.26 .. +0.52 m`, `wy = 0.132 m`):
-  //    - Left wing (`wx = 0.16 .. 15.84 m`) & Right wing (`wx = 20.16 .. 35.84 m`), with radiused BR-100 corners
+  //    - Left wing (`wx = 0.16 .. 15.84 m`) & Right wing up to the east wall, with radiused BR-100 corners
   //      framing the central 4.3 m entrance into the pine forest (`wx = 15.84 .. 20.16 m`) and the W/E side street junctions!
   const emitNorthPo2Wing = (x0, x1, rL, rR) => {
     const zBack = -0.26, zFront = 0.52, h = 0.132;
@@ -3157,7 +3083,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   };
 
   emitNorthPo2Wing(0.16, 15.84, 0.44, 0.48);
-  emitNorthPo2Wing(20.16, 35.84, 0.48, 0.44);
+  emitNorthPo2Wing(20.16, EAST_PO2_X, 0.48, 0.44);
   // Dropped flush forest-gate entrance curb sill (`wx = 15.84 .. 20.16 m, wz = -0.18 m`)
   sweepCurb(4.32, (s) => [15.84 + s, -0.18, 0, -1], 0.038, true);
 
@@ -3263,6 +3189,58 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   emitBlockSidewalkCollar(14.00, 20.00, 10.00, 14.00, 0.34, 0.34, 0.34, 0.34, false); // north_mid1 (`gx = 7..9`)
   emitBlockSidewalkCollar(22.00, 28.00, 10.00, 14.00, 0.34, 0.34, 0.34, 0.34, false); // north_mid2 (`gx = 11..13`)
   emitBlockSidewalkCollar(30.00, 36.02, 10.00, 14.00, 0.34, 0.00, 0.34, 0.34, true);  // north_east (`gx = 15..17`)
+}
+
+// One circular bend, followed by its exact tangent. The road, kerbs, paint
+// and forest clearance all sample the same centreline and eastward normal.
+const NW_RADIUS = 24.6, NW_START_Z = 18.5, NW_GRADE = 1.84;
+const NW_TURN = Math.atan(NW_GRADE);
+const NW_END_Z = NW_START_Z - NW_RADIUS*Math.sin(NW_TURN);
+const NW_END_X = -10.15 - NW_RADIUS*(1-Math.cos(NW_TURN));
+function nwFrameAtZ(z) {
+  if (z>=NW_START_Z) return [-10.15,z,1,0];
+  if (z<=NW_END_Z) return [NW_END_X+NW_GRADE*(z-NW_END_Z),z,Math.cos(NW_TURN),-Math.sin(NW_TURN)];
+  const nz=(z-NW_START_Z)/NW_RADIUS, nx=Math.sqrt(1-nz*nz);
+  return [-10.15-NW_RADIUS*(1-nx),z,nx,nz];
+}
+function nwCenterXAtZ(z) { return nwFrameAtZ(z)[0]; }
+
+function nwStations(fromZ) {
+  const start = Math.asin(Math.max(0,(NW_START_Z-fromZ)/NW_RADIUS));
+  const n = Math.ceil((NW_TURN-start)*32);
+  const frames = [nwFrameAtZ(fromZ)];
+  if (fromZ>NW_START_Z) frames.push(nwFrameAtZ(NW_START_Z));
+  for (let i=1;i<n;i++) frames.push(nwFrameAtZ(NW_START_Z-NW_RADIUS*Math.sin(start+(NW_TURN-start)*i/n)));
+  frames.push(nwFrameAtZ(NW_END_Z),nwFrameAtZ(-44.2));
+  return frames;
+}
+
+// These surfaces share the avenue's actual material pass, atlas and normals.
+// The existing nine-cell extensions end at x=-18 / 54 and z=28.26.
+export const BAKHMUT_ROADS = {
+  nwFrameAtZ, nwEndZ: NW_END_Z, nwGrade: NW_GRADE,
+  seX: SE_TURN_X+SE_BRANCH_WIDTH/2, seGrade:.42, seWidth:SE_BRANCH_WIDTH
+};
+export function emitAvenueApproaches3D(mb) {
+  const road = [.5,.5,.5];
+  const slab = (a,b,c,d) => mb.addQuad(a,b,c,d,road,.22,.08);
+  const flat = (l,r,t,b,y) => slab([l,y,t],[l,y,b],[r,y,b],[r,y,t]);
+  flat(-105,-18,20.65,25.87,.015);
+  flat(54,128,20.65,25.87,.015);
+  // Side street into x=0. Weld flush at y=0.015 on the boundary of the playable mesh.
+  slab([-12.6,.018,5.42],[-12.6,.018,10.16],[-.26,.015,10.16],[-.26,.015,5.42]);
+  const stations = nwStations(20);
+  const at = ([x,z,nx,nz],u) => [x+nx*u,z>=20 ? .015 : .0185,z+nz*u];
+  for (let i=1; i<stations.length; i++) {
+    const a=stations[i-1], b=stations[i];
+    const r=i===1 ? 5.35 : 3.16;
+    slab(at(a,-r),at(a,r),at(b,3.16),at(b,-3.16));
+  }
+  const se = (z,u) => [SE_TURN_X+(z-28.02)*BAKHMUT_ROADS.seGrade+u,z<=28.65 ? .015 : .018,z];
+  slab(se(28.26,-.04),se(29.2,-.04),se(29.2,SE_BRANCH_WIDTH+.04),se(28.26,SE_BRANCH_WIDTH+.04));
+  slab(se(29.2,-.04),se(120,-.04),se(120,SE_BRANCH_WIDTH+.04),se(29.2,SE_BRANCH_WIDTH+.04));
+  // Fill behind the fillet until its circular edge meets the straight kerb.
+  slab(se(28.26,SE_BRANCH_WIDTH),se(28.62,SE_BRANCH_WIDTH),se(28.62,SE_BRANCH_WIDTH+2),se(28.26,SE_BRANCH_WIDTH+2));
 }
 
 // Bakhmut, metres in world space. All ribbons are open underneath.
@@ -3433,120 +3411,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   // Central PO-2 forest-gate weathered asphalt/earth entrance throat (`wx = 15.88..20.12 m, wz = -3.60..-0.18 m`, `wz < 0` -> 0 walkableViolations!)
   mb.addQuad([15.88, 0.022, -0.18], [16.18, 0.014, -3.60], [19.82, 0.014, -3.60], [20.12, 0.022, -0.18], [0.068, 0.073, 0.080], 0.04, -14);
 
-  // 2) Unified Western Main Avenue & Smooth Multi-Segment Curved Diagonal NW Street (`wx = -105 .. -0.04 m`):
-  //    - `cleanStreets` megatexture (`wx = -18.0 .. 0.0 m, wz = 20.0 .. 28.0 m`) stays 100% UNCOVERED across the left crosswalk & T-junction!
-  //    - Shader-calibrated `unifiedRoadAsph` compensates for `outskirts76m` (`uMatHint = 0`) vs `cleanStreets` (`uMatHint = -1`) ambient floor,
-  //      matching Main Avenue screen RGB `~(26, 30, 35)` (`luma ~29.8`) and thermoplastic markings `~(69, 77, 87)` seamlessly!
+  // The carriageways and all thermoplastic lines are baked in cleanStreets.
   const swJointL = shade(paving, 0.57);
-  const unifiedRoadAsph = [0.099, 0.104, 0.108];
-  const unifiedTrackPol = [0.112, 0.117, 0.122];
-  const unifiedMarkCol  = [0.305, 0.302, 0.298];
-  const unifiedEdgeLine = [0.235, 0.234, 0.232];
-
-  const emitMatchedAvenueExtension = (xStart, xEnd, yAsph = 0.014) => {
-    mb.addQuad([xStart, yAsph, 20.65], [xStart, yAsph, 25.87], [xEnd, yAsph, 25.87], [xEnd, yAsph, 20.65], unifiedRoadAsph, 0.04, -14);
-    const aveCenterZ = 23.23, medHalf = 0.212, lineH = 0.105, innerH = medHalf - lineH;
-    for (let x = xStart + 0.4; x + 1.6 <= xEnd - 0.2; x += 1.65) {
-      patch(x, aveCenterZ - medHalf, 1.62, lineH, yAsph + 0.002, unifiedMarkCol);
-      patch(x, aveCenterZ + innerH,  1.62, lineH, yAsph + 0.002, unifiedMarkCol);
-    }
-    for (let hx = xStart + 0.5; hx + 0.35 <= xEnd - 0.3; hx += 0.60) {
-      mb.addQuad(
-        [hx, yAsph + 0.0022, aveCenterZ + innerH],
-        [hx + 0.08, yAsph + 0.0022, aveCenterZ + innerH],
-        [hx + 0.28, yAsph + 0.0022, aveCenterZ - innerH],
-        [hx + 0.20, yAsph + 0.0022, aveCenterZ - innerH],
-        unifiedMarkCol, 0.05, -14
-      );
-    }
-    for (let dx = xStart + 0.6; dx + 1.45 < xEnd - 0.3; dx += 3.10) {
-      patch(dx, aveCenterZ - 1.48 - 0.049, 1.45, 0.098, yAsph + 0.002, unifiedMarkCol);
-      patch(dx + 0.15, aveCenterZ + 1.50 - 0.049, 1.45, 0.098, yAsph + 0.002, unifiedMarkCol);
-    }
-  };
-  emitMatchedAvenueExtension(-105.0, -17.35, 0.014);
-
-  // Smooth C1-continuous NW Diagonal Street centerline `nwX(z)`:
-  //   - At `z = 20.0 m`: `x = -10.15 m, dx/dz = 0.0` (perpendicular T-junction into Main Avenue!)
-  //   - From `z = 20.0 -> 0.0 m`: smooth cubic transition `x(z) = -10.15 - 4.55 * ((20.0 - z) / 20.0)^2.35` (ZERO polygonal kinks!)
-  //   - For `z < 0.0 m`: tangent-continuous NW diagonal heading smoothly to `(-96, -44)`!
-  const nwCenterXAtZ = (z) => {
-    if (z >= 20.0) return -10.15;
-    if (z >= 0.0) {
-      const u = (20.0 - z) / 20.0;
-      return -10.15 - 4.55 * Math.pow(u, 2.35);
-    }
-    const slope0 = 4.55 * 2.35 / 20.0; // 0.5346 at z = 0, ramping smoothly to 1.80 by z = -12
-    const dz = -z;
-    const ramp = slope0 * dz + (1.80 - slope0) * (dz * dz) / (dz + 6.5);
-    return -14.70 - ramp;
-  };
-  const nwHalfW = 3.10; // 6.20 m 2-lane carriageway (`-13.25 .. -7.05 m` at T-junction!)
-  const nwZStations = [];
-  for (let i = 0; i <= 26; i++) {
-    const t = i / 26;
-    // Dense stations through the curve (`z = 20.65 .. -12 m`), coarser in the far mist (`-12 .. -44 m`)
-    const z = t <= 0.72 ? (20.65 - (t / 0.72) * 32.65) : (-12.0 - ((t - 0.72) / 0.28) * 32.2);
-    nwZStations.push(z);
-  }
-  const nwPts = nwZStations.map((z) => [nwCenterXAtZ(z), z]);
-  const nwNorms = nwPts.map((p, idx) => {
-    const pPrev = nwPts[Math.max(0, idx - 1)];
-    const pNext = nwPts[Math.min(nwPts.length - 1, idx + 1)];
-    const tx = pNext[0] - pPrev[0], tz = pNext[1] - pPrev[1];
-    const tl = Math.hypot(tx, tz) || 1;
-    return [-tz / tl, tx / tl, tx / tl, tz / tl]; // [nx, nz, tx, tz] (`nx > 0` points West/-X? Wait: tz < 0 => -tz/tl > 0 (+X East!), -nx points West (-X)!)
-  });
-  const emitSmoothNwRibbon = (iStart, iEnd, offL, offR, yAtIdx, col) => {
-    for (let k = iStart; k < iEnd; k++) {
-      const [x0, z0] = nwPts[k], [x1, z1] = nwPts[k + 1];
-      const [nx0, nz0] = nwNorms[k], [nx1, nz1] = nwNorms[k + 1];
-      const y0 = yAtIdx(k), y1 = yAtIdx(k + 1);
-      const a = [x0 + nx0 * offL, y0, z0 + nz0 * offL];
-      const b = [x1 + nx1 * offL, y1, z1 + nz1 * offL];
-      const c = [x1 + nx1 * offR, y1, z1 + nz1 * offR];
-      const d = [x0 + nx0 * offR, y0, z0 + nz0 * offR];
-      mb.addQuad(a, d, c, b, col, 0.04, -14);
-    }
-  };
-  // Roadway sits flush at `wy = 0.016 m` at `z = 20.65 m` (meeting `cleanStreets` `0.0135 m` with ZERO step!) and stays flat `0.020 m`
-  const nwRoadY = (idx) => (nwPts[idx][1] > 18.5 ? 0.0155 : 0.019);
-  emitSmoothNwRibbon(0, nwPts.length - 1, -nwHalfW - 0.16, nwHalfW + 0.16, nwRoadY, unifiedRoadAsph);
-  emitSmoothNwRibbon(0, nwPts.length - 1, -1.75, -0.75, (i) => nwRoadY(i) + 0.0012, unifiedTrackPol);
-  emitSmoothNwRibbon(0, nwPts.length - 1,  0.75,  1.75, (i) => nwRoadY(i) + 0.0012, unifiedTrackPol);
-  // Crisp continuous outer/inner thermoplastic edge lines + broken axial centerline along the entire smooth NW curve!
-  emitSmoothNwRibbon(1, nwPts.length - 3, -nwHalfW + 0.18, -nwHalfW + 0.265, (i) => nwRoadY(i) + 0.0022, unifiedEdgeLine);
-  emitSmoothNwRibbon(2, nwPts.length - 3,  nwHalfW - 0.265, nwHalfW - 0.18,  (i) => nwRoadY(i) + 0.0022, unifiedEdgeLine);
-  {
-    let accS = 0.0;
-    for (let k = 1; k < nwPts.length - 2; k++) {
-      const [x0, z0] = nwPts[k], [x1, z1] = nwPts[k + 1];
-      const segL = Math.hypot(x1 - x0, z1 - z0);
-      const nSub = Math.max(1, Math.ceil(segL / 0.45));
-      const [nx0, nz0] = nwNorms[k], [nx1, nz1] = nwNorms[k + 1];
-      for (let s = 0; s < nSub; s++) {
-        const t0 = s / nSub, t1 = (s + 1) / nSub;
-        const sMid = accS + segL * (t0 + t1) * 0.5;
-        if ((sMid % 3.10) < 1.45) {
-          const xa = x0 + (x1 - x0) * t0, za = z0 + (z1 - z0) * t0;
-          const xb = x0 + (x1 - x0) * t1, zb = z0 + (z1 - z0) * t1;
-          const nxa = nx0 + (nx1 - nx0) * t0, nza = nz0 + (nz1 - nz0) * t0;
-          const nxb = nx0 + (nx1 - nx0) * t1, nzb = nz0 + (nz1 - nz0) * t1;
-          const hw = 0.049, ym = 0.0218;
-          mb.addQuad(
-            [xa - nxa * hw, ym, za - nza * hw],
-            [xa + nxa * hw, ym, za + nza * hw],
-            [xb + nxb * hw, ym, zb + nzb * hw],
-            [xb - nxb * hw, ym, zb - nzb * hw],
-            unifiedMarkCol, 0.05, -14
-          );
-        }
-      }
-      accS += segL;
-    }
-    // Transverse stop/give-way line at the NW street T-junction mouth (`wz = 18.85 m`)
-    patch(-10.15, 18.92, 2.82, 0.12, 0.0185, unifiedMarkCol);
-  }
+  const nwHalfW = 3.10;
 
   // Western T-junction corner (`rW = 2.15 m`, 12 circular arc segments!) + ONE continuous smooth outer sidewalk & BR-100 curb along the NW curve!
   {
@@ -3565,18 +3432,8 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       mb.addTri([cxW, 0.1338, czW], p0, p1, westSwCol, 0.09, -14);
     }
     // Smoothly curved 1.75 m outer sidewalk ribbon along the NW diagonal street (starts at `z = czW = 18.50 m`, keeping `wx >= -15.05` at `wz = 9 m`!)
-    const nwSwPts = [];
-    for (let i = 0; i <= 22; i++) {
-      const z = i <= 16 ? (czW - (i / 16) * (czW - (-14.0))) : (-14.0 - ((i - 16) / 6) * 24.0);
-      nwSwPts.push([nwCenterXAtZ(z), z]);
-    }
-    const nwSwNorms = nwSwPts.map((p, idx) => {
-      const pPrev = nwSwPts[Math.max(0, idx - 1)];
-      const pNext = nwSwPts[Math.min(nwSwPts.length - 1, idx + 1)];
-      const tx = pNext[0] - pPrev[0], tz = pNext[1] - pPrev[1];
-      const tl = Math.hypot(tx, tz) || 1;
-      return [-tz / tl, tx / tl]; // points East (+X); West is `-nx, -nz`
-    });
+    const nwSwPts = nwStations(czW);
+    const nwSwNorms = nwSwPts.map(([, ,nx,nz]) => [nx,nz]);
     for (let k = 0; k < nwSwPts.length - 1; k++) {
       const [x0, z0] = nwSwPts[k], [x1, z1] = nwSwPts[k + 1];
       const [nx0, nz0] = nwSwNorms[k], [nx1, nz1] = nwSwNorms[k + 1];
@@ -3625,14 +3482,6 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   // Closed 4-Corner Lower-Left Bus-Stop Island (`z = 10.16 .. 20.65 m`, `x = xE(z) .. -0.04 m`) &
   // Tangent-Continuous Upper-Left `СЗ-дом` Island (`z = -18.0 .. 5.42 m`) flanking the open Side-Street Connector (`z = 5.42 .. 10.16 m`)!
   // Every eastern edge follows the true curved `nwCenterXAtZ(z) + nx*nwHalfW` profile with 10..12-segment circular tangent BR-100 arcs (ZERO wedges, ZERO blocked street mouths!).
-  const nwFrameAtZ = (z) => {
-    const dz = 0.10;
-    const xC = nwCenterXAtZ(z);
-    const tx = nwCenterXAtZ(z - dz) - nwCenterXAtZ(z + dz);
-    const tz = -2.0 * dz;
-    const tl = Math.hypot(tx, tz) || 1;
-    return [xC, z, -tz / tl, tx / tl]; // [xC, z, nxEast, nzEast]
-  };
   {
     // Exact C1-tangent circular fillets onto the curved eastern edge of the NW street (`zCurveTop = 11.40`, `zCurveBot = 19.00`):
     const [, , nxt, nzt] = nwFrameAtZ(11.40);
@@ -3745,16 +3594,6 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
 
   // Upper-Left `СЗ-дом` Island (`z = -18.0 .. 5.42 m`) & Unified Open Side-Street Connector (`z = 5.42 .. 10.16 m`)
   {
-    // Open side-street connector asphalt reaching cleanly from `x = 0.02` (`R2` / `x = 0` street) under the NW diagonal carriageway (`x = -12.6`)
-    patch(-12.60, 5.42, 12.62, 4.74, 0.0192, unifiedRoadAsph);
-    patch(-12.40, 6.20, 12.35, 0.88, 0.0198, unifiedTrackPol);
-    patch(-12.40, 8.48, 12.35, 0.88, 0.0198, unifiedTrackPol);
-    for (let dx = -9.8; dx + 1.15 < -0.45; dx += 2.50) {
-      patch(dx, 7.74, 1.15, 0.096, 0.0215, unifiedMarkCol);
-    }
-
-    // Tangent-matched circular fillets around the upper-left island:
-    //   - NE at `(-0.04, 0.52)` (`rTop = 0.44`), SE at `(-0.04, 5.42)` (`rSEu = 0.48`), SW onto curved NW street eastern curb at `zParam = 5.85`!
     const rTop = 0.44, cxT = -0.04 - rTop, czT = 0.52 + rTop;
     const rSEu = 0.48, cxSEu = -0.04 - rSEu, czSEu = 5.42 - rSEu;
     const [, , nxu, nzu] = nwFrameAtZ(5.85);
@@ -3763,14 +3602,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     const cxSWu = xEu + rSWu * nxu, czSWu = 5.42 - rSWu;
     const angSWu = Math.atan2(nxu, -nzu);
 
-    // Curved eastern sidewalk along NW street north of `zParam = 5.85 -> -18.0` + apron around `СЗ-дом` (`wx = -7.0..-3.2, wz = -9.0..4.6`)
-    const N_UNW = 10;
-    const uCurbPts = [];
-    for (let i = 0; i <= N_UNW; i++) {
-      const zp = 5.85 - (23.85 * i) / N_UNW;
-      const [xc, , nx, nz] = nwFrameAtZ(zp);
-      uCurbPts.push([xc + nx * nwHalfW, zp + nz * nwHalfW, nx, nz]);
-    }
+    const uCurbPts = nwStations(5.85).map(([x,z,nx,nz]) =>
+      [x + nx*nwHalfW, z + nz*nwHalfW, nx, nz]);
+    const N_UNW = uCurbPts.length-1;
     const uSwCol = shade(paving, 0.88);
     // Keep curved eastern sidewalk along NW street to a crisp `1.32 m` strip (`0` grey concrete flood under the NW pine pocket!)
     for (let i = 0; i < N_UNW; i++) {
@@ -3848,21 +3682,20 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   }
 
   // 3) Unified Eastern Main Avenue (`cleanStreets` uncovered across `36.0..53.2 m` -> matched extension `53.2..128.0 m`) +
-  //    Smooth 12-Segment Circular BR-100 SE Exit Road (`slp = 0.42`, ZERO kink at `(35.46, 28.02)`, ZERO cut-off curb at `east_front_ruin`!):
+  //    Smooth 12-Segment Circular BR-100 SE Exit Road (`slp = 0.42`, smooth rear sidewalk joint, ZERO cut-off curb at `east_front_ruin`!):
   patch(36.04, 19.87, 9.56, 0.78, 0.132, paving);
   patch(45.60, 18.65, 50.40, 2.00, 0.132, shade(paving, 0.88));
   curb(59.96, (s) => [36.04 + s, 20.65, 0, -1]);
   for (let x = 46; x < 95; x += 2) patch(x, 18.70, 0.018, 1.84, 0.134, swJointL);
-  emitMatchedAvenueExtension(53.20, 128.0, 0.014);
 
   {
     const eastSwC = shade(paving, 0.88);
-    const slp = 0.42;
+    const slp = BAKHMUT_ROADS.seGrade;
     const nLen = Math.hypot(1, slp);
-    // West curb & sidewalk of the 2-lane SE road branch meeting `emitSouthIsland(30.04, 35.46, 25.87, 28.02, 0.52, 1.85, 0.42)` with 0.000° tangent continuity!
-    const xTurnW = 35.46, zTurnW = 28.02;
-    const branchW = 6.74; // perpendicular 2-lane carriageway width = 6.21 m
-    const xTurnE = xTurnW + branchW; // 42.20 m at z = 28.02 m
+    // Match the playable pavement, both outside curbs and the lawn edges.
+    const xTurnW = SE_TURN_X, zTurnW = 28.02;
+    const branchW = SE_BRANCH_WIDTH;
+    const xTurnE = xTurnW + branchW;
 
     // Radiused 12-segment eastern BR-100 corner (`r = 1.95 m`) turning from continued Southern Avenue Sidewalk (`wz = 25.87`) into east curb of SE branch!
     const r = 1.95, ARC_SE = 12;
@@ -3871,12 +3704,8 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     const cx = xTurnE + (cz - r * Math.cos(angle) - zTurnW) * slp + r * Math.sin(angle);
     const xEnd = cx - r * Math.sin(angle), zEnd = cz - r * Math.cos(angle);
 
-    // Flush level throat (`wy = 0.0155 -> 0.0185 m`, ZERO grey trapezoid ramp wall, full seal under eastern 12-seg circular curb!) + bounded 2-lane SE carriageway
-    mb.addQuad([35.03, 0.0155, 25.87], [xTurnW - 0.06, 0.0185, zTurnW], [cx + 0.08, 0.0185, zTurnW], [cx + 0.15, 0.0155, 25.87], unifiedRoadAsph, 0.04, -14);
-    mb.addQuad([xTurnE - 0.10, 0.0184, zTurnW], [xEnd - 0.10, 0.0185, zEnd], [cx + 0.08, 0.0185, zEnd], [cx + 0.08, 0.0184, zTurnW], unifiedRoadAsph, 0.04, -14);
     for (let seg = 0; seg < 12; seg++) {
       const zA = zTurnW + seg * 2.0, zB = zA + 2.0;
-      const yA = 0.0185, yB = 0.0185;
       const xWA = xTurnW + (zA - zTurnW) * slp, xWB = xTurnW + (zB - zTurnW) * slp;
       const xEA = xTurnE + (zA - zTurnW) * slp, xEB = xTurnE + (zB - zTurnW) * slp;
       const swW = 1.45;
@@ -3887,59 +3716,11 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
         const xEAe = xTurnE + (zAe - zTurnW) * slp;
         mb.addQuad([xEAe, 0.1335, zAe], [xEB, 0.1335, zB], [xEB + swW, 0.1335, zB], [xEAe + swW, 0.1335, zAe], eastSwC, 0.09, -14);
       }
-      mb.addQuad([xWA - 0.05, yA, zA], [xWB - 0.05, yB, zB], [xEB + 0.05, yB, zB], [xEA + 0.05, yA, zA], unifiedRoadAsph, 0.04, -14);
     }
     curb(24.0 * nLen, (s) => {
       const dz = s / nLen;
       return [xTurnW + dz * slp, zTurnW + dz, -1 / nLen, slp / nLen];
     });
-
-    // Subtle wheel polish, curved thermoplastic edge lines & crisp broken centerline starting smoothly from the Main Avenue throat (`z = 26.2 m`)!
-    for (const offX of [1.80, 4.90]) {
-      mb.addQuad(
-        [xTurnW + offX - 0.58 - 1.6 * slp, 0.0175, 26.42],
-        [xTurnW + offX - 0.58 + 23.6 * slp, 0.020, 51.62],
-        [xTurnW + offX + 0.58 + 23.6 * slp, 0.020, 51.62],
-        [xTurnW + offX + 0.58 - 1.6 * slp, 0.0175, 26.42],
-        unifiedTrackPol, 0.04, -14
-      );
-    }
-    for (const eOff of [0.24, branchW - 0.24]) {
-      const zE0 = eOff < 1.0 ? zTurnW : zEnd;
-      const xE0 = xTurnW + eOff + (zE0 - zTurnW) * slp;
-      const xE1 = xTurnW + eOff + (51.60 - zTurnW) * slp;
-      mb.addQuad(
-        [xE0 - 0.042, 0.0208, zE0],
-        [xE1 - 0.042, 0.0208, 51.60],
-        [xE1 + 0.042, 0.0208, 51.60],
-        [xE0 + 0.042, 0.0208, zE0],
-        unifiedEdgeLine, 0.05, -14
-      );
-    }
-    // Smooth 10-segment circular edge-line lead-in along the eastern 1.95 m corner fillet
-    {
-      const rEdgeE = r + 0.24;
-      for (let k = 0; k < 10; k++) {
-        const a0 = (angle * k) / 10, a1 = (angle * (k + 1)) / 10;
-        const p0x = cx - rEdgeE * Math.sin(a0), p0z = cz - rEdgeE * Math.cos(a0);
-        const p1x = cx - rEdgeE * Math.sin(a1), p1z = cz - rEdgeE * Math.cos(a1);
-        const nx0 = Math.sin(a0) * 0.042, nz0 = Math.cos(a0) * 0.042;
-        const nx1 = Math.sin(a1) * 0.042, nz1 = Math.cos(a1) * 0.042;
-        mb.addQuad(
-          [p0x - nx0, 0.0206, p0z - nz0],
-          [p1x - nx1, 0.0206, p1z - nz1],
-          [p1x + nx1, 0.0206, p1z + nz1],
-          [p0x + nx0, 0.0206, p0z + nz0],
-          unifiedEdgeLine, 0.05, -14
-        );
-      }
-    }
-    for (let d = 0; d < 19; d++) {
-      const zD0 = 26.45 + d * 3.10, zD1 = zD0 + 1.45;
-      const xD0 = xTurnW + branchW * 0.5 + (zD0 - zTurnW) * slp;
-      const xD1 = xTurnW + branchW * 0.5 + (zD1 - zTurnW) * slp;
-      mb.addQuad([xD0 - 0.052, 0.0212, zD0], [xD1 - 0.052, 0.0212, zD1], [xD1 + 0.052, 0.0212, zD1], [xD0 + 0.052, 0.0212, zD0], unifiedMarkCol, 0.05, -14);
-    }
 
     const straight = 95.0 - cx, arc = r * angle;
     const edge = (s) => {
@@ -3968,7 +3749,6 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       const p = (z, u) => [xTurnW + (z - zTurnW) * slp + u, y, z];
       mb.addQuad(p(52, offset), p(120, offset), p(120, offset + width), p(52, offset + width), color, 0.04, -14);
     };
-    runOut(0, branchW, 0.0185, unifiedRoadAsph);
     runOut(-1.45, 1.45, 0.131, paving);
     runOut(branchW, 1.45, 0.131, eastSwC);
   }
@@ -3978,10 +3758,10 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   const bed = (x0, z0, x1, z1, y) => mb.addQuad([x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0], tacticalLawnCol, 0.02, -18);
   {
     const slp = 0.42, zS0 = 28.38, zS1 = 120.0;
-    const xWestLawn0 = 35.46 - 1.42 + (zS0 - 28.02) * slp;
-    const xWestLawn1 = 35.46 - 1.42 + (zS1 - 28.02) * slp;
-    const xEastLawn0 = 42.20 + 1.42 + (zS0 - 28.02) * slp;
-    const xEastLawn1 = 42.20 + 1.42 + (zS1 - 28.02) * slp;
+    const xWestLawn0 = SE_TURN_X - 1.42 + (zS0 - 28.02) * slp;
+    const xWestLawn1 = SE_TURN_X - 1.42 + (zS1 - 28.02) * slp;
+    const xEastLawn0 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS0 - 28.02) * slp;
+    const xEastLawn1 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS1 - 28.02) * slp;
     mb.addQuad([-140.0, 0.016, zS0], [-140.0, 0.016, zS1], [xWestLawn1, 0.016, zS1], [xWestLawn0, 0.016, zS0], tacticalLawnCol, 0.02, -18);
     mb.addQuad([xEastLawn0, 0.016, zS0], [xEastLawn1, 0.016, zS1], [140.0, 0.016, zS1], [140.0, 0.016, zS0], tacticalLawnCol, 0.02, -18);
   }
@@ -3993,7 +3773,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   //   - Single uniform asphalt surface (`unifiedRoadAsph`) with ZERO grey tone bands or seam gaps;
   //   - Complete 4-side BR-100 sidewalk collar with circular radiused corners around the right-edge 5F block (`46.80..68.00 x 9.60..19.80`);
   //   - Unbroken 3-side BR-100 curb & walkway collar with circular corners around the 5-bay parking pocket (`45.35..56.35 x 2.00..8.20`)!
-  const yardAsph  = unifiedRoadAsph;
+  const yardAsph = [.099,.104,.108];
   const parkLineC = [0.225, 0.224, 0.222];
   const parkOilC  = [0.068, 0.072, 0.078];
   const mutePaving = shade(paving, 0.86);
@@ -4063,7 +3843,6 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   //    `wy <= 0.018 m <= 0.028 m` on playable grid -> `walkableViolations === 0`, ZERO new sampler2D, ZERO new draw calls,
   //    strictly +Y CCW winding & restrained `4..8` luma contrast relative to unified asphalt, staying 100% inside roadways!).
   {
-    const oilRutCol   = [0.078, 0.082, 0.086];
     const ashTreadCol = [0.122, 0.126, 0.131];
     const trackBedCol = [0.080, 0.084, 0.088];
     const btrLugCol   = [0.120, 0.124, 0.129];
@@ -4119,37 +3898,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       }
     };
 
-    // Smooth turning tire-tread decal arcs on the NW diagonal street T-junction (strictly inside roadway lanes, ZERO curb overlap!)
-    emitPairedDecalRibbon([
-      [-23.5, 22.05, 0.019], [-16.6, 21.85, 0.019], [-13.3, 20.65, 0.0195],
-      [-11.65, 18.20, 0.020], [-11.35, 14.20, 0.022], [-12.05, 9.10, 0.022]
-    ], 0.58, 0.16, oilRutCol, 0.06);
-    emitPairedDecalRibbon([
-      [-3.40, 22.15, 0.0185], [-6.40, 21.85, 0.019], [-8.45, 20.35, 0.0195],
-      [-9.15, 17.90, 0.020], [-9.65, 14.00, 0.022]
-    ], 0.54, 0.15, ashTreadCol, 0.05);
-
-    // Paired turning tire-tread decal arcs from Main Avenue into Intra-Quarter Passages #1 (`wx = 13.0`) & #2 (`wx = 21.0`) (kept inside `1.32 m` alley asphalt!)
-    for (const cxTurn of [13.0, 21.0]) {
-      emitPairedDecalRibbon([
-        [cxTurn - 4.2, 22.45, 0.0175], [cxTurn - 1.9, 22.15, 0.0175], [cxTurn - 0.45, 21.20, 0.0175],
-        [cxTurn - 0.08, 19.75, 0.0175], [cxTurn - 0.04, 16.40, 0.0175]
-      ], 0.36, 0.12, oilRutCol, 0.06);
-      emitPairedDecalRibbon([
-        [cxTurn + 3.8, 21.65, 0.0175], [cxTurn + 1.8, 21.40, 0.0175], [cxTurn + 0.44, 20.85, 0.0175],
-        [cxTurn + 0.08, 19.45, 0.0175], [cxTurn + 0.04, 16.20, 0.0175]
-      ], 0.36, 0.11, ashTreadCol, 0.05);
-    }
-
-    // Eastern Main Avenue & smooth SE 2-lane branch tire wear ruts (`doSmooth = true`, ZERO sharp polygonal kinks!)
-    emitPairedDecalRibbon([
-      [37.4, 22.05, 0.0185], [48.0, 22.05, 0.0185], [64.0, 22.05, 0.0185], [82.0, 22.05, 0.0185]
-    ], 0.70, 0.17, oilRutCol, 0.06, false);
-    emitPairedDecalRibbon([
-      [35.2, 24.55, 0.0185], [37.9, 25.45, 0.019], [39.6, 27.60, 0.020],
-      [41.4, 31.80, 0.021], [44.2, 38.40, 0.022]
-    ], 0.62, 0.16, oilRutCol, 0.06, true);
-
+    // Passenger tyre arcs live underneath the paint in the shared atlas.
     // 3D Ribbed Tank Track Cleat Imprints (`ТНК-1` at `(13.0, 25.0)` & `ТНК-2` at `(21.0, 25.0)`, `wy = 0.0175..0.0182 m <= 0.028 m`!)
     const emitRibbedArmorTrackDecal = (pts, halfGauge, beltW, isTank) => {
       emitPairedDecalRibbon(pts, halfGauge, beltW, trackBedCol, 0.07, false);
@@ -4639,16 +4388,16 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
     emitFbsBlock(-3.36, 6.65, 0.06, 0.120);
     emitCzechHedgehog(-3.42, 8.48, 0.54, 0.120);
   } else {
-    // 1) Right Main Avenue solid `ПО-2` physical roadblock (`wx = +36.38 m`, sealing exit from north curb `19.96` across southern sidewalk `28.24`)
-    emitPo2WallSpan(wx, 19.96, 28.24, 0.020);
-    emitFbsBlock(37.06, 21.68, -0.08, 0.020);
-    emitFbsBlock(37.06, 24.88,  0.07, 0.020);
-    emitCzechHedgehog(37.10, 22.86, 0.44, 0.020);
-    emitCzechHedgehog(37.12, 23.86, 1.22, 0.020);
-    // 2) Right exit of the northern street & courtyard (`wx = +36.38 m`, `wz = -1.96 .. 10.04 m` and `gy = 7` alley `13.96 .. 16.08 m`)
+    // 1) Right Main Avenue solid `ПО-2` physical roadblock (`wx = EAST_PO2_X`, sealing exit from north curb to the southern railing)
+    emitPo2WallSpan(wx, 19.96, 28.39, 0.020);
+    emitFbsBlock(wx + 0.68, 21.68, -0.08, 0.020);
+    emitFbsBlock(wx + 0.68, 24.88,  0.07, 0.020);
+    emitCzechHedgehog(wx + 0.72, 22.86, 0.44, 0.020);
+    emitCzechHedgehog(wx + 0.74, 23.86, 1.22, 0.020);
+    // 2) Right exit of the northern street & courtyard (`wx = EAST_PO2_X`, `wz = -1.96 .. 10.04 m` and `gy = 7` alley `13.96 .. 16.08 m`)
     emitPo2WallSpan(wx, -1.96, 10.04, 0.024);
-    emitFbsBlock(37.04, 2.55, -0.06, 0.024);
-    emitCzechHedgehog(37.08, 3.88, 0.68, 0.024);
+    emitFbsBlock(wx + 0.66, 2.55, -0.06, 0.024);
+    emitCzechHedgehog(wx + 0.70, 3.88, 0.68, 0.024);
     emitPo2WallSpan(wx, 13.96, 16.08, 0.024);
   }
 }
@@ -6921,7 +6670,7 @@ function addApartmentBreach(mb) {
   const xMid = -0.48;
   const zMid = -1.04;
 
-  // 1) Surviving NW tar roof bay on (4, 8) anchoring wire mast Site 2 [wx = 8.36, wz = 16.64] -> [lx = -2.64, lz = -2.36] at wy = 4.93 m!
+  // Surviving NW tar roof bay on (4, 8).
   //    Finished with crisp 0.20 m hollow-core PK concrete slab fracture edges (ZERO hanging black origami triangles!)
   const roof = PANEL_WALL_H;
   emitArchFloorDeck3D(mb, -3.00, -1.92, zN, -1.12, roof, {
@@ -7278,86 +7027,89 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   }
 }
 
-// Deep reveals on the two street faces. Each floor shares its spandrel
-// and lintel across all bays. The dark backing stays behind the reveals.
-export function emitCourtFacades3D(mb, x0, x1, z0, z1, base, step, top) {
-  const seam=[.087,.094,.105], glass=[.033,.039,.051], jamb=[.13,.14,.156];
-  for(const [face,plane,start,end,count,tone] of [
-    ['S',z1,x0,x1,12,.207],['W',x0,z0,z1,6,.196],
-    ['N',z0,x0,x1,12,.188],['E',x1,z0,z1,6,.186]
+// Local facade coordinates: u runs along X or Z, positive depth points outside.
+// The same open panel and balcony fit both complete courts and surviving bays.
+export function emitPanelBay1464(mb, face, plane, l, r, b, t, seed, {
+  stair = false, entrance = false, balcony = false, charred = false, hoodDepth = 0.38
+} = {}) {
+  const isZ = face === 'S' || face === 'N';
+  const sign = face === 'S' || face === 'E' ? 1 : -1;
+  const point = (u, y, d) => isZ ? [u, y, plane + sign*d] : [plane + sign*d, y, u];
+  const quad = (a, v, w, e, color) => {
+    if (face === 'S' || face === 'W') mb.addQuad(a, v, w, e, color, 0.10, -17);
+    else mb.addQuad(v, a, e, w, color, 0.10, -17);
+  };
+  const panel = (u0, u1, y0, y1, d, color) =>
+    quad(point(u0,y0,d), point(u1,y0,d), point(u1,y1,d), point(u0,y1,d), color);
+  const mid = (l+r)/2, h = t-b;
+  const concrete = panelConcrete1464(seed);
+  const wall = shadeCol(concrete, charred ? .51 : .85);
+  const steel = [0.105,0.116,0.123];
+  const frame = shadeCol(concrete, charred ? .38 : (seed & 4) ? .76 : .91);
+  if (entrance) {
+    panel(l,r,b,t,0,wall);
+    panel(mid-.27,mid+.27,b-.49,t-.08,.008,steel);
+    panel(mid-.22,mid+.22,b-.46,t-.12,.018,[.052,.059,.066]);
+    panel(mid-.21,mid+.21,t-.25,t-.225,.024,frame);
+    const axis = plane + sign * hoodDepth/2;
+    mb.addBox(isZ ? mid : axis, t-.06, isZ ? axis : mid,
+      isZ ? .74 : hoodDepth, .08, isZ ? hoodDepth : .74, shadeCol(wall,.87), {heat:-17});
+    return;
+  }
+  const half = Math.min((r-l)*.33, stair ? .184 : balcony ? .326 : .263);
+  const a = mid-half, e = mid+half;
+  const y0 = b + (stair ? .11 : balcony ? .065 : .21)*h, y1 = b + (stair ? .72 : .83)*h;
+  const inset = -.10;
+  panel(l,a,b,t,0,wall);
+  panel(e,r,b,t,0,wall);
+  panel(a,e,b,y0,0,wall);
+  panel(a,e,y1,t,0,wall);
+  panel(l,r,t-.026,t,.004,shadeCol(wall,1.13));
+  // Recessed glazing, four returns, sill and a T-shaped timber frame.
+  const jamb = shadeCol(wall,.61);
+  quad(point(a,y0,0),point(a,y0,inset),point(a,y1,inset),point(a,y1,0),jamb);
+  quad(point(e,y0,inset),point(e,y0,0),point(e,y1,0),point(e,y1,inset),jamb);
+  quad(point(a,y0,0),point(e,y0,0),point(e,y0,inset),point(a,y0,inset),shadeCol(frame,.82));
+  quad(point(a,y1,inset),point(e,y1,inset),point(e,y1,0),point(a,y1,0),steel);
+  panel(a,e,y0,y1,inset, charred || seed%4 === 0 ? [.029,.035,.044] : [.061,.073,.089]);
+  const transom = y0 + (y1-y0)*.68;
+  panel(a,e,transom-.016,transom+.016,inset+.018,frame);
+  panel(mid-.017,mid+.017,y0,transom-.016,inset+.018,frame);
+  panel(a-.026,e+.026,y0-.032,y0,.016,frame);
+  if (balcony) addPanelBalcony(mb,isZ,sign,plane,mid,b-.012,Math.min(.94,(r-l)*.93),seed,charred,.45,-17);
+}
+
+export function emitCourtFacades3D(mb, x0, x1, z0, z1, base, step, top, seed = 464) {
+  const ground = base-.50;
+  mb.addBox((x0+x1)/2,ground-.18,(z0+z1)/2,x1-x0+.80,.40,z1-z0+.80,
+    [.156,.163,.169],{heat:-14,noBottom:true});
+  mb.addBox((x0+x1)/2,base-.44,(z0+z1)/2,x1-x0,.88,z1-z0,
+    [.135,.145,.155],{heat:-17,noBottom:true});
+  // Continuous backing below the panel seams, inset past all window panes.
+  mb.addBox((x0+x1)/2,(base+top)/2,(z0+z1)/2,x1-x0-.26,top-base,z1-z0-.26,
+    [.152,.165,.175],{heat:-17,noBottom:true});
+  const attic = base+5*step;
+  mb.addBox((x0+x1)/2,(attic+top)/2,(z0+z1)/2,x1-x0,top-attic,z1-z0,
+    shadeCol(panelConcrete1464(seed),.84),{heat:-17,noBottom:true});
+  for (const [face,plane,start,end] of [
+    ['S',z1,x0,x1], ['N',z0,x0,x1], ['W',x0,z0,z1], ['E',x1,z0,z1]
   ]) {
-    const alongX = face==='S' || face==='N';
-    const sign = face==='S' || face==='E' ? 1 : -1;
-    const near = true; // Full 360-degree 1-464 reveals, mullions, sills & balconies on all 4 facades (S, W, N, E)!
-    const point=(u,y,d)=>alongX ? [u,y,plane+sign*d] : [plane+sign*d,y,u];
-    const wall=[tone*.945,tone,tone*1.047], pitch=(end-start)/count;
-    const swFace = face === 'S' || face === 'W';
-    const quad=(a,b,c,d,col)=>mb.addQuad(a,b,c,d,col,.05,-14);
-    const fQuad=(a,b,c,d,col)=>swFace ? quad(a,b,c,d,col) : quad(b,a,d,c,col);
-    const panel=(l,r,b,t,d,col)=>{
-      const a=point(l,b,d), v=point(r,b,d), w=point(r,t,d), e=point(l,t,d);
-      fQuad(a,v,w,e,col);
-    };
-    // Plinth buried -0.38 m below ground (`base - 0.88`, where `base = gy + 0.50` -> `0` triangular slits at ground!)
-    panel(start,end,base-.88,base,0,jamb);
-    panel(start,end,base+5*step,top,0,wall);
-    if(near) panel(start,end,base,base+5*step,-.145,glass);
-    else panel(start,end,base,base+5*step,0,wall);
-    for(let c=1;c<count;c++) {
-      const u=start+c*pitch;
-      panel(u-.018,u+.018,base,top,.006,seam);
-    }
-    for(let f=0;f<5;f++) {
-      const y=base+step*f, b=y+.175, t=y+.637;
-      panel(start,end,y,y+.038,.007,seam);
-      if(near) {
-        panel(start,end,y,b,0,wall);
-        panel(start,end,t,y+step,0,wall);
+    const count = Math.max(3,Math.round((end-start)/1.17));
+    const pitch = (end-start)/count;
+    const long = end-start >= Math.max(x1-x0,z1-z0)*.85;
+    const sections = long ? Math.max(1,Math.round(count/6)) : 1;
+    for (let c=0; c<count; c++) {
+      const section = Math.floor(c*sections/count);
+      const stair = long && c === Math.floor((section+.5)*count/sections);
+      const l = start+c*pitch, r = l+pitch;
+      for (let fl=0; fl<5; fl++) {
+        const k = Math.imul(seed+face.charCodeAt(0)*47+c*277+fl*31, 2654435761) >>> 0;
+        emitPanelBay1464(mb,face,plane,l+(c ? .016 : 0),r-(c+1<count ? .016 : 0),
+          base+fl*step+.016, base+(fl+1)*step-.016, k, {
+            stair, entrance: stair && fl===0,
+            balcony: fl>0 && !stair && c%3===1
+          });
       }
-      let last=start;
-      for(let c=0;c<count;c++) {
-        const u=start+(c+.5)*pitch, l=u-.34, r=u+.34;
-        if(!near) {
-          panel(l,r,b,t,.009,glass);
-          continue;
-        }
-        panel(last,l,b,t,0,shadeCol(wall,.975+.024*((f+c)%3)));
-        last=r;
-        if (swFace) {
-          fQuad(point(l,b,0),point(l,b,-.145),point(l,t,-.145),point(l,t,0),jamb);
-          fQuad(point(r,b,-.145),point(r,b,0),point(r,t,0),point(r,t,-.145),seam);
-          fQuad(point(l,b,0),point(r,b,0),point(r,b,-.145),point(l,b,-.145),wall);
-          fQuad(point(l,t,-.145),point(r,t,-.145),point(r,t,0),point(l,t,0),seam);
-        } else {
-          panel(l - 0.02, r + 0.02, b - 0.032, b, 0.022, jamb);
-        }
-        panel(u-.017,u+.017,b,t,-.112,jamb);
-        panel(l,r,t-.154,t-.131,-.11,jamb);
-        // Narrow rain streaks trail down from the sill and darken the seam.
-        const stain=shadeCol(wall,.69);
-        if(swFace && (c+f*3)%4!==1) {
-          const x=(c+f)%2 ? l : r-.12;
-          const p=(s,h)=>point(s,h,.004);
-          ruinQuadWound(mb,p(x,b),p(x+.117,b),p(x+.073,y+.019),p(x+.036,y+.019),
-            stain,stain,wall,wall,.04,-14,alongX ? [0,0,sign] : [sign,0,0]);
-        }
-        if(f===0 && c%6===2) {
-          panel(u-.36,u+.36,base-.36,t,.02,jamb);
-          panel(u-.301,u+.301,base-.36,t-.054,.024,glass);
-          panel(u-.016,u+.016,base-.36,t-.054,.026,seam);
-          fQuad(point(u-.54,t+.02,0),point(u+.54,t+.02,0),point(u+.54,t+.02,.39),point(u-.54,t+.02,.39),jamb);
-          panel(u-.54,u+.54,t-.04,t+.02,.39,seam);
-        }
-        if(f===0 || c%3!==1) continue;
-        const a=u-.54, e=u+.54, h=y+.36;
-        fQuad(point(a,y,0),point(e,y,0),point(e,y,.32),point(a,y,.32),seam);
-        panel(a,e,y-.045,y+.018,.32,wall);
-        panel(a,e,y+.018,h,.32,(f+c)%3 ? jamb : [.17,.18,.19]);
-        panel(a,e,h,h+.035,.32,seam);
-        fQuad(point(a,y,0),point(a,y,.32),point(a,h,.32),point(a,h,0),jamb);
-        fQuad(point(e,y,.32),point(e,y,0),point(e,h,0),point(e,h,.32),jamb);
-      }
-      if(near) panel(last,end,b,t,0,wall);
     }
   }
 }
@@ -13503,7 +13255,7 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
 
   // Stage 5 Node 1B + Step 2.3: Dedicated single static cached VBO (`prop:streetWires`) for thin dark sagging powerlines
   // vertex-stitched as seamless 3-sided prism tubes (ZERO Euler sawtooth tilts, ZERO wasted endcaps, ZERO floating ends, 0 GC!).
-  let wireSpansCount = roofUtilities ? ROOF_SPANS.length : 0;
+  let wireSpansCount = roofUtilities ? SV95_SPAN_COUNT : 0;
   let floatingWiresCount = 0;
   if (standingPoles.length >= 2) {
     const wireColA = [0.056, 0.064, 0.074];
@@ -14462,21 +14214,10 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // Winding dirt vehicle track from the central PO-2 concrete fence gate (`wx = 18.0m`, `wz = -0.6m`) into the dark woods
   const trackCenterX = (wz) => 18.0 + Math.sin(wz * 0.135) * 1.55 + Math.sin(wz * 0.052) * 0.85;
 
-  // Centerline `X(z)` of the smooth diagonal NW asphalt street (`[-10.15, 20.0] -> [-11.65, 4.6] -> [-14.35, 0.8] -> [-26.8, -8.65] -> [-73.5, -31.8]`)
-  const diagNwRoadXAtZ = (z) => {
-    if (z >= 8.6) return -10.25;
-    if (z >= 0.8) {
-      const t = (8.6 - z) / 7.8;
-      return -10.25 - t * t * 4.10;
-    }
-    return -14.35 + (z - 0.8) * 1.81;
-  };
   const nearDiagNwRoad = (x, z, halfClear = 4.35) => {
-    if (x > -8.2 || z > 12.0) return false;
-    const cxR = diagNwRoadXAtZ(z);
-    // Perpendicular distance to diagonal (`slope dx/dz ~ 1.81 -> perp scale 1 / hypot(1, 1.81) = 0.483`)
-    const perpD = z < 0.8 ? Math.abs(x - cxR) * 0.483 : Math.abs(x - cxR);
-    return perpD < halfClear;
+    if (x > -8.2 || z > 12.0 || z < -49.0) return false;
+    const slope = (nwCenterXAtZ(z+.1)-nwCenterXAtZ(z-.1))/.2;
+    return Math.abs(x-nwCenterXAtZ(z)) < halfClear*Math.hypot(1,slope);
   };
 
   const hitsNorthBuilding = (x,z,pad=1.15) =>
@@ -14499,6 +14240,9 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     return 6.0 + curved * 102.0; // -96.0 .. +108.0m
   };
   const sampleSoilHeight = (x, z) => {
+    // The diagonal asphalt ribbon is at y=.019 through z=-44.2. Keep
+    // its subgrade below the carriageway, including the coarse far rows.
+    if (x < -9 && z >= -55) return .012;
     if (z >= -0.30) return 0.018;
     // Keep 100% of near & mid northern district (`z >= -26.5 m`, covering pine forest, NW houses & roads) on a flat urban plane (`0.014..0.036 m`)!
     if ((x >= -8.0 && x <= -2.3 && z >= -9.6) || (x < -8 && z >= -26.5)) {
@@ -14536,7 +14280,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.42 + n1 * 2.3) * Math.cos(z * 0.46 - n2 * 2.0);
     const mossBand = 0.5 + 0.5 * Math.sin(x * 0.17 - z * 0.23 + n2 * 1.6);
-    const y = j === 0 ? 0.024 : sampleSoilHeight(x, z) + (z > -28.0 ? (n1 - 0.5) * 0.010 : 0.0);
+    const y = x < -9 && z >= -55 ? sampleSoilHeight(x,z)
+      : j === 0 ? .024 : sampleSoilHeight(x,z) + (z > -28 ? (n1-.5)*.010 : 0);
 
     // Base clearing palette: muted dark frontline soil + dry olive-ochre grass & moss (`#1a1f16 .. #2a3020`)
     let r = 0.072 + patch * 0.044 + mossBand * 0.016 + (n2 - 0.5) * 0.012;
@@ -14887,26 +14632,65 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   };
 
   // Level Urban Horizon Skyline (`wz = -40 .. -74 m` + West/East avenue flanks, ZERO random `-2.2*outUnit` pit sink!):
+  // Middle distance. Align the balcony stacks with the existing window
+  // material's 0.78 bays/m. Each has a slab, two returns, a screen and rail.
+  const emitStreetDetails = (x,z,w,d,floors,base,step,seed) => {
+    const rim = [.255,.268,.276], steel = [.065,.072,.080];
+    const top = base+floors*step;
+    for (const [alongX,sign] of [[true,1],[true,-1],[false,1],[false,-1]]) {
+      const center = alongX ? x : z, span = alongX ? w : d;
+      const plane = alongX ? z+sign*d/2 : x+sign*w/2;
+      const pt = (u,y,off) => alongX ? [u,y,plane+sign*off] : [plane+sign*off,y,u];
+      const quad = (a,b,c,e,col) => {
+        if (alongX === (sign>0)) cutFullMb.addQuad(a,b,c,e,col,.08,-21);
+        else cutFullMb.addQuad(b,a,e,c,col,.08,-21);
+      };
+      const lo = center-span/2, hi = center+span/2;
+      quad(pt(lo,top,0),pt(hi,top,0),pt(hi,top+.14,0),pt(lo,top+.14,0),rim);
+      quad(pt(lo,top+.14,0),pt(hi,top+.14,0),pt(hi,top+.14,-.14),pt(lo,top+.14,-.14),rim);
+      quad(pt(lo,base-.69,.01),pt(hi,base-.69,.01),pt(hi,base,.01),pt(lo,base,.01),steel);
+      const first = Math.ceil((lo+.65)*.78-.5);
+      for (let c=first; (c+.5)/.78 < hi-.65; c+=3) {
+        const u=(c+.5)/.78, l=u-.49, r=u+.49;
+        for (let fl=1; fl<floors; fl++) {
+          const y=base+fl*step+.025, t=y+.41;
+          const paint=shadeCol(rim,.81+.55*outUnit(seed+c,fl,794));
+          quad(pt(l,y,.39),pt(r,y,.39),pt(r,y,0),pt(l,y,0),steel);
+          quad(pt(l,y,0),pt(l,y,.39),pt(l,t,.39),pt(l,t,0),paint);
+          quad(pt(r,y,.39),pt(r,y,0),pt(r,t,0),pt(r,t,.39),paint);
+          quad(pt(l,y,.39),pt(r,y,.39),pt(r,t,.39),pt(l,t,.39),paint);
+          quad(pt(l,t-.04,.396),pt(r,t-.04,.396),pt(r,t,.396),pt(l,t,.396),steel);
+        }
+      }
+    }
+    const axisX = w>d;
+    for (const k of [-.37,.37]) {
+      cutFullMb.addBox(x+(axisX?w*k:0),top+.22,z+(axisX?0:d*k),.55,.44,.52,
+        rim,{heat:-21,topCol:steel,noBottom:true});
+    }
+  };
+
   const emitHorizonBlock = (x, z, w, d, floors, angle, seed, isIndustrial = false, street = false) => {
     const c = Math.cos(angle), s = Math.sin(angle);
-    const y0 = sampleSoilHeight(x, z) - 0.32;
-    const floorH = isIndustrial ? 0.96 : 0.88;
-    const h = floors * floorH * (1.06 + 0.14 * outUnit(seed, 7, 223));
-    const yBot = y0 - (street ? 0.35 : 2.2);
+    const y0 = sampleSoilHeight(x, z) + (street ? .38 : -.32);
+    const floorH = street ? .86 : isIndustrial ? .96 : .88;
+    const h = floors * floorH * (street ? 1 : 1.06 + 0.14 * outUnit(seed, 7, 223));
+    const yBot = y0 - (street ? .78 : 2.2);
+    if (street) emitStreetDetails(x,z,w,d,floors,y0,floorH,seed);
     const yTop = y0 + h;
     const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
     const face = (a, b, nx, nz, col) => {
       const nr = nx * c + nz * s, nzR = nz * c - nx * s;
       const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nr, 0, nzR, col, fl, -20.0);
-      const fBot = street && z > 0 ? -.18 : -1.2;
+      const fBot = street ? (yBot-y0)/floorH : -1.2;
       const fTop = isIndustrial ? 0.3 : floors;
       v(a, yBot, fBot); v(b, yBot, fBot); v(b, yTop, fTop);
       v(a, yBot, fBot); v(b, yTop, fTop); v(a, yTop, fTop);
     };
-    const tone = (street ? 2.4 : .94) + .18 * outUnit(seed, 2, 213);
-    const wall = shadeCol([0.052, 0.060, 0.072], tone);
-    const end  = shadeCol([0.040, 0.047, 0.058], tone);
-    const roof = shadeCol([0.036, 0.043, 0.053], tone);
+    const tone = .94 + .18 * outUnit(seed, 2, 213);
+    const wall = shadeCol(street ? [.221,.233,.239] : [.099,.109,.123],tone);
+    const end  = shadeCol(wall,.86);
+    const roof = shadeCol([.061,.069,.077],tone);
     const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
     face(a, b, 0, 1, wall);
     face(b, e, 1, 0, end);
@@ -14928,8 +14712,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     }
   };
 
-  // Full 360-degree 5-story `1-464` Precast Panel Residential Block for Outskirts across the NW Street (`0` smooth grey boxes, `-0.40 m` buried plinth!)
-  const emitNwOutskirts1464Block3D = (cx, cz, w, d, seed) => {
+  // Intact five-storey courts facing the NW street and the east parking lot.
+  const emitOutskirtsCourt1464 = (cx, cz, w, d, seed) => {
     const gy = sampleSoilHeight(cx, cz);
     const x0 = cx - w * 0.5, x1 = cx + w * 0.5, z0 = cz - d * 0.5, z1 = cz + d * 0.5;
     const plTop = 0.50, bodyH = PANEL_WALL_H, parH = 0.16;
@@ -14939,54 +14723,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const parSide = [0.194, 0.206, 0.218], parTop = [0.238, 0.250, 0.262], ventDark = [0.102, 0.110, 0.120];
     addFloorPlanCap3D(cutPlinthMb, x0, x1, z0, z1, {});
     cutPlinthMb.addBox(cx, ((gy - 0.40) + 0.44) * 0.5, cz, w, 0.44 - (gy - 0.40), d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
-    const colsX = Math.max(3, Math.round(w / 1.4)), colsZ = Math.max(3, Math.round(d / 1.4));
-    for (const [face, plane, start, end, count, tone] of [
-      ['S', z1, x0, x1, colsX, 0.204], ['W', x0, z0, z1, colsZ, 0.194],
-      ['N', z0, x0, x1, colsX, 0.188], ['E', x1, z0, z1, colsZ, 0.196]
-    ]) {
-      const alongX = face === 'S' || face === 'N', sgn = (face === 'S' || face === 'E') ? 1 : -1;
-      const pt = (u, y, off) => alongX ? [u, y, plane + sgn * off] : [plane + sgn * off, y, u];
-      const wall = [tone * 0.95, tone, tone * 1.04], seam = [0.088, 0.095, 0.106], glass = [0.034, 0.040, 0.052], jamb = [0.132, 0.142, 0.156];
-      const swNW = face === 'S' || face === 'W';
-      const quad = (a, b, c, e, col) => cutFullMb.addQuad(a, b, c, e, col, 0.05, -14);
-      const fQuad = (a, b, c, e, col) => swNW ? quad(a, b, c, e, col) : quad(b, a, e, c, col);
-      const pnl = (l, r, b, t, off, col) => {
-        const a = pt(l, b, off), v = pt(r, b, off), q = pt(r, t, off), e = pt(l, t, off);
-        fQuad(a, v, q, e, col);
-      };
-      const pitch = (end - start) / count;
-      pnl(start, end, gy - 0.42, gy + plTop, 0, jamb);
-      pnl(start, end, gy + plTop + 5 * step, yRoof, 0, wall);
-      pnl(start, end, gy + plTop, gy + plTop + 5 * step, -0.11, glass);
-      for (let c = 1; c < count; c++) {
-        const u = start + c * pitch;
-        pnl(u - 0.018, u + 0.018, gy + plTop, yRoof, 0.006, seam);
-      }
-      for (let f = 0; f < 5; f++) {
-        const y = gy + plTop + f * step, b = y + 0.17, t = y + 0.63;
-        pnl(start, end, y, y + 0.036, 0.007, seam);
-        pnl(start, end, y, b, 0, wall);
-        pnl(start, end, t, y + step, 0, wall);
-        let last = start;
-        for (let c = 0; c < count; c++) {
-          const u = start + (c + 0.5) * pitch, hw = Math.min(0.32, pitch * 0.28);
-          const l = u - hw, r = u + hw;
-          pnl(last, l, b, t, 0, shadeCol(wall, 0.97 + 0.03 * ((f + c + seed) % 3)));
-          last = r;
-          pnl(u - 0.016, u + 0.016, b, t, -0.08, jamb);
-          pnl(l, r, t - 0.15, t - 0.128, -0.078, jamb);
-          pnl(l - 0.02, r + 0.02, b - 0.03, b, 0.024, jamb);
-          if (f >= 1 && count >= 4 && (c + f + seed) % 3 === 1) {
-            const ba = u - Math.min(0.46, pitch * 0.40), be = u + Math.min(0.46, pitch * 0.40), bh = y + 0.35;
-            fQuad(pt(ba, y, 0), pt(ba, y, 0.28), pt(be, y, 0.28), pt(be, y, 0), seam);
-            pnl(ba, be, y - 0.04, bh, 0.28, (f + c) % 2 ? jamb : [0.17, 0.18, 0.19]);
-            fQuad(pt(ba, y, 0), pt(ba, y, 0.28), pt(ba, bh, 0.28), pt(ba, bh, 0), jamb);
-            fQuad(pt(be, y, 0.28), pt(be, y, 0), pt(be, bh, 0), pt(be, bh, 0.28), jamb);
-          }
-        }
-        pnl(last, end, b, t, 0, wall);
-      }
-    }
+    emitCourtFacades3D(cutFullMb, x0, x1, z0, z1, gy+plTop, step, yRoof, seed);
     // 4-side roof parapet, dark tar ruberoid deck, roll seams & concrete vent blocks
     cutFullMb.addQuad([x0 + 0.05, yRoof + 0.002, z1 - 0.05], [x1 - 0.05, yRoof + 0.002, z1 - 0.05], [x1 - 0.05, yRoof + 0.002, z0 + 0.05], [x0 + 0.05, yRoof + 0.002, z0 + 0.05], tarBase, 0.04, -14);
     cutFullMb.addQuad([x0 + 0.22, yRoof + 0.006, cz - 0.35], [x1 - 0.22, yRoof + 0.006, cz - 0.35], [x1 - 0.22, yRoof + 0.006, z0 + 0.25], [x0 + 0.22, yRoof + 0.006, z0 + 0.25], tarRoll, 0.04, -14);
@@ -15030,7 +14767,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const leftHorizonBlocks = [
       [-92.0,   2.0,  5.0, 12.8, 5, 0.00],
       [-94.0, -18.0,  5.0, 12.2, 6, 0.03],
-      [-88.0, -38.0, 12.0,  4.8, 4, -0.03, true],
+      [-83.0, -47.0, 12.0,  4.8, 4, -0.03, true],
       [-74.0, -56.5, 14.5,  5.0, 5, 0.02],
       [-58.5, -55.0, 17.5,  6.2, 3, 0.00, true],
       [-45.0, -57.5,  9.4,  4.8, 7, -0.02],
@@ -15120,6 +14857,117 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     }
   };
 
+  // Follow the two street grids out past the forest. Coordinates are centre,
+  // footprint and number of storeys. The last row overlaps the hazy skyline
+  // in projection without occupying a factory or the NW diagonal carriageway.
+  const eastCourts = [
+    [32,-18.7,12.6,4.4,5], [42,-19,4.5,6.5,5], [56,-17,13,4.8,9],
+    [65,-14,4.5,14,5], [55,-4,12.6,4.3,5], [65,2,4.4,10.2,5],
+    [32,-31,13.4,4.6,9], [42,-32,4.5,9.6,5], [52,-32,4.6,10,9],
+    [62,-34,11.6,4.4,5], [30,-44.5,4.6,6.8,5], [41,-46,12.4,4.6,9],
+    [59,-45,15,4.5,5], [78,-44,9,4,9], [91,-45,12,5,5],
+    [76,-31.5,4.8,9.6,5], [89,-31,10.5,4.6,9], [78,-17,10,4.8,9],
+    [91,-14,4.5,13.6,5], [77,-3,4.8,9.4,5], [88,0,12,4.6,9],
+    [78,14,10,4.5,5], [91,12,4.8,11.6,5]
+  ];
+  const westCourts = [
+    [-15,-22,4.3,10.6,5], [-24,-30.5,11,4.6,9], [-37,-32,4.4,9,5],
+    [-47,-31,10,4.5,5], [-17,-44,8,4.7,5], [-27,-45,8,4.5,9],
+    [-43,-45,13,4.7,5], [-61,-43,8,4.5,9],
+    [-30,6.5,10.5,4.5,5], [-42,2,4.4,13,5], [-54,-9,10,4.8,9],
+    [-55,7,12.5,4.7,5], [-68,7,4.4,10,5], [-68,-12,4.7,14,5],
+    [-81,9,10,4.6,9], [-81,-5,10,4.5,5], [-81,-19,4.5,12,5]
+  ];
+  const courts = [...eastCourts,...westCourts];
+  // Through streets end on the avenue or the diagonal. Shorter links serve
+  // courtyards, the parking pocket and the two stepped NW terraces.
+  const drives = [
+    [47,-39,47,2], [70.5,-50,70.5,21], [81.5,-39,81.5,-24.5], [85,-24.5,85,-4], [86,4,86,21],
+    [24,-24.5,97,-24.5], [23,-39,97,-39], [24,-50,97,-50],
+    [47,-9,60.8,-9], [47,.5,60.8,.5], [57,.5,57,7.6],
+    [70.5,-10,85,-10], [70.5,4.5,96,4.5],
+    [-11,-50,-11,-13], [-33,-50,-33,-26.3], [-55,-50,-55,-26.75],
+    [-70,-50,-11,-50], [-61,-39,-11,-39],
+    [-44,-25.6,-19,-25.6], [-29.4,-25.6,-29.4,-12.4],
+    [-38,-12,-38,15], [-46,-16,-46,15], [-63,-25,-63,15],
+    [-74,-31,-74,15], [-87,15,-38,15], [-87,0,-46,0], [-63,-16.5,-50,-16.5]
+  ];
+  const obstructsCourt = (x,z) =>
+    courts.some(([cx,cz,w,d]) => Math.abs(x-cx)<w/2+1.16 && Math.abs(z-cz)<d/2+1.16) ||
+    drives.some(([x0,z0,x1,z1]) => x>x0-1.78 && x<x1+1.78 && z>z0-1.78 && z<z1+1.78);
+
+  // Finish each side lane at the angled kerb, without painting a rectangular
+  // pavement cap over the two travel lanes. The centreline is monotone here.
+  const nwKerbZ = (x,side) => {
+    let lo=-45, hi=0;
+    for (let i=0; i<16; i++) {
+      const z=(lo+hi)/2;
+      const slope=(nwCenterXAtZ(z+.1)-nwCenterXAtZ(z-.1))/.2;
+      if (nwCenterXAtZ(z)+side*3.04*Math.hypot(1,slope)<x) lo=z;
+      else hi=z;
+    }
+    return (lo+hi)/2;
+  };
+  const emitDistricts = () => {
+    courts.forEach(([x,z,w,d,floors],i) => {
+      if (x>46 && x<70 && z>=-4) emitOutskirtsCourt1464(x,z,w,d,310+i);
+      else emitHorizonBlock(x,z,w,d,floors,0,310+i,false,true);
+    });
+    // Beyond the roofs the silhouettes dissolve into the same mist as the soil.
+    for (let i=0; i<5; i++) {
+      for (const side of [-1,1]) {
+        const x = side*(21+i*15)+(side>0 ? 9 : 0);
+        emitHorizonBlock(x,-84+2*(i%2),11,5,i%2 ? 5 : 9,.035*side,401+i);
+        emitHorizonBlock(side<0 ? -108 : 111,12-i*14,5,10,i%2 ? 9 : 5,0,410+i);
+      }
+    }
+    const pavement = [.159,.165,.172], asphalt = [.086,.092,.098];
+    const rect = (x0,z0,x1,z1,y,color) =>
+      cutFullMb.addQuad([x0,y,z1],[x1,y,z1],[x1,y,z0],[x0,y,z0],color,.04,-18);
+    for (const [x0,z0,x1,z1] of drives) {
+      const cross = z0===z1;
+      const joinNorth = !cross && nearDiagNwRoad(x0,z0);
+      const joinSouth = !cross && nearDiagNwRoad(x1,z1);
+      const pad = (r,y,col) => {
+        const l=x0-r, h=x1+r;
+        if (!joinNorth && !joinSouth) return rect(l,z0-r,h,z1+r,y+(cross ? .003 : 0),col);
+        const north = x => [x,y,joinNorth ? nwKerbZ(x,-1) : z0-r];
+        const south = x => [x,y,joinSouth ? nwKerbZ(x,1) : z1+r];
+        cutFullMb.addQuad(south(l),south(h),north(h),north(l),col,.04,-18);
+      };
+      pad(1.58,.078,pavement);
+      pad(1.12,.087,asphalt);
+      if (Math.max(x1-x0,z1-z0)>33) {
+        for (let t=2; t<Math.max(x1-x0,z1-z0)-1; t+=3.4) {
+          const x = x0+(cross?t:0), z = z0+(cross?0:t);
+          if (!nearDiagNwRoad(x,z,4.6))
+            rect(x-.034,z-.034,x+(cross?1.1:.034),z+(cross?.034:1.1),.098,[.255,.251,.226]);
+        }
+      }
+    }
+    // Broken belts along the inside of the courts. Reject a root before
+    // baking if it would pierce a wall, a driveway or the curving road.
+    const belts = [
+      [25,-14,19,0],[24,-21.5,44,0],[23,-36.5,45,0],[26,-42,39,0],
+      [49,-11.7,13,0],[49,-7,11,0],[60,3,0,5],[68.5,-20,0,27],
+      [73,-23,0,39],[81,-35,0,35],[89,-21,0,13],[88,7,0,11],
+      [-12,-36,0,21],[-18,-34,0,19],[-52,-36,39,0],[-50,-41.5,36,0],
+      [-53,-24,19,0],[-35,-11,0,22],[-40,-5,0,17],[-59,-5,11,0],
+      [-61,2,0,11],[-72,-24,0,35],[-84,-27,0,39],
+      [-84,-52,68,0],[23,-52,71,0],[-80,-65,60,0],[28,-65,69,0]
+    ];
+    for (let i=0; i<belts.length; i++) {
+      const [ax,az,dx,dz] = belts[i], n = Math.ceil((dx+dz)/2.07);
+      for (let j=0; j<n; j++) {
+        const t=(j+outUnit(i,j,593)*.63)/n;
+        const x=ax+dx*t+1.25*(outUnit(i,j,595)-.5);
+        const z=az+dz*t+1.25*(outUnit(i,j,597)-.5);
+        if (nearDiagNwRoad(x,z) || obstructsCourt(x,z)) continue;
+        standTree(x,z,2.7+2.12*outUnit(i,j,601),.92+.55*outUnit(i,j,603),500+i*59+j);
+      }
+    }
+  };
+
   const sectorRecords = [];
   for (let s = 0; s < sectorDefs.length; s++) {
     const def = sectorDefs[s];
@@ -15129,6 +14977,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     if (s===0) {
       emitSoil();
       emitSkyline();
+      emitDistricts();
       // Two staggered stands and the distant gable share the forest cut span.
       const grove = [
         [-15.8,9],[-18.2,7.4],[-18.6,10.2],[-16.5,12],[-15.8,14.6],[-18,15.7],
@@ -15138,6 +14987,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         [-16,-10],[-18,-12],[-20,-14],[-14,-13]
       ];
       grove.forEach(([x,z],i) => {
+        if (nearDiagNwRoad(x,z,4.85) || obstructsCourt(x,z)) return;
         const y = z >= -0.30 ? 0.008 : sampleSoilHeight(x,z);
         const h = 3.55 + 1.65*outUnit(i,3,821), r = 1.08 + .46*outUnit(i,5,823);
         const needles = shadeCol([.106,.126,.099], .92 + .16*outUnit(i,9,827));
@@ -15161,16 +15011,17 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       standTree(34.04,-2.62,2.08,.84,201);
       standTree(35.46,-2.88,2.38,.88,202);
       for (let i=0;i<5;i++) standTree(-1.43,-2.05-i*1.67,2.1+.58*outUnit(i,2,867),.88,220+i);
-      for (const [x,z] of [[-27,-16],[-29,-17],[-31,-14],[-34,-14],[-36,-17],[-37,-20],[-30,-23],[-25,-22]]) {
-        standTree(x,z,4.1+outUnit(x,z,871),1.62,-x);
+      for (const [x,z] of [[-26.8,-14.4],[-27.1,-21.6],[-32,-13.9],[-34.5,-13.7],[-36.6,-17],[-36.2,-20],[-32,-24.8],[-24,-22]]) {
+        if (!nearDiagNwRoad(x,z,4.85)) standTree(x,z,4.1+outUnit(x,z,871),1.62,-x);
       }
       // Two 360-degree 5-story `1-464` panel houses set back across the NW diagonal street (`0` smooth grey boxes!)
-      emitNwOutskirts1464Block3D(-23.5, -17.5, 8.2, 3.8, 880);
-      emitNwOutskirts1464Block3D(-33.0, -19.5, 3.9, 8.6, 881);
+      emitOutskirtsCourt1464(-23.5, -17.5, 8.2, 3.8, 880);
+      emitOutskirtsCourt1464(-33.0, -19.5, 3.9, 8.6, 881);
     }
     for (const t of tuftsBySector[s]) emitGrassTuft(t);
     for (const sh of shrubsBySector[s]) emitUnderbrushShrub(sh);
-    for (const tr of treesBySector[s]) emitTallPineOrSpruce(tr);
+    const trees = treesBySector[s].filter(tr => !obstructsCourt(tr.x,tr.z) && !nearDiagNwRoad(tr.x,tr.z,4.5));
+    for (const tr of trees) emitTallPineOrSpruce(tr);
 
     const vboVertCount = Math.floor(cutFullMb.data.length / 11) - vboStartVert;
     const plinthVertCount = Math.floor(cutPlinthMb.data.length / 11) - plinthStartVert;
@@ -15186,7 +15037,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         plinthStartVert,
         plinthVertCount,
         maxCutY: 0.10,
-        treeCount: treesBySector[s].length,
+        treeCount: trees.length,
         tuftCount: tuftsBySector[s].length,
         shrubCount: shrubsBySector[s].length
       });
@@ -15204,7 +15055,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     vboStartVert: courtStart, vboVertCount: cutFullMb.vertexCount - courtStart,
     plinthStartVert: cutPlinthMb.vertexCount, plinthVertCount: 0, maxCutY: 0,
     treeCount: 0, tuftCount: 0, shrubCount: 0,
-    totalOutskirtsTreesCount, floatingTreesCount
+    totalOutskirtsTreesCount, floatingTreesCount, cityBlocks: courts.length
   });
   return sectorRecords;
 }

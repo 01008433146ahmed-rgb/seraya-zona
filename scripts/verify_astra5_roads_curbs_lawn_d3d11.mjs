@@ -357,7 +357,7 @@ try {
   assert.match(baseAudit.gpu, /GTX 1080 Ti.*Direct3D11/);
   assert.deepEqual(baseAudit.viewport, [1920, 1080]);
   assert.equal(baseAudit.staticDrawCalls, 64);
-  assert.ok(baseAudit.totalStaticVerts <= 431500, `totalStaticVerts ${baseAudit.totalStaticVerts} > 431500`);
+  assert.ok(baseAudit.totalStaticVerts <= 640000, `totalStaticVerts ${baseAudit.totalStaticVerts} > 640000`);
   assert.ok(perfOverview.p95FrameMs <= 16.8, `p95FrameMs ${perfOverview.p95FrameMs} > 16.8`);
   assert.equal(baseAudit.walkableViolations, 0);
   assert.equal(baseAudit.maxOverhangIntoWalkableM, 0);

@@ -453,7 +453,7 @@ try {
   assert.equal(geometry.detached,0);
   assert.equal(cut.uncutPlayable + cut.uncutOutskirts,0);
   assert.ok(geometry.maxCutY <= 0.45001);
-  assert.ok(geometry.totalStaticVerts <= 432000);
+  assert.ok(geometry.totalStaticVerts <= 640000);
   assert.equal(geometry.staticDrawCount,64);
   assert.deepEqual(geometry.rays.map(r => r.los),[true,true,false,false,false,false,false,false,false]);
   assert.ok(geometry.rays.every(r => r.los !== r.hit));

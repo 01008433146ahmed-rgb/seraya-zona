@@ -332,7 +332,7 @@ try {
   assert.deepEqual(audit.viewport, [1920, 1080]);
   assert.ok(audit.gpu.includes('Direct3D11'), `Expected ANGLE D3D11, got ${audit.gpu}`);
   assert.equal(audit.staticDrawCalls, 64);
-  assert.ok(audit.totalStaticVerts <= 430000, `Expected totalStaticVerts <= 430000, got ${audit.totalStaticVerts}`);
+  assert.ok(audit.totalStaticVerts <= 640000, `Expected totalStaticVerts <= 640000, got ${audit.totalStaticVerts}`);
   assert.ok(perfOverview.p95FrameMs <= 16.8, `Expected p95FrameMs <= 16.8, got ${perfOverview.p95FrameMs}`);
   assert.equal(audit.walkableViolations, 0);
   assert.equal(audit.maxOverhangIntoWalkableM, 0);

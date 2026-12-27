@@ -2945,24 +2945,33 @@ function _refreshUnitConcealmentAfterMove(state, unit, uType) {
   }
 }
 
-/**
- * Pure validator for adjacent friendly unit rotation (position swap).
- * Checks team parity, alive/non-embarked/non-static/non-immobilized status, 8-way adjacency
- * (orthogonal or diagonal: Chebyshev distance === 1), mutual tile passability via MapEngine.getStepCost,
- * and sufficient AP for both units' step costs.
- * @param {object} state
- * @param {object} unitA
- * @param {object} unitB
- * @returns {{ ok: boolean, reason: string|null, reasonKey: string|null, costA: number, costB: number }}
- */
+// The same bounded flood supplies previews and orders. Only a validated rotation
+// may end on an occupied tile, and the partner pays one movement AP to respond.
+export function getMovementOptions(state, unit) {
+  const moves = [], swaps = [];
+  for (const route of MapEngine.getReachableTiles(state, unit, { includeAllies: true })) {
+    const ally = getUnitAt(state, route.x, route.y);
+    if (!ally) {
+      moves.push(route);
+    } else if (checkSwapRoute(state, unit, ally, route).ok) {
+      swaps.push({ ...route, swapUnitId: ally.uid });
+    }
+  }
+  return { moves, swaps };
+}
+
 export function canSwapUnits(state, unitA, unitB) {
+  return checkSwapRoute(state, unitA, unitB, null);
+}
+
+function checkSwapRoute(state, unitA, unitB, route) {
   if (!state || !unitA || !unitB || !unitA.alive || !unitB.alive) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
   if (unitA.uid === unitB.uid || unitA.team !== unitB.team) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
-  if (unitA.embarkedInId !== null || unitB.embarkedInId !== null) {
+  if (unitA.embarkedInId != null || unitB.embarkedInId != null) {
     return { ok: false, reason: 'embarked', reasonKey: 'swap.err_embarked', costA: Infinity, costB: Infinity };
   }
   const defA = getUnitType(unitA.typeId);
@@ -2984,25 +2993,32 @@ export function canSwapUnits(state, unitA, unitB) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
   const orthoDist = Math.abs(unitA.x - unitB.x) + Math.abs(unitA.y - unitB.y);
-  if (orthoDist !== 1) {
+  if (orthoDist < 1 || orthoDist > 3) {
     return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA: Infinity, costB: Infinity };
   }
 
-  const costA = MapEngine.getStepCost(state, unitA, unitA.x, unitA.y, unitB.x, unitB.y);
-  const costB = MapEngine.getStepCost(state, unitB, unitB.x, unitB.y, unitA.x, unitA.y);
-  if (!Number.isFinite(costA) || !Number.isFinite(costB)) {
-    return { ok: false, reason: 'impassable', reasonKey: 'swap.err_impassable', costA, costB };
+  const costB = 1;
+  if (!Number.isFinite(MapEngine.getMoveCost(state, unitA, unitB.x, unitB.y)) ||
+      !Number.isFinite(MapEngine.getMoveCost(state, unitB, unitA.x, unitA.y))) {
+    return { ok: false, reason: 'impassable', reasonKey: 'swap.err_impassable', costA: Infinity, costB };
   }
-  if (MapEngine.getRemainingMoveApBudget(unitA) + 1e-6 < costA ||
-      MapEngine.getRemainingMoveApBudget(unitB) + 1e-6 < costB) {
+  const budget = MapEngine.getRemainingMoveApBudget(unitA);
+  if (!route && budget > 0) {
+    route = MapEngine.getReachableTiles(state, unitA, { includeAllies: true })
+      .find(m => m.x === unitB.x && m.y === unitB.y);
+  }
+  const costA = route?.cost ?? Infinity;
+  if (costA > budget + 1e-6 || MapEngine.getRemainingMoveApBudget(unitB) < costB) {
     return { ok: false, reason: 'no_ap', reasonKey: 'swap.err_no_ap', costA, costB };
   }
-
-  return { ok: true, reason: null, reasonKey: null, costA, costB };
+  if (route.path.length > 4) {
+    return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA, costB };
+  }
+  return { ok: true, reason: null, reasonKey: null, costA, costB, path: route.path };
 }
 
 /**
- * Pure deterministic rotation (atomic position swap) between two adjacent friendly units.
+ * Pure deterministic rotation (atomic position swap) between two mobile allies.
  * Safely updates coordinates, AP, building/ruins garrison auto-cover, EW zones, supply, fog of war,
  * concealment, RER bearings, and tactical statuses without ever leaving two units on one tile.
  * @param {object} state
@@ -3045,7 +3061,7 @@ export function swapUnits(state, unitA, unitB) {
   unitB.x = ax;
   unitB.y = ay;
 
-  // Exact AP deduction for each unit's step onto partner's tile
+  // Charge both the total AP pool and the per-turn movement cap.
   unitA.ap = Math.max(0, Math.round(((unitA.ap || 0) - costA) * 100) / 100);
   unitB.ap = Math.max(0, Math.round(((unitB.ap || 0) - costB) * 100) / 100);
   recordMoveCost(unitA, costA);
@@ -3129,8 +3145,8 @@ export function swapUnits(state, unitA, unitB) {
     toA: { x: bx, y: by },
     fromB: { x: bx, y: by },
     toB: { x: ax, y: ay },
-    pathA: [{ x: ax, y: ay }, { x: bx, y: by }],
-    pathB: [{ x: bx, y: by }, { x: ax, y: ay }]
+    pathA: check.path,
+    pathB: check.path.slice().reverse()
   };
 }
 
@@ -5877,6 +5893,7 @@ export const UnitManager = Object.freeze({
   canUnitActivateDefend,
   syncArmorFireLanes,
   moveUnit,
+  getMovementOptions,
   canSwapUnits,
   swapUnits,
   trimUnusableFractionalAp,

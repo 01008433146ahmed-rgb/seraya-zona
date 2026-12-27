@@ -86,10 +86,30 @@ import {
   evaluateSecondaryObjective
 } from '../core/state.js';
 import { UnitManager } from '../core/units.js';
-import { hasLos, getReachableTiles } from '../core/map.js';
+import { hasLos, getReachableTiles, getRemainingMoveApBudget } from '../core/map.js';
 import { BAKHMUT_POLYGON_ID, BAKHMUT_POLYGON_SCENARIO } from '../data/bakhmutPolygon.js';
 import { getWeaponActionApCost, canUnitUseWeaponSlot } from '../ui/tacticalDirector.js';
 import { drawUnitThumbnail } from './renderer.js';
+
+// Combat can draw on the common AP pool. Show the reserve after all
+// remaining movement, so walking never spends the displayed reserve twice.
+function formatMoveCombat(lang, unit) {
+  const move = getRemainingMoveApBudget(unit);
+  const max = unit.maxMoveAp ?? getUnitType(unit.typeId)?.maxMoveAp ?? unit.maxAp;
+  let combat = Math.max(0, (unit.ap || 0) - move);
+  if (
+    (unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') &&
+    !unit.acted &&
+    !unit.attacked &&
+    (unit.ammo == null || unit.ammo > 0) &&
+    (unit.ap || 0) >= 2
+  ) {
+    combat = 2;
+  }
+  return t(lang, 'hud6a.move_combat', {
+    move: Math.round(move * 100) / 100, max, combat: Math.round(combat * 100) / 100
+  });
+}
 
 const NO_DEFEND_STANCE_UNIT_TYPES = new Set([
   'fpv', 'fpv_fiber', 'rec', 'uav', 'bmb', 'hel', 'aid', 'ew', 'rer_station'
@@ -1868,7 +1888,7 @@ export class UIManager {
       const el = this._el(id);
       if (el) el.textContent = text;
     };
-    setTxt('set-title', t(lang, 'settings.title'));
+    setTxt('set-title', t(lang, 'hud6a.tactics_modal_title'));
     setTxt('set-audio-label', t(lang, 'settings.audio_label'));
     setTxt('set-vol-master-lbl', t(lang, 'settings.vol_master'));
     setTxt('set-vol-radio-lbl', t(lang, 'settings.vol_radio'));
@@ -1880,7 +1900,14 @@ export class UIManager {
     setTxt('set-lang-label', t(lang, 'settings.lang_label'));
     setTxt('set-close-btn', t(lang, 'settings.close'));
     setTxt('set-return-menu-btn', t(lang, 'hud6a.return_menu'));
+    setTxt('set-new-battle-btn', t(lang, 'hud6a.new_battle_btn'));
     setTxt('set-mute-btn', t(lang, this.muted ? 'hud.mute' : 'hud.unmute'));
+    this._syncHud6aSoundBtn(lang);
+    const newBattleBtn = this._el('set-new-battle-btn');
+    if (newBattleBtn) {
+      const inCombatScreen = Boolean(this._el('game-screen') && !this._el('game-screen').classList.contains('hidden'));
+      newBattleBtn.classList.toggle('hidden', !inCombatScreen);
+    }
     for (const [id, spd] of [['set-spd-1', 1], ['set-spd-15', 1.5], ['set-spd-2', 2]]) {
       this._el(id)?.classList.toggle('active', Math.abs(animSpeed - spd) < 0.05);
     }
@@ -4188,7 +4215,6 @@ export class UIManager {
     const mHp = Math.max(1, Math.round(u.maxHp || def?.hp || 100));
     const visDosHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
     const cHp = Math.max(0, Math.round(Number.isFinite(visDosHp) ? visDosHp : (u.hp ?? 0)));
-    const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
     const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
     const tile = state.grid?.[u.y]?.[u.x];
     const inCover = Boolean(tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'bunker' || tile.type === 'ruins' || tile.type === 'trench' || tile.type === 'barricade' || tile.hasBarricade));
@@ -4273,7 +4299,7 @@ export class UIManager {
       bodyEl.innerHTML =
         `<div class="hud6a-dos-kpis">` +
           `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_hp')}</span><span class="hud6a-dos-kpi-val">${cHp}/${mHp}</span></div>` +
-          `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_ap')}</span><span class="hud6a-dos-kpi-val">${cAp} / ${mAp} ${apShort}</span></div>` +
+          `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_ap')}</span><span class="hud6a-dos-kpi-val">${formatMoveCombat(lang, u)}</span></div>` +
           `<div class="hud6a-dos-kpi"><span class="hud6a-dos-kpi-lbl">${t(lang, 'hud6a.dossier_status')}</span><span class="hud6a-dos-kpi-val${statusCls}">${t(lang, statusKey)}</span></div>` +
         `</div>` +
         `<div class="hud6a-dos-sec">` +
@@ -4313,6 +4339,37 @@ export class UIManager {
       this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
     }
     return this._minimapCollapsed;
+  }
+
+  triggerMinimapSatelliteScan(durationMs = 950) {
+    const now = typeof performance !== 'undefined' ? performance.now() : 0;
+    this._minimapSatScanStartMs = now;
+    this._minimapSatScanDurMs = Math.max(250, Number(durationMs) || 950);
+    this._lastMinimapFrameSig = '';
+    if (this._minimapScanRafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._minimapScanRafId);
+      this._minimapScanRafId = null;
+    }
+    if (typeof requestAnimationFrame === 'function') {
+      const stepScan = () => {
+        const tNow = typeof performance !== 'undefined' ? performance.now() : 0;
+        const elapsed = tNow - (this._minimapSatScanStartMs || 0);
+        if (this._lastState) {
+          this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
+        }
+        if (elapsed < (this._minimapSatScanDurMs || 950) + 40) {
+          this._minimapScanRafId = requestAnimationFrame(stepScan);
+        } else {
+          this._minimapScanRafId = null;
+          this._minimapSatScanStartMs = 0;
+          this._lastMinimapFrameSig = '';
+          if (this._lastState) {
+            this.syncHud6aMinimap(this._lastState, this._lastUiState || {}, this._lastRenderer3d || null);
+          }
+        }
+      };
+      this._minimapScanRafId = requestAnimationFrame(stepScan);
+    }
   }
 
   syncHud6aMinimap(state, uiState = {}, renderer3d = null, opacityOnly = false) {
@@ -4468,14 +4525,17 @@ export class UIManager {
         : ((revealAllPre || u.spotted || (fogGridPre && fogGridPre[u.y]?.[u.x] === 0 && u.concealedFor?.player !== true)) ? 1 : 0);
       unitDirtyHash = (Math.imul(unitDirtyHash, 16777619) ^ ((u.uid || i) + (u.x << 6) + (u.y << 12) + (visFlag << 18))) | 0;
     }
-    const mmFrameSig = `${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}`;
+    const scanElapsedMs = this._minimapSatScanStartMs > 0 ? (t0 - this._minimapSatScanStartMs) : -1;
+    const isSatScanning = scanElapsedMs >= 0 && scanElapsedMs <= (this._minimapSatScanDurMs || 950);
+    const scanBucket = isSatScanning ? Math.floor((scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 950)) * 60) : -1;
+    const mmFrameSig = `${lang}|${backW}x${backH}|${bldgHash}|${camDirtyHash}|${fogDirtyHash}|${unitDirtyHash}|${scanBucket}`;
     if (mmFrameSig === this._lastMinimapFrameSig && this._minimapBgCanvas) {
       this._minimapDirtySkipCount = (this._minimapDirtySkipCount || 0) + 1;
       return;
     }
     this._lastMinimapFrameSig = mmFrameSig;
     this._minimapRedrawCount = (this._minimapRedrawCount || 0) + 1;
-    const bgSig = `v2_contour|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
+    const bgSig = `v3_hudv1_green|${state.scenarioId || ''}|${gw}x${gh}|${backW}x${backH}|${bldgHash}`;
     if (bgSig !== this._minimapBgSig || !this._minimapBgCanvas) {
       this._minimapBgSig = bgSig;
       if (!this._minimapBgCanvas) {
@@ -4489,28 +4549,18 @@ export class UIManager {
         const wxToX = (wx) => offX + (wx / 2.0) * cellSize;
         const wzToY = (wz) => offY + (wz / 2.0) * cellSize;
 
-        // 1) Calm matte dark-graphite asphalt/ground base (`#12161b`, ZERO noisy cell dot grid!)
-        bctx.fillStyle = '#12161b';
+        // 1) Dark graphite street/sector base (#14191d — ZERO legacy blue fill!)
+        bctx.fillStyle = '#14191d';
         bctx.fillRect(0, 0, cssW, cssH);
 
-        // 2) Northern pine forest band behind PO-2 (`y < 0`, muted dark-olive `#1c261e`) + thin PO-2 fence line with central entrance
+        // 2) Northern pine forest band behind PO-2 + subtle smoky-olive street bands
         if (isBakhmut) {
           const yPo2 = wzToY(-0.3);
-          bctx.fillStyle = '#1c261e';
+          bctx.fillStyle = '#18221c';
           bctx.fillRect(0, 0, cssW, Math.max(0, yPo2));
-          // Subtle avenue & internal street bands (calm slate-graphite, ZERO bright white parking lines!)
-          bctx.fillStyle = '#161b21';
+          bctx.fillStyle = '#181e21';
           bctx.fillRect(0, wzToY(20.0), cssW, wzToY(26.0) - wzToY(20.0));
           bctx.fillRect(wxToX(0), wzToY(0), wxToX(36) - wxToX(0), wzToY(2.2) - wzToY(0));
-          // Thin PO-2 concrete fence wall with central forest entrance gap (`wx = 15.8..20.2`)
-          bctx.strokeStyle = 'rgba(168, 184, 200, 0.45)';
-          bctx.lineWidth = 1.1;
-          bctx.beginPath();
-          bctx.moveTo(wxToX(0), yPo2);
-          bctx.lineTo(wxToX(15.8), yPo2);
-          bctx.moveTo(wxToX(20.2), yPo2);
-          bctx.lineTo(wxToX(36.0), yPo2);
-          bctx.stroke();
         } else {
           for (let gy = 0; gy < gh; gy++) {
             const row = state.grid[gy];
@@ -4518,26 +4568,55 @@ export class UIManager {
             for (let gx = 0; gx < gw; gx++) {
               const tp = row[gx]?.type;
               if (tp === 'road' || tp === 'bridge' || tp === 'pontoon') {
-                bctx.fillStyle = '#171c22';
+                bctx.fillStyle = '#181e21';
                 bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
               } else if (tp === 'forest') {
-                bctx.fillStyle = '#1c261e';
+                bctx.fillStyle = '#18221c';
                 bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
               } else if (tp === 'water') {
-                bctx.fillStyle = '#14202c';
+                bctx.fillStyle = '#151e22';
                 bctx.fillRect(offX + gx * cellSize, offY + gy * cellSize, cellSize + 0.3, cellSize + 0.3);
               }
             }
           }
         }
 
-        // Helper: draw crisp dark-slate roof rectangle (`#262e37`) with 1px steel contour (`rgba(168,184,200,0.42)`) + optional ruin hatching
+        // 2b) Barely noticeable tactical coordinate grid (every 2 tiles)
+        bctx.strokeStyle = 'rgba(132, 168, 144, 0.068)';
+        bctx.lineWidth = 0.75;
+        bctx.beginPath();
+        const stepPx = Math.max(8, cellSize * 2);
+        for (let gxPx = offX % stepPx; gxPx < cssW; gxPx += stepPx) {
+          const xLine = Math.round(gxPx) + 0.5;
+          bctx.moveTo(xLine, 0);
+          bctx.lineTo(xLine, cssH);
+        }
+        for (let gyPx = offY % stepPx; gyPx < cssH; gyPx += stepPx) {
+          const yLine = Math.round(gyPx) + 0.5;
+          bctx.moveTo(0, yLine);
+          bctx.lineTo(cssW, yLine);
+        }
+        bctx.stroke();
+
+        if (isBakhmut) {
+          const yPo2 = wzToY(-0.3);
+          bctx.strokeStyle = 'rgba(150, 178, 160, 0.40)';
+          bctx.lineWidth = 1.05;
+          bctx.beginPath();
+          bctx.moveTo(wxToX(0), yPo2);
+          bctx.lineTo(wxToX(15.8), yPo2);
+          bctx.moveTo(wxToX(20.2), yPo2);
+          bctx.lineTo(wxToX(36.0), yPo2);
+          bctx.stroke();
+        }
+
+        // Helper: muted olive-grey building block (#2b3530) with sage contour + diagonal ruin hatching
         const drawRoofRect = (wx0, wz0, wx1, wz1, hatchRects = null, muted = false) => {
           const rx = wxToX(wx0), ry = wzToY(wz0);
           const rw = Math.max(2, wxToX(wx1) - rx), rh = Math.max(2, wzToY(wz1) - ry);
-          bctx.fillStyle = muted ? '#1e252d' : '#262e37';
+          bctx.fillStyle = muted ? '#222b26' : '#2b3530';
           bctx.fillRect(rx, ry, rw, rh);
-          bctx.strokeStyle = muted ? 'rgba(168, 184, 200, 0.28)' : 'rgba(168, 184, 200, 0.42)';
+          bctx.strokeStyle = muted ? 'rgba(134, 164, 145, 0.28)' : 'rgba(142, 176, 154, 0.46)';
           bctx.lineWidth = 1;
           bctx.strokeRect(rx + 0.5, ry + 0.5, Math.max(1, rw - 1), Math.max(1, rh - 1));
           if (hatchRects && hatchRects.length) {
@@ -4545,15 +4624,15 @@ export class UIManager {
             for (const [hx0, hz0, hx1, hz1] of hatchRects) {
               const bx = wxToX(hx0), by = wzToY(hz0);
               const bw = Math.max(1, wxToX(hx1) - bx), bh = Math.max(1, wzToY(hz1) - by);
-              bctx.fillStyle = 'rgba(12, 16, 20, 0.48)';
+              bctx.fillStyle = 'rgba(12, 16, 15, 0.52)';
               bctx.fillRect(bx, by, bw, bh);
               bctx.beginPath();
               bctx.rect(bx, by, bw, bh);
               bctx.clip();
-              bctx.strokeStyle = 'rgba(168, 184, 200, 0.34)';
+              bctx.strokeStyle = 'rgba(162, 192, 172, 0.34)';
               bctx.lineWidth = 0.75;
               bctx.beginPath();
-              for (let d = -bh; d < bw + bh; d += 3.2) {
+              for (let d = -bh; d < bw + bh; d += 3.1) {
                 bctx.moveTo(bx + d, by);
                 bctx.lineTo(bx + d - bh, by + bh);
               }
@@ -4563,7 +4642,7 @@ export class UIManager {
           }
         };
 
-        // 3) Group contiguous playable building tiles into clean merged roof blocks (zero jagged per-cell grid!)
+        // 3) Group contiguous playable building tiles into clean merged roof blocks
         const seen = new Uint8Array(gw * gh);
         const isBldg = (gx, gy) => {
           const tp = state.grid[gy]?.[gx]?.type;
@@ -4588,13 +4667,10 @@ export class UIManager {
             let hatches = null;
             if (isBakhmut) {
               if (gx === 0 && gy === 8) {
-                // front_left_6x2: right breach bay hatched
                 hatches = [[7.4, 16.0, 12.0, 20.0]];
               } else if (gx === 15 && gy === 5) {
-                // east_back_gutted_3x2: central collapse cavity hatched
                 hatches = [[30.8, 10.6, 35.2, 13.8]];
               } else if (gx === 15 && gy === 8) {
-                // east_front_ruin: seamlessly extend east wing to wx = 45.6m with left/center breach hatch
                 wx1 = 45.6;
                 hatches = [[30.0, 16.0, 39.8, 20.0]];
               }
@@ -4603,13 +4679,32 @@ export class UIManager {
           }
         }
 
-        // Adjacent outskirts buildings of real Bakhmut quarter (NW house, lower-left wing, NE-1..3; ZERO parking lines!)
+        // Adjacent outskirts buildings + amber dots strictly on the 4 active fire hearths (east_front_ruin is cold!)
         if (isBakhmut) {
-          drawRoofRect(-7.0, -9.0, -3.2, 4.6, null, true);                    // СЗ-дом
-          drawRoofRect(-6.0, 11.2, -2.2, 21.5, null, true);                   // Нижний левый корпус
+          drawRoofRect(-7.0, -9.0, -3.2, 4.6, [[-6.4, -4.4, -3.6, -0.6]], true); // СЗ-дом
+          drawRoofRect(-6.0, 11.2, -2.2, 21.5, null, true);                     // Нижний левый корпус
           drawRoofRect(24.9, -6.45, 33.3, -2.65, [[30.8, -6.45, 33.3, -2.65]], true); // СВ-1
           drawRoofRect(36.42, -8.55, 41.38, -1.15, [[36.42, -4.0, 38.9, -1.15]], true); // СВ-2
-          drawRoofRect(41.55, -3.45, 44.85, 9.35, null, true);                // СВ-3
+          drawRoofRect(41.55, -3.45, 44.85, 9.35, null, true);                  // СВ-3
+
+          const fireHearths = [
+            [9.6, 18.0],   // front_left_6x2 active breach fire
+            [-5.0, -2.4],  // NW house roof crater fire
+            [32.0, -4.5],  // NE-1 breach fire
+            [37.6, -2.6]   // NE-2 breach fire
+          ];
+          for (let fi = 0; fi < fireHearths.length; fi++) {
+            const fxP = wxToX(fireHearths[fi][0]);
+            const fyP = wzToY(fireHearths[fi][1]);
+            bctx.fillStyle = 'rgba(232, 152, 38, 0.30)';
+            bctx.beginPath();
+            bctx.arc(fxP, fyP, 3.3, 0, Math.PI * 2);
+            bctx.fill();
+            bctx.fillStyle = '#f0a432';
+            bctx.beginPath();
+            bctx.arc(fxP, fyP, 1.55, 0, Math.PI * 2);
+            bctx.fill();
+          }
         }
       }
     }
@@ -4619,13 +4714,13 @@ export class UIManager {
     ctx.drawImage(this._minimapBgCanvas, 0, 0);
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // 2. Subtle Fog of war dim (strictly read-only from state.fog)
+    // 2. Subtle Fog of war dim (neutral dark charcoal-olive, zero blue!)
     const fogGrid = Array.isArray(state.fog)
       ? state.fog
       : (Array.isArray(state.fog?.player) ? state.fog.player : null);
     const revealAll = Boolean(uiState?.revealAll);
     if (fogGrid && !revealAll) {
-      ctx.fillStyle = 'rgba(8, 11, 15, 0.32)';
+      ctx.fillStyle = 'rgba(9, 13, 12, 0.30)';
       for (let gy = 0; gy < gh; gy++) {
         const fRow = fogGrid[gy];
         if (!fRow) continue;
@@ -4638,7 +4733,14 @@ export class UIManager {
       }
     }
 
-    // 3. Live translucent white camera FOV trapezoid (Overview & SquadCam) + dynamic header sector code
+    // 3. Fixed header sector designation (СЕКТОР С-4 / SECTOR S-4) + live semi-transparent camera FOV trapezoid
+    const sectorHdrTxt = t(lang, 'hud6a.minimap_sector_s4');
+    if (this._minimapSectorSig !== sectorHdrTxt) {
+      this._minimapSectorSig = sectorHdrTxt;
+      const scanLbl = this._el('hud6a-mm-scan-lbl');
+      if (scanLbl) scanLbl.textContent = sectorHdrTxt;
+    }
+
     const cam = renderer3d?.camera;
     const hasCamTarget = Boolean(
       cam && (
@@ -4654,20 +4756,6 @@ export class UIManager {
       const camX = offX + tileX * cellSize;
       const camY = offY + tileY * cellSize;
 
-      // Sector grid label (A..D / А..Г x 1..4; default southern Overview = СЕКТОР С-4 / SECTOR C-4)
-      const colIdx = Math.max(0, Math.min(3, Math.floor((tileX / gw) * 4)));
-      const rowIdx = Math.max(0, Math.min(3, Math.floor(((tileY + 1.5) / gh) * 4)));
-      const colLetter = lang === 'en'
-        ? (colIdx === 0 ? 'A' : colIdx === 1 ? 'B' : colIdx === 2 ? 'C' : 'D')
-        : (colIdx === 0 ? 'А' : colIdx === 1 ? 'Б' : colIdx === 2 ? 'С' : 'Г');
-      const scanSig = `${lang}|${colLetter}-${rowIdx + 1}`;
-      if (this._minimapSectorSig !== scanSig) {
-        this._minimapSectorSig = scanSig;
-        const scanLbl = this._el('hud6a-mm-scan-lbl');
-        if (scanLbl) scanLbl.textContent = `${t(lang, 'hud6a.minimap_scan_prefix')} ${colLetter}-${rowIdx + 1}`;
-      }
-
-      // Compute forward unit vector in minimap plane from eyePos -> target
       let fx = 0;
       let fz = -1;
       if (cam.eyePos && cam.eyePos.length >= 3) {
@@ -4700,29 +4788,56 @@ export class UIManager {
       ctx.lineTo(x1 + px * farHalf, y1 + pz * farHalf);
       ctx.lineTo(x0 + px * nearHalf, y0 + pz * nearHalf);
       ctx.closePath();
-      ctx.fillStyle = 'rgba(226, 236, 246, 0.09)';
+      ctx.fillStyle = 'rgba(198, 226, 208, 0.08)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(226, 236, 246, 0.42)';
+      ctx.strokeStyle = 'rgba(214, 234, 220, 0.40)';
       ctx.lineWidth = 0.9;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 4. Tactical squad markers: olive-green diamonds for alive allies (white contour on selected) + crimson-red ONLY for visible enemies!
+    // 4. Class-distinct squad icons: #4ea868 friendly (armor diamond/hull, infantry chevron/dot, HQ shield; white rim/brackets on selected), #cf4444 spotted enemies
     const selUid = state.selectedUnitId;
     const allUnits = state.units || [];
     let allyDotsDrawn = 0;
     let hqDrawn = 0;
     let visibleEnemyDotsDrawn = 0;
     let hiddenEnemyDotsSkipped = 0;
-    const ringAlpha = 0.72 + 0.18 * Math.sin(t0 * 0.0024);
-    const drawDiamond = (cx, cy, r) => {
+    const drawDiamond = (cx, cy, rx, ry = rx) => {
       ctx.beginPath();
-      ctx.moveTo(cx, cy - r);
-      ctx.lineTo(cx + r, cy);
-      ctx.lineTo(cx, cy + r);
-      ctx.lineTo(cx - r, cy);
+      ctx.moveTo(cx, cy - ry);
+      ctx.lineTo(cx + rx, cy);
+      ctx.lineTo(cx, cy + ry);
+      ctx.lineTo(cx - rx, cy);
       ctx.closePath();
+    };
+    const drawShield = (cx, cy, hw, hh) => {
+      ctx.beginPath();
+      ctx.moveTo(cx - hw, cy - hh);
+      ctx.lineTo(cx + hw, cy - hh);
+      ctx.lineTo(cx + hw, cy + hh * 0.22);
+      ctx.lineTo(cx, cy + hh);
+      ctx.lineTo(cx - hw, cy + hh * 0.22);
+      ctx.closePath();
+    };
+    const drawChevron = (cx, cy, r) => {
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - r * 1.05);
+      ctx.lineTo(cx + r * 1.0, cy + r * 0.78);
+      ctx.lineTo(cx, cy + r * 0.24);
+      ctx.lineTo(cx - r * 1.0, cy + r * 0.78);
+      ctx.closePath();
+    };
+    const drawSelectionBrackets = (cx, cy, b) => {
+      const arm = 2.4;
+      ctx.strokeStyle = '#F2F7F5';
+      ctx.lineWidth = 1.05;
+      ctx.beginPath();
+      ctx.moveTo(cx - b, cy - b + arm); ctx.lineTo(cx - b, cy - b); ctx.lineTo(cx - b + arm, cy - b);
+      ctx.moveTo(cx + b - arm, cy - b); ctx.lineTo(cx + b, cy - b); ctx.lineTo(cx + b, cy - b + arm);
+      ctx.moveTo(cx - b, cy + b - arm); ctx.lineTo(cx - b, cy + b); ctx.lineTo(cx - b + arm, cy + b);
+      ctx.moveTo(cx + b - arm, cy + b); ctx.lineTo(cx + b, cy + b); ctx.lineTo(cx + b, cy + b - arm);
+      ctx.stroke();
     };
 
     for (let i = 0; i < allUnits.length; i++) {
@@ -4730,30 +4845,38 @@ export class UIManager {
       if (!u || !u.alive || u.embarkedInId != null) continue;
       const cx = offX + (u.x + 0.5) * cellSize;
       const cy = offY + (u.y + 0.5) * cellSize;
+      const uDef = getUnitType(u.typeId);
 
       if (u.team === 'player') {
-        const uDef = getUnitType(u.typeId);
-        const isHq = Boolean(u.typeId === 'hq' || u.isHq || uDef?.staticObj);
+        const isHq = Boolean(u.typeId === 'hq' || u.typeId === 'hq_bunker' || u.isHq || uDef?.staticObj);
         if (isHq) {
           hqDrawn++;
-          ctx.fillStyle = '#9BB574';
-          ctx.fillRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
-          ctx.strokeStyle = 'rgba(235, 242, 236, 0.92)';
-          ctx.lineWidth = 0.9;
-          ctx.strokeRect(cx - 2.6, cy - 2.6, 5.2, 5.2);
+          ctx.fillStyle = '#4ea868';
+          drawShield(cx, cy, 3.1, 3.5);
+          ctx.fill();
+          ctx.strokeStyle = '#e8f3ec';
+          ctx.lineWidth = 0.95;
+          ctx.stroke();
         } else {
           allyDotsDrawn++;
-          if (u.uid === selUid) {
-            ctx.strokeStyle = `rgba(242, 247, 251, ${ringAlpha.toFixed(3)})`;
-            ctx.lineWidth = 1.0;
-            drawDiamond(cx, cy, 5.4);
-            ctx.stroke();
+          const isSel = u.uid === selUid;
+          const isArmor = Boolean(u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDef?.chassis === 'tracked' || uDef?.chassis === 'wheeled');
+          const isInf = Boolean(u.typeId === 'ass' || u.typeId === 'inf' || u.typeId === 'eng' || u.typeId === 'par' || u.typeId === 'atg');
+          if (isSel) {
+            drawSelectionBrackets(cx, cy, 5.2);
           }
-          ctx.fillStyle = '#8FA86A';
-          drawDiamond(cx, cy, 3.0);
+          ctx.fillStyle = '#4ea868';
+          if (isArmor) {
+            drawDiamond(cx, cy, 3.4, 3.0);
+          } else if (isInf) {
+            drawChevron(cx, cy, 2.95);
+          } else {
+            ctx.beginPath();
+            ctx.arc(cx, cy, 2.35, 0, Math.PI * 2);
+          }
           ctx.fill();
-          ctx.strokeStyle = u.uid === selUid ? '#F2F7FB' : 'rgba(20, 26, 22, 0.85)';
-          ctx.lineWidth = u.uid === selUid ? 1.15 : 0.75;
+          ctx.strokeStyle = isSel ? '#f2f7f5' : 'rgba(12, 18, 15, 0.90)';
+          ctx.lineWidth = isSel ? 1.1 : 0.75;
           ctx.stroke();
         }
       } else {
@@ -4768,22 +4891,46 @@ export class UIManager {
         }
         visibleEnemyDotsDrawn++;
         const p = ((t0 + ((u.uid || i) * 370)) % 2200) / 2200;
-        const br = 3.0 + p * 6.5;
-        const ba = 0.42 * (1.0 - p);
+        const br = 3.0 + p * 6.0;
+        const ba = 0.40 * (1.0 - p);
         if (ba > 0.015) {
-          ctx.strokeStyle = `rgba(200, 66, 62, ${ba.toFixed(3)})`;
-          ctx.lineWidth = 0.9;
+          ctx.strokeStyle = `rgba(207, 68, 68, ${ba.toFixed(3)})`;
+          ctx.lineWidth = 0.85;
           ctx.beginPath();
           ctx.arc(cx, cy, br, 0, Math.PI * 2);
           ctx.stroke();
         }
-        ctx.fillStyle = '#C8423E';
-        drawDiamond(cx, cy, 2.9);
+        const isEnemyArmor = Boolean(u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv' || uDef?.chassis === 'tracked' || uDef?.chassis === 'wheeled');
+        ctx.fillStyle = '#cf4444';
+        if (isEnemyArmor) {
+          drawDiamond(cx, cy, 3.2, 2.9);
+        } else {
+          ctx.beginPath();
+          ctx.arc(cx, cy, 2.45, 0, Math.PI * 2);
+        }
         ctx.fill();
-        ctx.strokeStyle = 'rgba(246, 206, 204, 0.82)';
+        ctx.strokeStyle = 'rgba(248, 214, 214, 0.82)';
         ctx.lineWidth = 0.75;
         ctx.stroke();
       }
+    }
+
+    // 5. Satellite reconnaissance scanline sweep across minimap when triggered
+    if (isSatScanning) {
+      const scanP = Math.max(0, Math.min(1, scanElapsedMs / Math.max(1, this._minimapSatScanDurMs || 950)));
+      const scanY = scanP * cssH;
+      const trailH = 22;
+      const grad = ctx.createLinearGradient(0, Math.max(0, scanY - trailH), 0, scanY);
+      grad.addColorStop(0, 'rgba(78, 168, 104, 0.0)');
+      grad.addColorStop(1, 'rgba(78, 168, 104, 0.30)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, Math.max(0, scanY - trailH), cssW, Math.min(trailH, scanY));
+      ctx.strokeStyle = 'rgba(134, 232, 162, 0.92)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(0, scanY);
+      ctx.lineTo(cssW, scanY);
+      ctx.stroke();
     }
 
     const mmStats = this._lastMinimapStats || (this._lastMinimapStats = { allyDotsDrawn: 0, hqDrawn: 0, visibleEnemyDotsDrawn: 0, hiddenEnemyDotsSkipped: 0 });
@@ -4830,7 +4977,7 @@ export class UIManager {
     if (titleEl) {
       titleEl.textContent = isEnemy
         ? t(lang, 'hud6a.enemy_turn')
-        : t(lang, 'hud6a.turn_banner_title', { turn });
+        : t(lang, 'hud6a.turn_banner_sector_title', { turn });
     }
     if (subEl) {
       subEl.textContent = isEnemy
@@ -6015,8 +6162,6 @@ export class UIManager {
     this._lastState = state;
     this._lastUiState = uiState;
     const lang = state.lang || this.lang || 'ru';
-    const apShort = t(lang, 'hud6a.ap_short');
-
     // Deterministically guarantee combat HUD & bottom bar stay visible on player turn (zero stuck hidden/dim classes!)
     const isPlayerActive = Boolean(state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !uiState?.cinemaDemoActive);
     if (isPlayerActive) {
@@ -6096,13 +6241,21 @@ export class UIManager {
       }
     }
 
-    // 1b. Stage 2.48 (?v=248a): Transient Centered Turn Phase Banner (ХОД 1 / ХОД ПРОТИВНИКА)
+    // 1b. Transient Centered Turn Phase Banner ([ ХОД 1 • СЕКТОР С-4 ] / ХОД ПРОТИВНИКА)
     const isEnemyPhase = Boolean(uiState?.aiRunning || state.activeTeam !== 'player');
+    const gsElForBanner = this._el('game-screen');
+    const isGameScreenOpen = Boolean(gsElForBanner && !gsElForBanner.classList.contains('hidden'));
+    const isBannerBlockedByFlyover = Boolean(
+      this._lastRenderer3d?.flyover?.isBannerBlocked
+        ? this._lastRenderer3d.flyover.isBannerBlocked()
+        : this._lastRenderer3d?.flyover?.active
+    );
     const canShowTurnBanner = Boolean(
+      isGameScreenOpen &&
       !state.over &&
       !uiState?.cinemaDemoActive &&
       !uiState?.flyoverActive &&
-      !this._lastRenderer3d?.flyover?.active
+      !isBannerBlockedByFlyover
     );
     if (canShowTurnBanner) {
       const turnNum = Math.max(1, Number(state.turn) || 1);
@@ -6396,14 +6549,13 @@ export class UIManager {
         const visOvHp = uiState?.visualHpOverrides?.get?.(u.uid)?.hp;
         const cHp = Math.max(0, Math.round(Number.isFinite(visOvHp) ? visOvHp : (u.hp ?? 0)));
         const mAp = Math.max(1, Math.round(u.maxAp || def?.ap || 5));
-        const cAp = Math.max(0, Math.floor((u.ap || 0) + 1e-6));
         const entF = (u.entrenched || uiState?.heldUnitIds?.has?.(u.uid)) ? 1 : 0;
         const doneF = shownTurnDone[sIdx] ? 1 : 0;
         // Stage 2.19b Node 2.1: Full-map field ПОДВОЗ БК (no 4-tile HQ tether!)
         const supCandF = isResupplyArm && UnitManager.unitNeedsAmmoResupply?.(u) ? 1 : 0;
         const aSt = computeCardAmmoState(u);
         const deadKind = (!u.alive || cHp <= 0) ? (u._expendedBySelfFpv ? 1 : (def?.category === 'drone' ? 2 : 3)) : 0;
-        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${cAp}/${mAp}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}`;
+        return `${u.uid}:${u.typeId}:${idx1}:${cHp}/${mHp}:${u.ap}/${mAp}:${getRemainingMoveApBudget(u)}:${entF}:${doneF}:${supCandF}:${aSt.label}:${deadKind}`;
       }).join(',');
       if (blSig !== this._lastHud6aBlSig) {
         this._lastHud6aBlSig = blSig;
@@ -6491,14 +6643,15 @@ export class UIManager {
           const wantCls = `hud6a-sq-tile hud6a-squad-card hud6a-bp-card${isDeadCard ? ' is-dead-slot' : ''}${deadStatusKey === 'expended' ? ' is-expended-fpv' : ''}${deadStatusKey === 'shot_down' || deadStatusKey === 'lost' ? ' is-lost-unit' : ''}${isSel ? ' is-selected' : ''}${isSel && isHqModeRoster ? ' is-hq-muted' : ''}${isWounded ? ' is-wounded' : ''}${isZeroAp ? ' is-zero-ap is-spent' : ''}${isExhaustedCard ? ' is-exhausted' : ''}${isTurnDoneCard ? ' is-turn-done' : ''}${isDefending ? ' is-defending' : ''}${isResupplyCand ? ' is-resupply-target' : ''}${isResupplyFullMuted ? ' is-resupply-full' : ''}${isAssaultClassCard ? ' is-assault-class' : ''}`;
           const wantUid = String(u.uid);
           const wantAp = String(cAp);
+          const resources = formatMoveCombat(lang, u);
           const wantPressed = isSel ? 'true' : 'false';
           const hpUnitLbl = t(lang, (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
           const wantTitle = isDeadCard
             ? `${callsignText} · ${deadStampTxt}`
             : (isFiberDroneCard
-              ? `${callsignText} · ${t(lang, 'hud6a.fiber_ew_immune')} · ${hpUnitLbl} ${cHp}/${mHp} · ${cAp}/${mAp} ${apShort}`
-              : `${callsignText} · ${squadName} · ${hpUnitLbl} ${cHp}/${mHp} · ${cAp}/${mAp} ${apShort}`);
-          const wantPlaque = isDeadCard ? `${callsignText} · ${deadStampTxt}` : `${callsignText} · ${cAp}/${mAp} ${apShort}`;
+              ? `${callsignText} · ${t(lang, 'hud6a.fiber_ew_immune')} · ${hpUnitLbl} ${cHp}/${mHp} · ${resources}`
+              : `${callsignText} · ${squadName} · ${hpUnitLbl} ${cHp}/${mHp} · ${resources}`);
+          const wantPlaque = isDeadCard ? `${callsignText} · ${deadStampTxt}` : `${callsignText} · ${resources}`;
           const wantBpKind = getRosterBlueprintKind(u.typeId, csIdx1 || 1);
           const portraitType = u.typeId === 'fpv_fiber' ? 'fpv' : u.typeId;
           const variants = { ass:3, inf:2, tnk:2, apc:1, mor:2, fpv:2, ew:1 }[portraitType];
@@ -6559,7 +6712,7 @@ export class UIManager {
 
           if (!i || section(shown[i-1].u.typeId) !== header) btn.dataset.section = t(lang,'hud.gear.' + header);
           else delete btn.dataset.section;
-          plaqueEl.textContent = isDeadCard ? deadStampTxt : cAp + '/' + mAp + ' ' + apShort + ' · ' + effHpPct + '%';
+          plaqueEl.textContent = isDeadCard ? deadStampTxt : resources;
           if (btn.id !== wantId) btn.id = wantId;
           if (btn.className !== wantCls) btn.className = wantCls;
           if (btn.dataset.uid !== wantUid) btn.dataset.uid = wantUid;
@@ -6668,6 +6821,18 @@ export class UIManager {
           btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.remove('is-sat-ready');
+            const satLblEl = this._el('hud6a-hq-sat-lbl');
+            if (satLblEl) {
+              satLblEl.textContent = cd > 0
+                ? t(lang, 'hud6a.top_sat_cd', { n: cd })
+                : ((!isUnlimited && ch <= 0) ? t(lang, 'hud6a.top_sat_empty') : t(lang, 'hud6a.top_sat'));
+            }
+            const satTip = cd > 0
+              ? `${t(lang, 'hud6a.top_sat_tip')} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
+              : `${t(lang, 'hud6a.top_sat_tip')} (${isUnlimited ? '∞' : ch})`;
+            btn.setAttribute('title', satTip);
+            btn.setAttribute('aria-label', satTip);
+            continue;
           } else if (hd.id === 'hq_resupply') {
             btn.classList.remove('is-sup-ready');
           }
@@ -6747,14 +6912,12 @@ export class UIManager {
       if (tid === 'atg') return t(lang, 'hud6a.role_atg');
       return t(lang, 'hud6a.role_inf');
     })();
-    const selCurAp = sel ? Math.max(0, Math.round(sel.ap || 0)) : 0;
-    const selMaxAp = sel ? Math.max(1, Math.round(sel.maxAp || getUnitType(sel.typeId)?.ap || 1)) : 1;
-    const selApText = sel ? `${selCurAp}/${selMaxAp} ${apShort}` : '';
+    const selApText = sel ? formatMoveCombat(lang, sel) : '';
     const selDefUc = sel ? getUnitType(sel.typeId) : null;
     const selCurHp = sel ? Math.max(0, Math.round(sel.hp || 0)) : 0;
     const selMaxHp = sel ? Math.max(1, Math.round(sel.maxHp || selDefUc?.hp || 100)) : 100;
     const showOrderBlock = Boolean(sel && sel.alive && sel.team === 'player');
-    const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selCurAp}/${selMaxAp}|${selCurHp}/${selMaxHp}`;
+    const tactSig = `${lang}|${sel ? sel.uid : -1}|${isDefOn ? 1 : 0}|${canDefendNow ? 1 : 0}|${showOrderBlock ? 1 : 0}|${selRoleText}|${selApText}|${selCurHp}/${selMaxHp}`;
     if (tactSig !== this._lastHud6aTactSig) {
       this._lastHud6aTactSig = tactSig;
       const ordersGroupEl = this._el('hud6a-orders-group');
@@ -6774,9 +6937,13 @@ export class UIManager {
         const isTuchaVehicle = ['tnk','apc','ifv'].includes(sel?.typeId);
         const isEwCrew = ['ew','rer_station'].includes(sel?.typeId);
         const armored = isTuchaVehicle || isEwCrew;
-        const airborne = selDefUc?.category === 'drone' || ['fpv','fpv_fiber'].includes(sel?.typeId);
-        const isHideDefendSel = !showOrderBlock;
+        const isDroneNoDefend = Boolean(
+          sel && (selDefUc?.category === 'drone' || sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber')
+        );
+        const airborne = isDroneNoDefend;
+        const isHideDefendSel = !showOrderBlock || isDroneNoDefend;
         defBtn.classList.toggle('hidden', isHideDefendSel);
+        defBtn.style.display = isHideDefendSel ? 'none' : '';
         const defLblTxt = t(lang, armored ? 'hud.gear.protection' : airborne ? 'hud.gear.hold' : 'hud6a.defend');
         defLbl.textContent = defLblTxt;
         defLbl.classList.toggle('is-six-lbl', defLblTxt.length === 6);
@@ -6956,11 +7123,9 @@ export class UIManager {
     const isAiTurnLocked = Boolean(!state.over && (uiState?.aiRunning || state.activeTeam !== 'player'));
     const showWeaponDock = Boolean(
       !isEwSelectedUnit &&
-      selCanAttack && (
-        uiState?.squadCamActive ||
-        totalReadyTargets > 0 ||
-        (state.scenarioId === 'bakhmut' && !state.over && !uiState?.cinemaDemoActive)
-      )
+      selCanAttack &&
+      !state.over &&
+      !uiState?.cinemaDemoActive
     );
     const isAssUnit = Boolean(sel && sel.typeId === 'ass');
     const selSuppressedSig = Boolean(
@@ -7000,7 +7165,7 @@ export class UIManager {
         rifle: ['ak74m','hud6a.w_rifle'], mg: ['pkm','hud.gear.mg'],
         tank_gun: ['shell125','hud6a.w_short_gun'], autocannon: ['auto30','hud6a.w_short_ac'],
         mortar: ['mortar82','hud.gear.mortar'], ew: ['ew_antenna','hud.gear.ew'],
-        fpv: ['uav_optics','hud.gear.fpv'], fpv_fiber: ['uav_optics','hud.gear.fpv'],
+        fpv: ['uav_optics','hud.gear.fpv'], fpv_fiber: ['uav_optics','hud.gear.fpv_fiber_slot'],
         recon: ['uav_optics','hud.gear.recon'], supply: ['hq_supply','hud6a.hq_sup_short'],
         mlrs: ['hq_missile','hud6a.w_mlrs'], atgm: ['rpg7','hud6a.w_atgm'],
         hq_arta: ['hq_arta152','hud6a.hq_art_short']
@@ -7059,7 +7224,11 @@ export class UIManager {
         if (hideNonAssSlot || !sel) continue;
         const sprite = wd.id === 'mg' ? primarySprite : wd.id === 'grenade' ? 'f1' : 'rpg7';
         const label = t(lang, wd.id === 'mg' ? primaryLabel : wd.lbl).toUpperCase();
-        this._el('hud6a-w-' + wd.id + '-lbl').textContent = label;
+        const lblEl = this._el('hud6a-w-' + wd.id + '-lbl');
+        if (lblEl) {
+          lblEl.textContent = label;
+          lblEl.classList.toggle('is-xlong-lbl', label.length >= 10);
+        }
         const gearTipKey = sprite === 'uav_optics'
           ? (sel.typeId === 'fpv_fiber' ? 'hud.gear.fpv_fiber' : (sel.typeId === 'fpv' ? 'hud.gear.fpv_radio' : null))
           : (['ak74m','f1','rpg7','shell125','auto30','pkm','mortar82','ew_antenna'].includes(sprite) ? ('hud.gear.' + sprite) : null);
@@ -7070,7 +7239,8 @@ export class UIManager {
           Math.round(selDefUc.damage * (wd.id === 'grenade' ? 1.45 : 1));
         const stat = isEwPassiveCard ? t(lang,'hud.gear.passive') : t(lang,'hud6a.stat_dmg') + ' ' + dmg;
         const distance = t(lang,isEwPassiveCard ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
-        const tip = [name,stat,distance + ' ' + range + ' ' + t(lang,'hud6a.stat_unit_tl')];
+        const apTip = !isEwPassiveCard && wChk.cost > 0 ? `${t(lang,'hud6a.ap_unit')} ${wChk.cost}` : null;
+        const tip = [name, stat, ...(apTip ? [apTip] : []), distance + ' ' + range + ' ' + t(lang,'hud6a.stat_unit_tl')];
         if (wChk.reason === 'no_battery') tip.push(t(lang,'target.blocked_battery'));
         setEquipment(card,sprite,isEwPassiveCard ? t(lang,'hud.gear.passive') : ammoVal,tip.join(' • '));
       }
@@ -7334,10 +7504,9 @@ export class UIManager {
       : (def?.nameKey ? t(lang, def.nameKey) : '');
 
     const hpLbl = t(lang, isVeh ? 'hud6a.armor_unit' : 'hud6a.hp_unit');
-    const apShort = t(lang, 'hud6a.ap_short');
     const statTxt = isEnemy
       ? `${hpLbl} ${cHp}/${mHp}`
-      : `${hpLbl} ${cHp}/${mHp} · ${cAp}/${mAp} ${apShort}`;
+      : `${hpLbl} ${cHp}/${mHp} · ${formatMoveCombat(lang, targetU)}`;
 
     if (!this._sqcamBadgeDom) {
       badge.innerHTML =
@@ -7601,45 +7770,46 @@ export class UIManager {
     };
   }
 
-  syncHud6aUnitHoverCardPosition(rawClientX, rawClientY) {
+  clearRosterHoverCard() {
+    if (this._rosterHoveredUid == null && !this._rosterHoveredCardEl) return;
+    this._rosterHoveredUid = null;
+    this._rosterHoveredCardEl = null;
+    this.syncHud6aUnitHoverCard(this._lastState || null, this._lastUiState || {}, this._lastRenderer3d || null);
+  }
+
+  syncHud6aUnitHoverCardPosition() {
     const card = this._el('hud6a-unit-hover-card');
     if (!card || this._lastHoverCardSig === 'hidden') return;
     const vw = (typeof window !== 'undefined' ? window.innerWidth : 1920) || 1920;
     const vh = (typeof window !== 'undefined' ? window.innerHeight : 1080) || 1080;
-    const cx = Number.isFinite(rawClientX) ? rawClientX : Math.round(vw * 0.5);
-    const cy = Number.isFinite(rawClientY) ? rawClientY : Math.round(vh * 0.5);
     const cardW = 256;
-    const cardH = this._hoverCardHeight || 168;
-    const minX = 160; // Strictly clear of left 13-squad roster column (#hud6a-squad-strip <= 146px)
-    const maxX = Math.max(minX, vw - cardW - 16);
-    const minY = 48;  // Strictly clear of top command bar (#hud6a-ai-bar)
-    const maxY = Math.max(minY, vh - cardH - 124); // Strictly clear of bottom contextual island (#hud6a-bc & #hud6a-br)
+    const cardH = this._hoverCardHeight || card.offsetHeight || 168;
+    const minY = 52;
+    const maxY = Math.max(minY, vh - cardH - 16);
 
-    let x = cx + 22;
-    if (x > maxX) {
-      x = cx - cardW - 22;
-    }
-    let y = cy - Math.round(cardH * 0.45);
-    if (!this._minimapCollapsed && x + cardW > vw - 242 && y < 228) {
-      if (cx - cardW - 22 >= minX) {
-        x = cx - cardW - 22;
-      } else {
-        y = 232;
-      }
-    }
-    x = Math.round(Math.max(minX, Math.min(maxX, x)));
-    y = Math.round(Math.max(minY, Math.min(maxY, y)));
+    const anchorRect = this._rosterHoveredCardEl?.getBoundingClientRect?.() || null;
+    const stripRect = this._el('hud6a-squad-strip')?.getBoundingClientRect?.() || null;
+    const minLeftFromStrip = stripRect && stripRect.right > 0 ? Math.round(stripRect.right + 10) : 184;
+    const x = Math.min(Math.max(246, minLeftFromStrip), Math.max(246, vw - cardW - 16));
+    const prefCenterY = anchorRect && anchorRect.height > 0
+      ? (anchorRect.top + anchorRect.height * 0.5)
+      : Math.round(vh * 0.36);
+    const y = Math.round(Math.max(minY, Math.min(maxY, prefCenterY - cardH * 0.5)));
+
     const posKey = `${x},${y}`;
     if (posKey === this._lastHoverCardPosKey) return;
     this._lastHoverCardPosKey = posKey;
-    card.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+    card.style.left = `${x}px`;
+    card.style.top = `${y}px`;
+    card.style.transform = 'none';
   }
 
   /**
-   * Queue 13: Frameless smoky-glass [ ] tactical inspection card on battlefield unit hover
-   * (Overview & SquadCam, strict fog-of-war/ambush secrecy, strict per-class weapon sprites without AK-74M fallback, 0 idle DOM writes).
+   * Smoky-glass [ ] tactical dossier card opened STRICTLY when hovering a squad card in the left roster column (#hud6a-squad-strip).
+   * Never opens over 3D #game-canvas hover so move plates and targeting crosshairs remain 100% unobstructed.
    */
   syncHud6aUnitHoverCard(state, uiState = {}, renderer3d = null) {
+    void renderer3d;
     const card = this._el('hud6a-unit-hover-card');
     if (!card) return;
 
@@ -7653,43 +7823,26 @@ export class UIManager {
       }
     };
 
+    const hoveredUid = this._rosterHoveredUid;
     if (
+      hoveredUid == null ||
+      !Number.isFinite(hoveredUid) ||
       !state ||
       state.over ||
       uiState?.cinemaDemoActive ||
-      uiState?.isPanorama ||
-      this._pointerOverHudOverlay ||
-      !uiState?.hoverPointerActive
+      uiState?.isPanorama
     ) {
       hideCard();
       return;
     }
 
-    const hov = state.hoverTile;
-    if (!hov || !isInBounds(state, hov.x, hov.y)) {
+    const hu = (state.units || []).find((u) => u && u.uid === hoveredUid) || null;
+    if (!hu || !hu.alive || (hu.hp ?? 0) <= 0 || hu.embarkedInId != null || hu.team !== 'player') {
       hideCard();
       return;
     }
 
-    const hu = getUnitAt(state, hov.x, hov.y);
-    if (!hu || !hu.alive || (hu.hp ?? 0) <= 0 || hu.embarkedInId != null) {
-      hideCard();
-      return;
-    }
-
-    const isEnemy = hu.team !== 'player';
-    if (isEnemy) {
-      const fogTile = state.fog?.player?.[hu.y]?.[hu.x];
-      const isVisibleEnemy = Boolean(
-        hu.spotted ||
-        (fogTile === 0 && hu.concealedFor?.player !== true && !(hu.ambushMode && !hu.ambushRevealed))
-      );
-      if (!isVisibleEnemy) {
-        hideCard();
-        return;
-      }
-    }
-
+    const isEnemy = false;
     const lang = state.lang || this.lang || 'ru';
     const def = getUnitType(hu.typeId);
     const mHp = Math.max(1, Math.round(hu.maxHp || def?.hp || 100));
@@ -7918,22 +8071,7 @@ export class UIManager {
       this._lastHoverCardPosKey = '';
     }
 
-    let anchorX = uiState?.hoverClientX;
-    let anchorY = uiState?.hoverClientY;
-    if ((!Number.isFinite(anchorX) || !Number.isFinite(anchorY)) && renderer3d?.camera?.vpMat) {
-      const vp = renderer3d.camera.vpMat;
-      const wx = (hu.x + 0.5) * 2.0;
-      const wz = (hu.y + 0.5) * 2.0;
-      const wy = 1.0;
-      const cw = vp[3] * wx + vp[7] * wy + vp[11] * wz + vp[15];
-      if (cw > 0.05) {
-        const vw = (typeof window !== 'undefined' ? window.innerWidth : 1920) || 1920;
-        const vh = (typeof window !== 'undefined' ? window.innerHeight : 1080) || 1080;
-        anchorX = Math.round((((vp[0] * wx + vp[4] * wy + vp[8] * wz + vp[12]) / cw) * 0.5 + 0.5) * vw);
-        anchorY = Math.round((0.5 - ((vp[1] * wx + vp[5] * wy + vp[9] * wz + vp[13]) / cw) * 0.5) * vh);
-      }
-    }
-    this.syncHud6aUnitHoverCardPosition(anchorX, anchorY);
+    this.syncHud6aUnitHoverCardPosition();
   }
 
   _syncHud6aSoundBtn(lang = this.lang || 'ru') {
@@ -7947,6 +8085,10 @@ export class UIManager {
     sndBtn.setAttribute('aria-label', tip);
     sndBtn.querySelector('.hud6a-ico-snd-on')?.classList.toggle('hidden', isMuted);
     sndBtn.querySelector('.hud6a-ico-snd-off')?.classList.toggle('hidden', !isMuted);
+    const sndLbl = this._el('hud6a-btn-sound-lbl');
+    if (sndLbl) {
+      sndLbl.textContent = t(lang, isMuted ? 'hud6a.sound_toggle_off' : 'hud6a.sound_toggle_on');
+    }
   }
 
   _renderOnboarding(state, uiState = {}) {
@@ -10320,27 +10462,23 @@ export class UIManager {
         slots.push(
           {
             id: isFiber ? 'fpv_fiber_strike' : 'fpv_strike', hk: '1', actionId: 'fpv_launch', tone: 'rpg',
-            lblKey: isFiber ? 'pubg_slot.fpv_fiber_strike' : 'pubg_slot.fpv_strike',
+            lblKey: isFiber ? 'hud.gear.fpv_fiber_slot' : 'hud.gear.fpv',
             tipKey: isFiber ? 'pubg_slot.fpv_fiber_strike_tip' : 'pubg_slot.fpv_strike_tip',
             svg: isFiber ? ASSAULT_SVG.fpv_fiber : ASSAULT_SVG.fpv_strike, avail: computeFireAvail(maxRange),
             active: state.activeActionMode === 'fpv_launch' || state.activeActionMode === 'normal',
             ammoBadge: '1'
-          },
-          {
-            id: hasRecon ? 'fpv_recon' : 'fpv_ambush', hk: '2',
-            actionId: hasRecon ? 'recon' : 'ambush_wait', tone: 'grenade',
-            lblKey: hasRecon ? 'pubg_slot.fpv_recon' : 'pubg_slot.fpv_ambush',
-            tipKey: hasRecon ? 'pubg_slot.fpv_recon_tip' : 'pubg_slot.fpv_ambush_tip',
-            svg: ASSAULT_SVG.spotter, avail: computeApAvail(1),
-            active: hasRecon && state.activeActionMode === 'recon'
-          },
-          {
-            id: 'fpv_hold', hk: '3', actionId: 'hold_position', tone: 'mg',
-            lblKey: 'pubg_slot.fpv_hold', tipKey: 'pubg_slot.fpv_hold_tip',
-            svg: ASSAULT_SVG.shield, avail: computeApAvail(1),
-            active: false
           }
         );
+        if (hasRecon) {
+          slots.push({
+            id: 'fpv_recon', hk: '2',
+            actionId: 'recon', tone: 'grenade',
+            lblKey: 'pubg_slot.fpv_recon',
+            tipKey: 'pubg_slot.fpv_recon_tip',
+            svg: ASSAULT_SVG.spotter, avail: computeApAvail(1),
+            active: state.activeActionMode === 'recon'
+          });
+        }
       } else {
         // Regular Infantry (`inf`)
         slots.push(
@@ -12301,6 +12439,11 @@ export class UIManager {
       this.hideSettingsModal();
       this.handlers.onReturnMenu?.();
     });
+    this._el('set-new-battle-btn')?.addEventListener('click', () => {
+      this.handlers.onUiClick?.();
+      this.hideSettingsModal();
+      this.handlers.onReplayScenario?.();
+    });
     this._bindHud6aEvents();
     this._el('set-close-top')?.addEventListener('click', () => {
       this.handlers.onUiClick?.();
@@ -12863,8 +13006,9 @@ export class UIManager {
       this.handlers.onOpenSettings?.();
     });
 
-    // Bottom-Center Squad Strip: delegated click listener (selection + context-menu dossier)
-    this._el('hud6a-squad-strip')?.addEventListener('click', (e) => {
+    // Left Squad Strip: delegated click, context-menu, and strictly-scoped hover dossier card (mouseenter / mouseleave)
+    const squadStripEl = this._el('hud6a-squad-strip');
+    squadStripEl?.addEventListener('click', (e) => {
       e.preventDefault();
       e.stopPropagation();
       const card = e.target?.closest?.('.hud6a-sq-tile');
@@ -12875,7 +13019,33 @@ export class UIManager {
       this.handlers.onUiClick?.();
       this.handlers.onSelectUnit?.(uid, { forceCenter: true, fromSquadStrip: true });
     });
-    this._el('hud6a-squad-strip')?.addEventListener('contextmenu', (e) => {
+    squadStripEl?.addEventListener('mouseover', (e) => {
+      const card = e.target?.closest?.('.hud6a-sq-tile');
+      if (!card || !squadStripEl.contains(card)) {
+        this.clearRosterHoverCard();
+        return;
+      }
+      const uid = Number(card.dataset.uid);
+      if (!Number.isFinite(uid)) {
+        this.clearRosterHoverCard();
+        return;
+      }
+      if (this._rosterHoveredUid !== uid || this._rosterHoveredCardEl !== card) {
+        this._rosterHoveredUid = uid;
+        this._rosterHoveredCardEl = card;
+        this._lastHoverCardPosKey = '';
+        this.syncHud6aUnitHoverCard(this._lastState || null, this._lastUiState || {}, this._lastRenderer3d || null);
+      }
+    });
+    squadStripEl?.addEventListener('mouseout', (e) => {
+      const relCard = e.relatedTarget?.closest?.('.hud6a-sq-tile');
+      if (relCard && squadStripEl.contains(relCard)) return;
+      this.clearRosterHoverCard();
+    });
+    squadStripEl?.addEventListener('mouseleave', () => {
+      this.clearRosterHoverCard();
+    });
+    squadStripEl?.addEventListener('contextmenu', (e) => {
       const card = e.target?.closest?.('.hud6a-sq-tile');
       if (!card) return;
       e.preventDefault();
@@ -12886,7 +13056,7 @@ export class UIManager {
         this.toggleSquadDossier(uid);
       }
     });
-    // Satellite stays reachable from the minimap on narrow screens.
+    // Top-Left Satellite Sector Recon Pulse & Bottom HQ Support
     const activateSupport = (e) => {
       e.stopPropagation();
       const btn = e.target?.closest?.('.hud6a-hq-btn');
@@ -12895,6 +13065,10 @@ export class UIManager {
       if (!hqId) return;
       btn.blur?.();
       this.handlers.onUiClick?.();
+      if (hqId === 'hq_satellite' && this.handlers.onTriggerSatellitePulse) {
+        this.handlers.onTriggerSatellitePulse();
+        return;
+      }
       this.handlers.onActivateHq?.(hqId);
     };
     this._el('hud6a-hq')?.addEventListener('click', activateSupport);
@@ -12965,6 +13139,11 @@ export class UIManager {
       e.stopPropagation();
       e.currentTarget.blur?.();
       this.handlers.onUiClick?.();
+      const abActive = Boolean(this._lastUiState?.autoBattleActive || this._lastUiState?.isSpectatorAutoBattle);
+      if (!abActive && this.handlers.onOpenSettings) {
+        this.handlers.onOpenSettings();
+        return;
+      }
       const nextMode = this._lastUiState?.autobattleMode === 'urban' ? 'overview' : 'urban';
       if (this.handlers.onToggleAutoBattleMode) {
         this.handlers.onToggleAutoBattleMode(nextMode);

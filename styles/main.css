@@ -16389,7 +16389,7 @@ button, select {
 }
 .hud6a-dos-kpis {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: 1fr max-content 1fr;
   gap: 5px;
 }
 .hud6a-dos-kpi {
@@ -19790,23 +19790,57 @@ button, select {
   text-overflow: ellipsis;
 }
 
-/* Transient Centered Turn Phase Banner (ХОД 1 / ХОД ПРОТИВНИКА) */
+/* Transient Centered Turn Phase Banner ([ ХОД 1 • СЕКТОР С-4 ] / ХОД ПРОТИВНИКА) in HUD v1 Smoky Glass [ ] */
 #hud-6a #hud6a-turn-banner {
+  --tb-accent: #4ea868;
+  --tb-glow: rgba(78, 168, 104, 0.16);
   position: absolute;
-  top: 12%;
+  top: 11.5%;
   left: 50%;
   transform: translateX(-50%) translateY(-6px);
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 5px;
-  padding: 10px 28px 9px;
-  background: linear-gradient(90deg, rgba(14, 19, 26, 0.0) 0%, rgba(14, 19, 26, 0.84) 18%, rgba(14, 19, 26, 0.84) 82%, rgba(14, 19, 26, 0.0) 100%);
+  padding: 11px 30px 10px 32px;
+  background:
+    linear-gradient(90deg, var(--tb-glow) 0%, rgba(12, 16, 20, 0.0) 55%),
+    linear-gradient(160deg, rgba(176, 201, 221, 0.07), transparent 65%),
+    rgba(12, 16, 20, 0.66);
+  border: none;
+  border-radius: 0;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.48);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   pointer-events: none;
   user-select: none;
   z-index: 48;
   opacity: 0;
   transition: opacity 220ms ease-out, transform 220ms ease-out;
+}
+#hud-6a #hud6a-turn-banner.is-enemy {
+  --tb-accent: #cf4444;
+  --tb-glow: rgba(207, 68, 68, 0.18);
+}
+#hud-6a #hud6a-turn-banner::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--tb-accent);
+  pointer-events: none;
+}
+#hud-6a #hud6a-turn-banner::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--corners), var(--corners);
+  background-size: 10px 1px, 10px 1px, 10px 1px, 10px 1px, 1px 10px, 1px 10px, 1px 10px, 1px 10px;
+  background-repeat: no-repeat;
+  opacity: 0.96;
 }
 #hud-6a #hud6a-turn-banner.is-visible {
   opacity: 1;
@@ -19964,8 +19998,41 @@ button, select {
 #hud6a-ai-bar #hud6a-turn-status { order: 1; border-right: none; padding-right: 5px; }
 #hud6a-ai-bar #hud6a-ai-mode-btn { order: 2; margin-left: -6px; border-left: none !important; }
 #hud6a-ai-bar #hud6a-ai-mode-btn svg, #hud6a-dock-cutaway-lbl,
-#hud6a-mm-hdr #hud6a-hq-sat-lbl, #hud6a-mini-compass-lbl { display: none; }
-#hud6a-ai-bar #hud6a-btn-sound { order: 3; width: 30px; padding: 0 !important; }
+#hud6a-mini-compass-lbl { display: none; }
+#hud6a-ai-bar #hud6a-hq-sat {
+  order: 3;
+  width: auto !important;
+  min-width: max-content;
+  height: 28px !important;
+  padding: 0 10px !important;
+  gap: 6px;
+  position: relative;
+}
+#hud6a-ai-bar #hud6a-hq-sat .hud6a-sat-svg {
+  display: inline-block !important;
+  width: 12px !important;
+  height: 12px !important;
+  color: #4ea868;
+  flex-shrink: 0;
+}
+#hud6a-ai-bar #hud6a-hq-sat.is-cd .hud6a-sat-svg,
+#hud6a-ai-bar #hud6a-hq-sat.is-disabled .hud6a-sat-svg {
+  color: #96a4b0;
+}
+#hud6a-ai-bar #hud6a-hq-sat.is-cd,
+#hud6a-ai-bar #hud6a-hq-sat.is-disabled {
+  opacity: 0.72;
+}
+#hud6a-ai-bar #hud6a-hq-sat.is-ready::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--corners), var(--corners);
+  background-size: 6px 1px, 6px 1px, 6px 1px, 6px 1px, 1px 6px, 1px 6px, 1px 6px, 1px 6px;
+  background-repeat: no-repeat;
+  opacity: 0.65;
+}
 #hud6a-ai-bar #hud6a-lang { order: 4; }
 #hud-6a #hud6a-ai-bar button:is(.is-active,:hover),
 #hud-6a #hud6a-mm-hdr button:is(.is-active,:hover) { background: #20272f; border-color: #8996a2; }
@@ -20057,7 +20124,7 @@ button, select {
   left: 8px;
   top: 54px;
   bottom: 105px;
-  width: 138px;
+  width: 166px;
   max-width: none;
   height: auto;
   padding: 0;
@@ -20079,6 +20146,7 @@ button, select {
   margin: 0;
   padding: 0;
   border: 0 !important;
+  outline: none !important;
   border-radius: 0;
   background: var(--smoke) !important;
   box-shadow: none !important;
@@ -20086,6 +20154,11 @@ button, select {
   color: #ebf1f2;
   transform: none !important;
   text-shadow: 0 1px 3px #000;
+}
+#hud-6a #hud6a-squad-strip .hud6a-sq-tile:not([data-section])::before {
+  content: none !important;
+  display: none !important;
+  background: none !important;
 }
 #hud-6a #hud6a-squad-strip .hud6a-sq-tile[data-section] { margin-top: 19px; }
 #hud-6a #hud6a-squad-strip button[data-section]::before {
@@ -20106,7 +20179,7 @@ button, select {
 #hud-6a #hud6a-squad-strip button:is(:hover,.is-selected) {
   background: linear-gradient(100deg,#9cb0bb33,transparent),rgba(12,16,20,.55) !important;
 }
-#hud-6a #hud6a-squad-strip button:is(.is-dead-slot,.is-exhausted):not(:hover,.is-selected) { opacity:.54; }
+#hud-6a #hud6a-squad-strip button:is(.is-dead-slot,.is-exhausted,.is-zero-ap,.is-turn-done):not(:hover,.is-selected) { opacity:.48; }
 #hud-6a #hud6a-squad-strip .hud6a-bp-art {
   display:block; position:absolute; inset:2px auto 2px 3px;
   width:56px; height:auto; overflow:hidden; pointer-events:none;
@@ -20164,6 +20237,9 @@ button, select {
   display:block !important; position:static; padding:0; width:auto; max-width:none;
   font:bold 9px/11px Arial,sans-serif !important; letter-spacing:0 !important;
   color:#e7ecef !important; text-transform:uppercase; white-space:nowrap; opacity:1;
+}
+#hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-lbl.is-xlong-lbl {
+  font:bold 7.6px/11px Arial,sans-serif !important; letter-spacing:-0.25px !important;
 }
 #hud-6a #hud6a-bc #hud6a-base-row .hud6a-sq-action .hud6a-tile-art {
   width:53px; height:53px; display:block; position:static; flex:none; padding:0; margin:0;
@@ -20233,7 +20309,7 @@ button, select {
   #hud-6a #hud6a-bc { transform:translateX(-50%) scale(.78); transform-origin:center bottom; }
 }
 
-/* Frameless Smoky-Glass Sector S-4 Minimap with Corner Brackets [ ] & 5 Micro-Buttons (0 backdrop-filter!) */
+/* Frameless Green-Smoky HUD v1 Sector S-4 Minimap with Corner Brackets [ ] (0 backdrop-filter!) */
 #hud-6a #hud6a-minimap {
   position: absolute;
   top: 10px;
@@ -20245,11 +20321,12 @@ button, select {
   box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  background: linear-gradient(160deg, rgba(176,201,221,.07), transparent 65%), rgba(12,16,20,.44) !important;
+  background: linear-gradient(160deg, rgba(78, 168, 104, 0.075), transparent 62%), rgba(12, 16, 20, 0.54) !important;
   border: none !important;
   border-radius: 0 !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   overflow: visible;
   z-index: 44;
 }
@@ -20269,9 +20346,18 @@ button, select {
   height: 26px;
   flex: 0 0 26px;
   padding: 2px 4px 2px 6px;
-  background: rgba(12,16,20,.26) !important;
-  border-bottom: 1px solid rgba(227,235,242,.14) !important;
+  background: rgba(12, 16, 20, 0.34) !important;
+  border-bottom: 1px solid rgba(162, 198, 174, 0.16) !important;
   gap: 4px;
+}
+#hud-6a #hud6a-mm-hdr .hud6a-mm-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #4ea868;
+  box-shadow: 0 0 5px rgba(78, 168, 104, 0.55);
+  flex-shrink: 0;
 }
 #hud-6a #hud6a-minimap.is-collapsed #hud6a-mm-hdr {
   border-bottom-color: transparent !important;
@@ -21447,15 +21533,15 @@ button, select {
 }
 #hud-6a #hud6a-unit-hover-card {
   --hcard-accent: #4ea868;
-  --hcard-mark: linear-gradient(rgba(227, 235, 242, 0.88) 0 0);
+  --hcard-mark: linear-gradient(rgba(227, 235, 242, 0.92) 0 0);
   --hcard-corners:
     var(--hcard-mark) left top,
     var(--hcard-mark) right top,
     var(--hcard-mark) left bottom,
     var(--hcard-mark) right bottom;
   position: fixed;
-  left: 0;
-  top: 0;
+  left: 246px;
+  top: 64px;
   z-index: 54;
   width: 256px;
   min-width: 242px;
@@ -21465,11 +21551,11 @@ button, select {
   flex-direction: column;
   gap: 7px;
   padding: 9px 11px 9px 13px;
-  background: rgba(12, 16, 20, 0.50);
-  background-image: linear-gradient(90deg, rgba(78, 168, 104, 0.12) 0%, rgba(12, 16, 20, 0.50) 58%);
+  background: rgba(12, 16, 20, 0.62);
+  background-image: linear-gradient(90deg, rgba(78, 168, 104, 0.14) 0%, rgba(12, 16, 20, 0.62) 60%);
   border: none;
   border-radius: 0;
-  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.48);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.54);
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   pointer-events: none !important;
@@ -21478,7 +21564,7 @@ button, select {
   font-family: Consolas, 'JetBrains Mono', Arial, sans-serif;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.88);
-  will-change: transform;
+  transform: none;
 }
 #hud-6a #hud6a-unit-hover-card * {
   backdrop-filter: none !important;
@@ -22005,4 +22091,168 @@ button, select {
 #gameover-modal .aar-cmd-btn:hover::after,
 #gameover-modal #go-next-lesson-btn:hover::after {
   opacity: 1;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   STEP 4/5 — TACTICS / PAUSE MODAL (#settings-modal) IN SMOKY-GLASS HUD V1
+   - Matte smoky glass `rgba(12, 16, 20, 0.78)` with white `[ ]` corner brackets
+   - Strict `0` backdrop-filter (`backdropFilterUsed === false`)
+   - Houses relocated `ЗВУК` (`#hud6a-btn-sound`) toggle + volume + language + battle controls
+   ═══════════════════════════════════════════════════════════════════════════ */
+#settings-modal {
+  background: rgba(6, 9, 12, 0.48) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 20px !important;
+}
+#settings-modal .settings-box.tactics-pause-box {
+  --tp-mark: linear-gradient(#e6eef5 0 0);
+  --tp-corners:
+    var(--tp-mark) left top,
+    var(--tp-mark) right top,
+    var(--tp-mark) left bottom,
+    var(--tp-mark) right bottom;
+  position: relative;
+  width: min(496px, calc(100vw - 40px)) !important;
+  max-width: 496px !important;
+  padding: 0 !important;
+  background:
+    linear-gradient(90deg, rgba(78, 168, 104, 0.10) 0%, rgba(12, 16, 20, 0) 45%),
+    rgba(12, 16, 20, 0.78) !important;
+  border: none !important;
+  border-left: 3px solid #4ea868 !important;
+  border-radius: 0 !important;
+  box-shadow: 0 22px 50px rgba(0, 0, 0, 0.60) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  overflow: visible !important;
+}
+#settings-modal .settings-box.tactics-pause-box::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--tp-corners), var(--tp-corners);
+  background-size: 12px 1px, 12px 1px, 12px 1px, 12px 1px, 1px 12px, 1px 12px, 1px 12px, 1px 12px;
+  background-repeat: no-repeat;
+  opacity: 0.96;
+  z-index: 3;
+}
+#settings-modal .tactics-pause-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 15px 20px 13px !important;
+  margin: 0 !important;
+  background: rgba(10, 14, 18, 0.36) !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(226, 234, 242, 0.14) !important;
+}
+#settings-modal #set-title {
+  margin: 0 !important;
+  font: 800 17px/21px Arial, sans-serif !important;
+  letter-spacing: 0.14em !important;
+  text-transform: uppercase;
+  color: #eef4f9 !important;
+}
+#settings-modal .tactics-close-x {
+  width: 28px !important;
+  height: 28px !important;
+  min-width: 28px !important;
+  padding: 0 !important;
+  border-radius: 0 !important;
+  border: 1px solid rgba(220, 232, 242, 0.22) !important;
+  background: rgba(12, 16, 20, 0.56) !important;
+  color: #dce6f0 !important;
+  box-shadow: none !important;
+}
+#settings-modal .set-section {
+  padding: 14px 20px !important;
+  margin: 0 !important;
+  border: none !important;
+  border-bottom: 1px solid rgba(226, 234, 242, 0.10) !important;
+  background: transparent !important;
+}
+#settings-modal .set-sec-label {
+  font: 700 10.5px/13px Consolas, 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.13em !important;
+  text-transform: uppercase;
+  color: #9cb0be !important;
+}
+#settings-modal .set-sound-toggle-row {
+  display: flex;
+  align-items: center;
+  margin: 8px 0 10px;
+}
+#settings-modal #hud6a-btn-sound.tactics-sound-btn {
+  position: relative;
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 9px;
+  width: 100%;
+  height: 36px;
+  padding: 0 14px !important;
+  background: linear-gradient(90deg, rgba(78, 168, 104, 0.18), rgba(12, 16, 20, 0.62) 72%) !important;
+  border: none !important;
+  border-left: 3px solid #4ea868 !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  color: #eef5f0 !important;
+  font: 700 11.5px/14px Consolas, 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.11em !important;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+#settings-modal #hud6a-btn-sound.tactics-sound-btn.is-muted {
+  background: linear-gradient(90deg, rgba(207, 68, 68, 0.16), rgba(12, 16, 20, 0.62) 72%) !important;
+  border-left-color: #cf4444 !important;
+  color: #e4c4c4 !important;
+}
+#settings-modal #hud6a-btn-sound.tactics-sound-btn::after,
+#settings-modal .tactics-cmd-btn::after {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: var(--tp-corners), var(--tp-corners);
+  background-size: 7px 1px, 7px 1px, 7px 1px, 7px 1px, 1px 7px, 1px 7px, 1px 7px, 1px 7px;
+  background-repeat: no-repeat;
+  opacity: 0.72;
+}
+#settings-modal .tactics-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px !important;
+  flex-wrap: wrap;
+  padding: 13px 20px 16px !important;
+  margin: 0 !important;
+  background: rgba(10, 14, 18, 0.34);
+}
+#settings-modal .tactics-cmd-btn {
+  position: relative;
+  min-width: 126px;
+  padding: 9px 14px !important;
+  background: rgba(12, 16, 20, 0.58) !important;
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  font: 700 11px/14px Consolas, 'JetBrains Mono', monospace !important;
+  letter-spacing: 0.11em !important;
+  color: #dce6f0 !important;
+  text-transform: uppercase;
+  cursor: pointer;
+}
+#settings-modal .tactics-cmd-primary {
+  background: linear-gradient(90deg, rgba(78, 168, 104, 0.18), rgba(12, 16, 20, 0.66) 75%) !important;
+  border-left: 2px solid #4ea868 !important;
+  color: #f4f8fc !important;
+}
+#settings-modal .tactics-cmd-btn:hover,
+#settings-modal #hud6a-btn-sound.tactics-sound-btn:hover {
+  background-color: rgba(24, 32, 38, 0.84) !important;
+  color: #ffffff !important;
 }

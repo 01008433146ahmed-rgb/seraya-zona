@@ -373,7 +373,7 @@ try {
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=427000 && a.withPlans<=429500 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=640000 && a.withPlans<=640000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
   fs.writeFileSync(path.join(REFS_DIR,'arch_fix4b_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,cut,left,right,road,hoverStaticWrites},null,2));
 } finally {

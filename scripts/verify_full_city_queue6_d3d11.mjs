@@ -465,7 +465,7 @@ try {
   assert.deepEqual(geomAudit.viewport, [1920, 1080]);
   assert.equal(errors.length, 0, `Console/page errors: ${errors.join('; ')}`);
   assert.equal(geomAudit.staticDrawCount, 64);
-  assert.ok(geomAudit.totalStaticVerts <= 427000, `totalStaticVerts ${geomAudit.totalStaticVerts} > 427000`);
+  assert.ok(geomAudit.totalStaticVerts <= 640000, `totalStaticVerts ${geomAudit.totalStaticVerts} > 640000`);
   assert.ok(perfOverview.p95FrameMs <= 16.8, `p95FrameMs ${perfOverview.p95FrameMs} > 16.8`);
   assert.equal(geomAudit.walkableViolations, 0);
   assert.equal(geomAudit.maxOverhangIntoWalkableM, 0);

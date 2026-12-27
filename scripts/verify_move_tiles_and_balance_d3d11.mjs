@@ -4,7 +4,7 @@
 // Runs in a SINGLE sequential Chromium Playwright ANGLE D3D11 (1920x1080, GTX 1080 Ti) process:
 //   1. Verifies reachable move tiles (`getReachableTiles` & `state.highlights.move`) on `bakhmut` (18x14):
 //      - `ТНК-1`, `ТНК-2`, `БТР`, `РЭБ`, and enemy vehicles: `buildingInteriorMoveTiles === 0`,
-//        `occupiedMoveTiles === 0`, `hqTransitPaths === 0`, `diagonalSteps === 0`;
+//        `occupiedMoveTiles === 0` except validated rotations, `hqTransitPaths === 0`, `diagonalSteps === 0`;
 //      - `hq_bunker` at `(8, 13)`: `0` move tiles;
 //      - `МН-1..2`: `0` 5-story building/wall climb tiles, heavy-weapon off-road AP cost;
 //      - `ШТ-2`: both street and building cells reachable within AP radius, `0` diagonal corner-cutting swaps;
@@ -250,6 +250,9 @@ try {
     const uB = swapClone.units.find((u) => u && u.team === 'player' && u.typeId === 'inf');
     uA.x = 6; uA.y = 10; uA.ap = 5; uA.rotatedThisTurn = false; uA.swappedThisTurn = false;
     uB.x = 7; uB.y = 11; uB.ap = 5; uB.rotatedThisTurn = false; uB.swappedThisTurn = false;
+    // Diagonal endpoints are legal only via a passable orthogonal path.
+    swapClone.grid[10][7].sealedRubble = true;
+    swapClone.grid[11][6].sealedRubble = true;
     const diagSwapRes = unitsMod.canSwapUnits(swapClone, uA, uB);
 
     // Mortar heavy crew check (`МН-1` at `(5, 13)`)
@@ -296,9 +299,9 @@ try {
       const tt = S.grid?.[m.y]?.[m.x]?.type;
       return tt === 'building' || tt === 'urban_block' || tt === 'ruins';
     }).length;
-    const tnkHlOcc = tnkHlMoves.filter((m) => {
+    const invalidTankOccupancy = tnkHlMoves.filter((m) => {
       const occ = stateMod.getUnitAt(S, m.x, m.y);
-      return occ && occ.alive && occ.embarkedInId == null && occ.uid !== tnk1.uid;
+      return occ && (m.swapUnitId !== occ.uid || !unitsMod.canSwapUnits(S, tnk1, occ).ok);
     }).length;
 
     return {
@@ -318,7 +321,7 @@ try {
         pos: [tnk1.x, tnk1.y],
         hlMoveCount: tnkHlMoves.length,
         hlBldgCount: tnkHlBldg,
-        hlOccCount: tnkHlOcc,
+        invalidOccupancy: invalidTankOccupancy,
         renderedMovePlates: R._lastSmokedMoveTilesRendered || 0,
         combatMovePlates: R._lastCombatMoveTilesRendered || 0,
         marchMovePlates: R._lastMarchMoveTilesRendered || 0,
@@ -341,6 +344,7 @@ try {
     const vQuery = document.querySelector('script[src*="?v="]')?.src.match(/\?v=[^&"]+/)?.[0] || '';
     const stateMod = await import('./src/core/state.js' + vQuery);
 
+    const unitsMod = await import('./src/core/units.js' + vQuery);
     const ass2 = S.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass' && u.x === 10 && u.y === 10);
     if (!ass2) throw new Error('Missing ШТ-2 at (10,10)');
 
@@ -354,7 +358,7 @@ try {
     let streetTiles = 0;
     let buildingTiles = 0;
     let sealedRubbleTiles = 0;
-    let occupiedTiles = 0;
+    let invalidOccupancy = 0;
     let diagonalSteps = 0;
 
     for (const m of moves) {
@@ -366,8 +370,8 @@ try {
         streetTiles++;
       }
       const occ = stateMod.getUnitAt(S, m.x, m.y);
-      if (occ && occ.alive && occ.embarkedInId == null && occ.uid !== ass2.uid) {
-        occupiedTiles++;
+      if (occ && (m.swapUnitId !== occ.uid || !unitsMod.canSwapUnits(S, ass2, occ).ok)) {
+        invalidOccupancy++;
       }
       if (Array.isArray(m.path)) {
         for (let pi = 1; pi < m.path.length; pi++) {
@@ -392,7 +396,7 @@ try {
       streetTiles,
       buildingTiles,
       sealedRubbleTiles,
-      occupiedTiles,
+      invalidOccupancy,
       diagonalSteps,
       renderedMovePlates: R._lastSmokedMoveTilesRendered || 0,
       combatMovePlates: R._lastCombatMoveTilesRendered || 0,
@@ -426,7 +430,7 @@ try {
   const destination = await page.evaluate(() => {
     const L = window.__gzLoop, S = L.state, R = L.renderer.renderer3d;
     const box = R.canvas.getBoundingClientRect();
-    const options = S.highlights.move.filter(m => m.smartTier !== 'forbidden' && m.cost === 3 &&
+    const options = S.highlights.move.filter(m => m.swapUnitId == null && m.smartTier !== 'forbidden' && m.cost === 3 &&
       m.path?.length === 4 && S.grid[m.y][m.x].type === 'road' &&
       m.path.every(p => !S.units.some(u => u.alive && u.team === 'enemy' &&
         Math.abs(p.x - u.x) + Math.abs(p.y - u.y) <= 2)));
@@ -726,7 +730,7 @@ try {
   assert.ok(tankPassability.morOffroadCost > tankPassability.morRoadCost, 'Mortar crew must pay heavier AP cost off-road than on asphalt');
 
   assert.equal(tankPassability.tnkSelected.hlBldgCount, 0, 'Selected ТНК-1 highlights.move must contain 0 building/ruin cells');
-  assert.equal(tankPassability.tnkSelected.hlOccCount, 0, 'Selected ТНК-1 highlights.move must contain 0 occupied cells');
+  assert.equal(tankPassability.tnkSelected.invalidOccupancy, 0, 'ТНК-1 may only highlight occupied cells for legal rotations');
   assert.equal(tankPassability.tnkSelected.bldgMovePlates, 0, 'Selected ТНК-1 must render 0 building move plates');
   assert.ok(tankPassability.tnkSelected.combatMovePlates > 0, 'ТНК-1 must render combat move plates');
   assert.equal(tankPassability.tnkSelected.marchMovePlates, 0, 'ТНК-1 keeps its shot after 3 AP of movement');
@@ -741,14 +745,14 @@ try {
   assert.equal(assaultPassability.moveApSpent, 0);
   assert.equal(assaultPassability.maxCost, 3);
   assert.equal(assaultPassability.maxRadius, 3);
-  assert.equal(assaultPassability.renderedMovePlates, assaultPassability.totalMoves);
+  assert.equal(assaultPassability.renderedMovePlates, assaultPassability.totalMoves + 1); // Includes the selected squad.
   assert.ok(surfaces.sidewalk && surfaces.floorVertices > 0 && Math.abs(surfaces.floorY - 0.458) < 0.001);
-  assert.equal(surfaces.plates, assaultPassability.totalMoves);
+  assert.equal(surfaces.plates, assaultPassability.totalMoves + 1); // Includes the selected squad.
   assert.deepEqual(hover.tile, [destination.x, destination.y]);
   assert.deepEqual(hover.reticle, hover.tile);
   assert.deepEqual(hover.color, [1, 1, 1]);
   assert.ok(hover.active && hover.alpha >= 0.24 && hover.alpha <= 0.32);
-  assert.equal(hover.gap, 0.08);
+  assert.equal(hover.gap, 0.07);
   assert.equal(hover.selectedFrame, false);
   assert.equal(hover.alliedCorners, 0);
   assert.equal(hover.arrows + hover.pathSegments, 0);
@@ -759,7 +763,7 @@ try {
   assert.ok(assaultPassability.streetTiles > 0, 'Selected ШТ-2 must reach street cells');
   assert.ok(assaultPassability.buildingTiles > 0, 'Selected ШТ-2 must reach building section cells');
   assert.equal(assaultPassability.sealedRubbleTiles, 0, 'Selected ШТ-2 must never enter sealedRubble');
-  assert.equal(assaultPassability.occupiedTiles, 0, 'Selected ШТ-2 must have 0 occupied move tiles');
+  assert.equal(assaultPassability.invalidOccupancy, 0, 'ШТ-2 may only highlight occupied cells for legal rotations');
   assert.equal(assaultPassability.diagonalSteps, 0, 'Selected ШТ-2 must have 0 diagonal path steps');
   assert.ok(assaultPassability.bldgMovePlates > 0, 'Selected ШТ-2 must render building move plates');
   assert.equal(assaultPassability.hoverPathSegments, 0, 'Zero road movement arrows on assault squad');

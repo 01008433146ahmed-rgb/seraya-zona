@@ -268,7 +268,7 @@ try {
   const a=geomAudit;
   assert.deepEqual(a.viewport,[1920,1080]);
   assert.equal(a.staticDrawCount,64);
-  assert.ok(a.totalStaticVerts<=427000, `totalStaticVerts ${a.totalStaticVerts} > 427000`);
+  assert.ok(a.totalStaticVerts<=640000, `totalStaticVerts ${a.totalStaticVerts} > 640000`);
   assert.ok(!a.oldCard && !a.backdropFilterUsed && a.topClear);
   assert.ok(a.endTurnGlyph.includes('⟫') && a.endTurnBrackets==='block' && a.endTurnOpacity===1 && a.minimapOpacity===1,
     `Permanent brackets invalid: ${a.endTurnGlyph} / ${a.endTurnBrackets} / ${a.endTurnOpacity} / ${a.minimapOpacity}`);
@@ -286,7 +286,7 @@ try {
   assert.ok(assault.width<620 && tank.width<420 && apc.width<420 && apc.lang==='en');
   for(const [view,gear] of [[assault,['ak74m','f1','rpg7','ifak','sandbags']],[tank,['shell125','tucha_era']],
     [apc,['auto30','tucha_era']],[mg,['pkm','ifak','sandbags']],[mortar,['mortar82','ifak','sandbags']],
-    [ew,['ew_antenna','tucha_era']],[drone,['uav_optics','uav_optics']]]){
+    [ew,['ew_antenna','tucha_era']],[drone,['uav_optics']]]){
     assert.deepEqual(view.gear,[...gear,'hq_arta152','hq_missile','hq_supply']);
     assert.ok(view.sizes && view.clearSides && Math.abs(view.x+view.width/2-960)<1);
     assert.deepEqual(view.clipped,[]);

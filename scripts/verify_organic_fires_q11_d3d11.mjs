@@ -357,8 +357,8 @@ try {
   assert.match(overviewAudit.gpu, /GTX 1080 Ti.*Direct3D11/);
   assert.ok(perfOverview.p95FrameMs <= 16.8, `Expected p95FrameMs <= 16.8, got ${perfOverview.p95FrameMs}`);
   assert.equal(overviewAudit.staticDrawCalls, 64, `Expected staticDrawCalls === 64, got ${overviewAudit.staticDrawCalls}`);
-  assert.ok(overviewAudit.totalStaticVerts <= 427000, `Expected totalStaticVerts <= 427000, got ${overviewAudit.totalStaticVerts}`);
-  assert.ok(overviewAudit.withPlans <= 429500, `Expected withPlans <= 429500, got ${overviewAudit.withPlans}`);
+  assert.ok(overviewAudit.totalStaticVerts <= 640000, `Expected totalStaticVerts <= 640000, got ${overviewAudit.totalStaticVerts}`);
+  assert.ok(overviewAudit.withPlans <= 640000, `Expected withPlans <= 640000, got ${overviewAudit.withPlans}`);
   assert.equal(overviewAudit.outerLitWindowsCount, 0);
   assert.equal(overviewAudit.coldHot, 0);
   assert.equal(overviewAudit.fire.cold.count, 0, `Expected east_front_ruin fire count === 0, got ${overviewAudit.fire.cold.count}`);

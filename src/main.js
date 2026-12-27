@@ -259,8 +259,8 @@ export class GameLoop {
       beginnerMode: this._savedBeginnerMode,
       demo3dMode: 'all',
       guideEnabled: saved.guideEnabled === true,
-      flyoverEnabled: saved.flyoverEnabled === true,
-      introCamera: saved.flyoverEnabled === true,
+      flyoverEnabled: saved.flyoverEnabled !== false,
+      introCamera: saved.flyoverEnabled !== false,
       autoCycleUnit: saved.autoCycleUnit !== false,
       duelCamEnabled: saved.duelCamV2Enabled === true,
       impactCutawayEnabled: saved.impactCutawayEnabled === true,
@@ -373,7 +373,7 @@ export class GameLoop {
         weather: 'clear',
         playerFaction: 'blue',
         seamlessFromMenu: false,
-        skipFlyover: true,
+        skipFlyover: Boolean(prestartOpts.skipFlyover),
         skipOpsBrief: true
       }),
       onQuickStartTraining: () => this.startMatch({
@@ -475,6 +475,7 @@ export class GameLoop {
         this.uiState.activeIntelContact = null;
       },
       onActivateHq: (supportId) => this.toggleHqMode(supportId),
+      onTriggerSatellitePulse: () => this.triggerSectorSatellitePulse(),
       onCancelMode: () => this.cancelActionMode(),
       onUnitAction: (actionId) => this.handleUnitActionButton(actionId),
       onConfirmCombat: () => this.confirmCombat(),
@@ -840,6 +841,7 @@ export class GameLoop {
     this._cleanupFlyoverUi();
     this._cancelAutoCycleTimer();
     this.renderer?.cancelPreBattleFlyover?.();
+    this.ui?._clearTurnPhaseBanner?.(true);
     if (typeof document !== 'undefined') {
       document.getElementById('turn-summary')?.classList.add('hidden');
     }
@@ -922,31 +924,43 @@ export class GameLoop {
       this.state.scenarioId !== 'training_ground';
     this._pendingOpsBriefAfterFlyover = false;
 
+    const urlParams = typeof window !== 'undefined' && window.location?.search
+      ? new URLSearchParams(window.location.search)
+      : null;
+    const skipIntroByEnv = Boolean(
+      (typeof window !== 'undefined' && window.__skipIntroFlyover === true) ||
+      (urlParams && (
+        urlParams.get('skipIntro') === '1' ||
+        urlParams.get('skipIntro') === 'true' ||
+        urlParams.get('skipFlyover') === '1'
+      ))
+    );
+
     const shouldFlyover =
       !launchConfig?.skipFlyover &&
+      !skipIntroByEnv &&
+      !isDemoLaunch &&
       !this.state.scenario?.isPuzzle &&
       !this.state.scenario?.isTutorial &&
       this.uiState.graphicsMode === '3d' &&
       Boolean(this.renderer?.renderer3d?.available) &&
-      this.uiState.flyoverEnabled === true;
+      this.uiState.flyoverEnabled !== false;
 
     if (shouldFlyover) {
-      document.getElementById('game-screen')?.classList.add('flyover-active');
       this.renderer.resize();
-      const flyDur = this.state.scenarioId === 'bakhmut' && !wantAutoBattle ? 4.2 : null;
+      const flyDur = 2.6;
       const started = this.renderer.startPreBattleFlyover(this.state, {
         durationSec: flyDur,
+        onFinalPhase: () => {
+          if (!this.inGame || !this.state) return;
+          this.ui.updateHud(this.state, this.uiState);
+        },
         onSwap: () => this._onFlyoverSwapToBattle(),
         onComplete: (skipped) => this._onFlyoverComplete(skipped)
       });
       if (started) {
-        if (typeof document !== 'undefined') {
-          const skipFlyBtn = document.getElementById('btn-skip-flyover');
-          if (skipFlyBtn) {
-            skipFlyBtn.textContent = t(this.state.lang || 'ru', 'flyover.skip_btn');
-            skipFlyBtn.classList.remove('hidden');
-          }
-        }
+        this.ui.updateHud(this.state, this.uiState);
+        this.renderer?.render?.(this.state, this.uiState);
         if (wantAutoBattle) {
           this._autoBattle.pendingAfterFlyover = true;
           this._autoBattle.active = true;
@@ -961,6 +975,9 @@ export class GameLoop {
       this.renderer.alignCamera3DToFullOverview(this.state, true);
       this.renderer?.renderer3d?.applyScenarioInitialOverviewPose?.(this.state, true);
     }
+
+    // Ensure Turn 1 HUD banner [ ХОД 1 • СЕКТОР С-4 ] triggers immediately when flyover is bypassed
+    this.ui.updateHud(this.state, this.uiState);
 
     if (this.state.scenarioId !== 'training_ground' && !wantAutoBattle) {
       this.ui.announcePhase(this.state);
@@ -1068,9 +1085,19 @@ export class GameLoop {
   _onFlyoverComplete(skipped = false) {
     this._cleanupFlyoverUi();
     if (!this.inGame || !this.state) return;
+    // Lock Overview camera dead-still at exact landing pose (hoverEyeDrift === 0)
+    if (this.uiState.graphicsMode === '3d' && this.renderer?.renderer3d) {
+      if (this.state.scenarioId === 'bakhmut') {
+        this.renderer.renderer3d.applyScenarioInitialOverviewPose(this.state, true);
+      } else {
+        this.renderer.alignCamera3DToFullOverview(this.state, true);
+      }
+      this.renderer.renderer3d.camera?.snapToGoal?.(this.renderer.viewW || 1920, this.renderer.viewH || 1080);
+    }
     const autoPending = Boolean(this._autoBattle?.pendingAfterFlyover);
     const showOpsAfter = Boolean(this._pendingOpsBriefAfterFlyover && !autoPending && !this._autoBattle?.active && !skipped);
     this._pendingOpsBriefAfterFlyover = false;
+    this.ui.updateHud(this.state, this.uiState);
     if (!autoPending && !this._autoBattle?.active) {
       soundEngine.playAdvisorPtt();
       this.ui.announcePhase(this.state);
@@ -2129,7 +2156,10 @@ export class GameLoop {
 
   replayMatch() {
     if (this.lastLaunchConfig) {
-      this.startMatch(this.lastLaunchConfig);
+      this.startMatch({
+        ...this.lastLaunchConfig,
+        skipFlyover: false
+      });
     } else {
       this.returnToMenu();
     }
@@ -3595,6 +3625,9 @@ export class GameLoop {
         if (valid === 'mg' && !isSupportDock && this.uiState.weaponExplicitUid === su.uid && this.uiState.weaponExplicitSlot === 'mg') {
           soundEngine.playUiClick();
           this.uiState.hoverWeaponPreview = null;
+          if (this.state.activeActionMode === 'fpv_launch' || this.state.activeActionMode === 'fire_mode') {
+            setActionMode(this.state, 'normal');
+          }
           return this.setAssaultWeaponMode('mg', { clearExplicit: true });
         }
       }
@@ -3631,6 +3664,9 @@ export class GameLoop {
     if (!opts?.silent && !opts?.clearExplicit && su) {
       this.uiState.weaponExplicitUid = su.uid;
       this.uiState.weaponExplicitSlot = valid;
+      if (valid === 'mg' && (su.typeId === 'fpv' || su.typeId === 'fpv_fiber')) {
+        setActionMode(this.state, 'fpv_launch');
+      }
     } else if (opts?.clearExplicit) {
       this.uiState.weaponExplicitUid = null;
       this.uiState.weaponExplicitSlot = null;
@@ -7634,6 +7670,102 @@ export class GameLoop {
     return canIssueHommHqOrder(this.state, supportId, this._tactState);
   }
 
+  triggerSectorSatellitePulse() {
+    const s = this.state;
+    if (!s || s.over || this.aiRunning || s.activeTeam !== 'player') return false;
+    if (s.scenario?.isTutorial) {
+      this.toggleHqMode('hq_satellite');
+      return true;
+    }
+    if (!this._canUseHq('hq_satellite')) {
+      const lang = s.lang || 'ru';
+      const hqSt = s.hqSupport?.player?.hq_satellite || {};
+      const cd = Math.max(0, hqSt.cooldownLeft || 0);
+      const ch = Math.max(0, hqSt.charges || 0);
+      soundEngine.playUiClick?.();
+      if (cd > 0) {
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.hq_cd_refusal', { n: cd }), '', 'warn', 2200);
+      } else if (ch <= 0) {
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.hq_no_charges'), '', 'warn', 2200);
+      }
+      return false;
+    }
+
+    const w = Math.max(1, s.width || s.grid?.[0]?.length || 18);
+    const h = Math.max(1, s.height || s.grid?.length || 14);
+    const satRad = HQ_SUPPORT.hq_satellite?.radius || 4;
+    const fogGrid = Array.isArray(s.fog) ? s.fog : (Array.isArray(s.fog?.player) ? s.fog.player : null);
+    const enemies = (s.units || []).filter((u) => u && u.alive && (u.hp ?? 0) > 0 && u.team !== 'player' && u.embarkedInId == null);
+    const cam = this.renderer?.renderer3d?.camera;
+    const camGx = Number.isFinite(cam?.targetX) ? Math.max(0, Math.min(w - 1, cam.targetX * 0.5)) : (w - 1) * 0.5;
+    const camGy = Number.isFinite(cam?.targetZ) ? Math.max(0, Math.min(h - 1, cam.targetZ * 0.5)) : (h - 1) * 0.35;
+
+    let bestX = Math.round(camGx);
+    let bestY = Math.round(camGy);
+    let bestScore = -Infinity;
+    for (let gy = 0; gy < h; gy++) {
+      for (let gx = 0; gx < w; gx++) {
+        let score = -0.05 * Math.hypot(gx - camGx, gy - camGy);
+        for (let ei = 0; ei < enemies.length; ei++) {
+          const eu = enemies[ei];
+          if (Math.abs(eu.x - gx) + Math.abs(eu.y - gy) <= satRad) {
+            const isHidden = !eu.spotted && (
+              (fogGrid && fogGrid[eu.y]?.[eu.x] === 1) ||
+              eu.concealedFor?.player === true ||
+              (eu.ambushMode && !eu.ambushRevealed)
+            );
+            score += isHidden ? 100 : 18;
+          }
+        }
+        if (fogGrid) {
+          for (let dy = -satRad; dy <= satRad; dy++) {
+            const ny = gy + dy;
+            if (ny < 0 || ny >= h) continue;
+            const maxDx = satRad - Math.abs(dy);
+            const fRow = fogGrid[ny];
+            if (!fRow) continue;
+            for (let dx = -maxDx; dx <= maxDx; dx++) {
+              const nx = gx + dx;
+              if (nx >= 0 && nx < w && fRow[nx] === 1) score += 2;
+            }
+          }
+        }
+        if (score > bestScore) {
+          bestScore = score;
+          bestX = gx;
+          bestY = gy;
+        }
+      }
+    }
+
+    const beforeVisibleIds = this._getVisibleEnemyIds(s);
+    if (s.activeActionMode === 'hq_satellite') {
+      setActionMode(s, 'normal');
+    }
+    const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', bestX, bestY);
+    if (!res?.ok) return false;
+
+    consumeHommHqOrder(s, 'hq_satellite');
+    this._processHqStrikeAchievements?.('hq_satellite', res);
+    this._markTurnStep?.('recon');
+    this._clearUndo?.('undo.blocked_intel');
+    soundEngine.playSatelliteRadarScan?.({ pan: this._tilePan?.(bestX, bestY) || 0 });
+    this.playTacticalRadio?.('tact1_satellite');
+    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(bestX, bestY, satRad, 1100);
+    this.ui?.triggerMinimapSatelliteScan?.(950);
+    this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null);
+    this._recomputeHighlights();
+    this.ui?.updateHud(s, this.uiState);
+
+    const lang = s.lang || 'ru';
+    const spottedN = Array.isArray(res.spottedUnitIds) ? res.spottedUnitIds.length : 0;
+    const msg = spottedN > 0
+      ? t(lang, 'hud6a.sat_pulse_toast', { n: spottedN })
+      : t(lang, 'hud6a.sat_pulse_clear_toast');
+    this.ui?.showClickFeedback?.(null, null, msg, '', 'info', 2500);
+    return true;
+  }
+
   toggleHqMode(supportId) {
     if (!this.state || this.aiRunning || this.state.activeTeam !== 'player') return;
     const def = HQ_SUPPORT[supportId];
@@ -11126,7 +11258,7 @@ export class GameLoop {
   }
 
   /**
-   * Perform adjacent friendly squad rotation (atomic swap) with smooth dual animations and SquadCam preservation.
+   * Perform friendly squad rotation (atomic swap) with smooth dual animations and SquadCam preservation.
    */
   swapAdjacentUnits(unitOrIdA, unitOrIdB) {
     const s = this.state;
@@ -11149,18 +11281,11 @@ export class GameLoop {
     this.renderer?.triggerUnitFeedback?.(uA.uid, 'move', res.toA);
     this.renderer?.triggerUnitFeedback?.(uB.uid, 'move', res.toB);
 
-    this.renderer?.startUnitMarch?.(uA, res.pathA, defA?.chassis || 'foot', s, {
-      isSwap: true,
-      swapLaneSign: 1,
-      moveCamMode: 'hq',
-      cinemaDemoActive: false
-    });
-    this.renderer?.startUnitMarch?.(uB, res.pathB, defB?.chassis || 'foot', s, {
-      isSwap: true,
-      swapLaneSign: -1,
-      moveCamMode: 'hq',
-      cinemaDemoActive: false
-    });
+    // Both marches use the same clock. Reversing the path also reverses its
+    // normal, so the same lateral offset makes the units pass on opposite sides.
+    const march = { isSwap: true, moveCamMode: 'hq', cinemaDemoActive: false };
+    this.renderer?.startUnitMarch?.(uA, res.pathA, defA?.chassis || 'foot', s, march);
+    this.renderer?.startUnitMarch?.(uB, res.pathB, defB?.chassis || 'foot', s, march);
 
     if (defA && (defA.chassis === 'tracked' || defA.chassis === 'wheeled')) {
       this.renderer?.recordTrackPath?.(res.pathA, defA.chassis);
@@ -12044,15 +12169,11 @@ export class GameLoop {
     // (Allows Recon UAV clicking visible enemy [6,2] or fogged sector inside cyan scanner range,
     // Supply Truck clicking needy ally inside supply range, Sapper clicking adjacent mine/broken tank!)
     if (mode === 'normal' && su && su.alive && su.team === 'player') {
+      if (clickedUnit?.uid === su.uid) return;
+      if (clickedUnit && s.highlights?.swap?.some(m => m.unitId === clickedUnit.uid && m.x === x && m.y === y)) {
+        if (this.swapAdjacentUnits(su, clickedUnit).ok) return;
+      }
       const direct = resolveDirectAbilityClick(s, su, x, y, this.uiState.guideStep);
-      const isAdjSwappableAlly = Boolean(
-        clickedUnit &&
-        clickedUnit.alive &&
-        clickedUnit.team === 'player' &&
-        clickedUnit.uid !== su.uid &&
-        Math.max(Math.abs(su.x - clickedUnit.x), Math.abs(su.y - clickedUnit.y)) === 1 &&
-        UnitManager.canSwapUnits(s, su, clickedUnit).ok
-      );
       const isClickingOtherLiveAlly = Boolean(
         clickedUnit &&
         clickedUnit.alive &&
@@ -12063,7 +12184,6 @@ export class GameLoop {
       );
       if (
         direct &&
-        (!isAdjSwappableAlly || direct.action === 'resupply' || direct.action === 'repair') &&
         (!isClickingOtherLiveAlly || direct.action === 'resupply' || direct.action === 'repair')
       ) {
         if (direct.action === 'recon') {
@@ -12188,26 +12308,10 @@ export class GameLoop {
       }
     }
 
-    // 3. Adjacent Friendly Squad Rotation (Swap: orthogonal & diagonal Chebyshev dist === 1) OR Selecting a Friendly Unit
+    // 3. An ally outside the legal rotation set is still selectable.
     if (clickedUnit && clickedUnit.team === 'player' && clickedUnit.alive) {
-      if (
-        mode === 'normal' &&
-        su &&
-        su.alive &&
-        su.team === 'player' &&
-        clickedUnit.uid !== su.uid &&
-        Math.max(Math.abs(su.x - clickedUnit.x), Math.abs(su.y - clickedUnit.y)) === 1
-      ) {
-        const swapCheck = UnitManager.canSwapUnits(s, su, clickedUnit);
-        if (swapCheck.ok) {
-          const swapRes = this.swapAdjacentUnits(su, clickedUnit);
-          if (swapRes?.ok) return;
-        }
-        // Stage 2.23m Node 2.4: When `canSwapUnits` is false (including `already_swapped` / `rotatedThisTurn`),
-        // NEVER block or spam an error toast — immediately select `clickedUnit` and smoothly center camera on the 1st click!
-        this.uiState.hoverSwapTarget = null;
-        this.uiState.hoverSwapRefusal = null;
-      }
+      this.uiState.hoverSwapTarget = null;
+      this.uiState.hoverSwapRefusal = null;
       this.uiState.activeIntelContact = null;
       this.ui.hideIntelPopover();
       this.ui.hideClickFeedback?.();
@@ -12715,10 +12819,7 @@ export class GameLoop {
     let reachable = moveBudget > 0 && s.highlights?.move?.find(matchesMove);
     if (!reachable && !clickedUnit && moveBudget > 0) {
       // A stale hover may require a fresh flood. Never synthesize a tile from unrestricted A*.
-      const raw = MapEngine.getReachableTiles(s, su);
-      s.highlights.move = annotateReachableMoves(s, su, raw, {
-        smartHqAuto: this.uiState.smartHqAuto !== false
-      }).annotated;
+      this._refreshMovementHighlights(s, su);
       reachable = s.highlights.move.find(matchesMove);
     }
     if (reachable) {
@@ -13358,6 +13459,18 @@ export class GameLoop {
     emitDenial(t(lang, 'click.too_far_move_t'), t(lang, 'click.too_far_move_a'), 'warn');
   }
 
+  _refreshMovementHighlights(s, su) {
+    const { moves, swaps } = UnitManager.getMovementOptions(s, su);
+    const { annotated } = annotateReachableMoves(s, su, moves, {
+      smartHqAuto: this.uiState.smartHqAuto !== false
+    });
+    s.highlights.swap = swaps.map(m => ({ x: m.x, y: m.y, unitId: m.swapUnitId }));
+    s.highlights.move = annotated.concat(swaps);
+    const costs = {};
+    for (const m of s.highlights.move) costs[`${m.x},${m.y}`] = m.cost;
+    this.uiState.moveCostMap = costs;
+  }
+
   _recomputeHighlights() {
     const s = this.state;
     if (!s) return;
@@ -13633,32 +13746,7 @@ export class GameLoop {
     }
 
     // FREE TURN: simultaneously highlight reachable move tiles AND valid attack targets!
-    const rawReachable = MapEngine.getReachableTiles(s, su) || [];
-    const { annotated } = annotateReachableMoves(s, su, rawReachable, {
-      smartHqAuto: this.uiState.smartHqAuto !== false
-    });
-    const reachable = annotated;
-    s.highlights.move = reachable;
-    // Stage 2.23k Node 1: Explicitly populate `highlights.swap` strictly with adjacent allies that pass `canSwapUnits`
-    // (0 entries when `su.rotatedThisTurn || ally.rotatedThisTurn`).
-    const swapHl = [];
-    if (su && su.alive && !su.rotatedThisTurn && !su.swappedThisTurn && Array.isArray(s.units)) {
-      for (let ui = 0; ui < s.units.length; ui++) {
-        const ally = s.units[ui];
-        if (!ally || !ally.alive || ally.team !== su.team || ally.uid === su.uid || ally.embarkedInId != null) continue;
-        if (ally.rotatedThisTurn || ally.swappedThisTurn) continue;
-        if (Math.abs(su.x - ally.x) + Math.abs(su.y - ally.y) !== 1) continue;
-        if (UnitManager.canSwapUnits(s, su, ally)?.ok) {
-          swapHl.push({ x: ally.x, y: ally.y, unitId: ally.uid });
-        }
-      }
-    }
-    s.highlights.swap = swapHl;
-    const costMap = {};
-    for (const item of reachable) {
-      costMap[`${item.x},${item.y}`] = item.cost;
-    }
-    this.uiState.moveCostMap = costMap;
+    this._refreshMovementHighlights(s, su);
 
     const freeWpnOpts = su.typeId === 'ass' ? { weaponMode: this.uiState.assaultWeaponMode || 'mg' } : null;
     const targets = CombatSystem.getValidAttackTargets(s, su, freeWpnOpts) || [];
@@ -14728,7 +14816,7 @@ export class GameLoop {
         getPickupAt: (gx, gy) => this._getPickupAt?.(gx, gy) || null
       });
       const reach = (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
-      if (reach) {
+      if (reach && reach.swapUnitId == null) {
         // Dynamic Move-and-Fire Preview: compute weapon strike grid FROM this hovered green move tile
         // (STRICTLY disabled when unit already fired this turn: acted/attacked === true!)
         const hasFiredThisTurn = Boolean(su.acted || su.attacked);
@@ -14892,9 +14980,9 @@ export class GameLoop {
           const allyDef = getUnitType(occAlly.typeId);
           const allyName = allyDef ? t(s.lang, allyDef.nameKey) : '';
           this.uiState.hommStepTrail = null;
-          const isAdjAlly = Math.max(Math.abs(su.x - occAlly.x), Math.abs(su.y - occAlly.y)) === 1;
-          const swapCheck = isAdjAlly ? UnitManager.canSwapUnits(s, su, occAlly) : null;
-          if (swapCheck?.ok) {
+          const nearby = Math.abs(su.x - x) + Math.abs(su.y - y) <= 3;
+          const swapCheck = nearby ? UnitManager.canSwapUnits(s, su, occAlly) : null;
+          if (swapCheck?.ok && reach?.swapUnitId === occAlly.uid) {
             this.uiState.hoverSwapTarget = {
               x,
               y,
@@ -14904,7 +14992,7 @@ export class GameLoop {
               costB: swapCheck.costB
             };
             if (this.renderer?.canvas) this.renderer.canvas.style.cursor = 'pointer';
-          } else if (isAdjAlly && swapCheck && !swapCheck.ok) {
+          } else if (swapCheck && !swapCheck.ok) {
             this.uiState.hoverSwapRefusal = {
               x,
               y,
@@ -15321,6 +15409,9 @@ export class GameLoop {
         this.renderer.renderer3d.setFpvSteer(nx, ny);
         return;
       }
+      if (this.ui?._rosterHoveredUid != null) {
+        this.ui.clearRosterHoverCard?.();
+      }
       this._lastHoverScreen = { x: sx, y: sy };
       this.uiState.hoverClientX = e.clientX;
       this.uiState.hoverClientY = e.clientY;
@@ -15709,7 +15800,15 @@ export class GameLoop {
       const selF = !this._cinemaDemo?.active && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over
         ? getSelectedUnit(this.state)
         : null;
-      if (selF && selF.alive && selF.team === 'player' && !getUnitType(selF.typeId)?.staticObj) {
+      if (
+        selF &&
+        selF.alive &&
+        selF.team === 'player' &&
+        !getUnitType(selF.typeId)?.staticObj &&
+        selF.typeId !== 'fpv' &&
+        selF.typeId !== 'fpv_fiber' &&
+        getUnitType(selF.typeId)?.category !== 'drone'
+      ) {
         e.preventDefault();
         this.holdCurrentUnitPosition(selF.uid);
       }
@@ -15773,13 +15872,15 @@ export class GameLoop {
     if (!e.ctrlKey && !e.altKey && !e.metaKey && this.state.activeTeam === 'player' && !this.aiRunning && !this.state.over) {
       const selHot = getSelectedUnit(this.state);
       const hasSelPlayer = Boolean(selHot && selHot.alive && selHot.team === 'player');
-      if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4') {
+      if (e.code === 'Digit1' || e.code === 'Digit2' || e.code === 'Digit3' || e.code === 'Digit4' || e.code === 'Digit5') {
         e.preventDefault();
         const slotIdx = Number(e.code.slice(-1));
         if (hasSelPlayer) {
-          if (slotIdx === 4) {
+          const isDroneHot = selHot.typeId === 'fpv' || selHot.typeId === 'fpv_fiber' || getUnitType(selHot.typeId)?.category === 'drone';
+          if (slotIdx === 4 || slotIdx === 5) {
+            if (isDroneHot) return;
             const defBtn = document.getElementById('hud6a-tact-defend');
-            if (defBtn && !defBtn.classList.contains('hidden') && !defBtn.disabled) {
+            if (defBtn && !defBtn.classList.contains('hidden') && defBtn.style.display !== 'none' && !defBtn.disabled) {
               defBtn.click();
             }
             return;
@@ -15851,9 +15952,15 @@ export class GameLoop {
         this.cancelCombat();
         return;
       }
-      if (this.state.activeActionMode && this.state.activeActionMode !== 'normal') {
+      if ((this.state.activeActionMode && this.state.activeActionMode !== 'normal') || this.uiState.weaponExplicitUid != null) {
         e.preventDefault();
+        this.uiState.weaponExplicitUid = null;
+        this.uiState.weaponExplicitSlot = null;
+        this.uiState.weaponSelectActive = false;
+        this.uiState.assaultWeaponMode = 'mg';
         this.dismissGuide();
+        this.ui?.invalidateHud6aCache?.();
+        this.ui?.updateHud(this.state, this.uiState);
         return;
       }
       if (this.isSquadCamActive()) {

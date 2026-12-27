@@ -152,10 +152,18 @@ export function isTileInEnemyEwDome(state, attackerTeam, tx, ty, { visibleOnly =
 
 function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
   if (!enemy || !enemy.alive || enemy.embarkedInId != null) return false;
-  if (enemy.spotted) return true;
+  if (enemy.spotted || enemy.ambushRevealed) return true;
   if (allowRer && (hasRerDetectionAt(state, team, enemy.x, enemy.y) || hasCbSignatureAt(state, team, enemy.x, enemy.y))) {
     return true;
   }
+  const curTurn = state?.turn || 1;
+  const inSpottedTiles = Array.isArray(state?.spottedTiles) && state.spottedTiles.some((st) => {
+    if (!st || st.team !== team) return false;
+    if (st.expiresTurn != null && st.expiresTurn < curTurn) return false;
+    const rad = st.radius ?? 0;
+    return manhattanDist(st.x, st.y, enemy.x, enemy.y) <= rad;
+  });
+  if (inSpottedTiles) return true;
   const fogGrid = getFogGrid(state, team);
   if (fogGrid?.[enemy.y]?.[enemy.x] === 0) {
     if (enemy.concealedFor?.[team] === true) return false;
@@ -318,8 +326,9 @@ export function isTileSpottedForTeam(state, team, tx, ty) {
     return manhattanDist(st.x, st.y, tx, ty) <= rad;
   });
   if (target && target.alive && target.team !== team) {
-    if (target.spotted) return true;
+    if (target.spotted || target.ambushRevealed) return true;
     if (inSpottedTiles) return true;
+    if (hasRerDetectionAt(state, team, tx, ty)) return true;
     if (target.concealedFor?.[team] === true) return false;
     return fogRevealed;
   }

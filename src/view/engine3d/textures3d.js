@@ -1,23 +1,7 @@
 // Draw once in the existing metre-space road atlas. Fine scratches stay
 // flush with the pavement and inherit the road normal map and track wear.
-export function paintWornBoulevard3D(ctx,width,noise) {
+export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
   ctx.save();
-  // Keep worn boulevard apron strictly on the carriageway north of the continuous BR-100 southern curb (`wz = 25.87m`),
-  // extending through `25.87..28.05m` ONLY inside the `wx = 27.96..30.04m` right crosswalk gate throat & `wx >= 35.44m` SE road exit mouth.
-  ctx.fillStyle='rgba(26,27,31,.22)';
-  ctx.fillRect(0,23.94,width,1.92);
-  ctx.fillRect(27.96,25.86,2.08,2.18);
-  ctx.fillRect(35.44,25.86,Math.max(0.56,width-35.44),2.18);
-  for (let z = 24; z < 25.82; z += .92) {
-    for (let x = 0; x < width; x += 1.82) {
-      const wear = noise(Math.round(x*10), Math.round(z*10), 713);
-      ctx.fillStyle = 'rgba(62,65,71,' + (.14 + wear*.21) + ')';
-      ctx.fillRect(x,z,1.8,Math.min(.90, 25.85 - z));
-      ctx.fillStyle = 'rgba(28,27,26,.41)';
-      ctx.fillRect(x,z,1.82,.019);
-      ctx.fillRect(x,z,.016,Math.min(.92, 25.85 - z));
-    }
-  }
   for (const [cx,cz,r,a,b] of [[10.4,23.1,2.74,-.58,1.02],[24.8,21.78,3.94,1.96,3.36]]) {
     for (const side of [-.45,.45]) {
       ctx.strokeStyle='rgba(138,119,89,.23)';
@@ -31,21 +15,8 @@ export function paintWornBoulevard3D(ctx,width,noise) {
       ctx.setLineDash([]);
     }
   }
-  for (const [lo,hi] of [[0,11.85],[14.18,19.82],[22.16,27.97],[30.03,width]]) {
-    ctx.fillStyle='#232424';
-    ctx.fillRect(lo,23.68,hi-lo,.24);
-    for (let x=lo;x<hi-.16;x+=.92) {
-      const w=Math.min(.86,hi-x-.03);
-      ctx.fillStyle='#848580';
-      ctx.fillRect(x,23.72,w,.165);
-      ctx.fillStyle='#a6a39b';
-      ctx.fillRect(x,23.73,w,.04);
-    }
-  }
-
   // Queue 6/6: Procedural dusty-ash & dark-oily paired automobile tire ruts, smooth turning arcs into
   // intra-quarter passages & NW T-junction, ribbed tank track cleats (`ТНК-1`, `ТНК-2`), and BTR lug treads (ZERO new sampler2D!).
-  const xMin = -17.6, xMax = width + 17.6;
   ctx.lineCap = 'round';
   // 1) Paired longitudinal automobile tire wear ruts along all 4 avenue lanes (`5..10` luma contrast, no bright stripes)
   const laneCentersZ = [21.38, 22.76, 24.36, 25.18];
@@ -56,9 +27,9 @@ export function paintWornBoulevard3D(ctx,width,noise) {
       const rz = lz + side * halfG;
       for (let x = xMin; x < xMax; x += 2.2) {
         const n = noise(Math.round((x + 40) * 5), li * 17 + (side > 0 ? 9 : 3), 741);
-        const segW = 1.65 + n * 0.55;
+        const segW = 1.92 + n * 0.26;
         // Dark-oily rubber compaction core + dusty-ash shoulder polish
-        ctx.fillStyle = `rgba(18, 20, 24, ${(0.17 + n * 0.10).toFixed(3)})`;
+        ctx.fillStyle = `rgba(18, 20, 24, ${(0.096 + n * 0.026).toFixed(3)})`;
         ctx.fillRect(x, rz - 0.105, segW, 0.21);
         ctx.fillStyle = `rgba(128, 126, 120, ${(0.08 + n * 0.06).toFixed(3)})`;
         ctx.fillRect(x, rz - 0.155, segW, 0.042);
@@ -72,6 +43,35 @@ export function paintWornBoulevard3D(ctx,width,noise) {
   }
 
   // Helper: draw paired tire-tread arc (`cx, cz, rMid, a0, a1`) with subtle dark-oil core & dusty-ash tread ribs
+  // Continue multi-vehicle paired wheel paths down both outgoing & incoming halves of the 6.74m SE arterial ramp
+  // (matching the 4-lane tire-wear density of the Main Avenue so asphalt tone & texture transition with zero seam!).
+  for (const [laneBaseX, aveZ, uOff] of [
+    [34.2, 24.18, -2.10],
+    [35.0, 24.86, -1.12],
+    [48.8, 24.12,  1.12],
+    [49.8, 24.82,  2.10]
+  ]) {
+    const laneX30 = roads.seX + uOff + (30 - 28.02) * roads.seGrade;
+    for (const offset of [-0.56, 0.56]) {
+      ctx.strokeStyle = 'rgba(18, 20, 24, 0.082)';
+      ctx.lineWidth = 0.21;
+      ctx.beginPath();
+      ctx.moveTo(laneBaseX, aveZ + offset * 0.45);
+      ctx.bezierCurveTo((laneBaseX + laneX30) * 0.5 + offset * 0.45, 25.2, laneX30 - 0.75 * roads.seGrade + offset, 28.2, laneX30 + offset, 30);
+      ctx.lineTo(laneX30 + offset + (55.5 - 30) * roads.seGrade, 55.5);
+      ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(124, 122, 116, 0.052)';
+      ctx.lineWidth = 0.05;
+      for (const sh of [-0.11, 0.11]) {
+        ctx.beginPath();
+        ctx.moveTo(laneBaseX, aveZ + (offset + sh) * 0.45);
+        ctx.bezierCurveTo((laneBaseX + laneX30) * 0.5 + (offset + sh) * 0.45, 25.2, laneX30 - 0.75 * roads.seGrade + offset + sh, 28.2, laneX30 + offset + sh, 30);
+        ctx.lineTo(laneX30 + offset + sh + (55.5 - 30) * roads.seGrade, 55.5);
+        ctx.stroke();
+      }
+    }
+  }
   const drawPairedTireArc = (cx, cz, rMid, a0, a1, halfGauge = 0.74, alphaScale = 1.0) => {
     for (const side of [-1, 1]) {
       const rad = rMid + side * halfGauge;
@@ -173,15 +173,15 @@ export function paintWornBoulevard3D(ctx,width,noise) {
   drawPolylineTracks([[6.8, 25.15], [10.4, 25.12], [12.15, 24.98], [12.88, 25.35], [13.00, 24.85], [13.00, 22.75]], 0.84, 0.36, true);
   // `ТНК-2` `(21.0, 25.0)`: rolls west from right flank & pivots north toward Passage #2
   drawPolylineTracks([[27.4, 25.14], [23.8, 25.10], [21.85, 24.98], [21.12, 25.35], [21.00, 24.85], [21.00, 22.75]], 0.84, 0.36, true);
-  // `БТР` `(5.0, 25.0)`: rolls in from left avenue & angles NE toward Passage #1
-  drawPolylineTracks([[-0.4, 24.92], [2.6, 25.02], [4.85, 25.04], [6.85, 23.95], [9.15, 22.55]], 0.76, 0.25, false);
+  // `БТР` `(5.0, 25.0)`: rolls east along southern lane & angles NE toward Passage #1
+  drawPolylineTracks([[-0.4, 24.92], [2.6, 25.02], [4.85, 25.04], [8.95, 24.82], [11.65, 23.45]], 0.76, 0.25, false);
 
   ctx.restore();
 }
 
-// 1) Small transverse crossing aligned strictly curb-to-curb between intact house east BR-100 (`wx = 28.34m`) & east_front_ruin west BR-100 (`wx = 30.02m`).
-// 2) Main right avenue zebra extended all the way across the avenue down to the southern BR-100 threshold curb (`wz = 20.74..27.92m`).
-export function paintEastCrossing3D(ctx,noise) {
+// Crossings and stop lines are baked after the kerbs. Bars share the same
+// dimensions, paint and chips on the avenue and both angled approaches.
+export function paintJunctions3D(ctx, noise, roads) {
   ctx.save();
   const stripe = (x,z,w,h,i) => {
     ctx.fillStyle='rgba(145,147,151,.86)';
@@ -192,10 +192,57 @@ export function paintEastCrossing3D(ctx,noise) {
     }
   };
   for (let i=0;i<4;i++) stripe(28.43+i*.415,18.58,.255,1.36,i);
-  for (let i=0;i<12;i++) stripe(28.14,20.74+i*.624,1.72,.30,10+i);
+  for (let i=0;i<4;i++) stripe(.05+i*.45,18.58,.26,1.36,4+i);
+  for (const [x,n] of [[-1.15,8],[29,12],[47.8,8]]) {
+    for (let i=0;i<n;i++) stripe(x-.86,20.80+i*.624,1.72,.30,10+i);
+  }
+  const mouth = (x,z,angle,approach) => {
+    ctx.save();
+    ctx.translate(x,z);
+    ctx.rotate(angle);
+    for (let i=0;i<10;i++) stripe((i-4.5)*.624-.15,-.86,.30,1.72,30+i);
+    // Stop bar sits across the right-hand incoming lane and meets the axial centerline cleanly at x = 0.
+    stripe(approach<0 ? -2.91 : 0.0,approach*1.20-.068,2.91,.136,45);
+    ctx.restore();
+  };
+  const {seX,seGrade,seWidth,nwFrameAtZ,nwEndZ} = roads;
+  const seZ = 29.85, seAngle = Math.atan(seGrade);
+  const seMid = seX+(seZ-28.02)*seGrade;
+  mouth(seMid,seZ,-seAngle,1);
+  mouth(-10.15,19.05,0,-1);
+  ctx.lineCap='butt';
+  const stroke = (points,w,dashes=[]) => {
+    ctx.strokeStyle='rgba(122,126,131,.87)';
+    ctx.lineWidth=w;
+    ctx.setLineDash(dashes);
+    ctx.beginPath();
+    for (const [x,z] of points) ctx.lineTo(x,z);
+    ctx.stroke();
+  };
+  ctx.save();
+  ctx.translate(seMid,seZ);
+  ctx.rotate(-seAngle);
+  const edge=seWidth*Math.cos(seAngle)/2-.21;
+  for (const side of [-edge,edge]) stroke([[side,1.20],[side,34]],.085);
+  stroke([[0,1.20],[0,34]],.098,[1.45,1.65]);
+  ctx.restore();
+
+  // Extend the same dash sequence from the NW stop-line along the arc and onto its straight tangent.
+  const curve = [];
+  for (let i=0;i<=48;i++) curve.push(nwFrameAtZ(17.85+(nwEndZ-17.85)*i/48));
+  curve.push(nwFrameAtZ(-20));
+  const path = u => curve.map(([x,z,nx,nz])=>[x+u*nx,z+u*nz]);
+  stroke(path(0),.098,[1.45,1.65]);
+  stroke(path(-2.87),.085);
+  // Leave the connector mouth open on the east side.
+  const right = path(2.87);
+  stroke(right.filter(([,z])=>z>=11.1),.085);
+  stroke(right.filter(([,z])=>z<=4.2),.085);
+  stroke([[-8.2,7.78],[-.25,7.78]],.096,[1.15,1.35]);
   ctx.restore();
 }
 
+// Procedural material atlas
 // Rolled Armor Steel, Concrete/Brick Facades, Wet Asphalt, Donbas Soil/Grass),
 // 512x512 Alpha-Cutout Foliage Branch Atlas, and 512x512 GPU VFX Sprite Atlas.
 // ZERO external files/CDNs, ZERO getImageData/putImageData/ctx.filter/shadowBlur!
