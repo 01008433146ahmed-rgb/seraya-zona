@@ -255,13 +255,15 @@ try {
       if(x>=-6 && x<=-3 && y>.45 && y<1.22 && z>18 && z<19.34) bus.wallZ=Math.max(bus.wallZ,z);
       if(x>=-6 && x<=-3 && y>.45 && y<2.2 && z>19.34 && full[i+10]===-14) bus.rearZ=Math.min(bus.rearZ,z);
       if (x< -6.7 || x> -2.65 || z<19.34 || y<.45 || y>2.5) continue;
-      if (z>25.8 && z<28) bus.south++;
+      if (z>25.8 && z<28 && x<-3.65) bus.south++;
       if (z>=25.8 || full[i+10]!==-14) continue;
+      if (x > -3.65 && z > 20.6) continue;
       bus.minZ=Math.min(bus.minZ,z);
       bus.maxZ=Math.max(bus.maxZ,z);
       if (z<19.54 && full[i+8]>.31) bus.back++;
       if (z>19.55 && y<.64 && full[i+6]>.22 && full[i+8]<.15) bus.seat++;
-      if (!R._outskirtsCuttableRecords.some(b=>i/11>=b.vboStartVert && i/11<b.vboStartVert+b.vboVertCount)) bus.unregistered++;
+      const regRanges = [...R._outskirtsCuttableRecords, ...(R._streetFixtures || [])];
+      if (!regRanges.some(b=>i/11>=b.vboStartVert && i/11<b.vboStartVert+b.vboVertCount)) bus.unregistered++;
     }
     bus.clearance=bus.rearZ-bus.wallZ;
     let total=0,band=0,blue=0,samples=0;

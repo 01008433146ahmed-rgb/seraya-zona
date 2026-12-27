@@ -268,10 +268,11 @@ void sampleTriplanarPBR(
   outBumpN = safeNormalize(wnX * w.x + wnY * w.y + wnZ * w.z);
 }
 
-// Share the same colour at the far plane on both sides of the horizon.
+// Share the same colour at the far plane on both sides of the horizon (calm overcast dusk slate, zero white band below horizon).
 vec3 horizonMist(float rayY) {
-  vec3 base = (uSkyToneMapped ? vec3(54.,60.,67.) : vec3(86.,95.,105.)) / 255.;
-  return mix(base, vec3(.367,.388,.410), smoothstep(.015,.31,-rayY));
+  vec3 skyHz  = (uSkyToneMapped ? vec3(46.,52.,60.) : vec3(74.,83.,94.)) / 255.;
+  vec3 distHz = (uSkyToneMapped ? vec3(34.,39.,46.) : vec3(54.,62.,72.)) / 255.;
+  return mix(skyHz, distHz, smoothstep(.005, .20, -rayY));
 }
 
 void main() {
@@ -406,25 +407,24 @@ void main() {
     gl_FragColor=vec4(brick+vec3(.185,.039,.006)*glow,1.);
     return;
   }
-  float districtRadius = length(vWorldPos.xz - vec2(18.,10.));
-  float hzGroundMistK = smoothstep(54.,115.,districtRadius);
+  vec2 hzOutBox = max(vec2(-42.0 - vWorldPos.x, vWorldPos.x - 72.0), vec2(0.0));
+  float hzOutNorth = max(-22.5 - vWorldPos.z, 0.0);
+  float hzOutSouth = max(vWorldPos.z - 46.0, 0.0);
+  float hzOutDist = length(vec2(max(hzOutBox.x, hzOutBox.y), max(hzOutNorth * 1.15, hzOutSouth)));
+  float hzGroundMistK = smoothstep(34.0, 96.0, hzOutDist);
   vec3 hzGroundMistCol = horizonMist(-V.y);
   if (vPackedMat.y < -19.5 && vPackedMat.y > -21.5 && uFlir < .5) {
-    // Distant horizon city LOD silhouettes (wz = -58..-105 m) in ash-slate mist with legible tonal contrast (15..26 luma below mist).
+    // Distant horizon city LOD silhouettes on level urban horizon plane in ash-slate mist (dark silhouettes 15..25 luma below mist).
     float isWall = step(-20.5, vPackedMat.y);
     float along = dot(vWorldPos.xz, vec2(N.z, -N.x));
     vec2 q = fract(vec2(along * 0.78, max(0.0, vPackedMat.x)));
     float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0.6, vPackedMat.x);
-    float shade = .66 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .34 * pane * isWall;
+    float shade = .62 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .28 * pane * isWall;
     vec3 bldg = vCol * shade * 0.74;
-    // The closest gables retain panel seams and deeply recessed windows.
     float seam = step(.952,q.y) * isWall;
-    float baseHaze = (1. - smoothstep(0.,1.8,vPackedMat.x)) * isWall;
-    float fogK = .09 + .39*smoothstep(32.,72.,districtRadius)
-                 + .24*smoothstep(70.,128.,districtRadius) + .08*baseHaze;
-    // Low haze softens the foot of each block, with a darker foreground tree line.
-    fogK += .09*smoothstep(31.,55.,districtRadius)*(1.-smoothstep(0.,2.,vPackedMat.x))*isWall;
-    gl_FragColor = vec4(mix(bldg * (1.-.24*seam), hzGroundMistCol, fogK), 1.);
+    float baseHaze = (1. - smoothstep(0.,1.4,vPackedMat.x)) * isWall;
+    float fogK = clamp(.14 + .36 * smoothstep(36., 92., hzOutDist) + .08 * baseHaze, 0.0, 0.56);
+    gl_FragColor = vec4(mix(bldg * (1.-.22*seam), hzGroundMistCol, fogK), 1.);
     return;
   }
   if (vPackedMat.y < -15.5 && vPackedMat.y > -16.5 && uFlir < .5) {
@@ -1024,14 +1024,9 @@ void main() {
     float roadFogK = mix(min(rawFog, 0.025), clamp(fogF * 0.64, 0.0, 0.70), streetFogMode);
     col = mix(col, roadMistCol * 1.03, roadFogK);
     col *= roadFow;
-    if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0) {
-      float isExtendedAve = (uMapBounds.x < -5.0 && vWorldPos.z >= uMapBounds.w - 8.6) ? 1.0 : 0.0;
-      float effMinX = mix(min(0.0, uMapBounds.x + 17.74), uMapBounds.x, isExtendedAve);
-      float effMaxX = mix(max(uMapBounds.z - 17.74, uMapBounds.z), uMapBounds.z, isExtendedAve);
-      if (uMapBounds.x < -5.0 && isExtendedAve < 0.5) {
-        effMinX = -0.26;
-        effMaxX = uMapBounds.z - 18.0 + 0.26;
-      }
+    if (uMapBounds.z > 1.0 && uMapBounds.w > 1.0 && uMapBounds.x >= -5.0) {
+      float effMinX = min(0.0, uMapBounds.x + 17.74);
+      float effMaxX = max(uMapBounds.z - 17.74, uMapBounds.z);
       float dLeft = vWorldPos.x - effMinX;
       float dRight = effMaxX - vWorldPos.x;
       float dNorth = vWorldPos.z - uMapBounds.y;
@@ -1042,8 +1037,8 @@ void main() {
         vec3 outAmb = mix(effGroundCol * 1.04, effSkyCol, hemi) + effSkyCol * backFill;
         outAmb = max(outAmb, vec3(0.044, 0.056, 0.074));
         float outSunVis = mix(0.28, 0.34, rawShadow) * rawClouds;
-        vec3 outBaseAlb = vec3(0.102, 0.126, 0.164);
-        vec3 outRefCol = outBaseAlb * (outAmb + effLightCol * ndl * outSunVis) + effSkyCol * (isNight * 0.135);
+        vec3 outBaseAlb = vec3(0.078, 0.082, 0.088);
+        vec3 outRefCol = outBaseAlb * (outAmb + effLightCol * ndl * outSunVis);
         outRefCol = mix(outRefCol, roadMistCol * 0.72, clamp(fogF * 0.85, 0.0, 0.42));
         col = mix(col, outRefCol, borderT * borderT * (3.0 - 2.0 * borderT));
       }

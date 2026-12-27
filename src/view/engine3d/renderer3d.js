@@ -36,7 +36,7 @@ import {
 import { ShaderSuite3D } from './shaders3d.js';
 import { TextureSuite3D, paintWornBoulevard3D, paintEastCrossing3D } from './textures3d.js';
 import { VfxSystem3D } from './vfx3d.js';
-import { COMPACT_SOLDIER_METRICS, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
   panelConcrete1464, addPanelBalcony, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
@@ -2067,24 +2067,25 @@ export class Renderer3D {
       const tacPal = fac === 'blue'
         ? { ...basePal, uniform: [0.125, 0.138, 0.142], helmet: [0.168, 0.198, 0.136] }
         : basePal;
+      const sPrim = UNIFIED_SOLDIER_SCALE;
       const thTorsoMb = new MeshBuilder3D();
-      thTorsoMb.addSoldierUpperBody3D(tacPal, { scale: 1.01, weapon: 'rifle', soldierClass: 'assault', tacticalKit: true, skipRightArm: true });
+      thTorsoMb.addSoldierUpperBody3D(tacPal, { scale: sPrim, weapon: 'rifle', soldierClass: 'assault', tacticalKit: true, skipRightArm: true });
       this.cache.upload(`prim:thrower_torso_${fac}`, thTorsoMb.build());
 
       const thArmGrenMb = new MeshBuilder3D();
-      thArmGrenMb.addThrowerRightArm3D(tacPal, { scale: 1.01, soldierClass: 'assault', holdingGrenade: true });
+      thArmGrenMb.addThrowerRightArm3D(tacPal, { scale: sPrim, soldierClass: 'assault', holdingGrenade: true });
       this.cache.upload(`prim:thrower_arm_gren_${fac}`, thArmGrenMb.build());
 
       const thArmEmpMb = new MeshBuilder3D();
-      thArmEmpMb.addThrowerRightArm3D(tacPal, { scale: 1.01, soldierClass: 'assault', holdingGrenade: false });
+      thArmEmpMb.addThrowerRightArm3D(tacPal, { scale: sPrim, soldierClass: 'assault', holdingGrenade: false });
       this.cache.upload(`prim:thrower_arm_empty_${fac}`, thArmEmpMb.build());
 
       const rpgLoadTorsoMb = new MeshBuilder3D();
-      rpgLoadTorsoMb.addSoldierUpperBody3D(tacPal, { scale: 1.00, weapon: 'rpg_aimed', soldierClass: 'assault', tacticalKit: true });
+      rpgLoadTorsoMb.addSoldierUpperBody3D(tacPal, { scale: sPrim, weapon: 'rpg_aimed', soldierClass: 'assault', tacticalKit: true });
       this.cache.upload(`prim:rpg_torso_loaded_${fac}`, rpgLoadTorsoMb.build());
 
       const rpgEmpTorsoMb = new MeshBuilder3D();
-      rpgEmpTorsoMb.addSoldierUpperBody3D(tacPal, { scale: 1.00, weapon: 'rpg_empty', soldierClass: 'assault', tacticalKit: true });
+      rpgEmpTorsoMb.addSoldierUpperBody3D(tacPal, { scale: sPrim, weapon: 'rpg_empty', soldierClass: 'assault', tacticalKit: true });
       this.cache.upload(`prim:rpg_torso_empty_${fac}`, rpgEmpTorsoMb.build());
     }
 
@@ -4137,21 +4138,19 @@ export class Renderer3D {
           hs = Math.imul(hs ^ (hs >>> 13), 1274126177);
           const slabRnd = ((hs ^ (hs >>> 16)) >>> 0) / 4294967295;
 
-          let yr = 96.5 + slabRnd * 4.5 + (grain01 - 0.5) * 6.5;
+          let yr = 86.0 + slabRnd * 4.0 + (grain01 - 0.5) * 5.8;
           const dEdge = Math.min(Math.min(fx, 1.0 - fx), Math.min(fy, 1.0 - fy));
-          let jointClay = 0.0;
           if (dEdge < 0.036) {
             const jt = 1.0 - dEdge / 0.036;
-            yr = lerp(yr, 60.0, jt * 0.72);
-            jointClay = jt * 5.5;
+            yr = lerp(yr, 56.0, jt * 0.72);
           } else if (slabRnd > 0.56) {
             const diag = Math.abs((fx - 0.48) * 0.76 + (fy - 0.52) * (slabRnd > 0.78 ? -0.65 : 0.65));
-            if (diag < 0.022) yr = lerp(yr, 63.0, (1.0 - diag / 0.022) * 0.64);
+            if (diag < 0.022) yr = lerp(yr, 59.0, (1.0 - diag / 0.022) * 0.64);
           }
-          const coolHalf = clamp(yr * 0.010 + 1.35, 1.1, 3.0);
-          const rOut = clamp(Math.round(yr - coolHalf + jointClay * 1.1), 0, 250);
-          const gOut = clamp(Math.round(yr + jointClay * 0.45), 1, 252);
-          const bOut = clamp(Math.round(yr + coolHalf - jointClay * 0.5), 2, 255);
+          // Warm-compensate concrete for cool nocturnal street ambient (matches asphalt R+8/B-9 balance -> 0 blue-cyan squares!)
+          const rOut = clamp(Math.round(yr + 11.0), 0, 250);
+          const gOut = clamp(Math.round(yr), 1, 252);
+          const bOut = clamp(Math.round(yr - 13.0), 2, 255);
           d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
         }
       }
@@ -4176,25 +4175,47 @@ export class Renderer3D {
           hs = Math.imul(hs ^ (hs >>> 13), 1274126177);
           const slabRnd = ((hs ^ (hs >>> 16)) >>> 0) / 4294967295;
 
-          let sr = 98.5 + slabRnd * 4.5 + (grain01 - 0.5) * 7.5;
+          let sr = 90.0 + slabRnd * 4.0 + (grain01 - 0.5) * 6.5;
           const dEdge = Math.min(Math.min(fx, 1.0 - fx), Math.min(fy, 1.0 - fy));
-          let jointDust = 0.0;
           if (dEdge < 0.034) {
             const jt = 1.0 - dEdge / 0.034;
-            sr = lerp(sr, 63.0, jt * 0.74);
-            jointDust = jt * 5.0;
+            sr = lerp(sr, 58.0, jt * 0.74);
           }
-          const coolHalf = clamp(sr * 0.009 + 1.15, 1.0, 2.8);
-          const rOut = clamp(Math.round(sr - coolHalf + jointDust * 1.1), 0, 250);
-          const gOut = clamp(Math.round(sr + jointDust * 0.45), 1, 252);
-          const bOut = clamp(Math.round(sr + coolHalf - jointDust * 0.5), 2, 255);
+          // Warm-compensate concrete for cool nocturnal street ambient -> clean neutral stone grey (`|B - R| <= 3`)!
+          const rOut = clamp(Math.round(sr + 11.5), 0, 250);
+          const gOut = clamp(Math.round(sr), 1, 252);
+          const bOut = clamp(Math.round(sr - 13.5), 2, 255);
           d[p] = rOut; d[p + 1] = gOut; d[p + 2] = bOut; d[p + 3] = 255;
         }
       }
       ctx.putImageData(img, 0, 0);
     });
 
-    Renderer3D._roadPatternTilesCache = { asphalt, courtyard, sidewalk };
+    const lawn = makeTile(256, (ctx, sz) => {
+      const img = ctx.createImageData(sz, sz);
+      const d = img.data;
+      for (let py = 0; py < sz; py++) {
+        for (let px = 0; px < sz; px++) {
+          const p = (py * sz + px) * 4;
+          const cxM = (px / 6) | 0, cyM = (py / 6) | 0;
+          let hm = (Math.imul(cxM, 2246822519) ^ Math.imul(cyM, 3266489917) ^ 0x317a9b) | 0;
+          hm = Math.imul(hm ^ (hm >>> 13), 1274126177);
+          const moss01 = ((hm ^ (hm >>> 16)) >>> 0) / 4294967295;
+          let hf = (Math.imul(px, 374761393) ^ Math.imul(py, 668265263) ^ 0x77b159) | 0;
+          hf = Math.imul(hf ^ (hf >>> 13), 1274126177);
+          const fine01 = ((hf ^ (hf >>> 16)) >>> 0) / 4294967295;
+          const v = (moss01 - 0.5) * 7.5 + (fine01 - 0.5) * 5.0;
+          // Warm-compensated dark mossy tactical lawn (`screen luma ~19..23, G > R + 4, G > B + 6`)
+          d[p]     = clamp(Math.round(48 + v * 0.72), 18, 92);
+          d[p + 1] = clamp(Math.round(62 + v * 0.92), 28, 112);
+          d[p + 2] = clamp(Math.round(24 + v * 0.45), 8, 56);
+          d[p + 3] = 238;
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+    });
+
+    Renderer3D._roadPatternTilesCache = { asphalt, courtyard, sidewalk, lawn };
     return Renderer3D._roadPatternTilesCache;
   }
 
@@ -4257,7 +4278,7 @@ export class Renderer3D {
       const nx = -dz / len, nz = dx / len;
       const hw = hs.width * 0.5;
 
-      actx.fillStyle = `rgba(${baseV + 6}, ${baseV - 3}, ${baseV - 13}, 0.34)`;
+      actx.fillStyle = `rgba(${baseV + 7}, ${baseV}, ${baseV - 8}, 0.14)`;
       actx.beginPath();
       actx.moveTo(hs.x0 + nx * hw, hs.z0 + nz * hw);
       actx.lineTo(hs.x1 + nx * hw, hs.z1 + nz * hw);
@@ -4266,7 +4287,7 @@ export class Renderer3D {
       actx.closePath();
       actx.fill();
 
-      actx.strokeStyle = 'rgba(63, 67, 73, 0.34)';
+      actx.strokeStyle = 'rgba(66, 61, 55, 0.24)';
       actx.lineWidth = 1.3 * invSz;
       actx.beginPath();
       actx.moveTo(hs.x0 - nx * hw, hs.z0 - nz * hw);
@@ -4278,9 +4299,9 @@ export class Renderer3D {
       const aveTopZ = southStartGy * S;
       for (const laneZ of [aveTopZ + 1.45, aveTopZ + 4.75, northCenterZ]) {
         const gLane = actx.createLinearGradient(0, laneZ - 0.80, 0, laneZ + 0.80);
-        gLane.addColorStop(0.0, 'rgba(80, 83, 88, 0.0)');
-        gLane.addColorStop(0.5, 'rgba(89, 81, 73, 0.25)');
-        gLane.addColorStop(1.0, 'rgba(80, 83, 88, 0.0)');
+        gLane.addColorStop(0.0, 'rgba(78, 70, 61, 0.0)');
+        gLane.addColorStop(0.5, 'rgba(72, 65, 57, 0.12)');
+        gLane.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
         actx.fillStyle = gLane;
         actx.fillRect(minWorldX, laneZ - 0.80, spanX, 1.60);
       }
@@ -4289,8 +4310,9 @@ export class Renderer3D {
     if (Array.isArray(milledRepairPatches)) {
       for (let pi = 0; pi < milledRepairPatches.length; pi++) {
         const mp = milledRepairPatches[pi];
+        if (aveZebraCentersX.some((zx) => (mp.x < zx + 1.6 && mp.x + mp.w > zx - 1.6))) continue;
         const isDarkBitumen = mp.ageKind === 'dark_bitumen';
-        actx.fillStyle = isDarkBitumen ? 'rgba(67, 71, 77, 0.30)' : 'rgba(79, 83, 89, 0.28)';
+        actx.fillStyle = isDarkBitumen ? 'rgba(69, 63, 55, 0.24)' : 'rgba(84, 76, 66, 0.22)';
         actx.fillRect(mp.x, mp.z, mp.w, mp.h);
       }
     }
@@ -4579,7 +4601,7 @@ export class Renderer3D {
           }
         }
 
-        if (isWideCrossStreet) {
+        if (isWideCrossStreet || isFullUrban) {
           for (let dz = Math.max(0.75, northSpanMinZ + 0.20); dz + 1.15 < southStartGy * S - 0.18; dz += 2.50) {
             const midZ = dz + 0.575;
             if (Math.abs(midZ - northCenterZ) < 0.78) continue;
@@ -4589,10 +4611,18 @@ export class Renderer3D {
             const b1 = evalCorridorOpenBandAtZ(corr, dz + 1.00);
             if (!b0 || b1 == null) continue;
             const cxLine = 0.5 * (b0.centerWx + b1.centerWx);
-            if (drawWornPaintBar(cxLine - 0.0525, dz, 0.105, 1.15, 809 + ci * 17, 0.11, 28)) {
+            if (drawWornPaintBar(cxLine - 0.049, dz, 0.098, 1.15, 809 + ci * 17, 0.11, isWideCrossStreet ? 28 : 20)) {
               nsCenterlineDashes.push({ ci, cx: +cxLine.toFixed(3), z0: +dz.toFixed(3), z1: +(dz + 1.15).toFixed(3) });
             }
           }
+        }
+      }
+      // Unified axial dashed centerline along the open left street `x = 0` (`wx = 0.98 m, wz = 1.4 .. 19.6 m`)
+      if (isFullUrban) {
+        for (let dz = 1.65; dz + 1.15 < southStartGy * S - 0.35; dz += 2.50) {
+          const midZ = dz + 0.575;
+          if (Math.abs(midZ - northCenterZ) < 0.78 || isNearEwCorridorCenter(midZ, 0.45)) continue;
+          drawWornPaintBar(0.95 - 0.049, dz, 0.098, 1.15, 823, 0.12, 20);
         }
       }
 
@@ -5041,17 +5071,28 @@ export class Renderer3D {
       }
     }
 
-    // 7. Stage 2.66 (?v=266a): Fast Vector Canvas2D Composite of Courtyards, Blind-Area Aprons, Red-Line Curbs & Edge Feather
-    const yardPat = tiles?.courtyard ? actx.createPattern(tiles.courtyard, 'repeat') : 'rgb(95, 100, 106)';
-    const swPat = tiles?.sidewalk ? actx.createPattern(tiles.sidewalk, 'repeat') : 'rgb(99, 103, 107)';
+    // 7. Stage 2.66 + Astra 5: Warm-compensated neutral concrete aprons & neat tactical courtyard lawns (ZERO blue-cyan rectangles!)
+    const yardPat = tiles?.courtyard ? actx.createPattern(tiles.courtyard, 'repeat') : 'rgb(97, 86, 73)';
+    const swPat = tiles?.sidewalk ? actx.createPattern(tiles.sidewalk, 'repeat') : 'rgb(101, 90, 77)';
+    const lawnPat = tiles?.lawn ? actx.createPattern(tiles.lawn, 'repeat') : 'rgb(48, 62, 24)';
     if (typeof DOMMatrix !== 'undefined') {
       const patScaleM = new DOMMatrix().scale(invSx, invSz);
       if (yardPat && typeof yardPat.setTransform === 'function') yardPat.setTransform(patScaleM);
       if (swPat && typeof swPat.setTransform === 'function') swPat.setTransform(patScaleM);
+      if (lawnPat && typeof lawnPat.setTransform === 'function') lawnPat.setTransform(patScaleM);
     }
 
     if (isFullUrban) {
+      // Seal building cell sub-aprons (`BLOCK_APRON_COL`) with neutral concrete so 0 plinth/corner seams ever leak raw road or blue tint
       actx.fillStyle = yardPat;
+      for (let gy = 0; gy < H; gy++) {
+        for (let gx = 0; gx < W; gx++) {
+          if (isHardBlockCell(gx, gy)) {
+            actx.fillRect(gx * S - 0.04, gy * S - 0.04, S + 0.08, S + 0.08);
+          }
+        }
+      }
+      // Enclosed residential courtyards: concrete perimeter apron + neat muted tactical lawn (`luma 17..26, G > R + 4, G > B + 6`)
       for (let gy = 0; gy < H; gy++) {
         for (let gx = 0; gx < W; gx++) {
           if (!isCourtyardCell(gx, gy)) continue;
@@ -5059,78 +5100,76 @@ export class Renderer3D {
           const padR = (gx + 1 < W && isThroughRoadCell(gx + 1, gy)) ? 0.14 : 0.0;
           const padT = (gy > 0 && isThroughRoadCell(gx, gy - 1)) ? 0.14 : 0.0;
           const padB = (gy + 1 < H && isThroughRoadCell(gx, gy + 1)) ? 0.14 : 0.0;
+          actx.fillStyle = yardPat;
           actx.fillRect(gx * S + padL, gy * S + padT, S - padL - padR, S - padT - padB);
+          const mL = (gx > 0 && isHardBlockCell(gx - 1, gy)) ? 0.34 : (padL > 0 ? 0.28 : 0.0);
+          const mR = (gx + 1 < W && isHardBlockCell(gx + 1, gy)) ? 0.34 : (padR > 0 ? 0.28 : 0.0);
+          const mT = (gy > 0 && isHardBlockCell(gx, gy - 1)) ? 0.34 : (padT > 0 ? 0.28 : 0.0);
+          const mB = (gy + 1 < H && isHardBlockCell(gx, gy + 1)) ? 0.34 : (padB > 0 ? 0.28 : 0.0);
+          const lw = S - mL - mR, lh = S - mT - mB;
+          if (lw > 0.35 && lh > 0.35) {
+            actx.strokeStyle = 'rgb(110, 98, 84)';
+            actx.lineWidth = 0.07;
+            actx.strokeRect(gx * S + mL, gy * S + mT, lw, lh);
+            actx.fillStyle = lawnPat;
+            actx.fillRect(gx * S + mL + 0.02, gy * S + mT + 0.02, lw - 0.04, lh - 0.04);
+          }
         }
       }
     }
 
-    actx.fillStyle = 'rgba(64, 63, 62, 0.86)';
     for (let gy = 0; gy < H; gy++) {
       for (let gx = 0; gx < W; gx++) {
         if (isHardBlockCell(gx, gy)) continue;
         const idx = gy * W + gx;
         const x0 = gx * S, z0 = gy * S;
-        const paintPlinthOchreApron = (ax, az, aw, ah, saltA) => {
-          actx.fillStyle = 'rgba(64, 63, 62, 0.84)';
+        const paintCleanPlinthApron = (ax, az, aw, ah) => {
+          actx.fillStyle = 'rgba(72, 65, 57, 0.78)';
           actx.fillRect(ax, az, aw, ah);
-          // Step 4.5: Uneven earthy-ochre clay dust & fine brick-concrete grit hugging building plinth bases
-          const nBlobs = 4;
-          for (let bi = 0; bi < nBlobs; bi++) {
-            const t = (bi + 0.5) / nBlobs;
-            const bx = aw >= ah ? (ax + aw * t) : (ax + aw * 0.5);
-            const bz = aw >= ah ? (az + ah * 0.5) : (az + ah * t);
-            const br = 0.24 + hash2i(gx * 13 + bi, gy * 17 + saltA, 863) * 0.26;
-            const gClay = actx.createRadialGradient(bx, bz, br * 0.1, bx, bz, br);
-            gClay.addColorStop(0.0, 'rgba(122, 90, 56, 0.42)');
-            gClay.addColorStop(1.0, 'rgba(104, 78, 50, 0.0)');
-            actx.fillStyle = gClay;
-            actx.beginPath();
-            actx.arc(bx, bz, br, 0, Math.PI * 2);
-            actx.fill();
-          }
         };
         if (gx > 0 && isHardBlockCell(gx - 1, gy) && !(cellSwW && cellSwW[idx] > 0)) {
-          paintPlinthOchreApron(x0, z0, 0.45, S, 1);
+          paintCleanPlinthApron(x0, z0, 0.38, S);
         }
         if (gx + 1 < W && isHardBlockCell(gx + 1, gy) && !(cellSwE && cellSwE[idx] > 0)) {
-          paintPlinthOchreApron(x0 + S - 0.45, z0, 0.45, S, 2);
+          paintCleanPlinthApron(x0 + S - 0.38, z0, 0.38, S);
         }
         if (gy > 0 && isHardBlockCell(gx, gy - 1) && !(cellSwN && cellSwN[idx] > 0)) {
-          paintPlinthOchreApron(x0, z0, S, 0.45, 3);
+          paintCleanPlinthApron(x0, z0, S, 0.38);
         }
         if (gy + 1 < H && isHardBlockCell(gx, gy + 1) && !(cellSwS && cellSwS[idx] > 0)) {
-          paintPlinthOchreApron(x0, z0 + S - 0.45, S, 0.45, 4);
+          paintCleanPlinthApron(x0, z0 + S - 0.38, S, 0.38);
         }
       }
     }
 
     const drawSidewalkStrip = (rx, rz, rw, rh, curbEdge) => {
-      // Step 4.5: Dry earthy clay-ochre gutter silt & curb dust band between carriageway and curb stone!
-      actx.fillStyle = 'rgba(84, 68, 50, 0.44)';
-      if (curbEdge === 'S') actx.fillRect(rx, rz + rh, rw, 0.24);
-      else if (curbEdge === 'N') actx.fillRect(rx, rz - 0.24, rw, 0.24);
-      else if (curbEdge === 'E') actx.fillRect(rx + rw, rz, 0.24, rh);
-      else if (curbEdge === 'W') actx.fillRect(rx - 0.24, rz, 0.24, rh);
+      // Subtle neutral dark asphalt gutter shadow along curb face (ZERO muddy-brown rectangle bands!)
+      actx.fillStyle = 'rgba(38, 34, 30, 0.28)';
+      if (curbEdge === 'S') actx.fillRect(rx, rz + rh, rw, 0.16);
+      else if (curbEdge === 'N') actx.fillRect(rx, rz - 0.16, rw, 0.16);
+      else if (curbEdge === 'E') actx.fillRect(rx + rw, rz, 0.16, rh);
+      else if (curbEdge === 'W') actx.fillRect(rx - 0.16, rz, 0.16, rh);
 
       actx.fillStyle = swPat;
       actx.fillRect(rx, rz, rw, rh);
 
-      // Subtle neutral damp joint shadow along inner wall edge of sidewalk (ZERO bright/warm parallel stripes!)
-      const wallEdgeH = Math.min(0.20, (curbEdge === 'N' || curbEdge === 'S') ? rh * 0.35 : rw * 0.35);
-      actx.fillStyle = 'rgba(40, 43, 48, 0.22)';
+      // Subtle neutral damp joint shadow along inner wall edge of sidewalk
+      const wallEdgeH = Math.min(0.18, (curbEdge === 'N' || curbEdge === 'S') ? rh * 0.32 : rw * 0.32);
+      actx.fillStyle = 'rgba(46, 41, 36, 0.22)';
       if (curbEdge === 'S') actx.fillRect(rx, rz, rw, wallEdgeH);
       else if (curbEdge === 'N') actx.fillRect(rx, rz + rh - wallEdgeH, rw, wallEdgeH);
       else if (curbEdge === 'E') actx.fillRect(rx, rz, wallEdgeH, rh);
       else if (curbEdge === 'W') actx.fillRect(rx + rw - wallEdgeH, rz, wallEdgeH, rh);
 
-      actx.fillStyle = 'rgb(103, 107, 112)';
-      const cx0 = curbEdge === 'E' ? rx + rw - 0.12 : rx;
-      const cz0 = curbEdge === 'S' ? rz + rh - 0.12 : rz;
-      const cw0 = (curbEdge === 'E' || curbEdge === 'W') ? 0.12 : rw;
-      const ch0 = (curbEdge === 'N' || curbEdge === 'S') ? 0.12 : rh;
+      // Warm-compensated BR-100 stone curb (`|B - R| <= 3` after nocturnal sky lighting!)
+      actx.fillStyle = 'rgb(116, 104, 89)';
+      const cx0 = curbEdge === 'E' ? rx + rw - 0.13 : rx;
+      const cz0 = curbEdge === 'S' ? rz + rh - 0.13 : rz;
+      const cw0 = (curbEdge === 'E' || curbEdge === 'W') ? 0.13 : rw;
+      const ch0 = (curbEdge === 'N' || curbEdge === 'S') ? 0.13 : rh;
       actx.fillRect(cx0, cz0, cw0, ch0);
 
-      actx.fillStyle = 'rgb(67, 71, 77)';
+      actx.fillStyle = 'rgb(78, 70, 61)';
       const isHoriz = curbEdge === 'N' || curbEdge === 'S';
       const len = isHoriz ? rw : rh;
       const step = 0.35;
@@ -5140,8 +5179,8 @@ export class Renderer3D {
         const chipK = evalCurbChipAt(wx, wz);
         if (chipK > 0.14) {
           const d = Math.min(0.12, chipK * 0.115);
-          if (isHoriz) actx.fillRect(cx0 + off, curbEdge === 'S' ? cz0 + 0.12 - d : cz0, Math.min(step, len - off), d);
-          else actx.fillRect(curbEdge === 'E' ? cx0 + 0.12 - d : cx0, cz0 + off, d, Math.min(step, len - off));
+          if (isHoriz) actx.fillRect(cx0 + off, curbEdge === 'S' ? cz0 + 0.13 - d : cz0, Math.min(step, len - off), d);
+          else actx.fillRect(curbEdge === 'E' ? cx0 + 0.13 - d : cx0, cz0 + off, d, Math.min(step, len - off));
         }
       }
     };
@@ -5171,40 +5210,34 @@ export class Renderer3D {
     }
 
     if (isFullUrban) {
-      // Continuous single-curb concrete sidewalks in front of facades (inner turf/apron & flush entrance walks live inside building setbacks -> ZERO triple lines!).
+      // Continuous single-curb concrete sidewalks in front of facades (ZERO dirty-brown smear across crosswalks!).
       paintWornBoulevard3D(actx,mapW,hash2i);
       for(const [z,dir] of [[20.64,1],[25.88,-1]]) {
-        const dust=actx.createLinearGradient(0,z,0,z+dir*0.47);
-        dust.addColorStop(0,'rgba(32,29,25,0.55)');
-        dust.addColorStop(0.22,'rgba(152,141,122,0.25)');
-        dust.addColorStop(1,'rgba(152,141,122,0)');
+        const dust=actx.createLinearGradient(0,z,0,z+dir*0.32);
+        dust.addColorStop(0,'rgba(36,33,29,0.34)');
+        dust.addColorStop(1,'rgba(78,70,61,0)');
         actx.fillStyle=dust;
-        actx.fillRect(minWorldX,z,spanX,dir*0.47);
+        actx.fillRect(minWorldX,z,spanX,dir*0.32);
       }
       // The two side gutters are flush here. Continue the paint to the physical curbs.
       drawSidewalkStrip(30,20,6,0.64,'S');
-      const powder=actx.createRadialGradient(36.3,20.62,0.09,36.3,20.62,1.43);
-      powder.addColorStop(0,'rgba(146,136,120,0.66)');
-      powder.addColorStop(1,'rgba(128,121,110,0)');
-      actx.fillStyle=powder;
-      actx.fillRect(34.86,20,2.9,2.1);
       paintEastCrossing3D(actx,hash2i);
       const feath = 2.2;
       const gW = actx.createLinearGradient(minWorldX, 0, minWorldX + feath, 0);
-      gW.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
-      gW.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      gW.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
+      gW.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
       actx.fillStyle = gW;
       actx.fillRect(minWorldX, minWorldZ, feath, spanZ);
 
       const gE = actx.createLinearGradient(maxWorldX, 0, maxWorldX - feath, 0);
-      gE.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
-      gE.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      gE.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
+      gE.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
       actx.fillStyle = gE;
       actx.fillRect(maxWorldX - feath, minWorldZ, feath, spanZ);
 
       const gN = actx.createLinearGradient(0, minWorldZ, 0, minWorldZ + feath);
-      gN.addColorStop(0.0, 'rgba(67, 71, 77, 0.80)');
-      gN.addColorStop(1.0, 'rgba(67, 71, 77, 0.0)');
+      gN.addColorStop(0.0, 'rgba(78, 70, 61, 0.82)');
+      gN.addColorStop(1.0, 'rgba(78, 70, 61, 0.0)');
       actx.fillStyle = gN;
       actx.fillRect(minWorldX, minWorldZ, spanX, feath);
     }
@@ -5286,7 +5319,7 @@ export class Renderer3D {
     const maxWorldX = isFullUrban ? (mapW + AVE_EXT_M) : mapW;
     const maxWorldZ = mapH + OUT_EXT;
     const seedBase = (((state.rngSeed || 1337) & 0xffff) + W * 37 + H * 101) >>> 0;
-    const megaSig = `step51_v3_arch3:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
+    const megaSig = `astra5_v1:${state.scenarioId || ''}:${W}x${H}:${seedBase}`;
 
     const hash2i = (ix, iz, salt = 0) => {
       let n = Math.imul(ix | 0, 374761393) + Math.imul(iz | 0, 668265263) + Math.imul((seedBase + salt) | 0, 1442695041);
@@ -26086,11 +26119,11 @@ export class Renderer3D {
       );
     };
 
-    // ── 1. Two-Ring Subdivided Relief Terrain Grid [-78 .. worldW+78] x [-78 .. worldH+78] (strictly cold nocturnal blue-steel!) ──
-    const baseEarthA = [0.098, 0.122, 0.160];
-    const baseEarthB = [0.103, 0.128, 0.167];
-    const baseFrostAsh = [0.107, 0.133, 0.173];
-    const baseScorchSoil = [0.094, 0.118, 0.155];
+    // ── 1. Two-Ring Subdivided Relief Terrain Grid [-78 .. worldW+78] x [-78 .. worldH+78] ──
+    const baseEarthA = westStreet ? [0.092, 0.134, 0.070] : [0.098, 0.122, 0.160];
+    const baseEarthB = westStreet ? [0.088, 0.128, 0.068] : [0.103, 0.128, 0.167];
+    const baseFrostAsh = westStreet ? [0.094, 0.136, 0.072] : [0.107, 0.133, 0.173];
+    const baseScorchSoil = westStreet ? [0.086, 0.124, 0.066] : [0.094, 0.118, 0.155];
     const baseRiverDark = [0.048, 0.070, 0.096];
 
     const buildAxisTicks = (maxSpan) => {
@@ -26147,7 +26180,8 @@ export class Renderer3D {
         if (isUrbanAveExtended && (z1 <= -5.99 || zm > worldH + 0.25)) continue;
         // Stage 2.61 (?v=261a): Uniform calm dark cold anthracite floor (`screenLuma = 16..21`, zero checkerboard/slits) south of PO-2 fence!
         if (zm > worldH + 0.25) {
-          emitUpQuad(mb, x0, z0, x1, z1, -0.014, -0.014, -0.014, -0.014, colSouthDarkAnthracite, 0.04, 0.0);
+          emitUpQuad(mb, x0, z0, x1, z1, -0.014, -0.014, -0.014, -0.014,
+            westStreet ? [0.092, 0.134, 0.070] : colSouthDarkAnthracite, 0.03, westStreet ? -18 : 0.0);
           continue;
         }
         const y00 = outerGroundY(x0, z0) - 0.018;
@@ -26163,7 +26197,8 @@ export class Renderer3D {
           rawCol = baseRiverDark;
           specG = 0.34;
         }
-        emitUpQuad(mb, x0, z0, x1, z1, y00, y10, y11, y01, tintOut(rawCol, xm, zm, 0.036), specG, westStreet ? -14 : 0.01);
+        emitUpQuad(mb, x0, z0, x1, z1, y00, y10, y11, y01,
+          westStreet ? rawCol : tintOut(rawCol, xm, zm, 0.036), specG, westStreet ? -18 : 0.01);
       }
     }
     // Sunken interior sub-foundation safety floor at Y = -0.58m (<= -0.55m, baseGroundMaxY <= -0.45m -> ZERO crater bowl intersection!)
@@ -26173,11 +26208,11 @@ export class Renderer3D {
     // The northern soil mesh descends into a basin. Join it from below
     // without laying a flat sheet through the distant northern rooftops.
     if (westStreet) {
-      const soil = [.105,.108,.102];
-      emitUpQuad(mb, -180, -6, 200, -.25, -.12,-.12,-.10,-.10, soil,.04,-18);
-      emitUpQuad(mb, -180, -.25, 0, 28, -.10,-.10,-.10,-.10, soil,.04,-18);
-      emitUpQuad(mb, worldW, -.25, 200, 28, -.10,-.10,-.10,-.10, soil,.04,-18);
-      emitUpQuad(mb, -180, 28, 200, 170, -.014,-.014,-.014,-.014, soil,.04,-18);
+      const tacticalLawn = [0.092, 0.134, 0.070];
+      emitUpQuad(mb, -180, -6, 200, -.25, -.12,-.12,-.10,-.10, tacticalLawn, .03, -18);
+      emitUpQuad(mb, -180, -.25, 0, 28, -.10,-.10,-.10,-.10, tacticalLawn, .03, -18);
+      emitUpQuad(mb, worldW, -.25, 200, 28, -.10,-.10,-.10,-.10, tacticalLawn, .03, -18);
+      emitUpQuad(mb, -180, 28, 200, 170, -.014,-.014,-.014,-.014, tacticalLawn, .03, -18);
     } else {
       const farApronCol = [0.038, 0.046, 0.064];
       const farR = 240.0, nearR = 78.0;
@@ -26321,28 +26356,9 @@ export class Renderer3D {
       emitSegmentedRoad(rx, zEndN, rx, -0.24, false, 1.28, false, true);
     }
     if (westStreet) {
-      // Keep a continuous asphalt junction between the west bypass and the avenue.
+      // Unified side-street connector (`wz = 4.6..11.2`) handled smoothly in `emitSouthStreetscape3D` (ZERO vertical bollards/stakes or brown patches!).
       const midZ = (4.6 + 11.2) / 2;
-      const asphalt = [0.131, 0.126, 0.113];
-      const curb = [0.235, 0.241, 0.245];
-      const concrete = { noBottom: true, spec: 0.11, heat: 0.01 };
       roadSegments.push({ x0: rokadaW, x1: 0, z0: midZ, z1: midZ, alongX: true, halfRoad: 2.3 });
-      emitUpQuad(mb, -11.0, 4.6, -2.2, 11.2, 0.021, 0.021, 0.021, 0.021, asphalt, 0.08, -14);
-      emitUpQuad(mb, -2.2, -9, -0.005, aveTopWzOut, 0.016, 0.016, 0.016, 0.016, asphalt, 0.08, -14);
-      for (const sign of [-1, 1]) {
-        const edge = midZ + sign * 2.28;
-        for (let i = 0; i < 3; i++) {
-          const x = -3 - 1.5 * i;
-          mb.addBox(x, 0.049, edge + sign * 0.51, 1.49, 0.084, 0.85, colCurb, concrete);
-          mb.addBox(x, 0.07, edge, 1.49, 0.108, 0.15, curb, concrete);
-          mb.addBox(x, 0.23, edge + sign * 0.27, 0.19, 0.28, 0.19, curb,
-            { ...concrete, taperTopX: 0.75, taperTopZ: 0.75 });
-          mb.addBox(x + sign * 0.23, 0.029, edge - sign * 0.19, 0.54, 0.006, 0.13,
-            [0.219, 0.196, 0.16], { ...concrete, rotY: sign * 0.09 });
-        }
-      }
-      mb.addCylinder(-3.7, 0.035, 7.2, 0.31, 0.31, 0.02, 'y', 12, colCurb, concrete);
-      mb.addCylinder(-3.7, 0.048, 7.2, 0.27, 0.27, 0.012, 'y', 12, [0.104, 0.10, 0.10], concrete);
     }
     for (let i = 0; i < roadRowsW.length; i++) {
       const rz = roadRowsW[i];
@@ -26939,7 +26955,8 @@ export class Renderer3D {
 
       if (plinthTargetMb) {
         addFloorPlanCap3D(plinthTargetMb, cx-w/2, cx+w/2, cz-d/2, cz+d/2, { joinW:tornRoof });
-        plinthTargetMb.addBox(cx, (gy + 0.42)/2, cz, w, 0.46-gy, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
+        const plBot = gy - 0.36;
+        plinthTargetMb.addBox(cx, (plBot + 0.44) * 0.5, cz, w, 0.44 - plBot, d, plinthC, { topCol: roofC, noBottom: true, spec: 0.13, heat: 0.01 });
       }
       const hasRightEndBreach = northBreach || upperEastBreach || leftEastBreach;
       // Exact 2-axis breach on NE-1 (`northBreach`, 7 cols -> 2.40m = 2 right cols!) & front-left 2x2 bay breach on perpendicular NE-2 (`wideNeShell`)
@@ -26948,9 +26965,10 @@ export class Renderer3D {
       const leftBreachZ1 = cz + d / 2 - 2.45;
       const wideNeBreakX = cx - w / 2 + w * 0.50;
       const wideNeBreakZ = cz + d / 2 - d * (2 / 6);
-      const cullRearN = cz - d * 0.5 < 16.5;
-      const cullOuterW = cx - w * 0.5 < -11.0;
-      const cullOuterE = !graphite && (cx + w * 0.5 > 42.5);
+      // Full 360-degree 1-464 facades on all near outskirts blocks (ZERO missing North/East/West walls when orbiting 180°/90°!)
+      const cullRearN = isFarLowPoly && (cz - d * 0.5 < 16.5);
+      const cullOuterW = isFarLowPoly && (cx - w * 0.5 < -11.0);
+      const cullOuterE = isFarLowPoly && !graphite && (cx + w * 0.5 > 42.5);
       const isNwCrater = !isFarLowPoly && cx < -4.0 && cz < 2.0 && !hasRightEndBreach && !leftEastBreach;
       const nwCrX0 = NW_BURN.x-NW_BURN.rx, nwCrX1 = NW_BURN.x+NW_BURN.rx;
       const nwCrZ0 = NW_BURN.z-NW_BURN.rz, nwCrZ1 = NW_BURN.z+NW_BURN.rz;
@@ -27220,9 +27238,10 @@ export class Renderer3D {
           }
         }
       };
+      // Concrete plinth buried -0.36 m into terrain (`0` triangular gaps or ground slits under any 360° camera orbit!)
       const cavedPlinthX0 = avenue5FCrater ? 40.40 : (cx - w * 0.5 + 0.008);
       if (cx + w * 0.5 - 0.008 > cavedPlinthX0 + 0.15) {
-        emitCoreFaces(cavedPlinthX0, cx + w * 0.5 - 0.008, cz - d * 0.5 + 0.008, cz + d * 0.5 - 0.008, 0, plinthTop, plinthC);
+        emitCoreFaces(cavedPlinthX0, cx + w * 0.5 - 0.008, cz - d * 0.5 + 0.008, cz + d * 0.5 - 0.008, -0.36, plinthTop, plinthC);
       }
 
       if (wideNeShell) {
@@ -27241,13 +27260,11 @@ export class Renderer3D {
       } else if (hasRightEndBreach) {
         const east = cx + w / 2, south = cz + d / 2, west = cx - w / 2, north = cz - d / 2;
         if (northBreach) {
-          // NE-1 (`СВ-Корпус №1`, 7-window block: left 5 axes intact 5F with balconies, right 2 axes burning floor-by-floor 1F..5F, ZERO rubble heap!)
+          // NE-1 (`СВ-Корпус №1`, 7-window block: left 5 axes intact 5F with balconies, right 2 axes 1-464 apartment frame 1F..5F,
+          // with stepped 1F..4F / 1F..3F rear North `1-464` panel wall & open 4F..5F apartment slabs instead of a solid black slab from 180°!)
           emitCoreFaces(west, breakX, north, south, plinthTop, bodyH, seamC);
-          emitCoreFaces(breakX, east, north, north + 0.36, plinthTop, bodyH, [0.038, 0.041, 0.048]);
-          // Partially surviving charred right corner structural column pier (`1F..4F`) framing the 7-window box
-          targetMb.addBox(east - 0.11, gy + plinthTop + 1.85 * floorStep, south - 0.11, 0.20, 3.70 * floorStep, 0.22, [0.145, 0.152, 0.162], {
-            topCol: [0.26, 0.27, 0.28], sideBotCol: [0.028, 0.030, 0.035], noBottom: true, spec: 0.06, heat: 0.0
-          });
+          emitCoreFaces(breakX, Math.min(east, breakX + 1.22), north, north + 0.22, plinthTop, plinthTop + 3.92 * floorStep, seamC);
+          emitCoreFaces(Math.min(east, breakX + 1.22), east, north, north + 0.22, plinthTop, plinthTop + 2.92 * floorStep, seamC);
           const ne1Hearths = emitOutskirtsArchitecturalBreach3D(targetMb, {
             x0: breakX, x1: east - 0.08,
             z0: north + 0.14, z1: south - 0.04,
@@ -27256,14 +27273,19 @@ export class Renderer3D {
           });
           if (Array.isArray(ne1Hearths)) outskirtsFireHearths.push(...ne1Hearths);
         } else {
-          const yBreakBase = plinthTop + 1.75 * floorStep;
+          const yBreakBase = plinthTop + 2 * floorStep;
           emitCoreFaces(west, east, north, south, plinthTop, yBreakBase, seamC);
           emitCoreFaces(west, breakX, north, south, yBreakBase, bodyH, seamC);
           emitCoreFaces(breakX, east, north, breakZ, yBreakBase, bodyH, [0.052, 0.054, 0.060]);
           const neClamp = { minX: west + 0.08, maxX: east + 0.18, minZ: north + 0.08, maxZ: south + 0.24 };
-          addPanelBreach3D(targetMb, breakX - 0.24, east - 0.04, south - 0.14, gy + yBreakBase, gy + bodyH - 0.06, seed, {
-            reverse: upperEastBreach, debris: true, layers: 3, ground: gy, clampBox: neClamp
+          const bStart = targetMb.data.length;
+          emitOutskirtsArchitecturalBreach3D(targetMb, {
+            x0: breakX, x1: east - 0.08,
+            z0: Math.max(north + 0.14, breakZ - 0.12), z1: south - 0.04,
+            baseY: gy, plinthTop, floorStep,
+            minOpenFloor: 2, floors: 5, withFire: false, sagDir: 'E', seed
           });
+          clampMbRangeXZ(targetMb, bStart, neClamp);
         }
       } else if (graphite) {
         emitCoreFaces(cx - w / 2, cx + w / 2, cz - d / 2, cz + d / 2, plinthTop, bodyH, [0.072, 0.076, 0.084]);
@@ -27306,8 +27328,15 @@ export class Renderer3D {
         const uMinFace = centerU - spanLen * 0.5;
         const stepU = spanLen / Math.max(1, nCols);
         const stairCol = hasEntranceDoor ? clamp(Math.floor(nCols * 0.36) + (seed & 1), 1, Math.max(1, nCols - 2)) : -1;
-        const east = cx > worldW;
-        const emitBalconiesOnFace = (!east || graphite || face === 'S') && !isBlindEnd && dOut <= 42.0 && nCols >= 3;
+        const isSecondaryOutFace = (face === 'N') || (face === 'W' && cx < 0) || (face === 'E' && cx > worldW);
+        const emitBalconiesOnFace = !isBlindEnd && dOut <= 42.0 && nCols >= 3;
+        const emitCompactOutBalcony = (uMid, yBot, bW, isCharred, pHashB) => {
+          const bCol = isCharred ? [0.14, 0.145, 0.152] : [[0.32, 0.33, 0.34], [0.39, 0.31, 0.23], [0.31, 0.34, 0.30], [0.42, 0.41, 0.39]][pHashB & 3];
+          const bD = 0.34, bH = 0.34;
+          const cOut = faceBaseCoord + sgn * (0.012 + bD * 0.5);
+          targetMb.addBox(isZFace ? uMid : cOut, yBot + 0.045, isZFace ? cOut : uMid, isZFace ? bW : bD, 0.09, isZFace ? bD : bW, [0.28, 0.29, 0.30], { noBottom: false, spec: 0.10 });
+          targetMb.addBox(isZFace ? uMid : cOut, yBot + 0.09 + bH * 0.5, isZFace ? cOut : uMid, isZFace ? bW : bD, bH, isZFace ? bD : bW, bCol, { topCol: [0.12, 0.13, 0.14], noBottom: true, spec: 0.11 });
+        };
         const trim = (u,y,width,height,depth,col) => {
           const a = faceBaseCoord + sgn*(0.01+depth/2);
           targetMb.addBox(isZFace?u:a,y,isZFace?a:u,isZFace?width:depth,height,isZFace?depth:width,col,{noBottom:true});
@@ -27349,10 +27378,11 @@ export class Renderer3D {
             );
             const missingRight = !leftEastBreach && hasRightEndBreach && (
               (face === 'S' && pMidU > (northBreach ? breakX : (fl === 1 ? breakX + 0.95 : fl === 2 ? breakX + 0.45 : breakX))) ||
+              (northBreach && face === 'N' && pMidU > breakX && fl >= (pMidU > (cx + w * 0.5) - 1.15 ? 3 : 4)) ||
               (face === 'E' && (northBreach ? true : pMidU > breakZ))
             );
             const avCutX = avenue5FCrater ? 40.40 : ((cx - w / 2) + (fl === 1 ? 1.65 : fl === 2 ? 2.00 : 5.05));
-            const missingTornStep = tornRoof && (avenue5FCrater ? fl >= 0 : fl >= 1) && ((face === 'S' && pMidU < avCutX) || face === 'W');
+            const missingTornStep = tornRoof && (avenue5FCrater ? fl >= 0 : fl >= 1) && (((face === 'S' || (avenue5FCrater && face === 'N')) && pMidU < avCutX) || face === 'W');
             if (missingWideNe || (missingLeftEast && fl >= (pMidU > breakZ + 1.6 && pMidU < leftBreachZ1 - 1.1 ? 1 : 2)) || (missingRight && fl >= minBreachFl) || missingTornStep) {
               continue;
             }
@@ -27381,9 +27411,7 @@ export class Renderer3D {
 
             const isNwOpenFireWin = isNwCrater && face === 'E' && !isBlindEnd && !(fl === 0 && c === stairCol) &&
               ((fl === 1 && (c === 2 || c === 3 || c === 4)) || (fl === 2 && (c === 3 || c === 4)) || (fl === 3 && c === 3));
-            const isRecessedEastWin = (east || isNwOpenFireWin) && !isBlindEnd && !(fl === 0 && c === stairCol) &&
-              !(isNwOpenFireWin ? false : (emitBalconiesOnBay && fl >= 1 && !(c === stairCol && fl >= 1) && (c + seed) % 3 === 0));
-            if (!isRecessedEastWin) {
+            if (!isNwOpenFireWin) {
               emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, pY0, pY1, pCol, 0.14, 0.01);
               emitWallPaneQuad(targetMb, face, bevelPlane, pU0, pU1, pY1 - 0.030, pY1, hiCol, 0.16, 0.01);
             }
@@ -27432,7 +27460,11 @@ export class Renderer3D {
               const trY = wBot + (wTop - wBot) * 0.66;
               emitWallPaneQuad(targetMb, face, framePlane, bwU0, bwU1, trY - 0.013, trY + 0.013, logSubC, 0.12, 0.0);
 
-              addPanelBalcony(targetMb,isZFace,sgn,faceBaseCoord,pMidU,slabBotY,bW,pHash,missing || pHash%11===0);
+              if (isSecondaryOutFace) {
+                emitCompactOutBalcony(pMidU, slabBotY, bW, missing || pHash % 11 === 0, pHash);
+              } else {
+                addPanelBalcony(targetMb,isZFace,sgn,faceBaseCoord,pMidU,slabBotY,bW,pHash,missing || pHash%11===0);
+              }
               continue;
             }
 
@@ -27456,10 +27488,10 @@ export class Renderer3D {
               emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, pY0, wY0, charPanel, 0.10, 0.0);
               emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, wY1, pY1, shadeCol(pCol, 0.36), 0.06, 0.0);
               emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, shadeCol(sillC, 0.58), 0.10, 0.0);
-              // 3D inner concrete window jambs/sill catching lively flame bounce (`heat = 0.24..0.30`)
+              // 3D inner concrete window jambs/sill catching soft warm flame bounce (`heat = 0.22..0.26`, ZERO muddy brown!)
               const revIn = outerP - 0.16;
               const rmBack = outerP - 0.42;
-              const jamLit = [158 / 255, 71 / 255, 24 / 255];
+              const jamLit = [0.46, 0.21, 0.08];
               const soffitSoot = [0.020, 0.022, 0.027];
               targetMb.addQuad([revIn, wY0, wU0], [outerP, wY0, wU0], [outerP, wY1, wU0], [revIn, wY1, wU0], jamLit, archFireMat, 0.26);
               targetMb.addQuad([outerP, wY0, wU1], [revIn, wY0, wU1], [revIn, wY1, wU1], [outerP, wY1, wU1], jamLit, archFireMat, 0.26);
@@ -27500,23 +27532,11 @@ export class Renderer3D {
               emitSootPlumeFan3D(targetMb, 'E', outerP, pMidU, wY1 - 0.03, wHalf * 1.10, hPlume * 0.88, (c - 3.0) * 0.12, seed + fl * 47 + c);
               continue;
             }
-            if (east) {
-              // Lightweight 4-quad outer concrete panel surround + recessed dark glass & sill (saves ~160 unseen box verts per window!)
-              const outerP = faceBaseCoord + sgn * 0.095;
-              emitWallPaneQuad(targetMb, face, outerP, pU0, wU0, pY0, pY1, pCol, 0.14, 0.01);
-              emitWallPaneQuad(targetMb, face, outerP, wU1, pU1, pY0, pY1, pCol, 0.14, 0.01);
-              emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, pY0, wY0, pCol, 0.14, 0.01);
-              emitWallPaneQuad(targetMb, face, outerP, wU0, wU1, wY1, pY1, pCol, 0.14, 0.01);
-              emitWallPaneQuad(targetMb, face, outerP + sgn * 0.003, pU0, pU1, pY1 - 0.030, pY1, hiCol, 0.16, 0.01);
-              emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
-              trim(pMidU, wY0 - 0.022, wHalf * 2 + 0.08, 0.042, 0.115, sillC);
-            } else {
-              emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.022, wU1 + 0.022, wY0 - 0.016, wY1 + 0.016, recessC, 0.08, 0.0);
-              emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
-              emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, sillC, 0.15, 0.0);
-            }
+            emitWallPaneQuad(targetMb, face, recessPlane, wU0 - 0.022, wU1 + 0.022, wY0 - 0.016, wY1 + 0.016, recessC, 0.08, 0.0);
+            emitWallPaneQuad(targetMb, face, glassPlane, wU0, wU1, wY0, wY1, gCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, sillPlane, wU0 - 0.024, wU1 + 0.024, wY0 - 0.032, wY0 - 0.004, sillC, 0.15, 0.0);
             if (graphite) {
-              const point=(u,h)=>isZFace?[u,h,faceBaseCoord+.101]:[faceBaseCoord-.101,h,u];
+              const point = (u, h) => isZFace ? [u, h, faceBaseCoord + sgn * 0.028] : [faceBaseCoord + sgn * 0.028, h, u];
               const scar=(u,h,a,b,lean,col)=>targetMb.addQuad(point(u-a,h),point(u+a,h),
                 point(u+lean+a*.33,h+b),point(u+lean-a*.33,h+b*.9),col,.01,0);
               if(scorchAdj) for(let k=0;k<4;k++) scar(wU0+.06+k*.105,wY1,.084,
@@ -27530,11 +27550,12 @@ export class Renderer3D {
               emitWallPaneQuad(targetMb,face,framePlane,wU0,wU1,wY1,pY1,recessC,0.06,0);
               continue;
             }
-            emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY1 - fB, wY1, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, framePlane, wU0, wU0 + fB, wY0, wY1 - fB, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, framePlane, wU1 - fB, wU1, wY0, wY1 - fB, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, framePlane, wU0 + fB, wU1 - fB, trY - 0.015, trY + 0.015, fCol, 0.14, 0.0);
-            emitWallPaneQuad(targetMb, face, framePlane, pMidU - 0.015, pMidU + 0.015, wY0, trY - 0.015, fCol, 0.14, 0.0);
+            // `recessPlane` already frames the window border cleanly; emit crisp T-transom + central mullion (`-18` verts/window!)
+            emitWallPaneQuad(targetMb, face, framePlane, wU0 + 0.01, wU1 - 0.01, trY - 0.016, trY + 0.016, fCol, 0.14, 0.0);
+            emitWallPaneQuad(targetMb, face, framePlane, pMidU - 0.016, pMidU + 0.016, wY0, trY - 0.016, fCol, 0.14, 0.0);
+            if (!isSecondaryOutFace) {
+              emitWallPaneQuad(targetMb, face, framePlane, wU0, wU1, wY1 - fB, wY1, fCol, 0.14, 0.0);
+            }
 
           }
         }
@@ -27551,10 +27572,10 @@ export class Renderer3D {
             if (pU1 - pU0 < 0.08) continue;
             const mid = (pU0 + pU1) * 0.5;
             if (lostCorner(face,mid)) continue;
-            if (avenue5FCrater && ((face === 'S' && mid < 40.40) || face === 'W')) continue;
+            if (avenue5FCrater && (((face === 'S' || face === 'N') && mid < 40.40) || face === 'W')) continue;
             if (wideNeShell && ((face === 'S' && mid < wideNeBreakX) || (face === 'W' && mid > wideNeBreakZ))) continue;
             if (leftEastBreach && face === 'E' && mid > breakZ && mid < leftBreachZ1 + 0.25) continue;
-            if (!leftEastBreach && hasRightEndBreach && ((face === 'S' && mid > breakX - 0.28) || (face === 'E' && (northBreach || mid > breakZ)))) continue;
+            if (!leftEastBreach && hasRightEndBreach && (((face === 'S' || (northBreach && face === 'N')) && mid > breakX - 0.28) || (face === 'E' && (northBreach || mid > breakZ)))) continue;
             const rawFrCol = sampleOutSlabCol(floors, c, faceSalt);
             const frCol = graphite ? shadeCol(rawFrCol, 0.72) : rawFrCol;
             emitWallPaneQuad(targetMb, face, slabPlane, pU0, pU1, frY0, frY1, frCol, 0.14, 0.01);
@@ -27565,24 +27586,16 @@ export class Renderer3D {
         }
       };
 
-      // Step 4.4 + 5.1f-bis: Strictly cull unseen rear (-Z), far left (-X), and far right (+X) outer walls!
+      // Emit full 360-degree 1-464 precast panel facades (`S, N, E, W`) on every near outskirts block (ZERO flat blank grey boxes or missing backs!)
       emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, false, !graphite && !wideNeShell, 709);
-      if (!cullRearN && cx < worldW) {
+      if (!cullRearN) {
         emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, false, false, 701);
       }
-      if (!cullOuterE) {
-        if (cx <= worldW || graphite) {
-          emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, isEndWallX, false, 727);
-        } else {
-          emitWallPaneQuad(targetMb, 'E', cx + w * 0.5 + 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
-        }
+      if (!cullOuterE && !avenue5FCrater) {
+        emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, isEndWallX, false, 727);
       }
-      if (!cullOuterW) {
-        if (cx >= -1.8 && d < 20) {
-          emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, !wideNeShell && !graphite && isEndWallX, false, 719);
-        } else {
-          emitWallPaneQuad(targetMb, 'W', cx - w * 0.5 - 0.008, cz - d * 0.5, cz + d * 0.5, gy + plinthTop, gy + bodyH, wallAltC, 0.12, 0.01);
-        }
+      if (!cullOuterW && !avenue5FCrater) {
+        emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, !wideNeShell && !graphite && isEndWallX, false, 719);
       }
 
       if (!tornRoof || avenue5FCrater) emitRoof();
@@ -27641,10 +27654,14 @@ export class Renderer3D {
       cutPlinthMb.addBox(x0 + gap * 0.5, (gy + 0.42) / 2, cz, gap, 0.44 - gy, d, [0.19, 0.20, 0.21], { noBottom: true });
 
       if (!avenueCorner) {
-        addPanelBreach3D(cutFullMb, x0 + 0.12, end + 0.02, z1 - 0.19, gy + 0.5 + step, gy + PANEL_WALL_H, seed, {
-          reverse: true, debris: x0 > 38.0, ground: gy, layers: 2,
-          clampBox: { minX: Math.max(36.25, x0 + 0.08), maxX: x1 - 0.08, minZ: z0 + 0.08, maxZ: z1 + 0.18 }
+        const bStart = cutFullMb.data.length;
+        emitOutskirtsArchitecturalBreach3D(cutFullMb, {
+          x0: Math.max(36.25, x0 + 0.10), x1: end + 0.04,
+          z0: z0 + 0.16, z1: z1 - 0.08,
+          baseY: gy, plinthTop: 0.50, floorStep: step,
+          minOpenFloor: 1, floors: 4, withFire: false, sagDir: 'W', seed
         });
+        clampMbRangeXZ(cutFullMb, bStart, { minX: Math.max(36.25, x0 + 0.08), maxX: x1 - 0.08, minZ: z0 + 0.08, maxZ: z1 + 0.18 });
       }
       // Fit the standing wing's original projecting loggias to the same
       // plinth as the broken stack. Preserve the relative rail depths.
@@ -27708,12 +27725,7 @@ export class Renderer3D {
     this._step45OutskirtsWrecks = [];
     const wrecks = new MeshBuilder3D();
     if (state.scenarioId === 'bakhmut' || state.scenarioId === 'bakhmut_polygon') {
-      const leftSedanClamp = { maxX: -0.05, minZ: 21.3, maxZ: worldH - 0.30 };
       const rightClamp = { minX: worldW + 0.08, minZ: 12.2, maxZ: worldH - 0.30 };
-
-      const w1bx = -5.40, w1bz = 23.18;
-      emitBurntSovietWreck3D(wrecks, w1bx, outerGroundY(w1bx, w1bz) + 0.024, w1bz, 0.44, 'sedan', 0.92, 4504, leftSedanClamp);
-      this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'left_crosswalk_shoulder', wx: w1bx, wz: w1bz });
 
       const w2x = worldW + 1.32, w2z = 15.02;
       emitBurntSovietWreck3D(wrecks, w2x, outerGroundY(w2x, w2z) + 0.022, w2z, 1.94, 'uaz_van', 0.88, 4503, rightClamp);
@@ -27722,7 +27734,6 @@ export class Renderer3D {
       const w3x = worldW + 4.45, w3z = 21.18;
       emitBurntSovietWreck3D(wrecks, w3x, outerGroundY(w3x, w3z) + 0.022, w3z, -0.39, 'damaged_sand_sedan', 0.98, 4519, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
-
     }
 
     // Step 4a (Section 2): Muted Dark-Grey 5-Story Outskirts 1-464 Panel Block (`wx = 46.80..68.00 m, wz = +9.60..+19.80 m`)
@@ -27744,7 +27755,8 @@ export class Renderer3D {
       const parTop   = wallS;
 
       addFloorPlanCap3D(plinthMb, x0, x1, z0, z1, {});
-      plinthMb.addBox(cx, (gy + 0.42) * 0.5, cz, w, 0.44 - gy, d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
+      const plBotE = gy - 0.36;
+      plinthMb.addBox(cx, (plBotE + 0.44) * 0.5, cz, w, 0.44 - plBotE, d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
 
       emitCourtFacades3D(fullMb,x0,x1,z0,z1,gy+plinthTop,floorStep,yRoof);
 
@@ -28246,7 +28258,7 @@ export class Renderer3D {
     ];
     for (let ci = 0; ci < craterCandidates.length; ci++) {
       const cc = craterCandidates[ci];
-      if (westStreet && (cc.z < 0 || cc.x < -2)) continue;
+      if (westStreet && (cc.z < 0 || cc.x < -2 || cc.x > worldW + 5)) continue;
       emitScorchedCrater(cc.x, cc.z, cc.r, cc.s);
     }
 
@@ -37717,7 +37729,7 @@ export class Renderer3D {
         : (def?.chassis === 'air_high' ? 2.15 :
           def?.chassis === 'air_low' ? 1.25 :
           def?.chassis === 'naval' ? -0.14 :
-          (def?.chassis === 'foot' || def?.chassis === 'uav_crew' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar') ? 0.0 : 0.02);
+          (def?.chassis === 'foot' || def?.chassis === 'uav_crew' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber' || u.typeId === 'mor' || u.typeId === 'mortar' || u.typeId === 'ew') ? 0.0 : 0.02);
 
       const isOnBridge = Boolean(
         (march && (getTile(state, march.path[march.segIdx]?.x, march.path[march.segIdx]?.y)?.type === 'bridge' ||
@@ -37793,8 +37805,8 @@ export class Renderer3D {
       const isRoofGarrisonFoot = Boolean(isGarrison && (def?.chassis === 'foot' || u.typeId === 'fpv' || u.typeId === 'fpv_fiber'));
       // When cutaway interior is active (`showInteriorSquad`), NEVER sink soldiers -0.25m into floor slab or hide 3/5 models!
       const isBldgRoofCover = Boolean(isRoofGarrisonFoot && tile && tile.type !== 'ruins' && !march && !showInteriorSquad);
-      // Honest armor proportions vs ~1.75m foot fighters (1.12x tracked/wheeled mass while staying cleanly inside 2u street lanes)
-      let gScale = (def?.chassis === 'tracked' || def?.chassis === 'wheeled') ? 1.12 : 1.0;
+      // Honest armor proportions vs ~1.80m foot fighters (1.12x tracked/wheeled mass while staying cleanly inside 2u street lanes; EW tripod excluded!)
+      let gScale = ((def?.chassis === 'tracked' || def?.chassis === 'wheeled') && u.typeId !== 'ew') ? 1.12 : 1.0;
       // Building garrison infantry: place ONLY 2 soldiers recessed behind the frontline rooftop parapet edge
       // facing strictly toward the opposing frontline (ZERO 5-soldier standing crowd in the open middle of the roof!).
       if (isBldgRoofCover && !worldSoldierPoses) {
@@ -38027,16 +38039,10 @@ export class Renderer3D {
       // Stage 2.23c (223v): Exclude static fortifications (`hq_bunker`, `def.staticObj`) from `isFootUnit` so `hq_bunker`
       // NEVER jumps between `1.60x` Overview infantry scale and `1.00x` SquadCam scale during camera transitions!
       const isFootUnit = Boolean((def?.chassis === 'foot' && !def?.staticObj && !isHqBunkerUnit) || isTacticalSpecialCrew);
-      // Stage 2.10v Node 2.2 + Stage 2.23s/2.23t Node 1: Boost 3D compact infantry scale in Bakhmut Overview (1.60x);
-      // tactical 2-man FPV & 82-mm 2B14 mortar crews (`fpv`, `fpv_fiber`, `mor`) and `hq_bunker` stay at true 1:1 world-meter scale (1.0x)!
-      // Stage 2.23w: Smoothly interpolate Bakhmut Overview infantry/EW scale by squadBlend (0 -> 1) so soldiers NEVER pop-shrink on frame 1!
+      // Astra 3: Strict single 1:1 unified physical human scale across ALL infantry, mortar, UAV, EW & enemy troops in Overview & SquadCam!
       const sqBlendScale = clamp(this._squadBlend || 0, 0, 1);
-      const ovInfantryScale = (!isTacticalSpecialCrew && isFootUnit && state.scenarioId === 'bakhmut' && !stagedPose && !panPose)
-        ? lerp(1.60, 1.0, sqBlendScale)
-        : 1.0;
-      const ovEwScale = (u.typeId === 'ew' && state.scenarioId === 'bakhmut' && !stagedPose && !panPose)
-        ? lerp(1.22, 1.0, sqBlendScale)
-        : 1.0;
+      const ovInfantryScale = 1.0;
+      const ovEwScale = 1.0;
       const inSqCamScaleNow = sqBlendScale >= 0.5;
       if (isFootUnit && u.team === 'player') {
         this._lastOverviewInfantryScale = ovInfantryScale;
@@ -39309,28 +39315,28 @@ export class Renderer3D {
           }
         }
       }
-      // Stage 2.23s Node 1: Zero-GC live micro-breathing, torso lean & ready-state rotor micro-twitch for 3D FPV operator crews
-      if (!usedCachedUnitMats && isMobileUavCrew && directSlotMats && Array.isArray(rig.nodes)) {
+      // Stage 2.23s Node 1 + Astra 3: Zero-GC live micro-breathing, torso lean & ready-state rotor micro-twitch for 3D FPV & EW operator crews
+      if (!usedCachedUnitMats && (isMobileUavCrew || u.typeId === 'ew') && directSlotMats && Array.isArray(rig.nodes)) {
         const uSeed = (u.uid || 1) * 1.37;
-        const moveBobY = march ? (Math.abs(Math.sin(timeSec * 11.2 + uSeed)) * 0.032) : 0.0;
+        const moveBobY = march ? (Math.abs(Math.sin(timeSec * 11.2 + uSeed)) * 0.014) : 0.0;
         const tmpUavLocal = this._scratchThrowLocalMat;
         for (let uni = 0; uni < rig.nodes.length; uni++) {
           const und = rig.nodes[uni];
           if (!und) continue;
           const pIdxU = rig._parentIdx ? rig._parentIdx[uni] : -1;
           const pMatU = pIdxU >= 0 ? directSlotMats[pIdxU] : rootMat;
-          if (und.name === 'operator_pilot_torso') {
+          if (und.name === 'operator_pilot_torso' || und.name === 'ew_operator_torso') {
             const br1 = Math.sin(timeSec * 1.95 + uSeed);
             const sway1 = Math.sin(timeSec * 0.78 + uSeed * 0.7);
             mat4TRS(
               und.pivot[0],
-              und.pivot[1] + br1 * 0.0045 + moveBobY,
+              und.pivot[1] + br1 * 0.0018 + moveBobY,
               und.pivot[2],
-              und.baseRot[0] + sway1 * 0.012,
-              und.baseRot[1] + sway1 * 0.022,
-              und.baseRot[2] + br1 * 0.020,
+              und.baseRot[0] + sway1 * 0.010,
+              und.baseRot[1] + sway1 * 0.018,
+              und.baseRot[2] + br1 * 0.014,
               1.0,
-              1.0 + br1 * 0.008,
+              1.0 + br1 * 0.006,
               1.0,
               tmpUavLocal
             );
@@ -39340,13 +39346,13 @@ export class Renderer3D {
             const nod2 = Math.sin(timeSec * 0.62 + uSeed + 1.10);
             mat4TRS(
               und.pivot[0],
-              und.pivot[1] + br2 * 0.0042 + moveBobY,
+              und.pivot[1] + br2 * 0.0017 + moveBobY,
               und.pivot[2],
               und.baseRot[0],
-              und.baseRot[1] + nod2 * 0.036,
-              und.baseRot[2] + br2 * 0.018,
+              und.baseRot[1] + nod2 * 0.026,
+              und.baseRot[2] + br2 * 0.013,
               1.0,
-              1.0 + br2 * 0.007,
+              1.0 + br2 * 0.006,
               1.0,
               tmpUavLocal
             );
@@ -39373,7 +39379,7 @@ export class Renderer3D {
       // Stage 2.23t Node 1: Zero-GC live micro-breathing & elastic 82-mm 2B14 firing recoil + loader duck kinematics
       if (!usedCachedUnitMats && isMobileMortarCrew && directSlotMats && Array.isArray(rig.nodes)) {
         const mSeed = (u.uid || 1) * 1.53;
-        const moveBobM = march ? (Math.abs(Math.sin(timeSec * 10.8 + mSeed)) * 0.028) : 0.0;
+        const moveBobM = march ? (Math.abs(Math.sin(timeSec * 10.8 + mSeed)) * 0.012) : 0.0;
         let recoilEnvM = 0.0;
         let axialRecoilM = 0.0;
         let duckEnvM = 0.0;
@@ -39387,7 +39393,7 @@ export class Renderer3D {
             recoilEnvM = pF < 0.16
               ? (pF / 0.16)
               : (Math.pow(1.0 - (pF - 0.16) / 0.84, 2.0) * (1.0 + 0.25 * Math.sin(((pF - 0.16) / 0.84) * Math.PI)));
-            axialRecoilM = 0.095 * clamp(recoilEnvM, 0, 1.04);
+            axialRecoilM = 0.036 * clamp(recoilEnvM, 0, 1.04);
             duckEnvM = pF < 0.14
               ? (pF / 0.14)
               : Math.pow(1.0 - (pF - 0.14) / 0.86, 1.45);
@@ -39410,12 +39416,12 @@ export class Renderer3D {
           const pMatM = pIdxM >= 0 ? directSlotMats[pIdxM] : rootMat;
           if (mnd.name === 'mortar_tube') {
             mat4TRS(
-              mnd.pivot[0] - COS_63 * axialRecoilM * 1.18,
-              mnd.pivot[1] - SIN_63 * axialRecoilM * 1.18,
+              mnd.pivot[0] - COS_63 * axialRecoilM * 1.15,
+              mnd.pivot[1] - SIN_63 * axialRecoilM * 1.15,
               mnd.pivot[2],
               mnd.baseRot[0],
               mnd.baseRot[1],
-              mnd.baseRot[2] - recoilEnvM * 0.068,
+              mnd.baseRot[2] - recoilEnvM * 0.055,
               1.0,
               1.0,
               1.0,
@@ -39424,14 +39430,14 @@ export class Renderer3D {
             mat4Mul(pMatM, tmpMorLocal, directSlotMats[mni]);
           } else if (mnd.name === 'mortar_bipod') {
             mat4TRS(
-              mnd.pivot[0] - 0.022 * recoilEnvM,
-              mnd.pivot[1] - 0.036 * recoilEnvM,
+              mnd.pivot[0] - 0.009 * recoilEnvM,
+              mnd.pivot[1] - 0.014 * recoilEnvM,
               mnd.pivot[2],
               mnd.baseRot[0],
               mnd.baseRot[1],
-              mnd.baseRot[2] - 0.042 * recoilEnvM,
+              mnd.baseRot[2] - 0.036 * recoilEnvM,
               1.0,
-              1.0 - 0.028 * recoilEnvM,
+              1.0 - 0.024 * recoilEnvM,
               1.0,
               tmpMorLocal
             );
@@ -39453,7 +39459,7 @@ export class Renderer3D {
           } else if (mnd.name === 'mortar_baseplate') {
             mat4TRS(
               mnd.pivot[0],
-              mnd.pivot[1] - 0.014 * recoilEnvM,
+              mnd.pivot[1] - 0.005 * recoilEnvM,
               mnd.pivot[2],
               mnd.baseRot[0],
               mnd.baseRot[1],
@@ -39468,14 +39474,14 @@ export class Renderer3D {
             const brG = Math.sin(timeSec * 1.92 + mSeed);
             const swG = Math.sin(timeSec * 0.74 + mSeed * 0.8);
             mat4TRS(
-              mnd.pivot[0] - 0.018 * duckEnvM,
-              mnd.pivot[1] + brG * 0.0045 - 0.025 * duckEnvM + moveBobM,
+              mnd.pivot[0] - 0.008 * duckEnvM,
+              mnd.pivot[1] + brG * 0.0018 - 0.010 * duckEnvM + moveBobM,
               mnd.pivot[2],
               mnd.baseRot[0] + swG * 0.010,
-              mnd.baseRot[1] + swG * 0.020,
-              mnd.baseRot[2] + brG * 0.018 - 0.09 * duckEnvM,
+              mnd.baseRot[1] + swG * 0.018,
+              mnd.baseRot[2] + brG * 0.014 - 0.08 * duckEnvM,
               1.0,
-              1.0 + brG * 0.007,
+              1.0 + brG * 0.006,
               1.0,
               tmpMorLocal
             );
@@ -39484,14 +39490,14 @@ export class Renderer3D {
             const brL = Math.sin(timeSec * 1.76 + mSeed + 1.9);
             const swL = Math.sin(timeSec * 0.68 + mSeed + 1.1);
             mat4TRS(
-              mnd.pivot[0] - 0.055 * duckEnvM,
-              mnd.pivot[1] + brL * 0.0044 - 0.078 * duckEnvM + moveBobM,
+              mnd.pivot[0] - 0.022 * duckEnvM,
+              mnd.pivot[1] + brL * 0.0018 - 0.028 * duckEnvM + moveBobM,
               mnd.pivot[2],
               mnd.baseRot[0],
-              mnd.baseRot[1] + swL * 0.024 - 0.14 * duckEnvM,
-              mnd.baseRot[2] + brL * 0.018 - 0.34 * duckEnvM,
+              mnd.baseRot[1] + swL * 0.020 - 0.12 * duckEnvM,
+              mnd.baseRot[2] + brL * 0.014 - 0.28 * duckEnvM,
               1.0,
-              1.0 + brL * 0.007,
+              1.0 + brL * 0.006,
               1.0,
               tmpMorLocal
             );
@@ -40282,7 +40288,7 @@ export class Renderer3D {
               armRx = 0.10 * sR;
             }
             const armMat = this._throwArmMatRing[(this._throwArmMatCursor++) & 3];
-            mat4TRS(-0.006, 0.190, 0.067, armRx, armRy, armRz, 1.0, 1.0, 1.0, this._scratchThrowLocalMat);
+            mat4TRS(-0.006 * UNIFIED_SOLDIER_SCALE, 0.190 * UNIFIED_SOLDIER_SCALE, 0.067 * UNIFIED_SOLDIER_SCALE, armRx, armRy, armRz, 1.0, 1.0, 1.0, this._scratchThrowLocalMat);
             mat4Mul(model, this._scratchThrowLocalMat, armMat);
             pushUnitDraw(
               armBuf,
@@ -47582,27 +47588,12 @@ export class Renderer3D {
 // ═══════════════════════════════════════════════════════════════════════════
 
 function buildTacticalFpvOperatorCrewRig3D(pal, faction = 'blue', isFiber = false) {
-  const isAllied = faction !== 'red';
-  const UNIFORM_JACKET = isAllied ? [0.156, 0.188, 0.132] : [0.136, 0.148, 0.168];
-  const UNIFORM_PANTS = isAllied ? [0.138, 0.166, 0.114] : [0.114, 0.124, 0.142];
-  const PLATE_VEST = isAllied ? [0.192, 0.224, 0.154] : [0.088, 0.096, 0.110];
-  const POUCH_COL = isAllied ? [0.104, 0.124, 0.088] : [0.104, 0.114, 0.128];
-  const HELMET_COL = isAllied ? [0.168, 0.198, 0.136] : [0.112, 0.122, 0.140];
   const BOOT_DARK = [0.070, 0.074, 0.078];
-  const KNEE_PAD = [0.074, 0.080, 0.086];
-  const GLOVE_DARK = [0.068, 0.074, 0.078];
-  const SKIN_MUTED = [0.072, 0.080, 0.076]; // Enclosed charcoal-olive tactical balaclava (zero bare beige mannequin neck!)
-  const IFF_BAND = isAllied ? (pal?.iff || [0.16, 0.54, 0.84]) : (pal?.iff || [0.76, 0.22, 0.20]);
-
   const GOGGLE_HOUSING = [0.052, 0.056, 0.064];
-  const GOGGLE_STRAP = [0.09, 0.10, 0.11];
   const GOGGLE_GLINT_TEAL = [0.16, 0.44, 0.46];
-  const GOGGLE_GLINT_AMBER = [0.54, 0.38, 0.15];
-
   const RC_GRAPHITE = [0.11, 0.12, 0.14];
   const RC_TRIM = [0.22, 0.24, 0.27];
   const STICK_METAL = [0.50, 0.54, 0.58];
-
   const CASE_OLIVE = [0.15, 0.19, 0.13];
   const CASE_GRAPHITE = [0.10, 0.11, 0.125];
   const STEEL_DARK = [0.13, 0.14, 0.16];
@@ -47615,274 +47606,176 @@ function buildTacticalFpvOperatorCrewRig3D(pal, faction = 'blue', isFiber = fals
   const PG7_OLIVE = [0.20, 0.25, 0.15];
   const LIPO_PACK = [0.13, 0.15, 0.19];
 
-  // ── 1. Operator #1 (FPV Pilot): deep tactical kneel (~1.12m tall), FPV goggles + RC controller in both hands ──
+  const crewHipY = COMPACT_SOLDIER_METRICS.kneelCrewHipY * UNIFIED_SOLDIER_SCALE;
+
+  // ── 1. Operator #1 (FPV Pilot): unified 6B47/6B45/VKPO kneeling anatomy (~0.408m = 69% of standing), FPV goggles + RC controller ──
   const pilotLegs = new MeshBuilder3D();
-  // Front left leg bent forward, boot flat at y = 0.000
-  pilotLegs.addBox(0.14, 0.032, -0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
-  pilotLegs.addSmoothCapsule([0.11, 0.06, -0.09], [0.14, 0.34, -0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
-  pilotLegs.addBeveledBox(0.165, 0.34, -0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
-  pilotLegs.addSmoothCapsule([0.13, 0.35, -0.09], [-0.02, 0.44, -0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  // Rear right leg kneeling on asphalt knee-pad at y = 0.000..0.075, rear boot toe braced behind
-  pilotLegs.addBeveledBox(0.06, 0.038, 0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
-  pilotLegs.addSmoothCapsule([0.05, 0.06, 0.095], [-0.02, 0.43, 0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  pilotLegs.addSmoothCapsule([0.04, 0.055, 0.095], [-0.24, 0.065, 0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
-  pilotLegs.addBox(-0.27, 0.062, 0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
-  // Pelvis & tactical gun belt
-  pilotLegs.addBeveledBox(-0.01, 0.44, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: CASE_GRAPHITE, spec: 0.06, heat: 0.78 });
-
+  pilotLegs.addKneelingCrewLegs3D(pal, { leadSide: -1 });
   const pilotTorso = new MeshBuilder3D();
-  // Forward-leaning jacket torso (pivot at y = 0.46 -> crown reaches ~1.12m)
-  pilotTorso.addBeveledBox(0.03, 0.19, 0.0, 0.19, 0.34, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.16, spec: 0.05, heat: 0.84 });
-  // Ballistic plate carrier + front/back SAPI plates + 3 mag pouches + shoulder straps
-  pilotTorso.addBeveledBox(0.045, 0.20, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.16, spec: 0.08, heat: 0.65 });
-  for (let pi = -1; pi <= 1; pi++) {
-    pilotTorso.addBeveledBox(0.155, 0.14, pi * 0.068, 0.048, 0.096, 0.056, POUCH_COL, 0.008, { rotZ: -0.16, spec: 0.07 });
-  }
-  pilotTorso.addBox(0.135, 0.27, -0.075, 0.038, 0.055, 0.045, CASE_GRAPHITE, { rotZ: -0.16, spec: 0.22 }); // PTT radio
-  // Compact radio/battery assault pack on back
-  pilotTorso.addBeveledBox(-0.085, 0.21, 0.0, 0.085, 0.22, 0.19, POUCH_COL, 0.016, { rotZ: -0.16, spec: 0.07 });
-  // Neck + lower jaw + ballistic FAST helmet (crown at 0.46 + 0.66 = 1.12 m!)
-  pilotTorso.addCylinder(0.065, 0.39, 0.0, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
-  pilotTorso.addSmoothEllipsoid(0.085, 0.48, 0.0, 0.092, 0.102, 0.086, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
-  pilotTorso.addSmoothEllipsoid(0.078, 0.545, 0.0, 0.112, 0.108, 0.106, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
-  // Tactical helmet strap & ear-cup comms
-  pilotTorso.addBox(0.075, 0.50, 0.0, 0.21, 0.028, 0.218, GOGGLE_STRAP, { rotZ: -0.08, spec: 0.12 });
-  pilotTorso.addCylinder(0.072, 0.485, -0.102, 0.036, 0.036, 0.032, 'z', 8, CASE_GRAPHITE, { spec: 0.20 });
-  pilotTorso.addCylinder(0.072, 0.485,  0.102, 0.036, 0.036, 0.032, 'z', 8, CASE_GRAPHITE, { spec: 0.20 });
-  // Lowered bulky FPV video goggles over eyes + muted teal-amber optical lens glint + dual VRX patch/stub antennas
-  pilotTorso.addBeveledBox(0.188, 0.492, 0.0, 0.105, 0.074, 0.168, GOGGLE_HOUSING, 0.012, { rotZ: -0.10, spec: 0.26, heat: 0.62 });
-  pilotTorso.addBox(0.242, 0.490, -0.042, 0.012, 0.036, 0.056, GOGGLE_GLINT_TEAL, { rotZ: -0.10, spec: 0.58, heat: 0.70 });
-  pilotTorso.addBox(0.242, 0.490,  0.042, 0.012, 0.036, 0.056, GOGGLE_GLINT_AMBER, { rotZ: -0.10, spec: 0.58, heat: 0.70 });
-  pilotTorso.addBox(0.218, 0.542, -0.055, 0.028, 0.034, 0.034, RC_TRIM, { spec: 0.34 }); // left diversity patch
-  pilotTorso.addCylinder(0.212, 0.565, 0.058, 0.008, 0.007, 0.072, 'y', 6, RC_GRAPHITE, { spec: 0.36 }); // right omni stub
-  // Both arms + IFF armband holding RC controller in front of chest
-  for (const side of [-1, 1]) {
-    const shZ = side * 0.158;
-    const elbZ = side * 0.165;
-    const hndZ = side * 0.088;
-    pilotTorso.addSmoothCapsule([0.04, 0.31, shZ], [0.12, 0.16, elbZ], 0.048, 0.042, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-    if (side < 0) {
-      pilotTorso.addCylinder(0.075, 0.245, shZ * 1.01, 0.051, 0.049, 0.044, 'y', 8, IFF_BAND, { rotX: side * 0.12, spec: 0.10 });
-    }
-    pilotTorso.addSmoothCapsule([0.12, 0.16, elbZ], [0.25, 0.20, hndZ], 0.040, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-    pilotTorso.addBeveledBox(0.265, 0.205, hndZ, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
-  }
-  // Graphite RC transmitter controller (`аппаратура`) with gimbals, sticks & dual antennas
-  pilotTorso.addBeveledBox(0.285, 0.215, 0.0, 0.095, 0.046, 0.185, RC_GRAPHITE, 0.010, { rotZ: 0.32, spec: 0.30, heat: 0.54 });
-  pilotTorso.addBox(0.292, 0.238, 0.0, 0.042, 0.010, 0.058, GOGGLE_GLINT_TEAL, { rotZ: 0.32, spec: 0.48 });
-  for (const sz of [-0.052, 0.052]) {
-    pilotTorso.addCylinder(0.295, 0.242, sz, 0.018, 0.020, 0.012, 'y', 8, RC_TRIM, { spec: 0.40 });
-    pilotTorso.addCylinder(0.304, 0.266, sz, 0.0045, 0.005, 0.044, 'y', 6, STICK_METAL, { rotZ: -0.22, spec: 0.65 });
-  }
-  pilotTorso.addSmoothCapsule([0.325, 0.235, -0.032], [0.385, 0.335, -0.058], 0.005, 0.0035, 5, RC_GRAPHITE, { spec: 0.38 });
-  pilotTorso.addSmoothCapsule([0.325, 0.235,  0.032], [0.385, 0.335,  0.058], 0.005, 0.0035, 5, RC_GRAPHITE, { spec: 0.38 });
+  pilotTorso.addKneelingCrewTorso3D(pal, {
+    fpvGoggles: true,
+    rcController: true,
+    assaultBackpack: true
+  });
 
-  // ── 2. Operator #2 (Navigator / Ordnance Tech): kneeling on one knee sideways-rear, headset, slung AK-74M ──
+  // ── 2. Operator #2 (Navigator / Ordnance Tech): unified 6B47/6B45/VKPO kneeling anatomy (~0.408m), headset, slung AK-74M ──
   const navLegs = new MeshBuilder3D();
-  // Right leg planted forward, boot flat at y = 0.000
-  navLegs.addBox(0.15, 0.032, 0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
-  navLegs.addSmoothCapsule([0.12, 0.06, 0.09], [0.15, 0.35, 0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
-  navLegs.addBeveledBox(0.175, 0.35, 0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
-  navLegs.addSmoothCapsule([0.14, 0.36, 0.09], [-0.02, 0.45, 0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  // Left knee kneeling on asphalt pad at y = 0.000
-  navLegs.addBeveledBox(0.05, 0.038, -0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
-  navLegs.addSmoothCapsule([0.04, 0.06, -0.095], [-0.02, 0.44, -0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  navLegs.addSmoothCapsule([0.03, 0.055, -0.095], [-0.24, 0.065, -0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
-  navLegs.addBox(-0.27, 0.062, -0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
-  navLegs.addBeveledBox(-0.01, 0.45, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: CASE_GRAPHITE, spec: 0.06, heat: 0.78 });
-
+  navLegs.addKneelingCrewLegs3D(pal, { leadSide: 1 });
   const navTorso = new MeshBuilder3D();
-  navTorso.addBeveledBox(0.025, 0.195, 0.0, 0.185, 0.345, 0.285, UNIFORM_JACKET, 0.024, { rotZ: -0.13, spec: 0.05, heat: 0.84 });
-  navTorso.addBeveledBox(0.04, 0.205, 0.0, 0.215, 0.26, 0.245, PLATE_VEST, 0.020, { rotZ: -0.13, spec: 0.08, heat: 0.65 });
-  for (let pi = -1; pi <= 1; pi += 2) {
-    navTorso.addBeveledBox(0.148, 0.145, pi * 0.058, 0.046, 0.094, 0.058, POUCH_COL, 0.008, { rotZ: -0.13, spec: 0.07 });
-  }
-  // Head + FAST helmet + active tactical headset with boom mic (crown at ~1.15m)
-  navTorso.addCylinder(0.058, 0.395, 0.0, 0.052, 0.058, 0.08, 'y', 8, SKIN_MUTED, { spec: 0.08, heat: 0.92 });
-  navTorso.addSmoothEllipsoid(0.078, 0.488, 0.0, 0.090, 0.102, 0.085, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.08, heat: 0.94 });
-  navTorso.addSmoothEllipsoid(0.072, 0.555, 0.0, 0.110, 0.106, 0.104, HELMET_COL, { rings: 5, segs: 12, spec: 0.14, heat: 0.45 });
-  navTorso.addCylinder(0.068, 0.495, -0.104, 0.040, 0.040, 0.036, 'z', 8, CASE_GRAPHITE, { spec: 0.24 });
-  navTorso.addCylinder(0.068, 0.495,  0.104, 0.040, 0.040, 0.036, 'z', 8, CASE_GRAPHITE, { spec: 0.24 });
-  navTorso.addSmoothCapsule([0.075, 0.485, -0.104], [0.165, 0.455, -0.035], 0.005, 0.004, 4, RC_GRAPHITE, { spec: 0.30 });
-  // Slung AK-74M assault rifle diagonally across back
-  navTorso.addBox(-0.095, 0.22, 0.01, 0.044, 0.34, 0.068, CASE_GRAPHITE, { rotX: 0.52, rotZ: 0.14, spec: 0.34 }); // receiver
-  navTorso.addCylinder(-0.115, 0.40, 0.13, 0.011, 0.012, 0.28, 'y', 6, STEEL_DARK, { rotX: 0.52, rotZ: 0.14, spec: 0.42 }); // barrel
-  navTorso.addBox(-0.088, 0.05, -0.10, 0.036, 0.18, 0.062, [0.16, 0.12, 0.10], { rotX: 0.52, rotZ: 0.14, spec: 0.18 }); // stock
-  navTorso.addBox(-0.132, 0.21, -0.01, 0.065, 0.036, 0.13, [0.22, 0.13, 0.09], { rotX: 0.52, rotY: 0.25, spec: 0.22 }); // magazine
-  // Arms tending ground station & launch pad
-  navTorso.addSmoothCapsule([0.035, 0.31, -0.155], [0.16, 0.17, -0.145], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  navTorso.addSmoothCapsule([0.16, 0.17, -0.145], [0.30, 0.10, -0.085], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  navTorso.addBeveledBox(0.315, 0.095, -0.08, 0.050, 0.042, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
-  navTorso.addSmoothCapsule([0.035, 0.31, 0.155], [0.12, 0.16, 0.16], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  navTorso.addCylinder(0.072, 0.245, 0.158, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotX: 0.12, spec: 0.10 });
-  navTorso.addSmoothCapsule([0.12, 0.16, 0.16], [0.22, 0.12, 0.07], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  navTorso.addBeveledBox(0.235, 0.115, 0.062, 0.050, 0.042, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+  navTorso.addKneelingCrewTorso3D(pal, {
+    gogglesOnBrow: true,
+    slungCarbine: true,
+    leftHand: [0.156, 0.052, -0.044],
+    rightHand: [0.132, 0.060, 0.038]
+  });
 
-  // ── 3. Open Rugged Military Ground Control Hardcase + Telemetry Screen (uEmissive <= 0.14) + Spare Ammo/LiPos ──
+  // ── 3. Open Rugged Military Ground Control Hardcase + Telemetry Screen (minY = 0.0000, proportional to unified human scale!) ──
   const gcsCase = new MeshBuilder3D();
-  // Lower rugged olive/graphite hardcase seated strictly at y = 0.000
-  gcsCase.addBeveledBox(0.05, 0.065, 0.02, 0.36, 0.13, 0.44, CASE_OLIVE, 0.016, { rotY: 0.05, spec: 0.18, heat: 0.45 });
-  gcsCase.addBox(0.05, 0.128, 0.02, 0.32, 0.018, 0.39, CASE_GRAPHITE, { rotY: 0.05, spec: 0.24, heat: 0.50 });
-  // Control switches, DVR deck & umbilical cables
-  gcsCase.addBox(0.01, 0.140, -0.07, 0.14, 0.018, 0.15, RC_TRIM, { rotY: 0.05, spec: 0.35 });
-  gcsCase.addBox(0.03, 0.142,  0.09, 0.12, 0.022, 0.12, LIPO_PACK, { rotY: 0.05, spec: 0.26 });
-  // Open hinged lid angled back toward operators (~110 deg -> faces -X toward operators & upper camera)
-  gcsCase.addBeveledBox(0.21, 0.235, 0.02, 0.042, 0.25, 0.43, CASE_OLIVE, 0.012, { rotY: 0.05, rotZ: -0.34, spec: 0.18 });
-  gcsCase.addBox(0.192, 0.235, 0.02, 0.016, 0.21, 0.38, CASE_GRAPHITE, { rotY: 0.05, rotZ: -0.34, spec: 0.20 });
-  // Ordnance tarp mat beside hardcase with spare PG-7VL warhead & 2 spare 6S LiPo battery packs
-  gcsCase.addBox(0.06, 0.008, 0.39, 0.38, 0.016, 0.24, [0.14, 0.16, 0.13], { rotY: -0.08, spec: 0.05 });
-  gcsCase.addCylinder(0.04, 0.048, 0.35, 0.030, 0.038, 0.25, 'x', 8, PG7_OLIVE, { rotY: -0.06, spec: 0.22 });
-  gcsCase.addCylinder(0.18, 0.048, 0.34, 0.010, 0.030, 0.07, 'x', 8, COPPER_LINER, { rotY: -0.06, spec: 0.46 });
-  gcsCase.addBeveledBox(-0.04, 0.038, 0.45, 0.11, 0.046, 0.055, LIPO_PACK, 0.006, { rotY: 0.12, spec: 0.24 });
-  gcsCase.addBeveledBox( 0.09, 0.038, 0.46, 0.11, 0.046, 0.055, LIPO_PACK, 0.006, { rotY: -0.10, spec: 0.24 });
+  gcsCase.addBeveledBox(0.02, 0.028, 0.01, 0.15, 0.056, 0.19, CASE_OLIVE, 0.007, { rotY: 0.05, noBottom: true, spec: 0.18, heat: 0.45 });
+  gcsCase.addBox(0.02, 0.055, 0.01, 0.135, 0.008, 0.168, CASE_GRAPHITE, { rotY: 0.05, spec: 0.24, heat: 0.50 });
+  gcsCase.addBox(0.004, 0.061, -0.03, 0.060, 0.008, 0.064, RC_TRIM, { rotY: 0.05, spec: 0.35 });
+  gcsCase.addBox(0.012, 0.062,  0.04, 0.052, 0.010, 0.052, LIPO_PACK, { rotY: 0.05, spec: 0.26 });
+  // Open hinged lid angled toward operators
+  gcsCase.addBeveledBox(0.088, 0.102, 0.01, 0.018, 0.108, 0.186, CASE_OLIVE, 0.005, { rotY: 0.05, rotZ: -0.34, spec: 0.18 });
+  gcsCase.addBox(0.080, 0.102, 0.01, 0.007, 0.090, 0.164, CASE_GRAPHITE, { rotY: 0.05, rotZ: -0.34, spec: 0.20 });
+  // Ordnance tarp mat beside hardcase (minY = 0.0000) with spare PG-7VL warhead & 2 spare 6S LiPo packs
+  gcsCase.addBox(0.03, 0.0035, 0.175, 0.165, 0.007, 0.11, [0.14, 0.16, 0.13], { rotY: -0.08, noBottom: true, spec: 0.05 });
+  gcsCase.addCylinder(0.02, 0.021, 0.158, 0.013, 0.016, 0.108, 'x', 8, PG7_OLIVE, { rotY: -0.06, spec: 0.22 });
+  gcsCase.addCylinder(0.08, 0.021, 0.154, 0.0045, 0.013, 0.030, 'x', 8, COPPER_LINER, { rotY: -0.06, spec: 0.46 });
+  gcsCase.addBeveledBox(-0.016, 0.017, 0.20, 0.048, 0.020, 0.024, LIPO_PACK, 0.003, { rotY: 0.12, noBottom: true, spec: 0.24 });
+  gcsCase.addBeveledBox( 0.040, 0.017, 0.205, 0.048, 0.020, 0.024, LIPO_PACK, 0.003, { rotY: -0.10, noBottom: true, spec: 0.24 });
 
-  // Separate screen node so renderer applies muted uEmissive = 0.12 (<= 0.14, zero night blowout!)
   const gcsScreen = new MeshBuilder3D();
-  gcsScreen.addBox(0.181, 0.236, 0.02, 0.010, 0.175, 0.33, [0.10, 0.20, 0.22], { rotY: 0.05, rotZ: -0.34, spec: 0.46, heat: 0.66 });
-  // Subtle amber-teal OSD horizon bar & telemetry strips inside monitor
-  gcsScreen.addBox(0.175, 0.244, 0.02, 0.008, 0.014, 0.22, [0.22, 0.44, 0.42], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
-  gcsScreen.addBox(0.175, 0.202, -0.06, 0.008, 0.030, 0.10, [0.46, 0.33, 0.14], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
+  gcsScreen.addBox(0.075, 0.102, 0.01, 0.005, 0.076, 0.142, [0.10, 0.20, 0.22], { rotY: 0.05, rotZ: -0.34, spec: 0.46, heat: 0.66 });
+  gcsScreen.addBox(0.072, 0.106, 0.01, 0.004, 0.006, 0.095, [0.22, 0.44, 0.42], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
+  gcsScreen.addBox(0.072, 0.088, -0.025, 0.004, 0.013, 0.044, [0.46, 0.33, 0.14], { rotY: 0.05, rotZ: -0.34, spec: 0.40 });
 
-  // ── 4. Distinct Link Equipment: Radio Repeater Tripod Mast (`fpv`, ~1.52m) vs Fiber-Optic Spool Stand (`fpv_fiber`) ──
+  // ── 4. Distinct Link Equipment: Low-Profile VRX Tripod Mast (`fpv`, ~0.398m) vs Golden-Copper Fiber Spool Stand (`fpv_fiber`, ~0.22m) ──
   const linkNodes = [];
   if (!isFiber) {
     const mast = new MeshBuilder3D();
-    const mx = 0.02, mz = -0.46;
+    const mx = 0.02, mz = -0.24;
     const legAngs = [0.35, 2.44, 4.54];
     for (let li = 0; li < 3; li++) {
       const a = legAngs[li];
-      const fx = mx + Math.cos(a) * 0.24;
-      const fz = mz + Math.sin(a) * 0.24;
-      mast.addBox(fx, 0.014, fz, 0.064, 0.028, 0.064, BOOT_DARK, { rotY: -a, spec: 0.12 });
-      mast.addSmoothCapsule([fx, 0.024, fz], [mx + Math.cos(a) * 0.032, 0.56, mz + Math.sin(a) * 0.032], 0.016, 0.015, 5, STEEL_DARK, { spec: 0.36 });
-      mast.addSmoothCapsule([mx + Math.cos(a) * 0.13, 0.28, mz + Math.sin(a) * 0.13], [mx, 0.28, mz], 0.009, 0.009, 4, STEEL_MID, { spec: 0.34 });
+      const fx = mx + Math.cos(a) * 0.105;
+      const fz = mz + Math.sin(a) * 0.105;
+      mast.addBox(fx, 0.006, fz, 0.028, 0.012, 0.028, BOOT_DARK, { rotY: -a, noBottom: true, spec: 0.12 });
+      mast.addSmoothCapsule([fx, 0.011, fz], [mx + Math.cos(a) * 0.014, 0.165, mz + Math.sin(a) * 0.014], 0.007, 0.0065, 5, STEEL_DARK, { spec: 0.36 });
+      mast.addSmoothCapsule([mx + Math.cos(a) * 0.056, 0.086, mz + Math.sin(a) * 0.056], [mx, 0.086, mz], 0.004, 0.004, 4, STEEL_MID, { spec: 0.34 });
     }
-    // Telescoping mast pole rising to ~1.52m
-    mast.addCylinder(mx, 0.56, mz, 0.044, 0.048, 0.09, 'y', 8, CASE_OLIVE, { spec: 0.26 });
-    mast.addCylinder(mx, 0.98, mz, 0.022, 0.028, 0.84, 'y', 8, STEEL_MID, { spec: 0.42 });
-    mast.addBox(mx - 0.04, 0.92, mz, 0.075, 0.12, 0.085, CASE_OLIVE, { spec: 0.24, heat: 0.55 }); // RF repeater amplifier box
-    // Top crossbar + directional flat patch antenna + helical spiral feed aimed forward (+X)
-    mast.addBox(mx, 1.41, mz, 0.045, 0.045, 0.26, STEEL_DARK, { spec: 0.38 });
-    mast.addBeveledBox(mx + 0.036, 1.44, mz - 0.07, 0.044, 0.22, 0.18, CASE_OLIVE, 0.008, { rotZ: -0.08, spec: 0.24 });
-    mast.addBox(mx + 0.060, 1.44, mz - 0.07, 0.014, 0.185, 0.15, PATCH_RADOME, { rotZ: -0.08, spec: 0.38 });
-    // Helical feed boom + reflector disc + copper spiral turns (top reaches 1.54m)
-    mast.addCylinder(mx + 0.03, 1.44, mz + 0.08, 0.056, 0.056, 0.016, 'x', 10, STEEL_MID, { spec: 0.44 });
-    mast.addCylinder(mx + 0.11, 1.44, mz + 0.08, 0.014, 0.014, 0.16, 'x', 8, CASE_GRAPHITE, { spec: 0.34 });
+    mast.addCylinder(mx, 0.160, mz, 0.018, 0.020, 0.036, 'y', 8, CASE_OLIVE, { spec: 0.26 });
+    mast.addCylinder(mx, 0.248, mz, 0.009, 0.011, 0.175, 'y', 8, STEEL_MID, { spec: 0.42 });
+    mast.addBox(mx - 0.016, 0.225, mz, 0.030, 0.048, 0.034, CASE_OLIVE, { spec: 0.24, heat: 0.55 });
+    // Top crossbar + directional flat patch antenna + helical spiral feed aimed forward (+X, top ~0.372m)
+    mast.addBox(mx, 0.330, mz, 0.018, 0.018, 0.105, STEEL_DARK, { spec: 0.38 });
+    mast.addBeveledBox(mx + 0.015, 0.336, mz - 0.028, 0.018, 0.068, 0.062, CASE_OLIVE, 0.003, { rotZ: -0.08, spec: 0.24 });
+    mast.addBox(mx + 0.025, 0.336, mz - 0.028, 0.006, 0.056, 0.050, PATCH_RADOME, { rotZ: -0.08, spec: 0.38 });
+    mast.addCylinder(mx + 0.012, 0.336, mz + 0.032, 0.020, 0.020, 0.007, 'x', 10, STEEL_MID, { spec: 0.44 });
+    mast.addCylinder(mx + 0.044, 0.336, mz + 0.032, 0.006, 0.006, 0.060, 'x', 8, CASE_GRAPHITE, { spec: 0.34 });
     for (let hi = 0; hi < 4; hi++) {
-      mast.addCylinder(mx + 0.055 + hi * 0.034, 1.44, mz + 0.08, 0.026, 0.026, 0.012, 'x', 8, COPPER_SPOOL, { spec: 0.54 });
+      mast.addCylinder(mx + 0.022 + hi * 0.013, 0.336, mz + 0.032, 0.010, 0.010, 0.005, 'x', 8, COPPER_SPOOL, { spec: 0.54 });
     }
-    // Coaxial umbilical cable on ground from mast to hardcase
-    mast.addSmoothCapsule([mx + 0.02, 0.016, mz + 0.05], [0.04, 0.022, -0.18], 0.011, 0.011, 4, CASE_GRAPHITE, { spec: 0.12 });
+    mast.addBox((mx + 0.02) * 0.5, 0.005, (mz + 0.04 - 0.08) * 0.5, 0.012, 0.010, 0.14, CASE_GRAPHITE, { noBottom: true, spec: 0.12 });
     linkNodes.push(new RigNode3D('relay_mast', mast, { parent: 'hull', sectorIdx: 2 }));
   } else {
     const spool = new MeshBuilder3D();
-    const sx = 0.06, sz = -0.38;
-    // Steel skid base & A-frame payout stand seated strictly at y = 0.000
-    spool.addBox(sx, 0.018, sz - 0.17, 0.44, 0.036, 0.048, STEEL_DARK, { spec: 0.36 });
-    spool.addBox(sx, 0.018, sz + 0.17, 0.44, 0.036, 0.048, STEEL_DARK, { spec: 0.36 });
-    spool.addBox(sx - 0.18, 0.018, sz, 0.048, 0.036, 0.38, STEEL_DARK, { spec: 0.36 });
-    spool.addBox(sx + 0.18, 0.018, sz, 0.048, 0.036, 0.38, STEEL_DARK, { spec: 0.36 });
-    for (const sideZ of [-0.165, 0.165]) {
-      spool.addSmoothCapsule([sx - 0.15, 0.028, sz + sideZ], [sx, 0.34, sz + sideZ], 0.018, 0.017, 5, STEEL_MID, { spec: 0.38 });
-      spool.addSmoothCapsule([sx + 0.15, 0.028, sz + sideZ], [sx, 0.34, sz + sideZ], 0.018, 0.017, 5, STEEL_MID, { spec: 0.38 });
+    const sx = 0.04, sz = -0.20;
+    // Steel skid base & A-frame payout stand seated strictly at y = 0.0000
+    spool.addBox(sx, 0.008, sz - 0.072, 0.185, 0.016, 0.020, STEEL_DARK, { noBottom: true, spec: 0.36 });
+    spool.addBox(sx, 0.008, sz + 0.072, 0.185, 0.016, 0.020, STEEL_DARK, { noBottom: true, spec: 0.36 });
+    spool.addBox(sx - 0.076, 0.008, sz, 0.020, 0.016, 0.16, STEEL_DARK, { noBottom: true, spec: 0.36 });
+    spool.addBox(sx + 0.076, 0.008, sz, 0.020, 0.016, 0.16, STEEL_DARK, { noBottom: true, spec: 0.36 });
+    for (const sideZ of [-0.070, 0.070]) {
+      spool.addSmoothCapsule([sx - 0.064, 0.013, sz + sideZ], [sx, 0.145, sz + sideZ], 0.008, 0.0075, 5, STEEL_MID, { spec: 0.38 });
+      spool.addSmoothCapsule([sx + 0.064, 0.013, sz + sideZ], [sx, 0.145, sz + sideZ], 0.008, 0.0075, 5, STEEL_MID, { spec: 0.38 });
     }
-    // Central steel axle + dark end flanges + LARGE GOLDEN-COPPER / AMBER FIBER-OPTIC SPOOL DRUM
-    spool.addCylinder(sx, 0.33, sz, 0.024, 0.024, 0.39, 'z', 8, STEEL_MID, { spec: 0.50 });
-    spool.addCylinder(sx, 0.33, sz - 0.145, 0.185, 0.185, 0.020, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
-    spool.addCylinder(sx, 0.33, sz + 0.145, 0.185, 0.185, 0.020, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
-    spool.addCylinder(sx, 0.33, sz, 0.162, 0.162, 0.268, 'z', 16, COPPER_SPOOL, { spec: 0.52, heat: 0.32 });
-    // Highlighted wound fiber bands across the copper-amber drum for unmistakable readability in Overview & SquadCam
-    for (const bz of [-0.08, 0.0, 0.08]) {
-      spool.addCylinder(sx, 0.33, sz + bz, 0.166, 0.166, 0.036, 'z', 16, COPPER_SPOOL_HI, { spec: 0.58, heat: 0.34 });
+    // Central steel axle + dark end flanges + GOLDEN-COPPER FIBER-OPTIC SPOOL DRUM
+    spool.addCylinder(sx, 0.140, sz, 0.010, 0.010, 0.165, 'z', 8, STEEL_MID, { spec: 0.50 });
+    spool.addCylinder(sx, 0.140, sz - 0.062, 0.078, 0.078, 0.009, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
+    spool.addCylinder(sx, 0.140, sz + 0.062, 0.078, 0.078, 0.009, 'z', 14, CASE_GRAPHITE, { spec: 0.34 });
+    spool.addCylinder(sx, 0.140, sz, 0.068, 0.068, 0.114, 'z', 16, COPPER_SPOOL, { spec: 0.52, heat: 0.32 });
+    for (const bz of [-0.034, 0.0, 0.034]) {
+      spool.addCylinder(sx, 0.140, sz + bz, 0.070, 0.070, 0.015, 'z', 16, COPPER_SPOOL_HI, { spec: 0.58, heat: 0.34 });
     }
-    // Payout guide arm & funnel tube leading optical fiber forward toward the quadcopter on the launch stand
-    spool.addSmoothCapsule([sx + 0.08, 0.33, sz + 0.16], [sx + 0.20, 0.35, sz + 0.08], 0.015, 0.014, 5, STEEL_MID, { spec: 0.42 });
-    spool.addCylinder(sx + 0.23, 0.35, sz + 0.07, 0.022, 0.015, 0.11, 'x', 8, COPPER_SPOOL_HI, { rotY: -0.22, spec: 0.54 });
+    spool.addSmoothCapsule([sx + 0.034, 0.140, sz + 0.068], [sx + 0.085, 0.148, sz + 0.034], 0.0065, 0.006, 5, STEEL_MID, { spec: 0.42 });
+    spool.addCylinder(sx + 0.098, 0.148, sz + 0.030, 0.0095, 0.0065, 0.046, 'x', 8, COPPER_SPOOL_HI, { rotY: -0.22, spec: 0.54 });
     linkNodes.push(new RigNode3D('fiber_spool', spool, { parent: 'hull', sectorIdx: 2 }));
   }
 
-  // ── 5. Inclined Steel Launch Stand (`launch_stand`, stays visible when drone launched / ammo === 0) ──
+  // ── 5. Inclined Steel Launch Stand / Tripod (`launch_stand`, minY = 0.0000, proportional to unified human scale!) ──
   const stand = new MeshBuilder3D();
-  const lx = 0.47, lz = -0.02;
-  stand.addBox(lx, 0.014, lz - 0.14, 0.34, 0.028, 0.036, STEEL_DARK, { spec: 0.34 });
-  stand.addBox(lx, 0.014, lz + 0.14, 0.34, 0.028, 0.036, STEEL_DARK, { spec: 0.34 });
-  stand.addBox(lx - 0.13, 0.014, lz, 0.036, 0.028, 0.31, STEEL_DARK, { spec: 0.34 });
-  for (const rzSide of [-0.125, 0.125]) {
-    // Front tall strut + rear short strut creating +20 deg launch angle
-    stand.addSmoothCapsule([lx + 0.11, 0.022, lz + rzSide], [lx + 0.10, 0.28, lz + rzSide], 0.013, 0.012, 4, STEEL_MID, { spec: 0.38 });
-    stand.addSmoothCapsule([lx - 0.12, 0.022, lz + rzSide], [lx - 0.11, 0.17, lz + rzSide], 0.013, 0.012, 4, STEEL_MID, { spec: 0.38 });
-    // Inclined launch rail + rear holdback lug
-    stand.addBox(lx, 0.23, lz + rzSide, 0.36, 0.020, 0.024, STEEL_MID, { rotZ: 0.35, spec: 0.44 });
-    stand.addBox(lx - 0.15, 0.185, lz + rzSide, 0.024, 0.044, 0.030, CASE_OLIVE, { rotZ: 0.35, spec: 0.28 });
+  const lx = 0.25, lz = -0.01;
+  stand.addBox(lx, 0.006, lz - 0.060, 0.148, 0.012, 0.016, STEEL_DARK, { noBottom: true, spec: 0.34 });
+  stand.addBox(lx, 0.006, lz + 0.060, 0.148, 0.012, 0.016, STEEL_DARK, { noBottom: true, spec: 0.34 });
+  stand.addBox(lx - 0.056, 0.006, lz, 0.016, 0.012, 0.134, STEEL_DARK, { noBottom: true, spec: 0.34 });
+  for (const rzSide of [-0.054, 0.054]) {
+    stand.addSmoothCapsule([lx + 0.048, 0.010, lz + rzSide], [lx + 0.044, 0.122, lz + rzSide], 0.006, 0.0055, 4, STEEL_MID, { spec: 0.38 });
+    stand.addSmoothCapsule([lx - 0.052, 0.010, lz + rzSide], [lx - 0.048, 0.074, lz + rzSide], 0.006, 0.0055, 4, STEEL_MID, { spec: 0.38 });
+    stand.addBox(lx, 0.100, lz + rzSide, 0.156, 0.009, 0.011, STEEL_MID, { rotZ: 0.35, spec: 0.44 });
+    stand.addBox(lx - 0.065, 0.080, lz + rzSide, 0.011, 0.019, 0.013, CASE_OLIVE, { rotZ: 0.35, spec: 0.28 });
   }
 
-  // ── 6. 10-inch Strike FPV Quadcopter (`~0.50m` span) + Underslung PG-7VL HEAT Warhead ──
+  // ── 6. 10-inch Strike FPV Quadcopter (~0.215m span at unified human scale) + Underslung PG-7VL HEAT Warhead ──
   const drone = new MeshBuilder3D();
-  // 4 diagonal carbon arms (motor-to-motor diagonal = hypot(0.352, 0.352) = 0.498m ~ 0.50m!)
-  const armOffsets = [[0.176, 0.176], [-0.176, 0.176], [0.176, -0.176], [-0.176, -0.176]];
+  const armOffsets = [[0.076, 0.076], [-0.076, 0.076], [0.076, -0.076], [-0.076, -0.076]];
   for (let ai = 0; ai < armOffsets.length; ai++) {
     const [mx, mz] = armOffsets[ai];
-    drone.addSmoothCapsule([mx * 0.20, 0.008, mz * 0.20], [mx, 0.014, mz], 0.013, 0.010, 5, CARBON_FRAME, { spec: 0.34, heat: 0.40 });
-    drone.addCylinder(mx, 0.028, mz, 0.020, 0.021, 0.026, 'y', 8, STEEL_DARK, { spec: 0.50, heat: 0.72 });
-    drone.addCylinder(mx, 0.045, mz, 0.005, 0.005, 0.016, 'y', 6, STICK_METAL, { spec: 0.60 });
+    drone.addSmoothCapsule([mx * 0.20, 0.0035, mz * 0.20], [mx, 0.006, mz], 0.0056, 0.0044, 5, CARBON_FRAME, { spec: 0.34, heat: 0.40 });
+    drone.addCylinder(mx, 0.012, mz, 0.0088, 0.0092, 0.0115, 'y', 8, STEEL_DARK, { spec: 0.50, heat: 0.72 });
+    drone.addCylinder(mx, 0.020, mz, 0.0022, 0.0022, 0.007, 'y', 6, STICK_METAL, { spec: 0.60 });
   }
-  // Upper & lower carbon X-frame plates + flight controller stack
-  drone.addBeveledBox(0.0, 0.010, 0.0, 0.20, 0.012, 0.086, CARBON_FRAME, 0.004, { spec: 0.34 });
-  drone.addBeveledBox(-0.006, 0.036, 0.0, 0.175, 0.010, 0.076, CARBON_FRAME, 0.004, { spec: 0.34 });
-  drone.addBox(0.0, 0.023, 0.0, 0.064, 0.018, 0.060, [0.16, 0.18, 0.20], { spec: 0.30, heat: 0.65 });
-  // Top 6S LiPo battery brick + retention strap
-  drone.addBeveledBox(-0.015, 0.060, 0.0, 0.118, 0.038, 0.056, LIPO_PACK, 0.006, { spec: 0.26, heat: 0.72 });
-  drone.addBox(-0.015, 0.061, 0.0, 0.028, 0.042, 0.060, GOGGLE_HOUSING, { spec: 0.14 });
-  // Front FPV gimbal camera + lens
-  drone.addBeveledBox(0.094, 0.026, 0.0, 0.032, 0.028, 0.030, CASE_GRAPHITE, 0.004, { spec: 0.42 });
-  drone.addCylinder(0.112, 0.026, 0.0, 0.010, 0.011, 0.012, 'x', 8, GOGGLE_GLINT_TEAL, { spec: 0.62 });
-  // Underslung PG-7VL HEAT warhead (dark olive cylinder + ogive cone + copper standoff nose + mounting clamps)
-  drone.addBox(0.01, -0.010, 0.0, 0.12, 0.018, 0.052, CASE_GRAPHITE, { spec: 0.24 });
-  drone.addCylinder(-0.05, -0.044, 0.0, 0.030, 0.026, 0.14, 'x', 10, PG7_OLIVE, { spec: 0.24, heat: 0.38 });
-  drone.addCylinder( 0.045, -0.044, 0.0, 0.043, 0.030, 0.09, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
-  drone.addCylinder( 0.125, -0.044, 0.0, 0.016, 0.043, 0.09, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
-  drone.addCylinder( 0.190, -0.044, 0.0, 0.005, 0.016, 0.055, 'x', 8, COPPER_LINER, { spec: 0.56, heat: 0.44 });
+  drone.addBeveledBox(0.0, 0.0045, 0.0, 0.086, 0.0055, 0.038, CARBON_FRAME, 0.002, { spec: 0.34 });
+  drone.addBeveledBox(-0.003, 0.016, 0.0, 0.076, 0.0045, 0.033, CARBON_FRAME, 0.002, { spec: 0.34 });
+  drone.addBox(0.0, 0.010, 0.0, 0.028, 0.008, 0.026, [0.16, 0.18, 0.20], { spec: 0.30, heat: 0.65 });
+  drone.addBeveledBox(-0.006, 0.026, 0.0, 0.052, 0.0165, 0.024, LIPO_PACK, 0.0025, { spec: 0.26, heat: 0.72 });
+  drone.addBox(-0.006, 0.0265, 0.0, 0.012, 0.018, 0.026, GOGGLE_HOUSING, { spec: 0.14 });
+  drone.addBeveledBox(0.041, 0.0115, 0.0, 0.014, 0.012, 0.013, CASE_GRAPHITE, 0.002, { spec: 0.42 });
+  drone.addCylinder(0.049, 0.0115, 0.0, 0.0044, 0.0048, 0.005, 'x', 8, GOGGLE_GLINT_TEAL, { spec: 0.62 });
+  // Underslung PG-7VL HEAT warhead
+  drone.addBox(0.004, -0.0045, 0.0, 0.052, 0.008, 0.022, CASE_GRAPHITE, { spec: 0.24 });
+  drone.addCylinder(-0.022, -0.019, 0.0, 0.013, 0.0115, 0.060, 'x', 10, PG7_OLIVE, { spec: 0.24, heat: 0.38 });
+  drone.addCylinder( 0.020, -0.019, 0.0, 0.0185, 0.013, 0.039, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
+  drone.addCylinder( 0.054, -0.019, 0.0, 0.007, 0.0185, 0.039, 'x', 10, PG7_OLIVE, { spec: 0.26, heat: 0.38 });
+  drone.addCylinder( 0.082, -0.019, 0.0, 0.0022, 0.007, 0.024, 'x', 8, COPPER_LINER, { spec: 0.56, heat: 0.44 });
   if (isFiber) {
-    // Aft cylindrical fiber-optic micro-canister spool on tail of drone
-    drone.addCylinder(-0.142, 0.018, 0.0, 0.025, 0.027, 0.105, 'x', 10, [0.34, 0.37, 0.40], { spec: 0.42 });
-    drone.addCylinder(-0.188, 0.018, 0.0, 0.021, 0.025, 0.024, 'x', 10, COPPER_SPOOL, { spec: 0.52 });
+    drone.addCylinder(-0.062, 0.008, 0.0, 0.011, 0.012, 0.046, 'x', 10, [0.34, 0.37, 0.40], { spec: 0.42 });
+    drone.addCylinder(-0.082, 0.008, 0.0, 0.009, 0.011, 0.010, 'x', 10, COPPER_SPOOL, { spec: 0.52 });
   } else {
-    // Rear VTX lollipop antenna mast
-    drone.addSmoothCapsule([-0.092, 0.036, 0.0], [-0.145, 0.105, 0.0], 0.0045, 0.004, 4, RC_GRAPHITE, { spec: 0.36 });
-    drone.addCylinder(-0.148, 0.112, 0.0, 0.013, 0.013, 0.022, 'y', 8, [0.52, 0.18, 0.16], { spec: 0.34 });
+    drone.addSmoothCapsule([-0.040, 0.016, 0.0], [-0.063, 0.046, 0.0], 0.002, 0.0018, 4, RC_GRAPHITE, { spec: 0.36 });
+    drone.addCylinder(-0.064, 0.049, 0.0, 0.0058, 0.0058, 0.0095, 'y', 8, [0.52, 0.18, 0.16], { spec: 0.34 });
   }
 
-  // 10-inch twin-blade propellers + subtle rotor disc rims
   const rotors = new MeshBuilder3D();
   for (let ai = 0; ai < armOffsets.length; ai++) {
     const [mx, mz] = armOffsets[ai];
     const bladeAng = ai * 0.68 + 0.24;
-    rotors.addCylinder(mx, 0.0, mz, 0.112, 0.112, 0.0022, 'y', 10, [0.16, 0.18, 0.21], { spec: 0.34 });
-    rotors.addBox(mx, 0.003, mz, 0.228, 0.0035, 0.018, [0.22, 0.24, 0.28], { rotY: bladeAng, spec: 0.46 });
+    rotors.addCylinder(mx, 0.0, mz, 0.048, 0.048, 0.0012, 'y', 10, [0.16, 0.18, 0.21], { spec: 0.34 });
+    rotors.addBox(mx, 0.0015, mz, 0.098, 0.0018, 0.008, [0.22, 0.24, 0.28], { rotY: bladeAng, spec: 0.46 });
   }
 
   const nodes = [
     new RigNode3D('hull', new Float32Array(0)),
     new RigNode3D('operator_pilot', pilotLegs, {
       parent: 'hull',
-      pivot: [-0.36, 0.0, -0.22],
+      pivot: [-0.23, 0.0, -0.14],
       baseRot: [0, -0.15, 0],
       sectorIdx: 0
     }),
     new RigNode3D('operator_pilot_torso', pilotTorso, {
       parent: 'operator_pilot',
-      pivot: [0.0, 0.46, 0.0],
+      pivot: [0.0, crewHipY, 0.0],
       sectorIdx: 0
     }),
     new RigNode3D('operator_nav', navLegs, {
       parent: 'hull',
-      pivot: [-0.24, 0.0, 0.33],
-      baseRot: [0, 0.44, 0],
+      pivot: [-0.15, 0.0, 0.21],
+      baseRot: [0, 0.42, 0],
       sectorIdx: 1
     }),
     new RigNode3D('operator_nav_torso', navTorso, {
       parent: 'operator_nav',
-      pivot: [0.0, 0.47, 0.0],
+      pivot: [0.0, crewHipY, 0.0],
       sectorIdx: 1
     }),
     new RigNode3D('gcs_case', gcsCase, { parent: 'hull', sectorIdx: 3 }),
@@ -47891,26 +47784,26 @@ function buildTacticalFpvOperatorCrewRig3D(pal, faction = 'blue', isFiber = fals
     new RigNode3D('launch_stand', stand, { parent: 'hull', sectorIdx: 3 }),
     new RigNode3D('drone_body', drone, {
       parent: 'hull',
-      pivot: [0.47, 0.255, -0.02],
+      pivot: [0.25, 0.112, -0.01],
       baseRot: [0, 0, 0.35],
       sectorIdx: 2
     }),
     new RigNode3D('drone_rotors', rotors, {
       parent: 'drone_body',
-      pivot: [0.0, 0.044, 0.0]
+      pivot: [0.0, 0.019, 0.0]
     })
   ];
 
   return new UnitRig3D(isFiber ? 'fpv_fiber' : 'fpv', nodes, {
-    sectorCenters: [[-0.36, 0.56, -0.22], [-0.24, 0.56, 0.33], [0.25, 0.65, -0.22], [0.18, 0.16, 0.04]],
-    boundsRadius: 0.76,
-    camDist: 3.62,
-    camHeight: 1.98,
+    sectorCenters: [[-0.23, 0.22, -0.14], [-0.15, 0.22, 0.21], [0.14, 0.24, -0.14], [0.10, 0.08, 0.02]],
+    boundsRadius: 0.56,
+    camDist: 3.35,
+    camHeight: 1.50,
     operatorCount: 2,
     isTacticalFpvOperatorCrew: true,
     isFiberCrew: Boolean(isFiber),
-    spoolFeedLocal: [0.29, 0.35, -0.31],
-    droneFiberAnchorLocal: [-0.195, 0.018, 0.0]
+    spoolFeedLocal: [0.138, 0.148, -0.170],
+    droneFiberAnchorLocal: [-0.085, 0.008, 0.0]
   });
 }
 
@@ -47928,61 +47821,48 @@ registerUnitRigBuilder('fpv_fiber', (pal, fac) => buildTacticalFpvOperatorCrewRi
 // Built once into static VBOs on standard PBR unit shader (`shaders3d = 14/15`, stencil `0x02`, 0 GC!).
 // ═══════════════════════════════════════════════════════════════════════════
 
-function addSculpted82mmMortarBombO832(mb, cx, cy, cz, rotZ = 0, rotY = 0, rotX = 0) {
+function addSculpted82mmMortarBombO832(mb, cx, cy, cz, rotZ = 0, rotY = 0, rotX = 0, s = 0.38) {
   const BOMB_OLIVE = [0.20, 0.25, 0.15];
   const BOMB_BAND = [0.29, 0.33, 0.22];
   const FUZE_BRASS = [0.72, 0.56, 0.22];
   const FIN_STEEL = [0.14, 0.155, 0.17];
   const CHARGE_RING = [0.58, 0.48, 0.30];
-  // Lathe profile along +X (total length ~0.35m, max diameter 82mm -> r = 0.041m)
   const prof = [
-    [-0.170, 0.011, FIN_STEEL],
-    [-0.085, 0.013, FIN_STEEL],
-    [-0.040, 0.025, BOMB_OLIVE],
-    [ 0.015, 0.041, BOMB_OLIVE],
-    [ 0.065, 0.041, BOMB_BAND],
-    [ 0.115, 0.029, BOMB_OLIVE],
-    [ 0.150, 0.015, FUZE_BRASS],
-    [ 0.180, 0.005, FUZE_BRASS]
+    [-0.170 * s, 0.011 * s, FIN_STEEL],
+    [-0.085 * s, 0.013 * s, FIN_STEEL],
+    [-0.040 * s, 0.025 * s, BOMB_OLIVE],
+    [ 0.015 * s, 0.041 * s, BOMB_OLIVE],
+    [ 0.065 * s, 0.041 * s, BOMB_BAND],
+    [ 0.115 * s, 0.029 * s, BOMB_OLIVE],
+    [ 0.150 * s, 0.015 * s, FUZE_BRASS],
+    [ 0.180 * s, 0.005 * s, FUZE_BRASS]
   ];
   mb.addLathe(cx, cy, cz, prof, 'x', 10, BOMB_OLIVE, { rotX, rotY, rotZ, spec: 0.34, heat: 0.48 });
   const cZ = Math.cos(rotZ), sZ = Math.sin(rotZ);
   const cY = Math.cos(rotY), sY = Math.sin(rotY);
   const xform = (lx, ly, lz) => {
-    const x1 = lx * cZ - ly * sZ;
-    const y1 = lx * sZ + ly * cZ;
+    const x1 = (lx * cZ - ly * sZ) * s;
+    const y1 = (lx * sZ + ly * cZ) * s;
     return [
-      cx + x1 * cY + lz * sY,
+      cx + x1 * cY + lz * s * sY,
       cy + y1,
-      cz - x1 * sY + lz * cY
+      cz - x1 * sY + lz * s * cY
     ];
   };
-  // Incremental horseshoe propellant rings around tail boom
   for (const rx of [-0.078, -0.060]) {
     const [px, py, pz] = xform(rx, 0, 0);
-    mb.addCylinder(px, py, pz, 0.019, 0.019, 0.012, 'x', 8, CHARGE_RING, { rotY, rotZ, spec: 0.18 });
+    mb.addCylinder(px, py, pz, 0.019 * s, 0.019 * s, 0.012 * s, 'x', 8, CHARGE_RING, { rotY, rotZ, spec: 0.18 });
   }
-  // 6 stamped tail stabilizer fins
   for (let fi = 0; fi < 3; fi++) {
     const fa = (fi / 3) * Math.PI + rotX;
     const [fx, fy, fz] = xform(-0.135, 0, 0);
-    mb.addBox(fx, fy, fz, 0.068, 0.070, 0.005, FIN_STEEL, { rotX: fa, rotY, rotZ, spec: 0.46 });
+    mb.addBox(fx, fy, fz, 0.068 * s, 0.070 * s, 0.005 * s, FIN_STEEL, { rotX: fa, rotY, rotZ, spec: 0.46 });
   }
 }
 
 function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
-  const isAllied = faction !== 'red';
-  const UNIFORM_JACKET = isAllied ? [0.156, 0.188, 0.132] : [0.136, 0.148, 0.168];
-  const UNIFORM_PANTS = isAllied ? [0.138, 0.166, 0.114] : [0.114, 0.124, 0.142];
-  const PLATE_VEST = isAllied ? [0.192, 0.224, 0.154] : [0.088, 0.096, 0.110];
-  const POUCH_COL = isAllied ? [0.104, 0.124, 0.088] : [0.104, 0.114, 0.128];
-  const HELMET_COL = isAllied ? [0.168, 0.198, 0.136] : [0.112, 0.122, 0.140];
   const BOOT_DARK = [0.070, 0.074, 0.078];
-  const KNEE_PAD = [0.074, 0.080, 0.086];
   const GLOVE_DARK = [0.068, 0.074, 0.078];
-  const SKIN_MUTED = [0.072, 0.080, 0.076]; // Enclosed charcoal-olive tactical balaclava (zero bare beige mannequin neck!)
-  const IFF_BAND = isAllied ? (pal?.iff || [0.16, 0.54, 0.84]) : (pal?.iff || [0.76, 0.22, 0.20]);
-
   const BLUED_STEEL = [0.105, 0.118, 0.132];
   const BARREL_OLIVE = [0.155, 0.190, 0.145];
   const STEEL_MID = [0.25, 0.28, 0.32];
@@ -47996,219 +47876,169 @@ function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
   const OPTIC_TEAL = [0.15, 0.42, 0.44];
   const DIAL_BRASS = [0.64, 0.48, 0.20];
 
-  // ── 1. Massive Circular Ribbed Baseplate (`mortar_baseplate`, minY = 0.000) ──
+  const crewHipY = COMPACT_SOLDIER_METRICS.kneelCrewHipY * UNIFIED_SOLDIER_SCALE;
+
+  // ── 1. Ribbed Circular 2B14 Baseplate (`mortar_baseplate`, minY = 0.0000, scaled to unified ~0.59m human scale!) ──
   const baseplate = new MeshBuilder3D();
-  const bx = -0.14, bz = 0.0;
-  baseplate.addCylinder(bx, 0.014, bz, 0.265, 0.245, 0.028, 'y', 16, BLUED_STEEL, { spec: 0.34, heat: 0.32 });
-  baseplate.addCylinder(bx, 0.034, bz, 0.215, 0.175, 0.024, 'y', 14, BARREL_OLIVE, { spec: 0.28, heat: 0.34 });
-  // Central forged ball-socket cup (`шаровая пята`) + locking cap ring
-  baseplate.addCylinder(bx, 0.056, bz, 0.072, 0.064, 0.044, 'y', 12, BLUED_STEEL, { spec: 0.42, heat: 0.38 });
-  // 6 welded radial stiffening ribs + outer ground spades & carry handles
+  const bx = -0.06, bz = 0.0;
+  baseplate.addCylinder(bx, 0.006, bz, 0.106, 0.098, 0.012, 'y', 16, BLUED_STEEL, { spec: 0.34, heat: 0.32 });
+  baseplate.addCylinder(bx, 0.014, bz, 0.086, 0.070, 0.010, 'y', 14, BARREL_OLIVE, { spec: 0.28, heat: 0.34 });
+  baseplate.addCylinder(bx, 0.023, bz, 0.030, 0.026, 0.018, 'y', 12, BLUED_STEEL, { spec: 0.42, heat: 0.38 });
   for (let ri = 0; ri < 6; ri++) {
     const a = (ri / 6) * Math.PI * 2 + 0.26;
-    const rx = bx + Math.cos(a) * 0.155;
-    const rz = bz + Math.sin(a) * 0.155;
-    baseplate.addBox(rx, 0.032, rz, 0.175, 0.034, 0.022, BLUED_STEEL, { rotY: -a, spec: 0.38 });
+    const rx = bx + Math.cos(a) * 0.062;
+    const rz = bz + Math.sin(a) * 0.062;
+    baseplate.addBox(rx, 0.013, rz, 0.070, 0.014, 0.009, BLUED_STEEL, { rotY: -a, noBottom: true, spec: 0.38 });
     if (ri % 2 === 0) {
-      baseplate.addBox(bx + Math.cos(a) * 0.248, 0.016, bz + Math.sin(a) * 0.248, 0.034, 0.032, 0.076, STEEL_MID, { rotY: -a, spec: 0.42 });
+      baseplate.addBox(bx + Math.cos(a) * 0.099, 0.007, bz + Math.sin(a) * 0.099, 0.014, 0.014, 0.030, STEEL_MID, { rotY: -a, noBottom: true, spec: 0.42 });
     }
   }
 
-  // ── 2. Semicircular Front Parapet of 4 Sculpted Sandbags (`mortar_parapet`) ──
+  // ── 2. Semicircular Front Parapet of 4 Sculpted Sandbags (`mortar_parapet`, minY = 0.0000, proportional to human scale!) ──
   const parapet = new MeshBuilder3D();
   const bagSpecs = [
-    { x: 0.48, y: 0.058, z: -0.25, ry:  0.34, col: BURLAP_BAG },
-    { x: 0.52, y: 0.058, z:  0.22, ry: -0.32, col: BURLAP_DARK },
-    { x: 0.55, y: 0.056, z: -0.01, ry:  0.04, col: BURLAP_BAG },
-    { x: 0.50, y: 0.158, z: -0.02, ry: -0.08, col: BURLAP_DARK }
+    { x: 0.20, y: 0.024, z: -0.105, ry:  0.34, col: BURLAP_BAG },
+    { x: 0.215, y: 0.024, z:  0.095, ry: -0.32, col: BURLAP_DARK },
+    { x: 0.228, y: 0.023, z: -0.004, ry:  0.04, col: BURLAP_BAG },
+    { x: 0.208, y: 0.065, z: -0.008, ry: -0.08, col: BURLAP_DARK }
   ];
   for (let bi = 0; bi < bagSpecs.length; bi++) {
     const bs = bagSpecs[bi];
-    parapet.addBeveledBox(bs.x, bs.y, bs.z, 0.21, 0.112, 0.42, bs.col, 0.034, { rotY: bs.ry, spec: 0.06, heat: 0.18 });
-    parapet.addCylinder(bs.x, bs.y + 0.004, bs.z + 0.20, 0.028, 0.018, 0.045, 'z', 6, BURLAP_DARK, { rotY: bs.ry, spec: 0.05 });
+    parapet.addBeveledBox(bs.x, bs.y, bs.z, 0.088, 0.046, 0.175, bs.col, 0.014, { rotY: bs.ry, noBottom: bi < 3, spec: 0.06, heat: 0.18 });
+    parapet.addCylinder(bs.x, bs.y + 0.002, bs.z + 0.084, 0.0115, 0.0075, 0.018, 'z', 6, BURLAP_DARK, { rotY: bs.ry, spec: 0.05 });
   }
 
-  // ── 3. 82-mm 2B14 Mortar Barrel (`mortar_tube`, length = 1.22m, elevation = 63° = 1.0996 rad) ──
+  // ── 3. 82-mm 2B14 Mortar Barrel (`mortar_tube`, length = 0.392m, elevation = 63° -> muzzle ~0.376m!) ──
   const tube = new MeshBuilder3D();
-  // Breech ball + thickened breech cap (`казённик`, 0.00 .. 0.18m)
-  tube.addSmoothEllipsoid(0.0, 0.0, 0.0, 0.044, 0.044, 0.044, STEEL_MID, { rings: 5, segs: 10, spec: 0.48, heat: 0.62 });
-  tube.addCylinder(0.095, 0.0, 0.0, 0.056, 0.054, 0.17, 'x', 12, BLUED_STEEL, { spec: 0.38, heat: 0.68 });
-  // Main 82-mm smoothbore barrel tube (0.16 .. 1.22m)
-  tube.addCylinder(0.69, 0.0, 0.0, 0.045, 0.045, 1.06, 'x', 14, BARREL_OLIVE, { spec: 0.32, heat: 0.64 });
-  // 8 machined radial cooling fins in the lower third (`x = 0.20 .. 0.44m`)
+  tube.addSmoothEllipsoid(0.0, 0.0, 0.0, 0.015, 0.015, 0.015, STEEL_MID, { rings: 5, segs: 10, spec: 0.48, heat: 0.62 });
+  tube.addCylinder(0.032, 0.0, 0.0, 0.020, 0.019, 0.056, 'x', 12, BLUED_STEEL, { spec: 0.38, heat: 0.68 });
+  tube.addCylinder(0.224, 0.0, 0.0, 0.016, 0.016, 0.342, 'x', 14, BARREL_OLIVE, { spec: 0.32, heat: 0.64 });
   for (let fi = 0; fi < 8; fi++) {
-    tube.addCylinder(0.20 + fi * 0.034, 0.0, 0.0, 0.055, 0.055, 0.014, 'x', 12, BLUED_STEEL, { spec: 0.44, heat: 0.74 });
+    tube.addCylinder(0.066 + fi * 0.011, 0.0, 0.0, 0.0195, 0.0195, 0.0048, 'x', 12, BLUED_STEEL, { spec: 0.44, heat: 0.74 });
   }
-  // Center clamping collar yoke (`хомут-обойма` at x = 0.68m) + shock-absorber trunnions
-  tube.addCylinder(0.68, 0.0, 0.0, 0.058, 0.058, 0.068, 'x', 12, BLUED_STEEL, { spec: 0.42, heat: 0.58 });
-  tube.addBox(0.68, -0.052, 0.0, 0.052, 0.044, 0.135, BLUED_STEEL, { spec: 0.40 });
-  tube.addCylinder(0.68, 0.064, 0.0, 0.012, 0.012, 0.056, 'z', 6, STEEL_MID, { spec: 0.52 });
-  // White vertical aiming index line along upper face of barrel + reinforced muzzle crown + dark 82-mm bore
-  tube.addBox(0.86, 0.046, 0.0, 0.56, 0.005, 0.010, [0.54, 0.56, 0.54], { spec: 0.18 });
-  tube.addCylinder(1.202, 0.0, 0.0, 0.051, 0.051, 0.036, 'x', 14, STEEL_MID, { spec: 0.48, heat: 0.70 });
-  tube.addCylinder(1.217, 0.0, 0.0, 0.038, 0.038, 0.010, 'x', 12, BORE_BLACK, { spec: 0.04, heat: 0.85 });
+  tube.addCylinder(0.222, 0.0, 0.0, 0.0205, 0.0205, 0.022, 'x', 12, BLUED_STEEL, { spec: 0.42, heat: 0.58 });
+  tube.addBox(0.222, -0.018, 0.0, 0.018, 0.015, 0.048, BLUED_STEEL, { spec: 0.40 });
+  tube.addCylinder(0.222, 0.022, 0.0, 0.0042, 0.0042, 0.020, 'z', 6, STEEL_MID, { spec: 0.52 });
+  tube.addBox(0.28, 0.016, 0.0, 0.175, 0.002, 0.0038, [0.54, 0.56, 0.54], { spec: 0.18 });
+  tube.addCylinder(0.386, 0.0, 0.0, 0.018, 0.018, 0.012, 'x', 14, STEEL_MID, { spec: 0.48, heat: 0.70 });
+  tube.addCylinder(0.392, 0.0, 0.0, 0.0135, 0.0135, 0.004, 'x', 12, BORE_BLACK, { spec: 0.04, heat: 0.85 });
 
-  // ── 4. Bipod Carriage (`mortar_bipod`) w/ Splayed Legs, Twin Shock Absorbers & Screw Mechanisms ──
+  // ── 4. Bipod Carriage (`mortar_bipod`, minY = 0.0000) w/ Splayed Legs, Twin Shock Absorbers & Screw Mechanisms ──
   const bipod = new MeshBuilder3D();
-  // Ground spades + splayed tubular bipod legs converging to elevating gearbox at [0.25, 0.45, 0.0]
   for (const sideZ of [-1, 1]) {
-    const fz = sideZ * 0.31;
-    bipod.addBox(0.32, 0.014, fz, 0.078, 0.028, 0.082, BLUED_STEEL, { rotY: sideZ * 0.18, spec: 0.36 });
-    bipod.addSmoothCapsule([0.32, 0.024, fz], [0.25, 0.45, sideZ * 0.036], 0.019, 0.017, 6, BARREL_OLIVE, { spec: 0.32 });
+    const fz = sideZ * 0.118;
+    bipod.addBox(0.126, 0.0055, fz, 0.030, 0.011, 0.032, BLUED_STEEL, { rotY: sideZ * 0.18, noBottom: true, spec: 0.36 });
+    bipod.addSmoothCapsule([0.126, 0.009, fz], [0.096, 0.172, sideZ * 0.014], 0.0072, 0.0065, 6, BARREL_OLIVE, { spec: 0.32 });
   }
-  // Cross-brace tie rod & spring tensioner between bipod legs
-  bipod.addSmoothCapsule([0.29, 0.21, -0.18], [0.29, 0.21, 0.18], 0.010, 0.010, 5, STEEL_MID, { spec: 0.42 });
-  bipod.addCylinder(0.29, 0.21, 0.0, 0.017, 0.017, 0.09, 'z', 8, BLUED_STEEL, { spec: 0.38 });
-  // Elevating screw housing + threaded elevating spindle + lower crank handle
-  bipod.addCylinder(0.245, 0.46, 0.0, 0.030, 0.034, 0.16, 'y', 10, BARREL_OLIVE, { spec: 0.34 });
-  bipod.addCylinder(0.232, 0.555, 0.0, 0.014, 0.014, 0.11, 'y', 8, CHROME_ROD, { rotZ: 0.16, spec: 0.58 });
-  bipod.addCylinder(0.245, 0.37, -0.045, 0.034, 0.034, 0.014, 'z', 8, STEEL_MID, { spec: 0.48 }); // elevating handwheel
-  // Traversing screw yoke + left traversing handwheel
-  bipod.addBeveledBox(0.215, 0.585, 0.0, 0.048, 0.046, 0.21, BLUED_STEEL, 0.008, { spec: 0.40 });
-  bipod.addCylinder(0.215, 0.585, -0.128, 0.038, 0.038, 0.014, 'z', 10, STEEL_MID, { spec: 0.52 });
-  bipod.addCylinder(0.215, 0.615, -0.142, 0.008, 0.008, 0.036, 'z', 6, GLOVE_DARK, { spec: 0.20 });
-  // Twin cylindrical hydraulic shock absorbers (`два цилиндра амортизаторов`) connecting yoke to barrel collar [0.169, 0.671, ±0.054]
-  for (const sz of [-0.054, 0.054]) {
-    bipod.addSmoothCapsule([0.215, 0.59, sz], [0.188, 0.642, sz], 0.018, 0.018, 6, BARREL_OLIVE, { spec: 0.36 });
-    bipod.addSmoothCapsule([0.188, 0.642, sz], [0.169, 0.672, sz], 0.011, 0.011, 6, CHROME_ROD, { spec: 0.62 });
+  bipod.addSmoothCapsule([0.114, 0.080, -0.068], [0.114, 0.080, 0.068], 0.0038, 0.0038, 5, STEEL_MID, { spec: 0.42 });
+  bipod.addCylinder(0.114, 0.080, 0.0, 0.0065, 0.0065, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.38 });
+  bipod.addCylinder(0.094, 0.176, 0.0, 0.0115, 0.013, 0.062, 'y', 10, BARREL_OLIVE, { spec: 0.34 });
+  bipod.addCylinder(0.089, 0.212, 0.0, 0.0055, 0.0055, 0.042, 'y', 8, CHROME_ROD, { rotZ: 0.16, spec: 0.58 });
+  bipod.addCylinder(0.094, 0.142, -0.018, 0.013, 0.013, 0.0055, 'z', 8, STEEL_MID, { spec: 0.48 });
+  bipod.addBeveledBox(0.082, 0.224, 0.0, 0.018, 0.018, 0.080, BLUED_STEEL, 0.003, { spec: 0.40 });
+  bipod.addCylinder(0.082, 0.224, -0.049, 0.0145, 0.0145, 0.0055, 'z', 10, STEEL_MID, { spec: 0.52 });
+  bipod.addCylinder(0.082, 0.236, -0.054, 0.0032, 0.0032, 0.014, 'z', 6, GLOVE_DARK, { spec: 0.20 });
+  for (const sz of [-0.020, 0.020]) {
+    bipod.addSmoothCapsule([0.082, 0.226, sz], [0.072, 0.245, sz], 0.0068, 0.0068, 6, BARREL_OLIVE, { spec: 0.36 });
+    bipod.addSmoothCapsule([0.072, 0.245, sz], [0.064, 0.256, sz], 0.0042, 0.0042, 6, CHROME_ROD, { spec: 0.62 });
   }
 
-  // ── 5. Side-Mounted MPM-44M Optical Mortar Sight (`mortar_sight`, pivot [0.185, 0.665, -0.135]) ──
+  // ── 5. Side-Mounted MPM-44M Optical Mortar Sight (`mortar_sight`, pivot [0.070, 0.254, -0.052]) ──
   const sight = new MeshBuilder3D();
-  sight.addBox(0.0, -0.02, 0.045, 0.034, 0.032, 0.095, BLUED_STEEL, { spec: 0.40 }); // dovetail mount arm
-  sight.addBeveledBox(0.0, 0.015, 0.0, 0.058, 0.068, 0.054, BLUED_STEEL, 0.008, { spec: 0.38 }); // sight main body
-  // Deflection & elevation micrometer drums w/ brass Vernier scales
-  sight.addCylinder(0.0, 0.018, -0.034, 0.022, 0.022, 0.024, 'z', 10, DIAL_BRASS, { spec: 0.56 });
-  sight.addCylinder(-0.032, 0.038, 0.0, 0.020, 0.020, 0.022, 'x', 10, DIAL_BRASS, { spec: 0.56 });
-  // Periscopic collimator column + forward objective lens + rear rubber eyepiece facing Gunner #1
-  sight.addCylinder(0.008, 0.072, -0.006, 0.016, 0.018, 0.068, 'y', 8, BLUED_STEEL, { spec: 0.38 });
-  sight.addBeveledBox(0.014, 0.106, -0.006, 0.062, 0.034, 0.034, BLUED_STEEL, 0.006, { spec: 0.42 });
-  sight.addCylinder(0.047, 0.106, -0.006, 0.012, 0.012, 0.008, 'x', 8, OPTIC_TEAL, { spec: 0.65 });
-  sight.addCylinder(-0.022, 0.104, -0.006, 0.014, 0.011, 0.024, 'x', 8, BOOT_DARK, { spec: 0.14 });
+  sight.addBox(0.0, -0.008, 0.017, 0.013, 0.012, 0.036, BLUED_STEEL, { spec: 0.40 });
+  sight.addBeveledBox(0.0, 0.006, 0.0, 0.022, 0.026, 0.021, BLUED_STEEL, 0.003, { spec: 0.38 });
+  sight.addCylinder(0.0, 0.007, -0.013, 0.0085, 0.0085, 0.009, 'z', 10, DIAL_BRASS, { spec: 0.56 });
+  sight.addCylinder(-0.012, 0.0145, 0.0, 0.0076, 0.0076, 0.0085, 'x', 10, DIAL_BRASS, { spec: 0.56 });
+  sight.addCylinder(0.003, 0.028, -0.002, 0.0062, 0.0068, 0.026, 'y', 8, BLUED_STEEL, { spec: 0.38 });
+  sight.addBeveledBox(0.005, 0.041, -0.002, 0.024, 0.013, 0.013, BLUED_STEEL, 0.0025, { spec: 0.42 });
+  sight.addCylinder(0.018, 0.041, -0.002, 0.0046, 0.0046, 0.003, 'x', 8, OPTIC_TEAL, { spec: 0.65 });
+  sight.addCylinder(-0.0085, 0.040, -0.002, 0.0054, 0.0042, 0.009, 'x', 8, BOOT_DARK, { spec: 0.14 });
 
-  // ── 6. Crew #1 — Gunner (`Наводчик`, left of sight on one knee, hands on handwheels, eye at MPM-44M) ──
+  // ── 6. Crew #1 — Gunner (`Наводчик`, volumetric 6B47/6B45/VKPO kneeling anatomy ~0.408m, minY = 0.0000!) ──
   const gunnerLegs = new MeshBuilder3D();
-  // Right leg planted forward, boot flat at y = 0.000
-  gunnerLegs.addBox(0.15, 0.032, 0.09, 0.19, 0.064, 0.082, BOOT_DARK, { spec: 0.10 });
-  gunnerLegs.addSmoothCapsule([0.12, 0.06, 0.09], [0.15, 0.34, 0.09], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
-  gunnerLegs.addBeveledBox(0.175, 0.34, 0.09, 0.042, 0.078, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
-  gunnerLegs.addSmoothCapsule([0.14, 0.35, 0.09], [-0.02, 0.44, 0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  // Left knee on ground pad at y = 0.000 + rear boot braced behind
-  gunnerLegs.addBeveledBox(0.05, 0.038, -0.095, 0.084, 0.076, 0.090, KNEE_PAD, 0.010, { spec: 0.16 });
-  gunnerLegs.addSmoothCapsule([0.04, 0.06, -0.095], [-0.02, 0.43, -0.085], 0.058, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  gunnerLegs.addSmoothCapsule([0.03, 0.055, -0.095], [-0.23, 0.065, -0.10], 0.052, 0.046, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.70 });
-  gunnerLegs.addBox(-0.26, 0.062, -0.10, 0.082, 0.124, 0.080, BOOT_DARK, { rotZ: 0.24, spec: 0.10 });
-  gunnerLegs.addBeveledBox(-0.01, 0.44, 0.0, 0.17, 0.11, 0.25, UNIFORM_PANTS, 0.016, { topCol: BLUED_STEEL, spec: 0.06, heat: 0.78 });
-
+  gunnerLegs.addKneelingCrewLegs3D(pal, { leadSide: 1 });
   const gunnerTorso = new MeshBuilder3D();
-  gunnerTorso.addBeveledBox(0.04, 0.19, 0.0, 0.19, 0.34, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.20, spec: 0.05, heat: 0.84 });
-  gunnerTorso.addBeveledBox(0.055, 0.20, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.20, spec: 0.08, heat: 0.65 });
-  for (let pi = -1; pi <= 1; pi++) {
-    gunnerTorso.addBeveledBox(0.165, 0.14, pi * 0.068, 0.046, 0.094, 0.056, POUCH_COL, 0.008, { rotZ: -0.20, spec: 0.07 });
-  }
-  gunnerTorso.addBeveledBox(-0.075, 0.21, 0.0, 0.082, 0.21, 0.18, POUCH_COL, 0.014, { rotZ: -0.20, spec: 0.07 });
-  // Slung compact AKS-74U carbine across back
-  gunnerTorso.addBox(-0.105, 0.22, -0.02, 0.042, 0.30, 0.064, BLUED_STEEL, { rotX: -0.46, rotZ: 0.16, spec: 0.36 });
-  gunnerTorso.addCylinder(-0.122, 0.37, -0.11, 0.011, 0.012, 0.20, 'y', 6, STEEL_MID, { rotX: -0.46, rotZ: 0.16, spec: 0.44 });
-  // Head leaned toward MPM-44M eyepiece + 6B47 ballistic helmet w/ NVG shroud, goggles & ear-cup headset (crown ~1.10m)
-  gunnerTorso.addCylinder(0.08, 0.385, 0.01, 0.056, 0.062, 0.085, 'y', 8, shadeCol(SKIN_MUTED, 0.65), { spec: 0.04, heat: 0.88 });
-  gunnerTorso.addSmoothEllipsoid(0.105, 0.475, 0.02, 0.092, 0.102, 0.087, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.04, heat: 0.90 });
-  gunnerTorso.addBeveledBox(0.186, 0.486, 0.02, 0.036, 0.042, 0.138, [0.036, 0.050, 0.062], 0.008, { rotZ: -0.10, spec: 0.54 }); // ballistic goggles
-  gunnerTorso.addSmoothEllipsoid(0.100, 0.542, 0.02, 0.114, 0.108, 0.108, HELMET_COL, { rings: 5, segs: 12, spec: 0.08, heat: 0.45 });
-  gunnerTorso.addBox(0.208, 0.548, 0.02, 0.020, 0.038, 0.038, BOOT_DARK, { rotZ: -0.18, spec: 0.28 }); // 6B47 NVG shroud
-  gunnerTorso.addCylinder(0.095, 0.485, -0.084, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
-  gunnerTorso.addCylinder(0.095, 0.485,  0.122, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
-  // Both arms + IFF band reaching onto traversing & elevating handwheels
-  gunnerTorso.addSmoothCapsule([0.05, 0.30, -0.155], [0.19, 0.20, -0.115], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  gunnerTorso.addCylinder(0.105, 0.255, -0.142, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotZ: -0.35, spec: 0.10 });
-  gunnerTorso.addSmoothCapsule([0.19, 0.20, -0.115], [0.34, 0.15, 0.03], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  gunnerTorso.addBeveledBox(0.355, 0.145, 0.042, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
+  gunnerTorso.addKneelingCrewTorso3D(pal, {
+    slungCarbine: true,
+    slungCarbineFlip: true,
+    leftHand: [0.146, 0.072, 0.015],
+    rightHand: [0.150, 0.030, 0.056]
+  });
 
-  gunnerTorso.addSmoothCapsule([0.05, 0.30, 0.155], [0.20, 0.17, 0.17], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  gunnerTorso.addSmoothCapsule([0.20, 0.17, 0.17], [0.35, 0.05, 0.13], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  gunnerTorso.addBeveledBox(0.365, 0.045, 0.125, 0.052, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
-
-  // ── 7. Crew #2 — Loader (`Заряжающий`, right-front in low half-crouch near muzzle, holding 82-mm O-832DU round) ──
+  // ── 7. Crew #2 — Loader (`Заряжающий`, volumetric 6B47/6B45/VKPO kneeling anatomy ~0.408m, minY = 0.0000!) ──
   const loaderLegs = new MeshBuilder3D();
-  // Wide athletic low half-crouch: both boots planted flat at y = 0.000
-  loaderLegs.addBox( 0.13, 0.032, -0.11, 0.19, 0.064, 0.082, BOOT_DARK, { rotY: -0.12, spec: 0.10 });
-  loaderLegs.addBox(-0.07, 0.032,  0.12, 0.19, 0.064, 0.082, BOOT_DARK, { rotY:  0.16, spec: 0.10 });
-  loaderLegs.addSmoothCapsule([0.10, 0.06, -0.11], [0.16, 0.31, -0.11], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
-  loaderLegs.addBeveledBox(0.185, 0.31, -0.11, 0.042, 0.076, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
-  loaderLegs.addSmoothCapsule([0.15, 0.32, -0.11], [-0.01, 0.49, -0.08], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-
-  loaderLegs.addSmoothCapsule([-0.08, 0.06, 0.12], [0.03, 0.30, 0.12], 0.050, 0.056, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.72 });
-  loaderLegs.addBeveledBox(0.055, 0.30, 0.12, 0.042, 0.076, 0.086, KNEE_PAD, 0.008, { spec: 0.16 });
-  loaderLegs.addSmoothCapsule([0.02, 0.31, 0.12], [-0.02, 0.48, 0.085], 0.060, 0.068, 6, UNIFORM_PANTS, { spec: 0.05, heat: 0.76 });
-  loaderLegs.addBeveledBox(-0.01, 0.49, 0.0, 0.175, 0.11, 0.255, UNIFORM_PANTS, 0.016, { topCol: BLUED_STEEL, spec: 0.06, heat: 0.78 });
-
+  loaderLegs.addKneelingCrewLegs3D(pal, { leadSide: -1 });
   const loaderTorso = new MeshBuilder3D();
-  loaderTorso.addBeveledBox(0.035, 0.195, 0.0, 0.19, 0.345, 0.29, UNIFORM_JACKET, 0.024, { rotZ: -0.15, spec: 0.05, heat: 0.84 });
-  loaderTorso.addBeveledBox(0.05, 0.205, 0.0, 0.22, 0.26, 0.25, PLATE_VEST, 0.020, { rotZ: -0.15, spec: 0.08, heat: 0.65 });
-  for (let pi = -1; pi <= 1; pi += 2) {
-    loaderTorso.addBeveledBox(0.158, 0.145, pi * 0.062, 0.048, 0.096, 0.058, POUCH_COL, 0.008, { rotZ: -0.15, spec: 0.07 });
-  }
-  loaderTorso.addBeveledBox(-0.08, 0.20, 0.0, 0.078, 0.20, 0.18, POUCH_COL, 0.014, { rotZ: -0.15, spec: 0.07 });
-  // Head & 6B47 ballistic helmet w/ NVG shroud, goggles pushed up on brow & ear protection (crown ~1.18m)
-  loaderTorso.addCylinder(0.065, 0.395, 0.0, 0.056, 0.062, 0.085, 'y', 8, shadeCol(SKIN_MUTED, 0.65), { spec: 0.04, heat: 0.88 });
-  loaderTorso.addSmoothEllipsoid(0.088, 0.488, 0.0, 0.092, 0.104, 0.087, SKIN_MUTED, { rings: 5, segs: 10, spec: 0.04, heat: 0.90 });
-  loaderTorso.addSmoothEllipsoid(0.080, 0.556, 0.0, 0.114, 0.108, 0.108, HELMET_COL, { rings: 5, segs: 12, spec: 0.08, heat: 0.45 });
-  loaderTorso.addBox(0.190, 0.588, 0.0, 0.018, 0.034, 0.036, BOOT_DARK, { rotZ: -0.16, spec: 0.28 }); // 6B47 NVG shroud
-  loaderTorso.addBeveledBox(0.175, 0.575, 0.0, 0.044, 0.044, 0.142, BOOT_DARK, 0.008, { rotZ: -0.12, spec: 0.24 });
-  loaderTorso.addCylinder(0.076, 0.495, -0.104, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
-  loaderTorso.addCylinder(0.076, 0.495,  0.104, 0.038, 0.038, 0.034, 'z', 8, BLUED_STEEL, { spec: 0.24 });
+  loaderTorso.addKneelingCrewTorso3D(pal, {
+    skipArms: true,
+    gogglesOnBrow: true
+  });
 
-  // Arms when `ammo > 0` (raised holding 82-mm finned O-832DU mortar bomb poised at the muzzle)
+  // Volumetric 8-segment VKPO arms when `ammo > 0` (holding 82-mm O-832DU mortar bomb poised at muzzle)
+  const sCrew = UNIFIED_SOLDIER_SCALE;
   const loaderArmsLoaded = new MeshBuilder3D();
-  loaderArmsLoaded.addSmoothCapsule([0.045, 0.31, -0.158], [0.19, 0.35, -0.135], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  loaderArmsLoaded.addSmoothCapsule([0.19, 0.35, -0.135], [0.32, 0.52, -0.055], 0.039, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  loaderArmsLoaded.addBeveledBox(0.335, 0.535, -0.045, 0.052, 0.046, 0.046, GLOVE_DARK, 0.008, { spec: 0.10 });
+  const pCrew = loaderArmsLoaded._resolveCompactSoldierPalette(pal, { soldierClass: 'infantry' });
+  const shL = [0.048 * sCrew, 0.168 * sCrew, -0.066 * sCrew];
+  const shR = [0.040 * sCrew, 0.168 * sCrew,  0.066 * sCrew];
+  loaderArmsLoaded._addVolumetricTacticalArm3D(
+    shL,
+    [0.092 * sCrew, 0.140 * sCrew, -0.062 * sCrew],
+    [0.136 * sCrew, 0.172 * sCrew, -0.018 * sCrew],
+    sCrew,
+    pCrew,
+    { sideSign: -1, forceIffBand: true }
+  );
+  loaderArmsLoaded._addVolumetricTacticalArm3D(
+    shR,
+    [0.086 * sCrew, 0.112 * sCrew, 0.062 * sCrew],
+    [0.118 * sCrew, 0.128 * sCrew, 0.018 * sCrew],
+    sCrew,
+    pCrew,
+    { sideSign: 1 }
+  );
 
-  loaderArmsLoaded.addSmoothCapsule([0.045, 0.31, 0.158], [0.18, 0.28, 0.145], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  loaderArmsLoaded.addCylinder(0.105, 0.295, 0.152, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotZ: 0.22, spec: 0.10 });
-  loaderArmsLoaded.addSmoothCapsule([0.18, 0.28, 0.145], [0.27, 0.38, 0.048], 0.039, 0.034, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-  loaderArmsLoaded.addBeveledBox(0.285, 0.39, 0.038, 0.052, 0.046, 0.046, GLOVE_DARK, 0.008, { spec: 0.10 });
-
-  // Detailed 82-mm Finned Mortar Bomb O-832DU held between loader's hands (`mortar_bomb_hand`)
   const bombInHand = new MeshBuilder3D();
-  addSculpted82mmMortarBombO832(bombInHand, 0.315, 0.48, -0.005, 1.05, 0.0, 0.22);
+  addSculpted82mmMortarBombO832(bombInHand, 0.126 * sCrew, 0.148 * sCrew, -0.002 * sCrew, 1.05, 0.0, 0.22, 0.35);
 
-  // Arms when `ammo === 0` or ducking clear of muzzle blast (`mortar_arms_empty`, lowered toward ammo tray)
+  // Volumetric 8-segment VKPO arms when `ammo === 0` or ducking clear of muzzle blast
   const loaderArmsEmpty = new MeshBuilder3D();
-  for (const side of [-1, 1]) {
-    loaderArmsEmpty.addSmoothCapsule([0.045, 0.30, side * 0.158], [0.11, 0.15, side * 0.165], 0.047, 0.041, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-    if (side > 0) {
-      loaderArmsEmpty.addCylinder(0.075, 0.23, side * 0.162, 0.050, 0.048, 0.042, 'y', 8, IFF_BAND, { rotX: 0.12, spec: 0.10 });
-    }
-    loaderArmsEmpty.addSmoothCapsule([0.11, 0.15, side * 0.165], [0.18, 0.04, side * 0.12], 0.039, 0.033, 6, UNIFORM_JACKET, { spec: 0.05, heat: 0.80 });
-    loaderArmsEmpty.addBeveledBox(0.19, 0.03, side * 0.115, 0.050, 0.044, 0.044, GLOVE_DARK, 0.008, { spec: 0.10 });
-  }
+  loaderArmsEmpty._addVolumetricTacticalArm3D(
+    shL,
+    [0.072 * sCrew, 0.085 * sCrew, -0.068 * sCrew],
+    [0.112 * sCrew, 0.025 * sCrew, -0.048 * sCrew],
+    sCrew,
+    pCrew,
+    { sideSign: -1, forceIffBand: true }
+  );
+  loaderArmsEmpty._addVolumetricTacticalArm3D(
+    shR,
+    [0.068 * sCrew, 0.085 * sCrew, 0.068 * sCrew],
+    [0.112 * sCrew, 0.025 * sCrew, 0.048 * sCrew],
+    sCrew,
+    pCrew,
+    { sideSign: 1 }
+  );
 
-  // ── 8. Ammunition Layout on Tarpaulin (`mortar_ammo_crate` + `mortar_ammo_bombs`) ──
+  // ── 8. Ammunition Layout on Tarpaulin (`mortar_ammo_crate` + `mortar_ammo_bombs`, minY = 0.0000!) ──
   const crate = new MeshBuilder3D();
-  const cx = -0.22, cz = 0.62;
-  // Dark olive canvas ground tarpaulin (`брезент`)
-  crate.addBox(cx + 0.04, 0.006, cz, 0.68, 0.012, 0.44, TARP_DARK, { rotY: -0.08, spec: 0.04 });
-  // Open wooden-olive military ammo crate (`ящик БК`) w/ inner wooden cradle dividers & steel corner clasps
-  crate.addBeveledBox(cx, 0.068, cz - 0.02, 0.46, 0.116, 0.30, CRATE_OLIVE_WOOD, 0.010, { spec: 0.12, heat: 0.24 });
-  crate.addBox(cx, 0.092, cz - 0.02, 0.41, 0.072, 0.25, CRATE_INNER_WOOD, { spec: 0.08 });
-  crate.addBox(cx - 0.12, 0.088, cz - 0.02, 0.024, 0.064, 0.24, CRATE_OLIVE_WOOD, { spec: 0.10 });
-  crate.addBox(cx + 0.12, 0.088, cz - 0.02, 0.024, 0.064, 0.24, CRATE_OLIVE_WOOD, { spec: 0.10 });
-  for (const sxC of [-0.225, 0.225]) {
-    crate.addBox(cx + sxC, 0.072, cz - 0.02, 0.016, 0.11, 0.306, BLUED_STEEL, { spec: 0.32 });
+  const cx = -0.11, cz = 0.33;
+  crate.addBox(cx + 0.015, 0.0025, cz, 0.28, 0.005, 0.19, TARP_DARK, { rotY: -0.08, noBottom: true, spec: 0.04 });
+  crate.addBeveledBox(cx, 0.026, cz - 0.008, 0.195, 0.048, 0.128, CRATE_OLIVE_WOOD, 0.004, { noBottom: true, spec: 0.12, heat: 0.24 });
+  crate.addBox(cx, 0.036, cz - 0.008, 0.174, 0.030, 0.106, CRATE_INNER_WOOD, { spec: 0.08 });
+  crate.addBox(cx - 0.050, 0.035, cz - 0.008, 0.010, 0.026, 0.102, CRATE_OLIVE_WOOD, { spec: 0.10 });
+  crate.addBox(cx + 0.050, 0.035, cz - 0.008, 0.010, 0.026, 0.102, CRATE_OLIVE_WOOD, { spec: 0.10 });
+  for (const sxC of [-0.096, 0.096]) {
+    crate.addBox(cx + sxC, 0.028, cz - 0.008, 0.007, 0.046, 0.130, BLUED_STEEL, { spec: 0.32 });
   }
-  // Hinged slatted wooden lid folded open behind crate (`z + 0.17`)
-  crate.addBeveledBox(cx, 0.168, cz + 0.155, 0.46, 0.024, 0.27, CRATE_OLIVE_WOOD, 0.006, { rotX: 1.18, spec: 0.12 });
-  // Two sealed cylindrical propellant-charge canisters (`два герметичных пенала вышибных зарядов`)
-  crate.addCylinder(cx + 0.32, 0.095, cz - 0.07, 0.044, 0.044, 0.175, 'y', 10, BARREL_OLIVE, { spec: 0.26 });
-  crate.addCylinder(cx + 0.32, 0.188, cz - 0.07, 0.047, 0.047, 0.022, 'y', 10, BLUED_STEEL, { spec: 0.38 });
-  crate.addCylinder(cx + 0.34, 0.088, cz + 0.05, 0.042, 0.042, 0.162, 'y', 10, BLUED_STEEL, { spec: 0.30 });
-  crate.addCylinder(cx + 0.34, 0.174, cz + 0.05, 0.045, 0.045, 0.020, 'y', 10, DIAL_BRASS, { spec: 0.46 });
+  crate.addBeveledBox(cx, 0.068, cz + 0.066, 0.195, 0.010, 0.114, CRATE_OLIVE_WOOD, 0.003, { rotX: 1.18, spec: 0.12 });
+  crate.addCylinder(cx + 0.135, 0.038, cz - 0.030, 0.018, 0.018, 0.072, 'y', 10, BARREL_OLIVE, { spec: 0.26 });
+  crate.addCylinder(cx + 0.135, 0.076, cz - 0.030, 0.0195, 0.0195, 0.009, 'y', 10, BLUED_STEEL, { spec: 0.38 });
+  crate.addCylinder(cx + 0.144, 0.035, cz + 0.022, 0.017, 0.017, 0.066, 'y', 10, BLUED_STEEL, { spec: 0.30 });
+  crate.addCylinder(cx + 0.144, 0.070, cz + 0.022, 0.0185, 0.0185, 0.008, 'y', 10, DIAL_BRASS, { spec: 0.46 });
 
-  // 3 visible finned 82-mm O-832DU mortar rounds inside open crate tray (shown when `ammo > 0`)
   const crateBombs = new MeshBuilder3D();
   for (let bi = 0; bi < 3; bi++) {
-    addSculpted82mmMortarBombO832(crateBombs, cx, 0.118, (cz - 0.095) + bi * 0.076, 0.0, 0.0, bi * 0.52);
+    addSculpted82mmMortarBombO832(crateBombs, cx, 0.048, (cz - 0.040) + bi * 0.032, 0.0, 0.0, bi * 0.52, 0.36);
   }
 
   const nodes = [
@@ -48217,36 +48047,36 @@ function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
     new RigNode3D('mortar_parapet', parapet, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 3 }),
     new RigNode3D('mortar_tube', tube, {
       parent: 'hull',
-      pivot: [-0.14, 0.065, 0.0],
+      pivot: [-0.06, 0.025, 0.0],
       baseRot: [0, 0, 1.0996],
       sectorIdx: 0
     }),
     new RigNode3D('mortar_bipod', bipod, { parent: 'hull', pivot: [0, 0, 0], sectorIdx: 1 }),
     new RigNode3D('mortar_sight', sight, {
       parent: 'mortar_bipod',
-      pivot: [0.185, 0.665, -0.135],
+      pivot: [0.070, 0.254, -0.052],
       sectorIdx: 1
     }),
     new RigNode3D('mortar_gunner', gunnerLegs, {
       parent: 'hull',
-      pivot: [-0.14, 0.0, -0.40],
-      baseRot: [0, -0.42, 0],
+      pivot: [-0.08, 0.0, -0.21],
+      baseRot: [0, -0.40, 0],
       sectorIdx: 2
     }),
     new RigNode3D('mortar_gunner_torso', gunnerTorso, {
       parent: 'mortar_gunner',
-      pivot: [0.0, 0.45, 0.0],
+      pivot: [0.0, crewHipY, 0.0],
       sectorIdx: 2
     }),
     new RigNode3D('mortar_loader', loaderLegs, {
       parent: 'hull',
-      pivot: [0.18, 0.0, 0.42],
+      pivot: [0.09, 0.0, 0.22],
       baseRot: [0, 0.92, 0],
       sectorIdx: 2
     }),
     new RigNode3D('mortar_loader_torso', loaderTorso, {
       parent: 'mortar_loader',
-      pivot: [0.0, 0.48, 0.0],
+      pivot: [0.0, crewHipY, 0.0],
       sectorIdx: 2
     }),
     new RigNode3D('mortar_arms_loaded', loaderArmsLoaded, {
@@ -48269,10 +48099,10 @@ function buildTactical82mm2B14MortarRig3D(pal, faction = 'blue') {
   ];
 
   return new UnitRig3D('mor', nodes, {
-    sectorCenters: [[-0.04, 0.45, 0.0], [0.22, 0.56, -0.06], [0.02, 0.58, 0.0], [0.16, 0.14, 0.32]],
-    boundsRadius: 0.78,
-    camDist: 3.62,
-    camHeight: 1.98,
+    sectorCenters: [[-0.02, 0.20, 0.0], [0.09, 0.24, -0.03], [0.01, 0.24, 0.0], [0.08, 0.06, 0.16]],
+    boundsRadius: 0.56,
+    camDist: 3.35,
+    camHeight: 1.50,
     crewCount: 2,
     isTactical82mm2B14MortarCrew: true
   });

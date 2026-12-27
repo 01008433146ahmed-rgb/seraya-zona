@@ -4,7 +4,7 @@
 // Cruise Missiles, Recon Satellites, Attack Helicopters & Heavy Bombers.
 // ═══════════════════════════════════════════════════════════════════════════
 
-import { COMPACT_SOLDIER_METRICS, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
+import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, MeshBuilder3D, RigNode3D, UnitRig3D, shadeCol } from './meshBuilder.js';
 import { registerUnitRigBuilder } from './unitCatalog3d.js';
 
 const DARK_METAL = [0.12, 0.13, 0.15];
@@ -117,79 +117,17 @@ function buildUavCrewBaseNodes(pal, kind = 'fpv') {
 // and natural 5-segment matte-grey fiber thread connecting drone to spool rack (0 glow, 0 neon, 0 GC).
 
 function addFiberCrouchedOperator(upperMb, legsMb, cx, cz, yaw, pal, opts = {}) {
-  const s = opts.scale ?? 0.94;
-  const c = Math.cos(yaw);
-  const sn = Math.sin(yaw);
-  const toL = (lx, ly, lz) => [cx + lx * c + lz * sn, ly, cz - lx * sn + lz * c];
-
-  const uni = pal.uniform || [0.18, 0.20, 0.15];
-  const uniDark = shadeCol(uni, 0.78);
-  const vest = shadeCol(uni, 0.70);
-  const helm = pal.helmet || [0.11, 0.13, 0.10];
-  const boot = [0.055, 0.058, 0.062];
-  const skin = [0.58, 0.47, 0.39];
-
-  // Legs strictly grounded at y = 0.0 -> minY = 0.000
-  const legOffZ = 0.060 * s;
-  const kneeY = 0.152 * s;
-  const hipY = 0.248 * s;
-  for (const side of [-1, 1]) {
-    const lz = side * legOffZ;
-    const isRear = side === 1;
-    const footX = isRear ? -0.10 * s : 0.06 * s;
-    const kneeX = isRear ? 0.01 * s : 0.105 * s;
-    const [bx, by, bz] = toL(footX, 0.027 * s, lz);
-    legsMb.addBox(bx, by, bz, 0.102 * s, 0.054 * s, 0.046 * s, boot, { rotY: yaw, spec: 0.06 });
-    legsMb.addSmoothCapsule(toL(footX, 0.050 * s, lz), toL(kneeX, kneeY, lz), 0.029 * s, 0.033 * s, 5, uniDark, { spec: 0.04, heat: 0.62 });
-    legsMb.addSmoothCapsule(toL(kneeX, kneeY, lz), toL(-0.02 * s, hipY, lz * 0.80), 0.034 * s, 0.038 * s, 5, uni, { spec: 0.04, heat: 0.68 });
-  }
-  const [px, py, pz] = toL(-0.02 * s, hipY, 0);
-  legsMb.addBox(px, py, pz, 0.090 * s, 0.064 * s, 0.142 * s, uniDark, { rotY: yaw, spec: 0.04, heat: 0.68 });
-
-  // Upper athletic V-taper torso + ~1:7.5 helmet + FPV goggles + lean arms
-  const torsoY = 0.376 * s;
-  const [tx, ty, tz] = toL(0.02 * s, torsoY, 0);
-  upperMb.addBeveledBox(tx, ty, tz, 0.114 * s, 0.218 * s, 0.168 * s, vest, 0.015 * s, {
-    rotY: yaw,
-    rotZ: -0.20,
-    taperBotZ: 0.72,
-    topCol: shadeCol(vest, 1.08),
-    sideCol: vest,
-    spec: 0.05,
-    heat: 0.78
+  const s = opts.scale ?? 1.0;
+  legsMb.addKneelingCrewLegs3D(pal, { cx, cz, yaw, scale: s, leadSide: -1 });
+  upperMb.addKneelingCrewTorso3D(pal, {
+    cx,
+    cz,
+    yaw,
+    scale: s,
+    fpvGoggles: Boolean(opts.fpvGoggles),
+    rcController: Boolean(opts.holdController),
+    slungCarbine: true
   });
-  const [hx, hy, hz] = toL(0.054 * s, 0.472 * s, 0);
-  upperMb.addSmoothSoldierHead3D(hx, hy, hz, yaw, s * 1.12, {
-    balaclava: [0.082, 0.086, 0.090],
-    helmet: helm,
-    goggle: [0.052, 0.064, 0.076],
-    headset: [0.088, 0.094, 0.096]
-  }, { skipGoggles: Boolean(opts.fpvGoggles) });
-  if (opts.fpvGoggles) {
-    const [gx, gy, gz] = toL(0.104 * s, 0.514 * s, 0);
-    upperMb.addBox(gx, gy, gz, 0.038 * s, 0.032 * s, 0.068 * s, [0.09, 0.10, 0.12], { rotY: yaw, spec: 0.26, heat: 0.44 });
-    const [a1x, a1y, a1z] = toL(0.110 * s, 0.546 * s, -0.021 * s);
-    const [a2x, a2y, a2z] = toL(0.110 * s, 0.546 * s,  0.021 * s);
-    upperMb.addCylinder(a1x, a1y, a1z, 0.004, 0.004, 0.040, 'y', 4, [0.44, 0.46, 0.48]);
-    upperMb.addCylinder(a2x, a2y, a2z, 0.004, 0.004, 0.040, 'y', 4, [0.44, 0.46, 0.48]);
-  }
-  const reachX = opts.armReachX ?? 0.20;
-  const reachY = opts.armReachY ?? 0.35;
-  for (const side of [-1, 1]) {
-    upperMb.addSmoothCapsule(
-      toL(0.03 * s, 0.448 * s, side * 0.090 * s),
-      toL(reachX * s, reachY * s, side * 0.048 * s),
-      0.022 * s,
-      0.017 * s,
-      5,
-      uni,
-      { spec: 0.04, heat: 0.72 }
-    );
-  }
-  if (opts.holdController) {
-    const [rx, ry, rz] = toL((reachX + 0.025) * s, (reachY - 0.008) * s, 0);
-    upperMb.addBeveledBox(rx, ry, rz, 0.072 * s, 0.032 * s, 0.112 * s, [0.12, 0.13, 0.15], 0.006, { rotY: yaw, rotZ: 0.26, spec: 0.22 });
-  }
 }
 
 function buildFiberFpvCrewRig(pal) {
@@ -353,7 +291,7 @@ function buildFiberFpvCrewRig(pal) {
  *   - Fiber-UAV (`isFiber`): compact aft spool canister + thin matte-grey optical tether descending from drone
  */
 function buildMobileUavCrewRig(pal, isFiber = false) {
-  const s = 1.0;
+  const s = UNIFIED_SOLDIER_SCALE;
   const hipY = COMPACT_SOLDIER_METRICS.hipY * s;
   const hipZ = 0.042 * s;
   const nodes = [new RigNode3D('hull', new Float32Array(0))];
