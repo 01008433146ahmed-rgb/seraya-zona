@@ -1262,8 +1262,19 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     dist === 1 &&
     (tile?.type === 'building' || tile?.type === 'ruins' || tile?.type === 'trench')
   );
+  const isAssaultFragInCover = Boolean(
+    unitType.id === 'ass' &&
+    opts?.weaponMode === 'grenade' &&
+    target &&
+    !targetType?.armor &&
+    !targetType?.staticObj &&
+    dist <= (GAME_CONSTANTS.ASSAULT_GRENADE_MAX_RANGE || 2) &&
+    (tile?.type === 'building' || tile?.type === 'urban_block' || tile?.type === 'ruins' || tile?.type === 'trench' || tile?.type === 'bunker')
+  );
   if (isUrbanBreach) {
     bypass = 1.0;
+  } else if (isAssaultFragInCover) {
+    bypass = Math.max(bypass, 0.55);
   } else if (
     unitType.abilities?.includes('clear_building') &&
     (tile?.type === 'building' || tile?.type === 'bunker' || tile?.type === 'ruins')
@@ -1279,10 +1290,12 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
 
   let effectiveCover = Math.max(0, Math.min(0.85, rawCover * (1 - bypass)));
   // Step 1.5 Urban Fortification Rule: concrete buildings (70%) and ruins (65%) strongly shield infantry inside
-  // against all ranged fire (dist > 1: small arms, tanks, mortars) — requiring Assault (`ass`) Urban Breach at dist === 1!
+  // against ranged direct fire (dist > 1: small arms, tanks) — while F-1 grenades thrown into rooms bypass wall cover
+  // and plunging 82-mm mortar bombs (`mor`) flush out ambushes at 50% cover!
   const isHeavyStrategicStrike = unitType.id === 'crm' || unitType.id === 'bal' || unitType.id === 'sbm';
   if (
     !isUrbanBreach &&
+    !isAssaultFragInCover &&
     !isHeavyStrategicStrike &&
     dist > 1 &&
     target &&
@@ -1291,17 +1304,19 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     targetType?.id !== 'rec' &&
     (tile?.type === 'building' || tile?.type === 'ruins')
   ) {
-    const urbanFloor = tile.type === 'building'
-      ? (GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70)
-      : (GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65);
+    const urbanFloor = unitType.id === 'mor'
+      ? (tile.type === 'building' ? 0.50 : 0.45)
+      : (tile.type === 'building'
+          ? (GAME_CONSTANTS.URBAN_RANGED_COVER_BUILDING || 0.70)
+          : (GAME_CONSTANTS.URBAN_RANGED_COVER_RUINS || 0.65));
     effectiveCover = Math.max(effectiveCover, urbanFloor);
   }
 
   const coverPct = Math.round((armorShielded ? (GAME_CONSTANTS.ARMOR_SHIELD_DEFENSE || 0.35) : effectiveCover) * 100);
   let coverMult = (1 - effectiveCover) * armorShieldMult;
-  // Close-quarters Urban Breach grenades punish garrisons (especially suppressed defenders) so `ass` clears & occupies!
+  // Close-quarters Urban Breach punishes garrisons (especially suppressed defenders) so `ass` clears & occupies!
   if (isUrbanBreach) {
-    const breachMult = (target?.suppressed || target?.status === 'suppressed' || target?.status === 'concussed') ? 1.60 : 1.45;
+    const breachMult = (target?.suppressed || target?.status === 'suppressed' || target?.status === 'concussed') ? 1.40 : 1.25;
     coverMult *= breachMult;
   }
   // Trenches provide extra fragmentation protection against HE artillery/mortar salvos
@@ -1463,8 +1478,26 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
   let v2RoleMult = 1.0;
   let v2ArcMult = 1.0;
   let v2ForceRifleVsTankCap = false;
+  let v2RifleVsTankCapValue = BAKHMUT_TACTICAL_V2.RIFLE_VS_TANK_FRONT_MAX_DMG ?? 1;
   let v2ForceSuppressInf = false;
   let v2ExactTankDamage = null;
+  const isInfRifleSmallArms = Boolean(
+    (unitType.id === 'inf' || unitType.id === 'par' || unitType.id === 'eng' || (unitType.id === 'ass' && (!opts?.weaponMode || opts.weaponMode === 'mg'))) &&
+    warhead.id === 'small_arms'
+  );
+  // Tank heavy steel & ERA reliably deflect rifle/PKM bullets on ALL scenarios (0-1 HP front, <= 3 HP optics scratch on side/rear)
+  if (isInfRifleSmallArms && target && targetType && !targetType.staticObj && (targetType.id === 'tnk' || (targetType.armor || 0) >= 2)) {
+    v2ForceRifleVsTankCap = true;
+    v2RifleVsTankCapValue = (vehicleArcInfo.flankHit || vehicleArcInfo.rearHit)
+      ? (BAKHMUT_TACTICAL_V2.RIFLE_VS_TANK_SIDE_MAX_DMG ?? 3)
+      : (BAKHMUT_TACTICAL_V2.RIFLE_VS_TANK_FRONT_MAX_DMG ?? 1);
+  }
+  if (isAssaultFragInCover) {
+    v2ForceSuppressInf = true;
+  }
+  if (unitType.id === 'inf' && target && targetType && !targetType.staticObj && !(targetType.armor >= 1) && tile?.type !== 'building' && tile?.type !== 'bunker') {
+    v2ForceSuppressInf = true;
+  }
   if (isV2 && target && targetType && !targetType.staticObj) {
     if (warhead.id !== 'top_attack') {
       if (vehicleArcInfo.hitArc === 'front') {
@@ -1475,16 +1508,9 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
         v2ArcMult = BAKHMUT_TACTICAL_V2.REAR_ARMOR_MULT;
       }
     }
-    const isInfRifle = Boolean(
-      (unitType.id === 'inf' || unitType.id === 'par' || (unitType.id === 'ass' && (!opts?.weaponMode || opts.weaponMode === 'mg'))) &&
-      warhead.id === 'small_arms'
-    );
-    if (isInfRifle && targetType.id === 'tnk' && vehicleArcInfo.hitArc === 'front') {
-      v2ForceRifleVsTankCap = true;
-    }
-    // Stage 2.8c Node 1: Calibrated Tank TTK on Bakhmut (maxHp = 100):
-    //   - Front hits hold 2-3 shots (~35-48 HP, ZERO frontal one-shots)
-    //   - Flank / Rear hits apply +50% (1.50x -> ~69-75 HP)
+    // Calibrated Tank TTK on Bakhmut (maxHp = 100):
+    //   - Front hits hold 2-3 shots (~36-48 HP, ZERO frontal one-shots)
+    //   - Flank / Rear hits apply +50% (1.50x -> ~69-78 HP)
     if (targetType.id === 'tnk') {
       const isSideOrRear = vehicleArcInfo.flankHit || vehicleArcInfo.rearHit;
       const sideMult = vehicleArcInfo.rearHit
@@ -1506,6 +1532,10 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
         v2ExactTankDamage = isSideOrRear
           ? Math.round(BAKHMUT_TACTICAL_V2.RPG_VS_TANK_BASE_DMG * sideMult)
           : BAKHMUT_TACTICAL_V2.RPG_VS_TANK_FRONT_DMG;
+      } else if (unitType.id === 'atg') {
+        v2ExactTankDamage = isSideOrRear
+          ? Math.round((BAKHMUT_TACTICAL_V2.ATG_VS_TANK_BASE_DMG || 52) * sideMult)
+          : (BAKHMUT_TACTICAL_V2.ATG_VS_TANK_FRONT_DMG || 46);
       }
     }
     if (unitType.id === 'apc') {
@@ -1573,7 +1603,7 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     maxDamage = expectedDamage;
   }
   if (v2ForceRifleVsTankCap) {
-    const cap = BAKHMUT_TACTICAL_V2.RIFLE_VS_TANK_FRONT_MAX_DMG ?? 1;
+    const cap = v2RifleVsTankCapValue;
     expectedDamage = Math.min(cap, Math.max(0, expectedDamage));
     minDamage = isV2 ? expectedDamage : 0;
     maxDamage = Math.min(cap, Math.max(0, maxDamage));
@@ -1660,7 +1690,7 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
       suppressChance = 0;
     }
     if (v2ForceSuppressInf) {
-      suppressChance = 1.0;
+      suppressChance = isV2 ? 1.0 : Math.max(suppressChance, 0.88);
     }
   }
 
@@ -3453,6 +3483,10 @@ export function hasCombatCapableForces(state, team = 'player') {
       u.typeId === 'supply_truck' &&
       (u.resupplyCharges == null || u.resupplyCharges > 0)
   );
+  const canCallHqPodvoz = Boolean(
+    state.hqSupport?.[team]?.hq_resupply &&
+    isHqCommsOnline(state, team)
+  );
   return alive.some((u) => {
     if (!u || !u.alive || u.embarkedInId != null) return false;
     if (u.typeId === 'hq_bunker' || u.typeId === 'for' || u.typeId === 'supply_truck') return false;
@@ -3462,8 +3496,315 @@ export function hasCombatCapableForces(state, team = 'player') {
     const hasAmmo = u.ammo === null || u.ammo === undefined || u.ammo > 0;
     const hasBattery = u.battery === null || u.battery === undefined || u.battery > 0;
     if (hasAmmo && hasBattery) return true;
-    return hasActiveSupplyTruck;
+    if (def.oneShot) return false;
+    return hasActiveSupplyTruck || canCallHqPodvoz;
   });
+}
+
+export function getScenarioMaxTurns(state) {
+  if (!state || state.disableTurnLimit) return null;
+  const vc = state.scenario?.victoryCondition;
+  if (Number.isFinite(vc?.maxTurns) && vc.maxTurns > 0) return vc.maxTurns;
+  if (Number.isFinite(state.maxTurns) && state.maxTurns > 0) return state.maxTurns;
+  if (Number.isFinite(state.scenario?.maxTurns) && state.scenario.maxTurns > 0) return state.scenario.maxTurns;
+  if (isBakhmutTacticalV2(state)) return BAKHMUT_TACTICAL_V2.TURN_LIMIT || 12;
+  return null;
+}
+
+function mapReasonToBannerKey(status, reason) {
+  if (status === 'victory') return 'gameover.reason.sector_cleared';
+  if (reason === 'hq_destroyed') return 'gameover.reason.hq_destroyed';
+  if (reason === 'turn_limit_exceeded') return 'gameover.reason.turn_limit_exceeded';
+  if (reason === 'forces_eliminated') return 'gameover.reason.forces_eliminated';
+  return status === 'draw' ? 'gameover.draw' : 'gameover.reason.forces_eliminated';
+}
+
+function inferReasonFromLegacyState(state) {
+  if (state?.winReason) return state.winReason;
+  const rk = String(state?.winReasonKey || '');
+  if (state?.winner === 'player') return 'sector_cleared';
+  if (rk.includes('defeat_hq')) return 'hq_destroyed';
+  if (rk.includes('turn_limit')) return 'turn_limit_exceeded';
+  if (state?.winner === 'draw') return 'mutual_destruction';
+  return 'forces_eliminated';
+}
+
+/**
+ * Unified pure deterministic evaluator of battle state & win/loss outcome (`src/core/`).
+ * Works identically without side effects for core simulation, UI after-action report, auto-battle, and AI planning.
+ * @param {object} state
+ * @returns {object}
+ */
+export function evaluateBattleOutcome(state) {
+  if (!state) {
+    return {
+      over: false,
+      status: 'ongoing',
+      winner: null,
+      reason: null,
+      winReasonKey: null,
+      bannerReasonKey: null,
+      turn: 1,
+      maxTurns: null,
+      turnsRemaining: null,
+      playerHqAlive: false,
+      playerHqHp: 0,
+      playerHqMaxHp: 0,
+      enemyHqExists: false,
+      enemyHqAlive: false,
+      playerCombatAlive: 0,
+      playerMobileAlive: 0,
+      playerMobileTotal: 0,
+      enemyCombatAlive: 0,
+      enemyMobileAlive: 0,
+      enemyMobileTotal: 0,
+      enemyDestroyedCount: 0,
+      enemyArmorDestroyedCount: 0,
+      enemyHqCollapsedCapture: false
+    };
+  }
+
+  const allUnits = Array.isArray(state.units) ? state.units : [];
+  const playerAlive = getAliveUnits(state, 'player');
+  const enemyAlive = getAliveUnits(state, 'enemy');
+  const playerHq = getTeamHqUnit(state, 'player');
+  const enemyHq = getTeamHqUnit(state, 'enemy');
+  const maxTurnLimit = getScenarioMaxTurns(state);
+  const curTurn = Math.max(1, Number(state.turn) || 1);
+  const turnsRemaining = maxTurnLimit !== null ? Math.max(0, maxTurnLimit - curTurn + 1) : null;
+
+  const isMobileUnit = (u) => {
+    if (!u || u.typeId === 'hq_bunker' || u.typeId === 'for') return false;
+    const d = getTypeDef(u);
+    return Boolean(d && !d.staticObj);
+  };
+  const isCombatUnit = (u) => {
+    if (!isMobileUnit(u) || u.typeId === 'supply_truck' || u.typeId === 'rec' || u.typeId === 'ew') return false;
+    const d = getTypeDef(u);
+    return Boolean(d && d.category !== 'recon' && (d.damage || 0) > 0);
+  };
+
+  const playerMobileAll = allUnits.filter((u) => u && u.team === 'player' && isMobileUnit(u));
+  const playerMobileLive = playerMobileAll.filter((u) => u.alive && (u.hp || 0) > 0);
+  const playerCombatLive = playerMobileLive.filter(isCombatUnit);
+
+  const enemyMobileAll = allUnits.filter((u) => u && u.team === 'enemy' && isMobileUnit(u));
+  const enemyMobileLive = enemyMobileAll.filter((u) => u.alive && (u.hp || 0) > 0);
+  const enemyCombatLive = enemyMobileLive.filter(isCombatUnit);
+
+  const enemyDestroyedCount = allUnits.filter(
+    (u) => u && u.team === 'enemy' && (!u.alive || (u.hp || 0) <= 0)
+  ).length;
+  const enemyArmorDestroyedCount = allUnits.filter((u) => {
+    if (!u || u.team !== 'enemy' || (u.alive && (u.hp || 0) > 0)) return false;
+    const d = getTypeDef(u);
+    return Boolean(d && (d.category === 'armor' || d.chassis === 'tracked' || d.chassis === 'wheeled'));
+  }).length;
+
+  const playerHqAlive = playerHq ? Boolean(playerHq.alive && (playerHq.hp || 0) > 0) : true;
+  const playerHqMaxHp = playerHq ? Math.max(1, playerHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) : 0;
+  const playerHqHp = (playerHq && playerHqAlive) ? Math.max(0, Math.round(playerHq.hp || 0)) : 0;
+  const enemyHqExists = Boolean(enemyHq);
+  const enemyHqAlive = enemyHq ? Boolean(enemyHq.alive && (enemyHq.hp || 0) > 0) : false;
+
+  const baseMetrics = {
+    turn: curTurn,
+    maxTurns: maxTurnLimit,
+    turnsRemaining,
+    playerHqAlive,
+    playerHqHp,
+    playerHqMaxHp,
+    enemyHqExists,
+    enemyHqAlive,
+    playerCombatAlive: playerCombatLive.length,
+    playerMobileAlive: playerMobileLive.length,
+    playerMobileTotal: playerMobileAll.length,
+    enemyCombatAlive: enemyCombatLive.length,
+    enemyMobileAlive: enemyMobileLive.length,
+    enemyMobileTotal: enemyMobileAll.length,
+    enemyDestroyedCount,
+    enemyArmorDestroyedCount
+  };
+
+  if (state.over) {
+    const winner = state.winner || 'enemy';
+    const status = winner === 'player' ? 'victory' : (winner === 'draw' ? 'draw' : 'defeat');
+    const reason = inferReasonFromLegacyState(state);
+    return {
+      ...baseMetrics,
+      over: true,
+      status,
+      winner,
+      reason,
+      winReasonKey: state.winReasonKey || (status === 'victory' ? 'summary.victory_elim' : 'summary.defeat_elim'),
+      bannerReasonKey: state.bannerReasonKey || mapReasonToBannerKey(status, reason),
+      enemyHqCollapsedCapture: false
+    };
+  }
+
+  let over = false;
+  let status = 'ongoing';
+  let winner = null;
+  let reason = null;
+  let winReasonKey = null;
+  let enemyHqCollapsedCapture = false;
+
+  const playerHqDown = Boolean(playerHq && (!playerHq.alive || (playerHq.hp || 0) <= 0));
+  const enemyHqDown = Boolean(enemyHq && (!enemyHq.alive || (enemyHq.hp || 0) <= 0));
+  const vc = state.scenario?.victoryCondition;
+
+  if (playerHqDown && enemyHqDown) {
+    over = true;
+    status = 'draw';
+    winner = 'draw';
+    reason = 'mutual_destruction';
+    winReasonKey = 'gameover.draw';
+  } else if (playerHqDown) {
+    over = true;
+    status = 'defeat';
+    winner = 'enemy';
+    reason = 'hq_destroyed';
+    winReasonKey = playerHq.captured ? 'summary.defeat_hq_captured' : 'summary.defeat_hq';
+  } else if (enemyHqDown) {
+    over = true;
+    status = 'victory';
+    winner = 'player';
+    reason = 'sector_cleared';
+    winReasonKey = enemyHq.captured ? 'summary.victory_hq_captured' : 'summary.victory_hq';
+  } else if (playerAlive.length === 0 && enemyAlive.length === 0) {
+    over = true;
+    status = 'draw';
+    winner = 'draw';
+    reason = 'mutual_destruction';
+    winReasonKey = 'gameover.draw';
+  } else if (enemyAlive.length === 0) {
+    if (state.scenarioId === 'training_ground') {
+      const hasDrilledPip = playerAlive.some((u) => getUnitDrillPips(u).totalPips >= 1);
+      if (hasDrilledPip) {
+        over = true;
+        status = 'victory';
+        winner = 'player';
+        reason = 'sector_cleared';
+        winReasonKey = 'training.ground.done_title';
+      }
+    } else {
+      over = true;
+      status = 'victory';
+      winner = 'player';
+      reason = 'sector_cleared';
+      winReasonKey = 'summary.victory_elim';
+    }
+  } else if (
+    playerMobileLive.length === 0 ||
+    (!hasCombatCapableForces(state, 'player') &&
+      enemyAlive.length > 0 &&
+      !state.scenario?.isPuzzle &&
+      state.scenarioId !== 'training_ground')
+  ) {
+    over = true;
+    status = 'defeat';
+    winner = 'enemy';
+    reason = 'forces_eliminated';
+    winReasonKey = 'summary.defeat_elim';
+  } else {
+    // Check sector clearance / enemy defense collapse BEFORE turn-limit defeat so clearing the sector on the final turn still wins!
+    if (
+      !state.scenario?.isPuzzle &&
+      !state.scenario?.isTutorial &&
+      state.scenarioId !== 'training_ground'
+    ) {
+      const prog = getVictoryProgress(state);
+      if (prog.defenseForcesBroken) {
+        const enemyFortsAlive = enemyAlive.some((u) => u.typeId === 'for');
+        if ((!enemyHq || !enemyHq.alive) && !enemyFortsAlive) {
+          over = true;
+          status = 'victory';
+          winner = 'player';
+          reason = 'sector_cleared';
+          winReasonKey = 'summary.victory_collapse';
+        } else if (enemyHq && enemyHq.alive && !enemyFortsAlive) {
+          const maxHp = Math.max(1, enemyHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450);
+          const hqRatio = (enemyHq.hp || 0) / maxHp;
+          const groundAllies = playerAlive.filter((u) => {
+            if (!u || !u.alive || u.embarkedInId != null) return false;
+            const d = getTypeDef(u);
+            if (!d || d.staticObj || d.chassis === 'air_low' || d.chassis === 'air_high' || d.chassis === 'naval') return false;
+            return u.typeId !== 'rec' && u.typeId !== 'supply_truck';
+          });
+          const nearHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 4).length;
+          const encircleHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 5).length;
+          const hqCollapses =
+            hqRatio <= 0.15 ||
+            (curTurn >= 6 && hqRatio <= 0.45 && nearHq >= 1) ||
+            (curTurn >= 7 && prog.enemyAlive === 0 && hqRatio <= 0.50) ||
+            (curTurn >= 8 && hqRatio <= 0.55 && nearHq >= 1) ||
+            (curTurn >= 8 && encircleHq >= 2 && hqRatio <= 0.75);
+          if (hqCollapses) {
+            over = true;
+            status = 'victory';
+            winner = 'player';
+            reason = 'sector_cleared';
+            winReasonKey = 'summary.victory_hq_captured';
+            enemyHqCollapsedCapture = true;
+          }
+        }
+      }
+    }
+
+    if (!over && vc?.type === 'hold_turns' && vc.turns && curTurn > vc.turns) {
+      over = true;
+      status = 'victory';
+      winner = 'player';
+      reason = 'sector_cleared';
+      winReasonKey = 'gameover.victory';
+    } else if (
+      !over &&
+      (vc?.type === 'capture' || vc?.type === 'reach_objective') &&
+      Number.isInteger(vc.targetX) &&
+      Number.isInteger(vc.targetY)
+    ) {
+      const r = vc.radius || 0;
+      const captured = playerAlive.some((u) => manhattanDist(u.x, u.y, vc.targetX, vc.targetY) <= r);
+      if (captured) {
+        over = true;
+        status = 'victory';
+        winner = 'player';
+        reason = 'sector_cleared';
+        winReasonKey = 'gameover.victory';
+      }
+    } else if (!over && vc?.type === 'convoy_intercept') {
+      const targetTypes = Array.isArray(vc.targetUnitTypes) ? vc.targetUnitTypes : ['supply_truck', 'tnk', 'apc'];
+      const convoyLeft = enemyAlive.some((u) => targetTypes.includes(u.typeId || u.id));
+      if (!convoyLeft) {
+        over = true;
+        status = 'victory';
+        winner = 'player';
+        reason = 'sector_cleared';
+        winReasonKey = 'gameover.victory';
+      }
+    }
+
+    // Strict Operation Turn Limit enforcement (`turn > maxTurns`, zero empty turns past `ХОД X / Y`!)
+    if (!over && maxTurnLimit !== null && curTurn > maxTurnLimit) {
+      over = true;
+      status = 'defeat';
+      winner = 'enemy';
+      reason = 'turn_limit_exceeded';
+      winReasonKey = 'summary.defeat_turn_limit';
+    }
+  }
+
+  const bannerReasonKey = over ? mapReasonToBannerKey(status, reason) : null;
+  return {
+    ...baseMetrics,
+    over,
+    status,
+    winner,
+    reason,
+    winReasonKey,
+    bannerReasonKey,
+    enemyHqCollapsedCapture
+  };
 }
 
 /**
@@ -3650,152 +3991,33 @@ export function getVictoryProgress(state) {
 }
 
 export function checkVictory(state) {
-  if (!state) return { over: false, winner: null, winReasonKey: null };
-  if (state.over) {
-    return { over: true, winner: state.winner || null, winReasonKey: state.winReasonKey || null };
-  }
-
-  const playerAlive = getAliveUnits(state, 'player');
-  const enemyAlive = getAliveUnits(state, 'enemy');
-  const playerHq = getTeamHqUnit(state, 'player');
-  const enemyHq = getTeamHqUnit(state, 'enemy');
-
-  let over = false;
-  let winner = null;
-  let winReasonKey = null;
-
-  // Decapitation victory/defeat: destroying or capturing the Field HQ Bunker (КП) ends the battle immediately
-  const playerHqDown = Boolean(playerHq && !playerHq.alive);
-  const enemyHqDown = Boolean(enemyHq && !enemyHq.alive);
-  const vc = state.scenario?.victoryCondition;
-  const maxTurnLimit = Number.isFinite(vc?.maxTurns) ? vc.maxTurns : (Number.isFinite(state.maxTurns) ? state.maxTurns : null);
-
-  if (playerHqDown && enemyHqDown) {
-    over = true;
-    winner = 'draw';
-    winReasonKey = 'gameover.draw';
-  } else if (enemyHqDown) {
-    over = true;
-    winner = 'player';
-    winReasonKey = enemyHq.captured ? 'summary.victory_hq_captured' : 'summary.victory_hq';
-  } else if (playerHqDown) {
-    over = true;
-    winner = 'enemy';
-    winReasonKey = playerHq.captured ? 'summary.defeat_hq_captured' : 'summary.defeat_hq';
-  } else if (playerAlive.length === 0 && enemyAlive.length === 0) {
-    over = true;
-    winner = 'draw';
-    winReasonKey = 'gameover.draw';
-  } else if (enemyAlive.length === 0) {
-    if (state.scenarioId === 'training_ground') {
-      const hasDrilledPip = playerAlive.some((u) => getUnitDrillPips(u).totalPips >= 1);
-      if (hasDrilledPip) {
-        over = true;
-        winner = 'player';
-        winReasonKey = 'training.ground.done_title';
-      }
-    } else {
-      over = true;
-      winner = 'player';
-      winReasonKey = 'summary.victory_elim';
-    }
-  } else if (playerAlive.length === 0) {
-    over = true;
-    winner = 'enemy';
-    winReasonKey = 'summary.defeat_elim';
-  } else if (
-    !hasCombatCapableForces(state, 'player') &&
-    enemyAlive.length > 0 &&
-    !state.scenario?.isPuzzle &&
-    state.scenarioId !== 'training_ground'
-  ) {
-    over = true;
-    winner = 'enemy';
-    winReasonKey = 'summary.defeat_elim';
-  } else if (maxTurnLimit !== null && !state.disableTurnLimit && state.turn > maxTurnLimit) {
-    over = true;
-    winner = 'enemy';
-    winReasonKey = isBakhmutTacticalV2(state) ? 'summary.defeat_turn_limit' : 'summary.defeat_elim';
-  } else {
-    // Pure core anti-drag defense collapse rule (prevents 4-5 empty fog-hunting turns when enemy has no combat threats left)
-    if (
-      !state.scenario?.isPuzzle &&
-      !state.scenario?.isTutorial &&
-      state.scenarioId !== 'training_ground'
-    ) {
-      const prog = getVictoryProgress(state);
-      if (prog.defenseForcesBroken) {
-        const enemyFortsAlive = enemyAlive.some((u) => u.typeId === 'for');
-        if ((!enemyHq || !enemyHq.alive) && !enemyFortsAlive) {
-          over = true;
-          winner = 'player';
-          winReasonKey = 'summary.victory_collapse';
-        } else if (enemyHq && enemyHq.alive && !enemyFortsAlive) {
-          const maxHp = Math.max(1, enemyHq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450);
-          const hqRatio = (enemyHq.hp || 0) / maxHp;
-          const groundAllies = playerAlive.filter((u) => {
-            if (!u || !u.alive || u.embarkedInId != null) return false;
-            const d = getTypeDef(u);
-            if (!d || d.staticObj || d.chassis === 'air_low' || d.chassis === 'air_high' || d.chassis === 'naval') return false;
-            return u.typeId !== 'rec' && u.typeId !== 'supply_truck';
-          });
-          const nearHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 4).length;
-          const encircleHq = groundAllies.filter((u) => manhattanDist(u.x, u.y, enemyHq.x, enemyHq.y) <= 5).length;
-          const turnNow = state.turn || 1;
-          const hqCollapses =
-            hqRatio <= 0.15 ||
-            (turnNow >= 6 && hqRatio <= 0.45 && nearHq >= 1) ||
-            (turnNow >= 7 && prog.enemyAlive === 0 && hqRatio <= 0.50) ||
-            (turnNow >= 8 && hqRatio <= 0.55 && nearHq >= 1) ||
-            (turnNow >= 8 && encircleHq >= 2 && hqRatio <= 0.75);
-          if (hqCollapses) {
-            enemyHq.hp = 0;
-            enemyHq.alive = false;
-            enemyHq.captured = true;
-            over = true;
-            winner = 'player';
-            winReasonKey = 'summary.victory_hq_captured';
-          }
-        }
+  if (!state) return { over: false, status: 'ongoing', winner: null, reason: null, winReasonKey: null, bannerReasonKey: null };
+  const outcome = evaluateBattleOutcome(state);
+  if (outcome.over) {
+    if (outcome.enemyHqCollapsedCapture) {
+      const enemyHq = getTeamHqUnit(state, 'enemy');
+      if (enemyHq && enemyHq.alive) {
+        enemyHq.hp = 0;
+        enemyHq.alive = false;
+        enemyHq.captured = true;
       }
     }
-
-    if (!over && vc?.type === 'hold_turns' && vc.turns && state.turn > vc.turns) {
-      over = true;
-      winner = 'player';
-      winReasonKey = 'gameover.victory';
-    } else if (
-      (vc?.type === 'capture' || vc?.type === 'reach_objective') &&
-      Number.isInteger(vc.targetX) &&
-      Number.isInteger(vc.targetY)
-    ) {
-      const r = vc.radius || 0;
-      const captured = playerAlive.some((u) => manhattanDist(u.x, u.y, vc.targetX, vc.targetY) <= r);
-      if (captured) {
-        over = true;
-        winner = 'player';
-        winReasonKey = 'gameover.victory';
-      }
-    } else if (vc?.type === 'convoy_intercept') {
-      const targetTypes = Array.isArray(vc.targetUnitTypes) ? vc.targetUnitTypes : ['supply_truck', 'tnk', 'apc'];
-      const convoyLeft = enemyAlive.some((u) => targetTypes.includes(u.typeId || u.id));
-      if (!convoyLeft) {
-        over = true;
-        winner = 'player';
-        winReasonKey = 'gameover.victory';
-      }
-    }
-  }
-
-  if (over) {
     state.over = true;
-    state.winner = winner;
-    state.winReasonKey = winReasonKey;
+    state.winner = outcome.winner;
+    state.winReason = outcome.reason;
+    state.winReasonKey = outcome.winReasonKey;
+    state.bannerReasonKey = outcome.bannerReasonKey;
+    state.activeActionMode = 'normal';
   }
-
   evaluateSecondaryObjective(state);
-
-  return { over, winner, winReasonKey };
+  return {
+    over: outcome.over,
+    status: outcome.status,
+    winner: outcome.winner,
+    reason: outcome.reason,
+    winReasonKey: outcome.winReasonKey,
+    bannerReasonKey: outcome.bannerReasonKey
+  };
 }
 
 /**
@@ -4437,6 +4659,8 @@ export const CombatSystem = Object.freeze({
   executeHqSupport,
   getUnitRelationships,
   hasCombatCapableForces,
+  getScenarioMaxTurns,
+  evaluateBattleOutcome,
   getVictoryProgress,
   checkVictory
 });

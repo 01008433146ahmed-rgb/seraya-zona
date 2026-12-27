@@ -5,13 +5,44 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <link rel="icon" href="data:,">
   <title>СЕРАЯ ЗОНА — ТАКТИЧЕСКИЙ СИМУЛЯТОР</title>
+  <link rel="preload" as="image" href="./assets/hud/menu_splash_bakhmut.webp" type="image/webp">
   <link rel="stylesheet" href="./styles/main.css?v=267a">
 </head>
 <body>
   <div id="app">
 
-    <!-- ═══ SCREEN 1: STRICT MINIMALIST TACTICAL MAIN MENU OVER LIVE 3D BAKHMUT ═══ -->
+    <!-- ═══ SCREEN 0: HONEST 3D ENGINE BOOT / PRIMARY LOADING OVERLAY (SEAMLESS HANDOFF TO MAIN MENU) ═══ -->
+    <section id="boot-loading-screen" class="boot-splash-screen" role="status" aria-live="polite">
+      <img id="boot-splash-img" class="fp-splash-img" src="./assets/hud/menu_splash_bakhmut.webp" alt="" width="1920" height="1080" decoding="sync" fetchpriority="high">
+      <div class="boot-bottom-scrim" aria-hidden="true"></div>
+      <div class="boot-status-plaque" id="boot-status-plaque">
+        <div class="boot-status-row">
+          <span class="boot-status-title" id="boot-status-label">СЕРАЯ ЗОНА · ЗАГРУЗКА СЕКТОРА БАХМУТ</span>
+          <span class="boot-status-meta" id="boot-status-meta">ИНИЦИАЛИЗАЦИЯ ДВИЖКА WebGL2</span>
+        </div>
+        <div class="boot-progress-track" aria-hidden="true">
+          <div class="boot-progress-fill" id="boot-progress-fill"></div>
+        </div>
+      </div>
+    </section>
+    <script>
+      (() => {
+        try {
+          const raw = localStorage.getItem('gz_profile_v1');
+          const lang = raw && JSON.parse(raw)?.settings?.lang === 'en' ? 'en' : 'ru';
+          if (lang === 'en') {
+            const l = document.getElementById('boot-status-label');
+            const m = document.getElementById('boot-status-meta');
+            if (l) l.textContent = 'GREY ZONE · LOADING BAKHMUT SECTOR';
+            if (m) m.textContent = 'INITIALIZING WebGL2 ENGINE';
+          }
+        } catch (_) {}
+      })();
+    </script>
+
+    <!-- ═══ SCREEN 1: STRICT MINIMALIST TACTICAL MAIN MENU OVER HONEST 3D BAKHMUT SPLASH ═══ -->
     <section id="title-screen" class="fp-panorama-screen">
+      <img id="title-splash-img" class="fp-splash-img" src="./assets/hud/menu_splash_bakhmut.webp" alt="" width="1920" height="1080" decoding="sync" fetchpriority="high">
       <canvas id="title-bg-canvas"></canvas>
       <div class="fp-left-scrim" aria-hidden="true"></div>
 
@@ -783,6 +814,12 @@
             <!-- Legacy Bottom-Left container (hidden in v1.2-unified-3d; squads moved to bottom center strip) -->
             <nav id="hud6a-bl" class="hud6a-bl hidden" aria-hidden="true"></nav>
 
+            <!-- SquadCam floating unit plaque (clean RU/EN weapon caliber & armor/AP telemetry, pointer-events: none) -->
+            <div id="hud6a-sqcam-badge" class="hud6a-sqcam-badge hidden" aria-hidden="true"></div>
+
+            <!-- Queue 13: Battlefield hover tactical inspection dossier card (smoky glass [ ], pointer-events: none) -->
+            <div id="hud6a-unit-hover-card" class="hud6a-unit-hover-card hidden" aria-hidden="true"></div>
+
             <nav id="hud6a-squad-strip" class="hud6a-squad-strip" aria-label="Squads"></nav>
             <div id="hud6a-bc" class="hud6a-bc" role="toolbar" aria-label="Orders and support">
               <div id="hud6a-base-row" class="hud6a-base-row">
@@ -1018,17 +1055,18 @@
       </div>
     </section>
 
-    <!-- ═══ GAME OVER / STAFF AAR MODAL ═══ -->
-    <section id="gameover-modal" class="modal-backdrop hidden">
-      <div class="terminal-panel aar-box">
+    <!-- ═══ GAME OVER / STAFF AAR MODAL (SMOKY-GLASS STAFF OUTCOME V1) ═══ -->
+    <section id="gameover-modal" class="modal-backdrop hidden" data-outcome="victory" role="dialog" aria-modal="true" aria-labelledby="go-title">
+      <div class="terminal-panel aar-box" id="gameover-shell" data-outcome="victory">
         <div class="panel-header aar-header">
-          <div>
+          <div class="aar-title-group">
             <div class="aar-kicker" id="aar-kicker"></div>
-            <h2 id="go-title" style="font-size: 22px;"></h2>
+            <h2 id="go-title"></h2>
+            <div class="aar-outcome-reason" id="go-reason"></div>
           </div>
           <div class="aar-head-badges">
             <span class="hud-combat-diff-badge aar-diff-badge" id="aar-diff-badge" data-combat-diff="standard"></span>
-            <span class="tag tag-amber" id="go-turns"></span>
+            <span class="tag tag-amber aar-turns-tag" id="go-turns"></span>
           </div>
         </div>
         <div class="brief-block aar-stats" id="go-stats"></div>
@@ -1041,6 +1079,7 @@
           <div class="aar-mvp-card">
             <div class="aar-sec-lbl" id="aar-mvp-lbl"></div>
             <div class="aar-mvp-head">
+              <img id="aar-mvp-portrait" class="aar-mvp-portrait hidden" alt="" />
               <canvas id="aar-mvp-canvas" width="112" height="92"></canvas>
               <div class="aar-mvp-meta">
                 <div class="aar-mvp-name" id="aar-mvp-name"></div>
@@ -1050,10 +1089,10 @@
             </div>
           </div>
         </div>
-        <div class="modal-actions" style="justify-content: center; gap: 10px; flex-wrap: wrap;">
+        <div class="modal-actions aar-actions">
           <button class="btn btn-primary hidden" id="go-next-lesson-btn" type="button"></button>
-          <button class="btn btn-primary" id="go-replay-btn" type="button"></button>
-          <button class="btn" id="go-menu-btn" type="button"></button>
+          <button class="btn btn-primary aar-cmd-btn aar-cmd-primary" id="go-replay-btn" type="button"></button>
+          <button class="btn aar-cmd-btn aar-cmd-secondary" id="go-menu-btn" type="button"></button>
         </div>
       </div>
     </section>
@@ -1072,11 +1111,16 @@
       </div>
     </section>
 
-    <!-- ═══ PRE-DEPLOYMENT DIFFICULTY MODAL (Stage 2.64 ?v=264a) ═══ -->
+    <!-- ═══ PRE-DEPLOYMENT DIFFICULTY MODAL (SMOKY-GLASS STAFF DIRECTIVES V1) ═══ -->
     <section id="prestart-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="pst-title">
-      <div class="pst-shell">
+      <div class="pst-shell" id="pst-shell" data-tier="medium">
         <header class="pst-header">
-          <div class="pst-kicker" id="pst-kicker">ОПЕРАЦИЯ 01 · ПРЕДСТАРТОВЫЙ БРИФИНГ</div>
+          <div class="pst-header-top">
+            <div class="pst-kicker" id="pst-kicker">ОПЕРАЦИЯ 01 · ПРЕДСТАРТОВЫЙ БРИФИНГ</div>
+            <button class="aaa-util-btn aaa-lang-btn pst-lang-btn" id="pst-lang-btn" type="button" aria-label="Switch language">
+              <span class="lang-opt is-active">RU</span><span class="lang-sep">/</span><span class="lang-opt">EN</span>
+            </button>
+          </div>
           <h2 class="pst-title" id="pst-title">БИТВА ЗА БАХМУТ</h2>
           <p class="pst-brief" id="pst-brief">Ночной штурм городских кварталов с защитой полевого Штаба</p>
         </header>
@@ -1085,6 +1129,15 @@
           <div class="pst-section">
             <div class="pst-sec-label" id="pst-diff-label">УРОВЕНЬ СЛОЖНОСТИ</div>
             <div class="pst-diff-grid" id="pst-diff-grid" role="radiogroup"></div>
+            <div class="pst-intel-plaque pst-tier-medium" id="pst-intel-plaque" data-tier="medium" role="region" aria-live="polite">
+              <span class="pst-intel-rail" id="pst-intel-rail" aria-hidden="true"></span>
+              <div class="pst-intel-head">
+                <span class="pst-intel-kicker" id="pst-intel-kicker">ОПЕРАТИВНАЯ ОБСТАНОВКА · РАЗВЕДСВОДКА</span>
+                <span class="pst-intel-code" id="pst-intel-code">02 · КОНТАКТ</span>
+              </div>
+              <div class="pst-intel-line" id="pst-intel-line1"></div>
+              <div class="pst-intel-line" id="pst-intel-line2"></div>
+            </div>
           </div>
         </div>
 

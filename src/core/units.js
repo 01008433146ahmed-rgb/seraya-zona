@@ -32,6 +32,9 @@ import {
   unitHasThermal,
   BAKHMUT_AMMO_PROFILE,
   BAKHMUT_TACTICAL_V2,
+  BAKHMUT_FLANK_CORRIDORS,
+  BAKHMUT_ENEMY_ARMOR_PROFILES,
+  resolveEnemyDifficultyTier,
   isBakhmutTacticalV2
 } from './config.js';
 import {
@@ -616,7 +619,7 @@ function canPlaceOnTile(state, uType, team, x, y) {
 
   const tile = getTile(state, x, y);
   const terrain = tile ? TERRAIN[tile.type] : null;
-  if (!tile || !terrain) return false;
+  if (!tile || !terrain || tile.sealedRubble) return false;
 
   if (tile.type === 'minefield' && tile.mineOwner !== team) return false;
 
@@ -630,8 +633,23 @@ function canPlaceOnTile(state, uType, team, x, y) {
     return tile.type !== 'water';
   }
   if (chassis.isVehicle) {
+    if (
+      tile.type === 'building' ||
+      tile.type === 'urban_block' ||
+      tile.type === 'ruins' ||
+      tile.type === 'barricade' ||
+      tile.hasBarricade ||
+      tile.type === 'bunker' ||
+      tile.type === 'trench' ||
+      tile.type === 'forest'
+    ) {
+      return false;
+    }
     if (uType.chassis === 'wheeled' && terrain.wheeledPassable === false) return false;
     return terrain.vehiclePassable;
+  }
+  if (uType.id === 'mor' && (tile.type === 'building' || tile.type === 'urban_block')) {
+    return false;
   }
   return terrain.footPassable;
 }
@@ -713,6 +731,10 @@ function scoreSpawnTile(state, uType, team, x, y, hub, placedAllies = null, team
     }
     if (d === 1) score -= 135;
     else if (d === 2) score -= 24;
+  }
+
+  if (!isPlayer && state.scenarioId === 'bakhmut') {
+    score += scoreBakhmutEnemyFlankSpawn(state, uType, x, y, alliesList);
   }
 
   // RC4.2 Steppe / Mobile Spawn Freedom: ensure fpv_fiber & mobile crews never spawn boxed in map corners or obstacle pockets!
@@ -973,8 +995,106 @@ function scorePresetEnemySpawnTile(state, uType, x, y, presetId, hub, placedAlli
     else if (d === 2) score -= 20;
   }
 
+  if (state.scenarioId === 'bakhmut') {
+    score += scoreBakhmutEnemyFlankSpawn(state, uType, x, y, placedAllies);
+  }
+
   score += nextRand(state) * 0.5;
   return score;
+}
+
+/**
+ * Deterministic Bakhmut (18x14) northern flank staging for enemy armor & coordinated flank-screen infantry:
+ *   - Armor (`tnk`, `apc`, `tec`) stages at northern corridor entrances (`y = 1..2`) aligned with separated
+ *     longitudinal avenues (`x = 6` West Flank, `x = 14` East Flank, `x = 10` Center-Right), never clumped in one column.
+ *   - Assault / infantry ambush groups (`ass`, `inf`, `atg`) disperse across Row-2 strongpoints & corridor flanks (`y = 2..5`).
+ */
+function scoreBakhmutEnemyFlankSpawn(state, uType, x, y, placedAllies) {
+  if (!state || !uType) return 0;
+  const tile = state.grid?.[y]?.[x];
+  const isRoad = tile?.type === 'road' || tile?.type === 'bridge';
+  let bonus = 0;
+
+  if (uType.category === 'armor') {
+    // Anchor strictly on northern staging line y = 1..2 at separated flank corridor heads (x = 6, 14, 10)
+    if (y === 1 || y === 2) bonus += 165;
+    else if (y === 0) bonus += 20;
+    else bonus -= (y - 2) * 260;
+
+    if (isRoad) bonus += 95;
+    const dOuterFlank = Math.min(Math.abs(x - 6), Math.abs(x - 14));
+    const dCenterLane = Math.abs(x - 10);
+    // Prefer outer flank corridor heads (x=6 and x=14) first, then x=10 for 3rd vehicle on Hard
+    const placedArmor = (placedAllies || []).filter((a) => {
+      const at = getUnitType(a.typeId);
+      return at && at.category === 'armor';
+    });
+    if (placedArmor.length < 2) {
+      bonus += Math.max(0, 130 - dOuterFlank * 34);
+    } else {
+      const dAnyCorridor = Math.min(dOuterFlank, dCenterLane);
+      bonus += Math.max(0, 125 - dAnyCorridor * 32);
+    }
+
+    for (let i = 0; i < placedArmor.length; i++) {
+      const dx = Math.abs(x - placedArmor[i].x);
+      if (dx <= 2) bonus -= 420;
+      else if (dx <= 3) bonus -= 180;
+      else if (dx >= 6) bonus += 145;
+      else bonus += 65;
+    }
+  } else if (uType.id === 'ass' || uType.id === 'inf' || uType.id === 'atg') {
+    // Emphasize deep quarter cover ambushes flanking the x=6, x=10, x=14 corridors (strictly north of y >= 7)
+    if (y >= 3 && y <= 5) {
+      if (tile?.type === 'building' || tile?.type === 'bunker') bonus += 95;
+      else if (tile?.type === 'ruins' || tile?.type === 'trench') bonus += 55;
+    }
+    const nearFlankLane = Math.min(Math.abs(x - 6), Math.abs(x - 14), Math.abs(x - 2));
+    if (nearFlankLane <= 2) bonus += 38;
+    const placedInf = (placedAllies || []).filter((a) => a.typeId === 'ass' || a.typeId === 'inf' || a.typeId === 'atg');
+    const westInf = placedInf.filter((a) => a.x <= 8).length;
+    const eastInf = placedInf.filter((a) => a.x >= 9).length;
+    if (westInf > eastInf && x >= 10) bonus += 52;
+    else if (eastInf > westInf && x <= 7) bonus += 52;
+  }
+  return bonus;
+}
+
+/**
+ * Apply deterministic 3-tier enemy armor & escort progression on Bakhmut (`18x14`):
+ *   - `easy` (`advantage` / `easy`): light wheeled/BTR support (`1 x apc`, `1 x tec`, `0 x tnk`, `0 x mrl`) + deep infantry ambushes;
+ *   - `medium` (`parity` / `medium`): balanced `1 x tnk` + `1 x apc` on opposite northern flank approaches;
+ *   - `hard` (`minority` / `hard`): reinforced `2 x tnk` + `1 x apc` + coordinated RPG/assault (`ass >= 3`) & ATGM flank screens.
+ */
+export function applyBakhmutEnemyArmorProgression(enemyList, tier = 'easy') {
+  const profile = BAKHMUT_ENEMY_ARMOR_PROFILES[tier] || BAKHMUT_ENEMY_ARMOR_PROFILES.easy;
+  const counts = new Map();
+  for (const item of normalizeSelectionList(enemyList)) {
+    const uType = getUnitType(item.id);
+    if (!uType) continue;
+    // Strip baseline armor (`tnk`, `apc`, `tec`) so the exact difficulty tier armor package is applied cleanly
+    if (uType.category === 'armor') continue;
+    if (!profile.allowMlrs && item.id === 'mrl') {
+      counts.set('inf', (counts.get('inf') || 0) + item.n);
+      continue;
+    }
+    counts.set(item.id, (counts.get(item.id) || 0) + item.n);
+  }
+
+  for (const arm of profile.armor) {
+    counts.set(arm.id, (counts.get(arm.id) || 0) + arm.n);
+  }
+  if ((counts.get('ass') || 0) < profile.minAssault) {
+    counts.set('ass', profile.minAssault);
+  }
+  if ((counts.get('inf') || 0) < profile.minInfantry) {
+    counts.set('inf', profile.minInfantry);
+  }
+  if (profile.minAtgm > 0 && (counts.get('atg') || 0) < profile.minAtgm) {
+    counts.set('atg', profile.minAtgm);
+  }
+
+  return Array.from(counts.entries()).map(([id, n]) => ({ id, n }));
 }
 
 function findSpawnTileForUnit(state, uType, team, presetOpts = null) {
@@ -1011,6 +1131,15 @@ function findSpawnTileForUnit(state, uType, team, presetOpts = null) {
       enemyBandBottom = Math.max(enemyBandBottom, maxPresetY);
     } else {
       enemyBandBottom = Math.max(enemyBandBottom, Math.min(3, Math.floor(h * 0.30)));
+    }
+  }
+  if (!isPlayer && state.scenarioId === 'bakhmut') {
+    if (uType.category === 'armor') {
+      // Enemy armor on Bakhmut strictly starts on northern line y = 0..2 and advances into flank corridors!
+      enemyBandBottom = Math.min(h - 1, 2);
+    } else if (uType.id === 'ass' || uType.id === 'inf' || uType.id === 'atg') {
+      // Infantry ambush groups can garrison Row-2 quarter depth (y <= 5), never near southern avenue (y >= 7)!
+      enemyBandBottom = Math.max(enemyBandBottom, Math.min(h - 1, 5));
     }
   }
 
@@ -1186,13 +1315,13 @@ function placeCuratedBakhmutPlayerForces(state, list, { isProceduralEligible = f
   //   2nd Echelon (street axes behind infantry, gy=12):
   //     apc (2,12 left street), tnk #1 (6,12 left-center avenue), tnk #2 (10,12 right-center avenue)
   //   3rd Echelon (rear line along southern PO-2 fence, gy=13, with hq_bunker centered at (8,13)):
-  //     fpv (4,13), mor #1 (7,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
+  //     fpv (4,13), mor #1 (5,13), mor #2 (11,13), ew (13,13), fpv_fiber (16,13)
   const curated = {
     ass: [[2, 10], [10, 10], [15, 10]],
     inf: [[5, 10], [12, 10]],
     tnk: [[6, 12], [10, 12]],
     apc: [[2, 12]],
-    mor: [[7, 13], [11, 13]],
+    mor: [[5, 13], [11, 13]],
     fpv: [[4, 13]],
     fpv_fiber: [[16, 13]],
     ew: [[13, 13]]
@@ -1718,6 +1847,9 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
 
   const opDiffId = state.operationDifficulty || 'advantage';
   const opDiff = getOperationDifficulty(opDiffId);
+  if (!state.enemyArmorTier) {
+    state.enemyArmorTier = resolveEnemyDifficultyTier(state);
+  }
   if (isProceduralEligible && opDiff.id !== 'advantage') {
     const adjusted = applyOperationDifficultyToRosters(playerList, enemyList, activePreset, opDiff.id, {
       lockPlayerRoster: Boolean(loadoutOptions?.lockPlayerRoster),
@@ -1726,14 +1858,9 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     playerList = adjusted.playerList;
     enemyList = adjusted.enemyList;
   }
-  // Level 1 ("Sector Bakhmut") Easy difficulty balance: remove enemy MLRS (`mrl`) across all defense presets
-  // and substitute a lighter infantry squad so the player retains a fair tactical advantage on the starter mission.
-  if (state.scenarioId === 'bakhmut' && opDiff.id === 'advantage' && !loadoutOptions?.lockEnemyRoster) {
-    enemyList = enemyList.map((entry) => {
-      if (typeof entry === 'string') return entry === 'mrl' ? 'inf' : entry;
-      if (entry && entry.id === 'mrl') return { ...entry, id: 'inf' };
-      return entry;
-    });
+  // Sector Bakhmut 3-tier tactical enemy armor & escort progression (`easy` / `medium` / `hard`)
+  if (state.scenarioId === 'bakhmut' && !loadoutOptions?.lockEnemyRoster) {
+    enemyList = applyBakhmutEnemyArmorProgression(enemyList, state.enemyArmorTier);
   }
 
   if (state.scenarioId === 'bridgehead_2026') {
@@ -1769,13 +1896,14 @@ export function spawnScenarioForces(state, playerSelection = null, loadoutOption
     playerList = placeCuratedBakhmutPlayerForces(state, playerList, { isProceduralEligible, opDiff });
   }
 
+  // Spawn priority: supply_truck first; on Bakhmut place enemy armor early onto separated northern flank corridor heads
   for (const [team, rawList] of [
     ['player', playerList],
     ['enemy', enemyList]
   ]) {
-    // Spawn priority: supply_truck first; for enemy ew_fortress spawn EW dome first; for roaming_arty spawn MRL/MOR early
     const spawnPriority = (id) => {
       if (id === 'supply_truck') return 0;
+      if (team === 'enemy' && state.scenarioId === 'bakhmut' && (id === 'tnk' || id === 'apc' || id === 'tec')) return 1;
       if (team === 'enemy' && activePreset === 'ew_fortress' && id === 'ew') return 1;
       if (team === 'enemy' && activePreset === 'roaming_arty' && (id === 'mrl' || id === 'mor')) return 1;
       if (team === 'enemy' && activePreset === 'crossfire_atgm' && id === 'atg') return 1;
@@ -2851,8 +2979,8 @@ export function canSwapUnits(state, unitA, unitB) {
   if (!isInBounds(state, unitA.x, unitA.y) || !isInBounds(state, unitB.x, unitB.y)) {
     return { ok: false, reason: 'invalid', reasonKey: 'swap.err_invalid', costA: Infinity, costB: Infinity };
   }
-  const chebDist = Math.max(Math.abs(unitA.x - unitB.x), Math.abs(unitA.y - unitB.y));
-  if (chebDist !== 1) {
+  const orthoDist = Math.abs(unitA.x - unitB.x) + Math.abs(unitA.y - unitB.y);
+  if (orthoDist !== 1) {
     return { ok: false, reason: 'not_adjacent', reasonKey: 'swap.err_not_adjacent', costA: Infinity, costB: Infinity };
   }
 
@@ -5342,7 +5470,12 @@ export function checkAndTriggerMobileReserve(state) {
             : 0.25;
   const tankReserveChance = Math.min(1, baseTankReserveChance + (opDiff.reserveTankBonus || 0));
   const preferTank = nextRand(state) < tankReserveChance;
-  const vehTypeId = preferTank ? 'tnk' : 'apc';
+  let vehTypeId = preferTank ? 'tnk' : 'apc';
+  if (state.scenarioId === 'bakhmut') {
+    const bTier = resolveEnemyDifficultyTier(state);
+    if (bTier === 'easy') vehTypeId = 'apc';
+    else if (bTier === 'hard') vehTypeId = 'tnk';
+  }
   const vehType = getUnitType(vehTypeId);
   const assType = getUnitType('ass');
   if (!vehType || !assType) return empty;
@@ -5602,13 +5735,20 @@ export function applyVeteranRosterCarryover(state, veteranRoster = []) {
 
 export function createScenarioBattle(options = {}) {
   const scenarioId = options.scenarioId || 'bakhmut';
-  const operationDifficulty = OPERATION_DIFFICULTIES[options.operationDifficulty]
+  const hasExplicitOpDiff = Boolean(options.operationDifficulty && OPERATION_DIFFICULTIES[options.operationDifficulty]);
+  const operationDifficulty = hasExplicitOpDiff
     ? options.operationDifficulty
     : 'advantage';
   const opDiffDef = getOperationDifficulty(operationDifficulty);
-  const resolvedAiDifficulty = options.operationDifficulty
+  const resolvedAiDifficulty = hasExplicitOpDiff
     ? (options.aiDifficultyOverride || opDiffDef.aiDifficulty || 'medium')
     : (options.aiDifficulty ?? options.difficulty ?? opDiffDef.aiDifficulty ?? 'medium');
+  const resolvedEnemyArmorTier = resolveEnemyDifficultyTier({
+    ...options,
+    _hasExplicitOpDiff: hasExplicitOpDiff,
+    operationDifficulty,
+    aiDifficulty: resolvedAiDifficulty
+  });
 
   const state = createInitialState({
     scenarioId,
@@ -5624,6 +5764,7 @@ export function createScenarioBattle(options = {}) {
     lang: options.lang,
     defensePreset: options.defensePreset || (options.etalonSeedId ? 'etalon' : 'auto')
   });
+  state.enemyArmorTier = resolvedEnemyArmorTier;
 
   MapEngine.generateMap(state);
 
@@ -5715,6 +5856,7 @@ export const UnitManager = Object.freeze({
   createScenarioBattle,
   applyVeteranRosterCarryover,
   applyOperationDifficultyToRosters,
+  applyBakhmutEnemyArmorProgression,
   createUnit,
   assignUnitCallsign,
   buildCommanderBattlegroup,

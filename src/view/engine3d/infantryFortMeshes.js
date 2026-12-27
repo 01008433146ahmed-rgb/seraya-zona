@@ -48,25 +48,46 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   const hipY = (combatCrouch ? (COMPACT_SOLDIER_METRICS.crouchHipY || 0.212) : COMPACT_SOLDIER_METRICS.hipY) * s;
   const hipZ = (combatCrouch ? 0.046 : 0.042) * s;
   const weaponKind = spec.w || 'rifle';
+  const soldierClass = spec.soldierClass || 'infantry';
 
   const torsoMb = new MeshBuilder3D();
   torsoMb.addSoldierUpperBody3D(pal, {
     scale: s,
     weapon: weaponKind,
     roleIdx: idx,
+    soldierClass,
+    tacticalKit: Boolean(spec.tacticalKit),
+    slungRpg7: Boolean(spec.slungRpg7 || weaponKind === 'rpg'),
+    radioAntenna: Boolean(spec.radioAntenna),
+    pkmAmmoPouches: Boolean(spec.pkmAmmoPouches),
+    gogglesOnBrow: Boolean(spec.gogglesOnBrow),
     assaultBackpack: Boolean(spec.assaultBackpack),
     ballisticShield: Boolean(spec.ballisticShield)
   });
 
+  // Deterministic subtle front/rear foot weight shift per fighter (0 Math.random, both soles strictly at -hipY!)
+  const strideShift = ((idx & 1) === 0 ? 0.008 : -0.007);
   const legLMb = new MeshBuilder3D();
-  legLMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch });
+  legLMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch, soldierClass, legSideSign: -1, legOffsetX: strideShift });
 
   const legRMb = new MeshBuilder3D();
-  legRMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch });
+  legRMb.addSoldierFullLeg3D(pal, { scale: s, combatCrouch, soldierClass, legSideSign: 1, legOffsetX: -strideShift });
 
   const pose = spec.pose || 'stand';
   const flankSide = pose === 'crouch_flank_l' ? -1 : (pose === 'crouch_flank_r' ? 1 : 0);
-  const common = { minHpRatio: spec.hp ?? -1, soldierIdx: idx, basePose: pose, flankSide, hipY, combatCrouch, weaponKind };
+  const common = {
+    minHpRatio: spec.hp ?? -1,
+    soldierIdx: idx,
+    basePose: pose,
+    flankSide,
+    hipY,
+    combatCrouch,
+    weaponKind,
+    soldierClass,
+    hasSlungRpg7: Boolean(spec.slungRpg7 || weaponKind === 'rpg'),
+    hasRadioAntenna: Boolean(spec.radioAntenna),
+    hasPkmGun: weaponKind === 'lmg'
+  };
 
   // Lightweight 0-vertex transform root (0 draw call, holds formation position, corridor yaw & vertical step bob)
   nodesOut.push(new RigNode3D(name, new Float32Array(0), {
@@ -77,7 +98,7 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
     colShift: spec.col || null,
     ...common
   }));
-  // Sub-mesh 1: torso (pelvis + plate carrier + pouches + backpack + helmet/headset + arms + weapon)
+  // Sub-mesh 1: torso (pelvis + 6B45 plate carrier + pouches + pack/radio/RPG + 6B47 helmet + arms + weapon)
   nodesOut.push(new RigNode3D(`${name}_torso`, torsoMb, {
     parent: name,
     pivot: [0, hipY, 0],
@@ -85,7 +106,7 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
     submeshPart: 'torso',
     ...common
   }));
-  // Sub-mesh 2: legL (hip-pivoted left leg + dark combat boot)
+  // Sub-mesh 2: legL (hip-pivoted left leg + combat boot)
   nodesOut.push(new RigNode3D(`${name}_leg_l`, legLMb, {
     parent: name,
     pivot: [0, hipY, -hipZ],
@@ -93,7 +114,7 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
     submeshPart: 'legL',
     ...common
   }));
-  // Sub-mesh 3: legR (hip-pivoted right leg + dark combat boot)
+  // Sub-mesh 3: legR (hip-pivoted right leg + combat boot)
   nodesOut.push(new RigNode3D(`${name}_leg_r`, legRMb, {
     parent: name,
     pivot: [0, hipY, hipZ],
@@ -103,28 +124,32 @@ function appendArticulatedSoldierNodes(nodesOut, name, pal, spec, idx) {
   }));
 }
 
-// ── 1. Motorized / Line Infantry Squad (`inf`) ────────────────────────────
-// Compact 5-soldier low-poly articulated squad inside cell cylinder (radius <= 0.28u).
+// ── 1. Motorized / Machine-Gun Infantry Squad (`inf` / `ПК-1..2`) ──────────
+// Queue 8/8: Classic motorized rifle / MG support silhouette:
+//   - 6B45 plate carrier WITHOUT assault pauldrons or groin apron, horizontal rear buttpack ("мародёрка"),
+//     alternating ballistic goggles worn down vs raised onto 6B47 helmet brow;
+//   - #1 Machine Gunner (`soldier_1`) carrying reference 7.62mm PKM w/ 100-rd green box, brass belt & bipod;
+//   - Squad Leader (`soldier_2`) w/ standard AK-74M + field radio backpack & ~0.55m whip antenna;
+//   - #2 Assistant Gunner (`soldier_3`) w/ standard AK-74M + spare PKM green ammo boxes;
+//   - Rifleman (`soldier_4`) w/ standard AK-74M & raised goggles.
 
 function buildInfantryRig(pal) {
   const hull = new MeshBuilder3D();
-  const lightBag = [0.44, 0.40, 0.31];
-  // Compact low tactical stake marker tucked inside cell
-  hull.addCylinder(-0.38, 0.14, -0.28, 0.009, 0.009, 0.28, 'y', 5, LOG_WOOD);
-  hull.addBox(-0.33, 0.24, -0.28, 0.10, 0.06, 0.016, pal.iff, { heat: 0.20 });
 
   const specs = [
-    { name: 'soldier_1', x:  0.46, z: -0.37, rot: -0.15, pose: 'kneel',          w: 'rifle', hp: -1,   col: [ 0.22,  0.06], combatCrouch: true },
-    { name: 'soldier_2', x:  0.16, z:  0.43, rot: -0.31, pose: 'crouch_flank_r', w: 'lmg',   hp: 0.25, col: [ 0.08, -0.18], combatCrouch: true },
-    { name: 'soldier_3', x: -0.18, z: -0.45, rot:  0.33, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], assaultBackpack: true, combatCrouch: true },
-    { name: 'soldier_4', x: -0.46, z:  0.35, rot:  0.22, pose: 'rpg_shoulder',   w: 'rpg',   hp: 0.75, col: [-0.22, -0.08], combatCrouch: true }
+    { name: 'soldier_1', x:  0.46, z: -0.37, rot: -0.17, pose: 'kneel',          w: 'lmg',   hp: -1,   col: [ 0.22,  0.06], role: 'pkm_gunner_1',     soldierClass: 'infantry', tacticalKit: false, combatCrouch: true },
+    { name: 'soldier_2', x:  0.17, z:  0.43, rot: -0.31, pose: 'crouch_flank_r', w: 'rifle', hp: 0.25, col: [ 0.08, -0.18], role: 'squad_leader_rad', soldierClass: 'infantry', tacticalKit: false, radioAntenna: true, gogglesOnBrow: true, combatCrouch: true },
+    { name: 'soldier_3', x: -0.18, z: -0.45, rot:  0.33, pose: 'crouch_flank_l', w: 'rifle', hp: 0.50, col: [-0.08,  0.18], role: 'pkm_assistant_2',  soldierClass: 'infantry', tacticalKit: false, pkmAmmoPouches: true, assaultBackpack: true, combatCrouch: true },
+    { name: 'soldier_4', x: -0.46, z:  0.35, rot:  0.22, pose: 'kneel',          w: 'rifle', hp: 0.75, col: [-0.22, -0.08], role: 'rifleman_cover',   soldierClass: 'infantry', tacticalKit: false, gogglesOnBrow: true, combatCrouch: true }
   ];
   const soldierNodes = [];
   specs.forEach((sp, idx) => {
     appendArticulatedSoldierNodes(soldierNodes, sp.name, pal, sp, idx);
   });
+  let totalSoldierVerts = 0;
+  for (const nd of soldierNodes) totalSoldierVerts += (nd.vertices?.length || 0) / 11;
 
-  // Sector 0: Compact low weathered concrete curb blocks tucked cleanly inside cell (0 street sandbags!)
+  // Sector 0: Compact low weathered concrete curb blocks tucked cleanly inside cell (hidden on urban streets)
   const frontBags = new MeshBuilder3D();
   frontBags.addBeveledBox(0.38, 0.075, -0.22, 0.14, 0.15, 0.30, CONCRETE, 0.014, { rotY: 0.34, sideBotCol: CONCRETE_DARK, spec: 0.12 });
   frontBags.addBeveledBox(0.41, 0.075,  0.22, 0.14, 0.15, 0.30, CONCRETE, 0.014, { rotY: -0.34, sideBotCol: CONCRETE_DARK, spec: 0.12 });
@@ -134,9 +159,9 @@ function buildInfantryRig(pal) {
   addAmmoCrate(flankCover, -0.14, 0.0, -0.34, 0.22);
   addAmmoCrate(flankCover, -0.18, 0.0,  0.30, -0.26);
 
-  // Sector 2: Compact field comms post
+  // Sector 2: Compact field comms case
   const overhead = new MeshBuilder3D();
-  overhead.addCylinder(-0.24, 0.24, -0.06, 0.006, 0.007, 0.44, 'y', 5, [0.36, 0.38, 0.40]);
+  overhead.addBeveledBox(-0.24, 0.06, -0.06, 0.14, 0.12, 0.12, DARK_METAL, 0.010, { spec: 0.24 });
 
   // Sector 3: Compact rear water jerrycan
   const rearGear = new MeshBuilder3D();
@@ -150,42 +175,66 @@ function buildInfantryRig(pal) {
     new RigNode3D('camo_comms', overhead, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true }),
     new RigNode3D('rear_supply', rearGear, { parent: 'hull', sectorIdx: 3, hideWhenDestroyed: true })
   ], {
-    sectorCenters: [[0.42, 0.14, 0.0], [-0.16, 0.12, -0.32], [-0.24, 0.32, -0.06], [-0.34, 0.12, 0.0]],
+    sectorCenters: [[0.42, 0.14, 0.0], [-0.16, 0.12, -0.32], [-0.24, 0.12, -0.06], [-0.34, 0.12, 0.0]],
     boundsRadius: 0.72,
     camDist: 3.4,
     camHeight: 1.5,
+    classProfile: 'infantry_pkm_radio',
+    hasPauldrons: false,
+    hasGroinApron: false,
+    hasButtpack: true,
+    hasPkmGunner: true,
+    hasRadioWhipAntenna: true,
+    slungRpgCount: 0,
+    avgVertsPerSoldier: Math.round(totalSoldierVerts / specs.length),
+    squadFormation: specs.map((sp) => ({
+      name: sp.name,
+      role: sp.role,
+      x: sp.x,
+      z: sp.z,
+      rot: sp.rot,
+      pose: sp.pose,
+      weapon: sp.w,
+      combatCrouch: Boolean(sp.combatCrouch),
+      radioAntenna: Boolean(sp.radioAntenna),
+      pkmAmmoPouches: Boolean(sp.pkmAmmoPouches),
+      gogglesOnBrow: Boolean(sp.gogglesOnBrow)
+    })),
     soldierSubmeshCount: 3,
     soldierSubmeshParts: ['torso', 'legL', 'legR']
   });
 }
 
-// ── 2. Storm / Assault Infantry Squad (`ass`) ─────────────────────────────
-// Stage 4A: 4-soldier staggered wedge strictly inside its tile (2 kneeling front + 2 semi-crouched standing rear).
+// ── 2. Storm / Assault Infantry Squad (`ass` / `ШТ-1..3`) ──────────────────
+// Queue 8/8: Heavy urban shock-assault silhouette:
+//   - 6B45 plate carrier supplemented w/ fragmentation pauldrons ("наплечники"), groin armor apron ("напашник"),
+//     compact assault pack & ballistic goggles worn down over eyes on all 4 troopers;
+//   - Tactical AK-74M w/ collimator sight & vertical foregrip in two-handed grip;
+//   - 2 anti-tank assault fighters (`storm_3` & `storm_4`) carrying diagonally slung RPG-7 w/ birch sleeve,
+//     venturi bell & protruding olive PG-7V HEAT warhead across back (`storm_4` serves as live shoulder RPG node).
 
 function buildAssaultRig(pal) {
   const hull = new MeshBuilder3D();
-  // Dark graphite / matte tactical olive assault palette (isMatteGear = 1.0, unitYellowTintCount = 0!)
-  // Helmet lifted to matte olive-slate so volumetric dome separates cleanly from dark uniform in SquadCam rear view.
   const darkPal = {
     ...pal,
     uniform: [0.125, 0.138, 0.142],
-    helmet: [0.275, 0.298, 0.268]
+    helmet: [0.168, 0.198, 0.136]
   };
 
-  // Stage 5.8 Node 2.1 & 2.2: All 4 assault fighters in low bent-knee tactical half-crouch (~20% lower CoG),
-  // staggered depth & spread sector yaw (+-16..21 deg, zero parallel rank), high-contrast olive-grey assault packs & clear rifle silhouettes!
   const stormSpecs = [
-    { name: 'assault_wedge', x:  0.47, z: -0.38, rot: -0.185, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_ak',    combatCrouch: true },
-    { name: 'storm_2',       x:  0.17, z:  0.44, rot: -0.305, pose: 'crouch_flank_r', w: 'lmg',   scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'mg_gunner',      combatCrouch: true },
-    { name: 'storm_3',       x: -0.18, z: -0.46, rot:  0.325, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'rifleman_pack',  combatCrouch: true, assaultBackpack: true },
-    { name: 'storm_4',       x: -0.47, z:  0.36, rot:  0.235, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier',  combatCrouch: true }
+    { name: 'assault_wedge', x:  0.47, z: -0.38, rot: -0.195, pose: 'kneel',          w: 'rifle', scale: 1.02, hp: -1,   col: [ 0.24,  0.04], role: 'vanguard_breacher', soldierClass: 'assault', tacticalKit: true, assaultBackpack: true, combatCrouch: true },
+    { name: 'storm_2',       x:  0.17, z:  0.44, rot: -0.315, pose: 'crouch_flank_r', w: 'rifle', scale: 1.01, hp: 0.25, col: [ 0.08, -0.18], role: 'flank_assault_ak',  soldierClass: 'assault', tacticalKit: true, assaultBackpack: true, combatCrouch: true },
+    { name: 'storm_3',       x: -0.18, z: -0.46, rot:  0.330, pose: 'crouch_flank_l', w: 'rifle', scale: 1.00, hp: 0.50, col: [-0.08,  0.18], role: 'at_assault_rpg_1',  soldierClass: 'assault', tacticalKit: true, slungRpg7: true, assaultBackpack: true, combatCrouch: true },
+    { name: 'storm_4',       x: -0.47, z:  0.36, rot:  0.240, pose: 'rpg_shoulder',   w: 'rpg',   scale: 1.00, hp: 0.75, col: [-0.24, -0.06], role: 'rpg_grenadier_2',   soldierClass: 'assault', tacticalKit: true, slungRpg7: true, assaultBackpack: true, combatCrouch: true }
   ];
   const stormNodes = [];
   stormSpecs.forEach((sp, idx) => {
     appendArticulatedSoldierNodes(stormNodes, sp.name, darkPal, sp, idx);
   });
+  let totalStormVerts = 0;
+  for (const nd of stormNodes) totalStormVerts += (nd.vertices?.length || 0) / 11;
 
-  // Compact low tactical pouch tucked cleanly inside center-rear of cell (flush at y = 0.0, 0 floating!)
+  // Compact low tactical pouch tucked cleanly inside center-rear of cell (flush at y = 0.0, hidden on urban streets)
   const breachKit = new MeshBuilder3D();
   breachKit.addBox(-0.02, 0.038, 0.02, 0.12, 0.076, 0.10, [0.18, 0.17, 0.14], { spec: 0.06, heat: 0.16 });
 
@@ -198,6 +247,14 @@ function buildAssaultRig(pal) {
     boundsRadius: 0.74,
     camDist: 3.3,
     camHeight: 1.45,
+    classProfile: 'assault_6b45_rpg7',
+    hasPauldrons: true,
+    hasGroinApron: true,
+    hasButtpack: false,
+    hasPkmGunner: false,
+    hasRadioWhipAntenna: false,
+    slungRpgCount: stormSpecs.filter((sp) => sp.slungRpg7 || sp.w === 'rpg').length,
+    avgVertsPerSoldier: Math.round(totalStormVerts / stormSpecs.length),
     squadFormation: stormSpecs.map((sp) => ({
       name: sp.name,
       role: sp.role,
@@ -206,6 +263,7 @@ function buildAssaultRig(pal) {
       rot: sp.rot,
       pose: sp.pose,
       weapon: sp.w,
+      slungRpg7: Boolean(sp.slungRpg7 || sp.w === 'rpg'),
       combatCrouch: Boolean(sp.combatCrouch),
       assaultBackpack: Boolean(sp.assaultBackpack)
     })),

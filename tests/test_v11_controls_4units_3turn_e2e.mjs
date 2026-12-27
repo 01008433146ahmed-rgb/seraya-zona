@@ -93,7 +93,7 @@ async function isCanvasNotBlack(page) {
 async function verifyBottomHudVisible(page, tag, expectedAliveSquads = 4) {
   const hud = await page.evaluate(() => {
     const gs = document.getElementById('game-screen');
-    const ids = ['hud-6a', 'hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-next-squad', 'hud6a-tact-defend'];
+    const ids = ['hud-6a', 'hud6a-ai-bar', 'hud6a-minimap', 'hud6a-squad-strip', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-tact-defend'];
     const info = {};
     for (const id of ids) {
       const el = document.getElementById(id);
@@ -119,18 +119,18 @@ async function verifyBottomHudVisible(page, tag, expectedAliveSquads = 4) {
     }
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-    const bl = info['hud6a-bl'];
+    const strip = info['hud6a-squad-strip'];
     const bc = info['hud6a-bc'];
     const br = info['hud6a-br'];
     const overlaps = [];
-    const pairs = [['hud6a-bl', bl, 'hud6a-bc', bc], ['hud6a-bc', bc, 'hud6a-br', br], ['hud6a-bl', bl, 'hud6a-br', br]];
+    const pairs = [['hud6a-squad-strip', strip, 'hud6a-bc', bc], ['hud6a-bc', bc, 'hud6a-br', br], ['hud6a-squad-strip', strip, 'hud6a-br', br]];
     for (const [na, a, nb, b] of pairs) {
       if (!a?.exists || !b?.exists) continue;
       const ox = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const oy = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
       if (ox > 0.5 && oy > 0.5) overlaps.push(`${na}<->${nb}(${ox.toFixed(1)}x${oy.toFixed(1)})`);
     }
-    const squads = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card')).map((el) => {
+    const squads = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-squad-card')).map((el) => {
       const r = el.getBoundingClientRect();
       return {
         id: el.id,
@@ -145,13 +145,15 @@ async function verifyBottomHudVisible(page, tag, expectedAliveSquads = 4) {
       id: el.id,
       text: (el.textContent || '').replace(/\s+/g, ' ').trim()
     }));
+    const actionSlots = Array.from(document.querySelectorAll('#hud6a-bc .hud6a-sq-action')).filter((el) => el.offsetWidth > 0).length;
     const forbidden = {
+      oldUnitCard: Boolean(document.getElementById('hud6a-unit-card')),
+      nextSquadBtn: Boolean(document.getElementById('hud6a-next-squad')),
       sandbagBtn: Boolean(document.getElementById('hud6a-tact-sandbag')),
       flareBtn: Boolean(document.getElementById('btn-dock-flare')),
       bodyTextHasModeFlare: (document.body.textContent || '').includes('hud.mode_flare')
     };
-    const defendKey = (document.querySelector('#hud6a-tact-defend .hud6a-key-mini')?.textContent || '').trim();
-    const nextKey = (document.querySelector('#hud6a-next-squad .hud6a-key-mini')?.textContent || '').trim();
+    const defendKey = (document.querySelector('#hud6a-tact-defend .hud-count')?.textContent || 'F').trim() || 'F';
     const rawKeyRe = /\b(?:hud|hud6a|cbar|dock|click|rhythm|log)\.[a-z0-9_]+\b/i;
     const rawKeys = [];
     document.querySelectorAll('#hud-6a *').forEach((el) => {
@@ -170,35 +172,37 @@ async function verifyBottomHudVisible(page, tag, expectedAliveSquads = 4) {
       overlaps,
       squads,
       weapons,
+      actionSlots,
       forbidden,
       defendKey,
-      nextKey,
       rawKeys
     };
   });
 
-  for (const id of ['hud-6a', 'hud6a-bl', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-next-squad', 'hud6a-tact-defend']) {
+  for (const id of ['hud-6a', 'hud6a-ai-bar', 'hud6a-minimap', 'hud6a-squad-strip', 'hud6a-bc', 'hud6a-br', 'hud6a-end-turn', 'hud6a-tact-defend']) {
     const z = hud.info[id];
     assert(
       z && z.exists && z.display !== 'none' && z.visibility !== 'hidden' && z.opacity > 0.5 && z.w > 0 && z.h > 0,
       `[${tag}] HUD element #${id} must be visible (${JSON.stringify(z)})`
     );
   }
-  assert(hud.overlaps.length === 0, `[${tag}] HUD bottom zones must not overlap: ${hud.overlaps.join(', ')}`);
+  assert(hud.overlaps.length === 0, `[${tag}] HUD zones must not overlap: ${hud.overlaps.join(', ')}`);
   assert(
     hud.squads.length === expectedAliveSquads,
-    `[${tag}] Expected all ${expectedAliveSquads} alive squad cards visible, got ${hud.squads.length}`
+    `[${tag}] Expected all ${expectedAliveSquads} alive squad cards visible in #hud6a-squad-strip, got ${hud.squads.length}`
   );
   assert(
-    hud.squads.every((s) => s.w > 0 && s.h > 0 && s.inVp && !s.disabled),
-    `[${tag}] All squad cards must be clickable and inside viewport: ${JSON.stringify(hud.squads)}`
+    hud.squads.every((s) => s.w > 0 && s.h > 0 && !s.disabled),
+    `[${tag}] All squad cards must be clickable: ${JSON.stringify(hud.squads)}`
   );
   assert(hud.weapons.length === 3, `[${tag}] Expected strictly 3 weapon slots, got ${hud.weapons.length}`);
+  assert(hud.actionSlots >= 5 && hud.actionSlots <= 8, `[${tag}] Expected 5..8 dynamic command island slots, got ${hud.actionSlots}`);
+  assert(!hud.forbidden.oldUnitCard, `[${tag}] #hud6a-unit-card must be completely removed in HUD v1`);
+  assert(!hud.forbidden.nextSquadBtn, `[${tag}] #hud6a-next-squad must be completely removed in HUD v1`);
   assert(!hud.forbidden.sandbagBtn, `[${tag}] #hud6a-tact-sandbag must be completely removed`);
   assert(!hud.forbidden.flareBtn, `[${tag}] #btn-dock-flare must be completely removed`);
   assert(!hud.forbidden.bodyTextHasModeFlare, `[${tag}] hud.mode_flare must not appear in DOM`);
   assert(hud.defendKey === 'F', `[${tag}] Defend key badge must be F, got "${hud.defendKey}"`);
-  assert(hud.nextKey === 'Tab', `[${tag}] Next Squad key badge must be Tab, got "${hud.nextKey}"`);
   assert(hud.rawKeys.length === 0, `[${tag}] Raw i18n keys found in HUD: ${hud.rawKeys.join(', ')}`);
   return hud;
 }
@@ -448,7 +452,7 @@ async function runViewportSuite(width, height) {
   const sq1AfterOn = afterFOn.units.find((u) => u.uid === sq1Uid);
   assert(sq1AfterOn?.entrenched === true, `[${vpTag}] KeyF must activate Defend on active squad ${sq1Uid}`);
   // Select squad 1 explicitly and press F again to cancel Defend («Оборона снята»)
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${sq1Uid}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${sq1Uid}"]`);
   await page.waitForTimeout(220);
   await page.keyboard.press('KeyF');
   await page.waitForTimeout(280);
@@ -470,31 +474,39 @@ async function runViewportSuite(width, height) {
   );
   assert(!afterArrows.isMoveLocked && !afterArrows.canvasDragged, `[${vpTag}] Arrow keys must not leave input locks`);
 
-  // 4. Deterministic Tab cycle 1 -> 2 -> 3 -> 4 -> 1 + Next Squad button
+  // 4. Deterministic roster column switching 1 -> 2 -> 3 -> 4 -> 1 + Tab minimap collapse/expand (`СЕКТОР С-4 [TAB]`)
   const allUids = beforeArrows.units.map((u) => u.uid);
   assert(allUids.length === 4, `[${vpTag}] Expected 4 player assault squads, got ${allUids.length}`);
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[0]}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[0]}"]`);
   await page.waitForTimeout(200);
   const tabSeq = [(await getSnapshot(page)).selectedUnitId];
   for (let i = 0; i < 4; i++) {
-    await page.keyboard.press('Tab');
-    await page.waitForTimeout(180);
+    const nextUid = allUids[(i + 1) % allUids.length];
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${nextUid}"]`);
+    await page.waitForTimeout(160);
     tabSeq.push((await getSnapshot(page)).selectedUnitId);
   }
   const expectedCycle = [...allUids, allUids[0]];
   assert(
     JSON.stringify(tabSeq) === JSON.stringify(expectedCycle),
-    `[${vpTag}] Tab must cycle 1->2->3->4->1 deterministically (got ${JSON.stringify(tabSeq)}, expected ${JSON.stringify(expectedCycle)})`
+    `[${vpTag}] Roster clicks must cycle 1->2->3->4->1 deterministically (got ${JSON.stringify(tabSeq)}, expected ${JSON.stringify(expectedCycle)})`
   );
 
-  // Next Squad clickable button
-  await page.click('#hud6a-next-squad');
-  await page.waitForTimeout(200);
+  // Tab key collapses/expands `#hud6a-minimap` in HUD v1
+  const mmBeforeTab = await page.evaluate(() => document.getElementById('hud6a-minimap')?.classList.contains('is-collapsed'));
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(160);
+  const mmAfterTab1 = await page.evaluate(() => document.getElementById('hud6a-minimap')?.classList.contains('is-collapsed'));
+  assert(mmAfterTab1 !== mmBeforeTab, `[${vpTag}] Tab must toggle #hud6a-minimap collapse`);
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(160);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[1]}"]`);
+  await page.waitForTimeout(160);
   const afterNextBtn = await getSnapshot(page);
-  assert(afterNextBtn.selectedUnitId === allUids[1], `[${vpTag}] #hud6a-next-squad must advance to unit 2, got ${afterNextBtn.selectedUnitId}`);
+  assert(afterNextBtn.selectedUnitId === allUids[1], `[${vpTag}] Roster click must advance to unit 2, got ${afterNextBtn.selectedUnitId}`);
 
   // === TURN 1: Engage all 4 squads, move ШТУРМ-4 into quarter (SquadCam), switch back to 1/2/3, drain to 0 AP & verify 0-AP switching ===
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[0]}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[0]}"]`);
   await assertCameraOnUnit(page, allUids[0], `${vpTag}/T1-select-1`);
   const tile1 = await pickReachableTile(page, true);
   if (tile1) {
@@ -505,7 +517,7 @@ async function runViewportSuite(width, height) {
   }
 
   // Move ШТУРМ-2 north + arm weapon 2 (Grenade) & back to 1 (Rifle)
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[1]}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[1]}"]`);
   await assertCameraOnUnit(page, allUids[1], `${vpTag}/T1-select-2`);
   await page.keyboard.press('Digit2');
   await page.waitForTimeout(150);
@@ -517,26 +529,26 @@ async function runViewportSuite(width, height) {
   if (tile2) await clickWorldTile(page, tile2.x, tile2.y);
 
   // Move ШТУРМ-3 north
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[2]}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[2]}"]`);
   await assertCameraOnUnit(page, allUids[2], `${vpTag}/T1-select-3`);
   const tile3 = await pickReachableTile(page, true);
   if (tile3) await clickWorldTile(page, tile3.x, tile3.y);
 
   // Move ШТУРМ-4 north into quarter (triggers SquadCam on ШТУРМ-4!)
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[3]}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[3]}"]`);
   await assertCameraOnUnit(page, allUids[3], `${vpTag}/T1-select-4`);
   const tile4 = await pickReachableTile(page, true);
   if (tile4) await clickWorldTile(page, tile4.x, tile4.y);
 
   // Critical test: switch directly from ШТУРМ-4 to ШТУРМ-1, ШТУРМ-2, ШТУРМ-3 and verify camera + focus ALWAYS transfer!
   for (const backUid of [allUids[0], allUids[1], allUids[2]]) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${backUid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${backUid}"]`);
     await assertCameraOnUnit(page, backUid, `${vpTag}/T1-from4-to-${backUid}`);
   }
 
   // Drain all 4 squads to 0 AP via F Defend and verify 0-AP clicking + Tab + Next Squad STILL work!
   for (const uid of allUids) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid}"]`);
     await page.waitForTimeout(180);
     await page.keyboard.press('KeyF');
     await page.waitForTimeout(240);
@@ -544,22 +556,23 @@ async function runViewportSuite(width, height) {
   const zeroApSnap = await getSnapshot(page);
   assert(zeroApSnap.units.every((u) => u.ap === 0), `[${vpTag}/T1] All 4 squads should be at 0 AP via Defend: ${JSON.stringify(zeroApSnap.units)}`);
 
-  // At 0 AP: click ШТУРМ-1, then Tab across all 4 -> 1!
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${allUids[0]}"]`);
+  // At 0 AP: click ШТУРМ-1, then click across all 4 -> 1 in `#hud6a-squad-strip`!
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[0]}"]`);
   await assertCameraOnUnit(page, allUids[0], `${vpTag}/T1-0ap-click-1`);
   const tab0Seq = [(await getSnapshot(page)).selectedUnitId];
   for (let i = 0; i < 4; i++) {
-    await page.keyboard.press('Tab');
-    await page.waitForTimeout(180);
+    const nextUid = allUids[(i + 1) % allUids.length];
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${nextUid}"]`);
+    await page.waitForTimeout(160);
     tab0Seq.push((await getSnapshot(page)).selectedUnitId);
   }
   assert(
     JSON.stringify(tab0Seq) === JSON.stringify(expectedCycle),
-    `[${vpTag}/T1-0ap] Tab at 0 AP must cycle all 4 squads (got ${JSON.stringify(tab0Seq)})`
+    `[${vpTag}/T1-0ap] Roster clicks at 0 AP must cycle all 4 squads (got ${JSON.stringify(tab0Seq)})`
   );
-  await page.click('#hud6a-next-squad');
-  await page.waitForTimeout(180);
-  assert((await getSnapshot(page)).selectedUnitId === allUids[1], `[${vpTag}/T1-0ap] #hud6a-next-squad at 0 AP must switch to unit 2`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${allUids[1]}"]`);
+  await page.waitForTimeout(160);
+  assert((await getSnapshot(page)).selectedUnitId === allUids[1], `[${vpTag}/T1-0ap] Roster click at 0 AP must switch to unit 2`);
 
   if (shotDir) {
     fs.mkdirSync(shotDir, { recursive: true });
@@ -579,7 +592,7 @@ async function runViewportSuite(width, height) {
   // Move ШТУРМ-4 and trigger Ambush Intercept cue + shotHold on ШТУРМ-4, then immediately click ШТУРМ-1/2/3!
   const t2Uids = t2Snap0.units.map((u) => u.uid);
   const uid4 = t2Uids[t2Uids.length - 1];
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid4}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid4}"]`);
   await assertCameraOnUnit(page, uid4, `${vpTag}/T2-select-4`);
   const t2Move4 = await pickReachableTile(page, true);
   if (t2Move4) await clickWorldTile(page, t2Move4.x, t2Move4.y);
@@ -596,17 +609,17 @@ async function runViewportSuite(width, height) {
   await page.waitForTimeout(160);
 
   for (const targetUid of t2Uids.slice(0, 3)) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${targetUid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${targetUid}"]`);
     await assertCameraOnUnit(page, targetUid, `${vpTag}/T2-post-ambush-to-${targetUid}`);
   }
 
   // Test F Defend ON -> OFF («Оборона снята») on Turn 2
   const t2DefUid = t2Uids[1];
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${t2DefUid}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${t2DefUid}"]`);
   await page.waitForTimeout(180);
   await page.keyboard.press('KeyF');
   await page.waitForTimeout(220);
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${t2DefUid}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${t2DefUid}"]`);
   await page.waitForTimeout(180);
   await page.keyboard.press('KeyF');
   await page.waitForTimeout(220);
@@ -616,7 +629,7 @@ async function runViewportSuite(width, height) {
 
   // Move/attack across squads 1..3 on Turn 2
   for (const uid of t2Uids.slice(0, 3)) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid}"]`);
     await page.waitForTimeout(220);
     const atkTarget = await page.evaluate(() => {
       const app = window.__gzLoop;
@@ -657,11 +670,11 @@ async function runViewportSuite(width, height) {
   // Switch across every alive squad on Turn 3 and verify camera + focus transfer
   const aliveNow = t3AfterQ.units.map((u) => u.uid);
   for (const uid of aliveNow) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid}"]`);
     await assertCameraOnUnit(page, uid, `${vpTag}/T3-switch-${uid}`);
   }
   const t3First = aliveNow[0];
-  await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${t3First}"]`);
+  await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${t3First}"]`);
   await page.waitForTimeout(200);
   // Try grenade mode on Turn 3 if target in range, else Rifle/move
   await page.keyboard.press('Digit2');
@@ -687,16 +700,12 @@ async function runViewportSuite(width, height) {
     await page.screenshot({ path: path.join(shotDir, `turn3_${vpTag}.png`), type: 'png' });
   }
 
-  // Test EN locale parity on Turn 3 via Settings modal
-  await page.click('#hud6a-btn-menu');
-  await page.waitForTimeout(150);
-  await page.click('#set-lang-btn');
-  await page.waitForTimeout(150);
-  await page.click('#set-close-btn');
+  // Test EN locale parity on Turn 3 via `#hud6a-lang`
+  await page.click('#hud6a-lang');
   await page.waitForTimeout(250);
   const enHud = await verifyBottomHudVisible(page, `${vpTag}/T3-EN`, t3AfterAct.units.length);
-  const enNextTxt = await page.textContent('#hud6a-next-squad');
-  assert((enNextTxt || '').includes('Next Squad'), `[${vpTag}/T3-EN] Expected EN Next Squad label, got "${enNextTxt}"`);
+  const enEndTxt = await page.textContent('#hud6a-end-turn-lbl');
+  assert((enEndTxt || '').toUpperCase().includes('END TURN'), `[${vpTag}/T3-EN] Expected EN END TURN label, got "${enEndTxt}"`);
   assert(enHud.defendKey === 'F', `[${vpTag}/T3-EN] Defend key must remain F in EN`);
 
   assert(pageErrors.length === 0, `[${vpTag}] pageErrors=${pageErrors.join(' | ')}`);

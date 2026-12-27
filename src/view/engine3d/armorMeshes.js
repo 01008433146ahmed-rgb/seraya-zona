@@ -68,6 +68,7 @@ function buildTankRig(pal) {
   };
 
   // 1. Broad grounded armored caterpillar tracks seated strictly flush at y = 0.000 (ZERO floating!)
+  const trackCleats = new MeshBuilder3D();
   for (const side of [-1, 1]) {
     const z = side * 0.49;
     hull.addBox(0.0, 0.128, z, 1.72, 0.256, 0.26, trackMudTop, {
@@ -88,7 +89,7 @@ function buildTankRig(pal) {
       spec: 0.16,
       heat: 0.20
     });
-    // 4 recessed roadwheel relief patches along outer lower track face (2 tris each -> 378 total MBT tris!)
+    // 4 recessed roadwheel relief patches along outer lower track face (2 tris each -> 378 total MBT tris, animated via track_scroll!)
     const wzOut = z + side * 0.132;
     for (let wi = 0; wi < 4; wi++) {
       const wx = -0.54 + wi * 0.36;
@@ -96,9 +97,9 @@ function buildTankRig(pal) {
       const y0 = 0.026;
       const y1 = 0.152;
       if (side > 0) {
-        hull.addGradQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
+        trackCleats.addGradQuad([wx - hw, y0, wzOut], [wx + hw, y0, wzOut], [wx + hw, y1, wzOut], [wx - hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
       } else {
-        hull.addGradQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
+        trackCleats.addGradQuad([wx + hw, y0, wzOut], [wx - hw, y0, wzOut], [wx - hw, y1, wzOut], [wx + hw, y1, wzOut], trackMudBot, wheelDark, 0.10, 0.46);
       }
     }
   }
@@ -296,6 +297,7 @@ function buildTankRig(pal) {
     'tnk',
     [
       new RigNode3D('hull', hull),
+      new RigNode3D('track_cleats', trackCleats, { parent: 'hull', animRole: 'track_scroll' }),
       new RigNode3D('era_front', eraFront, { parent: 'hull', sectorIdx: 0, hideWhenDestroyed: true }),
       new RigNode3D('skirts_flank', skirts, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [0.04, 0.335, 0], baseRot: [0, defaultTurretYawRad, 0], animRole: 'turret', sectorIdx: 2 }),
@@ -334,12 +336,17 @@ function buildApcRig(pal) {
   const apcHull = [0.23, 0.31, 0.27];
   const apcTop = [0.30, 0.39, 0.34];
   addGroundShadowAo(hull, 0.84, 0.44);
-  // 8 large deep-tread off-road armored wheels (4 widely spaced axles x 2 sides)
-  for (const wx of [-0.62, -0.21, 0.21, 0.62]) {
+  // 8 large deep-tread off-road armored wheels (4 widely spaced articulated spinning axles x 2 sides)
+  const apcAxleNodes = [];
+  const apcAxleXs = [-0.62, -0.21, 0.21, 0.62];
+  for (let ai = 0; ai < apcAxleXs.length; ai++) {
+    const wx = apcAxleXs[ai];
     hull.addCylinder(wx, 0.14, 0, 0.032, 0.032, 0.78, 'z', 8, DARK_METAL);
+    const axle = new MeshBuilder3D();
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.16, side * 0.40, 0.158, 0.135, mudHub, { segs: 16, heat: 0.44 });
+      axle.addWheel(0, 0, side * 0.40, 0.158, 0.135, mudHub, { segs: 16, heat: 0.44 });
     }
+    apcAxleNodes.push(new RigNode3D(`wheel_axle_${ai}`, axle, { parent: 'hull', pivot: [wx, 0.16, 0], animRole: 'wheel_axle' }));
   }
   // Long, slim, narrow faceted boat-shaped amphibious BTR-82A hull!
   hull.addBox(-0.02, 0.28, 0, 1.66, 0.14, 0.72, shadeCol(apcHull, 0.88), {
@@ -399,6 +406,7 @@ function buildApcRig(pal) {
     'apc',
     [
       new RigNode3D('hull', hull),
+      ...apcAxleNodes,
       new RigNode3D('flank_armor', flank, { parent: 'hull', sectorIdx: 1, hideWhenDestroyed: true }),
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [0.20, 0.48, 0], animRole: 'turret', sectorIdx: 2 }),
       new RigNode3D('whip_antenna', apcWhipAntenna, { parent: 'turret', pivot: [-0.14, 0.11, -0.10], animRole: 'whip_antenna' }),
@@ -422,11 +430,16 @@ function buildApcRig(pal) {
 
 function buildMlrsRig(pal) {
   const hull = new MeshBuilder3D();
-  for (const wx of [-0.56, -0.20, 0.50]) {
+  const mrlAxleNodes = [];
+  const mrlAxleXs = [-0.56, -0.20, 0.50];
+  for (let ai = 0; ai < mrlAxleXs.length; ai++) {
+    const wx = mrlAxleXs[ai];
     hull.addCylinder(wx, 0.17, 0, 0.036, 0.036, 0.82, 'z', 8, DARK_METAL);
+    const axle = new MeshBuilder3D();
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.18, side * 0.40, 0.175, 0.14, pal.hull, { segs: 14, heat: 0.42 });
+      axle.addWheel(0, 0, side * 0.40, 0.175, 0.14, pal.hull, { segs: 14, heat: 0.42 });
     }
+    mrlAxleNodes.push(new RigNode3D(`wheel_axle_${ai}`, axle, { parent: 'hull', pivot: [wx, 0.18, 0], animRole: 'wheel_axle' }));
   }
   // Heavy chassis rails & articulated rear hydraulic stabilizer jacks (`animRole: 'stabilizer_jacks'`)
   hull.addBox(0, 0.28, 0, 1.56, 0.11, 0.62, DARK_METAL, { spec: 0.35 });
@@ -462,6 +475,7 @@ function buildMlrsRig(pal) {
     'mrl',
     [
       new RigNode3D('hull', hull),
+      ...mrlAxleNodes,
       new RigNode3D('stabilizer_jacks', jacks, { parent: 'hull', pivot: [-0.74, 0.16, 0], animRole: 'stabilizer_jacks' }),
       new RigNode3D('launcher_pod', pod, { parent: 'hull', pivot: [-0.36, 0.34, 0], animRole: 'turret', sectorIdx: 2 })
     ],
@@ -484,11 +498,16 @@ function buildMlrsRig(pal) {
 function buildSupplyTruckRig(pal) {
   const hull = new MeshBuilder3D();
   addGroundShadowAo(hull, 0.80, 0.44);
-  for (const wx of [-0.54, -0.18, 0.52]) {
+  const trkAxleNodes = [];
+  const trkAxleXs = [-0.54, -0.18, 0.52];
+  for (let ai = 0; ai < trkAxleXs.length; ai++) {
+    const wx = trkAxleXs[ai];
     hull.addCylinder(wx, 0.17, 0, 0.035, 0.035, 0.82, 'z', 8, DARK_METAL);
+    const axle = new MeshBuilder3D();
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.18, side * 0.40, 0.17, 0.14, pal.hull, { segs: 16, heat: 0.40 });
+      axle.addWheel(0, 0, side * 0.40, 0.17, 0.14, pal.hull, { segs: 16, heat: 0.40 });
     }
+    trkAxleNodes.push(new RigNode3D(`wheel_axle_${ai}`, axle, { parent: 'hull', pivot: [wx, 0.18, 0], animRole: 'wheel_axle' }));
   }
   hull.addBox(0, 0.28, 0, 1.54, 0.11, 0.64, DARK_METAL);
   // Fuel tanks under frame + spare tire behind cab
@@ -540,6 +559,7 @@ function buildSupplyTruckRig(pal) {
     'supply_truck',
     [
       new RigNode3D('hull', hull),
+      ...trkAxleNodes,
       new RigNode3D('supply_tailgate', tailgate, { parent: 'hull', pivot: [-0.85, 0.38, 0], animRole: 'supply_tailgate' }),
       new RigNode3D('cargo_canopy', canopy, { parent: 'hull', sectorIdx: 2, hideWhenDestroyed: true })
     ],
@@ -564,11 +584,16 @@ function buildBuggyRig(pal) {
   const buggyCol = [0.24, 0.32, 0.27];
   const buggyTop = [0.31, 0.40, 0.34];
   addGroundShadowAo(hull, 0.62, 0.38);
-  for (const wx of [-0.42, 0.44]) {
+  const bugAxleNodes = [];
+  const bugAxleXs = [-0.42, 0.44];
+  for (let ai = 0; ai < bugAxleXs.length; ai++) {
+    const wx = bugAxleXs[ai];
     hull.addCylinder(wx, 0.16, 0, 0.028, 0.028, 0.74, 'z', 8, DARK_METAL);
+    const axle = new MeshBuilder3D();
     for (const side of [-1, 1]) {
-      hull.addWheel(wx, 0.17, side * 0.36, 0.162, 0.135, buggyCol, { segs: 14, heat: 0.44 });
+      axle.addWheel(0, 0, side * 0.36, 0.162, 0.135, buggyCol, { segs: 14, heat: 0.44 });
     }
+    bugAxleNodes.push(new RigNode3D(`wheel_axle_${ai}`, axle, { parent: 'hull', pivot: [wx, 0.17, 0], animRole: 'wheel_axle' }));
   }
   // Narrow agile grey-green off-road tub + sloped nose hood + front bull-bar
   hull.addBeveledBox(0, 0.28, 0, 1.18, 0.18, 0.56, buggyCol, 0.02, { topCol: buggyTop, heat: 0.46 });
@@ -600,6 +625,7 @@ function buildBuggyRig(pal) {
     'tec',
     [
       new RigNode3D('hull', hull),
+      ...bugAxleNodes,
       new RigNode3D('turret', turret, { parent: 'hull', pivot: [-0.28, 0.34, 0], animRole: 'turret', sectorIdx: 2 }),
       new RigNode3D('barrel', barrel, { parent: 'turret', pivot: [0.06, 0.28, 0], animRole: 'barrel' })
     ],

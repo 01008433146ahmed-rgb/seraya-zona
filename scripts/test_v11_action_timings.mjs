@@ -460,7 +460,7 @@ try {
 
       // 7c. 1-click cancel of «Оборона»: must NOT stick, must restore AP, and SquadCam must look along squad's real facing!
       s.hoverTile = null;
-      const defBtnBeforeCancel = document.getElementById('btn-squad-dock-defend');
+      const defBtnBeforeCancel = document.getElementById('hud6a-tact-defend');
       const defBtnClickableWhileDefending = Boolean(defBtnBeforeCancel && !defBtnBeforeCancel.disabled && defBtnBeforeCancel.classList.contains('is-active'));
       const cancelOk = loop.holdCurrentUnitPosition(ass.uid);
       let cancelClipCount = 0;

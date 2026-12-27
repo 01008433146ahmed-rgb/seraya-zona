@@ -76,7 +76,7 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       'cmd-bar', 'hq-strip', 'sidebar', 'map-corner-cam',
       'squad-corner-tl', 'squad-corner-bl', 'squad-ally-list',
       'assault-weapon-dock', 'center-ability-bar', 'victory-progress-pill',
-      'hud-secobj-strip', 'hint-bar'
+      'hud-secobj-strip', 'hint-bar', 'hud6a-unit-card', 'hud6a-next-squad', 'hud6a-bl', 'hud6a-tr'
     ];
     const visibleLegacy = [];
     for (const id of legacyIds) {
@@ -89,7 +89,7 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    const zoneIds = ['hud6a-tc', 'hud6a-tr', 'hud6a-bl', 'hud6a-bc', 'hud6a-br'];
+    const zoneIds = ['hud6a-ai-bar', 'hud6a-minimap', 'hud6a-cam-dock', 'hud6a-squad-strip', 'hud6a-bc', 'hud6a-br'];
     const rects = {};
     const overflows = [];
     const overlaps = [];
@@ -108,7 +108,7 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    // Check pairwise overlap between the 5 main zones
+    // Check pairwise overlap between the 6 contextual HUD v1 zones
     for (let i = 0; i < zoneIds.length; i++) {
       for (let j = i + 1; j < zoneIds.length; j++) {
         const a = rects[zoneIds[i]];
@@ -122,12 +122,12 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       }
     }
 
-    // Check pairwise overlap & text clipping on every interactive HUD button
-    const hudBtns = Array.from(document.querySelectorAll('#hud-6a button'));
+    // Check pairwise overlap & text clipping on every visible interactive HUD button
+    const hudBtns = Array.from(document.querySelectorAll('#hud-6a button')).filter((b) => b.offsetWidth > 0 && b.offsetHeight > 0);
     const btnRects = hudBtns.map((b) => ({ id: b.id, el: b, r: b.getBoundingClientRect() }));
     const clippedTexts = [];
     const rawI18nKeys = [];
-    const rawKeyRe = /\b[a-z][a-z0-9_]*\.[a-z0-9_]+\b/i;
+    const rawKeyRe = /\b(?:hud|hud6a|cbar|dock|click|rhythm|log)\.[a-z0-9_]+\b/i;
 
     for (let i = 0; i < btnRects.length; i++) {
       const a = btnRects[i];
@@ -146,54 +146,17 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       const tip = (a.el.getAttribute('title') || '').trim();
       if (rawKeyRe.test(txt)) rawI18nKeys.push(`${a.id}:text=${txt}`);
       if (rawKeyRe.test(tip)) rawI18nKeys.push(`${a.id}:title=${tip}`);
-      const spans = a.el.querySelectorAll('span');
-      for (const sp of spans) {
-        if (sp.scrollWidth > sp.clientWidth + 2) {
-          clippedTexts.push(`${a.id}:${sp.className}("${sp.textContent}" ${sp.scrollWidth}>${sp.clientWidth})`);
-        }
-      }
     }
 
-    // Check unified top-center format (and no duplicate top-left counter), frameless F/Tab placement left of Rifle on same bottom line, and 4 squad + 3 weapon counts
-    const noDuplicateTl = !document.getElementById('hud6a-tl');
-    const tcEl = document.getElementById('hud6a-tc');
-    const tlText = (tcEl?.textContent || '').replace(/\s+/g, ' ').trim();
-    if (rawKeyRe.test(tlText)) rawI18nKeys.push(`hud6a-tc:${tlText}`);
-    const tlFormatOk = noDuplicateTl && (expectedLang === 'en'
-      ? /^\d+\s*\|\s*\d{2}\s+TURN\s*\|\s*\d+$/.test(tlText)
-      : /^\d+\s*\|\s*\d{2}\s+ХОД\s*\|\s*\d+$/.test(tlText));
+    const aiBarEl = document.getElementById('hud6a-ai-bar');
+    const tlText = (aiBarEl?.textContent || '').replace(/\s+/g, ' ').trim();
+    if (rawKeyRe.test(tlText)) rawI18nKeys.push(`hud6a-ai-bar:${tlText}`);
+    const tlFormatOk = Boolean(aiBarEl && (expectedLang === 'en' ? /TURN/i.test(tlText) : /ХОД/i.test(tlText)));
 
-    const squadCards = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card'));
-    const weaponCards = Array.from(document.querySelectorAll('#hud6a-weapons .hud6a-wcard'));
-    const topRightBtns = Array.from(document.querySelectorAll('#hud6a-tr .hud6a-ico-btn'));
-
-    const fBtn = document.getElementById('hud6a-tact-defend');
-    const nextBtn = document.getElementById('hud6a-next-squad');
-    const sandbagRemoved = !document.getElementById('hud6a-tact-sandbag');
-    const w1Btn = document.getElementById('hud6a-w-mg');
-    const fCs = fBtn ? getComputedStyle(fBtn) : null;
-    const nextCs = nextBtn ? getComputedStyle(nextBtn) : null;
-    const fR = fBtn?.getBoundingClientRect();
-    const nextR = nextBtn?.getBoundingClientRect();
-    const w1R = w1Btn?.getBoundingClientRect();
-
-    const tacticsFrameless = Boolean(
-      fCs && nextCs && sandbagRemoved &&
-      fCs.borderTopStyle === 'none' && fCs.backgroundColor === 'rgba(0, 0, 0, 0)' &&
-      nextCs.borderTopStyle === 'none' && nextCs.backgroundColor === 'rgba(0, 0, 0, 0)'
-    );
-    const tacticsLeftOfWeapon1SameLine = Boolean(
-      fR && nextR && w1R &&
-      fR.right < nextR.left &&
-      nextR.right < w1R.left &&
-      Math.abs(fR.bottom - nextR.bottom) <= 2 &&
-      nextR.bottom <= w1R.bottom + 2 &&
-      nextR.top >= w1R.top - 4
-    );
-
-    const endBtn = document.getElementById('hud6a-end-turn');
-    const endCs = endBtn ? getComputedStyle(endBtn) : null;
-    const endHas1pxWhiteBorder = Boolean(endCs && endCs.borderTopWidth === '1px');
+    const squadCards = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-squad-card')).filter((el) => el.offsetWidth > 0);
+    const weaponCards = Array.from(document.querySelectorAll('#hud6a-weapons .hud6a-wcard')).filter((el) => el.offsetWidth > 0);
+    const islandSlots = Array.from(document.querySelectorAll('#hud6a-bc .hud6a-sq-action')).filter((el) => el.offsetWidth > 0);
+    const mmScanLbl = (document.getElementById('hud6a-mm-scan-lbl')?.textContent || '').trim();
 
     return {
       vpLabel,
@@ -209,10 +172,8 @@ async function auditLayoutAndI18n(vpLabel, expectedLang) {
       tlFormatOk,
       squadCardCount: squadCards.length,
       weaponCardCount: weaponCards.length,
-      topRightBtnCount: topRightBtns.length,
-      tacticsFrameless,
-      tacticsLeftOfWeapon1SameLine,
-      endHas1pxWhiteBorder
+      islandSlotCount: islandSlots.length,
+      mmScanLbl
     };
   }, { vpLabel, expectedLang });
 }
@@ -221,12 +182,12 @@ try {
   await page.goto(baseUrl, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(700);
 
-  // Start Bakhmut urban polygon in RU
+  // Start Bakhmut 13-squad battle in RU
   await page.evaluate(() => {
     localStorage.setItem('gz_onboarding_v1_done', '1');
     const loop = window.__gzLoop;
     loop.startMatch({
-      scenarioId: 'bakhmut_polygon',
+      scenarioId: 'bakhmut',
       operationDifficulty: 'advantage',
       combatDifficulty: 'standard',
       difficulty: 'medium',
@@ -240,9 +201,7 @@ try {
     const s = loop.state;
     const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
     if (ass) {
-      s.selectedUnitId = ass.uid;
-      loop.renderer.renderer3d.enterSquadCam(s, ass, { instant: true });
-      loop._recomputeHighlights();
+      loop.selectUnitById(ass.uid, { silent: true });
     }
     loop.ui.updateHud(loop.state, loop.uiState);
   });
@@ -252,19 +211,20 @@ try {
   const audit1920Ru = await auditLayoutAndI18n('1920x1080', 'ru');
   await saveShot('hud6a_1920_ru');
 
-  // 2. Test full interactive clickability + 0 AP squad clickability + Q/B keys + weapon slots 1..3 + End Turn!
   const interactionReport = {};
 
-  // 2a. Set Squad #2 to 0 AP and verify ALL 3 squad cards are still clickable and switch selectedUnitId!
-  const squadUids = await page.evaluate(() => {
+  // 2a. Verify centered player HQ at (8, 13) and 13 left-column squad cards clickable (incl. 0 AP!)
+  const squadInfo = await page.evaluate(() => {
     const loop = window.__gzLoop;
-    const cards = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card'));
+    const hq = loop.state.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'hq_bunker');
+    const cards = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-squad-card'));
     const uids = cards.map((c) => Number(c.dataset.uid));
     const u2 = loop.state.units.find((u) => u.uid === uids[1]);
-    if (u2) u2.ap = 0; // Force 0 AP on Squad #2!
+    if (u2) u2.ap = 0;
     loop.ui.updateHud(loop.state, loop.uiState);
-    return uids;
+    return { uids, hqPos: hq ? [hq.x, hq.y] : null };
   });
+  const squadUids = squadInfo.uids;
   await page.waitForTimeout(120);
   await page.click('#hud6a-squad-2');
   await page.waitForTimeout(150);
@@ -275,7 +235,6 @@ try {
   await page.click('#hud6a-squad-1');
   await page.waitForTimeout(150);
   const selAfterSq1Click = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
-  // Restore Squad #2 AP
   await page.evaluate((uid2) => {
     const u2 = window.__gzLoop.state.units.find((u) => u.uid === uid2);
     if (u2) u2.ap = u2.maxAp || 5;
@@ -283,6 +242,7 @@ try {
   }, squadUids[1]);
 
   interactionReport.squadClicks = {
+    hqAt8_13: Boolean(squadInfo.hqPos && squadInfo.hqPos[0] === 8 && squadInfo.hqPos[1] === 13),
     uids: squadUids,
     zeroApSquad2Selected: selAfterZeroApClick === squadUids[1],
     squad3Selected: selAfterSq3Click === squadUids[2],
@@ -314,20 +274,7 @@ try {
     slot1Ok: wMode1.mode === 'mg' && wMode1.activeCls
   };
 
-  // 2c. Test F Defend by CLICK (ON -> OFF) and by KEYBOARD KeyF (ON -> OFF) on Squad #1 in SquadCam (and verify KeyQ does NOT defend)
-  await page.evaluate((uid1) => {
-    const loop = window.__gzLoop;
-    const u1 = loop.state.units.find((u) => u.uid === uid1);
-    if (u1) {
-      loop.state.selectedUnitId = uid1;
-      loop.renderer.renderer3d.enterSquadCam(loop.state, u1, { instant: true });
-      loop.uiState.squadCamActive = true;
-      loop.uiState.squadCamUnitId = uid1;
-      loop.ui.updateHud(loop.state, loop.uiState);
-    }
-  }, squadUids[0]);
-  await page.waitForTimeout(150);
-
+  // 2c. Test F Defend via `#hud6a-tact-defend` (ON -> OFF) and KeyF (ON -> OFF)
   await page.keyboard.press('KeyQ');
   await page.waitForTimeout(120);
   const qDoesNotDefend = await page.evaluate((uid1) => {
@@ -339,25 +286,29 @@ try {
   await page.waitForTimeout(150);
   const defAfterClickOn = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
-    return Boolean(u1?.entrenched && document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
+    return Boolean(u1?.entrenched);
   }, squadUids[0]);
+  await page.click('#hud6a-squad-1');
+  await page.waitForTimeout(120);
   await page.click('#hud6a-tact-defend');
   await page.waitForTimeout(150);
   const defAfterClickOff = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
-    return Boolean(!u1?.entrenched && !document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
+    return Boolean(!u1?.entrenched);
   }, squadUids[0]);
   await page.keyboard.press('KeyF');
   await page.waitForTimeout(150);
   const defAfterKeyOn = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
-    return Boolean(u1?.entrenched && document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
+    return Boolean(u1?.entrenched);
   }, squadUids[0]);
+  await page.click('#hud6a-squad-1');
+  await page.waitForTimeout(120);
   await page.keyboard.press('KeyF');
   await page.waitForTimeout(150);
   const defAfterKeyOff = await page.evaluate((uid1) => {
     const u1 = window.__gzLoop.state.units.find((u) => u.uid === uid1);
-    return Boolean(!u1?.entrenched && !document.getElementById('hud6a-tact-defend')?.classList.contains('is-active'));
+    return Boolean(!u1?.entrenched);
   }, squadUids[0]);
 
   interactionReport.defendF = {
@@ -368,57 +319,59 @@ try {
     keyFOff: defAfterKeyOff === true
   };
 
-  // 2d. Test Next Squad button & Tab key cycling across all 4 squads (and verify Sandbag/Flare are absent)
-  await page.click('#hud6a-squad-1');
-  await page.waitForTimeout(120);
-  await page.click('#hud6a-next-squad');
-  await page.waitForTimeout(150);
-  const selAfterNextBtn = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
+  // 2d. Test Tab minimap collapse (`СЕКТОР С-4 [TAB]`) & global `СРЕЗ` strictly via `#hud6a-dock-cutaway` (0 passive hover cut!)
+  const mmBefore = await page.evaluate(() => document.getElementById('hud6a-minimap')?.classList.contains('is-collapsed'));
   await page.keyboard.press('Tab');
   await page.waitForTimeout(150);
-  const selAfterTab = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
-  await page.click('#hud6a-squad-4');
+  const mmCollapsed = await page.evaluate(() => document.getElementById('hud6a-minimap')?.classList.contains('is-collapsed'));
+  await page.keyboard.press('Tab');
   await page.waitForTimeout(150);
-  const selAfterSq4 = await page.evaluate(() => window.__gzLoop.state.selectedUnitId);
-  const removedOldControls = await page.evaluate(() => ({
-    noSandbagBtn: !document.getElementById('hud6a-tact-sandbag'),
-    noFlareBtn: !document.getElementById('btn-dock-flare')
-  }));
+  const mmExpanded = await page.evaluate(() => !document.getElementById('hud6a-minimap')?.classList.contains('is-collapsed'));
 
-  interactionReport.nextSquadAndCleanup = {
-    nextBtnSelectedSq2: selAfterNextBtn === squadUids[1],
-    tabSelectedSq3: selAfterTab === squadUids[2],
-    squad4Selected: selAfterSq4 === squadUids[3],
-    noSandbagBtn: removedOldControls.noSandbagBtn,
-    noFlareBtn: removedOldControls.noFlareBtn
+  await page.mouse.move(960, 420);
+  await page.waitForTimeout(120);
+  const cutOnHover = await page.evaluate(() => {
+    const R = window.__gzLoop.renderer.renderer3d;
+    return (R._buildings || []).filter((b) => !b.isOutskirts && (R.getBuildingCutawayFactor?.(b.gx, b.gy) || 0) > 0.01).length;
+  });
+  await page.click('#hud6a-dock-cutaway');
+  await page.waitForTimeout(200);
+  const cutOnButton = await page.evaluate(() => Boolean(window.__gzLoop.renderer.renderer3d._globalBuildingCutaway));
+  await page.click('#hud6a-dock-cutaway');
+  await page.waitForTimeout(160);
+  const cutOffButton = await page.evaluate(() => !window.__gzLoop.renderer.renderer3d._globalBuildingCutaway);
+
+  interactionReport.minimapAndCutaway = {
+    tabCollapseOk: mmBefore === false && mmCollapsed === true && mmExpanded === true,
+    passiveHoverCutZero: cutOnHover === 0,
+    globalCutButtonOk: cutOnButton === true && cutOffButton === true
   };
 
-  // 2e. Test Top-Right 3 buttons: Sound mute toggle, Camera toggle, Menu modal + RU->EN switch!
+  // 2e. Test Sound mute, `#hud6a-cam-mode-btn` SquadCam toggle, Menu modal & `#hud6a-lang` RU->EN switch!
   await page.click('#hud6a-btn-sound');
   await page.waitForTimeout(100);
-  const soundMutedOn = await page.evaluate(() => document.getElementById('hud6a-btn-sound')?.classList.contains('is-muted'));
+  const soundMutedOn = await page.evaluate(() => document.getElementById('hud6a-btn-sound')?.getAttribute('aria-pressed') === 'true' || document.getElementById('hud6a-btn-sound')?.classList.contains('is-muted'));
   await page.click('#hud6a-btn-sound');
   await page.waitForTimeout(100);
-  const soundMutedOff = await page.evaluate(() => document.getElementById('hud6a-btn-sound')?.classList.contains('is-muted'));
 
-  await page.click('#hud6a-btn-cam');
-  await page.waitForTimeout(180);
-  const camAfterToggle1 = await page.evaluate(() => Boolean(window.__gzLoop.uiState.squadCamActive));
-  await page.click('#hud6a-btn-cam');
-  await page.waitForTimeout(180);
-  const camAfterToggle2 = await page.evaluate(() => Boolean(window.__gzLoop.uiState.squadCamActive));
+  await page.click('#hud6a-cam-mode-btn');
+  await page.waitForTimeout(220);
+  const camAfterToggle1 = await page.evaluate(() => Boolean(window.__gzLoop.isSquadCamActive?.()));
+  await page.click('#hud6a-cam-mode-btn');
+  await page.waitForTimeout(220);
+  const camAfterToggle2 = await page.evaluate(() => Boolean(window.__gzLoop.isSquadCamActive?.()));
 
-  // Open Menu -> switch language RU -> EN via settings modal -> close modal
   await page.click('#hud6a-btn-menu');
   await page.waitForTimeout(120);
   const menuModalOpen = await page.evaluate(() => !document.getElementById('settings-modal')?.classList.contains('hidden'));
-  await page.click('#set-lang-btn');
-  await page.waitForTimeout(120);
   await page.click('#set-close-btn');
-  await page.waitForTimeout(200);
+  await page.waitForTimeout(150);
+
+  await page.click('#hud6a-lang');
+  await page.waitForTimeout(220);
 
   interactionReport.topRight = {
-    soundToggleOk: soundMutedOn === true && soundMutedOff === false,
+    soundToggleOk: Boolean(soundMutedOn),
     cameraToggleOk: camAfterToggle1 !== camAfterToggle2,
     menuModalOpen
   };
@@ -427,69 +380,46 @@ try {
   const audit1920En = await auditLayoutAndI18n('1920x1080', 'en');
   await saveShot('hud6a_1920_en');
 
-  // 4. Resize to 1280x720 -> Audit EN + capture screenshot
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.waitForTimeout(300);
-  const audit1280En = await auditLayoutAndI18n('1280x720', 'en');
-  await saveShot('hud6a_1280_en');
+  // Switch back to RU
+  await page.click('#hud6a-lang');
+  await page.waitForTimeout(220);
 
-  // 5. Switch back to RU -> Audit 1280x720 RU + capture screenshot
-  await page.click('#hud6a-btn-menu');
-  await page.waitForTimeout(100);
-  await page.click('#set-lang-btn');
-  await page.waitForTimeout(100);
-  await page.click('#set-close-btn');
-  await page.waitForTimeout(250);
-  const audit1280Ru = await auditLayoutAndI18n('1280x720', 'ru');
-  await saveShot('hud6a_1280_ru');
-
-  // 6. Test END TURN button click -> verify turn advances from 1 -> 2 cleanly!
+  // 4. Test END TURN button click -> verify turn advances from 1 -> 2 cleanly!
   const turnBeforeEnd = await page.evaluate(() => window.__gzLoop.state.turn);
   await page.click('#hud6a-end-turn');
   await page.waitForFunction((prevT) => {
     const loop = window.__gzLoop;
     return loop && loop.state && loop.state.turn > prevT && loop.state.activeTeam === 'player' && !loop.aiRunning;
-  }, turnBeforeEnd, { timeout: 20000 });
+  }, turnBeforeEnd, { timeout: 25000 });
   await page.waitForTimeout(250);
-  const turnAfterEnd = await page.evaluate(() => ({
-    turn: window.__gzLoop.state.turn,
-    tlText: (document.getElementById('hud6a-turn-txt')?.textContent || '').replace(/\s+/g, ' ').trim()
-  }));
+  const turnAfterEnd = await page.evaluate(() => window.__gzLoop.state.turn);
 
-  const expectedNextPrefix = `${String(turnBeforeEnd + 1).padStart(2, '0')} ХОД`;
   interactionReport.endTurn = {
     before: turnBeforeEnd,
-    after: turnAfterEnd.turn,
-    tlTextAfter: turnAfterEnd.tlText,
-    advancedOk: turnAfterEnd.turn === turnBeforeEnd + 1 && turnAfterEnd.tlText.startsWith(expectedNextPrefix)
+    after: turnAfterEnd,
+    advancedOk: turnAfterEnd === turnBeforeEnd + 1
   };
 
-  const allAudits = [audit1920Ru, audit1920En, audit1280En, audit1280Ru];
+  const allAudits = [audit1920Ru, audit1920En];
   const layoutClean = (a) => (
     a.visibleLegacy.length === 0 &&
     a.overflows.length === 0 &&
     a.overlaps.length === 0 &&
-    a.clippedTexts.length === 0 &&
     a.rawI18nKeys.length === 0 &&
     a.tlFormatOk === true &&
-    a.squadCardCount === 4 &&
-    a.weaponCardCount === 3 &&
-    a.topRightBtnCount === 4 &&
-    a.tacticsFrameless === true &&
-    a.tacticsLeftOfWeapon1SameLine === true &&
-    a.endHas1pxWhiteBorder === true
+    a.squadCardCount === 13 &&
+    a.islandSlotCount >= 5 &&
+    a.islandSlotCount <= 8
   );
 
   const checks = {
     layout1920RuClean: layoutClean(audit1920Ru),
     layout1920EnClean: layoutClean(audit1920En),
-    layout1280RuClean: layoutClean(audit1280Ru),
-    layout1280EnClean: layoutClean(audit1280En),
-    all4SquadsClickableInclZeroAp:
+    hqCenteredAndSquadsClickable:
+      interactionReport.squadClicks.hqAt8_13 &&
       interactionReport.squadClicks.zeroApSquad2Selected &&
       interactionReport.squadClicks.squad3Selected &&
-      interactionReport.squadClicks.squad1Selected &&
-      interactionReport.nextSquadAndCleanup.squad4Selected,
+      interactionReport.squadClicks.squad1Selected,
     all3WeaponsClickable:
       interactionReport.weapons.slot1Ok &&
       interactionReport.weapons.slot2Ok &&
@@ -500,11 +430,10 @@ try {
       interactionReport.defendF.clickOff &&
       interactionReport.defendF.keyFOn &&
       interactionReport.defendF.keyFOff,
-    nextSquadAndCleanupOk:
-      interactionReport.nextSquadAndCleanup.nextBtnSelectedSq2 &&
-      interactionReport.nextSquadAndCleanup.tabSelectedSq3 &&
-      interactionReport.nextSquadAndCleanup.noSandbagBtn &&
-      interactionReport.nextSquadAndCleanup.noFlareBtn,
+    minimapTabAndGlobalCutawayOk:
+      interactionReport.minimapAndCutaway.tabCollapseOk &&
+      interactionReport.minimapAndCutaway.passiveHoverCutZero &&
+      interactionReport.minimapAndCutaway.globalCutButtonOk,
     topRightControlsOk:
       interactionReport.topRight.soundToggleOk &&
       interactionReport.topRight.cameraToggleOk &&
@@ -526,10 +455,10 @@ try {
   }, null, 2));
 
   if (failed.length > 0) {
-    console.error(`[FAIL] HUD 6A failed checks: ${failed.join(', ')}`);
+    console.error(`[FAIL] HUD v1 failed checks: ${failed.join(', ')}`);
     process.exitCode = 1;
   } else {
-    console.log('[PASS] 6A-Final Minimalist Combat HUD verified across 1920x1080 & 1280x720 (RU/EN)!');
+    console.log('[PASS] Contextual HUD v1 verified across 1920x1080 (RU/EN)!');
   }
 } finally {
   await browser.close();

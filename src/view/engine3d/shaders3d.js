@@ -365,22 +365,30 @@ void main() {
     }
   }
 
-  // Reserved breach material. Keep ordinary facade glass, lamps and FLIR on their existing paths.
+  // Reserved breach material: Layer 1 cellular glowing ember-fissure coal/rafter bed (heat > 0.36)
+  // + warm flickering firelight bounce on ragged bitumen & broken concrete crater lips (heat <= 0.36).
   if (vPackedMat.x == -1. && vPackedMat.y >= 0. && uFlir < .5) {
-    float phase = dot(vWorldPos, vec3(8., -14., 6.));
-    float pulse = .91 + .16 * sin(phase + uTime * 10.) + .09 * sin(phase * 1.7 + uTime * 17.);
+    float phase = dot(vWorldPos, vec3(7.4, -11.8, 5.9));
+    float flicker = .86 + .16 * sin(phase * .28 + uTime * 7.6) + .09 * sin(phase * .51 - uTime * 13.4);
     float heat = vPackedMat.y;
-    if (heat <= .35) {
-      vec3 spill = vCol * (.23 + heat * pulse * vec3(.57, .23, .09));
-      gl_FragColor = vec4(spill * surfaceGrain(vWorldPos), 1.);
+    if (heat <= .36) {
+      vec3 bounce = vCol * (.24 + .18 * max(N.y, 0.)) + vec3(.72, .25, .068) * (heat * flicker * .88);
+      gl_FragColor = vec4(bounce * surfaceGrain(vWorldPos), 1.);
       return;
     }
-    float flame = smoothstep(.68, .96, heat);
-    vec3 light = vCol * vec3(1., .40, .29) * pulse;
-    float edge = smoothstep(.48, .65, vCol.g);
-    float intensity = heat * 1.36 + flame * .22;
-    if (heat > .75) intensity *= mix(.51, 1., edge);
-    gl_FragColor = vec4(light * intensity, 1.);
+    // 3D warped cellular coal & timber-fissure crack network (0 extra samplers!)
+    vec3 p1 = vWorldPos * 10.8;
+    float w1 = abs(sin(p1.x + .68 * sin(p1.z * 1.35 + p1.y * 1.1)) * cos(p1.z - .68 * cos(p1.x * 1.28 - p1.y)));
+    float w2 = abs(sin(p1.x * 2.35 - p1.z * 1.92 + .52 * sin(p1.y * 3.2)) * cos(p1.z * 2.18 + p1.x * 1.74));
+    float fissure = pow01(1. - clamp(w1 * .66 + w2 * .34, 0., 1.), 2.25);
+    float breath = .78 + .20 * sin(uTime * 4.4 + p1.x * .85 + p1.z * .78) + .10 * sin(uTime * 9.6 - p1.z * 1.25);
+    float coreHot = smoothstep(.62, .96, heat);
+    float glow = clamp((fissure * (.58 + .82 * heat) + coreHot * .34) * breath, 0., 1.36);
+    vec3 charCrust = vec3(.030, .025, .024) * surfaceGrain(vWorldPos);
+    vec3 emberCol = mix(vec3(.48, .068, .012), vec3(1.14, .39, .058), smoothstep(.16, .70, glow));
+    emberCol = mix(emberCol, vec3(1.54, .92, .34), smoothstep(.74, 1.26, glow));
+    vec3 outEmber = mix(charCrust, emberCol, smoothstep(.09, .80, glow));
+    gl_FragColor = vec4(outEmber, 1.);
     return;
   }
   // Dark kiln brick and isolated coals share one material. Heat is zero
@@ -1365,8 +1373,83 @@ varying vec4 vCol;
 
 uniform sampler2D uVfxTex;
 uniform float uFlir;
+uniform float uTime;
+
+float flameHash21(vec2 p) {
+  return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+}
+
+float flameValueNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(flameHash21(i), flameHash21(i + vec2(1.0, 0.0)), u.x),
+    mix(flameHash21(i + vec2(0.0, 1.0)), flameHash21(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
 
 void main() {
+  // Organic multi-segment 3D flame petal & upper soot-dissolve mode (vUv.y < -0.01, 0 extra samplers!)
+  if (vUv.y < -0.01) {
+    float seed = floor(vUv.x);
+    float xSide = (fract(vUv.x) - 0.5) / 0.48; // -1..+1 across curved ribbon width
+    float h = clamp((-vUv.y - 0.02) / 0.98, 0.0, 1.0); // 0 at glowing coals -> 1 at smoke dissolve tip
+    float tFlow = uTime * (2.55 + 0.42 * fract(seed * 0.37));
+
+    vec2 np = vec2(xSide * 1.65 + seed * 3.17, h * 3.55 - tFlow);
+    float n1 = flameValueNoise(np);
+    float n2 = flameValueNoise(np * 2.25 + vec2(4.7, -tFlow * 0.72));
+    float n3 = flameValueNoise(np * 4.50 - vec2(2.3, tFlow * 1.24));
+    float fbm = n1 * 0.52 + n2 * 0.32 + n3 * 0.16;
+
+    // Slender undulating flame tongue spine with split licking wisps & deep Gaussian edge softness (zero X-plane creases!)
+    float meander = (n1 - 0.5) * (0.52 * pow(h, 0.78)) + 0.16 * sin(h * 6.4 - tFlow * 1.85 + seed * 1.9) * h;
+    float dist = abs(xSide - meander);
+    float belly = 0.70 * pow(max(0.0, 1.0 - h * 0.78), 0.66) + 0.14 * sin(clamp(h * 1.28, 0.0, 1.0) * 3.14159);
+    float erosion = (1.0 - fbm) * (0.18 + 0.80 * h * h);
+    float rawShape = 1.0 - smoothstep(belly * 0.12, max(0.11, belly), dist + erosion * 0.62);
+
+    // Guaranteed soft zero-alpha feather well inside all geometric ribbon borders (zero sharp corners!)
+    float borderGuard = (1.0 - smoothstep(0.54, 0.96, abs(xSide)))
+                      * smoothstep(0.0, 0.085, h)
+                      * (1.0 - smoothstep(0.70, 0.985, h));
+    float flameMask = pow(clamp(rawShape * borderGuard, 0.0, 1.0), 1.32);
+    if (flameMask < 0.008) discard;
+
+    float coreK = flameMask * (1.0 - smoothstep(0.04, 0.46, h)) * (1.0 - smoothstep(0.0, 0.36, dist));
+    vec3 col;
+    float a;
+    if (vCol.b > 0.5) {
+      // Additive incandescent layer: white-yellow core at coals -> fiery orange body -> soft crimson tip fade
+      vec3 cTip  = vec3(0.58, 0.09, 0.012);
+      vec3 cBody = vec3(1.00, 0.41, 0.062);
+      vec3 cCore = vec3(1.00, 0.88, 0.48);
+      col = mix(cTip, cBody, smoothstep(0.84, 0.18, h + (1.0 - fbm) * 0.20));
+      col = mix(col, cCore, clamp(coreK * 1.25, 0.0, 1.0));
+      col *= vCol.r;
+      a = flameMask * (1.0 - smoothstep(0.52, 0.94, h)) * vCol.a;
+    } else {
+      // Alpha-blended body & upper soot hood: warm orange-crimson flame body dissolving into dark charcoal soot at tips
+      float sootK = smoothstep(0.44, 0.82, h + (0.5 - fbm) * 0.24);
+      vec3 warmBody = mix(vec3(0.92, 0.32, 0.050), vec3(1.00, 0.68, 0.22), clamp(coreK * 1.10, 0.0, 1.0));
+      vec3 darkCrimson = vec3(0.36, 0.058, 0.014);
+      vec3 sootHood = vec3(0.065, 0.064, 0.070);
+      col = mix(warmBody, darkCrimson, smoothstep(0.16, 0.58, h));
+      col = mix(col, sootHood, sootK);
+      col *= vCol.r;
+      a = flameMask * mix(0.72, 0.48, sootK) * vCol.a;
+    }
+    if (a < 0.008) discard;
+    if (uFlir > 0.5) {
+      float lum = dot(col, vec3(0.35, 0.50, 0.15));
+      col = vec3(lum * 1.25);
+    }
+    gl_FragColor = vec4(col, a);
+    return;
+  }
+
   vec4 tex = texture2D(uVfxTex, vUv);
   float a = tex.a * vCol.a;
   // Step 2.4: Strict smooth radial edge-feather on Q0 (smoke/soft glow) so billboards NEVER show square edges
@@ -1730,7 +1813,7 @@ export class ShaderSuite3D {
       gl,
       linkProgram(gl, VFX_VERT, VFX_FRAG, 'vfxBillboards'),
       ['aPos', 'aUv', 'aCol'],
-      ['uVp', 'uVfxTex', 'uFlir']
+      ['uVp', 'uVfxTex', 'uFlir', 'uTime']
     );
 
     // Multi-Pass Post-Processing Programs (HDR Bloom + Depth SSAO + ACES Filmic)

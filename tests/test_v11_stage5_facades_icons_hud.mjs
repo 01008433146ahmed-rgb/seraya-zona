@@ -264,7 +264,7 @@ async function runStage5ViewportAudit(browser, url, width, height) {
           h: +r.height.toFixed(1)
         };
       });
-      const sqCards = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card'));
+      const sqCards = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-squad-card'));
       const portraitCount = document.querySelectorAll('#hud6a-bl .hud6a-sq-portrait svg').length;
       const endBtn = document.getElementById('hud6a-end-turn');
       const endR = endBtn?.getBoundingClientRect();

@@ -484,7 +484,7 @@ async function main() {
           const apBar = document.getElementById('squad-corner-ap-bar');
           const apCountEl = document.getElementById('squad-corner-ap-count');
           const apSegEls = Array.from(document.querySelectorAll('#squad-corner-ap-bar .sq-bl-ap-seg'));
-          const defBtn = document.getElementById('btn-squad-dock-defend');
+          const defBtn = document.getElementById('hud6a-tact-defend');
           const nextBtn = document.getElementById('btn-squad-dock-next');
           const endBtn = document.getElementById('btn-squad-dock-endturn');
           const dockRect = dock?.getBoundingClientRect();
@@ -709,7 +709,7 @@ async function main() {
     // 4A. Click Defend -> active squad has 0 AP while OTHER squads still have AP > 0:
     //     «След. отряд (Tab)» MUST pulse (.is-ready-next), «Конец хода» MUST NOT pulse (.is-ready-endturn === false)!
     const defHit = await page.evaluate(() => {
-      const btn = document.getElementById('btn-squad-dock-defend');
+      const btn = document.getElementById('hud6a-tact-defend');
       const rc = btn.getBoundingClientRect();
       const cx = rc.left + rc.width * 0.5;
       const cy = rc.top + rc.height * 0.5;
@@ -727,7 +727,7 @@ async function main() {
         loop.enterSquadCam(ass.uid, { silent: true });
         loop.ui.updateHud(s, loop.uiState);
       }
-      const defBtn = document.getElementById('btn-squad-dock-defend');
+      const defBtn = document.getElementById('hud6a-tact-defend');
       const nextBtn = document.getElementById('btn-squad-dock-next');
       const endBtn = document.getElementById('btn-squad-dock-endturn');
       return {
@@ -749,7 +749,7 @@ async function main() {
       afterDefend.defBtnDisabled ||
       !afterDefend.nextBtnPulsing ||
       afterDefend.endBtnPulsingWhenOthersHaveAp ||
-      afterDefend.activeElementId === 'btn-squad-dock-defend'
+      afterDefend.activeElementId === 'hud6a-tact-defend'
     ) {
       throw new Error(`Smart pulse after Defend failed: ${JSON.stringify(afterDefend)}`);
     }
@@ -760,7 +760,7 @@ async function main() {
       const loop = window.__gzLoop;
       const s = loop.state;
       const ass = s.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
-      const defBtn = document.getElementById('btn-squad-dock-defend');
+      const defBtn = document.getElementById('hud6a-tact-defend');
       return {
         entrenched: Boolean(ass?.entrenched),
         apRestored: ass?.ap ?? 0,

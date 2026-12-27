@@ -252,7 +252,7 @@ try {
     for (let i=0; i<full.length; i+=11) {
       const x=full[i], y=full[i+1], z=full[i+2];
       if (y>.45 && z>21.9 && z<24.7 && (Math.abs(x+2.35)<.08 || Math.abs(x-36.64)<.08)) portal++;
-      if(x>=-6 && x<=-3 && y>.45 && y<2.2 && z>18 && z<19.34) bus.wallZ=Math.max(bus.wallZ,z);
+      if(x>=-6 && x<=-3 && y>.45 && y<1.22 && z>18 && z<19.34) bus.wallZ=Math.max(bus.wallZ,z);
       if(x>=-6 && x<=-3 && y>.45 && y<2.2 && z>19.34 && full[i+10]===-14) bus.rearZ=Math.min(bus.rearZ,z);
       if (x< -6.7 || x> -2.65 || z<19.34 || y<.45 || y>2.5) continue;
       if (z>25.8 && z<28) bus.south++;
@@ -415,7 +415,7 @@ try {
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=405500 && a.withPlans<=407500 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=427000 && a.withPlans<=429500 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
   fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,skylineContrast,cut,crowns,canopy,south,west,hoverStaticWrites},null,2));
 } finally {

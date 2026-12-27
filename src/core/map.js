@@ -1289,7 +1289,12 @@ function buildOccupancyGrid(state, unitTeam, selfUid = null, targetBuf = null) {
     const u = units[i];
     if (!u || !u.alive || u.embarkedInId !== null || u.uid === selfUid) continue;
     if (u.x >= 0 && u.x < w && u.y >= 0 && u.y < h) {
-      occ[u.y * w + u.x] = u.team === unitTeam ? 1 : -1;
+      const occType = getUnitType(u.typeId);
+      if (occType?.staticObj) {
+        occ[u.y * w + u.x] = -2;
+      } else {
+        occ[u.y * w + u.x] = u.team === unitTeam ? 1 : -1;
+      }
     }
   }
   return occ;
@@ -1302,10 +1307,10 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
   if (uType?.staticObj || unit.maxAp === 0) return Infinity;
 
   if (occGrid) {
-    if (occGrid[y * state.width + x] === -1) return Infinity;
+    if (occGrid[y * state.width + x] < 0) return Infinity;
   } else {
     const occ = getUnitAt(state, x, y);
-    if (occ && occ.uid !== unit.uid && occ.team !== unit.team) {
+    if (occ && occ.uid !== unit.uid && (occ.team !== unit.team || getUnitType(occ.typeId)?.staticObj)) {
       return Infinity;
     }
   }
@@ -1341,16 +1346,21 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
   }
 
   if (chassis.isVehicle && !terrain.vehiclePassable) return Infinity;
-  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker')) {
+  if (chassis.isVehicle && (tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'water' || tile.type === 'urban_block' || tile.type === 'bunker' || tile.type === 'trench' || tile.type === 'forest')) {
     return Infinity;
   }
   if (chassisId === 'wheeled' && terrain.wheeledPassable === false) return Infinity;
   if (!chassis.isVehicle && !terrain.footPassable) return Infinity;
+  // Heavy 82-mm mortar crews (`mor`) cannot enter ceilinged 5-story apartment blocks or scramble over solid building walls
+  const isHeavyMortarCrew = unit.typeId === 'mor';
+  if (isHeavyMortarCrew && (tile.type === 'building' || tile.type === 'urban_block')) {
+    return Infinity;
+  }
 
   if (terrain.isRoad) {
     const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
     if (tile.hasBarricade) {
-      return chassis.isVehicle ? Infinity : Math.max(2, roadBase + 1);
+      return chassis.isVehicle ? Infinity : Math.max(2, roadBase + (isHeavyMortarCrew ? 2 : 1));
     }
     if (tile.hasWreck) {
       return roadBase + (chassis.isVehicle ? 2 : 1);
@@ -1358,11 +1368,17 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
     return roadBase;
   }
 
+  const vehOpenBase = state?.scenarioId === 'bakhmut'
+    ? 2
+    : (GAME_CONSTANTS.VEHICLE_OPEN_COST || 3);
   let baseCost = chassis.isVehicle
-    ? (GAME_CONSTANTS.VEHICLE_OPEN_COST || 3)
+    ? vehOpenBase
     : (!chassis.isVehicle && terrain.footMoveCost != null
         ? terrain.footMoveCost
         : terrain.moveCost);
+  if (isHeavyMortarCrew) {
+    baseCost += 1;
+  }
   if (chassis.isVehicle && terrain.vehicleMovePenalty) {
     baseCost += terrain.vehicleMovePenalty;
   }
@@ -1578,10 +1594,11 @@ export function getReachableTiles(state, unit, opts = null) {
   const isVehicle = Boolean(chassis?.isVehicle);
   const isWheeled = chassisId === 'wheeled';
   const isFootOrCrew = chassisId === 'foot' || chassisId === 'uav_crew';
+  const isHeavyMortarCrew = unit.typeId === 'mor';
   const freezesWater = Boolean(weather.freezesWater);
   const airCost = isAir ? (chassisId === 'air_low' && state.weather === 'fog_wind' ? 1.5 : 1) : 1;
   const vehRoadCost = GAME_CONSTANTS.VEHICLE_ROAD_COST || 1;
-  const vehOpenCost = GAME_CONSTANTS.VEHICLE_OPEN_COST || 3;
+  const vehOpenCost = state?.scenarioId === 'bakhmut' ? 2 : (GAME_CONSTANTS.VEHICLE_OPEN_COST || 3);
   const footRoadCost = chassis?.roadCost ?? 1;
   const offroadMult = isWheeled
     ? (weather.wheeledOffroadMult ?? 1.0)
@@ -1623,7 +1640,7 @@ export function getReachableTiles(state, unit, opts = null) {
       if (nx < 0 || ny < 0 || nx >= width || ny >= height) continue;
 
       const nKey = ny * width + nx;
-      if (occGrid[nKey] === -1) continue;
+      if (occGrid[nKey] < 0) continue;
 
       let stepCost = Infinity;
       if (isAir) {
@@ -1639,7 +1656,7 @@ export function getReachableTiles(state, unit, opts = null) {
           if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
           stepCost = terrain.iceMoveCost || 2;
         } else if (isVehicle) {
-          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'urban_block' || tile.type === 'bunker') continue;
+          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'urban_block' || tile.type === 'bunker' || tile.type === 'trench' || tile.type === 'forest') continue;
           if (isWheeled && terrain.wheeledPassable === false) continue;
           if (terrain.isRoad) {
             stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
@@ -1650,10 +1667,15 @@ export function getReachableTiles(state, unit, opts = null) {
           }
         } else {
           if (!terrain.footPassable) continue;
+          if (isHeavyMortarCrew && (tile.type === 'building' || tile.type === 'urban_block')) continue;
           if (terrain.isRoad) {
-            stepCost = tile.hasBarricade ? Math.max(2, footRoadCost + 1) : (footRoadCost + (tile.hasWreck ? 1 : 0));
+            stepCost = tile.hasBarricade
+              ? Math.max(2, footRoadCost + (isHeavyMortarCrew ? 2 : 1))
+              : (footRoadCost + (tile.hasWreck ? 1 : 0));
           } else {
-            const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost) + (tile.hasWreck ? 1 : 0);
+            const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost)
+              + (isHeavyMortarCrew ? 1 : 0)
+              + (tile.hasWreck ? 1 : 0);
             let base = Math.round(rawBase * offroadMult * 100) / 100;
             if (terrain.heavyClimb) {
               const remAp = moveBudget - curCost;

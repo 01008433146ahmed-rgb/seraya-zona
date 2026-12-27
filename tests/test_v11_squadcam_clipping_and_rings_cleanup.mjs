@@ -124,7 +124,7 @@ async function runViewportAudit(width, height) {
   let capturedCornerShot = false;
 
   for (const uid of squadUids) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid}"]`);
     await page.evaluate((targetUid) => {
       const loop = window.__gzLoop;
       const s = loop.state;
@@ -284,7 +284,7 @@ async function runViewportAudit(width, height) {
     const bodyTxt = (document.body.innerText || '');
     const hasDomEnemyPill = /(?:▲|◀|▶)\s*(?:ВРАГИ|ENEMIES)\s*\(/i.test(bodyTxt);
     const hasLegacyTaskBannerText = /Отряд уже выполнил задачу|already completed its task/i.test(bodyTxt);
-    const tcExists = Boolean(document.getElementById('hud6a-tc') && document.getElementById('hud6a-tc').getBoundingClientRect().width > 120);
+    const tcExists = Boolean(document.getElementById('hud6a-ai-bar') && document.getElementById('hud6a-ai-bar').getBoundingClientRect().width > 80 && !document.getElementById('hud6a-unit-card'));
     const glError = r3d?.gl ? r3d.gl.getError() : -1;
 
     return {

@@ -42,6 +42,140 @@ export function paintWornBoulevard3D(ctx,width,noise) {
       ctx.fillRect(x,23.73,w,.04);
     }
   }
+
+  // Queue 6/6: Procedural dusty-ash & dark-oily paired automobile tire ruts, smooth turning arcs into
+  // intra-quarter passages & NW T-junction, ribbed tank track cleats (`ТНК-1`, `ТНК-2`), and BTR lug treads (ZERO new sampler2D!).
+  const xMin = -17.6, xMax = width + 17.6;
+  ctx.lineCap = 'round';
+  // 1) Paired longitudinal automobile tire wear ruts along all 4 avenue lanes (`5..10` luma contrast, no bright stripes)
+  const laneCentersZ = [21.38, 22.76, 24.36, 25.18];
+  for (let li = 0; li < laneCentersZ.length; li++) {
+    const lz = laneCentersZ[li];
+    const halfG = 0.74;
+    for (const side of [-1, 1]) {
+      const rz = lz + side * halfG;
+      for (let x = xMin; x < xMax; x += 2.2) {
+        const n = noise(Math.round((x + 40) * 5), li * 17 + (side > 0 ? 9 : 3), 741);
+        const segW = 1.65 + n * 0.55;
+        // Dark-oily rubber compaction core + dusty-ash shoulder polish
+        ctx.fillStyle = `rgba(18, 20, 24, ${(0.17 + n * 0.10).toFixed(3)})`;
+        ctx.fillRect(x, rz - 0.105, segW, 0.21);
+        ctx.fillStyle = `rgba(128, 126, 120, ${(0.08 + n * 0.06).toFixed(3)})`;
+        ctx.fillRect(x, rz - 0.155, segW, 0.042);
+        ctx.fillRect(x, rz + 0.113, segW, 0.042);
+        // Fine 2-groove longitudinal tire tread ribbing
+        ctx.fillStyle = 'rgba(116, 115, 110, 0.085)';
+        ctx.fillRect(x, rz - 0.032, segW, 0.018);
+        ctx.fillRect(x, rz + 0.018, segW, 0.018);
+      }
+    }
+  }
+
+  // Helper: draw paired tire-tread arc (`cx, cz, rMid, a0, a1`) with subtle dark-oil core & dusty-ash tread ribs
+  const drawPairedTireArc = (cx, cz, rMid, a0, a1, halfGauge = 0.74, alphaScale = 1.0) => {
+    for (const side of [-1, 1]) {
+      const rad = rMid + side * halfGauge;
+      if (rad < 0.6) continue;
+      ctx.strokeStyle = `rgba(19, 21, 25, ${(0.20 * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = 0.21;
+      ctx.beginPath();
+      ctx.arc(cx, cz, rad, a0, a1);
+      ctx.stroke();
+
+      ctx.strokeStyle = `rgba(126, 124, 118, ${(0.11 * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = 0.055;
+      for (const off of [-0.085, 0.085]) {
+        ctx.beginPath();
+        ctx.arc(cx, cz, rad + off, a0, a1);
+        ctx.stroke();
+      }
+      ctx.setLineDash([0.075, 0.065]);
+      ctx.strokeStyle = `rgba(118, 115, 108, ${(0.13 * alphaScale).toFixed(3)})`;
+      ctx.lineWidth = 0.13;
+      ctx.beginPath();
+      ctx.arc(cx, cz, rad, a0, a1);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  };
+
+  // 2) Smooth turning arcs of paired tire treads from Main Avenue into BOTH transverse intra-quarter passages (`gx = 6` at wx=13.0, `gx = 10` at wx=21.0)
+  //    plus NW T-junction (`wx = -10.15`) and straight N-S passage tire ruts (`wz = 14.4..19.8`)!
+  drawPairedTireArc( 9.55, 19.35, 3.35, 0.05, Math.PI * 0.48, 0.66, 1.0);   // Westbound/Eastbound turn into Passage #1 (`wx = 13.0`)
+  drawPairedTireArc(16.45, 19.35, 3.35, Math.PI * 0.52, Math.PI * 0.95, 0.66, 0.92);
+  drawPairedTireArc(17.55, 19.35, 3.35, 0.05, Math.PI * 0.48, 0.66, 1.0);   // Smooth turn into Passage #2 (`wx = 21.0`)
+  drawPairedTireArc(24.45, 19.35, 3.35, Math.PI * 0.52, Math.PI * 0.95, 0.66, 0.92);
+  drawPairedTireArc(-14.35, 18.20, 4.10, 0.04, Math.PI * 0.47, 0.72, 1.05); // NW street T-junction west turn
+  drawPairedTireArc( -5.95, 18.20, 4.10, Math.PI * 0.53, Math.PI * 0.96, 0.72, 1.05); // NW street T-junction east turn
+
+  for (const corrX of [13.0, 21.0]) {
+    for (const side of [-1, 1]) {
+      const rx = corrX + side * 0.64;
+      ctx.fillStyle = 'rgba(18, 20, 24, 0.17)';
+      ctx.fillRect(rx - 0.095, 14.35, 0.19, 5.55);
+      ctx.fillStyle = 'rgba(124, 122, 116, 0.09)';
+      ctx.fillRect(rx - 0.13, 14.35, 0.035, 5.55);
+      ctx.fillRect(rx + 0.095, 14.35, 0.035, 5.55);
+    }
+  }
+
+  // 3) Ribbed Caterpillar Tank Track Imprints (`ТНК-1` at (13.0, 25.0) & `ТНК-2` at (21.0, 25.0)) and Wheeled BTR Tread (`БТР` at (5.0, 25.0)):
+  //    Strictly rectangular transverse track-shoe bars & dual-block tire lugs (`5..12` luma contrast, ZERO arrows or V-chevrons!).
+  const drawPolylineTracks = (pts, halfGauge, beltW, isTank) => {
+    const samples = [];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, z0] = pts[i], [x1, z1] = pts[i + 1];
+      const dx = x1 - x0, dz = z1 - z0, len = Math.hypot(dx, dz) || 1;
+      const step = isTank ? 0.155 : 0.135;
+      const n = Math.max(1, Math.round(len / step));
+      for (let k = 0; k < n; k++) {
+        const t = (k + 0.5) / n;
+        samples.push({ x: x0 + dx * t, z: z0 + dz * t, tx: dx / len, tz: dz / len, idx: samples.length });
+      }
+    }
+    for (const side of [-1, 1]) {
+      ctx.strokeStyle = isTank ? 'rgba(20, 21, 24, 0.28)' : 'rgba(19, 21, 25, 0.24)';
+      ctx.lineWidth = beltW;
+      ctx.beginPath();
+      samples.forEach((sp, idx) => {
+        const px = sp.x - sp.tz * halfGauge * side;
+        const pz = sp.z + sp.tx * halfGauge * side;
+        if (idx === 0) ctx.moveTo(px, pz); else ctx.lineTo(px, pz);
+      });
+      ctx.stroke();
+
+      for (let i = 0; i < samples.length; i++) {
+        const sp = samples[i];
+        const nx = -sp.tz, nz = sp.tx;
+        const cx = sp.x + nx * halfGauge * side;
+        const cz = sp.z + nz * halfGauge * side;
+        const jitter = noise(i * 7 + (side > 0 ? 11 : 3), isTank ? 41 : 73, 769);
+        ctx.save();
+        ctx.translate(cx, cz);
+        ctx.rotate(Math.atan2(sp.tz, sp.tx));
+        if (isTank) {
+          // Straight transverse rectangular steel-rubber track-shoe cleat + dark crushed groove
+          ctx.fillStyle = `rgba(134, 131, 123, ${(0.22 + jitter * 0.08).toFixed(3)})`;
+          ctx.fillRect(-0.038, -beltW * 0.48, 0.076, beltW * 0.96);
+          ctx.fillStyle = 'rgba(16, 17, 20, 0.24)';
+          ctx.fillRect(0.038, -beltW * 0.46, 0.042, beltW * 0.92);
+        } else {
+          // Staggered rectangular 8x8 BTR tire lug blocks (left & right shoulder lugs, zero chevrons)
+          ctx.fillStyle = `rgba(128, 125, 118, ${(0.18 + jitter * 0.07).toFixed(3)})`;
+          ctx.fillRect(-0.042, -beltW * 0.46, 0.072, beltW * 0.38);
+          ctx.fillRect(-0.012,  beltW * 0.08, 0.072, beltW * 0.38);
+        }
+        ctx.restore();
+      }
+    }
+  };
+  // `ТНК-1` `(13.0, 25.0)`: rolls east along southern lane & pivots north toward Passage #1
+  drawPolylineTracks([[6.8, 25.15], [10.4, 25.12], [12.15, 24.98], [12.88, 25.35], [13.00, 24.85], [13.00, 22.75]], 0.84, 0.36, true);
+  // `ТНК-2` `(21.0, 25.0)`: rolls west from right flank & pivots north toward Passage #2
+  drawPolylineTracks([[27.4, 25.14], [23.8, 25.10], [21.85, 24.98], [21.12, 25.35], [21.00, 24.85], [21.00, 22.75]], 0.84, 0.36, true);
+  // `БТР` `(5.0, 25.0)`: rolls in from left avenue & angles NE toward Passage #1
+  drawPolylineTracks([[-0.4, 24.92], [2.6, 25.02], [4.85, 25.04], [6.85, 23.95], [9.15, 22.55]], 0.76, 0.25, false);
+
   ctx.restore();
 }
 

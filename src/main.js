@@ -364,6 +364,7 @@ export class GameLoop {
         combatDifficulty: prestartOpts.combatDifficulty || (scId === BAKHMUT_POLYGON_ID ? 'standard' : (this.ui.briefCombatDifficulty || 'standard')),
         secondaryObjectiveId: scId === BAKHMUT_POLYGON_ID ? null : (this.ui.briefSecondaryObjective || null),
         difficulty: prestartOpts.difficulty || 'medium',
+        enemyArmorTier: prestartOpts.enemyArmorTier || prestartOpts.difficulty || null,
         rngSeed: prestartOpts.rngSeed,
         initialCameraMode: prestartOpts.initialCameraMode || 'overview',
         initialCutaway: Boolean(prestartOpts.initialCutaway),
@@ -612,6 +613,7 @@ export class GameLoop {
     }
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
+    this.ui.completeBootLoadingScreen?.();
     soundEngine.setMusicState?.('menu');
     this._startRenderLoop();
     // RC3 VK Play: resend VKWebAppInit postMessage once scene/menu is mounted inside iframe
@@ -679,6 +681,7 @@ export class GameLoop {
       veteranRoster: savedVeterans,
       aiDifficulty: launchConfig.difficulty,
       aiDifficultyOverride: launchConfig.difficulty || null,
+      enemyArmorTier: launchConfig.enemyArmorTier || null,
       weather: launchConfig.weather,
       playerFaction: launchConfig.playerFaction,
       customSelection: launchConfig.customSelection || null,
@@ -1404,6 +1407,8 @@ export class GameLoop {
     const def = getUnitType(u.typeId);
     if (!def || def.staticObj) return false;
 
+    const isTuchaArmor = u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv';
+    const isHumanManualOrder = Boolean(!this._autoBattleActive && !this._autoBattle?.active && !this.aiRunning && s.activeTeam === 'player');
     const isAlreadyDefending = Boolean(
       this._heldUnitIdsThisTurn?.has?.(u.uid) ||
       (u.entrenched && (u.ap || 0) <= 0)
@@ -1414,7 +1419,15 @@ export class GameLoop {
       this.uiState.squadCamUnitId = u.uid;
     }
 
-    // 1-click toggle OFF «Оборона»: cancels defense cleanly without sticking, locking input, or burning AP!
+    // Queue 10: For armored 902B «Туча» smoke defense (`ТНК-1..2`, `БТР`), repeat click in the same turn
+    // reports `ДЫМОВАЯ ЗАЩИТА УЖЕ АКТИВНА В ЭТОМ ХОДУ` instead of un-firing already-launched canisters!
+    if (isAlreadyDefending && isTuchaArmor && isHumanManualOrder) {
+      soundEngine.playUiClick?.();
+      this.ui?.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud6a.tucha_already_active_toast'), '', 'warn', 2300);
+      return false;
+    }
+
+    // 1-click toggle OFF «Оборона» (infantry / crews): cancels defense cleanly without sticking, locking input, or burning AP!
     if (isAlreadyDefending) {
       this._cancelAutoCycleTimer();
       u.entrenched = false;
@@ -1451,10 +1464,10 @@ export class GameLoop {
     }
 
     if (!UnitManager.canUnitActivateDefend(s, u)) {
-      if (!this._autoBattleActive && !this._autoBattle?.active && !this.aiRunning) {
+      if (isHumanManualOrder) {
         const lang = s.lang || 'ru';
         soundEngine.playAlert('warn');
-        this.renderer?.showTacticalAlert?.(t(lang, 'click.no_ap_t'), 'warn', 1800);
+        this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.no_ap_defend_toast'), '', 'warn', 2100);
       }
       return false;
     }
@@ -1536,7 +1549,18 @@ export class GameLoop {
     setActionMode(s, 'normal');
     if (!isBotDrivenDefend) {
       soundEngine.playUiClick();
-      if (recPreviewBeforeHold?.reason === 'no_truck') {
+      if (isTuchaArmor) {
+        // Queue 10: Pop visual 3D 902B «Туча» smoke concealment puffs around vehicle forward arc + command-staff toast!
+        const r3dSmoke = this.renderer?.renderer3d;
+        if (r3dSmoke?.vfx?.spawnSmokeCloud) {
+          const sxW = (u.x + 0.5) * 2.0;
+          const szW = (u.y + 0.5) * 2.0;
+          const syG = typeof r3dSmoke._sampleGroundY === 'function' ? r3dSmoke._sampleGroundY(sxW, szW) : 0.0;
+          const fYaw = r3dSmoke._unitFacingYaw?.get?.(u.uid) ?? (-Math.PI * 0.5);
+          r3dSmoke.vfx.spawnSmokeCloud(sxW + Math.cos(fYaw) * 1.15, syG + 0.25, szW + Math.sin(fYaw) * 1.15, 1.35);
+        }
+        this.ui?.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud6a.tucha_launched_toast'), '', 'ok', 2400);
+      } else if (recPreviewBeforeHold?.reason === 'no_truck') {
         const noTruckTxt = t(s.lang || 'ru', 'recovery.preview_none_no_truck');
         this.ui.showClickFeedback?.(null, null, t(s.lang || 'ru', 'hud.hold_position_float'), noTruckTxt, 'warn');
       } else {
@@ -2207,6 +2231,7 @@ export class GameLoop {
     this._clearUndo('undo.blocked_empty');
     this.ui.setBeginnerMode(this.uiState.beginnerMode);
     this.ui.showTitle();
+    this.ui.completeBootLoadingScreen?.();
     soundEngine.setMusicState?.('menu');
   }
 
@@ -3573,8 +3598,12 @@ export class GameLoop {
           return this.setAssaultWeaponMode('mg', { clearExplicit: true });
         }
       }
-      // Stage 2.20b Node 1.2: EW dome is passive — silently return without spamming top EW toast!
+      // Queue 10: Explicit user click on passive EW slot (`ПОДАВЛЕНИЕ`) reports continuous EW status in command-staff [ ] toast
       if (valid === 'mg' && (su.typeId === 'ew' || su.typeId === 'rer_station') && !opts?.clearExplicit) {
+        if (!opts?.silent && !this.aiRunning && !this._autoBattleActive && !this._autoBattle?.active) {
+          soundEngine.playRadioClick?.();
+          this.ui?.showClickFeedback?.(null, null, t(this.state.lang || 'ru', 'hud6a.ew_passive_toast'), '', 'ok', 2400);
+        }
         return this.uiState.assaultWeaponMode || 'mg';
       }
       const outOfBat = Boolean(su.maxBattery != null && su.maxBattery > 0 && (su.battery ?? 0) <= 0);
@@ -5849,14 +5878,17 @@ export class GameLoop {
         const owTx = ow.toX ?? target.x;
         const owTy = ow.toY ?? target.y;
         const fastTestOw = typeof window !== 'undefined' && Boolean(window.__gzFastAutoBattle);
-        const directOwLos = Number.isFinite(owFx) && Number.isFinite(owFy) && Number.isFinite(owTx) && Number.isFinite(owTy) &&
-          (Math.max(Math.abs(owFx - owTx), Math.abs(owFy - owTy)) <= 1 || MapEngine.hasLos(s, owFx, owFy, owTx, owTy));
+        const validOwCoords = Number.isFinite(owFx) && Number.isFinite(owFy) && Number.isFinite(owTx) && Number.isFinite(owTy);
+        const isEnemyTurnOw = Boolean(this.aiRunning || this.state?.activeTeam !== 'player');
+        const owClassProjectile = ['tnk', 'apc', 'ifv', 'atg', 'atgm', 'mor', 'mortar', 'mrl', 'art', 'fpv', 'fpv_fiber'].includes(wTypeId);
+        let handledBy3dDirector = false;
         if (
           !fastTestOw &&
-          directOwLos &&
+          validOwCoords &&
           this.uiState?.graphicsMode === '3d' &&
           typeof this.renderer?.renderer3d?.queueEnemyDirectorEvent === 'function'
         ) {
+          handledBy3dDirector = true;
           this.renderer?.markAmbushTile?.(s, owFx, owFy);
           if (this.isSquadCamActive()) {
             this.ui?.registerOffscreenThreatAlert?.(owFx, owFy, { kind: 'incoming_fire', ttlMs: 3800 });
@@ -5877,13 +5909,77 @@ export class GameLoop {
             hpAfter: hpAfterEv,
             killed,
             waitMarchUid: target.uid,
-            onFire: () => {
+            onFire: (dirEv) => {
               soundEngine.playShot(wDef?.warhead || 'small_arms', wDef?.spriteType || wTypeId, {
                 pan: this._tilePan(owFx, owFy)
               });
+              if (owClassProjectile) {
+                const owProjEv = [{
+                  type: 'projectile',
+                  attackerId: watcher?.uid ?? null,
+                  warhead: wDef?.warhead || 'kinetic',
+                  animType: wTypeId === 'atg' ? 'missile' : 'tracer',
+                  spriteType: wDef?.spriteType || wTypeId,
+                  fromX: owFx,
+                  fromY: owFy,
+                  toX: owTx,
+                  toY: owTy,
+                  team: watcher?.team || 'enemy'
+                }];
+                const owTiming = this.renderer?.spawnCombatEvents?.(owProjEv, lang, {
+                  preSlewed: true,
+                  deferDamageToContact: true,
+                  onProjectileContact: () => dirEv?.triggerContactNow?.()
+                }) || { impactDelayMs: 220 };
+                this.renderer?.scheduleMatchAudio?.(Math.max(180, (owTiming.impactDelayMs || 220) + 140), () => {
+                  dirEv?.triggerContactNow?.();
+                });
+              }
             },
             onImpactSync: () => {
               this._lastSquadIncomingFireMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+              const hitPanOw = this._tilePan(owTx, owTy);
+              if (owClassProjectile && (wTypeId === 'tnk' || wTypeId === 'atg' || wTypeId === 'apc' || wTypeId === 'ifv')) {
+                soundEngine.playExplosion(wTypeId === 'apc' || wTypeId === 'ifv' ? 0.78 : 1.18, { pan: hitPanOw });
+              } else {
+                soundEngine.playBulletImpact?.(hitPanOw);
+              }
+              if (!isEnemyTurnOw) {
+                this.renderer?.spawnAmbushInterceptCue?.({
+                  fromX: owFx,
+                  fromY: owFy,
+                  toX: owTx,
+                  toY: owTy,
+                  label: t(lang, 'hud.ambush_intercept_float'),
+                  dmg,
+                  unitId: target?.uid ?? ow.targetId ?? null,
+                  lang
+                });
+              } else {
+                const impEvs = [];
+                if (dmg > 0 || killed) {
+                  impEvs.push({
+                    type: 'damage',
+                    unitId: target?.uid ?? ow.targetId,
+                    x: owTx,
+                    y: owTy,
+                    amount: dmg,
+                    killed
+                  });
+                } else {
+                  impEvs.push({
+                    type: 'miss',
+                    unitId: target?.uid ?? ow.targetId,
+                    x: owTx,
+                    y: owTy
+                  });
+                }
+                this.renderer?.spawnCombatEvents?.(impEvs, lang, {
+                  skipGenericProjectile: true,
+                  fixedImpactMs: 0,
+                  immediate: true
+                });
+              }
               if (this.isSquadCamActive()) {
                 this.ui?.triggerSquadCamHitVignette?.(260);
                 this._syncCanyonAtmosphereAudio(false);
@@ -5903,6 +5999,7 @@ export class GameLoop {
             { heavy: heavyOw }
           );
         }
+        ow._handledBy3dDirector = handledBy3dDirector;
       }
       if (killed && target?.team === 'player') {
         radioQueue.interruptOnUnitLost?.(target.typeId, target.uid);
@@ -5956,60 +6053,62 @@ export class GameLoop {
       const toY = ow.toY ?? target?.y ?? 0;
       // Stage 2.18c Node 3.3: "ПЕРЕХВАТ ЗАСАДЫ" banner is ONLY allowed when an enemy ambush intercepts
       // a player move/action during the PLAYER'S turn — NEVER during Enemy Turn (`ХОД ПРОТИВНИКА`)!
-      const isEnemyTurnPhase = Boolean(this.aiRunning || this.state?.activeTeam !== 'player');
-      if (!isEnemyTurnPhase) {
-        this.renderer?.spawnAmbushInterceptCue?.({
-          fromX,
-          fromY,
-          toX,
-          toY,
-          label: t(lang, 'hud.ambush_intercept_float'),
-          dmg,
-          unitId: target?.uid ?? ow.targetId ?? null,
-          lang
-        });
-      }
+      // Queue 15: When handled by Three-Beat 3D Director (`ow._handledBy3dDirector`), shot VFX, SFX, and
+      // `◈ ПЕРЕХВАТ ЗАСАДЫ · -XX ОЗ` badge fire strictly on Beat 2 shot & projectile/tracer arrival (zero premature t=0 popups!).
       if (target?.team === 'player' && this.isSquadCamActive()) {
         this.ui?.registerOffscreenThreatAlert?.(fromX, fromY, { kind: 'ambush', ttlMs: 3800 });
       }
-      const owCombatEvents = [
-        {
-          type: 'projectile',
-          warhead: wDef?.warhead || 'kinetic',
-          animType: wTypeId === 'atg' ? 'missile' : 'tracer',
-          spriteType: wDef?.spriteType || wTypeId,
-          fromX,
-          fromY,
-          toX,
-          toY,
-          team: watcher?.team || 'enemy'
-        }
-      ];
-      // Stage 2.20b Node 2.1: During player-turn ambush intercept, damage is already integrated into the single
-      // unified `◈ ПЕРЕХВАТ ЗАСАДЫ · -XX HP` badge — do NOT stack duplicate `-HP` / `ЗАСАДА!` floating texts!
-      if (isEnemyTurnPhase) {
-        if (dmg > 0 || killed) {
-          owCombatEvents.push({
-            type: 'damage',
-            unitId: target?.uid ?? ow.targetId,
-            x: toX,
-            y: toY,
-            amount: dmg,
-            killed
-          });
-        } else {
-          owCombatEvents.push({
-            type: 'miss',
-            unitId: target?.uid ?? ow.targetId,
-            x: toX,
-            y: toY
+      if (!ow._handledBy3dDirector) {
+        const isEnemyTurnPhase = Boolean(this.aiRunning || this.state?.activeTeam !== 'player');
+        if (!isEnemyTurnPhase) {
+          this.renderer?.spawnAmbushInterceptCue?.({
+            fromX,
+            fromY,
+            toX,
+            toY,
+            label: t(lang, 'hud.ambush_intercept_float'),
+            dmg,
+            unitId: target?.uid ?? ow.targetId ?? null,
+            lang
           });
         }
+        const owCombatEvents = [
+          {
+            type: 'projectile',
+            warhead: wDef?.warhead || 'kinetic',
+            animType: wTypeId === 'atg' ? 'missile' : 'tracer',
+            spriteType: wDef?.spriteType || wTypeId,
+            fromX,
+            fromY,
+            toX,
+            toY,
+            team: watcher?.team || 'enemy'
+          }
+        ];
+        if (isEnemyTurnPhase) {
+          if (dmg > 0 || killed) {
+            owCombatEvents.push({
+              type: 'damage',
+              unitId: target?.uid ?? ow.targetId,
+              x: toX,
+              y: toY,
+              amount: dmg,
+              killed
+            });
+          } else {
+            owCombatEvents.push({
+              type: 'miss',
+              unitId: target?.uid ?? ow.targetId,
+              x: toX,
+              y: toY
+            });
+          }
+        }
+        this.renderer?.spawnCombatEvents?.(owCombatEvents, lang);
+        soundEngine.playShot(wDef?.warhead || 'kinetic', wDef?.spriteType || wTypeId, {
+          pan: this._tilePan(ow.fromX ?? watcher?.x, ow.fromY ?? watcher?.y)
+        });
       }
-      this.renderer?.spawnCombatEvents?.(owCombatEvents, lang);
-      soundEngine.playShot(wDef?.warhead || 'kinetic', wDef?.spriteType || wTypeId, {
-        pan: this._tilePan(ow.fromX ?? watcher?.x, ow.fromY ?? watcher?.y)
-      });
     }
     // Immediately synchronize DOM AP counters & status after Ambush Intercept / suppression / concussion!
     if (this.state) {
@@ -6037,6 +6136,7 @@ export class GameLoop {
   }
 
   _isUnitEligibleFor3dPip(unitOrType) {
+    if (!(typeof window !== 'undefined' && window.__forceDemo3dPip)) return false;
     const tid = typeof unitOrType === 'string' ? unitOrType : unitOrType?.typeId;
     return tid === 'fpv' || tid === 'fpv_fiber';
   }
@@ -6566,7 +6666,9 @@ export class GameLoop {
       lang: this.state.lang || 'ru',
       durationMs: mode === 'mortar_salvo' ? 1120 : mode === 'assault' ? 2100 : 1720,
       onFinish: () => {
-        showPostFpvDamageFloater();
+        if (aDef.id === 'fpv' || aDef.id === 'fpv_fiber') {
+          showPostFpvDamageFloater();
+        }
         if (
           this.uiState.autoCycleUnit !== false &&
           (aDef.id === 'fpv' || aDef.id === 'fpv_fiber') &&
@@ -6603,7 +6705,10 @@ export class GameLoop {
     };
     this.uiState.hasLastStrike = true;
 
-    if (this.uiState.strikeCamMode !== 'off' && this.uiState.pipEnabled && !this._autoBattle?.active) {
+    const isInWorld3dFpv = Boolean(
+      this.renderer?.renderer3d?.available && (aDef.id === 'fpv' || aDef.id === 'fpv_fiber')
+    );
+    if (!isInWorld3dFpv && this.uiState.strikeCamMode !== 'off' && this.uiState.pipEnabled && !this._autoBattle?.active) {
       this.renderer.triggerPipCam(spec);
     }
     return spec;
@@ -8186,7 +8291,7 @@ export class GameLoop {
       if (ev.type === 'field_dressing' && healedRounded > 0) {
         const verbKind = getFieldRecoveryVerbKind(ev.typeId);
         const floatCol = verbKind === 'dressing' ? '#4ade80' : '#38bdf8';
-        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} HP`, floatCol, 0, 1700);
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} ${t(s.lang || 'ru', 'hud6a.hp_unit')}`, floatCol, 0, 1700);
         const hasCharges = ev.dressingsAfter != null && ev.maxDressings != null;
         const logKey =
           verbKind === 'maintenance'
@@ -8212,7 +8317,7 @@ export class GameLoop {
           isTurningPoint: false
         });
       } else if (ev.type === 'field_repair' && healedRounded > 0) {
-        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} HP`, '#38bdf8', 0, 1700);
+        this.renderer?.spawnFloatingText?.(ev.x, ev.y, `+${healedRounded} ${t(s.lang || 'ru', 'hud6a.hp_unit')}`, '#38bdf8', 0, 1700);
         this._pushCombatLog({
           x: ev.x,
           y: ev.y,
@@ -8470,6 +8575,9 @@ export class GameLoop {
             ? act.path
             : (act.type === 'move' && act.fromX != null && act.toX != null ? [{ x: act.fromX, y: act.fromY }, { x: act.toX, y: act.toY }] : null);
           const fogPPre = this.state.fog?.player;
+          const startTileVisible = Boolean(
+            act.fromX != null && act.fromY != null && fogPPre?.[act.fromY]?.[act.fromX] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true)
+          );
           const endTileVisible = Boolean(
             actUnitPre?.team === 'player' ||
             (fxPre != null && fyPre != null && fogPPre?.[fyPre]?.[fxPre] === 0 && (!actUnitPre || actUnitPre.spotted || actUnitPre.concealedFor?.player !== true))
@@ -8479,10 +8587,11 @@ export class GameLoop {
           );
           const isPreVisibleToPlayer = Boolean(
             endTileVisible ||
+            startTileVisible ||
+            anyPathTileVisible ||
             (Array.isArray(act.overwatchEvents) && act.overwatchEvents.length > 0) ||
             (act.type === 'fire' && act.toX != null && act.toY != null && getUnitAt(this.state, act.toX, act.toY)?.team === 'player') ||
-            act.type === 'hq' ||
-            (anyPathTileVisible && endTileVisible)
+            act.type === 'hq'
           );
 
           // Hidden FoW action fast-path: apply silently in 0 ms (no march, no camera pan, no sleep/rAF stalls!)
@@ -8596,7 +8705,7 @@ export class GameLoop {
                   hpBefore: hpBefVal,
                   hpAfter: hpAftVal,
                   killed: Boolean(dmgEv?.killed || (tgtDir && (!tgtDir.alive || tgtDir.hp <= 0))),
-                  onFire: () => {
+                  onFire: (dirEv) => {
                     const r3dS = this.renderer?.renderer3d;
                     if (this._lastEnemyTurnTelemetry) {
                       this._lastEnemyTurnTelemetry.currentAiPhase = act.aiPhase ?? 1;
@@ -8619,9 +8728,12 @@ export class GameLoop {
                         });
                       }
                     }
-                    this._fireDeferredAiCombatVisuals(act);
+                    this._fireDeferredAiCombatVisuals(act, dirEv);
                   },
-                  onImpactSync: () => {
+                  onImpactSync: (dirEv) => {
+                    if (dirEv?._emitDeferredImpactEvents) {
+                      try { dirEv._emitDeferredImpactEvents(); } catch {}
+                    }
                     this._lastSquadIncomingFireMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
                     if (tgtDir?.team === 'player') {
                       if (this.isSquadCamActive()) {
@@ -8763,7 +8875,7 @@ export class GameLoop {
                   }
                 }
                 const beatStartMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-                this._playStepEffects(act);
+                this._playStepEffects(act, { prevPlayerHps });
                 if (calmMoveCamAnchor && cam3dBeforeTurn && this._lastEnemyTurnTelemetry) {
                   const driftM = Math.hypot(
                     (cam3dBeforeTurn.targetX || 0) - calmMoveCamAnchor.x,
@@ -8996,6 +9108,9 @@ export class GameLoop {
       UnitManager.startTeamTurn(this.state, 'player');
       CombatSystem.checkVictory(this.state);
       if (this.state.over) {
+        handedBackToPlayer = true;
+        this.aiRunning = false;
+        this.uiState.aiRunning = false;
         this._handleGameOver();
         return;
       }
@@ -9479,9 +9594,83 @@ export class GameLoop {
     return this.renderer?.renderer3d?.triggerHiddenAcousticRing?.(s, gx, gy, { loud }) || null;
   }
 
-  _fireDeferredAiCombatVisuals(act) {
+  _fireDeferredAiCombatVisuals(act, directorEv = null) {
     if (!act || !this.state) return;
     const events = act.events || [];
+    const att = act.unitId != null ? getUnitById(this.state, act.unitId) : null;
+    const attDef = att ? getUnitType(att.typeId) : null;
+    const jammed = events.some((e) => e && e.type === 'jam');
+    const shotPan = this._tilePan(act.fromX ?? att?.x, act.fromY ?? att?.y);
+    const hitPan = this._tilePan(act.toX, act.toY);
+    const isClassProjectile = Boolean(
+      directorEv?.useClassProjectile &&
+      att &&
+      ['tnk', 'apc', 'ifv', 'atg', 'atgm', 'mor', 'mortar', 'mrl', 'art', 'fpv', 'fpv_fiber', 'bmb'].includes(att.typeId)
+    );
+
+    if (directorEv) {
+      let impactEmitted = false;
+      const emitImpactEventsNow = () => {
+        if (impactEmitted || !this.state) return;
+        impactEmitted = true;
+        const impactOnly = events.filter((ev) => ev && ev.type !== 'projectile' && ev.type !== 'explosion');
+        if (impactOnly.length > 0) {
+          this.renderer?.spawnCombatEvents(impactOnly, this.state.lang, {
+            skipGenericProjectile: true,
+            fixedImpactMs: 0,
+            immediate: true
+          });
+        }
+        if (!jammed) {
+          if (isClassProjectile) {
+            const expScale = att?.typeId === 'mor' || att?.typeId === 'mrl'
+              ? 1.44
+              : att?.typeId === 'tnk'
+                ? 1.32
+                : (att?.typeId === 'apc' || att?.typeId === 'ifv')
+                  ? 0.78
+                  : 1.18;
+            soundEngine.playExplosion(expScale, { pan: hitPan });
+          } else {
+            soundEngine.playBulletImpact?.(hitPan);
+          }
+        }
+      };
+      directorEv._emitDeferredImpactEvents = emitImpactEventsNow;
+
+      if (isClassProjectile) {
+        if (!jammed) {
+          if (att.typeId === 'fpv' || att.typeId === 'fpv_fiber') {
+            soundEngine.playFpvApproach?.({
+              isFiber: attDef?.controlLink === 'fiber_optic',
+              durationSec: 1.25,
+              pan: shotPan
+            });
+          } else if (attDef) {
+            soundEngine.playShot(attDef.warhead || 'he_area', attDef.spriteType || att.typeId, { pan: shotPan });
+          }
+        }
+        const onClassContact = () => {
+          directorEv.triggerContactNow?.();
+        };
+        const aiTiming = this.renderer?.spawnCombatEvents(events, this.state.lang, {
+          preSlewed: true,
+          deferDamageToContact: true,
+          onProjectileContact: onClassContact
+        }) || { impactDelayMs: 320 };
+        // Idempotent safety fallback if WebGL tab pauses mid-flight
+        this.renderer?.scheduleMatchAudio?.(Math.max(220, (aiTiming.impactDelayMs || 320) + 160), onClassContact);
+      } else {
+        // Small-arms (`inf`, `ass`, `for`, `eng`, `par`, `tec`, `aa`): Beat 2 already fired directional window/stance
+        // muzzle flash, tracer burst & concrete/asphalt spall via `spawnIncomingFireFx3D`; play shot SFX now and
+        // emit `-HP` / status badges strictly in `onImpactSync` when the first tracers arrive!
+        if (attDef && !jammed) {
+          soundEngine.playShot(attDef.warhead || 'small_arms', attDef.spriteType || att.typeId, { pan: shotPan });
+        }
+      }
+      return;
+    }
+
     let playedShotSfx = false;
     let playedExplosionSfx = false;
     if (events.length) {
@@ -9508,11 +9697,6 @@ export class GameLoop {
       }
     }
     if (act.type === 'fire' && act.unitId != null) {
-      const att = getUnitById(this.state, act.unitId);
-      const jammed = events.some((e) => e.type === 'jam');
-      const attDef = att ? getUnitType(att.typeId) : null;
-      const shotPan = this._tilePan(act.fromX ?? att?.x, act.fromY ?? att?.y);
-      const hitPan = this._tilePan(act.toX, act.toY);
       if (attDef && !playedShotSfx && !jammed) {
         soundEngine.playShot(attDef.warhead || 'small_arms', attDef.spriteType || att.typeId, { pan: shotPan });
       }
@@ -9633,7 +9817,56 @@ export class GameLoop {
           }
         }
       }
-      if (!deferVisualFire && !opts?.skipHiddenVisuals) {
+      const isSyncedEnemyHqStrike = Boolean(
+        !deferVisualFire &&
+        !opts?.skipHiddenVisuals &&
+        act.type === 'hq' &&
+        (act.supportId === 'hq_artillery' || (act.supportId === 'hq_missile' && !act.intercepted)) &&
+        this.uiState?.graphicsMode === '3d' &&
+        this.renderer?.renderer3d?.available
+      );
+      if (isSyncedEnemyHqStrike) {
+        const heldHqUids = [];
+        const pHps = opts?.prevPlayerHps;
+        if (!this.uiState.visualHpOverrides) this.uiState.visualHpOverrides = new Map();
+        for (let ei = 0; ei < events.length; ei++) {
+          const dev = events[ei];
+          if (!dev || dev.type !== 'damage') continue;
+          const rawD = Math.max(0, Math.round(Number(dev.amount ?? dev.damage ?? 0)));
+          const vic = (dev.targetId != null ? getUnitById(this.state, dev.targetId) : null) ||
+            (dev.x != null && dev.y != null ? getUnitAt(this.state, dev.x, dev.y) : null);
+          if (vic && vic.team === 'player' && rawD > 0) {
+            const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
+            if (!this.uiState.visualHpOverrides.has(vic.uid)) {
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+            }
+            heldHqUids.push(vic.uid);
+          }
+        }
+        let hqImpactApplied = false;
+        act._onEnemyHqImpact = () => {
+          if (hqImpactApplied || !this.state) return;
+          hqImpactApplied = true;
+          for (let hi = 0; hi < heldHqUids.length; hi++) {
+            this.uiState?.visualHpOverrides?.delete?.(heldHqUids[hi]);
+          }
+          const impEvs = events.filter((ev) => ev && ev.type !== 'projectile' && ev.type !== 'explosion');
+          if (impEvs.length > 0) {
+            this.renderer?.spawnCombatEvents(impEvs, this.state.lang, {
+              skipGenericProjectile: true,
+              fixedImpactMs: 0,
+              immediate: true
+            });
+          }
+          this.ui?.invalidateHud6aCache?.();
+          this.ui?.updateHud?.(this.state, this.uiState);
+        };
+        this.renderer?.spawnCombatEvents(events, this.state.lang, {
+          hqArtillerySalvo: act.supportId === 'hq_artillery',
+          hqCruiseMissile: act.supportId === 'hq_missile',
+          deferDamageToContact: true
+        });
+      } else if (!deferVisualFire && !opts?.skipHiddenVisuals) {
         const aiTiming = this.renderer?.spawnCombatEvents(events, this.state.lang) || { preFireDelayMs: 0, impactDelayMs: 0 };
         const aiShotDelay = aiTiming.preFireDelayMs || 0;
         const aiImpactDelay = aiTiming.impactDelayMs || 0;
@@ -9665,7 +9898,56 @@ export class GameLoop {
       const tgt = getUnitAt(this.state, act.toX, act.toY) || (dmgEvTgtId != null ? getUnitById(this.state, dmgEvTgtId) : null);
       const jammed = events.some((e) => e.type === 'jam');
       const attDef = att ? getUnitType(att.typeId) : null;
-      if (!deferVisualFire && !opts?.skipHiddenVisuals) {
+      const isSyncedEnemyHqStrike = Boolean(
+        !deferVisualFire &&
+        !opts?.skipHiddenVisuals &&
+        act.type === 'hq' &&
+        (act.supportId === 'hq_artillery' || (act.supportId === 'hq_missile' && !act.intercepted)) &&
+        this.uiState?.graphicsMode === '3d' &&
+        this.renderer?.renderer3d?.available
+      );
+      if (isSyncedEnemyHqStrike) {
+        const heldHqUids = [];
+        const pHps = opts?.prevPlayerHps;
+        if (!this.uiState.visualHpOverrides) this.uiState.visualHpOverrides = new Map();
+        for (let ei = 0; ei < events.length; ei++) {
+          const dev = events[ei];
+          if (!dev || dev.type !== 'damage') continue;
+          const rawD = Math.max(0, Math.round(Number(dev.amount ?? dev.damage ?? 0)));
+          const vic = (dev.targetId != null ? getUnitById(this.state, dev.targetId) : null) ||
+            (dev.x != null && dev.y != null ? getUnitAt(this.state, dev.x, dev.y) : null);
+          if (vic && vic.team === 'player' && rawD > 0) {
+            const hpB = pHps?.has?.(vic.uid) ? pHps.get(vic.uid) : ((vic.hp ?? 0) + rawD);
+            if (!this.uiState.visualHpOverrides.has(vic.uid)) {
+              this.uiState.visualHpOverrides.set(vic.uid, { hp: hpB, holdPreImpact: true });
+            }
+            heldHqUids.push(vic.uid);
+          }
+        }
+        let hqImpactApplied = false;
+        act._onEnemyHqImpact = () => {
+          if (hqImpactApplied || !this.state) return;
+          hqImpactApplied = true;
+          for (let hi = 0; hi < heldHqUids.length; hi++) {
+            this.uiState?.visualHpOverrides?.delete?.(heldHqUids[hi]);
+          }
+          const impEvs = events.filter((ev) => ev && ev.type !== 'projectile' && ev.type !== 'explosion');
+          if (impEvs.length > 0) {
+            this.renderer?.spawnCombatEvents(impEvs, this.state.lang, {
+              skipGenericProjectile: true,
+              fixedImpactMs: 0,
+              immediate: true
+            });
+          }
+          this.ui?.invalidateHud6aCache?.();
+          this.ui?.updateHud?.(this.state, this.uiState);
+        };
+        this.renderer?.spawnCombatEvents(events, this.state.lang, {
+          hqArtillerySalvo: act.supportId === 'hq_artillery',
+          hqCruiseMissile: act.supportId === 'hq_missile',
+          deferDamageToContact: true
+        });
+      } else if (!deferVisualFire && !opts?.skipHiddenVisuals) {
         if (!jammed && att && att.team !== 'player' && tgt && tgt.team === 'player') {
           const heavyInc = Boolean(
             attDef &&
@@ -9750,7 +10032,14 @@ export class GameLoop {
       const sector = this._describeSector(act.toX, act.toY, lang);
       if (act.supportId === 'hq_artillery') {
         // RC3.5: Enemy HQ artillery plays synchronized 5-burst cascade & SFX ONLY (zero friendly radio voice!)
-        this.renderer?.triggerHqArtillerySalvo?.(act.toX, act.toY, { count: 5, firstDelayMs: 60 });
+        const salMeta = this.renderer?.triggerHqArtillerySalvo?.(act.toX, act.toY, {
+          count: 5,
+          firstDelayMs: 60,
+          onFirstImpact: act._onEnemyHqImpact
+        });
+        if (act._onEnemyHqImpact) {
+          this.renderer?.scheduleMatchAudio?.((salMeta?.firstImpactDelayMs ?? 480) + 150, act._onEnemyHqImpact);
+        }
         setTimeout(() => {
           if (this.inGame && !this._bgPaused) {
             soundEngine.playHqArtillerySalvo({ pan: hqPan, count: 5, firstImpactDelaySec: 0.04 });
@@ -9765,7 +10054,14 @@ export class GameLoop {
         if (act.intercepted) {
           soundEngine.playExplosion(1.25, { pan: hqPan });
         } else {
-          // RC3.5: Enemy HQ missile plays weapon/impact SFX ONLY (zero friendly radio voice!)
+          // RC3.5: Enemy HQ missile plays 3D low-altitude cruise missile dive & weapon/impact SFX ONLY (zero friendly radio voice!)
+          if (act._onEnemyHqImpact) {
+            const cmMeta = this.renderer?.triggerHqCruiseMissile?.(act.toX, act.toY, {
+              team: 'enemy',
+              onImpact: act._onEnemyHqImpact
+            });
+            this.renderer?.scheduleMatchAudio?.((cmMeta?.impactDelayMs ?? 1120) + 150, act._onEnemyHqImpact);
+          }
           soundEngine.playHqCruiseStrike({ pan: hqPan });
         }
         this.renderer?.showTacticalAlert(
@@ -9906,6 +10202,7 @@ export class GameLoop {
     this.uiState.hoverIncomingFireFan = null;
     this.uiState.hoverOverwatchThreats = null;
     this.uiState.targetCallouts = null;
+    this.uiState.guideArc3D = null;
     this.uiState.weaponSelectActive = false;
     this.uiState.hoverReachableMove = false;
     this.renderer?.clearTacticalAlert?.();
@@ -9925,8 +10222,9 @@ export class GameLoop {
     if (!attacker || !attacker.alive) return;
     const def = getUnitType(attacker.typeId);
     const isLongFlight = attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber' || attacker.typeId === 'bmb';
+    const isHighArcOrdnance = attacker.typeId === 'mor' || attacker.typeId === 'mortar' || attacker.typeId === 'art' || attacker.typeId === 'mrl';
     this.uiState.repeatActedClickTile = null;
-    this._clearAimLinesForShot(isLongFlight ? 2600 : 1180);
+    this._clearAimLinesForShot(isLongFlight ? 2600 : isHighArcOrdnance ? 1850 : 1180);
     const defenderBefore = pending.defenderId ? getUnitById(this.state, pending.defenderId) : getUnitAt(this.state, pending.tx, pending.ty);
     const preSnap = this._capturePreStrikeTarget(defenderBefore, pending.tx, pending.ty);
     const areaSnaps = (def?.aoe || 0) > 0 ? this._capturePreStrikeArea(pending.tx, pending.ty, def.aoe) : [];
@@ -9990,7 +10288,11 @@ export class GameLoop {
         attacker.typeId === 'art' ||
         attacker.typeId === 'mrl' ||
         attacker.typeId === 'tnk' ||
-        attacker.typeId === 'atg'
+        attacker.typeId === 'apc' ||
+        attacker.typeId === 'ifv' ||
+        attacker.typeId === 'atg' ||
+        attacker.typeId === 'fpv' ||
+        attacker.typeId === 'fpv_fiber'
       )
     );
     const res = CombatSystem.resolveAttack(
@@ -10352,6 +10654,110 @@ export class GameLoop {
           this.renderer?.scheduleMatchAudio?.(Math.max(120, dedicatedImpactMs || 178), () => soundEngine.playBulletImpact?.(hitPan));
         }
       }
+      let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: dedicatedImpactMs || 0 };
+      const isMortar3dContactSync = Boolean(
+        !syncedContactHandled &&
+        isSyncedOrdnance3D &&
+        (
+          attacker.typeId === 'mor' ||
+          attacker.typeId === 'mortar' ||
+          attacker.typeId === 'tnk' ||
+          attacker.typeId === 'apc' ||
+          attacker.typeId === 'ifv' ||
+          attacker.typeId === 'fpv' ||
+          attacker.typeId === 'fpv_fiber'
+        ) &&
+        this.renderer?.renderer3d?.available &&
+        res?.events?.length &&
+        !res?.jammed
+      );
+      if (isMortar3dContactSync) {
+        this._enrichDamageEvents(res.events, attacker, defenderBefore);
+        let mortarContactApplied = false;
+        const onMortarContact = () => {
+          if (mortarContactApplied || this._matchSession !== matchSessionAtShot || !this.state) return;
+          mortarContactApplied = true;
+          if (!this.uiState.spentAmbushUnitIds) this.uiState.spentAmbushUnitIds = new Set();
+          for (let hi = 0; hi < preHoldEntries.length; hi++) {
+            const he = preHoldEntries[hi];
+            this.uiState?.visualHpOverrides?.delete?.(he.uid);
+            if (he.team === 'enemy' && res?.ok && !res?.jammed) {
+              this.uiState.spentAmbushUnitIds.add(he.uid);
+            }
+          }
+          const r3dNow = this.renderer?.renderer3d;
+          if (r3dNow && Array.isArray(r3dNow._preStrikeGhosts)) {
+            for (let gi = 0; gi < r3dNow._preStrikeGhosts.length; gi++) {
+              const g = r3dNow._preStrikeGhosts[gi];
+              if (!g) continue;
+              const matchHold = (g.uid != null && preHoldEntries.some((e) => e.uid === g.uid)) || (g.x === pending.tx && g.y === pending.ty);
+              if (matchHold) g.elapsed = g.impactMs;
+            }
+          }
+          r3dNow?.invalidateAmbushOverlays?.();
+          this._triggerTerrainCollapses(res?.terrainChanges);
+          if (!use3dPip1) {
+            if (attacker.typeId === 'apc' || attacker.typeId === 'ifv') {
+              soundEngine.playExplosion(0.78, { pan: hitPan });
+            } else if (attacker.typeId === 'tnk') {
+              soundEngine.playExplosion(1.22, { pan: hitPan });
+            } else {
+              soundEngine.playExplosion(1.36, { pan: hitPan });
+            }
+          }
+          if (inSquadCamShot && ((res?.damageDealt || res?.damage || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
+            this.renderer?.spawnHitMarker?.(pending.tx, pending.ty, {
+              killed: Boolean(res?.killed || (defenderBefore && !defenderBefore.alive)),
+              weaponMode: 'mg',
+              delayMs: 0,
+              durationMs: 210
+            });
+          }
+          const impactOnlyEvents = res.events.filter((ev) => ev && ev.type !== 'projectile' && ev.type !== 'explosion');
+          if (impactOnlyEvents.length > 0) {
+            this.renderer?.spawnCombatEvents(impactOnlyEvents, this.state.lang, {
+              skipGenericProjectile: true,
+              fixedImpactMs: 0,
+              immediate: true,
+              targetIsAir: isAirTarget
+            });
+          }
+          for (let ri = 0; ri < deferredRankUpFns.length; ri++) {
+            try { deferredRankUpFns[ri](); } catch {}
+          }
+          deferredRankUpFns.length = 0;
+          this._recomputeHighlights();
+          this._updateHoverContext();
+          this.ui?.invalidateHud6aCache?.();
+          this.ui?.updateHud(this.state, this.uiState);
+        };
+        syncedContactHandled = true;
+        handledWeaponAudio = true;
+        combatTiming1 = this.renderer?.spawnCombatEvents(res.events, this.state.lang, {
+          immediate: Boolean(inSquadCamShot || attacker.team === 'player'),
+          targetIsAir: isAirTarget,
+          onProjectileContact: onMortarContact,
+          deferDamageToContact: true
+        }) || combatTiming1;
+        dedicatedImpactMs = Math.max(160, Math.round(combatTiming1.impactDelayMs || 520));
+        lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs);
+        this.renderer?.suppressAimLines?.(Math.max(520, dedicatedImpactMs + 220));
+        if (!use3dPip1) {
+          this.renderer?.scheduleMatchAudio?.(combatTiming1.preFireDelayMs || 0, () => {
+            if (attacker.typeId === 'fpv' || attacker.typeId === 'fpv_fiber') {
+              soundEngine.playFpvApproach?.({
+                isFiber: def?.controlLink === 'fiber_optic',
+                durationSec: Math.max(1.05, dedicatedImpactMs * 0.001),
+                pan: atkPan
+              });
+            } else {
+              soundEngine.playShot(def?.warhead || 'he_area', sprite1, { pan: atkPan });
+            }
+          });
+        }
+        // Idempotent safety fallback if tab backgrounded
+        this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs + 150, onMortarContact);
+      }
       if (!syncedContactHandled) {
         if (inSquadCamShot && !res?.jammed && ((res?.damageDealt || res?.damage || 0) > 0 || (assaultProfile?.bonusDmg || 0) > 0 || (defenderBefore && !defenderBefore.alive))) {
           const hmDelay = dedicatedImpactMs != null ? dedicatedImpactMs : 95;
@@ -10364,7 +10770,6 @@ export class GameLoop {
         }
         this._triggerTerrainCollapses(res?.terrainChanges);
       }
-      let combatTiming1 = { preFireDelayMs: 0, impactDelayMs: dedicatedImpactMs || 0 };
       if (!syncedContactHandled && res?.events?.length) {
         this._enrichDamageEvents(res.events, attacker, defenderBefore);
         const evsToSpawn = syncedFpvLaunched1
@@ -10376,13 +10781,18 @@ export class GameLoop {
         combatTiming1 = this.renderer?.spawnCombatEvents(evsToSpawn, this.state.lang, spawnOpts) || combatTiming1;
         lastImpactDelayMs = Math.max(lastImpactDelayMs, dedicatedImpactMs != null ? dedicatedImpactMs : (combatTiming1.impactDelayMs || 0));
         this.renderer?.suppressAimLines?.(Math.max(420, lastImpactDelayMs + 140));
-        // Stage 2.13d Node 2: Release pre-impact visual HP hold strictly at exact projectile impact frame for mor/art/mrl/tnk/atg!
+        // Stage 2.13d Node 2: Release pre-impact visual HP hold strictly at exact projectile impact frame for art/mrl/tnk/atg!
         if (isSyncedOrdnance3D && preHoldEntries.length > 0) {
           const relMs = Math.max(120, Math.round(combatTiming1.impactDelayMs || lastImpactDelayMs || 520));
           this.renderer?.scheduleMatchAudio?.(relMs, () => {
             if (this._matchSession !== matchSessionAtShot || !this.state) return;
+            if (!this.uiState.spentAmbushUnitIds) this.uiState.spentAmbushUnitIds = new Set();
             for (let hi = 0; hi < preHoldEntries.length; hi++) {
-              this.uiState?.visualHpOverrides?.delete?.(preHoldEntries[hi].uid);
+              const he = preHoldEntries[hi];
+              this.uiState?.visualHpOverrides?.delete?.(he.uid);
+              if (he.team === 'enemy' && res?.ok && !res?.jammed) {
+                this.uiState.spentAmbushUnitIds.add(he.uid);
+              }
             }
             this.renderer?.renderer3d?.invalidateAmbushOverlays?.();
             this.ui?.invalidateHud6aCache?.();
@@ -10487,8 +10897,9 @@ export class GameLoop {
             this._showPraise(anyKill ? 'praise.kill_great' : 'praise.hit_good', anyKill ? '★' : '◎');
           }
         };
-        if (isSyncedOrdnance3D && dedicatedImpactMs) {
-          this.renderer?.scheduleMatchAudio?.(dedicatedImpactMs, firePostImpactRadioAndPraise);
+        const postImpactWaitMs = dedicatedImpactMs || lastImpactDelayMs || 0;
+        if (isSyncedOrdnance3D && postImpactWaitMs > 0) {
+          this.renderer?.scheduleMatchAudio?.(postImpactWaitMs, firePostImpactRadioAndPraise);
         } else {
           firePostImpactRadioAndPraise();
         }
@@ -10617,9 +11028,13 @@ export class GameLoop {
   }
 
   _checkVictoryWithSectorCollapse(s = this.state) {
-    if (!s) return { over: false, winner: null, winReasonKey: null };
+    if (!s) return { over: false, status: 'ongoing', winner: null, reason: null, winReasonKey: null };
     evaluateSectorCollapseVictory(s, damageTracker);
     return CombatSystem.checkVictory(s);
+  }
+
+  _handleGameOver() {
+    this._finishMatch();
   }
 
   _processCombatAchievements(attacker, res) {
@@ -11067,31 +11482,35 @@ export class GameLoop {
             if (hqImpactDone || this._matchSession !== hqSession || !this.state) return;
             hqImpactDone = true;
             const impNowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
-            const salvoSpanMs = mode === 'hq_artillery' ? ((deferredHqPip ? 0 : 60) + 4 * 145) : 0;
+            const firstDelayMs = deferredHqPip ? 0 : (mode === 'hq_artillery' ? 60 : 30);
+            const salvoSpanMs = mode === 'hq_artillery' ? (firstDelayMs + 340 + 230) : (firstDelayMs + 1120);
             this._hqStrikeCamLock = { x, y, untilMs: impNowMs + salvoSpanMs + 650 };
             this._ensureTileFramedForHqImpact(this.state, x, y);
             this._scheduleHqReturnToPrevUnit(prevSelUidForHq, salvoSpanMs + 700, { allowDuringLockWait: true });
             this._flushDemo3dPreStrikeGhosts();
-            this._triggerTerrainCollapses(res?.terrainChanges);
             this._purgeDeadUnitSelectionAndHover();
             // Stage 2.19a Node 2.2: Glide main Overview camera to HQ artillery / cruise missile strike epicenter
           if (!this.renderer?.renderer3d?.isSquadCamActive?.()) {
             this._focusOverviewOnTileOptical?.(this.state, x, y, false, 0.45, 0.08);
           }
           if (mode === 'hq_artillery') {
-              const firstDelayMs = deferredHqPip ? 0 : 60;
-              this.renderer?.triggerHqArtillerySalvo?.(x, y, { count: 5, firstDelayMs });
+              const salvoMeta = this.renderer?.triggerHqArtillerySalvo?.(x, y, { count: 3, firstDelayMs });
+              const firstImpactMs = salvoMeta?.firstImpactMs ?? (firstDelayMs + 340);
+              this.renderer?.scheduleMatchAudio?.(firstImpactMs, () => {
+                if (this._matchSession !== hqSession || !this.state) return;
+                this._triggerTerrainCollapses(res?.terrainChanges);
+              });
               soundEngine.playHqArtillerySalvo({
                 pan: hqPan,
-                count: 5,
-                firstImpactDelaySec: firstDelayMs * 0.001
+                count: 3,
+                firstImpactDelaySec: firstImpactMs * 0.001
               });
               if (res.events?.length) {
                 this._enrichDamageEvents(res.events, null, clickedUnit, {
                   warhead: 'he_area',
                   attackerSprite: 'mrl'
                 });
-                this.renderer?.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, firstDelayMs });
+                this.renderer?.spawnCombatEvents(res.events, lang, { hqArtillerySalvo: true, firstDelayMs: firstImpactMs });
               }
               if (hqSpotBonus > 0 && hqSpotPos) {
                 this.renderer?.spawnFloatingText?.(
@@ -11099,27 +11518,53 @@ export class GameLoop {
                   hqSpotPos.y,
                   t(lang, 'target.spotter_tag', { bonus: hqSpotBonus }),
                   '#fb923c',
-                  130,
+                  firstImpactMs + 40,
                   2200
                 );
               }
+              this.renderer?.scheduleMatchAudio?.(firstImpactMs, () => {
+                if (this._matchSession === hqSession && this.state) {
+                  this._showPraise('praise.hit_good', '◎');
+                }
+              });
             } else {
-              if (res.events?.length) {
-                this._enrichDamageEvents(res.events, null, clickedUnit, {
-                  warhead: 'he_area',
-                  attackerSprite: 'crm'
-                });
-                this.renderer?.spawnCombatEvents(res.events, lang);
-              }
-              // Guaranteed heavy damped camera shake on HQ Cruise Missile (~520ms)
-              this.renderer?.triggerCameraShake?.(0.95, 520, deferredHqPip ? 0 : 420);
+              let cmContactApplied = false;
+              const onCruiseContact = () => {
+                if (cmContactApplied || this._matchSession !== hqSession || !this.state) return;
+                cmContactApplied = true;
+                this._triggerTerrainCollapses(res?.terrainChanges);
+                this._purgeDeadUnitSelectionAndHover();
+                if (res.events?.length) {
+                  this._enrichDamageEvents(res.events, null, clickedUnit, {
+                    warhead: 'he_area',
+                    attackerSprite: 'crm'
+                  });
+                  this.renderer?.spawnCombatEvents(res.events, lang, {
+                    hqCruiseMissile: true,
+                    skipGenericProjectile: true,
+                    fixedImpactMs: 0,
+                    immediate: true
+                  });
+                }
+                soundEngine.playExplosion(1.65, { pan: hqPan });
+                this._recomputeHighlights();
+                this.ui.updateHud(this.state, this.uiState);
+                this._showPraise('praise.hit_good', '◎');
+              };
+              const cmMeta = this.renderer?.triggerHqCruiseMissile?.(x, y, {
+                team: 'player',
+                firstDelayMs,
+                flightDurationMs: 1120,
+                onImpact: onCruiseContact
+              });
+              const cmImpactMs = cmMeta?.impactDelayMs ?? (firstDelayMs + 1120);
+              this.renderer?.scheduleMatchAudio?.(cmImpactMs + 140, onCruiseContact);
             }
-            if (useHq3dPip && mode !== 'hq_artillery') {
+            if (useHq3dPip && mode !== 'hq_artillery' && mode !== 'hq_missile') {
               this._playDemo3dImpactAudio(hqDefStub, res, hqPan, meta);
             }
             this._recomputeHighlights();
             this.ui.updateHud(this.state, this.uiState);
-            this._showPraise('praise.hit_good', '◎');
           };
           // Stage 2.19a Node 2.2: Glide main Overview camera to HQ artillery / cruise missile strike epicenter
           if (!this.renderer?.renderer3d?.isSquadCamActive?.()) {
@@ -11195,7 +11640,7 @@ export class GameLoop {
         this.ui.updateHud(s, this.uiState);
         if (!deferredHqPip) {
           if (mode === 'hq_satellite') this._showPraise('praise.sat_good', '🛰');
-          else if (!res.intercepted) this._showPraise('praise.hit_good', '◎');
+          else if (!res.intercepted && mode !== 'hq_artillery' && mode !== 'hq_missile') this._showPraise('praise.hit_good', '◎');
         }
         const vic = this._checkVictoryWithSectorCollapse(s);
         if (vic?.over || s.over) {
@@ -11517,7 +11962,7 @@ export class GameLoop {
                 this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
                 this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
               } else if (Math.round(Number(tg.hpRestored) || 0) > 0) {
-                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} HP`, '#4ade80', 0);
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} ${t(lang, 'hud6a.hp_unit')}`, '#4ade80', 0);
               }
               if (tg.woundedEvacuated) {
                 this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -11684,7 +12129,7 @@ export class GameLoop {
                 this.renderer?.spawnSupplyArc?.(su.x, su.y, tg.x, tg.y, t(lang, 'rear.resupply_aoe_unit_float'), 850);
                 this.renderer?.spawnCombatEvents([{ type: 'supply', x: tg.x, y: tg.y }], lang);
               } else if (Math.round(Number(tg.hpRestored) || 0) > 0) {
-                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} HP`, '#4ade80', 0);
+                this.renderer?.spawnFloatingText(tg.x, tg.y, `+${Math.round(Number(tg.hpRestored) || 0)} ${t(lang, 'hud6a.hp_unit')}`, '#4ade80', 0);
               }
               if (tg.woundedEvacuated) {
                 this.renderer?.spawnFloatingText(tg.x, tg.y, t(lang, 'hud.evac_float'), '#4ade80', 120);
@@ -12047,8 +12492,29 @@ export class GameLoop {
           return;
         }
         if (validHit && (preview.destroysCover || suDef?.abilities?.includes('destroy_bridge') || validHit.targetId != null)) {
-          // Stage 5.16b Node 2.2 & 3.2: Route assault (`ass`) attacks on buildings / cover / unspotted ambush tiles
-          // through `confirmCombat()` so `weaponMode` ('mg' | 'grenade' | 'rpg') & `spawnAssaultWeaponFx3D` ALWAYS fire!
+          // Stage 5.16b Node 2.2 & 3.2: Route assault (`ass`), armor, mortar & FPV drone attacks on buildings / cover / unspotted ambush tiles
+          // through `confirmCombat()` so 3D contact-synced flight & detonation ALWAYS fire!
+          if (
+            su.typeId === 'mor' ||
+            su.typeId === 'mortar' ||
+            su.typeId === 'tnk' ||
+            su.typeId === 'apc' ||
+            su.typeId === 'ifv' ||
+            su.typeId === 'fpv' ||
+            su.typeId === 'fpv_fiber'
+          ) {
+            s.pendingCombat = {
+              attackerId: su.uid,
+              defenderId: targetEnemy?.uid ?? validHit.targetId ?? null,
+              tx: x,
+              ty: y,
+              preview
+            };
+            soundEngine.playUiClick();
+            this.ui.hideClickFeedback?.();
+            this.confirmCombat();
+            return;
+          }
           if (su.typeId === 'ass') {
             const curWpn = this.uiState.assaultWeaponMode || 'mg';
             const wpnChk = canUnitUseWeaponSlot(s, su, curWpn);
@@ -13182,7 +13648,7 @@ export class GameLoop {
         const ally = s.units[ui];
         if (!ally || !ally.alive || ally.team !== su.team || ally.uid === su.uid || ally.embarkedInId != null) continue;
         if (ally.rotatedThisTurn || ally.swappedThisTurn) continue;
-        if (Math.max(Math.abs(su.x - ally.x), Math.abs(su.y - ally.y)) !== 1) continue;
+        if (Math.abs(su.x - ally.x) + Math.abs(su.y - ally.y) !== 1) continue;
         if (UnitManager.canSwapUnits(s, su, ally)?.ok) {
           swapHl.push({ x: ally.x, y: ally.y, unitId: ally.uid });
         }
@@ -14762,6 +15228,7 @@ export class GameLoop {
         this._hoverMoveRafId = 0;
       }
       this._pendingHoverPt = null;
+      this.uiState.hoverPointerActive = false;
       this.uiState._cursorApPillActive = false;
       this.uiState._cursorApPillText = '';
       this.ui?.updateHoverWarning?.(0, 0, '');
@@ -14772,6 +15239,8 @@ export class GameLoop {
         setHoverTile(this.state, null);
         this._updateHoverContext();
         this.ui?.updateHud?.(this.state, this.uiState);
+      } else {
+        this.ui?.syncHud6aUnitHoverCard?.(this.state, this.uiState, this.renderer?.renderer3d || null);
       }
     };
     if (typeof document !== 'undefined' && !this._hudOverlayHoverBound) {
@@ -14854,9 +15323,12 @@ export class GameLoop {
         return;
       }
       this._lastHoverScreen = { x: sx, y: sy };
+      this.uiState.hoverClientX = e.clientX;
+      this.uiState.hoverClientY = e.clientY;
+      this.uiState.hoverPointerActive = true;
       // Stage 2.12z Node 1: Coalesce high-frequency mousemove raycast + hover context + HUD updates to 1x per animation frame
       // (and never re-run full _updateHoverContext on every pixel when tile key has not changed!).
-      this._pendingHoverPt = { sx, sy };
+      this._pendingHoverPt = { sx, sy, clientX: e.clientX, clientY: e.clientY };
       if (!this._hoverMoveRafId) {
         this._hoverMoveRafId = requestAnimationFrame(() => {
           this._hoverMoveRafId = 0;
@@ -14869,6 +15341,8 @@ export class GameLoop {
             setHoverTile(this.state, tile);
             this._updateHoverContext();
             this.ui.updateHud(this.state, this.uiState);
+          } else {
+            this.ui?.syncHud6aUnitHoverCardPosition?.(pt.clientX, pt.clientY);
           }
         });
       }
@@ -14897,6 +15371,7 @@ export class GameLoop {
         this._hoverMoveRafId = 0;
       }
       this._pendingHoverPt = null;
+      this.uiState.hoverPointerActive = false;
       if (dragged) {
         if (dragResetTimer) clearTimeout(dragResetTimer);
         dragResetTimer = setTimeout(() => {
@@ -16698,7 +17173,7 @@ export class GameLoop {
               this.renderer?.spawnFloatingText?.(
                 tg.x,
                 tg.y,
-                `+${Math.round(Number(tg.hpRestored) || 0)} HP`,
+                `+${Math.round(Number(tg.hpRestored) || 0)} ${t(this.state?.lang || 'ru', 'hud6a.hp_unit')}`,
                 '#4ade80',
                 0,
                 Math.round(850 / spd)
@@ -19851,6 +20326,9 @@ export class GameLoop {
     this._lastFrameTs = performance.now();
     let fpsAccumMs = 0;
     let fpsFrames = 0;
+    const showDebugFps = typeof window !== 'undefined' && /[?&]debug=1(?:&|$)/.test(window.location.search || '');
+    const fpsElCached = typeof document !== 'undefined' ? document.getElementById('gfx-live-fps') : null;
+    if (fpsElCached && !showDebugFps) fpsElCached.style.display = 'none';
     const tick = () => {
       if (this._bgPaused) {
         this.rafId = null;
@@ -19867,11 +20345,9 @@ export class GameLoop {
         const fps = Math.round(1000 / Math.max(1, avgMs));
         this.uiState.liveFps = Math.min(144, Math.max(1, fps));
         this.uiState.liveFrameMs = Math.round(avgMs);
-        const fpsEl = document.getElementById('gfx-live-fps');
-        if (fpsEl) {
-          const showDebugFps = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('debug') === '1';
-          fpsEl.style.display = showDebugFps ? '' : 'none';
-          if (showDebugFps) fpsEl.textContent = `${this.uiState.liveFps} FPS • ${this.uiState.liveFrameMs} ms`;
+        if (showDebugFps && fpsElCached) {
+          fpsElCached.style.display = '';
+          fpsElCached.textContent = `${this.uiState.liveFps} FPS • ${this.uiState.liveFrameMs} ms`;
         }
         fpsAccumMs = 0;
         fpsFrames = 0;
@@ -19895,6 +20371,7 @@ export class GameLoop {
               }
             }
             this.ui.syncHud6aCompass?.(this.state, this.uiState, this.renderer?.renderer3d);
+            this.ui.syncHud6aSqcamBadge?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aEdgeThreats?.(this.state, this.uiState, this.renderer?.renderer3d, nowTs);
             this.ui.syncHud6aAmbushCallouts?.(this.state, this.uiState, this.renderer?.renderer3d);
             this.ui.syncHud6aTankBadges?.(this.state, this.uiState, this.renderer?.renderer3d);

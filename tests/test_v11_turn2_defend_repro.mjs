@@ -196,12 +196,12 @@ try {
 
     const afterSandbag = await snapshotFlags(page, `cycle${cycle}_after_sandbag`);
 
-    // 3. Real click on «Оборона» button (`#btn-squad-dock-defend`)!
-    const defBtnVis = await page.locator('#btn-squad-dock-defend').isVisible().catch(() => false);
+    // 3. Real click on «Оборона» button (`#hud6a-tact-defend`)!
+    const defBtnVis = await page.locator('#hud6a-tact-defend').isVisible().catch(() => false);
     if (defBtnVis) {
-      const defDisabled = await page.locator('#btn-squad-dock-defend').isDisabled();
+      const defDisabled = await page.locator('#hud6a-tact-defend').isDisabled();
       if (!defDisabled) {
-        await page.click('#btn-squad-dock-defend');
+        await page.click('#hud6a-tact-defend');
         await page.waitForTimeout(250);
       }
     }

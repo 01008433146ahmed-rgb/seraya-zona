@@ -1012,9 +1012,9 @@ export const UNIT_TYPES = Object.freeze({
     cost: 2,
     hp: 80,
     ap: 4,
-    range: 2,
+    range: 3,
     minRange: 1,
-    damage: 22,
+    damage: 24,
     aoe: 0,
     vision: 4,
     chassis: 'foot',
@@ -1026,7 +1026,7 @@ export const UNIT_TYPES = Object.freeze({
     warhead: 'small_arms',
     spriteType: 'inf',
     armor: 0,
-    abilities: ['build_trench', 'smoke'],
+    abilities: ['build_trench', 'suppressing_fire', 'smoke'],
     counters: Object.freeze({ strongAgainst: ['atg', 'rec'], weakAgainst: ['mor', 'mrl', 'bmb'] }),
     nameKey: 'unit.inf.name',
     descKey: 'unit.inf.desc'
@@ -1721,7 +1721,7 @@ export const HQ_SUPPORT = Object.freeze({
     initialCooldown: 2,
     initialCharges: 2,
     radius: 1,
-    damage: 16,
+    damage: 24,
     terrainDamage: 160,
     warhead: 'he_area',
     actionMode: 'hq_artillery',
@@ -1748,7 +1748,7 @@ export const HQ_SUPPORT = Object.freeze({
     nameKey: 'hq.hq_resupply.name',
     descKey: 'hq.hq_resupply.desc',
     phase: 2,
-    cooldown: 3,
+    cooldown: 2,
     initialCooldown: 0,
     initialCharges: 99,
     unlimited: true,
@@ -1788,14 +1788,17 @@ export const BAKHMUT_TACTICAL_V2 = Object.freeze({
   FLANK_ARMOR_MULT: 1.50,
   REAR_ARMOR_MULT: 1.50,
   RIFLE_VS_TANK_FRONT_MAX_DMG: 1,
+  RIFLE_VS_TANK_SIDE_MAX_DMG: 3,
   TANK_VS_TANK_BASE_DMG: 48,
-  TANK_VS_TANK_FRONT_DMG: 42,
+  TANK_VS_TANK_FRONT_DMG: 44,
   FPV_VS_TANK_BASE_DMG: 46,
-  FPV_VS_TANK_FRONT_DMG: 40,
+  FPV_VS_TANK_FRONT_DMG: 44,
   FPV_FIBER_VS_TANK_BASE_DMG: 50,
-  FPV_FIBER_VS_TANK_FRONT_DMG: 44,
+  FPV_FIBER_VS_TANK_FRONT_DMG: 48,
   RPG_VS_TANK_BASE_DMG: 48,
-  RPG_VS_TANK_FRONT_DMG: 48,
+  RPG_VS_TANK_FRONT_DMG: 36,
+  ATG_VS_TANK_BASE_DMG: 52,
+  ATG_VS_TANK_FRONT_DMG: 46,
   APC_VS_TANK_FRONT_MAX_DMG: 8,
   APC_VS_INF_OPEN_MULT: 1.38,
   APC_VS_INF_LIGHT_COVER_MULT: 1.18,
@@ -1813,6 +1816,66 @@ export const BAKHMUT_TACTICAL_V2 = Object.freeze({
 
 export function isBakhmutTacticalV2(state) {
   return Boolean(state && state.scenarioId === 'bakhmut');
+}
+
+export const BAKHMUT_FLANK_CORRIDORS = Object.freeze([6, 10, 14]);
+
+export const BAKHMUT_ENEMY_ARMOR_PROFILES = Object.freeze({
+  easy: Object.freeze({
+    tier: 'easy',
+    armor: Object.freeze([
+      Object.freeze({ id: 'apc', n: 1 }),
+      Object.freeze({ id: 'tec', n: 1 })
+    ]),
+    minAssault: 2,
+    minInfantry: 3,
+    minAtgm: 0,
+    allowMlrs: false,
+    reserveVehicles: Object.freeze(['apc'])
+  }),
+  medium: Object.freeze({
+    tier: 'medium',
+    armor: Object.freeze([
+      Object.freeze({ id: 'tnk', n: 1 }),
+      Object.freeze({ id: 'apc', n: 1 })
+    ]),
+    minAssault: 2,
+    minInfantry: 2,
+    minAtgm: 1,
+    allowMlrs: true,
+    reserveVehicles: Object.freeze(['apc', 'tnk'])
+  }),
+  hard: Object.freeze({
+    tier: 'hard',
+    armor: Object.freeze([
+      Object.freeze({ id: 'tnk', n: 2 }),
+      Object.freeze({ id: 'apc', n: 1 })
+    ]),
+    minAssault: 3,
+    minInfantry: 2,
+    minAtgm: 1,
+    allowMlrs: true,
+    reserveVehicles: Object.freeze(['tnk'])
+  })
+});
+
+export function resolveEnemyDifficultyTier(input = null) {
+  if (!input || typeof input !== 'object') return 'easy';
+  if (input.enemyArmorTier === 'easy' || input.enemyArmorTier === 'medium' || input.enemyArmorTier === 'hard') {
+    return input.enemyArmorTier;
+  }
+  const hasExplicitOp = Boolean(input._hasExplicitOpDiff);
+  const opId = input.operationDifficulty;
+  if (opId === 'minority') return 'hard';
+  if (opId === 'parity') return 'medium';
+  if (hasExplicitOp && opId === 'advantage') return 'easy';
+  const aiId = input.aiDifficulty || input.difficulty;
+  if (aiId === 'hard') return 'hard';
+  if (aiId === 'medium') return 'medium';
+  if (aiId === 'easy') return 'easy';
+  if (input.combatDifficulty === 'hardcore') return 'hard';
+  if (input.combatDifficulty === 'veteran') return 'medium';
+  return 'easy';
 }
 
 export const OPERATION_DIFFICULTY_IDS = Object.freeze(['advantage', 'parity', 'minority']);

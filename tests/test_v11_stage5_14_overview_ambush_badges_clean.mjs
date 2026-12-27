@@ -631,7 +631,7 @@ async function runViewportAudit(browser, baseUrl, width, height) {
       });
     }
 
-    const hudCoverCard = document.querySelector('#hud6a-bl .hud6a-squad-card[data-in-cover="1"]');
+    const hudCoverCard = document.querySelector('#hud6a-squad-strip .hud6a-squad-card[data-in-cover="1"]');
     const hudCoverIndicatorOk = Boolean(hudCoverCard && hudCoverCard.querySelector('.hud6a-sq-cov-ico'));
     const goldBlackRouteSignCount = loop.renderer._goldBlackRouteSignCount || 0;
     const yellowInCoverBadgeCount = activeYellowCallouts + activeYellowFloats;

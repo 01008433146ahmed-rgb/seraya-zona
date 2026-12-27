@@ -226,9 +226,9 @@ async function runVariant(variantName, opts) {
     logs.push(t1Start);
 
     // TURN 1: Defend via real click or KeyG
-    const defDockVis = await page.locator('#btn-squad-dock-defend').isVisible().catch(() => false);
+    const defDockVis = await page.locator('#hud6a-tact-defend').isVisible().catch(() => false);
     if (defDockVis) {
-      await page.click('#btn-squad-dock-defend');
+      await page.click('#hud6a-tact-defend');
     } else {
       await page.keyboard.press('KeyG');
     }
@@ -245,20 +245,20 @@ async function runVariant(variantName, opts) {
 
     // If somehow still defending, click defend button to cancel (per prompt: "выход из обороны")
     if (t2Start.defending) {
-      const dVis = await page.locator('#btn-squad-dock-defend').isVisible().catch(() => false);
-      if (dVis) await page.click('#btn-squad-dock-defend');
+      const dVis = await page.locator('#hud6a-tact-defend').isVisible().catch(() => false);
+      if (dVis) await page.click('#hud6a-tact-defend');
       else await page.keyboard.press('KeyG');
       await page.waitForTimeout(200);
     }
 
     // Optional: test 1-click Defend toggle ON -> OFF ("выход из обороны") on Turn 2 before moving
     if (opts.toggleDefendOnTurn2) {
-      const dVis = await page.locator('#btn-squad-dock-defend').isVisible().catch(() => false);
-      if (dVis) await page.click('#btn-squad-dock-defend');
+      const dVis = await page.locator('#hud6a-tact-defend').isVisible().catch(() => false);
+      if (dVis) await page.click('#hud6a-tact-defend');
       else await page.keyboard.press('KeyG');
       await page.waitForTimeout(180);
-      const dVis2 = await page.locator('#btn-squad-dock-defend').isVisible().catch(() => false);
-      if (dVis2) await page.click('#btn-squad-dock-defend');
+      const dVis2 = await page.locator('#hud6a-tact-defend').isVisible().catch(() => false);
+      if (dVis2) await page.click('#hud6a-tact-defend');
       else await page.keyboard.press('KeyG');
       await page.waitForTimeout(180);
     }

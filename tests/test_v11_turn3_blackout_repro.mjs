@@ -238,7 +238,7 @@ try {
   // TURN 1: Defend via real click -> End Turn -> wait for AI
   const t1Snap = await dumpStateAndLighting(page, 'T1_before_defend');
   snapshots.push(t1Snap);
-  await page.click('#btn-squad-dock-defend');
+  await page.click('#hud6a-tact-defend');
   await page.waitForTimeout(250);
   const adv2 = await clickEndTurnAndWait(page, 1);
   if (!adv2) failures.push('T1->T2 did not advance');

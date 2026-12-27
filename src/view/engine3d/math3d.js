@@ -292,22 +292,28 @@ export function mat4FromQuatTRS(tx, ty, tz, q, sx, sy, sz, out = new Float32Arra
 
 // ── Frustum Plane Extraction & Sphere Culling ─────────────────────────────
 
-export function extractFrustumPlanes(vp) {
-  const planes = new Float32Array(24); // 6 planes x (a,b,c,d)
-  const setPlane = (idx, a, b, c, d) => {
-    const l = Math.hypot(a, b, c) || 1;
-    const o = idx * 4;
-    planes[o] = a / l;
-    planes[o + 1] = b / l;
-    planes[o + 2] = c / l;
-    planes[o + 3] = d / l;
-  };
-  setPlane(0, vp[3] + vp[0], vp[7] + vp[4], vp[11] + vp[8], vp[15] + vp[12]); // Left
-  setPlane(1, vp[3] - vp[0], vp[7] - vp[4], vp[11] - vp[8], vp[15] - vp[12]); // Right
-  setPlane(2, vp[3] + vp[1], vp[7] + vp[5], vp[11] + vp[9], vp[15] + vp[13]); // Bottom
-  setPlane(3, vp[3] - vp[1], vp[7] - vp[5], vp[11] - vp[9], vp[15] - vp[13]); // Top
-  setPlane(4, vp[3] + vp[2], vp[7] + vp[6], vp[11] + vp[10], vp[15] + vp[14]); // Near
-  setPlane(5, vp[3] - vp[2], vp[7] - vp[6], vp[11] - vp[10], vp[15] - vp[14]); // Far
+export function extractFrustumPlanes(vp, out = null) {
+  const planes = (out && out.length >= 24) ? out : new Float32Array(24); // 6 planes x (a,b,c,d)
+  let o = 0;
+  let a, b, c, d, invL;
+  a = vp[3] + vp[0]; b = vp[7] + vp[4]; c = vp[11] + vp[8]; d = vp[15] + vp[12];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Left
+  a = vp[3] - vp[0]; b = vp[7] - vp[4]; c = vp[11] - vp[8]; d = vp[15] - vp[12];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Right
+  a = vp[3] + vp[1]; b = vp[7] + vp[5]; c = vp[11] + vp[9]; d = vp[15] + vp[13];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Bottom
+  a = vp[3] - vp[1]; b = vp[7] - vp[5]; c = vp[11] - vp[9]; d = vp[15] - vp[13];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Top
+  a = vp[3] + vp[2]; b = vp[7] + vp[6]; c = vp[11] + vp[10]; d = vp[15] + vp[14];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Near
+  a = vp[3] - vp[2]; b = vp[7] - vp[6]; c = vp[11] - vp[10]; d = vp[15] - vp[14];
+  invL = 1.0 / (Math.hypot(a, b, c) || 1);
+  planes[o++] = a * invL; planes[o++] = b * invL; planes[o++] = c * invL; planes[o++] = d * invL; // Far
   return planes;
 }
 
@@ -1617,10 +1623,11 @@ export class TacticalCamera3D {
       this.projMat[8] += (spx * 2) / vw;
       this.projMat[9] += (spy * 2) / vh;
     }
-    mat4LookAt(this.eyePos, lookTarget, up || [0, 1, 0], this.viewMat);
+    const upAxis = this._upAxisScratch || (this._upAxisScratch = [0, 1, 0]);
+    mat4LookAt(this.eyePos, lookTarget, up || upAxis, this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
-    this.frustum = extractFrustumPlanes(this.vpMat);
+    this.frustum = extractFrustumPlanes(this.vpMat, this._frustumScratch || (this._frustumScratch = new Float32Array(24)));
   }
 
   /**
@@ -2011,16 +2018,21 @@ export class TacticalCamera3D {
       this.projMat[8] += (spx * 2) / vw;
       this.projMat[9] += (spy * 2) / vh;
     }
-    mat4LookAt(this.eyePos, [this.targetX + shX * 0.82, this.targetY + shY * 0.75, this.targetZ + shZ * 0.82], [0, 1, 0], this.viewMat);
+    const lookTgt = this._lookTgtScratch || (this._lookTgtScratch = [0, 0, 0]);
+    lookTgt[0] = this.targetX + shX * 0.82;
+    lookTgt[1] = this.targetY + shY * 0.75;
+    lookTgt[2] = this.targetZ + shZ * 0.82;
+    const upAxis = this._upAxisScratch || (this._upAxisScratch = [0, 1, 0]);
+    mat4LookAt(this.eyePos, lookTgt, upAxis, this.viewMat);
     mat4Mul(this.projMat, this.viewMat, this.vpMat);
     mat4Invert(this.vpMat, this.invVpMat);
-    this.frustum = extractFrustumPlanes(this.vpMat);
+    this.frustum = extractFrustumPlanes(this.vpMat, this._frustumScratch || (this._frustumScratch = new Float32Array(24)));
   }
 
   /**
    * Project 3D world point to 2D canvas pixel coordinates (for floating damage tags, beacons & HUD pins).
    */
-  projectToScreen(wx, wy, wz, viewportW, viewportH) {
+  projectToScreen(wx, wy, wz, viewportW, viewportH, out = null) {
     const m = this.vpMat;
     const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
     const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
@@ -2030,11 +2042,21 @@ export class TacticalCamera3D {
     const ndcX = cx / cw;
     const ndcY = cy / cw;
     const ndcZ = cz / cw;
+    const sx = (ndcX * 0.5 + 0.5) * viewportW;
+    const sy = (0.5 - ndcY * 0.5) * viewportH;
+    const vis = ndcZ >= -1 && ndcZ <= 1;
+    if (out) {
+      out.x = sx;
+      out.y = sy;
+      out.depth = ndcZ;
+      out.visible = vis;
+      return out;
+    }
     return {
-      x: (ndcX * 0.5 + 0.5) * viewportW,
-      y: (0.5 - ndcY * 0.5) * viewportH,
+      x: sx,
+      y: sy,
       depth: ndcZ,
-      visible: ndcZ >= -1 && ndcZ <= 1
+      visible: vis
     };
   }
 

@@ -3804,15 +3804,15 @@ export class Renderer {
 
   triggerHqArtillerySalvo(tx, ty, opts = null) {
     const meta = this.renderer3d?.triggerHqArtillerySalvo3D?.(tx, ty, opts) || null;
-    const offsets = meta?.offsetsMs || [60, 200, 355, 500, 660];
-    const dxList = [0, 1, -1, 0, -1];
-    const dyList = [0, 0, 1, -1, 0];
+    const offsets = meta?.offsetsMs || [340, 450, 570];
+    const dxList = [0, 0, 0, 0, -1];
+    const dyList = [0, 0, 0, -1, 0];
     for (let i = 0; i < offsets.length; i++) {
       this.animations.push({
         kind: 'delayed_explosion',
         x: tx + (dxList[i] || 0),
         y: ty + (dyList[i] || 0),
-        scale: i === 0 ? 1.48 : 1.32,
+        scale: i === 0 ? 1.46 : 1.38,
         elapsed: 0,
         delay: offsets[i],
         duration: 110,
@@ -3821,6 +3821,23 @@ export class Renderer {
       });
     }
     return meta;
+  }
+
+  triggerHqCruiseMissile(tx, ty, opts = null) {
+    const meta = this.renderer3d?.triggerHqCruiseMissile3D?.(tx, ty, opts) || null;
+    const impMs = meta?.impactDelayMs ?? 1120;
+    this.animations.push({
+      kind: 'delayed_explosion',
+      x: tx,
+      y: ty,
+      scale: 1.65,
+      elapsed: 0,
+      delay: impMs,
+      duration: 130,
+      triggered: false,
+      blocking: true
+    });
+    return meta || { tx, ty, firstDelayMs: 0, flightDurationMs: 1120, impactDelayMs: impMs };
   }
 
   /**
@@ -3834,8 +3851,11 @@ export class Renderer {
     if (!Array.isArray(events)) return { preFireDelayMs: 0, impactDelayMs: 0 };
 
     const isHqArtySalvo = Boolean(opts?.hqArtillerySalvo);
+    const isHqCruiseMissile = Boolean(opts?.hqCruiseMissile);
     const skipGenericProjectile = Boolean(opts?.skipGenericProjectile);
+    const deferDamageToContact = Boolean(opts?.deferDamageToContact);
     const immediateLaunch = Boolean(opts?.immediate);
+    const preSlewedLaunch = Boolean(opts?.preSlewed);
     const targetIsAir = Boolean(opts?.targetIsAir);
     const hasFixedImpact = Number.isFinite(opts?.fixedImpactMs);
     const fixedImpactMs = hasFixedImpact ? Math.max(0, Math.round(opts.fixedImpactMs)) : 0;
@@ -3845,10 +3865,12 @@ export class Renderer {
       : (isHqArtySalvo ? Math.max(0, Number(opts?.firstDelayMs ?? 60)) : 0);
     let lastProjFrom = null;
     let pendingHeavyShake = null; // { intensity, durationMs, delayMs }
+    let has3dMortarContact = false;
+    let has3dDirectOrMissileContact = isHqCruiseMissile;
     for (const ev of events) {
       if (!ev) continue;
       if (ev.type === 'projectile') {
-        if (isHqArtySalvo) continue;
+        if (isHqArtySalvo || isHqCruiseMissile) continue;
         if (ev.fromX !== undefined && ev.fromY !== undefined) {
           lastProjFrom = { x: ev.fromX, y: ev.fromY };
           if (ev.team === 'enemy' && this.renderer3d?._lastState) {
@@ -3874,56 +3896,92 @@ export class Renderer {
         const isBomberDrop = ev.spriteType === 'bmb';
         const isDrone = !isMissile && !isUsv && !isBomberDrop
           && (ev.animType === 'drone' || ['fpv', 'fpv_fiber', 'aid'].includes(ev.spriteType));
-        const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.animType === 'arc' || ev.warhead === 'he_area');
+        const isTankDirect = !isMissile && !isDrone && !isUsv && !isBomberDrop && ev.spriteType === 'tnk';
+        const isBtrDirect = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.spriteType === 'apc' || ev.spriteType === 'ifv');
+        const isMortar = !isMissile && !isDrone && !isUsv && !isBomberDrop && (ev.spriteType === 'mor' || ev.spriteType === 'mortar');
+        const isArc = !isMissile && !isDrone && !isUsv && !isBomberDrop && !isTankDirect && !isBtrDirect && (isMortar || ev.animType === 'arc' || ev.warhead === 'he_area');
         const isAtgm = ev.spriteType === 'atg' || ev.spriteType === 'atgm';
         const isTankOrAtgm = !isMissile && !isDrone && !isArc && (['tnk', 'atg', 'atgm'].includes(ev.spriteType) || ev.warhead === 'top_attack');
         const isAutocannon = !isMissile && !isDrone && !isArc && !isTankOrAtgm && ['apc', 'ifv', 'aa', 'hel'].includes(ev.spriteType);
         const tileDist = (ev.fromX !== undefined && ev.fromY !== undefined && ev.toX !== undefined && ev.toY !== undefined)
           ? Math.hypot(ev.toX - ev.fromX, ev.toY - ev.fromY)
           : 3;
-        const dur = isBomberDrop
+        const isFpvStrikeDrone = isDrone && (ev.spriteType === 'fpv' || ev.spriteType === 'fpv_fiber');
+        let dur = isBomberDrop
           ? 1480
-          : isDrone
-            ? 2450
-            : isArc
-              ? Math.round(clamp(540 + tileDist * 26, 540, 820))
-              : isMissile
-                ? 560
-                : isUsv
-                  ? 480
-                  : isAtgm
-                    ? Math.round(clamp(280 + tileDist * 20, 280, 440))
-                    : Math.round(clamp(130 + tileDist * 12, 130, 200));
-        const preFireDelayMs = Number(
-          this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
-            warhead: ev.warhead,
-            spriteType: ev.spriteType,
-            team: ev.team,
+          : isFpvStrikeDrone
+            ? Math.round(clamp(1240 + tileDist * 65, 1280, 1740))
+            : isDrone
+              ? 2450
+              : isMortar
+                ? Math.round(clamp(860 + tileDist * 38, 860, 1140))
+                : isTankDirect
+                  ? Math.round(clamp(145 + tileDist * 16, 145, 235))
+                  : isBtrDirect
+                    ? Math.round(clamp(120 + tileDist * 13, 120, 185))
+                    : isArc
+                      ? Math.round(clamp(540 + tileDist * 26, 540, 820))
+                      : isMissile
+                        ? 1120
+                        : isUsv
+                          ? 480
+                          : isAtgm
+                            ? Math.round(clamp(280 + tileDist * 20, 280, 440))
+                            : Math.round(clamp(130 + tileDist * 12, 130, 200));
+        if (isMortar && this.renderer3d?.available) {
+          has3dMortarContact = true;
+        }
+        if ((isTankDirect || isBtrDirect || isAtgm || isMissile || isFpvStrikeDrone) && this.renderer3d?.available) {
+          has3dDirectOrMissileContact = true;
+        }
+        let preFireDelayMs = 0;
+        if (isMissile && this.renderer3d?.available) {
+          const cmMeta = this.renderer3d.triggerHqCruiseMissile3D?.(ev.toX, ev.toY, {
+            team: ev.team || 'enemy',
             flightDurationMs: dur,
-            immediate: immediateLaunch,
-            targetIsAir
-          })
-        ) || 0;
+            onImpact: opts?.onProjectileContact
+          });
+          dur = cmMeta?.impactDelayMs ?? dur;
+        } else {
+          preFireDelayMs = Number(
+            this.renderer3d?.recordUnitFire(ev.attackerId, ev.fromX ?? ev.toX, ev.fromY ?? ev.toY, ev.toX, ev.toY, {
+              warhead: ev.warhead,
+              spriteType: ev.spriteType,
+              team: ev.team,
+              flightDurationMs: dur,
+              immediate: immediateLaunch,
+              preSlewed: preSlewedLaunch,
+              targetIsAir,
+              onContact: (isMortar || isTankDirect || isBtrDirect || isAtgm || isFpvStrikeDrone) ? opts?.onProjectileContact : undefined
+            })
+          ) || 0;
+        }
         if (preFireDelayMs > maxPreFireDelayMs) maxPreFireDelayMs = preFireDelayMs;
         if (!hasFixedImpact) {
           projectileEndMs = Math.max(projectileEndMs, preFireDelayMs + dur);
         }
-        const shakeDelayMs = Math.round(preFireDelayMs + dur * 0.92);
+        const exact3dSync = has3dMortarContact || has3dDirectOrMissileContact;
+        const shakeDelayMs = Math.round(preFireDelayMs + dur * (exact3dSync ? 1.0 : 0.92));
         // Damped camera shake / micro-jolt synced strictly to shell arrival (maxDrift = 0):
-        // Cruise Missile (0.95) > Artillery (0.56) > Tank/ATGM micro-jolt (0.24) > Heavy Autocannon (0.14)
         if (isMissile) {
-          pendingHeavyShake = { intensity: 0.95, durationMs: 520, delayMs: shakeDelayMs };
-        } else if (isArc || ['art', 'mrl', 'mor'].includes(ev.spriteType)) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.56) {
-            pendingHeavyShake = { intensity: 0.56, durationMs: 320, delayMs: shakeDelayMs };
+          if (!has3dDirectOrMissileContact) {
+            pendingHeavyShake = { intensity: 0.112, durationMs: 340, delayMs: shakeDelayMs };
+          }
+        } else if (isMortar) {
+          if (!has3dMortarContact && (!pendingHeavyShake || pendingHeavyShake.intensity < 0.048)) {
+            pendingHeavyShake = { intensity: 0.048, durationMs: 160, delayMs: shakeDelayMs };
+          }
+        } else if (isArc || ['art', 'mrl'].includes(ev.spriteType)) {
+          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.088) {
+            pendingHeavyShake = { intensity: 0.088, durationMs: 220, delayMs: shakeDelayMs };
           }
         } else if (isTankOrAtgm) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.24) {
-            pendingHeavyShake = { intensity: 0.24, durationMs: 175, delayMs: shakeDelayMs };
+          if (!has3dDirectOrMissileContact && (!pendingHeavyShake || pendingHeavyShake.intensity < 0.068)) {
+            pendingHeavyShake = { intensity: 0.068, durationMs: 175, delayMs: shakeDelayMs };
           }
         } else if (isAutocannon) {
-          if (!pendingHeavyShake || pendingHeavyShake.intensity < 0.14) {
-            pendingHeavyShake = { intensity: 0.14, durationMs: 135, delayMs: shakeDelayMs };
+          if (!has3dDirectOrMissileContact && (!pendingHeavyShake || pendingHeavyShake.intensity < 0.035)) {
+            pendingHeavyShake = { intensity: 0.035, durationMs: 120, delayMs: shakeDelayMs };
           }
         }
         this.animations.push({
@@ -3972,17 +4030,24 @@ export class Renderer {
         const penDelayMs = hasFixedImpact ? Math.round(fixedImpactMs * 0.55) : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.45) : 35);
         this.renderer3d?.spawnPenetrationSparks3D?.(ev.x, ev.y, ev.fromX, ev.fromY, ev.kind, penDelayMs);
       } else if (ev.type === 'crit_wounded') {
-        const cwDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        if (deferDamageToContact) continue;
+        const exactC = has3dMortarContact || has3dDirectOrMissileContact;
+        const cwDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * (exactC ? 1.0 : 0.92)) : 0);
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.crit_wounded_float', { n: ev.turns || 2 }), '#f87171', cwDelay, 2400);
       } else if (ev.type === 'bleeding_inflicted') {
-        const blDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+        if (deferDamageToContact) continue;
+        const exactB = has3dMortarContact || has3dDirectOrMissileContact;
+        const blDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * (exactB ? 1.0 : 0.92)) : 0);
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'combat.bleeding_float'), '#fb7185', blDelay, 1900);
       } else if (ev.type === 'explosion') {
-        if (isHqArtySalvo) continue;
+        if (isHqArtySalvo || isHqCruiseMissile) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         if (!fpv3dActive && !skipGenericProjectile) {
-          const expDelayMs = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
-          this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
+          const exactE = has3dMortarContact || has3dDirectOrMissileContact;
+          const expDelayMs = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * (exactE ? 1.0 : 0.92)) : 0);
+          if (!exactE) {
+            this.renderer3d?.spawnExplosion3D(ev.x, ev.y, ev.scale || 1, false, expDelayMs);
+          }
           this.animations.push({
             kind: 'delayed_explosion',
             x: ev.x,
@@ -3996,6 +4061,7 @@ export class Renderer {
           });
         }
       } else if (ev.type === 'damage') {
+        if (deferDamageToContact) continue;
         const fpv3dActive = Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.());
         const rep = ev.impactReport || null;
         const isFpvDamage = Boolean(
@@ -4004,8 +4070,9 @@ export class Renderer {
           rep?.attackerSprite === 'fpv' ||
           rep?.attackerSprite === 'fpv_fiber'
         );
-        const delay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
-        if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive && !skipGenericProjectile) {
+        const exactD = has3dMortarContact || has3dDirectOrMissileContact;
+        const delay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * (exactD ? 1.0 : 0.92)) : 0);
+        if (ev.killed && ev.x !== undefined && ev.y !== undefined && !fpv3dActive && !skipGenericProjectile && (!exactD || rep?.archetype === 'vehicle')) {
           this.renderer3d?.spawnExplosion3D(ev.x, ev.y, 1.35, rep?.archetype === 'vehicle', delay);
         }
         const rawDmg = Number(ev.amount ?? ev.damage ?? 0);
@@ -4023,9 +4090,10 @@ export class Renderer {
           });
         }
         if (dmgVal > 0 && ev.x !== undefined && ev.y !== undefined && !fpv3dActive) {
+          const hpLbl = t(lang, 'hud6a.hp_unit');
           const hpTxt = ev.killed
-            ? `-${dmgVal} HP ✕`
-            : `-${dmgVal} HP`;
+            ? `-${dmgVal} ${hpLbl} ✕`
+            : `-${dmgVal} ${hpLbl}`;
           this._pushDedupedFloatingText({
             kind: 'damage_hp',
             x: ev.x,
@@ -4089,8 +4157,10 @@ export class Renderer {
           }
         }
       } else if (ev.type === 'suppress') {
+        if (deferDamageToContact) continue;
         if (ev.x !== undefined && ev.y !== undefined && !Boolean(this._is3dActive && this.renderer3d?.isFpvCamActive?.())) {
-          const supDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * 0.92) : 0);
+          const exactS = has3dMortarContact || has3dDirectOrMissileContact;
+          const supDelay = hasFixedImpact ? fixedImpactMs : (projectileEndMs > 0 ? Math.round(projectileEndMs * (exactS ? 1.0 : 0.92)) : 0);
           this.spawnUnitReaction(ev.x, ev.y, 'suppressed', lang, supDelay);
         }
       } else if (ev.type === 'miss') {
@@ -4121,6 +4191,16 @@ export class Renderer {
         this.spawnFloatingText(ev.x, ev.y, t(lang, 'hq.airdef_intercept'), '#bae6fd', 260);
       } else if (ev.type === 'jam') {
         this._ewGlitchMs = 1350;
+        if (ev.jammedCrash && ev.fromX !== undefined && ev.fromY !== undefined && this.renderer3d?.available) {
+          const jamDist = Math.hypot((ev.x ?? ev.fromX) - ev.fromX, (ev.y ?? ev.fromY) - ev.fromY);
+          this.renderer3d.recordUnitFire(ev.unitId, ev.fromX, ev.fromY, ev.x ?? ev.fromX, ev.y ?? ev.fromY, {
+            warhead: 'top_attack',
+            spriteType: 'fpv',
+            jammedCrash: true,
+            immediate: true,
+            flightDurationMs: Math.round(clamp(980 + jamDist * 55, 1020, 1420))
+          });
+        }
         this.animations.push({
           kind: 'emp_ring',
           x: ev.x,
@@ -4181,13 +4261,14 @@ export class Renderer {
         const mineDmg = Number.isFinite(rawMineDmg) ? Math.max(0, Math.round(rawMineDmg)) : 0;
         const hasPairedDmg = events.some((other) => other && other.type === 'damage' && other.x === ev.x && other.y === ev.y && (other.amount || other.damage || 0) > 0);
         if (mineDmg > 0 && !hasPairedDmg) {
+          const mineHpLbl = t(lang, 'hud6a.hp_unit');
           this._pushDedupedFloatingText({
             kind: 'damage_hp',
             x: ev.x,
             y: ev.y,
             gx: ev.x,
             gy: ev.y,
-            text: ev.killed ? `-${mineDmg} HP ✕` : `-${mineDmg} HP`,
+            text: ev.killed ? `-${mineDmg} ${mineHpLbl} ✕` : `-${mineDmg} ${mineHpLbl}`,
             severity: ev.killed ? 'kill' : 'hit',
             color: ev.killed ? '#fecaca' : '#fff1f2',
             borderColor: ev.killed ? '#ef4444' : '#f97316',
@@ -4252,8 +4333,8 @@ export class Renderer {
     if (!text) return false;
     const s = String(text).trim();
     if (!s) return false;
-    if (/^[-−–+]?\s*0+(?:[.,]0+)?\s*HP(?:\s*✕)?$/i.test(s)) return true;
-    const dmgOnlyMatch = s.match(/^[-−–]\s*(\d+(?:[.,]\d+)?)\s*HP(?:\s*✕)?$/i);
+    if (/^[-−–+]?\s*0+(?:[.,]0+)?\s*(?:HP|ОЗ|БРОНЯ)(?:\s*✕)?$/i.test(s)) return true;
+    const dmgOnlyMatch = s.match(/^[-−–]\s*(\d+(?:[.,]\d+)?)\s*(?:HP|ОЗ|БРОНЯ)(?:\s*✕)?$/i);
     if (dmgOnlyMatch) {
       const val = Math.round(Number(dmgOnlyMatch[1].replace(',', '.')));
       if (!Number.isFinite(val) || val <= 0) return true;
@@ -4267,7 +4348,7 @@ export class Renderer {
     const cleanText = String(entry.text || '').trim();
     if (!cleanText || this._isZeroHpPopupText(cleanText)) return;
     if (entry.kind === 'damage_hp') {
-      const hpMatch = cleanText.match(/[-−–]?\s*(\d+(?:[.,]\d+)?)\s*HP/i);
+      const hpMatch = cleanText.match(/[-−–]?\s*(\d+(?:[.,]\d+)?)\s*(?:HP|ОЗ|БРОНЯ)/i);
       const hpVal = hpMatch ? Math.round(Number(hpMatch[1].replace(',', '.'))) : 0;
       if (!Number.isFinite(hpVal) || hpVal <= 0) return;
     }
@@ -4718,8 +4799,9 @@ export class Renderer {
     const baseLbl = String(label || (lang === 'en' ? 'AMBUSH INTERCEPT' : 'ПЕРЕХВАТ ЗАСАДЫ')).trim().replace(/^◈\s*/, '');
     let text = `◈ ${baseLbl}`;
     if (Number.isFinite(dmg)) {
+      const ambHpLbl = t(lang, 'hud6a.hp_unit');
       text = dmg > 0
-        ? `◈ ${baseLbl} · -${Math.round(dmg)} HP`
+        ? `◈ ${baseLbl} · -${Math.round(dmg)} ${ambHpLbl}`
         : `◈ ${baseLbl} · ${lang === 'en' ? 'NO DMG' : 'БЕЗ УРОНА'}`;
     }
     // Stage 2.23r: Directional ambush/incoming-fire arrow vectors (`this._ambushCues`) are disabled;
@@ -4866,15 +4948,24 @@ export class Renderer {
 
     // Stage 2.21 Node 2.1: Instant frame-0 2D/canvas PiP for 82mm Mortar Salvo (`ЗАЛП МН`, 820ms fall to impact, 0 dead wait!)
     if (mode === 'mortar_salvo' || spec.forceCanvasPip) {
+      const pipDurMs = Number(spec.durationMs) || (mode === 'mortar_salvo' ? 1120 : 1720);
       this._pipState = {
         ...spec,
         mode,
         lang,
         elapsed: 0,
-        durationMs: Number(spec.durationMs) || (mode === 'mortar_salvo' ? 1120 : 1720),
+        duration: pipDurMs,
+        durationMs: pipDurMs,
         seed: ((spec.toX || 0) * 31 + (spec.toY || 0) * 17) & 0xFFFF
       };
-      if (this.pipWrap) this.pipWrap.classList.remove('hidden');
+      if (this.pipWrap) {
+        if (this._is3dActive && mode === 'mortar_salvo') {
+          // Stage 5.4a: Keep 3D mortar viewport clean without premature top-right PiP box colliding with minimap!
+          this.pipWrap.classList.add('hidden');
+        } else {
+          this.pipWrap.classList.remove('hidden');
+        }
+      }
       if (this.pipTitleEl) {
         this.pipTitleEl.textContent = mode === 'mortar_salvo'
           ? (lang === 'en' ? 'MORTAR SALVO · 82MM' : 'ЗАЛП МН · 82-ММ')
@@ -5100,36 +5191,111 @@ export class Renderer {
         domFlags.fpvActive = fpvActive;
         if (this._domGameScreen) this._domGameScreen.classList.toggle('fpv3d-active', fpvActive);
       }
-      ctx.save();
-      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      ctx.clearRect(0, 0, W, H);
-      if (fpv3d) {
-        this._renderInWorldFpvHud(ctx, W, H, fpv3d, timeSec);
-      } else if (flyStaged) {
-        this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, false);
-        this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
-      } else {
-        this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
-        this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
-        const ewIntensity = this._computeEwInterference(state);
-        if (ewIntensity > 0) {
-          this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+      let skippedStationary2dHud = false;
+      if (!fpv3d && !flyStaged && !flyActive && (state.weather || 'clear') === 'clear') {
+        const ewCheck = this._computeEwInterference(state);
+        const showDbgCheck = this._isDebugOverlayEnabled();
+        let hasLive2dTransient = Boolean(
+          ewCheck > 0 ||
+          showDbgCheck ||
+          this._tacticalAlert ||
+          uiState?.cinemaDemoActive ||
+          uiState?.isPanorama ||
+          (this.floatingTexts && this.floatingTexts.length > 0) ||
+          (this.animations && this.animations.length > 0) ||
+          (this.contactReveals && this.contactReveals.length > 0) ||
+          (this.supplyArcs && this.supplyArcs.length > 0) ||
+          (this.renderer3d?._unitMarches && this.renderer3d._unitMarches.size > 0) ||
+          (this.renderer3d?._satRevealWave) ||
+          (state.hoverTile && this.renderer3d?._isMapPointerHoverActive?.(state, uiState))
+        );
+        if (!hasLive2dTransient && Array.isArray(this._calloutPool)) {
+          for (let ci = 0; ci < this._calloutPool.length; ci++) {
+            if (this._calloutPool[ci]?.active) { hasLive2dTransient = true; break; }
+          }
         }
-        const showDebugOsd = this._isDebugOverlayEnabled();
-        if (!isDemoNow && showDebugOsd) {
-          this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
+        if (!hasLive2dTransient && Array.isArray(this._hitMarkers)) {
+          for (let hi = 0; hi < this._hitMarkers.length; hi++) {
+            if (this._hitMarkers[hi]?.active) { hasLive2dTransient = true; break; }
+          }
+        }
+        const isSqNow2d = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
+        if (!hasLive2dTransient && isSqNow2d && (this.renderer3d?.getActiveAmbushFacadeAnchorCount?.() || 0) > 0) {
+          hasLive2dTransient = true;
+        }
+        const vp = this.renderer3d?.camera?.vpMat;
+        if (!hasLive2dTransient && vp) {
+          let h2d = 2166136261;
+          for (let mi = 0; mi < 16; mi++) {
+            h2d = Math.imul(h2d ^ Math.round(vp[mi] * 4000), 16777619);
+          }
+          h2d = Math.imul(h2d ^ ((W << 12) | H), 16777619);
+          h2d = Math.imul(h2d ^ ((state.turn || 0) * 131 + (state.selectedUnitId ?? -1) * 17 + (isSqNow2d ? 97 : 0)), 16777619);
+          h2d = Math.imul(h2d ^ ((uiState?.globalCutawayActive ? 53 : 0) + (state.lang === 'en' ? 29 : 0) + (state.activeTeam === 'player' ? 11 : 0)), 16777619);
+          const actStr = state.activeActionMode || 'normal';
+          h2d = Math.imul(h2d ^ (actStr.charCodeAt(0) + actStr.length * 37), 16777619);
+          const wpnStr = uiState?.assaultWeaponMode || 'mg';
+          h2d = Math.imul(h2d ^ (wpnStr.charCodeAt(0) * 71), 16777619);
+          const uArr = state.units || [];
+          for (let ui = 0; ui < uArr.length; ui++) {
+            const uu = uArr[ui];
+            if (!uu || !uu.alive || uu.embarkedInId != null) continue;
+            const visOv = uiState?.visualHpOverrides?.get?.(uu.uid);
+            const effHp = visOv ? Math.round(visOv.hp || 0) : Math.round(uu.hp || 0);
+            const uPack = ((uu.uid & 255) << 20) | ((uu.x & 63) << 14) | ((uu.y & 63) << 8) | ((effHp & 127) << 1) | ((uu.ap || 0) > 0 ? 1 : 0);
+            h2d = Math.imul(h2d ^ uPack, 16777619);
+            const uFlags = (uu.spotted ? 1 : 0) | (uu.entrenched ? 2 : 0) | (uu.suppressed ? 4 : 0) | (uu.defending ? 8 : 0);
+            h2d = Math.imul(h2d ^ uFlags, 16777619);
+          }
+          h2d = h2d >>> 0;
+          if (this._last2dHudStaticHashValid && this._last2dHudStaticHash === h2d) {
+            skippedStationary2dHud = true;
+            this._2dHudDirtySkipCount = (this._2dHudDirtySkipCount || 0) + 1;
+          } else {
+            this._last2dHudStaticHash = h2d;
+            this._last2dHudStaticHashValid = true;
+          }
         } else {
-          this._lastUavTelemetryRect = null;
-          this._lastBottomLeftStamp = '';
-          if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.uavTelemetryRect = null;
+          this._last2dHudStaticHashValid = false;
         }
-        this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
-        if (flyActive) {
-          // Smooth reveal fade-in curtain after troops are on their real combat tiles!
-          this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
-        }
+      } else {
+        this._last2dHudStaticHashValid = false;
       }
-      ctx.restore();
+      if (!skippedStationary2dHud) {
+        if (this.weatherParticles.length > 0 && (state.weather || 'clear') === 'clear') {
+          this.weatherParticles.length = 0;
+        }
+        ctx.save();
+        ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+        ctx.clearRect(0, 0, W, H);
+        if (fpv3d) {
+          this._renderInWorldFpvHud(ctx, W, H, fpv3d, timeSec);
+        } else if (flyStaged) {
+          this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, false);
+          this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
+        } else {
+          this._render3dProjectedHud(ctx, state, uiState, dtMs, timeSec);
+          this._updateAndRenderWeather(ctx, state.weather || 'clear', W, H, dtMs, timeSec, true, isFlir);
+          const ewIntensity = this._computeEwInterference(state);
+          if (ewIntensity > 0) {
+            this._renderEwInterference(ctx, W, H, timeSec, ewIntensity, state.lang || 'ru');
+          }
+          const showDebugOsd = this._isDebugOverlayEnabled();
+          if (!isDemoNow && showDebugOsd) {
+            this._renderUavOsd(ctx, state, W, H, timeSec, isFlir, ewIntensity, true);
+          } else {
+            this._lastUavTelemetryRect = null;
+            this._lastBottomLeftStamp = '';
+            if (this._lastTelemetrySnapshot) this._lastTelemetrySnapshot.uavTelemetryRect = null;
+          }
+          this._renderTacticalAlert(ctx, W, H, dtMs, timeSec);
+          if (flyActive) {
+            // Smooth reveal fade-in curtain after troops are on their real combat tiles!
+            this.renderer3d.flyover?.renderHudOverlay(ctx, W, H, state, this.renderer3d.camera, timeSec);
+          }
+        }
+        ctx.restore();
+      }
     } else {
       if (typeof document !== 'undefined') {
         document.getElementById('btn-skip-flyover')?.classList.add('hidden');
@@ -5905,32 +6071,71 @@ export class Renderer {
     let cbHoverTooltipRendered = '';
     let uniqueContactRevealsRendered = 0;
     const hasSelectedAlly = Boolean(sel && sel.alive && sel.team === 'player' && !uiState.cinemaDemoActive);
-    const markerStats = {
-      visibleEnemies: 0,
-      visibleEnemiesInBuildings: 0,
-      visibleAllies: 0,
-      squadCamAlliedBadgesCount: 0,
-      overviewAlliedBadgesCount: 0,
-      enemyBadges: [],
-      allyTankAmbushPills: 0,
-      holdingPositionBadgesCount: 0,
-      streetOverwatchBadgesCount: 0,
-      spotterMarkedBadgesCount: 0,
-      trophyChargeBadgesCount: 0,
-      veteranRankPlatesCount: 0,
-      goldBorderPlatesCount: 0,
-      dimmedAllyBadges: 0,
-      selectedGoldenRingDrawn: false,
-      selectedChevronDrawn: false,
-      anchorLineDrawn: false,
-      occludedTileOutlinesDrawn: 0,
-      occludedUnitIds: [],
-      unitTypeIconsCount: 0,
-      iconTypesCovered: [],
-      natoBoxIconCount: 0,
-      silhouetteIconTypesCount: 0,
-      iconStyle: 'silhouette'
-    };
+    let markerStats = this._markerStatsScratch;
+    if (!markerStats) {
+      markerStats = {
+        visibleEnemies: 0,
+        visibleEnemiesInBuildings: 0,
+        visibleAllies: 0,
+        squadCamAlliedBadgesCount: 0,
+        overviewAlliedBadgesCount: 0,
+        enemyBadges: [],
+        hqBadges: [],
+        allyTankAmbushPills: 0,
+        holdingPositionBadgesCount: 0,
+        streetOverwatchBadgesCount: 0,
+        spotterMarkedBadgesCount: 0,
+        trophyChargeBadgesCount: 0,
+        veteranRankPlatesCount: 0,
+        goldBorderPlatesCount: 0,
+        dimmedAllyBadges: 0,
+        selectedGoldenRingDrawn: false,
+        selectedChevronDrawn: false,
+        anchorLineDrawn: false,
+        occludedTileOutlinesDrawn: 0,
+        occludedUnitIds: [],
+        unitTypeIconsCount: 0,
+        iconTypesCovered: [],
+        natoBoxIconCount: 0,
+        silhouetteIconTypesCount: 0,
+        iconStyle: 'silhouette'
+      };
+      this._markerStatsScratch = markerStats;
+    } else {
+      markerStats.visibleEnemies = 0;
+      markerStats.visibleEnemiesInBuildings = 0;
+      markerStats.visibleAllies = 0;
+      markerStats.squadCamAlliedBadgesCount = 0;
+      markerStats.overviewAlliedBadgesCount = 0;
+      markerStats.enemyBadges.length = 0;
+      if (markerStats.hqBadges) markerStats.hqBadges.length = 0;
+      markerStats.allyTankAmbushPills = 0;
+      markerStats.holdingPositionBadgesCount = 0;
+      markerStats.streetOverwatchBadgesCount = 0;
+      markerStats.spotterMarkedBadgesCount = 0;
+      markerStats.trophyChargeBadgesCount = 0;
+      markerStats.veteranRankPlatesCount = 0;
+      markerStats.goldBorderPlatesCount = 0;
+      markerStats.dimmedAllyBadges = 0;
+      markerStats.dimmedAllyAlpha = undefined;
+      markerStats.hoveredAllyRestored = false;
+      markerStats.cleanupDimmedBadges = 0;
+      markerStats.exhaustedDimmedBadges = 0;
+      markerStats.bakhmutGraphiteAllyBadgesCount = 0;
+      markerStats.garrisonCoverBadgesCount = 0;
+      markerStats.squadCamWallOccludedEnemyShieldsCulled = 0;
+      markerStats.activeTacticalRingCount = 0;
+      markerStats.selectedGoldenRingDrawn = false;
+      markerStats.selectedChevronDrawn = false;
+      markerStats.anchorLineDrawn = false;
+      markerStats.occludedTileOutlinesDrawn = 0;
+      markerStats.occludedUnitIds.length = 0;
+      markerStats.unitTypeIconsCount = 0;
+      markerStats.iconTypesCovered.length = 0;
+      markerStats.natoBoxIconCount = 0;
+      markerStats.silhouetteIconTypesCount = 0;
+      markerStats.iconStyle = 'silhouette';
+    }
 
     const isSquadCamNow = Boolean(this.renderer3d?.isSquadCamActive?.() || uiState?.squadCamActive);
     const squadBlendNow = typeof this.renderer3d?.getSquadBlend === 'function'
@@ -6194,7 +6399,13 @@ export class Renderer {
     let hovAimFadeX = -99999;
     let hovAimFadeY = -99999;
     if (isSquadCamNow && state.hoverTile && isInBounds(state, state.hoverTile.x, state.hoverTile.y) && typeof this.renderer3d?.projectTileToScreen === 'function') {
-      const hsFade = this.renderer3d.projectTileToScreen(state, state.hoverTile.x, state.hoverTile.y, 0.08);
+      const hsFade = this.renderer3d.projectTileToScreen(
+        state,
+        state.hoverTile.x,
+        state.hoverTile.y,
+        0.08,
+        this._scratchProjFadeSp || (this._scratchProjFadeSp = { x: 0, y: 0, depth: 0, visible: false })
+      );
       if (hsFade) {
         hovAimFadeX = hsFade.x;
         hovAimFadeY = hsFade.y;
@@ -6448,7 +6659,11 @@ export class Renderer {
         : 1.0;
       if (satRevealAlpha < 0.20) continue;
       const tile = getTile(state, u.x, u.y);
-      const visPos = this.renderer3d.getUnitVisualWorldPos?.(state, u);
+      const visPos = this.renderer3d.getUnitVisualWorldPos?.(
+        state,
+        u,
+        this._scratchUnitVisPos5 || (this._scratchUnitVisPos5 = [0, 0, 0, 0, 0])
+      );
       const livePos = this.renderer3d.getUnitLiveTilePos?.(u.uid);
       const isMarchingNow = Boolean(livePos && visPos && (Math.abs(visPos[3] - u.x) > 0.01 || Math.abs(visPos[4] - u.y) > 0.01));
       const isBldg = !isMarchingNow && tile && (tile.type === 'building' || tile.type === 'urban_block' || tile.type === 'ruins');
@@ -6488,6 +6703,7 @@ export class Renderer {
             : def?.chassis === 'air_high' ? 1.95 : def?.chassis === 'air_low' ? 1.38 : (isVehChassis ? 1.04 : 0.94));
       const projX = visPos ? visPos[3] : (livePos ? livePos.x : u.x);
       const projY = visPos ? visPos[4] : (livePos ? livePos.y : u.y);
+      const spScratch = this._scratchProjUnitSp || (this._scratchProjUnitSp = { x: 0, y: 0, depth: 0, visible: false });
       let sp = null;
       if (isPlayerHqBunker && this.renderer3d?.camera?.projectToScreen) {
         const hqMeta = this.renderer3d._hqRigBoundsMeta;
@@ -6502,11 +6718,19 @@ export class Renderer {
         const vwProj = this.renderer3d.viewW || vwSquadBadge;
         const vhProj = this.renderer3d.viewH || vhSquadBadge;
         // Stage 2.65 (?v=265a): Anchor bottom of HP bar rigidly at +0.27m above tent ridge (~14px visual gap on 1080p Overview!)
-        sp = this.renderer3d.camera.projectToScreen(hqWx, hqGy + tentTopY + 0.27, hqWz, vwProj, vhProj);
-        const spTop = this.renderer3d.camera.projectToScreen(hqWx, hqGy + tentTopY, hqWz, vwProj, vhProj);
+        const rawHqSp = this.renderer3d.camera.projectToScreen(hqWx, hqGy + tentTopY + 0.27, hqWz, vwProj, vhProj, spScratch);
+        sp = (rawHqSp && rawHqSp.visible) ? rawHqSp : null;
+        const spTop = this.renderer3d.camera.projectToScreen(
+          hqWx,
+          hqGy + tentTopY,
+          hqWz,
+          vwProj,
+          vhProj,
+          this._scratchProjTentTopSp || (this._scratchProjTentTopSp = { x: 0, y: 0, depth: 0, visible: false })
+        );
         if (spTop && spTop.visible) hqDomTentTopScreenY = spTop.y;
       } else {
-        sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY);
+        sp = this.renderer3d.projectTileToScreen(state, projX, projY, liftY, spScratch);
       }
       if (!sp || !sp.visible) continue;
       // Use the entire shield footprint including the HP strip. Resolve a stack
@@ -6532,7 +6756,13 @@ export class Renderer {
         }
       }
       const groundSp = (!isSquadCamNow && !uiState.cinemaDemoActive)
-        ? this.renderer3d.projectTileToScreen(state, projX, projY, 0.03)
+        ? this.renderer3d.projectTileToScreen(
+          state,
+          projX,
+          projY,
+          0.03,
+          this._scratchProjGroundSp || (this._scratchProjGroundSp = { x: 0, y: 0, depth: 0, visible: false })
+        )
         : null;
 
       const isEnemy = u.team !== 'player';
@@ -8101,14 +8331,31 @@ export class Renderer {
     const reconTargetMarkerSnap = null;
 
     // 1a-mine. Pulsing yellow-red "МИНЫ" beacons routed through AABB plate solver!
+    // Queue 12: Cache minefield tile coordinates by scenario/turn/grid so 0-minefield maps (e.g. Bakhmut) skip ctx.measureText & 252-cell scans!
     if (!uiState.cinemaDemoActive && !state.over && Array.isArray(state.grid)) {
-      const mineLbl = t(lang, 'hud.mine_beacon');
-      const mPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
-      ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
-      const mw = Math.ceil(ctx.measureText(mineLbl).width + 14);
-      const mh = 18;
-      for (let gy = 0; gy < state.height; gy++) {
-        for (let gx = 0; gx < state.width; gx++) {
+      const mineCacheKey = `${state.scenarioId || ''}|${state.turn || 0}|${state.stats?.minesPlaced || 0}|${state.stats?.minesTriggered || 0}`;
+      if (this._mineScanCacheKey !== mineCacheKey) {
+        this._mineScanCacheKey = mineCacheKey;
+        const foundMines = this._cachedMineCoords || (this._cachedMineCoords = []);
+        foundMines.length = 0;
+        for (let gy = 0; gy < state.height; gy++) {
+          const rowM = state.grid[gy];
+          if (!rowM) continue;
+          for (let gx = 0; gx < state.width; gx++) {
+            if (rowM[gx]?.type === 'minefield') foundMines.push(gx, gy);
+          }
+        }
+      }
+      const mineCoords = this._cachedMineCoords;
+      if (mineCoords && mineCoords.length > 0) {
+        const mineLbl = t(lang, 'hud.mine_beacon');
+        const mPulse = 0.72 + 0.28 * Math.sin(timeSec * 6.0);
+        ctx.font = 'bold 10.5px system-ui, -apple-system, sans-serif';
+        const mw = Math.ceil(ctx.measureText(mineLbl).width + 14);
+        const mh = 18;
+        for (let mi = 0; mi < mineCoords.length; mi += 2) {
+          const gx = mineCoords[mi];
+          const gy = mineCoords[mi + 1];
           const mt = state.grid[gy]?.[gx];
           if (!mt || mt.type !== 'minefield') continue;
           const visibleMine =
@@ -8487,8 +8734,9 @@ export class Renderer {
           const curDefHp = hovDefUnit ? Math.max(0, Math.round(hovDefUnit.hp || 0)) : null;
           const afterDefHp = curDefHp !== null ? Math.max(0, curDefHp - exactDmg) : null;
           const isBakhmutExact = state.scenarioId === 'bakhmut' && curDefHp !== null;
+          const hovHpLbl = t(lang, 'hud6a.hp_unit');
           const coreStat = isBakhmutExact
-            ? `−${exactDmg} HP (${curDefHp} → ${afterDefHp})${keyEffect ? ` · ${keyEffect}` : ''}`
+            ? `−${exactDmg} ${hovHpLbl} (${curDefHp} → ${afterDefHp})${keyEffect ? ` · ${keyEffect}` : ''}`
             : (keyEffect
               ? t(lang, 'target.hover_compact_effect', { dmg: hovAvail.expectedDamage, effect: keyEffect })
               : t(lang, 'target.hover_compact_plain', { dmg: hovAvail.expectedDamage, hit: hovAvail.hitChance }));
@@ -9671,20 +9919,23 @@ export class Renderer {
     const hudW = this.renderer3d.viewW || this.canvas?.clientWidth || 1280;
     const hudH = this.renderer3d.viewH || this.canvas?.clientHeight || 720;
     let overlapCountFrame = 0;
-    const nextTexts = [];
+    const ftArr = this.floatingTexts;
     const orderBuf = this._ftOrderScratch;
+    let ftWrite = 0;
     let readyN = 0;
-    for (let i = 0; i < this.floatingTexts.length; i++) {
-      const ft = this.floatingTexts[i];
+    for (let i = 0; i < ftArr.length; i++) {
+      const ft = ftArr[i];
       if (!ft || this._isZeroHpPopupText(ft.text)) continue;
       ft.elapsed += dtMs;
       if (ft.elapsed >= ft.duration) continue;
-      nextTexts.push(ft);
+      const keptIdx = ftWrite;
+      ftArr[ftWrite++] = ft;
       if (ft.elapsed < (ft.delay || 0)) continue;
       if (readyN < orderBuf.length) {
-        orderBuf[readyN++] = nextTexts.length - 1;
+        orderBuf[readyN++] = keptIdx;
       }
     }
+    ftArr.length = ftWrite;
     // Deterministic anchor-first ordering: ambush_intercept -> move_halt/ew_jam -> damage_hp -> reactions/other
     // Guarantees "ПЕРЕХВАТ ЗАСАДЫ" holds a rock-solid anchor while "-HP" stacks cleanly >= 37px away even at 0..400ms spawn lag!
     const kindOrderRank = (k) => (
@@ -9695,23 +9946,23 @@ export class Renderer {
     );
     for (let oi = 1; oi < readyN; oi++) {
       const curIdx = orderBuf[oi];
-      const curRank = kindOrderRank(nextTexts[curIdx].kind);
+      const curRank = kindOrderRank(ftArr[curIdx].kind);
       let oj = oi - 1;
-      while (oj >= 0 && kindOrderRank(nextTexts[orderBuf[oj]].kind) > curRank) {
+      while (oj >= 0 && kindOrderRank(ftArr[orderBuf[oj]].kind) > curRank) {
         orderBuf[oj + 1] = orderBuf[oj];
         oj--;
       }
       orderBuf[oj + 1] = curIdx;
     }
     for (let ri = 0; ri < readyN; ri++) {
-      const ft = nextTexts[orderBuf[ri]];
+      const ft = ftArr[orderBuf[ri]];
       const p = clamp((ft.elapsed - (ft.delay || 0)) / Math.max(1, ft.duration - (ft.delay || 0)), 0, 1);
       const fx = ft.x ?? ft.gx;
       const fy = ft.y ?? ft.gy;
       let hasNearbyAmbushBanner = false;
       if (ft.kind === 'damage_hp') {
         for (let ai = 0; ai < readyN; ai++) {
-          const ao = nextTexts[orderBuf[ai]];
+          const ao = ftArr[orderBuf[ai]];
           if (ao && ao !== ft && ao.kind === 'ambush_intercept' && Math.abs((ao.gx ?? ao.x) - fx) <= 2 && Math.abs((ao.gy ?? ao.y) - fy) <= 2) {
             hasNearbyAmbushBanner = true;
             break;
@@ -9913,7 +10164,6 @@ export class Renderer {
       ctx.restore();
     }
     this._lastFloatingOverlapCount = overlapCountFrame;
-    this.floatingTexts = nextTexts;
 
     // 4a-bis. Diegetic 0-GC Micro-Callouts above squads (1.2-1.6s, compact HUD-safe pill!)
     if (Array.isArray(this._calloutPool) && !uiState.cinemaDemoActive && !uiState.isPanorama) {
@@ -10054,11 +10304,16 @@ export class Renderer {
       }
     }
 
-    // Drain blocking animations timer cleanly in 3D mode
-    this.animations = this.animations.filter((a) => {
-      a.elapsed += dtMs;
-      return a.elapsed < a.duration;
-    });
+    // Drain blocking animations timer cleanly in 3D mode (in-place compaction, 0 GC!)
+    if (this.animations.length > 0) {
+      let animWrite = 0;
+      for (let ai = 0; ai < this.animations.length; ai++) {
+        const a = this.animations[ai];
+        a.elapsed += dtMs;
+        if (a.elapsed < a.duration) this.animations[animWrite++] = a;
+      }
+      this.animations.length = animWrite;
+    }
   }
 
   // ── Private Rendering Passes ──
@@ -13076,7 +13331,7 @@ export class Renderer {
 
   _updateAndRenderWeather(ctx, weatherId, W, H, dtMs, timeSec, isHd = false, isFlir = false) {
     if (weatherId === 'clear') {
-      this.weatherParticles = [];
+      if (this.weatherParticles.length > 0) this.weatherParticles.length = 0;
       this._lastWeatherKind = weatherId;
       return;
     }
@@ -13940,8 +14195,14 @@ export class Renderer {
   _updateAndRenderPip(dtMs, timeSec) {
     const pip = this._pipState;
     if (!pip) return;
+    const pipDur = Number(pip.duration || pip.durationMs) || 1120;
     pip.elapsed += dtMs;
-    if (pip.elapsed >= pip.duration) {
+    if (pip.elapsed >= pipDur) {
+      if (typeof pip.onFinish === 'function') {
+        const cb = pip.onFinish;
+        pip.onFinish = null;
+        try { cb(); } catch {}
+      }
       this.hidePipCam();
       return;
     }
@@ -13950,7 +14211,7 @@ export class Renderer {
     const ctx = this.pipCtx;
     const W = this.pipCanvas.width || 280;
     const H = this.pipCanvas.height || 168;
-    const p = clamp(pip.elapsed / pip.duration, 0, 1);
+    const p = clamp(pip.elapsed / pipDur, 0, 1);
 
     ctx.save();
     ctx.clearRect(0, 0, W, H);

@@ -45,10 +45,10 @@ export const SOLDIER_HEAD_GEO_META = Object.freeze({
   smoothNormals: true
 });
 
-// Step 4b: Precomputed deterministic 0-GC per-slot combat role & stride desync tables (no Math.random!)
-const SOLDIER_ROLE_BLADE_YAW = new Float32Array([-0.15, -0.19, -0.11, -0.17, -0.14]);
-const SOLDIER_ROLE_HEAD_YAW = new Float32Array([0.12, -0.18, 0.22, 0.16, -0.15]);
-const SOLDIER_ROLE_WEAPON_PITCH = new Float32Array([0.02, -0.02, -0.085, -0.135, -0.055]);
+// Step 4b + Queue 8/8: Precomputed deterministic 0-GC per-slot combat role & stride desync tables (no Math.random!)
+const SOLDIER_ROLE_BLADE_YAW = new Float32Array([-0.18, -0.24, -0.12, -0.21, -0.15]);
+const SOLDIER_ROLE_HEAD_YAW = new Float32Array([0.18, -0.24, 0.27, -0.20, 0.15]);
+const SOLDIER_ROLE_WEAPON_PITCH = new Float32Array([0.025, -0.025, -0.105, -0.145, -0.060]);
 const SOLDIER_RUN_CADENCE_MUL = new Float32Array([1.00, 0.91, 1.08, 0.95, 1.04, 0.93, 1.06, 0.97]);
 const SOLDIER_RUN_PHASE_OFF = new Float32Array([0.00, 1.18, 2.51, 3.89, 5.14, 0.74, 2.05, 4.47]);
 
@@ -520,8 +520,8 @@ export class MeshBuilder3D {
 
     const ringA = ring(p0, r0, 0);
     const ringB = ring(p1, r1, 0);
-    const colA = shadeCol(col, 0.95);
-    const colB = shadeCol(col, 1.03);
+    const colA = opts.colA || shadeCol(col, 0.95);
+    const colB = opts.colB || shadeCol(col, 1.03);
     for (let i = 0; i < segs; i++) {
       const j = (i + 1) % segs;
       const a0 = ringA[i], a1 = ringA[j], b0 = ringB[i], b1 = ringB[j];
@@ -536,17 +536,22 @@ export class MeshBuilder3D {
 
     // Rounded end caps so joints never show sharp open seams!
     if (!opts.noCaps) {
+      const capA = opts.capA !== false;
+      const capB = opts.capB !== false;
       const tipA = [p0[0] - ax * r0 * 0.72, p0[1] - ay * r0 * 0.72, p0[2] - az * r0 * 0.72];
       const tipB = [p1[0] + ax * r1 * 0.72, p1[1] + ay * r1 * 0.72, p1[2] + az * r1 * 0.72];
       for (let i = 0; i < segs; i++) {
         const j = (i + 1) % segs;
-        this.pushVertex(tipA[0], tipA[1], tipA[2], -ax, -ay, -az, colA, spec, heat);
-        this.pushVertex(ringA[j].p[0], ringA[j].p[1], ringA[j].p[2], ringA[j].n[0], ringA[j].n[1], ringA[j].n[2], colA, spec, heat);
-        this.pushVertex(ringA[i].p[0], ringA[i].p[1], ringA[i].p[2], ringA[i].n[0], ringA[i].n[1], ringA[i].n[2], colA, spec, heat);
-
-        this.pushVertex(tipB[0], tipB[1], tipB[2], ax, ay, az, colB, spec, heat);
-        this.pushVertex(ringB[i].p[0], ringB[i].p[1], ringB[i].p[2], ringB[i].n[0], ringB[i].n[1], ringB[i].n[2], colB, spec, heat);
-        this.pushVertex(ringB[j].p[0], ringB[j].p[1], ringB[j].p[2], ringB[j].n[0], ringB[j].n[1], ringB[j].n[2], colB, spec, heat);
+        if (capA) {
+          this.pushVertex(tipA[0], tipA[1], tipA[2], -ax, -ay, -az, colA, spec, heat);
+          this.pushVertex(ringA[j].p[0], ringA[j].p[1], ringA[j].p[2], ringA[j].n[0], ringA[j].n[1], ringA[j].n[2], colA, spec, heat);
+          this.pushVertex(ringA[i].p[0], ringA[i].p[1], ringA[i].p[2], ringA[i].n[0], ringA[i].n[1], ringA[i].n[2], colA, spec, heat);
+        }
+        if (capB) {
+          this.pushVertex(tipB[0], tipB[1], tipB[2], ax, ay, az, colB, spec, heat);
+          this.pushVertex(ringB[i].p[0], ringB[i].p[1], ringB[i].p[2], ringB[i].n[0], ringB[i].n[1], ringB[i].n[2], colB, spec, heat);
+          this.pushVertex(ringB[j].p[0], ringB[j].p[1], ringB[j].p[2], ringB[j].n[0], ringB[j].n[1], ringB[j].n[2], colB, spec, heat);
+        }
       }
     }
   }
@@ -560,8 +565,8 @@ export class MeshBuilder3D {
     const heat = opts.heat ?? 0.65;
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const rot = (lx, lz) => [lx * c + lz * s, -lx * s + lz * c];
-    const colBot = shadeCol(col, 0.92);
-    const colTop = shadeCol(col, 1.05);
+    const colBot = opts.botCol || shadeCol(col, 0.92);
+    const colTop = opts.topCol || shadeCol(col, 1.05);
     const dy = Math.max(0.001, y1 - y0);
     const slopeX = (rx0 - rx1) / dy;
     const slopeZ = (rz0 - rz1) / dy;
@@ -600,251 +605,520 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Stage 5.4: Resolve crisp matte vertex-color material separation (0 new textures, 0 yellow tint):
-   *   - Ally: muted dusty-olive / winter-khaki uniform + darker contrasting plate/pouches/pack
-   *   - Enemy: restrained cold dark-slate / dusty-earth uniform + darker charcoal gear
-   *   - Shared: matte dark graphite/black weapons, charcoal balaclava & dark matte combat boots
+   * Queue 8/8: Multi-tone matte military vertex-color material separation & baked AO base palette
+   * harmonized 1:1 with T-72B3 & BTR-82A (0 new sampler2D, 0 bare beige mannequin skin, 0 yellow tint):
+   *   - Ally: matte dark army-olive VKPO/Gorka (#2c3528), denser Cordura 6B45 armor/pouches (#394231 / #232920),
+   *           matte charcoal combat boots, tactical gloves, kneepads & enclosed balaclava (#191c1f),
+   *           blued ordnance steel barrels/receivers (#1d2126, spec ~ 0.44..0.52).
+   *   - Enemy: contrasting dark anthracite-slate cold urban camouflage with identical volumetric gear separation.
    */
   _resolveCompactSoldierPalette(pal, opts = {}) {
     const isRed = Boolean(pal?.iff && (pal.iff[0] > pal.iff[2] + 0.14));
     const rawUni = pal?.uniform || pal?.hull || [0.18, 0.21, 0.16];
     const uniLuma = rawUni[0] * 0.30 + rawUni[1] * 0.55 + rawUni[2] * 0.15;
-    const isDarkAssault = !isRed && uniLuma < 0.16;
+    const isDarkAssault = !isRed && (opts.soldierClass === 'assault' || uniLuma < 0.16);
 
-    // Step 4.6: Authentic matte post-Soviet military khaki-olive field uniform (ally) vs dark anthracite-slate urban camo (enemy):
-    //   - Ally: matte khaki-olive uniform, darker plate carrier/rig & helmet, dusty boots, blued-steel weapons, muted natural skin on exposed face/hands
-    //   - Enemy: contrasting dark anthracite-slate / cold urban camouflage for instant IFF separation in combat
     const uniform = isRed
-      ? [0.146, 0.156, 0.174]   // Enemy: dark anthracite-slate cold urban camouflage
+      ? [0.172, 0.186, 0.210]   // Enemy: dark anthracite-slate cold urban camouflage
       : isDarkAssault
-        ? [.241,.285,.186] // Ally assault: matte field dark olive-khaki
-        : [.261,.302,.201]; // Ally line/crew: matte Soviet field khaki-olive
+        ? [0.228, 0.274, 0.188] // Ally assault: matte dark army-olive VKPO/Gorka (#2c3528 calibrated for PBR alley shadow 22..32!)
+        : [0.242, 0.290, 0.200]; // Ally line/MG: matte field dark olive-khaki
     const pants = isRed
-      ? shadeCol(uniform, 0.68)
-      : [.223,.265,.172];  // Ally field khaki-olive trousers with subtle dust
+      ? [0.148, 0.160, 0.182]
+      : [0.210, 0.252, 0.174];  // Volumetric VKPO/Gorka field trousers
     const plate = isRed
-      ? [0.096, 0.104, 0.116]   // Enemy dark charcoal plate carrier
-      : [.144,.178,.117];  // Ally darker tactical rig / armored vest contrasting cleanly over uniform
+      ? [0.118, 0.128, 0.146]   // Enemy charcoal-slate 6B45 plate carrier
+      : [0.276, 0.322, 0.220];  // Ally olive-Cordura 6B45 plate carrier (#394231 contrasting cleanly over Gorka jacket)
     const pouch = isRed
-      ? [0.112, 0.120, 0.132]
-      : [.091,.10,.088];  // Ally matte olive-khaki magazine pouches
+      ? [0.136, 0.148, 0.166]
+      : [0.166, 0.198, 0.138];  // Dense dark-olive Cordura pouches & webbing (#232920 w/ 0.56 inter-pouch AO)
     const pack = isRed
-      ? [0.124, 0.132, 0.146]
-      : [.168,.19,.134];  // Ally compact khaki-olive assault pack
+      ? [0.152, 0.164, 0.184]
+      : [0.254, 0.296, 0.204];  // Compact assault pack / buttpack contrasting cleanly over backplate
     const helmet = isRed
-      ? [0.118, 0.126, 0.142]
-      : [.134,.165,.109];  // Ally darker matte olive-khaki combat helmet dome
-    const belt = [0.072, 0.070, 0.062];
-    // Dusty dark combat boots ("берцы") — grounded natural road-dust tone (brightBootVertsCount === 0!)
-    const boot = isRed ? [0.088, 0.080, 0.066] : [.088,.094,.091];
-    const sole = [0.044, 0.042, 0.038];
-    const knee = [0.078, 0.080, 0.068];
-    const glove = isRed ? [0.076, 0.080, 0.086] : [0.275, 0.208, 0.162]; // Muted natural skin tone on exposed hands (ally)
-    const balaclava = isRed ? [0.082, 0.086, 0.094] : [0.315, 0.238, 0.184]; // Natural muted skin tone on open face (ally)
-    const goggle = isRed ? [0.072, 0.058, 0.054] : [0.054, 0.062, 0.060];
-    const headset = [0.082, 0.086, 0.084];
-    const gunMetal = [.118,.133,.149];
-    const gunPoly = [0.096, 0.102, 0.108];
-    const gunSteel = [0.208, 0.218, 0.232];
+      ? [0.142, 0.156, 0.178]
+      : [0.236, 0.280, 0.192];  // 6B47 matte dark-olive cloth helmet cover
+    const belt = [0.086, 0.090, 0.082];
+    // Matte charcoal military boots ("берцы"), gloves, kneepads & enclosed balaclava (#191c1f, brightBootVertsCount === 0!)
+    const boot = isRed ? [0.082, 0.080, 0.076] : [0.080, 0.084, 0.088];
+    const bootDust = isRed ? [0.096, 0.092, 0.086] : [0.096, 0.098, 0.094];
+    const sole = [0.044, 0.046, 0.048];
+    const knee = [0.106, 0.114, 0.122];
+    const glove = isRed ? [0.094, 0.100, 0.108] : [0.098, 0.106, 0.112];
+    const balaclava = isRed ? [0.102, 0.108, 0.118] : [0.108, 0.120, 0.114];
+    const shroud = [0.082, 0.090, 0.098];
+    const goggleFrame = [0.078, 0.084, 0.092];
+    const goggle = isRed ? [0.056, 0.048, 0.054] : [0.046, 0.064, 0.078];
+    const headset = [0.104, 0.112, 0.110];
+    const gunMetal = [0.126, 0.140, 0.156];  // Blued ordnance steel receiver (#1d2126)
+    const gunPoly = [0.088, 0.094, 0.102];   // Dark polymer grip / stock / handguard
+    const plumMag = isRed ? [0.092, 0.096, 0.104] : [0.124, 0.088, 0.098]; // Dark plum/black 5.45 AK magazine
+    const gunSteel = [0.188, 0.204, 0.224];  // Cold metallic barrel / gas tube / DTK
+    const pkmWood = isRed ? [0.118, 0.110, 0.106] : [0.225, 0.138, 0.092];
+    const pkmBox = isRed ? [0.132, 0.148, 0.142] : [0.178, 0.228, 0.146];  // Green 100-rd stamped metal PKM box
+    const brassBelt = [0.46, 0.38, 0.19];    // 7.62x54R cartridge belt glint (r < 0.55 -> 0 yellow warning!)
     const iff = pal?.iff ? shadeCol(pal.iff, 0.68) : [0.22, 0.36, 0.48];
     return {
       isRed, isDarkAssault, uniform, pants, plate, pouch, pack, helmet,
-      belt, boot, sole, knee, glove, balaclava, goggle, headset, gunMetal, gunPoly, gunSteel, iff
+      belt, boot, bootDust, sole, knee, glove, balaclava, shroud, goggleFrame,
+      goggle, headset, gunMetal, gunPoly, plumMag, gunSteel, pkmWood, pkmBox, brassBelt, iff
     };
   }
 
   /**
-   * Compact dark matte tactical combat boot seated strictly flush on `soleY` (0 floating gap, 0 bright verts!).
-   * 12 tris per boot (crisp tapered combat boot with dark vulcanized sole gradient).
+   * Queue 8/8: Sculpted tall military combat boot ("берцы") seated strictly flush on `soleY`
+   * (0 floating gap, 0 vertices below soleY, brightBootVertsCount === 0!).
+   * Distinct lugged sole, heel step, reinforced rounded toe cap, high laced ankle shaft & dusty ground contact AO.
    */
   addCombatBoot3D(cx, soleY, cz, yaw, scale, bootCol, soleCol) {
     const c = Math.cos(yaw), s = Math.sin(yaw);
     const L = (lx, ly, lz) => [cx + (lx * c + lz * s) * scale, soleY + ly * scale, cz + (-lx * s + lz * c) * scale];
-    // Single grounded dark matte combat boot (bottom strictly at soleY = 0.000, sleek anatomical width, 10 tris)
-    this.addBox(...L(0.010, 0.014, 0.0), 0.066 * scale, 0.028 * scale, 0.032 * scale, bootCol, {
+    const dustUpper = shadeCol(bootCol, 1.10);
+    const deepCrease = shadeCol(bootCol, 0.68);
+    // 1. Vulcanized lugged outsole & heel block seated strictly at y = soleY (0.000 .. +0.008*scale)
+    this.addBox(...L(0.011, 0.004, 0.0), 0.074 * scale, 0.008 * scale, 0.035 * scale, soleCol, {
       rotY: yaw,
-      taperTopX: 0.66,
-      taperTopZ: 0.76,
-      shiftTopX: -0.008 * scale,
-      topCol: bootCol,
+      taperTopX: 0.96,
+      taperTopZ: 0.96,
+      topCol: deepCrease,
+      sideCol: soleCol,
+      sideBotCol: soleCol,
+      noBottom: true,
+      spec: 0.05,
+      heat: 0.18
+    });
+    // Defined rear heel block step
+    this.addBox(...L(-0.015, 0.008, 0.0), 0.024 * scale, 0.008 * scale, 0.034 * scale, soleCol, {
+      rotY: yaw,
+      noBottom: true,
+      noTop: true,
+      spec: 0.05,
+      heat: 0.18
+    });
+    // 2. Sculpted boot vamp & reinforced rounded toe cap (y = 0.007 .. 0.025*scale)
+    this.addBox(...L(0.013, 0.016, 0.0), 0.070 * scale, 0.018 * scale, 0.033 * scale, bootCol, {
+      rotY: yaw,
+      taperTopX: 0.72,
+      taperTopZ: 0.84,
+      shiftTopX: -0.010 * scale,
+      topCol: dustUpper,
       sideCol: bootCol,
       sideBotCol: soleCol,
-      botCol: soleCol,
       noBottom: true,
-      spec: 0.06,
+      spec: 0.08,
       heat: 0.24
     });
+    // Rounded toe cap nose
+    this.addBox(...L(0.038, 0.013, 0.0), 0.022 * scale, 0.013 * scale, 0.029 * scale, dustUpper, {
+      rotY: yaw,
+      taperTopX: 0.65,
+      taperTopZ: 0.76,
+      sideBotCol: soleCol,
+      noBottom: true,
+      spec: 0.10,
+      heat: 0.22
+    });
+    // 3. Tall 8-sided laced combat ankle shaft rising into bloused trouser cuff (y = 0.020 .. 0.046*scale)
+    this.addEllipticalFrustum(
+      ...L(-0.003, 0.021, 0.0), 0.0178 * scale, 0.0168 * scale,
+      ...L(-0.002, 0.046, 0.0), 0.0166 * scale, 0.0160 * scale,
+      yaw, 8, bootCol, { noCaps: true, botCol: deepCrease, spec: 0.07, heat: 0.28 }
+    );
   }
 
   /**
-   * Stage 5.5 + Step 4a: Single rigid hip-pivoted leg sub-mesh (`legL` / `legR`) combining lean athletic thigh,
-   * low-profile kneepad, tapered shin & grounded dark matte combat boot ("берцы") rooted at hip joint `[0, 0, 0]`.
-   * Sole bottom lies strictly at `y = -hipY * scale` (so world groundY === 0.000, brightBootVertsCount === 0!).
-   * 34 tris per leg sub-mesh.
+   * Queue 8/8: Volumetric joint-sealed hip-pivoted leg sub-mesh (`legL` / `legR`) rooted at hip `[0, 0, 0]`:
+   *   - Spherical hip joint dome w/ 0.58 groin vertex AO (zero gap at hip during sprint/kneel!)
+   *   - Volumetric 8-segment VKPO/Gorka thigh (0.15..0.17m human width) with tailored cloth fold bulge
+   *   - Sealed spherical knee bridge + sculpted dark-graphite tactical kneepad & rear strap
+   *   - 8-segment bloused trouser shin overhanging tall laced combat boot seated strictly at `y = -hipY * scale`.
    */
   addSoldierFullLeg3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
     const p = this._resolveCompactSoldierPalette(pal, opts);
     const isCombatCrouch = Boolean(opts.combatCrouch);
-    // Athletic ~50.5% leg ratio with natural tactical knee bend and sole strictly flush at y = 0.000!
     const crouchHip = COMPACT_SOLDIER_METRICS.crouchHipY || 0.212;
-    const kneeX = (isCombatCrouch ? 0.044 : 0.011) * s;
+    const strideShift = (opts.legOffsetX || 0) * s;
+    const kneeX = (isCombatCrouch ? 0.045 : 0.013) * s + strideShift * 0.65;
     const kneeY = -(isCombatCrouch ? 0.104 : COMPACT_SOLDIER_METRICS.thighLen) * s;
-    const ankX = (isCombatCrouch ? -0.008 : -0.004) * s;
-    const ankY = -(isCombatCrouch ? 0.186 : (COMPACT_SOLDIER_METRICS.thighLen + 0.115)) * s;
+    const ankX = (isCombatCrouch ? -0.007 : -0.004) * s + strideShift;
+    const ankY = -(isCombatCrouch ? 0.178 : (COMPACT_SOLDIER_METRICS.thighLen + 0.108)) * s;
     const soleY = -(isCombatCrouch ? crouchHip : COMPACT_SOLDIER_METRICS.hipY) * s;
-    // 1. 4-sided lean tapered thigh from hip [0,0,0] forward to bent knee (8 tris)
-    this.addEllipticalFrustum(
-      kneeX, kneeY, 0.0, 0.0185 * s, 0.0185 * s,
-      0.0, 0.0, 0.0, 0.0245 * s, 0.0230 * s,
-      0, 4, p.pants, { noCaps: true, spec: 0.03, heat: 0.64 }
+
+    const pantsAoGroin = shadeCol(p.pants, 0.58);
+    const pantsMid = p.pants;
+    const pantsFoldHi = shadeCol(p.pants, 1.06);
+    const pantsCreaseAo = shadeCol(p.pants, 0.64);
+
+    // 1. Rounded 8-seg hip joint dome + 2-stage VKPO/Gorka thigh (~0.165m human thigh width, tailored fold & groin AO)
+    this.addSmoothCapsule(
+      [0.0, 0.002 * s, 0.0],
+      [kneeX * 0.52 + 0.003 * s, kneeY * 0.48, 0.0],
+      0.0260 * s, 0.0270 * s, 8, pantsMid,
+      { colA: pantsAoGroin, colB: pantsFoldHi, capA: true, capB: false, spec: 0.035, heat: 0.64 }
     );
-    // 2. Low-profile dark hard-shell kneepad at bent knee joint (8 tris)
-    this.addBox(kneeX + 0.011 * s, kneeY - 0.003 * s, 0.0, 0.012 * s, 0.028 * s, 0.023 * s, p.knee, {
-      rotZ: isCombatCrouch ? -0.22 : -0.10, taperTopX: 0.72, taperBotX: 0.74, noBottom: true, noTop: true, spec: 0.08
+    this.addSmoothCapsule(
+      [kneeX * 0.52 + 0.003 * s, kneeY * 0.48, 0.0],
+      [kneeX, kneeY, 0.0],
+      0.0270 * s, 0.0216 * s, 8, pantsMid,
+      { colA: pantsFoldHi, colB: pantsCreaseAo, capA: false, capB: true, spec: 0.035, heat: 0.64 }
+    );
+    // Outer thigh cargo pocket relief on VKPO trousers
+    const cargoSide = (opts.legSideSign || 1);
+    this.addBox((kneeX * 0.48), (kneeY * 0.48) + 0.004 * s, cargoSide * 0.0235 * s, 0.026 * s, 0.036 * s, 0.008 * s, shadeCol(p.pants, 0.84), {
+      rotZ: isCombatCrouch ? -0.34 : -0.09,
+      taperTopX: 0.88,
+      noBottom: true,
+      spec: 0.04,
+      heat: 0.62
     });
-    // 3. 4-sided lean tapered shin angled back from knee down into dark boot cuff (8 tris)
-    this.addEllipticalFrustum(
-      ankX, ankY, 0.0, 0.0145 * s, 0.0145 * s,
-      kneeX, kneeY, 0.0, 0.0190 * s, 0.0180 * s,
-      0, 4, p.pants, { noCaps: true, spec: 0.03, heat: 0.60 }
+
+    // 2. Sculpted dark-graphite hard-shell tactical kneepad & retention strap
+    const kpRotZ = isCombatCrouch ? -0.24 : -0.10;
+    this.addBox(kneeX + 0.015 * s, kneeY - 0.002 * s, 0.0, 0.016 * s, 0.036 * s, 0.033 * s, p.knee, {
+      rotZ: kpRotZ,
+      taperTopX: 0.78,
+      taperTopZ: 0.86,
+      topCol: shadeCol(p.knee, 1.18),
+      sideBotCol: shadeCol(p.knee, 0.72),
+      spec: 0.14,
+      heat: 0.36
+    });
+    this.addCylinder(kneeX - 0.001 * s, kneeY - 0.002 * s, 0.0, 0.0218 * s, 0.0218 * s, 0.011 * s, 'y', 8, p.belt, {
+      rotZ: kpRotZ,
+      noCaps: true,
+      spec: 0.06
+    });
+
+    // 3. Volumetric 2-stage 8-seg bloused Gorka shin overhanging combat boot collar with dusty road-grime & under-cuff AO
+    // Note: keep cuffY >= soleY + 0.050*s and lower cuff luma <= 0.125 so brightBootVerts (wy < 0.045 && lum > 0.14) === 0!
+    const cuffX = ankX + (kneeX - ankX) * 0.18;
+    const cuffY = soleY + 0.052 * s;
+    const pantsDustLow = shadeCol(p.pants, 0.52);
+    this.addSmoothCapsule(
+      [kneeX, kneeY - 0.001 * s, 0.0],
+      [cuffX, cuffY, 0.0],
+      0.0214 * s, 0.0202 * s, 8, pantsMid,
+      { colA: pantsCreaseAo, colB: pantsDustLow, capA: true, capB: false, spec: 0.035, heat: 0.60 }
     );
-    // 4. Grounded dark matte combat boot ("берцы") seated strictly flush at soleY (10 tris)
+    this.addEllipticalFrustum(
+      ankX, soleY + 0.038 * s, 0.0, 0.0168 * s, 0.0160 * s,
+      cuffX, cuffY, 0.0, 0.0202 * s, 0.0194 * s,
+      0, 8, pantsDustLow, { noCaps: true, topCol: pantsDustLow, botCol: shadeCol(p.pants, 0.38), spec: 0.035, heat: 0.56 }
+    );
+
+    // 4. Tall grounded combat boot ("берцы") seated strictly flush at soleY (0.0000 world drop!)
     this.addCombatBoot3D(ankX, soleY, 0.0, 0, s, p.boot, p.sole);
   }
 
   /**
-   * Stage 5.5 + Step 4a: Single rigid hip-pivoted upper-body sub-mesh (`torso`) combining trim pelvis/belt,
-   * athletic V-taper torso, low-profile SAPI plate carrier, mag placard, flat assault pack, ~1:7.53 head +
-   * streamlined ballistic helmet w/ flush headset, lean tucked arms & realistic-scale shouldered weapon.
-   * Rooted at hip joint `[0, 0, 0]` so torso pitches smoothly forward (~8..12 deg) during walk cycle!
+   * Helper: Build a volumetric 8-segment jacket arm from shoulder `sh` -> elbow `elb` -> wrist/hand `hnd`
+   * with spherical shoulder & elbow joint seals, dark-graphite elbow pad, cuff AO & sculpted tactical glove.
+   */
+  _addVolumetricTacticalArm3D(sh, elb, hnd, s, p, opts = {}) {
+    const sleeveMid = p.uniform;
+    const sleeveAo = shadeCol(p.uniform, 0.58);
+    const sleeveHi = shadeCol(p.uniform, 1.05);
+    const hasPauldron = Boolean(opts.hasPauldron);
+    const sideSign = opts.sideSign || 1; // +1 right (+Z), -1 left (-Z)
+
+    if (hasPauldron) {
+      // 6B45 volumetric fragmentation pauldron ("противоосколочный наплечник") overlapping upper bicep + dark strap
+      const px = sh[0] + (elb[0] - sh[0]) * 0.24;
+      const py = sh[1] + (elb[1] - sh[1]) * 0.26;
+      const pz = sh[2] + sideSign * 0.006 * s;
+      this.addBox(px, py, pz, 0.038 * s, 0.046 * s, 0.030 * s, p.plate, {
+        rotX: -sideSign * 0.16,
+        rotZ: -0.14,
+        taperTopX: 0.76,
+        taperTopZ: 0.80,
+        topCol: shadeCol(p.plate, 1.08),
+        sideBotCol: shadeCol(p.plate, 0.58),
+        botCol: shadeCol(p.plate, 0.58),
+        spec: 0.06,
+        heat: 0.66
+      });
+      this.addCylinder(
+        sh[0] + (elb[0] - sh[0]) * 0.44,
+        sh[1] + (elb[1] - sh[1]) * 0.44,
+        sh[2] + (elb[2] - sh[2]) * 0.44,
+        0.0185 * s, 0.0185 * s, 0.009 * s, 'y', 8, p.belt, { noCaps: true, spec: 0.05 }
+      );
+    }
+
+    // 1. 8-segment volumetric upper jacket sleeve w/ spherical shoulder & elbow joint caps + armpit AO -> elbow
+    this.addSmoothCapsule(sh, elb, 0.0188 * s, 0.0160 * s, 8, sleeveMid, {
+      colA: sleeveAo,
+      colB: sleeveHi,
+      capA: true,
+      capB: true,
+      spec: 0.035,
+      heat: 0.72
+    });
+
+    // 2. Sculpted dark-graphite tactical elbow pad ("налокотник")
+    this.addBox(
+      elb[0] - 0.005 * s,
+      elb[1] - 0.004 * s,
+      elb[2] + sideSign * 0.008 * s,
+      0.021 * s, 0.024 * s, 0.017 * s, p.knee, {
+        taperTopX: 0.80,
+        taperTopZ: 0.82,
+        topCol: shadeCol(p.knee, 1.16),
+        sideBotCol: shadeCol(p.knee, 0.70),
+        spec: 0.14,
+        heat: 0.40
+      }
+    );
+
+    // 3. 8-segment volumetric forearm sleeve w/ spherical elbow cap tapering into wrist cuff
+    const wrist = [
+      elb[0] + (hnd[0] - elb[0]) * 0.86,
+      elb[1] + (hnd[1] - elb[1]) * 0.86,
+      elb[2] + (hnd[2] - elb[2]) * 0.86
+    ];
+    this.addSmoothCapsule(elb, wrist, 0.0158 * s, 0.0132 * s, 8, sleeveMid, {
+      colA: sleeveHi,
+      colB: sleeveAo,
+      capA: true,
+      capB: false,
+      spec: 0.035,
+      heat: 0.72
+    });
+    const fDx = hnd[0] - elb[0], fDy = hnd[1] - elb[1], fDz = hnd[2] - elb[2];
+    const fYaw = Math.atan2(-fDz, Math.max(0.001, Math.hypot(fDx, fDy)));
+    const fPitch = Math.atan2(fDy, Math.max(0.001, Math.hypot(fDx, fDz)));
+    this.addBox(wrist[0], wrist[1], wrist[2], 0.013 * s, 0.023 * s, 0.023 * s, sleeveAo, {
+      rotY: fYaw,
+      rotZ: fPitch,
+      noBottom: true,
+      spec: 0.04
+    });
+
+    // 4. Sculpted tactical combat glove (palm + finger wrap + thumb locked onto weapon grip!)
+    this.addBox(hnd[0], hnd[1], hnd[2], 0.022 * s, 0.018 * s, 0.017 * s, p.glove, {
+      rotY: fYaw,
+      rotZ: fPitch,
+      taperTopX: 0.84,
+      topCol: shadeCol(p.glove, 1.14),
+      sideBotCol: shadeCol(p.glove, 0.68),
+      spec: 0.08,
+      heat: 0.48
+    });
+    this.addBox(
+      hnd[0] + 0.004 * s,
+      hnd[1] + 0.007 * s,
+      hnd[2] - sideSign * 0.006 * s,
+      0.013 * s, 0.009 * s, 0.009 * s, shadeCol(p.glove, 1.14), {
+        rotY: fYaw,
+        rotZ: fPitch + 0.25,
+        noBottom: true,
+        spec: 0.09
+      }
+    );
+  }
+
+  /**
+   * Queue 8/8: Volumetric hip-pivoted upper-body sub-mesh (`torso`) with multi-layer 6B45 armor,
+   * vertex AO in crevices, 6B47 helmet w/ NVG shroud/rails/headset/goggles, class differentiation
+   * (`assault` w/ pauldrons, groin apron & slung RPG-7 vs `infantry` w/ buttpack, PKM & radio whip antenna),
+   * and an authentic two-handed tactical grip where both gloved hands meet directly on the weapon!
    */
   addSoldierUpperBody3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
     const p = this._resolveCompactSoldierPalette(pal, opts);
+    const soldierClass = opts.soldierClass || (p.isDarkAssault || opts.assaultGear ? 'assault' : 'infantry');
+    const isAssaultClass = soldierClass === 'assault';
     const shY = COMPACT_SOLDIER_METRICS.shRelY; // 0.198 above hipY -> 0.476 world standing
     const shZ = COMPACT_SOLDIER_METRICS.shoulderHalfZ;
     const weapon = opts.weapon || 'rifle';
     const hasShield = Boolean(opts.ballisticShield);
     const skipRightArm = Boolean(opts.skipRightArm);
-    const isRpg = weapon === 'rpg_aimed' || weapon === 'rpg_empty' || weapon === 'atgm';
-    const armLiftY = isRpg ? 0.020 : 0.006;
-    const hasRole = Number.isInteger(opts.roleIdx) && opts.roleIdx >= 0 && !skipRightArm && !isRpg && !hasShield;
+    const isRpgAimed = weapon === 'rpg_aimed' || weapon === 'rpg_empty' || weapon === 'atgm';
+    const armLiftY = isRpgAimed ? 0.018 : 0.004;
+    const hasRole = Number.isInteger(opts.roleIdx) && opts.roleIdx >= 0 && !skipRightArm && !isRpgAimed && !hasShield;
     const rSlot = hasRole ? (opts.roleIdx % 5) : -1;
     const wPitch = rSlot >= 0 ? SOLDIER_ROLE_WEAPON_PITCH[rSlot] : 0.0;
-    const pDropY = wPitch < 0 ? (wPitch * 0.08) : 0.0;
+    const tacticalKit = opts.tacticalKit !== undefined ? Boolean(opts.tacticalKit) : isAssaultClass;
 
-    // 1. Trim athletic pelvis & tactical battle belt rooted at hip y = 0 (16 tris)
-    this.addBox(0, 0.011 * s, 0, 0.068 * s, 0.044 * s, 0.094 * s, p.pants, {
-      taperTopX: 0.92, taperTopZ: 0.94, topCol: p.belt, sideCol: p.belt, sideBotCol: p.pants, noBottom: true, spec: 0.04, heat: 0.68
-    });
-    this.addBox(-0.036 * s, 0.018 * s, 0, 0.014 * s, 0.026 * s, 0.044 * s, p.pouch, {
-      noTop: true, noBottom: true, spec: 0.05
-    });
+    // 1. Trim rounded pelvis & tactical battle belt rooted at hip y = 0 with 0.56 groin underside AO (zero boxy hip block!)
+    const groinAo = shadeCol(p.pants, 0.56);
+    this.addEllipticalFrustum(
+      0.002 * s, -0.010 * s, 0, 0.034 * s, 0.045 * s,
+      0.002 * s, 0.032 * s, 0, 0.037 * s, 0.048 * s,
+      0, 10, p.pants, { noCaps: false, botCol: groinAo, topCol: p.pants, spec: 0.04, heat: 0.66 }
+    );
+    // Sculpted 10-seg tactical war-belt wrapping the waist + side pistol holster / dump pouch
+    this.addEllipticalFrustum(
+      0.002 * s, 0.024 * s, 0, 0.0385 * s, 0.0495 * s,
+      0.002 * s, 0.038 * s, 0, 0.0385 * s, 0.0495 * s,
+      0, 10, p.belt, { noCaps: true, botCol: shadeCol(p.belt, 0.78), topCol: shadeCol(p.belt, 1.08), spec: 0.06, heat: 0.50 }
+    );
+    this.addBox(0.004 * s, 0.016 * s, 0.052 * s, 0.026 * s, 0.032 * s, 0.014 * s, p.pouch, {
+      taperTopX: 0.86,
+      spec: 0.07
+    }); // right hip holster/utility
+    this.addBox(-0.024 * s, 0.018 * s, -0.044 * s, 0.022 * s, 0.030 * s, 0.018 * s, shadeCol(p.pouch, 0.88), {
+      taperTopX: 0.86,
+      spec: 0.05
+    }); // left rear dump pouch
 
-    // 2. Athletic V-taper bladed torso + flush plate carrier + pouches + flat pack + ~1:7.53 head/helmet/headset
-    this.addSoldierTorso3D(pal, opts);
-
-    // 3. Lean tucked combat firing arm (+ realistic carbine / LMG / RPG-7 welded into shoulder pocket, 0 chicken-wing flare!)
-    if (!skipRightArm) {
-      const rShX = (rSlot >= 0 ? -0.013 : -0.006) * s;
-      const rShY = (shY - 0.010 + armLiftY) * s;
-      const rShZ = (shZ + 0.003) * s;
-      this.addBox(rShX, rShY - 0.005 * s, rShZ, 0.032 * s, 0.023 * s, 0.028 * s, p.plate, {
-        taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
+    if (isAssaultClass) {
+      // Assault 6B45 trapezoidal fragmentation groin armor apron ("противоосколочный напашник") w/ under-apron AO shadow
+      this.addBox(0.036 * s, 0.015 * s, 0.0, 0.007 * s, 0.046 * s, 0.056 * s, groinAo, {
+        rotZ: 0.10,
+        taperBotZ: 0.78,
+        spec: 0.03
       });
-      this.addEllipticalFrustum(
-        rShX + 0.015 * s, rShY - 0.063 * s, rShZ + 0.004 * s, 0.0132 * s, 0.0132 * s,
-        rShX, rShY - 0.004 * s, rShZ, 0.0165 * s, 0.0155 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
-      this.addEllipticalFrustum(
-        rShX + 0.072 * s, rShY - (0.028 - pDropY * 0.5) * s, rShZ - 0.016 * s, 0.0105 * s, 0.0105 * s,
-        rShX + 0.015 * s, rShY - 0.063 * s, rShZ + 0.004 * s, 0.0132 * s, 0.0132 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
-      this.addBox(rShX + 0.074 * s, rShY - (0.026 - pDropY * 0.5) * s, rShZ - 0.017 * s, 0.017 * s, 0.016 * s, 0.014 * s, p.glove, {
-        noTop: true, noBottom: true, spec: 0.06
+      this.addBox(0.041 * s, 0.017 * s, 0.0, 0.010 * s, 0.048 * s, 0.060 * s, p.plate, {
+        rotZ: 0.12,
+        taperTopZ: 0.88,
+        taperBotZ: 0.74,
+        topCol: shadeCol(p.plate, 0.72),
+        sideBotCol: shadeCol(p.plate, 0.80),
+        spec: 0.06,
+        heat: 0.58
       });
-      if (weapon !== 'none') {
-        // Buttstock welded tightly into bladed right shoulder pocket; subtle per-role barrel elevation breaks up clones!
-        this.addCompactWeapon3D(weapon, rShX + 0.034 * s, rShY - 0.011 * s, rShZ - 0.016 * s, isRpg ? 0.0 : -0.025, s, p, wPitch);
+      this.addBox(0.046 * s, 0.022 * s, 0.0, 0.004 * s, 0.008 * s, 0.050 * s, p.pouch, {
+        rotZ: 0.12,
+        spec: 0.05
+      });
+    } else {
+      // Line/MG Infantry horizontal rear buttpack ("сухарная сумка / мародёрка") mounted on lower rear belt
+      this.addBox(-0.043 * s, 0.040 * s, 0.0, 0.022 * s, 0.034 * s, 0.068 * s, p.pack, {
+        taperTopX: 0.86,
+        taperTopZ: 0.90,
+        topCol: shadeCol(p.pack, 1.06),
+        sideBotCol: shadeCol(p.pack, 0.68),
+        spec: 0.05,
+        heat: 0.44
+      });
+      for (const sz of [-0.020, 0.020]) {
+        this.addBox(-0.054 * s, 0.040 * s, sz * s, 0.004 * s, 0.034 * s, 0.006 * s, p.belt, { spec: 0.05 });
       }
-    } else if (weapon !== 'none') {
-      // Grenade thrower holds carbine slung tightly across front-left chest while right arm executes throw swing
-      this.addCompactWeapon3D('rifle', 0.034 * s, (shY - 0.068) * s, -0.018 * s, 0.30, s * 0.90, p, -0.18);
     }
 
-    // 4. Lean tucked left support arm (+ compact shoulder pad + close forward handguard grip / optional ballistic shield)
-    const lShX = (rSlot >= 0 ? 0.014 : 0.007) * s;
-    const lShY = (shY - 0.010 + armLiftY * 0.65) * s;
-    const lShZ = -(shZ + 0.003) * s;
-    this.addBox(lShX, lShY - 0.005 * s, lShZ, 0.032 * s, 0.023 * s, 0.028 * s, p.plate, {
-      taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
-    });
+    // 2. Volumetric jacket torso + 6B45 plate carrier + collar + 3 AK mag pouches + class back gear + 6B47 helmet
+    this.addSoldierTorso3D(pal, { ...opts, soldierClass, tacticalKit });
+
+    // Compute exact weapon anchor & local-to-torso helper so BOTH gloved hands lock directly onto grips (0.000m gap!)
+    const wBx = (isRpgAimed ? 0.020 : 0.022) * s;
+    const wBy = (shY - (isRpgAimed ? 0.006 : 0.015) + armLiftY) * s;
+    const wBz = (isRpgAimed ? 0.044 : 0.040) * s;
+    const wYaw = isRpgAimed ? 0.05 : 0.23;
+    const cW = Math.cos(wYaw), sW = Math.sin(wYaw);
+    const cpW = Math.cos(wPitch), spW = Math.sin(wPitch);
+    const weaponPt = (lx, ly, lz) => {
+      const px = lx * cpW - ly * spW;
+      const py = lx * spW + ly * cpW;
+      return [
+        wBx + (px * cW + lz * sW) * s,
+        wBy + py * s,
+        wBz + (-px * sW + lz * cW) * s
+      ];
+    };
+
+    const rSh = [(rSlot >= 0 ? -0.010 : -0.006) * s, (shY - 0.008 + armLiftY) * s, (shZ + 0.004) * s];
+    const lSh = [(rSlot >= 0 ? 0.012 : 0.008) * s, (shY - 0.008 + armLiftY * 0.65) * s, -(shZ + 0.004) * s];
+
+    // Exact right pistol-grip & left forend-grip coordinates in torso space
+    const rGripPt = isRpgAimed
+      ? weaponPt(0.092, 0.024, 0.018)
+      : (weapon === 'none'
+        ? [0.128 * s, (shY - 0.048) * s, 0.042 * s]
+        : weaponPt(0.028, -0.024, 0.0));
+    const lGripPt = isRpgAimed
+      ? weaponPt(0.016, 0.022, 0.014)
+      : (weapon === 'none'
+        ? [0.128 * s, (shY - 0.048) * s, -0.042 * s]
+        : (weapon === 'lmg'
+          ? weaponPt(0.118, -0.015, -0.002)
+          : (tacticalKit
+            ? weaponPt(0.116, -0.024, 0.0)
+            : weaponPt(0.112, -0.012, 0.0))));
+
+    // 3. Right firing arm + weapon welded tightly into right shoulder pocket
+    if (!skipRightArm) {
+      const rElb = [
+        rSh[0] + 0.014 * s,
+        rSh[1] - (isRpgAimed ? 0.056 : 0.066) * s,
+        rSh[2] + 0.006 * s
+      ];
+      this._addVolumetricTacticalArm3D(rSh, rElb, rGripPt, s, p, {
+        hasPauldron: isAssaultClass,
+        sideSign: 1
+      });
+      if (weapon !== 'none') {
+        this.addCompactWeapon3D(weapon, wBx, wBy, wBz, wYaw, s, p, wPitch, {
+          tacticalKit,
+          slungRpg7: Boolean(opts.slungRpg7 || weapon === 'rpg')
+        });
+      }
+    } else if (weapon !== 'none') {
+      // Grenade thrower holds AK slung tightly across front-left chest while right arm executes throw swing
+      this.addCompactWeapon3D('rifle', 0.032 * s, (shY - 0.066) * s, -0.016 * s, 0.30, s * 0.92, p, -0.18, {
+        tacticalKit
+      });
+    }
+
+    // 4. Left support arm reaching cleanly across chest to cup handguard / tactical foregrip (or ballistic shield)
     if (hasShield) {
-      this.addEllipticalFrustum(
-        lShX + 0.015 * s, lShY - 0.072 * s, lShZ - 0.007 * s, 0.0132 * s, 0.0132 * s,
-        lShX, lShY - 0.004 * s, lShZ, 0.0165 * s, 0.0155 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
-      this.addEllipticalFrustum(
-        lShX + 0.076 * s, lShY - 0.044 * s, lShZ + 0.028 * s, 0.0105 * s, 0.0105 * s,
-        lShX + 0.015 * s, lShY - 0.072 * s, lShZ - 0.007 * s, 0.0132 * s, 0.0132 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
+      const lElbS = [lSh[0] + 0.016 * s, lSh[1] - 0.070 * s, lSh[2] - 0.006 * s];
+      const lHndS = [lSh[0] + 0.078 * s, lSh[1] - 0.044 * s, lSh[2] + 0.028 * s];
+      this._addVolumetricTacticalArm3D(lSh, lElbS, lHndS, s, p, {
+        hasPauldron: isAssaultClass,
+        sideSign: -1
+      });
       const shieldSteel = [0.076, 0.082, 0.090];
       const shieldFrame = [0.118, 0.125, 0.136];
       const shieldGlass = [0.048, 0.094, 0.114];
-      const sx = lShX + 0.100 * s;
-      const sy = lShY - 0.106 * s;
-      const sz = lShZ + 0.052 * s;
+      const sx = lSh[0] + 0.100 * s;
+      const sy = lSh[1] - 0.106 * s;
+      const sz = lSh[2] + 0.052 * s;
       this.addBox(sx, sy, sz, 0.026 * s, 0.365 * s, 0.235 * s, shieldSteel, { taperTopZ: 0.90, spec: 0.32, heat: 0.22 });
       this.addBox(sx + 0.014 * s, sy + 0.102 * s, sz, 0.012 * s, 0.058 * s, 0.132 * s, shieldFrame, { spec: 0.42 });
       this.addBox(sx + 0.019 * s, sy + 0.102 * s, sz, 0.008 * s, 0.034 * s, 0.104 * s, shieldGlass, { spec: 0.74, heat: 0.28 });
     } else {
-      this.addEllipticalFrustum(
-        lShX + 0.028 * s, lShY - 0.062 * s, lShZ - 0.001 * s, 0.0125 * s, 0.0125 * s,
-        lShX, lShY - 0.004 * s, lShZ, 0.0160 * s, 0.0150 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
-      this.addEllipticalFrustum(
-        lShX + 0.106 * s, lShY - (0.018 - pDropY) * s, lShZ + 0.050 * s, 0.0100 * s, 0.0100 * s,
-        lShX + 0.028 * s, lShY - 0.062 * s, lShZ - 0.001 * s, 0.0125 * s, 0.0125 * s,
-        0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-      );
-      this.addBox(lShX + 0.108 * s, lShY - (0.016 - pDropY) * s, lShZ + 0.052 * s, 0.017 * s, 0.016 * s, 0.014 * s, p.glove, {
-        noTop: true, noBottom: true, spec: 0.06
+      const lElb = [
+        lSh[0] + 0.036 * s,
+        lSh[1] - (isRpgAimed ? 0.054 : 0.064) * s,
+        lSh[2] + 0.014 * s
+      ];
+      const effLGrip = skipRightArm
+        ? [0.096 * s, (shY - 0.074) * s, 0.004 * s]
+        : lGripPt;
+      this._addVolumetricTacticalArm3D(lSh, lElb, effLGrip, s, p, {
+        hasPauldron: isAssaultClass,
+        sideSign: -1
       });
     }
   }
 
   /**
-   * Stage 5.16c Node 3.1 + Step 4a: Lean anatomically proportioned bent right throwing arm rooted at shoulder `[0, 0, 0]`
-   * (zero stretched paddle limb or bloated hand block; compact realistic grenade tucked in palm).
+   * Queue 8/8: Volumetric articulated right throwing arm rooted at shoulder `[0, 0, 0]`
+   * matching 6B45 pauldron, 8-seg jacket sleeve, elbow pad, charcoal tactical glove & F-1 grenade.
    */
   addThrowerRightArm3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
     const p = this._resolveCompactSoldierPalette(pal, opts);
-    this.addBox(0, -0.004 * s, 0, 0.032 * s, 0.023 * s, 0.028 * s, p.plate, {
-      taperTopX: 0.78, taperTopZ: 0.80, topCol: shadeCol(p.plate, 1.12), sideCol: p.uniform, noBottom: true, spec: 0.04, heat: 0.74
-    });
-    this.addEllipticalFrustum(
-      0.054 * s, 0.011 * s, 0.014 * s, 0.0132 * s, 0.0132 * s,
-      0.0, -0.002 * s, 0.0, 0.0165 * s, 0.0155 * s,
-      0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
+    const isAssaultClass = (opts.soldierClass || 'assault') === 'assault';
+    this._addVolumetricTacticalArm3D(
+      [0.0, 0.0, 0.0],
+      [0.054 * s, 0.010 * s, 0.014 * s],
+      [0.118 * s, 0.045 * s, 0.004 * s],
+      s,
+      p,
+      { hasPauldron: isAssaultClass, sideSign: 1 }
     );
-    this.addEllipticalFrustum(
-      0.116 * s, 0.044 * s, 0.005 * s, 0.0105 * s, 0.0105 * s,
-      0.054 * s, 0.011 * s, 0.014 * s, 0.0132 * s, 0.0132 * s,
-      0, 4, p.uniform, { noCaps: true, spec: 0.03, heat: 0.72 }
-    );
-    this.addBox(0.120 * s, 0.046 * s, 0.004 * s, 0.017 * s, 0.015 * s, 0.014 * s, p.glove, {
-      noTop: true, noBottom: true, spec: 0.06
-    });
     if (opts.holdingGrenade) {
-      this.addCylinder(0.128 * s, 0.055 * s, 0.004 * s, 0.013 * s, 0.013 * s, 0.028 * s, 'y', 6, [0.24, 0.30, 0.20], { spec: 0.28, heat: 0.52 });
-      this.addCylinder(0.128 * s, 0.073 * s, 0.004 * s, 0.0055 * s, 0.0065 * s, 0.009 * s, 'y', 6, [0.48, 0.50, 0.48], { spec: 0.56 });
+      // Ribbed dark-olive cast-iron F-1 fragmentation grenade + UZRGM fuze neck & spoon
+      this.addSmoothEllipsoid(0.128 * s, 0.056 * s, 0.004 * s, 0.0125 * s, 0.0165 * s, 0.0125 * s, [0.18, 0.23, 0.14], {
+        rings: 4,
+        segs: 8,
+        spec: 0.26,
+        heat: 0.50
+      });
+      this.addCylinder(0.128 * s, 0.076 * s, 0.004 * s, 0.0050 * s, 0.0060 * s, 0.010 * s, 'y', 6, [0.42, 0.44, 0.42], { spec: 0.56 });
     }
   }
 
@@ -903,9 +1177,11 @@ export class MeshBuilder3D {
   }
 
   /**
-   * Realistic human-scale low-poly matte-graphite weapon held tight to shoulder/chest (~26-44 tris, crisp AK-12/PKP/RPG-7 silhouette!).
+   * Queue 8/8: Detailed blued-steel AK-74M (standard vs assault tactical kit w/ collimator & foregrip),
+   * reference 7.62mm PKM machine gun (long barrel, gas tube, bipod, skeletonized buttstock, green 100-rd box & brass belt),
+   * and shoulder-mounted / diagonally slung RPG-7 with PG-7V HEAT warhead.
    */
-  addCompactWeapon3D(kind, bx, by, bz, yaw, scale, p, pitch = 0.0) {
+  addCompactWeapon3D(kind, bx, by, bz, yaw, scale, p, pitch = 0.0, opts = {}) {
     const c = Math.cos(yaw), sn = Math.sin(yaw);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const L = (lx, ly, lz) => {
@@ -915,87 +1191,144 @@ export class MeshBuilder3D {
     };
     if (kind === 'none') return;
     if (kind === 'detector') {
-      this.addBox(...L(0.08, -0.04, 0.0), 0.15 * scale, 0.010 * scale, 0.010 * scale, p.gunMetal, { rotY: yaw, rotZ: -0.45, noBottom: true, spec: 0.38 });
-      this.addCylinder(...L(0.155, -0.10, 0.0), 0.040 * scale, 0.040 * scale, 0.010 * scale, 'y', 5, [0.36, 0.30, 0.14], { spec: 0.22 });
+      this.addBox(...L(0.08, -0.04, 0.0), 0.16 * scale, 0.011 * scale, 0.011 * scale, p.gunMetal, { rotY: yaw, rotZ: -0.45, noBottom: true, spec: 0.42 });
+      this.addCylinder(...L(0.16, -0.10, 0.0), 0.042 * scale, 0.042 * scale, 0.010 * scale, 'y', 8, [0.32, 0.27, 0.13], { spec: 0.24 });
       return;
     }
-    if (kind === 'rpg') {
-      // Idle / marching / defending RPG carrier: holds realistic-scale AK carbine in hands + slim diagonal slung RPG-7 tube on back
-      this.addBox(...L(0.038, -0.002, 0.0), 0.168 * scale, 0.017 * scale, 0.0125 * scale, p.gunMetal, {
-        rotY: yaw, rotZ: pitch, topCol: p.gunSteel, sideBotCol: p.gunPoly, noBottom: true, spec: 0.36, heat: 0.46
-      });
-      this.addCylinder(...L(0.164, 0.003, -0.001), 0.0048 * scale, 0.0044 * scale, 0.084 * scale, 'x', 4, p.gunSteel, {
-        rotY: yaw, rotZ: pitch, noCaps: true, spec: 0.44, heat: 0.56
-      });
-      this.addBox(...L(0.070, -0.025, 0.0), 0.017 * scale, 0.042 * scale, 0.0105 * scale, p.gunPoly, {
-        rotY: yaw, rotZ: 0.28 + pitch, noTop: true, spec: 0.10
-      });
-      // Slim diagonally slung RPG-7 tube + flared bell tucked flush behind compact pack (-X, unpitched relative to backplate)
-      const sPos = [bx + (-0.088 * c - 0.014 * sn) * scale, by + 0.024 * scale, bz + (0.088 * sn - 0.014 * c) * scale];
-      this.addCylinder(sPos[0], sPos[1], sPos[2], 0.0115 * scale, 0.0115 * scale, 0.225 * scale, 'y', 5, p.gunMetal, {
-        rotX: 0.34, rotZ: -0.14, spec: 0.32
-      });
-      this.addCylinder(sPos[0], sPos[1] - 0.114 * scale, sPos[2] - 0.038 * scale, 0.0115 * scale, 0.020 * scale, 0.046 * scale, 'y', 5, [0.30, 0.32, 0.34], {
-        rotX: 0.34, rotZ: -0.14, spec: 0.42
-      });
-      return;
-    }
+
     if (kind === 'rpg_aimed' || kind === 'rpg_empty' || kind === 'atgm') {
-      // Stage 5.16b Node 3.1 + Step 4a: Sleek human-proportioned shoulder-mounted RPG-7 launcher tube
-      // unmistakable from rear & flank in SquadCam: olive barrel, birch thermal sleeve, flared rear venturi bell & PG-7V warhead!
+      // Shoulder-mounted RPG-7 launcher tube with birch thermal sleeve, flared rear venturi bell, PGO-7 sight, dual grips & PG-7V warhead
       const tubeCol = p.gunMetal;
-      const heatWrap = [0.44, 0.26, 0.13];
-      const bandCol = [0.14, 0.15, 0.17];
-      const bellCol = [0.34, 0.36, 0.39];
-      const warheadCol = [0.25, 0.35, 0.19];
-      const fuseCol = [0.54, 0.57, 0.59];
-      const tyOff = 0.054;
-      const tzOff = 0.020;
-      // Main launcher tube elevated cleanly on right shoulder (-0.19 .. +0.19, len = 0.38)
-      this.addCylinder(...L(0.00, tyOff, tzOff), 0.0155 * scale, 0.0155 * scale, 0.38 * scale, 'x', 6, tubeCol, { rotY: yaw, spec: 0.38, heat: 0.48 });
-      // Warm birch/bakelite thermal guard wrap + steel retaining bands
-      this.addCylinder(...L(-0.02, tyOff, tzOff), 0.0195 * scale, 0.0195 * scale, 0.140 * scale, 'x', 6, heatWrap, { rotY: yaw, spec: 0.16 });
-      this.addCylinder(...L( 0.050, tyOff, tzOff), 0.021 * scale, 0.021 * scale, 0.012 * scale, 'x', 6, bandCol, { rotY: yaw, noCaps: true, spec: 0.46 });
-      this.addCylinder(...L(-0.090, tyOff, tzOff), 0.021 * scale, 0.021 * scale, 0.012 * scale, 'x', 6, bandCol, { rotY: yaw, noCaps: true, spec: 0.46 });
-      // Flared rear venturi blast bell ("раструб") protruding behind backplate (-0.18 .. -0.265)
-      this.addCylinder(...L(-0.222, tyOff, tzOff), 0.0155 * scale, 0.032 * scale, 0.084 * scale, 'x', 6, bellCol, { rotY: yaw, spec: 0.50, heat: 0.62 });
-      // Front iron sight + PGO-7 optical sight block + pistol grip
-      this.addBox(...L(0.155, tyOff + 0.021, tzOff), 0.012 * scale, 0.017 * scale, 0.008 * scale, bandCol, { rotY: yaw, spec: 0.42 });
-      this.addBox(...L(0.045, tyOff + 0.017, tzOff - 0.018), 0.038 * scale, 0.021 * scale, 0.015 * scale, [0.17, 0.19, 0.18], { rotY: yaw, spec: 0.44 });
-      this.addBox(...L(0.092, tyOff - 0.028, tzOff), 0.017 * scale, 0.036 * scale, 0.012 * scale, bandCol, { rotY: yaw, rotZ: -0.20, spec: 0.32 });
+      const heatWrap = [0.38, 0.22, 0.11];
+      const bandCol = [0.10, 0.11, 0.13];
+      const bellCol = [0.26, 0.28, 0.31];
+      const warheadCol = [0.21, 0.29, 0.15];
+      const fuseCol = [0.46, 0.49, 0.52];
+      const tyOff = 0.052;
+      const tzOff = 0.018;
+      this.addCylinder(...L(0.00, tyOff, tzOff), 0.0160 * scale, 0.0160 * scale, 0.38 * scale, 'x', 8, tubeCol, { rotY: yaw, spec: 0.44, heat: 0.48 });
+      this.addCylinder(...L(-0.02, tyOff, tzOff), 0.0200 * scale, 0.0200 * scale, 0.142 * scale, 'x', 8, heatWrap, { rotY: yaw, spec: 0.16 });
+      this.addCylinder(...L( 0.052, tyOff, tzOff), 0.0215 * scale, 0.0215 * scale, 0.012 * scale, 'x', 8, bandCol, { rotY: yaw, noCaps: true, spec: 0.48 });
+      this.addCylinder(...L(-0.092, tyOff, tzOff), 0.0215 * scale, 0.0215 * scale, 0.012 * scale, 'x', 8, bandCol, { rotY: yaw, noCaps: true, spec: 0.48 });
+      this.addCylinder(...L(-0.222, tyOff, tzOff), 0.0160 * scale, 0.0325 * scale, 0.086 * scale, 'x', 8, bellCol, { rotY: yaw, spec: 0.52, heat: 0.62 });
+      // Front iron sight + PGO-7V optical sight + front firing grip & rear support grip
+      this.addBox(...L(0.155, tyOff + 0.022, tzOff), 0.012 * scale, 0.018 * scale, 0.008 * scale, bandCol, { rotY: yaw, spec: 0.44 });
+      this.addBeveledBox(...L(0.048, tyOff + 0.018, tzOff - 0.019), 0.038 * scale, 0.022 * scale, 0.016 * scale, [0.14, 0.16, 0.16], 0.003 * scale, { rotY: yaw, spec: 0.46 });
+      this.addBox(...L(0.092, tyOff - 0.026, tzOff), 0.017 * scale, 0.036 * scale, 0.012 * scale, bandCol, { rotY: yaw, rotZ: -0.18, spec: 0.28 });
+      this.addBox(...L(0.016, tyOff - 0.028, tzOff - 0.003), 0.016 * scale, 0.034 * scale, 0.012 * scale, bandCol, { rotY: yaw, rotZ: -0.10, spec: 0.28 });
       if (kind !== 'rpg_empty') {
-        // Bulbous olive PG-7V HEAT warhead protruding forward from launcher muzzle (+0.19 .. +0.34)
-        this.addCylinder(...L(0.218, tyOff, tzOff), 0.029 * scale, 0.0145 * scale, 0.056 * scale, 'x', 6, warheadCol, { rotY: yaw, spec: 0.26 });
-        this.addCylinder(...L(0.282, tyOff, tzOff), 0.013 * scale, 0.029 * scale, 0.072 * scale, 'x', 6, warheadCol, { rotY: yaw, spec: 0.30 });
-        this.addCylinder(...L(0.342, tyOff, tzOff), 0.0035 * scale, 0.013 * scale, 0.050 * scale, 'x', 6, fuseCol, { rotY: yaw, spec: 0.58 });
+        this.addCylinder(...L(0.218, tyOff, tzOff), 0.030 * scale, 0.015 * scale, 0.056 * scale, 'x', 8, warheadCol, { rotY: yaw, spec: 0.28 });
+        this.addCylinder(...L(0.282, tyOff, tzOff), 0.0135 * scale, 0.030 * scale, 0.074 * scale, 'x', 8, warheadCol, { rotY: yaw, spec: 0.32 });
+        this.addCylinder(...L(0.344, tyOff, tzOff), 0.004 * scale, 0.0135 * scale, 0.050 * scale, 'x', 8, fuseCol, { rotY: yaw, spec: 0.58 });
       }
       return;
     }
-    const isLmg = kind === 'lmg';
-    this.addBox(...L(-.034,-.005,0),.048*scale,.019*scale,.014*scale,
-      p.isRed ? p.gunPoly : [.219,.14,.106],{rotY:yaw,rotZ:pitch,noBottom:true,spec:.08});
-    // 1. Unified matte dark-graphite stock + receiver + handguard scaled to real AK-12 / PKP thickness (10 tris)
-    this.addBox(...L(isLmg ? 0.042 : 0.038, -0.002, 0.0), (isLmg ? 0.198 : 0.172) * scale, (isLmg ? 0.021 : 0.017) * scale, (isLmg ? 0.016 : 0.0125) * scale, p.gunMetal, {
-      rotY: yaw, rotZ: pitch, topCol: p.gunSteel, sideBotCol: p.gunPoly, noBottom: true, spec: 0.36, heat: 0.46
+
+    if (kind === 'lmg') {
+      // ── Reference 7.62mm PKM Machine Gun (#1 Gunner in ПК-1..2) ──
+      // 1. Skeletonized frame buttstock ("приклад ПКМ с вырезом") welded into right shoulder
+      this.addBox(...L(-0.028, -0.003, 0.0), 0.056 * scale, 0.009 * scale, 0.013 * scale, p.pkmWood, {
+        rotY: yaw, rotZ: pitch - 0.08, spec: 0.20
+      });
+      this.addBox(...L(-0.028, -0.020, 0.0), 0.058 * scale, 0.009 * scale, 0.013 * scale, p.pkmWood, {
+        rotY: yaw, rotZ: pitch + 0.14, spec: 0.20
+      });
+      this.addBox(...L(-0.054, -0.012, 0.0), 0.010 * scale, 0.032 * scale, 0.015 * scale, p.gunMetal, {
+        rotY: yaw, rotZ: pitch, spec: 0.36
+      }); // steel shoulder buttplate
+      // 2. Stamped steel receiver + feed tray cover + pistol grip
+      this.addBeveledBox(...L(0.044, -0.001, 0.0), 0.104 * scale, 0.024 * scale, 0.019 * scale, p.gunMetal, 0.0025 * scale, {
+        rotY: yaw, rotZ: pitch, topCol: p.gunSteel, spec: 0.44, heat: 0.48
+      });
+      this.addBox(...L(0.028, -0.024, 0.0), 0.016 * scale, 0.030 * scale, 0.012 * scale, p.pkmWood, {
+        rotY: yaw, rotZ: pitch - 0.24, spec: 0.18
+      });
+      // Carry handle above barrel root
+      this.addBox(...L(0.098, 0.016, 0.004), 0.026 * scale, 0.012 * scale, 0.008 * scale, p.pkmWood, {
+        rotY: yaw, rotZ: pitch, spec: 0.22
+      });
+      // 3. Long heavy fluted 7.62mm barrel + slotted PKM flash hider + front sight tower + under-barrel gas cylinder
+      this.addCylinder(...L(0.172, 0.005, 0.0), 0.0062 * scale, 0.0056 * scale, 0.156 * scale, 'x', 6, p.gunSteel, {
+        rotY: yaw, rotZ: pitch, spec: 0.52, heat: 0.62
+      });
+      this.addCylinder(...L(0.258, 0.005, 0.0), 0.0074 * scale, 0.0066 * scale, 0.026 * scale, 'x', 6, p.gunMetal, {
+        rotY: yaw, rotZ: pitch, spec: 0.48
+      }); // slotted PKM flash hider
+      this.addBox(...L(0.236, 0.016, 0.0), 0.008 * scale, 0.016 * scale, 0.006 * scale, p.gunMetal, {
+        rotY: yaw, rotZ: pitch, spec: 0.44
+      }); // front sight tower
+      this.addCylinder(...L(0.148, -0.007, 0.0), 0.0052 * scale, 0.0050 * scale, 0.106 * scale, 'x', 6, p.gunMetal, {
+        rotY: yaw, rotZ: pitch, spec: 0.42
+      }); // under-barrel gas tube
+      // 4. Combat bipod legs ("сошки ПКМ") mounted forward on gas tube
+      for (const bSide of [-1, 1]) {
+        this.addBox(...L(0.206, -0.026, bSide * 0.012), 0.008 * scale, 0.048 * scale, 0.006 * scale, p.gunSteel, {
+          rotY: yaw, rotZ: pitch - 0.28, rotX: bSide * 0.26, spec: 0.48
+        });
+      }
+      // 5. Unmistakable olive-green 100-round stamped metal PKM ammo box ("короб на 100 патронов") + brass 7.62 belt feed!
+      this.addBeveledBox(...L(0.056, -0.033, 0.004), 0.054 * scale, 0.046 * scale, 0.044 * scale, p.pkmBox, 0.004 * scale, {
+        rotY: yaw, rotZ: pitch, topCol: shadeCol(p.pkmBox, 1.10), sideBotCol: shadeCol(p.pkmBox, 0.72), spec: 0.24
+      });
+      // Short curved 7.62x54R ammo belt with brass cartridge glint feeding from right side of box into receiver
+      this.addBox(...L(0.058, -0.013, 0.024), 0.024 * scale, 0.024 * scale, 0.008 * scale, p.brassBelt, {
+        rotY: yaw, rotZ: pitch, rotX: -0.36, spec: 0.58, heat: 0.36
+      });
+      this.addBox(...L(0.058, -0.003, 0.016), 0.022 * scale, 0.007 * scale, 0.016 * scale, p.brassBelt, {
+        rotY: yaw, rotZ: pitch, spec: 0.58, heat: 0.36
+      });
+      return;
+    }
+
+    // ── AK-74M Assault Rifle (`tacticalKit = true` for ШТ-1..3 vs classic motorized `tacticalKit = false` for ПК-1..2) ──
+    const isTacticalAk = Boolean(opts.tacticalKit || kind === 'ak_tactical');
+    // 1. Polymer AK-74M buttstock seated into right shoulder pocket
+    this.addBox(...L(-0.026, -0.005, 0.0), 0.054 * scale, 0.022 * scale, 0.014 * scale, p.gunPoly, {
+      rotY: yaw, rotZ: pitch + 0.06, taperBotX: 0.80, spec: 0.12
     });
-    // 2. Crisp dark barrel + muzzle brake (8 tris, 4-sided cyl noCaps)
-    const bLen = isLmg ? 0.114 : 0.086;
-    const bRad = isLmg ? 0.0064 : 0.0048;
-    this.addCylinder(...L((isLmg ? 0.141 : 0.124) + bLen * 0.44, 0.003, -0.001), bRad * scale, (bRad * 0.90) * scale, bLen * scale, 'x', 4, p.gunSteel, {
-      rotY: yaw, rotZ: pitch, noCaps: true, spec: 0.44, heat: 0.56
+    // 2. Stamped blued-steel receiver + ribbed dust cover + pistol grip
+    this.addBeveledBox(...L(0.042, 0.000, 0.0), 0.088 * scale, 0.020 * scale, 0.016 * scale, p.gunMetal, 0.002 * scale, {
+      rotY: yaw, rotZ: pitch, topCol: p.gunSteel, spec: 0.44, heat: 0.46
     });
-    // 3. Magazine (AK curved 5.45mm mag or LMG compact olive box + folded bipod)
-    if (isLmg) {
-      this.addBox(...L(0.062, -0.026, 0.006), 0.050 * scale, 0.040 * scale, 0.038 * scale, [0.16, 0.20, 0.13], {
-        rotY: yaw, rotZ: pitch, noTop: true, spec: 0.08
+    this.addBox(...L(0.028, -0.022, 0.0), 0.015 * scale, 0.028 * scale, 0.012 * scale, p.gunPoly, {
+      rotY: yaw, rotZ: pitch - 0.26, spec: 0.12
+    });
+    // 3. Handguard ("цевьё") + upper gas tube
+    this.addBeveledBox(...L(0.108, -0.002, 0.0), 0.052 * scale, 0.018 * scale, 0.0165 * scale, isTacticalAk ? p.gunMetal : p.gunPoly, 0.002 * scale, {
+      rotY: yaw, rotZ: pitch, spec: isTacticalAk ? 0.34 : 0.14
+    });
+    this.addCylinder(...L(0.112, 0.009, 0.0), 0.0046 * scale, 0.0044 * scale, 0.062 * scale, 'x', 6, p.gunSteel, {
+      rotY: yaw, rotZ: pitch, spec: 0.46
+    }); // gas tube above barrel
+    // 4. Barrel + front sight post + iconic AK-74 DTK-2 muzzle brake
+    this.addCylinder(...L(0.168, 0.001, 0.0), 0.0046 * scale, 0.0044 * scale, 0.074 * scale, 'x', 6, p.gunSteel, {
+      rotY: yaw, rotZ: pitch, spec: 0.52, heat: 0.58
+    });
+    this.addBox(...L(0.192, 0.011, 0.0), 0.007 * scale, 0.014 * scale, 0.005 * scale, p.gunMetal, {
+      rotY: yaw, rotZ: pitch, spec: 0.44
+    }); // front sight tower
+    this.addCylinder(...L(0.214, 0.001, 0.0), 0.0066 * scale, 0.0064 * scale, 0.024 * scale, 'x', 6, p.gunMetal, {
+      rotY: yaw, rotZ: pitch, spec: 0.48
+    }); // DTK muzzle brake
+    // 5. Curved dark-plum / black 30-round 5.45x39 magazine
+    this.addBox(...L(0.068, -0.025, 0.0), 0.018 * scale, 0.030 * scale, 0.0125 * scale, p.plumMag, {
+      rotY: yaw, rotZ: pitch + 0.18, spec: 0.16
+    });
+    this.addBox(...L(0.077, -0.044, 0.0), 0.017 * scale, 0.024 * scale, 0.0120 * scale, shadeCol(p.plumMag, 0.88), {
+      rotY: yaw, rotZ: pitch + 0.42, spec: 0.16
+    });
+
+    if (isTacticalAk) {
+      // Tactical assault kit (ШТ-1..3): top rail + collimator optic sight w/ dark lens glint + vertical foregrip
+      this.addBeveledBox(...L(0.046, 0.017, 0.0), 0.028 * scale, 0.016 * scale, 0.015 * scale, p.shroud, 0.002 * scale, {
+        rotY: yaw, rotZ: pitch, spec: 0.34
       });
-      this.addBox(...L(0.180, -0.022, 0.0), 0.010 * scale, 0.052 * scale, 0.034 * scale, p.gunMetal, {
-        rotY: yaw, rotZ: -0.26 + pitch, taperTopZ: 0.35, noTop: true, noBottom: true, spec: 0.38
-      });
-    } else {
-      this.addBox(...L(0.070, -0.025, 0.0), 0.017 * scale, 0.042 * scale, 0.0105 * scale, p.gunPoly, {
-        rotY: yaw, rotZ: 0.28 + pitch, noTop: true, spec: 0.10
-      });
+      this.addBox(...L(0.061, 0.018, 0.0), 0.003 * scale, 0.011 * scale, 0.011 * scale, [0.05, 0.12, 0.14], {
+        rotY: yaw, rotZ: pitch, spec: 0.65
+      }); // collimator lens glint
+      this.addBox(...L(0.116, -0.021, 0.0), 0.013 * scale, 0.026 * scale, 0.012 * scale, p.gunPoly, {
+        rotY: yaw, rotZ: pitch - 0.08, spec: 0.14
+      }); // vertical tactical foregrip held by left gloved hand!
     }
   }
 
@@ -1036,20 +1369,32 @@ export class MeshBuilder3D {
       return [wx / l, ny / l, wz / l];
     };
 
-    const headCol = opts.headCol || p.balaclava || [0.076, 0.080, 0.084];
-    const helmCol = opts.helmetCol || p.helmet || [0.28, 0.30, 0.27];
-    const goggleCol = opts.goggleCol || p.goggle || [0.048, 0.062, 0.076];
-    const headsetCol = opts.headsetCol || p.headset || [0.088, 0.094, 0.096];
+    const headCol = opts.headCol || p.balaclava || [0.072, 0.080, 0.076];
+    const helmCol = opts.helmetCol || p.helmet || [0.168, 0.198, 0.136];
+    const goggleCol = opts.goggleCol || p.goggle || [0.036, 0.050, 0.062];
+    const goggleFrameCol = p.goggleFrame || [0.058, 0.062, 0.068];
+    const shroudCol = p.shroud || [0.060, 0.066, 0.072];
+    const headsetCol = opts.headsetCol || p.headset || [0.078, 0.084, 0.082];
+    const gogglesOnBrow = Boolean(opts.gogglesOnBrow);
 
-    // 1. Rounded 12-segment balaclava head & tapered anatomical neck seated cleanly into collar (4 latitude bands)
+    // 0. Enclosed charcoal-olive balaclava neck gaiter seating deep into 6B45 collar w/ 0.56 under-chin AO
+    const neckBot = xformPos(0.004, -0.008, 0.0);
+    const neckTop = xformPos(0.006, 0.014, 0.0);
+    this.addEllipticalFrustum(
+      neckBot[0], neckBot[1], neckBot[2], 0.0175 * s, 0.0170 * s,
+      neckTop[0], neckTop[1], neckTop[2], 0.0155 * s, 0.0150 * s,
+      yaw || 0, 8, shadeCol(headCol, 0.58), { noCaps: true, spec: 0.03, heat: 0.78 }
+    );
+
+    // 1. Rounded 12-segment balaclava head w/ nose-bridge/cheekbone contour & under-brow/chin vertex AO (4 latitude bands)
     const H_SEGS = SOLDIER_HEAD_GEO_META.headSegs; // 12
     const H_RINGS = SOLDIER_HEAD_GEO_META.headRings; // 4
     const hCx = 0.008;
     const hCy = 0.0235;
-    const hRx = 0.0192;
-    const hRy = 0.0235;
-    const hRz = 0.0176;
-    const phiH0 = 0.28 * Math.PI;
+    const hRx = 0.0196;
+    const hRy = 0.0238;
+    const hRz = 0.0180;
+    const phiH0 = 0.26 * Math.PI;
     const phiH1 = 0.94 * Math.PI;
     const evalHead = (ri, si) => {
       const phi = phiH0 + ((phiH1 - phiH0) * ri) / H_RINGS;
@@ -1058,13 +1403,15 @@ export class MeshBuilder3D {
       const cp = Math.cos(phi);
       const ct = Math.cos(th);
       const st = Math.sin(th);
-      const neckTaper = cp < -0.30 ? (1.0 - ((-0.30 - cp) * 0.24)) : 1.0;
-      const lx = hCx + sp * ct * hRx * neckTaper;
+      const neckTaper = cp < -0.28 ? (1.0 - ((-0.28 - cp) * 0.22)) : 1.0;
+      const noseBridge = (ct > 0.70 && cp > -0.25 && cp < 0.35) ? (ct - 0.70) * 0.0065 : 0.0;
+      const lx = hCx + sp * ct * hRx * neckTaper + noseBridge;
       const ly = hCy + cp * hRy;
       const lz = sp * st * hRz * neckTaper;
       const pos = xformPos(lx, ly, lz);
       const nrm = xformNorm((sp * ct) / hRx, cp / hRy, (sp * st) / hRz);
-      const col = shadeCol(headCol, 0.88 + 0.16 * cp);
+      const aoChinRim = (ri === 0 || ri === H_RINGS) ? 0.58 : (0.86 + 0.16 * cp);
+      const col = shadeCol(headCol, aoChinRim);
       return { p: pos, n: nrm, c: col };
     };
     for (let r = 0; r < H_RINGS; r++) {
@@ -1074,53 +1421,63 @@ export class MeshBuilder3D {
         const v10 = evalHead(r, sgNext);
         const v01 = evalHead(r + 1, sg);
         const v11 = evalHead(r + 1, sgNext);
-        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.04, 0.86);
-        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.04, 0.86);
-        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.04, 0.86);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.035, 0.84);
+        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.035, 0.84);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.035, 0.84);
 
-        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.04, 0.86);
-        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.04, 0.86);
-        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.04, 0.86);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.035, 0.84);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.035, 0.84);
+        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.035, 0.84);
       }
     }
 
-    // 2. Curved 3-panel wrap-around ballistic goggles across brow (smooth normals, flush fit)
+    // 2. Ballistic Goggles: either worn down over eyes w/ dark specular visor glint OR raised onto 6B47 helmet brow!
     if (!opts.skipGoggles) {
-      const gSegs = 3;
-      const gAngMax = 0.60;
-      const gBotY = 0.0275;
-      const gTopY = 0.0375;
-      const gRx = 0.0208;
-      const gRz = 0.0190;
+      const gSegs = 4;
+      const gAngMax = 0.64;
+      const gBotY = gogglesOnBrow ? 0.0445 : 0.0270;
+      const gTopY = gogglesOnBrow ? 0.0545 : 0.0380;
+      const gRx = gogglesOnBrow ? 0.0282 : 0.0218;
+      const gRz = gogglesOnBrow ? 0.0258 : 0.0200;
+      const gCx = gogglesOnBrow ? 0.006 : hCx;
       for (let gi = 0; gi < gSegs; gi++) {
         const a0 = -gAngMax + (2 * gAngMax * gi) / gSegs;
         const a1 = -gAngMax + (2 * gAngMax * (gi + 1)) / gSegs;
         const c0 = Math.cos(a0), s0 = Math.sin(a0);
         const c1 = Math.cos(a1), s1 = Math.sin(a1);
-        const p00 = xformPos(hCx + c0 * gRx, gBotY, s0 * gRz);
-        const p10 = xformPos(hCx + c1 * gRx, gBotY, s1 * gRz);
-        const p11 = xformPos(hCx + c1 * gRx, gTopY, s1 * gRz);
-        const p01 = xformPos(hCx + c0 * gRx, gTopY, s0 * gRz);
+        const p00 = xformPos(gCx + c0 * gRx, gBotY, s0 * gRz);
+        const p10 = xformPos(gCx + c1 * gRx, gBotY, s1 * gRz);
+        const p11 = xformPos(gCx + c1 * gRx, gTopY, s1 * gRz);
+        const p01 = xformPos(gCx + c0 * gRx, gTopY, s0 * gRz);
         const n0 = xformNorm(c0, 0.08, s0);
         const n1 = xformNorm(c1, 0.08, s1);
-        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
-        this.pushVertex(p10[0], p10[1], p10[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
-        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
-        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
-        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleCol, 0.42, 0.20);
-        this.pushVertex(p01[0], p01[1], p01[2], n0[0], n0[1], n0[2], goggleCol, 0.42, 0.20);
+        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.58, 0.20);
+        this.pushVertex(p10[0], p10[1], p10[2], n1[0], n1[1], n1[2], goggleCol, 0.58, 0.20);
+        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleFrameCol, 0.18, 0.20);
+        this.pushVertex(p00[0], p00[1], p00[2], n0[0], n0[1], n0[2], goggleCol, 0.58, 0.20);
+        this.pushVertex(p11[0], p11[1], p11[2], n1[0], n1[1], n1[2], goggleFrameCol, 0.18, 0.20);
+        this.pushVertex(p01[0], p01[1], p01[2], n0[0], n0[1], n0[2], goggleFrameCol, 0.18, 0.20);
+      }
+      if (gogglesOnBrow) {
+        // Shaded balaclava eye-opening slit under helmet visor when goggles are raised onto brow
+        const eyePos = xformPos(hCx + 0.0185, 0.0325, 0.0);
+        this.addBox(eyePos[0], eyePos[1], eyePos[2], 0.004 * s, 0.0055 * s, 0.022 * s, shadeCol(headCol, 0.42), {
+          rotY: yaw || 0,
+          spec: 0.06,
+          heat: 0.90
+        });
       }
     }
 
-    // 3. Low-profile 12-segment Ops-Core / 6B47 ballistic helmet dome (~1:7.53 height, -21% width, 0 balloon flare!)
+    // 3. Authentic 12-segment 6B47 ballistic helmet dome in matte dark-olive cloth cover w/ visor lip, ear cutouts & 0.60 rim AO
     const M_SEGS = SOLDIER_HEAD_GEO_META.helmetSegs; // 12
     const M_RINGS = SOLDIER_HEAD_GEO_META.helmetRings; // 5
     const mCx = 0.006;
     const mCy = 0.049;
-    const mRx = 0.0265;
-    const mRy = 0.0250;
-    const mRz = 0.0242;
-    const maxPhiM = 0.59 * Math.PI;
+    const mRx = 0.0272;
+    const mRy = 0.0252;
+    const mRz = 0.0250;
+    const maxPhiM = 0.60 * Math.PI;
     const evalHelm = (ri, si) => {
       const uR = ri / M_RINGS;
       const phi = uR * maxPhiM;
@@ -1130,27 +1487,28 @@ export class MeshBuilder3D {
       const ct = Math.cos(th);
       const st = Math.sin(th);
       const rimWeight = uR * uR;
-      const earArch = (st * st) * 0.0032 * rimWeight;
-      const napeDrop = (ct < 0 ? (-ct * 0.0038) : (-ct * 0.0010)) * rimWeight;
-      const flare = 1.0 + 0.025 * rimWeight;
-      const lx = mCx + sp * ct * mRx * flare;
+      const earArch = (st * st) * 0.0034 * rimWeight;
+      const visorLip = ct > 0.55 ? ((ct - 0.55) * 0.0032 * rimWeight) : 0.0;
+      const napeDrop = (ct < 0 ? (-ct * 0.0042) : (-ct * 0.0012)) * rimWeight;
+      const flare = 1.0 + 0.032 * rimWeight;
+      const lx = mCx + sp * ct * mRx * flare + visorLip;
       const ly = mCy + cp * mRy + earArch - napeDrop;
       const lz = sp * st * mRz * flare;
       const pos = xformPos(lx, ly, lz);
       const nrm = xformNorm((sp * ct) / mRx, Math.max(0.08, cp / mRy), (sp * st) / mRz);
-      const shade = ri === M_RINGS ? 0.76 : (1.14 - 0.26 * uR);
+      const shade = ri === M_RINGS ? 0.60 : (1.12 - 0.24 * uR);
       return { p: pos, n: nrm, c: shadeCol(helmCol, shade) };
     };
     const crownPos = xformPos(mCx, mCy + mRy, 0);
     const crownNorm = xformNorm(0, 1, 0);
-    const crownCol = shadeCol(helmCol, 1.15);
+    const crownCol = shadeCol(helmCol, 1.14);
     for (let sg = 0; sg < M_SEGS; sg++) {
       const sgNext = (sg + 1) % M_SEGS;
       const v1a = evalHelm(1, sg);
       const v1b = evalHelm(1, sgNext);
-      this.pushVertex(crownPos[0], crownPos[1], crownPos[2], crownNorm[0], crownNorm[1], crownNorm[2], crownCol, 0.08, 0.58);
-      this.pushVertex(v1a.p[0], v1a.p[1], v1a.p[2], v1a.n[0], v1a.n[1], v1a.n[2], v1a.c, 0.08, 0.58);
-      this.pushVertex(v1b.p[0], v1b.p[1], v1b.p[2], v1b.n[0], v1b.n[1], v1b.n[2], v1b.c, 0.08, 0.58);
+      this.pushVertex(crownPos[0], crownPos[1], crownPos[2], crownNorm[0], crownNorm[1], crownNorm[2], crownCol, 0.07, 0.56);
+      this.pushVertex(v1a.p[0], v1a.p[1], v1a.p[2], v1a.n[0], v1a.n[1], v1a.n[2], v1a.c, 0.07, 0.56);
+      this.pushVertex(v1b.p[0], v1b.p[1], v1b.p[2], v1b.n[0], v1b.n[1], v1b.n[2], v1b.c, 0.07, 0.56);
     }
     for (let r = 1; r < M_RINGS; r++) {
       for (let sg = 0; sg < M_SEGS; sg++) {
@@ -1159,39 +1517,65 @@ export class MeshBuilder3D {
         const v10 = evalHelm(r, sgNext);
         const v01 = evalHelm(r + 1, sg);
         const v11 = evalHelm(r + 1, sgNext);
-        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.08, 0.58);
-        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.08, 0.58);
-        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.08, 0.58);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.07, 0.56);
+        this.pushVertex(v01.p[0], v01.p[1], v01.p[2], v01.n[0], v01.n[1], v01.n[2], v01.c, 0.07, 0.56);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.07, 0.56);
 
-        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.08, 0.58);
-        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.08, 0.58);
-        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.08, 0.58);
+        this.pushVertex(v00.p[0], v00.p[1], v00.p[2], v00.n[0], v00.n[1], v00.n[2], v00.c, 0.07, 0.56);
+        this.pushVertex(v11.p[0], v11.p[1], v11.p[2], v11.n[0], v11.n[1], v11.n[2], v11.c, 0.07, 0.56);
+        this.pushVertex(v10.p[0], v10.p[1], v10.p[2], v10.n[0], v10.n[1], v10.n[2], v10.c, 0.07, 0.56);
       }
     }
 
-    // 4. Flush low-profile Peltor/Ops-Core tactical headset earcups tucked cleanly into high-cut arches
+    // 3b. Front black 6B47 NVG shroud ("кронштейн ПНВ") + left/right accessory rails + rear goggle strap
+    const nvgPos = xformPos(mCx + 0.0268, gogglesOnBrow ? 0.0565 : 0.0505, 0.0);
+    this.addBox(nvgPos[0], nvgPos[1], nvgPos[2], 0.0055 * s, 0.0115 * s, 0.0115 * s, shroudCol, {
+      rotY: yaw || 0,
+      rotZ: -0.22,
+      spec: 0.28
+    });
+    for (const rSide of [-1, 1]) {
+      const railPos = xformPos(mCx + 0.002, 0.0485, rSide * 0.0252);
+      this.addBox(railPos[0], railPos[1], railPos[2], 0.023 * s, 0.0055 * s, 0.004 * s, shroudCol, {
+        rotY: yaw || 0,
+        rotZ: -0.10,
+        spec: 0.24
+      });
+    }
+    const strapBack = xformPos(mCx - 0.0262, 0.0445, 0.0);
+    this.addBox(strapBack[0], strapBack[1], strapBack[2], 0.004 * s, 0.0065 * s, 0.028 * s, goggleFrameCol, {
+      rotY: yaw || 0,
+      spec: 0.08
+    });
+
+    // 4. Active tactical headset earcups + microphone boom on left cheek
     if (!opts.skipHeadset) {
-      for (const sideZ of [-0.0242, 0.0242]) {
+      for (const sideZ of [-0.0246, 0.0246]) {
         const ep = xformPos(0.006, 0.036, sideZ);
-        this.addSmoothEllipsoid(ep[0], ep[1], ep[2], 0.0082 * s, 0.0100 * s, 0.0042 * s, headsetCol, {
-          rings: 4,
-          segs: 8,
+        this.addSmoothEllipsoid(ep[0], ep[1], ep[2], 0.0086 * s, 0.0106 * s, 0.0046 * s, headsetCol, {
+          rings: 3,
+          segs: 6,
           rotY: yaw || 0,
-          spec: 0.09,
+          spec: 0.12,
           heat: 0.42
         });
       }
+      const micA = xformPos(0.008, 0.031, -0.023);
+      const micB = xformPos(0.025, 0.018, -0.007);
+      this.addSmoothCapsule(micA, micB, 0.0018 * s, 0.0022 * s, 4, shroudCol, { noCaps: true, spec: 0.28 });
     }
   }
 
   /**
-   * Step 4a: Athletic V-taper torso + flush shooter-cut SAPI plate carrier + slim mag placard
-   * + flat low-profile assault pack + smooth ~1:7.53 rounded head & low-profile ballistic helmet dome.
-   * Rooted at hip joint `[0, 0, 0]`; helmet crown reaches `y = 0.272 * scale` (`hipY 0.278 + 0.272 = 0.550`).
+   * Queue 8/8: Volumetric jacket torso + 6B45 plate carrier + fragmentation collar + 3 individual AK mag pouches
+   * + side grenade/IFAK pouches + shoulder PTT radio + class-specific back gear (slung RPG-7 w/ PG-7V on Assault,
+   * field radio w/ ~0.55m whip antenna or spare PKM ammo boxes on Line/MG Infantry) + baked vertex AO in crevices.
    */
   addSoldierTorso3D(pal, opts = {}) {
     const s = opts.scale ?? 1.0;
     const p = this._resolveCompactSoldierPalette(pal, opts);
+    const soldierClass = opts.soldierClass || (p.isDarkAssault || opts.assaultGear ? 'assault' : 'infantry');
+    const isAssaultClass = soldierClass === 'assault';
     const shY = COMPACT_SOLDIER_METRICS.shRelY; // 0.198 above hipY -> 0.476 world standing
     const bodyHeat = 0.84;
     const weapon = opts.weapon || 'rifle';
@@ -1203,55 +1587,225 @@ export class MeshBuilder3D {
     const cB = Math.cos(bladeYaw), sB = Math.sin(bladeYaw);
     const B = (lx, ly, lz) => [(lx * cB + lz * sB) * s, ly * s, (-lx * sB + lz * cB) * s];
 
-    // 1. Lean athletic V-taper torso in bladed shooter profile (0 flat cardboard chest; 10 tris)
-    this.addBox(...B(0.003, 0.114, 0), 0.076 * s, 0.174 * s, 0.142 * s, p.uniform, {
-      rotY: bladeYaw, taperTopX: 0.88, taperTopZ: 0.96, taperBotX: 0.76, taperBotZ: 0.62, topCol: p.plate, sideCol: p.uniform, sideBotCol: p.pants, noBottom: true, spec: 0.03, heat: bodyHeat * 0.78
+    const uniAo = shadeCol(p.uniform, 0.56);
+    const plateAo = shadeCol(p.plate, 0.58);
+    const pouchAo = shadeCol(p.pouch, 0.56);
+
+    // 1. Anatomical 2-stage 10-seg elliptical V-taper VKPO/Gorka jacket torso (narrow waist -> broad ribcage -> sloping shoulders; ZERO rectangular cube!)
+    const pWaist = B(0.002, 0.028, 0);
+    const pChest = B(0.004, 0.136, 0);
+    const pShould = B(0.003, 0.194, 0);
+    this.addEllipticalFrustum(
+      pWaist[0], pWaist[1], pWaist[2], 0.0365 * s, 0.0475 * s,
+      pChest[0], pChest[1], pChest[2], 0.0425 * s, 0.0645 * s,
+      bladeYaw, 10, p.uniform, { noCaps: true, botCol: uniAo, topCol: p.uniform, spec: 0.035, heat: bodyHeat * 0.78 }
+    );
+    this.addEllipticalFrustum(
+      pChest[0], pChest[1], pChest[2], 0.0425 * s, 0.0645 * s,
+      pShould[0], pShould[1], pShould[2], 0.0335 * s, 0.0545 * s,
+      bladeYaw, 10, p.uniform, { noCaps: false, botCol: p.uniform, topCol: uniAo, spec: 0.035, heat: bodyHeat * 0.78 }
+    );
+
+    // 2. Shooter-cut chamfered 6B45 front & rear SAPI armor plates + snug waist cummerbund + shoulder straps + under-vest AO
+    this.addBox(...B(0.038, 0.122, 0.0), 0.019 * s, 0.118 * s, 0.088 * s, p.plate, {
+      rotY: bladeYaw,
+      rotZ: -0.05,
+      taperTopZ: 0.68,
+      taperTopX: 0.80,
+      taperBotZ: 0.88,
+      topCol: shadeCol(p.plate, 1.10),
+      sideCol: p.plate,
+      sideBotCol: plateAo,
+      botCol: plateAo,
+      spec: 0.06,
+      heat: bodyHeat * 0.70
     });
-    // 2. Flush shooter-cut SAPI plate carrier on front chest + slim rear backplate (20 tris)
-    this.addBox(...B(0.036, 0.120, 0.0), 0.018 * s, 0.120 * s, 0.092 * s, p.plate, {
-      rotY: bladeYaw, rotZ: -0.05, taperTopZ: 0.74, taperTopX: 0.78, taperBotZ: 0.90, topCol: shadeCol(p.plate, 1.12), noBottom: true, spec: 0.05, heat: bodyHeat * 0.72
+    this.addBox(...B(-0.034, 0.126, 0.0), 0.016 * s, 0.112 * s, COMPACT_SOLDIER_METRICS.plateCarrierWidth * s, p.plate, {
+      rotY: bladeYaw,
+      rotZ: -0.03,
+      taperTopZ: 0.74,
+      taperBotZ: 0.88,
+      topCol: shadeCol(p.plate, 1.08),
+      sideCol: p.plate,
+      sideBotCol: plateAo,
+      botCol: plateAo,
+      spec: 0.06,
+      heat: bodyHeat * 0.66
     });
-    this.addBox(...B(-0.034, 0.126, 0.0), 0.014 * s, 0.110 * s, COMPACT_SOLDIER_METRICS.plateCarrierWidth * s, p.plate, {
-      rotY: bladeYaw, rotZ: -0.03, taperTopZ: 0.78, taperBotZ: 0.88, topCol: shadeCol(p.plate, 1.10), sideBotCol: shadeCol(p.plate, 0.80), noBottom: true, spec: 0.05, heat: bodyHeat * 0.68
-    });
-    // 3. Low-profile triple-mag placard across lower plate carrier (10 tris)
-    this.addBox(...B(0.047, 0.088, 0.0), 0.013 * s, 0.044 * s, 0.078 * s, p.pouch, {
-      rotY: bladeYaw, rotZ: -0.05, taperTopX: 0.82, sideBotCol: shadeCol(p.pouch, 0.82), noBottom: true, spec: 0.05
-    });
-    // 4. Flat, compact low-profile tactical pack seated flush against backplate (< plate width)
-    const packDepth = opts.assaultBackpack ? COMPACT_SOLDIER_METRICS.backpackDepthAssault : COMPACT_SOLDIER_METRICS.backpackDepthStd;
-    const packHeight = opts.assaultBackpack ? 0.088 : 0.080;
-    const packWidth = opts.assaultBackpack ? COMPACT_SOLDIER_METRICS.backpackWidthAssault : COMPACT_SOLDIER_METRICS.backpackWidthStd;
-    const packX = opts.assaultBackpack ? -0.047 : -0.045;
-    this.addBox(...B(packX, 0.128, 0.0), packDepth * s, packHeight * s, packWidth * s, p.pack, {
-      rotY: bladeYaw, rotZ: -0.03, taperTopX: 0.84, taperTopZ: 0.86, topCol: shadeCol(p.pack, 1.06), sideCol: p.pack, sideBotCol: shadeCol(p.pack, 0.84), noBottom: true, spec: 0.04, heat: bodyHeat * 0.48
-    });
-    // Narrow retaining straps wrap the pack flap on the rear of the rig.
-    for (const side of [-1,1]) {
-      this.addBox(...B(packX-packDepth*.49,.127,side*packWidth*.29),.004*s,packHeight*s,.006*s,p.belt,
-        {rotY:bladeYaw,rotZ:-.03,noBottom:true,spec:.035});
-    }
-    // Slim flush rear IFAK / lower utility pouch tucked directly beneath compact pack (+8 tris)
-    this.addBox(...B(packX - packDepth * 0.08, 0.077, 0.0), 0.011 * s, 0.022 * s, 0.048 * s, p.pouch, {
-      rotY: bladeYaw, rotZ: -0.03, taperTopX: 0.90, sideBotCol: shadeCol(p.pouch, 0.84), noTop: true, noBottom: true, spec: 0.04
-    });
-    if (opts.assaultBackpack) {
-      // Ultra-slim flat top hydration/breach pouch strictly inside pack width & depth (+8 tris)
-      this.addBox(...B(-0.048, 0.172, 0.0), 0.012 * s, 0.013 * s, 0.050 * s, shadeCol(p.pack, 1.04), {
-        rotY: bladeYaw, rotZ: -0.03, noBottom: true, noTop: true, spec: 0.04
+    // Snug cummerbund wrap hugging the V-taper ribcage & padded shoulder straps bridging front/rear 6B45 plates
+    for (const cSide of [-1, 1]) {
+      this.addBox(...B(0.002, 0.088, cSide * 0.055), 0.062 * s, 0.042 * s, 0.011 * s, shadeCol(p.plate, 0.82), {
+        rotY: bladeYaw,
+        rotX: cSide * 0.14,
+        sideBotCol: plateAo,
+        spec: 0.055
+      });
+      this.addBox(...B(0.002, shY - 0.005, cSide * 0.034), 0.062 * s, 0.011 * s, 0.020 * s, shadeCol(p.plate, 1.06), {
+        rotY: bladeYaw,
+        spec: 0.06
       });
     }
-    // Subtle muted shoulder IFF patch flush on upper arm/yoke (2 tris, 1 outward quad)
+    // 2b. Stand-up 3-piece 6B45 fragmentation collar ("противоосколочный воротник") w/ inner neck AO
+    this.addBox(...B(-0.020, shY + 0.004, 0.0), 0.009 * s, 0.021 * s, 0.052 * s, p.plate, {
+      rotY: bladeYaw,
+      rotZ: 0.16,
+      sideBotCol: plateAo,
+      spec: 0.06
+    });
+    for (const colSide of [-1, 1]) {
+      this.addBox(...B(0.004, shY + 0.003, colSide * 0.026), 0.042 * s, 0.019 * s, 0.008 * s, shadeCol(p.plate, 0.94), {
+        rotY: bladeYaw,
+        rotX: -colSide * 0.18,
+        sideBotCol: plateAo,
+        spec: 0.06
+      });
+    }
+
+    // 3. Three individual sculpted front AK magazine pouches w/ flaps & dark 0.56 inter-pouch AO backing
+    this.addBox(...B(0.046, 0.088, 0.0), 0.005 * s, 0.042 * s, 0.076 * s, pouchAo, {
+      rotY: bladeYaw,
+      rotZ: -0.05,
+      spec: 0.04
+    });
+    for (const mz of [-0.025, 0.0, 0.025]) {
+      this.addBox(...B(0.050, 0.088, mz), 0.015 * s, 0.043 * s, 0.021 * s, p.pouch, {
+        rotY: bladeYaw,
+        rotZ: -0.05,
+        taperTopX: 0.86,
+        topCol: shadeCol(p.pouch, 1.18),
+        sideBotCol: pouchAo,
+        botCol: pouchAo,
+        spec: 0.055
+      });
+    }
+    // Side cummerbund pouches: right fragmentation grenade pouch + left IFAK medical pouch
+    this.addBox(...B(0.020, 0.088, 0.064), 0.020 * s, 0.030 * s, 0.014 * s, p.pouch, {
+      rotY: bladeYaw,
+      taperTopX: 0.86,
+      sideBotCol: pouchAo,
+      spec: 0.055
+    });
+    this.addBox(...B(0.010, 0.090, -0.065), 0.026 * s, 0.034 * s, 0.015 * s, shadeCol(p.pouch, 0.94), {
+      rotY: bladeYaw,
+      taperTopX: 0.86,
+      sideBotCol: pouchAo,
+      spec: 0.055
+    });
+    // Left-shoulder tactical radio + PTT ("тангента") + coiled cord stub
+    this.addBeveledBox(...B(0.034, shY - 0.028, -0.036), 0.014 * s, 0.024 * s, 0.016 * s, p.shroud, 0.002 * s, {
+      rotY: bladeYaw,
+      spec: 0.22
+    });
+    this.addCylinder(...B(0.034, shY - 0.006, -0.040), 0.0018 * s, 0.0022 * s, 0.028 * s, 'y', 5, p.shroud, {
+      rotY: bladeYaw,
+      spec: 0.26
+    });
+
+    // 4. Class-specific back load: compact assault pack / radio pack w/ ~0.55m whip antenna / spare PKM boxes / slung RPG-7!
+    const hasPack = Boolean(isAssaultClass || opts.assaultBackpack || opts.radioAntenna || opts.pkmAmmoPouches);
+    const packDepth = isAssaultClass ? COMPACT_SOLDIER_METRICS.backpackDepthAssault : COMPACT_SOLDIER_METRICS.backpackDepthStd;
+    const packHeight = isAssaultClass ? 0.090 : 0.082;
+    const packWidth = isAssaultClass ? COMPACT_SOLDIER_METRICS.backpackWidthAssault : COMPACT_SOLDIER_METRICS.backpackWidthStd;
+    const packX = isAssaultClass ? -0.048 : -0.046;
+    if (hasPack) {
+      this.addBeveledBox(...B(packX, 0.130, 0.0), packDepth * s, packHeight * s, packWidth * s, p.pack, 0.0035 * s, {
+        rotY: bladeYaw,
+        rotZ: -0.03,
+        topCol: shadeCol(p.pack, 1.08),
+        sideCol: p.pack,
+        sideBotCol: shadeCol(p.pack, 0.72),
+        spec: 0.05,
+        heat: bodyHeat * 0.46
+      });
+      for (const side of [-1, 1]) {
+        this.addBox(...B(packX - packDepth * 0.50, 0.129, side * packWidth * 0.29), 0.004 * s, packHeight * s, 0.006 * s, p.belt, {
+          rotY: bladeYaw,
+          rotZ: -0.03,
+          spec: 0.04
+        });
+      }
+    }
+
+    if (opts.radioAntenna) {
+      // Squad Leader (ПК-1..2): military field radio transceiver housing + spring base + ~0.55m flexible whip antenna!
+      this.addBeveledBox(...B(packX - 0.004, 0.148, -0.014), 0.014 * s, 0.048 * s, 0.034 * s, [0.10, 0.12, 0.10], 0.002 * s, {
+        rotY: bladeYaw,
+        spec: 0.20
+      });
+      this.addCylinder(...B(packX - 0.006, 0.180, -0.022), 0.0048 * s, 0.0054 * s, 0.018 * s, 'y', 6, p.shroud, {
+        rotY: bladeYaw,
+        spec: 0.34
+      }); // antenna spring mount
+      const antBase = B(packX - 0.007, 0.188, -0.022);
+      const antTip = B(packX - 0.022, 0.368, -0.030); // +0.180u (~0.57m human scale) rising cleanly above 6B47 crown!
+      this.addSmoothCapsule(antBase, antTip, 0.0026 * s, 0.0013 * s, 5, [0.22, 0.25, 0.24], {
+        spec: 0.42,
+        heat: 0.18
+      });
+    }
+
+    if (opts.pkmAmmoPouches) {
+      // Assistant MG #2 (ПК-1..2): two spare olive-green 100-rd PKM metal ammo boxes strapped to pack flanks
+      for (const side of [-1, 1]) {
+        this.addBeveledBox(...B(-0.040, 0.088, side * 0.038), 0.024 * s, 0.040 * s, 0.022 * s, p.pkmBox, 0.003 * s, {
+          rotY: bladeYaw,
+          sideBotCol: shadeCol(p.pkmBox, 0.70),
+          spec: 0.22
+        });
+      }
+    }
+
+    if ((opts.slungRpg7 || weapon === 'rpg') && !isRpg) {
+      // Assault AT Trooper (ШТ-1..3): detailed ~31-deg diagonally slung RPG-7 across back w/ muted bakelite wrap,
+      // flared steel rear venturi bell & matte 4BO olive PG-7V HEAT warhead emerging cleanly past outer shoulder (never behind helmet crown!)
+      const tubeCol = p.gunMetal;
+      const heatWrap = [0.195, 0.118, 0.070];
+      const bellCol = [0.20, 0.22, 0.25];
+      const warheadCol = [0.148, 0.188, 0.108];
+      const fuseCol = [0.32, 0.35, 0.38];
+      const rpgCenter = B(-0.048, 0.174, 0.012);
+      const rpgProf = [
+        [-0.138 * s, 0.019 * s, bellCol],
+        [-0.098 * s, 0.0115 * s, bellCol],
+        [-0.084 * s, 0.0150 * s, heatWrap],
+        [ 0.006 * s, 0.0150 * s, heatWrap],
+        [ 0.018 * s, 0.0120 * s, tubeCol],
+        [ 0.048 * s, 0.0120 * s, tubeCol],
+        [ 0.082 * s, 0.0235 * s, warheadCol],
+        [ 0.122 * s, 0.0100 * s, warheadCol],
+        [ 0.148 * s, 0.0030 * s, fuseCol]
+      ];
+      this.addLathe(rpgCenter[0], rpgCenter[1], rpgCenter[2], rpgProf, 'y', 7, tubeCol, {
+        rotX: 0.54,
+        rotZ: 0.08,
+        rotY: bladeYaw,
+        spec: 0.32,
+        heat: 0.34
+      });
+      // Canvas RPG-7 spare rocket carry pouch tucked beside pack
+      this.addBox(...B(-0.043, 0.116, -0.022), 0.015 * s, 0.074 * s, 0.022 * s, shadeCol(p.pack, 0.88), {
+        rotY: bladeYaw,
+        rotX: 0.18,
+        taperTopX: 0.86,
+        sideBotCol: shadeCol(p.pack, 0.64),
+        spec: 0.05
+      });
+    }
+
+    // Subtle muted shoulder IFF patch flush on upper sleeve/pauldron
+    const iffZ = isAssaultClass ? 0.088 : 0.074;
     this.addQuad(
-      B(-0.012, shY - 0.032, 0.070),
-      B( 0.012, shY - 0.032, 0.070),
-      B( 0.012, shY - 0.014, 0.070),
-      B(-0.012, shY - 0.014, 0.070),
+      B(-0.012, shY - 0.032, iffZ),
+      B( 0.012, shY - 0.032, iffZ),
+      B( 0.012, shY - 0.014, iffZ),
+      B(-0.012, shY - 0.014, iffZ),
       p.iff, 0.06, 0.20
     );
 
-    // 5. Smooth 12-segment rounded ~1:7.53 head/balaclava + per-role sector gaze yaw + low-profile ballistic helmet dome
-    this.addSmoothSoldierHead3D(0.0, shY * s, 0.0, headYaw, s, p);
+    // 5. Smooth 12-segment enclosed balaclava head + per-role sector gaze yaw + 6B47 helmet w/ NVG shroud, rails & goggles
+    this.addSmoothSoldierHead3D(0.0, shY * s, 0.0, headYaw, s, p, {
+      gogglesOnBrow: Boolean(opts.gogglesOnBrow)
+    });
   }
 
   /**
@@ -1632,17 +2186,18 @@ export class MeshBuilder3D {
     const leanX = isCrouchLow ? 0.032 : (isKneel ? 0.024 : 0.022);
     const shY = hipY + (isCrouchLow ? 0.176 : COMPACT_SOLDIER_METRICS.shRelY);
 
-    // 1. Grounded lean adult-proportioned legs + dark matte combat boots (sole strictly at y = 0.0!)
+    // 1. Grounded volumetric 8-segment VKPO/Gorka legs + sculpted kneepads + combat boots (sole strictly at y = 0.0!)
+    const groinAo = shadeCol(p.pants, 0.58);
     if (!opts.skipLegs) {
       if (isKneel) {
-        this.addEllipticalFrustum(...L(0.064, 0.120, -0.038), 0.0185 * scale, 0.0185 * scale, ...L(0.0, hipY, -0.036), 0.0235 * scale, 0.0220 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
-        this.addBox(...L(0.074, 0.120, -0.038), 0.012 * scale, 0.028 * scale, 0.022 * scale, p.knee, { rotY: yaw, noTop: true, noBottom: true, spec: 0.08 });
-        this.addEllipticalFrustum(...L(0.058, 0.024, -0.038), 0.0145 * scale, 0.0145 * scale, ...L(0.064, 0.120, -0.038), 0.0185 * scale, 0.0185 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
+        this.addSmoothCapsule(L(0.0, hipY, -0.036), L(0.064, 0.120, -0.038), 0.0255 * scale, 0.0210 * scale, 8, p.pants, { colA: groinAo, spec: 0.035 });
+        this.addBeveledBox(...L(0.076, 0.120, -0.038), 0.015 * scale, 0.034 * scale, 0.030 * scale, p.knee, 0.003 * scale, { rotY: yaw, spec: 0.14 });
+        this.addSmoothCapsule(L(0.064, 0.120, -0.038), L(0.058, 0.032, -0.038), 0.0205 * scale, 0.0168 * scale, 8, p.pants, { spec: 0.035 });
         const fBoot = L(0.062, 0.0, -0.038);
         this.addCombatBoot3D(fBoot[0], fBoot[1], fBoot[2], yaw, scale, p.boot, p.sole);
-        this.addEllipticalFrustum(...L(0.004, 0.024, 0.038), 0.0185 * scale, 0.0185 * scale, ...L(-0.008, hipY, 0.036), 0.0235 * scale, 0.0220 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
-        this.addBox(...L(0.014, 0.018, 0.038), 0.013 * scale, 0.024 * scale, 0.022 * scale, p.knee, { rotY: yaw, rotZ: -0.55, noTop: true, noBottom: true, spec: 0.08 });
-        this.addEllipticalFrustum(...L(-0.102, 0.024, 0.038), 0.0145 * scale, 0.0145 * scale, ...L(0.004, 0.024, 0.038), 0.0180 * scale, 0.0180 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
+        this.addSmoothCapsule(L(-0.008, hipY, 0.036), L(0.004, 0.024, 0.038), 0.0255 * scale, 0.0210 * scale, 8, p.pants, { colA: groinAo, spec: 0.035 });
+        this.addBeveledBox(...L(0.015, 0.020, 0.038), 0.015 * scale, 0.028 * scale, 0.030 * scale, p.knee, 0.003 * scale, { rotY: yaw, rotZ: -0.55, spec: 0.14 });
+        this.addSmoothCapsule(L(0.004, 0.024, 0.038), L(-0.102, 0.024, 0.038), 0.0200 * scale, 0.0165 * scale, 8, p.pants, { spec: 0.035 });
         const rBoot = L(-0.108, 0.0, 0.038);
         this.addCombatBoot3D(rBoot[0], rBoot[1], rBoot[2], yaw, scale * 0.92, p.boot, p.sole);
       } else if (isCrouchLow) {
@@ -1652,71 +2207,68 @@ export class MeshBuilder3D {
           const zFoot = side * 0.058;
           const xKnee = side < 0 ? 0.082 : 0.068;
           const xFoot = side < 0 ? 0.052 : -0.018;
-          this.addEllipticalFrustum(...L(xKnee, 0.120, zKnee), 0.0185 * scale, 0.0185 * scale, ...L(-0.012, hipY, zHip), 0.0235 * scale, 0.0220 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
-          this.addBox(...L(xKnee + 0.010, 0.120, zKnee), 0.012 * scale, 0.028 * scale, 0.022 * scale, p.knee, { rotY: yaw, noTop: true, noBottom: true, spec: 0.08 });
-          this.addEllipticalFrustum(...L(xFoot, 0.024, zFoot), 0.0145 * scale, 0.0145 * scale, ...L(xKnee, 0.120, zKnee), 0.0185 * scale, 0.0185 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
+          this.addSmoothCapsule(L(-0.012, hipY, zHip), L(xKnee, 0.120, zKnee), 0.0255 * scale, 0.0210 * scale, 8, p.pants, { colA: groinAo, spec: 0.035 });
+          this.addBeveledBox(...L(xKnee + 0.013, 0.120, zKnee), 0.015 * scale, 0.034 * scale, 0.030 * scale, p.knee, 0.003 * scale, { rotY: yaw, spec: 0.14 });
+          this.addSmoothCapsule(L(xKnee, 0.120, zKnee), L(xFoot, 0.032, zFoot), 0.0205 * scale, 0.0168 * scale, 8, p.pants, { spec: 0.035 });
           const cBoot = L(xFoot + 0.006, 0.0, zFoot);
           this.addCombatBoot3D(cBoot[0], cBoot[1], cBoot[2], yaw, scale, p.boot, p.sole);
         }
       } else {
-        // Step 4b: Collected bent-knee staggered combat readiness for 'stand' guards/crews (zero stiff vertical legs, soles at y = 0.0!)
         for (const [side, xK, xF] of [[-1, 0.056, 0.034], [1, 0.018, -0.042]]) {
           const zH = side * 0.038, zF = side * 0.044;
-          this.addEllipticalFrustum(...L(xK, 0.126, zF), 0.0185 * scale, 0.0185 * scale, ...L(0.0, hipY, zH), 0.0240 * scale, 0.0225 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
-          this.addBox(...L(xK + 0.011, 0.124, zF), 0.012 * scale, 0.028 * scale, 0.022 * scale, p.knee, { rotY: yaw, rotZ: -0.18, noTop: true, noBottom: true, spec: 0.08 });
-          this.addEllipticalFrustum(...L(xF, 0.024, zF), 0.0145 * scale, 0.0145 * scale, ...L(xK, 0.126, zF), 0.0185 * scale, 0.0180 * scale, yaw, 4, p.pants, { noCaps: true, spec: 0.03 });
+          this.addSmoothCapsule(L(0.0, hipY, zH), L(xK, 0.126, zF), 0.0258 * scale, 0.0212 * scale, 8, p.pants, { colA: groinAo, spec: 0.035 });
+          this.addBeveledBox(...L(xK + 0.014, 0.124, zF), 0.015 * scale, 0.034 * scale, 0.030 * scale, p.knee, 0.003 * scale, { rotY: yaw, rotZ: -0.18, spec: 0.14 });
+          this.addSmoothCapsule(L(xK, 0.126, zF), L(xF, 0.032, zF), 0.0206 * scale, 0.0168 * scale, 8, p.pants, { spec: 0.035 });
           const sBoot = L(xF + 0.004, 0.0, zF);
           this.addCombatBoot3D(sBoot[0], sBoot[1], sBoot[2], yaw, scale, p.boot, p.sole);
         }
       }
     }
 
-    // 2. Athletic V-taper Pelvis + Bladed Torso + Flush Plate Carrier + Pouches + Flat Pack + ~1:7.53 Helmet
-    this.addBox(...L(0, hipY + 0.011, 0), 0.068 * scale, 0.044 * scale, 0.094 * scale, p.pants, {
-      rotY: yaw, topCol: p.belt, sideCol: p.belt, sideBotCol: p.pants, noBottom: true, spec: 0.04, heat: 0.68
+    // 2. Volumetric Pelvis + Bladed 6B45 Torso + 3 AK Mag Pouches + Compact Pack + 6B47 Helmet
+    this.addBeveledBox(...L(0, hipY + 0.012, 0), 0.074 * scale, 0.046 * scale, 0.102 * scale, p.pants, 0.005 * scale, {
+      rotY: yaw, topCol: p.belt, sideCol: p.pants, sideBotCol: groinAo, botCol: groinAo, spec: 0.04, heat: 0.68
     });
     const torsoPitch = isCrouchLow ? -0.18 : (isKneel ? -0.11 : -0.14);
     const bladeStand = (!isCrouchLow && !isKneel) ? -0.16 : -0.08;
-    this.addBox(...L(leanX, hipY + (isCrouchLow ? 0.104 : 0.114), 0), 0.076 * scale, (isCrouchLow ? 0.158 : 0.174) * scale, 0.138 * scale, p.uniform, {
-      rotY: yaw + bladeStand, rotZ: torsoPitch, taperBotX: 0.76, taperBotZ: 0.64, sideBotCol: p.pants, noBottom: true, spec: 0.03, heat: bodyHeat * 0.78
+    this.addBeveledBox(...L(leanX, hipY + (isCrouchLow ? 0.104 : 0.114), 0), 0.080 * scale, (isCrouchLow ? 0.160 : 0.176) * scale, 0.144 * scale, p.uniform, 0.008 * scale, {
+      rotY: yaw + bladeStand, rotZ: torsoPitch, sideBotCol: shadeCol(p.uniform, 0.56), spec: 0.035, heat: bodyHeat * 0.78
     });
-    this.addBox(...L(leanX + 0.036, hipY + (isCrouchLow ? 0.106 : 0.118), 0), 0.018 * scale, 0.118 * scale, 0.090 * scale, p.plate, {
-      rotY: yaw + bladeStand, rotZ: torsoPitch - 0.03, taperTopZ: 0.74, noBottom: true, spec: 0.05
+    this.addBeveledBox(...L(leanX + 0.038, hipY + (isCrouchLow ? 0.108 : 0.120), 0), 0.021 * scale, 0.120 * scale, 0.096 * scale, p.plate, 0.004 * scale, {
+      rotY: yaw + bladeStand, rotZ: torsoPitch - 0.03, sideBotCol: shadeCol(p.plate, 0.58), spec: 0.06
     });
-    for (const pz of [-0.022, 0.022]) {
-      this.addBox(...L(leanX + 0.047, hipY + (isCrouchLow ? 0.080 : 0.088), pz), 0.013 * scale, 0.040 * scale, 0.034 * scale, p.pouch, {
-        rotY: yaw + bladeStand, rotZ: torsoPitch, noTop: true, noBottom: true, spec: 0.05
+    for (const pz of [-0.026, 0.0, 0.026]) {
+      this.addBeveledBox(...L(leanX + 0.050, hipY + (isCrouchLow ? 0.080 : 0.088), pz), 0.015 * scale, 0.044 * scale, 0.022 * scale, p.pouch, 0.002 * scale, {
+        rotY: yaw + bladeStand, rotZ: torsoPitch, sideBotCol: shadeCol(p.pouch, 0.56), spec: 0.055
       });
     }
-    this.addBox(...L(leanX - 0.044, hipY + (isCrouchLow ? 0.112 : 0.124), 0), 0.020 * scale, 0.088 * scale, 0.062 * scale, p.pack, {
-      rotY: yaw + bladeStand, rotZ: torsoPitch, taperTopX: 0.84, noBottom: true, spec: 0.05
+    this.addBeveledBox(...L(leanX - 0.046, hipY + (isCrouchLow ? 0.114 : 0.126), 0), 0.020 * scale, 0.088 * scale, 0.062 * scale, p.pack, 0.003 * scale, {
+      rotY: yaw + bladeStand, rotZ: torsoPitch, sideBotCol: shadeCol(p.pack, 0.70), spec: 0.05
     });
-    // Smooth 12-segment rounded ~1:7.53 head + low-profile ballistic helmet + flush headset
     const hdBase = L(leanX + 0.008, shY - 0.004, 0);
     this.addSmoothSoldierHead3D(hdBase[0], hdBase[1], hdBase[2], yaw + 0.12, scale, p);
 
-    // 3. Lean tucked two-segment arms + chest-close weapon
+    // 3. Volumetric 8-segment arms & true two-handed weapon grip
+    const wYaw = yaw + 0.22;
+    const wPos = L(leanX + 0.024, shY - 0.020, 0.038);
+    const cW = Math.cos(wYaw), sW = Math.sin(wYaw);
+    const wPt = (lx, ly, lz) => [wPos[0] + (lx * cW + lz * sW) * scale, wPos[1] + ly * scale, wPos[2] + (-lx * sW + lz * cW) * scale];
     if (!opts.skipArms) {
-      const rSh = L(leanX - 0.006, shY - 0.006,  0.062);
-      const lSh = L(leanX + 0.007, shY - 0.006, -0.062);
-      const rElb = L(leanX + 0.006, shY - 0.080,  0.066);
-      const lElb = L(leanX + 0.025, shY - 0.076, -0.060);
-      const rHnd = L(leanX + 0.064, shY - 0.048,  0.032);
-      const lHnd = L(leanX + 0.114, shY - 0.032,  0.006);
-      this.addEllipticalFrustum(rElb[0], rElb[1], rElb[2], 0.0132 * scale, 0.0132 * scale, rSh[0], rSh[1], rSh[2], 0.0165 * scale, 0.0155 * scale, yaw, 4, p.uniform, { noCaps: true, spec: 0.03 });
-      this.addEllipticalFrustum(rHnd[0], rHnd[1], rHnd[2], 0.0105 * scale, 0.0105 * scale, rElb[0], rElb[1], rElb[2], 0.0132 * scale, 0.0132 * scale, yaw, 4, p.uniform, { noCaps: true, spec: 0.03 });
-      this.addEllipticalFrustum(lElb[0], lElb[1], lElb[2], 0.0132 * scale, 0.0132 * scale, lSh[0], lSh[1], lSh[2], 0.0165 * scale, 0.0155 * scale, yaw, 4, p.uniform, { noCaps: true, spec: 0.03 });
-      this.addEllipticalFrustum(lHnd[0], lHnd[1], lHnd[2], 0.0105 * scale, 0.0105 * scale, lElb[0], lElb[1], lElb[2], 0.0132 * scale, 0.0132 * scale, yaw, 4, p.uniform, { noCaps: true, spec: 0.03 });
-      this.addBox(...rHnd, 0.017 * scale, 0.016 * scale, 0.014 * scale, p.glove, { rotY: yaw, noTop: true, noBottom: true, spec: 0.06 });
-      this.addBox(...lHnd, 0.017 * scale, 0.016 * scale, 0.014 * scale, p.glove, { rotY: yaw, noTop: true, noBottom: true, spec: 0.06 });
+      const rSh = L(leanX - 0.006, shY - 0.008,  0.064);
+      const lSh = L(leanX + 0.010, shY - 0.008, -0.064);
+      const rElb = L(leanX + 0.008, shY - 0.074,  0.068);
+      const lElb = L(leanX + 0.040, shY - 0.070, -0.048);
+      const rHnd = (pose === 'fpv_op' || opts.weapon === 'none') ? L(leanX + 0.106, shY - 0.048,  0.036) : wPt(0.028, -0.024, 0.0);
+      const lHnd = (pose === 'fpv_op' || opts.weapon === 'none') ? L(leanX + 0.106, shY - 0.048, -0.036) : wPt(0.112, -0.012, 0.0);
+      this._addVolumetricTacticalArm3D(rSh, rElb, rHnd, scale, p, { sideSign: 1 });
+      this._addVolumetricTacticalArm3D(lSh, lElb, lHnd, scale, p, { sideSign: -1 });
     }
 
     if (pose === 'fpv_op') {
       this.addBox(...L(leanX + 0.110, shY - 0.050, 0), 0.048 * scale, 0.024 * scale, 0.084 * scale, [0.10, 0.12, 0.15], { rotY: yaw, rotZ: 0.30, spec: 0.32, heat: 0.50 });
     } else if (opts.weapon !== 'none') {
-      const wKind = (pose === 'atgm' || opts.weapon === 'rpg') ? 'rpg' : (opts.weapon || 'rifle');
-      const wPos = L(leanX + 0.028, shY - 0.024, 0.028);
-      this.addCompactWeapon3D(wKind, wPos[0], wPos[1], wPos[2], yaw, scale, p);
+      const wKind = (pose === 'atgm' || opts.weapon === 'rpg') ? 'rpg_aimed' : (opts.weapon || 'rifle');
+      this.addCompactWeapon3D(wKind, wPos[0], wPos[1], wPos[2], wYaw, scale, p);
     }
   }
 
@@ -3165,6 +3717,13 @@ export class UnitRig3D {
       } else if (n.animRole === 'barrel') {
         rz += anim.barrelPitch || 0;
         tx -= anim.recoil || 0;
+      } else if (n.animRole === 'wheel_axle') {
+        rz -= anim.wheelSpinRad || 0;
+      } else if (n.animRole === 'track_scroll') {
+        if (anim.wheelSpinRad) {
+          const cyc = (((anim.wheelSpinRad * 0.088) % 0.12) + 0.12) % 0.12;
+          tx += cyc - 0.06;
+        }
       } else if (n.animRole === 'rotor') {
         ry += (anim.timeSec || 0) * 24.0;
       } else if (n.animRole === 'radar') {

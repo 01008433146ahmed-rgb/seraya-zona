@@ -276,7 +276,7 @@ const report = {};
   s.grid[5][3].type = 'building';
   s.grid[5][14].type = 'building';
   addUnit(s, 'hq_bunker', 'enemy', 9, 1);
-  addUnit(s, 'hq_bunker', 'player', 9, 13);
+  addUnit(s, 'hq_bunker', 'player', 8, 13);
 
   const eAss = addUnit(s, 'ass', 'enemy', 3, 4);
   const eTnk = addUnit(s, 'tnk', 'enemy', 9, 4);
@@ -324,7 +324,7 @@ const report = {};
   const s = makeFlatBakhmut(302);
   assert.equal(s.scenario.victoryCondition.maxTurns, 12, 'Bakhmut maxTurns must be 12');
   addUnit(s, 'hq_bunker', 'enemy', 9, 1);
-  addUnit(s, 'hq_bunker', 'player', 9, 13);
+  addUnit(s, 'hq_bunker', 'player', 8, 13);
   addUnit(s, 'inf', 'enemy', 9, 3);
   addUnit(s, 'inf', 'player', 9, 11);
 

@@ -67,17 +67,26 @@ export class VfxSystem3D {
     this.gl = gl;
     this._alphaData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
     this._addData = new Float32Array(MAX_QUADS_PER_PASS * 6 * FLOATS_PER_VERT);
-    // Dedicated pre-allocated GPU VBOs so per-frame updates use bufferSubData (ZERO VRAM reallocation!)
-    this._vboAlpha = gl ? gl.createBuffer() : null;
-    this._vboAdd = gl ? gl.createBuffer() : null;
-    this._vbo = this._vboAlpha;
-    if (gl && this._vboAlpha && this._vboAdd) {
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAlpha);
-      gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.byteLength, gl.DYNAMIC_DRAW);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this._vboAdd);
-      gl.bufferData(gl.ARRAY_BUFFER, this._addData.byteLength, gl.DYNAMIC_DRAW);
+    // Dedicated 4-slot GPU VBO ring so per-frame bufferSubData never contends with an in-flight D3D11 VBO (ZERO VRAM reallocation!)
+    this._vboRingCursor = 0;
+    this._vboAlphaRing = [];
+    this._vboAddRing = [];
+    if (gl) {
+      for (let ri = 0; ri < 4; ri++) {
+        const ba = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, ba);
+        gl.bufferData(gl.ARRAY_BUFFER, this._alphaData.byteLength, gl.DYNAMIC_DRAW);
+        this._vboAlphaRing.push(ba);
+        const bd = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, bd);
+        gl.bufferData(gl.ARRAY_BUFFER, this._addData.byteLength, gl.DYNAMIC_DRAW);
+        this._vboAddRing.push(bd);
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, null);
     }
+    this._vboAlpha = this._vboAlphaRing[0] || null;
+    this._vboAdd = this._vboAddRing[0] || null;
+    this._vbo = this._vboAlpha;
     this._alphaCount = 0;
     this._addCount = 0;
     this._alphaRef = { val: 0 };
@@ -160,14 +169,14 @@ export class VfxSystem3D {
     }));
     this._swayCableCount = 0;
     this._lastScorchQuads = 0;
-    // Stage 2: Pre-allocated zero-GC flat ground dust shockwave rings (0.35–0.50s) & 2–3 ballistic concrete chips
-    this._groundDustRings = Array.from({ length: 12 }, () => ({
+    // Stage 2 + 5.4a: Pre-allocated zero-GC flat ground dust shockwave rings (0.35–0.56s) & ballistic concrete/earth clods
+    this._groundDustRings = Array.from({ length: 24 }, () => ({
       active: false, x: 0, y: 0, z: 0, age: 0, life: 0.44, r0: 0.24, r1: 1.95, w0: 0.22, w1: 0.52, rot: 0
     }));
     this._groundDustRingCursor = 0;
     this._activeDustRingsCount = 0;
     this._totalDustRingsSpawned = 0;
-    this._concreteChips = Array.from({ length: 24 }, () => ({
+    this._concreteChips = Array.from({ length: 64 }, () => ({
       active: false, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, floorY: 0,
       yaw: 0, pitch: 0, vyaw: 0, vpitch: 0,
       radius: 0.10, sx: 1.2, sy: 0.72, sz: 0.9,
@@ -205,6 +214,20 @@ export class VfxSystem3D {
     this._mbtHitSparkSmokeTriggered = false;
     this._moveDustParticlesSpawned = 0;
     this._seed = 13371;
+
+    // Queue 11: Pre-allocated zero-GC organic 3D multi-segment curved flame hearth pool & spine scratch buffers
+    this._organicHearths = Array.from({ length: 32 }, () => ({
+      x: 0, y: 0, z: 0,
+      rx: 0.4, rz: 0.4, height: 0.8,
+      leanX: 0, leanZ: 0,
+      tongues: 6, intensity: 1.0,
+      smokeTransition: false, isWindowPocket: false,
+      seed: 1, alpha: 1.0
+    }));
+    this._organicHearthCount = 0;
+    this._lastOrganicHearthCount = 0;
+    this._flameSpineL = new Float32Array(15); // 5 rows * 3 coords
+    this._flameSpineR = new Float32Array(15);
   }
 
   _rnd() {
@@ -217,6 +240,7 @@ export class VfxSystem3D {
     this._scorchMarks.length = 0;
     this._frameRibbons.length = 0;
     this._frameRibbonPoolCursor = 0;
+    this._organicHearthCount = 0;
     for (let i = 0; i < this._lpSparks.length; i++) this._lpSparks[i].active = false;
     for (let i = 0; i < this._lpSmokePuffs.length; i++) this._lpSmokePuffs[i].active = false;
     for (let i = 0; i < this._lpRibbons.length; i++) this._lpRibbons[i].active = false;
@@ -262,14 +286,24 @@ export class VfxSystem3D {
 
   dispose() {
     if (this.gl) {
-      if (this._vboAlpha) {
+      if (Array.isArray(this._vboAlphaRing)) {
+        for (let i = 0; i < this._vboAlphaRing.length; i++) {
+          if (this._vboAlphaRing[i]) this.gl.deleteBuffer(this._vboAlphaRing[i]);
+        }
+        this._vboAlphaRing.length = 0;
+      } else if (this._vboAlpha) {
         this.gl.deleteBuffer(this._vboAlpha);
-        this._vboAlpha = null;
       }
-      if (this._vboAdd) {
+      if (Array.isArray(this._vboAddRing)) {
+        for (let i = 0; i < this._vboAddRing.length; i++) {
+          if (this._vboAddRing[i]) this.gl.deleteBuffer(this._vboAddRing[i]);
+        }
+        this._vboAddRing.length = 0;
+      } else if (this._vboAdd) {
         this.gl.deleteBuffer(this._vboAdd);
-        this._vboAdd = null;
       }
+      this._vboAlpha = null;
+      this._vboAdd = null;
       this._vbo = null;
     }
     this.reset();
@@ -494,60 +528,61 @@ export class VfxSystem3D {
   }
 
   /**
-   * Stage 2: Low flat expanding asphalt dust shockwave ring (0.35–0.50s, 0 GC, 0 new shaders, 0 smoke-cap cost).
+   * Stage 2 + 5.4a: Low flat expanding asphalt/surface dust shockwave ring (0.38–0.58s, 0 GC, 0 new shaders, 0 smoke-cap cost).
    */
   spawnGroundDustRing(x, y, z, scale = 1.0) {
-    const s = Math.max(0.65, Math.min(1.8, Number(scale) || 1.0));
+    const s = Math.max(0.65, Math.min(2.25, Number(scale) || 1.0));
     const slot = this._groundDustRings[this._groundDustRingCursor++ % this._groundDustRings.length];
     slot.active = true;
     slot.x = x;
     slot.y = y + 0.044;
     slot.z = z;
     slot.age = 0;
-    slot.life = 0.44;
+    slot.life = Math.min(0.62, 0.44 + Math.max(0, s - 1.0) * 0.12);
     slot.r0 = 0.24 * s;
     slot.r1 = 1.98 * s;
     slot.w0 = 0.22 * s;
-    slot.w1 = 0.56 * s;
+    slot.w1 = 0.58 * s;
     slot.rot = this._rnd() * Math.PI * 2;
     this._totalDustRingsSpawned++;
   }
 
   /**
-   * Stage 2 + 5.1: 2–3 tiny dark charred asphalt/concrete gravel pebbles arcing low and landing cleanly
+   * Stage 2 + 5.1 + 5.4a: Dark charred asphalt/concrete/soil fragments & clods arcing ballistically and landing cleanly
    * (ZERO pale white flat angular sheets/diamonds flying across camera, 0 floating objects, 0 GC).
    */
   spawnConcreteDebrisChips(x, y, z, scale = 1.0, count = 3) {
-    const s = Math.max(0.65, Math.min(1.4, Number(scale) || 1.0));
-    const n = Math.max(2, Math.min(3, Math.round(count) || 3));
+    const s = Math.max(0.65, Math.min(1.65, Number(scale) || 1.0));
+    const n = Math.max(2, Math.min(14, Math.round(count) || 3));
     const baseAng = this._rnd() * Math.PI * 2;
+    const isHeavyFan = n >= 6;
     for (let i = 0; i < n; i++) {
       const slot = this._concreteChips[this._concreteChipCursor++ % this._concreteChips.length];
-      const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.65;
-      const spd = (0.95 + this._rnd() * 0.85) * s;
-      const rad = (0.024 + this._rnd() * 0.010) * Math.min(1.15, s);
-      const tone = 0.14 + this._rnd() * 0.07; // Dark charred asphalt/soot pebble (never pale/white!)
+      const ang = baseAng + (i / n) * Math.PI * 2 + (this._rnd() - 0.5) * 0.62;
+      const spd = ((isHeavyFan ? 1.25 : 0.95) + this._rnd() * (isHeavyFan ? 1.55 : 0.85)) * s;
+      const rad = Math.min(0.056, (0.025 + this._rnd() * (isHeavyFan ? 0.020 : 0.010)) * Math.min(1.25, s));
+      const tone = 0.13 + this._rnd() * 0.08; // Dark concrete/soil clod (strictly luma < 0.24, never pale/white!)
       slot.active = true;
-      slot.x = x + Math.cos(ang) * 0.12 * s;
+      slot.x = x + Math.cos(ang) * 0.14 * Math.min(1.3, s);
       slot.y = y + 0.08;
-      slot.z = z + Math.sin(ang) * 0.12 * s;
+      slot.z = z + Math.sin(ang) * 0.14 * Math.min(1.3, s);
       slot.vx = Math.cos(ang) * spd;
-      slot.vy = (1.15 + this._rnd() * 0.65) * s;
+      slot.vy = ((isHeavyFan ? 1.75 : 1.15) + this._rnd() * (isHeavyFan ? 1.75 : 0.65)) * s;
       slot.vz = Math.sin(ang) * spd;
       slot.floorY = y + rad * 0.50;
       slot.yaw = this._rnd() * 6.283;
       slot.pitch = this._rnd() * 6.283;
-      slot.vyaw = (this._rnd() - 0.5) * 10.0;
-      slot.vpitch = (this._rnd() - 0.5) * 12.0;
+      slot.vyaw = (this._rnd() - 0.5) * 11.0;
+      slot.vpitch = (this._rnd() - 0.5) * 13.0;
       slot.radius = rad;
-      slot.sx = 0.94 + this._rnd() * 0.14;
-      slot.sy = 0.86 + this._rnd() * 0.14;
-      slot.sz = 0.90 + this._rnd() * 0.14;
-      slot.r = tone * 1.04;
+      slot.sx = 0.94 + this._rnd() * 0.16;
+      slot.sy = 0.82 + this._rnd() * 0.16;
+      slot.sz = 0.88 + this._rnd() * 0.16;
+      slot.r = tone * 1.05;
       slot.g = tone * 0.98;
-      slot.b = tone * 0.90;
+      slot.b = tone * 0.88;
       slot.age = 0;
-      slot.life = 0.95 + this._rnd() * 0.25;
+      slot.life = (isHeavyFan ? 1.15 : 0.95) + this._rnd() * 0.32;
       slot.bounces = 0;
       slot.landed = false;
       this._totalConcreteChipsSpawned++;
@@ -2781,65 +2816,79 @@ export class VfxSystem3D {
   }
 
   /**
-   * Stage 4A: Zero-GC mortar muzzle flash + wind-drifted smoke burst along 65° tube axis,
-   * strictly respecting MAX_SMOKE_PARTICLES <= 96 (0 allocations!).
+   * Stage 4A + 5.4a: Zero-GC 2B14 82mm mortar muzzle flash (<= 58ms crisp core) + wind-drifted propellant jet
+   * aligned strictly to the 2B14 tube mouth (+0.414m forward, +1.15m up), respecting MAX_SMOKE_PARTICLES <= 96.
    */
   spawnMortarMuzzleBurst(x, y, z, dirX = 0.7, dirZ = -0.7, windVx = 0, windVz = 0) {
     const dLen = Math.hypot(dirX, dirZ) || 1;
     const dx = dirX / dLen;
     const dz = dirZ / dLen;
-    // 65° tube muzzle mouth coordinates (matches mortar_tube baseRot = 1.1345 rad)
-    const mx = x + dx * 0.42;
-    const my = y + 0.90;
-    const mz = z + dz * 0.42;
+    // Exact 2B14 82mm tube muzzle mouth coordinates
+    const mx = x + dx * 0.414;
+    const my = y + 1.15;
+    const mz = z + dz * 0.414;
 
-    // 1. Crisp short additive muzzle flash sparks (~0.14–0.20s, pooled _lpSparks, 0 GC!)
+    // 0. Short crisp muzzle flash core at barrel mouth (<= 56ms, compact, zero viewport flood!)
+    this._pushParticle({
+      x: mx + dx * 0.04, y: my + 0.08, z: mz + dz * 0.04,
+      vx: dx * 0.45, vy: 1.35, vz: dz * 0.45,
+      drag: 3.4, grav: 0,
+      age: 0, life: 0.054,
+      size0: 0.24, size1: 0.52,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.88, b0: 0.48,
+      r1: 1.0, g1: 0.38, b1: 0.08,
+      a0: 0.94, a1: 0.0
+    });
+
+    // 1. Crisp short additive muzzle flash sparks (~0.11–0.16s, pooled _lpSparks, 0 GC!)
     for (let i = 0; i < 6; i++) {
       const sp = this._lpSparks[this._lpSparkCursor++ % this._lpSparks.length];
-      const spr = (this._rnd() - 0.5) * 0.95;
-      const spd = 2.0 + this._rnd() * 2.2;
+      const spr = (this._rnd() - 0.5) * 0.85;
+      const spd = 2.2 + this._rnd() * 2.4;
       sp.active = true;
-      sp.x = mx + (this._rnd() - 0.5) * 0.06;
-      sp.y = my + (this._rnd() - 0.5) * 0.05;
-      sp.z = mz + (this._rnd() - 0.5) * 0.06;
-      sp.vx = dx * spd * 0.46 + (this._rnd() - 0.5) * 0.75 + windVx * 0.15;
-      sp.vy = spd * 0.90 + 0.9 + spr * 0.4;
-      sp.vz = dz * spd * 0.46 + (this._rnd() - 0.5) * 0.75 + windVz * 0.15;
-      sp.drag = 2.8;
-      sp.grav = 3.2;
+      sp.x = mx + (this._rnd() - 0.5) * 0.05;
+      sp.y = my + (this._rnd() - 0.5) * 0.04;
+      sp.z = mz + (this._rnd() - 0.5) * 0.05;
+      sp.vx = dx * spd * 0.36 + (this._rnd() - 0.5) * 0.55 + windVx * 0.15;
+      sp.vy = spd * 1.18 + 1.1 + spr * 0.35;
+      sp.vz = dz * spd * 0.36 + (this._rnd() - 0.5) * 0.55 + windVz * 0.15;
+      sp.drag = 3.0;
+      sp.grav = 3.4;
       sp.floorY = y + 0.04;
       sp.age = 0;
-      sp.life = 0.14 + this._rnd() * 0.07;
-      sp.w0 = 0.075;
-      sp.w1 = 0.018;
-      sp.lenSec = 0.048;
+      sp.life = 0.11 + this._rnd() * 0.06;
+      sp.w0 = 0.068;
+      sp.w1 = 0.016;
+      sp.lenSec = 0.044;
       sp.r0 = 1.0; sp.g0 = 0.92; sp.b0 = 0.52;
       sp.r1 = 1.0; sp.g1 = 0.36; sp.b1 = 0.06;
-      sp.a0 = 0.98;
+      sp.a0 = 0.96;
       sp.tag = 5;
       this._lpLifetimeSpawns.sparks++;
     }
 
-    // 2. Wind-drifted propellant smoke stream erupting from mortar muzzle (pooled _lpSmokePuffs, strictly <= MAX_SMOKE_PARTICLES!)
+    // 2. Wind-drifted propellant smoke stream erupting steeply from mortar muzzle (pooled _lpSmokePuffs, strictly <= MAX_SMOKE_PARTICLES!)
     const curSmoke = this._countAllSmokePuffs();
     const budget = Math.max(0, Math.min(6, MAX_SMOKE_PARTICLES - curSmoke));
     for (let p = 0; p < budget; p++) {
       const pf = this._lpSmokePuffs[this._lpSmokeCursor++ % this._lpSmokePuffs.length];
       const frac = p / Math.max(1, budget);
       pf.active = true;
-      pf.x = mx + dx * (0.04 + frac * 0.12) + (this._rnd() - 0.5) * 0.08;
-      pf.y = my + frac * 0.18;
-      pf.z = mz + dz * (0.04 + frac * 0.12) + (this._rnd() - 0.5) * 0.08;
-      pf.vx = dx * (0.55 + frac * 0.45) + windVx * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.25;
-      pf.vy = 1.35 + (1 - frac) * 1.15 + this._rnd() * 0.35;
-      pf.vz = dz * (0.55 + frac * 0.45) + windVz * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.25;
-      pf.drag = 1.15;
+      pf.x = mx + dx * (0.03 + frac * 0.10) + (this._rnd() - 0.5) * 0.07;
+      pf.y = my + frac * 0.24;
+      pf.z = mz + dz * (0.03 + frac * 0.10) + (this._rnd() - 0.5) * 0.07;
+      pf.vx = dx * (0.48 + frac * 0.42) + windVx * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.22;
+      pf.vy = 1.75 + (1 - frac) * 1.35 + this._rnd() * 0.35;
+      pf.vz = dz * (0.48 + frac * 0.42) + windVz * (0.85 + frac * 0.55) + (this._rnd() - 0.5) * 0.22;
+      pf.drag = 1.25;
       pf.grav = -0.18;
       pf.floorY = y + 0.06;
       pf.age = 0;
       pf.life = 0.65 + this._rnd() * 0.32;
       pf.size0 = 0.065 + frac * 0.025;
-      pf.size1 = 0.20 + frac * 0.09;
+      pf.size1 = 0.22 + frac * 0.09;
       pf.yaw = this._rnd() * 6.283;
       pf.pitch = this._rnd() * 6.283;
       pf.roll = this._rnd() * 6.283;
@@ -2848,9 +2897,9 @@ export class VfxSystem3D {
       pf.sx = 1.12;
       pf.sy = 0.88;
       pf.sz = 1.04;
-      pf.r0 = 0.66; pf.g0 = 0.67; pf.b0 = 0.65;
-      pf.r1 = 0.32; pf.g1 = 0.34; pf.b1 = 0.36;
-      pf.a0 = 0.42;
+      pf.r0 = 0.62; pf.g0 = 0.63; pf.b0 = 0.62;
+      pf.r1 = 0.30; pf.g1 = 0.32; pf.b1 = 0.34;
+      pf.a0 = 0.44;
       pf.tag = 5;
       this._lpLifetimeSpawns.puffs++;
     }
@@ -2858,42 +2907,932 @@ export class VfxSystem3D {
   }
 
   /**
-   * Block 4 / Stage 4A: Mortar baseplate mud slam + 65° wind-drifted muzzle blast (0 GC!).
+   * Block 4 / Stage 4A + 5.4a: Dense low grey-brown dust ring around 2B14 baseplate on concrete sidewalk (0 GC!).
    */
-  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7, windVx = 0, windVz = 0) {
-    this.spawnMortarMuzzleBurst(x, y, z, dirX, dirZ, windVx, windVz);
+  spawnMortarBaseplateBlast(x, y, z, dirX = 0.7, dirZ = -0.7, windVx = 0, windVz = 0, opts = null) {
+    if (!opts?.skipMuzzle) {
+      this.spawnMortarMuzzleBurst(x, y, z, dirX, dirZ, windVx, windVz);
+    }
+    // Dense surface-hugging sidewalk dust ring centered on baseplate
+    this.spawnGroundDustRing(x, y, z, 0.96);
+    for (let k = 0; k < 8; k++) {
+      const ang = (k / 8) * Math.PI * 2 + (this._rnd() - 0.5) * 0.28;
+      const spd = 1.15 + this._rnd() * 0.95;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.18,
+        y: y + 0.065,
+        z: z + Math.sin(ang) * 0.18,
+        vx: Math.cos(ang) * spd + windVx * 0.35,
+        vy: 0.14 + this._rnd() * 0.20,
+        vz: Math.sin(ang) * spd + windVz * 0.35,
+        drag: 2.65, grav: 0.35, floorY: y + 0.03,
+        age: 0, life: 0.44 + this._rnd() * 0.20,
+        size0: 0.16, size1: 0.46,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.40, g0: 0.37, b0: 0.32,
+        r1: 0.25, g1: 0.24, b1: 0.22,
+        a0: 0.58, a1: 0.0
+      });
+    }
     // Low baseplate dust/clod kick using pre-allocated _lpSmokePuffs respecting MAX_SMOKE_PARTICLES
     const curSmoke = this._countAllSmokePuffs();
     const dustBudget = Math.max(0, Math.min(4, MAX_SMOKE_PARTICLES - curSmoke));
     for (let i = 0; i < dustBudget; i++) {
       const pf = this._lpSmokePuffs[this._lpSmokeCursor++ % this._lpSmokePuffs.length];
       const ang = (i / Math.max(1, dustBudget)) * Math.PI * 2 + this._rnd() * 0.4;
-      const spd = 1.0 + this._rnd() * 1.1;
+      const spd = 1.05 + this._rnd() * 1.05;
       pf.active = true;
-      pf.x = x + Math.cos(ang) * 0.24;
-      pf.y = y + 0.08;
-      pf.z = z + Math.sin(ang) * 0.24;
-      pf.vx = Math.cos(ang) * spd + windVx * 0.45;
-      pf.vy = 0.55 + this._rnd() * 0.45;
-      pf.vz = Math.sin(ang) * spd + windVz * 0.45;
-      pf.drag = 2.0;
-      pf.grav = 1.2;
+      pf.x = x + Math.cos(ang) * 0.22;
+      pf.y = y + 0.07;
+      pf.z = z + Math.sin(ang) * 0.22;
+      pf.vx = Math.cos(ang) * spd + windVx * 0.40;
+      pf.vy = 0.35 + this._rnd() * 0.35;
+      pf.vz = Math.sin(ang) * spd + windVz * 0.40;
+      pf.drag = 2.2;
+      pf.grav = 1.25;
       pf.floorY = y + 0.04;
       pf.age = 0;
       pf.life = 0.46 + this._rnd() * 0.22;
-      pf.size0 = 0.12;
-      pf.size1 = 0.28;
+      pf.size0 = 0.11;
+      pf.size1 = 0.26;
       pf.yaw = this._rnd() * 6.283;
       pf.pitch = this._rnd() * 6.283;
       pf.roll = 0;
       pf.vyaw = 1.6;
       pf.vpitch = 1.2;
-      pf.sx = 1.1; pf.sy = 0.72; pf.sz = 1.1;
-      pf.r0 = 0.30; pf.g0 = 0.26; pf.b0 = 0.21;
-      pf.r1 = 0.22; pf.g1 = 0.20; pf.b1 = 0.17;
-      pf.a0 = 0.48;
+      pf.sx = 1.15; pf.sy = 0.68; pf.sz = 1.15;
+      pf.r0 = 0.34; pf.g0 = 0.31; pf.b0 = 0.27;
+      pf.r1 = 0.23; pf.g1 = 0.21; pf.b1 = 0.19;
+      pf.a0 = 0.50;
       pf.tag = 5;
       this._lpLifetimeSpawns.puffs++;
+    }
+  }
+
+  /**
+   * Stage 5.4a: Thin semi-transparent grey smoke puff along 82mm mortar climb & whistling dive (0 new samplers).
+   */
+  spawnMortarFlightSmokePuff(x, y, z, vx = 0, vy = 0, vz = 0) {
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.04,
+      y: y + (this._rnd() - 0.5) * 0.04,
+      z: z + (this._rnd() - 0.5) * 0.04,
+      vx: -vx * 0.03 + (this._rnd() - 0.5) * 0.22,
+      vy: -vy * 0.02 + 0.10 + this._rnd() * 0.15,
+      vz: -vz * 0.03 + (this._rnd() - 0.5) * 0.22,
+      drag: 1.85, grav: -0.06,
+      age: 0, life: 0.58 + this._rnd() * 0.22,
+      size0: 0.105, size1: 0.34,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.2,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.68, g0: 0.70, b0: 0.73,
+      r1: 0.44, g1: 0.46, b1: 0.50,
+      a0: 0.36, a1: 0.0
+    });
+  }
+
+  /**
+   * Stage 5.4a: Exact t=1.0 multi-layer 82mm mortar contact detonation:
+   *  (1) Short hot core flash (<= 60 ms, compact radius -> 0 fullscreen orange washout!)
+   *  (2) Surface-hugging shockwave dust ring
+   *  (3) Ballistic fan of dark concrete/soil fragments + decaying column of dark-ash gunpowder smoke
+   */
+  spawnMortarImpactBlast(x, y, z, opts = null) {
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(x, z, 21.0, 1.12);
+    }
+    if (!opts?.skipScorch) {
+      this.addGroundScorch(x, y, z, 1.16, {
+        crater: true,
+        heavy: false,
+        onRoad: Boolean(opts?.onRoad),
+        yOffset: opts?.yOffset
+      });
+    }
+    const wVx = Number(opts?.windVx) || 0;
+    const wVz = Number(opts?.windVz) || 0;
+
+    // 1. Short hot core flash in epicenter (life = 55ms <= 60ms!)
+    this._pushParticle({
+      x, y: y + 0.26, z,
+      vx: 0, vy: 0.35, vz: 0,
+      drag: 2.8, grav: 0,
+      age: 0, life: 0.055,
+      size0: 0.48, size1: 1.02,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.80, b0: 0.38,
+      r1: 0.96, g1: 0.28, b1: 0.06,
+      a0: 0.92, a1: 0.0
+    });
+    for (let f = 0; f < 2; f++) {
+      const ang = this._rnd() * Math.PI * 2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.12, y: y + 0.18, z: z + Math.sin(ang) * 0.12,
+        vx: Math.cos(ang) * 0.75, vy: 1.35 + this._rnd() * 0.85, vz: Math.sin(ang) * 0.75,
+        drag: 3.2, grav: -0.3,
+        age: 0, life: 0.058,
+        size0: 0.32, size1: 0.74,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.52, b0: 0.14,
+        r1: 0.86, g1: 0.16, b1: 0.03,
+        a0: 0.88, a1: 0.0
+      });
+    }
+
+    // 2. Surface-hugging shockwave dust ring
+    this.spawnGroundDustRing(x, y, z, 1.24);
+    for (let k = 0; k < 10; k++) {
+      const ang = (k / 10) * Math.PI * 2 + (this._rnd() - 0.5) * 0.22;
+      const spd = 2.25 + this._rnd() * 1.45;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.22,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.22,
+        vx: Math.cos(ang) * spd + wVx * 0.35,
+        vy: 0.16 + this._rnd() * 0.22,
+        vz: Math.sin(ang) * spd + wVz * 0.35,
+        drag: 2.55, grav: 0.45, floorY: y + 0.03,
+        age: 0, life: 0.48 + this._rnd() * 0.22,
+        size0: 0.22, size1: 0.68,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.34, g0: 0.32, b0: 0.29,
+        r1: 0.22, g1: 0.22, b1: 0.21,
+        a0: 0.64, a1: 0.0
+      });
+    }
+
+    // 3. Ballistic fan of dark concrete/soil fragments + decaying column of dark-ash gunpowder smoke
+    this.spawnConcreteDebrisChips(x, y, z, 1.24, 9);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + (this._rnd() - 0.5) * 0.55;
+      const spd = 1.45 + this._rnd() * 2.15;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.14,
+        y: y + 0.12,
+        z: z + Math.sin(ang) * 0.14,
+        vx: Math.cos(ang) * spd,
+        vy: 2.85 + this._rnd() * 2.65,
+        vz: Math.sin(ang) * spd,
+        drag: 0.72, grav: 9.8, floorY: y + 0.03, bounce: 0.22,
+        age: 0, life: 0.68 + this._rnd() * 0.36,
+        size0: 0.13 + this._rnd() * 0.07,
+        size1: 0.22 + this._rnd() * 0.10,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 4.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.16, g0: 0.14, b0: 0.12,
+        r1: 0.11, g1: 0.10, b1: 0.09,
+        a0: 0.88, a1: 0.0
+      });
+    }
+    for (let i = 0; i < 10; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 3.2 + this._rnd() * 4.4;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.12,
+        y: y + 0.20,
+        z: z + Math.sin(ang) * 0.12,
+        vx: Math.cos(ang) * spd,
+        vy: 2.2 + this._rnd() * 3.4,
+        vz: Math.sin(ang) * spd,
+        drag: 0.82, grav: 9.6, floorY: y + 0.04, bounce: 0.28,
+        age: 0, life: 0.26 + this._rnd() * 0.20,
+        size0: 0.034, size1: 0.014,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.048,
+        r0: 1.0, g0: 0.62, b0: 0.20,
+        r1: 0.90, g1: 0.20, b1: 0.04,
+        a0: 0.94, a1: 0.0
+      });
+    }
+    // Decaying vertical column of dark-ash gunpowder smoke
+    for (let s = 0; s < 8; s++) {
+      const frac = s / 7;
+      const ang = s * 2.1 + this._rnd() * 0.45;
+      const rad = (0.10 + (1 - frac) * 0.24);
+      const shade = 0.13 + frac * 0.07 + this._rnd() * 0.03;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + 0.16 + frac * 0.52,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * (0.28 + (1 - frac) * 0.45) + wVx * (0.55 + frac * 0.35),
+        vy: 1.25 + frac * 1.85 + this._rnd() * 0.45,
+        vz: Math.sin(ang) * (0.28 + (1 - frac) * 0.45) + wVz * (0.55 + frac * 0.35),
+        drag: 1.35, grav: -0.22,
+        age: 0, life: 1.05 + frac * 0.45 + this._rnd() * 0.25,
+        size0: 0.28 + frac * 0.14,
+        size1: 0.92 + frac * 0.48,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0, additive: false, ribbon: false,
+        r0: shade * 1.06, g0: shade * 1.04, b0: shade * 1.02,
+        r1: shade * 0.86, g1: shade * 0.88, b1: shade * 0.92,
+        a0: 0.74 - frac * 0.12, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 5.4a: Heavy 152mm HQ Artillery (`АРТА`) shell detonation:
+   *  - Compact fierce core flash (<= 58ms, 0 fullscreen orange washout!)
+   *  - Powerful ground shockwave ring
+   *  - Heavy ejection of large dark concrete/earth clods
+   *  - Dense billowing column of dark smoke
+   */
+  spawnHqArta152ImpactBlast(x, y, z, scale = 1.42, opts = null) {
+    const s = Math.max(1.05, Math.min(1.65, Number(scale) || 1.42));
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(x, z, 26.0, 1.45);
+    }
+    if (!opts?.skipScorch) {
+      this.addGroundScorch(x, y, z, 1.44 * Math.min(1.3, s), {
+        crater: true,
+        heavy: true,
+        onRoad: Boolean(opts?.onRoad),
+        yOffset: opts?.yOffset
+      });
+    }
+    const wVx = Number(opts?.windVx) || 0;
+    const wVz = Number(opts?.windVz) || 0;
+
+    // 1. Compact hot detonation flash (58ms -> crisp impact punch, globalMeanLuma < 58!)
+    this._pushParticle({
+      x, y: y + 0.34, z,
+      vx: 0, vy: 0.48, vz: 0,
+      drag: 2.6, grav: 0,
+      age: 0, life: 0.058,
+      size0: 0.68, size1: 1.42,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.82, b0: 0.40,
+      r1: 0.96, g1: 0.26, b1: 0.05,
+      a0: 0.94, a1: 0.0
+    });
+    for (let f = 0; f < 3; f++) {
+      const ang = (f / 3) * Math.PI * 2 + this._rnd() * 0.6;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.18, y: y + 0.22, z: z + Math.sin(ang) * 0.18,
+        vx: Math.cos(ang) * 1.15, vy: 1.85 + this._rnd() * 1.25, vz: Math.sin(ang) * 1.15,
+        drag: 3.0, grav: -0.35,
+        age: 0, life: 0.14 + this._rnd() * 0.06,
+        size0: 0.42, size1: 0.96,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.2,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.46, b0: 0.12,
+        r1: 0.82, g1: 0.14, b1: 0.03,
+        a0: 0.88, a1: 0.0
+      });
+    }
+
+    // 2. Powerful ground shockwave dust ring + fast radial blast wave
+    this.spawnGroundDustRing(x, y, z, 1.78);
+    for (let k = 0; k < 12; k++) {
+      const ang = (k / 12) * Math.PI * 2 + (this._rnd() - 0.5) * 0.18;
+      const spd = 3.1 + this._rnd() * 1.9;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.28,
+        y: y + 0.09,
+        z: z + Math.sin(ang) * 0.28,
+        vx: Math.cos(ang) * spd + wVx * 0.35,
+        vy: 0.20 + this._rnd() * 0.28,
+        vz: Math.sin(ang) * spd + wVz * 0.35,
+        drag: 2.35, grav: 0.40, floorY: y + 0.03,
+        age: 0, life: 0.56 + this._rnd() * 0.24,
+        size0: 0.28, size1: 0.88,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.32, g0: 0.30, b0: 0.27,
+        r1: 0.20, g1: 0.20, b1: 0.19,
+        a0: 0.70, a1: 0.0
+      });
+    }
+
+    // 3. Heavy breakup of large dark concrete/earth clods + shrapnel streaks
+    this.spawnConcreteDebrisChips(x, y, z, 1.52, 12);
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + (this._rnd() - 0.5) * 0.45;
+      const spd = 1.85 + this._rnd() * 2.75;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.20,
+        y: y + 0.14,
+        z: z + Math.sin(ang) * 0.20,
+        vx: Math.cos(ang) * spd,
+        vy: 3.6 + this._rnd() * 3.4,
+        vz: Math.sin(ang) * spd,
+        drag: 0.68, grav: 9.8, floorY: y + 0.03, bounce: 0.24,
+        age: 0, life: 0.82 + this._rnd() * 0.42,
+        size0: 0.18 + this._rnd() * 0.09,
+        size1: 0.30 + this._rnd() * 0.12,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 4.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.15, g0: 0.13, b0: 0.10,
+        r1: 0.10, g1: 0.09, b1: 0.08,
+        a0: 0.92, a1: 0.0
+      });
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 4.0 + this._rnd() * 5.2;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.16,
+        y: y + 0.24,
+        z: z + Math.sin(ang) * 0.16,
+        vx: Math.cos(ang) * spd,
+        vy: 2.8 + this._rnd() * 4.2,
+        vz: Math.sin(ang) * spd,
+        drag: 0.78, grav: 9.6, floorY: y + 0.04, bounce: 0.30,
+        age: 0, life: 0.30 + this._rnd() * 0.24,
+        size0: 0.042, size1: 0.016,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.054,
+        r0: 1.0, g0: 0.58, b0: 0.18,
+        r1: 0.88, g1: 0.18, b1: 0.04,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // 4. Dense tall column of dark smoke
+    for (let p = 0; p < 10; p++) {
+      const frac = p / 9;
+      const ang = p * 1.95 + this._rnd() * 0.4;
+      const rad = 0.14 + (1 - frac) * 0.32;
+      const shade = 0.09 + frac * 0.06 + this._rnd() * 0.025;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + 0.20 + frac * 0.78,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * (0.35 + (1 - frac) * 0.62) + wVx * (0.60 + frac * 0.40),
+        vy: 1.65 + frac * 2.45 + this._rnd() * 0.55,
+        vz: Math.sin(ang) * (0.35 + (1 - frac) * 0.62) + wVz * (0.60 + frac * 0.40),
+        drag: 1.22, grav: -0.26,
+        age: 0, life: 1.35 + frac * 0.58 + this._rnd() * 0.30,
+        size0: 0.36 + frac * 0.18,
+        size1: 1.25 + frac * 0.62,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.1,
+        quad: 0, additive: false, ribbon: false,
+        r0: shade * 1.05, g0: shade * 1.03, b0: shade * 1.00,
+        r1: shade * 0.88, g1: shade * 0.90, b1: shade * 0.94,
+        a0: 0.82 - frac * 0.10, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 5.4b: Directed 125-mm 2A46M tank muzzle flame & propellant gas cone + wide asphalt-hugging
+   * shockwave dust ring beneath the barrel mouth (0 new samplers, 0 GC, globalMeanLuma < 58!).
+   */
+  spawnTank125MuzzleBlast(mx, my, mz, dirX, dirY, dirZ, groundY = 0) {
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(mx, mz, 22.0, 1.25);
+    }
+    const dLen = Math.hypot(dirX, dirZ) || 1;
+    const dx = dirX / dLen;
+    const dz = dirZ / dLen;
+    const px = -dz;
+    const pz = dx;
+
+    // 1. Crisp 58ms incandescent muzzle core + forward axial propellant flame cone
+    this._pushParticle({
+      x: mx + dx * 0.08, y: my, z: mz + dz * 0.08,
+      vx: dx * 1.6, vy: dirY * 0.8, vz: dz * 1.6,
+      drag: 4.2, grav: 0,
+      age: 0, life: 0.058,
+      size0: 0.62, size1: 1.28,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.94, b0: 0.64,
+      r1: 1.0, g1: 0.44, b1: 0.08,
+      a0: 0.96, a1: 0.0
+    });
+    for (let k = 0; k < 3; k++) {
+      const distF = 0.28 + k * 0.34;
+      this._pushParticle({
+        x: mx + dx * distF, y: my + dirY * distF, z: mz + dz * distF,
+        vx: dx * (4.6 - k * 0.8), vy: dirY * 1.8 + (this._rnd() - 0.5) * 0.35, vz: dz * (4.6 - k * 0.8),
+        drag: 4.8, grav: 0,
+        age: 0, life: 0.082 + k * 0.018,
+        size0: 0.42 - k * 0.06, size1: 0.92 - k * 0.10,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 3.0,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.72, b0: 0.24,
+        r1: 0.90, g1: 0.22, b1: 0.03,
+        a0: 0.92 - k * 0.12, a1: 0.0
+      });
+    }
+
+    // 2. Forward & V-cone powder-gas plume + forward powder sparks
+    for (let i = 0; i < 8; i++) {
+      const side = (i % 2 === 0 ? 1 : -1) * (0.45 + (i >> 1) * 0.36);
+      const fwdSpd = 3.2 + this._rnd() * 2.4;
+      this._pushParticle({
+        x: mx + dx * (0.18 + (i >> 1) * 0.22) + px * side * 0.16,
+        y: my + dirY * 0.2 + (this._rnd() - 0.4) * 0.12,
+        z: mz + dz * (0.18 + (i >> 1) * 0.22) + pz * side * 0.16,
+        vx: dx * fwdSpd + px * side * 1.45,
+        vy: 0.24 + this._rnd() * 0.36,
+        vz: dz * fwdSpd + pz * side * 1.45,
+        drag: 3.1, grav: -0.18,
+        age: 0, life: 0.62 + this._rnd() * 0.32,
+        size0: 0.32, size1: 1.18,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.54, g0: 0.52, b0: 0.48,
+        r1: 0.26, g1: 0.26, b1: 0.28,
+        a0: 0.62, a1: 0.0
+      });
+    }
+    for (let s = 0; s < 10; s++) {
+      const sp = 5.4 + this._rnd() * 5.2;
+      const lat = (this._rnd() - 0.5) * 2.2;
+      this._pushParticle({
+        x: mx, y: my, z: mz,
+        vx: dx * sp + px * lat,
+        vy: dirY * sp + (this._rnd() - 0.25) * 1.6,
+        vz: dz * sp + pz * lat,
+        drag: 1.9, grav: 7.6, floorY: groundY + 0.04,
+        age: 0, life: 0.18 + this._rnd() * 0.16,
+        size0: 0.046, size1: 0.018,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.062,
+        r0: 1.0, g0: 0.90, b0: 0.52,
+        r1: 1.0, g1: 0.38, b1: 0.06,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // 3. Wide asphalt-hugging blast shockwave dust directly beneath the 125-mm muzzle mouth
+    const dustCx = mx + dx * 0.42;
+    const dustCz = mz + dz * 0.42;
+    this.spawnGroundDustRing(dustCx, groundY, dustCz, 1.72);
+    for (let d = 0; d < 12; d++) {
+      const ang = (d / 12) * Math.PI * 2 + (this._rnd() - 0.5) * 0.22;
+      const radSpd = 2.65 + this._rnd() * 1.85;
+      this._pushParticle({
+        x: dustCx + Math.cos(ang) * 0.34,
+        y: groundY + 0.075,
+        z: dustCz + Math.sin(ang) * 0.34,
+        vx: Math.cos(ang) * radSpd + dx * 1.35,
+        vy: 0.14 + this._rnd() * 0.20,
+        vz: Math.sin(ang) * radSpd + dz * 1.35,
+        drag: 2.75, grav: 0.32, floorY: groundY + 0.03,
+        age: 0, life: 0.52 + this._rnd() * 0.24,
+        size0: 0.30, size1: 0.98,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.44, g0: 0.41, b0: 0.36,
+        r1: 0.25, g1: 0.24, b1: 0.23,
+        a0: 0.64, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 5.4b: Directed 125-mm HE-FRAG (`ОФС`) impact on a 5-story panel facade / window / cover:
+   *  - Fiery detonation core seated inside the window/breach aperture (<= 65ms, globalMeanLuma < 58!)
+   *  - Directed outward spray of crushed grey concrete falling ballistically to street/sidewalk
+   *  - High-velocity rebar/steel sparks
+   *  - Billowing cement-grey dust rolling laterally along the facade wall
+   */
+  spawnTank125FacadeImpact(ix, iy, iz, outNx = 0, outNz = 1, groundY = 0, opts = null) {
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(ix, iz, 23.0, 1.30);
+    }
+    const nLen = Math.hypot(outNx, outNz) || 1;
+    const nx = outNx / nLen;
+    const nz = outNz / nLen;
+    const tx = -nz;
+    const tz = nx;
+    const floorY = groundY + 0.03;
+
+    if (!opts?.isHighFacade) {
+      this.addGroundScorch(ix + nx * 0.12, groundY, iz + nz * 0.12, 1.24, {
+        crater: true,
+        heavy: false,
+        onRoad: Boolean(opts?.onRoad)
+      });
+    }
+    this.spawnGroundDustRing(ix + nx * 0.32, groundY, iz + nz * 0.32, 1.18);
+
+    // 1. Fiery blast core seated inside the window/breach opening (compact, fierce, <= 65ms core!)
+    this._pushParticle({
+      x: ix + nx * 0.06, y: iy, z: iz + nz * 0.06,
+      vx: nx * 0.55, vy: 0.28, vz: nz * 0.55,
+      drag: 3.4, grav: 0,
+      age: 0, life: 0.062,
+      size0: 0.52, size1: 1.12,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.84, b0: 0.42,
+      r1: 0.96, g1: 0.28, b1: 0.05,
+      a0: 0.95, a1: 0.0
+    });
+    for (let f = 0; f < 3; f++) {
+      const lat = (f - 1) * 0.22;
+      this._pushParticle({
+        x: ix + tx * lat + nx * 0.05,
+        y: iy - 0.08 + f * 0.10,
+        z: iz + tz * lat + nz * 0.05,
+        vx: nx * (1.2 + this._rnd() * 0.9) + tx * lat * 1.4,
+        vy: 0.85 + this._rnd() * 0.95,
+        vz: nz * (1.2 + this._rnd() * 0.9) + tz * lat * 1.4,
+        drag: 3.6, grav: -0.35,
+        age: 0, life: 0.14 + this._rnd() * 0.06,
+        size0: 0.36, size1: 0.82,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.4,
+        quad: 1, additive: true, ribbon: false,
+        r0: 1.0, g0: 0.46, b0: 0.10,
+        r1: 0.78, g1: 0.12, b1: 0.02,
+        a0: 0.90, a1: 0.0
+      });
+    }
+
+    // 2. Directed outward spray of crushed grey concrete chunks arcing ballistically to sidewalk/street
+    this.spawnConcreteDebrisChips(ix + nx * 0.28, groundY, iz + nz * 0.28, 1.36, 10);
+    for (let c = 0; c < 14; c++) {
+      const lat = (this._rnd() - 0.5) * 1.45;
+      const outSpd = 2.4 + this._rnd() * 3.8;
+      const grey = 0.22 + this._rnd() * 0.13;
+      this._pushParticle({
+        x: ix + nx * 0.10 + tx * (this._rnd() - 0.5) * 0.48,
+        y: iy + (this._rnd() - 0.5) * 0.42,
+        z: iz + nz * 0.10 + tz * (this._rnd() - 0.5) * 0.48,
+        vx: nx * outSpd + tx * lat * 1.85,
+        vy: 1.35 + this._rnd() * 2.85,
+        vz: nz * outSpd + tz * lat * 1.85,
+        drag: 0.85, grav: 12.2, floorY, bounce: 0.26,
+        age: 0, life: 0.74 + this._rnd() * 0.44,
+        size0: 0.11 + this._rnd() * 0.09,
+        size1: 0.08 + this._rnd() * 0.06,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 11.5,
+        quad: 2, additive: false, ribbon: false,
+        r0: grey * 1.04, g0: grey * 1.03, b0: grey * 1.00,
+        r1: grey * 0.72, g1: grey * 0.72, b1: grey * 0.74,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // 3. Rebar & steel spall sparks snapping outward from the shattered concrete panel
+    for (let s = 0; s < 16; s++) {
+      const spread = (this._rnd() - 0.5) * 1.45;
+      const spd = 4.2 + this._rnd() * 5.6;
+      const sx = nx * Math.cos(spread) + tx * Math.sin(spread);
+      const sz = nz * Math.cos(spread) + tz * Math.sin(spread);
+      this.spawnLowPolySpark(
+        ix + nx * 0.08 + tx * (this._rnd() - 0.5) * 0.24,
+        iy + (this._rnd() - 0.5) * 0.26,
+        iz + nz * 0.08 + tz * (this._rnd() - 0.5) * 0.24,
+        sx * spd,
+        1.1 + this._rnd() * 3.4,
+        sz * spd,
+        0.22 + this._rnd() * 0.20,
+        0.038, 0.011, 0.088,
+        1.0, 0.86, 0.48,
+        0.96, 0.32, 0.05,
+        0.98, 1.65, 9.4, floorY, 4
+      );
+    }
+
+    // 4. Billowing cement-grey dust rolling laterally along the facade wall & down over the sidewalk
+    for (let d = 0; d < 10; d++) {
+      const side = ((d % 5) - 2) * 0.38 + (this._rnd() - 0.5) * 0.22;
+      const outPush = 1.15 + this._rnd() * 1.45;
+      const shade = 0.34 + this._rnd() * 0.12;
+      this._pushParticle({
+        x: ix + nx * 0.16 + tx * side * 0.65,
+        y: iy + (d < 5 ? -0.18 : 0.22) + (this._rnd() - 0.5) * 0.24,
+        z: iz + nz * 0.16 + tz * side * 0.65,
+        vx: nx * outPush + tx * side * 1.55,
+        vy: (d < 5 ? -0.25 : 0.75) + this._rnd() * 0.65,
+        vz: nz * outPush + tz * side * 1.55,
+        drag: 1.85, grav: 0.14, floorY: groundY + 0.08,
+        age: 0, life: 1.15 + this._rnd() * 0.55,
+        size0: 0.36, size1: 1.38,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.2,
+        quad: 0, additive: false, ribbon: false,
+        r0: shade * 1.04, g0: shade * 1.03, b0: shade * 1.00,
+        r1: shade * 0.74, g1: shade * 0.75, b1: shade * 0.77,
+        a0: 0.72, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 5.4b: Snappy 30-mm 2A72 autocannon (`БТР-82А`) muzzle flash + gleaming brass 30x165mm casing
+   * ejected right-and-upward from the turret receiver chute (0 GC, 0 new samplers).
+   */
+  spawnAutocannon30mmMuzzleAndCasing(mx, my, mz, breechX, breechY, breechZ, dirX, dirY, dirZ, rightX, rightZ, groundY = 0) {
+    this._pushParticle({
+      x: mx + dirX * 0.05, y: my, z: mz + dirZ * 0.05,
+      vx: dirX * 1.4, vy: dirY * 0.5, vz: dirZ * 1.4,
+      drag: 4.6, grav: 0,
+      age: 0, life: 0.048,
+      size0: 0.28, size1: 0.58,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.90, b0: 0.52,
+      r1: 1.0, g1: 0.42, b1: 0.08,
+      a0: 0.95, a1: 0.0
+    });
+    this._pushParticle({
+      x: mx + dirX * 0.14, y: my, z: mz + dirZ * 0.14,
+      vx: dirX * 2.4 + (this._rnd() - 0.5) * 0.5,
+      vy: 0.26 + this._rnd() * 0.22,
+      vz: dirZ * 2.4 + (this._rnd() - 0.5) * 0.5,
+      drag: 3.2, grav: -0.15,
+      age: 0, life: 0.36 + this._rnd() * 0.16,
+      size0: 0.16, size1: 0.52,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.0,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.52, g0: 0.50, b0: 0.48,
+      r1: 0.28, g1: 0.28, b1: 0.30,
+      a0: 0.44, a1: 0.0
+    });
+    // Eject 30x165mm brass casing sharply to the right-and-upward
+    const rLen = Math.hypot(rightX, rightZ) || 1;
+    const rx = rightX / rLen;
+    const rz = rightZ / rLen;
+    const sideSpd = 1.75 + this._rnd() * 0.85;
+    const backSpd = 0.20 + this._rnd() * 0.35;
+    this._pushParticle({
+      x: breechX + rx * 0.12,
+      y: breechY + 0.06,
+      z: breechZ + rz * 0.12,
+      vx: rx * sideSpd - dirX * backSpd,
+      vy: 2.25 + this._rnd() * 0.75,
+      vz: rz * sideSpd - dirZ * backSpd,
+      drag: 0.42, grav: 9.8, floorY: groundY + 0.03, bounce: 0.32,
+      age: 0, life: 0.62 + this._rnd() * 0.22,
+      size0: 0.064, size1: 0.054,
+      rot: this._rnd() * 6.28, vrot: 15.0 + this._rnd() * 7.0,
+      quad: 3, additive: false, ribbon: false,
+      r0: 0.98, g0: 0.82, b0: 0.34,
+      r1: 0.72, g1: 0.56, b1: 0.22,
+      a0: 0.98, a1: 0.0
+    });
+  }
+
+  /**
+   * Stage 5.4b: Staccato 30-mm HEI/AP-T round impact cascade on concrete facade or vehicle armor.
+   */
+  spawnAutocannon30mmImpact(ix, iy, iz, outNx = 0, outNz = 1, groundY = 0, isArmor = false) {
+    const nLen = Math.hypot(outNx, outNz) || 1;
+    const nx = outNx / nLen;
+    const nz = outNz / nLen;
+    const tx = -nz;
+    const tz = nx;
+    const floorY = groundY + 0.03;
+
+    this._pushParticle({
+      x: ix + nx * 0.04, y: iy, z: iz + nz * 0.04,
+      vx: nx * 0.35, vy: 0.15, vz: nz * 0.35,
+      drag: 4.5, grav: 0,
+      age: 0, life: 0.046,
+      size0: 0.22, size1: 0.48,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.86, b0: 0.46,
+      r1: 0.96, g1: 0.34, b1: 0.06,
+      a0: 0.92, a1: 0.0
+    });
+    if (!isArmor) {
+      this.spawnConcreteDebrisChips(ix + nx * 0.18, groundY, iz + nz * 0.18, 0.92, 4);
+      for (let c = 0; c < 5; c++) {
+        const lat = (this._rnd() - 0.5) * 0.95;
+        const spd = 1.8 + this._rnd() * 2.6;
+        const grey = 0.26 + this._rnd() * 0.12;
+        this._pushParticle({
+          x: ix + nx * 0.05, y: iy, z: iz + nz * 0.05,
+          vx: nx * spd + tx * lat * 1.3,
+          vy: 0.95 + this._rnd() * 1.9,
+          vz: nz * spd + tz * lat * 1.3,
+          drag: 0.9, grav: 11.8, floorY, bounce: 0.24,
+          age: 0, life: 0.52 + this._rnd() * 0.28,
+          size0: 0.072, size1: 0.052,
+          rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 12.0,
+          quad: 2, additive: false, ribbon: false,
+          r0: grey, g0: grey, b0: grey * 0.98,
+          r1: grey * 0.75, g1: grey * 0.75, b1: grey * 0.77,
+          a0: 0.92, a1: 0.0
+        });
+      }
+    }
+    for (let s = 0; s < 10; s++) {
+      const spread = (this._rnd() - 0.5) * 1.35;
+      const spd = 3.6 + this._rnd() * 4.8;
+      const sx = nx * Math.cos(spread) + tx * Math.sin(spread);
+      const sz = nz * Math.cos(spread) + tz * Math.sin(spread);
+      this.spawnLowPolySpark(
+        ix + nx * 0.04, iy, iz + nz * 0.04,
+        sx * spd, 0.9 + this._rnd() * 2.8, sz * spd,
+        0.16 + this._rnd() * 0.16,
+        0.032, 0.009, 0.078,
+        1.0, 0.88, 0.52,
+        0.96, 0.36, 0.06,
+        0.96, 1.8, 9.2, floorY, 4
+      );
+    }
+    for (let d = 0; d < 3; d++) {
+      const lat = (d - 1) * 0.24;
+      const sh = isArmor ? 0.20 : 0.38;
+      this._pushParticle({
+        x: ix + nx * 0.08 + tx * lat, y: iy, z: iz + nz * 0.08 + tz * lat,
+        vx: nx * (0.85 + this._rnd() * 0.75) + tx * lat * 1.2,
+        vy: 0.35 + this._rnd() * 0.45,
+        vz: nz * (0.85 + this._rnd() * 0.75) + tz * lat * 1.2,
+        drag: 2.1, grav: 0.10, floorY: groundY + 0.06,
+        age: 0, life: 0.68 + this._rnd() * 0.32,
+        size0: 0.22, size1: 0.78,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.4,
+        quad: 0, additive: false, ribbon: false,
+        r0: sh * 1.04, g0: sh * 1.03, b0: sh * 1.00,
+        r1: sh * 0.76, g1: sh * 0.77, b1: sh * 0.80,
+        a0: 0.58, a1: 0.0
+      });
+    }
+  }
+
+  /**
+   * Stage 5.4b: Blue-grey (`сизый дым`) turbofan exhaust puff trailing the low-altitude HQ Cruise Missile (`РАКЕТА`).
+   */
+  spawnCruiseMissileTrailPuff(x, y, z, vx = 0, vy = 0, vz = 0) {
+    this._pushParticle({
+      x: x + (this._rnd() - 0.5) * 0.08,
+      y: y + (this._rnd() - 0.5) * 0.08,
+      z: z + (this._rnd() - 0.5) * 0.08,
+      vx: -vx * 0.65 + (this._rnd() - 0.5) * 0.45,
+      vy: -vy * 0.45 + 0.18 + this._rnd() * 0.24,
+      vz: -vz * 0.65 + (this._rnd() - 0.5) * 0.45,
+      drag: 1.65, grav: -0.10,
+      age: 0, life: 0.78 + this._rnd() * 0.34,
+      size0: 0.18, size1: 0.72,
+      rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.3,
+      quad: 0, additive: false, ribbon: false,
+      r0: 0.56, g0: 0.61, b0: 0.69,
+      r1: 0.36, g1: 0.40, b1: 0.46,
+      a0: 0.40, a1: 0.0
+    });
+  }
+
+  /**
+   * Stage 5.4b: Exact t=1.0 volumetric HQ Cruise Missile (`РАКЕТА`) warhead detonation:
+   *  - Fiery-black warhead core strictly contained inside the building/tile footprint (0 fullscreen orange washout!)
+   *  - Powerful ground shockwave ring
+   *  - Heavy concrete panel/slab breakup & earth clods
+   *  - Towering dense black-ash smoke column
+   */
+  spawnCruiseMissileDetonation(ix, iy, iz, groundY = 0, opts = null) {
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(ix, iz, 32.0, 1.50);
+    }
+    const wVx = Number(opts?.windVx) || 0;
+    const wVz = Number(opts?.windVz) || 0;
+    if (!opts?.skipScorch) {
+      this.addGroundScorch(ix, groundY, iz, 1.92, {
+        crater: true,
+        heavy: true,
+        onRoad: Boolean(opts?.onRoad)
+      });
+    }
+
+    // 1. Contained fiery-black warhead core strictly within building/tile footprint (radius <= 1.65m, globalMeanLuma < 58!)
+    this._pushParticle({
+      x: ix, y: iy + 0.38, z: iz,
+      vx: 0, vy: 0.65, vz: 0,
+      drag: 2.6, grav: 0,
+      age: 0, life: 0.072,
+      size0: 0.82, size1: 1.62,
+      rot: this._rnd() * 6.28, vrot: 0,
+      quad: 2, additive: true, ribbon: false,
+      r0: 1.0, g0: 0.78, b0: 0.34,
+      r1: 0.92, g1: 0.22, b1: 0.04,
+      a0: 0.94, a1: 0.0
+    });
+    for (let f = 0; f < 5; f++) {
+      const ang = (f / 5) * Math.PI * 2 + this._rnd() * 0.45;
+      const rOff = 0.20 + this._rnd() * 0.26;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * rOff, y: iy + 0.24 + (f % 2) * 0.24, z: iz + Math.sin(ang) * rOff,
+        vx: Math.cos(ang) * 1.1, vy: 1.75 + this._rnd() * 1.45, vz: Math.sin(ang) * 1.1,
+        drag: 3.1, grav: -0.45,
+        age: 0, life: 0.16 + this._rnd() * 0.08,
+        size0: 0.48, size1: 1.12,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 2.4,
+        quad: 1, additive: true, ribbon: false,
+        r0: 0.98, g0: 0.42, b0: 0.10,
+        r1: 0.64, g1: 0.10, b1: 0.02,
+        a0: 0.88, a1: 0.0
+      });
+    }
+    // Swirling oily-black outer core wrapping the inner ember heart ("огненно-чёрное ядро")
+    for (let b = 0; b < 8; b++) {
+      const ang = (b / 8) * Math.PI * 2 + 0.2;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * 0.34, y: iy + 0.28 + (b % 3) * 0.22, z: iz + Math.sin(ang) * 0.34,
+        vx: Math.cos(ang) * 1.35, vy: 1.45 + this._rnd() * 1.15, vz: Math.sin(ang) * 1.35,
+        drag: 2.2, grav: -0.25,
+        age: 0, life: 0.65 + this._rnd() * 0.35,
+        size0: 0.48, size1: 1.28,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.8,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.115, g0: 0.115, b0: 0.125,
+        r1: 0.155, g1: 0.155, b1: 0.170,
+        a0: 0.80, a1: 0.0
+      });
+    }
+
+    // 2. Powerful radial ground shockwave ring
+    this.spawnGroundDustRing(ix, groundY, iz, 2.20);
+    for (let k = 0; k < 14; k++) {
+      const ang = (k / 14) * Math.PI * 2 + (this._rnd() - 0.5) * 0.16;
+      const spd = 3.6 + this._rnd() * 2.2;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * 0.36,
+        y: groundY + 0.09,
+        z: iz + Math.sin(ang) * 0.36,
+        vx: Math.cos(ang) * spd + wVx * 0.35,
+        vy: 0.22 + this._rnd() * 0.32,
+        vz: Math.sin(ang) * spd + wVz * 0.35,
+        drag: 2.2, grav: 0.38, floorY: groundY + 0.03,
+        age: 0, life: 0.64 + this._rnd() * 0.28,
+        size0: 0.34, size1: 1.08,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
+        quad: 0, additive: false, ribbon: false,
+        r0: 0.30, g0: 0.28, b0: 0.26,
+        r1: 0.18, g1: 0.18, b1: 0.19,
+        a0: 0.72, a1: 0.0
+      });
+    }
+
+    // 3. Heavy concrete slab/panel breakup & shrapnel streaks
+    this.spawnConcreteDebrisChips(ix, groundY, iz, 1.62, 14);
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + (this._rnd() - 0.5) * 0.4;
+      const spd = 2.4 + this._rnd() * 3.6;
+      const sh = 0.16 + (i % 3) * 0.06;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * 0.26,
+        y: iy + 0.22,
+        z: iz + Math.sin(ang) * 0.26,
+        vx: Math.cos(ang) * spd,
+        vy: 4.2 + this._rnd() * 4.4,
+        vz: Math.sin(ang) * spd,
+        drag: 0.65, grav: 10.4, floorY: groundY + 0.03, bounce: 0.24,
+        age: 0, life: 0.95 + this._rnd() * 0.48,
+        size0: 0.20 + this._rnd() * 0.11,
+        size1: 0.26 + this._rnd() * 0.12,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 6.5,
+        quad: 2, additive: false, ribbon: false,
+        r0: sh * 1.05, g0: sh * 1.02, b0: sh * 0.98,
+        r1: sh * 0.78, g1: sh * 0.78, b1: sh * 0.80,
+        a0: 0.94, a1: 0.0
+      });
+    }
+    for (let i = 0; i < 16; i++) {
+      const ang = this._rnd() * Math.PI * 2;
+      const spd = 4.6 + this._rnd() * 6.2;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * 0.20,
+        y: iy + 0.30,
+        z: iz + Math.sin(ang) * 0.20,
+        vx: Math.cos(ang) * spd,
+        vy: 3.4 + this._rnd() * 4.8,
+        vz: Math.sin(ang) * spd,
+        drag: 0.76, grav: 9.8, floorY: groundY + 0.04, bounce: 0.30,
+        age: 0, life: 0.34 + this._rnd() * 0.26,
+        size0: 0.046, size1: 0.018,
+        rot: 0, vrot: 0,
+        quad: 3, additive: true, ribbon: true, ribbonLen: 0.058,
+        r0: 1.0, g0: 0.60, b0: 0.18,
+        r1: 0.90, g1: 0.18, b1: 0.04,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // 4. Tall column of dense black-ash smoke rising high above the block
+    for (let p = 0; p < 18; p++) {
+      const frac = p / 17;
+      const ang = p * 2.15 + this._rnd() * 0.35;
+      const rad = 0.18 + (1 - Math.abs(frac - 0.55)) * 0.44;
+      const shade = 0.112 + frac * 0.082 + this._rnd() * 0.02;
+      this._pushParticle({
+        x: ix + Math.cos(ang) * rad,
+        y: iy + 0.28 + frac * 3.85,
+        z: iz + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * (0.36 + frac * 0.52) + wVx * (0.55 + frac * 0.45),
+        vy: 2.65 + frac * 3.85 + this._rnd() * 0.65,
+        vz: Math.sin(ang) * (0.36 + frac * 0.52) + wVz * (0.55 + frac * 0.45),
+        drag: 1.05, grav: -0.30,
+        age: 0, life: 1.85 + frac * 0.90 + this._rnd() * 0.35,
+        size0: 0.64 + frac * 0.42,
+        size1: 1.85 + frac * 1.05,
+        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 0.95,
+        quad: 0, additive: false, ribbon: false,
+        r0: shade * 1.04, g0: shade * 1.04, b0: shade * 1.05,
+        r1: shade * 0.92, g1: shade * 0.94, b1: shade * 0.98,
+        a0: 0.82 - frac * 0.10, a1: 0.0
+      });
     }
   }
 
@@ -3628,58 +4567,273 @@ export class VfxSystem3D {
   }
 
   /**
-   * Stage 4B Node 2: Sharp directional contact detonation for fiber-optic FPV dive impact.
+   * Stage 4B Node 2 + Queue 14: Sharp directional shaped-charge HEAT-Frag contact detonation for `fpv` & `fpv_fiber`:
+   *  - Directional copper-orange cumulative plasma jet & pinpoint flash strictly <= 55 ms (`0.048..0.052 s`)
+   *  - Flat expanding shockwave dust ring hugging the contact surface
+   *  - Ballistic fan of dark carbon-frame splinters + concrete/armor-scale spall (`0` pale white triangles, `0` radial stick lines)
+   *  - Dense rising black-grey powder/fuel smoke cloud strictly inside MAX_SMOKE_PARTICLES = 96 (`globalMeanLuma < 58`)
    */
-  spawnFpvContactDetonation(x, y, z, dirX = 1, dirZ = 0, windVx = 0, windVz = 0) {
-    const dLen = Math.hypot(dirX, dirZ) || 1;
+  spawnFpvShapedChargeBlast(x, y, z, dirX = 0, dirY = -0.82, dirZ = 1, opts = null) {
+    const dLen = Math.hypot(dirX, dirY, dirZ) || 1;
     const nx = dirX / dLen;
+    const ny = dirY / dLen;
     const nz = dirZ / dLen;
-    const floor = Math.max(0.02, y - 0.22);
-    // Compact contact core flash
+    const hLen = Math.hypot(dirX, dirZ) || 1;
+    const hnx = dirX / hLen;
+    const hnz = dirZ / hLen;
+    const windVx = Number(opts?.windVx) || 0;
+    const windVz = Number(opts?.windVz) || 0;
+    const floor = Number.isFinite(opts?.groundY) ? (opts.groundY + 0.02) : Math.max(0.02, y - 0.24);
+    const isArmorTarget = Boolean(opts?.isArmorTarget);
+
+    if (typeof this.onLoudEvent === 'function') {
+      this.onLoudEvent(x, z, 15.0, 0.94);
+    }
+
+    // 1. Directional copper-orange shaped-charge cumulative jet & pinpoint flash (strictly <= 55 ms: 48..52 ms!)
+    for (let j = 0; j < 2; j++) {
+      const step = 0.14 + j * 0.24;
+      this._pushParticle({
+        x: x + nx * step,
+        y: Math.max(floor + 0.04, y + ny * step * 0.55 + 0.06),
+        z: z + nz * step,
+        vx: nx * (3.6 + j * 1.8),
+        vy: Math.max(-1.6, ny * 2.2) + 0.35,
+        vz: nz * (3.6 + j * 1.8),
+        drag: 5.8,
+        grav: 0,
+        age: 0,
+        life: 0.048,
+        size0: j === 0 ? 0.32 : 0.24,
+        size1: j === 0 ? 0.68 : 0.52,
+        rot: Math.atan2(hnz, hnx),
+        vrot: 0,
+        quad: 1,
+        additive: true,
+        ribbon: false,
+        r0: 1.0, g0: 0.80, b0: 0.38,
+        r1: 0.96, g1: 0.36, b1: 0.06,
+        a0: 0.95, a1: 0.0
+      });
+    }
     this._pushParticle({
       x, y: y + 0.08, z,
-      vx: nx * 0.4, vy: 0.35, vz: nz * 0.4,
-      drag: 3.0, grav: 0, age: 0, life: 0.14,
-      size0: 0.38, size1: 0.95,
-      rot: this._rnd() * 6.28, vrot: 2.2,
+      vx: hnx * 0.25, vy: 0.22, vz: hnz * 0.25,
+      drag: 4.2, grav: 0, age: 0,
+      life: 0.052,
+      size0: 0.34, size1: 0.78,
+      rot: this._rnd() * 6.28, vrot: 1.8,
       quad: 2, additive: true, ribbon: false,
-      r0: 1.0, g0: 0.88, b0: 0.52,
-      r1: 1.0, g1: 0.34, b1: 0.06,
-      a0: 0.96, a1: 0.0
+      r0: 1.0, g0: 0.86, b0: 0.48,
+      r1: 0.95, g1: 0.34, b1: 0.05,
+      a0: 0.92, a1: 0.0
     });
-    // Directional warhead spark fan
-    for (let i = 0; i < 14; i++) {
-      const ang = (i / 14) * Math.PI * 2 + this._rnd() * 0.3;
-      const spd = 3.4 + this._rnd() * 3.8;
-      this.spawnLowPolySpark(
-        x, y + 0.06, z,
-        Math.cos(ang) * spd + nx * 1.2, 1.1 + this._rnd() * 2.5, Math.sin(ang) * spd + nz * 1.2,
-        0.20 + this._rnd() * 0.14,
-        0.042, 0.012, 0.086,
-        1.0, 0.90, 0.50,
-        1.0, 0.34, 0.05,
-        0.96, 1.9, 6.0, floor, 4
-      );
+
+    // 2. Count active smoke puffs so shockwave dust ring + dense black-grey smoke stay strictly <= MAX_SMOKE_PARTICLES (96)
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const pt = this._particles[i];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
     }
-    // Wind-drifted dust & carbon smoke burst
-    for (let p = 0; p < 5; p++) {
-      const ang = (p / 5) * Math.PI * 2 + this._rnd() * 0.4;
-      const dark = p % 2 === 0;
+    const smokeAvail = Math.max(0, MAX_SMOKE_PARTICLES - 6 - curSmoke);
+    const ringCount = Math.min(10, Math.floor(smokeAvail * 0.55));
+    const plumeCount = Math.min(8, Math.max(0, smokeAvail - ringCount));
+
+    // 2a. Sharp horizontal shockwave dust ring hugging the contact surface
+    const ringY = Math.max(floor + 0.04, y - 0.02);
+    for (let r = 0; r < ringCount; r++) {
+      const ang = (r / Math.max(1, ringCount)) * Math.PI * 2 + this._rnd() * 0.18;
+      const rSpd = 3.6 + this._rnd() * 1.35;
       this._pushParticle({
-        x: x + Math.cos(ang) * 0.14,
-        y: y + 0.10,
-        z: z + Math.sin(ang) * 0.14,
-        vx: Math.cos(ang) * 0.85 + windVx * 0.65,
-        vy: 0.55 + this._rnd() * 0.55,
-        vz: Math.sin(ang) * 0.85 + windVz * 0.65,
-        drag: 1.85, grav: -0.14, age: 0,
-        life: 0.72 + this._rnd() * 0.30,
-        size0: 0.22, size1: 0.88,
-        rot: this._rnd() * 6.28, vrot: (this._rnd() - 0.5) * 1.5,
-        quad: 0, additive: false, ribbon: false,
-        r0: dark ? 0.18 : 0.44, g0: dark ? 0.18 : 0.41, b0: dark ? 0.20 : 0.36,
-        r1: dark ? 0.12 : 0.30, g1: dark ? 0.12 : 0.28, b1: dark ? 0.14 : 0.26,
-        a0: dark ? 0.64 : 0.50, a1: 0.0
+        x: x + Math.cos(ang) * 0.18,
+        y: ringY,
+        z: z + Math.sin(ang) * 0.18,
+        vx: Math.cos(ang) * rSpd + windVx * 0.25,
+        vy: 0.08 + this._rnd() * 0.12,
+        vz: Math.sin(ang) * rSpd + windVz * 0.25,
+        drag: 3.9,
+        grav: 0.15,
+        floorY: floor,
+        age: 0,
+        life: 0.38 + this._rnd() * 0.16,
+        size0: 0.19,
+        size1: 0.66,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.6,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.42, g0: 0.39, b0: 0.35,
+        r1: 0.26, g1: 0.25, b1: 0.23,
+        a0: 0.56, a1: 0.0
+      });
+    }
+
+    // 3. Ballistic fan of shattered matte-carbon X-frame shards & dark concrete / oxidized armor-scale chunks (0 white triangles!)
+    for (let i = 0; i < 12; i++) {
+      const ang = (i / 12) * Math.PI * 2 + (this._rnd() - 0.5) * 0.32;
+      const spd = 2.2 + this._rnd() * 3.6;
+      const isCarbon = (i % 3) === 0;
+      const isArmorScale = isArmorTarget && (i % 3 === 1);
+      const cr = isCarbon ? 0.09 : (isArmorScale ? 0.20 : 0.28);
+      const cg = isCarbon ? 0.10 : (isArmorScale ? 0.17 : 0.27);
+      const cb = isCarbon ? 0.11 : (isArmorScale ? 0.15 : 0.25);
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.10,
+        y: y + 0.10 + this._rnd() * 0.14,
+        z: z + Math.sin(ang) * 0.10,
+        vx: Math.cos(ang) * spd + hnx * 0.65,
+        vy: 1.9 + this._rnd() * 2.9,
+        vz: Math.sin(ang) * spd + hnz * 0.65,
+        drag: 0.85,
+        grav: 13.0,
+        floorY: floor,
+        age: 0,
+        life: 0.54 + this._rnd() * 0.34,
+        size0: isCarbon ? 0.078 : 0.088,
+        size1: isCarbon ? 0.056 : 0.064,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 14.0,
+        quad: 2,
+        additive: false,
+        ribbon: false,
+        r0: cr, g0: cg, b0: cb,
+        r1: cr * 0.75, g1: cg * 0.75, b1: cb * 0.75,
+        a0: 0.96, a1: 0.0
+      });
+    }
+
+    // Compact hot copper/armor-scale pinpoint spall flecks (short compact granules, ZERO radial stick lines!)
+    for (let i = 0; i < 8; i++) {
+      const ang = (i / 8) * Math.PI * 2 + this._rnd() * 0.35;
+      const spd = 2.6 + this._rnd() * 2.8;
+      this._pushParticle({
+        x: x + Math.cos(ang) * 0.06,
+        y: y + 0.08,
+        z: z + Math.sin(ang) * 0.06,
+        vx: Math.cos(ang) * spd + hnx * 0.85,
+        vy: 1.3 + this._rnd() * 2.1,
+        vz: Math.sin(ang) * spd + hnz * 0.85,
+        drag: 2.1,
+        grav: 9.6,
+        floorY: floor,
+        age: 0,
+        life: 0.19 + this._rnd() * 0.11,
+        size0: 0.040,
+        size1: 0.022,
+        rot: this._rnd() * 6.28,
+        vrot: 6.0,
+        quad: 3,
+        additive: true,
+        ribbon: false,
+        r0: 1.0, g0: 0.78, b0: 0.34,
+        r1: 0.94, g1: 0.34, b1: 0.06,
+        a0: 0.94, a1: 0.0
+      });
+    }
+
+    // 4. Dense billowing black-grey smoke cloud rising from the shaped-charge blast
+    for (let p = 0; p < plumeCount; p++) {
+      const ang = (p / Math.max(1, plumeCount)) * Math.PI * 2 + this._rnd() * 0.45;
+      const isCharcoal = (p % 2) === 0;
+      const rad = 0.10 + (p / Math.max(1, plumeCount)) * 0.18;
+      this._pushParticle({
+        x: x + Math.cos(ang) * rad,
+        y: y + 0.12 + p * 0.07,
+        z: z + Math.sin(ang) * rad,
+        vx: Math.cos(ang) * 0.58 + windVx * 0.72,
+        vy: 0.82 + this._rnd() * 0.74,
+        vz: Math.sin(ang) * 0.58 + windVz * 0.72,
+        drag: 1.55,
+        grav: -0.18,
+        floorY: floor,
+        age: 0,
+        life: 1.35 + this._rnd() * 0.72,
+        size0: 0.28 + (p % 3) * 0.05,
+        size1: 1.18 + (p % 3) * 0.16,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.25,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: isCharcoal ? 0.11 : 0.23,
+        g0: isCharcoal ? 0.11 : 0.23,
+        b0: isCharcoal ? 0.13 : 0.25,
+        r1: isCharcoal ? 0.08 : 0.17,
+        g1: isCharcoal ? 0.08 : 0.17,
+        b1: isCharcoal ? 0.10 : 0.19,
+        a0: isCharcoal ? 0.80 : 0.68,
+        a1: 0.0
+      });
+    }
+  }
+
+  spawnFpvContactDetonation(x, y, z, dirX = 1, dirZ = 0, windVx = 0, windVz = 0) {
+    this.spawnFpvShapedChargeBlast(x, y, z, dirX, -0.82, dirZ, { windVx, windVz });
+  }
+
+  /**
+   * Queue 14: Electronic short-circuit sparks & thin acrid smoke wisp when a radio `fpv` loses link inside an enemy EW (`РЭБ`) dome.
+   */
+  spawnFpvEwJamSparks(x, y, z, vx = 0, vy = 0, vz = 0) {
+    const floor = Math.max(0.02, y - 4.0);
+    for (let i = 0; i < 6; i++) {
+      const ang = (i / 6) * Math.PI * 2 + this._rnd() * 0.5;
+      const isBlueArc = (i % 2) === 0;
+      const spd = 1.2 + this._rnd() * 1.8;
+      this._pushParticle({
+        x, y, z,
+        vx: vx * 0.25 + Math.cos(ang) * spd,
+        vy: vy * 0.25 + (this._rnd() - 0.2) * 1.5,
+        vz: vz * 0.25 + Math.sin(ang) * spd,
+        drag: 2.8,
+        grav: 6.4,
+        floorY: floor,
+        age: 0,
+        life: 0.13 + this._rnd() * 0.09,
+        size0: 0.044,
+        size1: 0.020,
+        rot: this._rnd() * 6.28,
+        vrot: 8.0,
+        quad: 2,
+        additive: true,
+        ribbon: false,
+        r0: isBlueArc ? 0.68 : 1.0,
+        g0: isBlueArc ? 0.92 : 0.80,
+        b0: isBlueArc ? 1.0 : 0.32,
+        r1: isBlueArc ? 0.24 : 0.92,
+        g1: isBlueArc ? 0.66 : 0.42,
+        b1: isBlueArc ? 1.0 : 0.08,
+        a0: 0.95,
+        a1: 0.0
+      });
+    }
+    let curSmoke = 0;
+    for (let i = 0; i < this._particles.length; i++) {
+      const pt = this._particles[i];
+      if (pt && !pt.additive && !pt.ribbon && pt.quad === 0) curSmoke++;
+    }
+    if (curSmoke < MAX_SMOKE_PARTICLES - 4) {
+      this._pushParticle({
+        x, y, z,
+        vx: vx * 0.15,
+        vy: 0.35 + this._rnd() * 0.25,
+        vz: vz * 0.15,
+        drag: 2.2,
+        grav: -0.08,
+        age: 0,
+        life: 0.55 + this._rnd() * 0.22,
+        size0: 0.12,
+        size1: 0.42,
+        rot: this._rnd() * 6.28,
+        vrot: (this._rnd() - 0.5) * 1.6,
+        quad: 0,
+        additive: false,
+        ribbon: false,
+        r0: 0.30, g0: 0.31, b0: 0.33,
+        r1: 0.18, g1: 0.19, b1: 0.21,
+        a0: 0.46,
+        a1: 0.0
       });
     }
   }
@@ -3846,6 +5000,227 @@ export class VfxSystem3D {
     buf[o++] = p2x; buf[o++] = p2y; buf[o++] = p2z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rShd; buf[o++] = gShd; buf[o++] = bShd; buf[o++] = a;
     buf[o++] = p3x; buf[o++] = p3y; buf[o++] = p3z; buf[o++] = SOLID_UV_U; buf[o++] = SOLID_UV_V; buf[o++] = rShd; buf[o++] = gShd; buf[o++] = bShd; buf[o++] = a;
     countRef.val++;
+  }
+
+  _writeQuadUv4(buf, countRef, x0, y0, z0, u0, v0, x1, y1, z1, u1, v1, x2, y2, z2, u2, v2, x3, y3, z3, u3, v3, r, g, b, a) {
+    if (countRef.val >= MAX_QUADS_PER_PASS) return;
+    let o = countRef.val * 6 * FLOATS_PER_VERT;
+    // Tri 1: p0, p1, p2
+    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x1; buf[o++] = y1; buf[o++] = z1; buf[o++] = u1; buf[o++] = v1; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u2; buf[o++] = v2; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    // Tri 2: p0, p2, p3
+    buf[o++] = x0; buf[o++] = y0; buf[o++] = z0; buf[o++] = u0; buf[o++] = v0; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x2; buf[o++] = y2; buf[o++] = z2; buf[o++] = u2; buf[o++] = v2; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    buf[o++] = x3; buf[o++] = y3; buf[o++] = z3; buf[o++] = u3; buf[o++] = v3; buf[o++] = r; buf[o++] = g; buf[o++] = b; buf[o++] = a;
+    countRef.val++;
+  }
+
+  pushOrganicFireHearth(desc, alpha = 1.0) {
+    if (!desc || alpha <= 0.01 || this._organicHearthCount >= this._organicHearths.length) return;
+    const dst = this._organicHearths[this._organicHearthCount++];
+    dst.x = desc.x;
+    dst.y = desc.y;
+    dst.z = desc.z;
+    dst.rx = desc.rx || 0.36;
+    dst.rz = desc.rz || 0.32;
+    dst.height = desc.height || 0.78;
+    dst.leanX = desc.leanX || 0;
+    dst.leanZ = desc.leanZ || 0;
+    dst.tongues = desc.tongues || 6;
+    dst.intensity = desc.intensity || 1.08;
+    dst.smokeTransition = Boolean(desc.smokeTransition);
+    dst.isWindowPocket = Boolean(desc.isWindowPocket);
+    dst.seed = desc.seed || 1;
+    dst.alpha = alpha;
+  }
+
+  _renderOrganicFireHearths(timeSec, eye, rx, ry, rz, ux, uy, uz, alphaRef, addRef) {
+    const nH = this._organicHearthCount;
+    this._lastOrganicHearthCount = nH;
+    if (nH <= 0) return;
+    this._organicHearthCount = 0;
+
+    let camHx = rx, camHz = rz;
+    const camHLen = Math.hypot(camHx, camHz);
+    if (camHLen > 1e-4) {
+      camHx /= camHLen;
+      camHz /= camHLen;
+    } else {
+      camHx = 1;
+      camHz = 0;
+    }
+
+    const spL = this._flameSpineL;
+    const spR = this._flameSpineR;
+
+    for (let hi = 0; hi < nH; hi++) {
+      const fh = this._organicHearths[hi];
+      const dCam = Math.hypot(fh.x - eye[0], (fh.y + fh.height * 0.42) - eye[1], fh.z - eye[2]);
+      if (dCam <= 0.95) continue;
+      const nearFade = dCam < 2.25 ? Math.pow((dCam - 0.95) / 1.30, 2) : 1.0;
+      const masterA = fh.alpha * nearFade;
+      if (masterA <= 0.01) continue;
+      const SEGS = dCam > 28.0 ? 3 : 4;
+
+      const tongues = fh.tongues;
+      const inten = fh.intensity;
+      const seedBase = (fh.seed & 1023);
+      const minR = Math.min(fh.rx, fh.rz);
+      const maxR = Math.max(fh.rx, fh.rz);
+
+      // 1) Multi-segment curved & twisted 3D crossed flame petals rising from separated pockets across the glowing coal/rafter bed
+      const addScale = tongues > 5 ? (5.2 / tongues) : 1.0;
+      for (let ti = 0; ti < tongues; ti++) {
+        const h1 = (((seedBase * 37 + ti * 73) >>> 0) % 97) / 97;
+        const h2 = (((seedBase * 53 + ti * 41 + 19) >>> 0) % 89) / 89;
+        const az0 = ti * 2.39996 + h1 * 6.28318;
+        const radFrac = ti === 0 ? 0.14 : (0.28 + 0.44 * h2);
+        const ox = Math.cos(az0) * fh.rx * radFrac;
+        const oz = Math.sin(az0) * fh.rz * radFrac;
+
+        const breath = 0.90 + 0.12 * Math.sin(timeSec * (4.2 + h1 * 1.5) + ti * 1.9 + seedBase * 0.17);
+        const tH = fh.height * (ti === 0 ? 1.02 : (0.62 + 0.38 * h1)) * breath;
+        const baseHW = fh.isWindowPocket
+          ? Math.max(0.11, maxR * 0.58)
+          : Math.min(0.35, Math.max(0.15, minR * (ti === 0 ? 0.46 : 0.38) + maxR * 0.10));
+        const swayAmp = (fh.isWindowPocket ? 0.038 : (0.072 + 0.105 * Math.min(1.25, fh.height))) * (0.8 + 0.4 * h2);
+        const phase = h1 * 6.283 + ti * 1.47;
+        const seedSlot = 1 + ((seedBase + ti * 7) % 59);
+        const uL = seedSlot + 0.02;
+        const uR = seedSlot + 0.98;
+
+        for (let s = 0; s <= SEGS; s++) {
+          const h = s / SEGS;
+          // Buoyant inward necking above coal bed + organic curling flame tip
+          const conv = 1.0 - 0.28 * h + 0.12 * h * h;
+          const waveX = Math.sin(h * 4.7 - timeSec * 5.4 + phase) * swayAmp * h;
+          const waveZ = Math.cos(h * 3.9 - timeSec * 4.7 + phase * 1.31) * swayAmp * h;
+          const px = fh.x + ox * conv + fh.leanX * h * h + waveX;
+          const py = fh.y + h * tH;
+          const pz = fh.z + oz * conv + fh.leanZ * h * h + waveZ;
+
+          // Helically twisting petal cross-axis blended 52% toward camera horizontal right so petals curve softly without X-creases
+          const azTwist = az0 + 0.55 + h * 0.56 * (ti & 1 ? 1 : -1);
+          let wx = Math.cos(azTwist);
+          let wz = Math.sin(azTwist);
+          const signCam = (wx * camHx + wz * camHz) >= 0 ? 1 : -1;
+          wx = wx * 0.48 + camHx * signCam * 0.52;
+          wz = wz * 0.48 + camHz * signCam * 0.52;
+          const wLen = Math.hypot(wx, wz) || 1;
+          wx /= wLen;
+          wz /= wLen;
+
+          const hw = baseHW * (0.90 + 0.20 * Math.sin(h * 2.55) - 0.34 * h * h);
+          const idx = s * 3;
+          spL[idx]     = px - wx * hw;
+          spL[idx + 1] = py;
+          spL[idx + 2] = pz - wz * hw;
+          spR[idx]     = px + wx * hw;
+          spR[idx + 1] = py;
+          spR[idx + 2] = pz + wz * hw;
+        }
+
+        const aAlpha = (ti === 0 ? 0.68 : 0.58) * masterA;
+        const aAdd   = (ti === 0 ? 0.62 : 0.50) * addScale * masterA;
+        for (let s = 0; s < SEGS; s++) {
+          const i0 = s * 3;
+          const i1 = (s + 1) * 3;
+          const v0 = -0.02 - (s / SEGS) * 0.98;
+          const v1 = -0.02 - ((s + 1) / SEGS) * 0.98;
+          // Pass 1 (_alphaData): translucent warm body dissolving into rolling dark soot hood at upper tips
+          this._writeQuadUv4(
+            this._alphaData, alphaRef,
+            spL[i0], spL[i0 + 1], spL[i0 + 2], uL, v0,
+            spR[i0], spR[i0 + 1], spR[i0 + 2], uR, v0,
+            spR[i1], spR[i1 + 1], spR[i1 + 2], uR, v1,
+            spL[i1], spL[i1 + 1], spL[i1 + 2], uL, v1,
+            inten, 1.0, 0.0, aAlpha
+          );
+          // Pass 2 (_addData): incandescent white-yellow core at coals -> saturated orange -> soft crimson fade
+          this._writeQuadUv4(
+            this._addData, addRef,
+            spL[i0], spL[i0 + 1], spL[i0 + 2], uL, v0,
+            spR[i0], spR[i0 + 1], spR[i0 + 2], uR, v0,
+            spR[i1], spR[i1 + 1], spR[i1 + 2], uR, v1,
+            spL[i1], spL[i1 + 1], spL[i1 + 2], uL, v1,
+            inten, 1.0, 1.0, aAdd
+          );
+        }
+      }
+
+      // 2) Compact low ember-root flame lick right over the hottest coal pocket (leaves outer coals & charred rafters exposed!)
+      {
+        const cSeed = 1 + ((seedBase + 29) % 59);
+        const cuL = cSeed + 0.02, cuR = cSeed + 0.98;
+        const cPulse = 0.88 + 0.12 * Math.sin(timeSec * 6.2 + seedBase);
+        const hwC = fh.isWindowPocket ? maxR * 0.56 : Math.min(0.32, Math.max(0.18, minR * 0.44));
+        const hhC = fh.height * 0.28 * cPulse;
+        const cx = fh.x;
+        const cy = fh.y + hhC * 0.84;
+        const cz = fh.z;
+        const ax = rx * hwC, ay = ry * hwC, az = rz * hwC;
+        const bx = ux * hhC, by = uy * hhC, bz = uz * hhC;
+        this._writeQuadUv4(
+          this._addData, addRef,
+          cx - ax - bx, cy - ay - by, cz - az - bz, cuL, -0.02,
+          cx + ax - bx, cy + ay - by, cz + az - bz, cuR, -0.02,
+          cx + ax + bx, cy + ay + by, cz + az + bz, cuR, -1.00,
+          cx - ax + bx, cy - ay + by, cz - az + bz, cuL, -1.00,
+          inten, 1.0, 1.0, 0.44 * masterA
+        );
+      }
+
+      // 3) Layer 3: Seamless upper flame-tip -> rolling dark-soot smoke transition + subtle micro-embers
+      if (fh.smokeTransition && dCam > 1.35) {
+        const sNear = dCam < 3.15 ? Math.pow((dCam - 1.35) / 1.80, 2) : 1.0;
+        const TRANS_PUFFS = 4;
+        const flicker = 0.78 + 0.22 * Math.sin(timeSec * 7.4 + seedBase);
+        for (let pi = 0; pi < TRANS_PUFFS; pi++) {
+          const u = ((timeSec * 0.34 + (seedBase % 17) * 0.059 + pi / TRANS_PUFFS) % 1.0 + 1.0) % 1.0;
+          const env = (u < 0.20 ? u / 0.20 : 1.0) * (1.0 - (u > 0.55 ? (u - 0.55) / 0.45 : 0.0));
+          if (env <= 0.02) continue;
+          const swirl = pi * 2.39996 + u * 2.4 + seedBase;
+          const rad = (0.08 + 0.26 * u) * Math.max(0.25, maxR);
+          const sx = fh.x + fh.leanX * (0.65 + 1.55 * u) + Math.cos(swirl) * rad;
+          const sy = fh.y + fh.height * (0.56 + 0.88 * u);
+          const sz = fh.z + fh.leanZ * (0.65 + 1.55 * u) + Math.sin(swirl) * rad;
+          const pSize = Math.max(0.42, (minR + maxR) * 0.82) * (0.88 + 1.15 * u);
+          // Lowest puff directly kissing the flame tips catches warm amber under-glow, rapidly cooling to dark soot-ash
+          const warmUnder = Math.max(0, 1.0 - u * 3.2) * flicker;
+          const ash = 0.095 + 0.145 * u;
+          const pr = ash + 0.17 * warmUnder;
+          const pg = ash * 0.99 + 0.058 * warmUnder;
+          const pb = ash * 1.04 + 0.014 * warmUnder;
+          this._writeBillboard(
+            this._alphaData, alphaRef,
+            sx, sy, sz, pSize,
+            seedBase * 0.4 + pi * 1.3 + u * 0.85,
+            rx, ry, rz, ux, uy, uz,
+            QUAD_UV[0], pr, pg, pb, 0.46 * env * masterA * sNear
+          );
+        }
+        // 2 subtle rising micro-ember sparks curling inside the flame-to-smoke hood (bounded inside hearth height!)
+        for (let sp = 0; sp < 2; sp++) {
+          const ep = ((timeSec * 0.78 + sp * 0.5 + (seedBase % 13) * 0.077) % 1.0 + 1.0) % 1.0;
+          const ey = fh.y + 0.08 + ep * fh.height * 1.08;
+          const ang = ep * 4.8 + sp * 3.1 + seedBase;
+          const er = (0.14 + 0.24 * ep) * minR;
+          const ex = fh.x + fh.leanX * ep + Math.cos(ang) * er;
+          const ez = fh.z + fh.leanZ * ep + Math.sin(ang) * er;
+          const ea = Math.sin(ep * Math.PI) * 0.72 * masterA;
+          if (ea > 0.02) {
+            this._writeRibbon(
+              this._addData, addRef,
+              ex - 0.012, ey - 0.036, ez - 0.008,
+              ex + 0.010, ey + 0.018, ez + 0.008,
+              0.018, eye, QUAD_UV[3],
+              1.0, 0.64 - ep * 0.34, 0.14, ea
+            );
+          }
+        }
+      }
+    }
   }
 
   _writeQuadFlat(buf, countRef, x0, y0, z0, x1, y1, z1, x2, y2, z2, x3, y3, z3, uv, r, g, b, a) {
@@ -4371,6 +5746,9 @@ export class VfxSystem3D {
     this._frameRibbons.length = 0;
     this._frameRibbonPoolCursor = 0;
 
+    // 3-org. Queue 11: Multi-layered 3D curved flame petals, inner hot core & flame-tip-to-soot transition puffs
+    this._renderOrganicFireHearths(timeSec, eye, rx, ry, rz, ux, uy, uz, alphaRef, addRef);
+
     // 3a. Step & Render Shared Zero-GC Low-Poly Weapon VFX Pools (sparks, faceted 3D smoke puffs, ragged smoke ribbons!)
     let activeLpSparks = 0;
     const spPool = this._lpSparks;
@@ -4846,11 +6224,20 @@ export class VfxSystem3D {
 
     if (alphaRef.val === 0 && addRef.val === 0) return;
 
+    if (this._vboAlphaRing && this._vboAlphaRing.length === 4) {
+      const rIdx = ((this._vboRingCursor || 0) + 1) & 3;
+      this._vboRingCursor = rIdx;
+      this._vboAlpha = this._vboAlphaRing[rIdx];
+      this._vboAdd = this._vboAddRing[rIdx];
+      this._vbo = this._vboAlpha;
+    }
+
     // ── Execute 2 Batched GPU Draw Calls (Alpha Smoke/Dirt -> Additive Fire/Tracers) ──
     const Vp = shaders.vfx;
     gl.useProgram(Vp.prog);
     gl.uniformMatrix4fv(Vp.u.uVp, false, camera.vpMat);
     gl.uniform1f(Vp.u.uFlir, typeof isFlir === 'number' ? isFlir : (isFlir ? 1.0 : 0.0));
+    if (Vp.u.uTime != null) gl.uniform1f(Vp.u.uTime, timeSec || 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, textures.vfxAtlas);
     gl.uniform1i(Vp.u.uVfxTex, 0);

@@ -124,7 +124,7 @@ async function getFullCameraAndApSnapshot(page) {
         wz: +((u.y + 0.5) * tileW).toFixed(2)
       }));
 
-    const domCards = Array.from(document.querySelectorAll('#hud6a-bl .hud6a-squad-card')).map((el) => {
+    const domCards = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-squad-card')).map((el) => {
       const apTxt = (el.querySelector('.hud6a-sq-ap')?.textContent || '').trim();
       const m = apTxt.match(/(\d+)\s*\/\s*(\d+)/);
       return {
@@ -346,7 +346,7 @@ async function runViewport(width, height) {
   );
 
   // STEP 3: Click ШТУРМ-1 card in left panel!
-  await page.click('#hud6a-bl .hud6a-squad-card[data-uid="1"]');
+  await page.click('#hud6a-squad-strip .hud6a-squad-card[data-uid="1"]');
   await page.waitForTimeout(550);
 
   const snapAfterClick1 = await getFullCameraAndApSnapshot(page);
@@ -478,11 +478,11 @@ async function runViewport(width, height) {
   );
 
   // Explicit ШТУРМ-4 -> ШТУРМ-1 roundtrip in SquadCam with camPos & pixel check
-  await page.click('#hud6a-bl .hud6a-squad-card[data-uid="4"]');
+  await page.click('#hud6a-squad-strip .hud6a-squad-card[data-uid="4"]');
   await page.waitForTimeout(480);
   const snapBack4 = await getFullCameraAndApSnapshot(page);
   const bufBack4 = (await page.screenshot({ type: 'png' })).toString('base64');
-  await page.click('#hud6a-bl .hud6a-squad-card[data-uid="1"]');
+  await page.click('#hud6a-squad-strip .hud6a-squad-card[data-uid="1"]');
   await page.waitForTimeout(480);
   const snapBack1 = await getFullCameraAndApSnapshot(page);
   const bufBack1 = (await page.screenshot({ type: 'png' })).toString('base64');

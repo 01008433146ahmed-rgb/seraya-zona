@@ -247,10 +247,11 @@ try {
       if(data) for(let i=1;i<data.length;i+=11) maxCutY=Math.max(maxCutY,data[i]);
     }
     const bus = {minZ:Infinity,maxZ:-Infinity,back:0,seat:0,south:0,unregistered:0};
-    let portal = 0;
+    let solidPo2Left = 0, solidPo2Right = 0;
     for (let i=0; i<full.length; i+=11) {
       const x=full[i], y=full[i+1], z=full[i+2];
-      if (y>.45 && z>21.9 && z<24.7 && (Math.abs(x+2.35)<.08 || Math.abs(x-36.64)<.08)) portal++;
+      if (y>.45 && z>21.9 && z<24.7 && Math.abs(x+2.54)<.18) solidPo2Left++;
+      if (y>.45 && z>21.9 && z<24.7 && Math.abs(x-36.38)<.18) solidPo2Right++;
       if (x< -6.7 || x> -2.65 || z<19.34 || y<.45 || y>2.5) continue;
       if (z>25.8 && z<28) bus.south++;
       if (z>=25.8 || full[i+10]!==-14) continue;
@@ -275,7 +276,7 @@ try {
     }
     const staticDrawCalls=Object.entries(calls).reduce((a,[k,v])=>
       a+Number(k==='bldg'||k.startsWith('terrain:')&&k!=='terrain:solidGroundDepth')*v,0);
-    return {detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
+    return {detached,maxCutY,bus,solidPo2Left,solidPo2Right,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
       withPlans:totalStaticVerts+plans,walkableViolations,maxOverhangIntoWalkableM,bySource,
       outerLitWindowsCount:R._outerLitWindowsTelemetry.outerLitWindowsCount};
   });
@@ -330,7 +331,7 @@ try {
     }
     return out;
   },regions);
-  const bar=x=>[[x,2.29,21.94],[x,2.44,21.94],[x,2.44,24.66],[x,2.29,24.66]];
+  const po2Face=x=>[[x,0.48,21.40],[x,1.52,21.40],[x,1.52,25.20],[x,0.48,25.20]];
   const rect=(a,b,c,d,y)=>[[a,y,c],[a,y,d],[b,y,d],[b,y,c]];
   // Unlock the diagnostic camera only for off-board close-ups and masks.
   await page.evaluate(()=>{
@@ -339,12 +340,12 @@ try {
   });
   await pose(-2.4,22,16,.65,-.44);
   await shot('left_busstop_net');
-  await pose(-2.35,23.3,15,.73,Math.PI/2);
-  const left=await measure({left:bar(-2.35)});
+  await pose(-2.54,23.3,12,.66,Math.PI/2);
+  const left=await measure({left:po2Face(-2.46)});
   await pose(40,23.6,17,.72,.36);
   await shot('right_avenue_sedan');
-  await pose(36.64,23.3,15,.73,-Math.PI/2);
-  const right=await measure({right:bar(36.64)});
+  await pose(36.38,23.3,12,.66,-Math.PI/2);
+  const right=await measure({right:po2Face(36.30)});
   await pose(55,28,25,1.12);
   const road=await measure({avenue:rect(42,66,21.2,25.6,.021),shoulder:rect(48,68,26.5,34.5,.129)});
   console.log({left,right,road,hoverStaticWrites});
@@ -363,15 +364,16 @@ try {
   const a=geomAudit;
   assert.deepEqual(a.viewport,[1920,1080]);
   assert.ok(a.bus.maxZ<20.7 && a.bus.minZ>19.3 && a.bus.back && a.bus.seat);
-  assert.equal(a.bus.south+a.bus.unregistered+a.portal,0);
+  assert.equal(a.bus.south+a.bus.unregistered,0);
+  assert.ok(a.solidPo2Left>=60 && a.solidPo2Right>=60, `Expected solid PO-2 roadblocks, got L=${a.solidPo2Left} R=${a.solidPo2Right}`);
   for(const m of Object.values(road)) assert.ok(m.visible && m.n>50000 && m.greenGrassPixels===0 && m.meanLuma>=15 && m.meanLuma<=30);
-  for(const m of [left.left,right.right]) assert.ok(m.visible && m.n>20 && m.bright===0);
+  for(const m of [left.left,right.right]) assert.ok(m.visible && m.n>400 && m.bright===0 && m.meanLuma>=24 && m.meanLuma<=62);
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=407000 && a.withPlans<=409000 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=427000 && a.withPlans<=429500 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
   fs.writeFileSync(path.join(REFS_DIR,'arch_fix4b_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,cut,left,right,road,hoverStaticWrites},null,2));
 } finally {

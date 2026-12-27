@@ -243,7 +243,7 @@ async function runViewportAudit(width, height) {
   let capturedSquadShot = false;
 
   for (const uid of squadUids) {
-    await page.click(`#hud6a-bl .hud6a-squad-card[data-uid="${uid}"]`);
+    await page.click(`#hud6a-squad-strip .hud6a-squad-card[data-uid="${uid}"]`);
     await page.evaluate((targetUid) => {
       const loop = window.__gzLoop;
       const s = loop.state;
