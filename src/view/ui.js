@@ -6761,11 +6761,13 @@ export class UIManager {
       const hqPlayer = state.hqSupport?.player || {};
       const hasHqDefsInState = Object.keys(hqPlayer).length > 0;
       const hqDefs = [
-        { id: 'hq_satellite', elId: 'hud6a-hq-sat', lblKey: 'hud6a.hq_sat', subKey: 'hud6a.hq_sat_sub', tipKey: 'hud6a.hq_sat_tip' },
+        { id: 'hq_satellite', elId: 'hud6a-btn-satellite', lblKey: 'hud6a.hq_sat', subKey: 'hud6a.hq_sat_sub', tipKey: 'hud6a.hq_sat_tip' },
         { id: 'hq_artillery', elId: 'hud6a-hq-art', lblKey: 'hud6a.hq_art_short', subKey: 'hud6a.hq_art_sub', tipKey: 'hud6a.hq_art_tip' },
         { id: 'hq_missile', elId: 'hud6a-hq-msl', lblKey: 'hud6a.hq_msl', subKey: 'hud6a.hq_msl_sub', tipKey: 'hud6a.hq_msl_tip' },
         { id: 'hq_resupply', elId: 'hud6a-hq-sup', lblKey: 'hud6a.hq_sup_short', subKey: 'hud6a.hq_sup_sub', tipKey: 'hud6a.hq_sup_tip' }
       ];
+      const hqCommsOnline = allUnits.some((u) => u && u.alive && (u.hp ?? 0) > 0 && u.team === 'player' && (u.typeId === 'hq_bunker' || getUnitType(u.typeId)?.isHq))
+        || !allUnits.some((u) => u && u.team === 'player' && (u.typeId === 'hq_bunker' || getUnitType(u.typeId)?.isHq));
       const isAutoBattleLock = Boolean(uiState?.autoBattleActive);
       const canPlayerAct = state.activeTeam === 'player' && !state.over && !uiState?.aiRunning && !isAutoBattleLock;
       let anyNeedsResupply = false;
@@ -6783,7 +6785,8 @@ export class UIManager {
         state.activeActionMode || 'normal',
         canPlayerAct ? '1' : '0',
         hasHqDefsInState ? '1' : '0',
-        anyNeedsResupply ? '1' : '0'
+        anyNeedsResupply ? '1' : '0',
+        hqCommsOnline ? '1' : '0'
       ];
       for (let hi = 0; hi < hqDefs.length; hi++) {
         const st = hqPlayer[hqDefs[hi].id] || {};
@@ -6809,7 +6812,7 @@ export class UIManager {
           if (!btn) continue;
           const isUnlimited = Boolean(HQ_SUPPORT?.[hd.id]?.unlimited);
           const isActiveHq = state.activeActionMode === hd.id;
-          const canUse = canPlayerAct && (isUnlimited || ch > 0) && cd === 0 && (hd.id !== 'hq_resupply' || anyNeedsResupply);
+          const canUse = canPlayerAct && hqCommsOnline && (isUnlimited || ch > 0) && cd === 0 && (hd.id !== 'hq_resupply' || anyNeedsResupply);
           const isVisDisabled = !canUse && !isActiveHq;
           // Stage 2.15a Node 2: Keep click events alive via .is-disabled + aria-disabled so clicking dimmed buttons shows localized refusal reason!
           btn.disabled = false;
@@ -6821,15 +6824,19 @@ export class UIManager {
           btn.classList.toggle('is-empty', !isUnlimited && ch === 0 && cd === 0);
           if (hd.id === 'hq_satellite') {
             btn.classList.remove('is-sat-ready');
-            const satLblEl = this._el('hud6a-hq-sat-lbl');
+            const satLblEl = this._el('hud6a-btn-satellite-lbl');
             if (satLblEl) {
-              satLblEl.textContent = cd > 0
-                ? t(lang, 'hud6a.top_sat_cd', { n: cd })
-                : ((!isUnlimited && ch <= 0) ? t(lang, 'hud6a.top_sat_empty') : t(lang, 'hud6a.top_sat'));
+              satLblEl.textContent = !hqCommsOnline
+                ? t(lang, 'hud6a.top_sat_hq_lost')
+                : (cd > 0
+                  ? t(lang, 'hud6a.top_sat_cd', { n: cd })
+                  : ((!isUnlimited && ch <= 0) ? t(lang, 'hud6a.top_sat_empty') : t(lang, 'hud6a.top_sat')));
             }
-            const satTip = cd > 0
-              ? `${t(lang, 'hud6a.top_sat_tip')} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
-              : `${t(lang, 'hud6a.top_sat_tip')} (${isUnlimited ? '∞' : ch})`;
+            const satTip = !hqCommsOnline
+              ? t(lang, 'hud6a.top_sat_hq_lost')
+              : (cd > 0
+                ? `${t(lang, 'hud6a.top_sat_tip')} · ${t(lang, 'hud6a.hq_cd', { n: cd })}`
+                : `${t(lang, 'hud6a.top_sat_tip')} (${isUnlimited ? '∞' : ch})`);
             btn.setAttribute('title', satTip);
             btn.setAttribute('aria-label', satTip);
             continue;
@@ -13072,7 +13079,7 @@ export class UIManager {
       this.handlers.onActivateHq?.(hqId);
     };
     this._el('hud6a-hq')?.addEventListener('click', activateSupport);
-    this._el('hud6a-hq-sat')?.addEventListener('click', activateSupport);
+    this._el('hud6a-btn-satellite')?.addEventListener('click', activateSupport);
     this._el('hud6a-medkit')?.addEventListener('click', (e) => {
       const btn = e.currentTarget;
       if (btn.disabled || !btn.dataset.action) return;

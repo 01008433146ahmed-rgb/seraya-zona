@@ -29051,26 +29051,9 @@ export class Renderer3D {
       emitFlatSeg(x0, z0, x1, z1, y, y, halfW, col, a0, a1, true);
     };
 
-    const emitRoofCornersAndPerimeter = (rcx, rcz, rw, rd, y) => {
-      const hx = rw * 0.5;
-      const hz = rd * 0.5;
-      if (hx <= 0.10 || hz <= 0.10) return;
-      const rimW = 0.020;
-      emitRoofSeg(rcx - hx, rcz - hz, rcx + hx, rcz - hz, y, rimW, roofRimCol, 0.56, 0.56);
-      emitRoofSeg(rcx + hx, rcz - hz, rcx + hx, rcz + hz, y, rimW, roofRimCol, 0.56, 0.56);
-      emitRoofSeg(rcx + hx, rcz + hz, rcx - hx, rcz + hz, y, rimW, roofRimCol, 0.56, 0.56);
-      emitRoofSeg(rcx - hx, rcz + hz, rcx - hx, rcz - hz, y, rimW, roofRimCol, 0.56, 0.56);
-      const arm = Math.min(0.46, rw * 0.32, rd * 0.32);
-      const cw = 0.044;
-      const cy = y + 0.004;
-      for (const sx of [-1, 1]) {
-        for (const sz of [-1, 1]) {
-          const cx0 = rcx + sx * hx;
-          const cz0 = rcz + sz * hz;
-          emitRoofSeg(cx0, cz0, cx0 - sx * arm, cz0, cy, cw, roofCornerCol, 0.96, 0.90);
-          emitRoofSeg(cx0, cz0, cx0, cz0 - sz * arm, cy, cw, roofCornerCol, 0.96, 0.90);
-        }
-      }
+    const emitRoofCornersAndPerimeter = () => {
+      // Clean rooftops: no red boxes or corner frames painted atop roofs; spotted enemies use flat ground cell [ ] brackets only.
+      return;
     };
 
     // Stage 5.16e Node 3: Tightly clamped dark-crimson foundation plinth glow strictly hugging building walls:
@@ -30726,8 +30709,23 @@ export class Renderer3D {
     const aiRunSig = (state.activeTeam !== 'player' || uiState.aiRunning) ? 1 : 0;
     // Stage 2.16c-fix Node 2: VBO is 100% independent of camera eye/orientation (ZERO camEyeSig in sig!)
     // Stage 2.23l Node 1.2: Include discrete `autoCulledBuildingsBitmask` (changes ONLY when a building crosses currentCut > 0.5 in SquadCam).
+    let spottedEnemySig = 2166136261;
+    if (Array.isArray(state.units)) {
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const eu = state.units[ui];
+        if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+        const visE = Boolean(
+          eu.spotted ||
+          eu.ambushRevealed ||
+          (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true)
+        );
+        if (!visE) continue;
+        spottedEnemySig = Math.imul(spottedEnemySig ^ (((eu.uid & 0xff) << 12) | ((eu.x & 0x3f) << 6) | (eu.y & 0x3f)), 16777619);
+      }
+    }
+    spottedEnemySig = spottedEnemySig >>> 0;
     const selMoveBudgetSig = sel ? `${sel.x},${sel.y}:${getRemainingMoveApBudget(sel)}` : '';
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${autoCulledBuildingsBitmask}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${autoCulledBuildingsBitmask}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${spottedEnemySig}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -33239,6 +33237,54 @@ export class Renderer3D {
     this._lastEwDomePerimeterEdges = 0;
     this._lastEwDomeSegments = 0;
     this._lastEwDomeInsideBuildingSegments = 0;
+    // Clean flat dark-crimson ground cell corner brackets `[ ]` on every spotted live enemy (`2.0 x 2.0 m` tile perimeter,
+    // resting RGB [0.80, 0.25, 0.25] alpha 0.52, brightened on cursor hover or when in weapon range; ZERO floating icons or roof boxes!)
+    this._lastSpottedEnemyBracketsCount = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
+      const inAtkKeys = new Set();
+      for (let ai = 0; ai < at.length; ai++) {
+        if (at[ai]) inAtkKeys.add(`${at[ai].x},${at[ai].y}`);
+      }
+      const restEnemyCol = [0.80, 0.25, 0.25];
+      const hotEnemyCol = [0.96, 0.30, 0.26];
+      const halfBrkE = S * 0.47;
+      const armBrkE = S * 0.21;
+      let spottedBrkCnt = 0;
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const eu = state.units[ui];
+        if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+        const isVisE = Boolean(
+          uiState?.spectatorRevealAll ||
+          eu.spotted ||
+          eu.ambushRevealed ||
+          (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true)
+        );
+        if (!isVisE) continue;
+        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
+        const isHovE = Boolean(hov && hov.x === eu.x && hov.y === eu.y);
+        const isInRangeE = inAtkKeys.has(`${eu.x},${eu.y}`);
+        const isHot = isHovE || isInRangeE;
+        const colE = isHot ? hotEnemyCol : restEnemyCol;
+        const alphaE = isHot ? 0.90 : 0.52;
+        const hwE = isHot ? 0.036 : 0.028;
+        const ewx = (eu.x + 0.5) * S;
+        const ewz = (eu.y + 0.5) * S;
+        for (let sxC = -1; sxC <= 1; sxC += 2) {
+          for (let szC = -1; szC <= 1; szC += 2) {
+            const kx = ewx + sxC * halfBrkE;
+            const kz = ewz + szC * halfBrkE;
+            const hxB = kx - sxC * armBrkE;
+            const vzB = kz - szC * armBrkE;
+            const ky = this._surfaceY(state, kx, kz, 0.032);
+            emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, hwE, colE, alphaE, hwE);
+            emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, hwE, colE, alphaE, hwE);
+          }
+        }
+        spottedBrkCnt++;
+      }
+      this._lastSpottedEnemyBracketsCount = spottedBrkCnt;
+    }
+
     this._lastPodvozZonePerimeterEdges = 0;
     this._podvozTargetInteriorFillAlpha = 0;
     const sampleStreetDomeY = (wx, wz) => {
@@ -33504,6 +33550,54 @@ export class Renderer3D {
         };
       }
     }
+    // Clean flat dark-crimson ground cell corner brackets `[ ]` on every spotted live enemy (`2.0 x 2.0 m` tile perimeter,
+    // resting RGB [0.80, 0.25, 0.25] alpha 0.52, brightened on cursor hover or when in weapon range; ZERO floating icons or roof boxes!)
+    this._lastSpottedEnemyBracketsCount = 0;
+    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
+      const inAtkKeys = new Set();
+      for (let ai = 0; ai < at.length; ai++) {
+        if (at[ai]) inAtkKeys.add(`${at[ai].x},${at[ai].y}`);
+      }
+      const restEnemyCol = [0.80, 0.25, 0.25];
+      const hotEnemyCol = [0.96, 0.30, 0.26];
+      const halfBrkE = S * 0.47;
+      const armBrkE = S * 0.21;
+      let spottedBrkCnt = 0;
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const eu = state.units[ui];
+        if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+        const isVisE = Boolean(
+          uiState?.spectatorRevealAll ||
+          eu.spotted ||
+          eu.ambushRevealed ||
+          (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true)
+        );
+        if (!isVisE) continue;
+        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
+        const isHovE = Boolean(hov && hov.x === eu.x && hov.y === eu.y);
+        const isInRangeE = inAtkKeys.has(`${eu.x},${eu.y}`);
+        const isHot = isHovE || isInRangeE;
+        const colE = isHot ? hotEnemyCol : restEnemyCol;
+        const alphaE = isHot ? 0.90 : 0.52;
+        const hwE = isHot ? 0.036 : 0.028;
+        const ewx = (eu.x + 0.5) * S;
+        const ewz = (eu.y + 0.5) * S;
+        for (let sxC = -1; sxC <= 1; sxC += 2) {
+          for (let szC = -1; szC <= 1; szC += 2) {
+            const kx = ewx + sxC * halfBrkE;
+            const kz = ewz + szC * halfBrkE;
+            const hxB = kx - sxC * armBrkE;
+            const vzB = kz - szC * armBrkE;
+            const ky = this._surfaceY(state, kx, kz, 0.032);
+            emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, hwE, colE, alphaE, hwE);
+            emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, hwE, colE, alphaE, hwE);
+          }
+        }
+        spottedBrkCnt++;
+      }
+      this._lastSpottedEnemyBracketsCount = spottedBrkCnt;
+    }
+
     this._lastPodvozZonePerimeterEdges = 0;
     if (actMode === 'hq_resupply' && !uiState.cinemaDemoActive && Array.isArray(state.units)) {
       const hqBase = state.units.find((u) => u && u.alive && u.team === 'player' && (u.typeId === 'hq_bunker' || UNIT_TYPES[u.typeId]?.isHq));
@@ -43285,6 +43379,7 @@ export class Renderer3D {
       }
       const hasPersistentZoneGroundOv = Boolean(
         this._lastFpvRangeZoneTelemetry?.active ||
+        (this._lastSpottedEnemyBracketsCount || 0) > 0 ||
         (this._lastEwDomeSegments || 0) > 0 ||
         state?.activeActionMode === 'hq_resupply'
       );

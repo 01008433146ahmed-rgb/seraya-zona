@@ -235,8 +235,8 @@ try {
 
   // 3. Verify Top-Left СПУТНИК button, EN/RU zero-clipping parity, & Redesigned Green-Smoky СЕКТОР С-4 Minimap
   const satAndMinimapBefore = await page.evaluate(() => {
-    const satBtn = document.querySelector('#hud6a-ai-bar #hud6a-hq-sat');
-    const satLbl = document.getElementById('hud6a-hq-sat-lbl')?.textContent?.trim() || '';
+    const satBtn = document.querySelector('#hud6a-ai-bar #hud6a-btn-satellite');
+    const satLbl = document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '';
     const mm = document.getElementById('hud6a-minimap');
     const mmHdrTxt = document.getElementById('hud6a-mm-scan-lbl')?.textContent?.trim() || '';
     const mmCs = getComputedStyle(mm);
@@ -294,7 +294,7 @@ try {
     const labels = document.querySelectorAll('#hud6a-squad-strip .hud6a-bp-cs,#hud6a-bc .hud6a-tile-lbl,#hud6a-br .hud6a-end-lbl,#hud6a-ai-bar button');
     const clippedEn = [...labels].filter((l) => l.offsetWidth && (l.scrollWidth > l.clientWidth + 1 || l.scrollHeight > l.clientHeight + 1)).map((l) => l.textContent.trim());
     return {
-      satLblEn: document.getElementById('hud6a-hq-sat-lbl')?.textContent?.trim() || '',
+      satLblEn: document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '',
       mmHdrEn: document.getElementById('hud6a-mm-scan-lbl')?.textContent?.trim() || '',
       clippedEn
     };
@@ -319,12 +319,12 @@ try {
   await wait(120);
 
   // Trigger СПУТНИК sector pulse from top-left bar!
-  await page.click('#hud6a-ai-bar #hud6a-hq-sat');
+  await page.click('#hud6a-ai-bar #hud6a-btn-satellite');
   await wait(160);
   const satAfterClick = await page.evaluate(() => {
     const hqSt = __gzLoop.state.hqSupport?.player?.hq_satellite || {};
     return {
-      satLbl: document.getElementById('hud6a-hq-sat-lbl')?.textContent?.trim() || '',
+      satLbl: document.getElementById('hud6a-btn-satellite-lbl')?.textContent?.trim() || '',
       cooldownLeft: hqSt.cooldownLeft,
       charges: hqSt.charges,
       scanActive: (__gzLoop.ui._minimapSatScanStartMs || 0) > 0,

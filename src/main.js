@@ -1853,7 +1853,7 @@ export class GameLoop {
     return null;
   }
 
-  _handleNewlyRevealedEnemies(beforeIds, sourceTile = null) {
+  _handleNewlyRevealedEnemies(beforeIds, sourceTile = null, opts = null) {
     const s = this.state;
     if (!s || !Array.isArray(beforeIds)) return 0;
     const beforeSet = new Set(beforeIds);
@@ -1889,7 +1889,10 @@ export class GameLoop {
       isTurningPoint: false
     });
 
-    // During Auto-Battle, SquadCam, or Bakhmut Polygon labyrinth, NEVER yank tactical camera on enemy discovery!
+    // Never yank tactical camera when explicitly suppressed (e.g. Dawn Satellite pulse), in Auto-Battle, SquadCam, or Bakhmut Polygon!
+    if (opts?.noCamera) {
+      return newlyFound.length;
+    }
     if (this._autoBattle?.active) {
       this.renderer?.renderer3d?.camera?.restoreUserCameraDistance?.();
       return newlyFound.length;
@@ -7677,8 +7680,13 @@ export class GameLoop {
       this.toggleHqMode('hq_satellite');
       return true;
     }
+    const lang = s.lang || 'ru';
+    if (!CombatSystem.isHqCommsOnline?.(s, 'player')) {
+      soundEngine.playUiClick?.();
+      this.ui?.showClickFeedback?.(null, null, t(lang, 'hud6a.top_sat_hq_lost'), '', 'warn', 2400);
+      return false;
+    }
     if (!this._canUseHq('hq_satellite')) {
-      const lang = s.lang || 'ru';
       const hqSt = s.hqSupport?.player?.hq_satellite || {};
       const cd = Math.max(0, hqSt.cooldownLeft || 0);
       const ch = Math.max(0, hqSt.charges || 0);
@@ -7693,71 +7701,36 @@ export class GameLoop {
 
     const w = Math.max(1, s.width || s.grid?.[0]?.length || 18);
     const h = Math.max(1, s.height || s.grid?.length || 14);
-    const satRad = HQ_SUPPORT.hq_satellite?.radius || 4;
-    const fogGrid = Array.isArray(s.fog) ? s.fog : (Array.isArray(s.fog?.player) ? s.fog.player : null);
-    const enemies = (s.units || []).filter((u) => u && u.alive && (u.hp ?? 0) > 0 && u.team !== 'player' && u.embarkedInId == null);
-    const cam = this.renderer?.renderer3d?.camera;
-    const camGx = Number.isFinite(cam?.targetX) ? Math.max(0, Math.min(w - 1, cam.targetX * 0.5)) : (w - 1) * 0.5;
-    const camGy = Number.isFinite(cam?.targetZ) ? Math.max(0, Math.min(h - 1, cam.targetZ * 0.5)) : (h - 1) * 0.35;
-
-    let bestX = Math.round(camGx);
-    let bestY = Math.round(camGy);
-    let bestScore = -Infinity;
-    for (let gy = 0; gy < h; gy++) {
-      for (let gx = 0; gx < w; gx++) {
-        let score = -0.05 * Math.hypot(gx - camGx, gy - camGy);
-        for (let ei = 0; ei < enemies.length; ei++) {
-          const eu = enemies[ei];
-          if (Math.abs(eu.x - gx) + Math.abs(eu.y - gy) <= satRad) {
-            const isHidden = !eu.spotted && (
-              (fogGrid && fogGrid[eu.y]?.[eu.x] === 1) ||
-              eu.concealedFor?.player === true ||
-              (eu.ambushMode && !eu.ambushRevealed)
-            );
-            score += isHidden ? 100 : 18;
-          }
-        }
-        if (fogGrid) {
-          for (let dy = -satRad; dy <= satRad; dy++) {
-            const ny = gy + dy;
-            if (ny < 0 || ny >= h) continue;
-            const maxDx = satRad - Math.abs(dy);
-            const fRow = fogGrid[ny];
-            if (!fRow) continue;
-            for (let dx = -maxDx; dx <= maxDx; dx++) {
-              const nx = gx + dx;
-              if (nx >= 0 && nx < w && fRow[nx] === 1) score += 2;
-            }
-          }
-        }
-        if (score > bestScore) {
-          bestScore = score;
-          bestX = gx;
-          bestY = gy;
-        }
-      }
-    }
-
+    const centerX = Math.floor(w * 0.5);
+    const centerY = Math.floor(h * 0.5);
+    const satRad = Math.max(HQ_SUPPORT.hq_satellite?.radius || 32, w + h);
+    const prevSelectedUnitId = s.selectedUnitId;
     const beforeVisibleIds = this._getVisibleEnemyIds(s);
+
     if (s.activeActionMode === 'hq_satellite') {
       setActionMode(s, 'normal');
     }
-    const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', bestX, bestY);
+    const res = CombatSystem.executeHqSupport(s, 'player', 'hq_satellite', centerX, centerY);
     if (!res?.ok) return false;
+
+    // Preserve active player unit selection (and its movement/attack grid) without ever panning or resetting camera!
+    if (prevSelectedUnitId != null) {
+      s.selectedUnitId = prevSelectedUnitId;
+    }
 
     consumeHommHqOrder(s, 'hq_satellite');
     this._processHqStrikeAchievements?.('hq_satellite', res);
     this._markTurnStep?.('recon');
     this._clearUndo?.('undo.blocked_intel');
-    soundEngine.playSatelliteRadarScan?.({ pan: this._tilePan?.(bestX, bestY) || 0 });
+    soundEngine.playSatelliteRadarScan?.({ pan: 0 });
     this.playTacticalRadio?.('tact1_satellite');
-    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(bestX, bestY, satRad, 1100);
+    this.renderer?.renderer3d?.triggerSatelliteRevealWave?.(centerX, centerY, satRad, 1100);
     this.ui?.triggerMinimapSatelliteScan?.(950);
-    this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null);
+    this._handleNewlyRevealedEnemies?.(beforeVisibleIds, null, { noCamera: true });
     this._recomputeHighlights();
+    this.ui?.invalidateHud6aCache?.();
     this.ui?.updateHud(s, this.uiState);
 
-    const lang = s.lang || 'ru';
     const spottedN = Array.isArray(res.spottedUnitIds) ? res.spottedUnitIds.length : 0;
     const msg = spottedN > 0
       ? t(lang, 'hud6a.sat_pulse_toast', { n: spottedN })
@@ -11512,7 +11485,7 @@ export class GameLoop {
               });
               this.renderer?.spawnCombatEvents(res.events, lang);
             }
-            this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
+            this._handleNewlyRevealedEnemies(beforeVisibleIds, null, { noCamera: true });
             this._recomputeHighlights();
             this.ui.updateHud(this.state, this.uiState);
             this._showPraise('praise.sat_good', '🛰');
@@ -11548,7 +11521,7 @@ export class GameLoop {
             }
           } else {
             this.playTacticalRadio('tact1_satellite');
-            this._handleNewlyRevealedEnemies(beforeVisibleIds, null);
+            this._handleNewlyRevealedEnemies(beforeVisibleIds, null, { noCamera: true });
             setTimeout(() => {
               clearExecutingHq(satSession);
               if (this._matchSession === satSession && this.state && !this.state.over) {

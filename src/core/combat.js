@@ -3076,7 +3076,8 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   const originY = team === 'player' ? Math.max(0, state.height - 1) : 0;
 
   if (supportId === 'hq_satellite') {
-    const radius = def.radius || 4;
+    const isFullSector = Boolean(def.fullSector || (def.radius || 0) >= 30);
+    const radius = isFullSector ? Math.max(def.radius || 32, (state.width || 18) + (state.height || 14)) : (def.radius || 4);
     const teamFog = getFogGrid(state, team);
     const before = new Set();
     if (Array.isArray(teamFog)) {
@@ -3092,6 +3093,9 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
     if (Array.isArray(teamFog)) {
       for (let y = 0; y < state.height; y++) {
         for (let x = 0; x < state.width; x++) {
+          if (isFullSector && teamFog[y]) {
+            teamFog[y][x] = 0;
+          }
           if (teamFog[y]?.[x] === 0 && !before.has(`${x},${y}`)) {
             revealedCount += 1;
           }
@@ -3102,7 +3106,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
     const enemies = getAliveUnits(state, getOpposingTeam(team));
     for (const enemy of enemies) {
       if (enemy.embarkedInId != null) continue;
-      if (manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
+      if (isFullSector || manhattanDist(tx, ty, enemy.x, enemy.y) <= radius) {
         enemy.spotted = true;
         enemy.ambushRevealed = true;
         enemy.overwatchReady = false;

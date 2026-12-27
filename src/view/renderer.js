@@ -6219,9 +6219,8 @@ export class Renderer {
       !revealAll
     );
 
-    // Stage 5.16g Node 2: Crisp red tactical active-ambush warning shield on/above active ambush facades in SquadCam ONLY
-    // (0 new shaders/textures, Overview stays 100% clean, strictly synced to dark-crimson plinth glow lifecycle!).
-    if (isSquadCamNow && !uiState?.cinemaDemoActive && !uiState?.isPanorama && this.renderer3d?.camera?.vpMat) {
+    // Floating red ambush facade shields disabled — spotted enemies use flat ground cell [ ] brackets only (`floatingEnemyIconsCount === 0`)
+    if (false && isSquadCamNow && !uiState?.cinemaDemoActive && !uiState?.isPanorama && this.renderer3d?.camera?.vpMat) {
       const ambAnchors = this.renderer3d.getActiveAmbushFacadeAnchors?.(state);
       const ambCount = this.renderer3d.getActiveAmbushFacadeAnchorCount?.() || 0;
       if (Array.isArray(ambAnchors) && ambCount > 0) {
@@ -6885,29 +6884,13 @@ export class Renderer {
       if (isEnemy) {
         markerStats.visibleEnemies++;
         if (isBldg) markerStats.visibleEnemiesInBuildings++;
-        const eEye = this.renderer3d?.camera?.eyePos;
-        shieldDistance = eEye
-          ? Math.hypot((projX + 0.5) * 2.0 - eEye[0], (liftY || 1.0) - eEye[1], (projY + 0.5) * 2.0 - eEye[2])
-          : 0;
-        const bx = Math.round(sp.x);
-        const by = Math.round(sp.y);
-        markerStats.enemyBadges.push({
-          uid: u.uid,
-          typeId: u.typeId,
-          tag: classTag,
-          tileX: u.x,
-          tileY: u.y,
-          dist3D: shieldDistance,
-          x: bx,
-          y: by,
-          w: 28,
-          h: 25,
-          inBuilding: Boolean(isBldg),
-          inCover: isCoverTile
-        });
+        markerStats.floatingEnemyIconsCount = 0;
+        // Disable floating red class shields/icons above enemies & rooftops in both Overview & SquadCam;
+        // spotted enemy cells are denoted strictly by flat crimson ground corner brackets `[ ]` in 3D + red minimap markers.
+        continue;
       } else {
         // Step 2.5 (feat/v1.2-panel-city): Disable floating dark square class icons over friendly squads
-        // in both Overview & SquadCam (enemy badges and ambush markers remain 100% intact!).
+        // in both Overview & SquadCam.
         continue;
       }
 
@@ -9765,6 +9748,7 @@ export class Renderer {
         .filter((k) => k === 'target_avail' || k === 'move_fire_preview' || k === 'move_fire_next_turn' || k === 'nameplate_ally' || k === 'nameplate_enemy' || k === 'nameplate_selected'),
       hqBadges: markerStats.hqBadges || [],
       enemyBadges: markerStats.enemyBadges || [],
+      floatingEnemyIconsCount: (markerStats.enemyBadges?.length || 0),
       bottomLeftStamp: this._lastBottomLeftStamp || '',
       reserveFlankMarkerVisible,
       reserveFlankMarkerLabel,

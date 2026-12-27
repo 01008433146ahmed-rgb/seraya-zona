@@ -19999,7 +19999,7 @@ button, select {
 #hud6a-ai-bar #hud6a-ai-mode-btn { order: 2; margin-left: -6px; border-left: none !important; }
 #hud6a-ai-bar #hud6a-ai-mode-btn svg, #hud6a-dock-cutaway-lbl,
 #hud6a-mini-compass-lbl { display: none; }
-#hud6a-ai-bar #hud6a-hq-sat {
+#hud6a-ai-bar #hud6a-btn-satellite {
   order: 3;
   width: auto !important;
   min-width: max-content;
@@ -20008,22 +20008,22 @@ button, select {
   gap: 6px;
   position: relative;
 }
-#hud6a-ai-bar #hud6a-hq-sat .hud6a-sat-svg {
+#hud6a-ai-bar #hud6a-btn-satellite .hud6a-sat-svg {
   display: inline-block !important;
   width: 12px !important;
   height: 12px !important;
   color: #4ea868;
   flex-shrink: 0;
 }
-#hud6a-ai-bar #hud6a-hq-sat.is-cd .hud6a-sat-svg,
-#hud6a-ai-bar #hud6a-hq-sat.is-disabled .hud6a-sat-svg {
+#hud6a-ai-bar #hud6a-btn-satellite.is-cd .hud6a-sat-svg,
+#hud6a-ai-bar #hud6a-btn-satellite.is-disabled .hud6a-sat-svg {
   color: #96a4b0;
 }
-#hud6a-ai-bar #hud6a-hq-sat.is-cd,
-#hud6a-ai-bar #hud6a-hq-sat.is-disabled {
+#hud6a-ai-bar #hud6a-btn-satellite.is-cd,
+#hud6a-ai-bar #hud6a-btn-satellite.is-disabled {
   opacity: 0.72;
 }
-#hud6a-ai-bar #hud6a-hq-sat.is-ready::after {
+#hud6a-ai-bar #hud6a-btn-satellite.is-ready::after {
   content: "";
   position: absolute;
   inset: 0;
