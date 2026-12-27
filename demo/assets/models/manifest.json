@@ -1,0 +1,5 @@
+{
+  "version": 1,
+  "note": "Place optional local binary glTF 2.0 (.glb) meshes here (e.g. tnk.glb, apc.glb, fpv.glb) and list their unit typeIds in 'models' to override procedural 3D rigs automatically.",
+  "models": []
+}

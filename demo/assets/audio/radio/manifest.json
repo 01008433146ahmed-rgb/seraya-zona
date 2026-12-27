@@ -1,0 +1,494 @@
+{
+  "version": 2,
+  "engine": "edge-tts",
+  "sampleRate": 24000,
+  "bitrateKbps": 48,
+  "loudnessTargetLufs": -16.0,
+  "totalFiles": 46,
+  "totalBytes": 981894,
+  "clips": {
+    "bakhmut_start": {
+      "id": "bakhmut_start",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ",
+        "en": "HQ"
+      },
+      "text": {
+        "ru": "Штаб на связи. Сектор Бахмут. Разведка вперёд, начинаем зачистку кварталов.",
+        "en": "Command online. Sector Bakhmut. Recon forward, begin clearing urban blocks."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/bakhmut_start.mp3",
+        "en": "./assets/audio/radio/en/bakhmut_start.mp3"
+      },
+      "durationSec": {
+        "ru": 4.968,
+        "en": 4.408
+      }
+    },
+    "tact1_recon": {
+      "id": "tact1_recon",
+      "role": "recon",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "РАЗВЕДКА",
+        "en": "RECON"
+      },
+      "text": {
+        "ru": "Птичка в небе! Вскрываю квадрат, даю целеуказание по опорному пункту.",
+        "en": "Recon bird airborne! Scanning sector, relaying coordinates on the strongpoint."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact1_recon.mp3",
+        "en": "./assets/audio/radio/en/tact1_recon.mp3"
+      },
+      "durationSec": {
+        "ru": 4.192,
+        "en": 3.867
+      }
+    },
+    "tact1_satellite": {
+      "id": "tact1_satellite",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ",
+        "en": "HQ"
+      },
+      "text": {
+        "ru": "Штаб: спутниковый снимок принят, позиции противника вскрыты.",
+        "en": "Command: satellite pass complete, hostile positions exposed."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact1_satellite.mp3",
+        "en": "./assets/audio/radio/en/tact1_satellite.mp3"
+      },
+      "durationSec": {
+        "ru": 3.842,
+        "en": 3.541
+      }
+    },
+    "tact2_hq_arty": {
+      "id": "tact2_hq_arty",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-АРТА",
+        "en": "HQ-ARTY"
+      },
+      "text": {
+        "ru": "Батарея, залп!",
+        "en": "Battery, salvo!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_arty.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_arty.mp3"
+      },
+      "durationSec": {
+        "ru": 1.544,
+        "en": 1.527
+      }
+    },
+    "tact2_hq_missile": {
+      "id": "tact2_hq_missile",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-КР",
+        "en": "HQ-STRIKE"
+      },
+      "text": {
+        "ru": "Штаб: пуск крылатой ракеты по узлу обороны. Ждите прилёт!",
+        "en": "Command: cruise missile away on defensive node. Standby for impact!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_missile.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_missile.mp3"
+      },
+      "durationSec": {
+        "ru": 3.683,
+        "en": 3.746
+      }
+    },
+    "tact2_mortar": {
+      "id": "tact2_mortar",
+      "role": "operator",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "МИНОМЁТ",
+        "en": "MORTAR"
+      },
+      "text": {
+        "ru": "Миномёт, огонь!",
+        "en": "Mortar, fire!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_mortar.mp3",
+        "en": "./assets/audio/radio/en/tact2_mortar.mp3"
+      },
+      "durationSec": {
+        "ru": 1.473,
+        "en": 1.316
+      }
+    },
+    "tact2_fpv": {
+      "id": "tact2_fpv",
+      "role": "fpv",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ОПЕРАТОР ФПВ",
+        "en": "FPV CREW"
+      },
+      "text": {
+        "ru": "Оператор ФПВ: дрон пошёл на цель, захожу с кормы!",
+        "en": "FPV operator: drone inbound on target, diving on rear deck!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_fpv.mp3",
+        "en": "./assets/audio/radio/en/tact2_fpv.mp3"
+      },
+      "durationSec": {
+        "ru": 3.297,
+        "en": 3.493
+      }
+    },
+    "tact3_assault_bldg": {
+      "id": "tact3_assault_bldg",
+      "role": "assault",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ШТУРМ-1",
+        "en": "STORM-1"
+      },
+      "text": {
+        "ru": "Штурмовая в здании! Этажи зачищены, держим периметр.",
+        "en": "Assault squad inside the building! Floors clear, holding perimeter."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact3_assault_bldg.mp3",
+        "en": "./assets/audio/radio/en/tact3_assault_bldg.mp3"
+      },
+      "durationSec": {
+        "ru": 3.277,
+        "en": 3.454
+      }
+    },
+    "tact3_tank_fire": {
+      "id": "tact3_tank_fire",
+      "role": "armor",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "БРОНЯ",
+        "en": "ARMOR"
+      },
+      "text": {
+        "ru": "Бронебойным, огонь!",
+        "en": "Armor-piercing, fire!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact3_tank_fire.mp3",
+        "en": "./assets/audio/radio/en/tact3_tank_fire.mp3"
+      },
+      "durationSec": {
+        "ru": 1.568,
+        "en": 1.603
+      }
+    },
+    "tact3_sapper_mine": {
+      "id": "tact3_sapper_mine",
+      "role": "sapper",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "САПЁРЫ",
+        "en": "SAPPERS"
+      },
+      "text": {
+        "ru": "Сапёры: минный заслон взведён, улица перекрыта.",
+        "en": "Sappers: anti-armor mines armed, street approach sealed."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact3_sapper_mine.mp3",
+        "en": "./assets/audio/radio/en/tact3_sapper_mine.mp3"
+      },
+      "durationSec": {
+        "ru": 3.016,
+        "en": 3.025
+      }
+    },
+    "tact4_ambush": {
+      "id": "tact4_ambush",
+      "role": "operator",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ЗАСАДА",
+        "en": "AMBUSH"
+      },
+      "text": {
+        "ru": "Расчёт из засады: цель открылась, работаем на поражение!",
+        "en": "Ambush crew: target exposed, engaging to destroy!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact4_ambush.mp3",
+        "en": "./assets/audio/radio/en/tact4_ambush.mp3"
+      },
+      "durationSec": {
+        "ru": 3.499,
+        "en": 2.945
+      }
+    },
+    "tact5_supply": {
+      "id": "tact5_supply",
+      "role": "supply",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ТЫЛ",
+        "en": "LOGISTICS"
+      },
+      "text": {
+        "ru": "Грузовик снабжения на точке, ящики БК переданы.",
+        "en": "Supply truck on station, ammunition crates handed off."
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact5_supply.mp3",
+        "en": "./assets/audio/radio/en/tact5_supply.mp3"
+      },
+      "durationSec": {
+        "ru": 3.191,
+        "en": 2.854
+      }
+    },
+    "enemy_turn": {
+      "id": "enemy_turn",
+      "role": "hq",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ШТАБ",
+        "en": "HQ"
+      },
+      "text": {
+        "ru": "Внимание в эфире: движение противника в секторе, держать укрытия!",
+        "en": "All callsigns: hostile movement in sector, hold your cover!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/enemy_turn.mp3",
+        "en": "./assets/audio/radio/en/enemy_turn.mp3"
+      },
+      "durationSec": {
+        "ru": 4.165,
+        "en": 3.332
+      }
+    },
+    "bakhmut_victory": {
+      "id": "bakhmut_victory",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ",
+        "en": "HQ"
+      },
+      "text": {
+        "ru": "Штаб: укрепрайон взят, сектор полностью под нашим контролем. С победой!",
+        "en": "Command: strongpoint secured, sector is under full control. Victory is ours!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/bakhmut_victory.mp3",
+        "en": "./assets/audio/radio/en/bakhmut_victory.mp3"
+      },
+      "durationSec": {
+        "ru": 4.586,
+        "en": 4.503
+      }
+    },
+    "demo_s1_breach": {
+      "id": "demo_s1_breach",
+      "role": "assault",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТУРМ-1",
+        "en": "STORM-1"
+      },
+      "text": {
+        "ru": "Штурм-один: под прикрытием БТР входим в высотку! Закрепляемся на этажах!",
+        "en": "Storm One: advancing under APC fire into the high-rise! Securing upper floors!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s1_breach.mp3",
+        "en": "./assets/audio/radio/en/demo_s1_breach.mp3"
+      },
+      "durationSec": {
+        "ru": 4.467,
+        "en": 4.581
+      }
+    },
+    "demo_s2_mortar": {
+      "id": "demo_s2_mortar",
+      "role": "operator",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "МИНОМЁТ",
+        "en": "MORTAR"
+      },
+      "text": {
+        "ru": "Миномётный расчёт: цель — опорный пункт в высотке! Заряжай... Выстрел!",
+        "en": "Mortar crew: target strongpoint in the high-rise! Load shell... Shot out!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s2_mortar.mp3",
+        "en": "./assets/audio/radio/en/demo_s2_mortar.mp3"
+      },
+      "durationSec": {
+        "ru": 4.306,
+        "en": 3.93
+      }
+    },
+    "demo_s3_tank": {
+      "id": "demo_s3_tank",
+      "role": "armor",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "БРОНЯ",
+        "en": "ARMOR"
+      },
+      "text": {
+        "ru": "Броня на проспекте! Вижу технику противника по прямой — огонь!",
+        "en": "Heavy armor on the avenue! Hostile vehicle dead ahead — main gun fire!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s3_tank.mp3",
+        "en": "./assets/audio/radio/en/demo_s3_tank.mp3"
+      },
+      "durationSec": {
+        "ru": 3.655,
+        "en": 3.299
+      }
+    },
+    "demo_s4_supply": {
+      "id": "demo_s4_supply",
+      "role": "supply",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ТЫЛ / ПТРК",
+        "en": "SUPPLY / ATGM"
+      },
+      "text": {
+        "ru": "Закрепились на перекрёстке! Принимаем ящики БК с грузовика — ПТУР, пуск!",
+        "en": "Crossroads secured! Offloading ammo crates from the truck — missile away!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s4_supply.mp3",
+        "en": "./assets/audio/radio/en/demo_s4_supply.mp3"
+      },
+      "durationSec": {
+        "ru": 4.467,
+        "en": 3.405
+      }
+    },
+    "demo_s5_fpv_in": {
+      "id": "demo_s5_fpv_in",
+      "role": "fpv",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ФПВ-УДАР",
+        "en": "FPV-STRIKE"
+      },
+      "text": {
+        "ru": "Оператор, цель танк! Заходи с кормы под решётку башни... Есть захват!",
+        "en": "Operator, target tank! Dive from the rear under the turret cage... Target locked!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s5_fpv_in.mp3",
+        "en": "./assets/audio/radio/en/demo_s5_fpv_in.mp3"
+      },
+      "durationSec": {
+        "ru": 4.208,
+        "en": 4.02
+      }
+    },
+    "demo_s5_bda": {
+      "id": "demo_s5_bda",
+      "role": "recon",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ОБЪЕКТИВНЫЙ КОНТРОЛЬ",
+        "en": "RECON BDA"
+      },
+      "text": {
+        "ru": "Объективный контроль: детонация боекомплекта. Цель уничтожена!",
+        "en": "Recon drone overhead: ammunition cook-off confirmed. Target destroyed!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/demo_s5_bda.mp3",
+        "en": "./assets/audio/radio/en/demo_s5_bda.mp3"
+      },
+      "durationSec": {
+        "ru": 3.903,
+        "en": 3.676
+      }
+    },
+    "tact2_hq_arty_veh": {
+      "id": "tact2_hq_arty_veh",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-АРТА",
+        "en": "HQ-ARTY"
+      },
+      "text": {
+        "ru": "Штаб: батарея, беглым по району техники! Огонь!",
+        "en": "Command: artillery battery, rapid salvo on enemy armor sector! Fire!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_arty_veh.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_arty_veh.mp3"
+      },
+      "durationSec": {
+        "ru": 3.258,
+        "en": 4.191
+      }
+    },
+    "tact2_hq_missile_veh": {
+      "id": "tact2_hq_missile_veh",
+      "role": "hq",
+      "allowAt4x": true,
+      "callsign": {
+        "ru": "ШТАБ-КР",
+        "en": "HQ-STRIKE"
+      },
+      "text": {
+        "ru": "Штаб: пуск крылатой ракеты по бронетехнике. Ждите прилёт!",
+        "en": "Command: cruise missile away on enemy armor. Standby for impact!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_hq_missile_veh.mp3",
+        "en": "./assets/audio/radio/en/tact2_hq_missile_veh.mp3"
+      },
+      "durationSec": {
+        "ru": 3.758,
+        "en": 3.689
+      }
+    },
+    "tact2_fpv_pos": {
+      "id": "tact2_fpv_pos",
+      "role": "fpv",
+      "allowAt4x": false,
+      "callsign": {
+        "ru": "ОПЕРАТОР ФПВ",
+        "en": "FPV CREW"
+      },
+      "text": {
+        "ru": "Оператор ФПВ: дрон пошёл на цель, бью по позиции!",
+        "en": "FPV crew: drone inbound on target, hitting infantry position!"
+      },
+      "files": {
+        "ru": "./assets/audio/radio/ru/tact2_fpv_pos.mp3",
+        "en": "./assets/audio/radio/en/tact2_fpv_pos.mp3"
+      },
+      "durationSec": {
+        "ru": 3.263,
+        "en": 3.498
+      }
+    }
+  }
+}
