@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ═══════════════════════════════════════════════════════════════════════════
-// GREY ZONE 2026 — Additional Queue 16: Passability Matrix, Tactical [ ] Move Brackets & Combined-Arms Balance
+// GREY ZONE 2026 — Astra 1: Movement budgets, destination plates & Combined-Arms Balance
 // Runs in a SINGLE sequential Chromium Playwright ANGLE D3D11 (1920x1080, GTX 1080 Ti) process:
 //   1. Verifies reachable move tiles (`getReachableTiles` & `state.highlights.move`) on `bakhmut` (18x14):
 //      - `ТНК-1`, `ТНК-2`, `БТР`, `РЭБ`, and enemy vehicles: `buildingInteriorMoveTiles === 0`,
@@ -8,7 +8,7 @@
 //      - `hq_bunker` at `(8, 13)`: `0` move tiles;
 //      - `МН-1..2`: `0` 5-story building/wall climb tiles, heavy-weapon off-road AP cost;
 //      - `ШТ-2`: both street and building cells reachable within AP radius, `0` diagonal corner-cutting swaps;
-//      - Clean HUD v1 `[ ]` corner-bracket rendering (`0` road movement arrows/chevrons, two-tier olive/amber).
+//      - Three movement AP, two combat AP, white cursor sight and no standing-unit frames.
 //   2. Verifies deterministic combined-arms balance duels on cloned simulation states:
 //      - Tank frontal armor shrugs off AK-74M / PKM (`<= 1 HP` front, `<= 3 HP` side) while vulnerable to
 //        flank/close RPG-7 (`36` front vs `72` flank), ATGM (`46` front vs `78` flank), FPV/FPV-Fiber, 125-mm,
@@ -19,6 +19,7 @@
 //   3. Captures:
 //      - `.research/refs/q22_tank_valid_street_tiles_d3d11.png`
 //      - `.research/refs/q22_assault_valid_building_tiles_d3d11.png`
+//      - `.research/refs/astra1_move_plates_and_white_reticle_d3d11.png`
 // ═══════════════════════════════════════════════════════════════════════════
 
 import assert from 'node:assert/strict';
@@ -273,6 +274,23 @@ try {
     S.hoverTile = null;
     await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r))));
 
+    // Match the HUD and city audits: count building and terrain draws including terrain:grid.
+    const names = new Map();
+    for (const [name, entry] of R.cache._map) names.set(entry.buf, name);
+    const originalDraw = gl.drawArrays;
+    let staticDrawCount = 0;
+    gl.drawArrays = function (...args) {
+      const key = names.get(gl.getParameter(gl.ARRAY_BUFFER_BINDING)) || '';
+      if (key.startsWith('bldg:') || (key.startsWith('terrain:') && key !== 'terrain:solidGroundDepth')) {
+        staticDrawCount++;
+      }
+      return originalDraw.apply(this, args);
+    };
+    try {
+      L.renderer.render(S, L.uiState);
+    } finally {
+      gl.drawArrays = originalDraw;
+    }
     const tnkHlMoves = S.highlights?.move || [];
     const tnkHlBldg = tnkHlMoves.filter((m) => {
       const tt = S.grid?.[m.y]?.[m.x]?.type;
@@ -301,13 +319,13 @@ try {
         hlMoveCount: tnkHlMoves.length,
         hlBldgCount: tnkHlBldg,
         hlOccCount: tnkHlOcc,
-        renderedMoveBrackets: R._lastSmokedMoveTilesRendered || 0,
-        combatMoveBrackets: R._lastCombatMoveTilesRendered || 0,
-        marchMoveBrackets: R._lastMarchMoveTilesRendered || 0,
-        bldgMoveBrackets: R._lastBuildingMoveTilesRendered || 0,
+        renderedMovePlates: R._lastSmokedMoveTilesRendered || 0,
+        combatMovePlates: R._lastCombatMoveTilesRendered || 0,
+        marchMovePlates: R._lastMarchMoveTilesRendered || 0,
+        bldgMovePlates: R._lastBuildingMoveTilesRendered || 0,
         hoverPathSegments: R._hoverPathDrawnSegments || 0,
         roadMoveArrows: R._roadMoveArrowCount || 0,
-        staticDrawCount: R._lastStaticDrawCount || R._staticBatches?.length || 64
+        staticDrawCount
       }
     };
   });
@@ -323,8 +341,8 @@ try {
     const vQuery = document.querySelector('script[src*="?v="]')?.src.match(/\?v=[^&"]+/)?.[0] || '';
     const stateMod = await import('./src/core/state.js' + vQuery);
 
-    const ass2 = S.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass' && u.x === 10 && u.y === 10)
-      || S.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass');
+    const ass2 = S.units.find((u) => u && u.alive && u.team === 'player' && u.typeId === 'ass' && u.x === 10 && u.y === 10);
+    if (!ass2) throw new Error('Missing ШТ-2 at (10,10)');
 
     L.selectUnitById(ass2.uid);
     if (L.isSquadCamActive?.()) L.exitSquadCam(true);
@@ -361,7 +379,13 @@ try {
     }
 
     return {
+      turn: S.turn,
       uid: ass2.uid,
+      maxAp: ass2.maxAp,
+      maxMoveAp: ass2.maxMoveAp,
+      moveApSpent: ass2.moveApSpent,
+      maxCost: Math.max(...moves.map(m => m.cost)),
+      maxRadius: Math.max(...moves.map(m => Math.abs(m.x - ass2.x) + Math.abs(m.y - ass2.y))),
       pos: [ass2.x, ass2.y],
       ap: ass2.ap,
       totalMoves: moves.length,
@@ -370,19 +394,67 @@ try {
       sealedRubbleTiles,
       occupiedTiles,
       diagonalSteps,
-      renderedMoveBrackets: R._lastSmokedMoveTilesRendered || 0,
-      combatMoveBrackets: R._lastCombatMoveTilesRendered || 0,
-      marchMoveBrackets: R._lastMarchMoveTilesRendered || 0,
-      bldgMoveBrackets: R._lastBuildingMoveTilesRendered || 0,
+      renderedMovePlates: R._lastSmokedMoveTilesRendered || 0,
+      combatMovePlates: R._lastCombatMoveTilesRendered || 0,
+      marchMovePlates: R._lastMarchMoveTilesRendered || 0,
+      bldgMovePlates: R._lastBuildingMoveTilesRendered || 0,
       hoverPathSegments: R._hoverPathDrawnSegments || 0,
       roadMoveArrows: R._roadMoveArrowCount || 0
     };
   });
 
-  const assaultShotPath = path.join(REFS_DIR, 'q22_assault_valid_building_tiles_d3d11.png');
+  // Check the raised pavement and the two accessible rooms on the same live board.
+  await page.evaluate(() => window.__gzLoop.toggleGlobalBuildingCutaway(true));
+  await page.waitForFunction(() => window.__gzLoop.renderer.renderer3d._terrainGridCutFloorVertCount > 0);
+  const surfaces = await page.evaluate(() => {
+    const R = window.__gzLoop.renderer.renderer3d;
+    const data = R._lastTerrainGridVertsSnapshot;
+    const floorStart = R._terrainGridCutFloorVertStart * 11;
+    let sidewalk = false;
+    for (let i = 0; i < floorStart; i += 11) {
+      if (data[i + 2] > 26 && Math.abs(data[i + 1] - (0.134 + 0.008)) < 0.001) sidewalk = true;
+    }
+    const floorY = data[floorStart + 1];
+    return { sidewalk, floorY, floorVertices: R._terrainGridCutFloorVertCount, plates: R._lastSmokedMoveTilesRendered };
+  });
+  await page.screenshot({ path: path.join(REFS_DIR, 'q22_assault_valid_building_tiles_d3d11.png') });
+  await page.evaluate(() => window.__gzLoop.toggleGlobalBuildingCutaway(false));
+  await page.waitForFunction(() => window.__gzLoop.renderer.renderer3d._terrainGridCutFloorVertCount === 0);
+
+  // Use the same projected tile and actual pointer for hover, screenshot and movement.
+  await page.waitForTimeout(550);
+  const destination = await page.evaluate(() => {
+    const L = window.__gzLoop, S = L.state, R = L.renderer.renderer3d;
+    const box = R.canvas.getBoundingClientRect();
+    const options = S.highlights.move.filter(m => m.smartTier !== 'forbidden' && m.cost === 3 &&
+      m.path?.length === 4 && S.grid[m.y][m.x].type === 'road' &&
+      m.path.every(p => !S.units.some(u => u.alive && u.team === 'enemy' &&
+        Math.abs(p.x - u.x) + Math.abs(p.y - u.y) <= 2)));
+    for (const m of options.sort((a, b) => Math.abs(a.y - 10) - Math.abs(b.y - 10))) {
+      const p = R.projectTileToScreen(S, m.x, m.y, 0.06);
+      if (!p?.visible) continue;
+      const hit = L.renderer.screenToMapTile(S, p.x, p.y);
+      if (hit?.x === m.x && hit.y === m.y) return { x: m.x, y: m.y, sx: box.left + p.x, sy: box.top + p.y };
+    }
+    throw new Error('No clear 3-step road destination for ШТ-2');
+  });
+  await page.mouse.move(destination.sx, destination.sy);
+  await page.waitForTimeout(400);
+  const hover = await page.evaluate(() => {
+    const L = window.__gzLoop, R = L.renderer.renderer3d, tel = R._squadCamHoverReticleTelemetry;
+    return {
+      tile: [L.state.hoverTile?.x, L.state.hoverTile?.y],
+      reticle: [tel?.tileX, tel?.tileY], color: tel?.reticleColorRgb,
+      active: R._lastCircularHoverReticle3DActive && R._lastHoverMoveTileActive,
+      alpha: R._lastMoveTileAlpha, gap: 2 * R._lastMoveTileInsetM,
+      selectedFrame: R._lastSelRing3DDrawn || !!R._selectedAmberHighlightTelemetry?.active,
+      alliedCorners: R._allyGroundCornerBracketCount,
+      arrows: R._roadMoveArrowCount, pathSegments: R._hoverPathDrawnSegments
+    };
+  });
+  const assaultShotPath = path.join(REFS_DIR, 'astra1_move_plates_and_white_reticle_d3d11.png');
   await page.screenshot({ path: assaultShotPath });
 
-  // ── PART 3: Deterministic Combined-Arms Balance Duels & 140-Frame Performance Probe ──
   const balanceAndPerf = await page.evaluate(async () => {
     const L = window.__gzLoop;
     const S = L.state;
@@ -600,7 +672,32 @@ try {
     };
   });
 
+  await page.mouse.click(destination.sx, destination.sy);
+  await page.waitForFunction(uid => {
+    const L = window.__gzLoop;
+    const u = L.state.units.find(u => u.uid === uid);
+    return u.moved && !L.renderer.renderer3d._unitMarches?.has(uid);
+  }, assaultPassability.uid, { timeout: 10000 });
+  await page.waitForTimeout(600);
+  const afterMove = await page.evaluate(async uid => {
+    const L = window.__gzLoop, S = L.state, R = L.renderer.renderer3d;
+    const u = S.units.find(u => u.uid === uid);
+    const map = await import('./src/core/map.js');
+    const ready = id => {
+      const btn = document.getElementById(id);
+      return !!btn && btn.getClientRects().length > 0 && !btn.disabled &&
+        btn.getAttribute('aria-disabled') !== 'true' && !btn.classList.contains('is-disabled');
+    };
+    return {
+      pos: [u.x, u.y], ap: u.ap, spent: u.moveApSpent,
+      moveBudget: map.getRemainingMoveApBudget(u), validMoveTiles: map.getReachableTiles(S, u).length,
+      highlighted: S.highlights.move.length, rendered: R._lastSmokedMoveTilesRendered,
+      selected: S.selectedUnitId === uid, exhausted: L.isUnitExhaustedForTurn(u),
+      rifle: ready('hud6a-w-mg'), grenade: ready('hud6a-w-grenade'), defend: ready('hud6a-tact-defend')
+    };
+  }, assaultPassability.uid);
   const report = {
+    destination, surfaces, hover, afterMove,
     tankPassability,
     assaultPassability,
     ...balanceAndPerf,
@@ -612,6 +709,7 @@ try {
   // ── STRICT INVARIANT ASSERTIONS ──
   assert.equal(pageErrors.length, 0, `Expected 0 page errors, got: ${pageErrors.join('; ')}`);
   assert.equal(consoleErrors.length, 0, `Expected 0 console/WebGL errors, got: ${consoleErrors.join('; ')}`);
+  assert.match(tankPassability.gpuRenderer, /ANGLE.*Direct3D11/i);
   assert.deepEqual(tankPassability.hqTile, [8, 13], 'HQ bunker must sit at (8, 13)');
   assert.equal(tankPassability.hqMoveCount, 0, 'Stationary hq_bunker must have 0 move tiles');
 
@@ -629,19 +727,41 @@ try {
 
   assert.equal(tankPassability.tnkSelected.hlBldgCount, 0, 'Selected ТНК-1 highlights.move must contain 0 building/ruin cells');
   assert.equal(tankPassability.tnkSelected.hlOccCount, 0, 'Selected ТНК-1 highlights.move must contain 0 occupied cells');
-  assert.equal(tankPassability.tnkSelected.bldgMoveBrackets, 0, 'Selected ТНК-1 must render 0 building move brackets');
-  assert.ok(tankPassability.tnkSelected.combatMoveBrackets > 0, 'Selected ТНК-1 must render olive combat-move brackets');
-  assert.ok(tankPassability.tnkSelected.marchMoveBrackets > 0, 'Selected ТНК-1 must render amber march-dash brackets');
+  assert.equal(tankPassability.tnkSelected.bldgMovePlates, 0, 'Selected ТНК-1 must render 0 building move plates');
+  assert.ok(tankPassability.tnkSelected.combatMovePlates > 0, 'ТНК-1 must render combat move plates');
+  assert.equal(tankPassability.tnkSelected.marchMovePlates, 0, 'ТНК-1 keeps its shot after 3 AP of movement');
   assert.equal(tankPassability.tnkSelected.hoverPathSegments, 0, 'Zero road movement arrows/ribbons');
   assert.equal(tankPassability.tnkSelected.roadMoveArrows, 0, 'Zero road movement arrows/chevrons');
   assert.equal(tankPassability.tnkSelected.staticDrawCount, 64, 'staticDrawCount must remain strictly 64');
 
+  assert.equal(assaultPassability.turn, 1);
+  assert.equal(assaultPassability.ap, 5);
+  assert.equal(assaultPassability.maxAp, 5);
+  assert.equal(assaultPassability.maxMoveAp, 3);
+  assert.equal(assaultPassability.moveApSpent, 0);
+  assert.equal(assaultPassability.maxCost, 3);
+  assert.equal(assaultPassability.maxRadius, 3);
+  assert.equal(assaultPassability.renderedMovePlates, assaultPassability.totalMoves);
+  assert.ok(surfaces.sidewalk && surfaces.floorVertices > 0 && Math.abs(surfaces.floorY - 0.458) < 0.001);
+  assert.equal(surfaces.plates, assaultPassability.totalMoves);
+  assert.deepEqual(hover.tile, [destination.x, destination.y]);
+  assert.deepEqual(hover.reticle, hover.tile);
+  assert.deepEqual(hover.color, [1, 1, 1]);
+  assert.ok(hover.active && hover.alpha >= 0.24 && hover.alpha <= 0.32);
+  assert.equal(hover.gap, 0.08);
+  assert.equal(hover.selectedFrame, false);
+  assert.equal(hover.alliedCorners, 0);
+  assert.equal(hover.arrows + hover.pathSegments, 0);
+  assert.deepEqual(afterMove, {
+    pos: hover.tile, ap: 2, spent: 3, moveBudget: 0, validMoveTiles: 0, highlighted: 0, rendered: 0,
+    selected: true, exhausted: false, rifle: true, grenade: true, defend: true
+  });
   assert.ok(assaultPassability.streetTiles > 0, 'Selected ШТ-2 must reach street cells');
   assert.ok(assaultPassability.buildingTiles > 0, 'Selected ШТ-2 must reach building section cells');
   assert.equal(assaultPassability.sealedRubbleTiles, 0, 'Selected ШТ-2 must never enter sealedRubble');
   assert.equal(assaultPassability.occupiedTiles, 0, 'Selected ШТ-2 must have 0 occupied move tiles');
   assert.equal(assaultPassability.diagonalSteps, 0, 'Selected ШТ-2 must have 0 diagonal path steps');
-  assert.ok(assaultPassability.bldgMoveBrackets > 0, 'Selected ШТ-2 must render building entrance apron [ ] brackets');
+  assert.ok(assaultPassability.bldgMovePlates > 0, 'Selected ШТ-2 must render building move plates');
   assert.equal(assaultPassability.hoverPathSegments, 0, 'Zero road movement arrows on assault squad');
 
   const d = balanceAndPerf.duels;

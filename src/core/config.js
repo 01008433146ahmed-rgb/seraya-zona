@@ -1012,6 +1012,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 2,
     hp: 80,
     ap: 4,
+    maxMoveAp: 2,
     range: 3,
     minRange: 1,
     damage: 24,
@@ -1038,6 +1039,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 75,
     ap: 5,
+    maxMoveAp: 3,
     range: 2,
     minRange: 1,
     damage: 36,
@@ -1064,6 +1066,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 50,
     ap: 3,
+    maxMoveAp: 3,
     range: 6,
     minRange: 2,
     damage: 72,
@@ -1089,6 +1092,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 50,
     ap: 3,
+    maxMoveAp: 2,
     range: 7,
     minRange: 2,
     damage: 38,
@@ -1224,7 +1228,8 @@ export const UNIT_TYPES = Object.freeze({
     category: 'support',
     cost: 3,
     hp: 55,
-    ap: 3,
+    ap: 4,
+    maxMoveAp: 2,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1251,6 +1256,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 45,
     ap: 4,
+    maxMoveAp: 3,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1277,6 +1283,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 2,
     hp: 70,
     ap: 5,
+    maxMoveAp: 3,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1305,6 +1312,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 65,
     ap: 4,
+    maxMoveAp: 3,
     range: 2,
     minRange: 1,
     damage: 18,
@@ -1330,6 +1338,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 5,
     hp: 155,
     ap: 5,
+    maxMoveAp: 3,
     range: 4,
     minRange: 1,
     damage: 38,
@@ -1356,6 +1365,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 75,
     ap: 5,
+    maxMoveAp: 3,
     range: 4,
     minRange: 1,
     damage: 26,
@@ -1381,6 +1391,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 8,
     hp: 100,
     ap: 5,
+    maxMoveAp: 3,
     range: 5,
     minRange: 1,
     damage: 74,
@@ -1592,6 +1603,7 @@ export const UNIT_TYPES = Object.freeze({
     cost: 4,
     hp: 70,
     ap: 4,
+    maxMoveAp: 3,
     range: 3,
     minRange: 1,
     damage: 28,
@@ -1694,6 +1706,17 @@ export const UNIT_LIST = Object.freeze(Object.values(UNIT_TYPES));
 
 export function getUnitType(typeId) {
   return UNIT_TYPES[typeId] || null;
+}
+
+export function getWeaponApCost(unit, weaponMode = 'mg') {
+  const base = getUnitType(unit?.typeId)?.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST;
+  return unit?.typeId === 'ass' && weaponMode === 'rpg' ? base + 1 : base;
+}
+
+// Legacy utility orders (smoke, flares, fieldworks) cannot consume the assault reserve.
+export function getUtilityAp(unit) {
+  const reserve = unit?.typeId === 'ass' ? GAME_CONSTANTS.ATTACK_AP_COST : 0;
+  return Math.max(0, (unit?.ap || 0) - reserve);
 }
 
 export const HQ_SUPPORT = Object.freeze({
@@ -1818,7 +1841,7 @@ export function isBakhmutTacticalV2(state) {
   return Boolean(state && state.scenarioId === 'bakhmut');
 }
 
-export const BAKHMUT_FLANK_CORRIDORS = Object.freeze([6, 10, 14]);
+export const BAKHMUT_FLANK_CORRIDORS = Object.freeze([0, 6, 10, 14]);
 
 export const BAKHMUT_ENEMY_ARMOR_PROFILES = Object.freeze({
   easy: Object.freeze({

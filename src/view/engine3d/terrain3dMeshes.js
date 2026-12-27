@@ -1475,13 +1475,17 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
     const isSingle1x1Tp = compArchetype === 'tp_substation';
     const isLowRuinShell = !isSingle1x1Tp && compArchetype === 'low_ruin_shell';
     const isSteppedRuinBlock = !isSingle1x1Tp && !isLowRuinShell && compArchetype === 'stepped_ruin';
-    const hasRightAlleyDiagonalCollapse = !isSingle1x1Tp && !isLowRuinShell && !isSteppedRuinBlock && compCollapse === 'right_alley_diagonal';
+    // The authored fractures span multiple tiles in their anchor's local space.
+    // Once breached, draw the surviving cells separately so a missing bay stays open.
+    const hasRightAlleyDiagonalCollapse = compCollapse === 'right_alley_diagonal' &&
+      nCells === spanW * spanD && spanW >= 3 && spanD === 2 && maxGx === 5 && maxGy === 9;
     const isGraffitiUpperBlind = compDamageProfile === 'graffiti_upper_blind' || compBuildingId === 'back_left_graffiti_2x3';
     const isIntactMinorChip = compDamageProfile === 'intact_minor_chip' || compBuildingId === 'front_right_intact_3x2';
     const isCompact5FA = compDamageProfile === 'compact_5f_a' || compBuildingId === 'back_left_5f_3x2';
     const isCompact5FB = compDamageProfile === 'compact_5f_b_roof_crater' || compBuildingId === 'back_center_5f_3x2';
     const isCompact5FC = compDamageProfile === 'compact_5f_c_corner_scar' || compBuildingId === 'back_right_5f_3x2';
-    const isEastFrontCascade = compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_3x2';
+    const isEastFrontCascade = (compDamageProfile === 'east_front_cascade' || compBuildingId === 'east_front_ruin_3x2') &&
+      nCells === 6 && spanW === 3 && spanD === 2;
     const isEastBackGutted = compDamageProfile === 'gutted_5f_south' || compBuildingId === 'east_back_gutted_3x2';
     const isCollapsed1x1Shell = isSingle1x1Cell && !isSingle1x1Tp && !isLowRuinShell;
     const isStepped1x2Wing = !isSingle1x1Cell && !isLowRuinShell && !isSteppedRuinBlock && nCells === 2;
@@ -1795,6 +1799,12 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
         if (inf && !inf.isSpur && inf.cellFloors === 5 && (!inf.collapseMode || inf.collapseMode === 'none') && (!inf.breachCorner || allowDiagTransitionDoor)) {
           southRow.push(inf);
         }
+      }
+      if (clE.hasRightAlleyDiagonalCollapse) {
+        for (const bay of southRow) {
+          if (grid[bay.gy][bay.gx].type === 'building') bay.assignedDoorSide = 'S';
+        }
+        continue;
       }
       if (southRow.length >= 4) {
         southRow[1].assignedDoorSide = 'S';
@@ -2810,21 +2820,21 @@ function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
 // Every point is seated on an intact roofing bay or a non-walkable sidewalk/apron corner (`СВ-95` concrete utility poles).
 // A span carries both endpoint coordinates in the unused material channels of this batch.
 const ROOF_SITES = [
-  [-2.72,17.6], [.58,17.72], [8.36,16.64], [14.48,16.64,PANEL_WALL_H+.16],
+  [-2.72,17.6], [2.64,17.72], [8.36,16.64], [14.48,16.64,PANEL_WALL_H+.16],
   [19.46,17.28], [22.54,17.32], [27.44,16.66], [39.62,16.72],
-  [-3.85,2.6], [1.06,8.66,3.78], [6.63,10.59,PANEL_WALL_H+.16], [11.44,11.18],
+  [-3.85,2.6], [3.06,8.66,3.78], [6.63,10.59,PANEL_WALL_H+.16], [11.44,11.18],
   [14.54,11.22], [19.48,13.38,PANEL_WALL_H+.16], [22.52,13.32], [27.38,10.66],
   [43.45,6.25], [25.85,-3.55], [40.25,-5.20]
 ];
 // 10 faceted precast reinforced concrete city power/lighting poles `СВ-95` (`height = 7.55..7.75 m`):
 // [x, z, baseY, poleH, armAlongZ, lampDx, lampDz] — seated strictly at non-walkable street/sidewalk intersection corners!
 const SV95_POLES = [
-  [-0.56, 20.28, 0.024, 7.74, false,  0.00, 0.36], // 19: P0 West avenue intersection corner
+  [-0.86, 19.42, 0.133, 7.74, false,  0.00, 0.36], // 19: P0 West avenue intersection corner
   [11.64, 19.64, 0.024, 7.66, false,  0.00, 0.22], // 20: P1 Avenue x gx=6 street corner (5,9)
   [19.62, 19.64, 0.024, 7.70, false,  0.00, 0.22], // 21: P2 Avenue x gx=10 street corner (9,9)
   [27.62, 19.64, 0.024, 7.66, false,  0.00, 0.22], // 22: P3 Avenue x gx=14 crosswalk corner (13,9)
   [36.82, 20.28, 0.024, 7.74, false,  0.00, 0.36], // 23: P4 East avenue intersection corner (clear of wx=36.38 PO-2 wall)
-  [-0.54, 14.35, 0.024, 7.60, true,   0.34, 0.00], // 24: P5 West x central cross-street (gy=7) corner
+  [-0.72, 14.35, 0.133, 7.60, true,   0.34, 0.00], // 24: P5 West x central cross-street (gy=7) corner
   [11.64, 13.64, 0.024, 7.58, true,   0.22, 0.00], // 25: P6 Central cross-street x gx=6 corner (5,6)
   [27.62, 13.64, 0.024, 7.58, true,   0.22, 0.00], // 26: P7 Central cross-street x gx=14 corner (13,6)
   [11.64, -0.44, 0.132, 7.54, false,  0.00, 0.28], // 27: P8 Northern PO-2 sidewalk x gx=6 corner
@@ -2958,12 +2968,13 @@ export function evalBakhmutSidewalkSurfaceY3D(wx, wz, mapW = 36, mapH = 28) {
     const t = v <= a ? 0 : (v >= b ? 1 : (v - a) / (b - a));
     return t * t * (3 - 2 * t);
   };
-  // 1) Continuous southern avenue sidewalk (`wz = 25.87 .. 28.42 m`), interrupted ONLY at:
+  // The main island starts beyond the last road cell. The outer sidewalks start at 25.87 m.
   //    - left crosswalk (`wx = -2.18 .. -0.14 m`),
   //    - right crosswalk (`x = 14`, `wx = 27.96 .. 30.04 m`),
   //    - bottom-right outgoing asphalt road exit (`wx >= 35.46 m`).
   if (wz >= 25.83 && wz <= mapH + 0.55) {
-    const zK = s01(25.83, 25.91, wz);
+    const front = wx >= -0.18 && wx <= 28.00 ? 26.04 : 25.87;
+    const zK = s01(front - 0.04, front + 0.04, wz);
     let xK = 0;
     if (wx <= -2.14) {
       xK = 1 - s01(-2.22, -2.14, wx);
@@ -3083,10 +3094,10 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   };
 
   // 1) Southern Troop Sidewalk (`y = 13`):
-  //    - Continuous main troop sidewalk (`wx = -0.14 .. 27.96 m, wz = 25.87 .. 28.04 m`) between left & right crosswalks
+  //    - Continuous main troop sidewalk (`wx = -0.14 .. 27.96 m, wz = 26.04 .. 28.04 m`) between left & right crosswalks
   //    - Right squad sidewalk section (`wx = 30.04 .. 35.46 m, wz = 25.87 .. 28.04 m`) curving smoothly SE (`rR = 0.68 m`) into the bottom-right road exit!
   //    - Low dropped flush BR-100 threshold sill at the bottom of the right crosswalk gate (`wx = 27.96 .. 30.04 m, wz = 28.04 m`)
-  emitSouthIsland(-0.14, 27.96, 25.87, 28.04, 0.46, 0.46);
+  emitSouthIsland(-0.14, 27.96, 26.04, 28.04, 0.46, 0.46);
   emitSouthIsland(30.04, 35.46, 25.87, 28.04, 0.46, 0.68);
   sweepCurb(2.08, (s) => [27.96 + s, 28.04, 0, 1], 0.042, true);
 
@@ -3238,11 +3249,11 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     }
   };
   // Row 1 (`gy = 9`): exact 3D porch doorway X-centers (`2.50, 6.50`, `17.50`, `25.50`)
-  emitCleanResidentialFrontyard(9,  0.04, 11.96, [2.50, 6.50], [1.26, 4.52, 8.32]);
+  emitCleanResidentialFrontyard(9,  2.04, 11.96, [2.50, 6.50], [4.52, 8.32]);
   emitCleanResidentialFrontyard(9, 14.04, 19.96, [17.50],      [15.28, 18.74]);
   emitCleanResidentialFrontyard(9, 22.04, 27.96, [25.50],      [23.26, 26.80]);
   // Row 2 (`gy = 6`): exact 3D porch doorway X-centers (`8.50`, `16.50`, `24.50`)
-  emitCleanResidentialFrontyard(6,  0.04,  3.96, [],           [1.32]);
+  emitCleanResidentialFrontyard(6,  2.04,  3.96, [],           [3.32]);
   emitCleanResidentialFrontyard(6,  6.04, 11.96, [8.50],       [6.74, 10.68]);
   emitCleanResidentialFrontyard(6, 14.04, 19.96, [16.50],      [14.74, 18.68]);
   emitCleanResidentialFrontyard(6, 22.04, 27.96, [24.50],      [22.74, 26.68]);
@@ -3329,14 +3340,16 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       return [cxE + (s - downE - arcE), 20.65, 0, -1];
     });
   }
-  // Clean unobstructed through-pedestrian sidewalk walkway between lower-left block (`wx = -2.20`) and `front_left_6x2` (`wx = 0.00`)
+  // The road surface comes from the through-road mask. Keep the entire BR-100
+  // section west of it, from the north street to the avenue crossing.
+  patch(-2.22, 0.52, 2.18, 9.65, 0.133, paving);
+  curb(20.12, (s) => [-0.04, 0.52 + s, -1, 0]);
   patch(-2.22, 10.17, 2.18, 10.47, 0.133, paving);
   curb(2.12, (s) => [-2.18 + s, 10.16, 0, 1]);
-  curb(5.75, (s) => [-0.04, 10.20 + s, -1, 0]);
-  for (let pz = 11.0; pz <= 20.4; pz += 1.05) {
+  for (let pz = 1.55; pz <= 20.4; pz += 1.05) {
     patch(-2.18, pz, 2.10, 0.018, 0.135, swJointL);
   }
-  patch(-1.14, 10.25, 0.018, 10.30, 0.135, swJointL);
+  patch(-1.14, 0.52, 0.018, 20.03, 0.135, swJointL);
   for (let pz = 11.0; pz <= 19.0; pz += 1.2) {
     patch(-6.98, pz, 0.94, 0.018, 0.136, swJointL);
   }
@@ -3498,10 +3511,10 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   patch(-7.64, -9.42, 0.66, 14.84, 0.133, shade(paving, 0.78));
   patch(-7.64,  4.58, 5.30,  0.84, 0.133, shade(paving, 0.82));
   curb(5.26, (s) => [-7.62 + s, 5.42, 0, 1]);
-  patch(-7.64, 10.17, 7.58, 1.02, 0.134, paving);
-  curb(7.52, (s) => [-7.60 + s, 10.16, 0, -1]);
-  patch(-10.40, 5.42, 10.34, 4.74, 0.120, nwAsph);
-  patch(-10.20, 7.72,  9.90, 0.05, 0.1215, yardJoint);
+  patch(-7.64, 10.17, 5.42, 1.02, 0.134, paving);
+  curb(5.40, (s) => [-7.60 + s, 10.16, 0, -1]);
+  patch(-10.40, 5.42, 8.18, 4.74, 0.120, nwAsph);
+  patch(-10.20, 7.72,  7.98, 0.05, 0.1215, yardJoint);
 
   // Multi-segment curved/diagonal dark-graphite street ribbon (`width = 6.2 m`) gliding smoothly up-left (`wx -> -74 m, wz -> -27.5 m`)
   const nwRoadSpine = [
@@ -3879,8 +3892,8 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
 export function emitCityTrafficLights3D(fullMb, plinthMb) {
   const specs = [
     // 1..2: Left Avenue Crosswalk (`wx < 0`, North & South BR-100 sidewalk corners)
-    { wx: -0.34, wz: 20.46, baseY: 0.044, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: -1.20, maxX: -0.04, minZ: 19.90, maxZ: 21.10 } },
-    { wx: -0.36, wz: 26.08, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: Math.PI,       clampBox: { minX: -1.20, maxX: -0.04, minZ: 25.88, maxZ: 26.90 } },
+    { wx: -0.55, wz: 20.26, baseY: 0.133, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: -1.20, maxX: -0.04, minZ: 19.90, maxZ: 21.10 } },
+    { wx: -0.55, wz: 26.26, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: Math.PI,       clampBox: { minX: -1.20, maxX: -0.04, minZ: 25.88, maxZ: 26.90 } },
     // 3..4: Transverse Intra-Quarter Passage #1 (`gx = 6`, West `(5,9)` & East `(7,9)` curb corners)
     { wx: 11.82, wz: 19.81, baseY: 0.046, height: 3.62, vehYaw: -Math.PI * 0.5, pedYaw:  Math.PI * 0.5, clampBox: { minX: 11.20, maxX: 11.994, minZ: 19.40, maxZ: 19.994 } },
     { wx: 14.20, wz: 19.81, baseY: 0.046, height: 3.64, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 14.006, maxX: 14.80, minZ: 19.40, maxZ: 19.994 } },
@@ -4023,7 +4036,7 @@ export function emitBusShelter3D(mb, plinthMb = null) {
 // reinforced with `ФБС-24` concrete blocks and welded steel Czech anti-tank hedgehogs (`противотанковые ежи`).
 // Weathered dark soot-stained tactical concrete (`screen luma 26..62`, ZERO bright top beams `luma > 72 === 0`),
 // strictly outside playable tiles `0..17 x 0..13` (`walkableViolations === 0`), registered in `outskirtsCuttable` (`uncutOutskirts === 0`, `maxCutY <= 0.450 m`).
-export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx) {
+export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
   const isWest = wx < 0;
   const shoeCol   = [0.128, 0.134, 0.142];
   const postCol   = [0.156, 0.162, 0.170];
@@ -4111,7 +4124,8 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx) {
     const cTop  = fbsTop.map((v) => v * scale);
     const cLoop = hedgeRust.map((v) => v * scale);
     if (plinthMb) {
-      plinthMb.addBox(bx, baseY + 0.18, bz, 0.38, 0.36, 1.16, cBody, {
+      const cutHeight = Math.min(0.36, 0.45 - baseY);
+      plinthMb.addBox(bx, baseY + cutHeight * 0.5, bz, 0.38, cutHeight, 1.16, cBody, {
         topCol: cTop, rotY, noBottom: true, spec: 0.05, heat: heatVal
       });
     }
@@ -4146,17 +4160,17 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx) {
   };
 
   if (isWest) {
-    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -2.54 m`, from northern sidewalk `20.04` to southern iron railing `28.36`),
+    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -3.04 m`, from northern sidewalk `20.65` to southern iron railing `28.36`),
     //    with outer-face `ФБС-24` blocks & Czech hedgehogs completely clear of the left crosswalk zebra!
-    emitPo2WallSpan(wx, 20.04, 28.36, 0.020);
-    emitFbsBlock(-3.04, 21.38,  0.07, 0.020, 0);
-    emitFbsBlock(-3.04, 25.02, -0.06, 0.020, 0);
-    emitCzechHedgehog(-3.12, 22.42, 0.34, 0.020, 0);
-    emitCzechHedgehog(-3.10, 24.08, 1.16, 0.020, 0);
-    // 2) Left non-playable end of the northern street (`wx = -2.24 m`, `wz = -0.58 .. 10.16 m`)
-    emitPo2WallSpan(-2.24, -0.58, 10.16, 0.024);
-    emitFbsBlock(-1.68, 2.55, 0.06, 0.024);
-    emitCzechHedgehog(-1.62, 3.88, 0.54, 0.024);
+    emitPo2WallSpan(wx, 20.65, 28.36, 0.020);
+    emitFbsBlock(wx - 0.50, 21.38,  0.07, 0.020, 0);
+    emitFbsBlock(wx - 0.50, 25.02, -0.06, 0.020, 0);
+    emitCzechHedgehog(wx - 0.58, 22.42, 0.34, 0.020, 0);
+    emitCzechHedgehog(wx - 0.56, 24.08, 1.16, 0.020, 0);
+    // 2) Left non-playable end of the northern street (`wx = -2.78 m`, `wz = -0.58 .. 10.16 m`)
+    emitPo2WallSpan(-2.78, -0.58, 10.16, 0.024);
+    emitFbsBlock(-3.36, 6.65, 0.06, 0.120);
+    emitCzechHedgehog(-3.42, 8.48, 0.54, 0.120);
   } else {
     // 1) Right Main Avenue solid `ПО-2` physical roadblock (`wx = +36.38 m`, sealing exit from north curb `19.96` across southern sidewalk `28.24`)
     emitPo2WallSpan(wx, 19.96, 28.24, 0.020);
@@ -6399,7 +6413,7 @@ function emitBrokenBay(mb, x, y, z, ends) {
 }
 
 function addApartmentBreach(mb) {
-  // Architectural Pass 1c — `front_left_6x2` (`x = 0..5, y = 8..9`, `wx = 0.0..12.0 m, wz = 16.0..20.0 m`):
+  // Architectural Pass 1c — `front_left_6x2` (`x = 1..5, y = 8..9`, `wx = 2.0..12.0 m, wz = 16.0..20.0 m`):
   // Local space of anchor cell (5, 9) centered at (wx = 11.0, wz = 19.0):
   //   - Diagonal-stepped fracture transition from wx ~ 7.38 m (5F/roof) -> wx ~ 8.35 m (4F) -> wx ~ 8.80 m (3F) -> wx ~ 9.60 m (2F)!
   //   - Broken soot-charred 1F lower sill/pier belt along the front (`wy = 0.45..1.90 m`) + stepped 4F -> 1.5F rear-right gable remnant at wx = 11.85 m!
@@ -12098,14 +12112,14 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
         const isDamaged = Boolean(tile.damaged || tile.hp < (tile.maxHp || 100));
         // One row mesh per original anchor. The four sealed cells share the
         // full and cut buffers of x=17, including their stencil floor plans.
-        if (tile.sealedRubble) continue;
+        const bakhmutCellInfo = bakhmutUrbanPlan ? (bakhmutUrbanPlan.cellMap.get(`${gx},${gy}`) || null) : null;
+        if (tile.sealedRubble && bakhmutCellInfo?.cluster.isEastFrontCascade) continue;
         const isEnterable = tType === 'building';
         const bMb = new MeshBuilder3D();
         const winGlowMb = isEnterable ? new MeshBuilder3D() : null;
         const bFires = [];
         let blockFullH = 2.95;
         const rubbleStart = rubbleBatcher.highVertCount;
-        const bakhmutCellInfo = bakhmutUrbanPlan ? (bakhmutUrbanPlan.cellMap.get(`${gx},${gy}`) || null) : null;
         let stitchedBuilt = null;
         if (bakhmutCellInfo) {
           const warmWindowCtx = isEnterable

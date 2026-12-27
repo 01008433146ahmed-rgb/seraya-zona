@@ -17,7 +17,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js';
-import { getUnitType, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
+import { getUnitType, getUtilityAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { UnitManager, previewIdleRecovery } from '../core/units.js';
@@ -382,7 +382,7 @@ function _isAdjacentToCapitalBuilding(state, gx, gy) {
 export function computeSafeSupplyTruckReachable(state, truck, directFireGrid = null) {
   if (!state || !truck || !truck.alive) return [];
   const team = truck.team || 'player';
-  const maxAp = Math.max(0, truck.ap || 0);
+  const maxAp = MapEngine.getRemainingMoveApBudget(truck);
   const W = state.width || 18;
   const H = state.height || 14;
   const distArr = new Float64Array(W * H);
@@ -1726,9 +1726,10 @@ export function diagnoseBuildingClick(state, unit, x, y) {
     }
 
     const pathRes = MapEngine.findPath(state, unit, x, y);
-    if (pathRes.reachable && pathRes.cost > (unit.ap || 0) + 1e-6) {
+    const moveBudget = MapEngine.getRemainingMoveApBudget(unit);
+    if (pathRes.reachable && pathRes.cost > moveBudget + 1e-6) {
       const need = Math.ceil(pathRes.cost);
-      const left = Math.max(0, Math.floor(unit.ap || 0));
+      const left = Math.floor(moveBudget);
       return {
         kind: 'building_need_ap',
         titleKey: 'click.bldg_need_ap_t',
@@ -2071,7 +2072,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   // Step 5: Field Engineering (Sandbags & AP Mines — shown in tactical overview bar or on sapper `eng`; also accessible via [B]/[M] hotkeys!)
   const showFieldEngBtns = Boolean(!uiState?.squadCamActive || unit.typeId === 'eng');
   if (showFieldEngBtns && isInfantryOrSapper && (unit.sandbagCharges || 0) > 0 && !unit.critWounded) {
-    const hasApSb = rawAp >= 1 - 1e-6 && !unit.acted;
+    const hasApSb = getUtilityAp(unit) >= 1 - 1e-6 && !unit.acted;
     specs.push({
       id: 'engineer_sandbag',
       labelKey: 'cbar.field_sandbag',
@@ -2085,7 +2086,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     });
   }
   if (showFieldEngBtns && isInfantryOrSapper && (unit.apMineCharges || 0) > 0 && !unit.critWounded) {
-    const hasApAm = rawAp >= 1 - 1e-6 && !unit.acted;
+    const hasApAm = getUtilityAp(unit) >= 1 - 1e-6 && !unit.acted;
     specs.push({
       id: 'engineer_ap_mine',
       labelKey: 'cbar.field_ap_mine',
@@ -2171,7 +2172,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     const maxSm = Math.max(1, Number(unit.maxSmokeCharges ?? def.smokeCharges ?? 1));
     const curSm = Math.max(0, Math.min(maxSm, Number(unit.smokeCharges ?? maxSm)));
     const hasCharges = curSm > 0;
-    const hasAp = rawAp >= smCost - 1e-6;
+    const hasAp = getUtilityAp(unit) >= smCost - 1e-6;
     const disabled = !hasAp || unit.acted || smCd > 0 || !hasCharges;
     specs.push({
       id: 'smoke',
@@ -2465,8 +2466,11 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
   if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
 
   // 1. At least one reachable move tile
-  const moves = MapEngine.getReachableTiles(state, unit) || [];
+  const moves = MapEngine.getReachableTiles(state, unit, { includePath: false });
   if (moves.length > 0) return true;
+  if (def.maxMoveAp != null && unit.typeId !== 'ew' && unit.typeId !== 'rer_station' &&
+      !unit.critWounded && !unit.ambushPosture && !uiState?.heldUnitIds?.has?.(unit.uid) &&
+      UnitManager.canUnitActivateDefend(state, unit)) return true;
 
   // 2. At least one valid fire target right now
   const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
@@ -2503,7 +2507,7 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
   if (
     (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
     !hasFired &&
-    rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6 &&
+    getUtilityAp(unit) >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6 &&
     (unit.smokeCooldown || 0) <= 0 &&
     (unit.smokeCharges == null || unit.smokeCharges > 0)
   ) {
@@ -2518,7 +2522,7 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
   const ab = def.abilities || [];
 
   // 3d. EW dome activation
-  if (ab.includes('jam_drones') && !unit.ewActive && rawAp >= 1 - 1e-6 && hasBattery) {
+  if (ab.includes('jam_drones') && !hasFired && !unit.ewActive && rawAp >= GAME_CONSTANTS.EW_AP_COST && hasBattery) {
     return true;
   }
 
@@ -2588,16 +2592,7 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
  * for the active unit. Shared 1:1 across HUD badges, slot selection, attack/breach checks, and denial toasts.
  */
 export function getWeaponActionApCost(state, unit, weaponMode = 'mg') {
-  const baseAttackAp = Math.max(1, Number(GAME_CONSTANTS.ATTACK_AP_COST) || 2);
-  const uDef = unit ? getUnitType(unit.typeId) : null;
-  const unitBaseAp = Math.max(baseAttackAp, Number(uDef?.attackApCost) || baseAttackAp);
-  const m = weaponMode === 'grenade' || weaponMode === 'rpg' ? weaponMode : 'mg';
-  if (unit && unit.typeId === 'ass') {
-    if (m === 'rpg') return Math.max(3, unitBaseAp + 1); // Heavy anti-armor / wall-breach rocket: 3 AP
-    if (m === 'grenade') return unitBaseAp; // Close-quarters frag grenade: 2 AP
-    return unitBaseAp; // Rifle burst: 2 AP
-  }
-  return unitBaseAp;
+  return getWeaponApCost(unit, weaponMode);
 }
 
 export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
@@ -2776,8 +2771,8 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
 
   const meaningful = isPrimaryReady(unit, state, uiState);
   const rawAp = unit.ap || 0;
-  const movesAll = rawAp >= 1 - 1e-6 ? (MapEngine.getReachableTiles(state, unit) || []) : [];
-  const hasRemainingStep = rawAp >= 1 - 1e-6 && movesAll.length > 0;
+  const movesAll = MapEngine.getReachableTiles(state, unit, { includePath: false });
+  const hasRemainingStep = movesAll.length > 0;
   const canMove = movesAll.length > 0;
   let canAttack = false;
   if (!unit.acted && rawAp >= (GAME_CONSTANTS.ATTACK_AP_COST || 2)) {

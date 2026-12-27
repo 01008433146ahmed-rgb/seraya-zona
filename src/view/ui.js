@@ -167,7 +167,7 @@ export function isUnitExhaustedForTurn(state, unit, uiState = null) {
 
   // (b) Can activate [4] ОБОРОНА stance
   const isAlreadyDefending = Boolean(
-    unit.entrenched ||
+    (unit.entrenched && ap <= 1e-6) ||
     unit.ambushPosture ||
     uiState?.heldUnitIds?.has?.(unit.uid)
   );

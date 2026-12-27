@@ -13,10 +13,9 @@
 //        - Wheel(0, -360) & Wheel(0, 360) at (1380, 175) under dock -> selected unit stays in working frame,
 //          after 350ms rest hoverEyeDrift === 0
 //        - Enter SquadCam via [V] (#hud6a-cam-mode-btn) -> + and – smoothly adjust street distance inside SquadCam
-//     2) Full 5-AP Infantry March & Smart Auto-Switch:
-//        - ШТ-1 (5/5 AP) has white perimeter up to 5 tiles -> real-mouse 5-AP move (0/5 AP) ->
-//          wait stop + 400ms -> ШТ-1 card gets .is-turn-done, auto-switches to ШТ-2 (5/5 AP, fresh ov:movePerim)
-//        - ШТ-2 real-mouse 4-AP move (1/5 AP) -> NO premature auto-switch (selected === ШТ-2, [4] ОБОРОНА ready) ->
+//     2) Split movement and combat AP, then smart auto-switch:
+//        - ШТ-1 spends 3 AP walking, keeps 2 AP until the player chooses defense.
+//        - ШТ-2 also keeps 2 AP, focus and the defense button after 3 AP of movement.
 //          real-mouse click [4] ОБОРОНА -> crouch settles -> ШТ-2 gets .is-turn-done, auto-switches to ШТ-3
 //        - Manual click on done ШТ-1 card + 600ms -> stays on ШТ-1 (manualInspectStaysSelected === true);
 //          press Tab -> jumps to next ready unexhausted squad (ШТ-3)
@@ -340,7 +339,7 @@ async function clickMoveTileWithRealMouse(page, uid, targetCost) {
       if (hitsHud(sx, sy)) continue;
       const hitTile = app.renderer.screenToMapTile(s, p.x, p.y);
       const exactHit = Boolean(hitTile && hitTile.x === m.x && hitTile.y === m.y);
-      // Prefer ambush-free paths in test so a 4-AP or 5-AP march verification reaches its full target distance
+      // Prefer ambush-free paths in test so a 3-AP march verification reaches its full target distance
       const enemyNearPath = (m.path || []).some((pt, idx) => idx > 0 && (s.units || []).some(
         (eu) => eu && eu.alive && eu.team !== 'player' && Math.abs(eu.x - pt.x) + Math.abs(eu.y - pt.y) <= 2
       ));
@@ -365,14 +364,6 @@ async function clickMoveTileWithRealMouse(page, uid, targetCost) {
   }, { unitId: uid, costWant: targetCost });
 
   if (!pick?.best) {
-    if (targetCost === 5) {
-      // Multi-click real-mouse 3 AP + 2 AP march to full 5 AP when all 5-AP tiles project behind top HUD dock
-      await clickMoveTileWithRealMouse(page, uid, 3);
-      await waitMarchStop(page);
-      await sleep(120);
-      await waitFrames(page, 6);
-      return await clickMoveTileWithRealMouse(page, uid, 2);
-    }
     throw new Error(`No unobstructed clickable move tile with cost=${targetCost} (matches=${pick?.totalCostMatches}) found for uid=${uid}`);
   }
   const bestPick = pick.best;
@@ -487,7 +478,7 @@ async function main() {
     }
     const all4AnglesLumaOk = fourAnglesLuma.every((a) => a.meanLuma > 18 && a.meanLuma < 92 && a.pureBlackCornerRatio <= 0.02);
 
-    // Select ШТ-2 (central 5/5 AP infantry squad) so we also verify 5-AP perimeter on zoomed-in Overview + lateral drift < 25px!
+    // Select ШТ-2 (central 5/5 AP infantry squad) so we also verify 3-AP plates on zoomed-in Overview + lateral drift < 25px!
     const rosterIds = await page.evaluate(() => {
       const cards = Array.from(document.querySelectorAll('#hud6a-squad-strip .hud6a-sq-tile'));
       return cards.map((c) => ({
@@ -540,8 +531,8 @@ async function main() {
       Math.abs((afterZoomIn6.selScreenX ?? 960) - (beforeZoomIn6.selScreenX ?? 960)).toFixed(2)
     );
 
-    // Confirm native untouched ШТ-2 (5/5 AP) has full 5-cell white move perimeter on zoomed-in Overview
-    const nativeSht2PerimCheck = await page.evaluate((u2) => {
+    // Confirm native untouched ШТ-2 (5/5 AP) has 3-AP move plates on zoomed-in Overview
+    const nativeSht2PlateCheck = await page.evaluate((u2) => {
       const app = window.__gzLoop;
       const s = app.state;
       const u = s.units.find((x) => x.uid === u2);
@@ -553,12 +544,12 @@ async function main() {
         const d = Math.abs(m.x - u.x) + Math.abs(m.y - u.y);
         if (d > maxManh) maxManh = d;
       }
-      const perimVerts = app.renderer.renderer3d.cache?._map?.get?.('ov:movePerim')?.count || 0;
-      return { ap: u.ap, maxAp: u.maxAp, moveCount: moves.length, maxCost, maxManh, perimVerts };
+      const plateVerts = app.renderer.renderer3d.cache?._map?.get?.('terrain:grid')?.count || 0;
+      return { ap: u.ap, maxAp: u.maxAp, moveCount: moves.length, maxCost, maxManh, plateVerts };
     }, sht2Card.uid);
 
-    // Screenshot 1: Infantry squad 5/5 AP with full 5-tile white perimeter on zoomed-in Overview via (+) without SquadCam drop
-    await page.screenshot({ path: path.join(OUT_DIR, '223d_gh_live_5ap_perimeter_and_zoom_in_overview_1080p.png') });
+    // Screenshot 1: Infantry squad 5/5 AP with 3-AP movement limit on zoomed-in Overview via (+) without SquadCam drop
+    await page.screenshot({ path: path.join(OUT_DIR, '223d_gh_live_3ap_plates_and_zoom_in_overview_1080p.png') });
 
     // Also test LMB hold auto-repeat on #hud6a-cam-zoom-out (pointerdown -> 420ms -> pointerup)
     const zOutBox = await page.evaluate(() => {
@@ -634,7 +625,7 @@ async function main() {
     );
 
     // ═══════════════════════════════════════════════════════════════════════════
-    // PART 2: FULL 5-AP INFANTRY MARCH & SMART AUTO-SWITCH AUDIT (FRESH TURN 1)
+    // PART 2: 3+2 AP INFANTRY & SMART AUTO-SWITCH AUDIT (FRESH TURN 1)
     // ═══════════════════════════════════════════════════════════════════════════
     await startBakhmut(page);
 
@@ -677,23 +668,32 @@ async function main() {
         const d = Math.abs(m.x - u.x) + Math.abs(m.y - u.y);
         if (d > maxManh) maxManh = d;
       }
-      const perimVerts = app.renderer.renderer3d.cache?._map?.get?.('ov:movePerim')?.count || 0;
-      return { ap: u.ap, maxAp: u.maxAp, moveCount: moves.length, maxCost, maxManh, perimVerts };
+      const plateVerts = app.renderer.renderer3d.cache?._map?.get?.('terrain:grid')?.count || 0;
+      return { ap: u.ap, maxAp: u.maxAp, moveCount: moves.length, maxCost, maxManh, plateVerts };
     }, uidSht1);
 
-    // Move ШТ-1 full 5 AP via real mouse click on 5-AP tile -> wait stop + 400ms
-    await clickMoveTileWithRealMouse(page, uidSht1, 5);
+    // Keep focus until the player explicitly spends the reserve on defense.
+    await clickMoveTileWithRealMouse(page, uidSht1, 3);
     await waitMarchStop(page);
     await sleep(400);
     await waitFrames(page, 8);
 
-    const afterSht1Move5 = await page.evaluate(({ u1, u2 }) => {
+    const afterSht1Move3 = await page.evaluate(uid => {
+      const s = window.__gzLoop.state;
+      const u = s.units.find(x => x.uid === uid);
+      return s.selectedUnitId === uid && u.ap === 2 && u.moveApSpent === 3 && s.highlights.move.length === 0;
+    }, uidSht1);
+    await clickCenterBySelector(page, '#hud6a-tact-defend', 6);
+    await waitActionAnimStop(page);
+    await sleep(400);
+    await waitFrames(page, 8);
+    const afterSht1Defend = await page.evaluate(({ u1, u2 }) => {
       const app = window.__gzLoop;
       const s = app.state;
       const unit1 = s.units.find((x) => x.uid === u1);
       const unit2 = s.units.find((x) => x.uid === u2);
       const card1 = document.querySelector(`#hud6a-squad-strip .hud6a-sq-tile[data-uid="${u1}"]`);
-      const perimVerts = app.renderer.renderer3d.cache?._map?.get?.('ov:movePerim')?.count || 0;
+      const plateVerts = app.renderer.renderer3d.cache?._map?.get?.('terrain:grid')?.count || 0;
       return {
         sht1Ap: unit1.ap,
         sht1Exhausted: app.isUnitExhaustedForTurn(unit1),
@@ -701,19 +701,19 @@ async function main() {
         selectedUid: s.selectedUnitId,
         switchedToSht2: s.selectedUnitId === u2,
         sht2Ap: unit2.ap,
-        sht2PerimVerts: perimVerts
+        sht2PlateVerts: plateVerts
       };
     }, { u1: uidSht1, u2: uidSht2 });
 
     await waitCameraSettle(page);
 
-    // 2) Move ШТ-2 by 4 tiles (1/5 AP left) -> verify NO premature auto-switch, [4] ОБОРОНА ready
-    await clickMoveTileWithRealMouse(page, uidSht2, 4);
+    // 2) Move ШТ-2 by 3 tiles (2/5 AP left) -> verify NO premature auto-switch, [4] ОБОРОНА ready
+    await clickMoveTileWithRealMouse(page, uidSht2, 3);
     await waitMarchStop(page);
     await sleep(420);
     await waitFrames(page, 8);
 
-    const afterSht2Move4 = await page.evaluate((u2) => {
+    const afterSht2Move3 = await page.evaluate((u2) => {
       const app = window.__gzLoop;
       const s = app.state;
       const unit2 = s.units.find((x) => x.uid === u2);
@@ -741,7 +741,7 @@ async function main() {
       const unit2 = s.units.find((x) => x.uid === u2);
       const unit3 = s.units.find((x) => x.uid === u3);
       const card2 = document.querySelector(`#hud6a-squad-strip .hud6a-sq-tile[data-uid="${u2}"]`);
-      const perimVerts = app.renderer.renderer3d.cache?._map?.get?.('ov:movePerim')?.count || 0;
+      const plateVerts = app.renderer.renderer3d.cache?._map?.get?.('terrain:grid')?.count || 0;
       return {
         sht2Ap: unit2.ap,
         sht2Entrenched: Boolean(unit2.entrenched),
@@ -750,12 +750,12 @@ async function main() {
         selectedUid: s.selectedUnitId,
         switchedToSht3: s.selectedUnitId === u3,
         sht3Ap: unit3.ap,
-        sht3PerimVerts: perimVerts
+        sht3PlateVerts: plateVerts
       };
     }, { u2: uidSht2, u3: uidSht3 });
 
-    // Screenshot 2: Overview after ШТ-1 5-AP move and ШТ-2 4-AP move + ОБОРОНА (both .is-turn-done, focus on fresh ШТ-3)
-    await page.screenshot({ path: path.join(OUT_DIR, '223d_gh_live_autoswitch_after_5ap_and_4ap_defend_1080p.png') });
+    // Screenshot 2: Overview after ШТ-1 and ШТ-2 3-AP moves + ОБОРОНА (both .is-turn-done, focus on fresh ШТ-3)
+    await page.screenshot({ path: path.join(OUT_DIR, '223d_gh_live_autoswitch_after_3ap_defend_1080p.png') });
 
     // 3) Manually click done card ШТ-1 in bottom roster + wait 600ms -> stays on ШТ-1; press Tab -> jumps to ШТ-3!
     await clickCenterBySelector(page, `#hud6a-squad-strip .hud6a-sq-tile[data-uid="${uidSht1}"]`, 6);
@@ -830,14 +830,15 @@ async function main() {
         zoomOutDist: sqZoomedOut.backDist,
         squadCamZoomWorksWithoutModeDrop
       },
-      infantry5ApAndAutoSwitch: {
-        nativeSht2PerimCheck,
+      infantrySplitApAndAutoSwitch: {
+        nativeSht2PlateCheck,
         sht1StartAp: sht1StartCheck.ap,
         sht1MaxMoveCost: sht1StartCheck.maxCost,
         sht1MaxMoveManh: sht1StartCheck.maxManh,
-        sht1StartPerimVerts: sht1StartCheck.perimVerts,
-        afterSht1Move5,
-        afterSht2Move4,
+        sht1StartPlateVerts: sht1StartCheck.plateVerts,
+        afterSht1Move3,
+        afterSht1Defend,
+        afterSht2Move3,
         afterSht2Defend,
         manualInspectStaysSelected,
         afterTabFromDoneSht1
@@ -877,29 +878,30 @@ async function main() {
       metrics.unitInWorkAreaAfterWheel &&
       metrics.hoverEyeDrift === 0 &&
       metrics.squadCamZoom.squadCamZoomWorksWithoutModeDrop &&
-      metrics.infantry5ApAndAutoSwitch.nativeSht2PerimCheck.ap === 5 &&
-      metrics.infantry5ApAndAutoSwitch.nativeSht2PerimCheck.maxCost === 5 &&
-      metrics.infantry5ApAndAutoSwitch.nativeSht2PerimCheck.maxManh >= 5 &&
-      metrics.infantry5ApAndAutoSwitch.nativeSht2PerimCheck.perimVerts > 0 &&
-      metrics.infantry5ApAndAutoSwitch.sht1StartAp === 5 &&
-      metrics.infantry5ApAndAutoSwitch.sht1MaxMoveCost === 5 &&
-      metrics.infantry5ApAndAutoSwitch.sht1MaxMoveManh >= 5 &&
-      metrics.infantry5ApAndAutoSwitch.sht1StartPerimVerts > 0 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht1Move5.sht1Ap === 0 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht1Move5.sht1CardTurnDone === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht1Move5.switchedToSht2 === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht1Move5.sht2Ap === 5 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht1Move5.sht2PerimVerts > 0 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Move4.sht2Ap === 1 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Move4.stayedOnSht2 === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Move4.defendReady === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Move4.sht2CardTurnDone === false &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Defend.sht2Ap === 0 &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Defend.sht2CardTurnDone === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Defend.switchedToSht3 === true &&
-      metrics.infantry5ApAndAutoSwitch.afterSht2Defend.sht3PerimVerts > 0 &&
-      metrics.infantry5ApAndAutoSwitch.manualInspectStaysSelected === true &&
-      metrics.infantry5ApAndAutoSwitch.afterTabFromDoneSht1.jumpedToNextReadySht3 === true &&
+      metrics.infantrySplitApAndAutoSwitch.nativeSht2PlateCheck.ap === 5 &&
+      metrics.infantrySplitApAndAutoSwitch.nativeSht2PlateCheck.maxCost === 3 &&
+      metrics.infantrySplitApAndAutoSwitch.nativeSht2PlateCheck.maxManh === 3 &&
+      metrics.infantrySplitApAndAutoSwitch.nativeSht2PlateCheck.plateVerts > 0 &&
+      metrics.infantrySplitApAndAutoSwitch.sht1StartAp === 5 &&
+      metrics.infantrySplitApAndAutoSwitch.sht1MaxMoveCost === 3 &&
+      metrics.infantrySplitApAndAutoSwitch.sht1MaxMoveManh === 3 &&
+      metrics.infantrySplitApAndAutoSwitch.sht1StartPlateVerts > 0 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Move3 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Defend.sht1Ap === 0 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Defend.sht1CardTurnDone === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Defend.switchedToSht2 === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Defend.sht2Ap === 5 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht1Defend.sht2PlateVerts > 0 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Move3.sht2Ap === 2 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Move3.stayedOnSht2 === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Move3.defendReady === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Move3.sht2CardTurnDone === false &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Defend.sht2Ap === 0 &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Defend.sht2CardTurnDone === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Defend.switchedToSht3 === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterSht2Defend.sht3PlateVerts > 0 &&
+      metrics.infantrySplitApAndAutoSwitch.manualInspectStaysSelected === true &&
+      metrics.infantrySplitApAndAutoSwitch.afterTabFromDoneSht1.jumpedToNextReadySht3 === true &&
       metrics.overviewMeanLuma1080 > 18 && metrics.overviewMeanLuma1080 < 92 &&
       metrics.overviewMeanLuma720 > 18 && metrics.overviewMeanLuma720 < 92 &&
       metrics.pureBlackCornerRatio720 <= 0.02 &&

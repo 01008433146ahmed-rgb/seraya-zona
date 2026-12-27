@@ -28,6 +28,7 @@ import {
   PROCEDURAL_DEFENSE_PRESETS,
   getUnitDrillPips,
   getUnitType,
+  getUtilityAp,
   getScenarioDefaultRoster,
   unitHasThermal,
   BAKHMUT_AMMO_PROFILE,
@@ -374,7 +375,8 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
 
   let baseAp = uType.ap;
   if (baseAp > 0 && cmdTrait) {
-    if (cmdTrait.infantryApBonus && uType.category === 'infantry') {
+    // Assault squads always use the fixed 5 AP pool, on either team.
+    if (cmdTrait.infantryApBonus && uType.category === 'infantry' && uType.id !== 'ass') {
       baseAp += cmdTrait.infantryApBonus;
     }
     if (cmdTrait.transportApBonus && (uType.id === 'supply_truck' || uType.id === 'apc')) {
@@ -409,6 +411,8 @@ export function createUnit(state, typeId, team, x, y, options = {}) {
     ewImmune: Boolean(uType.ewImmune || uType.controlLink === 'fiber_optic' || uType.abilities?.includes('ew_immune')),
     ap: baseAp,
     maxAp: baseAp,
+    maxMoveAp: uType.maxMoveAp ?? baseAp,
+    moveApSpent: 0,
     ammo: uType.ammo,
     maxAmmo: uType.ammo,
     grenadeAmmo: uType.id === 'ass' ? 2 : null,
@@ -2256,6 +2260,12 @@ export function syncArmorFireLanes(state) {
   return lanes;
 }
 
+function recordMoveCost(unit, cost) {
+  const spent = unit.moveApSpent ?? unit.moveApSpentThisTurn ?? 0;
+  unit.moveApSpent = Math.round((spent + cost) * 100) / 100;
+  unit.moveApSpentThisTurn = unit.moveApSpent; // Legacy replay/telemetry field.
+}
+
 /**
  * Move unit to (tx, ty) using A* pathfinding (or pathOverride), checking mud bogging and enemy mines.
  * @param {object} state
@@ -2360,8 +2370,8 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     uType?.abilities?.includes('paradrop') &&
     !unit.moved &&
     state.turn === 1 &&
-    unit.ap >= GAME_CONSTANTS.PARADROP_AP_COST &&
-    (!pathResult || !pathResult.reachable || pathResult.cost > unit.ap + 1e-6);
+    moveBudget >= GAME_CONSTANTS.PARADROP_AP_COST &&
+    (!pathResult || !pathResult.reachable || pathResult.cost > moveBudget + 1e-6);
 
   if (canParadrop) {
     const drop = deployParatrooper(state, unit, tx, ty);
@@ -2384,7 +2394,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     };
   }
 
-  if (!pathResult || !pathResult.reachable || pathResult.cost > unit.ap + 1e-6) {
+  if (!pathResult || !pathResult.reachable || pathResult.cost > moveBudget + 1e-6) {
     return fail('hud.mode_normal');
   }
 
@@ -2457,8 +2467,7 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
 
     const stepCost = precompStepCosts ? precompStepCosts[stepIdx] : MapEngine.getStepCost(state, unit, prevX, prevY, step.x, step.y, null, moveBudgetLeft);
-    const curSharedWithAlly = isTileOccupiedByOther(unit.x, unit.y);
-    if (!curSharedWithAlly && (apLeft + 1e-6 < stepCost || moveBudgetLeft + 1e-6 < stepCost)) {
+    if (apLeft + 1e-6 < stepCost || moveBudgetLeft + 1e-6 < stepCost) {
       if (overwatchTriggered && !haltReason) {
         haltReason = overwatchFromHidden ? 'ambush' : 'suppressed';
       }
@@ -2645,9 +2654,6 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
           }
           overwatchTriggered = true;
           overwatchDamage += dmg;
-          if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
-            unit.infantryMoveLockedThisTurn = true;
-          }
 
           if (state.stats) {
             state.stats.overwatchShots = (state.stats.overwatchShots || 0) + 1;
@@ -2748,9 +2754,6 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
       }
       if (spottedAmbush) {
         haltReason = 'ambush';
-        if (MapEngine.isInfantry3ApMoveBudgetUnit(unit)) {
-          unit.infantryMoveLockedThisTurn = true;
-        }
         break;
       }
     }
@@ -2773,9 +2776,10 @@ export function moveUnit(state, unit, tx, ty, pathOverride = null) {
     }
   }
   unit.ap = apLeft;
+  // Only walked steps count against the cap. Overwatch and AP cleanup are separate.
+  recordMoveCost(unit, moveBudget - moveBudgetLeft);
   trimUnusableFractionalAp(state, unit);
   const actualCost = Math.max(0, Math.round((startAp - unit.ap) * 100) / 100);
-  unit.moveApSpentThisTurn = Math.round(((Number(unit.moveApSpentThisTurn) || 0) + actualCost) * 100) / 100;
 
   // Mud thaw bogging roll if surviving unit ended on non-road ground
   if (unit.alive && !killed && !mineTriggered && state.weather === 'mud_thaw') {
@@ -2989,7 +2993,8 @@ export function canSwapUnits(state, unitA, unitB) {
   if (!Number.isFinite(costA) || !Number.isFinite(costB)) {
     return { ok: false, reason: 'impassable', reasonKey: 'swap.err_impassable', costA, costB };
   }
-  if ((unitA.ap || 0) + 1e-6 < costA || (unitB.ap || 0) + 1e-6 < costB) {
+  if (MapEngine.getRemainingMoveApBudget(unitA) + 1e-6 < costA ||
+      MapEngine.getRemainingMoveApBudget(unitB) + 1e-6 < costB) {
     return { ok: false, reason: 'no_ap', reasonKey: 'swap.err_no_ap', costA, costB };
   }
 
@@ -3043,6 +3048,8 @@ export function swapUnits(state, unitA, unitB) {
   // Exact AP deduction for each unit's step onto partner's tile
   unitA.ap = Math.max(0, Math.round(((unitA.ap || 0) - costA) * 100) / 100);
   unitB.ap = Math.max(0, Math.round(((unitB.ap || 0) - costB) * 100) / 100);
+  recordMoveCost(unitA, costA);
+  recordMoveCost(unitB, costB);
 
   unitA.moved = true;
   unitA.didActionThisTurn = true;
@@ -3142,6 +3149,7 @@ export function trimUnusableFractionalAp(state, unit) {
   if (!uDef || uDef.staticObj) return false;
 
   const curAp = unit.ap;
+  if (uDef.maxMoveAp != null && curAp >= 1 && canUnitActivateDefend(state, unit)) return false;
   const hasFired = Boolean(unit.acted || unit.attacked);
   const fireApCost = uDef.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
   const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
@@ -3203,7 +3211,7 @@ export function trimUnusableFractionalAp(state, unit) {
     }
   }
 
-  if (curAp + 1e-6 < minStepCost) {
+  if (MapEngine.getRemainingMoveApBudget(unit) + 1e-6 < minStepCost) {
     unit.ap = 0;
     return true;
   }
@@ -3240,7 +3248,7 @@ export function deployParatrooper(state, unit, tx, ty) {
   if (state.turn !== 1 || unit.moved) {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
-  if (unit.ap < GAME_CONSTANTS.PARADROP_AP_COST) {
+  if (MapEngine.getRemainingMoveApBudget(unit) < GAME_CONSTANTS.PARADROP_AP_COST) {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
   if (!isInBounds(state, tx, ty) || getUnitAt(state, tx, ty)) {
@@ -3253,6 +3261,7 @@ export function deployParatrooper(state, unit, tx, ty) {
   const fromX = unit.x;
   const fromY = unit.y;
   unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.PARADROP_AP_COST);
+  recordMoveCost(unit, GAME_CONSTANTS.PARADROP_AP_COST);
   unit.x = tx;
   unit.y = ty;
   unit.moved = true;
@@ -3338,11 +3347,12 @@ export function embarkUnit(state, passenger, carrier) {
   if (carrier.cargoIds.length >= 2) {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
-  if (manhattanDist(passenger.x, passenger.y, carrier.x, carrier.y) > 1 || passenger.ap < 1) {
+  if (manhattanDist(passenger.x, passenger.y, carrier.x, carrier.y) > 1 || MapEngine.getRemainingMoveApBudget(passenger) < 1) {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
 
   passenger.ap = Math.max(0, passenger.ap - 1);
+  recordMoveCost(passenger, 1);
   passenger.moved = true;
   passenger.didActionThisTurn = true;
   passenger.embarkedInId = carrier.uid;
@@ -4547,6 +4557,9 @@ export function startTeamTurn(state, team) {
   const isHardSupplyTurn = state.operationDifficulty === 'minority' || state.aiDifficulty === 'hard';
   for (const unit of teamUnits) {
     const uType = getUnitType(unit.typeId);
+    unit.maxMoveAp ??= uType?.maxMoveAp ?? unit.maxAp;
+    unit.moveApSpent = 0;
+    unit.moveApSpentThisTurn = 0;
 
     // Reset critical-HP radio alert flag once squad recovers above 45% HP
     if (unit.critRadioSent && unit.maxHp > 0 && unit.hp >= unit.maxHp * 0.45) {
@@ -4856,8 +4869,6 @@ export function startTeamTurn(state, team) {
     unit.acted = false;
     unit.attacked = false;
     unit.moved = false;
-    unit.moveApSpentThisTurn = 0;
-    unit.infantryMoveLockedThisTurn = false;
     unit.drilledThisTurn = false;
 
     // UAV / electronic battery drain & recharge
@@ -5208,7 +5219,7 @@ export function canPlaceFieldEngineering(state, unit, tx, ty, mode) {
   if (!state || !unit || !unit.alive || unit.critWounded || unit.embarkedInId != null) {
     return { ok: false, reasonKey: 'hud.select_unit' };
   }
-  if ((unit.ap || 0) < 1 || unit.acted) {
+  if (getUtilityAp(unit) < 1 || unit.acted) {
     return { ok: false, reasonKey: 'hud.no_ap' };
   }
   if (!isInBounds(state, tx, ty)) return { ok: false, reasonKey: 'hud.mode_normal' };
@@ -5299,7 +5310,7 @@ export function executeDrill(state, unit) {
   if (!uType || uType.staticObj || uType.oneShot || uType.chassis === 'air_low' || uType.chassis === 'air_high' || uType.chassis === 'naval') {
     return { ok: false, reasonKey: 'hud.mode_normal' };
   }
-  if ((unit.ap || 0) < 1 || unit.acted) {
+  if (getUtilityAp(unit) < 1 || unit.acted) {
     return { ok: false, reasonKey: 'hud.no_ap' };
   }
   const prevDrill = Math.max(0, Math.min(100, Math.round(unit.drill || 0)));

@@ -13,6 +13,7 @@ import {
   HQ_SUPPORT,
   ETALON_SEEDS,
   getUnitDrillPips,
+  getUtilityAp,
   getUnitType
 } from './core/config.js';
 import {
@@ -1498,7 +1499,6 @@ export class GameLoop {
     // RC4.0/RC4.2/RC4.7: Unified Defend [G] — grants defense bonus, readies reactive overwatch, saves AP for 1-click cancel,
     // faces ALL soldiers synchronously toward threat sector, and plays grounded defensive crouch (0 SquadCam anchor drift!).
     u.entrenched = true;
-    u.infantryMoveLockedThisTurn = true;
     u.ap = 0;
     const r3dDef = this.renderer?.renderer3d;
     if (r3dDef) {
@@ -4074,7 +4074,7 @@ export class GameLoop {
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
     const u = uid != null ? getUnitById(s, uid) : getSelectedUnit(s);
     if (!u || !u.alive || u.team !== 'player' || (u.typeId !== 'ass' && u.typeId !== 'inf')) return { ok: false };
-    if ((u.ap || 0) <= 0) return { ok: false, reason: 'no_ap' };
+    if (getUtilityAp(u) < 1) return { ok: false, reason: 'no_ap' };
     let tgt = null;
     if (targetX != null && targetY != null) {
       const chk = CombatSystem.canKnifeCutFiber(s, u, targetX, targetY);
@@ -4697,7 +4697,7 @@ export class GameLoop {
     const s = this.state;
     if (!s || s.over || s.activeTeam !== 'player' || this.aiRunning) return { ok: false };
     const su = getSelectedUnit(s);
-    if (!su || !su.alive || su.team !== 'player' || su.typeId !== 'ass' || (su.ap || 0) <= 0) {
+    if (!su || !su.alive || su.team !== 'player' || su.typeId !== 'ass' || getUtilityAp(su) < 1) {
       this.uiState.spotterAimMode = false;
       this.ui.updateHud(s, this.uiState);
       return { ok: false };
@@ -7525,7 +7525,7 @@ export class GameLoop {
     }
     // Always invalidate 3D tactical overlay sig, HUD AP cache & keep green move grid freshly computed after camera sync!
     if (this.renderer?.renderer3d) this.renderer.renderer3d._overlaySig = '';
-    if (u && u.alive && u.team === 'player' && (u.ap || 0) > 0 && (!this.state.highlights?.move || !this.state.highlights.move.length)) {
+    if (u?.team === 'player' && MapEngine.getRemainingMoveApBudget(u) > 0 && !this.state.highlights?.move?.length) {
       this._recomputeHighlights();
     }
     if (!opts?.skipHud) {
@@ -12710,17 +12710,16 @@ export class GameLoop {
 
     // 5. FREE TURN — Movement on any reachable tile (with Smart HQ 2nd-echelon click guard + safe Undo snapshot!)
     // RC4.4: Supply Truck is permanently autonomous — never accept manual movement clicks!
-    let reachable = su.typeId === 'supply_truck' ? null : (s.highlights?.move || []).find((m) => m.x === x && m.y === y);
-    if (!reachable && su.typeId !== 'supply_truck' && !clickedUnit && (su.ap || 0) > 0) {
-      const fpCheck = MapEngine.findPath(s, su, x, y);
-      if (fpCheck && fpCheck.reachable && fpCheck.cost <= (su.ap || 0) + 1e-6) {
-        const rawReachFix = MapEngine.getReachableTiles(s, su) || [];
-        const { annotated: annFix } = annotateReachableMoves(s, su, rawReachFix, {
-          smartHqAuto: this.uiState.smartHqAuto !== false
-        });
-        s.highlights.move = annFix;
-        reachable = annFix.find((m) => m.x === x && m.y === y) || { x, y, cost: fpCheck.cost, path: fpCheck.path };
-      }
+    const moveBudget = su.typeId === 'supply_truck' ? 0 : MapEngine.getRemainingMoveApBudget(su);
+    const matchesMove = (m) => m.x === x && m.y === y && m.cost <= moveBudget + 1e-6;
+    let reachable = moveBudget > 0 && s.highlights?.move?.find(matchesMove);
+    if (!reachable && !clickedUnit && moveBudget > 0) {
+      // A stale hover may require a fresh flood. Never synthesize a tile from unrestricted A*.
+      const raw = MapEngine.getReachableTiles(s, su);
+      s.highlights.move = annotateReachableMoves(s, su, raw, {
+        smartHqAuto: this.uiState.smartHqAuto !== false
+      }).annotated;
+      reachable = s.highlights.move.find(matchesMove);
     }
     if (reachable) {
       // Smart HQ [Auto] physical block for fragile 2nd-echelon units (Alt+Click intentionally overrides!)
@@ -18367,7 +18366,7 @@ export class GameLoop {
     }
 
     // 2. Class-Specific Tactical Maneuver (3 Parallel Corridors, Building Entry, Armor Echelon, Rear Discipline, Anti-Stall)
-    if (!didMove && (u.ap || 0) >= 1) {
+    if (!didMove && MapEngine.getRemainingMoveApBudget(u) >= 1) {
       const reachable = MapEngine.getReachableTiles(s, u) || [];
       if (reachable.length > 0) {
         const hqUnits = allies.filter((hu) => hu && hu.alive && hu.typeId === 'hq_bunker');

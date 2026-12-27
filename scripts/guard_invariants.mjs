@@ -171,11 +171,11 @@ export function runCoreGuardSubprocess() {
 
 // v1.2 Bakhmut layout, centered HQ (8, 13), symmetric mortars (5, 13)/(11, 13), deterministic 3-tier AI flanking/armor rules, passability matrix & combined-arms balance. Normalize Windows checkouts before checking the approved snapshot.
 const APPROVED_CORE_HASHES = Object.freeze({
-  'src/core/ai.js': '9665185dc023b79cc91b42ca02da783b57c972cb19a149786b09d73f5f9687c0',
-  'src/core/combat.js': 'ad53cb8f9b6ba4b1828fd6a4258492b1d8a51a7246254721bc807fd2b6501f6a',
-  'src/core/config.js': 'b1e5f166ed2f86bd014c2a6c9efb33676e22f2ddac25cc242f5e7478b2cc3e09',
-  'src/core/map.js': 'd2e39733118aa27cd6617f3a1e48fa08af8d6fe494d922c8179fec6131f4f248',
-  'src/core/units.js': '18183c47c896a448defb758b919c4020459b7d7885c6ba15b43975c4d701d672'
+  'src/core/ai.js': '3ee0c99c95a1646949e91ac1bfeee24fb44dd9d4c50e70d38fbefdcda8ddad65',
+  'src/core/combat.js': 'b56a745678f040631295d86b8c89cbdb128fb8536c9eecd5ee02ff2dca91da1e',
+  'src/core/config.js': '5cd5243ebe5480f845433737d6984c3218bf32c34f9b28b787220b5f8a96616a',
+  'src/core/map.js': '10be195ce113e68e277c2166ec8db9e49d2f82322cd48a22d8dfdbba7e44a9d8',
+  'src/core/units.js': '874faa21ee266a08252c6263b1bcc7586200cc5ceb7240bdf6710e2bfd9a7f02'
 });
 export const APPROVED_CORE_DIFF_FILES = Object.freeze(Object.keys(APPROVED_CORE_HASHES));
 

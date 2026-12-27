@@ -17,6 +17,7 @@ import {
   getUnitType,
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
+  BAKHMUT_FLANK_CORRIDORS,
   isBakhmutTacticalV2
 } from './config.js';
 import {
@@ -302,7 +303,7 @@ function genUrban(state) {
     return;
   }
 
-  // Three through streets at x=6,10,14. Keep the y=7 spur open from x=14 to the only street entrance at (16,6).
+  // Four through streets at x=0,6,10,14. Keep the y=7 spur open from x=14 to the only street entrance at (16,6).
   // 1. Horizontal avenues, northern cross-street (y=4) & continuous courtyard driveway (y=7, x=0..17)
   for (let x = 0; x < w; x++) {
     setTileTerrain(state, x, 1, 'road');
@@ -314,10 +315,7 @@ function genUrban(state) {
 
   // 2. Meridional streets + rear armor median connectors
   for (let y = 1; y <= 12; y++) {
-    setTileTerrain(state, 0, y, 'road');
-    setTileTerrain(state, 6, y, 'road');
-    setTileTerrain(state, 10, y, 'road');
-    setTileTerrain(state, 14, y, 'road');
+    for (const x of BAKHMUT_FLANK_CORRIDORS) setTileTerrain(state, x, y, 'road');
     if (y < 8 || y > 9) setTileTerrain(state, 15, y, 'road');
   }
   setTileTerrain(state, 2, 11, 'road');
@@ -341,10 +339,7 @@ function genUrban(state) {
           tile.bldgArchetype = archetype;
           tile.urbanBlockId = blockId;
           tile.urbanArchetype = archetype;
-          // The four added west-edge cells must not advance the simulation RNG.
-          tile.damageSeed = x === 0 && y >= 5
-            ? ((state.rngSeed ^ (y * 7919)) >>> 0) % 65535 + 1
-            : Math.floor(nextRand(state) * 65535) + 1;
+          tile.damageSeed = Math.floor(nextRand(state) * 65535) + 1;
           if (extraMeta) {
             for (const [k, v] of Object.entries(extraMeta)) {
               tile[k] = v;
@@ -357,7 +352,7 @@ function genUrban(state) {
 
   // First Line (y=8..9) along northern sidewalk of Main Street y=10:
   stampUrbanBlockRect(
-    0, 5, 8, 9,
+    1, 5, 8, 9,
     'panel_1464',
     'front_left_6x2',
     [[1, 9], [3, 9], [2, 8]],
@@ -401,8 +396,10 @@ function genUrban(state) {
 
   // The west wing extends north of the second row. Its lane joins both cross streets.
   for (let y = 4; y <= 7; y++) setTileTerrain(state, 2, y, 'road');
+  // Reserve the former (0,4) damage roll so the other facades, cover and unit spawns stay seeded identically.
+  nextRand(state);
   stampUrbanBlockRect(
-    0, 1, 4, 6,
+    1, 1, 4, 6,
     'panel_1464',
     'back_left_graffiti_2x3',
     [[1, 6], [1, 4]],
@@ -437,9 +434,9 @@ function genUrban(state) {
     { urbanDamageProfile: 'gutted_5f_south', urbanCascadeDir: 'south_east' }
   );
 
-  // 4. Deterministic seed-varied forward enemy defense line (y=3, keeping all 3 N-S corridors open!)
+  // 4. Deterministic seed-varied forward enemy defense line (y=3, keeping all 4 N-S corridors open!)
   for (let x = 0; x < w; x++) {
-    if (x === 0 || x === 6 || x === 10 || x === 14 || x === 15) continue;
+    if (BAKHMUT_FLANK_CORRIDORS.includes(x) || x === 15) continue;
     const r3 = nextRand(state);
     if (x === 1 || x === 3 || x === 5 || x === 7 || x === 9 || x === 11 || x === 13 || x === 16 || x === 17) {
       setTileTerrain(state, x, 3, r3 < 0.56 ? 'trench' : 'ruins');
@@ -1455,6 +1452,7 @@ export function findPath(state, unit, tx, ty) {
   const width = state.width;
   const height = state.height;
   const occGrid = buildOccupancyGrid(state, unit.team, unit.uid);
+  const moveBudget = getRemainingMoveApBudget(unit);
   const startKey = unit.y * width + unit.x;
   const goalKey = ty * width + tx;
 
@@ -1510,7 +1508,7 @@ export function findPath(state, unit, tx, ty) {
       const nKey = ny * width + nx;
       if (closed[nKey]) continue;
 
-      const remAtStep = Math.max(0, (unit.ap || 0) - cur.g);
+      const remAtStep = Math.max(0, moveBudget - cur.g);
       const stepCost = getStepCost(state, unit, cur.x, cur.y, nx, ny, occGrid, remAtStep);
       if (!Number.isFinite(stepCost)) continue;
 
@@ -1533,30 +1531,19 @@ export function findPath(state, unit, tx, ty) {
   return { reachable: false, cost: Infinity, path: [] };
 }
 
-/**
- * Dijkstra reachable-tile flood within unit.ap (plus Turn 1 airborne drop for paratroopers).
- * @param {object} state
- * @param {object} unit
- * @returns {Array<{ x: number, y: number, cost: number, path: Array<{ x: number, y: number }> }>}
- */
-/**
- * Stage 2.23d Node 1: Full foot march AP budget restored (up to full `unit.ap` / 5 AP).
- * `isInfantry3ApMoveBudgetUnit` returns `false` and `getRemainingMoveApBudget` returns full remaining `unit.ap`
- * (0 when dead, immobilized, or locked in `ambushPosture`), preserving 100% pure deterministic core rules.
- */
 export function isInfantry3ApMoveBudgetUnit(unit) {
-  void unit;
-  return false;
+  return unit?.typeId === 'ass';
 }
 
+// Combat spends total AP only. The movement cap accumulates across orders, including swaps.
 export function getRemainingMoveApBudget(unit) {
-  if (!unit || !unit.alive || unit.status === 'immobilized') return 0;
-  const ap = Math.max(0, Number(unit.ap) || 0);
-  if (ap <= 0) return 0;
-  if (unit.ambushPosture) return 0;
-  return ap;
+  if (!unit?.alive || unit.status === 'immobilized' || unit.ambushPosture || unit.embarkedInId != null) return 0;
+  const cap = unit.maxMoveAp ?? getUnitType(unit.typeId)?.maxMoveAp ?? unit.maxAp ?? unit.ap;
+  const spent = unit.moveApSpent ?? unit.moveApSpentThisTurn ?? 0;
+  return Math.max(0, Math.min(unit.ap || 0, cap - spent));
 }
 
+/** Dijkstra flood within the remaining movement budget, plus turn-one paradrops. */
 export function getReachableTiles(state, unit, opts = null) {
   if (!unit || !unit.alive || unit.status === 'immobilized' || unit.ap <= 0) {
     return [];
@@ -1715,7 +1702,7 @@ export function getReachableTiles(state, unit, opts = null) {
     uType?.abilities?.includes('paradrop') &&
     !unit.moved &&
     state.turn === 1 &&
-    unit.ap >= GAME_CONSTANTS.PARADROP_AP_COST
+    moveBudget >= GAME_CONSTANTS.PARADROP_AP_COST
   );
   const results = [];
   const hasKey = canParadrop ? _reachHasKey : null;
@@ -2460,6 +2447,7 @@ export function applyTerrainDamage(state, tx, ty, dmg, destroysCover = false, al
     const newType = def.degradesTo;
     const nextDef = TERRAIN[newType];
     tile.type = newType;
+    if (oldType === 'building' && isBakhmutTacticalV2(state)) setTileElevation(state, tx, ty, 0);
     tile.hp = nextDef?.hp || 0;
     tile.maxHp = nextDef?.hp || 0;
     tile.mineOwner = null;

@@ -18,6 +18,8 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
+  getWeaponApCost,
+  getUtilityAp,
   getCombatDifficulty,
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
@@ -1018,11 +1020,12 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
       reasonParams: { turns: attacker.deployCooldownLeft }
     };
   }
-  if (attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) {
+  const shotCost = getWeaponApCost(attacker, opts?.weaponMode);
+  if (attacker.ap < shotCost) {
     return {
       ...invalidBase,
       reasonKey: 'fail.no_ap',
-      reasonParams: { cur: attacker.ap, need: GAME_CONSTANTS.ATTACK_AP_COST }
+      reasonParams: { cur: attacker.ap, need: shotCost }
     };
   }
   if (opts?.weaponMode === 'grenade') {
@@ -1761,7 +1764,7 @@ export function getValidAttackTargets(state, attacker, opts = null) {
   if (!state || !attacker || !attacker.alive) return [];
   const unitType = getTypeDef(attacker);
   if (!unitType || unitType.damage <= 0 || unitType.range <= 0) return [];
-  if (attacker.acted || attacker.ap < GAME_CONSTANTS.ATTACK_AP_COST) return [];
+  if (attacker.acted || attacker.ap < getWeaponApCost(attacker, opts?.weaponMode)) return [];
   if ((attacker.deployCooldownLeft || 0) > 0) return [];
   if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) return [];
   if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) return [];
@@ -1917,11 +1920,11 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
   const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
   const attackerUid = getUid(attacker);
 
-  // RC4.0: Unified AP economy — attacking burns remaining AP to 0 for all units so squads finish cleanly without dangling 1–2 AP.
-  attacker.ap = 0;
+  // A direct-fire order uses the shot cost and closes firing, leaving unused steps available.
+  const canReposition = unitType.id === 'ass' || unitType.id === 'inf' || unitType.category === 'armor';
+  attacker.ap = canReposition ? Math.max(0, attacker.ap - getWeaponApCost(attacker, opts?.weaponMode)) : 0;
   attacker.acted = true;
   attacker.didActionThisTurn = true;
-  attacker.infantryMoveLockedThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);
 
   if (state.stats) {
@@ -2455,6 +2458,7 @@ export function canRpgBreachTile(state, attacker, tx, ty) {
   if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null) return false;
   if (attacker.acted || attacker.attacked || (attacker.ap || 0) <= 0) return false;
   if (attacker.typeId !== 'ass' && attacker.typeId !== 'atg') return false;
+  if (attacker.typeId === 'ass' && attacker.ap < getWeaponApCost(attacker, 'rpg')) return false;
   if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) <= 0) return false;
   if (!isInBounds(state, tx, ty)) return false;
   const tile = getTile(state, tx, ty);
@@ -2489,10 +2493,10 @@ export function resolveRpgWallBreach(state, attacker, tx, ty) {
   const tile = getTile(state, tx, ty);
   const oldType = tile.type;
 
-  attacker.ap = Math.max(0, (attacker.ap || 1) - 1);
+  const cost = attacker.typeId === 'ass' ? getWeaponApCost(attacker, 'rpg') : 1;
+  attacker.ap = Math.max(0, attacker.ap - cost);
   attacker.acted = true;
   attacker.attacked = true;
-  attacker.infantryMoveLockedThisTurn = true;
   if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) > 0) {
     attacker.rpgAmmo = Math.max(0, (attacker.rpgAmmo ?? 0) - 1);
   } else if (typeof attacker.ammo === 'number' && attacker.ammo > 0) {
@@ -2500,6 +2504,9 @@ export function resolveRpgWallBreach(state, attacker, tx, ty) {
   }
 
   tile.type = 'ruins';
+  // Retire only the destroyed cell of a composite shell. Its neighbours still block fire.
+  if (tile.sealedRubble) delete tile.sealedRubble;
+  if (oldType === 'building' && isBakhmutTacticalV2(state)) state.elevation[ty][tx] = 0;
   tile.breachedWall = true;
   tile.breachedFrom = oldType;
   tile.hasBarricade = false;
@@ -4060,7 +4067,7 @@ export function canUseFlare(state, unit) {
   if (!getFlareRange(state, unit)) return false;
   if (unit.flareCharges !== null && unit.flareCharges !== undefined && unit.flareCharges <= 0) return false;
   if ((unit.flareCooldown || 0) > 0) return false;
-  if ((unit.ap || 0) < (GAME_CONSTANTS.FLARE_AP_COST || 1)) return false;
+  if (getUtilityAp(unit) < (GAME_CONSTANTS.FLARE_AP_COST || 1)) return false;
   return true;
 }
 
@@ -4094,7 +4101,7 @@ export function executeFlare(state, unit, tx, ty) {
     return { ...empty, reasonKey: 'hq.cooldown', cooldownLeft: unit.flareCooldown };
   }
   const apCost = GAME_CONSTANTS.FLARE_AP_COST || 1;
-  if ((unit.ap || 0) < apCost) {
+  if (getUtilityAp(unit) < apCost) {
     return { ...empty, reasonKey: 'fail.no_ap' };
   }
   const dist = manhattanDist(unit.x, unit.y, tx, ty);
@@ -4166,7 +4173,7 @@ export function canUseSmoke(state, unit) {
   if (unit.acted) return false;
   if (unit.smokeCharges !== null && unit.smokeCharges !== undefined && unit.smokeCharges <= 0) return false;
   if ((unit.smokeCooldown || 0) > 0) return false;
-  if ((unit.ap || 0) < (GAME_CONSTANTS.SMOKE_AP_COST || 1)) return false;
+  if (getUtilityAp(unit) < (GAME_CONSTANTS.SMOKE_AP_COST || 1)) return false;
   return true;
 }
 
@@ -4221,7 +4228,7 @@ export function executeSmoke(state, unit, tx, ty) {
     return { ...empty, reasonKey: 'hq.cooldown', cooldownLeft: unit.smokeCooldown };
   }
   const apCost = GAME_CONSTANTS.SMOKE_AP_COST || 1;
-  if ((unit.ap || 0) < apCost) {
+  if (getUtilityAp(unit) < apCost) {
     return { ...empty, reasonKey: 'fail.no_ap' };
   }
   const dist = manhattanDist(unit.x, unit.y, tx, ty);
@@ -4239,7 +4246,6 @@ export function executeSmoke(state, unit, tx, ty) {
   unit.acted = true;
   unit.didActionThisTurn = true;
   unit.smokeCooldown = GAME_CONSTANTS.SMOKE_COOLDOWN || 2;
-  unit.infantryMoveLockedThisTurn = true;
   if (typeof unit.smokeCharges === 'number') {
     unit.smokeCharges = Math.max(0, unit.smokeCharges - 1);
   }
@@ -4455,7 +4461,7 @@ export function canKnifeCutFiber(state, attacker, tx, ty) {
   if (attacker.typeId !== 'ass' && attacker.typeId !== 'inf') {
     return { ok: false, reasonKey: 'weapon_hint.knife_fiber_only_short', target: null };
   }
-  if ((attacker.ap || 0) <= 0) {
+  if (getUtilityAp(attacker) < 1) {
     return { ok: false, reasonKey: 'fail.no_ap', target: null };
   }
   if (!isInBounds(state, tx, ty)) {

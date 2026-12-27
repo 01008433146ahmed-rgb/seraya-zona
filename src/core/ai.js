@@ -839,9 +839,9 @@ export function findBestFireTarget(state, team, unit, diff, ownUnits) {
 }
 
 function getBakhmutCorridorAxis(x) {
-  if (x <= 7) return 6;
-  if (x >= 12) return 14;
-  return 10;
+  return BAKHMUT_FLANK_CORRIDORS.reduce((best, lane) =>
+    Math.abs(x - lane) < Math.abs(x - best) ? lane : best
+  );
 }
 
 function computeBakhmutFlankPlan(ownUnits) {
@@ -860,32 +860,23 @@ function computeBakhmutFlankPlan(ownUnits) {
 
   const armorLaneByUid = Object.create(null);
   const activeLanes = [];
-  if (armorUnits.length === 1) {
-    const lx = armorUnits[0].x <= 8 ? 6 : 14;
-    armorLaneByUid[getUid(armorUnits[0])] = lx;
-    activeLanes.push(lx);
-  } else if (armorUnits.length === 2) {
-    armorLaneByUid[getUid(armorUnits[0])] = 6;
-    armorLaneByUid[getUid(armorUnits[1])] = 14;
-    activeLanes.push(6, 14);
-  } else if (armorUnits.length >= 3) {
-    const order = BAKHMUT_FLANK_CORRIDORS || [6, 10, 14];
-    for (let i = 0; i < armorUnits.length; i++) {
-      const lx = i === 0 ? order[0] : (i === armorUnits.length - 1 ? order[2] : order[i % order.length]);
-      armorLaneByUid[getUid(armorUnits[i])] = lx;
-      if (!activeLanes.includes(lx)) activeLanes.push(lx);
-    }
+  // Spread vehicles over the nearest free through streets before reusing a lane.
+  const free = [];
+  for (const vehicle of armorUnits) {
+    if (!free.length) free.push(...BAKHMUT_FLANK_CORRIDORS);
+    const lane = free.reduce((best, x) => Math.abs(x - vehicle.x) < Math.abs(best - vehicle.x) ? x : best);
+    free.splice(free.indexOf(lane), 1);
+    armorLaneByUid[getUid(vehicle)] = lane;
+    if (!activeLanes.includes(lane)) activeLanes.push(lane);
   }
 
-  const escortLanes = activeLanes.length >= 2 ? activeLanes : [6, 14];
+  // Extra squads can screen the remaining approaches, including the west street.
+  const escortLanes = [...activeLanes, ...BAKHMUT_FLANK_CORRIDORS.filter(x => !activeLanes.includes(x))]
+    .slice(0, Math.max(infUnits.length, activeLanes.length)).sort((a, b) => a - b);
   const infLaneByUid = Object.create(null);
   for (let i = 0; i < infUnits.length; i++) {
     const iu = infUnits[i];
-    // Split west-half and east-half infantry across the active flanking corridors deterministically
-    const laneIdx = escortLanes.length === 2
-      ? (i < Math.ceil(infUnits.length / 2) ? 0 : 1)
-      : (i % escortLanes.length);
-    infLaneByUid[getUid(iu)] = escortLanes[laneIdx];
+    infLaneByUid[getUid(iu)] = escortLanes[Math.floor(i * escortLanes.length / infUnits.length)];
   }
 
   return {
@@ -1067,8 +1058,8 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
   const aiSit = evaluateTacticalSituationForAi(state, team);
   const bakhmutFlankPlan = isBakhmutEnemy ? computeBakhmutFlankPlan(ownUnits) : null;
   const selfUid = getUid(unit);
-  const assignedArmorLaneX = bakhmutFlankPlan ? (bakhmutFlankPlan.armorLaneByUid[selfUid] || getBakhmutCorridorAxis(unit.x)) : 10;
-  const assignedInfLaneX = bakhmutFlankPlan ? (bakhmutFlankPlan.infLaneByUid[selfUid] || getBakhmutCorridorAxis(unit.x)) : 10;
+  const assignedArmorLaneX = bakhmutFlankPlan ? (bakhmutFlankPlan.armorLaneByUid[selfUid] ?? getBakhmutCorridorAxis(unit.x)) : 10;
+  const assignedInfLaneX = bakhmutFlankPlan ? (bakhmutFlankPlan.infLaneByUid[selfUid] ?? getBakhmutCorridorAxis(unit.x)) : 10;
   const knownOppArmor = [];
   const knownOppAntiArmor = [];
   for (let ki = 0; ki < knownOpps.length; ki++) {
@@ -1168,11 +1159,11 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
           }
         }
       } else if (unitType.category === 'armor') {
-        // 1. Road corridor adherence & multi-lane flanking assignment (`x = 6`, `x = 10`, `x = 14` + `x = 2` west connector)
+        // 1. Road corridor adherence & multi-lane flanking assignment (through streets + x = 2 courtyard connector)
         if (tt === 'road') score += 125;
         else score -= 85;
 
-        const isOuterFlank = x === 6 || x === 14 || (assignedArmorLaneX === 6 && x === 2 && y >= 4 && y <= 7);
+        const isOuterFlank = x === 0 || x === 6 || x === 14 || (assignedArmorLaneX === 6 && x === 2 && y >= 4 && y <= 7);
         if (isOuterFlank) score += 48;
         const distToAssignedLane = (assignedArmorLaneX === 6 && x === 2 && y >= 4 && y <= 7)
           ? 1
@@ -1236,7 +1227,7 @@ function chooseMoveDestination(state, team, unit, reachable, diff, threatMap, kn
         }
 
         // Narrow unscreened inner courtyard caution away from primary through-corridors
-        if (y === 7 && x !== 6 && x !== 10 && x !== 14 && x !== 2) {
+        if (y === 7 && !BAKHMUT_FLANK_CORRIDORS.includes(x) && x !== 2) {
           const hasCloseInfEscort = ownUnits.some(
             (al) => al.alive && (al.typeId === 'ass' || al.typeId === 'inf') && manhattanDist(x, y, al.x, al.y) <= 2
           );
@@ -1903,7 +1894,7 @@ function runStage2(state, q, diff, budget = null) {
 
     const uType = getTypeDef(unit);
     if (!uType || uType.staticObj || uType.oneShot || unit.embarkedInId != null) continue;
-    if (unit.moved || unit.ap <= 0 || unit.status === 'immobilized') continue;
+    if (unit.moved || MapEngine.getRemainingMoveApBudget(unit) <= 0) continue;
 
     // Fast skip for backline anchors already holding a safe (>=4) position after firing
     if (unit.acted && (uType.id === 'mor' || uType.id === 'fpv' || uType.id === 'fpv_fiber')) {
@@ -4447,7 +4438,7 @@ function _computeBestPlayerMoveRaw(state) {
 /**
  * Pure deterministic RC3.9 Staff Advisor Validator:
  * Verifies every recommendation directly against real core engine checks:
- *  - Move orders: passable, unoccupied, inside MapEngine.getReachableTiles AND MapEngine.findPath <= unit.ap.
+ *  - Move orders: passable, unoccupied, reachable within the remaining movement budget.
  *  - Attack orders: AP/ammo/battery, effective range, clean LOS (for direct-fire), CombatSystem.previewAttack.valid
  *    AND present in CombatSystem.getValidAttackTargets.
  *  - HQ / Recon / EW / Resupply / Engineer: real availability & bounds.
@@ -4476,14 +4467,15 @@ export function validateStaffAdvice(state, advice) {
   // 1. Move-like orders: strict passability, occupancy, reachability & A* path cost <= AP check
   if (kind === 'move' || kind === 'hq_capture' || kind === 'truck' || kind === 'advance' || kind === 'push_range') {
     if (!hasDest) return false;
-    if (uDef.staticObj || unit.status === 'immobilized' || (unit.ap || 0) <= 0) return false;
+    const moveBudget = MapEngine.getRemainingMoveApBudget(unit);
+    if (uDef.staticObj || moveBudget <= 0) return false;
     if (advice.toX === unit.x && advice.toY === unit.y) return false;
     const occ = getUnitAt(state, advice.toX, advice.toY);
     if (occ && occ.uid !== unit.uid) return false;
     const reach = MapEngine.getReachableTiles(state, unit) || [];
     if (!reach.some((m) => m.x === advice.toX && m.y === advice.toY)) return false;
     const pathRes = MapEngine.findPath(state, unit, advice.toX, advice.toY);
-    if (!pathRes || !pathRes.reachable || pathRes.cost > (unit.ap || 0) + 1e-6) return false;
+    if (!pathRes || !pathRes.reachable || pathRes.cost > moveBudget + 1e-6) return false;
     return true;
   }
 
