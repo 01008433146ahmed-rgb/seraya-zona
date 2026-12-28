@@ -9,6 +9,7 @@
 //   - Logs draw calls (batched vs unbatched baseline) & active fragment samplers (<16)
 // ═══════════════════════════════════════════════════════════════════════
 
+import { createScenarioBattle, moveUnit } from '../src/core/units.js';
 import http from 'node:http';
 import crypto from 'node:crypto';
 import { createReadStream, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
@@ -72,7 +73,7 @@ async function captureRun(browser, port, runLabel) {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(e.message));
 
-  await page.goto(`http://127.0.0.1:${port}/hd25d-three.html`, { waitUntil: 'load', timeout: 60000 });
+  await page.goto(`http://127.0.0.1:${port}/hd25d-three.html?skipIntro=1`, { waitUntil: 'load', timeout: 60000 });
   await page.waitForFunction(() => window.__SZ_25D__ && window.__SZ_25D__.ready === true, null, { timeout: 60000 });
 
   const diag = await page.evaluate(({ scenario, seed, ticks }) => {
@@ -113,8 +114,13 @@ async function captureRun(browser, port, runLabel) {
     };
   });
 
+  const state = createScenarioBattle({ scenarioId: 'bakhmut', rngSeed: SEED });
+  const squad = state.units.find(u => u.team === 'player' && u.x === 10 && u.y === 10);
+  if (!moveUnit(state, squad, 10, 7).ok) throw Error('Alley move failed');
+  const canonical = state.units.map(u => [u.uid, u.x, u.y, u.hp, u.maxMoveAp, u.moveApSpent, u.maxCombatAp, u.combatApSpent]);
+  const coreHash = crypto.createHash('sha256').update(JSON.stringify(canonical)).digest('hex');
   await context.close();
-  return { runLabel, pngBuffer, hash: sha256(pngBuffer), rawCanvasHash, diag, pixelStats, externalRequests, errors };
+  return { coreHash, runLabel, pngBuffer, hash: sha256(pngBuffer), rawCanvasHash, diag, pixelStats, externalRequests, errors };
 }
 
 async function main() {
@@ -144,14 +150,14 @@ async function main() {
     writeFileSync(p1, r1.pngBuffer);
     writeFileSync(p2, r2.pngBuffer);
 
-    const byteIdentical = Buffer.compare(r1.pngBuffer, r2.pngBuffer) === 0;
+    const byteIdentical = r1.coreHash === r2.coreHash && Buffer.compare(r1.pngBuffer, r2.pngBuffer) === 0;
     const report = {
       scenario: SCENARIO,
       seed: SEED,
       ticks: TICKS,
       run1: { bytes: r1.pngBuffer.length, sha256: r1.hash, pixelStats: r1.pixelStats },
       run2: { bytes: r2.pngBuffer.length, sha256: r2.hash, pixelStats: r2.pixelStats },
-      byteIdentical,
+      byteIdentical, coreHash: r1.coreHash,
       diagnostics: r1.diag,
       externalRequests: [...r1.externalRequests, ...r2.externalRequests],
       consoleErrors: [...r1.errors, ...r2.errors]

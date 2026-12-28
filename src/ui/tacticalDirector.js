@@ -17,7 +17,7 @@
 // ═══════════════════════════════════════════════════════════════════════════
 
 import { getAliveUnits, getTile, getUnitAt, isInBounds } from '../core/state.js';
-import { getUnitType, getUtilityAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
+import { getUnitType, getUtilityAp, getAvailableMoveAp, spendCombatAp, getWeaponApCost, HQ_SUPPORT, CHASSIS, TERRAIN, WEATHER, GAME_CONSTANTS, VETERAN_TRAITS, BAKHMUT_PLAYER_ROSTER } from '../core/config.js';
 import { MapEngine } from '../core/map.js';
 import { CombatSystem } from '../core/combat.js';
 import { UnitManager, previewIdleRecovery } from '../core/units.js';
@@ -697,7 +697,7 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   }
 
   const manhattan = Math.abs(truck.x - targetUnit.x) + Math.abs(truck.y - targetUnit.y);
-  if (manhattan <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2) && (truck.ap || 0) >= (GAME_CONSTANTS.RESUPPLY_AP_COST || 1)) {
+  if (manhattan <= (GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2) && getUtilityAp(truck) >= (GAME_CONSTANTS.RESUPPLY_AP_COST || 1)) {
     const coreRes = UnitManager.resupplyUnit(state, truck, targetUnit);
     if (coreRes?.ok) return coreRes;
   }
@@ -743,7 +743,7 @@ export function applySafeTruckResupply(state, truck, targetUnit) {
   const changed = Boolean(ammoRestored > 0 || batteryRestored > 0 || hpRestored > 0 || unbogged || woundedEvacuated || supplyRestored);
   if (!changed) return { ok: false, ammoRestored: 0, batteryRestored: 0, hpRestored: 0, unbogged: false, woundedEvacuated: false };
 
-  truck.ap = Math.max(0, (truck.ap || 0) - 1);
+  spendCombatAp(truck, 1);
   truck.acted = true;
   if (typeof remPool === 'number') {
     const nextPool = Math.max(0, remPool - 1);
@@ -1072,7 +1072,7 @@ export function pickFirstTurnSquad(state, readyUnits = null) {
         if (!def) return false;
         const hasFireTarget =
           !u.acted &&
-          (u.ap || 0) >= (GAME_CONSTANTS.ATTACK_AP_COST || 2) &&
+          getUtilityAp(u) >= GAME_CONSTANTS.ATTACK_AP_COST &&
           (CombatSystem.getValidAttackTargets(state, u) || []).length > 0;
         if (hasFireTarget && getSquadTurnPriorityRank(u.typeId) <= 3) return true;
         return visEnemies.some((e) => Math.abs(e.x - u.x) + Math.abs(e.y - u.y) <= 5) && getSquadTurnPriorityRank(u.typeId) <= 2;
@@ -1466,8 +1466,8 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
       (unit.ammo == null || unit.ammo > 0) &&
       (unit.battery == null || unit.battery > 0)
     );
-    const canFireAfterMove = canStillFireNow && apAfter >= fireApCost - 1e-6;
-    const isSprintNoFire = canStillFireNow && tier !== 'forbidden' && apAfter < fireApCost - 1e-6;
+    const canFireAfterMove = canStillFireNow && getUtilityAp(unit) >= fireApCost - 1e-6;
+    const isSprintNoFire = false;
     const postSalvoCalm = Boolean(
       isFireSupportCrew(unit) &&
       hasFired &&
@@ -1481,7 +1481,7 @@ export function annotateReachableMoves(state, unit, reachableTiles, opts = {}) {
     const canMineAfterMove = Boolean(
       canLayMineUnit &&
       tier !== 'forbidden' &&
-      apAfter >= mineApCost - 1e-6 &&
+      getUtilityAp(unit) >= mineApCost - 1e-6 &&
       hasAdjacentMineSpot(m.x, m.y)
     );
     if (canMineAfterMove) {
@@ -1881,7 +1881,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     ? (VETERAN_TRAITS.sapper_expert?.engineerApDiscount || 1)
     : 0;
   const engCost = (base) => Math.max(1, base - discount);
-  const curAp = Math.max(0, Math.floor(unit.ap || 0));
+  const curAp = getUtilityAp(unit);
   const rawAp = unit.ap || 0;
   const heldSet = uiState?.heldUnitIds;
   const isHeld = Boolean(
@@ -1999,7 +1999,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     const fireApCost = GAME_CONSTANTS.ATTACK_AP_COST || 2;
     const outOfAmmo = unit.ammo != null && unit.ammo <= 0;
     const outOfBattery = unit.battery != null && unit.battery <= 0;
-    const lackAp = rawAp < fireApCost - 1e-6;
+    const lackAp = getUtilityAp(unit) < fireApCost - 1e-6;
     const alreadyFired = Boolean(unit.acted);
     const fireDisabled = alreadyFired || lackAp || outOfAmmo || outOfBattery;
     let fireReasonKey = null;
@@ -2035,7 +2035,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
 
   // Step 5: Contextual Bandage (ONLY when bleeding) & Stabilize (ONLY when adjacent ally is critically wounded) — 0 idle HUD clutter!
   if (unit.bleeding && !unit.critWounded) {
-    const hasApB = rawAp >= 1 - 1e-6;
+    const hasApB = getUtilityAp(unit) >= 1;
     const hasChargesB = unit.bandageCharges == null || unit.bandageCharges > 0;
     specs.push({
       id: 'field_bandage',
@@ -2055,7 +2055,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
     (state.units || []).some((a) => a && a.alive && a.critWounded && a.team === unit.team && a.uid !== unit.uid && Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) === 1)
   );
   if (hasAdjCritAlly) {
-    const hasApSt = rawAp >= 1 - 1e-6;
+    const hasApSt = getUtilityAp(unit) >= 1;
     specs.push({
       id: 'field_stabilize',
       labelKey: 'cbar.field_stabilize',
@@ -2103,7 +2103,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   // 1. Lay Mine (eng) — exact core AP cost: GAME_CONSTANTS.LAY_MINE_AP_COST (2 AP, 1 with sapper_expert)
   if (ab.includes('lay_mine')) {
     const cost = engCost(GAME_CONSTANTS.LAY_MINE_AP_COST || 2);
-    const hasAp = rawAp >= cost - 1e-6;
+    const hasAp = getUtilityAp(unit) >= cost - 1e-6;
     specs.push({
       id: 'engineer_mine',
       labelKey: 'cbar.lay_mine',
@@ -2133,7 +2133,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
         break;
       }
     }
-    const hasAp = rawAp >= cost - 1e-6;
+    const hasAp = getUtilityAp(unit) >= cost - 1e-6;
     specs.push({
       id: 'engineer_disarm',
       labelKey: 'cbar.disarm_mine',
@@ -2151,7 +2151,7 @@ export function buildCenterAbilityBarSpecs(state, unit, uiState = {}) {
   if (ab.includes('build_bunker')) {
     const cost = engCost(GAME_CONSTANTS.BUILD_BUNKER_AP_COST || 3);
     const terrainOk = tType === 'grass' || tType === 'crater' || tType === 'trench';
-    const hasAp = rawAp >= cost - 1e-6;
+    const hasAp = getUtilityAp(unit) >= cost - 1e-6;
     specs.push({
       id: 'engineer_bunker',
       labelKey: 'cbar.build_bunker',
@@ -2270,7 +2270,7 @@ export function isPrimaryReady(unit, state, uiState = {}) {
   // Any squad that already fired cannot fire again -> immediately exits Round 1 into Round 2 (Cleanup) if AP remains!
   const hasFired = Boolean(unit.acted || unit.attacked);
   if (hasFired) {
-    if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && rawAp >= 1) return true;
+    if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && getUtilityAp(unit) >= 1) return true;
     return false;
   }
 
@@ -2278,7 +2278,7 @@ export function isPrimaryReady(unit, state, uiState = {}) {
   const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
   const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
   const canFireNow = Boolean(
-    rawAp >= fireApCost - 1e-6 &&
+    getUtilityAp(unit) >= fireApCost - 1e-6 &&
     hasAmmo &&
     hasBattery &&
     (def.damage || 0) > 0 &&
@@ -2291,20 +2291,20 @@ export function isPrimaryReady(unit, state, uiState = {}) {
 
   // Non-smoke meaningful special abilities (EW, recon/sigint, supply, cargo unload, engineer)
   const ab = def.abilities || [];
-  if (ab.includes('jam_drones') && !unit.ewActive && rawAp >= 1 && hasBattery) {
+  if (ab.includes('jam_drones') && !unit.ewActive && getUtilityAp(unit) >= GAME_CONSTANTS.EW_AP_COST && hasBattery) {
     return true;
   }
   if (
     (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
-    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
+    getUtilityAp(unit) >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
     hasBattery
   ) {
     return true;
   }
-  if (unit.typeId === 'supply_truck' && (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0 && rawAp >= 1) {
+  if (unit.typeId === 'supply_truck' && (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0 && getUtilityAp(unit) >= GAME_CONSTANTS.RESUPPLY_AP_COST) {
     return true;
   }
-  if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && rawAp >= 1) {
+  if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && getUtilityAp(unit) >= 1) {
     return true;
   }
   if (
@@ -2334,7 +2334,7 @@ export function isPrimaryReady(unit, state, uiState = {}) {
   // FPV strike drones (`fpv`, `fpv_fiber`) with remaining AP >= 1 & reachable reposition tiles stay in auto-switch cycle;
   // other squads remain in Round 1 while AP >= 2 & reachable tiles exist.
   const minMovePrimaryAp = (unit.typeId === 'fpv' || unit.typeId === 'fpv_fiber') ? 1 : 2;
-  if (rawAp < minMovePrimaryAp - 1e-6) return false;
+  if (getAvailableMoveAp(unit) < minMovePrimaryAp - 1e-6) return false;
   const moves = MapEngine.getReachableTiles(state, unit) || [];
   return moves.length > 0;
 }
@@ -2367,7 +2367,7 @@ export function isVehicle1ApTrappedUnderFire(state, unit) {
   const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
   const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
   const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
-  if (!hasFired && rawAp >= fireApCost - 1e-6 && hasAmmo && hasBattery && (def.damage || 0) > 0 && (def.range || 0) > 0) {
+  if (!hasFired && getUtilityAp(unit) >= fireApCost - 1e-6 && hasAmmo && hasBattery && (def.damage || 0) > 0 && (def.range || 0) > 0) {
     const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
     if (targets.length > 0) return false;
   }
@@ -2379,7 +2379,7 @@ export function isVehicle1ApTrappedUnderFire(state, unit) {
     (ab.includes('smoke') || unit.typeId === 'apc' || unit.typeId === 'tnk' || unit.typeId === 'ifv') &&
     (unit.smokeCharges || 0) > 0 &&
     (unit.smokeCooldown || 0) <= 0 &&
-    rawAp >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6
+    getUtilityAp(unit) >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6
   ) {
     return false;
   }
@@ -2458,133 +2458,7 @@ export function hasMeaningfulActions(arg1, arg2, uiState = {}) {
 
   if (!state || state.over || state.activeTeam !== 'player') return false;
   if (!unit || !unit.alive || unit.team !== 'player' || unit.embarkedInId != null) return false;
-  const def = getUnitType(unit.typeId);
-  if (!def || def.staticObj) return false;
-
-  const rawAp = unit.ap || 0;
-  if (rawAp <= 0) return false;
-  if (isVehicle1ApTrappedUnderFire(state, unit)) return false;
-
-  // 1. At least one reachable move tile
-  const moves = MapEngine.getReachableTiles(state, unit, { includePath: false });
-  if (moves.length > 0) return true;
-  if (def.maxMoveAp != null && unit.typeId !== 'ew' && unit.typeId !== 'rer_station' &&
-      !unit.critWounded && !unit.ambushPosture && !uiState?.heldUnitIds?.has?.(unit.uid) &&
-      UnitManager.canUnitActivateDefend(state, unit)) return true;
-
-  // 2. At least one valid fire target right now
-  const fireApCost = def.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST ?? 2;
-  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
-  const hasBattery = unit.maxBattery == null || (unit.battery || 0) > 0;
-  const hasFired = Boolean(unit.acted || unit.attacked);
-  if (
-    !hasFired &&
-    rawAp >= fireApCost - 1e-6 &&
-    hasAmmo &&
-    hasBattery &&
-    (def.damage || 0) > 0 &&
-    (def.range || 0) > 0
-  ) {
-    const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
-    if (targets.length > 0) return true;
-  }
-
-  // 3. Active skills & consumables
-  // 3a. Infantry field dressing / idle recovery (`fieldDressingsLeft > 0` & `hp < maxHp`) or truck field repair
-  const idlePrev = previewIdleRecovery(unit, state);
-  if (idlePrev?.eligible) return true;
-  if (
-    ['inf', 'ass', 'par', 'eng', 'atg'].includes(unit.typeId) &&
-    (unit.fieldDressingsLeft || 0) > 0 &&
-    (unit.hp || 0) < (unit.maxHp || 1) &&
-    !unit.moved &&
-    !hasFired
-  ) {
-    return true;
-  }
-
-  // 3b. Smoke screen (1 AP, !acted, cooldown 0, charges > 0)
-  if (
-    (unit.typeId === 'mor' || unit.typeId === 'inf' || unit.typeId === 'ass') &&
-    !hasFired &&
-    getUtilityAp(unit) >= (GAME_CONSTANTS.SMOKE_AP_COST || 1) - 1e-6 &&
-    (unit.smokeCooldown || 0) <= 0 &&
-    (unit.smokeCharges == null || unit.smokeCharges > 0)
-  ) {
-    return true;
-  }
-
-  // 3c. Ambush deferral [W]
-  if (canDeferToAmbushTact4(state, unit, uiState?.tactState)) {
-    return true;
-  }
-
-  const ab = def.abilities || [];
-
-  // 3d. EW dome activation
-  if (ab.includes('jam_drones') && !hasFired && !unit.ewActive && rawAp >= GAME_CONSTANTS.EW_AP_COST && hasBattery) {
-    return true;
-  }
-
-  // 3e. Recon / SIGINT scan
-  if (
-    !hasFired &&
-    (ab.includes('recon_drone') || ab.includes('global_recon') || ab.includes('sigint_scan')) &&
-    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6 &&
-    hasBattery
-  ) {
-    return true;
-  }
-
-  // 3f. Supply truck resupply or repair of adjacent/in-radius ally
-  if (
-    unit.typeId === 'supply_truck' &&
-    rawAp >= (GAME_CONSTANTS.RESUPPLY_AP_COST || 1) - 1e-6 &&
-    (unit.supplyPool ?? unit.resupplyCharges ?? 0) > 0
-  ) {
-    const supR = Math.max(2, def.supplyRadius || GAME_CONSTANTS.TRUCK_RESUPPLY_RADIUS || 2);
-    const allies = getAliveUnits(state, 'player');
-    for (let i = 0; i < allies.length; i++) {
-      const a = allies[i];
-      if (!a || !a.alive || a.uid === unit.uid || a.typeId === 'supply_truck') continue;
-      if (Math.abs(a.x - unit.x) + Math.abs(a.y - unit.y) > supR) continue;
-      const needsAmmo = a.maxAmmo != null && (a.ammo ?? a.maxAmmo) < a.maxAmmo;
-      const needsBat = a.maxBattery != null && (a.battery ?? a.maxBattery) < a.maxBattery;
-      const needsHp = (a.hp || 0) < (a.maxHp || 1);
-      if (needsAmmo || needsBat || needsHp || a.inSupply === false) return true;
-    }
-  }
-
-  // 3g. Cargo unload
-  if (Array.isArray(unit.cargoIds) && unit.cargoIds.length > 0 && rawAp >= 1 - 1e-6) {
-    return true;
-  }
-
-  // 3h. Engineer / sapper / repair abilities
-  if (
-    ab.includes('lay_mine') ||
-    ab.includes('clear_mine') ||
-    ab.includes('build_trench') ||
-    ab.includes('build_bunker') ||
-    ab.includes('repair_unit')
-  ) {
-    const barSpecs = buildCenterAbilityBarSpecs(state, unit, {
-      ...uiState,
-      tactState: { enabled: false }
-    });
-    const hasActiveEngSkill = barSpecs.some(
-      (sp) =>
-        !sp.disabled &&
-        !sp.isHoldBtn &&
-        !sp.isStatusOnly &&
-        sp.id !== 'fire_mode' &&
-        sp.id !== 'fpv_launch' &&
-        sp.id !== 'drill_entrench'
-    );
-    if (hasActiveEngSkill) return true;
-  }
-
-  return false;
+  return !uiState?.heldUnitIds?.has?.(unit.uid) && CombatSystem.hasAnyAvailableAction(state, unit);
 }
 
 /**
@@ -2600,7 +2474,7 @@ export function canUnitUseWeaponSlot(state, unit, weaponMode = 'mg') {
   if (!unit || !unit.alive || unit.critWounded) {
     return { ok: false, cost, reason: 'unavailable', left: 0 };
   }
-  const ap = Math.max(0, Number(unit.ap) || 0);
+  const ap = getUtilityAp(unit);
   const left = Math.max(0, Math.floor(ap + 1e-6));
   if (unit.acted || unit.attacked) {
     return { ok: false, cost, reason: 'already_acted', left };
@@ -2648,10 +2522,10 @@ export function getAttackDenialReason(state, attacker, tx, ty, preview = null, w
       adviceKey: 'click.already_acted_a'
     };
   }
-  if ((attacker?.ap || 0) < fireApCost - 1e-6 || rk === 'fail.no_ap') {
+  if ((getUtilityAp(attacker)) < fireApCost - 1e-6 || rk === 'fail.no_ap') {
     return {
       reason: 'no_ap',
-      reasonParams: { need: fireApCost, left: Math.max(0, Math.floor(attacker?.ap || 0)) },
+      reasonParams: { need: fireApCost, left: Math.max(0, Math.floor(getUtilityAp(attacker))) },
       titleKey: 'click.no_ap_fire_t',
       adviceKey: 'click.no_ap_fire_a'
     };
@@ -2775,7 +2649,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
   const hasRemainingStep = movesAll.length > 0;
   const canMove = movesAll.length > 0;
   let canAttack = false;
-  if (!unit.acted && rawAp >= (GAME_CONSTANTS.ATTACK_AP_COST || 2)) {
+  if (!unit.acted && getUtilityAp(unit) >= (GAME_CONSTANTS.ATTACK_AP_COST || 2)) {
     const targets = CombatSystem.getValidAttackTargets(state, unit) || [];
     canAttack = targets.length > 0;
   }
@@ -2784,11 +2658,11 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
   const canReconAct = Boolean(
     isReconUnit &&
     !unit.acted &&
-    rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6 &&
+    getUtilityAp(unit) >= (GAME_CONSTANTS.RECON_AP_COST || 1) - 1e-6 &&
     (unit.battery == null || unit.battery > 0) &&
     (unit.ammo == null || unit.ammo > 0)
   );
-  const hasAvailableActions = Boolean(canMove || canAttack || canReconAct);
+  const hasAvailableActions = hasMeaningfulActions(state,unit,uiState);
 
   // RC4.2 Strict AP > 0 Focus Retention:
   // Auto-switch to the next squad triggers ONLY when `ap === 0` OR no actionable move/attack/recon remains!
@@ -2797,7 +2671,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
   const hasFired = Boolean(unit.acted || unit.attacked);
   const trapped1ApVeh = isVehicle1ApTrappedUnderFire(state, unit);
   const keepHonest1ApFocus = Boolean(
-    isGroundCombatSquad &&
+    isGroundCombatSquad && hasAvailableActions &&
     rawAp >= 1 - 1e-6 &&
     !trapped1ApVeh &&
     (uiState?.afterMove === true || !hasFired) &&
@@ -2811,7 +2685,7 @@ export function evaluateUnitAutoSwitchEligibility(state, unit, uiState = {}) {
   // RC4.4 Strict Recon Drone AP > 0 Focus Retention:
   // After moving or scanning (1 AP), while Recon Drone still has ap > 0, NEVER auto-switch away!
   // When ap === 0, focus releases cleanly to the next squad.
-  const keepReconApFocus = Boolean(isReconUnit && rawAp > 1e-6);
+  const keepReconApFocus = Boolean(isReconUnit && hasAvailableActions);
 
   // Auto-switch ONLY when AP is exhausted (`rawAp <= 0`) OR no available actions remain (or trapped 1-AP vehicle)!
   const canAutoSwitch =
@@ -3139,9 +3013,15 @@ export function computeAttackRangeGrid(state, unit, fromPos = null, opts = null)
     return Boolean(en.spotted || (!isFogged && en.concealedFor?.player !== true));
   });
 
-  const hasAmmo = unit.maxAmmo == null || (unit.ammo || 0) > 0;
+  const reqCombatAp = getWeaponActionApCost(state, unit, wpnOpts?.weaponMode || 'mg');
+  const hasCombatAp = getUtilityAp(unit) >= reqCombatAp - 1e-6;
+  const hasAmmo = wpnOpts?.weaponMode === 'rpg'
+    ? (unit.maxRpgAmmo == null || (unit.rpgAmmo ?? 0) > 0)
+    : wpnOpts?.weaponMode === 'grenade'
+      ? (unit.maxGrenadeAmmo == null || (unit.grenadeAmmo ?? 0) > 0)
+      : (unit.maxAmmo == null || (unit.ammo || 0) > 0);
   const reachableEnemies = [];
-  if (hasAmmo) {
+  if (hasAmmo && hasCombatAp) {
     for (const en of visibleEnemies) {
       const d = Math.abs(en.x - ox) + Math.abs(en.y - oy);
       if (d < minRange || d > maxRange) continue;
@@ -4599,7 +4479,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
   // ── B. PER-UNIT ACTIONS WITHIN CURRENT TACT (Two-Pass: Pass 1 = Combat/Recon/Smoke/Eng; Pass 2 = Ordered Combined-Arms Movement) ──
   const readyFpvOrAtgmInTact2 = currentTact === 2
-    ? allies.filter((u) => !u.acted && (u.ap || 0) >= 1 && (u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'atg'))
+    ? allies.filter((u) => !u.acted && getUtilityAp(u) >= 2 && (u.typeId === 'fpv_fiber' || u.typeId === 'fpv' || u.typeId === 'atg'))
     : [];
   const desiredAmbushReserve = dId === 'drone_ambush' ? 2 : 1;
   // `allies` is already ordered by combined-arms priority from `aSnap.allAllies`!
@@ -4733,7 +4613,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     if (
       !u.acted &&
       (ab.includes('recon_drone') || ab.includes('global_recon')) &&
-      rawAp >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
+      getUtilityAp(unit) >= (GAME_CONSTANTS.RECON_AP_COST || 1) &&
       (u.battery == null || u.battery > 0)
     ) {
       const unspottedArmor = visibleEnemies.find((e) => !e.spotted && ['tnk', 'apc', 'ifv', 'ew', 'mrl'].includes(e.typeId));
@@ -4904,7 +4784,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
             const ad = Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y);
             if (ad <= aoeRad) {
               splashAlly = true;
-              if (eInBldg && al.typeId === 'ass' && !al.acted && (al.ap || 0) >= 2 && (al.ammo == null || al.ammo > 0)) {
+              if (eInBldg && al.typeId === 'ass' && !al.acted && getUtilityAp(al) >= 2 && (al.ammo == null || al.ammo > 0)) {
                 assAtDoorway = true;
               }
               break;
@@ -4918,7 +4798,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
           // Once a building garrison is already suppressed and an Assault squad is closing in (<=3 tiles), shift mortar fire to unsuppressed targets!
           if (eInBldg && enemy.suppressed) {
             const assClosing = allAllies.some(
-              (al) => al.typeId === 'ass' && !al.acted && (al.ap || 0) >= 2 && (al.ammo == null || al.ammo > 0) && Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y) <= 3
+              (al) => al.typeId === 'ass' && !al.acted && getUtilityAp(al) >= 2 && (al.ammo == null || al.ammo > 0) && Math.abs(al.x - enemy.x) + Math.abs(al.y - enemy.y) <= 3
             );
             if (assClosing) roleBase -= 180;
           }
@@ -4936,7 +4816,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
         const distShot = Math.abs(u.x - enemy.x) + Math.abs(u.y - enemy.y);
         if (pv.isUrbanBreach) {
           sc += 18000 + (willKill ? 6000 : 0) + (enemy.suppressed ? 2000 : 0);
-        } else if (u.typeId === 'ass' && eInBldg && distShot > 1 && !alreadyMoved && rawAp >= 3) {
+        } else if (u.typeId === 'ass' && eInBldg && distShot > 1 && !alreadyMoved && getAvailableMoveAp(u) >= 1 && getUtilityAp(u) >= 2) {
           // Don't waste `ass` turn shooting into 70% concrete from dist===2 when it can step adjacent & breach with grenades!
           sc = Math.min(sc, 145);
         }
@@ -4994,7 +4874,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
             }
           }
           const nearbyVanguard = vanguardSquads.filter(
-            (v) => !v.moved && (v.ap || 0) >= 2 && Math.abs(v.x - ow.x) + Math.abs(v.y - ow.y) <= 5 && !MapEngine.isArmorShieldedAt(state, v, v.x, v.y)
+            (v) => !v.moved && getAvailableMoveAp(v) >= 2 && Math.abs(v.x - ow.x) + Math.abs(v.y - ow.y) <= 5 && !MapEngine.isArmorShieldedAt(state, v, v.x, v.y)
           ).length;
           if (nearbyVanguard === 0) continue;
           for (const sp of candidateSpots) {
@@ -5021,7 +4901,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
     }
 
     // B3. Sapper Engineer Actions in Tact 3 (`engineer_disarm` ahead of armor FIRST, `engineer_mine` <= 3 cap, `engineer_trench` only with >1 mobile enemies)
-    if (ab.includes('clear_mine') && rawAp >= (GAME_CONSTANTS.DISARM_MINE_AP_COST || 1)) {
+    if (ab.includes('clear_mine') && getUtilityAp(u) >= (GAME_CONSTANTS.DISARM_MINE_AP_COST || 1)) {
       for (const [dx, dy] of [[0, 0], [0, -1], [1, 0], [-1, 0], [0, 1]]) {
         const mx = u.x + dx;
         const my = u.y + dy;
@@ -5053,7 +4933,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       mineAxis.miningAllowed &&
       enemyMobileUnits.length > 2 &&
       !(visibleMobileEnemies.length === 0 && (state.turn || 1) >= 7) &&
-      rawAp >= (GAME_CONSTANTS.LAY_MINE_AP_COST || 2) &&
+      getUtilityAp(u) >= (GAME_CONSTANTS.LAY_MINE_AP_COST || 2) &&
       !isExposedOpenNearUnsuppressed(u.x, u.y, 3)
     ) {
       const mineDirs = [[0, -1], [1, 0], [-1, 0], [0, 1]];
@@ -5081,7 +4961,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       ab.includes('build_trench') &&
       mineAxis.enemyMobileGroundCount > 1 &&
       !u.acted &&
-      rawAp >= (GAME_CONSTANTS.BUILD_TRENCH_AP_COST || 3) &&
+      getUtilityAp(u) >= (GAME_CONSTANTS.BUILD_TRENCH_AP_COST || 3) &&
       (tileHere?.type === 'grass' || tileHere?.type === 'crater') &&
       !isExposedOpenNearUnsuppressed(u.x, u.y, 3) &&
       u.y <= Math.floor((state.height || 14) * 0.68) &&
@@ -5135,7 +5015,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
   }
   const canAssReachBreachQuick = (it) => {
     if (currentTact !== 3 || !hasVisibleCoverEnemy || bestPass1Score >= 14000) return false;
-    if (it.u.typeId !== 'ass' || it.u.acted || it.isDryAmmo || it.rawAp < 3) return false;
+    if (it.u.typeId !== 'ass' || it.u.acted || it.isDryAmmo || getAvailableMoveAp(it.u) < 1 || getUtilityAp(it.u) < 2) return false;
     for (let i = 0; i < coverEnemiesPre.length; i++) {
       const ve = coverEnemiesPre[i];
       if (Math.abs(ve.x - it.u.x) + Math.abs(ve.y - it.u.y) <= 4) return true;
@@ -5206,7 +5086,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       if (
         cm.fromX === u.x &&
         cm.fromY === u.y &&
-        rawAp >= (cm._cost || 0) - 1e-5 &&
+        getAvailableMoveAp(u) >= (cm._cost || 0) - 1e-5 &&
         (!occBitsPre || occBitsPre[cm.toY * mapW0 + cm.toX] === 0)
       ) {
         candidates.push(cm);
@@ -5434,7 +5314,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
 
       // HARD SURVIVABILITY GUARD #2: Infantry & Assault only hold strong cover when they can ACTUALLY fire from cover!
       let isAdjBreachSetup = false;
-      if (breachCoverEnemies && breachCoverEnemies.length > 0 && (rawAp - (Number(m.cost) || 0)) >= atkApReq) {
+      if (breachCoverEnemies && breachCoverEnemies.length > 0 && getUtilityAp(u) >= atkApReq) {
         for (let bi = 0; bi < breachCoverEnemies.length; bi++) {
           const ve = breachCoverEnemies[bi];
           if (Math.abs(ve.x - m.x) + Math.abs(ve.y - m.y) === 1) {
@@ -5516,7 +5396,7 @@ export function evaluateBestAutoMove(state, doctrineId = 'urban_assault', opts =
       const threat = threatMap?.[m.y]?.[m.x] || 0;
       const hasPickup = Array.isArray(state.tacticalPickups) && state.tacticalPickups.length > 0 && Boolean(getPickupAt(state, m.x, m.y));
       // Lazy Move-and-Fire Same Turn check (zero per-tile closure allocation!)
-      const apAfterMove = rawAp - (Number(m.cost) || 0);
+      const apAfterMove = getUtilityAp(u);
       let _cfamCache = -1;
       let mSc = -1e6;
 

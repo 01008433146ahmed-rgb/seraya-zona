@@ -5,6 +5,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 
 const ROOT = process.cwd();
+const SERVE_DIR = fs.existsSync(path.join(ROOT, 'dist', 'index.html')) ? path.resolve(ROOT, 'dist') : ROOT;
 const REFS_DIR = path.resolve(ROOT, '.research/refs');
 fs.mkdirSync(REFS_DIR, { recursive: true });
 
@@ -18,13 +19,15 @@ const MIME = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.woff2': 'font/woff2',
-  '.mp3': 'audio/mpeg'
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.wav': 'audio/wav'
 };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(new URL(req.url, 'http://127.0.0.1').pathname);
-  const file = path.resolve(ROOT, '.' + (url === '/' ? '/index.html' : url));
-  if (!file.startsWith(ROOT + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
+  const file = path.resolve(SERVE_DIR, '.' + (url === '/' ? '/index.html' : url));
+  if (!file.startsWith(SERVE_DIR + path.sep) || !fs.existsSync(file) || !fs.statSync(file).isFile()) {
     res.writeHead(404).end();
     return;
   }
@@ -57,16 +60,17 @@ try {
     }
   });
 
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(`http://127.0.0.1:${port}/?skipIntro=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__gzLoop?.ui, null, { timeout: 60000 });
   const wait = (ms) => page.waitForTimeout(ms);
 
-  // Pin deterministic seed WITHOUT skipping intro flyover so we test the real 2.6s cinematic glide
+  // Pin deterministic seed and explicitly request the flyover so we test the real 2.6s cinematic glide
   await page.evaluate((seed) => {
     const start = __gzLoop.startMatch.bind(__gzLoop);
     __gzLoop.startMatch = (cfg) => start({
       ...cfg,
       rngSeed: seed,
+      forceFlyover: true,
       skipOpsBrief: true,
       skipSeamless: true
     });

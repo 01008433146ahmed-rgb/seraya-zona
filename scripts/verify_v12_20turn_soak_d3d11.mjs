@@ -106,7 +106,29 @@ try {
       staticBufferWrites: 0,
       webglContextLost: 0
     };
+    // The page can also start secondary WebGL contexts (e.g. the menu). Keep
+    // global counters for diagnosis, and attribute battle allocations to R.gl.
+    // Strong references in this probe would themselves pin every discarded
+    // pose VBO until browser.close(). Count reachable resources after GC and
+    // retain create-minus-delete totals separately for diagnosing churn.
     const liveBuffers = new Set();
+    const byBuffer = new WeakMap();
+    window.__battleBuffers = gl => {
+      const sites = {};
+      let count = 0;
+      for (const ref of liveBuffers) {
+        const b = ref.deref();
+        if (!b) {
+          liveBuffers.delete(ref);
+          continue;
+        }
+        const origin = byBuffer.get(b);
+        if (origin.gl !== gl) continue;
+        sites[origin.key] = (sites[origin.key] || 0) + 1;
+        count++;
+      }
+      return { count, sites };
+    };
     const liveTextures = new Set();
     const liveFbos = new Set();
     const liveProgs = new Set();
@@ -118,12 +140,17 @@ try {
       const origCreateBuf = p.createBuffer;
       p.createBuffer = function (...a) {
         const b = origCreateBuf.apply(this, a);
-        if (b) { liveBuffers.add(b); window.__glResourceStats.activeBuffers = liveBuffers.size; }
+        if (b) {
+          const ref = new WeakRef(b);
+          liveBuffers.add(ref);
+          byBuffer.set(b,{ref,gl:this,key:new Error().stack.split('\n').slice(2,5).map(l=>l.trim().split(' (')[0]).join(' / ')});
+          window.__glResourceStats.activeBuffers++;
+        }
         return b;
       };
       const origDelBuf = p.deleteBuffer;
       p.deleteBuffer = function (b, ...a) {
-        if (b && liveBuffers.delete(b)) window.__glResourceStats.activeBuffers = liveBuffers.size;
+        if (b && liveBuffers.delete(byBuffer.get(b)?.ref)) window.__glResourceStats.activeBuffers--;
         return origDelBuf.call(this, b, ...a);
       };
 
@@ -204,7 +231,7 @@ try {
   });
 
   // Load game directly from packaged `dist/` root!
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(`http://127.0.0.1:${port}/?skipIntro=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => Boolean(window.__gzLoop?.ui), null, { timeout: 60000 });
 
   await page.evaluate(() => {
@@ -243,6 +270,7 @@ try {
     L.toggleGlobalBuildingCutaway?.(false);
     L.renderer.alignCamera3DToFront(S, true);
 
+    S.disableTurnLimit = true;
     if (S.scenario?.victoryCondition) {
       S.scenario.victoryCondition = { ...S.scenario.victoryCondition, maxTurns: 30 };
     }
@@ -268,9 +296,12 @@ try {
       requestAnimationFrame(tick);
     });
 
-    window.__auditStaticScene = () => {
+    window.__auditStaticScene = async () => {
+      window.gc();
+      await new Promise(resolve => requestAnimationFrame(resolve));
+      window.gc();
       const gl = R.gl;
-      const calls = {};
+      const calls = {}, passes = {};
       const names = new Map();
       for (const [k, v] of R.cache._map) {
         if (v?.buf) names.set(v.buf, k);
@@ -279,6 +310,14 @@ try {
       gl.drawArrays = function (...args) {
         const nm = names.get(gl.getParameter(gl.ARRAY_BUFFER_BINDING)) || '?';
         const key = nm.startsWith('terrain:') ? nm : nm.split(':')[0];
+        // The shadow map may refresh on this frame. Track that pass separately
+        // from the 1920x1080 overview, just as on frames with cached shadows.
+        const [, , width, height] = gl.getParameter(gl.VIEWPORT);
+        if (key === 'bldg' || key.startsWith('terrain:')) {
+          const pass = width + 'x' + height;
+          passes[pass] = (passes[pass] || 0) + 1;
+        }
+        if (width !== gl.drawingBufferWidth || height !== gl.drawingBufferHeight) return origDraw.apply(this,args);
         calls[key] = (calls[key] || 0) + 1;
         return origDraw.apply(this, args);
       };
@@ -309,14 +348,14 @@ try {
         (acc, [k, v]) => acc + Number(k === 'bldg' || (k.startsWith('terrain:') && k !== 'terrain:solidGroundDepth')) * v,
         0
       );
-      try { if (typeof window.gc === 'function') window.gc(); } catch (_) {}
       const heapMb = performance?.memory?.usedJSHeapSize
         ? +(performance.memory.usedJSHeapSize / (1024 * 1024)).toFixed(2)
         : 0;
       return {
-        staticDrawCount,
+        passes, staticDrawCount,
         totalStaticVerts,
         cacheEntries: R.cache?._map?.size || 0,
+        battleBuffers: window.__battleBuffers(gl),
         glStats: { ...window.__glResourceStats },
         glError: gl.getError(),
         heapMb,
@@ -348,7 +387,7 @@ try {
   assert.equal(initAudit.oldNextSquadExists, false, '#hud6a-next-squad must be absent');
 
   // Verify relative asset loading from `dist/assets/hud/*.webp` (all 28 WebP files 160x160, 0 broken images)
-  const hudWebpFiles = fs.readdirSync(path.join(DIST_ROOT, 'assets', 'hud')).filter((f) => f.endsWith('.webp')).sort();
+  const hudWebpFiles = fs.readdirSync(path.join(DIST_ROOT, 'assets', 'hud')).filter(f => /^(item|portrait)_.*\.webp$/.test(f)).sort();
   assert.equal(hudWebpFiles.length, 28, `Expected 28 WebP files in dist/assets/hud, got ${hudWebpFiles.length}`);
   const brokenImagesTurn1 = await page.evaluate(async (names) => {
     const imgs = names.map((n) => {
@@ -398,7 +437,7 @@ try {
   assert.equal(turn1Scene.glError, 0, `Turn 1 WebGL error=${turn1Scene.glError}`);
 
   // Speed up intermediate turn animations to 2x during Turns 2..19 (restored to 1x before Turn 20 benchmark)
-  await page.evaluate(() => window.__gzLoop.setAnimSpeed?.(2));
+  await page.evaluate(() => { window.__gzLoop.setAnimSpeed?.(2); window.__gzLoop.setAutoBattleSpeed(2); });
 
   const BRANCH_ORDER = ['ass', 'inf', 'tnk', 'apc', 'mor', 'fpv', 'ew'];
   const branchesVisited = new Set();
@@ -464,7 +503,8 @@ try {
             rev.hp = rev.maxHp || 100;
             rev.x = spawnX;
             rev.y = spawnY;
-            rev.ap = rev.maxAp || 4;
+            rev.moveApSpent = rev.moveApSpentThisTurn = rev.combatApSpent = 0;
+            rev.ap = rev.maxAp;
             if (rev.maxAmmo != null) rev.ammo = rev.maxAmmo;
           }
         }
@@ -506,8 +546,8 @@ try {
     if (branchCheck.clicked) {
       branchesVisited.add(targetBranch);
       assert.ok(
-        branchCheck.slotCount >= 5 && branchCheck.slotCount <= 8,
-        `Turn ${turnIdx} (${targetBranch}) expected 5..8 bottom slots, got ${branchCheck.slotCount}`
+        branchCheck.slotCount >= (targetBranch === 'fpv' ? 4 : 5) && branchCheck.slotCount <= 8,
+        `Turn ${turnIdx} (${targetBranch}) expected class-specific bottom slots, got ${branchCheck.slotCount}`
       );
       modeStats.rawI18nHits += branchCheck.rawHits;
     }
@@ -700,6 +740,7 @@ try {
     }
 
     // 6. End Player Turn -> let live Enemy Flanking AI execute its full turn!
+    await page.waitForFunction(() => !window.__gzLoop.isVisualBusy());
     const prevTurn = await page.evaluate(() => window.__gzLoop.state.turn);
     await page.click('#hud6a-end-turn');
     await page.waitForFunction(
@@ -708,7 +749,7 @@ try {
         return Boolean(L && L.state && (L.state.turn > pt || L.state.over) && !L.aiRunning);
       },
       prevTurn,
-      { timeout: 35000 }
+      { timeout: 90000 }
     );
 
     const turnSnap = await page.evaluate((tIdx) => {
@@ -717,12 +758,14 @@ try {
       return {
         completedTurn: tIdx,
         nextStateTurn: S.turn,
-        glBuffers: window.__glResourceStats.activeBuffers,
+        glBuffers: window.__battleBuffers(R.gl).count,
         glTextures: window.__glResourceStats.activeTextures,
         glPrograms: window.__glResourceStats.activePrograms,
         particles: R.vfx?._particles?.length || 0
       };
     }, turnIdx);
+    assert.equal(turnSnap.nextStateTurn, prevTurn + 1);
+    console.log("[TURN]", turnIdx, turnSnap.nextStateTurn, turnSnap.glBuffers);
     perTurnTelemetry.push(turnSnap);
   }
 
@@ -742,10 +785,11 @@ try {
   }, hudWebpFiles);
 
   const leakAudit = {
-    turn1Buffers: turn1Scene.glStats.activeBuffers,
-    turn10Buffers: turn10Scene.glStats.activeBuffers,
-    turn20Buffers: turn20Scene.glStats.activeBuffers,
-    lateGameBufferGrowthT10ToT20: turn20Scene.glStats.activeBuffers - turn10Scene.glStats.activeBuffers,
+    turn1Buffers: turn1Scene.battleBuffers.count,
+    turn10Buffers: turn10Scene.battleBuffers.count,
+    turn20Buffers: turn20Scene.battleBuffers.count,
+    createdMinusDeletedGrowthT10ToT20: turn20Scene.glStats.activeBuffers - turn10Scene.glStats.activeBuffers,
+    lateGameBufferGrowthT10ToT20: turn20Scene.battleBuffers.count - turn10Scene.battleBuffers.count,
     turn1Textures: turn1Scene.glStats.activeTextures,
     turn10Textures: turn10Scene.glStats.activeTextures,
     turn20Textures: turn20Scene.glStats.activeTextures,

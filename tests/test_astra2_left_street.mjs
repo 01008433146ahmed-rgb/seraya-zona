@@ -63,7 +63,7 @@ for (const x of [0, 1, 5, 15, 16, 17]) {
   if (x !== 0) {
     assert.equal(shot().reasonKey, 'fail.no_los');
     for (const y of [9, 8]) {
-      Object.assign(squad, { x, y: 11, ap: squad.maxAp, acted: false, attacked: false, rpgAmmo: 2 });
+      Object.assign(squad, { x, y: 11, ap: squad.maxAp, combatApSpent: 0, acted: false, attacked: false, rpgAmmo: 2 });
       assert.ok(resolveRpgWallBreach(s, squad, x, y).ok);
       assert.ok(!s.grid[y][x].sealedRubble);
       assert.equal(s.elevation[y][x], 0);

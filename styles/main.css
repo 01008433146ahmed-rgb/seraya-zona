@@ -22256,3 +22256,66 @@ button, select {
   background-color: rgba(24, 32, 38, 0.84) !important;
   color: #ffffff !important;
 }
+
+/* Command controls share one frame and a stable hit area across both languages. */
+#hud-6a #hud6a-ai-bar {
+  flex-flow: row nowrap;
+  height: 34px;
+  padding: 0 6px;
+  gap: 0;
+  background: rgba(12,16,20,.56);
+  backdrop-filter: none;
+  white-space: nowrap;
+}
+#hud-6a #hud6a-ai-bar::before, #hud-6a #hud6a-ai-bar::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  border: solid #f0f3f3;
+  pointer-events: none;
+}
+#hud-6a #hud6a-ai-bar::before { left: 0; border-width: 1px 0 1px 1px; }
+#hud-6a #hud6a-ai-bar::after { right: 0; border-width: 1px 1px 1px 0; }
+#hud-6a #hud6a-ai-bar :is(button,#hud6a-turn-status) {
+  background: transparent !important;
+  display: inline-flex !important;
+  flex: none;
+  margin: 0;
+  padding: 0 11px;
+  font-size: 11px;
+  height: 28px;
+}
+#hud-6a #hud6a-ai-bar button:focus-visible { outline: 1px solid #f0cd79; }
+#hud-6a #hud6a-ai-bar button:not(:disabled):hover { background: #a6b5bc35 !important; }
+#hud-6a #hud6a-ai-bar button:is(#hud6a-autobattle-btn,#hud6a-auto-turn).is-active {
+  background: #71662fcc !important;
+  color: #ffe195 !important;
+  opacity: 1;
+}
+#hud-6a #hud6a-ai-bar #hud6a-autobattle-btn.is-active svg { display: none !important; }
+#hud-6a #hud6a-ai-bar #hud6a-autobattle-btn.is-active::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  margin-right: 5px;
+  background: currentColor;
+}
+#hud-6a #hud6a-ai-bar #hud6a-autobattle-btn { order: 4; min-width: 100px; }
+#hud-6a #hud6a-ai-bar #hud6a-auto-turn { order: 5; }
+#hud-6a #hud6a-ai-bar #hud6a-doctrine { order: 6; min-width: 100px; }
+#hud-6a #hud6a-ai-bar #hud6a-tempo { order: 7; font-size: 13px; }
+#hud-6a #hud6a-ai-bar #hud6a-lang { order: 8; }
+#hud-6a #hud6a-auto-status {
+  order: 9;
+  border-left: 1px solid #aab4b766;
+  padding: 0 12px;
+  font: 700 11px/20px Arial,sans-serif;
+  letter-spacing: .04em;
+  color: #f5d590;
+}
+@media (max-width: 1440px) {
+  #hud-6a #hud6a-auto-status { position: absolute; left: 182px; top: 42px; background: var(--smoke); }
+  #hud-6a #hud6a-ai-bar :is(button,#hud6a-turn-status) { padding: 0 7px; font-size: 10px; }
+}

@@ -19,7 +19,7 @@ import {
   getUnitDrillPips,
   getUnitType,
   getWeaponApCost,
-  getUtilityAp,
+  getUtilityAp, getAvailableCombatAp, spendCombatAp, finishActivation,
   getCombatDifficulty,
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
@@ -35,7 +35,8 @@ import {
   getUnitAt,
   getAliveUnits,
   addSummaryEvent,
-  evaluateSecondaryObjective
+  evaluateSecondaryObjective,
+  observeSector
 } from './state.js';
 import { MapEngine } from './map.js';
 import { UnitManager } from './units.js';
@@ -150,9 +151,9 @@ export function isTileInEnemyEwDome(state, attackerTeam, tx, ty, { visibleOnly =
   return empty;
 }
 
-function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
+export function isEnemyKnownToTeam(state, team, enemy, allowRer = false) {
   if (!enemy || !enemy.alive || enemy.embarkedInId != null) return false;
-  if (enemy.spotted || enemy.ambushRevealed) return true;
+  if (state.fogEnabled === false || enemy.spotted || enemy.ambushRevealed) return true;
   if (allowRer && (hasRerDetectionAt(state, team, enemy.x, enemy.y) || hasCbSignatureAt(state, team, enemy.x, enemy.y))) {
     return true;
   }
@@ -314,7 +315,7 @@ export function computeVehicleHitArc(attacker, target, tx, ty) {
 
 export function isTileSpottedForTeam(state, team, tx, ty) {
   if (!state || !isInBounds(state, tx, ty)) return false;
-  if (hasCbSignatureAt(state, team, tx, ty)) return true;
+  if (state.fogEnabled === false || hasCbSignatureAt(state, team, tx, ty)) return true;
   const target = getUnitAt(state, tx, ty);
   const teamFog = getFogGrid(state, team);
   const fogRevealed = Array.isArray(teamFog) ? teamFog[ty]?.[tx] === 0 : true;
@@ -416,7 +417,7 @@ function applyDamageToUnit(state, attacker, target, amount, warheadDef, suppress
       target.critWoundTurns = 2;
       target.bleeding = false;
       target.bleedDamage = 0;
-      target.ap = 0;
+      finishActivation(target);
       target.acted = true;
       target.moved = true;
       target.status = 'immobilized';
@@ -1030,11 +1031,11 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
     };
   }
   const shotCost = getWeaponApCost(attacker, opts?.weaponMode);
-  if (attacker.ap < shotCost) {
+  if (getAvailableCombatAp(attacker) < shotCost) {
     return {
       ...invalidBase,
       reasonKey: 'fail.no_ap',
-      reasonParams: { cur: attacker.ap, need: shotCost }
+      reasonParams: { cur: getAvailableCombatAp(attacker), need: shotCost }
     };
   }
   if (opts?.weaponMode === 'grenade') {
@@ -1769,13 +1770,39 @@ export function previewAttack(state, attacker, tx, ty, opts = null) {
  * @param {object} attacker
  * @returns {Array<{ x: number, y: number, targetId: string|number|null, preview: object }>}
  */
+export function hasAnyAvailableAction(state, unit) {
+  const def = getUnitType(unit?.typeId);
+  if (!state || state.over || !def || def.staticObj || !unit.alive || unit.hp <= 0 ||
+      unit.critWounded || unit.embarkedInId != null || unit.ambushPosture) return false;
+  if (UnitManager.canUnitActivateDefend(state, unit) || UnitManager.canUseMedkit(unit)) return true;
+  if (MapEngine.getRemainingMoveApBudget(unit) > 0) {
+    const { moves, swaps } = UnitManager.getMovementOptions(state, unit);
+    if (moves.length || swaps.length) return true;
+  }
+  const left = getAvailableCombatAp(unit);
+  if (left < 1 || unit.acted || unit.battery === 0 || unit.deployCooldownLeft > 0 || unit.cooldown > 0) return false;
+  if (canUseSmoke(state, unit) || canUseFlare(state, unit)) return true;
+  if (unit.typeId === 'ew') return !unit.ewActive && left >= GAME_CONSTANTS.EW_AP_COST;
+  if (def.abilities.some(a => a === 'recon_drone' || a === 'global_recon' || a === 'sigint_scan')) {
+    return left >= GAME_CONSTANTS.RECON_AP_COST && !isUnitJammedByEnemyEw(state, unit).jammed &&
+      Boolean(getFogGrid(state, unit.team)?.some(row => row.includes(1)));
+  }
+  if (left < getWeaponApCost() || unit.attacked) return false;
+  return getValidAttackTargets(state, unit).some(({targetId, preview}) => {
+    const target = getUnitById(state, targetId);
+    return target && isEnemyKnownToTeam(state, unit.team, target) &&
+      (unit.typeId !== 'fpv' || !preview.ewJamChance);
+  });
+}
+
 export function getValidAttackTargets(state, attacker, opts = null) {
   if (!state || !attacker || !attacker.alive) return [];
   const unitType = getTypeDef(attacker);
   if (!unitType || unitType.damage <= 0 || unitType.range <= 0) return [];
-  if (attacker.acted || attacker.ap < getWeaponApCost(attacker, opts?.weaponMode)) return [];
+  if (attacker.acted || getAvailableCombatAp(attacker) < getWeaponApCost(attacker, opts?.weaponMode)) return [];
   if ((attacker.deployCooldownLeft || 0) > 0) return [];
-  if (attacker.ammo !== null && attacker.ammo !== undefined && attacker.ammo <= 0) return [];
+  const ammo = opts?.weaponMode === 'rpg' ? attacker.rpgAmmo : opts?.weaponMode === 'grenade' ? attacker.grenadeAmmo : attacker.ammo;
+  if (ammo != null && ammo <= 0) return [];
   if (attacker.battery !== null && attacker.battery !== undefined && attacker.battery <= 0) return [];
 
   const fogActive = isFogInitializedForTeam(state, attacker.team, attacker);
@@ -1929,9 +1956,18 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
   const warhead = WARHEADS[unitType.warhead] || WARHEADS.small_arms;
   const attackerUid = getUid(attacker);
 
+  const observer = getOpposingTeam(attacker.team);
+  if (!isEnemyKnownToTeam(state, observer, attacker)) {
+    const fo = state.aiMemory[observer].fireOriginTiles;
+    const prevFo = fo.find(p => p.x === attacker.x && p.y === attacker.y);
+    if (prevFo) prevFo.turn = state.turn;
+    else fo.push({ x: attacker.x, y: attacker.y, turn: state.turn });
+  }
+  if (state.grid[ty][tx].type === 'building') state.aiMemory[attacker.team].clearedRooms[ty * state.width + tx] = true;
+
   // A direct-fire order uses the shot cost and closes firing, leaving unused steps available.
-  const canReposition = unitType.id === 'ass' || unitType.id === 'inf' || unitType.category === 'armor';
-  attacker.ap = canReposition ? Math.max(0, attacker.ap - getWeaponApCost(attacker, opts?.weaponMode)) : 0;
+  spendCombatAp(attacker, getWeaponApCost(attacker, opts?.weaponMode));
+  attacker.attacked = true;
   attacker.acted = true;
   attacker.didActionThisTurn = true;
   UnitManager.trimUnusableFractionalAp?.(state, attacker);
@@ -2427,6 +2463,11 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
   if (supplyTopologyChanged) {
     MapEngine.updateSupplyLines?.(state);
   }
+  if (killedIds.length > 0 && state.aiMemory?.[attacker.team]?.lkpByUnitId) {
+    for (let ki = 0; ki < killedIds.length; ki++) {
+      delete state.aiMemory[attacker.team].lkpByUnitId[killedIds[ki]];
+    }
+  }
   if (killedIds.length > 0 || terrainDegraded || Boolean(unitType.oneShot)) {
     UnitManager.updateRerBearings?.(state);
   UnitManager.syncUnitTacticalStatuses?.(state);
@@ -2465,9 +2506,9 @@ export function resolveAttack(state, attacker, tx, ty, opts = null) {
  */
 export function canRpgBreachTile(state, attacker, tx, ty) {
   if (!state || !attacker || !attacker.alive || attacker.embarkedInId != null) return false;
-  if (attacker.acted || attacker.attacked || (attacker.ap || 0) <= 0) return false;
+  if (attacker.acted || attacker.attacked || getAvailableCombatAp(attacker) < getWeaponApCost(attacker, 'rpg')) return false;
   if (attacker.typeId !== 'ass' && attacker.typeId !== 'atg') return false;
-  if (attacker.typeId === 'ass' && attacker.ap < getWeaponApCost(attacker, 'rpg')) return false;
+  if (attacker.typeId === 'atg' && attacker.ammo === 0) return false;
   if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) <= 0) return false;
   if (!isInBounds(state, tx, ty)) return false;
   const tile = getTile(state, tx, ty);
@@ -2502,8 +2543,8 @@ export function resolveRpgWallBreach(state, attacker, tx, ty) {
   const tile = getTile(state, tx, ty);
   const oldType = tile.type;
 
-  const cost = attacker.typeId === 'ass' ? getWeaponApCost(attacker, 'rpg') : 1;
-  attacker.ap = Math.max(0, attacker.ap - cost);
+  spendCombatAp(attacker, getWeaponApCost(attacker, 'rpg'));
+  if (attacker.typeId === 'atg') attacker.ammo--;
   attacker.acted = true;
   attacker.attacked = true;
   if (attacker.maxRpgAmmo != null && (attacker.rpgAmmo ?? 0) > 0) {
@@ -2579,7 +2620,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
     unitType.abilities?.includes('sigint_scan');
   if (!canRecon) return empty;
 
-  if (unit.acted || unit.ap < GAME_CONSTANTS.RECON_AP_COST) {
+  if (unit.acted || getAvailableCombatAp(unit) < GAME_CONSTANTS.RECON_AP_COST) {
     return { ...empty, reasonKey: 'hud.fired' };
   }
   if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) {
@@ -2593,7 +2634,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
   const unitUid = getUid(unit);
   const events = [];
 
-  unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.RECON_AP_COST);
+  spendCombatAp(unit, GAME_CONSTANTS.RECON_AP_COST);
   unit.acted = true;
   unit.didActionThisTurn = true;
 
@@ -2730,6 +2771,7 @@ export function executeRecon(state, unit, tx = unit?.x, ty = unit?.y) {
 
   UnitManager.updateRerBearings?.(state);
   UnitManager.syncUnitTacticalStatuses?.(state);
+  observeSector(state, unit.team);
 
   return {
     ok: true,
@@ -2755,7 +2797,7 @@ export function activateEw(state, unit) {
   if (!unitType || (!(unitType.ewRadius > 0) && !unitType.abilities?.includes('jam_drones'))) {
     return { ok: false, reasonKey: 'hud.ready', ewZone: null };
   }
-  if (unit.acted || unit.ap < GAME_CONSTANTS.EW_AP_COST) {
+  if (unit.acted || unit.ewActive || unit.cooldown > 0 || unit.deployCooldownLeft > 0 || getAvailableCombatAp(unit) < GAME_CONSTANTS.EW_AP_COST) {
     return { ok: false, reasonKey: 'hud.fired', ewZone: null };
   }
   if (unit.battery !== null && unit.battery !== undefined && unit.battery <= 0) {
@@ -2763,7 +2805,7 @@ export function activateEw(state, unit) {
   }
 
   const unitUid = getUid(unit);
-  unit.ap = Math.max(0, unit.ap - GAME_CONSTANTS.EW_AP_COST);
+  spendCombatAp(unit, GAME_CONSTANTS.EW_AP_COST);
   unit.acted = true;
   unit.didActionThisTurn = true;
   unit.ewActive = true;
@@ -2929,10 +2971,11 @@ export function getTeamHqUnit(state, team) {
  * @param {'player'|'enemy'} team
  * @returns {boolean}
  */
-export function isHqCommsOnline(state, team) {
+export function isHqCommsOnline(state, team, supportId = null) {
   const hq = getTeamHqUnit(state, team);
   if (!hq) return true; // Backward-compatibility for custom states without an hq_bunker
   if (!hq.alive) return false;
+  if (supportId === 'hq_satellite') return hq.hp > 0;
   const threshold = GAME_CONSTANTS.HQ_COMMS_THRESHOLD ?? 0.5;
   return hq.hp >= Math.ceil((hq.maxHp || GAME_CONSTANTS.HQ_BUNKER_HP || 450) * threshold);
 }
@@ -2952,7 +2995,7 @@ export function getHqResupplyTargets(state, team = 'player') {
 export function canUseHqSupport(state, team, supportId) {
   if (!state || state.over) return false;
   if (state.activeTeam !== team) return false;
-  if (!isHqCommsOnline(state, team)) return false;
+  if (!isHqCommsOnline(state, team, supportId)) return false;
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return false;
@@ -2985,7 +3028,7 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   };
 
   if (!state || state.over || !isInBounds(state, tx, ty)) return fail;
-  if (!isHqCommsOnline(state, team)) return { ...fail, reasonKey: 'hq.comms_disrupted' };
+  if (!isHqCommsOnline(state, team, supportId)) return { ...fail, reasonKey: 'hq.comms_disrupted' };
   const def = HQ_SUPPORT[supportId];
   const slot = getHqSlot(state, team, supportId);
   if (!def || !slot) return fail;
@@ -3331,8 +3374,15 @@ export function executeHqSupport(state, team, supportId, tx, ty) {
   MapEngine.updateSupplyLines?.(state);
   UnitManager.updateRerBearings?.(state);
   UnitManager.syncUnitTacticalStatuses?.(state);
+  if (killedIds.length > 0 && state.aiMemory?.[team]?.lkpByUnitId) {
+    for (let ki = 0; ki < killedIds.length; ki++) {
+      delete state.aiMemory[team].lkpByUnitId[killedIds[ki]];
+    }
+  }
   if (supportId !== 'hq_satellite') {
     MapEngine.updateFog?.(state);
+  } else {
+    observeSector(state, team);
   }
   checkVictory(state);
 
@@ -3373,8 +3423,7 @@ export function getUnitRelationships(state, unit) {
 
   // Outgoing offensive links
   const savedActed = unit.acted;
-  const savedAp = unit.ap;
-  const simAttacker = { ...unit, acted: false, ap: Math.max(unit.ap, GAME_CONSTANTS.ATTACK_AP_COST) };
+  const simAttacker = { ...unit, acted: false, combatApSpent: 0 };
   const opposingUnits = getAliveUnits(state, getOpposingTeam(unit.team));
 
   for (const enemy of opposingUnits) {
@@ -3382,7 +3431,7 @@ export function getUnitRelationships(state, unit) {
       continue;
     }
 
-    if (!savedActed && savedAp >= GAME_CONSTANTS.ATTACK_AP_COST) {
+    if (!savedActed && getAvailableCombatAp(unit) >= GAME_CONSTANTS.ATTACK_AP_COST) {
       const outPrev = previewAttack(state, unit, enemy.x, enemy.y);
       if (outPrev.valid && !outPrev.jammed && outPrev.expectedDamage > 0) {
         canKill.push({
@@ -3417,7 +3466,7 @@ export function getUnitRelationships(state, unit) {
     if (enemy.ammo !== null && enemy.ammo !== undefined && enemy.ammo <= 0) continue;
     if (enemy.battery !== null && enemy.battery !== undefined && enemy.battery <= 0) continue;
 
-    const simEnemy = { ...enemy, acted: false, ap: Math.max(enemy.ap, GAME_CONSTANTS.ATTACK_AP_COST) };
+    const simEnemy = { ...enemy, acted: false, combatApSpent: 0 };
     const incPrev = previewAttack(state, simEnemy, unit.x, unit.y);
     if (incPrev.valid && !incPrev.jammed && incPrev.expectedDamage > 0) {
       threatenedBy.push({
@@ -4071,7 +4120,7 @@ export function getFlareRange(state, unit) {
   const def = getTypeDef(unit);
   if (!def || def.staticObj) return null;
   if (def.chassis === 'air_low' || def.chassis === 'air_high' || def.chassis === 'naval') return null;
-  if (unit.typeId === 'supply_truck') return null;
+  if (!['ass','inf','par','eng','mor','atg'].includes(unit.typeId)) return null;
   return { minRange: 1, maxRange: 5 };
 }
 
@@ -4124,7 +4173,7 @@ export function executeFlare(state, unit, tx, ty) {
 
   const radius = GAME_CONSTANTS.FLARE_RADIUS || 2;
   const litTiles = getFlareAffectedTiles(state, tx, ty, radius);
-  unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
+  spendCombatAp(unit, apCost);
   unit.didActionThisTurn = true;
   unit.flareCooldown = GAME_CONSTANTS.FLARE_COOLDOWN || 1;
   if (typeof unit.flareCharges === 'number') {
@@ -4255,7 +4304,7 @@ export function executeSmoke(state, unit, tx, ty) {
     return { ...empty, reasonKey: 'hover.bldg_impassable' };
   }
 
-  unit.ap = Math.max(0, Number((unit.ap - apCost).toFixed(2)));
+  spendCombatAp(unit, apCost);
   unit.acted = true;
   unit.didActionThisTurn = true;
   unit.smokeCooldown = GAME_CONSTANTS.SMOKE_COOLDOWN || 2;
@@ -4517,7 +4566,7 @@ export function scheduleMortarTelegraph(state, mortarUnit, tx, ty) {
       telegraph: null
     };
   }
-  mortarUnit.ap = 0;
+  spendCombatAp(mortarUnit, GAME_CONSTANTS.ATTACK_AP_COST);
   mortarUnit.acted = true;
   mortarUnit.didActionThisTurn = true;
   if (mortarUnit.ammo !== null && mortarUnit.ammo !== undefined) {
@@ -4647,7 +4696,7 @@ export const CombatSystem = Object.freeze({
   canKnifeCutFiber,
   canRpgBreachTile,
   resolveRpgWallBreach,
-  getValidAttackTargets,
+  getValidAttackTargets, hasAnyAvailableAction, isEnemyKnownToTeam,
   getPriorityTarget,
   resolveAttack,
   getSmokeRange,

@@ -258,8 +258,6 @@ function _applyPickupReward(state, unit, pickup) {
     if (unit.maxAmmo != null) unit.ammo = unit.maxAmmo;
     if (unit.maxBattery != null) unit.battery = unit.maxBattery;
     if (unit.status === 'out_of_supply') unit.status = 'combat_ready';
-    unit.acted = false;
-    unit.ap = (unit.ap || 0) + 1;
   } else if (typeId === 'atgm_cache') {
     equipUnitArtifact(state, unit.uid, 'atgm_cache');
     unit.drill = Math.max(unit.drill || 0, 35);
@@ -453,13 +451,8 @@ export function runEnemyCacheCompetition(state) {
       // Use UnitManager-compatible pure state move if no unit occupies it
       if (!getUnitAt(state, bestHit.pickup.x, bestHit.pickup.y)) {
         const mv = UnitManager.moveUnit(state, u, bestHit.pickup.x, bestHit.pickup.y, path);
-        if (!mv?.ok) {
-          u.x = bestHit.pickup.x;
-          u.y = bestHit.pickup.y;
-          u.ap = Math.max(0, (u.ap || 0) - (bestHit.reach.cost || 1));
-          MapEngine.updateFog(state, 'enemy');
-        }
-        const collected = collectPickupsAlongPath(state, u, path);
+        if (!mv?.ok) continue;
+        const collected = collectPickupsAlongPath(state, u, mv.path);
         steps.push({
           unit: u,
           fromX,

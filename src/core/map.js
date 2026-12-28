@@ -15,6 +15,7 @@ import {
   DRILL_CONFIG,
   getUnitDrillPips,
   getUnitType,
+  getAvailableMoveAp,
   unitHasThermal,
   BAKHMUT_TACTICAL_V2,
   BAKHMUT_FLANK_CORRIDORS,
@@ -27,7 +28,7 @@ import {
   getTile,
   getElevation,
   getUnitById,
-  getUnitAt,
+  getUnitAt, observeSector,
   getAliveUnits
 } from './state.js';
 
@@ -1297,6 +1298,11 @@ function buildOccupancyGrid(state, unitTeam, selfUid = null, targetBuf = null) {
   return occ;
 }
 
+export function isCityStreet(state, tile) {
+  return state.scenarioId === 'bakhmut' && !tile.hasBarricade && !tile.sealedRubble &&
+    (tile.type === 'road' || tile.type === 'grass' || tile.type === 'crater' || tile.type === 'bridge');
+}
+
 export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = null) {
   if (!unit || !isInBounds(state, x, y)) return Infinity;
 
@@ -1354,6 +1360,7 @@ export function getMoveCost(state, unit, x, y, occGrid = null, remApOverride = n
     return Infinity;
   }
 
+  if (isCityStreet(state, tile)) return 1;
   if (terrain.isRoad) {
     const roadBase = chassis.isVehicle ? (GAME_CONSTANTS.VEHICLE_ROAD_COST || 1) : chassis.roadCost;
     if (tile.hasBarricade) {
@@ -1410,7 +1417,7 @@ export function getStepCost(state, unit, fromX, fromY, toX, toY, occGrid = null,
   const tile = getTile(state, toX, toY);
   const terrain = tile ? TERRAIN[tile.type] : null;
 
-  if (!chassis || chassis.isAir || chassis.isNaval || terrain?.isRoad || tile?.type === 'building' || tile?.type === 'urban_block') {
+  if (!chassis || chassis.isAir || chassis.isNaval || isCityStreet(state, tile) || terrain?.isRoad || tile?.type === 'building' || tile?.type === 'urban_block') {
     return base;
   }
 
@@ -1535,17 +1542,15 @@ export function isInfantry3ApMoveBudgetUnit(unit) {
   return unit?.typeId === 'ass';
 }
 
-// Combat spends total AP only. The movement cap accumulates across orders, including swaps.
+// Movement restrictions do not consume the combat reserve.
 export function getRemainingMoveApBudget(unit) {
   if (!unit?.alive || unit.status === 'immobilized' || unit.ambushPosture || unit.embarkedInId != null) return 0;
-  const cap = unit.maxMoveAp ?? getUnitType(unit.typeId)?.maxMoveAp ?? unit.maxAp ?? unit.ap;
-  const spent = unit.moveApSpent ?? unit.moveApSpentThisTurn ?? 0;
-  return Math.max(0, Math.min(unit.ap || 0, cap - spent));
+  return getAvailableMoveAp(unit);
 }
 
 /** Dijkstra flood within the remaining movement budget, plus turn-one paradrops. */
 export function getReachableTiles(state, unit, opts = null) {
-  if (!unit || !unit.alive || unit.status === 'immobilized' || unit.ap <= 0) {
+  if (!unit || !unit.alive || unit.status === 'immobilized' || getAvailableMoveAp(unit) <= 0) {
     return [];
   }
   const uType = getUnitType(unit.typeId);
@@ -1586,6 +1591,7 @@ export function getReachableTiles(state, unit, opts = null) {
   const airCost = isAir ? (chassisId === 'air_low' && state.weather === 'fog_wind' ? 1.5 : 1) : 1;
   const vehRoadCost = GAME_CONSTANTS.VEHICLE_ROAD_COST || 1;
   const vehOpenCost = state?.scenarioId === 'bakhmut' ? 2 : (GAME_CONSTANTS.VEHICLE_OPEN_COST || 3);
+  const isBakhmutStreetMap = state?.scenarioId === 'bakhmut';
   const footRoadCost = chassis?.roadCost ?? 1;
   const offroadMult = isWheeled
     ? (weather.wheeledOffroadMult ?? 1.0)
@@ -1634,44 +1640,50 @@ export function getReachableTiles(state, unit, opts = null) {
         stepCost = airCost;
       } else {
         const tile = grid[ny][nx];
-        const terrain = tile ? TERRAIN[tile.type] : null;
-        if (!terrain || tile.sealedRubble) continue;
-        if (isNaval) {
-          if (freezesWater || !terrain.navalPassable) continue;
-          stepCost = terrain.moveCost || 1;
-        } else if (tile.type === 'water') {
-          if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
-          stepCost = terrain.iceMoveCost || 2;
-        } else if (isVehicle) {
-          if (!terrain.vehiclePassable || tile.type === 'building' || tile.type === 'ruins' || tile.type === 'barricade' || tile.hasBarricade || tile.type === 'urban_block' || tile.type === 'bunker' || tile.type === 'trench' || tile.type === 'forest') continue;
-          if (isWheeled && terrain.wheeledPassable === false) continue;
-          if (terrain.isRoad) {
-            stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
-          } else {
-            const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0) + (tile.hasWreck ? 2 : 0)) * offroadMult;
-            const eDiff = (elevGrid[ny][nx] ?? 0) - curElev;
-            stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
-          }
+        if (!tile || tile.sealedRubble) continue;
+        const tt = tile.type;
+        if (!isNaval && isBakhmutStreetMap && !tile.hasBarricade && (tt === 'road' || tt === 'grass' || tt === 'crater' || tt === 'bridge')) {
+          stepCost = 1;
         } else {
-          if (!terrain.footPassable) continue;
-          if (isHeavyMortarCrew && (tile.type === 'building' || tile.type === 'urban_block')) continue;
-          if (terrain.isRoad) {
-            stepCost = tile.hasBarricade
-              ? Math.max(2, footRoadCost + (isHeavyMortarCrew ? 2 : 1))
-              : (footRoadCost + (tile.hasWreck ? 1 : 0));
-          } else {
-            const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost)
-              + (isHeavyMortarCrew ? 1 : 0)
-              + (tile.hasWreck ? 1 : 0);
-            let base = Math.round(rawBase * offroadMult * 100) / 100;
-            if (terrain.heavyClimb) {
-              const remAp = moveBudget - curCost;
-              const minClimb = terrain.footClimbMinAp || 2;
-              if (remAp < minClimb - 1e-4) continue;
-              if (remAp < base) base = Math.round(remAp * 100) / 100;
+          const terrain = TERRAIN[tt];
+          if (!terrain) continue;
+          if (isNaval) {
+            if (freezesWater || !terrain.navalPassable) continue;
+            stepCost = terrain.moveCost || 1;
+          } else if (tt === 'water') {
+            if (!(freezesWater && terrain.icePassableFoot && isFootOrCrew)) continue;
+            stepCost = terrain.iceMoveCost || 2;
+          } else if (isVehicle) {
+            if (!terrain.vehiclePassable || tt === 'building' || tt === 'ruins' || tt === 'barricade' || tile.hasBarricade || tt === 'urban_block' || tt === 'bunker' || tt === 'trench' || tt === 'forest') continue;
+            if (isWheeled && terrain.wheeledPassable === false) continue;
+            if (terrain.isRoad) {
+              stepCost = vehRoadCost + (tile.hasWreck ? 2 : 0);
+            } else {
+              const base = (vehOpenCost + (terrain.vehicleMovePenalty || 0) + (tile.hasWreck ? 2 : 0)) * offroadMult;
+              const eDiff = (elevGrid[ny][nx] ?? 0) - curElev;
+              stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
             }
-            const eDiff = (tile.type === 'building' || tile.type === 'urban_block') ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
-            stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
+          } else {
+            if (!terrain.footPassable) continue;
+            if (isHeavyMortarCrew && (tt === 'building' || tt === 'urban_block')) continue;
+            if (terrain.isRoad) {
+              stepCost = tile.hasBarricade
+                ? Math.max(2, footRoadCost + (isHeavyMortarCrew ? 2 : 1))
+                : (footRoadCost + (tile.hasWreck ? 1 : 0));
+            } else {
+              const rawBase = (terrain.footMoveCost != null ? terrain.footMoveCost : terrain.moveCost)
+                + (isHeavyMortarCrew ? 1 : 0)
+                + (tile.hasWreck ? 1 : 0);
+              let base = Math.round(rawBase * offroadMult * 100) / 100;
+              if (terrain.heavyClimb) {
+                const remAp = moveBudget - curCost;
+                const minClimb = terrain.footClimbMinAp || 2;
+                if (remAp < minClimb - 1e-4) continue;
+                if (remAp < base) base = Math.round(remAp * 100) / 100;
+              }
+              const eDiff = (tt === 'building' || tt === 'urban_block') ? 0 : ((elevGrid[ny][nx] ?? 0) - curElev);
+              stepCost = eDiff > 0 ? base + eDiff * 0.5 : base;
+            }
           }
         }
       }
@@ -3013,6 +3025,7 @@ export function revealArea(state, team, cx, cy, radius, persist = true, source =
       });
     }
   }
+  observeSector(state, team);
 }
 
 /**
@@ -3224,6 +3237,7 @@ export function updateFog(state, onlyTeam = null) {
         }
       }
     }
+    observeSector(state, team);
   }
 }
 
@@ -3372,6 +3386,7 @@ export function updateFogForMovedUnit(state, unit) {
       }
     }
   }
+  observeSector(state, team);
 }
 
 export function updateUnitSupplyQuick(state, unit) {

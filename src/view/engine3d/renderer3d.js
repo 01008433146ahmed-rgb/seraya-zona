@@ -3587,10 +3587,122 @@ export class Renderer3D {
     this._roadMegatexMeta = null;
   }
 
+  _disposeUnitMatsCacheEntry(entry) {
+    if (!entry || !Array.isArray(entry.fusedGroups)) return;
+    for (let i = 0; i < entry.fusedGroups.length; i++) {
+      const fg = entry.fusedGroups[i];
+      if (fg?.vboEntry?.buf && fg.glOwner) {
+        try { fg.glOwner.deleteBuffer(fg.vboEntry.buf); } catch (_) {}
+        this._fusedUnitVboDisposedCount = (this._fusedUnitVboDisposedCount || 0) + 1;
+        this._fusedUnitVboLiveCount = Math.max(0, (this._fusedUnitVboLiveCount || 0) - 1);
+      }
+      if (fg) {
+        fg.vboEntry = null;
+        fg.glOwner = null;
+        fg.gpuCapFloats = 0;
+      }
+    }
+    entry.fusedReady = false;
+  }
+
+  _invalidateUnitWorldMatsEntry(uid) {
+    const entry = this._unitWorldMatsCache?.get?.(uid);
+    if (!entry) return;
+    entry.timeBucket = -999;
+    entry.fusedReady = false;
+    entry.stableFrames = 0;
+  }
+
+  _clearUnitWorldMatsCache(invalidateOnly = false) {
+    if (!this._unitWorldMatsCache) return;
+    if (invalidateOnly) {
+      for (const entry of this._unitWorldMatsCache.values()) {
+        if (!entry) continue;
+        entry.timeBucket = -999;
+        entry.fusedReady = false;
+        entry.stableFrames = 0;
+      }
+      return;
+    }
+    for (const entry of this._unitWorldMatsCache.values()) {
+      this._disposeUnitMatsCacheEntry(entry);
+    }
+    this._unitWorldMatsCache.clear();
+  }
+
+  getFusedUnitVboStats() {
+    let activeEntries = 0;
+    let trackedInCache = 0;
+    if (this._unitWorldMatsCache) {
+      for (const entry of this._unitWorldMatsCache.values()) {
+        if (!entry) continue;
+        activeEntries++;
+        if (Array.isArray(entry.fusedGroups)) {
+          for (let i = 0; i < entry.fusedGroups.length; i++) {
+            if (entry.fusedGroups[i]?.vboEntry?.buf) trackedInCache++;
+          }
+        }
+      }
+    }
+    const created = this._fusedUnitVboCreatedCount || 0;
+    const disposed = this._fusedUnitVboDisposedCount || 0;
+    const live = this._fusedUnitVboLiveCount || 0;
+    return {
+      created,
+      disposed,
+      live,
+      trackedInCache,
+      activeEntries,
+      leaked: Math.max(0, live - trackedInCache)
+    };
+  }
+
+  getRegisteredStaticBatchCount() {
+    const map = this.cache?._map;
+    if (!map) return 0;
+    let count = 0;
+    const staticTerrainKeys = [
+      'terrain:cleanStreets',
+      'terrain:solidGround',
+      'terrain:solidObstacles',
+      'terrain:bldgPlinths',
+      'terrain:instancedRubble',
+      'terrain:po2Fence',
+      'terrain:outskirts76m',
+      'terrain:streetPoles',
+      'terrain:water',
+      'terrain:foliage',
+      'terrain:steppeGrid'
+    ];
+    for (let i = 0; i < staticTerrainKeys.length; i++) {
+      const e = map.get(staticTerrainKeys[i]);
+      if (e && e.count > 0) count++;
+    }
+    const snow = map.get('terrain:snowRim');
+    if (snow && snow.count > 0 && (this._stage3Weather || 'snow') === 'snow') count++;
+    if (Array.isArray(this._buildings)) {
+      for (let i = 0; i < this._buildings.length; i++) {
+        const b = this._buildings[i];
+        if (!b || b.isOutskirts) continue;
+        const cutBuf = b.cutBuf || (b.cutKey ? map.get(b.cutKey) : null);
+        const fullBuf = b.fullBuf || map.get(b.key);
+        if ((fullBuf && fullBuf.count > 0) || (cutBuf && cutBuf.count > 0)) count++;
+      }
+    }
+    const outCutFull = map.get('terrain:outskirtsCuttableFull');
+    if (outCutFull && outCutFull.count > 0 && Array.isArray(this._outskirtsCuttableRecords) && this._outskirtsCuttableRecords.length > 0) {
+      count += (Array.isArray(this._streetFixtures) ? this._streetFixtures.length : 0) + 1;
+    }
+    const grid = map.get('terrain:grid');
+    if (grid && grid.count > 0) count++;
+    return count;
+  }
+
   dispose() {
     this._unbindCanvasHoverGate();
     if (this.flyover) this.flyover.cancel();
     this._disposeRoadMegatexture();
+    this._clearUnitWorldMatsCache(false);
     if (this.cache) this.cache.disposeAll();
     if (this.vfx) this.vfx.dispose();
     if (this.textures) this.textures.dispose();
@@ -7635,7 +7747,7 @@ export class Renderer3D {
     let recoilKickTiles = 0;
     const skipPreFireAim = Boolean(meta.skipProjectiles || meta.preSlewed);
     if (uid != null) {
-      this._unitWorldMatsCache?.delete?.(uid);
+      this._invalidateUnitWorldMatsEntry(uid);
     }
     if (uid != null && fromX != null && toX != null) {
       const liveOri = this._unitWorldOrientation?.get?.(uid);
@@ -18707,6 +18819,10 @@ export class Renderer3D {
    * Smoothly rotate a squad/unit hull toward `targetYaw` over 280-340ms without jerking SquadCam.
    * If the unit is currently marching, queues the turn for the exact frame the march completes.
    */
+  _yawDelta(target, current) {
+    return Math.atan2(Math.sin(target - current), Math.cos(target - current));
+  }
+
   _startHullSlewTo(uid, targetYaw, durationMs = 310) {
     if (uid == null || !Number.isFinite(targetYaw)) return false;
     const activeHull = this._unitHullSlew.get(uid);
@@ -18717,9 +18833,7 @@ export class Renderer3D {
         : this._unitFacingYaw.has(uid)
           ? this._unitFacingYaw.get(uid)
           : Math.PI * 0.5;
-    let hDiff = targetYaw - curYaw;
-    while (hDiff > Math.PI) hDiff -= Math.PI * 2;
-    while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+    const hDiff = this._yawDelta(targetYaw, curYaw);
     if (Math.abs(hDiff) <= 0.1) {
       this._unitHullSlew.delete(uid);
       this._unitFacingYaw.set(uid, targetYaw);
@@ -18752,7 +18866,7 @@ export class Renderer3D {
    */
   slewTurretToward(uid, targetWorldYaw, durationMs = 300) {
     if (uid == null || !Number.isFinite(targetWorldYaw)) return false;
-    this._unitWorldMatsCache?.delete?.(uid);
+    this._invalidateUnitWorldMatsEntry(uid);
     const u = Array.isArray(this._lastState?.units)
       ? this._lastState.units.find((cand) => cand && cand.uid === uid)
       : null;
@@ -18778,9 +18892,7 @@ export class Renderer3D {
               : this._unitFacingYaw.has(uid)
                 ? this._unitFacingYaw.get(uid)
                 : (u?.team === 'enemy' ? -Math.PI * 0.5 : Math.PI * 0.5);
-    let diff = targetWorldYaw - curYaw;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
+    const diff = this._yawDelta(targetWorldYaw, curYaw);
     this._unitAimLock.set(uid, targetWorldYaw);
     this._unitAimYaw.set(uid, targetWorldYaw);
     const dur = Math.abs(diff) > 0.035
@@ -19443,10 +19555,11 @@ export class Renderer3D {
       }
     }
     const tid = unit.typeId || 'inf';
-    // Stage 2.36 (?v=236a): Natural tactical movement tempo (infantry ~840..880 ms/tile, vehicles ~1045..1120 ms/tile)
+    const automated = unit.team === 'enemy' || this._lastUiState?.autoBattleActive;
+    const tempo = automated && this._lastUiState?.autoBattleSpeed === 2 ? 1.8 : 1;
     const speed =
       isAir ? 4.8 :
-      isVeh ? (1.0 / 1.06) :
+      isVeh ? (1.42 * tempo / 1.06) :
       (1.0 / 0.85);
     const initYaw = this._unitFacingYaw.has(unit.uid)
       ? this._unitFacingYaw.get(unit.uid)
@@ -19472,7 +19585,12 @@ export class Renderer3D {
         endWy = rawEy + Math.max(1.25, a1?.y || 1.65);
         hasBuildingEndpoint = true;
       }
-      const swapDurationMs = 900 + 360 * (pts.length - 2);
+      const swapDurationMs = Math.round((900 + 360 * (pts.length - 2)) / (tempo * 1.42));
+      if (isVeh) {
+        this._unitAimLock.delete(unit.uid);
+        this._unitHullSlew.delete(unit.uid);
+        this._unitTurretSlew.delete(unit.uid);
+      }
       const swapAmp = isVeh ? 0.52 : 0.36;
       this._unitMarches.set(unit.uid, {
         path: pts,
@@ -19546,10 +19664,7 @@ export class Renderer3D {
             ? (150 + segCount * 835 + 180)
             : (150 + segCount * 835)
         : (isVeh ? (160 + segCount * 1055) : (150 + segCount * 845));
-    // Stage 2.67 (?v=267a): Keep enemy-turn maneuvers crisp & dynamic (<= 2200 ms) instead of 6.5s slow crawls
-    const durationMs = (unit?.team === 'enemy' && state?.activeTeam === 'enemy')
-      ? Math.min(rawDurationMs, 2200)
-      : rawDurationMs;
+    const durationMs = Math.round(rawDurationMs / (isVeh ? 1.42 : 1) / tempo);
 
     const startSp = storyPlan?.valid ? sampleSplinePoint(storyPlan, 0) : null;
     const seg0YawDirect = pts.length >= 2
@@ -19575,9 +19690,7 @@ export class Renderer3D {
         } else if (this._unitLastHullYaw.has(unit.uid) && this._unitLastTurretYaw.has(unit.uid)) {
           prevWorldTur = this._unitLastHullYaw.get(unit.uid) + this._unitLastTurretYaw.get(unit.uid) + prevBaseTurRad;
         }
-        startTurretRelRadM = prevWorldTur - alignedStartYaw;
-        while (startTurretRelRadM > Math.PI) startTurretRelRadM -= Math.PI * 2;
-        while (startTurretRelRadM < -Math.PI) startTurretRelRadM += Math.PI * 2;
+        startTurretRelRadM = this._yawDelta(prevWorldTur, alignedStartYaw);
       }
       this._unitAimYaw.delete(unit.uid);
       this._unitTurretSlew.delete(unit.uid);
@@ -24201,11 +24314,11 @@ export class Renderer3D {
     this._perfStartup.hasCleanBefore = this.cache._map.has('terrain:cleanStreets');
     this._terrainSig = sig;
     this._allBuildingsUncutReady = false;
-    if (this._unitWorldMatsCache) this._unitWorldMatsCache.clear();
     this._perfStartup.ensureTerrainBuilds = (this._perfStartup.ensureTerrainBuilds || 0) + 1;
     // Preserve per-building cutaway state across same-scenario terrain rebuilds (e.g. RPG wall_breach) so cutaway NEVER resets to 0 mid-frame!
     const prevBuildingCut = new Map();
     const sameScenarioRebuild = this._lastTerrainScenarioId != null && this._lastTerrainScenarioId === (state?.scenarioId || null);
+    this._clearUnitWorldMatsCache(sameScenarioRebuild);
     this._lastTerrainScenarioId = state?.scenarioId || null;
     // Stage 2.66 (?v=266a): Defer offscreen/fogged unit rig GPU pre-warm to after frame 1 so cold battle entry stays crisp (< 450 ms).
     if (!sameScenarioRebuild && Array.isArray(state?.units) && this.cache && this.gl && typeof setTimeout === 'function') {
@@ -27954,19 +28067,20 @@ export class Renderer3D {
         const vboStartVert = cutFullMb.vertexCount, plinthStartVert = cutPlinthMb.vertexCount;
         emit();
         const data = cutFullMb.data;
-        let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity, h = 0;
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
         for (let i = vboStartVert * 11; i < data.length; i += 11) {
           x0 = Math.min(x0, data[i]);
           x1 = Math.max(x1, data[i]);
+          y0 = Math.min(y0, data[i + 1]);
+          y1 = Math.max(y1, data[i + 1]);
           z0 = Math.min(z0, data[i + 2]);
           z1 = Math.max(z1, data[i + 2]);
-          h = Math.max(h, data[i + 1]);
         }
         fixtures.push({
           vboStartVert, vboVertCount: cutFullMb.vertexCount - vboStartVert,
           plinthStartVert, plinthVertCount: cutPlinthMb.vertexCount - plinthStartVert,
-          x: (x0 + x1) / 2, y: h / 2, z: (z0 + z1) / 2,
-          radius: Math.hypot(x1 - x0, z1 - z0, h) / 2
+          x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
+          radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2
         });
       };
       fixture(() => { this._roofLineRange = emitStreetNetwork3D(cutFullMb, cutPlinthMb); });
@@ -36458,9 +36572,7 @@ export class Renderer3D {
           } else {
             wy = march.startWy + (march.endWy - march.startWy) * ease;
           }
-          let dYaw = (march.swapTravelYaw ?? march.curYaw ?? 0) - (march.curYaw ?? 0);
-          while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-          while (dYaw < -Math.PI) dYaw += Math.PI * 2;
+          const dYaw = this._yawDelta((march.swapTravelYaw ?? march.curYaw ?? 0), (march.curYaw ?? 0));
           march.curYaw = (march.curYaw ?? 0) + dYaw * clamp(dtSec * 14.0, 0, 1);
           march.curWx = wx;
           march.curWy = wy;
@@ -37247,8 +37359,11 @@ export class Renderer3D {
             wx = vk.wx;
             wy = vk.wy;
             wz = vk.wz;
-            marchYaw = vk.hullYaw;
-            marchPitch = vk.pitch;
+            // Preserve the signed short arc even when the schedule crosses ±PI.
+            const previous = march.curYaw ?? march.startHullYaw;
+            const dYaw = this._yawDelta(vk.hullYaw,previous);
+            marchYaw = previous + (fullU >= 1 ? dYaw : clamp(dYaw,-dtSec*15,dtSec*15));
+            marchPitch = vk.pitch + 0.021 * (Math.exp(-fullU*18) - Math.exp((fullU-1)*18));
             marchRoll = vk.roll;
             marchBarrelPitch = vk.barrelPitch;
             marchDeployProgress = vk.deployProgress;
@@ -37371,7 +37486,8 @@ export class Renderer3D {
                 const nowPV = typeof performance !== 'undefined' ? performance.now() : Date.now();
                 const wallMsV = Math.max(1, nowPV - march.wallStartAtMs);
                 const cellsNV = Math.max(1, march.segCount || 1);
-                const driveMsV = march.storyPlan?.vehicleSchedule?.driveDurationMs || wallMsV;
+                const schedule = march.storyPlan?.vehicleSchedule;
+                const driveMsV = schedule?.totalDurationMs ? march.durationMs * schedule.driveDurationMs / schedule.totalDurationMs : wallMsV;
                 const samplesV = this._kinematics236Telemetry.vehicleMoveSamples;
                 samplesV.push({
                   uid: u.uid,
@@ -37411,11 +37527,7 @@ export class Renderer3D {
           const [ax, ay, az] = tileToWorld3D(pA.x, pA.y, getElevation(state, pA.x, pA.y));
           const [bx, by, bz] = tileToWorld3D(pB.x, pB.y, getElevation(state, pB.x, pB.y));
           const targetYaw = Math.atan2(-(bz - az), bx - ax);
-          let dYaw = targetYaw - (march.curYaw ?? targetYaw);
-          let dyGuard = 0;
-          while (Number.isFinite(dYaw) && dYaw > Math.PI && dyGuard++ < 16) dYaw -= Math.PI * 2;
-          while (Number.isFinite(dYaw) && dYaw < -Math.PI && dyGuard++ < 16) dYaw += Math.PI * 2;
-          if (!Number.isFinite(dYaw)) dYaw = 0;
+          const dYaw = this._yawDelta(targetYaw, march.curYaw ?? targetYaw);
           if (u.typeId === 'tnk' && Math.abs(dYaw) > 0.08) {
             march.curYaw = (march.curYaw ?? targetYaw) + dYaw * clamp(dtSec * 14.0, 0, 1);
           } else {
@@ -37692,9 +37804,7 @@ export class Renderer3D {
         }
         const hp = clamp(activeHullSlew.elapsed / Math.max(1, activeHullSlew.duration), 0, 1);
         const hEase = 1 - Math.pow(1 - hp, 3);
-        let hDiff = activeHullSlew.toYaw - activeHullSlew.fromYaw;
-        while (hDiff > Math.PI) hDiff -= Math.PI * 2;
-        while (hDiff < -Math.PI) hDiff += Math.PI * 2;
+        const hDiff = this._yawDelta(activeHullSlew.toYaw, activeHullSlew.fromYaw);
         baseYaw = activeHullSlew.fromYaw + hDiff * hEase;
         cleanBaseYaw = baseYaw;
         activeHullSlew.curYaw = baseYaw;
@@ -37801,9 +37911,7 @@ export class Renderer3D {
         const sp = clamp(activeSlew.elapsed / Math.max(1, activeSlew.duration), 0, 1);
         // Heavy, ultra-smooth hydraulic turret rotation (easeInOutSine), 0ms pause so flash fires immediately on lock
         const ease = -(Math.cos(Math.PI * sp) - 1) * 0.5;
-        let diff = activeSlew.toYaw - activeSlew.fromYaw;
-        while (diff > Math.PI) diff -= Math.PI * 2;
-        while (diff < -Math.PI) diff += Math.PI * 2;
+        const diff = this._yawDelta(activeSlew.toYaw, activeSlew.fromYaw);
         const curWorldYaw = activeSlew.fromYaw + diff * ease;
         activeSlew.curYaw = curWorldYaw;
         turretYaw = (curWorldYaw - baseYaw) - tnkBaseTurretRad;
@@ -38686,10 +38794,8 @@ export class Renderer3D {
       }
 
       let hullTurnRate = 0;
-      if (activeHullSlew && Number.isFinite(activeHullSlew.targetYaw) && Number.isFinite(activeHullSlew.curYaw)) {
-        let dTr = activeHullSlew.targetYaw - activeHullSlew.curYaw;
-        while (dTr > Math.PI) dTr -= Math.PI * 2;
-        while (dTr < -Math.PI) dTr += Math.PI * 2;
+      if (activeHullSlew && Number.isFinite(activeHullSlew.toYaw) && Number.isFinite(activeHullSlew.curYaw)) {
+        const dTr = this._yawDelta(activeHullSlew.toYaw, activeHullSlew.curYaw);
         hullTurnRate = clamp(dTr * 1.6, -1, 1);
       }
       const isEnemyIdleFoot = Boolean(
@@ -38732,9 +38838,7 @@ export class Renderer3D {
       let antennaImpulse = 0;
       if (u.typeId === 'tnk' || u.typeId === 'apc' || u.typeId === 'ifv') {
         const prevTY = this._unitPrevTurretYaw.has(u.uid) ? this._unitPrevTurretYaw.get(u.uid) : liveTurretYaw;
-        let dTY = liveTurretYaw - prevTY;
-        while (dTY > Math.PI) dTY -= Math.PI * 2;
-        while (dTY < -Math.PI) dTY += Math.PI * 2;
+        const dTY = this._yawDelta(liveTurretYaw, prevTY);
         turretAngularVel = clamp(dTY / Math.max(0.012, frameDtSec), -3.5, 3.5);
         this._unitPrevTurretYaw.set(u.uid, liveTurretYaw);
         let imp = this._unitAntennaImpulse.get(u.uid) || 0;
@@ -39803,6 +39907,7 @@ export class Renderer3D {
       }
       if (!usedCachedUnitMats && canCacheUnitMats && directSlotMats) {
         if (!uMatCacheEntry || uMatCacheEntry.nodeCount !== rig.nodes.length) {
+          if (uMatCacheEntry) this._disposeUnitMatsCacheEntry(uMatCacheEntry);
           const mats = new Array(rig.nodes.length);
           const nodeMap = new Map();
           for (let mi = 0; mi < rig.nodes.length; mi++) {
@@ -47212,11 +47317,21 @@ export class Renderer3D {
     for (let b = 0; b < numBuckets; b++) {
       const fg = cacheEntry.fusedGroups[b];
       const floatLen = fg.writePtr;
-      const buf = (fg.vboEntry && fg.glOwner === gl) ? fg.vboEntry.buf : gl.createBuffer();
+      const reuseBuf = Boolean(fg.vboEntry && fg.glOwner === gl);
+      if (!reuseBuf && fg.vboEntry?.buf && fg.glOwner) {
+        try { fg.glOwner.deleteBuffer(fg.vboEntry.buf); } catch (_) {}
+        this._fusedUnitVboDisposedCount = (this._fusedUnitVboDisposedCount || 0) + 1;
+        this._fusedUnitVboLiveCount = Math.max(0, (this._fusedUnitVboLiveCount || 0) - 1);
+      }
+      const buf = reuseBuf ? fg.vboEntry.buf : gl.createBuffer();
+      if (!reuseBuf) {
+        this._fusedUnitVboCreatedCount = (this._fusedUnitVboCreatedCount || 0) + 1;
+        this._fusedUnitVboLiveCount = (this._fusedUnitVboLiveCount || 0) + 1;
+      }
       gl.bindBuffer(gl.ARRAY_BUFFER, buf);
       // Use bufferData(DYNAMIC_DRAW) orphaning (D3D11_MAP_WRITE_DISCARD) so ANGLE never stalls on an in-flight VBO!
       gl.bufferData(gl.ARRAY_BUFFER, fg.cpuBuf.subarray(0, floatLen), gl.DYNAMIC_DRAW);
-      if (!fg.vboEntry || fg.glOwner !== gl) {
+      if (!reuseBuf) {
         fg.vboEntry = { buf, vbo: buf, buffer: buf, count: (floatLen / 11) | 0 };
         fg.glOwner = gl;
       } else {
