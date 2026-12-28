@@ -512,13 +512,13 @@ export function emitOchrePlinthWeathering3D(mb, x0, x1, z0, z1, baseY, seed = 1,
   const py = baseY + 0.010;
   const alongX = spanX >= spanZ;
   const bandW = alongX ? spanZ : spanX;
-  if (!withGrass || bandW < 0.18) {
+  if (!withGrass || bandW <= .36) {
     mb.addQuad([minX, py, maxZ], [maxX, py, maxZ], [maxX, py, minZ], [minX, py, minZ], blindApron, 0.05, -14);
     return;
   }
   if (alongX) {
-    const midZ = (minZ + maxZ) * 0.5;
     const innerIsMin = Math.abs(minZ) < Math.abs(maxZ);
+    const midZ = innerIsMin ? minZ+.36 : maxZ-.36;
     if (innerIsMin) {
       mb.addQuad([minX, py + 0.001, midZ], [maxX, py + 0.001, midZ], [maxX, py + 0.001, minZ], [minX, py + 0.001, minZ], blindApron, 0.05, -14);
       mb.addQuad([minX, py, maxZ], [maxX, py, maxZ], [maxX, py, midZ], [minX, py, midZ], tacticalLawn, 0.02, -18);
@@ -527,8 +527,8 @@ export function emitOchrePlinthWeathering3D(mb, x0, x1, z0, z1, baseY, seed = 1,
       mb.addQuad([minX, py, midZ], [maxX, py, midZ], [maxX, py, minZ], [minX, py, minZ], tacticalLawn, 0.02, -18);
     }
   } else {
-    const midX = (minX + maxX) * 0.5;
     const innerIsMin = Math.abs(minX) < Math.abs(maxX);
+    const midX = innerIsMin ? minX+.36 : maxX-.36;
     if (innerIsMin) {
       mb.addQuad([minX, py + 0.001, maxZ], [midX, py + 0.001, maxZ], [midX, py + 0.001, minZ], [minX, py + 0.001, minZ], blindApron, 0.05, -14);
       mb.addQuad([midX, py, maxZ], [maxX, py, maxZ], [maxX, py, minZ], [midX, py, minZ], tacticalLawn, 0.02, -18);
@@ -1728,40 +1728,15 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
   // Step 3/3: `СЕРАЯ ЗОНА` roof/parapet stencil completely removed (`0` letters in geometry & textures!).
   const graffitiAnchor = null;
 
-  let cornerBreach5FCount = 0;
-  let roofCrater5FCount = 0;
-  const applyCornerBreach = (inf, corner) => {
-    if (!inf || inf.breachCorner) return false;
-    inf.hasAssaultBreach = true;
-    inf.breachKind = 'corner_slab';
-    inf.breachCorner = corner;
-    inf.breachSides = corner === 'SE' ? ['S', 'E'] : ['S', 'W'];
-    inf.cluster.hasBattleBreach = true;
-    cornerBreach5FCount++;
-    return true;
-  };
-
-  for (let ci = 0; ci < clusters.length; ci++) {
-    const clD = clusters[ci];
-    const rD = clD.mainBarRect;
-    if (!rD) continue;
-    if (clD.isCompact5FB) {
-      const craterGx = rD.maxGx;
-      const craterInf = cellMap.get(`${craterGx},${rD.minGy}`);
-      if (craterInf && craterInf.cellFloors === 5) {
-        craterInf.hasRoofCrater = true;
-        craterInf.roofCraterOffset = [-0.20, 0.32];
-        roofCrater5FCount++;
-      }
-    }
-  }
-
+  const cornerBreach5FCount = 0;
+  const roofCrater5FCount = 0;
   for (let ci = 0; ci < fiveStoryClusters.length; ci++) {
     const clE = fiveStoryClusters[ci];
     if (clE.isEastBackGutted || clE.isGraffitiUpperBlind) {
       if (clE.isGraffitiUpperBlind && clE.mainBarRect) {
-        const northInf = cellMap.get(`${clE.mainBarRect.minGx},${clE.mainBarRect.minGy}`);
-        if (northInf) northInf.assignedDoorSide = 'N';
+        const court = clE.cells.map(({gx,gy}) => cellMap.get(`${gx},${gy}`))
+          .filter(inf => !inf.connW && inf.faceRunW>=2);
+        if (court.length) court[Math.floor(court.length/2)].assignedDoorSide = 'W';
       }
       continue;
     }
@@ -1795,10 +1770,11 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
       if (grid[gy]?.[gx]?.type !== 'building') continue;
       const inf = cellMap.get(`${gx},${gy}`);
       if (!inf || inf.isSpur || inf.cellFloors < 5 || (inf.collapseMode && inf.collapseMode !== 'none')) continue;
-      if (inf.faceRunS >= 1 && !inf.connS) inf.assignedDoorSide = 'S';
-      else if (inf.faceRunN >= 1 && !inf.connN) inf.assignedDoorSide = 'N';
-      else if (inf.faceRunE >= 2 && !inf.connE) inf.assignedDoorSide = 'E';
-      else if (inf.faceRunW >= 2 && !inf.connW) inf.assignedDoorSide = 'W';
+      if (clE.spanW >= clE.spanD) {
+        if (inf.faceRunS>=2 && !inf.connS) inf.assignedDoorSide='S';
+        else if (inf.faceRunN>=2 && !inf.connN) inf.assignedDoorSide='N';
+      } else if (inf.faceRunE>=2 && !inf.connE) inf.assignedDoorSide='E';
+      else if (inf.faceRunW>=2 && !inf.connW) inf.assignedDoorSide='W';
     }
   }
 
@@ -1856,12 +1832,16 @@ function buildBakhmutStitchedClusterMap(state, components, rngBase = 0) {
   };
 }
 
-// Static rooftop details share the wall VBO: rolled ruberoid strips + light-ash dusty weathering patches,
-// leaving a darker damp bitumen border exposed right inside the concrete parapet (Overview roof luma = 28..38).
+// Slate, ochre, dark green, concrete, open steel, burgundy and blue-grey.
+const BALCONY_SCREENS = [
+  [.339,.351,.349], [.44,.316,.185], [.175,.268,.209], [.424,.398,.343],
+  [.106,.113,.116], [.327,.178,.156], [.229,.29,.342]
+];
+
 export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, charred, depth = 0.45, heat = 0) {
   const steel = [0.106, 0.113, 0.116];
-  const kind = (seed >>> 3) % 5;
-  const paint = [[0.34,0.35,0.36], [0.431,0.337,0.243], [0.333,0.361,0.322], [0.48,0.46,0.43], steel][kind];
+  const kind = (seed >>> 3) % BALCONY_SCREENS.length;
+  const paint = BALCONY_SCREENS[kind];
   // The outer concrete material gets a fixed sky fill even below a slab.
   const outside = heat === -17;
   const screen = charred ? shadeCol(paint,.48) : outside ? shadeCol(paint,.86) : paint;
@@ -1869,49 +1849,34 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
     const axis = plane + sign * d;
     mb.addBox(isZ ? mid + u : axis, base + y, isZ ? axis : mid + u,
       isZ ? w : bDepth, h, isZ ? bDepth : w, outside ? shadeCol(col,.74) : col, {
-        noBottom: !outside, spec: .13, heat, rotZ: isZ ? tilt : 0, rotX: isZ ? 0 : tilt,
-        ...(outside && {topCol: shadeCol(col,.66)})
+        spec: .13, heat, rotZ: isZ ? tilt : 0, rotX: isZ ? 0 : tilt,
+        botCol: shadeCol(col,.45), ...(outside && {topCol: shadeCol(col,.66)})
       });
   };
   const pt = (u, y, d) => {
     const axis = plane + sign * d;
     return isZ ? [mid + u, base + y, axis] : [axis, base + y, mid + u];
   };
-  const sideD = Math.max(0.14, depth - 0.045);
-  const railSideD = Math.max(0.16, depth - 0.028);
-  const frontOff = Math.max(0.12, depth - 0.030);
-  const picketOff = Math.max(0.13, depth - 0.011);
+  const frontOff = depth-.030;
+  const picketOff = depth-.007;
   box(0, 0.06, depth * 0.5, width, 0.12, depth, charred ? steel : [0.37,0.36,0.35]);
   const tilt = charred ? -0.052 : (seed % 7 === 0 ? 0.032 : 0);
   for (const side of [-1, 1]) {
-    const u = side * (width / 2 - 0.024);
-    const d0 = 0.01, d1 = 0.01 + sideD;
-    const y0 = 0.12, y1 = 0.43;
-    const flip = (isZ ? sign : -sign) * side > 0;
-    const a = pt(u, y0, d0), b = pt(u, y0, d1), c = pt(u, y1, d1), e = pt(u, y1, d0);
-    if (flip) {
-      mb.addQuad(a, b, c, e, screen, 0.13, heat);
-      mb.addQuad(b, a, e, c, shadeCol(screen, 0.78), 0.10, heat);
-    } else {
-      mb.addQuad(b, a, e, c, screen, 0.13, heat);
-      mb.addQuad(a, b, c, e, shadeCol(screen, 0.78), 0.10, heat);
-    }
-    const r0 = 0.004, r1 = 0.004 + railSideD, ry = 0.456;
-    const uIn = u - side * 0.016, uOut = u + side * 0.016;
-    mb.addQuad(pt(uIn, ry, r0), pt(uOut, ry, r0), pt(uOut, ry, r1), pt(uIn, ry, r1), steel, 0.16, heat);
-    mb.addQuad(pt(uIn, ry, r1), pt(uOut, ry, r1), pt(uOut, ry, r0), pt(uIn, ry, r0), steel, 0.16, heat);
+    // Solid returns and handrails avoid coincident front/back sheets in SquadCam.
+    const u = side*(width/2-.023);
+    box(u,.27,(depth-.05)/2,.024,.30,depth-.05,screen);
+    box(u,.446,(depth-.047)/2,.032,.034,depth-.047,steel);
   }
   if (kind !== 4) box(0, 0.27, frontOff, width - 0.03, 0.27, 0.032, screen, tilt);
-  if (kind === 4 || kind === 0) {
-    const barCol = kind === 4 ? steel : shadeCol(screen, 0.74);
-    const barH = kind === 4 ? 0.34 : 0.24;
+  if (kind !== 1 && kind !== 3) {
+    const barCol = kind === 4 ? steel : shadeCol(screen, outside ? .53 : .71);
+    const barH = kind === 4 ? .34 : .24;
     const yA = 0.275 - barH * 0.5, yB = 0.275 + barH * 0.5;
     for (let i = -2; i <= 2; i++) {
       const bu = i * width / 6;
       const p0 = pt(bu - 0.010, yA, picketOff), p1 = pt(bu + 0.010, yA, picketOff);
       const p2 = pt(bu + 0.010, yB, picketOff), p3 = pt(bu - 0.010, yB, picketOff);
       mb.addQuad(p0, p1, p2, p3, barCol, 0.14, heat);
-      mb.addQuad(p1, p0, p3, p2, barCol, 0.14, heat);
     }
   }
   box(0, 0.446, frontOff, width, 0.034, 0.034, steel, tilt);
@@ -1920,9 +1885,9 @@ export function addPanelBalcony(mb, isZ, sign, plane, mid, base, width, seed, ch
 // Same factory palette on both sides of the map boundary. Batch-to-batch
 // variation is independent of the soot and rain layers in the wall material.
 export function panelConcrete1464(seed) {
-  const tone = 1 + ((seed >>> 8) % 19 - 9) * 0.01;
-  const olive = (seed & 8) ? 0.009 : 0;
-  return [(0.324+olive)*tone, 0.346*tone, (0.352-olive)*tone];
+  const tone = 1 + ((seed >>> 8) % 21 - 10) * .01;
+  const ochre = (seed & 8) ? .017 : 0;
+  return [(.364+ochre)*tone, .328*tone, (.274-ochre)*tone];
 }
 
 export function addPanelRoofRolls(mb, x0, x1, z0, z1, y, color, alongZ, far = false) {
@@ -2798,51 +2763,93 @@ function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
 
 // Bakhmut compresses each 2.8 m residential storey to 0.84 scene units.
 // Street dimensions below are in metres, pavement positions in world space.
+// Closed continuous multi-loop SV-95 power/lighting network (0 orphan poles, 0 dead-end spans, 0 roof/ground contacts).
 const SV95_METRE = .84 / 2.8;
-const SV95_ROWS = [
-  // Axis, fixed pavement coordinate, base Y, bracket direction, pole stations.
-  ['x', -.46, .132, 1, [2.8, 12.6, 22.2, 32.5]],
-  ['x', 28.48, .016, -1, [1.8, 11.5, 21.5, 31.6]],
-  ['x', 20.34, .132, 1, [37.25, 46.3, 55.5, 64.8]],
-  ['x', 20.32, .134, 1, [-35, -25.4, -16.4]],
-  ['z', -.54, .134, 1, [2.4, 10.96, 18.52]]
+const SV95_POLE_SPECS = [
+  // 1) North street (`y = 1..2`, `z = -0.46`, bracket facing south `+Z` toward carriageway)
+  ['N0',  -0.54, -0.46, .134, 'x',  1],
+  ['N1',   5.80, -0.46, .132, 'x',  1],
+  ['N2',  12.60, -0.46, .132, 'x',  1],
+  ['N3',  21.80, -0.46, .132, 'x',  1],
+  ['N4',  29.00, -0.46, .132, 'x',  1],
+  ['N5',  36.16, -0.46, .132, 'x',  1],
+  // 2) East side street & open courtyard passage down to Main Avenue
+  ['E0',  39.88, -0.46, .118, 'z', -1],
+  ['E1',  39.88, 10.35, .118, 'z', -1],
+  ['E2',  46.08, 10.35, .118, 'z', -1],
+  // 3) East Main Avenue closed loop (north & south sidewalks)
+  ['EA1', 46.08, 20.34, .132, 'x',  1],
+  ['EA0', 38.28, 20.34, .132, 'x',  1],
+  ['EA2', 55.20, 20.34, .132, 'x',  1],
+  ['EA3', 64.40, 20.34, .132, 'x',  1],
+  ['ES3', 64.40, 26.25, .134, 'x', -1],
+  ['ES2', 55.20, 26.25, .134, 'x', -1],
+  ['ES1', 46.80, 26.25, .134, 'x', -1],
+  // 4) South Main Avenue perimeter line (`z = 28.42..28.48`, bracket facing north `-Z` toward carriageway)
+  ['S5',  38.28, 28.42, .134, 'x', -1],
+  ['S4',  30.80, 28.48, .016, 'x', -1],
+  ['S3',  21.50, 28.48, .016, 'x', -1],
+  ['S2',  12.20, 28.48, .016, 'x', -1],
+  ['S1',   3.20, 28.48, .016, 'x', -1],
+  ['S0',  -3.55, 28.48, .016, 'x', -1],
+  // 5) West side street closing back into N0
+  ['WA0', -3.55, 20.28, .134, 'x',  1],
+  ['W3',  -0.54, 19.45, .134, 'z',  1],
+  ['W2',  -0.54, 11.20, .134, 'z',  1],
+  ['W1',  -0.54,  4.85, .134, 'z',  1],
+  // 6) West Main Avenue closed loop (clear of south bus stop `wx = -10.2..-5.4`)
+  ['WA1', -15.80, 20.32, .134, 'x',  1],
+  ['WA2', -25.40, 20.32, .134, 'x',  1],
+  ['WA3', -35.00, 20.32, .134, 'x',  1],
+  ['WS3', -35.00, 26.25, .134, 'x', -1],
+  ['WS2', -25.40, 26.25, .134, 'x', -1],
+  ['WS1', -15.80, 26.25, .134, 'x', -1]
 ];
-const SV95_SPAN_COUNT = SV95_ROWS.reduce((n,row) => n+row[4].length-1,0);
+const SV95_SPAN_PAIRS = [
+  ['N0','N1'], ['N1','N2'], ['N2','N3'], ['N3','N4'], ['N4','N5'],
+  ['N5','E0'], ['E0','E1'], ['E1','E2'], ['E2','EA1'],
+  ['EA1','EA0'], ['EA0','S5'],
+  ['S5','S4'], ['S4','S3'], ['S3','S2'], ['S2','S1'], ['S1','S0'],
+  ['S0','WA0'], ['WA0','W3'], ['W3','W2'], ['W2','W1'], ['W1','N0'],
+  ['EA1','EA2'], ['EA2','EA3'], ['EA3','ES3'], ['ES3','ES2'], ['ES2','ES1'], ['ES1','S5'],
+  ['WA0','WA1'], ['WA1','WA2'], ['WA2','WA3'], ['WA3','WS3'], ['WS3','WS2'], ['WS2','WS1'], ['WS1','WA1']
+];
+const SV95_SPAN_COUNT = SV95_SPAN_PAIRS.length;
 
 export function emitStreetNetwork3D(mb, plinthMb) {
   const start = mb.vertexCount;
   const steel = [.158,.174,.19], concrete = [.34,.35,.36], foot = [.21,.224,.24];
   const poles = [], spans = [];
+  const idxById = new Map();
   const metre = SV95_METRE, height = 7.95*metre;
-  for (const [axis,fixed,base,side,stations] of SV95_ROWS) {
-    let previous = -1;
-    for (const station of stations) {
-      const alongX = axis === 'x';
-      const x = alongX ? station : fixed, z = alongX ? fixed : station;
-      const cross = (offset,y) => alongX ? [x,y,z+side*offset] : [x+side*offset,y,z];
-      const top = base+height;
-      const poleStart = mb.vertexCount;
-      const pole = (y,h,rTop,rBottom,col) =>
-        mb.addCylinder(x,y+h/2,z,rTop,rBottom,h,'y',8,col,{heat:-16});
-      pole(base-.05,height+.05,.028,.057,concrete);
-      pole(base-.02,.31,.062,.077,foot);
-      plinthMb.addCylinder(x,base+.135,z,.062,.077,.27,'y',8,foot,{heat:-16});
-      const bar = (offset,y,len,h,w,col,opts={}) =>
-        mb.addBox(...cross(offset,y),alongX?w:len,h,alongX?len:w,col,{heat:-16,...opts});
-      bar(.052,top-.095,.30,.028,.031,steel);
-      emitCableTube3D(mb,[cross(0,top-.215),cross(.17,top-.095)],.011,steel,.1,-16);
-      const pin = cross(.165,top-.035);
-      mb.addCylinder(pin[0],pin[1]-.024,pin[2],.022,.026,.068,'y',6,[.394,.397,.38],{heat:-16});
-      // Short upward-swept arm, unlit lens and tapered aluminium hood.
-      emitCableTube3D(mb,[cross(0,top-.53),cross(.18,top-.38),cross(.33,top-.35)],.014,steel,.1,-16);
-      bar(.345,top-.357,.192,.054,.096,[.245,.259,.268],{
-        botCol:[.39,.4,.405],taperTopX:.76,taperTopZ:.76
-      });
-      const id = poles.length;
-      poles.push({x,z,base,pin,start:poleStart,end:mb.vertexCount});
-      if (previous>=0) spans.push([previous,id]);
-      previous = id;
-    }
+  for (const [tag, x, z, base, axis, side] of SV95_POLE_SPECS) {
+    const alongX = axis === 'x';
+    const cross = (offset,y) => alongX ? [x,y,z+side*offset] : [x+side*offset,y,z];
+    const top = base+height;
+    const poleStart = mb.vertexCount;
+    const pole = (y,h,rTop,rBottom,col) =>
+      mb.addCylinder(x,y+h/2,z,rTop,rBottom,h,'y',8,col,{heat:-16});
+    pole(base-.05,height+.05,.028,.057,concrete);
+    pole(base-.02,.31,.062,.077,foot);
+    plinthMb.addCylinder(x,base+.135,z,.062,.077,.27,'y',8,foot,{heat:-16});
+    const bar = (offset,y,len,h,w,col,opts={}) =>
+      mb.addBox(...cross(offset,y),alongX?w:len,h,alongX?len:w,col,{heat:-16,...opts});
+    bar(.052,top-.095,.30,.028,.031,steel);
+    emitCableTube3D(mb,[cross(0,top-.215),cross(.17,top-.095)],.011,steel,.1,-16);
+    const pin = cross(.165,top-.035);
+    mb.addCylinder(pin[0],pin[1]-.024,pin[2],.022,.026,.068,'y',6,[.394,.397,.38],{heat:-16});
+    // Short upward-swept arm, unlit lens and tapered aluminium hood.
+    emitCableTube3D(mb,[cross(0,top-.53),cross(.18,top-.38),cross(.33,top-.35)],.014,steel,.1,-16);
+    bar(.345,top-.357,.192,.054,.096,[.245,.259,.268],{
+      botCol:[.39,.4,.405],taperTopX:.76,taperTopZ:.76
+    });
+    const id = poles.length;
+    idxById.set(tag, id);
+    poles.push({tag,x,z,base,pin,start:poleStart,end:mb.vertexCount});
+  }
+  for (const [tagA, tagB] of SV95_SPAN_PAIRS) {
+    const a = idxById.get(tagA), b = idxById.get(tagB);
+    if (a != null && b != null) spans.push([a, b]);
   }
   const spansStart = mb.vertexCount;
   for (const [a,b] of spans) {
@@ -2850,18 +2857,20 @@ export function emitStreetNetwork3D(mb, plinthMb) {
     const sag = Math.min(.62*metre,.016*Math.hypot(q[0]-p[0],q[2]-p[2]));
     const path = Array.from({length:8},(_,j)=>{
       const t=j/7;
-      return [p[0]+(q[0]-p[0])*t,p[1]-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];
+      return [p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];
     });
-    emitCableTube3D(mb,path,.010*metre,[.102,.115,.13],.1,-16);
+    emitCableTube3D(mb,path,.010*metre,[.265,.282,.304],.1,-16);
   }
   return {start,spansStart,dropsStart:mb.vertexCount,end:mb.vertexCount,metre,poles,spans};
 }
 
-// Keep both wall LODs and the first tangent of the SE curb beyond column 17.
+// Keep both wall LODs and the first tangent of the SE curb beyond column 17 (`wx >= 36.0 m`),
+// with `EAST_AVE_PO2_X = 37.76 m` creating a clear combat-side buffer (`36.45..37.15 m`) for anti-tank hedgehogs in front of PO-2.
 export const EAST_PO2_X = 36.34;
-const SE_TURN_X = EAST_PO2_X + 1.26;
+export const EAST_AVE_PO2_X = 37.76;
+const SE_TURN_X = 38.88;
 const SE_BRANCH_WIDTH = 6.74;
-export const SOUTH_RAIL_SPANS = [[-92, 27.98], [30.02, EAST_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
+export const SOUTH_RAIL_SPANS = [[-92, -10.22], [-5.38, 27.98], [30.02, EAST_AVE_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
 
 // Shared surface height evaluator for Bakhmut southern troop sidewalk (`y = 13`, `wy = 0.134m`) & northern PO-2 sidewalk (`y = 0`, `wy = 0.132m`)
 // so soldier boots, mortars, UAV/EW tripods, HQ tent & sandbags sit 100% flush on top of concrete without sinking!
@@ -3090,7 +3099,7 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   // 3) Continuous Playable Residential Block BR-100 Sidewalk Collars (`wy = 0.044..0.056 m < 0.062 m` -> 0 move-plate Z-fighting, 0 blue-cyan strips!):
   //    Continuously guides sidewalks along Main Avenue & intra-quarter streets and closes smoothly around 10-segment circular corners
   //    strictly at intra-quarter asphalt driveways (`x = 0, 2, 6, 10, 14` and `y = 7`) without broken stubs or grey holes!
-  const emitBlockSidewalkCollar = (bx0, bx1, bz0, bz1, wW, wE, wN, wS, openEast = false) => {
+  const emitBlockSidewalkCollar = (bx0, bx1, bz0, bz1, wW, wE, wN, wS, openEast = false, doors = null) => {
     const hSw = 0.044, hCb = 0.056, rC = 0.34, SEGS_C = 10;
     const xOutW = bx0 - wW, xOutE = bx1 + wE;
     const zOutN = bz0 - wN, zOutS = bz1 + wS;
@@ -3099,9 +3108,16 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
     const rSE = (!openEast && wE > 0 && wS > 0) ? rC : 0;
     const rSW = (wW > 0 && wS > 0) ? rC : 0;
 
-    // Straight concrete sidewalk strips around the building perimeter
-    if (wS > 0) patch(xOutW + rSW, bz1 - 0.04, (xOutE - rSE) - (xOutW + rSW), wS + 0.04, hSw, paving);
-    if (wN > 0) patch(xOutW + rNW, zOutN, (xOutE - rNE) - (xOutW + rNW), wN + 0.04, hSw, paving);
+    // Divide the flush sidewalk surface itself. No overlapping lawn decals
+    // or raised geometry on the adjacent movement cells.
+    const garden = doors ? (wS>.5 ? .255 : .093) : -.04;
+    if (doors) {
+      emitPanelVerge(mb,'S',bz1-.48,xOutW+rSW,xOutE-rSE,hSw,doors,.48+garden);
+      emitPanelVerge(mb,'N',bz0+.48,xOutW+rNW,xOutE-rNE,hSw,[],.573);
+    }
+    const rear = doors ? .093 : -.04;
+    if (wS > 0) patch(xOutW+rSW,bz1+garden,xOutE-rSE-xOutW-rSW,wS-garden,hSw,paving);
+    if (wN > 0) patch(xOutW+rNW,zOutN,xOutE-rNE-xOutW-rNW,wN-rear,hSw,paving);
     if (wW > 0) patch(xOutW, zOutN + rNW, wW + 0.04, (zOutS - rSW) - (zOutN + rNW), hSw, paving);
     if (!openEast && wE > 0) patch(bx1 - 0.04, zOutN + rNE, wE + 0.04, (zOutS - rSE) - (zOutN + rNE), hSw, paving);
 
@@ -3128,10 +3144,10 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
 
     // Transverse concrete slab joints every 1.2m
     if (wS > 0) {
-      for (let jx = xOutW + 0.9; jx < xOutE - 0.5; jx += 1.2) patch(jx, bz1, 0.016, wS - 0.12, hSw + 0.0012, jointCol);
+      for (let jx=xOutW+.9; jx<xOutE-.5; jx+=1.2) patch(jx,bz1+garden,.016,wS-.12-garden,hSw+.0012,jointCol);
     }
     if (wN > 0) {
-      for (let jx = xOutW + 0.9; jx < xOutE - 0.5; jx += 1.2) patch(jx, zOutN + 0.12, 0.016, wN - 0.12, hSw + 0.0012, jointCol);
+      for (let jx=xOutW+.9; jx<xOutE-.5; jx+=1.2) patch(jx,zOutN+.12,.016,wN-.12-rear,hSw+.0012,jointCol);
     }
 
     // Continuous swept low-profile BR-100 curb (`hCb = 0.056 m`) with 10-segment circular corner arcs
@@ -3178,17 +3194,18 @@ export function emitPlayableAvenueAndPo2Curbs3D(mb, noise) {
   };
 
   // Row 1 (`gy = 8..9`): Main Avenue front (`wS = 0.64 m`), intra-quarter driveways (`wW/wE = 0.34 m`), rear lane (`wN = 0.34 m`)
-  emitBlockSidewalkCollar( 2.00, 12.00, 16.00, 20.00, 0.34, 0.34, 0.34, 0.64, false); // front_left_6x2 (`gx = 1..5`)
-  emitBlockSidewalkCollar(14.00, 20.00, 16.00, 20.00, 0.34, 0.34, 0.34, 0.64, false); // central_1 (`gx = 7..9`)
-  emitBlockSidewalkCollar(22.00, 28.00, 16.00, 20.00, 0.34, 0.34, 0.34, 0.64, false); // central_2 (`gx = 11..13`)
+  emitBlockSidewalkCollar(2,12,16,20,.34,.34,.34,.64,false,[2.5,6.5]);
+  emitBlockSidewalkCollar(14,20,16,20,.34,.34,.34,.64,false,[17.5]);
+  emitBlockSidewalkCollar(22,28,16,20,.34,.34,.34,.64,false,[25.5]);
   emitBlockSidewalkCollar(30.00, 36.06, 16.00, 20.00, 0.34, 0.00, 0.34, 0.65, true);  // east_front_ruin (`gx = 15..17`, joins eastern curb at 36.06!)
 
   // Row 2 (`gy = 4..6`): Intra-quarter street front (`wS = 0.34 m`), side passages (`0.34 m`), northern perimeter (`0.34 m`)
   emitBlockSidewalkCollar( 2.00,  4.00,  8.00, 14.00, 0.34, 0.30, 0.34, 0.34, false); // left 1x1 TP + spur (`gx = 1, gy = 4..6`)
-  emitBlockSidewalkCollar( 6.00, 12.00, 10.00, 14.00, 0.30, 0.34, 0.34, 0.34, false); // north_left (`gx = 3..5`)
-  emitBlockSidewalkCollar(14.00, 20.00, 10.00, 14.00, 0.34, 0.34, 0.34, 0.34, false); // north_mid1 (`gx = 7..9`)
-  emitBlockSidewalkCollar(22.00, 28.00, 10.00, 14.00, 0.34, 0.34, 0.34, 0.34, false); // north_mid2 (`gx = 11..13`)
-  emitBlockSidewalkCollar(30.00, 36.02, 10.00, 14.00, 0.34, 0.00, 0.34, 0.34, true);  // north_east (`gx = 15..17`)
+  // Align the north kerb with the transformer block at z=7.66.
+  emitBlockSidewalkCollar(6,12,10,14,.30,.34,2.34,.34,false,[8.5]);
+  emitBlockSidewalkCollar(14,20,10,14,.34,.34,2.34,.34,false,[16.5]);
+  emitBlockSidewalkCollar(22,28,10,14,.34,.34,2.34,.34,false,[24.5]);
+  emitBlockSidewalkCollar(30,36.02,10,14,.34,0,2.34,.34,true);
 }
 
 // One circular bend, followed by its exact tangent. The road, kerbs, paint
@@ -3211,13 +3228,63 @@ function nwStations(fromZ) {
   const frames = [nwFrameAtZ(fromZ)];
   if (fromZ>NW_START_Z) frames.push(nwFrameAtZ(NW_START_Z));
   for (let i=1;i<n;i++) frames.push(nwFrameAtZ(NW_START_Z-NW_RADIUS*Math.sin(start+(NW_TURN-start)*i/n)));
-  frames.push(nwFrameAtZ(NW_END_Z),nwFrameAtZ(-44.2));
+  frames.push(nwFrameAtZ(NW_END_Z),nwFrameAtZ(tangentZ(WEST_LIMIT)));
   return frames;
+}
+
+// District roads are in world metres. Every short link terminates on
+// another centreline, the NW tangent, or a through road at the fog boundary.
+const WEST_LIMIT=-130, EAST_LIMIT=152, NORTH_LIMIT=-120, SOUTH_LIMIT=144;
+const LANE_HALF=1.12, WALK_HALF=1.58;
+const TREE_BASE_RADIUS=.175, TREE_SHOULDER=1.5;
+const NW_WEST_LINKS=[-74,-63,-46,-38], NW_EAST_LINKS=[-55,-29.4];
+const tangentZ = (x,offset=0) =>
+  NW_END_Z+(x-NW_END_X-offset*Math.hypot(1,NW_GRADE))/NW_GRADE;
+const avenueLinks=[70.5,86,97];
+const districtDrives = [
+  [18,NORTH_LIMIT,18,-.18],[-11,-50,-11,-12.6],[47,-50,47,-12.6],
+  [-29.4,-12.6,85,-12.6], [18,-24.5,97,-24.5],
+  [-55,-39,97,-39],[-55,-50,97,-50],
+  [70.5,-50,70.5,20.65],[97,NORTH_LIMIT,97,20.65],
+  [81.5,-39,81.5,-24.5],[85,-24.5,85,-12.6],
+  [70.5,4.5,97,4.5],[86,4.5,86,20.65],
+  [45.1,7.05,70.5,7.05],
+  [-55,-25.6,-29.4,-25.6],
+  [-33,-50,-33,-25.6],
+  ...NW_EAST_LINKS.map(x=>[x,x===-55 ? -50 : -25.6,x,tangentZ(x,3.1)]),
+  ...NW_WEST_LINKS.map(x=>[x,tangentZ(x,-3.1),x,15]),
+  [-74,15,-38,15],[-74,0,-46,0]
+];
+
+// Distance from the nearest paved edge, including the side of each
+// junction and the entire curved section (sampled like the render mesh).
+const roadSegments = [
+  ...districtDrives.map(d=>[...d,WALK_HALF]),
+  [WEST_LIMIT,23.26,EAST_LIMIT,23.26,4.8],
+  [-12.6,7.79,0,7.79,2.37],[0,4.09,40,4.09,3.57],
+  [18,-3,18,0,2.62],[SE_TURN_X+SE_BRANCH_WIDTH/2,28.02,SE_TURN_X+SE_BRANCH_WIDTH/2+(SOUTH_LIMIT-28.02)*.42,SOUTH_LIMIT,4.82]
+];
+const nwRoadFrames=nwStations(20);
+for(let i=1;i<nwRoadFrames.length;i++){
+  const [x,z]=nwRoadFrames[i-1], [u,v]=nwRoadFrames[i];
+  roadSegments.push([x,z,u,v,3.1]);
+}
+function roadClearance(x,z) {
+  let min=Infinity;
+  for (const [a,b,c,d,w] of roadSegments) {
+    const dx=c-a,dz=d-b;
+    const f=Math.max(0,Math.min(1,((x-a)*dx+(z-b)*dz)/(dx*dx+dz*dz)));
+    min=Math.min(min,Math.hypot(x-a-f*dx,z-b-f*dz)-w);
+  }
+  return min;
 }
 
 // These surfaces share the avenue's actual material pass, atlas and normals.
 // The existing nine-cell extensions end at x=-18 / 54 and z=28.26.
 export const BAKHMUT_ROADS = {
+  crossings:[-1.15,29,34.54,47.8],
+  parkingLines:Array.from({length:6},(_,i)=>45.80+1.98*i),
+  footpaths:[[-1.2,1.36,-1.2,4.54,.134], [58,5.4,66.9,5.4,.134], [51,27.13,61,27.13,.134]],
   nwFrameAtZ, nwEndZ: NW_END_Z, nwGrade: NW_GRADE,
   seX: SE_TURN_X+SE_BRANCH_WIDTH/2, seGrade:.42, seWidth:SE_BRANCH_WIDTH
 };
@@ -3225,11 +3292,12 @@ export function emitAvenueApproaches3D(mb) {
   const road = [.5,.5,.5];
   const slab = (a,b,c,d) => mb.addQuad(a,b,c,d,road,.22,.08);
   const flat = (l,r,t,b,y) => slab([l,y,t],[l,y,b],[r,y,b],[r,y,t]);
-  flat(-105,-18,20.65,25.87,.015);
-  flat(54,128,20.65,25.87,.015);
+  flat(WEST_LIMIT,-18,20.65,25.87,.015);
+  flat(54,EAST_LIMIT,20.65,25.87,.015);
+  flat(36.26,39.65,.52,7.66,.015);
   // Side street into x=0. Weld flush at y=0.015 on the boundary of the playable mesh.
   slab([-12.6,.018,5.42],[-12.6,.018,10.16],[-.26,.015,10.16],[-.26,.015,5.42]);
-  const stations = nwStations(20);
+  const stations = nwRoadFrames;
   const at = ([x,z,nx,nz],u) => [x+nx*u,z>=20 ? .015 : .0185,z+nz*u];
   for (let i=1; i<stations.length; i++) {
     const a=stations[i-1], b=stations[i];
@@ -3238,7 +3306,7 @@ export function emitAvenueApproaches3D(mb) {
   }
   const se = (z,u) => [SE_TURN_X+(z-28.02)*BAKHMUT_ROADS.seGrade+u,z<=28.65 ? .015 : .018,z];
   slab(se(28.26,-.04),se(29.2,-.04),se(29.2,SE_BRANCH_WIDTH+.04),se(28.26,SE_BRANCH_WIDTH+.04));
-  slab(se(29.2,-.04),se(120,-.04),se(120,SE_BRANCH_WIDTH+.04),se(29.2,SE_BRANCH_WIDTH+.04));
+  slab(se(29.2,-.04),se(SOUTH_LIMIT,-.04),se(SOUTH_LIMIT,SE_BRANCH_WIDTH+.04),se(29.2,SE_BRANCH_WIDTH+.04));
   // Fill behind the fillet until its circular edge meets the straight kerb.
   slab(se(28.26,SE_BRANCH_WIDTH),se(28.62,SE_BRANCH_WIDTH),se(28.62,SE_BRANCH_WIDTH+2),se(28.26,SE_BRANCH_WIDTH+2));
 }
@@ -3278,110 +3346,12 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       section(end,0.46);
     }
   }
-  // 1) Clean Residential Frontyard & Courtyard Strips (`придомовые полосы и палисадники`) in front of Row 1 (`gy = 8..9`) and Row 2 (`gy = 5..6`):
-  //    - Narrow dark concrete blind-area apron (`отмостка`, `luma 28..35`) hugging the building plinth;
-  //    - Straight concrete walkways (`0.88 m` wide) from entrance doors flowing flush into the continuous BR-100 sidewalk;
-  //    - Muted overcast tactical grass beds (`luma 17..26`, `G > R + 4`, `G > B + 6`) with sculpted volumetric 3D residential shrubs
-  //      strictly inside building setbacks (`walkableViolations === 0`, ZERO brown vertical stakes/"колышки"!).
-  const tacticalLawnCol = [0.092, 0.134, 0.070];
-  const blindApronCol = [0.138, 0.144, 0.152];
-  const walkSlabCol   = [0.224, 0.231, 0.241];
-  const walkJointCol  = [0.118, 0.123, 0.130];
+  const tacticalLawnCol = [.092,.134,.07];
 
-  // Sculpted closed 3-lobe volumetric residential shrub cushion (double-sided faceted foliage domes, ZERO spiky brown sticks!)
-  const emitVolumetricShrub3D = (cx, cz, baseY, seed, radScale = 1.0) => {
-    const baseDark = [0.056, 0.088, 0.046];
-    const midMoss  = [0.098, 0.152, 0.076];
-    const topOlive = [0.136, 0.198, 0.102];
-    const lobes = [
-      [0.0, 0.0, 0.205 * radScale, 0.27 * radScale, 0],
-      [-0.108 * radScale, 0.028 * radScale, 0.160 * radScale, 0.215 * radScale, 2.1],
-      [ 0.105 * radScale, -0.024 * radScale, 0.155 * radScale, 0.210 * radScale, 4.2]
-    ];
-    const N_S = 5;
-    for (let li = 0; li < lobes.length; li++) {
-      const [ox, oz, rx, hL, ph] = lobes[li];
-      const lx = cx + ox, lz = cz + oz;
-      const rz = rx * 0.74;
-      const apex = [lx + (noise(li, seed) - 0.5) * 0.03, baseY + hL, lz];
-      const bot  = [lx, baseY - 0.005, lz];
-      const ringLo = [], ringHi = [];
-      for (let k = 0; k < N_S; k++) {
-        const a = ph + (k / N_S) * Math.PI * 2;
-        const j = 0.88 + 0.22 * noise(k + li * 7, seed + 19);
-        const ca = Math.cos(a), sa = Math.sin(a);
-        ringLo.push([lx + ca * rx * 0.92 * j, baseY + hL * 0.22, lz + sa * rz * 0.92 * j]);
-        ringHi.push([lx + ca * rx * 0.74 * j, baseY + hL * 0.68, lz + sa * rz * 0.74 * j]);
-      }
-      for (let k = 0; k < N_S; k++) {
-        const kn = (k + 1) % N_S;
-        const a0 = ringLo[k], a1 = ringLo[kn], b0 = ringHi[k], b1 = ringHi[kn];
-        mb.addTri(b0, a0, a1, midMoss, 0.03, -18);
-        mb.addTri(b0, a1, b1, midMoss, 0.03, -18);
-        mb.addTri(apex, b0, b1, topOlive, 0.03, -18);
-        mb.addTri(bot, a1, a0, baseDark, 0.02, -18);
-      }
-    }
-  };
-
-  const emitCleanResidentialFrontyard = (rowGy, x0, x1, doors, bushXs, isNorthFace = false) => {
-    const zCellEdge = isNorthFace ? (rowGy * 2.0 + 0.002) : ((rowGy + 1) * 2.0 - 0.002);
-    const dir = isNorthFace ? -1 : 1;
-    const zWall = zCellEdge - dir * 0.494;
-    const zApron = zWall + dir * 0.165;
-    const walkHalf = 0.44;
-    const sorted = [...doors].filter((d) => d > x0 + 0.42 && d < x1 - 0.42).sort((a, b) => a - b);
-    let curX = x0;
-    const emitQuadOrdered = (xa, xb, za, zb, ya, yb, col, sp, ht) => {
-      if (zb >= za) {
-        mb.addQuad([xa, ya, za], [xa, yb, zb], [xb, yb, zb], [xb, ya, za], col, sp, ht);
-      } else {
-        mb.addQuad([xa, yb, zb], [xa, ya, za], [xb, ya, za], [xb, yb, zb], col, sp, ht);
-      }
-    };
-    const emitBedSpan = (sx0, sx1) => {
-      if (sx1 - sx0 <= 0.03) return;
-      emitQuadOrdered(sx0, sx1, zWall, zApron, 0.0465, 0.0455, blindApronCol, 0.05, -14);
-      emitQuadOrdered(sx0, sx1, zApron, zCellEdge, 0.0452, 0.0442, tacticalLawnCol, 0.02, -18);
-    };
-    for (const dX of sorted) {
-      const w0 = Math.max(x0, dX - walkHalf);
-      const w1 = Math.min(x1, dX + walkHalf);
-      emitBedSpan(curX, w0);
-      emitQuadOrdered(w0, w1, zWall, zCellEdge, 0.049, 0.0444, walkSlabCol, 0.08, -14);
-      const zm = (zWall + zCellEdge) * 0.5;
-      emitQuadOrdered(w0 + 0.03, w1 - 0.03, zm, zm + dir * 0.018, 0.0472, 0.0472, walkJointCol, 0.05, -14);
-      curX = w1;
-    }
-    emitBedSpan(curX, x1);
-    for (let bi = 0; bi < bushXs.length; bi++) {
-      const bx = bushXs[bi];
-      const gxB = Math.floor(bx / 2);
-      if (!['building', 'urban_block'].includes(grid[rowGy]?.[gxB]?.type)) continue;
-      if (sorted.some((d) => Math.abs(d - bx) < 0.70)) continue;
-      emitVolumetricShrub3D(bx, zApron + dir * 0.145, 0.0445, rowGy * 97 + bi * 31 + (isNorthFace ? 53 : 11), 0.92);
-    }
-  };
-  // Row 1 south street fronts (`gy = 9`) & north courtyard fronts (`gy = 8`)
-  emitCleanResidentialFrontyard(9,  2.01, 11.99, [2.50, 6.50], [4.45, 8.45, 10.65], false);
-  emitCleanResidentialFrontyard(9, 14.01, 19.99, [17.50],      [15.28, 18.78], false);
-  emitCleanResidentialFrontyard(9, 22.01, 27.99, [25.50],      [23.26, 26.82], false);
-  emitCleanResidentialFrontyard(8,  2.01, 11.99, [],           [3.40, 7.20, 10.40], true);
-  emitCleanResidentialFrontyard(8, 14.01, 19.99, [],           [15.40, 18.60], true);
-  emitCleanResidentialFrontyard(8, 22.01, 27.99, [],           [23.40, 26.60], true);
-  // Row 2 south courtyard fronts (`gy = 6`) & north courtyard fronts (`gy = 5`)
-  emitCleanResidentialFrontyard(6,  2.01,  3.99, [],           [3.25], false);
-  emitCleanResidentialFrontyard(6,  6.01, 11.99, [8.50],       [6.78, 10.72], false);
-  emitCleanResidentialFrontyard(6, 14.01, 19.99, [16.50],      [14.78, 18.72], false);
-  emitCleanResidentialFrontyard(6, 22.01, 27.99, [24.50],      [22.78, 26.72], false);
-  emitCleanResidentialFrontyard(5,  6.01, 11.99, [],           [7.35, 10.65], true);
-  emitCleanResidentialFrontyard(5, 14.01, 19.99, [],           [15.35, 18.65], true);
-  emitCleanResidentialFrontyard(5, 22.01, 27.99, [],           [23.35, 26.65], true);
-
-  // Continuous south sidewalk below the left crossing (`wx = -95 .. -2.18 m, wz = 25.87 .. 28.42 m`, `2.55 m` wide with smooth 10-seg BR-100 crosswalk corner!).
+  // Continuous south sidewalk below the left crossing (`wx = -130 .. -2.18 m, wz = 25.87 .. 28.42 m`, `2.55 m` wide with smooth 10-seg BR-100 crosswalk corner!).
   {
     const rSwL = 0.46, cxSwL = -2.18 - rSwL, czSwL = 25.87 + rSwL;
-    patch(-95.0, 25.87, cxSwL - (-95.0), 2.55, 0.134, paving);
+    patch(WEST_LIMIT, 25.87, cxSwL - (WEST_LIMIT), 2.55, 0.134, paving);
     patch(cxSwL, czSwL, rSwL, 28.42 - czSwL, 0.134, paving);
     for (let k = 0; k < 10; k++) {
       const a0 = (k / 10) * (Math.PI * 0.5), a1 = ((k + 1) / 10) * (Math.PI * 0.5);
@@ -3389,9 +3359,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       const p1 = [cxSwL + rSwL * Math.sin(a1), 0.1338, czSwL - rSwL * Math.cos(a1)];
       mb.addTri([cxSwL, 0.1338, czSwL], p1, p0, paving, 0.09, -14);
     }
-    const strLen = cxSwL - (-95.0), arcLen = rSwL * Math.PI * 0.5, sideLen = 28.38 - czSwL;
+    const strLen = cxSwL - (WEST_LIMIT), arcLen = rSwL * Math.PI * 0.5, sideLen = 28.38 - czSwL;
     curb(strLen + arcLen + sideLen, (s) => {
-      if (s < strLen) return [-95.0 + s, 25.87, 0, 1];
+      if (s < strLen) return [WEST_LIMIT + s, 25.87, 0, 1];
       if (s < strLen + arcLen) {
         const t = Math.min(Math.PI * 0.5, (s - strLen) / rSwL);
         return [cxSwL + rSwL * Math.sin(t), czSwL - rSwL * Math.cos(t), -Math.sin(t), Math.cos(t)];
@@ -3401,19 +3371,43 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     // Low dropped flush BR-100 threshold sill at the bottom of the left crosswalk (`wx = -2.18 .. -0.14 m, wz = 28.04 m`)
     patch(-2.18, 28.02, 2.04, 0.40, 0.036, paving);
     for (let x = -92; x < -2.6; x += 1.5) patch(x, 26.03, 0.018, 2.35, 0.136, shade(paving, 0.56));
-    patch(-95, 27.05, 92.4, 0.018, 0.137, shade(paving, 0.6));
+    patch(WEST_LIMIT, 27.05, -WEST_LIMIT-2.6, 0.018, 0.137, shade(paving, 0.6));
+    // Grounded concrete sidewalk bay pocket (`wx = -10.24 .. -5.36 m, wz = 28.40 .. 29.08 m`) for the southern bus shelter
+    mb.addBox(-7.80, 0.062, 28.74, 4.88, 0.144, 0.70, paving, {
+      topCol: paving, sideCol: shade(stone, 0.68), noBottom: true, spec: 0.09, heat: -14
+    });
   }
   // Rear apron tie-ins (`wz >= 28.02 m` south fence & `wz < -0.25 m` PO-2 fence, strictly outside `0..36 x 0..27.8` so 0 walkableViolations!)
   patch(-0.14, 28.02, 28.10, 0.44, 0.134, paving);
-  patch(30.04, 28.02,  5.42, 0.44, 0.134, paving);
+  patch(30.04, 28.02, EAST_AVE_PO2_X - 30.04, 0.44, 0.134, paving);
   patch(0.16, -0.58, 15.68, 0.34, 0.132, paving);
   patch(20.16, -0.58, 15.68, 0.34, 0.132, paving);
-  // Central PO-2 forest-gate weathered asphalt/earth entrance throat (`wx = 15.88..20.12 m, wz = -3.60..-0.18 m`, `wz < 0` -> 0 walkableViolations!)
-  mb.addQuad([15.88, 0.022, -0.18], [16.18, 0.014, -3.60], [19.82, 0.014, -3.60], [20.12, 0.022, -0.18], [0.068, 0.073, 0.080], 0.04, -14);
+  // The through road now meets the dropped sill at the central gate.
 
   // The carriageways and all thermoplastic lines are baked in cleanStreets.
   const swJointL = shade(paving, 0.57);
   const nwHalfW = 3.10;
+  // Split the straight tangent at driveway mouths on both sides. Offset
+  // both ends in Z so the kerb and the joining pavement share vertices.
+  for (const side of [-1,1]) {
+    const inner=side*nwHalfW, outer=inner+side*(side<0 ? 1.75 : 1.32);
+    const nx=Math.cos(NW_TURN), nz=-Math.sin(NW_TURN);
+    const links=side<0 ? NW_WEST_LINKS : NW_EAST_LINKS;
+    let left=WEST_LIMIT;
+    const strip=(right,last)=>{
+      const p=(x,u)=>[last && x===right ? NW_END_X+nx*u : x,.1335,
+        last && x===right ? NW_END_Z+nz*u : tangentZ(x,u)];
+      const a=p(left,inner), b=p(right,inner), c=p(right,outer), d=p(left,outer);
+      if(side<0) mb.addQuad(a,d,c,b,shade(paving,.9),.09,-14);
+      else mb.addQuad(a,b,c,d,shade(paving,.88),.09,-14);
+      curb((right-left)/(-nz),s=>[left-s*nz,tangentZ(left-s*nz,inner),side*nx,side*nz]);
+    };
+    for (const x of links) {
+      strip(x-LANE_HALF,false);
+      left=x+LANE_HALF;
+    }
+    strip(NW_END_X+nx*inner,true);
+  }
 
   // Western T-junction corner (`rW = 2.15 m`, 12 circular arc segments!) + ONE continuous smooth outer sidewalk & BR-100 curb along the NW curve!
   {
@@ -3421,10 +3415,10 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     const xCurbW0 = nwCenterXAtZ(20.65 - rW) - nwHalfW; // ~ -13.258 m at z = 18.50 m
     const cxW = xCurbW0 - rW, czW = 20.65 - rW;         // (-15.408, 18.50)
     const westSwCol = shade(paving, 0.90);
-    // Western avenue northern sidewalk (`wx = -95.0 .. cxW, wz = 18.65 .. 20.65 m`)
-    patch(-95.0, 18.65, cxW - (-95.0), 2.00, 0.134, westSwCol);
+    // Western avenue northern sidewalk (`wx = WEST_LIMIT .. cxW, wz = 18.65 .. 20.65 m`)
+    patch(WEST_LIMIT, 18.65, cxW - (WEST_LIMIT), 2.00, 0.134, westSwCol);
     // Fill behind the 12-segment circular corner fan (`[cxW - 0.05 .. cxW] x [czW .. 18.65]`)
-    if (18.65 > czW) patch(-95.0, czW, cxW - (-95.0), 18.65 - czW, 0.134, westSwCol);
+    if (18.65 > czW) patch(WEST_LIMIT, czW, cxW - (WEST_LIMIT), 18.65 - czW, 0.134, westSwCol);
     for (let k = 0; k < ARC_W; k++) {
       const a0 = (k / ARC_W) * (Math.PI * 0.5), a1 = ((k + 1) / ARC_W) * (Math.PI * 0.5);
       const p0 = [cxW + rW * Math.sin(a0), 0.1338, czW + rW * Math.cos(a0)];
@@ -3432,7 +3426,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       mb.addTri([cxW, 0.1338, czW], p0, p1, westSwCol, 0.09, -14);
     }
     // Smoothly curved 1.75 m outer sidewalk ribbon along the NW diagonal street (starts at `z = czW = 18.50 m`, keeping `wx >= -15.05` at `wz = 9 m`!)
-    const nwSwPts = nwStations(czW);
+    const nwSwPts = nwStations(czW).slice(0,-1);
     const nwSwNorms = nwSwPts.map(([, ,nx,nz]) => [nx,nz]);
     for (let k = 0; k < nwSwPts.length - 1; k++) {
       const [x0, z0] = nwSwPts[k], [x1, z1] = nwSwPts[k + 1];
@@ -3446,7 +3440,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
         westSwCol, 0.09, -14
       );
     }
-    // Single unbroken BR-100 curb sweeping from `-95.0` around the 12-segment circular corner and up the smooth NW curve!
+    // Single unbroken BR-100 curb sweeping from `WEST_LIMIT` around the 12-segment circular corner and up the smooth NW curve!
     const swCurveCum = [0];
     for (let k = 0; k < nwSwPts.length - 1; k++) {
       const [x0, z0] = nwSwPts[k], [x1, z1] = nwSwPts[k + 1];
@@ -3455,9 +3449,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       const bx = x1 - nx1 * nwHalfW, bz = z1 - nz1 * nwHalfW;
       swCurveCum.push(swCurveCum[k] + Math.hypot(bx - ax, bz - az));
     }
-    const straightW = cxW - (-95.0), arcW = rW * Math.PI * 0.5, totalNwCurb = swCurveCum[swCurveCum.length - 1];
+    const straightW = cxW - (WEST_LIMIT), arcW = rW * Math.PI * 0.5, totalNwCurb = swCurveCum[swCurveCum.length - 1];
     curb(straightW + arcW + totalNwCurb, (s) => {
-      if (s < straightW) return [-95.0 + s, 20.65, 0, -1];
+      if (s < straightW) return [WEST_LIMIT + s, 20.65, 0, -1];
       if (s < straightW + arcW) {
         const t = Math.min(Math.PI * 0.5, (s - straightW) / rW);
         return [cxW + rW * Math.sin(t), czW + rW * Math.cos(t), -Math.sin(t), -Math.cos(t)];
@@ -3589,6 +3583,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     });
 
     for (let pz = 11.2; pz <= 19.8; pz += 1.15) patch(-2.16, pz, 2.04, 0.018, 0.1355, swJointL);
+    for (let jx = -12.0; jx <= -2.4; jx += 1.45) patch(jx, 19.72, 0.018, 0.80, 0.1355, swJointL);
     patch(-1.14, 10.45, 0.018, 9.95, 0.1355, swJointL);
   }
 
@@ -3602,7 +3597,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     const cxSWu = xEu + rSWu * nxu, czSWu = 5.42 - rSWu;
     const angSWu = Math.atan2(nxu, -nzu);
 
-    const uCurbPts = nwStations(5.85).map(([x,z,nx,nz]) =>
+    const uCurbPts = nwStations(5.85).slice(0,-1).map(([x,z,nx,nz]) =>
       [x + nx*nwHalfW, z + nz*nwHalfW, nx, nz]);
     const N_UNW = uCurbPts.length-1;
     const uSwCol = shade(paving, 0.88);
@@ -3619,11 +3614,22 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       );
     }
     patch(-7.75, -9.45, 0.78, 14.10, 0.1335, uSwCol);
-    patch(cxSWu, czSWu - 0.15, cxSEu - cxSWu, 5.42 - (czSWu - 0.15), 0.1338, uSwCol);
+    patch(-7.75,-9.65,5.43,.65,.134,uSwCol);
+    // The two lawn strips end at x=-2.38 and z=5.02. Split the return
+    // along both boundaries so the two materials have no shared area.
+    // Join the inner edge of the curved ribbon to the house walk.
+    const innerX=xEu+nxu*1.32, innerZ=zEu+nzu*1.32;
+    mb.addQuad([innerX,.1337,innerZ],[xEu,.1337,zEu],[cxSWu,.1337,zEu],
+      [cxSWu,.1337,czSWu-.15],uSwCol,.09,-14);
+    patch(cxSWu,czSWu-.15,-7.75-cxSWu,5.57-czSWu,.1338,uSwCol);
+    patch(-7.75,4.65,.75,.37,.134,uSwCol);
+    patch(-3.2,4.6,.82,.42,.134,uSwCol);
+    patch(-7.75,5.02,cxSEu+7.75,.4,.134,uSwCol);
+    patch(-2.38,4.94,cxSEu+2.38,.08,.134,paving);
     mb.addTri([cxSWu, 0.1338, czSWu], [xEu, 0.1338, zEu], [cxSWu, 0.1338, zEu], uSwCol, 0.09, -14);
-    patch(-2.36, 0.52, (-0.04) - (-2.36) - rTop, 5.42 - 0.52 - rSEu, 0.1336, paving);
-    patch(-2.36, czT, 2.32, czSEu - czT, 0.1336, paving);
-    patch(-3.22, -9.58, 0.90, 10.15, 0.1345, paving);
+    patch(-2.38, 0.52, (-0.04) - (-2.38) - rTop, 5.42 - 0.52 - rSEu, 0.1336, paving);
+    patch(-2.38, czT, 2.34, czSEu - czT, 0.1336, paving);
+    patch(-2.38,-9.58,.06,10.15,.1345,paving);
 
     for (let k = 0; k < 10; k++) {
       const f0 = k / 10, f1 = (k + 1) / 10;
@@ -3684,9 +3690,14 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   // 3) Unified Eastern Main Avenue (`cleanStreets` uncovered across `36.0..53.2 m` -> matched extension `53.2..128.0 m`) +
   //    Smooth 12-Segment Circular BR-100 SE Exit Road (`slp = 0.42`, smooth rear sidewalk joint, ZERO cut-off curb at `east_front_ruin`!):
   patch(36.04, 19.87, 9.56, 0.78, 0.132, paving);
-  patch(45.60, 18.65, 50.40, 2.00, 0.132, shade(paving, 0.88));
-  curb(59.96, (s) => [36.04 + s, 20.65, 0, -1]);
-  for (let x = 46; x < 95; x += 2) patch(x, 18.70, 0.018, 1.84, 0.134, swJointL);
+  let left=45.60;
+  for (const right of [...avenueLinks.map(x=>x-LANE_HALF), EAST_LIMIT]) {
+    patch(left,18.65,right-left,2,.132,shade(paving,.88));
+    const start=left===45.6 ? 36.04 : left;
+    curb(right-start,s=>[start+s,20.65,0,-1]);
+    for(let x=Math.ceil(left);x<right-.02;x+=2) patch(x,18.70,.018,1.84,.134,swJointL);
+    left=right+2*LANE_HALF;
+  }
 
   {
     const eastSwC = shade(paving, 0.88);
@@ -3717,14 +3728,14 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
         mb.addQuad([xEAe, 0.1335, zAe], [xEB, 0.1335, zB], [xEB + swW, 0.1335, zB], [xEAe + swW, 0.1335, zAe], eastSwC, 0.09, -14);
       }
     }
-    curb(24.0 * nLen, (s) => {
+    curb((SOUTH_LIMIT-zTurnW)*nLen, (s) => {
       const dz = s / nLen;
       return [xTurnW + dz * slp, zTurnW + dz, -1 / nLen, slp / nLen];
     });
 
-    const straight = 95.0 - cx, arc = r * angle;
+    const straight = EAST_LIMIT - cx, arc = r * angle;
     const edge = (s) => {
-      if (s < straight) return [95.0 - s, 25.87, 0, 1];
+      if (s < straight) return [EAST_LIMIT - s, 25.87, 0, 1];
       if (s < straight + arc) {
         const t = (s - straight) / r;
         return [cx - r * Math.sin(t), cz - r * Math.cos(t), Math.sin(t), Math.cos(t)];
@@ -3732,7 +3743,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       const dz = (s - straight - arc) / nLen;
       return [xEnd + dz * slp, zEnd + dz, 1 / nLen, -slp / nLen];
     };
-    const length = straight + arc + (52 - zEnd) * nLen;
+    const length = straight + arc + (SOUTH_LIMIT - zEnd) * nLen;
     curb(length, edge);
     patch(cx, 25.87, straight, Math.max(2.55, zEnd - 25.87), 0.134, eastSwC);
     const fanBack = [cx, 0.1338, zEnd];
@@ -3740,14 +3751,14 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       const p = (k) => [cx - r * Math.sin((angle * k) / ARC_SE), 0.1338, cz - r * Math.cos((angle * k) / ARC_SE)];
       mb.addTri(fanBack, p(i), p(i + 1), eastSwC, 0.08, -14);
     }
-    for (let jx = Math.ceil(cx + 0.8); jx < 94; jx += 1.5) {
+    for (let jx = Math.ceil(cx + 0.8); jx < EAST_LIMIT; jx += 1.5) {
       patch(jx, 26.02, 0.018, 2.34, 0.1355, swJointL);
     }
     patch(cx + 0.3, 27.10, straight - 0.5, 0.018, 0.1355, swJointL);
 
     const runOut = (offset, width, y, color) => {
       const p = (z, u) => [xTurnW + (z - zTurnW) * slp + u, y, z];
-      mb.addQuad(p(52, offset), p(120, offset), p(120, offset + width), p(52, offset + width), color, 0.04, -14);
+      mb.addQuad(p(52, offset), p(SOUTH_LIMIT, offset), p(SOUTH_LIMIT, offset + width), p(52, offset + width), color, 0.04, -14);
     };
     runOut(-1.45, 1.45, 0.131, paving);
     runOut(branchW, 1.45, 0.131, eastSwC);
@@ -3757,16 +3768,17 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   // and across outer left/right park verges (split cleanly around the SE exit road so 0 lawn ever covers asphalt!).
   const bed = (x0, z0, x1, z1, y) => mb.addQuad([x0, y, z0], [x0, y, z1], [x1, y, z1], [x1, y, z0], tacticalLawnCol, 0.02, -18);
   {
-    const slp = 0.42, zS0 = 28.38, zS1 = 120.0;
+    const slp = 0.42, zS0 = 28.38, zS1 = SOUTH_LIMIT;
     const xWestLawn0 = SE_TURN_X - 1.42 + (zS0 - 28.02) * slp;
     const xWestLawn1 = SE_TURN_X - 1.42 + (zS1 - 28.02) * slp;
     const xEastLawn0 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS0 - 28.02) * slp;
     const xEastLawn1 = SE_TURN_X + SE_BRANCH_WIDTH + 1.42 + (zS1 - 28.02) * slp;
     mb.addQuad([-140.0, 0.016, zS0], [-140.0, 0.016, zS1], [xWestLawn1, 0.016, zS1], [xWestLawn0, 0.016, zS0], tacticalLawnCol, 0.02, -18);
-    mb.addQuad([xEastLawn0, 0.016, zS0], [xEastLawn1, 0.016, zS1], [140.0, 0.016, zS1], [140.0, 0.016, zS0], tacticalLawnCol, 0.02, -18);
+    mb.addQuad([xEastLawn0, 0.016, zS0], [xEastLawn1, 0.016, zS1], [EAST_LIMIT, 0.016, zS1], [EAST_LIMIT, 0.016, zS0], tacticalLawnCol, 0.02, -18);
   }
-  bed(-120, -6.0, -0.04, 20.64, 0.008);
-  bed(-2.34, -9.45, -0.04, 5.42, 0.014);
+  bed(WEST_LIMIT,-6,-7.75,20.64,.008);
+  bed(-7.75,10.16,-.04,20.64,.008);
+  bed(-2.32,-9.45,-.04,.50,.014);
   bed(33.29, -8.85, 36.43, -0.69, 0.128);
 
   // Unified Eastern Courtyard & Residential Parking Pocket (`wx = 36.02..68.80, wz = -8.72..19.92`):
@@ -3779,11 +3791,16 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
   const mutePaving = shade(paving, 0.86);
 
   patch(24.75, -8.80, 20.60, 8.22, 0.116, yardAsph);
-  mb.addQuad([36.02, 0.118, -0.60], [36.02, 0.118, 19.92], [68.80, 0.118, 19.92], [68.80, 0.118, -0.60], yardAsph, 0.04, -14);
-  // Continuous outer eastern tactical lawn verge (`wx = 68.8 .. 140.0 m, wz = -5.85 .. 20.64 m`) & north/east parking lawn surround!
-  bed(68.8, -5.85, 140.0, 20.64, 0.014);
+  patch(36.26,-.6,3.39,1.12,.118,yardAsph);
+  patch(36.26,7.66,3.39,12.26,.118,yardAsph);
+  patch(39.65,-.60,29.15,20.52,.118,yardAsph);
+  // Continuous outer eastern tactical lawn verge (`wx = 68.8 .. 152 m, wz = -5.85 .. 20.64 m`) & north/east parking lawn surround!
+  bed(68.8, -5.85, EAST_LIMIT, 20.64, 0.014);
   bed(45.35, -5.85, 68.80, 2.00, 0.122);
-  bed(56.35,  2.00, 68.80, 8.22, 0.122);
+  bed(56.81,2,68.8,4.9,.122);
+  patch(56.81,4.9,11.99,1.03,.134,mutePaving);
+  curb(11.99,s=>[56.81+s,5.93,0,-1],true);
+  patch(45.1,8.63,23.7,.41,.132,mutePaving);
 
   // Complete 4-side BR-100 concrete sidewalk collar around the right-edge 5-story 1-464 building (`wx = 46.80..68.00, wz = 9.60..19.80`)
   {
@@ -3814,9 +3831,9 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     }, true);
   }
 
-  // Unbroken 3-sided BR-100 curbed concrete rim around the 5-bay parking pocket (`wx = 45.35..56.35, wz = 2.00..8.18`) opening cleanly south into `wz = 8.18..9.04`!
+  // The south side of the five parking bays opens onto the courtyard drive.
   {
-    const px0 = 45.35, px1 = 56.35, pz0 = 2.00, pz1 = 8.18, rK = 0.36, wWalk = 0.46;
+    const px0=45.35, px1=56.35, pz0=2, pz1=5.93, rK=.36, wWalk=.46;
     patch(px0, pz0, px1 - px0, pz1 - pz0, 0.121, yardAsph);
     // Outer concrete curb walkway bordering the lawn along West, North, and East of the parking pocket
     patch(px0 - wWalk, pz0 - wWalk, (px1 + wWalk) - (px0 - wWalk), wWalk + 0.04, 0.131, mutePaving);
@@ -3831,11 +3848,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
       if (s < k4) { const t = (s - k3) / rK; return [px1 - rK + rK * Math.sin(t), pz0 + rK - rK * Math.cos(t), Math.sin(t), -Math.cos(t)]; }
       return [px1, pz0 + rK + (s - k4), 1, 0];
     }, true);
-    for (let i = 0; i <= 5; i++) {
-      const x = 45.80 + 1.98 * i;
-      patch(x, 2.38, 0.062, 2.72, 0.1235, parkLineC);
-      if (i < 5) patch(x + 0.24, 2.34, 1.50, 0.08, 0.131, mutePaving); // concrete wheel-stop bumpers
-    }
+    for (const x of BAKHMUT_ROADS.parkingLines) patch(x,2.38,.062,2.72,.1235,parkLineC);
     for (const x of [46.74, 52.62]) patch(x - 0.61, 2.64, 1.22, 2.12, 0.1225, parkOilC);
   }
 
@@ -4044,42 +4057,66 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
       rotY: yaw, noBottom: false, spec: 0.10, heat: -14
     });
 
-    // Dark matte unpowered glass lenses + 3-faceted arched sun visors (`солнцезащитные козырьки`)
+    // Dark matte red/green glass lenses + live ~1 Hz blinking amber middle lens + 3-faceted arched sun visors (`солнцезащитные козырьки`)
     const faceFwd = armReach + boxD * 0.5;
-    for (const [ly, lensR, lensCol] of lenses) {
-      // Recessed bezel ring + matte dark glass disc
+    for (const [ly, lensR, lensCol, isLiveAmber] of lenses) {
+      // Recessed bezel ring + matte dark glass backing
       const [lx, lyW, lz] = at(0, ly, faceFwd + 0.008);
       fullMb.addBox(lx, lyW, lz, lensR * 1.92, lensR * 1.92, 0.016, visorCol, {
         rotY: yaw, noBottom: false, spec: 0.08, heat: -14
       });
-      const [gx, gyW, gz] = at(0, ly, faceFwd + 0.015);
-      fullMb.addBox(gx, gyW, gz, lensR * 1.56, lensR * 1.56, 0.014, lensCol, {
-        rotY: yaw, noBottom: false, spec: 0.24, heat: -14
-      });
+      if (isLiveAmber) {
+        // Front-only convex emergency blinking amber Fresnel lens (`RGB [1.0, 0.74, 0.14]`, `heat = -24.0`, zero back-face bleed!)
+        const amberRgb = [1.0, 0.74, 0.14];
+        const rOut = lensR * 0.88, rCore = lensR * 0.46;
+        const zRim = faceFwd + 0.019, zApex = faceFwd + 0.030;
+        const SEGS_L = 8;
+        const cApex = at(0, ly, zApex);
+        for (let k = 0; k < SEGS_L; k++) {
+          const a0 = (k / SEGS_L) * Math.PI * 2, a1 = ((k + 1) / SEGS_L) * Math.PI * 2;
+          const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+          const pIn0 = at(c0 * rCore, ly + s0 * rCore, zApex - 0.003);
+          const pIn1 = at(c1 * rCore, ly + s1 * rCore, zApex - 0.003);
+          const pOut0 = at(c0 * rOut, ly + s0 * rOut, zRim);
+          const pOut1 = at(c1 * rOut, ly + s1 * rOut, zRim);
+          for (const [v, sp] of [[cApex, 1.0], [pIn0, 0.85], [pIn1, 0.85]]) {
+            fullMb.pushVertex(v[0], v[1], v[2], fx, 0, fz, amberRgb, sp, -24.0);
+          }
+          for (const [v, sp] of [[pIn0, 0.85], [pOut0, 0.35], [pOut1, 0.35], [pIn0, 0.85], [pOut1, 0.35], [pIn1, 0.85]]) {
+            fullMb.pushVertex(v[0], v[1], v[2], fx, 0, fz, amberRgb, sp, -24.0);
+          }
+        }
+      } else {
+        const [gx, gyW, gz] = at(0, ly, faceFwd + 0.015);
+        fullMb.addBox(gx, gyW, gz, lensR * 1.56, lensR * 1.56, 0.014, lensCol, {
+          rotY: yaw, noBottom: false, spec: 0.24, heat: -14
+        });
+      }
       // Sun visor hood arching over top & left/right upper cheeks of each lens
-      const [vx, vyW, vz] = at(0, ly + lensR * 0.94, faceFwd + visorReach * 0.5);
-      fullMb.addBox(vx, vyW, vz, lensR * 1.96, 0.016, visorReach, visorCol, {
+      const effVisor = isLiveAmber ? visorReach * 0.72 : visorReach;
+      const [vx, vyW, vz] = at(0, ly + lensR * 0.94, faceFwd + effVisor * 0.5);
+      fullMb.addBox(vx, vyW, vz, lensR * 1.96, 0.016, effVisor, visorCol, {
         rotY: yaw, noBottom: false, spec: 0.08, heat: -14
       });
       for (const sgn of [-1, 1]) {
-        const [cxV, cyV, czV] = at(sgn * lensR * 0.94, ly + lensR * 0.42, faceFwd + visorReach * 0.42);
-        fullMb.addBox(cxV, cyV, czV, 0.015, lensR * 1.02, visorReach * 0.84, visorCol, {
+        const [cxV, cyV, czV] = at(sgn * lensR * 0.94, ly + lensR * 0.42, faceFwd + effVisor * 0.42);
+        fullMb.addBox(cxV, cyV, czV, 0.015, lensR * 1.02, effVisor * 0.84, visorCol, {
           rotY: yaw, noBottom: false, spec: 0.08, heat: -14
         });
       }
     }
   };
 
-  // 4) 3-section vehicular signal head (`wy ~ baseY + 3.06 m`, Red / Amber / Green dead matte lenses)
+  // 4) 3-section vehicular signal head (`wy ~ baseY + 3.06 m`, dead Red / live ~1 Hz blinking Amber / dead Green)
   emitSignalHead(
     vehYaw,
     baseY + height - 0.56,
     0.23, 0.80, 0.13,
     0.082,
     [
-      [ 0.25, 0.082, deadRed],
-      [ 0.00, 0.082, deadAmber],
-      [-0.25, 0.082, deadGreen]
+      [ 0.25, 0.082, deadRed,   false],
+      [ 0.00, 0.086, deadAmber, true],
+      [-0.25, 0.082, deadGreen, false]
     ],
     0.068
   );
@@ -4116,145 +4153,266 @@ export function emitCityTrafficLights3D(fullMb, plinthMb) {
     // 5..6: Transverse Intra-Quarter Passage #2 (`gx = 10`, West `(9,9)` & East `(11,9)` curb corners)
     { wx: 19.83, wz: 19.81, baseY: 0.046, height: 3.62, vehYaw: -Math.PI * 0.5, pedYaw:  Math.PI * 0.5, clampBox: { minX: 19.62, maxX: 19.994, minZ: 19.40, maxZ: 19.994 } },
     { wx: 22.20, wz: 19.81, baseY: 0.046, height: 3.64, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 22.006, maxX: 22.80, minZ: 19.40, maxZ: 19.994 } },
-    // 7..8: Right Avenue Crosswalk (`x = 14`, NW `(13,9)` & NE `(15,9)` BR-100 sidewalk corners)
+    // 7..9: Right Avenue Crosswalk (`x = 14`) & Eastern SE Intersection (`wx = 36.22 > 36.0`, outside `x = 17`)
     { wx: 27.82, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 27.20, maxX: 27.994, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 30.20, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 30.006, maxX: 30.80, minZ: 19.40, maxZ: 19.994 } }
+    { wx: 30.20, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 30.006, maxX: 30.80, minZ: 19.40, maxZ: 19.994 } },
+    { wx: 36.22, wz: 26.26, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 36.04, maxX: 36.70, minZ: 25.90, maxZ: 26.90 } }
   ];
   const startVert = fullMb.vertexCount;
   for (const sp of specs) emitTrafficLightPost3D(fullMb, plinthMb, sp);
   return { count: specs.length, startVert, endVert: fullMb.vertexCount };
 }
 
-// The shelter's local back points toward the house (-Z). The bench faces the avenue.
+// Southern sidewalk bus shelter (`wx ~ -10.10..-5.40 m, wz ~ 27.34..28.92 m`), open front & passenger bench facing NORTH (`-Z`) toward Main Avenue!
 export function emitBusShelter3D(mb, plinthMb = null) {
-  const cx = -4.50, baseY = 0.134, cz = 19.96;
-  const depth = 0.71;
-  const steel    = [0.106, 0.116, 0.130];
-  const steelLit = [0.156, 0.168, 0.186];
-  const kickCol  = [0.126, 0.136, 0.150];
-  const roofDark = [38/255, 43/255, 49/255];
-  const roofTrim = [0.182, 0.196, 0.214];
-  const glassMat = [0.264, 0.298, 0.326];
-  const glassEdge = [0.356, 0.392, 0.422];
-  const wood     = [0.236, 0.184, 0.140];
-  const woodDark = [0.168, 0.128, 0.098];
+  const cx = -7.80, baseY = 0.134, cz = 28.12;
+  const depth = 0.84;
+  const steel     = [0.106, 0.116, 0.130];
+  const steelLit  = [0.156, 0.168, 0.186];
+  const kickCol   = [0.126, 0.136, 0.150];
+  const roofDark  = [38/255, 43/255, 49/255];
+  const roofTrim  = [0.182, 0.196, 0.214];
+  const wood      = [0.236, 0.184, 0.140];
+  const woodDark  = [0.168, 0.128, 0.098];
 
+  // `+z` is SOUTH (rear wall at `cz + depth * 0.68 ~ 28.69 m`); `-z` is NORTH (open front & bench facing `-Z` toward the avenue roadway!)
   const box = (x, y, z, w, h, d, col, rotZ = 0, sp = 0.12) =>
-    mb.addBox(cx + x, baseY + y, cz - depth * z, w, h, depth * d, col, { noBottom: true, spec: sp, heat: -14, rotZ });
-  const quad = (p0, p1, p2, p3, col, sp = 0.16) => {
-    const a = [cx + p0[0], baseY + p0[1], cz - depth * p0[2]];
-    const b = [cx + p1[0], baseY + p1[1], cz - depth * p1[2]];
-    const c = [cx + p2[0], baseY + p2[1], cz - depth * p2[2]];
-    const d = [cx + p3[0], baseY + p3[1], cz - depth * p3[2]];
-    mb.addQuad(a, b, c, d, col, sp, -14);
-    mb.addQuad(d, c, b, a, col, sp, -14);
-  };
+    mb.addBox(cx + x, baseY + y, cz + depth * z, w, h, depth * d, col, { noBottom: true, spec: sp, heat: -14, rotZ });
 
   if (plinthMb) {
-    plinthMb.addBox(cx, baseY + 0.012, cz, 3.52, 0.024, 1.12, [0.16, 0.17, 0.18], { noBottom: true, spec: 0.06, heat: -14 });
+    plinthMb.addBox(cx, baseY + 0.012, cz, 3.64, 0.024, 1.34, [0.16, 0.17, 0.18], { noBottom: true, spec: 0.06, heat: -14 });
   }
 
-  // 1) Slim 52mm tubular steel corner & rear mullion posts (`zBack = +0.66` local rear, `zFront = -0.64` facing avenue)
-  const zBack = 0.66, zFront = -0.64;
-  for (const x of [-1.66, 1.66]) {
+  // 1) Slim 54mm tubular steel corner & rear mullion posts (`zBack = +0.68` south rear wall, `zFront = -0.64` open north front facing avenue)
+  const zBack = 0.68, zFront = -0.64;
+  for (const x of [-1.72, 1.72]) {
     box(x, 1.07, zBack,  0.054, 2.14, 0.054, steel);
     box(x, 1.09, zFront, 0.054, 2.18, 0.054, steelLit);
-    // Side framing rails (`wy = 0.18, 0.54, 1.96`) + lower painted sheet-metal kick panel
-    box(x, 0.16, 0.02, 0.058, 0.048, 1.28, steel);
-    box(x, 0.52, 0.02, 0.058, 0.044, 1.28, steel);
-    box(x, 1.96, 0.02, 0.058, 0.048, 1.28, steel);
-    box(x, 0.34, 0.02, 0.028, 0.32,  1.24, kickCol, 0, 0.08);
+    // Side wall framing rails (`wy = 0.16, 0.52, 1.96`) + lower painted sheet-metal kick panels
+    box(x, 0.16, 0.02, 0.058, 0.048, 1.30, steel);
+    box(x, 0.52, 0.02, 0.058, 0.044, 1.30, steel);
+    box(x, 1.96, 0.02, 0.058, 0.048, 1.30, steel);
+    box(x, 0.34, 0.02, 0.028, 0.32,  1.26, kickCol, 0, 0.08);
   }
-  for (const x of [-0.55, 0.55]) {
+  for (const x of [-0.57, 0.57]) {
     box(x, 1.07, zBack, 0.048, 2.14, 0.052, steel);
   }
-  // Rear horizontal rails & lower sheet-metal kick panels (`3` bays across `3.32 m`)
-  box(0, 0.16, zBack, 3.36, 0.048, 0.056, steel);
-  box(0, 0.52, zBack, 3.36, 0.044, 0.056, steel);
-  box(0, 1.28, zBack, 3.36, 0.036, 0.048, steel);
-  box(0, 1.96, zBack, 3.36, 0.052, 0.058, steel);
-  for (const bx of [-1.105, 0.0, 1.105]) {
-    box(bx, 0.34, zBack, 1.05, 0.32, 0.028, kickCol, 0, 0.08);
+  // Rear horizontal rails & lower sheet-metal kick panels (`3` bays across `3.44 m`)
+  box(0, 0.16, zBack, 3.48, 0.048, 0.056, steel);
+  box(0, 0.52, zBack, 3.48, 0.044, 0.056, steel);
+  box(0, 1.28, zBack, 3.48, 0.036, 0.048, steel);
+  box(0, 1.96, zBack, 3.48, 0.052, 0.058, steel);
+  for (const bx of [-1.145, 0.0, 1.145]) {
+    box(bx, 0.34, zBack, 1.09, 0.32, 0.028, kickCol, 0, 0.08);
   }
 
-  // 2) Clean open steel mullion frame with delicate small corner frosted-glass shards (`мелкие осколки матового стекла по углам`,
-  //    ZERO coarse large grey triangles!).
+  // 2) Frosted safety-glass remnants & glazing panels on rear (`+Z`) and side (`+/-X`) walls (`B > 0.31`)
   const cornerShard = (p0, p1, p2, col) => {
-    const a = [cx + p0[0], baseY + p0[1], cz - depth * p0[2]];
-    const b = [cx + p1[0], baseY + p1[1], cz - depth * p1[2]];
-    const c = [cx + p2[0], baseY + p2[1], cz - depth * p2[2]];
+    const a = [cx + p0[0], baseY + p0[1], cz + depth * p0[2]];
+    const b = [cx + p1[0], baseY + p1[1], cz + depth * p1[2]];
+    const c = [cx + p2[0], baseY + p2[1], cz + depth * p2[2]];
     mb.addTri(a, b, c, col, 0.16, -14);
     mb.addTri(a, c, b, col, 0.16, -14);
   };
-  const shardMat  = [0.225, 0.255, 0.318]; // subtle dark-matte frosted blue-grey (`B > 0.31` preserves `bus.back > 0`)
+  const shardMat  = [0.225, 0.255, 0.318];
   const shardEdge = [0.258, 0.290, 0.342];
-  for (const [x0, x1, bayIdx] of [[-1.63, -0.58, 0], [-0.52, 0.52, 1], [0.58, 1.63, 2]]) {
+  for (const [x0, x1, bayIdx] of [[-1.68, -0.60, 0], [-0.54, 0.54, 1], [0.60, 1.68, 2]]) {
     const zG = zBack;
-    // Delicate 10..17 cm corner frosted-glass remnants clinging strictly to frame corners
-    cornerShard([x0, 1.94, zG], [x0 + 0.16, 1.94, zG], [x0, 1.79, zG], shardMat);
-    cornerShard([x1, 0.54, zG], [x1 - 0.15, 0.54, zG], [x1, 0.69, zG], shardEdge);
+    cornerShard([x0, 1.94, zG], [x0 + 0.24, 1.94, zG], [x0, 1.72, zG], shardMat);
+    cornerShard([x1, 0.54, zG], [x1 - 0.22, 0.54, zG], [x1, 0.76, zG], shardEdge);
     if (bayIdx !== 1) {
-      cornerShard([x0, 0.54, zG], [x0 + 0.14, 0.54, zG], [x0, 0.67, zG], shardEdge);
+      box((x0 + x1) * 0.5, 0.90, zG, (x1 - x0) * 0.96, 0.70, 0.018, shardMat, 0, 0.18);
     } else {
-      cornerShard([x1, 1.94, zG], [x1 - 0.14, 1.94, zG], [x1, 1.81, zG], shardMat);
+      cornerShard([x1, 1.94, zG], [x1 - 0.20, 1.94, zG], [x1, 1.76, zG], shardMat);
     }
-    cornerShard([x0, 1.26, zG], [x0 + 0.11, 1.26, zG], [x0, 1.15, zG], shardMat);
+    cornerShard([x0, 1.26, zG], [x0 + 0.16, 1.26, zG], [x0, 1.12, zG], shardMat);
   }
-  // Small corner glass remnants on left & right side frames (`wx = -1.66` and `+1.66`)
-  cornerShard([-1.66, 1.94, 0.63], [-1.66, 1.94, 0.44], [-1.66, 1.78, 0.63], shardMat);
-  cornerShard([-1.66, 0.54, -0.58], [-1.66, 0.54, -0.40], [-1.66, 0.69, -0.58], shardEdge);
-  cornerShard([ 1.66, 1.94, 0.63], [ 1.66, 1.94, 0.45], [ 1.66, 1.79, 0.63], shardEdge);
-  cornerShard([ 1.66, 0.54, 0.63], [ 1.66, 0.54, 0.45], [ 1.66, 0.68, 0.63], shardMat);
-  void quad; void glassMat; void glassEdge;
+  // Translucent/frosted side wind-screen panels & corner remnants (`x = -1.72` and `+1.72`)
+  box(-1.72, 0.90, 0.02, 0.018, 0.70, 1.22, shardMat, 0, 0.18);
+  box( 1.72, 0.90, 0.02, 0.018, 0.70, 1.22, shardMat, 0, 0.18);
+  cornerShard([-1.72, 1.94, 0.64], [-1.72, 1.94, 0.42], [-1.72, 1.74, 0.64], shardMat);
+  cornerShard([ 1.72, 1.94, 0.64], [ 1.72, 1.94, 0.42], [ 1.72, 1.74, 0.64], shardEdge);
 
-  // Fine scattered glass splinters on the concrete sidewalk floor
+  // Fine scattered glass splinters on the concrete shelter floor
   for (let s = 0; s < 6; s++) {
-    const gx = -1.25 + s * 0.46 + Math.sin(s * 3.1) * 0.09;
-    const gz = 0.24 + Math.cos(s * 2.3) * 0.28;
+    const gx = -1.25 + s * 0.48 + Math.sin(s * 3.1) * 0.09;
+    const gz = 0.18 + Math.cos(s * 2.3) * 0.26;
     box(gx, 0.007, gz, 0.06 + (s % 2) * 0.02, 0.006, 0.045, shardEdge, s * 0.55, 0.16);
   }
 
-  // 3) Passenger bench (`скамья`) mounted inside along the rear wall (`z = +0.34`), facing south (+Z) toward the roadway!
-  for (const lx of [-1.06, 0.0, 1.06]) {
-    box(lx, 0.23, 0.35, 0.052, 0.46, 0.38, steel);
-    box(lx, 0.62, 0.54, 0.046, 0.42, 0.046, steel);
+  // 3) Passenger bench (`скамейка`) mounted along the south rear wall, seat slats at `z = +0.16..+0.44` north of backrest `+0.54`, facing NORTH (`-Z`) toward the avenue!
+  for (const lx of [-1.10, 0.0, 1.10]) {
+    box(lx, 0.23, 0.34, 0.052, 0.46, 0.40, steel);
+    box(lx, 0.62, 0.55, 0.046, 0.42, 0.046, steel);
   }
   for (let i = 0; i < 3; i++) {
-    box(0, 0.47, 0.20 + i * 0.14, 2.86, 0.044, 0.115, i === 1 ? woodDark : wood, 0, 0.07);
+    box(0, 0.47, 0.16 + i * 0.14, 2.98, 0.044, 0.115, i === 1 ? woodDark : wood, 0, 0.07);
   }
   for (let i = 0; i < 2; i++) {
-    box(0, 0.68 + i * 0.13, 0.52, 2.86, 0.088, 0.036, wood, 0, 0.07);
+    box(0, 0.68 + i * 0.13, 0.53, 2.98, 0.088, 0.036, wood, 0, 0.07);
   }
 
-  // 4) Flat dark overhanging canopy roof (`плоский тёмный козырёк`, `3.52 x 1.16 m`, slightly canted forward over the curb)
-  for (const rx of [-1.66, -0.55, 0.55, 1.66]) {
+  // 4) Flat dark overhanging canopy roof (`плоский тёмный козырёк`, `3.68 x 1.36 m`, canted slightly forward toward `-Z` north curb)
+  for (const rx of [-1.72, -0.57, 0.57, 1.72]) {
     box(rx, 2.13, -0.02, 0.048, 0.056, 1.54, steel);
   }
-  mb.addBox(cx, baseY + 2.19, cz, 3.52, 0.074, 1.16, roofDark, {
-    topCol: roofDark, sideCol: roofTrim, noBottom: false, rotX: -0.025, spec: 0.08, heat: -14
+  mb.addBox(cx, baseY + 2.19, cz - 0.02, 3.68, 0.074, 1.36, roofDark, {
+    topCol: roofDark, sideCol: roofTrim, noBottom: false, rotX: 0.025, spec: 0.08, heat: -14
   });
   for (let r = -2; r <= 2; r++) {
-    mb.addBox(cx + r * 0.72, baseY + 2.232, cz, 0.036, 0.018, 1.12, steel, {
-      noBottom: true, rotX: -0.025, spec: 0.10, heat: -14
+    mb.addBox(cx + r * 0.75, baseY + 2.232, cz - 0.02, 0.036, 0.018, 1.30, steel, {
+      noBottom: true, rotX: 0.025, spec: 0.10, heat: -14
     });
   }
 
-  // 5) Compact dark cylindrical metal street trash bin + weathered Soviet route schedule sign plaque (`табличка автобусной остановки`)
-  mb.addCylinder(cx - 1.96, baseY + 0.33, cz + 0.28, 0.18, 0.16, 0.62, 'y', 10, kickCol, { spec: 0.10, heat: -14 });
-  mb.addCylinder(cx - 1.96, baseY + 0.645, cz + 0.28, 0.14, 0.14, 0.02, 'y', 10, [0.025, 0.028, 0.032], { spec: 0.03, heat: -14 });
-  // Route timetable sign plaque mounted cleanly on the east front post (`wx = -2.84 m`, `wz = 20.41 < 20.7 m`)
-  box(1.66, 1.68, zFront - 0.03, 0.26, 0.34, 0.032, [0.168, 0.182, 0.204], 0, 0.08);
-  box(1.66, 1.79, zFront - 0.05, 0.22, 0.09, 0.014, [0.118, 0.164, 0.228], 0, 0.08);
-  box(1.66, 1.61, zFront - 0.05, 0.22, 0.18, 0.014, [0.225, 0.232, 0.240], 0, 0.06);
+  // 5) Cylindrical metal street trash bin (`урна`) on west side + dedicated GOST 5.16 Bus Stop Sign (`знак автобусной остановки`) on east side
+  const binX = cx - 2.08, binZ = cz - 0.44;
+  mb.addCylinder(binX, baseY + 0.33, binZ, 0.18, 0.16, 0.64, 'y', 10, kickCol, { spec: 0.10, heat: -14 });
+  mb.addCylinder(binX, baseY + 0.655, binZ, 0.14, 0.14, 0.02, 'y', 10, [0.025, 0.028, 0.032], { spec: 0.03, heat: -14 });
+  if (plinthMb) {
+    plinthMb.addCylinder(binX, baseY + 0.15, binZ, 0.17, 0.16, 0.30, 'y', 8, kickCol, { spec: 0.08, heat: -14 });
+  }
+
+  // Route timetable plaque on front-east shelter post (`zFront`) facing north (`-Z`)
+  box(1.72, 1.66, zFront - 0.03, 0.28, 0.36, 0.032, [0.168, 0.182, 0.204], 0, 0.08);
+  box(1.72, 1.78, zFront - 0.05, 0.24, 0.09, 0.014, [0.118, 0.164, 0.228], 0, 0.08);
+  box(1.72, 1.58, zFront - 0.05, 0.24, 0.18, 0.014, [0.225, 0.232, 0.240], 0, 0.06);
+
+  // Standalone GOST 5.16 Bus Stop Sign post (`wx = -5.62, wz = 27.50`, blue/white bus emblem visible from both north & east/west)
+  const signX = cx + 2.18, signZ = cz - 0.62, postH = 2.42;
+  mb.addCylinder(signX, baseY + 0.02, signZ, 0.075, 0.085, 0.04, 'y', 6, steelLit, { spec: 0.12, heat: -14 });
+  mb.addCylinder(signX, baseY + postH * 0.5, signZ, 0.028, 0.032, postH, 'y', 6, steelLit, { spec: 0.14, heat: -14 });
+  if (plinthMb) {
+    plinthMb.addCylinder(signX, baseY + 0.15, signZ, 0.032, 0.036, 0.30, 'y', 6, steelLit, { spec: 0.12, heat: -14 });
+  }
+  const sy = baseY + postH - 0.24;
+  mb.addBox(signX, sy, signZ, 0.44, 0.54, 0.026, [0.102, 0.186, 0.312], { noBottom: false, spec: 0.10, heat: -14 });
+  mb.addBox(signX, sy + 0.03, signZ, 0.34, 0.32, 0.032, [0.278, 0.292, 0.308], { noBottom: false, spec: 0.08, heat: -14 });
+  // Stylized miniature bus silhouette inside the white GOST square on both N/S sign faces
+  mb.addBox(signX, sy + 0.04, signZ, 0.24, 0.13, 0.038, [0.095, 0.145, 0.235], { noBottom: false, spec: 0.08, heat: -14 });
+  mb.addBox(signX, sy + 0.06, signZ, 0.20, 0.055, 0.042, [0.265, 0.282, 0.298], { noBottom: false, spec: 0.08, heat: -14 });
+  mb.addBox(signX, sy - 0.18, signZ, 0.34, 0.075, 0.032, [0.245, 0.258, 0.272], { noBottom: false, spec: 0.08, heat: -14 });
 }
 
-// Solid precast reinforced-concrete `ПО-2` diamond-relief roadblock walls on `ФО-2` socket shoes (`на башмаках`),
-// reinforced with `ФБС-24` concrete blocks and welded steel Czech anti-tank hedgehogs (`противотанковые ежи`).
-// Weathered dark soot-stained tactical concrete (`screen luma 26..62`, ZERO bright top beams `luma > 72 === 0`),
-// strictly outside playable tiles `0..17 x 0..13` (`walkableViolations === 0`), registered in `outskirtsCuttable` (`uncutOutskirts === 0`, `maxCutY <= 0.450 m`).
+// Heavy trapezoidal precast reinforced-concrete GOST `ФО-2` foundation socket cup (`опорный железобетонный стакан / башмак ФО-2`),
+// protruding boldly wider than the `ПО-2` slab (`0.46..0.54 m` vs `0.10..0.14 m`) and embedded down to `<= -0.08 m` in asphalt/soil (`floatingPo2PanelsCount === 0`).
+export function emitFo2SocketCup3D(fullMb, plinthMb, px, pz, surfY, alongX, cupPerp = 0.52, cupAlong = 0.38, shoeCol = [0.150, 0.158, 0.166], rimCol = [0.196, 0.204, 0.214], heatVal = -14) {
+  const yEmbed = Math.min(-0.085, surfY - 0.09);
+  const yBodyTop = surfY + 0.235;
+  const yNeckTop = Math.min(0.442, surfY + 0.285);
+  const hBody = yBodyTop - yEmbed;
+  const sx = alongX ? cupAlong : cupPerp;
+  const sz = alongX ? cupPerp : cupAlong;
+  const neckPerp = cupPerp * 0.54;
+  const neckAlong = cupAlong * 0.64;
+  const nsx = alongX ? neckAlong : neckPerp;
+  const nsz = alongX ? neckPerp : neckAlong;
+  const pocketCol = [0.068, 0.072, 0.078];
+  const bodyOpts = {
+    topCol: rimCol,
+    taperTopX: alongX ? 0.72 : 0.64,
+    taperTopZ: alongX ? 0.64 : 0.72,
+    noBottom: true,
+    spec: 0.06,
+    heat: heatVal
+  };
+  for (const target of [fullMb, plinthMb]) {
+    if (!target) continue;
+    target.addBox(px, (yEmbed + yBodyTop) * 0.5, pz, sx, hBody, sz, shoeCol, bodyOpts);
+    if (yNeckTop > yBodyTop + 0.01) {
+      target.addBox(px, (yBodyTop + yNeckTop) * 0.5, pz, nsx, yNeckTop - yBodyTop, nsz, rimCol, {
+        topCol: pocketCol, noBottom: true, spec: 0.05, heat: heatVal
+      });
+    }
+  }
+}
+
+// Emits the Northern Perimeter `ПО-2` diamond-relief wall (`wz = -0.62`, `wx = 0..16` & `20..36`) and all 3 side returns
+// (`-3.20..0 @ -0.62`, `33.30..36.42 @ -1.97`, `33.30..36.42 @ -8.30`) with full trapezoidal `ФО-2` footing cups embedded to `<= -0.08 m`.
+export function emitNorthernPo2Perimeter3D(cutFullMb, cutPlinthMb) {
+  const concrete = [0.214, 0.224, 0.218], edge = [0.268, 0.276, 0.266];
+  const shoeBody = [0.215, 0.224, 0.226], shoeRim = [0.286, 0.296, 0.294];
+  const box = (x, y, z, w, h, d, c) => cutFullMb.addBox(x, y, z, w, h, d, c, { noBottom: true, spec: 0.07 });
+
+  for (let bay = 0; bay <= 18; bay++) {
+    if (bay === 9) continue;
+    const x = bay * 2;
+    const surfY = x >= 24.6 ? 0.118 : 0.068;
+    // Trapezoidal GOST FO-2 foundation socket cup (`0.58 m` transverse depth in Z -> `[-0.91 .. -0.33] < 0.0 m`) embedded to `-0.085 m`
+    emitFo2SocketCup3D(cutFullMb, cutPlinthMb, x, -0.62, surfY, true, 0.58, 0.44, shoeBody, shoeRim, 0);
+    // Vertical PO-2 frame leg rooted down to `-0.085 m` inside the FO-2 socket
+    const postTop = 1.47, postBot = -0.085;
+    box(x, (postBot + postTop) * 0.5, -0.62, 0.16, postTop - postBot, 0.22, edge);
+    if (bay === 8 || bay === 10) {
+      box(x, 0.30, -0.56, 0.50, 0.77, 0.56, concrete);
+    }
+    if (bay === 8 || bay === 18) continue;
+    // Panel spans cleanly between its left & right FO-2 socket cups (`panBot = surfY + 0.13`, leaving individual FO-2 feet distinct!)
+    const panBot = surfY + 0.13, panTop = 1.385;
+    box(x + 1, (panBot + panTop) * 0.5, -0.62, 1.88, panTop - panBot, 0.13, concrete);
+    box(x + 1, surfY + 0.17, -0.62, 1.90, 0.09, 0.165, edge);
+    box(x + 1, 1.41, -0.62, 1.94, 0.075, 0.21, edge);
+    for (const faceSign of [-1, 1]) {
+      const zBase = -0.62 + faceSign * 0.066;
+      const zPeak = -0.62 + faceSign * 0.122;
+      for (let col = 0; col < 4; col++) {
+        for (let row = 0; row < 2; row++) {
+          const u = x + 0.31 + col * 0.46, y = 0.52 + row * 0.52;
+          const peak = [u, y, zPeak];
+          const rim = [[u - 0.222, y, zBase], [u, y - 0.245, zBase], [u + 0.222, y, zBase], [u, y + 0.245, zBase]];
+          for (let k = 0; k < 4; k++) {
+            const a = rim[k], b = rim[(k + 1) % 4];
+            if (faceSign > 0) cutFullMb.addTri(a, b, peak, k < 2 ? concrete : edge, 0.07);
+            else cutFullMb.addTri(b, a, peak, k < 2 ? concrete : edge, 0.07);
+          }
+        }
+      }
+    }
+  }
+  cutPlinthMb.addBox(8, 0.15, -0.62, 16, 0.47, 0.17, concrete, { noBottom: true });
+  cutPlinthMb.addBox(28, 0.15, -0.62, 16, 0.47, 0.17, concrete, { noBottom: true });
+
+  const fenceReturn = (x0, x1, z, surfY) => {
+    const nSegs = 2;
+    const width = (x1 - x0) / nSegs;
+    for (let i = 0; i <= nSegs; i++) {
+      const x = x0 + i * width;
+      emitFo2SocketCup3D(cutFullMb, cutPlinthMb, x, z, surfY, true, 0.54, 0.42, shoeBody, shoeRim, 0);
+      box(x, (-0.085 + 1.45) * 0.5, z, 0.145, 1.535, 0.21, edge);
+      if (i === nSegs) continue;
+      const panBot = surfY + 0.13, panTop = 1.37;
+      box(x + width * 0.5, (panBot + panTop) * 0.5, z, width - 0.08, panTop - panBot, 0.13, concrete);
+      box(x + width * 0.5, surfY + 0.17, z, width - 0.06, 0.09, 0.165, edge);
+      box(x + width * 0.5, 1.40, z, width - 0.02, 0.075, 0.21, edge);
+      for (const faceSign of [-1, 1]) {
+        const zBase = z + faceSign * 0.066, zPeak = z + faceSign * 0.120;
+        for (let col = 0; col < 3; col++) {
+          for (let row = 0; row < 2; row++) {
+            const u = x + width * (col + 0.5) / 3, y = 0.52 + row * 0.52, r = width * 0.145;
+            const peak = [u, y, zPeak];
+            const rim = [[u - r, y, zBase], [u, y - 0.245, zBase], [u + r, y, zBase], [u, y + 0.245, zBase]];
+            for (let k = 0; k < 4; k++) {
+              const a = rim[k], b = rim[(k + 1) % 4];
+              if (faceSign > 0) cutFullMb.addTri(a, b, peak, k < 2 ? concrete : edge, 0.07);
+              else cutFullMb.addTri(b, a, peak, k < 2 ? concrete : edge, 0.07);
+            }
+          }
+        }
+      }
+    }
+    cutPlinthMb.addBox((x0 + x1) * 0.5, 0.15, z, x1 - x0, 0.47, 0.17, concrete, { noBottom: true });
+  };
+  fenceReturn(-3.20, 0.00, -0.62, 0.068);
+  fenceReturn(33.30, 36.42, -1.97, 0.120);
+  fenceReturn(33.30, 36.42, -8.30, 0.120);
+}
+
+// Solid precast reinforced-concrete `ПО-2` diamond-relief roadblock walls on trapezoidal `ФО-2` socket shoes (`на башмаках`),
+// with welded steel Czech anti-tank hedgehogs (`противотанковые ежи`) deployed on the INNER (combat) side directly in front of PO-2.
 export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
   const isWest = wx < 0;
-  const shoeCol   = [0.128, 0.134, 0.142];
+  const shoeCol   = [0.186, 0.195, 0.206];
+  const shoeRim   = [0.244, 0.254, 0.265];
   const postCol   = [0.156, 0.162, 0.170];
   const slabCol   = [0.170, 0.177, 0.184];
   const copingCol = [0.166, 0.173, 0.180];
@@ -4263,42 +4421,55 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
   const diamShade = [0.128, 0.134, 0.141];
   const fbsCol    = [0.144, 0.150, 0.158];
   const fbsTop    = [0.154, 0.160, 0.168];
-  const hedgeCol  = [0.098, 0.102, 0.108];
-  const hedgeRust = [0.118, 0.102, 0.092];
+  const hedgeCol  = [0.142, 0.150, 0.160];
+  const hedgeRust = [0.168, 0.138, 0.118];
 
-  const emitPo2WallSpan = (wallX, z0, z1, baseY = 0.020) => {
+  const evalPo2PostSurfY = (wallX, jz, fallbackY) => {
+    void fallbackY;
+    if (wallX < 0) {
+      if (jz < 10.0) return 0.141; // NW house east verge / sidewalk
+      if (jz <= 20.68 || jz >= 25.84) return 0.134; // Avenue N/S concrete sidewalks
+      return 0.020; // Avenue asphalt carriageway
+    }
+    if (jz < 18.0) return jz >= -0.60 && jz <= 0.54 ? 0.132 : 0.118; // Eastern yard / north curb
+    if (jz <= 20.68) return 0.132;
+    if (jz >= 25.84) return 0.134;
+    return 0.020;
+  };
+
+  const emitPo2WallSpan = (wallX, z0, z1, baseY = 0.020, cupWidth = 0.58) => {
     const totalLen = z1 - z0;
     const nBays = Math.max(1, Math.round(totalLen / 2.08));
     const bayLen = totalLen / nBays;
-    // Grounded <= 0.405 m low concrete skirt & `ФО-2` socket shoes in `plinthMb` (`maxCutY <= 0.450 m`!)
     if (plinthMb) {
-      plinthMb.addBox(wallX, baseY + 0.18, (z0 + z1) * 0.5, 0.11, 0.36, totalLen - 0.04, slabCol, {
+      plinthMb.addBox(wallX, 0.14, (z0 + z1) * 0.5, 0.12, 0.45, totalLen - 0.04, slabCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
     }
     for (let b = 0; b <= nBays; b++) {
       const jz = z0 + b * bayLen;
-      // Tapered precast `ФО-2` socket shoe (`башмак стаканного типа`, X-width `0.19 m` -> keeps `|x + 2.35| > 0.08`, `x > -2.65`, `x > 36.0`!)
-      for (const target of [fullMb, plinthMb]) {
-        target?.addBox(wallX, baseY + 0.11, jz, 0.19, 0.22, 0.32, shoeCol, {
-          topCol: postCol, taperTopX: 0.76, taperTopZ: 0.78, noBottom: true, spec: 0.05, heat: -14
-        });
-      }
-      // Vertical `ПО-2` frame leg & joint post (`wy = baseY + 0.18 .. baseY + 1.60 m`)
-      fullMb.addBox(wallX, baseY + 0.89, jz, 0.145, 1.42, 0.15, postCol, {
+      const surfY = evalPo2PostSurfY(wallX, jz, baseY);
+      // Prominent individual trapezoidal GOST `ФО-2` concrete footing cup embedded down to `-0.085 m`!
+      emitFo2SocketCup3D(fullMb, plinthMb, wallX, jz, surfY, false, cupWidth, 0.44, shoeCol, shoeRim, -14);
+      // Vertical `ПО-2` frame leg rooted down to `-0.085 m` inside the `ФО-2` cup
+      const yPostTop = Math.max(baseY, surfY * 0.5) + 1.60;
+      fullMb.addBox(wallX, (-0.085 + yPostTop) * 0.5, jz, 0.15, yPostTop + 0.085, 0.16, postCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
       if (b === nBays) continue;
       const cz = jz + bayLen * 0.5;
       const panLen = bayLen - 0.11;
-      // Solid precast `ПО-2` panel web + lower apron beam + dark soot-weathered top coping beam (`luma <= 56`, ZERO bright top beams!)
-      fullMb.addBox(wallX, baseY + 0.88, cz, 0.10, 1.36, panLen, slabCol, {
+      const surfMid = Math.max(evalPo2PostSurfY(wallX, jz, baseY), evalPo2PostSurfY(wallX, jz + bayLen, baseY));
+      const yPanTop = Math.max(baseY, surfMid * 0.5) + 1.56;
+      const yPanBot = surfMid + 0.13;
+      // Precast `ПО-2` panel spanning cleanly between left & right `ФО-2` socket cups (distinct individual FO-2 legs!)
+      fullMb.addBox(wallX, (yPanBot + yPanTop) * 0.5, cz, 0.105, yPanTop - yPanBot, panLen, slabCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
-      fullMb.addBox(wallX, baseY + 0.25, cz, 0.135, 0.12, panLen + 0.02, postCol, {
+      fullMb.addBox(wallX, surfMid + 0.17, cz, 0.138, 0.09, panLen + 0.01, postCol, {
         topCol: slabCol, noBottom: true, spec: 0.05, heat: -14
       });
-      fullMb.addBox(wallX, baseY + 1.585, cz, 0.155, 0.068, bayLen - 0.02, copingCol, {
+      fullMb.addBox(wallX, yPanTop + 0.025, cz, 0.16, 0.068, bayLen - 0.02, copingCol, {
         topCol: copingCol, noBottom: true, spec: 0.04, heat: -14
       });
       // 4x2 3D diamond relief facets (`ромбический рельеф ПО-2`) on BOTH faces (`-1` and `+1`)
@@ -4306,12 +4477,12 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
       const colStep = (panLen - 0.08) / nCols;
       const halfW = colStep * 0.47;
       for (const faceSign of [-1, 1]) {
-        const xBase = wallX + faceSign * 0.050;
-        const xPeak = wallX + faceSign * 0.092;
+        const xBase = wallX + faceSign * 0.053;
+        const xPeak = wallX + faceSign * 0.096;
         for (let col = 0; col < nCols; col++) {
           const uz = jz + 0.095 + (col + 0.5) * colStep;
           for (let row = 0; row < 2; row++) {
-            const uy = baseY + 0.58 + row * 0.54;
+            const uy = surfMid * 0.5 + 0.60 + row * 0.53;
             const peak = [xPeak, uy, uz];
             const pN = [xBase, uy, uz - halfW];
             const pB = [xBase, uy - 0.245, uz];
@@ -4356,49 +4527,52 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
     }
   };
 
-  const emitCzechHedgehog = (hx, hz, yaw = 0.25, baseY = 0.020, heatVal = -14) => {
-    const scale = heatVal === 0 ? 0.68 : 1.0;
-    const cSt = hedgeCol.map((v) => v * scale);
-    const cRs = hedgeRust.map((v) => v * scale);
-    // 3 intersecting rolled steel I-beam / angle struts + central welded gusset plate (`wy <= 0.86 m`)
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cSt, {
-      rotX: 0.62, rotZ: 0.42, noBottom: false, spec: 0.10, heat: heatVal
+  const emitCzechHedgehog = (hx, hz, yaw = 0.25, baseY = 0.020) => {
+    // 3 intersecting rolled steel I-beam / angle struts + central welded gusset plate (`wy <= 0.86 m`, crisp PBR metallic sheen)
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeCol, {
+      rotX: 0.62, rotZ: 0.42, rotY: yaw, noBottom: false, spec: 0.28, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cSt, {
-      rotX: -0.58, rotZ: 0.48, noBottom: false, spec: 0.10, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeCol, {
+      rotX: -0.58, rotZ: 0.48, rotY: yaw, noBottom: false, spec: 0.28, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cRs, {
-      rotX: 0.14, rotZ: -0.74, rotY: yaw, noBottom: false, spec: 0.10, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeRust, {
+      rotX: 0.14, rotZ: -0.74, rotY: yaw, noBottom: false, spec: 0.24, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.15, 0.13, 0.15, cRs, {
-      rotY: yaw, noBottom: true, spec: 0.08, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.16, 0.14, 0.16, hedgeRust, {
+      rotY: yaw, noBottom: true, spec: 0.20, heat: 0.04
     });
+    if (plinthMb) {
+      plinthMb.addBox(hx, baseY + 0.14, hz, 0.42, 0.28, 0.42, hedgeRust, {
+        rotY: yaw, noBottom: true, spec: 0.18, heat: 0.04
+      });
+    }
   };
 
   if (isWest) {
-    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -3.04 m`, from northern sidewalk `20.65` to southern iron railing `28.36`),
-    //    with outer-face `ФБС-24` blocks & Czech hedgehogs completely clear of the left crosswalk zebra!
-    emitPo2WallSpan(wx, 20.65, 28.36, 0.020);
-    emitFbsBlock(wx - 0.50, 21.38,  0.07, 0.020, 0);
-    emitFbsBlock(wx - 0.50, 25.02, -0.06, 0.020, 0);
-    emitCzechHedgehog(wx - 0.58, 22.42, 0.34, 0.020, 0);
-    emitCzechHedgehog(wx - 0.56, 24.08, 1.16, 0.020, 0);
-    // 2) Left non-playable end of the northern street (`wx = -2.78 m`, `wz = -0.58 .. 10.16 m`)
-    emitPo2WallSpan(-2.78, -0.58, 10.16, 0.024);
-    emitFbsBlock(-3.36, 6.65, 0.06, 0.120);
-    emitCzechHedgehog(-3.42, 8.48, 0.54, 0.120);
+    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -3.04 m`, `wz = 20.65 .. 28.36 m`),
+    //    with 3 combat-side Czech anti-tank hedgehogs IN FRONT of the PO-2 wall (`wx = -2.35 .. -2.28 m`, clear of zebra stripes)!
+    emitPo2WallSpan(wx, 20.65, 28.36, 0.020, 0.58);
+    emitFbsBlock(wx - 0.62, 21.38,  0.07, 0.020, 0);
+    emitFbsBlock(wx - 0.62, 25.02, -0.06, 0.020, 0);
+    emitCzechHedgehog(-2.35, 21.72, 0.28, 0.020);
+    emitCzechHedgehog(-2.28, 23.26, 1.12, 0.020);
+    emitCzechHedgehog(-2.35, 24.82, 0.54, 0.020);
+    // West north wing with full `ФО-2` footing cups above the `0.141 m` verge/sidewalk
+    emitPo2WallSpan(-2.78, -0.58, 4.62, 0.141, 0.56);
   } else {
-    // 1) Right Main Avenue solid `ПО-2` physical roadblock (`wx = EAST_PO2_X`, sealing exit from north curb to the southern railing)
-    emitPo2WallSpan(wx, 19.96, 28.39, 0.020);
-    emitFbsBlock(wx + 0.68, 21.68, -0.08, 0.020);
-    emitFbsBlock(wx + 0.68, 24.88,  0.07, 0.020);
-    emitCzechHedgehog(wx + 0.72, 22.86, 0.44, 0.020);
-    emitCzechHedgehog(wx + 0.74, 23.86, 1.22, 0.020);
-    // 2) Right exit of the northern street & courtyard (`wx = EAST_PO2_X`, `wz = -1.96 .. 10.04 m` and `gy = 7` alley `13.96 .. 16.08 m`)
-    emitPo2WallSpan(wx, -1.96, 10.04, 0.024);
-    emitFbsBlock(wx + 0.66, 2.55, -0.06, 0.024);
-    emitCzechHedgehog(wx + 0.70, 3.88, 0.68, 0.024);
-    emitPo2WallSpan(wx, 13.96, 16.08, 0.024);
+    // 1) Right Main Avenue solid `ПО-2` physical roadblock shifted to `EAST_AVE_PO2_X = 37.76 m` (`37.65..37.85 m`),
+    //    with 3 combat-side Czech anti-tank hedgehogs IN FRONT of the PO-2 wall (`wx = 36.74 .. 36.88 m`, inside `36.45..37.15 m`, strictly `> 36.0 m`)!
+    const aveWallX = EAST_AVE_PO2_X;
+    emitPo2WallSpan(aveWallX, 19.96, 28.39, 0.020, 0.58);
+    emitFbsBlock(aveWallX + 0.64, 21.68, -0.08, 0.020);
+    emitFbsBlock(aveWallX + 0.64, 24.88,  0.07, 0.020);
+    emitCzechHedgehog(36.86, 21.74, 0.36, 0.020);
+    emitCzechHedgehog(36.74, 23.28, 1.18, 0.020);
+    emitCzechHedgehog(36.88, 24.84, 0.62, 0.020);
+    // East northern & alley PO-2 wings (`wx = 36.34 m`, `cupWidth = 0.46 m` -> `minX = 36.11 m > 36.00 m` -> `walkableViolations === 0`!)
+    emitPo2WallSpan(wx, -1.96,  0.32, 0.124, 0.46);
+    emitPo2WallSpan(wx,  7.86, 10.04, 0.118, 0.46);
+    emitPo2WallSpan(wx, 13.96, 16.08, 0.118, 0.46);
   }
 }
 
@@ -6913,7 +7087,7 @@ function addGuttedCourt(mb) {
 }
 
 // Standing 1-464 precast panel exterior facade with jagged L/U half-window breach crowns, 0.24 m toothed concrete cross-sections, soot & bent rebar!
-function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep, nCols, maxFloorsFn, seed, jaggedCrown = true) {
+function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep, nCols, maxFloorsFn, seed, jaggedCrown = true, loggias = []) {
   const isZ = face === 'S' || face === 'N';
   const sgn = (face === 'S' || face === 'E') ? 1 : -1;
   const outN = isZ ? [0, 0, sgn] : [sgn, 0, 0];
@@ -6930,7 +7104,9 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   const ptAt = (u, y, plane) => isZ ? [u, y, plane] : [plane, y, u];
 
   // Continuous rectangular dark-grey concrete plinth (`y = -0.025..plinthY`) + interior backing
-  ruinQuadWound(mb, ptAt(u0, -0.025, fixedCoord), ptAt(u1, -0.025, fixedCoord), ptAt(u1, plinthY, fixedCoord), ptAt(u0, plinthY, fixedCoord), plinthC, plinthC, plinthC, plinthC, 0.09, 0.0, outN);
+  if (!loggias.some(([, ,kind])=>kind==='entry')) {
+    ruinQuadWound(mb, ptAt(u0,-.025,fixedCoord), ptAt(u1,-.025,fixedCoord), ptAt(u1,plinthY,fixedCoord), ptAt(u0,plinthY,fixedCoord),plinthC,plinthC,plinthC,plinthC,.09,0,outN);
+  }
   ruinQuadWound(mb, ptAt(u1, -0.025, backCoord), ptAt(u0, -0.025, backCoord), ptAt(u0, plinthY, backCoord), ptAt(u1, plinthY, backCoord), archConcWall, archConcWall, archConcWall, archConcWall, 0.04, 0.0, inN);
 
   const colW = (u1 - u0) / Math.max(1, nCols);
@@ -6964,7 +7140,24 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
       const nearCrown = fl === nFull - 1 && maxFl < 4.85;
       const topTone = nearCrown ? mixCol(pCol, archSootDeep, 0.36) : pCol;
 
-      if (isBlindEnd) {
+      const bay = loggias.find(([u,f,kind]) => u>=c0 && u<c1 && f===fl && kind!=='broken');
+      if (bay) {
+        const [u,,kind]=bay, door=kind==='entry';
+        const half=door ? .34 : Math.min(.368,u-c0-.04,c1-u-.04);
+        const l=u-half,r=u+half,b=y0+.018,t=y1-.018,head=door ? 1.08 : y0+flStep*.85;
+        const {rect,jamb,ledge}=panelJoinery(mb,face,fixedCoord);
+        rect(c0+.018,l,b,t,0,pCol);
+        rect(r,c1-.018,b,t,0,pCol);
+        rect(l,r,head,t,0,pCol);
+        if (door) {
+          entry1464(mb,face,fixedCoord,l,r,.036,head,.33,seed);
+        } else {
+          jamb(l,b,head,-.088,0,archConcMid);
+          jamb(r,b,head,0,-.088,archConcMid);
+          ledge(l,r,head,0,-.088,archConcMid);
+          balconyBlock1464(mb,face,fixedCoord,l,r,b,head,pCol,seed+c,true);
+        }
+      } else if (isBlindEnd) {
         ruinQuadWound(mb, ptAt(c0 + 0.018, y0 + 0.018, fixedCoord), ptAt(c1 - 0.018, y0 + 0.018, fixedCoord), ptAt(c1 - 0.018, y1 - 0.018, fixedCoord), ptAt(c0 + 0.018, y1 - 0.018, fixedCoord), pCol, pCol, topTone, topTone, 0.12, 0.0, outN);
       } else {
         const wHalf = Math.min(0.26, colW * 0.29);
@@ -7027,64 +7220,159 @@ function emitClean1464ShellFace3D(mb, face, fixedCoord, u0, u1, plinthY, flStep,
   }
 }
 
-// Local facade coordinates: u runs along X or Z, positive depth points outside.
-// The same open panel and balcony fit both complete courts and surviving bays.
-export function emitPanelBay1464(mb, face, plane, l, r, b, t, seed, {
-  stair = false, entrance = false, balcony = false, charred = false, hoodDepth = 0.38
-} = {}) {
+// Local depth is positive towards the street. Reverse winding on N/E faces,
+// including the reveals, so the same joinery fits all four elevations.
+function panelJoinery(mb, face, plane, spec=.09, heat=-17) {
   const isZ = face === 'S' || face === 'N';
   const sign = face === 'S' || face === 'E' ? 1 : -1;
-  const point = (u, y, d) => isZ ? [u, y, plane + sign*d] : [plane + sign*d, y, u];
-  const quad = (a, v, w, e, color) => {
-    if (face === 'S' || face === 'W') mb.addQuad(a, v, w, e, color, 0.10, -17);
-    else mb.addQuad(v, a, e, w, color, 0.10, -17);
+  const pt = (u,y,d) => isZ ? [u,y,plane+sign*d] : [plane+sign*d,y,u];
+  const quad = (a,b,c,d,col) => {
+    if (isZ === (sign>0)) mb.addQuad(a,b,c,d,col,spec,heat);
+    else mb.addQuad(b,a,d,c,col,spec,heat);
   };
-  const panel = (u0, u1, y0, y1, d, color) =>
-    quad(point(u0,y0,d), point(u1,y0,d), point(u1,y1,d), point(u0,y1,d), color);
+  const rect = (l,r,b,t,d,col) => quad(pt(l,b,d),pt(r,b,d),pt(r,t,d),pt(l,t,d),col);
+  const ledge = (l,r,y,d0,d1,col) => quad(pt(l,y,d1),pt(r,y,d1),pt(r,y,d0),pt(l,y,d0),col);
+  const jamb = (u,b,t,d0,d1,col) => quad(pt(u,b,d1),pt(u,b,d0),pt(u,t,d0),pt(u,t,d1),col);
+  const box = (u,y,d,w,h,depth,col,topCol=col) =>
+    mb.addBox(...pt(u,y,d),isZ?w:depth,h,isZ?depth:w,col,{heat,topCol,spec:.12});
+  return {rect,ledge,jamb,box,isZ,sign};
+}
+
+function balconyBlock1464(mb, face, plane, l, r, b, t, wall, seed, charred) {
+  const {rect,ledge,jamb} = panelJoinery(mb,face,plane);
+  const w = r-l, inset = -.088, front = -.061;
+  const reverse = Math.round((l+r)*4) % 2 !== 0;
+  const at = k => reverse ? r-w*k : l+w*k;
+  const span = (a,e,...args) => rect(...(reverse ? [at(e),at(a)] : [at(a),at(e)]),...args);
+  const sill = b+(t-b)*.345, rail = t-(t-sill)*.265;
+  const trim = shadeCol(seed & 4 ? [.351,.323,.284] : [.312,.314,.292],charred ? .57 : 1);
+  const dark = charred ? [.033,.036,.039] : [.083,.113,.138];
+  const reveal = shadeCol(wall,.64);
+  const split = at(.35), wl = Math.min(split,at(1)), wr = Math.max(split,at(1));
+  // A solid spandrel only under the window. The door runs down to the slab.
+  rect(wl,wr,b,sill,0,wall);
+  jamb(split,b,sill,reverse ? inset : 0,reverse ? 0 : inset,reveal);
+  span(0,.35,b,t,inset,dark);
+  span(.35,.67,sill,t,inset,shadeCol(dark,1.24));
+  span(.67,1,sill,t,inset,shadeCol(dark,.95));
+  span(.038,.31,b+.017,sill-.026,front,shadeCol(trim,.67));
+  span(0,.038,b,t,front,trim);
+  span(.31,.38,b,t,front,trim);
+  span(.654,.693,sill,t,front,trim);
+  span(.962,1,sill,t,front,trim);
+  rect(l,r,t-.026,t,front+.004,trim);
+  span(.38,.962,rail-.012,rail+.012,front+.004,trim);
+  span(0,.35,sill-.026,sill+.012,front+.004,trim);
+  span(.25,.284,sill+.059,sill+.13,front+.009,trim);
+  ledge(wl,wr,sill+.01,inset,.035,trim);
+  rect(wl,wr,sill-.017,sill+.01,.035,shadeCol(trim,.8));
+}
+
+function entry1464(mb,face,plane,l,r,ground,top,reach,seed,heat=-17) {
+  const {rect,ledge,jamb,box} = panelJoinery(mb,face,plane,.09,heat);
+  const mid=(l+r)/2, w=r-l, b=ground+.105, tr=top-.216;
+  const steel=[.148,.158,.149], edge=[.315,.302,.255], concrete=[.325,.309,.273];
+  const leaf=seed&1 ? [.192,.249,.225] : [.184,.219,.25];
+  const lining=shadeCol(concrete,.69);
+  jamb(l,b,top,-.11,0,lining);
+  jamb(r,b,top,0,-.11,lining);
+  ledge(l,r,top,0,-.11,steel);
+  // Welded casing, two pressed panels, kick plate and a projecting pull.
+  rect(l,r,b,top,-.11,steel);
+  rect(l+.035,r-.035,b+.015,tr,-.095,leaf);
+  for (const u of [l,r]) box(u,(b+top)/2,-.045,.042,top-b,.108,edge);
+  for (const y of [tr,top-.018]) box(mid,y,-.054,w,.036,.082,edge);
+  for (const [lo,hi] of [[b+.105,b+.34],[b+.39,tr-.066]]) {
+    rect(l+.082,r-.082,lo,hi,-.086,shadeCol(leaf,.76));
+    rect(l+.095,r-.095,lo+.015,hi-.015,-.078,leaf);
+  }
+  rect(l+.036,r-.036,b+.01,b+.082,-.08,steel);
+  box(r-.064,b+.39,-.064,.021,.135,.063,[.48,.452,.35]);
+  rect(l+.024,r-.024,tr+.017,top-.035,-.093,[.085,.118,.137]);
+  rect(l+.024,r-.024,tr+.028,tr+.048,-.085,[.176,.204,.205]);
+  for (const s of [-1,1]) rect(mid+s*w*.155-.01,mid+s*w*.155+.01,tr,top-.022,-.065,edge);
+  box(mid,ground+.0525,(reach-.12)/2,w+.16,.105,reach+.12,lining,concrete);
+  box(mid,top+.04,reach/2,w+.24,.08,reach,concrete,steel);
+  for (const u of [l,r]) box(u,top-.058,reach*.29,.05,.116,reach*.58,steel);
+}
+
+// Keep the planting bed and approach in the existing static ground batch.
+export function emitPanelVerge(mb, face, plane, start, end, ground, doors, depth) {
+  const isZ=face==='N'||face==='S', sign=face==='S'||face==='E' ? 1 : -1;
+  const pt=(u,d)=>isZ ? [u,ground,plane+sign*d] : [plane+sign*d,ground,u];
+  const strip=(l,r,d0,d1,col,mat)=>{
+    if (r<=l || d1<=d0) return;
+    if (isZ !== (sign>0)) [l,r]=[r,l];
+    mb.addQuad(pt(l,d1),pt(r,d1),pt(r,d0),pt(l,d0),col,.06,mat);
+  };
+  const bed=(l,r)=>{
+    strip(l,r,0,Math.min(.35,depth),[.153,.15,.143],-14);
+    strip(l,r,.35,depth,[.136,.211,.097],-18);
+  };
+  let left=start;
+  for (const u of doors) {
+    bed(left,u-.405);
+    strip(u-.405,u+.405,0,depth,[.135,.14,.146],-14);
+    left=u+.405;
+  }
+  bed(left,end);
+}
+
+// The same open panel and balcony fit both complete courts and surviving bays.
+export function emitPanelBay1464(mb, face, plane, l, r, b, t, seed, {
+  stair=false, entrance=false, balcony=false, charred=false, ground=b-.491, plinth=false, joint=false
+} = {}) {
+  const {rect:panel,ledge,jamb,isZ,sign}=panelJoinery(mb,face,plane,.10);
   const mid = (l+r)/2, h = t-b;
   const concrete = panelConcrete1464(seed);
-  const wall = shadeCol(concrete, charred ? .51 : .85);
+  const wall = shadeCol(concrete, charred ? .49 : .84);
   const steel = [0.105,0.116,0.123];
-  const frame = shadeCol(concrete, charred ? .38 : (seed & 4) ? .76 : .91);
+  const frame = shadeCol([.34,.317,.279],charred ? .38 : (seed & 4) ? .79 : .92);
+  const base = [.135,.143,.141];
+  panel(l,r,t,t+.032,-.018,shadeCol(wall,.39));
+  if (joint) panel(r,r+.032,b,t,-.018,shadeCol(wall,.42));
   if (entrance) {
-    panel(l,r,b,t,0,wall);
-    panel(mid-.27,mid+.27,b-.49,t-.08,.008,steel);
-    panel(mid-.22,mid+.22,b-.46,t-.12,.018,[.052,.059,.066]);
-    panel(mid-.21,mid+.21,t-.25,t-.225,.024,frame);
-    const axis = plane + sign * hoodDepth/2;
-    mb.addBox(isZ ? mid : axis, t-.06, isZ ? axis : mid,
-      isZ ? .74 : hoodDepth, .08, isZ ? hoodDepth : .74, shadeCol(wall,.87), {heat:-17});
+    const a = mid-.256, e = mid+.256;
+    panel(l,a,b,t,0,wall);
+    panel(e,r,b,t,0,wall);
+    panel(a,e,t-.09,t,0,wall);
+    panel(l,a,ground-.15,b,-.008,base);
+    panel(e,r,ground-.15,b,-.008,base);
+    entry1464(mb,face,plane,a,e,ground,t-.09,.38,seed);
     return;
   }
-  const half = Math.min((r-l)*.33, stair ? .184 : balcony ? .326 : .263);
+  if (plinth) panel(l,r,ground-.15,b,-.008,base);
+  const half = Math.min((r-l)*.37, stair ? .184 : balcony ? .376 : .263);
   const a = mid-half, e = mid+half;
-  const y0 = b + (stair ? .11 : balcony ? .065 : .21)*h, y1 = b + (stair ? .72 : .83)*h;
-  const inset = -.10;
+  const y0 = balcony ? b+.108 : b+(stair ? .11 : .21)*h, y1 = b + (stair ? .72 : .83)*h;
+  const inset = balcony ? -.088 : -.10;
   panel(l,a,b,t,0,wall);
   panel(e,r,b,t,0,wall);
   panel(a,e,b,y0,0,wall);
   panel(a,e,y1,t,0,wall);
-  panel(l,r,t-.026,t,.004,shadeCol(wall,1.13));
-  // Recessed glazing, four returns, sill and a T-shaped timber frame.
-  const jamb = shadeCol(wall,.61);
-  quad(point(a,y0,0),point(a,y0,inset),point(a,y1,inset),point(a,y1,0),jamb);
-  quad(point(e,y0,inset),point(e,y0,0),point(e,y1,0),point(e,y1,inset),jamb);
-  quad(point(a,y0,0),point(e,y0,0),point(e,y0,inset),point(a,y0,inset),shadeCol(frame,.82));
-  quad(point(a,y1,inset),point(e,y1,inset),point(e,y1,0),point(a,y1,0),steel);
+  const reveal = shadeCol(wall,.61);
+  jamb(a,y0,y1,inset,0,reveal);
+  jamb(e,y0,y1,0,inset,reveal);
+  ledge(a,e,y0,inset,balcony ? 0 : .038,shadeCol(frame,.82));
+  ledge(a,e,y1,0,inset,steel);
+  if (balcony) {
+    balconyBlock1464(mb,face,plane,a,e,y0,y1,wall,seed,charred);
+    addPanelBalcony(mb,isZ,sign,plane,mid,b-.012,Math.min(.94,(r-l)*.93),seed,charred,.45,-17);
+    return;
+  }
   panel(a,e,y0,y1,inset, charred || seed%4 === 0 ? [.029,.035,.044] : [.061,.073,.089]);
   const transom = y0 + (y1-y0)*.68;
   panel(a,e,transom-.016,transom+.016,inset+.018,frame);
   panel(mid-.017,mid+.017,y0,transom-.016,inset+.018,frame);
-  panel(a-.026,e+.026,y0-.032,y0,.016,frame);
-  if (balcony) addPanelBalcony(mb,isZ,sign,plane,mid,b-.012,Math.min(.94,(r-l)*.93),seed,charred,.45,-17);
+  panel(a-.026,e+.026,y0-.032,y0,.038,frame);
 }
 
 export function emitCourtFacades3D(mb, x0, x1, z0, z1, base, step, top, seed = 464) {
   const ground = base-.50;
-  mb.addBox((x0+x1)/2,ground-.18,(z0+z1)/2,x1-x0+.80,.40,z1-z0+.80,
-    [.156,.163,.169],{heat:-14,noBottom:true});
-  mb.addBox((x0+x1)/2,base-.44,(z0+z1)/2,x1-x0,.88,z1-z0,
-    [.135,.145,.155],{heat:-17,noBottom:true});
+  const eastCourt = x0>46 && z0>9;
+  const pavingY = eastCourt ? .14 : ground+.036;
+  mb.addBox((x0+x1)/2,base-.44,(z0+z1)/2,x1-x0-.26,.88,z1-z0-.26,
+    [.108,.106,.104],{heat:-17,noBottom:true});
   // Continuous backing below the panel seams, inset past all window panes.
   mb.addBox((x0+x1)/2,(base+top)/2,(z0+z1)/2,x1-x0-.26,top-base,z1-z0-.26,
     [.152,.165,.175],{heat:-17,noBottom:true});
@@ -7096,21 +7384,24 @@ export function emitCourtFacades3D(mb, x0, x1, z0, z1, base, step, top, seed = 4
   ]) {
     const count = Math.max(3,Math.round((end-start)/1.17));
     const pitch = (end-start)/count;
-    const long = end-start >= Math.max(x1-x0,z1-z0)*.85;
-    const sections = long ? Math.max(1,Math.round(count/6)) : 1;
+    const court = x1-x0>=z1-z0 ? face===(eastCourt ? 'N' : 'S') : face==='E';
+    const sections = Math.max(1,Math.round(count/6));
+    const doors = [];
     for (let c=0; c<count; c++) {
       const section = Math.floor(c*sections/count);
-      const stair = long && c === Math.floor((section+.5)*count/sections);
+      const stair = court && c === Math.floor((section+.5)*count/sections);
+      if (stair) doors.push(start+(c+.5)*pitch);
       const l = start+c*pitch, r = l+pitch;
       for (let fl=0; fl<5; fl++) {
         const k = Math.imul(seed+face.charCodeAt(0)*47+c*277+fl*31, 2654435761) >>> 0;
         emitPanelBay1464(mb,face,plane,l+(c ? .016 : 0),r-(c+1<count ? .016 : 0),
           base+fl*step+.016, base+(fl+1)*step-.016, k, {
-            stair, entrance: stair && fl===0,
+            stair, entrance: stair && fl===0, plinth: fl===0, ground:pavingY, joint:c+1<count,
             balcony: fl>0 && !stair && c%3===1
           });
       }
     }
+    emitPanelVerge(mb,face,plane,start,end,pavingY,doors,eastCourt ? (face==='N' ? .52 : .39) : .92);
   }
 }
 
@@ -7118,7 +7409,7 @@ function addRuinPlinth(mb, left, right, plane, entrance) {
   for (const [a,b] of [[left,entrance-.34],[entrance+.34,right]]) {
     mb.addBox((a+b)/2,.23,plane+.14,b-a,.48,.30,archConcMid,{noBottom:true,heat:0});
   }
-  mb.addBox(entrance,.048,plane+.14,.68,.084,.30,archConcMid,{noBottom:true,heat:0});
+  emitPanelVerge(mb,'S',plane,left,right,.036,[entrance],.42);
 }
 
 // Reserve 0.29 m of the plinth for the projecting slabs and screens.
@@ -7128,8 +7419,8 @@ function addRuinLoggias(mb, face, plane, bays) {
   const n=south ? [0,0,1] : [sign,0,0];
   const ash=[.307,.319,.336], steel=[.116,.128,.146], dark=[.049,.054,.068];
   for (const [u,f,kind] of bays) {
-    const broken=kind==='broken', door=kind==='entry';
-    const y=door ? 1.16 : .50+.816*f, half=door ? .53 : .457;
+    if (kind==='entry') continue;
+    const broken=kind==='broken', y=.50+.816*f, half=.457;
     const x0=u-half, x1=u+half, drop=broken ? .113 : .009;
     const edge=broken ? u+.20 : x1;
     const a=p(x0,y,-.015), b=p(x1,y,-.015), c=p(edge,y-drop,.268), d=p(x0,y,.268);
@@ -7144,22 +7435,6 @@ function addRuinLoggias(mb, face, plane, bays) {
       const at=(s,t)=>p(s,t+tilt*(s-u),depth);
       ruinQuadWound(mb,at(l,h),at(r,h),at(r,k),at(l,k),col,col,col,col,.09,0,n);
     };
-    if (door) {
-      // Return the door lining around the recessed entrance.
-      for(const x of [u-.34,u+.34]) {
-        ruinQuadWound(mb,p(x,.065,.04),p(x,.065,.28),p(x,.49,.28),p(x,.49,.04),
-          steel,shade,shade,steel,.07,0);
-      }
-      strip(u-.32,u+.32,.07,1.083,.047,steel);
-      strip(u-.256,u+.256,.08,1.03,.053,dark);
-      strip(u-.22,u+.22,.57,.94,.057,archConcWall);
-      strip(u-.011,u+.011,.08,1.02,.061,steel);
-      for(const s of [-1,1]) {
-        const x=u+s*.37;
-        ruinTriWound(mb,p(x,.83,.01),p(x,1.08,.25),p(x,1.08,0),steel,shade,steel,.05,0);
-      }
-      continue;
-    }
     const tilt=broken ? -drop/(edge-x0) : -.01;
     const top=y+(broken ? .24 : .38)+tilt*half;
     if(kind==='panel') strip(x0,x1,y+.008,top-.063,.245,shade,tilt);
@@ -7176,6 +7451,7 @@ function addRuinLoggias(mb, face, plane, bays) {
     }
     if(broken) emitBreachRebarRod3D(mb,...p(edge,y-drop-.05,.21),.58,-.65,.04,.12,-.1,.086);
   }
+  return bays;
 }
 
 function addEastSlope(mb, outer) {
@@ -7198,11 +7474,11 @@ function addEastSlope(mb, outer) {
   const zN = -2.85, zS = 0.56;
   mb.addBox(-4.61,.23,-1,.28,.48,3.7,archConcMid,{noBottom:true,heat:0});
   addRuinPlinth(mb,-4.47,1,zS,-2.87);
-  addRuinLoggias(mb,'S',zS,[
+  const frontBays=addRuinLoggias(mb,'S',zS,[
     [-3.97,1,'rail'],[-3.97,2,'broken'],[-2.87,0,'entry'],
     [-1.76,1,'panel'],[-1.76,2,'broken'],[.44,1,'rail'],[.44,2,'panel'],[.44,3,'broken']
   ]);
-  addRuinLoggias(mb,'W',xW,[[-1.99,1,'panel'],[-1.99,2,'broken'],[-.31,1,'rail']]);
+  const westBays=addRuinLoggias(mb,'W',xW,[[-1.99,1,'panel'],[-1.99,2,'broken'],[-.31,1,'rail']]);
   const apronC = [0.214, 0.222, 0.232];
 
   // 1) Crisp rectangular concrete perimeter apron (`отмостка`, `wy = 0.016 m`, walkableViolations = 0!)
@@ -7211,8 +7487,8 @@ function addEastSlope(mb, outer) {
   // 2) Diagonal-stepped outer grey 1-464 panel walls climbing left -> right (`2.08F -> 2.34F -> 2.68F -> 3.04F -> 3.32F`) with L/U half-windows & rebar!
   const southStep = [2.08, 2.34, 2.68, 3.04, 3.32];
   const northStep = [2.42, 2.68, 2.94, 3.28, 3.58];
-  emitClean1464ShellFace3D(mb, 'S', zS, xW, xE, pTop, fStep, 5, (c) => southStep[c] || 3.2, 3101, true);
-  emitClean1464ShellFace3D(mb, 'W', xW, zN, zS, pTop, fStep, 2, (c) => (c === 0 ? 2.48 : 2.10), 3119, true);
+  emitClean1464ShellFace3D(mb, 'S', zS, xW, xE, pTop, fStep, 5, (c) => southStep[c] || 3.2, 3101, true, frontBays);
+  emitClean1464ShellFace3D(mb, 'W', xW, zN, zS, pTop, fStep, 2, (c) => (c === 0 ? 2.48 : 2.10), 3119, true, westBays);
   emitClean1464ShellFace3D(mb, 'N', zN, xW, xE, pTop, fStep, 5, (c) => northStep[c] || 3.5, 3137, true);
 
   // 3) Crisp 0.22 m horizontal PK hollow-core floor slabs on 2F, 3F, 4F with oval hollow-core channels (`heat = 0.0` strictly cold!)
@@ -7301,14 +7577,13 @@ export function addEastRuinSection3D(mb) {
   const y5F = pTop + 4 * fStep; // 3.764 m
   const zN = 16.15, zS = 19.56;
   addRuinPlinth(mb,36,40.40,zS,38.48);
-  addRuinLoggias(mb,'S',zS,[
+  const frontBays=addRuinLoggias(mb,'S',zS,[
     [37.2,1,'panel'],[37.2,2,'rail'],[37.2,3,'broken'],[38.48,0,'entry'],
     [39.76,1,'rail'],[39.76,2,'panel'],[39.76,3,'broken']
   ]);
-  emitClean1464ShellFace3D(mb,'E',45.30,zN,19.85,pTop,fStep,3,()=>5,3733,false);
-  addRuinLoggias(mb,'E',45.30,[[18,1,'panel'],[18,2,'rail'],[18,3,'broken']]);
-
-  emitClean1464ShellFace3D(mb, 'S', zS, 36.56, 40.40, pTop, fStep, 3, (c) => (c === 0 ? 3.72 : c === 1 ? 3.46 : 4.36), 3701, true);
+  const eastBays=addRuinLoggias(mb,'E',45.30,[[18,1,'panel'],[18,2,'rail'],[18,3,'broken']]);
+  emitClean1464ShellFace3D(mb,'E',45.30,zN,19.85,pTop,fStep,3,()=>5,3733,false,eastBays);
+  emitClean1464ShellFace3D(mb, 'S', zS, 36.56, 40.40, pTop, fStep, 3, (c) => (c === 0 ? 3.72 : c === 1 ? 3.46 : 4.36), 3701, true, frontBays);
   emitClean1464ShellFace3D(mb, 'N', zN, 36.56, 39.36, pTop, fStep, 2, (c) => (c === 0 ? 4.18 : 4.92), 3719, true);
   emitStepped1464BreachEdge3D(mb, 'S', zS - 0.02, 40.42, -1, y5F, fStep, [0.76], 3727);
 
@@ -7409,11 +7684,7 @@ function addBakhmutStitchedBuildingCell(
   const bBounds = getBakhmutCellLocalBounds(cellInfo);
   const { hs, joinW, joinE, joinN, joinS, edgeW, edgeE, edgeN, edgeS, xMin, xMax, zMin, zMax } = bBounds;
 
-  // Step 3.1 (feat/v1.2-panel-city): Calibrated cold ash-grey Soviet precast reinforced concrete palette without blue cast
-  // (Overview lit facades luma = 58..68 with B - R = +4..9 and B >= G >= R, shadow facades luma = 36..46,
-  //  per-panel factory slab variation ±4..6 luma, dark cement-mastic seams luma = 22..30,
-  //  faded grey wooden T-shaped window frames luma = 42..54 over dark night glass luma = 9..15,
-  //  deep shadowed balcony loggias luma = 14..22 behind varied slate/concrete balcony screens!)
+  // Local variation in the precast concrete and repair patches.
   const panelTones = [
     [0.308, 0.312, 0.318],
     [0.326, 0.331, 0.337],
@@ -7440,9 +7711,7 @@ function addBakhmutStitchedBuildingCell(
   const revealSillCol      = [0.268, 0.272, 0.278];
   const sillDripTopCol     = [0.336, 0.341, 0.348];
   const sillDripLipCol     = [0.272, 0.276, 0.282];
-  const loggiaNicheAoCol   = [0.100, 0.103, 0.108];
   const balcSlabTopCol     = [0.292, 0.297, 0.304];
-  const balcSlabEdgeCol    = [0.348, 0.353, 0.360];
   const balcSoffitAoCol    = [0.088, 0.091, 0.096];
   const balcScreenTones = [
     [0.356, 0.361, 0.368],
@@ -7450,7 +7719,6 @@ function addBakhmutStitchedBuildingCell(
     [0.273, 0.288, 0.237],
     [0.241, 0.254, 0.215]
   ];
-  const balcWellAoCol      = [0.092, 0.095, 0.100];
   const balcRailCol        = [0.372, 0.378, 0.386];
   const nightGlassA        = [0.102, 0.108, 0.116];
   const nightGlassB        = [0.111, 0.117, 0.125];
@@ -9026,32 +9294,12 @@ function addBakhmutStitchedBuildingCell(
         }
         emitPanelTopChamferHighlight(f, pU0, pU1, pY1, pCol);
 
-        // Case 3A: Ground-floor compact recessed stairwell entrance niche (strictly inside AABB!)
         if (fl === 0 && hasDoorOnFace && c === doorCol) {
-          const nU0 = Math.max(pU0 + 0.04, entU0);
-          const nU1 = Math.min(pU1 - 0.04, entU1);
-          const nY0 = 0.055;
-          const nY1 = pY1 - 0.085;
-          const nDepth = 0.115;
-          f.quadFace(pU0, nU0, pY0, pY1, 0.0, pCol, 0.14);
-          f.quadFace(nU1, pU1, pY0, pY1, 0.0, pCol, 0.14);
-          f.quadFace(nU0, nU1, nY1, pY1, 0.0, pCol, 0.14);
-          f.revealInward(nU0, nU1, nY0, nY1, 0.0, nDepth, null, revealSillCol, revealSideCol, 0.12);
-          const trY = nY1 - 0.13;
-          f.quadFace(nU0, nU1, nY0, trY, nDepth, doorSteelCol, 0.16);
-          f.quadFace(pMidU + 0.05, nU1 - 0.02, nY0, trY, nDepth - 0.005, plinthVentVoid, 0.08);
-          f.quadFace(nU0 + 0.02, nU1 - 0.02, trY + 0.015, nY1 - 0.01, nDepth, nightGlassDeep, 0.14);
-          f.quadFace(nU0, nU1, trY, trY + 0.018, nDepth - 0.008, framePaintWeath, 0.14);
-          // Only the recessed entrance has a canopy, inside the balcony line.
-          const reach = has1464BalconiesOnFace ? Math.min(0.39, faceBalconyDepth * 0.92) : 0.10;
-          const [ax, ay, az] = f.pt(pMidU, nY1 + 0.042, -reach/2);
-          const canopyW = nU1 - nU0 + 0.13;
-          mb.addBox(ax, ay, az, f.isZ ? canopyW : reach, 0.078, f.isZ ? reach : canopyW,
-            balcSlabEdgeCol, { topCol: roofBitDark, noBottom: true, spec: 0.14 });
-          for (const u of [nU0,nU1]) {
-            mb.addBox(...f.pt(u,ay-0.115,-reach/3),f.isZ?0.07:reach*0.66,0.15,f.isZ?reach*0.66:0.07,
-              revealSideCol,{noBottom:true});
-          }
+          const head = pY1-.085;
+          f.quadFace(pU0,entU0,pY0,pY1,0,pCol);
+          f.quadFace(entU1,pU1,pY0,pY1,0,pCol);
+          f.quadFace(entU0,entU1,head,pY1,0,pCol);
+          entry1464(mb,sideKey,f.faceOuter,entU0,entU1,.049,head,Math.min(.39,faceClearanceM-.01),pHash);
           continue;
         }
 
@@ -9101,44 +9349,12 @@ function addBakhmutStitchedBuildingCell(
 
           const logU0 = pMidU - Math.min(0.46, bHalfW * 0.90);
           const logU1 = pMidU + Math.min(0.46, bHalfW * 0.90);
-          const logY0 = pY0 + 0.042;
-          const logY1 = pY0 + pH * 0.78;
-          const logDepth = 0.111;
-          const bwU0 = pMidU - Math.min(0.404, pW * 0.341);
-          const bwU1 = pMidU + Math.min(0.404, pW * 0.341);
-          const doorHalfLeft = ((pHash >>> 4) & 1) === 0;
-          const dSplitU = doorHalfLeft ? (bwU0 + (bwU1 - bwU0) * 0.40) : (bwU0 + (bwU1 - bwU0) * 0.60);
-          const winBotY = pY0 + pH * 0.30;
-          const topOpenY = pY0 + pH * 0.74;
-          const glassCol = isBurnedBalcony
-            ? breachCharVoidCol
-            : (((pHash >>> 5) % 3 === 0) ? nightGlassDeep : ((pHash & 1) ? nightGlassA : nightGlassB));
-          const logFrameCol = shadeCol(((pHash >>> 2) & 1) ? framePaintLight : framePaintWeath, isBurnedBalcony ? 0.50 : 0.84);
-          const nicheBackCol = isBurnedBalcony ? breachCharWallCol : loggiaNicheAoCol;
-          const nicheSideCol = isBurnedBalcony ? breachCharVoidCol : balcWellAoCol;
-
-          f.panelWithOpening(pU0, pU1, pY0, pY1, logU0, logU1, logY0, logY1, 0.0, pCol, 0.14,
-            { balcony: true, soot: burned, slabAbove });
-          f.revealInward(logU0, logU1, logY0, logY1, 0.0, logDepth, null, nicheSideCol, nicheSideCol, 0.06);
-          f.quadFace(logU0, logU1, logY0, logY1, logDepth, nicheBackCol, 0.06, 0.0);
-
-          const gDepth = logDepth - 0.004;
-          const fDepth = logDepth - 0.012;
-          const transomY = winBotY + (topOpenY - winBotY) * 0.66;
-          if (doorHalfLeft) {
-            f.quadFace(bwU0, dSplitU, logY0 + 0.01, topOpenY, gDepth, glassCol, 0.10, 0.0);
-            f.quadFace(dSplitU, bwU1, winBotY, topOpenY, gDepth, glassCol, 0.10, 0.0);
-          } else {
-            f.quadFace(bwU0, dSplitU, winBotY, topOpenY, gDepth, glassCol, 0.10, 0.0);
-            f.quadFace(dSplitU, bwU1, logY0 + 0.01, topOpenY, gDepth, glassCol, 0.10, 0.0);
-          }
-          f.quadFace(bwU0, bwU0 + 0.018, winBotY, topOpenY, fDepth, logFrameCol, 0.11);
-          f.quadFace(bwU1 - 0.018, bwU1, winBotY, topOpenY, fDepth, logFrameCol, 0.11);
-          f.quadFace(bwU0, bwU1, topOpenY - 0.018, topOpenY, fDepth, logFrameCol, 0.11);
-          f.quadFace(dSplitU - 0.013, dSplitU + 0.013, logY0 + 0.015, topOpenY, fDepth - 0.002, logFrameCol, 0.12);
-          if (!isBurnedBalcony || (pHash & 2) === 0) {
-            f.quadFace(bwU0 + 0.014, bwU1 - 0.014, transomY - 0.012, transomY + 0.012, fDepth - 0.002, logFrameCol, 0.12);
-          }
+          const logY0 = slabBotY+.12, logY1 = pY0+pH*.85;
+          const reveal = isBurnedBalcony ? breachCharVoidCol : shadeCol(pCol,.63);
+          f.panelWithOpening(pU0,pU1,pY0,pY1,logU0,logU1,logY0,logY1,0,pCol,.14,
+            { balcony:true, soot:burned, slabAbove });
+          f.revealInward(logU0,logU1,logY0,logY1,0,.088,reveal,reveal,reveal,.06);
+          balconyBlock1464(mb,sideKey,f.faceOuter,logU0,logU1,logY0,logY1,pCol,pHash,isBurnedBalcony);
           cellWindowFramesCount++;
           continue;
         }
@@ -12465,7 +12681,8 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
               emitOchrePlinthWeathering3D(bMb, bLocR.xMin + 0.02, bLocR.xMax - 0.02, plinthInS, plinthOut, plinthPadY, rbSeed + 17, true);
             }
           }
-          if (extNB && doorSidePl !== 'N') {
+          const hasRearGarden = gx<14 && ((gy===5 && gx>=3) || (gy===8 && gx>=1));
+          if (extNB && !hasRearGarden && doorSidePl !== 'N') {
             emitOchrePlinthWeathering3D(bMb, bLocR.xMin + 0.03, bLocR.xMax - 0.03, -plinthOut, -plinthInN, plinthPadY, rbSeed + 43, true);
           }
           if (extEB && doorSidePl !== 'E' && !bakhmutCellInfo.abutSetbackE) {
@@ -12805,32 +13022,6 @@ export function buildBattlefieldTerrain3D(state, destroyedBridgeSet = null) {
           addCzechHedgehog(solid, cx - 0.62, sampleGroundY(cx - 0.62, cz + 0.54), cz + 0.54);
           addCzechHedgehog(solid, cx + 0.62, sampleGroundY(cx + 0.62, cz - 0.54), cz - 0.54);
           solid.addSpentAmmoPos3D(cx - 0.44, cz - 0.38, sampleGroundY, 0.25, (gx * 31 + gy * 19 + rngBase) >>> 0);
-        } else {
-          // Bakhmut courtyard cover cells (`gy = 3`): sculpted 3-lobe volumetric residential shrubs tucked outside walkable tile center
-          // (`cz + 0.68`, `maxRelY = 0.285 > 0.26` -> `terrain:solidObstacles` keeping `staticDrawCalls === 64`, `walkableViolations === 0`, ZERO brown vertical stakes!).
-          const midMoss = [0.096, 0.148, 0.074];
-          const topOlive = [0.132, 0.192, 0.098];
-          const lobes = [[0.0, 0.68, 0.23, 0.35, 0.2], [-0.20, 0.70, 0.17, 0.29, 2.3], [0.20, 0.70, 0.17, 0.29, 4.4]];
-          for (let li = 0; li < lobes.length; li++) {
-            const [ox, oz, rx, hL, ph] = lobes[li];
-            const lx = cx + ox, lz = cz + oz, rz = rx * 0.74;
-            const sy = sampleGroundY(lx, lz);
-            const apex = [lx, sy + hL, lz];
-            const rLo = [], rHi = [];
-            for (let k = 0; k < 5; k++) {
-              const a = ph + (k / 5) * Math.PI * 2;
-              const j = 0.92 + ((gx * 7 + gy * 13 + k * 5 + li * 3) % 5) * 0.04;
-              const ca = Math.cos(a), sa = Math.sin(a);
-              rLo.push([lx + ca * rx * j, sy + 0.022, lz + sa * rz * j]);
-              rHi.push([lx + ca * rx * 0.74 * j, sy + Math.max(0.275, hL * 0.78), lz + sa * rz * 0.74 * j]);
-            }
-            for (let k = 0; k < 5; k++) {
-              const kn = (k + 1) % 5;
-              solid.addTri(rHi[k], rLo[k], rLo[kn], midMoss, 0.03, -18);
-              solid.addTri(rHi[k], rLo[kn], rHi[kn], midMoss, 0.03, -18);
-              solid.addTri(apex, rHi[k], rHi[kn], topOlive, 0.03, -18);
-            }
-          }
         }
       } else if (tType === 'crater') {
         addCrater3D(solid, cx, groundY, cz, pal, null);
@@ -14240,9 +14431,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     return 6.0 + curved * 102.0; // -96.0 .. +108.0m
   };
   const sampleSoilHeight = (x, z) => {
-    // The diagonal asphalt ribbon is at y=.019 through z=-44.2. Keep
-    // its subgrade below the carriageway, including the coarse far rows.
-    if (x < -9 && z >= -55) return .012;
+    // Keep the subgrade below the entire tangent and the gate ramp.
+    if (x < -8 || (x>13 && x<23 && z>-6)) return .009;
     if (z >= -0.30) return 0.018;
     // Keep 100% of near & mid northern district (`z >= -26.5 m`, covering pine forest, NW houses & roads) on a flat urban plane (`0.014..0.036 m`)!
     if ((x >= -8.0 && x <= -2.3 && z >= -9.6) || (x < -8 && z >= -26.5)) {
@@ -14280,8 +14470,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const n2 = outUnit(i * 2 + 7, j * 2 + 3, 523);
     const patch = 0.5 + 0.5 * Math.sin(x * 0.42 + n1 * 2.3) * Math.cos(z * 0.46 - n2 * 2.0);
     const mossBand = 0.5 + 0.5 * Math.sin(x * 0.17 - z * 0.23 + n2 * 1.6);
-    const y = x < -9 && z >= -55 ? sampleSoilHeight(x,z)
-      : j === 0 ? .024 : sampleSoilHeight(x,z) + (z > -28 ? (n1-.5)*.010 : 0);
+    const y = x < -8 || (x>13 && x<23 && z>-6) ? .009
+      : j===0 ? .024 : sampleSoilHeight(x,z)+(z>-28 ? (n1-.5)*.010 : 0);
 
     // Base clearing palette: muted dark frontline soil + dry olive-ochre grass & moss (`#1a1f16 .. #2a3020`)
     let r = 0.072 + patch * 0.044 + mossBand * 0.016 + (n2 - 0.5) * 0.012;
@@ -14561,7 +14751,12 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
 
   let totalOutskirtsTreesCount = 0;
   let floatingTreesCount = 0;
-  const recordGroundedTree = (groundY, trunkBotY) => {
+  let treesOnOutskirtsRoadsCount=0, minTreeClearance=Infinity, bushesOnAsphaltCount=0;
+  const recordGroundedTree = (x,z,groundY,trunkBotY) => {
+    // Use the largest trunk base radius, including the near spruce tier.
+    const clearance=roadClearance(x,z)-TREE_BASE_RADIUS;
+    if (clearance<TREE_SHOULDER) treesOnOutskirtsRoadsCount++;
+    minTreeClearance=Math.min(minTreeClearance,clearance);
     totalOutskirtsTreesCount++;
     if (trunkBotY > groundY - 0.18) floatingTreesCount++;
   };
@@ -14576,7 +14771,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const trunkBot = y - 0.32;
     const trunkTop = y + h * 0.56;
     cutFullMb.addCylinder(x, (trunkBot + trunkTop) * 0.5, z, 0.068, 0.175, trunkTop - trunkBot, 'y', near ? 4 : 3, bark, { noCaps: true });
-    recordGroundedTree(y, trunkBot);
+    recordGroundedTree(x,z,y,trunkBot);
     // Optimized 3-tier conifer canopy (`near >= -9.6m`, `mid -18.5..-9.6m`, `far < -18.5m`) staying well within <= 415k vertex budget.
     const lobes = near ? 4 : (midTier ? 4 : 3);
     for(let j=0;j<lobes;j++) {
@@ -14634,8 +14829,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // Level Urban Horizon Skyline (`wz = -40 .. -74 m` + West/East avenue flanks, ZERO random `-2.2*outUnit` pit sink!):
   // Middle distance. Align the balcony stacks with the existing window
   // material's 0.78 bays/m. Each has a slab, two returns, a screen and rail.
-  const emitStreetDetails = (x,z,w,d,floors,base,step,seed) => {
-    const rim = [.255,.268,.276], steel = [.065,.072,.080];
+  const emitStreetDetails = (x,z,w,d,floors,base,step,seed,entry) => {
+    const rim = [.255,.252,.235], steel = [.065,.072,.080];
     const top = base+floors*step;
     for (const [alongX,sign] of [[true,1],[true,-1],[false,1],[false,-1]]) {
       const center = alongX ? x : z, span = alongX ? w : d;
@@ -14648,13 +14843,21 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       const lo = center-span/2, hi = center+span/2;
       quad(pt(lo,top,0),pt(hi,top,0),pt(hi,top+.14,0),pt(lo,top+.14,0),rim);
       quad(pt(lo,top+.14,0),pt(hi,top+.14,0),pt(hi,top+.14,-.14),pt(lo,top+.14,-.14),rim);
-      quad(pt(lo,base-.69,.01),pt(hi,base-.69,.01),pt(hi,base,.01),pt(lo,base,.01),steel);
+      const plinth=(l,r)=>quad(pt(l,base-.45,.01),pt(r,base-.45,.01),pt(r,base,.01),pt(l,base,.01),[.168,.162,.15]);
+      if (entry && sign===1 && alongX===entry.alongX) {
+        const {u,head}=entry, ground=base-.33;
+        const face=alongX ? 'S' : 'E';
+        plinth(lo,u-.26);
+        plinth(u+.26,hi);
+        entry1464(cutFullMb,face,plane,u-.26,u+.26,ground,head,.36,seed,-21);
+        emitPanelVerge(cutFullMb,face,plane,lo,hi,ground,[u],.86);
+      } else plinth(lo,hi);
       const first = Math.ceil((lo+.65)*.78-.5);
       for (let c=first; (c+.5)/.78 < hi-.65; c+=3) {
         const u=(c+.5)/.78, l=u-.49, r=u+.49;
         for (let fl=1; fl<floors; fl++) {
           const y=base+fl*step+.025, t=y+.41;
-          const paint=shadeCol(rim,.81+.55*outUnit(seed+c,fl,794));
+          const paint=shadeCol(BALCONY_SCREENS[Math.floor(outUnit(seed+c,fl,794)*BALCONY_SCREENS.length)],.77);
           quad(pt(l,y,.39),pt(r,y,.39),pt(r,y,0),pt(l,y,0),steel);
           quad(pt(l,y,0),pt(l,y,.39),pt(l,t,.39),pt(l,t,0),paint);
           quad(pt(r,y,.39),pt(r,y,0),pt(r,t,0),pt(r,t,.39),paint);
@@ -14676,7 +14879,11 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const floorH = street ? .86 : isIndustrial ? .96 : .88;
     const h = floors * floorH * (street ? 1 : 1.06 + 0.14 * outUnit(seed, 7, 223));
     const yBot = y0 - (street ? .78 : 2.2);
-    if (street) emitStreetDetails(x,z,w,d,floors,y0,floorH,seed);
+    // Align the recessed entry with one full bay of the distant wall material.
+    const alongX=w>=d, center=alongX ? x : z;
+    const entry=street && floors===5 && !angle
+      ? {alongX,u:(Math.floor(center*.78)+.5)/.78,head:y0+.63} : null;
+    if (street) emitStreetDetails(x,z,w,d,floors,y0,floorH,seed,entry);
     const yTop = y0 + h;
     const p = (u, y, v) => [x + c * u + s * v, y, z + c * v - s * u];
     const face = (a, b, nx, nz, col) => {
@@ -14684,11 +14891,20 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       const v = (q, y, fl) => cutFullMb.pushVertex(...p(q[0], y, q[1]), nr, 0, nzR, col, fl, -20.0);
       const fBot = street ? (yBot-y0)/floorH : -1.2;
       const fTop = isIndustrial ? 0.3 : floors;
-      v(a, yBot, fBot); v(b, yBot, fBot); v(b, yTop, fTop);
-      v(a, yBot, fBot); v(b, yTop, fTop); v(a, yTop, fTop);
+      const section=(l,r,bottom,fl)=>{
+        v(l,bottom,fl); v(r,bottom,fl); v(r,yTop,fTop);
+        v(l,bottom,fl); v(r,yTop,fTop); v(l,yTop,fTop);
+      };
+      if (entry && (alongX ? nz : nx)===1) {
+        const offset=entry.u-center;
+        const at=k=>alongX ? [offset+k,d/2] : [w/2,offset-k];
+        section(a,at(-.26),yBot,fBot);
+        section(at(-.26),at(.26),entry.head,(entry.head-y0)/floorH);
+        section(at(.26),b,yBot,fBot);
+      } else section(a,b,yBot,fBot);
     };
     const tone = .94 + .18 * outUnit(seed, 2, 213);
-    const wall = shadeCol(street ? [.221,.233,.239] : [.099,.109,.123],tone);
+    const wall = shadeCol(street ? shadeCol(panelConcrete1464(seed),.71) : [.099,.109,.123],tone);
     const end  = shadeCol(wall,.86);
     const roof = shadeCol([.061,.069,.077],tone);
     const a = [-w / 2, d / 2], b = [w / 2, d / 2], e = [w / 2, -d / 2], f = [-w / 2, -d / 2];
@@ -14719,7 +14935,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const plTop = 0.50, bodyH = PANEL_WALL_H, parH = 0.16;
     const yRoof = gy + bodyH, yPar = yRoof + parH;
     const step = (bodyH - plTop - PANEL_ATTIC_H) / 5;
-    const plinthC = [0.072, 0.078, 0.088], tarBase = [0.062, 0.070, 0.082], tarRoll = [0.080, 0.088, 0.100];
+    const plinthC=[.168,.162,.15], tarBase=[.062,.070,.082], tarRoll=[.080,.088,.100];
     const parSide = [0.194, 0.206, 0.218], parTop = [0.238, 0.250, 0.262], ventDark = [0.102, 0.110, 0.120];
     addFloorPlanCap3D(cutPlinthMb, x0, x1, z0, z1, {});
     cutPlinthMb.addBox(cx, ((gy - 0.40) + 0.44) * 0.5, cz, w, 0.44 - (gy - 0.40), d, plinthC, { topCol: tarBase, noBottom: true, spec: 0.05, heat: -14 });
@@ -14813,6 +15029,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // ── 4. Emit Contiguous `cutFullMb` & `cutPlinthMb` Spans Per Northern Forest Sector (`uncutOutskirts = 0`, `maxCutY <= 0.450m`) ──
   // Low-detail perimeter stands. Every trunk is rooted >= 0.30 m deep into terrain (`floatingTreesCount === 0`!).
   const standTree = (x,z,h,r,seed,park=false) => {
+    if (roadClearance(x,z)<TREE_SHOULDER+TREE_BASE_RADIUS) return;
     const y = park ? .06 : sampleSoilHeight(x,z);
     const tint = .85 + .15*outUnit(seed,7,53);
     const color = shadeCol(park ? [.129,.145,.128] : [.109,.127,.105], tint);
@@ -14822,7 +15039,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     const trunkBot = y - 0.32;
     const trunkTop = y + h * (park ? 0.67 : 0.48);
     cutFullMb.addCylinder(x, (trunkBot + trunkTop) * 0.5, z, 0.07, 0.12, trunkTop - trunkBot, 'y', 4, stem, { heat: -19, noCaps: true });
-    recordGroundedTree(y, trunkBot);
+    recordGroundedTree(x,z,y,trunkBot);
     if (park) {
       // Three asymmetric lobes share a dark centre, with irregular ridges and
       // warmer highlights on the upper facets. No open cylinder ends.
@@ -14862,10 +15079,10 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
   // in projection without occupying a factory or the NW diagonal carriageway.
   const eastCourts = [
     [32,-18.7,12.6,4.4,5], [42,-19,4.5,6.5,5], [56,-17,13,4.8,9],
-    [65,-14,4.5,14,5], [55,-4,12.6,4.3,5], [65,2,4.4,10.2,5],
+    [65,-18,4.5,6.6,5], [55,-4,12.6,4.3,5], [65,.6,4.4,8,5],
     [32,-31,13.4,4.6,9], [42,-32,4.5,9.6,5], [52,-32,4.6,10,9],
-    [62,-34,11.6,4.4,5], [30,-44.5,4.6,6.8,5], [41,-46,12.4,4.6,9],
-    [59,-45,15,4.5,5], [78,-44,9,4,9], [91,-45,12,5,5],
+    [62,-34,11.6,4.4,5], [30,-44.5,4.6,6.8,5], [39,-46,11.6,4.6,9],
+    [59,-45,15,4.5,5], [78,-44,9,4,9], [90,-45,10,5,5],
     [76,-31.5,4.8,9.6,5], [89,-31,10.5,4.6,9], [78,-17,10,4.8,9],
     [91,-14,4.5,13.6,5], [77,-3,4.8,9.4,5], [88,0,12,4.6,9],
     [78,14,10,4.5,5], [91,12,4.8,11.6,5]
@@ -14879,35 +15096,9 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     [-81,9,10,4.6,9], [-81,-5,10,4.5,5], [-81,-19,4.5,12,5]
   ];
   const courts = [...eastCourts,...westCourts];
-  // Through streets end on the avenue or the diagonal. Shorter links serve
-  // courtyards, the parking pocket and the two stepped NW terraces.
-  const drives = [
-    [47,-39,47,2], [70.5,-50,70.5,21], [81.5,-39,81.5,-24.5], [85,-24.5,85,-4], [86,4,86,21],
-    [24,-24.5,97,-24.5], [23,-39,97,-39], [24,-50,97,-50],
-    [47,-9,60.8,-9], [47,.5,60.8,.5], [57,.5,57,7.6],
-    [70.5,-10,85,-10], [70.5,4.5,96,4.5],
-    [-11,-50,-11,-13], [-33,-50,-33,-26.3], [-55,-50,-55,-26.75],
-    [-70,-50,-11,-50], [-61,-39,-11,-39],
-    [-44,-25.6,-19,-25.6], [-29.4,-25.6,-29.4,-12.4],
-    [-38,-12,-38,15], [-46,-16,-46,15], [-63,-25,-63,15],
-    [-74,-31,-74,15], [-87,15,-38,15], [-87,0,-46,0], [-63,-16.5,-50,-16.5]
-  ];
   const obstructsCourt = (x,z) =>
     courts.some(([cx,cz,w,d]) => Math.abs(x-cx)<w/2+1.16 && Math.abs(z-cz)<d/2+1.16) ||
-    drives.some(([x0,z0,x1,z1]) => x>x0-1.78 && x<x1+1.78 && z>z0-1.78 && z<z1+1.78);
-
-  // Finish each side lane at the angled kerb, without painting a rectangular
-  // pavement cap over the two travel lanes. The centreline is monotone here.
-  const nwKerbZ = (x,side) => {
-    let lo=-45, hi=0;
-    for (let i=0; i<16; i++) {
-      const z=(lo+hi)/2;
-      const slope=(nwCenterXAtZ(z+.1)-nwCenterXAtZ(z-.1))/.2;
-      if (nwCenterXAtZ(z)+side*3.04*Math.hypot(1,slope)<x) lo=z;
-      else hi=z;
-    }
-    return (lo+hi)/2;
-  };
+    roadClearance(x,z)<TREE_SHOULDER+TREE_BASE_RADIUS;
   const emitDistricts = () => {
     courts.forEach(([x,z,w,d,floors],i) => {
       if (x>46 && x<70 && z>=-4) emitOutskirtsCourt1464(x,z,w,d,310+i);
@@ -14918,31 +15109,74 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       for (const side of [-1,1]) {
         const x = side*(21+i*15)+(side>0 ? 9 : 0);
         emitHorizonBlock(x,-84+2*(i%2),11,5,i%2 ? 5 : 9,.035*side,401+i);
-        emitHorizonBlock(side<0 ? -108 : 111,12-i*14,5,10,i%2 ? 9 : 5,0,410+i);
+        emitHorizonBlock(side<0 ? -119 : 111,12-i*14,5,10,i%2 ? 9 : 5,0,410+i);
       }
     }
-    const pavement = [.159,.165,.172], asphalt = [.086,.092,.098];
-    const rect = (x0,z0,x1,z1,y,color) =>
-      cutFullMb.addQuad([x0,y,z1],[x1,y,z1],[x1,y,z0],[x0,y,z0],color,.04,-18);
-    for (const [x0,z0,x1,z1] of drives) {
-      const cross = z0===z1;
-      const joinNorth = !cross && nearDiagNwRoad(x0,z0);
-      const joinSouth = !cross && nearDiagNwRoad(x1,z1);
-      const pad = (r,y,col) => {
-        const l=x0-r, h=x1+r;
-        if (!joinNorth && !joinSouth) return rect(l,z0-r,h,z1+r,y+(cross ? .003 : 0),col);
-        const north = x => [x,y,joinNorth ? nwKerbZ(x,-1) : z0-r];
-        const south = x => [x,y,joinSouth ? nwKerbZ(x,1) : z1+r];
-        cutFullMb.addQuad(south(l),south(h),north(h),north(l),col,.04,-18);
+    const pavement=[.183,.185,.183], asphalt=[.099,.104,.108];
+    for (const [x0,z0,x1,z1] of districtDrives) {
+      const cross=z0===z1;
+      const a=cross ? x0 : z0, b=cross ? x1 : z1, axis=cross ? z0 : x0;
+      const nwStart=!cross && NW_WEST_LINKS.includes(x0);
+      const nwEnd=!cross && NW_EAST_LINKS.includes(x0);
+      const atAvenue=z1===20.65, atGate=x0===18 && !cross;
+      const pocket=cross && z0===7.05;
+      const first=nwStart || pocket ? a : a-LANE_HALF;
+      const last=nwEnd || atAvenue || atGate ? b : b+LANE_HALF;
+      const point=(s,t,h)=>{
+        if (cross) return [s,h,axis+t];
+        const x=axis+t;
+        if (nwStart && s===first) s=tangentZ(x,-3.1);
+        if (nwEnd && s===last) s=tangentZ(x,3.1);
+        if (atGate && s>last-2.4) t+=(s-last+2.4)/2.4*Math.sign(t)*(2.16-LANE_HALF);
+        return [axis+t,h,s];
       };
-      pad(1.58,.078,pavement);
-      pad(1.12,.087,asphalt);
-      if (Math.max(x1-x0,z1-z0)>33) {
-        for (let t=2; t<Math.max(x1-x0,z1-z0)-1; t+=3.4) {
-          const x = x0+(cross?t:0), z = z0+(cross?0:t);
-          if (!nearDiagNwRoad(x,z,4.6))
-            rect(x-.034,z-.034,x+(cross?1.1:.034),z+(cross?.034:1.1),.098,[.255,.251,.226]);
+      const band=(l,r,u,v,h,col)=>{
+        if (r<=l) return;
+        if ((u>v)===cross) [u,v]=[v,u];
+        cutFullMb.addQuad(point(l,u,h),point(l,v,h),point(r,v,h),point(r,u,h),col,.04,-18);
+      };
+      const cuts=districtDrives
+        .filter(([x,z,u,v])=>cross ? x===u && z<=axis && v>=axis : z===v && x<=axis && u>=axis)
+        .map(([x,z,u,v])=>cross ? [x,z,v] : [z,x,u])
+        .filter(([t])=>t>=a && t<=b).sort(([t],[s])=>t-s);
+      // The last metres of each exit meet the flush through carriageway.
+      const y=cross ? .126 : .124;
+      const approach=atAvenue || atGate ? 2.4 : nwEnd ? 1.2 : 0;
+      const lo=first+(nwStart ? 1.2 : 0), hi=last-approach;
+      const ramp=(from,to,h0,h1)=>{
+        const w=cross ? LANE_HALF : -LANE_HALF;
+        cutFullMb.addQuad(point(from,-w,h0),point(from,w,h0),point(to,w,h1),point(to,-w,h1),asphalt,.04,-18);
+      };
+      if (nwStart) ramp(first,lo,.019,y);
+      band(lo,hi,-LANE_HALF,LANE_HALF,y,asphalt);
+      if (approach) ramp(hi,last,y,.019);
+      // A BR-100 cap and paving on each exposed edge. A terminating
+      // T branch opens only the side of the street that it approaches.
+      for (const side of [-1,1]) {
+        let start=first;
+        const walk=end=>{
+          if(end<=start) return;
+          // The parking pocket opens to the entire drive aisle.
+          if (pocket && side<0) return;
+          band(start,end,side*LANE_HALF,side*WALK_HALF,.134,pavement);
+          band(start,end,side*LANE_HALF,side*(LANE_HALF+.14),.14,[.295,.298,.294]);
+          for(let t=Math.ceil(start);t<end-.02;t++)
+            band(t,t+.02,side*LANE_HALF,side*(LANE_HALF+.14),.142,[.14,.143,.14]);
+        };
+        for(const [t,min,max] of cuts){
+          if (side<0 ? min===axis : max===axis) continue;
+          walk(t-LANE_HALF);
+          start=t+LANE_HALF;
         }
+        if (atGate) {
+          walk(hi);
+          start=hi;
+        }
+        walk(last);
+      }
+      if (b-a>14) for(let t=a+2;t<b-1.5;t+=3.10) {
+        if (t+1.2>hi || cuts.some(([k])=>Math.abs(k-t-.6)<1.95)) continue;
+        band(t,t+1.2,-.045,.045,y+.003,[.273,.27,.25]);
       }
     }
     // Broken belts along the inside of the courts. Reject a root before
@@ -14954,7 +15188,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       [-12,-36,0,21],[-18,-34,0,19],[-52,-36,39,0],[-50,-41.5,36,0],
       [-53,-24,19,0],[-35,-11,0,22],[-40,-5,0,17],[-59,-5,11,0],
       [-61,2,0,11],[-72,-24,0,35],[-84,-27,0,39],
-      [-84,-52,68,0],[23,-52,71,0],[-80,-65,60,0],[28,-65,69,0]
+      [-84,-52,68,0],[23,-52,71,0],[-80,-65,60,0],[28,-65,69,0],
+      [4,-29,0,10],[9,-34,0,12],[-5,-32,0,14],[-7,-34,20,0]
     ];
     for (let i=0; i<belts.length; i++) {
       const [ax,az,dx,dz] = belts[i], n = Math.ceil((dx+dz)/2.07);
@@ -14996,7 +15231,7 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         // Solid 360-degree 5-sided bark trunk rooted -0.32 m deep into ground (`floatingTreesCount === 0`!)
         const gBot = y - 0.32, gTop = y + h * 0.50;
         cutFullMb.addCylinder(x, (gBot + gTop) * 0.5, z, 0.065, 0.130, gTop - gBot, 'y', 5, [.076,.066,.054], { heat: -19, noCaps: true });
-        recordGroundedTree(y, gBot);
+        recordGroundedTree(x,z,y,gBot);
         tier(.29,.82,.21*r,r,shadeCol(needles,.88));
         tier(.54,1,.045,.79*r,needles);
       });
@@ -15018,8 +15253,19 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
       emitOutskirtsCourt1464(-23.5, -17.5, 8.2, 3.8, 880);
       emitOutskirtsCourt1464(-33.0, -19.5, 3.9, 8.6, 881);
     }
-    for (const t of tuftsBySector[s]) emitGrassTuft(t);
-    for (const sh of shrubsBySector[s]) emitUnderbrushShrub(sh);
+    const tufts=tuftsBySector[s].filter(t=>roadClearance(t.x,t.z)>.4);
+    const shrubs=shrubsBySector[s].filter(t=>roadClearance(t.x,t.z)>t.h);
+    for (const t of tufts) emitGrassTuft(t);
+    for (const sh of shrubs) {
+      const start=cutFullMb.data.length;
+      emitUnderbrushShrub(sh);
+      for(let k=start;k<cutFullMb.data.length;k+=11) {
+        if(roadClearance(cutFullMb.data[k],cutFullMb.data[k+2])<0) {
+          bushesOnAsphaltCount++;
+          break;
+        }
+      }
+    }
     const trees = treesBySector[s].filter(tr => !obstructsCourt(tr.x,tr.z) && !nearDiagNwRoad(tr.x,tr.z,4.5));
     for (const tr of trees) emitTallPineOrSpruce(tr);
 
@@ -15038,13 +15284,12 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
         plinthVertCount,
         maxCutY: 0.10,
         treeCount: trees.length,
-        tuftCount: tuftsBySector[s].length,
-        shrubCount: shrubsBySector[s].length
+        tuftCount:tufts.length, shrubCount:shrubs.length
       });
     }
   }
 
-  // Parked wrecks inside the compact eastern asphalt parking pocket (`wx = 45.35..56.0, wz = 2.02..8.22`).
+  // Parked wrecks inside the eastern parking pocket, ahead of the drive aisle.
   // ZERO extra southern background boxes (`south_park`), lateral lawn boxes (`west_avenue`/`east_avenue`), or floating verge trees!
   const courtStart = cutFullMb.vertexCount;
   for (const [x, yaw] of [[46.74, 1.47], [52.62, -1.63]]) {
@@ -15055,7 +15300,8 @@ export function emitNorthernFrontlineForest3D({ soilMb, cutFullMb, cutPlinthMb, 
     vboStartVert: courtStart, vboVertCount: cutFullMb.vertexCount - courtStart,
     plinthStartVert: cutPlinthMb.vertexCount, plinthVertCount: 0, maxCutY: 0,
     treeCount: 0, tuftCount: 0, shrubCount: 0,
-    totalOutskirtsTreesCount, floatingTreesCount, cityBlocks: courts.length
+    totalOutskirtsTreesCount, floatingTreesCount, cityBlocks: courts.length,
+    roadAudit:{treesOnOutskirtsRoadsCount,minTreeClearance,bushesOnAsphaltCount}
   });
   return sectorRecords;
 }

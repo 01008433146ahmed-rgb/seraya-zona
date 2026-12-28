@@ -97,10 +97,10 @@ export function isHommHqAllowedInTact(supportId, tactOpts = null) {
  */
 export function canIssueHommHqOrder(state, supportId, tactOpts = null) {
   if (!state || state.activeTeam !== 'player' || state.over) return false;
-  if (!isHommHqAllowedInTact(supportId, tactOpts)) return false;
-  if (supportId === 'hq_resupply') {
+  if (supportId === 'hq_resupply' || supportId === 'hq_satellite') {
     return CombatSystem.canUseHqSupport(state, 'player', supportId);
   }
+  if (!isHommHqAllowedInTact(supportId, tactOpts)) return false;
   const rec = getHommHqState(state);
   if (rec.ordersLeft < 1) return false;
   const cost = getHqOrderCost(supportId);
@@ -113,7 +113,7 @@ export function canIssueHommHqOrder(state, supportId, tactOpts = null) {
  */
 export function consumeHommHqOrder(state, supportId) {
   const rec = getHommHqState(state);
-  if (supportId === 'hq_resupply') {
+  if (supportId === 'hq_resupply' || supportId === 'hq_satellite') {
     return { ...rec, spent: 0 };
   }
   const cost = getHqOrderCost(supportId);

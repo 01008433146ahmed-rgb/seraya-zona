@@ -19,8 +19,8 @@ export const GAME_CONSTANTS = Object.freeze({
   RECON_AP_COST: 1,
   EW_AP_COST: 2,
   PARADROP_AP_COST: 2,
-  BUILD_TRENCH_AP_COST: 3,
-  BUILD_BUNKER_AP_COST: 3,
+  BUILD_TRENCH_AP_COST: 2,
+  BUILD_BUNKER_AP_COST: 2,
   DEPLOY_FORT_AP_COST: 1,
   LAY_MINE_AP_COST: 2,
   DISARM_MINE_AP_COST: 1,
@@ -1011,8 +1011,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'infantry',
     cost: 2,
     hp: 80,
-    ap: 4,
-    maxMoveAp: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 3,
     minRange: 1,
     damage: 24,
@@ -1040,6 +1041,7 @@ export const UNIT_TYPES = Object.freeze({
     hp: 75,
     ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 2,
     minRange: 1,
     damage: 36,
@@ -1065,8 +1067,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'infantry',
     cost: 3,
     hp: 50,
-    ap: 3,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 6,
     minRange: 2,
     damage: 72,
@@ -1091,8 +1094,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'artillery',
     cost: 3,
     hp: 50,
-    ap: 3,
-    maxMoveAp: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 7,
     minRange: 2,
     damage: 38,
@@ -1118,7 +1122,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'drone',
     cost: 3,
     hp: 30,
-    ap: 4,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 6,
     minRange: 1,
     damage: 64,
@@ -1128,7 +1134,6 @@ export const UNIT_TYPES = Object.freeze({
     controlLink: 'radio',
     fiberOptic: false,
     ewImmune: false,
-    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 8, stealth: 5 }),
     ammo: 1,
     battery: 4,
@@ -1146,7 +1151,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'drone',
     cost: 3,
     hp: 30,
-    ap: 4,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 6,
     minRange: 1,
     damage: 72,
@@ -1156,7 +1163,6 @@ export const UNIT_TYPES = Object.freeze({
     controlLink: 'fiber_optic',
     fiberOptic: true,
     ewImmune: true,
-    oneShot: true,
     signature: Object.freeze({ thermal: 2, radioEmit: 0, stealth: 7 }),
     ammo: 1,
     battery: 3,
@@ -1174,7 +1180,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'recon',
     cost: 2,
     hp: 30,
-    ap: 4,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1201,7 +1209,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'drone',
     cost: 2,
     hp: 35,
-    ap: 4,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 5,
     minRange: 1,
     damage: 54,
@@ -1228,8 +1238,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'support',
     cost: 3,
     hp: 55,
-    ap: 4,
-    maxMoveAp: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1255,8 +1266,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'recon',
     cost: 3,
     hp: 45,
-    ap: 4,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1284,6 +1296,7 @@ export const UNIT_TYPES = Object.freeze({
     hp: 70,
     ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1311,8 +1324,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'infantry',
     cost: 3,
     hp: 65,
-    ap: 4,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 2,
     minRange: 1,
     damage: 18,
@@ -1337,8 +1351,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'armor',
     cost: 5,
     hp: 155,
-    ap: 6,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 4,
     minRange: 1,
     damage: 38,
@@ -1366,6 +1381,7 @@ export const UNIT_TYPES = Object.freeze({
     hp: 75,
     ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 4,
     minRange: 1,
     damage: 26,
@@ -1390,8 +1406,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'armor',
     cost: 8,
     hp: 100,
-    ap: 6,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 5,
     minRange: 1,
     damage: 74,
@@ -1417,7 +1434,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'strike',
     cost: 4,
     hp: 15,
-    ap: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 99,
     minRange: 1,
     damage: 125,
@@ -1444,6 +1463,8 @@ export const UNIT_TYPES = Object.freeze({
     cost: 2,
     hp: 110,
     ap: 0,
+    maxMoveAp: 0,
+    maxCombatAp: 0,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1470,6 +1491,8 @@ export const UNIT_TYPES = Object.freeze({
     cost: 0,
     hp: 450,
     ap: 0,
+    maxMoveAp: 0,
+    maxCombatAp: 0,
     range: 0,
     minRange: 0,
     damage: 0,
@@ -1496,7 +1519,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'recon',
     cost: 5,
     hp: 15,
-    ap: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 99,
     minRange: 0,
     damage: 0,
@@ -1524,7 +1549,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'strike',
     cost: 7,
     hp: 15,
-    ap: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 99,
     minRange: 3,
     damage: 155,
@@ -1550,7 +1577,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'artillery',
     cost: 5,
     hp: 85,
-    ap: 3,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 8,
     minRange: 3,
     damage: 38,
@@ -1577,6 +1606,8 @@ export const UNIT_TYPES = Object.freeze({
     cost: 6,
     hp: 125,
     ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 5,
     minRange: 1,
     damage: 55,
@@ -1602,8 +1633,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'infantry',
     cost: 4,
     hp: 70,
-    ap: 4,
+    ap: 5,
     maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 3,
     minRange: 1,
     damage: 28,
@@ -1628,7 +1660,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'strike',
     cost: 8,
     hp: 20,
-    ap: 2,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 99,
     minRange: 2,
     damage: 105,
@@ -1654,7 +1688,9 @@ export const UNIT_TYPES = Object.freeze({
     category: 'drone',
     cost: 4,
     hp: 40,
-    ap: 4,
+    ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 6,
     minRange: 1,
     damage: 62,
@@ -1681,6 +1717,8 @@ export const UNIT_TYPES = Object.freeze({
     cost: 3,
     hp: 50,
     ap: 5,
+    maxMoveAp: 3,
+    maxCombatAp: 2,
     range: 4,
     minRange: 1,
     damage: 95,
@@ -1708,15 +1746,53 @@ export function getUnitType(typeId) {
   return UNIT_TYPES[typeId] || null;
 }
 
-export function getWeaponApCost(unit, weaponMode = 'mg') {
-  const base = getUnitType(unit?.typeId)?.attackApCost ?? GAME_CONSTANTS.ATTACK_AP_COST;
-  return unit?.typeId === 'ass' && weaponMode === 'rpg' ? base + 1 : base;
+export function getWeaponApCost() {
+  return GAME_CONSTANTS.ATTACK_AP_COST;
 }
 
-// Legacy utility orders (smoke, flares, fieldworks) cannot consume the assault reserve.
-export function getUtilityAp(unit) {
-  const reserve = unit?.typeId === 'ass' ? GAME_CONSTANTS.ATTACK_AP_COST : 0;
-  return Math.max(0, (unit?.ap || 0) - reserve);
+export function getAvailableMoveAp(unit) {
+  return Math.max(0, (unit?.maxMoveAp ?? getUnitType(unit?.typeId)?.maxMoveAp ?? 0) - (unit?.moveApSpent ?? 0));
+}
+
+export function getAvailableCombatAp(unit) {
+  return Math.max(0, (unit?.maxCombatAp ?? getUnitType(unit?.typeId)?.maxCombatAp ?? 0) - (unit?.combatApSpent ?? 0));
+}
+
+export const getUtilityAp = getAvailableCombatAp;
+
+// Only the two spent counters are authoritative. Keep legacy totals for replays and saves.
+export function syncAp(unit) {
+  unit.moveApSpent = Math.min(unit.maxMoveAp, Math.max(0, Math.round(unit.moveApSpent * 100) / 100));
+  unit.combatApSpent = Math.min(unit.maxCombatAp, Math.max(0, unit.combatApSpent));
+  unit.moveApSpentThisTurn = unit.moveApSpent;
+  unit.maxAp = unit.maxMoveAp + unit.maxCombatAp;
+  unit.ap = getAvailableMoveAp(unit) + getAvailableCombatAp(unit);
+}
+
+export function resetAp(unit, migrate = false) {
+  const def = getUnitType(unit.typeId);
+  const walked = unit.moveApSpent ?? unit.moveApSpentThisTurn ?? 0;
+  const oldCost = Math.max(0, (unit.maxAp ?? 5) - (unit.ap ?? 0) - walked);
+  const closed = migrate && unit.combatApSpent == null &&
+    (unit.critWounded || !unit.alive || (unit.ap === 0 && !unit.attacked && !walked));
+  unit.maxMoveAp = def?.maxMoveAp ?? 0;
+  unit.maxCombatAp = def?.maxCombatAp ?? 0;
+  unit.moveApSpent = closed ? unit.maxMoveAp : migrate ? walked : 0;
+  unit.combatApSpent = closed ? unit.maxCombatAp : migrate
+    ? unit.combatApSpent ?? (unit.attacked || unit.attackedThisTurn ? 2 : Math.ceil(oldCost))
+    : 0;
+  syncAp(unit);
+}
+
+export function spendCombatAp(unit, cost) {
+  unit.combatApSpent += cost;
+  syncAp(unit);
+}
+
+export function finishActivation(unit) {
+  unit.moveApSpent = unit.maxMoveAp;
+  unit.combatApSpent = unit.maxCombatAp;
+  syncAp(unit);
 }
 
 export const HQ_SUPPORT = Object.freeze({
@@ -1728,7 +1804,8 @@ export const HQ_SUPPORT = Object.freeze({
     cooldown: 2,
     initialCooldown: 0,
     initialCharges: 4,
-    radius: 4,
+    radius: 32,
+    fullSector: true,
     damage: 0,
     warhead: 'recon',
     actionMode: 'hq_satellite',

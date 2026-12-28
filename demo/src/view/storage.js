@@ -5,6 +5,7 @@
 // Zero core mutations, zero external dependencies.
 // ═══════════════════════════════════════════════════════════════════════════
 
+import { deserializeState, serializeState } from '../core/state.js';
 import {
   VK_STORAGE_CHUNK_MAX_BYTES,
   crc32String,
@@ -542,7 +543,7 @@ export function saveActiveMatch(serializedState, meta = {}, opts = {}) {
     if (!serializedState || typeof serializedState !== 'string') return false;
     if (serializedState.length > MAX_ACTIVE_MATCH_BYTES) return false;
     const payload = {
-      v: 2,
+      v: 3,
       savedAt: Date.now(),
       scenarioId: meta.scenarioId || 'bridgehead_2026',
       turn: Math.max(1, Math.floor(Number(meta.turn) || 1)),
@@ -602,6 +603,12 @@ export function loadActiveMatch() {
       clearChunkedLocalSlot(kv, MATCH_SLOT_PREFIX);
       kv.removeItem(ACTIVE_MATCH_KEY);
       return null;
+    }
+    // Keep v2 chunk keys and backups. Upgrade the payload in memory only.
+    if (!inner.aiMemory || inner.units?.some(u => u && (u.maxCombatAp == null ||
+        u.combatApSpent == null || u.maxMoveAp == null || u.moveApSpent == null))) {
+      parsed.stateJson = serializeState(deserializeState(inner));
+      parsed.v = 3;
     }
     return parsed;
   } catch {

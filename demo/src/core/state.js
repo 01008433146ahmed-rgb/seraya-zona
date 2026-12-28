@@ -5,6 +5,7 @@
 
 import {
   GAME_CONSTANTS,
+  resetAp,
   IDLE_DRESSING_TYPES,
   ASH_STORM_CONFIG,
   HQ_SUPPORT,
@@ -160,6 +161,66 @@ function createEmptyGrid(width, height, state) {
  * @param {object} [options]
  * @returns {object}
  */
+export function createTeamMemory() {
+  return {
+    lkpByUnitId: {}, fireOriginTiles: [], unclearedAmbushRooms: [], clearedRooms: {},
+    turn: 0, swappedPairsTurn: [], actions: 0, activeUid: null, completed: []
+  };
+}
+
+// The observation boundary is shared by manual play, replay and both commanders.
+export function observeSector(state, team) {
+  const fog = state.fog[team === 'enemy' ? 'ai' : 'player'];
+  const m = state.aiMemory?.[team];
+  if (!fog || !m) return;
+  const curTurn = state.turn || 1;
+  const spots = state.spottedTiles;
+  for (const key in m.lkpByUnitId) {
+    const p = m.lkpByUnitId[key];
+    if (curTurn - p.turn >= 4 || fog[p.y]?.[p.x] === 0) delete m.lkpByUnitId[key];
+  }
+  for (let i = 0; i < state.units.length; i++) {
+    const u = state.units[i];
+    if (!u.alive || u.team === team || u.embarkedInId != null) continue;
+    let inSpot = false;
+    if (Array.isArray(spots)) {
+      for (let si = 0; si < spots.length; si++) {
+        const st = spots[si];
+        if (st && st.team === team && (st.expiresTurn == null || st.expiresTurn >= curTurn) &&
+            Math.abs(st.x - u.x) + Math.abs(st.y - u.y) <= (st.radius ?? 0)) {
+          inSpot = true;
+          break;
+        }
+      }
+    }
+    if (state.fogEnabled === false || u.spotted || u.ambushRevealed || inSpot ||
+        (fog[u.y]?.[u.x] === 0 && !u.concealedFor?.[team])) {
+      m.lkpByUnitId[u.uid] = {
+        x: u.x, y: u.y, typeId: u.typeId, hp: u.hp,
+        ammo: u.ammo, rpgAmmo: u.rpgAmmo, turn: curTurn
+      };
+    }
+  }
+  m.fireOriginTiles = m.fireOriginTiles.filter(p => curTurn - p.turn <= 1);
+  m.unclearedAmbushRooms.length = 0;
+  for (let y = 0; y < state.height; y++) for (let x = 0; x < state.width; x++) {
+    const k = y * state.width + x;
+    if (state.grid[y][x]?.type !== 'building' || m.clearedRooms[k]) continue;
+    let adjOwn = false;
+    if (!fog[y][x]) {
+      for (let ui = 0; ui < state.units.length; ui++) {
+        const u = state.units[ui];
+        if (u.alive && u.team === team && u.embarkedInId == null && Math.abs(u.x - x) + Math.abs(u.y - y) <= 1) {
+          adjOwn = true;
+          break;
+        }
+      }
+    }
+    if (adjOwn) m.clearedRooms[k] = true;
+    else m.unclearedAmbushRooms.push(k);
+  }
+}
+
 export function createInitialState(options = {}) {
   const scenarioTemplate = options.scenario
     ? options.scenario
@@ -301,6 +362,8 @@ export function createInitialState(options = {}) {
 
     // Forces & Electronic Battlefield
     units: [],
+    aiMemory: { player: createTeamMemory(), enemy: createTeamMemory() },
+    autoDoctrine: 'balanced',
     supplyNodes,
     ewZones: [],
     smokeTiles: [],
@@ -423,10 +486,14 @@ export function deserializeState(json) {
   parsed.rngSeed = (parsed.rngSeed >>> 0) || GAME_CONSTANTS.DEFAULT_RNG_SEED;
   parsed.nextUnitId = parsed.nextUnitId || (parsed.units?.length || 0) + 1;
   parsed.units = Array.isArray(parsed.units) ? parsed.units : [];
+  parsed.autoDoctrine ??= 'balanced';
+  parsed.aiMemory ??= {};
+  for (const team of ['player','enemy']) parsed.aiMemory[team] = { ...createTeamMemory(), ...parsed.aiMemory[team] };
   const defaultMedkits = GAME_CONSTANTS.IDLE_FIELD_DRESSING_CHARGES ?? 2;
   for (let ui = 0; ui < parsed.units.length; ui++) {
     const u = parsed.units[ui];
     if (!u) continue;
+    resetAp(u, true);
     const isDressing = IDLE_DRESSING_TYPES.includes(u.typeId);
     if (isDressing) {
       if (!Number.isFinite(u.maxFieldDressings)) u.maxFieldDressings = defaultMedkits;
