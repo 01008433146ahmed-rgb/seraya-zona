@@ -2763,51 +2763,93 @@ function emitCableTube3D(mb, pts, rad, col, spec = 0.14, heat = 0.02) {
 
 // Bakhmut compresses each 2.8 m residential storey to 0.84 scene units.
 // Street dimensions below are in metres, pavement positions in world space.
+// Closed continuous multi-loop SV-95 power/lighting network (0 orphan poles, 0 dead-end spans, 0 roof/ground contacts).
 const SV95_METRE = .84 / 2.8;
-const SV95_ROWS = [
-  // Axis, fixed pavement coordinate, base Y, bracket direction, pole stations.
-  ['x', -.46, .132, 1, [2.8, 12.6, 22.2, 32.5]],
-  ['x', 28.48, .016, -1, [1.8, 11.5, 21.5, 31.6]],
-  ['x', 20.34, .132, 1, [37.25, 46.3, 55.5, 64.8]],
-  ['x', 20.32, .134, 1, [-35, -25.4, -16.4]],
-  ['z', -.54, .134, 1, [2.4, 10.96, 18.52]]
+const SV95_POLE_SPECS = [
+  // 1) North street (`y = 1..2`, `z = -0.46`, bracket facing south `+Z` toward carriageway)
+  ['N0',  -0.54, -0.46, .134, 'x',  1],
+  ['N1',   5.80, -0.46, .132, 'x',  1],
+  ['N2',  12.60, -0.46, .132, 'x',  1],
+  ['N3',  21.80, -0.46, .132, 'x',  1],
+  ['N4',  29.00, -0.46, .132, 'x',  1],
+  ['N5',  36.16, -0.46, .132, 'x',  1],
+  // 2) East side street & open courtyard passage down to Main Avenue
+  ['E0',  39.88, -0.46, .118, 'z', -1],
+  ['E1',  39.88, 10.35, .118, 'z', -1],
+  ['E2',  46.08, 10.35, .118, 'z', -1],
+  // 3) East Main Avenue closed loop (north & south sidewalks)
+  ['EA1', 46.08, 20.34, .132, 'x',  1],
+  ['EA0', 38.28, 20.34, .132, 'x',  1],
+  ['EA2', 55.20, 20.34, .132, 'x',  1],
+  ['EA3', 64.40, 20.34, .132, 'x',  1],
+  ['ES3', 64.40, 26.25, .134, 'x', -1],
+  ['ES2', 55.20, 26.25, .134, 'x', -1],
+  ['ES1', 46.80, 26.25, .134, 'x', -1],
+  // 4) South Main Avenue perimeter line (`z = 28.42..28.48`, bracket facing north `-Z` toward carriageway)
+  ['S5',  38.28, 28.42, .134, 'x', -1],
+  ['S4',  30.80, 28.48, .016, 'x', -1],
+  ['S3',  21.50, 28.48, .016, 'x', -1],
+  ['S2',  12.20, 28.48, .016, 'x', -1],
+  ['S1',   3.20, 28.48, .016, 'x', -1],
+  ['S0',  -3.55, 28.48, .016, 'x', -1],
+  // 5) West side street closing back into N0
+  ['WA0', -3.55, 20.28, .134, 'x',  1],
+  ['W3',  -0.54, 19.45, .134, 'z',  1],
+  ['W2',  -0.54, 11.20, .134, 'z',  1],
+  ['W1',  -0.54,  4.85, .134, 'z',  1],
+  // 6) West Main Avenue closed loop (clear of south bus stop `wx = -10.2..-5.4`)
+  ['WA1', -15.80, 20.32, .134, 'x',  1],
+  ['WA2', -25.40, 20.32, .134, 'x',  1],
+  ['WA3', -35.00, 20.32, .134, 'x',  1],
+  ['WS3', -35.00, 26.25, .134, 'x', -1],
+  ['WS2', -25.40, 26.25, .134, 'x', -1],
+  ['WS1', -15.80, 26.25, .134, 'x', -1]
 ];
-const SV95_SPAN_COUNT = SV95_ROWS.reduce((n,row) => n+row[4].length-1,0);
+const SV95_SPAN_PAIRS = [
+  ['N0','N1'], ['N1','N2'], ['N2','N3'], ['N3','N4'], ['N4','N5'],
+  ['N5','E0'], ['E0','E1'], ['E1','E2'], ['E2','EA1'],
+  ['EA1','EA0'], ['EA0','S5'],
+  ['S5','S4'], ['S4','S3'], ['S3','S2'], ['S2','S1'], ['S1','S0'],
+  ['S0','WA0'], ['WA0','W3'], ['W3','W2'], ['W2','W1'], ['W1','N0'],
+  ['EA1','EA2'], ['EA2','EA3'], ['EA3','ES3'], ['ES3','ES2'], ['ES2','ES1'], ['ES1','S5'],
+  ['WA0','WA1'], ['WA1','WA2'], ['WA2','WA3'], ['WA3','WS3'], ['WS3','WS2'], ['WS2','WS1'], ['WS1','WA1']
+];
+const SV95_SPAN_COUNT = SV95_SPAN_PAIRS.length;
 
 export function emitStreetNetwork3D(mb, plinthMb) {
   const start = mb.vertexCount;
   const steel = [.158,.174,.19], concrete = [.34,.35,.36], foot = [.21,.224,.24];
   const poles = [], spans = [];
+  const idxById = new Map();
   const metre = SV95_METRE, height = 7.95*metre;
-  for (const [axis,fixed,base,side,stations] of SV95_ROWS) {
-    let previous = -1;
-    for (const station of stations) {
-      const alongX = axis === 'x';
-      const x = alongX ? station : fixed, z = alongX ? fixed : station;
-      const cross = (offset,y) => alongX ? [x,y,z+side*offset] : [x+side*offset,y,z];
-      const top = base+height;
-      const poleStart = mb.vertexCount;
-      const pole = (y,h,rTop,rBottom,col) =>
-        mb.addCylinder(x,y+h/2,z,rTop,rBottom,h,'y',8,col,{heat:-16});
-      pole(base-.05,height+.05,.028,.057,concrete);
-      pole(base-.02,.31,.062,.077,foot);
-      plinthMb.addCylinder(x,base+.135,z,.062,.077,.27,'y',8,foot,{heat:-16});
-      const bar = (offset,y,len,h,w,col,opts={}) =>
-        mb.addBox(...cross(offset,y),alongX?w:len,h,alongX?len:w,col,{heat:-16,...opts});
-      bar(.052,top-.095,.30,.028,.031,steel);
-      emitCableTube3D(mb,[cross(0,top-.215),cross(.17,top-.095)],.011,steel,.1,-16);
-      const pin = cross(.165,top-.035);
-      mb.addCylinder(pin[0],pin[1]-.024,pin[2],.022,.026,.068,'y',6,[.394,.397,.38],{heat:-16});
-      // Short upward-swept arm, unlit lens and tapered aluminium hood.
-      emitCableTube3D(mb,[cross(0,top-.53),cross(.18,top-.38),cross(.33,top-.35)],.014,steel,.1,-16);
-      bar(.345,top-.357,.192,.054,.096,[.245,.259,.268],{
-        botCol:[.39,.4,.405],taperTopX:.76,taperTopZ:.76
-      });
-      const id = poles.length;
-      poles.push({x,z,base,pin,start:poleStart,end:mb.vertexCount});
-      if (previous>=0) spans.push([previous,id]);
-      previous = id;
-    }
+  for (const [tag, x, z, base, axis, side] of SV95_POLE_SPECS) {
+    const alongX = axis === 'x';
+    const cross = (offset,y) => alongX ? [x,y,z+side*offset] : [x+side*offset,y,z];
+    const top = base+height;
+    const poleStart = mb.vertexCount;
+    const pole = (y,h,rTop,rBottom,col) =>
+      mb.addCylinder(x,y+h/2,z,rTop,rBottom,h,'y',8,col,{heat:-16});
+    pole(base-.05,height+.05,.028,.057,concrete);
+    pole(base-.02,.31,.062,.077,foot);
+    plinthMb.addCylinder(x,base+.135,z,.062,.077,.27,'y',8,foot,{heat:-16});
+    const bar = (offset,y,len,h,w,col,opts={}) =>
+      mb.addBox(...cross(offset,y),alongX?w:len,h,alongX?len:w,col,{heat:-16,...opts});
+    bar(.052,top-.095,.30,.028,.031,steel);
+    emitCableTube3D(mb,[cross(0,top-.215),cross(.17,top-.095)],.011,steel,.1,-16);
+    const pin = cross(.165,top-.035);
+    mb.addCylinder(pin[0],pin[1]-.024,pin[2],.022,.026,.068,'y',6,[.394,.397,.38],{heat:-16});
+    // Short upward-swept arm, unlit lens and tapered aluminium hood.
+    emitCableTube3D(mb,[cross(0,top-.53),cross(.18,top-.38),cross(.33,top-.35)],.014,steel,.1,-16);
+    bar(.345,top-.357,.192,.054,.096,[.245,.259,.268],{
+      botCol:[.39,.4,.405],taperTopX:.76,taperTopZ:.76
+    });
+    const id = poles.length;
+    idxById.set(tag, id);
+    poles.push({tag,x,z,base,pin,start:poleStart,end:mb.vertexCount});
+  }
+  for (const [tagA, tagB] of SV95_SPAN_PAIRS) {
+    const a = idxById.get(tagA), b = idxById.get(tagB);
+    if (a != null && b != null) spans.push([a, b]);
   }
   const spansStart = mb.vertexCount;
   for (const [a,b] of spans) {
@@ -2815,18 +2857,20 @@ export function emitStreetNetwork3D(mb, plinthMb) {
     const sag = Math.min(.62*metre,.016*Math.hypot(q[0]-p[0],q[2]-p[2]));
     const path = Array.from({length:8},(_,j)=>{
       const t=j/7;
-      return [p[0]+(q[0]-p[0])*t,p[1]-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];
+      return [p[0]+(q[0]-p[0])*t,p[1]+(q[1]-p[1])*t-4*sag*t*(1-t),p[2]+(q[2]-p[2])*t];
     });
-    emitCableTube3D(mb,path,.010*metre,[.102,.115,.13],.1,-16);
+    emitCableTube3D(mb,path,.010*metre,[.265,.282,.304],.1,-16);
   }
   return {start,spansStart,dropsStart:mb.vertexCount,end:mb.vertexCount,metre,poles,spans};
 }
 
-// Keep both wall LODs and the first tangent of the SE curb beyond column 17.
+// Keep both wall LODs and the first tangent of the SE curb beyond column 17 (`wx >= 36.0 m`),
+// with `EAST_AVE_PO2_X = 37.76 m` creating a clear combat-side buffer (`36.45..37.15 m`) for anti-tank hedgehogs in front of PO-2.
 export const EAST_PO2_X = 36.34;
-const SE_TURN_X = EAST_PO2_X + 1.26;
+export const EAST_AVE_PO2_X = 37.76;
+const SE_TURN_X = 38.88;
 const SE_BRANCH_WIDTH = 6.74;
-export const SOUTH_RAIL_SPANS = [[-92, 27.98], [30.02, EAST_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
+export const SOUTH_RAIL_SPANS = [[-92, -10.22], [-5.38, 27.98], [30.02, EAST_AVE_PO2_X], [SE_TURN_X + SE_BRANCH_WIDTH + 1.65, 88]];
 
 // Shared surface height evaluator for Bakhmut southern troop sidewalk (`y = 13`, `wy = 0.134m`) & northern PO-2 sidewalk (`y = 0`, `wy = 0.132m`)
 // so soldier boots, mortars, UAV/EW tripods, HQ tent & sandbags sit 100% flush on top of concrete without sinking!
@@ -3328,10 +3372,14 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     patch(-2.18, 28.02, 2.04, 0.40, 0.036, paving);
     for (let x = -92; x < -2.6; x += 1.5) patch(x, 26.03, 0.018, 2.35, 0.136, shade(paving, 0.56));
     patch(WEST_LIMIT, 27.05, -WEST_LIMIT-2.6, 0.018, 0.137, shade(paving, 0.6));
+    // Grounded concrete sidewalk bay pocket (`wx = -10.24 .. -5.36 m, wz = 28.40 .. 29.08 m`) for the southern bus shelter
+    mb.addBox(-7.80, 0.062, 28.74, 4.88, 0.144, 0.70, paving, {
+      topCol: paving, sideCol: shade(stone, 0.68), noBottom: true, spec: 0.09, heat: -14
+    });
   }
   // Rear apron tie-ins (`wz >= 28.02 m` south fence & `wz < -0.25 m` PO-2 fence, strictly outside `0..36 x 0..27.8` so 0 walkableViolations!)
   patch(-0.14, 28.02, 28.10, 0.44, 0.134, paving);
-  patch(30.04, 28.02,  5.42, 0.44, 0.134, paving);
+  patch(30.04, 28.02, EAST_AVE_PO2_X - 30.04, 0.44, 0.134, paving);
   patch(0.16, -0.58, 15.68, 0.34, 0.132, paving);
   patch(20.16, -0.58, 15.68, 0.34, 0.132, paving);
   // The through road now meets the dropped sill at the central gate.
@@ -3535,6 +3583,7 @@ export function emitSouthStreetscape3D(mb, grid, noise) {
     });
 
     for (let pz = 11.2; pz <= 19.8; pz += 1.15) patch(-2.16, pz, 2.04, 0.018, 0.1355, swJointL);
+    for (let jx = -12.0; jx <= -2.4; jx += 1.45) patch(jx, 19.72, 0.018, 0.80, 0.1355, swJointL);
     patch(-1.14, 10.45, 0.018, 9.95, 0.1355, swJointL);
   }
 
@@ -4008,42 +4057,66 @@ export function emitTrafficLightPost3D(fullMb, plinthMb, opts = {}) {
       rotY: yaw, noBottom: false, spec: 0.10, heat: -14
     });
 
-    // Dark matte unpowered glass lenses + 3-faceted arched sun visors (`солнцезащитные козырьки`)
+    // Dark matte red/green glass lenses + live ~1 Hz blinking amber middle lens + 3-faceted arched sun visors (`солнцезащитные козырьки`)
     const faceFwd = armReach + boxD * 0.5;
-    for (const [ly, lensR, lensCol] of lenses) {
-      // Recessed bezel ring + matte dark glass disc
+    for (const [ly, lensR, lensCol, isLiveAmber] of lenses) {
+      // Recessed bezel ring + matte dark glass backing
       const [lx, lyW, lz] = at(0, ly, faceFwd + 0.008);
       fullMb.addBox(lx, lyW, lz, lensR * 1.92, lensR * 1.92, 0.016, visorCol, {
         rotY: yaw, noBottom: false, spec: 0.08, heat: -14
       });
-      const [gx, gyW, gz] = at(0, ly, faceFwd + 0.015);
-      fullMb.addBox(gx, gyW, gz, lensR * 1.56, lensR * 1.56, 0.014, lensCol, {
-        rotY: yaw, noBottom: false, spec: 0.24, heat: -14
-      });
+      if (isLiveAmber) {
+        // Front-only convex emergency blinking amber Fresnel lens (`RGB [1.0, 0.74, 0.14]`, `heat = -24.0`, zero back-face bleed!)
+        const amberRgb = [1.0, 0.74, 0.14];
+        const rOut = lensR * 0.88, rCore = lensR * 0.46;
+        const zRim = faceFwd + 0.019, zApex = faceFwd + 0.030;
+        const SEGS_L = 8;
+        const cApex = at(0, ly, zApex);
+        for (let k = 0; k < SEGS_L; k++) {
+          const a0 = (k / SEGS_L) * Math.PI * 2, a1 = ((k + 1) / SEGS_L) * Math.PI * 2;
+          const c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+          const pIn0 = at(c0 * rCore, ly + s0 * rCore, zApex - 0.003);
+          const pIn1 = at(c1 * rCore, ly + s1 * rCore, zApex - 0.003);
+          const pOut0 = at(c0 * rOut, ly + s0 * rOut, zRim);
+          const pOut1 = at(c1 * rOut, ly + s1 * rOut, zRim);
+          for (const [v, sp] of [[cApex, 1.0], [pIn0, 0.85], [pIn1, 0.85]]) {
+            fullMb.pushVertex(v[0], v[1], v[2], fx, 0, fz, amberRgb, sp, -24.0);
+          }
+          for (const [v, sp] of [[pIn0, 0.85], [pOut0, 0.35], [pOut1, 0.35], [pIn0, 0.85], [pOut1, 0.35], [pIn1, 0.85]]) {
+            fullMb.pushVertex(v[0], v[1], v[2], fx, 0, fz, amberRgb, sp, -24.0);
+          }
+        }
+      } else {
+        const [gx, gyW, gz] = at(0, ly, faceFwd + 0.015);
+        fullMb.addBox(gx, gyW, gz, lensR * 1.56, lensR * 1.56, 0.014, lensCol, {
+          rotY: yaw, noBottom: false, spec: 0.24, heat: -14
+        });
+      }
       // Sun visor hood arching over top & left/right upper cheeks of each lens
-      const [vx, vyW, vz] = at(0, ly + lensR * 0.94, faceFwd + visorReach * 0.5);
-      fullMb.addBox(vx, vyW, vz, lensR * 1.96, 0.016, visorReach, visorCol, {
+      const effVisor = isLiveAmber ? visorReach * 0.72 : visorReach;
+      const [vx, vyW, vz] = at(0, ly + lensR * 0.94, faceFwd + effVisor * 0.5);
+      fullMb.addBox(vx, vyW, vz, lensR * 1.96, 0.016, effVisor, visorCol, {
         rotY: yaw, noBottom: false, spec: 0.08, heat: -14
       });
       for (const sgn of [-1, 1]) {
-        const [cxV, cyV, czV] = at(sgn * lensR * 0.94, ly + lensR * 0.42, faceFwd + visorReach * 0.42);
-        fullMb.addBox(cxV, cyV, czV, 0.015, lensR * 1.02, visorReach * 0.84, visorCol, {
+        const [cxV, cyV, czV] = at(sgn * lensR * 0.94, ly + lensR * 0.42, faceFwd + effVisor * 0.42);
+        fullMb.addBox(cxV, cyV, czV, 0.015, lensR * 1.02, effVisor * 0.84, visorCol, {
           rotY: yaw, noBottom: false, spec: 0.08, heat: -14
         });
       }
     }
   };
 
-  // 4) 3-section vehicular signal head (`wy ~ baseY + 3.06 m`, Red / Amber / Green dead matte lenses)
+  // 4) 3-section vehicular signal head (`wy ~ baseY + 3.06 m`, dead Red / live ~1 Hz blinking Amber / dead Green)
   emitSignalHead(
     vehYaw,
     baseY + height - 0.56,
     0.23, 0.80, 0.13,
     0.082,
     [
-      [ 0.25, 0.082, deadRed],
-      [ 0.00, 0.082, deadAmber],
-      [-0.25, 0.082, deadGreen]
+      [ 0.25, 0.082, deadRed,   false],
+      [ 0.00, 0.086, deadAmber, true],
+      [-0.25, 0.082, deadGreen, false]
     ],
     0.068
   );
@@ -4080,145 +4153,266 @@ export function emitCityTrafficLights3D(fullMb, plinthMb) {
     // 5..6: Transverse Intra-Quarter Passage #2 (`gx = 10`, West `(9,9)` & East `(11,9)` curb corners)
     { wx: 19.83, wz: 19.81, baseY: 0.046, height: 3.62, vehYaw: -Math.PI * 0.5, pedYaw:  Math.PI * 0.5, clampBox: { minX: 19.62, maxX: 19.994, minZ: 19.40, maxZ: 19.994 } },
     { wx: 22.20, wz: 19.81, baseY: 0.046, height: 3.64, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 22.006, maxX: 22.80, minZ: 19.40, maxZ: 19.994 } },
-    // 7..8: Right Avenue Crosswalk (`x = 14`, NW `(13,9)` & NE `(15,9)` BR-100 sidewalk corners)
+    // 7..9: Right Avenue Crosswalk (`x = 14`) & Eastern SE Intersection (`wx = 36.22 > 36.0`, outside `x = 17`)
     { wx: 27.82, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 27.20, maxX: 27.994, minZ: 19.40, maxZ: 19.994 } },
-    { wx: 30.20, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 30.006, maxX: 30.80, minZ: 19.40, maxZ: 19.994 } }
+    { wx: 30.20, wz: 19.81, baseY: 0.046, height: 3.68, vehYaw:  Math.PI * 0.5, pedYaw: -Math.PI * 0.5, clampBox: { minX: 30.006, maxX: 30.80, minZ: 19.40, maxZ: 19.994 } },
+    { wx: 36.22, wz: 26.26, baseY: 0.134, height: 3.66, vehYaw: -Math.PI * 0.5, pedYaw: 0.0,           clampBox: { minX: 36.04, maxX: 36.70, minZ: 25.90, maxZ: 26.90 } }
   ];
   const startVert = fullMb.vertexCount;
   for (const sp of specs) emitTrafficLightPost3D(fullMb, plinthMb, sp);
   return { count: specs.length, startVert, endVert: fullMb.vertexCount };
 }
 
-// The shelter's local back points toward the house (-Z). The bench faces the avenue.
+// Southern sidewalk bus shelter (`wx ~ -10.10..-5.40 m, wz ~ 27.34..28.92 m`), open front & passenger bench facing NORTH (`-Z`) toward Main Avenue!
 export function emitBusShelter3D(mb, plinthMb = null) {
-  const cx = -4.50, baseY = 0.134, cz = 19.96;
-  const depth = 0.71;
-  const steel    = [0.106, 0.116, 0.130];
-  const steelLit = [0.156, 0.168, 0.186];
-  const kickCol  = [0.126, 0.136, 0.150];
-  const roofDark = [38/255, 43/255, 49/255];
-  const roofTrim = [0.182, 0.196, 0.214];
-  const glassMat = [0.264, 0.298, 0.326];
-  const glassEdge = [0.356, 0.392, 0.422];
-  const wood     = [0.236, 0.184, 0.140];
-  const woodDark = [0.168, 0.128, 0.098];
+  const cx = -7.80, baseY = 0.134, cz = 28.12;
+  const depth = 0.84;
+  const steel     = [0.106, 0.116, 0.130];
+  const steelLit  = [0.156, 0.168, 0.186];
+  const kickCol   = [0.126, 0.136, 0.150];
+  const roofDark  = [38/255, 43/255, 49/255];
+  const roofTrim  = [0.182, 0.196, 0.214];
+  const wood      = [0.236, 0.184, 0.140];
+  const woodDark  = [0.168, 0.128, 0.098];
 
+  // `+z` is SOUTH (rear wall at `cz + depth * 0.68 ~ 28.69 m`); `-z` is NORTH (open front & bench facing `-Z` toward the avenue roadway!)
   const box = (x, y, z, w, h, d, col, rotZ = 0, sp = 0.12) =>
-    mb.addBox(cx + x, baseY + y, cz - depth * z, w, h, depth * d, col, { noBottom: true, spec: sp, heat: -14, rotZ });
-  const quad = (p0, p1, p2, p3, col, sp = 0.16) => {
-    const a = [cx + p0[0], baseY + p0[1], cz - depth * p0[2]];
-    const b = [cx + p1[0], baseY + p1[1], cz - depth * p1[2]];
-    const c = [cx + p2[0], baseY + p2[1], cz - depth * p2[2]];
-    const d = [cx + p3[0], baseY + p3[1], cz - depth * p3[2]];
-    mb.addQuad(a, b, c, d, col, sp, -14);
-    mb.addQuad(d, c, b, a, col, sp, -14);
-  };
+    mb.addBox(cx + x, baseY + y, cz + depth * z, w, h, depth * d, col, { noBottom: true, spec: sp, heat: -14, rotZ });
 
   if (plinthMb) {
-    plinthMb.addBox(cx, baseY + 0.012, cz, 3.52, 0.024, 1.12, [0.16, 0.17, 0.18], { noBottom: true, spec: 0.06, heat: -14 });
+    plinthMb.addBox(cx, baseY + 0.012, cz, 3.64, 0.024, 1.34, [0.16, 0.17, 0.18], { noBottom: true, spec: 0.06, heat: -14 });
   }
 
-  // 1) Slim 52mm tubular steel corner & rear mullion posts (`zBack = +0.66` local rear, `zFront = -0.64` facing avenue)
-  const zBack = 0.66, zFront = -0.64;
-  for (const x of [-1.66, 1.66]) {
+  // 1) Slim 54mm tubular steel corner & rear mullion posts (`zBack = +0.68` south rear wall, `zFront = -0.64` open north front facing avenue)
+  const zBack = 0.68, zFront = -0.64;
+  for (const x of [-1.72, 1.72]) {
     box(x, 1.07, zBack,  0.054, 2.14, 0.054, steel);
     box(x, 1.09, zFront, 0.054, 2.18, 0.054, steelLit);
-    // Side framing rails (`wy = 0.18, 0.54, 1.96`) + lower painted sheet-metal kick panel
-    box(x, 0.16, 0.02, 0.058, 0.048, 1.28, steel);
-    box(x, 0.52, 0.02, 0.058, 0.044, 1.28, steel);
-    box(x, 1.96, 0.02, 0.058, 0.048, 1.28, steel);
-    box(x, 0.34, 0.02, 0.028, 0.32,  1.24, kickCol, 0, 0.08);
+    // Side wall framing rails (`wy = 0.16, 0.52, 1.96`) + lower painted sheet-metal kick panels
+    box(x, 0.16, 0.02, 0.058, 0.048, 1.30, steel);
+    box(x, 0.52, 0.02, 0.058, 0.044, 1.30, steel);
+    box(x, 1.96, 0.02, 0.058, 0.048, 1.30, steel);
+    box(x, 0.34, 0.02, 0.028, 0.32,  1.26, kickCol, 0, 0.08);
   }
-  for (const x of [-0.55, 0.55]) {
+  for (const x of [-0.57, 0.57]) {
     box(x, 1.07, zBack, 0.048, 2.14, 0.052, steel);
   }
-  // Rear horizontal rails & lower sheet-metal kick panels (`3` bays across `3.32 m`)
-  box(0, 0.16, zBack, 3.36, 0.048, 0.056, steel);
-  box(0, 0.52, zBack, 3.36, 0.044, 0.056, steel);
-  box(0, 1.28, zBack, 3.36, 0.036, 0.048, steel);
-  box(0, 1.96, zBack, 3.36, 0.052, 0.058, steel);
-  for (const bx of [-1.105, 0.0, 1.105]) {
-    box(bx, 0.34, zBack, 1.05, 0.32, 0.028, kickCol, 0, 0.08);
+  // Rear horizontal rails & lower sheet-metal kick panels (`3` bays across `3.44 m`)
+  box(0, 0.16, zBack, 3.48, 0.048, 0.056, steel);
+  box(0, 0.52, zBack, 3.48, 0.044, 0.056, steel);
+  box(0, 1.28, zBack, 3.48, 0.036, 0.048, steel);
+  box(0, 1.96, zBack, 3.48, 0.052, 0.058, steel);
+  for (const bx of [-1.145, 0.0, 1.145]) {
+    box(bx, 0.34, zBack, 1.09, 0.32, 0.028, kickCol, 0, 0.08);
   }
 
-  // 2) Clean open steel mullion frame with delicate small corner frosted-glass shards (`мелкие осколки матового стекла по углам`,
-  //    ZERO coarse large grey triangles!).
+  // 2) Frosted safety-glass remnants & glazing panels on rear (`+Z`) and side (`+/-X`) walls (`B > 0.31`)
   const cornerShard = (p0, p1, p2, col) => {
-    const a = [cx + p0[0], baseY + p0[1], cz - depth * p0[2]];
-    const b = [cx + p1[0], baseY + p1[1], cz - depth * p1[2]];
-    const c = [cx + p2[0], baseY + p2[1], cz - depth * p2[2]];
+    const a = [cx + p0[0], baseY + p0[1], cz + depth * p0[2]];
+    const b = [cx + p1[0], baseY + p1[1], cz + depth * p1[2]];
+    const c = [cx + p2[0], baseY + p2[1], cz + depth * p2[2]];
     mb.addTri(a, b, c, col, 0.16, -14);
     mb.addTri(a, c, b, col, 0.16, -14);
   };
-  const shardMat  = [0.225, 0.255, 0.318]; // subtle dark-matte frosted blue-grey (`B > 0.31` preserves `bus.back > 0`)
+  const shardMat  = [0.225, 0.255, 0.318];
   const shardEdge = [0.258, 0.290, 0.342];
-  for (const [x0, x1, bayIdx] of [[-1.63, -0.58, 0], [-0.52, 0.52, 1], [0.58, 1.63, 2]]) {
+  for (const [x0, x1, bayIdx] of [[-1.68, -0.60, 0], [-0.54, 0.54, 1], [0.60, 1.68, 2]]) {
     const zG = zBack;
-    // Delicate 10..17 cm corner frosted-glass remnants clinging strictly to frame corners
-    cornerShard([x0, 1.94, zG], [x0 + 0.16, 1.94, zG], [x0, 1.79, zG], shardMat);
-    cornerShard([x1, 0.54, zG], [x1 - 0.15, 0.54, zG], [x1, 0.69, zG], shardEdge);
+    cornerShard([x0, 1.94, zG], [x0 + 0.24, 1.94, zG], [x0, 1.72, zG], shardMat);
+    cornerShard([x1, 0.54, zG], [x1 - 0.22, 0.54, zG], [x1, 0.76, zG], shardEdge);
     if (bayIdx !== 1) {
-      cornerShard([x0, 0.54, zG], [x0 + 0.14, 0.54, zG], [x0, 0.67, zG], shardEdge);
+      box((x0 + x1) * 0.5, 0.90, zG, (x1 - x0) * 0.96, 0.70, 0.018, shardMat, 0, 0.18);
     } else {
-      cornerShard([x1, 1.94, zG], [x1 - 0.14, 1.94, zG], [x1, 1.81, zG], shardMat);
+      cornerShard([x1, 1.94, zG], [x1 - 0.20, 1.94, zG], [x1, 1.76, zG], shardMat);
     }
-    cornerShard([x0, 1.26, zG], [x0 + 0.11, 1.26, zG], [x0, 1.15, zG], shardMat);
+    cornerShard([x0, 1.26, zG], [x0 + 0.16, 1.26, zG], [x0, 1.12, zG], shardMat);
   }
-  // Small corner glass remnants on left & right side frames (`wx = -1.66` and `+1.66`)
-  cornerShard([-1.66, 1.94, 0.63], [-1.66, 1.94, 0.44], [-1.66, 1.78, 0.63], shardMat);
-  cornerShard([-1.66, 0.54, -0.58], [-1.66, 0.54, -0.40], [-1.66, 0.69, -0.58], shardEdge);
-  cornerShard([ 1.66, 1.94, 0.63], [ 1.66, 1.94, 0.45], [ 1.66, 1.79, 0.63], shardEdge);
-  cornerShard([ 1.66, 0.54, 0.63], [ 1.66, 0.54, 0.45], [ 1.66, 0.68, 0.63], shardMat);
-  void quad; void glassMat; void glassEdge;
+  // Translucent/frosted side wind-screen panels & corner remnants (`x = -1.72` and `+1.72`)
+  box(-1.72, 0.90, 0.02, 0.018, 0.70, 1.22, shardMat, 0, 0.18);
+  box( 1.72, 0.90, 0.02, 0.018, 0.70, 1.22, shardMat, 0, 0.18);
+  cornerShard([-1.72, 1.94, 0.64], [-1.72, 1.94, 0.42], [-1.72, 1.74, 0.64], shardMat);
+  cornerShard([ 1.72, 1.94, 0.64], [ 1.72, 1.94, 0.42], [ 1.72, 1.74, 0.64], shardEdge);
 
-  // Fine scattered glass splinters on the concrete sidewalk floor
+  // Fine scattered glass splinters on the concrete shelter floor
   for (let s = 0; s < 6; s++) {
-    const gx = -1.25 + s * 0.46 + Math.sin(s * 3.1) * 0.09;
-    const gz = 0.24 + Math.cos(s * 2.3) * 0.28;
+    const gx = -1.25 + s * 0.48 + Math.sin(s * 3.1) * 0.09;
+    const gz = 0.18 + Math.cos(s * 2.3) * 0.26;
     box(gx, 0.007, gz, 0.06 + (s % 2) * 0.02, 0.006, 0.045, shardEdge, s * 0.55, 0.16);
   }
 
-  // 3) Passenger bench (`скамья`) mounted inside along the rear wall (`z = +0.34`), facing south (+Z) toward the roadway!
-  for (const lx of [-1.06, 0.0, 1.06]) {
-    box(lx, 0.23, 0.35, 0.052, 0.46, 0.38, steel);
-    box(lx, 0.62, 0.54, 0.046, 0.42, 0.046, steel);
+  // 3) Passenger bench (`скамейка`) mounted along the south rear wall, seat slats at `z = +0.16..+0.44` north of backrest `+0.54`, facing NORTH (`-Z`) toward the avenue!
+  for (const lx of [-1.10, 0.0, 1.10]) {
+    box(lx, 0.23, 0.34, 0.052, 0.46, 0.40, steel);
+    box(lx, 0.62, 0.55, 0.046, 0.42, 0.046, steel);
   }
   for (let i = 0; i < 3; i++) {
-    box(0, 0.47, 0.20 + i * 0.14, 2.86, 0.044, 0.115, i === 1 ? woodDark : wood, 0, 0.07);
+    box(0, 0.47, 0.16 + i * 0.14, 2.98, 0.044, 0.115, i === 1 ? woodDark : wood, 0, 0.07);
   }
   for (let i = 0; i < 2; i++) {
-    box(0, 0.68 + i * 0.13, 0.52, 2.86, 0.088, 0.036, wood, 0, 0.07);
+    box(0, 0.68 + i * 0.13, 0.53, 2.98, 0.088, 0.036, wood, 0, 0.07);
   }
 
-  // 4) Flat dark overhanging canopy roof (`плоский тёмный козырёк`, `3.52 x 1.16 m`, slightly canted forward over the curb)
-  for (const rx of [-1.66, -0.55, 0.55, 1.66]) {
+  // 4) Flat dark overhanging canopy roof (`плоский тёмный козырёк`, `3.68 x 1.36 m`, canted slightly forward toward `-Z` north curb)
+  for (const rx of [-1.72, -0.57, 0.57, 1.72]) {
     box(rx, 2.13, -0.02, 0.048, 0.056, 1.54, steel);
   }
-  mb.addBox(cx, baseY + 2.19, cz, 3.52, 0.074, 1.16, roofDark, {
-    topCol: roofDark, sideCol: roofTrim, noBottom: false, rotX: -0.025, spec: 0.08, heat: -14
+  mb.addBox(cx, baseY + 2.19, cz - 0.02, 3.68, 0.074, 1.36, roofDark, {
+    topCol: roofDark, sideCol: roofTrim, noBottom: false, rotX: 0.025, spec: 0.08, heat: -14
   });
   for (let r = -2; r <= 2; r++) {
-    mb.addBox(cx + r * 0.72, baseY + 2.232, cz, 0.036, 0.018, 1.12, steel, {
-      noBottom: true, rotX: -0.025, spec: 0.10, heat: -14
+    mb.addBox(cx + r * 0.75, baseY + 2.232, cz - 0.02, 0.036, 0.018, 1.30, steel, {
+      noBottom: true, rotX: 0.025, spec: 0.10, heat: -14
     });
   }
 
-  // 5) Compact dark cylindrical metal street trash bin + weathered Soviet route schedule sign plaque (`табличка автобусной остановки`)
-  mb.addCylinder(cx - 1.96, baseY + 0.33, cz + 0.28, 0.18, 0.16, 0.62, 'y', 10, kickCol, { spec: 0.10, heat: -14 });
-  mb.addCylinder(cx - 1.96, baseY + 0.645, cz + 0.28, 0.14, 0.14, 0.02, 'y', 10, [0.025, 0.028, 0.032], { spec: 0.03, heat: -14 });
-  // Route timetable sign plaque mounted cleanly on the east front post (`wx = -2.84 m`, `wz = 20.41 < 20.7 m`)
-  box(1.66, 1.68, zFront - 0.03, 0.26, 0.34, 0.032, [0.168, 0.182, 0.204], 0, 0.08);
-  box(1.66, 1.79, zFront - 0.05, 0.22, 0.09, 0.014, [0.118, 0.164, 0.228], 0, 0.08);
-  box(1.66, 1.61, zFront - 0.05, 0.22, 0.18, 0.014, [0.225, 0.232, 0.240], 0, 0.06);
+  // 5) Cylindrical metal street trash bin (`урна`) on west side + dedicated GOST 5.16 Bus Stop Sign (`знак автобусной остановки`) on east side
+  const binX = cx - 2.08, binZ = cz - 0.44;
+  mb.addCylinder(binX, baseY + 0.33, binZ, 0.18, 0.16, 0.64, 'y', 10, kickCol, { spec: 0.10, heat: -14 });
+  mb.addCylinder(binX, baseY + 0.655, binZ, 0.14, 0.14, 0.02, 'y', 10, [0.025, 0.028, 0.032], { spec: 0.03, heat: -14 });
+  if (plinthMb) {
+    plinthMb.addCylinder(binX, baseY + 0.15, binZ, 0.17, 0.16, 0.30, 'y', 8, kickCol, { spec: 0.08, heat: -14 });
+  }
+
+  // Route timetable plaque on front-east shelter post (`zFront`) facing north (`-Z`)
+  box(1.72, 1.66, zFront - 0.03, 0.28, 0.36, 0.032, [0.168, 0.182, 0.204], 0, 0.08);
+  box(1.72, 1.78, zFront - 0.05, 0.24, 0.09, 0.014, [0.118, 0.164, 0.228], 0, 0.08);
+  box(1.72, 1.58, zFront - 0.05, 0.24, 0.18, 0.014, [0.225, 0.232, 0.240], 0, 0.06);
+
+  // Standalone GOST 5.16 Bus Stop Sign post (`wx = -5.62, wz = 27.50`, blue/white bus emblem visible from both north & east/west)
+  const signX = cx + 2.18, signZ = cz - 0.62, postH = 2.42;
+  mb.addCylinder(signX, baseY + 0.02, signZ, 0.075, 0.085, 0.04, 'y', 6, steelLit, { spec: 0.12, heat: -14 });
+  mb.addCylinder(signX, baseY + postH * 0.5, signZ, 0.028, 0.032, postH, 'y', 6, steelLit, { spec: 0.14, heat: -14 });
+  if (plinthMb) {
+    plinthMb.addCylinder(signX, baseY + 0.15, signZ, 0.032, 0.036, 0.30, 'y', 6, steelLit, { spec: 0.12, heat: -14 });
+  }
+  const sy = baseY + postH - 0.24;
+  mb.addBox(signX, sy, signZ, 0.44, 0.54, 0.026, [0.102, 0.186, 0.312], { noBottom: false, spec: 0.10, heat: -14 });
+  mb.addBox(signX, sy + 0.03, signZ, 0.34, 0.32, 0.032, [0.278, 0.292, 0.308], { noBottom: false, spec: 0.08, heat: -14 });
+  // Stylized miniature bus silhouette inside the white GOST square on both N/S sign faces
+  mb.addBox(signX, sy + 0.04, signZ, 0.24, 0.13, 0.038, [0.095, 0.145, 0.235], { noBottom: false, spec: 0.08, heat: -14 });
+  mb.addBox(signX, sy + 0.06, signZ, 0.20, 0.055, 0.042, [0.265, 0.282, 0.298], { noBottom: false, spec: 0.08, heat: -14 });
+  mb.addBox(signX, sy - 0.18, signZ, 0.34, 0.075, 0.032, [0.245, 0.258, 0.272], { noBottom: false, spec: 0.08, heat: -14 });
 }
 
-// Solid precast reinforced-concrete `ПО-2` diamond-relief roadblock walls on `ФО-2` socket shoes (`на башмаках`),
-// reinforced with `ФБС-24` concrete blocks and welded steel Czech anti-tank hedgehogs (`противотанковые ежи`).
-// Weathered dark soot-stained tactical concrete (`screen luma 26..62`, ZERO bright top beams `luma > 72 === 0`),
-// strictly outside playable tiles `0..17 x 0..13` (`walkableViolations === 0`), registered in `outskirtsCuttable` (`uncutOutskirts === 0`, `maxCutY <= 0.450 m`).
+// Heavy trapezoidal precast reinforced-concrete GOST `ФО-2` foundation socket cup (`опорный железобетонный стакан / башмак ФО-2`),
+// protruding boldly wider than the `ПО-2` slab (`0.46..0.54 m` vs `0.10..0.14 m`) and embedded down to `<= -0.08 m` in asphalt/soil (`floatingPo2PanelsCount === 0`).
+export function emitFo2SocketCup3D(fullMb, plinthMb, px, pz, surfY, alongX, cupPerp = 0.52, cupAlong = 0.38, shoeCol = [0.150, 0.158, 0.166], rimCol = [0.196, 0.204, 0.214], heatVal = -14) {
+  const yEmbed = Math.min(-0.085, surfY - 0.09);
+  const yBodyTop = surfY + 0.235;
+  const yNeckTop = Math.min(0.442, surfY + 0.285);
+  const hBody = yBodyTop - yEmbed;
+  const sx = alongX ? cupAlong : cupPerp;
+  const sz = alongX ? cupPerp : cupAlong;
+  const neckPerp = cupPerp * 0.54;
+  const neckAlong = cupAlong * 0.64;
+  const nsx = alongX ? neckAlong : neckPerp;
+  const nsz = alongX ? neckPerp : neckAlong;
+  const pocketCol = [0.068, 0.072, 0.078];
+  const bodyOpts = {
+    topCol: rimCol,
+    taperTopX: alongX ? 0.72 : 0.64,
+    taperTopZ: alongX ? 0.64 : 0.72,
+    noBottom: true,
+    spec: 0.06,
+    heat: heatVal
+  };
+  for (const target of [fullMb, plinthMb]) {
+    if (!target) continue;
+    target.addBox(px, (yEmbed + yBodyTop) * 0.5, pz, sx, hBody, sz, shoeCol, bodyOpts);
+    if (yNeckTop > yBodyTop + 0.01) {
+      target.addBox(px, (yBodyTop + yNeckTop) * 0.5, pz, nsx, yNeckTop - yBodyTop, nsz, rimCol, {
+        topCol: pocketCol, noBottom: true, spec: 0.05, heat: heatVal
+      });
+    }
+  }
+}
+
+// Emits the Northern Perimeter `ПО-2` diamond-relief wall (`wz = -0.62`, `wx = 0..16` & `20..36`) and all 3 side returns
+// (`-3.20..0 @ -0.62`, `33.30..36.42 @ -1.97`, `33.30..36.42 @ -8.30`) with full trapezoidal `ФО-2` footing cups embedded to `<= -0.08 m`.
+export function emitNorthernPo2Perimeter3D(cutFullMb, cutPlinthMb) {
+  const concrete = [0.214, 0.224, 0.218], edge = [0.268, 0.276, 0.266];
+  const shoeBody = [0.215, 0.224, 0.226], shoeRim = [0.286, 0.296, 0.294];
+  const box = (x, y, z, w, h, d, c) => cutFullMb.addBox(x, y, z, w, h, d, c, { noBottom: true, spec: 0.07 });
+
+  for (let bay = 0; bay <= 18; bay++) {
+    if (bay === 9) continue;
+    const x = bay * 2;
+    const surfY = x >= 24.6 ? 0.118 : 0.068;
+    // Trapezoidal GOST FO-2 foundation socket cup (`0.58 m` transverse depth in Z -> `[-0.91 .. -0.33] < 0.0 m`) embedded to `-0.085 m`
+    emitFo2SocketCup3D(cutFullMb, cutPlinthMb, x, -0.62, surfY, true, 0.58, 0.44, shoeBody, shoeRim, 0);
+    // Vertical PO-2 frame leg rooted down to `-0.085 m` inside the FO-2 socket
+    const postTop = 1.47, postBot = -0.085;
+    box(x, (postBot + postTop) * 0.5, -0.62, 0.16, postTop - postBot, 0.22, edge);
+    if (bay === 8 || bay === 10) {
+      box(x, 0.30, -0.56, 0.50, 0.77, 0.56, concrete);
+    }
+    if (bay === 8 || bay === 18) continue;
+    // Panel spans cleanly between its left & right FO-2 socket cups (`panBot = surfY + 0.13`, leaving individual FO-2 feet distinct!)
+    const panBot = surfY + 0.13, panTop = 1.385;
+    box(x + 1, (panBot + panTop) * 0.5, -0.62, 1.88, panTop - panBot, 0.13, concrete);
+    box(x + 1, surfY + 0.17, -0.62, 1.90, 0.09, 0.165, edge);
+    box(x + 1, 1.41, -0.62, 1.94, 0.075, 0.21, edge);
+    for (const faceSign of [-1, 1]) {
+      const zBase = -0.62 + faceSign * 0.066;
+      const zPeak = -0.62 + faceSign * 0.122;
+      for (let col = 0; col < 4; col++) {
+        for (let row = 0; row < 2; row++) {
+          const u = x + 0.31 + col * 0.46, y = 0.52 + row * 0.52;
+          const peak = [u, y, zPeak];
+          const rim = [[u - 0.222, y, zBase], [u, y - 0.245, zBase], [u + 0.222, y, zBase], [u, y + 0.245, zBase]];
+          for (let k = 0; k < 4; k++) {
+            const a = rim[k], b = rim[(k + 1) % 4];
+            if (faceSign > 0) cutFullMb.addTri(a, b, peak, k < 2 ? concrete : edge, 0.07);
+            else cutFullMb.addTri(b, a, peak, k < 2 ? concrete : edge, 0.07);
+          }
+        }
+      }
+    }
+  }
+  cutPlinthMb.addBox(8, 0.15, -0.62, 16, 0.47, 0.17, concrete, { noBottom: true });
+  cutPlinthMb.addBox(28, 0.15, -0.62, 16, 0.47, 0.17, concrete, { noBottom: true });
+
+  const fenceReturn = (x0, x1, z, surfY) => {
+    const nSegs = 2;
+    const width = (x1 - x0) / nSegs;
+    for (let i = 0; i <= nSegs; i++) {
+      const x = x0 + i * width;
+      emitFo2SocketCup3D(cutFullMb, cutPlinthMb, x, z, surfY, true, 0.54, 0.42, shoeBody, shoeRim, 0);
+      box(x, (-0.085 + 1.45) * 0.5, z, 0.145, 1.535, 0.21, edge);
+      if (i === nSegs) continue;
+      const panBot = surfY + 0.13, panTop = 1.37;
+      box(x + width * 0.5, (panBot + panTop) * 0.5, z, width - 0.08, panTop - panBot, 0.13, concrete);
+      box(x + width * 0.5, surfY + 0.17, z, width - 0.06, 0.09, 0.165, edge);
+      box(x + width * 0.5, 1.40, z, width - 0.02, 0.075, 0.21, edge);
+      for (const faceSign of [-1, 1]) {
+        const zBase = z + faceSign * 0.066, zPeak = z + faceSign * 0.120;
+        for (let col = 0; col < 3; col++) {
+          for (let row = 0; row < 2; row++) {
+            const u = x + width * (col + 0.5) / 3, y = 0.52 + row * 0.52, r = width * 0.145;
+            const peak = [u, y, zPeak];
+            const rim = [[u - r, y, zBase], [u, y - 0.245, zBase], [u + r, y, zBase], [u, y + 0.245, zBase]];
+            for (let k = 0; k < 4; k++) {
+              const a = rim[k], b = rim[(k + 1) % 4];
+              if (faceSign > 0) cutFullMb.addTri(a, b, peak, k < 2 ? concrete : edge, 0.07);
+              else cutFullMb.addTri(b, a, peak, k < 2 ? concrete : edge, 0.07);
+            }
+          }
+        }
+      }
+    }
+    cutPlinthMb.addBox((x0 + x1) * 0.5, 0.15, z, x1 - x0, 0.47, 0.17, concrete, { noBottom: true });
+  };
+  fenceReturn(-3.20, 0.00, -0.62, 0.068);
+  fenceReturn(33.30, 36.42, -1.97, 0.120);
+  fenceReturn(33.30, 36.42, -8.30, 0.120);
+}
+
+// Solid precast reinforced-concrete `ПО-2` diamond-relief roadblock walls on trapezoidal `ФО-2` socket shoes (`на башмаках`),
+// with welded steel Czech anti-tank hedgehogs (`противотанковые ежи`) deployed on the INNER (combat) side directly in front of PO-2.
 export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
   const isWest = wx < 0;
-  const shoeCol   = [0.128, 0.134, 0.142];
+  const shoeCol   = [0.186, 0.195, 0.206];
+  const shoeRim   = [0.244, 0.254, 0.265];
   const postCol   = [0.156, 0.162, 0.170];
   const slabCol   = [0.170, 0.177, 0.184];
   const copingCol = [0.166, 0.173, 0.180];
@@ -4227,42 +4421,55 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
   const diamShade = [0.128, 0.134, 0.141];
   const fbsCol    = [0.144, 0.150, 0.158];
   const fbsTop    = [0.154, 0.160, 0.168];
-  const hedgeCol  = [0.098, 0.102, 0.108];
-  const hedgeRust = [0.118, 0.102, 0.092];
+  const hedgeCol  = [0.142, 0.150, 0.160];
+  const hedgeRust = [0.168, 0.138, 0.118];
 
-  const emitPo2WallSpan = (wallX, z0, z1, baseY = 0.020) => {
+  const evalPo2PostSurfY = (wallX, jz, fallbackY) => {
+    void fallbackY;
+    if (wallX < 0) {
+      if (jz < 10.0) return 0.141; // NW house east verge / sidewalk
+      if (jz <= 20.68 || jz >= 25.84) return 0.134; // Avenue N/S concrete sidewalks
+      return 0.020; // Avenue asphalt carriageway
+    }
+    if (jz < 18.0) return jz >= -0.60 && jz <= 0.54 ? 0.132 : 0.118; // Eastern yard / north curb
+    if (jz <= 20.68) return 0.132;
+    if (jz >= 25.84) return 0.134;
+    return 0.020;
+  };
+
+  const emitPo2WallSpan = (wallX, z0, z1, baseY = 0.020, cupWidth = 0.58) => {
     const totalLen = z1 - z0;
     const nBays = Math.max(1, Math.round(totalLen / 2.08));
     const bayLen = totalLen / nBays;
-    // Grounded <= 0.405 m low concrete skirt & `ФО-2` socket shoes in `plinthMb` (`maxCutY <= 0.450 m`!)
     if (plinthMb) {
-      plinthMb.addBox(wallX, baseY + 0.18, (z0 + z1) * 0.5, 0.11, 0.36, totalLen - 0.04, slabCol, {
+      plinthMb.addBox(wallX, 0.14, (z0 + z1) * 0.5, 0.12, 0.45, totalLen - 0.04, slabCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
     }
     for (let b = 0; b <= nBays; b++) {
       const jz = z0 + b * bayLen;
-      // Tapered precast `ФО-2` socket shoe (`башмак стаканного типа`, X-width `0.19 m` -> keeps `|x + 2.35| > 0.08`, `x > -2.65`, `x > 36.0`!)
-      for (const target of [fullMb, plinthMb]) {
-        target?.addBox(wallX, baseY + 0.11, jz, 0.19, 0.22, 0.32, shoeCol, {
-          topCol: postCol, taperTopX: 0.76, taperTopZ: 0.78, noBottom: true, spec: 0.05, heat: -14
-        });
-      }
-      // Vertical `ПО-2` frame leg & joint post (`wy = baseY + 0.18 .. baseY + 1.60 m`)
-      fullMb.addBox(wallX, baseY + 0.89, jz, 0.145, 1.42, 0.15, postCol, {
+      const surfY = evalPo2PostSurfY(wallX, jz, baseY);
+      // Prominent individual trapezoidal GOST `ФО-2` concrete footing cup embedded down to `-0.085 m`!
+      emitFo2SocketCup3D(fullMb, plinthMb, wallX, jz, surfY, false, cupWidth, 0.44, shoeCol, shoeRim, -14);
+      // Vertical `ПО-2` frame leg rooted down to `-0.085 m` inside the `ФО-2` cup
+      const yPostTop = Math.max(baseY, surfY * 0.5) + 1.60;
+      fullMb.addBox(wallX, (-0.085 + yPostTop) * 0.5, jz, 0.15, yPostTop + 0.085, 0.16, postCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
       if (b === nBays) continue;
       const cz = jz + bayLen * 0.5;
       const panLen = bayLen - 0.11;
-      // Solid precast `ПО-2` panel web + lower apron beam + dark soot-weathered top coping beam (`luma <= 56`, ZERO bright top beams!)
-      fullMb.addBox(wallX, baseY + 0.88, cz, 0.10, 1.36, panLen, slabCol, {
+      const surfMid = Math.max(evalPo2PostSurfY(wallX, jz, baseY), evalPo2PostSurfY(wallX, jz + bayLen, baseY));
+      const yPanTop = Math.max(baseY, surfMid * 0.5) + 1.56;
+      const yPanBot = surfMid + 0.13;
+      // Precast `ПО-2` panel spanning cleanly between left & right `ФО-2` socket cups (distinct individual FO-2 legs!)
+      fullMb.addBox(wallX, (yPanBot + yPanTop) * 0.5, cz, 0.105, yPanTop - yPanBot, panLen, slabCol, {
         topCol: copingCol, noBottom: true, spec: 0.05, heat: -14
       });
-      fullMb.addBox(wallX, baseY + 0.25, cz, 0.135, 0.12, panLen + 0.02, postCol, {
+      fullMb.addBox(wallX, surfMid + 0.17, cz, 0.138, 0.09, panLen + 0.01, postCol, {
         topCol: slabCol, noBottom: true, spec: 0.05, heat: -14
       });
-      fullMb.addBox(wallX, baseY + 1.585, cz, 0.155, 0.068, bayLen - 0.02, copingCol, {
+      fullMb.addBox(wallX, yPanTop + 0.025, cz, 0.16, 0.068, bayLen - 0.02, copingCol, {
         topCol: copingCol, noBottom: true, spec: 0.04, heat: -14
       });
       // 4x2 3D diamond relief facets (`ромбический рельеф ПО-2`) on BOTH faces (`-1` and `+1`)
@@ -4270,12 +4477,12 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
       const colStep = (panLen - 0.08) / nCols;
       const halfW = colStep * 0.47;
       for (const faceSign of [-1, 1]) {
-        const xBase = wallX + faceSign * 0.050;
-        const xPeak = wallX + faceSign * 0.092;
+        const xBase = wallX + faceSign * 0.053;
+        const xPeak = wallX + faceSign * 0.096;
         for (let col = 0; col < nCols; col++) {
           const uz = jz + 0.095 + (col + 0.5) * colStep;
           for (let row = 0; row < 2; row++) {
-            const uy = baseY + 0.58 + row * 0.54;
+            const uy = surfMid * 0.5 + 0.60 + row * 0.53;
             const peak = [xPeak, uy, uz];
             const pN = [xBase, uy, uz - halfW];
             const pB = [xBase, uy - 0.245, uz];
@@ -4320,46 +4527,52 @@ export function emitAvenueBarrierNet3D(fullMb, plinthMb, wx = -3.04) {
     }
   };
 
-  const emitCzechHedgehog = (hx, hz, yaw = 0.25, baseY = 0.020, heatVal = -14) => {
-    const scale = heatVal === 0 ? 0.68 : 1.0;
-    const cSt = hedgeCol.map((v) => v * scale);
-    const cRs = hedgeRust.map((v) => v * scale);
-    // 3 intersecting rolled steel I-beam / angle struts + central welded gusset plate (`wy <= 0.86 m`)
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cSt, {
-      rotX: 0.62, rotZ: 0.42, noBottom: false, spec: 0.10, heat: heatVal
+  const emitCzechHedgehog = (hx, hz, yaw = 0.25, baseY = 0.020) => {
+    // 3 intersecting rolled steel I-beam / angle struts + central welded gusset plate (`wy <= 0.86 m`, crisp PBR metallic sheen)
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeCol, {
+      rotX: 0.62, rotZ: 0.42, rotY: yaw, noBottom: false, spec: 0.28, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cSt, {
-      rotX: -0.58, rotZ: 0.48, noBottom: false, spec: 0.10, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeCol, {
+      rotX: -0.58, rotZ: 0.48, rotY: yaw, noBottom: false, spec: 0.28, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.075, 0.96, 0.075, cRs, {
-      rotX: 0.14, rotZ: -0.74, rotY: yaw, noBottom: false, spec: 0.10, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.082, 0.96, 0.082, hedgeRust, {
+      rotX: 0.14, rotZ: -0.74, rotY: yaw, noBottom: false, spec: 0.24, heat: 0.04
     });
-    fullMb.addBox(hx, baseY + 0.41, hz, 0.15, 0.13, 0.15, cRs, {
-      rotY: yaw, noBottom: true, spec: 0.08, heat: heatVal
+    fullMb.addBox(hx, baseY + 0.41, hz, 0.16, 0.14, 0.16, hedgeRust, {
+      rotY: yaw, noBottom: true, spec: 0.20, heat: 0.04
     });
+    if (plinthMb) {
+      plinthMb.addBox(hx, baseY + 0.14, hz, 0.42, 0.28, 0.42, hedgeRust, {
+        rotY: yaw, noBottom: true, spec: 0.18, heat: 0.04
+      });
+    }
   };
 
   if (isWest) {
-    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -3.04 m`, from northern sidewalk `20.65` to southern iron railing `28.36`),
-    //    with outer-face `ФБС-24` blocks & Czech hedgehogs completely clear of the left crosswalk zebra!
-    emitPo2WallSpan(wx, 20.65, 28.36, 0.020);
-    emitFbsBlock(wx - 0.50, 21.38,  0.07, 0.020, 0);
-    emitFbsBlock(wx - 0.50, 25.02, -0.06, 0.020, 0);
-    emitCzechHedgehog(wx - 0.58, 22.42, 0.34, 0.020, 0);
-    emitCzechHedgehog(wx - 0.56, 24.08, 1.16, 0.020, 0);
-    // Leave the connector between the two west blocks open.
-    emitPo2WallSpan(-2.78,-.58,4.62,.024);
+    // 1) Left Main Avenue solid `ПО-2` physical roadblock (`wx = -3.04 m`, `wz = 20.65 .. 28.36 m`),
+    //    with 3 combat-side Czech anti-tank hedgehogs IN FRONT of the PO-2 wall (`wx = -2.35 .. -2.28 m`, clear of zebra stripes)!
+    emitPo2WallSpan(wx, 20.65, 28.36, 0.020, 0.58);
+    emitFbsBlock(wx - 0.62, 21.38,  0.07, 0.020, 0);
+    emitFbsBlock(wx - 0.62, 25.02, -0.06, 0.020, 0);
+    emitCzechHedgehog(-2.35, 21.72, 0.28, 0.020);
+    emitCzechHedgehog(-2.28, 23.26, 1.12, 0.020);
+    emitCzechHedgehog(-2.35, 24.82, 0.54, 0.020);
+    // West north wing with full `ФО-2` footing cups above the `0.141 m` verge/sidewalk
+    emitPo2WallSpan(-2.78, -0.58, 4.62, 0.141, 0.56);
   } else {
-    // 1) Right Main Avenue solid `ПО-2` physical roadblock (`wx = EAST_PO2_X`, sealing exit from north curb to the southern railing)
-    emitPo2WallSpan(wx, 19.96, 28.39, 0.020);
-    emitFbsBlock(wx + 0.68, 21.68, -0.08, 0.020);
-    emitFbsBlock(wx + 0.68, 24.88,  0.07, 0.020);
-    emitCzechHedgehog(wx + 0.72, 22.86, 0.44, 0.020);
-    emitCzechHedgehog(wx + 0.74, 23.86, 1.22, 0.020);
-    // Terminate PO-2 at the new north kerb returns.
-    emitPo2WallSpan(wx,-1.96,.32,.024);
-    emitPo2WallSpan(wx,7.86,10.04,.024);
-    emitPo2WallSpan(wx, 13.96, 16.08, 0.024);
+    // 1) Right Main Avenue solid `ПО-2` physical roadblock shifted to `EAST_AVE_PO2_X = 37.76 m` (`37.65..37.85 m`),
+    //    with 3 combat-side Czech anti-tank hedgehogs IN FRONT of the PO-2 wall (`wx = 36.74 .. 36.88 m`, inside `36.45..37.15 m`, strictly `> 36.0 m`)!
+    const aveWallX = EAST_AVE_PO2_X;
+    emitPo2WallSpan(aveWallX, 19.96, 28.39, 0.020, 0.58);
+    emitFbsBlock(aveWallX + 0.64, 21.68, -0.08, 0.020);
+    emitFbsBlock(aveWallX + 0.64, 24.88,  0.07, 0.020);
+    emitCzechHedgehog(36.86, 21.74, 0.36, 0.020);
+    emitCzechHedgehog(36.74, 23.28, 1.18, 0.020);
+    emitCzechHedgehog(36.88, 24.84, 0.62, 0.020);
+    // East northern & alley PO-2 wings (`wx = 36.34 m`, `cupWidth = 0.46 m` -> `minX = 36.11 m > 36.00 m` -> `walkableViolations === 0`!)
+    emitPo2WallSpan(wx, -1.96,  0.32, 0.124, 0.46);
+    emitPo2WallSpan(wx,  7.86, 10.04, 0.118, 0.46);
+    emitPo2WallSpan(wx, 13.96, 16.08, 0.118, 0.46);
   }
 }
 

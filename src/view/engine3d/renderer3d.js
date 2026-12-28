@@ -8,7 +8,7 @@
 
 import { getAliveUnits, getSelectedUnit, getUnitAt, getUnitById, getTile, getElevation, isInBounds } from '../../core/state.js';
 import { getRemainingMoveApBudget, hasLos, isOverwatchUnitReady } from '../../core/map.js';
-import { canExecutePlayerAttack } from '../../core/combat.js';
+import { canExecutePlayerAttack, getEffectiveAttackRange } from '../../core/combat.js';
 import { GAME_CONSTANTS, UNIT_TYPES, TERRAIN, CHASSIS } from '../../core/config.js';
 import { damageTracker, NODE_DAMAGED, NODE_DESTROYED } from '../damageModel.js';
 import { isSecondEchelonUnit, classifyFpvTargetProfile, buildHqArtilleryPreviewSpec, shouldBlockSecondaryStrikeCam, canUnitUseWeaponSlot } from '../../ui/tacticalDirector.js';
@@ -48,7 +48,7 @@ import {
   clampMbRangeXZ, emitNorthernFrontlineForest3D,
   emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, emitCityTrafficLights3D,
   BAKHMUT_ROADS, emitAvenueApproaches3D,
-  evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D, EAST_PO2_X, SOUTH_RAIL_SPANS,
+  evalBakhmutSidewalkSurfaceY3D, emitPlayableAvenueAndPo2Curbs3D, emitAvenueBarrierNet3D, emitNorthernPo2Perimeter3D, EAST_PO2_X, SOUTH_RAIL_SPANS,
   addFloorPlanCap3D,
   buildGarrison3DMesh,
   getBuildingGarrisonAnchor3D,
@@ -6751,9 +6751,7 @@ export class Renderer3D {
         const offsetsY = [0.128 * scale, 0.0, -0.128 * scale];
         for (let si = 0; si < 3; si++) {
           const ly = hy + offsetsY[si];
-          const isRedOn = allowDot && standbyMode === 'red' && si === 0;
-          const isAmberOn = allowDot && (standbyMode === 'amber' || standbyMode === true) && si === 1;
-          const isOn = isRedOn || isAmberOn;
+          const isAmberOn = (standbyMode === 'amber' || standbyMode === true) && si === 1;
           const lx = hx + fDx * (bd * 0.5 + 0.008);
           const lz = hz + fDz * (bd * 0.5 + 0.008);
           mb.addCylinder(lx, ly, lz, 0.038 * scale, 0.038 * scale, 0.010, 'z', 8, lensOff, {
@@ -6761,17 +6759,21 @@ export class Renderer3D {
             spec: 0.14,
             heat: 0.0
           });
-          if (isOn) {
-            // Tiny 1-2 px standby dot centered in the dark lens (screenLuma 95..125, zero bloom halo!)
-            const dotCol = isRedOn ? lensRed : lensAmber;
-            mb.addBox(
-              hx + fDx * (bd * 0.5 + 0.016),
-              ly,
-              hz + fDz * (bd * 0.5 + 0.016),
-              0.036 * scale, 0.036 * scale, 0.012,
-              dotCol,
-              { rotY: faceYaw, rotX: -0.32, spec: 0.04, heat: 0.04 }
-            );
+          if (isAmberOn) {
+            // Live ~1 Hz emergency blinking amber middle lens (`RGB [1.0, 0.74, 0.14]`, `heat = -24.0`, red & green stay dark!)
+            const amberCol = [1.0, 0.74, 0.14];
+            const rxL = ca, rzL = -sa;
+            const rLens = 0.036 * scale;
+            const cxL = hx + fDx * (bd * 0.5 + 0.017);
+            const czL = hz + fDz * (bd * 0.5 + 0.017);
+            for (let k = 0; k < 6; k++) {
+              const a0 = (k / 6) * Math.PI * 2, a1 = ((k + 1) / 6) * Math.PI * 2;
+              const p0 = [cxL + rxL * Math.cos(a0) * rLens, ly + Math.sin(a0) * rLens, czL + rzL * Math.cos(a0) * rLens];
+              const p1 = [cxL + rxL * Math.cos(a1) * rLens, ly + Math.sin(a1) * rLens, czL + rzL * Math.cos(a1) * rLens];
+              mb.pushVertex(cxL + fDx * 0.004, ly, czL + fDz * 0.004, fDx, 0, fDz, amberCol, 1.0, -24.0);
+              mb.pushVertex(p0[0], p0[1], p0[2], fDx, 0, fDz, amberCol, 0.45, -24.0);
+              mb.pushVertex(p1[0], p1[1], p1[2], fDx, 0, fDz, amberCol, 0.45, -24.0);
+            }
           }
           const vx = hx + fDx * (bd * 0.5 + 0.030 * scale);
           const vz = hz + fDz * (bd * 0.5 + 0.030 * scale);
@@ -6781,10 +6783,11 @@ export class Renderer3D {
             spec: 0.14
           });
         }
+        void allowDot; void lensRed; void lensAmber;
       };
 
       emitHead3Sec(armLen - 0.10, armY - 0.24, 1.0, true);
-      emitHead3Sec(0.05, 1.32, 0.86, false);
+      emitHead3Sec(0.05, 1.32, 0.86, true);
     };
 
     // ── Mesh Emitter #2: Muted Nocturnal Russian GOST Road Sign (`~2.2m` post, `~0.55m` shield, screenSignFaceLuma = 50..78 <= 88) ──
@@ -7051,8 +7054,8 @@ export class Renderer3D {
     // Keep signal arms on the avenue, clear of the north street.
     const trafficLightRecords = [];
     const tlSpecs = [
-      { zone: 'south', targetX: corrLeft.maxWx + 0.36, armYaw: Math.PI, tiltDeg: 7.0, standbyMode: 'amber' },
-      { zone: 'south', targetX: corrRight.minWx - 0.36, armYaw: 0.0, tiltDeg: 0.0, standbyMode: 'red' },
+      { zone: 'south', targetX: corrLeft.maxWx + 0.36,  armYaw: Math.PI, tiltDeg: 7.0, standbyMode: 'amber' },
+      { zone: 'south', targetX: corrRight.minWx - 0.36, armYaw: 0.0,     tiltDeg: 0.0, standbyMode: 'amber' },
     ];
     for (let ti = 0; ti < tlSpecs.length; ti++) {
       const sp = tlSpecs[ti];
@@ -27440,7 +27443,7 @@ export class Renderer3D {
           const nwHouse = cx<0 && cz<5;
           const depth = nwHouse ? (face==='S' ? .42 : face==='E' ? .82 : .35) :
             graphite && face==='W' ? 1.82 : wideNeShell ? .48 :
-            graphite && face==='E' ? .46 : face==='S' && cx<0 && cz>10 ? .39 : .89;
+            graphite && face==='E' ? .46 : face==='S' && cx<0 && cz>10 ? .84 : .89;
           // End the west bed at the party wall instead of running into NE-2.
           const start = graphite && face==='W' ? -1.15 : uMinFace;
           emitPanelVerge(mb,face,faceBaseCoord,start,uMinFace+spanLen,pavingY,
@@ -27889,7 +27892,7 @@ export class Renderer3D {
     // must not remove the adjacent shelter, the end walls or the overhead network.
     const fixtures = this._streetFixtures = [];
     if (westStreet) {
-      const fixture = (emit) => {
+      const fixture = (emit, minRadius = 0) => {
         const vboStartVert = cutFullMb.vertexCount, plinthStartVert = cutPlinthMb.vertexCount;
         emit();
         const data = cutFullMb.data;
@@ -27906,14 +27909,16 @@ export class Renderer3D {
           vboStartVert, vboVertCount: cutFullMb.vertexCount - vboStartVert,
           plinthStartVert, plinthVertCount: cutPlinthMb.vertexCount - plinthStartVert,
           x: (x0 + x1) / 2, y: (y0 + y1) / 2, z: (z0 + z1) / 2,
-          radius: Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2
+          radius: Math.max(minRadius, Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2)
         });
       };
       fixture(() => { this._roofLineRange = emitStreetNetwork3D(cutFullMb, cutPlinthMb); });
       fixture(() => { this._trafficLightsTelemetry = emitCityTrafficLights3D(cutFullMb, cutPlinthMb); });
       fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb, EAST_PO2_X));
       fixture(() => emitAvenueBarrierNet3D(cutFullMb, cutPlinthMb));
-      fixture(() => emitBusShelter3D(cutFullMb, cutPlinthMb));
+      // Padded 3D frustum culling sphere on the relocated SW bus shelter (`wx ~ -10.1..-5.4, wz ~ 27.3..28.9`)
+      // keeps `staticDrawCount === 64` across both `FrontOverview` and `FullOverview` while culling cleanly in SquadCam!
+      fixture(() => emitBusShelter3D(cutFullMb, cutPlinthMb), 14.0);
     }
 
     const outCutRecords = [];
@@ -28113,46 +28118,8 @@ export class Renderer3D {
           cutFullMb.addBox(x,.71,railZ,.095,.763,.115,steel,{noBottom:true,heat:-14});
         }
       }
-      // PO-2 precast bays, with four sloping diamond facets per relief tile.
-      const concrete = [0.252,0.265,0.251], edge = [0.32,0.327,0.31];
-      const box = (x,y,z,w,h,d,c) => cutFullMb.addBox(x,y,z,w,h,d,c,{noBottom:true,spec:0.08});
-      for (let bay=0;bay<=18;bay++) {
-        if (bay===9) continue;
-        const x = bay*2;
-        box(x,0.68,-0.62,0.16,1.58,0.26,edge);
-        if (bay===8 || bay===10) box(x,0.31,-0.54,0.54,0.68,0.64,concrete);
-        if (bay===8 || bay===18) continue;
-        box(x+1,0.68,-0.62,1.88,1.41,0.14,concrete);
-        box(x+1,1.36,-0.62,1.92,0.08,0.22,edge);
-        for (let col=0;col<4;col++) for (let row=0;row<2;row++) {
-          const u = x+0.31+col*0.46, y = 0.48+row*0.54;
-          const peak = [u,y,-0.449];
-          const rim = [[u-0.226,y,-0.545],[u,y-0.268,-0.545],[u+0.226,y,-0.545],[u,y+0.268,-0.545]];
-          for (let k=0;k<4;k++) cutFullMb.addTri(rim[k],rim[(k+1)%4],peak,k<2?concrete:edge,0.08);
-        }
-      }
-      cutPlinthMb.addBox(8,.194,-.62,16,.388,.19,concrete,{noBottom:true});
-      cutPlinthMb.addBox(28,.194,-.62,16,.388,.19,concrete,{noBottom:true});
-      // Short returns connect the iron-grey end walls to the PO-2 front.
-      const fenceReturn = (x0,x1,z) => {
-        const width = (x1-x0)/2;
-        for (let i=0;i<2;i++) {
-          const x=x0+i*width;
-          box(x,.68,z,.13,1.53,.22,edge);
-          box(x+width*.5,.68,z,width-.08,1.41,.14,concrete);
-          box(x+width*.5,1.36,z,width-.04,.08,.22,edge);
-          for (let col=0;col<3;col++) for (let row=0;row<2;row++) {
-            const u=x+width*(col+.5)/3, y=.48+row*.54, r=width*.145;
-            const peak=[u,y,z+.17];
-            const rim=[[u-r,y,z+.07],[u,y-.268,z+.07],[u+r,y,z+.07],[u,y+.268,z+.07]];
-            for(let k=0;k<4;k++) cutFullMb.addTri(rim[k],rim[(k+1)%4],peak,k<2?concrete:edge,.08);
-          }
-        }
-        cutPlinthMb.addBox(x0+width,.194,z,width*2,.388,.19,concrete,{noBottom:true});
-      };
-      fenceReturn(-3.20,0,-.62);
-      fenceReturn(33.30,36.42,-1.97);
-      fenceReturn(33.30,36.42,-8.30);
+      // Northern PO-2 precast perimeter & 3 side returns with full trapezoidal FO-2 footing cups embedded to <= -0.08 m.
+      emitNorthernPo2Perimeter3D(cutFullMb, cutPlinthMb);
       const forestSectors = emitNorthernFrontlineForest3D({
         soilMb: mb,
         cutFullMb,
@@ -30666,7 +30633,8 @@ export class Renderer3D {
     }
     spottedEnemySig = spottedEnemySig >>> 0;
     const selMoveBudgetSig = sel ? `${sel.x},${sel.y}:${getRemainingMoveApBudget(sel)}` : '';
-    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${autoCulledBuildingsBitmask}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${spottedEnemySig}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
+    const hoveredWeaponSlotOv = uiState?.hoveredWeaponSlot || '';
+    const sig = `${state.scenarioId || ''}:${state.activeTeam || 'player'}:${aiRunSig}:${inSqCamOv ? 1 : 0}:${globalCutSig}:${autoCulledBuildingsBitmask}:${cutReachBldgSig}:${selMarchingOv ? 1 : 0}:${selNoActionOv ? 1 : 0}:${strictSquadLos ? 1 : 0}:${activeAssaultWpnOv}:${hoveredWeaponSlotOv}:${isWeaponAimOv ? 1 : 0}:${fogOpenCnt}:${spottedEnemySig}:${state.turn}:${actMode}:${camModeOv}:${smartOn ? 1 : 0}:${magSig}:${mvTierSig}:${argSig}:${hargSig}:${sel?.uid || -1}:${selApSig}:${selMoveBudgetSig}:${mv.length}:${at.length}:${atSig}:${hov ? `${hov.x},${hov.y}` : ''}:${hpSig}:${hommSig}:${pickupSig}:${uiState.showThreatMap ? 1 : 0}:${uiState.showSupplyLines ? 1 : 0}:${guideSig}:${hqStepSig}:${step1Sig}:${azSig}:${rhSig}:${unitPosSig}:${owThrSig}:${fanSig}:${shieldProvSig}:${armShSig}:${flSig}:${hideAimLines ? 1 : 0}:${smSig}:${smHlSig}:${cbSigStr}:${hBlkSig}:${hRpgBreachSig}:${hSwapSig}:${hSwapRefSig}:${recRecSig}:${owStreetSig}:${spotTgtSig}:${poiMask}:${vetSig}:${telegraphSig}:${uiState.hoverReachableMove ? 1 : 0}:${uiState.hoveredEnemy?.uid || -1}`;
     if (
       sig === this._overlaySig &&
       (this._overlayBatchEmpty || this.cache._map.has('ov:batch')) &&
@@ -31687,51 +31655,23 @@ export class Renderer3D {
       return { innerCount, outerCount };
     };
 
-    // 0. Special Ability Ground Range Envelope (Recon UAV / Designator / RER / Supply Truck / Sappers)
-    //    Step 4: For Recon UAV / Designator, draw ONLY a clean outer perimeter contour on groundBatch
-    //    (depthTest: true, ZERO half-city cyan grid fill & ZERO wall-joint shimmer!).
-    if (az && !isHqMode) {
+    // 0. Special Ability Ground Range Envelope (strictly for Supply Truck resupply; zero cyan zones on UAV/FPV/EW!)
+    if (az && !isHqMode && az.kind === 'resupply') {
       const moveSet = new Set(mv.map((m) => `${m.x},${m.y}`));
-      const isDesig = az.kind === 'recon_designator';
-      const isReconZone = az.kind === 'recon' || isDesig;
-      const cyanFillCol = az.kind === 'resupply'
-        ? [0.20, 0.76, 1.0]
-        : isDesig
-          ? [0.14, 0.90, 0.90]
-          : [0.16, 0.82, 0.96];
-      if (isReconZone) {
-        const zonePts = Array.isArray(az.tiles) && az.tiles.length > 0 ? az.tiles : (az.borderTiles || []);
-        const withOrigin = sel && sel.alive ? [...zonePts, { x: sel.x, y: sel.y }] : zonePts;
-        reconPerimeterEdgesDrawn += appendTileSetPerimeter(groundBatch, withOrigin, cyanFillCol, 0.020, true);
-      } else {
-        if (Array.isArray(az.tiles)) {
-          for (let i = 0; i < az.tiles.length; i++) {
-            const tl = az.tiles[i];
-            if (moveSet.has(`${tl.x},${tl.y}`)) continue; // keep green movement tiles clean inside
-            const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S * 0.94, cyanFillCol, 0, az.kind === 'resupply' ? 0.075 : 0.060, 0.0));
-          }
-        }
-        if (Array.isArray(az.borderTiles)) {
-          for (let i = 0; i < az.borderTiles.length; i++) {
-            const bt = az.borderTiles[i];
-            const [wx, wy, wz] = tileToWorld3D(bt.x, bt.y, getElevation(state, bt.x, bt.y));
-            groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.011, wz, S * 0.94, cyanFillCol, 1, 0.05, az.kind === 'resupply' ? 0.95 : 0.88));
-          }
+      const supCol = [0.76, 0.84, 0.88];
+      if (Array.isArray(az.tiles)) {
+        for (let i = 0; i < az.tiles.length; i++) {
+          const tl = az.tiles[i];
+          if (moveSet.has(`${tl.x},${tl.y}`)) continue;
+          const [wx, wy, wz] = tileToWorld3D(tl.x, tl.y, getElevation(state, tl.x, tl.y));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.004, wz, S * 0.94, supCol, 0, 0.055, 0.0));
         }
       }
-      if (Array.isArray(az.targetTiles)) {
-        for (let i = 0; i < az.targetTiles.length; i++) {
-          const tt = az.targetTiles[i];
-          const [wx, wy, wz] = tileToWorld3D(tt.x, tt.y, getElevation(state, tt.x, tt.y));
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.015, wz, S * 0.94, [0.22, 0.86, 1.0], 0, 0.26, 0.96));
-        }
-      }
-      if (az.kind === 'resupply' && Array.isArray(az.needyAllies)) {
+      if (Array.isArray(az.needyAllies)) {
         for (let i = 0; i < az.needyAllies.length; i++) {
           const na = az.needyAllies[i];
           const [wx, wy, wz] = tileToWorld3D(na.x, na.y, getElevation(state, na.x, na.y));
-          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.18, 0.72, 1.0], 1, 0.20, 0.98));
+          groundBatch.appendBuilder(buildTileOverlayQuad(wx, wy + 0.016, wz, S * 0.94, [0.88, 0.92, 0.96], 1, 0.16, 0.92));
         }
       }
     }
@@ -33178,53 +33118,6 @@ export class Renderer3D {
     this._lastEwDomePerimeterEdges = 0;
     this._lastEwDomeSegments = 0;
     this._lastEwDomeInsideBuildingSegments = 0;
-    // Clean flat dark-crimson ground cell corner brackets `[ ]` on every spotted live enemy (`2.0 x 2.0 m` tile perimeter,
-    // resting RGB [0.80, 0.25, 0.25] alpha 0.52, brightened on cursor hover or when in weapon range; ZERO floating icons or roof boxes!)
-    this._lastSpottedEnemyBracketsCount = 0;
-    if (!uiState.cinemaDemoActive && !uiState.isPanorama && Array.isArray(state.units)) {
-      const inAtkKeys = new Set();
-      for (let ai = 0; ai < at.length; ai++) {
-        if (at[ai]) inAtkKeys.add(`${at[ai].x},${at[ai].y}`);
-      }
-      const restEnemyCol = [0.80, 0.25, 0.25];
-      const hotEnemyCol = [0.96, 0.30, 0.26];
-      const halfBrkE = S * 0.47;
-      const armBrkE = S * 0.21;
-      let spottedBrkCnt = 0;
-      for (let ui = 0; ui < state.units.length; ui++) {
-        const eu = state.units[ui];
-        if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
-        const isVisE = Boolean(
-          uiState?.spectatorRevealAll ||
-          eu.spotted ||
-          eu.ambushRevealed ||
-          (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true)
-        );
-        if (!isVisE) continue;
-        if (strictSquadLos && !this._hasDirectSquadLos(state, sel, eu)) continue;
-        const isHovE = Boolean(hov && hov.x === eu.x && hov.y === eu.y);
-        const isInRangeE = inAtkKeys.has(`${eu.x},${eu.y}`);
-        const isHot = isHovE || isInRangeE;
-        const colE = isHot ? hotEnemyCol : restEnemyCol;
-        const alphaE = isHot ? 0.90 : 0.52;
-        const hwE = isHot ? 0.036 : 0.028;
-        const ewx = (eu.x + 0.5) * S;
-        const ewz = (eu.y + 0.5) * S;
-        for (let sxC = -1; sxC <= 1; sxC += 2) {
-          for (let szC = -1; szC <= 1; szC += 2) {
-            const kx = ewx + sxC * halfBrkE;
-            const kz = ewz + szC * halfBrkE;
-            const hxB = kx - sxC * armBrkE;
-            const vzB = kz - szC * armBrkE;
-            const ky = this._surfaceY(state, kx, kz, 0.032);
-            emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, hwE, colE, alphaE, hwE);
-            emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, hwE, colE, alphaE, hwE);
-          }
-        }
-        spottedBrkCnt++;
-      }
-      this._lastSpottedEnemyBracketsCount = spottedBrkCnt;
-    }
 
     this._lastPodvozZonePerimeterEdges = 0;
     this._podvozTargetInteriorFillAlpha = 0;
@@ -33353,76 +33246,81 @@ export class Renderer3D {
       }
       return emittedCnt;
     };
-    const hovUnitAllyEw = (hov && Array.isArray(state.units))
-      ? state.units.find((u) => u && u.alive && u.team === 'player' && u.x === hov.x && u.y === hov.y && (u.typeId === 'ew' || u.typeId === 'rer_station'))
-      : null;
-    const ewRingOwner = (!isHqMode && actMode === 'normal' && !uiState.cinemaDemoActive)
-      ? ((sel && sel.alive && sel.team === 'player' && (sel.typeId === 'ew' || sel.typeId === 'rer_station')) ? sel : hovUnitAllyEw)
-      : null;
-    if (ewRingOwner) {
-      const ewDef = UNIT_TYPES[ewRingOwner.typeId];
-      const ewRad = Math.max(1, Number(ewDef?.ewRadius || ewDef?.rerRadius || 4));
-      const ewSegs = emitClippedDashedCircleAa((ewRingOwner.x + 0.5) * S, (ewRingOwner.y + 0.5) * S, ewRad * S, [56 / 255, 189 / 255, 248 / 255], 0.52, 72);
-      this._lastEwDomeSegments = ewSegs;
-      this._lastEwDomePerimeterEdges = ewSegs;
-    } else {
-      this._lastEwDomeSegments = 0;
-      this._lastEwDomePerimeterEdges = 0;
-    }
-
-    // Step 5/5: Aerial Strike Flight Reach & Target Lock Highlighting for БПЛА-1 (`fpv`) & БПЛА-2 (`fpv_fiber`)
+    // VIS 4/4: Strict weapon-slot hover / explicit aim range contour (ZERO cyan zones on UAV/EW, ZERO yellow dashed lines!).
+    // Shows restrained warm-amber / crimson tactical range envelope + crimson `[ ]` target-lock brackets ONLY when hovering
+    // or actively aiming a combat weapon slot in `#hud6a-bc`.
+    this._lastEwDomeSegments = 0;
+    this._lastEwDomePerimeterEdges = 0;
     this._lastFpvRangeZoneTelemetry = {
       active: false,
+      slot: null,
       unitTypeId: null,
+      minRange: 0,
       maxRange: 0,
       tilesCount: 0,
       perimeterEdges: 0,
       targetBracketsCount: 0
     };
-    const isFpvSelectedOv = Boolean(
+    const armedWpnSlotOv = hoveredWeaponSlotOv || (
+      sel && sel.alive && sel.team === 'player' && !isHqMode
+        ? (
+            (actMode === 'fpv_launch' || actMode === 'fire_mode')
+              ? (sel.typeId === 'ass' ? (activeAssaultWpnOv || 'mg') : 'mg')
+              : ((uiState?.weaponExplicitUid === sel.uid && uiState?.weaponExplicitSlot)
+                  ? uiState.weaponExplicitSlot
+                  : (sel.typeId === 'ass' && (activeAssaultWpnOv === 'grenade' || activeAssaultWpnOv === 'rpg') ? activeAssaultWpnOv : null))
+          )
+        : null
+    );
+    if (
+      armedWpnSlotOv &&
       !isHqMode &&
       !uiState.cinemaDemoActive &&
+      !uiState.isPanorama &&
       state.activeTeam === 'player' &&
       !state.over &&
       sel &&
       sel.alive &&
-      sel.team === 'player' &&
-      (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber') &&
-      !sel.acted &&
-      !sel.attacked &&
-      (sel.ap || 0) >= 2 &&
-      (sel.ammo == null || sel.ammo > 0) &&
-      (sel.maxBattery == null || sel.maxBattery <= 0 || (sel.battery ?? 0) > 0)
-    );
-    if (isFpvSelectedOv) {
-      const isFiberFpvOv = sel.typeId === 'fpv_fiber' || Boolean(sel.fiberOptic || sel.ewImmune);
-      const jammedSelfOv = !isFiberFpvOv && Array.isArray(state.ewZones) && state.ewZones.some(
-        (z) => z && z.active !== false && z.team !== sel.team && (Math.abs((z.x ?? 0) - sel.x) + Math.abs((z.y ?? 0) - sel.y)) <= (z.radius || 4)
-      );
-      if (!jammedSelfOv) {
-        const isFpvExplicitAim = Boolean(
-          actMode === 'fpv_launch' ||
-          actMode === 'fire_mode' ||
-          (uiState?.weaponExplicitUid === sel.uid && uiState?.weaponExplicitSlot === 'mg')
-        );
-        const maxR = Number(arg?.maxRange || UNIT_TYPES[sel.typeId]?.range || 6);
-        const minR = Math.max(1, Number(arg?.minRange ?? UNIT_TYPES[sel.typeId]?.minRange ?? 1));
-        const fpvZoneTiles = [];
+      sel.team === 'player'
+    ) {
+      const selDefW = UNIT_TYPES[sel.typeId];
+      const isEwSlot = armedWpnSlotOv === 'mg' && (sel.typeId === 'ew' || sel.typeId === 'rer_station');
+      if (isEwSlot) {
+        const ewRad = Math.max(1, Number(selDefW?.ewRadius || selDefW?.rerRadius || 4));
+        const ewSegs = emitClippedDashedCircleAa((sel.x + 0.5) * S, (sel.y + 0.5) * S, ewRad * S, [0.92, 0.56, 0.22], 0.62, 72);
+        this._lastEwDomeSegments = ewSegs;
+        this._lastEwDomePerimeterEdges = ewSegs;
+        this._lastFpvRangeZoneTelemetry = {
+          active: ewSegs > 0,
+          slot: armedWpnSlotOv,
+          unitTypeId: sel.typeId,
+          minRange: 0,
+          maxRange: ewRad,
+          tilesCount: 0,
+          perimeterEdges: ewSegs,
+          targetBracketsCount: 0
+        };
+      } else {
+        const wOpts = sel.typeId === 'ass' ? { weaponMode: armedWpnSlotOv } : null;
+        const rngSpec = getEffectiveAttackRange(state, sel, wOpts);
+        const maxR = Math.max(1, Number(rngSpec?.maxRange || selDefW?.range || 4));
+        const minR = Math.max(1, Number(rngSpec?.minRange ?? selDefW?.minRange ?? 1));
+        const rangeTiles = [];
         const moveKeySet = new Set();
         for (let mi = 0; mi < mv.length; mi++) {
           if (mv[mi]) moveKeySet.add(`${mv[mi].x},${mv[mi].y}`);
         }
-        const zoneCol = isFiberFpvOv ? [0.98, 0.64, 0.16] : [0.96, 0.56, 0.16];
-        const fillAlpha = isFpvExplicitAim ? 0.088 : 0.054;
+        const zoneCol = [0.90, 0.44, 0.20]; // restrained warm-amber / crimson tactical tone (ZERO cyan!)
+        const fillAlpha = 0.038;
         for (let gy = 0; gy < state.height; gy++) {
           for (let gx = 0; gx < state.width; gx++) {
             const dMan = Math.abs(gx - sel.x) + Math.abs(gy - sel.y);
             if (dMan > maxR) continue;
-            fpvZoneTiles.push({ x: gx, y: gy });
+            rangeTiles.push({ x: gx, y: gy });
             if (dMan < minR) continue;
             const tlT = state.grid?.[gy]?.[gx]?.type;
             if (tlT === 'building' || tlT === 'urban_block' || tlT === 'water') continue;
-            if (!isFpvExplicitAim && moveKeySet.has(`${gx},${gy}`)) continue;
+            if (moveKeySet.has(`${gx},${gy}`)) continue;
             const [wxZ, , wzZ] = tileToWorld3D(gx, gy, getElevation(state, gx, gy));
             const surfYZ = this._surfaceY(state, wxZ, wzZ, 0.022);
             groundBatch.appendBuilder(buildTileOverlayQuad(wxZ, surfYZ, wzZ, S * 0.94, zoneCol, 0, fillAlpha, 0.0));
@@ -33430,62 +33328,56 @@ export class Renderer3D {
         }
         const perimEdges = appendTileSetPerimeter(
           groundBatch,
-          fpvZoneTiles,
+          rangeTiles,
           zoneCol,
-          0.036,
+          0.032,
           true,
           0.074,
-          isFpvExplicitAim ? 0.96 : 0.80
+          0.78
         );
-        // Highlight every spotted attackable enemy target inside aerial flight reach with crisp crimson-amber [ ] lock brackets
-        const lockCol = [1.0, 0.28, 0.20];
+        // Highlight every spotted attackable enemy target inside this weapon's range with crisp crimson `[ ]` lock brackets
+        const lockCol = [0.98, 0.28, 0.22];
         const halfBrkF = S * 0.46;
         const armBrkF = S * 0.22;
         let tgtBrkCount = 0;
-        for (let ai = 0; ai < at.length; ai++) {
-          const tg = at[ai];
-          if (!tg) continue;
-          const enemyHere = getUnitAt(state, tg.x, tg.y);
-          if (!enemyHere || !enemyHere.alive || (enemyHere.hp || 0) <= 0 || enemyHere.team === 'player') continue;
-          const coreChk = canExecutePlayerAttack(state, sel, tg.x, tg.y);
-          if (!coreChk || !coreChk.valid) continue;
-          const ewx = (tg.x + 0.5) * S;
-          const ewz = (tg.y + 0.5) * S;
-          for (let sxC = -1; sxC <= 1; sxC += 2) {
-            for (let szC = -1; szC <= 1; szC += 2) {
-              const kx = ewx + sxC * halfBrkF;
-              const kz = ewz + szC * halfBrkF;
-              const hxB = kx - sxC * armBrkF;
-              const vzB = kz - szC * armBrkF;
-              const ky = this._surfaceY(state, kx, kz, 0.034);
-              emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, 0.036, lockCol, 0.98, 0.032);
-              emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, 0.036, lockCol, 0.98, 0.032);
-            }
-          }
-          tgtBrkCount++;
-          if (!hideAimLines && hov && hov.x === tg.x && hov.y === tg.y) {
-            const [sxF, syF, szF] = tileToWorld3D(sel.x, sel.y, getElevation(state, sel.x, sel.y));
-            const [exF, eyF, ezF] = tileToWorld3D(tg.x, tg.y, getElevation(state, tg.x, tg.y));
-            const dashOptsF = this._mortarDashOpts || (this._mortarDashOpts = { dashed: true, segs: 26, dashDuty: 0.68 });
-            this._appendRibbonArc3D(
-              fireLinesBatch,
-              sxF, syF + 0.55, szF,
-              exF, eyF + 0.65, ezF,
-              8.6,
-              zoneCol,
-              0.032,
-              0.78,
-              false,
-              dashOptsF
+        if (Array.isArray(state.units)) {
+          for (let ui = 0; ui < state.units.length; ui++) {
+            const eu = state.units[ui];
+            if (!eu || !eu.alive || (eu.hp || 0) <= 0 || eu.team === 'player' || eu.embarkedInId != null) continue;
+            const isVisE = Boolean(
+              uiState?.spectatorRevealAll ||
+              eu.spotted ||
+              eu.ambushRevealed ||
+              (fog?.[eu.y]?.[eu.x] === 0 && eu.concealedFor?.player !== true)
             );
-            fireArcs3dCount++;
+            if (!isVisE) continue;
+            const dEu = Math.abs(eu.x - sel.x) + Math.abs(eu.y - sel.y);
+            if (dEu < minR || dEu > maxR) continue;
+            const coreChk = canExecutePlayerAttack(state, sel, eu.x, eu.y, wOpts || {});
+            if (!coreChk || !coreChk.valid) continue;
+            const ewx = (eu.x + 0.5) * S;
+            const ewz = (eu.y + 0.5) * S;
+            for (let sxC = -1; sxC <= 1; sxC += 2) {
+              for (let szC = -1; szC <= 1; szC += 2) {
+                const kx = ewx + sxC * halfBrkF;
+                const kz = ewz + szC * halfBrkF;
+                const hxB = kx - sxC * armBrkF;
+                const vzB = kz - szC * armBrkF;
+                const ky = this._surfaceY(state, kx, kz, 0.035);
+                emitFlatGridQuad(groundBatch, kx, kz, hxB, kz, ky, 0.036, lockCol, 0.96, 0.032);
+                emitFlatGridQuad(groundBatch, kx, kz, kx, vzB, ky, 0.036, lockCol, 0.96, 0.032);
+              }
+            }
+            tgtBrkCount++;
           }
         }
         this._lastFpvRangeZoneTelemetry = {
           active: true,
+          slot: armedWpnSlotOv,
           unitTypeId: sel.typeId,
+          minRange: minR,
           maxRange: maxR,
-          tilesCount: fpvZoneTiles.length,
+          tilesCount: rangeTiles.length,
           perimeterEdges: perimEdges,
           targetBracketsCount: tgtBrkCount
         };
@@ -34146,6 +34038,54 @@ export class Renderer3D {
       return wy + hBoost + extra;
     };
 
+    // VIS 4/4: Crisp 4-sided WHITE contour frame around the selected active unit's own cell `(sel.x, sel.y)`
+    // (`RGB [0.95, 0.96, 0.98]`, stroke thickness `0.06 m`, flat on ground/floor plane, 0 new draw calls)
+    // + thin targeting contour frame on hovered live ally (light-steel) or spotted enemy (crimson) cell!
+    this._lastActiveUnitWhiteFrame = { active: false, x: -1, y: -1 };
+    this._lastHoverUnitFrame = { active: false, x: -1, y: -1, team: null };
+    const emitUnitCellFrame = (gxF, gyF, colF, alphaF, halfW = 0.030) => {
+      if (!isInBounds(state, gxF, gyF)) return false;
+      const [fx, , fz] = tileToWorld3D(gxF, gyF, getElevation(state, gxF, gyF));
+      const fTile = state.grid?.[gyF]?.[gxF];
+      const fBldg = fTile?.type === 'building' || fTile?.type === 'urban_block';
+      const fCut = Boolean(uiState?.globalCutawayActive || uiState?.buildingCutawayMode === 'always_low' || uiState?.roofCutMode === 'always_low');
+      const fFloorY = fBldg ? this._moveFloorY(gxF, gyF, fCut) : null;
+      const fy = fFloorY != null
+        ? fFloorY + 0.008
+        : Math.max(Y_GRID_FLAT + 0.006, this._surfaceY(state, fx, fz, 0.036));
+      const h = S * 0.482;
+      const x0 = fx - h, x1 = fx + h, z0 = fz - h, z1 = fz + h;
+      emitFlatGridQuad(groundBatch, x0, z0, x1, z0, fy, halfW, colF, alphaF, halfW);
+      emitFlatGridQuad(groundBatch, x1, z0, x1, z1, fy, halfW, colF, alphaF, halfW);
+      emitFlatGridQuad(groundBatch, x1, z1, x0, z1, fy, halfW, colF, alphaF, halfW);
+      emitFlatGridQuad(groundBatch, x0, z1, x0, z0, fy, halfW, colF, alphaF, halfW);
+      return true;
+    };
+    if (!isEnemyTurnOv && !uiState.cinemaDemoActive && !uiState.isPanorama && sel && sel.alive && sel.team === 'player' && !selMarchingOv && isInBounds(state, sel.x, sel.y)) {
+      if (emitUnitCellFrame(sel.x, sel.y, [0.95, 0.96, 0.98], 0.96, 0.030)) {
+        this._lastActiveUnitWhiteFrame = { active: true, x: sel.x, y: sel.y };
+      }
+    }
+    if (!isEnemyTurnOv && !uiState.cinemaDemoActive && !uiState.isPanorama && hov && isInBounds(state, hov.x, hov.y)) {
+      const hovUnitF = getUnitAt(state, hov.x, hov.y);
+      if (hovUnitF && hovUnitF.alive && (hovUnitF.hp || 0) > 0 && hovUnitF.embarkedInId == null && (!sel || hovUnitF.uid !== sel.uid)) {
+        const isAllyHovF = hovUnitF.team === 'player';
+        const isEnemyVisHovF = !isAllyHovF && Boolean(
+          uiState?.spectatorRevealAll ||
+          hovUnitF.spotted ||
+          hovUnitF.ambushRevealed ||
+          (fog?.[hovUnitF.y]?.[hovUnitF.x] === 0 && hovUnitF.concealedFor?.player !== true)
+        );
+        if (isAllyHovF || isEnemyVisHovF) {
+          const hovColF = isAllyHovF ? [0.76, 0.86, 0.94] : [0.96, 0.30, 0.26];
+          const hovAlphaF = isAllyHovF ? 0.86 : 0.92;
+          if (emitUnitCellFrame(hovUnitF.x, hovUnitF.y, hovColF, hovAlphaF, 0.022)) {
+            this._lastHoverUnitFrame = { active: true, x: hovUnitF.x, y: hovUnitF.y, team: hovUnitF.team };
+          }
+        }
+      }
+    }
+
     // 6. Instant 4-state hovered tile reticle (suppressed during Enemy Turn so zero player squares appear!)
     if (!isEnemyTurnOv && hov && isInBounds(state, hov.x, hov.y)) {
       const [wx, , wz] = tileToWorld3D(hov.x, hov.y, getElevation(state, hov.x, hov.y));
@@ -34511,11 +34451,11 @@ export class Renderer3D {
     const builtGround = groundBatch.vertexCount > 0 ? groundBatch.build() : null;
     this._overlayGroundEmpty = !builtGround || builtGround.length <= 0;
     this._lastGroundOverlayVertsSnapshot = builtGround && builtGround.length > 0 ? new Float32Array(builtGround) : new Float32Array(0);
-    if (builtGround && builtGround.length > 0) this.cache.upload('ov:ground', builtGround);
+    if (builtGround && builtGround.length > 0) this.cache.upload('ov:ground', builtGround, this.gl?.DYNAMIC_DRAW);
     else this.cache.deleteKey('ov:ground');
 
     const builtGroundVehGuard = groundVehGuardBatch.vertexCount > 0 ? groundVehGuardBatch.build() : null;
-    if (builtGroundVehGuard && builtGroundVehGuard.length > 0) this.cache.upload('ov:groundVehGuard', builtGroundVehGuard);
+    if (builtGroundVehGuard && builtGroundVehGuard.length > 0) this.cache.upload('ov:groundVehGuard', builtGroundVehGuard, this.gl?.DYNAMIC_DRAW);
     else this.cache.deleteKey('ov:groundVehGuard');
 
     const builtMovePerim = reusedMovePerimVbo

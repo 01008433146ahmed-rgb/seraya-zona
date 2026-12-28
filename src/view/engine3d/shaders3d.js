@@ -300,6 +300,25 @@ void main() {
     gl_FragColor=vec4(vCol*(crossbar ? .82 : .48+.33*u),1.);
     return;
   }
+  if (vPackedMat.y < -23.5 && vPackedMat.y > -24.5) {
+    // Emergency ~1 Hz blinking amber traffic-light lens (RGB [1.0, 0.74, 0.14], 0 extra samplers).
+    float wave = 0.5 + 0.5 * cos(uTime * 6.2831853);
+    float pulse = smoothstep(0.18, 0.72, wave);
+    if (uFlir > 1.5) {
+      float nv = mix(0.08, 1.15, pulse);
+      gl_FragColor = vec4(nv * 0.32, nv, nv * 0.46, 1.0);
+      return;
+    }
+    if (uFlir > 0.5) {
+      gl_FragColor = vec4(mix(vec3(0.20, 0.25, 0.32), vec3(1.0, 0.96, 0.78), pulse), 1.0);
+      return;
+    }
+    float centerHot = clamp(vPackedMat.x, 0.0, 1.0);
+    vec3 offGlass = vec3(0.082, 0.060, 0.032);
+    vec3 onAmber = vCol * (1.42 + 0.62 * centerHot);
+    gl_FragColor = vec4(mix(offGlass, onAmber, pulse), 1.0);
+    return;
+  }
   if (vPackedMat.y < -29.5 && vPackedMat.y > -34.5) {
     vec4 edge = vec4(vCol, vPackedMat.x) - 1.0;
     float wall = min(min(edge.x, edge.y), min(edge.z, edge.w));

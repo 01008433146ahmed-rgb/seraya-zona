@@ -344,11 +344,41 @@ async function verifyScene(browser, port) {
       }
       balconyFloors[name]=Object.fromEntries(Object.entries(faces).map(([k,levels])=>[k,levels.size]));
     }
-    // Validate the uploaded triangle tubes, including both pin contacts
-    // and the lowest point on each span. Clearance is above the pavement.
+    // Validate the uploaded triangle tubes, including both pin contacts,
+    // closed continuous graph connectivity (`orphanPolesCount === 0`),
+    // 2D perpendicular sag alignment relative to `(p.pin -> q.pin)`, and clearance above pavement/roofs.
     const {poles,spans,metre}=network;
     let detached=0, wiresTouchingGroundOrRoofCount=0, minWireY=Infinity;
     let minPoleHeight=Infinity,maxPoleHeight=0,maxRadiusError=0;
+    const poleDeg = new Int32Array(poles.length);
+    const poleAdj = Array.from({ length: poles.length }, () => []);
+    for (const [a, b] of spans) {
+      poleDeg[a]++;
+      poleDeg[b]++;
+      poleAdj[a].push(b);
+      poleAdj[b].push(a);
+    }
+    const visitedPoles = new Uint8Array(poles.length);
+    if (poles.length > 0) {
+      const qBfs = [0];
+      visitedPoles[0] = 1;
+      while (qBfs.length > 0) {
+        const cur = qBfs.pop();
+        for (const nxt of poleAdj[cur]) {
+          if (!visitedPoles[nxt]) {
+            visitedPoles[nxt] = 1;
+            qBfs.push(nxt);
+          }
+        }
+      }
+    }
+    let orphanPolesCount = 0;
+    for (let pi = 0; pi < poles.length; pi++) {
+      if (poleDeg[pi] < 2 || !visitedPoles[pi]) orphanPolesCount++;
+    }
+    const outBldgBoxes = (R._outskirtsCuttableRecords || [])
+      .filter((b) => b && !b.isForestSector && b.facadeSpec)
+      .map((b) => ({ x: b.wx, z: b.wz, hw: b.facadeSpec.w * 0.5 + 0.04, hd: b.facadeSpec.d * 0.5 + 0.04 }));
     for (const pole of poles) {
       let top=-Infinity;
       for (let v=pole.start;v<pole.end;v++) top=Math.max(top,full[v*11+1]);
@@ -362,8 +392,10 @@ async function verifyScene(browser, port) {
     spans.forEach(([a,b],idx)=>{
       const v=network.spansStart+idx*wireVertices;
       const [p,q]=[poles[a],poles[b]];
-      const alongX=p.z===q.z;
-      if (!alongX && p.x!==q.x) throw Error('Diagonal power line');
+      const px0 = p.pin[0], pz0 = p.pin[2];
+      const sdx = q.pin[0] - px0, sdz = q.pin[2] - pz0;
+      const sLen = Math.hypot(sdx, sdz);
+      if (sLen < 0.1) throw Error('Degenerate power line span');
       for(const [end,pole] of [[v,p],[v+wireVertices-1,q]]) {
         const j=end*11;
         const d=Math.hypot(...pole.pin.map((c,k)=>c-full[j+k]));
@@ -376,39 +408,101 @@ async function verifyScene(browser, port) {
       let contact=false;
       for(let i=v*11;i<(v+wireVertices)*11;i+=11) {
         const x=full[i],y=full[i+1],z=full[i+2];
-        const clearance=(y-p.base)/metre;
+        const tSpan = Math.max(0, Math.min(1, ((x - px0) * sdx + (z - pz0) * sdz) / (sLen * sLen)));
+        const baseAtT = p.base + (q.base - p.base) * tSpan;
+        const clearance=(y-baseAtT)/metre;
         minWireY=Math.min(minWireY,clearance);
-        const offset=alongX ? z-p.pin[2] : x-p.pin[0];
-        if (Math.abs(offset)>.004 || clearance<=0 || (x>=0 && x<36 && z>=0 && z<28 && isBldgCell(Math.floor(x/2),Math.floor(z/2)))) contact=true;
+        const lateralOffset = Math.abs((x - px0) * sdz - (z - pz0) * sdx) / sLen;
+        const overPlayableRoof = (x>=0 && x<36 && z>=0 && z<28 && isBldgCell(Math.floor(x/2),Math.floor(z/2)));
+        const overOutskirtsRoof = outBldgBoxes.some((ob) => Math.abs(x - ob.x) <= ob.hw && Math.abs(z - ob.z) <= ob.hd);
+        if (lateralOffset>.004 || clearance<=0 || overPlayableRoof || overOutskirtsRoof) contact=true;
       }
       if(contact) wiresTouchingGroundOrRoofCount++;
     });
-    const wires={poles:poles.length,spans:spans.length,minWireY,minPoleHeight,maxPoleHeight,
+    const wires={poles:poles.length,spans:spans.length,orphanPolesCount,minWireY,minPoleHeight,maxPoleHeight,
       maxRadiusError,wiresTouchingGroundOrRoofCount,metre,
       otherWires:(R.cache._map.get('prop:buildingOverheadWires')?.count||0)+(R.cache._map.get('prop:streetWires')?.count||0)};
     let maxCutY=0;
     for(const data of [getArr('outskirtsCuttablePlinth'),...playableBlocks.map(b=>window.__staticVboArrays.get(b.cutBuf?.buf))]){
       if(data) for(let i=1;i<data.length;i+=11) maxCutY=Math.max(maxCutY,data[i]);
     }
-    const bus = {minZ:Infinity,maxZ:-Infinity,wallZ:0,rearZ:Infinity,back:0,seat:0,south:0,unregistered:0};
+    const bus = {
+      minX:Infinity,maxX:-Infinity,minZ:Infinity,maxZ:-Infinity,
+      northRemoved:0,back:0,seat:0,rearZSum:0,seatZSum:0,trashBin:0,sign:0,unregistered:0
+    };
+    const po2Audit = {
+      westEmbedVerts:0,eastAveEmbedVerts:0,eastWingEmbedVerts:0,northEmbedVerts:0,
+      westInnerHedgehogs:0,eastInnerHedgehogs:0,outerHedgehogs:0,minEastHedgehogX:Infinity,
+      amberTrafficLightVerts:0
+    };
     let portal = 0;
+    const regRanges = [...R._outskirtsCuttableRecords, ...(R._streetFixtures || [])];
     for (let i=0; i<full.length; i+=11) {
       const x=full[i], y=full[i+1], z=full[i+2];
-      if (y>.45 && z>21.9 && z<24.7 && (Math.abs(x+2.35)<.08 || Math.abs(x-36.64)<.08)) portal++;
-      if(x>=-6 && x<=-3 && y>.45 && y<1.22 && z>18 && z<19.34) bus.wallZ=Math.max(bus.wallZ,z);
-      if(x>=-6 && x<=-3 && y>.45 && y<2.2 && z>19.34 && full[i+10]===-14) bus.rearZ=Math.min(bus.rearZ,z);
-      if (x< -6.7 || x> -2.65 || z<19.34 || y<.45 || y>2.5) continue;
-      if (z>25.8 && z<28 && x<-3.65) bus.south++;
-      if (z>=25.8 || full[i+10]!==-14) continue;
-      if (x > -3.65 && z > 20.6) continue;
-      bus.minZ=Math.min(bus.minZ,z);
-      bus.maxZ=Math.max(bus.maxZ,z);
-      if (z<19.54 && full[i+8]>.31) bus.back++;
-      if (z>19.55 && y<.64 && full[i+6]>.22 && full[i+8]<.15) bus.seat++;
-      const regRanges = [...R._outskirtsCuttableRecords, ...(R._streetFixtures || [])];
+      // Ensure zero overhead U-frame gantry portals across the avenue (`y > 1.25 m`)
+      if (y>1.25 && z>21.9 && z<24.7 && (Math.abs(x+2.35)<.08 || Math.abs(x-36.64)<.08)) portal++;
+      if (Math.abs(full[i+10]+24)<0.05) po2Audit.amberTrafficLightVerts++;
+      // Embedded FO-2 footing cups & posts (`y <= -0.08 m`) across all PO-2 sections
+      if (y <= -0.08) {
+        if (x < -2.4 && x > -3.5) po2Audit.westEmbedVerts++;
+        if (x > 37.3 && x < 38.2 && z > 19.5 && z < 28.8) po2Audit.eastAveEmbedVerts++;
+        if (x > 36.05 && x < 36.65 && z < 17.0) po2Audit.eastWingEmbedVerts++;
+        if (z < -0.30 && z > -8.65 && x >= -3.6 && x <= 36.8) po2Audit.northEmbedVerts++;
+      }
+      // Combat-side Czech anti-tank hedgehogs (`heat === 0.04`, `y in [0.45..0.92]`, `z in [21.0..25.6]`)
+      if (Math.abs(full[i+10]-0.04)<0.005 && y>0.45 && y<0.92 && z>21.0 && z<25.6) {
+        if (x > -2.80 && x < -1.15) po2Audit.westInnerHedgehogs++;
+        else if (x < -3.10 || x > 37.95) po2Audit.outerHedgehogs++;
+        else if (x > 36.0 && x < 37.45) {
+          po2Audit.eastInnerHedgehogs++;
+          po2Audit.minEastHedgehogX = Math.min(po2Audit.minEastHedgehogX, x);
+        }
+      }
+      // Old north sidewalk location (`x in [-6.5..-2.7], z in [19.35..20.55]`): must have 0 bus shelter vertices!
+      if (x >= -6.5 && x <= -2.7 && z >= 19.35 && z <= 20.55 && y > 0.45 && y < 2.5 && full[i+10] === -14) {
+        bus.northRemoved++;
+      }
+      // Relocated south sidewalk bus shelter (`x in [-10.5..-5.2], z in [27.2..29.2]`)
+      if (x < -10.5 || x > -5.2 || z < 27.2 || z > 29.2 || y < 0.45 || y > 2.65 || full[i+10] !== -14) continue;
+      bus.minX = Math.min(bus.minX, x);
+      bus.maxX = Math.max(bus.maxX, x);
+      bus.minZ = Math.min(bus.minZ, z);
+      bus.maxZ = Math.max(bus.maxZ, z);
+      if (full[i+8] > 0.31 && z > 28.55) { bus.back++; bus.rearZSum += z; }
+      if (y < 0.68 && full[i+6] > 0.22 && full[i+8] < 0.15) { bus.seat++; bus.seatZSum += z; }
+      if (x < -9.65 && y < 0.85) bus.trashBin++;
+      if (x > -5.90 && y > 2.0) bus.sign++;
       if (!regRanges.some(b=>i/11>=b.vboStartVert && i/11<b.vboStartVert+b.vboVertCount)) bus.unregistered++;
     }
-    bus.clearance=bus.rearZ-bus.wallZ;
+    bus.rearMeanZ = bus.back ? +(bus.rearZSum / bus.back).toFixed(3) : 0;
+    bus.seatMeanZ = bus.seat ? +(bus.seatZSum / bus.seat).toFixed(3) : 0;
+    // Check every PO-2 fixture & northern PO-2 perimeter post bay for grounded FO-2 socket embedment `<= -0.08 m`
+    let floatingPo2PanelsCount = 0;
+    const checkPo2SpanGrounded = (xLo, xHi, zLo, zHi) => {
+      let hasPanel = false, minY = Infinity;
+      for (let i = 0; i < full.length; i += 11) {
+        const x = full[i], y = full[i+1], z = full[i+2];
+        if (x >= xLo && x <= xHi && z >= zLo && z <= zHi) {
+          if (y > 0.7 && y < 1.55) hasPanel = true;
+          if (y < minY) minY = y;
+        }
+      }
+      if (!hasPanel || minY > -0.08) floatingPo2PanelsCount++;
+    };
+    checkPo2SpanGrounded(-3.35, -2.72, 20.60, 28.45); // West Avenue PO-2
+    checkPo2SpanGrounded(-3.10, -2.46, -0.65,  4.70); // West North Wing PO-2
+    checkPo2SpanGrounded(37.42, 38.10, 19.90, 28.45); // East Avenue PO-2
+    checkPo2SpanGrounded(36.08, 36.62, -2.02,  0.38); // East North Wing PO-2
+    checkPo2SpanGrounded(36.08, 36.62,  7.80, 10.10); // East Alley #1 PO-2
+    checkPo2SpanGrounded(36.08, 36.62, 13.90, 16.14); // East Alley #2 PO-2
+    for (let bay = 0; bay < 18; bay++) {
+      if (bay === 8 || bay === 9) continue;
+      checkPo2SpanGrounded(bay * 2 + 0.05, (bay + 1) * 2 - 0.05, -0.95, -0.32); // Every Northern Perimeter PO-2 bay
+    }
+    checkPo2SpanGrounded(-3.25, 0.05, -0.95, -0.32);  // NW return
+    checkPo2SpanGrounded(33.25, 36.48, -2.28, -1.66); // NE-1..2 front return
+    checkPo2SpanGrounded(33.25, 36.48, -8.62, -7.98); // NE-1..2 rear return
+    po2Audit.floatingPo2PanelsCount = floatingPo2PanelsCount;
     let total=0;
     for(let j=0;j<px.length;j+=4) total+=.2126*px[j]+.7152*px[j+1]+.0722*px[j+2];
     const globalMeanLuma=total/(w*h);
@@ -427,7 +521,7 @@ async function verifyScene(browser, port) {
     }
     const staticDrawCalls=Object.entries(calls).reduce((a,[k,v])=>
       a+Number(k==='bldg'||k.startsWith('terrain:')&&k!=='terrain:solidGroundDepth')*v,0);
-    return {missingRoad,nwPaving,alleyShrubTriangles,northFrameVertices,northDebrisVertices,globalMeanLuma,wires,balconyFloors,sv3,forest:R._northernForestTelemetry,detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
+    return {missingRoad,nwPaving,alleyShrubTriangles,northFrameVertices,northDebrisVertices,globalMeanLuma,wires,balconyFloors,sv3,forest:R._northernForestTelemetry,detached,maxCutY,bus,po2Audit,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
       withPlans:totalStaticVerts+plans,walkableViolations,maxOverhangIntoWalkableM,bySource,
       outerLitWindowsCount:R._outerLitWindowsTelemetry.outerLitWindowsCount};
   });
@@ -537,8 +631,8 @@ async function verifyScene(browser, port) {
   // Look down into the grove, clear of the frontage and the curving pavement.
   await pose(-18.6,10.2,14,1.31);
   const {crowns}=await measure({crowns:rect(-18.98,-18.22,9.86,10.54,2.9)});
-  await pose(-4.5,20,11,.8);
-  const {canopy}=await measure({canopy:rect(-6,-3,19.54,20.35,2.361)});
+  await pose(-7.8,28.1,11,.8);
+  const {canopy}=await measure({canopy:rect(-9.3,-6.3,27.55,28.55,2.361)});
   await pose(51,19,17,.48);
   const {south}=await measure({south:[[47,.65,19.82],[47,4.7,19.82],[57,4.7,19.82],[57,.65,19.82]]});
   await pose(46.8,14.7,14,.79,-Math.PI/2);
@@ -648,8 +742,118 @@ async function verifyScene(browser, port) {
     S.highlights.move=savedMoves;
     R.exitSquadCam(true);
   });
+
+  // Verify `staticDrawCount === 64` in BOTH `FrontOverview` AND `FullOverview`!
+  const overviewDrawAudit = await page.evaluate(async () => {
+    const countStaticDraws = () => {
+      const gl = R.gl;
+      // Warm up shadow cache frame first, then count main PBR pass static draws
+      L.renderer.render(L.state, L.uiState || {});
+      const calls = {}, names = new Map();
+      for (const [k, v] of R.cache._map) names.set(v.buf, k);
+      const shadowProg = R.shaders?.shadow?.prog;
+      const draw = gl.drawArrays;
+      gl.drawArrays = function (...args) {
+        if (!shadowProg || gl.getParameter(gl.CURRENT_PROGRAM) !== shadowProg) {
+          const name = names.get(gl.getParameter(gl.ARRAY_BUFFER_BINDING)) || '?';
+          const key = name.startsWith('terrain:') ? name : name.split(':')[0];
+          calls[key] = (calls[key] || 0) + 1;
+        }
+        return draw.apply(this, args);
+      };
+      try { L.renderer.render(L.state, L.uiState || {}); }
+      finally { gl.drawArrays = draw; }
+      return Object.entries(calls).reduce((acc, [k, v]) =>
+        acc + Number(k === 'bldg' || (k.startsWith('terrain:') && k !== 'terrain:solidGroundDepth')) * v, 0);
+    };
+    L.renderer.alignCamera3DToFront(L.state, true);
+    const frontOverviewStaticDraws = countStaticDraws();
+    L.renderer.alignCamera3DToFullOverview(L.state, true);
+    const fullOverviewStaticDraws = countStaticDraws();
+    L.renderer.alignCamera3DToFront(L.state, true);
+    return { frontOverviewStaticDraws, fullOverviewStaticDraws };
+  });
+  console.log({ overviewDrawAudit });
+
+  // Capture VIS 3/4 reference screenshots in peak ON phase of the 1 Hz emergency amber traffic-light signal
+  // (`cos(2*PI*t) === +1.0` at integer seconds `t = 1.0`) + verify live 1 Hz ON vs OFF pixel blink!
+  await page.evaluate(() => {
+    window.savedClampVis3 = R._clampBakhmutOverviewPair;
+    R._clampBakhmutOverviewPair = (x, z, ...args) => { const out = args.at(-1); out[0] = x; out[1] = z; };
+    window.savedMoveVis3 = S.highlights.move;
+    S.highlights.move = [];
+    const gl = R.gl;
+    window.__origUniform1fVis3 = gl.uniform1f;
+    window.__amberFixedTime = 1.0;
+    gl.uniform1f = function (loc, val) {
+      if (window.__amberFixedTime != null && loc === R.shaders?.pbr?.u?.uTime && val > 0) {
+        return window.__origUniform1fVis3.call(this, loc, window.__amberFixedTime);
+      }
+      return window.__origUniform1fVis3.call(this, loc, val);
+    };
+  });
+
+  // 1) West intersection: South bus stop facing north (-Z) toward roadway, lit amber traffic light, FO-2 footing cups & hedgehogs in front of PO-2
+  await pose(-4.4, 25.4, 15.8, 0.36, 1.88);
+  const amberBlinkAudit = await page.evaluate(() => {
+    const gl = R.gl, w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+    const m = R.camera.vpMat;
+    const proj = ([x, y, z]) => {
+      const c = (k) => m[k] * x + m[4 + k] * y + m[8 + k] * z + m[12 + k];
+      return [Math.round(w * (1 + c(0) / c(3)) / 2), Math.round(h * (1 + c(1) / c(3)) / 2)];
+    };
+    // Amber middle lens of West traffic light #1 (`wx = -0.55, wy = 0.133 + 3.68 - 0.56 = 3.253, wz = 20.26`)
+    const [sx, sy] = proj([-0.38, 3.253, 20.26]);
+    const samplePeakAmber = (tVal) => {
+      window.__amberFixedTime = tVal;
+      L.renderer.render(S, L.uiState || {});
+      const px = new Uint8Array(w * h * 4);
+      gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      let bestWarm = -255, maxR = 0, maxG = 0, minBAtPeak = 255;
+      for (let dy = -16; dy <= 16; dy++) {
+        for (let dx = -16; dx <= 16; dx++) {
+          const ix = Math.max(0, Math.min(w - 1, sx + dx));
+          const iy = Math.max(0, Math.min(h - 1, sy + dy));
+          const k = (iy * w + ix) * 4;
+          const warm = px[k] - px[k + 2];
+          if (warm > bestWarm) {
+            bestWarm = warm;
+            maxR = px[k];
+            maxG = px[k + 1];
+            minBAtPeak = px[k + 2];
+          }
+        }
+      }
+      return { maxR, maxG, b: minBAtPeak, warm: bestWarm };
+    };
+    const offPhase = samplePeakAmber(1.5);
+    const onPhase = samplePeakAmber(1.0);
+    return { sx, sy, onPhase, offPhase };
+  });
+  console.log({ amberBlinkAudit });
+  await wait(120);
+  await page.screenshot({ path: path.join(REFS_DIR, 'vis3_south_bus_stop_amber_light_west_po2_feet_hedgehogs_d3d11.png') });
+
+  // 2) East PO-2 perimeter: FO-2 concrete footing cups, Czech hedgehogs in front of PO-2 outside `x = 17`, and lit amber traffic light
+  await pose(36.2, 24.2, 14.2, 0.38, -1.78);
+  await wait(120);
+  await page.screenshot({ path: path.join(REFS_DIR, 'vis3_east_po2_feet_hedgehogs_amber_light_d3d11.png') });
+
+  // 3) Continuous connected SV-95 street power-line network along North Street and West/East side streets with zero gaps
+  await pose(10.2, 1.8, 16.4, 0.27, -1.27);
+  await wait(120);
+  await page.screenshot({ path: path.join(REFS_DIR, 'vis3_continuous_north_street_power_lines_d3d11.png') });
+
+  await page.evaluate(() => {
+    R.gl.uniform1f = window.__origUniform1fVis3;
+    window.__amberFixedTime = null;
+    S.highlights.move = window.savedMoveVis3;
+    R._clampBakhmutOverviewPair = window.savedClampVis3;
+    L.renderer.alignCamera3DToFront(L.state, true);
+  });
+
   const a=geomAudit;
-  console.log({sv3:a.sv3});
+  console.log({sv3:a.sv3, bus:a.bus, po2Audit:a.po2Audit, wires:a.wires});
   assert.deepEqual(a.sv3, {
     S:{glazedBays:15,doorBays:[]}, N:{glazedBays:15,doorBays:[]},
     W:{glazedBays:53,doorBays:[4,8]}, E:{glazedBays:55,doorBays:[]}
@@ -660,9 +864,18 @@ async function verifyScene(browser, port) {
   });
   assert.ok(Math.abs(sidewalkY-.134)<1e-6);
   assert.deepEqual(a.viewport,[1920,1080]);
-  assert.ok(a.bus.maxZ<20.7 && a.bus.minZ>19.3 && a.bus.back && a.bus.seat);
-  assert.ok(a.bus.clearance>=.45 && a.bus.clearance<=.60);
-  assert.equal(a.bus.south+a.bus.unregistered+a.portal,0);
+  assert.equal(a.bus.northRemoved, 0, 'Old north-sidewalk bus shelter must be completely removed');
+  assert.ok(a.bus.minX >= -10.5 && a.bus.maxX <= -5.2 && a.bus.minZ >= 27.2 && a.bus.maxZ <= 29.2, `Bus bounds out of south sidewalk target: ${JSON.stringify(a.bus)}`);
+  assert.ok(a.bus.back > 0 && a.bus.seat > 0 && a.bus.trashBin > 0 && a.bus.sign > 0, `Missing bus stop details: ${JSON.stringify(a.bus)}`);
+  assert.ok(a.bus.rearMeanZ > a.bus.seatMeanZ + 0.15, `Bus shelter must face north (-Z) toward roadway: rearMeanZ=${a.bus.rearMeanZ} vs seatMeanZ=${a.bus.seatMeanZ}`);
+  assert.equal(a.bus.unregistered + a.portal, 0);
+  assert.equal(a.po2Audit.floatingPo2PanelsCount, 0, 'floatingPo2PanelsCount must be 0');
+  assert.ok(a.po2Audit.westEmbedVerts > 0 && a.po2Audit.eastAveEmbedVerts > 0 && a.po2Audit.eastWingEmbedVerts > 0 && a.po2Audit.northEmbedVerts > 0, `Missing -0.08m FO-2 embeds: ${JSON.stringify(a.po2Audit)}`);
+  assert.ok(a.po2Audit.westInnerHedgehogs > 0 && a.po2Audit.eastInnerHedgehogs > 0 && a.po2Audit.minEastHedgehogX > 36.0, `Hedgehogs placement invalid: ${JSON.stringify(a.po2Audit)}`);
+  assert.equal(a.po2Audit.outerHedgehogs, 0, 'Zero anti-tank hedgehogs allowed behind outer face of PO-2');
+  assert.ok(a.po2Audit.amberTrafficLightVerts > 0 && amberBlinkAudit.onPhase.maxR >= 190 && amberBlinkAudit.offPhase.maxR <= 45 && amberBlinkAudit.onPhase.warm - amberBlinkAudit.offPhase.warm >= 85, `Amber blink failed: ${JSON.stringify(amberBlinkAudit)}`);
+  assert.equal(overviewDrawAudit.frontOverviewStaticDraws, 64, 'FrontOverview staticDrawCount must equal 64');
+  assert.equal(overviewDrawAudit.fullOverviewStaticDraws, 64, 'FullOverview staticDrawCount must equal 64');
   for(const [name,faces] of Object.entries(a.balconyFloors)) {
     for (const [face,n] of Object.entries(faces)) {
       if (name==='ne1' && face==='E') continue;
@@ -694,15 +907,16 @@ async function verifyScene(browser, port) {
   assert.deepEqual(a.missingRoad,[]);
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
+  assert.equal(a.wires.orphanPolesCount,0);
   assert.ok(a.wires.spans>0 && a.wires.minWireY>=6.8 && a.wires.maxRadiusError<.0001);
   assert.ok(a.wires.minPoleHeight>=7.6 && a.wires.maxPoleHeight<=8.2);
   assert.equal(a.wires.wiresTouchingGroundOrRoofCount+a.wires.otherWires,0);
   for (const [key,luma] of Object.entries(asphalt))
     assert.ok(Math.abs(luma-asphalt.avenue)<=1.5, `${key} ${luma} vs avenue ${asphalt.avenue}`);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=780000 && a.withPlans<=780000 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=840000 && a.withPlans<=840000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
-  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
+  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,overviewDrawAudit,amberBlinkAudit,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {

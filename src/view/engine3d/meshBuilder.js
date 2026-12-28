@@ -4169,19 +4169,20 @@ export class MeshGpuCache {
     return this._map.size;
   }
 
-  upload(key, floatData) {
+  upload(key, floatData, usage = null) {
     const gl = this.gl;
     if (!gl || !floatData || !floatData.length) return null;
+    const glUsage = usage || gl.STATIC_DRAW;
     const prev = this._map.get(key);
     if (prev) {
       gl.bindBuffer(gl.ARRAY_BUFFER, prev.buf);
-      gl.bufferData(gl.ARRAY_BUFFER, floatData, gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, floatData, glUsage);
       prev.count = floatData.length / VERTEX_FLOATS;
       return prev;
     }
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(gl.ARRAY_BUFFER, floatData, gl.STATIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, floatData, glUsage);
     const entry = { buf, count: floatData.length / VERTEX_FLOATS };
     this._map.set(key, entry);
     return entry;

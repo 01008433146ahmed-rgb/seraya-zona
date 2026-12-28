@@ -7099,10 +7099,16 @@ export class UIManager {
           getEffectiveAttackRange(state,sel,isAssUnit ? {weaponMode:wd.id} : null)?.maxRange ?? selDefUc.range;
         const dmg = wd.id === 'rpg' ? GAME_CONSTANTS.ASSAULT_RPG_ARMOR_DAMAGE :
           Math.round(selDefUc.damage * (wd.id === 'grenade' ? 1.45 : 1));
-        const stat = isEwCard ? t(lang,'hud6a.w_ew_tip') : t(lang,'hud6a.stat_dmg') + ' ' + dmg;
-        const distance = t(lang,isEwCard ? 'hud6a.stat_radius_lbl' : 'hud6a.stat_dist_lbl');
-        const apTip = !isEwPassiveCard && wChk.cost > 0 ? `${t(lang,'hud6a.ap_unit')} ${wChk.cost}` : null;
-        const tip = [name, stat, ...(apTip ? [apTip] : []), distance + ' ' + range + ' ' + t(lang,'hud6a.stat_unit_tl')];
+        const apCostN = Math.max(0, Number(wChk.cost || 0));
+        const apTip = !isEwPassiveCard && apCostN > 0 ? `${apCostN} ${t(lang,'hud6a.ap_unit')}` : null;
+        const isOverRoofs = Boolean(
+          !isEwCard && wd.id === 'mg' && sel &&
+          (sel.typeId === 'fpv' || sel.typeId === 'fpv_fiber' || sel.typeId === 'bmb' || sel.typeId === 'mor' || sel.typeId === 'mortar' || sel.typeId === 'art' || sel.typeId === 'mrl')
+        );
+        const rangeStr = `${t(lang, isEwCard ? 'hud6a.stat_radius_lbl' : 'hud6a.pill_range')}: ${range} ${t(lang, 'hud6a.pill_tiles')}`;
+        const tip = isEwCard
+          ? [rangeStr, t(lang, 'hud6a.w_ew_tip'), ...(apTip ? [apTip] : [])]
+          : [rangeStr, `${t(lang, 'hud6a.stat_dmg')}: ${dmg}`, ...(apTip ? [apTip] : []), ...(isOverRoofs ? [t(lang, 'hud6a.pill_over_roofs')] : [])];
         if (wChk.reason === 'no_battery') tip.push(t(lang,'target.blocked_battery'));
         setEquipment(card,sprite,isEwPassiveCard ? t(lang,'hud.gear.passive') : isEwCard ? apTip : ammoVal,tip.join(' • '));
       }
@@ -13007,14 +13013,22 @@ export class UIManager {
       this.handlers.onSquadDockNextSquad?.();
     });
 
-    // Bottom-Center 3 weapon slots: 1 Rifle, 2 Grenade, 3 RPG
+    // Bottom-Center 3 weapon slots: 1 Rifle/Primary, 2 Grenade, 3 RPG (hover previews tactical range & mini-pill!)
     for (const mode of ['mg', 'grenade', 'rpg']) {
-      this._el(`hud6a-w-${mode}`)?.addEventListener('click', (e) => {
+      const wEl = this._el(`hud6a-w-${mode}`);
+      wEl?.addEventListener('click', (e) => {
         e.stopPropagation();
         if (e.currentTarget.disabled) return;
         e.currentTarget.blur?.();
         this.handlers.onUiClick?.();
         this.handlers.onSelectAssaultWeapon?.(mode);
+      });
+      wEl?.addEventListener('mouseenter', () => {
+        if (wEl.disabled || wEl.classList.contains('hidden')) return;
+        this.handlers.onWeaponSlotHover?.(mode);
+      });
+      wEl?.addEventListener('mouseleave', () => {
+        this.handlers.onWeaponSlotHover?.(null);
       });
     }
 

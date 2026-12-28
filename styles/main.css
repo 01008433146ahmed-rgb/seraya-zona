@@ -20269,11 +20269,16 @@ button, select {
   background-repeat:no-repeat; pointer-events:none; opacity:1;
 }
 @media (hover:hover) {
-  #hud-6a #hud6a-base-row button.hud6a-sq-action[data-tip]:hover::before {
+  #hud-6a #hud6a-base-row button.hud6a-sq-action[data-tip]:is(:hover, .is-manual-aim)::before {
     content:attr(data-tip); display:block; position:absolute; inset:auto auto calc(100% + 9px) 50%;
-    transform:translateX(-50%); padding:7px 10px; width:max-content; height:auto;
-    background:rgba(12,16,20,.86); color:#f2f5f7; font:bold 11px/14px Arial,sans-serif;
-    white-space:nowrap; pointer-events:none; border:0; z-index:3;
+    transform:translateX(-50%); padding:6px 12px; width:max-content; height:auto;
+    background-color:rgba(12,16,20,.78);
+    background-image:var(--corners),var(--corners);
+    background-size:7px 1px,7px 1px,7px 1px,7px 1px,1px 8px,1px 8px,1px 8px,1px 8px;
+    background-repeat:no-repeat;
+    backdrop-filter:none;
+    color:#f2f5f7; font:700 10.5px/14px Arial,sans-serif; letter-spacing:.03em;
+    white-space:nowrap; pointer-events:none; border:0; z-index:4;
   }
 }
 #hud-6a #hud6a-br {
@@ -22289,8 +22294,14 @@ button, select {
 }
 #hud-6a #hud6a-ai-bar button:focus-visible { outline: 1px solid #f0cd79; }
 #hud-6a #hud6a-ai-bar button:not(:disabled):hover { background: #a6b5bc35 !important; }
-#hud-6a #hud6a-ai-bar button:is(#hud6a-autobattle-btn,#hud6a-auto-turn).is-active {
+#hud-6a #hud6a-ai-bar #hud6a-autobattle-btn.is-active {
   background: #71662fcc !important;
+  color: #ffe195 !important;
+  opacity: 1;
+}
+#hud-6a #hud6a-ai-bar #hud6a-auto-turn.is-active {
+  background: transparent !important;
+  border: 1px solid rgba(255, 225, 149, 0.72) !important;
   color: #ffe195 !important;
   opacity: 1;
 }
@@ -22303,7 +22314,7 @@ button, select {
   background: currentColor;
 }
 #hud-6a #hud6a-ai-bar #hud6a-autobattle-btn { order: 4; min-width: 100px; }
-#hud-6a #hud6a-ai-bar #hud6a-auto-turn { order: 5; }
+#hud-6a #hud6a-ai-bar #hud6a-auto-turn { order: 5; margin-left: 5px; }
 #hud-6a #hud6a-ai-bar #hud6a-doctrine { order: 6; min-width: 100px; }
 #hud-6a #hud6a-ai-bar #hud6a-tempo { order: 7; font-size: 13px; }
 #hud-6a #hud6a-ai-bar #hud6a-lang { order: 8; }

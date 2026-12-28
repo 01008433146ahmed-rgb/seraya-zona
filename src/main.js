@@ -508,6 +508,7 @@ export class GameLoop {
       onZoomCamera: (factor, opts) => this.zoomCameraStep(factor, opts),
       onToggleImmersionCam: () => this.toggleImmersionCamMode(),
       onSelectAssaultWeapon: (mode) => this.setAssaultWeaponMode(mode),
+      onWeaponSlotHover: (mode) => this.setHoveredWeaponSlot(mode),
       onSquadClassSlot: (slotNum, actionId, slotId) => this.triggerSquadClassSlot(slotNum, actionId, slotId),
       onAssaultKnifeCut: () => this.armAssaultKnifeMode(),
       onAssaultOverwatch: () => this.activateAssaultOverwatch(),
@@ -7383,6 +7384,7 @@ export class GameLoop {
       this.uiState.weaponSelectActive = false;
       this.uiState.weaponExplicitUid = null;
       this.uiState.weaponExplicitSlot = null;
+      this.uiState.hoveredWeaponSlot = null;
       if (u.uid !== prevSelId) this.uiState.classSubMode = null;
     }
     // Release any lingering post-shot camera hold immediately when switching to another squad
@@ -7604,6 +7606,10 @@ export class GameLoop {
     setActionMode(this.state, 'normal');
     this.uiState.guideOnDemand = false;
     this.uiState.hoverAttackRangeGrid = null;
+    this.uiState.hoveredWeaponSlot = null;
+    this.uiState.weaponExplicitUid = null;
+    this.uiState.weaponExplicitSlot = null;
+    this.uiState.weaponSelectActive = false;
     this.uiState.abilityZone = null;
     this._checkBridgeheadOperationStage();
     this._recomputeHighlights();
@@ -7626,6 +7632,13 @@ export class GameLoop {
   _canUseHq(supportId) {
     if (!this.state || this.state.activeTeam !== 'player' || this.state.over) return false;
     return canIssueHommHqOrder(this.state, supportId, this._tactState);
+  }
+
+  setHoveredWeaponSlot(mode) {
+    if (!this.uiState) return;
+    const next = (mode === 'mg' || mode === 'grenade' || mode === 'rpg') ? mode : null;
+    if (this.uiState.hoveredWeaponSlot === next) return;
+    this.uiState.hoveredWeaponSlot = next;
   }
 
   triggerSectorSatellitePulse(order = null) {
