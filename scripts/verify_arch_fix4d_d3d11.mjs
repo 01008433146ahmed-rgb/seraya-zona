@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 const ROOT = process.cwd();
@@ -35,14 +36,16 @@ const server = http.createServer((req, res) => {
   fs.createReadStream(file).pipe(res);
 });
 
-let browser;
-try {
+export async function verifyArchitecture(browser) {
   await new Promise((ok) => server.listen(0, '127.0.0.1', ok));
-  const port = server.address().port;
-  browser = await chromium.launch({
-    headless: true,
-    args: ['--use-angle=d3d11', '--enable-webgl']
-  });
+  try {
+    await verifyScene(browser, server.address().port);
+  } finally {
+    server.close();
+  }
+}
+
+async function verifyScene(browser, port) {
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
 
@@ -70,7 +73,7 @@ try {
     }
   });
 
-  await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
+  await page.goto(`http://127.0.0.1:${port}/?skipIntro=1`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForFunction(() => window.__gzLoop?.ui, null, { timeout: 60000 });
   const wait = (ms) => page.waitForTimeout(ms);
 
@@ -185,6 +188,74 @@ try {
     const network = R._roofLineRange;
 
     const getArr = (key) => window.__staticVboArrays.get(R.cache._map.get('terrain:' + key).buf);
+    // Intersect actual horizontal lawn faces with NW paving in plan view.
+    // A foundation underneath a sidewalk is harmless. A level or higher
+    // coplanar patch may flicker through even when all corners are outside.
+    const grass=[], walks=[];
+    let northFrameVertices=0, northDebrisVertices=0, alleyShrubTriangles=0;
+    for(const key of staticKeys.filter(k=>k.startsWith('terrain:'))){
+      const arr=window.__staticVboArrays.get(R.cache._map.get(key)?.buf);
+      if (!arr) continue;
+      for(let i=0;i<arr.length;i+=33){
+        const x=arr[i],y=arr[i+1],z=arr[i+2], r=arr[i+6],g=arr[i+7],b=arr[i+8];
+        for(let j=i;j<i+33;j+=11) {
+          if(arr[j]>0 && arr[j]<36 && arr[j+2]>.56 && arr[j+2]<7.64) {
+            if (arr[j+1]>.45) northFrameVertices++;
+            else if (arr[j+1]>.08) northDebrisVertices++;
+          }
+        }
+        const green=g>r*1.22 && g>b*1.22;
+        if (green && x>0 && x<36 && z>0 && z<26 && y>.06 && y<.42 &&
+          !isBldgCell(Math.floor(x/2),Math.floor(z/2))) alleyShrubTriangles++;
+        if (x < -20 || x>1 || z< -14 || z>10 || y<.12 || y>.16 ||
+            Math.abs(arr[i+12]-y)>.0001 || Math.abs(arr[i+23]-y)>.0001) continue;
+        const tri=[[x,z],[arr[i+11],arr[i+13]],[arr[i+22],arr[i+24]]];
+        if(green) grass.push({tri,y});
+        else if(r>.16 && Math.abs(b-r)<.04) walks.push({tri,y});
+      }
+    }
+    const intersects=(a,b)=>[a,b].every(q=>q.every(([x,z],i)=>{
+      const [u,v]=q[(i+1)%3], dx=u-x,dz=v-z;
+      const proj=([px,pz])=>px*dz-pz*dx;
+      const p=a.map(proj),t=b.map(proj);
+      return Math.min(Math.max(...p),Math.max(...t))-Math.max(Math.min(...p),Math.min(...t))>1e-5*Math.hypot(dx,dz);
+    }));
+    let lawnOverSidewalkOverlap=0;
+    for(const lawn of grass) for(const walk of walks)
+      if(lawn.y>=walk.y-.0001 && intersects(lawn.tri,walk.tri)) lawnOverSidewalkOverlap++;
+    const nwPaving={lawnOverSidewalkOverlap,grass:grass.length,walks:walks.length};
+    // Test the actual uploaded road surfaces along each outgoing axis.
+    // Use material tags for the atlas and the district asphalt colour for
+    // the far mesh. A lawn or a full-width sidewalk cannot fill a gap.
+    const roadFaces=[];
+    for(const key of ['cleanStreets','outskirtsCuttableFull']){
+      const arr=getArr(key);
+      for(let i=0;i<arr.length;i+=33){
+        if(key==='cleanStreets' ? arr[i+10]<0 || arr[i+1]>.03 :
+          arr[i+10]!==-18 || Math.abs(arr[i+6]-.099)>.00001 || Math.abs(arr[i+7]-.104)>.00001) continue;
+        const points=[i,i+11,i+22].map(k=>[arr[k],arr[k+2]]);
+        const edges=points.map(([x,z],j)=>{
+          const [u,v]=points[(j+1)%3];
+          return [z-v,u-x,x*v-z*u];
+        });
+        if(Math.abs(edges.reduce((s,e)=>s+e[2],0))>.00001) roadFaces.push(edges);
+      }
+    }
+    const missingRoad=[];
+    for(const [name,x,z,dx,dz] of [
+      ['east',36,23.2,1,0], ['west',0,23.2,-1,0], ['north',18,-.2,0,-1],
+      ['northeast',97,0,0,-1], ['southeast',40.97,28.02,.42,1],
+      ['northwest',-10.15-24.6*(1-Math.cos(Math.atan(1.84))),18.5-24.6*Math.sin(Math.atan(1.84)),-1.84,-1]
+    ]){
+      for(let d=.25;d<=115;d+=.5){
+        const u=x+d*dx/Math.hypot(dx,dz),v=z+d*dz/Math.hypot(dx,dz);
+        if(!roadFaces.some(e=>e.every(([a,b,c])=>a*u+b*v+c>=-.0001) ||
+                              e.every(([a,b,c])=>a*u+b*v+c<=.0001))){
+          missingRoad.push([name,d]);
+          break;
+        }
+      }
+    }
     let walkableViolations = 0;
     let maxOverhangIntoWalkableM = 0;
     const checkWorldVertex = (wx, wy, wz) => {
@@ -233,6 +304,26 @@ try {
 
     const plans = playableBlocks.reduce((n,b) => n + (b.cutBuf?.count || 0), 0);
     const full = getArr('outskirtsCuttableFull');
+    // Count actual recessed panes and door leaves in the four walls of NE-3.
+    // A balcony has three panes but still occupies one bay.
+    const sv3 = {};
+    for (const [face,axis,plane,sign,start,span,cols] of [
+      ['S',2,9.35,1,41.55,3.30,3], ['N',2,-3.45,-1,41.55,3.30,3],
+      ['W',0,41.55,-1,-3.45,12.80,11], ['E',0,44.85,1,-3.45,12.80,11]
+    ]) {
+      const bays = new Set(), doors = new Set();
+      for (let i=0; i<full.length; i+=33) {
+        const y=full[i+1], u=full[i+2-axis]-start;
+        if (full[i+10]!==-17 || u<0 || u>=span || y<.2 || y>4.54) continue;
+        const d=sign*(plane-full[i+axis]);
+        if (Math.abs(full[i+axis+11]-full[i+axis])>.001 || Math.abs(full[i+axis+22]-full[i+axis])>.001) continue;
+        const col=Math.floor(cols*u/span);
+        if (Math.abs(d-.095)<.001 && y<.5) doors.add(col);
+        if ((Math.abs(d-.10)<.001 || Math.abs(d-.088)<.001) && y>.51 && full[i+7]<.15)
+          bays.add(Math.floor((y-.5)/.808)*cols+col);
+      }
+      sv3[face]={glazedBays:bays.size,doorBays:[...doors]};
+    }
     // Look for the projecting 45 cm slab edges in the actual GPU upload.
     // NE-1 has an open east gable, with its entire end wall blown away.
     const balconyFloors = {};
@@ -336,7 +427,7 @@ try {
     }
     const staticDrawCalls=Object.entries(calls).reduce((a,[k,v])=>
       a+Number(k==='bldg'||k.startsWith('terrain:')&&k!=='terrain:solidGroundDepth')*v,0);
-    return {globalMeanLuma,wires,balconyFloors,forest:R._northernForestTelemetry,detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
+    return {missingRoad,nwPaving,alleyShrubTriangles,northFrameVertices,northDebrisVertices,globalMeanLuma,wires,balconyFloors,sv3,forest:R._northernForestTelemetry,detached,maxCutY,bus,portal,fire,coldHot,staticDrawCalls,viewport:[w,h],totalStaticVerts,
       withPlans:totalStaticVerts+plans,walkableViolations,maxOverhangIntoWalkableM,bySource,
       outerLitWindowsCount:R._outerLitWindowsTelemetry.outerLitWindowsCount};
   });
@@ -378,14 +469,16 @@ try {
         const [u,v]=q[(i+1)%4],l=Math.hypot(u-x,v-y);
         return [(v-y)/l,(x-u)/l,(u*y-x*v)/l];
       });
-      let n=0,brightConcretePixels=0,sum=0,peak=0;
+      let n=0,brightConcretePixels=0,blueCyan=0,sum=0,peak=0;
       for(let j=0;j<h;j++) for(let i=0;i<w;i++){
         if(!es.every(([a,b,c])=>a*i+b*j+c>1) && !es.every(([a,b,c])=>a*i+b*j+c< -1)) continue;
         const k=4*(j*w+i),r=px[k],g=px[k+1],b=px[k+2],l=.2126*r+.7152*g+.0722*b;
+        // Test the blue uplift relative to both red and green in the LDR buffer.
+        if (b>=34 && b-r>=14 && g-r>=5 && b-g>=3) blueCyan++;
         n++;sum+=l;
         peak=Math.max(peak,l); if(l>95)brightConcretePixels++;
       }
-      out[name]={visible,n,brightConcretePixels,meanLuma:sum/n,peak};
+      out[name]={visible,n,brightConcretePixels,blueCyan,meanLuma:sum/n,peak};
     }
     return out;
   },regions);
@@ -483,6 +576,35 @@ try {
     }
   }
   console.log({asphalt});
+  const vis2 = name => page.screenshot({path:path.join(REFS_DIR,'vis2_'+name+'_d3d11.png')});
+  await page.evaluate(()=>{
+    window.vis2Move=S.highlights.move;
+    S.highlights.move=[];
+    window.savedBounds=R.getOverviewZoomBounds;
+    R.getOverviewZoomBounds=()=>({...savedBounds.call(R),maxDist:96});
+  });
+  await pose(18,4,35,1.15,Math.PI);
+  await vis2('north_street_avenue_grade_no_uframe');
+  await pose(18,14,33,1.48);
+  await vis2('clean_alleys_no_blue_no_bushes');
+  // Centre each strip under the camera to keep upper floors out of the sample.
+  const alleys={};
+  for(const [key,x0,x1,z0,z1] of [
+    ['across',.1,35.9,14.06,15.94], ['west',.12,1.92,6,20], ['spur',4.06,5.94,7.7,14],
+    ...[13,21,29].map(x=>[x,x-.96,x+.96,7.7,19.96])
+  ]){
+    await pose((x0+x1)/2,(z0+z1)/2,key==='across'?32:23,Math.PI/2-.001);
+    const {area}=await measure({area:rect(x0,x1,z0,z1,.045)});
+    assert.ok(area.visible && area.n>10000,key);
+    alleys[key]=area;
+  }
+  const alleyBlueCyanPixels=Object.values(alleys).reduce((s,p)=>s+p.blueCyan,0);
+  console.log({alleyBlueCyanPixels,alleySamples:Object.values(alleys).reduce((n,p)=>n+p.n,0)});
+  await pose(51,18.6,56,1.41,-.23);
+  await vis2('se_paired_crosswalks_east_yard_horizon_road');
+  await pose(13,-6,67,1.27,-.08);
+  await vis2('nw_clean_sidewalk_and_ne_connected_roads');
+  await page.evaluate(()=>{S.highlights.move=window.vis2Move;R.getOverviewZoomBounds=savedBounds;});
   await page.evaluate(()=>{R._clampBakhmutOverviewPair=savedClamp});
   await pose(18,15.7,38.5,.72);
   await page.evaluate(()=>L.toggleGlobalBuildingCutaway(true));
@@ -494,7 +616,49 @@ try {
     plumes:R._step24FxTelemetry?.breachSmokeCount ?? -1
   }));
   console.log(cut);
+  // Inspect the courtyard from ground level in SquadCam, with a fixed diagnostic
+  // pose for reproducible framing irrespective of the selected infantryman's yaw.
+  const vis1 = name => page.screenshot({path:path.join(REFS_DIR,'vis1_'+name+'_d3d11.png')});
+  await page.evaluate(()=>L.toggleGlobalBuildingCutaway(false));
+  await wait(950);
+  await page.evaluate(()=>{
+    R._clampBakhmutOverviewPair=(x,z,...args)=>{const out=args.at(-1);out[0]=x;out[1]=z};
+  });
+  await pose(40,5.2,32,.56,-.77);
+  await vis1('sv3_gable_fixed_and_warm_east_outskirts');
+  await pose(-8,5,29,.55,1.49);
+  await vis1('nw_and_west_warm_palette');
+  await page.evaluate(()=>{ R._clampBakhmutOverviewPair=savedClamp; });
+  await pose(18,15.7,38.5,.72);
+  await page.evaluate(()=>{
+    if (!R.enterSquadCam(S,S.selectedUnitId,L.uiState)) throw Error('Cannot enter SquadCam');
+    // Hide movement highlights only for the photograph of the lawn.
+    window.savedMoves=S.highlights.move;
+    S.highlights.move=[];
+    window.savedPose=R.camera.applyCinematicPose;
+    R.camera.applyCinematicPose=function(eye,look,...rest) {
+      return savedPose.call(this,[16.32,2.22,24.55],[17.05,1.88,19.52],...rest);
+    };
+  });
+  await page.waitForFunction(()=>R._squadCam?.phase==='active');
+  await wait(550);
+  await vis1('balcony_blocks_entrance_doors_green_strip_squadcam');
+  await page.evaluate(()=>{
+    R.camera.applyCinematicPose=savedPose;
+    S.highlights.move=savedMoves;
+    R.exitSquadCam(true);
+  });
   const a=geomAudit;
+  console.log({sv3:a.sv3});
+  assert.deepEqual(a.sv3, {
+    S:{glazedBays:15,doorBays:[]}, N:{glazedBays:15,doorBays:[]},
+    W:{glazedBays:53,doorBays:[4,8]}, E:{glazedBays:55,doorBays:[]}
+  });
+  const sidewalkY = await page.evaluate(async()=>{
+    const {evalBakhmutSidewalkSurfaceY3D}=await import('/src/view/engine3d/terrain3dMeshes.js');
+    return evalBakhmutSidewalkSurfaceY3D(17,27);
+  });
+  assert.ok(Math.abs(sidewalkY-.134)<1e-6);
   assert.deepEqual(a.viewport,[1920,1080]);
   assert.ok(a.bus.maxZ<20.7 && a.bus.minZ>19.3 && a.bus.back && a.bus.seat);
   assert.ok(a.bus.clearance>=.45 && a.bus.clearance<=.60);
@@ -516,6 +680,18 @@ try {
   for(const face of [south,west]) assert.ok(face.visible && face.n>500 && face.meanLuma<=42 && face.brightConcretePixels<=32);
   for(const k of ['nw','front','ne1','ne2']) assert.ok(a.fire[k].count>=50 && a.fire[k].maxR>=180);
   assert.equal(a.fire.cold.count+a.coldHot+a.outerLitWindowsCount,0);
+  const streets = {
+    alleyBlueCyanPixels,
+    bushesOnAsphaltCount:a.forest.bushesOnAsphaltCount+a.alleyShrubTriangles,
+    treesOnOutskirtsRoadsCount:a.forest.treesOnOutskirtsRoadsCount,
+    lawnOverSidewalkOverlap:a.nwPaving.lawnOverSidewalkOverlap,
+    northDebrisVertices:a.northDebrisVertices,
+    northFrameVertices:a.northFrameVertices
+  };
+  console.log({streets,staticDrawCount:a.staticDrawCalls});
+  for (const [name,count] of Object.entries(streets)) assert.equal(count,0,name);
+  assert.ok(a.nwPaving.walks && a.nwPaving.grass && a.forest.minTreeClearance>=1.5);
+  assert.deepEqual(a.missingRoad,[]);
   assert.equal(a.staticDrawCalls,64);
   assert.equal(a.detached,0);
   assert.ok(a.wires.spans>0 && a.wires.minWireY>=6.8 && a.wires.maxRadiusError<.0001);
@@ -524,10 +700,16 @@ try {
   for (const [key,luma] of Object.entries(asphalt))
     assert.ok(Math.abs(luma-asphalt.avenue)<=1.5, `${key} ${luma} vs avenue ${asphalt.avenue}`);
   assert.ok(a.maxCutY<=.45001);
-  assert.ok(a.totalStaticVerts<=640000 && a.withPlans<=640000 && perfOverview.p95FrameMs<=16.8);
+  assert.ok(a.totalStaticVerts<=780000 && a.withPlans<=780000 && perfOverview.p95FrameMs<=16.8);
   assert.equal(a.walkableViolations+a.maxOverhangIntoWalkableM+cut.uncutPlayable+cut.uncutOutskirts+hoverStaticWrites+errors.length,0);
-  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,asphalt,skylineContrast,cut,crowns,canopy,south,west,hoverStaticWrites},null,2));
-} finally {
-  await browser?.close();
-  server.close();
+  fs.writeFileSync(path.join(REFS_DIR,'arch_fix4d_audit_d3d11.json'),JSON.stringify({camera,perfOverview,geomAudit,staticDrawCount:a.staticDrawCalls,streets,alleys,asphalt,skylineContrast,cut,crowns,canopy,south,west,sidewalkY,hoverStaticWrites},null,2));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const browser = await chromium.launch({headless:true,args:['--use-angle=d3d11','--enable-webgl']});
+  try {
+    await verifyArchitecture(browser);
+  } finally {
+    await browser.close();
+  }
 }

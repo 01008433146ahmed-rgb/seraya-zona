@@ -19,13 +19,14 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
   // intra-quarter passages & NW T-junction, ribbed tank track cleats (`ТНК-1`, `ТНК-2`), and BTR lug treads (ZERO new sampler2D!).
   ctx.lineCap = 'round';
   // 1) Paired longitudinal automobile tire wear ruts along all 4 avenue lanes (`5..10` luma contrast, no bright stripes)
-  const laneCentersZ = [21.38, 22.76, 24.36, 25.18];
+  const laneCentersZ = [21.38, 22.76, 24.36, 25.18, 2.32, 5.88];
   for (let li = 0; li < laneCentersZ.length; li++) {
     const lz = laneCentersZ[li];
     const halfG = 0.74;
     for (const side of [-1, 1]) {
       const rz = lz + side * halfG;
-      for (let x = xMin; x < xMax; x += 2.2) {
+      const north = li >= 4;
+      for (let x = north ? 1.8 : xMin; x < (north ? 35 : xMax); x += 2.2) {
         const n = noise(Math.round((x + 40) * 5), li * 17 + (side > 0 ? 9 : 3), 741);
         const segW = 1.92 + n * 0.26;
         // Dark-oily rubber compaction core + dusty-ash shoulder polish
@@ -108,17 +109,6 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
   drawPairedTireArc(-14.35, 18.20, 4.10, 0.04, Math.PI * 0.47, 0.72, 1.05); // NW street T-junction west turn
   drawPairedTireArc( -5.95, 18.20, 4.10, Math.PI * 0.53, Math.PI * 0.96, 0.72, 1.05); // NW street T-junction east turn
 
-  for (const corrX of [13.0, 21.0]) {
-    for (const side of [-1, 1]) {
-      const rx = corrX + side * 0.64;
-      ctx.fillStyle = 'rgba(18, 20, 24, 0.17)';
-      ctx.fillRect(rx - 0.095, 14.35, 0.19, 5.55);
-      ctx.fillStyle = 'rgba(124, 122, 116, 0.09)';
-      ctx.fillRect(rx - 0.13, 14.35, 0.035, 5.55);
-      ctx.fillRect(rx + 0.095, 14.35, 0.035, 5.55);
-    }
-  }
-
   // 3) Ribbed Caterpillar Tank Track Imprints (`ТНК-1` at (13.0, 25.0) & `ТНК-2` at (21.0, 25.0)) and Wheeled BTR Tread (`БТР` at (5.0, 25.0)):
   //    Strictly rectangular transverse track-shoe bars & dual-block tire lugs (`5..12` luma contrast, ZERO arrows or V-chevrons!).
   const drawPolylineTracks = (pts, halfGauge, beltW, isTank) => {
@@ -184,7 +174,7 @@ export function paintWornBoulevard3D(ctx,xMin,xMax,noise,roads) {
 export function paintJunctions3D(ctx, noise, roads) {
   ctx.save();
   const stripe = (x,z,w,h,i) => {
-    ctx.fillStyle='rgba(145,147,151,.86)';
+    ctx.fillStyle='rgba(156,149,136,.86)';
     ctx.fillRect(x,z,w,h);
     for (let j=0;j<8;j++) {
       ctx.fillStyle='rgba(58,56,53,.44)';
@@ -193,7 +183,8 @@ export function paintJunctions3D(ctx, noise, roads) {
   };
   for (let i=0;i<4;i++) stripe(28.43+i*.415,18.58,.255,1.36,i);
   for (let i=0;i<4;i++) stripe(.05+i*.45,18.58,.26,1.36,4+i);
-  for (const [x,n] of [[-1.15,8],[29,12],[47.8,8]]) {
+  for (const x of roads.crossings) {
+    const n=x===29 ? 12 : 8;
     for (let i=0;i<n;i++) stripe(x-.86,20.80+i*.624,1.72,.30,10+i);
   }
   const mouth = (x,z,angle,approach) => {
@@ -201,8 +192,7 @@ export function paintJunctions3D(ctx, noise, roads) {
     ctx.translate(x,z);
     ctx.rotate(angle);
     for (let i=0;i<10;i++) stripe((i-4.5)*.624-.15,-.86,.30,1.72,30+i);
-    // Stop bar sits across the right-hand incoming lane and meets the axial centerline cleanly at x = 0.
-    stripe(approach<0 ? -2.91 : 0.0,approach*1.20-.068,2.91,.136,45);
+    if (approach<0) stripe(-2.91,-1.268,2.91,.136,45);
     ctx.restore();
   };
   const {seX,seGrade,seWidth,nwFrameAtZ,nwEndZ} = roads;
@@ -219,6 +209,21 @@ export function paintJunctions3D(ctx, noise, roads) {
     for (const [x,z] of points) ctx.lineTo(x,z);
     ctx.stroke();
   };
+  let northDashes=0;
+  // Same worn paint, with clear gaps at the four side lanes and gate.
+  for (const [l,r] of [[1.98,4.18],[5.82,12.14],[13.86,15.63],[21.86,28.14],[29.86,38.8]]) {
+    const n=Math.max(1,Math.round((r-l)/3.1));
+    for (let i=0;i<n;i++) {
+      const w=Math.min(1.45,(r-l)/n*.73);
+      northDashes++;
+      stripe(l+(i+.5)*(r-l)/n-w/2,4.04,w,.105,60+i);
+    }
+  }
+  for (const [l,r] of [[.68,15.42],[20.58,39.65]]) stroke([[l,.78],[r,.78]],.075);
+  for (const [l,r] of [[2.05,3.95],[6,12],[14,20],[22,28],[30,39.65]]) stroke([[l,7.41],[r,7.41]],.075);
+  // Continuous east shoulder. The shader repeats this straight run beyond the atlas.
+  stroke([[37.35,20.93],[46.69,20.93]],.09);
+  stroke([[48.91,20.93],[74,20.93]],.09);
   ctx.save();
   ctx.translate(seMid,seZ);
   ctx.rotate(-seAngle);
@@ -240,6 +245,7 @@ export function paintJunctions3D(ctx, noise, roads) {
   stroke(right.filter(([,z])=>z<=4.2),.085);
   stroke([[-8.2,7.78],[-.25,7.78]],.096,[1.15,1.35]);
   ctx.restore();
+  return northDashes;
 }
 
 // Procedural material atlas
@@ -552,7 +558,7 @@ function buildMaterialTextures512() {
       const streakMicro = tileNoise(u * 14.0, v, 16, 547);
       const wearAlpha = clamp01(
         0.42 + (fineRivulet - 0.5) * 1.19 + (streakMicro - 0.5) * 0.41 +
-        Math.max(0, streakMicro - 0.62) * (0.6 + waterStain) +
+        (drip - .5) * .38 + Math.max(0, streakMicro - .62) * (.6 + waterStain) +
         (pit - 0.5) * 0.35 + waterStain * 0.54 + rustRunoff * 0.67 +
         (isJoint ? 0.16 : 0.0)
       );

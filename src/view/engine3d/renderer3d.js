@@ -39,11 +39,11 @@ import { VfxSystem3D } from './vfx3d.js';
 import { COMPACT_SOLDIER_METRICS, UNIFIED_SOLDIER_SCALE, SOLDIER_HEAD_GEO_META, MeshBuilder3D, MeshGpuCache, RigNode3D, UnitRig3D, VERTEX_FLOATS, VERTEX_STRIDE, buildCrowMeshes3D, buildCraterRimMesh3D, buildFacadeBreachMesh3D, shadeCol } from './meshBuilder.js';
 import {
   buildBattlefieldTerrain3D, PANEL_ATTIC_H, PANEL_WALL_H,
-  panelConcrete1464, emitPanelBay1464, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
+  panelConcrete1464, emitPanelBay1464, emitPanelVerge, addPanelRoofRolls, addPanelRoofMast, addPanelRoofBox,
   emitBurntSovietWreck3D, emitOchrePlinthWeathering3D,
   addPanelBreach3D, addRuinBowl3D, addEastRuinSection3D, NW_BURN, emitRoofBurn3D, emitCourtFacades3D, brokenPanel, weatherRuin3D, paintPanelStencil3D, addFracturedHollowSlab3D, addSteppedBrickRoomDepth3D,
   addJaggedWallCrown3D, addIrregularSlabShard3D, addScallopedRubbleMound3D, emitOutskirtsArchitecturalBreach3D,
-  archFireMat, emitDeepEmberCrevice3D, emitSootPlumeFan3D, emitBreachRebarRod3D, emitStepped1464BreachEdge3D,
+  archFireMat, emitDeepEmberCrevice3D, emitSootPlumeFan3D, emitBreachRebarRod3D,
   addTornBitumenRoofEdge3D, addCoarse3DRubbleCone3D, addStreetDustBed3D,
   clampMbRangeXZ, emitNorthernFrontlineForest3D,
   emitBusShelter3D, emitSouthStreetscape3D, emitStreetNetwork3D, emitCityTrafficLights3D,
@@ -4411,6 +4411,14 @@ export class Renderer3D {
     actx.setTransform(sx, 0, 0, sz, -minWorldX * sx, -minWorldZ * sz);
     actx.lineJoin = 'round';
     actx.lineCap = 'round';
+    // The interior quarter uses the asphalt tile directly. Keep the legacy
+    // impact, repair, lane and gutter layers south of the building fronts.
+    if (isFullUrban) {
+      actx.save();
+      actx.beginPath();
+      actx.rect(minWorldX, southStartGy*S, spanX, maxWorldZ-southStartGy*S);
+      actx.clip();
+    }
 
     // 1b. Longitudinal Asphalt Paving Lanes & Subtle Wheel-Track Polish across full depth (South Avenue + N-S corridors + Northern Enemy Boulevard)
     for (let hi = 0; hi < halfLaneStrips.length; hi++) {
@@ -4565,50 +4573,10 @@ export class Renderer3D {
       return true;
     };
 
-    const evalCorridorOpenBandAtZ = (corr, wz) => {
-      const gy = clamp(Math.floor(wz / S), 0, H - 1);
-      let bestStart = -1, bestEnd = -1, curStart = -1;
-      for (let gx = corr.minGx; gx <= corr.maxGx; gx++) {
-        if (!isHardBlockCell(gx, gy) && !isCourtyardCell(gx, gy)) {
-          if (curStart < 0) curStart = gx;
-          if (bestStart < 0 || (gx - curStart) > (bestEnd - bestStart)) {
-            bestStart = curStart;
-            bestEnd = gx;
-          }
-        } else {
-          curStart = -1;
-        }
-      }
-      if (bestStart < 0) return null;
-      let minWx = bestStart * S;
-      let maxWx = (bestEnd + 1) * S;
-      const swW = evalCellSidewalk(bestStart, gy, 0.05, S * 0.5) + 0.05;
-      const swE = evalCellSidewalk(bestEnd, gy, S - 0.05, S * 0.5) + 0.05;
-      if (swW > 0) minWx += swW;
-      if (swE > 0) maxWx -= swE;
-      if (maxWx - minWx < 0.75) return null;
-      return { minWx, maxWx, centerWx: (minWx + maxWx) * 0.5 };
-    };
-
     // Physical openings between kerbs. Damaged building cells cannot
     // expand a side street across the two lanes opposite the east ruin.
     const aveMouthSpans = [[-14.6,-5.9],[0,2],[12,14],[20,22],[28,30],[35.95,46.36]];
     const isAtAveIntersectionMouth = (wx, pad = 0.42) => aveMouthSpans.some(([a, b]) => wx >= a - pad && wx <= b + pad);
-
-    const isNearNsCorridorCenter = (wx, wz, padM = 1.15) => {
-      for (let i = 0; i < nsCorridors.length; i++) {
-        const band = evalCorridorOpenBandAtZ(nsCorridors[i], wz);
-        if (band && wx >= band.minWx - padM && wx <= band.maxWx + padM) return true;
-      }
-      return false;
-    };
-    const isNearEwCorridorCenter = (wz, padM = 1.10) => {
-      for (let i = 0; i < ewCorridors.length; i++) {
-        const r = ewCorridors[i];
-        if (wz >= r.minWz - padM && r.maxWz + padM >= wz) return true;
-      }
-      return false;
-    };
 
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
@@ -4659,160 +4627,6 @@ export class Renderer3D {
         }
         if (laneSouthZ < mapH - 0.85) {
           drawWornPaintBar(dx, laneSouthZ - 0.049, 1.45, 0.098, 697, 0.20);
-        }
-      }
-
-      const drawNsStreetZebraAndStop = (band, zebraZ, stopLineOffsetZ, salt, stripes = 0) => {
-        if (!band) return false;
-        const clearHalf = Math.max(0.54, (band.maxWx - band.minWx) * 0.5 - 0.20);
-        const cx = band.centerWx;
-        let anyBar = false;
-        const barWidth = stripes ? 0.43 : 0.27;
-        const pitch = stripes > 1 ? (2 * clearHalf - barWidth) / (stripes - 1) : 0.57;
-        for (let bx = cx - clearHalf; bx + barWidth <= cx + clearHalf + 0.03; bx += pitch) {
-          if (drawWornPaintBar(bx, zebraZ, barWidth, 1.45, salt + Math.round(bx * 7), 0.20)) {
-            anyBar = true;
-          }
-        }
-        const stopZ = zebraZ + stopLineOffsetZ;
-        drawWornPaintBar(cx - clearHalf, stopZ, clearHalf * 2.0, 0.11, salt + 37, 0.20);
-        if (anyBar) sideStreetMouthZebraCount++;
-        return anyBar;
-      };
-
-      const drawEwStreetZebraAndStop = (minZ, maxZ, centerZ, zebraX, stopLineOffsetX, salt) => {
-        const clearHalf = Math.max(0.62, Math.min(2.05, (maxZ - minZ) * 0.5 - 0.26));
-        let anyBar = false;
-        for (let bz = centerZ - clearHalf; bz + 0.27 <= centerZ + clearHalf + 0.03; bz += 0.57) {
-          if (drawWornPaintBar(zebraX, bz, 1.45, 0.27, salt + Math.round(bz * 7), 0.20)) {
-            anyBar = true;
-          }
-        }
-        const stopX = zebraX + stopLineOffsetX;
-        drawWornPaintBar(stopX, centerZ - clearHalf, 0.11, clearHalf * 2.0, salt + 41, 0.20);
-        if (anyBar) sideStreetMouthZebraCount++;
-        return anyBar;
-      };
-
-      // (2d) N-S Corridors: on Bakhmut (`isFullUrban`), keep ONLY the southern mouth crossings (`y >= 8`) & clean axial dashed centerlines
-      //      (ZERO superfluous crosswalk ladders in `y = 0..7` internal passages or along the northern PO-2 street!).
-      var nsCenterlineDashes = [];
-      for (let ci = 0; ci < nsCorridors.length; ci++) {
-        const corr = nsCorridors[ci];
-        const zebraExclusionZ = [];
-        const isWideCrossStreet = (corr.cellsWide || 1) >= 2;
-        const isAlley2 = !isWideCrossStreet && corr.minGx >= 9 && corr.maxGx <= 11;
-
-        const southMouthZ = southStartGy * S - 1.66;
-        if (isFullUrban && (corr.minGx === 14 || corr.minGx === 0)) {
-          // Paint this crossing after the flush sidewalk decals via `paintJunctions3D`.
-          zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
-        } else if (isWideCrossStreet && !isFullUrban) {
-          const southBand = evalCorridorOpenBandAtZ(corr, southMouthZ + 0.72);
-          if (drawNsStreetZebraAndStop(southBand, southMouthZ, -0.38, 733 + ci * 19, corr.cellsWide === 3 ? 5 : 0)) {
-            zebraExclusionZ.push([southMouthZ - 0.55, southMouthZ + 1.62]);
-          }
-        }
-
-        if (!isFullUrban && (isWideCrossStreet || isAlley2)) {
-          const secondRowZebraZ = Math.max(northSpanMaxZ + 0.55, 5.0 * S + 0.62);
-          const midRowBand = evalCorridorOpenBandAtZ(corr, secondRowZebraZ + 0.72);
-          if (drawNsStreetZebraAndStop(midRowBand, secondRowZebraZ, isWideCrossStreet ? 1.66 : -0.34, 761 + ci * 23)) {
-            zebraExclusionZ.push([secondRowZebraZ - 0.52, secondRowZebraZ + 1.88]);
-          }
-        }
-
-        if (!isFullUrban && isWideCrossStreet) {
-          const northBlockMouthZ = northSpanMaxZ + 0.22;
-          const northBand = evalCorridorOpenBandAtZ(corr, northBlockMouthZ + 0.72);
-          if (northBlockMouthZ + 1.8 < 5.0 * S && drawNsStreetZebraAndStop(northBand, northBlockMouthZ, 1.68, 751 + ci * 23)) {
-            zebraExclusionZ.push([northBlockMouthZ - 0.20, northBlockMouthZ + 1.92]);
-          }
-        }
-
-        if (isWideCrossStreet || isFullUrban) {
-          for (let dz = Math.max(0.75, northSpanMinZ + 0.20); dz + 1.15 < southStartGy * S - 0.18; dz += 2.50) {
-            const midZ = dz + 0.575;
-            if (Math.abs(midZ - northCenterZ) < 0.78) continue;
-            if (isNearEwCorridorCenter(midZ, 0.42)) continue;
-            if (zebraExclusionZ.some(([a, b]) => (dz < b && dz + 1.15 > a))) continue;
-            const b0 = evalCorridorOpenBandAtZ(corr, dz + 0.15);
-            const b1 = evalCorridorOpenBandAtZ(corr, dz + 1.00);
-            if (!b0 || b1 == null) continue;
-            const cxLine = 0.5 * (b0.centerWx + b1.centerWx);
-            if (drawWornPaintBar(cxLine - 0.049, dz, 0.098, 1.15, 809 + ci * 17, 0.11, isWideCrossStreet ? 28 : 20)) {
-              nsCenterlineDashes.push({ ci, cx: +cxLine.toFixed(3), z0: +dz.toFixed(3), z1: +(dz + 1.15).toFixed(3) });
-            }
-          }
-        }
-      }
-      // Unified axial dashed centerline along the open left street `x = 0` (`wx = 0.98 m, wz = 1.4 .. 19.6 m`)
-      if (isFullUrban) {
-        for (let dz = 1.65; dz + 1.15 < southStartGy * S - 0.35; dz += 2.50) {
-          const midZ = dz + 0.575;
-          if (Math.abs(midZ - northCenterZ) < 0.78 || isNearEwCorridorCenter(midZ, 0.45)) continue;
-          drawWornPaintBar(0.95 - 0.049, dz, 0.098, 1.15, 823, 0.12, 20);
-        }
-      }
-
-      // (2e) Northern Enemy Boulevard: clean 0.098m axial dashed centerline (ZERO vertical crosswalk ladders in front of PO-2!)
-      {
-        const nZebExclX = [];
-        if (!isFullUrban) {
-          for (let ci = 0; ci < nsCorridors.length; ci++) {
-            const corr = nsCorridors[ci];
-            const bandN = evalCorridorOpenBandAtZ(corr, Math.min(mapH - 1.0, northSpanMaxZ + 0.6)) || corr;
-            if (bandN.minWx - 1.85 > 0.75) {
-              const xWest = bandN.minWx - 1.68;
-              if (drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xWest, -0.38, 829 + ci * 13)) {
-                nZebExclX.push([xWest - 0.55, xWest + 1.65]);
-              }
-            }
-            if (bandN.maxWx + 1.85 < mapW - 0.75) {
-              const xEast = bandN.maxWx + 0.22;
-              if (drawEwStreetZebraAndStop(northSpanMinZ, northSpanMaxZ, northCenterZ, xEast, 1.68, 853 + ci * 17)) {
-                nZebExclX.push([xEast - 0.22, xEast + 1.92]);
-              }
-            }
-          }
-        }
-        for (let dx = 0.90; dx + 1.15 < mapW - 0.90; dx += 2.50) {
-          const midX = dx + 0.575;
-          if (isNearNsCorridorCenter(midX, northCenterZ, 0.48)) continue;
-          if (nZebExclX.some(([a, b]) => (dx < b && dx + 1.15 > a))) continue;
-          drawWornPaintBar(dx, northCenterZ - 0.049, 1.15, 0.098, 877, 0.19);
-        }
-      }
-
-      // (2f) Mid E-W Cross-Street 0.098m centerline (ZERO internal vertical crosswalk ladders on Bakhmut!)
-      for (let ei = 0; ei < ewCorridors.length; ei++) {
-        const ew = ewCorridors[ei];
-        if (ew.minGy >= southStartGy || ew.maxWz <= northSpanMaxZ + 0.5) continue;
-        const cz = ew.centerWz;
-        const zebraExclusionX = [];
-        if (!isFullUrban) {
-          for (let ci = 0; ci < nsCorridors.length; ci++) {
-            const corr = nsCorridors[ci];
-            const bandM = evalCorridorOpenBandAtZ(corr, cz) || corr;
-            if (bandM.minWx - 1.75 > 0.75) {
-              const xWest = bandM.minWx - 1.66;
-              if (drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xWest, -0.36, 887 + ei * 31 + ci * 13)) {
-                zebraExclusionX.push([xWest - 0.52, xWest + 1.62]);
-              }
-            }
-            if (bandM.maxWx + 1.75 < mapW - 0.75) {
-              const xEast = bandM.maxWx + 0.22;
-              if (drawEwStreetZebraAndStop(ew.minWz, ew.maxWz, cz, xEast, 1.66, 907 + ei * 37 + ci * 17)) {
-                zebraExclusionX.push([xEast - 0.22, xEast + 1.90]);
-              }
-            }
-          }
-        }
-        for (let dx = 0.90; dx + 1.15 < mapW - 0.90; dx += 2.50) {
-          const midX = dx + 0.575;
-          if (isNearNsCorridorCenter(midX, cz, 0.45)) continue;
-          if (zebraExclusionX.some(([a, b]) => (dx < b && dx + 1.15 > a))) continue;
-          drawWornPaintBar(dx, cz - 0.049, 1.15, 0.098, 919 + ei * 19, 0.19);
         }
       }
     }
@@ -5339,7 +5153,7 @@ export class Renderer3D {
     }
 
     if (isFullUrban) {
-      // Continuous single-curb concrete sidewalks in front of facades (ZERO dirty-brown smear across crosswalks!).
+      actx.restore();
       paintWornBoulevard3D(actx,minWorldX,maxWorldX,hash2i,BAKHMUT_ROADS);
       for(const [z,dir] of [[20.64,1],[25.88,-1]]) {
         const dust=actx.createLinearGradient(0,z,0,z+dir*0.32);
@@ -5352,8 +5166,8 @@ export class Renderer3D {
       }
       // The two side gutters are flush here. Continue the paint to the physical curbs.
       drawSidewalkStrip(30,20,6,0.64,'S');
-      paintJunctions3D(actx,hash2i,BAKHMUT_ROADS);
-      sideStreetMouthZebraCount += 7;
+      northMarkingCount = paintJunctions3D(actx,hash2i,BAKHMUT_ROADS);
+      sideStreetMouthZebraCount = BAKHMUT_ROADS.crossings.length + 4;
     }
 
     const tUploadStart = performance.now();
@@ -5408,7 +5222,7 @@ export class Renderer3D {
       northMarkingCount,
       northMarkingCoverage: northMarkingCount > 0 ? +(northMarkingCount / Math.max(1, southMarkingCount + northMarkingCount)).toFixed(3) : 0,
       trackGrooveWorldPts,
-      nsCenterlineDashes: typeof nsCenterlineDashes !== 'undefined' ? nsCenterlineDashes : []
+      nsCenterlineDashes: []
     };
     return this._roadMegatexMeta;
   }
@@ -5879,7 +5693,7 @@ export class Renderer3D {
       }
       playerTanks.sort((a, b) => a.x - b.x);
     }
-    const aveZebraCentersX = isFullUrban ? [-1.15, 29, 47.8] : [0.2, mapW - 0.2];
+    const aveZebraCentersX = isFullUrban ? BAKHMUT_ROADS.crossings : [0.2, mapW - 0.2];
 
     const isClearOfSpawns = (cx, cz, minD = 1.45) => {
       if (Math.hypot(cx - hqWx, cz - hqWz) < minD) return false;
@@ -6083,8 +5897,6 @@ export class Renderer3D {
 
     if (isFullUrban) {
       const aveTopZ = southStartGy * S;
-      const midZ = (midCrossGy + 0.5) * S;
-      const cLeft = nsCorridors[0] || { centerWx: 6.0 };
       const cMid = nsCorridors.reduce((best, c) => (!best || Math.abs(c.centerWx - mapW * 0.5) < Math.abs(best.centerWx - mapW * 0.5)) ? c : best, null) || { centerWx: mapW * 0.5 };
       const cRight = nsCorridors[nsCorridors.length - 1] || { centerWx: mapW - 7.0 };
 
@@ -6111,7 +5923,6 @@ export class Renderer3D {
       // 2) Additional Frontline Impact Craters strictly on open street carriageways (clear of spawns, poles & all new building walls!)
       const potholeBands = [
         { zMin: aveTopZ + 2.85, zMax: aveTopZ + 3.65, xCenter: 3.35, xMax: 3.72, rad: 0.68, depth: 0.0096, offCellCenter: false },
-        { zMin: Math.max(northSpanMaxZ + 0.8, midZ - 0.8), zMax: Math.min(aveTopZ - 1.8, midZ + 0.8), xCenter: cMid.centerWx + 0.05, rad: 0.58, depth: 0.0092, offCellCenter: false },
         { zMin: aveTopZ + 2.15, zMax: aveTopZ + 3.50, xCenter: clamp(cRight.centerWx - 2.6, mapW - 9.0, mapW - 6.2), rad: 0.68, depth: 0.0096, offCellCenter: false }
       ];
 
@@ -7234,27 +7045,14 @@ export class Renderer3D {
         southCurbSpots.push([gx * S + 1.76, aveTopZ + 0.30]);
       }
     }
-    const northCurbSpots = [];
-    for (let gx = 1; gx < W - 1; gx++) {
-      if (isHardBldg(gx, firstBldgRow) && !isHardBldg(gx, firstBldgRow - 1)) {
-        northCurbSpots.push([gx * S + 0.24, northSpanMaxZ - 0.28]);
-        northCurbSpots.push([gx * S + 1.76, northSpanMaxZ - 0.28]);
-      }
-    }
-    for (const corr of nsCorridors) {
-      for (let gy = Math.max(1, firstBldgRow - 1); gy <= Math.min(H - 3, firstBldgRow + 2); gy++) {
-        northCurbSpots.push([corr.minWx + 0.24, gy * S + 0.26]);
-        northCurbSpots.push([corr.maxWx - 0.24, gy * S + 0.26]);
-      }
-    }
+    // Keep signs on the widened footways, behind the kerb returns.
+    const northCurbSpots = [6.6,11.4,14.6,19.4,22.6,27.4,30.6].map(x=>[x,8.15]);
 
-    // ── C. Place 4 Thin Dark Russian L-Arm Traffic Lights (2 South + 2 North; 2 tiny 1-2px standby dots) ──
+    // Keep signal arms on the avenue, clear of the north street.
     const trafficLightRecords = [];
     const tlSpecs = [
       { zone: 'south', targetX: corrLeft.maxWx + 0.36, armYaw: Math.PI, tiltDeg: 7.0, standbyMode: 'amber' },
       { zone: 'south', targetX: corrRight.minWx - 0.36, armYaw: 0.0, tiltDeg: 0.0, standbyMode: 'red' },
-      { zone: 'north', targetX: corrLeft.minWx - 0.34, armYaw: Math.PI * 0.5, tiltDeg: 8.2, standbyMode: 'amber' },
-      { zone: 'north', targetX: corrRight.maxWx + 0.34, armYaw: Math.PI * 0.5, tiltDeg: 0.0, standbyMode: 'off' }
     ];
     for (let ti = 0; ti < tlSpecs.length; ti++) {
       const sp = tlSpecs[ti];
@@ -22620,9 +22418,12 @@ export class Renderer3D {
     };
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-    // Collect peripheral doorway alcoves for 2-3 civilians (2-pass: prefer >=2 tiles from units, fallback >=1; ZERO animals!)
+    // On the panel map use the centres of the exterior sidewalks, including
+    // the refuge point. Other scenarios still use their own doorways.
+    const paths = state.scenarioId==='bakhmut' || state.scenarioId==='bakhmut_polygon'
+      ? BAKHMUT_ROADS.footpaths : null;
     const civCands = [];
-    for (let pass = 0; pass < 2 && civCands.length < 3; pass++) {
+    for (let pass = 0; !paths && pass < 2 && civCands.length < 3; pass++) {
       const minBldgCheb = pass === 0 ? 2 : 1;
       const minDoorCheb = pass === 0 ? 2 : 0;
       for (let bi = 0; bi < this._buildings.length; bi++) {
@@ -22649,7 +22450,7 @@ export class Renderer3D {
       }
     }
     civCands.sort((a, b) => b.score - a.score);
-    const wantCivs = Math.min(civCands.length, this._buildings.length >= 6 ? 3 : 2);
+    const wantCivs = paths?.length ?? Math.min(civCands.length, this._buildings.length >= 6 ? 3 : 2);
     const civTints = [
       [0.72, 0.76, 0.82],
       [0.78, 0.72, 0.66],
@@ -22657,25 +22458,25 @@ export class Renderer3D {
       [0.76, 0.68, 0.72]
     ];
     for (let ci = 0; ci < wantCivs; ci++) {
-      const { b, doorDir } = civCands[ci];
-      // Stand/sit in shaded doorway recess hugging the outer facade
-      const ax = b.wx + doorDir[0] * 0.94 - doorDir[1] * 0.24;
-      const az = b.wz + doorDir[1] * 0.94 + doorDir[0] * 0.24;
-      const bx = b.wx + doorDir[0] * 0.94 + doorDir[1] * 0.34;
-      const bz = b.wz + doorDir[1] * 0.94 - doorDir[0] * 0.34;
-      // Indoor doorway sanctuary strictly inside the building footprint
-      const hideX = b.wx + doorDir[0] * 0.16;
-      const hideZ = b.wz + doorDir[1] * 0.16;
+      let ax,az,bx,bz,hideX,hideZ,gx,gy,y;
+      if (paths) {
+        [ax,az,bx,bz,y] = paths[ci];
+        hideX=ax; hideZ=az;
+        gx=Math.floor(ax/TILE_WORLD_SIZE); gy=Math.floor(az/TILE_WORLD_SIZE);
+      } else {
+        const {b,doorDir:[dx,dz]}=civCands[ci];
+        ax=b.wx+dx*.94-dz*.24; az=b.wz+dz*.94+dx*.24;
+        bx=b.wx+dx*.94+dz*.34; bz=b.wz+dz*.94-dx*.34;
+        hideX=b.wx+dx*.16; hideZ=b.wz+dz*.16;
+        gx=b.gx+dx; gy=b.gy+dz; y=b.wy;
+      }
       const cCol = civTints[ci % civTints.length];
       this._streetLife.push({
         id: `civ_${ci}`,
         category: 'civilian',
         species: 'civilian',
         meshKey: 'prim:street_civilian',
-        gx: b.gx + doorDir[0],
-        gy: b.gy + doorDir[1],
-        x: ax,
-        y: b.wy,
+        gx, gy, x: ax, y, sidewalkY: paths ? y : undefined,
         z: az,
         ax,
         az,
@@ -22685,7 +22486,7 @@ export class Renderer3D {
         hideZ,
         targetX: bx,
         targetZ: bz,
-        yaw: Math.atan2(-doorDir[1], doorDir[0]),
+        yaw: Math.atan2(az-bz,bx-ax),
         state: 'idle_shade', // 'idle_shade' | 'short_step' | 'flee_indoors' | 'hidden'
         timerSec: 2.6 + ci * 1.4,
         speed: 0.42,
@@ -22848,7 +22649,7 @@ export class Renderer3D {
         const slDz = it.z - eyeSl[2];
         if (slDx * slDx + slDz * slDz > 625) continue; // >25m distant street-life LOD cull
       }
-      const gy = typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y;
+      const gy = it.sidewalkY ?? (typeof this._sampleGroundY === 'function' ? this._sampleGroundY(it.x, it.z) : it.y);
       if (this.camera?.frustum && !frustumIntersectsSphere(this.camera.frustum, it.x, gy + 0.45, it.z, 1.15)) continue;
       const sc = it.scale * it.visScale;
       const crouchY = it.state === 'idle_shade' ? sc * 0.86 : sc;
@@ -24952,6 +24753,13 @@ export class Renderer3D {
             }
             continue;
           }
+          // Legacy cover cells on the north street can retain the upper
+          // triangles of a broken slab. Keep player-built defences intact.
+          if (tGy===3 && (tType==='trench' || tType==='ruins') &&
+              !tileSt.hasBarricade && !tileSt.hasSandbags && !tileSt.breachedWall && maxRelY<.32) {
+            isObsMask[triIdx]=2;
+            continue;
+          }
           const isRuinsOrTrenchFull = tType === 'ruins' || tType === 'trench';
           const has3DCoverProp =
             isRuinsOrTrenchFull ||
@@ -25056,7 +24864,17 @@ export class Renderer3D {
       // Stage 2.23g Node 1.1 + 1.2: Legacy untextured/windowless outer cubes (`rowOffsetsNS` / `rowOffsetsWE`) completely demolished (`legacySouthCubesCount === 0`);
       // full 360° two-ring 76m non-playable outskirts are baked into static VBOs `'terrain:outskirts76m'` + `'terrain:outskirtsCuttableFull'` below!
       this._strippedLegacyOuterTris = strippedLegacyOuterTris;
-      const extraBackdropFloats = null;
+      // Low precast wheel stops are solid obstacles in the eastern lot.
+      // Keep them in the static obstacle pass, separate from the asphalt.
+      let extraBackdropFloats=null;
+      if (isFullUrbanGridSt && gWSt===18 && gHSt===14) {
+        const stops=new MeshBuilder3D(), edges=BAKHMUT_ROADS.parkingLines;
+        for (let i=1;i<edges.length;i++) {
+          stops.addBox((edges[i-1]+edges[i])*.5,.173,2.38,1.50,.108,.14,[.209,.207,.194],
+            {noBottom:true,taperTopZ:.65,spec:.08,heat:-14});
+        }
+        extraBackdropFloats=stops.build();
+      }
       const extraObsLen = extraBackdropFloats ? extraBackdropFloats.length : 0;
       let fenceTriCount = 0;
       for (let ti2 = 0; ti2 < totalTris; ti2++) {
@@ -27222,7 +27040,7 @@ export class Renderer3D {
       };
 
       // Concrete sidewalk apron (`отмостка`) around plinth base — always emitted into `mb` (`terrain:outskirts76m`, stencil 0x00)
-      const apPad = 0.40;
+      const apPad = .35;
       const ay00 = outerGroundY(cx - w * 0.5 - apPad, cz - d * 0.5 - apPad) + 0.018;
       const ay10 = outerGroundY(cx + w * 0.5 + apPad, cz - d * 0.5 - apPad) + 0.018;
       const ay11 = outerGroundY(cx + w * 0.5 + apPad, cz + d * 0.5 + apPad) + 0.018;
@@ -27303,8 +27121,7 @@ export class Renderer3D {
             seed: seed + 91,
             clampBox: { minX: x0 - 0.04, maxX: x1 - 0.2, minZ: z0 + 0.2, maxZ: z1 - 0.2 }
           });
-          emitStepped1464BreachEdge3D(targetMb, 'W', x0 - 0.02, 3.15, 1, gy + plinthTop + 4 * floorStep, floorStep * 0.86, [0.92], seed + 97);
-          emitSootPlumeFan3D(targetMb, 'W', x0 - 0.09, 5.15, gy + plinthTop + 3.1 * floorStep, 1.35, 1.65 * floorStep, 0.25, seed + 103);
+          // Keep the scar on the parapet. The fifth floor below it is intact.
           const ne3Start = targetMb.data.length;
           addPanelRoofBox(targetMb, cx + 0.16, y + 0.004, cz - 2.95, 0.72, 0.56, 0.62, true, false);
           addPanelRoofBox(targetMb, cx + 0.26, y + 0.004, cz - 0.45, 0.40, 0.64, 0.48, false, false);
@@ -27536,7 +27353,8 @@ export class Renderer3D {
       // Concrete plinth buried -0.36 m into terrain (`0` triangular gaps or ground slits under any 360° camera orbit!)
       const cavedPlinthX0 = avenue5FCrater ? 40.40 : (cx - w * 0.5 + 0.008);
       if (cx + w * 0.5 - 0.008 > cavedPlinthX0 + 0.15) {
-        emitCoreFaces(cavedPlinthX0, cx + w * 0.5 - 0.008, cz - d * 0.5 + 0.008, cz + d * 0.5 - 0.008, -0.36, plinthTop, plinthC);
+        // The entire backing must clear the bottom half of the recessed doors.
+        emitCoreFaces(cavedPlinthX0+.125, cx+w*.5-.133, cz-d*.5+.133, cz+d*.5-.133, -.36, plinthTop, plinthC);
       }
 
       if (wideNeShell) {
@@ -27614,8 +27432,20 @@ export class Renderer3D {
         const seamHOut = 0.032;
         const uMinFace = centerU - spanLen * 0.5;
         const stepU = spanLen / nCols;
-        const stairCol = hasEntranceDoor ? (northBreach ? 2 : Math.floor(nCols/2)) : -1;
-        const besideShelter = face === 'S' && cx < 0 && faceBaseCoord > 18.7 && faceBaseCoord < 19;
+        const stairs = !hasEntranceDoor ? [] : graphite ? [4,8] :
+          [northBreach || wideNeShell ? 2 : Math.floor(nCols/2)];
+        const raisedYard = westStreet && (cx>24 || (cx<0 && (face==='E' || face==='S')));
+        const pavingY = raisedYard ? .141 : gy+.038;
+        if (!isFarLowPoly && !avenue5FCrater && !tornRoof) {
+          const nwHouse = cx<0 && cz<5;
+          const depth = nwHouse ? (face==='S' ? .42 : face==='E' ? .82 : .35) :
+            graphite && face==='W' ? 1.82 : wideNeShell ? .48 :
+            graphite && face==='E' ? .46 : face==='S' && cx<0 && cz>10 ? .39 : .89;
+          // End the west bed at the party wall instead of running into NE-2.
+          const start = graphite && face==='W' ? -1.15 : uMinFace;
+          emitPanelVerge(mb,face,faceBaseCoord,start,uMinFace+spanLen,pavingY,
+            stairs.map(c=>uMinFace+(c+.5)*stepU),depth);
+        }
         const trim = (u,y,width,height,depth,col) => {
           const a = faceBaseCoord + sgn*(0.01+depth/2);
           targetMb.addBox(isZFace?u:a,y,isZFace?a:u,isZFace?width:depth,height,isZFace?depth:width,col,{noBottom:true});
@@ -27626,7 +27456,7 @@ export class Renderer3D {
 
         // Basement plinth vents (`продухи`)
         for (let c = 0; c < nCols; c++) {
-          if (c === stairCol || (c & 1) === 1) continue;
+          if (stairs.includes(c) || (c & 1) === 1) continue;
           const vMid = uMinFace + (c + 0.5) * stepU;
           if (avenue5FCrater && face === 'S' && vMid < cx - w / 2 + 0.95) continue;
           if (wideNeShell && face === 'S' && vMid < wideNeBreakX) continue;
@@ -27679,13 +27509,13 @@ export class Renderer3D {
               // open, fire-damaged stair bays free of projecting slabs.
               const tightJoint = (wideNeShell && face === 'E' && pMidU > -4) ||
                 (graphite && face === 'W' && pMidU < -.62);
+              const stair = stairs.includes(c);
               const stack = northBreach && isZFace ? c===1 || c===4 :
-                wideNeShell && face==='E' ? c%2===0 :
-                c%3 === (nCols===3 && stairCol!==1 ? 1 : 0);
+                wideNeShell && face==='E' ? c%2===0 : c%3 === (nCols===3 ? 1 : 0);
               emitPanelBay1464(targetMb,face,faceBaseCoord,pU0,pU1,pY0,pY1,pHash,{
-                stair: c===stairCol, entrance: fl===0 && c===stairCol,
-                hoodDepth: besideShelter ? .115 : .38, charred: scorchAdj || (fireAxis && fl>=1),
-                balcony: fl>0 && stack && c!==stairCol && !tightJoint && !fireAxis
+                stair, entrance: fl===0 && stair, plinth: fl===0, ground:pavingY, joint:c+1<nCols,
+                charred: scorchAdj || (fireAxis && fl>=1) || (graphite && face==='W' && fl===4 && c===7),
+                balcony: fl>0 && stack && !stair && !tightJoint && !fireAxis
               });
               continue;
             }
@@ -27773,16 +27603,18 @@ export class Renderer3D {
         }
       };
 
-      // Emit full 360-degree 1-464 precast panel facades (`S, N, E, W`) on every near outskirts block (ZERO flat blank grey boxes or missing backs!)
-      emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, !graphite, 709);
+      // One longitudinal courtyard elevation per block. The two NE wings
+      // share their west court, clear of the joint and the parking strip.
+      const court = w>=d ? 'S' : (graphite || wideNeShell ? 'W' : 'E');
+      emitDetailedOutskirts1464Face('S', cz + d * 0.5,  1, w, cx, colsX, court==='S', 709);
       if (!cullRearN) {
         emitDetailedOutskirts1464Face('N', cz - d * 0.5, -1, w, cx, colsX, false, 701);
       }
       if (!cullOuterE && !avenue5FCrater) {
-        emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, alongZ && !isNwCrater, 727);
+        emitDetailedOutskirts1464Face('E', cx + w * 0.5,  1, d, cz, colsZ, court==='E', 727);
       }
       if (!cullOuterW && !avenue5FCrater) {
-        emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, alongZ && !wideNeShell, 719);
+        emitDetailedOutskirts1464Face('W', cx - w * 0.5, -1, d, cz, colsZ, court==='W', 719);
       }
 
       if (!tornRoof || avenue5FCrater) emitRoof();
@@ -27917,10 +27749,6 @@ export class Renderer3D {
       const w2x = worldW + 1.32, w2z = 15.02;
       emitBurntSovietWreck3D(wrecks, w2x, outerGroundY(w2x, w2z) + 0.022, w2z, 1.94, 'uaz_van', 0.88, 4503, rightClamp);
       this._step45OutskirtsWrecks.push({ kind: 'uaz_van', side: 'east_ruin_courtyard_lane', wx: w2x, wz: w2z });
-
-      const w3x = worldW + 4.45, w3z = 21.18;
-      emitBurntSovietWreck3D(wrecks, w3x, outerGroundY(w3x, w3z) + 0.022, w3z, -0.39, 'damaged_sand_sedan', 0.98, 4519, rightClamp);
-      this._step45OutskirtsWrecks.push({ kind: 'sedan', side: 'east_ruin_avenue_margin', wx: w3x, wz: w3z });
     }
 
     // Five-storey Outskirts 1-464 Panel Block (`wx = 46.80..68.00 m, wz = +9.60..+19.80 m`)
@@ -28003,9 +27831,7 @@ export class Renderer3D {
         const baseX = side === 'west' ? 0 : worldW;
         const maxFlankZ = Math.max(4.0, aveTopWzOut - 4.25);
         if (side === 'east') {
-          // Seamless 5-storey continuation of unified `east_front_ruin` (`wx = 36.00..45.60, wz = 16.15..19.85`)
-          // + NE-2 perpendicular 4-window block (`wx = 36.42..41.38, wz = -8.55..-1.15`)
-          // + NE-3 compact narrow 2-window 4..5-story wing (`wx = 40.10..43.30, wz = 1.20..9.30`) leaving wx > 44.3 open for the parking lot!
+          // The avenue ruin joins the east edge. NE-3 runs along the parking lot.
           cands.push({ side, cx: 40.80, cz: 18.00, avenueCorner: true, slot: 0, forceEastSouthBlock: true, heavyEastRuin: true, ruinVariant: 0, wForce: 9.60, dForce: 3.70 });
           if (westStreet) {
             cands.push({ side, cx: 38.90, cz: -4.85, slot: 5, forceEastSouthBlock: true, heavyEastRuin: true, wForce: 4.96, dForce: 7.40 });
@@ -28340,6 +28166,7 @@ export class Renderer3D {
       firstSector.plinthVertCount+=firstSector.plinthStartVert-baseStart;
       firstSector.plinthStartVert=baseStart;
       this._northernForestTelemetry = {
+        ...forestSectors.find(s=>s.roadAudit)?.roadAudit,
         sectors: forestSectors.length,
         cityBlocks: forestSectors.reduce((sum, r) => sum + (r.cityBlocks || 0), 0),
         floatingTreesCount: forestSectors.reduce((sum, r) => sum + (r.floatingTreesCount || 0), 0),

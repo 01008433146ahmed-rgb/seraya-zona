@@ -424,9 +424,14 @@ void main() {
     float pane = step(.24, q.x) * step(q.x, .74) * step(.26, q.y) * step(q.y, .78) * step(0., vPackedMat.x);
     float shade = .62 + .12 * max(N.y, 0.) + .08 * max(N.z, 0.) - .28 * pane * isWall;
     vec3 bldg = vCol * shade * 0.74;
+    float seam = max(step(.962,q.y),step(.974,q.x)) * isWall;
+    if (isWall > .5 && vCol.r > .16) {
+      float batch = fract(sin(dot(floor(vec2(along*.78,vPackedMat.x)),vec2(13.7,7.3)))*781.54);
+      float rain = texture2D(uTex0,vec2(along,vWorldPos.y)*.58).a;
+      bldg *= (.94+.18*batch-.08*rain) * (1.-.34*seam);
+    }
     float bars = max(1.-step(.022, abs(q.x-.49)), 1.-step(.022, abs(q.y-.60)));
     bldg += vCol*.15*bars*pane*isWall;
-    float seam = max(step(.962,q.y),step(.974,q.x)) * isWall;
     float baseHaze = (1. - smoothstep(0.,1.4,vPackedMat.x)) * isWall;
     float fogK = mix(.105 + .045*baseHaze, 1., hzGroundMistK);
     gl_FragColor = vec4(mix(bldg * (1.-.22*seam), hzGroundMistCol, fogK), 1.);
@@ -439,7 +444,17 @@ void main() {
   // Broken concrete retains a cold sky fill even in a deep recess.
   if (vPackedMat.y < -16.5 && vPackedMat.y > -17.5 && uFlir < .5) {
     float fill = .48 + .18*max(N.y,0.) + .08*max(dot(N,L),0.);
-    gl_FragColor = vec4(vCol*fill*surfaceGrain(vWorldPos),1.);
+    // Outer panels use the same mineral streaks and wall scale as the playable blocks.
+    vec3 surface = vCol;
+    if (abs(N.y)<.45 && abs(vPackedMat.x-.10)<.001 && vCol.r>vCol.g && vCol.g>.18) {
+      vec2 uv = (abs(N.x)>abs(N.z) ? vWorldPos.zy : vWorldPos.xy)*.58;
+      vec4 concrete = texture2D(uTex0,uv);
+      float stain = smoothstep(.42,.91,concrete.a);
+      surface *= clamp(1.+(concrete.rgb-.90)*.76,vec3(.76),vec3(1.13));
+      surface *= 1.-vec3(.17,.24,.29)*stain*(.65+.55*smoothstep(3.65,4.83,vWorldPos.y));
+      surface *= .78+.22*smoothstep(.04,1.55,vWorldPos.y);
+    }
+    gl_FragColor = vec4(surface*fill*surfaceGrain(vWorldPos),1.);
     return;
   }
   if (vPackedMat.y < -17.5 && vPackedMat.y > -18.5 && uFlir < .5) {
