@@ -63,25 +63,37 @@
         </header>
 
         <nav class="aaa-menu-nav" id="newbie-hero" aria-label="Главное меню">
-          <button class="aaa-menu-item aaa-menu-continue hidden" id="menu-continue-btn" type="button" aria-hidden="true">
-            <span class="aaa-primary-title" id="menu-continue-label">ПРОДОЛЖИТЬ</span>
-          </button>
-
           <button class="aaa-menu-item aaa-menu-primary aaa-cta-solid" id="menu-route-bakhmut" type="button">
             <span class="aaa-primary-title" id="menu-campaign-label">ИГРАТЬ · БАХМУТ</span>
             <span class="aaa-primary-sub" id="menu-campaign-sub">3D ТАКТИЧЕСКИЙ БОЙ · ВСЕ ВОЙСКА</span>
           </button>
 
-          <div class="aaa-nav-divider" aria-hidden="true"></div>
-
-          <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button" aria-hidden="true">
-            <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
+          <button class="aaa-menu-item is-wip" id="menu-load-btn" type="button" disabled aria-disabled="true">
+            <span id="menu-load-label">ЗАГРУЗИТЬ ИГРУ</span>
+            <span class="aaa-wip-badge" id="menu-load-badge">В РАЗРАБОТКЕ</span>
           </button>
+
+          <button class="aaa-menu-item is-wip" id="menu-training-btn" type="button" disabled aria-disabled="true">
+            <span id="menu-training-item-label">ТРЕНИРОВКА</span>
+            <span class="aaa-wip-badge" id="menu-training-badge">В РАЗРАБОТКЕ</span>
+          </button>
+
+          <button class="aaa-menu-item is-wip" id="menu-campaign-btn" type="button" disabled aria-disabled="true">
+            <span id="menu-campaign-nav-label">КАМПАНИЯ</span>
+            <span class="aaa-wip-badge" id="menu-campaign-badge">В РАЗРАБОТКЕ</span>
+          </button>
+
+          <button class="aaa-menu-item is-wip" id="menu-hangar-btn" type="button" disabled aria-disabled="true">
+            <span id="menu-hangar-label">АНГАР</span>
+            <span class="aaa-wip-badge" id="menu-hangar-badge">В РАЗРАБОТКЕ</span>
+          </button>
+
           <button class="aaa-menu-item" id="menu-settings-btn" type="button">
             <span id="menu-settings-label">НАСТРОЙКИ</span>
           </button>
-          <button class="aaa-menu-item" id="menu-campaign-btn" type="button">
-            <span id="menu-campaign-nav-label">КАМПАНИЯ</span>
+
+          <button class="aaa-menu-item aaa-menu-dev-ab hidden" id="menu-dev-autobattle" type="button" aria-hidden="true">
+            <span id="menu-dev-autobattle-label">АВТОБОЙ БАХМУТ</span>
           </button>
           <div class="aaa-roster-meta hidden" id="menu-veteran-roster-bar" aria-hidden="true">
             <span class="aaa-roster-count" id="menu-veteran-count"></span>

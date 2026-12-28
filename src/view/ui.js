@@ -7,6 +7,7 @@ import { getRosterBlueprintKind, getRosterBlueprintSpriteUrl, getCallsignKeyForT
 import { hasAnyAvailableAction, canUseSmoke, getSmokeRange, getVictoryProgress, evaluateBattleOutcome, getValidAttackTargets, getEffectiveAttackRange, previewAttack, canExecutePlayerAttack, isUnitJammedByEnemyEw } from '../core/combat.js';
 import { computeCommanderCareer, loadActiveMatch } from './storage.js';
 import { titleDiorama3d } from './titleDiorama3d.js';
+import { titleMenuFx } from './titleMenuFx.js';
 import { getHommHqState, getHqOrderCost, getHqSupplyPerTurn, computeUnitFlaskMetrics, isHommHqAllowedInTact } from '../ui/hommLoopHud.js';
 import {
   buildCenterAbilityBarSpecs,
@@ -1876,27 +1877,41 @@ export class UIManager {
       hero.classList.toggle('hero-done', allDone);
       setTxt('title-subtitle', t(lang, 'menu.unified_subtitle'));
 
-      // Unified 3D Main Menu: primary CTA launches full 3D Bakhmut + Training, Settings, Campaign
+      // Unified 3D Main Menu: strict 7-button hierarchy
+      // 1) Continue -> 2) Play Bakhmut -> 3) Load Game (WIP) -> 4) Training (WIP) -> 5) Campaign -> 6) Hangar (WIP) -> 7) Settings
       const contBtn = this._el('menu-continue-btn');
       const deployBtn = this._el('menu-route-bakhmut');
       const hasSaved = Boolean(loadActiveMatch()?.stateJson);
       if (contBtn) {
-        contBtn.classList.toggle('hidden', !hasSaved);
-        contBtn.setAttribute('aria-hidden', hasSaved ? 'false' : 'true');
-        contBtn.classList.toggle('aaa-cta-solid', hasSaved);
+        contBtn.classList.remove('hidden');
+        contBtn.setAttribute('aria-hidden', 'false');
+        contBtn.disabled = !hasSaved;
+        contBtn.setAttribute('aria-disabled', hasSaved ? 'false' : 'true');
+        contBtn.classList.toggle('is-no-save', !hasSaved);
+        contBtn.classList.remove('aaa-cta-solid');
       }
       if (deployBtn) {
         deployBtn.classList.add('aaa-cta-solid');
         deployBtn.classList.remove('aaa-cta-outline');
       }
       for (const showId of [
-        'menu-settings-btn',
-        'menu-campaign-btn'
+        'menu-load-btn',
+        'menu-training-btn',
+        'menu-campaign-btn',
+        'menu-hangar-btn',
+        'menu-settings-btn'
       ]) {
         const el = this._el(showId);
         if (el) {
           el.classList.remove('hidden');
           el.setAttribute('aria-hidden', 'false');
+        }
+      }
+      for (const wipId of ['menu-load-btn', 'menu-training-btn', 'menu-campaign-btn', 'menu-hangar-btn']) {
+        const wEl = this._el(wipId);
+        if (wEl) {
+          wEl.disabled = true;
+          wEl.setAttribute('aria-disabled', 'true');
         }
       }
       for (const hideId of [
@@ -1911,6 +1926,14 @@ export class UIManager {
       }
       setTxt('menu-campaign-label', t(lang, 'menu.play_bakhmut'));
       setTxt('menu-campaign-sub', t(lang, 'menu.play_bakhmut_sub'));
+      setTxt('menu-load-label', t(lang, 'menu.load_game'));
+      setTxt('menu-training-item-label', t(lang, 'menu.training_item'));
+      setTxt('menu-hangar-label', t(lang, 'menu.hangar_item'));
+      const wipTxt = t(lang, 'menu.in_dev_badge');
+      setTxt('menu-load-badge', wipTxt);
+      setTxt('menu-training-badge', wipTxt);
+      setTxt('menu-campaign-badge', wipTxt);
+      setTxt('menu-hangar-badge', wipTxt);
       setTxt('menu-dev-autobattle-label', t(lang, 'menu.aaa_dev_autobattle'));
       setTxt('menu-demo-label', t(lang, 'menu.aaa_demo'));
       setTxt('menu-free-label', t(lang, 'menu.aaa_free'));
@@ -2158,15 +2181,18 @@ export class UIManager {
   }
 
   _startTitleBgAnim() {
-    // Honest static 1920x1080 3D engine key-art (`assets/hud/menu_splash_bakhmut.webp`)
-    // drives both `#boot-loading-screen` and `#title-screen` seamlessly with 0 extra WebGL contexts.
+    // Dynamic 60 FPS Canvas 2D atmospheric layer (parallax, volumetric smoke, firelight,
+    // embers/ash, hovering FPV drone, 1 Hz amber traffic light) over the street-level splash.
+    // Zero extra WebGL contexts; auto-pauses on blur/hidden and cancels completely in battle.
     titleDiorama3d.stop();
     this._titleDioramaActive = false;
+    titleMenuFx.start();
   }
 
   _stopTitleBgAnim() {
     titleDiorama3d.stop();
     this._titleDioramaActive = false;
+    titleMenuFx.stop();
     if (this._titleAnimId) {
       cancelAnimationFrame(this._titleAnimId);
       this._titleAnimId = null;
